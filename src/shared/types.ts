@@ -1,0 +1,379 @@
+export type ProviderId =
+  | 'gemini'
+  | 'groq'
+  | 'nvidia'
+  | 'openrouter'
+  | 'local'
+  | 'custom';
+
+export interface ModelEndpointConfig {
+  provider: ProviderId;
+  modelId: string;
+  baseUrl?: string;
+  label?: string;
+}
+
+export interface GatewaySettings {
+  lightweight: ModelEndpointConfig;
+  escalation: ModelEndpointConfig;
+  maxSteps: number;
+  sqlErrorThreshold: number;
+  autoEscalate: boolean;
+}
+
+export interface ProviderStatus {
+  provider: ProviderId;
+  label: string;
+  description: string;
+  configured: boolean;
+  envVarName: string;
+  requiresKey: boolean;
+  defaultBaseUrl: string;
+  suggestedSmallModels: string[];
+  suggestedLargeModels: string[];
+}
+
+export interface ColumnProfile {
+  name: string;
+  originalName: string;
+  sqlType: 'INTEGER' | 'REAL' | 'TEXT';
+  nonNullCount: number;
+  sampleValues: (string | number | null)[];
+}
+
+export interface TableProfile {
+  tableName: string;
+  sheetName: string;
+  rowCount: number;
+  columns: ColumnProfile[];
+  previewRows: Record<string, string | number | null>[];
+}
+
+export interface WorkbookSummary {
+  workbookId: string;
+  fileName: string;
+  createdAt: string;
+  tables: TableProfile[];
+  initialSuggestions: string[];
+}
+
+export interface UploadedDocumentContext {
+  docId: string;
+  fileName: string;
+  fileType: 'txt' | 'md' | 'docx' | 'pptx' | 'csv' | 'json' | 'html';
+  sizeBytes: number;
+  charCount: number;
+  sectionCount?: number;
+  excerpt: string;
+  fullText: string;
+  uploadedAt: string;
+}
+
+export interface UploadedDocumentSummary {
+  docId: string;
+  fileName: string;
+  fileType: UploadedDocumentContext['fileType'];
+  sizeBytes: number;
+  charCount: number;
+  sectionCount?: number;
+  excerpt: string;
+  uploadedAt: string;
+}
+
+export interface A2UIMetricItem {
+  label: string;
+  value: string;
+  delta?: string;
+  tone?: 'neutral' | 'positive' | 'warning' | 'negative';
+  sparkline?: number[];
+}
+
+export interface A2UIChartSeries {
+  dataKey: string;
+  name: string;
+  color?: string;
+}
+
+export type A2UIChartType = 'bar' | 'line' | 'area' | 'pie' | 'horizontal_bar' | 'scatter';
+
+export type A2UIComponent =
+  | {
+      id: string;
+      kind: 'metric_grid';
+      title?: string;
+      items: A2UIMetricItem[];
+    }
+  | {
+      id: string;
+      kind: 'chart';
+      title: string;
+      subtitle?: string;
+      chartType: A2UIChartType;
+      layout?: 'full' | 'half' | 'wide' | 'narrow';
+      xKey: string;
+      labelKey?: string;
+      series: A2UIChartSeries[];
+      data: Record<string, string | number>[];
+      sqlRef?: string;
+      linked?: boolean;
+    }
+  | {
+      id: string;
+      kind: 'table';
+      title: string;
+      columns: string[];
+      rows: Record<string, string | number | null>[];
+      totalRows?: number;
+      sqlRef?: string;
+      linked?: boolean;
+    }
+  | {
+      id: string;
+      kind: 'insight';
+      title: string;
+      summary: string;
+      tone?: 'info' | 'positive' | 'warning';
+      layout?: 'full' | 'half' | 'narrow';
+    }
+  | {
+      id: string;
+      kind: 'composite';
+      title: string;
+      subtitle?: string;
+      layout?: 'bento' | 'split_2' | 'master_detail';
+      linkField?: string;
+      linked?: boolean;
+      children: A2UIComponent[];
+    };
+
+export interface A2UISurface {
+  surfaceId: string;
+  components: A2UIComponent[];
+}
+
+export type IntentKind =
+  | 'excel_sql_analysis'
+  | 'document_qa'
+  | 'news_search'
+  | 'artifact_creation'
+  | 'session_summary'
+  | 'general_qa'
+  | 'custom_skill';
+
+export type SkillToolId =
+  | 'run_sql'
+  | 'emit_report_ui'
+  | 'web_search'
+  | 'create_artifact'
+  | 'install_skill'
+  | 'import_skills_sh'
+  | 'update_skill';
+
+export interface ToolDefinition {
+  id: SkillToolId;
+  name: string;
+  category: string;
+  description: string;
+  parametersSummary: string;
+  enabled: boolean;
+  builtIn: boolean;
+  testPromptHint: string;
+}
+
+export interface SkillDefinition {
+  id: string;
+  name: string;
+  description: string;
+  workflow: IntentKind;
+  triggers: string[];
+  instructions: string;
+  tools: SkillToolId[];
+  builtIn: boolean;
+  overriddenBuiltIn?: boolean;
+  enabled: boolean;
+  sourceLabel?: string;
+  installedAt: string;
+}
+
+export interface SkillTemplate {
+  id: string;
+  name: string;
+  description: string;
+  workflow: IntentKind;
+  triggers: string[];
+  instructions: string;
+  tools: SkillToolId[];
+  category: string;
+}
+
+export interface SkillTestResult {
+  skill: SkillDefinition;
+  testPrompt: string;
+  testOutput: string;
+  durationMs: number;
+}
+
+export interface GeneratedArtifact {
+  artifactId: string;
+  format: 'markdown' | 'html' | 'docx' | 'pptx';
+  title: string;
+  fileName: string;
+  sizeBytes: number;
+  previewContent?: string;
+  downloadUrl: string;
+  createdAt: string;
+}
+
+export interface GroundSource {
+  title: string;
+  url: string;
+}
+
+export type StreamEvent =
+  | {
+      type: 'route';
+      intent: IntentKind;
+      tier: 'lightweight' | 'escalation';
+      provider: ProviderId;
+      modelId: string;
+      reason: string;
+      matchedSkills?: string[];
+    }
+  | {
+      type: 'step';
+      step: number;
+      maxSteps: number;
+      status: string;
+    }
+  | {
+      type: 'tool_call';
+      step: number;
+      tool: SkillToolId;
+      sql?: string;
+      query?: string;
+      purpose?: string;
+    }
+  | {
+      type: 'tool_result';
+      step: number;
+      tool?: SkillToolId;
+      ok: boolean;
+      sql?: string;
+      rowCount?: number;
+      columns?: string[];
+      previewRows?: Record<string, string | number | null>[];
+      detail?: string;
+      error?: string;
+      durationMs: number;
+    }
+  | {
+      type: 'escalation';
+      fromProvider: ProviderId;
+      fromModel: string;
+      toProvider: ProviderId;
+      toModel: string;
+      reason: 'sql_error_threshold' | 'step_budget_exceeded' | 'provider_error';
+      errorCount: number;
+      handoffSummary: string;
+    }
+  | {
+      type: 'text_delta';
+      delta: string;
+    }
+  | {
+      type: 'a2ui_surface';
+      surface: A2UISurface;
+    }
+  | {
+      type: 'artifact';
+      artifact: GeneratedArtifact;
+    }
+  | {
+      type: 'sources';
+      items: GroundSource[];
+    }
+  | {
+      type: 'skill_installed';
+      skill: SkillDefinition;
+    }
+  | {
+      type: 'suggestions';
+      items: string[];
+    }
+  | {
+      type: 'done';
+      totalSteps: number;
+      sqlExecutions: number;
+      escalated: boolean;
+      activeProvider: ProviderId;
+      activeModel: string;
+    }
+  | {
+      type: 'error';
+      message: string;
+    };
+
+export interface ChatTraceItem {
+  id: string;
+  kind: 'route' | 'sql' | 'search' | 'artifact' | 'skill' | 'escalation';
+  label: string;
+  detail?: string;
+  sql?: string;
+  ok?: boolean;
+  durationMs?: number;
+  rowCount?: number;
+}
+
+export interface ChatAttachmentChip {
+  name: string;
+  kind: 'excel' | 'document';
+  detail?: string;
+}
+
+export interface ChatMessage {
+  id: string;
+  role: 'user' | 'assistant' | 'system';
+  content: string;
+  createdAt: string;
+  attachments?: ChatAttachmentChip[];
+  intent?: IntentKind;
+  matchedSkills?: string[];
+  activeTier?: 'lightweight' | 'escalation';
+  activeProvider?: ProviderId;
+  activeModel?: string;
+  escalated?: boolean;
+  traces?: ChatTraceItem[];
+  surfaces?: A2UISurface[];
+  artifacts?: GeneratedArtifact[];
+  sources?: GroundSource[];
+  installedSkills?: SkillDefinition[];
+  suggestions?: string[];
+  isStreaming?: boolean;
+  error?: string;
+}
+
+export interface ChatSession {
+  id: string;
+  title: string;
+  pinned?: 'ecommerce' | 'saas';
+  updatedAt: string;
+  messages: ChatMessage[];
+  workbook: WorkbookSummary | null;
+  documents: UploadedDocumentSummary[];
+}
+
+export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
+  lightweight: {
+    provider: 'gemini',
+    modelId: 'gemini-3.1-flash-lite',
+    label: 'Gemini 3.1 Flash Lite',
+  },
+  escalation: {
+    provider: 'gemini',
+    modelId: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Flash',
+  },
+  maxSteps: 4,
+  sqlErrorThreshold: 2,
+  autoEscalate: true,
+};

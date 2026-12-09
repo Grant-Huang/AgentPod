@@ -1,0 +1,121 @@
+import { useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
+import {
+  Code2,
+  Download,
+  Eye,
+  EyeOff,
+  FileCode2,
+  FileText,
+  Presentation,
+} from 'lucide-react';
+import type { GeneratedArtifact } from '../shared/types';
+
+const FORMAT_LABELS: Record<GeneratedArtifact['format'], string> = {
+  markdown: 'Markdown 文档 (.md)',
+  html: '交互式网页 (.html)',
+  docx: 'Word 文档 (.docx)',
+  pptx: 'PowerPoint 演示文稿 (.pptx)',
+};
+
+export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
+  const [previewOpen, setPreviewOpen] = useState(artifact.format === 'html');
+  const [showHtmlSource, setShowHtmlSource] = useState(false);
+
+  const Icon =
+    artifact.format === 'pptx'
+      ? Presentation
+      : artifact.format === 'html'
+        ? FileCode2
+        : FileText;
+
+  const sizeLabel =
+    artifact.sizeBytes >= 1024
+      ? `${(artifact.sizeBytes / 1024).toFixed(1)} KB`
+      : `${artifact.sizeBytes} B`;
+
+  return (
+    <div className="my-2.5 rounded-lg border border-slate-200 bg-white overflow-hidden">
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-slate-50/60">
+        <div className="flex items-center gap-3 min-w-0">
+          <div className="w-8 h-8 rounded-md border border-slate-200 bg-white flex items-center justify-center shrink-0">
+            <Icon className="w-4 h-4 text-blue-600" strokeWidth={1.5} />
+          </div>
+          <div className="min-w-0">
+            <div className="text-sm font-semibold text-slate-900 truncate" title={artifact.title}>
+              {artifact.title}
+            </div>
+            <div className="flex items-center gap-2 text-xs text-slate-500 mt-0.5 tabular-nums">
+              <span>{FORMAT_LABELS[artifact.format]}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">{artifact.fileName}</span>
+              <span aria-hidden="true">·</span>
+              <span>{sizeLabel}</span>
+            </div>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2 shrink-0">
+          {artifact.previewContent && (
+            <button
+              type="button"
+              onClick={() => setPreviewOpen((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              {previewOpen ? (
+                <EyeOff className="w-3.5 h-3.5" strokeWidth={1.5} />
+              ) : (
+                <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />
+              )}
+              <span>{previewOpen ? '收起预览' : '预览内容'}</span>
+            </button>
+          )}
+
+          {artifact.format === 'html' && previewOpen && (
+            <button
+              type="button"
+              onClick={() => setShowHtmlSource((v) => !v)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Code2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>{showHtmlSource ? '网页视图' : 'HTML 源码'}</span>
+            </button>
+          )}
+
+          <a
+            href={artifact.downloadUrl}
+            download={artifact.fileName}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>下载</span>
+          </a>
+        </div>
+      </div>
+
+      {previewOpen && artifact.previewContent && (
+        <div className="border-t border-slate-200 bg-white">
+          {artifact.format === 'html' && !showHtmlSource ? (
+            <iframe
+              title={artifact.title}
+              srcDoc={artifact.previewContent}
+              sandbox="allow-scripts"
+              className="w-full h-[380px] bg-white block"
+            />
+          ) : artifact.format === 'html' && showHtmlSource ? (
+            <pre className="p-4 max-h-[340px] overflow-auto bg-slate-50 font-mono text-xs text-slate-800">
+              {artifact.previewContent}
+            </pre>
+          ) : (
+            <div className="p-4 max-h-[340px] overflow-y-auto text-sm text-slate-800 leading-relaxed space-y-2">
+              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+                {artifact.previewContent}
+              </ReactMarkdown>
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}

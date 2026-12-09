@@ -1,0 +1,6 @@
+{
+  "name": "SheetFlow A2UI",
+  "description": "Streaming conversational Excel analytics workbench with multi-sheet SQLite conversion, declarative A2UI rendering, and multi-tier model routing with circuit-breaker escalation.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
