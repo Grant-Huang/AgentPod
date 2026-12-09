@@ -9,6 +9,7 @@ import {
   ChevronDown,
   ChevronRight,
   CornerDownLeft,
+  Cpu,
   Database,
   ExternalLink,
   FileSpreadsheet,
@@ -16,8 +17,10 @@ import {
   GitBranch,
   Globe,
   Layers,
+  Lightbulb,
   Loader2,
   PanelLeftOpen,
+  PenLine,
   Pencil,
   Plus,
   Send,
@@ -43,6 +46,7 @@ import {
   DEFAULT_GATEWAY_SETTINGS,
   type A2UIComponent,
   type ChatAttachmentChip,
+  type ChatFontSize,
   type ChatMessage,
   type ChatSession,
   type ChatTraceItem,
@@ -65,6 +69,71 @@ const SETTINGS_STORAGE_KEY = 'agentpod_gateway_settings_v1';
 const SESSIONS_STORAGE_KEY = 'agentpod_sessions_v1';
 const USAGE_STORAGE_KEY = 'agentpod_usage_v1';
 const USER_MEMORY_STORAGE_KEY = 'agentpod_user_memory_v1';
+const FONT_SIZE_STORAGE_KEY = 'agentpod_font_size_v1';
+
+const CHAT_FONT_SCALE: Record<
+  ChatFontSize,
+  { body: string; h1: string; h2: string; h3: string; code: string; table: string }
+> = {
+  xs: {
+    body: 'text-[12px]',
+    h1: 'text-[13.5px]',
+    h2: 'text-[12.5px]',
+    h3: 'text-[12px]',
+    code: 'text-[11px]',
+    table: 'text-[11px]',
+  },
+  sm: {
+    body: 'text-[13px]',
+    h1: 'text-[14.5px]',
+    h2: 'text-[13.5px]',
+    h3: 'text-[13px]',
+    code: 'text-[12px]',
+    table: 'text-[12px]',
+  },
+  base: {
+    body: 'text-[14px]',
+    h1: 'text-[15.5px]',
+    h2: 'text-[14.5px]',
+    h3: 'text-[14px]',
+    code: 'text-[12.5px]',
+    table: 'text-[12.5px]',
+  },
+  lg: {
+    body: 'text-[15px]',
+    h1: 'text-[16.5px]',
+    h2: 'text-[15px]',
+    h3: 'text-[14.5px]',
+    code: 'text-[13px]',
+    table: 'text-[13px]',
+  },
+};
+
+function toCompletedTraceLabel(label: string, ok = true): string {
+  const suffix = ok ? '已完成' : '失败';
+  let clean = label.trim();
+  if (!clean) return ok ? '执行已完成' : '执行失败';
+  if (
+    clean.endsWith('已完成') ||
+    clean.includes('已完成（') ||
+    clean.includes('已完成：') ||
+    clean.endsWith('失败') ||
+    clean.includes('失败（') ||
+    clean.includes('失败：')
+  ) {
+    return clean;
+  }
+  clean = clean.replace(/^正在/, '');
+  const modelParenMatch = clean.match(/^(.*?)(（[^）]+）)$/);
+  if (modelParenMatch) {
+    return `${modelParenMatch[1].trim()}${suffix}${modelParenMatch[2]}`;
+  }
+  const colonIdx = clean.indexOf('：');
+  if (colonIdx > 0 && colonIdx < 24) {
+    return `${clean.slice(0, colonIdx)}${suffix}${clean.slice(colonIdx)}`;
+  }
+  return `${clean}${suffix}`;
+}
 
 const INTENT_LABELS: Record<IntentKind, string> = {
   excel_sql_analysis: 'Excel SQL 数据分析',
@@ -188,6 +257,16 @@ function loadInitialUserMemory(): string {
   }
 }
 
+function loadInitialChatFontSize(): ChatFontSize {
+  try {
+    const val = localStorage.getItem(FONT_SIZE_STORAGE_KEY) as ChatFontSize | null;
+    if (val === 'xs' || val === 'sm' || val === 'base' || val === 'lg') return val;
+  } catch {
+    // Ignore
+  }
+  return 'sm';
+}
+
 function TraceAccordion({ message }: { message: ChatMessage }) {
   const [open, setOpen] = useState(false);
   const traces = message.traces || [];
@@ -211,7 +290,11 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
             <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
           )}
           <span className="font-medium text-slate-800 truncate">
-            {message.intent ? INTENT_LABELS[message.intent] : '执行轨迹'}
+            {message.isStreaming && message.liveStatus
+              ? message.liveStatus
+              : message.intent
+                ? INTENT_LABELS[message.intent]
+                : '执行轨迹'}
           </span>
           {message.matchedSkills && message.matchedSkills.length > 0 && (
             <>
@@ -221,10 +304,14 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
               </span>
             </>
           )}
-          <span aria-hidden="true">·</span>
-          <span className="font-mono text-[11px] text-slate-600 truncate">
-            {message.activeModel || 'routing'}
-          </span>
+          {!message.isStreaming && message.activeModel && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono text-[11px] text-slate-600 truncate">
+                {message.activeModel}
+              </span>
+            </>
+          )}
           {sqlCount > 0 && (
             <>
               <span aria-hidden="true">·</span>
@@ -243,11 +330,11 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
               <span className="tabular-nums shrink-0">{artifactCount} 份产物</span>
             </>
           )}
-          {message.usage && message.usage.totalTokens > 0 && (
+          {!message.isStreaming && message.usage && message.usage.totalTokens > 0 && (
             <>
               <span aria-hidden="true">·</span>
-              <span className="tabular-nums shrink-0 text-slate-500">
-                {message.usage.totalTokens.toLocaleString('zh-CN')} tokens
+              <span className="tabular-nums shrink-0 text-slate-600 font-medium">
+                消耗 {message.usage.totalTokens.toLocaleString('zh-CN')} tokens
               </span>
             </>
           )}
@@ -265,97 +352,144 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
 
       {open && (
         <div className="border-t border-slate-200 bg-white px-3.5 py-2.5 space-y-2.5">
-          {traces.map((t) => (
-            <div key={t.id} className="text-xs space-y-1">
-              <div className="flex items-center justify-between gap-2 text-slate-700">
-                <div className="flex items-center gap-2 min-w-0">
-                  {t.kind === 'escalation' ? (
-                    <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" strokeWidth={1.5} />
-                  ) : t.kind === 'sql' ? (
-                    <Database
-                      className={`w-3.5 h-3.5 shrink-0 ${
-                        t.ok === false ? 'text-red-600' : 'text-blue-600'
-                      }`}
-                      strokeWidth={1.5}
-                    />
-                  ) : t.kind === 'search' ? (
-                    <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
-                  ) : t.kind === 'skill' ? (
-                    <Blocks className="w-3.5 h-3.5 text-emerald-600 shrink-0" strokeWidth={1.5} />
-                  ) : t.kind === 'artifact' ? (
-                    <Wrench className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
+          {traces.map((t) => {
+            const metaParts = [
+              t.tokens !== undefined && t.tokens > 0
+                ? `消耗 ${t.tokens.toLocaleString('zh-CN')} tokens`
+                : null,
+              t.rowCount !== undefined ? `${t.rowCount} 行` : null,
+              t.durationMs !== undefined ? `${t.durationMs}ms` : null,
+            ].filter(Boolean);
+
+            return (
+              <div key={t.id} className="text-xs space-y-1">
+                <div className="flex items-center justify-between gap-2 text-slate-700">
+                  <div className="flex items-center gap-2 min-w-0">
+                    {t.status === 'running' ? (
+                      <Loader2
+                        className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0"
+                        strokeWidth={1.5}
+                      />
+                    ) : t.kind === 'escalation' ? (
+                      <ShieldAlert
+                        className="w-3.5 h-3.5 text-amber-600 shrink-0"
+                        strokeWidth={1.5}
+                      />
+                    ) : t.kind === 'model' ? (
+                      <Cpu className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
+                    ) : t.kind === 'sql' ? (
+                      <Database
+                        className={`w-3.5 h-3.5 shrink-0 ${
+                          t.ok === false ? 'text-red-600' : 'text-blue-600'
+                        }`}
+                        strokeWidth={1.5}
+                      />
+                    ) : t.kind === 'search' ? (
+                      <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
+                    ) : t.kind === 'skill' ? (
+                      <Blocks
+                        className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                        strokeWidth={1.5}
+                      />
+                    ) : t.kind === 'artifact' ? (
+                      <Wrench className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
+                    ) : (
+                      <GitBranch
+                        className="w-3.5 h-3.5 text-slate-500 shrink-0"
+                        strokeWidth={1.5}
+                      />
+                    )}
+                    <span className="font-medium truncate">{t.label}</span>
+                  </div>
+                  {t.status === 'running' ? (
+                    <span className="text-[11px] text-blue-600 shrink-0">进行中...</span>
                   ) : (
-                    <GitBranch className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.5} />
+                    metaParts.length > 0 && (
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                        {metaParts.join(' · ')}
+                      </span>
+                    )
                   )}
-                  <span className="font-medium truncate">{t.label}</span>
                 </div>
-                {t.durationMs !== undefined && (
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
-                    {t.rowCount !== undefined ? `${t.rowCount} 行 · ` : ''}
-                    {t.durationMs}ms
-                  </span>
+                {t.detail && <p className="text-[11px] text-slate-500 pl-5">{t.detail}</p>}
+                {t.sql && (
+                  <pre className="ml-5 p-2 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] text-slate-800 overflow-x-auto">
+                    {t.sql}
+                  </pre>
                 )}
               </div>
-              {t.detail && <p className="text-[11px] text-slate-500 pl-5">{t.detail}</p>}
-              {t.sql && (
-                <pre className="ml-5 p-2 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] text-slate-800 overflow-x-auto">
-                  {t.sql}
-                </pre>
-              )}
+            );
+          })}
+
+          {!message.isStreaming && message.usage && message.usage.totalTokens > 0 && (
+            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
+              <span>本轮模型消耗统计</span>
+              <span>
+                总计{' '}
+                <strong className="font-mono font-semibold text-slate-800">
+                  {message.usage.totalTokens.toLocaleString('zh-CN')}
+                </strong>{' '}
+                tokens（输入 {message.usage.promptTokens.toLocaleString('zh-CN')} · 输出{' '}
+                {message.usage.completionTokens.toLocaleString('zh-CN')}）
+              </span>
             </div>
-          ))}
+          )}
         </div>
       )}
     </div>
   );
 }
 
-const MARKDOWN_COMPONENTS = {
-  h1: ({ children }: { children?: React.ReactNode }) => (
-    <h3 className="text-base font-semibold text-slate-900 mt-3 mb-1.5">{children}</h3>
-  ),
-  h2: ({ children }: { children?: React.ReactNode }) => (
-    <h4 className="text-sm font-semibold text-slate-900 mt-3 mb-1">{children}</h4>
-  ),
-  h3: ({ children }: { children?: React.ReactNode }) => (
-    <h5 className="text-sm font-semibold text-slate-800 mt-2.5 mb-1">{children}</h5>
-  ),
-  p: ({ children }: { children?: React.ReactNode }) => (
-    <p className="leading-relaxed">{children}</p>
-  ),
-  ul: ({ children }: { children?: React.ReactNode }) => (
-    <ul className="list-disc pl-5 space-y-1 text-slate-700">{children}</ul>
-  ),
-  ol: ({ children }: { children?: React.ReactNode }) => (
-    <ol className="list-decimal pl-5 space-y-1 text-slate-700">{children}</ol>
-  ),
-  strong: ({ children }: { children?: React.ReactNode }) => (
-    <strong className="font-semibold text-slate-900">{children}</strong>
-  ),
-  code: ({ children }: { children?: React.ReactNode }) => (
-    <code className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono text-xs">
-      {children}
-    </code>
-  ),
-  table: ({ children }: { children?: React.ReactNode }) => (
-    <div className="overflow-x-auto my-2 rounded-lg border border-slate-200">
-      <table className="w-full text-xs text-left border-collapse">{children}</table>
-    </div>
-  ),
-  th: ({ children }: { children?: React.ReactNode }) => (
-    <th className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
-      {children}
-    </th>
-  ),
-  td: ({ children }: { children?: React.ReactNode }) => (
-    <td className="px-3 py-2 border-b border-slate-100 text-slate-700 tabular-nums">
-      {children}
-    </td>
-  ),
-};
+function getBaseMarkdownComponents(fontSize: ChatFontSize) {
+  const scale = CHAT_FONT_SCALE[fontSize];
+  return {
+    h1: ({ children }: { children?: React.ReactNode }) => (
+      <h3 className={`${scale.h1} font-semibold text-slate-900 mt-3 mb-1.5`}>{children}</h3>
+    ),
+    h2: ({ children }: { children?: React.ReactNode }) => (
+      <h4 className={`${scale.h2} font-semibold text-slate-900 mt-2.5 mb-1`}>{children}</h4>
+    ),
+    h3: ({ children }: { children?: React.ReactNode }) => (
+      <h5 className={`${scale.h3} font-semibold text-slate-800 mt-2 mb-1`}>{children}</h5>
+    ),
+    p: ({ children }: { children?: React.ReactNode }) => (
+      <p className="leading-relaxed">{children}</p>
+    ),
+    ul: ({ children }: { children?: React.ReactNode }) => (
+      <ul className="list-disc pl-5 space-y-1 text-slate-700">{children}</ul>
+    ),
+    ol: ({ children }: { children?: React.ReactNode }) => (
+      <ol className="list-decimal pl-5 space-y-1 text-slate-700">{children}</ol>
+    ),
+    strong: ({ children }: { children?: React.ReactNode }) => (
+      <strong className="font-semibold text-slate-900">{children}</strong>
+    ),
+    code: ({ children }: { children?: React.ReactNode }) => (
+      <code className={`px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono ${scale.code}`}>
+        {children}
+      </code>
+    ),
+    table: ({ children }: { children?: React.ReactNode }) => (
+      <div className="overflow-x-auto my-2 rounded-lg border border-slate-200">
+        <table className={`w-full ${scale.table} text-left border-collapse`}>{children}</table>
+      </div>
+    ),
+    th: ({ children }: { children?: React.ReactNode }) => (
+      <th className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
+        {children}
+      </th>
+    ),
+    td: ({ children }: { children?: React.ReactNode }) => (
+      <td className="px-3 py-2 border-b border-slate-100 text-slate-700 tabular-nums">
+        {children}
+      </td>
+    ),
+  };
+}
 
 const INLINE_VISUAL_LANGS = new Set([
   'chart',
+  'chart-json',
   'kpi',
   'metrics',
   'a2ui',
@@ -367,9 +501,103 @@ const INLINE_VISUAL_LANGS = new Set([
   'json',
 ]);
 
-function buildMarkdownComponents(isStreaming: boolean) {
+function looksLikeInlineVisualJson(rawCode: string): boolean {
+  const t = rawCode.trim();
+  if (!t.startsWith('{') && !t.startsWith('[')) return false;
+  return (
+    /"(?:chartType|dataJson|rowsJson|components|items|linkField|summary)"\s*:/.test(t) ||
+    /"kind"\s*:\s*"(?:chart|table|metric_grid|insight|composite)"/.test(t)
+  );
+}
+
+function SuggestionDropdownButton({
+  suggestions,
+  disabled,
+  onSelect,
+}: {
+  suggestions: string[];
+  disabled: boolean;
+  onSelect: (suggestion: string) => void;
+}) {
+  const [open, setOpen] = useState(false);
+  const wrapRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    const onDocClick = (e: MouseEvent) => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
+        setOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false);
+    };
+    document.addEventListener('mousedown', onDocClick);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDocClick);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [open]);
+
+  if (suggestions.length === 0) return null;
+
+  return (
+    <div ref={wrapRef} className="relative inline-block">
+      <button
+        type="button"
+        disabled={disabled}
+        onClick={() => setOpen((v) => !v)}
+        title="查看推荐追问建议"
+        aria-label="推荐追问建议"
+        aria-expanded={open}
+        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs transition-colors disabled:opacity-50 ${
+          open
+            ? 'border-blue-300 bg-blue-50/70 text-blue-700'
+            : 'border-slate-200 bg-white text-slate-500 hover:text-slate-900 hover:bg-slate-50'
+        }`}
+      >
+        <Lightbulb className="w-3.5 h-3.5" strokeWidth={1.5} />
+        <ChevronDown
+          className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`}
+          strokeWidth={1.5}
+        />
+      </button>
+
+      {open && (
+        <div className="absolute left-0 bottom-full mb-1.5 z-30 w-[min(380px,82vw)] rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 space-y-1">
+          <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
+            推荐下一步追问
+          </div>
+          {suggestions.map((sug, idx) => (
+            <button
+              key={idx}
+              type="button"
+              disabled={disabled}
+              onClick={() => {
+                setOpen(false);
+                onSelect(sug);
+              }}
+              className="w-full group flex items-start justify-between gap-2.5 text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/70 text-xs text-slate-700 hover:text-slate-900 transition-colors"
+            >
+              <span className="leading-relaxed">{sug}</span>
+              <CornerDownLeft
+                className="w-3.5 h-3.5 text-slate-300 group-hover:text-blue-600 shrink-0 mt-0.5"
+                strokeWidth={1.5}
+              />
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
+function buildMarkdownComponents(isStreaming: boolean, fontSize: ChatFontSize) {
+  const base = getBaseMarkdownComponents(fontSize);
+  const scale = CHAT_FONT_SCALE[fontSize];
   return {
-    ...MARKDOWN_COMPONENTS,
+    ...base,
     pre: ({ children }: { children?: React.ReactNode }) => {
       const childArray = React.Children.toArray(children);
       const firstChild = childArray[0];
@@ -378,21 +606,23 @@ function buildMarkdownComponents(isStreaming: boolean) {
         const className = props.className || '';
         const match = /language-([a-zA-Z0-9_-]+)/.exec(className);
         const lang = match?.[1]?.toLowerCase();
-        if (lang && INLINE_VISUAL_LANGS.has(lang)) {
-          const rawCode = Array.isArray(props.children)
-            ? props.children.join('')
-            : String(props.children ?? '');
+        const rawCode = Array.isArray(props.children)
+          ? props.children.join('')
+          : String(props.children ?? '');
+        const cleanCode = rawCode.replace(/\n$/, '');
+
+        if ((lang && INLINE_VISUAL_LANGS.has(lang)) || (!lang && looksLikeInlineVisualJson(cleanCode))) {
           return (
             <InlineVisualCodeBlock
-              lang={lang}
-              code={rawCode.replace(/\n$/, '')}
+              lang={lang || 'json'}
+              code={cleanCode}
               isStreaming={isStreaming}
             />
           );
         }
       }
       return (
-        <pre className="my-2 p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-800 overflow-x-auto">
+        <pre className={`my-2 p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono ${scale.code} text-slate-800 overflow-x-auto`}>
           {children}
         </pre>
       );
@@ -402,15 +632,18 @@ function buildMarkdownComponents(isStreaming: boolean) {
 
 function InlineMessageBody({
   message,
+  fontSize,
   onDrillDown,
 }: {
   message: ChatMessage;
+  fontSize: ChatFontSize;
   onDrillDown: (prompt: string) => void;
 }) {
   const markdownComponents = React.useMemo(
-    () => buildMarkdownComponents(Boolean(message.isStreaming)),
-    [message.isStreaming]
+    () => buildMarkdownComponents(Boolean(message.isStreaming), fontSize),
+    [message.isStreaming, fontSize]
   );
+  const scale = CHAT_FONT_SCALE[fontSize];
   const allComponents: A2UIComponent[] = (message.surfaces || []).flatMap(
     (s) => s.components
   );
@@ -497,7 +730,7 @@ function InlineMessageBody({
           ) : (
             <div
               key={`seg_md_${idx}`}
-              className="text-[15px] text-slate-800 leading-relaxed space-y-2.5"
+              className={`${scale.body} text-slate-800 leading-relaxed space-y-2`}
             >
               <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
                 {seg.text}
@@ -640,6 +873,7 @@ export default function App() {
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [usageStats, setUsageStats] = useState<GlobalUsageStats>(loadInitialUsageStats);
   const [userMemoryNote, setUserMemoryNote] = useState<string>(loadInitialUserMemory);
+  const [chatFontSize, setChatFontSize] = useState<ChatFontSize>(loadInitialChatFontSize);
 
   const [skills, setSkills] = useState<SkillDefinition[]>([]);
   const [skillTemplates, setSkillTemplates] = useState<SkillTemplate[]>([]);
@@ -647,6 +881,10 @@ export default function App() {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const composerWrapperRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+  const [composerSpacerHeight, setComposerSpacerHeight] = useState(148);
 
   const activeSession = useMemo(
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
@@ -657,6 +895,16 @@ export default function App() {
   const workbook = activeSession?.workbook || null;
   const documents = activeSession?.documents || [];
   const contextConfig = activeSession?.contextConfig || DEFAULT_CONTEXT_CONFIG;
+
+  const topRecommendedSuggestion = useMemo(() => {
+    for (let i = messages.length - 1; i >= 0; i--) {
+      const m = messages[i];
+      if (m.role === 'assistant' && !m.isStreaming && m.suggestions && m.suggestions.length > 0) {
+        return m.suggestions[0];
+      }
+    }
+    return '';
+  }, [messages]);
 
   useEffect(() => {
     try {
@@ -787,8 +1035,43 @@ export default function App() {
     refreshTools();
   }, [refreshSkills, refreshTools]);
 
+  // Measure floating composer height dynamically across window resize, mobile keyboards, attachments & multiline input
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    const el = composerWrapperRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      const h = el.getBoundingClientRect().height;
+      if (h > 0) {
+        setComposerSpacerHeight(Math.ceil(h) + 20);
+      }
+    };
+
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [workbook, documents.length, input, isStreaming, messages.length]);
+
+  // Auto-resize textarea smoothly to content height
+  useEffect(() => {
+    const ta = textareaRef.current;
+    if (!ta) return;
+    ta.style.height = 'auto';
+    ta.style.height = `${Math.min(144, Math.max(36, ta.scrollHeight))}px`;
+  }, [input, topRecommendedSuggestion]);
+
+  useEffect(() => {
+    const sc = scrollContainerRef.current;
+    if (sc) {
+      sc.scrollTo({ top: sc.scrollHeight, behavior: 'smooth' });
+    } else {
+      messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+    }
   }, [messages.length, isStreaming]);
 
   // Lazy-hydrate sample session if it has sampleKey and no workbook loaded yet
@@ -845,6 +1128,15 @@ export default function App() {
     setUserMemoryNote(note);
     try {
       localStorage.setItem(USER_MEMORY_STORAGE_KEY, note);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleChangeChatFontSize = (size: ChatFontSize) => {
+    setChatFontSize(size);
+    try {
+      localStorage.setItem(FONT_SIZE_STORAGE_KEY, size);
     } catch {
       // Ignore
     }
@@ -1217,21 +1509,122 @@ export default function App() {
             continue;
           }
 
-          if (event.type === 'route') {
-            const trace: ChatTraceItem = {
-              id: `tr_route_${Date.now()}`,
-              kind: 'route',
-              label: `小模型路由: ${INTENT_LABELS[event.intent]} (${event.modelId})`,
-              detail: event.reason,
-            };
+          if (event.type === 'step') {
+            const traceId = event.traceId || `tr_step_${event.step}_${Date.now()}`;
+            const kind: ChatTraceItem['kind'] = event.phase === 'route' ? 'route' : 'model';
+            updateAssistant((m) => {
+              const existing = m.traces || [];
+              const idx = existing.findIndex((t) => t.id === traceId);
+              const nextItem: ChatTraceItem = {
+                id: traceId,
+                kind,
+                label: event.status,
+                status: 'running',
+                modelId: event.modelId,
+              };
+              const nextTraces =
+                idx >= 0
+                  ? existing.map((t, i) => (i === idx ? { ...t, ...nextItem } : t))
+                  : [...existing, nextItem];
+              return {
+                ...m,
+                liveStatus: event.status,
+                activeModel: event.modelId || m.activeModel,
+                traces: nextTraces,
+              };
+            });
+          } else if (event.type === 'step_done') {
+            updateAssistant((m) => {
+              const nextTraces = (m.traces || []).map((t) =>
+                t.id === event.traceId
+                  ? {
+                      ...t,
+                      label: toCompletedTraceLabel(t.label, true),
+                      status: 'done' as const,
+                      ok: true,
+                      detail: event.detail || t.detail,
+                      durationMs: event.durationMs,
+                      tokens: event.usage?.totalTokens ?? t.tokens,
+                    }
+                  : t
+              );
+              return { ...m, traces: nextTraces };
+            });
+          } else if (event.type === 'route') {
+            const routeDetail = [
+              `编排结果: ${INTENT_LABELS[event.intent]}`,
+              event.matchedSkills?.length ? `命中技能: ${event.matchedSkills.join('、')}` : '',
+              event.reason || '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+
+            updateAssistant((m) => {
+              const existing = m.traces || [];
+              const idx = existing.findIndex((t) => t.id === 'trace_route');
+              const routeTrace: ChatTraceItem = {
+                id: 'trace_route',
+                kind: 'route',
+                label: `路由已完成（${event.modelId}）`,
+                status: 'done',
+                ok: true,
+                modelId: event.modelId,
+                detail: routeDetail,
+                durationMs: event.durationMs,
+                tokens: event.usage?.totalTokens,
+              };
+              const nextTraces =
+                idx >= 0
+                  ? existing.map((t, i) => (i === idx ? routeTrace : t))
+                  : [routeTrace, ...existing];
+
+              return {
+                ...m,
+                intent: event.intent,
+                matchedSkills: event.matchedSkills,
+                activeTier: event.tier,
+                activeProvider: event.provider,
+                activeModel: event.modelId,
+                liveStatus: `正在编排 ${INTENT_LABELS[event.intent]}（${event.modelId}）`,
+                traces: nextTraces,
+              };
+            });
+          } else if (event.type === 'tool_call') {
+            const isSkillTool =
+              event.tool === 'install_skill' ||
+              event.tool === 'import_skills_sh' ||
+              event.tool === 'update_skill';
+            const kind: ChatTraceItem['kind'] =
+              event.tool === 'web_search'
+                ? 'search'
+                : event.tool === 'create_artifact'
+                  ? 'artifact'
+                  : isSkillTool
+                    ? 'skill'
+                    : event.tool === 'emit_report_ui'
+                      ? 'model'
+                      : 'sql';
+            const traceId =
+              event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
+            const rawLabel = event.purpose || `正在执行 ${event.tool}`;
+            const isSyncUiEmit = event.tool === 'emit_report_ui';
+            const label = isSyncUiEmit ? toCompletedTraceLabel(rawLabel, true) : rawLabel;
+
             updateAssistant((m) => ({
               ...m,
-              intent: event.intent,
-              matchedSkills: event.matchedSkills,
-              activeTier: event.tier,
-              activeProvider: event.provider,
-              activeModel: event.modelId,
-              traces: [...(m.traces || []), trace],
+              liveStatus: rawLabel,
+              traces: [
+                ...(m.traces || []),
+                {
+                  id: traceId,
+                  kind,
+                  label,
+                  status: isSyncUiEmit ? 'done' : 'running',
+                  ok: isSyncUiEmit ? true : undefined,
+                  modelId: event.modelId,
+                  sql: event.sql,
+                },
+              ],
             }));
           } else if (event.type === 'tool_result') {
             const isSkillTool =
@@ -1246,18 +1639,18 @@ export default function App() {
                   : isSkillTool
                     ? 'skill'
                     : 'sql';
-            const label =
+            const fallbackLabel =
               event.tool === 'web_search'
                 ? event.ok
-                  ? '联网检索完成'
+                  ? '联网检索已完成'
                   : `检索失败: ${event.error || ''}`
                 : event.tool === 'create_artifact'
                   ? event.ok
-                    ? '生成可下载文件'
+                    ? '生成可下载文件已完成'
                     : `文件生成失败: ${event.error || ''}`
                   : event.tool === 'import_skills_sh'
                     ? event.ok
-                      ? 'skills.sh 导入成功'
+                      ? 'skills.sh 导入已完成'
                       : `导入失败: ${event.error || ''}`
                     : event.tool === 'update_skill'
                       ? event.ok
@@ -1265,31 +1658,62 @@ export default function App() {
                         : `调整失败: ${event.error || ''}`
                       : event.tool === 'install_skill'
                         ? event.ok
-                          ? '自主创建 Skill 成功'
+                          ? '自主创建 Skill 已完成'
                           : `Skill 创建失败: ${event.error || ''}`
                         : event.ok
-                          ? 'SQL 查询成功'
-                          : `SQL 执行报错: ${event.error || ''}`;
+                          ? 'SQL 查询已完成'
+                          : `SQL 执行失败: ${event.error || ''}`;
 
-            const trace: ChatTraceItem = {
-              id: `tr_${kind}_${Date.now()}_${Math.random()}`,
-              kind,
-              label,
-              detail: event.detail || event.error,
-              sql: event.sql,
-              ok: event.ok,
-              durationMs: event.durationMs,
-              rowCount: event.rowCount,
-            };
-            updateAssistant((m) => ({
-              ...m,
-              traces: [...(m.traces || []), trace],
-            }));
+            updateAssistant((m) => {
+              const existing = m.traces || [];
+              const idx = event.traceId
+                ? existing.findIndex((t) => t.id === event.traceId)
+                : -1;
+              if (idx >= 0) {
+                const prev = existing[idx];
+                const updated: ChatTraceItem = {
+                  ...prev,
+                  label: toCompletedTraceLabel(prev.label, event.ok),
+                  status: event.ok ? 'done' : 'error',
+                  ok: event.ok,
+                  detail: event.detail || event.error || prev.detail,
+                  sql: event.sql || prev.sql,
+                  durationMs: event.durationMs,
+                  rowCount: event.rowCount,
+                  tokens: event.usage?.totalTokens ?? prev.tokens,
+                };
+                return {
+                  ...m,
+                  traces: existing.map((t, i) => (i === idx ? updated : t)),
+                };
+              }
+
+              const trace: ChatTraceItem = {
+                id: event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`,
+                kind,
+                label: fallbackLabel,
+                status: event.ok ? 'done' : 'error',
+                detail: event.detail || event.error,
+                sql: event.sql,
+                ok: event.ok,
+                durationMs: event.durationMs,
+                rowCount: event.rowCount,
+                tokens: event.usage?.totalTokens,
+              };
+              return {
+                ...m,
+                traces: [...existing, trace],
+              };
+            });
           } else if (event.type === 'escalation') {
+            const liveLabel = `正在升级强模型接管（${event.toModel}）`;
             const trace: ChatTraceItem = {
               id: `tr_esc_${Date.now()}`,
               kind: 'escalation',
-              label: `熔断升级: ${event.fromModel} -> ${event.toModel}`,
+              label: `升级强模型接管已完成（${event.toModel}）`,
+              status: 'done',
+              ok: true,
+              modelId: event.toModel,
               detail: event.handoffSummary,
             };
             updateAssistant((m) => ({
@@ -1298,6 +1722,7 @@ export default function App() {
               activeTier: 'escalation',
               activeProvider: event.toProvider,
               activeModel: event.toModel,
+              liveStatus: liveLabel,
               traces: [...(m.traces || []), trace],
             }));
           } else if (event.type === 'text_delta') {
@@ -1336,10 +1761,21 @@ export default function App() {
             updateAssistant((m) => ({
               ...m,
               isStreaming: false,
+              liveStatus: undefined,
               escalated: event.escalated,
               activeProvider: event.activeProvider,
               activeModel: event.activeModel,
               usage: event.usage,
+              traces: (m.traces || []).map((t) =>
+                t.status === 'running'
+                  ? {
+                      ...t,
+                      label: toCompletedTraceLabel(t.label, t.ok ?? true),
+                      status: 'done',
+                      ok: t.ok ?? true,
+                    }
+                  : t
+              ),
             }));
             if (event.usage) {
               recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
@@ -1348,13 +1784,38 @@ export default function App() {
             updateAssistant((m) => ({
               ...m,
               isStreaming: false,
+              liveStatus: undefined,
               error: event.message,
+              traces: (m.traces || []).map((t) =>
+                t.status === 'running'
+                  ? {
+                      ...t,
+                      label: toCompletedTraceLabel(t.label, false),
+                      status: 'error',
+                      ok: false,
+                    }
+                  : t
+              ),
             }));
           }
         }
       }
 
-      updateAssistant((m) => ({ ...m, isStreaming: false }));
+      updateAssistant((m) => ({
+        ...m,
+        isStreaming: false,
+        liveStatus: undefined,
+        traces: (m.traces || []).map((t) =>
+          t.status === 'running'
+            ? {
+                ...t,
+                label: toCompletedTraceLabel(t.label, t.ok ?? true),
+                status: 'done',
+                ok: t.ok ?? true,
+              }
+            : t
+        ),
+      }));
       maybeAutoSummarizeTitle(session, trimmed, finalReplyText);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '流式处理中断';
@@ -1444,7 +1905,7 @@ export default function App() {
       )}
 
       {/* Right Column: Full-height Conversation Desktop */}
-      <main className="flex-1 flex flex-col min-w-0 bg-white relative">
+      <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
         {/* Session Title Header Bar (h-12 aligned identically with Left Sidebar Top Row) */}
         <div className="h-12 shrink-0 px-4 border-b border-slate-200 bg-white flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -1576,8 +2037,12 @@ export default function App() {
           </div>
         )}
 
-        {/* Conversation Scroll Viewport */}
-        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+        {/* Conversation Scroll Viewport (bottom padding dynamically reserved for floating composer) */}
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6"
+          style={{ paddingBottom: `${composerSpacerHeight}px` }}
+        >
           <div className="mx-auto max-w-[900px] space-y-6">
             {isLoadingSample && messages.length === 0 ? (
               <div className="py-20 flex items-center justify-center gap-2.5 text-sm text-slate-500">
@@ -1721,13 +2186,15 @@ export default function App() {
                             ))}
                           </div>
                         )}
-                        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 leading-relaxed whitespace-pre-wrap">
+                        <div
+                          className={`rounded-2xl bg-[#EEF3FB] border border-blue-100/80 px-4 py-2.5 ${CHAT_FONT_SCALE[chatFontSize].body} text-slate-900 leading-relaxed whitespace-pre-wrap`}
+                        >
                           {msg.content}
                         </div>
                       </div>
                     </div>
                   ) : (
-                    <div className="rounded-xl border border-slate-200 bg-white p-5">
+                    <div className="py-1">
                       <TraceAccordion message={msg} />
 
                       {msg.escalated && (
@@ -1775,14 +2242,16 @@ export default function App() {
                               strokeWidth={1.5}
                             />
                             <span>
-                              正在通过小模型路由器匹配 Skill 并执行推理（
-                              {msg.activeModel || settings.lightweight.modelId}）...
+                              {msg.liveStatus ||
+                                `正在路由（${msg.activeModel || settings.lightweight.modelId}）`}
+                              ...
                             </span>
                           </div>
                         )}
 
                       <InlineMessageBody
                         message={msg}
+                        fontSize={chatFontSize}
                         onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
                       />
 
@@ -1828,27 +2297,12 @@ export default function App() {
                       )}
 
                       {!msg.isStreaming && msg.suggestions && msg.suggestions.length > 0 && (
-                        <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-2">
-                          <div className="text-xs font-semibold text-slate-500">
-                            下一步建议（点击继续流式追问）
-                          </div>
-                          <div className="flex flex-col gap-1.5">
-                            {msg.suggestions.map((sug, idx) => (
-                              <button
-                                key={idx}
-                                type="button"
-                                disabled={isStreaming}
-                                onClick={() => handleSendMessage(sug)}
-                                className="group flex items-center justify-between gap-3 text-left px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/50 hover:bg-blue-50/50 hover:border-blue-300 transition-colors text-xs text-slate-700 hover:text-slate-900 disabled:opacity-50"
-                              >
-                                <span>{sug}</span>
-                                <CornerDownLeft
-                                  className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 shrink-0"
-                                  strokeWidth={1.5}
-                                />
-                              </button>
-                            ))}
-                          </div>
+                        <div className="mt-3 flex items-center gap-2">
+                          <SuggestionDropdownButton
+                            suggestions={msg.suggestions}
+                            disabled={isStreaming}
+                            onSelect={(sug) => handleSendMessage(sug)}
+                          />
                         </div>
                       )}
                     </div>
@@ -1860,10 +2314,13 @@ export default function App() {
           </div>
         </div>
 
-        {/* Composer Bar with integrated '+' upload trigger inside input */}
-        <div className="shrink-0 border-t border-slate-200 bg-white px-4 sm:px-6 py-3">
-          <div className="mx-auto max-w-[900px]">
-            <div className="rounded-xl border border-slate-300 bg-white px-3 py-2 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15 transition-shadow">
+        {/* Floating Composer Bar at bottom with live-measured clearance */}
+        <div
+          ref={composerWrapperRef}
+          className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 sm:px-6 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4 bg-gradient-to-t from-white via-white/95 to-transparent"
+        >
+          <div className="mx-auto max-w-[900px] pointer-events-auto">
+            <div className="rounded-2xl border border-slate-200/95 bg-white/95 backdrop-blur-md shadow-[0_10px_32px_rgba(15,23,42,0.08)] px-3 py-2.5 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15 transition-shadow">
               {(workbook || documents.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2 pb-2 mb-1.5 border-b border-slate-100">
                   {workbook && (
@@ -1935,37 +2392,74 @@ export default function App() {
                 </button>
 
                 <textarea
+                  ref={textareaRef}
                   rows={1}
                   value={input}
                   onChange={(e) => setInput(e.target.value)}
                   onKeyDown={(e) => {
+                    if (e.key === 'Tab' && !input && topRecommendedSuggestion && !isStreaming) {
+                      e.preventDefault();
+                      setInput(topRecommendedSuggestion);
+                      requestAnimationFrame(() => {
+                        const el = textareaRef.current;
+                        if (el) {
+                          el.selectionStart = el.value.length;
+                          el.selectionEnd = el.value.length;
+                        }
+                      });
+                      return;
+                    }
                     if (e.key === 'Enter' && !e.shiftKey) {
                       e.preventDefault();
                       handleSendMessage();
                     }
                   }}
                   placeholder={
-                    workbook
-                      ? `向 ${workbook.fileName} 提问，或输入任意任务（搜新闻、做 PPT/Word/HTML、skills.sh 导入）...`
-                      : documents.length > 0
-                        ? `基于已上传文档提问，或搜索新闻、生成 MD/HTML/PPTX/DOCX...`
-                        : '输入任意问题、搜索新闻、生成文档、导入/创建 Skill，或点击左侧「+」附加文件...'
+                    topRecommendedSuggestion
+                      ? topRecommendedSuggestion
+                      : workbook
+                        ? `向 ${workbook.fileName} 提问，或输入任意任务（搜新闻、做 PPT/Word/HTML、skills.sh 导入）...`
+                        : documents.length > 0
+                          ? `基于已上传文档提问，或搜索新闻、生成 MD/HTML/PPTX/DOCX...`
+                          : '输入任意问题、搜索新闻、生成文档、导入/创建 Skill，或点击左侧「+」附加文件...'
                   }
-                  className="flex-1 resize-none bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none max-h-36 py-1.5"
+                  className={`flex-1 resize-none bg-transparent ${CHAT_FONT_SCALE[chatFontSize].body} text-slate-900 placeholder:text-slate-400 focus:outline-none max-h-36 py-1.5 leading-relaxed`}
                 />
+
+                {!input && topRecommendedSuggestion && !isStreaming && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setInput(topRecommendedSuggestion);
+                      requestAnimationFrame(() => {
+                        const el = textareaRef.current;
+                        if (el) {
+                          el.focus();
+                          el.selectionStart = el.value.length;
+                          el.selectionEnd = el.value.length;
+                        }
+                      });
+                    }}
+                    title="采纳推荐建议并编辑（桌面端也可按 Tab 键）"
+                    aria-label="采纳推荐建议并编辑"
+                    className="inline-flex items-center justify-center w-7 h-7 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-slate-500 hover:text-slate-900 transition-colors shrink-0 mb-0.5"
+                  >
+                    <PenLine className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </button>
+                )}
 
                 <button
                   type="button"
                   disabled={!input.trim() || isStreaming}
                   onClick={() => handleSendMessage()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
                 >
                   {isStreaming ? (
                     <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
                   ) : (
                     <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
                   )}
-                  <span>发送</span>
+                  <span className="hidden sm:inline">发送</span>
                 </button>
               </div>
             </div>
@@ -2075,8 +2569,10 @@ export default function App() {
         usageStats={usageStats}
         currentSessionUsage={activeSession?.tokenUsage}
         userMemoryNote={userMemoryNote}
+        chatFontSize={chatFontSize}
         onClose={() => setUserModalOpen(false)}
         onSaveMemoryNote={handleSaveUserMemory}
+        onChangeChatFontSize={handleChangeChatFontSize}
         onResetUsage={() => setUsageStats(EMPTY_USAGE_STATS)}
       />
     </div>

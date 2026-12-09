@@ -8,25 +8,36 @@ import {
   User,
   X,
 } from 'lucide-react';
-import type { GlobalUsageStats, TokenUsage } from '../shared/types';
+import type { ChatFontSize, GlobalUsageStats, TokenUsage } from '../shared/types';
 
 interface UserProfileModalProps {
   open: boolean;
   usageStats: GlobalUsageStats;
   currentSessionUsage?: TokenUsage;
   userMemoryNote: string;
+  chatFontSize: ChatFontSize;
   onClose: () => void;
   onSaveMemoryNote: (note: string) => void;
+  onChangeChatFontSize: (size: ChatFontSize) => void;
   onResetUsage: () => void;
 }
+
+const FONT_SIZE_OPTIONS: { value: ChatFontSize; label: string; sample: string }[] = [
+  { value: 'xs', label: '极小 · 12px', sample: '高密度信息阅读' },
+  { value: 'sm', label: '紧凑 · 13px（默认）', sample: '清晰平衡推荐' },
+  { value: 'base', label: '标准 · 14px', sample: '常规舒适阅读' },
+  { value: 'lg', label: '宽松 · 15px', sample: '大字号清晰展示' },
+];
 
 export function UserProfileModal({
   open,
   usageStats,
   currentSessionUsage,
   userMemoryNote,
+  chatFontSize,
   onClose,
   onSaveMemoryNote,
+  onChangeChatFontSize,
   onResetUsage,
 }: UserProfileModalProps) {
   const [tab, setTab] = useState<'usage' | 'memory' | 'account'>('usage');
@@ -216,44 +227,77 @@ export function UserProfileModal({
           )}
 
           {tab === 'memory' && (
-            <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-              <div className="flex items-start gap-2.5">
-                <SlidersHorizontal
-                  className="w-4 h-4 text-blue-600 shrink-0 mt-0.5"
-                  strokeWidth={1.5}
-                />
-                <div>
-                  <h3 className="text-xs font-semibold text-slate-900">
-                    全局用户记忆与个性化偏好
-                  </h3>
-                  <p className="text-[11px] text-slate-500 mt-0.5">
-                    在此填写你的身份背景、常用行业术语或输出风格，所有新建会话与 Agent 路由都会自动参考。
-                  </p>
+            <div className="space-y-4">
+              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <h3 className="text-xs font-semibold text-slate-900">会话内容字体大小</h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      调整对话正文、提问气泡与输入框的显示字号，立即生效并本地保存。
+                    </p>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+                  {FONT_SIZE_OPTIONS.map((opt) => {
+                    const active = chatFontSize === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        onClick={() => onChangeChatFontSize(opt.value)}
+                        className={`text-left rounded-lg border px-3 py-2 transition-colors ${
+                          active
+                            ? 'border-blue-600 bg-blue-50/70 text-blue-900'
+                            : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                        }`}
+                      >
+                        <div className="text-xs font-semibold">{opt.label}</div>
+                        <div className="text-[11px] text-slate-500 mt-0.5">{opt.sample}</div>
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
 
-              <textarea
-                rows={5}
-                value={memoryDraft}
-                onChange={(e) => setMemoryDraft(e.target.value)}
-                placeholder="例如：我是产品与数据分析负责人，日常偏好结论先行 + 要点分条 + 必要时直接输出可执行 SQL 或 Markdown 简报。"
-                className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
-              />
+              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex items-start gap-2.5">
+                  <SlidersHorizontal
+                    className="w-4 h-4 text-blue-600 shrink-0 mt-0.5"
+                    strokeWidth={1.5}
+                  />
+                  <div>
+                    <h3 className="text-xs font-semibold text-slate-900">
+                      全局用户记忆与个性化偏好
+                    </h3>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      在此填写你的身份背景、常用行业术语或输出风格，所有新建会话与 Agent 路由都会自动参考。
+                    </p>
+                  </div>
+                </div>
 
-              <div className="flex items-center justify-between">
-                <span className="text-[11px] text-emerald-700">
-                  {savedFlag ? '已保存并应用到工作台全局上下文' : ''}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSaveMemoryNote(memoryDraft);
-                    setSavedFlag(true);
-                  }}
-                  className="px-4 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
-                >
-                  保存个性化记忆
-                </button>
+                <textarea
+                  rows={5}
+                  value={memoryDraft}
+                  onChange={(e) => setMemoryDraft(e.target.value)}
+                  placeholder="例如：我是产品与数据分析负责人，日常偏好结论先行 + 要点分条 + 必要时直接输出可执行 SQL 或 Markdown 简报。"
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] text-emerald-700">
+                    {savedFlag ? '已保存并应用到工作台全局上下文' : ''}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onSaveMemoryNote(memoryDraft);
+                      setSavedFlag(true);
+                    }}
+                    className="px-4 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
+                  >
+                    保存个性化记忆
+                  </button>
+                </div>
               </div>
             </div>
           )}

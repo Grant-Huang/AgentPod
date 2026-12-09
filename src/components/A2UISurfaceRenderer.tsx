@@ -1,4 +1,6 @@
 import React, { createContext, useContext, useState } from 'react';
+import ReactMarkdown from 'react-markdown';
+import remarkGfm from 'remark-gfm';
 import {
   Area,
   AreaChart,
@@ -6,11 +8,17 @@ import {
   BarChart,
   CartesianGrid,
   Cell,
+  ComposedChart,
   Legend,
   Line,
   LineChart,
   Pie,
   PieChart,
+  PolarAngleAxis,
+  PolarGrid,
+  PolarRadiusAxis,
+  Radar,
+  RadarChart,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
@@ -245,6 +253,85 @@ function HorizontalBarList({
   );
 }
 
+function FunnelChartList({
+  data,
+  xKey,
+  valueKey,
+  seriesName,
+  color,
+  title,
+  linkingEnabled = false,
+}: {
+  data: Record<string, string | number>[];
+  xKey: string;
+  valueKey: string;
+  seriesName: string;
+  color: string;
+  title: string;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const values = data.map((d) => Math.max(0, Number(d[valueKey]) || 0));
+  const topVal = Math.max(values[0] || 0, ...values, 1);
+
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center justify-between text-[11px] text-slate-400 px-0.5">
+        <span>{linkingEnabled ? '阶段漏斗（点击阶段可联动）' : `${xKey} 阶段`}</span>
+        <span>{seriesName} · 整体/上步转化率</span>
+      </div>
+      <div className="space-y-2">
+        {data.slice(0, 8).map((row, idx) => {
+          const val = Math.max(0, Number(row[valueKey]) || 0);
+          const prevVal = idx > 0 ? Math.max(0, Number(data[idx - 1][valueKey]) || 0) : val;
+          const widthPct = Math.max(12, Math.min(100, (val / topVal) * 100));
+          const overallRate = ((val / topVal) * 100).toFixed(1);
+          const stepRate = idx > 0 && prevVal > 0 ? ((val / prevVal) * 100).toFixed(1) : '100.0';
+          const label = String(row[xKey] ?? `阶段 ${idx + 1}`);
+          const isSelected = linkingEnabled && activeFilter?.value === label;
+          const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+
+          return (
+            <div
+              key={idx}
+              role={linkingEnabled ? 'button' : undefined}
+              tabIndex={linkingEnabled ? 0 : undefined}
+              onClick={linkingEnabled ? () => toggleFilter(xKey, label, title) : undefined}
+              className={`rounded-md px-2 py-1 transition-all ${
+                linkingEnabled ? 'cursor-pointer hover:bg-slate-50' : ''
+              } ${isSelected ? 'bg-blue-50/80 ring-1 ring-blue-300' : ''} ${
+                isDimmed ? 'opacity-40' : 'opacity-100'
+              }`}
+            >
+              <div className="flex items-center justify-between text-xs mb-1 gap-2">
+                <span className="font-medium text-slate-800 truncate">{label}</span>
+                <div className="flex items-center gap-2 font-mono tabular-nums shrink-0">
+                  <span className="font-semibold text-slate-900">
+                    {val.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                  </span>
+                  <span className="text-[11px] text-slate-400">
+                    {idx === 0 ? `${overallRate}%` : `总 ${overallRate}% · 步 ${stepRate}%`}
+                  </span>
+                </div>
+              </div>
+              <div className="h-5 w-full rounded bg-slate-100/80 flex items-center justify-center overflow-hidden">
+                <div
+                  className="h-full rounded transition-all duration-300"
+                  style={{
+                    width: `${widthPct}%`,
+                    backgroundColor: isSelected ? '#1D4ED8' : color,
+                    opacity: Math.max(0.45, 1 - idx * 0.1),
+                  }}
+                />
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
 function ChartCard({
   component,
   compact = false,
@@ -275,6 +362,31 @@ function ChartCard({
       String(row[linkDimension] ?? '') === activeFilter.value ||
       String(row[component.xKey] ?? '') === activeFilter.value
     );
+  };
+
+  const getSeriesColor = (idx: number, declared?: string) => {
+    if (!declared) return SERIES_COLORS[idx % SERIES_COLORS.length];
+    if (idx > 0 && declared === component.series[0]?.color) {
+      return SERIES_COLORS[idx % SERIES_COLORS.length];
+    }
+    return declared;
+  };
+
+  // Detect huge magnitude discrepancy in 2-series bar charts -> automatically upgrade to dual Y-axis
+  const seriesMaxes = component.series.map((s) =>
+    Math.max(...component.data.map((r) => Math.abs(Number(r[s.dataKey]) || 0)), 0)
+  );
+  const autoDualAxis =
+    (chartType === 'bar' || chartType === 'combo') &&
+    component.series.length === 2 &&
+    seriesMaxes[0] > 0 &&
+    seriesMaxes[1] > 0 &&
+    Math.max(seriesMaxes[0], seriesMaxes[1]) / Math.min(seriesMaxes[0], seriesMaxes[1]) >= 8;
+  const useDualAxis = chartType === 'combo' || autoDualAxis;
+
+  const formatShortTick = (val: unknown) => {
+    const s = String(val ?? '');
+    return s.length > 8 ? `${s.slice(0, 7)}…` : s;
   };
 
   return (
@@ -329,28 +441,54 @@ function ChartCard({
             xKey={linkDimension}
             valueKey={primarySeries.dataKey}
             seriesName={primarySeries.name}
-            color={primarySeries.color || SERIES_COLORS[0]}
+            color={getSeriesColor(0, primarySeries.color)}
+            title={component.title}
+            linkingEnabled={canLink}
+          />
+        ) : chartType === 'funnel' && primarySeries ? (
+          <FunnelChartList
+            data={component.data}
+            xKey={linkDimension}
+            valueKey={primarySeries.dataKey}
+            seriesName={primarySeries.name}
+            color={getSeriesColor(0, primarySeries.color)}
             title={component.title}
             linkingEnabled={canLink}
           />
         ) : (
           <div style={{ height: `${chartHeight}px` }} className="w-full">
             <ResponsiveContainer width="100%" height="100%">
-              {chartType === 'bar' ? (
-                <BarChart data={component.data} margin={{ top: 6, right: 10, left: 0, bottom: 2 }}>
+              {chartType === 'combo' ? (
+                <ComposedChart
+                  data={component.data}
+                  margin={{ top: 6, right: useDualAxis ? 8 : 10, left: 0, bottom: 2 }}
+                >
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                   <XAxis
                     dataKey={linkDimension}
+                    interval={0}
+                    tickFormatter={formatShortTick}
                     tick={{ fontSize: 11, fill: '#475569' }}
                     axisLine={{ stroke: '#E2E8F0' }}
                     tickLine={false}
                   />
                   <YAxis
+                    yAxisId="left"
                     tick={{ fontSize: 11, fill: '#475569' }}
                     axisLine={false}
                     tickLine={false}
-                    width={50}
+                    width={48}
                   />
+                  {component.series.length > 1 && (
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      tick={{ fontSize: 11, fill: '#0EA5E9' }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={44}
+                    />
+                  )}
                   <Tooltip
                     contentStyle={{
                       backgroundColor: '#FFFFFF',
@@ -360,34 +498,156 @@ function ChartCard({
                     }}
                   />
                   {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
-                  {component.series.map((s, idx) => (
-                    <Bar
-                      key={s.dataKey}
-                      dataKey={s.dataKey}
-                      name={s.name}
-                      radius={[4, 4, 0, 0]}
-                      maxBarSize={38}
-                      className={canLink ? 'cursor-pointer' : undefined}
-                      onClick={
-                        canLink
-                          ? (entry) => {
-                              const row = (entry?.payload ?? entry) as Record<string, unknown>;
-                              const val = String(row?.[linkDimension] ?? '');
-                              if (val) toggleFilter(linkDimension, val, component.title);
-                            }
-                          : undefined
-                      }
-                    >
-                      {component.data.map((row, rIdx) => (
-                        <Cell
-                          key={`bar_cell_${rIdx}`}
-                          fill={s.color || SERIES_COLORS[idx % SERIES_COLORS.length]}
-                          fillOpacity={isRowHighlighted(row) ? 1 : 0.25}
-                        />
-                      ))}
-                    </Bar>
-                  ))}
+                  {component.series.map((s, idx) => {
+                    const color = getSeriesColor(idx, s.color);
+                    if (idx === 0) {
+                      return (
+                        <Bar
+                          key={s.dataKey}
+                          yAxisId="left"
+                          dataKey={s.dataKey}
+                          name={s.name}
+                          fill={color}
+                          radius={[4, 4, 0, 0]}
+                          maxBarSize={36}
+                          className={canLink ? 'cursor-pointer' : undefined}
+                          onClick={
+                            canLink
+                              ? (entry) => {
+                                  const row = (entry?.payload ?? entry) as Record<string, unknown>;
+                                  const val = String(row?.[linkDimension] ?? '');
+                                  if (val) toggleFilter(linkDimension, val, component.title);
+                                }
+                              : undefined
+                          }
+                        >
+                          {component.data.map((row, rIdx) => (
+                            <Cell
+                              key={`combo_cell_${rIdx}`}
+                              fill={color}
+                              fillOpacity={isRowHighlighted(row) ? 1 : 0.25}
+                            />
+                          ))}
+                        </Bar>
+                      );
+                    }
+                    return (
+                      <Line
+                        key={s.dataKey}
+                        yAxisId={component.series.length > 1 ? 'right' : 'left'}
+                        type="monotone"
+                        dataKey={s.dataKey}
+                        name={s.name}
+                        stroke={color}
+                        strokeWidth={2.2}
+                        dot={{ r: 3.5, fill: color }}
+                        activeDot={{ r: 5.5 }}
+                      />
+                    );
+                  })}
+                </ComposedChart>
+              ) : chartType === 'bar' || chartType === 'stacked_bar' ? (
+                <BarChart
+                  data={component.data}
+                  margin={{ top: 6, right: useDualAxis ? 8 : 10, left: 0, bottom: 2 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey={linkDimension}
+                    interval={0}
+                    tickFormatter={formatShortTick}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    yAxisId="left"
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={48}
+                  />
+                  {useDualAxis && chartType === 'bar' && (
+                    <YAxis
+                      yAxisId="right"
+                      orientation="right"
+                      tick={{ fontSize: 11, fill: '#0EA5E9' }}
+                      axisLine={false}
+                      tickLine={false}
+                      width={44}
+                    />
+                  )}
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      borderColor: '#E2E8F0',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                    }}
+                  />
+                  {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
+                  {component.series.map((s, idx) => {
+                    const color = getSeriesColor(idx, s.color);
+                    return (
+                      <Bar
+                        key={s.dataKey}
+                        yAxisId={useDualAxis && chartType === 'bar' && idx === 1 ? 'right' : 'left'}
+                        stackId={chartType === 'stacked_bar' ? 'stack' : undefined}
+                        dataKey={s.dataKey}
+                        name={s.name}
+                        fill={color}
+                        radius={chartType === 'stacked_bar' ? [0, 0, 0, 0] : [4, 4, 0, 0]}
+                        maxBarSize={38}
+                        className={canLink ? 'cursor-pointer' : undefined}
+                        onClick={
+                          canLink
+                            ? (entry) => {
+                                const row = (entry?.payload ?? entry) as Record<string, unknown>;
+                                const val = String(row?.[linkDimension] ?? '');
+                                if (val) toggleFilter(linkDimension, val, component.title);
+                              }
+                            : undefined
+                        }
+                      >
+                        {component.data.map((row, rIdx) => (
+                          <Cell
+                            key={`bar_cell_${rIdx}`}
+                            fill={color}
+                            fillOpacity={isRowHighlighted(row) ? 1 : 0.25}
+                          />
+                        ))}
+                      </Bar>
+                    );
+                  })}
                 </BarChart>
+              ) : chartType === 'radar' ? (
+                <RadarChart data={component.data} cx="50%" cy="50%" outerRadius="72%">
+                  <PolarGrid stroke="#E2E8F0" />
+                  <PolarAngleAxis dataKey={linkDimension} tick={{ fontSize: 11, fill: '#475569' }} />
+                  <PolarRadiusAxis tick={{ fontSize: 10, fill: '#94A3B8' }} />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      borderColor: '#E2E8F0',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                    }}
+                  />
+                  {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
+                  {component.series.map((s, idx) => {
+                    const color = getSeriesColor(idx, s.color);
+                    return (
+                      <Radar
+                        key={s.dataKey}
+                        name={s.name}
+                        dataKey={s.dataKey}
+                        stroke={color}
+                        fill={color}
+                        fillOpacity={0.18}
+                      />
+                    );
+                  })}
+                </RadarChart>
               ) : chartType === 'line' ? (
                 <LineChart
                   data={component.data}
@@ -406,6 +666,8 @@ function ChartCard({
                   <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                   <XAxis
                     dataKey={linkDimension}
+                    interval={0}
+                    tickFormatter={formatShortTick}
                     tick={{ fontSize: 11, fill: '#475569' }}
                     axisLine={{ stroke: '#E2E8F0' }}
                     tickLine={false}
@@ -880,6 +1142,13 @@ function MetricGridCard({ component }: { component: Extract<A2UIComponent, { kin
   );
 }
 
+function formatInsightMarkdown(raw: string): string {
+  // Break inline numbered clauses like "1. ... 2. ... 3. ..." into separate markdown list lines for crisp readability
+  return raw
+    .replace(/\s+(?=\d+\.\s)/g, '\n')
+    .trim();
+}
+
 function InsightCard({ component }: { component: Extract<A2UIComponent, { kind: 'insight' }> }) {
   const toneMap = {
     info: {
@@ -903,13 +1172,32 @@ function InsightCard({ component }: { component: Extract<A2UIComponent, { kind: 
     <div className={`rounded-lg border p-3.5 h-full ${toneMap.border}`}>
       <div className="flex items-start gap-2.5">
         {toneMap.icon}
-        <div className="min-w-0">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-xs text-slate-500">
             <span className="font-semibold text-slate-900">{component.title}</span>
             <span aria-hidden="true">·</span>
             <span>{toneMap.label}</span>
           </div>
-          <p className="mt-1 text-sm text-slate-700 leading-relaxed">{component.summary}</p>
+          <div className="mt-1.5 text-xs text-slate-700 leading-relaxed space-y-1">
+            <ReactMarkdown
+              remarkPlugins={[remarkGfm]}
+              components={{
+                p: ({ children }) => <p className="leading-relaxed">{children}</p>,
+                ol: ({ children }) => <ol className="list-decimal pl-4 space-y-1">{children}</ol>,
+                ul: ({ children }) => <ul className="list-disc pl-4 space-y-1">{children}</ul>,
+                strong: ({ children }) => (
+                  <strong className="font-semibold text-slate-900">{children}</strong>
+                ),
+                code: ({ children }) => (
+                  <code className="px-1 py-0.5 rounded bg-white/80 border border-slate-200/70 font-mono text-[11px] text-slate-800">
+                    {children}
+                  </code>
+                ),
+              }}
+            >
+              {formatInsightMarkdown(component.summary)}
+            </ReactMarkdown>
+          </div>
         </div>
       </div>
     </div>
@@ -950,23 +1238,55 @@ function CompositeBlockCard({
   );
 }
 
-function getGridColClass(comp: A2UIComponent, forceTwoCol: boolean, neighborIsPairable: boolean): string {
-  if (comp.kind === 'composite' || comp.kind === 'metric_grid' || comp.kind === 'table') {
-    return 'md:col-span-12';
+function getBaseColSpan(comp: A2UIComponent, autoPair: boolean): 5 | 6 | 7 | 12 {
+  // Conclusions (insight), tables, metric grids, and nested composites span full row cleanly
+  if (
+    comp.kind === 'composite' ||
+    comp.kind === 'metric_grid' ||
+    comp.kind === 'table' ||
+    comp.kind === 'insight'
+  ) {
+    return 12;
   }
   if (comp.kind === 'chart') {
-    if (comp.layout === 'wide') return 'md:col-span-7';
-    if (comp.layout === 'narrow') return 'md:col-span-5';
-    if (comp.layout === 'half' || (forceTwoCol && neighborIsPairable)) return 'md:col-span-6';
-    return 'md:col-span-12';
+    if (comp.layout === 'wide') return 7;
+    if (comp.layout === 'narrow') return 5;
+    if (comp.layout === 'half' || autoPair) return 6;
+    return 12;
   }
-  if (comp.kind === 'insight') {
-    if (comp.layout === 'narrow') return 'md:col-span-5';
-    if (comp.layout === 'half') return 'md:col-span-6';
-    return 'md:col-span-12';
-  }
-  return 'md:col-span-12';
+  return 12;
 }
+
+function computePackedColSpans(components: A2UIComponent[], autoPair: boolean): number[] {
+  const spans: number[] = components.map((c) => getBaseColSpan(c, autoPair));
+  // Pack 12-col rows so no lone chart sits half-width with an empty column beside it
+  let i = 0;
+  while (i < spans.length) {
+    if (spans[i] === 12) {
+      i += 1;
+      continue;
+    }
+    const next = i + 1 < spans.length ? spans[i + 1] : null;
+    if (next !== null && next !== 12 && spans[i] + next <= 12) {
+      if (spans[i] + next < 12) {
+        spans[i] = 6;
+        spans[i + 1] = 6;
+      }
+      i += 2;
+    } else {
+      spans[i] = 12;
+      i += 1;
+    }
+  }
+  return spans;
+}
+
+const COL_SPAN_CLASS: Record<number, string> = {
+  5: 'md:col-span-5',
+  6: 'md:col-span-6',
+  7: 'md:col-span-7',
+  12: 'md:col-span-12',
+};
 
 export function A2UIComponentGroup({
   components,
@@ -981,6 +1301,7 @@ export function A2UIComponentGroup({
 
   const chartCount = components.filter((c) => c.kind === 'chart').length;
   const autoPair = forceTwoCol || chartCount >= 2;
+  const spans = computePackedColSpans(components, autoPair);
   const groupLinked =
     linkingEnabled ??
     components.some(
@@ -992,13 +1313,9 @@ export function A2UIComponentGroup({
   return (
     <div className="grid grid-cols-1 md:grid-cols-12 gap-3 my-2">
       {components.map((comp, idx) => {
-        const prev = components[idx - 1];
-        const next = components[idx + 1];
-        const neighborIsPairable =
-          (next && (next.kind === 'chart' || (next.kind === 'insight' && next.layout !== 'full'))) ||
-          (prev && (prev.kind === 'chart' || (prev.kind === 'insight' && prev.layout !== 'full')));
-        const colClass = getGridColClass(comp, autoPair, Boolean(neighborIsPairable));
-        const isCompact = colClass !== 'md:col-span-12';
+        const span = spans[idx] ?? 12;
+        const colClass = COL_SPAN_CLASS[span] || 'md:col-span-12';
+        const isCompact = span !== 12;
 
         return (
           <div key={comp.id} className={colClass}>
@@ -1022,6 +1339,30 @@ export function A2UISurfaceRenderer({ surface }: { surface: A2UISurface }) {
   return <A2UIComponentGroup components={surface.components} />;
 }
 
+function tryParseVisualJson(code: string): unknown | null {
+  const trimmed = code.trim();
+  if (!trimmed) return null;
+  try {
+    return JSON.parse(trimmed);
+  } catch {
+    // Strip trailing commas before } or ] and retry
+    const cleaned = trimmed.replace(/,\s*([}\]])/g, '$1');
+    try {
+      return JSON.parse(cleaned);
+    } catch {
+      const objMatch = cleaned.match(/(\{[\s\S]*\}|\[[\s\S]*\])/);
+      if (objMatch) {
+        try {
+          return JSON.parse(objMatch[1]);
+        } catch {
+          return null;
+        }
+      }
+      return null;
+    }
+  }
+}
+
 function normalizeInlineComponent(
   raw: Record<string, unknown>,
   idx: number,
@@ -1035,12 +1376,17 @@ function normalizeInlineComponent(
         : normalizedLang === 'kpi' || normalizedLang === 'metrics' || Array.isArray(raw.items)
           ? 'metric_grid'
           : normalizedLang === 'table' ||
-              ((Array.isArray(raw.rows) || typeof raw.rowsJson === 'string') &&
+              ((Array.isArray(raw.rows) ||
+                Array.isArray(raw.rowsJson) ||
+                typeof raw.rowsJson === 'string') &&
                 Array.isArray(raw.columns))
             ? 'table'
             : normalizedLang === 'insight' || typeof raw.summary === 'string'
               ? 'insight'
-              : Array.isArray(raw.data) || typeof raw.dataJson === 'string'
+              : Array.isArray(raw.data) ||
+                  Array.isArray(raw.dataJson) ||
+                  typeof raw.dataJson === 'string' ||
+                  typeof raw.chartType === 'string'
                 ? 'chart'
                 : 'unknown';
 
@@ -1090,13 +1436,13 @@ function normalizeInlineComponent(
   }
 
   if (inferredKind === 'table') {
-    let rawRows: unknown = raw.rows;
+    let rawRows: unknown = Array.isArray(raw.rows)
+      ? raw.rows
+      : Array.isArray(raw.rowsJson)
+        ? raw.rowsJson
+        : undefined;
     if (!Array.isArray(rawRows) && typeof raw.rowsJson === 'string') {
-      try {
-        rawRows = JSON.parse(raw.rowsJson);
-      } catch {
-        rawRows = [];
-      }
+      rawRows = tryParseVisualJson(raw.rowsJson) ?? [];
     }
     const rows = Array.isArray(rawRows)
       ? rawRows.filter(
@@ -1134,13 +1480,17 @@ function normalizeInlineComponent(
   }
 
   if (inferredKind === 'chart') {
-    let rawData: unknown = raw.data;
+    let rawData: unknown = Array.isArray(raw.data)
+      ? raw.data
+      : Array.isArray(raw.dataJson)
+        ? raw.dataJson
+        : Array.isArray(raw.rows)
+          ? raw.rows
+          : undefined;
     if (!Array.isArray(rawData) && typeof raw.dataJson === 'string') {
-      try {
-        rawData = JSON.parse(raw.dataJson);
-      } catch {
-        rawData = [];
-      }
+      rawData = tryParseVisualJson(raw.dataJson) ?? [];
+    } else if (!Array.isArray(rawData) && typeof raw.data === 'string') {
+      rawData = tryParseVisualJson(raw.data) ?? [];
     }
     const data = Array.isArray(rawData)
       ? rawData.filter(
@@ -1162,6 +1512,14 @@ function normalizeInlineComponent(
       hbar: 'horizontal_bar',
       scatter: 'scatter',
       bubble: 'scatter',
+      combo: 'combo',
+      composed: 'combo',
+      dual_axis: 'combo',
+      bar_line: 'combo',
+      stacked_bar: 'stacked_bar',
+      stacked: 'stacked_bar',
+      radar: 'radar',
+      funnel: 'funnel',
     };
     const chartType = chartTypeAlias[rawType] || 'bar';
 
@@ -1194,11 +1552,20 @@ function normalizeInlineComponent(
         ? raw.labelKey
         : keys.find((k) => k !== xKey && !seriesKeySet.has(k) && typeof data[0][k] === 'string');
 
+    const parseNum = (v: unknown): number => {
+      if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
+      if (typeof v === 'string') {
+        const cleaned = v.replace(/[,%￥$\s]/g, '');
+        const parsedNum = Number(cleaned);
+        return Number.isFinite(parsedNum) ? parsedNum : 0;
+      }
+      return 0;
+    };
+
     const normalizedData: Record<string, string | number>[] = data.map((row) => {
       const clean: Record<string, string | number> = {};
       if (chartType === 'scatter') {
-        const xNum = Number(row[xKey]);
-        clean[xKey] = Number.isFinite(xNum) ? xNum : 0;
+        clean[xKey] = parseNum(row[xKey]);
       } else {
         clean[xKey] = row[xKey] !== null && row[xKey] !== undefined ? String(row[xKey]) : '-';
       }
@@ -1206,8 +1573,7 @@ function normalizeInlineComponent(
         clean[labelKey] = String(row[labelKey]);
       }
       for (const s of series) {
-        const n = Number(row[s.dataKey]);
-        clean[s.dataKey] = Number.isFinite(n) ? n : 0;
+        clean[s.dataKey] = parseNum(row[s.dataKey]);
       }
       return clean;
     });
@@ -1250,10 +1616,8 @@ export function InlineVisualCodeBlock({
     return <MermaidBlock code={code} isStreaming={isStreaming} />;
   }
 
-  let parsed: unknown;
-  try {
-    parsed = JSON.parse(code);
-  } catch {
+  const parsed = tryParseVisualJson(code);
+  if (parsed === null) {
     if (isStreaming) {
       return (
         <div className="my-3 rounded-lg border border-slate-200 bg-slate-50/70 px-4 py-5 text-xs text-slate-500 text-center">

@@ -1,4 +1,5 @@
 import type {
+  A2UIChartType,
   A2UIComponent,
   A2UISurface,
   GatewaySettings,
@@ -297,7 +298,7 @@ function buildHarnessSystemPrompt(params: {
 
   const excelSection =
     tables.length > 0
-      ? `## 已载入 Excel SQLite 关系表\n${buildSchemaPrompt(tables, contextConfig?.tableNotes)}\n\n## 智能图表与组合布局规范（按需选用，避免千篇一律）\n- 先用 \`run_sql\` 核实数字，再决定最恰当的可视化形式：\n  1. **简单单一维度分析**（如排名、单一趋势、占比分布、双指标相关性散点）：直接输出**单个 \`\`\`chart 代码块**即可，无需强行嵌套指标卡或组合布局；由你自主选定最合适的 \`chartType\`（排名 \`horizontal_bar\`、时间序列 \`line\`/\`area\`、构成占比<=7项 \`pie\`、双数值相关性 \`scatter\`、分组对比 \`bar\`），保持简洁直击主题。\n  2. **复杂多维综合分析**：才使用 \`\`\`composite 组合布局（如 \`metric_grid\` + 双对比 \`chart\` + 明细 \`table\`）；仅当各视图共享同一关联维度且确实需要交叉下钻时，才在 composite 中设置 \`"linked": true\` 与 \`"linkField"\` 开启联动筛选，简单场景不要开启联动。\n  3. 如使用 \`emit_report_ui\`，同样遵循单图优先与按需联动原则。`
+      ? `## 已载入 Excel SQLite 关系表\n${buildSchemaPrompt(tables, contextConfig?.tableNotes)}\n\n## 智能图表与组合布局规范（丰富且精准，按需选用）\n- 先用 \`run_sql\` 核实数字，再自主选择最契合的数据可视化方案：\n  1. **支持 10 种图表类型**：\`horizontal_bar\`（横向排名）、\`bar\`（分组对比）、\`stacked_bar\`（结构堆叠）、\`combo\`（柱折双轴组合：第1系列柱状左轴+第2系列折线右轴，最适合总量与均值/比率同图）、\`line\`/\`area\`（趋势）、\`pie\`（构成占比<=7项）、\`scatter\`（双指标相关性）、\`radar\`（多维能力画像）、\`funnel\`（阶段转化漏斗）。\n  2. **简单单维问题**：直接输出**单个最恰当的 \`\`\`chart 代码块**即可。\n  3. **复杂多维综合分析**：使用 \`\`\`composite 组合看板（如 \`metric_grid\` + 多样化 \`chart\` 组合 + 明细 \`table\` + \`insight\` 结论），严格遵循 12 列行对齐：\n     - 并排视图可用 \`half\`+\`half\`（6+6）或 \`wide\`+\`narrow\`（7+5）；主视觉或双轴图用 \`full\`。\n     - **分析结论（\`kind: "insight"\`）必须整行跨列展示（\`"layout": "full"\`）**，避免与单图并排造成留白；总结文本支持 Markdown 加粗（\`**要点**\`）。\n     - 只有多视图共享核心维度适合下钻时，才开启 \`"linked": true\` 与 \`"linkField"\`。\n  4. 如使用 \`emit_report_ui\`，同样遵循上述丰富图表与整行结论规范。`
       : '';
 
   const docsSection =
@@ -430,7 +431,7 @@ function normalizeA2UIComponents(
       }
     } else if (kind === 'chart') {
       const rawChartType = String(item.chartType || 'bar').toLowerCase();
-      const chartTypeAlias: Record<string, 'bar' | 'line' | 'area' | 'pie' | 'horizontal_bar' | 'scatter'> = {
+      const chartTypeAlias: Record<string, A2UIChartType> = {
         bar: 'bar',
         column: 'bar',
         line: 'line',
@@ -442,6 +443,14 @@ function normalizeA2UIComponents(
         hbar: 'horizontal_bar',
         scatter: 'scatter',
         bubble: 'scatter',
+        combo: 'combo',
+        composed: 'combo',
+        dual_axis: 'combo',
+        bar_line: 'combo',
+        stacked_bar: 'stacked_bar',
+        stacked: 'stacked_bar',
+        radar: 'radar',
+        funnel: 'funnel',
       };
       const chartType = chartTypeAlias[rawChartType] || 'bar';
       const rawLayout = String(item.layout || 'full');
@@ -449,7 +458,11 @@ function normalizeA2UIComponents(
         ['full', 'half', 'wide', 'narrow'].includes(rawLayout) ? rawLayout : 'full'
       ) as 'full' | 'half' | 'wide' | 'narrow';
 
-      let rawData: unknown = item.data;
+      let rawData: unknown = Array.isArray(item.data)
+        ? item.data
+        : Array.isArray(item.dataJson)
+          ? item.dataJson
+          : undefined;
       if (!Array.isArray(rawData) && typeof item.dataJson === 'string') {
         try {
           rawData = JSON.parse(item.dataJson);
@@ -534,7 +547,11 @@ function normalizeA2UIComponents(
         linked: item.linked === true,
       });
     } else if (kind === 'table') {
-      let rawRows: unknown = item.rows;
+      let rawRows: unknown = Array.isArray(item.rows)
+        ? item.rows
+        : Array.isArray(item.rowsJson)
+          ? item.rowsJson
+          : undefined;
       if (!Array.isArray(rawRows) && typeof item.rowsJson === 'string') {
         try {
           rawRows = JSON.parse(item.rowsJson);
@@ -709,7 +726,18 @@ export async function runHarnessSession(params: {
   let activeEndpoint: ModelEndpointConfig = settings.lightweight;
   let escalated = false;
 
-  // Step 0: Small-model workflow & skill routing
+  // Step 0: Intent & skill routing
+  const routeT0 = Date.now();
+  emit({
+    type: 'step',
+    step: 0,
+    maxSteps: Math.max(1, Math.min(8, settings.maxSteps || 4)),
+    traceId: 'trace_route',
+    phase: 'route',
+    modelId: activeEndpoint.modelId,
+    status: `正在路由（${activeEndpoint.modelId}）`,
+  });
+
   const routeDecision = await routeWithSmallModel({
     endpoint: activeEndpoint,
     prompt,
@@ -738,6 +766,8 @@ export async function runHarnessSession(params: {
     modelId: activeEndpoint.modelId,
     reason: routeDecision.reason,
     matchedSkills: matchedSkills.map((s) => s.name),
+    usage: routeDecision.usage,
+    durationMs: Date.now() - routeT0,
   });
 
   const historyWindow = Math.max(2, Math.min(30, contextConfig?.historyWindow || 12));
@@ -806,16 +836,38 @@ export async function runHarnessSession(params: {
     return true;
   };
 
+  const describeModelAction = (workflow: IntentKind, stepNum: number, hasSql: boolean): string => {
+    switch (workflow) {
+      case 'excel_sql_analysis':
+        return !hasSql ? '正在编排并生成数据查询' : '正在研判查询结果并编排分析';
+      case 'news_search':
+        return stepNum === 1 ? '正在编排联网检索词' : '正在整理检索信息并回答';
+      case 'document_qa':
+        return '正在解析文档并提炼结论';
+      case 'artifact_creation':
+        return '正在编排并生成文档产物';
+      case 'session_summary':
+        return '正在整理历史会话并提炼总结';
+      case 'custom_skill':
+        return '正在按匹配技能编排执行';
+      case 'general_qa':
+      default:
+        return '正在推理与组织回答';
+    }
+  };
+
   while (stepCount < maxSteps + (escalated ? 3 : 0)) {
     stepCount++;
+    const stepTraceId = `trace_model_${stepCount}_${Date.now()}`;
+    const actionText = describeModelAction(routeDecision.workflow, stepCount, lastSqlRows.length > 0);
     emit({
       type: 'step',
       step: stepCount,
       maxSteps,
-      status:
-        activeTier === 'lightweight'
-          ? `轻量层 ${activeEndpoint.modelId} 推理中`
-          : `强模型 ${activeEndpoint.modelId} 接管推理中`,
+      traceId: stepTraceId,
+      phase: 'model',
+      modelId: activeEndpoint.modelId,
+      status: `${actionText}（${activeEndpoint.modelId}）`,
     });
 
     const allSkillsSummary =
@@ -837,6 +889,7 @@ export async function runHarnessSession(params: {
         : undefined,
     });
 
+    const modelT0 = Date.now();
     let modelResp;
     try {
       modelResp = await invokeGatewayModel({
@@ -848,8 +901,24 @@ export async function runHarnessSession(params: {
         enabledTools,
       });
       recordUsage(activeEndpoint, activeTier, modelResp.usage);
+      emit({
+        type: 'step_done',
+        traceId: stepTraceId,
+        detail:
+          modelResp.toolCalls.length > 0
+            ? `调度工具: ${modelResp.toolCalls.map((c) => c.name).join(', ')}`
+            : '已完成回答组织',
+        usage: modelResp.usage,
+        durationMs: Date.now() - modelT0,
+      });
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
+      emit({
+        type: 'step_done',
+        traceId: stepTraceId,
+        detail: `执行异常: ${msg}`,
+        durationMs: Date.now() - modelT0,
+      });
       if (
         tryEscalate(
           'provider_error',
@@ -877,12 +946,14 @@ export async function runHarnessSession(params: {
     for (const call of modelResp.toolCalls) {
       if (call.name === 'run_sql' && workbookId) {
         const sql = String(call.args.sql || '');
-        const purpose = String(call.args.purpose || '执行 SQL 查询');
+        const purpose = String(call.args.purpose || '正在执行 SQL 查询');
+        const toolTraceId = `trace_sql_${stepCount}_${Date.now()}_${Math.random()}`;
         sqlExecutions++;
 
         emit({
           type: 'tool_call',
           step: stepCount,
+          traceId: toolTraceId,
           tool: 'run_sql',
           sql,
           purpose,
@@ -901,6 +972,7 @@ export async function runHarnessSession(params: {
         emit({
           type: 'tool_result',
           step: stepCount,
+          traceId: toolTraceId,
           tool: 'run_sql',
           ok: sqlRes.ok,
           sql,
@@ -937,13 +1009,17 @@ export async function runHarnessSession(params: {
         }
       } else if (call.name === 'web_search') {
         const query = String(call.args.query || prompt);
-        const purpose = String(call.args.purpose || `联网检索：${query.slice(0, 24)}`);
+        const searchModelId = 'gemini-4-hydrogen';
+        const purpose = `正在联网检索与摘要（${searchModelId}）`;
+        const toolTraceId = `trace_search_${stepCount}_${Date.now()}_${Math.random()}`;
         const t0 = Date.now();
 
         emit({
           type: 'tool_call',
           step: stepCount,
+          traceId: toolTraceId,
           tool: 'web_search',
+          modelId: searchModelId,
           query,
           purpose,
         });
@@ -951,7 +1027,7 @@ export async function runHarnessSession(params: {
         try {
           const searchRes = await runGroundedWebSearch(query);
           recordUsage(
-            { provider: 'gemini', modelId: 'gemini-4-hydrogen' },
+            { provider: 'gemini', modelId: searchModelId },
             'escalation',
             searchRes.usage
           );
@@ -963,10 +1039,12 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'web_search',
             ok: true,
-            detail: `检索到 ${searchRes.sources.length} 条参考来源`,
+            detail: `检索词「${query.slice(0, 28)}」· 获取 ${searchRes.sources.length} 条来源`,
             durationMs: Date.now() - t0,
+            usage: searchRes.usage,
           });
           if (searchRes.sources.length > 0) {
             emit({ type: 'sources', items: collectedSources });
@@ -988,6 +1066,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'web_search',
             ok: false,
             error: msg,
@@ -1014,13 +1093,15 @@ export async function runHarnessSession(params: {
                   : 'markdown'
         ) as 'markdown' | 'html' | 'docx' | 'pptx';
         const title = String(call.args.title || '生成文档');
+        const toolTraceId = `trace_artifact_${stepCount}_${Date.now()}_${Math.random()}`;
         const t0 = Date.now();
 
         emit({
           type: 'tool_call',
           step: stepCount,
+          traceId: toolTraceId,
           tool: 'create_artifact',
-          purpose: `生成 ${format.toUpperCase()} 文件：${title}`,
+          purpose: `正在生成 ${format.toUpperCase()} 文件：${title}`,
         });
 
         try {
@@ -1039,6 +1120,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'create_artifact',
             ok: true,
             detail: `已生成 ${artifact.fileName} (${Math.max(1, Math.round(artifact.sizeBytes / 1024))} KB)`,
@@ -1061,6 +1143,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'create_artifact',
             ok: false,
             error: msg,
@@ -1076,11 +1159,13 @@ export async function runHarnessSession(params: {
       } else if (call.name === 'install_skill') {
         const t0 = Date.now();
         const skillName = String(call.args.name || '自定义技能');
+        const toolTraceId = `trace_skill_install_${stepCount}_${Date.now()}_${Math.random()}`;
         emit({
           type: 'tool_call',
           step: stepCount,
+          traceId: toolTraceId,
           tool: 'install_skill',
-          purpose: `自主安装 Skill：${skillName}`,
+          purpose: `正在注册自定义技能：${skillName}`,
         });
 
         try {
@@ -1101,6 +1186,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'install_skill',
             ok: true,
             detail: `已注册技能「${newSkill.name}」`,
@@ -1118,6 +1204,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'install_skill',
             ok: false,
             error: msg,
@@ -1133,11 +1220,14 @@ export async function runHarnessSession(params: {
       } else if (call.name === 'import_skills_sh') {
         const t0 = Date.now();
         const queryOrUrl = String(call.args.queryOrUrl || prompt);
+        const toolTraceId = `trace_skill_import_${stepCount}_${Date.now()}_${Math.random()}`;
         emit({
           type: 'tool_call',
           step: stepCount,
+          traceId: toolTraceId,
           tool: 'import_skills_sh',
-          purpose: `从 skills.sh 导入：${queryOrUrl.slice(0, 28)}`,
+          modelId: activeEndpoint.modelId,
+          purpose: `正在解析并导入 skills.sh 技能（${activeEndpoint.modelId}）`,
         });
 
         try {
@@ -1149,6 +1239,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'import_skills_sh',
             ok: true,
             detail: `${imported.originNote} -> 已安装「${imported.skill.name}」`,
@@ -1165,6 +1256,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'import_skills_sh',
             ok: false,
             error: msg,
@@ -1180,11 +1272,13 @@ export async function runHarnessSession(params: {
       } else if (call.name === 'update_skill') {
         const t0 = Date.now();
         const skillId = String(call.args.skillId || '');
+        const toolTraceId = `trace_skill_update_${stepCount}_${Date.now()}_${Math.random()}`;
         emit({
           type: 'tool_call',
           step: stepCount,
+          traceId: toolTraceId,
           tool: 'update_skill',
-          purpose: `调整技能：${skillId}`,
+          purpose: `正在调整技能配置：${skillId}`,
         });
 
         try {
@@ -1208,6 +1302,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'update_skill',
             ok: true,
             detail: `已更新技能「${updated.name}」`,
@@ -1224,6 +1319,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'tool_result',
             step: stepCount,
+            traceId: toolTraceId,
             tool: 'update_skill',
             ok: false,
             error: msg,
@@ -1241,7 +1337,7 @@ export async function runHarnessSession(params: {
           type: 'tool_call',
           step: stepCount,
           tool: 'emit_report_ui',
-          purpose: '渲染 A2UI 图文分析组件与追问建议',
+          purpose: '正在编排内嵌可视化图表与追问建议',
         });
 
         const rawComponents = Array.isArray(call.args.components) ? call.args.components : [];
@@ -1286,6 +1382,17 @@ export async function runHarnessSession(params: {
   }
 
   if (!finalAnswerText.trim()) {
+    const synthTraceId = `trace_synth_${Date.now()}`;
+    const synthT0 = Date.now();
+    emit({
+      type: 'step',
+      step: stepCount + 1,
+      maxSteps,
+      traceId: synthTraceId,
+      phase: 'synth',
+      modelId: activeEndpoint.modelId,
+      status: `正在汇总结果并生成回答（${activeEndpoint.modelId}）`,
+    });
     try {
       const synthResp = await invokeGatewayModel({
         endpoint: activeEndpoint,
@@ -1307,8 +1414,21 @@ export async function runHarnessSession(params: {
         allowTools: false,
       });
       recordUsage(activeEndpoint, activeTier, synthResp.usage);
+      emit({
+        type: 'step_done',
+        traceId: synthTraceId,
+        detail: '已完成最终总结生成',
+        usage: synthResp.usage,
+        durationMs: Date.now() - synthT0,
+      });
       finalAnswerText = synthResp.text || '已完成任务处理，请查看上方输出结果与生成卡片。';
     } catch {
+      emit({
+        type: 'step_done',
+        traceId: synthTraceId,
+        detail: '使用默认总结收口',
+        durationMs: Date.now() - synthT0,
+      });
       finalAnswerText = '已完成任务处理，请查看上方生成结果。';
     }
   }

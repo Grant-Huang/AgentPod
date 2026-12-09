@@ -53,6 +53,8 @@ export interface SessionContextConfig {
   historyWindow: number;
 }
 
+export type ChatFontSize = 'xs' | 'sm' | 'base' | 'lg';
+
 export interface ProviderStatus {
   provider: ProviderId;
   label: string;
@@ -126,7 +128,17 @@ export interface A2UIChartSeries {
   color?: string;
 }
 
-export type A2UIChartType = 'bar' | 'line' | 'area' | 'pie' | 'horizontal_bar' | 'scatter';
+export type A2UIChartType =
+  | 'bar'
+  | 'line'
+  | 'area'
+  | 'pie'
+  | 'horizontal_bar'
+  | 'scatter'
+  | 'combo'
+  | 'stacked_bar'
+  | 'radar'
+  | 'funnel';
 
 export type A2UIComponent =
   | {
@@ -270,17 +282,31 @@ export type StreamEvent =
       modelId: string;
       reason: string;
       matchedSkills?: string[];
+      usage?: TokenUsage;
+      durationMs?: number;
     }
   | {
       type: 'step';
       step: number;
       maxSteps: number;
       status: string;
+      traceId?: string;
+      phase?: 'route' | 'model' | 'synth';
+      modelId?: string;
+    }
+  | {
+      type: 'step_done';
+      traceId: string;
+      detail?: string;
+      usage?: TokenUsage;
+      durationMs: number;
     }
   | {
       type: 'tool_call';
       step: number;
       tool: SkillToolId;
+      traceId?: string;
+      modelId?: string;
       sql?: string;
       query?: string;
       purpose?: string;
@@ -288,6 +314,7 @@ export type StreamEvent =
   | {
       type: 'tool_result';
       step: number;
+      traceId?: string;
       tool?: SkillToolId;
       ok: boolean;
       sql?: string;
@@ -297,6 +324,7 @@ export type StreamEvent =
       detail?: string;
       error?: string;
       durationMs: number;
+      usage?: TokenUsage;
     }
   | {
       type: 'escalation';
@@ -349,13 +377,16 @@ export type StreamEvent =
 
 export interface ChatTraceItem {
   id: string;
-  kind: 'route' | 'sql' | 'search' | 'artifact' | 'skill' | 'escalation';
+  kind: 'route' | 'model' | 'sql' | 'search' | 'artifact' | 'skill' | 'escalation';
   label: string;
+  status?: 'running' | 'done' | 'error';
+  modelId?: string;
   detail?: string;
   sql?: string;
   ok?: boolean;
   durationMs?: number;
   rowCount?: number;
+  tokens?: number;
 }
 
 export interface ChatAttachmentChip {
@@ -375,6 +406,7 @@ export interface ChatMessage {
   activeTier?: 'lightweight' | 'escalation';
   activeProvider?: ProviderId;
   activeModel?: string;
+  liveStatus?: string;
   escalated?: boolean;
   traces?: ChatTraceItem[];
   surfaces?: A2UISurface[];
