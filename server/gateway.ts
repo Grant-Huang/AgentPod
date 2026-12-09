@@ -12,6 +12,7 @@ import type {
   ProviderId,
   ProviderStatus,
   SkillToolId,
+  TokenUsage,
 } from '../src/shared/types.ts';
 
 const GEMINI_PLACEHOLDERS = new Set(['', 'MY_GEMINI_API_KEY', 'your_api_key_here']);
@@ -132,6 +133,7 @@ export function getGeminiClient(): GoogleGenAI {
 export async function runGroundedWebSearch(query: string): Promise<{
   summary: string;
   sources: GroundSource[];
+  usage?: TokenUsage;
 }> {
   const ai = getGeminiClient();
   const response = await ai.models.generateContent({
@@ -158,9 +160,19 @@ export async function runGroundedWebSearch(query: string): Promise<{
     }
   }
 
+  const um = response.usageMetadata;
+  const usage: TokenUsage | undefined = um
+    ? {
+        promptTokens: um.promptTokenCount || 0,
+        completionTokens: um.candidatesTokenCount || 0,
+        totalTokens: um.totalTokenCount || (um.promptTokenCount || 0) + (um.candidatesTokenCount || 0),
+      }
+    : undefined;
+
   return {
     summary: response.text || '已完成联网搜索，暂无可提取摘要。',
     sources: sources.slice(0, 8),
+    usage,
   };
 }
 
@@ -184,6 +196,7 @@ export interface GatewayTurnResponse {
   text: string;
   toolCalls: UnifiedToolCall[];
   geminiRawContent?: Content;
+  usage?: TokenUsage;
 }
 
 export const RUN_SQL_DECLARATION: FunctionDeclaration = {
@@ -587,10 +600,21 @@ export async function invokeGatewayModel(params: {
       args: (fc.args as Record<string, unknown>) || {},
     }));
 
+    const um = response.usageMetadata;
+    const usage: TokenUsage | undefined = um
+      ? {
+          promptTokens: um.promptTokenCount || 0,
+          completionTokens: um.candidatesTokenCount || 0,
+          totalTokens:
+            um.totalTokenCount || (um.promptTokenCount || 0) + (um.candidatesTokenCount || 0),
+        }
+      : undefined;
+
     return {
       text: response.text || '',
       toolCalls,
       geminiRawContent: rawContent,
+      usage,
     };
   }
 
@@ -612,7 +636,7 @@ export async function invokeGatewayModel(params: {
   }
   if (endpoint.provider === 'openrouter') {
     headers['HTTP-Referer'] = process.env.APP_URL || 'http://localhost:3000';
-    headers['X-Title'] = 'SheetFlow A2UI';
+    headers['X-Title'] = 'AgentPod';
   }
 
   const body: Record<string, unknown> = {
@@ -645,6 +669,11 @@ export async function invokeGatewayModel(params: {
         }>;
       };
     }>;
+    usage?: {
+      prompt_tokens?: number;
+      completion_tokens?: number;
+      total_tokens?: number;
+    };
   };
 
   const msg = data.choices?.[0]?.message;
@@ -665,8 +694,56 @@ export async function invokeGatewayModel(params: {
     });
   }
 
+  const usage: TokenUsage | undefined = data.usage
+    ? {
+        promptTokens: data.usage.prompt_tokens || 0,
+        completionTokens: data.usage.completion_tokens || 0,
+        totalTokens:
+          data.usage.total_tokens ||
+          (data.usage.prompt_tokens || 0) + (data.usage.completion_tokens || 0),
+      }
+    : undefined;
+
   return {
     text: msg?.content || '',
     toolCalls,
+    usage,
   };
+}
+
+export async function summarizeSessionTitle(params: {
+  endpoint: ModelEndpointConfig;
+  userPrompt: string;
+  assistantReply: string;
+}): Promise<{ title: string; usage?: TokenUsage }> {
+  const { endpoint, userPrompt, assistantReply } = params;
+  const fallbackTitle =
+    userPrompt.replace(/\s+/g, ' ').trim().slice(0, 14) || '新会话';
+
+  try {
+    const resp = await invokeGatewayModel({
+      endpoint,
+      tier: 'lightweight',
+      systemInstruction:
+        '你是会话标题提炼助手。请根据用户的首轮提问与助手回答摘要，生成一个极简、准确概括主题的中文标题（4到14个字，不要引号、句号或标点装饰）。只输出标题文本本身。',
+      messages: [
+        {
+          role: 'user',
+          text: `用户提问：${userPrompt.slice(0, 400)}\n助手回复：${assistantReply.slice(0, 400)}`,
+        },
+      ],
+      allowTools: false,
+    });
+    const clean = (resp.text || '')
+      .replace(/^["'《「【]+|["'》」】。.!！?？]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 20);
+    return {
+      title: clean || fallbackTitle,
+      usage: resp.usage,
+    };
+  } catch {
+    return { title: fallbackTitle };
+  }
 }

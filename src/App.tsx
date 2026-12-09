@@ -5,6 +5,7 @@ import {
   AlertCircle,
   ArrowRight,
   Blocks,
+  Check,
   ChevronDown,
   ChevronRight,
   CornerDownLeft,
@@ -14,8 +15,10 @@ import {
   FileText,
   GitBranch,
   Globe,
+  Layers,
   Loader2,
-  PanelLeft,
+  PanelLeftOpen,
+  Pencil,
   Plus,
   Send,
   ShieldAlert,
@@ -29,12 +32,13 @@ import {
   SurfaceLinkProvider,
 } from './components/A2UISurfaceRenderer';
 import { ArtifactCard } from './components/ArtifactCard';
-import { ChatHistorySidebar } from './components/ChatHistorySidebar';
-import { ContextBar } from './components/ContextBar';
+import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
+import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
 import {
   type SettingsModalTab,
   UnifiedSettingsModal,
 } from './components/UnifiedSettingsModal';
+import { UserProfileModal } from './components/UserProfileModal';
 import {
   DEFAULT_GATEWAY_SETTINGS,
   type A2UIComponent,
@@ -43,18 +47,24 @@ import {
   type ChatSession,
   type ChatTraceItem,
   type GatewaySettings,
+  type GlobalUsageStats,
   type IntentKind,
+  type ModelTokenRecord,
   type ProviderStatus,
+  type SessionContextConfig,
   type SkillDefinition,
   type SkillTemplate,
   type StreamEvent,
+  type TokenUsage,
   type ToolDefinition,
   type UploadedDocumentSummary,
   type WorkbookSummary,
 } from './shared/types';
 
-const SETTINGS_STORAGE_KEY = 'sheetflow_gateway_settings_v1';
-const SESSIONS_STORAGE_KEY = 'sheetflow_sessions_v1';
+const SETTINGS_STORAGE_KEY = 'agentpod_gateway_settings_v1';
+const SESSIONS_STORAGE_KEY = 'agentpod_sessions_v1';
+const USAGE_STORAGE_KEY = 'agentpod_usage_v1';
+const USER_MEMORY_STORAGE_KEY = 'agentpod_user_memory_v1';
 
 const INTENT_LABELS: Record<IntentKind, string> = {
   excel_sql_analysis: 'Excel SQL 数据分析',
@@ -66,19 +76,35 @@ const INTENT_LABELS: Record<IntentKind, string> = {
   custom_skill: '自定义技能工作流',
 };
 
+const EMPTY_USAGE_STATS: GlobalUsageStats = {
+  totalPromptTokens: 0,
+  totalCompletionTokens: 0,
+  totalTokens: 0,
+  totalRequests: 0,
+  byModel: {},
+  updatedAt: new Date().toISOString(),
+};
+
 function makeSessionId() {
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
 
-function createEmptySession(title = '新会话', pinned?: 'ecommerce' | 'saas'): ChatSession {
+function createEmptySession(
+  title = '新会话',
+  opts?: { pinned?: boolean; sampleKey?: 'ecommerce' | 'saas' }
+): ChatSession {
   return {
-    id: pinned ? `pinned_${pinned}` : makeSessionId(),
+    id: opts?.sampleKey ? `sample_${opts.sampleKey}_init` : makeSessionId(),
     title,
-    pinned,
+    pinned: opts?.pinned ?? false,
+    archived: false,
+    sampleKey: opts?.sampleKey,
     updatedAt: new Date().toISOString(),
     messages: [],
     workbook: null,
     documents: [],
+    contextConfig: { ...DEFAULT_CONTEXT_CONFIG },
+    tokenUsage: { promptTokens: 0, completionTokens: 0, totalTokens: 0 },
   };
 }
 
@@ -112,17 +138,54 @@ function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
       if (Array.isArray(parsed) && parsed.length > 0) {
         const sanitized = parsed.map((s) => ({
           ...s,
+          pinned: Boolean(s.pinned),
+          archived: Boolean(s.archived),
+          contextConfig: { ...DEFAULT_CONTEXT_CONFIG, ...(s.contextConfig || {}) },
           messages: (s.messages || []).map((m) => ({ ...m, isStreaming: false })),
         }));
-        const firstRegular = sanitized.find((s) => !s.pinned) || sanitized[0];
-        return { sessions: sanitized, activeId: firstRegular.id };
+        const firstActive =
+          sanitized.find((s) => !s.archived && !s.pinned) ||
+          sanitized.find((s) => !s.archived) ||
+          sanitized[0];
+        return { sessions: sanitized, activeId: firstActive.id };
       }
     }
   } catch {
-    // Ignore invalid storage
+    // Ignore corrupt local storage
   }
-  const initial = createEmptySession('新会话');
-  return { sessions: [initial], activeId: initial.id };
+
+  const fresh = createEmptySession('新会话');
+  const ecom = createEmptySession('电商订单与供应链分析', {
+    pinned: true,
+    sampleKey: 'ecommerce',
+  });
+  const saas = createEmptySession('SaaS 订阅与客户续费分析', {
+    pinned: true,
+    sampleKey: 'saas',
+  });
+  return { sessions: [fresh, ecom, saas], activeId: fresh.id };
+}
+
+function loadInitialUsageStats(): GlobalUsageStats {
+  try {
+    const raw = localStorage.getItem(USAGE_STORAGE_KEY);
+    if (!raw) return EMPTY_USAGE_STATS;
+    const parsed = JSON.parse(raw) as GlobalUsageStats;
+    if (parsed && typeof parsed.totalTokens === 'number' && parsed.byModel) {
+      return parsed;
+    }
+  } catch {
+    // Ignore
+  }
+  return EMPTY_USAGE_STATS;
+}
+
+function loadInitialUserMemory(): string {
+  try {
+    return localStorage.getItem(USER_MEMORY_STORAGE_KEY) || '';
+  } catch {
+    return '';
+  }
 }
 
 function TraceAccordion({ message }: { message: ChatMessage }) {
@@ -178,6 +241,14 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
             <>
               <span aria-hidden="true">·</span>
               <span className="tabular-nums shrink-0">{artifactCount} 份产物</span>
+            </>
+          )}
+          {message.usage && message.usage.totalTokens > 0 && (
+            <>
+              <span aria-hidden="true">·</span>
+              <span className="tabular-nums shrink-0 text-slate-500">
+                {message.usage.totalTokens.toLocaleString('zh-CN')} tokens
+              </span>
             </>
           )}
           {message.escalated && (
@@ -550,6 +621,10 @@ export default function App() {
   const [activeSessionId, setActiveSessionId] = useState<string>(initialSessionBundle.activeId);
 
   const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
+  const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
+  const [headerTitleDraft, setHeaderTitleDraft] = useState('');
+
   const [input, setInput] = useState('');
   const [isStreaming, setIsStreaming] = useState(false);
   const [isUploading, setIsUploading] = useState(false);
@@ -561,6 +636,10 @@ export default function App() {
   const [settings, setSettings] = useState<GatewaySettings>(loadInitialSettings);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsModalTab>('gateway');
+
+  const [userModalOpen, setUserModalOpen] = useState(false);
+  const [usageStats, setUsageStats] = useState<GlobalUsageStats>(loadInitialUsageStats);
+  const [userMemoryNote, setUserMemoryNote] = useState<string>(loadInitialUserMemory);
 
   const [skills, setSkills] = useState<SkillDefinition[]>([]);
   const [skillTemplates, setSkillTemplates] = useState<SkillTemplate[]>([]);
@@ -577,11 +656,11 @@ export default function App() {
   const messages = activeSession?.messages || [];
   const workbook = activeSession?.workbook || null;
   const documents = activeSession?.documents || [];
+  const contextConfig = activeSession?.contextConfig || DEFAULT_CONTEXT_CONFIG;
 
-  // Persist sessions to localStorage (keep last 25 sessions)
   useEffect(() => {
     try {
-      const toSave = sessions.slice(0, 25).map((s) => ({
+      const toSave = sessions.slice(0, 30).map((s) => ({
         ...s,
         messages: s.messages.map((m) => ({ ...m, isStreaming: false })),
       }));
@@ -591,11 +670,83 @@ export default function App() {
     }
   }, [sessions]);
 
+  useEffect(() => {
+    try {
+      localStorage.setItem(USAGE_STORAGE_KEY, JSON.stringify(usageStats));
+    } catch {
+      // Ignore
+    }
+  }, [usageStats]);
+
+  const recordUsageIntoStats = useCallback(
+    (sessionId: string, usage?: TokenUsage, breakdown?: ModelTokenRecord[]) => {
+      if (!usage || usage.totalTokens <= 0) return;
+
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== sessionId) return s;
+          const prevUsage = s.tokenUsage || {
+            promptTokens: 0,
+            completionTokens: 0,
+            totalTokens: 0,
+          };
+          return {
+            ...s,
+            tokenUsage: {
+              promptTokens: prevUsage.promptTokens + usage.promptTokens,
+              completionTokens: prevUsage.completionTokens + usage.completionTokens,
+              totalTokens: prevUsage.totalTokens + usage.totalTokens,
+            },
+          };
+        })
+      );
+
+      setUsageStats((prev) => {
+        const nextByModel = { ...prev.byModel };
+        if (breakdown && breakdown.length > 0) {
+          for (const item of breakdown) {
+            const key = `${item.provider}:${item.modelId}:${item.tier}`;
+            const cur = nextByModel[key] || {
+              provider: item.provider,
+              modelId: item.modelId,
+              tier: item.tier,
+              promptTokens: 0,
+              completionTokens: 0,
+              totalTokens: 0,
+              calls: 0,
+            };
+            nextByModel[key] = {
+              ...cur,
+              promptTokens: cur.promptTokens + item.promptTokens,
+              completionTokens: cur.completionTokens + item.completionTokens,
+              totalTokens: cur.totalTokens + item.totalTokens,
+              calls: cur.calls + item.calls,
+            };
+          }
+        }
+        return {
+          totalPromptTokens: prev.totalPromptTokens + usage.promptTokens,
+          totalCompletionTokens: prev.totalCompletionTokens + usage.completionTokens,
+          totalTokens: prev.totalTokens + usage.totalTokens,
+          totalRequests: prev.totalRequests + 1,
+          byModel: nextByModel,
+          updatedAt: new Date().toISOString(),
+        };
+      });
+    },
+    []
+  );
+
   const updateSession = useCallback(
-    (sessionId: string, updater: (prev: ChatSession) => ChatSession) => {
+    (sessionId: string, updater: (prev: ChatSession) => ChatSession, touchTimestamp = true) => {
       setSessions((prev) =>
         prev.map((s) =>
-          s.id === sessionId ? { ...updater(s), updatedAt: new Date().toISOString() } : s
+          s.id === sessionId
+            ? {
+                ...updater(s),
+                updatedAt: touchTimestamp ? new Date().toISOString() : s.updatedAt,
+              }
+            : s
         )
       );
     },
@@ -609,7 +760,7 @@ export default function App() {
       if (Array.isArray(data.skills)) setSkills(data.skills);
       if (Array.isArray(data.templates)) setSkillTemplates(data.templates);
     } catch {
-      // Ignore transient poll error
+      // Ignore
     }
   }, []);
 
@@ -619,7 +770,7 @@ export default function App() {
       const data = await res.json();
       if (Array.isArray(data.tools)) setTools(data.tools);
     } catch {
-      // Ignore transient poll error
+      // Ignore
     }
   }, []);
 
@@ -640,10 +791,60 @@ export default function App() {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length, isStreaming]);
 
+  // Lazy-hydrate sample session if it has sampleKey and no workbook loaded yet
+  const hydrateSampleIfNeeded = useCallback(
+    async (session: ChatSession) => {
+      if (!session.sampleKey) return;
+      if (session.workbook && session.messages.length > 0) return;
+
+      setIsLoadingSample(true);
+      setBannerError(null);
+      try {
+        const res = await fetch('/api/workbook/sample', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ sampleKey: session.sampleKey }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '示例工作簿加载失败');
+        const wb = data as WorkbookSummary;
+        const intro = buildWorkbookIntroMessage(wb);
+        updateSession(session.id, (s) => ({
+          ...s,
+          workbook: wb,
+          messages: s.messages.length === 0 ? [intro] : s.messages,
+        }));
+      } catch (err) {
+        setBannerError(err instanceof Error ? err.message : '示例数据加载失败');
+      } finally {
+        setIsLoadingSample(false);
+      }
+    },
+    [updateSession]
+  );
+
+  const handleSelectSession = (sessionId: string) => {
+    setActiveSessionId(sessionId);
+    setEditingHeaderTitle(false);
+    const target = sessions.find((s) => s.id === sessionId);
+    if (target) {
+      hydrateSampleIfNeeded(target);
+    }
+  };
+
   const handleSaveSettings = (next: GatewaySettings) => {
     setSettings(next);
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(next));
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleSaveUserMemory = (note: string) => {
+    setUserMemoryNote(note);
+    try {
+      localStorage.setItem(USER_MEMORY_STORAGE_KEY, note);
     } catch {
       // Ignore
     }
@@ -658,6 +859,7 @@ export default function App() {
     const newSess = createEmptySession(title);
     setSessions((prev) => [newSess, ...prev]);
     setActiveSessionId(newSess.id);
+    setEditingHeaderTitle(false);
     setBannerError(null);
     return newSess;
   };
@@ -671,54 +873,42 @@ export default function App() {
         return [fresh];
       }
       if (sessionId === activeSessionId) {
-        const nextRegular = filtered.find((s) => !s.pinned) || filtered[0];
-        setActiveSessionId(nextRegular.id);
+        const nextPick = filtered.find((s) => !s.archived) || filtered[0];
+        setActiveSessionId(nextPick.id);
       }
       return filtered;
     });
   };
 
-  const handleSelectPinnedSample = async (sampleKey: 'ecommerce' | 'saas') => {
-    const targetId = `pinned_${sampleKey}`;
-    const existing = sessions.find((s) => s.id === targetId);
-    if (existing && existing.workbook && existing.messages.length > 0) {
-      setActiveSessionId(targetId);
-      return;
-    }
+  const handleTogglePin = (sessionId: string) => {
+    updateSession(sessionId, (s) => ({ ...s, pinned: !s.pinned }), false);
+  };
 
-    setBannerError(null);
-    setIsLoadingSample(true);
-    try {
-      const res = await fetch('/api/workbook/sample', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sampleKey }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '示例工作簿加载失败');
+  const handleToggleArchive = (sessionId: string) => {
+    setSessions((prev) => {
+      const next = prev.map((s) =>
+        s.id === sessionId ? { ...s, archived: !s.archived, pinned: s.archived ? s.pinned : false } : s
+      );
+      if (sessionId === activeSessionId) {
+        const nextActive = next.find((s) => !s.archived);
+        if (nextActive) {
+          setActiveSessionId(nextActive.id);
+        } else {
+          const fresh = createEmptySession('新会话');
+          setActiveSessionId(fresh.id);
+          return [fresh, ...next];
+        }
+      }
+      return next;
+    });
+  };
 
-      const wb = data as WorkbookSummary;
-      const introMsg = buildWorkbookIntroMessage(wb);
-      const sampleSession: ChatSession = {
-        id: targetId,
-        title: sampleKey === 'ecommerce' ? '电商示例 · 订单与供应链' : 'SaaS 示例 · 订阅与续费',
-        pinned: sampleKey,
-        updatedAt: new Date().toISOString(),
-        workbook: wb,
-        documents: [],
-        messages: [introMsg],
-      };
-
-      setSessions((prev) => {
-        const withoutOld = prev.filter((s) => s.id !== targetId);
-        return [sampleSession, ...withoutOld];
-      });
-      setActiveSessionId(targetId);
-    } catch (err) {
-      setBannerError(err instanceof Error ? err.message : '示例工作簿加载失败');
-    } finally {
-      setIsLoadingSample(false);
-    }
+  const handleRenameSession = (sessionId: string, nextTitle: string) => {
+    updateSession(
+      sessionId,
+      (s) => ({ ...s, title: nextTitle, titleAutoGenerated: true }),
+      false
+    );
   };
 
   const handleUploadFiles = async (fileList: FileList | File[]) => {
@@ -776,7 +966,6 @@ export default function App() {
             const intro = buildWorkbookIntroMessage(wb);
             updateSession(targetSessionId, (s) => ({
               ...s,
-              title: s.title === '新会话' ? wb.fileName : s.title,
               workbook: wb,
               messages: [...s.messages, intro],
             }));
@@ -795,7 +984,6 @@ export default function App() {
             };
             updateSession(targetSessionId, (s) => ({
               ...s,
-              title: s.title === '新会话' ? docSummary.fileName : s.title,
               documents: [...s.documents, docSummary],
               messages: [...s.messages, docMsg],
             }));
@@ -813,7 +1001,6 @@ export default function App() {
           const intro = buildWorkbookIntroMessage(wb);
           updateSession(targetSessionId, (s) => ({
             ...s,
-            title: s.title === '新会话' ? wb.fileName : s.title,
             workbook: wb,
             messages: [...s.messages, intro],
           }));
@@ -832,7 +1019,6 @@ export default function App() {
           };
           updateSession(targetSessionId, (s) => ({
             ...s,
-            title: s.title === '新会话' ? docSummary.fileName : s.title,
             documents: [...s.documents, docSummary],
             messages: [...s.messages, docMsg],
           }));
@@ -844,6 +1030,54 @@ export default function App() {
       setIsUploading(false);
     }
   };
+
+  const maybeAutoSummarizeTitle = useCallback(
+    async (
+      session: ChatSession,
+      userPrompt: string,
+      assistantReply: string
+    ) => {
+      const isFirstUserTurn = session.messages.filter((m) => m.role === 'user').length === 0;
+      if (!isFirstUserTurn || session.titleAutoGenerated || session.title !== '新会话') {
+        return;
+      }
+      try {
+        const res = await fetch('/api/session/summarize-title', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userPrompt,
+            assistantReply,
+            settings,
+          }),
+        });
+        const data = await res.json();
+        if (res.ok && typeof data.title === 'string' && data.title.trim()) {
+          updateSession(
+            session.id,
+            (s) => ({ ...s, title: data.title.trim(), titleAutoGenerated: true }),
+            false
+          );
+          if (data.usage) {
+            recordUsageIntoStats(session.id, data.usage, [
+              {
+                provider: settings.lightweight.provider,
+                modelId: settings.lightweight.modelId,
+                tier: 'lightweight',
+                promptTokens: data.usage.promptTokens || 0,
+                completionTokens: data.usage.completionTokens || 0,
+                totalTokens: data.usage.totalTokens || 0,
+                calls: 1,
+              },
+            ]);
+          }
+        }
+      } catch {
+        // Fallback silently
+      }
+    },
+    [recordUsageIntoStats, settings, updateSession]
+  );
 
   const sendMessageToSession = async (session: ChatSession, promptText: string) => {
     const trimmed = promptText.trim();
@@ -891,25 +1125,39 @@ export default function App() {
       isStreaming: true,
     };
 
+    const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
+    const historyWindow = Math.max(2, Math.min(30, sessCtx.historyWindow || 12));
     const historyPayload = session.messages
       .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content.trim()))
-      .slice(-12)
+      .slice(-historyWindow)
       .map((m) => ({
         role: m.role as 'user' | 'assistant',
         content: m.content,
       }));
 
+    const combinedInstructions = [
+      userMemoryNote.trim() ? `【个人全局记忆】\n${userMemoryNote.trim()}` : '',
+      sessCtx.customInstructions.trim()
+        ? `【当前会话上下文规则】\n${sessCtx.customInstructions.trim()}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const effectiveContextConfig: SessionContextConfig = {
+      ...sessCtx,
+      customInstructions: combinedInstructions,
+    };
+
     const targetSessionId = session.id;
     updateSession(targetSessionId, (s) => ({
       ...s,
-      title:
-        s.title === '新会话'
-          ? trimmed.replace(/\s+/g, ' ').slice(0, 18) + (trimmed.length > 18 ? '…' : '')
-          : s.title,
       messages: [...s.messages, userMsg, assistantPlaceholder],
     }));
 
     setIsStreaming(true);
+
+    let finalReplyText = '';
 
     const updateAssistant = (updater: (msg: ChatMessage) => ChatMessage) => {
       setSessions((prev) =>
@@ -935,6 +1183,7 @@ export default function App() {
           prompt: trimmed,
           history: historyPayload,
           settings,
+          contextConfig: effectiveContextConfig,
         }),
       });
 
@@ -1052,6 +1301,7 @@ export default function App() {
               traces: [...(m.traces || []), trace],
             }));
           } else if (event.type === 'text_delta') {
+            finalReplyText += event.delta;
             updateAssistant((m) => ({
               ...m,
               content: m.content + event.delta,
@@ -1089,7 +1339,11 @@ export default function App() {
               escalated: event.escalated,
               activeProvider: event.activeProvider,
               activeModel: event.activeModel,
+              usage: event.usage,
             }));
+            if (event.usage) {
+              recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
+            }
           } else if (event.type === 'error') {
             updateAssistant((m) => ({
               ...m,
@@ -1101,6 +1355,7 @@ export default function App() {
       }
 
       updateAssistant((m) => ({ ...m, isStreaming: false }));
+      maybeAutoSummarizeTitle(session, trimmed, finalReplyText);
     } catch (err) {
       const msg = err instanceof Error ? err.message : '流式处理中断';
       updateAssistant((m) => ({
@@ -1136,12 +1391,14 @@ export default function App() {
     }
   };
 
-  const enabledSkillCount = skills.filter((s) => s.enabled).length;
-  const enabledToolCount = tools.filter((t) => t.enabled).length;
+  const activeContextCount =
+    (workbook ? workbook.tables.length - (contextConfig.disabledTables?.length || 0) : 0) +
+    documents.length +
+    (contextConfig.customInstructions?.trim() ? 1 : 0);
 
   return (
     <div
-      className="h-screen flex flex-col bg-white text-slate-900 overflow-hidden"
+      className="h-screen flex bg-white text-slate-900 overflow-hidden"
       onDragOver={(e) => {
         e.preventDefault();
         setIsDragging(true);
@@ -1168,510 +1425,579 @@ export default function App() {
         }}
       />
 
-      {/* Minimalist Top Bar: Brand + Active Session Title + '+' New Session */}
-      <header className="h-13 shrink-0 border-b border-slate-200 bg-white px-4 flex items-center justify-between gap-4 z-20">
-        <div className="flex items-center gap-3 min-w-0">
-          <button
-            type="button"
-            onClick={() => setSidebarOpen((v) => !v)}
-            title={sidebarOpen ? '收起会话历史' : '展开会话历史'}
-            aria-label={sidebarOpen ? '收起会话历史' : '展开会话历史'}
-            className="w-8 h-8 rounded-md border border-slate-200 text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center transition-colors shrink-0"
-          >
-            <PanelLeft className="w-4 h-4" strokeWidth={1.5} />
-          </button>
+      {/* Left Column: AgentPod Session History Rail */}
+      {sidebarOpen && (
+        <ChatHistorySidebar
+          sessions={sessions}
+          activeSessionId={activeSessionId}
+          totalGlobalTokens={usageStats.totalTokens}
+          onCreateNewSession={() => createAndActivateNewSession()}
+          onSelectSession={handleSelectSession}
+          onTogglePinSession={handleTogglePin}
+          onToggleArchiveSession={handleToggleArchive}
+          onRenameSession={handleRenameSession}
+          onDeleteSession={handleDeleteSession}
+          onCollapseSidebar={() => setSidebarOpen(false)}
+          onOpenSettings={() => openUnifiedSettings('gateway')}
+          onOpenUserModal={() => setUserModalOpen(true)}
+        />
+      )}
 
-          <div className="flex items-center gap-2 shrink-0">
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              className="text-blue-600"
-              aria-hidden="true"
-            >
-              <rect x="3" y="3" width="18" height="18" rx="3" />
-              <path d="M3 9h18" />
-              <path d="M9 21V9" />
-            </svg>
-            <span className="text-base font-bold tracking-tight text-slate-900 font-display whitespace-nowrap">
-              SheetFlow
-            </span>
-          </div>
-
-          <span className="text-slate-300 hidden sm:inline">/</span>
-          <span className="text-xs font-medium text-slate-600 truncate hidden sm:inline max-w-[320px]">
-            {activeSession?.title || '新会话'}
-          </span>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => createAndActivateNewSession()}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-lg hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="w-3.5 h-3.5" strokeWidth={1.6} />
-          <span>新建会话</span>
-        </button>
-      </header>
-
-      <div className="flex-1 flex min-h-0 overflow-hidden relative">
-        {sidebarOpen && (
-          <ChatHistorySidebar
-            sessions={sessions}
-            activeSessionId={activeSessionId}
-            pinnedActiveKey={activeSession?.pinned || null}
-            isLoadingSample={isLoadingSample}
-            settings={settings}
-            enabledSkillCount={enabledSkillCount}
-            enabledToolCount={enabledToolCount}
-            onCreateNewSession={() => createAndActivateNewSession()}
-            onSelectSession={(id) => setActiveSessionId(id)}
-            onDeleteSession={handleDeleteSession}
-            onSelectPinnedSample={handleSelectPinnedSample}
-            onOpenSettings={() => openUnifiedSettings('gateway')}
-          />
-        )}
-
-        {/* Main Streaming Conversation Desktop */}
-        <main className="flex-1 flex flex-col min-w-0 bg-white relative">
-          {/* Repositioned Workspace Context Bar (only when workbook/docs exist in active session) */}
-          <ContextBar
-            workbook={workbook}
-            documents={documents}
-            onClearWorkbook={() => {
-              if (!activeSession) return;
-              updateSession(activeSession.id, (s) => ({ ...s, workbook: null }));
-            }}
-            onRemoveDocument={(docId) => {
-              if (!activeSession) return;
-              updateSession(activeSession.id, (s) => ({
-                ...s,
-                documents: s.documents.filter((d) => d.docId !== docId),
-              }));
-            }}
-            onQuickPrompt={(p) => handleSendMessage(p)}
-          />
-
-          {bannerError && (
-            <div className="mx-auto mt-3 w-full max-w-[900px] px-4">
-              <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
-                <div className="flex items-center gap-2">
-                  <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
-                  <span>{bannerError}</span>
-                </div>
+      {/* Right Column: Full-height Conversation Desktop */}
+      <main className="flex-1 flex flex-col min-w-0 bg-white relative">
+        {/* Session Title Header Bar (h-12 aligned identically with Left Sidebar Top Row) */}
+        <div className="h-12 shrink-0 px-4 border-b border-slate-200 bg-white flex items-center justify-between gap-4">
+          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+            {!sidebarOpen && (
+              <div className="flex items-center gap-2 shrink-0 pr-2 border-r border-slate-200">
                 <button
                   type="button"
-                  onClick={() => setBannerError(null)}
-                  className="text-red-700 hover:text-red-900 font-medium"
+                  onClick={() => setSidebarOpen(true)}
+                  title="展开会话历史"
+                  aria-label="展开会话历史"
+                  className="w-7 h-7 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
                 >
-                  关闭
+                  <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
+                </button>
+                <AgentPodLogo className="w-4 h-4 text-blue-600" />
+                <span className="text-xs font-bold text-slate-900 font-display hidden sm:inline">
+                  AgentPod
+                </span>
+              </div>
+            )}
+
+            {editingHeaderTitle && activeSession ? (
+              <div className="flex items-center gap-1.5 max-w-md flex-1">
+                <input
+                  autoFocus
+                  type="text"
+                  value={headerTitleDraft}
+                  onChange={(e) => setHeaderTitleDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      if (headerTitleDraft.trim()) {
+                        handleRenameSession(activeSession.id, headerTitleDraft.trim());
+                      }
+                      setEditingHeaderTitle(false);
+                    }
+                    if (e.key === 'Escape') setEditingHeaderTitle(false);
+                  }}
+                  onBlur={() => {
+                    if (headerTitleDraft.trim()) {
+                      handleRenameSession(activeSession.id, headerTitleDraft.trim());
+                    }
+                    setEditingHeaderTitle(false);
+                  }}
+                  className="flex-1 min-w-0 rounded border border-blue-500 px-2 py-1 text-sm font-semibold text-slate-900 focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onMouseDown={(e) => {
+                    e.preventDefault();
+                    if (headerTitleDraft.trim()) {
+                      handleRenameSession(activeSession.id, headerTitleDraft.trim());
+                    }
+                    setEditingHeaderTitle(false);
+                  }}
+                  className="p-1 rounded text-blue-600 hover:bg-blue-50"
+                >
+                  <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
                 </button>
               </div>
+            ) : (
+              <div className="flex items-center gap-2 min-w-0">
+                <h1 className="text-sm font-semibold text-slate-900 truncate">
+                  {activeSession?.title || '新会话'}
+                </h1>
+                {activeSession && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHeaderTitleDraft(activeSession.title);
+                      setEditingHeaderTitle(true);
+                    }}
+                    title="重命名当前会话"
+                    className="p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors shrink-0"
+                  >
+                    <Pencil className="w-3 h-3" strokeWidth={1.5} />
+                  </button>
+                )}
+              </div>
+            )}
+          </div>
+
+          <div className="flex items-center gap-3 shrink-0">
+            {activeSession?.tokenUsage && activeSession.tokenUsage.totalTokens > 0 && (
+              <button
+                type="button"
+                onClick={() => setUserModalOpen(true)}
+                title="查看 Token 用量统计"
+                className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-slate-400 hover:text-slate-700 tabular-nums transition-colors"
+              >
+                <span>{activeSession.tokenUsage.totalTokens.toLocaleString('zh-CN')} tok</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => setContextDrawerOpen(true)}
+              title="查看并编辑当前会话上下文"
+              aria-label="编辑当前会话上下文"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                activeContextCount > 0
+                  ? 'border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100/70'
+                  : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span className="hidden sm:inline">上下文</span>
+              {activeContextCount > 0 && (
+                <span className="font-mono text-[11px] tabular-nums">{activeContextCount}</span>
+              )}
+            </button>
+          </div>
+        </div>
+
+        {bannerError && (
+          <div className="mx-auto mt-3 w-full max-w-[900px] px-4">
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
+              <div className="flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                <span>{bannerError}</span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setBannerError(null)}
+                className="text-red-700 hover:text-red-900 font-medium"
+              >
+                关闭
+              </button>
             </div>
-          )}
+          </div>
+        )}
 
-          {/* Conversation Scroll Viewport */}
-          <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
-            <div className="mx-auto max-w-[900px] space-y-6">
-              {messages.length === 0 ? (
-                <div className="py-10 sm:py-16 space-y-8">
-                  <div className="space-y-3 max-w-2xl">
-                    <h1
-                      className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 font-display"
-                      style={{ textWrap: 'balance' }}
-                    >
-                      小模型智能路由 · 多文档与技能工作台
-                    </h1>
-                    <p className="text-base text-slate-600 leading-relaxed">
-                      支持一般提问、实时新闻检索、从 skills.sh 导入或共创测试技能、历史会话总结，以及生成可下载的 Markdown、HTML、Word 与 PPTX 文件。需要读取数据时，点击输入框左侧「+」即可附加 Excel、DOCX、PPTX、MD 或 TXT 进入当前会话上下文。
-                    </p>
+        {/* Conversation Scroll Viewport */}
+        <div className="flex-1 overflow-y-auto px-4 sm:px-6 py-6">
+          <div className="mx-auto max-w-[900px] space-y-6">
+            {isLoadingSample && messages.length === 0 ? (
+              <div className="py-20 flex items-center justify-center gap-2.5 text-sm text-slate-500">
+                <Loader2 className="w-4 h-4 animate-spin text-blue-600" strokeWidth={1.5} />
+                <span>正在载入该会话的多表分析环境...</span>
+              </div>
+            ) : messages.length === 0 ? (
+              <div className="py-10 sm:py-16 space-y-8">
+                <div className="space-y-3 max-w-2xl">
+                  <h2
+                    className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 font-display"
+                    style={{ textWrap: 'balance' }}
+                  >
+                    AgentPod · 多 Agent 个人智能工作桌面
+                  </h2>
+                  <p className="text-base text-slate-600 leading-relaxed">
+                    小模型智能路由与多技能协同：支持多格式文档问答、Excel 多表联动图表、实时新闻检索、skills.sh 技能导入共创，以及可下载 Markdown、HTML、Word 与 PPTX 产物。点击输入框「+」上传文件，或点击右上角上下文图标随时编辑背景规则。
+                  </p>
+                </div>
+
+                <div className="space-y-3">
+                  <div className="text-xs font-semibold text-slate-500">
+                    快捷开始（首轮后小模型将自动总结会话标题）
                   </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSendMessage('搜索今日 AI 与开源大模型领域最新重要新闻并附参考来源')
+                      }
+                      className="text-left p-5 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/50 transition-colors group"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-900">
+                          实时新闻搜索与溯源简报
+                        </span>
+                        <ArrowRight
+                          className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition-colors"
+                          strokeWidth={1.5}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                        小模型自动识别时效性需求并调用联网搜索工具，输出结构化要点与可点击原网页链接。
+                      </p>
+                    </button>
 
-                  <div className="space-y-3">
-                    <div className="text-xs font-semibold text-slate-500">
-                      快捷能力示例（点击即可开始）
-                    </div>
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSendMessage('搜索今日 AI 与开源大模型领域最新重要新闻并附参考来源')
-                        }
-                        className="text-left p-5 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/50 transition-colors group"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-slate-900">
-                            实时新闻搜索与溯源简报
-                          </span>
-                          <ArrowRight
-                            className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition-colors"
-                            strokeWidth={1.5}
-                          />
-                        </div>
-                        <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                          小模型自动识别时效性需求并调用联网搜索工具，输出结构化要点与可点击原网页链接。
-                        </p>
-                      </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSendMessage(
+                          '帮我创建一份主题为《企业小模型 + Agent 协同落地实践》的 5 页 PPTX 演示文稿，要求结构清晰并生成可下载文件'
+                        )
+                      }
+                      className="text-left p-5 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/50 transition-colors group"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-900">
+                          一键制作可下载 PPTX / Word / MD
+                        </span>
+                        <ArrowRight
+                          className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition-colors"
+                          strokeWidth={1.5}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                        自动编排分页结构与演讲备注，在对话框内生成真实可下载的 Office 文档与网页产物。
+                      </p>
+                    </button>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSendMessage(
-                            '帮我创建一份主题为《企业小模型 + Agent 协同落地实践》的 5 页 PPTX 演示文稿，要求结构清晰并生成可下载文件'
-                          )
-                        }
-                        className="text-left p-5 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/50 transition-colors group"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-slate-900">
-                            一键制作可下载 PPTX / Word / MD
-                          </span>
-                          <ArrowRight
-                            className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition-colors"
-                            strokeWidth={1.5}
-                          />
-                        </div>
-                        <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                          自动编排分页结构与演讲备注，在对话框内生成真实可下载的 Office 文档与网页产物。
-                        </p>
-                      </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSendMessage(
+                          '请从 skills.sh 导入技能 "frontend-design"（或 https://skills.sh/anthropics/skills/frontend-design），完成后总结它的规则并做一个简短演示验证'
+                        )
+                      }
+                      className="text-left p-5 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/50 transition-colors group"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-900">
+                          从 skills.sh 导入并会话测试技能
+                        </span>
+                        <ArrowRight
+                          className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition-colors"
+                          strokeWidth={1.5}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                        直接对话即可从 skills.sh 拉取技能、共创测试新技能或调整已有技能规约。
+                      </p>
+                    </button>
 
-                      <button
-                        type="button"
-                        onClick={() =>
-                          handleSendMessage(
-                            '请从 skills.sh 导入技能 "frontend-design"（或 https://skills.sh/anthropics/skills/frontend-design），完成后总结它的规则并做一个简短演示验证'
-                          )
-                        }
-                        className="text-left p-5 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/50 transition-colors group"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-slate-900">
-                            从 skills.sh 导入并会话测试技能
-                          </span>
-                          <ArrowRight
-                            className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition-colors"
-                            strokeWidth={1.5}
-                          />
-                        </div>
-                        <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                          直接对话即可从 skills.sh 拉取技能、共创测试新技能或调整已有技能规约。
-                        </p>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={isLoadingSample}
-                        onClick={() => handleSelectPinnedSample('ecommerce')}
-                        className="text-left p-5 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/50 transition-colors group"
-                      >
-                        <div className="flex items-center justify-between gap-2">
-                          <span className="text-sm font-semibold text-slate-900">
-                            打开置顶电商多表 Excel 示例
-                          </span>
-                          <ArrowRight
-                            className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition-colors"
-                            strokeWidth={1.5}
-                          />
-                        </div>
-                        <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                          演示 Excel 自动转 SQLite 关系表，并由模型自主判断最合适的单图或组合联动分析。
-                        </p>
-                      </button>
-                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        handleSendMessage(
+                          '创建一个简洁专业的交互式 HTML SaaS 定价与 ROI 计算器页面，支持实时滑动调节坐席人数并输出可预览下载文件'
+                        )
+                      }
+                      className="text-left p-5 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/50 transition-colors group"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-sm font-semibold text-slate-900">
+                          生成交互式 HTML 并实时预览
+                        </span>
+                        <ArrowRight
+                          className="w-4 h-4 text-slate-400 group-hover:text-blue-600 transition-colors"
+                          strokeWidth={1.5}
+                        />
+                      </div>
+                      <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
+                        内置安全沙箱浏览器即时预览效果，并支持一键下载完整单文件 HTML。
+                      </p>
+                    </button>
                   </div>
                 </div>
-              ) : (
-                messages.map((msg) => (
-                  <div key={msg.id} className="space-y-2">
-                    {msg.role === 'user' ? (
-                      <div className="flex justify-end">
-                        <div className="max-w-[82%] space-y-1.5">
-                          {msg.attachments && msg.attachments.length > 0 && (
-                            <div className="flex flex-wrap justify-end gap-2 text-[11px] text-slate-500">
-                              {msg.attachments.map((att, idx) => (
-                                <span key={idx} className="inline-flex items-center gap-1">
-                                  {att.kind === 'excel' ? (
-                                    <FileSpreadsheet className="w-3 h-3 text-blue-600" strokeWidth={1.5} />
-                                  ) : (
-                                    <FileText className="w-3 h-3 text-slate-500" strokeWidth={1.5} />
-                                  )}
-                                  <span>{att.name}</span>
-                                </span>
-                              ))}
-                            </div>
-                          )}
-                          <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 leading-relaxed whitespace-pre-wrap">
-                            {msg.content}
+              </div>
+            ) : (
+              messages.map((msg) => (
+                <div key={msg.id} className="space-y-2">
+                  {msg.role === 'user' ? (
+                    <div className="flex justify-end">
+                      <div className="max-w-[82%] space-y-1.5">
+                        {msg.attachments && msg.attachments.length > 0 && (
+                          <div className="flex flex-wrap justify-end gap-2 text-[11px] text-slate-500">
+                            {msg.attachments.map((att, idx) => (
+                              <span key={idx} className="inline-flex items-center gap-1">
+                                {att.kind === 'excel' ? (
+                                  <FileSpreadsheet
+                                    className="w-3 h-3 text-blue-600"
+                                    strokeWidth={1.5}
+                                  />
+                                ) : (
+                                  <FileText
+                                    className="w-3 h-3 text-slate-500"
+                                    strokeWidth={1.5}
+                                  />
+                                )}
+                                <span>{att.name}</span>
+                              </span>
+                            ))}
                           </div>
+                        )}
+                        <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-900 leading-relaxed whitespace-pre-wrap">
+                          {msg.content}
                         </div>
                       </div>
-                    ) : (
-                      <div className="rounded-xl border border-slate-200 bg-white p-5">
-                        <TraceAccordion message={msg} />
+                    </div>
+                  ) : (
+                    <div className="rounded-xl border border-slate-200 bg-white p-5">
+                      <TraceAccordion message={msg} />
 
-                        {msg.escalated && (
-                          <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800">
-                            <ShieldAlert className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                      {msg.escalated && (
+                        <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800">
+                          <ShieldAlert className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+                          <span>
+                            轻量模型触发熔断策略，已由强推理模型{' '}
+                            <code className="font-mono font-semibold">{msg.activeModel}</code>{' '}
+                            读取交接包接管完成。
+                          </span>
+                        </div>
+                      )}
+
+                      {msg.installedSkills && msg.installedSkills.length > 0 && (
+                        <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Blocks
+                              className="w-4 h-4 text-emerald-600 shrink-0"
+                              strokeWidth={1.5}
+                            />
+                            <span className="truncate">
+                              技能库已更新：
+                              <strong className="font-semibold">
+                                {msg.installedSkills.map((s) => s.name).join('、')}
+                              </strong>
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => openUnifiedSettings('skills')}
+                            className="text-emerald-700 hover:underline font-medium shrink-0"
+                          >
+                            在设置·技能中心查看
+                          </button>
+                        </div>
+                      )}
+
+                      {msg.isStreaming &&
+                        !msg.content &&
+                        (msg.surfaces?.length || 0) === 0 &&
+                        (msg.artifacts?.length || 0) === 0 && (
+                          <div className="flex items-center gap-2.5 py-2 text-xs text-slate-500">
+                            <Loader2
+                              className="w-4 h-4 animate-spin text-blue-600"
+                              strokeWidth={1.5}
+                            />
                             <span>
-                              轻量模型触发熔断策略，已由强推理模型{' '}
-                              <code className="font-mono font-semibold">{msg.activeModel}</code>{' '}
-                              读取交接包接管完成。
+                              正在通过小模型路由器匹配 Skill 并执行推理（
+                              {msg.activeModel || settings.lightweight.modelId}）...
                             </span>
                           </div>
                         )}
 
-                        {msg.installedSkills && msg.installedSkills.length > 0 && (
-                          <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center justify-between gap-3">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <Blocks className="w-4 h-4 text-emerald-600 shrink-0" strokeWidth={1.5} />
-                              <span className="truncate">
-                                技能库已更新：
-                                <strong className="font-semibold">
-                                  {msg.installedSkills.map((s) => s.name).join('、')}
-                                </strong>
-                              </span>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={() => openUnifiedSettings('skills')}
-                              className="text-emerald-700 hover:underline font-medium shrink-0"
-                            >
-                              在设置·技能中心查看
-                            </button>
+                      <InlineMessageBody
+                        message={msg}
+                        onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
+                      />
+
+                      {msg.artifacts && msg.artifacts.length > 0 && (
+                        <div className="mt-3 space-y-2">
+                          {msg.artifacts.map((art) => (
+                            <ArtifactCard key={art.artifactId} artifact={art} />
+                          ))}
+                        </div>
+                      )}
+
+                      {msg.sources && msg.sources.length > 0 && (
+                        <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5">
+                          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+                            <Globe className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
+                            <span>联网检索参考来源</span>
                           </div>
-                        )}
-
-                        {msg.isStreaming &&
-                          !msg.content &&
-                          (msg.surfaces?.length || 0) === 0 &&
-                          (msg.artifacts?.length || 0) === 0 && (
-                            <div className="flex items-center gap-2.5 py-2 text-xs text-slate-500">
-                              <Loader2 className="w-4 h-4 animate-spin text-blue-600" strokeWidth={1.5} />
-                              <span>
-                                正在通过小模型路由器匹配 Skill 并执行推理（
-                                {msg.activeModel || settings.lightweight.modelId}）...
-                              </span>
-                            </div>
-                          )}
-
-                        <InlineMessageBody
-                          message={msg}
-                          onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
-                        />
-
-                        {msg.artifacts && msg.artifacts.length > 0 && (
-                          <div className="mt-3 space-y-2">
-                            {msg.artifacts.map((art) => (
-                              <ArtifactCard key={art.artifactId} artifact={art} />
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                            {msg.sources.map((src, idx) => (
+                              <a
+                                key={idx}
+                                href={src.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50/50 hover:bg-blue-50/50 hover:border-blue-300 text-xs text-slate-700 hover:text-blue-700 transition-colors"
+                              >
+                                <span className="truncate">{src.title}</span>
+                                <ExternalLink
+                                  className="w-3 h-3 shrink-0 text-slate-400"
+                                  strokeWidth={1.5}
+                                />
+                              </a>
                             ))}
                           </div>
-                        )}
+                        </div>
+                      )}
 
-                        {msg.sources && msg.sources.length > 0 && (
-                          <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5">
-                            <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                              <Globe className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
-                              <span>联网检索参考来源</span>
-                            </div>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                              {msg.sources.map((src, idx) => (
-                                <a
-                                  key={idx}
-                                  href={src.url}
-                                  target="_blank"
-                                  rel="noopener noreferrer"
-                                  className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50/50 hover:bg-blue-50/50 hover:border-blue-300 text-xs text-slate-700 hover:text-blue-700 transition-colors"
-                                >
-                                  <span className="truncate">{src.title}</span>
-                                  <ExternalLink className="w-3 h-3 shrink-0 text-slate-400" strokeWidth={1.5} />
-                                </a>
-                              ))}
-                            </div>
+                      {msg.error && (
+                        <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2">
+                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+                          <span>{msg.error}</span>
+                        </div>
+                      )}
+
+                      {!msg.isStreaming && msg.suggestions && msg.suggestions.length > 0 && (
+                        <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-2">
+                          <div className="text-xs font-semibold text-slate-500">
+                            下一步建议（点击继续流式追问）
                           </div>
-                        )}
-
-                        {msg.error && (
-                          <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2">
-                            <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
-                            <span>{msg.error}</span>
+                          <div className="flex flex-col gap-1.5">
+                            {msg.suggestions.map((sug, idx) => (
+                              <button
+                                key={idx}
+                                type="button"
+                                disabled={isStreaming}
+                                onClick={() => handleSendMessage(sug)}
+                                className="group flex items-center justify-between gap-3 text-left px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/50 hover:bg-blue-50/50 hover:border-blue-300 transition-colors text-xs text-slate-700 hover:text-slate-900 disabled:opacity-50"
+                              >
+                                <span>{sug}</span>
+                                <CornerDownLeft
+                                  className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 shrink-0"
+                                  strokeWidth={1.5}
+                                />
+                              </button>
+                            ))}
                           </div>
-                        )}
-
-                        {!msg.isStreaming && msg.suggestions && msg.suggestions.length > 0 && (
-                          <div className="mt-4 pt-3.5 border-t border-slate-100 space-y-2">
-                            <div className="text-xs font-semibold text-slate-500">
-                              下一步建议（点击继续流式追问）
-                            </div>
-                            <div className="flex flex-col gap-1.5">
-                              {msg.suggestions.map((sug, idx) => (
-                                <button
-                                  key={idx}
-                                  type="button"
-                                  disabled={isStreaming}
-                                  onClick={() => handleSendMessage(sug)}
-                                  className="group flex items-center justify-between gap-3 text-left px-3 py-2 rounded-lg border border-slate-200 bg-slate-50/50 hover:bg-blue-50/50 hover:border-blue-300 transition-colors text-xs text-slate-700 hover:text-slate-900 disabled:opacity-50"
-                                >
-                                  <span>{sug}</span>
-                                  <CornerDownLeft
-                                    className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 shrink-0"
-                                    strokeWidth={1.5}
-                                  />
-                                </button>
-                              ))}
-                            </div>
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                ))
-              )}
-              <div ref={messagesEndRef} />
-            </div>
-          </div>
-
-          {/* Composer Bar with integrated '+' upload trigger inside input */}
-          <div className="shrink-0 border-t border-slate-200 bg-white px-4 sm:px-6 py-3">
-            <div className="mx-auto max-w-[900px]">
-              <div className="rounded-xl border border-slate-300 bg-white px-3 py-2 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15 transition-shadow">
-                {(workbook || documents.length > 0) && (
-                  <div className="flex flex-wrap items-center gap-2 pb-2 mb-1.5 border-b border-slate-100">
-                    {workbook && (
-                      <div className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/60 px-2.5 py-1 text-xs text-blue-900 max-w-[260px]">
-                        <FileSpreadsheet className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
-                        <span className="truncate font-medium">{workbook.fileName}</span>
-                        <span className="text-[11px] text-blue-700/70 shrink-0">
-                          {workbook.tables.length} 表
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            activeSession &&
-                            updateSession(activeSession.id, (s) => ({ ...s, workbook: null }))
-                          }
-                          className="text-blue-600 hover:text-blue-900 shrink-0"
-                          aria-label="移除工作簿"
-                        >
-                          <X className="w-3 h-3" strokeWidth={1.5} />
-                        </button>
-                      </div>
-                    )}
-                    {documents.map((doc) => (
-                      <div
-                        key={doc.docId}
-                        className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-800 max-w-[240px]"
-                      >
-                        <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.5} />
-                        <span className="truncate font-medium">{doc.fileName}</span>
-                        <span className="text-[11px] text-slate-400 shrink-0">
-                          {doc.fileType.toUpperCase()}
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            activeSession &&
-                            updateSession(activeSession.id, (s) => ({
-                              ...s,
-                              documents: s.documents.filter((d) => d.docId !== doc.docId),
-                            }))
-                          }
-                          className="text-slate-400 hover:text-slate-800 shrink-0"
-                          aria-label={`移除 ${doc.fileName}`}
-                        >
-                          <X className="w-3 h-3" strokeWidth={1.5} />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-                )}
-
-                <div className="flex items-end gap-2">
-                  <button
-                    type="button"
-                    disabled={isUploading}
-                    onClick={() => fileInputRef.current?.click()}
-                    title="上传文件（支持 .xlsx, .docx, .pptx, .md, .txt, .csv 等）"
-                    aria-label="上传文件到上下文"
-                    className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-slate-700 flex items-center justify-center transition-colors shrink-0 disabled:opacity-50"
-                  >
-                    {isUploading ? (
-                      <Loader2 className="w-4 h-4 animate-spin text-blue-600" strokeWidth={1.5} />
-                    ) : (
-                      <Plus className="w-4 h-4" strokeWidth={1.6} />
-                    )}
-                  </button>
-
-                  <textarea
-                    rows={1}
-                    value={input}
-                    onChange={(e) => setInput(e.target.value)}
-                    onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
-                        e.preventDefault();
-                        handleSendMessage();
-                      }
-                    }}
-                    placeholder={
-                      workbook
-                        ? `向 ${workbook.fileName} 提问，或输入任意任务（搜新闻、做 PPT/Word/HTML、skills.sh 导入）...`
-                        : documents.length > 0
-                          ? `基于已上传文档提问，或搜索新闻、生成 MD/HTML/PPTX/DOCX...`
-                          : '输入任意问题、搜索新闻、生成文档、导入/创建 Skill，或点击左侧「+」附加文件...'
-                    }
-                    className="flex-1 resize-none bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none max-h-36 py-1.5"
-                  />
-
-                  <button
-                    type="button"
-                    disabled={!input.trim() || isStreaming}
-                    onClick={() => handleSendMessage()}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
-                  >
-                    {isStreaming ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                    ) : (
-                      <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    )}
-                    <span>发送</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 px-1 gap-3">
-                <span className="truncate">
-                  轻量路由: <code className="font-mono">{settings.lightweight.modelId}</code> · 升级兜底:{' '}
-                  <code className="font-mono">{settings.escalation.modelId}</code>
-                </span>
-                <div className="flex items-center gap-3 shrink-0">
-                  {messages.length >= 2 && (
-                    <button
-                      type="button"
-                      disabled={isStreaming}
-                      onClick={() =>
-                        handleSendMessage(
-                          '请根据本次历史会话的所有讨论、数据与文档要点，撰写一段条理清晰的结构化总结文字'
-                        )
-                      }
-                      className="text-slate-500 hover:text-blue-600 font-medium transition-colors whitespace-nowrap"
-                    >
-                      总结历史会话
-                    </button>
+                        </div>
+                      )}
+                    </div>
                   )}
-                  <span className="hidden sm:inline whitespace-nowrap">
-                    Enter 发送 · Shift+Enter 换行
-                  </span>
                 </div>
+              ))
+            )}
+            <div ref={messagesEndRef} />
+          </div>
+        </div>
+
+        {/* Composer Bar with integrated '+' upload trigger inside input */}
+        <div className="shrink-0 border-t border-slate-200 bg-white px-4 sm:px-6 py-3">
+          <div className="mx-auto max-w-[900px]">
+            <div className="rounded-xl border border-slate-300 bg-white px-3 py-2 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15 transition-shadow">
+              {(workbook || documents.length > 0) && (
+                <div className="flex flex-wrap items-center gap-2 pb-2 mb-1.5 border-b border-slate-100">
+                  {workbook && (
+                    <div className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/60 px-2.5 py-1 text-xs text-blue-900 max-w-[260px]">
+                      <FileSpreadsheet
+                        className="w-3.5 h-3.5 text-blue-600 shrink-0"
+                        strokeWidth={1.5}
+                      />
+                      <span className="truncate font-medium">{workbook.fileName}</span>
+                      <span className="text-[11px] text-blue-700/70 shrink-0">
+                        {workbook.tables.length} 表
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          activeSession &&
+                          updateSession(activeSession.id, (s) => ({ ...s, workbook: null }))
+                        }
+                        className="text-blue-600 hover:text-blue-900 shrink-0"
+                        aria-label="移除工作簿"
+                      >
+                        <X className="w-3 h-3" strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  )}
+                  {documents.map((doc) => (
+                    <div
+                      key={doc.docId}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-800 max-w-[240px]"
+                    >
+                      <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.5} />
+                      <span className="truncate font-medium">{doc.fileName}</span>
+                      <span className="text-[11px] text-slate-400 shrink-0">
+                        {doc.fileType.toUpperCase()}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          activeSession &&
+                          updateSession(activeSession.id, (s) => ({
+                            ...s,
+                            documents: s.documents.filter((d) => d.docId !== doc.docId),
+                          }))
+                        }
+                        className="text-slate-400 hover:text-slate-800 shrink-0"
+                        aria-label={`移除 ${doc.fileName}`}
+                      >
+                        <X className="w-3 h-3" strokeWidth={1.5} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              <div className="flex items-end gap-2">
+                <button
+                  type="button"
+                  disabled={isUploading}
+                  onClick={() => fileInputRef.current?.click()}
+                  title="上传文件（支持 .xlsx, .docx, .pptx, .md, .txt, .csv 等）"
+                  aria-label="上传文件到上下文"
+                  className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-slate-700 flex items-center justify-center transition-colors shrink-0 disabled:opacity-50"
+                >
+                  {isUploading ? (
+                    <Loader2 className="w-4 h-4 animate-spin text-blue-600" strokeWidth={1.5} />
+                  ) : (
+                    <Plus className="w-4 h-4" strokeWidth={1.6} />
+                  )}
+                </button>
+
+                <textarea
+                  rows={1}
+                  value={input}
+                  onChange={(e) => setInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault();
+                      handleSendMessage();
+                    }
+                  }}
+                  placeholder={
+                    workbook
+                      ? `向 ${workbook.fileName} 提问，或输入任意任务（搜新闻、做 PPT/Word/HTML、skills.sh 导入）...`
+                      : documents.length > 0
+                        ? `基于已上传文档提问，或搜索新闻、生成 MD/HTML/PPTX/DOCX...`
+                        : '输入任意问题、搜索新闻、生成文档、导入/创建 Skill，或点击左侧「+」附加文件...'
+                  }
+                  className="flex-1 resize-none bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none max-h-36 py-1.5"
+                />
+
+                <button
+                  type="button"
+                  disabled={!input.trim() || isStreaming}
+                  onClick={() => handleSendMessage()}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
+                >
+                  {isStreaming ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                  ) : (
+                    <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  )}
+                  <span>发送</span>
+                </button>
+              </div>
+            </div>
+
+            <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 px-1 gap-3">
+              <span className="truncate">
+                轻量路由: <code className="font-mono">{settings.lightweight.modelId}</code> · 升级兜底:{' '}
+                <code className="font-mono">{settings.escalation.modelId}</code>
+              </span>
+              <div className="flex items-center gap-3 shrink-0">
+                {messages.length >= 2 && (
+                  <button
+                    type="button"
+                    disabled={isStreaming}
+                    onClick={() =>
+                      handleSendMessage(
+                        '请根据本次历史会话的所有讨论、数据与文档要点，撰写一段条理清晰的结构化总结文字'
+                      )
+                    }
+                    className="text-slate-500 hover:text-blue-600 font-medium transition-colors whitespace-nowrap"
+                  >
+                    总结历史会话
+                  </button>
+                )}
+                <span className="hidden sm:inline whitespace-nowrap">
+                  Enter 发送 · Shift+Enter 换行
+                </span>
               </div>
             </div>
           </div>
-        </main>
-      </div>
+        </div>
+      </main>
 
       {/* Drag & Drop Overlay */}
       {isDragging && (
@@ -1688,6 +2014,45 @@ export default function App() {
         </div>
       )}
 
+      {/* Editable Context Drawer opened from top-right of chat header */}
+      <ContextDrawer
+        open={contextDrawerOpen}
+        workbook={workbook}
+        documents={documents}
+        contextConfig={contextConfig}
+        onClose={() => setContextDrawerOpen(false)}
+        onUpdateContextConfig={(next) => {
+          if (!activeSession) return;
+          updateSession(activeSession.id, (s) => ({ ...s, contextConfig: next }), false);
+        }}
+        onClearWorkbook={() => {
+          if (!activeSession) return;
+          updateSession(activeSession.id, (s) => ({ ...s, workbook: null }));
+        }}
+        onRemoveDocument={(docId) => {
+          if (!activeSession) return;
+          updateSession(activeSession.id, (s) => ({
+            ...s,
+            documents: s.documents.filter((d) => d.docId !== docId),
+          }));
+        }}
+        onUpdateDocumentSummary={(updated) => {
+          if (!activeSession) return;
+          updateSession(activeSession.id, (s) => ({
+            ...s,
+            documents: s.documents.map((d) => (d.docId === updated.docId ? updated : d)),
+          }));
+        }}
+        onAddManualDocument={(created) => {
+          if (!activeSession) return;
+          updateSession(activeSession.id, (s) => ({
+            ...s,
+            documents: [...s.documents, created],
+          }));
+        }}
+        onQuickPrompt={(p) => handleSendMessage(p)}
+      />
+
       {/* Unified Settings Modal (Gateway · Skills · Tools) */}
       <UnifiedSettingsModal
         open={settingsModalOpen}
@@ -1702,6 +2067,17 @@ export default function App() {
         onRefreshSkills={refreshSkills}
         onRefreshTools={refreshTools}
         onHandoffToNewSession={handleHandoffToNewSession}
+      />
+
+      {/* User Profile & Token Usage Modal */}
+      <UserProfileModal
+        open={userModalOpen}
+        usageStats={usageStats}
+        currentSessionUsage={activeSession?.tokenUsage}
+        userMemoryNote={userMemoryNote}
+        onClose={() => setUserModalOpen(false)}
+        onSaveMemoryNote={handleSaveUserMemory}
+        onResetUsage={() => setUsageStats(EMPTY_USAGE_STATS)}
       />
     </div>
   );

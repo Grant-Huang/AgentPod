@@ -6,13 +6,18 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { createServer as createViteServer } from 'vite';
 import { getStoredArtifact } from './server/artifacts.ts';
-import { ingestDocumentBuffer } from './server/docParser.ts';
+import {
+  createManualDocumentContext,
+  getDocumentDetail,
+  ingestDocumentBuffer,
+  updateDocumentContent,
+} from './server/docParser.ts';
 import {
   createSampleWorkbook,
   executeReadOnlySql,
   ingestWorkbookBuffer,
 } from './server/excelToSql.ts';
-import { getProviderStatuses } from './server/gateway.ts';
+import { getProviderStatuses, summarizeSessionTitle } from './server/gateway.ts';
 import { runHarnessSession } from './server/harness.ts';
 import {
   compileSkillWithLLM,
@@ -100,6 +105,45 @@ async function startServer() {
       res.json(summary);
     } catch (err) {
       const message = err instanceof Error ? err.message : '文档解析失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  // Document inspection, inline editing, and manual snippet creation for Context Editor
+  app.get('/api/document/:id', (req, res) => {
+    const detail = getDocumentDetail(String(req.params.id || ''));
+    if (!detail) {
+      res.status(404).json({ error: '文档上下文已过期或不存在。' });
+      return;
+    }
+    res.json(detail);
+  });
+
+  app.put('/api/document/:id', (req, res) => {
+    const docId = String(req.params.id || '');
+    const nextText = typeof req.body?.fullText === 'string' ? req.body.fullText : '';
+    const nextFileName =
+      typeof req.body?.fileName === 'string' ? req.body.fileName : undefined;
+    if (!nextText.trim()) {
+      res.status(400).json({ error: '文档正文不能为空。' });
+      return;
+    }
+    const updated = updateDocumentContent(docId, nextText, nextFileName);
+    if (!updated) {
+      res.status(404).json({ error: '未找到指定文档上下文。' });
+      return;
+    }
+    res.json(updated);
+  });
+
+  app.post('/api/document/manual', (req, res) => {
+    try {
+      const title = String(req.body?.title || '自定义上下文片段');
+      const content = String(req.body?.content || '');
+      const summary = createManualDocumentContext(title, content);
+      res.json(summary);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '创建文本上下文失败';
       res.status(400).json({ error: message });
     }
   });
@@ -337,12 +381,30 @@ async function startServer() {
     res.send(stored.buffer);
   });
 
-  // Streaming chat endpoint (works with or without Excel workbook; supports multi-doc context + multi-skill routing)
+  // Small-model automatic session title summarizer after first turn
+  app.post('/api/session/summarize-title', async (req, res) => {
+    const userPrompt = String(req.body?.userPrompt || '').trim();
+    const assistantReply = String(req.body?.assistantReply || '').trim();
+    const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
+    if (!userPrompt) {
+      res.status(400).json({ error: '缺少首轮提问内容。' });
+      return;
+    }
+    const result = await summarizeSessionTitle({
+      endpoint,
+      userPrompt,
+      assistantReply,
+    });
+    res.json(result);
+  });
+
+  // Streaming chat endpoint (works with or without Excel workbook; supports multi-doc context + editable contextConfig)
   app.post('/api/chat/stream', async (req, res) => {
     const workbookId = req.body?.workbookId ? String(req.body.workbookId) : undefined;
     const docIds = Array.isArray(req.body?.docIds) ? req.body.docIds.map(String) : [];
     const prompt = String(req.body?.prompt || '').trim();
     const history = Array.isArray(req.body?.history) ? req.body.history : [];
+    const contextConfig = req.body?.contextConfig;
     const settings: GatewaySettings = {
       ...DEFAULT_GATEWAY_SETTINGS,
       ...(req.body?.settings || {}),
@@ -377,6 +439,7 @@ async function startServer() {
         prompt,
         history,
         settings,
+        contextConfig,
         emit,
       });
     } catch (err) {

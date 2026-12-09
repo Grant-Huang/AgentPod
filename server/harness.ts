@@ -5,10 +5,13 @@ import type {
   GroundSource,
   IntentKind,
   ModelEndpointConfig,
+  ModelTokenRecord,
+  SessionContextConfig,
   SkillDefinition,
   SkillToolId,
   StreamEvent,
   TableProfile,
+  TokenUsage,
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
 import { createArtifactFile } from './artifacts.ts';
@@ -34,6 +37,7 @@ interface SmallModelRoutingResult {
   workflow: IntentKind;
   matchedSkillIds: string[];
   reason: string;
+  usage?: TokenUsage;
 }
 
 function deterministicFallbackRoute(
@@ -229,13 +233,17 @@ ${skillCatalogSummary}
         typeof parsed.reason === 'string' && parsed.reason.trim()
           ? parsed.reason.trim()
           : fallback.reason,
+      usage: resp.usage,
     };
   } catch {
     return fallback;
   }
 }
 
-function buildSchemaPrompt(tables: TableProfile[]): string {
+function buildSchemaPrompt(
+  tables: TableProfile[],
+  tableNotes?: Record<string, string>
+): string {
   return tables
     .map((t) => {
       const cols = t.columns
@@ -247,7 +255,10 @@ function buildSchemaPrompt(tables: TableProfile[]): string {
           return `  - ${c.name} [${c.sqlType}]${aliasNote} | 样本: ${samples || '无'}`;
         })
         .join('\n');
-      return `表名: "${t.tableName}" (原工作表: ${t.sheetName}, 共 ${t.rowCount} 行)\n${cols}`;
+      const note = tableNotes?.[t.tableName]?.trim();
+      return `表名: "${t.tableName}" (原工作表: ${t.sheetName}, 共 ${t.rowCount} 行)${
+        note ? `\n  业务补充备注: ${note}` : ''
+      }\n${cols}`;
     })
     .join('\n\n');
 }
@@ -270,10 +281,12 @@ function buildHarnessSystemPrompt(params: {
   docs: UploadedDocumentContext[];
   workflow: IntentKind;
   matchedSkills: SkillDefinition[];
+  contextConfig?: SessionContextConfig;
   allSkillsSummary?: string;
   handoffContext?: string;
 }): string {
-  const { tables, docs, workflow, matchedSkills, allSkillsSummary, handoffContext } = params;
+  const { tables, docs, workflow, matchedSkills, contextConfig, allSkillsSummary, handoffContext } =
+    params;
 
   const skillSection =
     matchedSkills.length > 0
@@ -284,13 +297,17 @@ function buildHarnessSystemPrompt(params: {
 
   const excelSection =
     tables.length > 0
-      ? `## 已载入 Excel SQLite 关系表\n${buildSchemaPrompt(tables)}\n\n## 智能图表与组合布局规范（按需选用，避免千篇一律）\n- 先用 \`run_sql\` 核实数字，再决定最恰当的可视化形式：\n  1. **简单单一维度分析**（如排名、单一趋势、占比分布、双指标相关性散点）：直接输出**单个 \`\`\`chart 代码块**即可，无需强行嵌套指标卡或组合布局；由你自主选定最合适的 \`chartType\`（排名 \`horizontal_bar\`、时间序列 \`line\`/\`area\`、构成占比<=7项 \`pie\`、双数值相关性 \`scatter\`、分组对比 \`bar\`），保持简洁直击主题。\n  2. **复杂多维综合分析**：才使用 \`\`\`composite 组合布局（如 \`metric_grid\` + 双对比 \`chart\` + 明细 \`table\`）；仅当各视图共享同一关联维度且确实需要交叉下钻时，才在 composite 中设置 \`"linked": true\` 与 \`"linkField"\` 开启联动筛选，简单场景不要开启联动。\n  3. 如使用 \`emit_report_ui\`，同样遵循单图优先与按需联动原则。`
+      ? `## 已载入 Excel SQLite 关系表\n${buildSchemaPrompt(tables, contextConfig?.tableNotes)}\n\n## 智能图表与组合布局规范（按需选用，避免千篇一律）\n- 先用 \`run_sql\` 核实数字，再决定最恰当的可视化形式：\n  1. **简单单一维度分析**（如排名、单一趋势、占比分布、双指标相关性散点）：直接输出**单个 \`\`\`chart 代码块**即可，无需强行嵌套指标卡或组合布局；由你自主选定最合适的 \`chartType\`（排名 \`horizontal_bar\`、时间序列 \`line\`/\`area\`、构成占比<=7项 \`pie\`、双数值相关性 \`scatter\`、分组对比 \`bar\`），保持简洁直击主题。\n  2. **复杂多维综合分析**：才使用 \`\`\`composite 组合布局（如 \`metric_grid\` + 双对比 \`chart\` + 明细 \`table\`）；仅当各视图共享同一关联维度且确实需要交叉下钻时，才在 composite 中设置 \`"linked": true\` 与 \`"linkField"\` 开启联动筛选，简单场景不要开启联动。\n  3. 如使用 \`emit_report_ui\`，同样遵循单图优先与按需联动原则。`
       : '';
 
   const docsSection =
     docs.length > 0
       ? `## 已解析进入上下文的上传文档\n${buildDocumentsPrompt(docs)}`
       : '';
+
+  const customInstrSection = contextConfig?.customInstructions?.trim()
+    ? `\n## 用户自定义会话上下文规则（优先遵循）\n${contextConfig.customInstructions.trim()}`
+    : '';
 
   const registryHint = allSkillsSummary
     ? `\n## 当前已注册技能清单（供调整或查阅）\n${allSkillsSummary}`
@@ -301,6 +318,7 @@ function buildHarnessSystemPrompt(params: {
 
 ## 当前激活的 Skill 指令
 ${skillSection}
+${customInstrSection}
 
 ${excelSection}
 
@@ -648,14 +666,44 @@ export async function runHarnessSession(params: {
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;
+  contextConfig?: SessionContextConfig;
   emit: (ev: StreamEvent) => void;
 }) {
-  const { workbookId, docIds = [], prompt, history, settings, emit } = params;
+  const { workbookId, docIds = [], prompt, history, settings, contextConfig, emit } = params;
 
   const session = workbookId ? getWorkbookSession(workbookId) : null;
-  const tables = session?.tables || [];
+  const disabledSet = new Set(contextConfig?.disabledTables || []);
+  const tables = (session?.tables || []).filter((t) => !disabledSet.has(t.tableName));
   const docs = getDocumentContexts(docIds);
   const enabledSkills = getEnabledSkills();
+
+  const totalUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  const breakdownMap = new Map<string, ModelTokenRecord>();
+  const recordUsage = (
+    endpoint: ModelEndpointConfig,
+    tier: 'lightweight' | 'escalation',
+    usage?: TokenUsage
+  ) => {
+    if (!usage) return;
+    totalUsage.promptTokens += usage.promptTokens || 0;
+    totalUsage.completionTokens += usage.completionTokens || 0;
+    totalUsage.totalTokens += usage.totalTokens || 0;
+    const key = `${endpoint.provider}:${endpoint.modelId}:${tier}`;
+    const existing = breakdownMap.get(key) || {
+      provider: endpoint.provider,
+      modelId: endpoint.modelId,
+      tier,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      calls: 0,
+    };
+    existing.promptTokens += usage.promptTokens || 0;
+    existing.completionTokens += usage.completionTokens || 0;
+    existing.totalTokens += usage.totalTokens || 0;
+    existing.calls += 1;
+    breakdownMap.set(key, existing);
+  };
 
   let activeTier: 'lightweight' | 'escalation' = 'lightweight';
   let activeEndpoint: ModelEndpointConfig = settings.lightweight;
@@ -670,6 +718,7 @@ export async function runHarnessSession(params: {
     skills: enabledSkills,
     historyCount: history.length,
   });
+  recordUsage(activeEndpoint, 'lightweight', routeDecision.usage);
 
   const matchedSkills = enabledSkills.filter((s) =>
     routeDecision.matchedSkillIds.includes(s.id)
@@ -691,8 +740,9 @@ export async function runHarnessSession(params: {
     matchedSkills: matchedSkills.map((s) => s.name),
   });
 
+  const historyWindow = Math.max(2, Math.min(30, contextConfig?.historyWindow || 12));
   const conversation: GatewayTurnMessage[] = [
-    ...history.slice(-12).map((h) => ({
+    ...history.slice(-historyWindow).map((h) => ({
       role: h.role,
       text: h.content,
     })),
@@ -780,6 +830,7 @@ export async function runHarnessSession(params: {
       docs,
       workflow: routeDecision.workflow,
       matchedSkills,
+      contextConfig,
       allSkillsSummary,
       handoffContext: escalated
         ? '已从轻量模型熔断升级，请严谨检查参数、SQLite 表名/列名与生成工具参数，准确完成任务。'
@@ -796,6 +847,7 @@ export async function runHarnessSession(params: {
         allowTools: enabledTools.length > 0,
         enabledTools,
       });
+      recordUsage(activeEndpoint, activeTier, modelResp.usage);
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       if (
@@ -898,6 +950,11 @@ export async function runHarnessSession(params: {
 
         try {
           const searchRes = await runGroundedWebSearch(query);
+          recordUsage(
+            { provider: 'gemini', modelId: 'gemini-4-hydrogen' },
+            'escalation',
+            searchRes.usage
+          );
           for (const src of searchRes.sources) {
             if (!collectedSources.some((s) => s.url === src.url)) {
               collectedSources.push(src);
@@ -1238,6 +1295,7 @@ export async function runHarnessSession(params: {
           docs,
           workflow: routeDecision.workflow,
           matchedSkills,
+          contextConfig,
         }),
         messages: [
           ...conversation,
@@ -1248,6 +1306,7 @@ export async function runHarnessSession(params: {
         ],
         allowTools: false,
       });
+      recordUsage(activeEndpoint, activeTier, synthResp.usage);
       finalAnswerText = synthResp.text || '已完成任务处理，请查看上方输出结果与生成卡片。';
     } catch {
       finalAnswerText = '已完成任务处理，请查看上方生成结果。';
@@ -1315,5 +1374,7 @@ export async function runHarnessSession(params: {
     escalated,
     activeProvider: activeEndpoint.provider,
     activeModel: activeEndpoint.modelId,
+    usage: totalUsage.totalTokens > 0 ? totalUsage : undefined,
+    usageBreakdown: Array.from(breakdownMap.values()),
   });
 }

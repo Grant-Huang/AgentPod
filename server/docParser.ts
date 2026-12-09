@@ -241,3 +241,67 @@ export function getDocumentSummary(docId: string): UploadedDocumentSummary | nul
     uploadedAt: doc.uploadedAt,
   };
 }
+
+export function getDocumentDetail(docId: string): UploadedDocumentContext | null {
+  return documentStore.get(docId) || null;
+}
+
+export function updateDocumentContent(
+  docId: string,
+  nextText: string,
+  nextFileName?: string
+): UploadedDocumentSummary | null {
+  const doc = documentStore.get(docId);
+  if (!doc) return null;
+  const trimmed = nextText.trim();
+  const fullText =
+    trimmed.length > MAX_DOC_TEXT_CHARS
+      ? `${trimmed.slice(0, MAX_DOC_TEXT_CHARS)}\n\n...（文档较长，已截断保留前 ${MAX_DOC_TEXT_CHARS} 字符）`
+      : trimmed;
+
+  doc.fullText = fullText;
+  doc.charCount = trimmed.length;
+  doc.sizeBytes = Buffer.byteLength(trimmed, 'utf8');
+  doc.excerpt = trimmed.slice(0, 240).replace(/\s+/g, ' ');
+  if (nextFileName && nextFileName.trim()) {
+    doc.fileName = path.basename(nextFileName.trim());
+  }
+  documentStore.set(docId, doc);
+  return getDocumentSummary(docId);
+}
+
+export function createManualDocumentContext(
+  title: string,
+  content: string
+): UploadedDocumentSummary {
+  const trimmed = content.trim();
+  if (!trimmed) {
+    throw new Error('自定义上下文文本不能为空。');
+  }
+  const safeName = (title.trim() || '自定义文本上下文').replace(/[/\\]/g, '_') + '.md';
+  const docId = crypto.randomUUID();
+  const fullText =
+    trimmed.length > MAX_DOC_TEXT_CHARS
+      ? `${trimmed.slice(0, MAX_DOC_TEXT_CHARS)}\n\n...（内容较长，已截断保留前 ${MAX_DOC_TEXT_CHARS} 字符）`
+      : trimmed;
+
+  const docCtx: UploadedDocumentContext = {
+    docId,
+    fileName: safeName,
+    fileType: 'md',
+    sizeBytes: Buffer.byteLength(trimmed, 'utf8'),
+    charCount: trimmed.length,
+    sectionCount: trimmed.split(/\n#{1,4}\s+/).length,
+    excerpt: trimmed.slice(0, 240).replace(/\s+/g, ' '),
+    fullText,
+    uploadedAt: new Date().toISOString(),
+  };
+
+  if (documentStore.size >= MAX_STORED_DOCS) {
+    const oldestKey = documentStore.keys().next().value;
+    if (oldestKey) documentStore.delete(oldestKey);
+  }
+  documentStore.set(docId, docCtx);
+  return getDocumentSummary(docId)!;
+}
+
