@@ -166,6 +166,32 @@ function isEnvConfigured(envName: string): boolean {
   return Boolean(val);
 }
 
+/**
+ * 本地模型按档位区分端口（轻量小模型与重推理模型通常是两个独立的推理服务）：
+ *   轻量档  LOCAL_LLM_LIGHTWEIGHT_BASE_URL
+ *   升级档  LOCAL_LLM_ESCALATION_BASE_URL
+ * 均未设置时回退到 LOCAL_LLM_BASE_URL，再回退到 Ollama 默认端口。每次调用时读取，便于运行期调整。
+ */
+export function localBaseUrlForTier(tier: 'lightweight' | 'escalation' | undefined): string {
+  const byTier =
+    tier === 'lightweight'
+      ? process.env.LOCAL_LLM_LIGHTWEIGHT_BASE_URL
+      : tier === 'escalation'
+        ? process.env.LOCAL_LLM_ESCALATION_BASE_URL
+        : undefined;
+  return (byTier || process.env.LOCAL_LLM_BASE_URL || 'http://localhost:11434/v1').trim();
+}
+
+/** 端点 Base URL 优先级：设置里显式填写的 > （仅 local）按档位的环境变量 > provider 默认值 */
+export function resolveEndpointBaseUrl(
+  endpoint: ModelEndpointConfig,
+  tier: 'lightweight' | 'escalation'
+): string {
+  const fallback =
+    endpoint.provider === 'local' ? localBaseUrlForTier(tier) : PROVIDER_CATALOG[endpoint.provider].defaultBaseUrl;
+  return (endpoint.baseUrl || fallback).replace(/\/+$/, '');
+}
+
 export const PROVIDER_CATALOG: Record<
   ProviderId,
   {
@@ -219,7 +245,7 @@ export const PROVIDER_CATALOG: Record<
     description: '连接本地 OpenAI 兼容推理端口（无需外部密钥），适合 4B–9B 本地小模型验证。',
     envVarName: 'LOCAL_LLM_BASE_URL',
     requiresKey: false,
-    defaultBaseUrl: process.env.LOCAL_LLM_BASE_URL || 'http://localhost:11434/v1',
+    defaultBaseUrl: localBaseUrlForTier(undefined),
     suggestedSmallModels: ['qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
     suggestedLargeModels: ['qwen2.5:32b', 'deepseek-r1:32b'],
   },
@@ -247,6 +273,10 @@ export function getProviderStatuses(): ProviderStatus[] {
       envVarName: meta.envVarName,
       requiresKey: meta.requiresKey,
       defaultBaseUrl: meta.defaultBaseUrl,
+      defaultBaseUrls:
+        provider === 'local'
+          ? { lightweight: localBaseUrlForTier('lightweight'), escalation: localBaseUrlForTier('escalation') }
+          : undefined,
       suggestedSmallModels: meta.suggestedSmallModels,
       suggestedLargeModels: meta.suggestedLargeModels,
     };
@@ -963,7 +993,7 @@ export async function invokeGatewayModel(params: {
   }
 
   const meta = PROVIDER_CATALOG[endpoint.provider];
-  const baseUrl = (endpoint.baseUrl || meta.defaultBaseUrl).replace(/\/+$/, '');
+  const baseUrl = resolveEndpointBaseUrl(endpoint, tier);
   const apiKey = resolveEndpointApiKey(endpoint.provider);
 
   if (meta.requiresKey && !apiKey) {

@@ -122,7 +122,10 @@ npm run start    # 生产模式运行 server.ts
 | `NVIDIA_API_KEY` | NVIDIA NIM 模型网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `OPENROUTER_API_KEY` | OpenRouter 聚合网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `CUSTOM_LLM_API_KEY` | 自定义 OpenAI 兼容端点 Bearer Token | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
-| `LOCAL_LLM_BASE_URL` | 本地推理地址（默认 `http://localhost:11434/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
+| `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` | 本地**轻量档**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`） | 环境变量 或「模型网关」页签自定义 Base URL |
+| `LOCAL_LLM_ESCALATION_BASE_URL` | 本地**升级档（重推理）**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`） | 环境变量 或「模型网关」页签自定义 Base URL |
+| `LOCAL_LLM_BASE_URL` | 本地推理的通用默认地址（默认 `http://localhost:11434/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
+| `LOCAL_LLM_API_KEY` | 仅严格模式的本地服务（如要求 Bearer 的 vLLM）；不设则不发送 Authorization | 环境变量 |
 | `APP_URL` | 应用外部访问地址 | 环境变量 |
 
 > **提示**：在「设置 > 模型网关」页签中，每个模型档位卡片旁均提供直达「密钥与连接」页签的快捷跳转按钮。

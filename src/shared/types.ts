@@ -81,6 +81,8 @@ export interface ProviderStatus {
   envVarName: string;
   requiresKey: boolean;
   defaultBaseUrl: string;
+  /** 仅 local：按档位区分的默认地址（轻量 / 升级各一个端口） */
+  defaultBaseUrls?: { lightweight: string; escalation: string };
   suggestedSmallModels: string[];
   suggestedLargeModels: string[];
 }

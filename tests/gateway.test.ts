@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { invokeGatewayModel, normalizeSchemaForOpenAi } from '../server/gateway.ts';
+import { invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl } from '../server/gateway.ts';
 
 describe('normalizeSchemaForOpenAi', () => {
   it('深拷贝并把 type 转小写，不修改原对象', () => {
@@ -90,5 +90,65 @@ describe('浏览器共享模块不得使用 Node 全局', () => {
     };
     walk(path.resolve('src'));
     assert.deepEqual(offenders, []);
+  });
+});
+
+describe('local 按档位区分 Base URL', () => {
+  const keys = ['LOCAL_LLM_BASE_URL', 'LOCAL_LLM_LIGHTWEIGHT_BASE_URL', 'LOCAL_LLM_ESCALATION_BASE_URL'] as const;
+  const withEnv = async (env: Partial<Record<(typeof keys)[number], string>>, fn: () => Promise<void> | void) => {
+    const prev = Object.fromEntries(keys.map((k) => [k, process.env[k]]));
+    for (const k of keys) delete process.env[k];
+    Object.assign(process.env, env);
+    try {
+      await fn();
+    } finally {
+      for (const k of keys) (prev[k] === undefined ? delete process.env[k] : (process.env[k] = prev[k]));
+    }
+  };
+
+  it('各档读各自的变量；未设置回退通用变量，再回退 Ollama 默认', async () => {
+    await withEnv({ LOCAL_LLM_LIGHTWEIGHT_BASE_URL: 'http://a:8081/v1', LOCAL_LLM_ESCALATION_BASE_URL: 'http://b:8082/v1' }, () => {
+      assert.equal(localBaseUrlForTier('lightweight'), 'http://a:8081/v1');
+      assert.equal(localBaseUrlForTier('escalation'), 'http://b:8082/v1');
+    });
+    await withEnv({ LOCAL_LLM_BASE_URL: 'http://c:9000/v1', LOCAL_LLM_ESCALATION_BASE_URL: 'http://b:8082/v1' }, () => {
+      assert.equal(localBaseUrlForTier('lightweight'), 'http://c:9000/v1');
+      assert.equal(localBaseUrlForTier('escalation'), 'http://b:8082/v1');
+    });
+    await withEnv({}, () => assert.equal(localBaseUrlForTier('lightweight'), 'http://localhost:11434/v1'));
+  });
+
+  it('设置里显式填写的 baseUrl 优先；非 local 不受影响', async () => {
+    await withEnv({ LOCAL_LLM_ESCALATION_BASE_URL: 'http://b:8082/v1' }, () => {
+      assert.equal(resolveEndpointBaseUrl({ provider: 'local', modelId: 'm' }, 'escalation'), 'http://b:8082/v1');
+      assert.equal(resolveEndpointBaseUrl({ provider: 'local', modelId: 'm', baseUrl: 'http://x/v1/' }, 'escalation'), 'http://x/v1');
+      assert.equal(resolveEndpointBaseUrl({ provider: 'groq', modelId: 'm' }, 'escalation'), 'https://api.groq.com/openai/v1');
+    });
+  });
+
+  it('请求真正发往对应档位的端口', async () => {
+    const hits: string[] = [];
+    const mk = (name: string) =>
+      new Promise<http.Server>((resolve) => {
+        const s = http.createServer((req, res) => {
+          hits.push(name);
+          req.resume();
+          req.on('end', () => {
+            res.setHeader('content-type', 'application/json');
+            res.end(JSON.stringify({ choices: [{ message: { content: 'ok' } }] }));
+          });
+        });
+        s.listen(0, '127.0.0.1', () => resolve(s));
+      });
+    const [light, heavy] = await Promise.all([mk('light'), mk('heavy')]);
+    const u = (s: http.Server) => `http://127.0.0.1:${(s.address() as any).port}/v1`;
+    await withEnv({ LOCAL_LLM_LIGHTWEIGHT_BASE_URL: u(light), LOCAL_LLM_ESCALATION_BASE_URL: u(heavy) }, async () => {
+      const base = { systemInstruction: 's', messages: [{ role: 'user' as const, text: 'hi' }], allowTools: false };
+      await invokeGatewayModel({ ...base, endpoint: { provider: 'local', modelId: 'small' }, tier: 'lightweight' });
+      await invokeGatewayModel({ ...base, endpoint: { provider: 'local', modelId: 'big' }, tier: 'escalation' });
+    });
+    light.close();
+    heavy.close();
+    assert.deepEqual(hits, ['light', 'heavy']);
   });
 });

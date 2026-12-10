@@ -19,7 +19,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { ModelEndpointConfig, StreamEvent, TokenUsage } from '../../src/shared/types.ts';
-import { PROVIDER_CATALOG, resolveEndpointApiKey, resolveKeyValue } from '../gateway.ts';
+import { PROVIDER_CATALOG, resolveEndpointApiKey, resolveEndpointBaseUrl, resolveKeyValue } from '../gateway.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { confinementExtension } from './confine.ts';
 import { collectWorkspaceArtifacts } from './workspaceArtifacts.ts';
@@ -305,7 +305,8 @@ export function buildModelConfig(endpoint: ModelEndpointConfig): {
     return { piProvider: 'google', apiKey: resolveKeyValue('GEMINI_API_KEY').value || undefined, modelsJson: { providers: {} } };
   }
   const meta = PROVIDER_CATALOG[endpoint.provider];
-  const baseUrl = (endpoint.baseUrl || meta.defaultBaseUrl).replace(/\/+$/, '');
+  // Pi 任务使用升级档
+  const baseUrl = resolveEndpointBaseUrl(endpoint, 'escalation');
   // 与网关共用同一套取密钥逻辑（local 的 LOCAL_LLM_BASE_URL 不是密钥）
   const key = resolveEndpointApiKey(endpoint.provider);
   if (meta.requiresKey && !key) {

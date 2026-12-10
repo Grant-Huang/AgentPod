@@ -108,6 +108,11 @@ export function TierEditor({
   onJumpToKeys?: () => void;
 }) {
   const selectedProvider = providers.find((p) => p.provider === value.provider) || providers[0];
+  // local 的默认地址按档位区分；其他 provider 只有一个默认地址
+  const tierDefaultUrl =
+    (tierKind === 'small'
+      ? selectedProvider?.defaultBaseUrls?.lightweight
+      : selectedProvider?.defaultBaseUrls?.escalation) ?? selectedProvider?.defaultBaseUrl;
   const suggestedModels =
     tierKind === 'small'
       ? selectedProvider?.suggestedSmallModels || []
@@ -124,7 +129,9 @@ export function TierEditor({
       modelId: defaultModel,
       baseUrl:
         providerId === 'local' || providerId === 'custom'
-          ? meta?.defaultBaseUrl || ''
+          ? (tierKind === 'small' ? meta?.defaultBaseUrls?.lightweight : meta?.defaultBaseUrls?.escalation) ||
+            meta?.defaultBaseUrl ||
+            ''
           : undefined,
       label: defaultModel,
     });
@@ -218,9 +225,9 @@ export function TierEditor({
           </label>
           <input
             type="text"
-            value={value.baseUrl ?? selectedProvider?.defaultBaseUrl ?? ''}
+            value={value.baseUrl ?? tierDefaultUrl ?? ''}
             onChange={(e) => onChange({ ...value, baseUrl: e.target.value })}
-            placeholder={selectedProvider?.defaultBaseUrl}
+            placeholder={tierDefaultUrl}
             className="w-full px-3 py-2 text-xs font-mono rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
           />
         </div>
