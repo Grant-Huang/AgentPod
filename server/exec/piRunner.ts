@@ -19,8 +19,7 @@ import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { ModelEndpointConfig, StreamEvent, TokenUsage } from '../../src/shared/types.ts';
-import { PROVIDER_CATALOG, resolveKeyValue } from '../gateway.ts';
-import type { RuntimeKeyId } from '../../src/shared/types.ts';
+import { PROVIDER_CATALOG, resolveEndpointApiKey, resolveKeyValue } from '../gateway.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { confinementExtension } from './confine.ts';
 import { collectWorkspaceArtifacts } from './workspaceArtifacts.ts';
@@ -307,9 +306,8 @@ export function buildModelConfig(endpoint: ModelEndpointConfig): {
   }
   const meta = PROVIDER_CATALOG[endpoint.provider];
   const baseUrl = (endpoint.baseUrl || meta.defaultBaseUrl).replace(/\/+$/, '');
-  const key = ['TAVILY_API_KEY', 'GROQ_API_KEY', 'NVIDIA_API_KEY', 'OPENROUTER_API_KEY', 'CUSTOM_LLM_API_KEY'].includes(meta.envVarName)
-    ? resolveKeyValue(meta.envVarName as RuntimeKeyId).value
-    : (process.env[meta.envVarName] || '').trim();
+  // 与网关共用同一套取密钥逻辑（local 的 LOCAL_LLM_BASE_URL 不是密钥）
+  const key = resolveEndpointApiKey(endpoint.provider);
   if (meta.requiresKey && !key) {
     throw new Error(`${meta.label} 需要配置密钥 ${meta.envVarName}`);
   }

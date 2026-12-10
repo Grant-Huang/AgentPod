@@ -735,6 +735,39 @@ const DECLARATION_BY_TOOL: Record<SkillToolId, FunctionDeclaration> = {
   propose_soul_update: PROPOSE_SOUL_UPDATE_DECLARATION,
 };
 
+/**
+ * Gemini 的 Type 枚举是大写字面量（Type.OBJECT === "OBJECT"），Gemini 自己接受，
+ * 但 llama.cpp / vLLM / Ollama 按标准 JSON Schema 校验，会以 "unrecognized type OBJECT"
+ * 拒绝整个 tools[]。这里深拷贝并把所有 schema 的 `type` 转为小写。
+ * 只处理「值为字符串/字符串数组」的 type 关键字；名为 type 的属性（值是对象）原样递归。
+ */
+export function normalizeSchemaForOpenAi<T>(schema: T): T {
+  if (Array.isArray(schema)) return schema.map((x) => normalizeSchemaForOpenAi(x)) as unknown as T;
+  if (schema && typeof schema === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
+      if (k === 'type' && typeof v === 'string') out[k] = v.toLowerCase();
+      else if (k === 'type' && Array.isArray(v) && v.every((x) => typeof x === 'string')) {
+        out[k] = (v as string[]).map((x) => x.toLowerCase());
+      } else out[k] = normalizeSchemaForOpenAi(v);
+    }
+    return out as T;
+  }
+  return schema;
+}
+
+/**
+ * OpenAI 兼容端点的 API Key。注意 local 的 envVarName 是 LOCAL_LLM_BASE_URL（base URL，不是密钥），
+ * 绝不能当作 Bearer 发出；local 仅在显式设置 LOCAL_LLM_API_KEY 时才带密钥（严格模式的 vLLM）。
+ */
+export function resolveEndpointApiKey(provider: ProviderId): string {
+  if (provider === 'local') return (process.env.LOCAL_LLM_API_KEY || '').trim();
+  const name = PROVIDER_CATALOG[provider].envVarName;
+  return (RUNTIME_KEY_IDS as string[]).includes(name)
+    ? resolveKeyValue(name as RuntimeKeyId).value
+    : (process.env[name] || '').trim();
+}
+
 function toOpenAiTools(toolIds: SkillToolId[]) {
   return toolIds
     .filter((id) => Boolean(DECLARATION_BY_TOOL[id]))
@@ -745,7 +778,7 @@ function toOpenAiTools(toolIds: SkillToolId[]) {
         function: {
           name: decl.name,
           description: decl.description,
-          parameters: decl.parameters,
+          parameters: normalizeSchemaForOpenAi(decl.parameters),
         },
       };
     });
@@ -931,9 +964,7 @@ export async function invokeGatewayModel(params: {
 
   const meta = PROVIDER_CATALOG[endpoint.provider];
   const baseUrl = (endpoint.baseUrl || meta.defaultBaseUrl).replace(/\/+$/, '');
-  const apiKey = (RUNTIME_KEY_IDS as string[]).includes(meta.envVarName)
-    ? resolveKeyValue(meta.envVarName as RuntimeKeyId).value
-    : (process.env[meta.envVarName] || '').trim();
+  const apiKey = resolveEndpointApiKey(endpoint.provider);
 
   if (meta.requiresKey && !apiKey) {
     throw new Error(
