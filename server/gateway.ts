@@ -1025,7 +1025,10 @@ export async function invokeGatewayModel(params: {
   allowTools?: boolean;
   enabledTools?: SkillToolId[];
   jsonMode?: boolean;
+  /** 取消信号：中止进行中的模型请求（用户点“停止”时不再白白消耗 Token） */
+  signal?: AbortSignal;
 }): Promise<GatewayTurnResponse> {
+  const signal = params.signal;
   const {
     endpoint,
     tier,
@@ -1074,10 +1077,11 @@ export async function invokeGatewayModel(params: {
         response = await ai.models.generateContent({
           model: endpoint.modelId,
           contents: buildGeminiContents(messages),
-          config,
+          config: signal ? { ...config, abortSignal: signal } : config,
         });
         break;
       } catch (err) {
+        if (signal?.aborted) throw err; // 用户已取消：不重试
         const msg = err instanceof Error ? err.message : String(err);
         const isTransient = /503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|high demand/i.test(msg);
         if (attempt === 0 && isTransient) {
@@ -1153,6 +1157,7 @@ export async function invokeGatewayModel(params: {
     method: 'POST',
     headers,
     body: JSON.stringify(body),
+    signal,
   });
 
   if (!res.ok) {
