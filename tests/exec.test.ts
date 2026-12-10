@@ -12,7 +12,10 @@ import { assessRisk, validateAction } from '../server/exec/guard.ts';
 import { fastRoute, parseDirectProtocol } from '../server/exec/router.ts';
 import type { AgentRunner, ChatInput, RunnerContext, RunnerResult } from '../server/exec/runner.ts';
 import { TaskManager } from '../server/exec/tasks.ts';
+import { setPiRunner } from '../server/exec/runners.ts';
+import { UnavailablePiRunner } from '../server/exec/runners.ts';
 
+process.env.AGENTPOD_TASKS_FILE = ''; // 测试不读写持久化文件
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const input = (prompt = 'x'): ChatInput => ({ docIds: [], prompt, history: [], settings: DEFAULT_GATEWAY_SETTINGS });
 const waitFor = async (cond: () => boolean, ms = 2000) => {
@@ -334,6 +337,7 @@ describe('端到端（Direct → Complete / Native）', () => {
   });
 
   it('Pi 未接入：路由到 pi 时降级为 Native 并如实说明', async () => {
+    setPiRunner(new UnavailablePiRunner());
     reply = () => '已处理。';
     const { events, taskManager } = await run('修复仓库里的登录 bug 并运行测试');
     const dr = events.find((e) => e.type === 'direct_route') as any;

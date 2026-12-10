@@ -55,11 +55,16 @@ Native 默认：最大步数取 `settings.maxSteps`(≤8)、Token 80k、超时 3
 Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底」且 Pi 可用时，中止当前 Run，携带交接摘要开启新的 Pi Run
 （同一 Task、新 Run ID，审计记录 `upgrade`）。最多升级一次。
 
-## 第二阶段接入 Pi
+## Pi Agent 接入（第二阶段，`server/exec/piRunner.ts`）
 
-实现 `AgentRunner`（见 `runner.ts`）并调用 `setPiRunner()` 注册即可，`TaskManager`、路由、升级、审批、取消、SSE 均无需改动。
-Pi Runner 需自行：按任务生成 Agent Profile/Prompt/Toolset、通过 Compute Fabric 申请 Sandbox、持续 `emit` 进度、响应 `ctx.signal`、
-并且不获得超出任务授权范围的业务/宿主机权限。
+接入官方 Pi SDK [`@earendil-works/pi-coding-agent`](https://pi.dev/docs/latest/sdk)（可选依赖，需 Node ≥ 22.19）。`PiRunner` 实现 `AgentRunner`，其余模块无需改动。
+
+- **复用 Pi 的 Agent Loop**：`createAgentSession()` + `session.prompt()`，订阅 `message_update / tool_execution_* / message_end` 映射为 AgentPod 的 `text_delta / step / step_done`，与 Direct、Native 共用同一套渲染与 Token 计量。
+- **模型**：Pi 任务使用 `settings.escalation` 档。Gemini → Pi 内置 `google` provider；Groq/NVIDIA/OpenRouter/本地/自定义 → 注入 OpenAI 兼容 provider（`models.json` 写入每任务独立的临时目录，凭据只用 `setRuntimeApiKey` 放内存）。
+- **最小权限**：每任务独立临时工作目录；工具集 `read/grep/find/ls/edit/write`，**默认不开 bash**（`AGENTPOD_PI_ENABLE_BASH=1` 才开，应只在容器/沙箱内运行时开启）；自定义 `ResourceLoader` 不加载任何 extension/skill/上下文文件；内存会话不写 session 文件；不暴露 AgentPod 业务工具与密钥。
+- **预算与中断**：`ctx.signal` → `session.abort()`；Pi 工具步数超过 `budget.maxSteps` 即中止并标记 `failed`；Token 由 TaskManager 统一计量。
+- **降级**：SDK 未安装或 `AGENTPOD_PI_ENABLED=0` 时 `isAvailable()=false`，路由到 Pi 的请求自动降级为 Native 并告知。
+- **Sandbox 接入点**：`SandboxProvider` 接口（默认 `TempDirSandbox`，无隔离）。接入 Compute Fabric / OpenSandbox 时替换该实现，即可让 bash/Python 在隔离环境里执行。
 
 ## 已知限制（如实说明）
 
@@ -67,8 +72,11 @@ Pi Runner 需自行：按任务生成 Agent Profile/Prompt/Toolset、通过 Comp
   规则路由省掉了路由模型调用，但要实现真流式需要改造网关。
 - 写操作识别是关键词规则，可被改写绕过；Direct 模型判 native 时同样只按提示词关键词判风险。生产环境应接入组织的权限/审批服务（`guard.ts`）。
 - 审批目前是单用户语义（无身份/RBAC）；审计只记录 `user/system/direct/native/pi`。
+- **Pi 不是安全边界**：Pi 工具以宿主进程的系统权限运行（见 Pi 的 security 文档）。当前仅靠「临时工作目录 + 受限工具集 + 默认无 bash」降低风险，不能防止 `read` 等工具读取工作目录外的宿主文件；生产应在容器/VM 中运行，或接入真实 Sandbox。
+- Pi 路径已用真实 SDK + 假 OpenAI 兼容 SSE 服务验证（工具调用、预算、失败上报）；**未用真实 Gemini/外部模型验证**，Gemini 默认模型 ID 是否在 Pi 内置目录中未确认，找不到会如实报错。
+- Pi 产出的文件在任务结束后随临时目录清理，当前只在回答中列出文件名，尚未回收为 Artifact。
 - Native 现有工具均为只读/生成类，尚无真实写类业务工具；审批门是为后续写类工具预置的。
-- MCP 业务查询、日程/会议工具、Python Sandbox（可参考 OpenSandbox）为后续工作；当前 Native 复用既有 SQL/搜索/文档/产物/DAG 工具。
+- MCP 业务查询、日程/会议工具、真实 Python/Dev Sandbox（可参考 OpenSandbox）为后续工作；当前 Native 复用既有 SQL/搜索/文档/产物/DAG 工具。
 - 任务事件内存中保留最近约 400 条（落盘同），超过后断线重连只能回放保留部分；Native 失败重试会在原消息后追加内容。
 - 页面刷新后，前端不会自动重新订阅进行中的任务（任务仍在后台运行，可通过 `/api/tasks` 查询）。
 - Generative UI：`AgentOutputPart`（text/data/ui/action/task）已在 `TaskRecord.outputs` 中统一收集，现有 A2UI 渲染器仍按原事件渲染；Direct 暂未直接产出 UI Schema。

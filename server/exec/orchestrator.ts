@@ -32,7 +32,10 @@ import { TaskManager } from './tasks.ts';
 
 const nativeRunner = new NativeRunner();
 
+// AGENTPOD_TASKS_FILE：任务持久化文件路径；设为空字符串则不落盘（测试用）
+const tasksFileEnv = process.env.AGENTPOD_TASKS_FILE;
 export const taskManager = new TaskManager({
+  file: tasksFileEnv === undefined ? undefined : tasksFileEnv === '' ? null : tasksFileEnv,
   getRunner: (tier: ExecutionTier): AgentRunner => (tier === 'pi' ? getPiRunner() : nativeRunner),
 });
 export const conversations = new ConversationRegistry(taskManager);
