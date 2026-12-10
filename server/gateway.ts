@@ -240,10 +240,9 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'GROQ_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
-    // 列表第一项是切换服务商时的默认模型。末尾的 prompt-guard 是提示注入分类器（512 token 上下文、只输出判定），
-    // 不是对话模型，按部署方要求保留在预设里但排在最后，不会成为默认值
-    suggestedSmallModels: ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'meta-llama/llama-prompt-guard-2-22m'],
-    suggestedLargeModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'meta-llama/llama-prompt-guard-2-86m'],
+    // 列表第一项是切换服务商时的默认模型
+    suggestedSmallModels: ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b'],
+    suggestedLargeModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
   },
   nvidia: {
     label: 'NVIDIA NIM',
