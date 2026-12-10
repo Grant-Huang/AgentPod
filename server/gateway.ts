@@ -26,7 +26,9 @@ const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
   'GROQ_API_KEY',
   'NVIDIA_API_KEY',
   'OPENROUTER_API_KEY',
-  'CUSTOM_LLM_API_KEY',
+  'ZHIPU_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'MINIMAX_API_KEY',
 ];
 
 function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
@@ -90,7 +92,7 @@ export function updateRuntimeKeys(
 
 export function getKeyStatuses(): KeyConnectionStatus[] {
   const specs: Array<{
-    keyId: RuntimeKeyId | 'GEMINI_API_KEY';
+    keyId: RuntimeKeyId;
     label: string;
     category: 'search' | 'llm';
     editableInUi: boolean;
@@ -102,13 +104,6 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
       category: 'search',
       editableInUi: true,
       hint: '用于 web_search 实时检索新闻与网页信息，摘要由系统配置的轻量小模型编写（tavily.com 获取）。',
-    },
-    {
-      keyId: 'GEMINI_API_KEY',
-      label: 'Google Gemini 内置网关密钥',
-      category: 'llm',
-      editableInUi: false,
-      hint: '由运行环境自动注入（在 AI Studio 项目的 Settings > Secrets 环境变量面板配置，不可在此明文修改）。',
     },
     {
       keyId: 'GROQ_API_KEY',
@@ -132,11 +127,25 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
       hint: '在模型网关选择 OpenRouter 聚合网关时使用；也可配置在服务端环境变量 OPENROUTER_API_KEY。',
     },
     {
-      keyId: 'CUSTOM_LLM_API_KEY',
-      label: '自定义 OpenAI 兼容网关 Key',
+      keyId: 'ZHIPU_API_KEY',
+      label: '智谱 GLM（大陆版）API Key',
       category: 'llm',
       editableInUi: true,
-      hint: '在模型网关选择「其他 OpenAI 兼容端点」时作为 Bearer Token 发送（部分内网服务可留空）。',
+      hint: '在模型网关选择「智谱 GLM（大陆版）」时使用（open.bigmodel.cn 获取）；也可配置服务端环境变量 ZHIPU_API_KEY。',
+    },
+    {
+      keyId: 'DEEPSEEK_API_KEY',
+      label: 'DeepSeek API Key',
+      category: 'llm',
+      editableInUi: true,
+      hint: '在模型网关选择 DeepSeek 时使用（platform.deepseek.com 获取）；也可配置服务端环境变量 DEEPSEEK_API_KEY。',
+    },
+    {
+      keyId: 'MINIMAX_API_KEY',
+      label: 'MiniMax（大陆版）API Key',
+      category: 'llm',
+      editableInUi: true,
+      hint: '在模型网关选择「MiniMax（大陆版）」时使用（platform.minimaxi.com 获取）；也可配置服务端环境变量 MINIMAX_API_KEY。',
     },
   ];
 
@@ -164,6 +173,32 @@ function isEnvConfigured(envName: string): boolean {
   }
   const val = (process.env[envName] || '').trim();
   return Boolean(val);
+}
+
+/**
+ * 本地模型按档位区分端口（轻量小模型与重推理模型通常是两个独立的推理服务）：
+ *   轻量档  LOCAL_LLM_LIGHTWEIGHT_BASE_URL
+ *   升级档  LOCAL_LLM_ESCALATION_BASE_URL
+ * 均未设置时回退到 LOCAL_LLM_BASE_URL，再回退到 Ollama 默认端口。每次调用时读取，便于运行期调整。
+ */
+export function localBaseUrlForTier(tier: 'lightweight' | 'escalation' | undefined): string {
+  const byTier =
+    tier === 'lightweight'
+      ? process.env.LOCAL_LLM_LIGHTWEIGHT_BASE_URL
+      : tier === 'escalation'
+        ? process.env.LOCAL_LLM_ESCALATION_BASE_URL
+        : undefined;
+  return (byTier || process.env.LOCAL_LLM_BASE_URL || 'http://localhost:11434/v1').trim();
+}
+
+/** 端点 Base URL 优先级：设置里显式填写的 > （仅 local）按档位的环境变量 > provider 默认值 */
+export function resolveEndpointBaseUrl(
+  endpoint: ModelEndpointConfig,
+  tier: 'lightweight' | 'escalation'
+): string {
+  const fallback =
+    endpoint.provider === 'local' ? localBaseUrlForTier(tier) : PROVIDER_CATALOG[endpoint.provider].defaultBaseUrl;
+  return (endpoint.baseUrl || fallback).replace(/\/+$/, '');
 }
 
 export const PROVIDER_CATALOG: Record<
@@ -214,12 +249,39 @@ export const PROVIDER_CATALOG: Record<
     suggestedSmallModels: ['qwen/qwen-2.5-7b-instruct', 'google/gemini-2.5-flash-lite'],
     suggestedLargeModels: ['anthropic/claude-sonnet-4', 'openai/gpt-4.1'],
   },
+  zhipu: {
+    label: '智谱 GLM（大陆版）',
+    description: '智谱 BigModel 开放平台（open.bigmodel.cn），OpenAI 兼容接口，原生支持工具调用。',
+    envVarName: 'ZHIPU_API_KEY',
+    requiresKey: true,
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    suggestedSmallModels: ['glm-4.7', 'glm-5'],
+    suggestedLargeModels: ['glm-5.2', 'glm-5.1'],
+  },
+  deepseek: {
+    label: 'DeepSeek（大陆可直连）',
+    description: 'DeepSeek 开放平台（api.deepseek.com），OpenAI 兼容接口。',
+    envVarName: 'DEEPSEEK_API_KEY',
+    requiresKey: true,
+    defaultBaseUrl: 'https://api.deepseek.com',
+    suggestedSmallModels: ['deepseek-v4-flash'],
+    suggestedLargeModels: ['deepseek-v4-pro', 'deepseek-v4-flash'],
+  },
+  minimax: {
+    label: 'MiniMax（大陆版）',
+    description: 'MiniMax 开放平台大陆站（api.minimaxi.com，注意是 minimaxi），OpenAI 兼容接口。',
+    envVarName: 'MINIMAX_API_KEY',
+    requiresKey: true,
+    defaultBaseUrl: 'https://api.minimaxi.com/v1',
+    suggestedSmallModels: ['MiniMax-M2.7', 'MiniMax-M2'],
+    suggestedLargeModels: ['MiniMax-M2.7'],
+  },
   local: {
     label: '本地模型 (Ollama / vLLM / LM Studio)',
     description: '连接本地 OpenAI 兼容推理端口（无需外部密钥），适合 4B–9B 本地小模型验证。',
     envVarName: 'LOCAL_LLM_BASE_URL',
     requiresKey: false,
-    defaultBaseUrl: process.env.LOCAL_LLM_BASE_URL || 'http://localhost:11434/v1',
+    defaultBaseUrl: localBaseUrlForTier(undefined),
     suggestedSmallModels: ['qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
     suggestedLargeModels: ['qwen2.5:32b', 'deepseek-r1:32b'],
   },
@@ -247,6 +309,10 @@ export function getProviderStatuses(): ProviderStatus[] {
       envVarName: meta.envVarName,
       requiresKey: meta.requiresKey,
       defaultBaseUrl: meta.defaultBaseUrl,
+      defaultBaseUrls:
+        provider === 'local'
+          ? { lightweight: localBaseUrlForTier('lightweight'), escalation: localBaseUrlForTier('escalation') }
+          : undefined,
       suggestedSmallModels: meta.suggestedSmallModels,
       suggestedLargeModels: meta.suggestedLargeModels,
     };
@@ -735,6 +801,45 @@ const DECLARATION_BY_TOOL: Record<SkillToolId, FunctionDeclaration> = {
   propose_soul_update: PROPOSE_SOUL_UPDATE_DECLARATION,
 };
 
+/**
+ * Gemini 的 Type 枚举是大写字面量（Type.OBJECT === "OBJECT"），Gemini 自己接受，
+ * 但 llama.cpp / vLLM / Ollama 按标准 JSON Schema 校验，会以 "unrecognized type OBJECT"
+ * 拒绝整个 tools[]。这里深拷贝并把所有 schema 的 `type` 转为小写。
+ * 只处理「值为字符串/字符串数组」的 type 关键字；名为 type 的属性（值是对象）原样递归。
+ */
+export function normalizeSchemaForOpenAi<T>(schema: T): T {
+  if (Array.isArray(schema)) return schema.map((x) => normalizeSchemaForOpenAi(x)) as unknown as T;
+  if (schema && typeof schema === 'object') {
+    const out: Record<string, unknown> = {};
+    for (const [k, v] of Object.entries(schema as Record<string, unknown>)) {
+      if (k === 'type' && typeof v === 'string') out[k] = v.toLowerCase();
+      else if (k === 'type' && Array.isArray(v) && v.every((x) => typeof x === 'string')) {
+        out[k] = (v as string[]).map((x) => x.toLowerCase());
+      } else out[k] = normalizeSchemaForOpenAi(v);
+    }
+    return out as T;
+  }
+  return schema;
+}
+
+/**
+ * OpenAI 兼容端点的 API Key。注意 local 的 envVarName 是 LOCAL_LLM_BASE_URL（base URL，不是密钥），
+ * 绝不能当作 Bearer 发出；local 仅在显式设置 LOCAL_LLM_API_KEY 时才带密钥（严格模式的 vLLM）。
+ */
+export function resolveEndpointApiKey(provider: ProviderId): string {
+  if (provider === 'local') return (process.env.LOCAL_LLM_API_KEY || '').trim();
+  const name = PROVIDER_CATALOG[provider].envVarName;
+  return (RUNTIME_KEY_IDS as string[]).includes(name)
+    ? resolveKeyValue(name as RuntimeKeyId).value
+    : (process.env[name] || '').trim();
+}
+
+/** MiniMax 兜底：即使未能分离，也不把 <think> 内容展示给用户 */
+export function stripThinkBlocks(text: string, provider: ProviderId): string {
+  if (provider !== 'minimax') return text;
+  return text.replace(/<think>[\s\S]*?<\/think>\s*/g, '');
+}
+
 function toOpenAiTools(toolIds: SkillToolId[]) {
   return toolIds
     .filter((id) => Boolean(DECLARATION_BY_TOOL[id]))
@@ -745,7 +850,7 @@ function toOpenAiTools(toolIds: SkillToolId[]) {
         function: {
           name: decl.name,
           description: decl.description,
-          parameters: decl.parameters,
+          parameters: normalizeSchemaForOpenAi(decl.parameters),
         },
       };
     });
@@ -930,10 +1035,8 @@ export async function invokeGatewayModel(params: {
   }
 
   const meta = PROVIDER_CATALOG[endpoint.provider];
-  const baseUrl = (endpoint.baseUrl || meta.defaultBaseUrl).replace(/\/+$/, '');
-  const apiKey = (RUNTIME_KEY_IDS as string[]).includes(meta.envVarName)
-    ? resolveKeyValue(meta.envVarName as RuntimeKeyId).value
-    : (process.env[meta.envVarName] || '').trim();
+  const baseUrl = resolveEndpointBaseUrl(endpoint, tier);
+  const apiKey = resolveEndpointApiKey(endpoint.provider);
 
   if (meta.requiresKey && !apiKey) {
     throw new Error(
@@ -960,6 +1063,9 @@ export async function invokeGatewayModel(params: {
     body.tools = toOpenAiTools(enabledTools);
     body.tool_choice = 'auto';
   }
+  // MiniMax M2 系列默认把思考内容以 <think>…</think> 混在 content 里；
+  // reasoning_split 让其放进 reasoning_details，避免思考过程出现在用户可见回答中
+  if (endpoint.provider === 'minimax') body.reasoning_split = true;
 
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -1018,7 +1124,7 @@ export async function invokeGatewayModel(params: {
     : undefined;
 
   return {
-    text: msg?.content || '',
+    text: stripThinkBlocks(msg?.content || '', endpoint.provider),
     toolCalls,
     usage,
   };
