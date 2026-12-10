@@ -246,13 +246,11 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
 
 describe('Groq / NVIDIA 预设模型', () => {
   const get = (id: string) => getProviderStatuses().find((p) => p.provider === id)!;
-  it('Groq：默认(第一项)是 gpt-oss，prompt-guard 分类器排在最后、不会成为默认', () => {
+  it('Groq：默认(第一项)是 gpt-oss；预设里不含 prompt-guard 分类器（非对话模型）', () => {
     const g = get('groq');
-    assert.deepEqual(g.suggestedSmallModels, ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'meta-llama/llama-prompt-guard-2-22m']);
-    assert.deepEqual(g.suggestedLargeModels, ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'meta-llama/llama-prompt-guard-2-86m']);
-    for (const list of [g.suggestedSmallModels, g.suggestedLargeModels]) {
-      assert.ok(!list[0].includes('prompt-guard'));
-    }
+    assert.deepEqual(g.suggestedSmallModels, ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b']);
+    assert.deepEqual(g.suggestedLargeModels, ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']);
+    for (const m of [...g.suggestedSmallModels, ...g.suggestedLargeModels]) assert.ok(!m.includes('prompt-guard'), m);
   });
   it('NVIDIA：Nemotron 系列', () => {
     const n = get('nvidia');
