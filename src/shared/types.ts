@@ -401,7 +401,8 @@ export interface SkillTestResult {
 
 export interface GeneratedArtifact {
   artifactId: string;
-  format: 'markdown' | 'html' | 'docx' | 'pptx';
+  /** file = Pi/沙箱产出的任意文件，仅提供下载（不做 HTML 渲染）*/
+  format: 'markdown' | 'html' | 'docx' | 'pptx' | 'file';
   title: string;
   fileName: string;
   sizeBytes: number;

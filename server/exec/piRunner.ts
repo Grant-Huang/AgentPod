@@ -1,0 +1,332 @@
+/**
+ * Pi Runner（L3）：接入 Pi SDK（@earendil-works/pi-coding-agent，pi.dev）。
+ *
+ * 设计要点
+ *  - Pi 只是复杂任务的执行引擎：复用其 Agent Loop，不重复开发；
+ *  - SDK 为可选依赖，动态加载；未安装/被禁用时 isAvailable()=false，路由自动降级 Native；
+ *  - 最小权限（Pi 的工具以宿主进程的系统权限运行，本身不是安全边界，见 Pi 文档 security.md）：
+ *      · 每个任务独立临时工作目录作为 cwd，工具集默认 read/grep/find/ls/edit/write；
+ *      · 默认不启用 bash（需 AGENTPOD_PI_ENABLE_BASH=1，且应只在容器/沙箱内运行 AgentPod 时开启）；
+ *      · 不加载任何 extension/skill/prompt/上下文文件（自定义 ResourceLoader），不读宿主 ~/.pi；
+ *      · 不暴露 AgentPod 的业务系统工具与密钥：模型凭据只以内存运行时 key 注入；
+ *      · 会话为内存态，不写 Pi 的 session 文件；
+ *  - 模型：沿用 AgentPod 网关配置（Pi 任务使用 escalation 档），Gemini 走 Pi 内置 google provider，
+ *    其余厂商走 OpenAI 兼容自定义 provider；
+ *  - 中断：ctx.signal → session.abort()；步数/Token 预算由 TaskManager 与本 Runner 共同执行。
+ *  真正的 Dev/Python Sandbox（Compute Fabric）接入点：SandboxProvider（见下）。
+ */
+import fs from 'fs';
+import os from 'os';
+import path from 'path';
+import type { ModelEndpointConfig, StreamEvent, TokenUsage } from '../../src/shared/types.ts';
+import { PROVIDER_CATALOG, resolveKeyValue } from '../gateway.ts';
+import type { RuntimeKeyId } from '../../src/shared/types.ts';
+import { TaskAbortedError, throwIfAborted } from './abort.ts';
+import { confinementExtension } from './confine.ts';
+import { collectWorkspaceArtifacts } from './workspaceArtifacts.ts';
+import type { AgentRunner, RunnerContext, RunnerResult } from './runner.ts';
+
+const PI_PACKAGE = '@earendil-works/pi-coding-agent';
+
+/**
+ * 执行环境提供者：为每个 Pi 任务提供隔离的工作目录（以及未来的 Sandbox）。
+ * 默认实现是宿主临时目录（无隔离）；Compute Fabric / OpenSandbox 接入时替换本接口即可。
+ */
+export interface SandboxHandle {
+  /** Pi 工具使用的工作目录 */
+  cwd: string;
+  /**
+   * 若提供，则 bash 在沙箱内执行（自动启用 bash 工具）。
+   * 不提供则默认不启用 bash（除非显式 AGENTPOD_PI_ENABLE_BASH=1，此时在宿主执行，不安全）。
+   */
+  bashOperations?: import('@earendil-works/pi-coding-agent').BashOperations;
+  /** 任务结束后清理 */
+  dispose(): Promise<void> | void;
+}
+export interface SandboxProvider {
+  acquire(taskId: string): Promise<SandboxHandle>;
+}
+
+export class TempDirSandbox implements SandboxProvider {
+  async acquire(taskId: string): Promise<SandboxHandle> {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), `agentpod-pi-${taskId.slice(-8)}-`));
+    return { cwd, dispose: () => fs.rmSync(cwd, { recursive: true, force: true }) };
+  }
+}
+
+/** AGENTPOD_PI_SANDBOX=docker 时使用 Docker 沙箱，否则为宿主临时目录 */
+export async function createDefaultSandbox(): Promise<SandboxProvider> {
+  if (process.env.AGENTPOD_PI_SANDBOX === 'docker') {
+    const { DockerSandbox } = await import('./dockerSandbox.ts');
+    return new DockerSandbox();
+  }
+  return new TempDirSandbox();
+}
+
+export interface PiRunnerOptions {
+  sandbox?: SandboxProvider;
+  /** 额外启用 bash（默认关闭） */
+  enableBash?: boolean;
+  /** 单次运行的 Pi 工具调用上限；与 task.budget.maxSteps 取小 */
+  thinkingLevel?: 'off' | 'low' | 'medium' | 'high';
+  /** 测试注入：替换 SDK 加载 */
+  loadSdk?: () => Promise<PiSdk>;
+}
+
+/** 只声明用到的 SDK 面，避免对其完整类型产生编译期硬依赖（SDK 为可选依赖） */
+type PiSdk = typeof import('@earendil-works/pi-coding-agent');
+
+const SYSTEM_PROMPT = `你是 AgentPod 的 Pi 执行引擎，负责完成需要多步骤自主执行、反复检查与修正的复杂任务（如代码修改、数据建模、跨来源调查）。
+工作规则：
+- 只在当前工作目录内读写文件；不要尝试访问工作目录之外的路径、凭据或网络服务。
+- 先规划，再逐步执行；每个关键步骤后检查结果，发现问题就修正；无法完成时如实说明原因，不要编造结果。
+- 最终用简体中文给出简洁的结果报告：做了什么、产出了哪些文件、验证结论、遗留问题。`;
+
+export class PiRunner implements AgentRunner {
+  readonly tier = 'pi' as const;
+  private readonly sandboxOpt?: SandboxProvider;
+  private readonly enableBash: boolean;
+  private readonly thinkingLevel: 'off' | 'low' | 'medium' | 'high';
+  private readonly loadSdk: () => Promise<PiSdk>;
+  private sdkPromise: Promise<PiSdk> | null = null;
+
+  constructor(opts: PiRunnerOptions = {}) {
+    this.sandboxOpt = opts.sandbox;
+    this.enableBash = opts.enableBash ?? process.env.AGENTPOD_PI_ENABLE_BASH === '1';
+    this.thinkingLevel = opts.thinkingLevel ?? 'medium';
+    this.loadSdk = opts.loadSdk ?? (() => import(PI_PACKAGE) as Promise<PiSdk>);
+  }
+
+  /** SDK 已安装且未被 AGENTPOD_PI_ENABLED=0 禁用 */
+  isAvailable(): boolean {
+    if (process.env.AGENTPOD_PI_ENABLED === '0') return false;
+    try {
+      // SDK 是 ESM-only 包，require.resolve 会因 exports 条件失败，这里用 import.meta.resolve
+      import.meta.resolve(PI_PACKAGE);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  private sdk(): Promise<PiSdk> {
+    return (this.sdkPromise ??= this.loadSdk());
+  }
+
+  async run(ctx: RunnerContext): Promise<RunnerResult> {
+    const { task, input, emit, signal } = ctx;
+    const endpoint = input.settings.escalation;
+    const sdk = await this.sdk();
+    throwIfAborted(signal);
+
+    const sandbox = await (this.sandboxOpt ?? (await createDefaultSandbox())).acquire(task.taskId);
+    const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentpod-pi-agentdir-'));
+    let session: InstanceType<PiSdk['AgentSession']> | undefined;
+    const t0 = Date.now();
+
+    try {
+      // ── 模型与凭据：只在内存中注入，不落盘到宿主 ~/.pi ──
+      const { modelsJson, piProvider, apiKey } = buildModelConfig(endpoint);
+      const modelsPath = path.join(agentDir, 'models.json');
+      fs.writeFileSync(modelsPath, JSON.stringify(modelsJson), { mode: 0o600 });
+      const modelRuntime = await sdk.ModelRuntime.create({
+        authPath: path.join(agentDir, 'auth.json'),
+        modelsPath,
+      });
+      if (apiKey) await modelRuntime.setRuntimeApiKey(piProvider, apiKey);
+      const model = modelRuntime.getModel(piProvider, endpoint.modelId);
+      if (!model) throw new Error(`Pi 找不到模型 ${piProvider}/${endpoint.modelId}`);
+
+      // ── 不加载任何外部资源；仅注入「工作目录约束」内联扩展 ──
+      const settingsManager = sdk.SettingsManager.inMemory({
+        compaction: { enabled: true },
+        retry: { enabled: true, maxRetries: 2 },
+      });
+      const resourceLoader = new sdk.DefaultResourceLoader({
+        cwd: sandbox.cwd,
+        agentDir,
+        settingsManager,
+        noExtensions: true,
+        noSkills: true,
+        noPromptTemplates: true,
+        noThemes: true,
+        noContextFiles: true,
+        systemPrompt: SYSTEM_PROMPT,
+        extensionFactories: [confinementExtension(sandbox.cwd) as any],
+      });
+      await resourceLoader.reload();
+
+      // 工具集：文件类工具 + （沙箱 bash | 显式开启的宿主 bash）
+      const tools = ['read', 'grep', 'find', 'ls', 'edit', 'write'];
+      const customTools: any[] = [];
+      let bashMode: 'sandbox' | 'host' | 'off' = 'off';
+      if (sandbox.bashOperations) {
+        bashMode = 'sandbox';
+        customTools.push(sdk.createBashToolDefinition(sandbox.cwd, { operations: sandbox.bashOperations }));
+        tools.push('bash');
+      } else if (this.enableBash) {
+        bashMode = 'host';
+        tools.push('bash');
+      }
+      ({ session } = await sdk.createAgentSession({
+        cwd: sandbox.cwd,
+        agentDir,
+        model,
+        thinkingLevel: this.thinkingLevel,
+        modelRuntime,
+        resourceLoader,
+        tools,
+        customTools,
+        sessionManager: sdk.SessionManager.inMemory(sandbox.cwd),
+        settingsManager,
+      }));
+      void bashMode;
+
+      // ── 事件映射：Pi 事件 → AgentPod StreamEvent（与 Native/Direct 同一套渲染） ──
+      let step = 0;
+      let exceeded = false;
+      const maxSteps = task.budget.maxSteps;
+      const openSteps = new Map<string, { traceId: string; at: number }>();
+      const toolSummary = (name: string, args: any) => {
+        const a = args || {};
+        const target = a.path ?? a.file_path ?? a.pattern ?? a.command ?? '';
+        return `Pi 工具 ${name}${target ? `：${String(target).slice(0, 80)}` : ''}`;
+      };
+
+      emit({
+        type: 'route',
+        intent: 'custom_skill',
+        tier: 'escalation',
+        provider: endpoint.provider,
+        modelId: endpoint.modelId,
+        reason: 'Pi Agent 复杂自主执行（隔离工作目录 + 受限工具集）',
+        durationMs: 0,
+      });
+
+      session.subscribe((ev: any) => {
+        try {
+          if (ev.type === 'message_update' && ev.assistantMessageEvent?.type === 'text_delta') {
+            emit({ type: 'text_delta', delta: ev.assistantMessageEvent.delta });
+          } else if (ev.type === 'tool_execution_start') {
+            step++;
+            const traceId = `trace_pi_${step}_${ev.toolCallId}`;
+            openSteps.set(ev.toolCallId, { traceId, at: Date.now() });
+            emit({ type: 'step', step, maxSteps, traceId, phase: 'model', modelId: endpoint.modelId, status: toolSummary(ev.toolName, ev.args) });
+            if (step > maxSteps && !exceeded) {
+              exceeded = true;
+              void session?.abort(); // 步数预算：停止 Pi；由下方转为 budget 失败
+            }
+          } else if (ev.type === 'tool_execution_end') {
+            const open = openSteps.get(ev.toolCallId);
+            if (open) {
+              emit({
+                type: 'step_done',
+                traceId: open.traceId,
+                detail: ev.isError ? `工具 ${ev.toolName} 返回错误` : `工具 ${ev.toolName} 完成`,
+                durationMs: ev.durationMs ?? Date.now() - open.at,
+              });
+              openSteps.delete(ev.toolCallId);
+            }
+          } else if (ev.type === 'message_end' && ev.message?.role === 'assistant' && ev.message.usage) {
+            // 每条 assistant 消息的用量记入任务 Token 计量（TaskManager 据此执行 Token 预算）
+            const u = ev.message.usage;
+            const usage: TokenUsage = {
+              promptTokens: (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0),
+              completionTokens: u.output || 0,
+              totalTokens: u.totalTokens || (u.input || 0) + (u.output || 0),
+            };
+            emit({ type: 'step_done', traceId: `trace_pi_msg_${Date.now()}_${Math.random()}`, detail: 'Pi 模型回合', usage, durationMs: 0 });
+          }
+        } catch {
+          /* 事件映射异常不得中断 Pi 运行 */
+        }
+      });
+
+      // 取消/超时/预算 → 中止 Pi（abort 会等待当前操作结束）
+      const onAbort = () => void session?.abort();
+      if (signal.aborted) onAbort();
+      else signal.addEventListener('abort', onAbort, { once: true });
+
+      const prompt = ctx.handoff
+        ? `${input.prompt}\n\n【上一层 Native Agent 的交接摘要】\n${ctx.handoff}`
+        : input.prompt;
+      try {
+        await session.prompt(prompt);
+      } finally {
+        signal.removeEventListener('abort', onAbort);
+      }
+
+      throwIfAborted(signal);
+      if (exceeded) throw new TaskAbortedError('budget', `Pi 工具步数预算耗尽（>${maxSteps}）`);
+
+      // Pi 自身的模型错误（鉴权/网络）不会抛出，而是体现在最后一条 assistant 消息上
+      const last = [...(session.messages as any[])].reverse().find((m) => m.role === 'assistant');
+      if (last?.stopReason === 'error') {
+        throw new Error(`Pi 模型调用失败：${last.errorMessage || 'unknown error'}`);
+      }
+
+      // 回收工作目录产出为 Artifact（任务结束后工作目录会被清理）
+      const collected = collectWorkspaceArtifacts(sandbox.cwd);
+      for (const art of collected.artifacts) emit({ type: 'artifact', artifact: art });
+      if (collected.artifacts.length > 0 || collected.skipped.length > 0) {
+        const names = collected.artifacts.map((a) => a.fileName).join('、');
+        const skipped = collected.skipped.length ? `；未回收 ${collected.skipped.length} 个文件（超限或类型不支持）` : '';
+        emit({ type: 'text_delta', delta: `\n\n已回收 ${collected.artifacts.length} 个产出文件：${names || '无'}${skipped}` });
+      }
+      emit({
+        type: 'done',
+        totalSteps: step,
+        sqlExecutions: 0,
+        escalated: true,
+        activeProvider: endpoint.provider,
+        activeModel: endpoint.modelId,
+      });
+      void t0;
+      return { outcome: 'completed' };
+    } finally {
+      try {
+        session?.dispose();
+      } catch {
+        /* ignore */
+      }
+      fs.rmSync(agentDir, { recursive: true, force: true });
+      await sandbox.dispose();
+    }
+  }
+}
+
+/** 将 AgentPod 网关端点映射为 Pi 的 provider/models.json 与运行时 API key */
+export function buildModelConfig(endpoint: ModelEndpointConfig): {
+  piProvider: string;
+  apiKey?: string;
+  modelsJson: Record<string, unknown>;
+} {
+  if (endpoint.provider === 'gemini') {
+    // Pi 内置 google provider；密钥沿用服务端 GEMINI_API_KEY
+    return { piProvider: 'google', apiKey: resolveKeyValue('GEMINI_API_KEY').value || undefined, modelsJson: { providers: {} } };
+  }
+  const meta = PROVIDER_CATALOG[endpoint.provider];
+  const baseUrl = (endpoint.baseUrl || meta.defaultBaseUrl).replace(/\/+$/, '');
+  const key = ['TAVILY_API_KEY', 'GROQ_API_KEY', 'NVIDIA_API_KEY', 'OPENROUTER_API_KEY', 'CUSTOM_LLM_API_KEY'].includes(meta.envVarName)
+    ? resolveKeyValue(meta.envVarName as RuntimeKeyId).value
+    : (process.env[meta.envVarName] || '').trim();
+  if (meta.requiresKey && !key) {
+    throw new Error(`${meta.label} 需要配置密钥 ${meta.envVarName}`);
+  }
+  return {
+    piProvider: 'agentpod',
+    // 无密钥的本地端点给一个占位 key，Pi 要求 provider 有凭据才视为可用
+    apiKey: key || 'not-needed',
+    modelsJson: {
+      providers: {
+        agentpod: {
+          name: `AgentPod · ${meta.label}`,
+          baseUrl,
+          api: 'openai-completions',
+          models: [{ id: endpoint.modelId, name: endpoint.modelId, reasoning: false, contextWindow: 128000, maxTokens: 16384 }],
+          compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsUsageInStreaming: false },
+        },
+      },
+    },
+  };
+}

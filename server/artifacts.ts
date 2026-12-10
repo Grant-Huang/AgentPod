@@ -1,4 +1,5 @@
 import crypto from 'crypto';
+import path from 'path';
 import {
   BorderStyle,
   Document,
@@ -466,6 +467,45 @@ export async function createArtifactFile(params: {
   artifactStore.set(artifactId, { meta, buffer, mimeType });
 
   return meta;
+}
+
+const FILE_MIME: Record<string, string> = {
+  '.txt': 'text/plain; charset=utf-8', '.md': 'text/markdown; charset=utf-8', '.csv': 'text/csv; charset=utf-8',
+  '.json': 'application/json', '.py': 'text/plain; charset=utf-8', '.ts': 'text/plain; charset=utf-8',
+  '.js': 'text/plain; charset=utf-8', '.html': 'text/plain; charset=utf-8', '.png': 'image/png',
+  '.jpg': 'image/jpeg', '.svg': 'text/plain; charset=utf-8', '.pdf': 'application/pdf', '.xlsx':
+    'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+};
+
+/**
+ * 登记任意产出文件（Pi / 沙箱工作目录回收）。仅提供下载：html/svg 一律按 text/plain 提供，
+ * 避免不可信内容在本站源下被当作页面执行；文本类文件附带 ≤20KB 预览。
+ */
+export function registerFileArtifact(params: { fileName: string; buffer: Buffer; title?: string }): GeneratedArtifact {
+  const artifactId = crypto.randomUUID();
+  const ext = path.extname(params.fileName).toLowerCase();
+  const mimeType = FILE_MIME[ext] || 'application/octet-stream';
+  const isText = mimeType.startsWith('text/') || mimeType === 'application/json';
+  const meta: GeneratedArtifact = {
+    artifactId,
+    format: 'file',
+    title: params.title || params.fileName,
+    fileName: sanitizeDownloadName(params.fileName),
+    sizeBytes: params.buffer.length,
+    previewContent: isText ? params.buffer.subarray(0, 20 * 1024).toString('utf8') : undefined,
+    downloadUrl: `/api/artifacts/${artifactId}/download`,
+    createdAt: new Date().toISOString(),
+  };
+  if (artifactStore.size >= MAX_ARTIFACTS) {
+    const oldest = artifactStore.keys().next().value;
+    if (oldest) artifactStore.delete(oldest);
+  }
+  artifactStore.set(artifactId, { meta, buffer: params.buffer, mimeType });
+  return meta;
+}
+
+function sanitizeDownloadName(name: string): string {
+  return name.replace(/[\\\r\n"]/g, '_').slice(0, 200) || 'file';
 }
 
 export function getStoredArtifact(artifactId: string): StoredArtifact | null {
