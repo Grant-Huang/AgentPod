@@ -55,8 +55,12 @@ import { CognitionSettingsPanel } from './CognitionSettingsPanel';
 
 export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'skills' | 'tools';
 
-/** 「密钥与连接」页管理的第三方模型服务商（顺序与该页一致）；模型网关下拉框只列这六家 */
-const KEY_MANAGED_PROVIDERS: ProviderId[] = ['groq', 'nvidia', 'openrouter', 'zhipu', 'deepseek', 'minimax'];
+/**
+ * 模型网关下拉框可选的服务商：「密钥与连接」页管理的六家（顺序一致）+ 本地模型。
+ * 本地模型不需要密钥，因此不在密钥页；轻量档与重推理档各有一个编辑器，因此“本地模型”在两个档位里各可选一次，
+ * 且各自使用独立的默认端口（LOCAL_LLM_LIGHTWEIGHT_BASE_URL / LOCAL_LLM_ESCALATION_BASE_URL）。
+ */
+const KEY_MANAGED_PROVIDERS: ProviderId[] = ['groq', 'nvidia', 'openrouter', 'zhipu', 'deepseek', 'minimax', 'local'];
 
 /**
  * 标题旁的提示图标：鼠标悬停或键盘聚焦时显示说明（纯 CSS，无额外依赖）。

@@ -72,6 +72,7 @@ export async function runDirect(params: {
     systemInstruction,
     messages: [...compactHistory(history), { role: 'user', text: prompt }],
     allowTools: false,
+    signal: params.signal,
   });
 
   const parsed = allowRoute ? parseDirectProtocol(resp.text) : { target: 'complete' as const, text: (resp.text || '').trim() };

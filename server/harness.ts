@@ -34,6 +34,7 @@ import {
 } from './dagEngine.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { throwIfAborted } from './exec/abort.ts';
+import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
   GatewayTurnMessage,
@@ -1359,6 +1360,8 @@ export async function runHarnessSession(params: {
         }
       } else if (call.name === 'web_search') {
         const query = String(call.args.query || prompt);
+        // 模型给的 topic/time_range/域名优先，缺省时按查询文本推断；knownSources 让多次检索的 [n] 编号连续唯一
+        const searchOptions = { ...inferSearchOptions(query, call.args), knownSources: collectedSources };
         const summaryEndpoint = settings.lightweight;
         const searchModelId = summaryEndpoint.modelId;
         const purpose = `正在 Tavily 联网检索并用轻量模型摘要（${searchModelId}）`;
@@ -1376,10 +1379,11 @@ export async function runHarnessSession(params: {
         });
 
         try {
-          const searchRes = await runTavilyWebSearch(query, summaryEndpoint);
+          const searchRes = await runTavilyWebSearch(query, summaryEndpoint, searchOptions);
           recordUsage(summaryEndpoint, 'lightweight', searchRes.usage);
           for (const src of searchRes.sources) {
-            if (!collectedSources.some((s) => s.url === src.url)) {
+            // 按规范化 URL 去重，与 rankResults 的编号逻辑保持一致
+            if (!collectedSources.some((s) => normalizeUrl(s.url) === normalizeUrl(src.url))) {
               collectedSources.push(src);
             }
           }
@@ -1389,7 +1393,11 @@ export async function runHarnessSession(params: {
             traceId: toolTraceId,
             tool: 'web_search',
             ok: true,
-            detail: `检索词「${query.slice(0, 28)}」· 获取 ${searchRes.sources.length} 条来源`,
+            detail:
+              `检索词「${query.slice(0, 28)}」· ${searchRes.meta.topic === 'news' ? '新闻' : searchRes.meta.topic === 'finance' ? '财经' : '通用'}` +
+              `${searchRes.meta.timeRange ? ` · 近${{ day: '1天', week: '1周', month: '1月', year: '1年' }[searchRes.meta.timeRange]}` : ''}` +
+              `${searchRes.meta.relaxed ? ' · 已放宽时间限制' : ''}` +
+              ` · 获取 ${searchRes.sources.length} 条来源`,
             durationMs: Date.now() - t0,
             usage: searchRes.usage,
           });
@@ -1406,6 +1414,8 @@ export async function runHarnessSession(params: {
               query,
               summary: searchRes.summary,
               sources: searchRes.sources,
+              searchMeta: searchRes.meta,
+              citationHint: '回答中用 [n] 引用 sources 里对应 index 的来源；不要引用未列出的链接。',
             },
           });
         } catch (err) {
