@@ -1819,15 +1819,20 @@ export default function App() {
 
   const [input, setInput] = useState('');
   // 前台流式状态按会话隔离：一个会话在等回复时，其他会话仍可发送；后台任务不占用输入
-  const [streamingSessionIds, setStreamingSessionIds] = useState<Set<string>>(() => new Set());
-  const abortControllersRef = useRef(new Map<string, AbortController>());
-  const markStreaming = (id: string, on: boolean) =>
-    setStreamingSessionIds((prev) => {
-      const next = new Set(prev);
-      if (on) next.add(id);
-      else next.delete(id);
-      return next;
-    });
+  // 单会话允许“补充”消息并发，因此每个会话可有多个前台流：用控制器集合管理，停止时一并中止
+  const [streamCounts, setStreamCounts] = useState<Record<string, number>>({});
+  const abortControllersRef = useRef(new Map<string, Set<AbortController>>());
+  const beginStream = (sessionId: string, controller: AbortController) => {
+    const set = abortControllersRef.current.get(sessionId) ?? new Set<AbortController>();
+    set.add(controller);
+    abortControllersRef.current.set(sessionId, set);
+    setStreamCounts((prev) => ({ ...prev, [sessionId]: set.size }));
+  };
+  const endStream = (sessionId: string, controller: AbortController) => {
+    const set = abortControllersRef.current.get(sessionId);
+    set?.delete(controller);
+    setStreamCounts((prev) => ({ ...prev, [sessionId]: set?.size ?? 0 }));
+  };
   const [isUploading, setIsUploading] = useState(false);
   const [isLoadingSample, setIsLoadingSample] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -1865,7 +1870,7 @@ export default function App() {
     [sessions, activeSessionId]
   );
 
-  const isStreaming = activeSession ? streamingSessionIds.has(activeSession.id) : false;
+  const isStreaming = activeSession ? (streamCounts[activeSession.id] ?? 0) > 0 : false;
   const isCompareSession = activeSession?.mode === 'compare';
   const comparePairs = useMemo(
     () => activeSession?.comparePairs || [],
@@ -2600,7 +2605,8 @@ export default function App() {
 
   const sendMessageToSession = async (session: ChatSession, promptText: string) => {
     const trimmed = promptText.trim();
-    if (!trimmed || isStreaming) return;
+    // 回复进行中仍可发送“补充”消息（作为并行的新一轮），因此不在此处拦截
+    if (!trimmed) return;
 
     setBannerError(null);
 
@@ -2674,9 +2680,8 @@ export default function App() {
       messages: [...s.messages, userMsg, assistantPlaceholder],
     }));
 
-    markStreaming(targetSessionId, true);
     const controller = new AbortController();
-    abortControllersRef.current.set(targetSessionId, controller);
+    beginStream(targetSessionId, controller);
     let createdTaskId: string | undefined;
 
     let finalReplyText = '';
@@ -2810,8 +2815,7 @@ export default function App() {
         }));
       }
     } finally {
-      abortControllersRef.current.delete(targetSessionId);
-      markStreaming(targetSessionId, false);
+      endStream(targetSessionId, controller);
     }
   };
 
@@ -2915,9 +2919,9 @@ export default function App() {
       comparePairs: [...(s.comparePairs || []), newPair],
     }));
 
-    markStreaming(targetSessionId, true);
+    // 对比期间不可停止（不暴露停止入口）；控制器仅用于内部清理
     const controller = new AbortController();
-    abortControllersRef.current.set(targetSessionId, controller);
+    beginStream(targetSessionId, controller);
     const createdTaskIds: string[] = [];
 
     const updateSide = (
@@ -3076,20 +3080,22 @@ export default function App() {
           void fetch(`/api/tasks/${id}/cancel`, { method: 'POST' }).catch(() => undefined);
         }
       }
-      abortControllersRef.current.delete(targetSessionId);
-      markStreaming(targetSessionId, false);
+      endStream(targetSessionId, controller);
     }
   };
 
-  /** 终止当前会话正在进行的前台回复（及其已创建的任务） */
+  /** 终止当前会话正在进行的前台回复（及其已创建的任务）。对比会话不可停止。 */
   const handleStopStreaming = () => {
-    if (activeSession) abortControllersRef.current.get(activeSession.id)?.abort();
+    if (!activeSession || activeSession.mode === 'compare') return;
+    for (const c of abortControllersRef.current.get(activeSession.id) ?? []) c.abort();
   };
 
   const handleSendMessage = async (overridePrompt?: string) => {
     if (!activeSession) return;
     const text = (overridePrompt ?? input).trim();
-    if (!text || isStreaming) return;
+    if (!text) return;
+    // 对比会话需要两路完整结果，进行中不接受新消息；普通会话允许补充
+    if (isStreaming && activeSession.mode === 'compare') return;
     if (!overridePrompt) setInput('');
     if (activeSession.mode === 'compare') {
       await sendCompareMessageToSession(activeSession, text);
@@ -3938,7 +3944,19 @@ export default function App() {
                   </button>
                 )}
 
-                {isStreaming ? (
+                {isStreaming && isCompareSession ? (
+                  // 对比期间：不能停止，也不能发送新消息，只显示进行中
+                  <button
+                    type="button"
+                    disabled
+                    aria-label="对比进行中"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium opacity-40 cursor-not-allowed shrink-0 whitespace-nowrap"
+                  >
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                    <span className="hidden sm:inline">对比中</span>
+                  </button>
+                ) : isStreaming && !input.trim() ? (
+                  // 回复进行中且输入框为空：才显示“停止”
                   <button
                     type="button"
                     onClick={handleStopStreaming}
@@ -3949,14 +3967,16 @@ export default function App() {
                     <span className="hidden sm:inline">停止</span>
                   </button>
                 ) : (
+                  // 输入了文字：永远是发送；回复进行中则是“补充”（不会停止当前回复）
                   <button
                     type="button"
                     disabled={!input.trim()}
                     onClick={() => handleSendMessage()}
+                    aria-label={isStreaming ? '补充' : '发送'}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
                   >
                     <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span className="hidden sm:inline">发送</span>
+                    <span className="hidden sm:inline">{isStreaming ? '补充' : '发送'}</span>
                   </button>
                 )}
               </div>
