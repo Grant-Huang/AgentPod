@@ -27,7 +27,10 @@ import {
 } from './search.ts';
 
 const GEMINI_PLACEHOLDERS = new Set(['', 'MY_GEMINI_API_KEY', 'your_api_key_here']);
-const RUNTIME_KEYS_FILE = path.resolve(process.cwd(), '.agentpod_runtime_keys.json');
+/** 运行时密钥文件路径；可用 AGENTPOD_RUNTIME_KEYS_FILE 覆盖（测试隔离用），每次调用时读取 */
+function runtimeKeysFile(): string {
+  return process.env.AGENTPOD_RUNTIME_KEYS_FILE || path.resolve(process.cwd(), '.agentpod_runtime_keys.json');
+}
 const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
   'TAVILY_API_KEY',
   'GROQ_API_KEY',
@@ -40,8 +43,9 @@ const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
 
 function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
   try {
-    if (!fs.existsSync(RUNTIME_KEYS_FILE)) return {};
-    const parsed = JSON.parse(fs.readFileSync(RUNTIME_KEYS_FILE, 'utf8'));
+    const file = runtimeKeysFile();
+    if (!fs.existsSync(file)) return {};
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
@@ -50,7 +54,7 @@ function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
 
 function saveRuntimeKeys(keys: Partial<Record<RuntimeKeyId, string>>) {
   try {
-    fs.writeFileSync(RUNTIME_KEYS_FILE, JSON.stringify(keys, null, 2), 'utf8');
+    fs.writeFileSync(runtimeKeysFile(), JSON.stringify(keys, null, 2), 'utf8');
   } catch {
     // Ignore fs errors in read-only env
   }
