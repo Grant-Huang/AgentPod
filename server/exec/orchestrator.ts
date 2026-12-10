@@ -125,8 +125,11 @@ export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
           allowRoute: !routed,
           emit,
           startedAt: t0,
+          signal: p.clientSignal,
         });
       } catch (err) {
+        // 用户已点“停止”（SSE 已断开）：不降级、不创建任务，直接结束
+        if (p.clientSignal?.aborted) return;
         // Direct 失败（网关异常）→ 降级交给 Native，让其按原有熔断逻辑处理
         routed = {
           target: 'native',
@@ -159,6 +162,9 @@ export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
         ack = d.text || undefined;
       }
     }
+
+    // 用户在 Direct 判定期间点了“停止”：不创建后台任务
+    if (p.clientSignal?.aborted) return;
 
     // ── 升级到 Native / Pi ──
     const target = routed!.target as 'native' | 'pi';
