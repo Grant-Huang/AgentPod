@@ -109,6 +109,17 @@ flowchart LR
 - `tier === 'lightweight'` → `ThinkingLevel.MINIMAL`（降级回退 `LOW`），压低思考冗余 Token 与首字延迟；
 - `tier === 'escalation'` → `ThinkingLevel.HIGH`，充分释放复杂推理与长文全局审查深度。
 
+### 3.2.1 Thinking 强度的声明式配置
+
+各家 thinking 参数写法不一（Gemini 的 `thinkingLevel`、DeepSeek/智谱的 `thinking.type`、OpenRouter 的 `reasoning.effort`、本地 Qwen 的 `chat_template_kwargs` 等），且能力按**模型**而非服务商决定。因此采用「统一等级 + 声明式能力表」：
+
+- 统一等级：`off / low / medium / high / max`；档位默认：**轻量 `off`，重推理 `high`**（条目可用 `defaults` 覆盖）。设置页每个档位有「思考强度」下拉，选项来自当前模型的声明。
+- 能力表：`server/model-capabilities.json`（内置）+ `.agentpod_model_overrides.json`（可选，热加载，优先，不入库）。每条声明 `providers`、`match`（模型 ID 正则）、`levels`（等级 → 请求体 JSON 补丁；Gemini 为 ThinkingLevel 名）、`applyOnDefault`、`note`。
+- 降级规则（`server/thinking.ts`）：模型不支持的等级就近降级，等距取更高档；非 off 不会降成 off；不能关闭的模型选 off 时取最低档；**绝不发送模型会拒绝的值**（例如 Qwen4 模板只接受 off/low/high/xhigh，传其它值会 500）。
+- 未收录的模型不发送任何思考参数（由模型自行决定）；`applyOnDefault:false`（如 OpenRouter）只在用户手动选择时下发。
+- 已收录：Gemini 3/4（行为与旧实现一致）、本地/自定义端点的 Qwen3.8-9B（仅 `enable_thinking` 开关，不发 `reasoning_effort`）与 Qwen4（`reasoning_effort` 与 `enable_thinking` 成对发送；来源均为部署团队实测）、OpenRouter 统一 `reasoning.effort`。DeepSeek、智谱、MiniMax、Groq、NVIDIA 暂未收录：DeepSeek 在工具调用场景下需回传 `reasoning_content`（当前未实现）才能安全开启思考。
+- Pi Agent 升级档读取同一解析结果映射到 Pi 的 `thinkingLevel`（`max` 并入 `high`）；注意 Pi 对 OpenAI 兼容自定义模型声明为 `reasoning:false`，该设置主要对 Gemini 生效。
+
 ### 3.3 密钥分离与本地安全边界
 
 - **`GEMINI_API_KEY` / `CUSTOM_LLM_API_KEY` 只读边界**：严格从服务端环境变量读取（AI Studio 平台在 **Settings > Secrets** 注入），前端不提供任何输入或修改表单，防止密钥泄露。

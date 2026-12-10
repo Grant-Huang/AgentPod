@@ -43,6 +43,8 @@ import {
   type ProviderId,
   type ProviderStatus,
   type RuntimeKeyId,
+  type ThinkingEffort,
+  type ThinkingSetting,
   type SkillDefinition,
   type SkillTemplate,
   type SkillTestResult,
@@ -115,6 +117,90 @@ const TOOL_ICON_MAP: Record<SkillToolId, typeof Database> = {
   save_memory: Brain,
   propose_soul_update: ShieldCheck,
 };
+
+const THINKING_LABELS: Record<ThinkingEffort, string> = {
+  off: '关闭',
+  low: '低',
+  medium: '中',
+  high: '高',
+  max: '最高',
+};
+
+interface ThinkingInfo {
+  known: boolean;
+  supported: ThinkingEffort[];
+  defaultLevel: ThinkingEffort;
+  applied?: ThinkingEffort;
+  clamped: boolean;
+  willSend: boolean;
+  note?: string;
+}
+
+/** 思考强度下拉：选项来自服务端 model-capabilities.json 对当前模型的声明 */
+function ThinkingSelect({
+  value,
+  tier,
+  onChange,
+}: {
+  value: ModelEndpointConfig;
+  tier: 'lightweight' | 'escalation';
+  onChange: (next: ModelEndpointConfig) => void;
+}) {
+  const [info, setInfo] = useState<ThinkingInfo | null>(null);
+
+  // 服务商/模型/当前设置变化后（防抖）重新查询该模型支持的等级
+  useEffect(() => {
+    let cancelled = false;
+    const timer = setTimeout(() => {
+      fetch('/api/gateway/thinking', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: value, tier }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((d) => {
+          if (!cancelled) setInfo(d);
+        })
+        .catch(() => {
+          if (!cancelled) setInfo(null);
+        });
+    }, 300);
+    return () => {
+      cancelled = true;
+      clearTimeout(timer);
+    };
+  }, [value.provider, value.modelId, value.thinking, tier]);
+
+  const known = Boolean(info?.known);
+  const defaultText = info
+    ? `默认（${THINKING_LABELS[info.defaultLevel]}${info.willSend || !known ? '' : '，不下发'}）`
+    : '默认';
+
+  return (
+    <div>
+      <label className="block text-xs font-medium text-slate-700 mb-1">思考强度</label>
+      <select
+        value={value.thinking && value.thinking !== 'default' ? value.thinking : 'default'}
+        disabled={!known}
+        onChange={(e) => onChange({ ...value, thinking: e.target.value as ThinkingSetting })}
+        className="w-full px-3 py-2 text-xs rounded-md border border-slate-300 bg-white text-slate-900 disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+      >
+        <option value="default">{known ? defaultText : '由模型决定（未收录该模型的思考参数）'}</option>
+        {(info?.supported ?? []).map((l) => (
+          <option key={l} value={l}>
+            {THINKING_LABELS[l]}
+          </option>
+        ))}
+      </select>
+      {info?.known && (info.clamped || info.note) && (
+        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
+          {info.clamped && info.applied ? `当前设置将按「${THINKING_LABELS[info.applied]}」发送。` : ''}
+          {info.note}
+        </p>
+      )}
+    </div>
+  );
+}
 
 export function TierEditor({
   title,
@@ -230,6 +316,12 @@ export function TierEditor({
             className="w-full px-3 py-2 text-xs font-mono rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
           />
         </div>
+
+        <ThinkingSelect
+          value={value}
+          tier={tierKind === 'small' ? 'lightweight' : 'escalation'}
+          onChange={onChange}
+        />
       </div>
 
       {suggestedModels.length > 0 && (
@@ -948,9 +1040,8 @@ export function UnifiedSettingsModal({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
                 <span>
-                  系统严格双层调度：轻量层自动采用{' '}
-                  <code className="font-mono text-slate-800">minimal/low</code> 思考模式，强推理层采用{' '}
-                  <code className="font-mono text-slate-800">high</code>；模型密钥与 Tavily 搜索密钥在「密钥与连接」统一配置。
+                  系统严格双层调度：轻量层默认<code className="font-mono text-slate-800">关闭</code>思考，强推理层默认{' '}
+                  <code className="font-mono text-slate-800">high</code>（模型不支持时按其能力就近降级，可在每个档位的「思考强度」单独调整）；模型密钥与 Tavily 搜索密钥在「密钥与连接」统一配置。
                 </span>
                 <button
                   type="button"
@@ -965,7 +1056,7 @@ export function UnifiedSettingsModal({
 
               <TierEditor
                 title="一、轻量小模型层（主路由 · Fast Tier）"
-                subtitle="优先承担意图确认、技能路由、Tavily 搜索摘要、常规 SQL 与文档问答（Thinking: Minimal/Low）。"
+                subtitle="优先承担意图确认、技能路由、Tavily 搜索摘要、常规 SQL 与文档问答（思考默认：关闭）。"
                 tierKind="small"
                 value={draft.lightweight}
                 providers={providers}
@@ -975,7 +1066,7 @@ export function UnifiedSettingsModal({
 
               <TierEditor
                 title="二、强推理大模型层（熔断升级 · Escalation Tier）"
-                subtitle="当轻量模型 SQL 连续失败或超出推理步数上限时，自动读取交接摘要接管任务（Thinking: High）。"
+                subtitle="当轻量模型 SQL 连续失败或超出推理步数上限时，自动读取交接摘要接管任务（思考默认：High）。"
                 tierKind="large"
                 value={draft.escalation}
                 providers={providers}
