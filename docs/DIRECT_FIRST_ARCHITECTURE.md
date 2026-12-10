@@ -61,10 +61,13 @@ Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底�
 
 - **复用 Pi 的 Agent Loop**：`createAgentSession()` + `session.prompt()`，订阅 `message_update / tool_execution_* / message_end` 映射为 AgentPod 的 `text_delta / step / step_done`，与 Direct、Native 共用同一套渲染与 Token 计量。
 - **模型**：Pi 任务使用 `settings.escalation` 档。Gemini → Pi 内置 `google` provider；Groq/NVIDIA/OpenRouter/本地/自定义 → 注入 OpenAI 兼容 provider（`models.json` 写入每任务独立的临时目录，凭据只用 `setRuntimeApiKey` 放内存）。
-- **最小权限**：每任务独立临时工作目录；工具集 `read/grep/find/ls/edit/write`，**默认不开 bash**（`AGENTPOD_PI_ENABLE_BASH=1` 才开，应只在容器/沙箱内运行时开启）；自定义 `ResourceLoader` 不加载任何 extension/skill/上下文文件；内存会话不写 session 文件；不暴露 AgentPod 业务工具与密钥。
+- **最小权限**：每任务独立临时工作目录；`DefaultResourceLoader` 关闭 extension/skill/prompt/theme/上下文文件发现；内存会话不写 session 文件；不暴露 AgentPod 业务工具与密钥。
+- **路径约束**（`confine.ts`）：通过 Pi 的 `tool_call` 钩子，在执行前阻断 `read/write/edit/ls/find/grep` 中解析后落在工作目录之外的路径（`..`、绝对路径、`~`、符号链接逃逸）。
+- **Docker 沙箱**（`dockerSandbox.ts`，`AGENTPOD_PI_SANDBOX=docker` 启用）：bash/Python 经 `docker exec` 在一次性容器内执行；`--network none`（默认，`AGENTPOD_PI_SANDBOX_NETWORK=bridge` 可放开）、`--cap-drop ALL`、`no-new-privileges`、内存/CPU/pids 限制、宿主 uid 运行、仅挂载任务工作目录；任务结束 `docker rm -f` 并清理目录。沙箱提供 bash 时自动启用 bash 工具；无沙箱时默认**不开 bash**（`AGENTPOD_PI_ENABLE_BASH=1` 会在宿主执行，不安全）。镜像默认 `python:3.12-slim`（`AGENTPOD_PI_SANDBOX_IMAGE`）。
+- **产物回收**（`workspaceArtifacts.ts`）：任务结束前把工作目录里的产出文件登记为 Artifact（`format: 'file'`，仅下载；最多 20 个、单个 ≤5MB、合计 ≤20MB；不跟随符号链接，跳过隐藏目录/node_modules）。html/svg 按 `text/plain`、未知类型按 octet-stream 提供，不会在本站源下执行。
 - **预算与中断**：`ctx.signal` → `session.abort()`；Pi 工具步数超过 `budget.maxSteps` 即中止并标记 `failed`；Token 由 TaskManager 统一计量。
 - **降级**：SDK 未安装或 `AGENTPOD_PI_ENABLED=0` 时 `isAvailable()=false`，路由到 Pi 的请求自动降级为 Native 并告知。
-- **Sandbox 接入点**：`SandboxProvider` 接口（默认 `TempDirSandbox`，无隔离）。接入 Compute Fabric / OpenSandbox 时替换该实现，即可让 bash/Python 在隔离环境里执行。
+- **Sandbox 接入点**：`SandboxProvider` 接口（默认 `TempDirSandbox`，无隔离；可选 `DockerSandbox`）。接入 Compute Fabric / OpenSandbox 时实现该接口（提供 `cwd` + `bashOperations`）即可。
 
 ## 已知限制（如实说明）
 
@@ -72,9 +75,10 @@ Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底�
   规则路由省掉了路由模型调用，但要实现真流式需要改造网关。
 - 写操作识别是关键词规则，可被改写绕过；Direct 模型判 native 时同样只按提示词关键词判风险。生产环境应接入组织的权限/审批服务（`guard.ts`）。
 - 审批目前是单用户语义（无身份/RBAC）；审计只记录 `user/system/direct/native/pi`。
-- **Pi 不是安全边界**：Pi 工具以宿主进程的系统权限运行（见 Pi 的 security 文档）。当前仅靠「临时工作目录 + 受限工具集 + 默认无 bash」降低风险，不能防止 `read` 等工具读取工作目录外的宿主文件；生产应在容器/VM 中运行，或接入真实 Sandbox。
-- Pi 路径已用真实 SDK + 假 OpenAI 兼容 SSE 服务验证（工具调用、预算、失败上报）；**未用真实 Gemini/外部模型验证**，Gemini 默认模型 ID 是否在 Pi 内置目录中未确认，找不到会如实报错。
-- Pi 产出的文件在任务结束后随临时目录清理，当前只在回答中列出文件名，尚未回收为 Artifact。
+- **Pi 不是安全边界**：Pi 工具以宿主进程的系统权限运行。文件类工具靠 `confine.ts` 约束路径，bash 靠 Docker 沙箱；仍存在的风险：约束是路径级检查（理论上存在 TOCTOU 窗口），文件类工具本身仍在宿主进程内执行；挂载目录内容由模型控制。生产建议整个服务再跑在容器/VM 内。
+- **DockerSandbox 未在真实 Docker 守护进程上运行过**：开发环境没有 Docker daemon，仅用假 `docker` 脚本验证了命令构造、生命周期、超时与中止；首次启用前请在有 Docker 的环境里手动验证（镜像拉取、挂载权限、`--user` 与镜像内 `/tmp` 可写性）。
+- Pi 路径已用真实 SDK + 假 OpenAI 兼容 SSE 服务验证（工具调用、预算、失败上报、越界拒绝、产物回收）；**未用真实 Gemini/外部模型验证**，Gemini 默认模型 ID 是否在 Pi 内置目录中未确认，找不到会如实报错。
+- 产物存于进程内存（有数量上限，重启即失效），与既有 Artifact 机制一致。
 - Native 现有工具均为只读/生成类，尚无真实写类业务工具；审批门是为后续写类工具预置的。
 - MCP 业务查询、日程/会议工具、真实 Python/Dev Sandbox（可参考 OpenSandbox）为后续工作；当前 Native 复用既有 SQL/搜索/文档/产物/DAG 工具。
 - 任务事件内存中保留最近约 400 条（落盘同），超过后断线重连只能回放保留部分；Native 失败重试会在原消息后追加内容。

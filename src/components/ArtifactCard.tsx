@@ -17,6 +17,7 @@ const FORMAT_LABELS: Record<GeneratedArtifact['format'], string> = {
   html: '交互式网页 (.html)',
   docx: 'Word 文档 (.docx)',
   pptx: 'PowerPoint 演示文稿 (.pptx)',
+  file: '任务产出文件',
 };
 
 export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {

@@ -22,6 +22,8 @@ import type { ModelEndpointConfig, StreamEvent, TokenUsage } from '../../src/sha
 import { PROVIDER_CATALOG, resolveKeyValue } from '../gateway.ts';
 import type { RuntimeKeyId } from '../../src/shared/types.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
+import { confinementExtension } from './confine.ts';
+import { collectWorkspaceArtifacts } from './workspaceArtifacts.ts';
 import type { AgentRunner, RunnerContext, RunnerResult } from './runner.ts';
 
 const PI_PACKAGE = '@earendil-works/pi-coding-agent';
@@ -33,6 +35,11 @@ const PI_PACKAGE = '@earendil-works/pi-coding-agent';
 export interface SandboxHandle {
   /** Pi 工具使用的工作目录 */
   cwd: string;
+  /**
+   * 若提供，则 bash 在沙箱内执行（自动启用 bash 工具）。
+   * 不提供则默认不启用 bash（除非显式 AGENTPOD_PI_ENABLE_BASH=1，此时在宿主执行，不安全）。
+   */
+  bashOperations?: import('@earendil-works/pi-coding-agent').BashOperations;
   /** 任务结束后清理 */
   dispose(): Promise<void> | void;
 }
@@ -45,6 +52,15 @@ export class TempDirSandbox implements SandboxProvider {
     const cwd = fs.mkdtempSync(path.join(os.tmpdir(), `agentpod-pi-${taskId.slice(-8)}-`));
     return { cwd, dispose: () => fs.rmSync(cwd, { recursive: true, force: true }) };
   }
+}
+
+/** AGENTPOD_PI_SANDBOX=docker 时使用 Docker 沙箱，否则为宿主临时目录 */
+export async function createDefaultSandbox(): Promise<SandboxProvider> {
+  if (process.env.AGENTPOD_PI_SANDBOX === 'docker') {
+    const { DockerSandbox } = await import('./dockerSandbox.ts');
+    return new DockerSandbox();
+  }
+  return new TempDirSandbox();
 }
 
 export interface PiRunnerOptions {
@@ -68,14 +84,14 @@ const SYSTEM_PROMPT = `你是 AgentPod 的 Pi 执行引擎，负责完成需要�
 
 export class PiRunner implements AgentRunner {
   readonly tier = 'pi' as const;
-  private readonly sandbox: SandboxProvider;
+  private readonly sandboxOpt?: SandboxProvider;
   private readonly enableBash: boolean;
   private readonly thinkingLevel: 'off' | 'low' | 'medium' | 'high';
   private readonly loadSdk: () => Promise<PiSdk>;
   private sdkPromise: Promise<PiSdk> | null = null;
 
   constructor(opts: PiRunnerOptions = {}) {
-    this.sandbox = opts.sandbox ?? new TempDirSandbox();
+    this.sandboxOpt = opts.sandbox;
     this.enableBash = opts.enableBash ?? process.env.AGENTPOD_PI_ENABLE_BASH === '1';
     this.thinkingLevel = opts.thinkingLevel ?? 'medium';
     this.loadSdk = opts.loadSdk ?? (() => import(PI_PACKAGE) as Promise<PiSdk>);
@@ -103,7 +119,7 @@ export class PiRunner implements AgentRunner {
     const sdk = await this.sdk();
     throwIfAborted(signal);
 
-    const sandbox = await this.sandbox.acquire(task.taskId);
+    const sandbox = await (this.sandboxOpt ?? (await createDefaultSandbox())).acquire(task.taskId);
     const agentDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentpod-pi-agentdir-'));
     let session: InstanceType<PiSdk['AgentSession']> | undefined;
     const t0 = Date.now();
@@ -121,22 +137,37 @@ export class PiRunner implements AgentRunner {
       const model = modelRuntime.getModel(piProvider, endpoint.modelId);
       if (!model) throw new Error(`Pi 找不到模型 ${piProvider}/${endpoint.modelId}`);
 
-      // ── 不加载任何外部资源 ──
-      const resourceLoader = {
-        getExtensions: () => ({ extensions: [], errors: [], runtime: sdk.createExtensionRuntime() }),
-        getSkills: () => ({ skills: [], diagnostics: [] }),
-        getPrompts: () => ({ prompts: [], diagnostics: [] }),
-        getThemes: () => ({ themes: [], diagnostics: [] }),
-        getAgentsFiles: () => ({ agentsFiles: [] }),
-        getSystemPrompt: () => SYSTEM_PROMPT,
-        getSystemPromptSource: () => undefined,
-        getAppendSystemPrompt: () => [],
-        getAppendSystemPromptSources: () => [],
-        extendResources: () => {},
-        reload: async () => {},
-      } as unknown as import('@earendil-works/pi-coding-agent').ResourceLoader;
+      // ── 不加载任何外部资源；仅注入「工作目录约束」内联扩展 ──
+      const settingsManager = sdk.SettingsManager.inMemory({
+        compaction: { enabled: true },
+        retry: { enabled: true, maxRetries: 2 },
+      });
+      const resourceLoader = new sdk.DefaultResourceLoader({
+        cwd: sandbox.cwd,
+        agentDir,
+        settingsManager,
+        noExtensions: true,
+        noSkills: true,
+        noPromptTemplates: true,
+        noThemes: true,
+        noContextFiles: true,
+        systemPrompt: SYSTEM_PROMPT,
+        extensionFactories: [confinementExtension(sandbox.cwd) as any],
+      });
+      await resourceLoader.reload();
 
-      const tools = ['read', 'grep', 'find', 'ls', 'edit', 'write', ...(this.enableBash ? ['bash'] : [])];
+      // 工具集：文件类工具 + （沙箱 bash | 显式开启的宿主 bash）
+      const tools = ['read', 'grep', 'find', 'ls', 'edit', 'write'];
+      const customTools: any[] = [];
+      let bashMode: 'sandbox' | 'host' | 'off' = 'off';
+      if (sandbox.bashOperations) {
+        bashMode = 'sandbox';
+        customTools.push(sdk.createBashToolDefinition(sandbox.cwd, { operations: sandbox.bashOperations }));
+        tools.push('bash');
+      } else if (this.enableBash) {
+        bashMode = 'host';
+        tools.push('bash');
+      }
       ({ session } = await sdk.createAgentSession({
         cwd: sandbox.cwd,
         agentDir,
@@ -145,12 +176,11 @@ export class PiRunner implements AgentRunner {
         modelRuntime,
         resourceLoader,
         tools,
+        customTools,
         sessionManager: sdk.SessionManager.inMemory(sandbox.cwd),
-        settingsManager: sdk.SettingsManager.inMemory({
-          compaction: { enabled: true },
-          retry: { enabled: true, maxRetries: 2 },
-        }),
+        settingsManager,
       }));
+      void bashMode;
 
       // ── 事件映射：Pi 事件 → AgentPod StreamEvent（与 Native/Direct 同一套渲染） ──
       let step = 0;
@@ -235,9 +265,13 @@ export class PiRunner implements AgentRunner {
         throw new Error(`Pi 模型调用失败：${last.errorMessage || 'unknown error'}`);
       }
 
-      const files = listWorkspaceFiles(sandbox.cwd);
-      if (files.length > 0) {
-        emit({ type: 'text_delta', delta: `\n\n工作目录产出文件（任务结束后会被清理，需要保留请让 Pi 在回答中给出内容）：${files.slice(0, 20).join('、')}` });
+      // 回收工作目录产出为 Artifact（任务结束后工作目录会被清理）
+      const collected = collectWorkspaceArtifacts(sandbox.cwd);
+      for (const art of collected.artifacts) emit({ type: 'artifact', artifact: art });
+      if (collected.artifacts.length > 0 || collected.skipped.length > 0) {
+        const names = collected.artifacts.map((a) => a.fileName).join('、');
+        const skipped = collected.skipped.length ? `；未回收 ${collected.skipped.length} 个文件（超限或类型不支持）` : '';
+        emit({ type: 'text_delta', delta: `\n\n已回收 ${collected.artifacts.length} 个产出文件：${names || '无'}${skipped}` });
       }
       emit({
         type: 'done',
@@ -295,19 +329,4 @@ export function buildModelConfig(endpoint: ModelEndpointConfig): {
       },
     },
   };
-}
-
-function listWorkspaceFiles(root: string, rel = ''): string[] {
-  const out: string[] = [];
-  try {
-    for (const ent of fs.readdirSync(path.join(root, rel), { withFileTypes: true })) {
-      const r = path.join(rel, ent.name);
-      if (ent.isDirectory()) out.push(...listWorkspaceFiles(root, r));
-      else out.push(r);
-      if (out.length > 200) break;
-    }
-  } catch {
-    /* ignore */
-  }
-  return out;
 }
