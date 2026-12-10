@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl } from '../server/gateway.ts';
+import { invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, getProviderStatuses, resolveEndpointBaseUrl } from '../server/gateway.ts';
 
 describe('normalizeSchemaForOpenAi', () => {
   it('深拷贝并把 type 转小写，不修改原对象', () => {
@@ -214,5 +214,22 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
       /DEEPSEEK_API_KEY/
     );
     if (prev !== undefined) process.env.DEEPSEEK_API_KEY = prev;
+  });
+});
+
+describe('Groq / NVIDIA 预设模型', () => {
+  const get = (id: string) => getProviderStatuses().find((p) => p.provider === id)!;
+  it('Groq：默认(第一项)是 gpt-oss，prompt-guard 分类器排在最后、不会成为默认', () => {
+    const g = get('groq');
+    assert.deepEqual(g.suggestedSmallModels, ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'meta-llama/llama-prompt-guard-2-22m']);
+    assert.deepEqual(g.suggestedLargeModels, ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'meta-llama/llama-prompt-guard-2-86m']);
+    for (const list of [g.suggestedSmallModels, g.suggestedLargeModels]) {
+      assert.ok(!list[0].includes('prompt-guard'));
+    }
+  });
+  it('NVIDIA：Nemotron 系列', () => {
+    const n = get('nvidia');
+    assert.deepEqual(n.suggestedSmallModels, ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano']);
+    assert.deepEqual(n.suggestedLargeModels, ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b']);
   });
 });
