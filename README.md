@@ -1,0 +1,176 @@
+# AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
+
+> **双层模型网关 · 多表 Excel→SQLite 沙盒 · A2UI 声明式图表 · 多格式文档精读 · A/B 模型对比 · 可执行 DAG 状态机 · 防重治理**
+
+AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业知识工作者的全栈智能体工作桌面。系统围绕**“轻量小模型承担 80% 常规调度与执行，强推理大模型承担关键核验、熔断兜底与统稿收口”**的架构理念构建，集成了数据问答、多格式文档精读、Tavily 实时联网搜索、可下载文件工坊、A/B 模型盲测对比以及可持久化编辑的 Skills / Tools / DAG 工作流引擎。
+
+---
+
+## 核心特性
+
+### 1. 双层模型路由与熔断升级网关 (`server/gateway.ts`)
+- **双档分级**：所有执行与工具仅声明 `lightweight` 或 `escalation` 档位，严禁在业务代码或 DAG 节点中硬编码具体模型 ID。
+- **Thinking 强度分离**：轻量小模型固定配置 `minimal/low` thinking 以换取低延迟与低 Token 消耗；强推理升级档启用 `high` thinking 处理复杂逻辑、红蓝批判与统稿。
+- **确定性熔断升级**：当 `run_sql` 连续报错达到 `sqlErrorThreshold`、单轮工具步数耗尽 `maxSteps` 或小模型端点异常时，自动将上下文摘要与错误轨迹平滑交接给强推理层兜底。
+- **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、OpenRouter、本地模型（Ollama / vLLM / LM Studio）及自定义端点。
+
+### 2. 多工作表 Excel→SQLite 分析与 A2UI 联动看板 (`server/excelToSql.ts`)
+- 上传 `.xlsx/.xls` 后，每个工作表自动转为内存 SQLite 关系表，并提取结构化列画像与样本行。
+- 模型通过 `run_sql` 执行严格只读的 `SELECT / WITH` 聚合及多表 `JOIN` 查询，杜绝数字幻觉。
+- 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `bar`、`horizontal_bar`、`stacked_bar`、`combo`（柱折双轴）、`line`、`area`、`pie`、`scatter`、`radar`、`funnel` 共 10 种专业图表，支持点击下钻联动与全宽经营洞察卡片。
+
+### 3. 多格式文档深度解析与交叉问答 (`server/docParser.ts`)
+- 支持解析 `.txt`、`.md`、`.docx`、`.pptx`、`.csv`、`.json`、`.html`，并提供上下文抽屉支持**在线审阅、编辑文本与手动新增片段**。
+- 针对大文档自动启用分片相关性检索与字符预算控制，避免重复轮次把整本长文档全量塞入 Prompt 造成 Token 暴涨；支持文档间对比矩阵以及文档与 Excel 数据的交叉核验。
+
+### 4. Tavily 联网检索与小模型摘要 (`server/gateway.ts`)
+- `web_search` 接入 Tavily Search API 获取实时新闻与公开网页正文，随后由系统配置的轻量小模型提炼带 `[1]`、`[2]` 编号与可点击外链的结构化简报。
+
+### 5. 多格式产物工坊 (`server/artifacts.ts`)
+- 支持调用 `create_artifact` 在服务端真实打包生成并预览/下载四类产物：
+  - **Markdown (`.md`)**：自动排版元信息、对比表格、Mermaid 架构/流程图与检查清单。
+  - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，支持弹窗实时预览。
+  - **Word (`.docx`)** & **PowerPoint (`.pptx`)**：基于 `docx` 与 `pptxgenjs` 编译生成结构化标准办公文档。
+
+### 6. A/B 模型对比会话 (`src/components/CompareConfigModal.tsx`)
+- 点击侧边栏「**新建对比会话**」，即可在同一输入上下文与工具链中并排对比 **组合 A（系统默认配置）** 与 **组合 B（自定义轻量/强模型配对）**。
+- Thinking 策略直接复用系统规范，输出区支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本。
+
+### 7. 可执行 DAG 状态机与预算控制 (`server/dagEngine.ts`)
+- 内置 4 套开箱即用 DAG 工作流，支持在系统设置「工作流 DAG」页签或直接在对话中通过 `create_dag` / `update_dag` 工具创建、修改与持久化：
+  1. **先规划大纲与字数区间 · 分步写作状态机**：`Planner 规划大纲与字数区间 → SectionWriter 分节生成 → BudgetTracker 确定性统计中英混合有效字数并动态重算后续节配额 → Reviewer 强模型统稿去重与收口`
+  2. **多源联网调研与交叉核验工作流**：`Planner → Researcher (Tavily) → Verifier (强模型核验冲突) → Synthesizer`
+  3. **多表指标诊断与数据故事流水线**：`Planner → Researcher (SQL) → BudgetTracker (完备性校验) → Reviewer`
+  4. **方案起草 → 红蓝对抗批判 → 终审修订 DAG**：`Planner → SectionWriter → Verifier (红军挑刺) → Reviewer (蓝军加固)`
+
+### 8. 技能中心、工具定制与防重治理 (`server/skills.ts`, `server/governance.ts`)
+- **Tool 与 Skill 持久化定制**：所有内置与自定义 Tools、Skills 及 DAG 均可在设置中心或对话中修改更新，并持久化到本地 JSON 覆盖层（内置项支持一键还原默认）。支持从 `skills.sh` 解析导入开源技能，以及由强模型自主编写并试跑测试用例。
+- **防重与冲突治理**：通过 `findConflictMatch` 检测 `ID 相同`、`规范化名称碰撞` 与 `触发词高度重叠（重叠数 >= 2 且 Jaccard >= 0.45 或包含度 >= 0.65）`。工作区全局支持三种冲突策略：`replace`（自动覆盖替换，默认）、`block`（拦截提醒并引导调用更新接口）与 `create_copy`（保留副本并追加编号），并提供一键去重合并按钮。
+
+---
+
+## 系统架构概览
+
+```mermaid
+flowchart TB
+    UI["React 19 工作台 UI<br/>单会话 / A-B 对比会话 / Context 抽屉 / 统一设置中心"] -->|SSE / REST| API["Express 服务端 (server.ts :3000)"]
+
+    API --> Router["双级意图路由与 Harness 引擎 (harness.ts)"]
+    Router -->|命中 DAG 工作流| DAG["DAG 状态机引擎 (dagEngine.ts)<br/>Planner → Writer/Researcher → BudgetTracker → Reviewer"]
+    Router -->|常规任务 / 工具循环| Loop["多轮工具执行与熔断器"]
+
+    DAG --> Gateway["双层模型网关 (gateway.ts)<br/>lightweight (minimal/low) | escalation (high)"]
+    Loop --> Gateway
+
+    Loop --> Tools["原子工具层 (skills.ts + governance.ts)"]
+    DAG --> Tools
+    Tools --> SQL["Excel → SQLite 沙盒 (excelToSql.ts)"]
+    Tools --> Doc["多格式文档分片检索 (docParser.ts)"]
+    Tools --> Search["Tavily 搜索 + 小模型摘要"]
+    Tools --> Art["产物编译 .md/.html/.docx/.pptx (artifacts.ts)"]
+```
+
+---
+
+## 快速开始
+
+### 环境要求
+- Node.js `>= 20`
+- npm / bun
+
+### 安装与启动
+
+```bash
+# 1. 安装依赖
+npm install
+
+# 2. 复制环境变量模板（按需填入密钥，也可直接在 UI 设置中填写外部密钥）
+cp .env.example .env
+
+# 3. 启动全栈开发服务器（Express + Vite 中间件，监听 3000 端口）
+npm run dev
+```
+
+访问 `http://localhost:3000` 即可打开工作台。
+
+### 构建与校验命令
+
+```bash
+npm run lint     # TypeScript 类型检查 (tsc --noEmit)
+npm run build    # 前端 Vite 生产打包 (dist/)
+npm run start    # 生产模式运行 server.ts
+```
+
+---
+
+## 密钥与环境变量配置
+
+环境变量参考 [`.env.example`](.env.example)：
+
+| 变量名 | 用途 | 配置位置 |
+| :--- | :--- | :--- |
+| `GEMINI_API_KEY` | Google Gemini 内置网关密钥 | 仅服务端环境变量（AI Studio 中在项目 **Settings > Secrets** 配置），前端 UI 只读展示状态 |
+| `TAVILY_API_KEY` | `web_search` 实时联网搜索密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `GROQ_API_KEY` | Groq Cloud 模型网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `NVIDIA_API_KEY` | NVIDIA NIM 模型网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `OPENROUTER_API_KEY` | OpenRouter 聚合网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `CUSTOM_LLM_API_KEY` | 自定义 OpenAI 兼容端点 Bearer Token | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `LOCAL_LLM_BASE_URL` | 本地推理地址（默认 `http://localhost:11434/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
+| `APP_URL` | 应用外部访问地址 | 环境变量 |
+
+> **提示**：在「设置 > 模型网关」页签中，每个模型档位卡片旁均提供直达「密钥与连接」页签的快捷跳转按钮。
+
+---
+
+## 项目目录与持久化文件
+
+```text
+├── server.ts                  # Express 入口、SSE 流式接口、CRUD API 与 Vite 中间件挂载
+├── server/
+│   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
+│   ├── harness.ts             # 意图路由、多轮 Tool Loop、失败熔断升级、DAG/Skill 编排入口
+│   ├── dagEngine.ts           # DAG 状态机引擎、BudgetTracker 预算重算、LLM 编译与防重持久化
+│   ├── governance.ts          # 工作区防重策略、名称规范化、触发词碰撞检测算法
+│   ├── skills.ts              # 内置/自定义 Skills 与 Tools 管理、skills.sh 导入与试跑测试
+│   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
+│   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
+│   └── artifacts.ts           # MD / 交互式 HTML / DOCX / PPTX 生成与内存下载缓存
+├── src/
+│   ├── shared/types.ts        # 前后端共享 TypeScript 类型定义与默认网关配置
+│   ├── App.tsx                # 主工作区、单/对比会话调度、SSE 事件解析与流式状态机
+│   └── components/
+│       ├── A2UISurfaceRenderer.tsx  # 12 列 Bento 网格与 10 种 Recharts 图表渲染
+│       ├── ArtifactCard.tsx         # 产物卡片与 HTML/MD 模态预览
+│       ├── CompareConfigModal.tsx   # A/B 对比会话模型 B 配置弹窗
+│       ├── ContextDrawer.tsx        # 数据表 Schema 备注、文档正文编辑与会话上下文配置
+│       ├── UnifiedSettingsModal.tsx # 统一设置中心（网关/密钥/DAG/技能/工具）
+│       ├── ChatHistorySidebar.tsx   # 会话列表、置顶/归档与 Token 统计
+│       └── MermaidBlock.tsx         # Mermaid 图表实时渲染
+└── docs/
+    └── DESIGN_ARCHITECTURE.md # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 蓝图）
+```
+
+### 运行时本地持久化文件（已加入 `.gitignore`，不入库）
+- `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥
+- `.agentpod_workspace_prefs.json`：工作区防重策略等全局偏好（默认 `conflictPolicy: "replace"`）
+- `.agentpod_dags.json`：自定义 DAG 与对内置 DAG 的覆盖/启用状态
+- `.sheetflow_custom_skills.json`：自定义技能、`skills.sh` 导入技能与内置技能启用/覆盖状态
+- `.agentpod_custom_tools.json`：内置工具的启用状态、名称/描述/测试提示覆盖层
+
+---
+
+## 核心 API 速览
+
+- **对话与会话**：`POST /api/chat/stream`（SSE 流式执行）、`POST /api/session/summarize-title`
+- **数据与文档**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`
+- **产物下载**：`GET /api/artifacts/:id/download`
+- **模型网关与密钥**：`GET /api/gateway/providers`、`POST /api/gateway/keys`
+- **工作流 DAG 与防重治理**：`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`
+- **技能与工具中心**：`GET /api/skills`、`POST /api/skills/install`、`POST /api/skills/import-sh`、`POST /api/skills/create-and-test`、`PUT/PATCH/DELETE /api/skills/:id`、`POST /api/skills/dedupe`、`GET /api/tools`、`PUT/PATCH/DELETE /api/tools/:id`
+
+---
+
+## 延伸阅读
+
+- **完整设计思路与架构文档**：[`docs/DESIGN_ARCHITECTURE.md`](docs/DESIGN_ARCHITECTURE.md)
+  - 深入阐述双层模型与 Token 成本优化决策、上下文分片治理、DAG + BudgetTracker 状态机设计、防重算法实现细节，以及下一阶段的 **Memory · Soul · Taste** 认知体系演化蓝图。

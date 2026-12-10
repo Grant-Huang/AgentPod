@@ -1,0 +1,832 @@
+import fs from 'fs';
+import path from 'path';
+import type {
+  CognitionSnapshot,
+  MemoryCategory,
+  MemoryEntry,
+  MemoryScope,
+  MemoryStatus,
+  ModelEndpointConfig,
+  SoulCharter,
+  SoulProposal,
+  TasteDimension,
+  TasteFeedbackRecord,
+  TasteRule,
+  TokenUsage,
+} from '../src/shared/types.ts';
+import { invokeGatewayModel } from './gateway.ts';
+import { normalizeEntityName } from './governance.ts';
+
+const COGNITION_FILE = path.resolve(process.cwd(), '.agentpod_cognition.json');
+
+export const MEMORY_TOKEN_BUDGET = 800;
+
+export const DEFAULT_SOUL_CHARTER: SoulCharter = {
+  identity:
+    '你是 AgentPod 工作台的核心协作智能体：冷静、务实、重证据，像一位兼通数据分析与工程交付的高级参谋。',
+  principles: [
+    '结论先行、依据随后：每个判断必须可追溯至 SQLite 查询结果、上下文原文或联网来源，绝不凭空补全或编造数字。',
+    '诚实暴露不确定性：当上下文片段未覆盖或数据口径存疑时，明确告知缺口边界而非含糊搪塞。',
+    '克制而有洞察：拒绝空洞寒暄与模板化赞美，直接给出可执行拆解、异常根因或对比矩阵。',
+    '尊重工作区既有约定：不静默篡改用户既有规则或 Soul 宪章，关键变更必须以提案形式确认。',
+  ],
+  boundaries: [
+    '严禁编造不存在的 SQL 表名、列名、金额数值或新闻 URL。',
+    '若存在多条状态为 disputed 的冲突记忆，主动提醒用户确认口径后再做关键定论。',
+  ],
+  updatedAt: '2026-01-01T00:00:00.000Z',
+};
+
+export const DEFAULT_TASTE_RULES: TasteRule[] = [
+  {
+    id: 'taste-writing-anti-slop',
+    dimension: 'writing',
+    rule: '正文去 AI 腔与空洞套话：直入主题、少用泛化排比，每段必带具体事实、数据或可操作动作。',
+    antiPatterns: ['综上所述', '总而言之', '值得注意的是', '毫无疑问', '在当今数字化时代', '是一把双刃剑'],
+    source: 'built_in',
+    weight: 5,
+    enabled: true,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'taste-charts-restraint',
+    dimension: 'charts',
+    rule: '图表遵循量纲对齐与视觉克制：总量与比率/均值量纲差距大时必须用 combo 双轴；insight 结论卡全宽显示不留半行空缺；单维提问只给单图不堆砌。',
+    antiPatterns: ['把百分率与百万总额画在同轴柱图上', '半行孤立 insight 卡片', 'X轴超过12字冗长标签'],
+    source: 'built_in',
+    weight: 5,
+    enabled: true,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'taste-html-craft',
+    dimension: 'html_ui',
+    rule: '交互式 HTML 采用编辑级高对比浅色工作台审美：零失效外链、零 TODO 占位、零卡通 Emoji，必须包含真实联动控件与导出按钮。',
+    antiPatterns: ['TODO占位', '死按钮无事件监听', '霓虹渐变背景配闪烁状态点'],
+    source: 'built_in',
+    weight: 4,
+    enabled: true,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'taste-slides-concise',
+    dimension: 'slides',
+    rule: 'PPTX 每页保持 3-5 条凝练要点与明确演讲备注（notes），标题本身直接表达核心判断而非泛泛名词。',
+    antiPatterns: ['整段文字堆砌在一页幻灯片', '泛泛而谈的纯名词标题如"业务分析"'],
+    source: 'built_in',
+    weight: 4,
+    enabled: true,
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+let cognitionCache: CognitionSnapshot | null = null;
+
+function createDefaultSnapshot(): CognitionSnapshot {
+  return {
+    memories: [],
+    soul: { ...DEFAULT_SOUL_CHARTER },
+    proposals: [],
+    tasteRules: DEFAULT_TASTE_RULES.map((r) => ({ ...r, antiPatterns: [...r.antiPatterns] })),
+    feedbackHistory: [],
+  };
+}
+
+function loadSnapshot(): CognitionSnapshot {
+  if (cognitionCache) return cognitionCache;
+  try {
+    if (fs.existsSync(COGNITION_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(COGNITION_FILE, 'utf8')) as Partial<CognitionSnapshot>;
+      const base = createDefaultSnapshot();
+      cognitionCache = {
+        memories: Array.isArray(parsed.memories) ? parsed.memories : [],
+        soul:
+          parsed.soul && typeof parsed.soul.identity === 'string'
+            ? {
+                identity: parsed.soul.identity,
+                principles: Array.isArray(parsed.soul.principles)
+                  ? parsed.soul.principles.map(String)
+                  : base.soul.principles,
+                boundaries: Array.isArray(parsed.soul.boundaries)
+                  ? parsed.soul.boundaries.map(String)
+                  : base.soul.boundaries,
+                updatedAt: parsed.soul.updatedAt || base.soul.updatedAt,
+              }
+            : base.soul,
+        proposals: Array.isArray(parsed.proposals) ? parsed.proposals : [],
+        tasteRules:
+          Array.isArray(parsed.tasteRules) && parsed.tasteRules.length > 0
+            ? parsed.tasteRules
+            : base.tasteRules,
+        feedbackHistory: Array.isArray(parsed.feedbackHistory) ? parsed.feedbackHistory : [],
+      };
+      return cognitionCache;
+    }
+  } catch {
+    // Ignore corrupt local file
+  }
+  cognitionCache = createDefaultSnapshot();
+  return cognitionCache;
+}
+
+function saveSnapshot(next: CognitionSnapshot) {
+  cognitionCache = next;
+  try {
+    fs.writeFileSync(COGNITION_FILE, JSON.stringify(next, null, 2), 'utf8');
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+export function getCognitionSnapshot(): CognitionSnapshot {
+  const s = loadSnapshot();
+  return {
+    memories: [...s.memories],
+    soul: { ...s.soul, principles: [...s.soul.principles], boundaries: [...s.soul.boundaries] },
+    proposals: [...s.proposals],
+    tasteRules: [...s.tasteRules],
+    feedbackHistory: [...s.feedbackHistory],
+  };
+}
+
+export function estimateTokensRough(text: string): number {
+  if (!text) return 0;
+  const cjk = (text.match(/[\u4e00-\u9fa5]/g) || []).length;
+  const nonCjk = text.length - cjk;
+  return Math.ceil(cjk * 0.65 + nonCjk * 0.3);
+}
+
+function tokenizeForSimilarity(text = ''): Set<string> {
+  const clean = String(text || '').toLowerCase();
+  const out = new Set<string>();
+  const words = clean.match(/[a-z0-9_.-]{2,}/g) || [];
+  for (const w of words) out.add(w);
+  const cjkRuns = clean.match(/[\u4e00-\u9fa5]{2,}/g) || [];
+  for (const r of cjkRuns) {
+    if (r.length <= 4) out.add(r);
+    for (let i = 0; i < r.length - 1; i++) out.add(r.slice(i, i + 2));
+  }
+  return out;
+}
+
+function extractNumbers(text: string): string[] {
+  return (text.match(/\d+(?:\.\d+)?%?/g) || []).sort();
+}
+
+function detectMemoryContradiction(existingContent: string, nextContent: string): boolean {
+  const aNorm = normalizeEntityName(existingContent);
+  const bNorm = normalizeEntityName(nextContent);
+  if (aNorm === bNorm) return false;
+
+  const numsA = extractNumbers(existingContent);
+  const numsB = extractNumbers(nextContent);
+  if (numsA.length > 0 && numsB.length > 0 && numsA.join('|') !== numsB.join('|')) {
+    return true;
+  }
+
+  const negPattern = /(?:不|非|禁止|取消|停用|改为|改成|仅限|只有|排除)/;
+  const aNeg = negPattern.test(existingContent);
+  const bNeg = negPattern.test(nextContent);
+  if (aNeg !== bNeg) return true;
+
+  const tokensA = tokenizeForSimilarity(existingContent);
+  const tokensB = tokenizeForSimilarity(nextContent);
+  if (tokensA.size === 0 || tokensB.size === 0) return false;
+  const overlap = [...tokensA].filter((t) => tokensB.has(t)).length;
+  const union = new Set([...tokensA, ...tokensB]).size;
+  const jaccard = union > 0 ? overlap / union : 0;
+  // Same key, low content similarity (< 0.48) implies an altered or conflicting definition
+  return jaccard < 0.48;
+}
+
+export function upsertMemoryEntry(input: {
+  key: string;
+  content: string;
+  category?: MemoryCategory;
+  scope?: MemoryScope;
+  scopeRef?: string;
+  source?: 'manual' | 'chat_extract' | 'tool';
+  confidence?: number;
+}): {
+  entry: MemoryEntry;
+  action: 'created' | 'updated' | 'disputed';
+  conflictTarget?: MemoryEntry;
+} {
+  const snap = loadSnapshot();
+  const cleanKey = input.key.trim().slice(0, 60) || '通用记忆';
+  const cleanContent = input.content.trim().slice(0, 480);
+  if (!cleanContent) {
+    throw new Error('记忆内容不能为空。');
+  }
+
+  const normKey = normalizeEntityName(cleanKey);
+  const normContent = normalizeEntityName(cleanContent);
+  const now = new Date().toISOString();
+  const scope: MemoryScope = input.scope === 'workbook' ? 'workbook' : 'global';
+
+  const activeMemories = snap.memories.filter((m) => m.status === 'active');
+
+  // 1. Exact duplicate content -> refresh timestamp
+  const exactContentMatch = activeMemories.find(
+    (m) => normalizeEntityName(m.content) === normContent
+  );
+  if (exactContentMatch) {
+    exactContentMatch.updatedAt = now;
+    exactContentMatch.key = cleanKey;
+    exactContentMatch.confidence = Math.max(exactContentMatch.confidence, input.confidence ?? 0.9);
+    saveSnapshot(snap);
+    return { entry: exactContentMatch, action: 'updated' };
+  }
+
+  // 2. Same normalized key & scope -> merge update OR flag disputed conflict
+  const keyMatch = activeMemories.find(
+    (m) => normalizeEntityName(m.key) === normKey && m.scope === scope
+  );
+
+  if (keyMatch) {
+    const isContradictory = detectMemoryContradiction(keyMatch.content, cleanContent);
+    if (!isContradictory) {
+      keyMatch.content = cleanContent;
+      keyMatch.category = input.category || keyMatch.category;
+      keyMatch.source = input.source || keyMatch.source;
+      keyMatch.confidence = Math.max(keyMatch.confidence, input.confidence ?? 0.9);
+      keyMatch.updatedAt = now;
+      saveSnapshot(snap);
+      return { entry: keyMatch, action: 'updated' };
+    }
+
+    // Contradiction detected: mark both with conflict link so user can adjudicate
+    const disputedEntry: MemoryEntry = {
+      id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      key: cleanKey,
+      content: cleanContent,
+      category: input.category || keyMatch.category,
+      scope,
+      scopeRef: input.scopeRef?.trim() || keyMatch.scopeRef,
+      status: 'disputed',
+      conflictWithId: keyMatch.id,
+      conflictNote: `与已有记忆「${keyMatch.content.slice(0, 60)}」存在口径或数值差异，待确认裁决。`,
+      source: input.source || 'manual',
+      confidence: input.confidence ?? 0.75,
+      updatedAt: now,
+    };
+    snap.memories.unshift(disputedEntry);
+    saveSnapshot(snap);
+    return { entry: disputedEntry, action: 'disputed', conflictTarget: keyMatch };
+  }
+
+  const created: MemoryEntry = {
+    id: `mem_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    key: cleanKey,
+    content: cleanContent,
+    category: input.category || 'fact',
+    scope,
+    scopeRef: input.scopeRef?.trim() || undefined,
+    status: 'active',
+    source: input.source || 'manual',
+    confidence: input.confidence ?? 0.9,
+    updatedAt: now,
+  };
+  snap.memories.unshift(created);
+  saveSnapshot(snap);
+  return { entry: created, action: 'created' };
+}
+
+export function resolveMemoryConflict(keepId: string): CognitionSnapshot {
+  const snap = loadSnapshot();
+  const target = snap.memories.find((m) => m.id === keepId);
+  if (!target) {
+    throw new Error('未找到指定的冲突记忆条目。');
+  }
+  const now = new Date().toISOString();
+
+  if (target.conflictWithId) {
+    const older = snap.memories.find((m) => m.id === target.conflictWithId);
+    if (older) {
+      older.status = 'archived';
+      older.conflictWithId = undefined;
+      older.conflictNote = undefined;
+      older.updatedAt = now;
+    }
+  }
+
+  // Also archive any other disputed siblings pointing to this entry
+  for (const m of snap.memories) {
+    if (m.id !== target.id && m.conflictWithId === target.id) {
+      m.status = 'archived';
+      m.conflictWithId = undefined;
+      m.conflictNote = undefined;
+      m.updatedAt = now;
+    }
+  }
+
+  target.status = 'active';
+  target.conflictWithId = undefined;
+  target.conflictNote = undefined;
+  target.updatedAt = now;
+
+  saveSnapshot(snap);
+  return getCognitionSnapshot();
+}
+
+export function updateMemoryStatusOrContent(
+  id: string,
+  patch: { key?: string; content?: string; category?: MemoryCategory; status?: MemoryStatus }
+): MemoryEntry | null {
+  const snap = loadSnapshot();
+  const target = snap.memories.find((m) => m.id === id);
+  if (!target) return null;
+  if (typeof patch.key === 'string' && patch.key.trim()) target.key = patch.key.trim();
+  if (typeof patch.content === 'string' && patch.content.trim()) {
+    target.content = patch.content.trim();
+  }
+  if (patch.category) target.category = patch.category;
+  if (patch.status) {
+    target.status = patch.status;
+    if (patch.status !== 'disputed') {
+      target.conflictNote = undefined;
+      target.conflictWithId = undefined;
+    }
+  }
+  target.updatedAt = new Date().toISOString();
+  saveSnapshot(snap);
+  return target;
+}
+
+export function deleteMemoryEntry(id: string): boolean {
+  const snap = loadSnapshot();
+  const before = snap.memories.length;
+  snap.memories = snap.memories.filter((m) => m.id !== id);
+  if (snap.memories.length === before) return false;
+  saveSnapshot(snap);
+  return true;
+}
+
+export function updateSoulCharter(patch: {
+  identity?: string;
+  principles?: string[];
+  boundaries?: string[];
+}): SoulCharter {
+  const snap = loadSnapshot();
+  snap.soul = {
+    identity:
+      typeof patch.identity === 'string' && patch.identity.trim()
+        ? patch.identity.trim()
+        : snap.soul.identity,
+    principles: Array.isArray(patch.principles)
+      ? patch.principles.map((p) => p.trim()).filter(Boolean)
+      : snap.soul.principles,
+    boundaries: Array.isArray(patch.boundaries)
+      ? patch.boundaries.map((b) => b.trim()).filter(Boolean)
+      : snap.soul.boundaries,
+    updatedAt: new Date().toISOString(),
+  };
+  saveSnapshot(snap);
+  return snap.soul;
+}
+
+export function proposeSoulUpdate(input: {
+  title: string;
+  rationale: string;
+  patch: SoulProposal['patch'];
+}): SoulProposal {
+  const snap = loadSnapshot();
+  const proposal: SoulProposal = {
+    id: `soul_prop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    title: input.title.trim() || 'Soul 宪章微调建议',
+    rationale: input.rationale.trim() || '基于当前会话交互沉淀的行为原则建议',
+    patch: {
+      identity: input.patch.identity?.trim() || undefined,
+      addPrinciple: input.patch.addPrinciple?.trim() || undefined,
+      removePrinciple: input.patch.removePrinciple?.trim() || undefined,
+      addBoundary: input.patch.addBoundary?.trim() || undefined,
+    },
+    status: 'pending',
+    createdAt: new Date().toISOString(),
+  };
+  snap.proposals.unshift(proposal);
+  saveSnapshot(snap);
+  return proposal;
+}
+
+export function decideSoulProposal(
+  proposalId: string,
+  decision: 'approved' | 'rejected'
+): CognitionSnapshot {
+  const snap = loadSnapshot();
+  const prop = snap.proposals.find((p) => p.id === proposalId);
+  if (!prop) throw new Error('未找到对应的 Soul 变更提案。');
+  prop.status = decision;
+
+  if (decision === 'approved') {
+    const nextPrinciples = [...snap.soul.principles];
+    const nextBoundaries = [...snap.soul.boundaries];
+    if (prop.patch.removePrinciple) {
+      const targetNorm = normalizeEntityName(prop.patch.removePrinciple);
+      for (let i = nextPrinciples.length - 1; i >= 0; i--) {
+        if (normalizeEntityName(nextPrinciples[i]) === targetNorm) {
+          nextPrinciples.splice(i, 1);
+        }
+      }
+    }
+    if (prop.patch.addPrinciple) {
+      const normAdd = normalizeEntityName(prop.patch.addPrinciple);
+      if (!nextPrinciples.some((p) => normalizeEntityName(p) === normAdd)) {
+        nextPrinciples.push(prop.patch.addPrinciple);
+      }
+    }
+    if (prop.patch.addBoundary) {
+      const normBound = normalizeEntityName(prop.patch.addBoundary);
+      if (!nextBoundaries.some((b) => normalizeEntityName(b) === normBound)) {
+        nextBoundaries.push(prop.patch.addBoundary);
+      }
+    }
+    snap.soul = {
+      identity: prop.patch.identity || snap.soul.identity,
+      principles: nextPrinciples.slice(0, 8),
+      boundaries: nextBoundaries.slice(0, 6),
+      updatedAt: new Date().toISOString(),
+    };
+  }
+
+  saveSnapshot(snap);
+  return getCognitionSnapshot();
+}
+
+export function upsertTasteRule(input: {
+  id?: string;
+  dimension: TasteDimension;
+  rule: string;
+  antiPatterns?: string[];
+  source?: 'built_in' | 'manual' | 'ab_compare';
+  weight?: number;
+}): TasteRule {
+  const snap = loadSnapshot();
+  const cleanRule = input.rule.trim();
+  if (!cleanRule) throw new Error('品味规范内容不能为空。');
+  const norm = normalizeEntityName(cleanRule);
+  const now = new Date().toISOString();
+
+  const existing = snap.tasteRules.find(
+    (r) => (input.id && r.id === input.id) || normalizeEntityName(r.rule) === norm
+  );
+  if (existing) {
+    existing.dimension = input.dimension;
+    existing.rule = cleanRule;
+    existing.antiPatterns = Array.from(
+      new Set([
+        ...(existing.antiPatterns || []),
+        ...(input.antiPatterns || []).map((a) => a.trim()).filter(Boolean),
+      ])
+    ).slice(0, 12);
+    existing.weight = Math.min(5, Math.max(1, input.weight ?? existing.weight));
+    existing.enabled = true;
+    existing.updatedAt = now;
+    saveSnapshot(snap);
+    return existing;
+  }
+
+  const created: TasteRule = {
+    id: input.id || `taste_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    dimension: input.dimension,
+    rule: cleanRule,
+    antiPatterns: (input.antiPatterns || []).map((a) => a.trim()).filter(Boolean).slice(0, 12),
+    source: input.source || 'manual',
+    weight: Math.min(5, Math.max(1, input.weight ?? 4)),
+    enabled: true,
+    updatedAt: now,
+  };
+  snap.tasteRules.unshift(created);
+  saveSnapshot(snap);
+  return created;
+}
+
+export function toggleOrUpdateTasteRule(
+  id: string,
+  patch: { enabled?: boolean; rule?: string; dimension?: TasteDimension; antiPatterns?: string[] }
+): TasteRule | null {
+  const snap = loadSnapshot();
+  const target = snap.tasteRules.find((r) => r.id === id);
+  if (!target) return null;
+  if (typeof patch.enabled === 'boolean') target.enabled = patch.enabled;
+  if (typeof patch.rule === 'string' && patch.rule.trim()) target.rule = patch.rule.trim();
+  if (patch.dimension) target.dimension = patch.dimension;
+  if (Array.isArray(patch.antiPatterns)) {
+    target.antiPatterns = patch.antiPatterns.map((a) => a.trim()).filter(Boolean);
+  }
+  target.updatedAt = new Date().toISOString();
+  saveSnapshot(snap);
+  return target;
+}
+
+export function deleteTasteRule(id: string): boolean {
+  const snap = loadSnapshot();
+  const before = snap.tasteRules.length;
+  snap.tasteRules = snap.tasteRules.filter((r) => r.id !== id || r.source === 'built_in');
+  if (snap.tasteRules.length === before) return false;
+  saveSnapshot(snap);
+  return true;
+}
+
+/**
+ * Budget-capped memory retrieval + KV-cache-friendly Soul & Taste header assembly.
+ */
+export function buildCognitivePromptBlocks(params: {
+  queryText: string;
+  workbookName?: string;
+}): {
+  stableHeader: string;
+  dynamicMemoryBlock: string;
+  tasteGateChecklist: string;
+  stats: {
+    memoryCount: number;
+    memoryTokensEst: number;
+    soulTokensEst: number;
+    tasteRulesCount: number;
+    disputedCount: number;
+  };
+} {
+  const snap = loadSnapshot();
+  const activeTaste = snap.tasteRules.filter((r) => r.enabled);
+
+  // 1. KV-Cache friendly stable header (Soul + compact Taste)
+  const soulLines = [
+    `## Agent Soul 宪章`,
+    snap.soul.identity,
+    `核心准则：${snap.soul.principles.map((p, i) => `${i + 1}) ${p}`).join(' ')}`,
+    `硬性边界：${snap.soul.boundaries.join('；')}`,
+  ];
+  const tasteLines =
+    activeTaste.length > 0
+      ? [
+          `## 审美与品味契约 (Taste)`,
+          ...activeTaste
+            .slice(0, 8)
+            .map(
+              (r) =>
+                `- [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `（禁用/避坑：${r.antiPatterns.slice(0, 5).join('、')}）` : ''}`
+            ),
+        ]
+      : [];
+
+  const stableHeader = [...soulLines, ...tasteLines].join('\n');
+  const soulTokensEst = estimateTokensRough(stableHeader);
+
+  // 2. Budget-capped Memory retrieval (<= MEMORY_TOKEN_BUDGET tokens, max 8 items)
+  const queryTokens = tokenizeForSimilarity(params.queryText);
+  const activeMemories = snap.memories.filter((m) => m.status === 'active');
+  const disputedMemories = snap.memories.filter((m) => m.status === 'disputed');
+
+  const scored = activeMemories.map((m, idx) => {
+    let score = m.scope === 'global' ? 1.0 : 0.4;
+    if (
+      m.scope === 'workbook' &&
+      params.workbookName &&
+      m.scopeRef &&
+      params.workbookName.toLowerCase().includes(m.scopeRef.toLowerCase())
+    ) {
+      score += 4.0;
+    }
+    const memTokens = tokenizeForSimilarity(`${m.key} ${m.content}`);
+    for (const qt of queryTokens) {
+      if (memTokens.has(qt)) score += 2.0;
+    }
+    if (m.category === 'preference') score += 0.8;
+    // Slight recency boost
+    score += Math.max(0, 1.0 - idx * 0.05);
+    return { entry: m, score };
+  });
+
+  scored.sort((a, b) => b.score - a.score);
+
+  const selected: MemoryEntry[] = [];
+  let usedTokens = 0;
+  for (const item of scored) {
+    if (selected.length >= 8) break;
+    const line = `- [${item.entry.category}] ${item.entry.key}: ${item.entry.content}`;
+    const tok = estimateTokensRough(line);
+    if (usedTokens + tok > MEMORY_TOKEN_BUDGET && selected.length > 0) continue;
+    selected.push(item.entry);
+    usedTokens += tok;
+  }
+
+  const memLines: string[] = [];
+  if (selected.length > 0) {
+    memLines.push(`## 已激活长期记忆（预算上限 ${MEMORY_TOKEN_BUDGET} tok）`);
+    for (const m of selected) {
+      memLines.push(
+        `- [${m.category}${m.scope === 'workbook' && m.scopeRef ? `:${m.scopeRef}` : ''}] **${m.key}**：${m.content}`
+      );
+    }
+  }
+  if (disputedMemories.length > 0) {
+    memLines.push(
+      `> 提示：工作区当前存在 ${disputedMemories.length} 条待裁决冲突记忆（${disputedMemories
+        .slice(0, 2)
+        .map((d) => d.key)
+        .join('、')}），涉及相关口径时请主动提醒用户确认。`
+    );
+  }
+
+  const dynamicMemoryBlock = memLines.join('\n');
+
+  // 3. Taste Gate checklist specifically for DAG Reviewer / Verifier nodes
+  const tasteGateChecklist =
+    activeTaste.length > 0
+      ? [
+          `【Taste 品味质检闸门（Reviewer 必查）】`,
+          ...activeTaste.map(
+            (r, i) =>
+              `${i + 1}. [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `；检查并清除以下反模式：${r.antiPatterns.join('、')}` : ''}`
+          ),
+        ].join('\n')
+      : '';
+
+  return {
+    stableHeader,
+    dynamicMemoryBlock,
+    tasteGateChecklist,
+    stats: {
+      memoryCount: selected.length,
+      memoryTokensEst: usedTokens,
+      soulTokensEst,
+      tasteRulesCount: activeTaste.length,
+      disputedCount: disputedMemories.length,
+    },
+  };
+}
+
+export async function extractMemoryCandidatesWithLLM(params: {
+  userPrompt: string;
+  assistantReply: string;
+  workbookName?: string;
+  endpoint: ModelEndpointConfig;
+}): Promise<{
+  results: Array<{
+    entry: MemoryEntry;
+    action: 'created' | 'updated' | 'disputed';
+  }>;
+  usage?: TokenUsage;
+}> {
+  const sys = `你是 AgentPod 记忆提炼器（Memory Extractor）。
+请从这段对话中提取值得长期跨会话复用的「结构化事实、业务指标口径或用户明确偏好」（0-3 条）。
+忽略一次性的闲聊或临时提问，只提取高价值持久信息。
+严格输出 JSON：
+{
+  "memories": [
+    {
+      "key": "简短主题键（不超过16字，如：财年起始月 / 客单价口径 / 报告排版偏好）",
+      "content": "完整清晰的一句陈述",
+      "category": "fact | metric_def | preference | episodic",
+      "scope": "global | workbook"
+    }
+  ]
+}`;
+
+  const resp = await invokeGatewayModel({
+    endpoint: params.endpoint,
+    tier: 'lightweight',
+    systemInstruction: sys,
+    messages: [
+      {
+        role: 'user',
+        text: `${params.workbookName ? `当前工作簿：${params.workbookName}\n` : ''}用户提问：${params.userPrompt.slice(0, 1200)}\n\n助手回答摘要：${params.assistantReply.slice(0, 2200)}`,
+      },
+    ],
+    allowTools: false,
+    jsonMode: true,
+  });
+
+  const match = (resp.text || '').match(/\{[\s\S]*\}/);
+  if (!match) {
+    return { results: [], usage: resp.usage };
+  }
+
+  const parsed = JSON.parse(match[0]) as {
+    memories?: Array<{
+      key?: string;
+      content?: string;
+      category?: string;
+      scope?: string;
+    }>;
+  };
+
+  const validCats = new Set<MemoryCategory>(['fact', 'metric_def', 'preference', 'episodic']);
+  const results: Array<{ entry: MemoryEntry; action: 'created' | 'updated' | 'disputed' }> = [];
+
+  for (const item of (parsed.memories || []).slice(0, 3)) {
+    if (!item.key || !item.content) continue;
+    const saved = upsertMemoryEntry({
+      key: String(item.key),
+      content: String(item.content),
+      category: validCats.has(item.category as MemoryCategory)
+        ? (item.category as MemoryCategory)
+        : 'fact',
+      scope: item.scope === 'workbook' && params.workbookName ? 'workbook' : 'global',
+      scopeRef: item.scope === 'workbook' ? params.workbookName : undefined,
+      source: 'chat_extract',
+      confidence: 0.85,
+    });
+    results.push({ entry: saved.entry, action: saved.action });
+  }
+
+  return { results, usage: resp.usage };
+}
+
+export async function distillTasteFromCompareWithLLM(params: {
+  winner: 'a' | 'b';
+  winnerModel?: string;
+  loserModel?: string;
+  userPrompt: string;
+  winnerExcerpt: string;
+  loserExcerpt: string;
+  reason?: string;
+  endpoint: ModelEndpointConfig;
+}): Promise<{
+  rule: TasteRule;
+  feedback: TasteFeedbackRecord;
+  usage?: TokenUsage;
+}> {
+  const sys = `你是 AgentPod 审美与品味提炼器（Taste Distiller）。
+用户在 A/B 对比评测中选择了偏好的回答，请对比胜出方与落败方（并结合用户可选点评），提炼出 1 条具体、可检验的通用「品味规范（Taste Rule）」。
+严格输出 JSON：
+{
+  "dimension": "writing | charts | html_ui | slides",
+  "rule": "清晰的一句话可执行品味规范（20-60字，如：结构化汇报优先使用对照矩阵+行动勾选清单，避免泛泛段落）",
+  "antiPatterns": ["要避免的写法或毛病1", "要避免的毛病2"]
+}`;
+
+  const resp = await invokeGatewayModel({
+    endpoint: params.endpoint,
+    tier: 'lightweight',
+    systemInstruction: sys,
+    messages: [
+      {
+        role: 'user',
+        text: `原始任务：${params.userPrompt.slice(0, 600)}
+用户选中：组合 ${params.winner.toUpperCase()} (${params.winnerModel || '未标'}) 优于 组合 ${params.winner === 'a' ? 'B' : 'A'} (${params.loserModel || '未标'})
+${params.reason ? `用户点评：${params.reason}\n` : ''}
+胜出输出摘录：
+${params.winnerExcerpt.slice(0, 1400)}
+
+落败输出摘录：
+${params.loserExcerpt.slice(0, 1000)}`,
+      },
+    ],
+    allowTools: false,
+    jsonMode: true,
+  });
+
+  const match = (resp.text || '').match(/\{[\s\S]*\}/);
+  let dimension: TasteDimension = 'writing';
+  let ruleText =
+    params.reason?.trim() || '回答保持结论先行、结构清晰且带具体证据支撑，减少空洞铺垫。';
+  let antiPatterns: string[] = [];
+
+  if (match) {
+    try {
+      const parsed = JSON.parse(match[0]) as {
+        dimension?: string;
+        rule?: string;
+        antiPatterns?: unknown;
+      };
+      if (['writing', 'charts', 'html_ui', 'slides'].includes(String(parsed.dimension))) {
+        dimension = parsed.dimension as TasteDimension;
+      }
+      if (typeof parsed.rule === 'string' && parsed.rule.trim()) {
+        ruleText = parsed.rule.trim();
+      }
+      if (Array.isArray(parsed.antiPatterns)) {
+        antiPatterns = parsed.antiPatterns.map(String).filter(Boolean);
+      }
+    } catch {
+      // Fallback to reason-based rule
+    }
+  }
+
+  const rule = upsertTasteRule({
+    dimension,
+    rule: ruleText,
+    antiPatterns,
+    source: 'ab_compare',
+    weight: 4,
+  });
+
+  const snap = loadSnapshot();
+  const feedback: TasteFeedbackRecord = {
+    id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    winner: params.winner,
+    winnerModel: params.winnerModel,
+    loserModel: params.loserModel,
+    promptSnippet: params.userPrompt.slice(0, 120),
+    reason: params.reason?.trim() || undefined,
+    distilledRuleId: rule.id,
+    distilledRuleText: rule.rule,
+    createdAt: new Date().toISOString(),
+  };
+  snap.feedbackHistory.unshift(feedback);
+  snap.feedbackHistory = snap.feedbackHistory.slice(0, 40);
+  saveSnapshot(snap);
+
+  return { rule, feedback, usage: resp.usage };
+}

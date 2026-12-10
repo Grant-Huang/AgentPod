@@ -55,6 +55,24 @@ export interface SessionContextConfig {
 
 export type ChatFontSize = 'xs' | 'sm' | 'base' | 'lg';
 
+export type RuntimeKeyId =
+  | 'TAVILY_API_KEY'
+  | 'GROQ_API_KEY'
+  | 'NVIDIA_API_KEY'
+  | 'OPENROUTER_API_KEY'
+  | 'CUSTOM_LLM_API_KEY';
+
+export interface KeyConnectionStatus {
+  keyId: RuntimeKeyId | 'GEMINI_API_KEY';
+  label: string;
+  category: 'search' | 'llm';
+  configured: boolean;
+  source: 'env' | 'settings' | 'none';
+  maskedPreview?: string;
+  editableInUi: boolean;
+  hint: string;
+}
+
 export interface ProviderStatus {
   provider: ProviderId;
   label: string;
@@ -211,7 +229,130 @@ export type SkillToolId =
   | 'create_artifact'
   | 'install_skill'
   | 'import_skills_sh'
-  | 'update_skill';
+  | 'update_skill'
+  | 'create_dag'
+  | 'update_dag'
+  | 'save_memory'
+  | 'propose_soul_update';
+
+export type ConflictPolicy = 'replace' | 'block' | 'create_copy';
+
+export interface WorkspaceGovernancePrefs {
+  conflictPolicy: ConflictPolicy;
+}
+
+export type MemoryCategory = 'fact' | 'metric_def' | 'preference' | 'episodic';
+export type MemoryScope = 'global' | 'workbook';
+export type MemoryStatus = 'active' | 'disputed' | 'archived';
+
+export interface MemoryEntry {
+  id: string;
+  key: string;
+  content: string;
+  category: MemoryCategory;
+  scope: MemoryScope;
+  scopeRef?: string;
+  status: MemoryStatus;
+  conflictWithId?: string;
+  conflictNote?: string;
+  source: 'manual' | 'chat_extract' | 'tool';
+  confidence: number;
+  updatedAt: string;
+  lastUsedAt?: string;
+}
+
+export interface SoulCharter {
+  identity: string;
+  principles: string[];
+  boundaries: string[];
+  updatedAt: string;
+}
+
+export interface SoulProposal {
+  id: string;
+  title: string;
+  rationale: string;
+  patch: {
+    identity?: string;
+    addPrinciple?: string;
+    removePrinciple?: string;
+    addBoundary?: string;
+  };
+  status: 'pending' | 'approved' | 'rejected';
+  createdAt: string;
+}
+
+export type TasteDimension = 'writing' | 'charts' | 'html_ui' | 'slides';
+
+export interface TasteRule {
+  id: string;
+  dimension: TasteDimension;
+  rule: string;
+  antiPatterns: string[];
+  source: 'built_in' | 'manual' | 'ab_compare';
+  weight: number;
+  enabled: boolean;
+  updatedAt: string;
+}
+
+export interface TasteFeedbackRecord {
+  id: string;
+  winner: 'a' | 'b';
+  winnerModel?: string;
+  loserModel?: string;
+  promptSnippet: string;
+  reason?: string;
+  distilledRuleId?: string;
+  distilledRuleText?: string;
+  createdAt: string;
+}
+
+export interface CognitionSnapshot {
+  memories: MemoryEntry[];
+  soul: SoulCharter;
+  proposals: SoulProposal[];
+  tasteRules: TasteRule[];
+  feedbackHistory: TasteFeedbackRecord[];
+}
+
+export type DagNodeRole =
+  | 'planner'
+  | 'section_writer'
+  | 'budget_tracker'
+  | 'reviewer'
+  | 'researcher'
+  | 'verifier'
+  | 'synthesizer'
+  | 'artifact_exporter';
+
+export interface DagNodeSpec {
+  id: string;
+  name: string;
+  role: DagNodeRole;
+  description: string;
+  tier: 'lightweight' | 'escalation';
+  promptTemplate: string;
+  dependsOn: string[];
+  loopOver?: 'outline_sections';
+  tools?: SkillToolId[];
+}
+
+export interface DagWorkflowDefinition {
+  id: string;
+  name: string;
+  description: string;
+  triggers: string[];
+  defaultWordBudget?: {
+    min: number;
+    max: number;
+  };
+  nodes: DagNodeSpec[];
+  builtIn: boolean;
+  overriddenBuiltIn?: boolean;
+  enabled: boolean;
+  sourceLabel?: string;
+  updatedAt: string;
+}
 
 export interface ToolDefinition {
   id: SkillToolId;
@@ -221,6 +362,7 @@ export interface ToolDefinition {
   parametersSummary: string;
   enabled: boolean;
   builtIn: boolean;
+  overriddenBuiltIn?: boolean;
   testPromptHint: string;
 }
 
@@ -357,6 +499,26 @@ export type StreamEvent =
       skill: SkillDefinition;
     }
   | {
+      type: 'dag_saved';
+      dag: DagWorkflowDefinition;
+    }
+  | {
+      type: 'memory_saved';
+      entry: MemoryEntry;
+      action: 'created' | 'updated' | 'disputed';
+    }
+  | {
+      type: 'soul_proposed';
+      proposal: SoulProposal;
+    }
+  | {
+      type: 'cognitive_context';
+      memoryCount: number;
+      memoryTokensEst: number;
+      soulTokensEst: number;
+      tasteRulesCount: number;
+    }
+  | {
       type: 'suggestions';
       items: string[];
     }
@@ -377,7 +539,7 @@ export type StreamEvent =
 
 export interface ChatTraceItem {
   id: string;
-  kind: 'route' | 'model' | 'sql' | 'search' | 'artifact' | 'skill' | 'escalation';
+  kind: 'route' | 'model' | 'sql' | 'search' | 'artifact' | 'skill' | 'dag' | 'memory' | 'soul' | 'escalation';
   label: string;
   status?: 'running' | 'done' | 'error';
   modelId?: string;
@@ -413,10 +575,33 @@ export interface ChatMessage {
   artifacts?: GeneratedArtifact[];
   sources?: GroundSource[];
   installedSkills?: SkillDefinition[];
+  savedDags?: DagWorkflowDefinition[];
+  savedMemories?: MemoryEntry[];
+  soulProposals?: SoulProposal[];
+  cognitiveSummary?: {
+    memoryCount: number;
+    memoryTokensEst: number;
+    soulTokensEst: number;
+    tasteRulesCount: number;
+  };
   suggestions?: string[];
   isStreaming?: boolean;
   error?: string;
   usage?: TokenUsage;
+}
+
+export interface CompareTurnPair {
+  id: string;
+  userMessage: ChatMessage;
+  responseA: ChatMessage;
+  responseB: ChatMessage;
+  durationMsA?: number;
+  durationMsB?: number;
+}
+
+export interface CompareSessionConfig {
+  modelB: GatewaySettings;
+  layout: 'split' | 'focus_a' | 'focus_b';
 }
 
 export interface ChatSession {
@@ -426,6 +611,9 @@ export interface ChatSession {
   pinned?: boolean;
   archived?: boolean;
   sampleKey?: 'ecommerce' | 'saas';
+  mode?: 'single' | 'compare';
+  compareConfig?: CompareSessionConfig;
+  comparePairs?: CompareTurnPair[];
   updatedAt: string;
   messages: ChatMessage[];
   workbook: WorkbookSummary | null;
@@ -435,20 +623,15 @@ export interface ChatSession {
 }
 
 export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
-  // NOTE: this module is also bundled for the browser (src/App.tsx), so it must
-  // NOT touch `process.env` — that would throw "process is not defined" client-side.
-  // Server-side env overrides are applied in server.ts (resolveGatewaySettings).
   lightweight: {
-    provider: 'local',
-    modelId: 'qwen3.8-9b',
-    baseUrl: 'http://127.0.0.1:8201/v1',
-    label: 'Qwen3.8-9B (本地)',
+    provider: 'gemini',
+    modelId: 'gemini-3.5-flash-lite',
+    label: 'Gemini 3.5 Flash Lite',
   },
   escalation: {
-    provider: 'local',
-    modelId: 'qwen4-35b-a3b',
-    baseUrl: 'http://127.0.0.1:8200/v1',
-    label: 'Qwen4-35B-A3B (本地)',
+    provider: 'gemini',
+    modelId: 'gemini-4-hydrogen',
+    label: 'Gemini 4 Flash',
   },
   maxSteps: 4,
   sqlErrorThreshold: 2,

@@ -7,3 +7,7 @@ coverage/
 .env*
 !.env.example
 .sheetflow_custom_skills.json
+.agentpod_runtime_keys.json
+.agentpod_dags.json
+.agentpod_custom_tools.json
+.agentpod_workspace_prefs.json

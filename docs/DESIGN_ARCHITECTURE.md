@@ -1,0 +1,238 @@
+# AgentPod 设计思路与系统架构文档
+
+> 本文档系统整理 **AgentPod（SheetFlow A2UI）** 的核心设计哲学、技术选型依据、关键子系统实现机制，以及面向下一代个人智能体的 **Memory · Soul · Taste** 认知演化蓝图。
+
+---
+
+## 目录
+
+1. [设计哲学与第一性原理](#1-设计哲学与第一性原理)
+2. [系统整体架构与请求生命周期](#2-系统整体架构与请求生命周期)
+3. [双层模型网关、Thinking 分级与 A/B 对比沙盒](#3-双层模型网关thinking-分级与-ab-对比沙盒)
+4. [上下文工程与 Token 成本治理](#4-上下文工程与-token-成本控制)
+5. [四层能力编排体系：Tools · Skills · DAG 状态机 · 防重治理](#5-四层能力编排体系tools--skills--dag-状态机--防重治理)
+6. [A2UI 声明式可视化与产物工坊规范](#6-a2ui-声明式可视化与产物工坊规范)
+7. [下一阶段架构演进：Memory · Soul · Taste 认知体系](#7-下一阶段架构演进memory--soul--taste-认知体系)
+
+---
+
+## 1. 设计哲学与第一性原理
+
+AgentPod 并非传统的“单一聊天框 + 大模型盲盒包装”，而是遵循四条工程第一性原理设计的个人智能体工作台：
+
+1. **算力分层与经济性（Small-First, Escalate-on-Need）**
+   - 80% 的意图路由、常规问答、SQL 拼装、搜索摘要、大纲切分与分节初稿可以由低延迟轻量模型在低推理预算下完成；
+   - 仅当出现确定性失败（SQL 连续报错、步数超限）或进入高价值收口阶段（跨节去重统稿、红军挑刺、事实交叉核验）时，才将接力棒交给高思考强度的强推理模型。
+2. **确定性外壳 + 概率性内核（Deterministic Harness around Probabilistic LLMs）**
+   - 算术核数交给 SQLite（`sql.js`），字数统计与预算重算交给确定性状态机节点（`BudgetTracker`），防重碰撞交给字符串与集合相似度计算（`findConflictMatch`），排版打包交给 `docx` / `pptxgenjs` / Recharts。
+   - 不让大模型承担它不擅长的精确计数、全量数值累加与盲目覆盖管理。
+3. **白盒可观测与可介入（Inspectable & Steerable Execution）**
+   - 每一次路由判断、模型调用、SQL 执行、Tavily 搜索、DAG 节点流转与熔断升级，都以 SSE `step / tool_call / tool_result / escalation` 事件实时映射为对话内可展开的执行轨迹与 Token 细粒度消耗统计。
+   - 用户可在 Context 抽屉直接编辑表备注与文档正文，在设置中心直接修改 Tool、Skill 与 DAG 节点 Prompt。
+4. **反“上下文膨胀”与反“能力碎片化”**
+   - 上传的文档与表格绝不无脑全量粘贴到每一轮对话；同时，通过规范化冲突检测与覆盖策略阻止多次自主创造 Skill/DAG 后工作区出现大量语义重叠的“僵尸副本”。
+
+---
+
+## 2. 系统整体架构与请求生命周期
+
+### 2.1 分层结构
+
+```mermaid
+flowchart LR
+    subgraph Client["前端交互层 (React 19 + Tailwind CSS v4)"]
+        App["App.tsx<br/>会话流 / A-B 对比双栏"]
+        A2UI["A2UISurfaceRenderer<br/>12列 Bento + 10类图表"]
+        Drawer["ContextDrawer<br/>表注 / 文档正文编辑器"]
+        Settings["UnifiedSettingsModal<br/>网关 / 密钥 / DAG / 技能 / 工具"]
+    end
+
+    subgraph Harness["服务端编排层 (Express + TypeScript)"]
+        API["server.ts API & SSE"]
+        Router["双级路由<br/>Fast-Path + 小模型分类"]
+        Loop["Tool Execution Loop<br/>熔断器 & 上下文裁剪"]
+        DAG["dagEngine.ts<br/>拓扑排序 & 状态机调度"]
+        Gov["governance.ts<br/>防重碰撞 & 冲突策略"]
+    end
+
+    subgraph Capabilities["模型与沙盒执行层"]
+        GW["gateway.ts<br/>lightweight / escalation"]
+        SQL["excelToSql.ts<br/>SQLite 内存沙盒"]
+        Doc["docParser.ts<br/>多格式解析 & 片段检索"]
+        Tavily["Tavily Search<br/>+ 轻量模型摘要"]
+        Art["artifacts.ts<br/>MD / HTML / DOCX / PPTX"]
+    end
+
+    Client <-->|SSE 流 / REST| API
+    API --> Router
+    Router -->|命中 DAG| DAG
+    Router -->|常规任务| Loop
+    DAG --> GW
+    Loop --> GW
+    DAG & Loop --> Capabilities
+    DAG & Loop -.持久化.- Gov
+```
+
+### 2.2 单轮请求流转路径
+
+1. **快捷旁路（Fast-Path Zero-Cost Router）**：`shouldBypassSmallModelRouter` 优先用零成本正则与活跃资源状态拦截高确定性请求：
+   - 自定义 Skill 触发词直达
+   - 明确的 DAG 创建/修改指令（`create_dag` / `update_dag`）
+   - `matchDagForPrompt` 命中的可执行 DAG 状态机
+   - 纯常规闲聊或明确单表 Excel 分析
+2. **轻量意图路由（Small-Model Router）**：当存在多资源歧义（如同时挂载 Excel 与多份 Word 文档）时，调用轻量模型输出严格 JSON 路由决策，决定 `workflow` 类型与激活的 `matchedSkillIds`。
+3. **执行分流**：
+   - 若命中可运行 DAG（且非 DAG 元工程编辑请求），进入 `executeDagWorkflow` 按节点拓扑顺序流式执行；
+   - 否则进入 `harness.ts` 多轮工具调用主循环（受 `maxSteps` 与 `sqlErrorThreshold` 保护）。
+
+---
+
+## 3. 双层模型网关、Thinking 分级与 A/B 对比沙盒
+
+### 3.1 解耦模型 ID，仅绑定能力档位
+
+早期实现常见误区是在检索摘要、生成技能或子工作流里硬编码某个模型名称，导致切换厂商后行为分裂。AgentPod 将系统配置抽象为两个逻辑端点（`src/shared/types.ts`）：
+- `settings.lightweight`：**轻量快速档** —— 用于路由分类、会话标题总结、Tavily 搜索结果摘要、普通问答、SQL 探索、DAG 编译、`Planner` / `SectionWriter` / `Researcher` / `Synthesizer`。
+- `settings.escalation`：**强推理升级档** —— 用于熔断接管、技能自主设计试跑、`Verifier`（事实交叉核验/红军批判）、`Reviewer`（统稿去重与终审）。
+
+### 3.2 显式 Thinking 策略（Gemini 原生与跨厂商一致语义）
+
+在 `server/gateway.ts` 中，调用 `@google/genai` 时根据 `tier` 严格设定思考等级（并在不支持 `minimal` 的模型上自动降级兜底）：
+- `tier === 'lightweight'` → `ThinkingLevel.MINIMAL`（降级回退 `LOW`），压低思考冗余 Token 与首字延迟；
+- `tier === 'escalation'` → `ThinkingLevel.HIGH`，充分释放复杂推理与长文全局审查深度。
+
+### 3.3 密钥分离与本地安全边界
+
+- **`GEMINI_API_KEY` 只读边界**：严格从服务端环境变量读取（AI Studio 平台在 **Settings > Secrets** 注入），前端不提供任何输入或修改表单，防止密钥泄露。
+- **外部与检索密钥热配置**：`TAVILY_API_KEY`、`GROQ_API_KEY`、`NVIDIA_API_KEY`、`OPENROUTER_API_KEY`、`CUSTOM_LLM_API_KEY` 支持环境变量与设置面板双源读取（写入 `.agentpod_runtime_keys.json`），「模型网关」页签内直接嵌入跳转到「密钥与连接」页签的入口。
+
+### 3.4 A/B 模型对比会话（Compare Mode）
+
+- **问题**：调整轻量/强模型配对时，单次切换全局设置难以客观对比不同组合在**推理质量、响应耗时、Markdown/A2UI 排版美感与数据准确性**上的差异。
+- **实现**：
+  - 新建对比会话时弹出 `CompareConfigModal`，保留系统默认作为 **模型组合 A**，独立配置 **模型组合 B**（直接复用系统 A 的 Thinking 分级与 DAG/Skills 工具链）；
+  - 共用底部单输入框，前端并发向 `/api/chat/stream` 发起 A/B 两路 SSE 请求；
+  - 对话区切换为 `split` 等宽双栏，或一键折叠为 `focus_a` / `focus_b` 单栏精读，并记录各自的耗时 `durationMs` 与 Token 消耗明细。
+
+---
+
+## 4. 上下文工程与 Token 成本控制
+
+针对多轮对话和文件上传容易出现“一轮消耗近 2 万 Token”的问题，系统从四个层面做了结构化瘦身：
+
+| 优化维度 | 痛点成因 | AgentPod 治理策略 |
+| :--- | :--- | :--- |
+| **Excel 上下文** | 把原始上千行 CSV/JSON 塞进 Prompt | Excel 入库 `sql.js`，Prompt 仅注入精简表名、列名与 2-3 行脱敏样本，由 `run_sql` 按需取数 |
+| **大文档上下文** | 每次提问全量携带长篇 DOCX/PPTX 正文 | 超过阈值的多文档仅按问题关键词动态抽取高相关片段（Chunk Retrieval）注入，并在缺失覆盖时要求模型如实声明边界 |
+| **图表合成短路** | 输出 A2UI JSON 后又多跑一轮多余的 LLM 文本总结 | 调用 `emit_report_ui` 成功下发图表与关键洞察后可直接收敛结束，避免无意义的二次往返调用 |
+| **对话历史窗口** | 无限增长的历史上下文与冗长表结构重复叠加 | `SessionContextConfig.historyWindow` 限制窗口深度，DAG 节点间仅传递结构化前序摘要（~220 字/节）与动态预算指标 |
+| **精细化路由与提示** | 每次简单问答也全量拼装 10 个 Tool 描述与长系统提示 | 按意图精确裁剪 `enabledTools` 列表与激活的 Skill 指令文本 |
+
+---
+
+## 5. 四层能力编排体系：Tools · Skills · DAG 状态机 · 防重治理
+
+为了区分“原子动作”“领域规约”和“有状态多步流”，AgentPod 构建了清晰的能力金字塔：
+
+```text
+  [4. 防重治理层]  governance.ts (冲突策略 replace/block/create_copy + 碰撞匹配)
+         ▲
+  [3. DAG 状态机]  dagEngine.ts (节点拓扑 + 跨模型分层 + BudgetTracker 闭环)
+         ▲
+  [2. Skill 规约]  skills.ts (触发词 + 工作流指引 + 工具白名单 + skills.sh 编译)
+         ▲
+  [1. Tool 原语]   run_sql | emit_report_ui | web_search | create_artifact | 元工具...
+```
+
+### 5.1 Tools 原子工具层（可定制与还原）
+系统内置 9 个标准工具原语：`run_sql`、`emit_report_ui`、`web_search`、`create_artifact`、`install_skill`、`import_skills_sh`、`update_skill`、`create_dag`、`update_dag`。
+- 所有工具均可在「设置 > 工具中心」动态开关启用状态，或在线修改**显示名称、功能描述、参数摘要与测试提示词**，覆盖结果持久化至 `.agentpod_custom_tools.json`；内置工具随时支持一键还原默认值。
+
+### 5.2 Skills 规约层（内置强化 + 生态导入 + 对话微调）
+- **重点强化的内置技能**：
+  - *多格式文档深度解析与交叉问答*：强制溯源标注 `《文件名》第X节/页`、输出 `[一致]/[差异]/[待补充]` 对比矩阵，并主动结合 `mermaid` / `chart` / `insight` 丰富呈现；
+  - *Markdown 与交互式 HTML 生成器*：要求 `.md` 包含元信息、对比表、Mermaid 图与检查清单；要求 `.html` 零外部死链、含真实可点交互控件驱动动态图表与导出按钮，严禁 `TODO` 占位符。
+- **动态扩展与就地演化**：支持一键安装模板、解析 `skills.sh` 链接并编译为本地规约、在设置中用强模型生成并立即跑测试 Prompt，以及在普通对话里直接通过 `install_skill` / `update_skill` 创建和改写任意技能。
+
+### 5.3 DAG 状态机引擎（以长文预算写作为例）
+
+当复杂任务不能靠单轮 Prompt 一次写透（如长篇报告字数失控、前后章节车轱辘话重复、多源调研未交叉核验）时，交由 `server/dagEngine.ts` 执行显式有向无环图状态机。
+
+以核心内置 DAG **`dag-longform-budget-writer`** 为例：
+
+```mermaid
+flowchart LR
+    P["1. Planner<br/>(lightweight)<br/>拆解 3-5 节大纲 + 分配 min~max 字数"] --> SW
+    SW["2. SectionWriter<br/>(lightweight · loop)<br/>逐节流式生成 · 传入前序摘要防复述"] --> BT
+    BT["3. BudgetTracker<br/>(确定性代码 · 非 LLM)<br/>countEffectiveWords + 动态重算剩余章节配额"]
+    BT -->|下一节| SW
+    BT -->|全部章节完成| R["4. Reviewer<br/>(escalation · high thinking)<br/>跨节去重 · 口径对齐 · 终审润色 / 可选导出"]
+```
+
+- **为什么 `BudgetTracker` 必须是确定性代码而非 LLM？**
+  大模型无法精确统计中英混排字数。`countEffectiveWords` 剔除 Markdown 标记与代码块外壳后精确计数汉字与英文/数字 Token，并在第 `i` 节完成后**按剩余章节原权重等比例重算第 `i+1 .. N` 节的 `minWords` / `maxWords`**，确保整篇最终稳定收敛在用户目标字数区间内。
+- **其余三套内置 DAG**：
+  - `dag-deep-research-brief`：Planner → Tavily Researcher → 强模型 Verifier 交叉核验冲突 → Synthesizer 输出带出处简报。
+  - `dag-data-story-pipeline`：Planner 规划指标树 → SQL Researcher → BudgetTracker 数据完备性校核 → 强模型 Reviewer 提炼经营洞察。
+  - `dag-proposal-critic-loop`：Planner → SectionWriter 初稿 → 强模型 Verifier 红军挑刺 → 强模型 Reviewer 蓝军吸收批评输出加固终版。
+- **对话内创建与修改**：用户可在聊天中直接说“帮我创建一个……DAG”或“把长文写作 DAG 改成……”，模型将调用 `create_dag` / `update_dag` 工具落盘 `.agentpod_dags.json`，并在消息流中渲染 `dag_saved` 确认卡片；也可在设置「工作流 DAG」Tab 可视化调整每个节点的 `tier`、字数预算与 Prompt。
+
+### 5.4 防重与冲突治理引擎 (`server/governance.ts`)
+
+在允许模型通过对话创建 Skill 和 DAG 后，如果缺乏治理，工作区很快会被功能相似、触发词重叠的重复条目污染。AgentPod 设计了轻量确定性防重闭环：
+
+1. **三阶碰撞检测 (`findConflictMatch`)**：
+   - **同 ID 碰撞** (`same_id`)；
+   - **规范化名称碰撞** (`same_name`)：去除空格、连字符、中英文标点与括号后转小写比对；
+   - **触发词语义集合碰撞** (`trigger_overlap`)：当重叠触发词 `>= 2` 个，且满足 `Jaccard 相似度 >= 0.45` **或** `包含率 containment >= 0.65` 时判定冲突。
+2. **三种可选冲突策略（存储于 `.agentpod_workspace_prefs.json`）**：
+   - `replace`（**覆盖替换，默认**）：复用原条目 ID 与历史触发词并集，直接原地更新配置，保持能力库零冗余；
+   - `block`（**拦截提醒**）：拒绝新增并返回冲突对象 ID/名称与重叠触发词，引导模型改为调用 `update_skill` / `update_dag`；
+   - `create_copy`（**保留副本**）：自动追加递增后缀（如 `(2)`）保存为独立新版本。
+3. **存量一键去重**：设置面板提供「一键去重合并」，按最新更新时间优先保留主条目，自动将相似自定义条目的触发词合并并清理冗余副本。
+
+---
+
+## 6. A2UI 声明式可视化与产物工坊规范
+
+- **12 列 Bento 排版纪律**：并排双图使用 `half + half`（6+6）或 `wide + narrow`（7+5）；`insight` 结论卡强制 `full`（跨整行），防止出现孤立半行留白。
+- **全量表与零捏造原则**：图表中的每个数值必须来自 `run_sql` 返回行或已解析文档明确原文。
+- **单向极简视觉克制**：前端 UI 坚持编辑级高信噪比设计，线性 `1.5px` 图标，零卡通 Emoji，动态计算浮动输入框高度留白，让内容与图表成为唯一视觉焦点。
+
+---
+
+## 7. 下一阶段架构演进：Memory · Soul · Taste 认知体系
+
+在完成“可执行 DAG 状态机 + 持久更新 + 防重治理”之后，AgentPod 的下一阶段演进目标是为智能体补全长期个性化与审美一致性闭环——**Memory（记忆）、Soul（灵魂宪章）与 Taste（审美与品味规范）**。三者职责正交，避免混杂成一团难以控制的 Prompt 垃圾桶：
+
+| 维度 | 解决的核心问题 | 变更频率 | 推荐作用域 | 注入与治理机制 |
+| :--- | :--- | :--- | :--- | :--- |
+| **Memory（记忆）** | 记住“**事实、上下文与业务口径**”（如公司财年从4月算、某表字段口径说明、用户常用格式偏好） | 高频（随每次工作流自动提取或用户确认写入） | 分层作用域（全局 / 工作区 / 数据表绑定） | 写入时防重与矛盾标记（`disputed`）；按相关性检索，严格限制总注入上限（如 `<= 800 tokens`） |
+| **Soul（灵魂）** | 定义智能体的“**人格底色、沟通原则与价值边界**”（如诚实暴露不确定性、拒绝迎合式吹捧、先结论后依据） | 极低频（提案式修改，必须人工审批） | 全局宪法级设定 | 置于 System Prompt 最前端作为 **KV-Cache 稳定前缀**，体积严格控制在 300–600 tokens |
+| **Taste（品味）** | 固化“**什么是好作品**”的可检验标准（排版密度、反 AI 腔禁词表、A2UI 配色与图型偏好、HTML 交互工艺基线） | 中低频（由用户反馈与 A/B 选择提炼演化） | 分领域维度（写作 / 图表 / HTML / 演示文稿） | 直接接入 **A/B Compare 反馈信号** 与 **DAG `Reviewer` 节点的质检门禁** |
+
+### 7.1 四层记忆体系（Memory Tiers）
+
+- **L0 Working Memory**：当前单轮执行的 `SessionContextConfig`、已载入 SQLite 表与实时文档片段；
+- **L1 Episodic Memory**：历史会话关键结论、被采纳产物的摘要快照与任务结果；
+- **L2 Semantic Memory**：结构化长期事实与业务指标口径（例如将用户的 `tableNotes` 升级为可跨会话复用的语义卡片，带 `confidence`、`source` 与 `status: active | disputed | archived`）；
+- **L3 Procedural Memory**：已经沉淀下来的 **Skills 与 DAG 状态机**（即“我学会了怎么做这类事”）。
+
+> **写入前治理复用 `governance.ts`**：新记忆写入前经过与 Skill/DAG 类似的碰撞检验——同义合并刷新时间戳，数值或口径冲突则标为 `disputed` 并在 UI 提示用户裁决，杜绝“记忆越用越矛盾”。
+
+### 7.2 Soul 宪章：稳定、短小、提案式变更
+
+- Agent 绝不静默篡改自身 Soul；若在长期协作中发现某条行为准需要调整，仅能生成一条 `SoulChangeProposal` 待用户在设置面板点击批准。
+- 将不变的 Soul 与活跃 Taste 摘要前置在系统提示词头部，可最大化复用前缀缓存并降低多轮对话单 Token 成本。
+
+### 7.3 Taste 飞轮：把“说不清的好看”变成可执行契约
+
+Taste 与系统现有两大核心能力天然咬合：
+1. **A/B 对比会话成为 Taste 校准器**：在 A/B 并排输出后，新增轻量「选择 A 更好 / 选择 B 更好（附可选原因如“结构更紧凑 / 图表更克制”）」，由轻量模型抽取差异特征形成结构化 `TasteRule` 候选；
+2. **DAG `Reviewer` 成为 Taste 质检闸门**：在长文、HTML 或报告 DAG 的最终 `Reviewer` 节点注入用户 Taste 清单（如“禁用空洞过渡句清单”、“禁止双轴量纲压扁”、“HTML 必须含数据导出按钮”），并在产出前完成一次结构化自检。
+
+### 7.4 建议落地节奏
+
+1. **Phase 1（数据与 UI 骨架）**：落地 `MemoryEntry`、`SoulCharter` 与 `TasteProfile` 持久化文件及设置中心可视化编辑页签，实现 Token 上限裁剪与写前防重；
+2. **Phase 2（闭环联动）**：在 A/B 对比会话接入“偏好选择 → Taste 提炼”，并将 `TasteProfile` 注入 `dagEngine.ts` 的 `Reviewer` 与 `emit_report_ui` 上下文；
+3. **Phase 3（自动记忆提取）**：每次会话结束或触发「整理记忆」时，由轻量模型从高质量多轮对话中提取候选 L2 语义事实供用户一键收入记忆库。

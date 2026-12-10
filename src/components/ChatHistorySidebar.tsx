@@ -3,6 +3,7 @@ import {
   Archive,
   ArchiveRestore,
   Check,
+  Columns2,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -47,6 +48,7 @@ interface ChatHistorySidebarProps {
   activeSessionId: string;
   totalGlobalTokens: number;
   onCreateNewSession: () => void;
+  onCreateCompareSession: () => void;
   onSelectSession: (sessionId: string) => void;
   onTogglePinSession: (sessionId: string) => void;
   onToggleArchiveSession: (sessionId: string) => void;
@@ -79,6 +81,7 @@ export function ChatHistorySidebar({
   activeSessionId,
   totalGlobalTokens,
   onCreateNewSession,
+  onCreateCompareSession,
   onSelectSession,
   onTogglePinSession,
   onToggleArchiveSession,
@@ -99,7 +102,18 @@ export function ChatHistorySidebar({
   const matchesSearch = (s: ChatSession) => {
     if (!queryLower) return true;
     if (s.title.toLowerCase().includes(queryLower)) return true;
-    return s.messages.some((m) => m.content.toLowerCase().includes(queryLower));
+    if (s.messages.some((m) => m.content.toLowerCase().includes(queryLower))) return true;
+    if (
+      s.comparePairs?.some(
+        (p) =>
+          p.userMessage.content.toLowerCase().includes(queryLower) ||
+          p.responseA.content.toLowerCase().includes(queryLower) ||
+          p.responseB.content.toLowerCase().includes(queryLower)
+      )
+    ) {
+      return true;
+    }
+    return false;
   };
 
   const activeList = sessions
@@ -129,7 +143,10 @@ export function ChatHistorySidebar({
   const renderSessionRow = (session: ChatSession) => {
     const isActive = session.id === activeSessionId;
     const isRenaming = renamingId === session.id;
-    const turnCount = session.messages.filter((m) => m.role === 'user').length;
+    const isCompare = session.mode === 'compare';
+    const turnCount = isCompare
+      ? session.comparePairs?.length || 0
+      : session.messages.filter((m) => m.role === 'user').length;
 
     return (
       <div
@@ -184,7 +201,8 @@ export function ChatHistorySidebar({
               </div>
               <div className="mt-0.5 flex items-center gap-1.5 text-[10px] text-slate-400 tabular-nums truncate">
                 {session.pinned && <span className="text-blue-600 font-medium">置顶 ·</span>}
-                <span>{turnCount > 0 ? `${turnCount} 轮` : '新会话'}</span>
+                {isCompare && <span className="text-indigo-600 font-medium">A/B 对比 ·</span>}
+                <span>{turnCount > 0 ? `${turnCount} 轮` : isCompare ? '对比会话' : '新会话'}</span>
                 <span>·</span>
                 <span>{formatTimeShort(session.updatedAt)}</span>
               </div>
@@ -295,6 +313,16 @@ export function ChatHistorySidebar({
             className="w-7 h-7 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
           >
             <Plus className="w-4 h-4" strokeWidth={1.6} />
+          </button>
+
+          <button
+            type="button"
+            onClick={onCreateCompareSession}
+            title="新建对比会话（A/B 模型对比）"
+            aria-label="新建对比会话"
+            className="w-7 h-7 rounded-md text-slate-600 hover:text-blue-700 hover:bg-blue-50/70 flex items-center justify-center transition-colors"
+          >
+            <Columns2 className="w-3.5 h-3.5" strokeWidth={1.5} />
           </button>
 
           <button

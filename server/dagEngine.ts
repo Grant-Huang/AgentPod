@@ -1,0 +1,1414 @@
+import fs from 'fs';
+import path from 'path';
+import type {
+  DagNodeSpec,
+  DagWorkflowDefinition,
+  GatewaySettings,
+  GroundSource,
+  ModelEndpointConfig,
+  ModelTokenRecord,
+  SessionContextConfig,
+  SkillToolId,
+  StreamEvent,
+  TableProfile,
+  TokenUsage,
+  UploadedDocumentContext,
+} from '../src/shared/types.ts';
+import { createArtifactFile } from './artifacts.ts';
+import { buildCognitivePromptBlocks } from './cognition.ts';
+import { executeReadOnlySql } from './excelToSql.ts';
+import { invokeGatewayModel, runTavilyWebSearch } from './gateway.ts';
+import {
+  dedupeTriggers,
+  findConflictMatch,
+  getWorkspaceGovernancePrefs,
+  normalizeEntityName,
+} from './governance.ts';
+
+const CUSTOM_DAGS_FILE = path.resolve(process.cwd(), '.agentpod_dags.json');
+
+interface DagStorePayload {
+  entries: DagWorkflowDefinition[];
+  disabledBuiltInIds: string[];
+}
+
+export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
+  {
+    id: 'dag-longform-budget-writer',
+    name: '先规划大纲与字数区间 · 分步写作状态机',
+    description:
+      'Planner 规划大纲与分节字数区间 → SectionWriter 分节生成 → BudgetTracker 实时核对字数并动态调整后续章节预算 → Reviewer 统稿去重与交付。',
+    triggers: ['长文', '大纲', '分节', '字数区间', '白皮书', '深度报告', '深度文章', '综述'],
+    defaultWordBudget: { min: 1600, max: 2400 },
+    nodes: [
+      {
+        id: 'planner',
+        name: 'Planner · 大纲与字数区间规划',
+        role: 'planner',
+        description: '拆解核心主题、3-5 个递进章节要点，并为每节分配 minWords~maxWords 字数区间。',
+        tier: 'lightweight',
+        promptTemplate:
+          '围绕用户目标与上下文资料，规划 3-5 个递进章节。严格控制各节 minWords/maxWords 之和落入总字数预算区间，并明确每节避免重复的边界分工。',
+        dependsOn: [],
+      },
+      {
+        id: 'section_writer',
+        name: 'SectionWriter · 分节流式生成',
+        role: 'section_writer',
+        description: '按大纲逐节撰写正文，参考已写章节摘要与动态预算，严禁跨节重复论述。',
+        tier: 'lightweight',
+        promptTemplate:
+          '严格聚焦当前分配章节写深写透，直接给出扎实论据、数据或操作细节；严禁复述前文已写结论或套用空洞开场白。',
+        dependsOn: ['planner'],
+        loopOver: 'outline_sections',
+      },
+      {
+        id: 'budget_tracker',
+        name: 'BudgetTracker · 字数统计与动态调配',
+        role: 'budget_tracker',
+        description: '确定性计算中英混合有效字数，每写完一节即动态重算剩余章节的目标字数区间。',
+        tier: 'lightweight',
+        promptTemplate: '确定性字数状态机：校验实际字数 vs 预算区间并动态重分配后续章节配额。',
+        dependsOn: ['section_writer'],
+      },
+      {
+        id: 'reviewer',
+        name: 'Reviewer · 强模型统稿去重与收口',
+        role: 'reviewer',
+        description: '由强推理层执行跨节去重、逻辑衔接、口径一致性校验与终稿润色，按需导出文件。',
+        tier: 'escalation',
+        promptTemplate:
+          '通读全稿执行统稿：1）删去各节间重复铺垫与同义反复；2）统一术语、数字口径与Markdown层级；3）若总字数大幅偏离目标区间，进行精准扩充或压缩收口；4）若用户要求导出文件（MD/DOCX/HTML），调用 create_artifact。',
+        dependsOn: ['budget_tracker'],
+        tools: ['create_artifact'],
+      },
+    ],
+    builtIn: true,
+    enabled: true,
+    sourceLabel: '系统内置 DAG',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'dag-deep-research-brief',
+    name: '多源联网调研与交叉核验工作流',
+    description:
+      'Planner 拆解调研维度 → Researcher 并发/多轮 Tavily 检索 → Verifier 强模型交叉核验事实冲突 → Synthesizer 提炼带来源简报。',
+    triggers: ['深度调研', '行业简报', '多源检索', '交叉核验', '竞品深度分析'],
+    nodes: [
+      {
+        id: 'research_planner',
+        name: 'Planner · 调研维度拆解',
+        role: 'planner',
+        description: '将宽泛调研目标拆解为 2-3 个互补的检索视角与关键事实核查问题。',
+        tier: 'lightweight',
+        promptTemplate: '规划 2-3 个聚焦的调研子章节与对应的 Tavily 检索切入点。',
+        dependsOn: [],
+      },
+      {
+        id: 'researcher',
+        name: 'Researcher · Tavily 多维取证',
+        role: 'researcher',
+        description: '调用 web_search 采集一手报道、时间线、数据指标与原始参考链接。',
+        tier: 'lightweight',
+        promptTemplate: '围绕各子维度调用 web_search 获取可验证的事实与链接，整理带出处的证据池。',
+        dependsOn: ['research_planner'],
+        tools: ['web_search'],
+      },
+      {
+        id: 'verifier',
+        name: 'Verifier · 强模型事实交叉核验',
+        role: 'verifier',
+        description: '检查不同来源间的数据矛盾、时效性差异与逻辑断层。',
+        tier: 'escalation',
+        promptTemplate:
+          '核对检索证据池中的数字、时间线与观点，明确标注 [已交叉确认] 与 [来源存疑/口径差异]。',
+        dependsOn: ['researcher'],
+      },
+      {
+        id: 'synthesizer',
+        name: 'Synthesizer · 结构化简报成稿',
+        role: 'synthesizer',
+        description: '输出含对比表格、Mermaid 格局图与来源引用的调研报告，可选导出文档。',
+        tier: 'lightweight',
+        promptTemplate:
+          '基于核验后的证据输出精炼调研简报（含对比表与关键建议），所有数据必须标注来源序号；如用户要求导出，调用 create_artifact。',
+        dependsOn: ['verifier'],
+        tools: ['create_artifact'],
+      },
+    ],
+    builtIn: true,
+    enabled: true,
+    sourceLabel: '系统内置 DAG',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'dag-data-story-pipeline',
+    name: '多表指标诊断与数据故事流水线',
+    description:
+      'Planner 规划指标下钻树 → Researcher 执行 SQL 核数 → BudgetTracker 校验数据完备性 → Reviewer 强模型编排结论与洞察。',
+    triggers: ['数据故事', '经营复盘流水线', '多维诊断', '全盘诊断报告'],
+    nodes: [
+      {
+        id: 'metric_planner',
+        name: 'Planner · 指标诊断树规划',
+        role: 'planner',
+        description: '结合当前 SQLite 表结构，设计总体-结构-异常三层下钻验证清单。',
+        tier: 'lightweight',
+        promptTemplate: '结合表结构列出 2-3 个关键验证维度及对应分析问题。',
+        dependsOn: [],
+      },
+      {
+        id: 'sql_researcher',
+        name: 'Researcher · SQL 聚合核数',
+        role: 'researcher',
+        description: '调用 run_sql 执行只读聚合与跨表关联查询，沉淀真实数值明细。',
+        tier: 'lightweight',
+        promptTemplate: '调用 run_sql 一次取齐所需维度数据，严禁编造数字。',
+        dependsOn: ['metric_planner'],
+        tools: ['run_sql'],
+      },
+      {
+        id: 'data_verifier',
+        name: 'BudgetTracker · 数据完备性校核',
+        role: 'budget_tracker',
+        description: '检查查询覆盖度与异常空值，避免只凭残缺样本下结论。',
+        tier: 'lightweight',
+        promptTemplate: '核对 SQL 返回结果覆盖度与指标一致性。',
+        dependsOn: ['sql_researcher'],
+      },
+      {
+        id: 'story_reviewer',
+        name: 'Reviewer · 强模型洞察与报告收口',
+        role: 'reviewer',
+        description: '用强模型提炼可执行业务洞察、风险点与下一步排查建议。',
+        tier: 'escalation',
+        promptTemplate:
+          '基于真实 SQL 核数结果输出高管可读的经营诊断报告（含结构化表格/图表代码块与 P0 行动建议）。',
+        dependsOn: ['data_verifier'],
+      },
+    ],
+    builtIn: true,
+    enabled: true,
+    sourceLabel: '系统内置 DAG',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'dag-proposal-critic-loop',
+    name: '方案起草 → 红蓝对抗批判 → 终审修订 DAG',
+    description:
+      'Planner 立项拆解 → SectionWriter 分节拟稿 → Verifier 红军逐条挑刺风险与盲区 → Reviewer 蓝军修复加固输出终版。',
+    triggers: ['红蓝对抗', '方案评审', '批判修订', '立项方案'],
+    defaultWordBudget: { min: 1000, max: 1800 },
+    nodes: [
+      {
+        id: 'proposal_planner',
+        name: 'Planner · 方案骨架规划',
+        role: 'planner',
+        description: '规划背景痛点、架构设计、成本预算、实施路线图与验收标准。',
+        tier: 'lightweight',
+        promptTemplate: '规划方案的 3-4 个核心章节及每节目标字数区间。',
+        dependsOn: [],
+      },
+      {
+        id: 'proposal_writer',
+        name: 'SectionWriter · 初稿分节撰写',
+        role: 'section_writer',
+        description: '按骨架逐节撰写可执行方案内容。',
+        tier: 'lightweight',
+        promptTemplate: '写清楚技术/业务选型依据、关键里程碑与资源测算。',
+        dependsOn: ['proposal_planner'],
+        loopOver: 'outline_sections',
+      },
+      {
+        id: 'red_critic',
+        name: 'Verifier · 红军压力测试与挑刺',
+        role: 'verifier',
+        description: '强推理模型扮演挑剔评审官，指出单点故障、落地障碍与隐含假设漏洞。',
+        tier: 'escalation',
+        promptTemplate:
+          '从架构可靠性、ROI 合理性、组织落地阻力三个视角提出 3-5 条尖锐可验证的质疑。',
+        dependsOn: ['proposal_writer'],
+      },
+      {
+        id: 'blue_reviewer',
+        name: 'Reviewer · 吸收批评并输出加固终版',
+        role: 'reviewer',
+        description: '逐项回应红军质疑并重构薄弱章节，输出最终方案。',
+        tier: 'escalation',
+        promptTemplate:
+          '将红军质疑转化为方案中的「风险对冲与兜底预案」，去重润色后输出终版；若用户需要文件则调用 create_artifact。',
+        dependsOn: ['red_critic'],
+        tools: ['create_artifact'],
+      },
+    ],
+    builtIn: true,
+    enabled: true,
+    sourceLabel: '系统内置 DAG',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
+];
+
+let storeCache: DagStorePayload | null = null;
+
+function loadDagStore(): DagStorePayload {
+  if (storeCache) return storeCache;
+  try {
+    if (fs.existsSync(CUSTOM_DAGS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(CUSTOM_DAGS_FILE, 'utf8')) as Partial<DagStorePayload>;
+      storeCache = {
+        entries: Array.isArray(parsed?.entries)
+          ? parsed.entries.filter(
+              (d): d is DagWorkflowDefinition =>
+                Boolean(d && typeof d === 'object' && d.id && d.name && Array.isArray(d.nodes))
+            )
+          : [],
+        disabledBuiltInIds: Array.isArray(parsed?.disabledBuiltInIds)
+          ? parsed.disabledBuiltInIds.map(String)
+          : [],
+      };
+      return storeCache;
+    }
+  } catch {
+    // Ignore corrupt file
+  }
+  storeCache = { entries: [], disabledBuiltInIds: [] };
+  return storeCache;
+}
+
+function saveDagStore(payload: DagStorePayload) {
+  storeCache = payload;
+  try {
+    fs.writeFileSync(CUSTOM_DAGS_FILE, JSON.stringify(payload, null, 2), 'utf8');
+  } catch {
+    // Best-effort persistence
+  }
+}
+
+export function listAllDags(): DagWorkflowDefinition[] {
+  const store = loadDagStore();
+  const entryMap = new Map(store.entries.map((e) => [e.id, e]));
+  const disabledSet = new Set(store.disabledBuiltInIds);
+
+  const builtIns = BUILT_IN_DAGS.map((b) => {
+    const ov = entryMap.get(b.id);
+    if (ov) {
+      return {
+        ...ov,
+        builtIn: true,
+        overriddenBuiltIn: true,
+        enabled: !disabledSet.has(b.id) && ov.enabled,
+      };
+    }
+    return {
+      ...b,
+      enabled: !disabledSet.has(b.id),
+    };
+  });
+
+  const builtInIds = new Set(BUILT_IN_DAGS.map((b) => b.id));
+  const customs = store.entries.filter((e) => !builtInIds.has(e.id));
+  return [...builtIns, ...customs];
+}
+
+export function getEnabledDags(): DagWorkflowDefinition[] {
+  return listAllDags().filter((d) => d.enabled);
+}
+
+function makeSlugId(raw: string, prefix = 'dag'): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9\u4e00-\u9fa5_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 44);
+  return cleaned || `${prefix}-${Date.now()}`;
+}
+
+function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
+  if (!Array.isArray(rawNodes) || rawNodes.length === 0) {
+    return BUILT_IN_DAGS[0].nodes;
+  }
+  const validRoles = new Set([
+    'planner',
+    'section_writer',
+    'budget_tracker',
+    'reviewer',
+    'researcher',
+    'verifier',
+    'synthesizer',
+    'artifact_exporter',
+  ]);
+  const validTools = new Set<SkillToolId>(['run_sql', 'emit_report_ui', 'web_search', 'create_artifact']);
+
+  return rawNodes.map((n, idx) => ({
+    id: (n.id || `node_${idx + 1}`).trim(),
+    name: (n.name || `节点 ${idx + 1}`).trim(),
+    role: validRoles.has(n.role) ? n.role : 'section_writer',
+    description: (n.description || n.name || '执行工作流节点').trim(),
+    tier: n.tier === 'escalation' ? 'escalation' : 'lightweight',
+    promptTemplate: (n.promptTemplate || '按上下文与前置节点结论执行本阶段任务。').trim(),
+    dependsOn: Array.isArray(n.dependsOn) ? n.dependsOn.map(String) : idx > 0 ? [rawNodes[idx - 1].id || `node_${idx}`] : [],
+    loopOver: n.loopOver === 'outline_sections' ? 'outline_sections' : undefined,
+    tools: Array.isArray(n.tools)
+      ? n.tools.filter((t): t is SkillToolId => validTools.has(t as SkillToolId))
+      : undefined,
+  }));
+}
+
+export function saveDagWithGovernance(
+  input: {
+    id?: string;
+    name: string;
+    description: string;
+    triggers?: string[];
+    defaultWordBudget?: { min: number; max: number };
+    nodes: DagNodeSpec[];
+    sourceLabel?: string;
+  },
+  overridePolicy?: 'replace' | 'block' | 'create_copy'
+): {
+  dag: DagWorkflowDefinition;
+  governanceAction: 'created' | 'replaced' | 'copied';
+  conflictMatchedName?: string;
+} {
+  const store = loadDagStore();
+  const allDags = listAllDags();
+  const policy = overridePolicy || getWorkspaceGovernancePrefs().conflictPolicy;
+
+  const cleanName = input.name.trim() || '自定义 DAG 工作流';
+  const cleanTriggers = dedupeTriggers(input.triggers || [cleanName]);
+  const cleanNodes = sanitizeNodes(input.nodes);
+  const candidateId = input.id?.trim() || makeSlugId(cleanName, 'dag');
+
+  const conflict = findConflictMatch(
+    { id: candidateId, name: cleanName, triggers: cleanTriggers },
+    allDags
+  );
+
+  if (conflict && policy === 'block') {
+    const reasonText =
+      conflict.reason === 'same_id'
+        ? 'ID 相同'
+        : conflict.reason === 'same_name'
+          ? '名称高度相似/相同'
+          : `触发词高度重叠 (${conflict.overlapTriggers.join(', ')})`;
+    throw new Error(
+      `防重策略（冲突拦截）已阻止重复创建：新工作流与现有 DAG「${conflict.item.name}」(id: ${conflict.item.id}) 存在${reasonText}。请调用 update_dag 修改已有 DAG，或在设置中将策略切换为「覆盖替换」。`
+    );
+  }
+
+  let finalId = candidateId;
+  let finalName = cleanName;
+  let governanceAction: 'created' | 'replaced' | 'copied' = 'created';
+  let conflictMatchedName: string | undefined;
+
+  if (conflict && policy === 'replace') {
+    finalId = conflict.item.id;
+    governanceAction = 'replaced';
+    conflictMatchedName = conflict.item.name;
+  } else if (conflict && policy === 'create_copy') {
+    const existingIds = new Set(allDags.map((d) => d.id.toLowerCase()));
+    let suffix = 2;
+    while (existingIds.has(`${candidateId}-${suffix}`.toLowerCase())) {
+      suffix++;
+    }
+    finalId = `${candidateId}-${suffix}`;
+    finalName = `${cleanName} (${suffix})`;
+    governanceAction = 'copied';
+    conflictMatchedName = conflict.item.name;
+  }
+
+  const isBuiltIn = BUILT_IN_DAGS.some((b) => b.id === finalId);
+  const mergedTriggers =
+    conflict && policy === 'replace'
+      ? dedupeTriggers([...conflict.item.triggers, ...cleanTriggers])
+      : cleanTriggers;
+
+  const entry: DagWorkflowDefinition = {
+    id: finalId,
+    name: finalName,
+    description: input.description.trim() || '结构化多阶段 DAG 工作流',
+    triggers: mergedTriggers,
+    defaultWordBudget: input.defaultWordBudget,
+    nodes: cleanNodes,
+    builtIn: false,
+    overriddenBuiltIn: isBuiltIn ? true : undefined,
+    enabled: true,
+    sourceLabel:
+      input.sourceLabel ||
+      (isBuiltIn ? '基于内置 DAG 覆盖更新' : governanceAction === 'replaced' ? '防重覆盖更新' : '自主创建 DAG'),
+    updatedAt: new Date().toISOString(),
+  };
+
+  const nextEntries = [...store.entries];
+  const idx = nextEntries.findIndex((e) => e.id === finalId);
+  if (idx >= 0) {
+    nextEntries[idx] = entry;
+  } else {
+    nextEntries.push(entry);
+  }
+
+  const nextDisabled = store.disabledBuiltInIds.filter((id) => id !== finalId);
+  saveDagStore({ entries: nextEntries, disabledBuiltInIds: nextDisabled });
+
+  return {
+    dag: isBuiltIn ? { ...entry, builtIn: true, overriddenBuiltIn: true } : entry,
+    governanceAction,
+    conflictMatchedName,
+  };
+}
+
+export function updateExistingDag(
+  dagIdOrName: string,
+  patch: {
+    name?: string;
+    description?: string;
+    triggers?: string[];
+    defaultWordBudget?: { min: number; max: number } | null;
+    nodes?: DagNodeSpec[];
+    enabled?: boolean;
+  }
+): DagWorkflowDefinition | null {
+  const all = listAllDags();
+  const normTarget = normalizeEntityName(dagIdOrName);
+  const target = all.find(
+    (d) =>
+      d.id.toLowerCase() === dagIdOrName.trim().toLowerCase() ||
+      d.name.toLowerCase() === dagIdOrName.trim().toLowerCase() ||
+      (normTarget && normalizeEntityName(d.name) === normTarget)
+  );
+  if (!target) return null;
+
+  const updated: DagWorkflowDefinition = {
+    ...target,
+    name: patch.name !== undefined && patch.name.trim() ? patch.name.trim() : target.name,
+    description:
+      patch.description !== undefined && patch.description.trim()
+        ? patch.description.trim()
+        : target.description,
+    triggers: patch.triggers ? dedupeTriggers(patch.triggers) : target.triggers,
+    defaultWordBudget:
+      patch.defaultWordBudget === null
+        ? undefined
+        : patch.defaultWordBudget !== undefined
+          ? patch.defaultWordBudget
+          : target.defaultWordBudget,
+    nodes: patch.nodes ? sanitizeNodes(patch.nodes) : target.nodes,
+    enabled: patch.enabled !== undefined ? patch.enabled : target.enabled,
+    sourceLabel: target.builtIn ? '基于内置 DAG 微调' : target.sourceLabel || '自定义 DAG',
+    updatedAt: new Date().toISOString(),
+  };
+
+  const store = loadDagStore();
+  const storedEntry: DagWorkflowDefinition = {
+    ...updated,
+    builtIn: false,
+    overriddenBuiltIn: target.builtIn ? true : undefined,
+  };
+  const nextEntries = [...store.entries];
+  const idx = nextEntries.findIndex((e) => e.id === target.id);
+  if (idx >= 0) {
+    nextEntries[idx] = storedEntry;
+  } else {
+    nextEntries.push(storedEntry);
+  }
+
+  let nextDisabled = [...store.disabledBuiltInIds];
+  if (target.builtIn && patch.enabled !== undefined) {
+    nextDisabled = patch.enabled
+      ? nextDisabled.filter((id) => id !== target.id)
+      : Array.from(new Set([...nextDisabled, target.id]));
+  }
+  saveDagStore({ entries: nextEntries, disabledBuiltInIds: nextDisabled });
+
+  return target.builtIn ? { ...storedEntry, builtIn: true, overriddenBuiltIn: true } : storedEntry;
+}
+
+export function toggleDagEnabled(dagId: string, enabled: boolean): DagWorkflowDefinition | null {
+  const all = listAllDags();
+  const target = all.find((d) => d.id === dagId);
+  if (!target) return null;
+
+  const store = loadDagStore();
+  const nextEntries = [...store.entries];
+  const idx = nextEntries.findIndex((e) => e.id === dagId);
+  if (idx >= 0) {
+    nextEntries[idx] = { ...nextEntries[idx], enabled, updatedAt: new Date().toISOString() };
+  }
+
+  let nextDisabled = [...store.disabledBuiltInIds];
+  if (target.builtIn) {
+    nextDisabled = enabled
+      ? nextDisabled.filter((id) => id !== dagId)
+      : Array.from(new Set([...nextDisabled, dagId]));
+  }
+
+  saveDagStore({ entries: nextEntries, disabledBuiltInIds: nextDisabled });
+  return { ...target, enabled };
+}
+
+export function deleteCustomDag(dagId: string): boolean {
+  const store = loadDagStore();
+  const nextEntries = store.entries.filter((e) => e.id !== dagId);
+  const nextDisabled = store.disabledBuiltInIds.filter((id) => id !== dagId);
+  if (
+    nextEntries.length === store.entries.length &&
+    nextDisabled.length === store.disabledBuiltInIds.length
+  ) {
+    return false;
+  }
+  saveDagStore({ entries: nextEntries, disabledBuiltInIds: nextDisabled });
+  return true;
+}
+
+export function dedupeCustomDags(): {
+  removedCount: number;
+  keptCount: number;
+  mergedNames: string[];
+} {
+  const store = loadDagStore();
+  const builtInIds = new Set(BUILT_IN_DAGS.map((b) => b.id));
+  const kept: DagWorkflowDefinition[] = [];
+  const mergedNames: string[] = [];
+  let removedCount = 0;
+
+  // Keep built-in overrides intact, deduplicate pure custom entries newest-first
+  const builtInOverrides = store.entries.filter((e) => builtInIds.has(e.id));
+  const pureCustoms = store.entries
+    .filter((e) => !builtInIds.has(e.id))
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+
+  for (const item of pureCustoms) {
+    const match = findConflictMatch(item, [...BUILT_IN_DAGS, ...kept]);
+    if (match && !builtInIds.has(match.item.id)) {
+      removedCount++;
+      mergedNames.push(`${item.name} -> 合并入 ${match.item.name}`);
+      match.item.triggers = dedupeTriggers([...match.item.triggers, ...item.triggers]);
+    } else {
+      kept.push(item);
+    }
+  }
+
+  if (removedCount > 0) {
+    saveDagStore({
+      entries: [...builtInOverrides, ...kept],
+      disabledBuiltInIds: store.disabledBuiltInIds,
+    });
+  }
+
+  return {
+    removedCount,
+    keptCount: kept.length + builtInOverrides.length,
+    mergedNames,
+  };
+}
+
+export async function compileDagWithLLM(params: {
+  sourceText: string;
+  sourceLabel?: string;
+  endpoint: ModelEndpointConfig;
+}): Promise<{
+  dag: DagWorkflowDefinition;
+  governanceAction: 'created' | 'replaced' | 'copied';
+  conflictMatchedName?: string;
+}> {
+  const compilerPrompt = `你是 AgentPod DAG 工作流编译器。请根据用户需求生成一个可执行的结构化 DAG 状态机 JSON：
+严格输出 JSON 对象：
+{
+  "name": "简短中文工作流名称（不超过20字）",
+  "description": "1-2句说明各节点如何衔接",
+  "triggers": ["关键词1", "关键词2", "关键词3"],
+  "defaultWordBudget": {"min": 1500, "max": 2200},
+  "nodes": [
+    {
+      "id": "planner",
+      "name": "Planner · 大纲与预算规划",
+      "role": "planner",
+      "description": "节点职责",
+      "tier": "lightweight",
+      "promptTemplate": "给该节点模型的具体执行指引",
+      "dependsOn": []
+    },
+    {
+      "id": "section_writer",
+      "name": "SectionWriter · 分节生成",
+      "role": "section_writer",
+      "description": "按大纲逐节写入",
+      "tier": "lightweight",
+      "promptTemplate": "分节写作提示",
+      "dependsOn": ["planner"],
+      "loopOver": "outline_sections"
+    },
+    {
+      "id": "budget_tracker",
+      "name": "BudgetTracker · 字数统计与动态调整",
+      "role": "budget_tracker",
+      "description": "统计字数并动态调整后续节预算",
+      "tier": "lightweight",
+      "promptTemplate": "校验字数预算",
+      "dependsOn": ["section_writer"]
+    },
+    {
+      "id": "reviewer",
+      "name": "Reviewer · 统稿去重",
+      "role": "reviewer",
+      "description": "强模型去重校对收口",
+      "tier": "escalation",
+      "promptTemplate": "统稿去重与收口指引",
+      "dependsOn": ["budget_tracker"],
+      "tools": ["create_artifact"]
+    }
+  ]
+}
+role 可选: planner | section_writer | budget_tracker | reviewer | researcher | verifier | synthesizer
+tier 仅可选: lightweight | escalation
+tools 仅可选: run_sql | web_search | create_artifact
+如无需字数控制可省略 defaultWordBudget；若需要分节写作请设置 section_writer 的 loopOver="outline_sections"。`;
+
+  const resp = await invokeGatewayModel({
+    endpoint: params.endpoint,
+    tier: 'lightweight',
+    systemInstruction: compilerPrompt,
+    messages: [{ role: 'user', text: params.sourceText }],
+    allowTools: false,
+    jsonMode: true,
+  });
+
+  const match = (resp.text || '').match(/\{[\s\S]*\}/);
+  if (!match) {
+    throw new Error('模型未能解析出有效 DAG JSON 结构，请补充更明确的节点步骤描述。');
+  }
+  const parsed = JSON.parse(match[0]) as {
+    name?: string;
+    description?: string;
+    triggers?: unknown;
+    defaultWordBudget?: { min?: number; max?: number };
+    nodes?: DagNodeSpec[];
+  };
+
+  return saveDagWithGovernance({
+    name: String(parsed.name || '自主编排 DAG'),
+    description: String(parsed.description || params.sourceText.slice(0, 90)),
+    triggers: Array.isArray(parsed.triggers) ? parsed.triggers.map(String) : [],
+    defaultWordBudget:
+      parsed.defaultWordBudget &&
+      Number.isFinite(Number(parsed.defaultWordBudget.min)) &&
+      Number.isFinite(Number(parsed.defaultWordBudget.max))
+        ? {
+            min: Math.max(200, Number(parsed.defaultWordBudget.min)),
+            max: Math.max(400, Number(parsed.defaultWordBudget.max)),
+          }
+        : undefined,
+    nodes: Array.isArray(parsed.nodes) ? parsed.nodes : BUILT_IN_DAGS[0].nodes,
+    sourceLabel: params.sourceLabel || '智能编译 DAG',
+  });
+}
+
+export function matchDagForPrompt(
+  prompt: string,
+  tables: TableProfile[],
+  docs: UploadedDocumentContext[]
+): DagWorkflowDefinition | null {
+  // Never intercept DAG/Skill meta-engineering commands
+  if (
+    /(创建|新建|修改|调整|设计|更新|查看|删除|列出).{0,12}(dag|状态机|工作流|skill|技能)/i.test(prompt)
+  ) {
+    return null;
+  }
+
+  const enabled = getEnabledDags();
+  const lower = prompt.toLowerCase();
+
+  // 1. Explicit DAG id or name reference
+  for (const dag of enabled) {
+    if (lower.includes(dag.id.toLowerCase()) || lower.includes(dag.name.toLowerCase())) {
+      if (dag.id === 'dag-data-story-pipeline' && tables.length === 0) continue;
+      return dag;
+    }
+  }
+
+  // 2. Explicit Longform / Outline + Budget Writing intent
+  const longformWriter = enabled.find((d) => d.id === 'dag-longform-budget-writer');
+  if (
+    longformWriter &&
+    (/(先.*大纲.*(再|分步|分段|逐节)|字数区间|预算.*分节|分步写作)/i.test(prompt) ||
+      (/(撰写|写一篇|生成一份|编写).{0,24}(长文|白皮书|深度报告|深度文章|综述|研究报告)/i.test(prompt) &&
+        !/(ppt|pptx|幻灯片)/i.test(lower)) ||
+      (/\d{4}\s*字/.test(prompt) && /(写|报告|文章|总结|分析|方案)/i.test(prompt)))
+  ) {
+    return longformWriter;
+  }
+
+  // 3. Custom DAG trigger matches (require at least 1 strong trigger; skip data story if no workbook)
+  const customs = enabled.filter((d) => !d.builtIn);
+  for (const dag of customs) {
+    if (dag.triggers.some((t) => t.length >= 2 && lower.includes(t.toLowerCase()))) {
+      return dag;
+    }
+  }
+
+  // 4. Other built-in DAG explicit trigger matches
+  for (const dag of enabled) {
+    if (!dag.builtIn) continue;
+    if (dag.id === 'dag-data-story-pipeline' && tables.length === 0) continue;
+    if (dag.id === 'dag-longform-budget-writer') continue;
+    if (dag.triggers.some((t) => lower.includes(t.toLowerCase()))) {
+      return dag;
+    }
+  }
+
+  void docs;
+  return null;
+}
+
+export function countEffectiveWords(text: string): number {
+  const clean = text.replace(/```[\s\S]*?```/g, ' ').replace(/[#>*`\-|[\]()]/g, ' ');
+  const cjkChars = (clean.match(/[\u4e00-\u9fa5]/g) || []).length;
+  const nonCjkTokens = (clean.replace(/[\u4e00-\u9fa5]/g, ' ').match(/[a-zA-Z0-9_.-]+/g) || []).length;
+  return cjkChars + nonCjkTokens;
+}
+
+function parseWordBudgetFromPrompt(
+  prompt: string,
+  fallback?: { min: number; max: number }
+): { min: number; max: number } {
+  const rangeMatch = prompt.match(/(\d{3,5})\s*[-~～到至]\s*(\d{3,5})\s*字/);
+  if (rangeMatch) {
+    const a = Number(rangeMatch[1]);
+    const b = Number(rangeMatch[2]);
+    if (Number.isFinite(a) && Number.isFinite(b) && a >= 200 && b >= a) {
+      return { min: a, max: Math.min(12000, b) };
+    }
+  }
+  const singleMatch = prompt.match(/(?:大约|约|左右|总共|总计|目标|不少于|超过)?\s*(\d{3,5})\s*字/);
+  if (singleMatch) {
+    const target = Number(singleMatch[1]);
+    if (Number.isFinite(target) && target >= 300) {
+      return {
+        min: Math.round(target * 0.85),
+        max: Math.min(12000, Math.round(target * 1.15)),
+      };
+    }
+  }
+  return fallback || { min: 1500, max: 2300 };
+}
+
+function topoSortNodes(nodes: DagNodeSpec[]): DagNodeSpec[] {
+  const nodeMap = new Map(nodes.map((n) => [n.id, n]));
+  const visited = new Set<string>();
+  const visiting = new Set<string>();
+  const ordered: DagNodeSpec[] = [];
+
+  const visit = (id: string) => {
+    if (visited.has(id) || visiting.has(id)) return;
+    const node = nodeMap.get(id);
+    if (!node) return;
+    visiting.add(id);
+    for (const dep of node.dependsOn || []) {
+      visit(dep);
+    }
+    visiting.delete(id);
+    visited.add(id);
+    ordered.push(node);
+  };
+
+  for (const n of nodes) {
+    visit(n.id);
+  }
+  return ordered;
+}
+
+interface OutlineSectionPlan {
+  id: string;
+  title: string;
+  keyPoints: string[];
+  minWords: number;
+  maxWords: number;
+  actualWords?: number;
+  draftText?: string;
+}
+
+function buildCompactContextBlock(
+  tables: TableProfile[],
+  docs: UploadedDocumentContext[],
+  contextConfig?: SessionContextConfig
+): string {
+  const parts: string[] = [];
+  if (contextConfig?.customInstructions?.trim()) {
+    parts.push(`## 用户规则与记忆\n${contextConfig.customInstructions.trim()}`);
+  }
+  if (tables.length > 0) {
+    parts.push(
+      `## 已加载 SQLite 表\n${tables
+        .map((t) => `- ${t.tableName} (${t.rowCount}行): ${t.columns.map((c) => c.name).join(', ')}`)
+        .join('\n')}`
+    );
+  }
+  if (docs.length > 0) {
+    parts.push(
+      `## 参考文档摘录\n${docs
+        .map((d) => `### ${d.fileName} (${d.charCount}字)\n${d.fullText.slice(0, 3200)}`)
+        .join('\n\n')}`
+    );
+  }
+  return parts.join('\n\n');
+}
+
+function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
+  if (!text) return;
+  const chunkSize = 24;
+  for (let i = 0; i < text.length; i += chunkSize) {
+    emit({ type: 'text_delta', delta: text.slice(i, i + chunkSize) });
+  }
+}
+
+export async function executeDagWorkflow(params: {
+  dag: DagWorkflowDefinition;
+  prompt: string;
+  workbookId?: string;
+  workbookName?: string;
+  tables: TableProfile[];
+  docs: UploadedDocumentContext[];
+  history: { role: 'user' | 'assistant'; content: string }[];
+  settings: GatewaySettings;
+  contextConfig?: SessionContextConfig;
+  emit: (ev: StreamEvent) => void;
+}) {
+  const { dag, prompt, workbookId, workbookName, tables, docs, history, settings, contextConfig, emit } = params;
+
+  const cognitive = buildCognitivePromptBlocks({
+    queryText: prompt,
+    workbookName,
+  });
+
+  const totalUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  const breakdownMap = new Map<string, ModelTokenRecord>();
+  const recordUsage = (
+    endpoint: ModelEndpointConfig,
+    tier: 'lightweight' | 'escalation',
+    usage?: TokenUsage
+  ) => {
+    if (!usage) return;
+    totalUsage.promptTokens += usage.promptTokens || 0;
+    totalUsage.completionTokens += usage.completionTokens || 0;
+    totalUsage.totalTokens += usage.totalTokens || 0;
+    const key = `${endpoint.provider}:${endpoint.modelId}:${tier}`;
+    const existing = breakdownMap.get(key) || {
+      provider: endpoint.provider,
+      modelId: endpoint.modelId,
+      tier,
+      promptTokens: 0,
+      completionTokens: 0,
+      totalTokens: 0,
+      calls: 0,
+    };
+    existing.promptTokens += usage.promptTokens || 0;
+    existing.completionTokens += usage.completionTokens || 0;
+    existing.totalTokens += usage.totalTokens || 0;
+    existing.calls += 1;
+    breakdownMap.set(key, existing);
+  };
+
+  const orderedNodes = topoSortNodes(dag.nodes);
+  const totalBudget = parseWordBudgetFromPrompt(prompt, dag.defaultWordBudget);
+  const sharedContext = buildCompactContextBlock(tables, docs, contextConfig);
+  const recentHistoryText = history
+    .slice(-4)
+    .map((h) => `${h.role === 'user' ? '用户' : '助手'}: ${h.content.slice(0, 360)}`)
+    .join('\n');
+
+  let outlineSections: OutlineSectionPlan[] = [];
+  const nodeOutputs = new Map<string, string>();
+  const collectedSources: GroundSource[] = [];
+  let sqlExecutions = 0;
+  let stepIndex = 0;
+  const estMaxSteps = Math.max(orderedNodes.length + 2, 6);
+  let lastTier: 'lightweight' | 'escalation' = 'lightweight';
+  let lastEndpoint: ModelEndpointConfig = settings.lightweight;
+  let emittedArtifact = false;
+  let finalOutputText = '';
+
+  const hasBudgetTrackerNode = orderedNodes.some((n) => n.role === 'budget_tracker');
+  const hasLoopSectionWriter = orderedNodes.some(
+    (n) => n.role === 'section_writer' && n.loopOver === 'outline_sections'
+  );
+
+  for (const node of orderedNodes) {
+    const endpoint = node.tier === 'escalation' ? settings.escalation : settings.lightweight;
+    lastTier = node.tier;
+    lastEndpoint = endpoint;
+
+    // If budget_tracker is paired with loop section_writer, budget tracking executes per section inside section_writer loop
+    if (node.role === 'budget_tracker' && hasLoopSectionWriter && outlineSections.length > 0) {
+      continue;
+    }
+
+    if (node.role === 'planner') {
+      stepIndex++;
+      const traceId = `dag_node_${node.id}_${Date.now()}`;
+      const t0 = Date.now();
+      emit({
+        type: 'step',
+        step: stepIndex,
+        maxSteps: estMaxSteps,
+        traceId,
+        phase: 'model',
+        modelId: endpoint.modelId,
+        status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
+      });
+
+      const plannerSys = `${cognitive.stableHeader ? `${cognitive.stableHeader}\n\n` : ''}${cognitive.dynamicMemoryBlock ? `${cognitive.dynamicMemoryBlock}\n\n` : ''}你是工作流「${dag.name}」的规划节点（Planner）。
+节点指引：${node.promptTemplate}
+${dag.defaultWordBudget ? `总体字数预算区间：${totalBudget.min} ~ ${totalBudget.max} 字。` : ''}
+请输出严格 JSON：
+{
+  "thesis": "一句话核心主旨与统领视角",
+  "sections": [
+    {
+      "id": "sec_1",
+      "title": "章节标题",
+      "keyPoints": ["核心要点1", "核心要点2"],
+      "minWords": 380,
+      "maxWords": 550
+    }
+  ]
+}
+要求：规划 3-5 个章节；各节 minWords 之和接近 ${totalBudget.min}，maxWords 之和接近 ${totalBudget.max}；章节分工清晰，不重复。`;
+
+      const resp = await invokeGatewayModel({
+        endpoint,
+        tier: node.tier,
+        systemInstruction: plannerSys,
+        messages: [
+          {
+            role: 'user',
+            text: `${recentHistoryText ? `最近对话:\n${recentHistoryText}\n\n` : ''}${sharedContext ? `${sharedContext}\n\n` : ''}当前任务：${prompt}`,
+          },
+        ],
+        allowTools: false,
+        jsonMode: true,
+      });
+      recordUsage(endpoint, node.tier, resp.usage);
+
+      let thesis = '';
+      try {
+        const match = (resp.text || '').match(/\{[\s\S]*\}/);
+        const parsed = match ? JSON.parse(match[0]) : {};
+        thesis = typeof parsed.thesis === 'string' ? parsed.thesis : '';
+        if (Array.isArray(parsed.sections) && parsed.sections.length > 0) {
+          outlineSections = parsed.sections.slice(0, 6).map((s: Record<string, unknown>, i: number) => ({
+            id: String(s.id || `sec_${i + 1}`),
+            title: String(s.title || `第 ${i + 1} 部分`),
+            keyPoints: Array.isArray(s.keyPoints) ? s.keyPoints.map(String) : [],
+            minWords: Math.max(150, Number(s.minWords) || Math.round(totalBudget.min / 4)),
+            maxWords: Math.max(250, Number(s.maxWords) || Math.round(totalBudget.max / 4)),
+          }));
+        }
+      } catch {
+        // Fallback outline
+      }
+
+      if (outlineSections.length === 0) {
+        const perMin = Math.round(totalBudget.min / 3);
+        const perMax = Math.round(totalBudget.max / 3);
+        outlineSections = [
+          { id: 'sec_1', title: '核心背景与问题拆解', keyPoints: ['关键背景', '核心矛盾'], minWords: perMin, maxWords: perMax },
+          { id: 'sec_2', title: '核心方案与关键论证', keyPoints: ['方法论与拆解', '典型案例或数据支撑'], minWords: perMin, maxWords: perMax },
+          { id: 'sec_3', title: '实施路径与风险应对', keyPoints: ['落地步骤', '风险控制与预期收益'], minWords: perMin, maxWords: perMax },
+        ];
+      }
+
+      const planMarkdown = [
+        `> **DAG 状态机启动 · ${dag.name}**`,
+        thesis ? `> 核心主旨：${thesis}` : '',
+        `> 总预估字数区间：**${totalBudget.min} ~ ${totalBudget.max} 字** · 共 ${outlineSections.length} 节`,
+        '',
+        '| 章节 | 核心要点 | 预估字数区间 |',
+        '| :--- | :--- | :--- |',
+        ...outlineSections.map(
+          (s, i) =>
+            `| ${i + 1}. ${s.title} | ${s.keyPoints.slice(0, 3).join('；') || '按主旨展开'} | ${s.minWords} ~ ${s.maxWords} 字 |`
+        ),
+        '',
+        '---',
+        '',
+      ]
+        .filter((l) => l !== '')
+        .join('\n');
+
+      nodeOutputs.set(node.id, planMarkdown);
+      streamTextChunks(`${planMarkdown}\n`, emit);
+
+      emit({
+        type: 'step_done',
+        traceId,
+        detail: `已规划 ${outlineSections.length} 节大纲 · 预算 ${totalBudget.min}~${totalBudget.max} 字`,
+        usage: resp.usage,
+        durationMs: Date.now() - t0,
+      });
+      continue;
+    }
+
+    if (node.role === 'section_writer' && node.loopOver === 'outline_sections' && outlineSections.length > 0) {
+      let cumulativeWords = 0;
+
+      for (let i = 0; i < outlineSections.length; i++) {
+        const sec = outlineSections[i];
+        stepIndex++;
+        const traceId = `dag_sec_${sec.id}_${Date.now()}`;
+        const t0 = Date.now();
+
+        emit({
+          type: 'step',
+          step: stepIndex,
+          maxSteps: estMaxSteps + outlineSections.length,
+          traceId,
+          phase: 'model',
+          modelId: endpoint.modelId,
+          status: `正在执行 DAG · ${node.name} [${i + 1}/${outlineSections.length}: ${sec.title}]（${endpoint.modelId}）`,
+        });
+
+        const priorSummaries = outlineSections
+          .slice(0, i)
+          .map((prev) => `- 「${prev.title}」(${prev.actualWords || 0}字): ${(prev.draftText || '').slice(0, 220)}…`)
+          .join('\n');
+
+        const sectionSys = `${cognitive.stableHeader ? `${cognitive.stableHeader}\n\n` : ''}${cognitive.dynamicMemoryBlock ? `${cognitive.dynamicMemoryBlock}\n\n` : ''}你是工作流「${dag.name}」的 SectionWriter 节点。
+当前执行第 ${i + 1}/${outlineSections.length} 节：「${sec.title}」
+本节字数区间要求：**${sec.minWords} ~ ${sec.maxWords} 字**（请严格落在此区间内）。
+整体大纲全貌：
+${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' / ')})`).join('\n')}
+节点规约：${node.promptTemplate}
+要求：只输出这一节的正文（含 \`## ${i + 1}. ${sec.title}\` 标题），不要写“综上所述”结尾，也不要复述前面章节已讲过的内容。`;
+
+        const secResp = await invokeGatewayModel({
+          endpoint,
+          tier: node.tier,
+          systemInstruction: sectionSys,
+          messages: [
+            {
+              role: 'user',
+              text: `${sharedContext ? `${sharedContext}\n\n` : ''}原始任务：${prompt}\n\n${priorSummaries ? `已完成前序章节摘要（注意避免重复）：\n${priorSummaries}\n\n` : ''}请撰写第 ${i + 1} 节「${sec.title}」，核心要点：${sec.keyPoints.join('；')}。`,
+            },
+          ],
+          allowTools: false,
+        });
+        recordUsage(endpoint, node.tier, secResp.usage);
+
+        const secText = (secResp.text || `## ${i + 1}. ${sec.title}\n（本节内容为空）`).trim();
+        const actualWords = countEffectiveWords(secText);
+        sec.actualWords = actualWords;
+        sec.draftText = secText;
+        cumulativeWords += actualWords;
+
+        emit({
+          type: 'step_done',
+          traceId,
+          detail: `完成「${sec.title}」· 实际 ${actualWords} 字（预算 ${sec.minWords}~${sec.maxWords} 字）`,
+          usage: secResp.usage,
+          durationMs: Date.now() - t0,
+        });
+
+        // Deterministic BudgetTracker recalibration after each section
+        if (hasBudgetTrackerNode) {
+          const btTraceId = `dag_budget_${sec.id}_${Date.now()}`;
+          const remainingCount = outlineSections.length - 1 - i;
+          let btDetail = `累计已写 ${cumulativeWords} 字 / 总预算 [${totalBudget.min}, ${totalBudget.max}]`;
+
+          if (remainingCount > 0) {
+            const remMinTotal = Math.max(remainingCount * 150, totalBudget.min - cumulativeWords);
+            const remMaxTotal = Math.max(remMinTotal + remainingCount * 100, totalBudget.max - cumulativeWords);
+            const origRemMin = outlineSections.slice(i + 1).reduce((a, b) => a + b.minWords, 0) || 1;
+            const origRemMax = outlineSections.slice(i + 1).reduce((a, b) => a + b.maxWords, 0) || 1;
+
+            for (let j = i + 1; j < outlineSections.length; j++) {
+              const targetSec = outlineSections[j];
+              const nextMin = Math.max(150, Math.round((targetSec.minWords / origRemMin) * remMinTotal));
+              const nextMax = Math.max(nextMin + 80, Math.round((targetSec.maxWords / origRemMax) * remMaxTotal));
+              targetSec.minWords = nextMin;
+              targetSec.maxWords = nextMax;
+            }
+            const nextSec = outlineSections[i + 1];
+            btDetail += ` · 动态调整下节「${nextSec.title}」预算为 ${nextSec.minWords}~${nextSec.maxWords} 字`;
+          } else {
+            const statusTag =
+              cumulativeWords < totalBudget.min
+                ? '略低于下限，交由 Reviewer 适度充实'
+                : cumulativeWords > totalBudget.max
+                  ? '略超上限，交由 Reviewer 精简去重'
+                  : '精准命中目标区间';
+            btDetail += ` · ${statusTag}`;
+          }
+
+          emit({
+            type: 'step',
+            step: stepIndex,
+            maxSteps: estMaxSteps + outlineSections.length,
+            traceId: btTraceId,
+            phase: 'model',
+            modelId: 'BudgetTracker',
+            status: `正在核对字数预算与动态调配 [${i + 1}/${outlineSections.length}]`,
+          });
+          emit({
+            type: 'step_done',
+            traceId: btTraceId,
+            detail: btDetail,
+            durationMs: 2,
+          });
+        }
+      }
+
+      const combinedDraft = outlineSections.map((s) => s.draftText || '').join('\n\n');
+      nodeOutputs.set(node.id, combinedDraft);
+      continue;
+    }
+
+    if (node.role === 'researcher') {
+      stepIndex++;
+      const traceId = `dag_res_${node.id}_${Date.now()}`;
+      const t0 = Date.now();
+      emit({
+        type: 'step',
+        step: stepIndex,
+        maxSteps: estMaxSteps,
+        traceId,
+        phase: 'model',
+        modelId: endpoint.modelId,
+        status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
+      });
+
+      const allowedTools = (node.tools || []).filter(
+        (t) => t !== 'run_sql' || Boolean(workbookId)
+      );
+      const upstreamText = Array.from(nodeOutputs.values()).join('\n\n');
+      const convMessages = [
+        {
+          role: 'user' as const,
+          text: `${sharedContext ? `${sharedContext}\n\n` : ''}上游规划：\n${upstreamText}\n\n用户请求：${prompt}`,
+        },
+      ];
+
+      let researcherText = '';
+      for (let subTurn = 0; subTurn < 3; subTurn++) {
+        const resp = await invokeGatewayModel({
+          endpoint,
+          tier: node.tier,
+          systemInstruction: `${cognitive.stableHeader ? `${cognitive.stableHeader}\n\n` : ''}${cognitive.dynamicMemoryBlock ? `${cognitive.dynamicMemoryBlock}\n\n` : ''}你是工作流「${dag.name}」的 Researcher 节点。${node.promptTemplate}`,
+          messages: convMessages,
+          allowTools: allowedTools.length > 0,
+          enabledTools: allowedTools,
+        });
+        recordUsage(endpoint, node.tier, resp.usage);
+
+        if (resp.toolCalls.length === 0) {
+          researcherText = resp.text || '';
+          break;
+        }
+
+        convMessages.push({
+          role: 'assistant' as const,
+          text: resp.text,
+          assistantToolCalls: resp.toolCalls,
+          geminiRawContent: resp.geminiRawContent,
+        } as unknown as (typeof convMessages)[0]);
+
+        for (const call of resp.toolCalls) {
+          if (call.name === 'web_search') {
+            const q = String(call.args.query || prompt);
+            const searchRes = await runTavilyWebSearch(q, settings.lightweight);
+            recordUsage(settings.lightweight, 'lightweight', searchRes.usage);
+            for (const src of searchRes.sources) {
+              if (!collectedSources.some((s) => s.url === src.url)) collectedSources.push(src);
+            }
+            if (collectedSources.length > 0) {
+              emit({ type: 'sources', items: collectedSources });
+            }
+            (convMessages as unknown[]).push({
+              role: 'tool',
+              toolCallId: call.id,
+              toolName: 'web_search',
+              toolResult: { ok: true, summary: searchRes.summary, sources: searchRes.sources },
+            });
+          } else if (call.name === 'run_sql' && workbookId) {
+            sqlExecutions++;
+            const sql = String(call.args.sql || '');
+            const sqlRes = executeReadOnlySql(workbookId, sql);
+            (convMessages as unknown[]).push({
+              role: 'tool',
+              toolCallId: call.id,
+              toolName: 'run_sql',
+              toolResult: sqlRes.ok
+                ? { ok: true, rowCount: sqlRes.rowCount, columns: sqlRes.columns, rows: sqlRes.rows.slice(0, 30) }
+                : { ok: false, error: sqlRes.error },
+            });
+          }
+        }
+      }
+
+      nodeOutputs.set(node.id, researcherText || '已完成检索取证。');
+      emit({
+        type: 'step_done',
+        traceId,
+        detail: `已收集证据资料（来源 ${collectedSources.length} 条 · SQL ${sqlExecutions} 次）`,
+        durationMs: Date.now() - t0,
+      });
+      continue;
+    }
+
+    if (node.role === 'budget_tracker') {
+      stepIndex++;
+      const traceId = `dag_bt_${node.id}_${Date.now()}`;
+      emit({
+        type: 'step',
+        step: stepIndex,
+        maxSteps: estMaxSteps,
+        traceId,
+        phase: 'model',
+        modelId: 'BudgetTracker',
+        status: `正在执行 DAG · ${node.name}`,
+      });
+      const prevCombined = Array.from(nodeOutputs.values()).join('\n\n');
+      const wc = countEffectiveWords(prevCombined);
+      emit({
+        type: 'step_done',
+        traceId,
+        detail: `已校验中间状态（当前累计 ${wc} 字 · SQL 执行 ${sqlExecutions} 次）`,
+        durationMs: 2,
+      });
+      continue;
+    }
+
+    // Verifier, Synthesizer, Reviewer, Artifact Exporter
+    stepIndex++;
+    const traceId = `dag_node_${node.id}_${Date.now()}`;
+    const t0 = Date.now();
+    const isFinalNode =
+      node === orderedNodes[orderedNodes.length - 1] ||
+      node.role === 'reviewer' ||
+      node.role === 'synthesizer';
+
+    emit({
+      type: 'step',
+      step: stepIndex,
+      maxSteps: estMaxSteps + outlineSections.length,
+      traceId,
+      phase: isFinalNode ? 'synth' : 'model',
+      modelId: endpoint.modelId,
+      status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
+    });
+
+    const allPriorText = Array.from(nodeOutputs.entries())
+      .map(([k, v]) => `### 节点输出 (${k})\n${v}`)
+      .join('\n\n');
+
+    const totalActualDraftWords = outlineSections.reduce((a, b) => a + (b.actualWords || 0), 0);
+    const budgetReport =
+      outlineSections.length > 0
+        ? `\n\n【分节字数统计】总实际字数：${totalActualDraftWords} 字（目标区间：${totalBudget.min}~${totalBudget.max} 字）\n` +
+          outlineSections
+            .map((s) => `- ${s.title}: ${s.actualWords || 0} 字（区间 ${s.minWords}~${s.maxWords}）`)
+            .join('\n')
+        : '';
+
+    const nodeTools = isFinalNode ? (node.tools || []).filter((t) => t === 'create_artifact') : [];
+
+    const needsTasteGate =
+      (node.role === 'reviewer' || node.role === 'verifier' || isFinalNode) &&
+      cognitive.tasteGateChecklist;
+
+    const sysPrompt = `${cognitive.stableHeader ? `${cognitive.stableHeader}\n\n` : ''}${cognitive.dynamicMemoryBlock ? `${cognitive.dynamicMemoryBlock}\n\n` : ''}你是工作流「${dag.name}」的「${node.name}」节点。
+节点职责：${node.description}
+执行规约：${node.promptTemplate}${budgetReport}${needsTasteGate ? `\n\n${cognitive.tasteGateChecklist}` : ''}
+${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重且严格通过上述「Taste 品味质检闸门」的最终 Markdown 正文（并在结尾附带一行简短的「字数与品味核验」标注）。如用户要求生成文件，调用 create_artifact。' : '请输出清晰、尖锐且可执行的中间审校/分析结论供下一节点使用。'}`;
+
+    const messagesForNode: Array<{
+      role: 'user' | 'assistant' | 'tool';
+      text?: string;
+      toolCallId?: string;
+      toolName?: string;
+      toolResult?: unknown;
+      assistantToolCalls?: unknown[];
+      geminiRawContent?: unknown;
+    }> = [
+      {
+        role: 'user',
+        text: `${sharedContext ? `${sharedContext}\n\n` : ''}用户需求：${prompt}\n\n前面各节点执行成果：\n${allPriorText}`,
+      },
+    ];
+
+    const resp = await invokeGatewayModel({
+      endpoint,
+      tier: node.tier,
+      systemInstruction: sysPrompt,
+      messages: messagesForNode as never,
+      allowTools: nodeTools.length > 0,
+      enabledTools: nodeTools,
+    });
+    recordUsage(endpoint, node.tier, resp.usage);
+
+    let nodeText = resp.text || '';
+    if (resp.toolCalls.length > 0) {
+      for (const call of resp.toolCalls) {
+        if (call.name === 'create_artifact') {
+          const formatRaw = String(call.args.format || 'markdown').toLowerCase();
+          const format = (
+            ['markdown', 'html', 'docx', 'pptx'].includes(formatRaw) ? formatRaw : 'markdown'
+          ) as 'markdown' | 'html' | 'docx' | 'pptx';
+          const artifact = await createArtifactFile({
+            format,
+            title: String(call.args.title || dag.name),
+            fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
+            content: typeof call.args.content === 'string' ? call.args.content : allPriorText,
+            sectionsJson: typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
+            slidesJson: typeof call.args.slidesJson === 'string' ? call.args.slidesJson : undefined,
+          });
+          emit({ type: 'artifact', artifact });
+          emittedArtifact = true;
+          if (!nodeText.trim()) {
+            nodeText = `已完成统稿校对并生成可下载产物 **${artifact.fileName}**，请点击上方卡片预览或下载。`;
+          }
+        }
+      }
+    }
+
+    nodeOutputs.set(node.id, nodeText);
+    if (isFinalNode) {
+      finalOutputText = nodeText;
+    }
+
+    const finalWordCount = countEffectiveWords(nodeText);
+    emit({
+      type: 'step_done',
+      traceId,
+      detail: isFinalNode
+        ? `终稿完成 · 有效字数 ${finalWordCount} 字${emittedArtifact ? ' · 已生成下载文件' : ''}`
+        : `完成 ${node.name} 审校`,
+      usage: resp.usage,
+      durationMs: Date.now() - t0,
+    });
+  }
+
+  if (!finalOutputText.trim()) {
+    finalOutputText = outlineSections.map((s) => s.draftText || '').join('\n\n') || 'DAG 工作流执行已完成。';
+  }
+
+  streamTextChunks(finalOutputText, emit);
+
+  emit({
+    type: 'suggestions',
+    items: [
+      `将上面生成的成果导出为可下载的 Word (.docx) 或 Markdown (.md) 文件`,
+      `调整「${dag.name}」的节点字数预算或审核策略后重新生成一版`,
+    ],
+  });
+
+  emit({
+    type: 'done',
+    totalSteps: stepIndex,
+    sqlExecutions,
+    escalated: lastTier === 'escalation',
+    activeProvider: lastEndpoint.provider,
+    activeModel: lastEndpoint.modelId,
+    usage: totalUsage.totalTokens > 0 ? totalUsage : undefined,
+    usageBreakdown: Array.from(breakdownMap.values()),
+  });
+}

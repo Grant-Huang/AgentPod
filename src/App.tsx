@@ -5,9 +5,13 @@ import {
   AlertCircle,
   ArrowRight,
   Blocks,
+  Brain,
   Check,
   ChevronDown,
   ChevronRight,
+  Clock,
+  Columns2,
+  Compass,
   CornerDownLeft,
   Cpu,
   Database,
@@ -19,12 +23,16 @@ import {
   Layers,
   Lightbulb,
   Loader2,
+  Minimize2,
   PanelLeftOpen,
   PenLine,
   Pencil,
   Plus,
   Send,
   ShieldAlert,
+  ShieldCheck,
+  SlidersHorizontal,
+  Workflow,
   Wrench,
   X,
 } from 'lucide-react';
@@ -36,6 +44,7 @@ import {
 } from './components/A2UISurfaceRenderer';
 import { ArtifactCard } from './components/ArtifactCard';
 import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
+import { CompareConfigModal } from './components/CompareConfigModal';
 import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
 import {
   type SettingsModalTab,
@@ -50,9 +59,14 @@ import {
   type ChatMessage,
   type ChatSession,
   type ChatTraceItem,
+  type CognitionSnapshot,
+  type CompareTurnPair,
+  type ConflictPolicy,
+  type DagWorkflowDefinition,
   type GatewaySettings,
   type GlobalUsageStats,
   type IntentKind,
+  type KeyConnectionStatus,
   type ModelTokenRecord,
   type ProviderStatus,
   type SessionContextConfig,
@@ -154,6 +168,19 @@ const EMPTY_USAGE_STATS: GlobalUsageStats = {
   updatedAt: new Date().toISOString(),
 };
 
+const EMPTY_COGNITION_SNAPSHOT: CognitionSnapshot = {
+  memories: [],
+  soul: {
+    identity: '',
+    principles: [],
+    boundaries: [],
+    updatedAt: '',
+  },
+  proposals: [],
+  tasteRules: [],
+  feedbackHistory: [],
+};
+
 function makeSessionId() {
   return `sess_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
 }
@@ -209,8 +236,14 @@ function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
           ...s,
           pinned: Boolean(s.pinned),
           archived: Boolean(s.archived),
+          mode: s.mode === 'compare' ? ('compare' as const) : ('single' as const),
           contextConfig: { ...DEFAULT_CONTEXT_CONFIG, ...(s.contextConfig || {}) },
           messages: (s.messages || []).map((m) => ({ ...m, isStreaming: false })),
+          comparePairs: s.comparePairs?.map((p) => ({
+            ...p,
+            responseA: { ...p.responseA, isStreaming: false },
+            responseB: { ...p.responseB, isStreaming: false },
+          })),
         }));
         const firstActive =
           sanitized.find((s) => !s.archived && !s.pinned) ||
@@ -352,6 +385,16 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
 
       {open && (
         <div className="border-t border-slate-200 bg-white px-3.5 py-2.5 space-y-2.5">
+          {message.cognitiveSummary && (
+            <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
+              <Brain className="w-3.5 h-3.5 text-teal-600 shrink-0" strokeWidth={1.5} />
+              <span>
+                认知上下文：灵魂宪章 ~{message.cognitiveSummary.soulTokensEst} tok · 长期记忆{' '}
+                {message.cognitiveSummary.memoryCount} 条 ({message.cognitiveSummary.memoryTokensEst}{' '}
+                tok) · 品味契约 {message.cognitiveSummary.tasteRulesCount} 条
+              </span>
+            </div>
+          )}
           {traces.map((t) => {
             const metaParts = [
               t.tokens !== undefined && t.tokens > 0
@@ -389,6 +432,18 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
                     ) : t.kind === 'skill' ? (
                       <Blocks
                         className="w-3.5 h-3.5 text-emerald-600 shrink-0"
+                        strokeWidth={1.5}
+                      />
+                    ) : t.kind === 'dag' ? (
+                      <Workflow
+                        className="w-3.5 h-3.5 text-indigo-600 shrink-0"
+                        strokeWidth={1.5}
+                      />
+                    ) : t.kind === 'memory' ? (
+                      <Brain className="w-3.5 h-3.5 text-teal-600 shrink-0" strokeWidth={1.5} />
+                    ) : t.kind === 'soul' ? (
+                      <ShieldCheck
+                        className="w-3.5 h-3.5 text-amber-600 shrink-0"
                         strokeWidth={1.5}
                       />
                     ) : t.kind === 'artifact' ? (
@@ -743,6 +798,765 @@ function InlineMessageBody({
   );
 }
 
+function AssistantMessageView({
+  message,
+  fontSize,
+  isStreaming,
+  fallbackModelId,
+  previousUserPrompt,
+  onDrillDown,
+  onOpenSkillsSettings,
+  onOpenDagSettings,
+  onOpenCognitionSettings,
+  onExtractMemory,
+}: {
+  message: ChatMessage;
+  fontSize: ChatFontSize;
+  isStreaming: boolean;
+  fallbackModelId: string;
+  previousUserPrompt?: string;
+  onDrillDown: (prompt: string) => void;
+  onOpenSkillsSettings: () => void;
+  onOpenDagSettings: () => void;
+  onOpenCognitionSettings: () => void;
+  onExtractMemory?: (
+    userPrompt: string,
+    assistantReply: string
+  ) => Promise<{ createdCount: number; disputedCount: number; skippedCount: number; message: string }>;
+}) {
+  const [extractingMemory, setExtractingMemory] = useState(false);
+  const [extractResultText, setExtractResultText] = useState<string | null>(null);
+
+  const handleExtractClick = async () => {
+    if (!onExtractMemory || !previousUserPrompt || !message.content || extractingMemory) return;
+    setExtractingMemory(true);
+    setExtractResultText(null);
+    try {
+      const res = await onExtractMemory(previousUserPrompt, message.content);
+      setExtractResultText(res.message);
+    } catch (err) {
+      setExtractResultText(err instanceof Error ? err.message : '提炼记忆失败');
+    } finally {
+      setExtractingMemory(false);
+    }
+  };
+
+  const canExtract =
+    !message.isStreaming &&
+    Boolean(message.content.trim()) &&
+    Boolean(previousUserPrompt?.trim()) &&
+    Boolean(onExtractMemory);
+
+  return (
+    <div>
+      <TraceAccordion message={message} />
+
+      {message.escalated && (
+        <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800">
+          <ShieldAlert className="w-4 h-4 shrink-0" strokeWidth={1.5} />
+          <span>
+            轻量模型触发熔断策略，已由强推理模型{' '}
+            <code className="font-mono font-semibold">{message.activeModel}</code>{' '}
+            读取交接包接管完成。
+          </span>
+        </div>
+      )}
+
+      {message.installedSkills && message.installedSkills.length > 0 && (
+        <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Blocks className="w-4 h-4 text-emerald-600 shrink-0" strokeWidth={1.5} />
+            <span className="truncate">
+              技能库已更新：
+              <strong className="font-semibold">
+                {message.installedSkills.map((s) => s.name).join('、')}
+              </strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenSkillsSettings}
+            className="text-emerald-700 hover:underline font-medium shrink-0"
+          >
+            在设置·技能中心查看
+          </button>
+        </div>
+      )}
+
+      {message.savedDags && message.savedDags.length > 0 && (
+        <div className="mb-3 rounded-lg border border-indigo-200 bg-indigo-50/60 px-3.5 py-2.5 text-xs text-indigo-950 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Workflow className="w-4 h-4 text-indigo-600 shrink-0" strokeWidth={1.5} />
+            <span className="truncate">
+              DAG 工作流已持久化保存：
+              <strong className="font-semibold">
+                {message.savedDags.map((d) => d.name).join('、')}
+              </strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenDagSettings}
+            className="text-indigo-700 hover:underline font-medium shrink-0"
+          >
+            在设置·工作流 DAG 查看
+          </button>
+        </div>
+      )}
+
+      {message.savedMemories && message.savedMemories.length > 0 && (
+        <div className="mb-3 rounded-lg border border-teal-200 bg-teal-50/60 px-3.5 py-2.5 text-xs text-teal-950 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Brain className="w-4 h-4 text-teal-600 shrink-0" strokeWidth={1.5} />
+            <span className="truncate">
+              已记录长期记忆：
+              <strong className="font-semibold">
+                {message.savedMemories.map((m) => m.key).join('、')}
+              </strong>
+              {message.savedMemories.some((m) => m.status === 'disputed')
+                ? '（发现与历史冲突，待裁决）'
+                : ''}
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCognitionSettings}
+            className="text-teal-700 hover:underline font-medium shrink-0"
+          >
+            在设置·记忆与品味查看
+          </button>
+        </div>
+      )}
+
+      {message.soulProposals && message.soulProposals.length > 0 && (
+        <div className="mb-3 rounded-lg border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-xs text-amber-950 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" strokeWidth={1.5} />
+            <span className="truncate">
+              提交 Soul 宪章修订提案（需审批后生效）：
+              <strong className="font-semibold">
+                {message.soulProposals.map((p) => p.title).join('、')}
+              </strong>
+            </span>
+          </div>
+          <button
+            type="button"
+            onClick={onOpenCognitionSettings}
+            className="text-amber-800 hover:underline font-medium shrink-0"
+          >
+            前往审批
+          </button>
+        </div>
+      )}
+
+      {message.isStreaming &&
+        !message.content &&
+        (message.surfaces?.length || 0) === 0 &&
+        (message.artifacts?.length || 0) === 0 && (
+          <div className="flex items-center gap-2.5 py-2 text-xs text-slate-500">
+            <Loader2 className="w-4 h-4 animate-spin text-blue-600" strokeWidth={1.5} />
+            <span>
+              {message.liveStatus || `正在路由（${message.activeModel || fallbackModelId}）`}
+              ...
+            </span>
+          </div>
+        )}
+
+      <InlineMessageBody
+        message={message}
+        fontSize={fontSize}
+        onDrillDown={onDrillDown}
+      />
+
+      {message.artifacts && message.artifacts.length > 0 && (
+        <div className="mt-3 space-y-2">
+          {message.artifacts.map((art) => (
+            <ArtifactCard key={art.artifactId} artifact={art} />
+          ))}
+        </div>
+      )}
+
+      {message.sources && message.sources.length > 0 && (
+        <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5">
+          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
+            <Globe className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
+            <span>联网检索参考来源</span>
+          </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+            {message.sources.map((src, idx) => (
+              <a
+                key={idx}
+                href={src.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50/50 hover:bg-blue-50/50 hover:border-blue-300 text-xs text-slate-700 hover:text-blue-700 transition-colors"
+              >
+                <span className="truncate">{src.title}</span>
+                <ExternalLink className="w-3 h-3 shrink-0 text-slate-400" strokeWidth={1.5} />
+              </a>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {message.error && (
+        <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+          <span>{message.error}</span>
+        </div>
+      )}
+
+      {!message.isStreaming &&
+        ((message.suggestions && message.suggestions.length > 0) || canExtract) && (
+          <div className="mt-3 flex flex-wrap items-center gap-2">
+            {message.suggestions && message.suggestions.length > 0 && (
+              <SuggestionDropdownButton
+                suggestions={message.suggestions}
+                disabled={isStreaming}
+                onSelect={onDrillDown}
+              />
+            )}
+            {canExtract && (
+              <button
+                type="button"
+                disabled={extractingMemory || isStreaming}
+                onClick={handleExtractClick}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-teal-300 hover:text-teal-700 hover:bg-teal-50/40 transition-colors disabled:opacity-50"
+              >
+                {extractingMemory ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600" strokeWidth={1.5} />
+                ) : (
+                  <Brain className="w-3.5 h-3.5 text-teal-600" strokeWidth={1.5} />
+                )}
+                <span>{extractingMemory ? '正在提炼...' : '提炼记忆'}</span>
+              </button>
+            )}
+            {extractResultText && (
+              <button
+                type="button"
+                onClick={onOpenCognitionSettings}
+                className="text-xs text-teal-700 hover:underline"
+              >
+                {extractResultText}
+              </button>
+            )}
+          </div>
+        )}
+    </div>
+  );
+}
+
+function CompareTasteFeedbackBar({
+  pair,
+  modelAName,
+  modelBName,
+  settings,
+  onSuccess,
+  onOpenCognitionSettings,
+}: {
+  pair: CompareTurnPair;
+  modelAName: string;
+  modelBName: string;
+  settings: GatewaySettings;
+  onSuccess: () => void;
+  onOpenCognitionSettings: () => void;
+}) {
+  const [winner, setWinner] = useState<'a' | 'b' | null>(null);
+  const [reason, setReason] = useState('');
+  const [submitting, setSubmitting] = useState(false);
+  const [distilledText, setDistilledText] = useState<string | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  if (pair.responseA.isStreaming || pair.responseB.isStreaming) return null;
+  if (!pair.responseA.content && !pair.responseB.content) return null;
+
+  const handleSubmit = async () => {
+    if (!winner || submitting) return;
+    setSubmitting(true);
+    setErrorMsg(null);
+    try {
+      const winnerModel = winner === 'a' ? pair.responseA.activeModel || modelAName : pair.responseB.activeModel || modelBName;
+      const loserModel = winner === 'a' ? pair.responseB.activeModel || modelBName : pair.responseA.activeModel || modelAName;
+      const winnerExcerpt =
+        (winner === 'a' ? pair.responseA.content : pair.responseB.content)?.trim() ||
+        '（输出包含图表或结构化产物）';
+      const loserExcerpt =
+        (winner === 'a' ? pair.responseB.content : pair.responseA.content)?.trim() || '';
+
+      const res = await fetch('/api/cognition/taste/from-compare', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          winner,
+          winnerModel,
+          loserModel,
+          userPrompt: pair.userMessage.content,
+          winnerExcerpt,
+          loserExcerpt,
+          reason: reason.trim() || undefined,
+          settings,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '品味提炼失败');
+      setDistilledText(data.rule?.rule || '已记录本次对比偏好');
+      onSuccess();
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : '提炼失败');
+    } finally {
+      setSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs space-y-2">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2 text-slate-700 font-medium">
+          <Compass className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
+          <span>Taste 品味校准</span>
+          <span className="text-slate-400 font-normal">· 选择更符合你审美的输出，将提炼为可复用契约</span>
+        </div>
+
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            disabled={submitting || Boolean(distilledText)}
+            onClick={() => setWinner('a')}
+            className={`px-2.5 py-1 rounded-md border font-medium transition-colors ${
+              winner === 'a'
+                ? 'border-blue-600 bg-blue-50 text-blue-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            偏好组合 A
+          </button>
+          <button
+            type="button"
+            disabled={submitting || Boolean(distilledText)}
+            onClick={() => setWinner('b')}
+            className={`px-2.5 py-1 rounded-md border font-medium transition-colors ${
+              winner === 'b'
+                ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
+                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
+            }`}
+          >
+            偏好组合 B
+          </button>
+        </div>
+      </div>
+
+      {winner && !distilledText && (
+        <div className="flex flex-wrap items-center gap-2 pt-1">
+          <input
+            type="text"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            placeholder="可选原因（如：结论更前置、结构更克制、没有多余废话）"
+            className="flex-1 min-w-[220px] rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
+          />
+          <button
+            type="button"
+            disabled={submitting}
+            onClick={handleSubmit}
+            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-medium disabled:opacity-50"
+          >
+            {submitting ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+            ) : (
+              <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+            )}
+            <span>{submitting ? '正在提炼契约...' : '提炼为 Taste 规则'}</span>
+          </button>
+        </div>
+      )}
+
+      {distilledText && (
+        <div className="flex items-center justify-between gap-3 text-emerald-800 pt-0.5">
+          <span className="truncate">
+            已沉淀 Taste 规则：<strong>{distilledText}</strong>
+          </span>
+          <button
+            type="button"
+            onClick={onOpenCognitionSettings}
+            className="text-blue-600 hover:underline font-medium shrink-0"
+          >
+            在设置·记忆与品味查看
+          </button>
+        </div>
+      )}
+
+      {errorMsg && <p className="text-red-600">{errorMsg}</p>}
+    </div>
+  );
+}
+
+function reduceMessageWithStreamEvent(
+  m: ChatMessage,
+  event: StreamEvent,
+  onSkillInstalled?: () => void,
+  onDagSaved?: () => void,
+  onCognitionChanged?: () => void
+): ChatMessage {
+  if (event.type === 'step') {
+    const traceId = event.traceId || `tr_step_${event.step}_${Date.now()}`;
+    const isDagStep = event.status.includes('DAG') || event.status.includes('字数预算');
+    const kind: ChatTraceItem['kind'] =
+      event.phase === 'route' ? 'route' : isDagStep ? 'dag' : 'model';
+    const existing = m.traces || [];
+    const idx = existing.findIndex((t) => t.id === traceId);
+    const nextItem: ChatTraceItem = {
+      id: traceId,
+      kind,
+      label: event.status,
+      status: 'running',
+      modelId: event.modelId,
+    };
+    const nextTraces =
+      idx >= 0
+        ? existing.map((t, i) => (i === idx ? { ...t, ...nextItem } : t))
+        : [...existing, nextItem];
+    return {
+      ...m,
+      liveStatus: event.status,
+      activeModel: event.modelId || m.activeModel,
+      traces: nextTraces,
+    };
+  }
+  if (event.type === 'step_done') {
+    return {
+      ...m,
+      traces: (m.traces || []).map((t) =>
+        t.id === event.traceId
+          ? {
+              ...t,
+              label: toCompletedTraceLabel(t.label, true),
+              status: 'done' as const,
+              ok: true,
+              detail: event.detail || t.detail,
+              durationMs: event.durationMs,
+              tokens: event.usage?.totalTokens ?? t.tokens,
+            }
+          : t
+      ),
+    };
+  }
+  if (event.type === 'route') {
+    const routeDetail = [
+      `编排结果: ${INTENT_LABELS[event.intent]}`,
+      event.matchedSkills?.length ? `命中技能: ${event.matchedSkills.join('、')}` : '',
+      event.reason || '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const existing = m.traces || [];
+    const idx = existing.findIndex((t) => t.id === 'trace_route');
+    const routeTrace: ChatTraceItem = {
+      id: 'trace_route',
+      kind: 'route',
+      label: `路由已完成（${event.modelId}）`,
+      status: 'done',
+      ok: true,
+      modelId: event.modelId,
+      detail: routeDetail,
+      durationMs: event.durationMs,
+      tokens: event.usage?.totalTokens,
+    };
+    const nextTraces =
+      idx >= 0
+        ? existing.map((t, i) => (i === idx ? routeTrace : t))
+        : [routeTrace, ...existing];
+
+    return {
+      ...m,
+      intent: event.intent,
+      matchedSkills: event.matchedSkills,
+      activeTier: event.tier,
+      activeProvider: event.provider,
+      activeModel: event.modelId,
+      liveStatus: `正在编排 ${INTENT_LABELS[event.intent]}（${event.modelId}）`,
+      traces: nextTraces,
+    };
+  }
+  if (event.type === 'tool_call') {
+    const isSkillTool =
+      event.tool === 'install_skill' ||
+      event.tool === 'import_skills_sh' ||
+      event.tool === 'update_skill';
+    const isDagTool = event.tool === 'create_dag' || event.tool === 'update_dag';
+    const kind: ChatTraceItem['kind'] =
+      event.tool === 'web_search'
+        ? 'search'
+        : event.tool === 'create_artifact'
+          ? 'artifact'
+          : isDagTool
+            ? 'dag'
+            : isSkillTool
+              ? 'skill'
+              : event.tool === 'save_memory'
+                ? 'memory'
+                : event.tool === 'propose_soul_update'
+                  ? 'soul'
+                  : event.tool === 'emit_report_ui'
+                    ? 'model'
+                    : 'sql';
+    const traceId = event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
+    const rawLabel = event.purpose || `正在执行 ${event.tool}`;
+    const isSyncUiEmit = event.tool === 'emit_report_ui';
+    const label = isSyncUiEmit ? toCompletedTraceLabel(rawLabel, true) : rawLabel;
+
+    return {
+      ...m,
+      liveStatus: rawLabel,
+      traces: [
+        ...(m.traces || []),
+        {
+          id: traceId,
+          kind,
+          label,
+          status: isSyncUiEmit ? 'done' : 'running',
+          ok: isSyncUiEmit ? true : undefined,
+          modelId: event.modelId,
+          sql: event.sql,
+        },
+      ],
+    };
+  }
+  if (event.type === 'tool_result') {
+    const isSkillTool =
+      event.tool === 'install_skill' ||
+      event.tool === 'import_skills_sh' ||
+      event.tool === 'update_skill';
+    const isDagTool = event.tool === 'create_dag' || event.tool === 'update_dag';
+    const kind: ChatTraceItem['kind'] =
+      event.tool === 'web_search'
+        ? 'search'
+        : event.tool === 'create_artifact'
+          ? 'artifact'
+          : isDagTool
+            ? 'dag'
+            : isSkillTool
+              ? 'skill'
+              : event.tool === 'save_memory'
+                ? 'memory'
+                : event.tool === 'propose_soul_update'
+                  ? 'soul'
+                  : 'sql';
+    const fallbackLabel =
+      event.tool === 'web_search'
+        ? event.ok
+          ? '联网检索已完成'
+          : `检索失败: ${event.error || ''}`
+        : event.tool === 'create_artifact'
+          ? event.ok
+            ? '生成可下载文件已完成'
+            : `文件生成失败: ${event.error || ''}`
+          : event.tool === 'import_skills_sh'
+            ? event.ok
+              ? 'skills.sh 导入已完成'
+              : `导入失败: ${event.error || ''}`
+            : event.tool === 'update_skill'
+              ? event.ok
+                ? '技能调整已保存'
+                : `调整失败: ${event.error || ''}`
+              : event.tool === 'install_skill'
+                ? event.ok
+                  ? '自主创建 Skill 已完成'
+                  : `Skill 创建失败: ${event.error || ''}`
+                : event.tool === 'create_dag'
+                  ? event.ok
+                    ? '创建 DAG 工作流已完成'
+                    : `DAG 创建失败: ${event.error || ''}`
+                  : event.tool === 'update_dag'
+                    ? event.ok
+                      ? '更新 DAG 工作流已完成'
+                      : `DAG 更新失败: ${event.error || ''}`
+                    : event.tool === 'save_memory'
+                      ? event.ok
+                        ? '写入长期记忆已完成'
+                        : `记忆写入失败: ${event.error || ''}`
+                      : event.tool === 'propose_soul_update'
+                        ? event.ok
+                          ? '提交 Soul 宪章提案已完成'
+                          : `提案提交失败: ${event.error || ''}`
+                        : event.ok
+                          ? 'SQL 查询已完成'
+                          : `SQL 执行失败: ${event.error || ''}`;
+
+    const existing = m.traces || [];
+    const idx = event.traceId ? existing.findIndex((t) => t.id === event.traceId) : -1;
+    if (idx >= 0) {
+      const prev = existing[idx];
+      const updated: ChatTraceItem = {
+        ...prev,
+        label: toCompletedTraceLabel(prev.label, event.ok),
+        status: event.ok ? 'done' : 'error',
+        ok: event.ok,
+        detail: event.detail || event.error || prev.detail,
+        sql: event.sql || prev.sql,
+        durationMs: event.durationMs,
+        rowCount: event.rowCount,
+        tokens: event.usage?.totalTokens ?? prev.tokens,
+      };
+      return {
+        ...m,
+        traces: existing.map((t, i) => (i === idx ? updated : t)),
+      };
+    }
+
+    const trace: ChatTraceItem = {
+      id: event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`,
+      kind,
+      label: fallbackLabel,
+      status: event.ok ? 'done' : 'error',
+      detail: event.detail || event.error,
+      sql: event.sql,
+      ok: event.ok,
+      durationMs: event.durationMs,
+      rowCount: event.rowCount,
+      tokens: event.usage?.totalTokens,
+    };
+    return {
+      ...m,
+      traces: [...existing, trace],
+    };
+  }
+  if (event.type === 'escalation') {
+    const liveLabel = `正在升级强模型接管（${event.toModel}）`;
+    const trace: ChatTraceItem = {
+      id: `tr_esc_${Date.now()}`,
+      kind: 'escalation',
+      label: `升级强模型接管已完成（${event.toModel}）`,
+      status: 'done',
+      ok: true,
+      modelId: event.toModel,
+      detail: event.handoffSummary,
+    };
+    return {
+      ...m,
+      escalated: true,
+      activeTier: 'escalation',
+      activeProvider: event.toProvider,
+      activeModel: event.toModel,
+      liveStatus: liveLabel,
+      traces: [...(m.traces || []), trace],
+    };
+  }
+  if (event.type === 'text_delta') {
+    return {
+      ...m,
+      content: m.content + event.delta,
+    };
+  }
+  if (event.type === 'a2ui_surface') {
+    return {
+      ...m,
+      surfaces: [...(m.surfaces || []), event.surface],
+    };
+  }
+  if (event.type === 'artifact') {
+    return {
+      ...m,
+      artifacts: [...(m.artifacts || []), event.artifact],
+    };
+  }
+  if (event.type === 'sources') {
+    return {
+      ...m,
+      sources: event.items,
+    };
+  }
+  if (event.type === 'skill_installed') {
+    onSkillInstalled?.();
+    return {
+      ...m,
+      installedSkills: [...(m.installedSkills || []), event.skill],
+    };
+  }
+  if (event.type === 'dag_saved') {
+    onDagSaved?.();
+    return {
+      ...m,
+      savedDags: [...(m.savedDags || []), event.dag],
+    };
+  }
+  if (event.type === 'cognitive_context') {
+    return {
+      ...m,
+      cognitiveSummary: {
+        memoryCount: event.memoryCount,
+        memoryTokensEst: event.memoryTokensEst,
+        soulTokensEst: event.soulTokensEst,
+        tasteRulesCount: event.tasteRulesCount,
+      },
+    };
+  }
+  if (event.type === 'memory_saved') {
+    onCognitionChanged?.();
+    const existing = m.savedMemories || [];
+    const filtered = existing.filter((item) => item.id !== event.entry.id);
+    return {
+      ...m,
+      savedMemories: [...filtered, event.entry],
+    };
+  }
+  if (event.type === 'soul_proposed') {
+    onCognitionChanged?.();
+    const existing = m.soulProposals || [];
+    const filtered = existing.filter((item) => item.id !== event.proposal.id);
+    return {
+      ...m,
+      soulProposals: [...filtered, event.proposal],
+    };
+  }
+  if (event.type === 'suggestions') {
+    return {
+      ...m,
+      suggestions: event.items,
+    };
+  }
+  if (event.type === 'done') {
+    return {
+      ...m,
+      isStreaming: false,
+      liveStatus: undefined,
+      escalated: event.escalated,
+      activeProvider: event.activeProvider,
+      activeModel: event.activeModel,
+      usage: event.usage,
+      traces: (m.traces || []).map((t) =>
+        t.status === 'running'
+          ? {
+              ...t,
+              label: toCompletedTraceLabel(t.label, t.ok ?? true),
+              status: 'done',
+              ok: t.ok ?? true,
+            }
+          : t
+      ),
+    };
+  }
+  if (event.type === 'error') {
+    return {
+      ...m,
+      isStreaming: false,
+      liveStatus: undefined,
+      error: event.message,
+      traces: (m.traces || []).map((t) =>
+        t.status === 'running'
+          ? {
+              ...t,
+              label: toCompletedTraceLabel(t.label, false),
+              status: 'error',
+              ok: false,
+            }
+          : t
+      ),
+    };
+  }
+  return m;
+}
+
 function buildWorkbookIntroMessage(wb: WorkbookSummary): ChatMessage {
   const totalRows = wb.tables.reduce((acc, t) => acc + t.rowCount, 0);
   const totalCols = wb.tables.reduce((acc, t) => acc + t.columns.length, 0);
@@ -866,18 +1680,24 @@ export default function App() {
   const [isDragging, setIsDragging] = useState(false);
 
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
+  const [keyStatuses, setKeyStatuses] = useState<KeyConnectionStatus[]>([]);
   const [settings, setSettings] = useState<GatewaySettings>(loadInitialSettings);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsModalTab>('gateway');
+  const [compareModalOpen, setCompareModalOpen] = useState(false);
+  const [compareModalMode, setCompareModalMode] = useState<'create' | 'edit'>('create');
 
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [usageStats, setUsageStats] = useState<GlobalUsageStats>(loadInitialUsageStats);
   const [userMemoryNote, setUserMemoryNote] = useState<string>(loadInitialUserMemory);
   const [chatFontSize, setChatFontSize] = useState<ChatFontSize>(loadInitialChatFontSize);
 
+  const [dags, setDags] = useState<DagWorkflowDefinition[]>([]);
+  const [conflictPolicy, setConflictPolicy] = useState<ConflictPolicy>('replace');
   const [skills, setSkills] = useState<SkillDefinition[]>([]);
   const [skillTemplates, setSkillTemplates] = useState<SkillTemplate[]>([]);
   const [tools, setTools] = useState<ToolDefinition[]>([]);
+  const [cognition, setCognition] = useState<CognitionSnapshot>(EMPTY_COGNITION_SNAPSHOT);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -891,12 +1711,32 @@ export default function App() {
     [sessions, activeSessionId]
   );
 
+  const isCompareSession = activeSession?.mode === 'compare';
+  const comparePairs = useMemo(
+    () => activeSession?.comparePairs || [],
+    [activeSession?.comparePairs]
+  );
+  const compareLayout = activeSession?.compareConfig?.layout || 'split';
+  const compareModelB = activeSession?.compareConfig?.modelB || settings;
   const messages = activeSession?.messages || [];
   const workbook = activeSession?.workbook || null;
   const documents = activeSession?.documents || [];
   const contextConfig = activeSession?.contextConfig || DEFAULT_CONTEXT_CONFIG;
 
   const topRecommendedSuggestion = useMemo(() => {
+    if (isCompareSession) {
+      for (let i = comparePairs.length - 1; i >= 0; i--) {
+        const pair = comparePairs[i];
+        const sugs =
+          !pair.responseA.isStreaming && pair.responseA.suggestions?.length
+            ? pair.responseA.suggestions
+            : !pair.responseB.isStreaming && pair.responseB.suggestions?.length
+              ? pair.responseB.suggestions
+              : null;
+        if (sugs && sugs.length > 0) return sugs[0];
+      }
+      return '';
+    }
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
       if (m.role === 'assistant' && !m.isStreaming && m.suggestions && m.suggestions.length > 0) {
@@ -904,7 +1744,7 @@ export default function App() {
       }
     }
     return '';
-  }, [messages]);
+  }, [isCompareSession, comparePairs, messages]);
 
   useEffect(() => {
     try {
@@ -1001,6 +1841,16 @@ export default function App() {
     []
   );
 
+  const refreshDags = useCallback(async () => {
+    try {
+      const res = await fetch('/api/dags');
+      const data = await res.json();
+      if (Array.isArray(data.dags)) setDags(data.dags);
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   const refreshSkills = useCallback(async () => {
     try {
       const res = await fetch('/api/skills');
@@ -1022,6 +1872,79 @@ export default function App() {
     }
   }, []);
 
+  const refreshCognition = useCallback(async () => {
+    try {
+      const res = await fetch('/api/cognition');
+      const data = await res.json();
+      if (res.ok && data && typeof data === 'object' && Array.isArray(data.memories) && data.soul) {
+        setCognition(data as CognitionSnapshot);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const handleExtractMemoryFromTurn = useCallback(
+    async (userPrompt: string, assistantReply: string) => {
+      const res = await fetch('/api/cognition/memories/extract', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          userPrompt,
+          assistantReply,
+          workbookName: workbook?.fileName,
+          settings,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || '记忆提炼失败');
+      }
+      if (data.snapshot && Array.isArray(data.snapshot.memories)) {
+        setCognition(data.snapshot as CognitionSnapshot);
+      } else {
+        await refreshCognition();
+      }
+      const results = Array.isArray(data.results)
+        ? (data.results as Array<{ action: 'created' | 'updated' | 'disputed' }>)
+        : [];
+      const createdCount = results.filter((r) => r.action === 'created').length;
+      const updatedCount = results.filter((r) => r.action === 'updated').length;
+      const disputedCount = results.filter((r) => r.action === 'disputed').length;
+      const parts: string[] = [];
+      if (createdCount > 0) parts.push(`已沉淀 ${createdCount} 条`);
+      if (updatedCount > 0) parts.push(`已合并去重 ${updatedCount} 条`);
+      if (disputedCount > 0) parts.push(`${disputedCount} 条冲突待裁决`);
+      if (parts.length === 0) {
+        parts.push('暂无需要长期保存的新事实');
+      }
+      return {
+        createdCount,
+        disputedCount,
+        skippedCount: updatedCount,
+        message: `${parts.join(' · ')}（查看中心）`,
+      };
+    },
+    [workbook?.fileName, settings, refreshCognition]
+  );
+
+  const handleChangeConflictPolicy = useCallback(async (policy: ConflictPolicy) => {
+    setConflictPolicy(policy);
+    try {
+      const res = await fetch('/api/workspace/prefs', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ conflictPolicy: policy }),
+      });
+      const data = await res.json();
+      if (res.ok && data.prefs?.conflictPolicy) {
+        setConflictPolicy(data.prefs.conflictPolicy);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
   useEffect(() => {
     fetch('/api/gateway/providers')
       .then((res) => res.json())
@@ -1029,11 +1952,24 @@ export default function App() {
         if (Array.isArray(data.providers)) {
           setProviders(data.providers);
         }
+        if (Array.isArray(data.keys)) {
+          setKeyStatuses(data.keys);
+        }
       })
       .catch(() => {});
+    fetch('/api/workspace/prefs')
+      .then((res) => res.json())
+      .then((data) => {
+        if (data.prefs?.conflictPolicy) {
+          setConflictPolicy(data.prefs.conflictPolicy);
+        }
+      })
+      .catch(() => {});
+    refreshDags();
     refreshSkills();
     refreshTools();
-  }, [refreshSkills, refreshTools]);
+    refreshCognition();
+  }, [refreshDags, refreshSkills, refreshTools, refreshCognition]);
 
   // Measure floating composer height dynamically across window resize, mobile keyboards, attachments & multiline input
   useEffect(() => {
@@ -1055,7 +1991,7 @@ export default function App() {
       ro.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [workbook, documents.length, input, isStreaming, messages.length]);
+  }, [workbook, documents.length, input, isStreaming, messages.length, comparePairs.length]);
 
   // Auto-resize textarea smoothly to content height
   useEffect(() => {
@@ -1072,7 +2008,7 @@ export default function App() {
     } else {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages.length, isStreaming]);
+  }, [messages.length, comparePairs.length, isStreaming]);
 
   // Lazy-hydrate sample session if it has sampleKey and no workbook loaded yet
   const hydrateSampleIfNeeded = useCallback(
@@ -1154,6 +2090,40 @@ export default function App() {
     setEditingHeaderTitle(false);
     setBannerError(null);
     return newSess;
+  };
+
+  const createAndActivateCompareSession = (modelB: GatewaySettings, customTitle?: string) => {
+    const autoTitle =
+      customTitle ||
+      `模型对比 · ${settings.lightweight.modelId} vs ${modelB.lightweight.modelId}`.slice(0, 32);
+    const compareSess: ChatSession = {
+      ...createEmptySession(autoTitle),
+      mode: 'compare',
+      compareConfig: {
+        modelB,
+        layout: 'split',
+      },
+      comparePairs: [],
+    };
+    setSessions((prev) => [compareSess, ...prev]);
+    setActiveSessionId(compareSess.id);
+    setEditingHeaderTitle(false);
+    setBannerError(null);
+  };
+
+  const handleSetCompareLayout = (layout: 'split' | 'focus_a' | 'focus_b') => {
+    if (!activeSession || activeSession.mode !== 'compare') return;
+    updateSession(
+      activeSession.id,
+      (s) => ({
+        ...s,
+        compareConfig: {
+          modelB: s.compareConfig?.modelB || settings,
+          layout,
+        },
+      }),
+      false
+    );
   };
 
   const handleDeleteSession = (sessionId: string) => {
@@ -1329,8 +2299,13 @@ export default function App() {
       userPrompt: string,
       assistantReply: string
     ) => {
-      const isFirstUserTurn = session.messages.filter((m) => m.role === 'user').length === 0;
-      if (!isFirstUserTurn || session.titleAutoGenerated || session.title !== '新会话') {
+      const isFirstUserTurn =
+        session.mode === 'compare'
+          ? (session.comparePairs?.length || 0) === 0
+          : session.messages.filter((m) => m.role === 'user').length === 0;
+      const hasDefaultTitle =
+        session.title === '新会话' || session.title.startsWith('模型对比 ·');
+      if (!isFirstUserTurn || session.titleAutoGenerated || !hasDefaultTitle) {
         return;
       }
       try {
@@ -1418,7 +2393,7 @@ export default function App() {
     };
 
     const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
-    const historyWindow = Math.max(2, Math.min(30, sessCtx.historyWindow || 12));
+    const historyWindow = Math.max(2, Math.min(30, sessCtx.historyWindow || 6));
     const historyPayload = session.messages
       .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content.trim()))
       .slice(-historyWindow)
@@ -1509,295 +2484,16 @@ export default function App() {
             continue;
           }
 
-          if (event.type === 'step') {
-            const traceId = event.traceId || `tr_step_${event.step}_${Date.now()}`;
-            const kind: ChatTraceItem['kind'] = event.phase === 'route' ? 'route' : 'model';
-            updateAssistant((m) => {
-              const existing = m.traces || [];
-              const idx = existing.findIndex((t) => t.id === traceId);
-              const nextItem: ChatTraceItem = {
-                id: traceId,
-                kind,
-                label: event.status,
-                status: 'running',
-                modelId: event.modelId,
-              };
-              const nextTraces =
-                idx >= 0
-                  ? existing.map((t, i) => (i === idx ? { ...t, ...nextItem } : t))
-                  : [...existing, nextItem];
-              return {
-                ...m,
-                liveStatus: event.status,
-                activeModel: event.modelId || m.activeModel,
-                traces: nextTraces,
-              };
-            });
-          } else if (event.type === 'step_done') {
-            updateAssistant((m) => {
-              const nextTraces = (m.traces || []).map((t) =>
-                t.id === event.traceId
-                  ? {
-                      ...t,
-                      label: toCompletedTraceLabel(t.label, true),
-                      status: 'done' as const,
-                      ok: true,
-                      detail: event.detail || t.detail,
-                      durationMs: event.durationMs,
-                      tokens: event.usage?.totalTokens ?? t.tokens,
-                    }
-                  : t
-              );
-              return { ...m, traces: nextTraces };
-            });
-          } else if (event.type === 'route') {
-            const routeDetail = [
-              `编排结果: ${INTENT_LABELS[event.intent]}`,
-              event.matchedSkills?.length ? `命中技能: ${event.matchedSkills.join('、')}` : '',
-              event.reason || '',
-            ]
-              .filter(Boolean)
-              .join(' · ');
-
-            updateAssistant((m) => {
-              const existing = m.traces || [];
-              const idx = existing.findIndex((t) => t.id === 'trace_route');
-              const routeTrace: ChatTraceItem = {
-                id: 'trace_route',
-                kind: 'route',
-                label: `路由已完成（${event.modelId}）`,
-                status: 'done',
-                ok: true,
-                modelId: event.modelId,
-                detail: routeDetail,
-                durationMs: event.durationMs,
-                tokens: event.usage?.totalTokens,
-              };
-              const nextTraces =
-                idx >= 0
-                  ? existing.map((t, i) => (i === idx ? routeTrace : t))
-                  : [routeTrace, ...existing];
-
-              return {
-                ...m,
-                intent: event.intent,
-                matchedSkills: event.matchedSkills,
-                activeTier: event.tier,
-                activeProvider: event.provider,
-                activeModel: event.modelId,
-                liveStatus: `正在编排 ${INTENT_LABELS[event.intent]}（${event.modelId}）`,
-                traces: nextTraces,
-              };
-            });
-          } else if (event.type === 'tool_call') {
-            const isSkillTool =
-              event.tool === 'install_skill' ||
-              event.tool === 'import_skills_sh' ||
-              event.tool === 'update_skill';
-            const kind: ChatTraceItem['kind'] =
-              event.tool === 'web_search'
-                ? 'search'
-                : event.tool === 'create_artifact'
-                  ? 'artifact'
-                  : isSkillTool
-                    ? 'skill'
-                    : event.tool === 'emit_report_ui'
-                      ? 'model'
-                      : 'sql';
-            const traceId =
-              event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
-            const rawLabel = event.purpose || `正在执行 ${event.tool}`;
-            const isSyncUiEmit = event.tool === 'emit_report_ui';
-            const label = isSyncUiEmit ? toCompletedTraceLabel(rawLabel, true) : rawLabel;
-
-            updateAssistant((m) => ({
-              ...m,
-              liveStatus: rawLabel,
-              traces: [
-                ...(m.traces || []),
-                {
-                  id: traceId,
-                  kind,
-                  label,
-                  status: isSyncUiEmit ? 'done' : 'running',
-                  ok: isSyncUiEmit ? true : undefined,
-                  modelId: event.modelId,
-                  sql: event.sql,
-                },
-              ],
-            }));
-          } else if (event.type === 'tool_result') {
-            const isSkillTool =
-              event.tool === 'install_skill' ||
-              event.tool === 'import_skills_sh' ||
-              event.tool === 'update_skill';
-            const kind: ChatTraceItem['kind'] =
-              event.tool === 'web_search'
-                ? 'search'
-                : event.tool === 'create_artifact'
-                  ? 'artifact'
-                  : isSkillTool
-                    ? 'skill'
-                    : 'sql';
-            const fallbackLabel =
-              event.tool === 'web_search'
-                ? event.ok
-                  ? '联网检索已完成'
-                  : `检索失败: ${event.error || ''}`
-                : event.tool === 'create_artifact'
-                  ? event.ok
-                    ? '生成可下载文件已完成'
-                    : `文件生成失败: ${event.error || ''}`
-                  : event.tool === 'import_skills_sh'
-                    ? event.ok
-                      ? 'skills.sh 导入已完成'
-                      : `导入失败: ${event.error || ''}`
-                    : event.tool === 'update_skill'
-                      ? event.ok
-                        ? '技能调整已保存'
-                        : `调整失败: ${event.error || ''}`
-                      : event.tool === 'install_skill'
-                        ? event.ok
-                          ? '自主创建 Skill 已完成'
-                          : `Skill 创建失败: ${event.error || ''}`
-                        : event.ok
-                          ? 'SQL 查询已完成'
-                          : `SQL 执行失败: ${event.error || ''}`;
-
-            updateAssistant((m) => {
-              const existing = m.traces || [];
-              const idx = event.traceId
-                ? existing.findIndex((t) => t.id === event.traceId)
-                : -1;
-              if (idx >= 0) {
-                const prev = existing[idx];
-                const updated: ChatTraceItem = {
-                  ...prev,
-                  label: toCompletedTraceLabel(prev.label, event.ok),
-                  status: event.ok ? 'done' : 'error',
-                  ok: event.ok,
-                  detail: event.detail || event.error || prev.detail,
-                  sql: event.sql || prev.sql,
-                  durationMs: event.durationMs,
-                  rowCount: event.rowCount,
-                  tokens: event.usage?.totalTokens ?? prev.tokens,
-                };
-                return {
-                  ...m,
-                  traces: existing.map((t, i) => (i === idx ? updated : t)),
-                };
-              }
-
-              const trace: ChatTraceItem = {
-                id: event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`,
-                kind,
-                label: fallbackLabel,
-                status: event.ok ? 'done' : 'error',
-                detail: event.detail || event.error,
-                sql: event.sql,
-                ok: event.ok,
-                durationMs: event.durationMs,
-                rowCount: event.rowCount,
-                tokens: event.usage?.totalTokens,
-              };
-              return {
-                ...m,
-                traces: [...existing, trace],
-              };
-            });
-          } else if (event.type === 'escalation') {
-            const liveLabel = `正在升级强模型接管（${event.toModel}）`;
-            const trace: ChatTraceItem = {
-              id: `tr_esc_${Date.now()}`,
-              kind: 'escalation',
-              label: `升级强模型接管已完成（${event.toModel}）`,
-              status: 'done',
-              ok: true,
-              modelId: event.toModel,
-              detail: event.handoffSummary,
-            };
-            updateAssistant((m) => ({
-              ...m,
-              escalated: true,
-              activeTier: 'escalation',
-              activeProvider: event.toProvider,
-              activeModel: event.toModel,
-              liveStatus: liveLabel,
-              traces: [...(m.traces || []), trace],
-            }));
-          } else if (event.type === 'text_delta') {
+          if (event.type === 'text_delta') {
             finalReplyText += event.delta;
-            updateAssistant((m) => ({
-              ...m,
-              content: m.content + event.delta,
-            }));
-          } else if (event.type === 'a2ui_surface') {
-            updateAssistant((m) => ({
-              ...m,
-              surfaces: [...(m.surfaces || []), event.surface],
-            }));
-          } else if (event.type === 'artifact') {
-            updateAssistant((m) => ({
-              ...m,
-              artifacts: [...(m.artifacts || []), event.artifact],
-            }));
-          } else if (event.type === 'sources') {
-            updateAssistant((m) => ({
-              ...m,
-              sources: event.items,
-            }));
-          } else if (event.type === 'skill_installed') {
-            refreshSkills();
-            updateAssistant((m) => ({
-              ...m,
-              installedSkills: [...(m.installedSkills || []), event.skill],
-            }));
-          } else if (event.type === 'suggestions') {
-            updateAssistant((m) => ({
-              ...m,
-              suggestions: event.items,
-            }));
-          } else if (event.type === 'done') {
-            updateAssistant((m) => ({
-              ...m,
-              isStreaming: false,
-              liveStatus: undefined,
-              escalated: event.escalated,
-              activeProvider: event.activeProvider,
-              activeModel: event.activeModel,
-              usage: event.usage,
-              traces: (m.traces || []).map((t) =>
-                t.status === 'running'
-                  ? {
-                      ...t,
-                      label: toCompletedTraceLabel(t.label, t.ok ?? true),
-                      status: 'done',
-                      ok: t.ok ?? true,
-                    }
-                  : t
-              ),
-            }));
-            if (event.usage) {
-              recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
-            }
-          } else if (event.type === 'error') {
-            updateAssistant((m) => ({
-              ...m,
-              isStreaming: false,
-              liveStatus: undefined,
-              error: event.message,
-              traces: (m.traces || []).map((t) =>
-                t.status === 'running'
-                  ? {
-                      ...t,
-                      label: toCompletedTraceLabel(t.label, false),
-                      status: 'error',
-                      ok: false,
-                    }
-                  : t
-              ),
-            }));
           }
+          if (event.type === 'done' && event.usage) {
+            recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
+          }
+
+          updateAssistant((m) =>
+            reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition)
+          );
         }
       }
 
@@ -1829,12 +2525,262 @@ export default function App() {
     }
   };
 
+  const sendCompareMessageToSession = async (session: ChatSession, promptText: string) => {
+    const trimmed = promptText.trim();
+    if (!trimmed || isStreaming) return;
+
+    setBannerError(null);
+
+    const activeAttachments: ChatAttachmentChip[] = [
+      ...(session.workbook
+        ? [
+            {
+              name: session.workbook.fileName,
+              kind: 'excel' as const,
+              detail: `${session.workbook.tables.length} 表`,
+            },
+          ]
+        : []),
+      ...session.documents.map((d) => ({
+        name: d.fileName,
+        kind: 'document' as const,
+        detail: `${d.charCount} 字`,
+      })),
+    ];
+
+    const modelBBase = session.compareConfig?.modelB || settings;
+    const modelBEffective: GatewaySettings = {
+      ...modelBBase,
+      maxSteps: settings.maxSteps,
+      sqlErrorThreshold: settings.sqlErrorThreshold,
+      autoEscalate: settings.autoEscalate,
+    };
+
+    const pairId = `pair_${Date.now()}`;
+    const userMsg: ChatMessage = {
+      id: `u_${Date.now()}`,
+      role: 'user',
+      content: trimmed,
+      createdAt: new Date().toISOString(),
+      attachments: activeAttachments.length > 0 ? activeAttachments : undefined,
+    };
+
+    const makePlaceholder = (side: 'a' | 'b', modelId: string): ChatMessage => ({
+      id: `${side}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+      role: 'assistant',
+      content: '',
+      createdAt: new Date().toISOString(),
+      activeModel: modelId,
+      traces: [],
+      surfaces: [],
+      artifacts: [],
+      sources: [],
+      installedSkills: [],
+      suggestions: [],
+      isStreaming: true,
+    });
+
+    const newPair: CompareTurnPair = {
+      id: pairId,
+      userMessage: userMsg,
+      responseA: makePlaceholder('a', settings.lightweight.modelId),
+      responseB: makePlaceholder('b', modelBEffective.lightweight.modelId),
+    };
+
+    const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
+    const historyWindow = Math.max(2, Math.min(30, sessCtx.historyWindow || 6));
+    const prevPairs = session.comparePairs || [];
+
+    const buildCompareHistory = (side: 'a' | 'b') =>
+      prevPairs
+        .flatMap((p) => {
+          const resp = side === 'a' ? p.responseA : p.responseB;
+          const arr: { role: 'user' | 'assistant'; content: string }[] = [
+            { role: 'user', content: p.userMessage.content },
+          ];
+          if (resp.content.trim()) {
+            arr.push({ role: 'assistant', content: resp.content });
+          }
+          return arr;
+        })
+        .slice(-historyWindow);
+
+    const combinedInstructions = [
+      userMemoryNote.trim() ? `【个人全局记忆】\n${userMemoryNote.trim()}` : '',
+      sessCtx.customInstructions.trim()
+        ? `【当前会话上下文规则】\n${sessCtx.customInstructions.trim()}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+
+    const effectiveContextConfig: SessionContextConfig = {
+      ...sessCtx,
+      customInstructions: combinedInstructions,
+    };
+
+    const targetSessionId = session.id;
+    updateSession(targetSessionId, (s) => ({
+      ...s,
+      comparePairs: [...(s.comparePairs || []), newPair],
+    }));
+
+    setIsStreaming(true);
+
+    const updateSide = (
+      side: 'a' | 'b',
+      updater: (msg: ChatMessage, pair: CompareTurnPair) => { msg: ChatMessage; durationMs?: number }
+    ) => {
+      setSessions((prev) =>
+        prev.map((s) => {
+          if (s.id !== targetSessionId) return s;
+          return {
+            ...s,
+            updatedAt: new Date().toISOString(),
+            comparePairs: (s.comparePairs || []).map((p) => {
+              if (p.id !== pairId) return p;
+              const currentMsg = side === 'a' ? p.responseA : p.responseB;
+              const res = updater(currentMsg, p);
+              if (side === 'a') {
+                return {
+                  ...p,
+                  responseA: res.msg,
+                  durationMsA: res.durationMs ?? p.durationMsA,
+                };
+              }
+              return {
+                ...p,
+                responseB: res.msg,
+                durationMsB: res.durationMs ?? p.durationMsB,
+              };
+            }),
+          };
+        })
+      );
+    };
+
+    const runCompareStream = async (
+      side: 'a' | 'b',
+      endpointSettings: GatewaySettings,
+      historyPayload: { role: 'user' | 'assistant'; content: string }[]
+    ): Promise<string> => {
+      const t0 = performance.now();
+      let replyText = '';
+      try {
+        const res = await fetch('/api/chat/stream', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            workbookId: session.workbook?.workbookId,
+            docIds: session.documents.map((d) => d.docId),
+            prompt: trimmed,
+            history: historyPayload,
+            settings: endpointSettings,
+            contextConfig: effectiveContextConfig,
+          }),
+        });
+
+        if (!res.ok || !res.body) {
+          const errData = await res.json().catch(() => ({}));
+          throw new Error(errData.error || `请求失败 (${res.status})`);
+        }
+
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        while (true) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+
+          const frames = buffer.split('\n\n');
+          buffer = frames.pop() || '';
+
+          for (const frame of frames) {
+            const line = frame
+              .split('\n')
+              .find((l) => l.startsWith('data: '));
+            if (!line) continue;
+
+            let event: StreamEvent;
+            try {
+              event = JSON.parse(line.slice(6)) as StreamEvent;
+            } catch {
+              continue;
+            }
+
+            if (event.type === 'text_delta') {
+              replyText += event.delta;
+            }
+            if (event.type === 'done' && event.usage) {
+              recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
+            }
+
+            const elapsed = Math.round(performance.now() - t0);
+            updateSide(side, (m) => ({
+              msg: reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition),
+              durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
+            }));
+          }
+        }
+
+        const finalElapsed = Math.round(performance.now() - t0);
+        updateSide(side, (m, p) => ({
+          msg: {
+            ...m,
+            isStreaming: false,
+            liveStatus: undefined,
+            traces: (m.traces || []).map((t) =>
+              t.status === 'running'
+                ? {
+                    ...t,
+                    label: toCompletedTraceLabel(t.label, t.ok ?? true),
+                    status: 'done',
+                    ok: t.ok ?? true,
+                  }
+                : t
+            ),
+          },
+          durationMs: (side === 'a' ? p.durationMsA : p.durationMsB) ?? finalElapsed,
+        }));
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '流式处理中断';
+        const finalElapsed = Math.round(performance.now() - t0);
+        updateSide(side, (m) => ({
+          msg: {
+            ...m,
+            isStreaming: false,
+            liveStatus: undefined,
+            error: msg,
+          },
+          durationMs: finalElapsed,
+        }));
+      }
+      return replyText;
+    };
+
+    try {
+      const [replyA] = await Promise.all([
+        runCompareStream('a', settings, buildCompareHistory('a')),
+        runCompareStream('b', modelBEffective, buildCompareHistory('b')),
+      ]);
+      maybeAutoSummarizeTitle(session, trimmed, replyA);
+    } finally {
+      setIsStreaming(false);
+    }
+  };
+
   const handleSendMessage = async (overridePrompt?: string) => {
     if (!activeSession) return;
     const text = (overridePrompt ?? input).trim();
     if (!text || isStreaming) return;
     if (!overridePrompt) setInput('');
-    await sendMessageToSession(activeSession, text);
+    if (activeSession.mode === 'compare') {
+      await sendCompareMessageToSession(activeSession, text);
+    } else {
+      await sendMessageToSession(activeSession, text);
+    }
   };
 
   const handleHandoffToNewSession = (title: string, prompt: string) => {
@@ -1893,6 +2839,10 @@ export default function App() {
           activeSessionId={activeSessionId}
           totalGlobalTokens={usageStats.totalTokens}
           onCreateNewSession={() => createAndActivateNewSession()}
+          onCreateCompareSession={() => {
+            setCompareModalMode('create');
+            setCompareModalOpen(true);
+          }}
           onSelectSession={handleSelectSession}
           onTogglePinSession={handleTogglePin}
           onToggleArchiveSession={handleToggleArchive}
@@ -1970,6 +2920,11 @@ export default function App() {
                 <h1 className="text-sm font-semibold text-slate-900 truncate">
                   {activeSession?.title || '新会话'}
                 </h1>
+                {isCompareSession && (
+                  <span className="px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50/70 text-[11px] font-medium text-indigo-700 shrink-0">
+                    A/B 对比
+                  </span>
+                )}
                 {activeSession && (
                   <button
                     type="button"
@@ -1987,7 +2942,47 @@ export default function App() {
             )}
           </div>
 
-          <div className="flex items-center gap-3 shrink-0">
+          <div className="flex items-center gap-2 shrink-0">
+            {isCompareSession && (
+              <>
+                <div className="hidden md:inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
+                  {(
+                    [
+                      { id: 'split', label: '等宽对比' },
+                      { id: 'focus_a', label: '仅看 A' },
+                      { id: 'focus_b', label: '仅看 B' },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => handleSetCompareLayout(opt.id)}
+                      className={`px-2 py-1 rounded transition-colors font-medium whitespace-nowrap ${
+                        compareLayout === opt.id
+                          ? 'bg-white text-slate-900 shadow-2xs'
+                          : 'text-slate-500 hover:text-slate-900'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCompareModalMode('edit');
+                    setCompareModalOpen(true);
+                  }}
+                  title="查看或修改对比模型组合 B"
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                  <span className="hidden sm:inline">组合 B</span>
+                </button>
+              </>
+            )}
+
             {activeSession?.tokenUsage && activeSession.tokenUsage.totalTokens > 0 && (
               <button
                 type="button"
@@ -2043,8 +3038,277 @@ export default function App() {
           className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6"
           style={{ paddingBottom: `${composerSpacerHeight}px` }}
         >
-          <div className="mx-auto max-w-[900px] space-y-6">
-            {isLoadingSample && messages.length === 0 ? (
+          <div
+            className={`mx-auto space-y-6 ${
+              isCompareSession && compareLayout === 'split'
+                ? 'max-w-[1440px]'
+                : 'max-w-[900px]'
+            }`}
+          >
+            {isCompareSession ? (
+              <>
+                {compareLayout !== 'split' && (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">
+                    <span>
+                      当前已折叠{' '}
+                      <strong>{compareLayout === 'focus_a' ? '组合 B' : '组合 A'}</strong>
+                      ，正在全宽聚焦查看{' '}
+                      <strong>{compareLayout === 'focus_a' ? '组合 A' : '组合 B'}</strong>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => handleSetCompareLayout('split')}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-800 font-medium hover:bg-slate-100 transition-colors"
+                    >
+                      <Columns2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>恢复 A/B 等宽并排</span>
+                    </button>
+                  </div>
+                )}
+
+                {comparePairs.length === 0 ? (
+                  <div className="py-8 sm:py-12 space-y-6">
+                    <div className="space-y-2.5 max-w-3xl">
+                      <h2
+                        className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 font-display"
+                        style={{ textWrap: 'balance' }}
+                      >
+                        A/B 模型组合对比沙箱
+                      </h2>
+                      <p className="text-sm text-slate-600 leading-relaxed">
+                        共享下方同一个输入框与文件上下文，并发请求组合 A 与组合 B，实时对比回答质量、推理速度、图表样式与准确性（Thinking 策略已自动与 A 同步）。
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-blue-700">
+                            组合 A（系统默认基准）
+                          </span>
+                          <span className="text-[11px] text-slate-400">
+                            Thinking: Minimal/Low · High
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-600 space-y-1">
+                          <div>
+                            轻量路由：
+                            <code className="font-mono text-slate-900">
+                              {settings.lightweight.provider} / {settings.lightweight.modelId}
+                            </code>
+                          </div>
+                          <div>
+                            升级兜底：
+                            <code className="font-mono text-slate-900">
+                              {settings.escalation.provider} / {settings.escalation.modelId}
+                            </code>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-4 space-y-2">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs font-semibold text-indigo-700">
+                            组合 B（当前对比组合）
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setCompareModalMode('edit');
+                              setCompareModalOpen(true);
+                            }}
+                            className="text-[11px] font-medium text-indigo-700 hover:underline"
+                          >
+                            修改 B 配置
+                          </button>
+                        </div>
+                        <div className="text-xs text-slate-600 space-y-1">
+                          <div>
+                            轻量路由：
+                            <code className="font-mono text-slate-900">
+                              {compareModelB.lightweight.provider} / {compareModelB.lightweight.modelId}
+                            </code>
+                          </div>
+                          <div>
+                            升级兜底：
+                            <code className="font-mono text-slate-900">
+                              {compareModelB.escalation.provider} / {compareModelB.escalation.modelId}
+                            </code>
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      {[
+                        {
+                          title: '结构化分析与复杂推理对比',
+                          prompt:
+                            '请针对「企业内部落地多 Agent 智能办公桌面」写一份架构选型对比方案，包含核心风险矩阵和 Mermaid 流程图。',
+                        },
+                        {
+                          title: '交互式 HTML 生成风格与质量对比',
+                          prompt:
+                            '帮我创建一个交互式 HTML 团队项目预算与工时投入计算器页面，支持滑块调节人数并实时展示图表分布。',
+                        },
+                      ].map((item, idx) => (
+                        <button
+                          key={idx}
+                          type="button"
+                          onClick={() => handleSendMessage(item.prompt)}
+                          className="text-left p-4 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/60 transition-colors group"
+                        >
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-xs font-semibold text-slate-900">
+                              {item.title}
+                            </span>
+                            <ArrowRight
+                              className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition-colors"
+                              strokeWidth={1.5}
+                            />
+                          </div>
+                          <p className="mt-1 text-xs text-slate-500 line-clamp-2">{item.prompt}</p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                ) : (
+                  comparePairs.map((pair) => {
+                    const renderColumn = (
+                      side: 'a' | 'b',
+                      msg: ChatMessage,
+                      durationMs: number | undefined,
+                      endpointSettings: GatewaySettings
+                    ) => {
+                      const isSideA = side === 'a';
+                      const otherFocus = isSideA ? 'focus_b' : 'focus_a';
+                      return (
+                        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden min-w-0">
+                          <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <span
+                                className={`px-2 py-0.5 rounded text-[11px] font-semibold shrink-0 ${
+                                  isSideA
+                                    ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                    : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+                                }`}
+                              >
+                                {isSideA ? '组合 A' : '组合 B'}
+                              </span>
+                              <span className="font-mono text-xs text-slate-700 truncate">
+                                {msg.activeModel || endpointSettings.lightweight.modelId}
+                              </span>
+                            </div>
+
+                            <div className="flex items-center gap-2.5 text-[11px] text-slate-500 shrink-0 tabular-nums">
+                              {durationMs !== undefined && (
+                                <span className="inline-flex items-center gap-1 font-mono">
+                                  <Clock className="w-3 h-3 text-slate-400" strokeWidth={1.5} />
+                                  {(durationMs / 1000).toFixed(2)}s
+                                </span>
+                              )}
+                              {msg.usage && msg.usage.totalTokens > 0 && (
+                                <span className="font-mono">
+                                  {msg.usage.totalTokens.toLocaleString('zh-CN')} tok
+                                </span>
+                              )}
+                              {compareLayout === 'split' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetCompareLayout(otherFocus)}
+                                  title={`折叠${isSideA ? '组合 A' : '组合 B'}`}
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                                >
+                                  <Minimize2 className="w-3 h-3" strokeWidth={1.5} />
+                                  <span>折叠</span>
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => handleSetCompareLayout('split')}
+                                  title="恢复 A/B 等宽对比"
+                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                                >
+                                  <Columns2 className="w-3 h-3" strokeWidth={1.5} />
+                                  <span>等宽</span>
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          <div className="p-4">
+                            <AssistantMessageView
+                              message={msg}
+                              fontSize={chatFontSize}
+                              isStreaming={isStreaming}
+                              fallbackModelId={endpointSettings.lightweight.modelId}
+                              onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
+                              onOpenSkillsSettings={() => openUnifiedSettings('skills')}
+                              onOpenDagSettings={() => openUnifiedSettings('dag')}
+                              onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
+                            />
+                          </div>
+                        </div>
+                      );
+                    };
+
+                    return (
+                      <div key={pair.id} className="space-y-3">
+                        <div className="flex justify-end">
+                          <div className="max-w-[82%] space-y-1.5">
+                            {pair.userMessage.attachments && pair.userMessage.attachments.length > 0 && (
+                              <div className="flex flex-wrap justify-end gap-2 text-[11px] text-slate-500">
+                                {pair.userMessage.attachments.map((att, idx) => (
+                                  <span key={idx} className="inline-flex items-center gap-1">
+                                    {att.kind === 'excel' ? (
+                                      <FileSpreadsheet
+                                        className="w-3 h-3 text-blue-600"
+                                        strokeWidth={1.5}
+                                      />
+                                    ) : (
+                                      <FileText
+                                        className="w-3 h-3 text-slate-500"
+                                        strokeWidth={1.5}
+                                      />
+                                    )}
+                                    <span>{att.name}</span>
+                                  </span>
+                                ))}
+                              </div>
+                            )}
+                            <div
+                              className={`rounded-2xl bg-[#EEF3FB] border border-blue-100/80 px-4 py-2.5 ${CHAT_FONT_SCALE[chatFontSize].body} text-slate-900 leading-relaxed whitespace-pre-wrap`}
+                            >
+                              {pair.userMessage.content}
+                            </div>
+                          </div>
+                        </div>
+
+                        {compareLayout === 'split' ? (
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
+                            {renderColumn('a', pair.responseA, pair.durationMsA, settings)}
+                            {renderColumn('b', pair.responseB, pair.durationMsB, compareModelB)}
+                          </div>
+                        ) : compareLayout === 'focus_a' ? (
+                          <div>{renderColumn('a', pair.responseA, pair.durationMsA, settings)}</div>
+                        ) : (
+                          <div>{renderColumn('b', pair.responseB, pair.durationMsB, compareModelB)}</div>
+                        )}
+
+                        <CompareTasteFeedbackBar
+                          pair={pair}
+                          modelAName={settings.lightweight.modelId}
+                          modelBName={compareModelB.lightweight.modelId}
+                          settings={settings}
+                          onSuccess={refreshCognition}
+                          onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
+                        />
+                      </div>
+                    );
+                  })
+                )}
+              </>
+            ) : isLoadingSample && messages.length === 0 ? (
               <div className="py-20 flex items-center justify-center gap-2.5 text-sm text-slate-500">
                 <Loader2 className="w-4 h-4 animate-spin text-blue-600" strokeWidth={1.5} />
                 <span>正在载入该会话的多表分析环境...</span>
@@ -2161,154 +3425,64 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              messages.map((msg) => (
-                <div key={msg.id} className="space-y-2">
-                  {msg.role === 'user' ? (
-                    <div className="flex justify-end">
-                      <div className="max-w-[82%] space-y-1.5">
-                        {msg.attachments && msg.attachments.length > 0 && (
-                          <div className="flex flex-wrap justify-end gap-2 text-[11px] text-slate-500">
-                            {msg.attachments.map((att, idx) => (
-                              <span key={idx} className="inline-flex items-center gap-1">
-                                {att.kind === 'excel' ? (
-                                  <FileSpreadsheet
-                                    className="w-3 h-3 text-blue-600"
-                                    strokeWidth={1.5}
-                                  />
-                                ) : (
-                                  <FileText
-                                    className="w-3 h-3 text-slate-500"
-                                    strokeWidth={1.5}
-                                  />
-                                )}
-                                <span>{att.name}</span>
-                              </span>
-                            ))}
+              messages.map((msg, msgIdx) => {
+                const previousUserPrompt =
+                  msg.role === 'assistant'
+                    ? [...messages.slice(0, msgIdx)]
+                        .reverse()
+                        .find((prev) => prev.role === 'user')?.content
+                    : undefined;
+                return (
+                  <div key={msg.id} className="space-y-2">
+                    {msg.role === 'user' ? (
+                      <div className="flex justify-end">
+                        <div className="max-w-[82%] space-y-1.5">
+                          {msg.attachments && msg.attachments.length > 0 && (
+                            <div className="flex flex-wrap justify-end gap-2 text-[11px] text-slate-500">
+                              {msg.attachments.map((att, idx) => (
+                                <span key={idx} className="inline-flex items-center gap-1">
+                                  {att.kind === 'excel' ? (
+                                    <FileSpreadsheet
+                                      className="w-3 h-3 text-blue-600"
+                                      strokeWidth={1.5}
+                                    />
+                                  ) : (
+                                    <FileText
+                                      className="w-3 h-3 text-slate-500"
+                                      strokeWidth={1.5}
+                                    />
+                                  )}
+                                  <span>{att.name}</span>
+                                </span>
+                              ))}
+                            </div>
+                          )}
+                          <div
+                            className={`rounded-2xl bg-[#EEF3FB] border border-blue-100/80 px-4 py-2.5 ${CHAT_FONT_SCALE[chatFontSize].body} text-slate-900 leading-relaxed whitespace-pre-wrap`}
+                          >
+                            {msg.content}
                           </div>
-                        )}
-                        <div
-                          className={`rounded-2xl bg-[#EEF3FB] border border-blue-100/80 px-4 py-2.5 ${CHAT_FONT_SCALE[chatFontSize].body} text-slate-900 leading-relaxed whitespace-pre-wrap`}
-                        >
-                          {msg.content}
                         </div>
                       </div>
-                    </div>
-                  ) : (
-                    <div className="py-1">
-                      <TraceAccordion message={msg} />
-
-                      {msg.escalated && (
-                        <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800">
-                          <ShieldAlert className="w-4 h-4 shrink-0" strokeWidth={1.5} />
-                          <span>
-                            轻量模型触发熔断策略，已由强推理模型{' '}
-                            <code className="font-mono font-semibold">{msg.activeModel}</code>{' '}
-                            读取交接包接管完成。
-                          </span>
-                        </div>
-                      )}
-
-                      {msg.installedSkills && msg.installedSkills.length > 0 && (
-                        <div className="mb-3 rounded-lg border border-emerald-200 bg-emerald-50/60 px-3.5 py-2.5 text-xs text-emerald-900 flex items-center justify-between gap-3">
-                          <div className="flex items-center gap-2 min-w-0">
-                            <Blocks
-                              className="w-4 h-4 text-emerald-600 shrink-0"
-                              strokeWidth={1.5}
-                            />
-                            <span className="truncate">
-                              技能库已更新：
-                              <strong className="font-semibold">
-                                {msg.installedSkills.map((s) => s.name).join('、')}
-                              </strong>
-                            </span>
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() => openUnifiedSettings('skills')}
-                            className="text-emerald-700 hover:underline font-medium shrink-0"
-                          >
-                            在设置·技能中心查看
-                          </button>
-                        </div>
-                      )}
-
-                      {msg.isStreaming &&
-                        !msg.content &&
-                        (msg.surfaces?.length || 0) === 0 &&
-                        (msg.artifacts?.length || 0) === 0 && (
-                          <div className="flex items-center gap-2.5 py-2 text-xs text-slate-500">
-                            <Loader2
-                              className="w-4 h-4 animate-spin text-blue-600"
-                              strokeWidth={1.5}
-                            />
-                            <span>
-                              {msg.liveStatus ||
-                                `正在路由（${msg.activeModel || settings.lightweight.modelId}）`}
-                              ...
-                            </span>
-                          </div>
-                        )}
-
-                      <InlineMessageBody
-                        message={msg}
-                        fontSize={chatFontSize}
-                        onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
-                      />
-
-                      {msg.artifacts && msg.artifacts.length > 0 && (
-                        <div className="mt-3 space-y-2">
-                          {msg.artifacts.map((art) => (
-                            <ArtifactCard key={art.artifactId} artifact={art} />
-                          ))}
-                        </div>
-                      )}
-
-                      {msg.sources && msg.sources.length > 0 && (
-                        <div className="mt-4 pt-3 border-t border-slate-100 space-y-1.5">
-                          <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-500">
-                            <Globe className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
-                            <span>联网检索参考来源</span>
-                          </div>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                            {msg.sources.map((src, idx) => (
-                              <a
-                                key={idx}
-                                href={src.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50/50 hover:bg-blue-50/50 hover:border-blue-300 text-xs text-slate-700 hover:text-blue-700 transition-colors"
-                              >
-                                <span className="truncate">{src.title}</span>
-                                <ExternalLink
-                                  className="w-3 h-3 shrink-0 text-slate-400"
-                                  strokeWidth={1.5}
-                                />
-                              </a>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-
-                      {msg.error && (
-                        <div className="mt-3 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800 flex items-start gap-2">
-                          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
-                          <span>{msg.error}</span>
-                        </div>
-                      )}
-
-                      {!msg.isStreaming && msg.suggestions && msg.suggestions.length > 0 && (
-                        <div className="mt-3 flex items-center gap-2">
-                          <SuggestionDropdownButton
-                            suggestions={msg.suggestions}
-                            disabled={isStreaming}
-                            onSelect={(sug) => handleSendMessage(sug)}
-                          />
-                        </div>
-                      )}
-                    </div>
-                  )}
-                </div>
-              ))
+                    ) : (
+                      <div className="py-1">
+                        <AssistantMessageView
+                          message={msg}
+                          fontSize={chatFontSize}
+                          isStreaming={isStreaming}
+                          fallbackModelId={settings.lightweight.modelId}
+                          previousUserPrompt={previousUserPrompt}
+                          onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
+                          onOpenSkillsSettings={() => openUnifiedSettings('skills')}
+                          onOpenDagSettings={() => openUnifiedSettings('dag')}
+                          onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
+                          onExtractMemory={handleExtractMemoryFromTurn}
+                        />
+                      </div>
+                    )}
+                  </div>
+                );
+              })
             )}
             <div ref={messagesEndRef} />
           </div>
@@ -2466,11 +3640,20 @@ export default function App() {
 
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 px-1 gap-3">
               <span className="truncate">
-                轻量路由: <code className="font-mono">{settings.lightweight.modelId}</code> · 升级兜底:{' '}
-                <code className="font-mono">{settings.escalation.modelId}</code>
+                {isCompareSession ? (
+                  <>
+                    A: <code className="font-mono">{settings.lightweight.modelId}</code> · B:{' '}
+                    <code className="font-mono">{compareModelB.lightweight.modelId}</code> · Thinking 沿用 A
+                  </>
+                ) : (
+                  <>
+                    轻量路由: <code className="font-mono">{settings.lightweight.modelId}</code> · 升级兜底:{' '}
+                    <code className="font-mono">{settings.escalation.modelId}</code>
+                  </>
+                )}
               </span>
               <div className="flex items-center gap-3 shrink-0">
-                {messages.length >= 2 && (
+                {!isCompareSession && messages.length >= 2 && (
                   <button
                     type="button"
                     disabled={isStreaming}
@@ -2547,20 +3730,65 @@ export default function App() {
         onQuickPrompt={(p) => handleSendMessage(p)}
       />
 
-      {/* Unified Settings Modal (Gateway · Skills · Tools) */}
+      {/* Unified Settings Modal (Gateway · Keys · DAG · Skills · Tools · Cognition) */}
       <UnifiedSettingsModal
         open={settingsModalOpen}
         initialTab={settingsInitialTab}
         settings={settings}
         providers={providers}
+        keys={keyStatuses}
+        dags={dags}
+        conflictPolicy={conflictPolicy}
         skills={skills}
         templates={skillTemplates}
         tools={tools}
+        cognition={cognition}
         onClose={() => setSettingsModalOpen(false)}
         onSaveSettings={handleSaveSettings}
+        onKeysUpdated={(nextProviders, nextKeys) => {
+          setProviders(nextProviders);
+          setKeyStatuses(nextKeys);
+        }}
+        onChangeConflictPolicy={handleChangeConflictPolicy}
+        onRefreshDags={refreshDags}
         onRefreshSkills={refreshSkills}
         onRefreshTools={refreshTools}
+        onRefreshCognition={refreshCognition}
         onHandoffToNewSession={handleHandoffToNewSession}
+      />
+
+      {/* Compare Session Model B Configuration Modal */}
+      <CompareConfigModal
+        open={compareModalOpen}
+        mode={compareModalMode}
+        modelA={settings}
+        initialModelB={
+          compareModalMode === 'edit' ? activeSession?.compareConfig?.modelB : undefined
+        }
+        providers={providers}
+        onClose={() => setCompareModalOpen(false)}
+        onJumpToKeys={() => {
+          setCompareModalOpen(false);
+          openUnifiedSettings('keys');
+        }}
+        onConfirm={(nextModelB, customTitle) => {
+          setCompareModalOpen(false);
+          if (compareModalMode === 'create') {
+            createAndActivateCompareSession(nextModelB, customTitle);
+          } else if (activeSession && activeSession.mode === 'compare') {
+            updateSession(
+              activeSession.id,
+              (s) => ({
+                ...s,
+                compareConfig: {
+                  modelB: nextModelB,
+                  layout: s.compareConfig?.layout || 'split',
+                },
+              }),
+              false
+            );
+          }
+        }}
       />
 
       {/* User Profile & Token Usage Modal */}
@@ -2570,10 +3798,20 @@ export default function App() {
         currentSessionUsage={activeSession?.tokenUsage}
         userMemoryNote={userMemoryNote}
         chatFontSize={chatFontSize}
+        cognitionSummary={{
+          activeMemories: cognition.memories.filter((m) => m.status === 'active').length,
+          disputedMemories: cognition.memories.filter((m) => m.status === 'disputed').length,
+          pendingProposals: cognition.proposals.filter((p) => p.status === 'pending').length,
+          activeTaste: cognition.tasteRules.filter((r) => r.enabled).length,
+        }}
         onClose={() => setUserModalOpen(false)}
         onSaveMemoryNote={handleSaveUserMemory}
         onChangeChatFontSize={handleChangeChatFontSize}
         onResetUsage={() => setUsageStats(EMPTY_USAGE_STATS)}
+        onOpenCognitionCenter={() => {
+          setUserModalOpen(false);
+          openUnifiedSettings('cognition');
+        }}
       />
     </div>
   );

@@ -10,9 +10,15 @@ import {
   type SkillToolId,
   type ToolDefinition,
 } from '../src/shared/types.ts';
-import { invokeGatewayModel, runGroundedWebSearch } from './gateway.ts';
+import { invokeGatewayModel, isTavilyConfigured, runTavilyWebSearch } from './gateway.ts';
+import {
+  dedupeTriggers,
+  findConflictMatch,
+  getWorkspaceGovernancePrefs,
+} from './governance.ts';
 
 const CUSTOM_SKILLS_FILE = path.resolve(process.cwd(), '.sheetflow_custom_skills.json');
+const CUSTOM_TOOLS_FILE = path.resolve(process.cwd(), '.agentpod_custom_tools.json');
 
 const BUILT_IN_SKILLS: SkillDefinition[] = [
   {
@@ -52,14 +58,20 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
     id: 'doc-context-reader',
     name: '多格式文档深度解析与交叉问答',
     description:
-      '读取已上传的 TXT、Markdown、Word (.docx) 与 PowerPoint (.pptx) 文本上下文，进行结构化提炼、对比与问答。',
+      '对 TXT、Markdown、Word (.docx) 与 PowerPoint (.pptx) 进行多文档精读、交叉比对（含文档与 Excel 核验）、结构化可视化提炼与溯源问答。',
     workflow: 'document_qa',
-    triggers: ['文档', 'docx', 'pptx', 'txt', 'md', 'ppt', 'word', '合同', '纪要', '材料', '提取'],
+    triggers: ['文档', 'docx', 'pptx', 'txt', 'md', 'ppt', 'word', '合同', '纪要', '材料', '提取', '比对', '交叉'],
     instructions: [
-      '1. 严格依据上下文中注入的已解析文档内容作答，明确指出出处文件名或幻灯片/章节段落。',
-      '2. 如用户需要把文档内容重排为报告、思维导图或新文件，可联动 mermaid 或 create_artifact 工具导出。',
+      '1. 严格依据上下文注入的文档内容作答，每个核心结论必须精确标注出处（如 `（出自《文件名》第X节/第X页）`）。若当前仅注入按相关性检索的片段导致信息未覆盖，须如实说明缺失范围，严禁臆测补全。',
+      '2. 多维度交叉分析：',
+      '   - 多份文档对比或文档与 Excel 数据交叉核验时，必须输出 Markdown 对比矩阵表，明确标出 `[一致]`、`[差异]`、`[待补充]`。',
+      '   - 合同/方案/纪要类文本按「核心结论摘要 -> 关键条款与责任主体 -> 风险等级(高/中/低) -> P0/P1 行动清单（含 `- [ ]` 勾选框）」组织。',
+      '3. 丰富化表现形式（按内容特征自主组合）：',
+      '   - 流程、组织架构、知识脉络类问题：内嵌 ```mermaid 流程图或思维导图（节点文案简洁）。',
+      '   - 文档内提取出定量指标、预算拆分、阶段占比或时间线里程碑时：直接内嵌 ```kpi、```chart（如 bar/pie/funnel/line）或 ```insight 代码块（或调用 emit_report_ui）把枯燥数字变成清晰图表，重要综合结论使用全宽 insight。',
+      '4. 若用户明确希望归档、分享或沉淀这份精读/对比报告，可同步调用 create_artifact 导出高质量 .md 或 .docx。',
     ].join('\n'),
-    tools: ['create_artifact'],
+    tools: ['create_artifact', 'emit_report_ui'],
     builtIn: true,
     enabled: true,
     sourceLabel: '系统内置',
@@ -86,13 +98,19 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
     id: 'artifact-md-html',
     name: 'Markdown 与交互式 HTML 生成器',
     description:
-      '创建结构化 Markdown 文档（支持预览与 .md 下载）或自包含单文件交互式 HTML 应用（支持沙箱实时预览与 .html 下载）。',
+      '生成内容充实、结构立体的专业 Markdown 文档（含目录、表格、Mermaid 架构图与清单），或自包含交互式单文件 HTML5 应用（含实时控件、动态图表与数据导出）。',
     workflow: 'artifact_creation',
-    triggers: ['markdown', 'md文档', '生成md', 'html', '网页', '单页', '计算器', '页面', '导出md'],
+    triggers: ['markdown', 'md文档', '生成md', 'html', '网页', '单页', '计算器', '页面', '导出md', '看板', '工具页'],
     instructions: [
-      '1. 当用户要求创建/生成 Markdown 文档或 HTML 页面时，必须调用 create_artifact 工具（format 为 "markdown" 或 "html"）。',
-      '2. 创建 HTML 时输出完整自包含的现代 HTML5（内联 Tailwind CDN 或精简样式 + 原生 JS 交互），确保打开即用且视觉克制清晰。',
-      '3. 调用完 create_artifact 后，简明说明文件亮点并提醒用户可在卡片中直接预览与下载。',
+      '1. 必须调用 create_artifact 工具（format 为 "markdown" 或 "html"），严禁只把大段源码直接贴在对话文本里。',
+      '2. 生成 Markdown (.md) 文档的充实度规范：',
+      '   - 采用专业排版骨架：文档标题与元信息栏（日期/版本/适用范围）-> `> 核心摘要` 引用块 -> 递进式 `##` / `###` 章节 -> 至少 1 张结构化 Markdown 对比/参数表 -> 至少 1 段内嵌 ```mermaid 流程图或架构图 -> 可执行 `- [ ]` 行动检查清单。',
+      '   - 内容必须结合上下文事实或具体工程/业务示例展开，禁止只写空洞提纲。',
+      '3. 生成交互式 HTML (.html) 应用的高品质规范：',
+      '   - 输出完整自包含单文件 HTML5（零外部失效依赖，内置精细现代 CSS 变量与响应式栅格布局 + `@media print` 打印适配），视觉遵循克制、高辨识度浅色/编辑级工作台风格，禁止卡通 Emoji。',
+      '   - 必须提供真实可用、立即可点的交互功能：按主题配备参数滑块/实时输入框/多维筛选器/标签页切换或可排序明细表，驱动关键 KPI 数值与动态 SVG/Canvas 图表实时联动重绘。',
+      '   - 提供实用的「一键复制结果」或「导出 CSV / JSON」辅助按钮；严禁出现 `TODO`、`示例占位` 或无效死按钮。',
+      '4. 调用 create_artifact 完成后，正文中仅用 3-4 条精炼要点概括结构亮点与交互功能，并提示在上方产物卡片直接预览或下载。',
     ].join('\n'),
     tools: ['create_artifact'],
     builtIn: true,
@@ -205,9 +223,9 @@ const BUILT_IN_TOOLS: Omit<ToolDefinition, 'enabled'>[] = [
   },
   {
     id: 'web_search',
-    name: '实时联网搜索与来源溯源',
+    name: 'Tavily 实时联网搜索与轻量摘要',
     category: '网络检索',
-    description: '调用实时搜索引擎检索新闻资讯、技术动态与公开事实，返回摘要及可验证链接。',
+    description: '调用 Tavily Search API 实时检索新闻资讯、技术动态与公开事实，并由系统配置的轻量模型自动撰写带来源编号的摘要。',
     parametersSummary: 'query: string, purpose?: string',
     builtIn: true,
     testPromptHint: '请使用 web_search 搜索今日 AI Agent 与大模型领域的最新新闻并附上来源链接。',
@@ -248,15 +266,102 @@ const BUILT_IN_TOOLS: Omit<ToolDefinition, 'enabled'>[] = [
     builtIn: true,
     testPromptHint: '查看我当前已安装的技能，并帮我优化其中一个技能的触发词与输出结构指令。',
   },
+  {
+    id: 'create_dag',
+    name: '创建多阶段 DAG 工作流状态机',
+    category: '工作流编排',
+    description:
+      '在会话中自主设计包含 Planner、SectionWriter、BudgetTracker、Reviewer 等节点的可执行 DAG 状态机，并持久化复用（自动遵循防重策略）。',
+    parametersSummary: 'name, description, triggers[], defaultWordBudget?, nodes[] | goalDescription',
+    builtIn: true,
+    testPromptHint: '帮我创建一个「先规划大纲与2000字区间、再分节生成、统计字数并由强模型统稿去重」的 DAG 状态机并运行一次。',
+  },
+  {
+    id: 'update_dag',
+    name: '调整与更新已有 DAG 工作流',
+    category: '工作流编排',
+    description:
+      '在对话或设置中修改现有 DAG 的节点提示词、模型层级（lightweight/escalation）、字数预算或触发关键词，内置 DAG 自动保留可恢复默认状态。',
+    parametersSummary: 'dagId, name?, description?, triggers?, defaultWordBudget?, nodes?',
+    builtIn: true,
+    testPromptHint: '查看当前已有 DAG，并调整长文分步写作状态机的默认字数预算为 2200~3000 字。',
+  },
+  {
+    id: 'save_memory',
+    name: '沉淀长期结构化记忆',
+    category: '认知与记忆',
+    description:
+      '将对话中确认的业务口径、长期事实或输出偏好写入结构化 L2 记忆库，自动执行防重合并与冲突标记（disputed）。',
+    parametersSummary: 'key, content, category?, scope?',
+    builtIn: true,
+    testPromptHint: '请记住这条口径：我们公司的财年从每年 4 月 1 日开始计算，所有季度分析请按财年Q1-Q4划分。',
+  },
+  {
+    id: 'propose_soul_update',
+    name: '发起 Soul 宪章变更提案',
+    category: '认知与记忆',
+    description:
+      '当需要调整 Agent 核心协作原则或硬性边界时，生成待人工审批的提案（绝不静默篡改 Soul）。',
+    parametersSummary: 'title, rationale, addPrinciple?, addBoundary?, identity?',
+    builtIn: true,
+    testPromptHint: '请发起一条 Soul 提案：以后每次输出技术方案时，必须附带「回滚与止损预案」小节。',
+  },
 ];
 
-const toolToggleState = new Map<SkillToolId, boolean>();
+interface ToolOverrideRecord {
+  id: SkillToolId;
+  name?: string;
+  description?: string;
+  parametersSummary?: string;
+  testPromptHint?: string;
+  enabled?: boolean;
+}
+
+let toolOverridesCache: Record<string, ToolOverrideRecord> | null = null;
+
+function loadToolOverrides(): Record<string, ToolOverrideRecord> {
+  if (toolOverridesCache) return toolOverridesCache;
+  try {
+    if (fs.existsSync(CUSTOM_TOOLS_FILE)) {
+      const parsed = JSON.parse(fs.readFileSync(CUSTOM_TOOLS_FILE, 'utf8'));
+      if (parsed && typeof parsed === 'object') {
+        toolOverridesCache = parsed as Record<string, ToolOverrideRecord>;
+        return toolOverridesCache;
+      }
+    }
+  } catch {
+    // Ignore corrupt file
+  }
+  toolOverridesCache = {};
+  return toolOverridesCache;
+}
+
+function saveToolOverrides(map: Record<string, ToolOverrideRecord>) {
+  toolOverridesCache = map;
+  try {
+    fs.writeFileSync(CUSTOM_TOOLS_FILE, JSON.stringify(map, null, 2), 'utf8');
+  } catch {
+    // Best-effort persistence
+  }
+}
 
 export function listAllTools(): ToolDefinition[] {
-  return BUILT_IN_TOOLS.map((t) => ({
-    ...t,
-    enabled: toolToggleState.get(t.id) ?? true,
-  }));
+  const overrides = loadToolOverrides();
+  return BUILT_IN_TOOLS.map((t) => {
+    const ov = overrides[t.id];
+    const hasCustomText = Boolean(
+      ov && (ov.name || ov.description || ov.parametersSummary || ov.testPromptHint)
+    );
+    return {
+      ...t,
+      name: ov?.name?.trim() || t.name,
+      description: ov?.description?.trim() || t.description,
+      parametersSummary: ov?.parametersSummary?.trim() || t.parametersSummary,
+      testPromptHint: ov?.testPromptHint?.trim() || t.testPromptHint,
+      enabled: ov?.enabled ?? true,
+      overriddenBuiltIn: hasCustomText || undefined,
+    };
+  });
 }
 
 export function getEnabledToolIds(): Set<SkillToolId> {
@@ -266,8 +371,57 @@ export function getEnabledToolIds(): Set<SkillToolId> {
 export function toggleToolEnabled(toolId: SkillToolId, enabled: boolean): ToolDefinition | null {
   const meta = BUILT_IN_TOOLS.find((t) => t.id === toolId);
   if (!meta) return null;
-  toolToggleState.set(toolId, enabled);
-  return { ...meta, enabled };
+  const overrides = loadToolOverrides();
+  overrides[toolId] = {
+    ...(overrides[toolId] || { id: toolId }),
+    enabled,
+  };
+  saveToolOverrides(overrides);
+  return listAllTools().find((t) => t.id === toolId) || null;
+}
+
+export function updateExistingTool(
+  toolId: SkillToolId,
+  patch: {
+    name?: string;
+    description?: string;
+    parametersSummary?: string;
+    testPromptHint?: string;
+    enabled?: boolean;
+  }
+): ToolDefinition | null {
+  const meta = BUILT_IN_TOOLS.find((t) => t.id === toolId);
+  if (!meta) return null;
+  const overrides = loadToolOverrides();
+  const prev = overrides[toolId] || { id: toolId };
+  overrides[toolId] = {
+    id: toolId,
+    name: patch.name !== undefined ? patch.name.trim() || meta.name : prev.name,
+    description:
+      patch.description !== undefined ? patch.description.trim() || meta.description : prev.description,
+    parametersSummary:
+      patch.parametersSummary !== undefined
+        ? patch.parametersSummary.trim() || meta.parametersSummary
+        : prev.parametersSummary,
+    testPromptHint:
+      patch.testPromptHint !== undefined
+        ? patch.testPromptHint.trim() || meta.testPromptHint
+        : prev.testPromptHint,
+    enabled: patch.enabled !== undefined ? patch.enabled : prev.enabled,
+  };
+  saveToolOverrides(overrides);
+  return listAllTools().find((t) => t.id === toolId) || null;
+}
+
+export function resetToolOverride(toolId: SkillToolId): ToolDefinition | null {
+  const meta = BUILT_IN_TOOLS.find((t) => t.id === toolId);
+  if (!meta) return null;
+  const overrides = loadToolOverrides();
+  if (overrides[toolId]) {
+    delete overrides[toolId];
+    saveToolOverrides(overrides);
+  }
+  return listAllTools().find((t) => t.id === toolId) || null;
 }
 
 const VALID_TOOLS: SkillToolId[] = [
@@ -278,6 +432,10 @@ const VALID_TOOLS: SkillToolId[] = [
   'install_skill',
   'import_skills_sh',
   'update_skill',
+  'create_dag',
+  'update_dag',
+  'save_memory',
+  'propose_soul_update',
 ];
 
 let customSkillsCache: SkillDefinition[] | null = null;
@@ -352,6 +510,9 @@ export function installCustomSkill(input: {
   sourceLabel?: string;
 }): SkillDefinition {
   const customs = loadCustomSkills();
+  const allSkills = listAllSkills();
+  const policy = getWorkspaceGovernancePrefs().conflictPolicy;
+
   const safeIdBase =
     (input.id || input.name)
       .toLowerCase()
@@ -359,32 +520,78 @@ export function installCustomSkill(input: {
       .replace(/^-+|-+$/g, '')
       .slice(0, 48) || `skill-${Date.now()}`;
 
-  const existingIdx = customs.findIndex((s) => s.id === safeIdBase || s.name === input.name);
+  const cleanTriggers = dedupeTriggers(input.triggers || []);
   const validTools: SkillToolId[] = (input.tools || ['create_artifact']).filter((t): t is SkillToolId =>
     VALID_TOOLS.includes(t)
   );
 
-  const skill: SkillDefinition = {
-    id: existingIdx >= 0 ? customs[existingIdx].id : safeIdBase,
-    name: input.name.trim(),
+  const conflict = findConflictMatch(
+    { id: safeIdBase, name: input.name.trim(), triggers: cleanTriggers },
+    allSkills
+  );
+
+  if (conflict && policy === 'block') {
+    const reasonText =
+      conflict.reason === 'same_id'
+        ? 'ID 相同'
+        : conflict.reason === 'same_name'
+          ? '名称高度相似/相同'
+          : `触发词高度重叠 (${conflict.overlapTriggers.join(', ')})`;
+    throw new Error(
+      `防重策略（冲突拦截）已阻止重复注册：新技能与现有技能「${conflict.item.name}」(id: ${conflict.item.id}) 存在${reasonText}。请调用 update_skill 更新已有技能，或在设置中切换为「覆盖替换」。`
+    );
+  }
+
+  let finalId = safeIdBase;
+  let finalName = input.name.trim();
+  let finalTriggers = cleanTriggers;
+  let isOverriddenBuiltIn = false;
+
+  if (conflict && policy === 'replace') {
+    finalId = conflict.item.id;
+    finalTriggers = dedupeTriggers([...conflict.item.triggers, ...cleanTriggers]);
+    isOverriddenBuiltIn = BUILT_IN_SKILLS.some((b) => b.id === finalId);
+  } else if (conflict && policy === 'create_copy') {
+    const existingIds = new Set(allSkills.map((s) => s.id.toLowerCase()));
+    let suffix = 2;
+    while (existingIds.has(`${safeIdBase}-${suffix}`.toLowerCase())) {
+      suffix++;
+    }
+    finalId = `${safeIdBase}-${suffix}`;
+    finalName = `${finalName} (${suffix})`;
+  }
+
+  const skillEntry: SkillDefinition = {
+    id: finalId,
+    name: finalName,
     description: input.description.trim(),
-    workflow: input.workflow || 'custom_skill',
-    triggers: (input.triggers || []).map((t) => t.trim()).filter(Boolean),
+    workflow: isOverriddenBuiltIn ? conflict!.item.workflow : input.workflow || 'custom_skill',
+    triggers: finalTriggers,
     instructions: input.instructions.trim(),
     tools: validTools.length > 0 ? validTools : ['create_artifact'],
     builtIn: false,
+    overriddenBuiltIn: isOverriddenBuiltIn ? true : undefined,
     enabled: true,
-    sourceLabel: input.sourceLabel || '自主安装',
+    sourceLabel:
+      isOverriddenBuiltIn
+        ? '基于内置覆盖更新'
+        : conflict && policy === 'replace'
+          ? `${input.sourceLabel || '自主安装'}（防重覆盖）`
+          : input.sourceLabel || '自主安装',
     installedAt: new Date().toISOString(),
   };
 
+  const existingIdx = customs.findIndex((s) => s.id === finalId);
   if (existingIdx >= 0) {
-    customs[existingIdx] = skill;
+    customs[existingIdx] = skillEntry;
   } else {
-    customs.push(skill);
+    customs.push(skillEntry);
   }
   saveCustomSkills(customs);
-  return skill;
+
+  return isOverriddenBuiltIn
+    ? { ...skillEntry, builtIn: true, overriddenBuiltIn: true }
+    : skillEntry;
 }
 
 export function updateExistingSkill(
@@ -416,7 +623,7 @@ export function updateExistingSkill(
         ? patch.description.trim()
         : target.description,
     triggers: patch.triggers
-      ? patch.triggers.map((t) => t.trim()).filter(Boolean)
+      ? dedupeTriggers(patch.triggers)
       : target.triggers,
     instructions:
       patch.instructions !== undefined && patch.instructions.trim()
@@ -451,16 +658,24 @@ export function updateExistingSkill(
 export function toggleSkillEnabled(skillId: string, enabled: boolean): SkillDefinition | null {
   const customs = loadCustomSkills();
   const customTarget = customs.find((s) => s.id === skillId);
+  const isBuiltIn = BUILT_IN_SKILLS.some((b) => b.id === skillId);
   if (customTarget) {
     customTarget.enabled = enabled;
     saveCustomSkills(customs);
-    const isBuiltIn = BUILT_IN_SKILLS.some((b) => b.id === skillId);
     return isBuiltIn ? { ...customTarget, builtIn: true, overriddenBuiltIn: true } : customTarget;
   }
   const builtIn = BUILT_IN_SKILLS.find((s) => s.id === skillId);
   if (builtIn) {
     builtInToggleState.set(skillId, enabled);
-    return { ...builtIn, enabled };
+    customs.push({
+      ...builtIn,
+      enabled,
+      builtIn: false,
+      overriddenBuiltIn: true,
+      sourceLabel: '基于内置微调',
+    });
+    saveCustomSkills(customs);
+    return { ...builtIn, enabled, overriddenBuiltIn: true };
   }
   return null;
 }
@@ -469,8 +684,47 @@ export function deleteCustomSkill(skillId: string): boolean {
   const customs = loadCustomSkills();
   const next = customs.filter((s) => s.id !== skillId);
   if (next.length === customs.length) return false;
+  builtInToggleState.delete(skillId);
   saveCustomSkills(next);
   return true;
+}
+
+export function dedupeCustomSkills(): {
+  removedCount: number;
+  keptCount: number;
+  mergedNames: string[];
+} {
+  const customs = loadCustomSkills();
+  const builtInIds = new Set(BUILT_IN_SKILLS.map((b) => b.id));
+  const builtInOverrides = customs.filter((c) => builtInIds.has(c.id));
+  const pureCustoms = customs
+    .filter((c) => !builtInIds.has(c.id))
+    .sort((a, b) => (b.installedAt || '').localeCompare(a.installedAt || ''));
+
+  const kept: SkillDefinition[] = [];
+  const mergedNames: string[] = [];
+  let removedCount = 0;
+
+  for (const item of pureCustoms) {
+    const match = findConflictMatch(item, [...BUILT_IN_SKILLS, ...kept]);
+    if (match && !builtInIds.has(match.item.id)) {
+      removedCount++;
+      mergedNames.push(`${item.name} -> 合并入 ${match.item.name}`);
+      match.item.triggers = dedupeTriggers([...match.item.triggers, ...item.triggers]);
+    } else {
+      kept.push(item);
+    }
+  }
+
+  if (removedCount > 0) {
+    saveCustomSkills([...builtInOverrides, ...kept]);
+  }
+
+  return {
+    removedCount,
+    keptCount: kept.length + builtInOverrides.length,
+    mergedNames,
+  };
 }
 
 const ALLOWED_SKILL_HOSTS = new Set([
@@ -628,18 +882,19 @@ export async function importSkillFromSkillsSh(params: {
     }
   }
 
-  // Fallback or enrich via grounded search if direct fetch did not yield rich skill spec
-  if (fetchedText.length < 180) {
+  // Fallback or enrich via Tavily search if direct fetch did not yield rich skill spec
+  if (fetchedText.length < 180 && isTavilyConfigured()) {
     try {
-      const searchRes = await runGroundedWebSearch(
-        `site:skills.sh ${trimmed} OR "${trimmed}" SKILL.md agent skill`
+      const searchRes = await runTavilyWebSearch(
+        `site:skills.sh ${trimmed} OR "${trimmed}" SKILL.md agent skill`,
+        params.endpoint || DEFAULT_GATEWAY_SETTINGS.lightweight
       );
       if (searchRes.summary) {
-        fetchedText = `${fetchedText ? fetchedText + '\n\n' : ''}联网检索 skills.sh 相关说明:\n${searchRes.summary}\n参考链接:\n${searchRes.sources.map((s) => `- ${s.title}: ${s.url}`).join('\n')}`;
-        originNote = originNote || '已通过联网检索 skills.sh 目录补全规范';
+        fetchedText = `${fetchedText ? fetchedText + '\n\n' : ''}Tavily 检索 skills.sh 相关说明:\n${searchRes.summary}\n参考链接:\n${searchRes.sources.map((s) => `- ${s.title}: ${s.url}`).join('\n')}`;
+        originNote = originNote || '已通过 Tavily 检索 skills.sh 目录补全规范';
       }
     } catch {
-      // Proceed with best-effort synthesis from name/slug if offline or missing search key
+      // Proceed with best-effort synthesis from name/slug if search fails
       originNote = originNote || `已基于技能标识「${trimmed}」进行本地语义编译`;
     }
   }

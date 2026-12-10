@@ -16,10 +16,12 @@ interface UserProfileModalProps {
   currentSessionUsage?: TokenUsage;
   userMemoryNote: string;
   chatFontSize: ChatFontSize;
+  cognitionSummary?: { activeMemories: number; disputedMemories: number; pendingProposals: number; activeTaste: number };
   onClose: () => void;
   onSaveMemoryNote: (note: string) => void;
   onChangeChatFontSize: (size: ChatFontSize) => void;
   onResetUsage: () => void;
+  onOpenCognitionCenter?: () => void;
 }
 
 const FONT_SIZE_OPTIONS: { value: ChatFontSize; label: string; sample: string }[] = [
@@ -35,10 +37,12 @@ export function UserProfileModal({
   currentSessionUsage,
   userMemoryNote,
   chatFontSize,
+  cognitionSummary,
   onClose,
   onSaveMemoryNote,
   onChangeChatFontSize,
   onResetUsage,
+  onOpenCognitionCenter,
 }: UserProfileModalProps) {
   const [tab, setTab] = useState<'usage' | 'memory' | 'account'>('usage');
   const [memoryDraft, setMemoryDraft] = useState(userMemoryNote);
@@ -299,6 +303,31 @@ export function UserProfileModal({
                   </button>
                 </div>
               </div>
+
+              {onOpenCognitionCenter && (
+                <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      结构化记忆库 · Soul 宪章 · Taste 品味契约
+                    </div>
+                    <p className="text-[11px] text-slate-500 mt-0.5">
+                      {cognitionSummary
+                        ? `当前 ${cognitionSummary.activeMemories} 条生效记忆${cognitionSummary.disputedMemories > 0 ? `（${cognitionSummary.disputedMemories} 条冲突待裁决）` : ''} · ${cognitionSummary.activeTaste} 条品味规则${cognitionSummary.pendingProposals > 0 ? ` · ${cognitionSummary.pendingProposals} 条 Soul 提案待批` : ''}`
+                        : '管理 800-token 预算检索、冲突口径裁决与 A/B 对比品味规则'}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenCognitionCenter();
+                    }}
+                    className="px-3.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap"
+                  >
+                    前往结构化记忆与品味中心 →
+                  </button>
+                </div>
+              )}
             </div>
           )}
 

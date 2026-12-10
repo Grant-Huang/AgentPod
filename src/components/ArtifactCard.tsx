@@ -108,8 +108,63 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
               {artifact.previewContent}
             </pre>
           ) : (
-            <div className="p-4 max-h-[340px] overflow-y-auto text-sm text-slate-800 leading-relaxed space-y-2">
-              <ReactMarkdown remarkPlugins={[remarkGfm]}>
+            <div className="p-4 sm:p-5 max-h-[420px] overflow-y-auto text-[13px] text-slate-800 leading-relaxed space-y-2.5">
+              <ReactMarkdown
+                remarkPlugins={[remarkGfm]}
+                components={{
+                  h1: ({ children }) => (
+                    <h1 className="text-base font-bold text-slate-900 pb-1.5 border-b border-slate-200 mt-2 mb-2">
+                      {children}
+                    </h1>
+                  ),
+                  h2: ({ children }) => (
+                    <h2 className="text-sm font-semibold text-slate-900 mt-3.5 mb-1.5">
+                      {children}
+                    </h2>
+                  ),
+                  h3: ({ children }) => (
+                    <h3 className="text-[13px] font-semibold text-slate-800 mt-2.5 mb-1">
+                      {children}
+                    </h3>
+                  ),
+                  blockquote: ({ children }) => (
+                    <blockquote className="border-l-2 border-blue-500 bg-blue-50/40 pl-3 py-1.5 my-2 text-slate-700 rounded-r">
+                      {children}
+                    </blockquote>
+                  ),
+                  ul: ({ children }) => (
+                    <ul className="list-disc pl-5 space-y-1 text-slate-700">{children}</ul>
+                  ),
+                  ol: ({ children }) => (
+                    <ol className="list-decimal pl-5 space-y-1 text-slate-700">{children}</ol>
+                  ),
+                  table: ({ children }) => (
+                    <div className="overflow-x-auto my-2 rounded-lg border border-slate-200">
+                      <table className="w-full text-xs text-left border-collapse">{children}</table>
+                    </div>
+                  ),
+                  th: ({ children }) => (
+                    <th className="px-3 py-1.5 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
+                      {children}
+                    </th>
+                  ),
+                  td: ({ children }) => (
+                    <td className="px-3 py-1.5 border-b border-slate-100 text-slate-700">
+                      {children}
+                    </td>
+                  ),
+                  pre: ({ children }) => (
+                    <pre className="p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-800 overflow-x-auto my-2">
+                      {children}
+                    </pre>
+                  ),
+                  code: ({ children }) => (
+                    <code className="px-1 py-0.5 rounded bg-slate-100 font-mono text-xs text-slate-800">
+                      {children}
+                    </code>
+                  ),
+                }}
+              >
                 {artifact.previewContent}
               </ReactMarkdown>
             </div>

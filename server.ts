@@ -4,7 +4,7 @@ import multer from 'multer';
 import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
-import { createServer as createViteServer } from 'vite';
+import type { ViteDevServer } from 'vite';
 import { getStoredArtifact } from './server/artifacts.ts';
 import {
   createManualDocumentContext,
@@ -17,26 +17,68 @@ import {
   executeReadOnlySql,
   ingestWorkbookBuffer,
 } from './server/excelToSql.ts';
-import { getProviderStatuses, summarizeSessionTitle } from './server/gateway.ts';
+import {
+  getKeyStatuses,
+  getProviderStatuses,
+  summarizeSessionTitle,
+  updateRuntimeKeys,
+} from './server/gateway.ts';
 import { runHarnessSession } from './server/harness.ts';
+import {
+  compileDagWithLLM,
+  dedupeCustomDags,
+  deleteCustomDag,
+  listAllDags,
+  saveDagWithGovernance,
+  toggleDagEnabled,
+  updateExistingDag,
+} from './server/dagEngine.ts';
+import {
+  decideSoulProposal,
+  deleteMemoryEntry,
+  deleteTasteRule,
+  distillTasteFromCompareWithLLM,
+  extractMemoryCandidatesWithLLM,
+  getCognitionSnapshot,
+  resolveMemoryConflict,
+  toggleOrUpdateTasteRule,
+  updateMemoryStatusOrContent,
+  updateSoulCharter,
+  upsertMemoryEntry,
+  upsertTasteRule,
+} from './server/cognition.ts';
+import {
+  getWorkspaceGovernancePrefs,
+  updateWorkspaceGovernancePrefs,
+} from './server/governance.ts';
 import {
   compileSkillWithLLM,
   createAndTestSkillWithLLM,
+  dedupeCustomSkills,
   deleteCustomSkill,
   importSkillFromSkillsSh,
   installCustomSkill,
   listAllSkills,
   listAllTools,
+  resetToolOverride,
   SKILL_MARKETPLACE_TEMPLATES,
   toggleSkillEnabled,
   toggleToolEnabled,
   updateExistingSkill,
+  updateExistingTool,
 } from './server/skills.ts';
 import {
   DEFAULT_GATEWAY_SETTINGS,
+  type ConflictPolicy,
+  type DagNodeSpec,
   type GatewaySettings,
+  type MemoryCategory,
+  type MemoryScope,
+  type MemoryStatus,
+  type RuntimeKeyId,
   type SkillToolId,
   type StreamEvent,
+  type TasteDimension,
 } from './src/shared/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -60,46 +102,9 @@ function decodeUploadedFilename(rawName: string): string {
   return path.basename(fileName);
 }
 
-/**
- * Apply server-side env overrides on top of the shipped defaults.
- *
- * The browser bundle (src/App.tsx) loads settings from localStorage and falls back
- * to DEFAULT_GATEWAY_SETTINGS, which is a browser-safe literal — no `process.env`
- * there. This resolver is the server-side counterpart: it lets an operator point
- * the tiers at a different local endpoint via .env without touching source.
- */
-function resolveGatewaySettings(
-  base: GatewaySettings,
-  override?: Partial<GatewaySettings>
-): GatewaySettings {
-  const localBaseUrl = (process.env.LOCAL_LLM_BASE_URL || '').trim();
-  const escalationBaseUrl = (process.env.LOCAL_ESCALATION_BASE_URL || '').trim();
-
-  const merged: GatewaySettings = {
-    ...base,
-    ...(override || {}),
-    lightweight: {
-      ...base.lightweight,
-      ...(override?.lightweight || {}),
-    },
-    escalation: {
-      ...base.escalation,
-      ...(override?.escalation || {}),
-    },
-  };
-
-  if (localBaseUrl && merged.lightweight.provider === 'local') {
-    merged.lightweight.baseUrl = localBaseUrl;
-  }
-  if (escalationBaseUrl && merged.escalation.provider === 'local') {
-    merged.escalation.baseUrl = escalationBaseUrl;
-  }
-  return merged;
-}
-
 async function startServer() {
   const app = express();
-  const PORT = Number(process.env.PORT) || 3000;
+  const PORT = 3000;
 
   app.use(express.json({ limit: '4mb' }));
 
@@ -110,8 +115,28 @@ async function startServer() {
   app.get('/api/gateway/providers', (_req, res) => {
     res.json({
       providers: getProviderStatuses(),
-      defaults: resolveGatewaySettings(DEFAULT_GATEWAY_SETTINGS),
+      keys: getKeyStatuses(),
+      defaults: DEFAULT_GATEWAY_SETTINGS,
     });
+  });
+
+  app.post('/api/gateway/keys', (req, res) => {
+    try {
+      const incoming = req.body?.keys;
+      if (!incoming || typeof incoming !== 'object') {
+        res.status(400).json({ error: '请求缺少 keys 配置对象。' });
+        return;
+      }
+      updateRuntimeKeys(incoming as Partial<Record<RuntimeKeyId, string>>);
+      res.json({
+        ok: true,
+        providers: getProviderStatuses(),
+        keys: getKeyStatuses(),
+      });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '密钥保存失败';
+      res.status(400).json({ error: message });
+    }
   });
 
   // Excel upload -> SQLite
@@ -384,7 +409,27 @@ async function startServer() {
     res.json({ ok: true });
   });
 
-  // Tools Center endpoints
+  // Workspace Governance Policy (Anti-duplication / Conflict resolution)
+  app.get('/api/workspace/prefs', (_req, res) => {
+    res.json({ prefs: getWorkspaceGovernancePrefs() });
+  });
+
+  app.put('/api/workspace/prefs', (req, res) => {
+    const policy = req.body?.conflictPolicy as ConflictPolicy | undefined;
+    if (policy && !['replace', 'block', 'create_copy'].includes(policy)) {
+      res.status(400).json({ error: '无效的冲突策略类型。' });
+      return;
+    }
+    const prefs = updateWorkspaceGovernancePrefs({ conflictPolicy: policy });
+    res.json({ prefs });
+  });
+
+  app.post('/api/skills/dedupe', (_req, res) => {
+    const result = dedupeCustomSkills();
+    res.json({ ...result, skills: listAllSkills() });
+  });
+
+  // Tools Center endpoints (toggle + customizable metadata + reset)
   app.get('/api/tools', (_req, res) => {
     res.json({ tools: listAllTools() });
   });
@@ -398,6 +443,316 @@ async function startServer() {
       return;
     }
     res.json({ tool: updated });
+  });
+
+  app.put('/api/tools/:id', (req, res) => {
+    const toolId = String(req.params.id || '') as SkillToolId;
+    const { name, description, parametersSummary, testPromptHint, enabled } = req.body || {};
+    const updated = updateExistingTool(toolId, {
+      name: typeof name === 'string' ? name : undefined,
+      description: typeof description === 'string' ? description : undefined,
+      parametersSummary:
+        typeof parametersSummary === 'string' ? parametersSummary : undefined,
+      testPromptHint: typeof testPromptHint === 'string' ? testPromptHint : undefined,
+      enabled: typeof enabled === 'boolean' ? enabled : undefined,
+    });
+    if (!updated) {
+      res.status(404).json({ error: '未找到指定工具。' });
+      return;
+    }
+    res.json({ tool: updated });
+  });
+
+  app.delete('/api/tools/:id', (req, res) => {
+    const toolId = String(req.params.id || '') as SkillToolId;
+    const reset = resetToolOverride(toolId);
+    if (!reset) {
+      res.status(404).json({ error: '未找到指定工具。' });
+      return;
+    }
+    res.json({ tool: reset });
+  });
+
+  // DAG State-Machine Workflows CRUD + LLM Compile + Dedupe
+  app.get('/api/dags', (_req, res) => {
+    res.json({ dags: listAllDags() });
+  });
+
+  app.post('/api/dags', async (req, res) => {
+    try {
+      const { naturalPrompt, name, description, triggers, defaultWordBudget, nodes, settings } =
+        req.body || {};
+      if (typeof naturalPrompt === 'string' && naturalPrompt.trim()) {
+        const endpoint = settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
+        const compiled = await compileDagWithLLM({
+          sourceText: naturalPrompt.trim(),
+          sourceLabel: '智能编译 DAG',
+          endpoint,
+        });
+        res.json(compiled);
+        return;
+      }
+
+      if (!name || !Array.isArray(nodes) || nodes.length === 0) {
+        res.status(400).json({ error: '请填写 DAG 名称与节点定义，或输入自然语言描述自动编译。' });
+        return;
+      }
+      const saved = saveDagWithGovernance({
+        name: String(name),
+        description: String(description || name),
+        triggers: Array.isArray(triggers) ? triggers.map(String) : [],
+        defaultWordBudget:
+          defaultWordBudget &&
+          Number.isFinite(Number(defaultWordBudget.min)) &&
+          Number.isFinite(Number(defaultWordBudget.max))
+            ? { min: Number(defaultWordBudget.min), max: Number(defaultWordBudget.max) }
+            : undefined,
+        nodes: nodes as DagNodeSpec[],
+      });
+      res.json(saved);
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '创建 DAG 失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.put('/api/dags/:id', (req, res) => {
+    const dagId = String(req.params.id || '');
+    const { name, description, triggers, defaultWordBudget, nodes, enabled } = req.body || {};
+    const updated = updateExistingDag(dagId, {
+      name: typeof name === 'string' ? name : undefined,
+      description: typeof description === 'string' ? description : undefined,
+      triggers: Array.isArray(triggers) ? triggers.map(String) : undefined,
+      defaultWordBudget:
+        defaultWordBudget === null
+          ? null
+          : defaultWordBudget &&
+              Number.isFinite(Number(defaultWordBudget.min)) &&
+              Number.isFinite(Number(defaultWordBudget.max))
+            ? { min: Number(defaultWordBudget.min), max: Number(defaultWordBudget.max) }
+            : undefined,
+      nodes: Array.isArray(nodes) ? (nodes as DagNodeSpec[]) : undefined,
+      enabled: typeof enabled === 'boolean' ? enabled : undefined,
+    });
+    if (!updated) {
+      res.status(404).json({ error: '未找到指定 DAG 工作流。' });
+      return;
+    }
+    res.json({ dag: updated });
+  });
+
+  app.patch('/api/dags/:id', (req, res) => {
+    const dagId = String(req.params.id || '');
+    const enabled = Boolean(req.body?.enabled);
+    const updated = toggleDagEnabled(dagId, enabled);
+    if (!updated) {
+      res.status(404).json({ error: '未找到指定 DAG 工作流。' });
+      return;
+    }
+    res.json({ dag: updated });
+  });
+
+  app.delete('/api/dags/:id', (req, res) => {
+    const dagId = String(req.params.id || '');
+    const deleted = deleteCustomDag(dagId);
+    if (!deleted) {
+      res.status(404).json({ error: '内置默认 DAG 不可删除或未找到该工作流。' });
+      return;
+    }
+    res.json({ ok: true });
+  });
+
+  app.post('/api/dags/dedupe', (_req, res) => {
+    const result = dedupeCustomDags();
+    res.json({ ...result, dags: listAllDags() });
+  });
+
+  // Cognitive Architecture: Memory, Soul Charter & Taste Rules
+  app.get('/api/cognition', (_req, res) => {
+    res.json(getCognitionSnapshot());
+  });
+
+  app.post('/api/cognition/memories', (req, res) => {
+    try {
+      const { key, content, category, scope, scopeRef } = req.body || {};
+      if (!key || !content) {
+        res.status(400).json({ error: '请填写记忆主题与具体内容。' });
+        return;
+      }
+      const saved = upsertMemoryEntry({
+        key: String(key),
+        content: String(content),
+        category: category as MemoryCategory | undefined,
+        scope: scope as MemoryScope | undefined,
+        scopeRef: typeof scopeRef === 'string' ? scopeRef : undefined,
+        source: 'manual',
+      });
+      res.json({ ...saved, snapshot: getCognitionSnapshot() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '记忆保存失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/cognition/memories/extract', async (req, res) => {
+    try {
+      const userPrompt = String(req.body?.userPrompt || '').trim();
+      const assistantReply = String(req.body?.assistantReply || '').trim();
+      const workbookName =
+        typeof req.body?.workbookName === 'string' ? req.body.workbookName : undefined;
+      const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
+      if (!userPrompt || !assistantReply) {
+        res.status(400).json({ error: '缺少对话内容，无法提炼记忆。' });
+        return;
+      }
+      const out = await extractMemoryCandidatesWithLLM({
+        userPrompt,
+        assistantReply,
+        workbookName,
+        endpoint,
+      });
+      res.json({ ...out, snapshot: getCognitionSnapshot() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '记忆提炼失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/cognition/memories/:id/resolve', (req, res) => {
+    try {
+      const snapshot = resolveMemoryConflict(String(req.params.id || ''));
+      res.json({ ok: true, snapshot });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '冲突裁决失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.patch('/api/cognition/memories/:id', (req, res) => {
+    const updated = updateMemoryStatusOrContent(String(req.params.id || ''), {
+      key: typeof req.body?.key === 'string' ? req.body.key : undefined,
+      content: typeof req.body?.content === 'string' ? req.body.content : undefined,
+      category: req.body?.category as MemoryCategory | undefined,
+      status: req.body?.status as MemoryStatus | undefined,
+    });
+    if (!updated) {
+      res.status(404).json({ error: '未找到指定记忆条目。' });
+      return;
+    }
+    res.json({ entry: updated, snapshot: getCognitionSnapshot() });
+  });
+
+  app.delete('/api/cognition/memories/:id', (req, res) => {
+    const ok = deleteMemoryEntry(String(req.params.id || ''));
+    if (!ok) {
+      res.status(404).json({ error: '未找到指定记忆条目。' });
+      return;
+    }
+    res.json({ ok: true, snapshot: getCognitionSnapshot() });
+  });
+
+  app.put('/api/cognition/soul', (req, res) => {
+    const soul = updateSoulCharter({
+      identity: typeof req.body?.identity === 'string' ? req.body.identity : undefined,
+      principles: Array.isArray(req.body?.principles)
+        ? req.body.principles.map(String)
+        : undefined,
+      boundaries: Array.isArray(req.body?.boundaries)
+        ? req.body.boundaries.map(String)
+        : undefined,
+    });
+    res.json({ soul, snapshot: getCognitionSnapshot() });
+  });
+
+  app.post('/api/cognition/soul/proposals/:id/decide', (req, res) => {
+    try {
+      const decision = req.body?.decision === 'approved' ? 'approved' : 'rejected';
+      const snapshot = decideSoulProposal(String(req.params.id || ''), decision);
+      res.json({ ok: true, snapshot });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '提案审批失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/cognition/taste', (req, res) => {
+    try {
+      const dimension = String(req.body?.dimension || 'writing') as TasteDimension;
+      const rule = String(req.body?.rule || '').trim();
+      const antiPatterns = Array.isArray(req.body?.antiPatterns)
+        ? req.body.antiPatterns.map(String)
+        : [];
+      const saved = upsertTasteRule({
+        dimension: ['writing', 'charts', 'html_ui', 'slides'].includes(dimension)
+          ? dimension
+          : 'writing',
+        rule,
+        antiPatterns,
+        source: 'manual',
+      });
+      res.json({ rule: saved, snapshot: getCognitionSnapshot() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '品味规范保存失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.patch('/api/cognition/taste/:id', (req, res) => {
+    const updated = toggleOrUpdateTasteRule(String(req.params.id || ''), {
+      enabled: typeof req.body?.enabled === 'boolean' ? req.body.enabled : undefined,
+      rule: typeof req.body?.rule === 'string' ? req.body.rule : undefined,
+      dimension: req.body?.dimension as TasteDimension | undefined,
+      antiPatterns: Array.isArray(req.body?.antiPatterns)
+        ? req.body.antiPatterns.map(String)
+        : undefined,
+    });
+    if (!updated) {
+      res.status(404).json({ error: '未找到指定品味规则。' });
+      return;
+    }
+    res.json({ rule: updated, snapshot: getCognitionSnapshot() });
+  });
+
+  app.delete('/api/cognition/taste/:id', (req, res) => {
+    const ok = deleteTasteRule(String(req.params.id || ''));
+    if (!ok) {
+      res.status(404).json({ error: '内置基础品味规范不可删除或条目不存在。' });
+      return;
+    }
+    res.json({ ok: true, snapshot: getCognitionSnapshot() });
+  });
+
+  app.post('/api/cognition/taste/from-compare', async (req, res) => {
+    try {
+      const winner = req.body?.winner === 'b' ? 'b' : 'a';
+      const userPrompt = String(req.body?.userPrompt || '').trim();
+      const winnerExcerpt = String(req.body?.winnerExcerpt || '').trim();
+      const loserExcerpt = String(req.body?.loserExcerpt || '').trim();
+      const reason = typeof req.body?.reason === 'string' ? req.body.reason : undefined;
+      const winnerModel =
+        typeof req.body?.winnerModel === 'string' ? req.body.winnerModel : undefined;
+      const loserModel =
+        typeof req.body?.loserModel === 'string' ? req.body.loserModel : undefined;
+      const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
+      if (!userPrompt || !winnerExcerpt) {
+        res.status(400).json({ error: '缺少对比内容，无法提炼品味规范。' });
+        return;
+      }
+      const out = await distillTasteFromCompareWithLLM({
+        winner,
+        winnerModel,
+        loserModel,
+        userPrompt,
+        winnerExcerpt,
+        loserExcerpt,
+        reason,
+        endpoint,
+      });
+      res.json({ ...out, snapshot: getCognitionSnapshot() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : 'A/B 品味提炼失败';
+      res.status(400).json({ error: message });
+    }
   });
 
   // Download generated artifacts (.md, .html, .docx, .pptx)
@@ -442,10 +797,18 @@ async function startServer() {
     const prompt = String(req.body?.prompt || '').trim();
     const history = Array.isArray(req.body?.history) ? req.body.history : [];
     const contextConfig = req.body?.contextConfig;
-    const settings: GatewaySettings = resolveGatewaySettings(
-      DEFAULT_GATEWAY_SETTINGS,
-      req.body?.settings || {}
-    );
+    const settings: GatewaySettings = {
+      ...DEFAULT_GATEWAY_SETTINGS,
+      ...(req.body?.settings || {}),
+      lightweight: {
+        ...DEFAULT_GATEWAY_SETTINGS.lightweight,
+        ...(req.body?.settings?.lightweight || {}),
+      },
+      escalation: {
+        ...DEFAULT_GATEWAY_SETTINGS.escalation,
+        ...(req.body?.settings?.escalation || {}),
+      },
+    };
 
     if (!prompt) {
       res.status(400).json({ error: '请输入提问或指令内容。' });
@@ -479,12 +842,26 @@ async function startServer() {
     }
   });
 
+  let viteInitError: Error | null = null;
+  let vitePromise: Promise<ViteDevServer> | null = null;
+
   if (process.env.NODE_ENV !== 'production') {
-    const vite = await createViteServer({
-      server: { middlewareMode: true },
-      appType: 'spa',
+    app.use(async (req, res, next) => {
+      if (viteInitError) {
+        next(viteInitError);
+        return;
+      }
+      if (!vitePromise) {
+        next();
+        return;
+      }
+      try {
+        const vite = await vitePromise;
+        vite.middlewares(req, res, next);
+      } catch (err) {
+        next(err);
+      }
     });
-    app.use(vite.middlewares);
   } else {
     const distPath = path.resolve(__dirname, 'dist');
     if (fs.existsSync(distPath)) {
@@ -507,9 +884,25 @@ async function startServer() {
     }
   );
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = app.listen(PORT, '0.0.0.0', () => {
     console.log(`SheetFlow A2UI server listening on http://localhost:${PORT}`);
   });
+
+  if (process.env.NODE_ENV !== 'production') {
+    vitePromise = import('vite').then(({ createServer }) =>
+      createServer({
+        server: {
+          middlewareMode: true,
+          hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+        },
+        appType: 'spa',
+      })
+    );
+    vitePromise.catch((err) => {
+      viteInitError = err instanceof Error ? err : new Error(String(err));
+      console.error('Failed to initialize Vite dev server:', viteInitError);
+    });
+  }
 }
 
 startServer();

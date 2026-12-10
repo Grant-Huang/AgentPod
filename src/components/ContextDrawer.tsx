@@ -23,7 +23,7 @@ export const DEFAULT_CONTEXT_CONFIG: SessionContextConfig = {
   customInstructions: '',
   disabledTables: [],
   tableNotes: {},
-  historyWindow: 12,
+  historyWindow: 6,
 };
 
 interface ContextDrawerProps {

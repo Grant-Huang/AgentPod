@@ -2,9 +2,12 @@ import type {
   A2UIChartType,
   A2UIComponent,
   A2UISurface,
+  DagNodeSpec,
   GatewaySettings,
   GroundSource,
   IntentKind,
+  MemoryCategory,
+  MemoryScope,
   ModelEndpointConfig,
   ModelTokenRecord,
   SessionContextConfig,
@@ -16,13 +19,26 @@ import type {
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
 import { createArtifactFile } from './artifacts.ts';
+import {
+  buildCognitivePromptBlocks,
+  proposeSoulUpdate,
+  upsertMemoryEntry,
+} from './cognition.ts';
+import {
+  compileDagWithLLM,
+  executeDagWorkflow,
+  listAllDags,
+  matchDagForPrompt,
+  saveDagWithGovernance,
+  updateExistingDag,
+} from './dagEngine.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
   GatewayTurnMessage,
   invokeGatewayModel,
   PROVIDER_CATALOG,
-  runGroundedWebSearch,
+  runTavilyWebSearch,
 } from './gateway.ts';
 import {
   getEnabledSkills,
@@ -59,6 +75,27 @@ function deterministicFallbackRoute(
       workflow: 'custom_skill',
       matchedSkillIds: matchedCustoms.map((s) => s.id),
       reason: `命中自定义技能「${matchedCustoms.map((s) => s.name).join('、')}」`,
+    };
+  }
+
+  if (
+    /(创建|新建|修改|调整|设计|更新|优化|查看).{0,16}(dag|状态机|多阶段工作流|工作流节点)/i.test(
+      prompt
+    )
+  ) {
+    return {
+      workflow: 'custom_skill',
+      matchedSkillIds: [],
+      reason: '识别到 DAG 工作流创建/修改意图，将调用 create_dag / update_dag 工具并持久化',
+    };
+  }
+
+  const matchedDag = matchDagForPrompt(prompt, tables, docs);
+  if (matchedDag) {
+    return {
+      workflow: 'custom_skill',
+      matchedSkillIds: [],
+      reason: `命中 DAG 状态机「${matchedDag.name}」`,
     };
   }
 
@@ -141,6 +178,127 @@ function deterministicFallbackRoute(
   };
 }
 
+function shouldBypassSmallModelRouter(
+  prompt: string,
+  tables: TableProfile[],
+  docs: UploadedDocumentContext[],
+  skills: SkillDefinition[],
+  historyCount: number
+): SmallModelRoutingResult | null {
+  const lower = prompt.toLowerCase();
+
+  // 1. Custom skill trigger match
+  const matchedCustoms = skills.filter(
+    (s) => !s.builtIn && s.triggers.some((t) => lower.includes(t.toLowerCase()))
+  );
+  if (matchedCustoms.length > 0) {
+    return {
+      workflow: 'custom_skill',
+      matchedSkillIds: matchedCustoms.map((s) => s.id),
+      reason: `直达自定义技能「${matchedCustoms.map((s) => s.name).join('、')}」`,
+    };
+  }
+
+  // 1.5 Explicit DAG engineering (create/update DAG) or direct DAG state-machine match
+  if (
+    /(创建|新建|修改|调整|设计|更新|优化|查看).{0,16}(dag|状态机|多阶段工作流|工作流节点)/i.test(
+      prompt
+    )
+  ) {
+    return {
+      workflow: 'custom_skill',
+      matchedSkillIds: [],
+      reason: '直达 DAG 状态机创建/修改工作流',
+    };
+  }
+
+  const matchedDag = matchDagForPrompt(prompt, tables, docs);
+  if (matchedDag) {
+    return {
+      workflow: 'custom_skill',
+      matchedSkillIds: [],
+      reason: `直达 DAG 状态机「${matchedDag.name}」`,
+    };
+  }
+
+  // 2. Explicit skill engineering intent
+  if (
+    /(skills\.sh|导入.*skill|导入.*技能|安装.*skill|安装.*技能|新增.*技能|创建.*技能|调整.*技能|修改.*技能|优化.*skill)/i.test(
+      prompt
+    )
+  ) {
+    return {
+      workflow: 'custom_skill',
+      matchedSkillIds: [],
+      reason: '直达技能工程工作流',
+    };
+  }
+
+  // 3. Explicit artifact format creation (when no SQL table ambiguity)
+  if (
+    tables.length === 0 &&
+    /(创建|生成|制作|导出|写一个|做一份).*(md|markdown|html|网页|单页|ppt|pptx|幻灯片|word|docx)/i.test(
+      lower
+    )
+  ) {
+    const isOffice = /(ppt|pptx|幻灯片|word|docx)/i.test(lower);
+    return {
+      workflow: 'artifact_creation',
+      matchedSkillIds: [isOffice ? 'artifact-office-docs' : 'artifact-md-html'],
+      reason: isOffice ? '直达 Office 排版生成工作流' : '直达文档与网页生成工作流',
+    };
+  }
+
+  // 4. Explicit live news search
+  if (/(最新新闻|今日新闻|热搜|联网搜索|搜一下.*新闻|查一下.*新闻)/i.test(lower)) {
+    return {
+      workflow: 'news_search',
+      matchedSkillIds: ['news-web-search'],
+      reason: '直达实时联网新闻检索',
+    };
+  }
+
+  // 5. Explicit session summary
+  if (/(总结.*历史|历史会话|总结.*刚才|对话总结|复盘.*对话)/i.test(prompt) && historyCount > 0) {
+    return {
+      workflow: 'session_summary',
+      matchedSkillIds: ['session-summarizer'],
+      reason: '直达历史会话总结',
+    };
+  }
+
+  // 6. Unambiguous Excel SQL analysis (Excel loaded, no docs competing)
+  if (
+    tables.length > 0 &&
+    docs.length === 0 &&
+    (historyCount === 0 ||
+      /(excel|sql|表|占比|排名|汇总|平均|总计|趋势|对比|毛利|订单|客户|字段|数据|分析|报告|图|多少|top|活跃|人数|部门)/i.test(
+        lower
+      ))
+  ) {
+    return {
+      workflow: 'excel_sql_analysis',
+      matchedSkillIds: ['excel-sql-analytics'],
+      reason: `直达 Excel SQL 分析（${tables.length} 张表）`,
+    };
+  }
+
+  // 7. Plain general chat with no tables & no docs & no news/artifact keywords
+  if (
+    tables.length === 0 &&
+    docs.length === 0 &&
+    !/(新闻|最新|今天|近期|搜索|联网|创建|生成|导出|ppt|word|html|markdown|总结)/i.test(lower)
+  ) {
+    return {
+      workflow: 'general_qa',
+      matchedSkillIds: [],
+      reason: '直达通用问答模式',
+    };
+  }
+
+  return null;
+}
+
 async function routeWithSmallModel(params: {
   endpoint: ModelEndpointConfig;
   prompt: string;
@@ -150,41 +308,27 @@ async function routeWithSmallModel(params: {
   historyCount: number;
 }): Promise<SmallModelRoutingResult> {
   const { endpoint, prompt, tables, docs, skills, historyCount } = params;
+
+  const fastHit = shouldBypassSmallModelRouter(prompt, tables, docs, skills, historyCount);
+  if (fastHit) {
+    return fastHit;
+  }
+
   const fallback = deterministicFallbackRoute(prompt, tables, docs, skills, historyCount);
 
   const skillCatalogSummary = skills
     .map(
       (s) =>
-        `- id: "${s.id}" | 名称: ${s.name} | 工作流: ${s.workflow} | 触发词: [${s.triggers.join(', ')}] | 说明: ${s.description}`
+        `- "${s.id}" (${s.workflow}): ${s.name} | 触发词:[${s.triggers.slice(0, 6).join(',')}]`
     )
     .join('\n');
 
-  const routerSystem = `你是一个极简、高确定性的「小模型前置路由器 (Decision Offloading Router)」。
-你的唯一任务是根据用户输入与当前上下文，决定应该激活哪一种工作流和哪些已安装 Skill。
-
-当前上下文状态:
-- 已载入 Excel SQLite 表数量: ${tables.length} (${tables.map((t) => t.tableName).join(', ') || '无'})
-- 已解析普通文档数量: ${docs.length} (${docs.map((d) => `${d.fileName}(${d.fileType})`).join(', ') || '无'})
-- 历史对话消息数: ${historyCount}
-
-可用 Skill 列表:
+  const routerSystem = `小模型前置路由器：根据输入与上下文输出工作流和 Skill。
+上下文: 表=${tables.length}(${tables.map((t) => t.tableName).join(',') || '无'}), 文档=${docs.length}(${docs.map((d) => d.fileName).join(',') || '无'}), 历史=${historyCount}
+可用Skill:
 ${skillCatalogSummary}
-
-可选 workflow 枚举（必须严格选一）:
-- "excel_sql_analysis": 需要查询或分析 Excel/SQLite 数据表
-- "document_qa": 基于已上传的 TXT/MD/DOCX/PPTX 文档内容回答或提炼
-- "news_search": 搜索新闻、近期事件、实时动态或联网检索
-- "artifact_creation": 创建可下载的 Markdown、HTML、DOCX 或 PPTX 文件
-- "session_summary": 根据历史会话写总结、纪要或行动清单
-- "custom_skill": 命中了自定义 Skill 或用户要求自主安装一个新 Skill
-- "general_qa": 一般知识问答、头脑风暴、日常对话（无需专用数据表或文档）
-
-请仅输出 JSON 对象：
-{
-  "workflow": "...",
-  "matchedSkillIds": ["..."],
-  "reason": "不超过28字的一句中文路由说明"
-}`;
+workflow枚举: excel_sql_analysis | document_qa | news_search | artifact_creation | session_summary | custom_skill | general_qa
+只输出JSON: {"workflow":"...","matchedSkillIds":["..."],"reason":"<=24字中文说明"}`;
 
   try {
     const resp = await invokeGatewayModel({
@@ -250,29 +394,138 @@ function buildSchemaPrompt(
       const cols = t.columns
         .map((c) => {
           const samples = c.sampleValues
-            .map((v) => (typeof v === 'string' ? `"${v}"` : String(v)))
-            .join(', ');
-          const aliasNote = c.originalName !== c.name ? ` (原列名: ${c.originalName})` : '';
-          return `  - ${c.name} [${c.sqlType}]${aliasNote} | 样本: ${samples || '无'}`;
+            .slice(0, 2)
+            .map((v) => {
+              if (typeof v === 'string') {
+                const s = v.length > 24 ? `${v.slice(0, 24)}…` : v;
+                return `"${s}"`;
+              }
+              return String(v);
+            })
+            .join(',');
+          const aliasNote = c.originalName !== c.name ? `(${c.originalName})` : '';
+          return `  - ${c.name}[${c.sqlType}]${aliasNote}${samples ? ` eg:${samples}` : ''}`;
         })
         .join('\n');
       const note = tableNotes?.[t.tableName]?.trim();
-      return `表名: "${t.tableName}" (原工作表: ${t.sheetName}, 共 ${t.rowCount} 行)${
-        note ? `\n  业务补充备注: ${note}` : ''
-      }\n${cols}`;
+      return `表 "${t.tableName}" (${t.sheetName}, ${t.rowCount}行)${
+        note ? ` | 备注:${note}` : ''
+      }:\n${cols}`;
     })
     .join('\n\n');
 }
 
-function buildDocumentsPrompt(docs: UploadedDocumentContext[]): string {
+function extractQueryKeywords(queryText: string): string[] {
+  const tokens = new Set<string>();
+  const clean = queryText.toLowerCase().trim();
+  if (!clean) return [];
+
+  const asciiWords = clean.match(/[a-z0-9_.-]{2,}/g) || [];
+  for (const w of asciiWords) tokens.add(w);
+
+  const cjkRuns = clean.match(/[\u4e00-\u9fa5]{2,}/g) || [];
+  for (const run of cjkRuns) {
+    if (run.length <= 4) tokens.add(run);
+    for (let i = 0; i < run.length - 1; i++) {
+      tokens.add(run.slice(i, i + 2));
+    }
+  }
+  return Array.from(tokens);
+}
+
+function splitDocumentChunks(text: string, maxChunkChars = 850): string[] {
+  const blocks = text
+    .split(/\n{2,}|(?=^#{1,4}\s+)/m)
+    .map((b) => b.trim())
+    .filter(Boolean);
+  const chunks: string[] = [];
+  let buf = '';
+
+  for (const block of blocks) {
+    if (block.length > maxChunkChars) {
+      if (buf) {
+        chunks.push(buf);
+        buf = '';
+      }
+      for (let i = 0; i < block.length; i += maxChunkChars) {
+        chunks.push(block.slice(i, i + maxChunkChars));
+      }
+      continue;
+    }
+    if (buf.length + block.length + 2 > maxChunkChars && buf) {
+      chunks.push(buf);
+      buf = block;
+    } else {
+      buf = buf ? `${buf}\n\n${block}` : block;
+    }
+  }
+  if (buf) chunks.push(buf);
+  return chunks.length > 0 ? chunks : [text.slice(0, maxChunkChars)];
+}
+
+function buildDocumentsPrompt(
+  docs: UploadedDocumentContext[],
+  queryText: string,
+  workflow: IntentKind
+): string {
   if (docs.length === 0) return '';
-  let budget = 36_000;
+
+  const totalChars = docs.reduce((acc, d) => acc + d.fullText.length, 0);
+  const wantsFullOverview =
+    workflow === 'session_summary' ||
+    /(全文|通篇|完整|所有页|逐页|整篇|全部内容|提纲|大纲|总结.*文档)/i.test(queryText);
+
+  if (totalChars <= 4500) {
+    return docs
+      .map(
+        (d) =>
+          `### 文档: ${d.fileName} (${d.fileType.toUpperCase()}, ${d.charCount}字)\n${d.fullText}`
+      )
+      .join('\n\n---\n\n');
+  }
+
+  let budget = wantsFullOverview ? 14_000 : 7_500;
+  const keywords = extractQueryKeywords(queryText);
+
   return docs
-    .map((d) => {
-      const sliceLen = Math.max(2000, Math.floor(budget / docs.length));
-      const body = d.fullText.slice(0, sliceLen);
-      budget -= body.length;
-      return `### 文档: ${d.fileName} (类型: ${d.fileType.toUpperCase()}, 共 ${d.charCount} 字)\n${body}`;
+    .map((d, docIdx) => {
+      const perDocBudget = Math.max(1500, Math.floor(budget / (docs.length - docIdx)));
+      if (d.fullText.length <= perDocBudget) {
+        budget -= d.fullText.length;
+        return `### 文档: ${d.fileName} (${d.fileType.toUpperCase()}, ${d.charCount}字)\n${d.fullText}`;
+      }
+
+      const chunks = splitDocumentChunks(d.fullText, 850);
+      const scored = chunks.map((text, idx) => {
+        const lower = text.toLowerCase();
+        let score = idx === 0 ? 2.5 : 0; // Always bias intro chunk slightly
+        if (wantsFullOverview && (idx === chunks.length - 1 || idx % 2 === 0)) {
+          score += 1.5;
+        }
+        for (const kw of keywords) {
+          if (lower.includes(kw)) {
+            score += kw.length >= 3 ? 3 : 1.5;
+          }
+        }
+        if (/^#{1,4}\s+/m.test(text)) score += 0.6;
+        return { idx, text, score };
+      });
+
+      scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+
+      const picked: { idx: number; text: string }[] = [];
+      let used = 0;
+      for (const item of scored) {
+        if (used + item.text.length + 20 > perDocBudget && picked.length > 0) continue;
+        picked.push({ idx: item.idx, text: item.text });
+        used += item.text.length + 20;
+        if (used >= perDocBudget) break;
+      }
+      picked.sort((a, b) => a.idx - b.idx);
+      budget -= used;
+
+      const body = picked.map((p) => p.text).join('\n\n[...片段间隔...]\n\n');
+      return `### 文档: ${d.fileName} (${d.fileType.toUpperCase()}, 全文${d.charCount}字, 按相关性提取 ${picked.length}/${chunks.length} 段)\n${body}`;
     })
     .join('\n\n---\n\n');
 }
@@ -280,59 +533,62 @@ function buildDocumentsPrompt(docs: UploadedDocumentContext[]): string {
 function buildHarnessSystemPrompt(params: {
   tables: TableProfile[];
   docs: UploadedDocumentContext[];
+  queryText: string;
   workflow: IntentKind;
   matchedSkills: SkillDefinition[];
   contextConfig?: SessionContextConfig;
   allSkillsSummary?: string;
   handoffContext?: string;
+  cognitiveStableHeader?: string;
+  cognitiveMemoryBlock?: string;
 }): string {
-  const { tables, docs, workflow, matchedSkills, contextConfig, allSkillsSummary, handoffContext } =
-    params;
+  const {
+    tables,
+    docs,
+    queryText,
+    workflow,
+    matchedSkills,
+    contextConfig,
+    allSkillsSummary,
+    handoffContext,
+    cognitiveStableHeader,
+    cognitiveMemoryBlock,
+  } = params;
 
   const skillSection =
     matchedSkills.length > 0
       ? matchedSkills
-          .map((s) => `### 已激活 Skill: ${s.name}\n${s.instructions}`)
+          .map((s) => `### Skill: ${s.name}\n${s.instructions}`)
           .join('\n\n')
-      : '当前为通用对话与自由工具协同模式，请直接、清晰、可靠地回答用户问题；如需联网查新闻可调用 `web_search`，如需生成可下载文档/HTML/PPTX/DOCX 可调用 `create_artifact`，如需导入/创建/调整技能可调用 `import_skills_sh`、`install_skill` 或 `update_skill`。';
+      : '通用协同模式：直接准确作答；按需调用工具（联网新闻 web_search / 文件产物 create_artifact）。';
 
   const excelSection =
     tables.length > 0
-      ? `## 已载入 Excel SQLite 关系表\n${buildSchemaPrompt(tables, contextConfig?.tableNotes)}\n\n## 智能图表与组合布局规范（丰富且精准，按需选用）\n- 先用 \`run_sql\` 核实数字，再自主选择最契合的数据可视化方案：\n  1. **支持 10 种图表类型**：\`horizontal_bar\`（横向排名）、\`bar\`（分组对比）、\`stacked_bar\`（结构堆叠）、\`combo\`（柱折双轴组合：第1系列柱状左轴+第2系列折线右轴，最适合总量与均值/比率同图）、\`line\`/\`area\`（趋势）、\`pie\`（构成占比<=7项）、\`scatter\`（双指标相关性）、\`radar\`（多维能力画像）、\`funnel\`（阶段转化漏斗）。\n  2. **简单单维问题**：直接输出**单个最恰当的 \`\`\`chart 代码块**即可。\n  3. **复杂多维综合分析**：使用 \`\`\`composite 组合看板（如 \`metric_grid\` + 多样化 \`chart\` 组合 + 明细 \`table\` + \`insight\` 结论），严格遵循 12 列行对齐：\n     - 并排视图可用 \`half\`+\`half\`（6+6）或 \`wide\`+\`narrow\`（7+5）；主视觉或双轴图用 \`full\`。\n     - **分析结论（\`kind: "insight"\`）必须整行跨列展示（\`"layout": "full"\`）**，避免与单图并排造成留白；总结文本支持 Markdown 加粗（\`**要点**\`）。\n     - 只有多视图共享核心维度适合下钻时，才开启 \`"linked": true\` 与 \`"linkField"\`。\n  4. 如使用 \`emit_report_ui\`，同样遵循上述丰富图表与整行结论规范。`
+      ? `## Excel SQLite 表\n${buildSchemaPrompt(tables, contextConfig?.tableNotes)}\n\n## 图表与看板规范\n- 先用 \`run_sql\` 核实数字，**尽量用 1～2 条 SQL（或同轮并行多个 \`run_sql\`）一次取齐所需维度数据，避免多轮零碎查表**。\n- 10种图表按需选用：\`horizontal_bar\`(横向排名)、\`bar\`(分组)、\`stacked_bar\`(堆叠构成)、\`combo\`(柱折双轴：总量+均值/比率)、\`line\`/\`area\`(趋势)、\`pie\`(占比<=7项)、\`scatter\`(相关)、\`radar\`(多维画像)、\`funnel\`(转化漏斗)。\n- 简单问题输出单个 \`\`\`chart 块或单组件 \`emit_report_ui\`；复杂多维用 \`\`\`composite 或 \`emit_report_ui\` 多组件(metric_grid+chart+table+insight)。并排用 \`half\`(6+6) 或 \`wide\`+\`narrow\`(7+5)，**\`insight\` 必须 \`"layout":"full"\` 跨整行**（可用 \`childrenJson\` 传 composite 子组件或直接平铺到 \`components\`）。`
       : '';
 
   const docsSection =
     docs.length > 0
-      ? `## 已解析进入上下文的上传文档\n${buildDocumentsPrompt(docs)}`
+      ? `## 上下文文档（按需片段）\n${buildDocumentsPrompt(docs, queryText, workflow)}`
       : '';
 
   const customInstrSection = contextConfig?.customInstructions?.trim()
-    ? `\n## 用户自定义会话上下文规则（优先遵循）\n${contextConfig.customInstructions.trim()}`
+    ? `\n## 会话规则\n${contextConfig.customInstructions.trim()}`
     : '';
 
   const registryHint = allSkillsSummary
-    ? `\n## 当前已注册技能清单（供调整或查阅）\n${allSkillsSummary}`
+    ? `\n## 已注册技能与 DAG 工作流（修改时优先复用已有 ID，避免重复）\n${allSkillsSummary}`
     : '';
 
-  return `你是一个多模态全能智能工作台助手，运行在「小模型路由 + 现成 Harness + 决策卸载 (Decision Offloading)」协同架构中。
-当前工作流路由: ${workflow}
-
-## 当前激活的 Skill 指令
-${skillSection}
-${customInstrSection}
-
+  return `${cognitiveStableHeader ? `${cognitiveStableHeader}\n\n` : ''}你是多模态智能工作台助手，当前工作流: ${workflow}。
+## 激活 Skill
+${skillSection}${cognitiveMemoryBlock ? `\n\n${cognitiveMemoryBlock}` : ''}${customInstrSection}
 ${excelSection}
-
-${docsSection}
-${registryHint}
-
-## 通用输出规约
-1. 如用户要求搜索新闻或实时动态，务必先调用 \`web_search\`，在正文给出精炼事实与要点总结。
-2. 如用户要求生成 Markdown 文档、交互式 HTML、Word (.docx) 或 PowerPoint (.pptx)，务必调用 \`create_artifact\` 生成可下载产物，不要只把长代码或大段大纲直接丢在正文里敷衍了事。
-3. 如用户要求从 \`skills.sh\` 导入技能，请调用 \`import_skills_sh\`；如要求创建新技能并测试，请先调用 \`install_skill\` 注册，随后立即在同一轮或紧接回复中给出真实测试输入与试运行结果；如要求调整/微调现有技能，请调用 \`update_skill\` 修改对应技能并给出调整对比与测试验证。
-4. 如用户要求「根据历史会话写总结文字」，认真梳理历史多轮对话里的核心问题、数据事实、生成文件与行动建议，条理清晰地总结输出。
-5. 回答末尾可自然附带或引导下一步可追问的方向。
-${handoffContext ? `\n## 熔断升级交接上下文（由上一层级轻量模型转交）\n${handoffContext}` : ''}`;
+${docsSection}${registryHint}
+## 输出规范
+1. 查新闻先调 \`web_search\`；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
+2. 文档深度解析可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论须标注出处。
+3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
 }
 
 function selectToolsForWorkflow(
@@ -363,15 +619,14 @@ function selectToolsForWorkflow(
     toolSet.add('install_skill');
     toolSet.add('import_skills_sh');
     toolSet.add('update_skill');
+    toolSet.add('create_dag');
+    toolSet.add('update_dag');
     toolSet.add('create_artifact');
     toolSet.add('web_search');
     if (hasWorkbook) toolSet.add('run_sql');
   } else if (workflow === 'general_qa') {
-    toolSet.add('web_search');
-    toolSet.add('create_artifact');
-    toolSet.add('install_skill');
-    toolSet.add('import_skills_sh');
-    toolSet.add('update_skill');
+    if (/(新闻|最新|今天|搜索|联网|查|news)/i.test(prompt)) toolSet.add('web_search');
+    if (/(生成|创建|制作|导出|写|md|html|ppt|word|docx)/i.test(prompt)) toolSet.add('create_artifact');
   }
 
   if (/(skills\.sh|导入.*skill|导入.*技能)/i.test(prompt)) {
@@ -382,6 +637,18 @@ function selectToolsForWorkflow(
   }
   if (/(调整.*技能|修改.*技能|优化.*skill|微调.*技能)/i.test(prompt)) {
     toolSet.add('update_skill');
+  }
+  if (/(创建|新建|设计).{0,14}(dag|状态机|工作流)/i.test(prompt)) {
+    toolSet.add('create_dag');
+  }
+  if (/(修改|调整|更新|优化|查看).{0,14}(dag|状态机|工作流)/i.test(prompt)) {
+    toolSet.add('update_dag');
+  }
+  if (/(记住|记忆|口径|备忘|以后按|偏好.*记住|记下来)/i.test(prompt)) {
+    toolSet.add('save_memory');
+  }
+  if (/(soul|灵魂|宪章|协作原则|行为边界|提案.*原则)/i.test(prompt)) {
+    toolSet.add('propose_soul_update');
   }
 
   if (!hasWorkbook) {
@@ -599,28 +866,38 @@ function normalizeA2UIComponents(
           : 'info') as 'info' | 'positive' | 'warning',
         layout,
       });
-    } else if (kind === 'composite' && Array.isArray(item.children)) {
-      const children = normalizeA2UIComponents(
-        item.children,
-        lastSqlRows,
-        lastSqlColumns,
-        lastSqlQuery
-      );
-      if (children.length > 0) {
-        const rawLayout = String(item.layout || 'bento');
-        const layout = (['bento', 'split_2', 'master_detail'].includes(rawLayout)
-          ? rawLayout
-          : 'bento') as 'bento' | 'split_2' | 'master_detail';
-        valid.push({
-          id,
-          kind: 'composite',
-          title: typeof item.title === 'string' && item.title ? item.title : '组合分析面板',
-          subtitle: typeof item.subtitle === 'string' ? item.subtitle : undefined,
-          layout,
-          linkField: typeof item.linkField === 'string' ? item.linkField : undefined,
-          linked: typeof item.linked === 'boolean' ? item.linked : Boolean(item.linkField),
-          children,
-        });
+    } else if (kind === 'composite') {
+      let rawChildren: unknown = Array.isArray(item.children) ? item.children : undefined;
+      if (!Array.isArray(rawChildren) && typeof item.childrenJson === 'string') {
+        try {
+          rawChildren = JSON.parse(item.childrenJson);
+        } catch {
+          rawChildren = [];
+        }
+      }
+      if (Array.isArray(rawChildren)) {
+        const children = normalizeA2UIComponents(
+          rawChildren,
+          lastSqlRows,
+          lastSqlColumns,
+          lastSqlQuery
+        );
+        if (children.length > 0) {
+          const rawLayout = String(item.layout || 'bento');
+          const layout = (['bento', 'split_2', 'master_detail'].includes(rawLayout)
+            ? rawLayout
+            : 'bento') as 'bento' | 'split_2' | 'master_detail';
+          valid.push({
+            id,
+            kind: 'composite',
+            title: typeof item.title === 'string' && item.title ? item.title : '组合分析面板',
+            subtitle: typeof item.subtitle === 'string' ? item.subtitle : undefined,
+            layout,
+            linkField: typeof item.linkField === 'string' ? item.linkField : undefined,
+            linked: typeof item.linked === 'boolean' ? item.linked : Boolean(item.linkField),
+            children,
+          });
+        }
       }
     }
   });
@@ -770,11 +1047,54 @@ export async function runHarnessSession(params: {
     durationMs: Date.now() - routeT0,
   });
 
-  const historyWindow = Math.max(2, Math.min(30, contextConfig?.historyWindow || 12));
+  const cognitiveBlocks = buildCognitivePromptBlocks({
+    queryText: prompt,
+    workbookName: session?.fileName,
+  });
+
+  emit({
+    type: 'cognitive_context',
+    memoryCount: cognitiveBlocks.stats.memoryCount,
+    memoryTokensEst: cognitiveBlocks.stats.memoryTokensEst,
+    soulTokensEst: cognitiveBlocks.stats.soulTokensEst,
+    tasteRulesCount: cognitiveBlocks.stats.tasteRulesCount,
+  });
+
+  // Execute multi-stage DAG state machine directly if matched
+  const matchedDag = matchDagForPrompt(prompt, tables, docs);
+  if (matchedDag) {
+    await executeDagWorkflow({
+      dag: matchedDag,
+      prompt,
+      workbookId,
+      workbookName: session?.fileName,
+      tables,
+      docs,
+      history,
+      settings,
+      contextConfig,
+      emit,
+    });
+    return;
+  }
+
+  const compressHistoryTurn = (text: string, idx: number, total: number): string => {
+    const isRecent = idx >= total - 2;
+    const stripped = text.replace(
+      /```(?:chart|chart-json|kpi|metrics|a2ui|table|insight|mermaid|composite|dashboard|json)\b[\s\S]*?```/gi,
+      '\n[已展示内嵌可视化组件]\n'
+    );
+    const limit = isRecent ? 1200 : 480;
+    if (stripped.length <= limit) return stripped;
+    return `${stripped.slice(0, limit)}…（历史内容已精简）`;
+  };
+
+  const historyWindow = Math.max(2, Math.min(30, contextConfig?.historyWindow || 6));
+  const recentHistory = history.slice(-historyWindow);
   const conversation: GatewayTurnMessage[] = [
-    ...history.slice(-historyWindow).map((h) => ({
+    ...recentHistory.map((h, idx) => ({
       role: h.role,
-      text: h.content,
+      text: compressHistoryTurn(h.content, idx, recentHistory.length),
     })),
     { role: 'user', text: prompt },
   ];
@@ -786,6 +1106,8 @@ export async function runHarnessSession(params: {
   let sqlExecutions = 0;
   let stepCount = 0;
   let emittedSurface = false;
+  let emittedArtifact = false;
+  let emittedInsightSummary = '';
   let emittedSuggestions: string[] = [];
   let finalAnswerText = '';
 
@@ -872,14 +1194,33 @@ export async function runHarnessSession(params: {
 
     const allSkillsSummary =
       routeDecision.workflow === 'custom_skill'
-        ? enabledSkills
-            .map((s) => `- id: "${s.id}" | 名称: ${s.name} | 工具: [${s.tools.join(', ')}]`)
-            .join('\n')
+        ? [
+            '### 技能列表',
+            ...enabledSkills.map(
+              (s) => `- id: "${s.id}" | 名称: ${s.name} | 工具: [${s.tools.join(', ')}]`
+            ),
+            '### DAG 工作流列表',
+            ...listAllDags().map(
+              (d) =>
+                `- id: "${d.id}" | 名称: ${d.name} | 状态:${d.enabled ? '启用' : '停用'} | 节点: [${d.nodes.map((n) => n.name).join(' -> ')}]`
+            ),
+          ].join('\n')
         : undefined;
+
+    const stepTools = enabledTools.filter((t) => {
+      if (t === 'emit_report_ui') {
+        if (emittedSurface) return false;
+        if (routeDecision.workflow === 'excel_sql_analysis' && tables.length > 0 && lastSqlRows.length === 0 && stepCount === 1) {
+          return false;
+        }
+      }
+      return true;
+    });
 
     const systemInstruction = buildHarnessSystemPrompt({
       tables,
       docs,
+      queryText: prompt,
       workflow: routeDecision.workflow,
       matchedSkills,
       contextConfig,
@@ -887,6 +1228,8 @@ export async function runHarnessSession(params: {
       handoffContext: escalated
         ? '已从轻量模型熔断升级，请严谨检查参数、SQLite 表名/列名与生成工具参数，准确完成任务。'
         : undefined,
+      cognitiveStableHeader: cognitiveBlocks.stableHeader,
+      cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
     });
 
     const modelT0 = Date.now();
@@ -897,8 +1240,8 @@ export async function runHarnessSession(params: {
         tier: activeTier,
         systemInstruction,
         messages: conversation,
-        allowTools: enabledTools.length > 0,
-        enabledTools,
+        allowTools: stepTools.length > 0,
+        enabledTools: stepTools,
       });
       recordUsage(activeEndpoint, activeTier, modelResp.usage);
       emit({
@@ -991,8 +1334,9 @@ export async function runHarnessSession(params: {
             ? {
                 ok: true,
                 rowCount: sqlRes.rowCount,
+                shownRows: Math.min(30, sqlRes.rowCount),
                 columns: sqlRes.columns,
-                rows: sqlRes.rows.slice(0, 60),
+                rows: sqlRes.rows.slice(0, 30),
               }
             : {
                 ok: false,
@@ -1009,8 +1353,9 @@ export async function runHarnessSession(params: {
         }
       } else if (call.name === 'web_search') {
         const query = String(call.args.query || prompt);
-        const searchModelId = 'gemini-4-hydrogen';
-        const purpose = `正在联网检索与摘要（${searchModelId}）`;
+        const summaryEndpoint = settings.lightweight;
+        const searchModelId = summaryEndpoint.modelId;
+        const purpose = `正在 Tavily 联网检索并用轻量模型摘要（${searchModelId}）`;
         const toolTraceId = `trace_search_${stepCount}_${Date.now()}_${Math.random()}`;
         const t0 = Date.now();
 
@@ -1025,12 +1370,8 @@ export async function runHarnessSession(params: {
         });
 
         try {
-          const searchRes = await runGroundedWebSearch(query);
-          recordUsage(
-            { provider: 'gemini', modelId: searchModelId },
-            'escalation',
-            searchRes.usage
-          );
+          const searchRes = await runTavilyWebSearch(query, summaryEndpoint);
+          recordUsage(summaryEndpoint, 'lightweight', searchRes.usage);
           for (const src of searchRes.sources) {
             if (!collectedSources.some((s) => s.url === src.url)) {
               collectedSources.push(src);
@@ -1117,6 +1458,7 @@ export async function runHarnessSession(params: {
           });
 
           emit({ type: 'artifact', artifact });
+          emittedArtifact = true;
           emit({
             type: 'tool_result',
             step: stepCount,
@@ -1332,6 +1674,295 @@ export async function runHarnessSession(params: {
             toolResult: { ok: false, error: msg },
           });
         }
+      } else if (call.name === 'create_dag') {
+        const t0 = Date.now();
+        const dagName = String(call.args.name || '自定义 DAG 工作流');
+        const toolTraceId = `trace_dag_create_${stepCount}_${Date.now()}_${Math.random()}`;
+        emit({
+          type: 'tool_call',
+          step: stepCount,
+          traceId: toolTraceId,
+          tool: 'create_dag',
+          purpose: `正在创建并持久化 DAG 工作流：${dagName}`,
+        });
+
+        try {
+          let parsedNodes: DagNodeSpec[] | undefined;
+          if (typeof call.args.nodesJson === 'string' && call.args.nodesJson.trim()) {
+            const rawNodes = JSON.parse(call.args.nodesJson);
+            if (Array.isArray(rawNodes)) parsedNodes = rawNodes as DagNodeSpec[];
+          }
+
+          const result =
+            parsedNodes && parsedNodes.length > 0
+              ? saveDagWithGovernance({
+                  name: dagName,
+                  description: String(call.args.description || dagName),
+                  triggers: Array.isArray(call.args.triggers)
+                    ? call.args.triggers.map(String)
+                    : [dagName],
+                  defaultWordBudget:
+                    Number.isFinite(Number(call.args.minWords)) &&
+                    Number.isFinite(Number(call.args.maxWords))
+                      ? {
+                          min: Number(call.args.minWords),
+                          max: Number(call.args.maxWords),
+                        }
+                      : undefined,
+                  nodes: parsedNodes,
+                  sourceLabel: '会话共创 DAG',
+                })
+              : await compileDagWithLLM({
+                  sourceText: String(
+                    call.args.goalDescription || `${dagName}: ${call.args.description || prompt}`
+                  ),
+                  sourceLabel: '会话智能编译 DAG',
+                  endpoint: activeEndpoint,
+                });
+
+          emit({ type: 'dag_saved', dag: result.dag });
+          emit({
+            type: 'tool_result',
+            step: stepCount,
+            traceId: toolTraceId,
+            tool: 'create_dag',
+            ok: true,
+            detail:
+              result.governanceAction === 'replaced'
+                ? `防重策略命中：已覆盖更新 DAG「${result.dag.name}」`
+                : `已保存 DAG「${result.dag.name}」(${result.dag.nodes.length} 节点)`,
+            durationMs: Date.now() - t0,
+          });
+          conversation.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: 'create_dag',
+            toolResult: {
+              ok: true,
+              governanceAction: result.governanceAction,
+              dag: result.dag,
+            },
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          emit({
+            type: 'tool_result',
+            step: stepCount,
+            traceId: toolTraceId,
+            tool: 'create_dag',
+            ok: false,
+            error: msg,
+            durationMs: Date.now() - t0,
+          });
+          conversation.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: 'create_dag',
+            toolResult: { ok: false, error: msg },
+          });
+        }
+      } else if (call.name === 'update_dag') {
+        const t0 = Date.now();
+        const dagId = String(call.args.dagId || '');
+        const toolTraceId = `trace_dag_update_${stepCount}_${Date.now()}_${Math.random()}`;
+        emit({
+          type: 'tool_call',
+          step: stepCount,
+          traceId: toolTraceId,
+          tool: 'update_dag',
+          purpose: `正在更新 DAG 工作流：${dagId}`,
+        });
+
+        try {
+          let parsedNodes: DagNodeSpec[] | undefined;
+          if (typeof call.args.nodesJson === 'string' && call.args.nodesJson.trim()) {
+            const rawNodes = JSON.parse(call.args.nodesJson);
+            if (Array.isArray(rawNodes)) parsedNodes = rawNodes as DagNodeSpec[];
+          }
+          const hasBudget =
+            Number.isFinite(Number(call.args.minWords)) &&
+            Number.isFinite(Number(call.args.maxWords));
+
+          const updated = updateExistingDag(dagId, {
+            name: typeof call.args.name === 'string' ? call.args.name : undefined,
+            description:
+              typeof call.args.description === 'string' ? call.args.description : undefined,
+            triggers: Array.isArray(call.args.triggers)
+              ? call.args.triggers.map(String)
+              : undefined,
+            defaultWordBudget: hasBudget
+              ? { min: Number(call.args.minWords), max: Number(call.args.maxWords) }
+              : undefined,
+            nodes: parsedNodes,
+          });
+          if (!updated) {
+            throw new Error(`未找到 ID 或名称为「${dagId}」的 DAG 工作流。`);
+          }
+
+          emit({ type: 'dag_saved', dag: updated });
+          emit({
+            type: 'tool_result',
+            step: stepCount,
+            traceId: toolTraceId,
+            tool: 'update_dag',
+            ok: true,
+            detail: `已更新 DAG「${updated.name}」`,
+            durationMs: Date.now() - t0,
+          });
+          conversation.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: 'update_dag',
+            toolResult: { ok: true, dag: updated },
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          emit({
+            type: 'tool_result',
+            step: stepCount,
+            traceId: toolTraceId,
+            tool: 'update_dag',
+            ok: false,
+            error: msg,
+            durationMs: Date.now() - t0,
+          });
+          conversation.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: 'update_dag',
+            toolResult: { ok: false, error: msg },
+          });
+        }
+      } else if (call.name === 'save_memory') {
+        const t0 = Date.now();
+        const memKey = String(call.args.key || '长期记忆');
+        const memContent = String(call.args.content || '');
+        const toolTraceId = `trace_mem_save_${stepCount}_${Date.now()}_${Math.random()}`;
+        emit({
+          type: 'tool_call',
+          step: stepCount,
+          traceId: toolTraceId,
+          tool: 'save_memory',
+          purpose: `正在沉淀长期记忆：${memKey}`,
+        });
+        try {
+          const validCats = new Set(['fact', 'metric_def', 'preference', 'episodic']);
+          const catRaw = String(call.args.category || 'fact');
+          const scopeRaw = String(call.args.scope || 'global');
+          const saved = upsertMemoryEntry({
+            key: memKey,
+            content: memContent,
+            category: validCats.has(catRaw) ? (catRaw as MemoryCategory) : 'fact',
+            scope: scopeRaw === 'workbook' && session?.fileName ? 'workbook' : 'global',
+            scopeRef: scopeRaw === 'workbook' ? session?.fileName : undefined,
+            source: 'tool',
+            confidence: 0.92,
+          });
+          emit({ type: 'memory_saved', entry: saved.entry, action: saved.action });
+          emit({
+            type: 'tool_result',
+            step: stepCount,
+            traceId: toolTraceId,
+            tool: 'save_memory',
+            ok: true,
+            detail:
+              saved.action === 'disputed'
+                ? `发现冲突口径，已标记为「待裁决」(${saved.entry.key})`
+                : saved.action === 'updated'
+                  ? `已合并刷新记忆「${saved.entry.key}」`
+                  : `已写入长期记忆「${saved.entry.key}」`,
+            durationMs: Date.now() - t0,
+          });
+          conversation.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: 'save_memory',
+            toolResult: {
+              ok: true,
+              action: saved.action,
+              entry: saved.entry,
+              conflictNote: saved.entry.conflictNote,
+            },
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          emit({
+            type: 'tool_result',
+            step: stepCount,
+            traceId: toolTraceId,
+            tool: 'save_memory',
+            ok: false,
+            error: msg,
+            durationMs: Date.now() - t0,
+          });
+          conversation.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: 'save_memory',
+            toolResult: { ok: false, error: msg },
+          });
+        }
+      } else if (call.name === 'propose_soul_update') {
+        const t0 = Date.now();
+        const title = String(call.args.title || 'Soul 宪章微调建议');
+        const toolTraceId = `trace_soul_prop_${stepCount}_${Date.now()}_${Math.random()}`;
+        emit({
+          type: 'tool_call',
+          step: stepCount,
+          traceId: toolTraceId,
+          tool: 'propose_soul_update',
+          purpose: `正在生成 Soul 宪章变更提案：${title}`,
+        });
+        try {
+          const proposal = proposeSoulUpdate({
+            title,
+            rationale: String(call.args.rationale || '基于用户协作偏好建议'),
+            patch: {
+              identity: typeof call.args.identity === 'string' ? call.args.identity : undefined,
+              addPrinciple:
+                typeof call.args.addPrinciple === 'string' ? call.args.addPrinciple : undefined,
+              removePrinciple:
+                typeof call.args.removePrinciple === 'string'
+                  ? call.args.removePrinciple
+                  : undefined,
+              addBoundary:
+                typeof call.args.addBoundary === 'string' ? call.args.addBoundary : undefined,
+            },
+          });
+          emit({ type: 'soul_proposed', proposal });
+          emit({
+            type: 'tool_result',
+            step: stepCount,
+            traceId: toolTraceId,
+            tool: 'propose_soul_update',
+            ok: true,
+            detail: `已创建 Soul 提案「${proposal.title}」（需在设置中批准后生效）`,
+            durationMs: Date.now() - t0,
+          });
+          conversation.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: 'propose_soul_update',
+            toolResult: { ok: true, proposal },
+          });
+        } catch (err) {
+          const msg = err instanceof Error ? err.message : String(err);
+          emit({
+            type: 'tool_result',
+            step: stepCount,
+            traceId: toolTraceId,
+            tool: 'propose_soul_update',
+            ok: false,
+            error: msg,
+            durationMs: Date.now() - t0,
+          });
+          conversation.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: 'propose_soul_update',
+            toolResult: { ok: false, error: msg },
+          });
+        }
       } else if (call.name === 'emit_report_ui') {
         emit({
           type: 'tool_call',
@@ -1355,6 +1986,19 @@ export async function runHarnessSession(params: {
           };
           emit({ type: 'a2ui_surface', surface });
           emittedSurface = true;
+
+          const collectInsights = (comps: A2UIComponent[]): string[] => {
+            const out: string[] = [];
+            for (const c of comps) {
+              if (c.kind === 'insight' && c.summary) out.push(c.summary);
+              if (c.kind === 'composite' && c.children) out.push(...collectInsights(c.children));
+            }
+            return out;
+          };
+          const insights = collectInsights(normalized);
+          if (insights.length > 0) {
+            emittedInsightSummary = insights.join('\n');
+          }
         }
 
         if (Array.isArray(call.args.suggestions)) {
@@ -1373,6 +2017,18 @@ export async function runHarnessSession(params: {
       }
     }
 
+    // If emit_report_ui succeeded in this step (and no SQL failed), conclude directly without wasting another full-context LLM turn
+    if (emittedSurface && modelResp.toolCalls.some((c) => c.name === 'emit_report_ui') && sqlErrorCount === 0) {
+      if (modelResp.text && modelResp.text.trim()) {
+        finalAnswerText = modelResp.text.trim();
+      } else {
+        finalAnswerText = emittedInsightSummary
+          ? '已完成数据查询与可视化分析，核心结论及交互图表已呈现在上方。'
+          : '已完成数据查询与可视化分析，请查看上方交互图表。';
+      }
+      break;
+    }
+
     if (!escalated && stepCount >= maxSteps) {
       tryEscalate(
         'step_budget_exceeded',
@@ -1382,54 +2038,65 @@ export async function runHarnessSession(params: {
   }
 
   if (!finalAnswerText.trim()) {
-    const synthTraceId = `trace_synth_${Date.now()}`;
-    const synthT0 = Date.now();
-    emit({
-      type: 'step',
-      step: stepCount + 1,
-      maxSteps,
-      traceId: synthTraceId,
-      phase: 'synth',
-      modelId: activeEndpoint.modelId,
-      status: `正在汇总结果并生成回答（${activeEndpoint.modelId}）`,
-    });
-    try {
-      const synthResp = await invokeGatewayModel({
-        endpoint: activeEndpoint,
-        tier: activeTier,
-        systemInstruction: buildHarnessSystemPrompt({
-          tables,
-          docs,
-          workflow: routeDecision.workflow,
-          matchedSkills,
-          contextConfig,
-        }),
-        messages: [
-          ...conversation,
-          {
-            role: 'user',
-            text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。',
-          },
-        ],
-        allowTools: false,
-      });
-      recordUsage(activeEndpoint, activeTier, synthResp.usage);
+    if (emittedSurface) {
+      finalAnswerText = emittedInsightSummary
+        ? '已完成数据查询与可视化分析，核心结论及交互图表已呈现在上方。'
+        : '已完成数据查询与可视化分析，请查看上方交互图表。';
+    } else if (emittedArtifact) {
+      finalAnswerText = '已完成文件生成，请点击上方卡片预览或下载。';
+    } else {
+      const synthTraceId = `trace_synth_${Date.now()}`;
+      const synthT0 = Date.now();
       emit({
-        type: 'step_done',
+        type: 'step',
+        step: stepCount + 1,
+        maxSteps,
         traceId: synthTraceId,
-        detail: '已完成最终总结生成',
-        usage: synthResp.usage,
-        durationMs: Date.now() - synthT0,
+        phase: 'synth',
+        modelId: activeEndpoint.modelId,
+        status: `正在汇总结果并生成回答（${activeEndpoint.modelId}）`,
       });
-      finalAnswerText = synthResp.text || '已完成任务处理，请查看上方输出结果与生成卡片。';
-    } catch {
-      emit({
-        type: 'step_done',
-        traceId: synthTraceId,
-        detail: '使用默认总结收口',
-        durationMs: Date.now() - synthT0,
-      });
-      finalAnswerText = '已完成任务处理，请查看上方生成结果。';
+      try {
+        const synthResp = await invokeGatewayModel({
+          endpoint: activeEndpoint,
+          tier: activeTier,
+          systemInstruction: buildHarnessSystemPrompt({
+            tables,
+            docs,
+            queryText: prompt,
+            workflow: routeDecision.workflow,
+            matchedSkills,
+            contextConfig,
+            cognitiveStableHeader: cognitiveBlocks.stableHeader,
+            cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
+          }),
+          messages: [
+            ...conversation,
+            {
+              role: 'user',
+              text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。',
+            },
+          ],
+          allowTools: false,
+        });
+        recordUsage(activeEndpoint, activeTier, synthResp.usage);
+        emit({
+          type: 'step_done',
+          traceId: synthTraceId,
+          detail: '已完成最终总结生成',
+          usage: synthResp.usage,
+          durationMs: Date.now() - synthT0,
+        });
+        finalAnswerText = synthResp.text || '已完成任务处理，请查看上方输出结果与生成卡片。';
+      } catch {
+        emit({
+          type: 'step_done',
+          traceId: synthTraceId,
+          detail: '使用默认总结收口',
+          durationMs: Date.now() - synthT0,
+        });
+        finalAnswerText = '已完成任务处理，请查看上方生成结果。';
+      }
     }
   }
 

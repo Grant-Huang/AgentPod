@@ -1,3 +1,5 @@
+import fs from 'fs';
+import path from 'path';
 import {
   Content,
   FunctionDeclaration,
@@ -8,20 +10,160 @@ import {
 } from '@google/genai';
 import type {
   GroundSource,
+  KeyConnectionStatus,
   ModelEndpointConfig,
   ProviderId,
   ProviderStatus,
+  RuntimeKeyId,
   SkillToolId,
   TokenUsage,
 } from '../src/shared/types.ts';
 
 const GEMINI_PLACEHOLDERS = new Set(['', 'MY_GEMINI_API_KEY', 'your_api_key_here']);
+const RUNTIME_KEYS_FILE = path.resolve(process.cwd(), '.agentpod_runtime_keys.json');
+const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
+  'TAVILY_API_KEY',
+  'GROQ_API_KEY',
+  'NVIDIA_API_KEY',
+  'OPENROUTER_API_KEY',
+  'CUSTOM_LLM_API_KEY',
+];
+
+function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
+  try {
+    if (!fs.existsSync(RUNTIME_KEYS_FILE)) return {};
+    const parsed = JSON.parse(fs.readFileSync(RUNTIME_KEYS_FILE, 'utf8'));
+    return parsed && typeof parsed === 'object' ? parsed : {};
+  } catch {
+    return {};
+  }
+}
+
+function saveRuntimeKeys(keys: Partial<Record<RuntimeKeyId, string>>) {
+  try {
+    fs.writeFileSync(RUNTIME_KEYS_FILE, JSON.stringify(keys, null, 2), 'utf8');
+  } catch {
+    // Ignore fs errors in read-only env
+  }
+}
+
+export function resolveKeyValue(keyId: RuntimeKeyId | 'GEMINI_API_KEY'): {
+  value: string;
+  source: 'env' | 'settings' | 'none';
+} {
+  const envVal = (process.env[keyId] || '').trim();
+  if (envVal && !(keyId === 'GEMINI_API_KEY' && GEMINI_PLACEHOLDERS.has(envVal))) {
+    return { value: envVal, source: 'env' };
+  }
+  if (keyId !== 'GEMINI_API_KEY') {
+    const stored = (loadRuntimeKeys()[keyId] || '').trim();
+    if (stored) {
+      return { value: stored, source: 'settings' };
+    }
+  }
+  return { value: '', source: 'none' };
+}
+
+function maskKeyValue(val: string): string | undefined {
+  if (!val) return undefined;
+  if (val.length <= 8) return '****';
+  return `${val.slice(0, 4)}••••${val.slice(-4)}`;
+}
+
+export function updateRuntimeKeys(
+  patch: Partial<Record<RuntimeKeyId, string>>
+): Partial<Record<RuntimeKeyId, string>> {
+  const current = loadRuntimeKeys();
+  for (const keyId of RUNTIME_KEY_IDS) {
+    if (typeof patch[keyId] === 'string') {
+      const cleaned = patch[keyId]!.trim();
+      if (cleaned) {
+        current[keyId] = cleaned;
+      } else {
+        delete current[keyId];
+      }
+    }
+  }
+  saveRuntimeKeys(current);
+  return current;
+}
+
+export function getKeyStatuses(): KeyConnectionStatus[] {
+  const specs: Array<{
+    keyId: RuntimeKeyId | 'GEMINI_API_KEY';
+    label: string;
+    category: 'search' | 'llm';
+    editableInUi: boolean;
+    hint: string;
+  }> = [
+    {
+      keyId: 'TAVILY_API_KEY',
+      label: 'Tavily 联网搜索密钥',
+      category: 'search',
+      editableInUi: true,
+      hint: '用于 web_search 实时检索新闻与网页信息，摘要由系统配置的轻量小模型编写（tavily.com 获取）。',
+    },
+    {
+      keyId: 'GEMINI_API_KEY',
+      label: 'Google Gemini 内置网关密钥',
+      category: 'llm',
+      editableInUi: false,
+      hint: '由运行环境自动注入（在 AI Studio 项目的 Settings > Secrets 环境变量面板配置，不可在此明文修改）。',
+    },
+    {
+      keyId: 'GROQ_API_KEY',
+      label: 'Groq Cloud API Key',
+      category: 'llm',
+      editableInUi: true,
+      hint: '在模型网关选择 Groq Cloud 时使用；也可配置在服务端环境变量 GROQ_API_KEY。',
+    },
+    {
+      keyId: 'NVIDIA_API_KEY',
+      label: 'NVIDIA NIM API Key',
+      category: 'llm',
+      editableInUi: true,
+      hint: '在模型网关选择 NVIDIA NIM 时使用；也可配置在服务端环境变量 NVIDIA_API_KEY。',
+    },
+    {
+      keyId: 'OPENROUTER_API_KEY',
+      label: 'OpenRouter API Key',
+      category: 'llm',
+      editableInUi: true,
+      hint: '在模型网关选择 OpenRouter 聚合网关时使用；也可配置在服务端环境变量 OPENROUTER_API_KEY。',
+    },
+    {
+      keyId: 'CUSTOM_LLM_API_KEY',
+      label: '自定义 OpenAI 兼容网关 Key',
+      category: 'llm',
+      editableInUi: true,
+      hint: '在模型网关选择「其他 OpenAI 兼容端点」时作为 Bearer Token 发送（部分内网服务可留空）。',
+    },
+  ];
+
+  return specs.map((s) => {
+    const resolved = resolveKeyValue(s.keyId);
+    return {
+      keyId: s.keyId,
+      label: s.label,
+      category: s.category,
+      configured: Boolean(resolved.value),
+      source: resolved.source,
+      maskedPreview: maskKeyValue(resolved.value),
+      editableInUi: s.editableInUi,
+      hint: s.hint,
+    };
+  });
+}
 
 function isEnvConfigured(envName: string): boolean {
+  if (envName === 'GEMINI_API_KEY') {
+    return Boolean(resolveKeyValue('GEMINI_API_KEY').value);
+  }
+  if ((RUNTIME_KEY_IDS as string[]).includes(envName)) {
+    return Boolean(resolveKeyValue(envName as RuntimeKeyId).value);
+  }
   const val = (process.env[envName] || '').trim();
-  if (!val) return false;
-  if (envName === 'GEMINI_API_KEY' && GEMINI_PLACEHOLDERS.has(val)) return false;
-  return true;
+  return Boolean(val);
 }
 
 export const PROVIDER_CATALOG: Record<
@@ -42,7 +184,7 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'GEMINI_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://generativelanguage.googleapis.com',
-    suggestedSmallModels: ['gemini-3.1-flash-lite', 'gemini-4-hydrogen'],
+    suggestedSmallModels: ['gemini-3.5-flash-lite', 'gemini-3.1-flash-lite', 'gemini-4-hydrogen'],
     suggestedLargeModels: ['gemini-4-hydrogen', 'gemini-4-neon'],
   },
   groq: {
@@ -78,8 +220,8 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'LOCAL_LLM_BASE_URL',
     requiresKey: false,
     defaultBaseUrl: process.env.LOCAL_LLM_BASE_URL || 'http://localhost:11434/v1',
-    suggestedSmallModels: ['qwen3.8-9b', 'qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
-    suggestedLargeModels: ['qwen3.8-35b-a3b', 'qwen2.5:32b', 'deepseek-r1:32b'],
+    suggestedSmallModels: ['qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
+    suggestedLargeModels: ['qwen2.5:32b', 'deepseek-r1:32b'],
   },
   custom: {
     label: '其他 OpenAI 兼容端点',
@@ -130,49 +272,106 @@ export function getGeminiClient(): GoogleGenAI {
   return geminiClient;
 }
 
-export async function runGroundedWebSearch(query: string): Promise<{
+export function isTavilyConfigured(): boolean {
+  return Boolean(resolveKeyValue('TAVILY_API_KEY').value);
+}
+
+export async function runTavilyWebSearch(
+  query: string,
+  summaryEndpoint: ModelEndpointConfig
+): Promise<{
   summary: string;
   sources: GroundSource[];
   usage?: TokenUsage;
 }> {
-  const ai = getGeminiClient();
-  const response = await ai.models.generateContent({
-    model: 'gemini-4-hydrogen',
-    contents: `请通过联网检索全面核实并总结以下主题的最新动态、新闻事实、关键时间与背景：${query}`,
-    config: {
-      tools: [{ googleSearch: {} }],
-      thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-    },
-  });
-
-  const chunks = response.candidates?.[0]?.groundingMetadata?.groundingChunks || [];
-  const seenUrls = new Set<string>();
-  const sources: GroundSource[] = [];
-  for (const chunk of chunks) {
-    const uri = chunk.web?.uri;
-    const title = chunk.web?.title;
-    if (uri && !seenUrls.has(uri)) {
-      seenUrls.add(uri);
-      sources.push({
-        title: title || uri,
-        url: uri,
-      });
-    }
+  const tavilyKey = resolveKeyValue('TAVILY_API_KEY').value;
+  if (!tavilyKey) {
+    throw new Error(
+      '尚未配置 Tavily API Key，请在「工作台系统设置 → 密钥与连接」中填写 TAVILY_API_KEY 后重试。'
+    );
   }
 
-  const um = response.usageMetadata;
-  const usage: TokenUsage | undefined = um
-    ? {
-        promptTokens: um.promptTokenCount || 0,
-        completionTokens: um.candidatesTokenCount || 0,
-        totalTokens: um.totalTokenCount || (um.promptTokenCount || 0) + (um.candidatesTokenCount || 0),
-      }
-    : undefined;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  let tavilyData: {
+    answer?: string;
+    results?: Array<{ title?: string; url?: string; content?: string; score?: number }>;
+  };
+
+  try {
+    const res = await fetch('https://api.tavily.com/search', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      signal: controller.signal,
+      body: JSON.stringify({
+        api_key: tavilyKey,
+        query,
+        search_depth: 'basic',
+        max_results: 6,
+        include_answer: false,
+        include_raw_content: false,
+      }),
+    });
+
+    if (!res.ok) {
+      const errText = await res.text().catch(() => '');
+      throw new Error(`Tavily 搜索接口返回错误 (${res.status}): ${errText.slice(0, 200)}`);
+    }
+
+    tavilyData = (await res.json()) as typeof tavilyData;
+  } finally {
+    clearTimeout(timer);
+  }
+
+  const rawResults = Array.isArray(tavilyData.results) ? tavilyData.results : [];
+  const seenUrls = new Set<string>();
+  const sources: GroundSource[] = [];
+  const snippetBlocks: string[] = [];
+
+  rawResults.forEach((item, idx) => {
+    const url = (item.url || '').trim();
+    const title = (item.title || url || `来源 ${idx + 1}`).trim();
+    const snippet = (item.content || '').trim().slice(0, 700);
+    if (url && !seenUrls.has(url)) {
+      seenUrls.add(url);
+      sources.push({ title, url });
+    }
+    if (snippet || title) {
+      snippetBlocks.push(`[${idx + 1}] ${title}\n链接: ${url}\n摘要片段: ${snippet}`);
+    }
+  });
+
+  if (snippetBlocks.length === 0) {
+    return {
+      summary: 'Tavily 联网检索未返回有效结果，建议更换更具体的中英文关键词。',
+      sources: [],
+    };
+  }
+
+  // Summarize Tavily snippets using the system-configured lightweight model (never hardcoded)
+  const summaryResp = await invokeGatewayModel({
+    endpoint: summaryEndpoint,
+    tier: 'lightweight',
+    systemInstruction:
+      '你是联网检索摘要助手。请严格基于提供的 Tavily 搜索片段，用精炼、客观、条理清晰的中文汇总关键事实、时间线与核心数据，并在要点后标注来源编号（如 [1]）。禁止编造未出现的信息。',
+    messages: [
+      {
+        role: 'user',
+        text: `检索主题：${query}\n\nTavily 检索原始结果：\n${snippetBlocks.join('\n\n')}`,
+      },
+    ],
+    allowTools: false,
+  });
 
   return {
-    summary: response.text || '已完成联网搜索，暂无可提取摘要。',
-    sources: sources.slice(0, 8),
-    usage,
+    summary:
+      summaryResp.text?.trim() ||
+      snippetBlocks.map((b) => b.split('\n')[0]).join('\n') ||
+      '已完成 Tavily 联网搜索。',
+    sources: sources.slice(0, 6),
+    usage: summaryResp.usage,
   };
 }
 
@@ -201,19 +400,12 @@ export interface GatewayTurnResponse {
 
 export const RUN_SQL_DECLARATION: FunctionDeclaration = {
   name: 'run_sql',
-  description:
-    'Execute a read-only SQLite SELECT/WITH query against the uploaded Excel workbook tables. Always verify numbers and perform aggregations/JOINs with this tool before citing values.',
+  description: 'Run read-only SQLite SELECT/WITH query on loaded Excel tables.',
   parameters: {
     type: Type.OBJECT,
     properties: {
-      sql: {
-        type: Type.STRING,
-        description: 'Valid SQLite SELECT or WITH query using exact table and column names from the schema.',
-      },
-      purpose: {
-        type: Type.STRING,
-        description: 'Short plain-Chinese label explaining what this SQL step checks (max 24 chars).',
-      },
+      sql: { type: Type.STRING, description: 'Valid SQLite SELECT/WITH query.' },
+      purpose: { type: Type.STRING, description: 'Short Chinese step label (<=20 chars).' },
     },
     required: ['sql', 'purpose'],
   },
@@ -222,30 +414,30 @@ export const RUN_SQL_DECLARATION: FunctionDeclaration = {
 export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
   name: 'emit_report_ui',
   description:
-    'Emit declarative A2UI inline visual components (metric_grid, chart, table, insight, composite) and 2-3 clickable follow-up suggestions. Prefer passing chart data via dataJson string.',
+    'Emit inline A2UI charts/tables/metrics/insights/composite and 2 follow-up suggestions. Pass chart rows via dataJson JSON string.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       components: {
         type: Type.ARRAY,
-        description: 'Array of declarative A2UI components to render inline inside the chat response.',
         items: {
           type: Type.OBJECT,
           properties: {
             id: { type: Type.STRING },
             kind: {
               type: Type.STRING,
-              description: "One of: 'metric_grid', 'chart', 'table', 'insight', 'composite'",
+              description: 'metric_grid | chart | table | insight | composite',
             },
             title: { type: Type.STRING },
             subtitle: { type: Type.STRING },
             chartType: {
               type: Type.STRING,
-              description: "For kind='chart': 'bar' | 'line' | 'area' | 'pie' | 'horizontal_bar' | 'scatter'",
+              description:
+                'bar | horizontal_bar | stacked_bar | combo | line | area | pie | scatter | radar | funnel',
             },
             layout: {
               type: Type.STRING,
-              description: "Layout span: 'full' | 'half' | 'wide' | 'narrow' (or 'bento'/'split_2' for composite)",
+              description: 'full | half | wide | narrow (or bento/split_2 for composite)',
             },
             xKey: { type: Type.STRING },
             labelKey: { type: Type.STRING },
@@ -272,7 +464,6 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
                   value: { type: Type.STRING },
                   delta: { type: Type.STRING },
                   tone: { type: Type.STRING },
-                  sparkline: { type: Type.ARRAY, items: { type: Type.NUMBER } },
                 },
                 required: ['label', 'value'],
               },
@@ -280,13 +471,15 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
             columns: { type: Type.ARRAY, items: { type: Type.STRING } },
             summary: { type: Type.STRING },
             tone: { type: Type.STRING },
+            linkField: { type: Type.STRING },
+            linked: { type: Type.BOOLEAN },
+            childrenJson: { type: Type.STRING },
           },
           required: ['id', 'kind'],
         },
       },
       suggestions: {
         type: Type.ARRAY,
-        description: '2-3 concise Chinese follow-up prompts.',
         items: { type: Type.STRING },
       },
     },
@@ -296,19 +489,12 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
 
 export const WEB_SEARCH_DECLARATION: FunctionDeclaration = {
   name: 'web_search',
-  description:
-    'Search the live web for recent news, current events, market updates, or factual references. Returns grounded summary and verifiable source URLs.',
+  description: 'Search live web for news, updates, and verifiable source URLs.',
   parameters: {
     type: Type.OBJECT,
     properties: {
-      query: {
-        type: Type.STRING,
-        description: 'Focused search query string (Chinese or English).',
-      },
-      purpose: {
-        type: Type.STRING,
-        description: 'Short label explaining why this search is performed.',
-      },
+      query: { type: Type.STRING },
+      purpose: { type: Type.STRING },
     },
     required: ['query'],
   },
@@ -433,6 +619,108 @@ export const UPDATE_SKILL_DECLARATION: FunctionDeclaration = {
   },
 };
 
+export const CREATE_DAG_DECLARATION: FunctionDeclaration = {
+  name: 'create_dag',
+  description:
+    'Create and persist a reusable multi-stage DAG / state-machine workflow (e.g. Planner -> SectionWriter -> BudgetTracker -> Reviewer) into .agentpod_dags.json, applying workspace conflict/anti-duplication policy.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      name: { type: Type.STRING, description: 'Concise Chinese DAG workflow name.' },
+      description: { type: Type.STRING, description: 'Workflow overview.' },
+      triggers: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: 'Keywords that trigger this DAG workflow.',
+      },
+      minWords: { type: Type.NUMBER, description: 'Optional default minimum word budget.' },
+      maxWords: { type: Type.NUMBER, description: 'Optional default maximum word budget.' },
+      goalDescription: {
+        type: Type.STRING,
+        description:
+          'Natural language specification of the DAG if nodesJson is omitted (auto-compiled into structured nodes).',
+      },
+      nodesJson: {
+        type: Type.STRING,
+        description:
+          'Optional JSON array of DagNodeSpec: [{"id":"planner","name":"Planner","role":"planner|section_writer|budget_tracker|reviewer|researcher|verifier|synthesizer","description":"...","tier":"lightweight|escalation","promptTemplate":"...","dependsOn":[],"loopOver":"outline_sections"}].',
+      },
+    },
+    required: ['name', 'description'],
+  },
+};
+
+export const UPDATE_DAG_DECLARATION: FunctionDeclaration = {
+  name: 'update_dag',
+  description:
+    'Update an existing DAG workflow (built-in override or custom) by modifying its name, description, triggers, word budget, or nodes.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      dagId: { type: Type.STRING, description: 'Existing DAG id or exact name.' },
+      name: { type: Type.STRING },
+      description: { type: Type.STRING },
+      triggers: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+      },
+      minWords: { type: Type.NUMBER },
+      maxWords: { type: Type.NUMBER },
+      nodesJson: {
+        type: Type.STRING,
+        description: 'Optional JSON array of DagNodeSpec replacing the nodes list.',
+      },
+    },
+    required: ['dagId'],
+  },
+};
+
+export const SAVE_MEMORY_DECLARATION: FunctionDeclaration = {
+  name: 'save_memory',
+  description:
+    'Save a durable L2 Memory entry (fact, business metric definition, or user preference) with automatic write-time deduplication and contradiction flagging (disputed). Only use when the user shares persistent facts/definitions/preferences worth remembering across sessions.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      key: {
+        type: Type.STRING,
+        description: 'Concise topic key (e.g. "财年起始月", "毛利率口径", "周报格式偏好").',
+      },
+      content: {
+        type: Type.STRING,
+        description: 'Clear, self-contained factual or preference statement.',
+      },
+      category: {
+        type: Type.STRING,
+        description: "One of: 'fact' | 'metric_def' | 'preference' | 'episodic'",
+      },
+      scope: {
+        type: Type.STRING,
+        description: "One of: 'global' | 'workbook' (use workbook for dataset-specific metric definitions).",
+      },
+    },
+    required: ['key', 'content'],
+  },
+};
+
+export const PROPOSE_SOUL_UPDATE_DECLARATION: FunctionDeclaration = {
+  name: 'propose_soul_update',
+  description:
+    'Create a pending Soul Charter update proposal for user approval (never mutates Soul directly). Use when the user asks to adjust your core collaboration persona, communication principles, or behavioral boundaries.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      title: { type: Type.STRING, description: 'Short proposal title.' },
+      rationale: { type: Type.STRING, description: 'Why this principle or boundary helps.' },
+      addPrinciple: { type: Type.STRING, description: 'Optional new principle to add.' },
+      removePrinciple: { type: Type.STRING, description: 'Optional existing principle text to remove.' },
+      addBoundary: { type: Type.STRING, description: 'Optional hard boundary to add.' },
+      identity: { type: Type.STRING, description: 'Optional updated identity summary.' },
+    },
+    required: ['title', 'rationale'],
+  },
+};
+
 const DECLARATION_BY_TOOL: Record<SkillToolId, FunctionDeclaration> = {
   run_sql: RUN_SQL_DECLARATION,
   emit_report_ui: EMIT_REPORT_UI_DECLARATION,
@@ -441,37 +729,11 @@ const DECLARATION_BY_TOOL: Record<SkillToolId, FunctionDeclaration> = {
   install_skill: INSTALL_SKILL_DECLARATION,
   import_skills_sh: IMPORT_SKILLS_SH_DECLARATION,
   update_skill: UPDATE_SKILL_DECLARATION,
+  create_dag: CREATE_DAG_DECLARATION,
+  update_dag: UPDATE_DAG_DECLARATION,
+  save_memory: SAVE_MEMORY_DECLARATION,
+  propose_soul_update: PROPOSE_SOUL_UPDATE_DECLARATION,
 };
-
-/**
- * Convert a Gemini `FunctionDeclaration` schema into OpenAI-compatible JSON Schema.
- *
- * WHY THIS EXISTS: the tool declarations are authored with `@google/genai`'s
- * `Type` enum, whose members are UPPERCASE ("OBJECT", "STRING", "ARRAY", ...).
- * Gemini's own API accepts that, but OpenAI-compatible servers (llama.cpp,
- * vLLM, Ollama, LM Studio, OpenRouter) validate against standard JSON Schema,
- * where the type keyword is lowercase. Sending "OBJECT" makes llama.cpp reject
- * the whole request with HTTP 500:
- *   {"error":{"code":500,"message":"JSON schema error at #: unrecognized type OBJECT"}}
- * So we deep-map the schema and lowercase every `type` value.
- */
-function normalizeSchemaForOpenAi(schema: unknown): unknown {
-  if (Array.isArray(schema)) {
-    return schema.map((item) => normalizeSchemaForOpenAi(item));
-  }
-  if (schema === null || typeof schema !== 'object') {
-    return schema;
-  }
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
-    if (key === 'type' && typeof value === 'string') {
-      out[key] = value.toLowerCase();
-    } else {
-      out[key] = normalizeSchemaForOpenAi(value);
-    }
-  }
-  return out;
-}
 
 function toOpenAiTools(toolIds: SkillToolId[]) {
   return toolIds
@@ -483,7 +745,7 @@ function toOpenAiTools(toolIds: SkillToolId[]) {
         function: {
           name: decl.name,
           description: decl.description,
-          parameters: normalizeSchemaForOpenAi(decl.parameters),
+          parameters: decl.parameters,
         },
       };
     });
@@ -589,7 +851,8 @@ export async function invokeGatewayModel(params: {
 
   if (endpoint.provider === 'gemini') {
     const ai = getGeminiClient();
-    const isGemini4 = endpoint.modelId.startsWith('gemini-4');
+    const isThinkingCapable =
+      endpoint.modelId.startsWith('gemini-3') || endpoint.modelId.startsWith('gemini-4');
     const isLite = endpoint.modelId.includes('lite');
 
     const config: Record<string, unknown> = {
@@ -607,21 +870,39 @@ export async function invokeGatewayModel(params: {
       }
     }
 
-    if (isGemini4) {
+    if (isThinkingCapable) {
       config.thinkingConfig = {
-        thinkingLevel: tier === 'escalation' ? ThinkingLevel.HIGH : ThinkingLevel.LOW,
-      };
-    } else if (isLite) {
-      config.thinkingConfig = {
-        thinkingLevel: ThinkingLevel.MINIMAL,
+        thinkingLevel:
+          tier === 'escalation'
+            ? ThinkingLevel.HIGH
+            : isLite
+              ? ThinkingLevel.MINIMAL
+              : ThinkingLevel.LOW,
       };
     }
 
-    const response = await ai.models.generateContent({
-      model: endpoint.modelId,
-      contents: buildGeminiContents(messages),
-      config,
-    });
+    let response;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        response = await ai.models.generateContent({
+          model: endpoint.modelId,
+          contents: buildGeminiContents(messages),
+          config,
+        });
+        break;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const isTransient = /503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|high demand/i.test(msg);
+        if (attempt === 0 && isTransient) {
+          await new Promise((r) => setTimeout(r, 600));
+          continue;
+        }
+        throw err;
+      }
+    }
+    if (!response) {
+      throw new Error('模型调用未返回响应。');
+    }
 
     const rawContent = response.candidates?.[0]?.content;
     const toolCalls: UnifiedToolCall[] = (response.functionCalls || []).map((fc, idx) => ({
@@ -650,16 +931,13 @@ export async function invokeGatewayModel(params: {
 
   const meta = PROVIDER_CATALOG[endpoint.provider];
   const baseUrl = (endpoint.baseUrl || meta.defaultBaseUrl).replace(/\/+$/, '');
-  // NOTE: for the `local` provider the envVarName is LOCAL_LLM_BASE_URL — i.e. the
-  // URL itself, not a secret. Never turn it into an `Authorization: Bearer` header,
-  // or the local server receives `Bearer http://127.0.0.1:8201/v1`. Local
-  // OpenAI-compatible servers (llama.cpp / vLLM / Ollama) need no auth header.
-  const apiKey =
-    endpoint.provider === 'local' ? '' : (process.env[meta.envVarName] || '').trim();
+  const apiKey = (RUNTIME_KEY_IDS as string[]).includes(meta.envVarName)
+    ? resolveKeyValue(meta.envVarName as RuntimeKeyId).value
+    : (process.env[meta.envVarName] || '').trim();
 
   if (meta.requiresKey && !apiKey) {
     throw new Error(
-      `${meta.label} 需要服务端环境变量 ${meta.envVarName}（请在 Settings > Secrets 中配置后使用，或切回内置 Gemini）。`
+      `${meta.label} 需要配置密钥 ${meta.envVarName}（请前往「工作台系统设置 → 密钥与连接」填写，或切回内置 Gemini）。`
     );
   }
 
