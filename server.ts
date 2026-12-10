@@ -24,6 +24,8 @@ import {
   updateRuntimeKeys,
 } from './server/gateway.ts';
 import { runHarnessSession } from './server/harness.ts';
+import { conversations, handleUserMessage, taskManager } from './server/exec/orchestrator.ts';
+import { getRouteLog, getRouteStats } from './server/exec/routelog.ts';
 import {
   compileDagWithLLM,
   dedupeCustomDags,
@@ -790,6 +792,81 @@ async function startServer() {
     res.json(result);
   });
 
+
+  // ───────────── Direct-first：任务 / 会话状态 / 路由日志 ─────────────
+  app.get('/api/tasks', (req, res) => {
+    const conversationId = req.query.conversationId ? String(req.query.conversationId) : undefined;
+    const activeOnly = req.query.active === '1';
+    res.json({ tasks: taskManager.list({ conversationId, activeOnly }) });
+  });
+
+  app.get('/api/tasks/:id', (req, res) => {
+    const task = taskManager.get(req.params.id);
+    if (!task) {
+      res.status(404).json({ error: '任务不存在' });
+      return;
+    }
+    res.json({ task });
+  });
+
+  // 订阅任务事件：先回放 after 之后的历史，再接收实时事件；断线可用 after=<最后 seq> 重连
+  app.get('/api/tasks/:id/stream', async (req, res) => {
+    const task = taskManager.get(req.params.id);
+    if (!task) {
+      res.status(404).json({ error: '任务不存在' });
+      return;
+    }
+    res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+    res.setHeader('Cache-Control', 'no-cache, no-transform');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+    const after = Number(req.query.after) || Number(req.headers['last-event-id']) || 0;
+    const clientAbort = new AbortController();
+    res.on('close', () => clientAbort.abort());
+    await taskManager.follow(task.taskId, {
+      afterSeq: after,
+      signal: clientAbort.signal,
+      emit: ({ seq, event }) => res.write(`id: ${seq}\ndata: ${JSON.stringify(event)}\n\n`),
+    });
+    res.end();
+  });
+
+  app.post('/api/tasks/:id/cancel', (req, res) => {
+    try {
+      res.json({ task: taskManager.cancel(req.params.id) });
+    } catch (err) {
+      res.status(404).json({ error: err instanceof Error ? err.message : '取消失败' });
+    }
+  });
+
+  app.post('/api/tasks/:id/retry', (req, res) => {
+    try {
+      res.json({ task: taskManager.retry(req.params.id) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : '重试失败' });
+    }
+  });
+
+  app.post('/api/tasks/:id/approval', (req, res) => {
+    try {
+      res.json({ task: taskManager.decideApproval(req.params.id, req.body?.approved === true) });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : '审批失败' });
+    }
+  });
+
+  app.get('/api/conversations/:id', (req, res) => {
+    res.json({ conversation: conversations.get(req.params.id) });
+  });
+
+  app.get('/api/routing/stats', (_req, res) => {
+    res.json(getRouteStats());
+  });
+
+  app.get('/api/routing/log', (req, res) => {
+    res.json({ entries: getRouteLog(Math.min(500, Number(req.query.limit) || 100)) });
+  });
+
   // Streaming chat endpoint (works with or without Excel workbook; supports multi-doc context + editable contextConfig)
   app.post('/api/chat/stream', async (req, res) => {
     const workbookId = req.body?.workbookId ? String(req.body.workbookId) : undefined;
@@ -824,16 +901,31 @@ async function startServer() {
       res.write(`data: ${JSON.stringify(event)}\n\n`);
     };
 
+    // 客户端断开只停止转发，后台任务继续运行（不会因用户离开会话而中断）
+    const clientAbort = new AbortController();
+    res.on('close', () => clientAbort.abort());
+
     try {
-      await runHarnessSession({
-        workbookId,
-        docIds,
-        prompt,
-        history,
-        settings,
-        contextConfig,
-        emit,
-      });
+      if (process.env.AGENTPOD_DIRECT_FIRST === '0') {
+        // 紧急回退开关：绕过 Direct-first，沿用原单体 harness
+        await runHarnessSession({ workbookId, docIds, prompt, history, settings, contextConfig, emit });
+      } else {
+        const conversationId = String(req.body?.conversationId || `conv_${Date.now().toString(36)}`);
+        const messageId = String(req.body?.messageId || `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+        await handleUserMessage({
+          conversationId,
+          messageId,
+          prompt,
+          history,
+          settings,
+          workbookId,
+          docIds,
+          contextConfig,
+          detach: req.body?.detach === true,
+          emit,
+          clientSignal: clientAbort.signal,
+        });
+      }
     } catch (err) {
       const message = err instanceof Error ? err.message : '流式会话执行出错';
       emit({ type: 'error', message });

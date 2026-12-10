@@ -1,0 +1,44 @@
+/**
+ * Agent Runner 抽象。Native / Pi 各自实现，TaskManager 只依赖该接口。
+ */
+import type {
+  ExecutionTier,
+  GatewaySettings,
+  SessionContextConfig,
+  StreamEvent,
+  TaskRecord,
+} from '../../src/shared/types.ts';
+
+/** 一次用户消息对应的执行输入（持久化以支持重试/恢复） */
+export interface ChatInput {
+  workbookId?: string;
+  docIds: string[];
+  prompt: string;
+  history: { role: 'user' | 'assistant'; content: string }[];
+  settings: GatewaySettings;
+  contextConfig?: SessionContextConfig;
+}
+
+export interface RunnerContext {
+  task: TaskRecord;
+  runId: string;
+  input: ChatInput;
+  /** 事件统一经 TaskManager 记录（序号、输出部件、Token 计量、预算检查）后分发给订阅者 */
+  emit: (ev: StreamEvent) => void;
+  /** 取消 / 超时 / 预算耗尽信号，Runner 需在安全点调用 throwIfAborted */
+  signal: AbortSignal;
+  /** 从上一层升级而来时的交接摘要 */
+  handoff?: string;
+}
+
+export type RunnerResult =
+  | { outcome: 'completed' }
+  /** Runner 判断任务超出自身能力，请求升级；TaskManager 会开启新的 Agent Run */
+  | { outcome: 'upgrade'; to: 'pi'; reason: string; handoff?: string };
+
+export interface AgentRunner {
+  readonly tier: ExecutionTier;
+  /** Pi 未接入时返回 false，路由会降级到 Native */
+  isAvailable(): boolean;
+  run(ctx: RunnerContext): Promise<RunnerResult>;
+}

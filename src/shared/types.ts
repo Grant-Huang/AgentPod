@@ -415,6 +415,123 @@ export interface GroundSource {
   url: string;
 }
 
+// ───────────────────────── Direct-first 三级执行架构 ─────────────────────────
+
+/** 路由结果：Direct 直接完成 / 交给 Native Agent / 升级到 Pi Agent */
+export type RouteTarget = 'complete' | 'native' | 'pi';
+
+/** 实际执行层级（L1 Direct / L2 Native / L3 Pi） */
+export type ExecutionTier = 'direct' | 'native' | 'pi';
+
+/** Conversation 状态：与 Execution 状态相互独立 */
+export type ConversationState = 'receiving' | 'responding' | 'waiting' | 'continuing';
+
+/** Execution 状态 */
+export type ExecutionState =
+  | 'not_required'
+  | 'queued'
+  | 'running'
+  | 'awaiting_approval'
+  | 'completed'
+  | 'failed'
+  | 'cancelled';
+
+/** 路由来源：heuristic=确定性规则（0 次模型调用）；model=Direct 单次模型调用自行判定 */
+export type RouteSource = 'heuristic' | 'direct_model' | 'native_upgrade' | 'fallback';
+
+/** 统一的 Agent 输出部件（Direct / Native / Pi 共用，由同一 Generative UI Renderer 渲染） */
+export type AgentOutputPart =
+  | { kind: 'text'; text: string }
+  | { kind: 'data'; name: string; payload: unknown }
+  | { kind: 'ui'; surface: A2UISurface }
+  | { kind: 'action'; action: AgentAction }
+  | { kind: 'task'; taskId: string; state: ExecutionState; title: string };
+
+/** 用户可触发的交互动作；需要审批的动作必须经过 guard 校验 */
+export interface AgentAction {
+  id: string;
+  label: string;
+  /** followup=追问；open_artifact=打开产物；run_task=发起关联任务；cancel_task=取消任务 */
+  type: 'followup' | 'open_artifact' | 'run_task' | 'cancel_task';
+  payload?: Record<string, unknown>;
+  requiresApproval?: boolean;
+}
+
+/** 执行预算 */
+export interface ExecutionBudget {
+  maxSteps: number;
+  maxTokens: number;
+  timeoutMs: number;
+}
+
+/** 一次 Agent Run（同一 Task 可因升级/重试产生多次 Run，各有独立 Run ID） */
+export interface AgentRunRecord {
+  runId: string;
+  tier: ExecutionTier;
+  state: ExecutionState;
+  startedAt: string;
+  endedAt?: string;
+  reason?: string;
+  tokens: number;
+}
+
+/** 审计条目（只追加） */
+export interface TaskAuditEntry {
+  at: string;
+  actor: 'system' | 'user' | 'direct' | 'native' | 'pi';
+  action: string;
+  detail?: string;
+}
+
+/** 后台任务：独立 Task ID，关联 Conversation 与触发它的 Message */
+export interface TaskRecord {
+  taskId: string;
+  conversationId: string;
+  messageId: string;
+  title: string;
+  prompt: string;
+  tier: ExecutionTier;
+  state: ExecutionState;
+  budget: ExecutionBudget;
+  runs: AgentRunRecord[];
+  createdAt: string;
+  updatedAt: string;
+  error?: string;
+  /** 服务重启后遗留的 queued/running 任务会被标记为 interrupted，可通过 retry 恢复 */
+  interrupted?: boolean;
+  approval?: { reason: string; decidedAt?: string; approved?: boolean };
+  outputs: AgentOutputPart[];
+  audit: TaskAuditEntry[];
+  tokens: number;
+  /** 事件序号上限，用于 SSE 断线重连 */
+  lastEventSeq: number;
+}
+
+/** 路由日志：记录每条消息的路由结果与耗时，用于验收指标 */
+export interface RouteLogEntry {
+  at: string;
+  conversationId: string;
+  messageId: string;
+  taskId?: string;
+  target: RouteTarget;
+  source: RouteSource;
+  reason: string;
+  /** 路由决策耗时（heuristic 为 0 次模型调用时约等于 0） */
+  routeMs: number;
+  /** 首个文本/确认输出的耗时 */
+  firstOutputMs?: number;
+  totalMs?: number;
+  modelCalls: number;
+  tokens: number;
+}
+
+export interface ConversationSnapshot {
+  conversationId: string;
+  state: ConversationState;
+  activeTaskIds: string[];
+  updatedAt: string;
+}
+
 export type StreamEvent =
   | {
       type: 'route';
@@ -426,6 +543,38 @@ export type StreamEvent =
       matchedSkills?: string[];
       usage?: TokenUsage;
       durationMs?: number;
+    }
+  | {
+      type: 'direct_route';
+      target: RouteTarget;
+      source: RouteSource;
+      reason: string;
+      routeMs: number;
+      modelCalls: number;
+    }
+  | {
+      type: 'conversation_state';
+      conversationId: string;
+      state: ConversationState;
+    }
+  | {
+      type: 'task_created';
+      task: TaskRecord;
+      /** true=本次 SSE 在确认后结束，任务在后台继续，需通过 /api/tasks/:id/stream 订阅 */
+      detached: boolean;
+    }
+  | {
+      type: 'task_update';
+      taskId: string;
+      state: ExecutionState;
+      tier: ExecutionTier;
+      detail?: string;
+      tokens?: number;
+    }
+  | {
+      type: 'approval_required';
+      taskId: string;
+      reason: string;
     }
   | {
       type: 'step';
@@ -588,6 +737,12 @@ export interface ChatMessage {
   isStreaming?: boolean;
   error?: string;
   usage?: TokenUsage;
+  /** Direct-first：本条回复关联的后台任务（Execution 与 Conversation 解耦） */
+  taskId?: string;
+  taskState?: ExecutionState;
+  taskTier?: ExecutionTier;
+  taskDetail?: string;
+  approvalReason?: string;
 }
 
 export interface CompareTurnPair {

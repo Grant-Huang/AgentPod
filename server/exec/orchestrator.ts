@@ -1,0 +1,260 @@
+/**
+ * Direct-first 编排入口：所有用户消息先进入这里。
+ *
+ *   用户消息 → fastRoute(0 次模型调用) ─┬─ complete → Direct 单次调用直接回答，结束
+ *                                       ├─ native   → 确认语 + 后台 Native Task
+ *                                       ├─ pi       → 确认语 + 后台 Pi Task（Pi 未接入时降级 Native）
+ *                                       └─ 未命中   → Direct 单次调用「判断 + 回答」
+ *
+ * Conversation 持续在线；Execution 以 Task 形式异步运行，结果回流到原会话。
+ */
+import type {
+  ExecutionTier,
+  GatewaySettings,
+  RouteSource,
+  RouteTarget,
+  SessionContextConfig,
+  StreamEvent,
+  TokenUsage,
+} from '../../src/shared/types.ts';
+import { getDocumentContexts } from '../docParser.ts';
+import { matchDagForPrompt } from '../dagEngine.ts';
+import { getWorkbookSession } from '../excelToSql.ts';
+import { getEnabledSkills } from '../skills.ts';
+import { ConversationRegistry } from './conversations.ts';
+import { runDirect } from './direct.ts';
+import { assessRisk } from './guard.ts';
+import { logRoute, patchRoute } from './routelog.ts';
+import { buildAck, fastRoute } from './router.ts';
+import type { AgentRunner, ChatInput } from './runner.ts';
+import { getPiRunner, NativeRunner } from './runners.ts';
+import { TaskManager } from './tasks.ts';
+
+const nativeRunner = new NativeRunner();
+
+export const taskManager = new TaskManager({
+  getRunner: (tier: ExecutionTier): AgentRunner => (tier === 'pi' ? getPiRunner() : nativeRunner),
+});
+export const conversations = new ConversationRegistry(taskManager);
+
+/** Direct 判定 Pi 但 Pi 未接入：用强模型 + 满额步数的 Native 兜底，并如实告知用户 */
+function degradeSettingsForNative(settings: GatewaySettings): GatewaySettings {
+  return { ...settings, lightweight: settings.escalation, maxSteps: 8 };
+}
+
+export interface HandleMessageParams {
+  conversationId: string;
+  /** 客户端生成的消息 ID，用于幂等（重复提交不会重复创建任务） */
+  messageId: string;
+  prompt: string;
+  history: { role: 'user' | 'assistant'; content: string }[];
+  settings: GatewaySettings;
+  workbookId?: string;
+  docIds?: string[];
+  contextConfig?: SessionContextConfig;
+  /**
+   * true：Direct 确认后立即结束本次 SSE，任务在后台运行（前端用 /api/tasks/:id/stream 订阅）；
+   * false：本次 SSE 保持到任务结束（A/B 对比等需要完整结果的调用方）。
+   */
+  detach: boolean;
+  emit: (ev: StreamEvent) => void;
+  /** 客户端断开信号：只停止转发，绝不取消任务 */
+  clientSignal?: AbortSignal;
+}
+
+export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
+  const t0 = Date.now();
+  const { conversationId, messageId, prompt, emit } = p;
+  const docIds = p.docIds || [];
+
+  const sendState = (state: ReturnType<ConversationRegistry['beginTurn']>) =>
+    emit({ type: 'conversation_state', conversationId, state });
+
+  sendState(conversations.beginTurn(conversationId));
+
+  try {
+    // ── 幂等：同一条消息已创建过任务 → 直接重新接上，不重复执行 ──
+    const existing = taskManager.findByMessage(conversationId, messageId);
+    if (existing) {
+      emit({ type: 'task_created', task: existing, detached: p.detach });
+      emit(doneEvent(p.settings));
+      if (!p.detach) await follow(existing.taskId, p);
+      return;
+    }
+
+    const session = p.workbookId ? getWorkbookSession(p.workbookId) : null;
+    const disabled = new Set(p.contextConfig?.disabledTables || []);
+    const tables = (session?.tables || []).filter((t) => !disabled.has(t.tableName));
+    const docs = getDocumentContexts(docIds);
+    const lower = prompt.toLowerCase();
+    const customSkillHit = getEnabledSkills().some(
+      (s) => !s.builtIn && s.triggers.some((t) => lower.includes(t.toLowerCase()))
+    );
+    const dagHit = Boolean(matchDagForPrompt(prompt, tables, docs));
+
+    // ── 路由 ──
+    const risk = assessRisk(prompt);
+    let routed: { target: RouteTarget; reason: string; source: RouteSource } | null = null;
+    const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit });
+    if (fast) routed = { ...fast, source: 'heuristic' };
+    // 写操作风险：即便规则判为 complete，也不允许绕过审批；至少升到 native 并走审批
+    if (risk.level === 'write' && (!routed || routed.target === 'complete')) {
+      routed = { target: 'native', reason: risk.reason || '写操作需走执行与审批', source: 'heuristic' };
+    }
+
+    let directUsage: TokenUsage | undefined;
+    let modelCalls = 0;
+    let firstOutputMs: number | undefined;
+    let ack: string | undefined;
+
+    sendState(conversations.responding(conversationId));
+
+    if (!routed || routed.target === 'complete') {
+      // Direct 单次模型调用：规则已判 complete 只回答；未命中则「判断 + 回答」
+      let d;
+      try {
+        d = await runDirect({
+          prompt,
+          history: p.history,
+          settings: p.settings,
+          tables,
+          docs,
+          allowRoute: !routed,
+          emit,
+          startedAt: t0,
+        });
+      } catch (err) {
+        // Direct 失败（网关异常）→ 降级交给 Native，让其按原有熔断逻辑处理
+        routed = {
+          target: 'native',
+          reason: `Direct 调用失败，降级 Native：${err instanceof Error ? err.message : String(err)}`,
+          source: 'fallback',
+        };
+        d = null;
+      }
+      if (d) {
+        modelCalls += d.modelCalls;
+        directUsage = d.usage;
+        firstOutputMs = d.firstOutputMs;
+        if (d.target === 'complete') {
+          const routeMs = Date.now() - t0;
+          const reason = routed?.reason || 'Direct 单次调用判定可直接回答';
+          const source: RouteSource = routed ? 'heuristic' : 'direct_model';
+          emit({ type: 'direct_route', target: 'complete', source, reason, routeMs, modelCalls });
+          emit(doneEvent(p.settings, directUsage));
+          logRoute({
+            at: new Date().toISOString(), conversationId, messageId, target: 'complete', source, reason,
+            routeMs, firstOutputMs, totalMs: Date.now() - t0, modelCalls, tokens: directUsage?.totalTokens || 0,
+          });
+          return; // Complete：不启动任何 Agent
+        }
+        routed = {
+          target: d.target,
+          reason: 'Direct 单次调用判定需要执行 Agent',
+          source: 'direct_model',
+        };
+        ack = d.text || undefined;
+      }
+    }
+
+    // ── 升级到 Native / Pi ──
+    const target = routed!.target as 'native' | 'pi';
+    let tier: ExecutionTier = target;
+    let inputSettings = p.settings;
+    let degradeNote = '';
+    if (target === 'pi' && !getPiRunner().isAvailable()) {
+      tier = 'native';
+      inputSettings = degradeSettingsForNative(p.settings);
+      degradeNote = 'Pi Agent 尚未接入，已降级为 Native Agent（强模型 + 满额步数）执行';
+    }
+
+    const routeMs = Date.now() - t0;
+    const reason = degradeNote ? `${routed!.reason}；${degradeNote}` : routed!.reason;
+    emit({ type: 'direct_route', target, source: routed!.source, reason, routeMs, modelCalls });
+
+    const needApproval = risk.level === 'write';
+    ack = needApproval || !ack ? buildAck(target, prompt, needApproval, risk.reason) : `${ack}（后台执行中，你可以继续提问）`;
+    firstOutputMs ??= Date.now() - t0;
+    for (let i = 0; i < ack.length; i += 18) emit({ type: 'text_delta', delta: ack.slice(i, i + 18) });
+    emit({ type: 'text_delta', delta: '\n\n' });
+
+    const input: ChatInput = {
+      workbookId: p.workbookId,
+      docIds,
+      prompt,
+      history: p.history,
+      settings: inputSettings,
+      contextConfig: p.contextConfig,
+    };
+    const { task } = taskManager.create({
+      conversationId,
+      messageId,
+      prompt,
+      tier,
+      input,
+      approvalReason: needApproval ? risk.reason || '真实世界写操作' : undefined,
+    });
+    if (degradeNote) taskManager.get(task.taskId)?.audit.push({ at: new Date().toISOString(), actor: 'direct', action: 'pi_unavailable_degraded', detail: degradeNote });
+
+    logRoute({
+      at: new Date().toISOString(), conversationId, messageId, taskId: task.taskId, target, source: routed!.source,
+      reason, routeMs, firstOutputMs, modelCalls, tokens: directUsage?.totalTokens || 0,
+    });
+
+    const detached = p.detach || needApproval;
+    emit({ type: 'task_created', task, detached });
+    // 待审批：本次 SSE 到此为止，需让前端立即看到审批请求（任务事件流里也有同一事件，供重连回放）
+    if (task.state === 'awaiting_approval') {
+      emit({ type: 'approval_required', taskId: task.taskId, reason: task.approval?.reason || '需要审批' });
+    }
+    emit(doneEvent(p.settings, directUsage));
+
+    if (!detached) await follow(task.taskId, p);
+  } finally {
+    sendState(conversations.endTurn(conversationId));
+  }
+}
+
+/** 转发任务事件到当前 SSE（inline 模式）。客户端断开只停止转发，不影响任务。 */
+async function follow(taskId: string, p: HandleMessageParams): Promise<void> {
+  await taskManager.follow(taskId, {
+    stopOnApproval: true,
+    signal: p.clientSignal,
+    emit: ({ event }) => p.emit(event),
+  });
+}
+
+// 任务进入终态后，把总耗时与 Token 回填到路由日志（验收指标用）
+taskManager.onTaskState((t) => {
+  if (t.state === 'completed' || t.state === 'failed' || t.state === 'cancelled') {
+    patchRoute(t.messageId, {
+      totalMs: Date.parse(t.updatedAt) - Date.parse(t.createdAt),
+      tokens: t.tokens,
+    });
+  }
+});
+
+function doneEvent(settings: GatewaySettings, usage?: TokenUsage): StreamEvent {
+  return {
+    type: 'done',
+    totalSteps: 0,
+    sqlExecutions: 0,
+    escalated: false,
+    activeProvider: settings.lightweight.provider,
+    activeModel: settings.lightweight.modelId,
+    usage,
+    usageBreakdown: usage
+      ? [
+          {
+            provider: settings.lightweight.provider,
+            modelId: settings.lightweight.modelId,
+            tier: 'lightweight',
+            promptTokens: usage.promptTokens,
+            completionTokens: usage.completionTokens,
+            totalTokens: usage.totalTokens,
+            calls: 1,
+          },
+        ]
+      : undefined,
+  };
+}

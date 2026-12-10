@@ -1,3 +1,4 @@
+import { throwIfAborted } from './exec/abort.ts';
 import fs from 'fs';
 import path from 'path';
 import type {
@@ -872,8 +873,10 @@ export async function executeDagWorkflow(params: {
   settings: GatewaySettings;
   contextConfig?: SessionContextConfig;
   emit: (ev: StreamEvent) => void;
+  /** 取消/超时/预算信号：在每个节点与每个分节开始前检查 */
+  signal?: AbortSignal;
 }) {
-  const { dag, prompt, workbookId, workbookName, tables, docs, history, settings, contextConfig, emit } = params;
+  const { dag, prompt, workbookId, workbookName, tables, docs, history, settings, contextConfig, emit, signal } = params;
 
   const cognitive = buildCognitivePromptBlocks({
     queryText: prompt,
@@ -933,6 +936,7 @@ export async function executeDagWorkflow(params: {
   );
 
   for (const node of orderedNodes) {
+    throwIfAborted(signal);
     const endpoint = node.tier === 'escalation' ? settings.escalation : settings.lightweight;
     lastTier = node.tier;
     lastEndpoint = endpoint;
@@ -1052,6 +1056,7 @@ ${dag.defaultWordBudget ? `总体字数预算区间：${totalBudget.min} ~ ${tot
       let cumulativeWords = 0;
 
       for (let i = 0; i < outlineSections.length; i++) {
+        throwIfAborted(signal);
         const sec = outlineSections[i];
         stepIndex++;
         const traceId = `dag_sec_${sec.id}_${Date.now()}`;

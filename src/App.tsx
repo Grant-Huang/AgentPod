@@ -63,6 +63,7 @@ import {
   type CompareTurnPair,
   type ConflictPolicy,
   type DagWorkflowDefinition,
+  type ExecutionState,
   type GatewaySettings,
   type GlobalUsageStats,
   type IntentKind,
@@ -157,6 +158,16 @@ const INTENT_LABELS: Record<IntentKind, string> = {
   session_summary: '历史会话总结',
   general_qa: '通用智能问答',
   custom_skill: '自定义技能工作流',
+};
+
+const TASK_STATE_LABELS: Record<ExecutionState, string> = {
+  not_required: '无需执行',
+  queued: '排队中',
+  running: '执行中',
+  awaiting_approval: '等待审批',
+  completed: '已完成',
+  failed: '失败',
+  cancelled: '已取消',
 };
 
 const EMPTY_USAGE_STATS: GlobalUsageStats = {
@@ -809,12 +820,14 @@ function AssistantMessageView({
   onOpenDagSettings,
   onOpenCognitionSettings,
   onExtractMemory,
+  onTaskAction,
 }: {
   message: ChatMessage;
   fontSize: ChatFontSize;
   isStreaming: boolean;
   fallbackModelId: string;
   previousUserPrompt?: string;
+  onTaskAction?: (message: ChatMessage, action: 'cancel' | 'approve' | 'reject' | 'retry') => void;
   onDrillDown: (prompt: string) => void;
   onOpenSkillsSettings: () => void;
   onOpenDagSettings: () => void;
@@ -946,6 +959,57 @@ function AssistantMessageView({
           >
             前往审批
           </button>
+        </div>
+      )}
+
+      {message.taskId && message.taskState && onTaskAction && (
+        <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-600">
+          <span className="truncate">
+            后台任务 · {message.taskTier ? message.taskTier.toUpperCase() : 'NATIVE'} ·{' '}
+            {TASK_STATE_LABELS[message.taskState]}
+            {message.taskState === 'awaiting_approval' && message.approvalReason
+              ? `（${message.approvalReason}）`
+              : ''}
+            {message.taskState === 'failed' && message.taskDetail ? `：${message.taskDetail}` : ''}
+          </span>
+          <span className="flex items-center gap-3 shrink-0">
+            {message.taskState === 'awaiting_approval' && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onTaskAction(message, 'approve')}
+                  className="text-blue-700 font-medium hover:underline"
+                >
+                  批准执行
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onTaskAction(message, 'reject')}
+                  className="text-slate-600 hover:underline"
+                >
+                  拒绝
+                </button>
+              </>
+            )}
+            {(message.taskState === 'queued' || message.taskState === 'running') && (
+              <button
+                type="button"
+                onClick={() => onTaskAction(message, 'cancel')}
+                className="text-slate-600 hover:underline"
+              >
+                取消任务
+              </button>
+            )}
+            {(message.taskState === 'failed' || message.taskState === 'cancelled') && (
+              <button
+                type="button"
+                onClick={() => onTaskAction(message, 'retry')}
+                className="text-blue-700 font-medium hover:underline"
+              >
+                重试
+              </button>
+            )}
+          </span>
         </div>
       )}
 
@@ -1515,11 +1579,55 @@ function reduceMessageWithStreamEvent(
       suggestions: event.items,
     };
   }
-  if (event.type === 'done') {
+  if (event.type === 'direct_route') {
+    const tierLabel =
+      event.target === 'complete' ? 'Direct 直接回答' : event.target === 'native' ? 'Native Agent' : 'Pi Agent';
+    const trace: ChatTraceItem = {
+      id: 'trace_direct_route',
+      kind: 'route',
+      label: `Direct 路由 → ${tierLabel}`,
+      status: 'done',
+      ok: true,
+      detail: `${event.reason} · 路由 ${event.routeMs}ms · 模型调用 ${event.modelCalls} 次`,
+      durationMs: event.routeMs,
+    };
+    return { ...m, traces: [trace, ...(m.traces || []).filter((t) => t.id !== trace.id)] };
+  }
+  if (event.type === 'task_created') {
     return {
       ...m,
-      isStreaming: false,
-      liveStatus: undefined,
+      taskId: event.task.taskId,
+      taskState: event.task.state,
+      taskTier: event.task.tier,
+      liveStatus: event.task.state === 'awaiting_approval' ? '等待审批' : '后台任务执行中',
+    };
+  }
+  if (event.type === 'approval_required') {
+    return { ...m, taskId: event.taskId, taskState: 'awaiting_approval', approvalReason: event.reason };
+  }
+  if (event.type === 'task_update') {
+    const terminal =
+      event.state === 'completed' || event.state === 'failed' || event.state === 'cancelled';
+    return {
+      ...m,
+      taskId: event.taskId,
+      taskState: event.state,
+      taskTier: event.tier,
+      taskDetail: event.detail,
+      isStreaming: terminal || event.state === 'awaiting_approval' ? false : true,
+      liveStatus: terminal ? undefined : m.liveStatus,
+      error: event.state === 'failed' && !m.error ? event.detail : m.error,
+    };
+  }
+  if (event.type === 'done') {
+    // 后台任务尚未结束时，Direct 的 done 不代表整条回复结束
+    const taskPending =
+      Boolean(m.taskId) &&
+      (m.taskState === 'queued' || m.taskState === 'running' || m.taskState === undefined);
+    return {
+      ...m,
+      isStreaming: taskPending ? true : false,
+      liveStatus: taskPending ? m.liveStatus : undefined,
       escalated: event.escalated,
       activeProvider: event.activeProvider,
       activeModel: event.activeModel,
@@ -2346,6 +2454,103 @@ export default function App() {
     [recordUsageIntoStats, settings, updateSession]
   );
 
+  // ───────────── Direct-first：订阅后台任务，把结果回流到原消息 ─────────────
+  const taskSeqRef = useRef<Map<string, number>>(new Map());
+  const followingTasksRef = useRef<Set<string>>(new Set());
+
+  const followTask = async (
+    sessionId: string,
+    assistantId: string,
+    taskId: string,
+    onFinished?: (reply: string) => void
+  ) => {
+    // 同一任务只保留一条订阅，避免重复追加内容
+    if (followingTasksRef.current.has(taskId)) return;
+    followingTasksRef.current.add(taskId);
+
+    const update = (updater: (msg: ChatMessage) => ChatMessage) => {
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? {
+                ...s,
+                updatedAt: new Date().toISOString(),
+                messages: s.messages.map((m) => (m.id === assistantId ? updater(m) : m)),
+              }
+            : s
+        )
+      );
+    };
+
+    let reply = '';
+    try {
+      const after = taskSeqRef.current.get(taskId) || 0;
+      const res = await fetch(`/api/tasks/${taskId}/stream?after=${after}`);
+      if (!res.ok || !res.body) throw new Error(`任务订阅失败 (${res.status})`);
+      const reader = res.body.getReader();
+      const decoder = new TextDecoder('utf-8');
+      let buffer = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buffer += decoder.decode(value, { stream: true });
+        const frames = buffer.split('\n\n');
+        buffer = frames.pop() || '';
+        for (const frame of frames) {
+          const lines = frame.split('\n');
+          const idLine = lines.find((l) => l.startsWith('id: '));
+          const dataLine = lines.find((l) => l.startsWith('data: '));
+          if (idLine) taskSeqRef.current.set(taskId, Number(idLine.slice(4)) || 0);
+          if (!dataLine) continue;
+          let event: StreamEvent;
+          try {
+            event = JSON.parse(dataLine.slice(6)) as StreamEvent;
+          } catch {
+            continue;
+          }
+          if (event.type === 'text_delta') reply += event.delta;
+          if (event.type === 'done' && event.usage) {
+            recordUsageIntoStats(sessionId, event.usage, event.usageBreakdown);
+          }
+          update((m) =>
+            reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition)
+          );
+        }
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : '任务订阅中断';
+      update((m) => ({ ...m, isStreaming: false, error: msg }));
+    } finally {
+      followingTasksRef.current.delete(taskId);
+    }
+    onFinished?.(reply);
+  };
+
+  const handleTaskAction = async (
+    sessionId: string,
+    msg: ChatMessage,
+    action: 'cancel' | 'approve' | 'reject' | 'retry'
+  ) => {
+    if (!msg.taskId) return;
+    const path = action === 'cancel' ? 'cancel' : action === 'retry' ? 'retry' : 'approval';
+    try {
+      const res = await fetch(`/api/tasks/${msg.taskId}/${path}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          action === 'approve' ? { approved: true } : action === 'reject' ? { approved: false } : {}
+        ),
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `操作失败 (${res.status})`);
+      }
+      if (action === 'retry' || action === 'approve') void followTask(sessionId, msg.id, msg.taskId);
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : '任务操作失败');
+    }
+  };
+
   const sendMessageToSession = async (session: ChatSession, promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed || isStreaming) return;
@@ -2451,6 +2656,10 @@ export default function App() {
           history: historyPayload,
           settings,
           contextConfig: effectiveContextConfig,
+          // Direct-first：会话/消息 ID 用于关联与幂等；detach=Direct 确认后释放输入框，任务后台继续
+          conversationId: session.id,
+          messageId: userMsg.id,
+          detach: true,
         }),
       });
 
@@ -2462,6 +2671,7 @@ export default function App() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
+      let detachedTaskId: string | undefined;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -2484,6 +2694,9 @@ export default function App() {
             continue;
           }
 
+          if (event.type === 'task_created' && event.detached) {
+            detachedTaskId = event.task.taskId;
+          }
           if (event.type === 'text_delta') {
             finalReplyText += event.delta;
           }
@@ -2495,6 +2708,14 @@ export default function App() {
             reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition)
           );
         }
+      }
+
+      if (detachedTaskId) {
+        // 后台任务：不阻塞会话。本函数返回后输入框立即可用，结果经任务流回流到本条消息
+        void followTask(targetSessionId, assistantId, detachedTaskId, (reply) =>
+          maybeAutoSummarizeTitle(session, trimmed, finalReplyText + reply)
+        );
+        return;
       }
 
       updateAssistant((m) => ({
@@ -3477,6 +3698,7 @@ export default function App() {
                           onOpenDagSettings={() => openUnifiedSettings('dag')}
                           onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
                           onExtractMemory={handleExtractMemoryFromTurn}
+                          onTaskAction={(m, action) => handleTaskAction(activeSession.id, m, action)}
                         />
                       </div>
                     )}

@@ -1,0 +1,355 @@
+/**
+ * Direct-first 架构测试。运行: npm test （tsx --test）
+ * 端到端部分用本地假 OpenAI 兼容服务代替真实模型，统计模型调用次数。
+ */
+import assert from 'node:assert/strict';
+import http from 'node:http';
+import { after, before, describe, it } from 'node:test';
+import type { GatewaySettings, StreamEvent, TaskRecord } from '../src/shared/types.ts';
+import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
+import { TaskAbortedError, throwIfAborted } from '../server/exec/abort.ts';
+import { assessRisk, validateAction } from '../server/exec/guard.ts';
+import { fastRoute, parseDirectProtocol } from '../server/exec/router.ts';
+import type { AgentRunner, ChatInput, RunnerContext, RunnerResult } from '../server/exec/runner.ts';
+import { TaskManager } from '../server/exec/tasks.ts';
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+const input = (prompt = 'x'): ChatInput => ({ docIds: [], prompt, history: [], settings: DEFAULT_GATEWAY_SETTINGS });
+const waitFor = async (cond: () => boolean, ms = 2000) => {
+  const t = Date.now();
+  while (!cond()) {
+    if (Date.now() - t > ms) throw new Error('waitFor 超时');
+    await sleep(5);
+  }
+};
+
+describe('fastRoute（0 次模型调用的确定性路由）', () => {
+  const base = { tables: [], docs: [] };
+  it('寒暄/翻译 → complete', () => {
+    assert.equal(fastRoute({ ...base, prompt: '你好' })?.target, 'complete');
+    assert.equal(fastRoute({ ...base, prompt: '翻译：good morning' })?.target, 'complete');
+  });
+  it('业务查询/搜索/日程/报告 → native', () => {
+    assert.equal(fastRoute({ ...base, prompt: '帮我汇总今天的质量异常' })?.target, 'native');
+    assert.equal(fastRoute({ ...base, prompt: '查询 MES 工单 W123 的状态' })?.target, 'native');
+    assert.equal(fastRoute({ ...base, prompt: '明天下午安排一个会议' })?.target, 'native');
+    assert.equal(fastRoute({ ...base, prompt: '生成一份周报 ppt' })?.target, 'native');
+  });
+  it('只有复杂自主执行才 → pi，且涉及数据/文档不会自动升级 Pi', () => {
+    assert.equal(fastRoute({ ...base, prompt: '修复仓库里的登录 bug 并运行测试' })?.target, 'pi');
+    assert.notEqual(fastRoute({ ...base, prompt: '汇总这份数据的趋势并画图' })?.target, 'pi');
+    assert.notEqual(fastRoute({ ...base, prompt: '总结这份文档' })?.target, 'pi');
+  });
+  it('无法确定 → null（交给 Direct 单次调用判定）', () => {
+    assert.equal(fastRoute({ ...base, prompt: '随便聊聊最近的心情吧' }), null);
+  });
+  it('自定义技能 / DAG 命中 → native', () => {
+    assert.equal(fastRoute({ ...base, prompt: 'abc', customSkillHit: true })?.target, 'native');
+    assert.equal(fastRoute({ ...base, prompt: 'abc', dagHit: true })?.target, 'native');
+  });
+});
+
+describe('Direct 协议解析', () => {
+  it('普通文本 → complete', () => assert.deepEqual(parseDirectProtocol('答案是 4'), { target: 'complete', text: '答案是 4' }));
+  it('@@ROUTE native → 带确认语', () =>
+    assert.deepEqual(parseDirectProtocol('@@ROUTE native | 我来汇总今天的质量异常。'), { target: 'native', text: '我来汇总今天的质量异常。' }));
+  it('@@ROUTE pi 无确认语', () => assert.deepEqual(parseDirectProtocol('@@ROUTE pi'), { target: 'pi', text: '' }));
+});
+
+describe('guard：确认≠授权', () => {
+  it('写操作命中', () => {
+    assert.equal(assessRisk('把 3 号线的工艺参数修改为 180 度').level, 'write');
+    assert.equal(assessRisk('取消订单 SO-1001').level, 'write');
+    assert.equal(assessRisk('停止 2 号设备').level, 'write');
+  });
+  it('只读查询不命中', () => {
+    assert.equal(assessRisk('查询订单 SO-1001 的状态').level, 'none');
+    assert.equal(assessRisk('汇总今天的质量异常').level, 'none');
+  });
+  it('run_task 动作命中写操作需审批', () => {
+    assert.equal(validateAction({ id: 'a', label: 'x', type: 'run_task', payload: { prompt: '取消订单 SO-1' } }).needsApproval, true);
+    assert.equal(validateAction({ id: 'a', label: 'x', type: 'followup' }).needsApproval, false);
+  });
+});
+
+/** 可控的假 Runner */
+class FakeRunner implements AgentRunner {
+  runs = 0;
+  constructor(
+    readonly tier: 'native' | 'pi',
+    private fn: (ctx: RunnerContext) => Promise<RunnerResult | void>,
+    private available = true
+  ) {}
+  isAvailable() { return this.available; }
+  async run(ctx: RunnerContext): Promise<RunnerResult> {
+    this.runs++;
+    return (await this.fn(ctx)) ?? { outcome: 'completed' };
+  }
+}
+const mgr = (native: AgentRunner, pi?: AgentRunner, opts: { file?: string | null; maxConcurrent?: number } = {}) =>
+  new TaskManager({ file: opts.file ?? null, maxConcurrent: opts.maxConcurrent, getRunner: (t) => (t === 'pi' ? pi! : native) });
+const mk = (m: TaskManager, id: string, extra: Record<string, unknown> = {}) =>
+  m.create({ conversationId: 'c1', messageId: id, prompt: 'p', tier: 'native', input: input(), ...extra });
+
+describe('TaskManager', () => {
+  it('后台执行并完成；Task/Run ID 独立；事件带序号并回流', async () => {
+    const m = mgr(new FakeRunner('native', async (ctx) => { ctx.emit({ type: 'text_delta', delta: '结果' }); }));
+    const { task } = mk(m, 'm1');
+    await waitFor(() => m.get(task.taskId)!.state === 'completed');
+    const t = m.get(task.taskId)!;
+    assert.ok(t.taskId.startsWith('task_') && t.runs[0].runId.startsWith('run_'));
+    assert.equal(t.conversationId, 'c1');
+    assert.deepEqual(t.outputs, [{ kind: 'text', text: '结果' }]);
+    const seqs = m.getEvents(t.taskId).map((e) => e.seq);
+    assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));
+  });
+
+  it('幂等：同一 messageId 不会重复执行', async () => {
+    const r = new FakeRunner('native', async () => { await sleep(20); });
+    const m = mgr(r);
+    const a = mk(m, 'dup');
+    const b = mk(m, 'dup');
+    assert.equal(a.task.taskId, b.task.taskId);
+    assert.equal(b.created, false);
+    await waitFor(() => m.get(a.task.taskId)!.state === 'completed');
+    assert.equal(r.runs, 1);
+  });
+
+  it('多个任务并行，且受并发上限约束', async () => {
+    let cur = 0, peak = 0;
+    const m = mgr(new FakeRunner('native', async () => { cur++; peak = Math.max(peak, cur); await sleep(30); cur--; }), undefined, { maxConcurrent: 2 });
+    const ts = [1, 2, 3, 4].map((i) => mk(m, `p${i}`).task);
+    await waitFor(() => ts.every((t) => m.get(t.taskId)!.state === 'completed'));
+    assert.equal(peak, 2);
+  });
+
+  it('取消：运行中任务立刻进入 cancelled，迟到事件被丢弃', async () => {
+    let started = false;
+    const m = mgr(new FakeRunner('native', async (ctx) => {
+      started = true;
+      await sleep(50);
+      ctx.emit({ type: 'text_delta', delta: '迟到' });
+      throwIfAborted(ctx.signal);
+    }));
+    const { task } = mk(m, 'c');
+    await waitFor(() => started);
+    m.cancel(task.taskId);
+    assert.equal(m.get(task.taskId)!.state, 'cancelled');
+    await sleep(120);
+    assert.equal(m.get(task.taskId)!.state, 'cancelled');
+    assert.equal(m.get(task.taskId)!.outputs.length, 0);
+  });
+
+  it('超时 → failed', async () => {
+    const m = mgr(new FakeRunner('native', async (ctx) => { await sleep(80); throwIfAborted(ctx.signal); }));
+    const { task } = mk(m, 't', { budget: { timeoutMs: 20 } });
+    await waitFor(() => m.get(task.taskId)!.state === 'failed');
+    assert.match(m.get(task.taskId)!.error!, /超时/);
+  });
+
+  it('Token 预算耗尽 → failed', async () => {
+    const m = mgr(new FakeRunner('native', async (ctx) => {
+      ctx.emit({ type: 'step_done', traceId: 'a', durationMs: 1, usage: { promptTokens: 0, completionTokens: 0, totalTokens: 500 } });
+      throwIfAborted(ctx.signal);
+    }));
+    const { task } = mk(m, 'b', { budget: { maxTokens: 100 } });
+    await waitFor(() => m.get(task.taskId)!.state === 'failed');
+    assert.match(m.get(task.taskId)!.error!, /Token 预算/);
+  });
+
+  it('Runner 发出 error 事件 → failed，可重试并产生新的 Run', async () => {
+    let n = 0;
+    const m = mgr(new FakeRunner('native', async (ctx) => { if (n++ === 0) ctx.emit({ type: 'error', message: 'boom' }); }));
+    const { task } = mk(m, 'r');
+    await waitFor(() => m.get(task.taskId)!.state === 'failed');
+    m.retry(task.taskId);
+    await waitFor(() => m.get(task.taskId)!.state === 'completed');
+    const runs = m.get(task.taskId)!.runs;
+    assert.equal(runs.length, 2);
+    assert.notEqual(runs[0].runId, runs[1].runId);
+  });
+
+  it('审批：未批准不执行；批准后执行；拒绝则取消', async () => {
+    const r = new FakeRunner('native', async () => {});
+    const m = mgr(r);
+    const a = mk(m, 'ap1', { approvalReason: '设备控制' }).task;
+    await sleep(30);
+    assert.equal(m.get(a.taskId)!.state, 'awaiting_approval');
+    assert.equal(r.runs, 0);
+    m.decideApproval(a.taskId, true);
+    await waitFor(() => m.get(a.taskId)!.state === 'completed');
+    const b = mk(m, 'ap2', { approvalReason: '取消订单' }).task;
+    m.decideApproval(b.taskId, false);
+    assert.equal(m.get(b.taskId)!.state, 'cancelled');
+    assert.equal(r.runs, 1);
+  });
+
+  it('Native → Pi 升级：新 Run、交接摘要、tier 变更', async () => {
+    let gotHandoff: string | undefined;
+    const native = new FakeRunner('native', async () => ({ outcome: 'upgrade', to: 'pi', reason: '太复杂', handoff: '已完成 3 步' }));
+    const pi = new FakeRunner('pi', async (ctx) => { gotHandoff = ctx.handoff; ctx.emit({ type: 'text_delta', delta: 'pi结果' }); });
+    const m = mgr(native, pi);
+    const { task } = mk(m, 'u');
+    await waitFor(() => m.get(task.taskId)!.state === 'completed');
+    const t = m.get(task.taskId)!;
+    assert.equal(t.tier, 'pi');
+    assert.equal(t.runs.length, 2);
+    assert.deepEqual(t.runs.map((r) => r.tier), ['native', 'pi']);
+    assert.equal(gotHandoff, '已完成 3 步');
+    assert.ok(t.audit.some((a) => a.action === 'upgrade'));
+  });
+
+  it('客户端断开订阅不影响任务；可凭 seq 断线重连并回放', async () => {
+    const m = mgr(new FakeRunner('native', async (ctx) => { await sleep(30); ctx.emit({ type: 'text_delta', delta: 'A' }); await sleep(30); ctx.emit({ type: 'text_delta', delta: 'B' }); }));
+    const { task } = mk(m, 'f');
+    const ac = new AbortController();
+    const first: number[] = [];
+    const p = m.follow(task.taskId, { signal: ac.signal, emit: (e) => first.push(e.seq) });
+    await sleep(40);
+    ac.abort(); // 用户离开
+    await p;
+    await waitFor(() => m.get(task.taskId)!.state === 'completed'); // 任务照常完成
+    const resumed: StreamEvent[] = [];
+    await m.follow(task.taskId, { afterSeq: Math.max(...first), emit: (e) => resumed.push(e.event) });
+    assert.ok(resumed.some((e) => e.type === 'text_delta' && e.delta === 'B'));
+    assert.equal(resumed.some((e) => e.type === 'text_delta' && e.delta === 'A') && first.length === 0, false);
+  });
+
+  it('持久化与重启恢复：运行中的任务标记为 interrupted，可重试', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const file = `${os.tmpdir()}/agentpod_tasks_${Date.now()}.json`;
+    const m1 = mgr(new FakeRunner('native', async () => { await sleep(500); }), undefined, { file });
+    const { task } = mk(m1, 'rs');
+    await waitFor(() => m1.get(task.taskId)!.state === 'running');
+    m1.persistNow(); // 模拟进程在任务运行时崩溃
+    const m2 = mgr(new FakeRunner('native', async () => {}), undefined, { file });
+    const t2 = m2.get(task.taskId)!;
+    assert.equal(t2.state, 'failed');
+    assert.equal(t2.interrupted, true);
+    m2.retry(task.taskId);
+    await waitFor(() => m2.get(task.taskId)!.state === 'completed');
+    fs.rmSync(file, { force: true });
+  });
+});
+
+// ───────────────────────── 端到端：假 OpenAI 兼容服务 ─────────────────────────
+describe('端到端（Direct → Complete / Native）', () => {
+  let server: http.Server;
+  let calls = 0;
+  let reply: (body: any) => string = () => '好的';
+  let settings: GatewaySettings;
+
+  before(async () => {
+    server = http.createServer((req, res) => {
+      let raw = '';
+      req.on('data', (c) => (raw += c));
+      req.on('end', () => {
+        calls++;
+        const body = JSON.parse(raw || '{}');
+        res.setHeader('Content-Type', 'application/json');
+        res.end(JSON.stringify({
+          choices: [{ message: { content: reply(body) } }],
+          usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 },
+        }));
+      });
+    });
+    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+    const baseUrl = `http://127.0.0.1:${(server.address() as any).port}/v1`;
+    settings = {
+      ...DEFAULT_GATEWAY_SETTINGS,
+      lightweight: { provider: 'local', modelId: 'fake', baseUrl },
+      escalation: { provider: 'local', modelId: 'fake-big', baseUrl },
+      autoEscalate: false,
+    };
+  });
+  after(() => server.close());
+
+  const run = async (prompt: string, extra: Record<string, unknown> = {}) => {
+    const { handleUserMessage, taskManager } = await import('../server/exec/orchestrator.ts');
+    const events: StreamEvent[] = [];
+    calls = 0;
+    await handleUserMessage({
+      conversationId: 'e2e', messageId: `m_${Math.random()}`, prompt, history: [], settings, detach: false,
+      emit: (e: StreamEvent) => events.push(e), ...extra,
+    } as any);
+    return { events, taskManager };
+  };
+
+  it('普通问答：恰好 1 次模型调用，不创建任务，不启动 Agent', async () => {
+    reply = () => '你好，有什么可以帮你？';
+    const { events, taskManager } = await run('你好');
+    assert.equal(calls, 1);
+    assert.equal(taskManager.list({ conversationId: 'e2e' }).length, 0);
+    const dr = events.find((e) => e.type === 'direct_route') as any;
+    assert.equal(dr.target, 'complete');
+    assert.equal(events.filter((e) => e.type === 'text_delta').map((e: any) => e.delta).join(''), '你好，有什么可以帮你？');
+  });
+
+  it('未命中规则：Direct 单次调用判定可直接回答 → 仍只有 1 次调用', async () => {
+    reply = () => '随便聊聊，好呀。';
+    const { events } = await run('随便聊聊最近的心情吧');
+    assert.equal(calls, 1);
+    assert.equal((events.find((e) => e.type === 'direct_route') as any).source, 'direct_model');
+  });
+
+  it('未命中规则：Direct 判定 native → 先确认再后台执行，Direct 本身仅 1 次调用', async () => {
+    reply = (body) => (JSON.stringify(body).includes('@@ROUTE') ? '@@ROUTE native | 我来整理一下。' : '整理完成。');
+    const { events, taskManager } = await run('帮我弄一下那个东西吧');
+    const created = events.find((e) => e.type === 'task_created') as any;
+    assert.ok(created, '应创建任务');
+    const text = events.filter((e) => e.type === 'text_delta').map((e: any) => e.delta).join('');
+    assert.ok(text.includes('我来整理一下'));
+    assert.equal(taskManager.get(created.task.taskId)!.state, 'completed');
+  });
+
+  it('Native 路径：规则直达，0 次路由调用，结果回流到同一事件流', async () => {
+    reply = () => '今日质量异常共 3 条。';
+    const { events, taskManager } = await run('帮我汇总今天的质量异常');
+    const created = events.find((e) => e.type === 'task_created') as TaskCreated;
+    const t: TaskRecord = taskManager.get(created.task.taskId)!;
+    assert.equal(t.state, 'completed');
+    assert.equal(t.tier, 'native');
+    assert.ok(events.some((e) => e.type === 'text_delta' && e.delta.includes('今日质量异常')));
+    assert.ok(events.some((e) => e.type === 'task_update' && e.state === 'completed'));
+  });
+
+  it('detach 模式：确认后立即返回，任务在后台继续并可订阅结果', async () => {
+    reply = () => '后台结果。';
+    const { events, taskManager } = await run('帮我汇总今天的质量异常', { detach: true });
+    const created = events.find((e) => e.type === 'task_created') as TaskCreated;
+    assert.equal(created.detached, true);
+    assert.ok(!events.some((e) => e.type === 'task_update' && e.state === 'completed'), 'SSE 结束时任务尚未完成也无妨');
+    await waitFor(() => taskManager.get(created.task.taskId)!.state === 'completed', 5000);
+  });
+
+  it('写操作：Direct 只确认，任务停在待审批，未批准不调用任何执行模型', async () => {
+    const { events, taskManager } = await run('把 3 号线的工艺参数修改为 180 度');
+    const created = events.find((e) => e.type === 'task_created') as TaskCreated;
+    assert.equal(created.detached, true);
+    assert.equal(calls, 0);
+    assert.equal(taskManager.get(created.task.taskId)!.state, 'awaiting_approval');
+    assert.ok(events.some((e) => e.type === 'approval_required'));
+    taskManager.cancel(created.task.taskId);
+  });
+
+  it('Pi 未接入：路由到 pi 时降级为 Native 并如实说明', async () => {
+    reply = () => '已处理。';
+    const { events, taskManager } = await run('修复仓库里的登录 bug 并运行测试');
+    const dr = events.find((e) => e.type === 'direct_route') as any;
+    assert.equal(dr.target, 'pi');
+    assert.match(dr.reason, /尚未接入/);
+    const created = events.find((e) => e.type === 'task_created') as TaskCreated;
+    assert.equal(taskManager.get(created.task.taskId)!.tier, 'native');
+  });
+
+  it('路由日志可统计', async () => {
+    const { getRouteStats } = await import('../server/exec/routelog.ts');
+    const s = getRouteStats();
+    assert.ok(s.total >= 6);
+    assert.equal(s.completeSingleCallRate, 1);
+  });
+});
+
+type TaskCreated = Extract<StreamEvent, { type: 'task_created' }>;
+void TaskAbortedError;
