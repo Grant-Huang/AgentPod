@@ -5,10 +5,11 @@
 import type { StreamEvent } from '../../src/shared/types.ts';
 import { runHarnessSession } from '../harness.ts';
 import { TaskAbortedError } from './abort.ts';
+import { PiRunner } from './piRunner.ts';
 import type { AgentRunner, RunnerContext, RunnerResult } from './runner.ts';
 
 /**
- * Pi 适配器接口（第二阶段接入 Pi SDK / Agent Harness 时实现）：
+ * Pi 适配器（真实实现见 piRunner.ts）。UnavailablePiRunner 仅用于测试/显式禁用：
  *  - 按任务生成 Agent Profile、Prompt 与 Toolset（不直接暴露业务系统与宿主机权限）；
  *  - 通过 Compute Fabric 申请 Dev/Python Sandbox；
  *  - 长时间运行：持续 emit 进度/日志事件，响应 ctx.signal 中断；支持从 handoff 恢复。
@@ -24,7 +25,8 @@ export class UnavailablePiRunner implements AgentRunner {
   }
 }
 
-let piRunner: AgentRunner = new UnavailablePiRunner();
+// 默认注册真实 PiRunner：SDK 未安装或被禁用时 isAvailable()=false，路由自动降级 Native
+let piRunner: AgentRunner = new PiRunner();
 
 export function setPiRunner(runner: AgentRunner): void {
   piRunner = runner;
