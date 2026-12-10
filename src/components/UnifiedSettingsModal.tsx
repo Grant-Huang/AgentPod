@@ -1019,10 +1019,10 @@ export function UnifiedSettingsModal({
                   <span>关于「平台 Settings &gt; Secrets」与本页密钥管理的说明</span>
                 </div>
                 <p className="text-blue-900/90">
-                  • <strong>Google Gemini 内置网关（GEMINI_API_KEY）</strong>：由 AI Studio 宿主环境托管注入（位于 AI Studio 工作区右侧预览顶栏或项目设置中的 <em>Secrets / 环境变量</em> 面板），遵循安全规范不在应用前端提供输入框，下方仅展示只读状态。
+                  • <strong>Tavily 搜索与第三方模型服务商（Groq / NVIDIA / OpenRouter / 智谱 GLM / DeepSeek / MiniMax）</strong>：可直接在下方录入并保存至本地服务端安全文件，保存后立即生效，前端永不回显明文。
                 </p>
                 <p className="text-blue-900/90">
-                  • <strong>Tavily 搜索与第三方模型服务商（Groq / NVIDIA / OpenRouter / 自定义端点）</strong>：可直接在下方录入并保存至本地服务端安全文件，保存后立即生效，前端永不回显明文。
+                  • Google Gemini 与自定义 OpenAI 兼容端点的密钥不在此页管理：请通过服务端环境变量 <code className="font-mono">GEMINI_API_KEY</code> / <code className="font-mono">CUSTOM_LLM_API_KEY</code> 配置。
                 </p>
               </div>
 

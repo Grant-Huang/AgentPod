@@ -152,3 +152,67 @@ describe('local 按档位区分 Base URL', () => {
     assert.deepEqual(hits, ['light', 'heavy']);
   });
 });
+
+describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
+  it('密钥页：不再有 Gemini / 自定义网关 Key，新增三家', async () => {
+    const { getKeyStatuses } = await import('../server/gateway.ts');
+    const ids = getKeyStatuses().map((k) => k.keyId);
+    assert.ok(!ids.includes('GEMINI_API_KEY' as any));
+    assert.ok(!ids.includes('CUSTOM_LLM_API_KEY' as any));
+    for (const id of ['ZHIPU_API_KEY', 'DEEPSEEK_API_KEY', 'MINIMAX_API_KEY']) assert.ok(ids.includes(id as any), id);
+  });
+
+  it('provider 目录：官方 Base URL 与密钥变量', async () => {
+    const { PROVIDER_CATALOG } = await import('../server/gateway.ts');
+    assert.equal(PROVIDER_CATALOG.zhipu.defaultBaseUrl, 'https://open.bigmodel.cn/api/paas/v4');
+    assert.equal(PROVIDER_CATALOG.deepseek.defaultBaseUrl, 'https://api.deepseek.com');
+    assert.equal(PROVIDER_CATALOG.minimax.defaultBaseUrl, 'https://api.minimaxi.com/v1');
+    assert.equal(PROVIDER_CATALOG.zhipu.envVarName, 'ZHIPU_API_KEY');
+  });
+
+  it('请求带对应 Bearer；MiniMax 附带 reasoning_split 并剥离 <think>；custom 仍可用环境变量密钥', async () => {
+    let seen: { auth?: string; url?: string; body: any } = { body: {} };
+    const srv = http.createServer((req, res) => {
+      let b = '';
+      req.on('data', (c) => (b += c));
+      req.on('end', () => {
+        seen = { auth: req.headers.authorization, url: req.url, body: JSON.parse(b) };
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ choices: [{ message: { content: '<think>内部推理</think>\n最终答案' } }] }));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    const baseUrl = `http://127.0.0.1:${(srv.address() as any).port}/v1`;
+    const env = { ZHIPU_API_KEY: 'zk', DEEPSEEK_API_KEY: 'dk', MINIMAX_API_KEY: 'mk', CUSTOM_LLM_API_KEY: 'ck' };
+    const prev = Object.fromEntries(Object.keys(env).map((k) => [k, process.env[k]]));
+    Object.assign(process.env, env);
+    try {
+      const call = (provider: any, modelId: string) =>
+        invokeGatewayModel({ endpoint: { provider, modelId, baseUrl }, tier: 'lightweight', systemInstruction: 's', messages: [{ role: 'user', text: 'hi' }], allowTools: false });
+      for (const [provider, key] of [['zhipu', 'zk'], ['deepseek', 'dk'], ['custom', 'ck']] as const) {
+        const r = await call(provider, 'm');
+        assert.equal(seen.auth, `Bearer ${key}`, provider);
+        assert.equal(seen.url, '/v1/chat/completions');
+        assert.equal(seen.body.reasoning_split, undefined, `${provider} 不应带 reasoning_split`);
+        assert.match(r.text, /<think>/, `${provider} 的内容不应被改写`);
+      }
+      const mm = await call('minimax', 'MiniMax-M2.7');
+      assert.equal(seen.auth, 'Bearer mk');
+      assert.equal(seen.body.reasoning_split, true);
+      assert.equal(mm.text, '最终答案');
+    } finally {
+      for (const [k, v] of Object.entries(prev)) (v === undefined ? delete process.env[k] : (process.env[k] = v));
+      srv.close();
+    }
+  });
+
+  it('未配置密钥时给出明确提示', async () => {
+    const prev = process.env.DEEPSEEK_API_KEY;
+    delete process.env.DEEPSEEK_API_KEY;
+    await assert.rejects(
+      invokeGatewayModel({ endpoint: { provider: 'deepseek', modelId: 'm' }, tier: 'lightweight', systemInstruction: 's', messages: [{ role: 'user', text: 'x' }], allowTools: false }),
+      /DEEPSEEK_API_KEY/
+    );
+    if (prev !== undefined) process.env.DEEPSEEK_API_KEY = prev;
+  });
+});

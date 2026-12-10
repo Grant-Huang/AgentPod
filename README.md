@@ -116,12 +116,15 @@ npm run start    # 生产模式运行 server.ts
 
 | 变量名 | 用途 | 配置位置 |
 | :--- | :--- | :--- |
-| `GEMINI_API_KEY` | Google Gemini 内置网关密钥 | 仅服务端环境变量（AI Studio 中在项目 **Settings > Secrets** 配置），前端 UI 只读展示状态 |
+| `GEMINI_API_KEY` | Google Gemini 内置网关密钥 | 仅服务端环境变量（AI Studio 中在项目 **Settings > Secrets** 配置），不在前端 UI 展示或编辑 |
 | `TAVILY_API_KEY` | `web_search` 实时联网搜索密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `GROQ_API_KEY` | Groq Cloud 模型网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `NVIDIA_API_KEY` | NVIDIA NIM 模型网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `OPENROUTER_API_KEY` | OpenRouter 聚合网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
-| `CUSTOM_LLM_API_KEY` | 自定义 OpenAI 兼容端点 Bearer Token | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `ZHIPU_API_KEY` | 智谱 GLM（大陆版，`open.bigmodel.cn`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `DEEPSEEK_API_KEY` | DeepSeek（`api.deepseek.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `MINIMAX_API_KEY` | MiniMax 大陆版（`api.minimaxi.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `CUSTOM_LLM_API_KEY` | 自定义 OpenAI 兼容端点 Bearer Token | 仅服务端环境变量（不再提供 UI 入口） |
 | `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` | 本地**轻量档**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_ESCALATION_BASE_URL` | 本地**升级档（重推理）**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_BASE_URL` | 本地推理的通用默认地址（默认 `http://localhost:11434/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |

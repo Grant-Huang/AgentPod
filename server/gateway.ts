@@ -26,7 +26,9 @@ const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
   'GROQ_API_KEY',
   'NVIDIA_API_KEY',
   'OPENROUTER_API_KEY',
-  'CUSTOM_LLM_API_KEY',
+  'ZHIPU_API_KEY',
+  'DEEPSEEK_API_KEY',
+  'MINIMAX_API_KEY',
 ];
 
 function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
@@ -90,7 +92,7 @@ export function updateRuntimeKeys(
 
 export function getKeyStatuses(): KeyConnectionStatus[] {
   const specs: Array<{
-    keyId: RuntimeKeyId | 'GEMINI_API_KEY';
+    keyId: RuntimeKeyId;
     label: string;
     category: 'search' | 'llm';
     editableInUi: boolean;
@@ -102,13 +104,6 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
       category: 'search',
       editableInUi: true,
       hint: '用于 web_search 实时检索新闻与网页信息，摘要由系统配置的轻量小模型编写（tavily.com 获取）。',
-    },
-    {
-      keyId: 'GEMINI_API_KEY',
-      label: 'Google Gemini 内置网关密钥',
-      category: 'llm',
-      editableInUi: false,
-      hint: '由运行环境自动注入（在 AI Studio 项目的 Settings > Secrets 环境变量面板配置，不可在此明文修改）。',
     },
     {
       keyId: 'GROQ_API_KEY',
@@ -132,11 +127,25 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
       hint: '在模型网关选择 OpenRouter 聚合网关时使用；也可配置在服务端环境变量 OPENROUTER_API_KEY。',
     },
     {
-      keyId: 'CUSTOM_LLM_API_KEY',
-      label: '自定义 OpenAI 兼容网关 Key',
+      keyId: 'ZHIPU_API_KEY',
+      label: '智谱 GLM（大陆版）API Key',
       category: 'llm',
       editableInUi: true,
-      hint: '在模型网关选择「其他 OpenAI 兼容端点」时作为 Bearer Token 发送（部分内网服务可留空）。',
+      hint: '在模型网关选择「智谱 GLM（大陆版）」时使用（open.bigmodel.cn 获取）；也可配置服务端环境变量 ZHIPU_API_KEY。',
+    },
+    {
+      keyId: 'DEEPSEEK_API_KEY',
+      label: 'DeepSeek API Key',
+      category: 'llm',
+      editableInUi: true,
+      hint: '在模型网关选择 DeepSeek 时使用（platform.deepseek.com 获取）；也可配置服务端环境变量 DEEPSEEK_API_KEY。',
+    },
+    {
+      keyId: 'MINIMAX_API_KEY',
+      label: 'MiniMax（大陆版）API Key',
+      category: 'llm',
+      editableInUi: true,
+      hint: '在模型网关选择「MiniMax（大陆版）」时使用（platform.minimaxi.com 获取）；也可配置服务端环境变量 MINIMAX_API_KEY。',
     },
   ];
 
@@ -239,6 +248,33 @@ export const PROVIDER_CATALOG: Record<
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
     suggestedSmallModels: ['qwen/qwen-2.5-7b-instruct', 'google/gemini-2.5-flash-lite'],
     suggestedLargeModels: ['anthropic/claude-sonnet-4', 'openai/gpt-4.1'],
+  },
+  zhipu: {
+    label: '智谱 GLM（大陆版）',
+    description: '智谱 BigModel 开放平台（open.bigmodel.cn），OpenAI 兼容接口，原生支持工具调用。',
+    envVarName: 'ZHIPU_API_KEY',
+    requiresKey: true,
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
+    suggestedSmallModels: ['glm-4.7', 'glm-5'],
+    suggestedLargeModels: ['glm-5.2', 'glm-5.1'],
+  },
+  deepseek: {
+    label: 'DeepSeek（大陆可直连）',
+    description: 'DeepSeek 开放平台（api.deepseek.com），OpenAI 兼容接口。',
+    envVarName: 'DEEPSEEK_API_KEY',
+    requiresKey: true,
+    defaultBaseUrl: 'https://api.deepseek.com',
+    suggestedSmallModels: ['deepseek-v4-flash'],
+    suggestedLargeModels: ['deepseek-v4-pro', 'deepseek-v4-flash'],
+  },
+  minimax: {
+    label: 'MiniMax（大陆版）',
+    description: 'MiniMax 开放平台大陆站（api.minimaxi.com，注意是 minimaxi），OpenAI 兼容接口。',
+    envVarName: 'MINIMAX_API_KEY',
+    requiresKey: true,
+    defaultBaseUrl: 'https://api.minimaxi.com/v1',
+    suggestedSmallModels: ['MiniMax-M2.7', 'MiniMax-M2'],
+    suggestedLargeModels: ['MiniMax-M2.7'],
   },
   local: {
     label: '本地模型 (Ollama / vLLM / LM Studio)',
@@ -798,6 +834,12 @@ export function resolveEndpointApiKey(provider: ProviderId): string {
     : (process.env[name] || '').trim();
 }
 
+/** MiniMax 兜底：即使未能分离，也不把 <think> 内容展示给用户 */
+export function stripThinkBlocks(text: string, provider: ProviderId): string {
+  if (provider !== 'minimax') return text;
+  return text.replace(/<think>[\s\S]*?<\/think>\s*/g, '');
+}
+
 function toOpenAiTools(toolIds: SkillToolId[]) {
   return toolIds
     .filter((id) => Boolean(DECLARATION_BY_TOOL[id]))
@@ -1021,6 +1063,9 @@ export async function invokeGatewayModel(params: {
     body.tools = toOpenAiTools(enabledTools);
     body.tool_choice = 'auto';
   }
+  // MiniMax M2 系列默认把思考内容以 <think>…</think> 混在 content 里；
+  // reasoning_split 让其放进 reasoning_details，避免思考过程出现在用户可见回答中
+  if (endpoint.provider === 'minimax') body.reasoning_split = true;
 
   const res = await fetch(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -1079,7 +1124,7 @@ export async function invokeGatewayModel(params: {
     : undefined;
 
   return {
-    text: msg?.content || '',
+    text: stripThinkBlocks(msg?.content || '', endpoint.provider),
     toolCalls,
     usage,
   };

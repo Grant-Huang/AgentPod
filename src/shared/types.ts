@@ -3,6 +3,9 @@ export type ProviderId =
   | 'groq'
   | 'nvidia'
   | 'openrouter'
+  | 'zhipu'
+  | 'deepseek'
+  | 'minimax'
   | 'local'
   | 'custom';
 
@@ -60,7 +63,9 @@ export type RuntimeKeyId =
   | 'GROQ_API_KEY'
   | 'NVIDIA_API_KEY'
   | 'OPENROUTER_API_KEY'
-  | 'CUSTOM_LLM_API_KEY';
+  | 'ZHIPU_API_KEY'
+  | 'DEEPSEEK_API_KEY'
+  | 'MINIMAX_API_KEY';
 
 export interface KeyConnectionStatus {
   keyId: RuntimeKeyId | 'GEMINI_API_KEY';
