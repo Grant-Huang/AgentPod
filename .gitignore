@@ -11,3 +11,4 @@ coverage/
 .agentpod_dags.json
 .agentpod_custom_tools.json
 .agentpod_workspace_prefs.json
+.agentpod_tasks.json

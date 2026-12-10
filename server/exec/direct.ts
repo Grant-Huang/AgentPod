@@ -1,0 +1,84 @@
+/**
+ * L1 Direct：单轮模型调用，不启动 Agent Loop，不加载 MCP/业务工具，
+ * 只使用轻量上下文（最近 4 轮压缩历史 + Soul/Taste 稳定头，不含全量记忆与组织知识）。
+ */
+import type { GatewaySettings, StreamEvent, TableProfile, TokenUsage, UploadedDocumentContext } from '../../src/shared/types.ts';
+import { buildCognitivePromptBlocks } from '../cognition.ts';
+import { GatewayTurnMessage, invokeGatewayModel } from '../gateway.ts';
+import { DIRECT_SYSTEM_PROMPT, parseDirectProtocol } from './router.ts';
+import type { DirectProtocolResult } from './router.ts';
+
+const PLAIN_SYSTEM_PROMPT =
+  '你是 AgentPod 的 C-Agent。请用简洁、准确的简体中文直接回答用户（用户指定其他语言时除外）。无法确定的内容请明确说明，不要编造。';
+
+const DIRECT_HISTORY_TURNS = 4;
+const HISTORY_CHARS = 400;
+const HEADER_CHARS = 600;
+
+function compactHistory(history: { role: 'user' | 'assistant'; content: string }[]): GatewayTurnMessage[] {
+  return history.slice(-DIRECT_HISTORY_TURNS).map((h) => {
+    const stripped = h.content.replace(/```[\s\S]*?```/g, '[已展示内嵌组件]');
+    return {
+      role: h.role,
+      text: stripped.length > HISTORY_CHARS ? `${stripped.slice(0, HISTORY_CHARS)}…` : stripped,
+    };
+  });
+}
+
+function streamText(text: string, emit: (ev: StreamEvent) => void) {
+  const size = 18;
+  for (let i = 0; i < text.length; i += size) emit({ type: 'text_delta', delta: text.slice(i, i + size) });
+}
+
+export interface DirectResult extends DirectProtocolResult {
+  usage?: TokenUsage;
+  /** 本次 Direct 发起的模型调用次数 */
+  modelCalls: number;
+  /** 首个可见输出（回答首段）的相对耗时；target!=complete 时为空 */
+  firstOutputMs?: number;
+}
+
+/**
+ * allowRoute=true：未被规则命中的请求，让模型同时完成「判断 + 回答」（单次调用）。
+ * allowRoute=false：规则已判定为 Complete，模型只负责回答。
+ * 注意：网关目前为非流式调用，text_delta 在拿到完整回复后分块推送；
+ * 后续网关支持原生流式时，只需把这里的分块替换为透传即可进一步降低首字延迟。
+ */
+export async function runDirect(params: {
+  prompt: string;
+  history: { role: 'user' | 'assistant'; content: string }[];
+  settings: GatewaySettings;
+  tables: TableProfile[];
+  docs: UploadedDocumentContext[];
+  allowRoute: boolean;
+  emit: (ev: StreamEvent) => void;
+  startedAt: number;
+  signal?: AbortSignal;
+}): Promise<DirectResult> {
+  const { prompt, history, settings, tables, docs, allowRoute, emit, startedAt } = params;
+
+  const header = buildCognitivePromptBlocks({ queryText: prompt }).stableHeader.slice(0, HEADER_CHARS);
+  const ctxLine =
+    tables.length + docs.length > 0
+      ? `当前会话已载入：${tables.length} 张数据表（${tables.map((t) => t.tableName).slice(0, 5).join('、') || '无'}）、${docs.length} 份文档（${docs.map((d) => d.fileName).slice(0, 5).join('、') || '无'}）。`
+      : '';
+  const systemInstruction = [allowRoute ? DIRECT_SYSTEM_PROMPT : PLAIN_SYSTEM_PROMPT, ctxLine, header]
+    .filter(Boolean)
+    .join('\n\n');
+
+  const resp = await invokeGatewayModel({
+    endpoint: settings.lightweight,
+    tier: 'lightweight',
+    systemInstruction,
+    messages: [...compactHistory(history), { role: 'user', text: prompt }],
+    allowTools: false,
+  });
+
+  const parsed = allowRoute ? parseDirectProtocol(resp.text) : { target: 'complete' as const, text: (resp.text || '').trim() };
+  let firstOutputMs: number | undefined;
+  if (parsed.target === 'complete' && parsed.text) {
+    firstOutputMs = Date.now() - startedAt;
+    streamText(parsed.text, emit);
+  }
+  return { ...parsed, usage: resp.usage, modelCalls: 1, firstOutputMs };
+}

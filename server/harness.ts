@@ -33,6 +33,7 @@ import {
   updateExistingDag,
 } from './dagEngine.ts';
 import { getDocumentContexts } from './docParser.ts';
+import { throwIfAborted } from './exec/abort.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
   GatewayTurnMessage,
@@ -962,8 +963,10 @@ export async function runHarnessSession(params: {
   settings: GatewaySettings;
   contextConfig?: SessionContextConfig;
   emit: (ev: StreamEvent) => void;
+  /** 取消/超时/预算信号：在每轮模型调用与每次工具调用前检查，抛出 TaskAbortedError */
+  signal?: AbortSignal;
 }) {
-  const { workbookId, docIds = [], prompt, history, settings, contextConfig, emit } = params;
+  const { workbookId, docIds = [], prompt, history, settings, contextConfig, emit, signal } = params;
 
   const session = workbookId ? getWorkbookSession(workbookId) : null;
   const disabledSet = new Set(contextConfig?.disabledTables || []);
@@ -1074,6 +1077,7 @@ export async function runHarnessSession(params: {
       settings,
       contextConfig,
       emit,
+      signal,
     });
     return;
   }
@@ -1179,6 +1183,7 @@ export async function runHarnessSession(params: {
   };
 
   while (stepCount < maxSteps + (escalated ? 3 : 0)) {
+    throwIfAborted(signal);
     stepCount++;
     const stepTraceId = `trace_model_${stepCount}_${Date.now()}`;
     const actionText = describeModelAction(routeDecision.workflow, stepCount, lastSqlRows.length > 0);
@@ -1287,6 +1292,7 @@ export async function runHarnessSession(params: {
     });
 
     for (const call of modelResp.toolCalls) {
+      throwIfAborted(signal);
       if (call.name === 'run_sql' && workbookId) {
         const sql = String(call.args.sql || '');
         const purpose = String(call.args.purpose || '正在执行 SQL 查询');

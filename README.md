@@ -49,6 +49,12 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 
 ---
 
+### 9. Direct-first 三级执行架构（`server/exec/`）
+- 所有消息先进入 **Direct**：简单问答单次模型调用直接完成；工具/业务类交给 **Native Agent**（复用现有 harness）；复杂自主执行预留 **Pi Agent** 适配器（第二阶段接入）。
+- Conversation 与 Execution 状态分离，后台任务异步运行、可取消/重试/审批、结果回流原会话。详见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)。
+
+---
+
 ## 系统架构概览
 
 ```mermaid
@@ -97,6 +103,7 @@ npm run dev
 
 ```bash
 npm run lint     # TypeScript 类型检查 (tsc --noEmit)
+npm test         # Direct-first 路由/任务/端到端测试 (tsx --test)
 npm run build    # 前端 Vite 生产打包 (dist/)
 npm run start    # 生产模式运行 server.ts
 ```

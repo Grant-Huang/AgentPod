@@ -1,0 +1,533 @@
+/**
+ * TaskManager：Execution 层。
+ *
+ * - 每次执行有独立 Task ID；每个 Agent Run（含升级/重试）有独立 Run ID；
+ * - 任务与 Conversation / Message 关联，事件带序号，支持 SSE 断线重连；
+ * - 任务在后台运行，不依赖发起它的 HTTP 请求；客户端离开不会中断；
+ * - 并发上限 + 排队；预算（步数/Token/时间）；取消、重试、审批、升级；
+ * - 幂等（conversationId + messageId）；审计日志；JSON 持久化与重启后状态恢复。
+ */
+import fs from 'fs';
+import path from 'path';
+import type {
+  AgentOutputPart,
+  AgentRunRecord,
+  ExecutionBudget,
+  ExecutionState,
+  ExecutionTier,
+  StreamEvent,
+  TaskAuditEntry,
+  TaskRecord,
+} from '../../src/shared/types.ts';
+import { TaskAbortedError } from './abort.ts';
+import type { AgentRunner, ChatInput } from './runner.ts';
+
+export interface SeqEvent {
+  seq: number;
+  event: StreamEvent;
+}
+
+const TERMINAL: ExecutionState[] = ['completed', 'failed', 'cancelled'];
+export const isTerminalState = (s: ExecutionState): boolean => TERMINAL.includes(s);
+const ACTIVE: ExecutionState[] = ['queued', 'running', 'awaiting_approval'];
+export const isActiveState = (s: ExecutionState): boolean => ACTIVE.includes(s);
+
+const MAX_PERSISTED_TASKS = 200;
+const MAX_EVENTS_PER_TASK = 400;
+
+let idCounter = 0;
+const newId = (prefix: string) =>
+  `${prefix}_${Date.now().toString(36)}${(idCounter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+
+export interface CreateTaskParams {
+  conversationId: string;
+  messageId: string;
+  prompt: string;
+  tier: ExecutionTier;
+  input: ChatInput;
+  budget?: Partial<ExecutionBudget>;
+  /** 需要人工审批：任务停在 awaiting_approval，批准后才入队 */
+  approvalReason?: string;
+}
+
+export interface TaskManagerOptions {
+  /** 持久化文件；null 表示不落盘（测试） */
+  file?: string | null;
+  maxConcurrent?: number;
+  getRunner: (tier: ExecutionTier) => AgentRunner;
+}
+
+export function defaultBudget(tier: ExecutionTier, maxSteps: number): ExecutionBudget {
+  const envInt = (k: string, d: number) => {
+    const v = Number(process.env[k]);
+    return Number.isFinite(v) && v > 0 ? v : d;
+  };
+  return tier === 'pi'
+    ? {
+        maxSteps: 50,
+        maxTokens: envInt('AGENTPOD_PI_MAX_TOKENS', 500_000),
+        timeoutMs: envInt('AGENTPOD_PI_TIMEOUT_MS', 30 * 60_000),
+      }
+    : {
+        maxSteps: Math.max(1, Math.min(8, maxSteps || 4)),
+        maxTokens: envInt('AGENTPOD_NATIVE_MAX_TOKENS', 80_000),
+        timeoutMs: envInt('AGENTPOD_NATIVE_TIMEOUT_MS', 3 * 60_000),
+      };
+}
+
+interface PersistedEntry {
+  task: TaskRecord;
+  input: ChatInput;
+  events: SeqEvent[];
+}
+
+export class TaskManager {
+  private tasks = new Map<string, TaskRecord>();
+  private inputs = new Map<string, ChatInput>();
+  private events = new Map<string, SeqEvent[]>();
+  private listeners = new Map<string, Set<(e: SeqEvent) => void>>();
+  private controllers = new Map<string, AbortController>();
+  private idem = new Map<string, string>();
+  private queue: string[] = [];
+  private running = 0;
+  private stateListeners = new Set<(t: TaskRecord) => void>();
+  private persistTimer: NodeJS.Timeout | null = null;
+  private readonly file: string | null;
+  private readonly maxConcurrent: number;
+  private readonly getRunner: (tier: ExecutionTier) => AgentRunner;
+
+  constructor(opts: TaskManagerOptions) {
+    this.file = opts.file === undefined ? path.resolve(process.cwd(), '.agentpod_tasks.json') : opts.file;
+    this.maxConcurrent = opts.maxConcurrent ?? 4;
+    this.getRunner = opts.getRunner;
+    this.load();
+  }
+
+  // ───────────────────────── 查询 ─────────────────────────
+  get(taskId: string): TaskRecord | undefined {
+    return this.tasks.get(taskId);
+  }
+
+  list(filter?: { conversationId?: string; activeOnly?: boolean }): TaskRecord[] {
+    return [...this.tasks.values()]
+      .filter((t) => !filter?.conversationId || t.conversationId === filter.conversationId)
+      .filter((t) => !filter?.activeOnly || isActiveState(t.state))
+      .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  }
+
+  findByMessage(conversationId: string, messageId: string): TaskRecord | undefined {
+    const id = this.idem.get(`${conversationId}:${messageId}`);
+    return id ? this.tasks.get(id) : undefined;
+  }
+
+  getEvents(taskId: string, afterSeq = 0): SeqEvent[] {
+    return (this.events.get(taskId) || []).filter((e) => e.seq > afterSeq);
+  }
+
+  onTaskState(cb: (t: TaskRecord) => void): () => void {
+    this.stateListeners.add(cb);
+    return () => this.stateListeners.delete(cb);
+  }
+
+  // ───────────────────────── 创建 / 幂等 ─────────────────────────
+  /** 幂等：同一 (conversationId, messageId) 重复创建返回已有任务，不会重复执行 */
+  create(p: CreateTaskParams): { task: TaskRecord; created: boolean } {
+    const key = `${p.conversationId}:${p.messageId}`;
+    const existing = this.idem.get(key);
+    if (existing && this.tasks.has(existing)) {
+      return { task: this.tasks.get(existing)!, created: false };
+    }
+
+    const now = new Date().toISOString();
+    const budget: ExecutionBudget = {
+      ...defaultBudget(p.tier, p.input.settings?.maxSteps),
+      ...(p.budget || {}),
+    };
+    const brief = p.prompt.replace(/\s+/g, ' ').trim();
+    const task: TaskRecord = {
+      taskId: newId('task'),
+      conversationId: p.conversationId,
+      messageId: p.messageId,
+      title: brief.length > 40 ? `${brief.slice(0, 40)}…` : brief,
+      prompt: p.prompt,
+      tier: p.tier,
+      state: p.approvalReason ? 'awaiting_approval' : 'queued',
+      budget,
+      runs: [],
+      createdAt: now,
+      updatedAt: now,
+      outputs: [],
+      audit: [],
+      tokens: 0,
+      lastEventSeq: 0,
+      approval: p.approvalReason ? { reason: p.approvalReason } : undefined,
+    };
+    this.tasks.set(task.taskId, task);
+    this.inputs.set(task.taskId, p.input);
+    this.events.set(task.taskId, []);
+    this.idem.set(key, task.taskId);
+    this.audit(task, 'direct', 'task_created', `tier=${p.tier}`);
+
+    if (task.state === 'awaiting_approval') {
+      this.audit(task, 'system', 'awaiting_approval', p.approvalReason);
+      this.pushEvent(task, { type: 'approval_required', taskId: task.taskId, reason: p.approvalReason! });
+      this.pushUpdate(task, p.approvalReason);
+    } else {
+      this.pushUpdate(task, '已排队');
+      this.enqueue(task.taskId);
+    }
+    this.schedulePersist();
+    return { task, created: true };
+  }
+
+  // ───────────────────────── 审批 / 取消 / 重试 ─────────────────────────
+  decideApproval(taskId: string, approved: boolean): TaskRecord {
+    const task = this.must(taskId);
+    if (task.state !== 'awaiting_approval') throw new Error(`任务不在待审批状态（当前: ${task.state}）`);
+    task.approval = { ...(task.approval || { reason: '' }), approved, decidedAt: new Date().toISOString() };
+    this.audit(task, 'user', approved ? 'approved' : 'rejected');
+    if (approved) {
+      this.setState(task, 'queued', '审批通过，已排队');
+      this.enqueue(taskId);
+    } else {
+      this.setState(task, 'cancelled', '审批被拒绝');
+    }
+    return task;
+  }
+
+  cancel(taskId: string, by: TaskAuditEntry['actor'] = 'user'): TaskRecord {
+    const task = this.must(taskId);
+    if (isTerminalState(task.state)) return task;
+    this.audit(task, by, 'cancel_requested');
+    this.queue = this.queue.filter((id) => id !== taskId);
+    const ctrl = this.controllers.get(taskId);
+    // 先落终态再通知 Runner：之后 Runner 仍在发的事件会被丢弃
+    this.setState(task, 'cancelled', '已取消');
+    this.closeOpenRun(task, 'cancelled', '用户取消');
+    ctrl?.abort(new TaskAbortedError('cancelled'));
+    return task;
+  }
+
+  /** 失败/取消/被中断的任务可重试：复用原输入，产生新的 Agent Run */
+  retry(taskId: string): TaskRecord {
+    const task = this.must(taskId);
+    if (!['failed', 'cancelled'].includes(task.state)) throw new Error(`仅失败或已取消的任务可重试（当前: ${task.state}）`);
+    if (!this.inputs.has(taskId)) throw new Error('缺少原始输入，无法重试');
+    task.error = undefined;
+    task.interrupted = false;
+    this.audit(task, 'user', 'retry');
+    this.setState(task, 'queued', '已重新排队');
+    this.enqueue(taskId);
+    return task;
+  }
+
+  // ───────────────────────── 订阅 / 跟随 ─────────────────────────
+  /** 先回放 seq>afterSeq 的历史事件，再接收实时事件。返回取消订阅函数。 */
+  subscribe(taskId: string, afterSeq: number, cb: (e: SeqEvent) => void): () => void {
+    for (const e of this.getEvents(taskId, afterSeq)) cb(e);
+    let set = this.listeners.get(taskId);
+    if (!set) this.listeners.set(taskId, (set = new Set()));
+    set.add(cb);
+    return () => set!.delete(cb);
+  }
+
+  /**
+   * 将任务事件转发给 emit，直到任务终态 / 进入待审批(stopOnApproval) / 客户端断开(signal)。
+   * 客户端断开只会停止转发，不会影响任务本身。
+   */
+  follow(
+    taskId: string,
+    opts: { afterSeq?: number; stopOnApproval?: boolean; signal?: AbortSignal; emit: (e: SeqEvent) => void }
+  ): Promise<void> {
+    return new Promise((resolve) => {
+      let unsub: (() => void) | null = null;
+      let settled = false;
+      const finish = () => {
+        if (settled) return;
+        settled = true;
+        unsub?.();
+        opts.signal?.removeEventListener('abort', finish);
+        resolve();
+      };
+      const check = () => {
+        const t = this.tasks.get(taskId);
+        if (!t) return finish();
+        if (isTerminalState(t.state)) return finish();
+        if (opts.stopOnApproval && t.state === 'awaiting_approval') return finish();
+      };
+      if (opts.signal?.aborted) return finish();
+      opts.signal?.addEventListener('abort', finish, { once: true });
+      unsub = this.subscribe(taskId, opts.afterSeq ?? 0, (e) => {
+        if (settled) return;
+        opts.emit(e);
+        if (e.event.type === 'task_update') check();
+      });
+      // 回放阶段就已结束时 finish 看不到 unsub，这里补一次清理，避免监听器泄漏
+      if (settled) unsub();
+      else check();
+    });
+  }
+
+  // ───────────────────────── 内部：队列与执行 ─────────────────────────
+  private enqueue(taskId: string) {
+    this.queue.push(taskId);
+    queueMicrotask(() => this.pump());
+  }
+
+  private pump() {
+    while (this.running < this.maxConcurrent && this.queue.length > 0) {
+      const id = this.queue.shift()!;
+      const task = this.tasks.get(id);
+      if (!task || task.state !== 'queued') continue;
+      this.running++;
+      this.execute(task)
+        .catch((err) => {
+          // execute 自身已处理所有预期错误；这里只兜底，避免未处理的 rejection
+          this.finalize(task, 'failed', err instanceof Error ? err.message : String(err));
+        })
+        .finally(() => {
+          this.running--;
+          this.pump();
+        });
+    }
+  }
+
+  private async execute(task: TaskRecord): Promise<void> {
+    const input = this.inputs.get(task.taskId)!;
+    this.setState(task, 'running', '开始执行');
+
+    let handoff: string | undefined;
+    // 最多允许一次 Native→Pi 升级，避免来回升级
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const runner = this.getRunner(task.tier);
+      const run: AgentRunRecord = {
+        runId: newId('run'),
+        tier: task.tier,
+        state: 'running',
+        startedAt: new Date().toISOString(),
+        tokens: 0,
+      };
+      task.runs.push(run);
+      this.audit(task, task.tier, 'run_started', run.runId);
+
+      const ctrl = new AbortController();
+      this.controllers.set(task.taskId, ctrl);
+      const timer = setTimeout(
+        () => ctrl.abort(new TaskAbortedError('timeout', `执行超时（>${Math.round(task.budget.timeoutMs / 1000)}s）`)),
+        task.budget.timeoutMs
+      );
+      timer.unref?.();
+
+      let sawError: string | null = null;
+      const emit = (ev: StreamEvent) => {
+        if (ev.type === 'error') sawError = ev.message;
+        this.record(task, run, ev, ctrl);
+      };
+
+      try {
+        const result = await runner.run({ task, runId: run.runId, input, emit, signal: ctrl.signal, handoff });
+        if (isTerminalState(task.state)) return; // 已被取消
+        if (result.outcome === 'upgrade') {
+          run.state = 'cancelled';
+          run.endedAt = new Date().toISOString();
+          run.reason = `升级到 ${result.to}: ${result.reason}`;
+          this.audit(task, task.tier, 'upgrade', result.reason);
+          handoff = result.handoff;
+          task.tier = result.to;
+          // 升级后用 Pi 的预算
+          task.budget = defaultBudget(result.to, input.settings?.maxSteps);
+          this.pushUpdate(task, `升级到 ${result.to.toUpperCase()}：${result.reason}`);
+          continue;
+        }
+        if (sawError) {
+          this.finalize(task, 'failed', sawError);
+        } else {
+          this.finalize(task, 'completed');
+        }
+        return;
+      } catch (err) {
+        if (isTerminalState(task.state)) return;
+        if (err instanceof TaskAbortedError) {
+          if (err.reason === 'cancelled') this.finalize(task, 'cancelled', '已取消');
+          else if (err.reason === 'timeout') this.finalize(task, 'failed', err.message);
+          else if (err.reason === 'budget') this.finalize(task, 'failed', err.message);
+          else this.finalize(task, 'failed', err.message);
+        } else {
+          const msg = err instanceof Error ? err.message : String(err);
+          this.pushEvent(task, { type: 'error', message: msg });
+          this.finalize(task, 'failed', msg);
+        }
+        return;
+      } finally {
+        clearTimeout(timer);
+        this.controllers.delete(task.taskId);
+      }
+    }
+    // 只有「升级后的 Run 又请求升级」才会走到这里
+    this.finalize(task, 'failed', '升级后仍无法完成（已达升级次数上限）');
+  }
+
+  /** 统一事件入口：打序号、归并输出部件、Token 计量、预算检查、分发 */
+  private record(task: TaskRecord, run: AgentRunRecord, ev: StreamEvent, ctrl: AbortController) {
+    if (isTerminalState(task.state)) return; // 取消后迟到的事件丢弃
+
+    // Token 计量：done 事件携带整轮权威总量；其余按增量累加
+    const usage =
+      ev.type === 'route' || ev.type === 'step_done' || ev.type === 'tool_result' ? ev.usage : undefined;
+    if (ev.type === 'done' && ev.usage) {
+      const delta = Math.max(0, ev.usage.totalTokens - run.tokens);
+      run.tokens += delta;
+      task.tokens += delta;
+    } else if (usage?.totalTokens) {
+      run.tokens += usage.totalTokens;
+      task.tokens += usage.totalTokens;
+    }
+
+    this.collectPart(task, ev);
+    this.pushEvent(task, ev);
+
+    if (task.tokens > task.budget.maxTokens && !ctrl.signal.aborted) {
+      ctrl.abort(
+        new TaskAbortedError('budget', `Token 预算耗尽（${task.tokens}/${task.budget.maxTokens}）`)
+      );
+    }
+  }
+
+  /** 把现有事件映射为统一输出部件，供三条执行路径共用同一份结构 */
+  private collectPart(task: TaskRecord, ev: StreamEvent) {
+    const parts: AgentOutputPart[] = task.outputs;
+    if (ev.type === 'text_delta') {
+      const last = parts[parts.length - 1];
+      if (last?.kind === 'text') last.text += ev.delta;
+      else parts.push({ kind: 'text', text: ev.delta });
+    } else if (ev.type === 'a2ui_surface') {
+      parts.push({ kind: 'ui', surface: ev.surface });
+    } else if (ev.type === 'artifact') {
+      parts.push({ kind: 'data', name: 'artifact', payload: ev.artifact });
+    } else if (ev.type === 'sources') {
+      parts.push({ kind: 'data', name: 'sources', payload: ev.items });
+    }
+  }
+
+  private closeOpenRun(task: TaskRecord, state: ExecutionState, reason?: string) {
+    const run = task.runs[task.runs.length - 1];
+    if (run && !run.endedAt) {
+      run.state = state;
+      run.endedAt = new Date().toISOString();
+      if (reason) run.reason = reason;
+    }
+  }
+
+  private finalize(task: TaskRecord, state: ExecutionState, detail?: string) {
+    if (isTerminalState(task.state)) return;
+    if (state === 'failed') task.error = detail;
+    this.closeOpenRun(task, state, detail);
+    this.setState(task, state, detail);
+  }
+
+  private setState(task: TaskRecord, state: ExecutionState, detail?: string) {
+    task.state = state;
+    task.updatedAt = new Date().toISOString();
+    this.audit(task, 'system', `state:${state}`, detail);
+    this.pushUpdate(task, detail);
+    for (const cb of this.stateListeners) {
+      try {
+        cb(task);
+      } catch {
+        /* 监听器异常不得影响任务 */
+      }
+    }
+    this.schedulePersist();
+  }
+
+  private pushUpdate(task: TaskRecord, detail?: string) {
+    this.pushEvent(task, {
+      type: 'task_update',
+      taskId: task.taskId,
+      state: task.state,
+      tier: task.tier,
+      detail,
+      tokens: task.tokens,
+    });
+  }
+
+  private pushEvent(task: TaskRecord, event: StreamEvent) {
+    const seq = ++task.lastEventSeq;
+    const entry: SeqEvent = { seq, event };
+    const list = this.events.get(task.taskId)!;
+    list.push(entry);
+    // 内存中保留的事件上限，防止长任务无限增长；断线重连只能回放保留部分
+    if (list.length > MAX_EVENTS_PER_TASK * 2) list.splice(0, list.length - MAX_EVENTS_PER_TASK);
+    for (const cb of [...(this.listeners.get(task.taskId) || [])]) {
+      try {
+        cb(entry);
+      } catch {
+        /* 订阅者（如已断开的 SSE）异常不得影响任务 */
+      }
+    }
+  }
+
+  private audit(task: TaskRecord, actor: TaskAuditEntry['actor'], action: string, detail?: string) {
+    task.audit.push({ at: new Date().toISOString(), actor, action, detail });
+    if (task.audit.length > 200) task.audit.splice(0, task.audit.length - 200);
+  }
+
+  private must(taskId: string): TaskRecord {
+    const t = this.tasks.get(taskId);
+    if (!t) throw new Error(`任务不存在: ${taskId}`);
+    return t;
+  }
+
+  // ───────────────────────── 持久化与恢复 ─────────────────────────
+  private schedulePersist() {
+    if (!this.file || this.persistTimer) return;
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      this.persistNow();
+    }, 300);
+    this.persistTimer.unref?.();
+  }
+
+  persistNow() {
+    if (!this.file) return;
+    try {
+      const entries: PersistedEntry[] = this.list()
+        .slice(0, MAX_PERSISTED_TASKS)
+        .map((task) => ({
+          task,
+          input: this.inputs.get(task.taskId)!,
+          events: (this.events.get(task.taskId) || []).slice(-MAX_EVENTS_PER_TASK),
+        }));
+      const tmp = `${this.file}.tmp`;
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, entries }), 'utf8');
+      fs.renameSync(tmp, this.file); // 原子替换，避免崩溃时留下半截文件
+    } catch (err) {
+      console.warn('[tasks] 持久化失败:', err instanceof Error ? err.message : err);
+    }
+  }
+
+  private load() {
+    if (!this.file || !fs.existsSync(this.file)) return;
+    try {
+      const data = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { entries?: PersistedEntry[] };
+      for (const { task, input, events } of data.entries || []) {
+        this.tasks.set(task.taskId, task);
+        this.inputs.set(task.taskId, input);
+        this.events.set(task.taskId, events || []);
+        this.idem.set(`${task.conversationId}:${task.messageId}`, task.taskId);
+        // 重启时没有存活的 Runner：queued/running 的任务只能标记为被中断，由用户决定重试
+        if (task.state === 'queued' || task.state === 'running') {
+          task.interrupted = true;
+          this.closeOpenRun(task, 'failed', '服务重启导致中断');
+          task.error = '服务重启导致任务中断，可点击重试';
+          this.audit(task, 'system', 'interrupted_by_restart');
+          task.state = 'failed';
+          task.updatedAt = new Date().toISOString();
+          this.pushUpdate(task, task.error);
+        }
+      }
+    } catch (err) {
+      console.warn('[tasks] 读取持久化文件失败，已忽略:', err instanceof Error ? err.message : err);
+    }
+  }
+}
