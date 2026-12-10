@@ -18,6 +18,13 @@ import type {
   SkillToolId,
   TokenUsage,
 } from '../src/shared/types.ts';
+import {
+  rankResults,
+  type RawTavilyResult,
+  type SearchTimeRange,
+  type SearchTopic,
+  type WebSearchOptions,
+} from './search.ts';
 
 const GEMINI_PLACEHOLDERS = new Set(['', 'MY_GEMINI_API_KEY', 'your_api_key_here']);
 const RUNTIME_KEYS_FILE = path.resolve(process.cwd(), '.agentpod_runtime_keys.json');
@@ -342,14 +349,72 @@ export function isTavilyConfigured(): boolean {
   return Boolean(resolveKeyValue('TAVILY_API_KEY').value);
 }
 
-export async function runTavilyWebSearch(
-  query: string,
-  summaryEndpoint: ModelEndpointConfig
-): Promise<{
+/** 一次检索的结构化结果：摘要 + 带编号/域名/发布日期的来源 + 实际使用的检索参数 */
+export interface TavilySearchResult {
   summary: string;
   sources: GroundSource[];
   usage?: TokenUsage;
-}> {
+  meta: {
+    topic: SearchTopic;
+    timeRange?: SearchTimeRange;
+    /** 带时间窗口无结果时，已自动放宽时间限制重搜一次 */
+    relaxed: boolean;
+    resultCount: number;
+    duplicatesDropped: number;
+  };
+}
+
+/** Tavily 接口地址，可用 TAVILY_BASE_URL 覆盖（代理/测试用） */
+function tavilyBaseUrl(): string {
+  return (process.env.TAVILY_BASE_URL || 'https://api.tavily.com').replace(/\/+$/, '');
+}
+
+/**
+ * 调用 Tavily Search。鉴权使用官方文档的 Bearer 头；
+ * 429 与 5xx 重试一次（尊重 Retry-After，最多等 3 秒）；401/432/433 给出可操作的中文提示。
+ * 参数含义见 https://docs.tavily.com/documentation/api-reference/endpoint/search
+ */
+async function callTavily(
+  apiKey: string,
+  body: Record<string, unknown>
+): Promise<{ results?: RawTavilyResult[] }> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const res = await fetch(`${tavilyBaseUrl()}/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        signal: controller.signal,
+        body: JSON.stringify(body),
+      });
+      if (res.ok) return (await res.json()) as { results?: RawTavilyResult[] };
+
+      if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+        const wait = Math.min(Number(res.headers.get('retry-after')) || 1, 3);
+        await new Promise((r) => setTimeout(r, wait * 1000));
+        continue;
+      }
+      const errText = await res.text().catch(() => '');
+      if (res.status === 401) {
+        throw new Error('Tavily 拒绝了密钥（401）：请在「设置 → 密钥与连接」检查 TAVILY_API_KEY 是否正确。');
+      }
+      if (res.status === 432 || res.status === 433) {
+        throw new Error(`Tavily 额度已用尽或超出套餐限制（${res.status}）：请检查账户用量。`);
+      }
+      throw new Error(`Tavily 搜索接口返回错误 (${res.status}): ${errText.slice(0, 200)}`);
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+  throw new Error('Tavily 搜索接口暂不可用，请稍后重试。');
+}
+
+export async function runTavilyWebSearch(
+  query: string,
+  summaryEndpoint: ModelEndpointConfig,
+  options: WebSearchOptions = {}
+): Promise<TavilySearchResult> {
   const tavilyKey = resolveKeyValue('TAVILY_API_KEY').value;
   if (!tavilyKey) {
     throw new Error(
@@ -357,75 +422,72 @@ export async function runTavilyWebSearch(
     );
   }
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  let tavilyData: {
-    answer?: string;
-    results?: Array<{ title?: string; url?: string; content?: string; score?: number }>;
+  const topic: SearchTopic = options.topic ?? 'general';
+  const maxResults = Math.min(Math.max(options.maxResults ?? 8, 1), 10);
+  const baseBody: Record<string, unknown> = {
+    query,
+    topic,
+    search_depth: 'basic', // 1 credit；advanced 为 2 credits
+    // 多取一些再按相关度去重/截断，减少重复来源占位
+    max_results: Math.min(maxResults + 4, 20),
+    include_answer: false,
+    include_raw_content: false,
+    ...(options.includeDomains?.length ? { include_domains: options.includeDomains } : {}),
+    ...(options.excludeDomains?.length ? { exclude_domains: options.excludeDomains } : {}),
   };
 
-  try {
-    const res = await fetch('https://api.tavily.com/search', {
-      method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
-      signal: controller.signal,
-      body: JSON.stringify({
-        api_key: tavilyKey,
-        query,
-        search_depth: 'basic',
-        max_results: 6,
-        include_answer: false,
-        include_raw_content: false,
-      }),
-    });
-
-    if (!res.ok) {
-      const errText = await res.text().catch(() => '');
-      throw new Error(`Tavily 搜索接口返回错误 (${res.status}): ${errText.slice(0, 200)}`);
-    }
-
-    tavilyData = (await res.json()) as typeof tavilyData;
-  } finally {
-    clearTimeout(timer);
+  let timeRange = options.timeRange;
+  let relaxed = false;
+  let data = await callTavily(tavilyKey, { ...baseBody, ...(timeRange ? { time_range: timeRange } : {}) });
+  // 时间窗口过窄导致零结果：放宽时间限制再搜一次，并在元信息里如实标记
+  if (timeRange && (!data.results || data.results.length === 0)) {
+    data = await callTavily(tavilyKey, baseBody);
+    relaxed = true;
+    timeRange = undefined;
   }
 
-  const rawResults = Array.isArray(tavilyData.results) ? tavilyData.results : [];
-  const seenUrls = new Set<string>();
-  const sources: GroundSource[] = [];
-  const snippetBlocks: string[] = [];
+  const { ranked, duplicates } = rankResults(
+    Array.isArray(data.results) ? data.results : [],
+    maxResults,
+    options.knownSources
+  );
+  const meta = { topic, timeRange, relaxed, resultCount: ranked.length, duplicatesDropped: duplicates };
 
-  rawResults.forEach((item, idx) => {
-    const url = (item.url || '').trim();
-    const title = (item.title || url || `来源 ${idx + 1}`).trim();
-    const snippet = (item.content || '').trim().slice(0, 700);
-    if (url && !seenUrls.has(url)) {
-      seenUrls.add(url);
-      sources.push({ title, url });
-    }
-    if (snippet || title) {
-      snippetBlocks.push(`[${idx + 1}] ${title}\n链接: ${url}\n摘要片段: ${snippet}`);
-    }
-  });
-
-  if (snippetBlocks.length === 0) {
+  if (ranked.length === 0) {
     return {
-      summary: 'Tavily 联网检索未返回有效结果，建议更换更具体的中英文关键词。',
+      summary: 'Tavily 联网检索未返回有效结果，建议更换更具体的中英文关键词或放宽限定条件。',
       sources: [],
+      meta,
     };
   }
 
-  // Summarize Tavily snippets using the system-configured lightweight model (never hardcoded)
+  const snippetBlocks = ranked.map(({ source, snippet }) =>
+    [
+      `[${source.index}] ${source.title}`,
+      `站点: ${source.domain || '未知'}${source.publishedDate ? ` · 发布时间: ${source.publishedDate}` : ' · 发布时间: 未提供'}`,
+      `链接: ${source.url}`,
+      `摘要片段: ${snippet}`,
+    ].join('\n')
+  );
+
+  // 用系统配置的轻量模型做带编号的溯源摘要（不硬编码模型）
+  const today = new Date().toISOString().slice(0, 10);
   const summaryResp = await invokeGatewayModel({
     endpoint: summaryEndpoint,
     tier: 'lightweight',
-    systemInstruction:
-      '你是联网检索摘要助手。请严格基于提供的 Tavily 搜索片段，用精炼、客观、条理清晰的中文汇总关键事实、时间线与核心数据，并在要点后标注来源编号（如 [1]）。禁止编造未出现的信息。',
+    systemInstruction: [
+      `你是联网检索摘要助手。今天是 ${today}。严格基于提供的检索片段，用精炼、客观的中文汇总。`,
+      '规则：',
+      '1. 每条要点末尾标注来源编号，如 [1] 或 [2][5]；编号必须取自片段前的 [n]，不得自造。',
+      '2. 有发布时间的事件写明日期；发布时间未提供的不要猜测日期。若结果明显早于用户要求的时间范围，要指出。',
+      '3. 不同来源说法冲突时，并列写出各自说法和编号，不要自行取舍。',
+      '4. 只有单一来源支持的重要结论，标注“（单一来源）”。',
+      '5. 片段里没有的信息一律不写；信息不足时直说“检索结果不足以确认”。',
+    ].join('\n'),
     messages: [
       {
         role: 'user',
-        text: `检索主题：${query}\n\nTavily 检索原始结果：\n${snippetBlocks.join('\n\n')}`,
+        text: `检索主题：${query}\n\n检索原始结果：\n${snippetBlocks.join('\n\n')}`,
       },
     ],
     allowTools: false,
@@ -434,10 +496,11 @@ export async function runTavilyWebSearch(
   return {
     summary:
       summaryResp.text?.trim() ||
-      snippetBlocks.map((b) => b.split('\n')[0]).join('\n') ||
+      ranked.map(({ source }) => `[${source.index}] ${source.title}`).join('\n') ||
       '已完成 Tavily 联网搜索。',
-    sources: sources.slice(0, 6),
+    sources: ranked.map((r) => r.source),
     usage: summaryResp.usage,
+    meta,
   };
 }
 
@@ -555,12 +618,27 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
 
 export const WEB_SEARCH_DECLARATION: FunctionDeclaration = {
   name: 'web_search',
-  description: 'Search live web for news, updates, and verifiable source URLs.',
+  description:
+    'Search the live web for news, updates and verifiable source URLs. Results are numbered [n]; cite them as [n] in the answer. Write a specific query (entity + event + time words), and call again with a different query if the first result is thin or to cross-check.',
   parameters: {
     type: Type.OBJECT,
     properties: {
-      query: { type: Type.STRING },
+      query: { type: Type.STRING, description: 'Specific search query; Chinese or English.' },
       purpose: { type: Type.STRING },
+      topic: {
+        type: Type.STRING,
+        description: "'news' for recent events, 'finance' for markets/earnings, 'general' otherwise. Omit to auto-detect.",
+      },
+      time_range: {
+        type: Type.STRING,
+        description: "Restrict recency: 'day' | 'week' | 'month' | 'year'. Omit for no limit unless the user asked for recency.",
+      },
+      include_domains: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: 'Only search these domains, e.g. official sites or authoritative outlets.',
+      },
+      exclude_domains: { type: Type.ARRAY, items: { type: Type.STRING } },
     },
     required: ['query'],
   },
