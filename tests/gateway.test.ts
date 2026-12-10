@@ -2,9 +2,10 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, getProviderStatuses, resolveEndpointBaseUrl } from '../server/gateway.ts';
+import { getProviderStatuses, invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl, resolveKeyValue } from '../server/gateway.ts';
 
 describe('normalizeSchemaForOpenAi', () => {
   it('深拷贝并把 type 转小写，不修改原对象', () => {
@@ -207,13 +208,39 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
   });
 
   it('未配置密钥时给出明确提示', async () => {
-    const prev = process.env.DEEPSEEK_API_KEY;
+    // resolveKeyValue 先读环境变量，再读运行时密钥文件；两个来源都要隔离，
+    // 否则开发机上文件里有真实 key 时请求会真的发出去（返回 400 而非预期提示）
+    const prevEnv = process.env.DEEPSEEK_API_KEY;
+    const prevFile = process.env.AGENTPOD_RUNTIME_KEYS_FILE;
     delete process.env.DEEPSEEK_API_KEY;
-    await assert.rejects(
-      invokeGatewayModel({ endpoint: { provider: 'deepseek', modelId: 'm' }, tier: 'lightweight', systemInstruction: 's', messages: [{ role: 'user', text: 'x' }], allowTools: false }),
-      /DEEPSEEK_API_KEY/
-    );
-    if (prev !== undefined) process.env.DEEPSEEK_API_KEY = prev;
+    process.env.AGENTPOD_RUNTIME_KEYS_FILE = path.join(os.tmpdir(), `agentpod-no-such-keys-${process.pid}.json`);
+    try {
+      await assert.rejects(
+        invokeGatewayModel({ endpoint: { provider: 'deepseek', modelId: 'm' }, tier: 'lightweight', systemInstruction: 's', messages: [{ role: 'user', text: 'x' }], allowTools: false }),
+        /DEEPSEEK_API_KEY/
+      );
+    } finally {
+      if (prevEnv !== undefined) process.env.DEEPSEEK_API_KEY = prevEnv;
+      if (prevFile === undefined) delete process.env.AGENTPOD_RUNTIME_KEYS_FILE;
+      else process.env.AGENTPOD_RUNTIME_KEYS_FILE = prevFile;
+    }
+  });
+
+  it('密钥文件里有 key 时能被读到（证明上面的隔离是必要的）', async () => {
+    const file = path.join(os.tmpdir(), `agentpod-keys-${process.pid}.json`);
+    fs.writeFileSync(file, JSON.stringify({ DEEPSEEK_API_KEY: 'sk-from-file' }));
+    const prevEnv = process.env.DEEPSEEK_API_KEY;
+    const prevFile = process.env.AGENTPOD_RUNTIME_KEYS_FILE;
+    delete process.env.DEEPSEEK_API_KEY;
+    process.env.AGENTPOD_RUNTIME_KEYS_FILE = file;
+    try {
+      assert.deepEqual(resolveKeyValue('DEEPSEEK_API_KEY'), { value: 'sk-from-file', source: 'settings' });
+    } finally {
+      if (prevEnv !== undefined) process.env.DEEPSEEK_API_KEY = prevEnv;
+      if (prevFile === undefined) delete process.env.AGENTPOD_RUNTIME_KEYS_FILE;
+      else process.env.AGENTPOD_RUNTIME_KEYS_FILE = prevFile;
+      fs.rmSync(file, { force: true });
+    }
   });
 });
 

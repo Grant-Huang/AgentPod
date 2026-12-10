@@ -29,6 +29,7 @@ import {
   Pencil,
   Plus,
   Send,
+  Square,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -468,7 +469,9 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
                     <span className="font-medium truncate">{t.label}</span>
                   </div>
                   {t.status === 'running' ? (
-                    <span className="text-[11px] text-blue-600 shrink-0">进行中...</span>
+                    <span className="font-mono text-[11px] text-blue-600 tabular-nums shrink-0">
+                      进行中 · <ElapsedTime startedAt={t.startedAt} />
+                    </span>
                   ) : (
                     metaParts.length > 0 && (
                       <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
@@ -504,6 +507,17 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
       )}
     </div>
   );
+}
+
+/** 动态耗时：每 200ms 刷新一次，只重渲染这个小组件 */
+function ElapsedTime({ startedAt }: { startedAt?: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 200);
+    return () => clearInterval(timer);
+  }, []);
+  const sec = Math.max(0, now - (startedAt ?? now)) / 1000;
+  return <>{sec < 60 ? `${sec.toFixed(1)}s` : `${Math.floor(sec / 60)}m ${String(Math.floor(sec % 60)).padStart(2, '0')}s`}</>;
 }
 
 function getBaseMarkdownComponents(fontSize: ChatFontSize) {
@@ -995,9 +1009,9 @@ function AssistantMessageView({
               <button
                 type="button"
                 onClick={() => onTaskAction(message, 'cancel')}
-                className="text-slate-600 hover:underline"
+                className="text-red-600 font-medium hover:underline"
               >
-                取消任务
+                终止任务
               </button>
             )}
             {(message.taskState === 'failed' || message.taskState === 'cancelled') && (
@@ -1055,12 +1069,26 @@ function AssistantMessageView({
                 rel="noopener noreferrer"
                 className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50/50 hover:bg-blue-50/50 hover:border-blue-300 text-xs text-slate-700 hover:text-blue-700 transition-colors"
               >
-                <span className="truncate">{src.title}</span>
+                <span className="min-w-0">
+                  <span className="block truncate">
+                    {src.index ? `[${src.index}] ` : ''}
+                    {src.title}
+                  </span>
+                  {(src.domain || src.publishedDate) && (
+                    <span className="block truncate text-[11px] text-slate-400">
+                      {[src.domain, src.publishedDate?.slice(0, 16)].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                </span>
                 <ExternalLink className="w-3 h-3 shrink-0 text-slate-400" strokeWidth={1.5} />
               </a>
             ))}
           </div>
         </div>
+      )}
+
+      {message.stopped && (
+        <div className="mt-3 text-[11px] text-slate-500">已停止生成（已生成的内容予以保留）</div>
       )}
 
       {message.error && (
@@ -1254,7 +1282,26 @@ function CompareTasteFeedbackBar({
   );
 }
 
+/** 给新出现的“进行中”轨迹打开始时间戳（事件到达即开始），供动态耗时使用 */
 function reduceMessageWithStreamEvent(
+  m: ChatMessage,
+  event: StreamEvent,
+  onSkillInstalled?: () => void,
+  onDagSaved?: () => void,
+  onCognitionChanged?: () => void
+): ChatMessage {
+  const next = reduceMessageCore(m, event, onSkillInstalled, onDagSaved, onCognitionChanged);
+  if (!next.traces?.some((t) => t.status === 'running' && t.startedAt === undefined)) return next;
+  const now = Date.now();
+  return {
+    ...next,
+    traces: next.traces.map((t) =>
+      t.status === 'running' && t.startedAt === undefined ? { ...t, startedAt: now } : t
+    ),
+  };
+}
+
+function reduceMessageCore(
   m: ChatMessage,
   event: StreamEvent,
   onSkillInstalled?: () => void,
@@ -1781,7 +1828,16 @@ export default function App() {
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
 
   const [input, setInput] = useState('');
-  const [isStreaming, setIsStreaming] = useState(false);
+  // 前台流式状态按会话隔离：一个会话在等回复时，其他会话仍可发送；后台任务不占用输入
+  const [streamingSessionIds, setStreamingSessionIds] = useState<Set<string>>(() => new Set());
+  const abortControllersRef = useRef(new Map<string, AbortController>());
+  const markStreaming = (id: string, on: boolean) =>
+    setStreamingSessionIds((prev) => {
+      const next = new Set(prev);
+      if (on) next.add(id);
+      else next.delete(id);
+      return next;
+    });
   const [isUploading, setIsUploading] = useState(false);
   const [isLoadingSample, setIsLoadingSample] = useState(false);
   const [bannerError, setBannerError] = useState<string | null>(null);
@@ -1819,6 +1875,7 @@ export default function App() {
     [sessions, activeSessionId]
   );
 
+  const isStreaming = activeSession ? streamingSessionIds.has(activeSession.id) : false;
   const isCompareSession = activeSession?.mode === 'compare';
   const comparePairs = useMemo(
     () => activeSession?.comparePairs || [],
@@ -2627,7 +2684,10 @@ export default function App() {
       messages: [...s.messages, userMsg, assistantPlaceholder],
     }));
 
-    setIsStreaming(true);
+    markStreaming(targetSessionId, true);
+    const controller = new AbortController();
+    abortControllersRef.current.set(targetSessionId, controller);
+    let createdTaskId: string | undefined;
 
     let finalReplyText = '';
 
@@ -2649,6 +2709,7 @@ export default function App() {
       const res = await fetch('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           workbookId: session.workbook?.workbookId,
           docIds: session.documents.map((d) => d.docId),
@@ -2694,8 +2755,9 @@ export default function App() {
             continue;
           }
 
-          if (event.type === 'task_created' && event.detached) {
-            detachedTaskId = event.task.taskId;
+          if (event.type === 'task_created') {
+            createdTaskId = event.task.taskId;
+            if (event.detached) detachedTaskId = event.task.taskId;
           }
           if (event.type === 'text_delta') {
             finalReplyText += event.delta;
@@ -2735,14 +2797,31 @@ export default function App() {
       }));
       maybeAutoSummarizeTitle(session, trimmed, finalReplyText);
     } catch (err) {
-      const msg = err instanceof Error ? err.message : '流式处理中断';
-      updateAssistant((m) => ({
-        ...m,
-        isStreaming: false,
-        error: msg,
-      }));
+      if (controller.signal.aborted) {
+        // 用户点了“停止”：保留已生成内容，标记为已停止；若已建后台任务则一并取消，避免继续消耗
+        updateAssistant((m) => ({
+          ...m,
+          isStreaming: false,
+          liveStatus: undefined,
+          stopped: true,
+          traces: (m.traces || []).map((t) =>
+            t.status === 'running' ? { ...t, status: 'error', ok: false, detail: '已停止' } : t
+          ),
+        }));
+        if (createdTaskId) {
+          void fetch(`/api/tasks/${createdTaskId}/cancel`, { method: 'POST' }).catch(() => undefined);
+        }
+      } else {
+        const msg = err instanceof Error ? err.message : '流式处理中断';
+        updateAssistant((m) => ({
+          ...m,
+          isStreaming: false,
+          error: msg,
+        }));
+      }
     } finally {
-      setIsStreaming(false);
+      abortControllersRef.current.delete(targetSessionId);
+      markStreaming(targetSessionId, false);
     }
   };
 
@@ -2846,7 +2925,10 @@ export default function App() {
       comparePairs: [...(s.comparePairs || []), newPair],
     }));
 
-    setIsStreaming(true);
+    markStreaming(targetSessionId, true);
+    const controller = new AbortController();
+    abortControllersRef.current.set(targetSessionId, controller);
+    const createdTaskIds: string[] = [];
 
     const updateSide = (
       side: 'a' | 'b',
@@ -2891,6 +2973,7 @@ export default function App() {
         const res = await fetch('/api/chat/stream', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
+          signal: controller.signal,
           body: JSON.stringify({
             workbookId: session.workbook?.workbookId,
             docIds: session.documents.map((d) => d.docId),
@@ -2931,6 +3014,7 @@ export default function App() {
               continue;
             }
 
+            if (event.type === 'task_created') createdTaskIds.push(event.task.taskId);
             if (event.type === 'text_delta') {
               replyText += event.delta;
             }
@@ -2966,6 +3050,7 @@ export default function App() {
           durationMs: (side === 'a' ? p.durationMsA : p.durationMsB) ?? finalElapsed,
         }));
       } catch (err) {
+        const stopped = controller.signal.aborted;
         const msg = err instanceof Error ? err.message : '流式处理中断';
         const finalElapsed = Math.round(performance.now() - t0);
         updateSide(side, (m) => ({
@@ -2973,7 +3058,14 @@ export default function App() {
             ...m,
             isStreaming: false,
             liveStatus: undefined,
-            error: msg,
+            ...(stopped
+              ? {
+                  stopped: true,
+                  traces: (m.traces || []).map((t) =>
+                    t.status === 'running' ? { ...t, status: 'error' as const, ok: false, detail: '已停止' } : t
+                  ),
+                }
+              : { error: msg }),
           },
           durationMs: finalElapsed,
         }));
@@ -2988,8 +3080,20 @@ export default function App() {
       ]);
       maybeAutoSummarizeTitle(session, trimmed, replyA);
     } finally {
-      setIsStreaming(false);
+      // 对比模式的任务由本次 SSE 跟随；被用户停止时需显式取消，避免服务端继续执行
+      if (controller.signal.aborted) {
+        for (const id of createdTaskIds) {
+          void fetch(`/api/tasks/${id}/cancel`, { method: 'POST' }).catch(() => undefined);
+        }
+      }
+      abortControllersRef.current.delete(targetSessionId);
+      markStreaming(targetSessionId, false);
     }
+  };
+
+  /** 终止当前会话正在进行的前台回复（及其已创建的任务） */
+  const handleStopStreaming = () => {
+    if (activeSession) abortControllersRef.current.get(activeSession.id)?.abort();
   };
 
   const handleSendMessage = async (overridePrompt?: string) => {
@@ -3844,19 +3948,27 @@ export default function App() {
                   </button>
                 )}
 
-                <button
-                  type="button"
-                  disabled={!input.trim() || isStreaming}
-                  onClick={() => handleSendMessage()}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
-                >
-                  {isStreaming ? (
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                  ) : (
+                {isStreaming ? (
+                  <button
+                    type="button"
+                    onClick={handleStopStreaming}
+                    aria-label="停止生成"
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 text-white text-xs font-medium hover:bg-slate-900 transition-colors shrink-0 whitespace-nowrap"
+                  >
+                    <Square className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
+                    <span className="hidden sm:inline">停止</span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={!input.trim()}
+                    onClick={() => handleSendMessage()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
+                  >
                     <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  )}
-                  <span className="hidden sm:inline">发送</span>
-                </button>
+                    <span className="hidden sm:inline">发送</span>
+                  </button>
+                )}
               </div>
             </div>
 
