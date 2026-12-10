@@ -78,8 +78,8 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'LOCAL_LLM_BASE_URL',
     requiresKey: false,
     defaultBaseUrl: process.env.LOCAL_LLM_BASE_URL || 'http://localhost:11434/v1',
-    suggestedSmallModels: ['qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
-    suggestedLargeModels: ['qwen2.5:32b', 'deepseek-r1:32b'],
+    suggestedSmallModels: ['qwen3.8-9b', 'qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
+    suggestedLargeModels: ['qwen3.8-35b-a3b', 'qwen2.5:32b', 'deepseek-r1:32b'],
   },
   custom: {
     label: '其他 OpenAI 兼容端点',
@@ -443,6 +443,36 @@ const DECLARATION_BY_TOOL: Record<SkillToolId, FunctionDeclaration> = {
   update_skill: UPDATE_SKILL_DECLARATION,
 };
 
+/**
+ * Convert a Gemini `FunctionDeclaration` schema into OpenAI-compatible JSON Schema.
+ *
+ * WHY THIS EXISTS: the tool declarations are authored with `@google/genai`'s
+ * `Type` enum, whose members are UPPERCASE ("OBJECT", "STRING", "ARRAY", ...).
+ * Gemini's own API accepts that, but OpenAI-compatible servers (llama.cpp,
+ * vLLM, Ollama, LM Studio, OpenRouter) validate against standard JSON Schema,
+ * where the type keyword is lowercase. Sending "OBJECT" makes llama.cpp reject
+ * the whole request with HTTP 500:
+ *   {"error":{"code":500,"message":"JSON schema error at #: unrecognized type OBJECT"}}
+ * So we deep-map the schema and lowercase every `type` value.
+ */
+function normalizeSchemaForOpenAi(schema: unknown): unknown {
+  if (Array.isArray(schema)) {
+    return schema.map((item) => normalizeSchemaForOpenAi(item));
+  }
+  if (schema === null || typeof schema !== 'object') {
+    return schema;
+  }
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(schema as Record<string, unknown>)) {
+    if (key === 'type' && typeof value === 'string') {
+      out[key] = value.toLowerCase();
+    } else {
+      out[key] = normalizeSchemaForOpenAi(value);
+    }
+  }
+  return out;
+}
+
 function toOpenAiTools(toolIds: SkillToolId[]) {
   return toolIds
     .filter((id) => Boolean(DECLARATION_BY_TOOL[id]))
@@ -453,7 +483,7 @@ function toOpenAiTools(toolIds: SkillToolId[]) {
         function: {
           name: decl.name,
           description: decl.description,
-          parameters: decl.parameters,
+          parameters: normalizeSchemaForOpenAi(decl.parameters),
         },
       };
     });
@@ -620,7 +650,12 @@ export async function invokeGatewayModel(params: {
 
   const meta = PROVIDER_CATALOG[endpoint.provider];
   const baseUrl = (endpoint.baseUrl || meta.defaultBaseUrl).replace(/\/+$/, '');
-  const apiKey = (process.env[meta.envVarName] || '').trim();
+  // NOTE: for the `local` provider the envVarName is LOCAL_LLM_BASE_URL — i.e. the
+  // URL itself, not a secret. Never turn it into an `Authorization: Bearer` header,
+  // or the local server receives `Bearer http://127.0.0.1:8201/v1`. Local
+  // OpenAI-compatible servers (llama.cpp / vLLM / Ollama) need no auth header.
+  const apiKey =
+    endpoint.provider === 'local' ? '' : (process.env[meta.envVarName] || '').trim();
 
   if (meta.requiresKey && !apiKey) {
     throw new Error(

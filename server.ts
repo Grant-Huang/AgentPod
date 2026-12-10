@@ -60,9 +60,46 @@ function decodeUploadedFilename(rawName: string): string {
   return path.basename(fileName);
 }
 
+/**
+ * Apply server-side env overrides on top of the shipped defaults.
+ *
+ * The browser bundle (src/App.tsx) loads settings from localStorage and falls back
+ * to DEFAULT_GATEWAY_SETTINGS, which is a browser-safe literal — no `process.env`
+ * there. This resolver is the server-side counterpart: it lets an operator point
+ * the tiers at a different local endpoint via .env without touching source.
+ */
+function resolveGatewaySettings(
+  base: GatewaySettings,
+  override?: Partial<GatewaySettings>
+): GatewaySettings {
+  const localBaseUrl = (process.env.LOCAL_LLM_BASE_URL || '').trim();
+  const escalationBaseUrl = (process.env.LOCAL_ESCALATION_BASE_URL || '').trim();
+
+  const merged: GatewaySettings = {
+    ...base,
+    ...(override || {}),
+    lightweight: {
+      ...base.lightweight,
+      ...(override?.lightweight || {}),
+    },
+    escalation: {
+      ...base.escalation,
+      ...(override?.escalation || {}),
+    },
+  };
+
+  if (localBaseUrl && merged.lightweight.provider === 'local') {
+    merged.lightweight.baseUrl = localBaseUrl;
+  }
+  if (escalationBaseUrl && merged.escalation.provider === 'local') {
+    merged.escalation.baseUrl = escalationBaseUrl;
+  }
+  return merged;
+}
+
 async function startServer() {
   const app = express();
-  const PORT = 3000;
+  const PORT = Number(process.env.PORT) || 3000;
 
   app.use(express.json({ limit: '4mb' }));
 
@@ -73,7 +110,7 @@ async function startServer() {
   app.get('/api/gateway/providers', (_req, res) => {
     res.json({
       providers: getProviderStatuses(),
-      defaults: DEFAULT_GATEWAY_SETTINGS,
+      defaults: resolveGatewaySettings(DEFAULT_GATEWAY_SETTINGS),
     });
   });
 
@@ -405,18 +442,10 @@ async function startServer() {
     const prompt = String(req.body?.prompt || '').trim();
     const history = Array.isArray(req.body?.history) ? req.body.history : [];
     const contextConfig = req.body?.contextConfig;
-    const settings: GatewaySettings = {
-      ...DEFAULT_GATEWAY_SETTINGS,
-      ...(req.body?.settings || {}),
-      lightweight: {
-        ...DEFAULT_GATEWAY_SETTINGS.lightweight,
-        ...(req.body?.settings?.lightweight || {}),
-      },
-      escalation: {
-        ...DEFAULT_GATEWAY_SETTINGS.escalation,
-        ...(req.body?.settings?.escalation || {}),
-      },
-    };
+    const settings: GatewaySettings = resolveGatewaySettings(
+      DEFAULT_GATEWAY_SETTINGS,
+      req.body?.settings || {}
+    );
 
     if (!prompt) {
       res.status(400).json({ error: '请输入提问或指令内容。' });

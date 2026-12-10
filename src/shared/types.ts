@@ -435,15 +435,20 @@ export interface ChatSession {
 }
 
 export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
+  // NOTE: this module is also bundled for the browser (src/App.tsx), so it must
+  // NOT touch `process.env` — that would throw "process is not defined" client-side.
+  // Server-side env overrides are applied in server.ts (resolveGatewaySettings).
   lightweight: {
-    provider: 'gemini',
-    modelId: 'gemini-3.1-flash-lite',
-    label: 'Gemini 3.1 Flash Lite',
+    provider: 'local',
+    modelId: 'qwen3.8-9b',
+    baseUrl: 'http://127.0.0.1:8201/v1',
+    label: 'Qwen3.8-9B (本地)',
   },
   escalation: {
-    provider: 'gemini',
-    modelId: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Flash',
+    provider: 'local',
+    modelId: 'qwen3.8-35b-a3b',
+    baseUrl: 'http://127.0.0.1:8200/v1',
+    label: 'Qwen3.8-35B-A3B (本地)',
   },
   maxSteps: 4,
   sqlErrorThreshold: 2,
