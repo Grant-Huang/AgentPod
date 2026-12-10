@@ -53,6 +53,32 @@ import { CognitionSettingsPanel } from './CognitionSettingsPanel';
 
 export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'skills' | 'tools';
 
+/** 「密钥与连接」页管理的第三方模型服务商（顺序与该页一致）；模型网关下拉框只列这六家 */
+const KEY_MANAGED_PROVIDERS: ProviderId[] = ['groq', 'nvidia', 'openrouter', 'zhipu', 'deepseek', 'minimax'];
+
+/**
+ * 标题旁的提示图标：鼠标悬停或键盘聚焦时显示说明（纯 CSS，无额外依赖）。
+ */
+function TipIcon({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="relative inline-flex group align-middle normal-case tracking-normal font-normal">
+      <button
+        type="button"
+        aria-label="查看说明"
+        className="inline-flex text-slate-400 hover:text-blue-600 focus:text-blue-600 focus:outline-none"
+      >
+        <Info className="w-3.5 h-3.5" strokeWidth={1.5} />
+      </button>
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-80 rounded-md border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-700 shadow-lg group-hover:block group-focus-within:block"
+      >
+        {children}
+      </span>
+    </span>
+  );
+}
+
 interface UnifiedSettingsModalProps {
   open: boolean;
   initialTab?: SettingsModalTab;
@@ -176,11 +202,19 @@ export function TierEditor({
             onChange={(e) => handleProviderChange(e.target.value as ProviderId)}
             className="w-full px-3 py-2 text-xs rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
           >
-            {providers.map((p) => (
-              <option key={p.provider} value={p.provider}>
-                {p.label}
+            {providers
+              .filter((p) => KEY_MANAGED_PROVIDERS.includes(p.provider))
+              .map((p) => (
+                <option key={p.provider} value={p.provider}>
+                  {p.label}
+                </option>
+              ))}
+            {/* 已保存的设置若仍是 Gemini / 本地 / 自定义（旧配置或环境变量方案），保留为当前项，避免下拉显示错乱 */}
+            {!KEY_MANAGED_PROVIDERS.includes(value.provider) && (
+              <option value={value.provider} disabled>
+                {(selectedProvider?.label ?? value.provider) + '（当前，已不可再选）'}
               </option>
-            ))}
+            )}
           </select>
         </div>
 
@@ -1013,27 +1047,32 @@ export function UnifiedSettingsModal({
 
           {activeTab === 'keys' && (
             <div className="space-y-4">
-              <div className="rounded-lg border border-blue-200 bg-blue-50/60 px-4 py-3 text-xs text-blue-950 space-y-1.5 leading-relaxed">
-                <div className="font-semibold flex items-center gap-1.5">
-                  <Info className="w-4 h-4 text-blue-600 shrink-0" strokeWidth={1.5} />
-                  <span>关于「平台 Settings &gt; Secrets」与本页密钥管理的说明</span>
-                </div>
-                <p className="text-blue-900/90">
-                  • <strong>Tavily 搜索与第三方模型服务商（Groq / NVIDIA / OpenRouter / 智谱 GLM / DeepSeek / MiniMax）</strong>：可直接在下方录入并保存至本地服务端安全文件，保存后立即生效，前端永不回显明文。
-                </p>
-                <p className="text-blue-900/90">
-                  • Google Gemini 与自定义 OpenAI 兼容端点的密钥不在此页管理：请通过服务端环境变量 <code className="font-mono">GEMINI_API_KEY</code> / <code className="font-mono">CUSTOM_LLM_API_KEY</code> 配置。
-                </p>
-              </div>
-
               {(['search', 'llm'] as const).map((cat) => {
                 const items = keys.filter((k) => k.category === cat);
                 if (items.length === 0) return null;
                 return (
                   <div key={cat} className="space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <h3 className="text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                        {cat === 'search' ? '一、联网搜索服务密钥' : '二、大模型网关与服务商密钥'}
+                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 uppercase tracking-wider">
+                        <span>{cat === 'search' ? '一、联网搜索服务密钥' : '二、大模型网关与服务商密钥'}</span>
+                        <TipIcon>
+                          {cat === 'search' ? (
+                            <p>
+                              Tavily 搜索密钥可直接在下方录入并保存至本地服务端安全文件，保存后立即生效，前端永不回显明文。
+                            </p>
+                          ) : (
+                            <div className="space-y-1.5">
+                              <p>
+                                第三方模型服务商（Groq / NVIDIA / OpenRouter / 智谱 GLM / DeepSeek / MiniMax）：可直接在下方录入并保存至本地服务端安全文件，保存后立即生效，前端永不回显明文。
+                              </p>
+                              <p>
+                                Google Gemini 与自定义 OpenAI 兼容端点的密钥不在此页管理：请通过服务端环境变量{' '}
+                                <code className="font-mono">GEMINI_API_KEY</code> /{' '}
+                                <code className="font-mono">CUSTOM_LLM_API_KEY</code> 配置（平台 Settings &gt; Secrets）。
+                              </p>
+                            </div>
+                          )}
+                        </TipIcon>
                       </h3>
                       {cat === 'llm' && (
                         <button
