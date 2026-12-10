@@ -1,6 +1,6 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
-> **双层模型网关 · 多表 Excel→SQLite 沙盒 · A2UI 声明式图表 · 多格式文档精读 · A/B 模型对比 · 可执行 DAG 状态机 · 防重治理**
+> **Direct-first 三级执行 · 双层模型网关 · 多表 Excel→SQLite 沙盒 · A2UI 声明式图表 · 多格式文档精读 · A/B 模型对比 · 可执行 DAG 状态机 · 防重治理**
 
 AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业知识工作者的全栈智能体工作桌面。系统围绕**“轻量小模型承担 80% 常规调度与执行，强推理大模型承担关键核验、熔断兜底与统稿收口”**的架构理念构建，集成了数据问答、多格式文档精读、Tavily 实时联网搜索、可下载文件工坊、A/B 模型盲测对比以及可持久化编辑的 Skills / Tools / DAG 工作流引擎。
 
@@ -12,7 +12,9 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 - **双档分级**：所有执行与工具仅声明 `lightweight` 或 `escalation` 档位，严禁在业务代码或 DAG 节点中硬编码具体模型 ID。
 - **Thinking 强度分离**：轻量小模型固定配置 `minimal/low` thinking 以换取低延迟与低 Token 消耗；强推理升级档启用 `high` thinking 处理复杂逻辑、红蓝批判与统稿。
 - **确定性熔断升级**：当 `run_sql` 连续报错达到 `sqlErrorThreshold`、单轮工具步数耗尽 `maxSteps` 或小模型端点异常时，自动将上下文摘要与错误轨迹平滑交接给强推理层兜底。
-- **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、OpenRouter、本地模型（Ollama / vLLM / LM Studio）及自定义端点。
+- **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、OpenRouter、**智谱 GLM（大陆版）、DeepSeek、MiniMax（大陆版）**、本地模型（Ollama / vLLM / LM Studio）及自定义端点。
+- **本地模型分档地址**：轻量档与升级档可指向不同端口（`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL`，未设置时回退 `LOCAL_LLM_BASE_URL`）。
+- **OpenAI 兼容端点兼容性处理**：发送工具定义前将 Gemini 风格的大写 schema `type`（如 `OBJECT`）规范化为标准小写；本地 provider 不再把 Base URL 当作 API Key，仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization`；MiniMax 的 `<think>` 推理内容被分离/剥离。
 
 ### 2. 多工作表 Excel→SQLite 分析与 A2UI 联动看板 (`server/excelToSql.ts`)
 - 上传 `.xlsx/.xls` 后，每个工作表自动转为内存 SQLite 关系表，并提取结构化列画像与样本行。
@@ -50,8 +52,10 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 ---
 
 ### 9. Direct-first 三级执行架构（`server/exec/`）
-- 所有消息先进入 **Direct**：简单问答单次模型调用直接完成；工具/业务类交给 **Native Agent**（复用现有 harness）；复杂自主执行预留 **Pi Agent** 适配器（第二阶段接入）。
-- Conversation 与 Execution 状态分离，后台任务异步运行、可取消/重试/审批、结果回流原会话。详见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)。
+- 所有消息先进入 **Direct**：简单问答单次模型调用直接完成（不创建任务、不启动 Agent）；工具/业务类交给 **Native Agent**（复用现有 harness）；复杂自主执行（开发、构建测试、多步骤自主研究）交给 **Pi Agent**。
+- **Pi Agent**：接入官方 Pi SDK（`@earendil-works/pi-coding-agent`，可选依赖，Node ≥ 22.19）。每任务独立临时工作目录 + 路径约束；可选 Docker 沙箱执行 bash/Python（`AGENTPOD_PI_SANDBOX=docker`）；任务产出文件自动登记为可下载产物。SDK 不可用时自动降级为 Native 并如实告知。
+- Native 步数预算耗尽时可携带交接摘要升级到 Pi；写类操作（改生产参数、取消订单、控制设备）进入 **待审批** 状态，批准前不执行。
+- Conversation 与 Execution 状态分离，后台任务异步运行、可取消/重试/审批、断线可按序号回放，结果回流原会话；任务与路由日志落盘，重启后可恢复。详见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)。
 
 ---
 
@@ -59,9 +63,17 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 
 ```mermaid
 flowchart TB
-    UI["React 19 工作台 UI<br/>单会话 / A-B 对比会话 / Context 抽屉 / 统一设置中心"] -->|SSE / REST| API["Express 服务端 (server.ts :3000)"]
+    UI["React 19 工作台 UI<br/>单会话 / A-B 对比会话 / Context 抽屉 / 统一设置中心 / 任务状态条"] -->|SSE / REST| API["Express 服务端 (server.ts, PORT 默认 3000)"]
 
-    API --> Router["双级意图路由与 Harness 引擎 (harness.ts)"]
+    API --> Direct["Direct 入口 (server/exec/orchestrator.ts)<br/>规则路由 · 单次调用 · 风险判定"]
+    Direct -->|Complete| Reply["直接回答并结束"]
+    Direct -->|Native 后台任务| Router
+    Direct -->|Pi 后台任务| Pi["Pi Agent (piRunner.ts)<br/>Pi SDK · 路径约束 · Docker 沙箱 · 产物回收"]
+    Direct --- TM["TaskManager (tasks.ts)<br/>Task/Run · 预算 · 取消/重试/审批 · 回放"]
+    Router -.步数耗尽升级.-> Pi
+    Pi --> Gateway
+
+    Router["双级意图路由与 Harness 引擎 (harness.ts)"]
     Router -->|命中 DAG 工作流| DAG["DAG 状态机引擎 (dagEngine.ts)<br/>Planner → Writer/Researcher → BudgetTracker → Reviewer"]
     Router -->|常规任务 / 工具循环| Loop["多轮工具执行与熔断器"]
 
@@ -81,7 +93,7 @@ flowchart TB
 ## 快速开始
 
 ### 环境要求
-- Node.js `>= 20`
+- Node.js `>= 20`（启用 Pi Agent 需 `>= 22.19`；未满足时自动降级为 Native）
 - npm / bun
 
 ### 安装与启动
@@ -129,7 +141,17 @@ npm run start    # 生产模式运行 server.ts
 | `LOCAL_LLM_ESCALATION_BASE_URL` | 本地**升级档（重推理）**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_BASE_URL` | 本地推理的通用默认地址（默认 `http://localhost:11434/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_API_KEY` | 仅严格模式的本地服务（如要求 Bearer 的 vLLM）；不设则不发送 Authorization | 环境变量 |
+| `PORT` | 服务监听端口（默认 `3000`） | 环境变量 |
+| `AGENTPOD_DIRECT_FIRST` | 设为 `0` 回退到原单体 harness（默认启用 Direct-first） | 环境变量 |
+| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算 | 环境变量 |
+| `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` | Pi 任务 Token / 超时预算 | 环境变量 |
+| `AGENTPOD_PI_ENABLED` | 设为 `0` 禁用 Pi（路由到 Pi 的请求降级为 Native） | 环境变量 |
+| `AGENTPOD_PI_SANDBOX` | 设为 `docker` 启用 Docker 沙箱（`AGENTPOD_PI_SANDBOX_IMAGE` / `AGENTPOD_PI_SANDBOX_NETWORK` 可调镜像与网络） | 环境变量 |
+| `AGENTPOD_PI_ENABLE_BASH` | 设为 `1` 在**宿主**启用 Pi bash（无沙箱时不安全，默认关闭） | 环境变量 |
+| `AGENTPOD_TASKS_FILE` | 任务持久化文件路径（空字符串表示不持久化） | 环境变量 |
 | `APP_URL` | 应用外部访问地址 | 环境变量 |
+
+> **说明**：`GEMINI_API_KEY` 与 `CUSTOM_LLM_API_KEY` 已从「密钥与连接」页签移除，仅从服务端环境变量读取；此前在界面保存过的自定义端点 Key 不再生效，请改用环境变量。
 
 > **提示**：在「设置 > 模型网关」页签中，每个模型档位卡片旁均提供直达「密钥与连接」页签的快捷跳转按钮。
 
@@ -141,6 +163,7 @@ npm run start    # 生产模式运行 server.ts
 ├── server.ts                  # Express 入口、SSE 流式接口、CRUD API 与 Vite 中间件挂载
 ├── server/
 │   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
+│   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等
 │   ├── harness.ts             # 意图路由、多轮 Tool Loop、失败熔断升级、DAG/Skill 编排入口
 │   ├── dagEngine.ts           # DAG 状态机引擎、BudgetTracker 预算重算、LLM 编译与防重持久化
 │   ├── governance.ts          # 工作区防重策略、名称规范化、触发词碰撞检测算法
@@ -148,6 +171,7 @@ npm run start    # 生产模式运行 server.ts
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
 │   └── artifacts.ts           # MD / 交互式 HTML / DOCX / PPTX 生成与内存下载缓存
+├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关，含假 OpenAI 兼容服务）
 ├── src/
 │   ├── shared/types.ts        # 前后端共享 TypeScript 类型定义与默认网关配置
 │   ├── App.tsx                # 主工作区、单/对比会话调度、SSE 事件解析与流式状态机
@@ -160,6 +184,7 @@ npm run start    # 生产模式运行 server.ts
 │       ├── ChatHistorySidebar.tsx   # 会话列表、置顶/归档与 Token 统计
 │       └── MermaidBlock.tsx         # Mermaid 图表实时渲染
 └── docs/
+    ├── DIRECT_FIRST_ARCHITECTURE.md # Direct-first 三级执行架构实现说明
     └── DESIGN_ARCHITECTURE.md # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 蓝图）
 ```
 
@@ -169,6 +194,7 @@ npm run start    # 生产模式运行 server.ts
 - `.agentpod_dags.json`：自定义 DAG 与对内置 DAG 的覆盖/启用状态
 - `.sheetflow_custom_skills.json`：自定义技能、`skills.sh` 导入技能与内置技能启用/覆盖状态
 - `.agentpod_custom_tools.json`：内置工具的启用状态、名称/描述/测试提示覆盖层
+- `.agentpod_tasks.json`：Direct-first 后台任务记录（重启后未完成任务标记为中断，可重试）
 
 ---
 
@@ -177,6 +203,7 @@ npm run start    # 生产模式运行 server.ts
 - **对话与会话**：`POST /api/chat/stream`（SSE 流式执行）、`POST /api/session/summarize-title`
 - **数据与文档**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`
 - **产物下载**：`GET /api/artifacts/:id/download`
+- **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`；`POST /api/chat/stream` 新增可选字段 `conversationId` / `messageId`（幂等）/ `detach`
 - **模型网关与密钥**：`GET /api/gateway/providers`、`POST /api/gateway/keys`
 - **工作流 DAG 与防重治理**：`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`
 - **技能与工具中心**：`GET /api/skills`、`POST /api/skills/install`、`POST /api/skills/import-sh`、`POST /api/skills/create-and-test`、`PUT/PATCH/DELETE /api/skills/:id`、`POST /api/skills/dedupe`、`GET /api/tools`、`PUT/PATCH/DELETE /api/tools/:id`
@@ -185,5 +212,6 @@ npm run start    # 生产模式运行 server.ts
 
 ## 延伸阅读
 
+- **Direct-first 执行架构实现说明**：[`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)
 - **完整设计思路与架构文档**：[`docs/DESIGN_ARCHITECTURE.md`](docs/DESIGN_ARCHITECTURE.md)
-  - 深入阐述双层模型与 Token 成本优化决策、上下文分片治理、DAG + BudgetTracker 状态机设计、防重算法实现细节，以及下一阶段的 **Memory · Soul · Taste** 认知体系演化蓝图。
+  - 含 Direct-first 三级执行架构章节；深入阐述双层模型与 Token 成本优化决策、上下文分片治理、DAG + BudgetTracker 状态机设计、防重算法实现细节，以及下一阶段的 **Memory · Soul · Taste** 认知体系演化蓝图。

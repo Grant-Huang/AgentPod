@@ -1,4 +1,4 @@
-# Direct-first / Agent-on-demand 执行架构（第一阶段实现说明）
+# Direct-first / Agent-on-demand 执行架构（实现说明：第一阶段 + Pi 接入）
 
 所有用户消息先进入 **Direct**，由它决定：直接回答（Complete）、交给 **Native Agent**、或升级到 **Pi Agent**。
 Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流到原会话。
@@ -68,6 +68,13 @@ Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底�
 - **预算与中断**：`ctx.signal` → `session.abort()`；Pi 工具步数超过 `budget.maxSteps` 即中止并标记 `failed`；Token 由 TaskManager 统一计量。
 - **降级**：SDK 未安装或 `AGENTPOD_PI_ENABLED=0` 时 `isAvailable()=false`，路由到 Pi 的请求自动降级为 Native 并告知。
 - **Sandbox 接入点**：`SandboxProvider` 接口（默认 `TempDirSandbox`，无隔离；可选 `DockerSandbox`）。接入 Compute Fabric / OpenSandbox 时实现该接口（提供 `cwd` + `bashOperations`）即可。
+
+## 模型网关相关约定（与执行架构配套）
+
+- 新增大陆服务商（OpenAI 兼容）：智谱 GLM（`https://open.bigmodel.cn/api/paas/v4`，`ZHIPU_API_KEY`）、DeepSeek（`https://api.deepseek.com`，`DEEPSEEK_API_KEY`）、MiniMax 大陆版（`https://api.minimaxi.com/v1`，`MINIMAX_API_KEY`）。预置模型名仅为建议，请对照各家控制台核对；这三家均未用真实密钥验证。
+- 本地模型按档位取地址：设置中显式填写 > `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL` > `LOCAL_LLM_BASE_URL` > `http://localhost:11434/v1`。Pi 任务（升级档）同样走该解析。
+- 发给 OpenAI 兼容端点的工具 schema 会经 `normalizeSchemaForOpenAi()` 把 `type` 转小写；本地 provider 仅在设置 `LOCAL_LLM_API_KEY` 时发送 `Authorization`。
+- `GEMINI_API_KEY`、`CUSTOM_LLM_API_KEY` 只读服务端环境变量，不在设置界面提供入口。
 
 ## 已知限制（如实说明）
 

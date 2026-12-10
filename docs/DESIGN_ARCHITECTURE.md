@@ -13,6 +13,7 @@
 5. [四层能力编排体系：Tools · Skills · DAG 状态机 · 防重治理](#5-四层能力编排体系tools--skills--dag-状态机--防重治理)
 6. [A2UI 声明式可视化与产物工坊规范](#6-a2ui-声明式可视化与产物工坊规范)
 7. [下一阶段架构演进：Memory · Soul · Taste 认知体系](#7-下一阶段架构演进memory--soul--taste-认知体系)
+8. [Direct-first 三级执行架构：Direct · Native · Pi](#8-direct-first-三级执行架构direct--native--pi)
 
 ---
 
@@ -49,6 +50,8 @@ flowchart LR
 
     subgraph Harness["服务端编排层 (Express + TypeScript)"]
         API["server.ts API & SSE"]
+        Direct["Direct 入口 (exec/)<br/>规则路由 + 任务管理"]
+        Pi["Pi Agent<br/>Pi SDK + 沙箱"]
         Router["双级路由<br/>Fast-Path + 小模型分类"]
         Loop["Tool Execution Loop<br/>熔断器 & 上下文裁剪"]
         DAG["dagEngine.ts<br/>拓扑排序 & 状态机调度"]
@@ -64,7 +67,10 @@ flowchart LR
     end
 
     Client <-->|SSE 流 / REST| API
-    API --> Router
+    API --> Direct
+    Direct -->|Native 任务| Router
+    Direct -->|Pi 任务| Pi
+    Pi --> GW
     Router -->|命中 DAG| DAG
     Router -->|常规任务| Loop
     DAG --> GW
@@ -74,6 +80,8 @@ flowchart LR
 ```
 
 ### 2.2 单轮请求流转路径
+
+> **入口变化**：自 Direct-first 引入后，所有消息先经过 Direct 入口（见第 8 章）：简单问答在此单次模型调用后结束；需要工具的请求作为后台 **Native Task** 进入下述流程（`AGENTPOD_DIRECT_FIRST=0` 可回退为直接进入）；复杂自主任务进入 **Pi Task**。以下步骤描述的是 Native 层内部的流转。
 
 1. **快捷旁路（Fast-Path Zero-Cost Router）**：`shouldBypassSmallModelRouter` 优先用零成本正则与活跃资源状态拦截高确定性请求：
    - 自定义 Skill 触发词直达
@@ -93,7 +101,7 @@ flowchart LR
 
 早期实现常见误区是在检索摘要、生成技能或子工作流里硬编码某个模型名称，导致切换厂商后行为分裂。AgentPod 将系统配置抽象为两个逻辑端点（`src/shared/types.ts`）：
 - `settings.lightweight`：**轻量快速档** —— 用于路由分类、会话标题总结、Tavily 搜索结果摘要、普通问答、SQL 探索、DAG 编译、`Planner` / `SectionWriter` / `Researcher` / `Synthesizer`。
-- `settings.escalation`：**强推理升级档** —— 用于熔断接管、技能自主设计试跑、`Verifier`（事实交叉核验/红军批判）、`Reviewer`（统稿去重与终审）。
+- `settings.escalation`：**强推理升级档** —— 用于 Pi Agent 任务、熔断接管、技能自主设计试跑、`Verifier`（事实交叉核验/红军批判）、`Reviewer`（统稿去重与终审）。
 
 ### 3.2 显式 Thinking 策略（Gemini 原生与跨厂商一致语义）
 
@@ -103,8 +111,16 @@ flowchart LR
 
 ### 3.3 密钥分离与本地安全边界
 
-- **`GEMINI_API_KEY` 只读边界**：严格从服务端环境变量读取（AI Studio 平台在 **Settings > Secrets** 注入），前端不提供任何输入或修改表单，防止密钥泄露。
-- **外部与检索密钥热配置**：`TAVILY_API_KEY`、`GROQ_API_KEY`、`NVIDIA_API_KEY`、`OPENROUTER_API_KEY`、`CUSTOM_LLM_API_KEY` 支持环境变量与设置面板双源读取（写入 `.agentpod_runtime_keys.json`），「模型网关」页签内直接嵌入跳转到「密钥与连接」页签的入口。
+- **`GEMINI_API_KEY` / `CUSTOM_LLM_API_KEY` 只读边界**：严格从服务端环境变量读取（AI Studio 平台在 **Settings > Secrets** 注入），前端不提供任何输入或修改表单，防止密钥泄露。
+- **外部与检索密钥热配置**：`TAVILY_API_KEY`、`GROQ_API_KEY`、`NVIDIA_API_KEY`、`OPENROUTER_API_KEY`、`ZHIPU_API_KEY`（智谱 GLM 大陆版）、`DEEPSEEK_API_KEY`、`MINIMAX_API_KEY`（MiniMax 大陆版）支持环境变量与设置面板双源读取（写入 `.agentpod_runtime_keys.json`），「模型网关」页签内直接嵌入跳转到「密钥与连接」页签的入口。
+
+### 3.3.1 OpenAI 兼容端点的适配约定
+
+- **Schema 规范化**：Gemini 的 `Type` 枚举是大写（`OBJECT`），Gemini 自己接受，但 llama.cpp / vLLM / Ollama 按标准 JSON Schema 校验会拒绝整个 `tools[]`。发送前由 `normalizeSchemaForOpenAi()` 深拷贝并把字符串型 `type` 转小写（属性名为 `type` 的字段、枚举值与描述不受影响）。
+- **本地 provider 凭据**：Base URL 不再被当作 API Key；仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization: Bearer`。
+- **本地模型分档地址**：`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL` → `LOCAL_LLM_BASE_URL` → `http://localhost:11434/v1`，设置中显式填写的地址优先。
+- **大陆服务商**：智谱 GLM（`open.bigmodel.cn/api/paas/v4`）、DeepSeek（`api.deepseek.com`）、MiniMax（`api.minimaxi.com/v1`，注意为 minimaxi）。MiniMax 请求带 `reasoning_split` 并兜底剥离 `<think>` 块。预置模型名需对照各家控制台核对，未用真实密钥验证。
+- **浏览器模块边界**：`src/shared/types.ts` 同时被前端打包，**不得出现 `process.env`**（会导致前端白屏）；环境变量覆盖只放在服务端 `gateway.ts`，并有回归测试扫描 `src/`。
 
 ### 3.4 A/B 模型对比会话（Compare Mode）
 
@@ -236,3 +252,54 @@ Taste 与系统现有两大核心能力天然咬合：
 1. **Phase 1（数据与 UI 骨架）**：落地 `MemoryEntry`、`SoulCharter` 与 `TasteProfile` 持久化文件及设置中心可视化编辑页签，实现 Token 上限裁剪与写前防重；
 2. **Phase 2（闭环联动）**：在 A/B 对比会话接入“偏好选择 → Taste 提炼”，并将 `TasteProfile` 注入 `dagEngine.ts` 的 `Reviewer` 与 `emit_report_ui` 上下文；
 3. **Phase 3（自动记忆提取）**：每次会话结束或触发「整理记忆」时，由轻量模型从高质量多轮对话中提取候选 L2 语义事实供用户一键收入记忆库。
+
+---
+
+## 8. Direct-first 三级执行架构：Direct · Native · Pi
+
+> 实现细节、API 与限制见 [`DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md)。本章说明设计取舍。
+
+### 8.1 原则：Direct-first，Agent-on-demand
+
+所有用户消息先进入 **Direct**，优先快速响应；仅在需要时才启动 Agent。用户始终面对同一个会话，不感知底层 Runtime 的切换。
+
+| 层级 | 定位 | 实现 | 典型任务 |
+| :-- | :-- | :-- | :-- |
+| L1 Direct | 简单、低复杂度请求 | 单次模型调用，不加载工具、轻量上下文 | 问答、解释、翻译、摘要 |
+| L2 Native | 日常主力，有限步骤工具调用 | 复用现有 `runHarnessSession`（工具循环 / DAG / A2UI） | 数据查询、报告、可视化 |
+| L3 Pi | 复杂自主执行 | 官方 Pi SDK，复用其 Agent Loop | 代码开发与测试、复杂建模、多步骤研究 |
+
+### 8.2 路由
+
+1. `fastRoute`：确定性规则，**0 次模型调用**。
+2. 规则未命中：Direct 单次调用同时「判断 + 回答」；能答则答，否则只输出 `@@ROUTE native|pi | 确认语`。
+3. 路由原则：简单问题优先直接回答；确定性工具 + 有限步骤优先 Native；仅涉及数据/文档/工具**不会**自动升级到 Pi；Pi 仅用于明确的开发、构建测试或多步骤自主研究。
+4. 路由结果不永久锁定：Native 步数预算耗尽且 Pi 可用时，携带交接摘要升级到新的 Pi Run（同一 Task，最多一次）。
+5. 快速确认不等于执行授权：命中写类操作（改生产参数、取消订单、控制设备）的任务进入 `awaiting_approval`，批准前不执行。
+
+### 8.3 状态与异步
+
+- **Conversation 状态**（`receiving / responding / waiting / continuing`）与 **Execution 状态**（`not_required / queued / running / awaiting_approval / completed / failed / cancelled`）相互独立。
+- 每个任务有独立 Task ID 与 Run ID，关联 Conversation / Message；支持并发上限、排队、预算（步数 / Token / 超时）、取消、重试、幂等（`conversationId:messageId`）与审计。
+- 事件带序号，SSE 断线后可按序号回放；任务落盘，服务重启后未完成任务标记为中断、可重试。
+- 用户在后台任务运行期间可继续提问；结果、进度与异常回流原会话。
+
+### 8.4 Pi 接入与安全边界
+
+- `PiRunner` 实现统一的 `AgentRunner` 接口：Pi 的文字、工具调用事件被映射到与 Direct / Native 相同的事件，共用渲染与 Token 计量。
+- 最小权限：每任务独立临时工作目录；不加载扩展 / 技能 / 项目上下文；内存会话；不暴露 AgentPod 业务工具与密钥。
+- **路径约束**（`confine.ts`）：执行前阻断落在工作目录之外的读写（`..`、绝对路径、`~`、符号链接逃逸）。
+- **沙箱**：`SandboxProvider` 接口；可选 `DockerSandbox`（无网络、去 capability、资源限制、一次性容器）；无沙箱时默认不开 bash。
+- **产物回收**：工作目录内的产出文件登记为可下载产物（有数量与大小上限，不跟随符号链接）。
+- 降级：Pi SDK 缺失、Node 版本不足或被禁用时，路由到 Pi 的请求降级为 Native 并如实告知。
+
+### 8.5 Generative UI 统一输出
+
+Direct / Native / Pi 的输出统一收集为 Text / Data / UI / Action / Task 部件，沿用现有 A2UI 渲染与卡片；Agent 输出声明式 Schema，不生成可执行前端代码；Action 需经权限与审批校验。**现状**：渲染仍走原 A2UI 事件，Direct 暂不直接产出 UI Schema。
+
+### 8.6 现状与待办（如实说明）
+
+- 网关为非流式，Direct 的文字在收到完整回复后分块推送，**首字延迟尚未真正降低**；省掉的是单独的路由模型调用。
+- 写操作识别为关键词规则，审批无 RBAC（单用户语义）；Native 目前没有写类工具，审批门为后续业务写工具预留。
+- Pi 不是安全边界；Docker 沙箱未在真实 Docker 守护进程上验证；Pi 未用真实模型验证。
+- 未完成：MCP 业务查询（MES / ERP / QMS）、日程与会议工具、Python Sandbox 的 Native 侧接入、多 Agent 协作、页面刷新后自动重新订阅进行中任务。
