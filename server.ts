@@ -23,6 +23,7 @@ import {
   summarizeSessionTitle,
   updateRuntimeKeys,
 } from './server/gateway.ts';
+import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
 import { conversations, handleUserMessage, taskManager } from './server/exec/orchestrator.ts';
 import { getRouteLog, getRouteStats } from './server/exec/routelog.ts';
@@ -119,6 +120,26 @@ async function startServer() {
       providers: getProviderStatuses(),
       keys: getKeyStatuses(),
       defaults: DEFAULT_GATEWAY_SETTINGS,
+    });
+  });
+
+  // 思考强度能力查询：给定端点与档位，返回该模型支持的等级、默认等级与说明
+  app.post('/api/gateway/thinking', (req, res) => {
+    const endpoint = req.body?.endpoint;
+    const tier = req.body?.tier === 'escalation' ? 'escalation' : 'lightweight';
+    if (!endpoint || typeof endpoint.provider !== 'string' || typeof endpoint.modelId !== 'string') {
+      res.status(400).json({ error: '请求缺少 endpoint.provider / endpoint.modelId。' });
+      return;
+    }
+    const r = resolveThinking(endpoint, tier);
+    res.json({
+      known: r.known,
+      supported: r.supported,
+      defaultLevel: r.defaultLevel,
+      applied: r.applied,
+      clamped: r.clamped,
+      willSend: r.willSend,
+      note: r.note,
     });
   });
 
