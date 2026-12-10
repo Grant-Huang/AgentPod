@@ -1055,7 +1055,17 @@ function AssistantMessageView({
                 rel="noopener noreferrer"
                 className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md border border-slate-200 bg-slate-50/50 hover:bg-blue-50/50 hover:border-blue-300 text-xs text-slate-700 hover:text-blue-700 transition-colors"
               >
-                <span className="truncate">{src.title}</span>
+                <span className="min-w-0">
+                  <span className="block truncate">
+                    {src.index ? `[${src.index}] ` : ''}
+                    {src.title}
+                  </span>
+                  {(src.domain || src.publishedDate) && (
+                    <span className="block truncate text-[11px] text-slate-400">
+                      {[src.domain, src.publishedDate?.slice(0, 16)].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                </span>
                 <ExternalLink className="w-3 h-3 shrink-0 text-slate-400" strokeWidth={1.5} />
               </a>
             ))}

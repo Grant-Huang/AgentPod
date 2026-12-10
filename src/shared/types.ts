@@ -421,6 +421,14 @@ export interface GeneratedArtifact {
 export interface GroundSource {
   title: string;
   url: string;
+  /** 回答中 [n] 引用对应的全局编号（同一次回答内多次检索连续且唯一） */
+  index?: number;
+  /** 来源站点域名（不含 www.） */
+  domain?: string;
+  /** 发布日期（Tavily 在新闻主题下返回；原样保留，格式由来源决定） */
+  publishedDate?: string;
+  /** Tavily 相关度分数（0–1） */
+  score?: number;
 }
 
 // ───────────────────────── Direct-first 三级执行架构 ─────────────────────────
