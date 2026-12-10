@@ -236,12 +236,14 @@ export const PROVIDER_CATALOG: Record<
   },
   groq: {
     label: 'Groq Cloud (高速推理)',
-    description: '超低延迟 LPU 推理，适合 8B 小模型快速工具路由与 70B 升级兜底。',
+    description: '超低延迟 LPU 推理，适合 gpt-oss-20b 等小模型快速路由与 gpt-oss-120b 升级兜底。',
     envVarName: 'GROQ_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
-    suggestedSmallModels: ['llama-3.1-8b-instant', 'qwen/qwen3-32b'],
-    suggestedLargeModels: ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'],
+    // 列表第一项是切换服务商时的默认模型。末尾的 prompt-guard 是提示注入分类器（512 token 上下文、只输出判定），
+    // 不是对话模型，按部署方要求保留在预设里但排在最后，不会成为默认值
+    suggestedSmallModels: ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'meta-llama/llama-prompt-guard-2-22m'],
+    suggestedLargeModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b', 'meta-llama/llama-prompt-guard-2-86m'],
   },
   nvidia: {
     label: 'NVIDIA NIM',
@@ -249,8 +251,8 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'NVIDIA_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://integrate.api.nvidia.com/v1',
-    suggestedSmallModels: ['meta/llama-3.1-8b-instruct', 'qwen/qwen2.5-7b-instruct'],
-    suggestedLargeModels: ['meta/llama-3.3-70b-instruct', 'deepseek-ai/deepseek-r1'],
+    suggestedSmallModels: ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano'],
+    suggestedLargeModels: ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b'],
   },
   openrouter: {
     label: 'OpenRouter 聚合网关',
