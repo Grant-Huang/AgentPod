@@ -446,9 +446,9 @@ export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
   },
   escalation: {
     provider: 'local',
-    modelId: 'qwen3.8-35b-a3b',
+    modelId: 'qwen4-35b-a3b',
     baseUrl: 'http://127.0.0.1:8200/v1',
-    label: 'Qwen3.8-35B-A3B (本地)',
+    label: 'Qwen4-35B-A3B (本地)',
   },
   maxSteps: 4,
   sqlErrorThreshold: 2,
