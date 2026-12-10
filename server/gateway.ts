@@ -18,6 +18,7 @@ import type {
   SkillToolId,
   TokenUsage,
 } from '../src/shared/types.ts';
+import { deepMerge, resolveThinking } from './thinking.ts';
 
 const GEMINI_PLACEHOLDERS = new Set(['', 'MY_GEMINI_API_KEY', 'your_api_key_here']);
 const RUNTIME_KEYS_FILE = path.resolve(process.cwd(), '.agentpod_runtime_keys.json');
@@ -958,7 +959,6 @@ export async function invokeGatewayModel(params: {
     const ai = getGeminiClient();
     const isThinkingCapable =
       endpoint.modelId.startsWith('gemini-3') || endpoint.modelId.startsWith('gemini-4');
-    const isLite = endpoint.modelId.includes('lite');
 
     const config: Record<string, unknown> = {
       systemInstruction,
@@ -975,14 +975,11 @@ export async function invokeGatewayModel(params: {
       }
     }
 
-    if (isThinkingCapable) {
+    // 思考强度由 model-capabilities.json 解析（默认：轻量 off→MINIMAL/LOW，重推理 high→HIGH，与旧行为一致）
+    const thinking = resolveThinking(endpoint, tier);
+    if (isThinkingCapable && thinking.geminiLevel) {
       config.thinkingConfig = {
-        thinkingLevel:
-          tier === 'escalation'
-            ? ThinkingLevel.HIGH
-            : isLite
-              ? ThinkingLevel.MINIMAL
-              : ThinkingLevel.LOW,
+        thinkingLevel: ThinkingLevel[thinking.geminiLevel as keyof typeof ThinkingLevel],
       };
     }
 
@@ -1063,6 +1060,9 @@ export async function invokeGatewayModel(params: {
     body.tools = toOpenAiTools(enabledTools);
     body.tool_choice = 'auto';
   }
+  // 按模型能力声明合并思考参数（未收录的模型或“默认且不下发”的条目不会有任何改动）
+  const thinkingPatch = resolveThinking(endpoint, tier).patch;
+  if (thinkingPatch) deepMerge(body, thinkingPatch);
   // MiniMax M2 系列默认把思考内容以 <think>…</think> 混在 content 里；
   // reasoning_split 让其放进 reasoning_details，避免思考过程出现在用户可见回答中
   if (endpoint.provider === 'minimax') body.reasoning_split = true;

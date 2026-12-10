@@ -9,11 +9,18 @@ export type ProviderId =
   | 'local'
   | 'custom';
 
+/** 统一的思考强度；各模型支持的子集与实际请求写法由 server/model-capabilities.json 声明 */
+export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max';
+/** 'default' = 按档位默认（轻量关闭 / 重推理 high），并受模型能力约束 */
+export type ThinkingSetting = 'default' | ThinkingEffort;
+
 export interface ModelEndpointConfig {
   provider: ProviderId;
   modelId: string;
   baseUrl?: string;
   label?: string;
+  /** 思考强度；缺省等同 'default' */
+  thinking?: ThinkingSetting;
 }
 
 export interface GatewaySettings {
