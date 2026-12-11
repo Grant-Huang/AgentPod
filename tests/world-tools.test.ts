@@ -2,7 +2,7 @@
  * World 配置、懒连接与模型工具测试。
  *  - 配置解析：合法 / 各种非法项都有明确报错
  *  - 懒连接：用到才启动；并发首次调用只启动一次；通道故障后下一次调用重新拉起；业务错误不丢连接
- *  - 工具：world_list / world_observe / world_poll 端到端（真实 stdio 子进程 = 假 MOM-MCP）；
+ *  - 工具：world_list / world_observe / world_poll 端到端（真实 stdio 子进程 = 假世界服务，说 World Protocol）；
  *          未配置世界时不暴露；错误统一为 ok:false + 错误码
  */
 import assert from 'node:assert/strict';
@@ -14,18 +14,18 @@ import {
   getWorldRegistry,
   hasConfiguredWorlds,
   LazyWorldBackend,
-  MomMcpBackend,
   parseWorldConfig,
   runWorldTool,
   WorldError,
+  type WorldBackend,
   type WorldConfigEntry,
 } from '../server/world/index.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
 import { listAllTools } from '../server/skills.ts';
 
-const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-mom-mcp.mjs');
+const FAKE_WORLD = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
 const entry = (over: Partial<WorldConfigEntry> = {}): WorldConfigEntry => ({
-  id: 'mom', label: 'MOM', type: 'mom-mcp', command: process.execPath, args: [FAKE], runId: 'run-1', ...over,
+  id: 'w', label: 'W', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], ...over,
 });
 
 describe('parseWorldConfig', () => {
@@ -37,50 +37,55 @@ describe('parseWorldConfig', () => {
     assert.throws(() => parseWorldConfig({ worlds: [entry({ id: 'bad id!' })] }), /第 1 项.*id/);
     assert.throws(() => parseWorldConfig({ worlds: [entry(), entry()] }), /第 2 项.*重复/);
     assert.throws(() => parseWorldConfig({ worlds: [entry({ type: 'x' as any })] }), /type/);
-    assert.throws(() => parseWorldConfig({ worlds: [entry({ runId: '' })] }), /runId/);
-    // mcp-world 不需要 runId：运行/世界由服务端自己决定
-    assert.equal(parseWorldConfig({ worlds: [entry({ type: 'mcp-world', runId: undefined })] }).length, 1);
+    // 已删除的过渡兼容层：给出迁移提示，而不是含糊的 type 错误
+    assert.throws(() => parseWorldConfig({ worlds: [entry({ type: 'mom-mcp' as any })] }), /已移除.*mcp-world.*--world-protocol/);
+    // 运行/世界由服务端启动参数决定，配置里没有 runId 这个概念
+    assert.equal(parseWorldConfig({ worlds: [entry()] }).length, 1);
     assert.throws(() => parseWorldConfig({ worlds: [entry({ args: [1] as any })] }), /args/);
   });
 });
 
 describe('LazyWorldBackend', () => {
-  /** 记录启动次数的假启动函数，返回挂在假 caller 上的真 MomMcpBackend */
+  const CAPS = {
+    accessMode: 'evented', objectTypes: ['work_order'], eventKinds: [], snapshotConsistency: 'per_source', actions: [],
+  } as any;
+  /** 桩后端：dead=true 时每次调用都报通道失效；否则 observe 正常、subscribe 报游标过期（业务错误） */
+  const stub = (dead: boolean): WorldBackend => ({
+    async capabilities() {
+      if (dead) throw new WorldError('WORLD_UNAVAILABLE', 'gone');
+      return CAPS;
+    },
+    async observe() {
+      if (dead) throw new WorldError('WORLD_UNAVAILABLE', 'gone');
+      return { objects: [{ ref: { type: 'work_order', id: 'WO-1' }, state: {}, observedAt: 'T' }], asOf: 'T', cursor: '0', consistency: 'per_source' } as any;
+    },
+    async subscribe() {
+      throw new WorldError('CURSOR_EXPIRED', 'old');
+    },
+    async close() {},
+  });
+  /** 记录启动次数的假启动函数 */
   function counted(behavior: (n: number) => 'ok' | 'dead') {
     let launches = 0;
-    const launch = async () => {
-      const n = ++launches;
-      const dead = behavior(n) === 'dead';
-      return new MomMcpBackend(
-        {
-          async callTool(name: string) {
-            if (dead) throw new WorldError('WORLD_UNAVAILABLE', 'gone');
-            return name === 'get_run' ? { ok: true, clock: 1, event_cursor: 0 } : { ok: false, code: 'INVALID_CURSOR' };
-          },
-          async close() {},
-        },
-        { runId: 'r' },
-      );
-    };
+    const launch = async () => stub(behavior(++launches) === 'dead');
     return { launch, count: () => launches };
   }
+  const req = { selection: { type: 'work_order' } };
 
-  it('列能力不启动子进程；并发首次调用只启动一次', async () => {
+  it('构造时不启动；并发首次调用只启动一次', async () => {
     const c = counted(() => 'ok');
-    const caps = new MomMcpBackend({ callTool: async () => ({}), close: async () => {} }, { runId: 'r' });
-    const b = new LazyWorldBackend(c.launch, () => caps.capabilities());
-    await b.capabilities();
-    assert.equal(c.count(), 0);
-    await Promise.all([b.observe({ selection: { type: 'run' } }), b.observe({ selection: { type: 'run' } })]);
+    const b = new LazyWorldBackend(c.launch);
+    assert.equal(c.count(), 0, '只是创建不启动子进程');
+    await Promise.all([b.observe(req), b.observe(req)]);
     assert.equal(c.count(), 1);
   });
 
   it('通道故障后：当次报 WORLD_UNAVAILABLE，下一次调用重新拉起', async () => {
     const c = counted((n) => (n === 1 ? 'dead' : 'ok'));
     const b = new LazyWorldBackend(c.launch);
-    await assert.rejects(b.observe({ selection: { type: 'run' } }), { code: 'WORLD_UNAVAILABLE' });
+    await assert.rejects(b.observe(req), { code: 'WORLD_UNAVAILABLE' });
     assert.equal(c.count(), 1, '同一次调用内不自动重试');
-    const r = await b.observe({ selection: { type: 'run' } });
+    const r = await b.observe(req);
     assert.equal(r.objects.length, 1);
     assert.equal(c.count(), 2);
   });
@@ -97,10 +102,10 @@ describe('LazyWorldBackend', () => {
     let n = 0;
     const b = new LazyWorldBackend(async () => {
       if (++n === 1) throw new WorldError('WORLD_UNAVAILABLE', '起不来');
-      return new MomMcpBackend({ callTool: async () => ({ ok: true, clock: 0, event_cursor: 0 }), close: async () => {} }, { runId: 'r' });
+      return stub(false);
     });
-    await assert.rejects(b.observe({ selection: { type: 'run' } }), { code: 'WORLD_UNAVAILABLE' });
-    assert.equal((await b.observe({ selection: { type: 'run' } })).objects.length, 1);
+    await assert.rejects(b.observe(req), { code: 'WORLD_UNAVAILABLE' });
+    assert.equal((await b.observe(req)).objects.length, 1);
   });
 });
 
@@ -136,61 +141,47 @@ describe('world 工具（真实 stdio 子进程）', () => {
     for (const id of ['world_list', 'world_observe', 'world_poll']) assert.ok(ids.includes(id as any), id);
   });
 
-  it('list → observe → poll 全链路：游标续读、去重用事件 id、错误统一为 ok:false', async () => {
-    writeCfg([{ id: 'mom', label: 'MOM', type: 'mom-mcp', command: process.execPath, args: [FAKE], runId: 'run-1', env: { FAKE_EVENT_CURSOR: '2' } }]);
+  it('list → observe → poll 全链路：游标续读、去重用事件 id、错误统一为 ok:false 且不转发服务端 message', async () => {
+    // FAKE_START=2：observe 的游标落在第 2 个事件之后，续读应收到 ev-3 起的事件
+    writeCfg([{ id: 'w', label: 'W', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env: { FAKE_START: '2' } }]);
     assert.equal(hasConfiguredWorlds(), true);
 
     const list: any = await runWorldTool('world_list', {});
-    assert.deepEqual(list.worlds, [{ world_id: 'mom', label: 'MOM', access_mode: 'evented' }]);
+    assert.deepEqual(list.worlds, [{ world_id: 'w', label: 'W', access_mode: 'evented' }]);
 
-    const obs: any = await runWorldTool('world_observe', { world_id: 'mom', object_type: 'work_order', limit: 2 });
+    const obs: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'work_order', limit: 3 });
     assert.equal(obs.ok, true);
-    assert.equal(obs.count, 2);
+    assert.equal(obs.count, 3);
     assert.equal(obs.objects[0].id, 'WO-1');
+    assert.equal(obs.objects[1].state.reason, 'material', 'state 内容原样透传');
     assert.ok(obs.cursor);
 
-    // 从 observe 的游标（事件位置 2）续读：应收到第 3～5 个事件
-    const poll: any = await runWorldTool('world_poll', { world_id: 'mom', cursor: obs.cursor, limit: 2 });
+    const poll: any = await runWorldTool('world_poll', { world_id: 'w', cursor: obs.cursor, limit: 2 });
     assert.equal(poll.ok, true);
-    assert.deepEqual(poll.events.map((e: any) => e.id), ['run-1:3', 'run-1:4']);
-    const poll2: any = await runWorldTool('world_poll', { world_id: 'mom', cursor: poll.next_cursor });
-    assert.deepEqual(poll2.events.map((e: any) => e.id), ['run-1:5']);
-    const poll3: any = await runWorldTool('world_poll', { world_id: 'mom', cursor: poll2.next_cursor });
+    assert.deepEqual(poll.events.map((e: any) => e.id), ['ev-3', 'ev-4']);
+    assert.equal(poll.events[0].payload.some_key, 'kept-as-is', 'payload 键名不被改写');
+    const poll2: any = await runWorldTool('world_poll', { world_id: 'w', cursor: poll.next_cursor });
+    assert.deepEqual(poll2.events.map((e: any) => e.id), ['ev-5']);
+    const poll3: any = await runWorldTool('world_poll', { world_id: 'w', cursor: poll2.next_cursor });
     assert.equal(poll3.count, 0);
     assert.ok(poll3.next_cursor, '空页也返回游标');
 
     // 错误：未注册世界 / 瞎编游标 / 不支持的对象类型，全部 ok:false + 错误码，不抛异常
     const noWorld: any = await runWorldTool('world_observe', { world_id: 'nope', object_type: 'work_order' });
     assert.deepEqual([noWorld.ok, noWorld.code], [false, 'ACCESS_DENIED']);
-    const fake: any = await runWorldTool('world_poll', { world_id: 'mom', cursor: '3' });
-    assert.deepEqual([fake.ok, fake.code], [false, 'ACCESS_DENIED']);
-    const badType: any = await runWorldTool('world_observe', { world_id: 'mom', object_type: 'secret' });
+    const fake: any = await runWorldTool('world_poll', { world_id: 'w', cursor: '3' });
+    assert.deepEqual([fake.ok, fake.code], [false, 'ACCESS_DENIED'], '不是本世界发出的游标被拒');
+    const badType: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'secret' });
     assert.deepEqual([badType.ok, badType.code], [false, 'UNSUPPORTED_CAPABILITY']);
+    assert.ok(!JSON.stringify(badType).includes('SECRET'), '服务端 message 不得转发给模型');
     await getWorldRegistry().close();
   });
 
-  it('type=mcp-world：协议服务端到端（无需 runId），错误只暴露错误码', async () => {
-    const FAKE_WORLD = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
-    writeCfg([{ id: 'w', label: 'W', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env: { FAKE_START: '3' } }]);
-    const list: any = await runWorldTool('world_list', {});
-    assert.deepEqual(list.worlds, [{ world_id: 'w', label: 'W', access_mode: 'evented' }]);
-    const obs: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'work_order' });
-    assert.equal(obs.count, 3);
-    assert.equal(obs.objects[1].state.reason, 'material', 'state 内容原样透传');
-    const poll: any = await runWorldTool('world_poll', { world_id: 'w', cursor: obs.cursor });
-    assert.deepEqual(poll.events.map((e: any) => e.id), ['ev-4', 'ev-5']);
-    assert.equal(poll.events[0].payload.some_key, 'kept-as-is', 'payload 键名不被改写');
-    const refused: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'nope' });
-    assert.equal(refused.ok, false);
-    assert.equal(refused.code, 'UNSUPPORTED_CAPABILITY');
-    assert.ok(!JSON.stringify(refused).includes('SECRET'), '服务端 message 不得转发给模型');
-  });
-
   it('子进程起不来：world_list 标记不可用，observe 返回 WORLD_UNAVAILABLE', async () => {
-    writeCfg([{ id: 'dead', label: 'Dead', type: 'mom-mcp', command: '/no/such/bin', args: [], runId: 'r' }]);
+    writeCfg([{ id: 'dead', label: 'Dead', type: 'mcp-world', command: '/no/such/bin', args: [] }]);
     const list: any = await runWorldTool('world_list', {});
-    assert.equal(list.worlds[0].access_mode, 'evented', '列能力不启动子进程，所以不会因为起不来而标不可用');
-    const obs: any = await runWorldTool('world_observe', { world_id: 'dead', object_type: 'run' });
+    assert.deepEqual(list.worlds, [{ world_id: 'dead', label: 'Dead', unavailable: true }]);
+    const obs: any = await runWorldTool('world_observe', { world_id: 'dead', object_type: 'work_order' });
     assert.deepEqual([obs.ok, obs.code], [false, 'WORLD_UNAVAILABLE']);
   });
 });

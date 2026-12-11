@@ -16,10 +16,8 @@
  *   ]
  * }
  *
- * type 取值：
- *  - "mcp-world"：标准路径。服务端说 World Protocol，系统差异由服务端消化，AgentPod 不认识任何具体系统。
- *  - "mom-mcp"：**过渡兼容层**，仅为尚未实现协议的 MOM-MCP 保留；需要额外的 runId。
- *    等 MOM-MCP 实现协议后删除，不再扩展。
+ * type 目前只有 "mcp-world"：服务端说 World Protocol，系统差异由服务端消化，AgentPod 不认识任何具体系统。
+ * 选哪个世界/运行由服务端的启动参数决定，配置里没有 runId。
  *
  * 设计要点：
  *  - 没有配置文件 = 没有任何世界，world 工具不会出现在模型工具面里，AgentPod 其余功能完全不受影响。
@@ -31,7 +29,6 @@ import fs from 'fs';
 import path from 'path';
 import type { WorldBackend } from './backend.ts';
 import { WorldError } from './errors.ts';
-import { MomMcpBackend } from './momMcpBackend.ts';
 import { McpWorldClient } from './protocolClient.ts';
 import { WorldRegistry } from './registry.ts';
 import { McpStdioCaller } from './stdioCaller.ts';
@@ -46,11 +43,9 @@ import type {
 export interface WorldConfigEntry {
   id: string;
   label: string;
-  type: 'mcp-world' | 'mom-mcp';
+  type: 'mcp-world';
   command: string;
   args: string[];
-  /** 仅 type="mom-mcp"（过渡兼容层）需要 */
-  runId?: string;
   env?: Record<string, string>;
   envFromHost?: string[];
 }
@@ -68,12 +63,13 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
     if (ids.has(w.id)) bad(i, `id「${w.id}」重复`);
     ids.add(w.id);
     if (typeof w.label !== 'string' || !w.label) bad(i, '缺少 label');
-    if (w.type !== 'mcp-world' && w.type !== 'mom-mcp') {
-      bad(i, `type 只支持 "mcp-world" 或 "mom-mcp"（过渡），收到 ${JSON.stringify(w.type)}`);
+    if (w.type !== 'mcp-world') {
+      // "mom-mcp" 是已删除的过渡兼容层：MOM-MCP 现在直接说 World Protocol，给出迁移提示
+      const hint = w.type === 'mom-mcp' ? '（"mom-mcp" 已移除：改用 "mcp-world"，args 写 ["stdio","--world-protocol","--world-run","<RUN>"] 并删掉 runId）' : '';
+      bad(i, `type 只支持 "mcp-world"，收到 ${JSON.stringify(w.type)}${hint}`);
     }
     if (typeof w.command !== 'string' || !w.command) bad(i, '缺少 command');
     if (!Array.isArray(w.args) || !w.args.every((a: unknown) => typeof a === 'string')) bad(i, 'args 须为字符串数组');
-    if (w.type === 'mom-mcp' && (typeof w.runId !== 'string' || !w.runId)) bad(i, 'type="mom-mcp" 需要 runId');
     if (w.env !== undefined && !(w.env && typeof w.env === 'object' && Object.values(w.env).every((v) => typeof v === 'string'))) {
       bad(i, 'env 须为字符串字典');
     }
@@ -92,11 +88,7 @@ export class LazyWorldBackend implements WorldBackend {
   private inner: WorldBackend | null = null;
   private connecting: Promise<WorldBackend> | null = null;
 
-  constructor(
-    private readonly launch: () => Promise<WorldBackend>,
-    /** 可选：能力无需连接即可得知时提供，避免"只是列清单"就启动外部进程 */
-    private readonly staticCapabilities?: () => Promise<WorldCapabilities>,
-  ) {}
+  constructor(private readonly launch: () => Promise<WorldBackend>) {}
 
   /** subscribe 始终存在；是否真支持由能力档位决定，Registry 先按档位拦截 */
   subscribe = (req: SubscribeRequest): Promise<SubscribeResult> =>
@@ -106,7 +98,7 @@ export class LazyWorldBackend implements WorldBackend {
     });
 
   capabilities(): Promise<WorldCapabilities> {
-    return this.staticCapabilities ? this.staticCapabilities() : this.run((b) => b.capabilities());
+    return this.run((b) => b.capabilities());
   }
 
   observe(req: ObserveRequest): Promise<ObserveResult> {
@@ -159,18 +151,9 @@ function childEnv(e: WorldConfigEntry): Record<string, string> {
   return env;
 }
 
-/** 按配置项建立后端。 */
+/** 按配置项建立后端：只有 mcp-world，能力来自服务端的 world.describe（列清单会拉起子进程）。 */
 export function backendFor(e: WorldConfigEntry): WorldBackend {
-  if (e.type === 'mcp-world') {
-    return new LazyWorldBackend(async () => new McpWorldClient(await McpStdioCaller.spawn(e.command, e.args, { env: childEnv(e) })));
-  }
-  // 过渡兼容层：MOM-MCP 尚未实现协议时，由 AgentPod 侧翻译。能力固定，列清单不启动子进程
-  const runId = e.runId!;
-  const probe = new MomMcpBackend({ callTool: async () => ({}), close: async () => {} }, { runId });
-  return new LazyWorldBackend(
-    async () => new MomMcpBackend(await McpStdioCaller.spawn(e.command, e.args, { env: childEnv(e) }), { runId }),
-    () => probe.capabilities(),
-  );
+  return new LazyWorldBackend(async () => new McpWorldClient(await McpStdioCaller.spawn(e.command, e.args, { env: childEnv(e) })));
 }
 
 // ───────────── 进程内单例 ─────────────
