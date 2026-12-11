@@ -7,14 +7,18 @@
  *    断言代码层把这些错误拦住，而不是相信模型。
  */
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import http from 'node:http';
-import { describe, it } from 'node:test';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, describe, it } from 'node:test';
 import type { GatewaySettings, StreamEvent, UploadedDocumentContext } from '../src/shared/types.ts';
 import type { ChunkExtraction, ExtractedAction, ExtractedFact, FactCluster } from '../src/shared/meeting.ts';
 import { BUILT_IN_DAGS, executeDagWorkflow, matchDagForPrompt, MEETING_MINUTES_DAG_ID } from '../server/dagEngine.ts';
 import { parseExtraction, verifyQuote } from '../server/meeting/extract.ts';
 import { buildFactBase, reconcileClusters, resolveOwner, validateActions } from '../server/meeting/merge.ts';
 import { runMeetingMinutes } from '../server/meeting/pipeline.ts';
+import { loadGlossaryStore } from '../server/meeting/glossary.ts';
 import { checkCitations, detectLens, loadMinutesSkill, renderActionSection } from '../server/meeting/render.ts';
 import { LENS_ARCH, LENS_PRESALES, parseMinutesSkill } from '../server/meeting/template.ts';
 import { listAllSkills } from '../server/skills.ts';
@@ -283,6 +287,19 @@ const isMerge = (s: string) => s.includes('归并器');
 const isRender = (s: string) => s.includes('调研纪要撰写者');
 
 describe('端到端：runMeetingMinutes', () => {
+  // 流水线会把存疑词写进词典待确认区：用临时词典文件，避免污染真实词典
+  const prevGlossary = process.env.AGENTPOD_GLOSSARY_FILE;
+  let tmpDir = '';
+  before(() => {
+    tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentpod-m1-'));
+    process.env.AGENTPOD_GLOSSARY_FILE = path.join(tmpDir, 'g.json');
+  });
+  after(() => {
+    if (prevGlossary === undefined) delete process.env.AGENTPOD_GLOSSARY_FILE;
+    else process.env.AGENTPOD_GLOSSARY_FILE = prevGlossary;
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  });
+
   async function run(opts: { lens?: 'presales' | 'arch' | 'both'; extractFail?: (user: string) => boolean; signal?: AbortSignal } = {}) {
     const light = await fake((s, u) => (opts.extractFail?.(u) ? 500 : extractor(s, u)));
     const big = await fake((s, u) =>
@@ -421,6 +438,40 @@ describe('端到端：runMeetingMinutes', () => {
       assert.equal(big.calls.filter((c) => isRender(c.system)).length, 1);
       assert.ok(events.some((e: any) => e.type === 'step' && /会议纪要/.test(e.status)));
       assert.equal((events.at(-1) as any).type, 'done');
+    } finally {
+      light.close();
+      big.close();
+    }
+  });
+
+  it('存疑词写入词典待确认区：只写 pending、不重复写、带出处；预处理读不到', async () => {
+    // 前面的用例已经跑过流水线并写过词典：先清空，单独验证这一次
+    fs.rmSync(process.env.AGENTPOD_GLOSSARY_FILE!, { force: true });
+    const before1 = loadGlossaryStore().global.entries.length;
+    await run({ lens: 'presales' });
+    const afterFirst = loadGlossaryStore().global.entries;
+    const sus = afterFirst.find((e) => e.term === '制枢');
+    assert.ok(sus, '抽取到的存疑词应出现在词典里');
+    assert.equal(sus!.status, 'pending');
+    assert.equal(sus!.kind, 'system');
+    assert.equal(sus!.source?.meeting, '制枢调研会议.txt');
+    assert.ok(afterFirst.length > before1);
+
+    // 再跑一次：同一个词不会重复写入
+    await run({ lens: 'presales' });
+    assert.equal(loadGlossaryStore().global.entries.filter((e) => e.term === '制枢').length, 1);
+  });
+
+  it('writeGlossaryDelta=false 时不写词典', async () => {
+    fs.rmSync(process.env.AGENTPOD_GLOSSARY_FILE!, { force: true });
+    const light = await fake(extractor);
+    const big = await fake((s, u) => (isMerge(s) ? merger(u) : '## 1. x〔F1〕'));
+    try {
+      await runMeetingMinutes({
+        docs: [mkDoc(makeTranscript())], prompt: '整理纪要', settings: settingsOf(light, big), emit: () => {},
+        lens: 'presales', writeGlossaryDelta: false,
+      });
+      assert.equal(loadGlossaryStore().global.entries.length, 0);
     } finally {
       light.close();
       big.close();

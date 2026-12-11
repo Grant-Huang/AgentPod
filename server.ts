@@ -26,7 +26,18 @@ import {
 import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
 import { judgeAbPair } from './server/judge.ts';
-import { loadGlossaryStore, upsertGlossaryEntry } from './server/meeting/glossary.ts';
+import {
+  confirmGlossaryEntry,
+  createCustomer,
+  deleteCustomer,
+  deleteGlossaryEntry,
+  lintGlossary,
+  loadGlossaryStore,
+  moveGlossaryEntry,
+  renameCustomer,
+  updateGlossaryEntry,
+  upsertGlossaryEntry,
+} from './server/meeting/glossary.ts';
 import { preprocessTranscript } from './server/meeting/preprocess.ts';
 import { conversations, handleUserMessage, taskManager } from './server/exec/orchestrator.ts';
 import { getRouteLog, getRouteStats } from './server/exec/routelog.ts';
@@ -811,9 +822,10 @@ async function startServer() {
     }
   });
 
-  // 会议词典：列出（含待确认区）与新增/合并条目。管理界面在后续阶段做，这里只提供数据层入口
+  // 会议词典：列出（含待确认区；warnings 为每个条目的提示/冲突说明）与增删改、确认、迁移、客户词表
   app.get('/api/meeting/glossary', (_req, res) => {
-    res.json({ glossary: loadGlossaryStore() });
+    const glossary = loadGlossaryStore();
+    res.json({ glossary, warnings: lintGlossary(glossary) });
   });
 
   app.post('/api/meeting/glossary/entries', (req, res) => {
@@ -834,6 +846,38 @@ async function startServer() {
       res.status(400).json({ error: err instanceof Error ? err.message : '词典写入失败' });
     }
   });
+
+  // —— 词典管理（M2）：所有校验失败都以 400 + 可读中文错误返回，界面原样展示 ——
+  const glossaryKinds = ['system', 'department', 'line', 'term', 'asr_homophone', 'other'];
+  const glossaryPatch = (b: any) => {
+    if (b?.kind !== undefined && !glossaryKinds.includes(b.kind)) throw new Error('无效的词条类别。');
+    return {
+      term: typeof b?.term === 'string' ? b.term : undefined,
+      aliases: Array.isArray(b?.aliases) ? b.aliases.map(String) : undefined,
+      kind: b?.kind,
+      note: typeof b?.note === 'string' ? b.note : undefined,
+    };
+  };
+  const glossaryRoute = (fn: (req: express.Request) => unknown) =>
+    (req: express.Request, res: express.Response) => {
+      try {
+        res.json(fn(req));
+      } catch (err) {
+        res.status(400).json({ error: err instanceof Error ? err.message : '词典操作失败' });
+      }
+    };
+
+  app.patch('/api/meeting/glossary/entries/:id', glossaryRoute((req) => ({ entry: updateGlossaryEntry(String(req.params.id), glossaryPatch(req.body)) })));
+  app.delete('/api/meeting/glossary/entries/:id', glossaryRoute((req) => { deleteGlossaryEntry(String(req.params.id)); return { ok: true }; }));
+  // 待确认 → 已确认：唯一的晋升入口；疑似 ASR 谐音必须在 body.term 里给出标准写法
+  app.post('/api/meeting/glossary/entries/:id/confirm', glossaryRoute((req) => ({ entry: confirmGlossaryEntry(String(req.params.id), glossaryPatch(req.body)) })));
+  // 迁移到另一个词表：body.customerId 为空表示全局
+  app.post('/api/meeting/glossary/entries/:id/move', glossaryRoute((req) => ({
+    entry: moveGlossaryEntry(String(req.params.id), typeof req.body?.customerId === 'string' && req.body.customerId ? req.body.customerId : null),
+  })));
+  app.post('/api/meeting/glossary/customers', glossaryRoute((req) => ({ customer: createCustomer(String(req.body?.name || '')) })));
+  app.patch('/api/meeting/glossary/customers/:id', glossaryRoute((req) => ({ customer: renameCustomer(String(req.params.id), String(req.body?.name || '')) })));
+  app.delete('/api/meeting/glossary/customers/:id', glossaryRoute((req) => deleteCustomer(String(req.params.id), req.query.force === 'true')));
 
   // A/B 评测模型：对两侧输出与过程日志做核实、打分，返回结构化报告（不写入任何偏好/规则）
   app.post('/api/ab/judge', async (req, res) => {

@@ -4,6 +4,7 @@ import {
   ArrowUpRight,
   BarChart3,
   Blocks,
+  BookOpen,
   Brain,
   Check,
   CheckCircle2,
@@ -52,8 +53,9 @@ import {
   type ToolDefinition,
 } from '../shared/types';
 import { CognitionSettingsPanel } from './CognitionSettingsPanel';
+import { GlossaryPanel } from './GlossaryPanel';
 
-export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'skills' | 'tools' | 'global';
+export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'glossary' | 'skills' | 'tools' | 'global';
 
 /**
  * 模型网关下拉框可选的服务商：「密钥与连接」页管理的六家（顺序一致）+ 本地模型。
@@ -1002,6 +1004,19 @@ export function UnifiedSettingsModal({
 
             <button
               type="button"
+              onClick={() => setActiveTab('glossary')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'glossary'
+                  ? 'border-blue-600 text-blue-700'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>会议词典</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('skills')}
               className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'skills'
@@ -1072,6 +1087,8 @@ export function UnifiedSettingsModal({
               onHandoff={handoff}
             />
           )}
+
+          {activeTab === 'glossary' && <GlossaryPanel onFeedback={setFeedback} />}
 
           {activeTab === 'gateway' && (
             <div className="space-y-4">

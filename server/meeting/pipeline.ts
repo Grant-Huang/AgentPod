@@ -16,6 +16,7 @@ import type {
 import type { ChunkExtraction, MeetingLens, TranscriptChunk } from '../../src/shared/meeting.ts';
 import { getWorkspaceGovernancePrefs } from '../governance.ts';
 import { extractChunk, runPool } from './extract.ts';
+import { addPendingSuspects } from './glossary.ts';
 import { buildFactBase, mergeItems } from './merge.ts';
 import { preprocessTranscript } from './preprocess.ts';
 import { detectLens, renderMinutes } from './render.ts';
@@ -53,8 +54,11 @@ export async function runMeetingMinutes(params: {
   /** 显式指定视角；缺省时按提问识别，再回落到工作区偏好 */
   lens?: MeetingLens;
   customerId?: string;
+  /** 把存疑词写入词典"待确认区"（默认开启；待确认条目不参与预处理，写入无副作用于后续任务） */
+  writeGlossaryDelta?: boolean;
 }): Promise<{ markdown: string }> {
   const { docs, prompt, settings, emit, signal, customerId } = params;
+  const writeGlossaryDelta = params.writeGlossaryDelta !== false;
   const lens = params.lens ?? detectLens(prompt, getWorkspaceGovernancePrefs().meetingLens);
 
   const usageByTier = new Map<string, ModelTokenRecord>();
@@ -178,10 +182,27 @@ export async function runMeetingMinutes(params: {
   if (!manifest.structure.speakers.length && base.actions.length) {
     qualityNotes.push('没有识别出说话人，所有行动项的负责人都是"待认领"。');
   }
+  // 存疑词 → 词典待确认区（尽力而为：写盘失败只提示，不影响纪要）
+  let glossaryNote = '';
+  if (writeGlossaryDelta && base.suspects.length > 0) {
+    try {
+      const r = addPendingSuspects({
+        suspects: base.suspects.map((x) => ({ term: x.term, reason: x.reason, context: x.context })),
+        meeting: doc.fileName,
+        customerId,
+      });
+      if (r.added > 0) {
+        qualityNotes.push(`有 ${r.added} 个存疑词/新术语已写入词典「待确认区」，请到设置里的「会议词典」确认后才会生效（待确认词不参与标注）。`);
+        glossaryNote = ` · 词典待确认 +${r.added}`;
+      }
+    } catch (err) {
+      qualityNotes.push(`存疑词写入词典失败（${err instanceof Error ? err.message.slice(0, 60) : '未知错误'}），不影响本次纪要。`);
+    }
+  }
   const q = base.quoteStats;
   endStep(
     s3,
-    `${base.clusters.length} 个主题簇 · ${base.actions.length} 项行动 · 引文核对 ${q.verified}/${q.total}${q.demoted ? `（${q.demoted} 条"陈述"因引文对不上被降为推测）` : ''}`
+    `${base.clusters.length} 个主题簇 · ${base.actions.length} 项行动 · 引文核对 ${q.verified}/${q.total}${q.demoted ? `（${q.demoted} 条"陈述"因引文对不上被降为推测）` : ''}${glossaryNote}`
   );
 
   // 4) 视角渲染（强模型）
