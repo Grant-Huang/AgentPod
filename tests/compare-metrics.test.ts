@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { AbJudgeReport, ChatMessage, ChatTraceItem } from '../src/shared/types.ts';
-import { compareMetrics, computeSideMetrics } from '../src/shared/metrics.ts';
+import { blockedWritesOf, compareMetrics, computeSideMetrics } from '../src/shared/metrics.ts';
 import { buildAdvice } from '../src/shared/advice.ts';
 
 const tr = (kind: ChatTraceItem['kind'], extra: Partial<ChatTraceItem> = {}): ChatTraceItem => ({
@@ -132,5 +132,22 @@ describe('buildAdvice 使用实测值', () => {
   it('不传实测值时行为不变', () => {
     const adv = buildAdvice({ variable: 'model', report: report(), a: {}, b: {} });
     assert.equal(adv.warnings.length, 0);
+  });
+});
+
+describe('对照实验中被拦截的写入', () => {
+  const blocked: ChatTraceItem = { id: 'b1', kind: 'memory', label: '对照实验已拦截：保存记忆「k」', status: 'done', ok: true, blockedWrite: '保存记忆「k」' };
+
+  it('blockedWritesOf 只收集被拦截的动作，没有时为空', () => {
+    assert.deepEqual(blockedWritesOf(msg({ traces: [blocked, { id: 'x', kind: 'sql', label: 'q', status: 'done', ok: true }] })), ['保存记忆「k」']);
+    assert.deepEqual(blockedWritesOf(msg({ traces: [] })), []);
+    assert.deepEqual(blockedWritesOf(undefined), []);
+  });
+
+  it('被拦截的未知工具即使归到 sql 类，也不计入 SQL 调用与失败', () => {
+    const t: ChatTraceItem = { id: 'b2', kind: 'sql', label: '对照实验已拦截：执行 x', status: 'done', ok: true, blockedWrite: '执行 x' };
+    const m = computeSideMetrics(msg({ traces: [t] }), 100);
+    assert.equal(m.sqlCalls, 0);
+    assert.equal(m.sqlErrors, 0);
   });
 });

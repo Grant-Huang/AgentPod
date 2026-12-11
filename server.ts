@@ -888,9 +888,9 @@ async function startServer() {
   app.patch('/api/meeting/glossary/customers/:id', glossaryRoute((req) => ({ customer: renameCustomer(String(req.params.id), String(req.body?.name || '')) })));
   app.delete('/api/meeting/glossary/customers/:id', glossaryRoute((req) => deleteCustomer(String(req.params.id), req.query.force === 'true')));
 
-  // A/B 评测模型：对两侧输出与过程日志做核实、打分，返回结构化报告（不写入任何偏好/规则）
+  // A/B 评审模型：对两侧输出与过程日志做核实、打分，返回结构化报告（不写入任何偏好/规则）
   app.post('/api/ab/judge', async (req, res) => {
-    // 客户端断开（关弹窗/点取消）时中止评测请求，避免白白消耗 Token
+    // 客户端断开（关弹窗/点取消）时中止评审请求，避免白白消耗 Token
     const ac = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) ac.abort();
@@ -900,7 +900,7 @@ async function startServer() {
       const userPrompt = String(req.body?.userPrompt || '').trim();
       const userPromptB = req.body?.userPromptB ? String(req.body.userPromptB).trim() : undefined;
       const variable = ['model', 'prompt', 'lens'].includes(req.body?.variable) ? req.body.variable : undefined;
-      // 评测口径：显式传入优先（实验卡在评测步骤里选择），缺省时由 judgeAbPair 按 variable 推断
+      // 评审口径：显式传入优先（实验卡在评审步骤里选择），缺省时由 judgeAbPair 按 variable 推断
       const mode = ['quality', 'perspective'].includes(req.body?.mode) ? req.body.mode : undefined;
       // 结构化实验定义：只接受已知变量，字段一律规整成字符串/布尔，防止畸形输入进入提示词
       const experiment = sanitizeJudgeExperiment(req.body?.experiment);
@@ -911,11 +911,11 @@ async function startServer() {
       const sideA = req.body?.sideA;
       const sideB = req.body?.sideB;
       if (!endpoint?.provider || !endpoint?.modelId) {
-        res.status(400).json({ error: '请先选择评测模型。' });
+        res.status(400).json({ error: '请先选择评审模型。' });
         return;
       }
       if (!userPrompt || !sideA || !sideB) {
-        res.status(400).json({ error: '缺少对比内容，无法评测。' });
+        res.status(400).json({ error: '缺少对比内容，无法评审。' });
         return;
       }
       const report = await judgeAbPair({
@@ -935,7 +935,7 @@ async function startServer() {
       res.json({ report });
     } catch (err) {
       if (ac.signal.aborted) return;
-      const message = err instanceof Error ? err.message : 'A/B 评测失败';
+      const message = err instanceof Error ? err.message : 'A/B 评审失败';
       res.status(400).json({ error: message });
     }
   });

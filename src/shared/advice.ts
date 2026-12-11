@@ -1,5 +1,5 @@
 /**
- * 评测之后的"建议"（确定性部分）：由代码按固定规则从评测报告 + 实际用量得出，不让模型自由发挥。
+ * 评审之后的"建议"（确定性部分）：由代码按固定规则从评审报告 + 实际用量得出，不让模型自由发挥。
  *
  * 设计原则：
  *  - 一次对照只是一个样本：证据不足时宁可给"证据不足"，也不据此鼓励改全局配置；
@@ -38,7 +38,7 @@ const pctDelta = (a?: number, b?: number): number | null => {
 
 const fmtPct = (n: number) => `${n > 0 ? '+' : ''}${n}%`;
 
-/** 由评测报告与实际用量生成建议 */
+/** 由评审报告与实际用量生成建议 */
 export function buildAdvice(input: {
   variable: CompareVariable;
   report: AbJudgeReport;
@@ -65,7 +65,7 @@ export function buildAdvice(input: {
   let weak = false; // 为 true 时结论只能是"证据不足"
   if (report.degraded) {
     weak = true;
-    warnings.push('评测模型的输出无法解析，只有机检结果，没有打分。');
+    warnings.push('评审模型的输出无法解析，只有机检结果，没有打分。');
     kinds.add('rejudge_other_model');
   }
   if (a.error || b.error) {
@@ -75,12 +75,12 @@ export function buildAdvice(input: {
   }
   if (report.positionCheck?.consistency === 'conflict') {
     weak = true;
-    warnings.push('换位复评的两次结论相反，结果主要来自评测模型的位置偏好。');
+    warnings.push('换位复评的两次结论相反，结果主要来自评审模型的位置偏好。');
     kinds.add('rejudge_other_model');
   }
   if (!report.degraded && report.confidence === 'low') {
     weak = true;
-    warnings.push('评测模型自报置信度低。');
+    warnings.push('评审模型自报置信度低。');
     kinds.add('rejudge_other_model');
   }
   const noEvidenceSides = (['a', 'b'] as const).filter((s) => report.evidenceCheck?.[s]?.answeredWithoutEvidence);
@@ -96,7 +96,7 @@ export function buildAdvice(input: {
     warnings.push('整体配置对比同时改了多项，无法归因到单一因素，结论只适合整体选型。');
     kinds.add('split_whole_config');
   } else if (report.experiment?.confounded) {
-    warnings.push('评测发现两侧存在多项差异，结论不宜归因到所选变量。');
+    warnings.push('评审发现两侧存在多项差异，结论不宜归因到所选变量。');
     kinds.add('split_whole_config');
   }
   if (variable === 'thinking') {
@@ -199,7 +199,7 @@ export function buildAdvice(input: {
 }
 
 const NEXT_STEP_TEXT: Record<CompareNextStepKind, string> = {
-  rejudge_other_model: '换一个评测模型再评一次，确认结论是否稳定。',
+  rejudge_other_model: '换一个评审模型再评一次，确认结论是否稳定。',
   rerun_other_question: '换一个问题再做一次同样的对照，确认不是个例。',
   verify_flagged_claims: '逐条核对被标为无出处或相悖的断言。',
   confirm_cost_gap: '确认成本差距是否值得牺牲或换取这点质量差异。',

@@ -1,9 +1,9 @@
 /**
- * 一张实验卡：一次提问 + 两侧结果 + 实测对比 + 评测 + 建议，全部嵌在会话里（无弹窗）。
- * 评测报告与建议存进 experiment 本身，随会话保存，刷新或离开再回来仍然在。
+ * 一张实验卡：一次提问 + 两侧结果 + 实测对比 + 评审 + 建议，全部嵌在会话里（无弹窗）。
+ * 评审报告与建议存进 experiment 本身，随会话保存，刷新或离开再回来仍然在。
  *
- * 本组件只负责展示与收集评测设置；真正发请求、落盘由上层（App）完成，
- * 这样评测进行中即使切换会话，结果也能回写到对应的实验卡。
+ * 本组件只负责展示与收集评审设置；真正发请求、落盘由上层（App）完成，
+ * 这样评审进行中即使切换会话，结果也能回写到对应的实验卡。
  */
 import { useMemo, useState, type ReactNode } from 'react';
 import { AlertTriangle, Clock, Gavel, Loader2, Minimize2, Columns2, Lightbulb } from 'lucide-react';
@@ -17,7 +17,7 @@ import type {
 } from '../../shared/types';
 import { AB_JUDGE_RUBRIC, AB_JUDGE_RUBRIC_PERSPECTIVE, isSameModelEndpoint } from '../../shared/judge';
 import { describeExperiment, resolveSide } from '../../shared/experiment';
-import { compareMetrics, computeSideMetrics, type MetricRow } from '../../shared/metrics';
+import { blockedWritesOf, compareMetrics, computeSideMetrics, type MetricRow } from '../../shared/metrics';
 import { TierEditor } from '../UnifiedSettingsModal';
 import { JudgeReportView } from '../JudgeReportView';
 
@@ -147,7 +147,7 @@ export function ExperimentCard({
 }: {
   index: number;
   experiment: CompareExperiment;
-  /** 当前全局设置：评测模型默认取其重推理档 */
+  /** 当前全局设置：评审模型默认取其重推理档 */
   settings: GatewaySettings;
   providers: ProviderStatus[];
   /** 渲染一侧的助手消息（复用会话里现成的消息视图，保证和单栏看起来一致） */
@@ -176,7 +176,7 @@ export function ExperimentCard({
   const perspective = mode === 'perspective';
   const rubric = perspective ? AB_JUDGE_RUBRIC_PERSPECTIVE : AB_JUDGE_RUBRIC;
 
-  // 评测模型是否与两侧配置或实际使用的任一模型相同（自评偏好风险），相同时在行内提示
+  // 评审模型是否与两侧配置或实际使用的任一模型相同（自评偏好风险），相同时在行内提示
   const duplicateWith = useMemo(() => {
     const used: Array<{ who: string; ep: Pick<ModelEndpointConfig, 'provider' | 'modelId' | 'baseUrl'> }> = [
       { who: '组合 A 轻量层', ep: sideA.settings.lightweight },
@@ -254,6 +254,24 @@ export function ExperimentCard({
         {collapsedSide !== 'a' && renderColumn('b', responseB, experiment.durationMsB, sideB.settings)}
       </div>
 
+      {/* 对照实验里被拦下的写入：只记录、不执行，用户想保留就回普通会话重做 */}
+      {(blockedWritesOf(responseA).length > 0 || blockedWritesOf(responseB).length > 0) && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 space-y-1" data-testid="blocked-writes">
+          <div className="font-semibold">对照实验中被拦下的写入（未执行，不会保存）</div>
+          {(['a', 'b'] as const).map((side) => {
+            const items = blockedWritesOf(side === 'a' ? responseA : responseB);
+            if (items.length === 0) return null;
+            return (
+              <div key={side}>
+                <span className="font-medium">组合 {side.toUpperCase()}：</span>
+                {items.join('；')}
+              </div>
+            );
+          })}
+          <div className="text-amber-700">想保留这些操作，请在普通会话里重新执行。</div>
+        </div>
+      )}
+
       {finished && (
         <>
           {/* 实测对比 */}
@@ -264,23 +282,23 @@ export function ExperimentCard({
             {showMetrics && <MetricsTable experiment={experiment} />}
           </div>
 
-          {/* 评测 */}
+          {/* 评审 */}
           <div className="rounded-xl border border-violet-200 bg-violet-50/30 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
                 <Gavel className="w-4 h-4 text-violet-600" strokeWidth={1.5} />
-                评测
-                <span className="text-xs font-normal text-slate-500">核实输出与过程日志，评测时两侧身份匿名</span>
+                评审
+                <span className="text-xs font-normal text-slate-500">核实输出与过程日志，评审时两侧身份匿名</span>
               </div>
               <button type="button" onClick={() => setShowSettings((v) => !v)} className="text-xs text-slate-600 hover:text-slate-900">
-                评测设置 {showSettings ? '▲' : '▶'}
+                评审设置 {showSettings ? '▲' : '▶'}
               </button>
             </div>
 
             {showSettings && (
               <div className="space-y-3">
                 <TierEditor
-                  title="评测模型"
+                  title="评审模型"
                   subtitle="从模型网关的列表中选择。建议选一个与 A、B 都不同的模型，避免对自己的输出有偏好。"
                   tierKind="large"
                   value={judge}
@@ -290,7 +308,7 @@ export function ExperimentCard({
                 />
                 {variable === 'prompt' && (
                   <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs space-y-1.5">
-                    <div className="font-medium text-slate-700">评测口径</div>
+                    <div className="font-medium text-slate-700">评审口径</div>
                     <label className="flex items-start gap-2 cursor-pointer">
                       <input type="radio" name={`mode-${experiment.id}`} checked={mode === 'quality'} onChange={() => setMode('quality')} className="mt-0.5" />
                       <span>比优劣：判总分与胜负（默认）</span>
@@ -306,12 +324,12 @@ export function ExperimentCard({
                     <input type="checkbox" className="mt-0.5" checked={swapCheck} onChange={(e) => setSwapCheck(e.target.checked)} />
                     <span>
                       换位复评
-                      <span className="text-slate-500">（把 A/B 顺序对调再评一次，排除评测模型的位置偏好；评测调用和 Token 约翻倍）</span>
+                      <span className="text-slate-500">（把 A/B 顺序对调再评一次，排除评审模型的位置偏好；评审调用和 Token 约翻倍）</span>
                     </span>
                   </label>
                 )}
                 <div className="text-[11px] text-slate-500">
-                  评测指标（{rubric.length} 项{perspective ? '，不计总分' : '，总权重 100'}）：{rubric.map((d) => `${d.label}${perspective ? '' : `(${d.weight})`}`).join('、')}
+                  评审指标（{rubric.length} 项{perspective ? '，不计总分' : '，总权重 100'}）：{rubric.map((d) => `${d.label}${perspective ? '' : `(${d.weight})`}`).join('、')}
                 </div>
               </div>
             )}
@@ -320,7 +338,7 @@ export function ExperimentCard({
               <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                 <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={1.5} />
                 <span>
-                  评测模型（{judge.provider} / {judge.modelId}）与「{duplicateWith.join('、')}」是同一个模型，结论可能带有自评偏好，请谨慎参考。点击「仍然使用该模型评测」即视为确认。
+                  评审模型（{judge.provider} / {judge.modelId}）与「{duplicateWith.join('、')}」是同一个模型，结论可能带有自评偏好，请谨慎参考。点击「仍然使用该模型评审」即视为确认。
                 </span>
               </div>
             )}
@@ -336,7 +354,7 @@ export function ExperimentCard({
               >
                 {judging ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Gavel className="w-3.5 h-3.5" strokeWidth={1.5} />}
                 <span>
-                  {judging ? '评测中…' : duplicateWith.length > 0 ? '仍然使用该模型评测' : experiment.judge ? '重新评测' : '开始评测'}
+                  {judging ? '评审中…' : duplicateWith.length > 0 ? '仍然使用该模型评审' : experiment.judge ? '重新评审' : '开始评审'}
                 </span>
               </button>
               {judging && (

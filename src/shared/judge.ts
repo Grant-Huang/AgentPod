@@ -1,6 +1,6 @@
 /**
- * A/B 评测模型（LLM Judge）的共享定义：评测指标、同模型判定。
- * 前后端共用——前端据此渲染指标表与"同模型"提示，服务端据此构造评测提示词、重算加权总分。
+ * A/B 评审模型（LLM Judge）的共享定义：评审指标、同模型判定。
+ * 前后端共用——前端据此渲染指标表与"同模型"提示，服务端据此构造评审提示词、重算加权总分。
  * 这里只放"数据"，不含任何模型调用，便于单测与后续调整指标。
  */
 import type { JudgeDimensionId, ModelEndpointConfig } from './types.ts';
@@ -12,13 +12,13 @@ export interface JudgeRubricItem {
   weight: number;
   /** 这一维要回答的问题 */
   question: string;
-  /** 1 分 / 3 分 / 5 分的锚点，约束评测模型的打分尺度，减少"普遍给高分" */
+  /** 1 分 / 3 分 / 5 分的锚点，约束评审模型的打分尺度，减少"普遍给高分" */
   anchors: { low: string; mid: string; high: string };
 }
 
 /**
- * 评测指标与权重。事实与数据可信度（factuality）+ 过程证据支撑（grounding）合计 60，
- * 是评测里最重的部分：流畅、完整但数据不可信的回答，不应靠完整度/可读性拿到高分。
+ * 评审指标与权重。事实与数据可信度（factuality）+ 过程证据支撑（grounding）合计 60，
+ * 是评审里最重的部分：流畅、完整但数据不可信的回答，不应靠完整度/可读性拿到高分。
  */
 export const AB_JUDGE_RUBRIC: JudgeRubricItem[] = [
   {
@@ -78,7 +78,7 @@ export const AB_JUDGE_RUBRIC: JudgeRubricItem[] = [
 ];
 
 /**
- * 视角对比（lens）的评测指标。两份纪要是写给不同读者的，所以不比"谁更好"，也不算总分：
+ * 视角对比（lens）的评审指标。两份纪要是写给不同读者的，所以不比"谁更好"，也不算总分：
  * 每一侧按"自己的提示词要什么"打分。权重仅用于展示各维度的相对重要性，不用于计算总分。
  * 事实与证据仍然最重——换了视角，事实也不能换。
  */

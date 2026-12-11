@@ -1,6 +1,6 @@
 /**
  * 对照的"实测值"量化：只用运行时真实记录到的数据（耗时、Token、调用次数、失败次数……），
- * 不含任何模型打分。和评测指标（质量打分）互补：评测回答"好不好"，这里回答"花了多少"。
+ * 不含任何模型打分。和评审指标（质量打分）互补：评审回答"好不好"，这里回答"花了多少"。
  *
  * 数据来源都是已落在消息上的字段：usage（Token）、traces（步骤日志）、sources、content。
  * 耗时是前端从发出请求到收到 done/error 的实测墙钟时间，包含排队和网络，不是纯模型耗时。
@@ -39,6 +39,11 @@ export interface SideMetrics {
 
 const SHARED_MARK = '复用对照另一侧';
 
+/** 该侧在对照实验中被拦截的写入动作（一句话描述列表）。没有时返回空数组 */
+export function blockedWritesOf(msg: ChatMessage | undefined): string[] {
+  return (msg?.traces ?? []).map((t) => t.blockedWrite).filter((s): s is string => Boolean(s));
+}
+
 /** 从一条助手消息（加上前端实测的耗时）算出该侧的实测值 */
 export function computeSideMetrics(msg: ChatMessage, durationMs?: number): SideMetrics {
   const traces: ChatTraceItem[] = msg.traces ?? [];
@@ -52,8 +57,8 @@ export function computeSideMetrics(msg: ChatMessage, durationMs?: number): SideM
     // 模型调用：生成步骤（kind=model），以及任何记录了 Token 的步骤（路由、DAG 节点、检索后的摘要等）。
     // 规则路由、纯 SQL/检索这类没有 Token 记录的步骤不算。
     modelCalls: traces.filter((t) => t.kind === 'model' || (t.tokens ?? 0) > 0).length,
-    sqlCalls: traces.filter((t) => t.kind === 'sql').length,
-    sqlErrors: traces.filter((t) => t.kind === 'sql' && failed(t)).length,
+    sqlCalls: traces.filter((t) => t.kind === 'sql' && !t.blockedWrite).length,
+    sqlErrors: traces.filter((t) => t.kind === 'sql' && !t.blockedWrite && failed(t)).length,
     searchCalls: traces.filter((t) => t.kind === 'search').length,
     searchErrors: traces.filter((t) => t.kind === 'search' && failed(t)).length,
     steps: traces.length,

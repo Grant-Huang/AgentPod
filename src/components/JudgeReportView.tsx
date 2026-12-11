@@ -1,5 +1,5 @@
 /**
- * 评测报告的展示（纯展示，无状态）：弹窗与实验卡共用，保证两处看到的报告一致。
+ * 评审报告的展示（纯展示，无状态）：弹窗与实验卡共用，保证两处看到的报告一致。
  * 不含"填入偏好"之类的操作——那是弹窗/调用方自己的事。
  */
 import { ShieldAlert } from 'lucide-react';
@@ -106,7 +106,7 @@ export function JudgeReportView({
               )}
               {report.degraded && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
-                  评测模型的输出无法解析为评分，下面只有机检结果，没有打分。可换一个更强的评测模型重试。
+                  评审模型的输出无法解析为评分，下面只有机检结果，没有打分。可换一个更强的评审模型重试。
                 </div>
               )}
 
@@ -117,7 +117,7 @@ export function JudgeReportView({
                     {report.mode === 'perspective' ? '视角对照（不判总分与胜负）' : winnerText}
                   </div>
                   <div className="text-[11px] text-slate-500">
-                    评测模型 {report.judgeModel} · 置信度 {{ high: '高', medium: '中', low: '低' }[report.confidence]}
+                    评审模型 {report.judgeModel} · 置信度 {{ high: '高', medium: '中', low: '低' }[report.confidence]}
                     {report.usage ? ` · ${report.usage.totalTokens.toLocaleString()} tokens` : ''}
                   </div>
                 </div>
@@ -165,7 +165,7 @@ export function JudgeReportView({
 
               {/* 过程证据机检 */}
               <div>
-                <h3 className="text-xs font-semibold text-slate-800 mb-1.5">过程证据机检（不依赖评测模型）</h3>
+                <h3 className="text-xs font-semibold text-slate-800 mb-1.5">过程证据机检（不依赖评审模型）</h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   <EvidenceCard title="组合 A" check={report.evidenceCheck.a} />
                   <EvidenceCard title="组合 B" check={report.evidenceCheck.b} />

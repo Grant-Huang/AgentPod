@@ -137,7 +137,7 @@ export function validateExperiment(spec: CompareExperimentSpec): { ok: true } | 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
 const modelText = (e: ModelEndpointConfig) => `${e.provider}/${e.modelId}`;
 
-/** 某一侧取值的一句话描述。anonymize=true 时不披露模型型号（发给评测模型用） */
+/** 某一侧取值的一句话描述。anonymize=true 时不披露模型型号（发给评审模型用） */
 export function describeVariantValue(v: CompareVariantValue, opts: { anonymize?: boolean } = {}): string {
   switch (v.variable) {
     case 'model':
@@ -168,7 +168,7 @@ export function describeExperiment(spec: CompareExperimentSpec): string {
   return `唯一变量：${COMPARE_VARIABLE_LABEL[variable]}｜A：${describeVariantValue(spec.a)}｜B：${describeVariantValue(spec.b)}｜其余相同`;
 }
 
-/** 生成交给评测的结构化实验定义（已匿名化模型型号） */
+/** 生成交给评审的结构化实验定义（已匿名化模型型号） */
 export function toJudgeExperiment(spec: CompareExperimentSpec): JudgeExperimentInput {
   const variable: CompareVariable = spec.a.variable;
   const attributable = variable !== 'whole';
@@ -233,7 +233,7 @@ export function draftToSpec(draft: ExperimentDraft, base: GatewaySettings): Comp
   return { base: stripCompareFlags(base), a: draft.a, b: draft.b };
 }
 
-/** 把一侧回复整理成评测材料（过程日志、来源、用量、耗时一并带上） */
+/** 把一侧回复整理成评审材料（过程日志、来源、用量、耗时一并带上） */
 export function buildSideInput(
   msg: ChatMessage,
   durationMs: number | undefined,

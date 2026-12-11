@@ -263,8 +263,9 @@ export function ExperimentSetup({
               <div className="font-semibold">受控对照实验</div>
               <ul className="list-disc pl-4 space-y-0.5">
                 <li>一次只改一项：选好要对比的变量，A、B 在它上面取不同的值，其余完全相同（附件、上下文规则、工具结果共用）。</li>
-                <li>每个实验只跑一轮；跑完可以请评测模型核实输出与过程，并给出基于实测值的建议。</li>
-                <li>评测只核实过程日志里的内部证据，不联网查证外部事实；一次对照只是一个样本，不宜据此直接改全局配置。</li>
+                <li>对照实验里的写入类操作（保存记忆、安装或修改技能与 DAG、提交 Soul 提案）会被拦截，不会保存；被拦下的动作会记在实验卡里，想保留请回普通会话重做。</li>
+                <li>每个实验只跑一轮；跑完可以请评审模型核实输出与过程，并给出基于实测值的建议。</li>
+                <li>评审只核实过程日志里的内部证据，不联网查证外部事实；一次对照只是一个样本，不宜据此直接改全局配置。</li>
               </ul>
             </div>
             <button type="button" onClick={() => setTips(true)} className="shrink-0 text-sky-700 hover:text-sky-900">
@@ -357,7 +358,7 @@ export function ExperimentSetup({
     <div className="space-y-5 py-4 sm:py-8">
       <div className="space-y-2 max-w-3xl">
         <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 font-display" style={{ textWrap: 'balance' }}>
-          A/B 对照实验
+          对照实验
         </h2>
         <p className="text-sm text-slate-600 leading-relaxed">选一个变量，A、B 各取一个值，其余完全一致；在下方输入提示并发送即可运行。</p>
       </div>
