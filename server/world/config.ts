@@ -6,16 +6,20 @@
  *   "worlds": [
  *     {
  *       "id": "mom",                       // 世界 ID：模型调用工具时用它
- *       "label": "制造运营（MOM-MCP）",       // 给人看的名字
- *       "type": "mom-mcp",                 // 目前只支持 MOM-MCP 的只读世界通道
- *       "command": "/path/to/mom-mcp",     // 可执行文件
- *       "args": ["stdio", "--world-read-only", "--db", "/path/to/runs.sqlite3"],
- *       "runId": "…",                      // 该世界绑定的运行 ID
+ *       "label": "制造运营",                 // 给人看的名字
+ *       "type": "mcp-world",               // World Protocol 服务（如 MOM-MCP），见 docs/WORLD_PROTOCOL.md
+ *       "command": "/path/to/server",      // 可执行文件
+ *       "args": ["stdio", "--world"],      // 启动参数：选哪个世界/运行由服务端自己决定
  *       "env": { "SOME_VAR": "literal" },  // 额外环境变量（字面值，不要放密钥）
  *       "envFromHost": ["SOME_SECRET"]     // 从 AgentPod 自身环境里按名字传给子进程（密钥走这里）
  *     }
  *   ]
  * }
+ *
+ * type 取值：
+ *  - "mcp-world"：标准路径。服务端说 World Protocol，系统差异由服务端消化，AgentPod 不认识任何具体系统。
+ *  - "mom-mcp"：**过渡兼容层**，仅为尚未实现协议的 MOM-MCP 保留；需要额外的 runId。
+ *    等 MOM-MCP 实现协议后删除，不再扩展。
  *
  * 设计要点：
  *  - 没有配置文件 = 没有任何世界，world 工具不会出现在模型工具面里，AgentPod 其余功能完全不受影响。
@@ -28,6 +32,7 @@ import path from 'path';
 import type { WorldBackend } from './backend.ts';
 import { WorldError } from './errors.ts';
 import { MomMcpBackend } from './momMcpBackend.ts';
+import { McpWorldClient } from './protocolClient.ts';
 import { WorldRegistry } from './registry.ts';
 import { McpStdioCaller } from './stdioCaller.ts';
 import type {
@@ -41,10 +46,11 @@ import type {
 export interface WorldConfigEntry {
   id: string;
   label: string;
-  type: 'mom-mcp';
+  type: 'mcp-world' | 'mom-mcp';
   command: string;
   args: string[];
-  runId: string;
+  /** 仅 type="mom-mcp"（过渡兼容层）需要 */
+  runId?: string;
   env?: Record<string, string>;
   envFromHost?: string[];
 }
@@ -62,10 +68,12 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
     if (ids.has(w.id)) bad(i, `id「${w.id}」重复`);
     ids.add(w.id);
     if (typeof w.label !== 'string' || !w.label) bad(i, '缺少 label');
-    if (w.type !== 'mom-mcp') bad(i, `type 只支持 "mom-mcp"，收到 ${JSON.stringify(w.type)}`);
+    if (w.type !== 'mcp-world' && w.type !== 'mom-mcp') {
+      bad(i, `type 只支持 "mcp-world" 或 "mom-mcp"（过渡），收到 ${JSON.stringify(w.type)}`);
+    }
     if (typeof w.command !== 'string' || !w.command) bad(i, '缺少 command');
     if (!Array.isArray(w.args) || !w.args.every((a: unknown) => typeof a === 'string')) bad(i, 'args 须为字符串数组');
-    if (typeof w.runId !== 'string' || !w.runId) bad(i, '缺少 runId');
+    if (w.type === 'mom-mcp' && (typeof w.runId !== 'string' || !w.runId)) bad(i, 'type="mom-mcp" 需要 runId');
     if (w.env !== undefined && !(w.env && typeof w.env === 'object' && Object.values(w.env).every((v) => typeof v === 'string'))) {
       bad(i, 'env 须为字符串字典');
     }
@@ -78,24 +86,27 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
 
 /**
  * 懒连接后端：第一次使用才启动子进程；连接失效后丢弃，下一次调用重新启动。
- * 对 Registry 来说它就是一个普通 WorldBackend。
+ * 对 Registry 来说它就是一个普通 WorldBackend，对任何协议实现都通用。
  */
-export class LazyMomBackend implements WorldBackend {
-  private inner: MomMcpBackend | null = null;
-  private connecting: Promise<MomMcpBackend> | null = null;
+export class LazyWorldBackend implements WorldBackend {
+  private inner: WorldBackend | null = null;
+  private connecting: Promise<WorldBackend> | null = null;
 
   constructor(
-    private readonly entry: WorldConfigEntry,
-    /** 测试用：可注入启动函数 */
-    private readonly launch: (e: WorldConfigEntry) => Promise<MomMcpBackend> = defaultLaunch,
+    private readonly launch: () => Promise<WorldBackend>,
+    /** 可选：能力无需连接即可得知时提供，避免"只是列清单"就启动外部进程 */
+    private readonly staticCapabilities?: () => Promise<WorldCapabilities>,
   ) {}
 
-  /** subscribe 始终存在：该类型的 MOM-MCP 世界天然是 evented */
-  subscribe = (req: SubscribeRequest): Promise<SubscribeResult> => this.run((b) => b.subscribe(req));
+  /** subscribe 始终存在；是否真支持由能力档位决定，Registry 先按档位拦截 */
+  subscribe = (req: SubscribeRequest): Promise<SubscribeResult> =>
+    this.run((b) => {
+      if (!b.subscribe) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界不支持事件订阅');
+      return b.subscribe(req);
+    });
 
   capabilities(): Promise<WorldCapabilities> {
-    // 能力是固定的，不需要拉起子进程：避免"只是列个清单"就启动外部进程
-    return new MomMcpBackend({ callTool: async () => ({}), close: async () => {} }, { runId: this.entry.runId }).capabilities();
+    return this.staticCapabilities ? this.staticCapabilities() : this.run((b) => b.capabilities());
   }
 
   observe(req: ObserveRequest): Promise<ObserveResult> {
@@ -109,7 +120,7 @@ export class LazyMomBackend implements WorldBackend {
     if (b) await b.close();
   }
 
-  private async run<T>(fn: (b: MomMcpBackend) => Promise<T>): Promise<T> {
+  private async run<T>(fn: (b: WorldBackend) => Promise<T>): Promise<T> {
     const backend = await this.connect();
     try {
       return await fn(backend);
@@ -124,10 +135,10 @@ export class LazyMomBackend implements WorldBackend {
     }
   }
 
-  private async connect(): Promise<MomMcpBackend> {
+  private async connect(): Promise<WorldBackend> {
     if (this.inner) return this.inner;
     // 并发的首次调用共用同一次启动
-    this.connecting ??= this.launch(this.entry).then(
+    this.connecting ??= this.launch().then(
       (b) => (this.inner = b),
       (e) => {
         this.connecting = null;
@@ -138,15 +149,28 @@ export class LazyMomBackend implements WorldBackend {
   }
 }
 
-async function defaultLaunch(e: WorldConfigEntry): Promise<MomMcpBackend> {
-  // 密钥只按名字从宿主环境传入，不进配置文件
+/** 子进程环境：显式 env + 按名字从宿主环境取的变量；其余一概不传。 */
+function childEnv(e: WorldConfigEntry): Record<string, string> {
   const env: Record<string, string> = { ...(e.env ?? {}) };
   for (const name of e.envFromHost ?? []) {
     const v = process.env[name];
     if (v !== undefined) env[name] = v;
   }
-  const caller = await McpStdioCaller.spawn(e.command, e.args, { env });
-  return new MomMcpBackend(caller, { runId: e.runId });
+  return env;
+}
+
+/** 按配置项建立后端。 */
+export function backendFor(e: WorldConfigEntry): WorldBackend {
+  if (e.type === 'mcp-world') {
+    return new LazyWorldBackend(async () => new McpWorldClient(await McpStdioCaller.spawn(e.command, e.args, { env: childEnv(e) })));
+  }
+  // 过渡兼容层：MOM-MCP 尚未实现协议时，由 AgentPod 侧翻译。能力固定，列清单不启动子进程
+  const runId = e.runId!;
+  const probe = new MomMcpBackend({ callTool: async () => ({}), close: async () => {} }, { runId });
+  return new LazyWorldBackend(
+    async () => new MomMcpBackend(await McpStdioCaller.spawn(e.command, e.args, { env: childEnv(e) }), { runId }),
+    () => probe.capabilities(),
+  );
 }
 
 // ───────────── 进程内单例 ─────────────
@@ -163,7 +187,7 @@ export function getWorldRegistry(): WorldRegistry {
     const file = CONFIG_FILE();
     if (!fs.existsSync(file)) return registry;
     for (const e of parseWorldConfig(JSON.parse(fs.readFileSync(file, 'utf8')))) {
-      registry.register({ worldId: e.id, label: e.label, backend: new LazyMomBackend(e) });
+      registry.register({ worldId: e.id, label: e.label, backend: backendFor(e) });
     }
   } catch (err) {
     loadError = err instanceof Error ? err.message : String(err);

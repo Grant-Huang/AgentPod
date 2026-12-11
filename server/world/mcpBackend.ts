@@ -22,6 +22,8 @@ import type {
 /** 最小的 MCP 调用抽象：调用一个工具，返回其结构化结果（structuredContent）。 */
 export interface McpToolCaller {
   callTool(name: string, args: Record<string, unknown>): Promise<unknown>;
+  /** 列出对方暴露的工具名（用于协议一致性检查）；不支持的传输可不实现 */
+  listTools?(): Promise<string[]>;
   close(): Promise<void>;
 }
 

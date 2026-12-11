@@ -13,7 +13,7 @@ import { after, afterEach, before, describe, it } from 'node:test';
 import {
   getWorldRegistry,
   hasConfiguredWorlds,
-  LazyMomBackend,
+  LazyWorldBackend,
   MomMcpBackend,
   parseWorldConfig,
   runWorldTool,
@@ -38,11 +38,13 @@ describe('parseWorldConfig', () => {
     assert.throws(() => parseWorldConfig({ worlds: [entry(), entry()] }), /第 2 项.*重复/);
     assert.throws(() => parseWorldConfig({ worlds: [entry({ type: 'x' as any })] }), /type/);
     assert.throws(() => parseWorldConfig({ worlds: [entry({ runId: '' })] }), /runId/);
+    // mcp-world 不需要 runId：运行/世界由服务端自己决定
+    assert.equal(parseWorldConfig({ worlds: [entry({ type: 'mcp-world', runId: undefined })] }).length, 1);
     assert.throws(() => parseWorldConfig({ worlds: [entry({ args: [1] as any })] }), /args/);
   });
 });
 
-describe('LazyMomBackend', () => {
+describe('LazyWorldBackend', () => {
   /** 记录启动次数的假启动函数，返回挂在假 caller 上的真 MomMcpBackend */
   function counted(behavior: (n: number) => 'ok' | 'dead') {
     let launches = 0;
@@ -65,7 +67,8 @@ describe('LazyMomBackend', () => {
 
   it('列能力不启动子进程；并发首次调用只启动一次', async () => {
     const c = counted(() => 'ok');
-    const b = new LazyMomBackend(entry(), c.launch);
+    const caps = new MomMcpBackend({ callTool: async () => ({}), close: async () => {} }, { runId: 'r' });
+    const b = new LazyWorldBackend(c.launch, () => caps.capabilities());
     await b.capabilities();
     assert.equal(c.count(), 0);
     await Promise.all([b.observe({ selection: { type: 'run' } }), b.observe({ selection: { type: 'run' } })]);
@@ -74,7 +77,7 @@ describe('LazyMomBackend', () => {
 
   it('通道故障后：当次报 WORLD_UNAVAILABLE，下一次调用重新拉起', async () => {
     const c = counted((n) => (n === 1 ? 'dead' : 'ok'));
-    const b = new LazyMomBackend(entry(), c.launch);
+    const b = new LazyWorldBackend(c.launch);
     await assert.rejects(b.observe({ selection: { type: 'run' } }), { code: 'WORLD_UNAVAILABLE' });
     assert.equal(c.count(), 1, '同一次调用内不自动重试');
     const r = await b.observe({ selection: { type: 'run' } });
@@ -84,7 +87,7 @@ describe('LazyMomBackend', () => {
 
   it('业务错误（游标过期）不丢连接', async () => {
     const c = counted(() => 'ok');
-    const b = new LazyMomBackend(entry(), c.launch);
+    const b = new LazyWorldBackend(c.launch);
     await assert.rejects(b.subscribe({ cursor: '1' }), { code: 'CURSOR_EXPIRED' });
     await assert.rejects(b.subscribe({ cursor: '1' }), { code: 'CURSOR_EXPIRED' });
     assert.equal(c.count(), 1);
@@ -92,7 +95,7 @@ describe('LazyMomBackend', () => {
 
   it('启动失败也是 WORLD_UNAVAILABLE，且下次可重试', async () => {
     let n = 0;
-    const b = new LazyMomBackend(entry(), async () => {
+    const b = new LazyWorldBackend(async () => {
       if (++n === 1) throw new WorldError('WORLD_UNAVAILABLE', '起不来');
       return new MomMcpBackend({ callTool: async () => ({ ok: true, clock: 0, event_cursor: 0 }), close: async () => {} }, { runId: 'r' });
     });
@@ -164,6 +167,23 @@ describe('world 工具（真实 stdio 子进程）', () => {
     const badType: any = await runWorldTool('world_observe', { world_id: 'mom', object_type: 'secret' });
     assert.deepEqual([badType.ok, badType.code], [false, 'UNSUPPORTED_CAPABILITY']);
     await getWorldRegistry().close();
+  });
+
+  it('type=mcp-world：协议服务端到端（无需 runId），错误只暴露错误码', async () => {
+    const FAKE_WORLD = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
+    writeCfg([{ id: 'w', label: 'W', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env: { FAKE_START: '3' } }]);
+    const list: any = await runWorldTool('world_list', {});
+    assert.deepEqual(list.worlds, [{ world_id: 'w', label: 'W', access_mode: 'evented' }]);
+    const obs: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'work_order' });
+    assert.equal(obs.count, 3);
+    assert.equal(obs.objects[1].state.reason, 'material', 'state 内容原样透传');
+    const poll: any = await runWorldTool('world_poll', { world_id: 'w', cursor: obs.cursor });
+    assert.deepEqual(poll.events.map((e: any) => e.id), ['ev-4', 'ev-5']);
+    assert.equal(poll.events[0].payload.some_key, 'kept-as-is', 'payload 键名不被改写');
+    const refused: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'nope' });
+    assert.equal(refused.ok, false);
+    assert.equal(refused.code, 'UNSUPPORTED_CAPABILITY');
+    assert.ok(!JSON.stringify(refused).includes('SECRET'), '服务端 message 不得转发给模型');
   });
 
   it('子进程起不来：world_list 标记不可用，observe 返回 WORLD_UNAVAILABLE', async () => {

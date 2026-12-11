@@ -94,6 +94,20 @@ export class McpStdioCaller implements McpToolCaller {
     return result.structuredContent;
   }
 
+  /** 列出对方暴露的全部工具名（tools/list，跟随 nextCursor 翻页）。 */
+  async listTools(): Promise<string[]> {
+    const names: string[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const r = await this.request('tools/list', cursor ? { cursor } : {});
+      if (!Array.isArray(r?.tools)) throw new WorldError('INVALID_SOURCE_RESPONSE', 'tools/list 回包不符合 MCP 规范');
+      for (const t of r.tools) if (typeof t?.name === 'string') names.push(t.name);
+      if (typeof r.nextCursor !== 'string') return names;
+      cursor = r.nextCursor;
+    }
+    throw new WorldError('INVALID_SOURCE_RESPONSE', 'tools/list 翻页过多');
+  }
+
   async close(): Promise<void> {
     this.failAll(new WorldError('WORLD_UNAVAILABLE', 'MCP 连接已关闭'));
     this.child.stdin.end(); // 关闭输入，让子进程自行退出

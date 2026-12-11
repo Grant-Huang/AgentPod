@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | 草案 v0.3；契约、stdio 传输、MOM-MCP 后端、世界清单配置与 3 个只读模型工具已实现，MOM-MCP 部分已用真实二进制验证；尚无前端与 HTTP 接口 |
+| 状态 | 草案 v0.4；**AgentPod 只说 World Protocol（见 [WORLD_PROTOCOL.md](WORLD_PROTOCOL.md)），系统异构性由世界服务（如 MOM-MCP）屏蔽**；协议客户端、一致性检查、MOM-MCP 过渡兼容层、世界清单配置与 3 个只读模型工具已实现；尚无前端与 HTTP 接口 |
 | 范围 | 让 AgentPod 以统一方式**读取**任意外部系统（MES、ERP、工单、监控、仿真平台……），并为将来的**受控写入**预留契约 |
 | 非目标 | 不在 AgentPod 内实现业务系统本身；不做案例/审批账本；不做仿真运行控制 |
 
@@ -16,6 +16,14 @@
 - 区别对待只依据**能力**（`accessMode`）：一个世界能做什么，由它声明的接入程度决定，而不是由它"是什么"决定。
 - 要为"真实系统"加更严的保护（例如写入必须人工批准），靠的是 `writable` 档本身的规则（第 6 节），对所有可写世界一视同仁。
 
+### 1.1 与世界服务的分工（v0.4 起）
+
+AgentPod 与外部系统之间隔着一层**世界服务**（如 MOM-MCP），两边用 [World Protocol](WORLD_PROTOCOL.md) 通信：
+
+- **世界服务**消化一切异构：连哪个系统、选哪个运行、字段与状态如何统一、事件 ID 如何构造、鉴权如何做。
+- **AgentPod 不认识任何具体系统**：客户端里没有系统专属的工具名、字段映射或 ID；换一个后端系统，AgentPod 不改一行代码。
+- 服务端是否合规，用一致性检查工具验证（见协议文档 §7），不合规的不接入。
+
 ## 2. 架构
 
 ```mermaid
@@ -25,10 +33,11 @@ flowchart LR
     R[WorldRegistry\n能力拦截 · 游标绑定 · 结构校验 · 错误规整]
     T --> R
   end
-  R --> B1[McpWorldBackend\n映射表 + McpToolCaller]
-  R --> B2[其他后端\n如 HTTP / 数据库，后续]
-  B1 -->|McpStdioCaller| S1[MOM-MCP 只读通道]
-  B1 -->|MCP| S2[其他 MCP 服务]
+  R --> C[McpWorldClient\nWorld Protocol 客户端]
+  C -->|McpStdioCaller| S1[MOM-MCP\n内部屏蔽 Odoo / OpenMES / 仿真等异构]
+  C -->|McpStdioCaller| S2[其他世界服务]
+  R -.->|过渡，将删除| L[MomMcpBackend\n兼容层]
+  L -.-> S1
 ```
 
 分工：
@@ -37,11 +46,13 @@ flowchart LR
 |---|---|---|
 | 类型与契约 | 统一的请求、响应、能力、错误 | `server/world/types.ts`、`errors.ts` |
 | `WorldBackend` | 每种接入方式实现一个，只负责"说话"：翻译请求与结果 | `backend.ts` |
-| `McpWorldBackend` | 通用 MCP 后端，靠**映射表**接任意 MCP 系统，不写死某个系统 | `mcpBackend.ts` |
+| `McpWorldClient` | **标准路径**：World Protocol 客户端，不含任何具体系统的知识 | `protocolClient.ts`、`wire.ts` |
+| `McpWorldBackend` | 通用映射表后端，仅用于接**不说协议**的简单 MCP 系统（应急，非首选） | `mcpBackend.ts` |
+| 一致性检查 | 验证一个世界服务是否合规 | `conformance.ts`、`conformance-cli.ts` |
 | `WorldRegistry` | 所有访问的唯一入口，统一做第 3 节的强制检查 | `registry.ts` |
 | 结构校验 | 来源返回不符合契约一律拒收 | `validate.ts` |
 | `McpStdioCaller` | MCP stdio 传输（子进程 + JSON-RPC 行协议） | `stdioCaller.ts` |
-| `MomMcpBackend` | MOM-MCP 只读世界通道的组合式后端 | `momMcpBackend.ts` |
+| `MomMcpBackend` | **过渡兼容层**：MOM-MCP 实现协议前，由 AgentPod 侧翻译其现有只读工具；实现协议后删除 | `momMcpBackend.ts` |
 
 ## 3. Registry 的强制检查（后端不必重复）
 
@@ -136,7 +147,17 @@ Agent 提出方案(Propose) → 人在授权入口批准 → 可信服务 Execut
 
 ## 8. MCP 接入
 
-### 8.1 通用 MCP 后端
+### 8.0 标准路径：World Protocol 客户端
+
+`McpWorldClient(caller)`：把 `world.describe` / `world.observe` / `world.subscribe` 三个协议工具接成一个 `WorldBackend`。线上 snake_case 与内部 camelCase 的转换、版本校验、错误码映射都在 `wire.ts`：
+
+- `state` / `payload` / `parameters_schema` 原样透传，不改键名；
+- 服务端回包的 `message` **不转发**，只用错误码；
+- 回包版本不受支持、缺字段、用了驼峰字段，一律 `INVALID_SOURCE_RESPONSE`。
+
+配置 `type: "mcp-world"` 即用此路径，**不需要 `runId`**：选哪个世界/运行由服务端的启动参数决定。
+
+### 8.1 通用映射表后端（应急）
 
 `McpWorldBackend(caller, config)`：
 
@@ -169,7 +190,9 @@ new McpWorldBackend(caller, {
 - `isError` 或缺少 `structuredContent` 分别映射为 `WORLD_UNAVAILABLE` / `INVALID_SOURCE_RESPONSE`。
 - 对方业务失败（`structuredContent.ok === false`）不在传输层判断，由各后端按对方错误码映射。
 
-### 8.3 MOM-MCP 作为可选后端（`MomMcpBackend`）
+### 8.3 MOM-MCP 过渡兼容层（`MomMcpBackend`）
+
+> **过渡方案，将删除。** 目标是 MOM-MCP 自己实现 World Protocol（实现指引见协议文档 §9），由它在内部屏蔽异构。当前真实 MOM-MCP 尚未实现协议——一致性检查会在 C01 失败，这就是现状。在它实现之前，用本兼容层读取；之后改配置为 `type: "mcp-world"` 并删除本层。
 
 MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其仓库、源码或其文档约定**；不配置就不存在，AgentPod 其余功能不受影响。
 
@@ -209,11 +232,10 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
   "worlds": [
     {
       "id": "mom",
-      "label": "制造运营（MOM-MCP）",
-      "type": "mom-mcp",
-      "command": "/path/to/mom-mcp",
-      "args": ["stdio", "--world-read-only", "--db", "/path/to/runs.sqlite3"],
-      "runId": "<该世界绑定的运行 ID>",
+      "label": "制造运营",
+      "type": "mcp-world",
+      "command": "/path/to/world-server",
+      "args": ["stdio", "--world"],
       "env": { "SOME_VAR": "literal" },
       "envFromHost": ["SOME_SECRET"]
     }
@@ -222,12 +244,13 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 ```
 
 - `env` 放字面值（不要放密钥）；密钥用 `envFromHost` 按名字从 AgentPod 自身环境传给子进程，其余环境变量一律不传。
-- `runId` 目前写在配置里，一个世界绑定一个运行；运行是动态产生的场景，换运行需改配置并重启。
-- 目前只支持 `type: "mom-mcp"`；其他 MCP 系统用代码注册（`McpWorldBackend` + 映射表），配置文件化待有第二个真实系统时再抽象。
+- `type: "mcp-world"` 是标准路径：服务端说 World Protocol，选哪个世界/运行由服务端自己的启动参数决定，AgentPod 配置里**没有 runId**。
+- `type: "mom-mcp"` 是过渡兼容层，需要额外的 `runId`（一个世界绑定一个运行，换运行要改配置并重启），将随 MOM-MCP 实现协议而删除。
+- 接入新服务前先跑一致性检查（协议文档 §7）。
 
 ### 9.2 连接生命周期
 
-- **懒连接**：服务启动时不拉起任何子进程，第一次用到才启动；`world_list` 只读固定的能力声明，不会因为列清单而启动外部进程。
+- **懒连接**：服务启动时不拉起任何子进程，第一次用到才启动。`mcp-world` 的能力来自 `world.describe`，所以 `world_list` 会拉起该服务；起不来的世界在清单里标记不可用。过渡兼容层的能力是固定的，列清单不启动子进程。
 - 并发的首次调用共用同一次启动。
 - 通道失效（子进程退出 / 超时）：**当次调用**返回 `WORLD_UNAVAILABLE`，旧连接被丢弃；**下一次独立调用**才重新拉起。同一次调用内不自动重试。业务错误（如游标过期）不影响连接。
 
@@ -253,7 +276,7 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 | DAG 节点使用世界工具 | `dagEngine.ts` 的节点工具白名单目前不含 world 工具，待有明确场景再加 |
 | 事件消费辅助 | 按 `event_id` 去重、先持久化再前移游标；供非对话场景（后台监听、告警）使用 |
 | 前端 | 世界列表与只读观测面板，来源不可用时明确显示状态 |
-| 运行 ID 动态化 | 由配置固定改为可切换，需先确认对方是否提供"列出运行"的只读入口 |
+| MOM-MCP 实现协议 | 在 MOM-MCP 侧实现 `world.*` 三个工具并通过一致性检查，之后删除 `MomMcpBackend` 与 `type: "mom-mcp"`；运行 ID 的选择也随之回到服务端 |
 
 ## 10. 验收用例
 
@@ -267,6 +290,9 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 | WA-06 | 映射表的工具名、参数、结果转换生效 | 已有测试 |
 | WA-07 | 事件重复交付只应用一次；空页推进游标；游标过期后可重新 Observe 恢复 | 待实现 |
 | WA-08 | Agent 工具面无任何写入或控制类工具；未配置世界时不暴露 | 已有测试（`tests/world-tools.test.ts`）+ 后端只调只读工具（WA-09b） |
+| WA-11 | 线上格式：snake↔camel 转换、业务内容（state/payload）键名不改、`message` 不转发、版本/字段不合规拒收 | 已有测试（`tests/world-protocol.test.ts`） |
+| WA-12 | 一致性检查：放行合规服务（evented / 只读），并抓得住 8 种不合规实现 | 已有测试 |
+| WA-13 | 真实 MOM-MCP 通过一致性检查 | **未通过（尚未实现协议）** |
 | WA-08a | 配置解析、懒连接（不预启动、并发只启一次、故障后下次重拉）、list→observe→poll 全链路 | 已有测试 |
 | WA-09 | stdio 子进程端到端：Observe → Subscribe 续读、分页、空页游标不回退 | 已有测试（假 MCP 子进程，`tests/world-mom.test.ts`） |
 | WA-09a | 子进程退出 / 请求超时 → `WORLD_UNAVAILABLE` 且之后立即失败；不继承环境变量；错误文案不含 stderr | 已有测试 |
@@ -274,7 +300,7 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 | WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、读工单、读事件、越界游标、未知运行） | 已验证；`tests/world-mom-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
 | WA-10 | 写入全链：未批准不可执行、同键幂等、超时进入 `unknown` 并可回查 | 第二阶段 |
 
-测试：`npx tsx --test tests/world.test.ts tests/world-mom.test.ts tests/world-tools.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-mom-real.test.ts`。
+测试：`npx tsx --test tests/world*.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-mom-real.test.ts`。
 
 ## 11. 设计取舍说明
 
