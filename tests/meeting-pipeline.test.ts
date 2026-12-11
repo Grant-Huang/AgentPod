@@ -11,7 +11,7 @@ import http from 'node:http';
 import { describe, it } from 'node:test';
 import type { GatewaySettings, StreamEvent, UploadedDocumentContext } from '../src/shared/types.ts';
 import type { ChunkExtraction, ExtractedAction, ExtractedFact, FactCluster } from '../src/shared/meeting.ts';
-import { matchDagForPrompt, MEETING_MINUTES_DAG_ID } from '../server/dagEngine.ts';
+import { BUILT_IN_DAGS, executeDagWorkflow, matchDagForPrompt, MEETING_MINUTES_DAG_ID } from '../server/dagEngine.ts';
 import { parseExtraction, verifyQuote } from '../server/meeting/extract.ts';
 import { buildFactBase, reconcileClusters, resolveOwner, validateActions } from '../server/meeting/merge.ts';
 import { runMeetingMinutes } from '../server/meeting/pipeline.ts';
@@ -397,6 +397,30 @@ describe('端到端：runMeetingMinutes', () => {
       const r = await runMeetingMinutes({ docs: [], prompt: '整理纪要', settings: settingsOf(light, big), emit: (e) => events.push(e) });
       assert.match(r.markdown, /缺少会议转写/);
       assert.equal(light.calls.length + big.calls.length, 0);
+    } finally {
+      light.close();
+      big.close();
+    }
+  });
+
+  it('经 executeDagWorkflow 入口执行：按 id 转交流水线，而不是走通用节点循环', async () => {
+    const light = await fake(extractor);
+    const big = await fake((s, u) => (isMerge(s) ? merger(u) : '## 1. x〔F1〕'));
+    const events: StreamEvent[] = [];
+    try {
+      await executeDagWorkflow({
+        dag: BUILT_IN_DAGS.find((d) => d.id === MEETING_MINUTES_DAG_ID)!,
+        prompt: '整理这次调研会的纪要，按售前视角',
+        tables: [],
+        docs: [mkDoc(makeTranscript())],
+        history: [],
+        settings: settingsOf(light, big),
+        emit: (e) => events.push(e),
+      });
+      // 提问里写明了售前视角 → 只渲染一次；通用节点循环不会产生"会议纪要"步骤文案
+      assert.equal(big.calls.filter((c) => isRender(c.system)).length, 1);
+      assert.ok(events.some((e: any) => e.type === 'step' && /会议纪要/.test(e.status)));
+      assert.equal((events.at(-1) as any).type, 'done');
     } finally {
       light.close();
       big.close();
