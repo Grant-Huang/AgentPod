@@ -21,7 +21,7 @@ import type {
   ValidatedAction,
 } from '../../src/shared/meeting.ts';
 import type { ModelEndpointConfig, TokenUsage } from '../../src/shared/types.ts';
-import { normalizeForMatch, MEETING_RATE_LIMIT_WAIT_MS, MEETING_RATE_LIMIT_RETRIES } from './extract.ts';
+import { normalizeForMatch, withBatchReasoning, MEETING_RATE_LIMIT_WAIT_MS, MEETING_RATE_LIMIT_RETRIES } from './extract.ts';
 
 type Clusterable = ExtractedFact | ExtractedSignal;
 
@@ -155,7 +155,7 @@ export async function mergeItems(params: {
     let raw: { clusters?: unknown } | null = null;
     try {
       const resp = await invokeGatewayModel({
-        endpoint,
+        endpoint: withBatchReasoning(endpoint),
         tier: 'escalation',
         systemInstruction: MERGE_SYSTEM_PROMPT,
         messages: [{ role: 'user', text: batch.map(describeItemForMerge).join('\n') }],

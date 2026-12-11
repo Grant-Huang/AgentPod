@@ -25,6 +25,15 @@ import { stripAnnotations } from './glossary.ts';
 export const MEETING_RATE_LIMIT_WAIT_MS = 90_000;
 export const MEETING_RATE_LIMIT_RETRIES = 4;
 
+/**
+ * 批处理步骤（抽取/归并/渲染）的输出额度是固定的，推理 token 也算在里面。重推理档默认 high，
+ * 推理模型（如 gpt-oss-120b）会把 3500～4000 的额度先花在推理上：归并 JSON 被截断、渲染正文为空。
+ * 所以这里默认用低推理；用户在设置里显式选了思考强度的，尊重用户的选择。
+ */
+export function withBatchReasoning(endpoint: ModelEndpointConfig): ModelEndpointConfig {
+  return !endpoint.thinking || endpoint.thinking === 'default' ? { ...endpoint, thinking: 'low' } : endpoint;
+}
+
 /** 比较引文时忽略的字符：空白与常见中英文标点 */
 const IGNORABLE = /[\s，。、：；！？“”‘’「」『』（）()[\]【】<>《》—\-–…~·,.:;!?"'`]/g;
 
@@ -167,7 +176,7 @@ export async function extractChunk(params: {
   const { chunk, endpoint, signal } = params;
   try {
     const resp = await invokeGatewayModel({
-      endpoint,
+      endpoint: withBatchReasoning(endpoint),
       tier: 'lightweight',
       systemInstruction: EXTRACT_SYSTEM_PROMPT,
       messages: [
