@@ -19,6 +19,11 @@ export interface WebSearchOptions {
    * 已出现过的 URL 沿用原编号，使同一次回答里多次检索的 [n] 引用保持唯一且一致。
    */
   knownSources?: GroundSource[];
+  /**
+   * 是否用轻量模型先把片段摘要一遍（默认 true）。新闻对话链路传 false：
+   * 直接返回带编号的原始片段，由回答步骤一次完成筛选、摘要与引用。
+   */
+  summarize?: boolean;
 }
 
 const TOPICS: SearchTopic[] = ['general', 'news', 'finance'];
@@ -26,6 +31,13 @@ const RANGES: SearchTimeRange[] = ['day', 'week', 'month', 'year'];
 
 /** 新闻/时效性线索：命中则使用 Tavily 的 news 主题（会自动带回发布日期） */
 const NEWS_CUES = /(新闻|快讯|头条|资讯|动态|发布|宣布|报道|刚刚|突发|最新|今天|今日|本周|这周|昨天|近期|最近|breaking|news|latest|today|this week)/i;
+/**
+ * 文档/资料类线索：这类页面发布日期往往很旧，加 time_range / news 主题会把它们过滤掉
+ * （Tavily 的 time_range 按发布日期过滤）。"api / sdk / github" 太容易出现在新闻里，故不算。
+ */
+const DOC_CUES = /(文档|手册|教程|规范|论文|readme|changelog|release\s*notes|documentation|\bdocs?\b|specification|\bpaper\b)/i;
+/** 明确的新闻词：与文档词同时出现时以新闻为准（如"OpenAI 文档更新的新闻"） */
+const STRONG_NEWS_CUES = /(新闻|快讯|头条|资讯|breaking|\bnews\b)/i;
 const FINANCE_CUES = /(股价|股市|行情|财报|汇率|涨跌|市值|stock|earnings|ticker)/i;
 
 /** 时间窗口线索，按从窄到宽的顺序匹配 */
@@ -53,14 +65,17 @@ export function inferSearchOptions(query: string, args: Record<string, unknown> 
   const rangeArg =
     typeof args.time_range === 'string' ? (args.time_range.toLowerCase() as SearchTimeRange) : undefined;
 
+  // 查文档/资料类：不自动推断新闻主题与时间窗口（模型显式传入的参数仍然优先）
+  const docLike = DOC_CUES.test(query) && !STRONG_NEWS_CUES.test(query);
+
   let topic: SearchTopic | undefined = topicArg && TOPICS.includes(topicArg) ? topicArg : undefined;
   if (!topic) {
     if (FINANCE_CUES.test(query)) topic = 'finance';
-    else if (NEWS_CUES.test(query)) topic = 'news';
+    else if (!docLike && NEWS_CUES.test(query)) topic = 'news';
   }
 
   let timeRange: SearchTimeRange | undefined = rangeArg && RANGES.includes(rangeArg) ? rangeArg : undefined;
-  if (!timeRange) {
+  if (!timeRange && !docLike) {
     for (const [re, range] of RANGE_CUES) {
       if (re.test(query)) {
         timeRange = range;

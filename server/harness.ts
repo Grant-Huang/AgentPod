@@ -34,9 +34,11 @@ import {
 } from './dagEngine.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { throwIfAborted } from './exec/abort.ts';
+import { describeToday } from './clock.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
+  GatewayHttpError,
   GatewayTurnMessage,
   invokeGatewayModel,
   PROVIDER_CATALOG,
@@ -180,7 +182,8 @@ function deterministicFallbackRoute(
   };
 }
 
-function shouldBypassSmallModelRouter(
+/** 规则直达路由（命中则不调小模型）。导出仅为单测。 */
+export function shouldBypassSmallModelRouter(
   prompt: string,
   tables: TableProfile[],
   docs: UploadedDocumentContext[],
@@ -253,6 +256,21 @@ function shouldBypassSmallModelRouter(
 
   // 4. Explicit live news search
   if (/(最新新闻|今日新闻|热搜|联网搜索|搜一下.*新闻|查一下.*新闻)/i.test(lower)) {
+    return {
+      workflow: 'news_search',
+      matchedSkillIds: ['news-web-search'],
+      reason: '直达实时联网新闻检索',
+    };
+  }
+
+  // 4.5 更宽松的新闻意图（如「搜索今日 AI 领域最新重要新闻」）：与入口层 router.ts 的规则保持一致，
+  // 否则这类问题会白白多走一次小模型路由。只在没有表格/文档竞争时生效，避免"最新订单"之类被误判；
+  // "新闻稿"是写作需求，不算检索。
+  if (
+    tables.length === 0 &&
+    docs.length === 0 &&
+    /(新闻(?!稿)|资讯|热搜|联网|搜索.{0,20}(最新|今[日天]|近期|动态)|(最新|今[日天]|近期).{0,12}(动态|消息|进展|发布))/i.test(lower)
+  ) {
     return {
       workflow: 'news_search',
       matchedSkillIds: ['news-web-search'],
@@ -340,6 +358,8 @@ workflow枚举: excel_sql_analysis | document_qa | news_search | artifact_creati
       messages: [{ role: 'user', text: prompt }],
       allowTools: false,
       jsonMode: true,
+      // 路由只输出一小段 JSON：设上限（给推理 token 留余量），超限时由 fallback 路由兜底
+      maxOutputTokens: 1024,
     });
 
     const rawText = (resp.text || '').trim();
@@ -587,8 +607,10 @@ function buildHarnessSystemPrompt(params: {
 ${skillSection}${cognitiveMemoryBlock ? `\n\n${cognitiveMemoryBlock}` : ''}${customInstrSection}
 ${excelSection}
 ${docsSection}${registryHint}
+## 当前时间
+${describeToday()}
 ## 输出规范
-1. 查新闻先调 \`web_search\`；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
+1. 查新闻先调 \`web_search\`（检索词写明具体年月）；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
 2. 文档深度解析可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论须标注出处。
 3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
 }
@@ -1006,6 +1028,8 @@ export async function runHarnessSession(params: {
   let activeTier: 'lightweight' | 'escalation' = 'lightweight';
   let activeEndpoint: ModelEndpointConfig = settings.lightweight;
   let escalated = false;
+  // 升级后的强模型本身不可用（如已下线 → 404）时，最多回退到轻量端点重试一次
+  let fellBackToLightweight = false;
 
   // Step 0: Intent & skill routing
   const routeT0 = Date.now();
@@ -1276,6 +1300,30 @@ export async function runHarnessSession(params: {
       ) {
         continue;
       }
+      // 已处于升级模型却仍失败（典型：升级模型已下线，404 model_not_found）：回退到轻量端点再试一次，
+      // 而不是让整轮对话直接报错。轻量端点若是 429 会在网关层按 Retry-After 原地等待重试。
+      if (
+        escalated &&
+        !fellBackToLightweight &&
+        err instanceof GatewayHttpError &&
+        (err.isModelUnavailable || err.isRateLimited)
+      ) {
+        fellBackToLightweight = true;
+        const failed = activeEndpoint;
+        activeTier = 'lightweight';
+        activeEndpoint = settings.lightweight;
+        emit({
+          type: 'escalation',
+          fromProvider: failed.provider,
+          fromModel: failed.modelId,
+          toProvider: activeEndpoint.provider,
+          toModel: activeEndpoint.modelId,
+          reason: 'provider_error',
+          errorCount: sqlErrorCount,
+          handoffSummary: `升级模型 ${failed.modelId} 不可用（${err.status}），已回退到轻量模型继续完成回答；请在设置中检查升级模型。`,
+        });
+        continue;
+      }
       emit({ type: 'error', message: msg });
       return;
     }
@@ -1361,10 +1409,19 @@ export async function runHarnessSession(params: {
       } else if (call.name === 'web_search') {
         const query = String(call.args.query || prompt);
         // 模型给的 topic/time_range/域名优先，缺省时按查询文本推断；knownSources 让多次检索的 [n] 编号连续唯一
-        const searchOptions = { ...inferSearchOptions(query, call.args), knownSources: collectedSources };
+        // 同时参考用户原话：检索词里常常没有"今日/本周"这类时间词，但用户问题里有
+        // 新闻工作流：不单独跑摘要模型，带编号的原始片段直接交给回答步骤，一次完成筛选、摘要与引用
+        const summarize = routeDecision.workflow !== 'news_search';
+        const searchOptions = {
+          ...inferSearchOptions(`${query} ${prompt}`, call.args),
+          knownSources: collectedSources,
+          summarize,
+        };
         const summaryEndpoint = settings.lightweight;
         const searchModelId = summaryEndpoint.modelId;
-        const purpose = `正在 Tavily 联网检索并用轻量模型摘要（${searchModelId}）`;
+        const purpose = summarize
+          ? `正在 Tavily 联网检索并用轻量模型摘要（${searchModelId}）`
+          : '正在 Tavily 联网检索（片段直接交给回答步骤）';
         const toolTraceId = `trace_search_${stepCount}_${Date.now()}_${Math.random()}`;
         const t0 = Date.now();
 
@@ -1373,7 +1430,7 @@ export async function runHarnessSession(params: {
           step: stepCount,
           traceId: toolTraceId,
           tool: 'web_search',
-          modelId: searchModelId,
+          modelId: summarize ? searchModelId : undefined,
           query,
           purpose,
         });
@@ -1416,6 +1473,12 @@ export async function runHarnessSession(params: {
               sources: searchRes.sources,
               searchMeta: searchRes.meta,
               citationHint: '回答中用 [n] 引用 sources 里对应 index 的来源；不要引用未列出的链接。',
+              ...(summarize
+                ? {}
+                : {
+                    instruction:
+                      'summary 是带 [n] 编号、站点与发布时间的原始检索片段，不是成稿：请筛选最重要的条目，按时间/主题归纳，每个要点标注 [n] 与发布日期；片段里没有的信息不要编造；若 searchMeta.relaxed 为 true，说明时间限制已放宽，请如实告知。',
+                  }),
             },
           });
         } catch (err) {

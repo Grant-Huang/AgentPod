@@ -19,6 +19,18 @@
       "note": "该系列不支持 MINIMAL/关闭，选择“关闭”时按最低档 LOW 发送。"
     },
     {
+      "id": "groq-qwen3.8",
+      "providers": ["groq"],
+      "match": "^qwen/qwen3\\.8",
+      "levels": {
+        "off": { "reasoning_effort": "none" },
+        "low": { "reasoning_effort": "low" },
+        "medium": { "reasoning_effort": "medium" },
+        "high": { "reasoning_effort": "high" }
+      },
+      "note": "Groq 文档：qwen3 系列支持 reasoning_effort=none；qwen3.8-27b 另支持 low/medium/high，不在其支持集合内的取值会被 400 拒绝，因此 max 会降级为 high。来源：https://console.groq.com/docs/api-reference"
+    },
+    {
       "id": "qwen3.8-9b",
       "providers": ["local", "custom"],
       "match": "qwen3\\.8.*9b",

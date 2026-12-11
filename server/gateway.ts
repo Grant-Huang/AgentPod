@@ -18,6 +18,7 @@ import type {
   SkillToolId,
   TokenUsage,
 } from '../src/shared/types.ts';
+import { localDateInfo } from './clock.ts';
 import { deepMerge, resolveThinking } from './thinking.ts';
 import {
   rankResults,
@@ -476,8 +477,14 @@ export async function runTavilyWebSearch(
     ].join('\n')
   );
 
+  // 新闻对话链路可跳过独立摘要：带 [n] 编号、站点、发布时间和链接的原始片段直接交给回答步骤，
+  // 由它一次完成筛选、摘要与引用（少一次模型调用；引用/冲突/单一来源等规则由新闻技能指令约束）
+  if (options.summarize === false) {
+    return { summary: snippetBlocks.join('\n\n'), sources: ranked.map((r) => r.source), meta };
+  }
+
   // 用系统配置的轻量模型做带编号的溯源摘要（不硬编码模型）
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDateInfo().isoDate; // 按服务器时区取日期（UTC 在东八区凌晨会差一天）
   const summaryResp = await invokeGatewayModel({
     endpoint: summaryEndpoint,
     tier: 'lightweight',
@@ -497,6 +504,8 @@ export async function runTavilyWebSearch(
       },
     ],
     allowTools: false,
+    // 摘要是短输出：设上限避免占满按分钟计的输出限额；余量给足以容纳部分模型的推理 token，超限时下方有兜底
+    maxOutputTokens: 2048,
   });
 
   return {
@@ -637,7 +646,7 @@ export const WEB_SEARCH_DECLARATION: FunctionDeclaration = {
       },
       time_range: {
         type: Type.STRING,
-        description: "Restrict recency: 'day' | 'week' | 'month' | 'year'. Omit for no limit unless the user asked for recency.",
+        description: "Restrict recency: 'day' | 'week' | 'month' | 'year'. Omit for no limit unless the user asked for recency. Do NOT set it for documentation, API references, papers or evergreen facts: it filters by publish date and drops old but still-valid pages.",
       },
       include_domains: {
         type: Type.ARRAY,
@@ -1019,6 +1028,86 @@ function buildOpenAiMessages(systemInstruction: string, messages: GatewayTurnMes
   return out;
 }
 
+/** 429 时单次最长愿意原地等待的时间；超过就不等，交给上层升级/报错（避免界面长时间卡住）。 */
+export const MAX_RATE_LIMIT_WAIT_MS = 20_000;
+/** 同一请求遇到 429 最多原地重试的次数。 */
+export const MAX_RATE_LIMIT_RETRIES = 2;
+
+/** OpenAI 兼容通道的 HTTP 错误：携带状态码与建议等待时间，供上层判断是否值得重试/升级/回退。 */
+export class GatewayHttpError extends Error {
+  readonly status: number;
+  readonly retryAfterMs?: number;
+  /** 例如 model_not_found */
+  readonly code?: string;
+  constructor(message: string, init: { status: number; retryAfterMs?: number; code?: string }) {
+    super(message);
+    this.name = 'GatewayHttpError';
+    this.status = init.status;
+    this.retryAfterMs = init.retryAfterMs;
+    this.code = init.code;
+  }
+  /** 模型 ID 不存在/无权限（如已下线的模型）：换同一端点重试没有意义。 */
+  get isModelUnavailable(): boolean {
+    return this.status === 404 || this.code === 'model_not_found';
+  }
+  get isRateLimited(): boolean {
+    return this.status === 429;
+  }
+}
+
+/**
+ * 解析"建议多久后重试"。优先使用标准 `Retry-After` 头（秒数或 HTTP 日期），
+ * 其次解析 Groq 等在错误正文里写的 "Please try again in 14.2s / 1m2.5s / 250ms"。
+ * 无法确定时返回 undefined。
+ */
+export function parseRetryAfterMs(
+  retryAfterHeader: string | null | undefined,
+  bodyText: string,
+  now: number = Date.now()
+): number | undefined {
+  const header = (retryAfterHeader || '').trim();
+  if (header) {
+    if (/^\d+(\.\d+)?$/.test(header)) return Math.round(parseFloat(header) * 1000);
+    const dateMs = Date.parse(header);
+    if (!Number.isNaN(dateMs)) return Math.max(0, dateMs - now);
+  }
+  const m = /try again in\s+((?:\d+(?:\.\d+)?(?:ms|h|m|s))+)/i.exec(bodyText || '');
+  if (!m) return undefined;
+  let total = 0;
+  for (const part of m[1].matchAll(/(\d+(?:\.\d+)?)(ms|h|m|s)/gi)) {
+    const n = parseFloat(part[1]);
+    const unit = part[2].toLowerCase();
+    total += unit === 'ms' ? n : unit === 's' ? n * 1000 : unit === 'm' ? n * 60_000 : n * 3_600_000;
+  }
+  return Math.round(total);
+}
+
+/** 从 OpenAI 风格错误体里取 error.code（解析失败返回 undefined）。 */
+function extractErrorCode(bodyText: string): string | undefined {
+  try {
+    const code = JSON.parse(bodyText)?.error?.code;
+    return typeof code === 'string' ? code : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** 可被取消信号打断的等待：用户点"停止"时立刻结束，而不是睡满 Retry-After。 */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason ?? new Error('已取消'));
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error('已取消'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
+
 export async function invokeGatewayModel(params: {
   endpoint: ModelEndpointConfig;
   tier: 'lightweight' | 'escalation';
@@ -1029,6 +1118,12 @@ export async function invokeGatewayModel(params: {
   jsonMode?: boolean;
   /** 取消信号：中止进行中的模型请求（用户点“停止”时不再白白消耗 Token） */
   signal?: AbortSignal;
+  /**
+   * 单次输出 token 上限（仅 OpenAI 兼容通道生效）。用于路由、摘要这类短输出步骤，
+   * 避免撞到按分钟计的输出限额（如 Groq 的 OTPM）。Gemini 的 thinking 也计入该上限，容易截断，故不设置。
+   * 注意：会产生推理 token 的模型，上限过小可能让正文为空，调用方需给足余量并有兜底。
+   */
+  maxOutputTokens?: number;
 }): Promise<GatewayTurnResponse> {
   const signal = params.signal;
   const {
@@ -1153,17 +1248,45 @@ export async function invokeGatewayModel(params: {
   // MiniMax M2 系列默认把思考内容以 <think>…</think> 混在 content 里；
   // reasoning_split 让其放进 reasoning_details，避免思考过程出现在用户可见回答中
   if (endpoint.provider === 'minimax') body.reasoning_split = true;
+  // Groq 已弃用 max_tokens，首选 max_completion_tokens；其余厂商沿用广泛兼容的 max_tokens
+  const maxOut = params.maxOutputTokens;
+  if (maxOut && maxOut > 0) {
+    body[endpoint.provider === 'groq' ? 'max_completion_tokens' : 'max_tokens'] = Math.floor(maxOut);
+  }
 
-  const res = await fetch(`${baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers,
-    body: JSON.stringify(body),
-    signal,
-  });
+  // 429 处理：服务端明确告知等待时间且不太久时，原地等待后重试同一模型，
+  // 而不是立刻上抛让上层"升级换模型"（换模型既不解决限流，还可能撞上已下线的模型）。
+  let res: Response;
+  let errText = '';
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(`${baseUrl}/chat/completions`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(body),
+      signal,
+    });
+    if (res.ok) break;
+
+    errText = await res.text().catch(() => '');
+    if (res.status === 429) {
+      const waitMs = parseRetryAfterMs(res.headers.get('retry-after'), errText);
+      if (attempt < MAX_RATE_LIMIT_RETRIES && waitMs !== undefined && waitMs <= MAX_RATE_LIMIT_WAIT_MS) {
+        await abortableSleep(waitMs + 100, signal); // 多等 100ms，避免恰好卡在窗口边界
+        continue;
+      }
+    }
+    break;
+  }
 
   if (!res.ok) {
-    const errText = await res.text().catch(() => '');
-    throw new Error(`${meta.label} 返回错误 (${res.status}): ${errText.slice(0, 240)}`);
+    const retryAfterMs =
+      res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after'), errText) : undefined;
+    // 错误正文只保留前 240 字符；建议等待时间单独追加，避免被截断丢失
+    const hint = retryAfterMs !== undefined ? ` [建议 ${(retryAfterMs / 1000).toFixed(1)}s 后重试]` : '';
+    throw new GatewayHttpError(
+      `${meta.label} 返回错误 (${res.status}): ${errText.slice(0, 240)}${hint}`,
+      { status: res.status, retryAfterMs, code: extractErrorCode(errText) }
+    );
   }
 
   const data = (await res.json()) as {
