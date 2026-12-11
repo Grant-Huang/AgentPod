@@ -64,6 +64,11 @@ export class WorldRegistry {
     this.worlds.set(reg.worldId, reg);
   }
 
+  /** 已注册世界数量（同步，用于判断是否向模型暴露 world 工具） */
+  size(): number {
+    return this.worlds.size;
+  }
+
   /** 列出已注册世界及其接入程度；某个世界取能力失败时如实标记不可用，不影响其他世界。 */
   async list(): Promise<Array<WorldSummary | { worldId: string; label: string; unavailable: true }>> {
     const out = [];

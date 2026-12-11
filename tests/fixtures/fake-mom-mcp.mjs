@@ -21,7 +21,7 @@ const fail = (code) => ({ ok: false, code });
 function tool(name, a) {
   switch (name) {
     case 'get_run':
-      return ok({ run_id: a.run_id, scenario_id: 'cnc', version: 3, closed: false, clock: 14, event_cursor: EVENTS.length, cursor: 0 });
+      return ok({ run_id: a.run_id, scenario_id: 'cnc', version: 3, closed: false, clock: 14, event_cursor: Number(process.env.FAKE_EVENT_CURSOR ?? EVENTS.length), cursor: 0 });
     case 'call_tool': {
       const args = a.arguments ?? {};
       if (args.__bad) return { orders: 'oops' };

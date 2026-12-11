@@ -6,3 +6,5 @@ export { WorldRegistry, type WorldRegistration, type WorldSummary } from './regi
 export { McpWorldBackend, type McpBackendConfig, type McpToolCaller, type ToolMapping } from './mcpBackend.ts';
 export { McpStdioCaller, type StdioOptions } from './stdioCaller.ts';
 export { MomMcpBackend, type MomMcpOptions } from './momMcpBackend.ts';
+export { getWorldRegistry, hasConfiguredWorlds, parseWorldConfig, LazyMomBackend, type WorldConfigEntry } from './config.ts';
+export { runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './tools.ts';

@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | 草案 v0.2；接口骨架、stdio 传输、MOM-MCP 后端已落在 `server/world/`，并已用真实 MOM-MCP 二进制验证；尚未接入 Agent 工具与 HTTP |
+| 状态 | 草案 v0.3；契约、stdio 传输、MOM-MCP 后端、世界清单配置与 3 个只读模型工具已实现，MOM-MCP 部分已用真实二进制验证；尚无前端与 HTTP 接口 |
 | 范围 | 让 AgentPod 以统一方式**读取**任意外部系统（MES、ERP、工单、监控、仿真平台……），并为将来的**受控写入**预留契约 |
 | 非目标 | 不在 AgentPod 内实现业务系统本身；不做案例/审批账本；不做仿真运行控制 |
 
@@ -198,15 +198,62 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 - 对方单页上限：`read_events` 100 条、`list_work_orders` 100 条。
 - 当前只映射了工单与运行元数据；设备状态、库存、质量等对象类型待按需增补。
 
-## 9. 与 AgentPod 现有机制的衔接（待办）
+## 9. 与 AgentPod 的衔接
+
+### 9.1 配置：`.agentpod_worlds.json`
+
+放在服务工作目录，已加入 `.gitignore`（凭据不进仓库）。**没有这个文件 = 没有任何世界**：world 工具不会出现在模型工具面里，AgentPod 其余功能完全不受影响。配置有误时服务照常启动，只在日志里警告，并按"没有世界"处理。
+
+```json
+{
+  "worlds": [
+    {
+      "id": "mom",
+      "label": "制造运营（MOM-MCP）",
+      "type": "mom-mcp",
+      "command": "/path/to/mom-mcp",
+      "args": ["stdio", "--world-read-only", "--db", "/path/to/runs.sqlite3"],
+      "runId": "<该世界绑定的运行 ID>",
+      "env": { "SOME_VAR": "literal" },
+      "envFromHost": ["SOME_SECRET"]
+    }
+  ]
+}
+```
+
+- `env` 放字面值（不要放密钥）；密钥用 `envFromHost` 按名字从 AgentPod 自身环境传给子进程，其余环境变量一律不传。
+- `runId` 目前写在配置里，一个世界绑定一个运行；运行是动态产生的场景，换运行需改配置并重启。
+- 目前只支持 `type: "mom-mcp"`；其他 MCP 系统用代码注册（`McpWorldBackend` + 映射表），配置文件化待有第二个真实系统时再抽象。
+
+### 9.2 连接生命周期
+
+- **懒连接**：服务启动时不拉起任何子进程，第一次用到才启动；`world_list` 只读固定的能力声明，不会因为列清单而启动外部进程。
+- 并发的首次调用共用同一次启动。
+- 通道失效（子进程退出 / 超时）：**当次调用**返回 `WORLD_UNAVAILABLE`，旧连接被丢弃；**下一次独立调用**才重新拉起。同一次调用内不自动重试。业务错误（如游标过期）不影响连接。
+
+### 9.3 模型工具
+
+经现有工具中心登记（可在「设置 > 工具中心」开关、改描述），全部只读：
+
+| 工具 | 作用 | 关键约束 |
+|---|---|---|
+| `world_list` | 列出世界及接入程度 | 无参数；起不来的世界标记不可用 |
+| `world_observe` | 读对象状态快照 | 返回 `cursor`；`limit` 默认 20、上限 50 |
+| `world_poll` | 按游标读事件 | 返回 `next_cursor`；`limit` 默认 20、上限 100 |
+
+- **暴露条件**：配置了至少一个世界，且工作流为通用问答或自定义技能，或提问里出现工单 / 设备 / 产线 / 事件 / MES / MOM 等词。
+- **结果体积**：单次返回超过 2 万字符会截断并标记 `truncated`。`world_poll` 截断时 **`next_cursor` 保持原值**，让模型缩小 `limit` 重读，避免丢事件。
+- **错误**：一律 `{ok:false, code, error}`，不抛异常；提示词要求模型不得编造对象 ID 与游标，来源不可用时如实告知。
+- 在 harness 里以 `tool_call` / `tool_result` 事件展示，和其他工具一致。
+
+### 9.4 待办
 
 | 项 | 方案 |
 |---|---|
-| Agent 工具 | 新增只读工具 `world_list`、`world_observe`、`world_poll`，经现有工具中心注册（可开关、可改描述），并走防重治理（`server/governance.ts`） |
-| 执行层 | L1 Direct 保持不加载业务工具；世界工具只在 Native / Agent 层可用 |
-| 配置 | 世界清单与映射放配置文件，凭据只经环境变量注入，不进仓库、不进日志、不进接口回包 |
-| 事件消费 | 提供按 `event_id` 去重、先持久化再前移游标的消费辅助 |
-| 前端 | 世界列表与只读观测面板，来源不可用时明确显示状态，不影响其他页面 |
+| DAG 节点使用世界工具 | `dagEngine.ts` 的节点工具白名单目前不含 world 工具，待有明确场景再加 |
+| 事件消费辅助 | 按 `event_id` 去重、先持久化再前移游标；供非对话场景（后台监听、告警）使用 |
+| 前端 | 世界列表与只读观测面板，来源不可用时明确显示状态 |
+| 运行 ID 动态化 | 由配置固定改为可切换，需先确认对方是否提供"列出运行"的只读入口 |
 
 ## 10. 验收用例
 
@@ -219,14 +266,15 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 | WA-05 | 来源故障 → `WORLD_UNAVAILABLE`，文案不含来源原始内容，不影响其他世界 | 已有测试 |
 | WA-06 | 映射表的工具名、参数、结果转换生效 | 已有测试 |
 | WA-07 | 事件重复交付只应用一次；空页推进游标；游标过期后可重新 Observe 恢复 | 待实现 |
-| WA-08 | Agent 工具面无任何写入或控制类工具 | 待实现 |
+| WA-08 | Agent 工具面无任何写入或控制类工具；未配置世界时不暴露 | 已有测试（`tests/world-tools.test.ts`）+ 后端只调只读工具（WA-09b） |
+| WA-08a | 配置解析、懒连接（不预启动、并发只启一次、故障后下次重拉）、list→observe→poll 全链路 | 已有测试 |
 | WA-09 | stdio 子进程端到端：Observe → Subscribe 续读、分页、空页游标不回退 | 已有测试（假 MCP 子进程，`tests/world-mom.test.ts`） |
 | WA-09a | 子进程退出 / 请求超时 → `WORLD_UNAVAILABLE` 且之后立即失败；不继承环境变量；错误文案不含 stderr | 已有测试 |
 | WA-09b | 只调用只读工具（`get_run`、`list_work_orders`、`get_work_order`、`read_events`） | 已有测试 |
 | WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、读工单、读事件、越界游标、未知运行） | 已验证；`tests/world-mom-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
 | WA-10 | 写入全链：未批准不可执行、同键幂等、超时进入 `unknown` 并可回查 | 第二阶段 |
 
-测试：`npx tsx --test tests/world.test.ts tests/world-mom.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-mom-real.test.ts`。
+测试：`npx tsx --test tests/world.test.ts tests/world-mom.test.ts tests/world-tools.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-mom-real.test.ts`。
 
 ## 11. 设计取舍说明
 

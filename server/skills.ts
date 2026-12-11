@@ -259,6 +259,33 @@ const BUILT_IN_TOOLS: Omit<ToolDefinition, 'enabled'>[] = [
     testPromptHint: '使用 create_artifact 生成一份结构清晰的 Markdown 格式项目上线检查清单。',
   },
   {
+    id: 'world_list',
+    name: '外部系统（世界）列表',
+    category: '外部系统',
+    description: '列出 AgentPod 已连接的外部系统及其接入程度（只读）。需先在 .agentpod_worlds.json 配置世界清单，未配置时模型看不到这组工具。',
+    parametersSummary: '（无参数）',
+    builtIn: true,
+    testPromptHint: '请使用 world_list 列出当前已连接的外部系统。',
+  },
+  {
+    id: 'world_observe',
+    name: '外部系统状态快照',
+    category: '外部系统',
+    description: '读取某个已连接外部系统里对象（如工单）的当前状态，只读；返回的 cursor 可交给 world_poll 续读事件。',
+    parametersSummary: 'world_id: string, object_type: string, object_id?: string, limit?: number',
+    builtIn: true,
+    testPromptHint: '请先用 world_list 找到世界，再用 world_observe 读取其中的工单列表。',
+  },
+  {
+    id: 'world_poll',
+    name: '外部系统事件续读',
+    category: '外部系统',
+    description: '按游标读取外部系统在该游标之后发生的事件，只读；事件按 id 去重，返回 next_cursor 供下次使用。',
+    parametersSummary: 'world_id: string, cursor: string, limit?: number',
+    builtIn: true,
+    testPromptHint: '请用 world_observe 取得游标，再用 world_poll 读取之后发生的事件。',
+  },
+  {
     id: 'install_skill',
     name: '自主创建与注册技能',
     category: '技能工程',
@@ -455,6 +482,9 @@ const VALID_TOOLS: SkillToolId[] = [
   'update_dag',
   'save_memory',
   'propose_soul_update',
+  'world_list',
+  'world_observe',
+  'world_poll',
 ];
 
 let customSkillsCache: SkillDefinition[] | null = null;
