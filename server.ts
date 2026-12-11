@@ -76,6 +76,7 @@ import {
 import {
   DEFAULT_GATEWAY_SETTINGS,
   type ConflictPolicy,
+  type MeetingLensPref,
   type DagNodeSpec,
   type GatewaySettings,
   type MemoryCategory,
@@ -446,7 +447,12 @@ async function startServer() {
       res.status(400).json({ error: '无效的冲突策略类型。' });
       return;
     }
-    const prefs = updateWorkspaceGovernancePrefs({ conflictPolicy: policy });
+    const lens = req.body?.meetingLens as MeetingLensPref | undefined;
+    if (lens && !['presales', 'arch', 'both'].includes(lens)) {
+      res.status(400).json({ error: '无效的会议纪要视角，可选 presales / arch / both。' });
+      return;
+    }
+    const prefs = updateWorkspaceGovernancePrefs({ conflictPolicy: policy, meetingLens: lens });
     res.json({ prefs });
   });
 

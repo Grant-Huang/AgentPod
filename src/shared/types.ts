@@ -259,8 +259,12 @@ export type SkillToolId =
 
 export type ConflictPolicy = 'replace' | 'block' | 'create_copy';
 
+/** 会议纪要默认视角：presales=售前/产品，arch=交付/架构，both=两份。提问里明说了视角则以提问为准 */
+export type MeetingLensPref = 'presales' | 'arch' | 'both';
+
 export interface WorkspaceGovernancePrefs {
   conflictPolicy: ConflictPolicy;
+  meetingLens: MeetingLensPref;
 }
 
 export type MemoryCategory = 'fact' | 'metric_def' | 'preference' | 'episodic';

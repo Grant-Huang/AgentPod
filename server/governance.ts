@@ -1,12 +1,15 @@
 import fs from 'fs';
 import path from 'path';
-import type { ConflictPolicy, WorkspaceGovernancePrefs } from '../src/shared/types.ts';
+import type { ConflictPolicy, MeetingLensPref, WorkspaceGovernancePrefs } from '../src/shared/types.ts';
 
 const PREFS_FILE = path.resolve(process.cwd(), '.agentpod_workspace_prefs.json');
 
 const DEFAULT_PREFS: WorkspaceGovernancePrefs = {
   conflictPolicy: 'replace',
+  meetingLens: 'both',
 };
+
+const MEETING_LENSES: MeetingLensPref[] = ['presales', 'arch', 'both'];
 
 let prefsCache: WorkspaceGovernancePrefs | null = null;
 
@@ -20,7 +23,9 @@ export function getWorkspaceGovernancePrefs(): WorkspaceGovernancePrefs {
         parsed?.conflictPolicy === 'block' ||
         parsed?.conflictPolicy === 'create_copy'
       ) {
-        prefsCache = { conflictPolicy: parsed.conflictPolicy };
+        // meetingLens 是后加的字段：旧文件里没有时回落到默认值，不让旧配置整体失效
+        const lens = MEETING_LENSES.find((l) => l === parsed.meetingLens) ?? DEFAULT_PREFS.meetingLens;
+        prefsCache = { conflictPolicy: parsed.conflictPolicy, meetingLens: lens };
         return prefsCache;
       }
     }
@@ -33,6 +38,7 @@ export function getWorkspaceGovernancePrefs(): WorkspaceGovernancePrefs {
 
 export function updateWorkspaceGovernancePrefs(patch: {
   conflictPolicy?: ConflictPolicy;
+  meetingLens?: MeetingLensPref;
 }): WorkspaceGovernancePrefs {
   const current = getWorkspaceGovernancePrefs();
   const next: WorkspaceGovernancePrefs = {
@@ -41,6 +47,8 @@ export function updateWorkspaceGovernancePrefs(patch: {
       ['replace', 'block', 'create_copy'].includes(patch.conflictPolicy)
         ? patch.conflictPolicy
         : current.conflictPolicy,
+    meetingLens:
+      patch.meetingLens && MEETING_LENSES.includes(patch.meetingLens) ? patch.meetingLens : current.meetingLens,
   };
   prefsCache = next;
   try {

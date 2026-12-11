@@ -16,6 +16,7 @@ import type {
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
 import { createArtifactFile } from './artifacts.ts';
+import { runMeetingMinutes } from './meeting/pipeline.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { executeReadOnlySql } from './excelToSql.ts';
 import { invokeGatewayModel, runTavilyWebSearch } from './gateway.ts';
@@ -34,7 +35,61 @@ interface DagStorePayload {
   disabledBuiltInIds: string[];
 }
 
+/** 会议纪要 DAG 的 id：executeDagWorkflow 见到它就转交 meeting/pipeline.ts，不走通用节点循环 */
+export const MEETING_MINUTES_DAG_ID = 'dag-meeting-minutes';
+
 export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
+  {
+    id: MEETING_MINUTES_DAG_ID,
+    name: '长调研会议纪要 · 分片抽取与多视角渲染',
+    description:
+      '脚本预处理（词典标注+切片）→ 分片事实与信号抽取（原文引文逐字核对）→ 全局归并与行动项强校验 → 按售前/架构视角渲染。纪要模板取自技能「长调研会议纪要（多视角）」。',
+    triggers: ['调研纪要', '会议纪要', '访谈纪要', '调研会'],
+    // 注意：下面 4 个节点只用于在 DAG 管理界面展示流程；实际执行由 meeting/pipeline.ts 完成，
+    // 通用节点循环对这个 DAG 不生效（预处理是纯脚本，抽取是并发 map，通用引擎暂不支持这两种节点）。
+    nodes: [
+      {
+        id: 'preprocess',
+        name: '预处理 · 词典标注与切片（脚本，0 Token）',
+        role: 'planner',
+        description: '解析说话人与时间戳，按上下文预算切片；词典只做标注不做替换，且只读已确认条目。',
+        tier: 'lightweight',
+        promptTemplate: '确定性脚本节点，不调用模型。',
+        dependsOn: [],
+      },
+      {
+        id: 'extract',
+        name: '分片事实与信号抽取（并发 3）',
+        role: 'researcher',
+        description: '每片独立抽取事实/痛点与兴奋点线索/行动项/分歧/存疑词；每条必须附原文引文，代码逐字核对，对不上的"陈述"降级为推测。',
+        tier: 'lightweight',
+        promptTemplate: '见 meeting/extract.ts 的抽取提示词。',
+        dependsOn: ['preprocess'],
+      },
+      {
+        id: 'merge',
+        name: '全局归并与行动项校验',
+        role: 'verifier',
+        description: '强模型把跨片段重复的事实归成主题簇；代码核对引用、补全遗漏、校验行动项四要素，负责人只取自说话人或原文点名。',
+        tier: 'escalation',
+        promptTemplate: '见 meeting/merge.ts 的归并提示词。',
+        dependsOn: ['extract'],
+      },
+      {
+        id: 'render',
+        name: '视角渲染（presales / arch / both）',
+        role: 'synthesizer',
+        description: '按技能模板与所选视角块渲染第 1～5 节；第 6 节行动项表与证据索引由代码生成。',
+        tier: 'escalation',
+        promptTemplate: '模板与视角取自技能 meeting-minutes。',
+        dependsOn: ['merge'],
+      },
+    ],
+    builtIn: true,
+    enabled: true,
+    sourceLabel: '系统内置',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
   {
     id: 'dag-longform-budget-writer',
     name: '先规划大纲与字数区间 · 分步写作状态机',
@@ -724,8 +779,19 @@ export function matchDagForPrompt(
   for (const dag of enabled) {
     if (lower.includes(dag.id.toLowerCase()) || lower.includes(dag.name.toLowerCase())) {
       if (dag.id === 'dag-data-story-pipeline' && tables.length === 0) continue;
+      if (dag.id === MEETING_MINUTES_DAG_ID && docs.length === 0) continue;
       return dag;
     }
+  }
+
+  // 1.5 会议纪要：必须已载入文档（转写），且提问明确是整理纪要/调研记录
+  const meetingDag = enabled.find((d) => d.id === MEETING_MINUTES_DAG_ID);
+  if (
+    meetingDag &&
+    docs.length > 0 &&
+    /(调研|会议|访谈|会谈|拜访).{0,8}(纪要|记录|总结|整理|梳理)|(整理|梳理|生成|输出|写).{0,10}(纪要|会议记录)/.test(prompt)
+  ) {
+    return meetingDag;
   }
 
   // 2. Explicit Longform / Outline + Budget Writing intent
@@ -753,12 +819,13 @@ export function matchDagForPrompt(
     if (!dag.builtIn) continue;
     if (dag.id === 'dag-data-story-pipeline' && tables.length === 0) continue;
     if (dag.id === 'dag-longform-budget-writer') continue;
+    // 会议纪要 DAG 只处理已载入的转写；没有文档时即使提到"纪要"也不命中，交给常规流程如实说明缺少材料
+    if (dag.id === MEETING_MINUTES_DAG_ID && docs.length === 0) continue;
     if (dag.triggers.some((t) => lower.includes(t.toLowerCase()))) {
       return dag;
     }
   }
 
-  void docs;
   return null;
 }
 
@@ -883,6 +950,12 @@ export async function executeDagWorkflow(params: {
     queryText: prompt,
     workbookName,
   });
+
+  // 会议纪要：整条流水线（脚本预处理 + 并发抽取 + 归并 + 渲染）由 meeting/pipeline.ts 执行
+  if (dag.id === MEETING_MINUTES_DAG_ID) {
+    await runMeetingMinutes({ docs, prompt, settings, emit, signal });
+    return;
+  }
 
   const totalUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const breakdownMap = new Map<string, ModelTokenRecord>();
