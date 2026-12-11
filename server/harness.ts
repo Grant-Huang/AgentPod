@@ -34,6 +34,7 @@ import {
 } from './dagEngine.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { throwIfAborted } from './exec/abort.ts';
+import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
 import { hasConfiguredWorlds, runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './world/index.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
@@ -1384,6 +1385,35 @@ export async function runHarnessSession(params: {
 
     for (const call of modelResp.toolCalls) {
       throwIfAborted(signal);
+      // 对照实验里的写入类操作一律不执行（白名单、默认拒绝）：记下"本想做什么"，告诉模型已禁用并继续
+      if (isWriteBlockedInCompare(call.name)) {
+        const blockedTraceId = `trace_blocked_${stepCount}_${Date.now()}_${Math.random()}`;
+        const summary = summarizeBlockedWrite(call.name, call.args);
+        emit({
+          type: 'tool_call',
+          step: stepCount,
+          traceId: blockedTraceId,
+          tool: call.name as SkillToolId,
+          purpose: '对照实验：写入操作已拦截',
+        });
+        emit({
+          type: 'tool_result',
+          step: stepCount,
+          traceId: blockedTraceId,
+          tool: call.name as SkillToolId,
+          ok: true,
+          blockedWrite: summary,
+          detail: `对照实验中未执行，也不会保存：${summary}`,
+          durationMs: 0,
+        });
+        conversation.push({
+          role: 'tool',
+          toolCallId: call.id,
+          toolName: call.name,
+          toolResult: { ok: false, blockedByCompare: true, error: COMPARE_BLOCK_NOTICE },
+        });
+        continue;
+      }
       if (call.name === 'run_sql' && workbookId) {
         const sql = String(call.args.sql || '');
         const purpose = String(call.args.purpose || '正在执行 SQL 查询');

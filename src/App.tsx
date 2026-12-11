@@ -48,10 +48,11 @@ import { ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { SidebarResizer } from './components/SidebarResizer';
 import { CollapsedSidebarPeek } from './components/CollapsedSidebarPeek';
 import { SIDEBAR_DEFAULT_WIDTH, parseStoredSidebarWidth } from './shared/sidebarLayout';
-import { CompareConfigModal } from './components/CompareConfigModal';
-import { CompareSessionPlusIcon } from './components/SessionIcons';
+import { ExperimentSetup } from './components/compare/ExperimentSetup';
+import { ExperimentCard, type JudgeRunOptions } from './components/compare/ExperimentCard';
+import { buildRunInfo } from './shared/runmode';
+import { AdoptedBanner } from './components/compare/AdoptedBanner';
 import { AbJudgeModal } from './components/AbJudgeModal';
-import { DeriveCompareModal } from './components/DeriveCompareModal';
 import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
 import {
   type SettingsModalTab,
@@ -61,14 +62,18 @@ import { UserProfileModal } from './components/UserProfileModal';
 import {
   DEFAULT_GATEWAY_SETTINGS,
   type A2UIComponent,
+  type AbJudgeReport,
+  type RunInfo,
   type ChatAttachmentChip,
   type ChatFontSize,
   type ChatMessage,
   type ChatSession,
   type ChatTraceItem,
   type CognitionSnapshot,
+  type CompareExperiment,
   type CompareTurnPair,
   type CompareVariable,
+  COMPARE_VARIABLE_LABEL,
   type ConflictPolicy,
   type DagWorkflowDefinition,
   type ExecutionState,
@@ -87,6 +92,22 @@ import {
   type UploadedDocumentSummary,
   type WorkbookSummary,
 } from './shared/types';
+import {
+  buildSideInput,
+  adoptExperimentSide,
+  DEFAULT_RUN_OPTIONS,
+  composePrompt,
+  describeExperiment,
+  draftToSpec,
+  effectiveSessionSettings,
+  makeDraft,
+  resolveSide,
+  toJudgeExperiment,
+  validateExperiment,
+  type ExperimentDraft,
+} from './shared/experiment';
+import { buildAdvice } from './shared/advice';
+import { computeSideMetrics } from './shared/metrics';
 
 const SETTINGS_STORAGE_KEY = 'agentpod_gateway_settings_v1';
 const SESSIONS_STORAGE_KEY = 'agentpod_sessions_v1';
@@ -264,6 +285,11 @@ function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
             ...p,
             responseA: { ...p.responseA, isStreaming: false },
             responseB: { ...p.responseB, isStreaming: false },
+          })),
+          compareExperiments: s.compareExperiments?.map((e) => ({
+            ...e,
+            responseA: { ...e.responseA, isStreaming: false },
+            responseB: { ...e.responseB, isStreaming: false },
           })),
         }));
         const firstActive =
@@ -1162,7 +1188,7 @@ function CompareTasteFeedbackBar({
   settings: GatewaySettings;
   onSuccess: () => void;
   onOpenCognitionSettings: () => void;
-  /** 评测弹窗里用户点了"填入偏好"时传入；nonce 变化才会覆盖当前选择 */
+  /** 评审弹窗里用户点了"填入偏好"时传入；nonce 变化才会覆盖当前选择 */
   prefill?: { winner: 'a' | 'b'; reason: string; nonce: number } | null;
 }) {
   const [winner, setWinner] = useState<'a' | 'b' | null>(null);
@@ -1300,8 +1326,8 @@ function CompareTasteFeedbackBar({
 }
 
 /**
- * A/B 对比结果下方的操作区：左侧"评测模型分析"，下方是 Taste 偏好栏。
- * 两者只是放在一起，评测不依赖 Taste；评测报告里的"填入偏好"由用户主动点击才会预填下方选择。
+ * A/B 对比结果下方的操作区：左侧"评审模型分析"，下方是 Taste 偏好栏。
+ * 两者只是放在一起，评审不依赖 Taste；评审报告里的"填入偏好"由用户主动点击才会预填下方选择。
  */
 function CompareEvaluationBar({
   pair,
@@ -1337,7 +1363,7 @@ function CompareEvaluationBar({
       {ready && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/50 px-3.5 py-2 text-xs">
           <span className="text-slate-700">
-            <span className="font-medium">评测模型分析</span>
+            <span className="font-medium">评审模型分析</span>
             <span className="text-slate-500"> · 让一个模型核实两侧输出的真实性，并按指标对输出与过程日志打分</span>
           </span>
           <button
@@ -1346,7 +1372,7 @@ function CompareEvaluationBar({
             className="inline-flex items-center gap-1.5 rounded-md border border-violet-300 bg-white hover:bg-violet-50 text-violet-700 px-2.5 py-1 font-medium"
           >
             <Gavel className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span>评测</span>
+            <span>评审</span>
           </button>
         </div>
       )}
@@ -1598,7 +1624,10 @@ function reduceMessageCore(
       const prev = existing[idx];
       const updated: ChatTraceItem = {
         ...prev,
-        label: toCompletedTraceLabel(prev.label, event.ok),
+        label: event.blockedWrite
+          ? `对照实验已拦截：${event.blockedWrite}`
+          : toCompletedTraceLabel(prev.label, event.ok),
+        blockedWrite: event.blockedWrite ?? prev.blockedWrite,
         status: event.ok ? 'done' : 'error',
         ok: event.ok,
         detail: event.detail || event.error || prev.detail,
@@ -1616,7 +1645,8 @@ function reduceMessageCore(
     const trace: ChatTraceItem = {
       id: event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`,
       kind,
-      label: fallbackLabel,
+      label: event.blockedWrite ? `对照实验已拦截：${event.blockedWrite}` : fallbackLabel,
+      blockedWrite: event.blockedWrite,
       status: event.ok ? 'done' : 'error',
       detail: event.detail || event.error,
       sql: event.sql,
@@ -1974,12 +2004,14 @@ export default function App() {
   const [settings, setSettings] = useState<GatewaySettings>(loadInitialSettings);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsModalTab>('gateway');
-  const [compareModalOpen, setCompareModalOpen] = useState(false);
-  const [compareModalMode, setCompareModalMode] = useState<'create' | 'edit'>('create');
-  /** 「派生 A/B 对照会话」弹窗 */
-  const [deriveModalOpen, setDeriveModalOpen] = useState(false);
-  /** 对照会话里组合 B 的提示词草稿（仅提示词/视角对照使用），按会话隔离 */
-  const [draftsB, setDraftsB] = useState<Record<string, string>>({});
+  /** 对照实验的配置草稿，按会话隔离；只在内存里，不记住上一次的实验配置 */
+  const [experimentDrafts, setExperimentDrafts] = useState<Record<string, ExperimentDraft>>({});
+  /** 正在评审的实验卡 id（评审进行中即使切换会话，结果也会回写到对应实验卡） */
+  const [judgingIds, setJudgingIds] = useState<Set<string>>(() => new Set());
+  const [judgeErrors, setJudgeErrors] = useState<Record<string, string>>({});
+  const judgeAbortRef = useRef<Map<string, AbortController>>(new Map());
+  /** 每次递增都让"下一个实验"配置区展开并滚动到可见 */
+  const [expandSetupToken, setExpandSetupToken] = useState(0);
 
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [usageStats, setUsageStats] = useState<GlobalUsageStats>(loadInitialUsageStats);
@@ -2029,25 +2061,27 @@ export default function App() {
   const compareModelB = activeSession?.compareConfig?.modelB || settings;
   /** 本次对照改变的变量；旧会话缺省按 model。提示词/视角对照时 B 有自己的输入框 */
   const compareVariable: CompareVariable = activeSession?.compareConfig?.variable ?? 'model';
-  const splitPrompts = isCompareSession && compareVariable !== 'model';
-  const inputB = activeSession ? (draftsB[activeSession.id] ?? '') : '';
-  const setInputB = (value: string) => {
+  /** 新版对照实验会话（带 compareExperiments）；旧版多轮对照会话只读 */
+  const isExperimentSession = isCompareSession && Array.isArray(activeSession?.compareExperiments);
+  const experiments = activeSession?.compareExperiments ?? [];
+  /** 当前会话的"下一个实验"草稿；还没动过时是以全局设置为起点的"模型"对比 */
+  const activeDraft: ExperimentDraft = activeSession
+    ? (experimentDrafts[activeSession.id] ?? makeDraft('model', settings))
+    : makeDraft('model', settings);
+  const setActiveDraft = (next: ExperimentDraft) => {
     if (!activeSession) return;
     const id = activeSession.id;
-    setDraftsB((prev) => {
-      if (value === '' && !(id in prev)) return prev;
-      const next = { ...prev };
-      if (value === '') delete next[id];
-      else next[id] = value;
-      return next;
-    });
+    setExperimentDrafts((prev) => ({ ...prev, [id]: next }));
   };
+  const activeDraftCheck = useMemo(() => validateExperiment(draftToSpec(activeDraft, settings)), [activeDraft, settings]);
   const messages = activeSession?.messages || [];
   const workbook = activeSession?.workbook || null;
   const documents = activeSession?.documents || [];
   const contextConfig = activeSession?.contextConfig || DEFAULT_CONTEXT_CONFIG;
 
   const topRecommendedSuggestion = useMemo(() => {
+    // 对照实验之间互相独立，上一个实验的"追问建议"对下一个实验没有意义
+    if (isExperimentSession) return '';
     if (isCompareSession) {
       for (let i = comparePairs.length - 1; i >= 0; i--) {
         const pair = comparePairs[i];
@@ -2068,7 +2102,7 @@ export default function App() {
       }
     }
     return '';
-  }, [isCompareSession, comparePairs, messages]);
+  }, [isCompareSession, isExperimentSession, comparePairs, messages]);
 
   useEffect(() => {
     try {
@@ -2416,18 +2450,13 @@ export default function App() {
     return newSess;
   };
 
-  const createAndActivateCompareSession = (modelB: GatewaySettings, customTitle?: string) => {
-    const autoTitle =
-      customTitle ||
-      `模型对比 · ${settings.lightweight.modelId} vs ${modelB.lightweight.modelId}`.slice(0, 32);
+  /** 新建对照实验会话：和"新会话"一样立刻进入，配置直接嵌在会话开头，没有弹窗 */
+  const createAndActivateCompareSession = () => {
     const compareSess: ChatSession = {
-      ...createEmptySession(autoTitle),
+      ...createEmptySession('对照实验'),
       mode: 'compare',
-      compareConfig: {
-        modelB,
-        layout: 'split',
-      },
-      comparePairs: [],
+      compareConfig: { modelB: settings, layout: 'split' },
+      compareExperiments: [],
     };
     setSessions((prev) => [compareSess, ...prev]);
     setActiveSessionId(compareSess.id);
@@ -2436,51 +2465,53 @@ export default function App() {
   };
 
   /**
-   * 从普通会话派生一个 A/B 对照会话。
-   * 两侧完全对等：附件、上下文规则、已有对话都原样复制；原会话不动。
-   * 已有对话按「用户消息 + 紧随的助手回复」配对，两侧共用同一条回复并标 inherited，
-   * 它们只作为背景展示，不参与评测。B 的模型默认与 A 相同（单变量）。
+   * 采用对照实验的某一侧并继续：新建一个普通（单栏）会话，带上问题与该侧的回答作为历史，
+   * 该侧设置与全局不同时作为会话级覆盖；附件沿用，提示追加转成会话规则。
+   * 原对照会话原样保留，另一侧的结果只留在实验卡里，不带入新会话。
    */
-  const deriveCompareSession = (
-    source: ChatSession,
-    variable: CompareVariable,
-    customTitle?: string
-  ) => {
-    const inheritedPairs: CompareTurnPair[] = [];
-    const msgs = source.messages;
-    for (let i = 0; i < msgs.length; i++) {
-      const m = msgs[i];
-      const next = msgs[i + 1];
-      if (m.role === 'user' && next && next.role === 'assistant') {
-        inheritedPairs.push({
-          id: `inh_${Date.now()}_${i}`,
-          userMessage: m,
-          responseA: { ...next, isStreaming: false },
-          responseB: { ...next, isStreaming: false },
-          inherited: true,
-        });
-        i++;
-      }
+  const handleAdoptSide = (sourceSession: ChatSession, expId: string, side: 'a' | 'b') => {
+    const idx = (sourceSession.compareExperiments ?? []).findIndex((e) => e.id === expId);
+    const exp = sourceSession.compareExperiments?.[idx];
+    if (!exp) return;
+    const result = adoptExperimentSide(exp, side, {
+      sessionId: sourceSession.id,
+      experimentIndex: idx + 1,
+      globalSettings: settings,
+      newId: () => `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    });
+    if (!result.ok) {
+      setBannerError(`无法采用：${result.reason}`);
+      return;
     }
-    const label = { model: '模型对比', prompt: '提示词对比', lens: '视角对比' }[variable];
-    const compareSess: ChatSession = {
-      ...createEmptySession(customTitle || `${label} · ${source.title}`.slice(0, 32)),
-      mode: 'compare',
-      workbook: source.workbook,
-      documents: source.documents,
-      contextConfig: source.contextConfig ? { ...source.contextConfig } : { ...DEFAULT_CONTEXT_CONFIG },
-      compareConfig: { modelB: settings, layout: 'split', variable },
-      comparePairs: inheritedPairs,
+    const { adopted } = result;
+    const base = createEmptySession(exp.userMessage.content.trim().slice(0, 24) || '对照实验后续');
+    const baseCtx = sourceSession.contextConfig || DEFAULT_CONTEXT_CONFIG;
+    const newSess: ChatSession = {
+      ...base,
+      workbook: sourceSession.workbook,
+      documents: sourceSession.documents,
+      contextConfig: {
+        ...baseCtx,
+        customInstructions: [baseCtx.customInstructions.trim(), adopted.instructions].filter(Boolean).join('\n\n'),
+      },
+      messages: adopted.messages,
+      tokenUsage: adopted.usage ?? base.tokenUsage,
+      settingsOverride: adopted.settingsOverride,
+      adoptedFrom: adopted.adoptedFrom,
     };
-    setSessions((prev) => [compareSess, ...prev]);
-    setActiveSessionId(compareSess.id);
+    // 在原实验上记下"已采用"，卡片据此显示；新会话排在最前并激活
+    updateSession(
+      sourceSession.id,
+      (s) => ({
+        ...s,
+        compareExperiments: (s.compareExperiments ?? []).map((e) => (e.id === expId ? { ...e, adopted: { side, sessionId: newSess.id } } : e)),
+      }),
+      false
+    );
+    setSessions((prev) => [newSess, ...prev]);
+    setActiveSessionId(newSess.id);
     setEditingHeaderTitle(false);
     setBannerError(null);
-    // 模型对照需要立刻选 B 的模型；提示词/视角对照 B 的模型锁定为与 A 相同
-    if (variable === 'model') {
-      setCompareModalMode('edit');
-      setCompareModalOpen(true);
-    }
   };
 
   const handleSetCompareLayout = (layout: 'split' | 'focus_a' | 'focus_b') => {
@@ -2681,10 +2712,10 @@ export default function App() {
     ) => {
       const isFirstUserTurn =
         session.mode === 'compare'
-          ? (session.comparePairs?.length || 0) === 0
+          ? (session.comparePairs?.length || 0) === 0 && (session.compareExperiments?.length || 0) === 0
           : session.messages.filter((m) => m.role === 'user').length === 0;
       const hasDefaultTitle =
-        session.title === '新会话' || session.title.startsWith('模型对比 ·');
+        session.title === '新会话' || session.title.startsWith('模型对比 ·') || session.title === 'A/B 对照实验' || session.title === '对照实验';
       if (!isFirstUserTurn || session.titleAutoGenerated || !hasDefaultTitle) {
         return;
       }
@@ -2930,7 +2961,8 @@ export default function App() {
           docIds: session.documents.map((d) => d.docId),
           prompt: trimmed,
           history: historyPayload,
-          settings,
+          // 采用对照实验某一侧后，本会话可带会话级设置覆盖；没有则用全局设置
+          settings: effectiveSessionSettings(session, settings),
           contextConfig: effectiveContextConfig,
           // Direct-first：会话/消息 ID 用于关联与幂等；detach=Direct 确认后释放输入框，任务后台继续
           conversationId: session.id,
@@ -3039,58 +3071,40 @@ export default function App() {
     }
   };
 
-  const sendCompareMessageToSession = async (
-    session: ChatSession,
-    promptText: string,
-    promptTextB?: string
-  ) => {
+  /**
+   * 运行一轮对照实验：把共享提示发给 A、B 两侧（各自 = 共享提示 + 该侧追加内容），
+   * 两侧用各自还原出的真实设置并发运行；结果写进一张新的实验卡。
+   * 每个实验独立（不带历史），所以没有"两侧各自的多轮对话"这回事。
+   */
+  const sendExperimentToSession = async (session: ChatSession, draft: ExperimentDraft, promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed || isStreaming) return;
-    // 提示词/视角对照：B 用自己的提示词；与 A 完全相同时视为同一条，不记 userMessageB
-    const trimmedB = (promptTextB ?? '').trim();
-    const promptBDiffers = trimmedB !== '' && trimmedB !== trimmed;
-    const effectivePromptB = promptBDiffers ? trimmedB : trimmed;
-
+    // 配置快照：base 取运行这一刻的全局设置，之后改设置不会影响这张卡的归因
+    const spec = draftToSpec(draft, settings);
+    const check = validateExperiment(spec);
+    if (!check.ok) {
+      setBannerError(check.error);
+      return;
+    }
     setBannerError(null);
+    const sideA = resolveSide(spec, 'a');
+    const sideB = resolveSide(spec, 'b');
 
     const activeAttachments: ChatAttachmentChip[] = [
       ...(session.workbook
-        ? [
-            {
-              name: session.workbook.fileName,
-              kind: 'excel' as const,
-              detail: `${session.workbook.tables.length} 表`,
-            },
-          ]
+        ? [{ name: session.workbook.fileName, kind: 'excel' as const, detail: `${session.workbook.tables.length} 表` }]
         : []),
-      ...session.documents.map((d) => ({
-        name: d.fileName,
-        kind: 'document' as const,
-        detail: `${d.charCount} 字`,
-      })),
+      ...session.documents.map((d) => ({ name: d.fileName, kind: 'document' as const, detail: `${d.charCount} 字` })),
     ];
 
-    const modelBBase = session.compareConfig?.modelB || settings;
-    const modelBEffective: GatewaySettings = {
-      ...modelBBase,
-      maxSteps: settings.maxSteps,
-      sqlErrorThreshold: settings.sqlErrorThreshold,
-      autoEscalate: settings.autoEscalate,
-    };
-
-    const pairId = `pair_${Date.now()}`;
-    const userMsg: ChatMessage = {
+    const expId = `exp_${Date.now()}`;
+    const userMessage: ChatMessage = {
       id: `u_${Date.now()}`,
       role: 'user',
       content: trimmed,
       createdAt: new Date().toISOString(),
       attachments: activeAttachments.length > 0 ? activeAttachments : undefined,
     };
-
-    const userMsgB: ChatMessage | undefined = promptBDiffers
-      ? { ...userMsg, id: `ub_${Date.now()}`, content: trimmedB }
-      : undefined;
-
     const makePlaceholder = (side: 'a' | 'b', modelId: string): ChatMessage => ({
       id: `${side}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       role: 'assistant',
@@ -3105,97 +3119,59 @@ export default function App() {
       suggestions: [],
       isStreaming: true,
     });
-
-    const newPair: CompareTurnPair = {
-      id: pairId,
-      userMessage: userMsg,
-      userMessageB: userMsgB,
-      responseA: makePlaceholder('a', settings.lightweight.modelId),
-      responseB: makePlaceholder('b', modelBEffective.lightweight.modelId),
+    // 运行方式在发送这一刻决定并记进实验卡：串行时当场随机先后，之后评审与建议都按它披露
+    const run: RunInfo = buildRunInfo(draft.run ?? DEFAULT_RUN_OPTIONS);
+    const waitingSide = run.mode === 'serial' && run.order ? run.order[1] : undefined;
+    const experiment: CompareExperiment = {
+      id: expId,
+      createdAt: new Date().toISOString(),
+      run,
+      spec,
+      userMessage,
+      responseA: { ...makePlaceholder('a', sideA.settings.lightweight.modelId), liveStatus: waitingSide === 'a' ? '等待另一侧先跑完（串行运行）' : undefined },
+      responseB: { ...makePlaceholder('b', sideB.settings.lightweight.modelId), liveStatus: waitingSide === 'b' ? '等待另一侧先跑完（串行运行）' : undefined },
     };
 
     const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
-    const historyWindow = Math.max(2, Math.min(30, sessCtx.historyWindow || 6));
-    const prevPairs = session.comparePairs || [];
-
-    const buildCompareHistory = (side: 'a' | 'b') =>
-      prevPairs
-        .flatMap((p) => {
-          const resp = side === 'a' ? p.responseA : p.responseB;
-          // B 侧的历史用 B 自己当时发的提示词，保证两侧各自的对话是连贯的
-          const userText = side === 'b' && p.userMessageB ? p.userMessageB.content : p.userMessage.content;
-          const arr: { role: 'user' | 'assistant'; content: string }[] = [
-            { role: 'user', content: userText },
-          ];
-          if (resp.content.trim()) {
-            arr.push({ role: 'assistant', content: resp.content });
-          }
-          return arr;
-        })
-        .slice(-historyWindow);
-
     const combinedInstructions = [
       userMemoryNote.trim() ? `【个人全局记忆】\n${userMemoryNote.trim()}` : '',
-      sessCtx.customInstructions.trim()
-        ? `【当前会话上下文规则】\n${sessCtx.customInstructions.trim()}`
-        : '',
+      sessCtx.customInstructions.trim() ? `【当前会话上下文规则】\n${sessCtx.customInstructions.trim()}` : '',
     ]
       .filter(Boolean)
       .join('\n\n');
-
-    const effectiveContextConfig: SessionContextConfig = {
-      ...sessCtx,
-      customInstructions: combinedInstructions,
-    };
+    const effectiveContextConfig: SessionContextConfig = { ...sessCtx, customInstructions: combinedInstructions };
 
     const targetSessionId = session.id;
-    updateSession(targetSessionId, (s) => ({
-      ...s,
-      comparePairs: [...(s.comparePairs || []), newPair],
-    }));
+    updateSession(targetSessionId, (s) => ({ ...s, compareExperiments: [...(s.compareExperiments || []), experiment] }));
 
-    // 对比期间不可停止（不暴露停止入口）；控制器仅用于内部清理
+    // 实验进行中不可停止（两侧都要有完整结果才有对比意义）；控制器仅用于内部清理
     const controller = new AbortController();
     beginStream(targetSessionId, controller);
     const createdTaskIds: string[] = [];
 
-    const updateSide = (
-      side: 'a' | 'b',
-      updater: (msg: ChatMessage, pair: CompareTurnPair) => { msg: ChatMessage; durationMs?: number }
-    ) => {
+    const updateSide = (side: 'a' | 'b', updater: (msg: ChatMessage, exp: CompareExperiment) => { msg: ChatMessage; durationMs?: number }) => {
       setSessions((prev) =>
         prev.map((s) => {
           if (s.id !== targetSessionId) return s;
           return {
             ...s,
             updatedAt: new Date().toISOString(),
-            comparePairs: (s.comparePairs || []).map((p) => {
-              if (p.id !== pairId) return p;
-              const currentMsg = side === 'a' ? p.responseA : p.responseB;
-              const res = updater(currentMsg, p);
-              if (side === 'a') {
-                return {
-                  ...p,
-                  responseA: res.msg,
-                  durationMsA: res.durationMs ?? p.durationMsA,
-                };
-              }
-              return {
-                ...p,
-                responseB: res.msg,
-                durationMsB: res.durationMs ?? p.durationMsB,
-              };
+            compareExperiments: (s.compareExperiments || []).map((e) => {
+              if (e.id !== expId) return e;
+              const res = updater(side === 'a' ? e.responseA : e.responseB, e);
+              return side === 'a'
+                ? { ...e, responseA: res.msg, durationMsA: res.durationMs ?? e.durationMsA }
+                : { ...e, responseB: res.msg, durationMsB: res.durationMs ?? e.durationMsB };
             }),
           };
         })
       );
     };
 
-    const runCompareStream = async (
-      side: 'a' | 'b',
-      endpointSettings: GatewaySettings,
-      historyPayload: { role: 'user' | 'assistant'; content: string }[]
-    ): Promise<string> => {
+    const runSide = async (side: 'a' | 'b'): Promise<string> => {
+      const resolved = side === 'a' ? sideA : sideB;
+      // 串行时轮到这一侧才开始计时：耗时不含等待另一侧的时间
+      updateSide(side, (m) => ({ msg: { ...m, liveStatus: undefined } }));
       const t0 = performance.now();
       let replyText = '';
       try {
@@ -3206,54 +3182,42 @@ export default function App() {
           body: JSON.stringify({
             workbookId: session.workbook?.workbookId,
             docIds: session.documents.map((d) => d.docId),
-            prompt: side === 'b' ? effectivePromptB : trimmed,
-            history: historyPayload,
-            settings: endpointSettings,
+            // 该侧实际收到的提示 = 共享提示 + 该侧追加内容（追加为空则与共享提示相同）
+            prompt: composePrompt(trimmed, resolved.promptAddition),
+            history: [],
+            settings: resolved.settings,
             contextConfig: effectiveContextConfig,
-            // 同一轮的 A、B 共用一个运行标识：服务端据此让两侧复用同一次工具结果
-            // （联网检索、长文抽取等），差异只来自变量本身，也不重复消耗工具额度
-            compareRunId: pairId,
+            // 同一个实验的 A、B 共用运行标识：服务端据此让两侧复用同一次工具结果，差异只来自变量本身；
+            // 同时它也是"这是对照运行"的标记（写入拦截靠它），所以关闭共用时只关共用、不去掉它
+            compareRunId: expId,
+            shareToolResults: run.shareToolResults,
           }),
         });
-
         if (!res.ok || !res.body) {
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.error || `请求失败 (${res.status})`);
         }
-
         const reader = res.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
-
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
-
           const frames = buffer.split('\n\n');
           buffer = frames.pop() || '';
-
           for (const frame of frames) {
-            const line = frame
-              .split('\n')
-              .find((l) => l.startsWith('data: '));
+            const line = frame.split('\n').find((l) => l.startsWith('data: '));
             if (!line) continue;
-
             let event: StreamEvent;
             try {
               event = JSON.parse(line.slice(6)) as StreamEvent;
             } catch {
               continue;
             }
-
             if (event.type === 'task_created') createdTaskIds.push(event.task.taskId);
-            if (event.type === 'text_delta') {
-              replyText += event.delta;
-            }
-            if (event.type === 'done' && event.usage) {
-              recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
-            }
-
+            if (event.type === 'text_delta') replyText += event.delta;
+            if (event.type === 'done' && event.usage) recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
             const elapsed = Math.round(performance.now() - t0);
             updateSide(side, (m) => ({
               msg: reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition),
@@ -3261,64 +3225,127 @@ export default function App() {
             }));
           }
         }
-
         const finalElapsed = Math.round(performance.now() - t0);
-        updateSide(side, (m, p) => ({
+        updateSide(side, (m, e) => ({
           msg: {
             ...m,
             isStreaming: false,
             liveStatus: undefined,
             traces: (m.traces || []).map((t) =>
               t.status === 'running'
-                ? {
-                    ...t,
-                    label: toCompletedTraceLabel(t.label, t.ok ?? true),
-                    status: 'done',
-                    ok: t.ok ?? true,
-                  }
+                ? { ...t, label: toCompletedTraceLabel(t.label, t.ok ?? true), status: 'done' as const, ok: t.ok ?? true }
                 : t
             ),
           },
-          durationMs: (side === 'a' ? p.durationMsA : p.durationMsB) ?? finalElapsed,
+          durationMs: (side === 'a' ? e.durationMsA : e.durationMsB) ?? finalElapsed,
         }));
       } catch (err) {
-        const stopped = controller.signal.aborted;
         const msg = err instanceof Error ? err.message : '流式处理中断';
-        const finalElapsed = Math.round(performance.now() - t0);
         updateSide(side, (m) => ({
-          msg: {
-            ...m,
-            isStreaming: false,
-            liveStatus: undefined,
-            ...(stopped
-              ? {
-                  stopped: true,
-                  traces: (m.traces || []).map((t) =>
-                    t.status === 'running' ? { ...t, status: 'error' as const, ok: false, detail: '已停止' } : t
-                  ),
-                }
-              : { error: msg }),
-          },
-          durationMs: finalElapsed,
+          msg: { ...m, isStreaming: false, liveStatus: undefined, error: msg },
+          durationMs: Math.round(performance.now() - t0),
         }));
       }
       return replyText;
     };
 
     try {
-      const [replyA] = await Promise.all([
-        runCompareStream('a', settings, buildCompareHistory('a')),
-        runCompareStream('b', modelBEffective, buildCompareHistory('b')),
-      ]);
+      let replyA = '';
+      if (run.mode === 'serial' && run.order) {
+        // 串行：按记录的顺序依次运行；先跑的一侧失败不影响后跑的一侧（runSide 内部自己处理错误）
+        for (const side of run.order) {
+          const reply = await runSide(side);
+          if (side === 'a') replyA = reply;
+        }
+      } else {
+        [replyA] = await Promise.all([runSide('a'), runSide('b')]);
+      }
       maybeAutoSummarizeTitle(session, trimmed, replyA);
     } finally {
-      // 对比模式的任务由本次 SSE 跟随；被用户停止时需显式取消，避免服务端继续执行
       if (controller.signal.aborted) {
         for (const id of createdTaskIds) {
           void fetch(`/api/tasks/${id}/cancel`, { method: 'POST' }).catch(() => undefined);
         }
       }
       endStream(targetSessionId, controller);
+    }
+  };
+
+  /**
+   * 评审一张实验卡：把结构化实验定义与两侧材料发给评审模型，结果与建议一起写回这张实验卡。
+   * 回写按"会话 id + 实验 id"定位，所以评审进行中切换会话也不会丢结果。
+   */
+  const runExperimentJudge = async (sessionId: string, expId: string, opts: JudgeRunOptions) => {
+    const session = sessions.find((s) => s.id === sessionId);
+    const exp = session?.compareExperiments?.find((e) => e.id === expId);
+    if (!session || !exp || judgeAbortRef.current.has(expId)) return;
+
+    const sideA = resolveSide(exp.spec, 'a');
+    const sideB = resolveSide(exp.spec, 'b');
+    const promptA = composePrompt(exp.userMessage.content, sideA.promptAddition);
+    const promptB = composePrompt(exp.userMessage.content, sideB.promptAddition);
+    const ac = new AbortController();
+    judgeAbortRef.current.set(expId, ac);
+    setJudgingIds((prev) => new Set(prev).add(expId));
+    setJudgeErrors((prev) => {
+      const { [expId]: _drop, ...rest } = prev;
+      return rest;
+    });
+    try {
+      const res = await fetch('/api/ab/judge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: ac.signal,
+        body: JSON.stringify({
+          endpoint: opts.endpoint,
+          userPrompt: promptA,
+          // 两侧提示不同（提示词变量 / 整体配置带追加）时一并送给评审模型
+          userPromptB: promptB !== promptA ? promptB : undefined,
+          mode: opts.mode,
+          experiment: toJudgeExperiment(exp.spec),
+          // 运行方式只用于在报告里披露，不进评审提示词
+          run: exp.run,
+          sideA: buildSideInput(exp.responseA, exp.durationMsA, exp.responseA.activeModel || sideA.settings.lightweight.modelId, sideA.settings),
+          sideB: buildSideInput(exp.responseB, exp.durationMsB, exp.responseB.activeModel || sideB.settings.lightweight.modelId, sideB.settings),
+          hasLoadedContext: Boolean(session.workbook) || session.documents.length > 0,
+          swapCheck: opts.swapCheck,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || '评审失败');
+      const report = data.report as AbJudgeReport;
+      const metrics = {
+        a: computeSideMetrics(exp.responseA, exp.durationMsA),
+        b: computeSideMetrics(exp.responseB, exp.durationMsB),
+      };
+      const advice = buildAdvice({
+        variable: exp.spec.a.variable,
+        report,
+        a: { usage: exp.responseA.usage, durationMs: exp.durationMsA, error: exp.responseA.error },
+        b: { usage: exp.responseB.usage, durationMs: exp.durationMsB, error: exp.responseB.error },
+        metrics,
+        run: exp.run,
+      });
+      // 评审结论与建议存进实验卡本身，随会话保存
+      updateSession(
+        sessionId,
+        (s) => ({
+          ...s,
+          compareExperiments: (s.compareExperiments || []).map((e) => (e.id === expId ? { ...e, judge: report, advice } : e)),
+        }),
+        false
+      );
+    } catch (err) {
+      if (!ac.signal.aborted) {
+        setJudgeErrors((prev) => ({ ...prev, [expId]: err instanceof Error ? err.message : '评审失败' }));
+      }
+    } finally {
+      judgeAbortRef.current.delete(expId);
+      setJudgingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(expId);
+        return next;
+      });
     }
   };
 
@@ -3334,24 +3361,23 @@ export default function App() {
     if (!text) return;
     // 对比会话需要两路完整结果，进行中不接受新消息；普通会话允许补充
     if (isStreaming && activeSession.mode === 'compare') return;
-    // 提示词/视角对照：B 也需要自己的提示词；留空则与 A 相同（等于没有变量），不允许发送
-    const splitNow =
-      activeSession.mode === 'compare' &&
-      (activeSession.compareConfig?.variable ?? 'model') !== 'model';
-    if (splitNow && !overridePrompt && !inputB.trim()) {
-      setBannerError('提示词 / 视角对照需要同时填写组合 B 的提示词。');
+    if (activeSession.mode === 'compare') {
+      // 旧版多轮对照会话保持只读：不再接收新消息，请新建对照实验
+      if (!Array.isArray(activeSession.compareExperiments)) {
+        setBannerError('这是旧版对照会话，已改为只读。请在左侧点「新建对照」开始新的对照实验。');
+        return;
+      }
+      // 实验的配置不完整、或两侧没有差异时不运行，把原因告诉用户
+      if (!activeDraftCheck.ok) {
+        setBannerError(activeDraftCheck.error);
+        return;
+      }
+      if (!overridePrompt) setInput('');
+      await sendExperimentToSession(activeSession, activeDraft, text);
       return;
     }
-    const textB = splitNow && !overridePrompt ? inputB.trim() : undefined;
-    if (!overridePrompt) {
-      setInput('');
-      if (splitNow) setInputB('');
-    }
-    if (activeSession.mode === 'compare') {
-      await sendCompareMessageToSession(activeSession, text, textB);
-    } else {
-      await sendMessageToSession(activeSession, text);
-    }
+    if (!overridePrompt) setInput('');
+    await sendMessageToSession(activeSession, text);
   };
 
   const handleHandoffToNewSession = (title: string, prompt: string) => {
@@ -3381,10 +3407,7 @@ export default function App() {
     streamingSessionIds: Object.keys(streamCounts).filter((id) => (streamCounts[id] ?? 0) > 0),
     totalGlobalTokens: usageStats.totalTokens,
     onCreateNewSession: () => createAndActivateNewSession(),
-    onCreateCompareSession: () => {
-      setCompareModalMode('create');
-      setCompareModalOpen(true);
-    },
+    onCreateCompareSession: createAndActivateCompareSession,
     onSelectSession: handleSelectSession,
     onTogglePinSession: handleTogglePin,
     onToggleArchiveSession: handleToggleArchive,
@@ -3502,7 +3525,7 @@ export default function App() {
                 </h1>
                 {isCompareSession && (
                   <span className="px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50/70 text-[11px] font-medium text-indigo-700 shrink-0">
-                    A/B 对比 · {{ model: '模型', prompt: '提示词', lens: '视角' }[compareVariable]}
+                    {isExperimentSession ? '对照实验' : `A/B 对比（旧版，只读） · ${COMPARE_VARIABLE_LABEL[compareVariable]}`}
                   </span>
                 )}
                 {activeSession && (
@@ -3523,7 +3546,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isCompareSession && (
+            {isCompareSession && !isExperimentSession && (
               <>
                 <div className="hidden md:inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
                   {(
@@ -3547,32 +3570,7 @@ export default function App() {
                     </button>
                   ))}
                 </div>
-
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCompareModalMode('edit');
-                    setCompareModalOpen(true);
-                  }}
-                  title="查看或修改对比模型组合 B"
-                  className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-                >
-                  <SlidersHorizontal className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
-                  <span className="hidden sm:inline">组合 B</span>
-                </button>
               </>
-            )}
-
-            {activeSession && !isCompareSession && (
-              <button
-                type="button"
-                onClick={() => setDeriveModalOpen(true)}
-                title="把当前会话（含附件与已有对话）复制到新的 A/B 对照会话，一次只改一个变量"
-                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
-              >
-                <CompareSessionPlusIcon className="w-4 h-4 text-indigo-600" />
-                <span className="hidden sm:inline">派生对照</span>
-              </button>
             )}
 
             {activeSession?.tokenUsage && activeSession.tokenUsage.totalTokens > 0 && (
@@ -3606,6 +3604,19 @@ export default function App() {
           </div>
         </div>
 
+        {activeSession?.adoptedFrom && (
+          <AdoptedBanner
+            adopted={activeSession.adoptedFrom}
+            overridden={Boolean(activeSession.settingsOverride)}
+            canOpenSource={sessions.some((s) => s.id === activeSession.adoptedFrom?.sessionId)}
+            onUseGlobal={() => updateSession(activeSession.id, (s) => ({ ...s, settingsOverride: undefined }), false)}
+            onOpenSource={() => {
+              const src = activeSession.adoptedFrom?.sessionId;
+              if (src) setActiveSessionId(src);
+            }}
+          />
+        )}
+
         {bannerError && (
           <div className="mx-auto mt-3 w-full max-w-[900px] px-4">
             <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
@@ -3637,7 +3648,58 @@ export default function App() {
                 : 'max-w-[900px]'
             }`}
           >
-            {isCompareSession ? (
+            {isExperimentSession ? (
+              <>
+                {experiments.map((exp, idx) => (
+                  <ExperimentCard
+                    key={exp.id}
+                    index={idx + 1}
+                    experiment={exp}
+                    settings={settings}
+                    providers={providers}
+                    judging={judgingIds.has(exp.id)}
+                    judgeError={judgeErrors[exp.id]}
+                    onJudge={(opts) => activeSession && void runExperimentJudge(activeSession.id, exp.id, opts)}
+                    onCancelJudge={() => judgeAbortRef.current.get(exp.id)?.abort()}
+                    onAdopt={(side) => activeSession && handleAdoptSide(activeSession, exp.id, side)}
+                    onReuse={() => {
+                      setActiveDraft({
+                        variable: exp.spec.a.variable as ExperimentDraft['variable'],
+                        a: exp.spec.a,
+                        b: exp.spec.b,
+                        // 运行方式也一并带过去（再来一次通常想保持同样的测法）
+                        run: exp.run ? { serial: exp.run.mode === 'serial', shareToolResults: exp.run.shareToolResults } : undefined,
+                      });
+                      setExpandSetupToken((n) => n + 1);
+                    }}
+                    onJumpToKeys={() => openUnifiedSettings('keys')}
+                    renderMessage={(msg, fallbackModelId) => (
+                      <AssistantMessageView
+                        message={msg}
+                        fontSize={chatFontSize}
+                        isStreaming={isStreaming}
+                        fallbackModelId={fallbackModelId}
+                        // 实验会话里点"追问"类建议只把文字放进输入框，不会直接运行一轮新实验
+                        onDrillDown={(drillPrompt) => setInput(drillPrompt)}
+                        onOpenSkillsSettings={() => openUnifiedSettings('skills')}
+                        onOpenDagSettings={() => openUnifiedSettings('dag')}
+                        onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
+                      />
+                    )}
+                  />
+                ))}
+                <ExperimentSetup
+                  draft={activeDraft}
+                  onChange={setActiveDraft}
+                  settings={settings}
+                  providers={providers}
+                  onJumpToKeys={() => openUnifiedSettings('keys')}
+                  disabled={isStreaming}
+                  compact={experiments.length > 0}
+                  expandToken={expandSetupToken}
+                />
+              </>
+            ) : isCompareSession ? (
               <>
                 {compareLayout !== 'split' && (
                   <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">
@@ -3703,16 +3765,6 @@ export default function App() {
                           <span className="text-xs font-semibold text-indigo-700">
                             组合 B（当前对比组合）
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setCompareModalMode('edit');
-                              setCompareModalOpen(true);
-                            }}
-                            className="text-[11px] font-medium text-indigo-700 hover:underline"
-                          >
-                            修改 B 配置
-                          </button>
                         </div>
                         <div className="text-xs text-slate-600 space-y-1">
                           <div>
@@ -4200,32 +4252,6 @@ export default function App() {
                 </div>
               )}
 
-              {splitPrompts && (
-                <div className="mb-2 space-y-1.5">
-                  <div className="flex items-center gap-2 text-[11px] text-slate-500">
-                    <span className="rounded border border-indigo-200 bg-indigo-50/70 px-1.5 py-0.5 font-medium text-indigo-700">
-                      {compareVariable === 'lens' ? '视角对照' : '提示词对照'}
-                    </span>
-                    <span>
-                      下方是组合 A 的提示词，这里填组合 B 的；模型、附件与历史两侧完全相同。
-                    </span>
-                  </div>
-                  <textarea
-                    rows={2}
-                    value={inputB}
-                    onChange={(e) => setInputB(e.target.value)}
-                    disabled={isStreaming}
-                    placeholder={
-                      compareVariable === 'lens'
-                        ? '组合 B 的提示词（例如：按架构/交付视角整理，侧重数据源、接口与编码规则）'
-                        : '组合 B 的提示词（与 A 只在写法上不同）'
-                    }
-                    aria-label="组合 B 的提示词"
-                    className="w-full resize-none rounded-lg border border-indigo-200 bg-indigo-50/30 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
-                  />
-                </div>
-              )}
-
               <div className="flex items-end gap-2">
                 <button
                   type="button"
@@ -4266,8 +4292,10 @@ export default function App() {
                     }
                   }}
                   placeholder={
-                    splitPrompts
-                      ? '组合 A 的提示词'
+                    isExperimentSession
+                      ? '输入提示并发送，即运行这一轮对照实验（A、B 收到同一条提示，只差上面选的变量）'
+                      : isCompareSession
+                      ? '旧版对照会话已改为只读，请新建对照实验'
                       : topRecommendedSuggestion
                       ? topRecommendedSuggestion
                       : workbook
@@ -4327,13 +4355,17 @@ export default function App() {
                   // 输入了文字：永远是发送；回复进行中则是“补充”（不会停止当前回复）
                   <button
                     type="button"
-                    disabled={!input.trim() || (splitPrompts && !inputB.trim())}
+                    disabled={
+                      !input.trim() ||
+                      (isCompareSession && (!isExperimentSession || !activeDraftCheck.ok))
+                    }
+                    title={isExperimentSession && !activeDraftCheck.ok ? activeDraftCheck.error : undefined}
                     onClick={() => handleSendMessage()}
-                    aria-label={isStreaming ? '补充' : '发送'}
+                    aria-label={isExperimentSession ? '运行实验' : isStreaming ? '补充' : '发送'}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
                   >
                     <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span className="hidden sm:inline">{isStreaming ? '补充' : '发送'}</span>
+                    <span className="hidden sm:inline">{isExperimentSession ? '运行实验' : isStreaming ? '补充' : '发送'}</span>
                   </button>
                 )}
               </div>
@@ -4341,12 +4373,14 @@ export default function App() {
 
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 px-1 gap-3">
               <span className="truncate">
-                {isCompareSession ? (
-                  <>
-                    A: <code className="font-mono">{settings.lightweight.modelId}</code> · B:{' '}
-                    <code className="font-mono">{compareModelB.lightweight.modelId}</code> · Thinking 沿用 A
-                    {compareVariable !== 'model' && ' · 模型与开关两侧相同'}
-                  </>
+                {isExperimentSession ? (
+                  activeDraftCheck.ok ? (
+                    <>{describeExperiment(draftToSpec(activeDraft, settings))}</>
+                  ) : (
+                    <>{activeDraftCheck.error}</>
+                  )
+                ) : isCompareSession ? (
+                  <>旧版对照会话（只读）</>
                 ) : (
                   <>
                     轻量路由: <code className="font-mono">{settings.lightweight.modelId}</code> · 升级兜底:{' '}
@@ -4355,17 +4389,6 @@ export default function App() {
                 )}
               </span>
               <div className="flex items-center gap-3 shrink-0">
-                {!isCompareSession && messages.length >= 1 && (
-                  <button
-                    type="button"
-                    disabled={isStreaming}
-                    onClick={() => setDeriveModalOpen(true)}
-                    title="想对比两种提示词或视角？在新会话里并排测试，当前会话保持不动"
-                    className="text-slate-500 hover:text-indigo-600 font-medium transition-colors whitespace-nowrap"
-                  >
-                    派生 A/B 对照
-                  </button>
-                )}
                 {!isCompareSession && messages.length >= 2 && (
                   <button
                     type="button"
@@ -4468,56 +4491,6 @@ export default function App() {
         onRefreshTools={refreshTools}
         onRefreshCognition={refreshCognition}
         onHandoffToNewSession={handleHandoffToNewSession}
-      />
-
-      {/* Compare Session Model B Configuration Modal */}
-      <CompareConfigModal
-        open={compareModalOpen}
-        mode={compareModalMode}
-        modelA={settings}
-        initialModelB={
-          compareModalMode === 'edit' ? activeSession?.compareConfig?.modelB : undefined
-        }
-        providers={providers}
-        onClose={() => setCompareModalOpen(false)}
-        onJumpToKeys={() => {
-          setCompareModalOpen(false);
-          openUnifiedSettings('keys');
-        }}
-        onConfirm={(nextModelB, customTitle) => {
-          setCompareModalOpen(false);
-          if (compareModalMode === 'create') {
-            createAndActivateCompareSession(nextModelB, customTitle);
-          } else if (activeSession && activeSession.mode === 'compare') {
-            updateSession(
-              activeSession.id,
-              (s) => ({
-                ...s,
-                compareConfig: {
-                  modelB: nextModelB,
-                  layout: s.compareConfig?.layout || 'split',
-                  variable: s.compareConfig?.variable,
-                },
-              }),
-              false
-            );
-          }
-        }}
-      />
-
-      {/* 派生 A/B 对照会话：把当前会话复制到新会话，一次只改一个变量 */}
-      <DeriveCompareModal
-        open={deriveModalOpen && Boolean(activeSession) && !isCompareSession}
-        carry={{
-          turnCount: (activeSession?.messages || []).filter((m) => m.role === 'user').length,
-          workbookName: activeSession?.workbook?.fileName,
-          documentNames: (activeSession?.documents || []).map((d) => d.fileName),
-        }}
-        onClose={() => setDeriveModalOpen(false)}
-        onConfirm={(variable, customTitle) => {
-          setDeriveModalOpen(false);
-          if (activeSession) deriveCompareSession(activeSession, variable, customTitle);
-        }}
       />
 
       {/* User Profile & Token Usage Modal */}

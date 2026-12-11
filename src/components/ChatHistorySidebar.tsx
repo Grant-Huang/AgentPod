@@ -380,8 +380,8 @@ export function ChatHistorySidebar({
           <button
             type="button"
             onClick={onCreateCompareSession}
-            title="新建对比会话（A/B 模型对比）"
-            aria-label="新建对比会话"
+            title="新建对照实验（A/B，一次只改一个变量）"
+            aria-label="新建对照实验"
             className="w-7 h-7 rounded-md text-slate-600 hover:text-blue-700 hover:bg-blue-50/70 flex items-center justify-center transition-colors"
           >
             <CompareSessionPlusIcon className="w-[18px] h-[18px]" />

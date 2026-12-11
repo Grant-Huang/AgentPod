@@ -19,6 +19,11 @@ import crypto from 'node:crypto';
 
 interface RunScope {
   runId: string;
+  /**
+   * false = 本轮不共用工具结果：两侧各自真实执行。
+   * 注意 runId 仍然存在——它同时是"这是对照运行"的标记，写入拦截（compareGuard）靠它判断，不能因为不共用就丢掉。
+   */
+  share: boolean;
 }
 
 const scopeStorage = new AsyncLocalStorage<RunScope>();
@@ -46,9 +51,9 @@ function prune(now: number): void {
 }
 
 /** 在 runId 的作用域内执行 fn；runId 为空时原样执行（不是对照请求） */
-export function withSharedRun<T>(runId: string | undefined, fn: () => T): T {
+export function withSharedRun<T>(runId: string | undefined, fn: () => T, opts: { share?: boolean } = {}): T {
   const id = (runId || '').trim().slice(0, 120);
-  return id ? scopeStorage.run({ runId: id }, fn) : fn();
+  return id ? scopeStorage.run({ runId: id, share: opts.share !== false }, fn) : fn();
 }
 
 /** 当前是否处在对照运行中 */
@@ -84,7 +89,8 @@ export async function sharedMemo<T>(
   compute: () => Promise<T>
 ): Promise<{ value: T; shared: boolean }> {
   const scope = scopeStorage.getStore();
-  if (!scope) return { value: await compute(), shared: false };
+  // 不在对照运行里，或本轮关闭了共用：各自真实执行，不读也不写缓存
+  if (!scope || !scope.share) return { value: await compute(), shared: false };
 
   const now = Date.now();
   prune(now);
