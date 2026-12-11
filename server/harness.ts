@@ -1381,6 +1381,8 @@ export async function runHarnessSession(params: {
       text: modelResp.text,
       assistantToolCalls: modelResp.toolCalls,
       geminiRawContent: modelResp.geminiRawContent,
+      // DeepSeek 思考模式要求把推理内容随工具调用一起回传（仅留在本循环内，不外传）
+      assistantReasoning: modelResp.reasoning,
     });
 
     for (const call of modelResp.toolCalls) {

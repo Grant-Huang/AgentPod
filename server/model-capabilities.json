@@ -64,6 +64,18 @@
       "note": "reasoning_effort 与 enable_thinking 必须一起发送；模板只接受 off/low/high/xhigh，其它值会 500，因此 medium 会降级为 high。来源：部署团队实测。"
     },
     {
+      "id": "deepseek-v4",
+      "providers": ["deepseek"],
+      "match": "^deepseek-(v4|flash)",
+      "levels": {
+        "off": { "thinking": { "type": "disabled" } },
+        "low": { "thinking": { "type": "enabled" }, "reasoning_effort": "low" },
+        "high": { "thinking": { "type": "enabled" }, "reasoning_effort": "high" },
+        "max": { "thinking": { "type": "enabled" }, "reasoning_effort": "max" }
+      },
+      "note": "DeepSeek 思考模式默认开启，因此轻量档必须显式 disabled。开启思考且带工具时，必须把 assistant 消息的 reasoning_content 随 tool_calls 原样回传，否则 400（网关已处理，且只回传给 DeepSeek 自己）；medium 降级为 high。来源：https://api-docs.deepseek.com/guides/thinking_mode"
+    },
+    {
       "id": "openrouter-unified",
       "providers": ["openrouter"],
       "match": ".*",

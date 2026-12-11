@@ -1576,6 +1576,8 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
           text: resp.text,
           assistantToolCalls: resp.toolCalls,
           geminiRawContent: resp.geminiRawContent,
+          // DeepSeek 思考模式要求把推理内容随工具调用一起回传（仅留在本循环内，不外传）
+          assistantReasoning: resp.reasoning,
         } as unknown as (typeof convMessages)[0]);
 
         for (const call of resp.toolCalls) {
@@ -1710,6 +1712,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
       toolResult?: unknown;
       assistantToolCalls?: unknown[];
       geminiRawContent?: unknown;
+      assistantReasoning?: unknown;
     }> = [
       {
         role: 'user',
