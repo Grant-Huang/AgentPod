@@ -20,6 +20,7 @@ import type {
 } from '../src/shared/types.ts';
 import { localDateInfo } from './clock.ts';
 import { deepMerge, resolveThinking } from './thinking.ts';
+import { sharedMemo, stableKey } from './sharedResults.ts';
 import {
   rankResults,
   type RawTavilyResult,
@@ -427,6 +428,28 @@ async function callTavily(
     }
   }
   throw new Error('Tavily 搜索接口暂不可用，请稍后重试。');
+}
+
+/**
+ * 联网检索的"对照共用"版本：同一轮 A/B 里两侧用相同输入检索时只真正调用一次 Tavily。
+ * 键里包含影响结果的全部输入：检索词、检索选项、已知来源（决定 [n] 编号的起点）、摘要所用模型。
+ * 已知来源不同（两侧之前的检索历史不同）时不会误共用，否则第二侧的引用编号会错。
+ */
+export async function runSharedTavilyWebSearch(
+  query: string,
+  summaryEndpoint: ModelEndpointConfig,
+  options: WebSearchOptions = {}
+): Promise<TavilySearchResult & { shared: boolean }> {
+  const { knownSources, ...rest } = options;
+  const key = stableKey({
+    query,
+    options: rest,
+    known: (knownSources || []).map((s) => s.url),
+    summaryModel: options.summarize === false ? null : `${summaryEndpoint.provider}/${summaryEndpoint.modelId}`,
+  });
+  const { value, shared } = await sharedMemo('web_search', key, () => runTavilyWebSearch(query, summaryEndpoint, options));
+  // 复用时不重复计入摘要用量：这部分成本属于真正执行的那一侧
+  return shared ? { ...value, usage: undefined, shared } : { ...value, shared };
 }
 
 export async function runTavilyWebSearch(

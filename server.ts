@@ -26,6 +26,7 @@ import {
 import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
 import { judgeAbPair } from './server/judge.ts';
+import { withSharedRun } from './server/sharedResults.ts';
 import {
   confirmGlossaryEntry,
   createCustomer,
@@ -1073,27 +1074,31 @@ async function startServer() {
     const clientAbort = new AbortController();
     res.on('close', () => clientAbort.abort());
 
+    // A/B 对照：前端给同一轮的两侧传同一个 compareRunId，两侧对同一工具的相同请求只真正执行一次
+    const compareRunId = typeof req.body?.compareRunId === 'string' ? req.body.compareRunId : undefined;
     try {
-      if (process.env.AGENTPOD_DIRECT_FIRST === '0') {
-        // 紧急回退开关：绕过 Direct-first，沿用原单体 harness
-        await runHarnessSession({ workbookId, docIds, prompt, history, settings, contextConfig, emit });
-      } else {
-        const conversationId = String(req.body?.conversationId || `conv_${Date.now().toString(36)}`);
-        const messageId = String(req.body?.messageId || `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
-        await handleUserMessage({
-          conversationId,
-          messageId,
-          prompt,
-          history,
-          settings,
-          workbookId,
-          docIds,
-          contextConfig,
-          detach: req.body?.detach === true,
-          emit,
-          clientSignal: clientAbort.signal,
-        });
-      }
+      await withSharedRun(compareRunId, async () => {
+        if (process.env.AGENTPOD_DIRECT_FIRST === '0') {
+          // 紧急回退开关：绕过 Direct-first，沿用原单体 harness
+          await runHarnessSession({ workbookId, docIds, prompt, history, settings, contextConfig, emit });
+        } else {
+          const conversationId = String(req.body?.conversationId || `conv_${Date.now().toString(36)}`);
+          const messageId = String(req.body?.messageId || `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+          await handleUserMessage({
+            conversationId,
+            messageId,
+            prompt,
+            history,
+            settings,
+            workbookId,
+            docIds,
+            contextConfig,
+            detach: req.body?.detach === true,
+            emit,
+            clientSignal: clientAbort.signal,
+          });
+        }
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : '流式会话执行出错';
       emit({ type: 'error', message });

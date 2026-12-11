@@ -22,7 +22,7 @@ import { getDagScript, MAX_MAP_ITEMS, type DagItem } from './dagScripts.ts';
 import { runMeetingMinutes } from './meeting/pipeline.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { executeReadOnlySql } from './excelToSql.ts';
-import { invokeGatewayModel, runTavilyWebSearch } from './gateway.ts';
+import { invokeGatewayModel, runSharedTavilyWebSearch } from './gateway.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import {
   dedupeTriggers,
@@ -1585,7 +1585,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
             //  - knownSources：整个 DAG 内 [n] 编号唯一且一致，否则多次检索的编号都从 1 开始，
             //    研究员/核验员/成稿看到的 [1] 会指向不同来源，引用串号；
             //  - 同时按检索词与用户原话推断 topic / time_range，模型显式参数优先。
-            const searchRes = await runTavilyWebSearch(q, settings.lightweight, {
+            const searchRes = await runSharedTavilyWebSearch(q, settings.lightweight, {
               ...inferSearchOptions(`${q} ${prompt}`, call.args),
               knownSources: collectedSources,
             });
