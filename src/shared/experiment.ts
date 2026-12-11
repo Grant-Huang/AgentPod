@@ -204,10 +204,22 @@ export const EXPERIMENT_VARIABLES: ReadonlyArray<{ id: ExperimentVariable; label
 ];
 
 /** 一次实验的配置草稿：选了哪个变量，以及 A、B 两侧在该变量上的取值 */
+/** 配置区的运行方式选项（两项默认都关：同时运行、工具结果共用） */
+export interface RunOptions {
+  /** 串行运行：A、B 依次跑，先后随机并记录 */
+  serial: boolean;
+  /** 关闭工具结果共用：两侧各自真实执行联网检索等步骤。true 表示「共用」（默认） */
+  shareToolResults: boolean;
+}
+
+export const DEFAULT_RUN_OPTIONS: RunOptions = { serial: false, shareToolResults: true };
+
 export interface ExperimentDraft {
   variable: ExperimentVariable;
   a: CompareVariantValue;
   b: CompareVariantValue;
+  /** 运行方式；缺省按 DEFAULT_RUN_OPTIONS */
+  run?: RunOptions;
 }
 
 /** 该变量下"保持全局设置"的取值：A、B 的初始值都取它，用户再改其中一侧或两侧 */
@@ -228,8 +240,8 @@ export function defaultVariantValue(variable: ExperimentVariable, base: GatewayS
   }
 }
 
-export function makeDraft(variable: ExperimentVariable, base: GatewaySettings): ExperimentDraft {
-  return { variable, a: defaultVariantValue(variable, base), b: defaultVariantValue(variable, base) };
+export function makeDraft(variable: ExperimentVariable, base: GatewaySettings, run?: RunOptions): ExperimentDraft {
+  return { variable, a: defaultVariantValue(variable, base), b: defaultVariantValue(variable, base), ...(run ? { run } : {}) };
 }
 
 /** 草稿 + 当前全局设置 = 可运行的实验配置（base 取运行时的全局设置，作为这次实验的快照） */
