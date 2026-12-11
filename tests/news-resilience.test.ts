@@ -216,7 +216,13 @@ describe('Groq qwen3.8 的思考参数（经 model-capabilities.json）', () => 
     const { resolveThinking } = await import('../server/thinking.ts');
     assert.deepEqual(resolveThinking({ provider: 'groq', modelId: 'qwen/qwen3.8-27b' }, 'lightweight').patch, { reasoning_effort: 'none' });
     assert.deepEqual(resolveThinking({ provider: 'groq', modelId: 'qwen/qwen3.8-27b' }, 'escalation').patch, { reasoning_effort: 'high' });
-    // gpt-oss 不支持 none，且未收录：不能发送任何会被 400 拒绝的值
-    assert.equal(resolveThinking({ provider: 'groq', modelId: 'openai/gpt-oss-20b' }, 'lightweight').patch, undefined);
+    // gpt-oss 不支持 none（真实请求实测：none/minimal 返回 400，只接受 low/medium/high）。
+    // 它不能关闭推理，所以轻量档的 off 降级为 low，绝不发送 none；推理 token 计入输出额度，限额紧时必须用 low
+    const ossLight = resolveThinking({ provider: 'groq', modelId: 'openai/gpt-oss-20b' }, 'lightweight').patch as { reasoning_effort?: string };
+    assert.deepEqual(ossLight, { reasoning_effort: 'low' });
+    assert.notEqual(ossLight.reasoning_effort, 'none');
+    assert.deepEqual(resolveThinking({ provider: 'groq', modelId: 'openai/gpt-oss-120b' }, 'escalation').patch, { reasoning_effort: 'high' });
+    // 其他未收录的 Groq 模型仍然不发送任何值
+    assert.equal(resolveThinking({ provider: 'groq', modelId: 'llama-unknown-model' }, 'lightweight').patch, undefined);
   });
 });

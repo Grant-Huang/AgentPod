@@ -19,6 +19,17 @@
       "note": "该系列不支持 MINIMAL/关闭，选择“关闭”时按最低档 LOW 发送。"
     },
     {
+      "id": "groq-gpt-oss",
+      "providers": ["groq"],
+      "match": "^openai/gpt-oss",
+      "levels": {
+        "low": { "reasoning_effort": "low" },
+        "medium": { "reasoning_effort": "medium" },
+        "high": { "reasoning_effort": "high" }
+      },
+      "note": "Groq gpt-oss 不能关闭推理：reasoning_effort 只接受 low/medium/high，none/minimal 会被 400 拒绝，因此 off 降级为 low。推理 token 计入输出额度，限额紧时务必用 low。来源：真实请求实测（none/minimal 返回 400，low 的推理 token 明显少于 medium）。"
+    },
+    {
       "id": "groq-qwen3.8",
       "providers": ["groq"],
       "match": "^qwen/qwen3\\.8",
