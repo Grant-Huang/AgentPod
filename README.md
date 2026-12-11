@@ -13,6 +13,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 - **Thinking 强度分离**：轻量小模型固定配置 `minimal/low` thinking 以换取低延迟与低 Token 消耗；强推理升级档启用 `high` thinking 处理复杂逻辑、红蓝批判与统稿。
 - **确定性熔断升级**：当 `run_sql` 连续报错达到 `sqlErrorThreshold`、单轮工具步数耗尽 `maxSteps` 或小模型端点异常时，自动将上下文摘要与错误轨迹平滑交接给强推理层兜底。
 - **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、OpenRouter、**智谱 GLM（大陆版）、DeepSeek、MiniMax（大陆版）**、本地模型（Ollama / vLLM / LM Studio）及自定义端点。
+- **Thinking 强度可配置**：统一等级 off/low/medium/high/max，轻量档默认关闭、重推理档默认 high；各模型的实际请求参数由 `server/model-capabilities.json` 声明（可用 `.agentpod_model_overrides.json` 覆盖），不支持的等级自动就近降级，未收录的模型不下发任何思考参数。
 - **本地模型分档地址**：轻量档与升级档可指向不同端口（`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL`，未设置时回退 `LOCAL_LLM_BASE_URL`）。
 - **OpenAI 兼容端点兼容性处理**：发送工具定义前将 Gemini 风格的大写 schema `type`（如 `OBJECT`）规范化为标准小写；本地 provider 不再把 Base URL 当作 API Key，仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization`；MiniMax 的 `<think>` 推理内容被分离/剥离。
 
@@ -27,8 +28,8 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 
 ### 4. Tavily 联网检索与小模型摘要 (`server/gateway.ts`)
 - `web_search` 接入 Tavily Search API 获取实时新闻与公开网页正文，随后由系统配置的轻量小模型提炼带 `[1]`、`[2]` 编号与可点击外链的结构化简报。
-- **时效控制**：`web_search` 支持 `topic`（`general` / `news`）与 `time_range`（`day` / `week` / `month` / `year`）。模型未显式传参时，按用户原始问题推断——新闻类问题默认 `news`（含"今日"为近 1 天，否则近 1 周）；文档、API、百科类问题**不加时间过滤**（`time_range` 按发布日期过滤，会丢掉发布日期较旧的官方文档）。命中过少时自动放宽一次并在轨迹中如实标注。
-- **新闻链路省调用**：新闻工作流直接把带 `[n]` 编号、链接和发布日期的原始片段交给回答步骤，一次完成筛选、摘要与引用，不再单独跑一次摘要模型；DAG 研究员等其他调用方仍使用"检索 + 轻量摘要"。
+- **时效控制**：`web_search` 支持 `topic`（`general` / `news` / `finance`）、`time_range`（`day` / `week` / `month` / `year`）与域名限定。模型未显式传参时，按检索词与用户原话推断（"今日"→近 1 天等）；**文档、手册、论文类问题不自动加时间过滤**——`time_range` 按发布日期过滤，会丢掉发布日期较旧的官方文档。带时间窗口无结果时自动放宽一次并在轨迹中如实标注。
+- **新闻链路省调用**：新闻工作流直接把带 `[n]` 编号、站点与发布时间的原始片段交给回答步骤，一次完成筛选、摘要与引用，不再单独跑一次摘要模型；DAG 研究员、技能导入等其他调用方仍使用"检索 + 轻量摘要"。
 - **运行时日期**：系统提示会注入服务端当前日期（时区取 `AGENTPOD_TIMEZONE`，缺省为服务器本地时区），避免模型凭印象编造年月。
 - **限流与回退**：OpenAI 兼容通道遇到 429 时按 `Retry-After`（或错误正文里的 "try again in …"）原地等待并重试，等待超过 20 秒才升级强模型；若升级模型本身不可用（如已下线返回 404），回退到轻量模型完成本轮回答。
 
@@ -198,6 +199,7 @@ npm run start    # 生产模式运行 server.ts
 - `.agentpod_dags.json`：自定义 DAG 与对内置 DAG 的覆盖/启用状态
 - `.sheetflow_custom_skills.json`：自定义技能、`skills.sh` 导入技能与内置技能启用/覆盖状态
 - `.agentpod_custom_tools.json`：内置工具的启用状态、名称/描述/测试提示覆盖层
+- `.agentpod_model_overrides.json`：（可选）模型 thinking 能力声明的本地覆盖
 - `.agentpod_tasks.json`：Direct-first 后台任务记录（重启后未完成任务标记为中断，可重试）
 
 ---

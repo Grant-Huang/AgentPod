@@ -155,7 +155,7 @@ export function CompareConfigModal({
                 </span>
               </div>
               <span className="text-[11px] font-medium text-blue-700 bg-blue-50 border border-blue-200 rounded px-2 py-0.5">
-                Thinking 策略直接沿用 A（轻量 Minimal/Low · 强推理 High）
+                思考强度默认同系统策略（轻量关闭 · 重推理 High），可在下方分别调整
               </span>
             </div>
 
@@ -180,7 +180,7 @@ export function CompareConfigModal({
             <div className="flex items-center gap-2 min-w-0">
               <Info className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.5} />
               <span>
-                组合 B 自动继承组合 A 的 Thinking 模式与熔断阈值（最大 {modelA.maxSteps} 步 · SQL 阈值 {modelA.sqlErrorThreshold} 次）。
+                组合 B 自动继承组合 A 的熔断阈值（最大 {modelA.maxSteps} 步 · SQL 阈值 {modelA.sqlErrorThreshold} 次）。
               </span>
             </div>
             <button
@@ -212,7 +212,7 @@ export function CompareConfigModal({
           {/* Model B Tier Editors */}
           <TierEditor
             title="组合 B · 一、轻量小模型层（对比 Fast Tier）"
-            subtitle="承担组合 B 的意图路由、常规问答、SQL 生成与搜索摘要，Thinking 沿用 A 设置。"
+            subtitle="承担组合 B 的意图路由、常规问答、SQL 生成与搜索摘要。"
             tierKind="small"
             value={modelB.lightweight}
             providers={providers}
@@ -222,7 +222,7 @@ export function CompareConfigModal({
 
           <TierEditor
             title="组合 B · 二、强推理大模型层（对比 Escalation Tier）"
-            subtitle="当组合 B 轻量模型触发熔断或升级条件时接管任务，Thinking 沿用 A 设置。"
+            subtitle="当组合 B 轻量模型触发熔断或升级条件时接管任务。"
             tierKind="large"
             value={modelB.escalation}
             providers={providers}

@@ -9,11 +9,18 @@ export type ProviderId =
   | 'local'
   | 'custom';
 
+/** 统一的思考强度；各模型支持的子集与实际请求写法由 server/model-capabilities.json 声明 */
+export type ThinkingEffort = 'off' | 'low' | 'medium' | 'high' | 'max';
+/** 'default' = 按档位默认（轻量关闭 / 重推理 high），并受模型能力约束 */
+export type ThinkingSetting = 'default' | ThinkingEffort;
+
 export interface ModelEndpointConfig {
   provider: ProviderId;
   modelId: string;
   baseUrl?: string;
   label?: string;
+  /** 思考强度；缺省等同 'default' */
+  thinking?: ThinkingSetting;
 }
 
 export interface GatewaySettings {
@@ -421,6 +428,14 @@ export interface GeneratedArtifact {
 export interface GroundSource {
   title: string;
   url: string;
+  /** 回答中 [n] 引用对应的全局编号（同一次回答内多次检索连续且唯一） */
+  index?: number;
+  /** 来源站点域名（不含 www.） */
+  domain?: string;
+  /** 发布日期（Tavily 在新闻主题下返回；原样保留，格式由来源决定） */
+  publishedDate?: string;
+  /** Tavily 相关度分数（0–1） */
+  score?: number;
 }
 
 // ───────────────────────── Direct-first 三级执行架构 ─────────────────────────
@@ -699,6 +714,8 @@ export interface ChatTraceItem {
   kind: 'route' | 'model' | 'sql' | 'search' | 'artifact' | 'skill' | 'dag' | 'memory' | 'soul' | 'escalation';
   label: string;
   status?: 'running' | 'done' | 'error';
+  /** 开始执行的时间戳（ms），用于“进行中”显示动态耗时 */
+  startedAt?: number;
   modelId?: string;
   detail?: string;
   sql?: string;
@@ -719,6 +736,8 @@ export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
   createdAt: string;
+  /** 用户中途点了“停止” */
+  stopped?: boolean;
   attachments?: ChatAttachmentChip[];
   intent?: IntentKind;
   matchedSkills?: string[];

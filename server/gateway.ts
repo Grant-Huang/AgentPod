@@ -18,16 +18,21 @@ import type {
   SkillToolId,
   TokenUsage,
 } from '../src/shared/types.ts';
-import { describeToday } from './clock.ts';
+import { localDateInfo } from './clock.ts';
+import { deepMerge, resolveThinking } from './thinking.ts';
 import {
-  describeSearchOptions,
-  MIN_USEFUL_RESULTS,
-  relaxSearchOptions,
-  type SearchOptions,
-} from './searchPolicy.ts';
+  rankResults,
+  type RawTavilyResult,
+  type SearchTimeRange,
+  type SearchTopic,
+  type WebSearchOptions,
+} from './search.ts';
 
 const GEMINI_PLACEHOLDERS = new Set(['', 'MY_GEMINI_API_KEY', 'your_api_key_here']);
-const RUNTIME_KEYS_FILE = path.resolve(process.cwd(), '.agentpod_runtime_keys.json');
+/** 运行时密钥文件路径；可用 AGENTPOD_RUNTIME_KEYS_FILE 覆盖（测试隔离用），每次调用时读取 */
+function runtimeKeysFile(): string {
+  return process.env.AGENTPOD_RUNTIME_KEYS_FILE || path.resolve(process.cwd(), '.agentpod_runtime_keys.json');
+}
 const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
   'TAVILY_API_KEY',
   'GROQ_API_KEY',
@@ -40,8 +45,9 @@ const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
 
 function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
   try {
-    if (!fs.existsSync(RUNTIME_KEYS_FILE)) return {};
-    const parsed = JSON.parse(fs.readFileSync(RUNTIME_KEYS_FILE, 'utf8'));
+    const file = runtimeKeysFile();
+    if (!fs.existsSync(file)) return {};
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
@@ -50,7 +56,7 @@ function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
 
 function saveRuntimeKeys(keys: Partial<Record<RuntimeKeyId, string>>) {
   try {
-    fs.writeFileSync(RUNTIME_KEYS_FILE, JSON.stringify(keys, null, 2), 'utf8');
+    fs.writeFileSync(runtimeKeysFile(), JSON.stringify(keys, null, 2), 'utf8');
   } catch {
     // Ignore fs errors in read-only env
   }
@@ -231,13 +237,12 @@ export const PROVIDER_CATALOG: Record<
   },
   groq: {
     label: 'Groq Cloud (高速推理)',
-    description: '超低延迟 LPU 推理，适合 8B 小模型快速工具路由与 70B 升级兜底。',
+    description: '超低延迟 LPU 推理，适合 gpt-oss-20b 等小模型快速路由与 gpt-oss-120b 升级兜底。',
     envVarName: 'GROQ_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://api.groq.com/openai/v1',
-    // 注意：llama-3.1-8b-instant / llama-3.3-70b-versatile 已于 2026-08-16、qwen/qwen3-32b 已于 2026-07-17
-    // 停服（https://console.groq.com/docs/deprecations），继续使用会返回 404 model_not_found。
-    suggestedSmallModels: ['qwen/qwen3.8-27b', 'openai/gpt-oss-20b'],
+    // 列表第一项是切换服务商时的默认模型
+    suggestedSmallModels: ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b'],
     suggestedLargeModels: ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b'],
   },
   nvidia: {
@@ -246,8 +251,8 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'NVIDIA_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://integrate.api.nvidia.com/v1',
-    suggestedSmallModels: ['meta/llama-3.1-8b-instruct', 'qwen/qwen2.5-7b-instruct'],
-    suggestedLargeModels: ['meta/llama-3.3-70b-instruct', 'deepseek-ai/deepseek-r1'],
+    suggestedSmallModels: ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano'],
+    suggestedLargeModels: ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b'],
   },
   openrouter: {
     label: 'OpenRouter 聚合网关',
@@ -351,75 +356,72 @@ export function isTavilyConfigured(): boolean {
   return Boolean(resolveKeyValue('TAVILY_API_KEY').value);
 }
 
-/** Tavily 单条结果（只列出本项目用到的字段）。 */
-interface TavilyResultItem {
-  title?: string;
-  url?: string;
-  content?: string;
-  score?: number;
-  /** topic=news 时 Tavily 会附带发布日期（文档：include_published_date 在 news 下自动开启） */
-  published_date?: string;
+/** 一次检索的结构化结果：摘要 + 带编号/域名/发布日期的来源 + 实际使用的检索参数 */
+export interface TavilySearchResult {
+  summary: string;
+  sources: GroundSource[];
+  usage?: TokenUsage;
+  meta: {
+    topic: SearchTopic;
+    timeRange?: SearchTimeRange;
+    /** 带时间窗口无结果时，已自动放宽时间限制重搜一次 */
+    relaxed: boolean;
+    resultCount: number;
+    duplicatesDropped: number;
+  };
 }
 
-/** 调用一次 Tavily Search；任何 HTTP 错误都抛出带状态码的 Error。 */
-async function callTavilySearch(
+/** Tavily 接口地址，可用 TAVILY_BASE_URL 覆盖（代理/测试用） */
+function tavilyBaseUrl(): string {
+  return (process.env.TAVILY_BASE_URL || 'https://api.tavily.com').replace(/\/+$/, '');
+}
+
+/**
+ * 调用 Tavily Search。鉴权使用官方文档的 Bearer 头；
+ * 429 与 5xx 重试一次（尊重 Retry-After，最多等 3 秒）；401/432/433 给出可操作的中文提示。
+ * 参数含义见 https://docs.tavily.com/documentation/api-reference/endpoint/search
+ */
+async function callTavily(
   apiKey: string,
-  query: string,
-  opts: SearchOptions
-): Promise<TavilyResultItem[]> {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
-  try {
-    const body: Record<string, unknown> = {
-      api_key: apiKey,
-      query,
-      search_depth: 'basic',
-      max_results: 6,
-      include_answer: false,
-      include_raw_content: false,
-    };
-    // 仅在确有需要时才带 topic / time_range：time_range 按发布日期过滤，会丢掉发布日期很旧的文档类页面
-    if (opts.topic === 'news') body.topic = 'news';
-    if (opts.timeRange) body.time_range = opts.timeRange;
+  body: Record<string, unknown>
+): Promise<{ results?: RawTavilyResult[] }> {
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 15_000);
+    try {
+      const res = await fetch(`${tavilyBaseUrl()}/search`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${apiKey}` },
+        signal: controller.signal,
+        body: JSON.stringify(body),
+      });
+      if (res.ok) return (await res.json()) as { results?: RawTavilyResult[] };
 
-    const res = await fetch('https://api.tavily.com/search', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: controller.signal,
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
+      if (attempt === 0 && (res.status === 429 || res.status >= 500)) {
+        const wait = Math.min(Number(res.headers.get('retry-after')) || 1, 3);
+        await new Promise((r) => setTimeout(r, wait * 1000));
+        continue;
+      }
       const errText = await res.text().catch(() => '');
+      if (res.status === 401) {
+        throw new Error('Tavily 拒绝了密钥（401）：请在「设置 → 密钥与连接」检查 TAVILY_API_KEY 是否正确。');
+      }
+      if (res.status === 432 || res.status === 433) {
+        throw new Error(`Tavily 额度已用尽或超出套餐限制（${res.status}）：请检查账户用量。`);
+      }
       throw new Error(`Tavily 搜索接口返回错误 (${res.status}): ${errText.slice(0, 200)}`);
+    } finally {
+      clearTimeout(timer);
     }
-    const data = (await res.json()) as { results?: TavilyResultItem[] };
-    return Array.isArray(data.results) ? data.results : [];
-  } finally {
-    clearTimeout(timer);
   }
-}
-
-export interface TavilySearchOptions extends SearchOptions {
-  /**
-   * 是否用轻量模型把检索片段先摘要一遍（默认 true，保持 DAG/技能导入等旧调用方的行为）。
-   * 新闻对话链路传 false：直接把带编号的原始片段交给后续回答步骤，省掉一次独立的模型调用。
-   */
-  summarize?: boolean;
+  throw new Error('Tavily 搜索接口暂不可用，请稍后重试。');
 }
 
 export async function runTavilyWebSearch(
   query: string,
   summaryEndpoint: ModelEndpointConfig,
-  options: TavilySearchOptions = {}
-): Promise<{
-  summary: string;
-  sources: GroundSource[];
-  usage?: TokenUsage;
-  /** 实际生效的检索选项（若发生放宽，则是放宽后的） */
-  appliedOptions: SearchOptions;
-  /** 过滤过严、已自动放宽重查时的说明；未放宽时为 undefined */
-  relaxedNote?: string;
-}> {
+  options: WebSearchOptions = {}
+): Promise<TavilySearchResult> {
   const tavilyKey = resolveKeyValue('TAVILY_API_KEY').value;
   if (!tavilyKey) {
     throw new Error(
@@ -427,88 +429,93 @@ export async function runTavilyWebSearch(
     );
   }
 
-  const { summarize = true, ...searchOpts } = options;
-  let applied: SearchOptions = { topic: searchOpts.topic, timeRange: searchOpts.timeRange };
-  let rawResults = await callTavilySearch(tavilyKey, query, applied);
-  let relaxedNote: string | undefined;
+  const topic: SearchTopic = options.topic ?? 'general';
+  const maxResults = Math.min(Math.max(options.maxResults ?? 8, 1), 10);
+  const baseBody: Record<string, unknown> = {
+    query,
+    topic,
+    search_depth: 'basic', // 1 credit；advanced 为 2 credits
+    // 多取一些再按相关度去重/截断，减少重复来源占位
+    max_results: Math.min(maxResults + 4, 20),
+    include_answer: false,
+    include_raw_content: false,
+    ...(options.includeDomains?.length ? { include_domains: options.includeDomains } : {}),
+    ...(options.excludeDomains?.length ? { exclude_domains: options.excludeDomains } : {}),
+  };
 
-  // 带过滤的查询结果太少（例如"今天"确实没几篇）：放宽一次再查，并如实告知
-  if (rawResults.length < MIN_USEFUL_RESULTS) {
-    const relaxed = relaxSearchOptions(applied);
-    if (relaxed) {
-      const retried = await callTavilySearch(tavilyKey, query, relaxed);
-      if (retried.length > rawResults.length) {
-        relaxedNote = `原条件（${describeSearchOptions(applied)}）仅命中 ${rawResults.length} 条，已放宽为「${describeSearchOptions(relaxed)}」重新检索`;
-        applied = relaxed;
-        rawResults = retried;
-      }
-    }
+  let timeRange = options.timeRange;
+  let relaxed = false;
+  let data = await callTavily(tavilyKey, { ...baseBody, ...(timeRange ? { time_range: timeRange } : {}) });
+  // 时间窗口过窄导致零结果：放宽时间限制再搜一次，并在元信息里如实标记
+  if (timeRange && (!data.results || data.results.length === 0)) {
+    data = await callTavily(tavilyKey, baseBody);
+    relaxed = true;
+    timeRange = undefined;
   }
 
-  const seenUrls = new Set<string>();
-  const sources: GroundSource[] = [];
-  const snippetBlocks: string[] = [];
+  const { ranked, duplicates } = rankResults(
+    Array.isArray(data.results) ? data.results : [],
+    maxResults,
+    options.knownSources
+  );
+  const meta = { topic, timeRange, relaxed, resultCount: ranked.length, duplicatesDropped: duplicates };
 
-  rawResults.forEach((item, idx) => {
-    const url = (item.url || '').trim();
-    const title = (item.title || url || `来源 ${idx + 1}`).trim();
-    const snippet = (item.content || '').trim().slice(0, 700);
-    if (url && !seenUrls.has(url)) {
-      seenUrls.add(url);
-      sources.push({ title, url });
-    }
-    if (snippet || title) {
-      const dateLine = item.published_date ? `\n发布日期: ${item.published_date}` : '';
-      snippetBlocks.push(`[${idx + 1}] ${title}\n链接: ${url}${dateLine}\n摘要片段: ${snippet}`);
-    }
-  });
-
-  if (snippetBlocks.length === 0) {
+  if (ranked.length === 0) {
     return {
-      summary: 'Tavily 联网检索未返回有效结果，建议更换更具体的中英文关键词。',
+      summary: 'Tavily 联网检索未返回有效结果，建议更换更具体的中英文关键词或放宽限定条件。',
       sources: [],
-      appliedOptions: applied,
-      relaxedNote,
+      meta,
     };
   }
 
-  // 不做独立摘要：直接返回带编号的原始片段，由后续回答步骤一次完成筛选、摘要与引用
-  if (!summarize) {
-    return {
-      summary: snippetBlocks.join('\n\n'),
-      sources: sources.slice(0, 6),
-      appliedOptions: applied,
-      relaxedNote,
-    };
+  const snippetBlocks = ranked.map(({ source, snippet }) =>
+    [
+      `[${source.index}] ${source.title}`,
+      `站点: ${source.domain || '未知'}${source.publishedDate ? ` · 发布时间: ${source.publishedDate}` : ' · 发布时间: 未提供'}`,
+      `链接: ${source.url}`,
+      `摘要片段: ${snippet}`,
+    ].join('\n')
+  );
+
+  // 新闻对话链路可跳过独立摘要：带 [n] 编号、站点、发布时间和链接的原始片段直接交给回答步骤，
+  // 由它一次完成筛选、摘要与引用（少一次模型调用；引用/冲突/单一来源等规则由新闻技能指令约束）
+  if (options.summarize === false) {
+    return { summary: snippetBlocks.join('\n\n'), sources: ranked.map((r) => r.source), meta };
   }
 
-  // Summarize Tavily snippets using the system-configured lightweight model (never hardcoded)
+  // 用系统配置的轻量模型做带编号的溯源摘要（不硬编码模型）
+  const today = localDateInfo().isoDate; // 按服务器时区取日期（UTC 在东八区凌晨会差一天）
   const summaryResp = await invokeGatewayModel({
     endpoint: summaryEndpoint,
     tier: 'lightweight',
-    systemInstruction:
-      `你是联网检索摘要助手。${describeToday()}请严格基于提供的 Tavily 搜索片段，用精炼、客观、条理清晰的中文汇总关键事实、时间线与核心数据，并在要点后标注来源编号（如 [1]）。片段带有发布日期时请保留日期。禁止编造未出现的信息。`,
+    systemInstruction: [
+      `你是联网检索摘要助手。今天是 ${today}。严格基于提供的检索片段，用精炼、客观的中文汇总。`,
+      '规则：',
+      '1. 每条要点末尾标注来源编号，如 [1] 或 [2][5]；编号必须取自片段前的 [n]，不得自造。',
+      '2. 有发布时间的事件写明日期；发布时间未提供的不要猜测日期。若结果明显早于用户要求的时间范围，要指出。',
+      '3. 不同来源说法冲突时，并列写出各自说法和编号，不要自行取舍。',
+      '4. 只有单一来源支持的重要结论，标注“（单一来源）”。',
+      '5. 片段里没有的信息一律不写；信息不足时直说“检索结果不足以确认”。',
+    ].join('\n'),
     messages: [
       {
         role: 'user',
-        text: `检索主题：${query}\n\nTavily 检索原始结果：\n${snippetBlocks.join('\n\n')}`,
+        text: `检索主题：${query}\n\n检索原始结果：\n${snippetBlocks.join('\n\n')}`,
       },
     ],
     allowTools: false,
-    // 摘要是短输出；设上限避免占满按分钟计的输出限额，并关闭不必要的推理
-    maxOutputTokens: 1024,
-    reasoningEffort: 'none',
+    // 摘要是短输出：设上限避免占满按分钟计的输出限额；余量给足以容纳部分模型的推理 token，超限时下方有兜底
+    maxOutputTokens: 2048,
   });
 
   return {
     summary:
       summaryResp.text?.trim() ||
-      snippetBlocks.map((b) => b.split('\n')[0]).join('\n') ||
+      ranked.map(({ source }) => `[${source.index}] ${source.title}`).join('\n') ||
       '已完成 Tavily 联网搜索。',
-    sources: sources.slice(0, 6),
+    sources: ranked.map((r) => r.source),
     usage: summaryResp.usage,
-    appliedOptions: applied,
-    relaxedNote,
+    meta,
   };
 }
 
@@ -627,25 +634,26 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
 export const WEB_SEARCH_DECLARATION: FunctionDeclaration = {
   name: 'web_search',
   description:
-    'Search live web for news, updates, and verifiable source URLs. ' +
-    'For time-sensitive questions put the concrete year and month (from the current date in the system prompt) in the query. ' +
-    'Set topic="news" and time_range only for news / recent-event questions; for documentation, API references, papers or ' +
-    'evergreen facts leave both unset, because time_range filters by publish date and drops old but still-valid pages.',
+    'Search the live web for news, updates and verifiable source URLs. Results are numbered [n]; cite them as [n] in the answer. Write a specific query (entity + event + time words), and call again with a different query if the first result is thin or to cross-check.',
   parameters: {
     type: Type.OBJECT,
     properties: {
-      query: { type: Type.STRING },
+      query: { type: Type.STRING, description: 'Specific search query; Chinese or English.' },
       purpose: { type: Type.STRING },
       topic: {
         type: Type.STRING,
-        enum: ['general', 'news'],
-        description: 'news = recent events and press coverage; general (default) = everything else.',
+        description: "'news' for recent events, 'finance' for markets/earnings, 'general' otherwise. Omit to auto-detect.",
       },
       time_range: {
         type: Type.STRING,
-        enum: ['day', 'week', 'month', 'year'],
-        description: 'Only keep results published within this window. Omit for no date filter.',
+        description: "Restrict recency: 'day' | 'week' | 'month' | 'year'. Omit for no limit unless the user asked for recency. Do NOT set it for documentation, API references, papers or evergreen facts: it filters by publish date and drops old but still-valid pages.",
       },
+      include_domains: {
+        type: Type.ARRAY,
+        items: { type: Type.STRING },
+        description: 'Only search these domains, e.g. official sites or authoritative outlets.',
+      },
+      exclude_domains: { type: Type.ARRAY, items: { type: Type.STRING } },
     },
     required: ['query'],
   },
@@ -1025,7 +1033,7 @@ export const MAX_RATE_LIMIT_WAIT_MS = 20_000;
 /** 同一请求遇到 429 最多原地重试的次数。 */
 export const MAX_RATE_LIMIT_RETRIES = 2;
 
-/** OpenAI 兼容通道的 HTTP 错误：携带状态码与建议等待时间，供上层判断是否值得重试/升级。 */
+/** OpenAI 兼容通道的 HTTP 错误：携带状态码与建议等待时间，供上层判断是否值得重试/升级/回退。 */
 export class GatewayHttpError extends Error {
   readonly status: number;
   readonly retryAfterMs?: number;
@@ -1084,15 +1092,21 @@ function extractErrorCode(bodyText: string): string | undefined {
   }
 }
 
-/**
- * 仅 Groq 的 qwen3 系列支持 reasoning_effort="none"；
- * 其他模型收到不支持的取值会被直接 400 拒绝（https://console.groq.com/docs/api-reference），所以必须按模型限定后才发送。
- */
-export function supportsReasoningNone(endpoint: ModelEndpointConfig): boolean {
-  return endpoint.provider === 'groq' && /^qwen\/qwen3/i.test(endpoint.modelId);
+/** 可被取消信号打断的等待：用户点"停止"时立刻结束，而不是睡满 Retry-After。 */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) return reject(signal.reason ?? new Error('已取消'));
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(signal?.reason ?? new Error('已取消'));
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
 }
-
-const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 
 export async function invokeGatewayModel(params: {
   endpoint: ModelEndpointConfig;
@@ -1102,15 +1116,16 @@ export async function invokeGatewayModel(params: {
   allowTools?: boolean;
   enabledTools?: SkillToolId[];
   jsonMode?: boolean;
+  /** 取消信号：中止进行中的模型请求（用户点“停止”时不再白白消耗 Token） */
+  signal?: AbortSignal;
   /**
    * 单次输出 token 上限（仅 OpenAI 兼容通道生效）。用于路由、摘要这类短输出步骤，
    * 避免撞到按分钟计的输出限额（如 Groq 的 OTPM）。Gemini 的 thinking 也计入该上限，容易截断，故不设置。
-   * 注意：对会产生推理 token 的模型，上限过小可能导致正文为空，调用方需给足余量并有兜底。
+   * 注意：会产生推理 token 的模型，上限过小可能让正文为空，调用方需给足余量并有兜底。
    */
   maxOutputTokens?: number;
-  /** 请求关闭推理（仅在 supportsReasoningNone 的模型上才会真正发送）。 */
-  reasoningEffort?: 'none';
 }): Promise<GatewayTurnResponse> {
+  const signal = params.signal;
   const {
     endpoint,
     tier,
@@ -1119,15 +1134,12 @@ export async function invokeGatewayModel(params: {
     allowTools = true,
     enabledTools = ['run_sql', 'emit_report_ui', 'web_search', 'create_artifact', 'install_skill'],
     jsonMode = false,
-    maxOutputTokens,
-    reasoningEffort,
   } = params;
 
   if (endpoint.provider === 'gemini') {
     const ai = getGeminiClient();
     const isThinkingCapable =
       endpoint.modelId.startsWith('gemini-3') || endpoint.modelId.startsWith('gemini-4');
-    const isLite = endpoint.modelId.includes('lite');
 
     const config: Record<string, unknown> = {
       systemInstruction,
@@ -1144,14 +1156,11 @@ export async function invokeGatewayModel(params: {
       }
     }
 
-    if (isThinkingCapable) {
+    // 思考强度由 model-capabilities.json 解析（默认：轻量 off→MINIMAL/LOW，重推理 high→HIGH，与旧行为一致）
+    const thinking = resolveThinking(endpoint, tier);
+    if (isThinkingCapable && thinking.geminiLevel) {
       config.thinkingConfig = {
-        thinkingLevel:
-          tier === 'escalation'
-            ? ThinkingLevel.HIGH
-            : isLite
-              ? ThinkingLevel.MINIMAL
-              : ThinkingLevel.LOW,
+        thinkingLevel: ThinkingLevel[thinking.geminiLevel as keyof typeof ThinkingLevel],
       };
     }
 
@@ -1161,10 +1170,11 @@ export async function invokeGatewayModel(params: {
         response = await ai.models.generateContent({
           model: endpoint.modelId,
           contents: buildGeminiContents(messages),
-          config,
+          config: signal ? { ...config, abortSignal: signal } : config,
         });
         break;
       } catch (err) {
+        if (signal?.aborted) throw err; // 用户已取消：不重试
         const msg = err instanceof Error ? err.message : String(err);
         const isTransient = /503|UNAVAILABLE|429|RESOURCE_EXHAUSTED|high demand/i.test(msg);
         if (attempt === 0 && isTransient) {
@@ -1232,15 +1242,16 @@ export async function invokeGatewayModel(params: {
     body.tools = toOpenAiTools(enabledTools);
     body.tool_choice = 'auto';
   }
+  // 按模型能力声明合并思考参数（未收录的模型或“默认且不下发”的条目不会有任何改动）
+  const thinkingPatch = resolveThinking(endpoint, tier).patch;
+  if (thinkingPatch) deepMerge(body, thinkingPatch);
   // MiniMax M2 系列默认把思考内容以 <think>…</think> 混在 content 里；
   // reasoning_split 让其放进 reasoning_details，避免思考过程出现在用户可见回答中
   if (endpoint.provider === 'minimax') body.reasoning_split = true;
   // Groq 已弃用 max_tokens，首选 max_completion_tokens；其余厂商沿用广泛兼容的 max_tokens
-  if (maxOutputTokens && maxOutputTokens > 0) {
-    body[endpoint.provider === 'groq' ? 'max_completion_tokens' : 'max_tokens'] = Math.floor(maxOutputTokens);
-  }
-  if (reasoningEffort === 'none' && supportsReasoningNone(endpoint)) {
-    body.reasoning_effort = 'none';
+  const maxOut = params.maxOutputTokens;
+  if (maxOut && maxOut > 0) {
+    body[endpoint.provider === 'groq' ? 'max_completion_tokens' : 'max_tokens'] = Math.floor(maxOut);
   }
 
   // 429 处理：服务端明确告知等待时间且不太久时，原地等待后重试同一模型，
@@ -1252,6 +1263,7 @@ export async function invokeGatewayModel(params: {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
+      signal,
     });
     if (res.ok) break;
 
@@ -1259,7 +1271,7 @@ export async function invokeGatewayModel(params: {
     if (res.status === 429) {
       const waitMs = parseRetryAfterMs(res.headers.get('retry-after'), errText);
       if (attempt < MAX_RATE_LIMIT_RETRIES && waitMs !== undefined && waitMs <= MAX_RATE_LIMIT_WAIT_MS) {
-        await sleep(waitMs + 100); // 多等 100ms，避免恰好卡在窗口边界
+        await abortableSleep(waitMs + 100, signal); // 多等 100ms，避免恰好卡在窗口边界
         continue;
       }
     }

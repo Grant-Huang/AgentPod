@@ -117,7 +117,7 @@ describe('新闻对话端到端', () => {
       assert.match(sys, /当前日期：\d{4}-\d{2}-\d{2}/);
       const toolMsg = light.bodies[1].messages.find((m: any) => m.role === 'tool');
       assert.match(toolMsg.content, /\[1\] 新闻1/);
-      assert.match(toolMsg.content, /发布日期: 2026-12-10/);
+      assert.match(toolMsg.content, /发布时间: 2026-12-10/);
       assert.match(toolMsg.content, /instruction/);
     } finally {
       light.close();

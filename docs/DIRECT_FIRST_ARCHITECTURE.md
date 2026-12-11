@@ -45,6 +45,14 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 
 环境变量：`AGENTPOD_DIRECT_FIRST=0` 回退到原单体 harness；`AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` / `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` 调整预算。
 
+## 终止与并行（前端 + 服务端）
+
+- **前台流式按会话隔离**：某会话在等待 Direct 回复时，其它会话仍可发送；Direct 确认后（`detach:true`）输入框立即可用，后台任务不占用输入。
+- **停止 / 补充规则**：回复进行中，输入框**为空**时按钮是「停止」；**输入了文字**则按钮是「补充」（发送新一轮，不会停止当前回复，可并发）；**A/B 对比期间既不能停止也不能发送**。
+- **停止按钮**：前台回复期间停止时通过 `AbortController` 断开 SSE；服务端 `clientSignal` 会中止进行中的 Direct 模型请求（`invokeGatewayModel({ signal })`），且在 Direct 判定期间被停止时**不会创建后台任务**。已创建的任务（含 A/B 对比的非 detach 任务）由前端调用 `POST /api/tasks/:id/cancel` 显式取消。
+- **后台任务**：任务条上的「终止任务」调用同一取消接口；客户端单纯断开不会取消已创建的任务。
+- **“进行中”动态耗时**：执行轨迹里运行中的条目显示蓝色「进行中 · 12.3s」，每 200ms 刷新（只重渲染该小组件）。
+
 ## 执行预算
 
 Native 默认：最大步数取 `settings.maxSteps`(≤8)、Token 80k、超时 3 分钟；Pi：50 步、500k Token、30 分钟。

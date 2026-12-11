@@ -22,6 +22,7 @@ import type { ModelEndpointConfig, StreamEvent, TokenUsage } from '../../src/sha
 import { PROVIDER_CATALOG, resolveEndpointApiKey, resolveEndpointBaseUrl, resolveKeyValue } from '../gateway.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { confinementExtension } from './confine.ts';
+import { resolveThinking } from '../thinking.ts';
 import { collectWorkspaceArtifacts } from './workspaceArtifacts.ts';
 import type { AgentRunner, RunnerContext, RunnerResult } from './runner.ts';
 
@@ -108,6 +109,13 @@ export class PiRunner implements AgentRunner {
     }
   }
 
+  /** 把统一等级映射到 Pi 的 off/low/medium/high（max 并入 high） */
+  private piThinkingLevel(endpoint: ModelEndpointConfig): 'off' | 'low' | 'medium' | 'high' {
+    const r = resolveThinking(endpoint, 'escalation');
+    if (!r.known || !r.applied) return this.thinkingLevel;
+    return r.applied === 'max' ? 'high' : r.applied;
+  }
+
   private sdk(): Promise<PiSdk> {
     return (this.sdkPromise ??= this.loadSdk());
   }
@@ -171,7 +179,9 @@ export class PiRunner implements AgentRunner {
         cwd: sandbox.cwd,
         agentDir,
         model,
-        thinkingLevel: this.thinkingLevel,
+        // 升级档的思考强度（来自模型能力声明）优先；未收录的模型沿用构造参数。
+        // 注意：Pi 对 OpenAI 兼容自定义模型当前声明为 reasoning:false，此设置主要对 Gemini(google provider) 生效
+        thinkingLevel: this.piThinkingLevel(endpoint),
         modelRuntime,
         resourceLoader,
         tools,

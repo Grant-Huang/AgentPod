@@ -1,0 +1,69 @@
+{
+  "_comment": "各模型的 thinking（推理）参数声明。按顺序匹配，第一条命中即用。levels 的键是统一等级(off/low/medium/high/max)，值是要合并进请求体的 JSON 补丁（style=gemini 时是 Gemini ThinkingLevel 名）。未列出的等级会就近降级；未收录的模型不发送任何思考参数（由模型自行决定）。可在 .agentpod_model_overrides.json 中追加/覆盖条目（优先于本文件）。",
+  "version": 1,
+  "entries": [
+    {
+      "id": "gemini-lite",
+      "providers": ["gemini"],
+      "match": "^gemini-(3|4).*lite",
+      "style": "gemini",
+      "levels": { "off": "MINIMAL", "low": "LOW", "medium": "MEDIUM", "high": "HIGH" },
+      "note": "Gemini 没有真正的关闭：off 对应 MINIMAL，不保证完全不思考。"
+    },
+    {
+      "id": "gemini-3-4",
+      "providers": ["gemini"],
+      "match": "^gemini-(3|4)",
+      "style": "gemini",
+      "levels": { "low": "LOW", "medium": "MEDIUM", "high": "HIGH" },
+      "note": "该系列不支持 MINIMAL/关闭，选择“关闭”时按最低档 LOW 发送。"
+    },
+    {
+      "id": "groq-qwen3.8",
+      "providers": ["groq"],
+      "match": "^qwen/qwen3\\.8",
+      "levels": {
+        "off": { "reasoning_effort": "none" },
+        "low": { "reasoning_effort": "low" },
+        "medium": { "reasoning_effort": "medium" },
+        "high": { "reasoning_effort": "high" }
+      },
+      "note": "Groq 文档：qwen3 系列支持 reasoning_effort=none；qwen3.8-27b 另支持 low/medium/high，不在其支持集合内的取值会被 400 拒绝，因此 max 会降级为 high。来源：https://console.groq.com/docs/api-reference"
+    },
+    {
+      "id": "qwen3.8-9b",
+      "providers": ["local", "custom"],
+      "match": "qwen3\\.8.*9b",
+      "levels": {
+        "off": { "chat_template_kwargs": { "enable_thinking": false } },
+        "high": { "chat_template_kwargs": { "enable_thinking": true } }
+      },
+      "note": "只有开/关两档：模板不识别 reasoning_effort，因此不会发送该字段。来源：部署团队实测。"
+    },
+    {
+      "id": "qwen4-35b-a3b",
+      "providers": ["local", "custom"],
+      "match": "qwen4",
+      "levels": {
+        "off": { "reasoning_effort": "off", "chat_template_kwargs": { "enable_thinking": false } },
+        "low": { "reasoning_effort": "low", "chat_template_kwargs": { "enable_thinking": true } },
+        "high": { "reasoning_effort": "high", "chat_template_kwargs": { "enable_thinking": true } },
+        "max": { "reasoning_effort": "xhigh", "chat_template_kwargs": { "enable_thinking": true } }
+      },
+      "note": "reasoning_effort 与 enable_thinking 必须一起发送；模板只接受 off/low/high/xhigh，其它值会 500，因此 medium 会降级为 high。来源：部署团队实测。"
+    },
+    {
+      "id": "openrouter-unified",
+      "providers": ["openrouter"],
+      "match": ".*",
+      "applyOnDefault": false,
+      "levels": {
+        "off": { "reasoning": { "effort": "none" } },
+        "low": { "reasoning": { "effort": "low" } },
+        "medium": { "reasoning": { "effort": "medium" } },
+        "high": { "reasoning": { "effort": "high" } }
+      },
+      "note": "OpenRouter 统一 reasoning 参数；强制推理的模型不接受 off。默认不发送，仅在手动选择时生效。"
+    }
+  ]
+}

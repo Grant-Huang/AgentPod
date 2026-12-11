@@ -34,8 +34,9 @@ import {
 } from './dagEngine.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { throwIfAborted } from './exec/abort.ts';
-import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import { describeToday } from './clock.ts';
+import { inferSearchOptions, normalizeUrl } from './search.ts';
+import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
   GatewayHttpError,
   GatewayTurnMessage,
@@ -43,7 +44,6 @@ import {
   PROVIDER_CATALOG,
   runTavilyWebSearch,
 } from './gateway.ts';
-import { describeSearchOptions, resolveSearchOptions } from './searchPolicy.ts';
 import {
   getEnabledSkills,
   getEnabledToolIds,
@@ -358,9 +358,8 @@ workflow枚举: excel_sql_analysis | document_qa | news_search | artifact_creati
       messages: [{ role: 'user', text: prompt }],
       allowTools: false,
       jsonMode: true,
-      // 路由只输出一小段 JSON：限制输出并关闭推理，减少延迟与限流压力（超限时由 fallback 路由兜底）
-      maxOutputTokens: 512,
-      reasoningEffort: 'none',
+      // 路由只输出一小段 JSON：设上限（给推理 token 留余量），超限时由 fallback 路由兜底
+      maxOutputTokens: 1024,
     });
 
     const rawText = (resp.text || '').trim();
@@ -611,7 +610,7 @@ ${docsSection}${registryHint}
 ## 当前时间
 ${describeToday()}
 ## 输出规范
-1. 查新闻先调 \`web_search\`（检索词写明具体年月，新闻类问题传 topic="news" 与 time_range，查文档/百科类不要传时间范围；回答中引用检索结果请标注来源编号 [n]，并尽量带上发布日期）；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
+1. 查新闻先调 \`web_search\`（检索词写明具体年月）；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
 2. 文档深度解析可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论须标注出处。
 3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
 }
@@ -1273,9 +1272,6 @@ export async function runHarnessSession(params: {
         messages: conversation,
         allowTools: stepTools.length > 0,
         enabledTools: stepTools,
-        // 新闻检索只需生成检索词与整理已检索内容，关闭推理可省输出 token（仅对支持的模型生效）
-        reasoningEffort:
-          routeDecision.workflow === 'news_search' && activeTier === 'lightweight' ? 'none' : undefined,
       });
       recordUsage(activeEndpoint, activeTier, modelResp.usage);
       emit({
@@ -1412,15 +1408,20 @@ export async function runHarnessSession(params: {
         }
       } else if (call.name === 'web_search') {
         const query = String(call.args.query || prompt);
+        // 模型给的 topic/time_range/域名优先，缺省时按查询文本推断；knownSources 让多次检索的 [n] 编号连续唯一
+        // 同时参考用户原话：检索词里常常没有"今日/本周"这类时间词，但用户问题里有
+        // 新闻工作流：不单独跑摘要模型，带编号的原始片段直接交给回答步骤，一次完成筛选、摘要与引用
+        const summarize = routeDecision.workflow !== 'news_search';
+        const searchOptions = {
+          ...inferSearchOptions(`${query} ${prompt}`, call.args),
+          knownSources: collectedSources,
+          summarize,
+        };
         const summaryEndpoint = settings.lightweight;
         const searchModelId = summaryEndpoint.modelId;
-        // 检索选项：模型显式参数（白名单校验）优先，否则按用户原始问题推断；查文档类问题不加时间过滤
-        const searchOpts = resolveSearchOptions(call.args, prompt);
-        // 新闻链路：不单独摘要，原始片段直接交给下一步一次性完成筛选、摘要与引用（少一次模型调用）
-        const summarize = routeDecision.workflow !== 'news_search';
         const purpose = summarize
-          ? `正在 Tavily 联网检索并用轻量模型摘要（${searchModelId}）· ${describeSearchOptions(searchOpts)}`
-          : `正在 Tavily 联网检索 · ${describeSearchOptions(searchOpts)}`;
+          ? `正在 Tavily 联网检索并用轻量模型摘要（${searchModelId}）`
+          : '正在 Tavily 联网检索（片段直接交给回答步骤）';
         const toolTraceId = `trace_search_${stepCount}_${Date.now()}_${Math.random()}`;
         const t0 = Date.now();
 
@@ -1435,10 +1436,11 @@ export async function runHarnessSession(params: {
         });
 
         try {
-          const searchRes = await runTavilyWebSearch(query, summaryEndpoint, { ...searchOpts, summarize });
+          const searchRes = await runTavilyWebSearch(query, summaryEndpoint, searchOptions);
           recordUsage(summaryEndpoint, 'lightweight', searchRes.usage);
           for (const src of searchRes.sources) {
-            if (!collectedSources.some((s) => s.url === src.url)) {
+            // 按规范化 URL 去重，与 rankResults 的编号逻辑保持一致
+            if (!collectedSources.some((s) => normalizeUrl(s.url) === normalizeUrl(src.url))) {
               collectedSources.push(src);
             }
           }
@@ -1449,8 +1451,10 @@ export async function runHarnessSession(params: {
             tool: 'web_search',
             ok: true,
             detail:
-              `检索词「${query.slice(0, 28)}」· ${describeSearchOptions(searchRes.appliedOptions)} · 获取 ${searchRes.sources.length} 条来源` +
-              (searchRes.relaxedNote ? `（${searchRes.relaxedNote}）` : ''),
+              `检索词「${query.slice(0, 28)}」· ${searchRes.meta.topic === 'news' ? '新闻' : searchRes.meta.topic === 'finance' ? '财经' : '通用'}` +
+              `${searchRes.meta.timeRange ? ` · 近${{ day: '1天', week: '1周', month: '1月', year: '1年' }[searchRes.meta.timeRange]}` : ''}` +
+              `${searchRes.meta.relaxed ? ' · 已放宽时间限制' : ''}` +
+              ` · 获取 ${searchRes.sources.length} 条来源`,
             durationMs: Date.now() - t0,
             usage: searchRes.usage,
           });
@@ -1465,15 +1469,15 @@ export async function runHarnessSession(params: {
             toolResult: {
               ok: true,
               query,
-              // summarize=false 时这里是带 [n] 编号、链接与发布日期的原始片段
               summary: searchRes.summary,
               sources: searchRes.sources,
-              ...(searchRes.relaxedNote ? { note: searchRes.relaxedNote } : {}),
+              searchMeta: searchRes.meta,
+              citationHint: '回答中用 [n] 引用 sources 里对应 index 的来源；不要引用未列出的链接。',
               ...(summarize
                 ? {}
                 : {
                     instruction:
-                      '请仅依据以上检索片段作答：筛选最重要的条目，按时间/主题归纳，每个要点后标注来源编号 [n] 并尽量写明发布日期；片段里没有的信息不要编造；若有 note 说明检索条件被放宽，请在回答里如实告知。',
+                      'summary 是带 [n] 编号、站点与发布时间的原始检索片段，不是成稿：请筛选最重要的条目，按时间/主题归纳，每个要点标注 [n] 与发布日期；片段里没有的信息不要编造；若 searchMeta.relaxed 为 true，说明时间限制已放宽，请如实告知。',
                   }),
             },
           });
