@@ -13,3 +13,4 @@ coverage/
 .agentpod_workspace_prefs.json
 .agentpod_tasks.json
 .agentpod_model_overrides.json
+.agentpod_glossaries.json

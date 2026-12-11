@@ -70,6 +70,13 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 
 ---
 
+### 10. 会议纪要流水线 · M0 转写预处理 (`server/meeting/`)
+长调研会议转写的确定性预处理，**不调用任何模型**，是后续"分片抽取 → 归并 → 按视角渲染"（M1）的地基。
+- **解析与切片**：识别"姓名 时间 + 换行正文""[时间] 姓名：内容""姓名：内容"三种常见转写格式（"姓名："需同名出现多次才认作说话人，避免把"结论：""问题："当成人）；无结构文本按段落切。按发言为单位切片，过长发言才在句末断开，相邻片带少量整发言重叠。所有片的核心区间恰好铺满原文，不丢不重。
+- **词典标注**：全局词表 + 按客户隔离的专属词表，命中 ASR 谐音或简称时追加 `⟦原词→标准词⟧`，**标注而非替换**，`stripAnnotations` 可精确还原；只读已确认条目，**待确认词永远不参与**。
+- **清单 manifest**：切片范围、说话人、时间范围、词典命中统计，以及告警（上传解析已按 8 万字上限截断、无说话人/时间戳等）。
+- 接口：`POST /api/meeting/preprocess`（`{docId, customerId?, maxChunkChars?, overlapChars?, includeText?}`）、`GET /api/meeting/glossary`、`POST /api/meeting/glossary/entries`。词典存于 `.agentpod_glossaries.json`（已加入 `.gitignore`）。管理界面与待确认区的晋升流程在后续阶段做。
+
 ## 系统架构概览
 
 ```mermaid
