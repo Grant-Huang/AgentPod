@@ -5,6 +5,7 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
+import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
 import { getProviderStatuses, invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl, resolveKeyValue } from '../server/gateway.ts';
 
 describe('normalizeSchemaForOpenAi', () => {
@@ -251,6 +252,18 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
 
 describe('Groq / NVIDIA 预设模型', () => {
   const get = (id: string) => getProviderStatuses().find((p) => p.provider === id)!;
+  it('全局默认模型是本地 Qwen（轻量 qwen3.8-9b / 重推理 qwen4），且不在浏览器模块里写死地址', () => {
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.provider, 'local');
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.modelId, 'qwen3.8-9b');
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.provider, 'local');
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.modelId, 'qwen4');
+    // 地址交给服务端按档位解析，这样分档环境变量才能生效
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.baseUrl, undefined);
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.baseUrl, undefined);
+    assert.equal(resolveEndpointBaseUrl(DEFAULT_GATEWAY_SETTINGS.lightweight, 'lightweight'), localBaseUrlForTier('lightweight'));
+    assert.equal(resolveEndpointBaseUrl(DEFAULT_GATEWAY_SETTINGS.escalation, 'escalation'), localBaseUrlForTier('escalation'));
+  });
+
   it('本地模型：默认(第一项)轻量 qwen3.8-9b / 重推理 qwen4，并带分档默认端口', () => {
     const l = getProviderStatuses().find((p) => p.provider === 'local')!;
     assert.equal(l.suggestedSmallModels[0], 'qwen3.8-9b');

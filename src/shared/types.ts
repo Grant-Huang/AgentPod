@@ -804,16 +804,21 @@ export interface ChatSession {
   tokenUsage?: TokenUsage;
 }
 
+/**
+ * 全局默认模型：本地 Qwen。
+ * 注意：这里不写 baseUrl（本文件是浏览器模块，也不能读环境变量）——本地端点的地址由服务端按档位解析：
+ *   分档环境变量 > LOCAL_LLM_BASE_URL > 内置默认（轻量 8201 / 重推理 8200），见 server/gateway.ts。
+ */
 export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
   lightweight: {
-    provider: 'gemini',
-    modelId: 'gemini-3.5-flash-lite',
-    label: 'Gemini 3.5 Flash Lite',
+    provider: 'local',
+    modelId: 'qwen3.8-9b',
+    label: 'Qwen3.8-9B（本地）',
   },
   escalation: {
-    provider: 'gemini',
-    modelId: 'gemini-4-hydrogen',
-    label: 'Gemini 4 Flash',
+    provider: 'local',
+    modelId: 'qwen4',
+    label: 'Qwen4-35B-A3B（本地）',
   },
   maxSteps: 4,
   sqlErrorThreshold: 2,
