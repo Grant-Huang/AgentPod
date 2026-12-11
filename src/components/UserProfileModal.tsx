@@ -9,6 +9,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatFontSize, GlobalUsageStats, TokenUsage } from '../shared/types';
+import { useAuth } from '../auth/AuthGate';
 
 interface UserProfileModalProps {
   open: boolean;
@@ -44,6 +45,7 @@ export function UserProfileModal({
   onResetUsage,
   onOpenCognitionCenter,
 }: UserProfileModalProps) {
+  const { authRequired, user: authUser, logout } = useAuth();
   const [tab, setTab] = useState<'usage' | 'memory' | 'account'>('usage');
   const [memoryDraft, setMemoryDraft] = useState(userMemoryNote);
   const [savedFlag, setSavedFlag] = useState(false);
@@ -333,6 +335,20 @@ export function UserProfileModal({
 
           {tab === 'account' && (
             <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3">
+              {authRequired && (
+                <div className="flex items-center justify-between gap-3 rounded-md bg-slate-50 px-3 py-2">
+                  <div className="text-xs text-slate-700">
+                    已登录：<span className="font-semibold text-slate-900">{authUser}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void logout()}
+                    className="px-2.5 py-1 rounded-md border border-slate-300 text-xs text-slate-700 hover:bg-white"
+                  >
+                    退出登录
+                  </button>
+                </div>
+              )}
               <div className="text-sm font-semibold text-slate-900">本地个人桌面模式</div>
               <p className="text-xs text-slate-600 leading-relaxed">
                 当前会话历史、个性化记忆与 Token 用量均实时保存在本地浏览器工作区中，自定义技能持久化保存在工作台服务端配置。此入口已预留账号登录、跨设备云端同步与团队共享空间扩展能力。

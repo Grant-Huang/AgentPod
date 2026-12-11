@@ -15,3 +15,4 @@ coverage/
 .agentpod_model_overrides.json
 .agentpod_glossaries.json
 .agentpod_worlds.json
+.agentpod_auth.json
