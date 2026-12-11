@@ -8,7 +8,9 @@
  *  - 每条建议都带样本量声明。
  */
 import type { SideMetrics } from './metrics.ts';
+import { DEFAULT_RUN } from './runmode.ts';
 import type {
+  RunInfo,
   AbJudgeReport,
   CompareAdvice,
   CompareNextStepKind,
@@ -46,8 +48,11 @@ export function buildAdvice(input: {
   b: AdviceSideUsage;
   /** 两侧的实测值（见 metrics.ts）；有则补充失败重试、升级、复用等成本解读，并填充步骤数 */
   metrics?: { a: SideMetrics; b: SideMetrics };
+  /** 本轮的运行方式；缺省按旧实验处理（同时运行、工具结果共用） */
+  run?: RunInfo;
 }): CompareAdvice {
   const { variable, report, a, b, metrics } = input;
+  const run: RunInfo = input.run ?? DEFAULT_RUN;
 
   // ── 成本：只用实际用量 ──
   const tokensA = a.usage?.totalTokens;
@@ -103,10 +108,31 @@ export function buildAdvice(input: {
     reasons.push('思考强度不同时，耗时和 Token 的差异是预期后果，成本对比仅供参考。');
   }
 
+  // ── 运行方式带来的可信度说明 ──
+  if (!run.shareToolResults) {
+    warnings.push('本轮关闭了工具结果共用：两侧各自检索，拿到的内容可能不同，差异不一定只来自所选变量。');
+  }
+  if (metrics && run.mode === 'parallel') {
+    const da = metrics.a.durationMs;
+    const db = metrics.b.durationMs;
+    // 只在耗时差距本身达到"明显"阈值时才提醒，避免每条建议都带一句多余的话
+    if (da && db && Math.abs(db - da) / Math.max(da, db) * 100 >= COST_GAP_PCT) {
+      warnings.push('两侧是同时运行的，耗时会互相影响（本地模型排队、云端限流），耗时对比不宜当结论；要比快慢请用「串行运行」重测。');
+    }
+  }
+  if (run.mode === 'serial' && run.shareToolResults && metrics) {
+    const second = run.order?.[1];
+    const reused = second ? metrics[second].sharedSteps : 0;
+    if (reused > 0) {
+      warnings.push(`串行运行里后跑的 ${second!.toUpperCase()} 侧复用了先跑一侧的 ${reused} 个步骤结果，它的耗时与 Token 偏低；要比真实成本请同时关闭工具结果共用。`);
+    }
+  }
+
   // ── 实测值带来的成本解读（只陈述事实，不下质量结论）──
   if (metrics) {
     const shared = metrics.a.sharedSteps + metrics.b.sharedSteps;
-    if (shared > 0) {
+    // 串行且知道先后顺序时，上面已经点名说明了哪一侧偏低，这里不再重复泛泛地说
+    if (shared > 0 && !(run.mode === 'serial' && run.order)) {
       warnings.push(`有 ${shared} 个步骤复用了对照另一侧的结果，复用方的耗时与 Token 不含这些步骤，成本对比偏乐观。`);
     }
     for (const side of ['a', 'b'] as const) {

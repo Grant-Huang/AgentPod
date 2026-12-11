@@ -48,6 +48,7 @@ import { ArtifactCard } from './components/ArtifactCard';
 import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { ExperimentSetup } from './components/compare/ExperimentSetup';
 import { ExperimentCard, type JudgeRunOptions } from './components/compare/ExperimentCard';
+import { buildRunInfo } from './shared/runmode';
 import { AdoptedBanner } from './components/compare/AdoptedBanner';
 import { AbJudgeModal } from './components/AbJudgeModal';
 import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
@@ -60,6 +61,7 @@ import {
   DEFAULT_GATEWAY_SETTINGS,
   type A2UIComponent,
   type AbJudgeReport,
+  type RunInfo,
   type ChatAttachmentChip,
   type ChatFontSize,
   type ChatMessage,
@@ -91,6 +93,7 @@ import {
 import {
   buildSideInput,
   adoptExperimentSide,
+  DEFAULT_RUN_OPTIONS,
   composePrompt,
   describeExperiment,
   draftToSpec,
@@ -3090,13 +3093,17 @@ export default function App() {
       suggestions: [],
       isStreaming: true,
     });
+    // 运行方式在发送这一刻决定并记进实验卡：串行时当场随机先后，之后评审与建议都按它披露
+    const run: RunInfo = buildRunInfo(draft.run ?? DEFAULT_RUN_OPTIONS);
+    const waitingSide = run.mode === 'serial' && run.order ? run.order[1] : undefined;
     const experiment: CompareExperiment = {
       id: expId,
       createdAt: new Date().toISOString(),
+      run,
       spec,
       userMessage,
-      responseA: makePlaceholder('a', sideA.settings.lightweight.modelId),
-      responseB: makePlaceholder('b', sideB.settings.lightweight.modelId),
+      responseA: { ...makePlaceholder('a', sideA.settings.lightweight.modelId), liveStatus: waitingSide === 'a' ? '等待另一侧先跑完（串行运行）' : undefined },
+      responseB: { ...makePlaceholder('b', sideB.settings.lightweight.modelId), liveStatus: waitingSide === 'b' ? '等待另一侧先跑完（串行运行）' : undefined },
     };
 
     const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
@@ -3137,6 +3144,8 @@ export default function App() {
 
     const runSide = async (side: 'a' | 'b'): Promise<string> => {
       const resolved = side === 'a' ? sideA : sideB;
+      // 串行时轮到这一侧才开始计时：耗时不含等待另一侧的时间
+      updateSide(side, (m) => ({ msg: { ...m, liveStatus: undefined } }));
       const t0 = performance.now();
       let replyText = '';
       try {
@@ -3152,8 +3161,10 @@ export default function App() {
             history: [],
             settings: resolved.settings,
             contextConfig: effectiveContextConfig,
-            // 同一个实验的 A、B 共用运行标识：服务端据此让两侧复用同一次工具结果，差异只来自变量本身
+            // 同一个实验的 A、B 共用运行标识：服务端据此让两侧复用同一次工具结果，差异只来自变量本身；
+            // 同时它也是"这是对照运行"的标记（写入拦截靠它），所以关闭共用时只关共用、不去掉它
             compareRunId: expId,
+            shareToolResults: run.shareToolResults,
           }),
         });
         if (!res.ok || !res.body) {
@@ -3213,7 +3224,16 @@ export default function App() {
     };
 
     try {
-      const [replyA] = await Promise.all([runSide('a'), runSide('b')]);
+      let replyA = '';
+      if (run.mode === 'serial' && run.order) {
+        // 串行：按记录的顺序依次运行；先跑的一侧失败不影响后跑的一侧（runSide 内部自己处理错误）
+        for (const side of run.order) {
+          const reply = await runSide(side);
+          if (side === 'a') replyA = reply;
+        }
+      } else {
+        [replyA] = await Promise.all([runSide('a'), runSide('b')]);
+      }
       maybeAutoSummarizeTitle(session, trimmed, replyA);
     } finally {
       if (controller.signal.aborted) {
@@ -3257,6 +3277,8 @@ export default function App() {
           userPromptB: promptB !== promptA ? promptB : undefined,
           mode: opts.mode,
           experiment: toJudgeExperiment(exp.spec),
+          // 运行方式只用于在报告里披露，不进评审提示词
+          run: exp.run,
           sideA: buildSideInput(exp.responseA, exp.durationMsA, exp.responseA.activeModel || sideA.settings.lightweight.modelId, sideA.settings),
           sideB: buildSideInput(exp.responseB, exp.durationMsB, exp.responseB.activeModel || sideB.settings.lightweight.modelId, sideB.settings),
           hasLoadedContext: Boolean(session.workbook) || session.documents.length > 0,
@@ -3276,6 +3298,7 @@ export default function App() {
         a: { usage: exp.responseA.usage, durationMs: exp.durationMsA, error: exp.responseA.error },
         b: { usage: exp.responseB.usage, durationMs: exp.durationMsB, error: exp.responseB.error },
         metrics,
+        run: exp.run,
       });
       // 评审结论与建议存进实验卡本身，随会话保存
       updateSession(
@@ -3605,7 +3628,13 @@ export default function App() {
                     onCancelJudge={() => judgeAbortRef.current.get(exp.id)?.abort()}
                     onAdopt={(side) => activeSession && handleAdoptSide(activeSession, exp.id, side)}
                     onReuse={() => {
-                      setActiveDraft({ variable: exp.spec.a.variable as ExperimentDraft['variable'], a: exp.spec.a, b: exp.spec.b });
+                      setActiveDraft({
+                        variable: exp.spec.a.variable as ExperimentDraft['variable'],
+                        a: exp.spec.a,
+                        b: exp.spec.b,
+                        // 运行方式也一并带过去（再来一次通常想保持同样的测法）
+                        run: exp.run ? { serial: exp.run.mode === 'serial', shareToolResults: exp.run.shareToolResults } : undefined,
+                      });
                       setExpandSetupToken((n) => n + 1);
                     }}
                     onJumpToKeys={() => openUnifiedSettings('keys')}

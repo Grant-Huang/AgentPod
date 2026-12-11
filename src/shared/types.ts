@@ -922,9 +922,24 @@ export interface CompareAdvice {
 }
 
 /** 一张实验卡：一次提问 + 两侧结果 + 评审 + 建议。默认只有一轮，不做两侧各自的多轮历史 */
+/**
+ * 一轮对照实际的运行方式（记进实验卡，并在评审报告里披露）。
+ *  - parallel：A、B 同时开跑（缺省）；耗时会互相影响（本地模型排队、云端限流）。
+ *  - serial：依次运行，先后随机；order 是**实际**的运行顺序。
+ *  - shareToolResults：两侧相同输入的工具结果（联网检索等）是否只执行一次并共用；
+ *    关闭时两侧各自真实执行，成本更接近各自的真实值，但两侧拿到的内容可能不同。
+ */
+export interface RunInfo {
+  mode: 'parallel' | 'serial';
+  order?: ['a' | 'b', 'a' | 'b'];
+  shareToolResults: boolean;
+}
+
 export interface CompareExperiment {
   id: string;
   createdAt: string;
+  /** 运行方式；缺省视为同时运行、工具结果共用（旧实验） */
+  run?: RunInfo;
   spec: CompareExperimentSpec;
   /** 共享的提示（不含各侧追加内容；两侧实际收到的 = 共享主体 + 各自追加） */
   userMessage: ChatMessage;
@@ -1110,6 +1125,8 @@ export interface AbJudgePositionCheck {
 }
 
 export interface AbJudgeReport {
+  /** 实验的运行方式（披露用：串行时的先后顺序、工具结果是否共用）；旧报告没有 */
+  run?: RunInfo;
   /** 加权总分（0–100，由服务端按权重重算，不采信模型自报） */
   totalA: number;
   totalB: number;

@@ -26,6 +26,7 @@ import {
 import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
 import { judgeAbPair, sanitizeJudgeExperiment } from './server/judge.ts';
+import { sanitizeRunInfo } from './src/shared/runmode.ts';
 import { withSharedRun } from './server/sharedResults.ts';
 import {
   confirmGlossaryEntry,
@@ -904,6 +905,8 @@ async function startServer() {
       const mode = ['quality', 'perspective'].includes(req.body?.mode) ? req.body.mode : undefined;
       // 结构化实验定义：只接受已知变量，字段一律规整成字符串/布尔，防止畸形输入进入提示词
       const experiment = sanitizeJudgeExperiment(req.body?.experiment);
+      // 运行方式（同时/串行、先后顺序、工具结果是否共用）：只在评审报告里披露，不进评审提示词，避免顺序影响评审
+      const run = sanitizeRunInfo(req.body?.run);
       if (mode === 'perspective' && experiment && !['prompt', 'lens'].includes(experiment.variable)) {
         res.status(400).json({ error: '视角口径只适用于提示词对比。' });
         return;
@@ -925,6 +928,7 @@ async function startServer() {
         variable,
         mode,
         experiment,
+        run,
         sideA,
         sideB,
         hasLoadedContext: Boolean(req.body?.hasLoadedContext),
@@ -1091,6 +1095,8 @@ async function startServer() {
     // A/B 对照：前端给同一轮的两侧传同一个 compareRunId，两侧对同一工具的相同请求只真正执行一次
     const compareRunId = typeof req.body?.compareRunId === 'string' ? req.body.compareRunId : undefined;
     try {
+      // 默认共用；前端显式传 shareToolResults:false 时两侧各自真实执行（compareRunId 仍在，写入拦截照常生效）
+      const shareToolResults = req.body?.shareToolResults !== false;
       await withSharedRun(compareRunId, async () => {
         if (process.env.AGENTPOD_DIRECT_FIRST === '0') {
           // 紧急回退开关：绕过 Direct-first，沿用原单体 harness
@@ -1112,7 +1118,7 @@ async function startServer() {
             clientSignal: clientAbort.signal,
           });
         }
-      });
+      }, { share: shareToolResults });
     } catch (err) {
       const message = err instanceof Error ? err.message : '流式会话执行出错';
       emit({ type: 'error', message });

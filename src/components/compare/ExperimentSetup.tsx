@@ -12,6 +12,7 @@ import {
   describeExperiment,
   draftToSpec,
   EXPERIMENT_VARIABLES,
+  DEFAULT_RUN_OPTIONS,
   makeDraft,
   validateExperiment,
   type ExperimentDraft,
@@ -223,6 +224,7 @@ export function ExperimentSetup({
   /** 每次变化（"基于此再来一次"）都展开并滚动到这里 */
   expandToken?: number;
 }) {
+  const run = draft.run ?? DEFAULT_RUN_OPTIONS;
   const [tipsCollapsed, setTipsCollapsed] = useState(loadTipsCollapsed);
   const [open, setOpen] = useState(!compact);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -284,7 +286,7 @@ export function ExperimentSetup({
               key={v.id}
               type="button"
               disabled={disabled}
-              onClick={() => v.id !== draft.variable && onChange(makeDraft(v.id as ExperimentVariable, settings))}
+              onClick={() => v.id !== draft.variable && onChange(makeDraft(v.id as ExperimentVariable, settings, draft.run))}
               className={`text-left rounded-lg border px-3 py-2 transition-colors ${
                 draft.variable === v.id ? 'border-blue-400 bg-blue-50/70 ring-1 ring-blue-300' : 'border-slate-200 bg-white hover:border-slate-300'
               } ${disabled ? 'opacity-60' : ''}`}
@@ -315,12 +317,48 @@ export function ExperimentSetup({
         </div>
       </div>
 
+      {/* 运行方式：同时/串行、工具结果是否共用。两项默认都关（同时运行、共用） */}
+      <fieldset className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700 space-y-2" disabled={disabled}>
+        <legend className="px-1 font-medium text-slate-800">运行方式</legend>
+        <label className="flex items-start gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={run.serial}
+            onChange={(e) => onChange({ ...draft, run: { ...run, serial: e.target.checked } })}
+          />
+          <span>
+            <span className="font-medium">串行运行（用于测耗时）</span>
+            <span className="block text-slate-500">
+              A、B 依次运行，先后随机，并记入实验卡和评审报告。避免同时运行时互相抢占本地模型、一起撞云端限流，耗时对比更可信；代价是总等待时间约翻倍。
+            </span>
+          </span>
+        </label>
+        <label className="flex items-start gap-2 cursor-pointer">
+          <input
+            type="checkbox"
+            className="mt-0.5"
+            checked={!run.shareToolResults}
+            onChange={(e) => onChange({ ...draft, run: { ...run, shareToolResults: !e.target.checked } })}
+          />
+          <span>
+            <span className="font-medium">关闭工具结果共用</span>
+            <span className="block text-slate-500">默认两侧相同输入的联网检索等步骤只执行一次并共用，保证两侧看到同样的证据。</span>
+          </span>
+        </label>
+        {!run.shareToolResults && (
+          <div className="rounded-md border border-amber-200 bg-amber-50 px-2.5 py-2 text-amber-900" role="note" data-testid="no-share-warning">
+            已关闭共用：两侧会各自真实执行联网检索等步骤，耗时和 Token 更接近各自的真实成本；但两侧检索到的内容可能不同，差异不再只来自所选变量，评审和建议会据此降低归因强度。
+          </div>
+        )}
+      </fieldset>
+
       {/* 保持不变的部分 */}
       <details className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
         <summary className="cursor-pointer select-none font-medium text-slate-700">保持不变的部分（两侧相同）</summary>
         <ul className="mt-2 space-y-1 list-disc pl-5">
           <li>附件、上下文规则、历史：两侧相同（实验之间互不带历史）</li>
-          <li>联网检索、长文抽取等工具结果：两侧输入相同时只执行一次并共用</li>
+          <li>联网检索、长文抽取等工具结果：{run.shareToolResults ? '两侧输入相同时只执行一次并共用' : '本次已关闭共用，两侧各自执行'}</li>
           <li>轻量档：{settings.lightweight.provider} / {settings.lightweight.modelId}（思考 {settings.lightweight.thinking ?? 'default'}）</li>
           <li>重推理档：{settings.escalation.provider} / {settings.escalation.modelId}（思考 {settings.escalation.thinking ?? 'default'}）</li>
           <li>最大步数 {settings.maxSteps} · SQL 容错阈值 {settings.sqlErrorThreshold} · 自动升级 {settings.autoEscalate ? '开' : '关'}</li>

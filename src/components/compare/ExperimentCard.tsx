@@ -17,6 +17,7 @@ import type {
 } from '../../shared/types';
 import { AB_JUDGE_RUBRIC, AB_JUDGE_RUBRIC_PERSPECTIVE, isSameModelEndpoint } from '../../shared/judge';
 import { describeExperiment, resolveSide } from '../../shared/experiment';
+import { describeRunInfo } from '../../shared/runmode';
 import { blockedWritesOf, compareMetrics, computeSideMetrics, type MetricRow } from '../../shared/metrics';
 import { TierEditor } from '../UnifiedSettingsModal';
 import { JudgeReportView } from '../JudgeReportView';
@@ -73,7 +74,11 @@ function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
         </tbody>
       </table>
       <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-500 space-y-0.5">
-        <div>耗时是前端从发出请求到收到结束事件的实测时间（含排队与网络）；Token 来自接口返回的真实用量；差距达到 20% 才标「更省」。</div>
+        <div>耗时是前端从发出请求到收到结束事件的实测时间（含网络，串行时不含等待另一侧的时间）；Token 来自接口返回的真实用量；差距达到 20% 才标「更省」。</div>
+        <div data-testid="run-info">运行方式：{describeRunInfo(experiment.run)}。</div>
+        {(experiment.run?.mode ?? 'parallel') === 'parallel' && (
+          <div className="text-amber-700">⚠ 两侧同时运行，耗时会互相影响（本地模型排队、云端限流），耗时对比仅供参考；要比快慢请用串行运行。</div>
+        )}
         {notes.map((n) => (
           <div key={n} className="text-amber-700">
             ⚠ {n}

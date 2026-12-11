@@ -20,6 +20,7 @@ import type {
   AbJudgeEvidenceCheck,
   AbJudgePositionCheck,
   AbJudgeReport,
+  RunInfo,
   AbJudgeSideInput,
   ChatTraceItem,
   JudgeClaimVerdict,
@@ -652,6 +653,8 @@ export async function judgeAbPair(params: {
   mode?: 'quality' | 'perspective';
   /** 结构化实验定义（实验卡传入）；缺省时沿用旧的"从两侧输入反推" */
   experiment?: JudgeExperimentInput;
+  /** 实验的运行方式：只原样写进报告用于披露，不进评审提示词（避免先后顺序影响评审） */
+  run?: RunInfo;
   sideA: AbJudgeSideInput;
   sideB: AbJudgeSideInput;
   /** 会话是否载入了表格/文档（决定"没取数就报数"是否算无证据作答） */
@@ -719,6 +722,7 @@ export async function judgeAbPair(params: {
   return {
     ...parsed,
     ...(positionCheck ? { positionCheck } : {}),
+    ...(params.run ? { run: params.run } : {}),
     experiment: { text: diff.text, confounded: diff.confounded },
     judgeModel: `${params.endpoint.provider} / ${params.endpoint.modelId}`,
     usage,

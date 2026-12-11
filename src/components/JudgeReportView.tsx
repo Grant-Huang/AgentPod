@@ -2,6 +2,7 @@
  * 评审报告的展示（纯展示，无状态）：弹窗与实验卡共用，保证两处看到的报告一致。
  * 不含"填入偏好"之类的操作——那是弹窗/调用方自己的事。
  */
+import { describeRunInfo } from '../shared/runmode';
 import { ShieldAlert } from 'lucide-react';
 import type { AbJudgeEvidenceCheck, AbJudgeReport, JudgeClaimVerdict } from '../shared/types';
 
@@ -121,6 +122,11 @@ export function JudgeReportView({
                     {report.usage ? ` · ${report.usage.totalTokens.toLocaleString()} tokens` : ''}
                   </div>
                 </div>
+                {report.run && (
+                  <div className="text-[11px] text-slate-500" data-testid="judge-run-info">
+                    运行方式：{describeRunInfo(report.run)}
+                  </div>
+                )}
                 {report.mode === 'perspective' ? (
                   <div
                     className={`rounded-md border px-3 py-2 text-xs ${
