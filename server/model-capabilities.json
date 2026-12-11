@@ -76,6 +76,70 @@
       "note": "DeepSeek 思考模式默认开启，因此轻量档必须显式 disabled。开启思考且带工具时，必须把 assistant 消息的 reasoning_content 随 tool_calls 原样回传，否则 400（网关已处理，且只回传给 DeepSeek 自己）；medium 降级为 high。来源：https://api-docs.deepseek.com/guides/thinking_mode"
     },
     {
+      "id": "zhipu-glm-5.3-5.4",
+      "providers": ["zhipu"],
+      "match": "^glm-5\\.[34]",
+      "levels": {
+        "low": { "thinking": { "type": "enabled" }, "reasoning_effort": "low" },
+        "high": { "thinking": { "type": "enabled" }, "reasoning_effort": "high" },
+        "max": { "thinking": { "type": "enabled" }, "reasoning_effort": "max" }
+      },
+      "note": "GLM-5.4 / 5.3 / 5.3-FLASH 不再支持关闭思考（thinking.type=disabled 会报错），因此 off 降级为最低档 low；reasoning_effort 只接受 max/high/low。GLM-5.3-FLASHX 文档未单独说明是否可关闭，按同类处理。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+    },
+    {
+      "id": "zhipu-glm-5.2",
+      "providers": ["zhipu"],
+      "match": "^glm-5\\.2",
+      "levels": {
+        "off": { "thinking": { "type": "disabled" } },
+        "low": { "thinking": { "type": "enabled" }, "reasoning_effort": "low" },
+        "medium": { "thinking": { "type": "enabled" }, "reasoning_effort": "medium" },
+        "high": { "thinking": { "type": "enabled" }, "reasoning_effort": "high" },
+        "max": { "thinking": { "type": "enabled" }, "reasoning_effort": "max" }
+      },
+      "note": "GLM-5.2 可关闭思考，并支持 reasoning_effort（文档：low/medium 映射为 high，xhigh 映射为 max；默认 max）。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+    },
+    {
+      "id": "zhipu-glm-forced",
+      "providers": ["zhipu"],
+      "match": "^glm-(4\\.7|4\\.5v)",
+      "applyOnDefault": false,
+      "levels": { "high": { "thinking": { "type": "enabled" } } },
+      "note": "GLM-4.7 / GLM-4.5V 在 enabled 下为强制思考，文档未说明能否 disabled，因此不发送 disabled；默认不下发任何参数（思考始终开启，轻量档用它会有额外延迟和 Token 消耗）。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+    },
+    {
+      "id": "zhipu-glm-auto",
+      "providers": ["zhipu"],
+      "match": "^glm-(5|5\\.1|5-turbo|5v-turbo|4\\.6v?|4\\.5)$",
+      "levels": {
+        "off": { "thinking": { "type": "disabled" } },
+        "high": { "thinking": { "type": "enabled" } }
+      },
+      "note": "这些型号 enabled 下由模型自动判断是否思考，可 disabled；没有强度参数（reasoning_effort 仅 GLM-5.2 及以上支持），因此只有开/关两档。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+    },
+    {
+      "id": "minimax-m4-m3.1",
+      "providers": ["minimax"],
+      "match": "^minimax-m(4|3\\.1)",
+      "levels": {
+        "low": { "thinking": { "type": "adaptive" }, "reasoning_effort": "low" },
+        "medium": { "thinking": { "type": "adaptive" }, "reasoning_effort": "medium" },
+        "high": { "thinking": { "type": "adaptive" }, "reasoning_effort": "high" },
+        "max": { "thinking": { "type": "adaptive" }, "reasoning_effort": "max" }
+      },
+      "note": "MiniMax-M4 / M3.1-Flash 强制开启思考：thinking.type=disabled 会返回 400（错误码 2013），reasoning_effort 不支持 none，因此 off 降级为最低档 low；省略时默认 max。思考内容通过 reasoning_split=true 放进 reasoning_content，并要求随对话历史回传。来源：https://platform.minimax.cn/docs/api-reference/text-openai-api"
+    },
+    {
+      "id": "minimax-m3",
+      "providers": ["minimax"],
+      "match": "^minimax-m3$",
+      "levels": {
+        "off": { "thinking": { "type": "disabled" } },
+        "high": { "thinking": { "type": "adaptive" } }
+      },
+      "note": "MiniMax-M3 可 disabled；不支持调节思考深度（reasoning_effort 会被忽略），只有开/关两档。来源：https://platform.minimax.cn/docs/api-reference/text-openai-api"
+    },
+    {
       "id": "openrouter-unified",
       "providers": ["openrouter"],
       "match": ".*",
