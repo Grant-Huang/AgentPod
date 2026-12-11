@@ -66,6 +66,7 @@ import {
   type CognitionSnapshot,
   type CompareTurnPair,
   type CompareVariable,
+  COMPARE_VARIABLE_LABEL,
   type ConflictPolicy,
   type DagWorkflowDefinition,
   type ExecutionState,
@@ -2435,7 +2436,7 @@ export default function App() {
         i++;
       }
     }
-    const label = { model: '模型对比', prompt: '提示词对比', lens: '视角对比' }[variable];
+    const label = `${COMPARE_VARIABLE_LABEL[variable]}对比`;
     const compareSess: ChatSession = {
       ...createEmptySession(customTitle || `${label} · ${source.title}`.slice(0, 32)),
       mode: 'compare',
@@ -3466,7 +3467,7 @@ export default function App() {
                 </h1>
                 {isCompareSession && (
                   <span className="px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50/70 text-[11px] font-medium text-indigo-700 shrink-0">
-                    A/B 对比 · {{ model: '模型', prompt: '提示词', lens: '视角' }[compareVariable]}
+                    A/B 对比 · {COMPARE_VARIABLE_LABEL[compareVariable]}
                   </span>
                 )}
                 {activeSession && (

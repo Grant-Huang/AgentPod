@@ -839,13 +839,98 @@ export interface CompareTurnPair {
 }
 
 /**
- * 一次对照只改一个变量：
- *  - model：B 用另一组模型（其余相同）；
- *  - prompt：两侧模型相同，B 用不同的提示词（措辞变体）；
- *  - lens：两侧模型相同，提示词指向不同视角（如售前 vs 架构）。视角写给不同读者，
- *    评测不判总分胜负，只评各自贴合度、事实一致性与遗漏。
+ * 一次对照实验只改一个变量（其余两侧完全相同）：
+ *  - model：两侧各自任选一组模型（轻量档 + 重推理档），思考强度沿用共同设置；
+ *  - thinking：模型相同，两侧各自选思考强度；
+ *  - skill：两侧各自选"默认 / 不注入技能指令"；
+ *  - dag：两侧各自选"走 / 不走 DAG"；
+ *  - prompt：共享主体 + 两侧各自的追加内容（评测时再选按优劣还是按视角评）；
+ *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素；
+ *  - lens：旧版"视角"变量，只为兼容已有会话保留，新实验不再产生（视角差异属于 prompt，口径在评测时选）。
  */
-export type CompareVariable = 'model' | 'prompt' | 'lens';
+export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'prompt' | 'whole' | 'lens';
+
+/** 变量的展示名（界面、实验摘要、评测说明共用，保证各处叫法一致）；Record 保证新增变量时编译期提醒补全 */
+export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
+  model: '模型',
+  thinking: '思考强度',
+  skill: '技能',
+  dag: 'DAG',
+  prompt: '提示词',
+  whole: '整体配置',
+  lens: '视角（旧版）',
+};
+
+/** 某一侧在"被选中的那个变量"上的取值；没被选中的部分一律取共同设置（base） */
+export type CompareVariantValue =
+  | { variable: 'model'; lightweight: ModelEndpointConfig; escalation: ModelEndpointConfig }
+  | { variable: 'thinking'; lightweight: ThinkingSetting; escalation: ThinkingSetting }
+  | { variable: 'skill'; disableSkillInstructions: boolean }
+  | { variable: 'dag'; disableDag: boolean }
+  | { variable: 'prompt'; addition: string }
+  | { variable: 'whole'; settings: GatewaySettings; addition: string };
+
+/**
+ * 一次实验的配置快照：base 是两侧共同的设置（创建时取自全局设置），a / b 只描述被选中的变量。
+ * 每个实验卡自带一份快照，评测和建议都读它，不读"当前"配置，所以事后改设置不会让历史归因出错。
+ */
+export interface CompareExperimentSpec {
+  base: GatewaySettings;
+  a: CompareVariantValue;
+  b: CompareVariantValue;
+}
+
+/** 评测之后的建议里"下一步"的类型，界面据此决定是否提供一键预填 */
+export type CompareNextStepKind =
+  | 'rejudge_other_model'
+  | 'rerun_other_question'
+  | 'verify_flagged_claims'
+  | 'confirm_cost_gap'
+  | 'reconcile_conflicts'
+  | 'split_whole_config';
+
+/**
+ * 评测之后的建议（确定性部分，由代码按规则生成，不让模型自由发挥）：
+ *  - verdict 是结论档位；证据不足时宁可不给倾向，也不据一次样本鼓励改配置；
+ *  - cost 来自实际用量与耗时；
+ *  - 所有建议都带样本量声明。
+ */
+export interface CompareAdvice {
+  verdict: 'prefer_a' | 'prefer_b' | 'tie' | 'insufficient' | 'perspective';
+  headline: string;
+  reasons: string[];
+  cost: {
+    tokensA?: number;
+    tokensB?: number;
+    durationMsA?: number;
+    durationMsB?: number;
+    stepsA?: number;
+    stepsB?: number;
+    /** B 相对 A 的 Token 变化百分比（B 更省为负）；缺数据时为 null */
+    tokenDeltaPct: number | null;
+    durationDeltaPct: number | null;
+    /** 某一侧明显更省（Token 差距达到阈值）时给出，否则为 null */
+    cheaperSide: 'a' | 'b' | null;
+  };
+  warnings: string[];
+  sampleNote: string;
+  nextSteps: Array<{ kind: CompareNextStepKind; text: string }>;
+}
+
+/** 一张实验卡：一次提问 + 两侧结果 + 评测 + 建议。默认只有一轮，不做两侧各自的多轮历史 */
+export interface CompareExperiment {
+  id: string;
+  createdAt: string;
+  spec: CompareExperimentSpec;
+  /** 共享的提示（不含各侧追加内容；两侧实际收到的 = 共享主体 + 各自追加） */
+  userMessage: ChatMessage;
+  responseA: ChatMessage;
+  responseB: ChatMessage;
+  durationMsA?: number;
+  durationMsB?: number;
+  judge?: AbJudgeReport;
+  advice?: CompareAdvice;
+}
 
 export interface CompareSessionConfig {
   /** 缺省按 'model'（兼容旧会话） */
@@ -864,6 +949,8 @@ export interface ChatSession {
   mode?: 'single' | 'compare';
   compareConfig?: CompareSessionConfig;
   comparePairs?: CompareTurnPair[];
+  /** 新版对照会话：由若干实验卡组成（旧会话仍用 comparePairs，只读保留） */
+  compareExperiments?: CompareExperiment[];
   updatedAt: string;
   messages: ChatMessage[];
   workbook: WorkbookSummary | null;
