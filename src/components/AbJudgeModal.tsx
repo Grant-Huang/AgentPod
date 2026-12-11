@@ -22,9 +22,15 @@ import { TierEditor } from './UnifiedSettingsModal';
 function toSideInput(
   msg: CompareTurnPair['responseA'],
   durationMs: number | undefined,
-  modelName: string
+  modelName: string,
+  sideSettings: GatewaySettings
 ): AbJudgeSideInput {
   return {
+    // 以实际使用的模型为准（升级后可能与配置不同）；仅用于判断两侧模型是否相同
+    modelKey: `${msg.activeProvider || sideSettings.lightweight.provider}/${msg.activeModel || sideSettings.lightweight.modelId}`,
+    matchedSkills: msg.matchedSkills,
+    skillInstructionsDisabled: sideSettings.disableSkillInstructions === true,
+    dagDisabled: sideSettings.disableDag === true,
     modelName,
     content: msg.content || '',
     traces: msg.traces,
@@ -166,8 +172,8 @@ export function AbJudgeModal({
         body: JSON.stringify({
           endpoint: judge,
           userPrompt: pair.userMessage.content,
-          sideA: toSideInput(pair.responseA, pair.durationMsA, modelAName),
-          sideB: toSideInput(pair.responseB, pair.durationMsB, modelBName),
+          sideA: toSideInput(pair.responseA, pair.durationMsA, modelAName, settings),
+          sideB: toSideInput(pair.responseB, pair.durationMsB, modelBName, modelB),
           hasLoadedContext,
         }),
       });
@@ -287,6 +293,18 @@ export function AbJudgeModal({
 
           {report && (
             <div className="space-y-4">
+              {report.experiment && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-xs ${
+                    report.experiment.confounded
+                      ? 'border-amber-200 bg-amber-50 text-amber-900'
+                      : 'border-slate-200 bg-white text-slate-700'
+                  }`}
+                >
+                  <span className="font-medium">两侧差异：</span>
+                  {report.experiment.text}
+                </div>
+              )}
               {report.degraded && (
                 <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
                   评测模型的输出无法解析为评分，下面只有机检结果，没有打分。可换一个更强的评测模型重试。

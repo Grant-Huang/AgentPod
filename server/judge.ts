@@ -109,6 +109,14 @@ export function renderSideBlock(
     `运行概况：耗时=${side.durationMs ?? '未知'}ms；总 tokens=${side.usage?.totalTokens ?? '未知'}；` +
       `是否升级重推理=${side.escalated ? '是' : '否'}；是否报错=${side.error ? `是（${clip(side.error, 160)}）` : '否'}`
   );
+  if (side.skillInstructionsDisabled) {
+    lines.push('技能指令：本侧已被关闭注入（对照实验），模型没有看到任何技能指令。');
+  } else if (side.matchedSkills?.length) {
+    lines.push(`命中并注入指令的技能：${side.matchedSkills.join('、')}`);
+  } else {
+    lines.push('命中并注入指令的技能：无');
+  }
+  if (side.dagDisabled) lines.push('DAG 状态机：本侧已被关闭（对照实验），走常规工作流。');
   lines.push(
     `机检线索（仅供参考，派生数字本就不会原样出现在日志里）：取数/检索调用 ${check.dataToolCalls} 次；` +
       `输出含具体数字 ${check.numbersInOutput} 个，其中日志里找不到出处的 ${check.unsupportedNumbers.length} 个` +
@@ -124,6 +132,41 @@ export function renderSideBlock(
   lines.push('--- 最终输出 ---');
   lines.push(clip(side.content, MAX_CONTENT_CHARS) || '（输出为空，或只包含图表/结构化产物）');
   return lines.join('\n');
+}
+
+/**
+ * 自动生成"两侧差异"说明，并识别是否混入了多个变量。
+ * 只列出确定能从配置里看出的差异：模型是否相同、技能指令开关、DAG 开关。
+ * 返回 confounded=true 表示同时存在多个差异，评测模型不应把结果归因到某一个因素。
+ */
+export function describeExperimentDiff(
+  a: AbJudgeSideInput,
+  b: AbJudgeSideInput
+): { text: string; confounded: boolean; diffs: string[] } {
+  const diffs: string[] = [];
+  if (a.modelKey && b.modelKey && a.modelKey !== b.modelKey) diffs.push('使用的模型不同');
+  const flag = (label: string, av?: boolean, bv?: boolean) => {
+    if (Boolean(av) === Boolean(bv)) return;
+    diffs.push(`${bv ? '组合 B' : '组合 A'} 关闭了${label}`);
+  };
+  flag('技能指令注入', a.skillInstructionsDisabled, b.skillInstructionsDisabled);
+  flag('DAG 状态机', a.dagDisabled, b.dagDisabled);
+
+  if (diffs.length === 0) {
+    return { text: '两侧配置未发现可识别的差异（可能是同配置重复对照），按常规质量对比评测。', confounded: false, diffs };
+  }
+  if (diffs.length === 1) {
+    return {
+      text: `两侧唯一的已知差异：${diffs[0]}。其余配置一致。请评价这一差异带来的影响，并核对输出是否遵循了该侧可见的技能指令。`,
+      confounded: false,
+      diffs,
+    };
+  }
+  return {
+    text: `两侧同时存在多个差异：${diffs.join('；')}。因此不能把输出差异归因到某一个因素，请只描述现象，并在 summary 里说明归因受限。`,
+    confounded: true,
+    diffs,
+  };
 }
 
 export function buildJudgeSystemPrompt(): string {
@@ -314,6 +357,7 @@ export async function judgeAbPair(params: {
 
   const userText = [
     `【用户问题】\n${clip(params.userPrompt, 1200)}`,
+    `【对照说明】${describeExperimentDiff(params.sideA, params.sideB).text}`,
     `【会话上下文】${params.hasLoadedContext ? '已载入表格/文档，回答用户数据相关问题必须经过取数/查询。' : '未载入表格或文档。'}`,
     renderSideBlock('组合 A', params.sideA, evidenceCheck.a),
     renderSideBlock('组合 B', params.sideB, evidenceCheck.b),
@@ -331,8 +375,10 @@ export async function judgeAbPair(params: {
   });
 
   const parsed = parseJudgeOutput(resp.text || '', evidenceCheck);
+  const diff = describeExperimentDiff(params.sideA, params.sideB);
   return {
     ...parsed,
+    experiment: { text: diff.text, confounded: diff.confounded },
     judgeModel: `${params.endpoint.provider} / ${params.endpoint.modelId}`,
     usage: resp.usage,
   };

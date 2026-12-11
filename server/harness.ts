@@ -66,7 +66,9 @@ function deterministicFallbackRoute(
   tables: TableProfile[],
   docs: UploadedDocumentContext[],
   skills: SkillDefinition[],
-  historyCount: number
+  historyCount: number,
+  /** A/B 对照：跳过 DAG 匹配，让路由回到常规工作流 */
+  skipDag = false
 ): SmallModelRoutingResult {
   const lower = prompt.toLowerCase();
 
@@ -94,7 +96,7 @@ function deterministicFallbackRoute(
     };
   }
 
-  const matchedDag = matchDagForPrompt(prompt, tables, docs);
+  const matchedDag = skipDag ? null : matchDagForPrompt(prompt, tables, docs);
   if (matchedDag) {
     return {
       workflow: 'custom_skill',
@@ -188,7 +190,8 @@ export function shouldBypassSmallModelRouter(
   tables: TableProfile[],
   docs: UploadedDocumentContext[],
   skills: SkillDefinition[],
-  historyCount: number
+  historyCount: number,
+  skipDag = false
 ): SmallModelRoutingResult | null {
   const lower = prompt.toLowerCase();
 
@@ -217,7 +220,7 @@ export function shouldBypassSmallModelRouter(
     };
   }
 
-  const matchedDag = matchDagForPrompt(prompt, tables, docs);
+  const matchedDag = skipDag ? null : matchDagForPrompt(prompt, tables, docs);
   if (matchedDag) {
     return {
       workflow: 'custom_skill',
@@ -326,17 +329,19 @@ async function routeWithSmallModel(params: {
   docs: UploadedDocumentContext[];
   skills: SkillDefinition[];
   historyCount: number;
+  /** A/B 对照：跳过 DAG 匹配 */
+  skipDag?: boolean;
   /** 取消信号：用户点"停止"时中止路由请求 */
   signal?: AbortSignal;
 }): Promise<SmallModelRoutingResult> {
-  const { endpoint, prompt, tables, docs, skills, historyCount, signal } = params;
+  const { endpoint, prompt, tables, docs, skills, historyCount, signal, skipDag = false } = params;
 
-  const fastHit = shouldBypassSmallModelRouter(prompt, tables, docs, skills, historyCount);
+  const fastHit = shouldBypassSmallModelRouter(prompt, tables, docs, skills, historyCount, skipDag);
   if (fastHit) {
     return fastHit;
   }
 
-  const fallback = deterministicFallbackRoute(prompt, tables, docs, skills, historyCount);
+  const fallback = deterministicFallbackRoute(prompt, tables, docs, skills, historyCount, skipDag);
 
   const skillCatalogSummary = skills
     .map(
@@ -1001,6 +1006,7 @@ export async function runHarnessSession(params: {
   const tables = (session?.tables || []).filter((t) => !disabledSet.has(t.tableName));
   const docs = getDocumentContexts(docIds);
   const enabledSkills = getEnabledSkills();
+  const skipDag = settings.disableDag === true;
 
   const totalUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const breakdownMap = new Map<string, ModelTokenRecord>();
@@ -1055,6 +1061,7 @@ export async function runHarnessSession(params: {
     docs,
     skills: enabledSkills,
     historyCount: history.length,
+    skipDag,
     signal,
   });
   recordUsage(activeEndpoint, 'lightweight', routeDecision.usage);
@@ -1062,6 +1069,20 @@ export async function runHarnessSession(params: {
   const matchedSkills = enabledSkills.filter((s) =>
     routeDecision.matchedSkillIds.includes(s.id)
   );
+  // A/B 对照：工具集仍按"命中的技能"计算（保持两侧一致），只是不把技能指令文本注入系统提示
+  const promptSkills = settings.disableSkillInstructions ? [] : matchedSkills;
+  // 对照实验说明：写进路由原因，让过程日志（以及评测模型）看得到"原本会命中什么、这次被关掉了什么"
+  const experimentNotes: string[] = [];
+  if (settings.disableSkillInstructions) {
+    experimentNotes.push(
+      `已关闭技能指令注入${matchedSkills.length ? `，原本命中：${matchedSkills.map((s) => s.name).join('、')}` : ''}`
+    );
+  }
+  if (skipDag) {
+    const wouldMatch = matchDagForPrompt(prompt, tables, docs);
+    experimentNotes.push(`已关闭 DAG${wouldMatch ? `，原本会命中「${wouldMatch.name}」` : ''}`);
+  }
+  const experimentNote = experimentNotes.length ? `（对照实验：${experimentNotes.join('；')}）` : '';
   const enabledTools = selectToolsForWorkflow(
     routeDecision.workflow,
     matchedSkills,
@@ -1075,8 +1096,8 @@ export async function runHarnessSession(params: {
     tier: activeTier,
     provider: activeEndpoint.provider,
     modelId: activeEndpoint.modelId,
-    reason: routeDecision.reason,
-    matchedSkills: matchedSkills.map((s) => s.name),
+    reason: routeDecision.reason + experimentNote,
+    matchedSkills: promptSkills.map((s) => s.name),
     usage: routeDecision.usage,
     durationMs: Date.now() - routeT0,
   });
@@ -1094,8 +1115,8 @@ export async function runHarnessSession(params: {
     tasteRulesCount: cognitiveBlocks.stats.tasteRulesCount,
   });
 
-  // Execute multi-stage DAG state machine directly if matched
-  const matchedDag = matchDagForPrompt(prompt, tables, docs);
+  // Execute multi-stage DAG state machine directly if matched（A/B 对照关闭 DAG 时跳过）
+  const matchedDag = skipDag ? null : matchDagForPrompt(prompt, tables, docs);
   if (matchedDag) {
     await executeDagWorkflow({
       dag: matchedDag,
@@ -1258,7 +1279,7 @@ export async function runHarnessSession(params: {
       docs,
       queryText: prompt,
       workflow: routeDecision.workflow,
-      matchedSkills,
+      matchedSkills: promptSkills,
       contextConfig,
       allSkillsSummary,
       handoffContext: escalated
@@ -2155,7 +2176,7 @@ export async function runHarnessSession(params: {
             docs,
             queryText: prompt,
             workflow: routeDecision.workflow,
-            matchedSkills,
+            matchedSkills: promptSkills,
             contextConfig,
             cognitiveStableHeader: cognitiveBlocks.stableHeader,
             cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,

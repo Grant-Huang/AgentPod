@@ -3572,6 +3572,20 @@ export default function App() {
                               {compareModelB.escalation.provider} / {compareModelB.escalation.modelId}
                             </code>
                           </div>
+                          {(compareModelB.disableSkillInstructions || compareModelB.disableDag) && (
+                            <div className="flex flex-wrap gap-1.5 pt-0.5">
+                              {compareModelB.disableSkillInstructions && (
+                                <span className="rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] text-violet-700">
+                                  B 不注入技能指令
+                                </span>
+                              )}
+                              {compareModelB.disableDag && (
+                                <span className="rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] text-violet-700">
+                                  B 不走 DAG
+                                </span>
+                              )}
+                            </div>
+                          )}
                         </div>
                       </div>
                     </div>
