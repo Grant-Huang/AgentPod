@@ -1,0 +1,256 @@
+/**
+ * M1 · Node 3 后半 + Node 4：按视角渲染纪要，并由代码生成"行动项表"和"证据索引"。
+ *
+ * 分工：
+ *  - 模型只写第 1～5 节的叙述，且每个结论必须用 〔F3〕 标注事实库里的簇编号；
+ *  - 第 6 节（行动项表、未闭环分歧）由代码根据校验后的事实库生成，模型不参与；
+ *  - 渲染后代码核对所有引用编号：不存在的编号会被列出，不会悄悄放过；
+ *  - 证据索引（被引用的簇 → 原文引文，带"已核对/未核对"标记）也由代码生成。
+ * 模板与视角块取自技能 meeting-minutes（用户改过用用户的），读不到才回退到内置默认。
+ */
+import { invokeGatewayModel } from '../gateway.ts';
+import { listAllSkills } from '../skills.ts';
+import type { MeetingFactBase, MeetingLens, ValidatedAction } from '../../src/shared/meeting.ts';
+import type { ChunkExtraction, ExtractedItem } from '../../src/shared/meeting.ts';
+import type { ModelEndpointConfig, TokenUsage } from '../../src/shared/types.ts';
+import {
+  ACTION_RULES,
+  LENS_ARCH,
+  LENS_PRESALES,
+  MINUTES_TEMPLATE,
+  buildMinutesSkillInstructions,
+  lensList,
+  parseMinutesSkill,
+} from './template.ts';
+
+export const LENS_TITLES: Record<'presales' | 'arch', string> = {
+  presales: '售前 / 产品视角',
+  arch: '交付 / 架构视角',
+};
+
+export const MEETING_SKILL_ID = 'meeting-minutes';
+
+/** 读取模板与视角块：优先用技能定义（含用户改写），缺视角块时按默认补齐 */
+export function loadMinutesSkill(): { body: string; lenses: Record<'presales' | 'arch', string>; fromSkill: boolean } {
+  const skill = listAllSkills().find((s) => s.id === MEETING_SKILL_ID);
+  const parsed = parseMinutesSkill(skill?.instructions || buildMinutesSkillInstructions());
+  return {
+    body: parsed.body || parseMinutesSkill(buildMinutesSkillInstructions()).body,
+    lenses: {
+      presales: parsed.lenses.presales || LENS_PRESALES,
+      arch: parsed.lenses.arch || LENS_ARCH,
+    },
+    fromSkill: Boolean(skill),
+  };
+}
+
+/** 从提问里识别视角；没说就用工作区偏好 */
+export function detectLens(prompt: string, fallback: MeetingLens = 'both'): MeetingLens {
+  const pre = /售前|产品视角|商务|ROI|痛点视角|兴奋点视角/i.test(prompt);
+  const arch = /架构|交付视角|数据源|接口视角|技术视角|实施视角/.test(prompt);
+  if (pre && arch) return 'both';
+  if (pre) return 'presales';
+  if (arch) return 'arch';
+  return fallback;
+}
+
+/** 喂给渲染模型的事实库文本：簇 + 少量已核对引文，不含未核对内容的任何"证据"包装 */
+export function describeFactBaseForRender(
+  base: MeetingFactBase,
+  extractions: ChunkExtraction[],
+  meta: { fileName?: string; speakers: string[]; hasTimestamps: boolean }
+): string {
+  const itemById = new Map<string, ExtractedItem>();
+  for (const e of extractions) for (const i of e.items) itemById.set(i.id, i);
+
+  const lines: string[] = [];
+  lines.push(`来源：${meta.fileName || '转写'}；说话人：${meta.speakers.join('、') || '未识别'}；${meta.hasTimestamps ? '有时间戳' : '无时间戳'}`);
+  lines.push('', '【事实簇】（按强度降序；强度 = 跨片段次数×2 + 已核对引文数）');
+  for (const c of base.clusters) {
+    const sig = Object.entries(c.signalCounts)
+      .map(([k, v]) => `${k}×${v}`)
+      .join(' ');
+    lines.push(
+      `${c.id} ${c.title}｜跨 ${c.chunkCount} 段｜陈述 ${c.basisCounts.stated} / 推测 ${c.basisCounts.inferred}${sig ? `｜信号 ${sig}` : ''}${c.timeStart ? `｜${c.timeStart}` : ''}`
+    );
+    lines.push(`  ${c.summary}`);
+    const quotes = c.itemIds
+      .map((id) => itemById.get(id))
+      .filter((i): i is ExtractedItem => Boolean(i && i.verified && i.quote))
+      .slice(0, 2);
+    for (const q of quotes) lines.push(`  原话：「${q.quote}」${q.speaker ? `（${q.speaker}）` : ''}`);
+  }
+  if (base.disagreements.length) {
+    lines.push('', '【分歧】');
+    for (const d of base.disagreements) lines.push(`${d.id} ${d.topic}：${d.positions}`);
+  }
+  if (base.suspects.length) {
+    lines.push('', '【存疑词/新术语】');
+    for (const s of base.suspects.slice(0, 20)) lines.push(`- ${s.term}（${s.reason}，出现 ${s.count} 次）：${s.context}`);
+  }
+  return lines.join('\n');
+}
+
+function renderSystemPrompt(skillBody: string, lensText: string, lensId: 'presales' | 'arch'): string {
+  return `你是调研纪要撰写者。依据下面的"事实库"写纪要的第 1～5 节，用 Markdown。
+${skillBody}
+
+本次视角（${LENS_TITLES[lensId]}）：
+${lensText}
+
+硬性规则：
+1. 只能使用事实库里的信息。事实库没有的写"本次转写未涉及"，不要编造数字、人名、系统名、结论。
+2. 每个结论末尾用 〔F3〕 标注依据的簇编号，可多个，如 〔F1〕〔F4〕；分歧用 〔D1〕。编号必须来自事实库。
+3. 一个簇的"陈述"数为 0 时，它只是推测：写成"（推测）"，不要当成客户已确认的事实。
+4. 第 3 节只能依据带"信号"的簇，写成"线索"；不要声称识别了情绪或语气。
+5. 不要写第 6 节（行动项表由系统生成），也不要输出"附录/证据"。
+6. 从 "## 1." 开始输出，不要前言和结尾客套话。`;
+}
+
+const CITATION = /〔\s*([FDA]\d+)\s*〕/g;
+
+/** 列出文中引用的编号，以及不存在于事实库里的编号 */
+export function checkCitations(text: string, base: MeetingFactBase): { cited: string[]; unknown: string[] } {
+  const valid = new Set<string>([
+    ...base.clusters.map((c) => c.id),
+    ...base.disagreements.map((d) => d.id),
+    ...base.actions.map((a) => a.id),
+  ]);
+  const cited = new Set<string>();
+  const unknown = new Set<string>();
+  for (const m of text.matchAll(CITATION)) {
+    (valid.has(m[1]) ? cited : unknown).add(m[1]);
+  }
+  return { cited: [...cited], unknown: [...unknown] };
+}
+
+const MISSING_LABEL: Record<ValidatedAction['missing'][number], string> = {
+  owner: '负责人',
+  deliverable: '交付物/验收标准',
+  dependency: '依赖',
+  due: '时间预期',
+};
+
+const cell = (s: string) => s.replace(/\|/g, '／').replace(/\n+/g, ' ').trim();
+
+/** 第 6 节：行动项表 + 未闭环分歧，全部由代码生成 */
+export function renderActionSection(base: MeetingFactBase): string {
+  const out: string[] = ['## 6. 后续跟进项（Action Items）'];
+  if (base.actions.length === 0) {
+    out.push('', '本次转写没有抽取到明确的行动项。');
+  } else {
+    out.push(
+      '',
+      '| 事项 | 负责人 | 交付物/完成标准 | 依赖/时间预期 | 状态 |',
+      '| :--- | :--- | :--- | :--- | :--- |'
+    );
+    for (const a of base.actions) {
+      const dep = [a.dependency, a.due].filter((x) => x !== '待确认').join('；') || '待确认';
+      const status = a.missing.length ? `⚠ 未闭环（缺：${a.missing.map((m) => MISSING_LABEL[m]).join('、')}）` : '已闭环';
+      out.push(`| ${cell(a.item)} 〔${a.id}〕 | ${cell(a.owner)} | ${cell(a.deliverable)} | ${cell(dep)} | ${status} |`);
+    }
+    const open = base.actions.filter((a) => a.missing.length).length;
+    out.push('', `共 ${base.actions.length} 项，其中 ${open} 项未闭环。负责人只取自参会说话人或原文点名，未明确的一律为"待认领"。`);
+  }
+  if (base.disagreements.length) {
+    out.push('', '**未闭环的分歧**');
+    for (const d of base.disagreements) out.push(`- 〔${d.id}〕${d.topic}：${d.positions}`);
+  }
+  return out.join('\n');
+}
+
+/** 附录：被引用的簇对应的原文引文，带核对标记 */
+export function renderEvidenceAppendix(
+  cited: string[],
+  base: MeetingFactBase,
+  extractions: ChunkExtraction[]
+): string {
+  const itemById = new Map<string, ExtractedItem>();
+  for (const e of extractions) for (const i of e.items) itemById.set(i.id, i);
+  const lines: string[] = ['## 附录：证据索引', '', '✓ = 引文已在转写原文中逐字核对；✗ = 未能核对（仅供参考）。'];
+  for (const c of base.clusters.filter((x) => cited.includes(x.id))) {
+    lines.push('', `**${c.id} ${c.title}**（跨 ${c.chunkCount} 段）`);
+    const items = c.itemIds.map((id) => itemById.get(id)).filter((i): i is ExtractedItem => Boolean(i?.quote));
+    items.sort((a, b) => Number(b.verified) - Number(a.verified));
+    for (const i of items.slice(0, 3)) {
+      lines.push(`- ${i.verified ? '✓' : '✗'} 「${i.quote}」${i.speaker ? ` —— ${i.speaker}` : ''}${i.time ? ` ${i.time}` : ''}`);
+    }
+    if (items.length === 0) lines.push('- （该簇没有可用引文）');
+  }
+  return lines.join('\n');
+}
+
+const demoteHeadings = (md: string) => md.replace(/^(#{1,5}) /gm, '$1# ');
+
+export interface RenderResult {
+  markdown: string;
+  citedIds: string[];
+  unknownCitations: string[];
+  usage: TokenUsage[];
+  warnings: string[];
+}
+
+export async function renderMinutes(params: {
+  base: MeetingFactBase;
+  extractions: ChunkExtraction[];
+  lens: MeetingLens;
+  endpoint: ModelEndpointConfig;
+  meta: { fileName?: string; speakers: string[]; hasTimestamps: boolean };
+  qualityNotes: string[];
+  signal?: AbortSignal;
+}): Promise<RenderResult> {
+  const { base, extractions, lens, endpoint, meta, qualityNotes, signal } = params;
+  const skill = loadMinutesSkill();
+  const factText = describeFactBaseForRender(base, extractions, meta);
+  const usage: TokenUsage[] = [];
+  const warnings: string[] = [];
+  const bodies: Array<{ lens: 'presales' | 'arch'; text: string }> = [];
+
+  for (const l of lensList(lens)) {
+    try {
+      const resp = await invokeGatewayModel({
+        endpoint,
+        tier: 'escalation',
+        systemInstruction: renderSystemPrompt(skill.body, skill.lenses[l], l),
+        messages: [{ role: 'user', text: factText }],
+        allowTools: false,
+        maxOutputTokens: 3500,
+        signal,
+      });
+      if (resp.usage) usage.push(resp.usage);
+      const text = (resp.text || '').trim();
+      if (!text) throw new Error('模型返回空内容');
+      bodies.push({ lens: l, text });
+    } catch (err) {
+      if (signal?.aborted) throw err;
+      warnings.push(`${LENS_TITLES[l]}渲染失败：${err instanceof Error ? err.message.slice(0, 80) : '未知错误'}。`);
+    }
+  }
+
+  const allText = bodies.map((b) => b.text).join('\n');
+  const { cited, unknown } = checkCitations(allText, base);
+
+  const parts: string[] = ['# 调研纪要', ''];
+  if (qualityNotes.length || warnings.length) {
+    parts.push('> **数据质量提示**', ...[...qualityNotes, ...warnings].map((n) => `> - ${n}`), '');
+  }
+  if (bodies.length === 0) {
+    parts.push('> 叙述部分生成失败，下面只保留由代码确定性生成的行动项与证据索引。', '');
+  } else if (bodies.length === 1 && lensList(lens).length === 1) {
+    parts.push(`*视角：${LENS_TITLES[bodies[0].lens]}*`, '', bodies[0].text, '');
+  } else {
+    bodies.forEach((b, i) => {
+      parts.push(`## 视角${['一', '二'][i] || i + 1}：${LENS_TITLES[b.lens]}`, '', demoteHeadings(b.text), '');
+    });
+  }
+  parts.push(renderActionSection(base), '');
+  if (unknown.length) {
+    parts.push(`> ⚠ 引用校验：正文出现了事实库中不存在的编号 ${unknown.map((u) => `〔${u}〕`).join('、')}，这些结论没有依据，请忽略。`, '');
+  }
+  parts.push(renderEvidenceAppendix(cited, base, extractions));
+
+  return { markdown: parts.join('\n'), citedIds: cited, unknownCitations: unknown, usage, warnings };
+}
+
+// 供测试与其他模块复用的默认值
+export const _defaults = { MINUTES_TEMPLATE, ACTION_RULES };

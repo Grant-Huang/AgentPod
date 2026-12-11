@@ -16,6 +16,7 @@ import {
   findConflictMatch,
   getWorkspaceGovernancePrefs,
 } from './governance.ts';
+import { buildMinutesSkillInstructions } from './meeting/template.ts';
 
 const CUSTOM_SKILLS_FILE = path.resolve(process.cwd(), '.sheetflow_custom_skills.json');
 const CUSTOM_TOOLS_FILE = path.resolve(process.cwd(), '.agentpod_custom_tools.json');
@@ -49,6 +50,20 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
       '4. X 轴分类名称精简（如超过 8 字可简写），避免冗长截断。',
     ].join('\n'),
     tools: ['run_sql', 'emit_report_ui'],
+    builtIn: true,
+    enabled: true,
+    sourceLabel: '系统内置',
+    installedAt: '2026-01-01T00:00:00.000Z',
+  },
+  {
+    id: 'meeting-minutes',
+    name: '长调研会议纪要（多视角）',
+    description:
+      '把长调研会/访谈转写整理成结构化调研纪要：事实带原文引文核对、客户兴奋点与痛点、As-Is 流程卡点、合作切入点、待确认问题与四要素行动项；支持售前/产品与交付/架构两种视角。',
+    workflow: 'document_qa',
+    triggers: ['调研纪要', '会议纪要', '访谈纪要', '调研会', '会议记录', '会议转写', '转写稿'],
+    instructions: buildMinutesSkillInstructions(),
+    tools: [],
     builtIn: true,
     enabled: true,
     sourceLabel: '系统内置',
