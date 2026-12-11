@@ -100,3 +100,121 @@ export interface MeetingManifest {
   };
   warnings: string[];
 }
+
+// ───────────────────────── M1：抽取 / 归并 / 渲染 ─────────────────────────
+
+/** 视角：presales=售前/产品（痛点、ROI、兴奋点、切入点），arch=交付/架构（数据源、接口、编码规则、脏数据风险），both=两份 */
+export type MeetingLens = 'presales' | 'arch' | 'both';
+
+/**
+ * 事实依据：
+ *  - stated：发言人明确说出的陈述或现状（必须带可在原文核对的引文）；
+ *  - inferred：抽取时的推测、归纳（原文没有明说，或引文无法核对而被降级）。
+ */
+export type FactBasis = 'stated' | 'inferred';
+
+export type SignalType = 'pain' | 'excitement' | 'concern' | 'expectation';
+
+interface ItemBase {
+  /** 形如 c003-f2：片段 + 类型 + 序号，归并时用它引用，不会被模型改写 */
+  id: string;
+  chunkId: string;
+  quote: string;
+  /** 引文是否在该片段原文中逐字出现（忽略空白与标点）。机检结果，不是模型自评 */
+  verified: boolean;
+  speaker?: string;
+  time?: string;
+}
+
+export interface ExtractedFact extends ItemBase {
+  kind: 'fact';
+  basis: FactBasis;
+  /** 模型标为 stated 但引文核对失败，被降级为 inferred */
+  demoted?: boolean;
+  topic: string;
+  content: string;
+}
+
+export interface ExtractedSignal extends ItemBase {
+  kind: 'signal';
+  signal: SignalType;
+  topic: string;
+  content: string;
+  /** 判断依据的文本线索，如"重复提及""主动举例""耗时抱怨" */
+  cue?: string;
+}
+
+export interface ExtractedAction extends ItemBase {
+  kind: 'action';
+  item: string;
+  owner?: string;
+  deliverable?: string;
+  dependency?: string;
+  due?: string;
+}
+
+export interface ExtractedDisagreement extends ItemBase {
+  kind: 'disagreement';
+  topic: string;
+  positions: string;
+}
+
+export interface ExtractedSuspect {
+  id: string;
+  chunkId: string;
+  term: string;
+  context: string;
+  reason: 'asr_homophone' | 'new_term' | 'new_system';
+}
+
+export type ExtractedItem = ExtractedFact | ExtractedSignal | ExtractedAction | ExtractedDisagreement;
+
+export interface ChunkExtraction {
+  chunkId: string;
+  items: ExtractedItem[];
+  suspects: ExtractedSuspect[];
+  /** 该片段抽取失败的原因（限流、输出无法解析等）；失败的片段不会让整个流水线中断 */
+  failed?: string;
+}
+
+/** 归并后的主题簇：同一主题下跨片段重复出现的事实与信号合在一起 */
+export interface FactCluster {
+  /** 渲染时用 F1、F2… 引用 */
+  id: string;
+  title: string;
+  summary: string;
+  itemIds: string[];
+  /** 涉及的不同片段数：跨片段重复提及越多越值得关注（确定性统计，不是模型判断） */
+  chunkCount: number;
+  basisCounts: { stated: number; inferred: number };
+  signalCounts: Partial<Record<SignalType, number>>;
+  timeStart?: string;
+  timeEnd?: string;
+  /** 排序用强度：不同片段数×2 + 已核对引文数 */
+  strength: number;
+  /** 模型没有归入任何簇、由代码补成单条簇的 */
+  unmerged?: boolean;
+}
+
+export interface ValidatedAction {
+  id: string;
+  item: string;
+  /** 负责人只能来自说话人或原文点名；否则固定为"待认领"，绝不让模型猜 */
+  owner: string;
+  ownerAssigned: boolean;
+  deliverable: string;
+  dependency: string;
+  due: string;
+  refs: string[];
+  /** 缺失的要素，用于标"未闭环" */
+  missing: Array<'owner' | 'deliverable' | 'dependency' | 'due'>;
+}
+
+export interface MeetingFactBase {
+  clusters: FactCluster[];
+  actions: ValidatedAction[];
+  disagreements: Array<{ id: string; topic: string; positions: string; refs: string[] }>;
+  suspects: Array<{ term: string; reason: ExtractedSuspect['reason']; context: string; count: number }>;
+  /** 引文核对统计 */
+  quoteStats: { total: number; verified: number; demoted: number };
+}
