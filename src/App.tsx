@@ -48,6 +48,7 @@ import { ArtifactCard } from './components/ArtifactCard';
 import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { CompareConfigModal } from './components/CompareConfigModal';
 import { AbJudgeModal } from './components/AbJudgeModal';
+import { DeriveCompareModal } from './components/DeriveCompareModal';
 import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
 import {
   type SettingsModalTab,
@@ -64,6 +65,7 @@ import {
   type ChatTraceItem,
   type CognitionSnapshot,
   type CompareTurnPair,
+  type CompareVariable,
   type ConflictPolicy,
   type DagWorkflowDefinition,
   type ExecutionState,
@@ -1298,6 +1300,7 @@ function CompareTasteFeedbackBar({
  */
 function CompareEvaluationBar({
   pair,
+  variable,
   settings,
   modelB,
   providers,
@@ -1307,6 +1310,8 @@ function CompareEvaluationBar({
   onJumpToKeys,
 }: {
   pair: CompareTurnPair;
+  /** 本次对照改变的变量；视角对照不判总分，也不提炼 Taste 偏好 */
+  variable: CompareVariable;
   settings: GatewaySettings;
   modelB: GatewaySettings;
   providers: ProviderStatus[];
@@ -1340,6 +1345,8 @@ function CompareEvaluationBar({
           </button>
         </div>
       )}
+      {/* 视角对照里两份本来就写给不同读者，"哪个更好"没有意义，所以不提供偏好选择 */}
+      {variable !== 'lens' && (
       <CompareTasteFeedbackBar
         pair={pair}
         modelAName={settings.lightweight.modelId}
@@ -1349,9 +1356,11 @@ function CompareEvaluationBar({
         onOpenCognitionSettings={onOpenCognitionSettings}
         prefill={prefill}
       />
+      )}
       <AbJudgeModal
         open={judgeOpen}
         pair={pair}
+        variable={variable}
         settings={settings}
         modelB={modelB}
         modelAName={settings.lightweight.modelId}
@@ -1940,6 +1949,10 @@ export default function App() {
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsModalTab>('gateway');
   const [compareModalOpen, setCompareModalOpen] = useState(false);
   const [compareModalMode, setCompareModalMode] = useState<'create' | 'edit'>('create');
+  /** 「派生 A/B 对照会话」弹窗 */
+  const [deriveModalOpen, setDeriveModalOpen] = useState(false);
+  /** 对照会话里组合 B 的提示词草稿（仅提示词/视角对照使用），按会话隔离 */
+  const [draftsB, setDraftsB] = useState<Record<string, string>>({});
 
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [usageStats, setUsageStats] = useState<GlobalUsageStats>(loadInitialUsageStats);
@@ -1987,6 +2000,21 @@ export default function App() {
   );
   const compareLayout = activeSession?.compareConfig?.layout || 'split';
   const compareModelB = activeSession?.compareConfig?.modelB || settings;
+  /** 本次对照改变的变量；旧会话缺省按 model。提示词/视角对照时 B 有自己的输入框 */
+  const compareVariable: CompareVariable = activeSession?.compareConfig?.variable ?? 'model';
+  const splitPrompts = isCompareSession && compareVariable !== 'model';
+  const inputB = activeSession ? (draftsB[activeSession.id] ?? '') : '';
+  const setInputB = (value: string) => {
+    if (!activeSession) return;
+    const id = activeSession.id;
+    setDraftsB((prev) => {
+      if (value === '' && !(id in prev)) return prev;
+      const next = { ...prev };
+      if (value === '') delete next[id];
+      else next[id] = value;
+      return next;
+    });
+  };
   const messages = activeSession?.messages || [];
   const workbook = activeSession?.workbook || null;
   const documents = activeSession?.documents || [];
@@ -2380,6 +2408,54 @@ export default function App() {
     setBannerError(null);
   };
 
+  /**
+   * 从普通会话派生一个 A/B 对照会话。
+   * 两侧完全对等：附件、上下文规则、已有对话都原样复制；原会话不动。
+   * 已有对话按「用户消息 + 紧随的助手回复」配对，两侧共用同一条回复并标 inherited，
+   * 它们只作为背景展示，不参与评测。B 的模型默认与 A 相同（单变量）。
+   */
+  const deriveCompareSession = (
+    source: ChatSession,
+    variable: CompareVariable,
+    customTitle?: string
+  ) => {
+    const inheritedPairs: CompareTurnPair[] = [];
+    const msgs = source.messages;
+    for (let i = 0; i < msgs.length; i++) {
+      const m = msgs[i];
+      const next = msgs[i + 1];
+      if (m.role === 'user' && next && next.role === 'assistant') {
+        inheritedPairs.push({
+          id: `inh_${Date.now()}_${i}`,
+          userMessage: m,
+          responseA: { ...next, isStreaming: false },
+          responseB: { ...next, isStreaming: false },
+          inherited: true,
+        });
+        i++;
+      }
+    }
+    const label = { model: '模型对比', prompt: '提示词对比', lens: '视角对比' }[variable];
+    const compareSess: ChatSession = {
+      ...createEmptySession(customTitle || `${label} · ${source.title}`.slice(0, 32)),
+      mode: 'compare',
+      workbook: source.workbook,
+      documents: source.documents,
+      contextConfig: source.contextConfig ? { ...source.contextConfig } : { ...DEFAULT_CONTEXT_CONFIG },
+      compareConfig: { modelB: settings, layout: 'split', variable },
+      comparePairs: inheritedPairs,
+    };
+    setSessions((prev) => [compareSess, ...prev]);
+    setActiveSessionId(compareSess.id);
+    setEditingHeaderTitle(false);
+    setBannerError(null);
+    // 模型对照需要立刻选 B 的模型；提示词/视角对照 B 的模型锁定为与 A 相同
+    if (variable === 'model') {
+      setCompareModalMode('edit');
+      setCompareModalOpen(true);
+    }
+  };
+
   const handleSetCompareLayout = (layout: 'split' | 'focus_a' | 'focus_b') => {
     if (!activeSession || activeSession.mode !== 'compare') return;
     updateSession(
@@ -2389,6 +2465,7 @@ export default function App() {
         compareConfig: {
           modelB: s.compareConfig?.modelB || settings,
           layout,
+          variable: s.compareConfig?.variable,
         },
       }),
       false
@@ -2935,9 +3012,17 @@ export default function App() {
     }
   };
 
-  const sendCompareMessageToSession = async (session: ChatSession, promptText: string) => {
+  const sendCompareMessageToSession = async (
+    session: ChatSession,
+    promptText: string,
+    promptTextB?: string
+  ) => {
     const trimmed = promptText.trim();
     if (!trimmed || isStreaming) return;
+    // 提示词/视角对照：B 用自己的提示词；与 A 完全相同时视为同一条，不记 userMessageB
+    const trimmedB = (promptTextB ?? '').trim();
+    const promptBDiffers = trimmedB !== '' && trimmedB !== trimmed;
+    const effectivePromptB = promptBDiffers ? trimmedB : trimmed;
 
     setBannerError(null);
 
@@ -2975,6 +3060,10 @@ export default function App() {
       attachments: activeAttachments.length > 0 ? activeAttachments : undefined,
     };
 
+    const userMsgB: ChatMessage | undefined = promptBDiffers
+      ? { ...userMsg, id: `ub_${Date.now()}`, content: trimmedB }
+      : undefined;
+
     const makePlaceholder = (side: 'a' | 'b', modelId: string): ChatMessage => ({
       id: `${side}_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
       role: 'assistant',
@@ -2993,6 +3082,7 @@ export default function App() {
     const newPair: CompareTurnPair = {
       id: pairId,
       userMessage: userMsg,
+      userMessageB: userMsgB,
       responseA: makePlaceholder('a', settings.lightweight.modelId),
       responseB: makePlaceholder('b', modelBEffective.lightweight.modelId),
     };
@@ -3005,8 +3095,10 @@ export default function App() {
       prevPairs
         .flatMap((p) => {
           const resp = side === 'a' ? p.responseA : p.responseB;
+          // B 侧的历史用 B 自己当时发的提示词，保证两侧各自的对话是连贯的
+          const userText = side === 'b' && p.userMessageB ? p.userMessageB.content : p.userMessage.content;
           const arr: { role: 'user' | 'assistant'; content: string }[] = [
-            { role: 'user', content: p.userMessage.content },
+            { role: 'user', content: userText },
           ];
           if (resp.content.trim()) {
             arr.push({ role: 'assistant', content: resp.content });
@@ -3087,10 +3179,13 @@ export default function App() {
           body: JSON.stringify({
             workbookId: session.workbook?.workbookId,
             docIds: session.documents.map((d) => d.docId),
-            prompt: trimmed,
+            prompt: side === 'b' ? effectivePromptB : trimmed,
             history: historyPayload,
             settings: endpointSettings,
             contextConfig: effectiveContextConfig,
+            // 同一轮的 A、B 共用一个运行标识：服务端据此让两侧复用同一次工具结果
+            // （联网检索、长文抽取等），差异只来自变量本身，也不重复消耗工具额度
+            compareRunId: pairId,
           }),
         });
 
@@ -3212,9 +3307,21 @@ export default function App() {
     if (!text) return;
     // 对比会话需要两路完整结果，进行中不接受新消息；普通会话允许补充
     if (isStreaming && activeSession.mode === 'compare') return;
-    if (!overridePrompt) setInput('');
+    // 提示词/视角对照：B 也需要自己的提示词；留空则与 A 相同（等于没有变量），不允许发送
+    const splitNow =
+      activeSession.mode === 'compare' &&
+      (activeSession.compareConfig?.variable ?? 'model') !== 'model';
+    if (splitNow && !overridePrompt && !inputB.trim()) {
+      setBannerError('提示词 / 视角对照需要同时填写组合 B 的提示词。');
+      return;
+    }
+    const textB = splitNow && !overridePrompt ? inputB.trim() : undefined;
+    if (!overridePrompt) {
+      setInput('');
+      if (splitNow) setInputB('');
+    }
     if (activeSession.mode === 'compare') {
-      await sendCompareMessageToSession(activeSession, text);
+      await sendCompareMessageToSession(activeSession, text, textB);
     } else {
       await sendMessageToSession(activeSession, text);
     }
@@ -3359,7 +3466,7 @@ export default function App() {
                 </h1>
                 {isCompareSession && (
                   <span className="px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50/70 text-[11px] font-medium text-indigo-700 shrink-0">
-                    A/B 对比
+                    A/B 对比 · {{ model: '模型', prompt: '提示词', lens: '视角' }[compareVariable]}
                   </span>
                 )}
                 {activeSession && (
@@ -3418,6 +3525,18 @@ export default function App() {
                   <span className="hidden sm:inline">组合 B</span>
                 </button>
               </>
+            )}
+
+            {activeSession && !isCompareSession && (
+              <button
+                type="button"
+                onClick={() => setDeriveModalOpen(true)}
+                title="把当前会话（含附件与已有对话）复制到新的 A/B 对照会话，一次只改一个变量"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Columns2 className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                <span className="hidden sm:inline">派生对照</span>
+              </button>
             )}
 
             {activeSession?.tokenUsage && activeSession.tokenUsage.totalTokens > 0 && (
@@ -3703,6 +3822,30 @@ export default function App() {
                       );
                     };
 
+                    // 派生时从原会话带来的历史轮次：两侧共用同一条回复，只作背景展示，折叠起来
+                    if (pair.inherited) {
+                      return (
+                        <details
+                          key={pair.id}
+                          className="rounded-lg border border-slate-200 bg-slate-50/60 px-3.5 py-2 text-xs text-slate-600"
+                        >
+                          <summary className="cursor-pointer select-none text-slate-500">
+                            来自原会话的上下文（两侧相同）：
+                            <span className="text-slate-700">
+                              {pair.userMessage.content.slice(0, 48)}
+                              {pair.userMessage.content.length > 48 ? '…' : ''}
+                            </span>
+                          </summary>
+                          <div className="mt-2 space-y-2">
+                            <div className="whitespace-pre-wrap text-slate-800">{pair.userMessage.content}</div>
+                            <div className="whitespace-pre-wrap text-slate-600 border-t border-slate-200 pt-2">
+                              {pair.responseA.content || '（该轮没有文字回复）'}
+                            </div>
+                          </div>
+                        </details>
+                      );
+                    }
+
                     return (
                       <div key={pair.id} className="space-y-3">
                         <div className="flex justify-end">
@@ -3730,7 +3873,24 @@ export default function App() {
                             <div
                               className={`rounded-2xl bg-[#EEF3FB] border border-blue-100/80 px-4 py-2.5 ${CHAT_FONT_SCALE[chatFontSize].body} text-slate-900 leading-relaxed whitespace-pre-wrap`}
                             >
-                              {pair.userMessage.content}
+                              {pair.userMessageB ? (
+                                <div className="space-y-2">
+                                  <div>
+                                    <span className="mr-1.5 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700">
+                                      A 的提示词
+                                    </span>
+                                    {pair.userMessage.content}
+                                  </div>
+                                  <div className="border-t border-blue-200/70 pt-2">
+                                    <span className="mr-1.5 rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
+                                      B 的提示词
+                                    </span>
+                                    {pair.userMessageB.content}
+                                  </div>
+                                </div>
+                              ) : (
+                                pair.userMessage.content
+                              )}
                             </div>
                           </div>
                         </div>
@@ -3748,6 +3908,7 @@ export default function App() {
 
                         <CompareEvaluationBar
                           pair={pair}
+                          variable={compareVariable}
                           settings={settings}
                           modelB={compareModelB}
                           providers={providers}
@@ -4003,6 +4164,32 @@ export default function App() {
                 </div>
               )}
 
+              {splitPrompts && (
+                <div className="mb-2 space-y-1.5">
+                  <div className="flex items-center gap-2 text-[11px] text-slate-500">
+                    <span className="rounded border border-indigo-200 bg-indigo-50/70 px-1.5 py-0.5 font-medium text-indigo-700">
+                      {compareVariable === 'lens' ? '视角对照' : '提示词对照'}
+                    </span>
+                    <span>
+                      下方是组合 A 的提示词，这里填组合 B 的；模型、附件与历史两侧完全相同。
+                    </span>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={inputB}
+                    onChange={(e) => setInputB(e.target.value)}
+                    disabled={isStreaming}
+                    placeholder={
+                      compareVariable === 'lens'
+                        ? '组合 B 的提示词（例如：按架构/交付视角整理，侧重数据源、接口与编码规则）'
+                        : '组合 B 的提示词（与 A 只在写法上不同）'
+                    }
+                    aria-label="组合 B 的提示词"
+                    className="w-full resize-none rounded-lg border border-indigo-200 bg-indigo-50/30 px-3 py-2 text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-indigo-400"
+                  />
+                </div>
+              )}
+
               <div className="flex items-end gap-2">
                 <button
                   type="button"
@@ -4043,7 +4230,9 @@ export default function App() {
                     }
                   }}
                   placeholder={
-                    topRecommendedSuggestion
+                    splitPrompts
+                      ? '组合 A 的提示词'
+                      : topRecommendedSuggestion
                       ? topRecommendedSuggestion
                       : workbook
                         ? `向 ${workbook.fileName} 提问，或输入任意任务（搜新闻、做 PPT/Word/HTML、skills.sh 导入）...`
@@ -4102,7 +4291,7 @@ export default function App() {
                   // 输入了文字：永远是发送；回复进行中则是“补充”（不会停止当前回复）
                   <button
                     type="button"
-                    disabled={!input.trim()}
+                    disabled={!input.trim() || (splitPrompts && !inputB.trim())}
                     onClick={() => handleSendMessage()}
                     aria-label={isStreaming ? '补充' : '发送'}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
@@ -4120,6 +4309,7 @@ export default function App() {
                   <>
                     A: <code className="font-mono">{settings.lightweight.modelId}</code> · B:{' '}
                     <code className="font-mono">{compareModelB.lightweight.modelId}</code> · Thinking 沿用 A
+                    {compareVariable !== 'model' && ' · 模型与开关两侧相同'}
                   </>
                 ) : (
                   <>
@@ -4129,6 +4319,17 @@ export default function App() {
                 )}
               </span>
               <div className="flex items-center gap-3 shrink-0">
+                {!isCompareSession && messages.length >= 1 && (
+                  <button
+                    type="button"
+                    disabled={isStreaming}
+                    onClick={() => setDeriveModalOpen(true)}
+                    title="想对比两种提示词或视角？在新会话里并排测试，当前会话保持不动"
+                    className="text-slate-500 hover:text-indigo-600 font-medium transition-colors whitespace-nowrap"
+                  >
+                    派生 A/B 对照
+                  </button>
+                )}
                 {!isCompareSession && messages.length >= 2 && (
                   <button
                     type="button"
@@ -4259,11 +4460,27 @@ export default function App() {
                 compareConfig: {
                   modelB: nextModelB,
                   layout: s.compareConfig?.layout || 'split',
+                  variable: s.compareConfig?.variable,
                 },
               }),
               false
             );
           }
+        }}
+      />
+
+      {/* 派生 A/B 对照会话：把当前会话复制到新会话，一次只改一个变量 */}
+      <DeriveCompareModal
+        open={deriveModalOpen && Boolean(activeSession) && !isCompareSession}
+        carry={{
+          turnCount: (activeSession?.messages || []).filter((m) => m.role === 'user').length,
+          workbookName: activeSession?.workbook?.fileName,
+          documentNames: (activeSession?.documents || []).map((d) => d.fileName),
+        }}
+        onClose={() => setDeriveModalOpen(false)}
+        onConfirm={(variable, customTitle) => {
+          setDeriveModalOpen(false);
+          if (activeSession) deriveCompareSession(activeSession, variable, customTitle);
         }}
       />
 
