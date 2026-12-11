@@ -6,6 +6,8 @@
  * 所以两侧天然只差一个变量；diffAreas / validateExperiment 是兜底，防止后续改动破坏这条约束。
  */
 import type {
+  AbJudgeSideInput,
+  ChatMessage,
   CompareExperimentSpec,
   CompareVariable,
   CompareVariantValue,
@@ -180,4 +182,78 @@ export function toJudgeExperiment(spec: CompareExperimentSpec): JudgeExperimentI
     input.areas = diffAreas(resolveSide(spec, 'a'), resolveSide(spec, 'b')).map((d) => AREA_LABEL[d]);
   }
   return input;
+}
+
+// ───────────────────────── 配置草稿（界面用）─────────────────────────
+
+/** 新实验可选的变量；lens 只为兼容旧会话保留，不再产生 */
+export type ExperimentVariable = Exclude<CompareVariable, 'lens'>;
+
+/** 初始界面里"要对比什么"单选项：每项一句话说明它回答什么问题 */
+export const EXPERIMENT_VARIABLES: ReadonlyArray<{ id: ExperimentVariable; label: string; question: string }> = [
+  { id: 'model', label: '模型', question: '换一个模型，回答质量、速度和成本有什么变化？' },
+  { id: 'thinking', label: '思考强度', question: '思考更久，质量提升值不值得多花的时间和 Token？' },
+  { id: 'skill', label: '技能', question: '注入技能指令，到底有没有让结果更好？' },
+  { id: 'dag', label: 'DAG', question: '走固定的 DAG 流程，比常规工作流更稳、更准吗？' },
+  { id: 'prompt', label: '提示词', question: '给某一侧在提示末尾追加内容（视角、语气、要求），结果有何不同？' },
+  { id: 'whole', label: '整体配置', question: '多处设置一起换（无法归因，仅用于整体选型）' },
+];
+
+/** 一次实验的配置草稿：选了哪个变量，以及 A、B 两侧在该变量上的取值 */
+export interface ExperimentDraft {
+  variable: ExperimentVariable;
+  a: CompareVariantValue;
+  b: CompareVariantValue;
+}
+
+/** 该变量下"保持全局设置"的取值：A、B 的初始值都取它，用户再改其中一侧或两侧 */
+export function defaultVariantValue(variable: ExperimentVariable, base: GatewaySettings): CompareVariantValue {
+  switch (variable) {
+    case 'model':
+      return { variable, lightweight: { ...base.lightweight }, escalation: { ...base.escalation } };
+    case 'thinking':
+      return { variable, lightweight: thinkingOf(base.lightweight), escalation: thinkingOf(base.escalation) };
+    case 'skill':
+      return { variable, disableSkillInstructions: false };
+    case 'dag':
+      return { variable, disableDag: false };
+    case 'prompt':
+      return { variable, addition: '' };
+    case 'whole':
+      return { variable, settings: stripCompareFlags(base), addition: '' };
+  }
+}
+
+export function makeDraft(variable: ExperimentVariable, base: GatewaySettings): ExperimentDraft {
+  return { variable, a: defaultVariantValue(variable, base), b: defaultVariantValue(variable, base) };
+}
+
+/** 草稿 + 当前全局设置 = 可运行的实验配置（base 取运行时的全局设置，作为这次实验的快照） */
+export function draftToSpec(draft: ExperimentDraft, base: GatewaySettings): CompareExperimentSpec {
+  return { base: stripCompareFlags(base), a: draft.a, b: draft.b };
+}
+
+/** 把一侧回复整理成评测材料（过程日志、来源、用量、耗时一并带上） */
+export function buildSideInput(
+  msg: ChatMessage,
+  durationMs: number | undefined,
+  modelName: string,
+  sideSettings: GatewaySettings
+): AbJudgeSideInput {
+  return {
+    // 以实际使用的模型为准（升级后可能与配置不同）；仅用于判断两侧模型是否相同
+    modelKey: `${msg.activeProvider || sideSettings.lightweight.provider}/${msg.activeModel || sideSettings.lightweight.modelId}`,
+    matchedSkills: msg.matchedSkills,
+    skillInstructionsDisabled: sideSettings.disableSkillInstructions === true,
+    dagDisabled: sideSettings.disableDag === true,
+    modelName,
+    content: msg.content || '',
+    traces: msg.traces,
+    sources: msg.sources,
+    usage: msg.usage,
+    durationMs,
+    intent: msg.intent,
+    escalated: msg.escalated,
+    error: msg.error,
+  };
 }

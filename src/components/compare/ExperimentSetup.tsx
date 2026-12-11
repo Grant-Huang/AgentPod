@@ -1,0 +1,367 @@
+/**
+ * 对照实验的配置区：直接嵌在会话开头（没有弹窗），和单栏会话的"开始页"一致。
+ *
+ * 交互：先单选"要对比什么"（一次只改一项），再在该变量下分别选 A、B 的取值；
+ * A、B 的初始值都来自全局设置，两侧都可以改。其余一切（附件、上下文规则、其余设置）两侧相同。
+ * 底部输入框的发送即"运行实验"，所以这里只负责配置，不放运行按钮。
+ */
+import { useEffect, useRef, useState } from 'react';
+import { AlertTriangle, ChevronDown, ChevronRight, FlaskConical, Info } from 'lucide-react';
+import type { CompareVariantValue, GatewaySettings, ProviderStatus, ThinkingSetting } from '../../shared/types';
+import {
+  describeExperiment,
+  draftToSpec,
+  EXPERIMENT_VARIABLES,
+  makeDraft,
+  validateExperiment,
+  type ExperimentDraft,
+  type ExperimentVariable,
+} from '../../shared/experiment';
+import { TierEditor } from '../UnifiedSettingsModal';
+
+const TIPS_KEY = 'agentpod_compare_tips_collapsed_v1';
+
+const THINKING_OPTIONS: Array<{ id: ThinkingSetting; label: string }> = [
+  { id: 'default', label: '按档位默认' },
+  { id: 'off', label: '关闭' },
+  { id: 'low', label: '低' },
+  { id: 'medium', label: '中' },
+  { id: 'high', label: '高' },
+  { id: 'max', label: '最高' },
+];
+
+/** 读取"提示条是否已收起"：只记这一项，不记实验配置 */
+function loadTipsCollapsed(): boolean {
+  try {
+    return localStorage.getItem(TIPS_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+function SideShell({ side, children }: { side: 'a' | 'b'; children: React.ReactNode }) {
+  const a = side === 'a';
+  return (
+    <div className={`rounded-lg border bg-white p-3.5 space-y-3 min-w-0 ${a ? 'border-blue-200' : 'border-indigo-200'}`}>
+      <span
+        className={`inline-block rounded px-2 py-0.5 text-[11px] font-semibold border ${
+          a ? 'bg-blue-50 text-blue-700 border-blue-200' : 'bg-indigo-50 text-indigo-700 border-indigo-200'
+        }`}
+      >
+        组合 {a ? 'A' : 'B'}
+      </span>
+      {children}
+    </div>
+  );
+}
+
+function RadioRow({
+  name,
+  checked,
+  onChange,
+  label,
+  hint,
+  disabled,
+}: {
+  name: string;
+  checked: boolean;
+  onChange: () => void;
+  label: string;
+  hint?: string;
+  disabled?: boolean;
+}) {
+  return (
+    <label className={`flex items-start gap-2 text-xs ${disabled ? 'opacity-60' : 'cursor-pointer'}`}>
+      <input type="radio" name={name} className="mt-0.5" checked={checked} disabled={disabled} onChange={onChange} />
+      <span>
+        <span className="text-slate-800 font-medium">{label}</span>
+        {hint && <span className="text-slate-500">　{hint}</span>}
+      </span>
+    </label>
+  );
+}
+
+/** 某一侧在所选变量下的取值编辑器 */
+function VariantEditor({
+  side,
+  value,
+  onChange,
+  providers,
+  onJumpToKeys,
+  disabled,
+}: {
+  side: 'a' | 'b';
+  value: CompareVariantValue;
+  onChange: (next: CompareVariantValue) => void;
+  providers: ProviderStatus[];
+  onJumpToKeys: () => void;
+  disabled?: boolean;
+}) {
+  const name = `${side}-${value.variable}`;
+  switch (value.variable) {
+    case 'model':
+      return (
+        <div className="space-y-3">
+          <TierEditor
+            title="轻量档模型"
+            subtitle="日常问答与路由"
+            tierKind="small"
+            value={value.lightweight}
+            providers={providers}
+            hideThinking
+            onJumpToKeys={onJumpToKeys}
+            onChange={(next) => onChange({ ...value, lightweight: next })}
+          />
+          <TierEditor
+            title="重推理档模型"
+            subtitle="复杂任务与升级接管"
+            tierKind="large"
+            value={value.escalation}
+            providers={providers}
+            hideThinking
+            onJumpToKeys={onJumpToKeys}
+            onChange={(next) => onChange({ ...value, escalation: next })}
+          />
+          <p className="text-[11px] text-slate-500">思考强度两侧都沿用全局设置，不在这里改（要对比思考强度请选「思考强度」）。</p>
+        </div>
+      );
+    case 'thinking':
+      return (
+        <div className="space-y-2.5 text-xs">
+          {(['lightweight', 'escalation'] as const).map((tier) => (
+            <label key={tier} className="flex items-center justify-between gap-3">
+              <span className="text-slate-700">{tier === 'lightweight' ? '轻量档' : '重推理档'}</span>
+              <select
+                disabled={disabled}
+                value={value[tier]}
+                onChange={(e) => onChange({ ...value, [tier]: e.target.value as ThinkingSetting })}
+                className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
+              >
+                {THINKING_OPTIONS.map((o) => (
+                  <option key={o.id} value={o.id}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+          ))}
+          <p className="text-[11px] text-slate-500">模型不支持的强度会被网关自动调整，实际生效值以运行结果为准。</p>
+        </div>
+      );
+    case 'skill':
+      return (
+        <div className="space-y-2">
+          <RadioRow name={name} disabled={disabled} checked={!value.disableSkillInstructions} onChange={() => onChange({ ...value, disableSkillInstructions: false })} label="默认" hint="命中技能时注入它的指令" />
+          <RadioRow name={name} disabled={disabled} checked={value.disableSkillInstructions} onChange={() => onChange({ ...value, disableSkillInstructions: true })} label="不注入技能指令" hint="路由与工具集不变，只是模型看不到技能指令" />
+        </div>
+      );
+    case 'dag':
+      return (
+        <div className="space-y-2">
+          <RadioRow name={name} disabled={disabled} checked={!value.disableDag} onChange={() => onChange({ ...value, disableDag: false })} label="默认" hint="命中 DAG 时走状态机" />
+          <RadioRow name={name} disabled={disabled} checked={value.disableDag} onChange={() => onChange({ ...value, disableDag: true })} label="不走 DAG" hint="回到常规工作流" />
+        </div>
+      );
+    case 'prompt':
+      return (
+        <div className="space-y-1.5">
+          <textarea
+            disabled={disabled}
+            value={value.addition}
+            onChange={(e) => onChange({ ...value, addition: e.target.value })}
+            rows={3}
+            placeholder="接在你的提示末尾的内容，如：请按架构师视角，重点写数据源、接口与脏数据风险。留空表示不追加。"
+            className="w-full resize-y rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20"
+          />
+        </div>
+      );
+    case 'whole':
+      return (
+        <div className="space-y-3">
+          <TierEditor title="轻量档模型" subtitle="含思考强度" tierKind="small" value={value.settings.lightweight} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(next) => onChange({ ...value, settings: { ...value.settings, lightweight: next } })} />
+          <TierEditor title="重推理档模型" subtitle="含思考强度" tierKind="large" value={value.settings.escalation} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(next) => onChange({ ...value, settings: { ...value.settings, escalation: next } })} />
+          <label className="flex items-center gap-2 text-xs text-slate-700">
+            <input type="checkbox" disabled={disabled} checked={Boolean(value.settings.disableSkillInstructions)} onChange={(e) => onChange({ ...value, settings: { ...value.settings, disableSkillInstructions: e.target.checked || undefined } })} />
+            不注入技能指令
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-700">
+            <input type="checkbox" disabled={disabled} checked={Boolean(value.settings.disableDag)} onChange={(e) => onChange({ ...value, settings: { ...value.settings, disableDag: e.target.checked || undefined } })} />
+            不走 DAG
+          </label>
+          <textarea
+            disabled={disabled}
+            value={value.addition}
+            onChange={(e) => onChange({ ...value, addition: e.target.value })}
+            rows={2}
+            placeholder="提示末尾追加内容（可选）"
+            className="w-full resize-y rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+          />
+        </div>
+      );
+  }
+}
+
+export function ExperimentSetup({
+  draft,
+  onChange,
+  settings,
+  providers,
+  onJumpToKeys,
+  disabled,
+  compact,
+  expandToken,
+}: {
+  draft: ExperimentDraft;
+  onChange: (next: ExperimentDraft) => void;
+  /** 当前全局设置：A、B 的默认值与"保持不变的部分"都取自它 */
+  settings: GatewaySettings;
+  providers: ProviderStatus[];
+  onJumpToKeys: () => void;
+  disabled?: boolean;
+  /** 已有实验时折叠成"下一个实验"，默认收起 */
+  compact?: boolean;
+  /** 每次变化（"基于此再来一次"）都展开并滚动到这里 */
+  expandToken?: number;
+}) {
+  const [tipsCollapsed, setTipsCollapsed] = useState(loadTipsCollapsed);
+  const [open, setOpen] = useState(!compact);
+  const rootRef = useRef<HTMLDivElement>(null);
+  // 有了第一个实验后自动折叠成"下一个实验"
+  useEffect(() => {
+    setOpen(!compact);
+  }, [compact]);
+  // 外部请求展开（如"基于此再来一次"）：展开并滚动到可见
+  useEffect(() => {
+    if (!expandToken) return;
+    setOpen(true);
+    requestAnimationFrame(() => rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
+  }, [expandToken]);
+  const spec = draftToSpec(draft, settings);
+  const check = validateExperiment(spec);
+
+  const setTips = (collapsed: boolean) => {
+    setTipsCollapsed(collapsed);
+    try {
+      localStorage.setItem(TIPS_KEY, collapsed ? '1' : '0');
+    } catch {
+      // 存储不可用时只在本次生效
+    }
+  };
+
+  const body = (
+    <div className="space-y-4">
+      {/* 用途提示：可收起，只记住收起状态 */}
+      {tipsCollapsed ? (
+        <button type="button" onClick={() => setTips(false)} className="inline-flex items-center gap-1 text-[11px] text-slate-500 hover:text-slate-800">
+          <Info className="w-3 h-3" strokeWidth={1.5} />
+          这是什么？
+        </button>
+      ) : (
+        <div className="rounded-lg border border-sky-200 bg-sky-50/70 px-4 py-3 text-xs text-sky-950 leading-relaxed">
+          <div className="flex items-start justify-between gap-3">
+            <div className="space-y-1">
+              <div className="font-semibold">受控对照实验</div>
+              <ul className="list-disc pl-4 space-y-0.5">
+                <li>一次只改一项：选好要对比的变量，A、B 在它上面取不同的值，其余完全相同（附件、上下文规则、工具结果共用）。</li>
+                <li>每个实验只跑一轮；跑完可以请评测模型核实输出与过程，并给出基于实测值的建议。</li>
+                <li>评测只核实过程日志里的内部证据，不联网查证外部事实；一次对照只是一个样本，不宜据此直接改全局配置。</li>
+              </ul>
+            </div>
+            <button type="button" onClick={() => setTips(true)} className="shrink-0 text-sky-700 hover:text-sky-900">
+              收起
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* ① 要对比什么 */}
+      <div className="space-y-2">
+        <div className="text-xs font-semibold text-slate-700">① 要对比什么？（单选，一次只改一项）</div>
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+          {EXPERIMENT_VARIABLES.map((v) => (
+            <button
+              key={v.id}
+              type="button"
+              disabled={disabled}
+              onClick={() => v.id !== draft.variable && onChange(makeDraft(v.id as ExperimentVariable, settings))}
+              className={`text-left rounded-lg border px-3 py-2 transition-colors ${
+                draft.variable === v.id ? 'border-blue-400 bg-blue-50/70 ring-1 ring-blue-300' : 'border-slate-200 bg-white hover:border-slate-300'
+              } ${disabled ? 'opacity-60' : ''}`}
+            >
+              <div className="text-xs font-semibold text-slate-900">{v.label}</div>
+              <div className="text-[11px] text-slate-500 mt-0.5 leading-snug">{v.question}</div>
+            </button>
+          ))}
+        </div>
+        {draft.variable === 'whole' && (
+          <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={1.5} />
+            <span>整体配置会同时改多项，结果无法归因到某一个因素，只适合整体选型；要知道哪一项起作用，请拆成单变量。</span>
+          </div>
+        )}
+      </div>
+
+      {/* ② A、B 各取什么值 */}
+      <div className="space-y-2">
+        <div className="text-xs font-semibold text-slate-700">② A、B 各取什么值？（初始都是全局设置，两侧都可以改）</div>
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <SideShell side="a">
+            <VariantEditor side="a" value={draft.a} disabled={disabled} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(a) => onChange({ ...draft, a })} />
+          </SideShell>
+          <SideShell side="b">
+            <VariantEditor side="b" value={draft.b} disabled={disabled} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(b) => onChange({ ...draft, b })} />
+          </SideShell>
+        </div>
+      </div>
+
+      {/* 保持不变的部分 */}
+      <details className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs text-slate-600">
+        <summary className="cursor-pointer select-none font-medium text-slate-700">保持不变的部分（两侧相同）</summary>
+        <ul className="mt-2 space-y-1 list-disc pl-5">
+          <li>附件、上下文规则、历史：两侧相同（实验之间互不带历史）</li>
+          <li>联网检索、长文抽取等工具结果：两侧输入相同时只执行一次并共用</li>
+          <li>轻量档：{settings.lightweight.provider} / {settings.lightweight.modelId}（思考 {settings.lightweight.thinking ?? 'default'}）</li>
+          <li>重推理档：{settings.escalation.provider} / {settings.escalation.modelId}（思考 {settings.escalation.thinking ?? 'default'}）</li>
+          <li>最大步数 {settings.maxSteps} · SQL 容错阈值 {settings.sqlErrorThreshold} · 自动升级 {settings.autoEscalate ? '开' : '关'}</li>
+          <li>以上凡是被选作变量的项，以变量里的取值为准。</li>
+        </ul>
+      </details>
+
+      {/* 实验摘要与校验 */}
+      <div
+        className={`rounded-lg border px-3 py-2 text-xs ${
+          check.ok ? 'border-emerald-200 bg-emerald-50/60 text-emerald-900' : 'border-slate-200 bg-slate-50 text-slate-600'
+        }`}
+      >
+        <div className="font-medium">实验摘要</div>
+        <div className="mt-0.5 break-words">{check.ok ? describeExperiment(spec) : check.error}</div>
+        {check.ok && <div className="mt-1 text-[11px] opacity-80">在下方输入框里写好提示并发送，即开始运行这一轮实验。</div>}
+      </div>
+    </div>
+  );
+
+  if (compact) {
+    return (
+      <div ref={rootRef} className="rounded-xl border border-dashed border-slate-300 bg-white/60 px-4 py-3">
+        <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-2 text-xs font-semibold text-slate-700">
+          {open ? <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} /> : <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />}
+          <FlaskConical className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
+          下一个实验
+          <span className="font-normal text-slate-500 truncate">{check.ok ? describeExperiment(spec) : '（调整配置后，在下方输入框发送即可运行）'}</span>
+        </button>
+        {open && <div className="mt-3">{body}</div>}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-5 py-4 sm:py-8">
+      <div className="space-y-2 max-w-3xl">
+        <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 font-display" style={{ textWrap: 'balance' }}>
+          A/B 对照实验
+        </h2>
+        <p className="text-sm text-slate-600 leading-relaxed">选一个变量，A、B 各取一个值，其余完全一致；在下方输入提示并发送即可运行。</p>
+      </div>
+      {body}
+    </div>
+  );
+}

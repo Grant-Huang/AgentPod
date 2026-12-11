@@ -6,7 +6,12 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { CompareExperimentSpec, GatewaySettings, ModelEndpointConfig } from '../src/shared/types.ts';
 import {
+  buildSideInput,
   composePrompt,
+  defaultVariantValue,
+  draftToSpec,
+  EXPERIMENT_VARIABLES,
+  makeDraft,
   describeExperiment,
   diffAreas,
   resolveSide,
@@ -163,5 +168,49 @@ describe('描述与拼接', () => {
     assert.equal(composePrompt('分析销量', ''), '分析销量');
     assert.equal(composePrompt('分析销量', '  '), '分析销量');
     assert.equal(composePrompt('分析销量', '按架构视角'), '分析销量\n\n按架构视角');
+  });
+});
+
+describe('配置草稿（界面用）', () => {
+  it('每个变量的初始草稿 A=B=全局设置：此时没有差异，不可运行；改动其中一侧后才可运行', () => {
+    for (const { id } of EXPERIMENT_VARIABLES) {
+      const draft = makeDraft(id, base);
+      const r = validateExperiment(draftToSpec(draft, base));
+      assert.equal(r.ok, false, `${id} 初始应为"没有差异"`);
+    }
+    const d = makeDraft('dag', base);
+    d.b = { variable: 'dag', disableDag: true };
+    assert.deepEqual(validateExperiment(draftToSpec(d, base)), { ok: true });
+  });
+
+  it('草稿取值来自全局设置：模型与思考强度逐档带入，开关默认关闭', () => {
+    const m = defaultVariantValue('model', base);
+    assert.equal(m.variable === 'model' && m.lightweight.modelId, 'small');
+    const t = defaultVariantValue('thinking', base);
+    assert.deepEqual(t.variable === 'thinking' && [t.lightweight, t.escalation], ['low', 'high']);
+    assert.deepEqual(defaultVariantValue('skill', base), { variable: 'skill', disableSkillInstructions: false });
+  });
+
+  it('草稿里的取值是拷贝，改 A 不会连带改到全局设置', () => {
+    const m = defaultVariantValue('model', base);
+    if (m.variable === 'model') m.lightweight.modelId = 'changed';
+    assert.equal(base.lightweight.modelId, 'small');
+  });
+
+  it('变量选项覆盖全部新实验变量，且不含旧版 lens', () => {
+    assert.deepEqual(EXPERIMENT_VARIABLES.map((v) => v.id), ['model', 'thinking', 'skill', 'dag', 'prompt', 'whole']);
+  });
+
+  it('评测材料：以实际使用的模型为准，开关来自该侧设置', () => {
+    const input = buildSideInput(
+      { id: 'm', role: 'assistant', content: 'x', createdAt: '', activeProvider: 'groq', activeModel: 'upgraded' },
+      1200,
+      'small',
+      { ...base, disableDag: true }
+    );
+    assert.equal(input.modelKey, 'groq/upgraded');
+    assert.equal(input.dagDisabled, true);
+    assert.equal(input.skillInstructionsDisabled, false);
+    assert.equal(input.durationMs, 1200);
   });
 });

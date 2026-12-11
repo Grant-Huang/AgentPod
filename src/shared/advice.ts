@@ -7,6 +7,7 @@
  *  - 永远不自动应用任何设置——"下一步"只是可一键预填的新实验，由用户决定；
  *  - 每条建议都带样本量声明。
  */
+import type { SideMetrics } from './metrics.ts';
 import type {
   AbJudgeReport,
   CompareAdvice,
@@ -43,8 +44,10 @@ export function buildAdvice(input: {
   report: AbJudgeReport;
   a: AdviceSideUsage;
   b: AdviceSideUsage;
+  /** 两侧的实测值（见 metrics.ts）；有则补充失败重试、升级、复用等成本解读，并填充步骤数 */
+  metrics?: { a: SideMetrics; b: SideMetrics };
 }): CompareAdvice {
-  const { variable, report, a, b } = input;
+  const { variable, report, a, b, metrics } = input;
 
   // ── 成本：只用实际用量 ──
   const tokensA = a.usage?.totalTokens;
@@ -98,6 +101,26 @@ export function buildAdvice(input: {
   }
   if (variable === 'thinking') {
     reasons.push('思考强度不同时，耗时和 Token 的差异是预期后果，成本对比仅供参考。');
+  }
+
+  // ── 实测值带来的成本解读（只陈述事实，不下质量结论）──
+  if (metrics) {
+    const shared = metrics.a.sharedSteps + metrics.b.sharedSteps;
+    if (shared > 0) {
+      warnings.push(`有 ${shared} 个步骤复用了对照另一侧的结果，复用方的耗时与 Token 不含这些步骤，成本对比偏乐观。`);
+    }
+    for (const side of ['a', 'b'] as const) {
+      const m = metrics[side];
+      const S = side.toUpperCase();
+      const errs = m.sqlErrors + m.searchErrors;
+      if (errs > 0) reasons.push(`${S} 侧有 ${errs} 次工具调用失败（SQL ${m.sqlErrors}、检索 ${m.searchErrors}），成本里包含重试。`);
+      if (m.escalated && !metrics[side === 'a' ? 'b' : 'a'].escalated) reasons.push(`${S} 侧触发了升级重推理，成本里包含升级。`);
+    }
+    const ca = metrics.a.modelCalls;
+    const cb = metrics.b.modelCalls;
+    if (ca !== cb && Math.abs(cb - ca) >= Math.max(2, Math.ceil(Math.max(ca, cb) * 0.5))) {
+      reasons.push(`模型调用次数差距大：A ${ca} 次，B ${cb} 次。`);
+    }
   }
 
   // ── 成本说明 ──
@@ -163,8 +186,8 @@ export function buildAdvice(input: {
       tokensB,
       durationMsA: a.durationMs,
       durationMsB: b.durationMs,
-      stepsA: a.steps,
-      stepsB: b.steps,
+      stepsA: a.steps ?? metrics?.a.steps,
+      stepsB: b.steps ?? metrics?.b.steps,
       tokenDeltaPct,
       durationDeltaPct,
       cheaperSide,
