@@ -898,6 +898,8 @@ async function startServer() {
     try {
       const endpoint = req.body?.endpoint;
       const userPrompt = String(req.body?.userPrompt || '').trim();
+      const userPromptB = req.body?.userPromptB ? String(req.body.userPromptB).trim() : undefined;
+      const variable = ['model', 'prompt', 'lens'].includes(req.body?.variable) ? req.body.variable : undefined;
       const sideA = req.body?.sideA;
       const sideB = req.body?.sideB;
       if (!endpoint?.provider || !endpoint?.modelId) {
@@ -911,6 +913,8 @@ async function startServer() {
       const report = await judgeAbPair({
         endpoint,
         userPrompt,
+        userPromptB,
+        variable,
         sideA,
         sideB,
         hasLoadedContext: Boolean(req.body?.hasLoadedContext),

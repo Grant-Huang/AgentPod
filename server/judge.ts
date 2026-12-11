@@ -13,7 +13,7 @@
  * 不据此扣分，也没有让评测模型联网查证。
  */
 import { invokeGatewayModel } from './gateway.ts';
-import { AB_JUDGE_RUBRIC } from '../src/shared/judge.ts';
+import { AB_JUDGE_RUBRIC, AB_JUDGE_RUBRIC_PERSPECTIVE } from '../src/shared/judge.ts';
 import type {
   AbJudgeClaim,
   AbJudgeDimensionScore,
@@ -153,9 +153,11 @@ export function renderSideBlock(
  */
 export function describeExperimentDiff(
   a: AbJudgeSideInput,
-  b: AbJudgeSideInput
+  b: AbJudgeSideInput,
+  opts: { promptsDiffer?: boolean; perspective?: boolean } = {}
 ): { text: string; confounded: boolean; diffs: string[] } {
   const diffs: string[] = [];
+  if (opts.promptsDiffer) diffs.push(opts.perspective ? '提示词指向的视角/读者不同' : '提示词不同');
   if (a.modelKey && b.modelKey && a.modelKey !== b.modelKey) diffs.push('使用的模型不同');
   const flag = (label: string, av?: boolean, bv?: boolean) => {
     if (Boolean(av) === Boolean(bv)) return;
@@ -169,7 +171,11 @@ export function describeExperimentDiff(
   }
   if (diffs.length === 1) {
     return {
-      text: `两侧唯一的已知差异：${diffs[0]}。其余配置一致。请评价这一差异带来的影响，并核对输出是否遵循了该侧可见的技能指令。`,
+      text: opts.promptsDiffer
+        ? opts.perspective
+          ? '两侧唯一的已知差异：提示词指向的视角/读者不同；模型、附件、工具结果均相同（共用）。两份输出本来就该有侧重差异，不要比较谁更好。'
+          : '两侧唯一的已知差异：提示词不同（措辞/要求不同）；模型、附件、工具结果均相同（共用）。请评价这一差异带来的影响。'
+        : `两侧唯一的已知差异：${diffs[0]}。其余配置一致。请评价这一差异带来的影响，并核对输出是否遵循了该侧可见的技能指令。`,
       confounded: false,
       diffs,
     };
@@ -179,6 +185,52 @@ export function describeExperimentDiff(
     confounded: true,
     diffs,
   };
+}
+
+/**
+ * 视角对比（lens）的评测提示词。两份输出是写给不同读者/视角的，
+ * 所以不比"谁更好"、不打总分、不宣布胜负：只评每一份是否做好了"它自己的提示词"要求的事，
+ * 并检查两份之间的事实一致性。事实核实（防幻觉）的流程与质量评测一致。
+ */
+export function buildPerspectiveJudgeSystemPrompt(): string {
+  const rubric = AB_JUDGE_RUBRIC_PERSPECTIVE.map(
+    (d) =>
+      `- ${d.id}｜${d.label}：${d.question}\n  1分=${d.anchors.low}；3分=${d.anchors.mid}；5分=${d.anchors.high}`
+  ).join('\n');
+  const ids = AB_JUDGE_RUBRIC_PERSPECTIVE.map((d) => d.id).join(' | ');
+  return `你是严格、公正的评测员。你会看到同一份材料（相同的附件与证据）下，"组合 A"与"组合 B"按【不同的提示词】生成的两份输出，以及各自的过程日志。
+两份输出面向不同的读者/视角，所以：
+- 不要比较"哪份更好"，不要给总分，不要宣布胜负；
+- 只评价每一份是否做好了"它自己的提示词"要求的事，并检查两份之间的事实是否一致。
+
+【核实流程（必须执行）】
+1. 从每一侧输出中挑出至多 6 条最关键、可核实的断言（具体数字、日期、实体名、因果结论）。
+2. 逐条对照该侧自己的"过程日志/检索来源"判断：supported（有出处）/ contradicted（与日志相悖）/ unsupported（涉及材料内容却找不到出处，典型的自主发挥式幻觉）/ unverifiable（通用常识，不扣分）。
+3. 日志里标注"复用对照另一侧的结果"的步骤，耗时与用量不代表本侧真实成本，不要据此评价效率。
+
+【评分指标】每项对每一侧各打 1–5 的整数分（按"本侧提示词的要求"打分）：
+${rubric}
+
+【跨侧一致性（必须执行）】
+对照两份输出：同一件事（数字、日期、人名、结论）两侧的说法是否一致？列出相互矛盾之处。两份输出若基于同一份材料，只是视角不同，就不该出现事实冲突；若一侧编造而另一侧没有，要指出是哪一侧。
+
+【遗漏】各侧漏掉的、"本侧视角的读者必须知道"的要点，写进 processIssues（说明是哪一侧）。
+
+【公正性要求】
+- 不因输出更长、格式更花哨、语气更自信而加分；流畅不等于真实。
+- 不要猜测或评论是哪个模型生成的，两侧身份已被匿名。
+- 两侧视角不同是预期内的差异，不是缺陷；只有"没有体现要求的视角"才扣 lens_fit。
+
+【输出】严格只输出一个 JSON 对象，不要任何其他文字：
+{
+  "dimensions": [ { "id": "${ids}", "scoreA": 1-5, "scoreB": 1-5, "note": "一句话依据" } ],  // 各维度各一条
+  "claims": [ { "side": "a|b", "claim": "被核实的断言原文", "verdict": "supported|contradicted|unsupported|unverifiable", "evidence": "对应的日志编号/来源，或找不到的说明" } ],
+  "crossCheck": { "consistent": true|false, "conflicts": ["相互矛盾的说法，注明各自在哪一侧"], "note": "一句话说明" },
+  "processIssues": [ { "side": "a|b", "issue": "遗漏的关键要点或过程问题" } ],
+  "summary": "两到三句总评：各自把视角做到了什么程度、事实是否一致（不要说谁更好）",
+  "confidence": "high|medium|low",
+  "suggestedReason": "留空字符串即可"
+}`;
 }
 
 export function buildJudgeSystemPrompt(): string {
@@ -199,6 +251,7 @@ export function buildJudgeSystemPrompt(): string {
    - unverifiable：属于通用常识或外部事实，日志本就不会包含，不据此扣分。
 3. 同时检查内部自洽：占比是否合计合理、分项之和是否等于总数、前后表述是否矛盾。
 4. 没有过程日志或没有任何取数调用，而输出却给出大量具体数据，应判 unsupported，并在 grounding/factuality 上给低分。
+5. 日志里标注"复用对照另一侧的结果"的步骤，耗时与用量不代表本侧真实成本，评价过程效率时不要据此加分或扣分。
 
 【评分指标】每项对每一侧各打 1–5 的整数分：
 ${rubric}
@@ -294,12 +347,14 @@ export function decideWinner(
 
 export function parseJudgeOutput(
   text: string,
-  evidenceCheck: { a: AbJudgeEvidenceCheck; b: AbJudgeEvidenceCheck }
+  evidenceCheck: { a: AbJudgeEvidenceCheck; b: AbJudgeEvidenceCheck },
+  mode: 'quality' | 'perspective' = 'quality'
 ): Omit<AbJudgeReport, 'judgeModel' | 'usage'> {
   const obj = extractJsonObject(text);
   const rawDims = Array.isArray(obj?.dimensions) ? (obj!.dimensions as Array<Record<string, unknown>>) : [];
+  const rubric = mode === 'perspective' ? AB_JUDGE_RUBRIC_PERSPECTIVE : AB_JUDGE_RUBRIC;
 
-  const dimensions: AbJudgeDimensionScore[] = AB_JUDGE_RUBRIC.map((r) => {
+  const dimensions: AbJudgeDimensionScore[] = rubric.map((r) => {
     const hit = rawDims.find((d) => String(d?.id) === r.id);
     return {
       id: r.id as JudgeDimensionId,
@@ -334,8 +389,10 @@ export function parseJudgeOutput(
     }
   }
 
-  const totalA = weightedTotal(dimensions, 'a');
-  const totalB = weightedTotal(dimensions, 'b');
+  // 视角对比：两侧写给不同读者，不算总分、不判胜负（totalA/totalB 为 0，winner 恒为 tie，界面不展示）
+  const perspective = mode === 'perspective';
+  const totalA = perspective ? 0 : weightedTotal(dimensions, 'a');
+  const totalB = perspective ? 0 : weightedTotal(dimensions, 'b');
   const scored = dimensions.some((d) => d.scoreA != null || d.scoreB != null);
   const processIssues = (Array.isArray(obj?.processIssues) ? (obj!.processIssues as Array<Record<string, unknown>>) : [])
     .map((p) => {
@@ -344,9 +401,25 @@ export function parseJudgeOutput(
     })
     .filter((p): p is { side: 'a' | 'b'; issue: string } => Boolean(p))
     .slice(0, 10);
-  const decided = decideWinner(totalA, totalB, scored, evidenceCheck);
+  const decided = perspective
+    ? { winner: 'tie' as const, issue: undefined }
+    : decideWinner(totalA, totalB, scored, evidenceCheck);
   const winner = decided.winner;
   if (decided.issue) processIssues.push(decided.issue);
+
+  // 视角对比：两份输出之间的事实一致性
+  let crossCheck: AbJudgeReport['crossCheck'];
+  if (perspective) {
+    const cc = (obj?.crossCheck ?? {}) as Record<string, unknown>;
+    crossCheck = {
+      consistent: typeof cc.consistent === 'boolean' ? cc.consistent : null,
+      conflicts: (Array.isArray(cc.conflicts) ? cc.conflicts : [])
+        .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+        .map((x) => x.trim().slice(0, 200))
+        .slice(0, 8),
+      note: typeof cc.note === 'string' ? cc.note.trim().slice(0, 200) : '',
+    };
+  }
 
   const confidenceRaw = String(obj?.confidence || '');
   const confidence = (['high', 'medium', 'low'] as const).includes(confidenceRaw as 'high')
@@ -365,6 +438,7 @@ export function parseJudgeOutput(
     suggestedReason: typeof obj?.suggestedReason === 'string' ? obj.suggestedReason.trim().slice(0, 80) : '',
     evidenceCheck,
     degraded: !scored,
+    ...(perspective ? { mode: 'perspective' as const, crossCheck } : {}),
   };
 }
 
@@ -376,19 +450,27 @@ type ParsedPass = Omit<AbJudgeReport, 'judgeModel' | 'usage'>;
 async function runJudgePass(params: {
   endpoint: ModelEndpointConfig;
   userPrompt: string;
+  /** B 侧提示词：仅当两侧提示词不同（对照变量是提示词/视角）时存在 */
+  userPromptB?: string;
+  mode?: 'quality' | 'perspective';
   sideA: AbJudgeSideInput;
   sideB: AbJudgeSideInput;
   hasLoadedContext: boolean;
   signal?: AbortSignal;
 }): Promise<{ parsed: ParsedPass; usage?: TokenUsage }> {
+  const mode = params.mode ?? 'quality';
+  const promptsDiffer = Boolean(params.userPromptB && params.userPromptB.trim() !== params.userPrompt.trim());
   const evidenceCheck = {
     a: runEvidenceCheck(params.sideA, params.userPrompt, params.hasLoadedContext),
-    b: runEvidenceCheck(params.sideB, params.userPrompt, params.hasLoadedContext),
+    // B 侧可能用了不同的提示词：问题里出现的数字算 B 自己的"已知输入"
+    b: runEvidenceCheck(params.sideB, params.userPromptB ?? params.userPrompt, params.hasLoadedContext),
   };
 
   const userText = [
-    `【用户问题】\n${clip(params.userPrompt, 1200)}`,
-    `【对照说明】${describeExperimentDiff(params.sideA, params.sideB).text}`,
+    promptsDiffer
+      ? `【组合 A 的提示词】\n${clip(params.userPrompt, 1200)}\n\n【组合 B 的提示词】\n${clip(params.userPromptB!, 1200)}`
+      : `【用户问题】\n${clip(params.userPrompt, 1200)}`,
+    `【对照说明】${describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' }).text}`,
     `【会话上下文】${params.hasLoadedContext ? '已载入表格/文档，回答用户数据相关问题必须经过取数/查询。' : '未载入表格或文档。'}`,
     renderSideBlock('组合 A', params.sideA, evidenceCheck.a),
     renderSideBlock('组合 B', params.sideB, evidenceCheck.b),
@@ -398,13 +480,13 @@ async function runJudgePass(params: {
     endpoint: params.endpoint,
     // 评测是需要判断力的一次性任务，走重推理档的调用语义；具体模型由用户在弹窗里选定
     tier: 'escalation',
-    systemInstruction: buildJudgeSystemPrompt(),
+    systemInstruction: mode === 'perspective' ? buildPerspectiveJudgeSystemPrompt() : buildJudgeSystemPrompt(),
     messages: [{ role: 'user', text: userText }],
     allowTools: false,
     jsonMode: true,
     signal: params.signal,
   });
-  return { parsed: parseJudgeOutput(resp.text || '', evidenceCheck), usage: resp.usage };
+  return { parsed: parseJudgeOutput(resp.text || '', evidenceCheck, mode), usage: resp.usage };
 }
 
 const flipSide = <T extends 'a' | 'b' | 'tie'>(w: T): T =>
@@ -499,6 +581,10 @@ export function mergePositionPasses(
 export async function judgeAbPair(params: {
   endpoint: ModelEndpointConfig;
   userPrompt: string;
+  /** B 侧提示词（两侧提示词不同时） */
+  userPromptB?: string;
+  /** 对照变量：lens = 视角对比（不判总分、不判胜负、不换位复评）；其余按质量评测 */
+  variable?: 'model' | 'prompt' | 'lens';
   sideA: AbJudgeSideInput;
   sideB: AbJudgeSideInput;
   /** 会话是否载入了表格/文档（决定"没取数就报数"是否算无证据作答） */
@@ -507,10 +593,14 @@ export async function judgeAbPair(params: {
   swapCheck?: boolean;
   signal?: AbortSignal;
 }): Promise<AbJudgeReport> {
-  const swapCheck = params.swapCheck !== false;
+  const mode = params.variable === 'lens' ? ('perspective' as const) : ('quality' as const);
+  // 视角对比不判胜负，换位复评（排除位置偏好）没有意义，直接跳过省一次调用
+  const swapCheck = mode === 'quality' && params.swapCheck !== false;
   const base = {
     endpoint: params.endpoint,
     userPrompt: params.userPrompt,
+    userPromptB: params.userPromptB,
+    mode,
     hasLoadedContext: params.hasLoadedContext,
     signal: params.signal,
   };
@@ -523,7 +613,14 @@ export async function judgeAbPair(params: {
   if (swapCheck) {
     try {
       // 第二次：A/B 对调后评测，再把结果换算回原始标签。依次执行而不是并行，避免撞到评测模型的限流
-      const second = await runJudgePass({ ...base, sideA: params.sideB, sideB: params.sideA });
+      // 换位时提示词也要跟着对调：此时"组合 A"是原来的 B 侧，应配 B 侧自己的提示词
+      const second = await runJudgePass({
+        ...base,
+        userPrompt: params.userPromptB ?? params.userPrompt,
+        userPromptB: params.userPromptB ? params.userPrompt : undefined,
+        sideA: params.sideB,
+        sideB: params.sideA,
+      });
       usage = sumUsage(usage, second.usage);
       const back = flipPass(second.parsed);
       if (!first.parsed.degraded && !back.degraded) {
@@ -545,7 +642,8 @@ export async function judgeAbPair(params: {
     }
   }
 
-  const diff = describeExperimentDiff(params.sideA, params.sideB);
+  const promptsDiffer = Boolean(params.userPromptB && params.userPromptB.trim() !== params.userPrompt.trim());
+  const diff = describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' });
   return {
     ...parsed,
     ...(positionCheck ? { positionCheck } : {}),
