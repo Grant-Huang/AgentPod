@@ -129,7 +129,7 @@ flowchart LR
 
 - **Schema 规范化**：Gemini 的 `Type` 枚举是大写（`OBJECT`），Gemini 自己接受，但 llama.cpp / vLLM / Ollama 按标准 JSON Schema 校验会拒绝整个 `tools[]`。发送前由 `normalizeSchemaForOpenAi()` 深拷贝并把字符串型 `type` 转小写（属性名为 `type` 的字段、枚举值与描述不受影响）。
 - **本地 provider 凭据**：Base URL 不再被当作 API Key；仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization: Bearer`。
-- **本地模型分档地址**：`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL` → `LOCAL_LLM_BASE_URL` → `http://localhost:11434/v1`，设置中显式填写的地址优先。
+- **本地模型分档地址**：`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL` → `LOCAL_LLM_BASE_URL` → 内置分档默认（轻量 `http://localhost:8201/v1`、重推理 `http://localhost:8200/v1`；未指定档位时为 `http://localhost:11434/v1`），设置中显式填写的地址优先。全局默认模型（`DEFAULT_GATEWAY_SETTINGS`）即本地 `qwen3.8-9b`（轻量）与 `qwen4`（重推理），默认配置不写 `baseUrl`，由服务端按档位解析。
 - **大陆服务商**：智谱 GLM（`open.bigmodel.cn/api/paas/v4`）、DeepSeek（`api.deepseek.com`）、MiniMax（`api.minimaxi.com/v1`，注意为 minimaxi）。MiniMax 请求带 `reasoning_split` 并兜底剥离 `<think>` 块。预置模型名需对照各家控制台核对，未用真实密钥验证。
 - **浏览器模块边界**：`src/shared/types.ts` 同时被前端打包，**不得出现 `process.env`**（会导致前端白屏）；环境变量覆盖只放在服务端 `gateway.ts`，并有回归测试扫描 `src/`。
 

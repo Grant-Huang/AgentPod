@@ -1827,7 +1827,8 @@ export default function App() {
   const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
 
-  const [input, setInput] = useState('');
+  // 输入框草稿按会话保存（键为会话 ID）：切换会话不会把未发送的文字带到另一个会话
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
   // 前台流式状态按会话隔离：一个会话在等回复时，其他会话仍可发送；后台任务不占用输入
   // 单会话允许“补充”消息并发，因此每个会话可有多个前台流：用控制器集合管理，停止时一并中止
   const [streamCounts, setStreamCounts] = useState<Record<string, number>>({});
@@ -1879,6 +1880,20 @@ export default function App() {
     () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
     [sessions, activeSessionId]
   );
+
+  const activeSessionIdForDraft = activeSession?.id;
+  const input = activeSessionIdForDraft ? (drafts[activeSessionIdForDraft] ?? '') : '';
+  /** 只写入当前会话的草稿；空串直接移除键，避免 map 无限增长 */
+  const setInput = (value: string) => {
+    if (!activeSessionIdForDraft) return;
+    setDrafts((prev) => {
+      if (value === '' && !(activeSessionIdForDraft in prev)) return prev;
+      const next = { ...prev };
+      if (value === '') delete next[activeSessionIdForDraft];
+      else next[activeSessionIdForDraft] = value;
+      return next;
+    });
+  };
 
   const isStreaming = activeSession ? (streamCounts[activeSession.id] ?? 0) > 0 : false;
   const isCompareSession = activeSession?.mode === 'compare';
@@ -2297,6 +2312,13 @@ export default function App() {
   };
 
   const handleDeleteSession = (sessionId: string) => {
+    // 会话删除后同步清理其输入草稿
+    setDrafts((prev) => {
+      if (!(sessionId in prev)) return prev;
+      const next = { ...prev };
+      delete next[sessionId];
+      return next;
+    });
     setSessions((prev) => {
       const filtered = prev.filter((s) => s.id !== sessionId);
       if (filtered.length === 0) {
