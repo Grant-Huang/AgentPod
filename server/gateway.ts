@@ -19,6 +19,7 @@ import type {
   TokenUsage,
 } from '../src/shared/types.ts';
 import { localDateInfo } from './clock.ts';
+import { WORLD_LIST_DECLARATION, WORLD_OBSERVE_DECLARATION, WORLD_POLL_DECLARATION } from './world/tools.ts';
 import { deepMerge, resolveThinking } from './thinking.ts';
 import { sharedMemo, stableKey } from './sharedResults.ts';
 import {
@@ -926,6 +927,9 @@ const DECLARATION_BY_TOOL: Record<SkillToolId, FunctionDeclaration> = {
   create_dag: CREATE_DAG_DECLARATION,
   update_dag: UPDATE_DAG_DECLARATION,
   save_memory: SAVE_MEMORY_DECLARATION,
+  world_list: WORLD_LIST_DECLARATION,
+  world_observe: WORLD_OBSERVE_DECLARATION,
+  world_poll: WORLD_POLL_DECLARATION,
   propose_soul_update: PROPOSE_SOUL_UPDATE_DECLARATION,
 };
 

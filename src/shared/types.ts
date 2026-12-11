@@ -255,7 +255,10 @@ export type SkillToolId =
   | 'create_dag'
   | 'update_dag'
   | 'save_memory'
-  | 'propose_soul_update';
+  | 'propose_soul_update'
+  | 'world_list'
+  | 'world_observe'
+  | 'world_poll';
 
 export type ConflictPolicy = 'replace' | 'block' | 'create_copy';
 

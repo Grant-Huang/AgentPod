@@ -1,0 +1,186 @@
+# World Protocol v1（世界协议）
+
+| 项目 | 内容 |
+|---|---|
+| 版本 | 1（草案，随 AgentPod `docs/WORLD_ADAPTER.md` 草案 v0.4 一起提出） |
+| 性质 | **规范性文档**：AgentPod（客户端）与"世界服务"（服务端，如 MOM-MCP）之间的契约 |
+| 承载 | MCP（Model Context Protocol）工具调用，stdio 传输；回包取 `structuredContent` |
+| 读者 | 世界服务的实现方；AgentPod 自己的客户端实现 |
+
+## 1. 为什么要有这份协议
+
+AgentPod 要接很多外部系统，每个系统的对象、字段、状态、事件、鉴权都不一样。让 AgentPod 去认识每一家，客户端会无限膨胀。
+
+所以分工是：
+
+- **世界服务**（如 MOM-MCP）负责屏蔽异构：它内部怎么连 Odoo / OpenMES / Carbon / 仿真器、怎么翻译字段和状态、怎么选运行、怎么鉴权，全是它自己的事。
+- **AgentPod** 只说本协议：描述（describe）、观测（observe）、订阅（subscribe）。它不认识任何具体系统，不含任何系统专属的工具名、字段映射或 ID。
+- AgentPod 也**不区分**对方是仿真还是真实系统，协议里没有这类字段。服务端想标注性质，可以写进对象的 `state` 或 `source`，AgentPod 原样透传、不解释。
+
+一句话：**系统的差异在服务端被抹平成同一种形状，AgentPod 面对的永远是同一个协议。**
+
+## 2. 基本模型
+
+- **一个连接 = 一个世界。** 服务端进程启动时（命令行参数、环境变量、配置）就决定它代表哪个世界/哪个运行/哪个站点。协议里没有 `world_id`、`run_id` 这类选择参数，客户端也无从越界读取别的世界。
+- **只读先行。** v1 只规定读（describe / observe / subscribe）。写（propose / execute / confirm）的工具名已保留，细节待第二阶段，见 §8。
+- **游标与版本不透明**：客户端只存、只传，不解析、不构造。
+- **事件至少一次交付**：同一事件可能重复出现，客户端按事件 `id` 去重。
+
+## 3. 线上格式
+
+- 所有工具名带 `world.` 前缀，所有参数与回包字段用 **snake_case**。
+- 成功回包：`{"ok": true, "protocol_version": 1, ...}`。
+- 失败回包：`{"ok": false, "code": "<错误码>", "message": "<可选，人读>"}`。
+- **`message` 不会被客户端转发给模型或用户**（可能含内部细节），客户端只使用 `code`。需要排查时请写服务端日志。
+- 协议级失败（MCP 的 `isError`）表示通道或服务本身出错，客户端按 `WORLD_UNAVAILABLE` 处理。
+- 时间用 RFC 3339 UTC。来源没有 UTC 时间、只有自己的时钟（如虚拟分钟）时，用 `clock` 字段，**不要伪造 UTC 时间**。
+- `state`、`payload`、`parameters_schema` 是来源的业务内容：客户端**原样透传，不改键名**，服务端可自由决定其内部结构。其余字段必须严格按本文。
+
+## 4. 工具
+
+### 4.1 `world.describe`
+
+参数：无。
+
+```json
+{
+  "ok": true, "protocol_version": 1,
+  "capabilities": {
+    "access_mode": "evented",
+    "object_types": ["work_order", "equipment"],
+    "event_kinds": ["equipment_stopped", "equipment_alarm"],
+    "snapshot_consistency": "per_source",
+    "actions": []
+  }
+}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `access_mode` | `read_only`（只能 observe）、`evented`（另可 subscribe）、`writable`（另可写，v1 未规定写细节） |
+| `object_types` | 可观测的对象类型。**客户端据此拦截**：声明了就只允许读这些类型 |
+| `event_kinds` | 可订阅的事件种类；`read_only` 时为空数组 |
+| `snapshot_consistency` | `consistent`：快照与游标取自同一边界；`per_source`：各来源各自水位，断点后需重新 observe |
+| `actions` | 可用动作（`action_type`、`target_types`、`parameters_schema`、`confirmation`）；非 `writable` 时为空数组 |
+
+`access_mode` 是能力上限，由服务端按部署配置决定，客户端和模型不能声明或提升。
+
+### 4.2 `world.observe`
+
+参数：`selection: {type, id?}`（只给 `type` 表示列出该类型；再给 `id` 表示读单个）、可选 `limit`（正整数）。
+
+```json
+{
+  "ok": true, "protocol_version": 1,
+  "objects": [
+    { "ref": {"type": "work_order", "id": "WO-1"},
+      "state": { "status": "released" },
+      "observed_at": "2026-12-11T00:00:00Z",
+      "object_version": "v7", "source": "odoo" }
+  ],
+  "as_of": "2026-12-11T00:00:00Z",
+  "cursor": "opaque-string-or-null",
+  "consistency": "per_source",
+  "clock": 14
+}
+```
+
+- `object_version`、`source`、`clock` 可省略。`object_version` 只有来源能给出可重新校验的版本时才提供。
+- `cursor`：`evented` 及以上的世界必须给出非空游标，表示"从这个快照之后"的事件起点；不支持订阅时为 `null`。
+- 请求了某类型，返回的对象 `ref.type` 必须就是该类型；`limit` 必须生效。
+- 对象不存在与对象不可见**不得区分**（单个读取时都返回空 `objects`），不泄露存在性。
+- 未声明的对象类型 → `UNSUPPORTED_CAPABILITY`（或 `INVALID_ARGUMENT`）。
+
+**快照与游标的先后**：若无法在同一边界取得快照与游标，应**先取游标、再读数据**。期间若有新事件，会让客户端重复收到已体现在快照里的事件（靠 `id` 去重即可）；反过来会漏事件。此时 `consistency` 声明为 `per_source`。
+
+### 4.3 `world.subscribe`（仅 `evented` 及以上）
+
+参数：`cursor`（来自 observe 或上一次 subscribe）、可选 `limit`（默认 100，上限 1000）。
+
+```json
+{
+  "ok": true, "protocol_version": 1,
+  "events": [
+    { "id": "ev-1", "kind": "equipment_stopped",
+      "subject": {"type": "equipment", "id": "CNC-1"},
+      "occurred_at": "2026-12-11T00:00:00Z", "clock": 12,
+      "payload": { "reason": "tool_break" } }
+  ],
+  "next_cursor": "opaque"
+}
+```
+
+- `id`：世界内稳定且唯一，同一事件任何时候读到的 `id` 都相同。服务端若来源没有事件 ID，需自行构造稳定 ID。
+- `occurred_at`、`clock`、`subject` 可省略。
+- **空页也必须返回 `next_cursor`**（可与入参相同），不得回退。
+- 事件按发布顺序升序；`next_cursor` 之后只含更新的事件。
+- 游标过期或无法识别 → `CURSOR_EXPIRED`（客户端重新 observe 取新游标）；格式明显非法也可返回 `INVALID_ARGUMENT`。**不得**把无效游标当成功。
+- 非 `evented` 世界调用 → `UNSUPPORTED_CAPABILITY`。
+
+## 5. 错误码
+
+| 码 | 含义 | 客户端处理 |
+|---|---|---|
+| `INVALID_ARGUMENT` | 参数不合法 | 修正请求 |
+| `ACCESS_DENIED` | 无权访问 | 不重试 |
+| `UNSUPPORTED_CAPABILITY` | 世界未声明该能力 | 换能力或换世界 |
+| `CURSOR_EXPIRED` | 游标过期/无法识别 | 重新 observe |
+| `WORLD_UNAVAILABLE` | 底层系统不可用 | 不回退到任何旧数据或别的世界；稍后重试 |
+| `INVALID_SOURCE_RESPONSE` | 底层系统返回内容无法解释 | 报告 |
+| `APPROVAL_INVALID`、`PRECONDITION_FAILED`、`IDEMPOTENCY_CONFLICT` | 写入阶段保留 | 第二阶段定义 |
+
+**底层系统失效时必须显式报错**（`WORLD_UNAVAILABLE`），不得返回缓存、模拟数据或其他运行的数据冒充。
+
+## 6. 版本与兼容
+
+- 每个成功回包都带 `protocol_version`。客户端只接受自己支持的版本，否则拒收（`INVALID_SOURCE_RESPONSE`）。
+- 同一主版本内只允许**向后兼容的扩展**：回包新增可选字段；客户端忽略未知字段。删除字段、改变含义、新增必填字段都要升主版本。
+- v1 客户端支持的版本集合：`[1]`。
+
+## 7. 一致性检查
+
+AgentPod 提供一致性检查工具，实现方可自测：
+
+```bash
+npx tsx server/world/conformance-cli.ts [--env K=V]... -- <command> [args...]
+```
+
+退出码：0 通过（可含提醒）、1 有失败、2 无法启动。检查项（只读，不调用任何写类工具）：
+
+| 编号 | 检查 |
+|---|---|
+| C01 | `world.describe` 返回合法能力声明与受支持的版本 |
+| C02 | 每个声明的对象类型 observe 合法、类型一致、`limit` 生效 |
+| C03 | 未声明的对象类型被拒绝 |
+| C04 | `evented` 世界的 observe 返回非空 `cursor` |
+| C05 | subscribe 分页读完：事件 `id` 唯一，每页（含空页）都有 `next_cursor` |
+| C06 | 重放：从同一游标重读，已读到的事件 `id` 与顺序不变 |
+| C07 | 无效游标被拒绝 |
+| C08 | 非 `evented` 世界订阅被拒（`UNSUPPORTED_CAPABILITY`） |
+| C09 | 非 `writable` 世界不暴露 `world.propose` / `world.execute` / `world.confirm` |
+
+C05 在"快照之后没有新事件"时会给**提醒**而非通过——请在有后续事件的状态下复测翻页。
+
+## 8. 第二阶段：写入（仅保留名字与原则）
+
+保留工具 `world.propose`、`world.execute`、`world.confirm`。原则（细节待定稿）：
+
+1. 模型只能 propose；execute 必须带人在授权入口产生的批准凭据，模型工具面里没有 execute。
+2. 提案不可变并带摘要，内容变化即新提案；execute 带幂等键。
+3. 状态 `accepted → applied → confirmed`，另有 `rejected` / `failed` / `unknown`；超时和失联进入 `unknown`，不当失败重发；confirm 以来源的权威证据为准。
+4. 非 `writable` 世界**不得**暴露这三个工具。
+
+## 9. 给 MOM-MCP 的实现指引
+
+MOM-MCP 已有只读世界通道（`--world-read-only`）与业务读工具。要成为协议服务端，思路是在**服务端内部**把现有能力翻译成上面三个工具，而不是让 AgentPod 去认识它的 `get_run` / `call_tool` / `read_events`：
+
+| 协议 | 服务端内部可用的现有能力 |
+|---|---|
+| `world.describe` | 固定声明或按部署（站点/来源）生成；`access_mode` 由启动参数决定 |
+| `world.observe` | 用现有业务读工具（如 `list_work_orders`、`get_work_order`）取数，**在服务端**把各来源（Odoo / OpenMES / Carbon / 仿真）的字段与状态映射成统一对象；先取事件游标再取数据 |
+| `world.subscribe` | 用现有 `read_events`，由服务端构造稳定事件 `id`（如"运行 + 位置"），把虚拟分钟放进 `clock` |
+| 世界选择 | 由启动参数（如绑定的运行/站点）决定，AgentPod 不再配置 `runId` |
+
+已知需要服务端先解决的点：现有 `read_events` 的 `after` 参数上限为 10000，长运行会读不到；协议层应由服务端用自己的续读方式解决，对客户端保持不透明游标。
+
+**实现状态**：MOM-MCP 已在分支 `claude/world-protocol-server`（草稿 PR [Grant-Huang/MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)）实现本协议，启动参数为 `stdio --world-protocol --world-run <RUN>`（运行在启动时绑定并校验，协议里没有运行编号）。当前只映射 `work_order` 一种对象类型，`access_mode` 为 `evented`；事件游标的 10000 上限已在服务端内部绕开。该 PR 合并前，AgentPod 保留一个**过渡兼容层**（`type: "mom-mcp"`），由 AgentPod 侧翻译；合并并确认后该层删除。

@@ -122,6 +122,9 @@ const TOOL_ICON_MAP: Record<SkillToolId, typeof Database> = {
   update_dag: GitBranch,
   save_memory: Brain,
   propose_soul_update: ShieldCheck,
+  world_list: Info,
+  world_observe: Eye,
+  world_poll: Wrench,
 };
 
 const THINKING_LABELS: Record<ThinkingEffort, string> = {

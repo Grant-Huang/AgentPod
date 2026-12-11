@@ -1,0 +1,32 @@
+/**
+ * 世界后端接口：每种外部系统的接入方式实现一个。
+ *
+ * 后端只负责"说话"：把请求翻译成对方系统的调用、把结果翻译回统一结构。
+ * 能力校验、游标绑定、错误规整由 WorldRegistry 统一做，后端不必重复。
+ * 可选方法没实现 = 该世界不支持（Registry 会先按 accessMode 拦截，再按是否实现拦截）。
+ */
+import type {
+  Execution,
+  ExecuteRequest,
+  ObserveRequest,
+  ObserveResult,
+  Proposal,
+  ProposeRequest,
+  SubscribeRequest,
+  SubscribeResult,
+  WorldCapabilities,
+} from './types.ts';
+
+export interface WorldBackend {
+  /** 读取能力声明（可缓存，由 Registry 决定刷新时机） */
+  capabilities(): Promise<WorldCapabilities>;
+  observe(req: ObserveRequest): Promise<ObserveResult>;
+  /** evented 及以上才需要实现 */
+  subscribe?(req: SubscribeRequest): Promise<SubscribeResult>;
+  /** writable 才需要实现（第二阶段） */
+  propose?(req: ProposeRequest): Promise<Proposal>;
+  execute?(req: ExecuteRequest): Promise<Execution>;
+  confirm?(executionId: string): Promise<Execution>;
+  /** 释放连接 / 子进程 */
+  close(): Promise<void>;
+}

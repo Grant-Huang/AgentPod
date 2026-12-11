@@ -35,6 +35,7 @@ import {
 import { getDocumentContexts } from './docParser.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import { describeToday } from './clock.ts';
+import { hasConfiguredWorlds, runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './world/index.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
@@ -622,7 +623,8 @@ ${describeToday()}
 ## 输出规范
 1. 查新闻先调 \`web_search\`（检索词写明具体年月）；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
 2. 文档深度解析可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论须标注出处。
-3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
+3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。
+4. 外部系统数据（工单、设备、事件等）只能通过 \`world_list\` / \`world_observe\` / \`world_poll\` 读取（均为只读）：先 \`world_list\` 取世界 ID，不得编造对象 ID 或游标；事件按 id 去重；来源不可用就如实告知，不要用记忆或猜测代替。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
 }
 
 function selectToolsForWorkflow(
@@ -661,6 +663,14 @@ function selectToolsForWorkflow(
   } else if (workflow === 'general_qa') {
     if (/(新闻|最新|今天|搜索|联网|查|news)/i.test(prompt)) toolSet.add('web_search');
     if (/(生成|创建|制作|导出|写|md|html|ppt|word|docx)/i.test(prompt)) toolSet.add('create_artifact');
+  }
+
+  // 外部系统（世界）：只有配置了世界清单才暴露；通用问答与自定义技能工作流默认带上，其余工作流按关键词触发
+  if (hasConfiguredWorlds()) {
+    const mentionsWorld = /(工单|世界|外部系统|MES|MOM|设备|产线|车间|事件|停机|报警|world)/i.test(prompt);
+    if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
+      for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
+    }
   }
 
   if (/(skills\.sh|导入.*skill|导入.*技能)/i.test(prompt)) {
@@ -2076,6 +2086,44 @@ export async function runHarnessSession(params: {
             toolResult: { ok: false, error: msg },
           });
         }
+      } else if (WORLD_TOOL_NAMES.includes(call.name as WorldToolName)) {
+        // 外部系统（世界）只读工具：失败只回传脱敏后的错误码与说明，不回退到别的数据
+        const toolName = call.name as WorldToolName;
+        const t0 = Date.now();
+        const toolTraceId = `trace_world_${stepCount}_${Date.now()}_${Math.random()}`;
+        const worldId = String(call.args.world_id || '');
+        emit({
+          type: 'tool_call',
+          step: stepCount,
+          traceId: toolTraceId,
+          tool: toolName,
+          purpose:
+            toolName === 'world_list'
+              ? '正在列出已连接的外部系统'
+              : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
+        });
+        const worldRes = await runWorldTool(toolName, call.args);
+        const worldOk = worldRes.ok === true;
+        emit({
+          type: 'tool_result',
+          step: stepCount,
+          traceId: toolTraceId,
+          tool: toolName,
+          ok: worldOk,
+          detail: worldOk
+            ? toolName === 'world_list'
+              ? `共 ${(worldRes.worlds as unknown[]).length} 个世界`
+              : `获取 ${worldRes.count} 条${toolName === 'world_observe' ? '对象' : '事件'}`
+            : undefined,
+          error: worldOk ? undefined : `${worldRes.code}：${worldRes.error}`,
+          durationMs: Date.now() - t0,
+        });
+        conversation.push({
+          role: 'tool',
+          toolCallId: call.id,
+          toolName,
+          toolResult: worldRes,
+        });
       } else if (call.name === 'emit_report_ui') {
         emit({
           type: 'tool_call',
