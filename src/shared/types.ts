@@ -934,6 +934,21 @@ export interface CompareExperiment {
   durationMsB?: number;
   judge?: AbJudgeReport;
   advice?: CompareAdvice;
+  /** 已把某一侧"采用并继续"：记下是哪一侧、新会话的 id，卡片据此显示"已采用"并可跳转 */
+  adopted?: { side: 'a' | 'b'; sessionId: string };
+}
+
+/** 一个普通会话是从哪个对照实验的哪一侧"采用并继续"来的（只用于来源提示，不参与运行） */
+export interface AdoptedFrom {
+  sessionId: string;
+  experimentId: string;
+  /** 实验序号（1 起），用于文案"实验 N" */
+  experimentIndex: number;
+  side: 'a' | 'b';
+  /** 采用的那一侧的一句话描述，如"不走 DAG" */
+  label: string;
+  /** 该侧在对照中想执行但被拦下的写入（未执行、未保存） */
+  blockedWrites: string[];
 }
 
 export interface CompareSessionConfig {
@@ -961,6 +976,14 @@ export interface ChatSession {
   documents: UploadedDocumentSummary[];
   contextConfig?: SessionContextConfig;
   tokenUsage?: TokenUsage;
+  /**
+   * 会话级设置覆盖：有值时本会话的每次请求用它，而不是全局设置。
+   * 目前只由"采用对照实验的一侧并继续"产生；用户可随时在会话顶部改回全局设置。
+   * 不影响其他会话，也不会写回全局设置。
+   */
+  settingsOverride?: GatewaySettings;
+  /** 来源：由哪个对照实验的哪一侧采用而来 */
+  adoptedFrom?: AdoptedFrom;
 }
 
 /**

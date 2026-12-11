@@ -48,6 +48,7 @@ import { ArtifactCard } from './components/ArtifactCard';
 import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { ExperimentSetup } from './components/compare/ExperimentSetup';
 import { ExperimentCard, type JudgeRunOptions } from './components/compare/ExperimentCard';
+import { AdoptedBanner } from './components/compare/AdoptedBanner';
 import { AbJudgeModal } from './components/AbJudgeModal';
 import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
 import {
@@ -89,9 +90,11 @@ import {
 } from './shared/types';
 import {
   buildSideInput,
+  adoptExperimentSide,
   composePrompt,
   describeExperiment,
   draftToSpec,
+  effectiveSessionSettings,
   makeDraft,
   resolveSide,
   toJudgeExperiment,
@@ -2432,6 +2435,56 @@ export default function App() {
     setBannerError(null);
   };
 
+  /**
+   * 采用对照实验的某一侧并继续：新建一个普通（单栏）会话，带上问题与该侧的回答作为历史，
+   * 该侧设置与全局不同时作为会话级覆盖；附件沿用，提示追加转成会话规则。
+   * 原对照会话原样保留，另一侧的结果只留在实验卡里，不带入新会话。
+   */
+  const handleAdoptSide = (sourceSession: ChatSession, expId: string, side: 'a' | 'b') => {
+    const idx = (sourceSession.compareExperiments ?? []).findIndex((e) => e.id === expId);
+    const exp = sourceSession.compareExperiments?.[idx];
+    if (!exp) return;
+    const result = adoptExperimentSide(exp, side, {
+      sessionId: sourceSession.id,
+      experimentIndex: idx + 1,
+      globalSettings: settings,
+      newId: () => `m_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
+    });
+    if (!result.ok) {
+      setBannerError(`无法采用：${result.reason}`);
+      return;
+    }
+    const { adopted } = result;
+    const base = createEmptySession(exp.userMessage.content.trim().slice(0, 24) || '对照实验后续');
+    const baseCtx = sourceSession.contextConfig || DEFAULT_CONTEXT_CONFIG;
+    const newSess: ChatSession = {
+      ...base,
+      workbook: sourceSession.workbook,
+      documents: sourceSession.documents,
+      contextConfig: {
+        ...baseCtx,
+        customInstructions: [baseCtx.customInstructions.trim(), adopted.instructions].filter(Boolean).join('\n\n'),
+      },
+      messages: adopted.messages,
+      tokenUsage: adopted.usage ?? base.tokenUsage,
+      settingsOverride: adopted.settingsOverride,
+      adoptedFrom: adopted.adoptedFrom,
+    };
+    // 在原实验上记下"已采用"，卡片据此显示；新会话排在最前并激活
+    updateSession(
+      sourceSession.id,
+      (s) => ({
+        ...s,
+        compareExperiments: (s.compareExperiments ?? []).map((e) => (e.id === expId ? { ...e, adopted: { side, sessionId: newSess.id } } : e)),
+      }),
+      false
+    );
+    setSessions((prev) => [newSess, ...prev]);
+    setActiveSessionId(newSess.id);
+    setEditingHeaderTitle(false);
+    setBannerError(null);
+  };
+
   const handleSetCompareLayout = (layout: 'split' | 'focus_a' | 'focus_b') => {
     if (!activeSession || activeSession.mode !== 'compare') return;
     updateSession(
@@ -2879,7 +2932,8 @@ export default function App() {
           docIds: session.documents.map((d) => d.docId),
           prompt: trimmed,
           history: historyPayload,
-          settings,
+          // 采用对照实验某一侧后，本会话可带会话级设置覆盖；没有则用全局设置
+          settings: effectiveSessionSettings(session, settings),
           contextConfig: effectiveContextConfig,
           // Direct-first：会话/消息 ID 用于关联与幂等；detach=Direct 确认后释放输入框，任务后台继续
           conversationId: session.id,
@@ -3492,6 +3546,19 @@ export default function App() {
           </div>
         </div>
 
+        {activeSession?.adoptedFrom && (
+          <AdoptedBanner
+            adopted={activeSession.adoptedFrom}
+            overridden={Boolean(activeSession.settingsOverride)}
+            canOpenSource={sessions.some((s) => s.id === activeSession.adoptedFrom?.sessionId)}
+            onUseGlobal={() => updateSession(activeSession.id, (s) => ({ ...s, settingsOverride: undefined }), false)}
+            onOpenSource={() => {
+              const src = activeSession.adoptedFrom?.sessionId;
+              if (src) setActiveSessionId(src);
+            }}
+          />
+        )}
+
         {bannerError && (
           <div className="mx-auto mt-3 w-full max-w-[900px] px-4">
             <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
@@ -3536,6 +3603,7 @@ export default function App() {
                     judgeError={judgeErrors[exp.id]}
                     onJudge={(opts) => activeSession && void runExperimentJudge(activeSession.id, exp.id, opts)}
                     onCancelJudge={() => judgeAbortRef.current.get(exp.id)?.abort()}
+                    onAdopt={(side) => activeSession && handleAdoptSide(activeSession, exp.id, side)}
                     onReuse={() => {
                       setActiveDraft({ variable: exp.spec.a.variable as ExperimentDraft['variable'], a: exp.spec.a, b: exp.spec.b });
                       setExpandSetupToken((n) => n + 1);

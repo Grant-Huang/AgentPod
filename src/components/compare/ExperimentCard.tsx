@@ -143,6 +143,7 @@ export function ExperimentCard({
   onJudge,
   onCancelJudge,
   onReuse,
+  onAdopt,
   onJumpToKeys,
 }: {
   index: number;
@@ -158,6 +159,8 @@ export function ExperimentCard({
   onCancelJudge: () => void;
   /** 把本实验的变量与取值复制到"下一个实验"草稿，换个问题再来一次 */
   onReuse: () => void;
+  /** 采用某一侧并继续：新建一个普通会话，带上问题与这一侧的回答、设置 */
+  onAdopt: (side: 'a' | 'b') => void;
   onJumpToKeys: () => void;
 }) {
   const { spec, responseA, responseB } = experiment;
@@ -217,6 +220,21 @@ export function ExperimentCard({
             {msg.usage && msg.usage.totalTokens > 0 && <span className="font-mono">{fmtNum(msg.usage.totalTokens)} tok</span>}
             <button
               type="button"
+              onClick={() => onAdopt(side)}
+              disabled={!finished || Boolean(msg.error) || !msg.content.trim()}
+              title={
+                !finished
+                  ? '两侧都跑完后才能采用'
+                  : msg.error || !msg.content.trim()
+                    ? '这一侧没有可继续的回答'
+                    : `以组合 ${isA ? 'A' : 'B'} 的回答和设置新建一个普通会话继续聊；本实验保留，另一侧丢弃`
+              }
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <span>{experiment.adopted?.side === side ? '再次采用并继续' : '采用并继续'}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => setCollapsedSide(collapsedSide === side ? null : isA ? 'b' : 'a')}
               title={collapsedSide === side ? '恢复并排' : `折叠${isA ? '组合 B' : '组合 A'}，聚焦这一侧`}
               className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
@@ -238,6 +256,12 @@ export function ExperimentCard({
         <span className="mx-2 text-slate-300">|</span>
         <span className="break-words">{describeExperiment(spec)}</span>
       </div>
+
+      {experiment.adopted && (
+        <div className="text-[11px] text-emerald-700" data-testid="adopted-chip">
+          已采用组合 {experiment.adopted.side.toUpperCase()} 继续（在新会话中）
+        </div>
+      )}
 
       {/* 共享的提示（各侧追加的内容已写在摘要里） */}
       <div className="flex justify-end">

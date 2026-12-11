@@ -12,9 +12,13 @@ import type {
   CompareVariable,
   CompareVariantValue,
   GatewaySettings,
+  AdoptedFrom,
+  ChatSession,
+  CompareExperiment,
   JudgeExperimentInput,
   ModelEndpointConfig,
   ThinkingSetting,
+  TokenUsage,
 } from './types.ts';
 import { COMPARE_VARIABLE_LABEL } from './types.ts';
 import { isSameModelEndpoint } from './judge.ts';
@@ -255,5 +259,96 @@ export function buildSideInput(
     intent: msg.intent,
     escalated: msg.escalated,
     error: msg.error,
+  };
+}
+
+
+// ───────────────────────── 采用一侧并继续 ─────────────────────────
+
+/** 本会话实际发给服务端的设置：有会话级覆盖用覆盖，否则用全局设置 */
+export function effectiveSessionSettings(
+  session: Pick<ChatSession, 'settingsOverride'>,
+  globalSettings: GatewaySettings
+): GatewaySettings {
+  return session.settingsOverride ?? globalSettings;
+}
+
+/** 键顺序无关的序列化：比较两份设置时不能被对象键的书写顺序干扰 */
+function stableJson(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`;
+  if (v && typeof v === 'object') {
+    const o = v as Record<string, unknown>;
+    return `{${Object.keys(o)
+      .filter((k) => o[k] !== undefined)
+      .sort()
+      .map((k) => `${JSON.stringify(k)}:${stableJson(o[k])}`)
+      .join(',')}}`;
+  }
+  return JSON.stringify(v);
+}
+
+/** 两份设置是否等价（技能/DAG 开关缺省与 false 视为相同，键顺序无关），用来判断采用时需不需要会话级覆盖 */
+export function sameSettings(a: GatewaySettings, b: GatewaySettings): boolean {
+  const norm = (s: GatewaySettings) =>
+    stableJson({ ...s, disableSkillInstructions: s.disableSkillInstructions === true, disableDag: s.disableDag === true });
+  return norm(a) === norm(b);
+}
+
+/** 采用的结果：新会话需要的全部内容。纯数据，不含任何 I/O */
+export interface AdoptedSession {
+  /** 与全局设置不同才有值；相同则为 undefined，新会话继续跟随全局设置 */
+  settingsOverride?: GatewaySettings;
+  /** 该侧的提示追加内容；非空时作为新会话的上下文规则，保持后续回答的口径 */
+  instructions: string;
+  messages: ChatMessage[];
+  usage?: TokenUsage;
+  adoptedFrom: AdoptedFrom;
+}
+
+/**
+ * 把实验里某一侧整理成一个普通会话的起点：问题 + 这一侧的回答作为历史，
+ * 这一侧的设置在与全局不同时作为会话级覆盖。不可采用时返回 { ok:false, reason }。
+ *
+ * 取舍：
+ *  - 用户消息只放共享提示；该侧的追加内容（提示词变量）转成会话规则，后续每轮都生效，口径不丢；
+ *  - 沙箱不延续：对照里被拦下的写入只列出来提示用户，没有任何东西被偷偷保存或回放；
+ *  - 附件（表格/文档）由调用方沿用到新会话，这里不处理。
+ */
+export function adoptExperimentSide(
+  exp: CompareExperiment,
+  side: 'a' | 'b',
+  ctx: { sessionId: string; experimentIndex: number; globalSettings: GatewaySettings; newId: () => string }
+): { ok: true; adopted: AdoptedSession } | { ok: false; reason: string } {
+  const response = side === 'a' ? exp.responseA : exp.responseB;
+  const other = side === 'a' ? exp.responseB : exp.responseA;
+  if (response.isStreaming || other.isStreaming) return { ok: false, reason: '实验还没有跑完。' };
+  if (response.error) return { ok: false, reason: '这一侧运行出错，没有可继续的回答。' };
+  if (!response.content.trim()) return { ok: false, reason: '这一侧没有回答内容。' };
+
+  const resolved = resolveSide(exp.spec, side);
+  const differs = !sameSettings(resolved.settings, ctx.globalSettings);
+  const blockedWrites = (response.traces ?? []).map((t) => t.blockedWrite).filter((x): x is string => Boolean(x));
+  const addition = resolved.promptAddition.trim();
+  const variantText = describeVariantValue(exp.spec[side]);
+
+  return {
+    ok: true,
+    adopted: {
+      settingsOverride: differs ? resolved.settings : undefined,
+      instructions: addition ? `【对照实验采用的追加要求】\n${addition}` : '',
+      messages: [
+        { ...exp.userMessage, id: ctx.newId() },
+        { ...response, id: ctx.newId(), isStreaming: false },
+      ],
+      usage: response.usage,
+      adoptedFrom: {
+        sessionId: ctx.sessionId,
+        experimentId: exp.id,
+        experimentIndex: ctx.experimentIndex,
+        side,
+        label: variantText,
+        blockedWrites,
+      },
+    },
   };
 }
