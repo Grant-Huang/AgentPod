@@ -5,6 +5,7 @@ import {
   type GatewaySettings,
   type ProviderStatus,
 } from '../shared/types';
+import { isSameModelEndpoint } from '../shared/judge';
 import { TierEditor } from './UnifiedSettingsModal';
 
 interface CompareConfigModalProps {
@@ -98,6 +99,11 @@ export function CompareConfigModal({
   }, [open, initialModelB, modelA, providers]);
 
   if (!open) return null;
+
+  // A、B 两档模型是否都相同：决定开关带来的差异能否单独归因
+  const sameModels =
+    isSameModelEndpoint(modelA.lightweight, modelB.lightweight) &&
+    isSameModelEndpoint(modelA.escalation, modelB.escalation);
 
   const handleSubmit = () => {
     const syncedB: GatewaySettings = {
@@ -229,6 +235,43 @@ export function CompareConfigModal({
             onChange={(escalation) => setModelB((prev) => ({ ...prev, escalation }))}
             onJumpToKeys={onJumpToKeys}
           />
+
+          {/* 对照开关：只改动一个变量，才能把输出差异归因到它 */}
+          <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2.5">
+            <div className="text-xs font-semibold text-slate-900">对照开关（只想验证技能或 DAG 的作用时使用）</div>
+            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={modelB.disableSkillInstructions === true}
+                onChange={(e) => setModelB((prev) => ({ ...prev, disableSkillInstructions: e.target.checked }))}
+              />
+              <span>
+                组合 B 不注入技能指令
+                <span className="text-slate-500">（路由和工具集与 A 相同，只是模型看不到技能的指令文本）</span>
+              </span>
+            </label>
+            <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-0.5"
+                checked={modelB.disableDag === true}
+                onChange={(e) => setModelB((prev) => ({ ...prev, disableDag: e.target.checked }))}
+              />
+              <span>
+                组合 B 不走 DAG 状态机
+                <span className="text-slate-500">（命中 DAG 的问题回到常规工作流）</span>
+              </span>
+            </label>
+            {(modelB.disableSkillInstructions || modelB.disableDag) &&
+              (sameModels ? (
+                <p className="text-[11px] text-emerald-700">A、B 模型相同，当前只有开关这一处差异，适合做归因。</p>
+              ) : (
+                <p className="text-[11px] text-amber-700">
+                  A、B 的模型也不同，差异不止一个，评测结论无法归因到技能或 DAG。想单独验证它们，请把 B 的模型配成与 A 相同。
+                </p>
+              ))}
+          </div>
         </div>
 
         {/* Footer */}

@@ -805,6 +805,8 @@ async function startServer() {
         sideA,
         sideB,
         hasLoadedContext: Boolean(req.body?.hasLoadedContext),
+        // 换位复评默认开启；前端显式传 false 才关闭
+        swapCheck: req.body?.swapCheck !== false,
         signal: ac.signal,
       });
       res.json({ report });

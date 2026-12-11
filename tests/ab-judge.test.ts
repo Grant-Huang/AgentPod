@@ -175,6 +175,7 @@ describe('端到端（假评测端点）', () => {
         sideA: fabricated,
         sideB: grounded,
         hasLoadedContext: true,
+        swapCheck: false, // 本用例只关注单次评测；换位复评见 ab-judge-swap.test.ts
       });
       const sent = JSON.stringify(seen);
       assert.doesNotMatch(sent, /secret-9b-model|secret-27b-model/);

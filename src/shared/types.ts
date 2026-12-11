@@ -29,6 +29,14 @@ export interface GatewaySettings {
   maxSteps: number;
   sqlErrorThreshold: number;
   autoEscalate: boolean;
+  /**
+   * A/B 对照开关（仅用于对比会话的组合 B，默认都不开）：
+   * - disableSkillInstructions：不把命中技能的"指令文本"注入系统提示。路由与工具集保持不变，
+   *   这样两侧只差"技能指令"这一个变量。
+   * - disableDag：不走 DAG 状态机（路由与执行都跳过 DAG 匹配），回到常规工作流。
+   */
+  disableSkillInstructions?: boolean;
+  disableDag?: boolean;
 }
 
 export interface TokenUsage {
@@ -848,6 +856,13 @@ export interface AbJudgeSideInput {
   intent?: string;
   escalated?: boolean;
   error?: string;
+  /** 本侧实际使用的模型标识（provider/modelId），仅用于判断两侧模型是否相同，不会发给评测模型 */
+  modelKey?: string;
+  /** 本侧命中并注入了指令的技能名 */
+  matchedSkills?: string[];
+  /** 对照开关：本侧是否关闭了技能指令注入 / DAG */
+  skillInstructionsDisabled?: boolean;
+  dagDisabled?: boolean;
 }
 
 /** 确定性机检结果：不依赖评测模型，直接对"输出 vs 过程证据"做硬核对 */
@@ -884,6 +899,24 @@ export interface AbJudgeDimensionScore {
   note: string;
 }
 
+/** 换位复评结果：把 A/B 顺序对调后再评一次，用来排除评测模型的位置偏好 */
+export interface AbJudgePositionCheck {
+  /** 是否实际做了第二次评测（用户关闭、或第二次失败/无法解析时为 false） */
+  performed: boolean;
+  /**
+   * consistent：两次结论一致；
+   * partial：一次判了胜负、另一次判平局；
+   * conflict：两次结论相反——结果主要来自位置偏好，最终判平局。
+   */
+  consistency?: 'consistent' | 'partial' | 'conflict';
+  /** 两次各自的结论（均已换算回原始的 A/B 标签） */
+  firstWinner?: 'a' | 'b' | 'tie';
+  swappedWinner?: 'a' | 'b' | 'tie';
+  totalsFirst?: { a: number; b: number };
+  totalsSwapped?: { a: number; b: number };
+  note: string;
+}
+
 export interface AbJudgeReport {
   /** 加权总分（0–100，由服务端按权重重算，不采信模型自报） */
   totalA: number;
@@ -903,4 +936,8 @@ export interface AbJudgeReport {
   usage?: TokenUsage;
   /** 解析评测模型输出失败时为 true：此时只有机检结果，没有模型打分 */
   degraded?: boolean;
+  /** 换位复评情况；未启用时缺省 */
+  positionCheck?: AbJudgePositionCheck;
+  /** 两侧差异说明（由配置自动得出）；confounded=true 表示同时存在多个差异，结论不应归因到单一因素 */
+  experiment?: { text: string; confounded: boolean };
 }
