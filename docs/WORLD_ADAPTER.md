@@ -192,7 +192,7 @@ new McpWorldBackend(caller, {
 
 ### 8.3 MOM-MCP 过渡兼容层（`MomMcpBackend`）
 
-> **过渡方案，将删除。** 目标是 MOM-MCP 自己实现 World Protocol（实现指引见协议文档 §9），由它在内部屏蔽异构。当前真实 MOM-MCP 尚未实现协议——一致性检查会在 C01 失败，这就是现状。在它实现之前，用本兼容层读取；之后改配置为 `type: "mcp-world"` 并删除本层。
+> **过渡方案，将删除。** 目标是 MOM-MCP 自己实现 World Protocol（实现指引见协议文档 §9），由它在内部屏蔽异构。MOM-MCP 的协议实现已提交为草稿 PR（[MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)），合并前真实 MOM-MCP 主线仍没有 `world.describe`，一致性检查会在 C01 失败。合并后改配置为 `type: "mcp-world"` 并删除本层。
 
 MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其仓库、源码或其文档约定**；不配置就不存在，AgentPod 其余功能不受影响。
 
@@ -243,6 +243,7 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 }
 ```
 
+- 接 MOM-MCP 时 `args` 写 `["stdio", "--world-protocol", "--world-run", "<RUN>"]`：运行在服务端启动参数里绑定，AgentPod 配置里没有 `runId`。
 - `env` 放字面值（不要放密钥）；密钥用 `envFromHost` 按名字从 AgentPod 自身环境传给子进程，其余环境变量一律不传。
 - `type: "mcp-world"` 是标准路径：服务端说 World Protocol，选哪个世界/运行由服务端自己的启动参数决定，AgentPod 配置里**没有 runId**。
 - `type: "mom-mcp"` 是过渡兼容层，需要额外的 `runId`（一个世界绑定一个运行，换运行要改配置并重启），将随 MOM-MCP 实现协议而删除。
@@ -292,7 +293,7 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 | WA-08 | Agent 工具面无任何写入或控制类工具；未配置世界时不暴露 | 已有测试（`tests/world-tools.test.ts`）+ 后端只调只读工具（WA-09b） |
 | WA-11 | 线上格式：snake↔camel 转换、业务内容（state/payload）键名不改、`message` 不转发、版本/字段不合规拒收 | 已有测试（`tests/world-protocol.test.ts`） |
 | WA-12 | 一致性检查：放行合规服务（evented / 只读），并抓得住 8 种不合规实现 | 已有测试 |
-| WA-13 | 真实 MOM-MCP 通过一致性检查 | **未通过（尚未实现协议）** |
+| WA-13 | 真实 MOM-MCP 通过一致性检查 | **通过（C05 警告）**：对 MOM-MCP 分支 `claude/world-protocol-server`（[MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)，草稿）的真实二进制，C01–C04、C06、C07、C09 通过；C05 为警告，因被测运行在快照游标之后没有新事件，无法验证翻页（翻页由 MOM-MCP 侧 `tests/world_protocol.rs` 覆盖）。该 PR 合并前此项为暂时结论 |
 | WA-08a | 配置解析、懒连接（不预启动、并发只启一次、故障后下次重拉）、list→observe→poll 全链路 | 已有测试 |
 | WA-09 | stdio 子进程端到端：Observe → Subscribe 续读、分页、空页游标不回退 | 已有测试（假 MCP 子进程，`tests/world-mom.test.ts`） |
 | WA-09a | 子进程退出 / 请求超时 → `WORLD_UNAVAILABLE` 且之后立即失败；不继承环境变量；错误文案不含 stderr | 已有测试 |

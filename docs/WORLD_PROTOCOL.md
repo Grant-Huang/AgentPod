@@ -183,4 +183,4 @@ MOM-MCP 已有只读世界通道（`--world-read-only`）与业务读工具。�
 
 已知需要服务端先解决的点：现有 `read_events` 的 `after` 参数上限为 10000，长运行会读不到；协议层应由服务端用自己的续读方式解决，对客户端保持不透明游标。
 
-在 MOM-MCP 实现协议之前，AgentPod 保留一个**过渡兼容层**（`type: "mom-mcp"`），由 AgentPod 侧翻译；协议实现后该层删除。
+**实现状态**：MOM-MCP 已在分支 `claude/world-protocol-server`（草稿 PR [Grant-Huang/MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)）实现本协议，启动参数为 `stdio --world-protocol --world-run <RUN>`（运行在启动时绑定并校验，协议里没有运行编号）。当前只映射 `work_order` 一种对象类型，`access_mode` 为 `evented`；事件游标的 10000 上限已在服务端内部绕开。该 PR 合并前，AgentPod 保留一个**过渡兼容层**（`type: "mom-mcp"`），由 AgentPod 侧翻译；合并并确认后该层删除。
