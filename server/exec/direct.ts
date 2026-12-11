@@ -60,7 +60,9 @@ export async function runDirect(params: {
   const header = buildCognitivePromptBlocks({ queryText: prompt }).stableHeader.slice(0, HEADER_CHARS);
   const ctxLine =
     tables.length + docs.length > 0
-      ? `当前会话已载入：${tables.length} 张数据表（${tables.map((t) => t.tableName).slice(0, 5).join('、') || '无'}）、${docs.length} 份文档（${docs.map((d) => d.fileName).slice(0, 5).join('、') || '无'}）。`
+      ? `当前会话已载入：${tables.length} 张数据表（${tables.map((t) => t.tableName).slice(0, 5).join('、') || '无'}）、${docs.length} 份文档（${docs.map((d) => d.fileName).slice(0, 5).join('、') || '无'}）。\n` +
+        // 这里只给了名称：模型若不知道自己看不到内容，就会凭名称编造数据和结论
+        '注意：你在这里只能看到上述名称，看不到这些表/文档的任何内容，也没有查询工具。凡是涉及表/文档内容、数据统计或分析的问题，只输出 @@ROUTE native | 确认语，绝不要自己编造数据、数字或结论。'
       : '';
   const systemInstruction = [allowRoute ? DIRECT_SYSTEM_PROMPT : PLAIN_SYSTEM_PROMPT, ctxLine, header]
     .filter(Boolean)

@@ -12,6 +12,7 @@ import {
   Clock,
   Columns2,
   Compass,
+  Gavel,
   CornerDownLeft,
   Cpu,
   Database,
@@ -46,6 +47,7 @@ import {
 import { ArtifactCard } from './components/ArtifactCard';
 import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { CompareConfigModal } from './components/CompareConfigModal';
+import { AbJudgeModal } from './components/AbJudgeModal';
 import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
 import {
   type SettingsModalTab,
@@ -1145,6 +1147,7 @@ function CompareTasteFeedbackBar({
   settings,
   onSuccess,
   onOpenCognitionSettings,
+  prefill,
 }: {
   pair: CompareTurnPair;
   modelAName: string;
@@ -1152,9 +1155,16 @@ function CompareTasteFeedbackBar({
   settings: GatewaySettings;
   onSuccess: () => void;
   onOpenCognitionSettings: () => void;
+  /** 评测弹窗里用户点了"填入偏好"时传入；nonce 变化才会覆盖当前选择 */
+  prefill?: { winner: 'a' | 'b'; reason: string; nonce: number } | null;
 }) {
   const [winner, setWinner] = useState<'a' | 'b' | null>(null);
   const [reason, setReason] = useState('');
+  useEffect(() => {
+    if (!prefill) return;
+    setWinner(prefill.winner);
+    setReason(prefill.reason);
+  }, [prefill?.nonce]);
   const [submitting, setSubmitting] = useState(false);
   const [distilledText, setDistilledText] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -1278,6 +1288,80 @@ function CompareTasteFeedbackBar({
       )}
 
       {errorMsg && <p className="text-red-600">{errorMsg}</p>}
+    </div>
+  );
+}
+
+/**
+ * A/B 对比结果下方的操作区：左侧"评测模型分析"，下方是 Taste 偏好栏。
+ * 两者只是放在一起，评测不依赖 Taste；评测报告里的"填入偏好"由用户主动点击才会预填下方选择。
+ */
+function CompareEvaluationBar({
+  pair,
+  settings,
+  modelB,
+  providers,
+  hasLoadedContext,
+  onSuccess,
+  onOpenCognitionSettings,
+  onJumpToKeys,
+}: {
+  pair: CompareTurnPair;
+  settings: GatewaySettings;
+  modelB: GatewaySettings;
+  providers: ProviderStatus[];
+  hasLoadedContext: boolean;
+  onSuccess: () => void;
+  onOpenCognitionSettings: () => void;
+  onJumpToKeys: () => void;
+}) {
+  const [judgeOpen, setJudgeOpen] = useState(false);
+  const [prefill, setPrefill] = useState<{ winner: 'a' | 'b'; reason: string; nonce: number } | null>(null);
+  const ready =
+    !pair.responseA.isStreaming &&
+    !pair.responseB.isStreaming &&
+    Boolean(pair.responseA.content || pair.responseB.content);
+
+  return (
+    <div className="space-y-2">
+      {ready && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/50 px-3.5 py-2 text-xs">
+          <span className="text-slate-700">
+            <span className="font-medium">评测模型分析</span>
+            <span className="text-slate-500"> · 让一个模型核实两侧输出的真实性，并按指标对输出与过程日志打分</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => setJudgeOpen(true)}
+            className="inline-flex items-center gap-1.5 rounded-md border border-violet-300 bg-white hover:bg-violet-50 text-violet-700 px-2.5 py-1 font-medium"
+          >
+            <Gavel className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <span>评测</span>
+          </button>
+        </div>
+      )}
+      <CompareTasteFeedbackBar
+        pair={pair}
+        modelAName={settings.lightweight.modelId}
+        modelBName={modelB.lightweight.modelId}
+        settings={settings}
+        onSuccess={onSuccess}
+        onOpenCognitionSettings={onOpenCognitionSettings}
+        prefill={prefill}
+      />
+      <AbJudgeModal
+        open={judgeOpen}
+        pair={pair}
+        settings={settings}
+        modelB={modelB}
+        modelAName={settings.lightweight.modelId}
+        modelBName={modelB.lightweight.modelId}
+        providers={providers}
+        hasLoadedContext={hasLoadedContext}
+        onClose={() => setJudgeOpen(false)}
+        onJumpToKeys={onJumpToKeys}
+        onApplyPreference={(winner, reason) => setPrefill({ winner, reason, nonce: Date.now() })}
+      />
     </div>
   );
 }
@@ -3648,13 +3732,15 @@ export default function App() {
                           <div>{renderColumn('b', pair.responseB, pair.durationMsB, compareModelB)}</div>
                         )}
 
-                        <CompareTasteFeedbackBar
+                        <CompareEvaluationBar
                           pair={pair}
-                          modelAName={settings.lightweight.modelId}
-                          modelBName={compareModelB.lightweight.modelId}
                           settings={settings}
+                          modelB={compareModelB}
+                          providers={providers}
+                          hasLoadedContext={Boolean(workbook) || documents.length > 0}
                           onSuccess={refreshCognition}
                           onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
+                          onJumpToKeys={() => openUnifiedSettings('keys')}
                         />
                       </div>
                     );

@@ -49,6 +49,18 @@ const COMPLETE_HINTS = [
   /^(请)?(翻译|润色|改写|纠错|校对|解释|什么是|为什么|怎么理解|如何理解|简述|概括)/,
 ];
 
+/**
+ * 已载入表格/文档时，仍允许交给 Direct 的"纯文本任务"：问候致谢 + 翻译/润色/改写/纠错/校对。
+ * 其余一律走 Native——Direct 是单次调用，没有工具，上下文里也只有表名，看不到表/文档内容。
+ */
+const PURE_TEXT_WITH_CONTEXT = [
+  /^(你好|您好|hi|hello|嗨|在吗|谢谢|多谢|早上好|晚上好)[\s!！。.~]*$/i,
+  /^(请)?(翻译|润色|改写|纠错|校对)/,
+];
+
+/** 提问里明显指向已载入的表格/文档内容：即便是翻译/润色类也必须看得到内容，不能交给 Direct */
+const REFERS_TO_LOADED_DATA = /(这份|这个|该|上传|表格|文档|文件|工作簿|数据|报告|sheet|表里|文中|文里|表头|字段)/i;
+
 /** 返回 null 表示规则无法确定，交由 Direct 的单次模型调用自行判定 */
 export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
   const { prompt, tables, docs } = ctx;
@@ -67,9 +79,16 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
     if (re.test(text)) return { target: 'native', reason };
   }
 
-  // 上下文中已载入表格/文档，且问题在询问其内容 → Native
-  if (hasContext && /(这份|这个|该|上传|表格|文档|文件|工作簿|数据|报告|sheet|表里|文中|文里)/i.test(text)) {
-    return { target: 'native', reason: `基于已载入的 ${tables.length} 张表 / ${docs.length} 份文档作答` };
+  // 已载入表格/文档 → 默认 Native。
+  // 之前只有提问里恰好带"这份/表格/数据"等词才走 Native，"分析一下使用模式和部门差异"这类问法会落到
+  // Direct：9B 小模型拿到的只有表名，却判断"自己能答"，随后编出整篇带数字的分析。
+  // 与其指望小模型自觉按协议转交，不如规则兜底：只有明确不依赖数据的纯文本任务才放行给 Direct。
+  if (hasContext) {
+    const pureText = PURE_TEXT_WITH_CONTEXT.some((re) => re.test(text)) && !REFERS_TO_LOADED_DATA.test(text);
+    if (!pureText) {
+      return { target: 'native', reason: `基于已载入的 ${tables.length} 张表 / ${docs.length} 份文档作答` };
+    }
+    return null;
   }
 
   // 短文本、纯文本任务、无上下文依赖 → Complete

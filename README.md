@@ -42,6 +42,10 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 ### 6. A/B 模型对比会话 (`src/components/CompareConfigModal.tsx`)
 - 点击侧边栏「**新建对比会话**」，即可在同一输入上下文与工具链中并排对比 **组合 A（系统默认配置）** 与 **组合 B（自定义轻量/强模型配对）**。
 - Thinking 策略直接复用系统规范，输出区支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本。
+- **评测模型分析**（`server/judge.ts`、`src/components/AbJudgeModal.tsx`）：对比结果下方点「评测」，在弹窗里从模型网关列表选一个评测模型（与 A/B 任一方相同时会二次确认），对两侧**最终输出 + 过程日志**做核实与打分。
+  - **核实幻觉**：先做不依赖模型的机检（输出里的具体数字能否在 SQL/检索来源里找到出处；已载入数据却没取数就报数字会被标红），再由评测模型逐条核实关键断言（有证据 / 无出处 / 与日志相悖 / 无法核实）。
+  - **结构化指标**（`src/shared/judge.ts`，权重合计 100）：事实与数据可信度 25、过程证据支撑 25、完整度与洞察深度 20、任务契合度 10、结构与可读性 10、过程效率 10。总分与胜负由服务端按权重重算；无证据作答的一侧不会被判单独胜出。
+  - 评测时两侧身份匿名，不含模型名。核实只对照过程日志里的内部证据，不联网查证外部事实。报告独立于 Taste，只有你点「填入偏好」才会预填下方的偏好选择。
 
 ### 7. 可执行 DAG 状态机与预算控制 (`server/dagEngine.ts`)
 - 内置 4 套开箱即用 DAG 工作流，支持在系统设置「工作流 DAG」页签或直接在对话中通过 `create_dag` / `update_dag` 工具创建、修改与持久化：
@@ -184,6 +188,7 @@ npm run start    # 生产模式运行 server.ts
 │       ├── A2UISurfaceRenderer.tsx  # 12 列 Bento 网格与 10 种 Recharts 图表渲染
 │       ├── ArtifactCard.tsx         # 产物卡片与 HTML/MD 模态预览
 │       ├── CompareConfigModal.tsx   # A/B 对比会话模型 B 配置弹窗
+│       ├── AbJudgeModal.tsx         # A/B 评测模型弹窗（选评测模型 + 结构化报告）
 │       ├── ContextDrawer.tsx        # 数据表 Schema 备注、文档正文编辑与会话上下文配置
 │       ├── UnifiedSettingsModal.tsx # 统一设置中心（网关/密钥/DAG/技能/工具）
 │       ├── ChatHistorySidebar.tsx   # 会话列表、置顶/归档与 Token 统计
