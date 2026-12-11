@@ -25,7 +25,6 @@ import {
   Lightbulb,
   Loader2,
   Minimize2,
-  PanelLeftOpen,
   PenLine,
   Pencil,
   Plus,
@@ -47,6 +46,7 @@ import {
 import { ArtifactCard } from './components/ArtifactCard';
 import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { SidebarResizer } from './components/SidebarResizer';
+import { CollapsedSidebarPeek } from './components/CollapsedSidebarPeek';
 import { SIDEBAR_DEFAULT_WIDTH, parseStoredSidebarWidth } from './shared/sidebarLayout';
 import { CompareConfigModal } from './components/CompareConfigModal';
 import { AbCompareIcon } from './components/AbCompareIcon';
@@ -3374,6 +3374,26 @@ export default function App() {
     documents.length +
     (contextConfig.customInstructions?.trim() ? 1 : 0);
 
+  // 真实侧栏与“折叠后悬浮预览”共用同一组属性，避免两处重复
+  const sidebarProps = {
+    sessions,
+    activeSessionId,
+    streamingSessionIds: Object.keys(streamCounts).filter((id) => (streamCounts[id] ?? 0) > 0),
+    totalGlobalTokens: usageStats.totalTokens,
+    onCreateNewSession: () => createAndActivateNewSession(),
+    onCreateCompareSession: () => {
+      setCompareModalMode('create');
+      setCompareModalOpen(true);
+    },
+    onSelectSession: handleSelectSession,
+    onTogglePinSession: handleTogglePin,
+    onToggleArchiveSession: handleToggleArchive,
+    onRenameSession: handleRenameSession,
+    onDeleteSession: handleDeleteSession,
+    onOpenSettings: () => openUnifiedSettings('gateway'),
+    onOpenUserModal: () => setUserModalOpen(true),
+  };
+
   return (
     <div
       className="h-screen flex bg-white text-slate-900 overflow-hidden"
@@ -3406,24 +3426,9 @@ export default function App() {
       {/* Left Column: AgentPod Session History Rail */}
       {sidebarOpen && (
         <ChatHistorySidebar
-          sessions={sessions}
-          activeSessionId={activeSessionId}
-          streamingSessionIds={Object.keys(streamCounts).filter((id) => (streamCounts[id] ?? 0) > 0)}
+          {...sidebarProps}
           width={sidebarWidth}
-          totalGlobalTokens={usageStats.totalTokens}
-          onCreateNewSession={() => createAndActivateNewSession()}
-          onCreateCompareSession={() => {
-            setCompareModalMode('create');
-            setCompareModalOpen(true);
-          }}
-          onSelectSession={handleSelectSession}
-          onTogglePinSession={handleTogglePin}
-          onToggleArchiveSession={handleToggleArchive}
-          onRenameSession={handleRenameSession}
-          onDeleteSession={handleDeleteSession}
           onCollapseSidebar={() => setSidebarOpen(false)}
-          onOpenSettings={() => openUnifiedSettings('gateway')}
-          onOpenUserModal={() => setUserModalOpen(true)}
         />
       )}
       {/* 侧栏与主会话区之间的分割线：拖拽调宽，点击折叠 / 展开 */}
@@ -3441,19 +3446,15 @@ export default function App() {
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {!sidebarOpen && (
               <div className="flex items-center gap-2 shrink-0 pr-2 border-r border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(true)}
-                  title="展开会话历史"
-                  aria-label="展开会话历史"
-                  className="w-7 h-7 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
-                >
-                  <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
-                </button>
+                {/* 悬停弹出默认宽度的侧栏预览，点击以默认宽度恢复侧栏 */}
+                <CollapsedSidebarPeek
+                  sidebarProps={sidebarProps}
+                  onExpand={() => {
+                    setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+                    setSidebarOpen(true);
+                  }}
+                />
                 <AgentPodLogo className="w-4 h-4 text-blue-600" />
-                <span className="text-xs font-bold text-slate-900 font-display hidden sm:inline">
-                  AgentPod
-                </span>
               </div>
             )}
 

@@ -8,6 +8,7 @@ import {
   MessageSquarePlus,
   MoreHorizontal,
   PanelLeftClose,
+  PanelLeftOpen,
   Pencil,
   Pin,
   PinOff,
@@ -54,6 +55,13 @@ interface ChatHistorySidebarProps {
   streamingSessionIds?: string[];
   /** 侧栏宽度（px），由分割线拖拽控制 */
   width?: number;
+  /**
+   * 悬浮预览模式（侧栏折叠后，悬停在展开按钮上弹出的浮层）：
+   * 顶栏最左的按钮变成“展开”，点击后以默认宽度恢复侧栏。
+   */
+  peek?: boolean;
+  /** ⋯ 菜单打开 / 关闭时通知外层（浮层需要在菜单打开期间保持不消失） */
+  onMenuOpenChange?: (open: boolean) => void;
   totalGlobalTokens: number;
   onCreateNewSession: () => void;
   onCreateCompareSession: () => void;
@@ -101,6 +109,8 @@ export function ChatHistorySidebar({
   activeSessionId,
   streamingSessionIds = [],
   width = SIDEBAR_DEFAULT_WIDTH,
+  peek = false,
+  onMenuOpenChange,
   totalGlobalTokens,
   onCreateNewSession,
   onCreateCompareSession,
@@ -130,6 +140,11 @@ export function ChatHistorySidebar({
     setMenu(null);
     setConfirmDelete(false);
   };
+
+  // 把菜单开关状态同步给外层
+  useEffect(() => {
+    onMenuOpenChange?.(menu !== null);
+  }, [menu !== null]);
 
   // 菜单打开期间：点外部 / Esc / 列表滚动 / 窗口变化 → 关闭
   useEffect(() => {
@@ -347,11 +362,15 @@ export function ChatHistorySidebar({
           <button
             type="button"
             onClick={onCollapseSidebar}
-            title="收起左侧栏"
-            aria-label="收起左侧栏"
+            title={peek ? '展开并固定侧栏' : '收起左侧栏'}
+            aria-label={peek ? '展开并固定侧栏' : '收起左侧栏'}
             className="w-7 h-7 -ml-1 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors shrink-0"
           >
-            <PanelLeftClose className="w-4 h-4" strokeWidth={1.5} />
+            {peek ? (
+              <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
+            ) : (
+              <PanelLeftClose className="w-4 h-4" strokeWidth={1.5} />
+            )}
           </button>
           <span className="text-sm font-bold tracking-tight text-slate-900 font-display truncate">
             AgentPod
