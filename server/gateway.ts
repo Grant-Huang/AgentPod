@@ -1136,6 +1136,13 @@ export async function invokeGatewayModel(params: {
    * 注意：会产生推理 token 的模型，上限过小可能让正文为空，调用方需给足余量并有兜底。
    */
   maxOutputTokens?: number;
+  /**
+   * 429 时愿意原地等待的最长时间（毫秒）与重试次数。缺省沿用对话场景的 20 秒 / 2 次（避免界面长时间卡住）。
+   * 批处理型任务（如会议纪要：整份转写要连续调用十几次）可以调大——Groq 这类按分钟计的 TPM 限额
+   * 经常要求等 30～60 秒，不等就会让整片内容直接丢失。
+   */
+  rateLimitMaxWaitMs?: number;
+  rateLimitMaxRetries?: number;
 }): Promise<GatewayTurnResponse> {
   const signal = params.signal;
   const {
@@ -1282,7 +1289,9 @@ export async function invokeGatewayModel(params: {
     errText = await res.text().catch(() => '');
     if (res.status === 429) {
       const waitMs = parseRetryAfterMs(res.headers.get('retry-after'), errText);
-      if (attempt < MAX_RATE_LIMIT_RETRIES && waitMs !== undefined && waitMs <= MAX_RATE_LIMIT_WAIT_MS) {
+      const maxRetries = params.rateLimitMaxRetries ?? MAX_RATE_LIMIT_RETRIES;
+      const maxWait = params.rateLimitMaxWaitMs ?? MAX_RATE_LIMIT_WAIT_MS;
+      if (attempt < maxRetries && waitMs !== undefined && waitMs <= maxWait) {
         await abortableSleep(waitMs + 100, signal); // 多等 100ms，避免恰好卡在窗口边界
         continue;
       }

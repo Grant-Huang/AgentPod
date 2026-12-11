@@ -56,6 +56,10 @@ export async function runMeetingMinutes(params: {
   customerId?: string;
   /** 把存疑词写入词典"待确认区"（默认开启；待确认条目不参与预处理，写入无副作用于后续任务） */
   writeGlossaryDelta?: boolean;
+  /** 抽取并发（默认 3）。按分钟计的 TPM 限额很紧时（如 8000）调成 1，避免多片同时撞限流互相拖慢 */
+  extractConcurrency?: number;
+  /** 单片最大字符数（默认 6000）。单次请求的 token 上限很紧时调小：Groq 会把输入加上请求的最大输出一起算进单次上限 */
+  maxChunkChars?: number;
 }): Promise<{ markdown: string }> {
   const { docs, prompt, settings, emit, signal, customerId } = params;
   const writeGlossaryDelta = params.writeGlossaryDelta !== false;
@@ -129,6 +133,7 @@ export async function runMeetingMinutes(params: {
     docId: doc.docId,
     fileName: doc.fileName,
     customerId,
+    maxChunkChars: params.maxChunkChars,
   });
   endStep(
     s1,
@@ -145,7 +150,7 @@ export async function runMeetingMinutes(params: {
   let finished = 0;
   const results = await runPool(
     chunks,
-    EXTRACT_CONCURRENCY,
+    Math.max(1, Math.min(6, Math.round(params.extractConcurrency ?? EXTRACT_CONCURRENCY))),
     async (chunk: TranscriptChunk) => {
       const r = await extractChunk({ chunk, endpoint: settings.lightweight, signal });
       record(settings.lightweight, 'lightweight', r.usage);

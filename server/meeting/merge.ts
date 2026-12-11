@@ -21,7 +21,7 @@ import type {
   ValidatedAction,
 } from '../../src/shared/meeting.ts';
 import type { ModelEndpointConfig, TokenUsage } from '../../src/shared/types.ts';
-import { normalizeForMatch } from './extract.ts';
+import { normalizeForMatch, MEETING_RATE_LIMIT_WAIT_MS, MEETING_RATE_LIMIT_RETRIES } from './extract.ts';
 
 type Clusterable = ExtractedFact | ExtractedSignal;
 
@@ -162,6 +162,8 @@ export async function mergeItems(params: {
         allowTools: false,
         jsonMode: true,
         maxOutputTokens: 4000,
+        rateLimitMaxWaitMs: MEETING_RATE_LIMIT_WAIT_MS,
+        rateLimitMaxRetries: MEETING_RATE_LIMIT_RETRIES,
         signal,
       });
       if (resp.usage) usage.push(resp.usage);

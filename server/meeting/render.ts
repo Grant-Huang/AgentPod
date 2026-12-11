@@ -8,6 +8,7 @@
  *  - 证据索引（被引用的簇 → 原文引文，带"已核对/未核对"标记）也由代码生成。
  * 模板与视角块取自技能 meeting-minutes（用户改过用用户的），读不到才回退到内置默认。
  */
+import { MEETING_RATE_LIMIT_WAIT_MS, MEETING_RATE_LIMIT_RETRIES } from './extract.ts';
 import { invokeGatewayModel } from '../gateway.ts';
 import { listAllSkills } from '../skills.ts';
 import type { MeetingFactBase, MeetingLens, ValidatedAction } from '../../src/shared/meeting.ts';
@@ -215,6 +216,8 @@ export async function renderMinutes(params: {
         messages: [{ role: 'user', text: factText }],
         allowTools: false,
         maxOutputTokens: 3500,
+        rateLimitMaxWaitMs: MEETING_RATE_LIMIT_WAIT_MS,
+        rateLimitMaxRetries: MEETING_RATE_LIMIT_RETRIES,
         signal,
       });
       if (resp.usage) usage.push(resp.usage);

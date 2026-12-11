@@ -18,6 +18,13 @@ import type {
 import type { ModelEndpointConfig, TokenUsage } from '../../src/shared/types.ts';
 import { stripAnnotations } from './glossary.ts';
 
+/**
+ * 会议纪要是批处理：一份转写要连续调用十几次模型。按分钟计的 TPM 限额（Groq 免费/按需档只有 8000）
+ * 经常要求等 30～60 秒，原地等待比让整片内容丢失划算得多。对话场景仍沿用网关默认的 20 秒 / 2 次。
+ */
+export const MEETING_RATE_LIMIT_WAIT_MS = 90_000;
+export const MEETING_RATE_LIMIT_RETRIES = 4;
+
 /** 比较引文时忽略的字符：空白与常见中英文标点 */
 const IGNORABLE = /[\s，。、：；！？“”‘’「」『』（）()[\]【】<>《》—\-–…~·,.:;!?"'`]/g;
 
@@ -173,6 +180,8 @@ export async function extractChunk(params: {
       jsonMode: true,
       maxOutputTokens: 3500,
       signal,
+      rateLimitMaxWaitMs: MEETING_RATE_LIMIT_WAIT_MS,
+      rateLimitMaxRetries: MEETING_RATE_LIMIT_RETRIES,
     });
     return { extraction: parseExtraction(resp.text || '', chunk), usage: resp.usage };
   } catch (err) {
