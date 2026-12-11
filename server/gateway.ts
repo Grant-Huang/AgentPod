@@ -286,8 +286,9 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'DEEPSEEK_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://api.deepseek.com',
-    suggestedSmallModels: ['deepseek-v4-flash'],
-    suggestedLargeModels: ['deepseek-v4-pro', 'deepseek-v4-flash'],
+    // 列表第一项是切换到该服务商时的默认值：轻量 deepseek-flash，重推理 deepseek-v4-pro
+    suggestedSmallModels: ['deepseek-flash'],
+    suggestedLargeModels: ['deepseek-v4-pro', 'deepseek-flash'],
   },
   minimax: {
     label: 'MiniMax（大陆版）',
@@ -295,8 +296,9 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'MINIMAX_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://api.minimaxi.com/v1',
-    suggestedSmallModels: ['MiniMax-M2.7', 'MiniMax-M2'],
-    suggestedLargeModels: ['MiniMax-M2.7'],
+    // 轻量与重推理档都默认 MiniMax-M3.1-Flash
+    suggestedSmallModels: ['MiniMax-M3.1-Flash'],
+    suggestedLargeModels: ['MiniMax-M3.1-Flash'],
   },
   local: {
     label: '本地模型 (Ollama / vLLM / LM Studio)',
@@ -307,7 +309,7 @@ export const PROVIDER_CATALOG: Record<
     defaultBaseUrl: localBaseUrlForTier(undefined),
     // 列表第一项是切换到本地模型时的默认值
     suggestedSmallModels: ['qwen3.8-9b', 'qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
-    suggestedLargeModels: ['qwen4', 'qwen2.5:32b', 'deepseek-r1:32b'],
+    suggestedLargeModels: ['qwen4-35b-a3b', 'qwen2.5:32b', 'deepseek-r1:32b'],
   },
   custom: {
     label: '其他 OpenAI 兼容端点',

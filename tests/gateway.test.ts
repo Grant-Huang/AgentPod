@@ -252,11 +252,11 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
 
 describe('Groq / NVIDIA 预设模型', () => {
   const get = (id: string) => getProviderStatuses().find((p) => p.provider === id)!;
-  it('全局默认模型是本地 Qwen（轻量 qwen3.8-9b / 重推理 qwen4），且不在浏览器模块里写死地址', () => {
+  it('全局默认模型是本地 Qwen（轻量 qwen3.8-9b / 重推理 qwen4-35b-a3b），且不在浏览器模块里写死地址', () => {
     assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.provider, 'local');
     assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.modelId, 'qwen3.8-9b');
     assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.provider, 'local');
-    assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.modelId, 'qwen4');
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.modelId, 'qwen4-35b-a3b');
     // 地址交给服务端按档位解析，这样分档环境变量才能生效
     assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.baseUrl, undefined);
     assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.baseUrl, undefined);
@@ -264,10 +264,20 @@ describe('Groq / NVIDIA 预设模型', () => {
     assert.equal(resolveEndpointBaseUrl(DEFAULT_GATEWAY_SETTINGS.escalation, 'escalation'), localBaseUrlForTier('escalation'));
   });
 
-  it('本地模型：默认(第一项)轻量 qwen3.8-9b / 重推理 qwen4，并带分档默认端口', () => {
+  it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 两档均为 MiniMax-M3.1-Flash', () => {
+    const all = getProviderStatuses();
+    const ds = all.find((p) => p.provider === 'deepseek')!;
+    assert.equal(ds.suggestedSmallModels[0], 'deepseek-flash');
+    assert.equal(ds.suggestedLargeModels[0], 'deepseek-v4-pro');
+    const mm = all.find((p) => p.provider === 'minimax')!;
+    assert.equal(mm.suggestedSmallModels[0], 'MiniMax-M3.1-Flash');
+    assert.equal(mm.suggestedLargeModels[0], 'MiniMax-M3.1-Flash');
+  });
+
+  it('本地模型：默认(第一项)轻量 qwen3.8-9b / 重推理 qwen4-35b-a3b，并带分档默认端口', () => {
     const l = getProviderStatuses().find((p) => p.provider === 'local')!;
     assert.equal(l.suggestedSmallModels[0], 'qwen3.8-9b');
-    assert.equal(l.suggestedLargeModels[0], 'qwen4');
+    assert.equal(l.suggestedLargeModels[0], 'qwen4-35b-a3b');
     // 未设置任何本地环境变量时：轻量 8201、重推理 8200
     if (!process.env.LOCAL_LLM_BASE_URL && !process.env.LOCAL_LLM_LIGHTWEIGHT_BASE_URL && !process.env.LOCAL_LLM_ESCALATION_BASE_URL) {
       assert.equal(l.defaultBaseUrls?.lightweight, 'http://localhost:8201/v1');

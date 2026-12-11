@@ -825,7 +825,7 @@ export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
   },
   escalation: {
     provider: 'local',
-    modelId: 'qwen4',
+    modelId: 'qwen4-35b-a3b',
     label: 'Qwen4-35B-A3B（本地）',
   },
   maxSteps: 4,
