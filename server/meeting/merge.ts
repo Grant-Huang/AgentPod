@@ -194,7 +194,12 @@ export function resolveOwner(
 ): { owner: string; assigned: boolean } {
   const o = (owner || '').trim();
   if (!o || BANNED_OWNERS.test(o)) return { owner: '待认领', assigned: false };
-  const known = speakers.some((s) => s && (s === o || o.includes(s) || s.includes(o)));
+  const known = speakers.some((s) => {
+    if (!s) return false;
+    // 匿名标签（发言人1）必须精确相等：否则 "发言人1" 会误中 "发言人12"
+    if (/^(发言人|说话人|讲话人|发言者|Speaker)\s*\d+$/i.test(s)) return s === o;
+    return s === o || o.includes(s) || s.includes(o);
+  });
   const inQuote = o.length >= 2 && normalizeForMatch(quote).includes(normalizeForMatch(o));
   return known || inQuote ? { owner: o, assigned: true } : { owner: '待认领', assigned: false };
 }
