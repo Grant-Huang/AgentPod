@@ -550,6 +550,7 @@ async function startServer() {
           Number.isFinite(Number(defaultWordBudget.max))
             ? { min: Number(defaultWordBudget.min), max: Number(defaultWordBudget.max) }
             : undefined,
+        params: Array.isArray(req.body?.params) ? req.body.params : undefined,
         nodes: nodes as DagNodeSpec[],
       });
       res.json(saved);
@@ -562,21 +563,28 @@ async function startServer() {
   app.put('/api/dags/:id', (req, res) => {
     const dagId = String(req.params.id || '');
     const { name, description, triggers, defaultWordBudget, nodes, enabled } = req.body || {};
-    const updated = updateExistingDag(dagId, {
-      name: typeof name === 'string' ? name : undefined,
-      description: typeof description === 'string' ? description : undefined,
-      triggers: Array.isArray(triggers) ? triggers.map(String) : undefined,
-      defaultWordBudget:
-        defaultWordBudget === null
-          ? null
-          : defaultWordBudget &&
-              Number.isFinite(Number(defaultWordBudget.min)) &&
-              Number.isFinite(Number(defaultWordBudget.max))
-            ? { min: Number(defaultWordBudget.min), max: Number(defaultWordBudget.max) }
-            : undefined,
-      nodes: Array.isArray(nodes) ? (nodes as DagNodeSpec[]) : undefined,
-      enabled: typeof enabled === 'boolean' ? enabled : undefined,
-    });
+    let updated: ReturnType<typeof updateExistingDag>;
+    try {
+      updated = updateExistingDag(dagId, {
+        name: typeof name === 'string' ? name : undefined,
+        description: typeof description === 'string' ? description : undefined,
+        triggers: Array.isArray(triggers) ? triggers.map(String) : undefined,
+        defaultWordBudget:
+          defaultWordBudget === null
+            ? null
+            : defaultWordBudget &&
+                Number.isFinite(Number(defaultWordBudget.min)) &&
+                Number.isFinite(Number(defaultWordBudget.max))
+              ? { min: Number(defaultWordBudget.min), max: Number(defaultWordBudget.max) }
+              : undefined,
+        nodes: Array.isArray(nodes) ? (nodes as DagNodeSpec[]) : undefined,
+        enabled: typeof enabled === 'boolean' ? enabled : undefined,
+      });
+    } catch (err) {
+      // script / map 节点配置不合法时（未注册脚本、mapOver 指错等）给出可读错误，而不是 500
+      res.status(400).json({ error: err instanceof Error ? err.message : '更新 DAG 失败' });
+      return;
+    }
     if (!updated) {
       res.status(404).json({ error: '未找到指定 DAG 工作流。' });
       return;

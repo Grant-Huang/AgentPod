@@ -149,26 +149,8 @@ export function parseExtraction(
   return { chunkId: chunk.id, items, suspects };
 }
 
-/** 并发池：最多同时跑 limit 个任务，保持结果顺序；遇到取消信号立即停止派发并抛出 */
-export async function runPool<T, R>(
-  list: T[],
-  limit: number,
-  worker: (item: T, index: number) => Promise<R>,
-  signal?: AbortSignal
-): Promise<R[]> {
-  const results = new Array<R>(list.length);
-  let next = 0;
-  const runners = Array.from({ length: Math.max(1, Math.min(limit, list.length)) }, async () => {
-    for (;;) {
-      if (signal?.aborted) throw signal.reason ?? new Error('已取消');
-      const i = next++;
-      if (i >= list.length) return;
-      results[i] = await worker(list[i], i);
-    }
-  });
-  await Promise.all(runners);
-  return results;
-}
+// 并发池已抽到 server/concurrency.ts（DAG 的 map 节点也用）；这里保留导出，避免改动调用方
+export { runPool } from '../concurrency.ts';
 
 export async function extractChunk(params: {
   chunk: TranscriptChunk;

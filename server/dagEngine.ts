@@ -2,6 +2,7 @@ import { throwIfAborted } from './exec/abort.ts';
 import fs from 'fs';
 import path from 'path';
 import type {
+  DagParamSpec,
   DagNodeSpec,
   DagWorkflowDefinition,
   GatewaySettings,
@@ -16,6 +17,8 @@ import type {
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
 import { createArtifactFile } from './artifacts.ts';
+import { runPool } from './concurrency.ts';
+import { getDagScript, MAX_MAP_ITEMS, type DagItem } from './dagScripts.ts';
 import { runMeetingMinutes } from './meeting/pipeline.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { executeReadOnlySql } from './excelToSql.ts';
@@ -38,7 +41,70 @@ interface DagStorePayload {
 /** 会议纪要 DAG 的 id：executeDagWorkflow 见到它就转交 meeting/pipeline.ts，不走通用节点循环 */
 export const MEETING_MINUTES_DAG_ID = 'dag-meeting-minutes';
 
+/** 长文档分段精读 DAG：脚本分段 → map 并发摘要 → 汇总。对话路径只看文档的"按需片段"，这个 DAG 才覆盖全文 */
+export const LONG_DOC_DIGEST_DAG_ID = 'dag-long-doc-digest';
+
+/** 文档总字数超过这个值才自动触发：更短的文档常规路径已经能读完 */
+export const LONG_DOC_MIN_CHARS = 12_000;
+
 export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
+  {
+    id: LONG_DOC_DIGEST_DAG_ID,
+    name: '长文档分段精读 · 分段摘要与汇总',
+    description:
+      '脚本把已载入文档按段落切段（0 Token）→ 对每段并发提取要点（轻量模型）→ 强模型汇总成覆盖全文的综述。解决"文档很长时只看到前几千字"的问题（上传上限 8 万字）。',
+    triggers: ['全文总结', '通读', '精读', '逐段', '整份总结'],
+    params: [
+      {
+        id: 'style',
+        label: '输出风格',
+        default: 'brief',
+        options: [
+          { value: 'brief', label: '要点式（精炼）', keywords: ['要点', '简要', '精简', '提纲', '简短'] },
+          { value: 'detailed', label: '详细式（保留关键细节与数据）', keywords: ['详细', '展开', '深入', '细致'] },
+        ],
+      },
+    ],
+    nodes: [
+      {
+        id: 'split',
+        name: '分段 · 脚本切分文档（0 Token）',
+        role: 'script',
+        description: '把已载入的全部文档按段落边界切段，分段首尾相接、不丢不重；总段数超过 40 时自动放大分段。',
+        tier: 'lightweight',
+        promptTemplate: '确定性脚本节点，不调用模型。',
+        dependsOn: [],
+        script: 'split_documents',
+        scriptArgs: { maxChars: 6000 },
+      },
+      {
+        id: 'digest',
+        name: '分段摘要 · 并发提取要点',
+        role: 'map',
+        description: '对每一段独立提取关键信息，最多 3 段并发；某段失败只记录，不影响其他段。',
+        tier: 'lightweight',
+        promptTemplate:
+          '提取本段的关键信息：核心论点与结论、关键数据与事实、涉及的人名/系统名/术语、待办或风险。输出风格：{{style}}。只写本段里有的内容，没有就写"本段未涉及"。',
+        dependsOn: ['split'],
+        mapOver: 'split',
+        concurrency: 3,
+      },
+      {
+        id: 'synthesize',
+        name: '汇总 · 强模型整合成全文综述',
+        role: 'synthesizer',
+        description: '把各段摘要整合成覆盖全文的综述，标注出处段落，并如实说明哪些段没有处理成功。',
+        tier: 'escalation',
+        promptTemplate:
+          '把各段摘要整合成一份覆盖全文的综述，按文档自身的脉络组织，合并重复、保留关键数据与结论。输出风格：{{style}}。每个要点标注出处段落（如"（第3段）"）；某段处理失败的要明确指出"这一段没有覆盖"；不得补充摘要里没有的信息。',
+        dependsOn: ['digest'],
+      },
+    ],
+    builtIn: true,
+    enabled: true,
+    sourceLabel: '系统内置',
+    updatedAt: '2026-01-01T00:00:00.000Z',
+  },
   {
     id: MEETING_MINUTES_DAG_ID,
     name: '长调研会议纪要 · 分片抽取与多视角渲染',
@@ -305,6 +371,16 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
   },
 ];
 
+/**
+ * 节点缺失时的兜底：沿用经典的"规划→分节写作→字数统计→统稿"流程。
+ * 必须按 id 取，不能用 BUILT_IN_DAGS[0]——数组前面还有会议纪要、长文档精读这类专用 DAG，
+ * 它们的节点是展示用的，拿来当通用兜底会生成跑不起来的工作流。
+ */
+export function defaultFallbackNodes(): DagNodeSpec[] {
+  const base = BUILT_IN_DAGS.find((d) => d.id === 'dag-longform-budget-writer');
+  return (base || BUILT_IN_DAGS[BUILT_IN_DAGS.length - 1]).nodes;
+}
+
 let storeCache: DagStorePayload | null = null;
 
 function loadDagStore(): DagStorePayload {
@@ -382,7 +458,7 @@ function makeSlugId(raw: string, prefix = 'dag'): string {
 
 function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
   if (!Array.isArray(rawNodes) || rawNodes.length === 0) {
-    return BUILT_IN_DAGS[0].nodes;
+    return defaultFallbackNodes();
   }
   const validRoles = new Set([
     'planner',
@@ -393,10 +469,12 @@ function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
     'verifier',
     'synthesizer',
     'artifact_exporter',
+    'script',
+    'map',
   ]);
   const validTools = new Set<SkillToolId>(['run_sql', 'emit_report_ui', 'web_search', 'create_artifact']);
 
-  return rawNodes.map((n, idx) => ({
+  const nodes = rawNodes.map((n, idx): DagNodeSpec => ({
     id: (n.id || `node_${idx + 1}`).trim(),
     name: (n.name || `节点 ${idx + 1}`).trim(),
     role: validRoles.has(n.role) ? n.role : 'section_writer',
@@ -408,7 +486,88 @@ function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
     tools: Array.isArray(n.tools)
       ? n.tools.filter((t): t is SkillToolId => validTools.has(t as SkillToolId))
       : undefined,
+    script: typeof n.script === 'string' && n.script.trim() ? n.script.trim() : undefined,
+    scriptArgs:
+      n.scriptArgs && typeof n.scriptArgs === 'object'
+        ? Object.fromEntries(
+            Object.entries(n.scriptArgs).filter(([, v]) => typeof v === 'string' || typeof v === 'number')
+          )
+        : undefined,
+    mapOver: typeof n.mapOver === 'string' && n.mapOver.trim() ? n.mapOver.trim() : undefined,
+    concurrency: Number.isFinite(Number(n.concurrency)) ? Math.max(1, Math.min(6, Math.round(Number(n.concurrency)))) : undefined,
   }));
+  validateScriptAndMapNodes(nodes);
+  return nodes;
+}
+
+/**
+ * script / map 节点的结构校验（配置错误直接报错，不静默改写成别的角色）：
+ *  - script 必须指向注册表里的脚本 id（只能选白名单，不接受内联代码）；
+ *  - map 的 mapOver 必须是它依赖的某个 script 节点，否则运行时拿不到条目。
+ */
+export function validateScriptAndMapNodes(nodes: DagNodeSpec[]): void {
+  const byId = new Map(nodes.map((n) => [n.id, n]));
+  for (const n of nodes) {
+    if (n.role === 'script') {
+      if (!n.script) throw new Error(`节点「${n.name}」是脚本节点，必须指定 script（注册表里的脚本 id）。`);
+      if (!getDagScript(n.script)) throw new Error(`节点「${n.name}」引用了未注册的脚本「${n.script}」。脚本只能从服务端白名单选择。`);
+    }
+    if (n.role === 'map') {
+      if (!n.mapOver) throw new Error(`节点「${n.name}」是 map 节点，必须指定 mapOver（提供条目的脚本节点 id）。`);
+      const src = byId.get(n.mapOver);
+      if (!src || src.role !== 'script') throw new Error(`节点「${n.name}」的 mapOver「${n.mapOver}」必须是工作流里的一个脚本节点。`);
+      if (!n.dependsOn.includes(n.mapOver)) throw new Error(`节点「${n.name}」的 dependsOn 必须包含 mapOver 指向的节点「${n.mapOver}」。`);
+    }
+  }
+}
+
+// ───────────────────────── 运行参数 ─────────────────────────
+
+export function sanitizeParams(raw: unknown): DagParamSpec[] | undefined {
+  if (!Array.isArray(raw)) return undefined;
+  const out: DagParamSpec[] = [];
+  for (const p of raw as DagParamSpec[]) {
+    const id = String(p?.id || '').trim();
+    if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(id)) continue;
+    const options = (Array.isArray(p.options) ? p.options : [])
+      .map((o) => ({
+        value: String(o?.value || '').trim(),
+        label: String(o?.label || o?.value || '').trim(),
+        keywords: Array.isArray(o?.keywords) ? o.keywords.map(String).filter(Boolean) : undefined,
+      }))
+      .filter((o) => o.value);
+    if (options.length === 0) continue;
+    const def = options.some((o) => o.value === p.default) ? p.default : options[0].value;
+    out.push({ id, label: String(p.label || id), options, default: def });
+  }
+  return out.length ? out : undefined;
+}
+
+export interface ResolvedDagParam {
+  id: string;
+  label: string;
+  value: string;
+  valueLabel: string;
+  source: 'prompt' | 'default';
+}
+
+/**
+ * 按提问里的关键词确定每个参数的值：恰好一个选项命中 → 用它；没命中 → 默认值；
+ * 多个选项同时命中（有歧义）→ 也回落到默认值，不猜。
+ */
+export function resolveDagParams(dag: Pick<DagWorkflowDefinition, 'params'>, prompt: string): ResolvedDagParam[] {
+  const lower = prompt.toLowerCase();
+  return (dag.params || []).map((p) => {
+    const hits = p.options.filter((o) => (o.keywords || [o.label]).some((k) => k && lower.includes(k.toLowerCase())));
+    const chosen = hits.length === 1 ? hits[0] : p.options.find((o) => o.value === p.default) || p.options[0];
+    return { id: p.id, label: p.label, value: chosen.value, valueLabel: chosen.label, source: hits.length === 1 ? 'prompt' : 'default' };
+  });
+}
+
+/** 把文本里的 {{参数id}} 换成选中项的 label；未声明的占位符原样保留，方便发现拼写错误 */
+export function applyDagParams(text: string, params: ResolvedDagParam[]): string {
+  const map = new Map(params.map((p) => [p.id, p.valueLabel]));
+  return text.replace(/\{\{\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\}\}/g, (m, id: string) => map.get(id) ?? m);
 }
 
 export function saveDagWithGovernance(
@@ -418,6 +577,7 @@ export function saveDagWithGovernance(
     description: string;
     triggers?: string[];
     defaultWordBudget?: { min: number; max: number };
+    params?: DagParamSpec[];
     nodes: DagNodeSpec[];
     sourceLabel?: string;
   },
@@ -486,6 +646,7 @@ export function saveDagWithGovernance(
     description: input.description.trim() || '结构化多阶段 DAG 工作流',
     triggers: mergedTriggers,
     defaultWordBudget: input.defaultWordBudget,
+    params: sanitizeParams(input.params),
     nodes: cleanNodes,
     builtIn: false,
     overriddenBuiltIn: isBuiltIn ? true : undefined,
@@ -755,7 +916,7 @@ tools 仅可选: run_sql | web_search | create_artifact
             max: Math.max(400, Number(parsed.defaultWordBudget.max)),
           }
         : undefined,
-    nodes: Array.isArray(parsed.nodes) ? parsed.nodes : BUILT_IN_DAGS[0].nodes,
+    nodes: Array.isArray(parsed.nodes) ? parsed.nodes : defaultFallbackNodes(),
     sourceLabel: params.sourceLabel || '智能编译 DAG',
   });
 }
@@ -780,6 +941,7 @@ export function matchDagForPrompt(
     if (lower.includes(dag.id.toLowerCase()) || lower.includes(dag.name.toLowerCase())) {
       if (dag.id === 'dag-data-story-pipeline' && tables.length === 0) continue;
       if (dag.id === MEETING_MINUTES_DAG_ID && docs.length === 0) continue;
+      if (dag.id === LONG_DOC_DIGEST_DAG_ID && docs.length === 0) continue;
       return dag;
     }
   }
@@ -792,6 +954,18 @@ export function matchDagForPrompt(
     /(调研|会议|访谈|会谈|拜访).{0,8}(纪要|记录|总结|整理|梳理)|(整理|梳理|生成|输出|写).{0,10}(纪要|会议记录)/.test(prompt)
   ) {
     return meetingDag;
+  }
+
+  // 1.6 长文档精读：必须已载入文档、文档足够长，且提问明确要"全文/整份"的总结
+  //     （"总结这份文档"这类泛泛说法不触发，避免对每个长文档问答都多出十几次模型调用）
+  const longDocDag = enabled.find((d) => d.id === LONG_DOC_DIGEST_DAG_ID);
+  if (
+    longDocDag &&
+    docs.length > 0 &&
+    docs.reduce((n, d) => n + d.charCount, 0) > LONG_DOC_MIN_CHARS &&
+    /(通读|精读|全文|整份|整篇|逐段|完整|所有文档|全部文档).{0,10}(总结|梳理|摘要|概括|提炼|分析)|(总结|概括|梳理|提炼|摘要).{0,10}(全文|整份|整篇|所有文档|全部文档)/.test(prompt)
+  ) {
+    return longDocDag;
   }
 
   // 2. Explicit Longform / Outline + Budget Writing intent
@@ -821,6 +995,8 @@ export function matchDagForPrompt(
     if (dag.id === 'dag-longform-budget-writer') continue;
     // 会议纪要 DAG 只处理已载入的转写；没有文档时即使提到"纪要"也不命中，交给常规流程如实说明缺少材料
     if (dag.id === MEETING_MINUTES_DAG_ID && docs.length === 0) continue;
+    // 长文档精读只走上面的专属规则（需要文档足够长），不按触发词无条件命中
+    if (dag.id === LONG_DOC_DIGEST_DAG_ID) continue;
     if (dag.triggers.some((t) => lower.includes(t.toLowerCase()))) {
       return dag;
     }
@@ -985,7 +1161,23 @@ export async function executeDagWorkflow(params: {
     breakdownMap.set(key, existing);
   };
 
-  const orderedNodes = topoSortNodes(dag.nodes);
+  // 运行参数：由提问里的关键词决定，替换进每个节点的 description / promptTemplate
+  const resolvedParams = resolveDagParams(dag, prompt);
+  const paramNote = resolvedParams.length
+    ? `参数：${resolvedParams.map((p) => `${p.label}=${p.valueLabel}${p.source === 'prompt' ? '（来自提问）' : '（默认）'}`).join('，')}`
+    : '';
+  let paramNoteShown = false;
+  const orderedNodes = topoSortNodes(
+    resolvedParams.length
+      ? dag.nodes.map((n) => ({
+          ...n,
+          description: applyDagParams(n.description, resolvedParams),
+          promptTemplate: applyDagParams(n.promptTemplate, resolvedParams),
+        }))
+      : dag.nodes
+  );
+  // 脚本节点产出的条目，供下游 map 节点逐条处理（节点之间的文本输出仍走 nodeOutputs）
+  const nodeItems = new Map<string, DagItem[]>();
   const totalBudget = parseWordBudgetFromPrompt(prompt, dag.defaultWordBudget);
   const sharedContext = buildCompactContextBlock(tables, docs, contextConfig);
   const recentHistoryText = history
@@ -1017,6 +1209,102 @@ export async function executeDagWorkflow(params: {
 
     // If budget_tracker is paired with loop section_writer, budget tracking executes per section inside section_writer loop
     if (node.role === 'budget_tracker' && hasLoopSectionWriter && outlineSections.length > 0) {
+      continue;
+    }
+
+    // —— 脚本节点：注册表里的确定性代码，不调用模型（0 Token）——
+    if (node.role === 'script') {
+      stepIndex++;
+      const traceId = `dag_script_${node.id}_${Date.now()}`;
+      const t0 = Date.now();
+      emit({ type: 'step', step: stepIndex, maxSteps: estMaxSteps, traceId, phase: 'model', status: `正在执行 DAG · ${node.name}（脚本，不调用模型）` });
+      const script = getDagScript(node.script);
+      if (!script) throw new Error(`脚本节点「${node.name}」引用了未注册的脚本「${node.script}」。`);
+      const result = await script.run({ docs, prompt, args: node.scriptArgs || {}, signal });
+      throwIfAborted(signal);
+      nodeOutputs.set(node.id, result.text);
+      if (result.items) nodeItems.set(node.id, result.items);
+      const notes = result.notes?.length ? `\n注意：${result.notes.join('；')}` : '';
+      if (notes) nodeOutputs.set(node.id, `${result.text}${notes}`);
+      emit({
+        type: 'step_done',
+        traceId,
+        detail: `${result.items ? `产出 ${result.items.length} 个条目 · ` : ''}0 Token${result.notes?.length ? ` · ${result.notes.join('；')}` : ''}${!paramNoteShown && paramNote ? ` · ${paramNote}` : ''}`,
+        durationMs: Date.now() - t0,
+      });
+      paramNoteShown = true;
+      continue;
+    }
+
+    // —— map 节点：对上游脚本产出的条目逐条调用模型（有限并发，结果按原顺序汇总）——
+    if (node.role === 'map') {
+      stepIndex++;
+      const traceId = `dag_map_${node.id}_${Date.now()}`;
+      const t0 = Date.now();
+      const items = (node.mapOver && nodeItems.get(node.mapOver)) || [];
+      if (items.length > MAX_MAP_ITEMS) {
+        throw new Error(`map 节点「${node.name}」收到 ${items.length} 个条目，超过上限 ${MAX_MAP_ITEMS}。请让上游脚本放大分段，而不是只处理前 ${MAX_MAP_ITEMS} 个。`);
+      }
+      const concurrency = Math.max(1, Math.min(6, node.concurrency || 3));
+      emit({
+        type: 'step',
+        step: stepIndex,
+        maxSteps: estMaxSteps,
+        traceId,
+        phase: 'model',
+        modelId: endpoint.modelId,
+        status: `正在执行 DAG · ${node.name}（${endpoint.modelId}，${items.length} 个条目，并发 ${concurrency}）`,
+      });
+      if (items.length === 0) {
+        nodeOutputs.set(node.id, '（上游没有产出条目，本节点未执行。）');
+        emit({ type: 'step_done', traceId, detail: '没有条目，跳过', durationMs: Date.now() - t0 });
+        continue;
+      }
+      const mapSys = `${cognitive.stableHeader ? `${cognitive.stableHeader}\n\n` : ''}你是工作流「${dag.name}」的「${node.name}」节点，逐条处理上游条目。
+节点职责：${node.description}
+执行规约：${node.promptTemplate}
+只依据当前条目的文本作答，不要引用其他条目，也不要补充条目里没有的信息；输出尽量简短。`;
+      let finished = 0;
+      const results = await runPool(
+        items,
+        concurrency,
+        async (item, i) => {
+          try {
+            const resp = await invokeGatewayModel({
+              endpoint,
+              tier: node.tier,
+              systemInstruction: mapSys,
+              messages: [{ role: 'user', text: `用户需求：${prompt}\n\n当前条目（第 ${i + 1}/${items.length} 个）《${item.title}》：\n${item.text}` }] as never,
+              allowTools: false,
+              maxOutputTokens: 1200,
+              signal,
+            });
+            recordUsage(endpoint, node.tier, resp.usage);
+            finished++;
+            return { ok: true as const, text: (resp.text || '').trim() || '（模型返回空内容）' };
+          } catch (err) {
+            // 取消要如实向上抛；单条失败只记录，不让整个工作流作废
+            if (signal?.aborted) throw err;
+            finished++;
+            return { ok: false as const, text: err instanceof Error ? err.message.slice(0, 120) : '调用失败' };
+          }
+        },
+        signal
+      );
+      const failed = results.filter((r) => !r.ok).length;
+      nodeOutputs.set(
+        node.id,
+        items
+          .map((it, i) => `### ${it.title}\n${results[i].ok ? results[i].text : `（该条处理失败：${results[i].text}。这一段的内容没有进入汇总。）`}`)
+          .join('\n\n')
+      );
+      emit({
+        type: 'step_done',
+        traceId,
+        detail: `完成 ${finished}/${items.length} 个条目${failed ? ` · 失败 ${failed} 个` : ''}${!paramNoteShown && paramNote ? ` · ${paramNote}` : ''}`,
+        durationMs: Date.now() - t0,
+      });
+      paramNoteShown = true;
       continue;
     }
 

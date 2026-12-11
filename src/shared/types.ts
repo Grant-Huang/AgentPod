@@ -349,7 +349,11 @@ export type DagNodeRole =
   | 'researcher'
   | 'verifier'
   | 'synthesizer'
-  | 'artifact_exporter';
+  | 'artifact_exporter'
+  /** 服务端注册的脚本节点：不调用模型，由白名单里的确定性代码执行（见 server/dagScripts.ts） */
+  | 'script'
+  /** 并发 map 节点：对前置脚本节点产出的条目逐条调用模型，有限并发，结果按原顺序汇总 */
+  | 'map';
 
 export interface DagNodeSpec {
   id: string;
@@ -361,6 +365,32 @@ export interface DagNodeSpec {
   dependsOn: string[];
   loopOver?: 'outline_sections';
   tools?: SkillToolId[];
+  /** role='script'：脚本注册表里的脚本 id（只能选服务端白名单，不接受自定义代码） */
+  script?: string;
+  /** role='script'：脚本参数，如 { maxChars: 6000 } */
+  scriptArgs?: Record<string, string | number>;
+  /** role='map'：条目来源节点的 id（必须是 dependsOn 里的脚本节点） */
+  mapOver?: string;
+  /** role='map'：并发数，默认 3，范围 1～6 */
+  concurrency?: number;
+}
+
+/** 运行参数的一个可选值；keywords 命中提问就选它，没命中走默认值 */
+export interface DagParamOption {
+  value: string;
+  label: string;
+  keywords?: string[];
+}
+
+/**
+ * 工作流的运行参数：在节点的 promptTemplate / description 里用 {{id}} 引用，值为选中项的 label。
+ * 值由提问里的关键词决定；多个选项同时命中（有歧义）时回落到默认值，不猜。
+ */
+export interface DagParamSpec {
+  id: string;
+  label: string;
+  options: DagParamOption[];
+  default: string;
 }
 
 export interface DagWorkflowDefinition {
@@ -372,6 +402,7 @@ export interface DagWorkflowDefinition {
     min: number;
     max: number;
   };
+  params?: DagParamSpec[];
   nodes: DagNodeSpec[];
   builtIn: boolean;
   overriddenBuiltIn?: boolean;
