@@ -3258,7 +3258,7 @@ export default function App() {
         ref={fileInputRef}
         type="file"
         multiple
-        accept=".xlsx,.xls,.docx,.pptx,.md,.markdown,.txt,.csv,.json,.html,.htm"
+        accept=".xlsx,.xls,.docx,.pptx,.pdf,.md,.markdown,.txt,.csv,.json,.html,.htm"
         className="hidden"
         onChange={(e) => {
           const picked = e.target.files ? Array.from(e.target.files) : [];
@@ -4008,7 +4008,7 @@ export default function App() {
                   type="button"
                   disabled={isUploading}
                   onClick={() => fileInputRef.current?.click()}
-                  title="上传文件（支持 .xlsx, .docx, .pptx, .md, .txt, .csv 等）"
+                  title="上传文件（支持 .xlsx, .docx, .pptx, .pdf, .md, .txt, .csv 等）"
                   aria-label="上传文件到上下文"
                   className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 hover:bg-slate-100 hover:border-slate-300 text-slate-700 flex items-center justify-center transition-colors shrink-0 disabled:opacity-50"
                 >
@@ -4161,7 +4161,7 @@ export default function App() {
               松开即可解析并附加到当前会话上下文
             </div>
             <p className="mt-1 text-xs text-slate-500">
-              支持 .xlsx、.docx、.pptx、.md、.txt、.csv、.json、.html
+              支持 .xlsx、.docx、.pptx、.pdf、.md、.txt、.csv、.json、.html
             </p>
           </div>
         </div>
