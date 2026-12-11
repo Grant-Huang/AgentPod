@@ -19,6 +19,7 @@ import { createArtifactFile } from './artifacts.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { executeReadOnlySql } from './excelToSql.ts';
 import { invokeGatewayModel, runTavilyWebSearch } from './gateway.ts';
+import { inferSearchOptions, normalizeUrl } from './search.ts';
 import {
   dedupeTriggers,
   findConflictMatch,
@@ -1219,10 +1220,18 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
         for (const call of resp.toolCalls) {
           if (call.name === 'web_search') {
             const q = String(call.args.query || prompt);
-            const searchRes = await runTavilyWebSearch(q, settings.lightweight);
+            // 与对话链路（harness.ts）保持一致：
+            //  - knownSources：整个 DAG 内 [n] 编号唯一且一致，否则多次检索的编号都从 1 开始，
+            //    研究员/核验员/成稿看到的 [1] 会指向不同来源，引用串号；
+            //  - 同时按检索词与用户原话推断 topic / time_range，模型显式参数优先。
+            const searchRes = await runTavilyWebSearch(q, settings.lightweight, {
+              ...inferSearchOptions(`${q} ${prompt}`, call.args),
+              knownSources: collectedSources,
+            });
             recordUsage(settings.lightweight, 'lightweight', searchRes.usage);
             for (const src of searchRes.sources) {
-              if (!collectedSources.some((s) => s.url === src.url)) collectedSources.push(src);
+              // 按规范化 URL 去重，与 rankResults 的编号逻辑一致（避免带跟踪参数的同一篇重复入列）
+              if (!collectedSources.some((s) => normalizeUrl(s.url) === normalizeUrl(src.url))) collectedSources.push(src);
             }
             if (collectedSources.length > 0) {
               emit({ type: 'sources', items: collectedSources });
@@ -1231,7 +1240,14 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
               role: 'tool',
               toolCallId: call.id,
               toolName: 'web_search',
-              toolResult: { ok: true, summary: searchRes.summary, sources: searchRes.sources },
+              toolResult: {
+                ok: true,
+                query: q,
+                summary: searchRes.summary,
+                sources: searchRes.sources,
+                searchMeta: searchRes.meta,
+                citationHint: '证据里用 [n] 引用 sources 中对应 index 的来源（编号在整个调研内唯一）；不要引用未列出的链接。',
+              },
             });
           } else if (call.name === 'run_sql' && workbookId) {
             sqlExecutions++;
