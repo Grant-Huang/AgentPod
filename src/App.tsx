@@ -47,6 +47,7 @@ import {
 import { ArtifactCard } from './components/ArtifactCard';
 import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { CompareConfigModal } from './components/CompareConfigModal';
+import { AbCompareIcon } from './components/AbCompareIcon';
 import { AbJudgeModal } from './components/AbJudgeModal';
 import { DeriveCompareModal } from './components/DeriveCompareModal';
 import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
@@ -3534,7 +3535,7 @@ export default function App() {
                 title="把当前会话（含附件与已有对话）复制到新的 A/B 对照会话，一次只改一个变量"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
               >
-                <Columns2 className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                <AbCompareIcon className="w-4 h-4 text-indigo-600" />
                 <span className="hidden sm:inline">派生对照</span>
               </button>
             )}

@@ -3,7 +3,6 @@ import {
   Archive,
   ArchiveRestore,
   Check,
-  Columns2,
   PanelLeftClose,
   Pencil,
   Pin,
@@ -16,6 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import type { ChatSession } from '../shared/types';
+import { AbCompareIcon } from './AbCompareIcon';
 
 export function AgentPodLogo({ className = 'w-5 h-5' }: { className?: string }) {
   return (
@@ -322,7 +322,7 @@ export function ChatHistorySidebar({
             aria-label="新建对比会话"
             className="w-7 h-7 rounded-md text-slate-600 hover:text-blue-700 hover:bg-blue-50/70 flex items-center justify-center transition-colors"
           >
-            <Columns2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+            <AbCompareIcon className="w-[18px] h-[18px]" />
           </button>
 
           <button
