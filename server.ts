@@ -25,6 +25,7 @@ import {
 } from './server/gateway.ts';
 import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
+import { judgeAbPair } from './server/judge.ts';
 import { conversations, handleUserMessage, taskManager } from './server/exec/orchestrator.ts';
 import { getRouteLog, getRouteStats } from './server/exec/routelog.ts';
 import {
@@ -774,6 +775,42 @@ async function startServer() {
       res.json({ ...out, snapshot: getCognitionSnapshot() });
     } catch (err) {
       const message = err instanceof Error ? err.message : 'A/B 品味提炼失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  // A/B 评测模型：对两侧输出与过程日志做核实、打分，返回结构化报告（不写入任何偏好/规则）
+  app.post('/api/ab/judge', async (req, res) => {
+    // 客户端断开（关弹窗/点取消）时中止评测请求，避免白白消耗 Token
+    const ac = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) ac.abort();
+    });
+    try {
+      const endpoint = req.body?.endpoint;
+      const userPrompt = String(req.body?.userPrompt || '').trim();
+      const sideA = req.body?.sideA;
+      const sideB = req.body?.sideB;
+      if (!endpoint?.provider || !endpoint?.modelId) {
+        res.status(400).json({ error: '请先选择评测模型。' });
+        return;
+      }
+      if (!userPrompt || !sideA || !sideB) {
+        res.status(400).json({ error: '缺少对比内容，无法评测。' });
+        return;
+      }
+      const report = await judgeAbPair({
+        endpoint,
+        userPrompt,
+        sideA,
+        sideB,
+        hasLoadedContext: Boolean(req.body?.hasLoadedContext),
+        signal: ac.signal,
+      });
+      res.json({ report });
+    } catch (err) {
+      if (ac.signal.aborted) return;
+      const message = err instanceof Error ? err.message : 'A/B 评测失败';
       res.status(400).json({ error: message });
     }
   });

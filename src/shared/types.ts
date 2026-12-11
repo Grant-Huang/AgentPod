@@ -824,3 +824,83 @@ export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
   sqlErrorThreshold: 2,
   autoEscalate: true,
 };
+
+// ───────────────────────── A/B 评测模型（LLM Judge） ─────────────────────────
+
+/** 评测维度 id（见 server/judge.ts 的 AB_JUDGE_RUBRIC，权重合计 100） */
+export type JudgeDimensionId =
+  | 'factuality'
+  | 'grounding'
+  | 'completeness'
+  | 'relevance'
+  | 'clarity'
+  | 'efficiency';
+
+/** 送给评测模型的"单侧"材料：最终输出 + 过程日志 */
+export interface AbJudgeSideInput {
+  /** 展示用模型名（只用于报告回显；发给评测模型的是匿名的"组合 A/B"，避免品牌偏见） */
+  modelName?: string;
+  content: string;
+  traces?: ChatTraceItem[];
+  sources?: GroundSource[];
+  usage?: TokenUsage;
+  durationMs?: number;
+  intent?: string;
+  escalated?: boolean;
+  error?: string;
+}
+
+/** 确定性机检结果：不依赖评测模型，直接对"输出 vs 过程证据"做硬核对 */
+export interface AbJudgeEvidenceCheck {
+  /** 过程里执行了几次取数/检索类工具（sql + search） */
+  dataToolCalls: number;
+  /** 输出中出现的"具体数字"个数 */
+  numbersInOutput: number;
+  /** 其中在过程证据（SQL/检索来源/用户问题）里找不到出处的数字 */
+  unsupportedNumbers: string[];
+  /** 会话载入了表格/文档，但本侧一次取数工具都没调用，却给出了具体数字 */
+  answeredWithoutEvidence: boolean;
+}
+
+export type JudgeClaimVerdict = 'supported' | 'unsupported' | 'contradicted' | 'unverifiable';
+
+/** 评测模型逐条核实的关键断言 */
+export interface AbJudgeClaim {
+  side: 'a' | 'b';
+  claim: string;
+  verdict: JudgeClaimVerdict;
+  /** 判定依据：引用了哪条过程日志/来源，或为何找不到 */
+  evidence: string;
+}
+
+export interface AbJudgeDimensionScore {
+  id: JudgeDimensionId;
+  label: string;
+  /** 权重（百分比，全体维度合计 100） */
+  weight: number;
+  /** 1–5 分，null 表示评测模型未给出 */
+  scoreA: number | null;
+  scoreB: number | null;
+  note: string;
+}
+
+export interface AbJudgeReport {
+  /** 加权总分（0–100，由服务端按权重重算，不采信模型自报） */
+  totalA: number;
+  totalB: number;
+  /** 由总分差得出：差距 < 5 分视为 tie */
+  winner: 'a' | 'b' | 'tie';
+  confidence: 'high' | 'medium' | 'low';
+  summary: string;
+  dimensions: AbJudgeDimensionScore[];
+  claims: AbJudgeClaim[];
+  /** 过程问题（如：未执行任何查询就给出数字、SQL 报错后仍自信作答） */
+  processIssues: Array<{ side: 'a' | 'b'; issue: string }>;
+  /** 可直接作为偏好理由使用的一句话 */
+  suggestedReason: string;
+  evidenceCheck: { a: AbJudgeEvidenceCheck; b: AbJudgeEvidenceCheck };
+  judgeModel: string;
+  usage?: TokenUsage;
+  /** 解析评测模型输出失败时为 true：此时只有机检结果，没有模型打分 */
+  degraded?: boolean;
+}
