@@ -481,6 +481,25 @@ export function UnifiedSettingsModal({
 
   const installedIds = new Set(skills.map((s) => s.id));
 
+  /**
+   * DAG / 技能 / 工具 三个列表共用的“调整中”样式：
+   * 被调整的条目整张卡片变色（淡蓝底 + 蓝色描边），编辑面板紧接在该条目下方展开，
+   * 一眼就能看出正在调整哪一项。
+   */
+  const itemCardClass = (editing: boolean) =>
+    `rounded-lg border overflow-hidden transition-colors ${
+      editing ? 'border-blue-300 bg-blue-50/60 ring-1 ring-blue-200' : 'border-slate-200 bg-white'
+    }`;
+  const EDIT_PANEL_CLASS = 'border-t border-blue-200 bg-blue-100/40 p-4 space-y-3';
+  /** 点“调整”后把该条目滚到可视区顶部，让它和紧随其下的编辑面板同时可见（面板较高时不必再手动找） */
+  const revealEditingItem = (domId: string) => {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document.getElementById(domId)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      )
+    );
+  };
+
   const startEditingSkill = (skill: SkillDefinition) => {
     setEditingSkillId(skill.id);
     setEditName(skill.name);
@@ -1427,7 +1446,8 @@ export function UnifiedSettingsModal({
                   return (
                     <div
                       key={dag.id}
-                      className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+                      id={`edit-item-dag-${dag.id}`}
+                      className={itemCardClass(isEditing)}
                     >
                       <div className="p-4 space-y-2.5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1455,9 +1475,14 @@ export function UnifiedSettingsModal({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() =>
-                                isEditing ? setEditingDagId(null) : startEditingDag(dag)
-                              }
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingDagId(null);
+                                } else {
+                                  startEditingDag(dag);
+                                  revealEditingItem(`edit-item-dag-${dag.id}`);
+                                }
+                              }}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                             >
                               <Pencil className="w-3 h-3" strokeWidth={1.5} />
@@ -1541,7 +1566,7 @@ export function UnifiedSettingsModal({
                       </div>
 
                       {isEditing && (
-                        <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                        <div className={EDIT_PANEL_CLASS}>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                               <label className="block text-[11px] font-medium text-slate-700 mb-1">
@@ -1915,7 +1940,8 @@ export function UnifiedSettingsModal({
                     return (
                       <div
                         key={skill.id}
-                        className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+                        id={`edit-item-skill-${skill.id}`}
+                        className={itemCardClass(isEditing)}
                       >
                         <div className="flex items-start justify-between gap-4 p-4">
                           <div className="min-w-0 flex-1">
@@ -1954,9 +1980,14 @@ export function UnifiedSettingsModal({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() =>
-                                isEditing ? setEditingSkillId(null) : startEditingSkill(skill)
-                              }
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingSkillId(null);
+                                } else {
+                                  startEditingSkill(skill);
+                                  revealEditingItem(`edit-item-skill-${skill.id}`);
+                                }
+                              }}
                               title="在线调整此技能"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                             >
@@ -2011,7 +2042,7 @@ export function UnifiedSettingsModal({
                         </div>
 
                         {isEditing && (
-                          <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                          <div className={EDIT_PANEL_CLASS}>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                               <div>
                                 <label className="block text-[11px] font-medium text-slate-700 mb-1">
@@ -2183,7 +2214,8 @@ export function UnifiedSettingsModal({
                   return (
                     <div
                       key={tool.id}
-                      className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+                      id={`edit-item-tool-${tool.id}`}
+                      className={itemCardClass(isEditingTool)}
                     >
                       <div className="p-4 flex items-start justify-between gap-4">
                         <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -2233,7 +2265,14 @@ export function UnifiedSettingsModal({
                           <button
                             type="button"
                             onClick={() =>
-                              isEditingTool ? setEditingToolId(null) : startEditingTool(tool)
+                              {
+                                if (isEditingTool) {
+                                  setEditingToolId(null);
+                                } else {
+                                  startEditingTool(tool);
+                                  revealEditingItem(`edit-item-tool-${tool.id}`);
+                                }
+                              }
                             }
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                           >
@@ -2278,7 +2317,7 @@ export function UnifiedSettingsModal({
                       </div>
 
                       {isEditingTool && (
-                        <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                        <div className={EDIT_PANEL_CLASS}>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                               <label className="block text-[11px] font-medium text-slate-700 mb-1">
