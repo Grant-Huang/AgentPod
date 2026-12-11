@@ -1,0 +1,6 @@
+/** World Adapter 对外入口（设计见 docs/WORLD_ADAPTER.md）。 */
+export * from './types.ts';
+export * from './errors.ts';
+export type { WorldBackend } from './backend.ts';
+export { WorldRegistry, type WorldRegistration, type WorldSummary } from './registry.ts';
+export { McpWorldBackend, type McpBackendConfig, type McpToolCaller, type ToolMapping } from './mcpBackend.ts';
