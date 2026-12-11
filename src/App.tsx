@@ -46,6 +46,8 @@ import {
 } from './components/A2UISurfaceRenderer';
 import { ArtifactCard } from './components/ArtifactCard';
 import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
+import { SidebarResizer } from './components/SidebarResizer';
+import { SIDEBAR_DEFAULT_WIDTH, parseStoredSidebarWidth } from './shared/sidebarLayout';
 import { CompareConfigModal } from './components/CompareConfigModal';
 import { AbCompareIcon } from './components/AbCompareIcon';
 import { AbJudgeModal } from './components/AbJudgeModal';
@@ -89,6 +91,8 @@ import {
 const SETTINGS_STORAGE_KEY = 'agentpod_gateway_settings_v1';
 const SESSIONS_STORAGE_KEY = 'agentpod_sessions_v1';
 const USAGE_STORAGE_KEY = 'agentpod_usage_v1';
+const SIDEBAR_OPEN_STORAGE_KEY = 'agentpod.sidebar.open';
+const SIDEBAR_WIDTH_STORAGE_KEY = 'agentpod.sidebar.width';
 const USER_MEMORY_STORAGE_KEY = 'agentpod_user_memory_v1';
 const FONT_SIZE_STORAGE_KEY = 'agentpod_font_size_v1';
 
@@ -1916,7 +1920,29 @@ export default function App() {
   const [sessions, setSessions] = useState<ChatSession[]>(initialSessionBundle.sessions);
   const [activeSessionId, setActiveSessionId] = useState<string>(initialSessionBundle.activeId);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // 会话历史栏：展开状态与宽度都记在本地，刷新后保持；分割线可拖拽调宽、点击折叠
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_OPEN_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      return parseStoredSidebarWidth(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
+    } catch {
+      return SIDEBAR_DEFAULT_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, sidebarOpen ? '1' : '0');
+      localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
+    } catch {
+      /* 隐私模式等场景下写入失败，忽略即可 */
+    }
+  }, [sidebarOpen, sidebarWidth]);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
@@ -3382,6 +3408,8 @@ export default function App() {
         <ChatHistorySidebar
           sessions={sessions}
           activeSessionId={activeSessionId}
+          streamingSessionIds={Object.keys(streamCounts).filter((id) => (streamCounts[id] ?? 0) > 0)}
+          width={sidebarWidth}
           totalGlobalTokens={usageStats.totalTokens}
           onCreateNewSession={() => createAndActivateNewSession()}
           onCreateCompareSession={() => {
@@ -3398,6 +3426,13 @@ export default function App() {
           onOpenUserModal={() => setUserModalOpen(true)}
         />
       )}
+      {/* 侧栏与主会话区之间的分割线：拖拽调宽，点击折叠 / 展开 */}
+      <SidebarResizer
+        width={sidebarWidth}
+        open={sidebarOpen}
+        onResize={setSidebarWidth}
+        onToggle={() => setSidebarOpen((v) => !v)}
+      />
 
       {/* Right Column: Full-height Conversation Desktop */}
       <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">

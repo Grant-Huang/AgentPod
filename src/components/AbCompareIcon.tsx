@@ -9,8 +9,13 @@ export function AbCompareIcon({
   badge = true,
 }: {
   className?: string;
-  /** 右下角的评测（已核对）徽标；空间很小时可关闭 */
-  badge?: boolean;
+  /**
+   * 右下角徽标：
+   *  - true / 'check'：评测（已核对）对勾，用于已有的对比会话
+   *  - 'plus'：加号，用于“新建对比会话”按钮
+   *  - false：不显示（空间很小时）
+   */
+  badge?: boolean | 'check' | 'plus';
 }) {
   return (
     <svg
@@ -32,11 +37,15 @@ export function AbCompareIcon({
         <text x="6.25" y="10.4" dominantBaseline="central">A</text>
         <text x="17.75" y="10.4" dominantBaseline="central">B</text>
       </g>
-      {/* 评测徽标：白底圆 + 对勾，盖在右下角，表示“经过核对打分” */}
+      {/* 右下角徽标：白底圆 + 对勾（已核对打分）或加号（新建） */}
       {badge && (
         <>
           <circle cx="18.5" cy="18.5" r="4.6" fill="white" />
-          <path d="M16.2 18.6l1.7 1.7 3-3.3" />
+          {badge === 'plus' ? (
+            <path d="M18.5 16.2v4.6M16.2 18.5h4.6" />
+          ) : (
+            <path d="M16.2 18.6l1.7 1.7 3-3.3" />
+          )}
         </>
       )}
     </svg>
