@@ -326,8 +326,10 @@ async function routeWithSmallModel(params: {
   docs: UploadedDocumentContext[];
   skills: SkillDefinition[];
   historyCount: number;
+  /** 取消信号：用户点"停止"时中止路由请求 */
+  signal?: AbortSignal;
 }): Promise<SmallModelRoutingResult> {
-  const { endpoint, prompt, tables, docs, skills, historyCount } = params;
+  const { endpoint, prompt, tables, docs, skills, historyCount, signal } = params;
 
   const fastHit = shouldBypassSmallModelRouter(prompt, tables, docs, skills, historyCount);
   if (fastHit) {
@@ -360,6 +362,7 @@ workflow枚举: excel_sql_analysis | document_qa | news_search | artifact_creati
       jsonMode: true,
       // 路由只输出一小段 JSON：设上限（给推理 token 留余量），超限时由 fallback 路由兜底
       maxOutputTokens: 1024,
+      signal,
     });
 
     const rawText = (resp.text || '').trim();
@@ -403,6 +406,8 @@ workflow枚举: excel_sql_analysis | document_qa | news_search | artifact_creati
       usage: resp.usage,
     };
   } catch {
+    // 取消不是路由失败：不能悄悄退回规则路由继续往下跑
+    throwIfAborted(signal);
     return fallback;
   }
 }
@@ -1050,6 +1055,7 @@ export async function runHarnessSession(params: {
     docs,
     skills: enabledSkills,
     historyCount: history.length,
+    signal,
   });
   recordUsage(activeEndpoint, 'lightweight', routeDecision.usage);
 
@@ -1272,6 +1278,8 @@ export async function runHarnessSession(params: {
         messages: conversation,
         allowTools: stepTools.length > 0,
         enabledTools: stepTools,
+        // 透传取消信号：用户点"停止"时立即中止进行中的请求（含 429 的 Retry-After 等待）
+        signal,
       });
       recordUsage(activeEndpoint, activeTier, modelResp.usage);
       emit({
@@ -1285,6 +1293,9 @@ export async function runHarnessSession(params: {
         durationMs: Date.now() - modelT0,
       });
     } catch (err) {
+      // 取消不是 provider 错误：必须先于升级/回退判断抛出，否则中止会被误当成故障触发熔断升级；
+      // 同时保留 signal.reason（如升级交接携带的 handoff）。
+      throwIfAborted(signal);
       const msg = err instanceof Error ? err.message : String(err);
       emit({
         type: 'step_done',
@@ -2157,6 +2168,7 @@ export async function runHarnessSession(params: {
             },
           ],
           allowTools: false,
+          signal,
         });
         recordUsage(activeEndpoint, activeTier, synthResp.usage);
         emit({
@@ -2168,6 +2180,8 @@ export async function runHarnessSession(params: {
         });
         finalAnswerText = synthResp.text || '已完成任务处理，请查看上方输出结果与生成卡片。';
       } catch {
+        // 取消时不要用"默认总结"悄悄收口
+        throwIfAborted(signal);
         emit({
           type: 'step_done',
           traceId: synthTraceId,
