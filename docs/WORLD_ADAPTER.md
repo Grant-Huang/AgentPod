@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | 草案 v0.4；**AgentPod 只说 World Protocol（见 [WORLD_PROTOCOL.md](WORLD_PROTOCOL.md)），系统异构性由世界服务（如 MOM-MCP）屏蔽**；协议客户端、一致性检查、MOM-MCP 过渡兼容层、世界清单配置与 3 个只读模型工具已实现；尚无前端与 HTTP 接口 |
+| 状态 | 草案 v0.5；**AgentPod 只说 World Protocol（见 [WORLD_PROTOCOL.md](WORLD_PROTOCOL.md)），系统异构性由世界服务（如 MOM-MCP）屏蔽**；协议客户端、一致性检查、世界清单配置与 3 个只读模型工具已实现；尚无前端与 HTTP 接口 |
 | 范围 | 让 AgentPod 以统一方式**读取**任意外部系统（MES、ERP、工单、监控、仿真平台……），并为将来的**受控写入**预留契约 |
 | 非目标 | 不在 AgentPod 内实现业务系统本身；不做案例/审批账本；不做仿真运行控制 |
 
@@ -36,8 +36,6 @@ flowchart LR
   R --> C[McpWorldClient\nWorld Protocol 客户端]
   C -->|McpStdioCaller| S1[MOM-MCP\n内部屏蔽 Odoo / OpenMES / 仿真等异构]
   C -->|McpStdioCaller| S2[其他世界服务]
-  R -.->|过渡，将删除| L[MomMcpBackend\n兼容层]
-  L -.-> S1
 ```
 
 分工：
@@ -52,7 +50,6 @@ flowchart LR
 | `WorldRegistry` | 所有访问的唯一入口，统一做第 3 节的强制检查 | `registry.ts` |
 | 结构校验 | 来源返回不符合契约一律拒收 | `validate.ts` |
 | `McpStdioCaller` | MCP stdio 传输（子进程 + JSON-RPC 行协议） | `stdioCaller.ts` |
-| `MomMcpBackend` | **过渡兼容层**：MOM-MCP 实现协议前，由 AgentPod 侧翻译其现有只读工具；实现协议后删除 | `momMcpBackend.ts` |
 
 ## 3. Registry 的强制检查（后端不必重复）
 
@@ -190,36 +187,19 @@ new McpWorldBackend(caller, {
 - `isError` 或缺少 `structuredContent` 分别映射为 `WORLD_UNAVAILABLE` / `INVALID_SOURCE_RESPONSE`。
 - 对方业务失败（`structuredContent.ok === false`）不在传输层判断，由各后端按对方错误码映射。
 
-### 8.3 MOM-MCP 过渡兼容层（`MomMcpBackend`）
-
-> **过渡方案，将删除。** 目标是 MOM-MCP 自己实现 World Protocol（实现指引见协议文档 §9），由它在内部屏蔽异构。MOM-MCP 的协议实现已提交为草稿 PR（[MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)），合并前真实 MOM-MCP 主线仍没有 `world.describe`，一致性检查会在 C01 失败。合并后改配置为 `type: "mcp-world"` 并删除本层。
+### 8.3 接入 MOM-MCP
 
 MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其仓库、源码或其文档约定**；不配置就不存在，AgentPod 其余功能不受影响。
 
-接入的是它的**只读世界通道**（启动参数 `stdio --world-read-only --db <库>`；可选再加 `--world-read-run <run_id>` 把连接绑定到单个运行）。该通道只暴露只读工具，受信控制类工具（推进时间、开运行、快照、干预、写类业务工具）既不在这个通道里，也不在 AgentPod 的映射里，因此不会出现在 Agent 工具面。
+MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)，已合并），启动参数为 `stdio --world-protocol --world-run <RUN> --db <库>`。它在服务端内部屏蔽 Odoo、OpenMES、仿真等异构，AgentPod 侧用的就是 §8.0 的标准协议客户端，配置里没有任何 MOM 专属字段。AgentPod 不再保留任何 MOM-MCP 专用的翻译代码（早期的过渡兼容层 `MomMcpBackend` 与 `type: "mom-mcp"` 已删除）。
 
-没有用通用映射表，因为它的业务读取要经网关工具 `call_tool` 间接调用，一次 Observe 需要多次调用，所以写成组合式后端。映射如下（已对照其源码与实际二进制验证）：
+对它的了解只有协议本身加下面这些**服务端当前能力**（来自其协议文档，非 AgentPod 缺陷）：
 
-| 世界操作 | MOM-MCP 调用 | 转换 |
-|---|---|---|
-| 能力 | 固定声明 | `evented`，对象类型 `run`、`work_order`，快照一致性 `per_source`，无动作 |
-| Observe `run` | `get_run` | 只外露 `scenario_id`、`version`、`closed`、`clock` |
-| Observe `work_order`（列表） | `get_run` → 多次 `call_tool(list_work_orders)` 翻页 | 对象 `ref = {work_order, 工单号}`，其余字段原样放入 `state` |
-| Observe `work_order`（单个） | `get_run` → `call_tool(get_work_order)` | 查无此单返回空，不区分"不存在"与"不可见" |
-| Observe 游标 | `get_run.event_cursor` | 整数转字符串 |
-| Subscribe | `read_events(after, limit)` | `id = "<run_id>:<cursor>"`；对方的虚拟分钟 `minute` → 事件 `clock`；`event_cursor` → `nextCursor` |
-| 错误 | 对方 `ok:false` + `code` | `INVALID_CURSOR` → `CURSOR_EXPIRED`；`INVALID_ARGUMENT` → `INVALID_ARGUMENT`；其余 → `WORLD_UNAVAILABLE`（带大写错误码） |
-
-设计要点：
-
-- **先读游标，再读业务数据**：期间若有新事件，游标会早于快照，续读时可能重复收到已体现在快照里的事件，靠事件 `id` 去重；反过来则会漏事件，所以顺序不能换。因此快照声明为 `per_source` 而非 `consistent`。
-- 对方事件没有独立 ID，用"运行 + 游标位置"构造，同一位置永远是同一事件。
-
-已知限制（来自对方接口，非 AgentPod 缺陷）：
-
-- `read_events` 的 `after` 参数在对方 schema 里上限为 10000，单个运行事件数超过后无法再用整数游标读取。**长运行需要对方放宽或提供别的续读方式。**
-- 对方单页上限：`read_events` 100 条、`list_work_orders` 100 条。
-- 当前只映射了工单与运行元数据；设备状态、库存、质量等对象类型待按需增补。
+- 目前只映射 `work_order` 一种对象类型；设备状态、库存、质量等待按需增补。
+- 运行在服务端启动时绑定，换运行要重启对应进程（改配置的 `args` 并重启 AgentPod）。
+- 事件游标对客户端不透明；服务端已在内部绕开其网关 `read_events` 的 `after ≤ 10000` 限制，越界或无效游标统一返回 `CURSOR_EXPIRED`。
+- 事件只带虚拟分钟，不带 UTC 时间，所以事件的 `occurredAt` 缺省、`clock` 有值。
+- 未验证：与生产站点绑定的运行（`--production-site`）组合使用的路径。
 
 ## 9. 与 AgentPod 的衔接
 
@@ -245,13 +225,13 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 
 - 接 MOM-MCP 时 `args` 写 `["stdio", "--world-protocol", "--world-run", "<RUN>"]`：运行在服务端启动参数里绑定，AgentPod 配置里没有 `runId`。
 - `env` 放字面值（不要放密钥）；密钥用 `envFromHost` 按名字从 AgentPod 自身环境传给子进程，其余环境变量一律不传。
-- `type: "mcp-world"` 是标准路径：服务端说 World Protocol，选哪个世界/运行由服务端自己的启动参数决定，AgentPod 配置里**没有 runId**。
-- `type: "mom-mcp"` 是过渡兼容层，需要额外的 `runId`（一个世界绑定一个运行，换运行要改配置并重启），将随 MOM-MCP 实现协议而删除。
+- 服务端说 World Protocol，选哪个世界/运行由服务端自己的启动参数决定，AgentPod 配置里**没有 runId**。
+- `type` 目前只有 `"mcp-world"`。旧的 `"mom-mcp"` 已移除，配置里写它会得到带迁移提示的明确报错（改用 `mcp-world`，`args` 写 `["stdio","--world-protocol","--world-run","<RUN>"]` 并删掉 `runId`）。
 - 接入新服务前先跑一致性检查（协议文档 §7）。
 
 ### 9.2 连接生命周期
 
-- **懒连接**：服务启动时不拉起任何子进程，第一次用到才启动。`mcp-world` 的能力来自 `world.describe`，所以 `world_list` 会拉起该服务；起不来的世界在清单里标记不可用。过渡兼容层的能力是固定的，列清单不启动子进程。
+- **懒连接**：服务启动时不拉起任何子进程，第一次用到才启动。`mcp-world` 的能力来自 `world.describe`，所以 `world_list` 会拉起该服务；起不来的世界在清单里标记不可用。
 - 并发的首次调用共用同一次启动。
 - 通道失效（子进程退出 / 超时）：**当次调用**返回 `WORLD_UNAVAILABLE`，旧连接被丢弃；**下一次独立调用**才重新拉起。同一次调用内不自动重试。业务错误（如游标过期）不影响连接。
 
@@ -277,7 +257,7 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 | DAG 节点使用世界工具 | `dagEngine.ts` 的节点工具白名单目前不含 world 工具，待有明确场景再加 |
 | 事件消费辅助 | 按 `event_id` 去重、先持久化再前移游标；供非对话场景（后台监听、告警）使用 |
 | 前端 | 世界列表与只读观测面板，来源不可用时明确显示状态 |
-| MOM-MCP 实现协议 | 在 MOM-MCP 侧实现 `world.*` 三个工具并通过一致性检查，之后删除 `MomMcpBackend` 与 `type: "mom-mcp"`；运行 ID 的选择也随之回到服务端 |
+| MOM-MCP 扩展对象类型 | 设备、库存、质量等对象类型由 MOM-MCP 服务端增补；AgentPod 侧无需改代码，跑一致性检查即可 |
 
 ## 10. 验收用例
 
@@ -293,15 +273,15 @@ MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其
 | WA-08 | Agent 工具面无任何写入或控制类工具；未配置世界时不暴露 | 已有测试（`tests/world-tools.test.ts`）+ 后端只调只读工具（WA-09b） |
 | WA-11 | 线上格式：snake↔camel 转换、业务内容（state/payload）键名不改、`message` 不转发、版本/字段不合规拒收 | 已有测试（`tests/world-protocol.test.ts`） |
 | WA-12 | 一致性检查：放行合规服务（evented / 只读），并抓得住 8 种不合规实现 | 已有测试 |
-| WA-13 | 真实 MOM-MCP 通过一致性检查 | **通过（C05 警告）**：对 MOM-MCP 分支 `claude/world-protocol-server`（[MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)，草稿）的真实二进制，C01–C04、C06、C07、C09 通过；C05 为警告，因被测运行在快照游标之后没有新事件，无法验证翻页（翻页由 MOM-MCP 侧 `tests/world_protocol.rs` 覆盖）。该 PR 合并前此项为暂时结论 |
+| WA-13 | 真实 MOM-MCP（主线，已含 #271）通过一致性检查 | **通过（C05 警告）**：C01–C04、C06、C07、C09 通过；C05 为警告，因被测运行在快照游标之后没有新事件，无法验证翻页（翻页由 MOM-MCP 侧 `tests/world_protocol.rs` 覆盖）。可选真机测试 `tests/world-protocol-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
 | WA-08a | 配置解析、懒连接（不预启动、并发只启一次、故障后下次重拉）、list→observe→poll 全链路 | 已有测试 |
-| WA-09 | stdio 子进程端到端：Observe → Subscribe 续读、分页、空页游标不回退 | 已有测试（假 MCP 子进程，`tests/world-mom.test.ts`） |
+| WA-09 | stdio 子进程端到端：Observe → Subscribe 续读、分页、空页游标不回退 | 已有测试（假世界服务，`tests/world-protocol.test.ts`、`tests/world-tools.test.ts`） |
 | WA-09a | 子进程退出 / 请求超时 → `WORLD_UNAVAILABLE` 且之后立即失败；不继承环境变量；错误文案不含 stderr | 已有测试 |
-| WA-09b | 只调用只读工具（`get_run`、`list_work_orders`、`get_work_order`、`read_events`） | 已有测试 |
-| WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、读工单、读事件、越界游标、未知运行） | 已验证；`tests/world-mom-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
+| WA-09b | 协议客户端只调用 `world.describe` / `world.observe` / `world.subscribe` 三个只读工具；服务端工具面不含写入类工具（一致性检查 C09） | 已有测试 |
+| WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、一致性检查、读工单、读事件、越界游标、未知运行拒绝启动） | 已验证；`tests/world-protocol-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
 | WA-10 | 写入全链：未批准不可执行、同键幂等、超时进入 `unknown` 并可回查 | 第二阶段 |
 
-测试：`npx tsx --test tests/world*.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-mom-real.test.ts`。
+测试：`npx tsx --test tests/world*.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-protocol-real.test.ts`。
 
 ## 11. 设计取舍说明
 

@@ -2,7 +2,7 @@
  * 命令行：对一个世界服务跑 World Protocol 一致性检查。
  *   npx tsx server/world/conformance-cli.ts [--env K=V]... -- <command> [args...]
  * 例：
- *   npx tsx server/world/conformance-cli.ts --env WORLD_DB=/tmp/w.db -- /path/to/mom-mcp stdio --world
+ *   npx tsx server/world/conformance-cli.ts --env WORLD_DB=/tmp/w.db -- /path/to/mom-mcp stdio --world-protocol --world-run <RUN> --db <DB>
  * 退出码：0 通过（可含提醒），1 有失败，2 用法错误 / 无法启动。
  */
 import { formatReport, runConformance } from './conformance.ts';
