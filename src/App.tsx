@@ -25,7 +25,6 @@ import {
   Lightbulb,
   Loader2,
   Minimize2,
-  PanelLeftOpen,
   PenLine,
   Pencil,
   Plus,
@@ -45,7 +44,10 @@ import {
   SurfaceLinkProvider,
 } from './components/A2UISurfaceRenderer';
 import { ArtifactCard } from './components/ArtifactCard';
-import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
+import { ChatHistorySidebar } from './components/ChatHistorySidebar';
+import { SidebarResizer } from './components/SidebarResizer';
+import { CollapsedSidebarPeek } from './components/CollapsedSidebarPeek';
+import { SIDEBAR_DEFAULT_WIDTH, parseStoredSidebarWidth } from './shared/sidebarLayout';
 import { ExperimentSetup } from './components/compare/ExperimentSetup';
 import { ExperimentCard, type JudgeRunOptions } from './components/compare/ExperimentCard';
 import { buildRunInfo } from './shared/runmode';
@@ -110,6 +112,8 @@ import { computeSideMetrics } from './shared/metrics';
 const SETTINGS_STORAGE_KEY = 'agentpod_gateway_settings_v1';
 const SESSIONS_STORAGE_KEY = 'agentpod_sessions_v1';
 const USAGE_STORAGE_KEY = 'agentpod_usage_v1';
+const SIDEBAR_OPEN_STORAGE_KEY = 'agentpod.sidebar.open';
+const SIDEBAR_WIDTH_STORAGE_KEY = 'agentpod.sidebar.width';
 const USER_MEMORY_STORAGE_KEY = 'agentpod_user_memory_v1';
 const FONT_SIZE_STORAGE_KEY = 'agentpod_font_size_v1';
 
@@ -1946,7 +1950,29 @@ export default function App() {
   const [sessions, setSessions] = useState<ChatSession[]>(initialSessionBundle.sessions);
   const [activeSessionId, setActiveSessionId] = useState<string>(initialSessionBundle.activeId);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // 会话历史栏：展开状态与宽度都记在本地，刷新后保持；分割线可拖拽调宽、点击折叠
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_OPEN_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      return parseStoredSidebarWidth(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
+    } catch {
+      return SIDEBAR_DEFAULT_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, sidebarOpen ? '1' : '0');
+      localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
+    } catch {
+      /* 隐私模式等场景下写入失败，忽略即可 */
+    }
+  }, [sidebarOpen, sidebarWidth]);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
@@ -3374,6 +3400,23 @@ export default function App() {
     documents.length +
     (contextConfig.customInstructions?.trim() ? 1 : 0);
 
+  // 真实侧栏与“折叠后悬浮预览”共用同一组属性，避免两处重复
+  const sidebarProps = {
+    sessions,
+    activeSessionId,
+    streamingSessionIds: Object.keys(streamCounts).filter((id) => (streamCounts[id] ?? 0) > 0),
+    totalGlobalTokens: usageStats.totalTokens,
+    onCreateNewSession: () => createAndActivateNewSession(),
+    onCreateCompareSession: createAndActivateCompareSession,
+    onSelectSession: handleSelectSession,
+    onTogglePinSession: handleTogglePin,
+    onToggleArchiveSession: handleToggleArchive,
+    onRenameSession: handleRenameSession,
+    onDeleteSession: handleDeleteSession,
+    onOpenSettings: () => openUnifiedSettings('gateway'),
+    onOpenUserModal: () => setUserModalOpen(true),
+  };
+
   return (
     <div
       className="h-screen flex bg-white text-slate-900 overflow-hidden"
@@ -3406,21 +3449,18 @@ export default function App() {
       {/* Left Column: AgentPod Session History Rail */}
       {sidebarOpen && (
         <ChatHistorySidebar
-          sessions={sessions}
-          activeSessionId={activeSessionId}
-          totalGlobalTokens={usageStats.totalTokens}
-          onCreateNewSession={() => createAndActivateNewSession()}
-          onCreateCompareSession={createAndActivateCompareSession}
-          onSelectSession={handleSelectSession}
-          onTogglePinSession={handleTogglePin}
-          onToggleArchiveSession={handleToggleArchive}
-          onRenameSession={handleRenameSession}
-          onDeleteSession={handleDeleteSession}
+          {...sidebarProps}
+          width={sidebarWidth}
           onCollapseSidebar={() => setSidebarOpen(false)}
-          onOpenSettings={() => openUnifiedSettings('gateway')}
-          onOpenUserModal={() => setUserModalOpen(true)}
         />
       )}
+      {/* 侧栏与主会话区之间的分割线：拖拽调宽，点击折叠 / 展开 */}
+      <SidebarResizer
+        width={sidebarWidth}
+        open={sidebarOpen}
+        onResize={setSidebarWidth}
+        onToggle={() => setSidebarOpen((v) => !v)}
+      />
 
       {/* Right Column: Full-height Conversation Desktop */}
       <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
@@ -3429,19 +3469,14 @@ export default function App() {
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {!sidebarOpen && (
               <div className="flex items-center gap-2 shrink-0 pr-2 border-r border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(true)}
-                  title="展开会话历史"
-                  aria-label="展开会话历史"
-                  className="w-7 h-7 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
-                >
-                  <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
-                </button>
-                <AgentPodLogo className="w-4 h-4 text-blue-600" />
-                <span className="text-xs font-bold text-slate-900 font-display hidden sm:inline">
-                  AgentPod
-                </span>
+                {/* 悬停弹出默认宽度的侧栏预览，点击以默认宽度恢复侧栏 */}
+                <CollapsedSidebarPeek
+                  sidebarProps={sidebarProps}
+                  onExpand={() => {
+                    setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+                    setSidebarOpen(true);
+                  }}
+                />
               </div>
             )}
 
