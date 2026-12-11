@@ -24,9 +24,11 @@ import type {
   ChatTraceItem,
   JudgeClaimVerdict,
   JudgeDimensionId,
+  JudgeExperimentInput,
   ModelEndpointConfig,
   TokenUsage,
 } from '../src/shared/types.ts';
+import { COMPARE_VARIABLE_LABEL } from '../src/shared/types.ts';
 
 /** 材料长度上限：评测模型的上下文有限，也避免把整份长输出原样塞进去 */
 const MAX_CONTENT_CHARS = 6000;
@@ -185,6 +187,62 @@ export function describeExperimentDiff(
     confounded: true,
     diffs,
   };
+}
+
+/**
+ * 规整来自请求体的结构化实验定义：变量必须是已知值，文本字段截断并转成字符串，
+ * 不合法就返回 undefined（退回旧的"从两侧输入反推"）。这些文本会进入评测提示词，所以不信任原样输入。
+ */
+export function sanitizeJudgeExperiment(raw: unknown): JudgeExperimentInput | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const variable = String(r.variable ?? '');
+  if (!Object.prototype.hasOwnProperty.call(COMPARE_VARIABLE_LABEL, variable)) return undefined;
+  const text = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const out: JudgeExperimentInput = {
+    variable: variable as JudgeExperimentInput['variable'],
+    a: text(r.a),
+    b: text(r.b),
+    // 整体配置对比永远不可归因，不信任请求里自报的 attributable
+    attributable: variable !== 'whole' && r.attributable !== false,
+  };
+  if (Array.isArray(r.areas)) out.areas = r.areas.slice(0, 8).map(text).filter(Boolean);
+  return out;
+}
+
+/** 结构化实验定义里 A/B 对调（换位复评时用）：评语里的"组合 A"始终指当次的第一份材料 */
+export function swapExperimentInput(e: JudgeExperimentInput): JudgeExperimentInput {
+  return { ...e, a: e.b, b: e.a };
+}
+
+/**
+ * 由结构化实验定义生成"对照说明"。比 describeExperimentDiff（从两侧输入反推）更准：
+ * 它知道确切改了哪个变量，包括反推不出来的思考强度、提示词追加。
+ * 整体配置对比一律 confounded=true，评测只描述现象、不归因。
+ */
+export function describeExperimentInput(
+  e: JudgeExperimentInput,
+  opts: { perspective?: boolean } = {}
+): { text: string; confounded: boolean } {
+  if (!e.attributable) {
+    const areas = e.areas?.length ? `（差异所在：${e.areas.join('、')}）` : '';
+    return {
+      text: `整体配置对比：两侧存在多个差异${areas}。因此不能把输出差异归因到某一个因素，请只描述现象，并在 summary 里说明归因受限。`,
+      confounded: true,
+    };
+  }
+  const head = `两侧唯一的已知差异：${COMPARE_VARIABLE_LABEL[e.variable]}。组合 A：${e.a}；组合 B：${e.b}。其余配置、附件、工具结果均相同（共用）。`;
+  const tails: Partial<Record<JudgeExperimentInput['variable'], string>> = {
+    model: '请评价模型差异带来的影响。',
+    thinking: '耗时与 Token 的差异是思考强度的预期后果，不要因此单独扣分；请评价思考强度对输出质量的影响。',
+    skill: '请评价这一差异带来的影响，并核对输出是否遵循了该侧可见的技能指令。',
+    dag: '请评价是否走 DAG 对流程的分步程度、可核实性与结果的影响。',
+    prompt: opts.perspective
+      ? '两份输出本来就该有侧重差异，不要比较谁更好。'
+      : '请评价这一差异带来的影响。',
+    lens: '两份输出本来就该有侧重差异，不要比较谁更好。',
+  };
+  return { text: `${head}${tails[e.variable] ?? ''}`, confounded: false };
 }
 
 /**
@@ -453,6 +511,8 @@ async function runJudgePass(params: {
   /** B 侧提示词：仅当两侧提示词不同（对照变量是提示词/视角）时存在 */
   userPromptB?: string;
   mode?: 'quality' | 'perspective';
+  /** 结构化实验定义；有则优先于"从两侧输入反推"的对照说明 */
+  experiment?: JudgeExperimentInput;
   sideA: AbJudgeSideInput;
   sideB: AbJudgeSideInput;
   hasLoadedContext: boolean;
@@ -470,7 +530,10 @@ async function runJudgePass(params: {
     promptsDiffer
       ? `【组合 A 的提示词】\n${clip(params.userPrompt, 1200)}\n\n【组合 B 的提示词】\n${clip(params.userPromptB!, 1200)}`
       : `【用户问题】\n${clip(params.userPrompt, 1200)}`,
-    `【对照说明】${describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' }).text}`,
+    `【对照说明】${(params.experiment
+      ? describeExperimentInput(params.experiment, { perspective: mode === 'perspective' })
+      : describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' })
+    ).text}`,
     `【会话上下文】${params.hasLoadedContext ? '已载入表格/文档，回答用户数据相关问题必须经过取数/查询。' : '未载入表格或文档。'}`,
     renderSideBlock('组合 A', params.sideA, evidenceCheck.a),
     renderSideBlock('组合 B', params.sideB, evidenceCheck.b),
@@ -585,6 +648,10 @@ export async function judgeAbPair(params: {
   userPromptB?: string;
   /** 对照变量：lens = 视角对比（不判总分、不判胜负、不换位复评）；其余按质量评测 */
   variable?: 'model' | 'prompt' | 'lens';
+  /** 评测口径：显式指定优先；缺省时 variable==='lens' 视为视角口径，其余为质量口径 */
+  mode?: 'quality' | 'perspective';
+  /** 结构化实验定义（实验卡传入）；缺省时沿用旧的"从两侧输入反推" */
+  experiment?: JudgeExperimentInput;
   sideA: AbJudgeSideInput;
   sideB: AbJudgeSideInput;
   /** 会话是否载入了表格/文档（决定"没取数就报数"是否算无证据作答） */
@@ -593,7 +660,7 @@ export async function judgeAbPair(params: {
   swapCheck?: boolean;
   signal?: AbortSignal;
 }): Promise<AbJudgeReport> {
-  const mode = params.variable === 'lens' ? ('perspective' as const) : ('quality' as const);
+  const mode = params.mode ?? (params.variable === 'lens' ? ('perspective' as const) : ('quality' as const));
   // 视角对比不判胜负，换位复评（排除位置偏好）没有意义，直接跳过省一次调用
   const swapCheck = mode === 'quality' && params.swapCheck !== false;
   const base = {
@@ -601,6 +668,7 @@ export async function judgeAbPair(params: {
     userPrompt: params.userPrompt,
     userPromptB: params.userPromptB,
     mode,
+    experiment: params.experiment,
     hasLoadedContext: params.hasLoadedContext,
     signal: params.signal,
   };
@@ -618,6 +686,8 @@ export async function judgeAbPair(params: {
         ...base,
         userPrompt: params.userPromptB ?? params.userPrompt,
         userPromptB: params.userPromptB ? params.userPrompt : undefined,
+        // 对调 A/B 时，结构化实验定义里的两侧取值也要跟着对调
+        experiment: params.experiment ? swapExperimentInput(params.experiment) : undefined,
         sideA: params.sideB,
         sideB: params.sideA,
       });
@@ -643,7 +713,9 @@ export async function judgeAbPair(params: {
   }
 
   const promptsDiffer = Boolean(params.userPromptB && params.userPromptB.trim() !== params.userPrompt.trim());
-  const diff = describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' });
+  const diff = params.experiment
+    ? describeExperimentInput(params.experiment, { perspective: mode === 'perspective' })
+    : describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' });
   return {
     ...parsed,
     ...(positionCheck ? { positionCheck } : {}),

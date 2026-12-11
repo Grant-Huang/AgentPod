@@ -1015,6 +1015,21 @@ export interface AbJudgeSideInput {
   prompt?: string;
 }
 
+/**
+ * 实验卡交给评测的"结构化实验定义"：评测据此知道两侧到底改了什么，
+ * 不再靠两侧输入去反推（反推会漏掉思考强度、提示词追加等差异）。
+ * a / b 是两侧在所选变量上的取值描述，已匿名化（不披露模型型号，避免品牌偏见）。
+ */
+export interface JudgeExperimentInput {
+  variable: CompareVariable;
+  a: string;
+  b: string;
+  /** 能否把差异归因到单一变量；整体配置对比为 false */
+  attributable: boolean;
+  /** 整体配置对比时，两侧差异所在的方面（如"模型""思考强度"），仅作说明 */
+  areas?: string[];
+}
+
 /** 确定性机检结果：不依赖评测模型，直接对"输出 vs 过程证据"做硬核对 */
 export interface AbJudgeEvidenceCheck {
   /** 过程里执行了几次取数/检索类工具（sql + search） */

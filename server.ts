@@ -25,7 +25,7 @@ import {
 } from './server/gateway.ts';
 import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
-import { judgeAbPair } from './server/judge.ts';
+import { judgeAbPair, sanitizeJudgeExperiment } from './server/judge.ts';
 import { withSharedRun } from './server/sharedResults.ts';
 import {
   confirmGlossaryEntry,
@@ -900,6 +900,14 @@ async function startServer() {
       const userPrompt = String(req.body?.userPrompt || '').trim();
       const userPromptB = req.body?.userPromptB ? String(req.body.userPromptB).trim() : undefined;
       const variable = ['model', 'prompt', 'lens'].includes(req.body?.variable) ? req.body.variable : undefined;
+      // 评测口径：显式传入优先（实验卡在评测步骤里选择），缺省时由 judgeAbPair 按 variable 推断
+      const mode = ['quality', 'perspective'].includes(req.body?.mode) ? req.body.mode : undefined;
+      // 结构化实验定义：只接受已知变量，字段一律规整成字符串/布尔，防止畸形输入进入提示词
+      const experiment = sanitizeJudgeExperiment(req.body?.experiment);
+      if (mode === 'perspective' && experiment && !['prompt', 'lens'].includes(experiment.variable)) {
+        res.status(400).json({ error: '视角口径只适用于提示词对比。' });
+        return;
+      }
       const sideA = req.body?.sideA;
       const sideB = req.body?.sideB;
       if (!endpoint?.provider || !endpoint?.modelId) {
@@ -915,6 +923,8 @@ async function startServer() {
         userPrompt,
         userPromptB,
         variable,
+        mode,
+        experiment,
         sideA,
         sideB,
         hasLoadedContext: Boolean(req.body?.hasLoadedContext),

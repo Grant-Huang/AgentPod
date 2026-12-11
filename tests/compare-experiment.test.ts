@@ -1,0 +1,167 @@
+/**
+ * 实验卡的纯逻辑：还原两侧真实设置、校验"只差一项"、实验摘要、提示拼接。
+ * 关键不变量：除所选变量外，两侧设置逐项相同——这是评测能"归因"的前提。
+ */
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import type { CompareExperimentSpec, GatewaySettings, ModelEndpointConfig } from '../src/shared/types.ts';
+import {
+  composePrompt,
+  describeExperiment,
+  diffAreas,
+  resolveSide,
+  stripCompareFlags,
+  toJudgeExperiment,
+  validateExperiment,
+} from '../src/shared/experiment.ts';
+
+const ep = (modelId: string, thinking?: ModelEndpointConfig['thinking']): ModelEndpointConfig => ({
+  provider: 'local',
+  modelId,
+  baseUrl: 'http://x/v1',
+  thinking,
+});
+const base: GatewaySettings = {
+  lightweight: ep('small', 'low'),
+  escalation: ep('big', 'high'),
+  maxSteps: 8,
+  sqlErrorThreshold: 3,
+  autoEscalate: true,
+};
+const spec = (a: CompareExperimentSpec['a'], b: CompareExperimentSpec['b']): CompareExperimentSpec => ({ base, a, b });
+
+describe('resolveSide：未选中的部分一律取 base', () => {
+  it('模型变量：换模型，但思考强度仍取全局', () => {
+    const s = spec(
+      { variable: 'model', lightweight: ep('small'), escalation: ep('big') },
+      { variable: 'model', lightweight: ep('other-small', 'minimal' as never), escalation: ep('other-big', 'minimal' as never) }
+    );
+    const b = resolveSide(s, 'b').settings;
+    assert.equal(b.lightweight.modelId, 'other-small');
+    assert.equal(b.lightweight.thinking, 'low', 'B 自带的 thinking 被全局值覆盖');
+    assert.equal(b.escalation.thinking, 'high');
+    assert.equal(b.maxSteps, 8);
+  });
+
+  it('思考变量：只改 thinking，模型不动', () => {
+    const s = spec(
+      { variable: 'thinking', lightweight: 'low', escalation: 'high' },
+      { variable: 'thinking', lightweight: 'default', escalation: 'default' }
+    );
+    const b = resolveSide(s, 'b').settings;
+    assert.equal(b.lightweight.modelId, 'small');
+    assert.equal(b.lightweight.thinking, 'default');
+  });
+
+  it('技能 / DAG 变量：只在被关闭的一侧带开关，且 base 自带的开关被清除', () => {
+    const dirty = { ...base, disableSkillInstructions: true, disableDag: true };
+    const s: CompareExperimentSpec = {
+      base: dirty,
+      a: { variable: 'skill', disableSkillInstructions: false },
+      b: { variable: 'skill', disableSkillInstructions: true },
+    };
+    assert.equal(resolveSide(s, 'a').settings.disableSkillInstructions, undefined);
+    assert.equal(resolveSide(s, 'a').settings.disableDag, undefined, 'base 里残留的 DAG 开关不能漏到两侧');
+    assert.equal(resolveSide(s, 'b').settings.disableSkillInstructions, true);
+    assert.equal(stripCompareFlags(dirty).disableDag, undefined);
+  });
+
+  it('提示词变量：设置相同，只有追加内容不同', () => {
+    const s = spec({ variable: 'prompt', addition: '' }, { variable: 'prompt', addition: '按架构视角' });
+    assert.deepEqual(resolveSide(s, 'a').settings, resolveSide(s, 'b').settings);
+    assert.equal(resolveSide(s, 'b').promptAddition, '按架构视角');
+  });
+});
+
+describe('validateExperiment：只差所选的一项', () => {
+  it('合法的单变量实验通过', () => {
+    const s = spec({ variable: 'dag', disableDag: false }, { variable: 'dag', disableDag: true });
+    assert.deepEqual(validateExperiment(s), { ok: true });
+  });
+
+  it('两侧取值完全相同 → 没有差异，不可运行', () => {
+    const r = validateExperiment(spec({ variable: 'dag', disableDag: false }, { variable: 'dag', disableDag: false }));
+    assert.equal(r.ok, false);
+    assert.match((r as { error: string }).error, /没有差异/);
+  });
+
+  it('两侧选了不同变量 → 拒绝', () => {
+    const r = validateExperiment(spec({ variable: 'dag', disableDag: false }, { variable: 'skill', disableSkillInstructions: true }));
+    assert.equal(r.ok, false);
+    assert.match((r as { error: string }).error, /同一个变量/);
+  });
+
+  it('模型取值不完整 → 拒绝', () => {
+    const empty = { ...ep(''), modelId: '' };
+    const r = validateExperiment(
+      spec({ variable: 'model', lightweight: ep('small'), escalation: ep('big') }, { variable: 'model', lightweight: empty, escalation: ep('big') })
+    );
+    assert.equal(r.ok, false);
+    assert.match((r as { error: string }).error, /选好模型/);
+  });
+
+  it('模型只是大小写不同的同一款 → 视为没有差异', () => {
+    const r = validateExperiment(
+      spec({ variable: 'model', lightweight: ep('small'), escalation: ep('big') }, { variable: 'model', lightweight: ep('SMALL'), escalation: ep('Big') })
+    );
+    assert.equal(r.ok, false);
+  });
+
+  it('整体配置允许多处差异；差异只在追加内容时也算有差异', () => {
+    const w = spec(
+      { variable: 'whole', settings: base, addition: '' },
+      { variable: 'whole', settings: { ...base, maxSteps: 12, disableDag: true }, addition: '' }
+    );
+    assert.deepEqual(validateExperiment(w), { ok: true });
+    assert.deepEqual(diffAreas(resolveSide(w, 'a'), resolveSide(w, 'b')).sort(), ['dag', 'other']);
+    const onlyAddition = spec({ variable: 'whole', settings: base, addition: '' }, { variable: 'whole', settings: base, addition: '更简洁' });
+    assert.deepEqual(validateExperiment(onlyAddition), { ok: true });
+  });
+
+  it('非整体配置时，所选变量之外出现差异会被兜底拦下', () => {
+    // 手工构造一个"自称在对比技能、实际 B 的模型也不同"的错误：用 whole 的设置混进 skill 的位置
+    const broken = {
+      base,
+      a: { variable: 'skill', disableSkillInstructions: false },
+      b: { variable: 'skill', disableSkillInstructions: true },
+    } as CompareExperimentSpec;
+    // 篡改 base 不影响两侧一致性；改为直接验证 diffAreas 能识别串入的其他差异
+    const sideB = resolveSide(broken, 'b');
+    sideB.settings = { ...sideB.settings, maxSteps: 99 };
+    assert.deepEqual(diffAreas(resolveSide(broken, 'a'), sideB).sort(), ['other', 'skill']);
+  });
+});
+
+describe('描述与拼接', () => {
+  it('实验摘要写明唯一变量与两侧取值；整体配置明确无法归因', () => {
+    const s = spec({ variable: 'prompt', addition: '' }, { variable: 'prompt', addition: '按架构视角' });
+    assert.equal(describeExperiment(s), '唯一变量：提示词｜A：无追加｜B：追加「按架构视角」｜其余相同');
+    const w = spec(
+      { variable: 'whole', settings: base, addition: '' },
+      { variable: 'whole', settings: { ...base, maxSteps: 12 }, addition: '' }
+    );
+    assert.match(describeExperiment(w), /无法归因/);
+  });
+
+  it('发给评测的实验定义不披露模型型号；整体配置不可归因并列出差异方面', () => {
+    const m = toJudgeExperiment(
+      spec(
+        { variable: 'model', lightweight: ep('secret-a'), escalation: ep('secret-a2') },
+        { variable: 'model', lightweight: ep('secret-b'), escalation: ep('secret-b2') }
+      )
+    );
+    assert.doesNotMatch(JSON.stringify(m), /secret/);
+    assert.equal(m.attributable, true);
+    const w = toJudgeExperiment(
+      spec({ variable: 'whole', settings: base, addition: '' }, { variable: 'whole', settings: { ...base, disableDag: true }, addition: '' })
+    );
+    assert.equal(w.attributable, false);
+    assert.deepEqual(w.areas, ['DAG']);
+  });
+
+  it('composePrompt：追加为空原样返回，否则接在末尾', () => {
+    assert.equal(composePrompt('分析销量', ''), '分析销量');
+    assert.equal(composePrompt('分析销量', '  '), '分析销量');
+    assert.equal(composePrompt('分析销量', '按架构视角'), '分析销量\n\n按架构视角');
+  });
+});
