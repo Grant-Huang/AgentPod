@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { PanelLeftOpen } from 'lucide-react';
+import { PanelLeft } from 'lucide-react';
 import { ChatHistorySidebar } from './ChatHistorySidebar';
 import { SIDEBAR_DEFAULT_WIDTH } from '../shared/sidebarLayout';
 
@@ -73,7 +73,7 @@ export function CollapsedSidebarPeek({ sidebarProps, onExpand }: CollapsedSideba
         aria-expanded={open}
         className="w-7 h-7 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
       >
-        <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
+        <PanelLeft className="w-4 h-4" strokeWidth={1.5} />
       </button>
 
       {open && (

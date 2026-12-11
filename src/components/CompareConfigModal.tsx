@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { ArrowUpRight, Cpu, Info, KeyRound, X } from 'lucide-react';
-import { AbCompareIcon } from './AbCompareIcon';
+import { CompareSessionIcon, CompareSessionPlusIcon } from './SessionIcons';
 import {
   DEFAULT_GATEWAY_SETTINGS,
   type GatewaySettings,
@@ -128,7 +128,7 @@ export function CompareConfigModal({
         <div className="bg-white border-b border-slate-200 px-5 py-4 flex items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg border border-blue-200 bg-blue-50/70 flex items-center justify-center text-blue-600 shrink-0">
-              <AbCompareIcon className="w-5 h-5" />
+              <CompareSessionIcon className="w-5 h-5" />
             </div>
             <div className="min-w-0">
               <h2 id="compare-config-title" className="text-base font-semibold text-slate-900">
@@ -293,7 +293,11 @@ export function CompareConfigModal({
               onClick={handleSubmit}
               className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
             >
-              <AbCompareIcon className="w-4 h-4" />
+              {mode === 'create' ? (
+                <CompareSessionPlusIcon className="w-4 h-4" />
+              ) : (
+                <CompareSessionIcon className="w-4 h-4" />
+              )}
               <span>{mode === 'create' ? '创建对比会话' : '应用组合 B 配置'}</span>
             </button>
           </div>

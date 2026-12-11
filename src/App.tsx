@@ -44,12 +44,12 @@ import {
   SurfaceLinkProvider,
 } from './components/A2UISurfaceRenderer';
 import { ArtifactCard } from './components/ArtifactCard';
-import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
+import { ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { SidebarResizer } from './components/SidebarResizer';
 import { CollapsedSidebarPeek } from './components/CollapsedSidebarPeek';
 import { SIDEBAR_DEFAULT_WIDTH, parseStoredSidebarWidth } from './shared/sidebarLayout';
 import { CompareConfigModal } from './components/CompareConfigModal';
-import { AbCompareIcon } from './components/AbCompareIcon';
+import { CompareSessionPlusIcon } from './components/SessionIcons';
 import { AbJudgeModal } from './components/AbJudgeModal';
 import { DeriveCompareModal } from './components/DeriveCompareModal';
 import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
@@ -3454,7 +3454,6 @@ export default function App() {
                     setSidebarOpen(true);
                   }}
                 />
-                <AgentPodLogo className="w-4 h-4 text-blue-600" />
               </div>
             )}
 
@@ -3571,7 +3570,7 @@ export default function App() {
                 title="把当前会话（含附件与已有对话）复制到新的 A/B 对照会话，一次只改一个变量"
                 className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
               >
-                <AbCompareIcon className="w-4 h-4 text-indigo-600" />
+                <CompareSessionPlusIcon className="w-4 h-4 text-indigo-600" />
                 <span className="hidden sm:inline">派生对照</span>
               </button>
             )}

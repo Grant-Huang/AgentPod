@@ -4,11 +4,8 @@ import {
   Archive,
   ArchiveRestore,
   Check,
-  MessageSquare,
-  MessageSquarePlus,
   MoreHorizontal,
-  PanelLeftClose,
-  PanelLeftOpen,
+  PanelLeft,
   Pencil,
   Pin,
   PinOff,
@@ -20,33 +17,12 @@ import {
 } from 'lucide-react';
 import type { ChatSession } from '../shared/types';
 import { SIDEBAR_COMPACT_WIDTH, SIDEBAR_DEFAULT_WIDTH } from '../shared/sidebarLayout';
-import { AbCompareIcon } from './AbCompareIcon';
-
-export function AgentPodLogo({ className = 'w-5 h-5' }: { className?: string }) {
-  return (
-    <svg
-      viewBox="0 0 24 24"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="1.5"
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      className={className}
-      aria-hidden="true"
-    >
-      {/* Multi-Agent Personal Work Desktop: outer desktop frame + 3 interconnected agent pods */}
-      <rect x="2.75" y="3.5" width="18.5" height="14.5" rx="2.5" />
-      <path d="M8.5 20.5h7" />
-      <path d="M12 18v2.5" />
-      <rect x="6" y="7" width="4.25" height="4.25" rx="1" />
-      <rect x="13.75" y="7" width="4.25" height="4.25" rx="1" />
-      <rect x="9.875" y="12.25" width="4.25" height="3.25" rx="0.9" />
-      <path d="M10.25 9.125h3.5" />
-      <path d="M8.125 11.25L10.5 13" />
-      <path d="M15.875 11.25L13.5 13" />
-    </svg>
-  );
-}
+import {
+  CompareSessionIcon,
+  CompareSessionPlusIcon,
+  SessionIcon,
+  SessionPlusIcon,
+} from './SessionIcons';
 
 interface ChatHistorySidebarProps {
   sessions: ChatSession[];
@@ -244,9 +220,9 @@ export function ChatHistorySidebar({
     }
     const tone = isActive ? 'text-slate-800' : 'text-slate-400';
     return session.mode === 'compare' ? (
-      <AbCompareIcon className={`w-4 h-4 shrink-0 ${tone}`} />
+      <CompareSessionIcon className={`w-4 h-4 shrink-0 ${tone}`} />
     ) : (
-      <MessageSquare className={`w-3.5 h-3.5 shrink-0 ${tone}`} strokeWidth={1.5} />
+      <SessionIcon className={`w-4 h-4 shrink-0 ${tone}`} />
     );
   };
 
@@ -366,11 +342,7 @@ export function ChatHistorySidebar({
             aria-label={peek ? '展开并固定侧栏' : '收起左侧栏'}
             className="w-7 h-7 -ml-1 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors shrink-0"
           >
-            {peek ? (
-              <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
-            ) : (
-              <PanelLeftClose className="w-4 h-4" strokeWidth={1.5} />
-            )}
+            <PanelLeft className="w-4 h-4" strokeWidth={1.5} />
           </button>
           <span className="text-sm font-bold tracking-tight text-slate-900 font-display truncate">
             AgentPod
@@ -402,7 +374,7 @@ export function ChatHistorySidebar({
             aria-label="新建会话"
             className="w-7 h-7 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
           >
-            <MessageSquarePlus className="w-4 h-4" strokeWidth={1.5} />
+            <SessionPlusIcon className="w-[18px] h-[18px]" />
           </button>
 
           <button
@@ -412,7 +384,7 @@ export function ChatHistorySidebar({
             aria-label="新建对比会话"
             className="w-7 h-7 rounded-md text-slate-600 hover:text-blue-700 hover:bg-blue-50/70 flex items-center justify-center transition-colors"
           >
-            <AbCompareIcon className="w-[18px] h-[18px]" badge="plus" />
+            <CompareSessionPlusIcon className="w-[18px] h-[18px]" />
           </button>
         </div>
       </div>
