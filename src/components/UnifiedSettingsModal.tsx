@@ -53,7 +53,7 @@ import {
 } from '../shared/types';
 import { CognitionSettingsPanel } from './CognitionSettingsPanel';
 
-export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'skills' | 'tools';
+export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'skills' | 'tools' | 'global';
 
 /**
  * 模型网关下拉框可选的服务商：「密钥与连接」页管理的六家（顺序一致）+ 本地模型。
@@ -431,6 +431,7 @@ export function UnifiedSettingsModal({
   const [showKeyText, setShowKeyText] = useState<Record<string, boolean>>({});
 
   // DAG states
+  const [dagSubTab, setDagSubTab] = useState<'installed' | 'create'>('installed');
   const [dagPromptInput, setDagPromptInput] = useState('');
   const [editingDagId, setEditingDagId] = useState<string | null>(null);
   const [dagEditName, setDagEditName] = useState('');
@@ -480,6 +481,25 @@ export function UnifiedSettingsModal({
   if (!open) return null;
 
   const installedIds = new Set(skills.map((s) => s.id));
+
+  /**
+   * DAG / 技能 / 工具 三个列表共用的“调整中”样式：
+   * 被调整的条目整张卡片变色（淡蓝底 + 蓝色描边），编辑面板紧接在该条目下方展开，
+   * 一眼就能看出正在调整哪一项。
+   */
+  const itemCardClass = (editing: boolean) =>
+    `rounded-lg border overflow-hidden transition-colors ${
+      editing ? 'border-blue-300 bg-blue-50/60 ring-1 ring-blue-200' : 'border-slate-200 bg-white'
+    }`;
+  const EDIT_PANEL_CLASS = 'border-t border-blue-200 bg-blue-100/40 p-4 space-y-3';
+  /** 点“调整”后把该条目滚到可视区顶部，让它和紧随其下的编辑面板同时可见（面板较高时不必再手动找） */
+  const revealEditingItem = (domId: string) => {
+    requestAnimationFrame(() =>
+      requestAnimationFrame(() =>
+        document.getElementById(domId)?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+      )
+    );
+  };
 
   const startEditingSkill = (skill: SkillDefinition) => {
     setEditingSkillId(skill.id);
@@ -924,7 +944,7 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               onClick={() => setActiveTab('gateway')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'gateway'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -937,7 +957,7 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               onClick={() => setActiveTab('keys')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'keys'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -953,7 +973,7 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               onClick={() => setActiveTab('dag')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'dag'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -967,7 +987,7 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               onClick={() => setActiveTab('cognition')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'cognition'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -983,7 +1003,7 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               onClick={() => setActiveTab('skills')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'skills'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -997,7 +1017,7 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               onClick={() => setActiveTab('tools')}
-              className={`inline-flex items-center gap-2 px-4 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'tools'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
@@ -1006,6 +1026,19 @@ export function UnifiedSettingsModal({
               <Wrench className="w-3.5 h-3.5" strokeWidth={1.5} />
               <span>工具中心</span>
               <span className="text-[11px] text-slate-400 tabular-nums">({tools.length})</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('global')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'global'
+                  ? 'border-blue-600 text-blue-700'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Sliders className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>全局设置</span>
             </button>
           </div>
         </div>
@@ -1303,131 +1336,98 @@ export function UnifiedSettingsModal({
 
           {activeTab === 'dag' && (
             <div className="space-y-4">
-              {/* Governance / Conflict & Deduplication Policy */}
-              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" strokeWidth={1.5} />
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        防重复与冲突替换策略（全局作用于 DAG 与 Skill）
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        所有 DAG 与调整保存在服务端 <code className="font-mono">.agentpod_dags.json</code>，跨会话与 A/B 对比永久复用。
-                      </p>
-                    </div>
-                  </div>
+              {/* 子导航：与技能中心对齐（已安装与调整 / 新建），右侧是去重合并 */}
+              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  {[
+                    { id: 'installed', label: `已安装与调整 (${dags.length})` },
+                    { id: 'create', label: '新建' },
+                  ].map((item) => (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => setDagSubTab(item.id as 'installed' | 'create')}
+                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                        dagSubTab === item.id
+                          ? 'border-slate-900 bg-slate-900 text-white'
+                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
+                      }`}
+                    >
+                      {item.label}
+                    </button>
+                  ))}
+                </div>
+
+                <div className="flex items-center gap-2 text-[11px]">
                   <button
                     type="button"
                     disabled={busyKey === 'dag_dedupe'}
                     onClick={handleDedupeDags}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-slate-50 hover:bg-slate-100 text-xs font-medium text-slate-700 whitespace-nowrap shrink-0"
+                    className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium"
                   >
-                    {busyKey === 'dag_dedupe' && (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                    )}
-                    <span>检查并合并重复 DAG</span>
+                    {busyKey === 'dag_dedupe' ? '去重中...' : 'DAG 去重合并'}
                   </button>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
-                  {(
-                    [
-                      {
-                        id: 'replace' as ConflictPolicy,
-                        title: '覆盖替换（推荐默认）',
-                        desc: '同名或高重合触发词时，直接原地更新已有 DAG/Skill，绝不产生重复项',
-                      },
-                      {
-                        id: 'block' as ConflictPolicy,
-                        title: '冲突拦截提示',
-                        desc: '检测到重复定义时拒绝新建，强制模型或用户改为调用 update 定向修改',
-                      },
-                      {
-                        id: 'create_copy' as ConflictPolicy,
-                        title: '自动保留副本',
-                        desc: '保留旧版本，为新版本自动追加序号区分（适合实验对比）',
-                      },
-                    ]
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onChangeConflictPolicy(opt.id)}
-                      className={`text-left rounded-lg border p-3 transition-colors ${
-                        conflictPolicy === opt.id
-                          ? 'border-blue-600 bg-blue-50/60'
-                          : 'border-slate-200 bg-white hover:border-slate-300'
-                      }`}
-                    >
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-xs font-semibold text-slate-900">{opt.title}</span>
-                        {conflictPolicy === opt.id && (
-                          <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={2} />
-                        )}
-                      </div>
-                      <p className="mt-1 text-[11px] text-slate-500 leading-relaxed">{opt.desc}</p>
-                    </button>
-                  ))}
                 </div>
               </div>
 
-              {/* Create / Compile New DAG */}
-              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div>
-                    <h4 className="text-sm font-semibold text-slate-900">新建或智能编译 DAG 状态机</h4>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      输入自然语言描述节点阶段与字数控制目标，系统自动编译为可复用状态机，也可直接在会话里对话创建。
-                    </p>
+              {dagSubTab === 'create' && (
+                <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-semibold text-slate-900">新建或智能编译 DAG 状态机</h4>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        输入自然语言描述节点阶段与字数控制目标，系统自动编译为可复用状态机，也可直接在会话里对话创建。
+                      </p>
+                    </div>
+                  </div>
+                  <textarea
+                    rows={2}
+                    value={dagPromptInput}
+                    onChange={(e) => setDagPromptInput(e.target.value)}
+                    placeholder="例如：帮我设计一个「技术架构方案评审」DAG：Planner 拆解模块与1800字预算 -> SectionWriter 分节拟稿 -> BudgetTracker 控制字数 -> Verifier 安全红队挑刺 -> Reviewer 统稿输出 DOCX。"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                  />
+                  <div className="flex flex-wrap items-center justify-end gap-2">
+                    <button
+                      type="button"
+                      disabled={!dagPromptInput.trim()}
+                      onClick={() =>
+                        handoff(
+                          '会话创建 DAG',
+                          `请调用 create_dag 工具为我设计并保存如下多阶段 DAG 状态机，然后简要展示节点流转结构：\n${dagPromptInput.trim()}`
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>转入新会话共创 DAG</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={!dagPromptInput.trim() || busyKey === 'dag_compile'}
+                      onClick={handleCompileNewDag}
+                      className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+                    >
+                      {busyKey === 'dag_compile' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                      ) : (
+                        <Workflow className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      )}
+                      <span>立即编译并保存</span>
+                    </button>
                   </div>
                 </div>
-                <textarea
-                  rows={2}
-                  value={dagPromptInput}
-                  onChange={(e) => setDagPromptInput(e.target.value)}
-                  placeholder="例如：帮我设计一个「技术架构方案评审」DAG：Planner 拆解模块与1800字预算 -> SectionWriter 分节拟稿 -> BudgetTracker 控制字数 -> Verifier 安全红队挑刺 -> Reviewer 统稿输出 DOCX。"
-                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
-                />
-                <div className="flex flex-wrap items-center justify-end gap-2">
-                  <button
-                    type="button"
-                    disabled={!dagPromptInput.trim()}
-                    onClick={() =>
-                      handoff(
-                        '会话创建 DAG',
-                        `请调用 create_dag 工具为我设计并保存如下多阶段 DAG 状态机，然后简要展示节点流转结构：\n${dagPromptInput.trim()}`
-                      )
-                    }
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
-                  >
-                    <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span>转入新会话共创 DAG</span>
-                  </button>
-                  <button
-                    type="button"
-                    disabled={!dagPromptInput.trim() || busyKey === 'dag_compile'}
-                    onClick={handleCompileNewDag}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
-                  >
-                    {busyKey === 'dag_compile' ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                    ) : (
-                      <Workflow className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    )}
-                    <span>立即编译并保存</span>
-                  </button>
-                </div>
-              </div>
+              )}
 
-              {/* Existing DAG List */}
+              {dagSubTab === 'installed' && (
               <div className="space-y-2.5">
                 {dags.map((dag) => {
                   const isEditing = editingDagId === dag.id;
                   return (
                     <div
                       key={dag.id}
-                      className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+                      id={`edit-item-dag-${dag.id}`}
+                      className={itemCardClass(isEditing)}
                     >
                       <div className="p-4 space-y-2.5">
                         <div className="flex flex-wrap items-start justify-between gap-3">
@@ -1455,9 +1455,14 @@ export function UnifiedSettingsModal({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() =>
-                                isEditing ? setEditingDagId(null) : startEditingDag(dag)
-                              }
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingDagId(null);
+                                } else {
+                                  startEditingDag(dag);
+                                  revealEditingItem(`edit-item-dag-${dag.id}`);
+                                }
+                              }}
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                             >
                               <Pencil className="w-3 h-3" strokeWidth={1.5} />
@@ -1541,7 +1546,7 @@ export function UnifiedSettingsModal({
                       </div>
 
                       {isEditing && (
-                        <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                        <div className={EDIT_PANEL_CLASS}>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                               <label className="block text-[11px] font-medium text-slate-700 mb-1">
@@ -1681,6 +1686,66 @@ export function UnifiedSettingsModal({
                   );
                 })}
               </div>
+              )}
+            </div>
+          )}
+
+          {activeTab === 'global' && (
+            <div className="space-y-4">
+              {/* 全局设置：目前只有「防重复与冲突替换策略」，对 DAG 与技能同时生效 */}
+              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+                <div className="flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" strokeWidth={1.5} />
+                  <div>
+                    <h3 className="text-sm font-semibold text-slate-900">防重复与冲突替换策略</h3>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      全局作用于工作流 DAG 与技能：新建时遇到同名或高重合触发词的处理方式。DAG 保存在服务端{' '}
+                      <code className="font-mono">.agentpod_dags.json</code>，跨会话与 A/B 对比永久复用。
+                    </p>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  {(
+                    [
+                      {
+                        id: 'replace' as ConflictPolicy,
+                        title: '覆盖替换（推荐默认）',
+                        desc: '同名或高重合触发词时，直接原地更新已有 DAG/Skill，绝不产生重复项',
+                      },
+                      {
+                        id: 'block' as ConflictPolicy,
+                        title: '冲突拦截提示',
+                        desc: '检测到重复定义时拒绝新建，强制模型或用户改为调用 update 定向修改',
+                      },
+                      {
+                        id: 'create_copy' as ConflictPolicy,
+                        title: '自动保留副本',
+                        desc: '保留旧版本，为新版本自动追加序号区分（适合实验对比）',
+                      },
+                    ]
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onChangeConflictPolicy(opt.id)}
+                      className={`text-left rounded-lg border p-3 transition-colors ${
+                        conflictPolicy === opt.id
+                          ? 'border-blue-600 bg-blue-50/60'
+                          : 'border-slate-200 bg-white hover:border-slate-300'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-semibold text-slate-900">{opt.title}</span>
+                        {conflictPolicy === opt.id && (
+                          <Check className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={2} />
+                        )}
+                      </div>
+                      <p className="mt-1 text-[11px] text-slate-500 leading-relaxed">{opt.desc}</p>
+                    </button>
+                  ))}
+                </div>
+              </div>
             </div>
           )}
 
@@ -1715,21 +1780,6 @@ export function UnifiedSettingsModal({
                 </div>
 
                 <div className="flex items-center gap-2 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => setActiveTab('dag')}
-                    className="px-2 py-1 rounded border border-slate-200 bg-slate-50 text-slate-600 hover:text-slate-900"
-                    title="前往工作流 DAG 页切换防重策略"
-                  >
-                    防重:{' '}
-                    <strong className="text-slate-800">
-                      {conflictPolicy === 'replace'
-                        ? '覆盖替换'
-                        : conflictPolicy === 'block'
-                          ? '冲突拦截'
-                          : '保留副本'}
-                    </strong>
-                  </button>
                   <button
                     type="button"
                     disabled={busyKey === 'skill_dedupe'}
@@ -1915,7 +1965,8 @@ export function UnifiedSettingsModal({
                     return (
                       <div
                         key={skill.id}
-                        className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+                        id={`edit-item-skill-${skill.id}`}
+                        className={itemCardClass(isEditing)}
                       >
                         <div className="flex items-start justify-between gap-4 p-4">
                           <div className="min-w-0 flex-1">
@@ -1954,9 +2005,14 @@ export function UnifiedSettingsModal({
                           <div className="flex items-center gap-1.5 shrink-0">
                             <button
                               type="button"
-                              onClick={() =>
-                                isEditing ? setEditingSkillId(null) : startEditingSkill(skill)
-                              }
+                              onClick={() => {
+                                if (isEditing) {
+                                  setEditingSkillId(null);
+                                } else {
+                                  startEditingSkill(skill);
+                                  revealEditingItem(`edit-item-skill-${skill.id}`);
+                                }
+                              }}
                               title="在线调整此技能"
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                             >
@@ -2011,7 +2067,7 @@ export function UnifiedSettingsModal({
                         </div>
 
                         {isEditing && (
-                          <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                          <div className={EDIT_PANEL_CLASS}>
                             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                               <div>
                                 <label className="block text-[11px] font-medium text-slate-700 mb-1">
@@ -2183,7 +2239,8 @@ export function UnifiedSettingsModal({
                   return (
                     <div
                       key={tool.id}
-                      className="rounded-lg border border-slate-200 bg-white overflow-hidden"
+                      id={`edit-item-tool-${tool.id}`}
+                      className={itemCardClass(isEditingTool)}
                     >
                       <div className="p-4 flex items-start justify-between gap-4">
                         <div className="flex items-start gap-3 min-w-0 flex-1">
@@ -2233,7 +2290,14 @@ export function UnifiedSettingsModal({
                           <button
                             type="button"
                             onClick={() =>
-                              isEditingTool ? setEditingToolId(null) : startEditingTool(tool)
+                              {
+                                if (isEditingTool) {
+                                  setEditingToolId(null);
+                                } else {
+                                  startEditingTool(tool);
+                                  revealEditingItem(`edit-item-tool-${tool.id}`);
+                                }
+                              }
                             }
                             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
                           >
@@ -2278,7 +2342,7 @@ export function UnifiedSettingsModal({
                       </div>
 
                       {isEditingTool && (
-                        <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-3">
+                        <div className={EDIT_PANEL_CLASS}>
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                               <label className="block text-[11px] font-medium text-slate-700 mb-1">
