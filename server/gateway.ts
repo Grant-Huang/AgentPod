@@ -187,11 +187,18 @@ function isEnvConfigured(envName: string): boolean {
   return Boolean(val);
 }
 
+/** 本地模型内置的分档默认地址：轻量档 8201（Qwen3.8-9B），重推理档 8200（Qwen4-35B-A3B） */
+export const LOCAL_DEFAULT_BASE_URLS = {
+  lightweight: 'http://localhost:8201/v1',
+  escalation: 'http://localhost:8200/v1',
+} as const;
+
 /**
  * 本地模型按档位区分端口（轻量小模型与重推理模型通常是两个独立的推理服务）：
  *   轻量档  LOCAL_LLM_LIGHTWEIGHT_BASE_URL
  *   升级档  LOCAL_LLM_ESCALATION_BASE_URL
- * 均未设置时回退到 LOCAL_LLM_BASE_URL，再回退到 Ollama 默认端口。每次调用时读取，便于运行期调整。
+ * 优先级：分档环境变量 > 通用 LOCAL_LLM_BASE_URL > 内置分档默认（8201 / 8200）；
+ * 未指定档位时最终回退到 Ollama 默认端口。每次调用时读取，便于运行期调整。
  */
 export function localBaseUrlForTier(tier: 'lightweight' | 'escalation' | undefined): string {
   const byTier =
@@ -200,7 +207,8 @@ export function localBaseUrlForTier(tier: 'lightweight' | 'escalation' | undefin
       : tier === 'escalation'
         ? process.env.LOCAL_LLM_ESCALATION_BASE_URL
         : undefined;
-  return (byTier || process.env.LOCAL_LLM_BASE_URL || 'http://localhost:11434/v1').trim();
+  const builtIn = tier ? LOCAL_DEFAULT_BASE_URLS[tier] : 'http://localhost:11434/v1';
+  return (byTier || process.env.LOCAL_LLM_BASE_URL || builtIn).trim();
 }
 
 /** 端点 Base URL 优先级：设置里显式填写的 > （仅 local）按档位的环境变量 > provider 默认值 */
@@ -291,12 +299,14 @@ export const PROVIDER_CATALOG: Record<
   },
   local: {
     label: '本地模型 (Ollama / vLLM / LM Studio)',
-    description: '连接本地 OpenAI 兼容推理端口（无需外部密钥），适合 4B–9B 本地小模型验证。',
+    description:
+      '连接本地 OpenAI 兼容推理端口（无需外部密钥）。默认：轻量档 Qwen3.8-9B（端口 8201），重推理档 Qwen4-35B-A3B（端口 8200）。',
     envVarName: 'LOCAL_LLM_BASE_URL',
     requiresKey: false,
     defaultBaseUrl: localBaseUrlForTier(undefined),
-    suggestedSmallModels: ['qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
-    suggestedLargeModels: ['qwen2.5:32b', 'deepseek-r1:32b'],
+    // 列表第一项是切换到本地模型时的默认值
+    suggestedSmallModels: ['qwen3.8-9b', 'qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
+    suggestedLargeModels: ['qwen4', 'qwen2.5:32b', 'deepseek-r1:32b'],
   },
   custom: {
     label: '其他 OpenAI 兼容端点',

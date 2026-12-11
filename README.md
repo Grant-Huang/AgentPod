@@ -14,7 +14,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 - **确定性熔断升级**：当 `run_sql` 连续报错达到 `sqlErrorThreshold`、单轮工具步数耗尽 `maxSteps` 或小模型端点异常时，自动将上下文摘要与错误轨迹平滑交接给强推理层兜底。
 - **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、OpenRouter、**智谱 GLM（大陆版）、DeepSeek、MiniMax（大陆版）**、本地模型（Ollama / vLLM / LM Studio）及自定义端点。
 - **Thinking 强度可配置**：统一等级 off/low/medium/high/max，轻量档默认关闭、重推理档默认 high；各模型的实际请求参数由 `server/model-capabilities.json` 声明（可用 `.agentpod_model_overrides.json` 覆盖），不支持的等级自动就近降级，未收录的模型不下发任何思考参数。
-- **本地模型分档地址**：轻量档与升级档可指向不同端口（`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL`，未设置时回退 `LOCAL_LLM_BASE_URL`）。
+- **本地模型分档地址**：轻量档与升级档可指向不同端口（`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL`，未设置时回退 `LOCAL_LLM_BASE_URL`，再回退内置默认：轻量 `8201` / 重推理 `8200`）；选择本地模型时默认预填 Qwen3.8-9B（轻量）与 Qwen4（重推理）。
 - **OpenAI 兼容端点兼容性处理**：发送工具定义前将 Gemini 风格的大写 schema `type`（如 `OBJECT`）规范化为标准小写；本地 provider 不再把 Base URL 当作 API Key，仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization`；MiniMax 的 `<think>` 推理内容被分离/剥离。
 
 ### 2. 多工作表 Excel→SQLite 分析与 A2UI 联动看板 (`server/excelToSql.ts`)
@@ -138,8 +138,8 @@ npm run start    # 生产模式运行 server.ts
 | `DEEPSEEK_API_KEY` | DeepSeek（`api.deepseek.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `MINIMAX_API_KEY` | MiniMax 大陆版（`api.minimaxi.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `CUSTOM_LLM_API_KEY` | 自定义 OpenAI 兼容端点 Bearer Token | 仅服务端环境变量（不再提供 UI 入口） |
-| `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` | 本地**轻量档**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`） | 环境变量 或「模型网关」页签自定义 Base URL |
-| `LOCAL_LLM_ESCALATION_BASE_URL` | 本地**升级档（重推理）**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`） | 环境变量 或「模型网关」页签自定义 Base URL |
+| `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` | 本地**轻量档**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8201/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
+| `LOCAL_LLM_ESCALATION_BASE_URL` | 本地**升级档（重推理）**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8200/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_BASE_URL` | 本地推理的通用默认地址（默认 `http://localhost:11434/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_API_KEY` | 仅严格模式的本地服务（如要求 Bearer 的 vLLM）；不设则不发送 Authorization | 环境变量 |
 | `PORT` | 服务监听端口（默认 `3000`） | 环境变量 |

@@ -80,7 +80,7 @@ Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底�
 ## 模型网关相关约定（与执行架构配套）
 
 - 新增大陆服务商（OpenAI 兼容）：智谱 GLM（`https://open.bigmodel.cn/api/paas/v4`，`ZHIPU_API_KEY`）、DeepSeek（`https://api.deepseek.com`，`DEEPSEEK_API_KEY`）、MiniMax 大陆版（`https://api.minimaxi.com/v1`，`MINIMAX_API_KEY`）。预置模型名仅为建议，请对照各家控制台核对；这三家均未用真实密钥验证。
-- 本地模型按档位取地址：设置中显式填写 > `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL` > `LOCAL_LLM_BASE_URL` > `http://localhost:11434/v1`。Pi 任务（升级档）同样走该解析。
+- 本地模型按档位取地址：设置中显式填写 > `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL` > `LOCAL_LLM_BASE_URL` > 内置分档默认（轻量 8201 / 重推理 8200）> `http://localhost:11434/v1`（仅未指定档位时）。Pi 任务（升级档）同样走该解析。
 - 发给 OpenAI 兼容端点的工具 schema 会经 `normalizeSchemaForOpenAi()` 把 `type` 转小写；本地 provider 仅在设置 `LOCAL_LLM_API_KEY` 时发送 `Authorization`。
 - `GEMINI_API_KEY`、`CUSTOM_LLM_API_KEY` 只读服务端环境变量，不在设置界面提供入口。
 

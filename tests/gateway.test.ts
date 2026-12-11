@@ -116,7 +116,12 @@ describe('local 按档位区分 Base URL', () => {
       assert.equal(localBaseUrlForTier('lightweight'), 'http://c:9000/v1');
       assert.equal(localBaseUrlForTier('escalation'), 'http://b:8082/v1');
     });
-    await withEnv({}, () => assert.equal(localBaseUrlForTier('lightweight'), 'http://localhost:11434/v1'));
+    // 都没设置：按档位用内置默认（轻量 8201 / 重推理 8200），未指定档位才回退 Ollama 端口
+    await withEnv({}, () => {
+      assert.equal(localBaseUrlForTier('lightweight'), 'http://localhost:8201/v1');
+      assert.equal(localBaseUrlForTier('escalation'), 'http://localhost:8200/v1');
+      assert.equal(localBaseUrlForTier(undefined), 'http://localhost:11434/v1');
+    });
   });
 
   it('设置里显式填写的 baseUrl 优先；非 local 不受影响', async () => {
@@ -246,6 +251,17 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
 
 describe('Groq / NVIDIA 预设模型', () => {
   const get = (id: string) => getProviderStatuses().find((p) => p.provider === id)!;
+  it('本地模型：默认(第一项)轻量 qwen3.8-9b / 重推理 qwen4，并带分档默认端口', () => {
+    const l = getProviderStatuses().find((p) => p.provider === 'local')!;
+    assert.equal(l.suggestedSmallModels[0], 'qwen3.8-9b');
+    assert.equal(l.suggestedLargeModels[0], 'qwen4');
+    // 未设置任何本地环境变量时：轻量 8201、重推理 8200
+    if (!process.env.LOCAL_LLM_BASE_URL && !process.env.LOCAL_LLM_LIGHTWEIGHT_BASE_URL && !process.env.LOCAL_LLM_ESCALATION_BASE_URL) {
+      assert.equal(l.defaultBaseUrls?.lightweight, 'http://localhost:8201/v1');
+      assert.equal(l.defaultBaseUrls?.escalation, 'http://localhost:8200/v1');
+    }
+  });
+
   it('Groq：默认(第一项)是 gpt-oss；预设里不含 prompt-guard 分类器（非对话模型）', () => {
     const g = get('groq');
     assert.deepEqual(g.suggestedSmallModels, ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b']);
