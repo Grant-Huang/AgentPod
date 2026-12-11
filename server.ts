@@ -26,6 +26,8 @@ import {
 import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
 import { judgeAbPair } from './server/judge.ts';
+import { loadGlossaryStore, upsertGlossaryEntry } from './server/meeting/glossary.ts';
+import { preprocessTranscript } from './server/meeting/preprocess.ts';
 import { conversations, handleUserMessage, taskManager } from './server/exec/orchestrator.ts';
 import { getRouteLog, getRouteStats } from './server/exec/routelog.ts';
 import {
@@ -776,6 +778,54 @@ async function startServer() {
     } catch (err) {
       const message = err instanceof Error ? err.message : 'A/B 品味提炼失败';
       res.status(400).json({ error: message });
+    }
+  });
+
+  // 会议纪要 M0：转写预处理（解析发言 → 切片 → 按已确认词典标注），不调用模型
+  app.post('/api/meeting/preprocess', (req, res) => {
+    try {
+      const docId = String(req.body?.docId || '');
+      const doc = docId ? getDocumentDetail(docId) : null;
+      if (!doc) {
+        res.status(404).json({ error: '文档上下文已过期或不存在，请重新上传转写文件。' });
+        return;
+      }
+      const { manifest, chunks } = preprocessTranscript({
+        text: doc.fullText,
+        docId: doc.docId,
+        fileName: doc.fileName,
+        customerId: typeof req.body?.customerId === 'string' && req.body.customerId ? req.body.customerId : undefined,
+        maxChunkChars: Number(req.body?.maxChunkChars) || undefined,
+        overlapChars: req.body?.overlapChars === undefined ? undefined : Number(req.body.overlapChars),
+      });
+      // 默认只回清单；includeText=true 时附上各片文本（供调试与后续节点使用）
+      res.json(req.body?.includeText === true ? { manifest, chunks } : { manifest });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : '转写预处理失败' });
+    }
+  });
+
+  // 会议词典：列出（含待确认区）与新增/合并条目。管理界面在后续阶段做，这里只提供数据层入口
+  app.get('/api/meeting/glossary', (_req, res) => {
+    res.json({ glossary: loadGlossaryStore() });
+  });
+
+  app.post('/api/meeting/glossary/entries', (req, res) => {
+    try {
+      const b = req.body || {};
+      const entry = upsertGlossaryEntry({
+        customerId: typeof b.customerId === 'string' && b.customerId ? b.customerId : undefined,
+        customerName: typeof b.customerName === 'string' ? b.customerName : undefined,
+        term: String(b.term || ''),
+        aliases: Array.isArray(b.aliases) ? b.aliases.map(String) : [],
+        kind: b.kind,
+        status: b.status === 'pending' ? 'pending' : 'confirmed',
+        note: typeof b.note === 'string' ? b.note : undefined,
+        source: b.source && typeof b.source === 'object' ? b.source : undefined,
+      });
+      res.json({ entry });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : '词典写入失败' });
     }
   });
 
