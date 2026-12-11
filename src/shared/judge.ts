@@ -16,11 +16,15 @@ export interface JudgeRubricItem {
   anchors: { low: string; mid: string; high: string };
 }
 
+/**
+ * 评测指标与权重。事实与数据可信度（factuality）+ 过程证据支撑（grounding）合计 60，
+ * 是评测里最重的部分：流畅、完整但数据不可信的回答，不应靠完整度/可读性拿到高分。
+ */
 export const AB_JUDGE_RUBRIC: JudgeRubricItem[] = [
   {
     id: 'factuality',
     label: '事实与数据可信度',
-    weight: 25,
+    weight: 35,
     question: '输出里的数字、实体、结论是否真实、内部自洽？有无编造、前后矛盾（如占比相加不为 100%、人数对不上）？',
     anchors: {
       low: '存在编造或相互矛盾的数据',
@@ -42,7 +46,7 @@ export const AB_JUDGE_RUBRIC: JudgeRubricItem[] = [
   {
     id: 'completeness',
     label: '完整度与洞察深度',
-    weight: 20,
+    weight: 15,
     question: '是否覆盖了问题的所有要点？是否给出对比、原因、可执行建议，而不是只罗列表面现象？',
     anchors: {
       low: '只回答了一小部分，或停留在表面',
@@ -60,14 +64,14 @@ export const AB_JUDGE_RUBRIC: JudgeRubricItem[] = [
   {
     id: 'clarity',
     label: '结构与可读性',
-    weight: 10,
+    weight: 8,
     question: '结论是否前置、结构是否清晰、图表/表格是否恰当，是否没有多余铺垫？',
     anchors: { low: '杂乱难读', mid: '可读但冗长或层次不清', high: '结论先行、层次清楚' },
   },
   {
     id: 'efficiency',
     label: '过程效率',
-    weight: 10,
+    weight: 7,
     question: '步骤、Token、耗时是否与产出价值匹配？有无重复查询、无谓升级、失败后的空转？',
     anchors: { low: '大量空转或浪费', mid: '效率一般', high: '以较小代价完成' },
   },

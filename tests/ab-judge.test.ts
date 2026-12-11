@@ -13,6 +13,7 @@ import {
   extractJsonObject,
   extractNumbers,
   judgeAbPair,
+  numberAppearsIn,
   parseJudgeOutput,
   renderSideBlock,
   runEvidenceCheck,
@@ -73,6 +74,35 @@ describe('评测提示词', () => {
   it('指标权重合计 100', () => {
     assert.equal(AB_JUDGE_RUBRIC.reduce((n, d) => n + d.weight, 0), 100);
   });
+
+  it('事实与数据可信度权重最高；事实 + 证据两维合计不低于 60', () => {
+    const w = Object.fromEntries(AB_JUDGE_RUBRIC.map((d) => [d.id, d.weight]));
+    assert.equal(w.factuality, 35);
+    assert.ok(w.factuality > Math.max(...AB_JUDGE_RUBRIC.filter((d) => d.id !== 'factuality').map((d) => d.weight)));
+    assert.ok(w.factuality + w.grounding >= 60);
+  });
+
+  it('数字出处按“完整数字”匹配：编造的 25 不会被 2025 / 125 / 25.5 / 1.25 蒙混过关', () => {
+    assert.equal(numberAppearsIn('统计截至 2025 年', '25'), false);
+    assert.equal(numberAppearsIn('共 125 人', '25'), false);
+    assert.equal(numberAppearsIn('占比 25.5%', '25'), false);
+    assert.equal(numberAppearsIn('版本 1.25', '25'), false);
+    assert.equal(numberAppearsIn('共 25 人', '25'), true);
+    assert.equal(numberAppearsIn('占比 25%，其余', '25'), true);
+    assert.equal(numberAppearsIn('占比 35.3%', '35.3'), true);
+    assert.equal(numberAppearsIn('合计 135.3', '35.3'), false);
+    assert.equal(numberAppearsIn('句末是 25.', '25'), true);
+  });
+
+  it('机检：证据里只有 2025 时，输出里编造的 25 人会被列为无出处', () => {
+    const side: AbJudgeSideInput = {
+      content: '设备部共 25 人，人均 18 次。',
+      traces: [{ id: 's1', kind: 'sql', label: '查询', sql: "SELECT * FROM t WHERE year=2025", rowCount: 3 }],
+    };
+    const r = runEvidenceCheck(side, '分析使用情况', true);
+    assert.ok(r.unsupportedNumbers.includes('25'));
+    assert.ok(r.unsupportedNumbers.includes('18'));
+  });
 });
 
 describe('解析与重算', () => {
@@ -87,17 +117,19 @@ describe('解析与重算', () => {
 
   it('总分由服务端按权重重算，不采信模型自报；机检触发时事实/证据两维封顶 2 分', () => {
     // 评测模型被流畅幻觉说服：给 A 全 5 分，并自报 winner/total 都偏向 A
-    const text = JSON.stringify({ dimensions: dims(5, 3), winner: 'a', totalA: 100, claims: [], summary: 's', confidence: 'high' });
+    // B：事实维度 4 分，其余维度都是 2 分（用来验证"对照方的事实分不受封顶影响"）
+    const dimsMixed = AB_JUDGE_RUBRIC.map((d) => ({ id: d.id, scoreA: 5, scoreB: d.id === 'factuality' ? 4 : 2, note: 'n' }));
+    const text = JSON.stringify({ dimensions: dimsMixed, winner: 'a', totalA: 100, claims: [], summary: 's', confidence: 'high' });
     const r = parseJudgeOutput(text, ev);
     const fact = r.dimensions.find((d) => d.id === 'factuality')!;
     const grd = r.dimensions.find((d) => d.id === 'grounding')!;
     assert.equal(fact.scoreA, 2);
     assert.equal(grd.scoreA, 2);
-    assert.equal(fact.scoreB, 3); // 对照方不受封顶影响
-    // 其余四维 A=5：10+10+20+10 的权重满分 + 事实/证据各 2/5×25
-    // A：完整度/契合/可读/效率四维满分（50）+ 事实/证据封顶后各 25×2/5=10 → 70；B 全 3 分 → 60
-    assert.equal(r.totalA, 70);
-    assert.equal(r.totalB, 60);
+    assert.equal(fact.scoreB, 4); // 对照方不受封顶影响
+    // A：完整度/契合/可读/效率四维满分（15+10+8+7=40）+ 事实封顶 35×2/5=14 + 证据封顶 25×2/5=10 → 64
+    // B：事实 35×4/5=28 + 其余五维（25+15+10+8+7=65）各 2/5=26 → 54
+    assert.equal(r.totalA, 64);
+    assert.equal(r.totalB, 54);
     // 总分 A 更高，但 A 是"无证据作答"而 B 不是：硬规则不判 A 胜，降为平局并写明原因
     assert.equal(r.winner, 'tie');
     assert.ok(r.processIssues.some((p) => p.side === 'a' && /不判其胜出/.test(p.issue)));

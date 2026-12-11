@@ -62,6 +62,16 @@ function buildEvidencePool(side: AbJudgeSideInput, userPrompt: string): string {
   return parts.join('\n').replace(/,/g, '');
 }
 
+/**
+ * 数字是否在证据池里"作为一个完整数字"出现。
+ * 不能用 includes：输出里的 25 会被证据里的 2025、125、25.5 误判为"有出处"，让编造的数字漏网。
+ * 前后不能紧挨数字；小数点只要后面还跟着数字（25.5）也不算命中整数 25。
+ */
+export function numberAppearsIn(pool: string, n: string): boolean {
+  const escaped = n.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  return new RegExp(`(?<![\\d.])${escaped}(?!\\d|\\.\\d)`).test(pool);
+}
+
 export function runEvidenceCheck(
   side: AbJudgeSideInput,
   userPrompt: string,
@@ -71,7 +81,7 @@ export function runEvidenceCheck(
   const dataToolCalls = traces.filter((t) => t.kind === 'sql' || t.kind === 'search').length;
   const nums = extractNumbers(side.content || '');
   const pool = buildEvidencePool(side, userPrompt);
-  const unsupported = nums.filter((n) => !pool.includes(n));
+  const unsupported = nums.filter((n) => !numberAppearsIn(pool, n));
   return {
     dataToolCalls,
     numbersInOutput: nums.length,
