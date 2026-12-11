@@ -68,7 +68,7 @@ describe('渲染输入限量', () => {
 describe('渲染遇到 413 时用精简版重试', () => {
   let server: http.Server;
   let baseUrl = '';
-  const seen: Array<{ len: number; effort?: string }> = [];
+  const seen: Array<{ len: number; effort?: string; system?: string }> = [];
   // 单次请求上限（字符数）：取完整版与精简版长度的中点，保证"完整版超限、精简版通过"，不依赖魔法数字
   let limitChars = 0;
 
@@ -79,7 +79,7 @@ describe('渲染遇到 413 时用精简版重试', () => {
       req.on('end', () => {
         const j = JSON.parse(body || '{}');
         const userText: string = j.messages?.at(-1)?.content ?? '';
-        seen.push({ len: userText.length, effort: j.reasoning_effort });
+        seen.push({ len: userText.length, effort: j.reasoning_effort, system: j.messages?.[0]?.content });
         if (userText.length > limitChars) {
           res.writeHead(413, { 'Content-Type': 'application/json' });
           res.end(JSON.stringify({ error: { message: 'Request too large for model', code: 'rate_limit_exceeded' } }));
@@ -110,5 +110,34 @@ describe('渲染遇到 413 时用精简版重试', () => {
     assert.ok(seen[1].len < seen[0].len, '第二次的输入更短');
     assert.match(r.markdown, /一句话结论/);
     assert.ok(r.warnings.some((w) => /精简版/.test(w)));
+  });
+});
+
+describe('渲染提示词的防编造规则（真实试跑：模型把模板里的 YYYY-MM-DD 填成了今天的日期）', () => {
+  it('明确禁止自填日期，并要求矛盾说法并列而不是自己挑一个', async () => {
+    const http2 = await import('node:http');
+    let system = '';
+    const srv = http2.createServer((req, res) => {
+      let body = '';
+      req.on('data', (c) => (body += c));
+      req.on('end', () => {
+        system = JSON.parse(body).messages?.[0]?.content ?? '';
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ choices: [{ message: { content: '### 1. 一句话结论\n- 结论〔F1〕' } }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+      });
+    });
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const { base, extractions } = makeBase(2);
+      await renderMinutes({
+        base, extractions, lens: 'presales', meta, qualityNotes: [],
+        endpoint: { provider: 'custom', modelId: 'fake', baseUrl: `http://127.0.0.1:${(srv.address() as AddressInfo).port}/v1` } as never,
+      });
+      assert.match(system, /禁止自行填写任何日期/);
+      assert.match(system, /互相矛盾[\s\S]*需核实/);
+      assert.match(system, /标题由系统生成/);
+    } finally {
+      srv.close();
+    }
   });
 });
