@@ -50,6 +50,10 @@ const VERDICT_STYLE: Record<JudgeClaimVerdict, { text: string; cls: string }> = 
   unverifiable: { text: '无法核实', cls: 'bg-slate-100 text-slate-600 border-slate-200' },
 };
 
+function winnerLabel(w?: 'a' | 'b' | 'tie'): string {
+  return w === 'a' ? '偏 A' : w === 'b' ? '偏 B' : '平局';
+}
+
 function ScoreBar({ score, tone }: { score: number | null; tone: 'a' | 'b' }) {
   if (score == null) return <span className="text-slate-400">—</span>;
   return (
@@ -60,7 +64,8 @@ function ScoreBar({ score, tone }: { score: number | null; tone: 'a' | 'b' }) {
           style={{ width: `${(score / 5) * 100}%` }}
         />
       </div>
-      <span className="tabular-nums text-slate-700 w-3">{score}</span>
+      {/* 换位复评取两次平均，可能是 x.5 */}
+      <span className="tabular-nums text-slate-700 w-6">{Number.isInteger(score) ? score : score.toFixed(1)}</span>
     </div>
   );
 }
@@ -123,6 +128,8 @@ export function AbJudgeModal({
   const [error, setError] = useState<string | null>(null);
   const [report, setReport] = useState<AbJudgeReport | null>(null);
   const [showRubric, setShowRubric] = useState(false);
+  // 换位复评：A/B 顺序对调再评一次，排除评测模型的位置偏好（多一次评测调用，默认开）
+  const [swapCheck, setSwapCheck] = useState(true);
   const abortRef = useRef<AbortController | null>(null);
 
   // 重新打开时回到初始状态；关闭时中止进行中的评测
@@ -175,6 +182,7 @@ export function AbJudgeModal({
           sideA: toSideInput(pair.responseA, pair.durationMsA, modelAName, settings),
           sideB: toSideInput(pair.responseB, pair.durationMsB, modelBName, modelB),
           hasLoadedContext,
+          swapCheck,
         }),
       });
       const data = await res.json();
@@ -255,6 +263,14 @@ export function AbJudgeModal({
             )}
           </div>
 
+          <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+            <input type="checkbox" className="mt-0.5" checked={swapCheck} disabled={running} onChange={(e) => setSwapCheck(e.target.checked)} />
+            <span>
+              换位复评
+              <span className="text-slate-500">（把 A/B 顺序对调再评一次，排除评测模型的位置偏好；评测调用和 Token 约翻倍，耗时也会变长）</span>
+            </span>
+          </label>
+
           {confirmDup ? (
             <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs space-y-2">
               <p className="text-amber-900 font-medium">确认使用同一模型评测？</p>
@@ -293,6 +309,27 @@ export function AbJudgeModal({
 
           {report && (
             <div className="space-y-4">
+              {report.positionCheck && (
+                <div
+                  className={`rounded-lg border px-3 py-2 text-xs ${
+                    report.positionCheck.consistency === 'conflict'
+                      ? 'border-red-200 bg-red-50 text-red-800'
+                      : report.positionCheck.consistency === 'consistent'
+                        ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                        : 'border-amber-200 bg-amber-50 text-amber-900'
+                  }`}
+                >
+                  <span className="font-medium">换位复评：</span>
+                  {report.positionCheck.note}
+                  {report.positionCheck.performed && (
+                    <div className="mt-1 text-[11px] opacity-80">
+                      原顺序 {report.positionCheck.totalsFirst?.a} : {report.positionCheck.totalsFirst?.b}（
+                      {winnerLabel(report.positionCheck.firstWinner)}）· 换位后 {report.positionCheck.totalsSwapped?.a} :{' '}
+                      {report.positionCheck.totalsSwapped?.b}（{winnerLabel(report.positionCheck.swappedWinner)}）。分项取两次平均。
+                    </div>
+                  )}
+                </div>
+              )}
               {report.experiment && (
                 <div
                   className={`rounded-lg border px-3 py-2 text-xs ${

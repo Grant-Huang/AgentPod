@@ -899,6 +899,24 @@ export interface AbJudgeDimensionScore {
   note: string;
 }
 
+/** 换位复评结果：把 A/B 顺序对调后再评一次，用来排除评测模型的位置偏好 */
+export interface AbJudgePositionCheck {
+  /** 是否实际做了第二次评测（用户关闭、或第二次失败/无法解析时为 false） */
+  performed: boolean;
+  /**
+   * consistent：两次结论一致；
+   * partial：一次判了胜负、另一次判平局；
+   * conflict：两次结论相反——结果主要来自位置偏好，最终判平局。
+   */
+  consistency?: 'consistent' | 'partial' | 'conflict';
+  /** 两次各自的结论（均已换算回原始的 A/B 标签） */
+  firstWinner?: 'a' | 'b' | 'tie';
+  swappedWinner?: 'a' | 'b' | 'tie';
+  totalsFirst?: { a: number; b: number };
+  totalsSwapped?: { a: number; b: number };
+  note: string;
+}
+
 export interface AbJudgeReport {
   /** 加权总分（0–100，由服务端按权重重算，不采信模型自报） */
   totalA: number;
@@ -918,6 +936,8 @@ export interface AbJudgeReport {
   usage?: TokenUsage;
   /** 解析评测模型输出失败时为 true：此时只有机检结果，没有模型打分 */
   degraded?: boolean;
+  /** 换位复评情况；未启用时缺省 */
+  positionCheck?: AbJudgePositionCheck;
   /** 两侧差异说明（由配置自动得出）；confounded=true 表示同时存在多个差异，结论不应归因到单一因素 */
   experiment?: { text: string; confounded: boolean };
 }

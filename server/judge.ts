@@ -18,12 +18,14 @@ import type {
   AbJudgeClaim,
   AbJudgeDimensionScore,
   AbJudgeEvidenceCheck,
+  AbJudgePositionCheck,
   AbJudgeReport,
   AbJudgeSideInput,
   ChatTraceItem,
   JudgeClaimVerdict,
   JudgeDimensionId,
   ModelEndpointConfig,
+  TokenUsage,
 } from '../src/shared/types.ts';
 
 /** 材料长度上限：评测模型的上下文有限，也避免把整份长输出原样塞进去 */
@@ -252,6 +254,34 @@ export function weightedTotal(dims: AbJudgeDimensionScore[], side: 'a' | 'b'): n
   return weightSum === 0 ? 0 : Math.round((acc / weightSum) * 1000) / 10;
 }
 
+/**
+ * 由总分得出胜负：差距 < TIE_MARGIN 判平局；
+ * 硬规则：一侧"无证据作答"而另一侧没有时，前者不得单独判胜——即使评测模型给了它高分。
+ * 其余维度（完整度、可读性）对编造内容打高分没有意义，最多只能降级为平局，并在过程问题里说明。
+ * 单次评测与换位复评合并后都走这一处，保证规则一致。
+ */
+export function decideWinner(
+  totalA: number,
+  totalB: number,
+  scored: boolean,
+  evidenceCheck: { a: AbJudgeEvidenceCheck; b: AbJudgeEvidenceCheck }
+): { winner: 'a' | 'b' | 'tie'; issue?: { side: 'a' | 'b'; issue: string } } {
+  const winner: 'a' | 'b' | 'tie' =
+    !scored || Math.abs(totalA - totalB) < TIE_MARGIN ? 'tie' : totalA > totalB ? 'a' : 'b';
+  const noEvA = evidenceCheck.a.answeredWithoutEvidence;
+  const noEvB = evidenceCheck.b.answeredWithoutEvidence;
+  if (winner !== 'tie' && ((winner === 'a' && noEvA && !noEvB) || (winner === 'b' && noEvB && !noEvA))) {
+    return {
+      winner: 'tie',
+      issue: {
+        side: winner,
+        issue: '本侧在已载入数据的情况下没有任何取数调用就给出了具体数字，按规则不判其胜出（总分仅供参考）。',
+      },
+    };
+  }
+  return { winner };
+}
+
 export function parseJudgeOutput(
   text: string,
   evidenceCheck: { a: AbJudgeEvidenceCheck; b: AbJudgeEvidenceCheck }
@@ -297,11 +327,6 @@ export function parseJudgeOutput(
   const totalA = weightedTotal(dimensions, 'a');
   const totalB = weightedTotal(dimensions, 'b');
   const scored = dimensions.some((d) => d.scoreA != null || d.scoreB != null);
-  let winner: 'a' | 'b' | 'tie' =
-    !scored || Math.abs(totalA - totalB) < TIE_MARGIN ? 'tie' : totalA > totalB ? 'a' : 'b';
-
-  // 硬规则：一侧"无证据作答"而另一侧没有时，前者不得单独判胜——即使评测模型给了它高分。
-  // 其余维度（完整度、可读性）对编造内容打高分没有意义，最多只能降级为平局，并在过程问题里说明。
   const processIssues = (Array.isArray(obj?.processIssues) ? (obj!.processIssues as Array<Record<string, unknown>>) : [])
     .map((p) => {
       const side = toSide(p?.side);
@@ -309,15 +334,9 @@ export function parseJudgeOutput(
     })
     .filter((p): p is { side: 'a' | 'b'; issue: string } => Boolean(p))
     .slice(0, 10);
-  const noEvA = evidenceCheck.a.answeredWithoutEvidence;
-  const noEvB = evidenceCheck.b.answeredWithoutEvidence;
-  if ((winner === 'a' && noEvA && !noEvB) || (winner === 'b' && noEvB && !noEvA)) {
-    processIssues.push({
-      side: winner,
-      issue: '本侧在已载入数据的情况下没有任何取数调用就给出了具体数字，按规则不判其胜出（总分仅供参考）。',
-    });
-    winner = 'tie';
-  }
+  const decided = decideWinner(totalA, totalB, scored, evidenceCheck);
+  const winner = decided.winner;
+  if (decided.issue) processIssues.push(decided.issue);
 
   const confidenceRaw = String(obj?.confidence || '');
   const confidence = (['high', 'medium', 'low'] as const).includes(confidenceRaw as 'high')
@@ -341,15 +360,17 @@ export function parseJudgeOutput(
 
 // ───────────────────────── 4. 入口 ─────────────────────────
 
-export async function judgeAbPair(params: {
+type ParsedPass = Omit<AbJudgeReport, 'judgeModel' | 'usage'>;
+
+/** 单次评测：按给定的 A/B 顺序构造材料、调用评测模型并解析 */
+async function runJudgePass(params: {
   endpoint: ModelEndpointConfig;
   userPrompt: string;
   sideA: AbJudgeSideInput;
   sideB: AbJudgeSideInput;
-  /** 会话是否载入了表格/文档（决定"没取数就报数"是否算无证据作答） */
   hasLoadedContext: boolean;
   signal?: AbortSignal;
-}): Promise<AbJudgeReport> {
+}): Promise<{ parsed: ParsedPass; usage?: TokenUsage }> {
   const evidenceCheck = {
     a: runEvidenceCheck(params.sideA, params.userPrompt, params.hasLoadedContext),
     b: runEvidenceCheck(params.sideB, params.userPrompt, params.hasLoadedContext),
@@ -373,13 +394,163 @@ export async function judgeAbPair(params: {
     jsonMode: true,
     signal: params.signal,
   });
+  return { parsed: parseJudgeOutput(resp.text || '', evidenceCheck), usage: resp.usage };
+}
 
-  const parsed = parseJudgeOutput(resp.text || '', evidenceCheck);
+const flipSide = <T extends 'a' | 'b' | 'tie'>(w: T): T =>
+  (w === 'a' ? 'b' : w === 'b' ? 'a' : w) as T;
+
+/** 把"换位那一次"的结果换算回原始的 A/B 标签（分数、总分、胜负、机检全部对调） */
+export function flipPass(p: ParsedPass): ParsedPass {
+  return {
+    ...p,
+    totalA: p.totalB,
+    totalB: p.totalA,
+    winner: flipSide(p.winner),
+    dimensions: p.dimensions.map((d) => ({ ...d, scoreA: d.scoreB, scoreB: d.scoreA })),
+    claims: p.claims.map((c) => ({ ...c, side: flipSide(c.side) })),
+    processIssues: p.processIssues.map((x) => ({ ...x, side: flipSide(x.side) })),
+    evidenceCheck: { a: p.evidenceCheck.b, b: p.evidenceCheck.a },
+  };
+}
+
+const avg = (x: number | null, y: number | null): number | null =>
+  x == null ? y : y == null ? x : Math.round(((x + y) / 2) * 10) / 10;
+
+const CONF_RANK = { low: 0, medium: 1, high: 2 } as const;
+const minConf = (a: 'high' | 'medium' | 'low', b: 'high' | 'medium' | 'low') =>
+  CONF_RANK[a] <= CONF_RANK[b] ? a : b;
+
+/**
+ * 合并两次评测（first = 原始顺序；swapped = 已换算回原始标签的换位结果）。
+ * - 分数取两次的平均，总分与胜负由合并后的分数重算；
+ * - 两次结论相反（一次 A 胜、一次 B 胜）说明差异主要来自位置偏好：判平局、置信度降为低；
+ * - 一次判胜负、一次判平局：置信度最高只给"中"；
+ * - 评语、断言核实、过程问题只采用第一次（第二次的文字里"组合 A/B"指的是对调后的标签，直接展示会误导）。
+ */
+export function mergePositionPasses(
+  first: ParsedPass,
+  swapped: ParsedPass,
+  evidenceCheck: { a: AbJudgeEvidenceCheck; b: AbJudgeEvidenceCheck }
+): ParsedPass {
+  const dimensions = first.dimensions.map((d, i) => ({
+    ...d,
+    scoreA: avg(d.scoreA, swapped.dimensions[i]?.scoreA ?? null),
+    scoreB: avg(d.scoreB, swapped.dimensions[i]?.scoreB ?? null),
+  }));
+  const totalA = weightedTotal(dimensions, 'a');
+  const totalB = weightedTotal(dimensions, 'b');
+  const scored = dimensions.some((d) => d.scoreA != null || d.scoreB != null);
+
+  const w1 = first.winner;
+  const w2 = swapped.winner;
+  const conflict = (w1 === 'a' && w2 === 'b') || (w1 === 'b' && w2 === 'a');
+  const consistency: AbJudgePositionCheck['consistency'] = conflict ? 'conflict' : w1 === w2 ? 'consistent' : 'partial';
+
+  const decided = decideWinner(totalA, totalB, scored, evidenceCheck);
+  const processIssues = [...first.processIssues.filter((x) => !/不判其胜出/.test(x.issue))];
+  if (decided.issue) processIssues.push(decided.issue);
+
+  let winner = decided.winner;
+  let confidence = minConf(first.confidence, swapped.confidence);
+  let note: string;
+  if (consistency === 'conflict') {
+    winner = 'tie';
+    confidence = 'low';
+    note = '换位后两次结论相反：评测模型的判断受 A/B 位置影响，这个差异不足以判出胜负，已判平局。建议换一个评测模型再试。';
+  } else if (consistency === 'partial') {
+    if (CONF_RANK[confidence] > CONF_RANK.medium) confidence = 'medium';
+    note = '换位后一次判出胜负、一次判平局：方向没有冲突，但差距不大，置信度最高给「中」。';
+  } else {
+    note = '换位后两次结论一致，位置偏好对结论影响不大。';
+  }
+
+  return {
+    ...first,
+    totalA,
+    totalB,
+    winner,
+    confidence,
+    dimensions,
+    processIssues,
+    degraded: false,
+    positionCheck: {
+      performed: true,
+      consistency,
+      firstWinner: w1,
+      swappedWinner: w2,
+      totalsFirst: { a: first.totalA, b: first.totalB },
+      totalsSwapped: { a: swapped.totalA, b: swapped.totalB },
+      note,
+    },
+  };
+}
+
+export async function judgeAbPair(params: {
+  endpoint: ModelEndpointConfig;
+  userPrompt: string;
+  sideA: AbJudgeSideInput;
+  sideB: AbJudgeSideInput;
+  /** 会话是否载入了表格/文档（决定"没取数就报数"是否算无证据作答） */
+  hasLoadedContext: boolean;
+  /** 是否做换位复评（把 A/B 顺序对调再评一次，排除位置偏好）。默认开启，多一次评测调用 */
+  swapCheck?: boolean;
+  signal?: AbortSignal;
+}): Promise<AbJudgeReport> {
+  const swapCheck = params.swapCheck !== false;
+  const base = {
+    endpoint: params.endpoint,
+    userPrompt: params.userPrompt,
+    hasLoadedContext: params.hasLoadedContext,
+    signal: params.signal,
+  };
+
+  const first = await runJudgePass({ ...base, sideA: params.sideA, sideB: params.sideB });
+  let parsed = first.parsed;
+  let usage = first.usage;
+  let positionCheck: AbJudgePositionCheck | undefined;
+
+  if (swapCheck) {
+    try {
+      // 第二次：A/B 对调后评测，再把结果换算回原始标签。依次执行而不是并行，避免撞到评测模型的限流
+      const second = await runJudgePass({ ...base, sideA: params.sideB, sideB: params.sideA });
+      usage = sumUsage(usage, second.usage);
+      const back = flipPass(second.parsed);
+      if (!first.parsed.degraded && !back.degraded) {
+        parsed = mergePositionPasses(first.parsed, back, first.parsed.evidenceCheck);
+      } else if (first.parsed.degraded && !back.degraded) {
+        // 第一次无法解析、第二次可用：以第二次为准（评语在换位标签下，所以清空评语）
+        parsed = { ...back, summary: '', claims: [], processIssues: [], dimensions: back.dimensions.map((d) => ({ ...d, note: '' })) };
+        positionCheck = { performed: false, note: '原始顺序的评测输出无法解析，仅采用换位那一次的评分。' };
+      } else {
+        positionCheck = { performed: false, note: '换位复评的输出无法解析，结论只来自原始顺序的一次评测。' };
+      }
+    } catch (err) {
+      // 用户取消要如实中止；其余失败（限流、网络）不应丢掉已经得到的第一次结果
+      if (params.signal?.aborted) throw err;
+      positionCheck = {
+        performed: false,
+        note: `换位复评失败（${err instanceof Error ? err.message.slice(0, 120) : '未知错误'}），结论只来自原始顺序的一次评测。`,
+      };
+    }
+  }
+
   const diff = describeExperimentDiff(params.sideA, params.sideB);
   return {
     ...parsed,
+    ...(positionCheck ? { positionCheck } : {}),
     experiment: { text: diff.text, confounded: diff.confounded },
     judgeModel: `${params.endpoint.provider} / ${params.endpoint.modelId}`,
-    usage: resp.usage,
+    usage,
+  };
+}
+
+function sumUsage(a?: TokenUsage, b?: TokenUsage): TokenUsage | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    promptTokens: a.promptTokens + b.promptTokens,
+    completionTokens: a.completionTokens + b.completionTokens,
+    totalTokens: a.totalTokens + b.totalTokens,
   };
 }
