@@ -8,6 +8,8 @@
  *  - 证据索引（被引用的簇 → 原文引文，带"已核对/未核对"标记）也由代码生成。
  * 模板与视角块取自技能 meeting-minutes（用户改过用用户的），读不到才回退到内置默认。
  */
+import { withBatchReasoning, MEETING_RATE_LIMIT_WAIT_MS, MEETING_RATE_LIMIT_RETRIES } from './extract.ts';
+import { GatewayHttpError } from '../gateway.ts';
 import { invokeGatewayModel } from '../gateway.ts';
 import { listAllSkills } from '../skills.ts';
 import type { MeetingFactBase, MeetingLens, ValidatedAction } from '../../src/shared/meeting.ts';
@@ -58,26 +60,34 @@ export function detectLens(prompt: string, fallback: MeetingLens = 'both'): Meet
 export function describeFactBaseForRender(
   base: MeetingFactBase,
   extractions: ChunkExtraction[],
-  meta: { fileName?: string; speakers: string[]; hasTimestamps: boolean }
+  meta: { fileName?: string; speakers: string[]; hasTimestamps: boolean },
+  /**
+   * 渲染输入的体量控制：簇已按强度降序，前 detailed 个给摘要和原话，其余只留标题行（仍可被引用）。
+   * 单次请求有 token 上限的账户（如 Groq 8000 TPM，输入加请求的最大输出一起算）装不下全部簇的引文。
+   */
+  opts: { detailed?: number; quotesPerCluster?: number } = {}
 ): string {
+  const detailed = opts.detailed ?? 40;
+  const quotesPerCluster = opts.quotesPerCluster ?? 2;
   const itemById = new Map<string, ExtractedItem>();
   for (const e of extractions) for (const i of e.items) itemById.set(i.id, i);
 
   const lines: string[] = [];
   lines.push(`来源：${meta.fileName || '转写'}；说话人：${meta.speakers.join('、') || '未识别'}；${meta.hasTimestamps ? '有时间戳' : '无时间戳'}`);
   lines.push('', '【事实簇】（按强度降序；强度 = 跨片段次数×2 + 已核对引文数）');
-  for (const c of base.clusters) {
+  for (const [ci, c] of base.clusters.entries()) {
     const sig = Object.entries(c.signalCounts)
       .map(([k, v]) => `${k}×${v}`)
       .join(' ');
     lines.push(
       `${c.id} ${c.title}｜跨 ${c.chunkCount} 段｜陈述 ${c.basisCounts.stated} / 推测 ${c.basisCounts.inferred}${sig ? `｜信号 ${sig}` : ''}${c.timeStart ? `｜${c.timeStart}` : ''}`
     );
+    if (ci >= detailed) continue; // 标题行已够引用，不再附摘要和原话
     lines.push(`  ${c.summary}`);
     const quotes = c.itemIds
       .map((id) => itemById.get(id))
       .filter((i): i is ExtractedItem => Boolean(i && i.verified && i.quote))
-      .slice(0, 2);
+      .slice(0, quotesPerCluster);
     for (const q of quotes) lines.push(`  原话：「${q.quote}」${q.speaker ? `（${q.speaker}）` : ''}`);
   }
   if (base.disagreements.length) {
@@ -104,7 +114,9 @@ ${lensText}
 3. 一个簇的"陈述"数为 0 时，它只是推测：写成"（推测）"，不要当成客户已确认的事实。
 4. 第 3 节只能依据带"信号"的簇，写成"线索"；不要声称识别了情绪或语气。
 5. 不要写第 6 节（行动项表由系统生成），也不要输出"附录/证据"。
-6. 从 "## 1." 开始输出，不要前言和结尾客套话。`;
+6. 从 "## 1." 开始输出，不要前言、标题和结尾客套话（标题由系统生成）。
+7. 会议日期未知：禁止自行填写任何日期（包括今天的日期，模板里的 YYYY-MM-DD 一律不要填）。需要提到时间时，只能引用事实库里出现的时间或日期原话。
+8. 同一事项在事实库里出现多个互相矛盾的日期、数字或说法时，不要自己挑一个：并列写出，并标注"转写中说法不一（…），需核实"。`;
 }
 
 const CITATION = /〔\s*([FDA]\d+)\s*〕/g;
@@ -206,17 +218,31 @@ export async function renderMinutes(params: {
   const warnings: string[] = [];
   const bodies: Array<{ lens: 'presales' | 'arch'; text: string }> = [];
 
+  const callRender = (lensId: 'presales' | 'arch', text: string) =>
+    invokeGatewayModel({
+      endpoint: withBatchReasoning(endpoint),
+      tier: 'escalation',
+      systemInstruction: renderSystemPrompt(skill.body, skill.lenses[lensId], lensId),
+      messages: [{ role: 'user', text }],
+      allowTools: false,
+      maxOutputTokens: 3500,
+      rateLimitMaxWaitMs: MEETING_RATE_LIMIT_WAIT_MS,
+      rateLimitMaxRetries: MEETING_RATE_LIMIT_RETRIES,
+      signal,
+    });
+  // 单次请求超过账户上限（413）时，改用精简的事实库重试一次，而不是整个视角直接作废
+  const compactText = describeFactBaseForRender(base, extractions, meta, { detailed: 15, quotesPerCluster: 1 });
+
   for (const l of lensList(lens)) {
     try {
-      const resp = await invokeGatewayModel({
-        endpoint,
-        tier: 'escalation',
-        systemInstruction: renderSystemPrompt(skill.body, skill.lenses[l], l),
-        messages: [{ role: 'user', text: factText }],
-        allowTools: false,
-        maxOutputTokens: 3500,
-        signal,
-      });
+      let resp;
+      try {
+        resp = await callRender(l, factText);
+      } catch (err) {
+        if (signal?.aborted || !(err instanceof GatewayHttpError) || err.status !== 413) throw err;
+        warnings.push(`${LENS_TITLES[l]}：事实库超出单次请求上限，已改用精简版（仅前 15 个主题带摘要和原话）。`);
+        resp = await callRender(l, compactText);
+      }
       if (resp.usage) usage.push(resp.usage);
       const text = (resp.text || '').trim();
       if (!text) throw new Error('模型返回空内容');

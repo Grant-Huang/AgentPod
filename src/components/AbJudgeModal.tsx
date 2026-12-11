@@ -5,12 +5,13 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Gavel, Loader2, ShieldAlert, X } from 'lucide-react';
-import { AB_JUDGE_RUBRIC, isSameModelEndpoint } from '../shared/judge';
+import { AB_JUDGE_RUBRIC, AB_JUDGE_RUBRIC_PERSPECTIVE, isSameModelEndpoint } from '../shared/judge';
 import type {
   AbJudgeEvidenceCheck,
   AbJudgeReport,
   AbJudgeSideInput,
   CompareTurnPair,
+  CompareVariable,
   GatewaySettings,
   JudgeClaimVerdict,
   ModelEndpointConfig,
@@ -98,6 +99,7 @@ function EvidenceCard({ title, check }: { title: string; check: AbJudgeEvidenceC
 export function AbJudgeModal({
   open,
   pair,
+  variable = 'model',
   settings,
   modelB,
   modelAName,
@@ -110,6 +112,11 @@ export function AbJudgeModal({
 }: {
   open: boolean;
   pair: CompareTurnPair;
+  /**
+   * 本次对照改变的变量。lens（视角）对照里两份结果本来就写给不同读者，
+   * 所以不判总分和胜负，改评"贴合自己视角的程度、跨侧一致性、遗漏"。
+   */
+  variable?: CompareVariable;
   settings: GatewaySettings;
   modelB: GatewaySettings;
   modelAName: string;
@@ -130,6 +137,8 @@ export function AbJudgeModal({
   const [showRubric, setShowRubric] = useState(false);
   // 换位复评：A/B 顺序对调再评一次，排除评测模型的位置偏好（多一次评测调用，默认开）
   const [swapCheck, setSwapCheck] = useState(true);
+  const perspective = variable === 'lens';
+  const rubric = perspective ? AB_JUDGE_RUBRIC_PERSPECTIVE : AB_JUDGE_RUBRIC;
   const abortRef = useRef<AbortController | null>(null);
 
   // 重新打开时回到初始状态；关闭时中止进行中的评测
@@ -179,10 +188,14 @@ export function AbJudgeModal({
         body: JSON.stringify({
           endpoint: judge,
           userPrompt: pair.userMessage.content,
+          // B 用了不同的提示词时一并送给评测模型，让它把差异归因到提示词
+          userPromptB: pair.userMessageB?.content,
+          variable,
           sideA: toSideInput(pair.responseA, pair.durationMsA, modelAName, settings),
           sideB: toSideInput(pair.responseB, pair.durationMsB, modelBName, modelB),
           hasLoadedContext,
-          swapCheck,
+          // 视角对照不做换位复评（本来就不比胜负）
+          swapCheck: perspective ? false : swapCheck,
         }),
       });
       const data = await res.json();
@@ -247,13 +260,38 @@ export function AbJudgeModal({
             </div>
           )}
 
+          {pair.userMessageB && (
+            <div className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs space-y-1.5">
+              <div className="font-medium text-slate-700">
+                本次对照的唯一变量：{perspective ? '视角 / 读者' : '提示词'}（模型、附件与历史两侧相同）
+              </div>
+              <div className="text-slate-600">
+                <span className="font-semibold text-blue-700">A：</span>
+                {pair.userMessage.content}
+              </div>
+              <div className="text-slate-600">
+                <span className="font-semibold text-indigo-700">B：</span>
+                {pair.userMessageB.content}
+              </div>
+            </div>
+          )}
+
+          {perspective && (
+            <div className="flex items-start gap-2 rounded-lg border border-violet-200 bg-violet-50/60 px-3 py-2 text-xs text-violet-900">
+              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={1.5} />
+              <span>
+                视角对照不判总分和胜负：两份本来就写给不同读者。评测只看各自贴合自己视角的程度、两份之间是否互相矛盾、各自遗漏了什么。
+              </span>
+            </div>
+          )}
+
           <div className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs">
             <button type="button" onClick={() => setShowRubric((v) => !v)} className="font-medium text-slate-700 hover:text-slate-900">
-              评测指标（{AB_JUDGE_RUBRIC.length} 项，总权重 100）{showRubric ? '▲' : '▼'}
+              评测指标（{rubric.length} 项{perspective ? '，不计总分' : '，总权重 100'}）{showRubric ? '▲' : '▼'}
             </button>
             {showRubric && (
               <ul className="mt-2 space-y-1.5 text-slate-600">
-                {AB_JUDGE_RUBRIC.map((d) => (
+                {rubric.map((d) => (
                   <li key={d.id}>
                     <span className="font-medium text-slate-800">{d.label}</span>
                     <span className="text-slate-400">（{d.weight}）</span>：{d.question}
@@ -263,6 +301,7 @@ export function AbJudgeModal({
             )}
           </div>
 
+          {!perspective && (
           <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
             <input type="checkbox" className="mt-0.5" checked={swapCheck} disabled={running} onChange={(e) => setSwapCheck(e.target.checked)} />
             <span>
@@ -270,6 +309,7 @@ export function AbJudgeModal({
               <span className="text-slate-500">（把 A/B 顺序对调再评一次，排除评测模型的位置偏好；评测调用和 Token 约翻倍，耗时也会变长）</span>
             </span>
           </label>
+          )}
 
           {confirmDup ? (
             <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs space-y-2">
@@ -309,7 +349,7 @@ export function AbJudgeModal({
 
           {report && (
             <div className="space-y-4">
-              {report.positionCheck && (
+              {report.positionCheck && report.mode !== 'perspective' && (
                 <div
                   className={`rounded-lg border px-3 py-2 text-xs ${
                     report.positionCheck.consistency === 'conflict'
@@ -351,12 +391,42 @@ export function AbJudgeModal({
               {/* 总览 */}
               <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2">
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="text-sm font-semibold text-slate-900">{winnerText}</div>
+                  <div className="text-sm font-semibold text-slate-900">
+                    {report.mode === 'perspective' ? '视角对照（不判总分与胜负）' : winnerText}
+                  </div>
                   <div className="text-[11px] text-slate-500">
                     评测模型 {report.judgeModel} · 置信度 {{ high: '高', medium: '中', low: '低' }[report.confidence]}
                     {report.usage ? ` · ${report.usage.totalTokens.toLocaleString()} tokens` : ''}
                   </div>
                 </div>
+                {report.mode === 'perspective' ? (
+                  <div
+                    className={`rounded-md border px-3 py-2 text-xs ${
+                      report.crossCheck?.consistent === false
+                        ? 'border-red-200 bg-red-50 text-red-800'
+                        : report.crossCheck?.consistent === true
+                          ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
+                          : 'border-slate-200 bg-slate-50 text-slate-700'
+                    }`}
+                  >
+                    <div className="font-medium">
+                      两份是否互相一致：
+                      {report.crossCheck?.consistent === true
+                        ? '一致'
+                        : report.crossCheck?.consistent === false
+                          ? '存在矛盾'
+                          : '未能判断'}
+                    </div>
+                    {report.crossCheck?.note && <div className="mt-0.5">{report.crossCheck.note}</div>}
+                    {report.crossCheck && report.crossCheck.conflicts.length > 0 && (
+                      <ul className="mt-1 list-disc pl-5 space-y-0.5">
+                        {report.crossCheck.conflicts.map((c, i) => (
+                          <li key={i}>{c}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ) : (
                 <div className="grid grid-cols-2 gap-3 text-xs">
                   <div className={`rounded-md border px-3 py-2 ${report.winner === 'a' ? 'border-blue-300 bg-blue-50' : 'border-slate-200'}`}>
                     <div className="text-slate-500">组合 A · {modelAName}</div>
@@ -367,6 +437,7 @@ export function AbJudgeModal({
                     <div className="text-lg font-semibold text-slate-900 tabular-nums">{report.totalB}<span className="text-xs font-normal text-slate-400"> / 100</span></div>
                   </div>
                 </div>
+                )}
                 {report.summary && <p className="text-xs text-slate-700 leading-relaxed">{report.summary}</p>}
               </div>
 
@@ -436,7 +507,7 @@ export function AbJudgeModal({
               )}
 
               {/* 可选：把倾向填入偏好选择（用户主动点，不会自动写入任何规则） */}
-              {report.winner !== 'tie' && (
+              {report.winner !== 'tie' && report.mode !== 'perspective' && (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs">
                   <span className="text-slate-600">需要的话，可把这个倾向填到页面上的偏好选择里（仍需你自己确认）：</span>
                   <button

@@ -42,7 +42,7 @@ import {
   GatewayTurnMessage,
   invokeGatewayModel,
   PROVIDER_CATALOG,
-  runTavilyWebSearch,
+  runSharedTavilyWebSearch,
 } from './gateway.ts';
 import {
   getEnabledSkills,
@@ -1468,7 +1468,7 @@ export async function runHarnessSession(params: {
         });
 
         try {
-          const searchRes = await runTavilyWebSearch(query, summaryEndpoint, searchOptions);
+          const searchRes = await runSharedTavilyWebSearch(query, summaryEndpoint, searchOptions);
           recordUsage(summaryEndpoint, 'lightweight', searchRes.usage);
           for (const src of searchRes.sources) {
             // 按规范化 URL 去重，与 rankResults 的编号逻辑保持一致
@@ -1486,7 +1486,9 @@ export async function runHarnessSession(params: {
               `检索词「${query.slice(0, 28)}」· ${searchRes.meta.topic === 'news' ? '新闻' : searchRes.meta.topic === 'finance' ? '财经' : '通用'}` +
               `${searchRes.meta.timeRange ? ` · 近${{ day: '1天', week: '1周', month: '1月', year: '1年' }[searchRes.meta.timeRange]}` : ''}` +
               `${searchRes.meta.relaxed ? ' · 已放宽时间限制' : ''}` +
-              ` · 获取 ${searchRes.sources.length} 条来源`,
+              ` · 获取 ${searchRes.sources.length} 条来源` +
+              // 对照里另一侧已检索过同样的内容：耗时与用量不代表本侧真实成本，评测时不应据此判断效率
+              `${searchRes.shared ? ' · 复用对照另一侧的检索结果（耗时/用量不计入本侧）' : ''}`,
             durationMs: Date.now() - t0,
             usage: searchRes.usage,
           });

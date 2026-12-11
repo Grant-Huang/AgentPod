@@ -20,6 +20,7 @@ import type {
 } from '../src/shared/types.ts';
 import { localDateInfo } from './clock.ts';
 import { deepMerge, resolveThinking } from './thinking.ts';
+import { sharedMemo, stableKey } from './sharedResults.ts';
 import {
   rankResults,
   type RawTavilyResult,
@@ -427,6 +428,28 @@ async function callTavily(
     }
   }
   throw new Error('Tavily 搜索接口暂不可用，请稍后重试。');
+}
+
+/**
+ * 联网检索的"对照共用"版本：同一轮 A/B 里两侧用相同输入检索时只真正调用一次 Tavily。
+ * 键里包含影响结果的全部输入：检索词、检索选项、已知来源（决定 [n] 编号的起点）、摘要所用模型。
+ * 已知来源不同（两侧之前的检索历史不同）时不会误共用，否则第二侧的引用编号会错。
+ */
+export async function runSharedTavilyWebSearch(
+  query: string,
+  summaryEndpoint: ModelEndpointConfig,
+  options: WebSearchOptions = {}
+): Promise<TavilySearchResult & { shared: boolean }> {
+  const { knownSources, ...rest } = options;
+  const key = stableKey({
+    query,
+    options: rest,
+    known: (knownSources || []).map((s) => s.url),
+    summaryModel: options.summarize === false ? null : `${summaryEndpoint.provider}/${summaryEndpoint.modelId}`,
+  });
+  const { value, shared } = await sharedMemo('web_search', key, () => runTavilyWebSearch(query, summaryEndpoint, options));
+  // 复用时不重复计入摘要用量：这部分成本属于真正执行的那一侧
+  return shared ? { ...value, usage: undefined, shared } : { ...value, shared };
 }
 
 export async function runTavilyWebSearch(
@@ -1136,6 +1159,13 @@ export async function invokeGatewayModel(params: {
    * 注意：会产生推理 token 的模型，上限过小可能让正文为空，调用方需给足余量并有兜底。
    */
   maxOutputTokens?: number;
+  /**
+   * 429 时愿意原地等待的最长时间（毫秒）与重试次数。缺省沿用对话场景的 20 秒 / 2 次（避免界面长时间卡住）。
+   * 批处理型任务（如会议纪要：整份转写要连续调用十几次）可以调大——Groq 这类按分钟计的 TPM 限额
+   * 经常要求等 30～60 秒，不等就会让整片内容直接丢失。
+   */
+  rateLimitMaxWaitMs?: number;
+  rateLimitMaxRetries?: number;
 }): Promise<GatewayTurnResponse> {
   const signal = params.signal;
   const {
@@ -1282,7 +1312,9 @@ export async function invokeGatewayModel(params: {
     errText = await res.text().catch(() => '');
     if (res.status === 429) {
       const waitMs = parseRetryAfterMs(res.headers.get('retry-after'), errText);
-      if (attempt < MAX_RATE_LIMIT_RETRIES && waitMs !== undefined && waitMs <= MAX_RATE_LIMIT_WAIT_MS) {
+      const maxRetries = params.rateLimitMaxRetries ?? MAX_RATE_LIMIT_RETRIES;
+      const maxWait = params.rateLimitMaxWaitMs ?? MAX_RATE_LIMIT_WAIT_MS;
+      if (attempt < maxRetries && waitMs !== undefined && waitMs <= maxWait) {
         await abortableSleep(waitMs + 100, signal); // 多等 100ms，避免恰好卡在窗口边界
         continue;
       }

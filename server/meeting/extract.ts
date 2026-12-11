@@ -18,6 +18,22 @@ import type {
 import type { ModelEndpointConfig, TokenUsage } from '../../src/shared/types.ts';
 import { stripAnnotations } from './glossary.ts';
 
+/**
+ * 会议纪要是批处理：一份转写要连续调用十几次模型。按分钟计的 TPM 限额（Groq 免费/按需档只有 8000）
+ * 经常要求等 30～60 秒，原地等待比让整片内容丢失划算得多。对话场景仍沿用网关默认的 20 秒 / 2 次。
+ */
+export const MEETING_RATE_LIMIT_WAIT_MS = 90_000;
+export const MEETING_RATE_LIMIT_RETRIES = 4;
+
+/**
+ * 批处理步骤（抽取/归并/渲染）的输出额度是固定的，推理 token 也算在里面。重推理档默认 high，
+ * 推理模型（如 gpt-oss-120b）会把 3500～4000 的额度先花在推理上：归并 JSON 被截断、渲染正文为空。
+ * 所以这里默认用低推理；用户在设置里显式选了思考强度的，尊重用户的选择。
+ */
+export function withBatchReasoning(endpoint: ModelEndpointConfig): ModelEndpointConfig {
+  return !endpoint.thinking || endpoint.thinking === 'default' ? { ...endpoint, thinking: 'low' } : endpoint;
+}
+
 /** 比较引文时忽略的字符：空白与常见中英文标点 */
 const IGNORABLE = /[\s，。、：；！？“”‘’「」『』（）()[\]【】<>《》—\-–…~·,.:;!?"'`]/g;
 
@@ -149,26 +165,8 @@ export function parseExtraction(
   return { chunkId: chunk.id, items, suspects };
 }
 
-/** 并发池：最多同时跑 limit 个任务，保持结果顺序；遇到取消信号立即停止派发并抛出 */
-export async function runPool<T, R>(
-  list: T[],
-  limit: number,
-  worker: (item: T, index: number) => Promise<R>,
-  signal?: AbortSignal
-): Promise<R[]> {
-  const results = new Array<R>(list.length);
-  let next = 0;
-  const runners = Array.from({ length: Math.max(1, Math.min(limit, list.length)) }, async () => {
-    for (;;) {
-      if (signal?.aborted) throw signal.reason ?? new Error('已取消');
-      const i = next++;
-      if (i >= list.length) return;
-      results[i] = await worker(list[i], i);
-    }
-  });
-  await Promise.all(runners);
-  return results;
-}
+// 并发池已抽到 server/concurrency.ts（DAG 的 map 节点也用）；这里保留导出，避免改动调用方
+export { runPool } from '../concurrency.ts';
 
 export async function extractChunk(params: {
   chunk: TranscriptChunk;
@@ -178,7 +176,7 @@ export async function extractChunk(params: {
   const { chunk, endpoint, signal } = params;
   try {
     const resp = await invokeGatewayModel({
-      endpoint,
+      endpoint: withBatchReasoning(endpoint),
       tier: 'lightweight',
       systemInstruction: EXTRACT_SYSTEM_PROMPT,
       messages: [
@@ -191,6 +189,8 @@ export async function extractChunk(params: {
       jsonMode: true,
       maxOutputTokens: 3500,
       signal,
+      rateLimitMaxWaitMs: MEETING_RATE_LIMIT_WAIT_MS,
+      rateLimitMaxRetries: MEETING_RATE_LIMIT_RETRIES,
     });
     return { extraction: parseExtraction(resp.text || '', chunk), usage: resp.usage };
   } catch (err) {

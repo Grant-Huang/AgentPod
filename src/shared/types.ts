@@ -349,7 +349,11 @@ export type DagNodeRole =
   | 'researcher'
   | 'verifier'
   | 'synthesizer'
-  | 'artifact_exporter';
+  | 'artifact_exporter'
+  /** 服务端注册的脚本节点：不调用模型，由白名单里的确定性代码执行（见 server/dagScripts.ts） */
+  | 'script'
+  /** 并发 map 节点：对前置脚本节点产出的条目逐条调用模型，有限并发，结果按原顺序汇总 */
+  | 'map';
 
 export interface DagNodeSpec {
   id: string;
@@ -361,6 +365,32 @@ export interface DagNodeSpec {
   dependsOn: string[];
   loopOver?: 'outline_sections';
   tools?: SkillToolId[];
+  /** role='script'：脚本注册表里的脚本 id（只能选服务端白名单，不接受自定义代码） */
+  script?: string;
+  /** role='script'：脚本参数，如 { maxChars: 6000 } */
+  scriptArgs?: Record<string, string | number>;
+  /** role='map'：条目来源节点的 id（必须是 dependsOn 里的脚本节点） */
+  mapOver?: string;
+  /** role='map'：并发数，默认 3，范围 1～6 */
+  concurrency?: number;
+}
+
+/** 运行参数的一个可选值；keywords 命中提问就选它，没命中走默认值 */
+export interface DagParamOption {
+  value: string;
+  label: string;
+  keywords?: string[];
+}
+
+/**
+ * 工作流的运行参数：在节点的 promptTemplate / description 里用 {{id}} 引用，值为选中项的 label。
+ * 值由提问里的关键词决定；多个选项同时命中（有歧义）时回落到默认值，不猜。
+ */
+export interface DagParamSpec {
+  id: string;
+  label: string;
+  options: DagParamOption[];
+  default: string;
 }
 
 export interface DagWorkflowDefinition {
@@ -372,6 +402,7 @@ export interface DagWorkflowDefinition {
     min: number;
     max: number;
   };
+  params?: DagParamSpec[];
   nodes: DagNodeSpec[];
   builtIn: boolean;
   overriddenBuiltIn?: boolean;
@@ -786,14 +817,36 @@ export interface ChatMessage {
 
 export interface CompareTurnPair {
   id: string;
+  /** 组合 A 的用户消息（也是两侧共用的消息；两侧提示词相同时只有这一条） */
   userMessage: ChatMessage;
+  /**
+   * 组合 B 的用户消息：仅当对照变量是"提示词/视角"、B 侧用了不同提示词时存在。
+   * 缺省表示 B 与 A 用同一条提示词。
+   */
+  userMessageB?: ChatMessage;
+  /**
+   * 派生对照会话时从原会话带过来的历史轮次：两侧拿到完全相同的上下文，
+   * 只作为后续提问的背景展示，不参与评测。
+   */
+  inherited?: boolean;
   responseA: ChatMessage;
   responseB: ChatMessage;
   durationMsA?: number;
   durationMsB?: number;
 }
 
+/**
+ * 一次对照只改一个变量：
+ *  - model：B 用另一组模型（其余相同）；
+ *  - prompt：两侧模型相同，B 用不同的提示词（措辞变体）；
+ *  - lens：两侧模型相同，提示词指向不同视角（如售前 vs 架构）。视角写给不同读者，
+ *    评测不判总分胜负，只评各自贴合度、事实一致性与遗漏。
+ */
+export type CompareVariable = 'model' | 'prompt' | 'lens';
+
 export interface CompareSessionConfig {
+  /** 缺省按 'model'（兼容旧会话） */
+  variable?: CompareVariable;
   modelB: GatewaySettings;
   layout: 'split' | 'focus_a' | 'focus_b';
 }
@@ -846,7 +899,8 @@ export type JudgeDimensionId =
   | 'completeness'
   | 'relevance'
   | 'clarity'
-  | 'efficiency';
+  | 'efficiency'
+  | 'lens_fit';
 
 /** 送给评测模型的"单侧"材料：最终输出 + 过程日志 */
 export interface AbJudgeSideInput {
@@ -867,6 +921,8 @@ export interface AbJudgeSideInput {
   /** 对照开关：本侧是否关闭了技能指令注入 / DAG */
   skillInstructionsDisabled?: boolean;
   dagDisabled?: boolean;
+  /** 本侧使用的提示词原文（仅当两侧提示词不同时由前端带上）；发给评测模型用来判断"是否贴合各自意图" */
+  prompt?: string;
 }
 
 /** 确定性机检结果：不依赖评测模型，直接对"输出 vs 过程证据"做硬核对 */
@@ -944,4 +1000,11 @@ export interface AbJudgeReport {
   positionCheck?: AbJudgePositionCheck;
   /** 两侧差异说明（由配置自动得出）；confounded=true 表示同时存在多个差异，结论不应归因到单一因素 */
   experiment?: { text: string; confounded: boolean };
+  /**
+   * quality（默认）：判总分与胜负；
+   * perspective：视角对比——两侧写给不同读者，不判总分、不判胜负（totalA/totalB 为 0、winner 恒为 tie，界面不展示）。
+   */
+  mode?: 'quality' | 'perspective';
+  /** 视角对比专用：两份输出之间的事实一致性（是否基于同一事实、有无相互矛盾的说法） */
+  crossCheck?: { consistent: boolean | null; conflicts: string[]; note: string };
 }

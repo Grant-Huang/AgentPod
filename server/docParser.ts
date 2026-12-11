@@ -152,7 +152,7 @@ async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<{ text:
 
   // 每页规整空白：行内多空格压缩，连续空行最多保留一个
   const cleaned = pages.map((t) =>
-    t
+    normalizeCjkRadicals(t)
       .replace(/[ \t\u00a0]+/g, ' ')
       .replace(/ *\n */g, '\n')
       .replace(/\n{3,}/g, '\n\n')
@@ -179,6 +179,17 @@ function stripHtmlToText(html: string): string {
     .replace(/[ \t]+/g, ' ')
     .replace(/\n{3,}/g, '\n\n')
     .trim();
+}
+
+/**
+ * 把"康熙部首 / 部首补充"区的字符换回常用汉字（如 ⾃→自、⾔→言、⼈→人）。
+ *
+ * 为什么需要：不少 PDF 导出工具（含会议转写软件）用的是部首区的兼容字形，肉眼看不出区别，
+ * 但字符码不同，会让"发言人"识别、词典匹配、引文核对和关键词检索全部失效。
+ * 只处理 U+2E80–U+2FDF：全角标点（，：（））也是 NFKC 不稳定字符，但它们正是中文文本该有的写法，不能动。
+ */
+export function normalizeCjkRadicals(text: string): string {
+  return text.replace(/[\u2E80-\u2FDF]/g, (c) => c.normalize('NFKC'));
 }
 
 export async function ingestDocumentBuffer(

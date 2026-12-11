@@ -77,6 +77,49 @@ export const AB_JUDGE_RUBRIC: JudgeRubricItem[] = [
   },
 ];
 
+/**
+ * 视角对比（lens）的评测指标。两份纪要是写给不同读者的，所以不比"谁更好"，也不算总分：
+ * 每一侧按"自己的提示词要什么"打分。权重仅用于展示各维度的相对重要性，不用于计算总分。
+ * 事实与证据仍然最重——换了视角，事实也不能换。
+ */
+export const AB_JUDGE_RUBRIC_PERSPECTIVE: JudgeRubricItem[] = [
+  {
+    id: 'factuality',
+    label: '事实与数据可信度',
+    weight: 30,
+    question: '输出里的数字、实体、结论是否真实、内部自洽？有无编造？',
+    anchors: { low: '存在编造或相互矛盾的数据', mid: '主体可信，个别数据无法确认', high: '关键数据均可核实且自洽' },
+  },
+  {
+    id: 'grounding',
+    label: '过程证据支撑',
+    weight: 25,
+    question: '关键结论能否在过程日志（取数、检索、抽取的事实）里找到出处？',
+    anchors: { low: '没有依据却给出具体结论', mid: '部分结论超出证据范围', high: '结论均能对应到具体来源' },
+  },
+  {
+    id: 'lens_fit',
+    label: '视角契合度',
+    weight: 25,
+    question: '输出是否按"本侧提示词"要求的视角/读者来取舍和组织？该视角的读者最关心的内容是否被放在前面、写透？',
+    anchors: { low: '没体现要求的视角，或与另一侧几乎一样', mid: '有侧重，但取舍不彻底', high: '取舍、措辞、重点都明显服务于该视角' },
+  },
+  {
+    id: 'completeness',
+    label: '视角内完整度',
+    weight: 10,
+    question: '在本侧视角的范围内，是否遗漏了该视角读者必须知道的要点？',
+    anchors: { low: '漏掉关键要点', mid: '覆盖主要要点', high: '要点齐全' },
+  },
+  {
+    id: 'clarity',
+    label: '结构与可读性',
+    weight: 10,
+    question: '结论是否前置、结构是否清晰？',
+    anchors: { low: '杂乱难读', mid: '可读但冗长', high: '结论先行、层次清楚' },
+  },
+];
+
 /** 两个端点是否指向同一个模型（provider + modelId；custom 再比 baseUrl） */
 export function isSameModelEndpoint(
   a: Pick<ModelEndpointConfig, 'provider' | 'modelId' | 'baseUrl'>,

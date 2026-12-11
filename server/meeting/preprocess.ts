@@ -22,6 +22,11 @@ export interface PreprocessResult {
   chunks: TranscriptChunk[];
 }
 
+/** 剥掉上传解析生成的"### 第 N 页"标题行（只认这一种精确形式，不碰正文里的其它井号） */
+export function stripPageHeadings(text: string): string {
+  return text.replace(/^### 第 \d+ 页[ \t]*\n?/gm, '');
+}
+
 export function preprocessTranscript(params: {
   text: string;
   docId?: string;
@@ -34,7 +39,9 @@ export function preprocessTranscript(params: {
 }): PreprocessResult {
   const warnings: string[] = [];
 
-  const { text: source, truncated } = stripTruncationMarker(params.text);
+  const { text: unpaged, truncated } = stripTruncationMarker(params.text);
+  // PDF 上传会按页加"### 第 N 页"标题。转写的页码没有业务含义，还会把跨页的发言劈成两段，先剥掉
+  const source = stripPageHeadings(unpaged);
   if (truncated) {
     warnings.push('这份转写在上传解析时已被截断（超过 8 万字上限），尾部内容已丢失，纪要不会覆盖被截掉的部分。');
   }

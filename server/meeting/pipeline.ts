@@ -16,7 +16,8 @@ import type {
 import type { ChunkExtraction, MeetingLens, TranscriptChunk } from '../../src/shared/meeting.ts';
 import { getWorkspaceGovernancePrefs } from '../governance.ts';
 import { extractChunk, runPool } from './extract.ts';
-import { addPendingSuspects } from './glossary.ts';
+import { addPendingSuspects, getEffectiveEntries } from './glossary.ts';
+import { currentSharedRunId, sharedMemo, stableKey } from '../sharedResults.ts';
 import { buildFactBase, mergeItems } from './merge.ts';
 import { preprocessTranscript } from './preprocess.ts';
 import { detectLens, renderMinutes } from './render.ts';
@@ -56,6 +57,10 @@ export async function runMeetingMinutes(params: {
   customerId?: string;
   /** 把存疑词写入词典"待确认区"（默认开启；待确认条目不参与预处理，写入无副作用于后续任务） */
   writeGlossaryDelta?: boolean;
+  /** 抽取并发（默认 3）。按分钟计的 TPM 限额很紧时（如 8000）调成 1，避免多片同时撞限流互相拖慢 */
+  extractConcurrency?: number;
+  /** 单片最大字符数（默认 6000）。单次请求的 token 上限很紧时调小：Groq 会把输入加上请求的最大输出一起算进单次上限 */
+  maxChunkChars?: number;
 }): Promise<{ markdown: string }> {
   const { docs, prompt, settings, emit, signal, customerId } = params;
   const writeGlossaryDelta = params.writeGlossaryDelta !== false;
@@ -80,7 +85,8 @@ export async function runMeetingMinutes(params: {
   };
 
   let step = 0;
-  const maxSteps = 4;
+  // 对照运行多一个“共用事实库”的步骤
+  const maxSteps = currentSharedRunId() ? 5 : 4;
   const beginStep = (name: string, endpoint?: ModelEndpointConfig, phase: 'model' | 'synth' = 'model') => {
     step++;
     const traceId = `meeting_${step}_${Date.now()}`;
@@ -129,6 +135,7 @@ export async function runMeetingMinutes(params: {
     docId: doc.docId,
     fileName: doc.fileName,
     customerId,
+    maxChunkChars: params.maxChunkChars,
   });
   endStep(
     s1,
@@ -140,70 +147,123 @@ export async function runMeetingMinutes(params: {
     qualityNotes.push(`转写较长（${chunks.length} 片），抽取调用较多，耗时与 Token 消耗会相应增加。`);
   }
 
-  // 2) 分片抽取（轻量模型，并发）
-  const s2 = beginStep(`分片事实与信号抽取（${chunks.length} 片）`, settings.lightweight);
-  let finished = 0;
-  const results = await runPool(
-    chunks,
-    EXTRACT_CONCURRENCY,
-    async (chunk: TranscriptChunk) => {
-      const r = await extractChunk({ chunk, endpoint: settings.lightweight, signal });
-      record(settings.lightweight, 'lightweight', r.usage);
-      finished++;
-      return r.extraction;
-    },
-    signal
-  );
-  const extractions: ChunkExtraction[] = results;
-  const failed = extractions.filter((e) => e.failed);
-  if (failed.length) {
-    qualityNotes.push(
-      `${failed.length}/${chunks.length} 个片段抽取失败（${failed[0].failed}），这些片段的内容没有进入纪要：${failed.map((f) => f.chunkId).join('、')}。`
-    );
+  // 2～3) 分片抽取 + 全局归并 + 确定性校验。
+  // 这一整段耗时最长（十几次模型调用），且随机性最大。A/B 对照里两侧只差"提示词/视角"时，
+  // 如果各跑一遍，两侧的事实库本身就不同，变量被污染，还会翻倍成本、互相撞限流。
+  // 所以对照时通过 sharedMemo 只执行一次，另一侧复用；非对照运行行为与之前完全一致。
+  interface FactStage {
+    extractions: ChunkExtraction[];
+    itemCount: number;
+    /** itemCount 为 0 时没有事实库 */
+    base?: ReturnType<typeof buildFactBase>;
+    notes: string[];
+    s2Detail: string;
+    s3Detail: string;
   }
-  const itemCount = extractions.reduce((n, e) => n + e.items.length, 0);
-  endStep(s2, `完成 ${finished}/${chunks.length} 片 · 抽到 ${itemCount} 条${failed.length ? ` · 失败 ${failed.length} 片` : ''}`);
+  const runFactStage = async (): Promise<FactStage> => {
+    const notes: string[] = [];
+    // 2) 分片抽取（轻量模型，并发）
+    const s2 = beginStep(`分片事实与信号抽取（${chunks.length} 片）`, settings.lightweight);
+    let finished = 0;
+    const results = await runPool(
+      chunks,
+      Math.max(1, Math.min(6, Math.round(params.extractConcurrency ?? EXTRACT_CONCURRENCY))),
+      async (chunk: TranscriptChunk) => {
+        const r = await extractChunk({ chunk, endpoint: settings.lightweight, signal });
+        record(settings.lightweight, 'lightweight', r.usage);
+        finished++;
+        return r.extraction;
+      },
+      signal
+    );
+    const extractions: ChunkExtraction[] = results;
+    const failed = extractions.filter((e) => e.failed);
+    if (failed.length) {
+      notes.push(
+        `${failed.length}/${chunks.length} 个片段抽取失败（${failed[0].failed}），这些片段的内容没有进入纪要：${failed.map((f) => f.chunkId).join('、')}。`
+      );
+    }
+    const itemCount = extractions.reduce((n, e) => n + e.items.length, 0);
+    const s2Detail = `完成 ${finished}/${chunks.length} 片 · 抽到 ${itemCount} 条${failed.length ? ` · 失败 ${failed.length} 片` : ''}`;
+    endStep(s2, s2Detail);
+    if (itemCount === 0) return { extractions, itemCount, notes, s2Detail, s3Detail: '' };
 
-  if (itemCount === 0) {
+    // 3) 归并（强模型）+ 确定性校验
+    const s3 = beginStep('全局归并与行动项校验', settings.escalation);
+    const clusterable = extractions.flatMap((e) =>
+      e.items.filter((i): i is Extract<typeof i, { kind: 'fact' | 'signal' }> => i.kind === 'fact' || i.kind === 'signal')
+    );
+    const merged = await mergeItems({ items: clusterable, endpoint: settings.escalation, signal });
+    merged.usage.forEach((u) => record(settings.escalation, 'escalation', u));
+    notes.push(...merged.warnings);
+    const base = buildFactBase(extractions, merged.clusters, manifest.structure.speakers);
+    if (!manifest.structure.speakers.length && base.actions.length) {
+      notes.push('没有识别出说话人，所有行动项的负责人都是"待认领"。');
+    }
+    // 存疑词 → 词典待确认区（尽力而为：写盘失败只提示，不影响纪要）
+    let glossaryNote = '';
+    if (writeGlossaryDelta && base.suspects.length > 0) {
+      try {
+        const r = addPendingSuspects({
+          suspects: base.suspects.map((x) => ({ term: x.term, reason: x.reason, context: x.context })),
+          meeting: doc.fileName,
+          customerId,
+        });
+        if (r.added > 0) {
+          notes.push(`有 ${r.added} 个存疑词/新术语已写入词典「待确认区」，请到设置里的「会议词典」确认后才会生效（待确认词不参与标注）。`);
+          glossaryNote = ` · 词典待确认 +${r.added}`;
+        }
+      } catch (err) {
+        notes.push(`存疑词写入词典失败（${err instanceof Error ? err.message.slice(0, 60) : '未知错误'}），不影响本次纪要。`);
+      }
+    }
+    const q = base.quoteStats;
+    const s3Detail = `${base.clusters.length} 个主题簇 · ${base.actions.length} 项行动 · 引文核对 ${q.verified}/${q.total}${q.demoted ? `（${q.demoted} 条"陈述"因引文对不上被降为推测）` : ''}${glossaryNote}`;
+    endStep(s3, s3Detail);
+    return { extractions, itemCount, base, notes, s2Detail, s3Detail };
+  };
+
+  // 对照运行里：键 = 输入文本 + 词典 + 两档模型 + 切片大小，任何一项不同都不共用
+  let stage: FactStage;
+  if (currentSharedRunId()) {
+    const waitStep = beginStep('事实抽取与归并（A/B 对照两侧共用，只执行一次）');
+    let computedHere = false;
+    const shared = await sharedMemo(
+      'meeting-fact-stage',
+      stableKey({
+        text: doc.fullText,
+        customerId: customerId ?? null,
+        glossary: getEffectiveEntries(customerId)
+          .filter((e) => e.status === 'confirmed')
+          .map((e) => [e.term, e.aliases, e.kind]),
+        light: [settings.lightweight.provider, settings.lightweight.modelId, settings.lightweight.thinking ?? 'default'],
+        strong: [settings.escalation.provider, settings.escalation.modelId, settings.escalation.thinking ?? 'default'],
+        maxChunkChars: params.maxChunkChars ?? null,
+      }),
+      async () => {
+        computedHere = true;
+        endStep(waitStep, '由本侧执行（对照另一侧会复用这份结果）');
+        return runFactStage();
+      }
+    );
+    stage = shared.value;
+    if (!computedHere) {
+      endStep(
+        waitStep,
+        `复用对照另一侧的事实库：${stage.s2Detail}${stage.s3Detail ? `；${stage.s3Detail}` : ''}（本侧 0 Token，耗时不代表真实成本）`
+      );
+    }
+  } else {
+    stage = await runFactStage();
+  }
+  const { extractions } = stage;
+  qualityNotes.push(...stage.notes);
+  if (stage.itemCount === 0 || !stage.base) {
     return finish(
       `## 没有抽取到有效内容\n\n${[...qualityNotes, '所有片段都没有抽取到可用条目，通常是模型输出格式不符或调用失败。请换一个更强的轻量模型后重试。'].map((n) => `- ${n}`).join('\n')}`
     );
   }
-
-  // 3) 归并（强模型）+ 确定性校验
-  const s3 = beginStep('全局归并与行动项校验', settings.escalation);
-  const clusterable = extractions.flatMap((e) =>
-    e.items.filter((i): i is Extract<typeof i, { kind: 'fact' | 'signal' }> => i.kind === 'fact' || i.kind === 'signal')
-  );
-  const merged = await mergeItems({ items: clusterable, endpoint: settings.escalation, signal });
-  merged.usage.forEach((u) => record(settings.escalation, 'escalation', u));
-  qualityNotes.push(...merged.warnings);
-  const base = buildFactBase(extractions, merged.clusters, manifest.structure.speakers);
-  if (!manifest.structure.speakers.length && base.actions.length) {
-    qualityNotes.push('没有识别出说话人，所有行动项的负责人都是"待认领"。');
-  }
-  // 存疑词 → 词典待确认区（尽力而为：写盘失败只提示，不影响纪要）
-  let glossaryNote = '';
-  if (writeGlossaryDelta && base.suspects.length > 0) {
-    try {
-      const r = addPendingSuspects({
-        suspects: base.suspects.map((x) => ({ term: x.term, reason: x.reason, context: x.context })),
-        meeting: doc.fileName,
-        customerId,
-      });
-      if (r.added > 0) {
-        qualityNotes.push(`有 ${r.added} 个存疑词/新术语已写入词典「待确认区」，请到设置里的「会议词典」确认后才会生效（待确认词不参与标注）。`);
-        glossaryNote = ` · 词典待确认 +${r.added}`;
-      }
-    } catch (err) {
-      qualityNotes.push(`存疑词写入词典失败（${err instanceof Error ? err.message.slice(0, 60) : '未知错误'}），不影响本次纪要。`);
-    }
-  }
-  const q = base.quoteStats;
-  endStep(
-    s3,
-    `${base.clusters.length} 个主题簇 · ${base.actions.length} 项行动 · 引文核对 ${q.verified}/${q.total}${q.demoted ? `（${q.demoted} 条"陈述"因引文对不上被降为推测）` : ''}${glossaryNote}`
-  );
+  const base = stage.base;
 
   // 4) 视角渲染（强模型）
   const s4 = beginStep(`视角渲染（${lens === 'both' ? '两个视角' : lens === 'presales' ? '售前/产品' : '交付/架构'}）`, settings.escalation, 'synth');

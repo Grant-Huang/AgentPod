@@ -26,6 +26,7 @@ import {
 import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
 import { judgeAbPair } from './server/judge.ts';
+import { withSharedRun } from './server/sharedResults.ts';
 import {
   confirmGlossaryEntry,
   createCustomer,
@@ -550,6 +551,7 @@ async function startServer() {
           Number.isFinite(Number(defaultWordBudget.max))
             ? { min: Number(defaultWordBudget.min), max: Number(defaultWordBudget.max) }
             : undefined,
+        params: Array.isArray(req.body?.params) ? req.body.params : undefined,
         nodes: nodes as DagNodeSpec[],
       });
       res.json(saved);
@@ -562,21 +564,28 @@ async function startServer() {
   app.put('/api/dags/:id', (req, res) => {
     const dagId = String(req.params.id || '');
     const { name, description, triggers, defaultWordBudget, nodes, enabled } = req.body || {};
-    const updated = updateExistingDag(dagId, {
-      name: typeof name === 'string' ? name : undefined,
-      description: typeof description === 'string' ? description : undefined,
-      triggers: Array.isArray(triggers) ? triggers.map(String) : undefined,
-      defaultWordBudget:
-        defaultWordBudget === null
-          ? null
-          : defaultWordBudget &&
-              Number.isFinite(Number(defaultWordBudget.min)) &&
-              Number.isFinite(Number(defaultWordBudget.max))
-            ? { min: Number(defaultWordBudget.min), max: Number(defaultWordBudget.max) }
-            : undefined,
-      nodes: Array.isArray(nodes) ? (nodes as DagNodeSpec[]) : undefined,
-      enabled: typeof enabled === 'boolean' ? enabled : undefined,
-    });
+    let updated: ReturnType<typeof updateExistingDag>;
+    try {
+      updated = updateExistingDag(dagId, {
+        name: typeof name === 'string' ? name : undefined,
+        description: typeof description === 'string' ? description : undefined,
+        triggers: Array.isArray(triggers) ? triggers.map(String) : undefined,
+        defaultWordBudget:
+          defaultWordBudget === null
+            ? null
+            : defaultWordBudget &&
+                Number.isFinite(Number(defaultWordBudget.min)) &&
+                Number.isFinite(Number(defaultWordBudget.max))
+              ? { min: Number(defaultWordBudget.min), max: Number(defaultWordBudget.max) }
+              : undefined,
+        nodes: Array.isArray(nodes) ? (nodes as DagNodeSpec[]) : undefined,
+        enabled: typeof enabled === 'boolean' ? enabled : undefined,
+      });
+    } catch (err) {
+      // script / map 节点配置不合法时（未注册脚本、mapOver 指错等）给出可读错误，而不是 500
+      res.status(400).json({ error: err instanceof Error ? err.message : '更新 DAG 失败' });
+      return;
+    }
     if (!updated) {
       res.status(404).json({ error: '未找到指定 DAG 工作流。' });
       return;
@@ -889,6 +898,8 @@ async function startServer() {
     try {
       const endpoint = req.body?.endpoint;
       const userPrompt = String(req.body?.userPrompt || '').trim();
+      const userPromptB = req.body?.userPromptB ? String(req.body.userPromptB).trim() : undefined;
+      const variable = ['model', 'prompt', 'lens'].includes(req.body?.variable) ? req.body.variable : undefined;
       const sideA = req.body?.sideA;
       const sideB = req.body?.sideB;
       if (!endpoint?.provider || !endpoint?.modelId) {
@@ -902,6 +913,8 @@ async function startServer() {
       const report = await judgeAbPair({
         endpoint,
         userPrompt,
+        userPromptB,
+        variable,
         sideA,
         sideB,
         hasLoadedContext: Boolean(req.body?.hasLoadedContext),
@@ -1065,27 +1078,31 @@ async function startServer() {
     const clientAbort = new AbortController();
     res.on('close', () => clientAbort.abort());
 
+    // A/B 对照：前端给同一轮的两侧传同一个 compareRunId，两侧对同一工具的相同请求只真正执行一次
+    const compareRunId = typeof req.body?.compareRunId === 'string' ? req.body.compareRunId : undefined;
     try {
-      if (process.env.AGENTPOD_DIRECT_FIRST === '0') {
-        // 紧急回退开关：绕过 Direct-first，沿用原单体 harness
-        await runHarnessSession({ workbookId, docIds, prompt, history, settings, contextConfig, emit });
-      } else {
-        const conversationId = String(req.body?.conversationId || `conv_${Date.now().toString(36)}`);
-        const messageId = String(req.body?.messageId || `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
-        await handleUserMessage({
-          conversationId,
-          messageId,
-          prompt,
-          history,
-          settings,
-          workbookId,
-          docIds,
-          contextConfig,
-          detach: req.body?.detach === true,
-          emit,
-          clientSignal: clientAbort.signal,
-        });
-      }
+      await withSharedRun(compareRunId, async () => {
+        if (process.env.AGENTPOD_DIRECT_FIRST === '0') {
+          // 紧急回退开关：绕过 Direct-first，沿用原单体 harness
+          await runHarnessSession({ workbookId, docIds, prompt, history, settings, contextConfig, emit });
+        } else {
+          const conversationId = String(req.body?.conversationId || `conv_${Date.now().toString(36)}`);
+          const messageId = String(req.body?.messageId || `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+          await handleUserMessage({
+            conversationId,
+            messageId,
+            prompt,
+            history,
+            settings,
+            workbookId,
+            docIds,
+            contextConfig,
+            detach: req.body?.detach === true,
+            emit,
+            clientSignal: clientAbort.signal,
+          });
+        }
+      });
     } catch (err) {
       const message = err instanceof Error ? err.message : '流式会话执行出错';
       emit({ type: 'error', message });

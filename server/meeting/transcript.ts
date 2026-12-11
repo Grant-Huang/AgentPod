@@ -21,8 +21,19 @@ const TIME = String.raw`\d{1,2}:\d{2}(?::\d{2})?`;
 // 说话人：1～16 个非空白、非冒号、非括号字符，且不以数字开头（避免把时间当人名）
 const NAME = String.raw`[^\s:：\d\[\]()（）【】][^\s:：\[\]()（）【】]{0,15}`;
 
-/** 形如"张三 00:12:34"的标题行：发言内容在后续行 */
-const HEADER_SPEAKER_TIME = new RegExp(String.raw`^\s*(${NAME})\s+[\[(（【]?(${TIME})[\])）】]?\s*$`);
+// 转写软件常用的匿名说话人："发言人 1""说话人2""Speaker 3"（带空格和数字，上面的 NAME 容不下）
+const ANON_SPEAKER = String.raw`(?:发言人|说话人|讲话人|发言者|[Ss]peaker|SPEAKER)\s*[A-Za-z]?\d{1,3}`;
+const ANON_SPEAKER_RE = new RegExp(`^${ANON_SPEAKER}$`);
+
+/** 形如"张三 00:12:34"或"发言人 1 00:12:34"的标题行：发言内容在后续行 */
+const HEADER_SPEAKER_TIME = new RegExp(
+  String.raw`^\s*(${ANON_SPEAKER}|${NAME})\s+[\[(（【]?(${TIME})[\])）】]?\s*$`
+);
+
+/** 匿名说话人去掉内部空格（"发言人 1"→"发言人1"），具名说话人原样 */
+function normalizeSpeaker(name: string): string {
+  return ANON_SPEAKER_RE.test(name) ? name.replace(/\s+/g, '') : name;
+}
 /** 形如"[00:12:34] 张三：内容"或"00:12:34 张三"：时间在前 */
 const TIME_FIRST = new RegExp(String.raw`^\s*[\[(（【]?(${TIME})[\])）】]?\s*[-–—]?\s*(?:(${NAME})\s*[:：]?)?\s*(.*)$`);
 /** 形如"张三：内容"：说话人在前、同行内容 */
@@ -63,7 +74,7 @@ function findMarkers(lines: RawLine[]): Marker[] {
     if (!l.text.trim()) return;
     const h = l.text.match(HEADER_SPEAKER_TIME);
     if (h) {
-      strong.push({ line: i, speaker: h[1], time: h[2], inline: false });
+      strong.push({ line: i, speaker: normalizeSpeaker(h[1]), time: h[2], inline: false });
       return;
     }
     const t = l.text.match(TIME_FIRST);
