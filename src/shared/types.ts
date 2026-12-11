@@ -685,6 +685,8 @@ export type StreamEvent =
       error?: string;
       durationMs: number;
       usage?: TokenUsage;
+      /** 对照实验中被拦截的写入动作（一句话描述）；有值表示该工具调用没有真正执行 */
+      blockedWrite?: string;
     }
   | {
       type: 'escalation';
@@ -769,6 +771,8 @@ export interface ChatTraceItem {
   durationMs?: number;
   rowCount?: number;
   tokens?: number;
+  /** 对照实验中被拦截的写入动作（一句话描述）；有值表示该动作没有真正执行、也不会保存 */
+  blockedWrite?: string;
 }
 
 export interface ChatAttachmentChip {
@@ -829,7 +833,7 @@ export interface CompareTurnPair {
   userMessageB?: ChatMessage;
   /**
    * 派生对照会话时从原会话带过来的历史轮次：两侧拿到完全相同的上下文，
-   * 只作为后续提问的背景展示，不参与评测。
+   * 只作为后续提问的背景展示，不参与评审。
    */
   inherited?: boolean;
   responseA: ChatMessage;
@@ -839,13 +843,113 @@ export interface CompareTurnPair {
 }
 
 /**
- * 一次对照只改一个变量：
- *  - model：B 用另一组模型（其余相同）；
- *  - prompt：两侧模型相同，B 用不同的提示词（措辞变体）；
- *  - lens：两侧模型相同，提示词指向不同视角（如售前 vs 架构）。视角写给不同读者，
- *    评测不判总分胜负，只评各自贴合度、事实一致性与遗漏。
+ * 一次对照实验只改一个变量（其余两侧完全相同）：
+ *  - model：两侧各自任选一组模型（轻量档 + 重推理档），思考强度沿用共同设置；
+ *  - thinking：模型相同，两侧各自选思考强度；
+ *  - skill：两侧各自选"默认 / 不注入技能指令"；
+ *  - dag：两侧各自选"走 / 不走 DAG"；
+ *  - prompt：共享主体 + 两侧各自的追加内容（评审时再选按优劣还是按视角评）；
+ *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素；
+ *  - lens：旧版"视角"变量，只为兼容已有会话保留，新实验不再产生（视角差异属于 prompt，口径在评审时选）。
  */
-export type CompareVariable = 'model' | 'prompt' | 'lens';
+export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'prompt' | 'whole' | 'lens';
+
+/** 变量的展示名（界面、实验摘要、评审说明共用，保证各处叫法一致）；Record 保证新增变量时编译期提醒补全 */
+export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
+  model: '模型',
+  thinking: '思考强度',
+  skill: '技能',
+  dag: 'DAG',
+  prompt: '提示词',
+  whole: '整体配置',
+  lens: '视角（旧版）',
+};
+
+/** 某一侧在"被选中的那个变量"上的取值；没被选中的部分一律取共同设置（base） */
+export type CompareVariantValue =
+  | { variable: 'model'; lightweight: ModelEndpointConfig; escalation: ModelEndpointConfig }
+  | { variable: 'thinking'; lightweight: ThinkingSetting; escalation: ThinkingSetting }
+  | { variable: 'skill'; disableSkillInstructions: boolean }
+  | { variable: 'dag'; disableDag: boolean }
+  | { variable: 'prompt'; addition: string }
+  | { variable: 'whole'; settings: GatewaySettings; addition: string };
+
+/**
+ * 一次实验的配置快照：base 是两侧共同的设置（创建时取自全局设置），a / b 只描述被选中的变量。
+ * 每个实验卡自带一份快照，评审和建议都读它，不读"当前"配置，所以事后改设置不会让历史归因出错。
+ */
+export interface CompareExperimentSpec {
+  base: GatewaySettings;
+  a: CompareVariantValue;
+  b: CompareVariantValue;
+}
+
+/** 评审之后的建议里"下一步"的类型，界面据此决定是否提供一键预填 */
+export type CompareNextStepKind =
+  | 'rejudge_other_model'
+  | 'rerun_other_question'
+  | 'verify_flagged_claims'
+  | 'confirm_cost_gap'
+  | 'reconcile_conflicts'
+  | 'split_whole_config';
+
+/**
+ * 评审之后的建议（确定性部分，由代码按规则生成，不让模型自由发挥）：
+ *  - verdict 是结论档位；证据不足时宁可不给倾向，也不据一次样本鼓励改配置；
+ *  - cost 来自实际用量与耗时；
+ *  - 所有建议都带样本量声明。
+ */
+export interface CompareAdvice {
+  verdict: 'prefer_a' | 'prefer_b' | 'tie' | 'insufficient' | 'perspective';
+  headline: string;
+  reasons: string[];
+  cost: {
+    tokensA?: number;
+    tokensB?: number;
+    durationMsA?: number;
+    durationMsB?: number;
+    stepsA?: number;
+    stepsB?: number;
+    /** B 相对 A 的 Token 变化百分比（B 更省为负）；缺数据时为 null */
+    tokenDeltaPct: number | null;
+    durationDeltaPct: number | null;
+    /** 某一侧明显更省（Token 差距达到阈值）时给出，否则为 null */
+    cheaperSide: 'a' | 'b' | null;
+  };
+  warnings: string[];
+  sampleNote: string;
+  nextSteps: Array<{ kind: CompareNextStepKind; text: string }>;
+}
+
+/** 一张实验卡：一次提问 + 两侧结果 + 评审 + 建议。默认只有一轮，不做两侧各自的多轮历史 */
+export interface CompareExperiment {
+  id: string;
+  createdAt: string;
+  spec: CompareExperimentSpec;
+  /** 共享的提示（不含各侧追加内容；两侧实际收到的 = 共享主体 + 各自追加） */
+  userMessage: ChatMessage;
+  responseA: ChatMessage;
+  responseB: ChatMessage;
+  durationMsA?: number;
+  durationMsB?: number;
+  judge?: AbJudgeReport;
+  advice?: CompareAdvice;
+  /** 已把某一侧"采用并继续"：记下是哪一侧、新会话的 id，卡片据此显示"已采用"并可跳转 */
+  adopted?: { side: 'a' | 'b'; sessionId: string };
+}
+
+/** 一个普通会话是从哪个对照实验的哪一侧"采用并继续"来的（只用于来源提示，不参与运行） */
+export interface AdoptedFrom {
+  sessionId: string;
+  experimentId: string;
+  /** 实验序号（1 起），用于文案"实验 N" */
+  experimentIndex: number;
+  side: 'a' | 'b';
+  /** 采用的那一侧的一句话描述，如"不走 DAG" */
+  label: string;
+  /** 该侧在对照中想执行但被拦下的写入（未执行、未保存） */
+  blockedWrites: string[];
+}
 
 export interface CompareSessionConfig {
   /** 缺省按 'model'（兼容旧会话） */
@@ -864,12 +968,22 @@ export interface ChatSession {
   mode?: 'single' | 'compare';
   compareConfig?: CompareSessionConfig;
   comparePairs?: CompareTurnPair[];
+  /** 新版对照会话：由若干实验卡组成（旧会话仍用 comparePairs，只读保留） */
+  compareExperiments?: CompareExperiment[];
   updatedAt: string;
   messages: ChatMessage[];
   workbook: WorkbookSummary | null;
   documents: UploadedDocumentSummary[];
   contextConfig?: SessionContextConfig;
   tokenUsage?: TokenUsage;
+  /**
+   * 会话级设置覆盖：有值时本会话的每次请求用它，而不是全局设置。
+   * 目前只由"采用对照实验的一侧并继续"产生；用户可随时在会话顶部改回全局设置。
+   * 不影响其他会话，也不会写回全局设置。
+   */
+  settingsOverride?: GatewaySettings;
+  /** 来源：由哪个对照实验的哪一侧采用而来 */
+  adoptedFrom?: AdoptedFrom;
 }
 
 /**
@@ -893,9 +1007,9 @@ export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
   autoEscalate: true,
 };
 
-// ───────────────────────── A/B 评测模型（LLM Judge） ─────────────────────────
+// ───────────────────────── A/B 评审模型（LLM Judge） ─────────────────────────
 
-/** 评测维度 id（见 server/judge.ts 的 AB_JUDGE_RUBRIC，权重合计 100） */
+/** 评审维度 id（见 server/judge.ts 的 AB_JUDGE_RUBRIC，权重合计 100） */
 export type JudgeDimensionId =
   | 'factuality'
   | 'grounding'
@@ -905,9 +1019,9 @@ export type JudgeDimensionId =
   | 'efficiency'
   | 'lens_fit';
 
-/** 送给评测模型的"单侧"材料：最终输出 + 过程日志 */
+/** 送给评审模型的"单侧"材料：最终输出 + 过程日志 */
 export interface AbJudgeSideInput {
-  /** 展示用模型名（只用于报告回显；发给评测模型的是匿名的"组合 A/B"，避免品牌偏见） */
+  /** 展示用模型名（只用于报告回显；发给评审模型的是匿名的"组合 A/B"，避免品牌偏见） */
   modelName?: string;
   content: string;
   traces?: ChatTraceItem[];
@@ -917,18 +1031,33 @@ export interface AbJudgeSideInput {
   intent?: string;
   escalated?: boolean;
   error?: string;
-  /** 本侧实际使用的模型标识（provider/modelId），仅用于判断两侧模型是否相同，不会发给评测模型 */
+  /** 本侧实际使用的模型标识（provider/modelId），仅用于判断两侧模型是否相同，不会发给评审模型 */
   modelKey?: string;
   /** 本侧命中并注入了指令的技能名 */
   matchedSkills?: string[];
   /** 对照开关：本侧是否关闭了技能指令注入 / DAG */
   skillInstructionsDisabled?: boolean;
   dagDisabled?: boolean;
-  /** 本侧使用的提示词原文（仅当两侧提示词不同时由前端带上）；发给评测模型用来判断"是否贴合各自意图" */
+  /** 本侧使用的提示词原文（仅当两侧提示词不同时由前端带上）；发给评审模型用来判断"是否贴合各自意图" */
   prompt?: string;
 }
 
-/** 确定性机检结果：不依赖评测模型，直接对"输出 vs 过程证据"做硬核对 */
+/**
+ * 实验卡交给评审的"结构化实验定义"：评审据此知道两侧到底改了什么，
+ * 不再靠两侧输入去反推（反推会漏掉思考强度、提示词追加等差异）。
+ * a / b 是两侧在所选变量上的取值描述，已匿名化（不披露模型型号，避免品牌偏见）。
+ */
+export interface JudgeExperimentInput {
+  variable: CompareVariable;
+  a: string;
+  b: string;
+  /** 能否把差异归因到单一变量；整体配置对比为 false */
+  attributable: boolean;
+  /** 整体配置对比时，两侧差异所在的方面（如"模型""思考强度"），仅作说明 */
+  areas?: string[];
+}
+
+/** 确定性机检结果：不依赖评审模型，直接对"输出 vs 过程证据"做硬核对 */
 export interface AbJudgeEvidenceCheck {
   /** 过程里执行了几次取数/检索类工具（sql + search） */
   dataToolCalls: number;
@@ -942,7 +1071,7 @@ export interface AbJudgeEvidenceCheck {
 
 export type JudgeClaimVerdict = 'supported' | 'unsupported' | 'contradicted' | 'unverifiable';
 
-/** 评测模型逐条核实的关键断言 */
+/** 评审模型逐条核实的关键断言 */
 export interface AbJudgeClaim {
   side: 'a' | 'b';
   claim: string;
@@ -956,15 +1085,15 @@ export interface AbJudgeDimensionScore {
   label: string;
   /** 权重（百分比，全体维度合计 100） */
   weight: number;
-  /** 1–5 分，null 表示评测模型未给出 */
+  /** 1–5 分，null 表示评审模型未给出 */
   scoreA: number | null;
   scoreB: number | null;
   note: string;
 }
 
-/** 换位复评结果：把 A/B 顺序对调后再评一次，用来排除评测模型的位置偏好 */
+/** 换位复评结果：把 A/B 顺序对调后再评一次，用来排除评审模型的位置偏好 */
 export interface AbJudgePositionCheck {
-  /** 是否实际做了第二次评测（用户关闭、或第二次失败/无法解析时为 false） */
+  /** 是否实际做了第二次评审（用户关闭、或第二次失败/无法解析时为 false） */
   performed: boolean;
   /**
    * consistent：两次结论一致；
@@ -997,7 +1126,7 @@ export interface AbJudgeReport {
   evidenceCheck: { a: AbJudgeEvidenceCheck; b: AbJudgeEvidenceCheck };
   judgeModel: string;
   usage?: TokenUsage;
-  /** 解析评测模型输出失败时为 true：此时只有机检结果，没有模型打分 */
+  /** 解析评审模型输出失败时为 true：此时只有机检结果，没有模型打分 */
   degraded?: boolean;
   /** 换位复评情况；未启用时缺省 */
   positionCheck?: AbJudgePositionCheck;

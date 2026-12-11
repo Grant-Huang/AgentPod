@@ -1,0 +1,406 @@
+/**
+ * 一张实验卡：一次提问 + 两侧结果 + 实测对比 + 评审 + 建议，全部嵌在会话里（无弹窗）。
+ * 评审报告与建议存进 experiment 本身，随会话保存，刷新或离开再回来仍然在。
+ *
+ * 本组件只负责展示与收集评审设置；真正发请求、落盘由上层（App）完成，
+ * 这样评审进行中即使切换会话，结果也能回写到对应的实验卡。
+ */
+import { useMemo, useState, type ReactNode } from 'react';
+import { AlertTriangle, Clock, Gavel, Loader2, Minimize2, Columns2, Lightbulb } from 'lucide-react';
+import type {
+  ChatMessage,
+  CompareAdvice,
+  CompareExperiment,
+  GatewaySettings,
+  ModelEndpointConfig,
+  ProviderStatus,
+} from '../../shared/types';
+import { AB_JUDGE_RUBRIC, AB_JUDGE_RUBRIC_PERSPECTIVE, isSameModelEndpoint } from '../../shared/judge';
+import { describeExperiment, resolveSide } from '../../shared/experiment';
+import { blockedWritesOf, compareMetrics, computeSideMetrics, type MetricRow } from '../../shared/metrics';
+import { TierEditor } from '../UnifiedSettingsModal';
+import { JudgeReportView } from '../JudgeReportView';
+
+export interface JudgeRunOptions {
+  endpoint: ModelEndpointConfig;
+  swapCheck: boolean;
+  mode: 'quality' | 'perspective';
+}
+
+const fmtNum = (n: number) => n.toLocaleString('zh-CN');
+
+/** 单元格的数值展示：耗时换算成秒，其余按原单位 */
+function fmtMetric(row: MetricRow, v?: number): string {
+  if (v === undefined) return '—';
+  if (row.unit === 'ms') return `${(v / 1000).toFixed(2)} s`;
+  return `${fmtNum(v)} ${row.unit}`;
+}
+
+/** 实测对比表：只列有数据的行；"更省"只在差距明显时标出 */
+function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
+  const rows = useMemo(
+    () =>
+      compareMetrics(
+        computeSideMetrics(experiment.responseA, experiment.durationMsA),
+        computeSideMetrics(experiment.responseB, experiment.durationMsB)
+      // 两侧都没有数据、或两侧都是 0 的计数行没有信息量，不展示；耗时与 Token 始终展示
+      ).filter((r) => ['duration', 'totalTokens'].includes(r.id) ? r.a !== undefined || r.b !== undefined : (r.a ?? 0) !== 0 || (r.b ?? 0) !== 0),
+    [experiment]
+  );
+  const notes = [...new Set(rows.map((r) => r.note).filter(Boolean))] as string[];
+  return (
+    <div className="rounded-lg border border-slate-200 bg-white overflow-x-auto">
+      <table className="w-full text-xs">
+        <thead className="bg-slate-50 text-slate-500">
+          <tr>
+            <th className="text-left font-medium px-3 py-2">实测项</th>
+            <th className="text-right font-medium px-3 py-2">A</th>
+            <th className="text-right font-medium px-3 py-2">B</th>
+            <th className="text-right font-medium px-3 py-2">B 相对 A</th>
+            <th className="text-left font-medium px-3 py-2">更省</th>
+          </tr>
+        </thead>
+        <tbody className="tabular-nums">
+          {rows.map((r) => (
+            <tr key={r.id} className="border-t border-slate-100">
+              <td className="px-3 py-1.5 text-slate-800 whitespace-nowrap">{r.label}</td>
+              <td className={`px-3 py-1.5 text-right ${r.better === 'a' ? 'font-semibold text-emerald-700' : 'text-slate-700'}`}>{fmtMetric(r, r.a)}</td>
+              <td className={`px-3 py-1.5 text-right ${r.better === 'b' ? 'font-semibold text-emerald-700' : 'text-slate-700'}`}>{fmtMetric(r, r.b)}</td>
+              <td className="px-3 py-1.5 text-right text-slate-500">{r.deltaPct === null ? '—' : `${r.deltaPct > 0 ? '+' : ''}${r.deltaPct}%`}</td>
+              <td className="px-3 py-1.5 text-slate-600">{r.better ? `${r.better.toUpperCase()} 更省` : ''}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-500 space-y-0.5">
+        <div>耗时是前端从发出请求到收到结束事件的实测时间（含排队与网络）；Token 来自接口返回的真实用量；差距达到 20% 才标「更省」。</div>
+        {notes.map((n) => (
+          <div key={n} className="text-amber-700">
+            ⚠ {n}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const VERDICT_TONE: Record<CompareAdvice['verdict'], string> = {
+  prefer_a: 'border-blue-200 bg-blue-50/60 text-blue-950',
+  prefer_b: 'border-indigo-200 bg-indigo-50/60 text-indigo-950',
+  tie: 'border-slate-200 bg-slate-50 text-slate-800',
+  insufficient: 'border-amber-200 bg-amber-50 text-amber-950',
+  perspective: 'border-violet-200 bg-violet-50/60 text-violet-950',
+};
+
+function AdviceView({ advice, onReuse }: { advice: CompareAdvice; onReuse: () => void }) {
+  return (
+    <div className={`rounded-lg border px-4 py-3 text-xs space-y-2 ${VERDICT_TONE[advice.verdict]}`}>
+      <div className="flex items-center gap-1.5 font-semibold text-sm">
+        <Lightbulb className="w-4 h-4" strokeWidth={1.5} />
+        建议
+      </div>
+      <div className="font-medium">{advice.headline}</div>
+      {advice.reasons.length > 0 && (
+        <ul className="list-disc pl-5 space-y-0.5">
+          {advice.reasons.map((r, i) => (
+            <li key={i}>{r}</li>
+          ))}
+        </ul>
+      )}
+      {advice.warnings.length > 0 && (
+        <ul className="space-y-0.5 text-amber-900">
+          {advice.warnings.map((w, i) => (
+            <li key={i}>⚠ {w}</li>
+          ))}
+        </ul>
+      )}
+      {advice.nextSteps.length > 0 && (
+        <div>
+          <div className="font-medium">下一步（不会自动改任何设置）</div>
+          <ul className="list-disc pl-5 space-y-0.5 mt-0.5">
+            {advice.nextSteps.map((n) => (
+              <li key={n.kind}>{n.text}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+      <div className="text-[11px] opacity-75">{advice.sampleNote}</div>
+      <button type="button" onClick={onReuse} className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-50">
+        基于此再来一次
+      </button>
+    </div>
+  );
+}
+
+export function ExperimentCard({
+  index,
+  experiment,
+  settings,
+  providers,
+  renderMessage,
+  judging,
+  judgeError,
+  onJudge,
+  onCancelJudge,
+  onReuse,
+  onAdopt,
+  onJumpToKeys,
+}: {
+  index: number;
+  experiment: CompareExperiment;
+  /** 当前全局设置：评审模型默认取其重推理档 */
+  settings: GatewaySettings;
+  providers: ProviderStatus[];
+  /** 渲染一侧的助手消息（复用会话里现成的消息视图，保证和单栏看起来一致） */
+  renderMessage: (msg: ChatMessage, fallbackModelId: string) => ReactNode;
+  judging: boolean;
+  judgeError?: string | null;
+  onJudge: (opts: JudgeRunOptions) => void;
+  onCancelJudge: () => void;
+  /** 把本实验的变量与取值复制到"下一个实验"草稿，换个问题再来一次 */
+  onReuse: () => void;
+  /** 采用某一侧并继续：新建一个普通会话，带上问题与这一侧的回答、设置 */
+  onAdopt: (side: 'a' | 'b') => void;
+  onJumpToKeys: () => void;
+}) {
+  const { spec, responseA, responseB } = experiment;
+  const variable = spec.a.variable;
+  const finished = !responseA.isStreaming && !responseB.isStreaming;
+  const sideA = useMemo(() => resolveSide(spec, 'a'), [spec]);
+  const sideB = useMemo(() => resolveSide(spec, 'b'), [spec]);
+
+  const [judge, setJudge] = useState<ModelEndpointConfig>(settings.escalation);
+  const [swapCheck, setSwapCheck] = useState(true);
+  const [mode, setMode] = useState<'quality' | 'perspective'>('quality');
+  const [showSettings, setShowSettings] = useState(false);
+  const [showMetrics, setShowMetrics] = useState(true);
+  const [collapsedSide, setCollapsedSide] = useState<'a' | 'b' | null>(null);
+
+  const perspective = mode === 'perspective';
+  const rubric = perspective ? AB_JUDGE_RUBRIC_PERSPECTIVE : AB_JUDGE_RUBRIC;
+
+  // 评审模型是否与两侧配置或实际使用的任一模型相同（自评偏好风险），相同时在行内提示
+  const duplicateWith = useMemo(() => {
+    const used: Array<{ who: string; ep: Pick<ModelEndpointConfig, 'provider' | 'modelId' | 'baseUrl'> }> = [
+      { who: '组合 A 轻量层', ep: sideA.settings.lightweight },
+      { who: '组合 A 重推理层', ep: sideA.settings.escalation },
+      { who: '组合 B 轻量层', ep: sideB.settings.lightweight },
+      { who: '组合 B 重推理层', ep: sideB.settings.escalation },
+    ];
+    for (const [who, m] of [['组合 A 实际使用', responseA], ['组合 B 实际使用', responseB]] as const) {
+      if (m.activeProvider && m.activeModel) used.push({ who, ep: { provider: m.activeProvider, modelId: m.activeModel } });
+    }
+    return [...new Set(used.filter((u) => isSameModelEndpoint(judge, u.ep)).map((u) => u.who))];
+  }, [judge, sideA, sideB, responseA, responseB]);
+
+  const start = () => onJudge({ endpoint: judge, swapCheck: perspective ? false : swapCheck, mode });
+
+  const renderColumn = (side: 'a' | 'b', msg: ChatMessage, durationMs: number | undefined, sideSettings: GatewaySettings) => {
+    const isA = side === 'a';
+    return (
+      <div className="rounded-xl border border-slate-200 bg-white overflow-hidden min-w-0">
+        <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-center gap-2 min-w-0">
+            <span
+              className={`px-2 py-0.5 rounded text-[11px] font-semibold shrink-0 ${
+                isA ? 'bg-blue-50 text-blue-700 border border-blue-200' : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
+              }`}
+            >
+              组合 {isA ? 'A' : 'B'}
+            </span>
+            <span className="font-mono text-xs text-slate-700 truncate">{msg.activeModel || sideSettings.lightweight.modelId}</span>
+          </div>
+          <div className="flex items-center gap-2.5 text-[11px] text-slate-500 shrink-0 tabular-nums">
+            {durationMs !== undefined && (
+              <span className="inline-flex items-center gap-1 font-mono">
+                <Clock className="w-3 h-3 text-slate-400" strokeWidth={1.5} />
+                {(durationMs / 1000).toFixed(2)}s
+              </span>
+            )}
+            {msg.usage && msg.usage.totalTokens > 0 && <span className="font-mono">{fmtNum(msg.usage.totalTokens)} tok</span>}
+            <button
+              type="button"
+              onClick={() => onAdopt(side)}
+              disabled={!finished || Boolean(msg.error) || !msg.content.trim()}
+              title={
+                !finished
+                  ? '两侧都跑完后才能采用'
+                  : msg.error || !msg.content.trim()
+                    ? '这一侧没有可继续的回答'
+                    : `以组合 ${isA ? 'A' : 'B'} 的回答和设置新建一个普通会话继续聊；本实验保留，另一侧丢弃`
+              }
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <span>{experiment.adopted?.side === side ? '再次采用并继续' : '采用并继续'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setCollapsedSide(collapsedSide === side ? null : isA ? 'b' : 'a')}
+              title={collapsedSide === side ? '恢复并排' : `折叠${isA ? '组合 B' : '组合 A'}，聚焦这一侧`}
+              className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-600 hover:bg-slate-100"
+            >
+              {collapsedSide === side ? <Columns2 className="w-3 h-3" strokeWidth={1.5} /> : <Minimize2 className="w-3 h-3" strokeWidth={1.5} />}
+              <span>{collapsedSide === side ? '等宽' : '聚焦'}</span>
+            </button>
+          </div>
+        </div>
+        <div className="p-4">{renderMessage(msg, sideSettings.lightweight.modelId)}</div>
+      </div>
+    );
+  };
+
+  return (
+    <section className="space-y-3" aria-label={`实验 ${index}`}>
+      <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700">
+        <span className="font-semibold text-slate-900">实验 {index}</span>
+        <span className="mx-2 text-slate-300">|</span>
+        <span className="break-words">{describeExperiment(spec)}</span>
+      </div>
+
+      {experiment.adopted && (
+        <div className="text-[11px] text-emerald-700" data-testid="adopted-chip">
+          已采用组合 {experiment.adopted.side.toUpperCase()} 继续（在新会话中）
+        </div>
+      )}
+
+      {/* 共享的提示（各侧追加的内容已写在摘要里） */}
+      <div className="flex justify-end">
+        <div className="max-w-[82%] rounded-2xl bg-[#EEF3FB] border border-blue-100/80 px-4 py-2.5 text-sm text-slate-900 leading-relaxed whitespace-pre-wrap">
+          {experiment.userMessage.attachments && experiment.userMessage.attachments.length > 0 && (
+            <div className="mb-1 text-[11px] text-slate-500">附件：{experiment.userMessage.attachments.map((a) => a.name).join('、')}</div>
+          )}
+          {experiment.userMessage.content}
+        </div>
+      </div>
+
+      <div className={collapsedSide ? '' : 'grid grid-cols-1 md:grid-cols-2 gap-4 items-start'}>
+        {collapsedSide !== 'b' && renderColumn('a', responseA, experiment.durationMsA, sideA.settings)}
+        {collapsedSide !== 'a' && renderColumn('b', responseB, experiment.durationMsB, sideB.settings)}
+      </div>
+
+      {/* 对照实验里被拦下的写入：只记录、不执行，用户想保留就回普通会话重做 */}
+      {(blockedWritesOf(responseA).length > 0 || blockedWritesOf(responseB).length > 0) && (
+        <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-xs text-amber-900 space-y-1" data-testid="blocked-writes">
+          <div className="font-semibold">对照实验中被拦下的写入（未执行，不会保存）</div>
+          {(['a', 'b'] as const).map((side) => {
+            const items = blockedWritesOf(side === 'a' ? responseA : responseB);
+            if (items.length === 0) return null;
+            return (
+              <div key={side}>
+                <span className="font-medium">组合 {side.toUpperCase()}：</span>
+                {items.join('；')}
+              </div>
+            );
+          })}
+          <div className="text-amber-700">想保留这些操作，请在普通会话里重新执行。</div>
+        </div>
+      )}
+
+      {finished && (
+        <>
+          {/* 实测对比 */}
+          <div className="space-y-1.5">
+            <button type="button" onClick={() => setShowMetrics((v) => !v)} className="text-xs font-semibold text-slate-800 hover:text-slate-950">
+              实测对比（时间、Token、调用次数等真实记录）{showMetrics ? '▲' : '▼'}
+            </button>
+            {showMetrics && <MetricsTable experiment={experiment} />}
+          </div>
+
+          {/* 评审 */}
+          <div className="rounded-xl border border-violet-200 bg-violet-50/30 p-4 space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
+                <Gavel className="w-4 h-4 text-violet-600" strokeWidth={1.5} />
+                评审
+                <span className="text-xs font-normal text-slate-500">核实输出与过程日志，评审时两侧身份匿名</span>
+              </div>
+              <button type="button" onClick={() => setShowSettings((v) => !v)} className="text-xs text-slate-600 hover:text-slate-900">
+                评审设置 {showSettings ? '▲' : '▶'}
+              </button>
+            </div>
+
+            {showSettings && (
+              <div className="space-y-3">
+                <TierEditor
+                  title="评审模型"
+                  subtitle="从模型网关的列表中选择。建议选一个与 A、B 都不同的模型，避免对自己的输出有偏好。"
+                  tierKind="large"
+                  value={judge}
+                  providers={providers}
+                  onChange={setJudge}
+                  onJumpToKeys={onJumpToKeys}
+                />
+                {variable === 'prompt' && (
+                  <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs space-y-1.5">
+                    <div className="font-medium text-slate-700">评审口径</div>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input type="radio" name={`mode-${experiment.id}`} checked={mode === 'quality'} onChange={() => setMode('quality')} className="mt-0.5" />
+                      <span>比优劣：判总分与胜负（默认）</span>
+                    </label>
+                    <label className="flex items-start gap-2 cursor-pointer">
+                      <input type="radio" name={`mode-${experiment.id}`} checked={mode === 'perspective'} onChange={() => setMode('perspective')} className="mt-0.5" />
+                      <span>比视角：两份本来就写给不同读者，不判总分和胜负，只看各自贴合程度、互相是否矛盾、各自遗漏</span>
+                    </label>
+                  </div>
+                )}
+                {!perspective && (
+                  <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
+                    <input type="checkbox" className="mt-0.5" checked={swapCheck} onChange={(e) => setSwapCheck(e.target.checked)} />
+                    <span>
+                      换位复评
+                      <span className="text-slate-500">（把 A/B 顺序对调再评一次，排除评审模型的位置偏好；评审调用和 Token 约翻倍）</span>
+                    </span>
+                  </label>
+                )}
+                <div className="text-[11px] text-slate-500">
+                  评审指标（{rubric.length} 项{perspective ? '，不计总分' : '，总权重 100'}）：{rubric.map((d) => `${d.label}${perspective ? '' : `(${d.weight})`}`).join('、')}
+                </div>
+              </div>
+            )}
+
+            {duplicateWith.length > 0 && (
+              <div className="flex items-start gap-2 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 text-xs text-amber-900">
+                <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={1.5} />
+                <span>
+                  评审模型（{judge.provider} / {judge.modelId}）与「{duplicateWith.join('、')}」是同一个模型，结论可能带有自评偏好，请谨慎参考。点击「仍然使用该模型评审」即视为确认。
+                </span>
+              </div>
+            )}
+
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                disabled={judging}
+                onClick={start}
+                className={`inline-flex items-center gap-1.5 rounded-md text-white px-3.5 py-2 text-xs font-medium disabled:opacity-50 ${
+                  duplicateWith.length > 0 ? 'bg-amber-600 hover:bg-amber-700' : 'bg-violet-600 hover:bg-violet-700'
+                }`}
+              >
+                {judging ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Gavel className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                <span>
+                  {judging ? '评审中…' : duplicateWith.length > 0 ? '仍然使用该模型评审' : experiment.judge ? '重新评审' : '开始评审'}
+                </span>
+              </button>
+              {judging && (
+                <button type="button" onClick={onCancelJudge} className="text-xs text-slate-500 hover:text-slate-800">
+                  取消
+                </button>
+              )}
+            </div>
+            {judgeError && <p className="text-xs text-red-600">{judgeError}</p>}
+
+            {experiment.judge && (
+              <JudgeReportView
+                report={experiment.judge}
+                modelAName={responseA.activeModel || sideA.settings.lightweight.modelId}
+                modelBName={responseB.activeModel || sideB.settings.lightweight.modelId}
+              />
+            )}
+          </div>
+
+          {experiment.advice && <AdviceView advice={experiment.advice} onReuse={onReuse} />}
+        </>
+      )}
+    </section>
+  );
+}

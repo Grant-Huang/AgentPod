@@ -1,7 +1,7 @@
 /**
- * A/B 评测对比图标：两块面板分别标 A、B，右下角带一个“已核对”小徽标。
+ * A/B 评审对比图标：两块面板分别标 A、B，右下角带一个“已核对”小徽标。
  * 原来用的是通用的双栏图标（lucide Columns2），容易被理解成“把页面分成两栏显示”；
- * 这里加上 A/B 字母和评测徽标，表达“两套模型/配置并排评测”的含义。
+ * 这里加上 A/B 字母和评审徽标，表达“两套模型/配置并排评审”的含义。
  * 用 currentColor 着色，沿用调用处的文字颜色；通过 className 控制大小（建议 w-4~w-5）。
  */
 export function AbCompareIcon({
@@ -9,7 +9,7 @@ export function AbCompareIcon({
   badge = true,
 }: {
   className?: string;
-  /** 右下角的评测（已核对）徽标；空间很小时可关闭 */
+  /** 右下角的评审（已核对）徽标；空间很小时可关闭 */
   badge?: boolean;
 }) {
   return (
@@ -32,7 +32,7 @@ export function AbCompareIcon({
         <text x="6.25" y="10.4" dominantBaseline="central">A</text>
         <text x="17.75" y="10.4" dominantBaseline="central">B</text>
       </g>
-      {/* 评测徽标：白底圆 + 对勾，盖在右下角，表示“经过核对打分” */}
+      {/* 评审徽标：白底圆 + 对勾，盖在右下角，表示“经过核对打分” */}
       {badge && (
         <>
           <circle cx="18.5" cy="18.5" r="4.6" fill="white" />

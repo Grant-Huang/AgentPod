@@ -219,6 +219,7 @@ export function TierEditor({
   providers,
   onChange,
   onJumpToKeys,
+  hideThinking = false,
 }: {
   title: string;
   subtitle: string;
@@ -227,6 +228,8 @@ export function TierEditor({
   providers: ProviderStatus[];
   onChange: (next: ModelEndpointConfig) => void;
   onJumpToKeys?: () => void;
+  /** 对照实验里"换模型"时思考强度沿用全局，不在这里改，隐藏以免误导 */
+  hideThinking?: boolean;
 }) {
   const selectedProvider = providers.find((p) => p.provider === value.provider) || providers[0];
   // local 的默认地址按档位区分；其他 provider 只有一个默认地址
@@ -326,11 +329,13 @@ export function TierEditor({
           />
         </div>
 
-        <ThinkingSelect
-          value={value}
-          tier={tierKind === 'small' ? 'lightweight' : 'escalation'}
-          onChange={onChange}
-        />
+        {!hideThinking && (
+          <ThinkingSelect
+            value={value}
+            tier={tierKind === 'small' ? 'lightweight' : 'escalation'}
+            onChange={onChange}
+          />
+        )}
       </div>
 
       {suggestedModels.length > 0 && (

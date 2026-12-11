@@ -1,16 +1,16 @@
 /**
- * A/B 评测模型（LLM Judge）。
+ * A/B 评审模型（LLM Judge）。
  *
  * 做三件事，且刻意把"可确定的部分"与"需要判断的部分"分开：
  *  1. 机检（确定性，不调模型）：把输出里的具体数字与过程证据（SQL、检索来源、用户问题）做硬核对，
  *     抓"没查数据就报数字"这类幻觉。它只是线索，不是裁决——派生数字（占比、合计）本来就不会原样出现在日志里。
- *  2. 评测模型（需判断）：按 AB_JUDGE_RUBRIC 的指标逐项打分，并逐条核实关键断言。
- *     发给评测模型的是匿名的"组合 A / 组合 B"，不含模型名，避免品牌偏见。
+ *  2. 评审模型（需判断）：按 AB_JUDGE_RUBRIC 的指标逐项打分，并逐条核实关键断言。
+ *     发给评审模型的是匿名的"组合 A / 组合 B"，不含模型名，避免品牌偏见。
  *  3. 服务端重算：加权总分、胜负由服务端按权重计算，不采信模型自报的总分；
- *     机检发现"无证据却报数字"时，对事实/证据两维做上限封顶，防止评测模型被流畅的幻觉说服。
+ *     机检发现"无证据却报数字"时，对事实/证据两维做上限封顶，防止评审模型被流畅的幻觉说服。
  *
  * 核实范围：只对照"过程日志"里的内部证据。通用常识、外部世界的事实不在日志里，只标记为 unverifiable，
- * 不据此扣分，也没有让评测模型联网查证。
+ * 不据此扣分，也没有让评审模型联网查证。
  */
 import { invokeGatewayModel } from './gateway.ts';
 import { AB_JUDGE_RUBRIC, AB_JUDGE_RUBRIC_PERSPECTIVE } from '../src/shared/judge.ts';
@@ -24,11 +24,13 @@ import type {
   ChatTraceItem,
   JudgeClaimVerdict,
   JudgeDimensionId,
+  JudgeExperimentInput,
   ModelEndpointConfig,
   TokenUsage,
 } from '../src/shared/types.ts';
+import { COMPARE_VARIABLE_LABEL } from '../src/shared/types.ts';
 
-/** 材料长度上限：评测模型的上下文有限，也避免把整份长输出原样塞进去 */
+/** 材料长度上限：评审模型的上下文有限，也避免把整份长输出原样塞进去 */
 const MAX_CONTENT_CHARS = 6000;
 const MAX_TRACE_ITEMS = 40;
 const MAX_TRACE_TEXT = 320;
@@ -91,7 +93,7 @@ export function runEvidenceCheck(
   };
 }
 
-// ───────────────────────── 2. 评测提示词 ─────────────────────────
+// ───────────────────────── 2. 评审提示词 ─────────────────────────
 
 function clip(text: string | undefined, max: number): string {
   const t = (text || '').trim();
@@ -109,7 +111,7 @@ function describeTrace(t: ChatTraceItem, i: number): string {
   return bits.join(' | ');
 }
 
-/** 单侧材料 → 评测模型可读的文本块（匿名） */
+/** 单侧材料 → 评审模型可读的文本块（匿名） */
 export function renderSideBlock(
   label: '组合 A' | '组合 B',
   side: AbJudgeSideInput,
@@ -149,7 +151,7 @@ export function renderSideBlock(
 /**
  * 自动生成"两侧差异"说明，并识别是否混入了多个变量。
  * 只列出确定能从配置里看出的差异：模型是否相同、技能指令开关、DAG 开关。
- * 返回 confounded=true 表示同时存在多个差异，评测模型不应把结果归因到某一个因素。
+ * 返回 confounded=true 表示同时存在多个差异，评审模型不应把结果归因到某一个因素。
  */
 export function describeExperimentDiff(
   a: AbJudgeSideInput,
@@ -167,7 +169,7 @@ export function describeExperimentDiff(
   flag('DAG 状态机', a.dagDisabled, b.dagDisabled);
 
   if (diffs.length === 0) {
-    return { text: '两侧配置未发现可识别的差异（可能是同配置重复对照），按常规质量对比评测。', confounded: false, diffs };
+    return { text: '两侧配置未发现可识别的差异（可能是同配置重复对照），按常规质量对比评审。', confounded: false, diffs };
   }
   if (diffs.length === 1) {
     return {
@@ -188,9 +190,65 @@ export function describeExperimentDiff(
 }
 
 /**
- * 视角对比（lens）的评测提示词。两份输出是写给不同读者/视角的，
+ * 规整来自请求体的结构化实验定义：变量必须是已知值，文本字段截断并转成字符串，
+ * 不合法就返回 undefined（退回旧的"从两侧输入反推"）。这些文本会进入评审提示词，所以不信任原样输入。
+ */
+export function sanitizeJudgeExperiment(raw: unknown): JudgeExperimentInput | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const variable = String(r.variable ?? '');
+  if (!Object.prototype.hasOwnProperty.call(COMPARE_VARIABLE_LABEL, variable)) return undefined;
+  const text = (v: unknown) => String(v ?? '').replace(/\s+/g, ' ').trim().slice(0, 200);
+  const out: JudgeExperimentInput = {
+    variable: variable as JudgeExperimentInput['variable'],
+    a: text(r.a),
+    b: text(r.b),
+    // 整体配置对比永远不可归因，不信任请求里自报的 attributable
+    attributable: variable !== 'whole' && r.attributable !== false,
+  };
+  if (Array.isArray(r.areas)) out.areas = r.areas.slice(0, 8).map(text).filter(Boolean);
+  return out;
+}
+
+/** 结构化实验定义里 A/B 对调（换位复评时用）：评语里的"组合 A"始终指当次的第一份材料 */
+export function swapExperimentInput(e: JudgeExperimentInput): JudgeExperimentInput {
+  return { ...e, a: e.b, b: e.a };
+}
+
+/**
+ * 由结构化实验定义生成"对照说明"。比 describeExperimentDiff（从两侧输入反推）更准：
+ * 它知道确切改了哪个变量，包括反推不出来的思考强度、提示词追加。
+ * 整体配置对比一律 confounded=true，评审只描述现象、不归因。
+ */
+export function describeExperimentInput(
+  e: JudgeExperimentInput,
+  opts: { perspective?: boolean } = {}
+): { text: string; confounded: boolean } {
+  if (!e.attributable) {
+    const areas = e.areas?.length ? `（差异所在：${e.areas.join('、')}）` : '';
+    return {
+      text: `整体配置对比：两侧存在多个差异${areas}。因此不能把输出差异归因到某一个因素，请只描述现象，并在 summary 里说明归因受限。`,
+      confounded: true,
+    };
+  }
+  const head = `两侧唯一的已知差异：${COMPARE_VARIABLE_LABEL[e.variable]}。组合 A：${e.a}；组合 B：${e.b}。其余配置、附件、工具结果均相同（共用）。`;
+  const tails: Partial<Record<JudgeExperimentInput['variable'], string>> = {
+    model: '请评价模型差异带来的影响。',
+    thinking: '耗时与 Token 的差异是思考强度的预期后果，不要因此单独扣分；请评价思考强度对输出质量的影响。',
+    skill: '请评价这一差异带来的影响，并核对输出是否遵循了该侧可见的技能指令。',
+    dag: '请评价是否走 DAG 对流程的分步程度、可核实性与结果的影响。',
+    prompt: opts.perspective
+      ? '两份输出本来就该有侧重差异，不要比较谁更好。'
+      : '请评价这一差异带来的影响。',
+    lens: '两份输出本来就该有侧重差异，不要比较谁更好。',
+  };
+  return { text: `${head}${tails[e.variable] ?? ''}`, confounded: false };
+}
+
+/**
+ * 视角对比（lens）的评审提示词。两份输出是写给不同读者/视角的，
  * 所以不比"谁更好"、不打总分、不宣布胜负：只评每一份是否做好了"它自己的提示词"要求的事，
- * 并检查两份之间的事实一致性。事实核实（防幻觉）的流程与质量评测一致。
+ * 并检查两份之间的事实一致性。事实核实（防幻觉）的流程与质量评审一致。
  */
 export function buildPerspectiveJudgeSystemPrompt(): string {
   const rubric = AB_JUDGE_RUBRIC_PERSPECTIVE.map(
@@ -198,7 +256,7 @@ export function buildPerspectiveJudgeSystemPrompt(): string {
       `- ${d.id}｜${d.label}：${d.question}\n  1分=${d.anchors.low}；3分=${d.anchors.mid}；5分=${d.anchors.high}`
   ).join('\n');
   const ids = AB_JUDGE_RUBRIC_PERSPECTIVE.map((d) => d.id).join(' | ');
-  return `你是严格、公正的评测员。你会看到同一份材料（相同的附件与证据）下，"组合 A"与"组合 B"按【不同的提示词】生成的两份输出，以及各自的过程日志。
+  return `你是严格、公正的评审员。你会看到同一份材料（相同的附件与证据）下，"组合 A"与"组合 B"按【不同的提示词】生成的两份输出，以及各自的过程日志。
 两份输出面向不同的读者/视角，所以：
 - 不要比较"哪份更好"，不要给总分，不要宣布胜负；
 - 只评价每一份是否做好了"它自己的提示词"要求的事，并检查两份之间的事实是否一致。
@@ -239,7 +297,7 @@ export function buildJudgeSystemPrompt(): string {
       `- ${d.id}｜${d.label}（权重 ${d.weight}）：${d.question}\n  1分=${d.anchors.low}；3分=${d.anchors.mid}；5分=${d.anchors.high}`
   ).join('\n');
   const ids = AB_JUDGE_RUBRIC.map((d) => d.id).join(' | ');
-  return `你是严格、公正的 A/B 输出评测员。你会看到同一个用户问题下，"组合 A"与"组合 B"各自的最终输出与完整过程日志。
+  return `你是严格、公正的 A/B 输出评审员。你会看到同一个用户问题下，"组合 A"与"组合 B"各自的最终输出与完整过程日志。
 你的任务不是复述输出，而是评估它们的质量，并且必须核实输出里的断言是否有证据。
 
 【核实流程（必须执行）】
@@ -319,9 +377,9 @@ export function weightedTotal(dims: AbJudgeDimensionScore[], side: 'a' | 'b'): n
 
 /**
  * 由总分得出胜负：差距 < TIE_MARGIN 判平局；
- * 硬规则：一侧"无证据作答"而另一侧没有时，前者不得单独判胜——即使评测模型给了它高分。
+ * 硬规则：一侧"无证据作答"而另一侧没有时，前者不得单独判胜——即使评审模型给了它高分。
  * 其余维度（完整度、可读性）对编造内容打高分没有意义，最多只能降级为平局，并在过程问题里说明。
- * 单次评测与换位复评合并后都走这一处，保证规则一致。
+ * 单次评审与换位复评合并后都走这一处，保证规则一致。
  */
 export function decideWinner(
   totalA: number,
@@ -377,7 +435,7 @@ export function parseJudgeOutput(
     .slice(0, 16);
 
   // 机检封顶：无证据作答、或被核实为"无出处/相悖"的一侧，事实与证据两维最高 2 分。
-  // 这是对"评测模型被流畅幻觉说服"的兜底，规则简单、可解释。
+  // 这是对"评审模型被流畅幻觉说服"的兜底，规则简单、可解释。
   for (const side of ['a', 'b'] as const) {
     const bad = claims.some((c) => c.side === side && (c.verdict === 'unsupported' || c.verdict === 'contradicted'));
     if (!evidenceCheck[side].answeredWithoutEvidence && !bad) continue;
@@ -446,13 +504,15 @@ export function parseJudgeOutput(
 
 type ParsedPass = Omit<AbJudgeReport, 'judgeModel' | 'usage'>;
 
-/** 单次评测：按给定的 A/B 顺序构造材料、调用评测模型并解析 */
+/** 单次评审：按给定的 A/B 顺序构造材料、调用评审模型并解析 */
 async function runJudgePass(params: {
   endpoint: ModelEndpointConfig;
   userPrompt: string;
   /** B 侧提示词：仅当两侧提示词不同（对照变量是提示词/视角）时存在 */
   userPromptB?: string;
   mode?: 'quality' | 'perspective';
+  /** 结构化实验定义；有则优先于"从两侧输入反推"的对照说明 */
+  experiment?: JudgeExperimentInput;
   sideA: AbJudgeSideInput;
   sideB: AbJudgeSideInput;
   hasLoadedContext: boolean;
@@ -470,7 +530,10 @@ async function runJudgePass(params: {
     promptsDiffer
       ? `【组合 A 的提示词】\n${clip(params.userPrompt, 1200)}\n\n【组合 B 的提示词】\n${clip(params.userPromptB!, 1200)}`
       : `【用户问题】\n${clip(params.userPrompt, 1200)}`,
-    `【对照说明】${describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' }).text}`,
+    `【对照说明】${(params.experiment
+      ? describeExperimentInput(params.experiment, { perspective: mode === 'perspective' })
+      : describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' })
+    ).text}`,
     `【会话上下文】${params.hasLoadedContext ? '已载入表格/文档，回答用户数据相关问题必须经过取数/查询。' : '未载入表格或文档。'}`,
     renderSideBlock('组合 A', params.sideA, evidenceCheck.a),
     renderSideBlock('组合 B', params.sideB, evidenceCheck.b),
@@ -478,7 +541,7 @@ async function runJudgePass(params: {
 
   const resp = await invokeGatewayModel({
     endpoint: params.endpoint,
-    // 评测是需要判断力的一次性任务，走重推理档的调用语义；具体模型由用户在弹窗里选定
+    // 评审是需要判断力的一次性任务，走重推理档的调用语义；具体模型由用户在弹窗里选定
     tier: 'escalation',
     systemInstruction: mode === 'perspective' ? buildPerspectiveJudgeSystemPrompt() : buildJudgeSystemPrompt(),
     messages: [{ role: 'user', text: userText }],
@@ -514,7 +577,7 @@ const minConf = (a: 'high' | 'medium' | 'low', b: 'high' | 'medium' | 'low') =>
   CONF_RANK[a] <= CONF_RANK[b] ? a : b;
 
 /**
- * 合并两次评测（first = 原始顺序；swapped = 已换算回原始标签的换位结果）。
+ * 合并两次评审（first = 原始顺序；swapped = 已换算回原始标签的换位结果）。
  * - 分数取两次的平均，总分与胜负由合并后的分数重算；
  * - 两次结论相反（一次 A 胜、一次 B 胜）说明差异主要来自位置偏好：判平局、置信度降为低；
  * - 一次判胜负、一次判平局：置信度最高只给"中"；
@@ -549,7 +612,7 @@ export function mergePositionPasses(
   if (consistency === 'conflict') {
     winner = 'tie';
     confidence = 'low';
-    note = '换位后两次结论相反：评测模型的判断受 A/B 位置影响，这个差异不足以判出胜负，已判平局。建议换一个评测模型再试。';
+    note = '换位后两次结论相反：评审模型的判断受 A/B 位置影响，这个差异不足以判出胜负，已判平局。建议换一个评审模型再试。';
   } else if (consistency === 'partial') {
     if (CONF_RANK[confidence] > CONF_RANK.medium) confidence = 'medium';
     note = '换位后一次判出胜负、一次判平局：方向没有冲突，但差距不大，置信度最高给「中」。';
@@ -583,17 +646,21 @@ export async function judgeAbPair(params: {
   userPrompt: string;
   /** B 侧提示词（两侧提示词不同时） */
   userPromptB?: string;
-  /** 对照变量：lens = 视角对比（不判总分、不判胜负、不换位复评）；其余按质量评测 */
+  /** 对照变量：lens = 视角对比（不判总分、不判胜负、不换位复评）；其余按质量评审 */
   variable?: 'model' | 'prompt' | 'lens';
+  /** 评审口径：显式指定优先；缺省时 variable==='lens' 视为视角口径，其余为质量口径 */
+  mode?: 'quality' | 'perspective';
+  /** 结构化实验定义（实验卡传入）；缺省时沿用旧的"从两侧输入反推" */
+  experiment?: JudgeExperimentInput;
   sideA: AbJudgeSideInput;
   sideB: AbJudgeSideInput;
   /** 会话是否载入了表格/文档（决定"没取数就报数"是否算无证据作答） */
   hasLoadedContext: boolean;
-  /** 是否做换位复评（把 A/B 顺序对调再评一次，排除位置偏好）。默认开启，多一次评测调用 */
+  /** 是否做换位复评（把 A/B 顺序对调再评一次，排除位置偏好）。默认开启，多一次评审调用 */
   swapCheck?: boolean;
   signal?: AbortSignal;
 }): Promise<AbJudgeReport> {
-  const mode = params.variable === 'lens' ? ('perspective' as const) : ('quality' as const);
+  const mode = params.mode ?? (params.variable === 'lens' ? ('perspective' as const) : ('quality' as const));
   // 视角对比不判胜负，换位复评（排除位置偏好）没有意义，直接跳过省一次调用
   const swapCheck = mode === 'quality' && params.swapCheck !== false;
   const base = {
@@ -601,6 +668,7 @@ export async function judgeAbPair(params: {
     userPrompt: params.userPrompt,
     userPromptB: params.userPromptB,
     mode,
+    experiment: params.experiment,
     hasLoadedContext: params.hasLoadedContext,
     signal: params.signal,
   };
@@ -612,12 +680,14 @@ export async function judgeAbPair(params: {
 
   if (swapCheck) {
     try {
-      // 第二次：A/B 对调后评测，再把结果换算回原始标签。依次执行而不是并行，避免撞到评测模型的限流
+      // 第二次：A/B 对调后评审，再把结果换算回原始标签。依次执行而不是并行，避免撞到评审模型的限流
       // 换位时提示词也要跟着对调：此时"组合 A"是原来的 B 侧，应配 B 侧自己的提示词
       const second = await runJudgePass({
         ...base,
         userPrompt: params.userPromptB ?? params.userPrompt,
         userPromptB: params.userPromptB ? params.userPrompt : undefined,
+        // 对调 A/B 时，结构化实验定义里的两侧取值也要跟着对调
+        experiment: params.experiment ? swapExperimentInput(params.experiment) : undefined,
         sideA: params.sideB,
         sideB: params.sideA,
       });
@@ -628,22 +698,24 @@ export async function judgeAbPair(params: {
       } else if (first.parsed.degraded && !back.degraded) {
         // 第一次无法解析、第二次可用：以第二次为准（评语在换位标签下，所以清空评语）
         parsed = { ...back, summary: '', claims: [], processIssues: [], dimensions: back.dimensions.map((d) => ({ ...d, note: '' })) };
-        positionCheck = { performed: false, note: '原始顺序的评测输出无法解析，仅采用换位那一次的评分。' };
+        positionCheck = { performed: false, note: '原始顺序的评审输出无法解析，仅采用换位那一次的评分。' };
       } else {
-        positionCheck = { performed: false, note: '换位复评的输出无法解析，结论只来自原始顺序的一次评测。' };
+        positionCheck = { performed: false, note: '换位复评的输出无法解析，结论只来自原始顺序的一次评审。' };
       }
     } catch (err) {
       // 用户取消要如实中止；其余失败（限流、网络）不应丢掉已经得到的第一次结果
       if (params.signal?.aborted) throw err;
       positionCheck = {
         performed: false,
-        note: `换位复评失败（${err instanceof Error ? err.message.slice(0, 120) : '未知错误'}），结论只来自原始顺序的一次评测。`,
+        note: `换位复评失败（${err instanceof Error ? err.message.slice(0, 120) : '未知错误'}），结论只来自原始顺序的一次评审。`,
       };
     }
   }
 
   const promptsDiffer = Boolean(params.userPromptB && params.userPromptB.trim() !== params.userPrompt.trim());
-  const diff = describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' });
+  const diff = params.experiment
+    ? describeExperimentInput(params.experiment, { perspective: mode === 'perspective' })
+    : describeExperimentDiff(params.sideA, params.sideB, { promptsDiffer, perspective: mode === 'perspective' });
   return {
     ...parsed,
     ...(positionCheck ? { positionCheck } : {}),
