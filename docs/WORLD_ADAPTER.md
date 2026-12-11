@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | 草案 v0.1；接口骨架已落在 `server/world/`，尚未接入 Agent 工具与 HTTP |
+| 状态 | 草案 v0.2；接口骨架、stdio 传输、MOM-MCP 后端已落在 `server/world/`，并已用真实 MOM-MCP 二进制验证；尚未接入 Agent 工具与 HTTP |
 | 范围 | 让 AgentPod 以统一方式**读取**任意外部系统（MES、ERP、工单、监控、仿真平台……），并为将来的**受控写入**预留契约 |
 | 非目标 | 不在 AgentPod 内实现业务系统本身；不做案例/审批账本；不做仿真运行控制 |
 
@@ -27,7 +27,7 @@ flowchart LR
   end
   R --> B1[McpWorldBackend\n映射表 + McpToolCaller]
   R --> B2[其他后端\n如 HTTP / 数据库，后续]
-  B1 -->|MCP stdio / HTTP| S1[MOM-MCP]
+  B1 -->|McpStdioCaller| S1[MOM-MCP 只读通道]
   B1 -->|MCP| S2[其他 MCP 服务]
 ```
 
@@ -40,6 +40,8 @@ flowchart LR
 | `McpWorldBackend` | 通用 MCP 后端，靠**映射表**接任意 MCP 系统，不写死某个系统 | `mcpBackend.ts` |
 | `WorldRegistry` | 所有访问的唯一入口，统一做第 3 节的强制检查 | `registry.ts` |
 | 结构校验 | 来源返回不符合契约一律拒收 | `validate.ts` |
+| `McpStdioCaller` | MCP stdio 传输（子进程 + JSON-RPC 行协议） | `stdioCaller.ts` |
+| `MomMcpBackend` | MOM-MCP 只读世界通道的组合式后端 | `momMcpBackend.ts` |
 
 ## 3. Registry 的强制检查（后端不必重复）
 
@@ -85,7 +87,7 @@ flowchart LR
 ### 5.1 Observe
 
 请求：`selection {type, id?}`，可选 `limit`。
-响应：`objects[]`、`asOf`、`cursor`（不支持续读时为 `null`）、`consistency`。
+响应：`objects[]`、`asOf`、`cursor`（不支持续读时为 `null`）、`consistency`、可选 `clock`。
 
 对象 `WorldObject`：`ref {type, id}`、`state`（来源字段原样透传，不做语义改写）、`observedAt`、可选 `objectVersion`（仅来源能给出可重新校验的版本时才有）、可选 `source`（人读来源名，仅展示）。
 
@@ -94,7 +96,7 @@ flowchart LR
 请求：`cursor`、可选 `limit`（默认 100）。短轮询，首版无长连接。
 响应：`events[]`、`nextCursor`。
 
-事件：`id`（世界内稳定）、`kind`、可选 `subject`、`occurredAt`、`payload`。
+事件：`id`（世界内稳定）、`kind`、可选 `subject`、可选 `occurredAt`（来源报告的 UTC 时间）、可选 `clock`（来源自带的时钟读数，单位由来源定）、`payload`。来源只有自己的时钟（如虚拟分钟）时只填 `clock`，**不伪造 UTC 时间**。
 
 消费规则：
 
@@ -157,14 +159,44 @@ new McpWorldBackend(caller, {
 });
 ```
 
-### 8.2 MOM-MCP 作为可选后端
+### 8.2 stdio 传输（`McpStdioCaller`）
 
-MOM-MCP 只是众多 MCP 世界之一：
+把一个 MCP 服务作为子进程启动，每行一条 JSON-RPC：`initialize` → `notifications/initialized` → `tools/call`，业务结果取 `structuredContent`。
 
-- 通过上述映射表接入，**不依赖其仓库、源码或其文档中的约定**；AgentPod 只依赖它在 MCP 上暴露的工具。
-- 它是否可选由部署配置决定：不配置就不存在，AgentPod 其余功能不受影响。
-- 受信的控制类工具（推进时间、注入故障等）**不进映射表**，因此永远不会出现在 Agent 工具面里。
-- 具体映射（哪个工具对应 Observe / Subscribe，结果如何转换）待读取其实际工具清单后另写，**当前草案未包含**，避免凭印象编造。
+- **环境隔离**：子进程只拿到 `PATH`、`HOME` 和调用方显式传入的变量，**不继承** AgentPod 自身环境（里面有各模型厂商的 API Key）。
+- **stderr 丢弃**，错误文案不含调用参数与对方原始 message。
+- 每次请求有超时（默认 15 秒）；子进程退出或超时后，等待中的请求全部失败为 `WORLD_UNAVAILABLE`，此后的请求**立即失败**，不重试、不回退。
+- `isError` 或缺少 `structuredContent` 分别映射为 `WORLD_UNAVAILABLE` / `INVALID_SOURCE_RESPONSE`。
+- 对方业务失败（`structuredContent.ok === false`）不在传输层判断，由各后端按对方错误码映射。
+
+### 8.3 MOM-MCP 作为可选后端（`MomMcpBackend`）
+
+MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其仓库、源码或其文档约定**；不配置就不存在，AgentPod 其余功能不受影响。
+
+接入的是它的**只读世界通道**（启动参数 `stdio --world-read-only --db <库>`；可选再加 `--world-read-run <run_id>` 把连接绑定到单个运行）。该通道只暴露只读工具，受信控制类工具（推进时间、开运行、快照、干预、写类业务工具）既不在这个通道里，也不在 AgentPod 的映射里，因此不会出现在 Agent 工具面。
+
+没有用通用映射表，因为它的业务读取要经网关工具 `call_tool` 间接调用，一次 Observe 需要多次调用，所以写成组合式后端。映射如下（已对照其源码与实际二进制验证）：
+
+| 世界操作 | MOM-MCP 调用 | 转换 |
+|---|---|---|
+| 能力 | 固定声明 | `evented`，对象类型 `run`、`work_order`，快照一致性 `per_source`，无动作 |
+| Observe `run` | `get_run` | 只外露 `scenario_id`、`version`、`closed`、`clock` |
+| Observe `work_order`（列表） | `get_run` → 多次 `call_tool(list_work_orders)` 翻页 | 对象 `ref = {work_order, 工单号}`，其余字段原样放入 `state` |
+| Observe `work_order`（单个） | `get_run` → `call_tool(get_work_order)` | 查无此单返回空，不区分"不存在"与"不可见" |
+| Observe 游标 | `get_run.event_cursor` | 整数转字符串 |
+| Subscribe | `read_events(after, limit)` | `id = "<run_id>:<cursor>"`；对方的虚拟分钟 `minute` → 事件 `clock`；`event_cursor` → `nextCursor` |
+| 错误 | 对方 `ok:false` + `code` | `INVALID_CURSOR` → `CURSOR_EXPIRED`；`INVALID_ARGUMENT` → `INVALID_ARGUMENT`；其余 → `WORLD_UNAVAILABLE`（带大写错误码） |
+
+设计要点：
+
+- **先读游标，再读业务数据**：期间若有新事件，游标会早于快照，续读时可能重复收到已体现在快照里的事件，靠事件 `id` 去重；反过来则会漏事件，所以顺序不能换。因此快照声明为 `per_source` 而非 `consistent`。
+- 对方事件没有独立 ID，用"运行 + 游标位置"构造，同一位置永远是同一事件。
+
+已知限制（来自对方接口，非 AgentPod 缺陷）：
+
+- `read_events` 的 `after` 参数在对方 schema 里上限为 10000，单个运行事件数超过后无法再用整数游标读取。**长运行需要对方放宽或提供别的续读方式。**
+- 对方单页上限：`read_events` 100 条、`list_work_orders` 100 条。
+- 当前只映射了工单与运行元数据；设备状态、库存、质量等对象类型待按需增补。
 
 ## 9. 与 AgentPod 现有机制的衔接（待办）
 
@@ -173,7 +205,6 @@ MOM-MCP 只是众多 MCP 世界之一：
 | Agent 工具 | 新增只读工具 `world_list`、`world_observe`、`world_poll`，经现有工具中心注册（可开关、可改描述），并走防重治理（`server/governance.ts`） |
 | 执行层 | L1 Direct 保持不加载业务工具；世界工具只在 Native / Agent 层可用 |
 | 配置 | 世界清单与映射放配置文件，凭据只经环境变量注入，不进仓库、不进日志、不进接口回包 |
-| MCP stdio 传输 | 实现 `McpToolCaller`：子进程 + JSON-RPC（`initialize` → `notifications/initialized` → `tools/call`），带请求超时，stderr 不转发 |
 | 事件消费 | 提供按 `event_id` 去重、先持久化再前移游标的消费辅助 |
 | 前端 | 世界列表与只读观测面板，来源不可用时明确显示状态，不影响其他页面 |
 
@@ -189,10 +220,13 @@ MOM-MCP 只是众多 MCP 世界之一：
 | WA-06 | 映射表的工具名、参数、结果转换生效 | 已有测试 |
 | WA-07 | 事件重复交付只应用一次；空页推进游标；游标过期后可重新 Observe 恢复 | 待实现 |
 | WA-08 | Agent 工具面无任何写入或控制类工具 | 待实现 |
-| WA-09 | 真实 MCP 子进程端到端：Observe、Subscribe、进程退出后显式报错 | 待实现 |
+| WA-09 | stdio 子进程端到端：Observe → Subscribe 续读、分页、空页游标不回退 | 已有测试（假 MCP 子进程，`tests/world-mom.test.ts`） |
+| WA-09a | 子进程退出 / 请求超时 → `WORLD_UNAVAILABLE` 且之后立即失败；不继承环境变量；错误文案不含 stderr | 已有测试 |
+| WA-09b | 只调用只读工具（`get_run`、`list_work_orders`、`get_work_order`、`read_events`） | 已有测试 |
+| WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、读工单、读事件、越界游标、未知运行） | 已验证；`tests/world-mom-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
 | WA-10 | 写入全链：未批准不可执行、同键幂等、超时进入 `unknown` 并可回查 | 第二阶段 |
 
-测试：`npx tsx --test tests/world.test.ts`。
+测试：`npx tsx --test tests/world.test.ts tests/world-mom.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-mom-real.test.ts`。
 
 ## 11. 设计取舍说明
 

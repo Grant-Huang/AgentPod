@@ -39,9 +39,12 @@ export function parseObserveResult(raw: unknown): ObserveResult {
 }
 
 function parseEvent(raw: unknown): WorldEvent {
-  if (!isObj(raw) || !isStr(raw.id) || !isStr(raw.kind) || !isStr(raw.occurredAt) || !isObj(raw.payload)) {
+  if (!isObj(raw) || !isStr(raw.id) || !isStr(raw.kind) || !isObj(raw.payload)) {
     return bad('事件');
   }
+  // occurredAt / clock 均可省略；出现时类型必须正确
+  if (raw.occurredAt !== undefined && !isStr(raw.occurredAt)) bad('事件时间');
+  if (raw.clock !== undefined && typeof raw.clock !== 'number') bad('事件时钟');
   return raw as unknown as WorldEvent;
 }
 

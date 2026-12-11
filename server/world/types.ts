@@ -81,6 +81,8 @@ export interface ObserveResult {
   /** 从该游标起可续读事件；不支持订阅或无游标时为 null */
   cursor: string | null;
   consistency: SnapshotConsistency;
+  /** 来源自带的时钟读数（单位由来源定，如虚拟分钟）；来源没有时钟概念时省略 */
+  clock?: number;
 }
 
 // ───────────────────────────── Subscribe ─────────────────────────────
@@ -97,7 +99,10 @@ export interface WorldEvent {
   id: string;
   kind: string;
   subject?: ObjectRef;
-  occurredAt: string;
+  /** 来源报告的发生时间（RFC 3339 UTC）；来源只有自己的时钟读数时省略，改用 clock */
+  occurredAt?: string;
+  /** 来源自带的时钟读数（单位由来源定，如虚拟分钟） */
+  clock?: number;
   payload: Record<string, unknown>;
 }
 

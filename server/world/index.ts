@@ -4,3 +4,5 @@ export * from './errors.ts';
 export type { WorldBackend } from './backend.ts';
 export { WorldRegistry, type WorldRegistration, type WorldSummary } from './registry.ts';
 export { McpWorldBackend, type McpBackendConfig, type McpToolCaller, type ToolMapping } from './mcpBackend.ts';
+export { McpStdioCaller, type StdioOptions } from './stdioCaller.ts';
+export { MomMcpBackend, type MomMcpOptions } from './momMcpBackend.ts';
