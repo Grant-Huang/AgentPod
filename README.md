@@ -23,7 +23,8 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 - 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `bar`、`horizontal_bar`、`stacked_bar`、`combo`（柱折双轴）、`line`、`area`、`pie`、`scatter`、`radar`、`funnel` 共 10 种专业图表，支持点击下钻联动与全宽经营洞察卡片。
 
 ### 3. 多格式文档深度解析与交叉问答 (`server/docParser.ts`)
-- 支持解析 `.txt`、`.md`、`.docx`、`.pptx`、`.csv`、`.json`、`.html`，并提供上下文抽屉支持**在线审阅、编辑文本与手动新增片段**。
+- 支持解析 `.txt`、`.md`、`.docx`、`.pptx`、`.pdf`、`.csv`、`.json`、`.html`，并提供上下文抽屉支持**在线审阅、编辑文本与手动新增片段**。
+  - **PDF**：读取文本层并按「### 第 N 页」分块。**不做 OCR**：扫描件/纯图片 PDF、加密 PDF、损坏文件都会明确报错，不会返回空内容。
 - 针对大文档自动启用分片相关性检索与字符预算控制，避免重复轮次把整本长文档全量塞入 Prompt 造成 Token 暴涨；支持文档间对比矩阵以及文档与 Excel 数据的交叉核验。
 
 ### 4. Tavily 联网检索与小模型摘要 (`server/gateway.ts`)

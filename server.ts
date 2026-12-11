@@ -181,7 +181,7 @@ async function startServer() {
     }
   });
 
-  // General document upload (txt, md, docx, pptx, csv, json, html) -> parsed text context
+  // General document upload (txt, md, docx, pptx, pdf, csv, json, html) -> parsed text context
   app.post('/api/document/upload', upload.single('file'), async (req, res) => {
     try {
       if (!req.file) {

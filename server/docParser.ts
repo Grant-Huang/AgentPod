@@ -1,6 +1,7 @@
 import crypto from 'crypto';
 import path from 'path';
 import JSZip from 'jszip';
+import { extractText, getDocumentProxy } from 'unpdf';
 import type {
   UploadedDocumentContext,
   UploadedDocumentSummary,
@@ -116,6 +117,59 @@ async function parsePptxBuffer(buffer: Buffer): Promise<{ text: string; sectionC
   };
 }
 
+/**
+ * 解析 PDF：逐页抽取文本层，按「### 第 N 页」分块（与 pptx 的分页格式一致，便于后续切片/引用页码）。
+ *
+ * 诚实边界：
+ *  - 只读取 PDF 自带的文本层，不做 OCR。扫描件/纯图片 PDF 没有文本层，会明确报错，
+ *    而不是返回空内容或让后续模型"编"出内容；
+ *  - 加密（需密码）或损坏的文件会给出可读的中文错误。
+ */
+const PDF_MIN_CHARS_PER_PAGE = 5; // 平均每页少于此字数，视为"几乎没有文本层"（疑似扫描件）
+
+async function parsePdfBuffer(buffer: Buffer, fileName: string): Promise<{ text: string; sectionCount: number }> {
+  let pages: string[];
+  try {
+    // pdf.js 会接管并"分离"传入的 ArrayBuffer，所以必须拷贝一份，避免影响调用方持有的 buffer。
+    const data = new Uint8Array(buffer.length);
+    data.set(buffer);
+    const pdf = await getDocumentProxy(data);
+    try {
+      const res = await extractText(pdf, { mergePages: false });
+      pages = res.text;
+    } finally {
+      // 释放 pdf.js 的 worker/内存：销毁加载任务（PDFDocumentProxy 本身没有 destroy 方法）
+      await pdf.loadingTask.destroy().catch(() => undefined);
+    }
+  } catch (err) {
+    const name = err instanceof Error ? err.name : '';
+    const msg = err instanceof Error ? err.message : String(err);
+    if (name === 'PasswordException' || /password/i.test(msg)) {
+      throw new Error(`PDF 文件 ${fileName} 已加密，需要密码才能读取，请先解除加密后再上传。`);
+    }
+    throw new Error(`PDF 文件 ${fileName} 无法解析（文件可能已损坏或不是有效的 PDF）：${msg.slice(0, 120)}`);
+  }
+
+  // 每页规整空白：行内多空格压缩，连续空行最多保留一个
+  const cleaned = pages.map((t) =>
+    t
+      .replace(/[ \t\u00a0]+/g, ' ')
+      .replace(/ *\n */g, '\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim()
+  );
+  const totalChars = cleaned.reduce((n, t) => n + t.replace(/\s+/g, '').length, 0);
+  if (cleaned.length === 0 || totalChars < Math.max(1, cleaned.length) * PDF_MIN_CHARS_PER_PAGE) {
+    throw new Error(
+      `PDF 文件 ${fileName} 没有可提取的文本层（共 ${cleaned.length} 页，仅 ${totalChars} 个字符），疑似扫描件或纯图片 PDF。` +
+        '当前不支持 OCR，请先用 OCR 工具转成可复制文字的 PDF，或直接上传 .docx / .txt。'
+    );
+  }
+
+  const blocks = cleaned.map((t, i) => `### 第 ${i + 1} 页\n${t || '（本页无文字）'}`);
+  return { text: blocks.join('\n\n'), sectionCount: cleaned.length };
+}
+
 function stripHtmlToText(html: string): string {
   return html
     .replace(/<script[\s\S]*?<\/script>/gi, ' ')
@@ -141,6 +195,11 @@ export async function ingestDocumentBuffer(
   if (ext === 'docx') {
     fileType = 'docx';
     const parsed = await parseDocxBuffer(buffer);
+    extractedText = parsed.text;
+    sectionCount = parsed.sectionCount;
+  } else if (ext === 'pdf') {
+    fileType = 'pdf';
+    const parsed = await parsePdfBuffer(buffer, safeFileName);
     extractedText = parsed.text;
     sectionCount = parsed.sectionCount;
   } else if (ext === 'pptx') {
@@ -173,7 +232,7 @@ export async function ingestDocumentBuffer(
     sectionCount = extractedText.split(/\r?\n/).filter(Boolean).length;
   } else {
     throw new Error(
-      `暂不支持 .${ext || '未知'} 格式，请上传 .xlsx、.docx、.pptx、.md、.txt、.csv、.json 或 .html 文件。`
+      `暂不支持 .${ext || '未知'} 格式，请上传 .xlsx、.docx、.pptx、.pdf、.md、.txt、.csv、.json 或 .html 文件。`
     );
   }
 

@@ -134,7 +134,7 @@ export interface WorkbookSummary {
 export interface UploadedDocumentContext {
   docId: string;
   fileName: string;
-  fileType: 'txt' | 'md' | 'docx' | 'pptx' | 'csv' | 'json' | 'html';
+  fileType: 'txt' | 'md' | 'docx' | 'pptx' | 'pdf' | 'csv' | 'json' | 'html';
   sizeBytes: number;
   charCount: number;
   sectionCount?: number;
