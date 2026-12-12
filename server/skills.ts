@@ -301,6 +301,15 @@ const BUILT_IN_TOOLS: Omit<ToolDefinition, 'enabled'>[] = [
     testPromptHint: '请用 world_observe 取得游标，再用 world_poll 读取之后发生的事件。',
   },
   {
+    id: 'world_query',
+    name: '外部系统命名查询',
+    category: '外部系统',
+    description: '调用外部系统能力卡片里声明的命名查询（如按工单号找工单、读迟交证据），只读；参数以 JSON 字符串传入，引用型参数只能取自上一步查询的返回。结果带观测时间（as_of）和来源。',
+    parametersSummary: 'world_id: string, operation: string, arguments_json?: string',
+    builtIn: true,
+    testPromptHint: '请先用 world_describe 看有哪些查询操作，再用 world_query 按工单号查一个工单，并说明数据的观测时间。',
+  },
+  {
     id: 'record_gap',
     name: '记录外部系统数据缺口',
     category: '外部系统',
@@ -510,6 +519,7 @@ const VALID_TOOLS: SkillToolId[] = [
   'world_describe',
   'world_observe',
   'world_poll',
+  'world_query',
   'record_gap',
 ];
 

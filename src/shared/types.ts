@@ -260,6 +260,7 @@ export type SkillToolId =
   | 'world_describe'
   | 'world_observe'
   | 'world_poll'
+  | 'world_query'
   | 'record_gap';
 
 export type ConflictPolicy = 'replace' | 'block' | 'create_copy';

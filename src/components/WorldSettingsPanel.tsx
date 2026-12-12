@@ -362,7 +362,7 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                         {ops.map((o) => {
                           const key = `${w.worldId}/${o.id}`;
                           const open = expanded[key];
-                          const locked = o.status === 'not_connected' || o.kind === 'write' || o.kind === 'query';
+                          const locked = o.status === 'not_connected' || o.kind === 'write';
                           const on = !o.disabledByPolicy && !locked;
                           return (
                             <Fragment key={o.id}>
@@ -394,7 +394,7 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                                   aria-checked={on}
                                   aria-label={`${o.label} 开关`}
                                   disabled={locked || busy === key}
-                                  title={o.kind === 'write' ? '写入需要「人批准」流程，暂不可用' : o.kind === 'query' ? '查询类操作暂未对模型开放' : o.status === 'not_connected' ? '来源没有这项能力，无法开启' : on ? '点击关闭' : '点击重新打开'}
+                                  title={o.kind === 'write' ? '写入需要「人批准」流程，暂不可用' : o.status === 'not_connected' ? '来源没有这项能力，无法开启' : on ? '点击关闭' : '点击重新打开'}
                                   onClick={() => void toggle(w, o)}
                                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${on ? 'bg-blue-600' : 'bg-slate-300'}`}
                                 >

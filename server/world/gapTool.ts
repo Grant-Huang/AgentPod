@@ -20,6 +20,7 @@ export const RECORD_GAP_DECLARATION: FunctionDeclaration = {
     '(a) kind="supply": the capability card (world_describe) does not offer this kind of data at all — or no world covers this business domain (omit world_id, after world_list); ' +
     '(b) kind="availability": the card offers it but the read failed or came back empty this time (world_id required). ' +
     'Do NOT record when the data exists but you did not look hard enough, when the question is just hard, or to note something "nice to have". ' +
+    'A world_query error NOT_VISIBLE ("not found or not visible to you", deliberately indistinguishable) is NOT evidence of a gap — the user may simply have mistyped an id; never record an availability gap for it. ' +
     'One call per distinct missing thing; repeating the same gap in one analysis is harmless. Do not put any data values from the world into the fields.',
   parameters: {
     type: Type.OBJECT,

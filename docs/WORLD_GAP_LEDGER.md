@@ -22,7 +22,7 @@
 证据**不是模型自己说的**，由 harness 从本轮实际发生的世界调用里收集（`GapEvidenceCollector`），账本拿它核对：
 
 - `supply`：本轮对该世界成功调用过 `world_describe`；若没有 `world_id`（「没有任何世界覆盖」），则本轮调用过 `world_list`。
-- `availability`：必须指明 `world_id`，且本轮对该世界的调用真的失败过，或 `world_observe` 真的读回了 0 条。（`world_poll` 空页是正常的，不算。）
+- `availability`：必须指明 `world_id`，且本轮对该世界的调用真的失败过，或 `world_observe` 真的读回了 0 条。（`world_poll` 空页是正常的，不算。）**`world_query` 返回的 `NOT_VISIBLE`（查无此物或无权查看，服务端刻意不区分）也不算**：用户输错工单号、查别人的工单都会得到它，它不是「数据有缺口」的证据。同一轮里若还有别的真正失败（如 `WORLD_UNAVAILABLE`），那一次才是证据。
 - `closest_operation_id` 必须真实存在于卡片里，编造的会被丢弃（不拒绝整条）。
 - 同一次分析最多新增 5 条；`need` ≤ 200 字，`question` ≤ 300 字，且 ≥ 4 字。
 

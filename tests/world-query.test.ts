@@ -254,8 +254,8 @@ describe('listTools 注解', () => {
   });
 });
 
-describe('query 在步骤 D 之前不对模型开放，但管理界面看得到', () => {
-  it('overview（设置页）列出 query 操作；visibleOperations（模型视图）不含', async () => {
+describe('query 操作：管理界面和模型视图都看得到（步骤 D 起对模型开放）', () => {
+  it('overview（设置页）与 visibleOperations（模型视图）都含 query；被策略关掉的才从模型视图消失', async () => {
     const reg = new WorldRegistry();
     reg.register({ worldId: 'w', label: 'W', backend: new McpWorldClient(await start({})) });
     try {
@@ -263,7 +263,8 @@ describe('query 在步骤 D 之前不对模型开放，但管理界面看得到'
       const q = w.operations.filter((o) => o.kind === 'query').map((o) => o.id);
       assert.ok(q.includes('mes.work_order.find') && q.includes('mes.work_order.read_delay'), q.join(','));
       const { operations } = await reg.visibleOperations('w');
-      assert.ok(operations.every((o) => o.kind !== 'query'), '模型视图里不应出现 query');
+      const visible = operations.filter((o) => o.kind === 'query').map((o) => o.id);
+      assert.deepEqual(visible.sort(), q.slice().sort(), '模型视图里应有同样的 query 操作');
       assert.ok(operations.some((o) => o.kind === 'observe'), '其余操作仍在');
     } finally {
       await reg.close(); // 关掉假世界子进程，否则测试进程不会退出

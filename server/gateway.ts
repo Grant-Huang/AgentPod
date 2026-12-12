@@ -19,7 +19,7 @@ import type {
   TokenUsage,
 } from '../src/shared/types.ts';
 import { localDateInfo } from './clock.ts';
-import { WORLD_DESCRIBE_DECLARATION, WORLD_LIST_DECLARATION, WORLD_OBSERVE_DECLARATION, WORLD_POLL_DECLARATION } from './world/tools.ts';
+import { WORLD_DESCRIBE_DECLARATION, WORLD_LIST_DECLARATION, WORLD_OBSERVE_DECLARATION, WORLD_POLL_DECLARATION, WORLD_QUERY_DECLARATION } from './world/tools.ts';
 import { RECORD_GAP_DECLARATION } from './world/gapTool.ts';
 import { deepMerge, resolveThinking } from './thinking.ts';
 import { sharedMemo, stableKey } from './sharedResults.ts';
@@ -960,6 +960,7 @@ const DECLARATION_BY_TOOL: Record<SkillToolId, FunctionDeclaration> = {
   world_describe: WORLD_DESCRIBE_DECLARATION,
   world_observe: WORLD_OBSERVE_DECLARATION,
   world_poll: WORLD_POLL_DECLARATION,
+  world_query: WORLD_QUERY_DECLARATION,
   record_gap: RECORD_GAP_DECLARATION,
   propose_soul_update: PROPOSE_SOUL_UPDATE_DECLARATION,
 };

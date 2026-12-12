@@ -7,10 +7,23 @@
 import { type FunctionDeclaration, Type } from '@google/genai';
 import { WorldError } from './errors.ts';
 import { getWorldRegistry } from './config.ts';
+import type { ReferenceLedger } from './queryGuard.ts';
 import type { CardOperation } from './types.ts';
 
-export type WorldToolName = 'world_list' | 'world_describe' | 'world_observe' | 'world_poll';
-export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe', 'world_observe', 'world_poll'];
+export type WorldToolName = 'world_list' | 'world_describe' | 'world_observe' | 'world_poll' | 'world_query';
+export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe', 'world_observe', 'world_poll', 'world_query'];
+
+/**
+ * 工具运行时的会话上下文。
+ * refs：本次分析（一次 harness 运行）内的"引用记录"——world_query 的引用型参数只认这里登记过的值，
+ * 由调用方（harness）每次分析创建一份；不持久化，下一次分析从头开始。
+ */
+export interface WorldToolContext {
+  refs?: ReferenceLedger;
+}
+
+/** world_query 的 arguments_json 字符串上限：参数都是短值，过长直接拒绝，不去解析。 */
+const MAX_ARGUMENTS_JSON_CHARS = 8_000;
 
 /** 回给模型的结果体积上限：超出时丢弃多余条目并标记 truncated，避免一次读取撑爆上下文。 */
 const MAX_RESULT_CHARS = 20_000;
@@ -68,6 +81,29 @@ export const WORLD_POLL_DECLARATION: FunctionDeclaration = {
   },
 };
 
+export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
+  name: 'world_query',
+  description:
+    'Run one named, read-only query offered by a connected world (an operation of kind "query" in its capability card, e.g. "find a work order", "read why it was late"). ' +
+    'Call world_describe first to see which query operations exist and their parameters. Pass the operation id as `operation` and its parameters as a JSON object string in `arguments_json`. ' +
+    'Parameters that the card marks as coming from another operation (from_operation / from_field) are REFERENCES: copy the value exactly from that earlier query result — never invent one, and never put an order number or other user-typed text where a reference is required. ' +
+    'The result carries `as_of` (when the data was observed) and the source label. Data from a snapshot is NOT real-time: state the observation time when you answer. ' +
+    'If the result says maturity is not verified, say the data has not been verified by the source. ' +
+    'An error with code NOT_VISIBLE means the thing does not exist OR is not visible to this user — the two are deliberately indistinguishable; do not guess which, do not retry with guesses, and do not treat it as a data gap.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      world_id: { type: Type.STRING, description: 'World id from world_list.' },
+      operation: { type: Type.STRING, description: 'Operation id of a query operation, from world_describe.' },
+      arguments_json: {
+        type: Type.STRING,
+        description: 'JSON object string with the operation\'s parameters, e.g. {"order_number":"WO-1"}. Omit for operations without parameters.',
+      },
+    },
+    required: ['world_id', 'operation'],
+  },
+};
+
 /** 保证列表条目总字符数不超上限：从尾部丢弃，返回是否发生截断。 */
 function capByChars<T>(items: T[], budget = MAX_RESULT_CHARS): { kept: T[]; truncated: boolean } {
   const kept: T[] = [];
@@ -84,6 +120,53 @@ const clampInt = (v: unknown, def: number, max: number): number => {
   const n = typeof v === 'number' ? Math.trunc(v) : Number.parseInt(String(v ?? ''), 10);
   return Number.isFinite(n) && n >= 1 ? Math.min(n, max) : def;
 };
+
+
+/**
+ * 给模型的 query 结果裁剪：data 是任意形状的对象，不能像对象列表那样逐条丢弃。
+ * 做法：序列化超过预算时，反复把"最大的那个数组字段"砍掉后一半，直到放得下；
+ * 还放不下（比如一个巨大的字符串字段）就整个 data 不给，只告诉模型"结果太大"。
+ * 注意：引用记录是对服务端的完整结果登记的（被砍掉的部分里的引用也可用）——这些值都真实出自来源，不是编造。
+ */
+export function capQueryData(
+  data: Record<string, unknown>,
+  budget = MAX_RESULT_CHARS,
+): { data: Record<string, unknown>; truncated: boolean; omitted: boolean } {
+  const size = (o: unknown) => JSON.stringify(o).length;
+  if (size(data) <= budget) return { data, truncated: false, omitted: false };
+  const copy: Record<string, unknown> = { ...data };
+  // 每轮至少让某个数组变短，所以必然收敛；64 轮是兜底
+  for (let i = 0; i < 64 && size(copy) > budget; i++) {
+    let target: string | null = null;
+    let targetSize = -1;
+    for (const [k, v] of Object.entries(copy)) {
+      if (Array.isArray(v) && v.length > 1) {
+        const sz = size(v);
+        if (sz > targetSize) (target = k), (targetSize = sz);
+      }
+    }
+    if (!target) break;
+    copy[target] = (copy[target] as unknown[]).slice(0, Math.floor((copy[target] as unknown[]).length / 2));
+  }
+  if (size(copy) <= budget) return { data: copy, truncated: true, omitted: false };
+  return { data: {}, truncated: true, omitted: true };
+}
+
+/** 解析 world_query 的参数：优先 arguments_json（字符串），兼容部分模型直接给 arguments 对象。失败返回固定文案，不回显输入。 */
+function parseQueryArguments(args: Record<string, unknown>): { ok: true; value: Record<string, string | number | boolean> } | { ok: false } {
+  let raw: unknown = args.arguments_json ?? args.arguments;
+  if (raw === undefined || raw === null || raw === '') return { ok: true, value: {} };
+  if (typeof raw === 'string') {
+    if (raw.length > MAX_ARGUMENTS_JSON_CHARS) return { ok: false };
+    try {
+      raw = JSON.parse(raw);
+    } catch {
+      return { ok: false };
+    }
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false };
+  return { ok: true, value: raw as Record<string, string | number | boolean> };
+}
 
 
 /**
@@ -112,6 +195,21 @@ function describeForModel(
     status: o.status,
     ...(o.maturity && o.maturity !== 'verified' ? { maturity: o.maturity } : {}),
     ...(o.freshness ? { freshness: o.freshness.mode } : {}),
+    // query 操作：参数清单必须给（模型要据此调用）。不给 tool（来源侧工具名）——模型只能通过 world_query 调用。
+    // from_* 标明"引用型参数"：值只能取自另一个操作的返回，不能自己编。
+    ...(o.kind === 'query' && o.parameters
+      ? {
+          parameters: o.parameters.map((p) => ({
+            name: p.name,
+            type: p.type,
+            ...(p.required ? { required: true } : {}),
+            ...(p.enum ? { enum: p.enum } : {}),
+            ...(p.maxLength ? { max_length: p.maxLength } : {}),
+            ...(p.description ? { description: p.description } : {}),
+            ...(p.from ? { from_operation: p.from.operation, from_field: p.from.field } : {}),
+          })),
+        }
+      : {}),
     // 只把"范围没有被验证执行"的限制告诉模型：它据此不得声称"这是全貌"
     ...(o.scope?.limits.some((l) => l.enforcement === 'unverified')
       ? { unverified_scope: o.scope.limits.filter((l) => l.enforcement === 'unverified').map((l) => (l.value ? `${l.dimension}=${l.value}` : l.dimension)) }
@@ -153,7 +251,11 @@ function describeForModel(
 }
 
 /** 执行一个 world 工具。永不抛异常：失败一律转成 ok:false。 */
-export async function runWorldTool(name: WorldToolName, args: Record<string, unknown>): Promise<Record<string, unknown>> {
+export async function runWorldTool(
+  name: WorldToolName,
+  args: Record<string, unknown>,
+  ctx: WorldToolContext = {},
+): Promise<Record<string, unknown>> {
   const reg = getWorldRegistry();
   try {
     if (name === 'world_list') {
@@ -181,6 +283,33 @@ export async function runWorldTool(name: WorldToolName, args: Record<string, unk
         capability: args.capability ? String(args.capability) : undefined,
         operationId: args.operation_id ? String(args.operation_id) : undefined,
       });
+    }
+    if (name === 'world_query') {
+      // 没有会话上下文就没法核对引用型参数：宁可拒绝，也不放行"没有引用记录"的调用
+      if (!ctx.refs) return { ok: false, code: 'INVALID_ARGUMENT', error: 'world_query 缺少会话上下文，无法核对引用参数' };
+      const operation = String(args.operation ?? '');
+      const parsed = parseQueryArguments(args);
+      if (!parsed.ok) return { ok: false, code: 'INVALID_ARGUMENT', error: 'arguments_json 必须是 JSON 对象字符串（例如 {"order_number":"WO-1"}），且不能过长' };
+      const r = await reg.query(worldId, { operation, arguments: parsed.value }, { refs: ctx.refs });
+      const card = await reg.card(worldId);
+      const op = card?.operations.find((o) => o.kind === 'query' && o.id === operation);
+      const { data, truncated, omitted } = capQueryData(r.data);
+      const mode = op?.freshness?.mode;
+      return {
+        ok: true,
+        world_id: worldId,
+        operation: r.operation,
+        ...(card ? { source: card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label } : {}),
+        // 只有"已验证"的操作才不加提醒；原型或没写成熟度都按未验证说
+        ...(op && op.maturity !== 'verified' ? { maturity: op.maturity ?? 'unknown', maturity_note: '该查询尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
+        ...(r.asOf ? { as_of: r.asOf } : {}),
+        ...(mode ? { freshness: mode } : {}),
+        ...(mode === 'snapshot' || mode === 'periodic' ? { freshness_note: '这是某一时刻的快照，不是实时数据；回答里要说明观测时间（as_of）。' } : {}),
+        ...(truncated || r.truncated
+          ? { truncated: true, note: omitted ? '结果太大，未返回内容；请换更具体的参数。' : '结果过长已截断，只给了前面部分；如需完整内容请换更具体的参数。' }
+          : {}),
+        data,
+      };
     }
     if (name === 'world_observe') {
       const type = String(args.object_type ?? '');

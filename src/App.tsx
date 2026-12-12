@@ -1595,7 +1595,7 @@ function reduceMessageCore(
                     ? 'model'
                     : event.tool === 'record_gap'
                       ? 'gap'
-                      : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll'
+                      : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll' || event.tool === 'world_query'
                         ? 'world'
                         : 'sql';
     const traceId = event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
@@ -1641,7 +1641,7 @@ function reduceMessageCore(
                   ? 'soul'
                   : event.tool === 'record_gap'
                     ? 'gap'
-                    : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll'
+                    : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll' || event.tool === 'world_query'
                       ? 'world'
                       : 'sql';
     const fallbackLabel =

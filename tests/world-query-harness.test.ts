@@ -1,0 +1,165 @@
+/**
+ * world_query 在主循环里的接线（v1.2 步骤 D）：假模型（脚本化的 OpenAI 兼容端点）驱动真实的
+ * runHarnessSession，世界用真实的 stdio 假世界服务（CARD=on QUERY=on）。验证：
+ *  - 模型拿到 world_query 声明，提示词里有「引用不得编造 / 说明观测时间 / NOT_VISIBLE」规则；
+ *  - 两步查询在一次分析里走通，结果（as_of、来源、快照提醒）真的回到了模型手里；
+ *  - 引用记录只在**一次分析内**有效：编造的引用被拒，上一次分析拿到的引用不能带到下一次；
+ *  - NOT_VISIBLE 之后记可用性缺口 → 被拒（它不是证据），账本为空；
+ *  - 对照实验里 world_query 放行（只读）。
+ * 不访问网络；所有文件写在临时目录。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, afterEach, before, describe, it } from 'node:test';
+import type { StreamEvent } from '../src/shared/types.ts';
+
+const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
+const FIND = 'mes.work_order.find';
+const DELAY = 'mes.work_order.read_delay';
+
+// 各模块按 cwd 固定文件位置，所以先切到临时目录再动态导入
+const origCwd = process.cwd();
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'queryharness-'));
+process.chdir(dir);
+fs.writeFileSync(
+  path.join(dir, '.agentpod_worlds.json'),
+  JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a' } }] }),
+);
+const { runHarnessSession } = await import('../server/harness.ts');
+const { withSharedRun } = await import('../server/sharedResults.ts');
+const { getWorldRegistry } = await import('../server/world/index.ts');
+const { resetWorldRegistryForTests } = await import('../server/world/config.ts');
+const { getGapLedger, setGapLedgerForTests, GapLedger } = await import('../server/world/gaps.ts');
+
+type Call = { name: string; args: Record<string, unknown> };
+/** 脚本化的假模型：第 n 次请求依次返回一个工具调用，脚本用完后返回最终回答。 */
+async function scriptedModel(script: Call[]) {
+  const bodies: any[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      const body = JSON.parse(raw);
+      bodies.push(body);
+      const step = bodies.length - 1;
+      res.setHeader('content-type', 'application/json');
+      const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
+      if (step < script.length) {
+        const c = script[step];
+        res.end(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{ id: `call_${step}`, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } }] } }], usage }));
+      } else {
+        res.end(JSON.stringify({ choices: [{ message: { content: '已按现有数据回答。' } }], usage }));
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${(server.address() as any).port}/v1`, bodies, close: () => { server.closeAllConnections?.(); server.close(); } };
+}
+
+const run = (url: string, events: StreamEvent[]) =>
+  runHarnessSession({
+    prompt: '工单 WO-1 为什么迟交？',
+    history: [],
+    settings: {
+      lightweight: { provider: 'local', modelId: 'light-m', baseUrl: url },
+      escalation: { provider: 'local', modelId: 'heavy-m', baseUrl: url },
+      maxSteps: 8,
+      sqlErrorThreshold: 2,
+      autoEscalate: false,
+    },
+    emit: (e) => events.push(e),
+  });
+
+const queryResults = (events: StreamEvent[]) => events.filter((e): e is Extract<StreamEvent, { type: 'tool_result' }> => e.type === 'tool_result' && e.tool === 'world_query');
+const find = (n: string): Call => ({ name: 'world_query', args: { world_id: 'mes', operation: FIND, arguments_json: JSON.stringify({ order_number: n }) } });
+const delay = (reference: string): Call => ({ name: 'world_query', args: { world_id: 'mes', operation: DELAY, arguments_json: JSON.stringify({ reference }) } });
+
+async function one(script: Call[], wrap?: (f: () => Promise<unknown>) => Promise<unknown>) {
+  const ep = await scriptedModel(script);
+  const events: StreamEvent[] = [];
+  try {
+    await (wrap ? wrap(() => run(ep.url, events)) : run(ep.url, events));
+  } finally {
+    ep.close();
+  }
+  return { events, bodies: ep.bodies };
+}
+
+describe('world_query 在主循环里的接线', () => {
+  before(() => setGapLedgerForTests(new GapLedger(path.join(dir, '.agentpod_gaps.json'))));
+  afterEach(() => {
+    fs.rmSync(path.join(dir, '.agentpod_gaps.json'), { force: true });
+    setGapLedgerForTests(new GapLedger(path.join(dir, '.agentpod_gaps.json')));
+  });
+  after(async () => {
+    await getWorldRegistry().close().catch(() => {});
+    resetWorldRegistryForTests();
+    process.chdir(origCwd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('模型拿到 world_query 声明；提示词里有引用、观测时间、NOT_VISIBLE 三条规则', async () => {
+    const { bodies } = await one([]);
+    const first = JSON.stringify(bodies[0]);
+    assert.ok(first.includes('"name":"world_query"'), 'world_query 应在工具清单里');
+    assert.match(first, /arguments_json/);
+    assert.match(first, /引用型参数/);
+    assert.match(first, /as_of 是观测时间/);
+    assert.match(first, /NOT_VISIBLE/);
+    assert.match(first, /不得把用户给的工单号当引用/);
+  });
+
+  it('一次分析里两步查询走通；as_of、来源和"快照不是实时"真的回到模型手里；追踪事件是 world_query 自己的', async () => {
+    const { events, bodies } = await one([{ name: 'world_describe', args: { world_id: 'mes' } }, find('WO-1'), delay('ref-WO-1')]);
+    const r = queryResults(events);
+    assert.deepEqual(r.map((e) => e.ok), [true, true]);
+    assert.match(String(r[0].detail), /观测时间 2026-12-11/);
+    assert.ok(events.some((e) => e.type === 'tool_call' && e.tool === 'world_query' && /查询外部系统/.test(String((e as any).purpose))));
+    // 最后一次发给模型的请求里带着第二步的结果
+    const last = JSON.stringify(bodies[bodies.length - 1]);
+    assert.match(last, /2026-12-11T00:00:00Z/);
+    assert.match(last, /不是实时数据/);
+    assert.match(last, /plant-a/);
+    assert.match(last, /late_seconds/);
+  });
+
+  it('编造引用：没经过 find 直接用 ref-WO-1 → 被拒；错误回给了模型', async () => {
+    const { events, bodies } = await one([delay('ref-WO-1')]);
+    const r = queryResults(events);
+    assert.equal(r.length, 1);
+    assert.equal(r[0].ok, false);
+    assert.match(String(r[0].error), /INVALID_ARGUMENT/);
+    assert.match(JSON.stringify(bodies[1]), /INVALID_ARGUMENT/);
+  });
+
+  it('引用记录只在一次分析内有效：上一次分析拿到的引用，下一次分析不能直接用', async () => {
+    const first = await one([find('WO-1')]);
+    assert.equal(queryResults(first.events)[0].ok, true);
+    const second = await one([delay('ref-WO-1')]);
+    assert.equal(queryResults(second.events)[0].ok, false, '新的分析从空引用记录开始');
+  });
+
+  it('NOT_VISIBLE 之后记可用性缺口：被拒绝（它不是证据），账本为空', async () => {
+    const gap = { kind: 'availability', world_id: 'mes', need: '工单迟交证据读不到', question: '工单 WO-X 为什么迟交？' };
+    const { events } = await one([{ name: 'world_describe', args: { world_id: 'mes' } }, find('WO-NOPE'), { name: 'record_gap', args: gap }]);
+    const q = queryResults(events);
+    assert.equal(q[0].ok, false);
+    assert.match(String(q[0].error), /NOT_VISIBLE/);
+    const g = events.filter((e): e is Extract<StreamEvent, { type: 'tool_result' }> => e.type === 'tool_result' && e.tool === 'record_gap');
+    assert.equal(g.length, 1);
+    assert.equal(g[0].ok, false);
+    assert.match(String(g[0].error), /不构成数据缺口的证据/);
+    assert.equal(getGapLedger().list().length, 0);
+  });
+
+  it('对照实验里 world_query 放行（只读，不被当成写操作拦截）', async () => {
+    const { events } = await one([find('WO-1')], (f) => withSharedRun('run-compare', f));
+    const r = queryResults(events);
+    assert.equal(r.length, 1);
+    assert.equal(r[0].ok, true);
+    assert.equal((r[0] as any).blockedWrite, undefined);
+  });
+});
