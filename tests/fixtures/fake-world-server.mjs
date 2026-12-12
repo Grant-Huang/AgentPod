@@ -4,6 +4,10 @@
 //   FAKE_START   observe 返回的事件游标起点（默认 0，即能读到全部 5 个事件）
 //   BREAK        none（默认）| empty_page_no_cursor | expose_write | wrong_version
 //                | accept_bad_cursor | wrong_type | dup_ids | camel_case | no_subscribe_guard
+//   CARD         off（默认，只给基础能力）| on（v1.1 详细卡片）
+//     卡片相关 BREAK：card_dup_ids | card_bad_identifier_ref | card_revision_flaps | card_serves_not_connected
+//                | card_types_mismatch | card_bad_status
+//     DOMAIN / SYSTEM / INSTANCE / REVISION：卡片里的业务域、来源系统、实例别名、revision（默认 mes / openmes / 无 / r-1）
 import { createInterface } from 'node:readline';
 
 const MODE = process.env.WORLD_MODE ?? 'evented';
@@ -23,10 +27,42 @@ const EVENTS = Array.from({ length: 5 }, (_, i) => ({
   payload: { equipment: 'CNC-1', n: i, some_key: 'kept-as-is' },
 }));
 
+const CARD = process.env.CARD ?? 'off';
+let describeCalls = 0;
+const card = () => {
+  describeCalls += 1;
+  const domain = process.env.DOMAIN ?? 'mes';
+  const ops = [
+    {
+      id: `${domain}.work_order.read_status`, label: '读工单状态', capability: 'work_order', kind: 'observe',
+      object_type: 'work_order', mode: 'get', status: BREAK === 'card_bad_status' ? 'half_open' : 'enabled', maturity: 'verified',
+      fields: [
+        { name: 'order_no', type: 'string', meaning: '工单号', identifier_kind: BREAK === 'card_bad_identifier_ref' ? 'no_such_kind' : 'work_order_no' },
+        { name: 'status', type: 'string', meaning: '来源系统原始状态，未改写' },
+        { name: 'completed_qty', type: 'integer', unit: '件', meaning: '车间报工累计完成数量，不代表财务已过账', nullable: true, null_means: '缺少报工证据' },
+      ],
+      scope: { limits: [{ dimension: 'site', value: 'WA', enforcement: 'binding' }, { dimension: 'line', enforcement: 'unverified' }] },
+      freshness: { mode: 'live' },
+    },
+    { id: BREAK === 'card_dup_ids' ? `${domain}.work_order.read_status` : `${domain}.work_order.read_list`, label: '读工单列表', capability: 'work_order', kind: 'observe', object_type: 'work_order', mode: 'list', status: 'enabled' },
+    { id: `${domain}.downtime.read`, label: '读停机记录', capability: 'equipment', kind: 'observe', object_type: 'downtime', mode: 'list', status: BREAK === 'card_types_mismatch' ? 'enabled' : 'not_connected', reason: 'source_lacks_capability' },
+  ];
+  if (MODE === 'evented') ops.push({ id: `${domain}.events.subscribe`, label: '订阅事件', capability: 'events', kind: 'subscribe', event_kinds: ['equipment_stopped', 'equipment_alarm'], status: 'enabled' });
+  return {
+    card_version: '1.1',
+    card_revision: BREAK === 'card_revision_flaps' ? `r-${describeCalls}` : (process.env.REVISION ?? 'r-1'),
+    domain: { id: domain, label: domain.toUpperCase() },
+    source: { system: process.env.SYSTEM ?? 'openmes', label: process.env.SYSTEM_LABEL ?? 'OpenMES', ...(process.env.INSTANCE ? { instance: process.env.INSTANCE } : {}), version: 'v1', mapping_version: '0.1' },
+    identifiers: [{ kind: 'work_order_no', label: '工单号', object_types: ['work_order'], field: 'order_no' }],
+    operations: ops,
+  };
+};
+
 const err = (code) => ({ ok: false, code, message: 'SECRET-DETAIL' });
 const caps = () => ({
   ok: true, protocol_version: V,
   capabilities: {
+    ...(CARD === 'on' ? card() : {}),
     access_mode: MODE, object_types: ['work_order'],
     event_kinds: MODE === 'evented' ? ['equipment_stopped', 'equipment_alarm'] : [],
     snapshot_consistency: 'per_source', actions: [],
@@ -37,6 +73,9 @@ function call(name, a) {
   switch (name) {
     case 'world.describe': return caps();
     case 'world.observe': {
+      if (a.selection?.type === 'downtime' && BREAK === 'card_serves_not_connected') {
+        return { ok: true, protocol_version: V, objects: [], as_of: '2026-12-11T00:00:00Z', cursor: null, consistency: 'per_source' };
+      }
       if (a.selection?.type !== 'work_order') return err('UNSUPPORTED_CAPABILITY');
       let rows = a.selection.id ? ORDERS.filter((o) => o.id === a.selection.id) : ORDERS;
       rows = rows.slice(0, a.limit ?? 50);
