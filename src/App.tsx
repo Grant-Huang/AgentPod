@@ -192,6 +192,21 @@ const INTENT_LABELS: Record<IntentKind, string> = {
   custom_skill: '自定义技能工作流',
 };
 
+/**
+ * 这条消息对应的后台任务是否仍在执行。
+ * 必须同时要求 isStreaming：页面刷新后 isStreaming 会被清掉（任务流不会自动恢复），
+ * 否则持久化下来的 running 状态会让“终止”按钮永远卡住。
+ */
+function isTaskPending(m: ChatMessage): boolean {
+  return Boolean(m.isStreaming && m.taskId && (m.taskState === 'queued' || m.taskState === 'running'));
+}
+
+/** 排队中的待发消息（回复进行中输入的内容默认先排队） */
+interface QueuedMessage {
+  id: string;
+  text: string;
+}
+
 const TASK_STATE_LABELS: Record<ExecutionState, string> = {
   not_required: '无需执行',
   queued: '排队中',
@@ -1087,16 +1102,8 @@ function AssistantMessageView({
                 </button>
               </>
             )}
-            {(message.taskState === 'queued' || message.taskState === 'running') && (
-              <button
-                type="button"
-                onClick={() => onTaskAction(message, 'cancel')}
-                className="text-red-600 font-medium hover:underline"
-              >
-                终止任务
-              </button>
-            )}
-            {(message.taskState === 'failed' || message.taskState === 'cancelled') && (
+            {/* 终止统一由输入框的“方块”按钮完成，不在消息内容里放终止入口；已终止的任务不可重启，只有执行失败的才可重试 */}
+            {message.taskState === 'failed' && (
               <button
                 type="button"
                 onClick={() => onTaskAction(message, 'retry')}
@@ -2042,6 +2049,12 @@ export default function App() {
   // 单会话允许“补充”消息并发，因此每个会话可有多个前台流：用控制器集合管理，停止时一并中止
   const [streamCounts, setStreamCounts] = useState<Record<string, number>>({});
   const abortControllersRef = useRef(new Map<string, Set<AbortController>>());
+  // 待发队列（按会话）：回复/任务进行中发送的消息默认先排队，完成后自动按序发出
+  const [sendQueue, setSendQueue] = useState<Record<string, QueuedMessage[]>>({});
+  // 用户主动终止过的会话：其队列不再自动发送（胶囊保留，需手动点击才发）
+  const queuePausedRef = useRef(new Set<string>());
+  // 正在派发队首消息的会话，避免同一时刻重复派发
+  const dispatchLockRef = useRef(new Set<string>());
   const beginStream = (sessionId: string, controller: AbortController) => {
     const set = abortControllersRef.current.get(sessionId) ?? new Set<AbortController>();
     set.add(controller);
@@ -2111,6 +2124,10 @@ export default function App() {
   };
 
   const isStreaming = activeSession ? (streamCounts[activeSession.id] ?? 0) > 0 : false;
+  /** 会话是否在执行：前台回复进行中，或有尚未结束的后台任务（后台任务不占用前台流） */
+  const sessionBusy = (s: ChatSession): boolean =>
+    (streamCounts[s.id] ?? 0) > 0 || s.messages.some(isTaskPending);
+  const isBusy = activeSession ? sessionBusy(activeSession) : false;
   const isCompareSession = activeSession?.mode === 'compare';
   const comparePairs = useMemo(
     () => activeSession?.comparePairs || [],
@@ -3411,8 +3428,54 @@ export default function App() {
   /** 终止当前会话正在进行的前台回复（及其已创建的任务）。对比会话不可停止。 */
   const handleStopStreaming = () => {
     if (!activeSession || activeSession.mode === 'compare') return;
+    // 用户主动终止：已排队的消息保留，但不自动发送（避免刚终止又被排队消息启动新任务）
+    queuePausedRef.current.add(activeSession.id);
     for (const c of abortControllersRef.current.get(activeSession.id) ?? []) c.abort();
+    // 后台任务不占用前台流，中止前台流取消不到它们，需逐个取消；终止后的任务不可重启
+    for (const m of activeSession.messages) {
+      if (isTaskPending(m) && m.taskId) {
+        void fetch(`/api/tasks/${m.taskId}/cancel`, { method: 'POST' }).catch(() => undefined);
+      }
+    }
   };
+
+  /** 把消息放进当前会话的待发队列 */
+  const enqueueMessage = (sessionId: string, text: string) => {
+    const item: QueuedMessage = { id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`, text };
+    setSendQueue((prev) => ({ ...prev, [sessionId]: [...(prev[sessionId] ?? []), item] }));
+  };
+
+  const removeQueuedMessage = (sessionId: string, itemId: string) => {
+    setSendQueue((prev) => {
+      const rest = (prev[sessionId] ?? []).filter((q) => q.id !== itemId);
+      const next = { ...prev };
+      if (rest.length > 0) next[sessionId] = rest;
+      else delete next[sessionId];
+      return next;
+    });
+  };
+
+  /** 点击胶囊：不再等待，作为并行的新一轮立即发送（不打断正在运行的任务） */
+  const sendQueuedNow = (item: QueuedMessage) => {
+    if (!activeSession) return;
+    queuePausedRef.current.delete(activeSession.id);
+    removeQueuedMessage(activeSession.id, item.id);
+    void sendMessageToSession(activeSession, item.text);
+  };
+
+  // 自动派发：会话空闲（回复与后台任务都结束）且未被用户终止时，按序发出队首消息
+  useEffect(() => {
+    for (const [sid, queue] of Object.entries(sendQueue)) {
+      if (queue.length === 0) continue;
+      if (queuePausedRef.current.has(sid) || dispatchLockRef.current.has(sid)) continue;
+      const target = sessions.find((x) => x.id === sid);
+      if (!target || target.mode === 'compare' || sessionBusy(target)) continue;
+      const [head] = queue;
+      dispatchLockRef.current.add(sid);
+      removeQueuedMessage(sid, head.id);
+      void sendMessageToSession(target, head.text).finally(() => dispatchLockRef.current.delete(sid));
+    }
+  });
 
   const handleSendMessage = async (overridePrompt?: string) => {
     if (!activeSession) return;
@@ -3435,6 +3498,13 @@ export default function App() {
       await sendExperimentToSession(activeSession, activeDraft, text);
       return;
     }
+    // 回复/任务进行中：默认先排队（输入框上方出现消息胶囊），点胶囊可直接发送；建议类的程序化发送不排队
+    if (isBusy && !overridePrompt) {
+      enqueueMessage(activeSession.id, text);
+      setInput('');
+      return;
+    }
+    queuePausedRef.current.delete(activeSession.id);
     if (!overridePrompt) setInput('');
     await sendMessageToSession(activeSession, text);
   };
@@ -4256,6 +4326,38 @@ export default function App() {
           className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 sm:px-6 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4 bg-gradient-to-t from-white via-white/95 to-transparent"
         >
           <div className="mx-auto max-w-[900px] pointer-events-auto">
+            {/* 待发队列：每条一个 1–2 行的消息胶囊；点击胶囊立即发送（并行，不打断当前任务），右侧 × 移出队列 */}
+            {activeSession && !isCompareSession && (sendQueue[activeSession.id]?.length ?? 0) > 0 && (
+              <div className="mb-2 flex max-h-28 flex-col gap-1.5 overflow-y-auto" aria-label="排队中的消息">
+                {sendQueue[activeSession.id].map((item) => (
+                  <div
+                    key={item.id}
+                    className="flex items-start gap-2 rounded-xl border border-blue-200 bg-blue-50/95 px-3 py-1.5 text-xs text-blue-900 shadow-sm"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => sendQueuedNow(item)}
+                      title="点击立即发送（不打断当前任务）"
+                      className="flex min-w-0 flex-1 items-start gap-2 text-left hover:text-blue-700"
+                    >
+                      <span className="mt-px shrink-0 rounded bg-blue-600 px-1.5 py-px text-[10px] font-medium text-white">
+                        排队中
+                      </span>
+                      <span className="line-clamp-2 break-words leading-relaxed">{item.text}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeQueuedMessage(activeSession.id, item.id)}
+                      aria-label="移出队列"
+                      title="移出队列"
+                      className="mt-px shrink-0 text-blue-400 hover:text-blue-800"
+                    >
+                      <X className="h-3.5 w-3.5" strokeWidth={1.5} />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
             <div className="rounded-2xl border border-slate-200/95 bg-white/95 backdrop-blur-md shadow-[0_10px_32px_rgba(15,23,42,0.08)] px-3 py-2.5 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15 transition-shadow">
               {(workbook || documents.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2 pb-2 mb-1.5 border-b border-slate-100">
@@ -4399,32 +4501,38 @@ export default function App() {
                     <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
                     <span className="hidden sm:inline">对比中</span>
                   </button>
-                ) : isStreaming && !input.trim() ? (
-                  // 回复进行中且输入框为空：才显示“停止”
+                ) : isBusy && !input.trim() ? (
+                  // 执行中（前台回复或后台任务）且输入框为空：方块图标，点击终止，终止后不可重启
                   <button
                     type="button"
                     onClick={handleStopStreaming}
-                    aria-label="停止生成"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-slate-800 text-white text-xs font-medium hover:bg-slate-900 transition-colors shrink-0 whitespace-nowrap"
+                    aria-label="终止任务"
+                    title="终止任务（终止后不可重启）"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 text-white hover:bg-slate-900 transition-colors shrink-0"
                   >
                     <Square className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
-                    <span className="hidden sm:inline">停止</span>
                   </button>
                 ) : (
-                  // 输入了文字：永远是发送；回复进行中则是“补充”（不会停止当前回复）
+                  // 输入了文字：发送键；执行中则先排队（输入框上方出现消息胶囊，点胶囊可直接发送）
                   <button
                     type="button"
                     disabled={
                       !input.trim() ||
                       (isCompareSession && (!isExperimentSession || !activeDraftCheck.ok))
                     }
-                    title={isExperimentSession && !activeDraftCheck.ok ? activeDraftCheck.error : undefined}
+                    title={
+                      isExperimentSession && !activeDraftCheck.ok
+                        ? activeDraftCheck.error
+                        : isBusy && !isCompareSession
+                          ? '加入队列：当前任务结束后自动发送'
+                          : undefined
+                    }
                     onClick={() => handleSendMessage()}
-                    aria-label={isExperimentSession ? '运行实验' : isStreaming ? '补充' : '发送'}
+                    aria-label={isExperimentSession ? '运行实验' : isBusy ? '加入队列' : '发送'}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
                   >
                     <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span className="hidden sm:inline">{isExperimentSession ? '运行实验' : isStreaming ? '补充' : '发送'}</span>
+                    <span className="hidden sm:inline">{isExperimentSession ? '运行实验' : '发送'}</span>
                   </button>
                 )}
               </div>
