@@ -15,6 +15,9 @@ coverage/
 .agentpod_model_overrides.json
 .agentpod_glossaries.json
 .agentpod_worlds.json
+.agentpod_auth.json
+.agentpod_world_policy.json
+.agentpod_gaps.json
 
 # 部署脚本含环境相关配置，不入库（不带斜杠，任意目录下的 deploy.sh 都生效）
 deploy.sh

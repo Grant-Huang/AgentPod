@@ -54,8 +54,9 @@ import {
 } from '../shared/types';
 import { CognitionSettingsPanel } from './CognitionSettingsPanel';
 import { GlossaryPanel } from './GlossaryPanel';
+import { WorldSettingsPanel } from './WorldSettingsPanel';
 
-export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'glossary' | 'skills' | 'tools' | 'global';
+export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'glossary' | 'skills' | 'tools' | 'world' | 'global';
 
 /**
  * 模型网关下拉框可选的服务商：「密钥与连接」页管理的六家（顺序一致）+ 本地模型。
@@ -123,8 +124,10 @@ const TOOL_ICON_MAP: Record<SkillToolId, typeof Database> = {
   save_memory: Brain,
   propose_soul_update: ShieldCheck,
   world_list: Info,
+  world_describe: Info,
   world_observe: Eye,
   world_poll: Wrench,
+  record_gap: Info,
 };
 
 const THINKING_LABELS: Record<ThinkingEffort, string> = {
@@ -1053,6 +1056,19 @@ export function UnifiedSettingsModal({
 
             <button
               type="button"
+              onClick={() => setActiveTab('world')}
+              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeTab === 'world'
+                  ? 'border-blue-600 text-blue-700'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>外部世界</span>
+            </button>
+
+            <button
+              type="button"
               onClick={() => setActiveTab('global')}
               className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeTab === 'global'
@@ -1097,6 +1113,8 @@ export function UnifiedSettingsModal({
           )}
 
           {activeTab === 'glossary' && <GlossaryPanel onFeedback={setFeedback} />}
+
+          {activeTab === 'world' && <WorldSettingsPanel onFeedback={setFeedback} />}
 
           {activeTab === 'gateway' && (
             <div className="space-y-4">

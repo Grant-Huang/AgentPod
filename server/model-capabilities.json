@@ -21,13 +21,13 @@
     {
       "id": "groq-gpt-oss",
       "providers": ["groq"],
-      "match": "^openai/gpt-oss",
+      "match": "^openai/gpt-oss-(20b|120b)$",
       "levels": {
         "low": { "reasoning_effort": "low" },
         "medium": { "reasoning_effort": "medium" },
         "high": { "reasoning_effort": "high" }
       },
-      "note": "Groq gpt-oss 不能关闭推理：reasoning_effort 只接受 low/medium/high，none/minimal 会被 400 拒绝，因此 off 降级为 low。推理 token 计入输出额度，限额紧时务必用 low。来源：真实请求实测（none/minimal 返回 400，low 的推理 token 明显少于 medium）。"
+      "note": "只匹配 gpt-oss-20b / 120b（同系列的 gpt-oss-safeguard 文档没写 effort 取值，保持“由模型决定”）。这两个型号不支持 reasoning_format（文档明确说明），思考内容默认就在 message.reasoning，所以不发该参数。Groq gpt-oss 不能关闭推理：reasoning_effort 只接受 low/medium/high，none/minimal 会被 400 拒绝，因此 off 降级为 low。推理 token 计入输出额度，限额紧时务必用 low。来源：真实请求实测（none/minimal 返回 400，low 的推理 token 明显少于 medium）。"
     },
     {
       "id": "groq-qwen3.8",
@@ -35,11 +35,11 @@
       "match": "^qwen/qwen3\\.8",
       "levels": {
         "off": { "reasoning_effort": "none" },
-        "low": { "reasoning_effort": "low" },
-        "medium": { "reasoning_effort": "medium" },
-        "high": { "reasoning_effort": "high" }
+        "low": { "reasoning_effort": "low", "reasoning_format": "parsed" },
+        "medium": { "reasoning_effort": "medium", "reasoning_format": "parsed" },
+        "high": { "reasoning_effort": "high", "reasoning_format": "parsed" }
       },
-      "note": "Groq 文档：qwen3 系列支持 reasoning_effort=none；qwen3.8-27b 另支持 low/medium/high，不在其支持集合内的取值会被 400 拒绝，因此 max 会降级为 high。来源：https://console.groq.com/docs/api-reference"
+      "note": "开启推理时同时发 reasoning_format=parsed：Groq 文档说它默认是 raw，思考内容会以 <think> 标签混进 content 而出现在用户可见的回答里（带工具或 JSON 模式时才自动改为 parsed）；parsed 把思考放进单独的 message.reasoning。关闭推理（none）时没有思考内容，不发该参数。Groq 文档：qwen3 系列支持 reasoning_effort=none；qwen3.8-27b 另支持 low/medium/high，不在其支持集合内的取值会被 400 拒绝，因此 max 会降级为 high。来源：https://console.groq.com/docs/api-reference"
     },
     {
       "id": "qwen3.8-9b",
@@ -62,6 +62,103 @@
         "max": { "reasoning_effort": "xhigh", "chat_template_kwargs": { "enable_thinking": true } }
       },
       "note": "reasoning_effort 与 enable_thinking 必须一起发送；模板只接受 off/low/high/xhigh，其它值会 500，因此 medium 会降级为 high。来源：部署团队实测。"
+    },
+    {
+      "id": "deepseek-v4",
+      "providers": ["deepseek"],
+      "match": "^deepseek-(v4|flash)",
+      "levels": {
+        "off": { "thinking": { "type": "disabled" } },
+        "low": { "thinking": { "type": "enabled" }, "reasoning_effort": "low" },
+        "high": { "thinking": { "type": "enabled" }, "reasoning_effort": "high" },
+        "max": { "thinking": { "type": "enabled" }, "reasoning_effort": "max" }
+      },
+      "note": "DeepSeek 思考模式默认开启，因此轻量档必须显式 disabled。开启思考且带工具时，必须把 assistant 消息的 reasoning_content 随 tool_calls 原样回传，否则 400（网关已处理，且只回传给 DeepSeek 自己）；medium 降级为 high。来源：https://api-docs.deepseek.com/guides/thinking_mode"
+    },
+    {
+      "id": "zhipu-glm-5.3-5.4",
+      "providers": ["zhipu"],
+      "match": "^glm-5\\.[34]",
+      "levels": {
+        "low": { "thinking": { "type": "enabled" }, "reasoning_effort": "low" },
+        "high": { "thinking": { "type": "enabled" }, "reasoning_effort": "high" },
+        "max": { "thinking": { "type": "enabled" }, "reasoning_effort": "max" }
+      },
+      "note": "GLM-5.4 / 5.3 / 5.3-FLASH 不再支持关闭思考（thinking.type=disabled 会报错），因此 off 降级为最低档 low；reasoning_effort 只接受 max/high/low。GLM-5.3-FLASHX 文档未单独说明是否可关闭，按同类处理。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+    },
+    {
+      "id": "zhipu-glm-5.2",
+      "providers": ["zhipu"],
+      "match": "^glm-5\\.2",
+      "levels": {
+        "off": { "thinking": { "type": "disabled" } },
+        "low": { "thinking": { "type": "enabled" }, "reasoning_effort": "low" },
+        "medium": { "thinking": { "type": "enabled" }, "reasoning_effort": "medium" },
+        "high": { "thinking": { "type": "enabled" }, "reasoning_effort": "high" },
+        "max": { "thinking": { "type": "enabled" }, "reasoning_effort": "max" }
+      },
+      "note": "GLM-5.2 可关闭思考，并支持 reasoning_effort（文档：low/medium 映射为 high，xhigh 映射为 max；默认 max）。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+    },
+    {
+      "id": "zhipu-glm-forced",
+      "providers": ["zhipu"],
+      "match": "^glm-(4\\.7|4\\.5v)",
+      "applyOnDefault": false,
+      "levels": { "high": { "thinking": { "type": "enabled" } } },
+      "note": "GLM-4.7 / GLM-4.5V 在 enabled 下为强制思考，文档未说明能否 disabled，因此不发送 disabled；默认不下发任何参数（思考始终开启，轻量档用它会有额外延迟和 Token 消耗）。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+    },
+    {
+      "id": "zhipu-glm-auto",
+      "providers": ["zhipu"],
+      "match": "^glm-(5|5\\.1|5-turbo|5v-turbo|4\\.6v?|4\\.5)$",
+      "levels": {
+        "off": { "thinking": { "type": "disabled" } },
+        "high": { "thinking": { "type": "enabled" } }
+      },
+      "note": "这些型号 enabled 下由模型自动判断是否思考，可 disabled；没有强度参数（reasoning_effort 仅 GLM-5.2 及以上支持），因此只有开/关两档。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+    },
+    {
+      "id": "minimax-m4-m3.1",
+      "providers": ["minimax"],
+      "match": "^minimax-m(4|3\\.1)",
+      "levels": {
+        "low": { "thinking": { "type": "adaptive" }, "reasoning_effort": "low" },
+        "medium": { "thinking": { "type": "adaptive" }, "reasoning_effort": "medium" },
+        "high": { "thinking": { "type": "adaptive" }, "reasoning_effort": "high" },
+        "max": { "thinking": { "type": "adaptive" }, "reasoning_effort": "max" }
+      },
+      "note": "MiniMax-M4 / M3.1-Flash 强制开启思考：thinking.type=disabled 会返回 400（错误码 2013），reasoning_effort 不支持 none，因此 off 降级为最低档 low；省略时默认 max。思考内容通过 reasoning_split=true 放进 reasoning_content，并要求随对话历史回传。来源：https://platform.minimax.cn/docs/api-reference/text-openai-api"
+    },
+    {
+      "id": "minimax-m3",
+      "providers": ["minimax"],
+      "match": "^minimax-m3$",
+      "levels": {
+        "off": { "thinking": { "type": "disabled" } },
+        "high": { "thinking": { "type": "adaptive" } }
+      },
+      "note": "MiniMax-M3 可 disabled；不支持调节思考深度（reasoning_effort 会被忽略），只有开/关两档。来源：https://platform.minimax.cn/docs/api-reference/text-openai-api"
+    },
+    {
+      "id": "nvidia-nemotron-nano-lightning",
+      "providers": ["nvidia", "local", "custom"],
+      "match": "nemotron-3(?:-nano(?:-30b-a3b)?$|\\.5-lightning)",
+      "levels": {
+        "off": { "chat_template_kwargs": { "enable_thinking": false } },
+        "high": { "chat_template_kwargs": { "enable_thinking": true } }
+      },
+      "note": "Nemotron 3 Nano / 3.5 Lightning：只有 chat_template_kwargs.enable_thinking 开/关（默认开）。文档提到 Lightning 有运行时 thinking budget，但没有给出参数名，所以未接入；响应字段名与是否需要回传思考内容文档均未说明，所以不采集、不回传。来源：https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3-nano-30b-a3b 与 https://catalog.ngc.nvidia.com/orgs/nim/nvidia/models/nemotron-3.5-lightning"
+    },
+    {
+      "id": "nvidia-nemotron-ultra-super-vl",
+      "providers": ["nvidia", "local", "custom"],
+      "match": "nemotron-3(?:\\.5-super-vl|-ultra)",
+      "levels": {
+        "off": { "chat_template_kwargs": { "enable_thinking": false } },
+        "medium": { "chat_template_kwargs": { "enable_thinking": true, "medium_effort": true } },
+        "high": { "chat_template_kwargs": { "enable_thinking": true } }
+      },
+      "note": "Nemotron 3 Ultra / 3.5 Super VL：enable_thinking 开/关，中等强度用 medium_effort=true（必须与 enable_thinking=true 同发；不是 reasoning_effort）。reasoning_budget 在 Ultra 页面里是客户端代码而非服务端参数，所以未接入。响应字段名与回传要求文档均未说明。来源：https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16 与 https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
     },
     {
       "id": "openrouter-unified",

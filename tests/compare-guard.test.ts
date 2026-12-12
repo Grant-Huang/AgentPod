@@ -30,10 +30,10 @@ after(() => {
 describe('拦截规则（白名单、默认拒绝）', () => {
   it('对照运行里：只读工具放行，写入类与未知工具一律拦下', () => {
     withSharedRun('run-1', () => {
-      for (const t of ['run_sql', 'web_search', 'create_artifact', 'emit_report_ui', 'world_list', 'world_observe', 'world_poll']) {
+      for (const t of ['run_sql', 'web_search', 'create_artifact', 'emit_report_ui', 'world_list', 'world_describe', 'world_observe', 'world_poll']) {
         assert.equal(guard.isWriteBlockedInCompare(t), false, `${t} 应放行`);
       }
-      for (const t of ['save_memory', 'install_skill', 'import_skills_sh', 'update_skill', 'create_dag', 'update_dag', 'propose_soul_update', 'some_future_tool']) {
+      for (const t of ['save_memory', 'install_skill', 'import_skills_sh', 'update_skill', 'create_dag', 'update_dag', 'propose_soul_update', 'record_gap', 'some_future_tool']) {
         assert.equal(guard.isWriteBlockedInCompare(t), true, `${t} 应拦截`);
       }
     });

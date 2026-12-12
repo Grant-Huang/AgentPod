@@ -50,7 +50,7 @@ describe('内置能力声明', () => {
     const heavy = resolveThinking({ provider: 'local', modelId: 'qwen4-35b-a3b' }, 'escalation');
     assert.equal(light.applied, 'off');
     assert.equal(heavy.applied, 'high');
-    const unknown = resolveThinking({ provider: 'deepseek', modelId: 'deepseek-v4-pro' }, 'escalation');
+    const unknown = resolveThinking({ provider: 'minimax', modelId: 'MiniMax-M2.7' }, 'escalation');
     assert.equal(unknown.known, false);
     assert.equal(unknown.willSend, false);
     assert.equal(unknown.patch, undefined);

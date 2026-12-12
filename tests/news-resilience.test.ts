@@ -215,7 +215,8 @@ describe('Groq qwen3.8 的思考参数（经 model-capabilities.json）', () => 
   it('轻量档默认关闭推理（none），升级档为 high；其他 Groq 模型不发送', async () => {
     const { resolveThinking } = await import('../server/thinking.ts');
     assert.deepEqual(resolveThinking({ provider: 'groq', modelId: 'qwen/qwen3.8-27b' }, 'lightweight').patch, { reasoning_effort: 'none' });
-    assert.deepEqual(resolveThinking({ provider: 'groq', modelId: 'qwen/qwen3.8-27b' }, 'escalation').patch, { reasoning_effort: 'high' });
+    assert.deepEqual(resolveThinking({ provider: 'groq', modelId: 'qwen/qwen3.8-27b' }, 'escalation').patch, { reasoning_effort: 'high', reasoning_format: 'parsed' });
+    // 开启推理时必须同时发 reasoning_format=parsed：Groq 默认是 raw，思考会以 <think> 混进用户可见的回答
     // gpt-oss 不支持 none（真实请求实测：none/minimal 返回 400，只接受 low/medium/high）。
     // 它不能关闭推理，所以轻量档的 off 降级为 low，绝不发送 none；推理 token 计入输出额度，限额紧时必须用 low
     const ossLight = resolveThinking({ provider: 'groq', modelId: 'openai/gpt-oss-20b' }, 'lightweight').patch as { reasoning_effort?: string };

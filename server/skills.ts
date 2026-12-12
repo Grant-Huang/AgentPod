@@ -268,6 +268,15 @@ const BUILT_IN_TOOLS: Omit<ToolDefinition, 'enabled'>[] = [
     testPromptHint: '请使用 world_list 列出当前已连接的外部系统。',
   },
   {
+    id: 'world_describe',
+    name: '外部系统能力卡片',
+    category: '外部系统',
+    description: '读取某个已连接外部系统的能力卡片：业务域、来源系统、有哪些操作及其状态（未接入也会列出）、字段含义、标识符和范围限制（只读）。用它判断有什么数据、字段代表什么、缺什么。',
+    parametersSummary: 'world_id: string, capability?: string, operation_id?: string',
+    builtIn: true,
+    testPromptHint: '请先用 world_list 找到世界，再用 world_describe 查看它提供哪些数据和字段含义。',
+  },
+  {
     id: 'world_observe',
     name: '外部系统状态快照',
     category: '外部系统',
@@ -284,6 +293,15 @@ const BUILT_IN_TOOLS: Omit<ToolDefinition, 'enabled'>[] = [
     parametersSummary: 'world_id: string, cursor: string, limit?: number',
     builtIn: true,
     testPromptHint: '请用 world_observe 取得游标，再用 world_poll 读取之后发生的事件。',
+  },
+  {
+    id: 'record_gap',
+    name: '记录外部系统数据缺口',
+    category: '外部系统',
+    description: '分析时发现外部系统没有（供给缺口）或这次读不到（可用性缺口）所需数据时，记到本机缺口账本，之后整理交给运维团队。只写本机，不改动任何外部系统；必须在本轮真的查过之后才能记录（证据由系统核对）。对照实验里不执行。',
+    parametersSummary: 'kind: supply|availability, world_id?: string, need: string, question: string, closest_operation_id?: string',
+    builtIn: true,
+    testPromptHint: '请先用 world_list / world_describe 确认某类数据是否存在；确实没有时用 record_gap 记录缺口。',
   },
   {
     id: 'install_skill',
@@ -483,8 +501,10 @@ const VALID_TOOLS: SkillToolId[] = [
   'save_memory',
   'propose_soul_update',
   'world_list',
+  'world_describe',
   'world_observe',
   'world_poll',
+  'record_gap',
 ];
 
 let customSkillsCache: SkillDefinition[] | null = null;

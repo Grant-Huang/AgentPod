@@ -30,6 +30,7 @@ import path from 'path';
 import type { WorldBackend } from './backend.ts';
 import { WorldError } from './errors.ts';
 import { McpWorldClient } from './protocolClient.ts';
+import { FileWorldPolicy, policyFilePath } from './policy.ts';
 import { WorldRegistry } from './registry.ts';
 import { McpStdioCaller } from './stdioCaller.ts';
 import type {
@@ -161,15 +162,17 @@ export function backendFor(e: WorldConfigEntry): WorldBackend {
 const CONFIG_FILE = () => path.resolve(process.cwd(), '.agentpod_worlds.json');
 let registry: WorldRegistry | null = null;
 let loadError: string | null = null;
+let loadedEntries: WorldConfigEntry[] = [];
 
 /** 读取配置并建立注册表；配置文件不存在返回空注册表；配置有误时返回空注册表并记录原因（不拖垮服务）。 */
 export function getWorldRegistry(): WorldRegistry {
   if (registry) return registry;
-  registry = new WorldRegistry();
+  registry = new WorldRegistry(new FileWorldPolicy(policyFilePath()));
   try {
     const file = CONFIG_FILE();
     if (!fs.existsSync(file)) return registry;
-    for (const e of parseWorldConfig(JSON.parse(fs.readFileSync(file, 'utf8')))) {
+    loadedEntries = parseWorldConfig(JSON.parse(fs.readFileSync(file, 'utf8')));
+    for (const e of loadedEntries) {
       registry.register({ worldId: e.id, label: e.label, backend: backendFor(e) });
     }
   } catch (err) {
@@ -184,6 +187,14 @@ export function hasConfiguredWorlds(): boolean {
   return getWorldRegistry().size() > 0;
 }
 
+/** 配置项（含命令与环境变量）：只给服务端内部用（如连接测试），绝不返回给前端。 */
+export function getWorldConfigEntry(id: string): WorldConfigEntry | undefined {
+  getWorldRegistry();
+  return loadedEntries.find((e) => e.id === id);
+}
+
+export { childEnv };
+
 export function worldConfigError(): string | null {
   return loadError;
 }
@@ -193,4 +204,5 @@ export function resetWorldRegistryForTests(): void {
   void registry?.close();
   registry = null;
   loadError = null;
+  loadedEntries = [];
 }

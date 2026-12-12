@@ -25,7 +25,6 @@ import {
   Lightbulb,
   Loader2,
   Minimize2,
-  PanelLeftOpen,
   PenLine,
   Pencil,
   Plus,
@@ -45,7 +44,10 @@ import {
   SurfaceLinkProvider,
 } from './components/A2UISurfaceRenderer';
 import { ArtifactCard } from './components/ArtifactCard';
-import { AgentPodLogo, ChatHistorySidebar } from './components/ChatHistorySidebar';
+import { ChatHistorySidebar } from './components/ChatHistorySidebar';
+import { SidebarResizer } from './components/SidebarResizer';
+import { CollapsedSidebarPeek } from './components/CollapsedSidebarPeek';
+import { SIDEBAR_DEFAULT_WIDTH, parseStoredSidebarWidth } from './shared/sidebarLayout';
 import { ExperimentSetup } from './components/compare/ExperimentSetup';
 import { ExperimentCard, type JudgeRunOptions } from './components/compare/ExperimentCard';
 import { buildRunInfo } from './shared/runmode';
@@ -67,6 +69,7 @@ import {
   type ChatMessage,
   type ChatSession,
   type ChatTraceItem,
+  type GapTraceInfo,
   type CognitionSnapshot,
   type CompareExperiment,
   type CompareTurnPair,
@@ -110,6 +113,8 @@ import { computeSideMetrics } from './shared/metrics';
 const SETTINGS_STORAGE_KEY = 'agentpod_gateway_settings_v1';
 const SESSIONS_STORAGE_KEY = 'agentpod_sessions_v1';
 const USAGE_STORAGE_KEY = 'agentpod_usage_v1';
+const SIDEBAR_OPEN_STORAGE_KEY = 'agentpod.sidebar.open';
+const SIDEBAR_WIDTH_STORAGE_KEY = 'agentpod.sidebar.width';
 const USER_MEMORY_STORAGE_KEY = 'agentpod_user_memory_v1';
 const FONT_SIZE_STORAGE_KEY = 'agentpod_font_size_v1';
 
@@ -343,6 +348,50 @@ function loadInitialChatFontSize(): ChatFontSize {
   return 'sm';
 }
 
+/**
+ * 回答下方的「缺口 N」小标记：这次分析里，外部世界有哪些数据没有 / 读不到，被记进了本机缺口账本。
+ * 刻意做得很小、默认收起，不抢回答本身的注意力；点开才看明细。
+ * 数据来自 record_gap 的结构化结果（trace.gap），只统计记录成功的；同一缺口在同一次分析里只算一个。
+ */
+function GapChip({ message }: { message: ChatMessage }) {
+  const [open, setOpen] = useState(false);
+  const gaps = new Map<string, GapTraceInfo>();
+  for (const t of message.traces || []) {
+    if (t.kind === 'gap' && t.ok && t.gap && !gaps.has(t.gap.id)) gaps.set(t.gap.id, t.gap);
+  }
+  if (gaps.size === 0) return null;
+  const rows = [...gaps.values()];
+
+  return (
+    <div className="mt-2" data-testid="gap-chip">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title="这次分析里，外部系统没有或读不到的数据，已记到本机缺口账本"
+        className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50/60 px-2 py-0.5 text-[11px] text-amber-800 hover:bg-amber-50 transition-colors"
+      >
+        {open ? <ChevronDown className="w-3 h-3" strokeWidth={1.5} /> : <ChevronRight className="w-3 h-3" strokeWidth={1.5} />}
+        缺口 {rows.length}
+      </button>
+      {open && (
+        <div className="mt-1.5 rounded-md border border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600 space-y-1.5" data-testid="gap-chip-detail">
+          {rows.map((g) => (
+            <div key={g.id} className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-slate-800">{g.need}</span>
+              <span className="text-slate-400">{g.kind === 'supply' ? '外部系统没有这类数据' : '有，但这次读不到'}</span>
+              <span className="text-slate-400">
+                {g.recorded === 'new' ? '· 新记录' : `· 累计被挡住 ${g.blockedCount} 次分析`}
+              </span>
+            </div>
+          ))}
+          <div className="text-slate-400">已记在本机，可在 设置 → 外部世界 → 缺口 查看、导出。不会自动发给任何人。</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TraceAccordion({ message }: { message: ChatMessage }) {
   const [open, setOpen] = useState(false);
   const traces = message.traces || [];
@@ -470,8 +519,10 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
                         }`}
                         strokeWidth={1.5}
                       />
-                    ) : t.kind === 'search' ? (
+                    ) : t.kind === 'search' || t.kind === 'world' ? (
                       <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
+                    ) : t.kind === 'gap' ? (
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" strokeWidth={1.5} />
                     ) : t.kind === 'skill' ? (
                       <Blocks
                         className="w-3.5 h-3.5 text-emerald-600 shrink-0"
@@ -1077,6 +1128,8 @@ function AssistantMessageView({
         onDrillDown={onDrillDown}
       />
 
+      {!message.isStreaming && <GapChip message={message} />}
+
       {message.artifacts && message.artifacts.length > 0 && (
         <div className="mt-3 space-y-2">
           {message.artifacts.map((art) => (
@@ -1530,7 +1583,11 @@ function reduceMessageCore(
                   ? 'soul'
                   : event.tool === 'emit_report_ui'
                     ? 'model'
-                    : 'sql';
+                    : event.tool === 'record_gap'
+                      ? 'gap'
+                      : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll'
+                        ? 'world'
+                        : 'sql';
     const traceId = event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
     const rawLabel = event.purpose || `正在执行 ${event.tool}`;
     const isSyncUiEmit = event.tool === 'emit_report_ui';
@@ -1572,7 +1629,11 @@ function reduceMessageCore(
                 ? 'memory'
                 : event.tool === 'propose_soul_update'
                   ? 'soul'
-                  : 'sql';
+                  : event.tool === 'record_gap'
+                    ? 'gap'
+                    : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll'
+                      ? 'world'
+                      : 'sql';
     const fallbackLabel =
       event.tool === 'web_search'
         ? event.ok
@@ -1624,6 +1685,7 @@ function reduceMessageCore(
           ? `对照实验已拦截：${event.blockedWrite}`
           : toCompletedTraceLabel(prev.label, event.ok),
         blockedWrite: event.blockedWrite ?? prev.blockedWrite,
+        gap: event.gap ?? prev.gap,
         status: event.ok ? 'done' : 'error',
         ok: event.ok,
         detail: event.detail || event.error || prev.detail,
@@ -1643,6 +1705,7 @@ function reduceMessageCore(
       kind,
       label: event.blockedWrite ? `对照实验已拦截：${event.blockedWrite}` : fallbackLabel,
       blockedWrite: event.blockedWrite,
+      gap: event.gap,
       status: event.ok ? 'done' : 'error',
       detail: event.detail || event.error,
       sql: event.sql,
@@ -1946,7 +2009,29 @@ export default function App() {
   const [sessions, setSessions] = useState<ChatSession[]>(initialSessionBundle.sessions);
   const [activeSessionId, setActiveSessionId] = useState<string>(initialSessionBundle.activeId);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  // 会话历史栏：展开状态与宽度都记在本地，刷新后保持；分割线可拖拽调宽、点击折叠
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(SIDEBAR_OPEN_STORAGE_KEY) !== '0';
+    } catch {
+      return true;
+    }
+  });
+  const [sidebarWidth, setSidebarWidth] = useState<number>(() => {
+    try {
+      return parseStoredSidebarWidth(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY));
+    } catch {
+      return SIDEBAR_DEFAULT_WIDTH;
+    }
+  });
+  useEffect(() => {
+    try {
+      localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, sidebarOpen ? '1' : '0');
+      localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
+    } catch {
+      /* 隐私模式等场景下写入失败，忽略即可 */
+    }
+  }, [sidebarOpen, sidebarWidth]);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
@@ -3374,6 +3459,23 @@ export default function App() {
     documents.length +
     (contextConfig.customInstructions?.trim() ? 1 : 0);
 
+  // 真实侧栏与“折叠后悬浮预览”共用同一组属性，避免两处重复
+  const sidebarProps = {
+    sessions,
+    activeSessionId,
+    streamingSessionIds: Object.keys(streamCounts).filter((id) => (streamCounts[id] ?? 0) > 0),
+    totalGlobalTokens: usageStats.totalTokens,
+    onCreateNewSession: () => createAndActivateNewSession(),
+    onCreateCompareSession: createAndActivateCompareSession,
+    onSelectSession: handleSelectSession,
+    onTogglePinSession: handleTogglePin,
+    onToggleArchiveSession: handleToggleArchive,
+    onRenameSession: handleRenameSession,
+    onDeleteSession: handleDeleteSession,
+    onOpenSettings: () => openUnifiedSettings('gateway'),
+    onOpenUserModal: () => setUserModalOpen(true),
+  };
+
   return (
     <div
       className="h-screen flex bg-white text-slate-900 overflow-hidden"
@@ -3406,21 +3508,18 @@ export default function App() {
       {/* Left Column: AgentPod Session History Rail */}
       {sidebarOpen && (
         <ChatHistorySidebar
-          sessions={sessions}
-          activeSessionId={activeSessionId}
-          totalGlobalTokens={usageStats.totalTokens}
-          onCreateNewSession={() => createAndActivateNewSession()}
-          onCreateCompareSession={createAndActivateCompareSession}
-          onSelectSession={handleSelectSession}
-          onTogglePinSession={handleTogglePin}
-          onToggleArchiveSession={handleToggleArchive}
-          onRenameSession={handleRenameSession}
-          onDeleteSession={handleDeleteSession}
+          {...sidebarProps}
+          width={sidebarWidth}
           onCollapseSidebar={() => setSidebarOpen(false)}
-          onOpenSettings={() => openUnifiedSettings('gateway')}
-          onOpenUserModal={() => setUserModalOpen(true)}
         />
       )}
+      {/* 侧栏与主会话区之间的分割线：拖拽调宽，点击折叠 / 展开 */}
+      <SidebarResizer
+        width={sidebarWidth}
+        open={sidebarOpen}
+        onResize={setSidebarWidth}
+        onToggle={() => setSidebarOpen((v) => !v)}
+      />
 
       {/* Right Column: Full-height Conversation Desktop */}
       <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
@@ -3429,19 +3528,14 @@ export default function App() {
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {!sidebarOpen && (
               <div className="flex items-center gap-2 shrink-0 pr-2 border-r border-slate-200">
-                <button
-                  type="button"
-                  onClick={() => setSidebarOpen(true)}
-                  title="展开会话历史"
-                  aria-label="展开会话历史"
-                  className="w-7 h-7 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
-                >
-                  <PanelLeftOpen className="w-4 h-4" strokeWidth={1.5} />
-                </button>
-                <AgentPodLogo className="w-4 h-4 text-blue-600" />
-                <span className="text-xs font-bold text-slate-900 font-display hidden sm:inline">
-                  AgentPod
-                </span>
+                {/* 悬停弹出默认宽度的侧栏预览，点击以默认宽度恢复侧栏 */}
+                <CollapsedSidebarPeek
+                  sidebarProps={sidebarProps}
+                  onExpand={() => {
+                    setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+                    setSidebarOpen(true);
+                  }}
+                />
               </div>
             )}
 

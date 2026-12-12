@@ -257,8 +257,10 @@ export type SkillToolId =
   | 'save_memory'
   | 'propose_soul_update'
   | 'world_list'
+  | 'world_describe'
   | 'world_observe'
-  | 'world_poll';
+  | 'world_poll'
+  | 'record_gap';
 
 export type ConflictPolicy = 'replace' | 'block' | 'create_copy';
 
@@ -687,6 +689,8 @@ export type StreamEvent =
       usage?: TokenUsage;
       /** 对照实验中被拦截的写入动作（一句话描述）；有值表示该工具调用没有真正执行 */
       blockedWrite?: string;
+      /** record_gap 记录成功时的结构化结果 */
+      gap?: GapTraceInfo;
     }
   | {
       type: 'escalation';
@@ -757,9 +761,21 @@ export type StreamEvent =
       message: string;
     };
 
+/** 一次 record_gap 的结果摘要：流式事件和聊天里的「缺口 N」标记共用，不用靠解析文案。 */
+export interface GapTraceInfo {
+  id: string;
+  kind: 'supply' | 'availability';
+  /** 记下的缺口（模型写的名词短语，服务端已整理） */
+  need: string;
+  /** new 新记录；merged 已有缺口、本次分析让它的次数 +1；already_recorded_this_analysis 本次分析里已记过 */
+  recorded: 'new' | 'merged' | 'already_recorded_this_analysis';
+  /** 记下后，这个缺口累计被多少次分析挡住 */
+  blockedCount: number;
+}
+
 export interface ChatTraceItem {
   id: string;
-  kind: 'route' | 'model' | 'sql' | 'search' | 'artifact' | 'skill' | 'dag' | 'memory' | 'soul' | 'escalation';
+  kind: 'route' | 'model' | 'sql' | 'search' | 'artifact' | 'skill' | 'dag' | 'memory' | 'soul' | 'gap' | 'world' | 'escalation';
   label: string;
   status?: 'running' | 'done' | 'error';
   /** 开始执行的时间戳（ms），用于“进行中”显示动态耗时 */
@@ -773,6 +789,8 @@ export interface ChatTraceItem {
   tokens?: number;
   /** 对照实验中被拦截的写入动作（一句话描述）；有值表示该动作没有真正执行、也不会保存 */
   blockedWrite?: string;
+  /** kind='gap' 且记录成功时的结构化结果 */
+  gap?: GapTraceInfo;
 }
 
 export interface ChatAttachmentChip {

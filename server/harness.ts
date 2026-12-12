@@ -36,7 +36,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
-import { hasConfiguredWorlds, runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './world/index.ts';
+import { GapEvidenceCollector, hasConfiguredWorlds, runRecordGap, runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './world/index.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
@@ -625,7 +625,8 @@ ${describeToday()}
 1. 查新闻先调 \`web_search\`（检索词写明具体年月）；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
 2. 文档深度解析可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论须标注出处。
 3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。
-4. 外部系统数据（工单、设备、事件等）只能通过 \`world_list\` / \`world_observe\` / \`world_poll\` 读取（均为只读）：先 \`world_list\` 取世界 ID，不得编造对象 ID 或游标；事件按 id 去重；来源不可用就如实告知，不要用记忆或猜测代替。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
+4. 外部系统数据（工单、设备、事件等）只能通过 \`world_list\` / \`world_describe\` / \`world_observe\` / \`world_poll\` 读取（均为只读）：先 \`world_list\` 取世界 ID，需要了解有什么数据、字段含义、缺什么时用 \`world_describe\`，不得编造对象 ID、字段或游标；事件按 id 去重；来源不可用就如实告知，不要用记忆或猜测代替。引用外部数据时说明来源（工具结果里的 source）；卡片里标为 not_connected 的数据就是没接入，直接告诉用户缺什么，不要拿别的数据替代；不同世界的记录只有「标识符类型相同且值完全相等」才算同一个业务实体，不得按名称相近来关联；null 表示缺证据，不等于 0。
+5. 回答外部系统相关问题时，如果问题答不全是因为世界本身的原因——卡片里没有这类数据（先 \`world_describe\` 确认），或卡片里有但这次读取失败/读回为空——用 \`record_gap\` 记一条缺口（只写本机，不改外部系统），然后继续用已有数据回答并如实说缺了什么。「数据其实有、只是你没找到」不是缺口；不要为了「最好能有」而记；缺口字段里不要写世界返回的具体数值。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
 }
 
 function selectToolsForWorkflow(
@@ -671,6 +672,7 @@ function selectToolsForWorkflow(
     const mentionsWorld = /(工单|世界|外部系统|MES|MOM|设备|产线|车间|事件|停机|报警|world)/i.test(prompt);
     if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
+      toolSet.add('record_gap');
     }
   }
 
@@ -1183,6 +1185,8 @@ export async function runHarnessSession(params: {
   let lastSqlColumns: string[] = [];
   let lastSqlQuery: string | undefined;
   const collectedSources: GroundSource[] = [];
+  // 本轮分析里的世界调用证据：record_gap 要拿它核对"是不是真的查过、真的读不到"
+  const gapEvidence = new GapEvidenceCollector();
 
   const tryEscalate = (
     triggerReason: 'sql_error_threshold' | 'step_budget_exceeded' | 'provider_error',
@@ -1381,6 +1385,8 @@ export async function runHarnessSession(params: {
       text: modelResp.text,
       assistantToolCalls: modelResp.toolCalls,
       geminiRawContent: modelResp.geminiRawContent,
+      // DeepSeek 思考模式要求把推理内容随工具调用一起回传（仅留在本循环内，不外传）
+      assistantReasoning: modelResp.reasoning,
     });
 
     for (const call of modelResp.toolCalls) {
@@ -2130,9 +2136,12 @@ export async function runHarnessSession(params: {
           purpose:
             toolName === 'world_list'
               ? '正在列出已连接的外部系统'
-              : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
+              : toolName === 'world_describe'
+                ? `正在查看外部系统「${worldId}」的能力卡片`
+                : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
         });
         const worldRes = await runWorldTool(toolName, call.args);
+        gapEvidence.observe(toolName, call.args, worldRes);
         const worldOk = worldRes.ok === true;
         emit({
           type: 'tool_result',
@@ -2143,7 +2152,9 @@ export async function runHarnessSession(params: {
           detail: worldOk
             ? toolName === 'world_list'
               ? `共 ${(worldRes.worlds as unknown[]).length} 个世界`
-              : `获取 ${worldRes.count} 条${toolName === 'world_observe' ? '对象' : '事件'}`
+              : toolName === 'world_describe'
+                ? `${worldRes.count} 项操作`
+                : `获取 ${worldRes.count} 条${toolName === 'world_observe' ? '对象' : '事件'}`
             : undefined,
           error: worldOk ? undefined : `${worldRes.code}：${worldRes.error}`,
           durationMs: Date.now() - t0,
@@ -2154,6 +2165,44 @@ export async function runHarnessSession(params: {
           toolName,
           toolResult: worldRes,
         });
+      } else if (call.name === 'record_gap') {
+        // 缺口记录：只写本机账本；证据（本轮真的查过 / 真的读不到）由 gapEvidence 核对，不信模型自述
+        const t0 = Date.now();
+        const toolTraceId = `trace_gap_${stepCount}_${Date.now()}_${Math.random()}`;
+        emit({
+          type: 'tool_call',
+          step: stepCount,
+          traceId: toolTraceId,
+          tool: 'record_gap',
+          purpose: `正在记录数据缺口：${String(call.args.need ?? '').slice(0, 40)}`,
+        });
+        const gapRes = await runRecordGap(call.args, gapEvidence);
+        const gapOk = gapRes.ok === true;
+        emit({
+          type: 'tool_result',
+          step: stepCount,
+          traceId: toolTraceId,
+          tool: 'record_gap',
+          ok: gapOk,
+          detail: gapOk
+            ? gapRes.recorded === 'new'
+              ? `已记录新缺口（${String(call.args.need ?? '').slice(0, 30)}）`
+              : `该缺口已存在，累计被挡住 ${gapRes.blocked_count} 次分析`
+            : undefined,
+          error: gapOk ? undefined : String(gapRes.error),
+          // 结构化结果：聊天里的「缺口 N」标记用它，不靠解析 detail 文案
+          gap: gapOk
+            ? {
+                id: String(gapRes.gap_id),
+                kind: gapRes.kind as 'supply' | 'availability',
+                need: String(gapRes.need),
+                recorded: gapRes.recorded as 'new' | 'merged' | 'already_recorded_this_analysis',
+                blockedCount: Number(gapRes.blocked_count),
+              }
+            : undefined,
+          durationMs: Date.now() - t0,
+        });
+        conversation.push({ role: 'tool', toolCallId: call.id, toolName: 'record_gap', toolResult: gapRes });
       } else if (call.name === 'emit_report_ui') {
         emit({
           type: 'tool_call',

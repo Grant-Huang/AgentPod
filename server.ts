@@ -25,6 +25,9 @@ import {
 } from './server/gateway.ts';
 import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
+import { createAuth, loadSessionSecret, resolveAuthMode } from './server/auth.ts';
+import { worldRouter } from './server/world/routes.ts';
+import { gapsRouter } from './server/world/gapRoutes.ts';
 import { judgeAbPair, sanitizeJudgeExperiment } from './server/judge.ts';
 import { sanitizeRunInfo } from './src/shared/runmode.ts';
 import { withSharedRun } from './server/sharedResults.ts';
@@ -126,11 +129,36 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
+  // 登录门：启动规则见 server/auth.ts（没配凭据只允许监听本机；监听非本机地址却没配凭据 → 拒绝启动）
+  let authMode: ReturnType<typeof resolveAuthMode>;
+  try {
+    authMode = resolveAuthMode(process.env);
+  } catch (err) {
+    console.error(`[auth] ${err instanceof Error ? err.message : String(err)}`);
+    process.exit(1);
+  }
+  // 位于反向代理 / 隧道之后（例如 cloudflared）时设置，如 AGENTPOD_TRUST_PROXY=loopback：
+  // 让 req.ip 与 req.secure 取自 X-Forwarded-*（登录限速按来源计数，cookie 的 Secure 属性依赖它）
+  if (process.env.AGENTPOD_TRUST_PROXY?.trim()) {
+    app.set('trust proxy', process.env.AGENTPOD_TRUST_PROXY.trim());
+  }
+  const auth = createAuth({
+    config: authMode.config,
+    secret: authMode.config ? loadSessionSecret(process.env) : '',
+    forceSecureCookie: process.env.AGENTPOD_COOKIE_SECURE === '1',
+  });
+
   app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (_req, res) => {
     res.json({ ok: true });
   });
+
+  // 顺序很重要：先挂 /api/auth（login / me / logout），再挂守卫；之后注册的所有 /api 路由都需要登录
+  app.use('/api/auth', auth.router);
+  app.use('/api', auth.guard);
+  app.use('/api/world', worldRouter());
+  app.use('/api/gaps', gapsRouter());
 
   app.get('/api/gateway/providers', (_req, res) => {
     res.json({
@@ -1169,8 +1197,13 @@ async function startServer() {
     }
   );
 
-  const httpServer = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`SheetFlow A2UI server listening on http://localhost:${PORT}`);
+  const httpServer = app.listen(PORT, authMode.host, () => {
+    console.log(`SheetFlow A2UI server listening on http://${authMode.host}:${PORT}`);
+    console.log(
+      authMode.config
+        ? `[auth] 登录已启用（用户：${authMode.config.user}）`
+        : '[auth] 登录未启用：仅监听本机地址。要对外访问，请先配置 AGENTPOD_USER / AGENTPOD_PASSWORD_HASH',
+    );
   });
 
   if (process.env.NODE_ENV !== 'production') {

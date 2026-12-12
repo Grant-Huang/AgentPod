@@ -19,7 +19,8 @@ import type {
   TokenUsage,
 } from '../src/shared/types.ts';
 import { localDateInfo } from './clock.ts';
-import { WORLD_LIST_DECLARATION, WORLD_OBSERVE_DECLARATION, WORLD_POLL_DECLARATION } from './world/tools.ts';
+import { WORLD_DESCRIBE_DECLARATION, WORLD_LIST_DECLARATION, WORLD_OBSERVE_DECLARATION, WORLD_POLL_DECLARATION } from './world/tools.ts';
+import { RECORD_GAP_DECLARATION } from './world/gapTool.ts';
 import { deepMerge, resolveThinking } from './thinking.ts';
 import { sharedMemo, stableKey } from './sharedResults.ts';
 import {
@@ -298,8 +299,9 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'MINIMAX_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://api.minimaxi.com/v1',
-    // 轻量与重推理档都默认 MiniMax-M3.1-Flash
-    suggestedSmallModels: ['MiniMax-M3.1-Flash'],
+    // 轻量档默认 MiniMax-M3：官方文档里唯一能用 thinking.type=disabled 关闭思考的型号（M4 / M3.1-Flash 强制思考）；
+    // 重推理档默认 MiniMax-M3.1-Flash（可用 reasoning_effort 调节思考深度）
+    suggestedSmallModels: ['MiniMax-M3', 'MiniMax-M3.1-Flash'],
     suggestedLargeModels: ['MiniMax-M3.1-Flash'],
   },
   local: {
@@ -561,6 +563,29 @@ export interface UnifiedToolCall {
   args: Record<string, unknown>;
 }
 
+/**
+ * 模型的推理内容（chain-of-thought），仅服务端工具循环内部使用。
+ * provider 记录它由哪家服务商产生：只允许回传给同一家，绝不带到别家的请求里，
+ * 也不得写入会话存储、发给前端或喂给评审模型。
+ */
+export interface ModelReasoning {
+  provider: string;
+  text: string;
+}
+
+/**
+ * 需要“把上一步的推理内容原样回传”的服务商，required 表示缺失时是否会被服务端拒绝：
+ *  - deepseek：思考模式 + 工具调用时，后续请求必须带回 assistant 消息的 reasoning_content，否则 400
+ *    （https://api-docs.deepseek.com/guides/thinking_mode）；
+ *  - minimax：文档要求把完整的 response_message（含 reasoning_content）放回对话历史以保持思维链连续，
+ *    但没有写缺失会报错，因此只回传、不强制（M4 / M3.1-Flash 还不能关闭思考，缺失时也不能靠关思考兜底）。
+ * 智谱的文档没有提到回传要求，不采集。其它服务商同理，避免无谓的内存与外泄面。
+ */
+const REASONING_PASSBACK_PROVIDERS: Readonly<Record<string, { required: boolean }>> = {
+  deepseek: { required: true },
+  minimax: { required: false },
+};
+
 export interface GatewayTurnMessage {
   role: 'user' | 'assistant' | 'tool';
   text?: string;
@@ -569,12 +594,16 @@ export interface GatewayTurnMessage {
   toolResult?: unknown;
   assistantToolCalls?: UnifiedToolCall[];
   geminiRawContent?: Content;
+  /** 该 assistant 消息对应的推理内容（见 ModelReasoning），仅在需要回传的服务商才会有 */
+  assistantReasoning?: ModelReasoning;
 }
 
 export interface GatewayTurnResponse {
   text: string;
   toolCalls: UnifiedToolCall[];
   geminiRawContent?: Content;
+  /** 本次响应的推理内容；调用方应把它放进下一轮 assistant 消息的 assistantReasoning，不得外传 */
+  reasoning?: ModelReasoning;
   usage?: TokenUsage;
 }
 
@@ -928,8 +957,10 @@ const DECLARATION_BY_TOOL: Record<SkillToolId, FunctionDeclaration> = {
   update_dag: UPDATE_DAG_DECLARATION,
   save_memory: SAVE_MEMORY_DECLARATION,
   world_list: WORLD_LIST_DECLARATION,
+  world_describe: WORLD_DESCRIBE_DECLARATION,
   world_observe: WORLD_OBSERVE_DECLARATION,
   world_poll: WORLD_POLL_DECLARATION,
+  record_gap: RECORD_GAP_DECLARATION,
   propose_soul_update: PROPOSE_SOUL_UPDATE_DECLARATION,
 };
 
@@ -966,9 +997,9 @@ export function resolveEndpointApiKey(provider: ProviderId): string {
     : (process.env[name] || '').trim();
 }
 
-/** MiniMax 兜底：即使未能分离，也不把 <think> 内容展示给用户 */
+/** MiniMax / Groq 兜底：即使未能分离（Groq 的 reasoning_format 默认是 raw，思考以 <think> 混在 content 里），也不把 <think> 内容展示给用户 */
 export function stripThinkBlocks(text: string, provider: ProviderId): string {
-  if (provider !== 'minimax') return text;
+  if (provider !== 'minimax' && provider !== 'groq') return text;
   return text.replace(/<think>[\s\S]*?<\/think>\s*/g, '');
 }
 
@@ -1032,7 +1063,11 @@ function buildGeminiContents(messages: GatewayTurnMessage[]): Content[] {
   return contents;
 }
 
-function buildOpenAiMessages(systemInstruction: string, messages: GatewayTurnMessage[]) {
+function buildOpenAiMessages(
+  systemInstruction: string,
+  messages: GatewayTurnMessage[],
+  provider?: string
+) {
   const out: Record<string, unknown>[] = [
     { role: 'system', content: systemInstruction },
   ];
@@ -1045,6 +1080,15 @@ function buildOpenAiMessages(systemInstruction: string, messages: GatewayTurnMes
         role: 'assistant',
         content: msg.text || null,
       };
+      // 推理内容只回传给“产生它的那一家”（且该服务商确实需要回传）
+      if (
+        provider &&
+        provider in REASONING_PASSBACK_PROVIDERS &&
+        msg.assistantReasoning &&
+        msg.assistantReasoning.provider === provider
+      ) {
+        entry.reasoning_content = msg.assistantReasoning.text;
+      }
       if (msg.assistantToolCalls && msg.assistantToolCalls.length > 0) {
         entry.tool_calls = msg.assistantToolCalls.map((tc) => ({
           id: tc.id,
@@ -1282,7 +1326,7 @@ export async function invokeGatewayModel(params: {
 
   const body: Record<string, unknown> = {
     model: endpoint.modelId,
-    messages: buildOpenAiMessages(systemInstruction, messages),
+    messages: buildOpenAiMessages(systemInstruction, messages, endpoint.provider),
   };
   if (allowTools && enabledTools.length > 0) {
     body.tools = toOpenAiTools(enabledTools);
@@ -1291,8 +1335,23 @@ export async function invokeGatewayModel(params: {
   // 按模型能力声明合并思考参数（未收录的模型或“默认且不下发”的条目不会有任何改动）
   const thinkingPatch = resolveThinking(endpoint, tier).patch;
   if (thinkingPatch) deepMerge(body, thinkingPatch);
-  // MiniMax M2 系列默认把思考内容以 <think>…</think> 混在 content 里；
-  // reasoning_split 让其放进 reasoning_details，避免思考过程出现在用户可见回答中
+  // 安全网：缺失会被拒绝的服务商（required），若历史里有“带工具调用但没有本家推理内容”的 assistant 消息
+  // （例如循环中途从别家切过来），在思考模式下会被 400 拒绝；此时本次请求显式关闭思考。
+  if (
+    REASONING_PASSBACK_PROVIDERS[endpoint.provider]?.required &&
+    messages.some(
+      (m) =>
+        m.role === 'assistant' &&
+        (m.assistantToolCalls?.length ?? 0) > 0 &&
+        m.assistantReasoning?.provider !== endpoint.provider
+    )
+  ) {
+    delete body.reasoning_effort;
+    body.thinking = { type: 'disabled' };
+  }
+  // MiniMax 默认可能把思考内容以 <think>…</think> 混在 content 里；
+  // reasoning_split=true 让其放进单独的 reasoning_content 字段（M4 / M3.1-Flash 不支持设为 false），
+  // 避免思考过程出现在用户可见回答中
   if (endpoint.provider === 'minimax') body.reasoning_split = true;
   // Groq 已弃用 max_tokens，首选 max_completion_tokens；其余厂商沿用广泛兼容的 max_tokens
   const maxOut = params.maxOutputTokens;
@@ -1341,6 +1400,8 @@ export async function invokeGatewayModel(params: {
     choices?: Array<{
       message?: {
         content?: string | null;
+        // DeepSeek 思考模式下，思考过程放在与 content 同级的 reasoning_content
+        reasoning_content?: string | null;
         tool_calls?: Array<{
           id?: string;
           function?: { name?: string; arguments?: string };
@@ -1382,9 +1443,16 @@ export async function invokeGatewayModel(params: {
       }
     : undefined;
 
+  // 只为需要回传的服务商采集推理内容；其余服务商（含本地 Qwen）即使返回了也丢弃
+  const reasoning: ModelReasoning | undefined =
+    endpoint.provider in REASONING_PASSBACK_PROVIDERS && msg?.reasoning_content
+      ? { provider: endpoint.provider, text: msg.reasoning_content }
+      : undefined;
+
   return {
     text: stripThinkBlocks(msg?.content || '', endpoint.provider),
     toolCalls,
+    reasoning,
     usage,
   };
 }

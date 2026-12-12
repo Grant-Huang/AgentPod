@@ -1,0 +1,241 @@
+/**
+ * 按操作收窄与来源变化（docs/WORLD_CARD_V1_1.md §5）：
+ * AgentPod 只能关掉世界提供的操作，不能拓宽；来源系统换了，旧游标作废。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { afterEach, describe, it } from 'node:test';
+import { FileWorldPolicy, McpStdioCaller, McpWorldClient, WorldError, WorldRegistry, fingerprintOf } from '../server/world/index.ts';
+import type { WorldBackend, WorldCapabilities } from '../server/world/index.ts';
+
+const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
+const start = (env: Record<string, string> = {}) => McpStdioCaller.spawn(process.execPath, [FAKE], { env: { CARD: 'on', ...env } });
+const code = (c: string) => (e: unknown) => e instanceof WorldError && e.code === c;
+
+/** 包装后端：数调用次数，并允许在 describe 结果上做改动（模拟来源变化）。 */
+async function world(patch: { fn: (c: WorldCapabilities) => WorldCapabilities } = { fn: (c) => c }) {
+  const raw = track(new McpWorldClient(await start({})));
+  const calls = { observe: 0, subscribe: 0 };
+  const backend: WorldBackend = {
+    capabilities: async () => patch.fn(await raw.capabilities()),
+    observe: (r) => ((calls.observe += 1), raw.observe(r)),
+    subscribe: (r) => ((calls.subscribe += 1), raw.subscribe(r)),
+    close: () => raw.close(),
+  };
+  return { backend, calls, patch };
+}
+
+/**
+ * 断言失败时也必须关掉子进程：否则假世界服务一直活着，测试进程不退出，失败会表现为"卡死"而不是红灯。
+ * 所有 registry / 后端都登记在这里，afterEach 统一关闭。
+ */
+const toClose: Array<{ close(): Promise<void> }> = [];
+const track = <T extends { close(): Promise<void> }>(x: T): T => (toClose.push(x), x);
+afterEach(async () => {
+  await Promise.allSettled(toClose.splice(0).map((x) => x.close()));
+});
+
+const tmp = () => fs.mkdtempSync(path.join(os.tmpdir(), 'agentpod-policy-'));
+
+describe('按操作收窄', () => {
+  it('关掉 get：单个读取被拒（ACCESS_DENIED）且后端调用数为零；list 不受影响；重新打开后恢复', async () => {
+    const w = await world();
+    const policy = new FileWorldPolicy(null);
+    const reg = track(new WorldRegistry(policy));
+    reg.register({ worldId: 'w', label: 'W', backend: w.backend });
+    try {
+      policy.setOpEnabled('w', 'mes.work_order.read_status', false);
+      await assert.rejects(reg.observe('w', { selection: { type: 'work_order', id: 'WO-1' } }), code('ACCESS_DENIED'));
+      assert.equal(w.calls.observe, 0);
+      assert.equal((await reg.observe('w', { selection: { type: 'work_order' } })).objects.length, 3);
+      policy.setOpEnabled('w', 'mes.work_order.read_status', true);
+      assert.equal((await reg.observe('w', { selection: { type: 'work_order', id: 'WO-1' } })).objects.length, 1);
+    } finally {
+      await reg.close();
+    }
+  });
+
+  it('关掉订阅操作：事件读取被拒，后端调用数为零', async () => {
+    const w = await world();
+    const policy = new FileWorldPolicy(null);
+    const reg = track(new WorldRegistry(policy));
+    reg.register({ worldId: 'w', label: 'W', backend: w.backend });
+    try {
+      const o = await reg.observe('w', { selection: { type: 'work_order' } });
+      policy.setOpEnabled('w', 'mes.events.subscribe', false);
+      await assert.rejects(reg.subscribe('w', { cursor: o.cursor! }), code('ACCESS_DENIED'));
+      assert.equal(w.calls.subscribe, 0);
+    } finally {
+      await reg.close();
+    }
+  });
+
+  it('不能拓宽：策略里写不存在的操作没有效果；not_connected 的操作无法被"打开"', async () => {
+    const w = await world();
+    const policy = new FileWorldPolicy(null);
+    const reg = track(new WorldRegistry(policy));
+    reg.register({ worldId: 'w', label: 'W', backend: w.backend });
+    try {
+      policy.setOpEnabled('w', 'no.such.op', false);
+      policy.setOpEnabled('w', 'mes.downtime.read', true); // "打开"只是撤销自己的关闭
+      assert.equal((await reg.observe('w', { selection: { type: 'work_order' } })).objects.length, 3);
+      // not_connected 的 downtime 本来就不在 object_types；换成"卡片里把 list 标为 not_connected"来验证
+      w.patch.fn = (c) => ({ ...c, card: { ...c.card!, operations: c.card!.operations.map((o) => (o.mode === 'list' && o.objectType === 'work_order' ? { ...o, status: 'not_connected' as const } : o)) } });
+      await new Promise((r) => setTimeout(r, 0));
+      const reg2 = track(new WorldRegistry(policy));
+      reg2.register({ worldId: 'w', label: 'W', backend: w.backend });
+      await assert.rejects(reg2.observe('w', { selection: { type: 'work_order' } }), code('UNSUPPORTED_CAPABILITY'));
+      await reg2.close();
+    } finally {
+      await reg.close();
+    }
+  });
+
+  it('基础卡片（旧世界）也能按推出的操作收窄', async () => {
+    const raw = track(new McpWorldClient(await start({ CARD: 'off' })));
+    const policy = new FileWorldPolicy(null);
+    const reg = track(new WorldRegistry(policy));
+    reg.register({ worldId: 'w', label: 'W', backend: raw });
+    try {
+      policy.setOpEnabled('w', 'work_order.get', false);
+      await assert.rejects(reg.observe('w', { selection: { type: 'work_order', id: 'WO-1' } }), code('ACCESS_DENIED'));
+      assert.equal((await reg.observe('w', { selection: { type: 'work_order' } })).objects.length, 3);
+    } finally {
+      await reg.close();
+    }
+  });
+});
+
+describe('策略文件', () => {
+  it('保存后重新加载仍然生效；写入后不留临时文件', () => {
+    const dir = tmp();
+    const file = path.join(dir, 'p.json');
+    const a = new FileWorldPolicy(file);
+    a.setOpEnabled('w', 'x.y.z', false);
+    a.setOpEnabled('w', 'a.b.c', false);
+    assert.deepEqual([...new FileWorldPolicy(file).disabledOps('w')].sort(), ['a.b.c', 'x.y.z']);
+    a.setOpEnabled('w', 'x.y.z', true);
+    assert.deepEqual([...new FileWorldPolicy(file).disabledOps('w')], ['a.b.c']);
+    assert.deepEqual(fs.readdirSync(dir), ['p.json']);
+  });
+
+  it('文件损坏：不崩溃，按"没有收窄"处理（世界原样，不会拓宽权限）', () => {
+    const dir = tmp();
+    const file = path.join(dir, 'p.json');
+    fs.writeFileSync(file, '{ not json');
+    const p = new FileWorldPolicy(file);
+    assert.equal(p.disabledOps('w').size, 0);
+  });
+
+  it('文件里的非法项被忽略', () => {
+    const dir = tmp();
+    const file = path.join(dir, 'p.json');
+    fs.writeFileSync(file, JSON.stringify({ disabledOps: { w: ['ok', 3, null] }, baseline: { w: { system: 1 } } }));
+    const p = new FileWorldPolicy(file);
+    assert.deepEqual([...p.disabledOps('w')], ['ok']);
+    assert.equal(p.baseline('w'), undefined);
+  });
+});
+
+describe('来源变化', () => {
+  const withSource = (over: Partial<{ system: string; instance: string; version: string; mappingVersion: string; revision: string }>) => (c: WorldCapabilities): WorldCapabilities => ({
+    ...c,
+    card: {
+      ...c.card!,
+      cardRevision: over.revision ?? c.card!.cardRevision,
+      source: { ...c.card!.source, ...(over.system ? { system: over.system, label: over.system } : {}), ...(over.instance ? { instance: over.instance } : {}), ...(over.version ? { version: over.version } : {}), ...(over.mappingVersion ? { mappingVersion: over.mappingVersion } : {}) },
+    },
+  });
+  /** 让 registry 重新取一次能力（绕开 60 秒缓存）：换一个新 registry 共用同一份策略。 */
+  const fresh = (policy: FileWorldPolicy, backend: WorldBackend) => {
+    const reg = track(new WorldRegistry(policy));
+    reg.register({ worldId: 'w', label: 'W', backend });
+    return reg;
+  };
+
+  it('第一次见到登记基线；版本变了只提示，旧游标仍可用', async () => {
+    const w = await world();
+    const policy = new FileWorldPolicy(null);
+    const r1 = fresh(policy, w.backend);
+    const o = await r1.observe('w', { selection: { type: 'work_order' } });
+    assert.deepEqual(r1.sourceChanges(), []);
+    assert.equal(policy.baseline('w')?.system, 'openmes');
+
+    w.patch.fn = withSource({ version: 'v2', mappingVersion: '0.2' });
+    const r2 = fresh(policy, w.backend);
+    await r2.observe('w', { selection: { type: 'work_order' } });
+    const [ch] = r2.sourceChanges();
+    assert.deepEqual(ch.changed.sort(), ['mappingVersion', 'version']);
+    assert.equal(ch.cursorsInvalidated, false);
+    // 旧游标（r1 发出的）在 r2 里仍然有效：同一来源
+    assert.ok((await r2.subscribe('w', { cursor: o.cursor! })).events.length > 0);
+    await r1.close();
+    await r2.close();
+  });
+
+  it('只有 card_revision 变了：提示，不作废游标', async () => {
+    const w = await world();
+    const policy = new FileWorldPolicy(null);
+    await fresh(policy, w.backend).observe('w', { selection: { type: 'work_order' } });
+    w.patch.fn = withSource({ revision: 'r-2' });
+    const r = fresh(policy, w.backend);
+    await r.observe('w', { selection: { type: 'work_order' } });
+    assert.deepEqual(r.sourceChanges().map((c) => [c.changed, c.cursorsInvalidated]), [[['revision'], false]]);
+    await r.close();
+  });
+
+  it('来源系统换了（OpenMES → Carbon）：旧游标作废，后端调用数为零；确认后提示消失', async () => {
+    const w = await world();
+    const policy = new FileWorldPolicy(null);
+    const r1 = fresh(policy, w.backend);
+    const o = await r1.observe('w', { selection: { type: 'work_order' } });
+    w.patch.fn = withSource({ system: 'carbon', version: 'c1' });
+    const r2 = fresh(policy, w.backend);
+    await r2.observe('w', { selection: { type: 'work_order' } });
+    const [ch] = r2.sourceChanges();
+    assert.equal(ch.cursorsInvalidated, true);
+    assert.ok(ch.changed.includes('system'));
+    const before = w.calls.subscribe;
+    await assert.rejects(r2.subscribe('w', { cursor: o.cursor! }), code('CURSOR_EXPIRED'));
+    assert.equal(w.calls.subscribe, before);
+    // 重新 observe 得到新游标可用
+    const o2 = await r2.observe('w', { selection: { type: 'work_order' } });
+    assert.ok((await r2.subscribe('w', { cursor: o2.cursor! })).events.length > 0);
+    // 确认后基线更新、提示消失
+    await r2.acknowledgeSource('w');
+    assert.deepEqual(r2.sourceChanges(), []);
+    assert.equal(policy.baseline('w')?.system, 'carbon');
+    await r1.close();
+    await r2.close();
+  });
+
+  it('同一系统换了实例（两套 Odoo）也算来源变化，游标作废', async () => {
+    const w = await world(); // 基线：无实例别名
+    const policy = new FileWorldPolicy(null);
+    const r1 = fresh(policy, w.backend);
+    const o = await r1.observe('w', { selection: { type: 'work_order' } });
+    w.patch.fn = withSource({ instance: 'plant-b' });
+    const r2 = fresh(policy, w.backend);
+    await r2.observe('w', { selection: { type: 'work_order' } });
+    assert.ok(r2.sourceChanges()[0].changed.includes('instance'));
+    await assert.rejects(r2.subscribe('w', { cursor: o.cursor! }), code('CURSOR_EXPIRED'));
+    await r1.close();
+    await r2.close();
+  });
+
+  it('没有策略（未配置）时不做来源跟踪，也不报错', async () => {
+    const w = await world();
+    const reg = track(new WorldRegistry());
+    reg.register({ worldId: 'w', label: 'W', backend: w.backend });
+    await reg.observe('w', { selection: { type: 'work_order' } });
+    assert.deepEqual(reg.sourceChanges(), []);
+    await reg.close();
+  });
+
+  it('指纹只含用于比较的项，不含连接信息', () => {
+    const fp = fingerprintOf({ system: 's', label: 'L', version: 'v', mappingVersion: 'm' }, 'r');
+    assert.deepEqual(fp, { system: 's', instance: '', version: 'v', mappingVersion: 'm', revision: 'r' });
+  });
+});
