@@ -73,11 +73,51 @@ export function unwrap(raw: unknown, tool: string): Record<string, any> {
 
 // ───────────────────────── 解码：线上 → 内部类型 ─────────────────────────
 
-export function decodeDescribe(raw: unknown): WorldCapabilities {
+const arr = <T,>(v: unknown, f: (x: any) => T): T[] | unknown => (Array.isArray(v) ? v.map((x) => (isObj(x) ? f(x) : x)) : v);
+
+/**
+ * 解码 v1.1 能力卡片（snake_case → camelCase）。
+ * 没有 card_version → 基础卡片（返回 undefined）；版本不是 "1.1"（比如将来的 1.2）→ 忽略新卡片，按基础卡片处理，保持向前兼容。
+ * 只做改名，不做校验（校验在 parseCard，失败会拒收整个 describe）。
+ */
+function decodeCard(c: Record<string, unknown>): Record<string, unknown> | undefined {
+  if (c.card_version !== '1.1') return undefined;
+  const src: any = c.source;
+  const dom: any = c.domain;
+  return {
+    cardVersion: '1.1',
+    cardRevision: c.card_revision,
+    domain: isObj(dom) ? { id: dom.id, label: dom.label } : dom,
+    source: isObj(src)
+      ? compact({ system: src.system, label: src.label, instance: src.instance, version: src.version, mappingVersion: src.mapping_version })
+      : src,
+    identifiers: arr(c.identifiers ?? [], (i) => ({ kind: i.kind, label: i.label, objectTypes: i.object_types, field: i.field })),
+    operations: arr(c.operations ?? [], (o) =>
+      compact({
+        id: o.id, label: o.label, capability: o.capability, kind: o.kind,
+        objectType: o.object_type, mode: o.mode, eventKinds: o.event_kinds,
+        status: o.status, reason: o.reason, maturity: o.maturity,
+        fields: arr(o.fields, (f) => compact({
+          name: f.name, type: f.type, unit: f.unit, meaning: f.meaning,
+          nullable: f.nullable, nullMeans: f.null_means, identifierKind: f.identifier_kind,
+        })),
+        scope: isObj(o.scope)
+          ? compact({ limits: arr((o.scope as any).limits, (l) => compact({ dimension: l.dimension, value: l.value, enforcement: l.enforcement })), note: (o.scope as any).note })
+          : o.scope,
+        freshness: isObj(o.freshness) ? compact({ mode: (o.freshness as any).mode, maxAgeSeconds: (o.freshness as any).max_age_seconds }) : o.freshness,
+      }),
+    ),
+  };
+}
+
+/** ignoreCard：只给一致性检查用——卡片坏了也要能读出基础能力，好让 C10 单独报告卡片问题。 */
+export function decodeDescribe(raw: unknown, opts?: { ignoreCard?: boolean }): WorldCapabilities {
   const r = unwrap(raw, WORLD_PROTOCOL_TOOLS.describe);
   const c = r.capabilities;
   if (!isObj(c)) return bad('describe 缺少 capabilities');
+  const card = opts?.ignoreCard ? undefined : decodeCard(c);
   return parseCapabilities({
+    ...(card ? { card } : {}),
     accessMode: c.access_mode,
     objectTypes: c.object_types,
     eventKinds: c.event_kinds,

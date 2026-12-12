@@ -9,6 +9,7 @@ import { WorldError } from './errors.ts';
 import { McpWorldClient } from './protocolClient.ts';
 import type { McpToolCaller } from './mcpBackend.ts';
 import { ACCESS_RANK, type WorldCapabilities } from './types.ts';
+import { cardWarnings } from './validate.ts';
 import { WORLD_WRITE_TOOLS } from './wire.ts';
 
 export type CheckStatus = 'pass' | 'fail' | 'warn' | 'skip';
@@ -45,8 +46,17 @@ export async function runConformance(caller: McpToolCaller): Promise<Conformance
 
   // C01 握手：describe 合法
   let caps: WorldCapabilities | null = null;
+  /** v1.1 卡片本身不合格时：基础能力仍照常检查，卡片问题留给 C10 单独报告 */
+  let cardError: string | null = null;
   await check('C01', 'world.describe 返回合法的能力声明与受支持的协议版本', async () => {
-    caps = await client.capabilities();
+    try {
+      caps = await client.capabilities();
+    } catch (e) {
+      if (!(e instanceof WorldError) || e.code !== 'INVALID_SOURCE_RESPONSE') throw e;
+      // 可能是基础能力坏了，也可能只是卡片坏了：忽略卡片再试一次
+      caps = await client.capabilities({ ignoreCard: true }); // 仍失败就是基础能力的问题，向外抛 → C01 失败
+      cardError = e.message;
+    }
   });
   if (!caps) {
     return { ok: false, checks: [...checks, { id: 'C02+', title: '后续检查', status: 'skip', detail: '握手失败，无法继续' }] };
@@ -151,6 +161,70 @@ export async function runConformance(caller: McpToolCaller): Promise<Conformance
       const names = await caller.listTools!();
       const leaked = names.filter((n) => WORLD_WRITE_TOOLS.includes(n));
       if (leaked.length) throw new Error(`未声明 writable 却暴露了：${leaked.join(', ')}`);
+    });
+  }
+
+  // ───── v1.1 能力卡片（只对声明了 card_version "1.1" 的世界生效；基础卡片的世界不受影响）─────
+  const card = c.card;
+  if (cardError !== null) {
+    add('C10', '卡片通过结构校验', 'fail', cardError);
+  } else if (!card) {
+    add('C10', '卡片通过结构校验', 'skip', '未声明 card_version "1.1"，按基础卡片处理');
+  } else {
+    // 结构校验已在 describe 解码时做过（失败会走上面的 cardError），这里只报告软问题
+    await check('C10', '卡片通过结构校验', async () => {
+      const w = cardWarnings(card);
+      if (w.length) return w.join('；');
+    });
+  }
+
+  if (card) {
+    // C11 旧字段与操作清单一致：启用的读取操作所涉对象类型 == object_types
+    await check('C11', 'object_types 与卡片里可用的 observe 操作所涉对象类型一致', async () => {
+      if (c.objectTypes.length === 0) return 'object_types 为空（不限定），无法核对一致性';
+      const fromOps = new Set(card.operations.filter((o) => o.kind === 'observe' && o.status !== 'not_connected').map((o) => o.objectType as string));
+      const declared = new Set(c.objectTypes);
+      const onlyOps = [...fromOps].filter((t) => !declared.has(t));
+      const onlyDeclared = [...declared].filter((t) => !fromOps.has(t));
+      if (onlyOps.length) throw new Error(`操作清单里有、object_types 里没有：${onlyOps.join(', ')}`);
+      if (onlyDeclared.length) throw new Error(`object_types 里有、却没有可用的 observe 操作：${onlyDeclared.join(', ')}`);
+    });
+
+    // C12 not_connected 的 observe 操作：服务端自己也必须拒绝（客户端预拦截只是第二道）
+    const notConnected = card.operations.filter((o) => o.kind === 'observe' && o.status === 'not_connected');
+    if (notConnected.length === 0) {
+      add('C12', '对 not_connected 的操作发起读取，服务端返回 UNSUPPORTED_CAPABILITY', 'skip', '卡片里没有 not_connected 的 observe 操作');
+    } else {
+      await check('C12', '对 not_connected 的操作发起读取，服务端返回 UNSUPPORTED_CAPABILITY', async () => {
+        for (const o of notConnected) {
+          try {
+            await client.observe({ selection: { type: o.objectType as string, ...(o.mode === 'get' ? { id: '__probe__' } : {}) }, limit: 1 });
+          } catch (e) {
+            if (isRefusal(e, 'UNSUPPORTED_CAPABILITY')) continue;
+            throw new Error(`操作 ${o.id}：期望 UNSUPPORTED_CAPABILITY，实际 ${e instanceof WorldError ? e.code : String(e)}`);
+          }
+          throw new Error(`操作 ${o.id} 声明 not_connected，服务端却读取成功`);
+        }
+      });
+    }
+
+    // C13 世界没变时 card_revision 稳定（否则客户端会反复提示"卡片变了"）
+    await check('C13', '连续两次 describe，card_revision 不变', async () => {
+      const again = (await client.capabilities()).card;
+      if (!again) throw new Error('第二次 describe 没有返回卡片');
+      if (again.cardRevision !== card.cardRevision) throw new Error(`card_revision 变了：${card.cardRevision} → ${again.cardRevision}`);
+    });
+
+    // C14 标识符要落在真实字段上：标识符声明的字段应出现在对应对象类型的某项操作的 fields 里
+    await check('C14', '标识符声明的字段出现在对应对象类型的操作字段说明里', async () => {
+      const missing: string[] = [];
+      for (const i of card.identifiers) {
+        for (const t of i.objectTypes) {
+          const ops = card.operations.filter((o) => o.kind === 'observe' && o.objectType === t && o.fields);
+          if (ops.length && !ops.some((o) => o.fields!.some((f) => f.name === i.field))) missing.push(`${i.kind}@${t}`);
+        }
+      }
+      if (missing.length) throw new Error(`字段说明里找不到标识符字段：${missing.join(', ')}`);
     });
   }
 

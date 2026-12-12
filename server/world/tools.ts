@@ -79,8 +79,15 @@ export async function runWorldTool(name: WorldToolName, args: Record<string, unk
         ok: true,
         worlds: worlds.map((w) =>
           'unavailable' in w
-            ? { world_id: w.worldId, label: w.label, unavailable: true }
-            : { world_id: w.worldId, label: w.label, access_mode: w.accessMode },
+            ? { world_id: w.worldId, label: w.label, unavailable: true, ...(w.reason ? { reason: w.reason } : {}) }
+            : {
+                world_id: w.worldId,
+                label: w.label,
+                access_mode: w.accessMode,
+                // 有详细卡片时带上业务域和来源标签，回答里引用数据要说明出自哪个来源
+                ...(w.domain ? { domain: w.domain.label } : {}),
+                ...(w.source ? { source: w.source.instance ? `${w.source.label}（${w.source.instance}）` : w.source.label } : {}),
+              },
         ),
       };
     }

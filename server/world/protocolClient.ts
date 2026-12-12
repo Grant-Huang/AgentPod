@@ -30,8 +30,8 @@ export class McpWorldClient implements WorldBackend {
 
   constructor(private readonly caller: McpToolCaller) {}
 
-  async capabilities(): Promise<WorldCapabilities> {
-    return decodeDescribe(await this.caller.callTool(T.describe, {}));
+  async capabilities(opts?: { ignoreCard?: boolean }): Promise<WorldCapabilities> {
+    return decodeDescribe(await this.caller.callTool(T.describe, {}), opts);
   }
 
   async observe(req: ObserveRequest): Promise<ObserveResult> {

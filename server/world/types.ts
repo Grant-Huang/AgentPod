@@ -41,8 +41,90 @@ export interface ActionSpec {
   confirmation: string;
 }
 
+// ───────────────────── 能力卡片 v1.1（docs/WORLD_CARD_V1_1.md） ─────────────────────
+
+export type OperationKind = 'observe' | 'subscribe' | 'write';
+/** enabled 可用；not_connected 来源没有该能力（客户端预拦截）；source_unavailable 描述时刻来源读不到（不预拦截，由服务端实时判断）。 */
+export type OperationStatus = 'enabled' | 'not_connected' | 'source_unavailable';
+export type OperationMaturity = 'verified' | 'prototype' | 'unknown';
+export type ScopeEnforcement = 'source' | 'binding' | 'unverified';
+
+/** 本世界所属的业务域。 */
+export interface CardDomain {
+  id: string;
+  label: string;
+}
+
+/** 本世界当前的权威来源。version / mappingVersion 只用于相等比较和展示，不解析。 */
+export interface CardSource {
+  system: string;
+  label: string;
+  /** 同一系统的多个实例的人读别名（可选） */
+  instance?: string;
+  version: string;
+  mappingVersion: string;
+}
+
+/** 可用于跨世界对账的标识符：kind 相同且值精确相等才算同一业务实体。 */
+export interface CardIdentifier {
+  kind: string;
+  label: string;
+  objectTypes: string[];
+  field: string;
+}
+
+export interface CardField {
+  name: string;
+  type: string;
+  unit?: string;
+  /** 业务含义；同名异义的字段必须在这里写清 */
+  meaning: string;
+  nullable?: boolean;
+  /** null 的含义；约定 null 表示缺少证据，不表示零 */
+  nullMeans?: string;
+  identifierKind?: string;
+}
+
+export interface ScopeLimit {
+  dimension: string;
+  value?: string;
+  enforcement: ScopeEnforcement;
+}
+
+export interface CardOperation {
+  id: string;
+  label: string;
+  capability: string;
+  kind: OperationKind;
+  /** kind=observe 时作用的对象类型 */
+  objectType?: string;
+  /** kind=observe 时的取法：get（带 id）/ list（不带 id） */
+  mode?: 'get' | 'list';
+  /** kind=subscribe 时可订阅的事件种类 */
+  eventKinds?: string[];
+  status: OperationStatus;
+  reason?: string;
+  maturity?: OperationMaturity;
+  fields?: CardField[];
+  scope?: { limits: ScopeLimit[]; note?: string };
+  freshness?: { mode: 'live' | 'snapshot' | 'periodic'; maxAgeSeconds?: number };
+}
+
+/** v1.1 详细卡片；缺失时客户端按"基础卡片"处理（见 deriveBasicOperations）。 */
+export interface WorldCard {
+  cardVersion: '1.1';
+  /** 内容变则变，不变则不变；客户端只比较相等 */
+  cardRevision: string;
+  domain: CardDomain;
+  source: CardSource;
+  identifiers: CardIdentifier[];
+  operations: CardOperation[];
+}
+
 /** 世界能力：只用于发现，每次调用服务端仍会重新校验。 */
 export interface WorldCapabilities {
+  /** v1.1 详细卡片；没有时为基础卡片 */
+  card?: WorldCard;
   accessMode: AccessMode;
   /** 可观测的对象类型；空数组表示后端不限定 */
   objectTypes: string[];
@@ -160,4 +242,22 @@ export interface Execution {
   /** 来源系统返回的证据（回执、单号等），原样保存 */
   evidence: Record<string, unknown>[];
   updatedAt: string;
+}
+
+/**
+ * 基础卡片兜底：服务端没给 v1.1 卡片时，由旧字段推出最简的操作列表。
+ * 只用于展示与按操作收窄，状态一律视为 enabled，没有字段、标识符和范围信息。
+ * 注意：objectTypes 为空数组表示"后端不限定"，此时推不出具体操作，返回空列表。
+ */
+export function deriveBasicOperations(caps: WorldCapabilities): CardOperation[] {
+  const ops: CardOperation[] = [];
+  for (const t of caps.objectTypes) {
+    for (const mode of ['list', 'get'] as const) {
+      ops.push({ id: `${t}.${mode}`, label: `读取${t}（${mode === 'get' ? '单个' : '列表'}）`, capability: t, kind: 'observe', objectType: t, mode, status: 'enabled' });
+    }
+  }
+  if (caps.eventKinds.length) {
+    ops.push({ id: 'events.subscribe', label: '订阅事件', capability: 'events', kind: 'subscribe', eventKinds: caps.eventKinds, status: 'enabled' });
+  }
+  return ops;
 }
