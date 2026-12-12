@@ -268,6 +268,15 @@ const BUILT_IN_TOOLS: Omit<ToolDefinition, 'enabled'>[] = [
     testPromptHint: '请使用 world_list 列出当前已连接的外部系统。',
   },
   {
+    id: 'world_describe',
+    name: '外部系统能力卡片',
+    category: '外部系统',
+    description: '读取某个已连接外部系统的能力卡片：业务域、来源系统、有哪些操作及其状态（未接入也会列出）、字段含义、标识符和范围限制（只读）。用它判断有什么数据、字段代表什么、缺什么。',
+    parametersSummary: 'world_id: string, capability?: string, operation_id?: string',
+    builtIn: true,
+    testPromptHint: '请先用 world_list 找到世界，再用 world_describe 查看它提供哪些数据和字段含义。',
+  },
+  {
     id: 'world_observe',
     name: '外部系统状态快照',
     category: '外部系统',
@@ -483,6 +492,7 @@ const VALID_TOOLS: SkillToolId[] = [
   'save_memory',
   'propose_soul_update',
   'world_list',
+  'world_describe',
   'world_observe',
   'world_poll',
 ];

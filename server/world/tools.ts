@@ -7,9 +7,10 @@
 import { type FunctionDeclaration, Type } from '@google/genai';
 import { WorldError } from './errors.ts';
 import { getWorldRegistry } from './config.ts';
+import type { CardOperation } from './types.ts';
 
-export type WorldToolName = 'world_list' | 'world_observe' | 'world_poll';
-export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_observe', 'world_poll'];
+export type WorldToolName = 'world_list' | 'world_describe' | 'world_observe' | 'world_poll';
+export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe', 'world_observe', 'world_poll'];
 
 /** 回给模型的结果体积上限：超出时丢弃多余条目并标记 truncated，避免一次读取撑爆上下文。 */
 const MAX_RESULT_CHARS = 20_000;
@@ -19,6 +20,21 @@ export const WORLD_LIST_DECLARATION: FunctionDeclaration = {
   description:
     'List the external systems ("worlds") AgentPod is connected to, with each one\'s access level. Read-only. Call this first to get valid world_id values.',
   parameters: { type: Type.OBJECT, properties: {} },
+};
+
+export const WORLD_DESCRIBE_DECLARATION: FunctionDeclaration = {
+  name: 'world_describe',
+  description:
+    'Read the capability card of one connected world: which business domain it covers, which source system provides it (cite this source label when you quote its data), and which operations exist — each with a status (enabled / not_connected = the source has no such capability / source_unavailable), field meanings, identifiers and scope limits. Read-only. Call it before world_observe when you need to know what data exists or what a field means. Without optional arguments it returns a compact operation list; pass capability or operation_id to get field-level detail. If the data you need is not in the card, say so plainly — never guess a field, and never join records across worlds by similar names: only identifiers of the same kind with exactly equal values refer to the same business entity.',
+  parameters: {
+    type: Type.OBJECT,
+    properties: {
+      world_id: { type: Type.STRING, description: 'World id from world_list.' },
+      capability: { type: Type.STRING, description: 'Optional: only operations of this capability, with field-level detail.' },
+      operation_id: { type: Type.STRING, description: 'Optional: one operation, with field-level detail.' },
+    },
+    required: ['world_id'],
+  },
 };
 
 export const WORLD_OBSERVE_DECLARATION: FunctionDeclaration = {
@@ -69,6 +85,73 @@ const clampInt = (v: unknown, def: number, max: number): number => {
   return Number.isFinite(n) && n >= 1 ? Math.min(n, max) : def;
 };
 
+
+/**
+ * 给模型的卡片视图：只含模型做决策需要的部分。
+ * 不含 reason（内部原因代码）、来源版本与映射版本（模型不需要，也不应据此推理）、被 AgentPod 关掉的操作。
+ * 默认不带字段明细，避免大卡片撑爆上下文；指定 capability / operation_id 才展开。
+ */
+function describeForModel(
+  worldId: string,
+  caps: import('./types.ts').WorldCapabilities,
+  operations: CardOperation[],
+  filter: { capability?: string; operationId?: string },
+): Record<string, unknown> {
+  const detail = Boolean(filter.capability || filter.operationId);
+  let ops = operations;
+  if (filter.capability) ops = ops.filter((o) => o.capability === filter.capability);
+  if (filter.operationId) ops = ops.filter((o) => o.id === filter.operationId);
+  const shaped = ops.map((o) => ({
+    id: o.id,
+    label: o.label,
+    capability: o.capability,
+    kind: o.kind,
+    ...(o.objectType ? { object_type: o.objectType } : {}),
+    ...(o.mode ? { mode: o.mode } : {}),
+    ...(o.eventKinds ? { event_kinds: o.eventKinds } : {}),
+    status: o.status,
+    ...(o.maturity && o.maturity !== 'verified' ? { maturity: o.maturity } : {}),
+    ...(o.freshness ? { freshness: o.freshness.mode } : {}),
+    // 只把"范围没有被验证执行"的限制告诉模型：它据此不得声称"这是全貌"
+    ...(o.scope?.limits.some((l) => l.enforcement === 'unverified')
+      ? { unverified_scope: o.scope.limits.filter((l) => l.enforcement === 'unverified').map((l) => (l.value ? `${l.dimension}=${l.value}` : l.dimension)) }
+      : {}),
+    ...(detail && o.fields
+      ? {
+          fields: o.fields.map((f) => ({
+            name: f.name,
+            type: f.type,
+            ...(f.unit ? { unit: f.unit } : {}),
+            meaning: f.meaning,
+            ...(f.nullable ? { nullable: true } : {}),
+            ...(f.nullMeans ? { null_means: f.nullMeans } : {}),
+            ...(f.identifierKind ? { identifier_kind: f.identifierKind } : {}),
+          })),
+        }
+      : o.fields
+        ? { field_count: o.fields.length }
+        : {}),
+  }));
+  const { kept, truncated } = capByChars(shaped);
+  const card = caps.card;
+  return {
+    ok: true,
+    world_id: worldId,
+    access_mode: caps.accessMode,
+    ...(card
+      ? {
+          domain: card.domain.label,
+          source: card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label,
+          identifiers: card.identifiers.map((i) => ({ kind: i.kind, label: i.label, object_types: i.objectTypes, field: i.field })),
+        }
+      : { note: '该世界未提供详细能力卡片，下面是由对象类型和事件种类推出的最简操作清单，没有字段含义和范围信息。' }),
+    count: kept.length,
+    ...(truncated ? { truncated: true, note: '卡片过长已截断，请用 capability 或 operation_id 缩小范围。' } : {}),
+    ...(filter.operationId && kept.length === 0 ? { note: '没有这个操作（或已被管理员关闭）。' } : {}),
+    operations: kept,
+  };
+}
+
 /** 执行一个 world 工具。永不抛异常：失败一律转成 ok:false。 */
 export async function runWorldTool(name: WorldToolName, args: Record<string, unknown>): Promise<Record<string, unknown>> {
   const reg = getWorldRegistry();
@@ -92,6 +175,13 @@ export async function runWorldTool(name: WorldToolName, args: Record<string, unk
       };
     }
     const worldId = String(args.world_id ?? '');
+    if (name === 'world_describe') {
+      const { caps, operations } = await reg.visibleOperations(worldId);
+      return describeForModel(worldId, caps, operations, {
+        capability: args.capability ? String(args.capability) : undefined,
+        operationId: args.operation_id ? String(args.operation_id) : undefined,
+      });
+    }
     if (name === 'world_observe') {
       const type = String(args.object_type ?? '');
       const id = args.object_id === undefined || args.object_id === '' ? undefined : String(args.object_id);
@@ -107,9 +197,15 @@ export async function runWorldTool(name: WorldToolName, args: Record<string, unk
         ...(o.objectVersion ? { version: o.objectVersion } : {}),
       }));
       const { kept, truncated } = capByChars(shaped);
+      // 引用数据时要说明出处：带上来源标签；对应操作不是"已验证"时提醒别把原型数据说成已验证
+      const card = await reg.card(worldId);
+      const usedOps = card?.operations.filter((o) => o.kind === 'observe' && o.objectType === type && o.mode === (id ? 'get' : 'list')) ?? [];
+      const unverified = usedOps.length > 0 && !usedOps.some((o) => o.maturity === 'verified');
       return {
         ok: true,
         world_id: worldId,
+        ...(card ? { source: card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label } : {}),
+        ...(unverified ? { maturity: usedOps[0].maturity ?? 'unknown', maturity_note: '该读取尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
         as_of: r.asOf,
         ...(r.clock !== undefined ? { clock: r.clock } : {}),
         consistency: r.consistency,
