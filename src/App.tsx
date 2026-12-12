@@ -88,6 +88,7 @@ import {
   type SkillDefinition,
   type SkillTemplate,
   type StreamEvent,
+  type TaskRecord,
   type TokenUsage,
   type ToolDefinition,
   type UploadedDocumentSummary,
@@ -205,6 +206,8 @@ function isTaskPending(m: ChatMessage): boolean {
 interface QueuedMessage {
   id: string;
   text: string;
+  /** 用户点“终止”时已在队列里的消息：不再自动发送，只能点胶囊发送或移出队列 */
+  held?: boolean;
 }
 
 const TASK_STATE_LABELS: Record<ExecutionState, string> = {
@@ -2051,8 +2054,6 @@ export default function App() {
   const abortControllersRef = useRef(new Map<string, Set<AbortController>>());
   // 待发队列（按会话）：回复/任务进行中发送的消息默认先排队，完成后自动按序发出
   const [sendQueue, setSendQueue] = useState<Record<string, QueuedMessage[]>>({});
-  // 用户主动终止过的会话：其队列不再自动发送（胶囊保留，需手动点击才发）
-  const queuePausedRef = useRef(new Set<string>());
   // 正在派发队首消息的会话，避免同一时刻重复派发
   const dispatchLockRef = useRef(new Set<string>());
   const beginStream = (sessionId: string, controller: AbortController) => {
@@ -2865,6 +2866,17 @@ export default function App() {
     try {
       const after = taskSeqRef.current.get(taskId) || 0;
       const res = await fetch(`/api/tasks/${taskId}/stream?after=${after}`);
+      if (res.status === 404) {
+        // 服务端已没有这条任务（例如服务重启后记录丢失）：别让消息一直停在“执行中”
+        update((m) => ({
+          ...m,
+          isStreaming: false,
+          liveStatus: undefined,
+          taskState: 'failed',
+          taskDetail: '任务记录已不存在（服务可能已重启），无法恢复',
+        }));
+        return;
+      }
       if (!res.ok || !res.body) throw new Error(`任务订阅失败 (${res.status})`);
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
@@ -2879,7 +2891,8 @@ export default function App() {
           const lines = frame.split('\n');
           const idLine = lines.find((l) => l.startsWith('id: '));
           const dataLine = lines.find((l) => l.startsWith('data: '));
-          if (idLine) taskSeqRef.current.set(taskId, Number(idLine.slice(4)) || 0);
+          const seq = idLine ? Number(idLine.slice(4)) || 0 : 0;
+          if (idLine) taskSeqRef.current.set(taskId, seq);
           if (!dataLine) continue;
           let event: StreamEvent;
           try {
@@ -2891,9 +2904,11 @@ export default function App() {
           if (event.type === 'done' && event.usage) {
             recordUsageIntoStats(sessionId, event.usage, event.usageBreakdown);
           }
-          update((m) =>
-            reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition)
-          );
+          // 序号和内容在同一次更新里落盘，刷新页面后才能从这个序号续传而不重复追加
+          update((m) => ({
+            ...reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition),
+            ...(seq ? { taskSeq: seq } : {}),
+          }));
         }
       }
     } catch (err) {
@@ -2904,6 +2919,61 @@ export default function App() {
     }
     onFinished?.(reply);
   };
+
+  // 页面加载时恢复仍在执行的后台任务：刷新会清掉 isStreaming，任务却还在服务端运行；
+  // 不恢复的话任务条会一直停在“执行中”，也没有办法从界面终止它。
+  // 从消息上记录的 taskSeq 续传，避免把已保存的内容再追加一遍。
+  const resumedTasksRef = useRef(false);
+  useEffect(() => {
+    if (resumedTasksRef.current) return;
+    resumedTasksRef.current = true;
+    const pending: { sessionId: string; msg: ChatMessage }[] = [];
+    for (const s of sessions) {
+      for (const m of s.messages) {
+        if (m.taskId && !m.isStreaming && (m.taskState === 'queued' || m.taskState === 'running')) {
+          pending.push({ sessionId: s.id, msg: m });
+        }
+      }
+    }
+    if (pending.length === 0) return;
+    const patchMessage = (sessionId: string, messageId: string, patch: Partial<ChatMessage>) =>
+      setSessions((prev) =>
+        prev.map((s) =>
+          s.id === sessionId
+            ? { ...s, messages: s.messages.map((m) => (m.id === messageId ? { ...m, ...patch } : m)) }
+            : s
+        )
+      );
+    for (const { sessionId, msg } of pending) {
+      const taskId = msg.taskId as string;
+      const resume = () => {
+        patchMessage(sessionId, msg.id, { isStreaming: true, liveStatus: '后台任务执行中' });
+        void followTask(sessionId, msg.id, taskId);
+      };
+      if (msg.taskSeq !== undefined) {
+        taskSeqRef.current.set(taskId, msg.taskSeq);
+        resume();
+        continue;
+      }
+      // 旧版本保存的消息没有记录序号：重放会把已有内容重复追加，所以只对一下任务现状，
+      // 已结束的直接校正状态，仍在跑的只接收之后的新事件
+      void fetch(`/api/tasks/${taskId}`)
+        .then(async (res) => {
+          if (res.status === 404) {
+            patchMessage(sessionId, msg.id, {
+              taskState: 'failed',
+              taskDetail: '任务记录已不存在（服务可能已重启），无法恢复',
+            });
+            return;
+          }
+          const { task } = (await res.json()) as { task: TaskRecord };
+          taskSeqRef.current.set(taskId, task.lastEventSeq || 0);
+          if (task.state === 'queued' || task.state === 'running') resume();
+          else patchMessage(sessionId, msg.id, { taskState: task.state, taskDetail: task.error });
+        })
+        .catch(() => undefined);
+    }
+  }, []);
 
   const handleTaskAction = async (
     sessionId: string,
@@ -3428,8 +3498,14 @@ export default function App() {
   /** 终止当前会话正在进行的前台回复（及其已创建的任务）。对比会话不可停止。 */
   const handleStopStreaming = () => {
     if (!activeSession || activeSession.mode === 'compare') return;
-    // 用户主动终止：已排队的消息保留，但不自动发送（避免刚终止又被排队消息启动新任务）
-    queuePausedRef.current.add(activeSession.id);
+    // 用户主动终止：此刻已排队的消息保留但标记为暂停，不自动发送（避免刚终止又被它们启动新任务）；
+    // 终止之后新排的消息不受影响，照常自动发送
+    const stoppedId = activeSession.id;
+    setSendQueue((prev) =>
+      prev[stoppedId]?.length
+        ? { ...prev, [stoppedId]: prev[stoppedId].map((q) => ({ ...q, held: true })) }
+        : prev
+    );
     for (const c of abortControllersRef.current.get(activeSession.id) ?? []) c.abort();
     // 后台任务不占用前台流，中止前台流取消不到它们，需逐个取消；终止后的任务不可重启
     for (const m of activeSession.messages) {
@@ -3458,7 +3534,6 @@ export default function App() {
   /** 点击胶囊：不再等待，作为并行的新一轮立即发送（不打断正在运行的任务） */
   const sendQueuedNow = (item: QueuedMessage) => {
     if (!activeSession) return;
-    queuePausedRef.current.delete(activeSession.id);
     removeQueuedMessage(activeSession.id, item.id);
     void sendMessageToSession(activeSession, item.text);
   };
@@ -3466,11 +3541,11 @@ export default function App() {
   // 自动派发：会话空闲（回复与后台任务都结束）且未被用户终止时，按序发出队首消息
   useEffect(() => {
     for (const [sid, queue] of Object.entries(sendQueue)) {
-      if (queue.length === 0) continue;
-      if (queuePausedRef.current.has(sid) || dispatchLockRef.current.has(sid)) continue;
+      // 暂停（held）的消息跳过，只自动发送其后正常排队的
+      const head = queue.find((q) => !q.held);
+      if (!head || dispatchLockRef.current.has(sid)) continue;
       const target = sessions.find((x) => x.id === sid);
       if (!target || target.mode === 'compare' || sessionBusy(target)) continue;
-      const [head] = queue;
       dispatchLockRef.current.add(sid);
       removeQueuedMessage(sid, head.id);
       void sendMessageToSession(target, head.text).finally(() => dispatchLockRef.current.delete(sid));
@@ -3504,7 +3579,6 @@ export default function App() {
       setInput('');
       return;
     }
-    queuePausedRef.current.delete(activeSession.id);
     if (!overridePrompt) setInput('');
     await sendMessageToSession(activeSession, text);
   };
@@ -4337,11 +4411,13 @@ export default function App() {
                     <button
                       type="button"
                       onClick={() => sendQueuedNow(item)}
-                      title="点击立即发送（不打断当前任务）"
+                      title={item.held ? '已因终止而暂停，点击发送' : '点击立即发送（不打断当前任务）'}
                       className="flex min-w-0 flex-1 items-start gap-2 text-left hover:text-blue-700"
                     >
-                      <span className="mt-px shrink-0 rounded bg-blue-600 px-1.5 py-px text-[10px] font-medium text-white">
-                        排队中
+                      <span
+                        className={`mt-px shrink-0 rounded px-1.5 py-px text-[10px] font-medium text-white ${item.held ? 'bg-slate-500' : 'bg-blue-600'}`}
+                      >
+                        {item.held ? '已暂停' : '排队中'}
                       </span>
                       <span className="line-clamp-2 break-words leading-relaxed">{item.text}</span>
                     </button>
