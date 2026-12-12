@@ -158,11 +158,14 @@ npm run dev
 
 访问 `http://localhost:3000` 即可打开工作台。
 
+> **监听与登录**：服务默认只监听本机（`127.0.0.1`），本机开发不需要登录。要对外访问（容器、局域网、Cloudflare Tunnel 等），必须先配置登录——监听非本机地址却没配登录时，服务会拒绝启动。运行 `npm run auth:hash` 生成凭据，详见 [docs/AUTH.md](docs/AUTH.md)。
+
 ### 构建与校验命令
 
 ```bash
 npm run lint     # TypeScript 类型检查 (tsc --noEmit)
 npm test         # Direct-first 路由/任务/端到端测试 (tsx --test)
+npm run auth:hash # 生成登录凭据（见 docs/AUTH.md）
 npm run build    # 前端 Vite 生产打包 (dist/)
 npm run start    # 生产模式运行 server.ts
 ```
