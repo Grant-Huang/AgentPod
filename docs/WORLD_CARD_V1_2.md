@@ -1,6 +1,6 @@
 # 世界能力卡片 v1.2（草案）：命名查询 `query`
 
-> 状态：**草案 v0.3。步骤 A、B 已实现（解码校验、`world.query` 的线上编解码、一致性检查 C15–C19），C、D 只有文档。** 在 [v1.1](WORLD_CARD_V1_1.md) 之上**增加一类操作 `query`**，并新增一个标准工具 `world.query`。
+> 状态：**草案 v0.4。步骤 A、B、C 已实现（解码校验、`world.query` 的线上编解码、一致性检查 C15–C19、Registry 的调用路径），D 只有文档。** 在 [v1.1](WORLD_CARD_V1_1.md) 之上**增加一类操作 `query`**，并新增一个标准工具 `world.query`。
 > 起因：MOM-MCP 已合并外部只读 `/MCP` 端点（[MOM-MCP#282](https://github.com/Grant-Huang/MOM-MCP/pull/282)），它开放的是两个**具体的、带参数的读取工具**，不是 `world.observe` 能表达的「按对象类型取数」。
 > 方向由用户确认：**以普通 MCP 工具为底座，能力卡片做可选扩展**；MOM-MCP 是屏蔽来源异构的适配器，AgentPod 只说这一份标准。
 
@@ -201,7 +201,7 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 |---|---|
 | A | **先改 v1.1 的校验**：未知 `kind` 的操作忽略并警告，不拒收整卡 **（已实现）**。`McpToolCaller.listTools` 返回注解这一项挪到步骤 B，因为只有 `query` 的校验用得到 |
 | B | `query` 的类型、解码与校验（§5）；假世界服务支持 `world.query`；一致性检查 C15–C19 **（已实现，实现时的取舍见下）** |
-| C | Registry 的 query 调用路径：按操作 id 收窄、参数校验、引用记录、`NOT_VISIBLE`、结果上限 |
+| C | Registry 的 query 调用路径：按操作 id 收窄、参数校验、引用记录、`NOT_VISIBLE`、结果上限 **（已实现，取舍见下）** |
 | D | 模型工具 `world_query` 与提示词规则；缺口记录里 `NOT_VISIBLE` 不构成证据；设置页的操作开关覆盖 `query` |
 
 ### 步骤 B 实现时的取舍（与草案正文的差异或补充）
@@ -218,8 +218,23 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 - **临时边界：`query` 操作暂不对模型开放。** 还没有 `world_query` 工具，列给模型只会让它去调一个调不通的东西，所以 `visibleOperations`（模型视图）过滤掉 `query`；设置页的能力清单仍然列出它们，但开关锁住，提示"暂未对模型开放"。步骤 D 会撤销这两处。
 - **还没有 HTTP 或 Registry 层的调用路径。** `McpWorldClient.query()` 只做传输和回包校验（操作是否存在、参数是否合法、是否被策略关闭、引用是否来自本会话，都是步骤 C 在发出前检查）。
 
+### 步骤 C 实现时的取舍
+
+- **入口**：`WorldRegistry.query(worldId, { operation, arguments }, { refs })`。检查顺序都在碰后端**之前**：世界已注册 → 请求形状 → 卡片里有这项 `query` 操作 → 已接入 → 没被策略关闭 → 参数合法（含引用核对）。被拒绝的调用后端调用数为零，有测试逐条证明。
+- **错误码**：没有 1.2 卡片或卡片里一项 `query` 都没有 → `UNSUPPORTED_CAPABILITY`；卡片里没有这个操作 id（包括拿 `observe` 操作的 id 来调）→ `INVALID_ARGUMENT`；`not_connected` → `UNSUPPORTED_CAPABILITY`；被策略关闭 → `ACCESS_DENIED`；未注册的世界 → `ACCESS_DENIED`。
+- **收窄按操作 id 逐项**：`query` 没有共用入口，所以关掉一项只影响这一项，同一世界里别的 `query` 照常。（observe 仍是按（对象类型，取法）。）
+- **引用记录 `ReferenceLedger` 是会话级的，由调用方每个对话/运行创建一份**，不落盘、不跨会话。Registry 本身不持有它，因为 Registry 是进程里唯一的一份，而「会话」是上层的概念。key 里带来源纪元（来源系统 + 实例），所以来源换了，旧引用自动失效。每个（世界，来源，操作，字段）最多记 1000 个，超出丢最早的。
+- **只登记被别的操作用 `from` 引用的字段**，其余返回值不进记录。登记时沿点号路径取值，途中遇到数组逐个展开，终点只收字符串（或字符串数组），长度超过 4096 的不收。
+- **参数校验的报错不回显模型传来的值，也不回显未声明的键名**，只列出这项操作接受的参数名（来自卡片）。
+- **参数名不允许是 `__proto__`、`constructor`、`prototype`**（卡片校验时拒绝这一项操作），因为客户端把参数装进普通对象。
+- **结果检查**：结构由 `parseQueryResult` 校验；`snapshot` / `periodic` 类操作缺 `as_of` → `INVALID_SOURCE_RESPONSE`；`data` 序列化后超过 262 144 字符 → `INVALID_SOURCE_RESPONSE`，**不静默截断**（面向模型的截断是步骤 D 的事）。
+- **`NOT_VISIBLE` 原样透传**为 `WorldError`（只有错误码，不带服务端文案）。「它不构成缺口记录的证据」仍属步骤 D。
+- **业务域冲突**与 `observe` 同一语义：要等两个世界的能力都被取过之后才拒绝；真实流程里模型总是先 `world_list`。这是已有的行为，没有改。
+- **`LazyWorldBackend` 透传 `query`**。模型视图仍过滤 `query`（步骤 D 撤销），所以**目前没有任何入口会真的调用 `Registry.query`**，除了测试。
+
 ## 修订记录
 
+- **v0.4**：步骤 C 实现（见上面「步骤 C 实现时的取舍」）。
 - **v0.3**：步骤 B 实现（见上面「步骤 B 实现时的取舍」）。
 
 - **v0.2**：步骤 A 实现。更正 §3：v0.1 说「v1.2 卡片会让现有客户端拒收 observe 操作」不准确，实际是降级为基础卡片；放宽校验仍然必要，理由见 §3。`listTools` 注解挪到步骤 B。

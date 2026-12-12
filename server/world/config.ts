@@ -45,6 +45,8 @@ import { McpStdioCaller } from './stdioCaller.ts';
 import type {
   ObserveRequest,
   ObserveResult,
+  QueryRequest,
+  QueryResult,
   SubscribeRequest,
   SubscribeResult,
   WorldCapabilities,
@@ -133,6 +135,13 @@ export class LazyWorldBackend implements WorldBackend {
     this.run((b) => {
       if (!b.subscribe) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界不支持事件订阅');
       return b.subscribe(req);
+    });
+
+  /** query 同 subscribe：始终存在，是否真支持由卡片决定，Registry 先按卡片拦截 */
+  query = (req: QueryRequest): Promise<QueryResult> =>
+    this.run((b) => {
+      if (!b.query) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
+      return b.query(req);
     });
 
   capabilities(): Promise<WorldCapabilities> {

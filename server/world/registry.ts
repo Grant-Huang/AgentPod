@@ -10,6 +10,8 @@
  *  3. 游标绑定：对外游标 = 世界ID + 后端游标，跨世界使用被拒
  *  4. 来源返回结构校验（不符合契约 → INVALID_SOURCE_RESPONSE）
  *  5. 异常规整（一律 WorldError，不透传原始文案，不回退到别的世界）
+ *  6. query（v1.2）：按操作 id 收窄；参数逐项按卡片校验；引用型参数只认本会话返回过的值；结果有大小上限，
+ *     快照类结果必须带 as_of。以上都在发出请求之前或拿到结果之后立刻检查，被拒绝的调用不碰后端。
  */
 import type { WorldBackend } from './backend.ts';
 import { toWorldError, WorldError } from './errors.ts';
@@ -18,6 +20,8 @@ import {
   type AccessMode,
   type ObserveRequest,
   type ObserveResult,
+  type QueryRequest,
+  type QueryResult,
   type SubscribeRequest,
   type SubscribeResult,
   type CardOperation,
@@ -26,11 +30,14 @@ import {
   type WorldCard,
 } from './types.ts';
 import { fingerprintOf, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
-import { parseCapabilities, parseObserveResult, parseSubscribeResult } from './validate.ts';
+import { parseCapabilities, parseObserveResult, parseQueryResult, parseSubscribeResult } from './validate.ts';
+import { recordReferences, validateQueryArguments, type ReferenceLedger } from './queryGuard.ts';
 
 /** 能力声明缓存时长：避免每次读取都多一次后端往返。 */
 const CAPABILITY_TTL_MS = 60_000;
 const MAX_PAGE = 1000;
+/** 一次 query 结果的大小上限（JSON 字符数）；超出按 INVALID_SOURCE_RESPONSE 拒收，不静默截断 */
+export const QUERY_RESULT_MAX_CHARS = 262_144;
 
 export interface WorldRegistration {
   worldId: string;
@@ -361,6 +368,45 @@ export class WorldRegistry {
     try {
       const r = parseSubscribeResult(await w.backend.subscribe({ ...req, cursor: cur.c }));
       return { ...r, nextCursor: encodeCursor(worldId, r.nextCursor, epochOf(caps)) };
+    } catch (e) {
+      throw toWorldError(e, worldId);
+    }
+  }
+
+  /**
+   * 调用一项 query 操作（v1.2）。检查顺序都在碰后端之前：
+   *  世界已注册 → 请求形状 → 卡片里有这项 query 操作 → 来源已接入 → 没被 AgentPod 策略关闭 → 参数合法（含引用核对）。
+   * 之后才调后端；拿到结果再校验结构、快照类必须有 as_of、大小不超上限，最后登记可被引用的字段。
+   *
+   * refs 是**会话级**的引用记录（调用方每个对话/运行一份）：引用型参数只认这里登记过的值。
+   * 来源系统换了（来源纪元变化）旧引用自动失效。
+   */
+  async query(worldId: string, req: QueryRequest, ctx: { refs: ReferenceLedger }): Promise<QueryResult> {
+    const w = this.get(worldId);
+    if (!req || typeof req.operation !== 'string' || !req.operation) throw new WorldError('INVALID_ARGUMENT', 'operation 必填');
+    const caps = await this.capabilities(worldId);
+    const card = caps.card;
+    // 没有 1.2 卡片 / 卡片里一项 query 都没有：这个世界不提供命名查询
+    if (!card || !card.operations.some((o) => o.kind === 'query')) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
+    const op = card.operations.find((o) => o.kind === 'query' && o.id === req.operation);
+    if (!op) throw new WorldError('INVALID_ARGUMENT', '该世界没有这项查询操作');
+    if (op.status === 'not_connected') throw new WorldError('UNSUPPORTED_CAPABILITY', `该世界未接入「${op.label}」`);
+    // query 按操作 id 逐项收窄（没有共用入口，不同于 observe 的（对象类型，取法））
+    if (this.policy?.disabledOps(worldId).has(op.id)) throw new WorldError('ACCESS_DENIED', `「${op.label}」已被管理员关闭`);
+    if (!w.backend.query) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
+    const refCtx = { worldId, epoch: epochOf(caps), refs: ctx.refs };
+    const args = validateQueryArguments(op, req.arguments ?? {}, refCtx);
+    try {
+      const r = parseQueryResult(await w.backend.query({ operation: op.id, arguments: args }), op.id);
+      // 快照/周期类结果必须带观测时间：否则模型会把旧数据说成实时
+      if ((op.freshness?.mode === 'snapshot' || op.freshness?.mode === 'periodic') && !r.asOf) {
+        throw new WorldError('INVALID_SOURCE_RESPONSE', `「${op.label}」是${op.freshness.mode}类操作，结果却没有 as_of`);
+      }
+      if (JSON.stringify(r.data).length > QUERY_RESULT_MAX_CHARS) {
+        throw new WorldError('INVALID_SOURCE_RESPONSE', `「${op.label}」的结果超过 ${QUERY_RESULT_MAX_CHARS} 字符上限`);
+      }
+      recordReferences(card, op, r.data, refCtx);
+      return r;
     } catch (e) {
       throw toWorldError(e, worldId);
     }

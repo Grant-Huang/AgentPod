@@ -13,7 +13,7 @@
 //                | query_not_readonly（工具缺 readOnlyHint）| query_extra_tool（多出未声明的工具）
 //                | query_no_validation（完全不校验参数）| query_accepts_extra_arg（只放过多余参数）
 //                | query_no_as_of（快照结果缺 as_of）| query_serves_not_connected | query_unknown_op_ok
-//                | query_data_not_object | query_card_1_1（卡片仍写 1.1 却带 query）
+//                | query_data_not_object | query_card_1_1（卡片仍写 1.1 却带 query）| query_huge（read_summary 返回超大结果）
 //     前向兼容（不算不合规）：query_only_required —— 卡片里每个可调用的 query 都有必填参数（一致性检查没有安全样例可用）
 //     DOMAIN / SYSTEM / INSTANCE / REVISION：卡片里的业务域、来源系统、实例别名、revision（默认 mes / openmes / 无 / r-1）
 import { createInterface } from 'node:readline';
@@ -175,6 +175,7 @@ function query(a) {
   if (op.id.endsWith('.read_delay')) {
     return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
   }
+  if (BREAK === 'query_huge') return reply({ total: ORDERS.length, blob: 'x'.repeat(300_000) });
   return reply({ total: ORDERS.length });
 }
 
