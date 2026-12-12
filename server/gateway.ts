@@ -572,11 +572,17 @@ export interface ModelReasoning {
 }
 
 /**
- * 需要“把上一步的推理内容原样回传”的服务商。
- * DeepSeek 思考模式 + 工具调用时，后续请求必须带回 assistant 消息的 reasoning_content，否则返回 400
- * （https://api-docs.deepseek.com/guides/thinking_mode）。其它服务商不需要，也就不采集，避免无谓的内存与外泄面。
+ * 需要“把上一步的推理内容原样回传”的服务商，required 表示缺失时是否会被服务端拒绝：
+ *  - deepseek：思考模式 + 工具调用时，后续请求必须带回 assistant 消息的 reasoning_content，否则 400
+ *    （https://api-docs.deepseek.com/guides/thinking_mode）；
+ *  - minimax：文档要求把完整的 response_message（含 reasoning_content）放回对话历史以保持思维链连续，
+ *    但没有写缺失会报错，因此只回传、不强制（M4 / M3.1-Flash 还不能关闭思考，缺失时也不能靠关思考兜底）。
+ * 智谱的文档没有提到回传要求，不采集。其它服务商同理，避免无谓的内存与外泄面。
  */
-const REASONING_PASSBACK_PROVIDERS: ReadonlySet<string> = new Set(['deepseek']);
+const REASONING_PASSBACK_PROVIDERS: Readonly<Record<string, { required: boolean }>> = {
+  deepseek: { required: true },
+  minimax: { required: false },
+};
 
 export interface GatewayTurnMessage {
   role: 'user' | 'assistant' | 'tool';
@@ -1073,7 +1079,7 @@ function buildOpenAiMessages(
       // 推理内容只回传给“产生它的那一家”（且该服务商确实需要回传）
       if (
         provider &&
-        REASONING_PASSBACK_PROVIDERS.has(provider) &&
+        provider in REASONING_PASSBACK_PROVIDERS &&
         msg.assistantReasoning &&
         msg.assistantReasoning.provider === provider
       ) {
@@ -1325,10 +1331,10 @@ export async function invokeGatewayModel(params: {
   // 按模型能力声明合并思考参数（未收录的模型或“默认且不下发”的条目不会有任何改动）
   const thinkingPatch = resolveThinking(endpoint, tier).patch;
   if (thinkingPatch) deepMerge(body, thinkingPatch);
-  // 安全网：需要回传推理内容的服务商，若历史里有“带工具调用但没有本家推理内容”的 assistant 消息
+  // 安全网：缺失会被拒绝的服务商（required），若历史里有“带工具调用但没有本家推理内容”的 assistant 消息
   // （例如循环中途从别家切过来），在思考模式下会被 400 拒绝；此时本次请求显式关闭思考。
   if (
-    REASONING_PASSBACK_PROVIDERS.has(endpoint.provider) &&
+    REASONING_PASSBACK_PROVIDERS[endpoint.provider]?.required &&
     messages.some(
       (m) =>
         m.role === 'assistant' &&
@@ -1339,8 +1345,9 @@ export async function invokeGatewayModel(params: {
     delete body.reasoning_effort;
     body.thinking = { type: 'disabled' };
   }
-  // MiniMax M2 系列默认把思考内容以 <think>…</think> 混在 content 里；
-  // reasoning_split 让其放进 reasoning_details，避免思考过程出现在用户可见回答中
+  // MiniMax 默认可能把思考内容以 <think>…</think> 混在 content 里；
+  // reasoning_split=true 让其放进单独的 reasoning_content 字段（M4 / M3.1-Flash 不支持设为 false），
+  // 避免思考过程出现在用户可见回答中
   if (endpoint.provider === 'minimax') body.reasoning_split = true;
   // Groq 已弃用 max_tokens，首选 max_completion_tokens；其余厂商沿用广泛兼容的 max_tokens
   const maxOut = params.maxOutputTokens;
@@ -1434,7 +1441,7 @@ export async function invokeGatewayModel(params: {
 
   // 只为需要回传的服务商采集推理内容；其余服务商（含本地 Qwen）即使返回了也丢弃
   const reasoning: ModelReasoning | undefined =
-    REASONING_PASSBACK_PROVIDERS.has(endpoint.provider) && msg?.reasoning_content
+    endpoint.provider in REASONING_PASSBACK_PROVIDERS && msg?.reasoning_content
       ? { provider: endpoint.provider, text: msg.reasoning_content }
       : undefined;
 
