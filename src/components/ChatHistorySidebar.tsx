@@ -4,6 +4,8 @@ import {
   Archive,
   ArchiveRestore,
   Check,
+  LayoutDashboard,
+  MessageSquare,
   MoreHorizontal,
   PanelLeft,
   Pencil,
@@ -99,6 +101,8 @@ export function ChatHistorySidebar({
   onOpenSettings,
   onOpenUserModal,
 }: ChatHistorySidebarProps) {
+  // 侧栏模式：会话列表 / 工作桌面。工作桌面功能还没做，选中时显示明确的「尚未开放」占位，不是空白。
+  const [mode, setMode] = useState<'sessions' | 'desktop'>('sessions');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
@@ -332,10 +336,7 @@ export function ChatHistorySidebar({
       style={{ width }}
       className="shrink-0 border-r border-slate-200 bg-slate-50/75 flex flex-col h-full overflow-hidden"
     >
-      {/*
-        第一排（h-12，与右侧工作区顶栏对齐）：左 = 收起按钮 + 名称。
-        右边先留空——将来放「会话 | 工作桌面」切换（桌面功能做出来之前不放一个没内容的按钮）。
-      */}
+      {/* 第一排（h-12，与右侧工作区顶栏对齐）：左 = 收起按钮 + 名称，右 = 「会话 | 工作桌面」切换。 */}
       <div className="h-12 shrink-0 px-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
@@ -351,8 +352,31 @@ export function ChatHistorySidebar({
             AgentPod
           </span>
         </div>
+        {/* 两个图标的切换：只放图标，侧栏拖窄时不会被挤掉；aria-pressed 标明当前模式 */}
+        <div className="flex items-center gap-0.5 rounded-lg bg-slate-100 p-0.5 shrink-0" role="group" aria-label="侧栏模式" data-testid="sidebar-mode-toggle">
+          {([
+            { id: 'sessions', label: '会话', Icon: MessageSquare },
+            { id: 'desktop', label: '工作桌面', Icon: LayoutDashboard },
+          ] as const).map(({ id, label, Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setMode(id)}
+              title={label}
+              aria-label={label}
+              aria-pressed={mode === id}
+              className={`w-7 h-6 rounded-md flex items-center justify-center transition-colors ${
+                mode === id ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-900'
+              }`}
+            >
+              <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
+          ))}
+        </div>
       </div>
 
+      {mode === 'sessions' ? (
+        <>
       {/* 第二排：整行「新建会话」+ 新建对照 + 搜索（侧栏很窄时文字截断，图标不挤掉） */}
       <div className="shrink-0 px-2.5 py-2 flex items-center gap-1 border-b border-slate-200 bg-white" data-testid="sidebar-actions">
         <button
@@ -466,6 +490,24 @@ export function ChatHistorySidebar({
           </div>
         )}
       </div>
+
+        </>
+      ) : (
+        <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 px-5 text-center" data-testid="desktop-placeholder">
+          <LayoutDashboard className="w-6 h-6 text-slate-300" strokeWidth={1.5} />
+          <div className="text-sm font-medium text-slate-700">工作桌面尚未开放</div>
+          <p className="text-xs leading-relaxed text-slate-500">
+            这里将放保存好的运营桌面和刷新的看板。现在请先回到会话继续使用。
+          </p>
+          <button
+            type="button"
+            onClick={() => setMode('sessions')}
+            className="mt-1 h-7 px-3 rounded-md border border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100 transition-colors"
+          >
+            回到会话
+          </button>
+        </div>
+      )}
 
       {/* Bottom-Left Footer: User Profile Icon + Settings Icon Only */}
       <div className="h-12 shrink-0 px-3 border-t border-slate-200 bg-white flex items-center justify-between gap-2">
