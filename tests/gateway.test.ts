@@ -7,6 +7,7 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
 import { getProviderStatuses, invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl, resolveKeyValue } from '../server/gateway.ts';
+import { resolveThinking } from '../server/thinking.ts';
 
 describe('normalizeSchemaForOpenAi', () => {
   it('深拷贝并把 type 转小写，不修改原对象', () => {
@@ -264,14 +265,18 @@ describe('Groq / NVIDIA 预设模型', () => {
     assert.equal(resolveEndpointBaseUrl(DEFAULT_GATEWAY_SETTINGS.escalation, 'escalation'), localBaseUrlForTier('escalation'));
   });
 
-  it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 两档均为 MiniMax-M3.1-Flash', () => {
+  it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 轻量 MiniMax-M3（可关闭思考）、重推理 MiniMax-M3.1-Flash', () => {
     const all = getProviderStatuses();
     const ds = all.find((p) => p.provider === 'deepseek')!;
     assert.equal(ds.suggestedSmallModels[0], 'deepseek-flash');
     assert.equal(ds.suggestedLargeModels[0], 'deepseek-v4-pro');
     const mm = all.find((p) => p.provider === 'minimax')!;
-    assert.equal(mm.suggestedSmallModels[0], 'MiniMax-M3.1-Flash');
+    assert.equal(mm.suggestedSmallModels[0], 'MiniMax-M3');
     assert.equal(mm.suggestedLargeModels[0], 'MiniMax-M3.1-Flash');
+    // 轻量默认型号必须真的能关闭思考：默认下发 disabled，且不会被降级
+    const light = resolveThinking({ provider: 'minimax', modelId: mm.suggestedSmallModels[0] } as any, 'lightweight');
+    assert.deepEqual(light.patch, { thinking: { type: 'disabled' } });
+    assert.equal(light.clamped, false);
   });
 
   it('本地模型：默认(第一项)轻量 qwen3.8-9b / 重推理 qwen4-35b-a3b，并带分档默认端口', () => {
