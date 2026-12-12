@@ -2190,6 +2190,16 @@ export async function runHarnessSession(params: {
               : `该缺口已存在，累计被挡住 ${gapRes.blocked_count} 次分析`
             : undefined,
           error: gapOk ? undefined : String(gapRes.error),
+          // 结构化结果：聊天里的「缺口 N」标记用它，不靠解析 detail 文案
+          gap: gapOk
+            ? {
+                id: String(gapRes.gap_id),
+                kind: gapRes.kind as 'supply' | 'availability',
+                need: String(gapRes.need),
+                recorded: gapRes.recorded as 'new' | 'merged' | 'already_recorded_this_analysis',
+                blockedCount: Number(gapRes.blocked_count),
+              }
+            : undefined,
           durationMs: Date.now() - t0,
         });
         conversation.push({ role: 'tool', toolCallId: call.id, toolName: 'record_gap', toolResult: gapRes });
