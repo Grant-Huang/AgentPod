@@ -15,6 +15,7 @@ import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { WorldError } from './errors.ts';
 import type { McpToolCaller } from './mcpBackend.ts';
+import { listAllToolNames, unwrapToolResult } from './mcpCommon.ts';
 
 export interface StdioOptions {
   /** 额外环境变量（如数据库路径）；不会与 AgentPod 自身环境合并 */
@@ -86,26 +87,12 @@ export class McpStdioCaller implements McpToolCaller {
   }
 
   async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
-    const result = await this.request('tools/call', { name, arguments: args });
-    if (result?.isError === true) throw new WorldError('WORLD_UNAVAILABLE', `工具「${name}」返回协议级错误`);
-    if (result?.structuredContent === undefined) {
-      throw new WorldError('INVALID_SOURCE_RESPONSE', `工具「${name}」的回包缺少结构化结果`);
-    }
-    return result.structuredContent;
+    return unwrapToolResult(name, await this.request('tools/call', { name, arguments: args }));
   }
 
   /** 列出对方暴露的全部工具名（tools/list，跟随 nextCursor 翻页）。 */
-  async listTools(): Promise<string[]> {
-    const names: string[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 20; page++) {
-      const r = await this.request('tools/list', cursor ? { cursor } : {});
-      if (!Array.isArray(r?.tools)) throw new WorldError('INVALID_SOURCE_RESPONSE', 'tools/list 回包不符合 MCP 规范');
-      for (const t of r.tools) if (typeof t?.name === 'string') names.push(t.name);
-      if (typeof r.nextCursor !== 'string') return names;
-      cursor = r.nextCursor;
-    }
-    throw new WorldError('INVALID_SOURCE_RESPONSE', 'tools/list 翻页过多');
+  listTools(): Promise<string[]> {
+    return listAllToolNames((method, params) => this.request(method, params));
   }
 
   async close(): Promise<void> {

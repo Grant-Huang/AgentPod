@@ -4,7 +4,7 @@
 |---|---|
 | 版本 | 1（草案，随 AgentPod `docs/WORLD_ADAPTER.md` 草案 v0.4 一起提出） |
 | 性质 | **规范性文档**：AgentPod（客户端）与"世界服务"（服务端，如 MOM-MCP）之间的契约 |
-| 承载 | MCP（Model Context Protocol）工具调用，stdio 传输；回包取 `structuredContent` |
+| 承载 | MCP（Model Context Protocol）工具调用，传输可用 stdio 或 Streamable HTTP（见 `WORLD_ADAPTER.md` §8.2、§8.2a）；回包取 `structuredContent` |
 | 读者 | 世界服务的实现方；AgentPod 自己的客户端实现 |
 
 ## 1. 为什么要有这份协议
