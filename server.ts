@@ -26,6 +26,7 @@ import {
 import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
 import { createAuth, loadSessionSecret, resolveAuthMode } from './server/auth.ts';
+import { worldRouter } from './server/world/routes.ts';
 import { judgeAbPair, sanitizeJudgeExperiment } from './server/judge.ts';
 import { sanitizeRunInfo } from './src/shared/runmode.ts';
 import { withSharedRun } from './server/sharedResults.ts';
@@ -155,6 +156,7 @@ async function startServer() {
   // 顺序很重要：先挂 /api/auth（login / me / logout），再挂守卫；之后注册的所有 /api 路由都需要登录
   app.use('/api/auth', auth.router);
   app.use('/api', auth.guard);
+  app.use('/api/world', worldRouter());
 
   app.get('/api/gateway/providers', (_req, res) => {
     res.json({

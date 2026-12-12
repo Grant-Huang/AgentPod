@@ -49,6 +49,18 @@ export interface WorldSummary {
   source?: { system: string; label: string; instance?: string };
 }
 
+/** 设置页总览里的一个世界。 */
+export interface WorldOverview {
+  worldId: string;
+  label: string;
+  status: 'ok' | 'unavailable' | 'conflict';
+  /** 仅业务域冲突时有：给运维看的说明 */
+  reason?: string;
+  caps?: WorldCapabilities;
+  operations: Array<CardOperation & { disabledByPolicy: boolean }>;
+  change?: SourceChange;
+}
+
 /** 被拒绝使用的世界（如业务域冲突）：reason 是给人看的说明。 */
 export interface WorldUnavailable {
   worldId: string;
@@ -115,8 +127,8 @@ export class WorldRegistry {
   }
 
   /** 列出已注册世界及其接入程度；某个世界取能力失败时如实标记不可用，不影响其他世界。 */
-  async list(): Promise<Array<WorldSummary | WorldUnavailable>> {
-    // 先把所有世界的能力都取一遍：业务域冲突要在任何一个世界被使用之前就暴露出来
+  /** 先把所有世界的能力都取一遍：业务域冲突要在任何一个世界被使用之前就暴露出来。 */
+  private async probeAll(): Promise<Map<string, WorldCapabilities | Error>> {
     const fetched = new Map<string, WorldCapabilities | Error>();
     for (const w of this.worlds.values()) {
       try {
@@ -126,6 +138,11 @@ export class WorldRegistry {
         fetched.set(w.worldId, e instanceof Error ? e : new Error(String(e)));
       }
     }
+    return fetched;
+  }
+
+  async list(): Promise<Array<WorldSummary | WorldUnavailable>> {
+    const fetched = await this.probeAll();
     const out: Array<WorldSummary | WorldUnavailable> = [];
     for (const w of this.worlds.values()) {
       const r = fetched.get(w.worldId)!;
@@ -147,6 +164,50 @@ export class WorldRegistry {
       }
     }
     return out;
+  }
+
+  /**
+   * 给设置页用的总览：每个世界的状态、卡片、操作（含是否被 AgentPod 策略关闭）、未确认的来源变化。
+   * 不含任何连接信息（命令、参数、环境变量）。
+   */
+  async overview(): Promise<WorldOverview[]> {
+    const fetched = await this.probeAll();
+    const out: WorldOverview[] = [];
+    for (const w of this.worlds.values()) {
+      const r = fetched.get(w.worldId)!;
+      const conflict = this.domainConflict(w.worldId);
+      if (r instanceof Error || conflict) {
+        out.push({
+          worldId: w.worldId,
+          label: w.label,
+          status: conflict ? 'conflict' : 'unavailable',
+          ...(conflict ? { reason: `业务域「${conflict.domain}」被多个世界声明（${conflict.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先下线多余的世界` } : {}),
+          operations: [],
+        });
+        continue;
+      }
+      const off = this.policy?.disabledOps(w.worldId);
+      const change = this.changes.get(w.worldId);
+      out.push({
+        worldId: w.worldId,
+        label: w.label,
+        status: 'ok',
+        caps: r,
+        operations: operationsOf(r).map((o) => ({ ...o, disabledByPolicy: Boolean(off?.has(o.id)) })),
+        ...(change ? { change } : {}),
+      });
+    }
+    return out;
+  }
+
+  /**
+   * 关闭或重新打开某项操作。只能针对世界当前提供的操作：这个入口没有任何办法打开世界没提供的东西。
+   */
+  async setOperationEnabled(worldId: string, opId: string, enabled: boolean): Promise<void> {
+    if (!this.policy) throw new WorldError('UNSUPPORTED_CAPABILITY', '未配置策略存储');
+    const caps = await this.capabilities(worldId);
+    if (!operationsOf(caps).some((o) => o.id === opId)) throw new WorldError('INVALID_ARGUMENT', '该世界没有这项操作');
+    this.policy.setOpEnabled(worldId, opId, enabled);
   }
 
   /**
