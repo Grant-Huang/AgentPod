@@ -40,6 +40,8 @@ export interface WorldPolicyView {
   setBaselineIfAbsent(worldId: string, fp: SourceFingerprint): void;
   /** 用户确认来源变化：把当前来源记为新基线 */
   acknowledge(worldId: string, fp: SourceFingerprint): void;
+  /** 关闭或重新打开某项操作（"打开"只是撤销自己之前的关闭，不能打开世界没提供的操作） */
+  setOpEnabled(worldId: string, opId: string, enabled: boolean): void;
 }
 
 interface PolicyFile {
