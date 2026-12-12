@@ -123,6 +123,7 @@ const TOOL_ICON_MAP: Record<SkillToolId, typeof Database> = {
   save_memory: Brain,
   propose_soul_update: ShieldCheck,
   world_list: Info,
+  world_describe: Info,
   world_observe: Eye,
   world_poll: Wrench,
 };

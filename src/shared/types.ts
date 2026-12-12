@@ -257,6 +257,7 @@ export type SkillToolId =
   | 'save_memory'
   | 'propose_soul_update'
   | 'world_list'
+  | 'world_describe'
   | 'world_observe'
   | 'world_poll';
 
