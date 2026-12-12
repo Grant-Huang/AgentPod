@@ -497,7 +497,7 @@ function splitDocumentChunks(text: string, maxChunkChars = 850): string[] {
   return chunks.length > 0 ? chunks : [text.slice(0, maxChunkChars)];
 }
 
-function buildDocumentsPrompt(
+export function buildDocumentsPrompt(
   docs: UploadedDocumentContext[],
   queryText: string,
   workflow: IntentKind
