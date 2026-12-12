@@ -137,14 +137,25 @@ export class McpHttpCaller implements McpToolCaller {
   private sessionId: string | null = null;
   private protocolVersion: string | null = null;
   private closed = false;
+  private readonly url: string;
+  private readonly token: string | undefined;
+  private readonly timeoutMs: number;
+  private readonly maxBytes: number;
+  private readonly doFetch: typeof fetch;
 
   private constructor(
-    private readonly url: string,
-    private readonly token: string | undefined,
-    private readonly timeoutMs: number,
-    private readonly maxBytes: number,
-    private readonly doFetch: typeof fetch,
-  ) {}
+    url: string,
+    token: string | undefined,
+    timeoutMs: number,
+    maxBytes: number,
+    doFetch: typeof fetch,
+  ) {
+    this.url = url;
+    this.token = token;
+    this.timeoutMs = timeoutMs;
+    this.maxBytes = maxBytes;
+    this.doFetch = doFetch;
+  }
 
   /** 校验地址、完成握手；失败抛 WORLD_UNAVAILABLE（地址不合法抛 INVALID_ARGUMENT）。 */
   static async connect(url: string, opts: HttpOptions = {}): Promise<McpHttpCaller> {

@@ -1213,7 +1213,8 @@ async function startServer() {
       createServer({
         server: {
           middlewareMode: true,
-          hmr: process.env.DISABLE_HMR === 'true' ? false : { server: httpServer },
+          hmr: process.env.DISABLE_HMR !== 'true',
+          ws: { server: httpServer },
         },
         appType: 'spa',
       })

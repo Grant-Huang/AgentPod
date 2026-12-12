@@ -119,8 +119,11 @@ export class WorldRegistry {
   private readonly domainClaims = new Map<string, Set<string>>();
   /** 尚未被用户确认的来源变化 */
   private readonly changes = new Map<string, SourceChange>();
+  private readonly policy?: WorldPolicyView;
 
-  constructor(private readonly policy?: WorldPolicyView) {}
+  constructor(policy?: WorldPolicyView) {
+    this.policy = policy;
+  }
 
   register(reg: WorldRegistration): void {
     if (!reg.worldId) throw new WorldError('INVALID_ARGUMENT', 'worldId 不能为空');

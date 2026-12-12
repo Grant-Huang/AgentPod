@@ -41,7 +41,7 @@ import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
   GatewayHttpError,
-  GatewayTurnMessage,
+  type GatewayTurnMessage,
   invokeGatewayModel,
   PROVIDER_CATALOG,
   runSharedTavilyWebSearch,

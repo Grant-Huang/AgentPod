@@ -36,11 +36,15 @@ export class McpStdioCaller implements McpToolCaller {
   private nextId = 0;
   private readonly pending = new Map<number, Pending>();
   private dead: WorldError | null = null;
+  private readonly child: ChildProcessByStdio<Writable, Readable, null>;
+  private readonly timeoutMs: number;
 
   private constructor(
-    private readonly child: ChildProcessByStdio<Writable, Readable, null>, // stderr 不接管
-    private readonly timeoutMs: number,
+    child: ChildProcessByStdio<Writable, Readable, null>, // stderr 不接管
+    timeoutMs: number,
   ) {
+    this.child = child;
+    this.timeoutMs = timeoutMs;
     // 逐行解析子进程输出；非 JSON 行忽略；带 id 的回包交给对应请求，通知等其他消息忽略
     createInterface({ input: child.stdout }).on('line', (line) => {
       let msg: any;

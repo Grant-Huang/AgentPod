@@ -1,5 +1,5 @@
 import ExcelJS from 'exceljs';
-import initSqlJs, { Database, SqlJsStatic } from 'sql.js';
+import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
 import path from 'path';
 import crypto from 'crypto';
 import type { ColumnProfile, TableProfile, WorkbookSummary } from '../src/shared/types.ts';

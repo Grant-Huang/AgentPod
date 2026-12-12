@@ -127,8 +127,11 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
 export class LazyWorldBackend implements WorldBackend {
   private inner: WorldBackend | null = null;
   private connecting: Promise<WorldBackend> | null = null;
+  private readonly launch: () => Promise<WorldBackend>;
 
-  constructor(private readonly launch: () => Promise<WorldBackend>) {}
+  constructor(launch: () => Promise<WorldBackend>) {
+    this.launch = launch;
+  }
 
   /** subscribe 始终存在；是否真支持由能力档位决定，Registry 先按档位拦截 */
   subscribe = (req: SubscribeRequest): Promise<SubscribeResult> =>

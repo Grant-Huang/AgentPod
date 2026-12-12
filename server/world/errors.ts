@@ -29,14 +29,19 @@ export type WorldErrorCode =
   | 'IDEMPOTENCY_CONFLICT';
 
 export class WorldError extends Error {
+  readonly code: WorldErrorCode;
+  /** 原始异常，仅服务端日志使用，不要返回给模型 / 前端 */
+  readonly cause?: unknown;
+
   constructor(
-    public readonly code: WorldErrorCode,
+    code: WorldErrorCode,
     message: string,
-    /** 原始异常，仅服务端日志使用，不要返回给模型 / 前端 */
-    public readonly cause?: unknown,
+    cause?: unknown,
   ) {
     super(message);
     this.name = 'WorldError';
+    this.code = code;
+    this.cause = cause;
   }
 }
 

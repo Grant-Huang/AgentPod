@@ -26,12 +26,17 @@ import { ReferenceLedger } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
 export class DesktopStoreError extends Error {
+  readonly status: number;
+  readonly code: string;
+
   constructor(
-    public readonly status: number,
-    public readonly code: string,
+    status: number,
+    code: string,
     message: string,
   ) {
     super(message);
+    this.status = status;
+    this.code = code;
   }
 }
 
@@ -75,8 +80,10 @@ export function toDesktopSummary(d: OperationsDesktop): DesktopSummary {
 
 export class DesktopStore {
   private desktops: OperationsDesktop[] = [];
+  private readonly file: string | null;
 
-  constructor(private readonly file: string | null = desktopFilePath()) {
+  constructor(file: string | null = desktopFilePath()) {
+    this.file = file;
     this.load();
   }
 

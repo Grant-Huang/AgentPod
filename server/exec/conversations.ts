@@ -15,8 +15,10 @@ export class ConversationRegistry {
   private updatedAt = new Map<string, string>();
   /** 正在处理中的回合数：回合进行中不应被后台任务的状态变化覆盖为 waiting/continuing */
   private busyTurns = new Map<string, number>();
+  private readonly tasks: TaskManager;
 
-  constructor(private readonly tasks: TaskManager) {
+  constructor(tasks: TaskManager) {
+    this.tasks = tasks;
     // 后台任务状态变化 → 若会话当前没有进行中的回合，则重新结算
     tasks.onTaskState((t) => {
       if ((this.busyTurns.get(t.conversationId) || 0) === 0) this.settle(t.conversationId);

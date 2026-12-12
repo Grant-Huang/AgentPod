@@ -110,8 +110,10 @@ export class GapLedger {
   private records: GapRecord[] = [];
   /** 本进程内每次分析已记的条数（不落盘；进程重启后重新计数没有风险） */
   private perAnalysis = new Map<string, number>();
+  private readonly file: string | null;
 
-  constructor(private readonly file: string | null) {
+  constructor(file: string | null) {
+    this.file = file;
     if (file && fs.existsSync(file)) {
       try {
         const raw = JSON.parse(fs.readFileSync(file, 'utf8'));

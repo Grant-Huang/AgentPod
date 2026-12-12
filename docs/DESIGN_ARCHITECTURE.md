@@ -12,7 +12,7 @@
 4. [上下文工程与 Token 成本治理](#4-上下文工程与-token-成本控制)
 5. [四层能力编排体系：Tools · Skills · DAG 状态机 · 防重治理](#5-四层能力编排体系tools--skills--dag-状态机--防重治理)
 6. [A2UI 声明式可视化与产物工坊规范](#6-a2ui-声明式可视化与产物工坊规范)
-7. [下一阶段架构演进：Memory · Soul · Taste 认知体系](#7-下一阶段架构演进memory--soul--taste-认知体系)
+7. [认知体系演进：Memory · Soul · Taste（核心已落地）](#7-认知体系演进memory--soul--taste核心已落地)
 8. [Direct-first 三级执行架构：Direct · Native · Pi](#8-direct-first-三级执行架构direct--native--pi)
 
 ---
@@ -42,10 +42,11 @@ AgentPod 并非传统的“单一聊天框 + 大模型盲盒包装”，而是�
 ```mermaid
 flowchart LR
     subgraph Client["前端交互层 (React 19 + Tailwind CSS v4)"]
-        App["App.tsx<br/>会话流 / A-B 对比双栏"]
+        App["App.tsx<br/>会话流 / A-B 实验对比 / 设计会话"]
+        Desktop["DesktopWorkspace<br/>G-UI 沙箱画布 + 专属会话"]
         A2UI["A2UISurfaceRenderer<br/>12列 Bento + 10类图表"]
         Drawer["ContextDrawer<br/>表注 / 文档正文编辑器"]
-        Settings["UnifiedSettingsModal<br/>网关 / 密钥 / DAG / 技能 / 工具"]
+        Settings["UnifiedSettingsModal<br/>网关 / 密钥 / DAG / 认知 / 词典 / 技能 / 工具 / 世界"]
     end
 
     subgraph Harness["服务端编排层 (Express + TypeScript)"]
@@ -56,18 +57,24 @@ flowchart LR
         Loop["Tool Execution Loop<br/>熔断器 & 上下文裁剪"]
         DAG["dagEngine.ts<br/>拓扑排序 & 状态机调度"]
         Gov["governance.ts<br/>防重碰撞 & 冲突策略"]
+        GUI["desktops.ts / desktopDesigner.ts<br/>G-UI 预览固化 + 个人归档库"]
     end
 
-    subgraph Capabilities["模型与沙盒执行层"]
+    subgraph Capabilities["模型、认知与沙盒执行层"]
         GW["gateway.ts<br/>lightweight / escalation"]
+        Cog["cognition.ts<br/>Memory · Soul · Taste"]
         SQL["excelToSql.ts<br/>SQLite 内存沙盒"]
         Doc["docParser.ts<br/>多格式解析 & 片段检索"]
+        World["world/<br/>World Protocol + GapLedger"]
         Tavily["Tavily Search<br/>+ 轻量模型摘要"]
         Art["artifacts.ts<br/>MD / HTML / DOCX / PPTX"]
     end
 
     Client <-->|SSE 流 / REST| API
     API --> Direct
+    API --> GUI
+    GUI --> GW
+    GUI --> World
     Direct -->|Native 任务| Router
     Direct -->|Pi 任务| Pi
     Pi --> GW
@@ -137,9 +144,9 @@ flowchart LR
 
 - **问题**：调整轻量/强模型配对时，单次切换全局设置难以客观对比不同组合在**推理质量、响应耗时、Markdown/A2UI 排版美感与数据准确性**上的差异。
 - **实现**：
-  - 新建对比会话时弹出 `CompareConfigModal`，保留系统默认作为 **模型组合 A**，独立配置 **模型组合 B**（直接复用系统 A 的 Thinking 分级与 DAG/Skills 工具链）；
-  - 共用底部单输入框，前端并发向 `/api/chat/stream` 发起 A/B 两路 SSE 请求；
-  - 对话区切换为 `split` 等宽双栏，或一键折叠为 `focus_a` / `focus_b` 单栏精读，并记录各自的耗时 `durationMs` 与 Token 消耗明细。
+  - 新建对比会话时在页首直接呈现单变量对照配置区（`src/components/compare/ExperimentSetup.tsx`，配合 `ExperimentCard.tsx` 与 `AdoptedBanner.tsx`），支持单选对比变量（模型 / 思考强度 / 技能指令 / DAG / 系统提示词 / 完整组合 / 会议视角），并为组合 A 与组合 B 独立设定取值；
+  - 共用底部单输入框，前端并发向 `/api/chat/stream` 发起 A/B 两路 SSE 请求；对比期间由 `compareGuard.ts` 限制只读执行；
+  - 对话区切换为 `split` 等宽双栏，或一键折叠为 `focus_a` / `focus_b` 单栏精读，并记录各自的耗时 `durationMs` 与 Token 消耗明细；支持打开 `AbJudgeModal` 调用评测模型对输出与过程日志核验打分。
 
 ---
 
@@ -153,7 +160,7 @@ flowchart LR
 | **大文档上下文** | 每次提问全量携带长篇 DOCX/PPTX 正文 | 超过阈值的多文档仅按问题关键词动态抽取高相关片段（Chunk Retrieval）注入，并在缺失覆盖时要求模型如实声明边界 |
 | **图表合成短路** | 输出 A2UI JSON 后又多跑一轮多余的 LLM 文本总结 | 调用 `emit_report_ui` 成功下发图表与关键洞察后可直接收敛结束，避免无意义的二次往返调用 |
 | **对话历史窗口** | 无限增长的历史上下文与冗长表结构重复叠加 | `SessionContextConfig.historyWindow` 限制窗口深度，DAG 节点间仅传递结构化前序摘要（~220 字/节）与动态预算指标 |
-| **精细化路由与提示** | 每次简单问答也全量拼装 10 个 Tool 描述与长系统提示 | 按意图精确裁剪 `enabledTools` 列表与激活的 Skill 指令文本 |
+| **精细化路由与提示** | 每次简单问答也全量拼装 17 个 Tool 描述与长系统提示 | 按意图与外部世界配置精确裁剪 `enabledTools` 列表与激活的 Skill 指令文本 |
 
 ---
 
@@ -172,8 +179,14 @@ flowchart LR
 ```
 
 ### 5.1 Tools 原子工具层（可定制与还原）
-系统内置 9 个标准工具原语：`run_sql`、`emit_report_ui`、`web_search`、`create_artifact`、`install_skill`、`import_skills_sh`、`update_skill`、`create_dag`、`update_dag`。
-- 所有工具均可在「设置 > 工具中心」动态开关启用状态，或在线修改**显示名称、功能描述、参数摘要与测试提示词**，覆盖结果持久化至 `.agentpod_custom_tools.json`；内置工具随时支持一键还原默认值。
+系统内置 **17 个标准工具原语**（按能力域组织）：
+- **数据与图表**：`run_sql`、`emit_report_ui`
+- **网络与产物**：`web_search`、`create_artifact`
+- **外部系统（World & 缺口，仅在配置了外部世界时暴露）**：`world_list`、`world_describe`、`world_observe`、`world_poll`、`world_query`、`record_gap`
+- **技能与工作流元工具**：`install_skill`、`import_skills_sh`、`update_skill`、`create_dag`、`update_dag`
+- **认知与记忆**：`save_memory`、`propose_soul_update`
+
+所有工具均可在「设置 > 工具中心」动态开关启用状态，或在线修改**显示名称、功能描述、参数摘要与测试提示词**，覆盖结果持久化至 `.agentpod_custom_tools.json`；内置工具随时支持一键还原默认值。
 
 ### 5.2 Skills 规约层（内置强化 + 生态导入 + 对话微调）
 - **重点强化的内置技能**：
@@ -228,41 +241,40 @@ flowchart LR
 
 ---
 
-## 7. 下一阶段架构演进：Memory · Soul · Taste 认知体系
+## 7. 认知体系演进：Memory · Soul · Taste（核心已落地）
 
-在完成“可执行 DAG 状态机 + 持久更新 + 防重治理”之后，AgentPod 的下一阶段演进目标是为智能体补全长期个性化与审美一致性闭环——**Memory（记忆）、Soul（灵魂宪章）与 Taste（审美与品味规范）**。三者职责正交，避免混杂成一团难以控制的 Prompt 垃圾桶：
+在完成“可执行 DAG 状态机 + 持久更新 + 防重治理”之后，AgentPod 为智能体补全了长期个性化与审美一致性闭环——**Memory（记忆）、Soul（灵魂宪章）与 Taste（审美与品味规范）**（实现见 `server/cognition.ts`、持久化 `.agentpod_cognition.json` 与设置面板 `CognitionSettingsPanel.tsx`）。三者职责正交，避免混杂成一团难以控制的 Prompt 垃圾桶：
 
 | 维度 | 解决的核心问题 | 变更频率 | 推荐作用域 | 注入与治理机制 |
 | :--- | :--- | :--- | :--- | :--- |
-| **Memory（记忆）** | 记住“**事实、上下文与业务口径**”（如公司财年从4月算、某表字段口径说明、用户常用格式偏好） | 高频（随每次工作流自动提取或用户确认写入） | 分层作用域（全局 / 工作区 / 数据表绑定） | 写入时防重与矛盾标记（`disputed`）；按相关性检索，严格限制总注入上限（如 `<= 800 tokens`） |
-| **Soul（灵魂）** | 定义智能体的“**人格底色、沟通原则与价值边界**”（如诚实暴露不确定性、拒绝迎合式吹捧、先结论后依据） | 极低频（提案式修改，必须人工审批） | 全局宪法级设定 | 置于 System Prompt 最前端作为 **KV-Cache 稳定前缀**，体积严格控制在 300–600 tokens |
-| **Taste（品味）** | 固化“**什么是好作品**”的可检验标准（排版密度、反 AI 腔禁词表、A2UI 配色与图型偏好、HTML 交互工艺基线） | 中低频（由用户反馈与 A/B 选择提炼演化） | 分领域维度（写作 / 图表 / HTML / 演示文稿） | 直接接入 **A/B Compare 反馈信号** 与 **DAG `Reviewer` 节点的质检门禁** |
+| **Memory（记忆）** | 记住“**事实、上下文与业务口径**”（如公司财年从4月算、某表字段口径说明、用户常用格式偏好） | 高频（模型调用 `save_memory`、手动抽取或用户确认写入） | 分层作用域（全局 / 工作簿绑定） | 写入时防重与矛盾标记（`disputed`）；按相关性检索，严格限制总注入上限（`MEMORY_TOKEN_BUDGET = 800`） |
+| **Soul（灵魂）** | 定义智能体的“**人格底色、沟通原则与价值边界**”（如诚实暴露不确定性、拒绝迎合式吹捧、先结论后依据） | 极低频（提案式修改，必须人工审批） | 全局宪法级设定 | 置于 System Prompt 最前端作为 **KV-Cache 稳定前缀** |
+| **Taste（品味）** | 固化“**什么是好作品**”的可检验标准（排版密度、反 AI 腔禁词表、A2UI 配色与图型偏好、HTML 交互工艺基线） | 中低频（由用户反馈与 A/B 选择提炼演化） | 分领域维度（`writing` / `charts` / `html_ui` / `slides`） | 直接接入 **A/B 对比偏好提炼** 与 **DAG `Reviewer` / G-UI 设计器质检闸门** |
 
 ### 7.1 四层记忆体系（Memory Tiers）
 
 - **L0 Working Memory**：当前单轮执行的 `SessionContextConfig`、已载入 SQLite 表与实时文档片段；
 - **L1 Episodic Memory**：历史会话关键结论、被采纳产物的摘要快照与任务结果；
-- **L2 Semantic Memory**：结构化长期事实与业务指标口径（例如将用户的 `tableNotes` 升级为可跨会话复用的语义卡片，带 `confidence`、`source` 与 `status: active | disputed | archived`）；
+- **L2 Semantic Memory**：结构化长期事实与业务指标口径（带 `confidence`、`source` 与 `status: active | disputed | archived`）；
 - **L3 Procedural Memory**：已经沉淀下来的 **Skills 与 DAG 状态机**（即“我学会了怎么做这类事”）。
 
 > **写入前治理复用 `governance.ts`**：新记忆写入前经过与 Skill/DAG 类似的碰撞检验——同义合并刷新时间戳，数值或口径冲突则标为 `disputed` 并在 UI 提示用户裁决，杜绝“记忆越用越矛盾”。
 
 ### 7.2 Soul 宪章：稳定、短小、提案式变更
 
-- Agent 绝不静默篡改自身 Soul；若在长期协作中发现某条行为准需要调整，仅能生成一条 `SoulChangeProposal` 待用户在设置面板点击批准。
-- 将不变的 Soul 与活跃 Taste 摘要前置在系统提示词头部，可最大化复用前缀缓存并降低多轮对话单 Token 成本。
+- Agent 绝不静默篡改自身 Soul；若在长期协作中发现某条行为准需要调整，仅能通过 `propose_soul_update` 生成一条 `SoulProposal` 待用户在「设置 > 记忆与认知」点击批准。
+- 将不变的 Soul 与活跃 Taste 摘要前置在系统提示词头部（`buildCognitivePromptBlocks`），可最大化复用前缀缓存并降低多轮对话单 Token 成本。
 
 ### 7.3 Taste 飞轮：把“说不清的好看”变成可执行契约
 
-Taste 与系统现有两大核心能力天然咬合：
-1. **A/B 对比会话成为 Taste 校准器**：在 A/B 并排输出后，新增轻量「选择 A 更好 / 选择 B 更好（附可选原因如“结构更紧凑 / 图表更克制”）」，由轻量模型抽取差异特征形成结构化 `TasteRule` 候选；
-2. **DAG `Reviewer` 成为 Taste 质检闸门**：在长文、HTML 或报告 DAG 的最终 `Reviewer` 节点注入用户 Taste 清单（如“禁用空洞过渡句清单”、“禁止双轴量纲压扁”、“HTML 必须含数据导出按钮”），并在产出前完成一次结构化自检。
+Taste 与系统核心能力咬合运转：
+1. **A/B 对比会话成为 Taste 校准器**：在 A/B 并排输出后，用户可选择「A 更好 / B 更好（附可选点评）」，调用 `/api/cognition/taste/from-compare`（`distillTasteFromCompareWithLLM`）抽取差异特征形成结构化 `TasteRule`；
+2. **DAG `Reviewer` 与 G-UI 设计器成为 Taste 质检闸门**：在长文、HTML 或报告 DAG 的最终审校节点以及制造桌面设计器（`server/desktopDesigner.ts`）中注入 `tasteGateChecklist`，并在产出前完成结构化自检。
 
-### 7.4 建议落地节奏
+### 7.4 落地现状与后续深化
 
-1. **Phase 1（数据与 UI 骨架）**：落地 `MemoryEntry`、`SoulCharter` 与 `TasteProfile` 持久化文件及设置中心可视化编辑页签，实现 Token 上限裁剪与写前防重；
-2. **Phase 2（闭环联动）**：在 A/B 对比会话接入“偏好选择 → Taste 提炼”，并将 `TasteProfile` 注入 `dagEngine.ts` 的 `Reviewer` 与 `emit_report_ui` 上下文；
-3. **Phase 3（自动记忆提取）**：每次会话结束或触发「整理记忆」时，由轻量模型从高质量多轮对话中提取候选 L2 语义事实供用户一键收入记忆库。
+1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteProfile` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与认知」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及显式触发的会话记忆抽取（`POST /api/cognition/memories/extract`）；
+2. **后续深化方向**：对话结束自动异步提取候选记忆、更大规模记忆的语义向量召回与多用户作用域隔离。
 
 ---
 
@@ -311,6 +323,7 @@ Direct / Native / Pi 的输出统一收集为 Text / Data / UI / Action / Task �
 ### 8.6 现状与待办（如实说明）
 
 - 网关为非流式，Direct 的文字在收到完整回复后分块推送，**首字延迟尚未真正降低**；省掉的是单独的路由模型调用。
-- 写操作识别为关键词规则，审批无 RBAC（单用户语义）；Native 目前没有写类工具，审批门为后续业务写工具预留。
+- 写操作识别为关键词规则，审批无 RBAC（单用户语义）；Native 目前没有写类业务工具，审批门为后续写通道预留；World Protocol 只读接入（`server/world/`）与制造工作桌面 G-UI（`server/desktops.ts`）均已落地，详见 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) 与 [`DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md)。
+- 页面刷新后按消息上的 `taskSeq` 自动重新订阅进行中任务（已实现）；待发送队列仍仅在内存。
 - Pi 不是安全边界；Docker 沙箱未在真实 Docker 守护进程上验证；Pi 未用真实模型验证。
-- 未完成：MCP 业务查询（MES / ERP / QMS）、日程与会议工具、Python Sandbox 的 Native 侧接入、多 Agent 协作、页面刷新后自动重新订阅进行中任务。
+- 后续待办：外部日程与会议系统实时连接器（本地长调研会议转写预处理与多视角纪要流水线 M0/M1/M2 已落地，见 `server/meeting/`）、Python Sandbox 的 Native 侧接入、World Phase 2 写通道与三端用户 Token 绑定、多 Agent 协作。

@@ -67,11 +67,15 @@ async function invoke<Req, Res>(
 export class McpWorldBackend implements WorldBackend {
   /** 只有配置了 subscribe 才挂上这个方法，Registry 据此判断"是否实现" */
   subscribe?: (req: SubscribeRequest) => Promise<SubscribeResult>;
+  private readonly caller: McpToolCaller;
+  private readonly cfg: McpBackendConfig;
 
   constructor(
-    private readonly caller: McpToolCaller,
-    private readonly cfg: McpBackendConfig,
+    caller: McpToolCaller,
+    cfg: McpBackendConfig,
   ) {
+    this.caller = caller;
+    this.cfg = cfg;
     const sub = cfg.subscribe;
     if (sub) this.subscribe = (req) => invoke(this.caller, sub, req);
   }

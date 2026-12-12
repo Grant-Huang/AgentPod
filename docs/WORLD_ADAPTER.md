@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | 草案 v0.6；**AgentPod 只说 World Protocol（见 [WORLD_PROTOCOL.md](WORLD_PROTOCOL.md)），系统异构性由世界服务（如 MOM-MCP）屏蔽**；协议客户端、一致性检查、世界清单配置与 3 个只读模型工具已实现；尚无前端与 HTTP 接口 |
+| 状态 | **第一阶段（含 v1.1/v1.2 只读能力卡片、GapLedger、HTTP 接口与设置页 UI）已实现**；**AgentPod 只说 World Protocol（见 [WORLD_PROTOCOL.md](WORLD_PROTOCOL.md)），系统异构性由世界服务（如 MOM-MCP）屏蔽**；参见 [WORLD_CARD_V1_1.md](WORLD_CARD_V1_1.md)、[WORLD_CARD_V1_2.md](WORLD_CARD_V1_2.md) 与 [WORLD_GAP_LEDGER.md](WORLD_GAP_LEDGER.md) |
 | 范围 | 让 AgentPod 以统一方式**读取**任意外部系统（MES、ERP、工单、监控、仿真平台……），并为将来的**受控写入**预留契约 |
 | 非目标 | 不在 AgentPod 内实现业务系统本身；不做案例/审批账本；不做仿真运行控制 |
 
@@ -274,22 +274,26 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 | 工具 | 作用 | 关键约束 |
 |---|---|---|
 | `world_list` | 列出世界及接入程度 | 无参数；起不来的世界标记不可用 |
+| `world_describe` | 读取世界能力卡片明细 | 返回字段口径、操作状态、来源标签（见 `WORLD_CARD_V1_1.md`） |
 | `world_observe` | 读对象状态快照 | 返回 `cursor`；`limit` 默认 20、上限 50 |
 | `world_poll` | 按游标读事件 | 返回 `next_cursor`；`limit` 默认 20、上限 100 |
+| `world_query` | 调用命名分析查询 | 参数通过 `arguments_json` 传入；支持引用链与结果裁剪（见 `WORLD_CARD_V1_2.md`） |
+| `record_gap` | 记录外部世界数据缺口 | 需本轮真实调用证据；仅写本机账本（见 `WORLD_GAP_LEDGER.md`） |
 
 - **暴露条件**：配置了至少一个世界，且工作流为通用问答或自定义技能，或提问里出现工单 / 设备 / 产线 / 事件 / MES / MOM 等词。
 - **结果体积**：单次返回超过 2 万字符会截断并标记 `truncated`。`world_poll` 截断时 **`next_cursor` 保持原值**，让模型缩小 `limit` 重读，避免丢事件。
 - **错误**：一律 `{ok:false, code, error}`，不抛异常；提示词要求模型不得编造对象 ID 与游标，来源不可用时如实告知。
 - 在 harness 里以 `tool_call` / `tool_result` 事件展示，和其他工具一致。
 
-### 9.4 待办
+### 9.4 现状与待办
 
-| 项 | 方案 |
+| 项 | 方案 / 状态 |
 |---|---|
+| HTTP 接口与前端 UI | **已实现**：`/api/world/*`（`server/world/routes.ts`）、`/api/gaps/*`（`server/world/gapRoutes.ts`）以及设置页「外部世界」「缺口」面板（`WorldSettingsPanel.tsx`、`GapLedgerPanel.tsx`）；并在制造工作桌面（`server/desktops.ts`）支持直连调用。 |
 | DAG 节点使用世界工具 | `dagEngine.ts` 的节点工具白名单目前不含 world 工具，待有明确场景再加 |
 | 事件消费辅助 | 按 `event_id` 去重、先持久化再前移游标；供非对话场景（后台监听、告警）使用 |
-| 前端 | 世界列表与只读观测面板，来源不可用时明确显示状态 |
 | MOM-MCP 扩展对象类型 | 设备、库存、质量等对象类型由 MOM-MCP 服务端增补；AgentPod 侧无需改代码，跑一致性检查即可 |
+| 写契约与用户级授权 | Phase 2 实现（参见 [DESKTOP_ARCHITECTURE_PRINCIPLES.md](DESKTOP_ARCHITECTURE_PRINCIPLES.md)） |
 
 ## 10. 验收用例
 

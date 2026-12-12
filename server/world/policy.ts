@@ -56,8 +56,10 @@ const isFp = (v: any): v is SourceFingerprint =>
 /** 文件持久化的策略。文件损坏时不崩溃：按"没有任何收窄"处理会拓宽权限吗？不会——没有收窄就是世界原样，所以安全。 */
 export class FileWorldPolicy implements WorldPolicyView {
   private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {} };
+  private readonly file: string | null;
 
-  constructor(private readonly file: string | null) {
+  constructor(file: string | null) {
+    this.file = file;
     if (file && fs.existsSync(file)) {
       try {
         const raw = JSON.parse(fs.readFileSync(file, 'utf8'));

@@ -28,11 +28,15 @@ import {
 } from './wire.ts';
 
 export class McpWorldClient implements WorldBackend {
+  private readonly caller: McpToolCaller;
+
   /** 是否实现订阅在握手（describe）之后才知道；Registry 按能力档位拦截，这里恒提供方法 */
   readonly subscribe = async (req: SubscribeRequest): Promise<SubscribeResult> =>
     decodeSubscribe(await this.caller.callTool(T.subscribe, encodeSubscribe(req)));
 
-  constructor(private readonly caller: McpToolCaller) {}
+  constructor(caller: McpToolCaller) {
+    this.caller = caller;
+  }
 
   async capabilities(opts?: { ignoreCard?: boolean }): Promise<WorldCapabilities> {
     return decodeDescribe(await this.caller.callTool(T.describe, {}), opts);

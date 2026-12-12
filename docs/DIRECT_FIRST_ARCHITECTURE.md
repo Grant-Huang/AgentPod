@@ -17,9 +17,15 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 
 | 文件 | 职责 |
 | :-- | :-- |
+| `orchestrator.ts` | `handleUserMessage`：串联风险判定、路由、Direct 回复与后台 Task 创建 |
 | `router.ts` | `fastRoute` 规则路由、Direct 协议解析（`@@ROUTE`）、确认语模板 |
 | `direct.ts` | L1 Direct：单次调用、不加载工具、轻量上下文（最近 4 轮压缩历史 + Soul/Taste 稳定头） |
-| `runners.ts` | `NativeRunner`（复用现有 `runHarnessSession`）与 `PiRunner` 接口/占位实现 |
+| `runner.ts` | `AgentRunner` 统一抽象接口、执行事件与预算结构定义 |
+| `runners.ts` | `NativeRunner`（复用现有 `runHarnessSession`）实现与向 Pi 升级衔接 |
+| `piRunner.ts` | `PiRunner`：接入 `@earendil-works/pi-coding-agent` 实现 L3 自主执行 |
+| `confine.ts` | Pi 工具路径约束，阻断落在任务工作目录之外的文件读写与符号链接逃逸 |
+| `dockerSandbox.ts` | `DockerSandbox`：`AGENTPOD_PI_SANDBOX=docker` 时在一次性无网络容器内运行 bash/Python |
+| `workspaceArtifacts.ts` | 收集 Pi 工作目录产出并登记为受限下载产物 |
 | `tasks.ts` | `TaskManager`：Task/Run ID、并发与排队、预算、取消/重试/审批、幂等、审计、持久化与重启恢复、SSE 回放 |
 | `conversations.ts` | Conversation 状态（`receiving/responding/waiting/continuing`），与 Execution 状态独立 |
 | `guard.ts` | 写操作风险判定与 Action 校验（企业权限/审批系统的接入点） |
@@ -99,7 +105,7 @@ Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底�
 - Pi 路径已用真实 SDK + 假 OpenAI 兼容 SSE 服务验证（工具调用、预算、失败上报、越界拒绝、产物回收）；**未用真实 Gemini/外部模型验证**，Gemini 默认模型 ID 是否在 Pi 内置目录中未确认，找不到会如实报错。
 - 产物存于进程内存（有数量上限，重启即失效），与既有 Artifact 机制一致。
 - Native 现有工具均为只读/生成类，尚无真实写类业务工具；审批门是为后续写类工具预置的。
-- MCP 业务查询、日程/会议工具、真实 Python/Dev Sandbox（可参考 OpenSandbox）为后续工作；当前 Native 复用既有 SQL/搜索/文档/产物/DAG 工具。
+- World Protocol 只读业务查询（`server/world/`、`world_*` 工具与制造工作桌面 G-UI）及本地会议转写纪要流水线（`server/meeting/`）已落地；日程/会议外部系统连接器、真实 Python/Dev Sandbox（可参考 OpenSandbox）及 World Phase 2 写类执行通道为后续工作；当前 Native 复用既有 SQL/搜索/文档/产物/DAG/World/认知工具。
 - 任务事件内存中保留最近约 400 条（落盘同），超过后断线重连只能回放保留部分；Native 失败重试会在原消息后追加内容。
 - **页面加载时恢复订阅**：对消息上状态仍是 queued / running 的任务重新订阅任务流，状态与结果继续回流、终止按钮恢复可用。消息上记录了已收到的最后事件序号 `taskSeq`（与内容在同一次更新里落盘），按它续传，避免把已保存的内容再追加一遍；服务端已没有该任务（如服务重启后记录丢失）时，标记为失败并说明原因，不会一直停在“执行中”。旧版本保存的、没有 `taskSeq` 的消息只校正状态、只接收之后的新事件。排队中的待发消息只在内存里，刷新页面会丢。
 - Generative UI：`AgentOutputPart`（text/data/ui/action/task）已在 `TaskRecord.outputs` 中统一收集，现有 A2UI 渲染器仍按原事件渲染；Direct 暂未直接产出 UI Schema。

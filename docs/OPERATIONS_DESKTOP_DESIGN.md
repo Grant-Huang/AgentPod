@@ -4,7 +4,9 @@
 |---|---|
 | 对应需求规格 | `docs/OPERATIONS_DESKTOP_SPEC.md`（草案 v0.2） |
 | 文档范围 | Phase 1 完整工程设计 + Phase 2 写通道/审批预留接口契约 |
-| 关键模块 | `src/shared/desktopTypes.ts` · `server/desktops.ts` · `server/desktopRoutes.ts` · `server/desktopDesigner.ts` · `src/components/DesktopWorkspace.tsx` · `src/components/DesktopSolidifyModal.tsx` · `src/components/ChatHistorySidebar.tsx` |
+| 关键模块 | `src/shared/desktopTypes.ts` · `server/desktops.ts` · `server/desktopRoutes.ts` · `server/desktopDesigner.ts` · `src/components/DesktopWorkspace.tsx` · `src/components/DesktopDesignSessionView.tsx` · `src/components/DesktopSolidifyModal.tsx` · `src/components/DesktopArchiveModal.tsx` · `src/components/DesktopRemoveModal.tsx` · `src/components/ChatHistorySidebar.tsx` |
+
+> **演进说明**：设计原则、模式/反模式及三端 Token 权限约束见 [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md)。当前版本生命周期已由早期的“单桌面内部 `3 + ★` 多版本回退”简化升级为**“无状态多轮设计会话（`desktop_design`）+ 单激活运行版本 + 个人历史桌面归档库（`归档/捞回/彻底删除`）”**，以下部分章节保留早期设计背景。
 
 ---
 
@@ -15,16 +17,16 @@
 ```mermaid
 flowchart LR
     subgraph Client["前端 React 19 (src/)"]
-        SB["ChatHistorySidebar<br/>会话 | 工作桌面 切换<br/>桌面清单 + 桌面专属历史会话"]
-        Tabs["DesktopWorkspace<br/>顶部多标签栏 + 头部微工具栏<br/>(来源/as_of/刷新/版本3+★/重设计/会话)"]
+        SB["ChatHistorySidebar<br/>会话 | 工作桌面 切换<br/>桌面清单 + 归档库 + 专属会话"]
+        Tabs["DesktopWorkspace & DesignView<br/>多标签工作区(运行桌面 + 设计会话)<br/>(来源/as_of/刷新/重设计/专属会话)"]
         IFrame["Sandboxed IFrame<br/>sandbox='allow-scripts'<br/>window.AgentPodDesktop SDK"]
-        Chat["桌面内会话面板<br/>复用通用对话/G-UI 重设计<br/>共享 Memory/Soul/Taste & L1 知识"]
+        Chat["桌面专属会话抽屉<br/>业务分析 & 排障问答<br/>(不改写桌面源码)"]
     end
 
     subgraph Server["服务端 Express (server/)"]
         DR["desktopRoutes.ts<br/>/api/desktops/*<br/>(AuthGate 守卫之内)"]
-        DS["desktops.ts<br/>桌面元数据 & 3+★ 版本存储<br/>(.agentpod_desktops.json)"]
-        DD["desktopDesigner.ts<br/>G-UI 设计/重设计引擎<br/>读 World 卡片 + Taste + L1 Glossary"]
+        DS["desktops.ts<br/>桌面存储: 单激活版 + 个人归档库<br/>(.agentpod_desktops.json)"]
+        DD["desktopDesigner.ts<br/>G-UI 设计/预览/重设计引擎<br/>读 World 卡片 + Taste + L1 Glossary"]
         Proxy["受控调用门禁<br/>Manifest 白名单 + 开发/运行态隔离<br/>+ ReferenceLedger"]
         WR["WorldRegistry<br/>server/world/registry.ts<br/>MCP World / 仿真 MES & QMS"]
     end
@@ -83,14 +85,14 @@ export interface DesktopManifest {
 }
 ```
 
-### 2.2 不可变版本快照与 `3 + ★` 保留策略
+### 2.2 单激活版本 + 个人历史桌面归档库
 
 ```ts
 export interface DesktopVersion {
   id: string;
-  versionNumber: number;       // 严格递增 v1, v2, v3...
+  versionNumber: number;       // 递增版本号
   status: 'draft' | 'solidified';
-  starred: boolean;            // 加星锁存：永不自动清理
+  starred: boolean;
   title: string;
   summary: string;             // 本次设计/重设计变更摘要
   prompt: string;              // 触发该版本的用户指令
@@ -106,22 +108,27 @@ export interface OperationsDesktop {
   description: string;
   category: 'lean' | 'quality' | 'oee' | 'six_sigma' | 'mes_form' | 'custom';
   pinned?: boolean;
+  builtInSample?: boolean;
+  /** 是否已归档进入个人历史桌面库（日常工作区清单不可见，可随时捞回） */
+  archived?: boolean;
+  archivedAt?: string;
+  archiveReason?: 'manual' | 'replaced';
+  replacedByDesktopId?: string;
   /** 当前运行态激活的已固化版本 ID */
   activeVersionId: string | null;
-  /** 正在设计/重设计但尚未固化的草稿版本（与运行态严格隔离） */
+  /** 尚未固化的草稿版本（与运行态严格隔离） */
   draftVersion: DesktopVersion | null;
-  /** 历史已固化版本列表（按 3 + ★ 规则裁剪） */
+  /** 当前仅保留唯一激活固化版本（多轮尝试留在设计会话中） */
   versions: DesktopVersion[];
   createdAt: string;
   updatedAt: string;
 }
 ```
 
-#### `3 + ★` 自动裁剪规则（`pruneDesktopVersions`）
-每次新固化一个版本后，按如下确定性规则保留历史版本：
-1. **必留项**：`activeVersionId` 指向的当前激活版本 + 所有 `starred === true` 的加星锁存版本；
-2. **滚动配额（最近 3 个普通版本）**：在剩余 `starred === false` 的已固化版本中，按 `versionNumber` 降序保留前 **3** 个（若当前激活版本本身就是普通版本，它占这 3 个名额之一，保证非加星普通版本总量 ≤ 3）；
-3. **其余最旧的未加星版本自动清理**。回退操作只移动 `activeVersionId` 指针，不删除任何高版本，也不计入新版本。
+#### 归档与替换生命周期（替代原 `3 + ★` 栈）
+1. **设计期多轮试错留在设计会话（`mode: 'desktop_design'`）**：每一轮产出 `DesktopDesignRound` 无状态原型卡片，可基于任意已完成轮次分叉重生成，不污染运行态桌面。
+2. **工作桌面单激活态**：每次确认固化（`POST /api/desktops/solidify-round` 或 `POST /api/desktops/:id/solidify`）使目标桌面仅保留当前唯一激活版；
+3. **旧版本 / 移除桌面二选一**：替换已有桌面或从日常清单移除桌面时，用户显式选择**「归档」**（以独立只读快照形式进入个人历史桌面库，仅自己可见，可随时恢复到活跃清单）或**「彻底删除」**（立即清理释放）。
 
 ---
 
@@ -182,17 +189,17 @@ window.AgentPodDesktop = {
 ## 4. G-UI 设计、重设计与固化流水线（`server/desktopDesigner.ts`）
 
 ### 4.1 设计/重设计上下文组装
-当用户在工作桌面模式新建桌面或点击「重新设计」时，服务端聚合以下上下文送给强推理/轻量模型：
+当用户在 `desktop_design` 设计态会话新建或点选某桌面「重设计」时，服务端在无状态接口 `/api/desktops/design-preview` 聚合以下上下文送给所选模型（默认 `escalation`）：
 1. **真实 World 能力快照**：从 `getWorldRegistry()` 读取所有可用世界摘要与 `world_describe` 字段级明细（确保生成的 `AgentPodDesktop.invoke(...)` 操作 ID、参数名和返回字段名 100% 源自真实能力卡片，严禁臆造字段）。
    - 若工作区暂未配置 `.agentpod_worlds.json` 或没有已连接世界，模型需诚实告知用户并仅生成**明确标示「演示示例数据」的纯静态交互原型**（Manifest 为空或仅作结构示意），绝不伪造实时系统连线。
 2. **记忆与 Taste 约束**：注入 `cognition.ts` 中已确认的工厂 `Memory`、核心 `Soul` 原则及 `html_ui` / `charts` 维度 `TasteRule`（高对比浅色工作台、零失效外链、零占位死按钮、图表量纲对齐）。
-3. **L1 制造知识库摘要**：注入当前关联的术语词典（`glossary.ts` 已确认词条）及桌面会话中加载的 SOP/文档关键片段（`docParser.ts`）。
-4. **重设计增量上下文**：若是重设计，注入当前激活版本的 `html`、当前 `manifest` 及用户修改意见，要求增量演进而非丢失原有有效绑定。
+3. **L1 制造知识库摘要**：注入当前关联的术语词典（`glossary.ts` 已确认词条）及设计会话中挂载的 SOP/文档关键片段（`docParser.ts`）。
+4. **基线增量上下文**：若传入 `baseVersion`（设计会话的某历史轮次）或绑定 `existingDesktop`（重设计会话），注入其当前 `html`、`manifest` 及用户修改意见，要求增量演进而非丢失原有有效绑定。
 
 ### 4.2 结构化输出与健康验证
 模型返回严格 JSON（带容错解析与自动剥离代码块）：
 - `name` / `description` / `category` / `summary`
-- `manifest`（经过服务端 `sanitizeAndVerifyManifest` 与真实 WorldRegistry 能力核验，自动标记每个操作真实的 `read | write` 属性与存在性警告）
+- `manifest`（经过服务端 `verifyAndNormalizeManifest` 与真实 WorldRegistry 能力核验，自动标记每个操作真实的 `read | write` 属性与存在性警告）
 - `html`（完整单文件 HTML5，内置轻量样式 + SVG/Canvas 或内置微图表脚本，无外部 CDN 依赖，全部数据通过 `window.AgentPodDesktop.invoke(...)` 获取）
 
 ---
@@ -208,18 +215,17 @@ desktopId?: string;
 - **通用会话模式（左栏 `sessions`）**：只显示 `scope !== 'desktop'` 的会话，保持现有体验零变化。
 - **工作桌面模式（左栏 `desktop`）**：左栏上半区列出桌面清单，下半区列出**当前选中（或已打开）桌面的专属历史会话**（`scope === 'desktop' && desktopId === activeDesktopId`），完全符合「工作桌面相关的留在桌面里」。
 
-### 5.2 桌面内嵌会话的双重职责
-右侧工作区支持展开/收起「桌面内会话面板」：
-- **分析模式**：带着当前桌面的绑定世界、最近一次观测到的 `as_of` / 摘要上下文与 L1 词典，直接用现有 `/api/chat/stream`（Direct-first 三级执行 + World 工具）问答、做精益/6-Sigma 诊断；
-- **重设计模式**（或直接输入“修改页面/加筛选/加图表”并点「G-UI 重设计」）：调用 `POST /api/desktops/:id/redesign` 生成新的 `draftVersion`，即时在主画布进入**开发态预览**，用户可试跑检查后点「确认固化」覆盖激活（同时保留 `3 + ★` 历史以便秒级回退）。
+### 5.2 运行态桌面专属会话 vs 设计态会话（职责严格隔离）
+- **运行态桌面专属会话（右侧抽屉，`scope === 'desktop'`）**：带着当前桌面的名称、分类、版本状态与绑定操作上下文，走 `/api/chat/stream`（Direct-first 三级执行 + World 只读工具）做精益/6-Sigma 诊断与日常提问；**不直接改写桌面源码**。
+- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview` 进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run），满意后走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
 
 ### 5.3 跨桌面 Tab 联动与刷新
-- 右侧顶部多标签栏维护 `openDesktopTabs: Array<{ desktopId: string; params?: Record<string, string|number|boolean>; sourceDesktopId?: string; dirtyWorldIds?: string[] }>`。
+- 右侧顶部多标签栏支持同时承载运行态桌面 Tab 与设计会话 Tab（`getDesktopTabKey` 区分 `desktopId` 与 `design:<sessionId>`）。
 - 源桌面调用 `AgentPodDesktop.navigate(...)` 后：
   1. 宿主机校验 `params` 只含标量键值；
   2. 匹配目标桌面（`targetDesktopId` 优先，其次按 `intent` 与 `acceptsParams` 匹配；多个候选弹窗选择）；
   3. 激活或新建目标 Tab，向目标 `iframe` 发送 `{ type: 'agentpod:params_changed', params }`（避免重载整个 iframe）；
-  4. 在 Phase 2 写操作或模拟触发 `world_mutated` 时，标记相关 `worldId` 关联的其它打开 Tab，切回时自动向对应 `iframe` 发送 `{ type: 'agentpod:refresh' }`。
+  4. 在 Phase 2 写操作或触发 `world_mutated` 时，标记相关 `worldId` 关联的其它打开 Tab，切回时自动向对应 `iframe` 发送 `{ type: 'agentpod:refresh' }`。
 
 ---
 
@@ -227,35 +233,38 @@ desktopId?: string;
 
 | 方法与路径 | 说明 |
 |---|---|
-| `GET /api/desktops` | 列出所有工作桌面（含当前激活版本信息、是否有未固化草稿、关联世界可用状态） |
-| `GET /api/desktops/worlds` | 返回给桌面设计器与创建向导看的可用 World 能力摘要（只含标签、状态与操作元数据，不含连接凭据） |
-| `GET /api/desktops/:id` | 获取单个桌面详情（激活版 HTML/Manifest、草稿版本、`3+★` 历史版本列表） |
-| `POST /api/desktops/design` | 新建或由自然语言指令调用 G-UI 设计生成新桌面（直接生成 `draftVersion`；可选直接一键固化只读看板） |
-| `POST /api/desktops/:id/redesign` | 基于当前桌面版本与用户修改指令生成新的 `draftVersion`（进入开发态预览） |
+| `GET /api/desktops` | 列出所有活跃工作桌面摘要及个人历史库数量（`{ desktops, archivedCount }`） |
+| `GET /api/desktops/archived` | 列出个人历史桌面归档库条目 |
+| `GET /api/desktops/worlds` | 返回给设计器看的可用 World 能力摘要（只含标签、状态与操作元数据，不含连接凭据） |
+| `POST /api/desktops/starter` | 一键生成引导示例桌面（优先直连真实 World，无 World 时生成示例联动双桌面） |
+| `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断） |
+| `POST /api/desktops/preview-invoke` | **设计原型预览调用**：强制服务端重校验 Manifest 并锁死 `mode: 'preview'`（写操作必走 Dry-run） |
+| `POST /api/desktops/solidify-round` | 将设计会话某一轮原型正式固化上线（新建桌面或替换已有目标桌面，旧桌面可选 `archive \| delete`） |
+| `POST /api/desktops/design` | 直接创建草稿桌面接口（只读看板可选 `autoSolidify`） |
+| `GET /api/desktops/:id` | 获取单个桌面完整详情（激活版 HTML/Manifest、草稿及权限 Diff） |
+| `POST /api/desktops/:id/redesign` | 基于指定桌面直接生成重设计草稿（进入开发态预览） |
 | `PUT /api/desktops/:id/draft` | 更新草稿元数据或手工微调草稿代码（仅作用于 `draftVersion`） |
-| `POST /api/desktops/:id/solidify` | 确认固化当前 `draftVersion` 为正式 `vN` 并设为激活版本，按 `3 + ★` 规则裁剪旧版本 |
 | `DELETE /api/desktops/:id/draft` | 放弃未固化的重设计草稿，回到当前激活运行态 |
-| `POST /api/desktops/:id/versions/:versionId/rollback` | 0 秒回退激活指针到指定历史版本（不删除高版本） |
-| `PATCH /api/desktops/:id/versions/:versionId/star` | 切换历史版本「加星（★）锁存」状态 |
-| `PATCH /api/desktops/:id` | 重命名、置顶、修改关联 DAG/Skill 或联动声明 |
-| `DELETE /api/desktops/:id` | 删除桌面 |
+| `POST /api/desktops/:id/solidify` | 确认固化当前 `draftVersion` 为激活版本（替换原版时按 `previousBehavior` 归档或删除） |
+| `POST /api/desktops/:id/archive` | 将桌面归档至个人历史桌面库 |
+| `POST /api/desktops/:id/restore` | 从个人历史桌面库捞回恢复至活跃清单 |
+| `PATCH /api/desktops/:id` | 重命名、置顶、修改描述或分类 |
+| `DELETE /api/desktops/:id` | 彻底删除桌面（含从历史库永久清除） |
 | `POST /api/desktops/:id/invoke` | 固化/预览桌面运行期桥接调用（校验身份 + Manifest 白名单 + 开发/运行态 + WorldRegistry） |
 
 ---
 
-## 7. Phase 1 工程拆解与验收标准
+## 7. Phase 1 工程现状与验收覆盖
 
-1. **共享类型与版本状态机**（`src/shared/desktopTypes.ts`）：完成 Manifest、Version、Bridge 协议类型与纯函数版 `3 + ★` 版本裁剪、权限 Diff 计算、联动目标匹配、参数校验逻辑。
+1. **共享类型与纯函数逻辑**（`src/shared/desktopTypes.ts`）：已完成 Manifest、DesignRound、TabKey、Bridge 协议类型与权限 Diff 计算、联动目标匹配、参数校验逻辑。
 2. **服务端存储与门禁引擎**（`server/desktops.ts`, `server/desktopRoutes.ts`, `server/desktopDesigner.ts`, `server.ts`）：
-   - 实现 `.agentpod_desktops.json` 原子落盘（含启动内置示例模板或空白即用支持，及默认预置 1 个可直接体验的「制造运营总览」示例桌面仅在无外部世界时作引导，或按真实 World 实时连接）；
-   - 实现 `invokeDesktopOperation` 三重门禁与每桌面运行态 `ReferenceLedger`；
-   - 实现 G-UI 设计/重设计流水线与权限审查 Diff 生成。
-3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopCreateModal.tsx`）：
-   - 实现多标签页栏、来源/`as_of` 工具栏、开发态 Dry-run 参数预览横幅、固化审查弹窗、`3 + ★` 版本抽屉/下拉菜单、桌面内嵌分析与重设计会话面板。
+   - 已实现 `.agentpod_desktops.json` 原子落盘（单激活版 + 个人归档库 + 引导示例）；
+   - 已实现 `invokeDesktopOperation` / `invokeManifestOperation` 三重门禁与每桌面运行态 `ReferenceLedger`；
+   - 已实现 G-UI 无状态设计/重设计流水线与 Manifest Diff 校验。
+3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignSetup.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：
+   - 已实现多类型多标签页栏、来源/`as_of` 工具栏、开发态 Dry-run 参数预览横幅、固化审查弹窗、个人历史归档库、设计会话分叉预览与桌面专属分析会话抽屉。
 4. **左栏与主应用集成**（`src/components/ChatHistorySidebar.tsx`, `src/App.tsx`, `src/shared/types.ts`）：
-   - 点亮左栏顶部「工作桌面」模式，展示桌面列表与桌面专属历史会话；
-   - 右侧在「工作桌面模式」与「通用会话模式」间无缝切换，彼此状态独立持久化。
-5. **测试验证**：
-   - 单元测试覆盖 `3 + ★` 版本保留与回退、Manifest 白名单越权拦截、开发态写操作 Dry-run 锁死、权限 Diff 计算与跨桌面联动匹配；
-   - HTTP 集成测试覆盖 `/api/desktops/*` 全生命周期与真实 `WorldRegistry`（内存模拟/MCP 协议测试桩）调用链；
-   - 全量 `tsc --noEmit`、`npm run build` 及既有测试回归通过。
+   - 已上线左栏顶部「会话 | 工作桌面」切换，支持桌面清单、归档库入口与桌面专属历史会话；
+   - 设计会话（`mode: 'desktop_design'`）支持持久化、分叉继续设计与固化上线。
+5. **自动化测试覆盖**（`tests/desktops.test.ts`）：
+   - 已覆盖单激活版本固化与替换归档/删除、个人历史库恢复、Manifest 白名单越权拦截、开发态与原型预览写操作 Dry-run 锁死、权限 Diff 计算、跨桌面联动匹配及端到端假 World 服务集成验证。

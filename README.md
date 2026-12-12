@@ -2,7 +2,14 @@
 
 > **Direct-first 三级执行 · 双层模型网关 · 多表 Excel→SQLite 沙盒 · A2UI 声明式图表 · 多格式文档精读 · A/B 模型对比 · 可执行 DAG 状态机 · 防重治理**
 
-AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业知识工作者的全栈智能体工作桌面。系统围绕**“轻量小模型承担 80% 常规调度与执行，强推理大模型承担关键核验、熔断兜底与统稿收口”**的架构理念构建，集成了数据问答、多格式文档精读、Tavily 实时联网搜索、可下载文件工坊、A/B 模型盲测对比以及可持久化编辑的 Skills / Tools / DAG 工作流引擎。
+AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造运营/专业知识工作者的全栈智能体工作桌面。系统围绕**“轻量小模型承担 80% 常规调度与执行，强推理大模型承担关键核验、熔断兜底与统稿收口”**与**“确定性业务底座 + 生成式工作桌面（G-UI）”**的架构理念构建，集成了制造运营工作桌面、World Protocol 外部系统接入、数据问答、多格式文档精读、Tavily 实时联网搜索、可下载文件工坊、A/B 模型盲测对比以及可持久化编辑的 Skills / Tools / DAG 工作流引擎。
+
+> **AI / 新接手开发者第一时间必读（Onboarding Reading Order）**：如果由另一个 AI 代理或工程师接手阅读与继续开发本仓库，请按以下顺序快速建立全局认知，避免踩进安全边界或旧假设的坑：
+> 1. **全局入口与目录**（本文档 `README.md`）：先看下方的「核心特性」「项目目录」「快速开始与校验命令」。
+> 2. **工作桌面（G-UI）原则、模式与反模式**（**强烈建议优先必读**）：[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md) —— 明确设计态 vs 运行态隔离、为何不依赖纯 AI 围栏、员工自建桌面安全边界、三端 Token 与用户态业务子集约束。
+> 3. **运行架构与安全底线**：[`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)（Direct/Native/Pi 三级执行与审批状态）与 [`docs/AUTH.md`](docs/AUTH.md)（单用户认证与非回环地址拒绝启动规则）。
+> 4. **制造桌面与 World 外部系统协议**：[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md) · [`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md) · [`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md) · [`docs/WORLD_CARD_V1_2.md`](docs/WORLD_CARD_V1_2.md)。
+> 5. **总体认知演化蓝图**：[`docs/DESIGN_ARCHITECTURE.md`](docs/DESIGN_ARCHITECTURE.md)（含 Memory · Soul · Taste 与防重策略）。
 
 ---
 
@@ -41,13 +48,13 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
   - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，支持弹窗实时预览。
   - **Word (`.docx`)** & **PowerPoint (`.pptx`)**：基于 `docx` 与 `pptxgenjs` 编译生成结构化标准办公文档。
 
-### 6. A/B 模型对比会话 (`src/components/CompareConfigModal.tsx`)
-- 点击侧边栏「**新建对比会话**」，即可在同一输入上下文与工具链中并排对比 **组合 A（系统默认配置）** 与 **组合 B（自定义轻量/强模型配对）**。
-- Thinking 策略直接复用系统规范，输出区支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本。
-- **评测模型分析**（`server/judge.ts`、`src/components/AbJudgeModal.tsx`）：对比结果下方点「评测」，在弹窗里从模型网关列表选一个评测模型（与 A/B 任一方相同时会二次确认），对两侧**最终输出 + 过程日志**做核实与打分。
+### 6. A/B 模型对照实验与评测 (`src/components/compare/`, `src/components/AbJudgeModal.tsx`)
+- 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：支持从模型、思考强度、技能指令、DAG、系统提示词、完整组合或会议视角中选择对比维度，为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
+- Thinking 策略直接复用系统规范，输出区通过 `ExperimentCard.tsx` 支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本，并可通过 `AdoptedBanner.tsx` 记录采纳结果。
+- **评测模型分析**（`server/judge.ts`、`src/components/AbJudgeModal.tsx`、`src/components/JudgeReportView.tsx`）：对比结果下方点「评测」，在弹窗里从模型网关列表选一个评测模型（与 A/B 任一方相同时会二次确认），对两侧**最终输出 + 过程日志**做核实与打分。
   - **核实幻觉**：先做不依赖模型的机检（输出里的具体数字能否在 SQL/检索来源里找到出处；已载入数据却没取数就报数字会被标红），再由评测模型逐条核实关键断言（有证据 / 无出处 / 与日志相悖 / 无法核实）。
   - **结构化指标**（`src/shared/judge.ts`，权重合计 100）：事实与数据可信度 35、过程证据支撑 25（两项合计 60）、完整度与洞察深度 15、任务契合度 10、结构与可读性 8、过程效率 7。总分与胜负由服务端按权重重算；无证据作答的一侧不会被判单独胜出。机检按“完整数字”核对输出中的数字是否出现在过程日志里（不会把 25 误认为出现在 2025 中）。**评测只针对被点击的那一轮**，不会把前几轮的输出与日志当作证据。
-  - **对照开关**：新建/修改对比会话时，可让组合 B「不注入技能指令」（路由与工具集不变，只去掉技能的指令文本）和/或「不走 DAG 状态机」。想单独验证技能或 DAG 的作用时，把 B 的模型配成与 A 相同、只开开关即可。评测材料会带上两侧命中的技能，并自动写出"两侧差异"；若模型也不同，会标明差异不止一个、结论不可归因。
+  - **对照开关**：支持针对组合 B 设置「不注入技能指令」（路由与工具集不变，只去掉技能的指令文本）和/或「不走 DAG 状态机」。想单独验证技能或 DAG 的作用时，将单变量切到「技能 / DAG」并保持两侧模型相同即可。评测材料会带上两侧命中的技能，并自动写出"两侧差异"；若模型也不同，会标明差异不止一个、结论不可归因。
   - **换位复评**（默认开，可在弹窗关闭）：把 A/B 顺序对调再评一次，排除评测模型的位置偏好。两次一致则保持结论；一次判胜负一次判平局，置信度最高给「中」；两次结论相反则判平局并提示换评测模型。分项取两次平均；评语、断言核实只采用第一次。代价是评测调用和 Token 约翻倍。
   - 评测时两侧身份匿名，不含模型名。核实只对照过程日志里的内部证据，不联网查证外部事实。报告独立于 Taste，只有你点「填入偏好」才会预填下方的偏好选择。
 
@@ -89,7 +96,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 - **可核查输出**：正文每个结论标 `〔F3〕` 指向事实簇；渲染后代码检查编号，不存在的会在文末标出；附录"证据索引"列出被引用簇的原文引文，带 ✓（已核对）/ ✗（未核对）。
 - **诚实边界**：情绪只作"文本线索"（重复提及、主动举例、耗时抱怨），不声称识别语气；没有说话人时负责人全部"待认领"；转写超过 8 万字被上传阶段截断时，在纪要顶部提示尾部缺失；单片抽取失败会列出片段编号，不让整份作废。
 - **词典回写**：纪要里的存疑词/新术语（ASR 谐音、新系统/术语）会写入词典「待确认区」（只增不改；已知词与别名跳过；带出处会议与原话）。待确认条目**不参与标注**，所以模型认错词也不会污染下一次任务。
-- **尚未做**（后续阶段）：脚本/并发节点等通用 DAG 引擎能力（M3）。
+- **演进状态**：通用 DAG 脚本与并发 map 节点能力已于下述 **M3** 落地；会议纪要流水线仍保留 `server/meeting/pipeline.ts` 专用实现。
 
 ### 12. 会议词典管理界面 · M2 (`设置 → 会议词典`)
 - **两个区**：「待确认」与「已确认」，按词表（全局 / 每个客户一份）切换，支持搜索与按类别筛选。
@@ -106,6 +113,17 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与专业�
 - **配置校验**：脚本未注册、`map` 没有指向它依赖的脚本节点等，保存时直接报错（`PUT /api/dags/:id` 返回 400 与原因），不会静默改写成别的角色。LLM 自动编译 DAG 的提示词暂未开放这两种节点。
 - **内置示例：长文档分段精读**（`dag-long-doc-digest`）：脚本切段 → 并发摘要 → 强模型汇总。对话路径只看文档的"按需片段"，这个 DAG 才覆盖全文（上传上限 8 万字）。**仅在**文档总字数超过 1.2 万字、且提问明确要"全文/整份/通读/精读/逐段"类总结时自动触发（"总结这份文档"这类泛泛说法不触发，避免每次长文档问答都多出十几次模型调用）。
 - **未迁移**：会议纪要 DAG 仍由 `meeting/pipeline.ts` 专用流水线执行（它的归并、校验、渲染是专用逻辑，已有完整测试），没有改写成通用节点。
+
+### 14. 制造运营工作桌面（G-UI）与 World Protocol 接入 (`server/desktops.ts`, `server/desktopDesigner.ts`, `server/world/`)
+- **G-UI 设计态会话（`mode: 'desktop_design'`）**：支持基于真实 `WorldCard`、L1 术语表、参考文档与审美 Taste 多轮对话生成并实时预览单文件交互式 HTML5 桌面；每轮产出的候选原型可任意分叉修改，写操作在预览期强制服务端 **Dry-run 拦截**。
+- **单激活版本 + 个人历史桌面库**：审查 `DesktopManifest` 权限 diff 后「确认固化」上线；替换或移除旧桌面时可选择**归档进个人历史桌面库**（日常不可见、可随时捞回）或**彻底删除释放**。
+- **确定性运行态与专属桌面会话（`scope: 'desktop'`）**：运行态桌面画布渲染于 `<iframe sandbox="allow-scripts">`（无 `allow-same-origin`），通过 `window.AgentPodDesktop` 桥接 SDK 经服务端三重门禁直连 World/MCP 接口，并支持跨桌面带参跳转联动；右侧桌面专属会话用于业务分析归因，与界面修改严格隔离。
+- **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员 `WorldPolicy` 策略收窄、每会话 `ReferenceLedger` 约束，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。
+
+### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
+- **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或会话抽取（`POST /api/cognition/memories/extract`）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。
+- **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与认知」人工批准后生效。
+- **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，支持从 A/B 对比偏好自动提炼规则，并注入 DAG 终审节点与 G-UI 桌面设计器质检闭环。
 
 ## 系统架构概览
 
@@ -141,7 +159,7 @@ flowchart TB
 ## 快速开始
 
 ### 环境要求
-- Node.js `>= 20`（启用 Pi Agent 需 `>= 22.19`；未满足时自动降级为 Native）
+- Node.js 推荐 `>= 22.19`（`npm start` 直接以 `node server.ts` 运行且 Pi SDK 需要 `>= 22.19`；仅开发模式 `npm run dev` 最低需要 `>= 20`，Pi 未满足时自动降级为 Native）
 - npm / bun
 
 ### 安装与启动
@@ -214,35 +232,75 @@ npm run start    # 生产模式运行 server.ts
 ├── server.ts                  # Express 入口、SSE 流式接口、CRUD API 与 Vite 中间件挂载
 ├── server/
 │   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
+│   ├── thinking.ts            # 模型 Thinking 能力声明匹配、降级与推理内容回传规则
+│   ├── auth.ts                # 单用户登录门与监听主机安全检查
+│   ├── cognition.ts           # Memory / Soul / Taste 认知持久化、碰撞裁决与对比提炼
+│   ├── judge.ts               # A/B 对比评测模型与数字/证据机检打分
+│   ├── compareGuard.ts        # A/B 对比会话只读写入拦截护栏
+│   ├── concurrency.ts         # 有限并发执行辅助
+│   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁桥接调用
+│   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整
+│   ├── desktopRoutes.ts       # /api/desktops/* 设计预览、固化、归档与运行期调用路由
+│   ├── world/                 # World Protocol 客户端、Registry、策略收窄、Query 护栏与 GapLedger
 │   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等
+│   ├── meeting/               # 会议转写 M0 预处理、客户隔离词典、M1 抽取/归并/多视角渲染流水线
 │   ├── harness.ts             # 意图路由、多轮 Tool Loop、失败熔断升级、DAG/Skill 编排入口
 │   ├── dagEngine.ts           # DAG 状态机引擎、BudgetTracker 预算重算、LLM 编译与防重持久化
+│   ├── dagScripts.ts          # M3 确定性 DAG 脚本节点注册白名单
 │   ├── governance.ts          # 工作区防重策略、名称规范化、触发词碰撞检测算法
 │   ├── skills.ts              # 内置/自定义 Skills 与 Tools 管理、skills.sh 导入与试跑测试
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
 │   └── artifacts.ts           # MD / 交互式 HTML / DOCX / PPTX 生成与内存下载缓存
-├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关，含假 OpenAI 兼容服务）
+├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/types.ts        # 前后端共享 TypeScript 类型定义与默认网关配置
-│   ├── App.tsx                # 主工作区、单/对比会话调度、SSE 事件解析与流式状态机
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / desktopTypes / experiment / judge / advice / meeting / metrics 等）
+│   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
+│   ├── App.tsx                # 主工作区、单/对比/设计会话调度、SSE 事件解析与流式状态机
 │   └── components/
-│       ├── A2UISurfaceRenderer.tsx  # 12 列 Bento 网格与 10 种 Recharts 图表渲染
-│       ├── ArtifactCard.tsx         # 产物卡片与 HTML/MD 模态预览
-│       ├── CompareConfigModal.tsx   # A/B 对比会话模型 B 配置弹窗
-│       ├── AbJudgeModal.tsx         # A/B 评测模型弹窗（选评测模型 + 结构化报告）
-│       ├── ContextDrawer.tsx        # 数据表 Schema 备注、文档正文编辑与会话上下文配置
-│       ├── UnifiedSettingsModal.tsx # 统一设置中心（网关/密钥/DAG/技能/工具）
-│       ├── ChatHistorySidebar.tsx   # 会话列表、置顶/归档与 Token 统计
-│       └── MermaidBlock.tsx         # Mermaid 图表实时渲染
+│       ├── compare/           # A/B 实验对照（ExperimentSetup / ExperimentCard / AdoptedBanner）
+│       ├── AbJudgeModal.tsx   # A/B 评测模型弹窗
+│       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
+│       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布、专属会话与固化入口
+│       ├── DesktopDesignSessionView.tsx # G-UI 多轮设计会话视图与原型卡片分支交互
+│       ├── DesktopDesignSetup.tsx       # G-UI 设计会话配置区
+│       ├── DesktopDesignRoundCard.tsx   # G-UI 单轮原型与 Manifest Diff 预览卡片
+│       ├── DesktopSolidifyModal.tsx     # 确认固化与权限 Diff 审查弹窗
+│       ├── DesktopArchiveModal.tsx      # 个人历史桌面归档库（查看/捞回/删除）
+│       ├── DesktopRemoveModal.tsx       # 桌面移除二选一弹窗（归档 / 彻底删除）
+│       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 10 种 Recharts 图表渲染
+│       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD 模态预览
+│       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
+│       ├── UnifiedSettingsModal.tsx     # 统一设置中心（网关/密钥/DAG/认知/词典/技能/工具/世界/全局）
+│       ├── CognitionSettingsPanel.tsx   # Memory / Soul 提案 / Taste 规范管理面板
+│       ├── GlossaryPanel.tsx            # 会议转写词典与客户词表管理面板
+│       ├── WorldSettingsPanel.tsx       # 外部世界状态、测试连接、策略收窄与模型视图面板
+│       ├── GapLedgerPanel.tsx           # 外部世界数据缺口账本与导出面板
+│       ├── ChatHistorySidebar.tsx       # 会话与工作桌面双模导航、置顶/归档与 Token 统计
+│       ├── UserProfileModal.tsx         # 个人空间与登录/同步状态弹窗
+│       └── MermaidBlock.tsx             # Mermaid 图表实时渲染
 └── docs/
-    ├── DIRECT_FIRST_ARCHITECTURE.md # Direct-first 三级执行架构实现说明
-    └── DESIGN_ARCHITECTURE.md # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 蓝图）
+    ├── DESKTOP_ARCHITECTURE_PRINCIPLES.md # 工作桌面设计原则、架构模式、反模式与权限边界（必读）
+    ├── OPERATIONS_DESKTOP_SPEC.md         # 制造运营工作桌面顶层需求规格说明书
+    ├── OPERATIONS_DESKTOP_DESIGN.md       # 制造运营工作桌面技术设计与 Phase 1/2 契约
+    ├── WORLD_PROTOCOL.md                  # World Protocol v1 客户端/世界服务规范性契约
+    ├── WORLD_ADAPTER.md                   # 外部系统接入层设计（stdio / Streamable HTTP）
+    ├── WORLD_CARD_V1_1.md                 # 世界能力卡片 v1.1（描述扩展）
+    ├── WORLD_CARD_V1_2.md                 # 世界能力卡片 v1.2（命名查询 query）
+    ├── WORLD_GAP_LEDGER.md                # 外部世界数据缺口账本（Gap Ledger）
+    ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
+    ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
+    └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
 
-### 运行时本地持久化文件（已加入 `.gitignore`，不入库）
+### 运行时本地持久化文件（运行时数据，多数已加入 `.gitignore`）
+- `.agentpod_desktops.json`：工作桌面与个人历史归档库持久化数据
+- `.agentpod_worlds.json` / `.agentpod_world_policy.json` / `.agentpod_gaps.json`：World 清单、策略收窄与数据缺口记录
+- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据（当前未在 `.gitignore` 中，请勿手动提交）
+- `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）
 - `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥
-- `.agentpod_workspace_prefs.json`：工作区防重策略等全局偏好（默认 `conflictPolicy: "replace"`）
+- `.agentpod_auth.json`：未显式配置 `AGENTPOD_SESSION_SECRET` 时自动生成的会话签名密钥（权限 0600）
+- `.agentpod_workspace_prefs.json`：工作区防重策略与会议默认视角等全局偏好（默认 `conflictPolicy: "replace"`）
 - `.agentpod_dags.json`：自定义 DAG 与对内置 DAG 的覆盖/启用状态
 - `.sheetflow_custom_skills.json`：自定义技能、`skills.sh` 导入技能与内置技能启用/覆盖状态
 - `.agentpod_custom_tools.json`：内置工具的启用状态、名称/描述/测试提示覆盖层
@@ -253,18 +311,31 @@ npm run start    # 生产模式运行 server.ts
 
 ## 核心 API 速览
 
-- **对话与会话**：`POST /api/chat/stream`（SSE 流式执行）、`POST /api/session/summarize-title`
-- **数据与文档**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`
-- **产物下载**：`GET /api/artifacts/:id/download`
-- **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`；`POST /api/chat/stream` 新增可选字段 `conversationId` / `messageId`（幂等）/ `detach`
-- **模型网关与密钥**：`GET /api/gateway/providers`、`POST /api/gateway/keys`
-- **工作流 DAG 与防重治理**：`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`
-- **技能与工具中心**：`GET /api/skills`、`POST /api/skills/install`、`POST /api/skills/import-sh`、`POST /api/skills/create-and-test`、`PUT/PATCH/DELETE /api/skills/:id`、`POST /api/skills/dedupe`、`GET /api/tools`、`PUT/PATCH/DELETE /api/tools/:id`
+- **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
+- **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
+- **制造工作桌面（G-UI）**：`GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
+- **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
+- **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
+- **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`
+- **认知与会议词典**：`GET /api/cognition`、`POST/PATCH/DELETE /api/cognition/memories*`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST/PATCH/DELETE /api/cognition/taste*`、`POST /api/meeting/preprocess`、`GET/POST/PATCH/DELETE /api/meeting/glossary/*`
+- **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET/POST/PUT/PATCH/DELETE /api/skills*`、`GET/PUT/PATCH/DELETE /api/tools*`
 
 ---
 
-## 延伸阅读
+## 延伸阅读与架构文档索引
 
-- **Direct-first 执行架构实现说明**：[`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)
-- **完整设计思路与架构文档**：[`docs/DESIGN_ARCHITECTURE.md`](docs/DESIGN_ARCHITECTURE.md)
-  - 含 Direct-first 三级执行架构章节；深入阐述双层模型与 Token 成本优化决策、上下文分片治理、DAG + BudgetTracker 状态机设计、防重算法实现细节，以及下一阶段的 **Memory · Soul · Taste** 认知体系演化蓝图。
+### 1. 制造工作桌面（G-UI）与安全边界
+- **[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md)**（**核心必读**）：设计原则、推荐模式（Patterns）、严禁反模式（Anti-Patterns）、设计态 vs 运行态会话对比、员工自建桌面风险控制，以及三端 Token 映射与用户态业务子集引导方案。
+- **[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md)**：制造运营工作桌面的顶层业务场景与需求规格说明书。
+- **[`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md)**：G-UI 工作桌面端到端技术设计、沙箱 SDK 协议、服务端三重门禁及 Phase 2 预留契约。
+
+### 2. World Protocol 与外部系统接入（MES / QMS / ERP）
+- **[`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md)**：AgentPod 与外部世界服务之间的 MCP 规范性协议契约。
+- **[`docs/WORLD_ADAPTER.md`](docs/WORLD_ADAPTER.md)**：外部系统接入层设计（stdio / Streamable HTTP 传输、策略收窄与一致性检查）。
+- **[`docs/WORLD_CARD_V1_1.md`](docs/WORLD_CARD_V1_1.md)** & **[`docs/WORLD_CARD_V1_2.md`](docs/WORLD_CARD_V1_2.md)**：世界能力卡片结构、`world.describe` 与命名查询 `world.query` 规范。
+- **[`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md)**：外部数据源或接口缺失时的缺口账本设计。
+
+### 3. 执行引擎、总体演化与访问安全
+- **[`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)**：Direct-first 三级执行架构（Direct / Native / Pi）、任务持久化和写入审批设计。
+- **[`docs/DESIGN_ARCHITECTURE.md`](docs/DESIGN_ARCHITECTURE.md)**：系统总体设计思路、双层模型路由、上下文分片治理、DAG 状态机、防重算法及 **Memory · Soul · Taste** 演化蓝图。
+- **[`docs/AUTH.md`](docs/AUTH.md)**：单用户登录门、密码哈希生成及非回环监听强制鉴权规则。

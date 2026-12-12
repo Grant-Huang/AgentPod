@@ -1,10 +1,10 @@
 import fs from 'fs';
 import path from 'path';
 import {
-  Content,
-  FunctionDeclaration,
+  type Content,
+  type FunctionDeclaration,
   GoogleGenAI,
-  Part,
+  type Part,
   ThinkingLevel,
   Type,
 } from '@google/genai';

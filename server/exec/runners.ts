@@ -46,8 +46,11 @@ export function shouldUpgradeToPi(ev: StreamEvent): string | null {
 
 export class NativeRunner implements AgentRunner {
   readonly tier = 'native' as const;
+  private readonly pi: () => AgentRunner;
 
-  constructor(private readonly pi: () => AgentRunner = getPiRunner) {}
+  constructor(pi: () => AgentRunner = getPiRunner) {
+    this.pi = pi;
+  }
 
   isAvailable(): boolean {
     return true;

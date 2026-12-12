@@ -4,7 +4,7 @@
  */
 import type { GatewaySettings, StreamEvent, TableProfile, TokenUsage, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { buildCognitivePromptBlocks } from '../cognition.ts';
-import { GatewayTurnMessage, invokeGatewayModel } from '../gateway.ts';
+import { type GatewayTurnMessage, invokeGatewayModel } from '../gateway.ts';
 import { DIRECT_SYSTEM_PROMPT, parseDirectProtocol } from './router.ts';
 import type { DirectProtocolResult } from './router.ts';
 
