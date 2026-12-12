@@ -40,6 +40,8 @@ const OP_KINDS = ['observe', 'subscribe', 'write'];
 const QUERY_PARAM_TYPES = ['string', 'integer', 'number', 'boolean'];
 /** 参数名：标识符形状，不含空白和路径字符 */
 const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/** 会碰到对象原型的名字：不允许当参数名（客户端把参数装进普通对象） */
+const RESERVED_PARAM_NAMES = ['__proto__', 'constructor', 'prototype'];
 /** 协议自己的工具名前缀：query 操作声明的 tool 不能占用它（否则会和标准工具混淆） */
 const PROTOCOL_TOOL_PREFIX = 'world.';
 const OP_STATUS = ['enabled', 'not_connected', 'source_unavailable'];
@@ -155,7 +157,7 @@ function queryProblem(o: CardOperation): string | null {
   if (o.parameters.length > CARD_LIMITS.parametersPerOperation) return '参数过多';
   const seen = new Set<string>();
   for (const p of o.parameters as unknown[]) {
-    if (!isObj(p) || typeof p.name !== 'string' || !PARAM_NAME_RE.test(p.name)) return '参数名不合法';
+    if (!isObj(p) || typeof p.name !== 'string' || !PARAM_NAME_RE.test(p.name) || RESERVED_PARAM_NAMES.includes(p.name)) return '参数名不合法';
     if (seen.has(p.name)) return '参数名重复';
     seen.add(p.name);
     if (!QUERY_PARAM_TYPES.includes(p.type as string)) return '参数类型不支持';
