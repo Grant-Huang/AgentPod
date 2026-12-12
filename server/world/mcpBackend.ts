@@ -11,6 +11,7 @@
  */
 import type { WorldBackend } from './backend.ts';
 import { WorldError } from './errors.ts';
+import type { ToolInfo } from './mcpCommon.ts';
 import type {
   ObserveRequest,
   ObserveResult,
@@ -24,6 +25,8 @@ export interface McpToolCaller {
   callTool(name: string, args: Record<string, unknown>): Promise<unknown>;
   /** 列出对方暴露的工具名（用于协议一致性检查）；不支持的传输可不实现 */
   listTools?(): Promise<string[]>;
+  /** 同上，但带 readOnlyHint 注解（一致性检查 C19 用）；不支持的传输可不实现 */
+  listToolInfos?(): Promise<ToolInfo[]>;
   close(): Promise<void>;
 }
 

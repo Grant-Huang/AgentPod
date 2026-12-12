@@ -217,7 +217,8 @@ export class WorldRegistry {
   async visibleOperations(worldId: string): Promise<{ caps: WorldCapabilities; operations: CardOperation[] }> {
     const caps = await this.capabilities(worldId);
     const off = this.policy?.disabledOps(worldId);
-    return { caps, operations: operationsOf(caps).filter((o) => !off?.has(o.id)) };
+    // query 操作还没有对模型的调用入口（world_query 工具在后续步骤），列给模型只会让它去调用一个调不通的东西
+    return { caps, operations: operationsOf(caps).filter((o) => o.kind !== 'query' && !off?.has(o.id)) };
   }
 
   /** 世界的能力卡片：v1.1 详细卡片，没有时返回 undefined（调用方用 deriveBasicOperations 兜底）。 */

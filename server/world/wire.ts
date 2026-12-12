@@ -8,8 +8,8 @@
  *  - 服务端回包的 `message` 一律不转发（可能含凭据或内部细节），只用错误码。
  */
 import { WorldError, type WorldErrorCode } from './errors.ts';
-import type { ObserveRequest, ObserveResult, SubscribeRequest, SubscribeResult, WorldCapabilities } from './types.ts';
-import { parseCapabilities, parseObserveResult, parseSubscribeResult } from './validate.ts';
+import type { ObserveRequest, ObserveResult, QueryRequest, QueryResult, SubscribeRequest, SubscribeResult, WorldCapabilities } from './types.ts';
+import { parseCapabilities, parseObserveResult, parseQueryResult, parseSubscribeResult } from './validate.ts';
 
 /** 本客户端支持的协议版本。服务端回包的 protocol_version 不在其中 → 拒收。 */
 export const SUPPORTED_PROTOCOL_VERSIONS: readonly number[] = [1];
@@ -19,6 +19,8 @@ export const WORLD_PROTOCOL_TOOLS = {
   describe: 'world.describe',
   observe: 'world.observe',
   subscribe: 'world.subscribe',
+  /** v1.2：命名的只读查询（只有卡片里声明了 query 操作的世界才有） */
+  query: 'world.query',
   propose: 'world.propose',
   execute: 'world.execute',
   confirm: 'world.confirm',
@@ -37,6 +39,7 @@ const ERROR_CODES: readonly WorldErrorCode[] = [
   'CURSOR_EXPIRED',
   'WORLD_UNAVAILABLE',
   'INVALID_SOURCE_RESPONSE',
+  'NOT_VISIBLE',
   'APPROVAL_INVALID',
   'PRECONDITION_FAILED',
   'IDEMPOTENCY_CONFLICT',
@@ -77,15 +80,16 @@ const arr = <T,>(v: unknown, f: (x: any) => T): T[] | unknown => (Array.isArray(
 
 /**
  * 解码 v1.1 能力卡片（snake_case → camelCase）。
- * 没有 card_version → 基础卡片（返回 undefined）；版本不是 "1.1"（比如将来的 1.2）→ 忽略新卡片，按基础卡片处理，保持向前兼容。
+ * 没有 card_version → 基础卡片（返回 undefined）；版本不是 "1.1" 或 "1.2"（比如将来的 1.3）→ 忽略新卡片，按基础卡片处理，保持向前兼容。
  * 只做改名，不做校验（校验在 parseCard，失败会拒收整个 describe）。
  */
 function decodeCard(c: Record<string, unknown>): Record<string, unknown> | undefined {
-  if (c.card_version !== '1.1') return undefined;
+  // 1.1 与 1.2 结构相同（1.2 只多一种操作类型 query）；其他版本（包括将来的）按基础卡片处理
+  if (c.card_version !== '1.1' && c.card_version !== '1.2') return undefined;
   const src: any = c.source;
   const dom: any = c.domain;
   return {
-    cardVersion: '1.1',
+    cardVersion: c.card_version,
     cardRevision: c.card_revision,
     domain: isObj(dom) ? { id: dom.id, label: dom.label } : dom,
     source: isObj(src)
@@ -97,6 +101,11 @@ function decodeCard(c: Record<string, unknown>): Record<string, unknown> | undef
         id: o.id, label: o.label, capability: o.capability, kind: o.kind,
         objectType: o.object_type, mode: o.mode, eventKinds: o.event_kinds,
         status: o.status, reason: o.reason, maturity: o.maturity,
+        tool: o.tool,
+        parameters: arr(o.parameters, (p) => compact({
+          name: p.name, type: p.type, required: p.required, enum: p.enum, maxLength: p.max_length, description: p.description,
+          from: isObj(p.from) ? { operation: p.from.operation, field: p.from.field } : p.from,
+        })),
         fields: arr(o.fields, (f) => compact({
           name: f.name, type: f.type, unit: f.unit, meaning: f.meaning,
           nullable: f.nullable, nullMeans: f.null_means, identifierKind: f.identifier_kind,
@@ -181,6 +190,18 @@ export function decodeSubscribe(raw: unknown): SubscribeResult {
   });
 }
 
+/**
+ * 解码 world.query 的回包。as_of 缺省时 asOf 为 undefined；truncated 缺省按 false（协议里它是可省的）。
+ * data 的键名原样透传。expectedOperation 用来拒收"答非所问"的回包。
+ */
+export function decodeQuery(raw: unknown, expectedOperation: string): QueryResult {
+  const r = unwrap(raw, WORLD_PROTOCOL_TOOLS.query);
+  return parseQueryResult(
+    compact({ operation: r.operation, data: r.data, asOf: r.as_of, truncated: r.truncated === undefined ? false : r.truncated }),
+    expectedOperation,
+  );
+}
+
 // ───────────────────────── 编码：内部类型 → 线上 ─────────────────────────
 
 export const encodeObserve = (req: ObserveRequest): Record<string, unknown> =>
@@ -188,3 +209,6 @@ export const encodeObserve = (req: ObserveRequest): Record<string, unknown> =>
 
 export const encodeSubscribe = (req: SubscribeRequest): Record<string, unknown> =>
   compact({ cursor: req.cursor, limit: req.limit });
+
+/** arguments 里的键名是卡片声明的参数名，原样发送，不做 camel/snake 转换。 */
+export const encodeQuery = (req: QueryRequest): Record<string, unknown> => ({ operation: req.operation, arguments: req.arguments });

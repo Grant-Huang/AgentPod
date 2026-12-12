@@ -127,6 +127,7 @@ AgentPod 要接很多外部系统，每个系统的对象、字段、状态、�
 | `CURSOR_EXPIRED` | 游标过期/无法识别 | 重新 observe |
 | `WORLD_UNAVAILABLE` | 底层系统不可用 | 不回退到任何旧数据或别的世界；稍后重试 |
 | `INVALID_SOURCE_RESPONSE` | 底层系统返回内容无法解释 | 报告 |
+| `NOT_VISIBLE` | （v1.2，仅 `world.query`）目标不存在，或调用方无权看到它，服务端刻意不区分 | 如实告诉用户"查不到"；**不是**"数据有缺口"的证据，见 [WORLD_CARD_V1_2.md](WORLD_CARD_V1_2.md) §4.5 |
 | `APPROVAL_INVALID`、`PRECONDITION_FAILED`、`IDEMPOTENCY_CONFLICT` | 写入阶段保留 | 第二阶段定义 |
 
 **底层系统失效时必须显式报错**（`WORLD_UNAVAILABLE`），不得返回缓存、模拟数据或其他运行的数据冒充。

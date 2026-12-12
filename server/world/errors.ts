@@ -18,6 +18,11 @@ export type WorldErrorCode =
   | 'WORLD_UNAVAILABLE'
   /** 来源返回的内容不符合契约 */
   | 'INVALID_SOURCE_RESPONSE'
+  /**
+   * 目标不存在，或调用方无权看到它——服务端刻意不区分（docs/WORLD_CARD_V1_2.md §4.5）。
+   * 注意：这**不是**"数据有缺口"的证据：用户输错工单号、或查别人的工单，都会得到它。
+   */
+  | 'NOT_VISIBLE'
   // —— 以下为第二阶段（写入）预留 ——
   | 'APPROVAL_INVALID'
   | 'PRECONDITION_FAILED'

@@ -23,7 +23,7 @@
  */
 import { WorldError } from './errors.ts';
 import type { McpToolCaller } from './mcpBackend.ts';
-import { listAllToolNames, unwrapToolResult } from './mcpCommon.ts';
+import { listAllToolNames, listAllTools, unwrapToolResult, type ToolInfo } from './mcpCommon.ts';
 
 export interface HttpOptions {
   /** Bearer 令牌（值由配置层从环境变量取出，本文件不接触环境变量） */
@@ -192,6 +192,10 @@ export class McpHttpCaller implements McpToolCaller {
 
   listTools(): Promise<string[]> {
     return listAllToolNames((method, params) => this.request(method, params));
+  }
+
+  listToolInfos(): Promise<ToolInfo[]> {
+    return listAllTools((method, params) => this.request(method, params));
   }
 
   async close(): Promise<void> {

@@ -3,7 +3,7 @@
  * 不符合契约一律抛 INVALID_SOURCE_RESPONSE，不猜、不补默认值（避免把坏数据当真）。
  */
 import { WorldError } from './errors.ts';
-import type { ObserveResult, SubscribeResult, WorldCapabilities, WorldCard, WorldEvent, WorldObject } from './types.ts';
+import type { CardOperation, ObserveResult, QueryParameter, QueryResult, SubscribeResult, WorldCapabilities, WorldCard, WorldEvent, WorldObject } from './types.ts';
 
 const MODES = ['read_only', 'evented', 'writable'];
 const CONSISTENCY = ['consistent', 'per_source'];
@@ -29,9 +29,19 @@ export function parseCapabilities(raw: unknown): WorldCapabilities {
 // ───────────────────────── 能力卡片 v1.1 ─────────────────────────
 
 /** 卡片体积上限：超出直接拒收，不静默截断（避免模型看到被改过的卡片）。 */
-export const CARD_LIMITS = { operations: 200, fieldsPerOperation: 100, chars: 200_000 } as const;
+export const CARD_LIMITS = { operations: 200, fieldsPerOperation: 100, chars: 200_000, parametersPerOperation: 32, enumValues: 100 } as const;
 
+/** 卡片没写 max_length 的 string 参数按这个长度处理（docs/WORLD_CARD_V1_2.md §4.1） */
+export const DEFAULT_QUERY_MAX_LENGTH = 64;
+const QUERY_MAX_LENGTH_LIMIT = 4096;
+
+/** 所有版本都认识的操作类型；query 只在 card_version "1.2" 的卡片里才认识 */
 const OP_KINDS = ['observe', 'subscribe', 'write'];
+const QUERY_PARAM_TYPES = ['string', 'integer', 'number', 'boolean'];
+/** 参数名：标识符形状，不含空白和路径字符 */
+const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
+/** 协议自己的工具名前缀：query 操作声明的 tool 不能占用它（否则会和标准工具混淆） */
+const PROTOCOL_TOOL_PREFIX = 'world.';
 const OP_STATUS = ['enabled', 'not_connected', 'source_unavailable'];
 const MATURITY = ['verified', 'prototype', 'unknown'];
 const ENFORCEMENT = ['source', 'binding', 'unverified'];
@@ -45,8 +55,9 @@ export function cardWarnings(card: WorldCard): string[] {
   const ignored = card.ignoredOperations ?? [];
   if (ignored.length) {
     // 类型字符串来自服务端，截短后再放进警告
-    const shown = ignored.slice(0, 10).map((o) => `${o.id}（${o.kind.slice(0, 40)}）`).join('、');
-    out.push(`忽略了 ${ignored.length} 项未知类型的操作：${shown}${ignored.length > 10 ? ' 等' : ''}`);
+    // reason 是 AgentPod 自己写的固定短句，不是服务端文字
+    const shown = ignored.slice(0, 10).map((o) => `${o.id}（${o.kind.slice(0, 40)}${o.reason ? `：${o.reason}` : ''}）`).join('、');
+    out.push(`忽略了 ${ignored.length} 项无法使用的操作：${shown}${ignored.length > 10 ? ' 等' : ''}`);
   }
   for (const op of card.operations) {
     if (!op.id.startsWith(`${card.domain.id}.`)) out.push(`操作「${op.id}」的标识不以业务域「${card.domain.id}」开头`);
@@ -62,7 +73,9 @@ export function cardWarnings(card: WorldCard): string[] {
  */
 export function parseCard(raw: unknown): WorldCard {
   const what = '能力卡片';
-  if (!isObj(raw) || raw.cardVersion !== '1.1') return bad(`${what}（版本）`);
+  if (!isObj(raw) || (raw.cardVersion !== '1.1' && raw.cardVersion !== '1.2')) return bad(`${what}（版本）`);
+  // query 是 v1.2 才有的类型：在 1.1 的卡片里它和任何未知类型一样，被忽略并警告
+  const knownKinds = raw.cardVersion === '1.2' ? [...OP_KINDS, 'query'] : OP_KINDS;
   if (!isStr(raw.cardRevision)) bad(`${what}（revision）`);
   if (JSON.stringify(raw).length > CARD_LIMITS.chars) bad(`${what}（体积超限）`);
 
@@ -86,18 +99,18 @@ export function parseCard(raw: unknown): WorldCard {
   if (!Array.isArray(raw.operations) || raw.operations.length > CARD_LIMITS.operations) bad(`${what}（操作清单）`);
   const ids = new Set<string>();
   const kept: unknown[] = [];
-  const ignored: Array<{ id: string; kind: string }> = [];
+  const ignored: NonNullable<WorldCard['ignoredOperations']> = [];
   for (const op of raw.operations as unknown[]) {
     if (!isObj(op) || !isStr(op.id) || !OP_ID_RE.test(op.id) || !isStr(op.label) || !isStr(op.capability)) bad(`${what}（操作）`);
     const o = op as Record<string, unknown>;
     if (ids.has(o.id as string)) bad(`${what}（操作标识重复）`);
     ids.add(o.id as string);
     // 未知类型：忽略并记警告。status 等字段属于该类型自己的约定，客户端不认识，不检查
-    if (isStr(o.kind) && !OP_KINDS.includes(o.kind)) {
+    if (isStr(o.kind) && !knownKinds.includes(o.kind)) {
       ignored.push({ id: o.id as string, kind: o.kind });
       continue;
     }
-    if (!OP_KINDS.includes(o.kind as string) || !OP_STATUS.includes(o.status as string)) bad(`${what}（操作类型或状态）`);
+    if (!knownKinds.includes(o.kind as string) || !OP_STATUS.includes(o.status as string)) bad(`${what}（操作类型或状态）`);
     if (o.reason !== undefined && !isStr(o.reason)) bad(`${what}（reason）`);
     if (o.maturity !== undefined && !MATURITY.includes(o.maturity as string)) bad(`${what}（maturity）`);
     if (o.kind === 'observe' && (!isStr(o.objectType) || (o.mode !== 'get' && o.mode !== 'list'))) bad(`${what}（observe 操作缺少对象类型或取法）`);
@@ -118,9 +131,118 @@ export function parseCard(raw: unknown): WorldCard {
       }
     }
     if (o.freshness !== undefined && (!isObj(o.freshness) || !FRESHNESS.includes(o.freshness.mode as string))) bad(`${what}（freshness）`);
+    // query 自己的结构（参数、tool）不合格：只丢这一项，不连累整张卡片（v1.2 §5）
+    if (o.kind === 'query') {
+      const why = queryProblem(o as unknown as CardOperation);
+      if (why) {
+        ignored.push({ id: o.id as string, kind: 'query', reason: why });
+        continue;
+      }
+    }
     kept.push(op);
   }
-  return { ...raw, operations: kept, ...(ignored.length ? { ignoredOperations: ignored } : {}) } as unknown as WorldCard;
+  // 跨操作的 query 检查（tool 不重复、from 引用有效且不成环）；丢掉的操作也记入 ignored
+  dropInvalidQueries(kept as CardOperation[], ignored);
+  return { ...raw, operations: (kept as CardOperation[]).filter((o) => !ignored.some((g) => g.id === o.id)), ...(ignored.length ? { ignoredOperations: ignored } : {}) } as unknown as WorldCard;
+}
+
+/**
+ * 校验一项 query 操作自身的结构（不涉及其他操作）。返回 null 表示合格，否则返回固定短句原因。
+ * 这里的限制是安全边界：参数是从模型流向服务端的通道，所以只接受声明过的、类型受限、长度有上限的参数。
+ */
+function queryProblem(o: CardOperation): string | null {
+  if (!Array.isArray(o.parameters)) return '缺少 parameters';
+  if (o.parameters.length > CARD_LIMITS.parametersPerOperation) return '参数过多';
+  const seen = new Set<string>();
+  for (const p of o.parameters as unknown[]) {
+    if (!isObj(p) || typeof p.name !== 'string' || !PARAM_NAME_RE.test(p.name)) return '参数名不合法';
+    if (seen.has(p.name)) return '参数名重复';
+    seen.add(p.name);
+    if (!QUERY_PARAM_TYPES.includes(p.type as string)) return '参数类型不支持';
+    if (p.required !== undefined && typeof p.required !== 'boolean') return '参数 required 不合法';
+    if (p.description !== undefined && (typeof p.description !== 'string' || p.description.length > 500)) return '参数说明不合法';
+    if (p.maxLength !== undefined) {
+      if (p.type !== 'string') return '只有 string 参数能设 max_length';
+      if (!Number.isInteger(p.maxLength) || (p.maxLength as number) < 1 || (p.maxLength as number) > QUERY_MAX_LENGTH_LIMIT) return 'max_length 超出范围';
+    }
+    if (p.enum !== undefined) {
+      if (!Array.isArray(p.enum) || p.enum.length === 0 || p.enum.length > CARD_LIMITS.enumValues) return 'enum 不合法';
+      // 枚举值的类型必须和参数类型一致；string 枚举值不能超过长度上限
+      const limit = (p.maxLength as number | undefined) ?? DEFAULT_QUERY_MAX_LENGTH;
+      for (const v of p.enum as unknown[]) {
+        const okType = p.type === 'string' ? typeof v === 'string' && v.length <= limit
+          : p.type === 'boolean' ? typeof v === 'boolean'
+          : p.type === 'integer' ? Number.isInteger(v)
+          : typeof v === 'number' && Number.isFinite(v);
+        if (!okType) return 'enum 取值与参数类型不符';
+      }
+    }
+    if (p.from !== undefined) {
+      if (!isObj(p.from) || !isStr(p.from.operation) || !isStr(p.from.field)) return '参数 from 不合法';
+      // 引用值是服务端给的不透明串，只能是 string
+      if (p.type !== 'string') return '引用型参数必须是 string';
+    }
+  }
+  if (o.tool !== undefined) {
+    if (typeof o.tool !== 'string' || !OP_ID_RE.test(o.tool)) return 'tool 不合法';
+    if (o.tool.startsWith(PROTOCOL_TOOL_PREFIX)) return 'tool 不能占用协议工具名';
+  }
+  return null;
+}
+
+/**
+ * query 操作之间的检查：tool 在卡片内不重复；from 引用的必须是另一项存在的 query 操作、
+ * 且 field 出现在它的 fields 里；引用关系不能成环。
+ * 丢掉一项可能让引用它的操作失效，所以反复检查直到稳定。违规的操作从 kept 里移除并记入 ignored。
+ */
+function dropInvalidQueries(kept: CardOperation[], ignored: NonNullable<WorldCard['ignoredOperations']>): void {
+  const drop = (o: CardOperation, reason: string) => {
+    ignored.push({ id: o.id, kind: 'query', reason });
+    kept.splice(kept.indexOf(o), 1);
+  };
+  for (let changed = true; changed; ) {
+    changed = false;
+    const queries = kept.filter((o) => o.kind === 'query');
+    const byId = new Map(queries.map((o) => [o.id, o]));
+    const tools = new Set<string>();
+    for (const o of queries) {
+      if (o.tool !== undefined) {
+        if (tools.has(o.tool)) { drop(o, 'tool 与其他操作重复'); changed = true; break; }
+        tools.add(o.tool);
+      }
+      const bad = (o.parameters ?? []).find((p: QueryParameter) => {
+        if (!p.from) return false;
+        const target = byId.get(p.from.operation);
+        return !target || target.id === o.id || !target.fields?.some((f) => f.name === p.from!.field);
+      });
+      if (bad) { drop(o, `参数「${bad.name}」引用的操作或字段不存在`); changed = true; break; }
+    }
+    if (changed) continue;
+    // 成环：沿 from 链走，回到起点即成环（链的长度受操作数上限约束）
+    for (const o of queries) {
+      const stack = [o.id];
+      const seen = new Set<string>();
+      let cyc = false;
+      while (stack.length && !cyc) {
+        const cur = byId.get(stack.pop()!);
+        for (const p of cur?.parameters ?? []) {
+          if (!p.from) continue;
+          if (p.from.operation === o.id) { cyc = true; break; }
+          if (!seen.has(p.from.operation)) { seen.add(p.from.operation); stack.push(p.from.operation); }
+        }
+      }
+      if (cyc) { drop(o, '引用关系成环'); changed = true; break; }
+    }
+  }
+}
+
+/** 校验 world.query 的结果（解码后的 camelCase 形式）。asOf 是否必需取决于卡片的 freshness，由调用方检查。 */
+export function parseQueryResult(raw: unknown, expectedOperation: string): QueryResult {
+  if (!isObj(raw) || !isStr(raw.operation) || !isObj(raw.data)) return bad('查询结果');
+  if (raw.operation !== expectedOperation) bad('查询结果（操作与请求不一致）');
+  if (raw.asOf !== undefined && !isStr(raw.asOf)) bad('查询结果（as_of）');
+  if (typeof raw.truncated !== 'boolean') bad('查询结果（truncated）');
+  return raw as unknown as QueryResult;
 }
 
 function parseObject(raw: unknown): WorldObject {
