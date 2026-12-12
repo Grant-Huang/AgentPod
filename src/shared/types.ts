@@ -837,6 +837,8 @@ export interface ChatMessage {
   taskState?: ExecutionState;
   taskTier?: ExecutionTier;
   taskDetail?: string;
+  /** 已收到的最后一个任务事件序号：页面刷新后据此续传任务流，避免把已保存的内容再追加一遍 */
+  taskSeq?: number;
   approvalReason?: string;
 }
 
