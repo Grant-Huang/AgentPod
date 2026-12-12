@@ -118,7 +118,14 @@ export interface WorldCard {
   domain: CardDomain;
   source: CardSource;
   identifiers: CardIdentifier[];
+  /** 只含本客户端认识的操作类型（observe / subscribe / write） */
   operations: CardOperation[];
+  /**
+   * 服务端给了、但本客户端不认识其类型的操作（只记标识和类型字符串）。
+   * 它们被忽略：不出现在 operations 里，因此也不能被开关或调用；仅用于给人看的警告（见 cardWarnings）。
+   * 这样将来增加新的操作类型，旧客户端仍能用卡片的其余部分（docs/WORLD_CARD_V1_1.md §5）。
+   */
+  ignoredOperations?: Array<{ id: string; kind: string }>;
 }
 
 /** 世界能力：只用于发现，每次调用服务端仍会重新校验。 */
