@@ -84,7 +84,8 @@ describe('卡片解码与校验', () => {
     const basic = wireCard();
     delete (basic.capabilities as any).card_version;
     assert.equal(decodeDescribe(basic).card, undefined);
-    assert.equal(decodeDescribe(wireCard({ card_version: '1.2' })).card, undefined);
+    // 1.2 现在是认识的版本（见 world-query.test.ts）；将来的 1.3 仍按基础卡片处理
+    assert.equal(decodeDescribe(wireCard({ card_version: '1.3' })).card, undefined);
   });
 
   it('基础卡片兜底：由 object_types / event_kinds 推出最简操作', () => {
@@ -129,7 +130,7 @@ describe('卡片解码与校验', () => {
     assert.deepEqual(c.operations.map((o) => o.id), ['mes.a.b']);
     assert.deepEqual(c.ignoredOperations, [{ id: 'mes.a.future', kind: 'teleport' }]);
     // 该类型自己的 status 约定客户端不认识，不因此拒收
-    assert.deepEqual(cardWarnings(c), ['忽略了 1 项未知类型的操作：mes.a.future（teleport）']);
+    assert.deepEqual(cardWarnings(c), ['忽略了 1 项无法使用的操作：mes.a.future（teleport）']);
     // 不认识的类型从不出现时，没有 ignoredOperations 字段
     assert.equal(decodeDescribe(wireCard({})).card!.ignoredOperations, undefined);
   });

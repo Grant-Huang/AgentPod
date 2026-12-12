@@ -15,7 +15,7 @@ import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { WorldError } from './errors.ts';
 import type { McpToolCaller } from './mcpBackend.ts';
-import { listAllToolNames, unwrapToolResult } from './mcpCommon.ts';
+import { listAllToolNames, listAllTools, unwrapToolResult, type ToolInfo } from './mcpCommon.ts';
 
 export interface StdioOptions {
   /** 额外环境变量（如数据库路径）；不会与 AgentPod 自身环境合并 */
@@ -93,6 +93,10 @@ export class McpStdioCaller implements McpToolCaller {
   /** 列出对方暴露的全部工具名（tools/list，跟随 nextCursor 翻页）。 */
   listTools(): Promise<string[]> {
     return listAllToolNames((method, params) => this.request(method, params));
+  }
+
+  listToolInfos(): Promise<ToolInfo[]> {
+    return listAllTools((method, params) => this.request(method, params));
   }
 
   async close(): Promise<void> {

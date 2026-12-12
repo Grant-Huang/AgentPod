@@ -12,6 +12,8 @@ import type {
   ObserveResult,
   Proposal,
   ProposeRequest,
+  QueryRequest,
+  QueryResult,
   SubscribeRequest,
   SubscribeResult,
   WorldCapabilities,
@@ -23,6 +25,8 @@ export interface WorldBackend {
   observe(req: ObserveRequest): Promise<ObserveResult>;
   /** evented 及以上才需要实现 */
   subscribe?(req: SubscribeRequest): Promise<SubscribeResult>;
+  /** 卡片声明了 query 操作才需要实现（v1.2） */
+  query?(req: QueryRequest): Promise<QueryResult>;
   /** writable 才需要实现（第二阶段） */
   propose?(req: ProposeRequest): Promise<Proposal>;
   execute?(req: ExecuteRequest): Promise<Execution>;

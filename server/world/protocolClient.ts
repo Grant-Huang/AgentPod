@@ -10,6 +10,8 @@ import type { McpToolCaller } from './mcpBackend.ts';
 import type {
   ObserveRequest,
   ObserveResult,
+  QueryRequest,
+  QueryResult,
   SubscribeRequest,
   SubscribeResult,
   WorldCapabilities,
@@ -17,8 +19,10 @@ import type {
 import {
   decodeDescribe,
   decodeObserve,
+  decodeQuery,
   decodeSubscribe,
   encodeObserve,
+  encodeQuery,
   encodeSubscribe,
   WORLD_PROTOCOL_TOOLS as T,
 } from './wire.ts';
@@ -36,6 +40,14 @@ export class McpWorldClient implements WorldBackend {
 
   async observe(req: ObserveRequest): Promise<ObserveResult> {
     return decodeObserve(await this.caller.callTool(T.observe, encodeObserve(req)));
+  }
+
+  /**
+   * 调用一项 query 操作（v1.2）。这里只做传输与回包校验；
+   * 操作是否存在、参数是否合法、是否被策略关闭，由 Registry 在发出前检查（后续步骤）。
+   */
+  async query(req: QueryRequest): Promise<QueryResult> {
+    return decodeQuery(await this.caller.callTool(T.query, encodeQuery(req)), req.operation);
   }
 
   close(): Promise<void> {

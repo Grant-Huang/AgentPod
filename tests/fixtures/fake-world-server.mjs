@@ -8,6 +8,13 @@
 //     卡片相关 BREAK：card_dup_ids | card_bad_identifier_ref | card_revision_flaps | card_serves_not_connected
 //                | card_types_mismatch | card_bad_status
 //     前向兼容（不算不合规）：card_unknown_kind —— 卡片里多一项客户端不认识的操作类型，应被忽略并警告
+//   QUERY        off（默认）| on（需要 CARD=on：卡片升到 1.2，带 query 操作，提供 world.query 和对应的普通只读工具）
+//     query 相关 BREAK：query_bad_from（引用了不存在的操作）| query_no_tool（声明的工具没提供）
+//                | query_not_readonly（工具缺 readOnlyHint）| query_extra_tool（多出未声明的工具）
+//                | query_no_validation（完全不校验参数）| query_accepts_extra_arg（只放过多余参数）
+//                | query_no_as_of（快照结果缺 as_of）| query_serves_not_connected | query_unknown_op_ok
+//                | query_data_not_object | query_card_1_1（卡片仍写 1.1 却带 query）
+//     前向兼容（不算不合规）：query_only_required —— 卡片里每个可调用的 query 都有必填参数（一致性检查没有安全样例可用）
 //     DOMAIN / SYSTEM / INSTANCE / REVISION：卡片里的业务域、来源系统、实例别名、revision（默认 mes / openmes / 无 / r-1）
 import { createInterface } from 'node:readline';
 
@@ -29,6 +36,37 @@ const EVENTS = Array.from({ length: 5 }, (_, i) => ({
 }));
 
 const CARD = process.env.CARD ?? 'off';
+const QUERY = process.env.QUERY ?? 'off';
+
+/** query 操作（v1.2）。两步查询：find 拿到引用，read_delay 用引用读迟交证据；read_summary 无必填参数（供一致性检查安全地发一次真实调用）。 */
+const queryOps = (domain) => [
+  {
+    id: `${domain}.work_order.find`, label: '按工单号找工单', capability: 'work_order', kind: 'query',
+    tool: BREAK === 'query_no_tool' ? 'find_work_order_missing' : 'find_work_order',
+    parameters: [{ name: 'order_number', type: 'string', required: true, max_length: 32, description: '工单号' }],
+    fields: [{ name: 'reference', type: 'string', meaning: '不透明引用，只能原样用于 read_delay' }],
+    status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+  },
+  {
+    id: `${domain}.work_order.read_delay`, label: '读工单迟交证据', capability: 'work_order', kind: 'query',
+    tool: 'read_work_order_delay',
+    parameters: [
+      { name: 'reference', type: 'string', required: true, max_length: 64, from: { operation: BREAK === 'query_bad_from' ? `${domain}.no.such_op` : `${domain}.work_order.find`, field: 'reference' } },
+      { name: 'detail', type: 'string', enum: ['summary', 'full'] },
+    ],
+    fields: [{ name: 'evidence.late_seconds', type: 'integer', unit: '秒', meaning: '迟交秒数', nullable: true, null_means: '缺少证据，不表示零' }],
+    status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+  },
+  {
+    id: `${domain}.work_order.read_summary`, label: '读工单汇总', capability: 'work_order', kind: 'query',
+    tool: 'read_work_order_summary',
+    parameters: [{ name: 'detail', type: 'string', enum: ['summary', 'full'] }],
+    fields: [{ name: 'total', type: 'integer', meaning: '工单总数' }],
+    status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+  },
+  // 来源没有这项能力：没有 tool，world.query 必须拒绝
+  { id: `${domain}.work_order.read_cost`, label: '读工单成本', capability: 'work_order', kind: 'query', parameters: [], status: 'not_connected', reason: 'not_in_source' },
+].filter((o) => !(BREAK === 'query_only_required' && o.id.endsWith('.read_summary')));
 let describeCalls = 0;
 const card = () => {
   describeCalls += 1;
@@ -49,9 +87,10 @@ const card = () => {
     { id: `${domain}.downtime.read`, label: '读停机记录', capability: 'equipment', kind: 'observe', object_type: 'downtime', mode: 'list', status: BREAK === 'card_types_mismatch' ? 'enabled' : 'not_connected', reason: 'source_lacks_capability' },
   ];
   if (BREAK === 'card_unknown_kind') ops.push({ id: `${domain}.teleport.run`, label: '将来才有的操作类型', capability: 'work_order', kind: 'teleport', status: 'enabled' });
+  if (QUERY === 'on') ops.push(...queryOps(domain));
   if (MODE === 'evented') ops.push({ id: `${domain}.events.subscribe`, label: '订阅事件', capability: 'events', kind: 'subscribe', event_kinds: ['equipment_stopped', 'equipment_alarm'], status: 'enabled' });
   return {
-    card_version: '1.1',
+    card_version: QUERY === 'on' && BREAK !== 'query_card_1_1' ? '1.2' : '1.1',
     card_revision: BREAK === 'card_revision_flaps' ? `r-${describeCalls}` : (process.env.REVISION ?? 'r-1'),
     domain: { id: domain, label: domain.toUpperCase() },
     source: { system: process.env.SYSTEM ?? 'openmes', label: process.env.SYSTEM_LABEL ?? 'OpenMES', ...(process.env.INSTANCE ? { instance: process.env.INSTANCE } : {}), version: 'v1', mapping_version: '0.1' },
@@ -101,17 +140,57 @@ function call(name, a) {
       if (BREAK === 'empty_page_no_cursor' && events.length === 0) delete page.next_cursor;
       return page;
     }
+    case 'world.query': return query(a);
     default: return null;
   }
 }
 
-const TOOLS = ['world.describe', 'world.observe', 'world.subscribe', ...(BREAK === 'expose_write' ? ['world.execute'] : [])];
+/** world.query：按卡片里声明的参数严格校验，然后返回固定的样例数据。 */
+function query(a) {
+  const domain = process.env.DOMAIN ?? 'mes';
+  const op = queryOps(domain).find((o) => o.id === a.operation);
+  const reply = (data) => ({
+    ok: true, protocol_version: V, operation: a.operation,
+    data: BREAK === 'query_data_not_object' ? [data] : data,
+    ...(BREAK === 'query_no_as_of' ? {} : { as_of: '2026-12-11T00:00:00Z' }), truncated: false,
+  });
+  if (!op) return BREAK === 'query_unknown_op_ok' ? reply({}) : err('INVALID_ARGUMENT');
+  if (op.status === 'not_connected') return BREAK === 'query_serves_not_connected' ? reply({}) : err('UNSUPPORTED_CAPABILITY');
+  const args = a.arguments ?? {};
+  if (BREAK !== 'query_no_validation') {
+    for (const p of op.parameters) {
+      const v = args[p.name];
+      if (v === undefined) { if (p.required) return err('INVALID_ARGUMENT'); continue; }
+      if (typeof v !== p.type) return err('INVALID_ARGUMENT');
+      if (p.type === 'string' && v.length > (p.max_length ?? 64)) return err('INVALID_ARGUMENT');
+      if (p.enum && !p.enum.includes(v)) return err('INVALID_ARGUMENT');
+    }
+    if (BREAK !== 'query_accepts_extra_arg') {
+      for (const k of Object.keys(args)) if (!op.parameters.some((p) => p.name === k)) return err('INVALID_ARGUMENT');
+    }
+  }
+  if (op.id.endsWith('.find')) {
+    return ORDERS.some((o) => o.id === args.order_number) ? reply({ reference: `ref-${args.order_number}` }) : err('NOT_VISIBLE');
+  }
+  if (op.id.endsWith('.read_delay')) {
+    return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
+  }
+  return reply({ total: ORDERS.length });
+}
+
+// 工具清单：[名字, 是否带 readOnlyHint]。query 世界还要提供 world.query 和各 query 操作声明的普通工具（双入口）
+const TOOLS = [
+  ['world.describe', undefined], ['world.observe', undefined], ['world.subscribe', undefined],
+  ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
+  ...(BREAK === 'query_extra_tool' ? [['drop_everything', true]] : []),
+  ...(BREAK === 'expose_write' ? [['world.execute', undefined]] : []),
+].filter(([n]) => !(BREAK === 'query_no_tool' && n === 'find_work_order'));
 
 createInterface({ input: process.stdin }).on('line', (line) => {
   const msg = JSON.parse(line);
   const reply = (result) => process.stdout.write(JSON.stringify({ jsonrpc: '2.0', id: msg.id, result }) + '\n');
   if (msg.method === 'initialize') reply({ protocolVersion: '2025-06-18', capabilities: {}, serverInfo: { name: 'fake-world', version: '0' } });
-  else if (msg.method === 'tools/list') reply({ tools: TOOLS.map((name) => ({ name, inputSchema: { type: 'object' } })) });
+  else if (msg.method === 'tools/list') reply({ tools: TOOLS.map(([name, ro]) => ({ name, inputSchema: { type: 'object' }, ...(ro === undefined ? {} : { annotations: { readOnlyHint: ro } }) })) });
   else if (msg.method === 'tools/call') {
     if (msg.params.name === 'crash_now') process.exit(1);
     const r = call(msg.params.name, msg.params.arguments ?? {});

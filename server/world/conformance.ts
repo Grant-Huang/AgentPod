@@ -8,9 +8,9 @@
 import { WorldError } from './errors.ts';
 import { McpWorldClient } from './protocolClient.ts';
 import type { McpToolCaller } from './mcpBackend.ts';
-import { ACCESS_RANK, type WorldCapabilities } from './types.ts';
-import { cardWarnings } from './validate.ts';
-import { WORLD_WRITE_TOOLS } from './wire.ts';
+import { ACCESS_RANK, type CardOperation, type QueryParameter, type WorldCapabilities } from './types.ts';
+import { cardWarnings, DEFAULT_QUERY_MAX_LENGTH } from './validate.ts';
+import { WORLD_PROTOCOL_TOOLS, WORLD_WRITE_TOOLS } from './wire.ts';
 
 export type CheckStatus = 'pass' | 'fail' | 'warn' | 'skip';
 export interface CheckResult {
@@ -25,6 +25,19 @@ export interface ConformanceReport {
 }
 
 const MAX_PAGES = 1000;
+
+/**
+ * 给一个参数造一个"类型合法"的占位值（用于探测服务端的参数校验）。
+ * 只用于被服务端拒绝或查无此物的探测，不代表任何真实业务值。
+ */
+function placeholder(p: QueryParameter): string | number | boolean {
+  if (p.enum?.length) return p.enum[0];
+  if (p.type === 'integer' || p.type === 'number') return 1;
+  if (p.type === 'boolean') return true;
+  return '__probe__'.slice(0, p.maxLength ?? DEFAULT_QUERY_MAX_LENGTH);
+}
+const requiredArgs = (op: CardOperation): Record<string, string | number | boolean> =>
+  Object.fromEntries((op.parameters ?? []).filter((p) => p.required).map((p) => [p.name, placeholder(p)]));
 
 /** 协议允许的"拒绝"类错误码：这些都算服务端正确地拒绝了请求。 */
 const isRefusal = (e: unknown, ...codes: string[]): boolean => e instanceof WorldError && codes.includes(e.code);
@@ -226,6 +239,111 @@ export async function runConformance(caller: McpToolCaller): Promise<Conformance
       }
       if (missing.length) throw new Error(`字段说明里找不到标识符字段：${missing.join(', ')}`);
     });
+  }
+
+  // ───── v1.2 命名查询（只对声明了 card_version "1.2" 的世界生效；只发会被拒绝的探测或无副作用的只读调用）─────
+  if (card?.cardVersion === '1.2') {
+    const queries = card.operations.filter((o) => o.kind === 'query');
+    const enabled = queries.filter((o) => o.status === 'enabled');
+    const queryClient = client as McpWorldClient;
+    /** 发一次 world.query，返回它抛出的错误码（成功返回 'OK'） */
+    const attempt = async (operation: string, args: Record<string, string | number | boolean>): Promise<string> => {
+      try {
+        await queryClient.query({ operation, arguments: args });
+        return 'OK';
+      } catch (e) {
+        return e instanceof WorldError ? e.code : `异常：${e instanceof Error ? e.message : String(e)}`;
+      }
+    };
+
+    // C15 query 操作通过结构校验：参数、tool、from 引用、不成环。不合格的操作在解码时被剔除，这里把它们报告出来
+    if (queries.length === 0 && !(card.ignoredOperations ?? []).some((o) => o.kind === 'query')) {
+      add('C15', 'query 操作通过结构校验', 'skip', '卡片里没有 query 操作');
+    } else {
+      await check('C15', 'query 操作通过结构校验', async () => {
+        const dropped = (card.ignoredOperations ?? []).filter((o) => o.kind === 'query');
+        if (dropped.length) throw new Error(dropped.map((o) => `${o.id}：${o.reason ?? '不合格'}`).join('；'));
+      });
+    }
+
+    // C16 world.query 的拒绝语义：未知操作 → INVALID_ARGUMENT；not_connected → UNSUPPORTED_CAPABILITY
+    await check('C16', 'world.query 对未知操作返回 INVALID_ARGUMENT，对 not_connected 的操作返回 UNSUPPORTED_CAPABILITY', async () => {
+      const unknown = await attempt('__no_such_operation__', {});
+      if (unknown !== 'INVALID_ARGUMENT') throw new Error(`未知操作：期望 INVALID_ARGUMENT，实际 ${unknown}`);
+      for (const o of queries.filter((q) => q.status === 'not_connected')) {
+        const r = await attempt(o.id, requiredArgs(o));
+        if (r !== 'UNSUPPORTED_CAPABILITY') throw new Error(`操作 ${o.id} 声明 not_connected：期望 UNSUPPORTED_CAPABILITY，实际 ${r}`);
+      }
+    });
+
+    // C17 参数校验：缺必填、多余参数、超长、枚举外取值，服务端都要拒绝。探测值都不会读到真实数据
+    if (enabled.length === 0) {
+      add('C17', '服务端校验 query 参数（缺必填、多余、超长、枚举外）', 'skip', '没有 enabled 的 query 操作');
+    } else {
+      await check('C17', '服务端校验 query 参数（缺必填、多余、超长、枚举外）', async () => {
+        const problems: string[] = [];
+        let probes = 0;
+        const expectRefused = async (op: CardOperation, what: string, args: Record<string, string | number | boolean>) => {
+          probes += 1;
+          const r = await attempt(op.id, args);
+          if (r !== 'INVALID_ARGUMENT') problems.push(`${op.id}：${what}，期望 INVALID_ARGUMENT，实际 ${r}`);
+        };
+        for (const op of enabled) {
+          const base = requiredArgs(op);
+          const params = op.parameters ?? [];
+          if (params.some((p) => p.required)) await expectRefused(op, '缺必填参数', {});
+          await expectRefused(op, '带了未声明的参数', { ...base, __undeclared__: 'x' });
+          const str = params.find((p) => p.type === 'string' && !p.enum);
+          if (str) await expectRefused(op, `参数 ${str.name} 超长`, { ...base, [str.name]: 'x'.repeat((str.maxLength ?? DEFAULT_QUERY_MAX_LENGTH) + 1) });
+          const en = params.find((p) => p.type === 'string' && p.enum);
+          if (en) await expectRefused(op, `参数 ${en.name} 取值在枚举之外`, { ...base, [en.name]: '__not_in_enum__' });
+        }
+        if (problems.length) throw new Error(problems.slice(0, 5).join('；') + (problems.length > 5 ? `；……共 ${problems.length} 项` : ''));
+        if (probes === 0) throw new Error('没有可探测的参数');
+      });
+    }
+
+    // C18 快照类结果带 as_of、data 是对象。只调用没有必填参数的操作（不去猜业务值）；其余的跳过
+    const callable = enabled.filter((o) => !(o.parameters ?? []).some((p) => p.required));
+    if (callable.length === 0) {
+      add('C18', '快照类 query 结果带 as_of，data 是对象', 'skip', '没有无必填参数的 enabled 操作，无法安全地发起真实调用（见 docs/WORLD_CARD_V1_2.md §8 第 8 项）');
+    } else {
+      await check('C18', '快照类 query 结果带 as_of，data 是对象', async () => {
+        for (const o of callable) {
+          let r;
+          try {
+            r = await queryClient.query({ operation: o.id, arguments: {} });
+          } catch (e) {
+            // 查无此物是合法结果，只是验证不了：不算失败
+            if (isRefusal(e, 'NOT_VISIBLE')) continue;
+            throw new Error(`操作 ${o.id}：${e instanceof Error ? e.message : String(e)}`);
+          }
+          const mode = o.freshness?.mode;
+          if ((mode === 'snapshot' || mode === 'periodic') && !r.asOf) throw new Error(`操作 ${o.id} 是 ${mode} 类，结果却没有 as_of`);
+        }
+      });
+    }
+
+    // C19 工具清单：只能是四个协议工具加各 query 操作声明的 tool；声明的 tool 必须存在且带 readOnlyHint: true
+    if (!caller.listToolInfos) {
+      add('C19', '工具清单只含协议工具和声明过的 query 工具，且都带 readOnlyHint', 'skip', '传输不支持带注解的 tools/list');
+    } else {
+      await check('C19', '工具清单只含协议工具和声明过的 query 工具，且都带 readOnlyHint', async () => {
+        const tools = await caller.listToolInfos!();
+        const declared = new Set(queries.flatMap((o) => (o.tool ? [o.tool] : [])));
+        const protocol = new Set<string>([WORLD_PROTOCOL_TOOLS.describe, WORLD_PROTOCOL_TOOLS.observe, WORLD_PROTOCOL_TOOLS.subscribe, WORLD_PROTOCOL_TOOLS.query]);
+        const problems: string[] = [];
+        const extra = tools.filter((t) => !protocol.has(t.name) && !declared.has(t.name));
+        if (extra.length) problems.push(`出现未声明的工具：${extra.map((t) => t.name).join(', ')}`);
+        for (const name of declared) {
+          const t = tools.find((x) => x.name === name);
+          if (!t) problems.push(`声明的工具 ${name} 不在工具清单里`);
+          else if (t.readOnlyHint !== true) problems.push(`工具 ${name} 没有 readOnlyHint: true`);
+        }
+        if (queries.length && !tools.some((t) => t.name === WORLD_PROTOCOL_TOOLS.query)) problems.push('声明了 query 操作，却没有 world.query');
+        if (problems.length) throw new Error(problems.join('；'));
+      });
+    }
   }
 
   return { ok: checks.every((x) => x.status !== 'fail'), checks };

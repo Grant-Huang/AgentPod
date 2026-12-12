@@ -43,7 +43,30 @@ export interface ActionSpec {
 
 // ───────────────────── 能力卡片 v1.1（docs/WORLD_CARD_V1_1.md） ─────────────────────
 
-export type OperationKind = 'observe' | 'subscribe' | 'write';
+export type OperationKind = 'observe' | 'subscribe' | 'write' | 'query';
+
+/** query 参数的类型：第一版只有标量（docs/WORLD_CARD_V1_2.md §4.1）；日期窗口等待定。 */
+export type QueryParamType = 'string' | 'integer' | 'number' | 'boolean';
+
+/**
+ * query 操作的一个参数。故意不用完整的 JSON Schema：没有 $ref、没有正则、没有嵌套对象，
+ * 这样 AgentPod 能在发出前逐项校验，也不会被构造的输入拖垮。
+ */
+export interface QueryParameter {
+  name: string;
+  type: QueryParamType;
+  required?: boolean;
+  /** 取值白名单 */
+  enum?: Array<string | number | boolean>;
+  /** string 的最大长度（1～4096）；卡片没写时按 DEFAULT_QUERY_MAX_LENGTH 处理 */
+  maxLength?: number;
+  description?: string;
+  /**
+   * 引用型参数：值必须取自 operation 操作返回结果里的 field 字段（本会话内）。
+   * 用来防止模型编造引用（§4.3）。
+   */
+  from?: { operation: string; field: string };
+}
 /** enabled 可用；not_connected 来源没有该能力（客户端预拦截）；source_unavailable 描述时刻来源读不到（不预拦截，由服务端实时判断）。 */
 export type OperationStatus = 'enabled' | 'not_connected' | 'source_unavailable';
 export type OperationMaturity = 'verified' | 'prototype' | 'unknown';
@@ -108,11 +131,16 @@ export interface CardOperation {
   fields?: CardField[];
   scope?: { limits: ScopeLimit[]; note?: string };
   freshness?: { mode: 'live' | 'snapshot' | 'periodic'; maxAgeSeconds?: number };
+  /** kind=query：这项操作对应的普通 MCP 工具名（双入口，见 v1.2 §4.4）；AgentPod 自己不调它 */
+  tool?: string;
+  /** kind=query：参数清单；没有声明的参数一律不接受 */
+  parameters?: QueryParameter[];
 }
 
 /** v1.1 详细卡片；缺失时客户端按"基础卡片"处理（见 deriveBasicOperations）。 */
 export interface WorldCard {
-  cardVersion: '1.1';
+  /** '1.2' 的卡片才可能带 query 操作；两个版本其余部分相同 */
+  cardVersion: '1.1' | '1.2';
   /** 内容变则变，不变则不变；客户端只比较相等 */
   cardRevision: string;
   domain: CardDomain;
@@ -125,7 +153,15 @@ export interface WorldCard {
    * 它们被忽略：不出现在 operations 里，因此也不能被开关或调用；仅用于给人看的警告（见 cardWarnings）。
    * 这样将来增加新的操作类型，旧客户端仍能用卡片的其余部分（docs/WORLD_CARD_V1_1.md §5）。
    */
-  ignoredOperations?: Array<{ id: string; kind: string }>;
+  ignoredOperations?: Array<{
+    id: string;
+    kind: string;
+    /**
+     * 为什么被忽略。未知类型没有这一项；是客户端认识的 query、但自身结构不合格时给出原因
+     * （AgentPod 自己写的固定短句，不是服务端文字）。
+     */
+    reason?: string;
+  }>;
 }
 
 /** 世界能力：只用于发现，每次调用服务端仍会重新校验。 */
@@ -199,6 +235,25 @@ export interface SubscribeResult {
   events: WorldEvent[];
   /** 空页也要返回；消费者应用完事件后保存它 */
   nextCursor: string;
+}
+
+// ───────────────────────────── Query（v1.2） ───────────────────
+
+/** 调用一项 query 操作：operation 是卡片里 query 操作的 id；arguments 只能是它声明过的参数。 */
+export interface QueryRequest {
+  operation: string;
+  arguments: Record<string, string | number | boolean>;
+}
+
+export interface QueryResult {
+  /** 回显请求的操作 id；与请求不一致按 INVALID_SOURCE_RESPONSE 拒收 */
+  operation: string;
+  /** 业务内容，键名原样透传；必须是对象 */
+  data: Record<string, unknown>;
+  /** 数据的观测时间（RFC 3339）；快照类操作必须有（由调用方按卡片检查） */
+  asOf?: string;
+  /** 服务端因大小限制截断了结果 */
+  truncated: boolean;
 }
 
 // ───────────────────── Propose / Execute / Confirm（第二阶段，仅类型预留） ─────────────────────

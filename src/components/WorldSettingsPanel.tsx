@@ -32,7 +32,7 @@ interface Operation {
   id: string;
   label: string;
   capability: string;
-  kind: 'observe' | 'subscribe' | 'write';
+  kind: 'observe' | 'subscribe' | 'write' | 'query';
   objectType?: string;
   mode?: 'get' | 'list';
   eventKinds?: string[];
@@ -91,7 +91,7 @@ async function call<T = any>(method: string, url: string, body?: unknown): Promi
 }
 
 const ACCESS_LABEL = { read_only: '只读', evented: '只读 + 事件', writable: '可写' } as const;
-const KIND_LABEL = { observe: '读取', subscribe: '订阅', write: '写入' } as const;
+const KIND_LABEL = { observe: '读取', subscribe: '订阅', write: '写入', query: '查询' } as const;
 const STATUS_LABEL = { enabled: '已启用', not_connected: '未接入', source_unavailable: '来源不可用' } as const;
 const MATURITY_LABEL = { verified: '已验证', prototype: '原型', unknown: '未验证' } as const;
 const ENFORCE_LABEL = { source: '来源执行', binding: '绑定执行', unverified: '未验证' } as const;
@@ -362,7 +362,7 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                         {ops.map((o) => {
                           const key = `${w.worldId}/${o.id}`;
                           const open = expanded[key];
-                          const locked = o.status === 'not_connected' || o.kind === 'write';
+                          const locked = o.status === 'not_connected' || o.kind === 'write' || o.kind === 'query';
                           const on = !o.disabledByPolicy && !locked;
                           return (
                             <Fragment key={o.id}>
@@ -394,7 +394,7 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                                   aria-checked={on}
                                   aria-label={`${o.label} 开关`}
                                   disabled={locked || busy === key}
-                                  title={o.kind === 'write' ? '写入需要「人批准」流程，暂不可用' : o.status === 'not_connected' ? '来源没有这项能力，无法开启' : on ? '点击关闭' : '点击重新打开'}
+                                  title={o.kind === 'write' ? '写入需要「人批准」流程，暂不可用' : o.kind === 'query' ? '查询类操作暂未对模型开放' : o.status === 'not_connected' ? '来源没有这项能力，无法开启' : on ? '点击关闭' : '点击重新打开'}
                                   onClick={() => void toggle(w, o)}
                                   className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${on ? 'bg-blue-600' : 'bg-slate-300'}`}
                                 >
