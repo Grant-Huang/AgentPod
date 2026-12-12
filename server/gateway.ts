@@ -298,8 +298,9 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'MINIMAX_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://api.minimaxi.com/v1',
-    // 轻量与重推理档都默认 MiniMax-M3.1-Flash
-    suggestedSmallModels: ['MiniMax-M3.1-Flash'],
+    // 轻量档默认 MiniMax-M3：官方文档里唯一能用 thinking.type=disabled 关闭思考的型号（M4 / M3.1-Flash 强制思考）；
+    // 重推理档默认 MiniMax-M3.1-Flash（可用 reasoning_effort 调节思考深度）
+    suggestedSmallModels: ['MiniMax-M3', 'MiniMax-M3.1-Flash'],
     suggestedLargeModels: ['MiniMax-M3.1-Flash'],
   },
   local: {
