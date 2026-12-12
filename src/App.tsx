@@ -69,6 +69,7 @@ import {
   type ChatMessage,
   type ChatSession,
   type ChatTraceItem,
+  type GapTraceInfo,
   type CognitionSnapshot,
   type CompareExperiment,
   type CompareTurnPair,
@@ -347,6 +348,50 @@ function loadInitialChatFontSize(): ChatFontSize {
   return 'sm';
 }
 
+/**
+ * 回答下方的「缺口 N」小标记：这次分析里，外部世界有哪些数据没有 / 读不到，被记进了本机缺口账本。
+ * 刻意做得很小、默认收起，不抢回答本身的注意力；点开才看明细。
+ * 数据来自 record_gap 的结构化结果（trace.gap），只统计记录成功的；同一缺口在同一次分析里只算一个。
+ */
+function GapChip({ message }: { message: ChatMessage }) {
+  const [open, setOpen] = useState(false);
+  const gaps = new Map<string, GapTraceInfo>();
+  for (const t of message.traces || []) {
+    if (t.kind === 'gap' && t.ok && t.gap && !gaps.has(t.gap.id)) gaps.set(t.gap.id, t.gap);
+  }
+  if (gaps.size === 0) return null;
+  const rows = [...gaps.values()];
+
+  return (
+    <div className="mt-2" data-testid="gap-chip">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        title="这次分析里，外部系统没有或读不到的数据，已记到本机缺口账本"
+        className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50/60 px-2 py-0.5 text-[11px] text-amber-800 hover:bg-amber-50 transition-colors"
+      >
+        {open ? <ChevronDown className="w-3 h-3" strokeWidth={1.5} /> : <ChevronRight className="w-3 h-3" strokeWidth={1.5} />}
+        缺口 {rows.length}
+      </button>
+      {open && (
+        <div className="mt-1.5 rounded-md border border-slate-200 bg-slate-50/70 px-3 py-2 text-[11px] text-slate-600 space-y-1.5" data-testid="gap-chip-detail">
+          {rows.map((g) => (
+            <div key={g.id} className="flex flex-wrap items-baseline gap-x-2">
+              <span className="text-slate-800">{g.need}</span>
+              <span className="text-slate-400">{g.kind === 'supply' ? '外部系统没有这类数据' : '有，但这次读不到'}</span>
+              <span className="text-slate-400">
+                {g.recorded === 'new' ? '· 新记录' : `· 累计被挡住 ${g.blockedCount} 次分析`}
+              </span>
+            </div>
+          ))}
+          <div className="text-slate-400">已记在本机，可在 设置 → 外部世界 → 缺口 查看、导出。不会自动发给任何人。</div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function TraceAccordion({ message }: { message: ChatMessage }) {
   const [open, setOpen] = useState(false);
   const traces = message.traces || [];
@@ -474,8 +519,10 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
                         }`}
                         strokeWidth={1.5}
                       />
-                    ) : t.kind === 'search' ? (
+                    ) : t.kind === 'search' || t.kind === 'world' ? (
                       <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
+                    ) : t.kind === 'gap' ? (
+                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" strokeWidth={1.5} />
                     ) : t.kind === 'skill' ? (
                       <Blocks
                         className="w-3.5 h-3.5 text-emerald-600 shrink-0"
@@ -1081,6 +1128,8 @@ function AssistantMessageView({
         onDrillDown={onDrillDown}
       />
 
+      {!message.isStreaming && <GapChip message={message} />}
+
       {message.artifacts && message.artifacts.length > 0 && (
         <div className="mt-3 space-y-2">
           {message.artifacts.map((art) => (
@@ -1534,7 +1583,11 @@ function reduceMessageCore(
                   ? 'soul'
                   : event.tool === 'emit_report_ui'
                     ? 'model'
-                    : 'sql';
+                    : event.tool === 'record_gap'
+                      ? 'gap'
+                      : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll'
+                        ? 'world'
+                        : 'sql';
     const traceId = event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
     const rawLabel = event.purpose || `正在执行 ${event.tool}`;
     const isSyncUiEmit = event.tool === 'emit_report_ui';
@@ -1576,7 +1629,11 @@ function reduceMessageCore(
                 ? 'memory'
                 : event.tool === 'propose_soul_update'
                   ? 'soul'
-                  : 'sql';
+                  : event.tool === 'record_gap'
+                    ? 'gap'
+                    : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll'
+                      ? 'world'
+                      : 'sql';
     const fallbackLabel =
       event.tool === 'web_search'
         ? event.ok
@@ -1628,6 +1685,7 @@ function reduceMessageCore(
           ? `对照实验已拦截：${event.blockedWrite}`
           : toCompletedTraceLabel(prev.label, event.ok),
         blockedWrite: event.blockedWrite ?? prev.blockedWrite,
+        gap: event.gap ?? prev.gap,
         status: event.ok ? 'done' : 'error',
         ok: event.ok,
         detail: event.detail || event.error || prev.detail,
@@ -1647,6 +1705,7 @@ function reduceMessageCore(
       kind,
       label: event.blockedWrite ? `对照实验已拦截：${event.blockedWrite}` : fallbackLabel,
       blockedWrite: event.blockedWrite,
+      gap: event.gap,
       status: event.ok ? 'done' : 'error',
       detail: event.detail || event.error,
       sql: event.sql,

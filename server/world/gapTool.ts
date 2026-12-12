@@ -91,6 +91,8 @@ export async function runRecordGap(args: Record<string, unknown>, collector: Gap
     return {
       ok: true,
       gap_id: r.gap.id,
+      kind: r.gap.kind,
+      need: r.gap.need,
       recorded: r.created ? 'new' : r.countedThisAnalysis ? 'merged' : 'already_recorded_this_analysis',
       blocked_count: r.gap.blockedCount,
       ...(r.note ? { note: r.note } : {}),
