@@ -149,6 +149,16 @@ export class WorldRegistry {
     return out;
   }
 
+  /**
+   * 模型实际可见的操作：卡片（或基础卡片）里的操作，去掉被 AgentPod 策略关掉的。
+   * not_connected 的操作保留——模型需要知道"这类数据没接入"，才能如实告诉用户而不是瞎猜。
+   */
+  async visibleOperations(worldId: string): Promise<{ caps: WorldCapabilities; operations: CardOperation[] }> {
+    const caps = await this.capabilities(worldId);
+    const off = this.policy?.disabledOps(worldId);
+    return { caps, operations: operationsOf(caps).filter((o) => !off?.has(o.id)) };
+  }
+
   /** 世界的能力卡片：v1.1 详细卡片，没有时返回 undefined（调用方用 deriveBasicOperations 兜底）。 */
   async card(worldId: string): Promise<WorldCard | undefined> {
     return (await this.capabilities(worldId)).card;

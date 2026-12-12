@@ -22,6 +22,7 @@ export const COMPARE_SAFE_TOOLS: ReadonlySet<string> = new Set([
   'web_search',
   'create_artifact',
   'world_list',
+  'world_describe',
   'world_observe',
   'world_poll',
 ]);
