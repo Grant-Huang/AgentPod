@@ -332,7 +332,10 @@ export function ChatHistorySidebar({
       style={{ width }}
       className="shrink-0 border-r border-slate-200 bg-slate-50/75 flex flex-col h-full overflow-hidden"
     >
-      {/* 顶栏（h-12，与右侧工作区顶栏对齐）：左 = 收起按钮 + 名称；右 = 搜索 / 新建会话 / 新建对比 */}
+      {/*
+        第一排（h-12，与右侧工作区顶栏对齐）：左 = 收起按钮 + 名称。
+        右边先留空——将来放「会话 | 工作桌面」切换（桌面功能做出来之前不放一个没内容的按钮）。
+      */}
       <div className="h-12 shrink-0 px-3 border-b border-slate-200 bg-white flex items-center justify-between gap-2">
         <div className="flex items-center gap-1.5 min-w-0">
           <button
@@ -348,45 +351,47 @@ export function ChatHistorySidebar({
             AgentPod
           </span>
         </div>
+      </div>
 
-        <div className="flex items-center gap-0.5 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              setSearchOpen((v) => !v);
-              if (searchOpen) setSearchQuery('');
-            }}
-            title="搜索会话"
-            aria-label="搜索会话"
-            className={`w-7 h-7 rounded-md flex items-center justify-center transition-colors ${
-              searchOpen
-                ? 'bg-slate-100 text-slate-900'
-                : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
-            }`}
-          >
-            <Search className="w-4 h-4" strokeWidth={1.5} />
-          </button>
+      {/* 第二排：整行「新建会话」+ 新建对照 + 搜索（侧栏很窄时文字截断，图标不挤掉） */}
+      <div className="shrink-0 px-2.5 py-2 flex items-center gap-1 border-b border-slate-200 bg-white" data-testid="sidebar-actions">
+        <button
+          type="button"
+          onClick={onCreateNewSession}
+          title="新建会话"
+          aria-label="新建会话"
+          className="flex-1 min-w-0 h-8 px-2 rounded-md text-sm text-slate-700 hover:text-slate-900 hover:bg-slate-100 flex items-center gap-2 transition-colors"
+        >
+          <SessionPlusIcon className="w-[18px] h-[18px] shrink-0" />
+          <span className="truncate">新建会话</span>
+        </button>
 
-          <button
-            type="button"
-            onClick={onCreateNewSession}
-            title="新建会话"
-            aria-label="新建会话"
-            className="w-7 h-7 rounded-md text-slate-600 hover:text-slate-900 hover:bg-slate-100 flex items-center justify-center transition-colors"
-          >
-            <SessionPlusIcon className="w-[18px] h-[18px]" />
-          </button>
+        <button
+          type="button"
+          onClick={onCreateCompareSession}
+          title="新建对照实验（A/B，一次只改一个变量）"
+          aria-label="新建对照实验"
+          className="w-8 h-8 shrink-0 rounded-md text-slate-600 hover:text-blue-700 hover:bg-blue-50/70 flex items-center justify-center transition-colors"
+        >
+          <CompareSessionPlusIcon className="w-[18px] h-[18px]" />
+        </button>
 
-          <button
-            type="button"
-            onClick={onCreateCompareSession}
-            title="新建对照实验（A/B，一次只改一个变量）"
-            aria-label="新建对照实验"
-            className="w-7 h-7 rounded-md text-slate-600 hover:text-blue-700 hover:bg-blue-50/70 flex items-center justify-center transition-colors"
-          >
-            <CompareSessionPlusIcon className="w-[18px] h-[18px]" />
-          </button>
-        </div>
+        <button
+          type="button"
+          onClick={() => {
+            setSearchOpen((v) => !v);
+            if (searchOpen) setSearchQuery('');
+          }}
+          title="搜索会话"
+          aria-label="搜索会话"
+          className={`w-8 h-8 shrink-0 rounded-md flex items-center justify-center transition-colors ${
+            searchOpen
+              ? 'bg-slate-100 text-slate-900'
+              : 'text-slate-500 hover:text-slate-900 hover:bg-slate-100'
+          }`}
+        >
+          <Search className="w-4 h-4" strokeWidth={1.5} />
+        </button>
       </div>
 
       {/* Collapsible Search Input */}
