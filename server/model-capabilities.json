@@ -140,6 +140,27 @@
       "note": "MiniMax-M3 可 disabled；不支持调节思考深度（reasoning_effort 会被忽略），只有开/关两档。来源：https://platform.minimax.cn/docs/api-reference/text-openai-api"
     },
     {
+      "id": "nvidia-nemotron-nano-lightning",
+      "providers": ["nvidia", "local", "custom"],
+      "match": "nemotron-3(?:-nano(?:-30b-a3b)?$|\\.5-lightning)",
+      "levels": {
+        "off": { "chat_template_kwargs": { "enable_thinking": false } },
+        "high": { "chat_template_kwargs": { "enable_thinking": true } }
+      },
+      "note": "Nemotron 3 Nano / 3.5 Lightning：只有 chat_template_kwargs.enable_thinking 开/关（默认开）。文档提到 Lightning 有运行时 thinking budget，但没有给出参数名，所以未接入；响应字段名与是否需要回传思考内容文档均未说明，所以不采集、不回传。来源：https://docs.api.nvidia.com/nim/reference/nvidia-nemotron-3-nano-30b-a3b 与 https://catalog.ngc.nvidia.com/orgs/nim/nvidia/models/nemotron-3.5-lightning"
+    },
+    {
+      "id": "nvidia-nemotron-ultra-super-vl",
+      "providers": ["nvidia", "local", "custom"],
+      "match": "nemotron-3(?:\\.5-super-vl|-ultra)",
+      "levels": {
+        "off": { "chat_template_kwargs": { "enable_thinking": false } },
+        "medium": { "chat_template_kwargs": { "enable_thinking": true, "medium_effort": true } },
+        "high": { "chat_template_kwargs": { "enable_thinking": true } }
+      },
+      "note": "Nemotron 3 Ultra / 3.5 Super VL：enable_thinking 开/关，中等强度用 medium_effort=true（必须与 enable_thinking=true 同发；不是 reasoning_effort）。reasoning_budget 在 Ultra 页面里是客户端代码而非服务端参数，所以未接入。响应字段名与回传要求文档均未说明。来源：https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16 与 https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
+    },
+    {
       "id": "openrouter-unified",
       "providers": ["openrouter"],
       "match": ".*",
