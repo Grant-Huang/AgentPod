@@ -103,7 +103,10 @@ describe('卡片解码与校验', () => {
     ['操作标识重复', { operations: [op({}), op({})] }],
     ['操作标识含非法字符', { operations: [op({ id: 'a b' })] }],
     ['未知的操作状态', { operations: [op({ status: 'half_open' })] }],
-    ['未知的操作类型', { operations: [op({ kind: 'delete' })] }],
+    ['操作类型缺失', { operations: [op({ kind: undefined })] }],
+    ['操作类型不是字符串', { operations: [op({ kind: 7 })] }],
+    ['被忽略的未知类型操作标识也不能重复', { operations: [op({ kind: 'teleport' }), op({ kind: 'teleport' })] }],
+    ['被忽略的未知类型操作也要有 label', { operations: [op({ kind: 'teleport', label: '' })] }],
     ['observe 缺取法', { operations: [op({ mode: undefined })] }],
     ['observe 取法非法', { operations: [op({ mode: 'scan' })] }],
     ['observe 缺对象类型', { operations: [op({ object_type: undefined })] }],
@@ -119,6 +122,22 @@ describe('卡片解码与校验', () => {
   for (const [title, over] of bad) {
     it(`拒收：${title}`, () => rejects(wireCard(over)));
   }
+
+  it('前向兼容：未知类型的操作被忽略并记警告，其余操作照常可用', () => {
+    const c = decodeDescribe(wireCard({ operations: [op({}), op({ id: 'mes.a.future', kind: 'teleport', status: 'half_open' })] })).card!;
+    // 未知类型不进 operations（所以不能被开关、也不会被调用），只记在 ignoredOperations
+    assert.deepEqual(c.operations.map((o) => o.id), ['mes.a.b']);
+    assert.deepEqual(c.ignoredOperations, [{ id: 'mes.a.future', kind: 'teleport' }]);
+    // 该类型自己的 status 约定客户端不认识，不因此拒收
+    assert.deepEqual(cardWarnings(c), ['忽略了 1 项未知类型的操作：mes.a.future（teleport）']);
+    // 不认识的类型从不出现时，没有 ignoredOperations 字段
+    assert.equal(decodeDescribe(wireCard({})).card!.ignoredOperations, undefined);
+  });
+
+  it('前向兼容：警告里的类型字符串来自服务端，被截短', () => {
+    const c = decodeDescribe(wireCard({ operations: [op({ kind: 'x'.repeat(500) })] })).card!;
+    assert.ok(cardWarnings(c)[0].length < 120, cardWarnings(c)[0].length + '');
+  });
 
   it('操作标识不以业务域开头只是警告，不拒收', () => {
     const c = decodeDescribe(wireCard({ operations: [op({ id: 'other.a.b' })] })).card!;
@@ -139,6 +158,28 @@ describe('一致性检查 C10–C14', () => {
     assert.equal(r.ok, true);
     assert.equal(status(r, 'C10'), 'skip');
     assert.equal(status(r, 'C11'), undefined);
+  });
+
+  it('前向兼容：卡片里有未知类型的操作 → C10 警告而不是失败，整体仍通过，其余检查照常', async () => {
+    const r = await conformance({ BREAK: 'card_unknown_kind' });
+    assert.equal(r.ok, true, JSON.stringify(r.checks.filter((c) => c.status === 'fail')));
+    assert.equal(status(r, 'C10'), 'warn');
+    for (const id of ['C11', 'C12', 'C13', 'C14']) assert.equal(status(r, id), 'pass', id);
+  });
+
+  it('前向兼容：被忽略的操作不进 Registry 的能力概览，也不能被调用', async () => {
+    const reg = new WorldRegistry();
+    reg.register({ worldId: 'w', label: 'W', backend: new McpWorldClient(await start({ BREAK: 'card_unknown_kind' })) });
+    try {
+      const [w] = await reg.overview();
+      // 可开关、可调用的清单里没有未知类型的操作；它只作为"被忽略"的记录留在卡片里供展示警告
+      const ids = w.operations.map((o) => o.id);
+      assert.ok(!ids.includes('mes.teleport.run'), ids.join(','));
+      assert.ok(ids.includes('mes.work_order.read_status'), '其余操作仍在：' + ids.join(','));
+      assert.deepEqual(w.caps?.card?.ignoredOperations, [{ id: 'mes.teleport.run', kind: 'teleport' }]);
+    } finally {
+      await reg.close(); // 关掉假世界子进程，否则测试进程不会退出
+    }
   });
 
   const broken: Array<[string, Record<string, string>, string]> = [

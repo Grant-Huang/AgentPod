@@ -1,6 +1,6 @@
 # 世界能力卡片 v1.1（草案）
 
-> 状态：**草案 v0.4。** v0.2 依据 MOM-MCP 在 PR #277～#279 里的最新设计做了调整（见文末「修订记录」）。实现分五步进行，进度见 §10。
+> 状态：**草案 v0.5。** v0.2 依据 MOM-MCP 在 PR #277～#279 里的最新设计做了调整（见文末「修订记录」）。实现分五步进行，进度见 §10。
 > 本文是 [WORLD_PROTOCOL.md](WORLD_PROTOCOL.md)（v1）的**向后兼容扩展**，只扩展 `world.describe` 的回包。
 > `world.observe`、`world.subscribe` 的线上格式不变。
 > 后续：命名查询（`query`）见 [v1.2 草案](WORLD_CARD_V1_2.md)。
@@ -250,11 +250,11 @@
 
 这些是 AgentPod 侧的规则，实现时会写进 `server/world/validate.ts` 和 `registry.ts`。
 
-**校验（失败按 `INVALID_SOURCE_RESPONSE` 拒收整张卡片）：**
+**校验（失败按 `INVALID_SOURCE_RESPONSE` 拒收整张卡片，第 3 条的未知 `kind` 除外）：**
 
 1. `operations[].id` 在卡片内不重复。
 2. `observe` 操作必须有 `object_type` 和 `mode`；`subscribe` 操作必须有 `event_kinds`。
-3. `status` 和 `kind` 只能取已知值。
+3. `status` 只能取已知值。`kind` 是字符串但不认识（比如将来新增的类型）的操作**被忽略并记警告，其余操作照常使用**；`kind` 缺失或不是字符串仍拒收整卡。被忽略的操作仍要有合法的 `id`（卡片内不重复）和 `label`、`capability`，也计入操作数上限；它自己类型的 `status` 等约定客户端不认识，不检查。被忽略的操作不能被开关、也不会被调用，只作为警告展示（一致性检查 C10 为 `warn`，不是失败）。
 4. `identifiers[].kind` 在卡片内不重复。
 5. `fields[].identifier_kind` 和 `identifiers[].kind` 要能对上。
 6. 卡片大小有上限（操作数、字段数、总字符数）。超出时拒收，不静默截断。
@@ -374,6 +374,8 @@ PR #277 的「映射变更影响预览」和本文 §5「来源变化」要解�
 之后不在本轮的：员工授权。
 
 ## 修订记录
+
+- **v0.5**：§5 第 3 条：未知 `kind` 的操作忽略并警告，不再拒收整卡（为 [v1.2](WORLD_CARD_V1_2.md) 以及将来新增操作类型做前向兼容）。
 
 - **v0.4**：§10 加入步骤 5（缺口记录）。
 
