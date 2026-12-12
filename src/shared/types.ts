@@ -259,7 +259,8 @@ export type SkillToolId =
   | 'world_list'
   | 'world_describe'
   | 'world_observe'
-  | 'world_poll';
+  | 'world_poll'
+  | 'record_gap';
 
 export type ConflictPolicy = 'replace' | 'block' | 'create_copy';
 

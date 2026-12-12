@@ -8,5 +8,7 @@ export { McpWorldBackend, type McpBackendConfig, type McpToolCaller, type ToolMa
 export { McpStdioCaller, type StdioOptions } from './stdioCaller.ts';
 export { getWorldRegistry, hasConfiguredWorlds, parseWorldConfig, LazyWorldBackend, backendFor, type WorldConfigEntry } from './config.ts';
 export { runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './tools.ts';
+export { GapEvidenceCollector, runRecordGap, RECORD_GAP_DECLARATION } from './gapTool.ts';
+export { GapLedger, getGapLedger, exportMarkdown, type GapRecord, type GapKind, type GapStatus } from './gaps.ts';
 export { McpWorldClient } from './protocolClient.ts';
 export * from './wire.ts';
