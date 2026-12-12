@@ -10,6 +10,7 @@
  * 数据全部来自 /api/world/*，所有判断都在服务端，这里只负责展示与操作。
  */
 import { Fragment, useCallback, useEffect, useState } from 'react';
+import { GapLedgerPanel } from './GapLedgerPanel';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Eye, Globe, Loader2, RefreshCw } from 'lucide-react';
 
 interface WorldPanelProps {
@@ -114,7 +115,7 @@ const Badge = ({ tone, children, title }: { tone: string; children: React.ReactN
 /** 来源的人读名称：OpenMES（plant-a） */
 const sourceName = (s?: { label: string; instance?: string }) => (s ? (s.instance ? `${s.label}（${s.instance}）` : s.label) : '');
 
-type View = 'connections' | 'operations' | 'model';
+type View = 'connections' | 'operations' | 'model' | 'gaps';
 
 export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
   const [view, setView] = useState<View>('connections');
@@ -250,6 +251,7 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
             {subTab('connections', '连接')}
             {subTab('operations', '能力与启用')}
             {subTab('model', '模型视图')}
+            {subTab('gaps', '缺口')}
           </div>
 
           {/* ───────── 连接 ───────── */}
@@ -454,6 +456,9 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
               })}
             </div>
           )}
+
+          {/* ───────── 缺口 ───────── */}
+          {view === 'gaps' && <GapLedgerPanel onFeedback={onFeedback} />}
 
           {/* ───────── 模型视图 ───────── */}
           {view === 'model' && (

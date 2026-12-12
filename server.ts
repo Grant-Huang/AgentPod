@@ -27,6 +27,7 @@ import { resolveThinking } from './server/thinking.ts';
 import { runHarnessSession } from './server/harness.ts';
 import { createAuth, loadSessionSecret, resolveAuthMode } from './server/auth.ts';
 import { worldRouter } from './server/world/routes.ts';
+import { gapsRouter } from './server/world/gapRoutes.ts';
 import { judgeAbPair, sanitizeJudgeExperiment } from './server/judge.ts';
 import { sanitizeRunInfo } from './src/shared/runmode.ts';
 import { withSharedRun } from './server/sharedResults.ts';
@@ -157,6 +158,7 @@ async function startServer() {
   app.use('/api/auth', auth.router);
   app.use('/api', auth.guard);
   app.use('/api/world', worldRouter());
+  app.use('/api/gaps', gapsRouter());
 
   app.get('/api/gateway/providers', (_req, res) => {
     res.json({

@@ -366,6 +366,7 @@ describe('真实 server.ts 进程', () => {
       ['GET', '/api/tasks'], ['GET', '/api/tasks/x/stream'], ['GET', '/api/gateway/providers'],
       ['POST', '/api/gateway/keys'], ['POST', '/api/skills/install'], ['DELETE', '/api/skills/x'],
       ['GET', '/api/world/overview'], ['GET', '/api/world/model-view'], ['PUT', '/api/world/w/operations/x'], ['POST', '/api/world/w/test'], ['POST', '/api/world/w/acknowledge-source'],
+      ['GET', '/api/gaps'], ['GET', '/api/gaps/export'], ['PATCH', '/api/gaps/x'],
     ] as const) {
       const r = await fetch(`${base}${p}`, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'POST' ? '{}' : undefined });
       assert.equal(r.status, 401, `${method} ${p} 应要求登录`);
