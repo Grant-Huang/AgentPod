@@ -30,6 +30,7 @@ import path from 'path';
 import type { WorldBackend } from './backend.ts';
 import { WorldError } from './errors.ts';
 import { McpWorldClient } from './protocolClient.ts';
+import { FileWorldPolicy, policyFilePath } from './policy.ts';
 import { WorldRegistry } from './registry.ts';
 import { McpStdioCaller } from './stdioCaller.ts';
 import type {
@@ -165,7 +166,7 @@ let loadError: string | null = null;
 /** 读取配置并建立注册表；配置文件不存在返回空注册表；配置有误时返回空注册表并记录原因（不拖垮服务）。 */
 export function getWorldRegistry(): WorldRegistry {
   if (registry) return registry;
-  registry = new WorldRegistry();
+  registry = new WorldRegistry(new FileWorldPolicy(policyFilePath()));
   try {
     const file = CONFIG_FILE();
     if (!fs.existsSync(file)) return registry;
