@@ -231,8 +231,9 @@ npm run start    # 生产模式运行 server.ts
 
 ```text
 ├── AGENTS.md                  # AI 与开发者协作规范、运行时红线与文档同步 DoD
-├── server.ts                  # Express 入口、SSE 流式接口、CRUD API 与 Vite 中间件挂载
+├── server.ts                  # Express 入口、监听端口解析、鉴权门挂载与 Vite 中间件
 ├── server/
+│   ├── appRoutes.ts           # API 路由与重型依赖异步注册入口（避免阻塞冷启动）
 │   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
 │   ├── thinking.ts            # 模型 Thinking 能力声明匹配、降级与推理内容回传规则
 │   ├── auth.ts                # 单用户登录门与监听主机安全检查
