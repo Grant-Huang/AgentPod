@@ -32,7 +32,6 @@ import {
   Square,
   ShieldAlert,
   ShieldCheck,
-  SlidersHorizontal,
   Workflow,
   Wrench,
   X,

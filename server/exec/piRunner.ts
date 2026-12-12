@@ -18,7 +18,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { ModelEndpointConfig, StreamEvent, TokenUsage } from '../../src/shared/types.ts';
+import type { ModelEndpointConfig, TokenUsage } from '../../src/shared/types.ts';
 import { PROVIDER_CATALOG, resolveEndpointApiKey, resolveEndpointBaseUrl, resolveKeyValue } from '../gateway.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { confinementExtension } from './confine.ts';

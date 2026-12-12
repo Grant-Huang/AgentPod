@@ -260,7 +260,7 @@ const settingsOf = (light: Fake, big: Fake): GatewaySettings => ({
 });
 
 /** 抽取：含 A 句的片段给出"引文属实"的事实 + 一个行动项（指派"相关人员"）；含 B 句的给"编造引文的 stated"和一个凭空指派的行动项 */
-const extractor = (system: string, user: string): string => {
+const extractor = (_system: string, user: string): string => {
   const out: Record<string, unknown[]> = { facts: [], signals: [], actions: [], disagreements: [], suspects: [] };
   if (user.includes(LINE_A)) {
     out.facts.push({ basis: 'stated', topic: '报表导出', content: '设备部每周手工导出三次报表', quote: LINE_A, speaker: '张三' });

@@ -10,12 +10,10 @@ import {
   computeManifestDiff,
   findMatchingDesktops,
   getDesktopTabKey,
-  pruneDesktopVersions,
   sanitizeScalarParams,
   wrapDesktopHtmlWithBridge,
   type DesktopManifest,
   type DesktopSummary,
-  type DesktopVersion,
 } from '../src/shared/desktopTypes.ts';
 import { DesktopStore, invokeDesktopOperation } from '../server/desktops.ts';
 import { verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
@@ -27,60 +25,7 @@ import { WorldRegistry } from '../server/world/registry.ts';
 
 const FAKE_WORLD = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
 
-function makeVersion(n: number, opts?: { starred?: boolean; opId?: string; write?: boolean }): DesktopVersion {
-  return {
-    id: `ver_${n}`,
-    versionNumber: n,
-    status: 'solidified',
-    starred: Boolean(opts?.starred),
-    title: `v${n}`,
-    summary: `summary ${n}`,
-    prompt: `prompt ${n}`,
-    html: `<html><body>v${n}</body></html>`,
-    manifest: {
-      worldIds: ['mes'],
-      operations: opts?.opId
-        ? [
-            {
-              id: opts.opId,
-              worldId: 'mes',
-              operationId: opts.opId,
-              label: opts.opId,
-              mode: opts.write ? 'write' : 'query',
-              access: opts.write ? 'write' : 'read',
-            },
-          ]
-        : [],
-      intents: [],
-      acceptsParams: [],
-    },
-    createdAt: '2026-12-11T00:00:00.000Z',
-    solidifiedAt: '2026-12-11T00:00:00.000Z',
-  };
-}
-
 describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
-  it('pruneDesktopVersions：保留最近 3 个普通版本 + 全部加星版本 + 当前激活版本', () => {
-    const v1 = makeVersion(1, { starred: true });
-    const v2 = makeVersion(2);
-    const v3 = makeVersion(3);
-    const v4 = makeVersion(4);
-    const v5 = makeVersion(5);
-
-    const kept = pruneDesktopVersions([v1, v2, v3, v4, v5], 'ver_5');
-    assert.deepEqual(
-      kept.map((v) => v.versionNumber),
-      [5, 4, 3, 1],
-    );
-
-    // 回退到旧的未加星版本 v2 时，v2（激活）保留且占用 1 个普通名额，高版本最新 2 个仍保留
-    const keptAfterRollback = pruneDesktopVersions([v1, v2, v3, v4, v5], 'ver_2');
-    assert.deepEqual(
-      keptAfterRollback.map((v) => v.versionNumber),
-      [5, 4, 2, 1],
-    );
-  });
-
   it('computeManifestDiff：写操作或新增操作时触发固化审查', () => {
     const base: DesktopManifest = {
       worldIds: ['mes'],

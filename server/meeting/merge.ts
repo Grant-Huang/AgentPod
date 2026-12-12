@@ -42,10 +42,6 @@ export const MERGE_SYSTEM_PROMPT = `你是会议纪要的"归并器"。输入是
 
 const str = (v: unknown, max = 300): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
-function isClusterable(i: { kind: string }): i is Clusterable {
-  return i.kind === 'fact' || i.kind === 'signal';
-}
-
 /** 供归并模型阅读的条目行（不含引文，控制 Token） */
 export function describeItemForMerge(item: Clusterable): string {
   const tag = item.kind === 'fact' ? (item.basis === 'stated' ? '陈述' : '推测') : `信号:${item.signal}`;

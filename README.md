@@ -5,11 +5,12 @@
 AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造运营/专业知识工作者的全栈智能体工作桌面。系统围绕**“轻量小模型承担 80% 常规调度与执行，强推理大模型承担关键核验、熔断兜底与统稿收口”**与**“确定性业务底座 + 生成式工作桌面（G-UI）”**的架构理念构建，集成了制造运营工作桌面、World Protocol 外部系统接入、数据问答、多格式文档精读、Tavily 实时联网搜索、可下载文件工坊、A/B 模型盲测对比以及可持久化编辑的 Skills / Tools / DAG 工作流引擎。
 
 > **AI / 新接手开发者第一时间必读（Onboarding Reading Order）**：如果由另一个 AI 代理或工程师接手阅读与继续开发本仓库，请按以下顺序快速建立全局认知，避免踩进安全边界或旧假设的坑：
-> 1. **全局入口与目录**（本文档 `README.md`）：先看下方的「核心特性」「项目目录」「快速开始与校验命令」。
-> 2. **工作桌面（G-UI）原则、模式与反模式**（**强烈建议优先必读**）：[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md) —— 明确设计态 vs 运行态隔离、为何不依赖纯 AI 围栏、员工自建桌面安全边界、三端 Token 与用户态业务子集约束。
-> 3. **运行架构与安全底线**：[`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)（Direct/Native/Pi 三级执行与审批状态）与 [`docs/AUTH.md`](docs/AUTH.md)（单用户认证与非回环地址拒绝启动规则）。
-> 4. **制造桌面与 World 外部系统协议**：[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md) · [`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md) · [`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md) · [`docs/WORLD_CARD_V1_2.md`](docs/WORLD_CARD_V1_2.md)。
-> 5. **总体认知演化蓝图**：[`docs/DESIGN_ARCHITECTURE.md`](docs/DESIGN_ARCHITECTURE.md)（含 Memory · Soul · Taste 与防重策略）。
+> 1. **工程协作约定与完成定义（DoD）**：[`AGENTS.md`](AGENTS.md) —— Node 22 原生 TS 兼容约束、架构红线、文档/代码同步规范与提交前必跑检查。
+> 2. **全局入口与目录**（本文档 `README.md`）：先看下方的「核心特性」「项目目录」「快速开始与校验命令」。
+> 3. **工作桌面（G-UI）原则、模式与反模式**（**强烈建议优先必读**）：[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md) —— 明确设计态 vs 运行态隔离、为何不依赖纯 AI 围栏、员工自建桌面安全边界、三端 Token 与用户态业务子集约束。
+> 4. **运行架构与安全底线**：[`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)（Direct/Native/Pi 三级执行与审批状态）与 [`docs/AUTH.md`](docs/AUTH.md)（单用户认证与非回环地址拒绝启动规则）。
+> 5. **制造桌面与 World 外部系统协议**：[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md) · [`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md) · [`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md) · [`docs/WORLD_CARD_V1_2.md`](docs/WORLD_CARD_V1_2.md)。
+> 6. **总体认知演化蓝图**：[`docs/DESIGN_ARCHITECTURE.md`](docs/DESIGN_ARCHITECTURE.md)（含 Memory · Soul · Taste 与防重策略）。
 
 ---
 
@@ -182,8 +183,8 @@ npm run dev
 ### 构建与校验命令
 
 ```bash
-npm run lint     # TypeScript 类型检查 (tsc --noEmit)
-npm test         # Direct-first 路由/任务/端到端测试 (tsx --test)
+npm run lint     # TypeScript 类型与未用符号检查 (tsc --noEmit)
+npm test         # 路由/任务/World/G-UI/评测及文档一致性测试 (tsx --test)
 npm run auth:hash # 生成登录凭据（见 docs/AUTH.md）
 npm run build    # 前端 Vite 生产打包 (dist/)
 npm run start    # 生产模式运行 server.ts
@@ -229,6 +230,7 @@ npm run start    # 生产模式运行 server.ts
 ## 项目目录与持久化文件
 
 ```text
+├── AGENTS.md                  # AI 与开发者协作规范、运行时红线与文档同步 DoD
 ├── server.ts                  # Express 入口、SSE 流式接口、CRUD API 与 Vite 中间件挂载
 ├── server/
 │   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
@@ -293,10 +295,10 @@ npm run start    # 生产模式运行 server.ts
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
 
-### 运行时本地持久化文件（运行时数据，多数已加入 `.gitignore`）
+### 运行时本地持久化文件（已加入 `.gitignore`，不入库）
 - `.agentpod_desktops.json`：工作桌面与个人历史归档库持久化数据
 - `.agentpod_worlds.json` / `.agentpod_world_policy.json` / `.agentpod_gaps.json`：World 清单、策略收窄与数据缺口记录
-- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据（当前未在 `.gitignore` 中，请勿手动提交）
+- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据
 - `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）
 - `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥
 - `.agentpod_auth.json`：未显式配置 `AGENTPOD_SESSION_SECRET` 时自动生成的会话签名密钥（权限 0600）

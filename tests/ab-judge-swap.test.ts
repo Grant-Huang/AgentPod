@@ -109,7 +109,7 @@ describe('换位复评', () => {
   });
 
   it('第二次调用失败：保留第一次结果，并说明没能换位复评', async () => {
-    const s = await judgeServer((t, n) => (n === 1 ? { a: 5, b: 2 } : 'fail'));
+    const s = await judgeServer((_t, n) => (n === 1 ? { a: 5, b: 2 } : 'fail'));
     try {
       const r = await run(s);
       assert.equal(r.positionCheck?.performed, false);

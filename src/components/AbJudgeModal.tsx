@@ -8,7 +8,6 @@ import { AlertTriangle, Gavel, Loader2, X } from 'lucide-react';
 import { AB_JUDGE_RUBRIC, AB_JUDGE_RUBRIC_PERSPECTIVE, isSameModelEndpoint } from '../shared/judge';
 import type {
   AbJudgeReport,
-  AbJudgeSideInput,
   CompareTurnPair,
   CompareVariable,
   GatewaySettings,

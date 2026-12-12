@@ -286,40 +286,6 @@ export interface DesktopWorldOption {
   }>;
 }
 
-export const DEFAULT_UNSTARRED_VERSION_KEEP = 3;
-
-/**
- * 3 + ★ 版本保留裁剪规则：
- * - 永远保留：当前激活版本 + 所有加星（★）锁存版本
- * - 其余未加星的已固化版本按 versionNumber 降序仅保留前 `keepUnstarred`（默认 3）个
- *   （若当前激活版本本身未加星，它已占用 3 个普通配额之一）
- */
-export function pruneDesktopVersions(
-  versions: DesktopVersion[],
-  activeVersionId: string | null,
-  keepUnstarred = DEFAULT_UNSTARRED_VERSION_KEEP,
-): DesktopVersion[] {
-  const sorted = [...versions].sort((a, b) => b.versionNumber - a.versionNumber);
-  const kept: DesktopVersion[] = [];
-  let unstarredCount = 0;
-
-  // 第一遍先统计当前激活未加星版本是否在内，确保它占配额但绝不被误删
-  const activeUnstarred = sorted.find((v) => v.id === activeVersionId && !v.starred);
-  if (activeUnstarred) unstarredCount = 1;
-
-  for (const v of sorted) {
-    if (v.id === activeVersionId || v.starred) {
-      kept.push(v);
-      continue;
-    }
-    if (unstarredCount < keepUnstarred) {
-      kept.push(v);
-      unstarredCount += 1;
-    }
-  }
-  return kept;
-}
-
 function bindingKey(op: DesktopOperationBinding): string {
   return `${op.worldId}::${op.mode}::${op.operationId}::${op.objectType ?? ''}`;
 }
