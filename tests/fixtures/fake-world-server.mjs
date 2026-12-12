@@ -7,6 +7,7 @@
 //   CARD         off（默认，只给基础能力）| on（v1.1 详细卡片）
 //     卡片相关 BREAK：card_dup_ids | card_bad_identifier_ref | card_revision_flaps | card_serves_not_connected
 //                | card_types_mismatch | card_bad_status
+//     前向兼容（不算不合规）：card_unknown_kind —— 卡片里多一项客户端不认识的操作类型，应被忽略并警告
 //     DOMAIN / SYSTEM / INSTANCE / REVISION：卡片里的业务域、来源系统、实例别名、revision（默认 mes / openmes / 无 / r-1）
 import { createInterface } from 'node:readline';
 
@@ -47,6 +48,7 @@ const card = () => {
     { id: BREAK === 'card_dup_ids' ? `${domain}.work_order.read_status` : `${domain}.work_order.read_list`, label: '读工单列表', capability: 'work_order', kind: 'observe', object_type: 'work_order', mode: 'list', status: 'enabled' },
     { id: `${domain}.downtime.read`, label: '读停机记录', capability: 'equipment', kind: 'observe', object_type: 'downtime', mode: 'list', status: BREAK === 'card_types_mismatch' ? 'enabled' : 'not_connected', reason: 'source_lacks_capability' },
   ];
+  if (BREAK === 'card_unknown_kind') ops.push({ id: `${domain}.teleport.run`, label: '将来才有的操作类型', capability: 'work_order', kind: 'teleport', status: 'enabled' });
   if (MODE === 'evented') ops.push({ id: `${domain}.events.subscribe`, label: '订阅事件', capability: 'events', kind: 'subscribe', event_kinds: ['equipment_stopped', 'equipment_alarm'], status: 'enabled' });
   return {
     card_version: '1.1',

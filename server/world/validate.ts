@@ -21,7 +21,8 @@ export function parseCapabilities(raw: unknown): WorldCapabilities {
   if (!isStrArr(raw.objectTypes) || !isStrArr(raw.eventKinds)) bad('能力声明（类型列表）');
   if (!CONSISTENCY.includes(raw.snapshotConsistency as string)) bad('能力声明（一致性）');
   if (!Array.isArray(raw.actions)) bad('能力声明（动作）');
-  if (raw.card !== undefined) parseCard(raw.card);
+  // 用校验后的卡片替换原卡片：未知类型的操作在这里被剔除（见 parseCard）
+  if (raw.card !== undefined) return { ...raw, card: parseCard(raw.card) } as unknown as WorldCapabilities;
   return raw as unknown as WorldCapabilities;
 }
 
@@ -41,13 +42,24 @@ const OP_ID_RE = /^[A-Za-z0-9_.-]{1,120}$/;
 /** 校验结果之外的软问题（不拒收，只记日志 / 给界面看）。 */
 export function cardWarnings(card: WorldCard): string[] {
   const out: string[] = [];
+  const ignored = card.ignoredOperations ?? [];
+  if (ignored.length) {
+    // 类型字符串来自服务端，截短后再放进警告
+    const shown = ignored.slice(0, 10).map((o) => `${o.id}（${o.kind.slice(0, 40)}）`).join('、');
+    out.push(`忽略了 ${ignored.length} 项未知类型的操作：${shown}${ignored.length > 10 ? ' 等' : ''}`);
+  }
   for (const op of card.operations) {
     if (!op.id.startsWith(`${card.domain.id}.`)) out.push(`操作「${op.id}」的标识不以业务域「${card.domain.id}」开头`);
   }
   return out;
 }
 
-/** 校验 v1.1 卡片（camelCase 内部形式）。任何不符合都拒收整张卡片。 */
+/**
+ * 校验 v1.1 卡片（camelCase 内部形式），返回校验后的卡片。
+ * 结构不符合一律拒收整张卡片；**唯一的例外**：操作的 kind 是字符串、但不在已知集合里
+ * （比如将来新增的类型）——这样的操作被忽略并记入 ignoredOperations，其余操作照常使用。
+ * 被忽略的操作仍要通过最基本的检查（id、label、capability、标识不重复），数量也计入上限。
+ */
 export function parseCard(raw: unknown): WorldCard {
   const what = '能力卡片';
   if (!isObj(raw) || raw.cardVersion !== '1.1') return bad(`${what}（版本）`);
@@ -73,11 +85,18 @@ export function parseCard(raw: unknown): WorldCard {
   // 操作
   if (!Array.isArray(raw.operations) || raw.operations.length > CARD_LIMITS.operations) bad(`${what}（操作清单）`);
   const ids = new Set<string>();
+  const kept: unknown[] = [];
+  const ignored: Array<{ id: string; kind: string }> = [];
   for (const op of raw.operations as unknown[]) {
     if (!isObj(op) || !isStr(op.id) || !OP_ID_RE.test(op.id) || !isStr(op.label) || !isStr(op.capability)) bad(`${what}（操作）`);
     const o = op as Record<string, unknown>;
     if (ids.has(o.id as string)) bad(`${what}（操作标识重复）`);
     ids.add(o.id as string);
+    // 未知类型：忽略并记警告。status 等字段属于该类型自己的约定，客户端不认识，不检查
+    if (isStr(o.kind) && !OP_KINDS.includes(o.kind)) {
+      ignored.push({ id: o.id as string, kind: o.kind });
+      continue;
+    }
     if (!OP_KINDS.includes(o.kind as string) || !OP_STATUS.includes(o.status as string)) bad(`${what}（操作类型或状态）`);
     if (o.reason !== undefined && !isStr(o.reason)) bad(`${what}（reason）`);
     if (o.maturity !== undefined && !MATURITY.includes(o.maturity as string)) bad(`${what}（maturity）`);
@@ -99,8 +118,9 @@ export function parseCard(raw: unknown): WorldCard {
       }
     }
     if (o.freshness !== undefined && (!isObj(o.freshness) || !FRESHNESS.includes(o.freshness.mode as string))) bad(`${what}（freshness）`);
+    kept.push(op);
   }
-  return raw as unknown as WorldCard;
+  return { ...raw, operations: kept, ...(ignored.length ? { ignoredOperations: ignored } : {}) } as unknown as WorldCard;
 }
 
 function parseObject(raw: unknown): WorldObject {
