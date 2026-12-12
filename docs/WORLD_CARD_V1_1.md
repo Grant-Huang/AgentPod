@@ -1,6 +1,6 @@
 # 世界能力卡片 v1.1（草案）
 
-> 状态：**草案 v0.1，仅供与 MOM-MCP 一侧对齐，尚未实现，也不改变现行协议。**
+> 状态：**草案 v0.2。** v0.2 依据 MOM-MCP 在 PR #277～#279 里的最新设计做了调整（见文末「修订记录」）。实现分三步进行，进度见 §10。
 > 本文是 [WORLD_PROTOCOL.md](WORLD_PROTOCOL.md)（v1）的**向后兼容扩展**，只扩展 `world.describe` 的回包。
 > `world.observe`、`world.subscribe` 的线上格式不变。
 
@@ -62,7 +62,7 @@
     "card_version": "1.1",
     "card_revision": "r-7f3a9c",
     "domain": { "id": "mes", "label": "MES/MOM" },
-    "source": { "system": "openmes", "label": "OpenMES", "version": "faccc52", "mapping_version": "0.1" },
+    "source": { "system": "openmes", "label": "OpenMES", "instance": "plant-a", "version": "faccc52", "mapping_version": "0.1" },
 
     "identifiers": [
       { "kind": "work_order_no", "label": "工单号", "object_types": ["work_order"], "field": "order_no" }
@@ -70,7 +70,7 @@
 
     "operations": [
       {
-        "id": "mes.work_order.read",
+        "id": "mes.work_order.read_status",
         "label": "读工单",
         "capability": "work_order",
         "kind": "observe",
@@ -127,6 +127,7 @@
 |---|---|
 | `system` | 来源系统的稳定标识（如 `openmes`、`odoo`、`carbon`） |
 | `label` | 人读名称，界面和模型回答里使用 |
+| `instance` | 可选。来源实例的人读别名，用于区分同一系统的多个实例（比如两套 Odoo）。参与「来源是否变了」的判断 |
 | `version` | 来源系统的版本或固定修订，**只用于相等比较和展示**，不解析 |
 | `mapping_version` | MOM-MCP 把该来源映射成统一操作的映射版本，同样只比较相等 |
 
@@ -155,7 +156,7 @@
 
 | 字段 | 含义 |
 |---|---|
-| `id` | 稳定的操作标识，如 `mes.work_order.read`。**切换来源时必须保持不变**，这样模型和已保存的分析不受影响 |
+| `id` | 稳定的操作标识，建议格式 `<域>.<对象>.<动作>`，如 `mes.work_order.read_status`（与 MOM-MCP 的命名一致）。**切换来源时必须保持不变**，这样模型和已保存的分析不受影响。客户端只要求它非空、不超过 120 字符、只含字母数字和 `_ . -`；不符合建议格式只记警告，不拒收 |
 | `label` | 人读名称 |
 | `capability` | 所属能力（第二层分组），如 `work_order`、`equipment`。只用于分组展示 |
 | `kind` | `observe`（对应 `world.observe`）、`subscribe`（对应 `world.subscribe`）、`write`（第二阶段，v1.1 只保留名字） |
@@ -174,6 +175,7 @@
 - `observe` + `object_type` + `mode`：恰好对应一次 `world.observe`。`mode: "get"` 对应带 `selection.id`，`mode: "list"` 对应不带 `id`。
 - 因此 AgentPod 收窄某项操作时，可以在**不改 observe 线上格式**的前提下拦截对应调用，被关掉的调用不会到达服务端。
 - 同一个对象类型的 `get` 和 `list` 是两项操作，可以分别开关。
+- **多项操作可以共用同一个（`object_type`，`mode`）**，比如 MOM-MCP 的原型里，按字段子集拆出 `read_status` 和 `read_progress` 两项。这时 AgentPod 的拦截粒度就是（`object_type`，`mode`）：只有对应的操作**全部**关闭，这个调用才被拦截。要真正按字段限制，只能由服务端不返回（见 §8）。
 - `fields` **只是说明**，AgentPod 无法在客户端按字段过滤。需要字段级限制时，必须由服务端不返回，见 §8。
 
 ### 4.5 状态与原因
@@ -181,8 +183,8 @@
 | `status` | 含义 | 模型能调吗 |
 |---|---|---|
 | `enabled` | 工厂已启用，来源具备，当前可用 | 可以 |
-| `not_connected` | **来源没有这项能力**，或 MOM-MCP 尚未适配。这是缺口分析的供给侧依据 | 不可以，调用返回 `UNSUPPORTED_CAPABILITY` |
-| `source_unavailable` | 能力存在，但来源当前读不到 | 不可以，调用返回 `WORLD_UNAVAILABLE`，**不转去别的来源** |
+| `not_connected` | **来源没有这项能力**，或 MOM-MCP 尚未适配、映射被暂停。这是缺口分析的供给侧依据 | 不可以。客户端预先拦截，返回 `UNSUPPORTED_CAPABILITY`，不发给服务端 |
+| `source_unavailable` | 能力存在，但来源描述时刻读不到 | 客户端**不预先拦截**，照常发给服务端，由服务端实时判断；服务端仍不可用则返回 `WORLD_UNAVAILABLE`，**不转去别的来源** |
 
 `reason` 的第一版取值（待定，见 §8）：
 
@@ -190,6 +192,7 @@
 |---|---|
 | `source_lacks_capability` | `not_connected` |
 | `not_adapted` | `not_connected`：来源有，MOM-MCP 还没适配 |
+| `mapping_suspended` | `not_connected`：映射被暂停或缺失。MOM-MCP 的设计写明「暂停或映射缺失时操作不可用，运行时不自动切换来源」 |
 | `source_down` | `source_unavailable`：来源不可达 |
 | `source_auth` | `source_unavailable`：身份被来源拒绝 |
 
@@ -251,7 +254,7 @@
 1. `operations[].id` 在卡片内不重复。
 2. `observe` 操作必须有 `object_type` 和 `mode`；`subscribe` 操作必须有 `event_kinds`。
 3. `status` 和 `kind` 只能取已知值。
-4. 两项 `enabled` 的操作，不得对应同一个（`object_type`，`mode`）。这是「每个域只有一个权威来源」在卡片里的体现：同一件事不能有两个出处。
+4. `identifiers[].kind` 在卡片内不重复。
 5. `fields[].identifier_kind` 和 `identifiers[].kind` 要能对上。
 6. 卡片大小有上限（操作数、字段数、总字符数）。超出时拒收，不静默截断。
 
@@ -259,6 +262,12 @@
 
 - `object_types` 应等于所有 `enabled` 的 `observe` 操作的对象类型集合。不一致时，**以更窄的为准**（取交集），并记日志。这保证「只能收窄」。
 - `event_kinds`、`actions` 同理。
+
+**每个业务域只有一个世界（AgentPod 侧强制）：**
+
+- 一个世界对应一个业务域，不同世界不能声明同一个 `domain.id`。AgentPod 不认识具体系统，但能看出「两个世界声称是同一个域」。
+- 发现冲突时，**所有声明该域的世界一律拒绝使用**，返回 `ACCESS_DENIED` 并在信息里写明冲突的域和世界，不替用户挑一个。这保证「同一工厂、同一业务域，任何时刻只有一个生效来源」，换来源时必须先把旧的下线。
+- 这只防止配置错误，**不是**让 AgentPod 去选来源。选哪个系统仍是 MOM-MCP 部署配置的事（见 §8 第 1 项）。
 
 **收窄：**
 
@@ -269,7 +278,7 @@
 **来源变化：**
 
 - AgentPod 保存最近一次看到的 `source.system`、`source.version`、`source.mapping_version`。三者任一变化，界面给出提示。
-- 其中 `source.system` 变化（比如 OpenMES 换成 Carbon）时：已保存的游标一律作废，已保存的分析需标明出自哪个来源和版本。
+- 其中 `source.system` 或 `source.instance` 变化（比如 OpenMES 换成 Carbon，或换了另一套 Odoo）时：已发出的游标一律作废（游标里带来源标识，不符返回 `CURSOR_EXPIRED`），已保存的分析需标明出自哪个来源和版本。
 - `card_revision` 变化但上面三者没变，只提示「能力清单有更新」，不作废游标。
 
 **给模型的卡片（`world_describe` 工具）：**
@@ -300,14 +309,15 @@
 |---|---|---|
 | `source` 来源标签与版本 | 文档里有固定的来源版本（如 OpenMES `faccc52…`、Odoo `19.0-20261112`） | 需要放进 `describe` |
 | `mapping_version` | 有：工单观测映射版本，Odoo 与 Carbon 社区 REST 为 `0.2`，OpenMES 与 Carbon 原生 MCP 为 `0.1` | 需要放进 `describe` |
-| `domain`（业务域绑定） | 在我读到的文档里**未找到**「工厂 → 业务域 → 权威系统 → 已启用能力」这样的清单。已有的绑定是单站点、单来源、单条记录的粒度 | **最大的差距**，需要 MOM-MCP 一侧设计 |
+| `domain`（业务域绑定） | PR #277 的设计文档（`docs/ANALYSIS_WORKBENCH_DESIGN.md`，草稿未合并）已有「业务域 → 能力 → 操作」的模型和操作标识（如 `mes.work_order.read_status`），原型里可为 MES/MOM 和 ERP 各选一个来源。**主线上还没有**，世界协议目前的 `describe` 也没有 | 需要把它放进 `describe`，并明确由谁维护（见 §8 第 1 项） |
 | 来源不可用时不切换 | 有：`EXTERNAL_ADAPTER_DESIGN.md` 写明「指定但不可用 → 返回结构化不可用错误……禁止切换到其他数据源或模拟模式」 | 已一致 |
 | `operations` 与 `status` | 文档里有分析读取的原型清单，正式接入的来源签收为 0/3 | 需要定义操作清单；`not_connected` 在现状里会很常见 |
 | `maturity` | 文档区分「已验证」和「原型」，并写明正式工具目录和权限不在原型里 | 需要显式字段 |
 | `scope.enforcement` | 文档有实测：OpenMES 的 `/oee`、`/downtimes` 可跨已分配产线读取，需要可信产线绑定来限制 | 需要显式字段 |
 | `fields` 含义 | 分析读取文档对「缺证据为 `null`」有明确口径 | 需要放进卡片 |
 | `identifiers` | 未找到跨来源的标识符词汇表 | 需要 MOM-MCP 一侧定词汇表 |
-| `card_revision` | 未找到；PR #277 的原型提到「历史调用保留原映射修订」，方向相近，但那是静态原型，文档写明发布和回滚属于后续阶段 | 需要新增 |
+| `card_revision` | 未找到；PR #277 的原型提到「历史调用保留原映射修订」，并把软件版本和映射版本分开记录，方向相近，但那是静态原型，文档写明发布和回滚属于后续阶段 | 需要新增 |
+| `source.instance` | PR #277 的调用观测记录「来源实例别名」 | 需要放进 `describe` |
 
 PR #277 的「映射变更影响预览」和本文 §5「来源变化」要解决的是同一类问题，建议两边设计时互相参照。
 
@@ -315,7 +325,7 @@ PR #277 的「映射变更影响预览」和本文 §5「来源变化」要解�
 
 标 **【需 MOM-MCP】** 的要和 MOM-MCP 一侧一起定，其余 AgentPod 自己定。
 
-1. **【需 MOM-MCP】业务域绑定放在哪里。** 卡片里的 `domain`、`source`、`operations` 都由它生成。这是 MOM-MCP 部署配置的设计，AgentPod 不参与，但需要知道它何时有。
+1. **【需用户和 MOM-MCP 一起定】业务域绑定由谁维护。** MOM-MCP 的设计文档写的是：「若工厂用 AgentPod 管理接入，AgentPod 维护该厂业务域唯一来源、操作启用和员工授权」，同时又说来源地址、站点和凭据引用由 MOM-MCP 部署方维护。本文的做法是折中：**选哪个系统（域 → 来源）留在 MOM-MCP 的部署配置**，AgentPod 因为不认识具体系统，没法替它选；AgentPod 负责**操作启用**（只能收窄）、**域唯一性检查**和**员工授权**。如果你希望由 AgentPod 来选来源，AgentPod 就得认识候选系统，这会破坏「AgentPod 不认识任何具体系统」的前提，需要先改这个前提。
 2. **【需 MOM-MCP】`identifiers.kind` 词汇表和值的格式。** 谁维护、第一版有哪几个、两个来源值格式不同时是否由 MOM-MCP 统一。
 3. **【需 MOM-MCP】工厂没启用的操作是否出现在清单里。** 本文倾向不出现。如果缺口分析需要「厂商有但工厂没启用」，那应该是 MOM-MCP 配置侧的另一份清单，不进 `describe`。
 4. **【需 MOM-MCP】字段级访问范围。** 本文第一版**不做**。需要时由服务端不返回，卡片 `fields` 只列实际返回的字段。
@@ -325,6 +335,9 @@ PR #277 的「映射变更影响预览」和本文 §5「来源变化」要解�
 8. **`maturity` 是否进协议，还是 MOM-MCP 自己的内部状态。** 我倾向进协议，因为它直接影响模型回答的措辞。
 9. **写操作的卡片表达。** `kind: "write"` 在 v1.1 只保留名字。批准流程和确认条件放到第二阶段，与登录一起设计，因为批准需要知道是谁批的。
 10. **多个来源同时存在时的 `source`。** v1.1 假设一个世界只有一个权威来源。如果将来一个域需要组合多个来源，要另行设计，不在本文范围。
+11. **分析类读取放在哪里。** MOM-MCP 已有十个只读分析读取（物料缺口、设备效率、库存窗口、质量批次等），它们是**带参数的查询**（窗口、范围），返回带分母的派生指标，不是对象状态，用 `world.observe` 表达很别扭。MOM-MCP 也写明它们是独立的只读 MCP 进程，不属于世界协议，两者分别展示。本文**不处理**它们。倾向是将来在协议里新增一种 `query` 类操作（v1.2 候选），先等 MOM-MCP 把其中几项走完会签。
+12. **员工身份与租户。** MOM-MCP 期望调用方携带员工身份和租户，世界协议目前没有这类参数，一个连接绑定一个启动身份。单用户阶段不受影响；多员工要等登录与角色之后一起设计。
+13. **按字段子集拆分的操作。** 见 §4.4：共用同一（`object_type`，`mode`）时只能整体开关，字段级限制只能由服务端做。
 
 ## 9. 不做什么
 
@@ -335,14 +348,24 @@ PR #277 的「映射变更影响预览」和本文 §5「来源变化」要解�
 - 不做字段级访问控制、不做按用户的授权（登录之后再做）。
 - 不实现任何代码。本文通过后，实现范围见 §10。
 
-## 10. 通过后的实现范围（AgentPod 侧）
+## 10. 实现范围与进度（AgentPod 侧）
 
-建议分步，每步一个独立的小 PR：
+分三步，每步一个独立的 PR，都先用假的世界服务验证，不依赖 MOM-MCP：
 
-1. `types.ts`、`wire.ts`、`validate.ts`：解析并校验卡片，基础卡片兜底；加 C10–C14 的测试夹具。
-2. `registry.ts`：按操作收窄，和「来源变化」检测。开关数据存在服务端。
-3. `world_describe` 模型工具和提示词规则（带来源标签、不猜关联）。
-4. 设置里的「外部世界」页：连接、能力目录、启用与授权、模型实际可见。连接在第一版只读。
-5. 缺口记录：把 `not_connected` 和 `source_unavailable` 作为供给侧，和用户问不出答案的问题对应起来，只记录、不对外发送。
+| 步骤 | 内容 | 状态 |
+|---|---|---|
+| 1 | 卡片类型、解码与校验；基础卡片兜底；每个业务域只有一个世界的检查；`describe` 缓存；假世界服务支持 v1.1 卡片；一致性检查 C10–C14 | 进行中 |
+| 2 | 按操作收窄（服务端保存开关，写操作默认关）；来源变化检测；游标带来源标识 | 待做 |
+| 3 | 给模型的 `world_describe` 工具和提示词规则（带来源标签、不猜关联） | 待做 |
 
-在 MOM-MCP 一侧的第 1 条（业务域绑定）有结论之前，第 1–3 步可以先做，用假的世界服务验证，不依赖对方。
+之后的两项不在本轮：设置里的「外部世界」页（连接只读），以及缺口记录。它们依赖第 1、2 步的数据，界面需要你另行确认。
+
+## 修订记录
+
+- **v0.2**：依据 MOM-MCP PR #277～#279 调整。
+  - 新增 `source.instance`；操作标识建议用 `<域>.<对象>.<动作>`。
+  - 放宽「同一（对象类型，取法）只能有一项启用操作」：多项操作可共用，拦截粒度是（对象类型，取法）。
+  - 新增「每个业务域只有一个世界」的客户端检查；游标带来源标识。
+  - `source_unavailable` 改为客户端不预先拦截，`not_connected` 才预先拦截；新增原因 `mapping_suspended`。
+  - §8 第 1 项改为需要用户拍板：MOM-MCP 设计里写的「AgentPod 维护域唯一来源」与「AgentPod 不认识具体系统」有张力；新增第 11–13 项（分析类读取、员工身份、字段子集操作）。
+- **v0.1**：初稿（已合并为 [#36](https://github.com/Grant-Huang/AgentPod/pull/36)）。
