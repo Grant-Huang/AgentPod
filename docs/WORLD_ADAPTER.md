@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 状态 | 草案 v0.5；**AgentPod 只说 World Protocol（见 [WORLD_PROTOCOL.md](WORLD_PROTOCOL.md)），系统异构性由世界服务（如 MOM-MCP）屏蔽**；协议客户端、一致性检查、世界清单配置与 3 个只读模型工具已实现；尚无前端与 HTTP 接口 |
+| 状态 | 草案 v0.6；**AgentPod 只说 World Protocol（见 [WORLD_PROTOCOL.md](WORLD_PROTOCOL.md)），系统异构性由世界服务（如 MOM-MCP）屏蔽**；协议客户端、一致性检查、世界清单配置与 3 个只读模型工具已实现；尚无前端与 HTTP 接口 |
 | 范围 | 让 AgentPod 以统一方式**读取**任意外部系统（MES、ERP、工单、监控、仿真平台……），并为将来的**受控写入**预留契约 |
 | 非目标 | 不在 AgentPod 内实现业务系统本身；不做案例/审批账本；不做仿真运行控制 |
 
@@ -50,6 +50,7 @@ flowchart LR
 | `WorldRegistry` | 所有访问的唯一入口，统一做第 3 节的强制检查 | `registry.ts` |
 | 结构校验 | 来源返回不符合契约一律拒收 | `validate.ts` |
 | `McpStdioCaller` | MCP stdio 传输（子进程 + JSON-RPC 行协议） | `stdioCaller.ts` |
+| `McpHttpCaller` | MCP Streamable HTTP 传输（连远端服务，令牌走环境变量） | `httpCaller.ts` |
 
 ## 3. Registry 的强制检查（后端不必重复）
 
@@ -187,6 +188,18 @@ new McpWorldBackend(caller, {
 - `isError` 或缺少 `structuredContent` 分别映射为 `WORLD_UNAVAILABLE` / `INVALID_SOURCE_RESPONSE`。
 - 对方业务失败（`structuredContent.ok === false`）不在传输层判断，由各后端按对方错误码映射。
 
+### 8.2a Streamable HTTP 传输（`McpHttpCaller`）
+
+连接一个部署在别处的 MCP 服务（如 MOM-MCP 的 `/MCP` 端点）。**凭据留在服务端，AgentPod 只持有一枚访问令牌**，不再把对方当本机子进程。流程与 stdio 相同（`initialize` → `notifications/initialized` → `tools/call`，结果取 `structuredContent`，解析逻辑两种传输共用，见 `mcpCommon.ts`）。
+
+- **两种服务端都支持**：无会话直接回 JSON（MOM-MCP 的 `/MCP` 就是这种）；以及回 `Mcp-Session-Id`、响应为 `text/event-stream` 的有会话服务（握手后每个请求带会话标识，关闭时发 `DELETE`）。SSE 取到对应回复就停止读取，不等对方关流。
+- **请求头**：`Authorization: Bearer <令牌>`；`Accept` 同时声明 `application/json, text/event-stream`（少一种有的服务端会回 406）；握手后带 `MCP-Protocol-Version`。**不发送 `Origin`**：机器对机器的服务端会拒绝带 `Origin` 的请求。
+- **协议版本**：提出 `2025-11-25`，接受 `2025-11-25` 和 `2025-06-18`；对方回其他版本则握手失败。
+- **令牌不外泄**（令牌是唯一凭据）：只放 `Authorization` 头；不进 URL、日志或任何错误文案；令牌只允许可见 ASCII（防请求头注入）；**不跟随重定向**，令牌不会被转发到别的地址。
+- **地址规则**（配置校验与连接共用 `checkWorldUrl`）：非本机地址必须 `https`，本机回环可用 `http`；`url` 里不允许用户名密码、查询串、片段，防止把密钥写进地址。
+- **有界**：单次请求超时（默认 15 秒）、单个响应上限（默认 4 MiB）。超时、断网、非 2xx 统一为 `WORLD_UNAVAILABLE`（文案只有固定说明或状态码，不带对方地址和原始错误）；通道失败后上层丢弃连接，**下一次调用才重新握手**，同一次调用内不重试、不回退。
+- 对方业务结果（如 `NOT_VISIBLE`）是 `structuredContent` 里的内容，不在传输层判断。
+
 ### 8.3 接入 MOM-MCP
 
 MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其仓库、源码或其文档约定**；不配置就不存在，AgentPod 其余功能不受影响。
@@ -223,7 +236,26 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 }
 ```
 
-- 接 MOM-MCP 时 `args` 写 `["stdio", "--world-protocol", "--world-run", "<RUN>"]`：运行在服务端启动参数里绑定，AgentPod 配置里没有 `runId`。
+远端服务用 `url` 代替 `command` / `args` / `env` / `envFromHost`，**二者只能选一种**：
+
+```json
+{
+  "worlds": [
+    {
+      "id": "mom",
+      "label": "制造运营",
+      "type": "mcp-world",
+      "url": "https://mom.example.com/MCP",
+      "tokenEnv": "MOM_MCP_TOKEN"
+    }
+  ]
+}
+```
+
+- **令牌只通过 `tokenEnv` 指向的环境变量传入**；配置文件里写 `token` 会被拒绝（配置文件可能被备份或误提交）。环境变量未设置时该世界当次调用报 `WORLD_UNAVAILABLE`，不会发出任何请求。
+- 配置是服务端本机文件，设置页只展示和测试，**不提供新增或修改连接的入口**；响应里也不出现 `url`、令牌或环境变量名。
+- 对一个远端服务跑一致性检查：`MOM_MCP_TOKEN=… npx tsx server/world/conformance-cli.ts --url https://mom.example.com/MCP --token-env MOM_MCP_TOKEN`（令牌只从环境变量读，不接受命令行传入）。
+- 接 MOM-MCP 的本机进程时 `args` 写 `["stdio", "--world-protocol", "--world-run", "<RUN>"]`：运行在服务端启动参数里绑定，AgentPod 配置里没有 `runId`。
 - `env` 放字面值（不要放密钥）；密钥用 `envFromHost` 按名字从 AgentPod 自身环境传给子进程，其余环境变量一律不传。
 - 服务端说 World Protocol，选哪个世界/运行由服务端自己的启动参数决定，AgentPod 配置里**没有 runId**。
 - `type` 目前只有 `"mcp-world"`。旧的 `"mom-mcp"` 已移除，配置里写它会得到带迁移提示的明确报错（改用 `mcp-world`，`args` 写 `["stdio","--world-protocol","--world-run","<RUN>"]` 并删掉 `runId`）。
@@ -279,9 +311,12 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 | WA-09a | 子进程退出 / 请求超时 → `WORLD_UNAVAILABLE` 且之后立即失败；不继承环境变量；错误文案不含 stderr | 已有测试 |
 | WA-09b | 协议客户端只调用 `world.describe` / `world.observe` / `world.subscribe` 三个只读工具；服务端工具面不含写入类工具（一致性检查 C09） | 已有测试 |
 | WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、一致性检查、读工单、读事件、越界游标、未知运行拒绝启动） | 已验证；`tests/world-protocol-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
+| WA-14 | HTTP 传输：握手与请求头、JSON / SSE 两种响应、有会话服务（带会话标识、关闭发 `DELETE`）、协议版本协商；一致性检查原样跑在 HTTP 上 | 已有测试（`tests/world-http.test.ts`，对真实 HTTP 服务器转发到假世界服务） |
+| WA-14a | 令牌不外泄：错误文案不含令牌与地址；不跟随重定向；非法令牌字符拒绝；`url` 规则；配置里不许写 `token` | 已有测试，含突变检查 |
+| WA-14b | 真实 MOM-MCP `/MCP` 端点：握手、发现工具、两步读取、`NOT_VISIBLE`、错误令牌、`/MCP` 与 `/mcp` | 已验证；`tests/world-http-real.test.ts`（设置 `MOM_MCP_HTTP_BIN` 才运行）。**该端点目前没有 `world.*`，一致性检查在 C01 失败是当前预期** |
 | WA-10 | 写入全链：未批准不可执行、同键幂等、超时进入 `unknown` 并可回查 | 第二阶段 |
 
-测试：`npx tsx --test tests/world*.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-protocol-real.test.ts`。
+测试：`npx tsx --test tests/world*.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-protocol-real.test.ts`；HTTP 真机见 WA-14b。
 
 ## 11. 设计取舍说明
 

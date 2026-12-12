@@ -7,9 +7,9 @@
  *  - 同一个世界同时只允许一次测试（重复点击返回 busy，不会叠起多个子进程）；
  *  - 整体有超时；启动失败、超时都转成一份"失败"的报告，不透传子进程的原始错误文案（可能含路径）。
  */
-import { childEnv, getWorldConfigEntry } from './config.ts';
+import { getWorldConfigEntry, isHttpEntry, openCaller } from './config.ts';
 import { runConformance, type ConformanceReport } from './conformance.ts';
-import { McpStdioCaller } from './stdioCaller.ts';
+import type { McpToolCaller } from './mcpBackend.ts';
 
 const TEST_TIMEOUT_MS = 90_000;
 const running = new Set<string>();
@@ -31,12 +31,17 @@ export async function testWorldConnection(worldId: string, timeoutMs = TEST_TIME
   if (!entry) return null;
   if (running.has(worldId)) throw new ConnectionTestBusy();
   running.add(worldId);
-  let caller: McpStdioCaller | null = null;
+  let caller: McpToolCaller | null = null;
   try {
     try {
-      caller = await McpStdioCaller.spawn(entry.command, entry.args, { env: childEnv(entry) });
+      caller = await openCaller(entry);
     } catch {
-      return failed('无法启动世界服务进程，请检查 .agentpod_worlds.json 里的 command / args');
+      // 不透传原始错误（可能含路径或地址）；只给能指导排查的固定说明
+      return failed(
+        isHttpEntry(entry)
+          ? '无法连接世界服务，请检查 .agentpod_worlds.json 里的 url，以及 tokenEnv 指向的环境变量是否已设置、令牌是否有效'
+          : '无法启动世界服务进程，请检查 .agentpod_worlds.json 里的 command / args',
+      );
     }
     const c = caller;
     let timer: NodeJS.Timeout | undefined;

@@ -16,8 +16,15 @@
  *   ]
  * }
  *
+ * 远端服务（Streamable HTTP）用 url 代替 command / args / env / envFromHost，二者只能选一种：
+ *     {
+ *       "id": "mom", "label": "制造运营", "type": "mcp-world",
+ *       "url": "https://mom.example.com/MCP",   // 非本机地址必须 https；不允许带用户名密码、查询串
+ *       "tokenEnv": "MOM_MCP_TOKEN"             // 令牌放在这个环境变量里；配置文件里不写令牌
+ *     }
+ *
  * type 目前只有 "mcp-world"：服务端说 World Protocol，系统差异由服务端消化，AgentPod 不认识任何具体系统。
- * 选哪个世界/运行由服务端的启动参数决定，配置里没有 runId。
+ * 选哪个世界/运行由服务端自己决定（启动参数或部署配置），AgentPod 的配置里没有 runId。
  *
  * 设计要点：
  *  - 没有配置文件 = 没有任何世界，world 工具不会出现在模型工具面里，AgentPod 其余功能完全不受影响。
@@ -29,6 +36,8 @@ import fs from 'fs';
 import path from 'path';
 import type { WorldBackend } from './backend.ts';
 import { WorldError } from './errors.ts';
+import { checkWorldUrl, McpHttpCaller } from './httpCaller.ts';
+import type { McpToolCaller } from './mcpBackend.ts';
 import { McpWorldClient } from './protocolClient.ts';
 import { FileWorldPolicy, policyFilePath } from './policy.ts';
 import { WorldRegistry } from './registry.ts';
@@ -41,15 +50,29 @@ import type {
   WorldCapabilities,
 } from './types.ts';
 
-export interface WorldConfigEntry {
+interface WorldEntryBase {
   id: string;
   label: string;
   type: 'mcp-world';
+}
+
+/** 本机子进程（stdio）。 */
+export interface StdioWorldEntry extends WorldEntryBase {
   command: string;
   args: string[];
   env?: Record<string, string>;
   envFromHost?: string[];
 }
+
+/** 远端服务（Streamable HTTP）。令牌只通过 tokenEnv 指向的环境变量传入。 */
+export interface HttpWorldEntry extends WorldEntryBase {
+  url: string;
+  tokenEnv?: string;
+}
+
+export type WorldConfigEntry = StdioWorldEntry | HttpWorldEntry;
+
+export const isHttpEntry = (e: WorldConfigEntry): e is HttpWorldEntry => 'url' in e;
 
 /** 解析并校验配置内容；任何一项不合法都抛错并指明是第几项，不静默跳过。 */
 export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
@@ -69,6 +92,20 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
       const hint = w.type === 'mom-mcp' ? '（"mom-mcp" 已移除：改用 "mcp-world"，args 写 ["stdio","--world-protocol","--world-run","<RUN>"] 并删掉 runId）' : '';
       bad(i, `type 只支持 "mcp-world"，收到 ${JSON.stringify(w.type)}${hint}`);
     }
+    // 本机子进程（command）与远端服务（url）二选一
+    if ((w.command === undefined) === (w.url === undefined)) bad(i, '须且只能配置 command（本机子进程）或 url（远端服务）之一');
+    if (w.token !== undefined) bad(i, '不要把令牌写进配置文件，请用 tokenEnv 指向保存令牌的环境变量');
+    if (w.url !== undefined) {
+      if (typeof w.url !== 'string' || !w.url) bad(i, 'url 须为非空字符串');
+      const why = checkWorldUrl(w.url);
+      if (why) bad(i, why);
+      for (const k of ['args', 'env', 'envFromHost']) if (w[k] !== undefined) bad(i, `${k} 只用于 command，配置了 url 就不能同时配置`);
+      if (w.tokenEnv !== undefined && !(typeof w.tokenEnv === 'string' && /^[A-Za-z_][A-Za-z0-9_]*$/.test(w.tokenEnv))) {
+        bad(i, 'tokenEnv 须为环境变量名（字母数字下划线，不以数字开头）');
+      }
+      return w as WorldConfigEntry;
+    }
+    if (w.tokenEnv !== undefined) bad(i, 'tokenEnv 只用于 url');
     if (typeof w.command !== 'string' || !w.command) bad(i, '缺少 command');
     if (!Array.isArray(w.args) || !w.args.every((a: unknown) => typeof a === 'string')) bad(i, 'args 须为字符串数组');
     if (w.env !== undefined && !(w.env && typeof w.env === 'object' && Object.values(w.env).every((v) => typeof v === 'string'))) {
@@ -143,7 +180,7 @@ export class LazyWorldBackend implements WorldBackend {
 }
 
 /** 子进程环境：显式 env + 按名字从宿主环境取的变量；其余一概不传。 */
-function childEnv(e: WorldConfigEntry): Record<string, string> {
+function childEnv(e: StdioWorldEntry): Record<string, string> {
   const env: Record<string, string> = { ...(e.env ?? {}) };
   for (const name of e.envFromHost ?? []) {
     const v = process.env[name];
@@ -152,9 +189,23 @@ function childEnv(e: WorldConfigEntry): Record<string, string> {
   return env;
 }
 
-/** 按配置项建立后端：只有 mcp-world，能力来自服务端的 world.describe（列清单会拉起子进程）。 */
+/**
+ * 按配置项建立一条到世界服务的连接：stdio 启动子进程，HTTP 完成握手。
+ * 懒连接和连接测试共用这一处，保证两者连接方式完全一致。
+ * 令牌只在这里从环境变量取出，立刻交给 HTTP 传输，不经过任何别的变量或日志。
+ */
+export async function openCaller(e: WorldConfigEntry): Promise<McpToolCaller> {
+  if (isHttpEntry(e)) {
+    const token = e.tokenEnv ? process.env[e.tokenEnv] : undefined;
+    if (e.tokenEnv && !token) throw new WorldError('WORLD_UNAVAILABLE', `环境变量 ${e.tokenEnv} 未设置`);
+    return McpHttpCaller.connect(e.url, { token });
+  }
+  return McpStdioCaller.spawn(e.command, e.args, { env: childEnv(e) });
+}
+
+/** 按配置项建立后端：只有 mcp-world，能力来自服务端的 world.describe（列清单会建立连接）。 */
 export function backendFor(e: WorldConfigEntry): WorldBackend {
-  return new LazyWorldBackend(async () => new McpWorldClient(await McpStdioCaller.spawn(e.command, e.args, { env: childEnv(e) })));
+  return new LazyWorldBackend(async () => new McpWorldClient(await openCaller(e)));
 }
 
 // ───────────── 进程内单例 ─────────────
@@ -192,8 +243,6 @@ export function getWorldConfigEntry(id: string): WorldConfigEntry | undefined {
   getWorldRegistry();
   return loadedEntries.find((e) => e.id === id);
 }
-
-export { childEnv };
 
 export function worldConfigError(): string | null {
   return loadError;

@@ -1,0 +1,307 @@
+/**
+ * MCP Streamable HTTP 传输：经 HTTPS（本机回环可用 HTTP）连接一个远端 MCP 服务。
+ *
+ * 为什么需要它：世界服务（如 MOM-MCP 的 /MCP 端点）部署在别的机器上，凭据留在服务端，
+ * AgentPod 只持有一枚访问令牌，不再把对方当本机子进程启动。
+ *
+ * 流程与 stdio 一致：`initialize` → `notifications/initialized` → `tools/call`；
+ * 业务结果取 `structuredContent`（解析逻辑与 stdio 共用，见 mcpCommon.ts）。
+ *
+ * 兼容两种服务端：
+ *  - 无会话、直接返回 JSON（MOM-MCP 的 /MCP 就是这种）；
+ *  - 返回 `Mcp-Session-Id`、响应为 `text/event-stream` 的有会话服务。
+ *
+ * 安全约定（令牌是唯一的凭据，下面每一条都是为了不让它泄漏）：
+ *  - 令牌只放在 Authorization 头里；不进 URL、不进日志、不进任何错误文案；
+ *  - 非回环地址必须 HTTPS，URL 里不允许用户名密码、查询串、片段（防止把密钥写进 URL）；
+ *  - 不跟随重定向（redirect: 'error'）：令牌不会被转发到别的地址；
+ *  - 响应有大小上限、整个请求有超时：对方是第三方服务，不能让它拖垮或撑爆 AgentPod；
+ *  - 不发送 Origin 头：服务端按"机器对机器"设计时会拒绝带 Origin 的请求，Node 的 fetch 默认不带；
+ *  - 错误一律不透传对方文案，只给状态码或固定说明。
+ * 通道失败（超时、断网、非 2xx）统一抛 WORLD_UNAVAILABLE，由上层丢弃连接，下一次调用重新握手；
+ * 同一次调用内不重试、不回退。
+ */
+import { WorldError } from './errors.ts';
+import type { McpToolCaller } from './mcpBackend.ts';
+import { listAllToolNames, unwrapToolResult } from './mcpCommon.ts';
+
+export interface HttpOptions {
+  /** Bearer 令牌（值由配置层从环境变量取出，本文件不接触环境变量） */
+  token?: string;
+  /** 单次请求超时，默认 15 秒 */
+  requestTimeoutMs?: number;
+  /** 单个响应最大字节数，默认 4 MiB */
+  maxResponseBytes?: number;
+  /** 测试用：替换 fetch */
+  fetchImpl?: typeof fetch;
+}
+
+/** 本客户端认识的 MCP 协议版本，握手时对方返回的版本必须在其中。 */
+const SUPPORTED_VERSIONS = ['2025-11-25', '2025-06-18'];
+const OFFERED_VERSION = SUPPORTED_VERSIONS[0];
+
+const isLoopbackHost = (hostname: string): boolean =>
+  hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname);
+
+/**
+ * 检查一个世界服务地址是否允许使用；合法返回 null，否则返回原因（配置校验和连接共用）。
+ * 规则见文件头"安全约定"。
+ */
+export function checkWorldUrl(raw: string): string | null {
+  let u: URL;
+  try {
+    u = new URL(raw);
+  } catch {
+    return 'url 不是合法的地址';
+  }
+  if (u.protocol !== 'https:' && u.protocol !== 'http:') return 'url 只支持 https（本机回环可用 http）';
+  if (u.protocol === 'http:' && !isLoopbackHost(u.hostname)) return '非本机地址必须使用 https';
+  if (u.username || u.password) return 'url 里不允许写用户名或密码，令牌请用 tokenEnv';
+  if (u.search || u.hash) return 'url 里不允许带查询串或片段，令牌请用 tokenEnv';
+  return null;
+}
+
+/** 在响应体上套大小上限：超过就取消读取并报错。 */
+async function readCapped(res: Response, max: number): Promise<string> {
+  const declared = Number(res.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > max) {
+    await res.body?.cancel().catch(() => {});
+    throw new WorldError('INVALID_SOURCE_RESPONSE', 'MCP 服务的回包过大');
+  }
+  const reader = res.body?.getReader();
+  if (!reader) return '';
+  const chunks: Uint8Array[] = [];
+  let total = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > max) {
+      await reader.cancel().catch(() => {});
+      throw new WorldError('INVALID_SOURCE_RESPONSE', 'MCP 服务的回包过大');
+    }
+    chunks.push(value);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
+/**
+ * 从 text/event-stream 里增量取出 id 匹配的那条 JSON-RPC 回复，取到就停止读取
+ * （有的服务端回复后不关流，读到 EOF 会一直等到超时）。
+ */
+async function readSseReply(res: Response, id: number, max: number): Promise<any> {
+  const reader = res.body?.getReader();
+  if (!reader) throw new WorldError('INVALID_SOURCE_RESPONSE', 'MCP 服务没有返回内容');
+  const decoder = new TextDecoder();
+  let buf = '';
+  let total = 0;
+  const take = (block: string): any | undefined => {
+    const data = block
+      .split(/\r?\n/)
+      .filter((l) => l.startsWith('data:'))
+      .map((l) => l.slice(5).replace(/^ /, ''))
+      .join('\n');
+    if (!data) return undefined;
+    try {
+      const m = JSON.parse(data);
+      return m && typeof m === 'object' && m.id === id && ('result' in m || 'error' in m) ? m : undefined;
+    } catch {
+      return undefined; // 非 JSON 事件（如心跳）忽略
+    }
+  };
+  try {
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > max) throw new WorldError('INVALID_SOURCE_RESPONSE', 'MCP 服务的回包过大');
+      buf += decoder.decode(value, { stream: true });
+      let sep: RegExpExecArray | null;
+      while ((sep = /\r?\n\r?\n/.exec(buf))) {
+        const block = buf.slice(0, sep.index);
+        buf = buf.slice(sep.index + sep[0].length);
+        const m = take(block);
+        if (m) return m;
+      }
+    }
+    const tail = buf.trim() ? take(buf) : undefined;
+    if (tail) return tail;
+  } finally {
+    await reader.cancel().catch(() => {});
+  }
+  throw new WorldError('INVALID_SOURCE_RESPONSE', 'MCP 服务的回包里没有对应的回复');
+}
+
+export class McpHttpCaller implements McpToolCaller {
+  private nextId = 0;
+  private sessionId: string | null = null;
+  private protocolVersion: string | null = null;
+  private closed = false;
+
+  private constructor(
+    private readonly url: string,
+    private readonly token: string | undefined,
+    private readonly timeoutMs: number,
+    private readonly maxBytes: number,
+    private readonly doFetch: typeof fetch,
+  ) {}
+
+  /** 校验地址、完成握手；失败抛 WORLD_UNAVAILABLE（地址不合法抛 INVALID_ARGUMENT）。 */
+  static async connect(url: string, opts: HttpOptions = {}): Promise<McpHttpCaller> {
+    const bad = checkWorldUrl(url);
+    if (bad) throw new WorldError('INVALID_ARGUMENT', bad);
+    // 令牌进请求头，必须是可见 ASCII，避免换行等字符造成头注入
+    if (opts.token !== undefined && !/^[\x21-\x7e]+$/.test(opts.token)) {
+      throw new WorldError('WORLD_UNAVAILABLE', '访问令牌格式不合法');
+    }
+    const caller = new McpHttpCaller(
+      url,
+      opts.token,
+      opts.requestTimeoutMs ?? 15_000,
+      opts.maxResponseBytes ?? 4 * 1024 * 1024,
+      opts.fetchImpl ?? fetch,
+    );
+    try {
+      const init = await caller.rpc('initialize', {
+        protocolVersion: OFFERED_VERSION,
+        capabilities: {},
+        clientInfo: { name: 'agentpod', version: '0.1' },
+      });
+      const version = init.result?.protocolVersion;
+      if (typeof version !== 'string' || !SUPPORTED_VERSIONS.includes(version)) {
+        throw new WorldError('WORLD_UNAVAILABLE', 'MCP 服务使用了不支持的协议版本');
+      }
+      caller.protocolVersion = version;
+      // 有会话的服务会在握手回包里给出会话 ID，之后每个请求都要带上
+      const sid = init.headers.get('mcp-session-id');
+      if (sid !== null) {
+        if (!/^[\x21-\x7e]{1,256}$/.test(sid)) throw new WorldError('INVALID_SOURCE_RESPONSE', 'MCP 服务给出的会话标识不合法');
+        caller.sessionId = sid;
+      }
+      await caller.notify('notifications/initialized');
+    } catch (e) {
+      await caller.close();
+      throw e;
+    }
+    return caller;
+  }
+
+  async callTool(name: string, args: Record<string, unknown>): Promise<unknown> {
+    return unwrapToolResult(name, await this.request('tools/call', { name, arguments: args }));
+  }
+
+  listTools(): Promise<string[]> {
+    return listAllToolNames((method, params) => this.request(method, params));
+  }
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    // 有会话就尽力结束它；失败（含服务端不支持 DELETE）一律忽略
+    if (this.sessionId) {
+      try {
+        await this.doFetch(this.url, {
+          method: 'DELETE',
+          headers: this.headers(false),
+          redirect: 'error',
+          signal: AbortSignal.timeout(2000),
+        });
+      } catch {
+        /* best effort */
+      }
+    }
+  }
+
+  private headers(withBody: boolean): Record<string, string> {
+    const h: Record<string, string> = {};
+    if (withBody) {
+      h['content-type'] = 'application/json';
+      // 规范要求两种都声明；少一种有的服务端会直接回 406
+      h['accept'] = 'application/json, text/event-stream';
+    }
+    if (this.token) h['authorization'] = `Bearer ${this.token}`;
+    if (this.protocolVersion) h['mcp-protocol-version'] = this.protocolVersion;
+    if (this.sessionId) h['mcp-session-id'] = this.sessionId;
+    return h;
+  }
+
+  /** 发一个请求，返回 result；JSON-RPC 错误统一成 WORLD_UNAVAILABLE（不转发对方文案）。 */
+  private async request(method: string, params: object): Promise<any> {
+    const { result } = await this.rpc(method, params);
+    return result;
+  }
+
+  private async rpc(method: string, params: object): Promise<{ result: any; headers: Headers }> {
+    const id = ++this.nextId;
+    const res = await this.post({ jsonrpc: '2.0', id, method, params });
+    const type = res.headers.get('content-type') ?? '';
+    let msg: any;
+    if (type.includes('text/event-stream')) {
+      msg = await this.guard(() => readSseReply(res, id, this.maxBytes));
+    } else if (type.includes('application/json')) {
+      const text = await this.guard(() => readCapped(res, this.maxBytes));
+      try {
+        msg = JSON.parse(text);
+      } catch {
+        throw new WorldError('INVALID_SOURCE_RESPONSE', 'MCP 服务的回包不是合法的 JSON');
+      }
+      if (Array.isArray(msg)) msg = msg.find((m) => m?.id === id);
+    } else {
+      await res.body?.cancel().catch(() => {});
+      throw new WorldError('INVALID_SOURCE_RESPONSE', 'MCP 服务返回了无法识别的内容类型');
+    }
+    if (!msg || msg.id !== id) throw new WorldError('INVALID_SOURCE_RESPONSE', 'MCP 服务的回复与请求不对应');
+    if (msg.error) throw new WorldError('WORLD_UNAVAILABLE', 'MCP 协议错误');
+    return { result: msg.result, headers: res.headers };
+  }
+
+  /** 发通知（无 id）：服务端应回 202，也接受 200 / 204；内容丢弃。 */
+  private async notify(method: string): Promise<void> {
+    const res = await this.post({ jsonrpc: '2.0', method });
+    await res.body?.cancel().catch(() => {});
+  }
+
+  /** 发一次 POST，检查状态码；超时与网络错误统一成固定文案（不带对方地址和原始错误）。 */
+  private async post(body: object): Promise<Response> {
+    if (this.closed) throw new WorldError('WORLD_UNAVAILABLE', 'MCP 连接已关闭');
+    let res: Response;
+    try {
+      res = await this.doFetch(this.url, {
+        method: 'POST',
+        headers: this.headers(true),
+        body: JSON.stringify(body),
+        redirect: 'error', // 不跟随重定向：令牌不会被转发到别处
+        signal: AbortSignal.timeout(this.timeoutMs),
+      });
+    } catch (e) {
+      throw this.transportError(e);
+    }
+    if (res.status === 401 || res.status === 403) {
+      await res.body?.cancel().catch(() => {});
+      throw new WorldError('WORLD_UNAVAILABLE', 'MCP 服务拒绝了访问凭据');
+    }
+    if (!res.ok) {
+      await res.body?.cancel().catch(() => {});
+      throw new WorldError('WORLD_UNAVAILABLE', `MCP 服务返回 HTTP ${res.status}`);
+    }
+    return res;
+  }
+
+  /** 读取响应体期间的超时或中断，同样统一成固定文案。 */
+  private async guard<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn();
+    } catch (e) {
+      if (e instanceof WorldError) throw e;
+      throw this.transportError(e);
+    }
+  }
+
+  private transportError(e: unknown): WorldError {
+    const name = (e as { name?: string })?.name;
+    if (name === 'TimeoutError' || name === 'AbortError') {
+      return new WorldError('WORLD_UNAVAILABLE', `MCP 服务超过 ${this.timeoutMs} 毫秒没有回应`);
+    }
+    return new WorldError('WORLD_UNAVAILABLE', '无法连接 MCP 服务');
+  }
+}
