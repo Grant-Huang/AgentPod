@@ -1,0 +1,932 @@
+/**
+ * 制造运营工作桌面存储、3+★ 版本管理与受控桥接执行器。
+ * 持久化文件：`.agentpod_desktops.json`（已 gitignore）。
+ */
+import fs from 'fs';
+import path from 'path';
+import crypto from 'crypto';
+import {
+  computeManifestDiff,
+  type DesktopArchiveReason,
+  type DesktopCategory,
+  type DesktopInvokeRequest,
+  type DesktopInvokeResult,
+  type DesktopManifest,
+  type DesktopManifestDiff,
+  type DesktopOperationBinding,
+  type DesktopSolidifyPreviousBehavior,
+  type DesktopSummary,
+  type DesktopVersion,
+  type DesktopWorldOption,
+  type OperationsDesktop,
+} from '../src/shared/desktopTypes.ts';
+import { getWorldRegistry } from './world/config.ts';
+import { WorldError } from './world/errors.ts';
+import { ReferenceLedger } from './world/queryGuard.ts';
+import type { WorldRegistry } from './world/registry.ts';
+
+export class DesktopStoreError extends Error {
+  constructor(
+    public readonly status: number,
+    public readonly code: string,
+    message: string,
+  ) {
+    super(message);
+  }
+}
+
+interface DesktopStoreFile {
+  version: 1;
+  desktops: OperationsDesktop[];
+}
+
+export const desktopFilePath = (): string =>
+  process.env.AGENTPOD_DESKTOPS_FILE || path.resolve(process.cwd(), '.agentpod_desktops.json');
+
+const makeId = (prefix: string): string =>
+  `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
+
+export function toDesktopSummary(d: OperationsDesktop): DesktopSummary {
+  const active = d.versions.find((v) => v.id === d.activeVersionId) ?? null;
+  const manifest = active?.manifest ?? d.draftVersion?.manifest;
+  return {
+    id: d.id,
+    name: d.name,
+    description: d.description,
+    category: d.category,
+    pinned: d.pinned,
+    builtInSample: d.builtInSample,
+    archived: Boolean(d.archived),
+    archivedAt: d.archivedAt,
+    archiveReason: d.archiveReason,
+    replacedByDesktopId: d.replacedByDesktopId,
+    activeVersionId: d.activeVersionId,
+    activeVersionNumber: active?.versionNumber ?? null,
+    activeVersionStarred: Boolean(active?.starred),
+    hasDraft: Boolean(d.draftVersion),
+    hasWriteOps: Boolean(manifest?.operations.some((o) => o.access === 'write')),
+    worldIds: manifest?.worldIds ?? [],
+    intents: manifest?.intents ?? [],
+    acceptsParams: manifest?.acceptsParams ?? [],
+    versionCount: d.versions.length,
+    updatedAt: d.updatedAt,
+  };
+}
+
+export class DesktopStore {
+  private desktops: OperationsDesktop[] = [];
+
+  constructor(private readonly file: string | null = desktopFilePath()) {
+    this.load();
+  }
+
+  private load(): void {
+    if (!this.file || !fs.existsSync(this.file)) return;
+    try {
+      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<DesktopStoreFile>;
+      if (Array.isArray(raw.desktops)) {
+        this.desktops = raw.desktops.filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string');
+      }
+    } catch (e) {
+      console.warn(`[desktop] 工作桌面配置读取失败：${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+
+  private save(): void {
+    if (!this.file) return;
+    const dir = path.dirname(this.file);
+    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    const payload: DesktopStoreFile = { version: 1, desktops: this.desktops };
+    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+  }
+
+  /** 活跃工作桌面清单（不包含已归档进入历史库的桌面） */
+  list(): DesktopSummary[] {
+    return this.desktops
+      .filter((d) => !d.archived)
+      .sort((a, b) => {
+        if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+        return b.updatedAt.localeCompare(a.updatedAt);
+      })
+      .map(toDesktopSummary);
+  }
+
+  /** 个人历史桌面库（已归档条目，日常工作区不可见，可随时恢复捞回） */
+  listArchived(): DesktopSummary[] {
+    return this.desktops
+      .filter((d) => Boolean(d.archived))
+      .sort((a, b) => (b.archivedAt || b.updatedAt).localeCompare(a.archivedAt || a.updatedAt))
+      .map(toDesktopSummary);
+  }
+
+  get(id: string): OperationsDesktop | null {
+    return this.desktops.find((d) => d.id === id) ?? null;
+  }
+
+  createWithDraft(input: {
+    name: string;
+    description: string;
+    category: DesktopCategory;
+    html: string;
+    manifest: DesktopManifest;
+    summary: string;
+    prompt: string;
+    title?: string;
+    builtInSample?: boolean;
+    autoSolidify?: boolean;
+  }): OperationsDesktop {
+    const now = new Date().toISOString();
+    const version: DesktopVersion = {
+      id: makeId('ver'),
+      versionNumber: 1,
+      status: input.autoSolidify ? 'solidified' : 'draft',
+      starred: false,
+      title: input.title || 'v1 初始版本',
+      summary: input.summary || '初始生成版本',
+      prompt: input.prompt,
+      html: input.html,
+      manifest: input.manifest,
+      createdAt: now,
+      ...(input.autoSolidify ? { solidifiedAt: now } : {}),
+    };
+    const desktop: OperationsDesktop = {
+      id: makeId('desk'),
+      name: input.name.trim() || '未命名工作桌面',
+      description: input.description.trim(),
+      category: input.category,
+      pinned: false,
+      builtInSample: input.builtInSample,
+      activeVersionId: input.autoSolidify ? version.id : null,
+      draftVersion: input.autoSolidify ? null : version,
+      versions: input.autoSolidify ? [version] : [],
+      createdAt: now,
+      updatedAt: now,
+    };
+    this.desktops.unshift(desktop);
+    this.save();
+    return desktop;
+  }
+
+  setDraft(
+    desktopId: string,
+    input: {
+      html: string;
+      manifest: DesktopManifest;
+      summary: string;
+      prompt: string;
+      title?: string;
+    },
+  ): OperationsDesktop {
+    const d = this.get(desktopId);
+    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
+    const maxNum = Math.max(
+      0,
+      ...d.versions.map((v) => v.versionNumber),
+      d.draftVersion?.versionNumber ?? 0,
+    );
+    const now = new Date().toISOString();
+    d.draftVersion = {
+      id: makeId('ver'),
+      versionNumber: maxNum + 1,
+      status: 'draft',
+      starred: false,
+      title: input.title || `v${maxNum + 1} 重设计预览`,
+      summary: input.summary || 'G-UI 重设计草稿',
+      prompt: input.prompt,
+      html: input.html,
+      manifest: input.manifest,
+      createdAt: now,
+    };
+    d.updatedAt = now;
+    this.save();
+    return d;
+  }
+
+  updateDraft(
+    desktopId: string,
+    patch: { html?: string; manifest?: DesktopManifest; summary?: string; title?: string },
+  ): OperationsDesktop {
+    const d = this.get(desktopId);
+    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
+    if (!d.draftVersion) throw new DesktopStoreError(400, 'NO_DRAFT', '当前没有待编辑的预览草稿');
+    if (typeof patch.html === 'string' && patch.html.trim()) d.draftVersion.html = patch.html;
+    if (patch.manifest) d.draftVersion.manifest = patch.manifest;
+    if (typeof patch.summary === 'string') d.draftVersion.summary = patch.summary;
+    if (typeof patch.title === 'string' && patch.title.trim()) d.draftVersion.title = patch.title.trim();
+    d.updatedAt = new Date().toISOString();
+    this.save();
+    return d;
+  }
+
+  discardDraft(desktopId: string): OperationsDesktop {
+    const d = this.get(desktopId);
+    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
+    d.draftVersion = null;
+    d.updatedAt = new Date().toISOString();
+    this.save();
+    return d;
+  }
+
+  /**
+   * 固化预览草稿：计算权限 Diff 并生效当前桌面。
+   * 不再在桌面内部维护多版本历史栈；若替换已有生效桌面，按用户选择将旧桌面归档进历史库或直接删除。
+   */
+  solidify(
+    desktopId: string,
+    opts?: { title?: string; star?: boolean; previousBehavior?: DesktopSolidifyPreviousBehavior },
+  ): {
+    desktop: OperationsDesktop;
+    version: DesktopVersion;
+    diff: DesktopManifestDiff;
+    archivedDesktop?: OperationsDesktop;
+  } {
+    const d = this.get(desktopId);
+    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
+    if (!d.draftVersion) throw new DesktopStoreError(400, 'NO_DRAFT', '当前没有可固化的预览版本');
+
+    const prevActive = d.versions.find((v) => v.id === d.activeVersionId) ?? null;
+    const diff = computeManifestDiff(prevActive?.manifest, d.draftVersion.manifest);
+    const now = new Date().toISOString();
+    const previousBehavior: DesktopSolidifyPreviousBehavior = opts?.previousBehavior ?? 'archive';
+
+    let archivedDesktop: OperationsDesktop | undefined;
+    if (prevActive && previousBehavior === 'archive') {
+      const archivedVer: DesktopVersion = {
+        ...prevActive,
+        id: makeId('ver'),
+        starred: false,
+      };
+      archivedDesktop = {
+        id: makeId('desk'),
+        name: d.name,
+        description: prevActive.summary || d.description,
+        category: d.category,
+        pinned: false,
+        archived: true,
+        archivedAt: now,
+        archiveReason: 'replaced',
+        replacedByDesktopId: d.id,
+        activeVersionId: archivedVer.id,
+        draftVersion: null,
+        versions: [archivedVer],
+        createdAt: prevActive.createdAt || d.createdAt,
+        updatedAt: prevActive.solidifiedAt || prevActive.createdAt || now,
+      };
+      this.desktops.unshift(archivedDesktop);
+    }
+
+    const solidified: DesktopVersion = {
+      ...d.draftVersion,
+      status: 'solidified',
+      starred: Boolean(opts?.star),
+      title: opts?.title?.trim() || d.name,
+      solidifiedAt: now,
+    };
+
+    d.versions = [solidified];
+    d.activeVersionId = solidified.id;
+    d.draftVersion = null;
+    d.archived = false;
+    delete d.archivedAt;
+    delete d.archiveReason;
+    delete d.replacedByDesktopId;
+    d.updatedAt = now;
+    this.save();
+    return { desktop: d, version: solidified, diff, ...(archivedDesktop ? { archivedDesktop } : {}) };
+  }
+
+  /** 将桌面归档进入个人历史桌面库（工作区清单不可见，可随时恢复） */
+  archiveDesktop(
+    desktopId: string,
+    reason: DesktopArchiveReason = 'manual',
+    replacedByDesktopId?: string,
+  ): OperationsDesktop {
+    const d = this.get(desktopId);
+    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
+    const now = new Date().toISOString();
+    d.archived = true;
+    d.archivedAt = now;
+    d.archiveReason = reason;
+    if (replacedByDesktopId) {
+      d.replacedByDesktopId = replacedByDesktopId;
+    } else {
+      delete d.replacedByDesktopId;
+    }
+    d.pinned = false;
+    d.draftVersion = null;
+    d.updatedAt = now;
+    this.save();
+    return d;
+  }
+
+  /** 从个人历史桌面库捞回恢复至活跃工作桌面清单 */
+  restoreDesktop(desktopId: string): OperationsDesktop {
+    const d = this.get(desktopId);
+    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
+    d.archived = false;
+    delete d.archivedAt;
+    delete d.archiveReason;
+    delete d.replacedByDesktopId;
+    d.updatedAt = new Date().toISOString();
+    this.save();
+    return d;
+  }
+
+  patchDesktop(
+    desktopId: string,
+    patch: { name?: string; description?: string; pinned?: boolean; category?: DesktopCategory },
+  ): OperationsDesktop {
+    const d = this.get(desktopId);
+    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
+    if (typeof patch.name === 'string' && patch.name.trim()) d.name = patch.name.trim();
+    if (typeof patch.description === 'string') d.description = patch.description.trim();
+    if (typeof patch.pinned === 'boolean') d.pinned = patch.pinned;
+    if (patch.category) d.category = patch.category;
+    d.updatedAt = new Date().toISOString();
+    this.save();
+    return d;
+  }
+
+  deleteDesktop(desktopId: string): boolean {
+    const idx = this.desktops.findIndex((d) => d.id === desktopId);
+    if (idx < 0) return false;
+    this.desktops.splice(idx, 1);
+    this.save();
+    return true;
+  }
+
+  /** 创建引导示例桌面：若已有真实连接的世界，则绑定真实 World；否则创建清晰标注「示例体验」的联动双桌面 */
+  createStarterPack(worlds: DesktopWorldOption[]): OperationsDesktop[] {
+    const live = worlds.filter((w) => !w.unavailable && w.operations.some((o) => o.kind !== 'write' && o.status === 'enabled'));
+    if (live.length > 0) {
+      const w = live[0];
+      const readOps = w.operations.filter((o) => o.kind !== 'write' && o.status === 'enabled').slice(0, 6);
+      const bindings: DesktopOperationBinding[] = readOps.map((o) => ({
+        id: o.id,
+        worldId: w.worldId,
+        operationId: o.kind === 'observe' && o.objectType ? `${o.objectType}:${o.mode ?? 'list'}` : o.id,
+        label: o.label,
+        mode:
+          o.kind === 'query'
+            ? 'query'
+            : o.kind === 'subscribe'
+              ? 'subscribe'
+              : o.mode === 'get'
+                ? 'observe_get'
+                : 'observe_list',
+        objectType: o.objectType,
+        access: 'read',
+      }));
+      const firstOp = bindings[0];
+      const d = this.createWithDraft({
+        name: `${w.label} · 实时运营看板`,
+        description: `直连 World「${w.label}」(${w.source || w.worldId}) 的零 LLM 实时观测桌面`,
+        category: 'oee',
+        prompt: `为世界 ${w.label} 生成实时只读运营看板`,
+        summary: `直连 ${w.label}，绑定 ${bindings.length} 个只读操作`,
+        autoSolidify: true,
+        manifest: {
+          worldIds: [w.worldId],
+          operations: bindings,
+          intents: ['world_overview'],
+          acceptsParams: ['id', 'order_number', 'equipment_id'],
+          refreshIntervalSec: 0,
+        },
+        html: buildLiveWorldStarterHtml(w.label, bindings, firstOp?.id ?? ''),
+      });
+      return [d];
+    }
+
+    // 无外部 World 时创建明确标示「示例体验」的联动双桌面，供交互演示与重设计
+    const board = this.createWithDraft({
+      name: '产线 OEE 与工单看板（示例）',
+      description: '示例引导桌面（未连真实 MES）：支持点击工单行带参跳转到「工单报工台」',
+      category: 'oee',
+      builtInSample: true,
+      autoSolidify: true,
+      prompt: '生成制造产线 OEE 与工单状态看板示例，支持点击工单跳转报工桌面',
+      summary: '内置示例 v1（含跨桌面联动跳转演示）',
+      manifest: {
+        worldIds: [],
+        operations: [],
+        intents: ['oee_overview'],
+        acceptsParams: ['line_id'],
+      },
+      html: buildSampleOeeBoardHtml(),
+    });
+
+    const form = this.createWithDraft({
+      name: '冲压工单报工与排查台（示例）',
+      description: '示例引导桌面（未连真实 MES）：接收看板传入工单参数并演示写操作 Dry-run / Phase 1 门禁',
+      category: 'mes_form',
+      builtInSample: true,
+      autoSolidify: true,
+      prompt: '生成工单报工表单示例，支持接收来自 OEE 看板的工单参数并声明写操作绑定',
+      summary: '内置示例 v1（演示跨桌面接参与写操作权限声明）',
+      manifest: {
+        worldIds: ['sample_mes'],
+        operations: [
+          {
+            id: 'submit_work_order_report',
+            worldId: 'sample_mes',
+            operationId: 'submit_work_order_report',
+            label: '提交工单报工（示例写操作）',
+            mode: 'write',
+            access: 'write',
+          },
+        ],
+        intents: ['work_order_report'],
+        acceptsParams: ['work_order_no', 'line_id', 'part_name'],
+      },
+      html: buildSampleReportFormHtml(),
+    });
+    return [board, form];
+  }
+}
+
+/** 运行态每个桌面 Tab 会话的引用账本缓存（供 World query from_operation/from_field 核对） */
+const ledgerMap = new Map<string, { at: number; refs: ReferenceLedger }>();
+
+function getRunLedger(key: string): ReferenceLedger {
+  const now = Date.now();
+  for (const [k, v] of ledgerMap) {
+    if (now - v.at > 6 * 3600 * 1000) ledgerMap.delete(k);
+  }
+  let entry = ledgerMap.get(key);
+  if (!entry) {
+    const fresh = { at: now, refs: new ReferenceLedger() };
+    ledgerMap.set(key, fresh);
+    return fresh.refs;
+  }
+  entry.at = now;
+  return entry.refs;
+}
+
+/**
+ * 桌面宿主机受控桥接执行器（先校验白名单，再按 mode 拦截写操作或直连 WorldRegistry）：
+ *  - 写操作：开发态（preview）拦截并返回 Dry-run JSON 预览；运行态（runtime）在 Phase 1 明确拒绝
+ *  - 读操作：全部经 WorldRegistry 执行（含 Policy 收窄、Schema 校验、ReferenceLedger 引用核对）
+ */
+export async function invokeManifestOperation(
+  manifest: DesktopManifest,
+  reg: WorldRegistry,
+  req: DesktopInvokeRequest,
+  ledgerScope = 'preview',
+): Promise<{ status: number; body: DesktopInvokeResult }> {
+  const binding = manifest.operations.find(
+    (o) => o.id === req.bindingId || o.operationId === req.bindingId,
+  );
+  if (!binding) {
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        code: 'ACCESS_DENIED',
+        error: `操作「${req.bindingId}」未在本桌面 Manifest 白名单中声明，已拦截`,
+      },
+    };
+  }
+
+  const rawParams = req.params && typeof req.params === 'object' && !Array.isArray(req.params) ? req.params : {};
+
+  if (binding.access === 'write' || binding.mode === 'write') {
+    if (req.mode === 'preview') {
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          dryRun: true,
+          payloadPreview: {
+            worldId: binding.worldId,
+            operationId: binding.operationId,
+            label: binding.label,
+            arguments: rawParams,
+            note: '开发态预览拦截：已验证参数收集结构，请核对字段映射无误后再固化。',
+          },
+        },
+      };
+    }
+    return {
+      status: 403,
+      body: {
+        ok: false,
+        code: 'UNSUPPORTED_CAPABILITY',
+        error: '直连写通道将在 Phase 2 开放；当前可先在「重设计 → 开发态」做 Dry-run 核对。',
+      },
+    };
+  }
+
+  try {
+    const card = await reg.card(binding.worldId);
+    const sourceLabel = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : binding.worldId;
+
+    if (binding.mode === 'query') {
+      const cleanArgs: Record<string, string | number | boolean> = {};
+      for (const [k, v] of Object.entries(rawParams)) {
+        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') cleanArgs[k] = v;
+      }
+      const runKey = `${ledgerScope}:${req.runSessionId || 'default'}`;
+      const r = await reg.query(
+        binding.worldId,
+        { operation: binding.operationId, arguments: cleanArgs },
+        { refs: getRunLedger(runKey) },
+      );
+      const op = card?.operations.find((o) => o.kind === 'query' && o.id === binding.operationId);
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          as_of: r.asOf,
+          source: sourceLabel,
+          maturity: op?.maturity ?? 'unknown',
+          freshness: op?.freshness?.mode,
+          truncated: r.truncated,
+          data: r.data,
+        },
+      };
+    }
+
+    if (binding.mode === 'observe_list' || binding.mode === 'observe_get') {
+      const objectType = binding.objectType || binding.operationId.split(':')[0] || String(rawParams.object_type ?? '');
+      const objectId =
+        binding.mode === 'observe_get' && rawParams.object_id !== undefined
+          ? String(rawParams.object_id)
+          : binding.mode === 'observe_get' && rawParams.id !== undefined
+            ? String(rawParams.id)
+            : undefined;
+      const limit =
+        typeof rawParams.limit === 'number' && Number.isFinite(rawParams.limit)
+          ? Math.min(Math.max(1, Math.trunc(rawParams.limit)), 100)
+          : 20;
+      const r = await reg.observe(binding.worldId, {
+        selection: { type: objectType, ...(objectId ? { id: objectId } : {}) },
+        limit,
+      });
+      return {
+        status: 200,
+        body: {
+          ok: true,
+          as_of: r.asOf,
+          source: sourceLabel,
+          nextCursor: r.cursor,
+          objects: r.objects.map((o) => ({
+            type: o.ref.type,
+            id: o.ref.id,
+            state: o.state,
+            observed_at: o.observedAt,
+            ...(o.objectVersion ? { version: o.objectVersion } : {}),
+          })),
+        },
+      };
+    }
+
+    // subscribe
+    const cursor = String(rawParams.cursor ?? '');
+    const limit =
+      typeof rawParams.limit === 'number' && Number.isFinite(rawParams.limit)
+        ? Math.min(Math.max(1, Math.trunc(rawParams.limit)), 100)
+        : 20;
+    const r = await reg.subscribe(binding.worldId, { cursor, limit });
+    return {
+      status: 200,
+      body: {
+        ok: true,
+        source: sourceLabel,
+        nextCursor: r.nextCursor,
+        events: r.events,
+      },
+    };
+  } catch (e) {
+    if (e instanceof WorldError) {
+      const httpStatus = e.code === 'ACCESS_DENIED' ? 403 : e.code === 'INVALID_ARGUMENT' ? 400 : 502;
+      return { status: httpStatus, body: { ok: false, code: e.code, error: e.message } };
+    }
+    return { status: 500, body: { ok: false, code: 'WORLD_UNAVAILABLE', error: '世界调用失败' } };
+  }
+}
+
+export async function invokeDesktopOperation(
+  store: DesktopStore,
+  reg: WorldRegistry,
+  desktopId: string,
+  req: DesktopInvokeRequest,
+): Promise<{ status: number; body: DesktopInvokeResult }> {
+  const desktop = store.get(desktopId);
+  if (!desktop) {
+    return { status: 404, body: { ok: false, code: 'NOT_FOUND', error: '工作桌面不存在' } };
+  }
+  if (desktop.archived) {
+    return {
+      status: 403,
+      body: { ok: false, code: 'ARCHIVED_DESKTOP', error: '该桌面已归档至个人历史桌面库，请先恢复后再运行' },
+    };
+  }
+
+  const version =
+    req.mode === 'preview'
+      ? desktop.draftVersion
+      : desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
+
+  if (!version) {
+    return {
+      status: 400,
+      body: {
+        ok: false,
+        code: 'VERSION_MISSING',
+        error: req.mode === 'preview' ? '当前没有预览草稿版本' : '该桌面尚未固化可运行版本',
+      },
+    };
+  }
+
+  return invokeManifestOperation(version.manifest, reg, req, `${desktopId}:${version.id}`);
+}
+
+let singletonStore: DesktopStore | null = null;
+
+export function getDesktopStore(): DesktopStore {
+  if (!singletonStore) singletonStore = new DesktopStore();
+  return singletonStore;
+}
+
+export function resetDesktopStoreForTests(file: string | null = null): DesktopStore {
+  singletonStore = new DesktopStore(file);
+  return singletonStore;
+}
+
+export function getDefaultWorldRegistry(): WorldRegistry {
+  return getWorldRegistry();
+}
+
+// ───────────────────── 引导示例页面生成器 ─────────────────────
+
+function buildLiveWorldStarterHtml(worldLabel: string, bindings: DesktopOperationBinding[], defaultBindingId: string): string {
+  const opsJson = JSON.stringify(bindings.map((b) => ({ id: b.id, label: b.label, mode: b.mode }))).replace(/</g, '\\u003c');
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${escapeHtml(worldLabel)} · 实时运营看板</title>
+  <style>
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8fafc; color: #0f172a; }
+    .wrap { max-width: 1120px; margin: 0 auto; padding: 20px; }
+    .hdr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
+    .title { font-size: 18px; font-weight: 700; }
+    .sub { font-size: 12px; color: #64748b; margin-top: 2px; }
+    .bar { display: flex; gap: 8px; align-items: center; }
+    select, button { font-size: 13px; border-radius: 8px; border: 1px solid #cbd5e1; padding: 7px 12px; background: #fff; color: #0f172a; }
+    button.primary { background: #0f172a; color: #fff; border-color: #0f172a; cursor: pointer; }
+    button.primary:disabled { opacity: 0.5; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 16px; }
+    pre { margin: 0; font-size: 12px; line-height: 1.5; background: #f8fafc; padding: 12px; border-radius: 8px; overflow: auto; max-height: 520px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="hdr">
+      <div>
+        <div class="title">${escapeHtml(worldLabel)} · 直连工作台</div>
+        <div class="sub" id="meta">正在准备直连 World Protocol（零 LLM 延迟）…</div>
+      </div>
+      <div class="bar">
+        <select id="opSelect"></select>
+        <button class="primary" id="runBtn">立即刷新读取</button>
+      </div>
+    </div>
+    <div class="card">
+      <pre id="out">点击右上角按钮直接查询数据，或点击工作桌面右上角「重新设计」按你的业务需求定制图表与表单。</pre>
+    </div>
+  </div>
+  <script>
+    var OPS = ${opsJson};
+    var sel = document.getElementById('opSelect');
+    var btn = document.getElementById('runBtn');
+    var meta = document.getElementById('meta');
+    var out = document.getElementById('out');
+    OPS.forEach(function(o){
+      var opt = document.createElement('option');
+      opt.value = o.id;
+      opt.textContent = o.label + ' (' + o.mode + ')';
+      sel.appendChild(opt);
+    });
+    if (${JSON.stringify(defaultBindingId)}) sel.value = ${JSON.stringify(defaultBindingId)};
+    async function load() {
+      if (!sel.value) return;
+      btn.disabled = true;
+      meta.textContent = '直连查询中…';
+      var res = await window.AgentPodDesktop.invoke(sel.value, {});
+      btn.disabled = false;
+      if (!res.ok) {
+        meta.textContent = '调用失败：' + (res.error || res.code || '未知错误');
+        out.textContent = JSON.stringify(res, null, 2);
+        return;
+      }
+      meta.textContent = '来源：' + (res.source || '') + (res.as_of ? ' · 观测时间：' + res.as_of : '');
+      window.AgentPodDesktop.reportStatus({ asOf: res.as_of, source: res.source });
+      out.textContent = JSON.stringify(res.objects || res.data || res.events || res, null, 2);
+    }
+    btn.addEventListener('click', load);
+    window.AgentPodDesktop.onEvent(function(ev){ if (ev.type === 'refresh') load(); });
+    load();
+  </script>
+</body>
+</html>`;
+}
+
+function buildSampleOeeBoardHtml(): string {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>产线 OEE 与工单看板（示例）</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8fafc; color: #0f172a; }
+    .page { max-width: 1100px; margin: 0 auto; padding: 20px; }
+    .notice { background: #eff6ff; border: 1px solid #bfdbfe; color: #1e40af; padding: 10px 14px; border-radius: 10px; font-size: 12px; margin-bottom: 16px; display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+    .kpis { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; margin-bottom: 16px; }
+    .kpi { background: #fff; border: 1px solid #e2e8f0; border-radius: 10px; padding: 14px; }
+    .kpi-label { font-size: 12px; color: #64748b; }
+    .kpi-val { font-size: 24px; font-weight: 700; margin-top: 6px; font-variant-numeric: tabular-nums; }
+    .kpi-sub { font-size: 11px; color: #64748b; margin-top: 4px; }
+    .panel { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; overflow: hidden; }
+    .panel-hdr { padding: 12px 16px; border-bottom: 1px solid #e2e8f0; display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+    .panel-title { font-size: 14px; font-weight: 600; }
+    select { border: 1px solid #cbd5e1; border-radius: 7px; padding: 5px 10px; font-size: 12px; background: #fff; }
+    table { width: 100%; border-collapse: collapse; font-size: 13px; }
+    th, td { text-align: left; padding: 11px 14px; border-bottom: 1px solid #f1f5f9; }
+    th { background: #f8fafc; font-size: 12px; color: #475569; font-weight: 600; }
+    tr:hover td { background: #f8fafc; }
+    .badge { display: inline-block; padding: 2px 8px; border-radius: 6px; font-size: 11px; font-weight: 600; }
+    .b-warn { background: #fef3c7; color: #92400e; }
+    .b-ok { background: #dcfce7; color: #166534; }
+    .b-bad { background: #fee2e2; color: #991b1b; }
+    .act-btn { border: 1px solid #cbd5e1; background: #fff; color: #0f172a; padding: 5px 10px; border-radius: 7px; font-size: 12px; cursor: pointer; font-weight: 500; }
+    .act-btn:hover { border-color: #2563eb; color: #2563eb; background: #eff6ff; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="notice">
+      <span><strong>示例体验看板（非真实 MES 数据）</strong> · 点击下方工单右侧「去报工 / 排查」可演示跨桌面 Tab 带参联动跳转。</span>
+      <span id="filterHint"></span>
+    </div>
+    <div class="kpis">
+      <div class="kpi"><div class="kpi-label">综合设备效率 OEE</div><div class="kpi-val">82.4%</div><div class="kpi-sub">目标 85.0% · 示例指标</div></div>
+      <div class="kpi"><div class="kpi-label">时间稼动率</div><div class="kpi-val">91.2%</div><div class="kpi-sub">非计划停机 2 次</div></div>
+      <div class="kpi"><div class="kpi-label">性能稼动率</div><div class="kpi-val">92.8%</div><div class="kpi-sub">标准节拍 14.5s</div></div>
+      <div class="kpi"><div class="kpi-label">一次合格率 FPY</div><div class="kpi-val">97.4%</div><div class="kpi-sub">6-Sigma Z=3.44</div></div>
+    </div>
+    <div class="panel">
+      <div class="panel-hdr">
+        <div class="panel-title">当班在制工单监控（示例）</div>
+        <select id="lineFilter">
+          <option value="ALL">全部产线</option>
+          <option value="L1-冲压">L1-冲压</option>
+          <option value="L2-焊装">L2-焊装</option>
+        </select>
+      </div>
+      <table>
+        <thead><tr><th>工单号</th><th>产线</th><th>物料名称</th><th>计划/完成</th><th>不良率</th><th>状态</th><th>联动操作</th></tr></thead>
+        <tbody id="tbody"></tbody>
+      </table>
+    </div>
+  </div>
+  <script>
+    var ORDERS = [
+      { work_order_no: 'WO-2026-1042', line_id: 'L1-冲压', part_name: '电池托盘侧梁 A', qty: '420 / 500', defect: '3.6%', status: 'bad', statusText: '良率预警' },
+      { work_order_no: 'WO-2026-1043', line_id: 'L1-冲压', part_name: '前防撞梁加强件', qty: '310 / 400', defect: '1.1%', status: 'ok', statusText: '正常运行' },
+      { work_order_no: 'WO-2026-1048', line_id: 'L2-焊装', part_name: '副车架总成 B2', qty: '185 / 300', defect: '2.4%', status: 'warn', statusText: '节拍波动' }
+    ];
+    var sel = document.getElementById('lineFilter');
+    var tbody = document.getElementById('tbody');
+    var initParams = window.AgentPodDesktop.getInitialParams();
+    if (initParams && initParams.line_id) sel.value = String(initParams.line_id);
+
+    function render() {
+      var line = sel.value;
+      var rows = ORDERS.filter(function(r){ return line === 'ALL' || r.line_id === line; });
+      tbody.innerHTML = '';
+      rows.forEach(function(r){
+        var tr = document.createElement('tr');
+        var cls = r.status === 'bad' ? 'b-bad' : r.status === 'warn' ? 'b-warn' : 'b-ok';
+        tr.innerHTML =
+          '<td style="font-family:monospace;font-weight:600">' + r.work_order_no + '</td>' +
+          '<td>' + r.line_id + '</td>' +
+          '<td>' + r.part_name + '</td>' +
+          '<td>' + r.qty + '</td>' +
+          '<td>' + r.defect + '</td>' +
+          '<td><span class="badge ' + cls + '">' + r.statusText + '</span></td>' +
+          '<td><button class="act-btn">去报工 / 排查 →</button></td>';
+        tr.querySelector('button').addEventListener('click', function(){
+          window.AgentPodDesktop.navigate({
+            intent: 'work_order_report',
+            params: { work_order_no: r.work_order_no, line_id: r.line_id, part_name: r.part_name }
+          });
+        });
+        tbody.appendChild(tr);
+      });
+    }
+    sel.addEventListener('change', render);
+    window.AgentPodDesktop.onEvent(function(ev){
+      if (ev.type === 'params_changed' && ev.payload && ev.payload.line_id) {
+        sel.value = String(ev.payload.line_id);
+        render();
+      }
+      if (ev.type === 'refresh') {
+        document.getElementById('filterHint').textContent = '已同步刷新 · ' + new Date().toLocaleTimeString();
+      }
+    });
+    render();
+  </script>
+</body>
+</html>`;
+}
+
+function buildSampleReportFormHtml(): string {
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>冲压工单报工与排查台（示例）</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; background: #f8fafc; color: #0f172a; }
+    .page { max-width: 760px; margin: 0 auto; padding: 24px 20px; }
+    .card { background: #fff; border: 1px solid #e2e8f0; border-radius: 12px; padding: 20px; }
+    .title { font-size: 17px; font-weight: 700; margin-bottom: 4px; }
+    .sub { font-size: 12px; color: #64748b; margin-bottom: 18px; }
+    .grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+    label { display: block; font-size: 12px; font-weight: 600; color: #334155; }
+    input, textarea { margin-top: 6px; width: 100%; padding: 8px 10px; border: 1px solid #cbd5e1; border-radius: 8px; font-size: 13px; }
+    .full { grid-column: 1 / -1; }
+    .actions { margin-top: 16px; display: flex; justify-content: flex-end; gap: 10px; }
+    button { padding: 8px 16px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; border: 1px solid #cbd5e1; background: #fff; }
+    button.primary { background: #0f172a; color: #fff; border-color: #0f172a; }
+    .res { margin-top: 16px; padding: 12px; border-radius: 8px; font-size: 12px; white-space: pre-wrap; font-family: monospace; display: none; }
+    .res.show { display: block; }
+    .res.dry { background: #fffbeb; border: 1px solid #fde68a; color: #92400e; }
+    .res.err { background: #fef2f2; border: 1px solid #fecaca; color: #991b1b; }
+  </style>
+</head>
+<body>
+  <div class="page">
+    <div class="card">
+      <div class="title">MES 工单报工与异常录入（示例直连表单）</div>
+      <div class="sub">从 OEE 看板跳转时会自动带入工单号与产线；点击提交可演示「开发态 Dry-run 参数核对 / 运行态 Phase 1 门禁」。</div>
+      <form id="frm">
+        <div class="grid">
+          <label>工单号<input id="wo" required placeholder="例如 WO-2026-1042" /></label>
+          <label>产线编号<input id="line" placeholder="例如 L1-冲压" /></label>
+          <label class="full">物料名称<input id="part" placeholder="自动带入或手工输入" /></label>
+          <label>合格数量 (pcs)<input id="good" type="number" min="0" value="100" required /></label>
+          <label>不良数量 (pcs)<input id="scrap" type="number" min="0" value="2" required /></label>
+          <label class="full">异常备注<textarea id="note" rows="2" placeholder="可选：记录停机原因或不良现象"></textarea></label>
+        </div>
+        <div class="actions">
+          <button type="submit" class="primary">提交报工单</button>
+        </div>
+      </form>
+      <div id="result" class="res"></div>
+    </div>
+  </div>
+  <script>
+    function applyParams(p) {
+      if (!p) return;
+      if (p.work_order_no) document.getElementById('wo').value = String(p.work_order_no);
+      if (p.line_id) document.getElementById('line').value = String(p.line_id);
+      if (p.part_name) document.getElementById('part').value = String(p.part_name);
+    }
+    applyParams(window.AgentPodDesktop.getInitialParams());
+    window.AgentPodDesktop.onEvent(function(ev){
+      if (ev.type === 'params_changed') applyParams(ev.payload);
+    });
+    document.getElementById('frm').addEventListener('submit', async function(e){
+      e.preventDefault();
+      var box = document.getElementById('result');
+      var payload = {
+        work_order_no: document.getElementById('wo').value,
+        line_id: document.getElementById('line').value,
+        part_name: document.getElementById('part').value,
+        good_qty: Number(document.getElementById('good').value || 0),
+        scrap_qty: Number(document.getElementById('scrap').value || 0),
+        note: document.getElementById('note').value
+      };
+      var res = await window.AgentPodDesktop.invoke('submit_work_order_report', payload);
+      box.className = 'res show ' + (res.dryRun ? 'dry' : 'err');
+      box.textContent = res.dryRun
+        ? '【开发态 Dry-run 参数预览】\\n' + JSON.stringify(res.payloadPreview, null, 2)
+        : '【门禁拦截结果】\\n' + JSON.stringify(res, null, 2);
+    });
+  </script>
+</body>
+</html>`;
+}
+
+function escapeHtml(str: string): string {
+  return str.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}

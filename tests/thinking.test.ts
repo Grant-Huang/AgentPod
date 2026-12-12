@@ -31,18 +31,22 @@ describe('clampThinking', () => {
 describe('内置能力声明', () => {
   it('条目都通过校验并可加载', () => {
     const ids = loadCapabilityEntries().map((e) => e.id);
-    for (const id of ['gemini-lite', 'gemini-3-4', 'qwen3.8-9b', 'qwen4-35b-a3b', 'openrouter-unified']) {
+    for (const id of ['gemini-lite', 'gemini-4-xhigh', 'gemini-3-4', 'qwen3.8-9b', 'qwen4-35b-a3b', 'openrouter-unified']) {
       assert.ok(ids.includes(id), id);
     }
   });
 
-  it('Gemini：默认行为与旧实现一致（轻量 lite→MINIMAL，轻量非 lite→LOW，重推理→HIGH）', () => {
+  it('Gemini：默认行为与 XHIGH 能力（lite→MINIMAL，hydrogen/neon 支持 max=XHIGH，carbon/argon 降级为 HIGH）', () => {
     const g = (modelId: string, tier: 'lightweight' | 'escalation') =>
       resolveThinking({ provider: 'gemini', modelId }, tier).geminiLevel;
     assert.equal(g('gemini-3.5-flash-lite', 'lightweight'), 'MINIMAL');
     assert.equal(g('gemini-3.5-flash', 'lightweight'), 'LOW');
     assert.equal(g('gemini-4-hydrogen', 'escalation'), 'HIGH');
     assert.equal(resolveThinking({ provider: 'gemini', modelId: 'gemini-3.5-flash', thinking: 'medium' }, 'lightweight').geminiLevel, 'MEDIUM');
+    assert.equal(resolveThinking({ provider: 'gemini', modelId: 'gemini-4-hydrogen', thinking: 'max' }, 'escalation').geminiLevel, 'XHIGH');
+    assert.equal(resolveThinking({ provider: 'gemini', modelId: 'gemini-4-neon', thinking: 'max' }, 'escalation').geminiLevel, 'XHIGH');
+    assert.equal(resolveThinking({ provider: 'gemini', modelId: 'gemini-4-carbon', thinking: 'max' }, 'escalation').geminiLevel, 'HIGH');
+    assert.equal(resolveThinking({ provider: 'gemini', modelId: 'gemini-4-argon', thinking: 'max' }, 'escalation').geminiLevel, 'HIGH');
   });
 
   it('默认：轻量 off、重推理 high；未收录的模型不发送任何参数', () => {

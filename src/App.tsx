@@ -59,6 +59,19 @@ import {
   UnifiedSettingsModal,
 } from './components/UnifiedSettingsModal';
 import { UserProfileModal } from './components/UserProfileModal';
+import { DesktopWorkspace } from './components/DesktopWorkspace';
+import { DesktopArchiveModal } from './components/DesktopArchiveModal';
+import { DesktopRemoveModal } from './components/DesktopRemoveModal';
+import {
+  getDesktopTabKey,
+  type DesktopDesignConfig,
+  type DesktopDesignRound,
+  type DesktopDesignRoundCandidate,
+  type DesktopSolidifyPreviousBehavior,
+  type DesktopSummary,
+  type DesktopTabState,
+  type OperationsDesktop,
+} from './shared/desktopTypes';
 import {
   DEFAULT_GATEWAY_SETTINGS,
   type A2UIComponent,
@@ -248,13 +261,15 @@ function makeSessionId() {
 
 function createEmptySession(
   title = '新会话',
-  opts?: { pinned?: boolean; sampleKey?: 'ecommerce' | 'saas' }
+  opts?: { pinned?: boolean; sampleKey?: 'ecommerce' | 'saas'; scope?: 'general' | 'desktop'; desktopId?: string }
 ): ChatSession {
   return {
     id: opts?.sampleKey ? `sample_${opts.sampleKey}_init` : makeSessionId(),
     title,
     pinned: opts?.pinned ?? false,
     archived: false,
+    scope: opts?.scope ?? 'general',
+    desktopId: opts?.desktopId,
     sampleKey: opts?.sampleKey,
     updatedAt: new Date().toISOString(),
     messages: [],
@@ -297,7 +312,12 @@ function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
           ...s,
           pinned: Boolean(s.pinned),
           archived: Boolean(s.archived),
-          mode: s.mode === 'compare' ? ('compare' as const) : ('single' as const),
+          mode:
+            s.mode === 'compare'
+              ? ('compare' as const)
+              : s.mode === 'desktop_design'
+                ? ('desktop_design' as const)
+                : ('single' as const),
           contextConfig: { ...DEFAULT_CONTEXT_CONFIG, ...(s.contextConfig || {}) },
           messages: (s.messages || []).map((m) => ({ ...m, isStreaming: false })),
           comparePairs: s.comparePairs?.map((p) => ({
@@ -310,12 +330,22 @@ function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
             responseA: { ...e.responseA, isStreaming: false },
             responseB: { ...e.responseB, isStreaming: false },
           })),
+          desktopDesignRounds: s.desktopDesignRounds?.map((r) =>
+            r.status === 'streaming'
+              ? { ...r, status: 'error' as const, error: r.error || '页面刷新中断，可重新填入输入框重试' }
+              : r
+          ),
         }));
+        const general = sanitized.filter((s) => s.scope !== 'desktop');
         const firstActive =
-          sanitized.find((s) => !s.archived && !s.pinned) ||
-          sanitized.find((s) => !s.archived) ||
-          sanitized[0];
-        return { sessions: sanitized, activeId: firstActive.id };
+          general.find((s) => !s.archived && !s.pinned) ||
+          general.find((s) => !s.archived) ||
+          general[0];
+        if (firstActive) {
+          return { sessions: sanitized, activeId: firstActive.id };
+        }
+        const fallbackGeneral = createEmptySession('新会话');
+        return { sessions: [fallbackGeneral, ...sanitized], activeId: fallbackGeneral.id };
       }
     }
   } catch {
@@ -2098,6 +2128,18 @@ export default function App() {
   const [tools, setTools] = useState<ToolDefinition[]>([]);
   const [cognition, setCognition] = useState<CognitionSnapshot>(EMPTY_COGNITION_SNAPSHOT);
 
+  // 制造运营工作桌面状态
+  const [sidebarMode, setSidebarMode] = useState<'sessions' | 'desktop'>('sessions');
+  const [desktops, setDesktops] = useState<DesktopSummary[]>([]);
+  const [archivedDesktopCount, setArchivedDesktopCount] = useState(0);
+  const [archiveModalOpen, setArchiveModalOpen] = useState(false);
+  const [removeTargetDesktop, setRemoveTargetDesktop] = useState<DesktopSummary | null>(null);
+  const [desktopDetails, setDesktopDetails] = useState<Record<string, OperationsDesktop>>({});
+  const [loadingDesktopId, setLoadingDesktopId] = useState<string | null>(null);
+  const [openDesktopTabs, setOpenDesktopTabs] = useState<DesktopTabState[]>([]);
+  const [activeDesktopTabId, setActiveDesktopTabId] = useState<string | null>(null);
+  const [activeDesktopSessionMap, setActiveDesktopSessionMap] = useState<Record<string, string>>({});
+
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
@@ -2106,7 +2148,10 @@ export default function App() {
   const [composerSpacerHeight, setComposerSpacerHeight] = useState(148);
 
   const activeSession = useMemo(
-    () => sessions.find((s) => s.id === activeSessionId) || sessions[0],
+    () =>
+      sessions.find((s) => s.id === activeSessionId) ||
+      sessions.find((s) => s.scope !== 'desktop') ||
+      sessions[0],
     [sessions, activeSessionId]
   );
 
@@ -2276,6 +2321,36 @@ export default function App() {
     []
   );
 
+  const refreshDesktops = useCallback(async () => {
+    try {
+      const res = await fetch('/api/desktops');
+      const data = await res.json();
+      if (Array.isArray(data.desktops)) {
+        setDesktops(data.desktops as DesktopSummary[]);
+      }
+      if (typeof data.archivedCount === 'number') {
+        setArchivedDesktopCount(data.archivedCount);
+      }
+    } catch {
+      // Ignore
+    }
+  }, []);
+
+  const loadDesktopDetail = useCallback(async (desktopId: string) => {
+    setLoadingDesktopId(desktopId);
+    try {
+      const res = await fetch(`/api/desktops/${encodeURIComponent(desktopId)}`);
+      const data = await res.json();
+      if (res.ok && data.desktop) {
+        setDesktopDetails((prev) => ({ ...prev, [desktopId]: data.desktop as OperationsDesktop }));
+      }
+    } catch {
+      // Ignore
+    } finally {
+      setLoadingDesktopId((cur) => (cur === desktopId ? null : cur));
+    }
+  }, []);
+
   const refreshDags = useCallback(async () => {
     try {
       const res = await fetch('/api/dags');
@@ -2318,6 +2393,11 @@ export default function App() {
       // Ignore
     }
   }, []);
+
+  // 初始化载入工作桌面清单
+  useEffect(() => {
+    refreshDesktops();
+  }, [refreshDesktops]);
 
   const handleExtractMemoryFromTurn = useCallback(
     async (userPrompt: string, assistantReply: string) => {
@@ -2616,14 +2696,32 @@ export default function App() {
       return next;
     });
     setSessions((prev) => {
+      const deleted = prev.find((s) => s.id === sessionId);
       const filtered = prev.filter((s) => s.id !== sessionId);
-      if (filtered.length === 0) {
+      if (deleted?.scope === 'desktop') {
+        if (deleted.mode === 'desktop_design') {
+          const designKey = `design:${sessionId}`;
+          setOpenDesktopTabs((tabs) => {
+            const idx = tabs.findIndex((t) => getDesktopTabKey(t) === designKey);
+            const nextTabs = tabs.filter((t) => getDesktopTabKey(t) !== designKey);
+            setActiveDesktopTabId((cur) => {
+              if (cur !== designKey) return cur;
+              if (nextTabs.length === 0) return null;
+              return getDesktopTabKey(nextTabs[Math.min(idx, nextTabs.length - 1)]);
+            });
+            return nextTabs;
+          });
+        }
+        return filtered;
+      }
+      const generalRemaining = filtered.filter((s) => s.scope !== 'desktop');
+      if (generalRemaining.length === 0) {
         const fresh = createEmptySession('新会话');
         setActiveSessionId(fresh.id);
-        return [fresh];
+        return [fresh, ...filtered];
       }
       if (sessionId === activeSessionId) {
-        const nextPick = filtered.find((s) => !s.archived) || filtered[0];
+        const nextPick = generalRemaining.find((s) => !s.archived) || generalRemaining[0];
         setActiveSessionId(nextPick.id);
       }
       return filtered;
@@ -2661,10 +2759,10 @@ export default function App() {
     );
   };
 
-  const handleUploadFiles = async (fileList: FileList | File[]) => {
+  const handleUploadFiles = async (fileList: FileList | File[], targetSessionIdOverride?: string) => {
     const files = Array.from(fileList);
-    if (files.length === 0 || !activeSession) return;
-    const targetSessionId = activeSession.id;
+    const targetSessionId = targetSessionIdOverride || activeSession?.id;
+    if (files.length === 0 || !targetSessionId) return;
 
     setBannerError(null);
     setIsUploading(true);
@@ -3603,15 +3701,609 @@ export default function App() {
     documents.length +
     (contextConfig.customInstructions?.trim() ? 1 : 0);
 
+  const activeDesktopTabObj = useMemo(
+    () => openDesktopTabs.find((t) => getDesktopTabKey(t) === activeDesktopTabId) ?? null,
+    [openDesktopTabs, activeDesktopTabId]
+  );
+
+  const activeRuntimeDesktopId =
+    activeDesktopTabObj && activeDesktopTabObj.kind !== 'design'
+      ? activeDesktopTabObj.desktopId
+      : null;
+
+  const activeDesignSessionId =
+    activeDesktopTabObj?.kind === 'design' ? activeDesktopTabObj.designSessionId ?? null : null;
+
+  const activeDesktop = activeRuntimeDesktopId ? desktopDetails[activeRuntimeDesktopId] ?? null : null;
+
+  const activeDesktopSessions = useMemo(
+    () =>
+      activeRuntimeDesktopId
+        ? sessions.filter(
+            (s) => s.scope === 'desktop' && s.mode !== 'desktop_design' && s.desktopId === activeRuntimeDesktopId
+          )
+        : [],
+    [sessions, activeRuntimeDesktopId]
+  );
+
+  const sidebarDesktopSessions = useMemo(
+    () =>
+      sessions.filter(
+        (s) =>
+          s.scope === 'desktop' &&
+          (s.mode === 'desktop_design' ||
+            (activeRuntimeDesktopId && s.desktopId === activeRuntimeDesktopId))
+      ),
+    [sessions, activeRuntimeDesktopId]
+  );
+
+  const activeDesktopSession = useMemo(() => {
+    if (!activeRuntimeDesktopId) return null;
+    const mappedId = activeDesktopSessionMap[activeRuntimeDesktopId];
+    return (
+      activeDesktopSessions.find((s) => s.id === mappedId) ||
+      activeDesktopSessions.find((s) => !s.archived) ||
+      null
+    );
+  }, [activeRuntimeDesktopId, activeDesktopSessionMap, activeDesktopSessions]);
+
+  const handleOpenDesktopTab = useCallback(
+    (
+      desktopId: string,
+      opts?: { params?: Record<string, string | number | boolean>; sourceDesktop?: DesktopSummary }
+    ) => {
+      setSidebarMode('desktop');
+      setActiveDesktopTabId(desktopId);
+      setOpenDesktopTabs((prev) => {
+        const existing = prev.find((t) => getDesktopTabKey(t) === desktopId);
+        if (existing) {
+          return prev.map((t) =>
+            getDesktopTabKey(t) === desktopId
+              ? {
+                  ...t,
+                  ...(opts?.params
+                    ? { params: opts.params, paramsRevision: (t.paramsRevision ?? 0) + 1 }
+                    : {}),
+                  ...(opts?.sourceDesktop
+                    ? {
+                        sourceDesktopId: opts.sourceDesktop.id,
+                        sourceDesktopName: opts.sourceDesktop.name,
+                      }
+                    : {}),
+                }
+              : t
+          );
+        }
+        return [
+          ...prev,
+          {
+            desktopId,
+            tabId: desktopId,
+            kind: 'desktop',
+            params: opts?.params,
+            sourceDesktopId: opts?.sourceDesktop?.id,
+            sourceDesktopName: opts?.sourceDesktop?.name,
+            paramsRevision: opts?.params ? 1 : 0,
+          },
+        ];
+      });
+      void loadDesktopDetail(desktopId);
+    },
+    [loadDesktopDetail]
+  );
+
+  const handleOpenDesignSessionTab = useCallback(
+    (sessionId: string) => {
+      const target = sessions.find((s) => s.id === sessionId);
+      const tabKey = `design:${sessionId}`;
+      setSidebarMode('desktop');
+      setActiveDesktopTabId(tabKey);
+      setOpenDesktopTabs((prev) => {
+        if (prev.some((t) => getDesktopTabKey(t) === tabKey)) return prev;
+        return [
+          ...prev,
+          {
+            desktopId: target?.desktopId || '',
+            tabId: tabKey,
+            kind: 'design',
+            designSessionId: sessionId,
+          },
+        ];
+      });
+      const targetDeskId = target?.desktopDesignConfig?.targetDesktopId;
+      if (targetDeskId) {
+        void loadDesktopDetail(targetDeskId);
+      }
+    },
+    [sessions, loadDesktopDetail]
+  );
+
+  const handleSelectWorkspaceTab = useCallback(
+    (tabKey: string) => {
+      setSidebarMode('desktop');
+      setActiveDesktopTabId(tabKey);
+      const tab = openDesktopTabs.find((t) => getDesktopTabKey(t) === tabKey);
+      if (tab && tab.kind !== 'design' && tab.desktopId) {
+        void loadDesktopDetail(tab.desktopId);
+      }
+    },
+    [openDesktopTabs, loadDesktopDetail]
+  );
+
+  const handleCloseDesktopTab = useCallback((tabKey: string) => {
+    setOpenDesktopTabs((prev) => {
+      const idx = prev.findIndex((t) => getDesktopTabKey(t) === tabKey);
+      const next = prev.filter((t) => getDesktopTabKey(t) !== tabKey);
+      setActiveDesktopTabId((cur) => {
+        if (cur !== tabKey) return cur;
+        if (next.length === 0) return null;
+        return getDesktopTabKey(next[Math.min(idx, next.length - 1)]);
+      });
+      return next;
+    });
+  }, []);
+
+  const handleDesktopMutated = useCallback((updated: OperationsDesktop, nextArchivedCount?: number) => {
+    setDesktopDetails((prev) => ({ ...prev, [updated.id]: updated }));
+    if (typeof nextArchivedCount === 'number') {
+      setArchivedDesktopCount(nextArchivedCount);
+    }
+    if (updated.archived) {
+      setDesktops((prev) => prev.filter((d) => d.id !== updated.id));
+      return;
+    }
+    const active = updated.versions.find((v) => v.id === updated.activeVersionId) ?? null;
+    const manifest = active?.manifest ?? updated.draftVersion?.manifest;
+    const summary: DesktopSummary = {
+      id: updated.id,
+      name: updated.name,
+      description: updated.description,
+      category: updated.category,
+      pinned: updated.pinned,
+      builtInSample: updated.builtInSample,
+      archived: false,
+      activeVersionId: updated.activeVersionId,
+      activeVersionNumber: active?.versionNumber ?? null,
+      activeVersionStarred: Boolean(active?.starred),
+      hasDraft: Boolean(updated.draftVersion),
+      hasWriteOps: Boolean(manifest?.operations.some((o) => o.access === 'write')),
+      worldIds: manifest?.worldIds ?? [],
+      intents: manifest?.intents ?? [],
+      acceptsParams: manifest?.acceptsParams ?? [],
+      versionCount: updated.versions.length,
+      updatedAt: updated.updatedAt,
+    };
+    setDesktops((prev) => {
+      const exists = prev.some((d) => d.id === updated.id);
+      return exists ? prev.map((d) => (d.id === updated.id ? summary : d)) : [summary, ...prev];
+    });
+  }, []);
+
+  const handleTogglePinDesktop = async (desktopId: string) => {
+    const target = desktops.find((d) => d.id === desktopId);
+    if (!target) return;
+    try {
+      const res = await fetch(`/api/desktops/${encodeURIComponent(desktopId)}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ pinned: !target.pinned }),
+      });
+      const data = await res.json();
+      if (res.ok && data.desktop) handleDesktopMutated(data.desktop as OperationsDesktop);
+    } catch {
+      // Ignore
+    }
+  };
+
+  const handleArchiveDesktop = async (desktopId: string) => {
+    const res = await fetch(`/api/desktops/${encodeURIComponent(desktopId)}/archive`, {
+      method: 'POST',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || '归档桌面失败');
+    if (typeof data.archivedCount === 'number') {
+      setArchivedDesktopCount(data.archivedCount);
+    } else {
+      setArchivedDesktopCount((n) => n + 1);
+    }
+    setDesktops((prev) => prev.filter((d) => d.id !== desktopId));
+    setDesktopDetails((prev) => {
+      const next = { ...prev };
+      delete next[desktopId];
+      return next;
+    });
+    handleCloseDesktopTab(desktopId);
+  };
+
+  const handleRestoreArchivedDesktop = async (desktopId: string, openAfterRestore: boolean) => {
+    const res = await fetch(`/api/desktops/${encodeURIComponent(desktopId)}/restore`, {
+      method: 'POST',
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.desktop) throw new Error(data.error || '恢复桌面失败');
+    handleDesktopMutated(
+      data.desktop as OperationsDesktop,
+      typeof data.archivedCount === 'number' ? data.archivedCount : undefined,
+    );
+    if (openAfterRestore) {
+      handleOpenDesktopTab((data.desktop as OperationsDesktop).id);
+    }
+  };
+
+  const handleDeleteDesktop = async (desktopId: string) => {
+    const res = await fetch(`/api/desktops/${encodeURIComponent(desktopId)}`, { method: 'DELETE' });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || '删除桌面失败');
+    if (typeof data.archivedCount === 'number') {
+      setArchivedDesktopCount(data.archivedCount);
+    }
+    setDesktops((prev) => prev.filter((d) => d.id !== desktopId));
+    setDesktopDetails((prev) => {
+      const next = { ...prev };
+      delete next[desktopId];
+      return next;
+    });
+    handleCloseDesktopTab(desktopId);
+  };
+
+  const handleCreateStarterPack = async () => {
+    const res = await fetch('/api/desktops/starter', { method: 'POST' });
+    const data = await res.json();
+    if (!res.ok) return;
+    const created = (data.created || []) as OperationsDesktop[];
+    for (const d of created) {
+      handleDesktopMutated(d);
+    }
+    if (created[0]) {
+      handleOpenDesktopTab(created[0].id);
+    }
+    await refreshDesktops();
+  };
+
+  const createDesktopSessionFor = (desktop: OperationsDesktop): ChatSession => {
+    const sess = createEmptySession(`${desktop.name} · 专属会话`, {
+      scope: 'desktop',
+      desktopId: desktop.id,
+    });
+    setSessions((prev) => [sess, ...prev]);
+    setActiveDesktopSessionMap((prev) => ({ ...prev, [desktop.id]: sess.id }));
+    return sess;
+  };
+
+  const handleStartDesignSession = (targetDesktop?: OperationsDesktop) => {
+    const targetVer = targetDesktop
+      ? targetDesktop.draftVersion ??
+        targetDesktop.versions.find((v) => v.id === targetDesktop.activeVersionId) ??
+        null
+      : null;
+    const config: DesktopDesignConfig = targetDesktop
+      ? {
+          name: targetDesktop.name,
+          category: targetDesktop.category,
+          worldIds: targetVer?.manifest.worldIds ?? [],
+          targetDesktopId: targetDesktop.id,
+          targetDesktopName: targetDesktop.name,
+        }
+      : {
+          category: 'custom',
+          worldIds: [],
+        };
+
+    const sess: ChatSession = {
+      ...createEmptySession(targetDesktop ? `重设计 · ${targetDesktop.name}` : 'G-UI 新建桌面设计', {
+        scope: 'desktop',
+        desktopId: targetDesktop?.id,
+      }),
+      mode: 'desktop_design',
+      desktopDesignConfig: config,
+      desktopDesignRounds: [],
+    };
+    const tabKey = `design:${sess.id}`;
+    setSessions((prev) => [sess, ...prev]);
+    setSidebarMode('desktop');
+    setActiveDesktopTabId(tabKey);
+    setOpenDesktopTabs((prev) => [
+      ...prev,
+      {
+        desktopId: targetDesktop?.id || '',
+        tabId: tabKey,
+        kind: 'design',
+        designSessionId: sess.id,
+      },
+    ]);
+    if (targetDesktop) {
+      setDesktopDetails((prev) => ({ ...prev, [targetDesktop.id]: targetDesktop }));
+    }
+  };
+
+  const handleUpdateDesignConfig = (sessionId: string, next: DesktopDesignConfig) => {
+    updateSession(
+      sessionId,
+      (s) => ({
+        ...s,
+        desktopDesignConfig: next,
+      }),
+      false
+    );
+  };
+
+  const handleRunDesignRound = async (sessionId: string, prompt: string) => {
+    const sess = sessions.find((s) => s.id === sessionId);
+    if (!sess) return;
+    const config: DesktopDesignConfig = sess.desktopDesignConfig ?? { category: 'custom', worldIds: [] };
+    const endpoint = config.endpoint ?? settings.escalation;
+    const existingRounds = sess.desktopDesignRounds ?? [];
+
+    let baseVersion: { name: string; description?: string; html: string; manifest: OperationsDesktop['versions'][number]['manifest'] } | undefined;
+    let baseLabel: string | undefined;
+
+    if (config.baseRoundId) {
+      const baseIdx = existingRounds.findIndex(
+        (r) => r.id === config.baseRoundId && r.status === 'done' && r.candidate
+      );
+      if (baseIdx >= 0) {
+        const picked = existingRounds[baseIdx];
+        if (picked.candidate) {
+          baseVersion = {
+            name: picked.candidate.name,
+            description: picked.candidate.description,
+            html: picked.candidate.html,
+            manifest: picked.candidate.manifest,
+          };
+          baseLabel = `第 ${baseIdx + 1} 轮`;
+        }
+      }
+    } else if (config.targetDesktopName) {
+      baseLabel = `${config.targetDesktopName}（当前版）`;
+    }
+
+    const roundId = `dr_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    const newRound: DesktopDesignRound = {
+      id: roundId,
+      createdAt: new Date().toISOString(),
+      prompt,
+      baseLabel,
+      configSnapshot: { ...config },
+      model: {
+        provider: endpoint.provider,
+        modelId: endpoint.modelId,
+        thinking: endpoint.thinking,
+      },
+      status: 'streaming',
+    };
+
+    const isDefaultTitle =
+      sess.title === 'G-UI 新建桌面设计' || sess.title.startsWith('重设计 · ');
+    const nextInitialTitle =
+      existingRounds.length === 0 && isDefaultTitle && !sess.titleAutoGenerated
+        ? config.name?.trim() || prompt.replace(/\s+/g, ' ').slice(0, 18) || sess.title
+        : sess.title;
+
+    updateSession(sessionId, (s) => ({
+      ...s,
+      title: nextInitialTitle,
+      desktopDesignRounds: [...(s.desktopDesignRounds ?? []), newRound],
+    }));
+
+    const ac = new AbortController();
+    beginStream(sessionId, ac);
+    const t0 = Date.now();
+    try {
+      const res = await fetch('/api/desktops/design-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal: ac.signal,
+        body: JSON.stringify({
+          prompt,
+          name: config.name,
+          category: config.category,
+          endpoint,
+          worldIds: config.worldIds,
+          docIds: sess.documents.map((d) => d.docId),
+          targetDesktopId: config.targetDesktopId,
+          baseVersion,
+        }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok || !data.candidate) {
+        throw new Error(data.error || `G-UI 生成失败 (${res.status})`);
+      }
+      const candidate = data.candidate as DesktopDesignRoundCandidate;
+      const usage = data.usage as TokenUsage | undefined;
+      const durationMs = typeof data.durationMs === 'number' ? data.durationMs : Date.now() - t0;
+
+      updateSession(sessionId, (s) => {
+        const shouldAutoRename =
+          (s.desktopDesignRounds?.length ?? 0) === 1 &&
+          !s.titleAutoGenerated &&
+          !s.desktopDesignConfig?.targetDesktopId;
+        return {
+          ...s,
+          title: shouldAutoRename ? candidate.name || s.title : s.title,
+          desktopDesignConfig: {
+            ...(s.desktopDesignConfig ?? config),
+            baseRoundId: roundId,
+          },
+          desktopDesignRounds: (s.desktopDesignRounds ?? []).map((r) =>
+            r.id === roundId
+              ? {
+                  ...r,
+                  status: 'done',
+                  candidate,
+                  usage,
+                  durationMs,
+                }
+              : r
+          ),
+        };
+      });
+      recordUsageIntoStats(sessionId, usage, [
+        {
+          provider: endpoint.provider,
+          modelId: endpoint.modelId,
+          tier: 'escalation',
+          promptTokens: usage?.promptTokens ?? 0,
+          completionTokens: usage?.completionTokens ?? 0,
+          totalTokens: usage?.totalTokens ?? 0,
+          calls: 1,
+        },
+      ]);
+    } catch (err) {
+      const errMsg = ac.signal.aborted
+        ? '已中止本轮生成'
+        : err instanceof Error
+          ? err.message
+          : '生成工作桌面原型失败';
+      updateSession(sessionId, (s) => ({
+        ...s,
+        desktopDesignRounds: (s.desktopDesignRounds ?? []).map((r) =>
+          r.id === roundId ? { ...r, status: 'error', error: errMsg } : r
+        ),
+      }));
+    } finally {
+      endStream(sessionId, ac);
+    }
+  };
+
+  const handleAbortDesignRound = (sessionId: string) => {
+    const controllers = abortControllersRef.current.get(sessionId);
+    controllers?.forEach((c) => c.abort());
+  };
+
+  const handleSolidifyDesignRound = async (
+    sessionId: string,
+    round: DesktopDesignRound,
+    opts: { previousBehavior: DesktopSolidifyPreviousBehavior }
+  ) => {
+    const sess = sessions.find((s) => s.id === sessionId);
+    const candidate = round.candidate;
+    if (!sess || !candidate) return;
+    const targetDesktopId = sess.desktopDesignConfig?.targetDesktopId;
+    const name = sess.desktopDesignConfig?.name?.trim() || candidate.name;
+
+    const res = await fetch('/api/desktops/solidify-round', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        targetDesktopId,
+        name,
+        description: candidate.description,
+        category: candidate.category,
+        prompt: round.prompt,
+        summary: candidate.summary,
+        html: candidate.html,
+        manifest: candidate.manifest,
+        previousBehavior: opts.previousBehavior,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.desktop || !data.version) {
+      throw new Error(data.error || '固化失败');
+    }
+    const createdOrUpdated = data.desktop as OperationsDesktop;
+    const solidifiedVersion = data.version as OperationsDesktop['versions'][number];
+    handleDesktopMutated(
+      createdOrUpdated,
+      typeof data.archivedCount === 'number' ? data.archivedCount : undefined
+    );
+
+    updateSession(sessionId, (s) => ({
+      ...s,
+      desktopId: createdOrUpdated.id,
+      desktopDesignConfig: {
+        ...(s.desktopDesignConfig ?? { category: createdOrUpdated.category, worldIds: [] }),
+        name: createdOrUpdated.name,
+        targetDesktopId: createdOrUpdated.id,
+        targetDesktopName: createdOrUpdated.name,
+      },
+      desktopDesignRounds: (s.desktopDesignRounds ?? []).map((r) =>
+        r.id === round.id
+          ? {
+              ...r,
+              solidified: {
+                desktopId: createdOrUpdated.id,
+                desktopName: createdOrUpdated.name,
+                versionId: solidifiedVersion.id,
+                versionNumber: solidifiedVersion.versionNumber,
+                solidifiedAt: solidifiedVersion.solidifiedAt || new Date().toISOString(),
+              },
+            }
+          : r
+      ),
+    }));
+  };
+
+  const handleSendDesktopChat = async (desktop: OperationsDesktop, session: ChatSession, prompt: string) => {
+    const curVer =
+      desktop.draftVersion ?? desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
+    const desktopCtxText = [
+      `【当前制造运营工作桌面上下文】`,
+      `桌面名称：${desktop.name}（分类：${desktop.category}）`,
+      curVer ? `当前版本：v${curVer.versionNumber}（${curVer.status === 'draft' ? '开发态预览' : '已固化运行态'}）` : '',
+      curVer?.manifest.worldIds.length ? `绑定世界：${curVer.manifest.worldIds.join('、')}` : '',
+      curVer?.manifest.operations.length
+        ? `桌面绑定操作：${curVer.manifest.operations.map((o) => `${o.label}(${o.worldId}.${o.operationId})`).join('、')}`
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n');
+
+    const prevCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
+    const enriched: ChatSession = {
+      ...session,
+      contextConfig: {
+        ...prevCtx,
+        customInstructions: [desktopCtxText, prevCtx.customInstructions.trim()].filter(Boolean).join('\n\n'),
+      },
+    };
+    await sendMessageToSession(enriched, prompt);
+  };
+
   // 真实侧栏与“折叠后悬浮预览”共用同一组属性，避免两处重复
   const sidebarProps = {
     sessions,
     activeSessionId,
     streamingSessionIds: Object.keys(streamCounts).filter((id) => (streamCounts[id] ?? 0) > 0),
     totalGlobalTokens: usageStats.totalTokens,
-    onCreateNewSession: () => createAndActivateNewSession(),
-    onCreateCompareSession: createAndActivateCompareSession,
-    onSelectSession: handleSelectSession,
+    sidebarMode,
+    onChangeSidebarMode: (nextMode: 'sessions' | 'desktop') => {
+      setSidebarMode(nextMode);
+      if (nextMode === 'desktop' && !activeDesktopTabId && desktops.length > 0) {
+        handleOpenDesktopTab(desktops[0].id);
+      }
+    },
+    desktops,
+    archivedDesktopCount,
+    activeDesktopId: activeRuntimeDesktopId,
+    activeDesignSessionId,
+    desktopSessions: sidebarDesktopSessions,
+    activeDesktopSessionId: activeDesktopSession?.id || '',
+    onSelectDesktop: (id: string) => handleOpenDesktopTab(id),
+    onCreateDesktop: () => handleStartDesignSession(),
+    onOpenArchiveLibrary: () => setArchiveModalOpen(true),
+    onTogglePinDesktop: handleTogglePinDesktop,
+    onRequestRemoveDesktop: (d: DesktopSummary) => setRemoveTargetDesktop(d),
+    onCreateDesktopSession: () => {
+      if (activeDesktop) createDesktopSessionFor(activeDesktop);
+    },
+    onSelectDesktopSession: (sessionId: string) => {
+      if (activeRuntimeDesktopId) {
+        setActiveDesktopSessionMap((prev) => ({ ...prev, [activeRuntimeDesktopId]: sessionId }));
+      }
+    },
+    onSelectDesignSession: (sessionId: string) => handleOpenDesignSessionTab(sessionId),
+    onCreateNewSession: () => {
+      setSidebarMode('sessions');
+      createAndActivateNewSession();
+    },
+    onCreateCompareSession: () => {
+      setSidebarMode('sessions');
+      createAndActivateCompareSession();
+    },
+    onSelectSession: (id: string) => {
+      setSidebarMode('sessions');
+      handleSelectSession(id);
+    },
     onTogglePinSession: handleTogglePin,
     onToggleArchiveSession: handleToggleArchive,
     onRenameSession: handleRenameSession,
@@ -3665,7 +4357,68 @@ export default function App() {
         onToggle={() => setSidebarOpen((v) => !v)}
       />
 
-      {/* Right Column: Full-height Conversation Desktop */}
+      {/* Right Column: Full-height Operations Desktop OR Conversation Workspace */}
+      {sidebarMode === 'desktop' ? (
+        <DesktopWorkspace
+          allDesktops={desktops}
+          openTabs={openDesktopTabs}
+          activeTabId={activeDesktopTabId}
+          activeDesktop={activeDesktop}
+          desktopDetails={desktopDetails}
+          sessions={sessions}
+          loadingDesktop={Boolean(activeRuntimeDesktopId && loadingDesktopId === activeRuntimeDesktopId)}
+          settings={settings}
+          providers={providers}
+          streamingSessionIds={sidebarProps.streamingSessionIds}
+          collapsedSidebarPeek={
+            !sidebarOpen ? (
+              <CollapsedSidebarPeek
+                sidebarProps={sidebarProps}
+                onExpand={() => {
+                  setSidebarWidth(SIDEBAR_DEFAULT_WIDTH);
+                  setSidebarOpen(true);
+                }}
+              />
+            ) : undefined
+          }
+          desktopSessions={activeDesktopSessions}
+          activeDesktopSession={activeDesktopSession}
+          chatBusy={activeDesktopSession ? sessionBusy(activeDesktopSession) : false}
+          onSelectTab={handleSelectWorkspaceTab}
+          onCloseTab={handleCloseDesktopTab}
+          onOpenDesktopTab={handleOpenDesktopTab}
+          onClearTabRefresh={(tabKey) =>
+            setOpenDesktopTabs((prev) =>
+              prev.map((t) => (getDesktopTabKey(t) === tabKey ? { ...t, needsRefresh: false } : t))
+            )
+          }
+          onStartDesignSession={handleStartDesignSession}
+          onUpdateDesignConfig={handleUpdateDesignConfig}
+          onRunDesignRound={handleRunDesignRound}
+          onAbortDesignRound={handleAbortDesignRound}
+          onSolidifyDesignRound={handleSolidifyDesignRound}
+          onUploadDesignDocuments={(sid, files) => handleUploadFiles(files, sid)}
+          onRemoveDesignDocument={(sid, docId) =>
+            updateSession(sid, (s) => ({
+              ...s,
+              documents: s.documents.filter((d) => d.docId !== docId),
+            }))
+          }
+          archivedDesktopCount={archivedDesktopCount}
+          onOpenArchiveLibrary={() => setArchiveModalOpen(true)}
+          onJumpToKeys={() => openUnifiedSettings('keys')}
+          onOpenSettings={() => openUnifiedSettings('gateway')}
+          onCreateStarterPack={handleCreateStarterPack}
+          onDesktopMutated={handleDesktopMutated}
+          onSelectDesktopSession={(sessionId) => {
+            if (activeRuntimeDesktopId) {
+              setActiveDesktopSessionMap((prev) => ({ ...prev, [activeRuntimeDesktopId]: sessionId }));
+            }
+          }}
+          onCreateDesktopSession={(desk) => createDesktopSessionFor(desk)}
+          onSendDesktopChat={handleSendDesktopChat}
+        />
+      ) : (
       <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
         {/* Session Title Header Bar (h-12 aligned identically with Left Sidebar Top Row) */}
         <div className="h-12 shrink-0 px-4 border-b border-slate-200 bg-white flex items-center justify-between gap-4">
@@ -4654,6 +5407,7 @@ export default function App() {
           </div>
         </div>
       </main>
+      )}
 
       {/* Drag & Drop Overlay */}
       {isDragging && (
@@ -4758,6 +5512,23 @@ export default function App() {
           openUnifiedSettings('cognition');
         }}
       />
+
+      {removeTargetDesktop && (
+        <DesktopRemoveModal
+          desktop={removeTargetDesktop}
+          onArchive={handleArchiveDesktop}
+          onDelete={handleDeleteDesktop}
+          onClose={() => setRemoveTargetDesktop(null)}
+        />
+      )}
+
+      {archiveModalOpen && (
+        <DesktopArchiveModal
+          onRestore={handleRestoreArchivedDesktop}
+          onDeletePermanent={handleDeleteDesktop}
+          onClose={() => setArchiveModalOpen(false)}
+        />
+      )}
     </div>
   );
 }

@@ -11,12 +11,15 @@ import {
   Pencil,
   Pin,
   PinOff,
+  Plus,
   Search,
   Settings,
+  Sparkles,
   Trash2,
   User,
   X,
 } from 'lucide-react';
+import { DESKTOP_CATEGORY_LABELS, type DesktopSummary } from '../shared/desktopTypes';
 import type { ChatSession } from '../shared/types';
 import { SIDEBAR_COMPACT_WIDTH, SIDEBAR_DEFAULT_WIDTH } from '../shared/sidebarLayout';
 import {
@@ -41,6 +44,22 @@ interface ChatHistorySidebarProps {
   /** ⋯ 菜单打开 / 关闭时通知外层（浮层需要在菜单打开期间保持不消失） */
   onMenuOpenChange?: (open: boolean) => void;
   totalGlobalTokens: number;
+  sidebarMode?: 'sessions' | 'desktop';
+  onChangeSidebarMode?: (mode: 'sessions' | 'desktop') => void;
+  desktops?: DesktopSummary[];
+  archivedDesktopCount?: number;
+  activeDesktopId?: string | null;
+  activeDesignSessionId?: string | null;
+  desktopSessions?: ChatSession[];
+  activeDesktopSessionId?: string;
+  onSelectDesktop?: (desktopId: string) => void;
+  onCreateDesktop?: () => void;
+  onOpenArchiveLibrary?: () => void;
+  onTogglePinDesktop?: (desktopId: string) => void;
+  onRequestRemoveDesktop?: (desktop: DesktopSummary) => void;
+  onCreateDesktopSession?: () => void;
+  onSelectDesktopSession?: (sessionId: string) => void;
+  onSelectDesignSession?: (sessionId: string) => void;
   onCreateNewSession: () => void;
   onCreateCompareSession: () => void;
   onSelectSession: (sessionId: string) => void;
@@ -90,6 +109,22 @@ export function ChatHistorySidebar({
   peek = false,
   onMenuOpenChange,
   totalGlobalTokens,
+  sidebarMode,
+  onChangeSidebarMode,
+  desktops = [],
+  archivedDesktopCount = 0,
+  activeDesktopId = null,
+  activeDesignSessionId = null,
+  desktopSessions = [],
+  activeDesktopSessionId = '',
+  onSelectDesktop,
+  onCreateDesktop,
+  onOpenArchiveLibrary,
+  onTogglePinDesktop,
+  onRequestRemoveDesktop,
+  onCreateDesktopSession,
+  onSelectDesktopSession,
+  onSelectDesignSession,
   onCreateNewSession,
   onCreateCompareSession,
   onSelectSession,
@@ -101,10 +136,16 @@ export function ChatHistorySidebar({
   onOpenSettings,
   onOpenUserModal,
 }: ChatHistorySidebarProps) {
-  // 侧栏模式：会话列表 / 工作桌面。工作桌面功能还没做，选中时显示明确的「尚未开放」占位，不是空白。
-  const [mode, setMode] = useState<'sessions' | 'desktop'>('sessions');
+  const [internalMode, setInternalMode] = useState<'sessions' | 'desktop'>('sessions');
+  const mode = sidebarMode ?? internalMode;
+  const setMode = (next: 'sessions' | 'desktop') => {
+    setInternalMode(next);
+    onChangeSidebarMode?.(next);
+  };
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [desktopSearchOpen, setDesktopSearchOpen] = useState(false);
+  const [desktopSearchQuery, setDesktopSearchQuery] = useState('');
   const [showArchived, setShowArchived] = useState(false);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   const [renameDraft, setRenameDraft] = useState('');
@@ -189,7 +230,9 @@ export function ChatHistorySidebar({
     return false;
   };
 
-  const activeList = sessions
+  const generalSessions = sessions.filter((s) => s.scope !== 'desktop');
+
+  const activeList = generalSessions
     .filter((s) => !s.archived && matchesSearch(s))
     .sort((a, b) => {
       if (Boolean(a.pinned) !== Boolean(b.pinned)) {
@@ -198,7 +241,7 @@ export function ChatHistorySidebar({
       return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
     });
 
-  const archivedList = sessions
+  const archivedList = generalSessions
     .filter((s) => s.archived && matchesSearch(s))
     .sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
 
@@ -213,7 +256,7 @@ export function ChatHistorySidebar({
     setRenamingId(null);
   };
 
-  /** 行首图标：运行中 → 蓝色圆点；对比会话 → A/B 评测图标；普通会话 → 会话气泡 */
+  /** 行首图标：运行中 → 蓝色圆点；设计会话 → Sparkles；对比会话 → A/B 评测图标；普通会话 → 会话气泡 */
   const renderLeadingIcon = (session: ChatSession, isActive: boolean) => {
     if (streamingSessionIds.includes(session.id)) {
       return (
@@ -223,6 +266,9 @@ export function ChatHistorySidebar({
       );
     }
     const tone = isActive ? 'text-slate-800' : 'text-slate-400';
+    if (session.mode === 'desktop_design') {
+      return <Sparkles className={`w-3.5 h-3.5 shrink-0 ${isActive ? 'text-blue-600' : 'text-slate-400'}`} strokeWidth={1.6} />;
+    }
     return session.mode === 'compare' ? (
       <CompareSessionIcon className={`w-4 h-4 shrink-0 ${tone}`} />
     ) : (
@@ -230,14 +276,20 @@ export function ChatHistorySidebar({
     );
   };
 
-  const renderSessionRow = (session: ChatSession) => {
-    const isActive = session.id === activeSessionId;
+  const renderSessionRow = (
+    session: ChatSession,
+    opts?: { selectedId?: string; onPick?: (id: string) => void },
+  ) => {
+    const isActive = session.id === (opts?.selectedId ?? activeSessionId);
     const isRenaming = renamingId === session.id;
     const isCompare = session.mode === 'compare';
+    const isDesign = session.mode === 'desktop_design';
     const menuOpen = menu?.sessionId === session.id;
-    const turnCount = isCompare
-      ? session.comparePairs?.length || 0
-      : session.messages.filter((m) => m.role === 'user').length;
+    const turnCount = isDesign
+      ? session.desktopDesignRounds?.length || 0
+      : isCompare
+        ? session.compareExperiments?.length || session.comparePairs?.length || 0
+        : session.messages.filter((m) => m.role === 'user').length;
 
     return (
       <div
@@ -279,7 +331,7 @@ export function ChatHistorySidebar({
           <div className="flex items-center gap-1 h-8 pl-2.5 pr-1">
             <button
               type="button"
-              onClick={() => onSelectSession(session.id)}
+              onClick={() => (opts?.onPick ? opts.onPick(session.id) : onSelectSession(session.id))}
               title={session.title}
               className="min-w-0 flex-1 h-full flex items-center gap-1.5 text-left"
             >
@@ -455,7 +507,7 @@ export function ChatHistorySidebar({
             <div className="px-2 py-1 text-[10px] font-medium text-slate-400 uppercase tracking-wider">
               置顶
             </div>
-            {pinnedSessions.map(renderSessionRow)}
+            {pinnedSessions.map((s) => renderSessionRow(s))}
           </div>
         )}
 
@@ -465,7 +517,7 @@ export function ChatHistorySidebar({
               最近会话
             </div>
           )}
-          {normalSessions.map(renderSessionRow)}
+          {normalSessions.map((s) => renderSessionRow(s))}
         </div>
 
         {activeList.length === 0 && (
@@ -486,26 +538,230 @@ export function ChatHistorySidebar({
                 {archivedList.length} · {showArchived ? '收起' : '展开'}
               </span>
             </button>
-            {showArchived && <div className="space-y-0.5">{archivedList.map(renderSessionRow)}</div>}
+            {showArchived && <div className="space-y-0.5">{archivedList.map((s) => renderSessionRow(s))}</div>}
           </div>
         )}
       </div>
 
         </>
       ) : (
-        <div className="flex-1 min-h-0 flex flex-col items-center justify-center gap-2 px-5 text-center" data-testid="desktop-placeholder">
-          <LayoutDashboard className="w-6 h-6 text-slate-300" strokeWidth={1.5} />
-          <div className="text-sm font-medium text-slate-700">工作桌面尚未开放</div>
-          <p className="text-xs leading-relaxed text-slate-500">
-            这里将放保存好的运营桌面和刷新的看板。现在请先回到会话继续使用。
-          </p>
-          <button
-            type="button"
-            onClick={() => setMode('sessions')}
-            className="mt-1 h-7 px-3 rounded-md border border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-100 transition-colors"
-          >
-            回到会话
-          </button>
+        <div className="flex-1 min-h-0 flex flex-col" data-testid="desktop-sidebar">
+          {/* 工作桌面模式动作条：+ 新建桌面 + 历史桌面库 + 搜索 */}
+          <div className="shrink-0 px-2.5 py-2 flex items-center gap-1 border-b border-slate-200 bg-white">
+            <button
+              type="button"
+              onClick={() => onCreateDesktop?.()}
+              className="flex-1 min-w-0 h-8 px-2 rounded-md text-sm text-slate-700 hover:text-slate-900 hover:bg-slate-100 flex items-center gap-2 transition-colors"
+            >
+              <Plus className="w-4 h-4 shrink-0 text-slate-600" strokeWidth={1.75} />
+              <span className="truncate">新建桌面</span>
+            </button>
+            {onOpenArchiveLibrary && (
+              <button
+                type="button"
+                onClick={onOpenArchiveLibrary}
+                title={`个人历史桌面库（仅自己可见 · ${archivedDesktopCount} 个归档）`}
+                className="h-8 px-2 shrink-0 rounded-md flex items-center gap-1 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors tabular-nums"
+              >
+                <Archive className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>历史库</span>
+                {archivedDesktopCount > 0 && (
+                  <span className="font-mono text-[11px] text-slate-400">{archivedDesktopCount}</span>
+                )}
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => {
+                setDesktopSearchOpen((v) => !v);
+                if (desktopSearchOpen) setDesktopSearchQuery('');
+              }}
+              title="搜索工作桌面"
+              className={`w-8 h-8 shrink-0 rounded-md flex items-center justify-center transition-colors ${
+                desktopSearchOpen || desktopSearchQuery
+                  ? 'bg-slate-100 text-slate-900'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-100'
+              }`}
+            >
+              <Search className="w-4 h-4" strokeWidth={1.5} />
+            </button>
+          </div>
+
+          {desktopSearchOpen && (
+            <div className="shrink-0 px-2.5 py-2 border-b border-slate-200 bg-white">
+              <div className="flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 h-8 focus-within:border-blue-500 focus-within:bg-white">
+                <Search className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
+                <input
+                  autoFocus
+                  type="text"
+                  value={desktopSearchQuery}
+                  onChange={(e) => setDesktopSearchQuery(e.target.value)}
+                  placeholder="搜索工作桌面..."
+                  className="flex-1 min-w-0 bg-transparent text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
+                />
+                {desktopSearchQuery && (
+                  <button
+                    type="button"
+                    onClick={() => setDesktopSearchQuery('')}
+                    className="text-slate-400 hover:text-slate-700"
+                  >
+                    <X className="w-3 h-3" strokeWidth={1.5} />
+                  </button>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* 上半区：工作桌面清单 */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-2 py-2 space-y-3">
+            {(() => {
+              const q = desktopSearchQuery.trim().toLowerCase();
+              const filteredDesktops = desktops.filter(
+                (d) => !q || d.name.toLowerCase().includes(q) || d.description.toLowerCase().includes(q),
+              );
+              const pinnedList = filteredDesktops.filter((d) => d.pinned);
+              const regularList = filteredDesktops.filter((d) => !d.pinned);
+
+              const renderDesktopRow = (d: DesktopSummary) => {
+                const isSelected = d.id === activeDesktopId;
+                return (
+                  <div
+                    key={d.id}
+                    className={`group rounded-lg border px-2 py-1.5 transition-colors ${
+                      isSelected
+                        ? 'border-slate-300 bg-white shadow-2xs'
+                        : 'border-transparent hover:border-slate-200/80 hover:bg-white/80'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => onSelectDesktop?.(d.id)}
+                        className="flex-1 min-w-0 text-left flex items-center gap-1.5"
+                      >
+                        <LayoutDashboard
+                          className={`w-3.5 h-3.5 shrink-0 ${isSelected ? 'text-blue-600' : 'text-slate-400'}`}
+                          strokeWidth={1.5}
+                        />
+                        <span
+                          className={`text-xs truncate ${
+                            isSelected ? 'font-semibold text-slate-900' : 'font-medium text-slate-700'
+                          }`}
+                        >
+                          {d.name}
+                        </span>
+                      </button>
+
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        {d.hasDraft && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-0.5" title="有未固化草稿" />
+                        )}
+                        <button
+                          type="button"
+                          onClick={() => onTogglePinDesktop?.(d.id)}
+                          title={d.pinned ? '取消置顶' : '置顶'}
+                          className={`p-1 rounded text-slate-400 hover:text-slate-700 hover:bg-slate-100 ${
+                            d.pinned ? 'opacity-100 text-slate-600' : 'opacity-0 group-hover:opacity-100'
+                          }`}
+                        >
+                          {d.pinned ? <PinOff className="w-3 h-3" /> : <Pin className="w-3 h-3" />}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => onRequestRemoveDesktop?.(d)}
+                          title="归档或删除桌面"
+                          className="p-1 rounded hover:bg-slate-100 opacity-0 group-hover:opacity-100 text-slate-400 hover:text-red-600"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </div>
+
+                    <div className="mt-1 pl-5 flex items-center justify-between gap-1 text-[10px] text-slate-400">
+                      <span className="truncate">
+                        {DESKTOP_CATEGORY_LABELS[d.category]}
+                        {d.worldIds.length > 0 ? ` · ${d.worldIds[0]}` : d.builtInSample ? ' · 示例' : ''}
+                      </span>
+                      <span className="shrink-0">
+                        {d.activeVersionId ? (d.hasWriteOps ? '可写' : '已固化') : '草稿'}
+                      </span>
+                    </div>
+                  </div>
+                );
+              };
+
+              return (
+                <>
+                  {filteredDesktops.length === 0 ? (
+                    <div className="px-3 py-6 text-center text-xs text-slate-400">
+                      {q ? '没有匹配的工作桌面' : '暂无工作桌面，点上方新建或右侧载入示例'}
+                    </div>
+                  ) : (
+                    <>
+                      {pinnedList.length > 0 && (
+                        <div className="space-y-0.5">
+                          <div className="px-2 pb-1 text-[11px] font-medium text-slate-400">置顶桌面</div>
+                          {pinnedList.map(renderDesktopRow)}
+                        </div>
+                      )}
+                      {regularList.length > 0 && (
+                        <div className="space-y-0.5">
+                          <div className="px-2 pb-1 text-[11px] font-medium text-slate-400">运营桌面清单</div>
+                          {regularList.map(renderDesktopRow)}
+                        </div>
+                      )}
+                    </>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+
+          {/* 下半区：桌面设计会话与当前桌面专属历史会话（留在工作桌面内） */}
+          <div className="shrink-0 max-h-[42%] border-t border-slate-200 bg-slate-50/90 flex flex-col">
+            <div className="px-3 py-1.5 flex items-center justify-between border-b border-slate-200/70">
+              <span className="text-[11px] font-medium text-slate-500">桌面设计与历史会话</span>
+              <div className="flex items-center gap-2">
+                {activeDesktopId && (
+                  <button
+                    type="button"
+                    onClick={() => onCreateDesktopSession?.()}
+                    title="新建当前桌面分析会话"
+                    className="inline-flex items-center gap-0.5 text-[11px] text-blue-600 hover:text-blue-800 font-medium"
+                  >
+                    <Plus className="w-3 h-3" />
+                    <span>新对话</span>
+                  </button>
+                )}
+              </div>
+            </div>
+            <div className="flex-1 overflow-y-auto px-2 py-1.5 space-y-0.5">
+              {desktopSessions.filter((s) => !s.archived).length === 0 ? (
+                <div className="px-2 py-3 text-center text-[11px] text-slate-400">
+                  暂无桌面设计或历史对话，点上方「新建桌面」开启设计会话
+                </div>
+              ) : (
+                desktopSessions
+                  .filter((s) => !s.archived)
+                  .sort((a, b) => {
+                    if (Boolean(a.pinned) !== Boolean(b.pinned)) return a.pinned ? -1 : 1;
+                    return new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime();
+                  })
+                  .map((s) =>
+                    renderSessionRow(s, {
+                      selectedId:
+                        s.mode === 'desktop_design'
+                          ? activeDesignSessionId || undefined
+                          : activeDesktopSessionId,
+                      onPick: (id) =>
+                        s.mode === 'desktop_design'
+                          ? onSelectDesignSession?.(id)
+                          : onSelectDesktopSession?.(id),
+                    }),
+                  )
+              )}
+            </div>
+          </div>
         </div>
       )}
 

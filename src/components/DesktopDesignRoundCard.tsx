@@ -1,0 +1,544 @@
+/**
+ * G-UI 设计会话单轮原型卡片（对齐 A/B 对照实验 ExperimentCard 的卡片式迭代体验）。
+ * 展示本轮需求、生成耗时/Token、可交互的实时沙箱画布预览（支持直连读与 Dry-run 写校验）、
+ * Manifest 权限清单、HTML 源码，以及「基于此轮继续改」与「确认固化此轮」操作。
+ */
+import { useMemo, useState } from 'react';
+import {
+  AlertTriangle,
+  CheckCircle2,
+  Code2,
+  ExternalLink,
+  GitBranch,
+  LayoutDashboard,
+  Loader2,
+  Maximize2,
+  Minimize2,
+  RefreshCw,
+  ShieldAlert,
+  ShieldCheck,
+  X,
+} from 'lucide-react';
+import {
+  DESKTOP_CATEGORY_LABELS,
+  type DesktopDesignRound,
+  type DesktopInvokeResult,
+  type DesktopSolidifyPreviousBehavior,
+  type DesktopSummary,
+  type DesktopTabState,
+  type DesktopVersion,
+  type OperationsDesktop,
+} from '../shared/desktopTypes';
+import { DesktopCanvas } from './DesktopCanvas';
+import { DesktopSolidifyModal } from './DesktopSolidifyModal';
+
+interface DesktopDesignRoundCardProps {
+  index: number;
+  round: DesktopDesignRound;
+  allDesktops: DesktopSummary[];
+  /** 若绑定重设计目标桌面，传入当前实体详情以供固化 Diff 审查 */
+  targetDesktop: OperationsDesktop | null;
+  onUseAsBase: (round: DesktopDesignRound) => void;
+  onRetryPrompt: (prompt: string) => void;
+  onSolidify: (
+    round: DesktopDesignRound,
+    opts: { previousBehavior: DesktopSolidifyPreviousBehavior },
+  ) => Promise<void>;
+  onOpenDesktop: (desktopId: string) => void;
+}
+
+function formatTimeShort(iso: string): string {
+  try {
+    return new Date(iso).toLocaleTimeString('zh-CN', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+export function DesktopDesignRoundCard({
+  index,
+  round,
+  allDesktops,
+  targetDesktop,
+  onUseAsBase,
+  onRetryPrompt,
+  onSolidify,
+  onOpenDesktop,
+}: DesktopDesignRoundCardProps) {
+  const [viewTab, setViewTab] = useState<'preview' | 'manifest' | 'html'>('preview');
+  const [tallCanvas, setTallCanvas] = useState(false);
+  const [refreshSeq, setRefreshSeq] = useState(0);
+  const [liveStatus, setLiveStatus] = useState<{ asOf?: string; source?: string }>({});
+  const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
+  const [dryRunPreview, setDryRunPreview] = useState<NonNullable<DesktopInvokeResult['payloadPreview']> | null>(null);
+  const [navNotice, setNavNotice] = useState<string | null>(null);
+  const [solidifyOpen, setSolidifyOpen] = useState(false);
+  const [solidifyBusy, setSolidifyBusy] = useState(false);
+  const [solidifyError, setSolidifyError] = useState<string | null>(null);
+
+  const candidate = round.candidate;
+
+  // 构造给 DesktopCanvas 和 DesktopSolidifyModal 使用的版本与虚拟桌面对象
+  const previewBundle = useMemo<{
+    desktop: OperationsDesktop;
+    version: DesktopVersion;
+    tabState: DesktopTabState;
+  } | null>(() => {
+    if (!candidate) return null;
+    const nextVersionNumber = targetDesktop
+      ? Math.max(0, ...targetDesktop.versions.map((v) => v.versionNumber)) + 1
+      : 1;
+    const version: DesktopVersion = {
+      id: `round_${round.id}`,
+      versionNumber: nextVersionNumber,
+      status: 'draft',
+      starred: false,
+      title: `第 ${index} 轮 · ${candidate.name}`,
+      summary: candidate.summary,
+      prompt: round.prompt,
+      html: candidate.html,
+      manifest: candidate.manifest,
+      createdAt: round.createdAt,
+    };
+    const desktop: OperationsDesktop = targetDesktop
+      ? {
+          ...targetDesktop,
+          draftVersion: version,
+        }
+      : {
+          id: `design_preview_${round.id}`,
+          name: candidate.name,
+          description: candidate.description,
+          category: candidate.category,
+          activeVersionId: null,
+          draftVersion: version,
+          versions: [],
+          createdAt: round.createdAt,
+          updatedAt: round.createdAt,
+        };
+    const tabState: DesktopTabState = {
+      desktopId: desktop.id,
+      kind: 'desktop',
+    };
+    return { desktop, version, tabState };
+  }, [candidate, targetDesktop, round.id, round.prompt, round.createdAt, index]);
+
+  const handleConfirmSolidify = async (opts: { previousBehavior: DesktopSolidifyPreviousBehavior }) => {
+    setSolidifyBusy(true);
+    setSolidifyError(null);
+    try {
+      await onSolidify(round, opts);
+      setSolidifyOpen(false);
+    } catch (e) {
+      setSolidifyError(e instanceof Error ? e.message : '固化失败');
+    } finally {
+      setSolidifyBusy(false);
+    }
+  };
+
+  return (
+    <section
+      className="rounded-xl border border-slate-200 bg-white overflow-hidden"
+      aria-label={`第 ${index} 轮设计原型`}
+    >
+      {/* 卡片顶栏：轮次序号、基线来源、模型、实测耗时与 Token */}
+      <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <span className="font-semibold text-slate-900">第 {index} 轮</span>
+          {round.baseLabel && (
+            <>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="text-slate-600 truncate">基线：{round.baseLabel}</span>
+            </>
+          )}
+          <span className="text-slate-300" aria-hidden="true">·</span>
+          <span className="text-slate-500">{DESKTOP_CATEGORY_LABELS[round.configSnapshot.category]}</span>
+          {round.createdAt && (
+            <>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="text-slate-400 tabular-nums">{formatTimeShort(round.createdAt)}</span>
+            </>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5 text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
+          {round.model?.modelId && <span>{round.model.modelId}</span>}
+          {round.durationMs !== undefined && <span>{(round.durationMs / 1000).toFixed(1)} s</span>}
+          {round.usage && round.usage.totalTokens > 0 && (
+            <span>{round.usage.totalTokens.toLocaleString('zh-CN')} tok</span>
+          )}
+          {round.solidified && (
+            <span className="inline-flex items-center gap-1 text-emerald-700 font-sans font-medium">
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              已固化上线
+            </span>
+          )}
+        </div>
+      </div>
+
+      {/* 本轮用户需求描述 */}
+      <div className="px-4 py-3 border-b border-slate-100 bg-white">
+        <div className="text-[11px] text-slate-400 mb-1">本轮设计需求</div>
+        <div className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">{round.prompt}</div>
+      </div>
+
+      {/* 状态主体：生成中 / 失败 / 原型工作区 */}
+      {round.status === 'streaming' ? (
+        <div className="p-8 flex flex-col items-center justify-center gap-2.5 text-slate-600 bg-slate-50/40">
+          <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
+          <div className="text-xs font-medium">正在用 G-UI 生成第 {index} 轮工作桌面与 Manifest…</div>
+          <div className="text-[11px] text-slate-400">可切换到其他标签页查看运行态看板，生成完成后自动写回本轮卡片</div>
+        </div>
+      ) : round.status === 'error' || !candidate || !previewBundle ? (
+        <div className="p-4 bg-red-50/50 space-y-2.5 text-xs">
+          <div className="flex items-start gap-2 text-red-800">
+            <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
+            <div>
+              <div className="font-semibold">本轮桌面生成未完成</div>
+              <div className="mt-0.5 text-red-700">{round.error || '未获得有效原型结果'}</div>
+            </div>
+          </div>
+          <div className="flex items-center gap-2 pl-6">
+            <button
+              type="button"
+              onClick={() => onRetryPrompt(round.prompt)}
+              className="px-2.5 py-1 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium"
+            >
+              重新填入输入框重试
+            </button>
+          </div>
+        </div>
+      ) : (
+        <>
+          {/* 变更摘要与能力校验警告 */}
+          <div className="px-4 py-2.5 border-b border-slate-100 bg-slate-50/40 space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <div className="min-w-0">
+                <span className="font-semibold text-slate-900">{candidate.name}</span>
+                {candidate.summary && (
+                  <span className="ml-2 text-slate-600">— {candidate.summary}</span>
+                )}
+              </div>
+              {liveStatus.source && (
+                <span className="text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
+                  {liveStatus.source}
+                  {liveStatus.asOf ? ` · ${liveStatus.asOf}` : ''}
+                </span>
+              )}
+            </div>
+
+            {candidate.warnings.length > 0 && (
+              <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900 space-y-0.5">
+                {candidate.warnings.map((w, i) => (
+                  <div key={i} className="flex items-start gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5" />
+                    <span>{w}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
+          {/* 视图切换栏 */}
+          <div className="px-4 py-2 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100">
+              <button
+                type="button"
+                onClick={() => setViewTab('preview')}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                  viewTab === 'preview' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                实时预览
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewTab('manifest')}
+                className={`px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap tabular-nums ${
+                  viewTab === 'manifest' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                Manifest 权限 ({candidate.manifest.operations.length})
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewTab('html')}
+                className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md font-medium transition-colors whitespace-nowrap ${
+                  viewTab === 'html' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                <span>HTML 源码</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {viewTab === 'preview' && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setRefreshSeq((n) => n + 1)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>刷新画布</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setTallCanvas((v) => !v)}
+                    className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-[11px] text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                    title={tallCanvas ? '收起画布高度' : '加高画布高度'}
+                  >
+                    {tallCanvas ? <Minimize2 className="w-3 h-3" /> : <Maximize2 className="w-3 h-3" />}
+                    <span>{tallCanvas ? '标准高度' : '展开画布'}</span>
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+
+          {/* 实时预览区域 */}
+          {viewTab === 'preview' && (
+            <div className="bg-slate-50">
+              {dryRunPreview && (
+                <div className="px-4 py-2 border-b border-amber-200 bg-amber-50 text-xs text-amber-950 flex items-start justify-between gap-2">
+                  <div className="space-y-1 min-w-0 flex-1">
+                    <div className="font-semibold flex items-center gap-1.5">
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+                      <span>
+                        开发态 Dry-run 写操作拦截预览：{dryRunPreview.label}（{dryRunPreview.worldId}.
+                        {dryRunPreview.operationId}）
+                      </span>
+                    </div>
+                    <pre className="text-[11px] font-mono bg-white border border-amber-200 rounded p-2 overflow-x-auto">
+                      {JSON.stringify(dryRunPreview.arguments, null, 2)}
+                    </pre>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setDryRunPreview(null)}
+                    className="p-1 rounded text-amber-800 hover:bg-amber-100 shrink-0"
+                    aria-label="关闭 Dry-run 预览"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              )}
+
+              {runtimeErrors.length > 0 && (
+                <div className="px-4 py-1.5 border-b border-red-200 bg-red-50 text-[11px] text-red-800 flex items-center justify-between gap-2">
+                  <span className="truncate font-mono">
+                    脚本异常 ({runtimeErrors.length})：{runtimeErrors[runtimeErrors.length - 1]}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setRuntimeErrors([])}
+                    className="text-red-700 hover:underline shrink-0"
+                  >
+                    清除
+                  </button>
+                </div>
+              )}
+
+              {navNotice && (
+                <div className="px-4 py-1.5 border-b border-blue-200 bg-blue-50 text-[11px] text-blue-800 flex items-center justify-between gap-2">
+                  <span>{navNotice}</span>
+                  <button
+                    type="button"
+                    onClick={() => setNavNotice(null)}
+                    className="text-blue-700 hover:underline shrink-0"
+                  >
+                    关闭
+                  </button>
+                </div>
+              )}
+
+              <div className={tallCanvas ? 'h-[680px]' : 'h-[480px]'}>
+                <DesktopCanvas
+                  desktop={previewBundle.desktop}
+                  tabState={previewBundle.tabState}
+                  viewMode="preview"
+                  previewManifest={candidate.manifest}
+                  allDesktops={allDesktops}
+                  refreshSeq={refreshSeq}
+                  onStatusUpdate={(st) => setLiveStatus((prev) => ({ ...prev, ...st }))}
+                  onRuntimeError={(msg) => setRuntimeErrors((prev) => [...prev.slice(-19), msg])}
+                  onDryRunPreview={(p) => setDryRunPreview(p)}
+                  onNavigateDesktop={(target, params) => {
+                    const paramText = Object.entries(params)
+                      .map(([k, v]) => `${k}=${v}`)
+                      .join(', ');
+                    setNavNotice(
+                      `原型触发联动跳转 → 目标桌面「${target.name}」${paramText ? `（参数：${paramText}）` : ''}；固化上线后将直接打开目标标签页`,
+                    );
+                  }}
+                  onPickNavigationCandidate={(cands, params) => {
+                    const paramText = Object.entries(params)
+                      .map(([k, v]) => `${k}=${v}`)
+                      .join(', ');
+                    setNavNotice(
+                      `原型触发联动跳转（匹配 ${cands.length} 个候选桌面：${cands.map((c) => c.name).join('、')}${paramText ? ` · ${paramText}` : ''}）`,
+                    );
+                  }}
+                  onNavigateError={(msg) => setNavNotice(msg)}
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Manifest 权限声明查看 */}
+          {viewTab === 'manifest' && (
+            <div className="p-4 space-y-3 text-xs bg-slate-50/40">
+              <div className="flex flex-wrap items-center gap-3 text-slate-600">
+                <span>
+                  关联世界：
+                  <span className="font-mono text-slate-900">
+                    {candidate.manifest.worldIds.join(', ') || '无'}
+                  </span>
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span>
+                  业务意图：
+                  <span className="font-mono text-slate-900">
+                    {candidate.manifest.intents.join(', ') || '无'}
+                  </span>
+                </span>
+                <span className="text-slate-300" aria-hidden="true">·</span>
+                <span>
+                  接收参数：
+                  <span className="font-mono text-slate-900">
+                    {candidate.manifest.acceptsParams.join(', ') || '无'}
+                  </span>
+                </span>
+              </div>
+
+              {candidate.manifest.operations.length === 0 ? (
+                <div className="rounded-lg border border-slate-200 bg-white px-3 py-4 text-center text-slate-500">
+                  未绑定外部 World 操作（纯展示/演示原型）
+                </div>
+              ) : (
+                <div className="rounded-lg border border-slate-200 bg-white overflow-x-auto">
+                  <table className="w-full text-xs">
+                    <thead className="bg-slate-50 text-slate-500">
+                      <tr>
+                        <th className="text-left font-medium px-3 py-2">绑定 ID</th>
+                        <th className="text-left font-medium px-3 py-2">操作名称</th>
+                        <th className="text-left font-medium px-3 py-2">World 接口</th>
+                        <th className="text-left font-medium px-3 py-2">调用模式</th>
+                        <th className="text-left font-medium px-3 py-2">权限</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {candidate.manifest.operations.map((op) => (
+                        <tr key={`${op.worldId}-${op.id}`} className="border-t border-slate-100">
+                          <td className="px-3 py-1.5 font-mono text-slate-800">{op.id}</td>
+                          <td className="px-3 py-1.5 text-slate-800">{op.label}</td>
+                          <td className="px-3 py-1.5 font-mono text-slate-500">
+                            {op.worldId}.{op.operationId}
+                          </td>
+                          <td className="px-3 py-1.5 font-mono text-slate-600">{op.mode}</td>
+                          <td className="px-3 py-1.5">
+                            <span
+                              className={
+                                op.access === 'write'
+                                  ? 'text-amber-700 font-semibold'
+                                  : 'text-slate-700'
+                              }
+                            >
+                              {op.access === 'write' ? '写入（预览 Dry-run）' : '只读'}
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* HTML 源码查看 */}
+          {viewTab === 'html' && (
+            <div className="p-4 bg-slate-50">
+              <pre
+                className={`rounded-lg border border-slate-200 bg-white p-3 text-[11px] font-mono text-slate-800 overflow-auto ${
+                  tallCanvas ? 'max-h-[640px]' : 'max-h-[440px]'
+                }`}
+              >
+                {candidate.html}
+              </pre>
+            </div>
+          )}
+
+          {solidifyError && (
+            <div className="px-4 py-2 border-t border-red-200 bg-red-50 text-xs text-red-700">
+              固化失败：{solidifyError}
+            </div>
+          )}
+
+          {/* 卡片底部操作区：采用此轮 / 基于此轮继续改 */}
+          <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 min-w-0">
+              {round.solidified ? (
+                <button
+                  type="button"
+                  onClick={() => onOpenDesktop(round.solidified!.desktopId)}
+                  className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md border border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100 font-medium transition-colors"
+                >
+                  <LayoutDashboard className="w-3.5 h-3.5" />
+                  <span>
+                    已固化至「{round.solidified.desktopName}」
+                  </span>
+                  <ExternalLink className="w-3 h-3" />
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-500">
+                  开发态原型（尚未覆盖正式桌面；写操作默认走 Dry-run 校验）
+                </span>
+              )}
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => onUseAsBase(round)}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium transition-colors whitespace-nowrap"
+              >
+                <GitBranch className="w-3.5 h-3.5 text-slate-500" />
+                <span>基于此轮继续改</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setSolidifyError(null);
+                  setSolidifyOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-900 text-white hover:bg-slate-800 font-medium transition-colors whitespace-nowrap"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>
+                  {targetDesktop ? '确认更新替换桌面' : round.solidified ? '再次固化替换' : '确认固化上线'}
+                </span>
+              </button>
+            </div>
+          </div>
+
+          {solidifyOpen && (
+            <DesktopSolidifyModal
+              desktop={previewBundle.desktop}
+              draft={previewBundle.version}
+              runtimeErrors={runtimeErrors}
+              busy={solidifyBusy}
+              confirmLabel={targetDesktop ? '确认固化并升级' : '确认新建并固化'}
+              onConfirm={handleConfirmSolidify}
+              onClose={() => {
+                if (!solidifyBusy) setSolidifyOpen(false);
+              }}
+            />
+          )}
+        </>
+      )}
+    </section>
+  );
+}

@@ -1,0 +1,508 @@
+/**
+ * 制造运营工作桌面（Operations Desktop）共享类型与纯逻辑函数。
+ * 前后端共用，不依赖 Node fs 或 DOM。
+ */
+import type { ModelEndpointConfig, TokenUsage } from './types';
+
+export type DesktopCategory = 'lean' | 'quality' | 'oee' | 'six_sigma' | 'mes_form' | 'custom';
+
+export const DESKTOP_CATEGORY_LABELS: Record<DesktopCategory, string> = {
+  lean: '精益分析',
+  quality: '质量分析',
+  oee: '设备 OEE',
+  six_sigma: '质量 6-Sigma',
+  mes_form: 'MES 直连表单',
+  custom: '综合运营看板',
+};
+
+export interface DesktopDesignPreset {
+  id: string;
+  label: string;
+  name: string;
+  category: DesktopCategory;
+  prompt: string;
+}
+
+export const DESKTOP_DESIGN_PRESETS: DesktopDesignPreset[] = [
+  {
+    id: 'oee_board',
+    label: '产线 OEE 与停机监控台',
+    name: '产线 OEE 与在制工单监控台',
+    category: 'oee',
+    prompt:
+      '生成产线 OEE 监控与在制工单异常看板：顶部展示 OEE、稼动率、性能率、一次合格率 KPI 卡片；中部按产线展示工单表，支持筛选产线并点击工单行带 work_order_no 跳转到报工桌面（intent: work_order_report）。',
+  },
+  {
+    id: 'mes_report',
+    label: '工序报工 MES 表单',
+    name: '工单工序报工录入台（MES）',
+    category: 'mes_form',
+    prompt:
+      '生成替代传统 MES 的工单报工页面：支持接收 work_order_no 联动参数自动回填工单号，直连查询工单详情并允许填报合格数、不良数与停机原因后提交写入（开发态触发 Dry-run 参数校验预览）。',
+  },
+  {
+    id: 'six_sigma',
+    label: '来料质量 6-Sigma Cp/Cpk 看板',
+    name: '关键工序 Cp/Cpk 与 SPC 预警台',
+    category: 'six_sigma',
+    prompt:
+      '生成质量 6-Sigma Cp/Cpk 分析工作台：展示关键尺寸均值/标准差、Cp/Cpk 达标率、Xbar-R 趋势与不良 Pareto 分布，并在显著位置标出统计观测时间与样本量。',
+  },
+];
+
+export type DesktopOperationMode = 'observe_list' | 'observe_get' | 'query' | 'subscribe' | 'write';
+
+export interface DesktopOperationBinding {
+  /** 绑定 ID，供前端 G-UI SDK 调用，例如 "wo_list" 或直接用 card operation id */
+  id: string;
+  worldId: string;
+  /** query/write/subscribe 为卡片 operation id；observe 为 `${objectType}:${get|list}` 或卡片 op id */
+  operationId: string;
+  label: string;
+  mode: DesktopOperationMode;
+  objectType?: string;
+  /** 由服务端核对 WorldCard 后确定性标注，不允许前端或模型伪造 */
+  access: 'read' | 'write';
+}
+
+export interface DesktopManifest {
+  worldIds: string[];
+  operations: DesktopOperationBinding[];
+  /** 桌面间联动：本桌面声明的业务意图，如 "work_order_report" / "quality_trace" */
+  intents: string[];
+  /** 桌面间联动：本桌面可接收的标量参数名，如 ["work_order_no", "equipment_id"] */
+  acceptsParams: string[];
+  linkedDagId?: string;
+  linkedSkillId?: string;
+  refreshIntervalSec?: number;
+}
+
+export interface DesktopVersion {
+  id: string;
+  versionNumber: number;
+  status: 'draft' | 'solidified';
+  /** 加星（★）锁存：永不参与 3+★ 自动清理 */
+  starred: boolean;
+  title: string;
+  summary: string;
+  prompt: string;
+  html: string;
+  manifest: DesktopManifest;
+  createdAt: string;
+  solidifiedAt?: string;
+}
+
+export type DesktopArchiveReason = 'manual' | 'replaced';
+export type DesktopSolidifyPreviousBehavior = 'archive' | 'delete';
+
+export interface OperationsDesktop {
+  id: string;
+  name: string;
+  description: string;
+  category: DesktopCategory;
+  pinned?: boolean;
+  /** 是否内置引导示例（无配置世界时用于直观体验，支持随时重设计替换） */
+  builtInSample?: boolean;
+  /** 是否已归档进入个人历史桌面库（日常工作区清单不可见，仅自己可见、可随时捞回） */
+  archived?: boolean;
+  archivedAt?: string;
+  archiveReason?: DesktopArchiveReason;
+  replacedByDesktopId?: string;
+  activeVersionId: string | null;
+  draftVersion: DesktopVersion | null;
+  versions: DesktopVersion[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface DesktopSummary {
+  id: string;
+  name: string;
+  description: string;
+  category: DesktopCategory;
+  pinned?: boolean;
+  builtInSample?: boolean;
+  archived?: boolean;
+  archivedAt?: string;
+  archiveReason?: DesktopArchiveReason;
+  replacedByDesktopId?: string;
+  activeVersionId: string | null;
+  activeVersionNumber: number | null;
+  activeVersionStarred: boolean;
+  hasDraft: boolean;
+  hasWriteOps: boolean;
+  worldIds: string[];
+  intents: string[];
+  acceptsParams: string[];
+  versionCount: number;
+  updatedAt: string;
+}
+
+export interface DesktopDesignConfig {
+  name?: string;
+  category: DesktopCategory;
+  worldIds: string[];
+  /** 缺省使用全局 settings.escalation */
+  endpoint?: ModelEndpointConfig;
+  /** 若绑定已有桌面，则为重设计会话 */
+  targetDesktopId?: string;
+  targetDesktopName?: string;
+  /** 下一轮修改所基于的轮次 ID；缺省在存在已完成轮次时可由 UI 指定 */
+  baseRoundId?: string;
+}
+
+export interface DesktopDesignRoundCandidate {
+  name: string;
+  description: string;
+  category: DesktopCategory;
+  summary: string;
+  html: string;
+  manifest: DesktopManifest;
+  warnings: string[];
+}
+
+export interface DesktopDesignRound {
+  id: string;
+  createdAt: string;
+  prompt: string;
+  baseLabel?: string;
+  configSnapshot: DesktopDesignConfig;
+  model?: { provider: string; modelId: string; thinking?: string };
+  durationMs?: number;
+  usage?: TokenUsage;
+  status: 'streaming' | 'done' | 'error';
+  error?: string;
+  candidate?: DesktopDesignRoundCandidate;
+  solidified?: {
+    desktopId: string;
+    desktopName: string;
+    versionId: string;
+    versionNumber: number;
+    solidifiedAt: string;
+  };
+}
+
+export interface DesktopTabState {
+  desktopId: string;
+  /** 多类型标签唯一键：运行时桌面为 desktopId，设计会话为 design:<sessionId> */
+  tabId?: string;
+  kind?: 'desktop' | 'design';
+  designSessionId?: string;
+  /** 跨桌面联动传入的当前参数 */
+  params?: Record<string, string | number | boolean>;
+  /** 来源桌面（用于显示返回来源提示） */
+  sourceDesktopId?: string;
+  sourceDesktopName?: string;
+  /** 当同一 world 被修改后，标记本 Tab 切回时需刷新 */
+  needsRefresh?: boolean;
+  /** 参数变化序号，用于通知已打开的 iframe 增量更新 */
+  paramsRevision?: number;
+}
+
+export function getDesktopTabKey(tab: Pick<DesktopTabState, 'tabId' | 'kind' | 'designSessionId' | 'desktopId'>): string {
+  if (tab.tabId) return tab.tabId;
+  if (tab.kind === 'design' && tab.designSessionId) return `design:${tab.designSessionId}`;
+  return tab.desktopId;
+}
+
+export interface DesktopNavigationRequest {
+  targetDesktopId?: string;
+  intent?: string;
+  params?: Record<string, string | number | boolean>;
+}
+
+export interface DesktopManifestDiff {
+  addedOps: DesktopOperationBinding[];
+  removedOps: DesktopOperationBinding[];
+  writeOps: DesktopOperationBinding[];
+  addedWorlds: string[];
+  removedWorlds: string[];
+  /** 含写操作或权限较上一固化版有新增时，必须弹出固化审查卡 */
+  requiresReview: boolean;
+}
+
+export interface DesktopInvokeRequest {
+  bindingId: string;
+  params?: Record<string, unknown>;
+  mode: 'runtime' | 'preview';
+  /** 每个已打开桌面 Tab 实例带独立会话 ID，用于 World query ReferenceLedger 追踪 */
+  runSessionId?: string;
+}
+
+export interface DesktopInvokeResult {
+  ok: boolean;
+  dryRun?: boolean;
+  payloadPreview?: {
+    worldId: string;
+    operationId: string;
+    label: string;
+    arguments: Record<string, unknown>;
+    note: string;
+  };
+  as_of?: string;
+  source?: string;
+  maturity?: string;
+  freshness?: string;
+  truncated?: boolean;
+  data?: unknown;
+  objects?: unknown[];
+  events?: unknown[];
+  nextCursor?: string | null;
+  error?: string;
+  code?: string;
+}
+
+export interface DesktopWorldOption {
+  worldId: string;
+  label: string;
+  unavailable?: boolean;
+  reason?: string;
+  accessMode?: 'read_only' | 'evented' | 'writable';
+  domain?: string;
+  source?: string;
+  operations: Array<{
+    id: string;
+    label: string;
+    capability: string;
+    kind: 'observe' | 'subscribe' | 'write' | 'query';
+    objectType?: string;
+    mode?: 'get' | 'list';
+    status: 'enabled' | 'not_connected' | 'source_unavailable';
+    disabledByPolicy?: boolean;
+    parameters?: Array<{
+      name: string;
+      type: string;
+      required?: boolean;
+      description?: string;
+      fromOperation?: string;
+      fromField?: string;
+    }>;
+    fields?: Array<{
+      name: string;
+      type: string;
+      unit?: string;
+      meaning: string;
+    }>;
+  }>;
+}
+
+export const DEFAULT_UNSTARRED_VERSION_KEEP = 3;
+
+/**
+ * 3 + ★ 版本保留裁剪规则：
+ * - 永远保留：当前激活版本 + 所有加星（★）锁存版本
+ * - 其余未加星的已固化版本按 versionNumber 降序仅保留前 `keepUnstarred`（默认 3）个
+ *   （若当前激活版本本身未加星，它已占用 3 个普通配额之一）
+ */
+export function pruneDesktopVersions(
+  versions: DesktopVersion[],
+  activeVersionId: string | null,
+  keepUnstarred = DEFAULT_UNSTARRED_VERSION_KEEP,
+): DesktopVersion[] {
+  const sorted = [...versions].sort((a, b) => b.versionNumber - a.versionNumber);
+  const kept: DesktopVersion[] = [];
+  let unstarredCount = 0;
+
+  // 第一遍先统计当前激活未加星版本是否在内，确保它占配额但绝不被误删
+  const activeUnstarred = sorted.find((v) => v.id === activeVersionId && !v.starred);
+  if (activeUnstarred) unstarredCount = 1;
+
+  for (const v of sorted) {
+    if (v.id === activeVersionId || v.starred) {
+      kept.push(v);
+      continue;
+    }
+    if (unstarredCount < keepUnstarred) {
+      kept.push(v);
+      unstarredCount += 1;
+    }
+  }
+  return kept;
+}
+
+function bindingKey(op: DesktopOperationBinding): string {
+  return `${op.worldId}::${op.mode}::${op.operationId}::${op.objectType ?? ''}`;
+}
+
+/** 计算当前固化版与上一固化版（或空）的权限 Diff */
+export function computeManifestDiff(
+  prev: DesktopManifest | null | undefined,
+  next: DesktopManifest,
+): DesktopManifestDiff {
+  const prevOps = prev?.operations ?? [];
+  const prevKeys = new Set(prevOps.map(bindingKey));
+  const nextKeys = new Set(next.operations.map(bindingKey));
+
+  const addedOps = next.operations.filter((o) => !prevKeys.has(bindingKey(o)));
+  const removedOps = prevOps.filter((o) => !nextKeys.has(bindingKey(o)));
+  const writeOps = next.operations.filter((o) => o.access === 'write');
+
+  const prevWorlds = new Set(prev?.worldIds ?? []);
+  const nextWorlds = new Set(next.worldIds);
+  const addedWorlds = next.worldIds.filter((w) => !prevWorlds.has(w));
+  const removedWorlds = (prev?.worldIds ?? []).filter((w) => !nextWorlds.has(w));
+
+  const requiresReview = writeOps.length > 0 || addedOps.length > 0 || addedWorlds.length > 0;
+  return { addedOps, removedOps, writeOps, addedWorlds, removedWorlds, requiresReview };
+}
+
+/** 仅允许扁平标量作为跨桌面联动入参，过滤对象/数组/函数等危险值 */
+export function sanitizeScalarParams(raw: unknown): Record<string, string | number | boolean> {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return {};
+  const out: Record<string, string | number | boolean> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (!/^[A-Za-z0-9_.-]{1,64}$/.test(k)) continue;
+    if (typeof v === 'string') out[k] = v.slice(0, 256);
+    else if (typeof v === 'number' && Number.isFinite(v)) out[k] = v;
+    else if (typeof v === 'boolean') out[k] = v;
+  }
+  return out;
+}
+
+/** 按目标 ID → intent → acceptsParams 匹配候选跳转桌面 */
+export function findMatchingDesktops(
+  desktops: DesktopSummary[],
+  req: DesktopNavigationRequest,
+  currentDesktopId?: string,
+): DesktopSummary[] {
+  if (req.targetDesktopId) {
+    const exact = desktops.find((d) => d.id === req.targetDesktopId);
+    return exact ? [exact] : [];
+  }
+  const candidates = desktops.filter((d) => d.id !== currentDesktopId);
+  if (req.intent) {
+    const byIntent = candidates.filter((d) => d.intents.includes(req.intent!));
+    if (byIntent.length > 0) return byIntent;
+  }
+  const paramKeys = Object.keys(sanitizeScalarParams(req.params));
+  if (paramKeys.length > 0) {
+    const scored = candidates
+      .map((d) => ({
+        desktop: d,
+        hits: paramKeys.filter((k) => d.acceptsParams.includes(k)).length,
+      }))
+      .filter((x) => x.hits > 0)
+      .sort((a, b) => b.hits - a.hits);
+    if (scored.length > 0) return scored.map((x) => x.desktop);
+  }
+  return [];
+}
+
+/**
+ * 注入到 sandbox="allow-scripts" iframe 里的 AgentPodDesktop 受控桥接脚本。
+ * 通过随机 bridgeToken + event.source 校验，确保只有当前实例可与宿主页通信。
+ */
+export function buildDesktopBridgeScript(opts: {
+  desktopId: string;
+  bridgeToken: string;
+  mode: 'runtime' | 'preview';
+  initialParams?: Record<string, string | number | boolean>;
+}): string {
+  const safeInit = JSON.stringify({
+    desktopId: opts.desktopId,
+    bridgeToken: opts.bridgeToken,
+    mode: opts.mode,
+    initialParams: opts.initialParams ?? {},
+  }).replace(/</g, '\\u003c');
+
+  return `<script>
+(function(){
+  var CFG = ${safeInit};
+  var seq = 0;
+  var pending = Object.create(null);
+  var listeners = [];
+  var currentParams = Object.assign({}, CFG.initialParams || {});
+
+  function post(type, extra) {
+    window.parent.postMessage(Object.assign({
+      __agentpodDesktop: true,
+      token: CFG.bridgeToken,
+      desktopId: CFG.desktopId,
+      type: type
+    }, extra || {}), '*');
+  }
+
+  function rpc(type, payload) {
+    return new Promise(function(resolve) {
+      var reqId = 'req_' + (++seq) + '_' + Date.now();
+      var timer = setTimeout(function() {
+        delete pending[reqId];
+        resolve({ ok: false, code: 'TIMEOUT', error: '宿主机桥接响应超时' });
+      }, 30000);
+      pending[reqId] = function(resp) {
+        clearTimeout(timer);
+        resolve(resp || { ok: false, error: '无响应' });
+      };
+      post(type, { reqId: reqId, payload: payload });
+    });
+  }
+
+  window.addEventListener('message', function(ev) {
+    var data = ev.data;
+    if (!data || data.__agentpodHost !== true || data.token !== CFG.bridgeToken) return;
+    if (data.type === 'rpc_reply' && data.reqId && pending[data.reqId]) {
+      var fn = pending[data.reqId];
+      delete pending[data.reqId];
+      fn(data.result);
+      return;
+    }
+    if (data.type === 'params_changed') {
+      currentParams = Object.assign({}, data.params || {});
+    }
+    for (var i = 0; i < listeners.length; i++) {
+      try { listeners[i]({ type: data.type, payload: data.params || data.payload }); } catch (e) {}
+    }
+  });
+
+  window.addEventListener('error', function(ev) {
+    post('runtime_error', { message: String(ev && ev.message ? ev.message : '脚本运行错误') });
+  });
+  window.addEventListener('unhandledrejection', function(ev) {
+    var msg = ev && ev.reason ? (ev.reason.message || String(ev.reason)) : '未处理的异步异常';
+    post('runtime_error', { message: msg });
+  });
+
+  window.AgentPodDesktop = {
+    mode: CFG.mode,
+    invoke: function(bindingId, params) {
+      return rpc('invoke', { bindingId: String(bindingId || ''), params: params || {}, mode: CFG.mode });
+    },
+    navigate: function(req) {
+      return rpc('navigate', req || {});
+    },
+    getInitialParams: function() {
+      return Object.assign({}, currentParams);
+    },
+    onEvent: function(cb) {
+      if (typeof cb === 'function') listeners.push(cb);
+      return function() {
+        listeners = listeners.filter(function(x) { return x !== cb; });
+      };
+    },
+    reportStatus: function(status) {
+      post('status', { status: status || {} });
+    }
+  };
+})();
+</script>`;
+}
+
+/** 把桥接脚本注入 HTML5 文档的 <head>（若无则加在文档最前面） */
+export function wrapDesktopHtmlWithBridge(
+  html: string,
+  opts: {
+    desktopId: string;
+    bridgeToken: string;
+    mode: 'runtime' | 'preview';
+    initialParams?: Record<string, string | number | boolean>;
+  },
+): string {
+  const script = buildDesktopBridgeScript(opts);
+  if (/<head[^>]*>/i.test(html)) {
+    return html.replace(/<head([^>]*)>/i, `<head$1>\n${script}`);
+  }
+  if (/<html[^>]*>/i.test(html)) {
+    return html.replace(/<html([^>]*)>/i, `<html$1><head>${script}</head>`);
+  }
+  return `${script}\n${html}`;
+}

@@ -41,8 +41,9 @@ let interceptorInstalled = false;
 function installFetchInterceptor(): void {
   if (interceptorInstalled) return;
   interceptorInstalled = true;
+  if (typeof window === 'undefined' || typeof window.fetch !== 'function') return;
   const original = window.fetch.bind(window);
-  window.fetch = async (input, init) => {
+  const wrappedFetch: typeof window.fetch = async (input, init) => {
     const res = await original(input, init);
     if (res.status === 401) {
       const p = pathOf(input);
@@ -52,6 +53,24 @@ function installFetchInterceptor(): void {
     }
     return res;
   };
+  try {
+    const desc = Object.getOwnPropertyDescriptor(window, 'fetch');
+    if (desc && !desc.configurable) {
+      if (desc.writable) {
+        window.fetch = wrappedFetch;
+      }
+      return;
+    }
+    Object.defineProperty(window, 'fetch', {
+      value: wrappedFetch,
+      writable: true,
+      configurable: true,
+      enumerable: desc?.enumerable ?? true,
+    });
+  } catch {
+    // Some sandboxed/iframe environments lock window.fetch as non-configurable getter-only.
+    // Skip global interception rather than crashing the application.
+  }
 }
 
 type Phase = 'loading' | 'error' | 'login' | 'ready';

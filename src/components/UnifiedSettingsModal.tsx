@@ -59,11 +59,11 @@ import { WorldSettingsPanel } from './WorldSettingsPanel';
 export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'glossary' | 'skills' | 'tools' | 'world' | 'global';
 
 /**
- * 模型网关下拉框可选的服务商：「密钥与连接」页管理的六家（顺序一致）+ 本地模型。
- * 本地模型不需要密钥，因此不在密钥页；轻量档与重推理档各有一个编辑器，因此“本地模型”在两个档位里各可选一次，
- * 且各自使用独立的默认端口（LOCAL_LLM_LIGHTWEIGHT_BASE_URL / LOCAL_LLM_ESCALATION_BASE_URL）。
+ * 模型网关下拉框可选的服务商：内置 Google Gemini + 「密钥与连接」页管理的六家 + 本地模型。
+ * Google Gemini 使用服务端 GEMINI_API_KEY（无需在密钥页录入）；本地模型不需要密钥；
+ * 轻量档与重推理档各有一个编辑器，各自使用独立配置。
  */
-const KEY_MANAGED_PROVIDERS: ProviderId[] = ['groq', 'nvidia', 'openrouter', 'zhipu', 'deepseek', 'minimax', 'local'];
+const KEY_MANAGED_PROVIDERS: ProviderId[] = ['gemini', 'groq', 'nvidia', 'openrouter', 'zhipu', 'deepseek', 'minimax', 'local'];
 
 /**
  * 标题旁的提示图标：鼠标悬停或键盘聚焦时显示说明（纯 CSS，无额外依赖）。
@@ -311,7 +311,7 @@ export function TierEditor({
                   {p.label}
                 </option>
               ))}
-            {/* 已保存的设置若仍是 Gemini / 本地 / 自定义（旧配置或环境变量方案），保留为当前项，避免下拉显示错乱 */}
+            {/* 已保存的设置若仍是自定义端点（旧配置或环境变量方案），保留为当前项，避免下拉显示错乱 */}
             {!KEY_MANAGED_PROVIDERS.includes(value.provider) && (
               <option value={value.provider} disabled>
                 {(selectedProvider?.label ?? value.provider) + '（当前，已不可再选）'}

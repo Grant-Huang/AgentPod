@@ -11,6 +11,14 @@
       "note": "Gemini 没有真正的关闭：off 对应 MINIMAL，不保证完全不思考。"
     },
     {
+      "id": "gemini-4-xhigh",
+      "providers": ["gemini"],
+      "match": "^gemini-4-(hydrogen|neon)",
+      "style": "gemini",
+      "levels": { "low": "LOW", "medium": "MEDIUM", "high": "HIGH", "max": "XHIGH" },
+      "note": "Gemini 4 Hydrogen / Neon 支持最高 XHIGH 推理深度；不支持 MINIMAL/关闭，选择“关闭”时按最低档 LOW 发送。"
+    },
+    {
       "id": "gemini-3-4",
       "providers": ["gemini"],
       "match": "^gemini-(3|4)",

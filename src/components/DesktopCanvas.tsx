@@ -1,0 +1,214 @@
+import { useEffect, useMemo, useRef } from 'react';
+import {
+  findMatchingDesktops,
+  sanitizeScalarParams,
+  wrapDesktopHtmlWithBridge,
+  type DesktopInvokeResult,
+  type DesktopManifest,
+  type DesktopNavigationRequest,
+  type DesktopSummary,
+  type DesktopTabState,
+  type OperationsDesktop,
+} from '../shared/desktopTypes';
+
+interface DesktopCanvasProps {
+  desktop: OperationsDesktop;
+  tabState: DesktopTabState;
+  viewMode: 'runtime' | 'preview';
+  /** 若传入预览 Manifest（用于设计会话单轮原型），invoke 走无状态 /api/desktops/preview-invoke */
+  previewManifest?: DesktopManifest;
+  allDesktops: DesktopSummary[];
+  refreshSeq: number;
+  onStatusUpdate: (status: { asOf?: string; source?: string }) => void;
+  onRuntimeError: (msg: string) => void;
+  onDryRunPreview: (preview: NonNullable<DesktopInvokeResult['payloadPreview']>) => void;
+  onNavigateDesktop: (target: DesktopSummary, params: Record<string, string | number | boolean>) => void;
+  onPickNavigationCandidate: (
+    candidates: DesktopSummary[],
+    params: Record<string, string | number | boolean>,
+  ) => void;
+  onNavigateError: (msg: string) => void;
+}
+
+export function DesktopCanvas({
+  desktop,
+  tabState,
+  viewMode,
+  previewManifest,
+  allDesktops,
+  refreshSeq,
+  onStatusUpdate,
+  onRuntimeError,
+  onDryRunPreview,
+  onNavigateDesktop,
+  onPickNavigationCandidate,
+  onNavigateError,
+}: DesktopCanvasProps) {
+  const iframeRef = useRef<HTMLIFrameElement | null>(null);
+  const runSessionIdRef = useRef<string>(`run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
+
+  const targetVersion =
+    viewMode === 'preview'
+      ? desktop.draftVersion
+      : desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
+
+  // 每次版本或模式切换生成独立 bridgeToken，严防跨实例串扰
+  const bridgeToken = useMemo(
+    () => `bt_${desktop.id}_${targetVersion?.id ?? 'none'}_${viewMode}_${Math.random().toString(36).slice(2, 10)}`,
+    [desktop.id, targetVersion?.id, viewMode],
+  );
+
+  // 初始挂载参数快照（后续变化通过 params_changed 增量推送，不重装整个 iframe）
+  const initialParamsRef = useRef(tabState.params ?? {});
+  useEffect(() => {
+    initialParamsRef.current = tabState.params ?? {};
+  }, [desktop.id, targetVersion?.id, viewMode]);
+
+  const wrappedHtml = useMemo(() => {
+    if (!targetVersion?.html) return '';
+    return wrapDesktopHtmlWithBridge(targetVersion.html, {
+      desktopId: desktop.id,
+      bridgeToken,
+      mode: viewMode,
+      initialParams: initialParamsRef.current,
+    });
+  }, [targetVersion?.html, desktop.id, bridgeToken, viewMode]);
+
+  // 处理来自 sandbox iframe 的受控 postMessage 请求
+  useEffect(() => {
+    const onMessage = async (ev: MessageEvent) => {
+      if (ev.source !== iframeRef.current?.contentWindow) return;
+      const msg = ev.data;
+      if (!msg || msg.__agentpodDesktop !== true || msg.token !== bridgeToken) return;
+
+      const reply = (reqId: string | undefined, result: unknown) => {
+        if (!reqId || !iframeRef.current?.contentWindow) return;
+        iframeRef.current.contentWindow.postMessage(
+          { __agentpodHost: true, token: bridgeToken, type: 'rpc_reply', reqId, result },
+          '*',
+        );
+      };
+
+      if (msg.type === 'status') {
+        onStatusUpdate(msg.status || {});
+        return;
+      }
+      if (msg.type === 'runtime_error') {
+        if (typeof msg.message === 'string' && msg.message) onRuntimeError(msg.message);
+        return;
+      }
+      if (msg.type === 'invoke') {
+        const bindingId = typeof msg.payload?.bindingId === 'string' ? msg.payload.bindingId : '';
+        try {
+          const url = previewManifest
+            ? '/api/desktops/preview-invoke'
+            : `/api/desktops/${encodeURIComponent(desktop.id)}/invoke`;
+          const payload = previewManifest
+            ? {
+                manifest: previewManifest,
+                bindingId,
+                params: msg.payload?.params ?? {},
+                runSessionId: runSessionIdRef.current,
+              }
+            : {
+                bindingId,
+                params: msg.payload?.params ?? {},
+                mode: viewMode,
+                runSessionId: runSessionIdRef.current,
+              };
+          const res = await fetch(url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          });
+          const data = (await res.json()) as DesktopInvokeResult;
+          if (data.dryRun && data.payloadPreview) {
+            onDryRunPreview(data.payloadPreview);
+          }
+          if (data.as_of || data.source) {
+            onStatusUpdate({ asOf: data.as_of, source: data.source });
+          }
+          reply(msg.reqId, data);
+        } catch {
+          reply(msg.reqId, { ok: false, code: 'NETWORK_ERROR', error: '无法连接 AgentPod 桥接接口' });
+        }
+        return;
+      }
+
+      if (msg.type === 'navigate') {
+        const rawReq = (msg.payload || {}) as DesktopNavigationRequest;
+        const cleanParams = sanitizeScalarParams(rawReq.params);
+        const matches = findMatchingDesktops(
+          allDesktops,
+          { targetDesktopId: rawReq.targetDesktopId, intent: rawReq.intent, params: cleanParams },
+          desktop.id,
+        );
+        if (matches.length === 0) {
+          const err = '未找到匹配的可跳转工作桌面（请检查目标桌面是否已声明接收参数或意图）';
+          onNavigateError(err);
+          reply(msg.reqId, { ok: false, error: err });
+          return;
+        }
+        if (matches.length === 1) {
+          onNavigateDesktop(matches[0], cleanParams);
+          reply(msg.reqId, { ok: true, targetDesktopId: matches[0].id });
+          return;
+        }
+        onPickNavigationCandidate(matches, cleanParams);
+        reply(msg.reqId, { ok: true, pendingSelection: true });
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    return () => window.removeEventListener('message', onMessage);
+  }, [
+    bridgeToken,
+    desktop.id,
+    viewMode,
+    previewManifest,
+    allDesktops,
+    onStatusUpdate,
+    onRuntimeError,
+    onDryRunPreview,
+    onNavigateDesktop,
+    onPickNavigationCandidate,
+    onNavigateError,
+  ]);
+
+  // 推送跨桌面联动参数更新
+  useEffect(() => {
+    if (!tabState.paramsRevision || !iframeRef.current?.contentWindow) return;
+    iframeRef.current.contentWindow.postMessage(
+      { __agentpodHost: true, token: bridgeToken, type: 'params_changed', params: tabState.params ?? {} },
+      '*',
+    );
+  }, [tabState.paramsRevision, tabState.params, bridgeToken]);
+
+  // 推送手动或切回刷新信号
+  useEffect(() => {
+    if (refreshSeq === 0 || !iframeRef.current?.contentWindow) return;
+    iframeRef.current.contentWindow.postMessage(
+      { __agentpodHost: true, token: bridgeToken, type: 'refresh' },
+      '*',
+    );
+  }, [refreshSeq, bridgeToken]);
+
+  if (!targetVersion) {
+    return (
+      <div className="h-full flex items-center justify-center text-sm text-slate-500 bg-slate-50">
+        当前模式没有可展示的版本内容
+      </div>
+    );
+  }
+
+  return (
+    <iframe
+      ref={iframeRef}
+      key={`${desktop.id}-${targetVersion.id}-${viewMode}`}
+      title={desktop.name}
+      srcDoc={wrappedHtml}
+      sandbox="allow-scripts"
+      className="w-full h-full border-0 bg-white block"
+    />
+  );
+}

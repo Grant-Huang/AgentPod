@@ -253,16 +253,22 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
 
 describe('Groq / NVIDIA 预设模型', () => {
   const get = (id: string) => getProviderStatuses().find((p) => p.provider === id)!;
-  it('全局默认模型是本地 Qwen（轻量 qwen3.8-9b / 重推理 qwen4-35b-a3b），且不在浏览器模块里写死地址', () => {
-    assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.provider, 'local');
-    assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.modelId, 'qwen3.8-9b');
-    assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.provider, 'local');
-    assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.modelId, 'qwen4-35b-a3b');
-    // 地址交给服务端按档位解析，这样分档环境变量才能生效
+  it('全局默认模型是内置 Gemini（轻量 gemini-3.5-flash-lite / 重推理 gemini-4-hydrogen），且不在浏览器模块里写死地址', () => {
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.provider, 'gemini');
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.modelId, 'gemini-3.5-flash-lite');
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.provider, 'gemini');
+    assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.modelId, 'gemini-4-hydrogen');
     assert.equal(DEFAULT_GATEWAY_SETTINGS.lightweight.baseUrl, undefined);
     assert.equal(DEFAULT_GATEWAY_SETTINGS.escalation.baseUrl, undefined);
-    assert.equal(resolveEndpointBaseUrl(DEFAULT_GATEWAY_SETTINGS.lightweight, 'lightweight'), localBaseUrlForTier('lightweight'));
-    assert.equal(resolveEndpointBaseUrl(DEFAULT_GATEWAY_SETTINGS.escalation, 'escalation'), localBaseUrlForTier('escalation'));
+    // local 端点的地址仍交给服务端按档位解析，这样分档环境变量才能生效
+    assert.equal(resolveEndpointBaseUrl({ provider: 'local', modelId: 'qwen3.8-9b' }, 'lightweight'), localBaseUrlForTier('lightweight'));
+    assert.equal(resolveEndpointBaseUrl({ provider: 'local', modelId: 'qwen4-35b-a3b' }, 'escalation'), localBaseUrlForTier('escalation'));
+  });
+
+  it('内置 Gemini：预设包含轻量与推理模型（3.5-flash-lite / 4-hydrogen / 4-neon / 4-carbon / 4-argon）', () => {
+    const gem = get('gemini');
+    assert.deepEqual(gem.suggestedSmallModels, ['gemini-3.5-flash-lite', 'gemini-4-hydrogen']);
+    assert.deepEqual(gem.suggestedLargeModels, ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon']);
   });
 
   it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 轻量 MiniMax-M3（可关闭思考）、重推理 MiniMax-M3.1-Flash', () => {
