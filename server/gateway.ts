@@ -997,9 +997,9 @@ export function resolveEndpointApiKey(provider: ProviderId): string {
     : (process.env[name] || '').trim();
 }
 
-/** MiniMax 兜底：即使未能分离，也不把 <think> 内容展示给用户 */
+/** MiniMax / Groq 兜底：即使未能分离（Groq 的 reasoning_format 默认是 raw，思考以 <think> 混在 content 里），也不把 <think> 内容展示给用户 */
 export function stripThinkBlocks(text: string, provider: ProviderId): string {
-  if (provider !== 'minimax') return text;
+  if (provider !== 'minimax' && provider !== 'groq') return text;
   return text.replace(/<think>[\s\S]*?<\/think>\s*/g, '');
 }
 
