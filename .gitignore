@@ -16,3 +16,4 @@ coverage/
 .agentpod_glossaries.json
 .agentpod_worlds.json
 .agentpod_auth.json
+.agentpod_world_policy.json

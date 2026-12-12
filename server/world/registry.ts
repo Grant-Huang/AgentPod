@@ -3,6 +3,8 @@
  *
  * 所有对世界的访问（Agent 工具、HTTP 接口、DAG 节点）都只走这里，这里统一做：
  *  0. 业务域唯一：两个世界声明同一个业务域时，全部拒绝使用（每个域只有一个权威来源，不替用户挑）
+ *  0b. 策略收窄：AgentPod 只能关掉世界提供的操作，被关的调用不碰后端；不能拓宽、不能改道
+ *  0c. 来源变化：来源系统/实例变了，旧游标作废（CURSOR_EXPIRED）；其余变化只提示，等用户确认
  *  1. 世界是否已注册（未注册 → ACCESS_DENIED，不泄露存在性）
  *  2. 能力分档拦截（read_only 世界调 Subscribe → UNSUPPORTED_CAPABILITY，后端调用数为零）
  *  3. 游标绑定：对外游标 = 世界ID + 后端游标，跨世界使用被拒
@@ -18,9 +20,12 @@ import {
   type ObserveResult,
   type SubscribeRequest,
   type SubscribeResult,
+  type CardOperation,
+  deriveBasicOperations,
   type WorldCapabilities,
   type WorldCard,
 } from './types.ts';
+import { fingerprintOf, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
 import { parseCapabilities, parseObserveResult, parseSubscribeResult } from './validate.ts';
 
 /** 能力声明缓存时长：避免每次读取都多一次后端往返。 */
@@ -52,14 +57,18 @@ export interface WorldUnavailable {
   reason?: string;
 }
 
-/** 对外游标编码：{w: 世界ID, c: 后端游标}；客户端视为不透明字符串。 */
-const encodeCursor = (worldId: string, c: string): string =>
-  Buffer.from(JSON.stringify({ w: worldId, c })).toString('base64url');
+/**
+ * 对外游标编码：{w: 世界ID, c: 后端游标, e: 来源标识}；客户端视为不透明字符串。
+ * e 是"来源纪元"（来源系统 + 实例）：来源换了（如 OpenMES 换成 Carbon），旧游标在新来源上没有意义，必须作废。
+ */
+const encodeCursor = (worldId: string, c: string, epoch: string): string =>
+  Buffer.from(JSON.stringify({ w: worldId, c, e: epoch })).toString('base64url');
 
-function decodeCursor(worldId: string, cursor: string): string {
+/** 先只验证游标属于该世界（不需要碰后端）；纪元在取到能力之后再核对。 */
+function decodeCursor(worldId: string, cursor: string): { c: string; e: string } {
   try {
     const o = JSON.parse(Buffer.from(cursor, 'base64url').toString('utf8'));
-    if (o && o.w === worldId && typeof o.c === 'string') return o.c;
+    if (o && o.w === worldId && typeof o.c === 'string') return { c: o.c, e: typeof o.e === 'string' ? o.e : '' };
   } catch {
     /* 落到下面统一报错 */
   }
@@ -67,11 +76,32 @@ function decodeCursor(worldId: string, cursor: string): string {
   throw new WorldError('ACCESS_DENIED', '游标不属于该世界');
 }
 
+/** 来源纪元：没有详细卡片的世界恒为空串。 */
+const epochOf = (caps: WorldCapabilities): string => (caps.card ? `${caps.card.source.system}|${caps.card.source.instance ?? ''}` : '');
+
+/** 来源变化提示：用户确认前一直存在。 */
+export interface SourceChange {
+  worldId: string;
+  /** 变了哪些项：system / instance / version / mappingVersion / revision */
+  changed: Array<keyof SourceFingerprint>;
+  from: SourceFingerprint;
+  to: SourceFingerprint;
+  /** system 或 instance 变了：旧游标已作废，已保存的分析需标明出处 */
+  cursorsInvalidated: boolean;
+}
+
+/** 一个世界当前生效的操作清单：详细卡片，或由旧字段推出的基础卡片。 */
+const operationsOf = (caps: WorldCapabilities): CardOperation[] => caps.card?.operations ?? deriveBasicOperations(caps);
+
 export class WorldRegistry {
   private readonly worlds = new Map<string, WorldRegistration>();
   private readonly capCache = new Map<string, { at: number; caps: WorldCapabilities }>();
   /** 业务域 → 声明它的世界集合；大于 1 即冲突 */
   private readonly domainClaims = new Map<string, Set<string>>();
+  /** 尚未被用户确认的来源变化 */
+  private readonly changes = new Map<string, SourceChange>();
+
+  constructor(private readonly policy?: WorldPolicyView) {}
 
   register(reg: WorldRegistration): void {
     if (!reg.worldId) throw new WorldError('INVALID_ARGUMENT', 'worldId 不能为空');
@@ -152,7 +182,29 @@ export class WorldRegistry {
       this.domainClaims.set(caps.card.domain.id, set);
     }
     this.assertNoDomainConflict(w.worldId);
+    this.trackSource(w.worldId, caps);
     return caps;
+  }
+
+  /** 对比来源基线：第一次见到就登记；之后不一致就记为"来源变了"，直到被确认。 */
+  private trackSource(worldId: string, caps: WorldCapabilities): void {
+    if (!this.policy || !caps.card) return;
+    const now = fingerprintOf(caps.card.source, caps.card.cardRevision);
+    const base = this.policy.baseline(worldId);
+    if (!base) {
+      this.policy.setBaselineIfAbsent(worldId, now);
+      this.changes.delete(worldId);
+      return;
+    }
+    const keys = ['system', 'instance', 'version', 'mappingVersion', 'revision'] as const;
+    const changed = keys.filter((k) => base[k] !== now[k]);
+    if (!changed.length) this.changes.delete(worldId);
+    else this.changes.set(worldId, { worldId, changed: [...changed], from: base, to: now, cursorsInvalidated: changed.includes('system') || changed.includes('instance') });
+  }
+
+  /** 尚未确认的来源变化（界面据此提示）。 */
+  sourceChanges(): SourceChange[] {
+    return [...this.changes.values()];
   }
 
   /** 该世界所在的、被多个世界声明的业务域（没有冲突返回 null）。 */
@@ -173,6 +225,23 @@ export class WorldRegistry {
     }
   }
 
+  /**
+   * 判断一次调用是否被卡片 / 策略允许。返回 null 表示放行。
+   *  - 没有任何匹配的操作，或匹配的全是 not_connected → UNSUPPORTED_CAPABILITY（来源没有这项能力）
+   *  - 匹配的可用操作被 AgentPod 策略全部关闭 → ACCESS_DENIED（人为收窄）
+   *  - source_unavailable 视为可用：那只是描述时刻的状态，是否真读不到由服务端实时判断
+   * 没有详细卡片、且 object_types 为空（后端不限定）时无法推出操作，不做操作级判断。
+   */
+  private gate(worldId: string, caps: WorldCapabilities, match: (o: CardOperation) => boolean, what: string): WorldError | null {
+    const matched = operationsOf(caps).filter(match);
+    if (!caps.card && matched.length === 0) return null; // 旧世界推不出对应操作（如不限定类型）：沿用原有行为
+    const connected = matched.filter((o) => o.status !== 'not_connected');
+    if (connected.length === 0) return new WorldError('UNSUPPORTED_CAPABILITY', `该世界未接入${what}`);
+    const off = this.policy?.disabledOps(worldId);
+    if (off && connected.every((o) => off.has(o.id))) return new WorldError('ACCESS_DENIED', `${what}已被管理员关闭`);
+    return null;
+  }
+
   async observe(worldId: string, req: ObserveRequest): Promise<ObserveResult> {
     const w = this.get(worldId);
     if (!req?.selection?.type) throw new WorldError('INVALID_ARGUMENT', 'selection.type 必填');
@@ -184,19 +253,19 @@ export class WorldRegistry {
     if (caps.objectTypes.length && !caps.objectTypes.includes(req.selection.type)) {
       throw new WorldError('UNSUPPORTED_CAPABILITY', `该世界不提供对象类型「${req.selection.type}」`);
     }
-    // v1.1 卡片：必须有对应的读取操作，且不是"来源没有该能力"。
-    // source_unavailable 不在这里拦：那只是描述时刻的状态，是否真的读不到由服务端实时判断。
-    if (caps.card) {
-      const mode = req.selection.id ? 'get' : 'list';
-      const ops = caps.card.operations.filter((o) => o.kind === 'observe' && o.objectType === req.selection.type && o.mode === mode);
-      if (!ops.some((o) => o.status !== 'not_connected')) {
-        throw new WorldError('UNSUPPORTED_CAPABILITY', `该世界未接入「${req.selection.type}」的${mode === 'get' ? '单个读取' : '列表读取'}`);
-      }
-    }
+    // 操作级：卡片（或基础卡片）里要有对应读取，且没被 AgentPod 策略关掉
+    const mode = req.selection.id ? 'get' : 'list';
+    const refused = this.gate(
+      worldId,
+      caps,
+      (o) => o.kind === 'observe' && o.objectType === req.selection.type && o.mode === mode,
+      `「${req.selection.type}」的${mode === 'get' ? '单个读取' : '列表读取'}`,
+    );
+    if (refused) throw refused;
     try {
       const r = parseObserveResult(await w.backend.observe(req));
-      // 把后端游标包成绑定了世界的对外游标
-      return { ...r, cursor: r.cursor === null ? null : encodeCursor(worldId, r.cursor) };
+      // 把后端游标包成绑定了世界和来源纪元的对外游标
+      return { ...r, cursor: r.cursor === null ? null : encodeCursor(worldId, r.cursor, epochOf(caps)) };
     } catch (e) {
       throw toWorldError(e, worldId);
     }
@@ -208,20 +277,29 @@ export class WorldRegistry {
     if (req.limit !== undefined && !(Number.isInteger(req.limit) && req.limit >= 1 && req.limit <= MAX_PAGE)) {
       throw new WorldError('INVALID_ARGUMENT', `limit 须为 1～${MAX_PAGE} 的整数`);
     }
-    const backendCursor = decodeCursor(worldId, req.cursor); // 先验游标归属，再碰后端
+    const cur = decodeCursor(worldId, req.cursor); // 先验游标归属，再碰后端
     const caps = await this.capabilities(worldId);
     if (ACCESS_RANK[caps.accessMode] < ACCESS_RANK.evented || !w.backend.subscribe) {
       throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界不支持事件订阅');
     }
-    if (caps.card && !caps.card.operations.some((o) => o.kind === 'subscribe' && o.status !== 'not_connected')) {
-      throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未接入事件订阅');
-    }
+    const refused = this.gate(worldId, caps, (o) => o.kind === 'subscribe', '事件订阅');
+    if (refused) throw refused;
+    // 来源换了：旧游标在新来源上没有意义，作废（调用方应重新 observe 取新游标）
+    if (cur.e !== epochOf(caps)) throw new WorldError('CURSOR_EXPIRED', '来源已变更，游标作废，请重新读取');
     try {
-      const r = parseSubscribeResult(await w.backend.subscribe({ ...req, cursor: backendCursor }));
-      return { ...r, nextCursor: encodeCursor(worldId, r.nextCursor) };
+      const r = parseSubscribeResult(await w.backend.subscribe({ ...req, cursor: cur.c }));
+      return { ...r, nextCursor: encodeCursor(worldId, r.nextCursor, epochOf(caps)) };
     } catch (e) {
       throw toWorldError(e, worldId);
     }
+  }
+
+  /** 用户确认"我知道来源变了"：当前来源成为新基线，提示消失。 */
+  async acknowledgeSource(worldId: string): Promise<void> {
+    const caps = await this.capabilities(worldId);
+    if (!this.policy || !caps.card) return;
+    this.policy.acknowledge(worldId, fingerprintOf(caps.card.source, caps.card.cardRevision));
+    this.changes.delete(worldId);
   }
 
   async close(): Promise<void> {

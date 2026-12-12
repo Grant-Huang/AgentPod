@@ -1,0 +1,111 @@
+/**
+ * 世界策略：AgentPod 对世界提供的操作"只能收窄、不能拓宽"。
+ *
+ * 保存两类东西（文件 `.agentpod_world_policy.json`，已 gitignore）：
+ *  - disabledOps：被关掉的操作 ID（按世界）。只有"关"这一个方向——没有任何字段能打开世界没提供的操作，
+ *    所以世界更新后新增的读操作默认跟随世界，不需要在这里登记。
+ *  - baseline：上一次确认过的来源（系统 / 实例 / 版本 / 映射版本 / 卡片 revision）。
+ *    来源与基线不一致时，registry 会报"来源变了"，直到用户确认（acknowledge）。
+ *
+ * 写操作不在这里开：v1.1 里 kind=write 的操作在批准流程做出来之前一律不可调用，与本文件无关。
+ */
+import fs from 'fs';
+import path from 'path';
+import type { CardSource } from './types.ts';
+
+/** 来源指纹：只含用于"是否变了"的比较项，不含任何连接信息。 */
+export interface SourceFingerprint {
+  system: string;
+  instance: string;
+  version: string;
+  mappingVersion: string;
+  revision: string;
+}
+
+export const fingerprintOf = (source: CardSource, revision: string): SourceFingerprint => ({
+  system: source.system,
+  instance: source.instance ?? '',
+  version: source.version,
+  mappingVersion: source.mappingVersion,
+  revision,
+});
+
+/** Registry 只依赖这个只读视图，便于测试时换成内存实现。 */
+export interface WorldPolicyView {
+  /** 被关掉的操作 ID */
+  disabledOps(worldId: string): ReadonlySet<string>;
+  /** 已确认的来源基线；没有返回 undefined */
+  baseline(worldId: string): SourceFingerprint | undefined;
+  /** 第一次见到某世界时登记基线（已有则不覆盖） */
+  setBaselineIfAbsent(worldId: string, fp: SourceFingerprint): void;
+  /** 用户确认来源变化：把当前来源记为新基线 */
+  acknowledge(worldId: string, fp: SourceFingerprint): void;
+}
+
+interface PolicyFile {
+  version: 1;
+  disabledOps: Record<string, string[]>;
+  baseline: Record<string, SourceFingerprint>;
+}
+
+const isFp = (v: any): v is SourceFingerprint =>
+  v && ['system', 'instance', 'version', 'mappingVersion', 'revision'].every((k) => typeof v[k] === 'string');
+
+/** 文件持久化的策略。文件损坏时不崩溃：按"没有任何收窄"处理会拓宽权限吗？不会——没有收窄就是世界原样，所以安全。 */
+export class FileWorldPolicy implements WorldPolicyView {
+  private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {} };
+
+  constructor(private readonly file: string | null) {
+    if (file && fs.existsSync(file)) {
+      try {
+        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        for (const [w, ops] of Object.entries(raw.disabledOps ?? {})) {
+          if (Array.isArray(ops)) this.data.disabledOps[w] = ops.filter((x) => typeof x === 'string');
+        }
+        for (const [w, fp] of Object.entries(raw.baseline ?? {})) if (isFp(fp)) this.data.baseline[w] = fp;
+      } catch (e) {
+        console.warn(`[world] 策略文件读取失败，按"无收窄"处理：${e instanceof Error ? e.message : e}`);
+      }
+    }
+  }
+
+  disabledOps(worldId: string): ReadonlySet<string> {
+    return new Set(this.data.disabledOps[worldId] ?? []);
+  }
+
+  /** 关闭或重新打开某项操作（只能在世界提供的范围内收窄；"打开"只是撤销自己之前的关闭）。 */
+  setOpEnabled(worldId: string, opId: string, enabled: boolean): void {
+    const cur = new Set(this.data.disabledOps[worldId] ?? []);
+    if (enabled) cur.delete(opId);
+    else cur.add(opId);
+    if (cur.size) this.data.disabledOps[worldId] = [...cur].sort();
+    else delete this.data.disabledOps[worldId];
+    this.save();
+  }
+
+  baseline(worldId: string): SourceFingerprint | undefined {
+    return this.data.baseline[worldId];
+  }
+
+  setBaselineIfAbsent(worldId: string, fp: SourceFingerprint): void {
+    if (this.data.baseline[worldId]) return;
+    this.data.baseline[worldId] = fp;
+    this.save();
+  }
+
+  /** 用户确认"我知道来源变了"：把当前来源记为新基线。 */
+  acknowledge(worldId: string, fp: SourceFingerprint): void {
+    this.data.baseline[worldId] = fp;
+    this.save();
+  }
+
+  private save(): void {
+    if (!this.file) return;
+    // 先写临时文件再改名，避免中途失败留下半个文件
+    const tmp = `${this.file}.${process.pid}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 });
+    fs.renameSync(tmp, this.file);
+  }
+}
+
+export const policyFilePath = (): string => path.resolve(process.cwd(), '.agentpod_world_policy.json');
