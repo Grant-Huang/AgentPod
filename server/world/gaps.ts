@@ -23,7 +23,7 @@ export type GapStatus = 'open' | 'exported' | 'dismissed';
 
 /** 一次世界调用的结果摘要：只含"调了谁、成没成"，不含读回的任何业务数据。 */
 export interface WorldCallEvidence {
-  tool: 'world_list' | 'world_describe' | 'world_observe' | 'world_poll';
+  tool: 'world_list' | 'world_describe' | 'world_observe' | 'world_poll' | 'world_query';
   worldId: string;
   outcome: 'ok' | 'empty' | 'error';
   /** outcome=error 时的错误码（WORLD_UNAVAILABLE 等） */
@@ -157,9 +157,19 @@ export class GapLedger {
       }
     } else {
       if (!worldId) return { ok: false, reason: '可用性缺口必须指明 world_id（是哪个世界读不到）。' };
-      const failed = forWorld.some((e) => e.outcome === 'error' || (e.tool === 'world_observe' && e.outcome === 'empty'));
+      // NOT_VISIBLE（查无此物或无权查看，服务端刻意不区分）不是"数据有缺口"的证据：
+      // 用户输错工单号、或查别人的工单，都会得到它（docs/WORLD_CARD_V1_2.md §4.5）
+      const failed = forWorld.some(
+        (e) => (e.outcome === 'error' && e.code !== 'NOT_VISIBLE') || (e.tool === 'world_observe' && e.outcome === 'empty'),
+      );
       if (!failed) {
-        return { ok: false, reason: `本轮对「${worldId}」的读取没有失败或为空，不能记为可用性缺口。如果只是没找到，请换个读法再试，不要记。` };
+        const onlyNotVisible = forWorld.some((e) => e.outcome === 'error' && e.code === 'NOT_VISIBLE');
+        return {
+          ok: false,
+          reason: onlyNotVisible
+            ? `本轮对「${worldId}」只得到「看不见」（NOT_VISIBLE，查无此物或无权查看），这不构成数据缺口的证据。请核对用户给的编号，不要记。`
+            : `本轮对「${worldId}」的读取没有失败或为空，不能记为可用性缺口。如果只是没找到，请换个读法再试，不要记。`,
+        };
       }
     }
 

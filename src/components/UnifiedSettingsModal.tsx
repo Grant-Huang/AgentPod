@@ -127,6 +127,7 @@ const TOOL_ICON_MAP: Record<SkillToolId, typeof Database> = {
   world_describe: Info,
   world_observe: Eye,
   world_poll: Wrench,
+  world_query: Eye,
   record_gap: Info,
 };
 

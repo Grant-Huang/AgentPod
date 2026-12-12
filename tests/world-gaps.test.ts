@@ -56,6 +56,31 @@ describe('GapLedger 账本规则', () => {
     assert.equal(l.record(sub({ kind: 'availability', need: '事件读取为空' }), ctx('a4', [ev('world_poll', 'mes', 'ok')])).ok, false);
   });
 
+  it('NOT_VISIBLE 不是缺口证据：只有它就不能记可用性缺口；有真正的失败（来源不可用）才行', () => {
+    const l = new GapLedger(null);
+    const nv = ev('world_query', 'mes', 'error', 'NOT_VISIBLE');
+    const r = l.record(sub({ kind: 'availability', need: '工单迟交证据读不到' }), ctx('a1', [ev('world_describe', 'mes'), nv]));
+    assert.equal(r.ok, false);
+    assert.match((r as { reason: string }).reason, /NOT_VISIBLE/);
+    assert.match((r as { reason: string }).reason, /不构成数据缺口的证据/);
+    assert.equal(l.list().length, 0);
+    // 同一轮里还有一次真正的失败：那一次才是证据
+    const ok = l.record(sub({ kind: 'availability', need: '工单迟交证据读不到' }), ctx('a2', [nv, ev('world_query', 'mes', 'error', 'WORLD_UNAVAILABLE')]));
+    assert.equal(ok.ok, true);
+    // 其它世界的失败不算本世界的证据（原有规则不变）
+    assert.equal(l.record(sub({ kind: 'availability', need: '另一个读不到' }), ctx('a3', [ev('world_query', 'other', 'error', 'WORLD_UNAVAILABLE')])).ok, false);
+  });
+
+  it('GapEvidenceCollector：world_query 的错误码原样登记；成功的 world_query 不算"读回为空"', () => {
+    const c = new GapEvidenceCollector();
+    c.observe('world_query', { world_id: 'mes' }, { ok: false, code: 'NOT_VISIBLE', error: 'x' });
+    c.observe('world_query', { world_id: 'mes' }, { ok: true, data: {} });
+    assert.deepEqual(c.evidence.map((e) => [e.tool, e.outcome, e.code]), [
+      ['world_query', 'error', 'NOT_VISIBLE'],
+      ['world_query', 'ok', undefined],
+    ]);
+  });
+
   it('supply 且没有 world_id：要先 world_list；编造的 world_id 被拒', () => {
     const l = new GapLedger(null);
     const noWorld = (evid: WorldCallEvidence[]) => l.record(sub({ worldId: undefined, need: '没有任何世界覆盖的质量数据' }), { ...ctx('a1', evid), world: undefined });

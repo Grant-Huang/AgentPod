@@ -36,7 +36,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
-import { GapEvidenceCollector, hasConfiguredWorlds, runRecordGap, runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './world/index.ts';
+import { GapEvidenceCollector, hasConfiguredWorlds, ReferenceLedger, runRecordGap, runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './world/index.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
@@ -625,7 +625,7 @@ ${describeToday()}
 1. 查新闻先调 \`web_search\`（检索词写明具体年月）；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
 2. 文档深度解析可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论须标注出处。
 3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。
-4. 外部系统数据（工单、设备、事件等）只能通过 \`world_list\` / \`world_describe\` / \`world_observe\` / \`world_poll\` 读取（均为只读）：先 \`world_list\` 取世界 ID，需要了解有什么数据、字段含义、缺什么时用 \`world_describe\`，不得编造对象 ID、字段或游标；事件按 id 去重；来源不可用就如实告知，不要用记忆或猜测代替。引用外部数据时说明来源（工具结果里的 source）；卡片里标为 not_connected 的数据就是没接入，直接告诉用户缺什么，不要拿别的数据替代；不同世界的记录只有「标识符类型相同且值完全相等」才算同一个业务实体，不得按名称相近来关联；null 表示缺证据，不等于 0。
+4. 外部系统数据（工单、设备、事件等）只能通过 \`world_list\` / \`world_describe\` / \`world_observe\` / \`world_poll\` / \`world_query\` 读取（均为只读）：先 \`world_list\` 取世界 ID，需要了解有什么数据、字段含义、缺什么时用 \`world_describe\`，不得编造对象 ID、字段或游标；事件按 id 去重；来源不可用就如实告知，不要用记忆或猜测代替。引用外部数据时说明来源（工具结果里的 source）；卡片里标为 not_connected 的数据就是没接入，直接告诉用户缺什么，不要拿别的数据替代；不同世界的记录只有「标识符类型相同且值完全相等」才算同一个业务实体，不得按名称相近来关联；null 表示缺证据，不等于 0。\`world_query\` 用于卡片里 kind 为 query 的命名查询：参数按卡片声明传入，带 from_operation 的是「引用型参数」，值必须原样取自那个操作的返回，不得编造，也不得把用户给的工单号当引用；结果里的 as_of 是观测时间，回答必须写明，快照数据不得说成实时；maturity 不是 verified 的查询要说明数据未经验证；错误码 NOT_VISIBLE 表示「不存在或无权查看」（服务端刻意不区分），不要猜是哪种、不要换着编号反复试，也不要当成数据缺口。
 5. 回答外部系统相关问题时，如果问题答不全是因为世界本身的原因——卡片里没有这类数据（先 \`world_describe\` 确认），或卡片里有但这次读取失败/读回为空——用 \`record_gap\` 记一条缺口（只写本机，不改外部系统），然后继续用已有数据回答并如实说缺了什么。「数据其实有、只是你没找到」不是缺口；不要为了「最好能有」而记；缺口字段里不要写世界返回的具体数值。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
 }
 
@@ -1187,6 +1187,8 @@ export async function runHarnessSession(params: {
   const collectedSources: GroundSource[] = [];
   // 本轮分析里的世界调用证据：record_gap 要拿它核对"是不是真的查过、真的读不到"
   const gapEvidence = new GapEvidenceCollector();
+  // world_query 的引用记录：只在这一次分析内有效（不持久化）；引用型参数只认本次分析里真正返回过的值
+  const worldRefs = new ReferenceLedger();
 
   const tryEscalate = (
     triggerReason: 'sql_error_threshold' | 'step_budget_exceeded' | 'provider_error',
@@ -2138,9 +2140,11 @@ export async function runHarnessSession(params: {
               ? '正在列出已连接的外部系统'
               : toolName === 'world_describe'
                 ? `正在查看外部系统「${worldId}」的能力卡片`
-                : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
+                : toolName === 'world_query'
+                  ? `正在查询外部系统「${worldId}」：${String(call.args.operation ?? '').slice(0, 60)}`
+                  : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
         });
-        const worldRes = await runWorldTool(toolName, call.args);
+        const worldRes = await runWorldTool(toolName, call.args, { refs: worldRefs });
         gapEvidence.observe(toolName, call.args, worldRes);
         const worldOk = worldRes.ok === true;
         emit({
@@ -2154,7 +2158,9 @@ export async function runHarnessSession(params: {
               ? `共 ${(worldRes.worlds as unknown[]).length} 个世界`
               : toolName === 'world_describe'
                 ? `${worldRes.count} 项操作`
-                : `获取 ${worldRes.count} 条${toolName === 'world_observe' ? '对象' : '事件'}`
+                : toolName === 'world_query'
+                  ? `查询完成${worldRes.as_of ? `（观测时间 ${String(worldRes.as_of).slice(0, 40)}）` : ''}`
+                  : `获取 ${worldRes.count} 条${toolName === 'world_observe' ? '对象' : '事件'}`
             : undefined,
           error: worldOk ? undefined : `${worldRes.code}：${worldRes.error}`,
           durationMs: Date.now() - t0,

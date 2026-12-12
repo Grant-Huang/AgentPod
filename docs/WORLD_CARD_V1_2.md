@@ -1,6 +1,6 @@
 # 世界能力卡片 v1.2（草案）：命名查询 `query`
 
-> 状态：**草案 v0.4。步骤 A、B、C 已实现（解码校验、`world.query` 的线上编解码、一致性检查 C15–C19、Registry 的调用路径），D 只有文档。** 在 [v1.1](WORLD_CARD_V1_1.md) 之上**增加一类操作 `query`**，并新增一个标准工具 `world.query`。
+> 状态：**草案 v0.5。步骤 A、B、C、D 都已实现（解码校验、`world.query` 的线上编解码、一致性检查 C15–C19、Registry 的调用路径、给模型的 `world_query` 工具）。** 在 [v1.1](WORLD_CARD_V1_1.md) 之上**增加一类操作 `query`**，并新增一个标准工具 `world.query`。
 > 起因：MOM-MCP 已合并外部只读 `/MCP` 端点（[MOM-MCP#282](https://github.com/Grant-Huang/MOM-MCP/pull/282)），它开放的是两个**具体的、带参数的读取工具**，不是 `world.observe` 能表达的「按对象类型取数」。
 > 方向由用户确认：**以普通 MCP 工具为底座，能力卡片做可选扩展**；MOM-MCP 是屏蔽来源异构的适配器，AgentPod 只说这一份标准。
 
@@ -202,7 +202,7 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 | A | **先改 v1.1 的校验**：未知 `kind` 的操作忽略并警告，不拒收整卡 **（已实现）**。`McpToolCaller.listTools` 返回注解这一项挪到步骤 B，因为只有 `query` 的校验用得到 |
 | B | `query` 的类型、解码与校验（§5）；假世界服务支持 `world.query`；一致性检查 C15–C19 **（已实现，实现时的取舍见下）** |
 | C | Registry 的 query 调用路径：按操作 id 收窄、参数校验、引用记录、`NOT_VISIBLE`、结果上限 **（已实现，取舍见下）** |
-| D | 模型工具 `world_query` 与提示词规则；缺口记录里 `NOT_VISIBLE` 不构成证据；设置页的操作开关覆盖 `query` |
+| D | 模型工具 `world_query` 与提示词规则；缺口记录里 `NOT_VISIBLE` 不构成证据；设置页的操作开关覆盖 `query` **（已实现，取舍见下）** |
 
 ### 步骤 B 实现时的取舍（与草案正文的差异或补充）
 
@@ -214,8 +214,8 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 - **C17 只发会被拒绝的探测**（缺必填、多余参数、超长、枚举外），每项探测都带类型合法的占位值，不会读到真实数据；它不依赖任何业务取值。
 - **C18 只调用没有必填参数的操作**，不去猜业务值；没有这样的操作时跳过。服务端返回 `NOT_VISIBLE` 不算失败（查无此物是合法结果，只是验证不了）。引用型和必填参数的操作因此没有被真实调用过，这是 §8 第 8 项（样例参数）要解决的。
 - **`listTools` 注解**：保持 `listTools()` 返回工具名不变，新增 `listToolInfos()` 返回 `{ name, readOnlyHint? }`。`readOnlyHint` 只有对方明确给了布尔值才有这个字段，它只是服务端的声明，C19 只用来核对"服务端自己说的"，不当作安全保证。
-- **新错误码 `NOT_VISIBLE`** 已加入错误码集合（客户端能解码）。缺口记录里"它不构成证据"的规则属于步骤 D，**尚未实现**。
-- **临时边界：`query` 操作暂不对模型开放。** 还没有 `world_query` 工具，列给模型只会让它去调一个调不通的东西，所以 `visibleOperations`（模型视图）过滤掉 `query`；设置页的能力清单仍然列出它们，但开关锁住，提示"暂未对模型开放"。步骤 D 会撤销这两处。
+- **新错误码 `NOT_VISIBLE`** 已加入错误码集合（客户端能解码）。缺口记录里"它不构成证据"的规则在步骤 D 实现。
+- **（步骤 B 时的临时边界，步骤 D 已撤销）** 当时没有 `world_query` 工具，所以 `visibleOperations` 过滤掉 `query`，设置页的开关锁住。
 - **还没有 HTTP 或 Registry 层的调用路径。** `McpWorldClient.query()` 只做传输和回包校验（操作是否存在、参数是否合法、是否被策略关闭、引用是否来自本会话，都是步骤 C 在发出前检查）。
 
 ### 步骤 C 实现时的取舍
@@ -227,13 +227,26 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 - **只登记被别的操作用 `from` 引用的字段**，其余返回值不进记录。登记时沿点号路径取值，途中遇到数组逐个展开，终点只收字符串（或字符串数组），长度超过 4096 的不收。
 - **参数校验的报错不回显模型传来的值，也不回显未声明的键名**，只列出这项操作接受的参数名（来自卡片）。
 - **参数名不允许是 `__proto__`、`constructor`、`prototype`**（卡片校验时拒绝这一项操作），因为客户端把参数装进普通对象。
-- **结果检查**：结构由 `parseQueryResult` 校验；`snapshot` / `periodic` 类操作缺 `as_of` → `INVALID_SOURCE_RESPONSE`；`data` 序列化后超过 262 144 字符 → `INVALID_SOURCE_RESPONSE`，**不静默截断**（面向模型的截断是步骤 D 的事）。
-- **`NOT_VISIBLE` 原样透传**为 `WorldError`（只有错误码，不带服务端文案）。「它不构成缺口记录的证据」仍属步骤 D。
+- **结果检查**：结构由 `parseQueryResult` 校验；`snapshot` / `periodic` 类操作缺 `as_of` → `INVALID_SOURCE_RESPONSE`；`data` 序列化后超过 262 144 字符 → `INVALID_SOURCE_RESPONSE`，**不静默截断**（面向模型的截断见步骤 D）。
+- **`NOT_VISIBLE` 原样透传**为 `WorldError`（只有错误码，不带服务端文案）。「它不构成缺口记录的证据」见步骤 D。
 - **业务域冲突**与 `observe` 同一语义：要等两个世界的能力都被取过之后才拒绝；真实流程里模型总是先 `world_list`。这是已有的行为，没有改。
-- **`LazyWorldBackend` 透传 `query`**。模型视图仍过滤 `query`（步骤 D 撤销），所以**目前没有任何入口会真的调用 `Registry.query`**，除了测试。
+- **`LazyWorldBackend` 透传 `query`**。（步骤 C 时还没有入口调用 `Registry.query`，现在由步骤 D 的 `world_query` 调用。）
+
+### 步骤 D 实现时的取舍
+
+- **工具 `world_query`**：入参 `world_id`、`operation`、`arguments_json`。参数用 **JSON 字符串**传（仓库里别的复杂入参也是这样，如 `emit_report_ui` 的 `dataJson`），因为没有固定属性的 OBJECT 在部分模型提供方那里会被拒收声明；同时兼容模型直接给 `arguments` 对象。`arguments_json` 解析失败、不是对象、超过 8000 字符：统一返回 `INVALID_ARGUMENT` 和固定文案，**不回显输入**。
+- **引用记录每次分析一份**（`runHarnessSession` 里创建），不是每个对话一份。因此**上一轮分析拿到的引用，下一轮不能直接用**，要重新走第一步。这比「每个对话一份」保守，代价是多一次查询；换来的是引用记录不用持久化，也不会把旧数据的引用带进新的分析。
+- **模型视图不再过滤 `query`**，只去掉被管理员关闭的。每项 `query` 带参数清单；引用型参数标 `from_operation` / `from_field`。**不给 `tool`**（来源侧工具名）：模型只能通过 `world_query` 调，不能绕过 AgentPod 的检查直接调来源的普通工具。
+- **结果**：带来源标签、`as_of`、`freshness`；`snapshot` / `periodic` 带「不是实时数据」的提醒；`maturity` 不是 `verified`（含没写）带「未经验证」的提醒；这三条同时写进了提示词。
+- **给模型的结果裁剪**（Registry 对服务端的结果仍是超限即拒，不截断）：超过 20 000 字符时，反复砍掉最大数组字段的后一半，直到放得下；放不下（比如一个巨大的字符串字段）就不给 `data`，只标 `truncated` 并让模型换更具体的参数。**已知取舍**：引用记录是按服务端的完整结果登记的，被砍掉的那部分里的引用，模型虽然没看到，也能用。这些值都真实出自来源，不是编造，所以我认为可以接受；要更严就得按模型实际看到的内容登记，需要把裁剪和登记合并。
+- **`NOT_VISIBLE` 不是缺口证据**：`GapLedger` 记可用性缺口时，只有 `NOT_VISIBLE` 的世界会被拒绝，原因里明说；同一轮里还有真正的失败（比如 `WORLD_UNAVAILABLE`）则那一次才是证据。`record_gap` 的工具说明、`world_query` 的工具说明、提示词都写了这一条。**这条只改了 `NOT_VISIBLE`**：模型自己传错参数得到的 `INVALID_ARGUMENT`，仍然被当成「读取失败」的证据，这是 `observe` 以来的既有行为，我没有改。
+- **设置页**：`query` 操作的开关解锁，能关能开，关闭按操作 id 落到服务端策略；「未接入」的仍然不能开。
+- **对照实验**：`world_query` 在放行名单里（只读）。
+- **仍然没有**：对真实 MOM-MCP 的验证（它的 `describe` 还没有 1.2 卡片，更没有 `world.query`）；真实模型会不会按规则先 `world_describe`、正确传 `arguments_json`、遇到 `NOT_VISIBLE` 不乱试；§8 第 10 项的调用频率限制。
 
 ## 修订记录
 
+- **v0.5**：步骤 D 实现（见上面「步骤 D 实现时的取舍」）。
 - **v0.4**：步骤 C 实现（见上面「步骤 C 实现时的取舍」）。
 - **v0.3**：步骤 B 实现（见上面「步骤 B 实现时的取舍」）。
 

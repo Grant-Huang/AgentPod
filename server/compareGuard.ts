@@ -25,6 +25,7 @@ export const COMPARE_SAFE_TOOLS: ReadonlySet<string> = new Set([
   'world_describe',
   'world_observe',
   'world_poll',
+  'world_query',
 ]);
 
 /** 返回给模型的说明：告诉它这是对照、写入没有发生，请跳过并继续其余任务，减少它因被拒而改走别的路径 */
