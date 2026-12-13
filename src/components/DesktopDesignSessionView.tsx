@@ -16,6 +16,7 @@ import {
 import {
   type DesktopDesignConfig,
   type DesktopDesignRound,
+  estimateRoundDuration,
   type DesktopSolidifyPreviousBehavior,
   type DesktopSummary,
   type DesktopWorldOption,
@@ -30,6 +31,8 @@ interface DesktopDesignSessionViewProps {
   allDesktops: DesktopSummary[];
   /** 若是针对现有桌面的重设计会话，传入其实体详情 */
   targetDesktop: OperationsDesktop | null;
+  /** 所有设计会话里的历史轮次，只用来估计"整轮通常要多久" */
+  historyRounds: DesktopDesignRound[];
   isRunning: boolean;
   onUpdateConfig: (next: DesktopDesignConfig) => void;
   onRunRound: (prompt: string) => void;
@@ -49,6 +52,7 @@ export function DesktopDesignSessionView({
   session,
   allDesktops,
   targetDesktop,
+  historyRounds,
   isRunning,
   onUpdateConfig,
   onRunRound,
@@ -199,6 +203,7 @@ export function DesktopDesignSessionView({
               round={r}
               allDesktops={allDesktops}
               targetDesktop={targetDesktop}
+              durationEstimate={r.status === 'streaming' ? estimateRoundDuration(historyRounds, r.model) : null}
               onUseAsBase={(picked) => {
                 onUpdateConfig({ ...config, baseRoundId: picked.id });
                 requestAnimationFrame(() => textareaRef.current?.focus());
@@ -276,64 +281,62 @@ export function DesktopDesignSessionView({
               ))}
             </div>
 
-            <div className="flex items-end gap-2">
+            {/* 输入框独占一整行，附件和发送放在下一行：窄窗口下文字区不会被两侧按钮挤占 */}
+            <textarea
+              ref={textareaRef}
+              rows={1}
+              value={promptInput}
+              disabled={isRunning}
+              onChange={(e) => setPromptInput(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.shiftKey) {
+                  e.preventDefault();
+                  handleSubmit();
+                }
+              }}
+              placeholder={
+                rounds.length > 0
+                  ? '输入本轮想修改或补充的页面元素、指标或表单字段（例：顶部增加停机原因 Top5 柱状图，工单表加良率预警高亮）…'
+                  : '描述你想要的看板或表单：看什么指标、按什么维度、能做什么操作…'
+              }
+              className="block w-full min-w-0 resize-none border-0 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1.5 leading-relaxed"
+            />
+
+            <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
                 disabled={uploading || isRunning}
                 onClick={() => fileInputRef.current?.click()}
                 title="上传 SOP / PDF / Markdown 作为设计参考上下文"
-                className="inline-flex items-center gap-1 h-9 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 shrink-0 whitespace-nowrap"
+                className="inline-flex shrink-0 items-center gap-1 h-8 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 shrink-0 whitespace-nowrap"
               >
                 {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Paperclip className="w-3.5 h-3.5" />}
                 <span className="hidden sm:inline">SOP/文档</span>
               </button>
-
-              <textarea
-                ref={textareaRef}
-                rows={1}
-                value={promptInput}
-                disabled={isRunning}
-                onChange={(e) => setPromptInput(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter' && !e.shiftKey) {
-                    e.preventDefault();
-                    handleSubmit();
-                  }
-                }}
-                placeholder={
-                  rounds.length > 0
-                    ? '输入本轮想修改或补充的页面元素、指标或表单字段（例：顶部增加停机原因 Top5 柱状图，工单表加良率预警高亮）…'
-                    : '描述你想要的看板或表单：看什么指标、按什么维度、能做什么操作…'
-                }
-                className="flex-1 resize-none border-0 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1.5 leading-relaxed"
-              />
-
+              <span className="hidden sm:inline text-[11px] text-slate-400 truncate min-w-0">Enter 生成 · Shift+Enter 换行</span>
               {isRunning ? (
                 <button
                   type="button"
                   onClick={onAbortRound}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 shrink-0 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 max-w-full min-w-0"
                 >
                   <Square className="w-3.5 h-3.5 fill-current" />
-                  <span>停止生成</span>
+                  <span className="truncate">停止生成</span>
                 </button>
               ) : (
                 <button
                   type="button"
                   disabled={!promptInput.trim()}
                   onClick={handleSubmit}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
+                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed max-w-full min-w-0"
                 >
                   <Sparkles className="w-3.5 h-3.5" />
-                  <span>{rounds.length > 0 ? '生成新一轮' : '生成首轮原型'}</span>
+                  <span className="truncate">{rounds.length > 0 ? '生成新一轮' : '生成首轮原型'}</span>
                 </button>
               )}
             </div>
           </div>
 
-          <div className="mt-1.5 px-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-            <span className="hidden sm:inline shrink-0 ml-auto">Enter 生成 · Shift+Enter 换行</span>
-          </div>
         </div>
       </div>
     </div>

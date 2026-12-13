@@ -28,10 +28,13 @@ import {
   type DesktopTabState,
   type DesktopVersion,
   type OperationsDesktop,
+  formatDurationZh,
+  type RoundDurationEstimate,
 } from '../shared/desktopTypes';
 import { DesktopCanvas } from './DesktopCanvas';
 import { DesktopSolidifyModal } from './DesktopSolidifyModal';
-import { ExecutionTraceAccordion } from './ExecutionTraceAccordion';
+import { DesktopDesignPlanBlock } from './DesktopDesignPlanBlock';
+import { ElapsedTime, ExecutionTraceAccordion } from './ExecutionTraceAccordion';
 
 interface DesktopDesignRoundCardProps {
   index: number;
@@ -39,6 +42,8 @@ interface DesktopDesignRoundCardProps {
   allDesktops: DesktopSummary[];
   /** 若绑定重设计目标桌面，传入当前实体详情以供固化 Diff 审查 */
   targetDesktop: OperationsDesktop | null;
+  /** 本机同模型的历史耗时估计；样本不足时为 null（此时不显示，不编数字） */
+  durationEstimate: RoundDurationEstimate | null;
   onUseAsBase: (round: DesktopDesignRound) => void;
   onRetryPrompt: (prompt: string) => void;
   onSolidify: (
@@ -61,6 +66,7 @@ export function DesktopDesignRoundCard({
   round,
   allDesktops,
   targetDesktop,
+  durationEstimate,
   onUseAsBase,
   onRetryPrompt,
   onSolidify,
@@ -228,18 +234,31 @@ export function DesktopDesignRoundCard({
         </div>
       )}
 
+      {/* 设计思路：先于页面到达；生成中展开，完成后收起 */}
+      {round.plan && <DesktopDesignPlanBlock plan={round.plan} streaming={round.status === 'streaming'} />}
+
       {/* 状态主体：生成中 / 失败 / 原型工作区 */}
       {round.status === 'streaming' ? (
-        <div className="px-4 py-4 flex items-center justify-between gap-3 text-slate-600 bg-slate-50/40">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
-            <span className="text-xs font-medium truncate">
-              {round.liveStatus || `正在用 G-UI 生成第 ${index} 轮工作桌面与 Manifest…`}
+        <div className="px-4 py-3.5 space-y-1.5 text-slate-600 bg-slate-50/40">
+          <div className="flex items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+              <span className="text-xs font-medium truncate">
+                {round.liveStatus || `正在用 G-UI 生成第 ${index} 轮工作桌面与 Manifest…`}
+              </span>
+            </div>
+            <span className="font-mono text-[11px] text-blue-600 tabular-nums shrink-0">
+              已用 <ElapsedTime startedAt={fallbackStartedAt || undefined} />
             </span>
           </div>
-          <span className="text-[11px] text-slate-400 shrink-0">
-            可切至其他桌面，完成后自动写回
-          </span>
+          <div className="pl-6 text-[11px] text-slate-400 leading-relaxed">
+            {durationEstimate
+              ? `整轮通常需要 ${formatDurationZh(durationEstimate.lowMs)} 到 ${formatDurationZh(durationEstimate.highMs)}（本机最近 ${durationEstimate.samples} 次同模型记录），这是历史参考，不是进度条。`
+              : '模型生成整页代码这一步没有百分比，上方会显示已用时间。'}
+            {round.plan
+              ? ' 设计思路不对？点输入栏的「停止生成」，改好需求再重试。'
+              : ' 可切至其他桌面，完成后自动写回。'}
+          </div>
         </div>
       ) : round.status === 'error' || !candidate || !previewBundle ? (
         <div className="p-4 bg-red-50/50 space-y-2.5 text-xs">

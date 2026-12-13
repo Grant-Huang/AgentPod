@@ -8,6 +8,7 @@
  */
 import type {
   DesktopCategory,
+  DesktopDesignPlan,
   DesktopManifest,
   DesktopOperationBinding,
   DesktopOperationMode,
@@ -168,6 +169,237 @@ function extractJsonObject(text: string): Record<string, unknown> {
   }
 }
 
+
+// ───────────────────────────── 过程信息：把"系统在做什么"写具体 ─────────────────────────────
+
+/** 世界步骤的细节：逐个说明读到了哪些世界、各有多少操作；不可用的如实说明原因 */
+function describeWorldsForTrace(
+  all: Array<{ label: string; worldId: string; unavailable?: boolean; reason?: string; operations: unknown[] }>,
+  usableCount: number,
+  totalOps: number,
+): string {
+  if (all.length === 0) return '未连接外部世界，将生成带示例数据标识的交互原型';
+  const lines = [`可用 ${usableCount} 个世界，共 ${totalOps} 项操作`];
+  for (const w of all.slice(0, 6)) {
+    lines.push(
+      w.unavailable
+        ? `· ${w.label || w.worldId}：不可用（${(w.reason || '原因未知').slice(0, 60)}）`
+        : `· ${w.label || w.worldId}：${w.operations.length} 项操作`,
+    );
+  }
+  if (all.length > 6) lines.push(`· …另有 ${all.length - 6} 个世界`);
+  return lines.join('\n');
+}
+
+/** 校验步骤的细节：最终绑定了什么、哪些写操作、有哪些提醒（模型声明的但不存在的绑定会在提醒里） */
+function describeManifestForTrace(manifest: DesktopManifest, warnings: string[]): string {
+  const ops = manifest.operations;
+  const lines = [`绑定 ${manifest.worldIds.length} 个世界 · ${ops.length} 项操作`];
+  if (ops.length > 0) {
+    const shown = ops.slice(0, 6).map((o) => `${o.label || o.id}${o.access === 'write' ? '（写）' : ''}`);
+    lines.push(`操作：${shown.join('、')}${ops.length > 6 ? ` 等 ${ops.length} 项` : ''}`);
+  }
+  const writes = ops.filter((o) => o.access === 'write').length;
+  if (writes > 0) lines.push(`其中 ${writes} 项写操作：固化前一律只做 Dry-run 预览，不会真正写入`);
+  for (const w of warnings.slice(0, 3)) lines.push(`提醒：${w.slice(0, 120)}`);
+  if (warnings.length > 3) lines.push(`…另有 ${warnings.length - 3} 条提醒`);
+  return lines.join('\n');
+}
+
+function sumUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined {
+  if (!a) return b;
+  if (!b) return a;
+  return {
+    promptTokens: a.promptTokens + b.promptTokens,
+    completionTokens: a.completionTokens + b.completionTokens,
+    totalTokens: a.totalTokens + b.totalTokens,
+  };
+}
+
+// ───────────────────────────── 第一阶段：设计思路 ─────────────────────────────
+
+const PLAN_LIMITS = { items: 8, chars: 200 } as const;
+
+/** 思路只需要一份简短的 JSON，推理放太高会白白等很久；用户在设置里显式选了思考强度的，尊重用户的选择 */
+function withPlanReasoning(endpoint: ModelEndpointConfig): ModelEndpointConfig {
+  return !endpoint.thinking || endpoint.thinking === 'default' ? { ...endpoint, thinking: 'low' } : endpoint;
+}
+
+function clampText(v: unknown): string {
+  return typeof v === 'string' ? v.trim().slice(0, PLAN_LIMITS.chars) : '';
+}
+
+function clampList(v: unknown): string[] {
+  if (!Array.isArray(v)) return [];
+  return v.map(clampText).filter(Boolean).slice(0, PLAN_LIMITS.items);
+}
+
+/**
+ * 把模型给的思路规整成可信的结构。
+ * 关键校验在服务端做：思路里声称要绑定的操作必须真实存在于已连接世界的卡片里，
+ * 不存在的丢掉并计数——不能让界面展示"将使用某操作"而它根本不存在。
+ */
+export function normalizePlan(
+  raw: Record<string, unknown>,
+  worlds: Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string }> }>,
+): { plan: DesktopDesignPlan | null; droppedBindings: number } {
+  const understanding = clampText(raw.understanding);
+  if (!understanding) return { plan: null, droppedBindings: 0 };
+
+  const bindings: DesktopDesignPlan['bindings'] = [];
+  let dropped = 0;
+  const rawBindings = Array.isArray(raw.bindings) ? raw.bindings.slice(0, PLAN_LIMITS.items * 2) : [];
+  for (const b of rawBindings) {
+    if (!b || typeof b !== 'object') {
+      dropped++;
+      continue;
+    }
+    const o = b as Record<string, unknown>;
+    const worldId = typeof o.worldId === 'string' ? o.worldId : '';
+    const operationId = typeof o.operationId === 'string' ? o.operationId : '';
+    const world = worlds.find((w) => w.worldId === worldId && !w.unavailable);
+    const op = world?.operations.find((x) => x.id === operationId);
+    if (!world || !op) {
+      dropped++;
+      continue;
+    }
+    if (bindings.some((x) => x.worldId === worldId && x.operationId === operationId)) continue;
+    bindings.push({ worldId, operationId, label: op.label || operationId, reason: clampText(o.reason) });
+    if (bindings.length >= PLAN_LIMITS.items) break;
+  }
+
+  return {
+    plan: {
+      understanding,
+      layout: clampList(raw.layout),
+      metrics: clampList(raw.metrics),
+      bindings,
+      gaps: clampList(raw.gaps),
+      assumptions: clampList(raw.assumptions),
+    },
+    droppedBindings: dropped,
+  };
+}
+
+/** 把设计思路写进第二阶段的提示词：页面应按它实现 */
+export function formatPlanForPrompt(plan: DesktopDesignPlan): string {
+  const list = (title: string, items: string[]) => (items.length > 0 ? `${title}：\n${items.map((i) => `- ${i}`).join('\n')}` : '');
+  return [
+    '## 已确定的设计思路（页面请按此实现，不要偏离）',
+    `理解：${plan.understanding}`,
+    list('页面区块', plan.layout),
+    list('指标与口径', plan.metrics),
+    plan.bindings.length > 0
+      ? `计划绑定的世界操作：\n${plan.bindings.map((b) => `- ${b.worldId}.${b.operationId}（${b.label}）${b.reason ? `：${b.reason}` : ''}`).join('\n')}`
+      : '',
+    list('需求里没有对应数据的部分（页面上必须如实标注"暂无数据来源"，不要编造）', plan.gaps),
+    list('假设', plan.assumptions),
+  ]
+    .filter(Boolean)
+    .join('\n');
+}
+
+const PLAN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-UI 架构设计师。现在先不要写任何代码，只用 JSON 说明你打算怎么设计这个桌面，让用户先确认方向。
+
+要求：
+- 只能引用下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。
+- 用户需求里，卡片上没有对应数据或操作的部分，写进 gaps，不要假装有。
+- 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
+- 返回严格 JSON 对象（不要额外解释）：
+{
+  "understanding": "一句话复述你对需求的理解",
+  "layout": ["页面区块，例如：顶部 KPI 卡片"],
+  "metrics": ["要展示的指标与口径，例如：OEE = 稼动率 × 性能率 × 良率"],
+  "bindings": [{ "worldId": "...", "operationId": "...", "reason": "为什么用它" }],
+  "gaps": ["需求里没有对应数据的部分"],
+  "assumptions": ["为补全需求做的假设"]
+}`;
+
+async function runPlanStage(args: {
+  userPrompt: string;
+  endpoint: ModelEndpointConfig;
+  allWorlds: Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string }> }>;
+  callModel: typeof invokeGatewayModel;
+  signal?: AbortSignal;
+  emit: (item: ChatTraceItem) => void;
+  onPlan?: (plan: DesktopDesignPlan) => void;
+}): Promise<{ plan: DesktopDesignPlan | null; usage?: TokenUsage }> {
+  const t0 = Date.now();
+  args.emit({
+    id: 'desktop_step_plan',
+    kind: 'model',
+    label: '正在梳理设计思路（先给方向，再生成页面）…',
+    status: 'running',
+    startedAt: t0,
+    modelId: args.endpoint.modelId,
+  });
+  try {
+    const resp = await args.callModel({
+      endpoint: withPlanReasoning(args.endpoint),
+      tier: 'escalation',
+      systemInstruction: PLAN_SYSTEM_INSTRUCTION,
+      messages: [{ role: 'user', text: args.userPrompt }],
+      allowTools: false,
+      jsonMode: true,
+      maxOutputTokens: 2048,
+      signal: args.signal,
+    });
+    let parsed: Record<string, unknown> = {};
+    try {
+      parsed = extractJsonObject(resp.text || '');
+    } catch {
+      parsed = {};
+    }
+    const { plan, droppedBindings } = normalizePlan(parsed, args.allWorlds);
+    if (!plan) {
+      // 思路只是辅助：没生成成功就直接生成页面，不让整轮失败
+      args.emit({
+        id: 'desktop_step_plan',
+        kind: 'model',
+        label: '设计思路未生成，直接生成页面',
+        status: 'done',
+        ok: false,
+        durationMs: Date.now() - t0,
+        tokens: resp.usage?.totalTokens,
+        detail: '模型没有返回可用的设计思路',
+      });
+      return { plan: null, usage: resp.usage };
+    }
+    args.onPlan?.(plan);
+    args.emit({
+      id: 'desktop_step_plan',
+      kind: 'model',
+      label: '已确定设计思路',
+      status: 'done',
+      ok: true,
+      durationMs: Date.now() - t0,
+      tokens: resp.usage?.totalTokens,
+      detail: [
+        plan.understanding,
+        `${plan.layout.length} 个区块 · ${plan.metrics.length} 项指标 · 计划绑定 ${plan.bindings.length} 项操作`,
+        plan.gaps.length > 0 ? `需求里有 ${plan.gaps.length} 处没有对应数据` : '',
+        droppedBindings > 0 ? `已忽略 ${droppedBindings} 项不存在的操作引用` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    });
+    return { plan, usage: resp.usage };
+  } catch (err) {
+    // 用户中止：整轮都该停，向上抛；其他失败只是思路没出来，降级为直接生成页面
+    if (args.signal?.aborted) throw err;
+    args.emit({
+      id: 'desktop_step_plan',
+      kind: 'model',
+      label: '设计思路未生成，直接生成页面',
+      status: 'done',
+      ok: false,
+      durationMs: Date.now() - t0,
+      detail: err instanceof Error ? err.message.slice(0, 160) : '设计思路调用失败',
+    });
+    return { plan: null };
+  }
+}
+
 export interface DesignDesktopParams {
   prompt: string;
   endpoint: ModelEndpointConfig;
@@ -182,6 +414,8 @@ export interface DesignDesktopParams {
   signal?: AbortSignal;
   reg: WorldRegistry;
   onProgress?: (item: ChatTraceItem) => void;
+  /** 设计思路一出来就回调（先于页面生成），让界面立刻展示 */
+  onPlan?: (plan: DesktopDesignPlan) => void;
   invokeModel?: typeof invokeGatewayModel;
 }
 
@@ -193,6 +427,7 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
   html: string;
   manifest: DesktopManifest;
   warnings: string[];
+  plan?: DesktopDesignPlan;
   usage?: TokenUsage;
 }> {
   const emit = (item: ChatTraceItem) => {
@@ -222,10 +457,7 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
     status: 'done',
     ok: true,
     durationMs: Date.now() - tWorlds,
-    detail:
-      availableWorlds.length > 0
-        ? `已匹配 ${availableWorlds.length} 个可用世界（共 ${totalWorldOps} 项绑定操作）`
-        : '未连接外部世界，将生成带示例数据标识的交互原型',
+    detail: describeWorldsForTrace(allWorlds, availableWorlds.length, totalWorldOps),
   });
 
   const tContext = Date.now();
@@ -285,10 +517,13 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
     ok: true,
     durationMs: Date.now() - tContext,
     detail: [
+      cognition.dynamicMemoryBlock ? '已注入长期记忆与偏好' : '无可注入的长期记忆',
       `已确认术语 ${glossaryEntries.length} 条`,
-      `参考文档 ${docs.length} 份`,
-      currentVersion ? `基准：${currentVersion.name}` : '全新设计',
-    ].join(' · '),
+      docs.length > 0
+        ? `参考文档 ${docs.length} 份（${docs.slice(0, 3).map((d) => d.fileName).join('、')}${docs.length > 3 ? ' 等' : ''}）`
+        : '无参考文档',
+      currentVersion ? `基准：${currentVersion.name}` : '全新设计（无基准）',
+    ].join('\n'),
   });
 
   const systemInstruction = `你是 AgentPod 制造运营工作桌面的 G-UI 架构设计师。
@@ -330,7 +565,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   "html": "<!DOCTYPE html>..."
 }`;
 
-  const userPrompt = [
+  const userPromptBase = [
     `## 可用 World 能力卡片\n${worldContextText}`,
     `## L1 制造术语词典（已确认）\n${glossaryText}`,
     `## 参考 SOP / 文档上下文\n${docsText}`,
@@ -342,6 +577,21 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     .filter(Boolean)
     .join('\n\n');
 
+  // ───────── 第一阶段：先快速出"设计思路"（几十秒内可见），再生成整页代码 ─────────
+  const callModel = params.invokeModel ?? invokeGatewayModel;
+  const plan = await runPlanStage({
+    userPrompt: userPromptBase,
+    endpoint: params.endpoint,
+    allWorlds,
+    callModel,
+    signal: params.signal,
+    emit,
+    onPlan: params.onPlan,
+  });
+  const userPrompt = plan.plan
+    ? `${userPromptBase}\n\n${formatPlanForPrompt(plan.plan)}`
+    : userPromptBase;
+
   const tModel = Date.now();
   emit({
     id: 'desktop_step_model',
@@ -350,9 +600,9 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     status: 'running',
     startedAt: tModel,
     modelId: params.endpoint.modelId,
+    detail: `输入约 ${(systemInstruction.length + userPrompt.length).toLocaleString('zh-CN')} 字符；模型一次性生成整页代码，这一步没有百分比，只能显示已用时间`,
   });
 
-  const callModel = params.invokeModel ?? invokeGatewayModel;
   let resp: Awaited<ReturnType<typeof invokeGatewayModel>>;
   try {
     resp = await callModel({
@@ -427,7 +677,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     status: 'done',
     ok: true,
     durationMs: Date.now() - tManifest,
-    detail: `绑定 ${manifest.worldIds.length} 个世界 · ${manifest.operations.length} 项操作${warnings.length > 0 ? ` · ${warnings.length} 条校验提醒` : ''}`,
+    detail: describeManifestForTrace(manifest, warnings),
   });
 
   return {
@@ -446,6 +696,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     html,
     manifest,
     warnings,
-    usage: resp.usage,
+    plan: plan.plan ?? undefined,
+    usage: sumUsage(plan.usage, resp.usage),
   };
 }

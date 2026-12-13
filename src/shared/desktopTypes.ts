@@ -160,11 +160,33 @@ export interface DesktopDesignRoundCandidate {
   warnings: string[];
 }
 
+/**
+ * 设计思路：生成页面之前先快速给出的一份"我理解成什么、打算怎么做"。
+ * 用户在几十秒内就能看到它，理解错了可以立刻停下改需求，不用等几分钟后才发现。
+ * 它只是说明，不是安全边界：真正的绑定范围由后面的 Manifest 白名单校验在服务端强制。
+ */
+export interface DesktopDesignPlan {
+  /** 一句话复述对需求的理解 */
+  understanding: string;
+  /** 页面打算包含的区块 */
+  layout: string[];
+  /** 要展示的指标与口径 */
+  metrics: string[];
+  /** 打算使用的世界操作（已由服务端核对过确实存在） */
+  bindings: Array<{ worldId: string; operationId: string; label: string; reason: string }>;
+  /** 需求里在已连接世界里没有对应数据/操作的部分：如实标出，不假装有 */
+  gaps: string[];
+  /** 为补全需求做的假设 */
+  assumptions: string[];
+}
+
 export interface DesktopDesignRound {
   id: string;
   createdAt: string;
   prompt: string;
   baseLabel?: string;
+  /** 本轮的设计思路（先于页面生成，可能缺失：思路这一步失败时直接生成页面） */
+  plan?: DesktopDesignPlan;
   model?: { provider: string; modelId: string; thinking?: string };
   durationMs?: number;
   usage?: TokenUsage;
@@ -184,6 +206,7 @@ export interface DesktopDesignRound {
 
 export type DesktopDesignStreamEvent =
   | { type: 'trace'; item: ChatTraceItem }
+  | { type: 'plan'; plan: DesktopDesignPlan }
   | { type: 'done'; candidate: DesktopDesignRoundCandidate; usage?: TokenUsage; durationMs: number }
   | { type: 'error'; error: string };
 
@@ -502,4 +525,51 @@ export function wrapDesktopHtmlWithBridge(
   // 紧跟 DOCTYPE 的 <meta> 会让解析器隐式创建 html/head；后面原文档自己的 DOCTYPE 会被忽略，
   // <html>/<head> 标签的属性会合并进去，页面照常渲染。
   return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${DESKTOP_IFRAME_CSP}">\n${buildDesktopBridgeScript(opts)}\n${html}`;
+}
+
+
+// ─────────────────────────── 设计一轮要多久：只用本机同模型的真实历史 ───────────────────────────
+
+export interface RoundDurationEstimate {
+  lowMs: number;
+  highMs: number;
+  /** 用了多少条历史记录 */
+  samples: number;
+}
+
+/**
+ * 根据同一模型最近的真实耗时估计"整轮通常要多久"。
+ * 样本少于 2 条不给估计（不编数字）；取最近 10 条已完成的记录，用 25%～75% 分位，避免个别极端值。
+ */
+export function estimateRoundDuration(
+  rounds: DesktopDesignRound[],
+  model: { provider?: string; modelId?: string } | undefined,
+): RoundDurationEstimate | null {
+  if (!model?.modelId) return null;
+  const done = rounds
+    .filter(
+      (r) =>
+        r.status === 'done' &&
+        typeof r.durationMs === 'number' &&
+        r.durationMs > 0 &&
+        r.model?.modelId === model.modelId &&
+        (!model.provider || r.model?.provider === model.provider),
+    )
+    .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1))
+    .slice(0, 10)
+    .map((r) => r.durationMs as number)
+    .sort((a, b) => a - b);
+  if (done.length < 2) return null;
+  const lowMs = done[Math.floor(0.25 * (done.length - 1))];
+  const highMs = done[Math.ceil(0.75 * (done.length - 1))];
+  return { lowMs, highMs, samples: done.length };
+}
+
+/** 毫秒 → "45 秒" / "1 分 20 秒"，给界面和测试共用 */
+export function formatDurationZh(ms: number): string {
+  const sec = Math.max(0, Math.round(ms / 1000));
+  if (sec < 60) return `${sec} 秒`;
+  const m = Math.floor(sec / 60);
+  const rest = sec % 60;
+  return rest === 0 ? `${m} 分钟` : `${m} 分 ${rest} 秒`;
 }

@@ -136,6 +136,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         signal: ac.signal,
         reg: reg(),
         onProgress: wantsStream ? (item) => sendSse({ type: 'trace', item }) : undefined,
+        onPlan: wantsStream ? (plan) => sendSse({ type: 'plan', plan }) : undefined,
       });
       const candidate = {
         name: designed.name,
@@ -151,7 +152,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         sendSse({ type: 'done', candidate, usage: designed.usage, durationMs });
         res.end();
       } else {
-        res.json({ candidate, usage: designed.usage, durationMs });
+        res.json({ candidate, plan: designed.plan, usage: designed.usage, durationMs });
       }
     } catch (e) {
       if (ac.signal.aborted) {
