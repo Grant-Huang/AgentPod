@@ -35,7 +35,7 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-GW-01 | 双档（lightweight / escalation）路由，业务代码不写死模型 ID，确定性熔断升级 | `server/gateway.ts`、`server/harness.ts` | `tests/gateway.test.ts` | A；各服务商真实调用 C（未用真实密钥逐家实测） |
-| F-GW-02 | 思考强度统一等级与按模型下发参数 | `server/thinking.ts`、`server/model-capabilities.json` | `tests/thinking.test.ts`、`tests/deepseek-reasoning.test.ts`、`tests/groq-thinking.test.ts`、`tests/nvidia-thinking.test.ts`、`tests/zhipu-minimax-thinking.test.ts` | A；真实服务商未实测 C |
+| F-GW-02 | 思考强度统一等级与按模型下发参数 | `server/thinking.ts`、`server/model-capabilities.json` | `tests/thinking.test.ts`、`tests/deepseek-reasoning.test.ts`、`tests/groq-thinking.test.ts`、`tests/nvidia-thinking.test.ts`、`tests/zhipu-minimax-thinking.test.ts` | A；真实服务商未实测 C（含智谱 GLM-5.3-Flash / GLM-5.4 默认档、GLM-4.7-FlashX 关闭思考） |
 
 ## 4. 数据、文档、检索、产物
 
