@@ -248,6 +248,8 @@ export interface DesktopInvokeResult {
   nextCursor?: string | null;
   error?: string;
   code?: string;
+  /** 仅 code === 'RATE_LIMITED' 时有：多少秒后可以重试 */
+  retry_after_sec?: number;
 }
 
 export interface DesktopWorldOption {

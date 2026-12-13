@@ -20,6 +20,7 @@ import {
   type DesktopWorldOption,
   type OperationsDesktop,
 } from '../src/shared/desktopTypes.ts';
+import { effectiveMinIntervalSec, getDesktopInvokeThrottle, paramsFingerprint } from './desktopThrottle.ts';
 import { getWorldRegistry } from './world/config.ts';
 import { WorldError } from './world/errors.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
@@ -476,6 +477,28 @@ export async function invokeManifestOperation(
         ok: false,
         code: 'UNSUPPORTED_CAPABILITY',
         error: '直连写通道将在 Phase 2 开放；当前可先在「重设计 → 开发态」做 Dry-run 核对。',
+      },
+    };
+  }
+
+  // 频率限制：只作用于真正会打到外部世界的读调用（上面的白名单拒绝与写操作拒绝/Dry-run 不消耗额度）
+  const throttle = getDesktopInvokeThrottle().check(
+    `${ledgerScope}:${req.runSessionId || 'default'}`,
+    binding.id,
+    paramsFingerprint(rawParams),
+    effectiveMinIntervalSec(manifest.refreshIntervalSec),
+  );
+  if (!throttle.ok) {
+    return {
+      status: 429,
+      body: {
+        ok: false,
+        code: 'RATE_LIMITED',
+        error:
+          throttle.reason === 'identical'
+            ? `刷新过于频繁：相同调用至少间隔一段时间，请 ${throttle.retryAfterSec} 秒后再试`
+            : `调用过于频繁：该操作每分钟调用次数已达上限，请 ${throttle.retryAfterSec} 秒后再试`,
+        retry_after_sec: throttle.retryAfterSec,
       },
     };
   }

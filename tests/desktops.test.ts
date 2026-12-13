@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { after, afterEach, before, describe, it } from 'node:test';
+import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import express from 'express';
 import {
   DESKTOP_DESIGN_PRESETS,
@@ -17,6 +17,7 @@ import {
   type DesktopManifest,
   type DesktopSummary,
 } from '../src/shared/desktopTypes.ts';
+import { resetDesktopThrottleForTests } from '../server/desktopThrottle.ts';
 import { DesktopStore, invokeDesktopOperation, invokeManifestOperation } from '../server/desktops.ts';
 import { verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
@@ -26,6 +27,11 @@ import { getWorldRegistry } from '../server/world/index.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 
 const FAKE_WORLD = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
+
+// 频率限制是进程内全局状态；每个用例换一个干净的，避免用例之间互相占用额度
+beforeEach(() => {
+  resetDesktopThrottleForTests();
+});
 
 describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
   it('computeManifestDiff：写操作或新增操作时触发固化审查', () => {

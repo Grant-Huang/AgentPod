@@ -6,6 +6,7 @@ import {
   computeManifestDiff,
   type DesktopCategory,
   type DesktopInvokeRequest,
+  type DesktopInvokeResult,
   type DesktopSolidifyPreviousBehavior,
 } from '../src/shared/desktopTypes.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
@@ -24,6 +25,14 @@ import type { WorldRegistry } from './world/registry.ts';
 export interface DesktopRouterDeps {
   store?: DesktopStore;
   registry?: WorldRegistry;
+}
+
+/** 桥接调用的统一响应：被频率限制（429）时同时带上标准 Retry-After 头。 */
+function sendInvokeResult(res: express.Response, status: number, body: DesktopInvokeResult): void {
+  if (status === 429 && typeof body.retry_after_sec === 'number') {
+    res.setHeader('Retry-After', String(body.retry_after_sec));
+  }
+  res.status(status).json(body);
 }
 
 export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
@@ -157,7 +166,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         },
         'design-preview',
       );
-      res.status(status).json(body);
+      sendInvokeResult(res, status, body);
     } catch (e) {
       handleErr(res, e, '设计原型接口预览调用失败');
     }
@@ -306,7 +315,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       runSessionId: typeof req.body?.runSessionId === 'string' ? req.body.runSessionId : undefined,
     };
     const { status, body } = await invokeDesktopOperation(store(), reg(), req.params.id, invokeReq);
-    res.status(status).json(body);
+    sendInvokeResult(res, status, body);
   });
 
   return r;
