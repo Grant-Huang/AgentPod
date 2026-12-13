@@ -10,6 +10,7 @@ import type {
   TranscriptChunk,
 } from '../../src/shared/meeting.ts';
 import { annotateText, getEffectiveEntries, hasAnnotationChars } from './glossary.ts';
+import { normalizeTranscriptSource } from './normalize.ts';
 import { chunkTurns, parseTranscript, stripTruncationMarker } from './transcript.ts';
 
 export const DEFAULT_MAX_CHUNK_CHARS = 6000;
@@ -41,10 +42,15 @@ export function preprocessTranscript(params: {
 
   const { text: unpaged, truncated } = stripTruncationMarker(params.text);
   // PDF 上传会按页加"### 第 N 页"标题。转写的页码没有业务含义，还会把跨页的发言劈成两段，先剥掉
-  const source = stripPageHeadings(unpaged);
+  const noPages = stripPageHeadings(unpaged);
   if (truncated) {
     warnings.push('这份转写在上传解析时已被截断（超过 8 万字上限），尾部内容已丢失，纪要不会覆盖被截掉的部分。');
   }
+  // 按上传格式把常见的转写排版（JSON 发言列表、Markdown 加粗说话人、DOCX 表格式转写等）统一成解析器认得的写法。
+  // 规范化后的文本就是后面切片、抽取、引文核对用的"原文"，所以只在这里做一次
+  const normalized = normalizeTranscriptSource(noPages, { fileName: params.fileName });
+  const source = normalized.text;
+  warnings.push(...normalized.notes);
   if (!source.trim()) throw new Error('转写内容为空，无法预处理。');
 
   const maxChunkChars = clamp(Math.round(params.maxChunkChars ?? DEFAULT_MAX_CHUNK_CHARS), 1000, 20000);

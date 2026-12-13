@@ -17,12 +17,12 @@ export function stripTruncationMarker(text: string): { text: string; truncated: 
   return { text: text.slice(0, m.index), truncated: true };
 }
 
-const TIME = String.raw`\d{1,2}:\d{2}(?::\d{2})?`;
+export const TIME = String.raw`\d{1,2}:\d{2}(?::\d{2})?`;
 // 说话人：1～16 个非空白、非冒号、非括号字符，且不以数字开头（避免把时间当人名）
-const NAME = String.raw`[^\s:：\d\[\]()（）【】][^\s:：\[\]()（）【】]{0,15}`;
+export const NAME = String.raw`[^\s:：\d\[\]()（）【】][^\s:：\[\]()（）【】]{0,15}`;
 
 // 转写软件常用的匿名说话人："发言人 1""说话人2""Speaker 3"（带空格和数字，上面的 NAME 容不下）
-const ANON_SPEAKER = String.raw`(?:发言人|说话人|讲话人|发言者|[Ss]peaker|SPEAKER)\s*[A-Za-z]?\d{1,3}`;
+export const ANON_SPEAKER = String.raw`(?:发言人|说话人|讲话人|发言者|[Ss]peaker|SPEAKER)\s*[A-Za-z]?\d{1,3}`;
 const ANON_SPEAKER_RE = new RegExp(`^${ANON_SPEAKER}$`);
 
 /** 形如"张三 00:12:34"或"发言人 1 00:12:34"的标题行：发言内容在后续行 */
