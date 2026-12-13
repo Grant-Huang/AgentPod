@@ -9,6 +9,7 @@ import { after, before, describe, it } from 'node:test';
 import type { AddressInfo } from 'node:net';
 import type { ChunkExtraction, FactCluster } from '../src/shared/meeting.ts';
 import { withBatchReasoning } from '../server/meeting/extract.ts';
+import { resolveThinking } from '../server/thinking.ts';
 import { buildFactBase } from '../server/meeting/merge.ts';
 import { describeFactBaseForRender, renderMinutes } from '../server/meeting/render.ts';
 
@@ -36,13 +37,26 @@ function makeBase(n: number) {
 const meta = { fileName: 't.pdf', speakers: ['发言人1'], hasTimestamps: true };
 
 describe('批处理步骤的推理强度', () => {
-  it('未显式设置时用 low；用户显式选了的尊重用户', () => {
+  it('归并/渲染（强模型）：未显式设置时用 low；用户显式选了的尊重用户', () => {
     const ep = { provider: 'groq', modelId: 'openai/gpt-oss-120b' } as const;
-    assert.equal(withBatchReasoning(ep).thinking, 'low');
-    assert.equal(withBatchReasoning({ ...ep, thinking: 'default' }).thinking, 'low');
-    assert.equal(withBatchReasoning({ ...ep, thinking: 'high' }).thinking, 'high');
-    assert.equal(withBatchReasoning({ ...ep, thinking: 'off' }).thinking, 'off');
+    assert.equal(withBatchReasoning(ep, 'escalation').thinking, 'low');
+    assert.equal(withBatchReasoning({ ...ep, thinking: 'default' }, 'escalation').thinking, 'low');
+    assert.equal(withBatchReasoning({ ...ep, thinking: 'high' }, 'escalation').thinking, 'high');
+    assert.equal(withBatchReasoning({ ...ep, thinking: 'off' }, 'escalation').thinking, 'off');
     assert.equal((ep as { thinking?: string }).thinking, undefined, '不改动传入的配置对象');
+  });
+
+  it('抽取（轻量档）：未显式设置时不覆盖，交给能力表（#86：不能再强制 low）', () => {
+    const ds = { provider: 'deepseek', modelId: 'deepseek-flash' } as const;
+    assert.equal(withBatchReasoning(ds, 'lightweight').thinking, undefined);
+    assert.equal(withBatchReasoning({ ...ds, thinking: 'default' }, 'lightweight').thinking, 'default');
+    // 落到能力表后：DeepSeek 轻量档默认 off → 显式 disabled；而不是 low（=开启思考）
+    assert.deepEqual(resolveThinking(withBatchReasoning(ds, 'lightweight'), 'lightweight').patch, { thinking: { type: 'disabled' } });
+    // 不能关闭思考的模型（gpt-oss-120b）由降级规则落到最低档 low，行为与以前一致
+    const oss = { provider: 'groq', modelId: 'openai/gpt-oss-120b' } as const;
+    assert.equal(resolveThinking(withBatchReasoning(oss, 'lightweight'), 'lightweight').applied, 'low');
+    // 用户显式选择仍被尊重
+    assert.equal(withBatchReasoning({ ...ds, thinking: 'high' }, 'lightweight').thinking, 'high');
   });
 });
 

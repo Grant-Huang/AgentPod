@@ -67,7 +67,7 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-MTG-01 | 转写预处理（切片、说话人、词典标注），不调用模型 | `server/meeting/preprocess.ts`、`server/meeting/normalize.ts`、`server/meeting/transcript.ts` | `tests/meeting-preprocess.test.ts`、`tests/meeting-formats.test.ts`、`tests/meeting-pdf-transcript.test.ts`、`tests/meeting-batch-limits.test.ts` | A |
-| F-MTG-02 | 抽取 → 归并 → 多视角渲染，引文逐字核对 | `server/meeting/pipeline.ts`、`server/meeting/extract.ts`、`server/meeting/merge.ts`、`server/meeting/render.ts` | `tests/meeting-pipeline.test.ts` | A；真实模型质量 C |
+| F-MTG-02 | 抽取 → 归并 → 多视角渲染，引文逐字核对 | `server/meeting/pipeline.ts`、`server/meeting/extract.ts`、`server/meeting/merge.ts`、`server/meeting/render.ts` | `tests/meeting-pipeline.test.ts`、`tests/meeting-extract-thinking.test.ts`、`tests/meeting-batch-limits.test.ts` | A；抽取步轻量档按能力表决定思考（DeepSeek 显式关闭），输出额度被思考耗尽时关思考重试一次（假端点复现）；真实模型质量与 DeepSeek 真实表现 C |
 | F-MTG-03 | 会议词典管理（待确认 / 已确认、冲突校验） | `server/meeting/glossary.ts`、`src/components/GlossaryPanel.tsx` | `tests/glossary-admin.test.ts` | A |
 
 ## 8. 认知体系（Memory · Soul · Taste）

@@ -6,7 +6,8 @@
  * 标为 stated（发言明确陈述）却核对失败的，降级为 inferred（推测）。
  * 这样"客户原话 vs 推测"不是靠措辞，而是靠机检。
  */
-import { invokeGatewayModel } from '../gateway.ts';
+import { invokeGatewayModel, type GatewayTurnResponse } from '../gateway.ts';
+import { resolveThinking } from '../thinking.ts';
 import { extractJsonObject } from '../judge.ts';
 import type {
   ChunkExtraction,
@@ -26,12 +27,33 @@ export const MEETING_RATE_LIMIT_WAIT_MS = 90_000;
 export const MEETING_RATE_LIMIT_RETRIES = 4;
 
 /**
- * 批处理步骤（抽取/归并/渲染）的输出额度是固定的，推理 token 也算在里面。重推理档默认 high，
- * 推理模型（如 gpt-oss-120b）会把 3500～4000 的额度先花在推理上：归并 JSON 被截断、渲染正文为空。
- * 所以这里默认用低推理；用户在设置里显式选了思考强度的，尊重用户的选择。
+ * 批处理步骤（抽取/归并/渲染）的输出额度是固定的，推理 token 也算在里面，思考一旦吃光额度，
+ * content 就是空的、JSON 解析必然失败。各步骤的思考策略按"任务性质"分工：
+ *
+ *  - 抽取（map，轻量档）是格式纪律任务：**不覆盖**，交给 `server/model-capabilities.json`——
+ *    轻量档默认 off，能关的模型显式 disabled（如 DeepSeek，其思考默认开启，必须显式关），
+ *    不能关的模型（如 gpt-oss-120b）由降级规则落到最低档。以前这里强制写成 low，
+ *    对 DeepSeek 等于"开启思考"，长片段 100% 因思考耗尽 3500 额度而失败（issue #86）。
+ *  - 归并/渲染（reduce，强模型）是理解性任务，沿用低推理，避免默认 high 把 3500～4000 的额度花在推理上。
+ *
+ * 用户在设置里显式选了思考强度的，一律尊重用户的选择。
  */
-export function withBatchReasoning(endpoint: ModelEndpointConfig): ModelEndpointConfig {
-  return !endpoint.thinking || endpoint.thinking === 'default' ? { ...endpoint, thinking: 'low' } : endpoint;
+export function withBatchReasoning(
+  endpoint: ModelEndpointConfig,
+  tier: 'lightweight' | 'escalation'
+): ModelEndpointConfig {
+  if (endpoint.thinking && endpoint.thinking !== 'default') return endpoint;
+  return tier === 'lightweight' ? endpoint : { ...endpoint, thinking: 'low' };
+}
+
+/** 两次调用的用量相加（重试时把第一次也算进去，Token 统计才如实） */
+function addUsage(a?: TokenUsage, b?: TokenUsage): TokenUsage | undefined {
+  if (!a || !b) return a ?? b;
+  return {
+    promptTokens: a.promptTokens + b.promptTokens,
+    completionTokens: a.completionTokens + b.completionTokens,
+    totalTokens: a.totalTokens + b.totalTokens,
+  };
 }
 
 /** 比较引文时忽略的字符：空白与常见中英文标点 */
@@ -174,9 +196,9 @@ export async function extractChunk(params: {
   signal?: AbortSignal;
 }): Promise<{ extraction: ChunkExtraction; usage?: TokenUsage }> {
   const { chunk, endpoint, signal } = params;
-  try {
-    const resp = await invokeGatewayModel({
-      endpoint: withBatchReasoning(endpoint),
+  const call = (ep: ModelEndpointConfig): Promise<GatewayTurnResponse> =>
+    invokeGatewayModel({
+      endpoint: ep,
       tier: 'lightweight',
       systemInstruction: EXTRACT_SYSTEM_PROMPT,
       messages: [
@@ -192,7 +214,27 @@ export async function extractChunk(params: {
       rateLimitMaxWaitMs: MEETING_RATE_LIMIT_WAIT_MS,
       rateLimitMaxRetries: MEETING_RATE_LIMIT_RETRIES,
     });
-    return { extraction: parseExtraction(resp.text || '', chunk), usage: resp.usage };
+  try {
+    const first = withBatchReasoning(endpoint, 'lightweight');
+    let resp = await call(first);
+    let usage = resp.usage;
+
+    // 兜底：输出额度被思考吃光（content 为空且 finish_reason=length）。这是"预算问题"不是"能力问题"，
+    // 同参重试一次、仅把思考关掉；模型本来就关不掉（或已经是关的）就不重试，也不升级到强模型。
+    if (!(resp.text || '').trim() && resp.finishReason === 'length') {
+      const t = resolveThinking(first, 'lightweight');
+      if (t.known && t.supported.includes('off') && t.applied !== 'off') {
+        resp = await call({ ...first, thinking: 'off' });
+        usage = addUsage(usage, resp.usage);
+      }
+      if (!(resp.text || '').trim() && resp.finishReason === 'length') {
+        return {
+          extraction: { chunkId: chunk.id, items: [], suspects: [], failed: '输出额度被耗尽（finish_reason=length），模型没有产出内容' },
+          usage,
+        };
+      }
+    }
+    return { extraction: parseExtraction(resp.text || '', chunk), usage };
   } catch (err) {
     // 用户取消要如实向上抛；限流、网络等单片失败只记录，不让整份纪要作废
     if (signal?.aborted) throw err;

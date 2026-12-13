@@ -220,7 +220,7 @@ export async function renderMinutes(params: {
 
   const callRender = (lensId: 'presales' | 'arch', text: string) =>
     invokeGatewayModel({
-      endpoint: withBatchReasoning(endpoint),
+      endpoint: withBatchReasoning(endpoint, 'escalation'),
       tier: 'escalation',
       systemInstruction: renderSystemPrompt(skill.body, skill.lenses[lensId], lensId),
       messages: [{ role: 'user', text }],
