@@ -35,6 +35,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
+import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE, WORLD_PROMPT_RE } from './world/planAnswer.ts';
 import { GapEvidenceCollector, hasConfiguredWorlds, ReferenceLedger, runRecordGap, runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './world/index.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
@@ -668,7 +669,7 @@ function selectToolsForWorkflow(
 
   // 外部系统（世界）：只有配置了世界清单才暴露；通用问答与自定义技能工作流默认带上，其余工作流按关键词触发
   if (hasConfiguredWorlds()) {
-    const mentionsWorld = /(工单|世界|外部系统|MES|MOM|设备|产线|车间|事件|停机|报警|world)/i.test(prompt);
+    const mentionsWorld = WORLD_PROMPT_RE.test(prompt);
     if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
       toolSet.add('record_gap');
@@ -1188,6 +1189,9 @@ export async function runHarnessSession(params: {
   const gapEvidence = new GapEvidenceCollector();
   // world_query 的引用记录：只在这一次分析内有效（不持久化）；引用型参数只认本次分析里真正返回过的值
   const worldRefs = new ReferenceLedger();
+  // 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次）
+  let worldToolCalled = false;
+  let planNudged = false;
 
   const tryEscalate = (
     triggerReason: 'sql_error_threshold' | 'step_budget_exceeded' | 'provider_error',
@@ -1377,6 +1381,24 @@ export async function runHarnessSession(params: {
     }
 
     if (modelResp.toolCalls.length === 0) {
+      // 世界工具在工具面上、本次分析一次都没调、回答却像"计划/否认"：这不是答案（issue #79 会话 B）。
+      // 先重提示一次让模型直接执行；仍不执行就如实标注，绝不把没执行的计划当成外部系统的数据。
+      const worldOnSurface = stepTools.includes('world_list');
+      if (
+        worldOnSurface &&
+        !worldToolCalled &&
+        WORLD_PROMPT_RE.test(prompt) &&
+        looksLikeSkippedWorldTools(modelResp.text || '')
+      ) {
+        if (!planNudged && stepCount < maxSteps + (escalated ? 3 : 0)) {
+          planNudged = true;
+          conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
+          conversation.push({ role: 'user', text: PLAN_ANSWER_NUDGE });
+          continue;
+        }
+        finalAnswerText = `${PLAN_ANSWER_NOTICE}\n\n${modelResp.text || ''}`;
+        break;
+      }
       finalAnswerText = modelResp.text || '';
       break;
     }
@@ -2143,6 +2165,7 @@ export async function runHarnessSession(params: {
                   ? `正在查询外部系统「${worldId}」：${String(call.args.operation ?? '').slice(0, 60)}`
                   : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
         });
+        worldToolCalled = true;
         const worldRes = await runWorldTool(toolName, call.args, { refs: worldRefs });
         gapEvidence.observe(toolName, call.args, worldRes);
         const worldOk = worldRes.ok === true;

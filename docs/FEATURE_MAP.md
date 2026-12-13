@@ -102,6 +102,7 @@
 | F-WLD-10 | 一致性检查 CLI（C01–C19，stdio 与 HTTP） | `server/world/conformance.ts`、`server/world/conformance-cli.ts` | `tests/world-protocol.test.ts` | A；对真实 MOM-MCP 跑过一次，见 [`docs/MOM_MCP_GAP.md`](MOM_MCP_GAP.md) |
 | F-WLD-11 | 对话里的「缺口 N」标记 | `src/App.tsx`、`src/components/GapLedgerPanel.tsx` | 无专门测试 | B |
 | F-WLD-12 | 连接失败时给出安全的原因提示（被禁端口、拒绝连接、域名解析、证书、重定向、超时；HTTP 404/405 提示「可能不是 MCP 监听端口」，用于指到工作台端口的情形），文案固定，不含地址、端口与令牌；设置页的连接测试也会带上 | `server/world/httpCaller.ts`、`server/world/connectionTest.ts` | `tests/world-http-errors.test.ts` | A；B（真实本机网络：被禁端口、拒绝连接、重定向）；域名解析与证书类原因只用模拟错误验证，真实网络 C |
+| F-WLD-13 | 弱模型对外部系统问题「只写计划不执行」：世界工具可用却一次不调、回答像计划或否认接入时，重提示一次；仍不执行则在回答前如实标注「没有执行查询」，不当作外部系统数据 | `server/world/planAnswer.ts`、`server/harness.ts` | `tests/world-plan-answer.test.ts` | A（脚本化假模型 + 变异检查）；真实 9B 模型在重提示后是否会改为调用工具 C |
 
 ## 11. 制造运营工作桌面（G-UI）
 
