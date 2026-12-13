@@ -10,6 +10,8 @@
 2. [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md)：G-UI 制造工作桌面的 5 条设计原则、推荐模式、反模式、设计态 vs 运行态隔离与三端 Token 约束。
 3. [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)：Direct / Native / Pi 三级执行、任务状态与预算限制。
 4. [`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md) & [`docs/AUTH.md`](docs/AUTH.md)：外部世界 MCP 契约与单用户登录门安全规则。
+5. [`docs/FEATURE_MAP.md`](docs/FEATURE_MAP.md)：功能 → 代码 → 测试 → 验证等级一览；改功能前先查它，改完同步更新。
+6. **部署 / 验收 Agent** 另须阅读 [`docs/DEPLOYMENT_TEST_CHECKLIST.md`](docs/DEPLOYMENT_TEST_CHECKLIST.md)（开发环境验证不了的待测项）与 [`docs/MOM_MCP_GAP.md`](docs/MOM_MCP_GAP.md)（MOM-MCP 对接缺口）。
 
 ---
 

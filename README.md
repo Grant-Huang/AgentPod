@@ -307,6 +307,9 @@ npm run start    # 生产模式运行 server.ts
     ├── WORLD_CARD_V1_1.md                 # 世界能力卡片 v1.1（描述扩展）
     ├── WORLD_CARD_V1_2.md                 # 世界能力卡片 v1.2（命名查询 query）
     ├── WORLD_GAP_LEDGER.md                # 外部世界数据缺口账本（Gap Ledger）
+    ├── FEATURE_MAP.md                     # 功能地图：功能 → 代码 → 自动测试 → 验证等级
+    ├── MOM_MCP_GAP.md                     # MOM-MCP 对接缺口记录（含基线提交与实测结果）
+    ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
@@ -353,6 +356,9 @@ npm run start    # 生产模式运行 server.ts
 - **[`docs/WORLD_ADAPTER.md`](docs/WORLD_ADAPTER.md)**：外部系统接入层设计（stdio / Streamable HTTP 传输、策略收窄与一致性检查）。
 - **[`docs/WORLD_CARD_V1_1.md`](docs/WORLD_CARD_V1_1.md)** & **[`docs/WORLD_CARD_V1_2.md`](docs/WORLD_CARD_V1_2.md)**：世界能力卡片结构、`world.describe` 与命名查询 `world.query` 规范。
 - **[`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md)**：外部数据源或接口缺失时的缺口账本设计。
+- **[`docs/FEATURE_MAP.md`](docs/FEATURE_MAP.md)**：功能地图。每个功能对应的代码、自动测试与验证等级（A 自动测试 / B 实测 / C 未验证），以及没有专门测试的模块。
+- **[`docs/MOM_MCP_GAP.md`](docs/MOM_MCP_GAP.md)**：MOM-MCP 对接缺口（时点快照，含基线提交、实测结果、双方各自的缺口）。
+- **[`docs/DEPLOYMENT_TEST_CHECKLIST.md`](docs/DEPLOYMENT_TEST_CHECKLIST.md)**：**部署 / 验收 Agent 必读**。开发环境里无法验证、需要真实模型、真实 MOM-MCP、Cloudflare 或真实浏览器的待测试项。
 
 ### 3. 执行引擎、总体演化与访问安全
 - **[`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)**：Direct-first 三级执行架构（Direct / Native / Pi）、任务持久化和写入审批设计。
