@@ -4,7 +4,8 @@
  *  2. 文档中反引号标注的仓库代码/文档路径均真实存在；
  *  3. DESIGN_ARCHITECTURE.md 所列内置工具与 src/shared/types.ts 中的 SkillToolId 一致；
  *  4. 已下线的旧组件/旧算法名（CompareConfigModal / DesktopCreateModal / pruneDesktopVersions）未回流到文档；
- *  5. 服务端声明的本地运行时持久化文件（.agentpod_*.json / .sheetflow_*.json）均已纳入 .gitignore。
+ *  5. 服务端声明的本地运行时持久化文件（.agentpod_*.json / .sheetflow_*.json）均已纳入 .gitignore；
+ *  6. 部署验收清单里每个测试项（### T-xxx-nn）都在 1.1 结果汇总表里有一行，且优先级一致。
  */
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
@@ -131,6 +132,20 @@ describe('文档与代码一致性护栏 (doc-sync)', () => {
 
     const unignored = Array.from(runtimeFiles).filter((name) => !gitignore.includes(name));
     assert.deepEqual(unignored, [], `.gitignore 缺少运行时持久化文件: ${unignored.join(', ')}`);
+  });
+
+  it('部署验收清单：每个测试项都在 1.1 汇总表里有一行，优先级一致', () => {
+    const text = fs.readFileSync(path.join(ROOT, 'docs', 'DEPLOYMENT_TEST_CHECKLIST.md'), 'utf8');
+    // 章节标题：### T-MODEL-01　标题　P1（标题与优先级之间是全角空格）
+    const headings = new Map<string, string>();
+    for (const m of text.matchAll(/^### (T-[A-Z]+-\d+)\s.*?\s(P[0-2])\s*$/gm)) headings.set(m[1], m[2]);
+    const rows = new Map<string, string>();
+    for (const m of text.matchAll(/^\| (T-[A-Z]+-\d+) \| (P[0-2]) \|/gm)) rows.set(m[1], m[2]);
+    assert.ok(headings.size >= 20, `应解析出全部测试项，实际 ${headings.size}`);
+    const missing = [...headings.keys()].filter((id) => !rows.has(id));
+    const extra = [...rows.keys()].filter((id) => !headings.has(id));
+    const wrongPriority = [...headings].filter(([id, pr]) => rows.has(id) && rows.get(id) !== pr).map(([id]) => id);
+    assert.deepEqual({ missing, extra, wrongPriority }, { missing: [], extra: [], wrongPriority: [] });
   });
 
   it('README 环境变量表里的每个变量在服务端代码中都有读取', () => {
