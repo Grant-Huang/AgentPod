@@ -75,7 +75,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 9. Direct-first 三级执行架构（`server/exec/`）
 - 所有消息先进入 **Direct**：简单问答单次模型调用直接完成（不创建任务、不启动 Agent）；工具/业务类交给 **Native Agent**（复用现有 harness）；复杂自主执行（开发、构建测试、多步骤自主研究）交给 **Pi Agent**。
 - **Pi Agent**：接入官方 Pi SDK（`@earendil-works/pi-coding-agent`，可选依赖，Node ≥ 22.19）。每任务独立临时工作目录 + 路径约束；可选 Docker 沙箱执行 bash/Python（`AGENTPOD_PI_SANDBOX=docker`）；任务产出文件自动登记为可下载产物。SDK 不可用时自动降级为 Native 并如实告知。
-- Native 步数预算耗尽时可携带交接摘要升级到 Pi；写类操作（改生产参数、取消订单、控制设备）进入 **待审批** 状态，批准前不执行。
+- Native 步数预算耗尽时可携带交接摘要升级到 Pi（用过 SQL 或外部世界工具的运行除外，由强模型继续收口）；写类操作（改生产参数、取消订单、控制设备）进入 **待审批** 状态，批准前不执行。
 - Conversation 与 Execution 状态分离，后台任务异步运行、可取消/重试/审批、断线可按序号回放，结果回流原会话；任务与路由日志落盘，重启后可恢复。详见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)。
 
 ---

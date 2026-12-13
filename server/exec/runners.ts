@@ -44,12 +44,31 @@ export function shouldUpgradeToPi(ev: StreamEvent): string | null {
   return null;
 }
 
+/**
+ * 会读写"业务数据"的工具：本次运行只要用过其中任何一个，就不能把任务交给 Pi。
+ * 原因：Pi 按设计只有文件类工具、没有 AgentPod 的业务系统工具（SQL、外部世界），
+ * 交过去只会得到"目录为空""没有接入配置"这类答非所问的结果（issue #79）。
+ * 这是确定性判断，不靠提示词。
+ */
+const BUSINESS_DATA_TOOLS: ReadonlySet<string> = new Set([
+  'run_sql',
+  'world_list',
+  'world_describe',
+  'world_observe',
+  'world_poll',
+  'world_query',
+  'record_gap',
+]);
+
 export class NativeRunner implements AgentRunner {
   readonly tier = 'native' as const;
   private readonly pi: () => AgentRunner;
+  // 会话执行函数：生产用 runHarnessSession，测试可注入假实现来断言交接决策
+  private readonly session: typeof runHarnessSession;
 
-  constructor(pi: () => AgentRunner = getPiRunner) {
+  constructor(pi: () => AgentRunner = getPiRunner, session: typeof runHarnessSession = runHarnessSession) {
     this.pi = pi;
+    this.session = session;
   }
 
   isAvailable(): boolean {
@@ -65,11 +84,15 @@ export class NativeRunner implements AgentRunner {
 
     let upgradeReason: string | null = null;
     let handoff = ctx.handoff;
+    // 本次运行是否已调用过业务数据工具（见 BUSINESS_DATA_TOOLS）
+    let usedBusinessTool = false;
 
     const emit = (ev: StreamEvent) => {
       ctx.emit(ev);
+      if (ev.type === 'tool_call' && BUSINESS_DATA_TOOLS.has(ev.tool)) usedBusinessTool = true;
       if (ev.type === 'escalation') handoff = ev.handoffSummary;
-      if (!upgradeReason && this.pi().isAvailable()) {
+      // 用过业务数据工具就不转 Pi：让强模型带着完整工具面在 harness 的补步额度（+3 步）里收口
+      if (!upgradeReason && !usedBusinessTool && this.pi().isAvailable()) {
         const why = shouldUpgradeToPi(ev);
         if (why) {
           upgradeReason = why;
@@ -79,7 +102,7 @@ export class NativeRunner implements AgentRunner {
     };
 
     try {
-      await runHarnessSession({
+      await this.session({
         workbookId: ctx.input.workbookId,
         docIds: ctx.input.docIds,
         prompt: ctx.input.prompt,

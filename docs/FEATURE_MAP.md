@@ -24,6 +24,7 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-EXEC-01 | Direct / Native / Pi 三级路由：简单问答不建任务，工具类走 Native，复杂自主执行走 Pi | `server/exec/router.ts`、`server/exec/direct.ts`、`server/exec/orchestrator.ts` | `tests/exec.test.ts`、`tests/route-context.test.ts`、`tests/pi.test.ts` | A；Pi 与真实模型部分 C |
+| F-EXEC-02a | 用过 SQL／世界工具的运行，步数用尽不转 Pi（Pi 没有业务工具），由强模型继续收口 | `server/exec/runners.ts` | `tests/exec.test.ts` | A；真实模型是否仍会因步数不足答不完需验证 → C |
 | F-EXEC-02 | 任务状态、取消、重试、审批、断线按序号回放、重启后恢复 | `server/exec/tasks.ts`、`server/exec/abort.ts` | `tests/exec.test.ts`、`tests/stop.test.ts`、`tests/harness-abort.test.ts` | A |
 | F-EXEC-03 | 风险守卫：写类操作（改参数、取消订单、控制设备）进入待审批，只读分析不误拦 | `server/exec/guard.ts` | `tests/exec-guard.test.ts` | A；「停机／停止」作名词、「统计关闭订单数」这类计数口径已放行（`tests/exec-guard.test.ts`）；其他同类写法是否误判需真实提问验证 → C |
 | F-EXEC-04 | 路径约束与沙箱：任务只能在自己的临时目录内读写 | `server/exec/confine.ts`、`server/exec/dockerSandbox.ts` | `tests/sandbox.test.ts` | A；Docker 沙箱未在本环境实跑 → C |

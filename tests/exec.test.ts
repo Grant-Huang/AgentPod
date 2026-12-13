@@ -12,7 +12,7 @@ import { assessRisk, validateAction } from '../server/exec/guard.ts';
 import { fastRoute, parseDirectProtocol } from '../server/exec/router.ts';
 import type { AgentRunner, ChatInput, RunnerContext, RunnerResult } from '../server/exec/runner.ts';
 import { TaskManager } from '../server/exec/tasks.ts';
-import { setPiRunner } from '../server/exec/runners.ts';
+import { NativeRunner, setPiRunner } from '../server/exec/runners.ts';
 import { UnavailablePiRunner } from '../server/exec/runners.ts';
 
 process.env.AGENTPOD_TASKS_FILE = ''; // 测试不读写持久化文件
@@ -357,3 +357,53 @@ describe('端到端（Direct → Complete / Native）', () => {
 
 type TaskCreated = Extract<StreamEvent, { type: 'task_created' }>;
 void TaskAbortedError;
+
+describe('NativeRunner：步数用尽时是否交给 Pi（issue #79）', () => {
+  // 一个"可用"的 Pi，只用来让 NativeRunner 认为交接是可行的
+  const availablePi = new FakeRunner('pi', async () => undefined, true);
+  const escalation = (): StreamEvent => ({
+    type: 'escalation',
+    fromProvider: 'gemini',
+    fromModel: 'a',
+    toProvider: 'gemini',
+    toModel: 'b',
+    reason: 'step_budget_exceeded',
+    errorCount: 0,
+    handoffSummary: '步数用尽',
+  });
+  const toolCall = (tool: string): StreamEvent => ({ type: 'tool_call', step: 1, tool } as StreamEvent);
+
+  /** 用注入的假会话跑一次 NativeRunner：先发 tools 里的工具调用，再发步数用尽的 escalation */
+  async function runWith(tools: string[]) {
+    let continuedAfterEscalation = false;
+    const session = (async (opts: { emit: (ev: StreamEvent) => void; signal?: AbortSignal }) => {
+      for (const t of tools) opts.emit(toolCall(t));
+      opts.emit(escalation());
+      // 与真实 harness 一致：被中止就在安全点抛出；没被中止则继续用强模型收口
+      if (opts.signal) throwIfAborted(opts.signal);
+      continuedAfterEscalation = true;
+    }) as unknown as ConstructorParameters<typeof NativeRunner>[1];
+    const runner = new NativeRunner(() => availablePi, session);
+    const ctx = { task: {} as TaskRecord, runId: 'r', input: input(), emit: () => {}, signal: new AbortController().signal } as RunnerContext;
+    const result = await runner.run(ctx);
+    return { result, continuedAfterEscalation };
+  }
+
+  it('用过世界工具：步数用尽也不交给 Pi，会话继续用强模型收口', async () => {
+    for (const tool of ['world_list', 'world_describe', 'world_query', 'world_observe']) {
+      const r = await runWith([tool]);
+      assert.equal(r.result.outcome, 'completed', tool);
+      assert.ok(r.continuedAfterEscalation, tool);
+    }
+  });
+
+  it('用过 SQL 工具：同样不交给 Pi', async () => {
+    const r = await runWith(['run_sql']);
+    assert.equal(r.result.outcome, 'completed');
+  });
+
+  it('没用过业务数据工具：步数用尽仍照旧交给 Pi（原有行为不变）', async () => {
+    const r = await runWith(['web_search']);
+    assert.equal(r.result.outcome, 'upgrade');
+  });
+});
