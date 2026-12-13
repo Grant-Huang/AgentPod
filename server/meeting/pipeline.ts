@@ -125,7 +125,7 @@ export async function runMeetingMinutes(params: {
   // —— 没有可用转写：如实告知，不让后面的模型凭空写 ——
   const { doc, note } = pickTranscriptDoc(docs);
   if (!doc) {
-    return finish('## 缺少会议转写\n\n当前会话没有载入文档。请先上传会议转写（.txt / .md / .docx / .pdf），再说"整理调研纪要"。');
+    return finish('## 缺少会议转写\n\n当前会话没有载入文档。请先上传会议转写（.txt / .md / .docx / .pdf / .json），再说"整理调研纪要"。');
   }
 
   // 1) 预处理（纯脚本，0 模型调用）
