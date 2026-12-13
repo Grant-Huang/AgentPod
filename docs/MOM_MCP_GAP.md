@@ -1,6 +1,6 @@
 # MOM-MCP 对接缺口记录（Gap）
 
-> **时点快照，不是长期事实。** 基线：MOM-MCP 仓库 `master` 提交 `4876663`（2026-12-13）。
+> **时点快照，不是长期事实。** 基线：MOM-MCP 仓库 `master` 提交 `4876663`（2026-12-13）；G1 在 `df1e164`（同日）复核过。
 > MOM-MCP 仍在设计和开发中，依赖本文结论之前请先重新核对最新提交。
 > 本文只记录 AgentPod 与 MOM-MCP 对接上「已经确认的差距」。真实环境里还没验证的部分在
 > [`docs/DEPLOYMENT_TEST_CHECKLIST.md`](DEPLOYMENT_TEST_CHECKLIST.md)，不重复。
@@ -12,6 +12,7 @@
 | `source.label` 改成给人看的名称（`OpenMES` / `Odoo` / `Carbon`），不再是系统标识 | MOM-MCP #287 | 设置页能直接显示可读来源名 |
 | 快照里可带 `source_instance`、`source_version`（各限 128 字符），卡片据此填 `source.instance` / `source.version` | #287 | 来源版本变化检测有了数据来源，**前提是部署方给快照填了这两个字段** |
 | 新增联合启动脚本：一条命令同时拉起工作台与带令牌的 MCP 监听；`/MCP` 与 `/mcp` 都可用，无令牌或令牌错返回 401 | #288 | 部署方式明确，AgentPod 只需要填地址和令牌 |
+| `/MCP` 默认发布 World Protocol 工具（`world.describe` / `observe` / `subscribe` / `query`），不再需要显式旗标 | MOM-MCP#289 | 默认部署即可被 AgentPod 使用，缺口 G1 关闭 |
 | 设计文档把分工写成与我们商定的一致：来源绑定、快照刷新与过期撤权、令牌签发、服务运行都归 MOM-MCP 部署方；AgentPod 不启动、不回收服务，不维护来源，来源不可用时不替代 | 其设计文档 | 与 AgentPod 的「不回退」「只收窄不拓宽」一致 |
 
 ## 2. 本次实测结果（AgentPod 真实代码对 MOM-MCP 真实二进制）
@@ -21,7 +22,7 @@
 | 场景 | 结果 |
 | :-- | :-- |
 | stdio，带 `--world-card-v1-2` | 11 项通过，0 失败，2 项提醒（C02、C11：没有 `object_types`），2 项跳过（C12 无 `not_connected` 操作；C18 无零必填参数的启用操作） |
-| stdio，**不带** `--world-card-v1-2`（默认形态） | **C01 失败，0 项通过**（"MCP 协议错误"） |
+| stdio，**不带** `--world-card-v1-2`（基线 `4876663` 时的默认形态） | **C01 失败，0 项通过**（"MCP 协议错误"）。**此行已过时**：MOM-MCP#289 之后默认就带 World Protocol，见 G1 |
 | HTTP `/mcp`，带令牌 | 与 stdio 带参数一致：11 / 0 / 2 / 2 |
 | HTTP `/MCP`（大写） | 同上 |
 | HTTP 不带令牌 / 令牌错 | 均为"MCP 服务拒绝了访问凭据"，不泄露细节 |
@@ -36,7 +37,7 @@
 
 | ID | 缺口 | 影响 | 建议 |
 | :-- | :-- | :-- | :-- |
-| G1 | `--world-card-v1-2` 是显式开启的试用选项；README 的快速启动与联合启动脚本的默认形态都没有它 | 按默认方式部署，AgentPod 在 C01 就连不上 | 请 MOM-MCP 把它设为默认或在文档里标成「给 AgentPod 用必须带」；在此之前部署文档要写明 |
+| G1 | ~~`--world-card-v1-2` 是显式开启的试用选项，默认形态没有它~~ **已解决**：MOM-MCP#289（`default-world-card-v12`）起 `/MCP` 默认发布 World Protocol | 原先按默认方式部署，AgentPod 在 C01 就连不上 | 已用 MOM-MCP `master` `df1e164` 的真实二进制、**不带该旗标**启动复核：一致性检查通过，经 AgentPod 工具面 `world_query` 两步查询走通（`tests/world-http-real.test.ts`）。旗标本身是否还保留，不影响 AgentPod |
 | G2 | `source.version` 为 `unknown`、`source.instance` 缺失，除非快照里填了对应字段；启动脚本没有对应参数 | AgentPod 无法显示"哪个工厂的哪个实例、什么版本"，也检测不到来源升级 | 确认真实快照的生成流程会填这两项；演示数据不能代表真实情况 |
 | G3 | `identifiers` 为空，且是有意的：跨系统编号规则还没会签 | 无法在 OpenMES 与 Odoo 之间用统一编号对账 | 等对方会签；AgentPod 不应在客户端猜测编号规则 |
 | G4 | 只有 2 个原型成熟度的工单操作，没有 `object_types`，没有设备、库存、质量 | 能力卡片展示和缺口分析的可用面很窄 | 排期时按 AgentPod 缺口账本里出现最多的问题排优先级，不凭空选对象 |

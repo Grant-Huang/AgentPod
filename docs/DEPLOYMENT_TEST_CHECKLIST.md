@@ -97,7 +97,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
      ```bash
      python3 -c 'import secrets;print(secrets.token_hex(32))' > /path/to/mom-token && chmod 600 /path/to/mom-token
      ```
-  2. 用 MOM-MCP 的联合启动脚本启动，**必须带 `--world-card-v1-2`**，`--mcp-port` **不要用 4190 等 Fetch 被禁端口**（用默认 4181）。
+  2. 用 MOM-MCP 的联合启动脚本启动（MOM-MCP#289 起默认就发布 World Protocol，不必再带 `--world-card-v1-2`；如果你用的是更早的版本，需要带上），`--mcp-port` **不要用 4190 等 Fetch 被禁端口**（用默认 4181）。
   3. 在 AgentPod 根目录的 `.agentpod_worlds.json` 写入（令牌只通过环境变量）：
      ```json
      {"worlds":[{"id":"mom_mes","label":"MOM-MCP 工单快照","type":"mcp-world","url":"https://<实际域名>/mcp","tokenEnv":"MOM_MCP_TOKEN"}]}
@@ -109,7 +109,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
      ```
 - **预期**：设置页显示来源名（如 OpenMES）与操作列表；一致性检查退出码 0，已知会有 2 项提醒（C02、C11）和 2 项跳过（C12、C18）。
 - **对照**：同样检查再用 `/MCP`（大写）跑一次，结果应一致；不带令牌、带错令牌应被拒绝，且 AgentPod 不显示令牌或地址。
-- **反例（确认问题仍在，不是新缺陷）**：不带 `--world-card-v1-2` 启动，一致性检查应在 C01 失败。
+- **旧版本提示**：如果部署的是 MOM-MCP#289 之前的版本，不带 `--world-card-v1-2` 启动时一致性检查会在 C01 失败，这是已知的旧行为，不是新缺陷。
 
 ### T-MOM-02　真实快照：来源版本与实例　P1
 

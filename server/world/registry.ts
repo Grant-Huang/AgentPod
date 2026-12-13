@@ -14,7 +14,7 @@
  *     快照类结果必须带 as_of。以上都在发出请求之前或拿到结果之后立刻检查，被拒绝的调用不碰后端。
  */
 import type { WorldBackend } from './backend.ts';
-import { toWorldError, WorldError } from './errors.ts';
+import { publicFailureReason, toWorldError, WorldError } from './errors.ts';
 import {
   ACCESS_RANK,
   type AccessMode,
@@ -61,7 +61,7 @@ export interface WorldOverview {
   worldId: string;
   label: string;
   status: 'ok' | 'unavailable' | 'conflict';
-  /** 仅业务域冲突时有：给运维看的说明 */
+  /** 不可用或业务域冲突时有：给运维看的说明（固定短语，不含连接信息；不给模型，world_list 不带它） */
   reason?: string;
   caps?: WorldCapabilities;
   operations: Array<CardOperation & { disabledByPolicy: boolean }>;
@@ -191,7 +191,10 @@ export class WorldRegistry {
           worldId: w.worldId,
           label: w.label,
           status: conflict ? 'conflict' : 'unavailable',
-          ...(conflict ? { reason: `业务域「${conflict.domain}」被多个世界声明（${conflict.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先下线多余的世界` } : {}),
+          // 冲突有专门的说明；其余不可用只给固定短语（publicFailureReason 的白名单），让联调时不必靠猜
+          reason: conflict
+            ? `业务域「${conflict.domain}」被多个世界声明（${conflict.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先下线多余的世界`
+            : publicFailureReason(r),
           operations: [],
         });
         continue;

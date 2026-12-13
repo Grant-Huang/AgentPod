@@ -10,9 +10,10 @@
  * 目的：用真实服务验证我们的 HTTP 传输（握手、请求头、令牌、两条路径、工具调用与结果解析），
  * 而不是只对着自己写的假服务。
  *
- * 注意：这个端点目前只开放两个具体工具（find_work_order / read_work_order_delay），
- * **还没有 world.describe / observe / subscribe**，所以一致性检查在 C01 失败是当前的预期结果。
- * 等 MOM-MCP 在 /MCP 上补齐 World Protocol 后，把最后一条测试改为期望通过。
+ * 端点现在同时开放两个业务工具（find_work_order / read_work_order_delay）和 World Protocol 工具
+ * （world.describe / observe / subscribe / query）。MOM-MCP 合入 default-world-card-v12（MOM-MCP#289）后，
+ * 默认启动就带 World Protocol，所以一致性检查应当通过；最后两条测试验证这一点，并经 AgentPod 自己的
+ * 工具面（runWorldTool）走完 world_query 两步查询。
  */
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
@@ -21,9 +22,11 @@ import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { describe, it } from 'node:test';
+import { resetWorldRegistryForTests } from '../server/world/config.ts';
 import { runConformance } from '../server/world/conformance.ts';
 import { WorldError } from '../server/world/errors.ts';
 import { McpHttpCaller } from '../server/world/httpCaller.ts';
+import { getWorldRegistry, ReferenceLedger, runWorldTool } from '../server/world/index.ts';
 
 const BIN = process.env.MOM_MCP_HTTP_BIN;
 const SNAPSHOT = process.env.MOM_MCP_HTTP_SNAPSHOT;
@@ -65,7 +68,11 @@ describe('真实 MOM-MCP /MCP 端点', { skip: BIN && SNAPSHOT ? false : '未设
     try {
       for (const p of ['/MCP', '/mcp']) {
         const caller = await McpHttpCaller.connect(ep.url(p), { token: ep.token });
-        assert.deepEqual((await caller.listTools!()).sort(), ['find_work_order', 'read_work_order_delay']);
+        // 包含式：业务工具和协议工具都在。端点以后增减别的工具，不应让这条测试失败
+        const tools = await caller.listTools!();
+        for (const t of ['find_work_order', 'read_work_order_delay', 'world.describe', 'world.observe', 'world.subscribe', 'world.query']) {
+          assert.ok(tools.includes(t), `缺少工具 ${t}；实际：${tools.join('、')}`);
+        }
         const found: any = await caller.callTool('find_work_order', { order_number: 'WO-123' });
         assert.equal(typeof found.reference, 'string');
         const delay: any = await caller.callTool('read_work_order_delay', { reference: found.reference });
@@ -107,16 +114,68 @@ describe('真实 MOM-MCP /MCP 端点', { skip: BIN && SNAPSHOT ? false : '未设
     }
   });
 
-  it('尚未提供 World Protocol：调用 world.describe 失败，一致性检查在 C01 失败（当前预期）', async () => {
+  it('World Protocol 已提供：world.describe 成功，一致性检查通过（含 v1.2 的 query 项）', async () => {
     const ep = await startEndpoint();
     try {
       const caller = await McpHttpCaller.connect(ep.url(), { token: ep.token });
-      await assert.rejects(caller.callTool('world.describe', {}), (e: WorldError) => e.code === 'WORLD_UNAVAILABLE');
+      await caller.callTool('world.describe', {}); // 不再失败
       const report = await runConformance(caller);
-      assert.equal(report.ok, false);
-      assert.equal(report.checks.find((c) => c.id === 'C01')?.status, 'fail');
+      assert.equal(report.ok, true, JSON.stringify(report.checks.filter((c) => c.status === 'fail')));
+      assert.equal(report.checks.find((c) => c.id === 'C01')?.status, 'pass');
+      assert.equal(report.checks.filter((c) => c.status === 'fail').length, 0);
       await caller.close();
     } finally {
+      await ep.stop();
+    }
+  });
+
+  it('经 AgentPod 工具面：world_query 两步查询走通，编造的引用在本地被拦下（不出网）', async () => {
+    const ep = await startEndpoint();
+    const origCwd = process.cwd();
+    const dir = mkdtempSync(path.join(tmpdir(), 'momreal-'));
+    process.chdir(dir);
+    process.env.AGENTPOD_TEST_MOM_REAL_TOKEN = ep.token;
+    try {
+      writeFileSync(
+        path.join(dir, '.agentpod_worlds.json'),
+        JSON.stringify({ worlds: [{ id: 'mom', label: 'MOM', type: 'mcp-world', url: ep.url(), tokenEnv: 'AGENTPOD_TEST_MOM_REAL_TOKEN' }] }),
+      );
+      const d: any = await runWorldTool('world_describe', { world_id: 'mom' });
+      assert.equal(d.ok, true, JSON.stringify(d));
+      const ops: string[] = d.operations.map((o: any) => o.id);
+      assert.ok(ops.includes('mes.work_order.find') && ops.includes('mes.work_order.read_delay'), ops.join('、'));
+
+      const refs = new ReferenceLedger();
+      const found: any = await runWorldTool(
+        'world_query',
+        { world_id: 'mom', operation: 'mes.work_order.find', arguments_json: JSON.stringify({ order_number: 'WO-123' }) },
+        { refs },
+      );
+      assert.equal(found.ok, true, JSON.stringify(found));
+      assert.equal(typeof found.data.reference, 'string');
+      const delay: any = await runWorldTool(
+        'world_query',
+        { world_id: 'mom', operation: 'mes.work_order.read_delay', arguments_json: JSON.stringify({ reference: found.data.reference }) },
+        { refs },
+      );
+      assert.equal(delay.ok, true, JSON.stringify(delay));
+      assert.equal(delay.data.evidence.late_seconds, 1800);
+      assert.equal(delay.data.evidence.root_cause, 'not_established'); // 停工只是线索，不等于根因
+      assert.equal(delay.freshness, 'snapshot'); // 快照不是实时，必须如实告知
+
+      // 编造的引用（没经过 find）：AgentPod 在本地就拒绝，不会发给对方
+      const forged: any = await runWorldTool(
+        'world_query',
+        { world_id: 'mom', operation: 'mes.work_order.read_delay', arguments_json: JSON.stringify({ reference: 'ORDER-999' }) },
+        { refs },
+      );
+      assert.deepEqual([forged.ok, forged.code], [false, 'INVALID_ARGUMENT']);
+    } finally {
+      delete process.env.AGENTPOD_TEST_MOM_REAL_TOKEN;
+      await getWorldRegistry().close().catch(() => {});
+      resetWorldRegistryForTests();
+      process.chdir(origCwd);
+      rmSync(dir, { recursive: true, force: true });
       await ep.stop();
     }
   });
