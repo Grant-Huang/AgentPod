@@ -1,0 +1,450 @@
+/**
+ * 桌面设计规格（Spec）：服务端"是否可生成"的确定性判定、规格规整、规格对话与生成门禁。
+ *
+ * 要守住的底线（AGENTS.md：安全边界不外包给 Prompt）：
+ *  - 能不能生成由 evaluateSpecReadiness 判定，不由模型说了算；
+ *  - 客户端回传的规格不可信，每次都重新规整；说"就绪"不算数；
+ *  - 规格没落实时，生成入口不调用模型。
+ */
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { after, before, describe, it } from 'node:test';
+import express from 'express';
+import {
+  SPEC_LIMITS,
+  emptySpec,
+  evaluateSpecReadiness,
+  specToPlan,
+  type DesktopDesignSpec,
+} from '../src/shared/desktopSpec.ts';
+import { desktopRouter } from '../server/desktopRoutes.ts';
+import {
+  SpecNotReadyError,
+  assertSpecReady,
+  designDesktopWithLLM,
+  normalizeSpec,
+  runDesignTurn,
+} from '../server/desktopDesigner.ts';
+import { DesktopStore } from '../server/desktops.ts';
+import type { WorldBackend } from '../server/world/backend.ts';
+import { WorldRegistry } from '../server/world/registry.ts';
+
+const WORLDS = [
+  {
+    worldId: 'mes',
+    operations: [
+      { id: 'wo_list', label: '工单列表' },
+      { id: 'wo_detail', label: '查工单详情' },
+    ],
+  },
+  { worldId: 'down', unavailable: true, operations: [{ id: 'x', label: '不可用世界的操作' }] },
+];
+
+const spec = (over: Partial<DesktopDesignSpec> = {}): DesktopDesignSpec => ({
+  ...emptySpec(),
+  goal: '班组长看 L1 线工单进度',
+  sections: ['KPI', '工单表'],
+  metrics: ['完工率'],
+  bindings: [{ worldId: 'mes', operationId: 'wo_list', label: '工单列表', reason: '列工单' }],
+  ...over,
+});
+
+describe('evaluateSpecReadiness：是否可生成（确定性判定）', () => {
+  it('空规格：不可生成，并逐条写明还差什么', () => {
+    const r = evaluateSpecReadiness(emptySpec());
+    assert.equal(r.state, 'blocked');
+    assert.ok(r.blockers.some((b) => /目标与使用场景/.test(b)));
+    assert.ok(r.blockers.some((b) => /页面区块或要看的指标/.test(b)));
+  });
+
+  it('目标、区块、指标、绑定齐全：可生成，没有缺口', () => {
+    assert.deepEqual(evaluateSpecReadiness(spec()), { state: 'ready', blockers: [], dataGaps: [] });
+  });
+
+  it('指标没有任何数据来源、也没承认缺口：阻止（否则指标会变成凭空编造的数字）', () => {
+    const r = evaluateSpecReadiness(spec({ bindings: [] }));
+    assert.equal(r.state, 'blocked');
+    assert.ok(r.blockers.some((b) => /指标还没有数据来源/.test(b)));
+  });
+
+  it('数据缺口不阻止生成：带着缺口生成，并把缺口原样带出', () => {
+    const r = evaluateSpecReadiness(spec({ bindings: [], dataGaps: ['设备停机原因'] }));
+    assert.equal(r.state, 'ready_with_gaps');
+    assert.deepEqual(r.dataGaps, ['设备停机原因']);
+    assert.deepEqual(r.blockers, []);
+  });
+
+  it('关键问题（decisive）阻止生成，非关键问题不阻止', () => {
+    const q = (decisive: boolean) => ({ id: 'q1', text: '看哪条产线？', options: [], decisive });
+    const blocked = evaluateSpecReadiness(spec({ questions: [q(true)] }));
+    assert.equal(blocked.state, 'blocked');
+    assert.deepEqual(blocked.blockers, ['待回答：看哪条产线？']);
+    assert.equal(evaluateSpecReadiness(spec({ questions: [q(false)] })).state, 'ready');
+  });
+
+  it('信息缺口与数据缺口同时存在：以信息缺口为准，仍是 blocked', () => {
+    const r = evaluateSpecReadiness(spec({ goal: '', dataGaps: ['x'] }));
+    assert.equal(r.state, 'blocked');
+    assert.deepEqual(r.dataGaps, ['x']);
+  });
+});
+
+describe('specToPlan：规格沿用既有的设计思路格式', () => {
+  it('字段一一对应；非关键问题记为"未确认，按常规处理"的假设，不静默丢失', () => {
+    const plan = specToPlan(
+      spec({
+        dataGaps: ['停机原因'],
+        assumptions: ['按 8 小时班次'],
+        questions: [{ id: 'q1', text: '要不要看夜班？', options: [], decisive: false }],
+      }),
+    );
+    assert.equal(plan.understanding, '班组长看 L1 线工单进度');
+    assert.deepEqual(plan.gaps, ['停机原因']);
+    assert.deepEqual(plan.assumptions, ['按 8 小时班次', '未确认：要不要看夜班？（按常规做法处理）']);
+  });
+
+  it('假设总数不超过上限', () => {
+    const plan = specToPlan(spec({ assumptions: Array.from({ length: 8 }, (_, i) => `a${i}`), questions: [{ id: 'q1', text: 't', options: [], decisive: false }] }));
+    assert.equal(plan.assumptions.length, SPEC_LIMITS.items);
+  });
+});
+
+describe('normalizeSpec：客户端/模型给的规格不可信，服务端重新规整', () => {
+  it('非对象 → 空规格', () => {
+    assert.deepEqual(normalizeSpec(null, WORLDS), emptySpec());
+    assert.deepEqual(normalizeSpec('x', WORLDS), emptySpec());
+  });
+
+  it('编造/不可用世界的绑定被丢弃，并转成数据缺口如实告诉用户，不静默消失', () => {
+    const s = normalizeSpec(
+      {
+        goal: 'g',
+        bindings: [
+          { worldId: 'mes', operationId: 'wo_list', reason: '真实' },
+          { worldId: 'mes', operationId: 'ghost', reason: '设备停机原因' },
+          { worldId: 'down', operationId: 'x', reason: '世界不可用' },
+          { worldId: 'mes', operationId: 'wo_list', reason: '重复' },
+        ],
+      },
+      WORLDS,
+    );
+    assert.deepEqual(s.bindings.map((b) => `${b.worldId}.${b.operationId}`), ['mes.wo_list']);
+    assert.equal(s.bindings[0].label, '工单列表', '名称取自卡片，不信模型自带的');
+    assert.deepEqual(s.dataGaps, ['「设备停机原因」所需的数据在已连接世界里不存在', '「世界不可用」所需的数据在已连接世界里不存在']);
+  });
+
+  it('问题最多 3 个、关键问题优先；id 按最终位置重新生成，忽略客户端自带的 id', () => {
+    const s = normalizeSpec(
+      {
+        goal: 'g',
+        questions: [
+          { id: 'evil', text: '非关键 1', decisive: false },
+          { id: 'q9', text: '关键 1', decisive: true },
+          { text: '非关键 2', decisive: false },
+          { text: '关键 2', decisive: true },
+          { text: '被截断', decisive: true },
+          { text: '', decisive: true },
+        ],
+      },
+      WORLDS,
+    );
+    assert.deepEqual(s.questions.map((q) => q.text), ['关键 1', '关键 2', '被截断']);
+    assert.deepEqual(s.questions.map((q) => q.id), ['q1', 'q2', 'q3']);
+  });
+
+  it('decisive 只有严格等于 true 才算（字符串 "true" 不算，避免被构造出阻塞或放行）', () => {
+    const s = normalizeSpec({ goal: 'g', questions: [{ text: 'a', decisive: 'true' }, { text: 'b', decisive: 1 }] }, WORLDS);
+    assert.deepEqual(s.questions.map((q) => q.decisive), [false, false]);
+  });
+
+  it('候选最多 4 个，空标签丢弃，方案说明可选；超长文本被截断', () => {
+    const long = 'x'.repeat(500);
+    const s = normalizeSpec(
+      {
+        goal: long,
+        questions: [{ text: 'q', options: [{ label: 'A', detail: '优：快；数据具备' }, { label: '' }, { label: 'B' }, { label: 'C' }, { label: 'D' }, { label: 'E' }] }],
+      },
+      WORLDS,
+    );
+    assert.equal(s.goal.length, SPEC_LIMITS.chars);
+    assert.deepEqual(s.questions[0].options, [{ label: 'A', detail: '优：快；数据具备' }, { label: 'B' }, { label: 'C' }, { label: 'D' }]);
+  });
+});
+
+// ───────────────────────────── 假世界与假模型 ─────────────────────────────
+
+const makeRegistry = () => {
+  const reg = new WorldRegistry();
+  const backend: WorldBackend = {
+    async capabilities() {
+      return {
+        accessMode: 'read_only',
+        objectTypes: ['work_order'],
+        eventKinds: [],
+        snapshotConsistency: 'consistent',
+        actions: [],
+        card: {
+          cardVersion: '1.2',
+          cardRevision: 'rev1',
+          domain: { id: 'mes', label: '制造执行' },
+          source: { system: 'openmes', label: '仿真 MES', instance: 'line-01', version: '1.0', mappingVersion: '1.0' },
+          identifiers: [],
+          operations: [
+            { id: 'wo_list', label: '工单列表', capability: 'production', kind: 'observe', objectType: 'work_order', mode: 'list', status: 'enabled', maturity: 'verified' },
+          ],
+        },
+      };
+    },
+    async observe() {
+      return { asOf: '2026-12-11T10:00:00Z', consistency: 'consistent', cursor: 'c1', objects: [] };
+    },
+    async close() {},
+  };
+  reg.register({ worldId: 'mes', label: '仿真 MES', backend });
+  return reg;
+};
+
+const pageJson = () =>
+  JSON.stringify({
+    name: '看板',
+    description: 'd',
+    category: 'oee',
+    summary: 's',
+    manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+    html: '<!DOCTYPE html><html><body>x</body></html>',
+  });
+const ENDPOINT = { provider: 'gemini' as const, modelId: 'gemini-2.5-flash' };
+
+describe('runDesignTurn：规格阶段的一轮对话', () => {
+  it('更新规格、给出回复，并由服务端判定 readiness；规格内容变化时修订号 +1', async () => {
+    const reg = makeRegistry();
+    let seenThinking: string | undefined;
+    let allowedTools: boolean | undefined;
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: '做个 L1 线工单看板' }],
+      specRevision: 3,
+      endpoint: ENDPOINT,
+      reg,
+      invokeModel: async (req) => {
+        seenThinking = req.endpoint.thinking;
+        allowedTools = req.allowTools;
+        return {
+          text: JSON.stringify({
+            reply: '我理解是看 L1 线工单进度，还有一个问题。',
+            spec: {
+              goal: '班组长看 L1 线工单进度',
+              sections: ['KPI', '工单表'],
+              metrics: ['完工率'],
+              bindings: [{ worldId: 'mes', operationId: 'wo_list', reason: '列工单' }, { worldId: 'mes', operationId: 'ghost', reason: '停机原因' }],
+              questions: [{ text: '按班次还是按天？', decisive: true, options: [{ label: '按班次' }, { label: '按天' }] }],
+            },
+          }),
+          toolCalls: [],
+          usage: { promptTokens: 5, completionTokens: 6, totalTokens: 11 },
+        };
+      },
+    });
+    assert.equal(seenThinking, 'low', '规格对话是短调用，默认低推理');
+    assert.equal(allowedTools, false, '规格对话不给模型任何工具');
+    assert.equal(r.reply, '我理解是看 L1 线工单进度，还有一个问题。');
+    assert.equal(r.specRevision, 4);
+    assert.equal(r.readiness.state, 'blocked', '有关键问题没答');
+    assert.deepEqual(r.readiness.blockers, ['待回答：按班次还是按天？']);
+    assert.deepEqual(r.spec.bindings.map((b) => b.operationId), ['wo_list'], '编造的绑定被服务端丢弃');
+    assert.ok(r.spec.dataGaps.some((g) => /停机原因/.test(g)), '丢弃的绑定转成数据缺口');
+    assert.equal(r.usage?.totalTokens, 11);
+  });
+
+  it('规格没变化：修订号不动（"可生成"卡片不会无故过期）；回传的旧规格同样被重新规整', async () => {
+    const reg = makeRegistry();
+    const prev = spec();
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: '就这样' }],
+      spec: { ...prev, bindings: [...prev.bindings, { worldId: 'mes', operationId: 'ghost', reason: 'r' }] },
+      specRevision: 5,
+      endpoint: ENDPOINT,
+      reg,
+      invokeModel: async () => ({ text: JSON.stringify({ reply: '好', spec: { ...prev, bindings: [{ worldId: 'mes', operationId: 'wo_list', reason: '列工单' }], dataGaps: ['「r」所需的数据在已连接世界里不存在'] } }), toolCalls: [] }),
+    });
+    assert.equal(r.specRevision, 5);
+    assert.equal(r.readiness.state, 'ready_with_gaps');
+  });
+
+  it('模型返回垃圾：规格保持不变、如实告知，不编造进展，修订号不动', async () => {
+    const reg = makeRegistry();
+    const prev = spec();
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: 'x' }],
+      spec: prev,
+      specRevision: 2,
+      endpoint: ENDPOINT,
+      reg,
+      invokeModel: async () => ({ text: '这不是 JSON', toolCalls: [] }),
+    });
+    assert.match(r.reply, /没能整理出可用的规格/);
+    assert.deepEqual(r.spec.goal, prev.goal);
+    assert.equal(r.specRevision, 2);
+  });
+
+  it('对话必须以用户发言结尾，且不会调用模型', async () => {
+    const reg = makeRegistry();
+    let called = 0;
+    await assert.rejects(
+      runDesignTurn({
+        messages: [{ role: 'assistant', text: '你好' }],
+        endpoint: ENDPOINT,
+        reg,
+        invokeModel: async () => {
+          called++;
+          return { text: '{}', toolCalls: [] };
+        },
+      }),
+      /以用户的一条发言结尾/,
+    );
+    assert.equal(called, 0);
+  });
+
+  it('对话再长也只带最近 12 条、单条截断；背景资料放在最前', async () => {
+    const reg = makeRegistry();
+    let sent: Array<{ role: string; text: string }> = [];
+    const many = Array.from({ length: 30 }, (_, i) => ({ role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant', text: `m${i}${'y'.repeat(6000)}` }));
+    many.push({ role: 'user', text: '最后一句' });
+    await runDesignTurn({
+      messages: many,
+      endpoint: ENDPOINT,
+      reg,
+      invokeModel: async (req) => {
+        sent = req.messages as typeof sent;
+        return { text: JSON.stringify({ reply: 'ok', spec: {} }), toolCalls: [] };
+      },
+    });
+    assert.equal(sent.length, 2 + 12);
+    assert.match(sent[0].text, /可用 World 能力卡片/);
+    assert.equal(sent[sent.length - 1].text, '最后一句');
+    assert.ok(sent.slice(2).every((m) => m.text.length <= 4000));
+  });
+});
+
+describe('生成门禁：规格没落实，生成入口不调用模型', () => {
+  it('未就绪的规格 → SpecNotReadyError（携带阻止原因），模型一次都没被调用', async () => {
+    const reg = makeRegistry();
+    let called = 0;
+    await assert.rejects(
+      designDesktopWithLLM({
+        prompt: 'x',
+        endpoint: ENDPOINT,
+        reg,
+        spec: { ...spec(), goal: '' },
+        invokeModel: async () => {
+          called++;
+          return { text: pageJson(), toolCalls: [] };
+        },
+      }),
+      (e: unknown) => e instanceof SpecNotReadyError && e.readiness.blockers.some((b) => /目标与使用场景/.test(b)),
+    );
+    assert.equal(called, 0);
+  });
+
+  it('客户端伪造的绑定不算数：编造的绑定被丢弃并转成数据缺口，而不是被当成真实数据来源', async () => {
+    const reg = makeRegistry();
+    const r = await assertSpecReady(
+      { ...spec(), bindings: [{ worldId: 'mes', operationId: 'ghost', label: '假的', reason: 'r' }], dataGaps: [] },
+      reg,
+    );
+    assert.equal(r.state, 'ready_with_gaps', '指标有了"承认缺口"的出路，但缺口如实带出');
+    assert.ok(r.dataGaps.some((g) => /不存在/.test(g)));
+  });
+
+  it('就绪的规格：只调用一次模型（不再自动出思路），规格就是设计思路，先于页面推给界面', async () => {
+    const reg = makeRegistry();
+    const calls: string[] = [];
+    let planSeen: unknown;
+    const designed = await designDesktopWithLLM({
+      prompt: '做工单看板',
+      endpoint: ENDPOINT,
+      reg,
+      spec: spec({ dataGaps: ['设备停机原因'] }),
+      onPlan: (p) => {
+        planSeen = p;
+        calls.push('plan_event');
+      },
+      invokeModel: async (req) => {
+        calls.push('model');
+        const text = req.messages.map((m) => m.text).join('\n');
+        assert.match(text, /已确定的设计思路/);
+        assert.match(text, /班组长看 L1 线工单进度/);
+        assert.match(text, /暂无数据来源/, '数据缺口要求页面如实标注未接入');
+        assert.match(text, /设备停机原因/);
+        return { text: pageJson(), toolCalls: [] };
+      },
+    });
+    assert.deepEqual(calls, ['plan_event', 'model']);
+    assert.deepEqual(designed.plan, planSeen);
+    assert.equal(designed.plan?.gaps[0], '设备停机原因');
+  });
+
+  it('不带规格：仍走原来的自动先出思路路径（后续 PR 的对话流程会取代它）', async () => {
+    const reg = makeRegistry();
+    let calls = 0;
+    await designDesktopWithLLM({
+      prompt: 'x',
+      endpoint: ENDPOINT,
+      reg,
+      invokeModel: async (req) => {
+        calls++;
+        return (req.systemInstruction ?? '').includes('先不要写任何代码')
+          ? { text: JSON.stringify({ understanding: '理解' }), toolCalls: [] }
+          : { text: pageJson(), toolCalls: [] };
+      },
+    });
+    assert.equal(calls, 2);
+  });
+});
+
+describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () => {
+  let server: import('node:http').Server;
+  let baseUrl = '';
+  before(async () => {
+    const app = express();
+    app.use('/api/desktops', desktopRouter({ store: new DesktopStore(null), registry: makeRegistry() }));
+    server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(async () => {
+    await new Promise((r) => server.close(r));
+  });
+  const post = (p: string, body: unknown, headers: Record<string, string> = {}) =>
+    fetch(baseUrl + p, { method: 'POST', headers: { 'Content-Type': 'application/json', ...headers }, body: JSON.stringify(body) }).then(async (r) => ({
+      status: r.status,
+      type: r.headers.get('content-type') ?? '',
+      body: (await r.json()) as any,
+    }));
+
+  it('/design-preview：规格未就绪 → 409 SPEC_NOT_READY，带 readiness；即使要求流式也在开流之前拒绝', async () => {
+    const variants: Array<Record<string, string>> = [{}, { Accept: 'text/event-stream' }];
+    for (const headers of variants) {
+      const r = await post('/api/desktops/design-preview', { prompt: 'x', spec: { ...spec(), questions: [{ text: '看哪条线？', decisive: true }] } }, headers);
+      assert.equal(r.status, 409);
+      assert.match(r.type, /application\/json/, '没有进入 SSE');
+      assert.equal(r.body.code, 'SPEC_NOT_READY');
+      assert.equal(r.body.readiness.state, 'blocked');
+      assert.deepEqual(r.body.readiness.blockers, ['待回答：看哪条线？']);
+    }
+  });
+
+  it('/design-preview：带规格时需求说明可缺省（以规格目标代替）；规格不带目标则仍要求需求说明', async () => {
+    const r = await post('/api/desktops/design-preview', { spec: { ...spec(), questions: [{ text: '关键', decisive: true }] } });
+    assert.equal(r.status, 409, '用规格目标作为需求说明，走到规格门禁而不是 400');
+    const r2 = await post('/api/desktops/design-preview', { spec: {} });
+    assert.equal(r2.status, 400);
+  });
+
+  it('/design-turn：缺 messages → 400；最后一条不是用户发言 → 400', async () => {
+    assert.equal((await post('/api/desktops/design-turn', {})).status, 400);
+    const r = await post('/api/desktops/design-turn', { messages: [{ role: 'assistant', text: '你好' }] });
+    assert.equal(r.status, 400);
+    assert.match(r.body.error, /以用户的一条发言结尾/);
+  });
+});

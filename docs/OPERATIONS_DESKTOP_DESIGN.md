@@ -4,7 +4,7 @@
 |---|---|
 | 对应需求规格 | `docs/OPERATIONS_DESKTOP_SPEC.md`（草案 v0.2） |
 | 文档范围 | Phase 1 完整工程设计 + Phase 2 写通道/审批预留接口契约 |
-| 关键模块 | `src/shared/desktopTypes.ts` · `server/desktops.ts` · `server/desktopRoutes.ts` · `server/desktopDesigner.ts` · `src/components/DesktopWorkspace.tsx` · `src/components/DesktopFloatingChat.tsx` · `src/components/DesktopDesignSessionView.tsx` · `src/components/DesktopSolidifyModal.tsx` · `src/components/DesktopArchiveModal.tsx` · `src/components/DesktopRemoveModal.tsx` · `src/components/ChatHistorySidebar.tsx` |
+| 关键模块 | `src/shared/desktopTypes.ts` · `src/shared/desktopSpec.ts` · `server/desktops.ts` · `server/desktopRoutes.ts` · `server/desktopDesigner.ts` · `src/components/DesktopWorkspace.tsx` · `src/components/DesktopFloatingChat.tsx` · `src/components/DesktopDesignSessionView.tsx` · `src/components/DesktopSolidifyModal.tsx` · `src/components/DesktopArchiveModal.tsx` · `src/components/DesktopRemoveModal.tsx` · `src/components/ChatHistorySidebar.tsx` |
 
 > **演进说明**：设计原则、模式/反模式及三端 Token 权限约束见 [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md)。当前版本生命周期已由早期的“单桌面内部 `3 + ★` 多版本回退”简化升级为**“无状态多轮设计会话（`desktop_design`）+ 单激活运行版本 + 个人历史桌面归档库（`归档/捞回/彻底删除`）”**，以下部分章节保留早期设计背景。
 
@@ -198,6 +198,30 @@ window.AgentPodDesktop = {
 
 **过程信息只显示系统真正知道的事，不做假进度条**：各步骤的细节写具体（逐个世界及其操作数、注入了多少记忆/术语/文档、基准是什么、最终绑定了哪些操作与哪些写操作、校验提醒）；模型生成整页代码这一步没有百分比，界面显示"已用时间"，并在本机同一模型至少有 2 条历史记录时给出"整轮通常需要 X 到 Y"（取最近 10 条的 25%～75% 分位，`estimateRoundDuration`），样本不足就不显示，不编数字。设计思路不对时用户点「停止生成」、改需求再试。
 
+### 4.0.1 设计规格（Spec）与"是否可生成"的服务端门禁
+
+生成整页桌面是重任务。让模型在一句提示词里自己猜，满意度和准确率都不稳，所以设计会话改为先在对话里**落实一份结构化规格**，再一次性生成。规格类型与判定在 `src/shared/desktopSpec.ts`，服务端规整与门禁在 `server/desktopDesigner.ts`。
+
+**规格字段**：`goal`（谁看、做什么决策）、`sections`、`metrics`、`bindings`（已由服务端核对确实存在的世界操作）、`dataGaps`、`questions`、`assumptions`。
+
+**两类缺口，处理不同**：
+
+| 类型 | 含义 | 对生成的影响 |
+|---|---|---|
+| 信息缺口（`questions`） | 用户能补的信息，如"看哪条产线"；`decisive=true` 的关键问题不答就无法可靠生成 | **阻止生成**，`blockers` 逐条写明还差什么 |
+| 数据缺口（`dataGaps`） | 需求要的数据在已连接世界里没有，用户当场解决不了 | **不阻止**：带着缺口生成，页面上这部分标成"暂无数据来源"，不编造 |
+
+`evaluateSpecReadiness` 的结论只有三种：`ready`、`ready_with_gaps`、`blocked`。规则是确定性的：目标为空、既没有区块也没有指标、有指标却没有数据来源也没承认缺口、存在关键问题未答，任一成立即 `blocked`。
+
+**边界（安全边界不外包给 Prompt）**：
+- 模型只负责"提议"规格内容和要问用户的问题；能不能生成由服务端判定，客户端回传的规格（包括它声称的"就绪"）每次都被 `normalizeSpec` 重新规整。
+- 绑定必须真实存在于已连接且可用的世界；被丢弃的绑定**不静默消失**，转成一条数据缺口告诉用户。
+- 问题最多 3 个、关键问题优先、每题候选最多 4 个；`decisive` 只有严格等于 `true` 才算。
+- `POST /api/desktops/design-turn` 只更新规格并回复（低推理、2048 token、不给模型任何工具、对话只取最近 12 条），响应里的 `readiness` 是"能否生成"的唯一依据；`specRevision` 仅在规格内容变化时递增，供界面判断"可生成"卡片是否过期。
+- `POST /api/desktops/design-preview` 带 `spec` 时：路由在开启流式响应**之前**预检，未就绪返回 `409 { code: 'SPEC_NOT_READY', readiness }`；`designDesktopWithLLM` 内再强制一次，未就绪**不调用任何模型**。就绪时以规格作为设计思路，不再自动多调一次模型出思路。
+
+**当前状态**：本节是数据结构与服务端判定；界面仍是 4.0 的"自动先出思路"流程，`design-turn` 尚无界面入口。对话里的"可生成"卡片、单一提交按钮与右侧桌面面板由后续 PR 完成，届时删除旧的自动出思路路径。
+
 ### 4.1 设计/重设计上下文组装
 当用户在 `desktop_design` 设计态会话新建或点选某桌面「重设计」时，服务端在无状态接口 `/api/desktops/design-preview` 聚合以下上下文送给所选模型（默认 `escalation`）：
 1. **真实 World 能力快照**：从 `getWorldRegistry()` 读取所有可用世界摘要（不再按用户勾选过滤）与 `world_describe` 字段级明细（确保生成的 `AgentPodDesktop.invoke(...)` 操作 ID、参数名和返回字段名 100% 源自真实能力卡片，严禁臆造字段）。
@@ -247,7 +271,8 @@ desktopId?: string;
 | `GET /api/desktops/archived` | 列出个人历史桌面归档库条目 |
 | `GET /api/desktops/worlds` | 返回给设计器看的可用 World 能力摘要（只含标签、状态与操作元数据，不含连接凭据） |
 | `POST /api/desktops/starter` | 一键生成引导示例桌面（优先直连真实 World，无 World 时生成示例联动双桌面） |
-| `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送 `trace` 构建步骤、先于页面的 `plan` 设计思路与最终 `done` 结果）；请求体只认 `prompt`、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取 |
+| `POST /api/desktops/design-turn` | **规格阶段的一轮对话**：只更新规格并回复，不生成页面；响应含服务端判定的 `readiness` 与 `specRevision`（见 4.0.1）；最后一条必须是用户发言，否则 400 |
+| `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送 `trace` 构建步骤、先于页面的 `plan` 设计思路与最终 `done` 结果）；请求体只认 `prompt`（带 `spec` 时可缺省，以规格目标代替）、`spec`（可选，见 4.0.1，未就绪返回 409）、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取 |
 | `POST /api/desktops/preview-invoke` | **设计原型预览调用**：强制服务端重校验 Manifest 并锁死 `mode: 'preview'`（写操作必走 Dry-run） |
 | `POST /api/desktops/solidify-round` | 将设计会话某一轮原型正式固化上线（新建桌面或替换已有目标桌面，旧桌面可选 `archive \| delete`） |
 | `POST /api/desktops/design` | 直接创建草稿桌面接口（只读看板可选 `autoSolidify`） |

@@ -11,7 +11,15 @@ import {
   type DesktopSolidifyPreviousBehavior,
 } from '../src/shared/desktopTypes.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
-import { designDesktopWithLLM, listDesktopWorldOptions, verifyAndNormalizeManifest } from './desktopDesigner.ts';
+import {
+  type DesignTurnMessage,
+  SpecNotReadyError,
+  assertSpecReady,
+  designDesktopWithLLM,
+  listDesktopWorldOptions,
+  runDesignTurn,
+  verifyAndNormalizeManifest,
+} from './desktopDesigner.ts';
 import {
   DesktopStore,
   DesktopStoreError,
@@ -83,8 +91,24 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
 
   /** 设计会话：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断） */
   r.post('/design-preview', async (req, res) => {
-    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+    // 带规格生成时，需求说明可缺省（以规格目标代替）；规格由服务端重新规整并判定，客户端说"就绪"不算数
+    const rawSpec: unknown = req.body?.spec;
+    const specGoal =
+      rawSpec && typeof rawSpec === 'object' && typeof (rawSpec as Record<string, unknown>).goal === 'string'
+        ? ((rawSpec as Record<string, unknown>).goal as string).trim()
+        : '';
+    const prompt = (typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '') || specGoal;
     if (!prompt) return void res.status(400).json({ error: '请填写桌面设计需求说明' });
+    if (rawSpec !== undefined) {
+      try {
+        await assertSpecReady(rawSpec, reg());
+      } catch (e) {
+        if (e instanceof SpecNotReadyError) {
+          return void res.status(409).json({ error: e.message, code: 'SPEC_NOT_READY', readiness: e.readiness });
+        }
+        return void handleErr(res, e, '规格校验失败');
+      }
+    }
     const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
     const docIds = Array.isArray(req.body?.docIds) ? req.body.docIds : undefined;
     const targetDesktopId = typeof req.body?.targetDesktopId === 'string' ? req.body.targetDesktopId.trim() : undefined;
@@ -135,6 +159,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         baseVersion,
         signal: ac.signal,
         reg: reg(),
+        spec: rawSpec,
         onProgress: wantsStream ? (item) => sendSse({ type: 'trace', item }) : undefined,
         onPlan: wantsStream ? (plan) => sendSse({ type: 'plan', plan }) : undefined,
       });
@@ -173,6 +198,43 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       } else {
         handleErr(res, e, 'G-UI 生成工作桌面原型失败');
       }
+    }
+  });
+
+  /**
+   * 设计会话规格阶段：一轮对话。只更新规格并回复，不生成页面（低推理、短调用，可反复）。
+   * 响应里的 readiness 由服务端判定，是"能否生成"的唯一依据。
+   */
+  r.post('/design-turn', async (req, res) => {
+    if (!Array.isArray(req.body?.messages)) return void res.status(400).json({ error: '缺少对话内容 messages' });
+    const messages = (req.body.messages as unknown[]).flatMap((m): DesignTurnMessage[] => {
+      if (!m || typeof m !== 'object') return [];
+      const o = m as Record<string, unknown>;
+      const role = o.role === 'assistant' ? 'assistant' : o.role === 'user' ? 'user' : null;
+      return role && typeof o.text === 'string' ? [{ role, text: o.text }] : [];
+    });
+    const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
+    const ac = new AbortController();
+    res.on('close', () => {
+      if (!res.writableEnded) ac.abort();
+    });
+    const t0 = Date.now();
+    try {
+      const turn = await runDesignTurn({
+        messages,
+        spec: req.body?.spec,
+        specRevision: typeof req.body?.specRevision === 'number' ? req.body.specRevision : 0,
+        endpoint,
+        reg: reg(),
+        signal: ac.signal,
+      });
+      res.json({ ...turn, durationMs: Date.now() - t0 });
+    } catch (e) {
+      if (ac.signal.aborted) return void res.status(499).json({ error: '已中止' });
+      const msg = e instanceof Error ? e.message : '';
+      // 对话内容不合规（如最后一条不是用户发言）属于调用方错误
+      if (msg.startsWith('规格对话需要')) return void res.status(400).json({ error: msg });
+      handleErr(res, e, '规格对话失败');
     }
   });
 
