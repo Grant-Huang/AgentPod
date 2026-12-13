@@ -137,7 +137,12 @@ export interface OperationsDesktop {
 ### 3.1 Iframe 沙箱与宿主代理边界
 - 固化桌面与预览态均渲染于 `<iframe sandbox="allow-scripts" srcDoc={wrappedHtml} />`。
 - **绝不授予 `allow-same-origin`**：生成的 JS 位于独立 `null` origin 中，无法读取主站 `localStorage`、无法触发同源 Cookie 请求、无法访问宿主页 DOM。
-- 宿主机向 `srcDoc` 头部注入轻量的 **`AgentPodDesktop` 运行时胶水脚本**（约 60 行纯 Vanilla JS），提供统一的异步调用与联动 API。
+- 宿主机在 `srcDoc` **文档最前面**（不是按字符串找 `<head>` 插入，那样可被注释里的 `<head>` 或前置脚本绕过）依次注入内容安全策略 `<meta>` 与轻量的 **`AgentPodDesktop` 运行时胶水脚本**（约 60 行纯 Vanilla JS），提供统一的异步调用与联动 API。
+- **外发封堵（`DESKTOP_IFRAME_CSP` + `DESKTOP_HOST_FRAME_SRC_POLICY`，均在 `src/shared/desktopTypes.ts`）**：`sandbox="allow-scripts"` 只防读主站，不限制网络。未加策略时，页面脚本可用图片信标、`fetch`、`sendBeacon`、WebSocket 等通道把通过桥接读到的世界数据送到任意外部地址（实测 10/10 送达）。现在由两层共同封住：
+  1. 页面内策略：`default-src 'none'`，只允许内联脚本/样式与 `data:`/`blob:` 的图片、字体、媒体，`connect-src`、`frame-src`、`form-action`、`base-uri`、`object-src` 全为 `'none'`。数据只能经 `postMessage` 回到宿主。
+  2. 宿主响应头 `Content-Security-Policy: frame-src about: data: blob:`（`server.ts` 对所有响应设置）：页面内策略封不住"页面把自己导航到外部地址"，这一项只能由宿主页限制内嵌框架可加载的地址。
+  3. 桥接脚本在最开头把 `RTCPeerConnection` 置空：WebRTC 的 STUN 请求不受内容安全策略约束（实测仍可送达）。
+- **验证与残余风险**：用真实包装函数和真实响应头，在 Chromium 里对 12 种通道（含 WebRTC 与绕过尝试页面）实测外泄 0/12；去掉响应头则只剩自导航一项泄露。这是**在该浏览器版本上的实测结果，不是通用保证**：不同浏览器对策略与 WebRTC 的实现可能不同；时序类侧信道不在防护范围；`ArtifactCard` 的产物预览同为 `srcDoc` + `sandbox`，但没有桥接、读不到世界数据，本次未加页面内策略。
 
 ### 3.2 `AgentPodDesktop` Bridge SDK（页面内可用）
 
