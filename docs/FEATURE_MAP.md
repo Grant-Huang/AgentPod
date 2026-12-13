@@ -1,0 +1,147 @@
+# AgentPod 功能地图（Feature Map）
+
+> 用途：一张表看清「有哪些功能 → 代码在哪 → 有没有自动测试 → 验证到了哪一层」。
+> 写给接手的工程师、验收人员和部署 Agent。**只记录事实**：没核查过的写「—」，不写成已验证。
+> 详细行为以各专题文档为准（见文末索引），本文不重复。
+
+## 1. 怎么读这张表
+
+**验证等级**
+
+| 等级 | 含义 |
+| :-- | :-- |
+| **A** | 有自动测试覆盖（`npm test`，不依赖外部环境） |
+| **B** | 另外在真实浏览器 / 真实子进程里实测过（脚本化模型或假服务，不是真实模型） |
+| **C** | 依赖本仓库验证环境之外的东西（真实模型密钥、真实 MOM-MCP 部署、Cloudflare、真实输入法、非 Chromium 浏览器等），**尚未验证**，对应条目见 [`docs/DEPLOYMENT_TEST_CHECKLIST.md`](DEPLOYMENT_TEST_CHECKLIST.md) |
+| **—** | 本轮没有专门核查，不能据此判断好坏 |
+
+一行可以同时有多个等级，例如「A + C」表示自动测试通过，但真实环境部分未验。
+
+**「自动测试」列**只列出 `tests/` 下真实存在、且主题对得上的文件；写「无专门测试」表示我 grep 过没有找到以该模块为主题的测试（可能被其他测试间接覆盖，但没有专门保证）。
+
+## 2. 对话与执行
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-EXEC-01 | Direct / Native / Pi 三级路由：简单问答不建任务，工具类走 Native，复杂自主执行走 Pi | `server/exec/router.ts`、`server/exec/direct.ts`、`server/exec/orchestrator.ts` | `tests/exec.test.ts`、`tests/route-context.test.ts`、`tests/pi.test.ts` | A；Pi 与真实模型部分 C |
+| F-EXEC-02 | 任务状态、取消、重试、审批、断线按序号回放、重启后恢复 | `server/exec/tasks.ts`、`server/exec/abort.ts` | `tests/exec.test.ts`、`tests/stop.test.ts`、`tests/harness-abort.test.ts` | A |
+| F-EXEC-03 | 风险守卫：写类操作（改参数、取消订单、控制设备）进入待审批，只读分析不误拦 | `server/exec/guard.ts` | `tests/exec-guard.test.ts` | A；新增的同类词是否误判需真实提问验证 → C |
+| F-EXEC-04 | 路径约束与沙箱：任务只能在自己的临时目录内读写 | `server/exec/confine.ts`、`server/exec/dockerSandbox.ts` | `tests/sandbox.test.ts` | A；Docker 沙箱未在本环境实跑 → C |
+| F-EXEC-05 | 会话与执行分离，结果回流原会话，路由日志落盘 | `server/exec/conversations.ts`、`server/exec/routelog.ts` | `tests/exec.test.ts` | A |
+
+## 3. 模型网关与思考强度
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-GW-01 | 双档（lightweight / escalation）路由，业务代码不写死模型 ID，确定性熔断升级 | `server/gateway.ts`、`server/harness.ts` | `tests/gateway.test.ts` | A；各服务商真实调用 C（未用真实密钥逐家实测） |
+| F-GW-02 | 思考强度统一等级与按模型下发参数 | `server/thinking.ts`、`server/model-capabilities.json` | `tests/thinking.test.ts`、`tests/deepseek-reasoning.test.ts`、`tests/groq-thinking.test.ts`、`tests/nvidia-thinking.test.ts`、`tests/zhipu-minimax-thinking.test.ts` | A；真实服务商未实测 C |
+
+## 4. 数据、文档、检索、产物
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-DATA-01 | Excel 每个工作表转内存 SQLite，只读 SQL 查询 | `server/excelToSql.ts` | 无专门测试 | — |
+| F-DATA-02 | 多格式文档解析（txt/md/docx/pptx/pdf/csv/json/html），PDF 无文本层明确报错 | `server/docParser.ts` | `tests/doc-skill.test.ts`、`tests/pdf-parse.test.ts` | A |
+| F-DATA-03 | 联网检索与新闻链路、限流回退 | `server/search.ts` | `tests/search.test.ts`、`tests/news-flow.test.ts`、`tests/news-resilience.test.ts` | A；真实 Tavily 调用 C |
+| F-DATA-04 | 多格式产物（md / html / docx / pptx）打包与预览 | `server/artifacts.ts`、`src/components/ArtifactCard.tsx` | `tests/sandbox.test.ts`（仅沙箱相关） | — |
+
+## 5. 技能、工具、DAG、治理
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-SK-01 | 技能 / 工具持久化定制，内置项可还原 | `server/skills.ts` | `tests/doc-skill.test.ts`（仅文档技能部分） | — |
+| F-SK-02 | 防重与冲突治理（ID、规范化名称、触发词重叠） | `server/governance.ts` | 无专门测试 | — |
+| F-DAG-01 | DAG 状态机与预算控制，内置 4 套工作流 | `server/dagEngine.ts` | `tests/dag-sources.test.ts`（仅覆盖研究员多次检索的来源编号） | 状态机与预算本身无专门测试 → — |
+| F-DAG-02 | 脚本节点 / 并发 map 节点 / 运行参数 | `server/dagScripts.ts` | `tests/dag-map-script.test.ts` | A |
+
+## 6. 对照实验与评测
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-AB-01 | A/B 单变量对照、采纳、指标、分享 | `src/components/compare/`、`server/compareGuard.ts`、`src/shared/experiment.ts`、`src/shared/metrics.ts` | `tests/compare-experiment.test.ts`、`tests/compare-guard.test.ts`、`tests/compare-adopt.test.ts`、`tests/compare-metrics.test.ts`、`tests/compare-runmode.test.ts`、`tests/compare-share.test.ts`、`tests/compare-advice.test.ts` | A |
+| F-AB-02 | 评测模型分析：机检幻觉、结构化指标、换位复评 | `server/judge.ts`、`src/shared/judge.ts` | `tests/ab-judge.test.ts`、`tests/ab-judge-swap.test.ts`、`tests/ab-judge-experiment.test.ts`、`tests/ab-judge-perspective.test.ts`、`tests/ab-switches.test.ts` | A；真实评测模型 C |
+
+## 7. 会议纪要
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-MTG-01 | 转写预处理（切片、说话人、词典标注），不调用模型 | `server/meeting/preprocess.ts`、`server/meeting/normalize.ts`、`server/meeting/transcript.ts` | `tests/meeting-preprocess.test.ts`、`tests/meeting-formats.test.ts`、`tests/meeting-pdf-transcript.test.ts`、`tests/meeting-batch-limits.test.ts` | A |
+| F-MTG-02 | 抽取 → 归并 → 多视角渲染，引文逐字核对 | `server/meeting/pipeline.ts`、`server/meeting/extract.ts`、`server/meeting/merge.ts`、`server/meeting/render.ts` | `tests/meeting-pipeline.test.ts` | A；真实模型质量 C |
+| F-MTG-03 | 会议词典管理（待确认 / 已确认、冲突校验） | `server/meeting/glossary.ts`、`src/components/GlossaryPanel.tsx` | `tests/glossary-admin.test.ts` | A |
+
+## 8. 认知体系（Memory · Soul · Taste）
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-COG-01 | 分层记忆、Soul 提案审批、Taste 规则 | `server/cognition.ts`、`src/components/CognitionSettingsPanel.tsx` | 无专门测试 | — |
+
+## 9. 登录与部署
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-AUTH-01 | 单用户登录门：签名 Cookie、7 天有效期、`/api` 整体守卫，失败默认关门 | `server/auth.ts` | `tests/auth.test.ts` | A |
+| F-AUTH-02 | 防暴力破解（递增延迟与锁定）、非回环监听无登录拒绝启动 | `server/auth.ts`、`server.ts` | `tests/auth.test.ts` | A；经 Cloudflare 的真实来源地址 C |
+| F-AUTH-03 | 经反向代理 / Tunnel 的 `Secure` Cookie、`trust proxy`、`CF-Connecting-IP` | `server/auth.ts` | — | **C**（见清单 T-NET 系列） |
+| F-AUTH-04 | 长连接（SSE）经 Cloudflare 不被超时切断 | `server/appRoutes.ts`、`server/desktopRoutes.ts` | — | **C**：服务端没有心跳（T-NET-03） |
+| F-AUTH-05 | 员工身份与按员工授权、按员工隔离连接与缓存 | — | — | **尚未实现** |
+
+## 10. 外部世界（World Protocol）
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-WLD-01 | 协议客户端：`describe` / `observe` / `query` / `subscribe` 解码与校验，版本不符拒收 | `server/world/wire.ts`、`server/world/protocolClient.ts`、`server/world/validate.ts` | `tests/world-protocol.test.ts`、`tests/world-card.test.ts`、`tests/world-describe.test.ts` | A；B（真实子进程） |
+| F-WLD-02 | stdio 传输：子进程不继承宿主环境变量 | `server/world/stdioCaller.ts` | `tests/world-protocol-real.test.ts` | A；B |
+| F-WLD-03 | Streamable HTTP 传输：令牌只来自环境变量，非回环必须 https | `server/world/httpCaller.ts` | `tests/world-http.test.ts`、`tests/world-http-real.test.ts` | A；B（本机回环）；公网 + TLS C |
+| F-WLD-04 | 能力卡片 v1.1 / v1.2（`query` 类操作、`source`、`maturity`、`identifiers`），未知操作类型只忽略该项 | `server/world/validate.ts`、`server/world/types.ts` | `tests/world-card.test.ts`、`tests/world-query.test.ts` | A |
+| F-WLD-05 | `world_query` 命名查询：引用必须出自上一步返回，模型编造被拒 | `server/world/queryGuard.ts`、`server/world/tools.ts` | `tests/world-query-tool.test.ts`、`tests/world-query-registry.test.ts`、`tests/world-query-harness.test.ts` | A；真实模型调用 C |
+| F-WLD-06 | 六个只读世界工具：`world_list` / `world_describe` / `world_observe` / `world_poll` / `world_query` / `record_gap` | `server/world/tools.ts`、`server/harness.ts` | `tests/world-tools.test.ts`、`tests/world.test.ts` | A；真实模型会不会按预期组合调用 C |
+| F-WLD-07 | 管理员策略收窄（只能关、不能开） | `server/world/policy.ts`、`server/world/registry.ts` | `tests/world-narrow.test.ts` | A |
+| F-WLD-08 | 设置页只读展示 + 连接测试，不暴露命令、参数、环境变量、地址与令牌 | `server/world/routes.ts`、`src/components/WorldSettingsPanel.tsx` | `tests/world-routes.test.ts` | A；B |
+| F-WLD-09 | 缺口账本：模型主动记录与服务端从失败自动记录，去重，管理员可见 | `server/world/gaps.ts`、`server/world/gapRoutes.ts`、`server/world/gapTool.ts`、`src/components/GapLedgerPanel.tsx` | `tests/world-gaps.test.ts`、`tests/world-gaps-harness.test.ts` | A；B |
+| F-WLD-10 | 一致性检查 CLI（C01–C19，stdio 与 HTTP） | `server/world/conformance.ts`、`server/world/conformance-cli.ts` | `tests/world-protocol.test.ts` | A；对真实 MOM-MCP 跑过一次，见 [`docs/MOM_MCP_GAP.md`](MOM_MCP_GAP.md) |
+| F-WLD-11 | 对话里的「缺口 N」标记 | `src/App.tsx`、`src/components/GapLedgerPanel.tsx` | 无专门测试 | B |
+| F-WLD-12 | 连接失败时给出安全的原因提示（端口被禁、拒绝连接、证书、超时等） | — | — | **尚未实现**：现在只返回通用文案（见缺口 A1） |
+
+## 11. 制造运营工作桌面（G-UI）
+
+| ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
+| :-- | :-- | :-- | :-- | :-- |
+| F-DSK-01 | 侧栏「会话 \| 工作桌面」切换；无桌面时直接进入新建设计会话 | `src/components/ChatHistorySidebar.tsx`、`src/App.tsx`、`src/shared/sidebarLayout.ts` | `tests/sidebar-layout.test.ts` | A；B |
+| F-DSK-02 | 创建桌面首屏只有一个输入框，不选模型、分类、数据源 | `src/components/DesktopDesignIntro.tsx`、`src/components/DesktopDesignSessionView.tsx` | 无专门测试 | B |
+| F-DSK-03 | 桌面规格与可生成判定：`ready` / `ready_with_gaps` / `blocked` 由服务端确定，数据缺口允许带缺口生成，信息缺口必须先补 | `src/shared/desktopSpec.ts`、`server/desktopDesigner.ts`、`server/desktopRoutes.ts` | `tests/desktop-spec.test.ts` | A |
+| F-DSK-04 | 对话先行：「可生成」卡片是唯一生成入口，文字「生成吧」不触发；输入框只有一个发送按钮 | `src/components/DesktopDesignOfferCard.tsx`、`src/shared/desktopConversation.ts` | `tests/desktop-conversation.test.ts`（卡片状态判定，含规格变化后卡片过期） | A；B（模型为脚本化） |
+| F-DSK-05 | 版本号取代「第几轮」，固化时沿用候选编号 | `src/components/DesktopDesignRoundCard.tsx`、`src/shared/desktopTypes.ts` | `tests/desktops.test.ts` | A |
+| F-DSK-06 | 右侧桌面预览面板，支持全屏（页内覆盖层，iframe 不重挂载） | `src/components/DesktopDesignPreviewPanel.tsx` | — | B；非 Chromium、真实生成页面 C |
+| F-DSK-07 | 窄屏「对话 \| 预览」分段切换 | `src/components/DesktopDesignPreviewPanel.tsx`、`src/components/DesktopDesignSessionView.tsx` | — | B（仅 Chromium） |
+| F-DSK-08 | 输入法组合输入时 Enter 不误发送 | `src/shared/ime.ts` | `tests/ime.test.ts` | A；真实中文输入法 C |
+| F-DSK-09 | 固化：审查权限差异，同一桌面 ID 原地换新激活版，旧版可归档 | `server/desktops.ts`、`src/components/DesktopSolidifyModal.tsx`、`src/components/DesktopArchiveModal.tsx` | `tests/desktops.test.ts` | A |
+| F-DSK-10 | 运行态只读激活版；`/:id/invoke` 不信任请求体里的模式 | `server/desktopRoutes.ts` | `tests/desktops.test.ts` | A |
+| F-DSK-11 | 沙箱外发封堵：页面内策略 + 宿主响应头 `frame-src`、关闭 WebRTC | `src/shared/desktopTypes.ts`、`server.ts` | `tests/desktops.test.ts` | B（Chromium 本机实测图片信标、`no-cors` POST、`sendBeacon`、WebRTC 均被封）；其他浏览器与经 Tunnel 的响应头 C |
+| F-DSK-12 | 服务端刷新频率下限，按桌面与绑定计数（进程内存，重启清零） | `server/desktopThrottle.ts` | `tests/desktop-throttle.test.ts` | A；无全局上限，多标签各自计数 |
+| F-DSK-13 | 专属桌面会话（`scope: 'desktop'`），只在该桌面里 | `src/components/DesktopFloatingChat.tsx`、`server/desktopRoutes.ts` | 无专门测试 | — |
+| F-DSK-14 | 真实模型下的追问质量、数量与整页生成质量 | `server/desktopDesigner.ts` | — | **C**（T-MODEL-01、T-MODEL-02） |
+| F-DSK-15 | 画布与专属会话之间的上下文桥接（画布选中的筛选传给会话） | — | — | **尚未实现**（设计文档列为待办） |
+
+## 12. 自动测试覆盖不到的功能（汇总）
+
+以下功能目前没有以其为主题的自动测试，修改时需格外手动回归：
+
+- `server/excelToSql.ts`（Excel → SQLite）
+- `server/governance.ts`（防重与冲突治理）
+- `server/cognition.ts`（Memory · Soul · Taste）
+- `server/artifacts.ts`（产物打包）
+- `server/skills.ts`（技能中心，仅文档技能有测试）
+
+## 13. 已知未实现
+
+员工身份与按员工授权（F-AUTH-05）、连接失败的原因提示（F-WLD-12）、画布与会话上下文桥接（F-DSK-15）、世界写入阶段（提议 → 人批准 → 受信服务执行 → 回读确认）、DAG 节点使用世界工具、事件消费辅助（去重、先持久化再前移游标）。
+
+## 14. 维护约定
+
+- 新增、删除、重命名功能时同步更新本表；`tests/doc-sync.test.ts` 会检查文中引用的路径是否存在，但**检查不了**「验证」列写得对不对，这一列只能由改动者如实更新。
+- 「验证」列写 B 的，必须是实际跑过的；只按文档或假服务推断的，不要写 B。
+- 把 C 改成 B / A 之前，先在 [`docs/DEPLOYMENT_TEST_CHECKLIST.md`](DEPLOYMENT_TEST_CHECKLIST.md) 里留下可复查的结果。
+
+## 15. 专题文档索引
+
+[`README.md`](../README.md) · [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md) · [`docs/OPERATIONS_DESKTOP_SPEC.md`](OPERATIONS_DESKTOP_SPEC.md) · [`docs/OPERATIONS_DESKTOP_DESIGN.md`](OPERATIONS_DESKTOP_DESIGN.md) · [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) · [`docs/DESIGN_ARCHITECTURE.md`](DESIGN_ARCHITECTURE.md) · [`docs/AUTH.md`](AUTH.md) · [`docs/WORLD_PROTOCOL.md`](WORLD_PROTOCOL.md) · [`docs/WORLD_ADAPTER.md`](WORLD_ADAPTER.md) · [`docs/WORLD_CARD_V1_1.md`](WORLD_CARD_V1_1.md) · [`docs/WORLD_CARD_V1_2.md`](WORLD_CARD_V1_2.md) · [`docs/WORLD_GAP_LEDGER.md`](WORLD_GAP_LEDGER.md)
