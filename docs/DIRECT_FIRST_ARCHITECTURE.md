@@ -73,6 +73,10 @@ Native 默认：最大步数取 `settings.maxSteps`(≤8)、Token 80k、超时 3
 Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底」且 Pi 可用时，中止当前 Run，携带交接摘要开启新的 Pi Run
 （同一 Task、新 Run ID，审计记录 `upgrade`）。最多升级一次。
 
+**例外：用过业务数据工具就不升级。** 本次运行只要调用过 `run_sql`、`world_*` 或 `record_gap`，步数耗尽时不交给 Pi，
+而是让 harness 的强模型带着完整工具面在补步额度（+3 步）里收口。原因是 Pi 按设计只有文件类工具、没有业务系统工具，
+交过去会得到"目录为空""没有接入配置"这类答非所问的结果（issue #79）。这是 `runners.ts` 里按工具调用事件做的确定性判断。
+
 ## Pi Agent 接入（第二阶段，`server/exec/piRunner.ts`）
 
 接入官方 Pi SDK [`@earendil-works/pi-coding-agent`](https://pi.dev/docs/latest/sdk)（可选依赖，需 Node ≥ 22.19）。`PiRunner` 实现 `AgentRunner`，其余模块无需改动。
