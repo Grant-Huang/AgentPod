@@ -9,6 +9,7 @@
  */
 import { getWorldConfigEntry, isHttpEntry, openCaller } from './config.ts';
 import { runConformance, type ConformanceReport } from './conformance.ts';
+import { WorldError } from './errors.ts';
 import type { McpToolCaller } from './mcpBackend.ts';
 
 const TEST_TIMEOUT_MS = 90_000;
@@ -35,11 +36,14 @@ export async function testWorldConnection(worldId: string, timeoutMs = TEST_TIME
   try {
     try {
       caller = await openCaller(entry);
-    } catch {
-      // 不透传原始错误（可能含路径或地址）；只给能指导排查的固定说明
+    } catch (e) {
+      // 不透传原始错误（可能含路径或地址）；只给能指导排查的固定说明。
+      // HTTP 传输的 WorldError 文案本身是固定的（见 httpCaller.ts 的 describeConnectFailure，不含地址与令牌），
+      // 可以附在后面，让部署的人看到具体原因（端口被禁、拒绝连接、证书错误等）。
+      const reason = isHttpEntry(entry) && e instanceof WorldError ? `（${e.message}）` : '';
       return failed(
         isHttpEntry(entry)
-          ? '无法连接世界服务，请检查 .agentpod_worlds.json 里的 url，以及 tokenEnv 指向的环境变量是否已设置、令牌是否有效'
+          ? `无法连接世界服务${reason}。请检查 .agentpod_worlds.json 里的 url，以及 tokenEnv 指向的环境变量是否已设置、令牌是否有效`
           : '无法启动世界服务进程，请检查 .agentpod_worlds.json 里的 command / args',
       );
     }
