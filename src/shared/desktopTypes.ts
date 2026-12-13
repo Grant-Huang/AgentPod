@@ -358,6 +358,28 @@ export function findMatchingDesktops(
  * 注入到 sandbox="allow-scripts" iframe 里的 AgentPodDesktop 受控桥接脚本。
  * 通过随机 bridgeToken + event.source 校验，确保只有当前实例可与宿主页通信。
  */
+/**
+ * 桌面页面（模型生成的 HTML）的内容安全策略，由 wrapDesktopHtmlWithBridge 放在文档最前面。
+ *
+ * 为什么需要：`sandbox="allow-scripts"` 只防"读主站"，不限制网络——实测未加策略时，页面脚本用图片信标、
+ * fetch、sendBeacon、WebSocket 等 10 种方式都能把通过桥接读到的世界数据送到任意外部地址。
+ * 这条策略把外发通道全部关掉：页面只能运行内联脚本和内联样式，只能加载 data:/blob: 的图片与字体，
+ * 不能发任何网络请求、不能嵌套框架、不能提交表单。数据只能经 postMessage 回到宿主。
+ *
+ * 注意：此策略封不住"页面把自己导航到外部地址"（实测），那一项由宿主页响应头 DESKTOP_HOST_FRAME_SRC_POLICY 封住。
+ * 两者缺一不可。
+ */
+export const DESKTOP_IFRAME_CSP =
+  "default-src 'none'; script-src 'unsafe-inline'; style-src 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'; object-src 'none'";
+
+/**
+ * 宿主页（AgentPod 主站）响应头：限制主站内嵌框架能加载什么。
+ * 只放行 about:（srcdoc）、data:、blob:，不放行任何 http(s) 地址——于是沙箱 iframe 里的脚本
+ * 无法把自己导航到外部地址（`location.href = 'https://…?d=数据'`），这是页面内策略做不到的。
+ * 主站自己的内嵌框架（桌面画布、产物预览）都是 srcDoc，不受影响。
+ */
+export const DESKTOP_HOST_FRAME_SRC_POLICY = 'frame-src about: data: blob:';
+
 export function buildDesktopBridgeScript(opts: {
   desktopId: string;
   bridgeToken: string;
@@ -373,6 +395,11 @@ export function buildDesktopBridgeScript(opts: {
 
   return `<script>
 (function(){
+  // 关掉 WebRTC：内容安全策略封不住它（STUN/TURN 请求能把数据带出去）。必须在任何生成脚本之前执行，
+  // 所以桥接脚本总是紧跟在内容安全策略之后、排在整个文档最前面。
+  ['RTCPeerConnection', 'webkitRTCPeerConnection', 'mozRTCPeerConnection'].forEach(function(n) {
+    try { Object.defineProperty(window, n, { value: undefined, writable: false, configurable: false }); } catch (e) {}
+  });
   var CFG = ${safeInit};
   var seq = 0;
   var pending = Object.create(null);
@@ -463,12 +490,9 @@ export function wrapDesktopHtmlWithBridge(
     initialParams?: Record<string, string | number | boolean>;
   },
 ): string {
-  const script = buildDesktopBridgeScript(opts);
-  if (/<head[^>]*>/i.test(html)) {
-    return html.replace(/<head([^>]*)>/i, `<head$1>\n${script}`);
-  }
-  if (/<html[^>]*>/i.test(html)) {
-    return html.replace(/<html([^>]*)>/i, `<html$1><head>${script}</head>`);
-  }
-  return `${script}\n${html}`;
+  // 内容安全策略与桥接脚本都放在**整个文档的最前面**，不去按字符串找 <head>：
+  // 生成的页面可以在注释里写 "<head>"、或把 <script> 放在 <head> 之前，按字符串插入会被绕过（实测）。
+  // 紧跟 DOCTYPE 的 <meta> 会让解析器隐式创建 html/head；后面原文档自己的 DOCTYPE 会被忽略，
+  // <html>/<head> 标签的属性会合并进去，页面照常渲染。
+  return `<!DOCTYPE html><meta http-equiv="Content-Security-Policy" content="${DESKTOP_IFRAME_CSP}">\n${buildDesktopBridgeScript(opts)}\n${html}`;
 }

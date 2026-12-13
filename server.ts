@@ -5,6 +5,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import type { ViteDevServer } from 'vite';
 import { createAuth, loadSessionSecret, resolveAuthMode } from './server/auth.ts';
+import { DESKTOP_HOST_FRAME_SRC_POLICY } from './src/shared/desktopTypes.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -52,6 +53,12 @@ async function startServer() {
     config: authMode.config,
     secret: authMode.config ? loadSessionSecret(process.env) : '',
     forceSecureCookie: process.env.AGENTPOD_COOKIE_SECURE === '1',
+  });
+
+  // 限制主站内嵌框架只能加载 srcdoc / data: / blob:，桌面沙箱页面因此无法把自己导航到外部地址（见 desktopTypes.ts）
+  app.use((_req, res, next) => {
+    res.setHeader('Content-Security-Policy', DESKTOP_HOST_FRAME_SRC_POLICY);
+    next();
   });
 
   app.use(express.json({ limit: '4mb' }));
