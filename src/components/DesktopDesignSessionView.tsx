@@ -1,10 +1,13 @@
 /**
- * 工作桌面 G-UI 设计会话完整视图：
- * 顶栏（会话名称 / 重设计目标跳转 / 用量） + 可滚动的对话流（用户发言、助手回复、「可生成」卡片、生成出的版本卡片，按时间合并）
- * + 底部固定输入栏：只有一个提交按钮，与普通会话一致（Enter 提交、Shift+Enter 换行）；
- * 生成是对话里「可生成」卡片上的动作，不再有"生成"按钮挂在输入框上，回车不会误触发重任务。
+ * 工作桌面 G-UI 设计会话完整视图：左边对话、右边桌面（桌面本来就是独立显示的，不挤在对话流里）。
+ * - 顶栏：会话名称 / 重设计目标跳转 / 版本数与用量；
+ * - 左栏：可滚动的对话流（用户发言、助手回复、「可生成」卡片、每个版本一张小卡片）+ 底部固定输入栏。
+ *   输入栏只有一个提交按钮，与普通会话一致（Enter 提交、Shift+Enter 换行）；
+ *   生成是对话里「可生成」卡片上的动作，回车不会误触发重任务；
+ * - 右栏（有了第一个版本才出现）：桌面预览面板，含版本切换、全屏、固化；
+ * - 工作区太窄放不下两栏时，改成顶部「对话 | 预览」分段切换，同一时刻只显示一边。
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ExternalLink,
   FileText,
@@ -24,12 +27,16 @@ import {
   type DesktopWorldOption,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
-import { mergeTimeline, offerViewForTurn, versionLabel } from '../shared/desktopConversation';
+import { mergeTimeline, offerViewForTurn, resolvePreviewRoundId, versionLabel } from '../shared/desktopConversation';
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type { ChatSession } from '../shared/types';
 import { DesktopDesignOfferCard } from './DesktopDesignOfferCard';
+import { DesktopDesignPreviewPanel } from './DesktopDesignPreviewPanel';
 import { DesktopDesignRoundCard } from './DesktopDesignRoundCard';
 import { DesktopDesignIntro } from './DesktopDesignIntro';
+
+/** 工作区宽度达到它才并排显示对话与预览两栏，否则用「对话 | 预览」分段切换 */
+const WIDE_MIN_WIDTH = 900;
 
 interface DesktopDesignSessionViewProps {
   session: ChatSession;
@@ -88,6 +95,12 @@ export function DesktopDesignSessionView({
   const config: DesktopDesignConfig = session.desktopDesignConfig ?? {};
 
   const [promptInput, setPromptInput] = useState('');
+  // 右侧预览面板：用户点选的版本（null=跟随最新）；窄屏下的分段；工作区够不够宽放下两栏
+  const [pickedId, setPickedId] = useState<string | null>(null);
+  const [narrowTab, setNarrowTab] = useState<'chat' | 'preview'>('chat');
+  const [hasNewPreview, setHasNewPreview] = useState(false);
+  const [wide, setWide] = useState(true);
+  const rootRef = useRef<HTMLDivElement | null>(null);
   // 世界清单只用来在首屏只读地说明"将使用哪些世界"；null 表示还在加载或获取失败（此时不显示这一行，不猜）
   const [worlds, setWorlds] = useState<DesktopWorldOption[] | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -97,6 +110,17 @@ export function DesktopDesignSessionView({
   const textareaRef = useRef<HTMLTextAreaElement | null>(null);
   const composerRef = useRef<HTMLDivElement | null>(null);
   const [bottomSpacer, setBottomSpacer] = useState(140);
+
+  // 工作区宽度决定是左右两栏还是分段切换（左栏 440 + 预览至少 ~460，所以 900 是分界）
+  useLayoutEffect(() => {
+    const el = rootRef.current;
+    if (!el) return;
+    const measure = () => setWide(el.getBoundingClientRect().width >= WIDE_MIN_WIDTH);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
 
   // 读取真实 World 能力卡片
   useEffect(() => {
@@ -143,6 +167,21 @@ export function DesktopDesignSessionView({
     }
   }, [timeline.length, turnPending]);
 
+  // 右侧预览哪一版：点选过就用它，否则跟随最新的可预览版本；
+  // 最新可预览版本一变（新的一版生成完成）就自动切过去，窄屏下在"预览"分段上亮一个点提示
+  const selectedId = resolvePreviewRoundId(rounds, pickedId);
+  const latestPreviewId = resolvePreviewRoundId(rounds, null);
+  const prevLatestRef = useRef(latestPreviewId);
+  useEffect(() => {
+    if (latestPreviewId === prevLatestRef.current) return;
+    prevLatestRef.current = latestPreviewId;
+    setPickedId(latestPreviewId ?? null);
+    if (latestPreviewId) setHasNewPreview(true);
+  }, [latestPreviewId]);
+  const hasPanel = rounds.length > 0;
+  const showChat = !hasPanel || wide || narrowTab === 'chat';
+  const showPanel = hasPanel && (wide || narrowTab === 'preview');
+
   const baseRound = config.baseRoundId
     ? rounds.find((r) => r.id === config.baseRoundId && r.status === 'done' && r.candidate)
     : undefined;
@@ -156,7 +195,7 @@ export function DesktopDesignSessionView({
   };
 
   return (
-    <div className="flex-1 flex flex-col min-h-0 relative bg-slate-50/30">
+    <div ref={rootRef} className="flex-1 flex flex-col min-h-0 relative bg-slate-50/30">
       <input
         ref={fileInputRef}
         type="file"
@@ -210,7 +249,44 @@ export function DesktopDesignSessionView({
         </div>
       </div>
 
-      {/* 主滚动区：多轮原型卡片 + 会话配置面板 */}
+      {/* 窄屏：对话 | 预览 分段切换（宽屏两栏并排，不需要） */}
+      {hasPanel && !wide && (
+        <div className="shrink-0 px-4 py-2 border-b border-slate-200 bg-white">
+          <div className="inline-flex items-center gap-1 p-0.5 rounded-lg bg-slate-100 text-xs">
+            <button
+              type="button"
+              onClick={() => setNarrowTab('chat')}
+              aria-pressed={narrowTab === 'chat'}
+              className={`px-3 py-1 rounded-md font-medium ${narrowTab === 'chat' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'}`}
+            >
+              对话
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setNarrowTab('preview');
+                setHasNewPreview(false);
+              }}
+              aria-pressed={narrowTab === 'preview'}
+              className={`relative px-3 py-1 rounded-md font-medium ${narrowTab === 'preview' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600'}`}
+            >
+              预览
+              {hasNewPreview && narrowTab !== 'preview' && (
+                <span className="absolute -top-0.5 -right-0.5 w-2 h-2 rounded-full bg-blue-600" aria-label="有新版本" />
+              )}
+            </button>
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 flex min-h-0">
+      {/* 左栏：对话流 + 输入栏（输入栏相对这一栏定位） */}
+      <div
+        className={`relative flex-col min-h-0 min-w-0 ${showChat ? 'flex' : 'hidden'} ${
+          hasPanel && wide ? 'w-[440px] shrink-0 border-r border-slate-200' : 'flex-1'
+        }`}
+      >
+      {/* 主滚动区：对话流 */}
       <div
         ref={scrollRef}
         className="flex-1 overflow-y-auto px-4 sm:px-6 pt-5"
@@ -224,16 +300,19 @@ export function DesktopDesignSessionView({
                 <DesktopDesignRoundCard
                   key={r.id}
                   round={r}
-                  allDesktops={allDesktops}
-                  targetDesktop={targetDesktop}
                   durationEstimate={r.status === 'streaming' ? estimateRoundDuration(historyRounds, r.model) : null}
+                  previewing={r.id === selectedId}
+                  onPreview={(picked) => {
+                    setPickedId(picked.id);
+                    setNarrowTab('preview');
+                    setHasNewPreview(false);
+                  }}
                   onUseAsBase={(picked) => {
                     onUpdateConfig({ ...config, baseRoundId: picked.id });
                     requestAnimationFrame(() => textareaRef.current?.focus());
                   }}
                   onRegenerate={onRegenerate}
                   onAbort={onAbortRound}
-                  onSolidify={onSolidifyRound}
                   onOpenDesktop={onOpenDesktop}
                 />
               );
@@ -397,6 +476,22 @@ export function DesktopDesignSessionView({
           </div>
 
         </div>
+      </div>
+      </div>
+
+      {/* 右栏：桌面预览面板（有了第一个版本才出现） */}
+      {showPanel && (
+        <div className="flex-1 min-w-0 min-h-0 flex flex-col">
+          <DesktopDesignPreviewPanel
+            rounds={rounds}
+            selectedId={selectedId}
+            onSelect={(id) => setPickedId(id)}
+            allDesktops={allDesktops}
+            targetDesktop={targetDesktop}
+            onSolidify={onSolidifyRound}
+          />
+        </div>
+      )}
       </div>
     </div>
   );
