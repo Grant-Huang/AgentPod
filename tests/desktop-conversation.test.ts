@@ -9,6 +9,8 @@ import {
   mergeTimeline,
   nextVersionNumber,
   offerViewForTurn,
+  previewableRounds,
+  resolvePreviewRoundId,
   turnsToModelMessages,
   versionLabel,
   type OfferContext,
@@ -147,5 +149,31 @@ describe('backfillVersionNumbers：加载边界的旧数据兼容', () => {
   it('没有轮次（undefined / 空数组）原样返回', () => {
     assert.equal(backfillVersionNumbers(undefined), undefined);
     assert.deepEqual(backfillVersionNumbers([]), []);
+  });
+});
+
+describe('右侧面板预览哪一版', () => {
+  const cand = { name: 'x' } as unknown as DesktopDesignRound['candidate'];
+  const r = (id: string, status: DesktopDesignRound['status'], withCandidate = true) =>
+    ({ id, status, candidate: withCandidate ? cand : undefined }) as DesktopDesignRound;
+
+  it('只有生成完成且带候选原型的版本可预览：生成中、失败、没有候选的都不算', () => {
+    const list = previewableRounds([r('a', 'done'), r('b', 'streaming'), r('c', 'error'), r('d', 'done', false), r('e', 'done')]);
+    assert.deepEqual(list.map((x) => x.id), ['a', 'e']);
+  });
+
+  it('没点选过：预览最新的可预览版本；一个都没有：返回 undefined', () => {
+    assert.equal(resolvePreviewRoundId([r('a', 'done'), r('b', 'done')], null), 'b');
+    assert.equal(resolvePreviewRoundId([r('a', 'streaming')], undefined), undefined);
+    assert.equal(resolvePreviewRoundId([], null), undefined);
+  });
+
+  it('点选过且仍可预览：尊重点选，不被"最新版本"抢走', () => {
+    assert.equal(resolvePreviewRoundId([r('a', 'done'), r('b', 'done')], 'a'), 'a');
+  });
+
+  it('点选的版本已不可预览（被删、失败重试后换了 id）：回到最新可预览版本，不指向不存在的版本', () => {
+    assert.equal(resolvePreviewRoundId([r('a', 'done'), r('b', 'done')], 'gone'), 'b');
+    assert.equal(resolvePreviewRoundId([r('a', 'done'), r('b', 'error')], 'b'), 'a');
   });
 });

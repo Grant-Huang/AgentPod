@@ -90,3 +90,19 @@ export function backfillVersionNumbers(rounds: DesktopDesignRound[] | undefined)
     return { ...r, versionNumber: max };
   });
 }
+
+/** 能在右侧面板里预览的版本：生成完成且带有候选原型（生成中、失败的没有页面可看） */
+export function previewableRounds(rounds: DesktopDesignRound[]): DesktopDesignRound[] {
+  return rounds.filter((r) => r.status === 'done' && !!r.candidate);
+}
+
+/**
+ * 右侧面板此刻该预览哪一版：用户点选过且那一版仍可预览，就用它；否则用最新的可预览版本。
+ * 返回 undefined 表示还没有任何可预览的版本（面板显示空状态或"生成中"）。
+ * 新版本生成完成后"自动切到它"由界面在检测到最新可预览版本变化时重置点选来完成，这里只做取值。
+ */
+export function resolvePreviewRoundId(rounds: DesktopDesignRound[], pickedId: string | null | undefined): string | undefined {
+  const list = previewableRounds(rounds);
+  if (pickedId && list.some((r) => r.id === pickedId)) return pickedId;
+  return list.length > 0 ? list[list.length - 1].id : undefined;
+}

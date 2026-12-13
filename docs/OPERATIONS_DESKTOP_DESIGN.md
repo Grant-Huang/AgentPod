@@ -197,6 +197,9 @@ window.AgentPodDesktop = {
 - **卡片会过期**：用户在卡片之后又说了话、规格有了新版本，旧卡片按钮置灰并注明"规格已更新，请使用后面最新的卡片"。生成中也置灰（"上一版还在生成，完成后再点"），同一时刻只允许一个生成，避免并行烧钱与结果错位。
 - **生成不阻塞讨论**：生成期间可继续在同一输入框发言（规格阶段对话走独立的 `design-turn`，不占用"生成中"状态，也不会被「停止生成」中止）；生成结果标注它依据的规格版本，之后规格再变化不会让旧结果"变成"新规格。
 - **版本号取代"第几轮"**：新桌面的候选从 v1 起，重新设计已有桌面则接着目标桌面最大版本号往后排（基线 v3，候选就是 v4、v5…）；失败的一轮不占号。固化时把所选候选的编号作为桌面版本号提交，服务端取 `max(最新版本+1, 请求编号)`（替换）或 `max(1, 请求编号)`（新建）；被丢弃的候选编号就空着，如实反映"那一版没有成为桌面版本"。旧会话里没有编号的轮次在加载边界一次性按顺序补号（`backfillVersionNumbers`）。
+- **左对话、右桌面**（`DesktopDesignSessionView.tsx` + `DesktopDesignPreviewPanel.tsx`）：桌面本来就是独立显示的，不挤在对话流里。对话流里每个版本只留一张小卡片（`DesktopDesignRoundCard.tsx`：依据的需求、构建过程、摘要与能力校验警告、「在右侧预览」「基于此版继续改」）；右侧面板在**有了第一个版本后才出现**，含版本切换条（v1、v2…，生成中的版本显示「vN 生成中」占位）、实时沙箱预览、Manifest 权限、HTML 源码与固化入口。预览哪一版由 `resolvePreviewRoundId` 决定：点选过且仍可预览就用它，否则跟随最新可预览版本；新的一版生成完成会自动切过去。
+- **预览可全屏，有数据连接就是实时的**：预览就是真实的沙箱画布（`DesktopCanvas`），绑定了世界的读操作直接读真数据，写操作只出 Dry-run，服务端刷新频率下限照常生效——全屏只是放大，不放宽任何限制。全屏用页面内覆盖层（不用浏览器全屏接口），同一个根元素只切换样式，iframe 不会被重新挂载，页面里已读到的数据和状态保留；切换版本不会掉出全屏。退出：面板里的「退出全屏」，或焦点不在页面内时按 `Esc`（焦点在沙箱 iframe 内时按键事件到不了宿主，所以退出按钮始终可见）。
+- **窄屏**：工作区宽度不足 900px 放不下两栏（左栏 440px + 预览）时，改为顶部「对话 | 预览」分段切换，同一时刻只显示一边；对话页上有新版本完成时，「预览」上亮一个提示点。
 - **会话持久化**：`ChatSession.desktopDesignTurns`（对话）、`desktopDesignSpec` / `desktopDesignSpecRevision`（当前规格与版本）随会话保存，刷新或切标签后不丢；页面刷新时仍在生成中的一轮标为"页面刷新中断，请重新生成"。
 
 **过程信息只显示系统真正知道的事，不做假进度条**：各步骤的细节写具体（逐个世界及其操作数、注入了多少记忆/术语/文档、基准是什么、最终绑定了哪些操作与哪些写操作、校验提醒）；模型生成整页代码这一步没有百分比，界面显示"已用时间"，并在本机同一模型至少有 2 条历史记录时给出"整轮通常需要 X 到 Y"（取最近 10 条的 25%～75% 分位，`estimateRoundDuration`），样本不足就不显示，不编数字。不对时用户点卡片里的「停止生成」、继续在对话里改需求再试。
@@ -223,7 +226,7 @@ window.AgentPodDesktop = {
 - `POST /api/desktops/design-turn` 只更新规格并回复（低推理、2048 token、不给模型任何工具、对话只取最近 12 条），响应里的 `readiness` 是"能否生成"的唯一依据；`specRevision` 仅在规格内容变化时递增，供界面判断"可生成"卡片是否过期。
 - `POST /api/desktops/design-preview` **必须带 `spec`**（缺失返回 `400 { code: 'SPEC_REQUIRED' }`）：路由在开启流式响应**之前**预检，未就绪返回 `409 { code: 'SPEC_NOT_READY', readiness }`；`designDesktopWithLLM` 内再强制一次，未就绪**不调用任何模型**。就绪时以规格作为设计思路（`specToPlan`），不再自动多调一次模型出思路。
 
-**界面与状态**：对话里的「可生成」卡片、单一提交按钮与版本号已上线（见 4.0）；右侧独立的桌面面板（版本切换、全屏预览）由后续 PR 完成。旧的「自动先出设计思路」两阶段路径已删除，规格就是设计计划，一次生成只调用一次模型。
+**界面与状态**：对话里的「可生成」卡片、单一提交按钮、版本号、右侧独立的桌面预览面板（版本切换、全屏）均已上线（见 4.0）。旧的「自动先出设计思路」两阶段路径已删除，规格就是设计计划，一次生成只调用一次模型。
 
 ### 4.1 设计/重设计上下文组装
 当用户在 `desktop_design` 设计态会话新建或点选某桌面「重设计」时，服务端在无状态接口 `/api/desktops/design-preview` 聚合以下上下文送给所选模型（默认 `escalation`）：
@@ -254,7 +257,7 @@ desktopId?: string;
 
 ### 5.2 运行态桌面专属会话 vs 设计态会话（职责严格隔离）
 - **运行态桌面专属会话（右侧抽屉，`scope === 'desktop'`）**：带着当前桌面的名称、分类、版本状态与绑定操作上下文，走 `/api/chat/stream`（Direct-first 三级执行 + World 只读工具）做精益/6-Sigma 诊断与日常提问；**不直接改写桌面源码**。
-- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。**创建时没有任何要选或要填的配置**：首屏（`DesktopDesignIntro.tsx`）只有输入框、几个「试试」示例和「载入示例桌面」入口，外加一行只读的「将使用哪些世界」说明。业务分类、桌面名称由模型生成（新建桌面时在固化确认弹窗里可改名；重设计保持原名）；数据源默认使用**全部已连接世界**，范围由「设置 → 外部世界」里的操作开关（只能关）与桌面 Manifest 白名单在服务端收窄，不在设计会话里逐次勾选；设计模型统一使用全局重推理档，缺密钥属于全局问题，不在此处提示。对话先行（见 §4.0）：先用 `POST /api/desktops/design-turn` 在对话里落实规格，点「可生成」卡片后才调用 `design-preview`。每个版本卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 按已确认的规格生成 → HTML/Manifest 校验」主要构建步骤（见 §4.0）与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
+- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。**创建时没有任何要选或要填的配置**：首屏（`DesktopDesignIntro.tsx`）只有输入框、几个「试试」示例和「载入示例桌面」入口，外加一行只读的「将使用哪些世界」说明。业务分类、桌面名称由模型生成（新建桌面时在固化确认弹窗里可改名；重设计保持原名）；数据源默认使用**全部已连接世界**，范围由「设置 → 外部世界」里的操作开关（只能关）与桌面 Manifest 白名单在服务端收窄，不在设计会话里逐次勾选；设计模型统一使用全局重推理档，缺密钥属于全局问题，不在此处提示。对话先行（见 §4.0）：先用 `POST /api/desktops/design-turn` 在对话里落实规格，点「可生成」卡片后才调用 `design-preview`。每个版本卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 按已确认的规格生成 → HTML/Manifest 校验」主要构建步骤（见 §4.0）与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后在右侧预览面板里点「确认固化上线」，走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
 
 ### 5.3 跨桌面 Tab 联动与刷新
 - 右侧顶部多标签栏支持同时承载运行态桌面 Tab 与设计会话 Tab（`getDesktopTabKey` 区分 `desktopId` 与 `design:<sessionId>`）。
@@ -299,8 +302,8 @@ desktopId?: string;
    - 已实现 `.agentpod_desktops.json` 原子落盘（单激活版 + 个人归档库 + 引导示例）；
    - 已实现 `invokeDesktopOperation` / `invokeManifestOperation` 三重门禁与每桌面运行态 `ReferenceLedger`；
    - 已实现 G-UI 无状态设计/重设计流水线与 Manifest Diff 校验。
-3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopFloatingChat.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignIntro.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：
-   - 已实现多类型多标签页栏、来源/`as_of` 工具栏、开发态 Dry-run 参数预览横幅、固化审查弹窗、个人历史归档库、设计会话分叉预览与浮动可收起/可拖拽移动的桌面专属分析会话框（收起至右下角图标，点击其他桌面区域自动折叠正文仅保留输入框）。
+3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopFloatingChat.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignPreviewPanel.tsx`, `src/components/DesktopDesignIntro.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：
+   - 已实现多类型多标签页栏、来源/`as_of` 工具栏、开发态 Dry-run 参数预览横幅、固化审查弹窗、个人历史归档库、设计会话分叉预览（右侧预览面板含全屏）与浮动可收起/可拖拽移动的桌面专属分析会话框（收起至右下角图标，点击其他桌面区域自动折叠正文仅保留输入框）。
 4. **左栏与主应用集成**（`src/components/ChatHistorySidebar.tsx`, `src/App.tsx`, `src/shared/types.ts`）：
    - 已上线左栏顶部「会话 | 工作桌面」切换，进入工作桌面时自动打开默认桌面（置顶优先，无桌面时进入新建设计会话；已有空的新建设计会话时复用，不重复新建），支持桌面清单、归档库入口与桌面专属历史会话；
    - 设计会话（`mode: 'desktop_design'`）支持持久化、分叉继续设计与固化上线。
