@@ -108,6 +108,16 @@
       "note": "GLM-5.2 可关闭思考，并支持 reasoning_effort（文档：low/medium 映射为 high，xhigh 映射为 max；默认 max）。来源：https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
     },
     {
+      "id": "zhipu-glm-4.7-flashx",
+      "providers": ["zhipu"],
+      "match": "^glm-4\\.7-flashx",
+      "levels": {
+        "off": { "thinking": { "type": "disabled" } },
+        "high": { "thinking": { "type": "enabled" } }
+      },
+      "note": "GLM-4.7-FlashX 作为轻量档默认：按部署方提供的配置，轻量档发送 thinking.type=disabled（关闭思考，换取低延迟）；没有强度参数，只有开/关两档。官方思考文档的型号清单里没有单独列出 GLM-4.7-FlashX（GLM-4.7 标注为强制思考），所以「能否关闭」未在官方文档中核对，也未用真实密钥调用过。必须排在 zhipu-glm-forced 之前。来源：部署方配置；https://docs.bigmodel.cn/cn/guide/capabilities/thinking.md"
+    },
+    {
       "id": "zhipu-glm-forced",
       "providers": ["zhipu"],
       "match": "^glm-(4\\.7|4\\.5v)",

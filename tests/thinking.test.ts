@@ -60,6 +60,31 @@ describe('内置能力声明', () => {
     assert.equal(unknown.patch, undefined);
   });
 
+  it('智谱 GLM 默认：轻量 GLM-4.7-FlashX 发 thinking disabled；强推理 GLM-5.4 默认 high 且不能关', () => {
+    const light = resolveThinking({ provider: 'zhipu', modelId: 'glm-4.7-flashx' }, 'lightweight');
+    assert.equal(light.entryId, 'zhipu-glm-4.7-flashx', '必须命中 FlashX 专用条目，而不是 GLM-4.7 的强制思考条目');
+    assert.equal(light.applied, 'off');
+    assert.equal(light.willSend, true, '默认就要下发 disabled，不能像 GLM-4.7 那样什么都不发');
+    assert.deepEqual(light.patch, { thinking: { type: 'disabled' } });
+    // 大小写不敏感：界面里按 GLM-4.7-FlashX 书写同样命中
+    assert.equal(resolveThinking({ provider: 'zhipu', modelId: 'GLM-4.7-FlashX' }, 'lightweight').entryId, 'zhipu-glm-4.7-flashx');
+
+    const heavy = resolveThinking({ provider: 'zhipu', modelId: 'glm-5.4' }, 'escalation');
+    assert.equal(heavy.applied, 'high');
+    assert.deepEqual(heavy.patch, { thinking: { type: 'enabled' }, reasoning_effort: 'high' });
+    // GLM-5.4 官方文档：不再支持关闭思考，off 必须降到最低档 low，绝不能发 disabled
+    const forcedOff = resolveThinking({ provider: 'zhipu', modelId: 'glm-5.4', thinking: 'off' }, 'lightweight');
+    assert.equal(forcedOff.applied, 'low');
+    assert.deepEqual(forcedOff.patch, { thinking: { type: 'enabled' }, reasoning_effort: 'low' });
+  });
+
+  it('智谱 GLM-4.7（非 FlashX）保持原规则：强制思考，默认不下发任何参数', () => {
+    const r = resolveThinking({ provider: 'zhipu', modelId: 'glm-4.7' }, 'lightweight');
+    assert.equal(r.entryId, 'zhipu-glm-forced');
+    assert.equal(r.willSend, false);
+    assert.equal(r.patch, undefined);
+  });
+
   it('OpenRouter：默认不下发，手动选择才下发', () => {
     assert.equal(resolveThinking({ provider: 'openrouter', modelId: 'x/y' }, 'lightweight').patch, undefined);
     assert.deepEqual(
