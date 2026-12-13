@@ -120,6 +120,44 @@ describe('McpHttpCaller 真实网络：连接失败的原因', () => {
   });
 });
 
+describe('HTTP 状态码提示：连上了但不是 MCP 监听端口', () => {
+  /** 起一个对所有请求都返回固定状态码的服务（模拟指到了工作台端口等非 MCP 服务） */
+  async function withStatus(status: number, fn: (url: string) => Promise<void>) {
+    const srv = http.createServer((_req, res) => res.writeHead(status).end());
+    await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+    try {
+      const { port } = srv.address() as net.AddressInfo;
+      await fn(`http://127.0.0.1:${port}/mcp`);
+    } finally {
+      await new Promise<void>((r) => srv.close(() => r()));
+    }
+  }
+
+  it('404/405：提示"可能不是 MCP 监听端口"，且不含地址与端口', async () => {
+    for (const status of [404, 405]) {
+      await withStatus(status, async (url) => {
+        await assert.rejects(McpHttpCaller.connect(url), (e: WorldError) => {
+          assert.equal(e.code, 'WORLD_UNAVAILABLE');
+          assert.match(e.message, new RegExp(`HTTP ${status}`));
+          assert.match(e.message, /可能不是 MCP 监听端口/);
+          assert.ok(!e.message.includes('127.0.0.1') && !/\d{4,5}/.test(e.message.replace(String(status), '')), e.message);
+          return true;
+        });
+      });
+    }
+  });
+
+  it('500 等其他状态码：只报状态码，不乱给"端口"提示', async () => {
+    await withStatus(500, async (url) => {
+      await assert.rejects(McpHttpCaller.connect(url), (e: WorldError) => {
+        assert.match(e.message, /HTTP 500/);
+        assert.ok(!/监听端口/.test(e.message), e.message);
+        return true;
+      });
+    });
+  });
+});
+
 describe('连接测试：把原因带给设置页', () => {
   async function runWith(url: string, tokenEnv = 'AGENTPOD_TEST_ERR_TOKEN') {
     const origCwd = process.cwd();
