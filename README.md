@@ -273,7 +273,7 @@ npm run start    # 生产模式运行 server.ts
 │       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
 │       ├── DesktopFloatingChat.tsx      # 工作桌面浮动、可收起、可拖拽移动专属会话框
 │       ├── DesktopDesignSessionView.tsx # G-UI 多轮设计会话视图与原型卡片分支交互
-│       ├── DesktopDesignSetup.tsx       # G-UI 设计会话配置区
+│       ├── DesktopDesignIntro.tsx       # G-UI 设计会话首屏（试试示例、载入示例桌面、只读的世界说明；无任何要填的配置）
 │       ├── DesktopDesignRoundCard.tsx   # G-UI 单轮原型与 Manifest Diff 预览卡片
 │       ├── DesktopSolidifyModal.tsx     # 确认固化与权限 Diff 审查弹窗
 │       ├── DesktopArchiveModal.tsx      # 个人历史桌面归档库（查看/捞回/删除）

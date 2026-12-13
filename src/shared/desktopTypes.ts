@@ -2,7 +2,7 @@
  * 制造运营工作桌面（Operations Desktop）共享类型与纯逻辑函数。
  * 前后端共用，不依赖 Node fs 或 DOM。
  */
-import type { ChatTraceItem, ModelEndpointConfig, TokenUsage } from './types';
+import type { ChatTraceItem, TokenUsage } from './types';
 
 export type DesktopCategory = 'lean' | 'quality' | 'oee' | 'six_sigma' | 'mes_form' | 'custom';
 
@@ -15,11 +15,10 @@ export const DESKTOP_CATEGORY_LABELS: Record<DesktopCategory, string> = {
   custom: '综合运营看板',
 };
 
+/** 设计会话首屏的「试试」示例：只提供一段提示词，点击后填进输入框（不再同时改分类/名称） */
 export interface DesktopDesignPreset {
   id: string;
   label: string;
-  name: string;
-  category: DesktopCategory;
   prompt: string;
 }
 
@@ -27,28 +26,30 @@ export const DESKTOP_DESIGN_PRESETS: DesktopDesignPreset[] = [
   {
     id: 'oee_board',
     label: '产线 OEE 与停机监控台',
-    name: '产线 OEE 与在制工单监控台',
-    category: 'oee',
     prompt:
       '生成产线 OEE 监控与在制工单异常看板：顶部展示 OEE、稼动率、性能率、一次合格率 KPI 卡片；中部按产线展示工单表，支持筛选产线并点击工单行带 work_order_no 跳转到报工桌面（intent: work_order_report）。',
   },
   {
     id: 'mes_report',
     label: '工序报工 MES 表单',
-    name: '工单工序报工录入台（MES）',
-    category: 'mes_form',
     prompt:
       '生成替代传统 MES 的工单报工页面：支持接收 work_order_no 联动参数自动回填工单号，直连查询工单详情并允许填报合格数、不良数与停机原因后提交写入（开发态触发 Dry-run 参数校验预览）。',
   },
   {
     id: 'six_sigma',
     label: '来料质量 6-Sigma Cp/Cpk 看板',
-    name: '关键工序 Cp/Cpk 与 SPC 预警台',
-    category: 'six_sigma',
     prompt:
       '生成质量 6-Sigma Cp/Cpk 分析工作台：展示关键尺寸均值/标准差、Cp/Cpk 达标率、Xbar-R 趋势与不良 Pareto 分布，并在显著位置标出统计观测时间与样本量。',
   },
 ];
+
+/** 把可用世界概括成设计会话首屏的一行只读文字；没有可用世界时如实说明将生成演示数据原型 */
+export function describeWorldsLine(worlds: DesktopWorldOption[]): string {
+  const usable = worlds.filter((w) => !w.unavailable);
+  if (usable.length === 0) return '未连接外部世界：将生成带「示例数据」标识的原型';
+  const names = usable.slice(0, 2).map((w) => w.label || w.worldId);
+  return `将使用：${names.join('、')}${usable.length > 2 ? ` 等 ${usable.length} 个世界` : ''}`;
+}
 
 export type DesktopOperationMode = 'observe_list' | 'observe_get' | 'query' | 'subscribe' | 'write';
 
@@ -136,12 +137,12 @@ export interface DesktopSummary {
   updatedAt: string;
 }
 
+/**
+ * 设计会话配置：只剩"改哪个已有桌面"和"下一轮基于哪一轮"两项，都是会话状态而非用户要填的表单。
+ * 业务分类、桌面名称由模型生成；数据源默认使用所有已启用的世界（范围在「设置 → 外部世界」里收窄）；
+ * 设计模型统一使用全局重推理档。旧会话里残留的 name/category/worldIds/endpoint 字段不再被读取。
+ */
 export interface DesktopDesignConfig {
-  name?: string;
-  category: DesktopCategory;
-  worldIds: string[];
-  /** 缺省使用全局 settings.escalation */
-  endpoint?: ModelEndpointConfig;
   /** 若绑定已有桌面，则为重设计会话 */
   targetDesktopId?: string;
   targetDesktopName?: string;
@@ -164,7 +165,6 @@ export interface DesktopDesignRound {
   createdAt: string;
   prompt: string;
   baseLabel?: string;
-  configSnapshot: DesktopDesignConfig;
   model?: { provider: string; modelId: string; thinking?: string };
   durationMs?: number;
   usage?: TokenUsage;

@@ -190,7 +190,7 @@ window.AgentPodDesktop = {
 
 ### 4.1 设计/重设计上下文组装
 当用户在 `desktop_design` 设计态会话新建或点选某桌面「重设计」时，服务端在无状态接口 `/api/desktops/design-preview` 聚合以下上下文送给所选模型（默认 `escalation`）：
-1. **真实 World 能力快照**：从 `getWorldRegistry()` 读取所有可用世界摘要与 `world_describe` 字段级明细（确保生成的 `AgentPodDesktop.invoke(...)` 操作 ID、参数名和返回字段名 100% 源自真实能力卡片，严禁臆造字段）。
+1. **真实 World 能力快照**：从 `getWorldRegistry()` 读取所有可用世界摘要（不再按用户勾选过滤）与 `world_describe` 字段级明细（确保生成的 `AgentPodDesktop.invoke(...)` 操作 ID、参数名和返回字段名 100% 源自真实能力卡片，严禁臆造字段）。
    - 若工作区暂未配置 `.agentpod_worlds.json` 或没有已连接世界，模型需诚实告知用户并仅生成**明确标示「演示示例数据」的纯静态交互原型**（Manifest 为空或仅作结构示意），绝不伪造实时系统连线。
 2. **记忆与 Taste 约束**：注入 `cognition.ts` 中已确认的工厂 `Memory`、核心 `Soul` 原则及 `html_ui` / `charts` 维度 `TasteRule`（高对比浅色工作台、零失效外链、零占位死按钮、图表量纲对齐）。
 3. **L1 制造知识库摘要**：注入当前关联的术语词典（`glossary.ts` 已确认词条）及设计会话中挂载的 SOP/文档关键片段（`docParser.ts`）。
@@ -217,7 +217,7 @@ desktopId?: string;
 
 ### 5.2 运行态桌面专属会话 vs 设计态会话（职责严格隔离）
 - **运行态桌面专属会话（右侧抽屉，`scope === 'desktop'`）**：带着当前桌面的名称、分类、版本状态与绑定操作上下文，走 `/api/chat/stream`（Direct-first 三级执行 + World 只读工具）做精益/6-Sigma 诊断与日常提问；**不直接改写桌面源码**。
-- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。每轮卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 模型生成 → HTML/Manifest 校验」主要构建步骤与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
+- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。**创建时没有任何要选或要填的配置**：首屏（`DesktopDesignIntro.tsx`）只有输入框、几个「试试」示例和「载入示例桌面」入口，外加一行只读的「将使用哪些世界」说明。业务分类、桌面名称由模型生成（新建桌面时在固化确认弹窗里可改名；重设计保持原名）；数据源默认使用**全部已连接世界**，范围由「设置 → 外部世界」里的操作开关（只能关）与桌面 Manifest 白名单在服务端收窄，不在设计会话里逐次勾选；设计模型统一使用全局重推理档，缺密钥属于全局问题，不在此处提示。每轮卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 模型生成 → HTML/Manifest 校验」主要构建步骤与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
 
 ### 5.3 跨桌面 Tab 联动与刷新
 - 右侧顶部多标签栏支持同时承载运行态桌面 Tab 与设计会话 Tab（`getDesktopTabKey` 区分 `desktopId` 与 `design:<sessionId>`）。
@@ -237,7 +237,7 @@ desktopId?: string;
 | `GET /api/desktops/archived` | 列出个人历史桌面归档库条目 |
 | `GET /api/desktops/worlds` | 返回给设计器看的可用 World 能力摘要（只含标签、状态与操作元数据，不含连接凭据） |
 | `POST /api/desktops/starter` | 一键生成引导示例桌面（优先直连真实 World，无 World 时生成示例联动双桌面） |
-| `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送主要构建步骤与最终结果） |
+| `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送主要构建步骤与最终结果）；请求体只认 `prompt`、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取 |
 | `POST /api/desktops/preview-invoke` | **设计原型预览调用**：强制服务端重校验 Manifest 并锁死 `mode: 'preview'`（写操作必走 Dry-run） |
 | `POST /api/desktops/solidify-round` | 将设计会话某一轮原型正式固化上线（新建桌面或替换已有目标桌面，旧桌面可选 `archive \| delete`） |
 | `POST /api/desktops/design` | 直接创建草稿桌面接口（只读看板可选 `autoSolidify`） |
@@ -261,10 +261,10 @@ desktopId?: string;
    - 已实现 `.agentpod_desktops.json` 原子落盘（单激活版 + 个人归档库 + 引导示例）；
    - 已实现 `invokeDesktopOperation` / `invokeManifestOperation` 三重门禁与每桌面运行态 `ReferenceLedger`；
    - 已实现 G-UI 无状态设计/重设计流水线与 Manifest Diff 校验。
-3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopFloatingChat.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignSetup.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：
+3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopFloatingChat.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignIntro.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：
    - 已实现多类型多标签页栏、来源/`as_of` 工具栏、开发态 Dry-run 参数预览横幅、固化审查弹窗、个人历史归档库、设计会话分叉预览与浮动可收起/可拖拽移动的桌面专属分析会话框（收起至右下角图标，点击其他桌面区域自动折叠正文仅保留输入框）。
 4. **左栏与主应用集成**（`src/components/ChatHistorySidebar.tsx`, `src/App.tsx`, `src/shared/types.ts`）：
-   - 已上线左栏顶部「会话 | 工作桌面」切换，进入工作桌面时自动打开默认桌面（置顶优先，无桌面时进入新建设计会话），支持桌面清单、归档库入口与桌面专属历史会话；
+   - 已上线左栏顶部「会话 | 工作桌面」切换，进入工作桌面时自动打开默认桌面（置顶优先，无桌面时进入新建设计会话；已有空的新建设计会话时复用，不重复新建），支持桌面清单、归档库入口与桌面专属历史会话；
    - 设计会话（`mode: 'desktop_design'`）支持持久化、分叉继续设计与固化上线。
 5. **自动化测试覆盖**（`tests/desktops.test.ts`）：
    - 已覆盖单激活版本固化与替换归档/删除、个人历史库恢复、Manifest 白名单越权拦截、开发态与原型预览写操作 Dry-run 锁死、权限 Diff 计算、跨桌面联动匹配及端到端假 World 服务集成验证。

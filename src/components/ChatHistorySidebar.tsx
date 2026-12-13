@@ -691,7 +691,7 @@ export function ChatHistorySidebar({
                 <>
                   {filteredDesktops.length === 0 ? (
                     <div className="px-3 py-6 text-center text-xs text-slate-400">
-                      {q ? '没有匹配的工作桌面' : '暂无工作桌面，点上方新建或右侧载入示例'}
+                      {q ? '没有匹配的工作桌面' : '暂无工作桌面，点上方「新建桌面」开始设计'}
                     </div>
                   ) : (
                     <>

@@ -8,6 +8,7 @@ import express from 'express';
 import {
   DESKTOP_DESIGN_PRESETS,
   computeManifestDiff,
+  describeWorldsLine,
   findMatchingDesktops,
   getDesktopTabKey,
   sanitizeScalarParams,
@@ -175,8 +176,17 @@ describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
     );
     assert.ok(DESKTOP_DESIGN_PRESETS.length >= 3);
     for (const p of DESKTOP_DESIGN_PRESETS) {
-      assert.ok(p.id && p.label && p.name && p.prompt.trim().length > 10);
+      assert.ok(p.id && p.label && p.prompt.trim().length > 10);
     }
+  });
+
+  it('describeWorldsLine：只读说明将使用哪些世界；没有可用世界时如实说明是示例数据原型', () => {
+    const w = (id: string, label: string, unavailable = false) => ({ worldId: id, label, unavailable, operations: [] });
+    assert.match(describeWorldsLine([]), /未连接外部世界/);
+    assert.match(describeWorldsLine([w('a', 'A', true)]), /未连接外部世界/, '不可用的世界不算连接');
+    assert.equal(describeWorldsLine([w('a', '工单快照')]), '将使用：工单快照');
+    assert.equal(describeWorldsLine([w('a', '甲'), w('b', '乙')]), '将使用：甲、乙');
+    assert.equal(describeWorldsLine([w('a', '甲'), w('b', '乙'), w('c', '丙', true), w('d', '丁')]), '将使用：甲、乙 等 3 个世界');
   });
 });
 
@@ -435,6 +445,56 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
+  });
+
+  it('设计入口不再有分类/名称/数据源/模型入参：名称与分类取自模型输出，世界上下文包含全部已连接世界，旧请求字段被忽略', async () => {
+    const reg = makeTestRegistry();
+    const seen: string[] = [];
+    const designed = await designDesktopWithLLM({
+      prompt: '做一个工单看板',
+      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+      reg,
+      // 旧版客户端/旧会话可能还带着这些字段：类型上已不存在，运行时必须被忽略（用类型断言模拟旧请求）
+      ...({ name: '旧名字', category: 'oee', worldIds: ['不存在的世界'] } as object),
+      invokeModel: async (req) => {
+        seen.push(req.messages.map((m) => m.text).join('\n'));
+        return {
+          text: JSON.stringify({
+            name: '模型起的名字',
+            description: 'd',
+            category: 'quality',
+            summary: 's',
+            manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+            html: '<!DOCTYPE html><html><body>x</body></html>',
+          }),
+          toolCalls: [],
+        };
+      },
+    });
+    assert.equal(designed.name, '模型起的名字', '名称来自模型，不是入参');
+    assert.equal(designed.category, 'quality', '分类来自模型，不是入参');
+    // 旧入参 worldIds 指向不存在的世界，如果还被读取，世界上下文里就看不到 mes
+    assert.ok(seen[0].includes('"worldId": "mes"'), '设计者应看到全部已连接世界');
+  });
+
+  it('设计入口：模型没给分类时落到 custom，不会取旧入参', async () => {
+    const reg = makeTestRegistry();
+    const designed = await designDesktopWithLLM({
+      prompt: 'x',
+      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+      reg,
+      ...({ category: 'oee' } as object),
+      invokeModel: async () => ({
+        text: JSON.stringify({
+          description: 'd',
+          summary: 's',
+          manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+          html: '<!DOCTYPE html><html><body>x</body></html>',
+        }),
+        toolCalls: [],
+      }),
+    });
+    assert.equal(designed.category, 'custom');
   });
 });
 

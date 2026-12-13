@@ -14,7 +14,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DESKTOP_CATEGORY_LABELS,
   type DesktopDesignConfig,
   type DesktopDesignRound,
   type DesktopSolidifyPreviousBehavior,
@@ -22,38 +21,34 @@ import {
   type DesktopWorldOption,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
-import type { ChatSession, GatewaySettings, ProviderStatus } from '../shared/types';
+import type { ChatSession } from '../shared/types';
 import { DesktopDesignRoundCard } from './DesktopDesignRoundCard';
-import { DesktopDesignSetup } from './DesktopDesignSetup';
+import { DesktopDesignIntro } from './DesktopDesignIntro';
 
 interface DesktopDesignSessionViewProps {
   session: ChatSession;
   allDesktops: DesktopSummary[];
   /** 若是针对现有桌面的重设计会话，传入其实体详情 */
   targetDesktop: OperationsDesktop | null;
-  settings: GatewaySettings;
-  providers: ProviderStatus[];
   isRunning: boolean;
   onUpdateConfig: (next: DesktopDesignConfig) => void;
   onRunRound: (prompt: string) => void;
   onAbortRound: () => void;
   onSolidifyRound: (
     round: DesktopDesignRound,
-    opts: { previousBehavior: DesktopSolidifyPreviousBehavior },
+    opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string },
   ) => Promise<void>;
   onUploadDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDocument: (sessionId: string, docId: string) => void;
   onOpenDesktop: (desktopId: string) => void;
-  onJumpToKeys: () => void;
-  onOpenSettings: () => void;
+  /** 载入示例桌面（首屏「没有想法？」入口） */
+  onCreateStarterPack: () => Promise<void>;
 }
 
 export function DesktopDesignSessionView({
   session,
   allDesktops,
   targetDesktop,
-  settings,
-  providers,
   isRunning,
   onUpdateConfig,
   onRunRound,
@@ -62,20 +57,14 @@ export function DesktopDesignSessionView({
   onUploadDocuments,
   onRemoveDocument,
   onOpenDesktop,
-  onJumpToKeys,
-  onOpenSettings,
+  onCreateStarterPack,
 }: DesktopDesignSessionViewProps) {
   const rounds = session.desktopDesignRounds ?? [];
-  const config: DesktopDesignConfig = session.desktopDesignConfig ?? {
-    category: 'custom',
-    worldIds: [],
-  };
+  const config: DesktopDesignConfig = session.desktopDesignConfig ?? {};
 
   const [promptInput, setPromptInput] = useState('');
-  const [worlds, setWorlds] = useState<DesktopWorldOption[]>([]);
-  const [worldsLoading, setWorldsLoading] = useState(true);
-  const [worldsError, setWorldsError] = useState<string | null>(null);
-  const [expandToken, setExpandToken] = useState(0);
+  // 世界清单只用来在首屏只读地说明"将使用哪些世界"；null 表示还在加载或获取失败（此时不显示这一行，不猜）
+  const [worlds, setWorlds] = useState<DesktopWorldOption[] | null>(null);
   const [uploading, setUploading] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -87,22 +76,12 @@ export function DesktopDesignSessionView({
   // 读取真实 World 能力卡片
   useEffect(() => {
     let active = true;
-    setWorldsLoading(true);
     fetch('/api/desktops/worlds')
       .then((r) => r.json())
       .then((data) => {
-        if (!active) return;
-        if (Array.isArray(data.worlds)) {
-          setWorlds(data.worlds as DesktopWorldOption[]);
-        }
-        setWorldsError(null);
+        if (active && Array.isArray(data.worlds)) setWorlds(data.worlds as DesktopWorldOption[]);
       })
-      .catch(() => {
-        if (active) setWorldsError('无法获取 World Protocol 能力列表');
-      })
-      .finally(() => {
-        if (active) setWorldsLoading(false);
-      });
+      .catch(() => undefined);
     return () => {
       active = false;
     };
@@ -144,8 +123,6 @@ export function DesktopDesignSessionView({
     : undefined;
   const baseRoundIndex = baseRound ? rounds.findIndex((r) => r.id === baseRound.id) + 1 : -1;
 
-  const activeEndpoint = config.endpoint ?? settings.escalation;
-
   const handleSubmit = () => {
     const text = promptInput.trim();
     if (!text || isRunning) return;
@@ -178,8 +155,6 @@ export function DesktopDesignSessionView({
             <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span className="truncate">{session.title}</span>
           </span>
-          <span className="text-slate-300" aria-hidden="true">·</span>
-          <span className="text-slate-600">{DESKTOP_CATEGORY_LABELS[config.category]}</span>
           {config.targetDesktopId && (
             <button
               type="button"
@@ -225,17 +200,7 @@ export function DesktopDesignSessionView({
               allDesktops={allDesktops}
               targetDesktop={targetDesktop}
               onUseAsBase={(picked) => {
-                onUpdateConfig({
-                  ...config,
-                  name: picked.candidate?.name || config.name,
-                  category: picked.candidate?.category || config.category,
-                  worldIds:
-                    picked.candidate?.manifest.worldIds.length
-                      ? picked.candidate.manifest.worldIds
-                      : config.worldIds,
-                  baseRoundId: picked.id,
-                });
-                setExpandToken((n) => n + 1);
+                onUpdateConfig({ ...config, baseRoundId: picked.id });
                 requestAnimationFrame(() => textareaRef.current?.focus());
               }}
               onRetryPrompt={(p) => {
@@ -247,25 +212,17 @@ export function DesktopDesignSessionView({
             />
           ))}
 
-          <DesktopDesignSetup
-            config={config}
-            worlds={worlds}
-            worldsLoading={worldsLoading}
-            worldsError={worldsError}
-            settings={settings}
-            providers={providers}
-            documents={session.documents}
-            compact={rounds.length > 0}
-            expandToken={expandToken}
-            disabled={isRunning}
-            onChange={onUpdateConfig}
-            onApplyPresetPrompt={(presetPrompt) => {
-              setPromptInput(presetPrompt);
-              requestAnimationFrame(() => textareaRef.current?.focus());
-            }}
-            onJumpToKeys={onJumpToKeys}
-            onOpenSettings={onOpenSettings}
-          />
+          {rounds.length === 0 && (
+            <DesktopDesignIntro
+              targetDesktopName={config.targetDesktopName}
+              worlds={worlds}
+              onPickPrompt={(presetPrompt) => {
+                setPromptInput(presetPrompt);
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
+              onLoadStarter={config.targetDesktopId ? undefined : onCreateStarterPack}
+            />
+          )}
         </div>
       </div>
 
@@ -346,7 +303,7 @@ export function DesktopDesignSessionView({
                 placeholder={
                   rounds.length > 0
                     ? '输入本轮想修改或补充的页面元素、指标或表单字段（例：顶部增加停机原因 Top5 柱状图，工单表加良率预警高亮）…'
-                    : '描述你需要的工作桌面、核心指标与联动操作（或点击上方「快捷填充场景」）…'
+                    : '描述你想要的看板或表单：看什么指标、按什么维度、能做什么操作…'
                 }
                 className="flex-1 resize-none border-0 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1.5 leading-relaxed"
               />
@@ -375,10 +332,7 @@ export function DesktopDesignSessionView({
           </div>
 
           <div className="mt-1.5 px-1 flex items-center justify-between gap-2 text-[11px] text-slate-400">
-            <span className="truncate font-mono">
-              G-UI 模型：{activeEndpoint.modelId} · World：{config.worldIds.length > 0 ? config.worldIds.join(', ') : '自动'}
-            </span>
-            <span className="hidden sm:inline shrink-0">Enter 生成 · Shift+Enter 换行</span>
+            <span className="hidden sm:inline shrink-0 ml-auto">Enter 生成 · Shift+Enter 换行</span>
           </div>
         </div>
       </div>

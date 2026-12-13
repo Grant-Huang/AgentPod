@@ -13,7 +13,9 @@ interface DesktopSolidifyModalProps {
   runtimeErrors: string[];
   busy: boolean;
   confirmLabel?: string;
-  onConfirm: (opts: { previousBehavior: DesktopSolidifyPreviousBehavior }) => Promise<void>;
+  /** 新建桌面时允许确认/修改名称（名称由模型生成，用户不必事先填写）；更新已有桌面时保持原名 */
+  allowRename?: boolean;
+  onConfirm: (opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string }) => Promise<void>;
   onClose: () => void;
 }
 
@@ -23,12 +25,14 @@ export function DesktopSolidifyModal({
   runtimeErrors,
   busy,
   confirmLabel = '确认固化上线',
+  allowRename = false,
   onConfirm,
   onClose,
 }: DesktopSolidifyModalProps) {
   const active = desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
   const diff = computeManifestDiff(active?.manifest, draft.manifest);
   const [previousBehavior, setPreviousBehavior] = useState<DesktopSolidifyPreviousBehavior>('archive');
+  const [nameDraft, setNameDraft] = useState(desktop.name);
 
   return (
     <div
@@ -56,6 +60,20 @@ export function DesktopSolidifyModal({
         </div>
 
         <div className="p-5 space-y-4 max-h-[75vh] overflow-y-auto text-xs text-slate-700">
+          {/* 桌面名称：只在新建时出现，预填模型起的名字 */}
+          {allowRename && (
+            <label className="block">
+              <span className="font-semibold text-slate-900">桌面名称</span>
+              <input
+                type="text"
+                value={nameDraft}
+                maxLength={60}
+                onChange={(e) => setNameDraft(e.target.value)}
+                className="mt-1.5 w-full rounded-md border border-slate-300 bg-white px-3 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+              />
+            </label>
+          )}
+
           {/* 预览健康检查 */}
           {runtimeErrors.length > 0 ? (
             <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 flex items-start gap-2.5 text-amber-900">
@@ -207,7 +225,7 @@ export function DesktopSolidifyModal({
           <button
             type="button"
             disabled={busy}
-            onClick={() => void onConfirm({ previousBehavior })}
+            onClick={() => void onConfirm({ previousBehavior, name: allowRename ? nameDraft.trim() || undefined : undefined })}
             className="px-4 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50"
           >
             {busy ? '正在固化…' : confirmLabel}

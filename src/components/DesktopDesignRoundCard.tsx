@@ -43,7 +43,7 @@ interface DesktopDesignRoundCardProps {
   onRetryPrompt: (prompt: string) => void;
   onSolidify: (
     round: DesktopDesignRound,
-    opts: { previousBehavior: DesktopSolidifyPreviousBehavior },
+    opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string },
   ) => Promise<void>;
   onOpenDesktop: (desktopId: string) => void;
 }
@@ -139,7 +139,7 @@ export function DesktopDesignRoundCard({
     return { desktop, version, tabState };
   }, [candidate, targetDesktop, round.id, round.prompt, round.createdAt, index]);
 
-  const handleConfirmSolidify = async (opts: { previousBehavior: DesktopSolidifyPreviousBehavior }) => {
+  const handleConfirmSolidify = async (opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string }) => {
     setSolidifyBusy(true);
     setSolidifyError(null);
     try {
@@ -167,8 +167,12 @@ export function DesktopDesignRoundCard({
               <span className="text-slate-600 truncate">基线：{round.baseLabel}</span>
             </>
           )}
-          <span className="text-slate-300" aria-hidden="true">·</span>
-          <span className="text-slate-500">{DESKTOP_CATEGORY_LABELS[round.configSnapshot.category]}</span>
+          {candidate && (
+            <>
+              <span className="text-slate-300" aria-hidden="true">·</span>
+              <span className="text-slate-500">{DESKTOP_CATEGORY_LABELS[candidate.category]}</span>
+            </>
+          )}
           {round.createdAt && (
             <>
               <span className="text-slate-300" aria-hidden="true">·</span>
@@ -579,6 +583,7 @@ export function DesktopDesignRoundCard({
               runtimeErrors={runtimeErrors}
               busy={solidifyBusy}
               confirmLabel={targetDesktop ? '确认固化并升级' : '确认新建并固化'}
+              allowRename={!targetDesktop}
               onConfirm={handleConfirmSolidify}
               onClose={() => {
                 if (!solidifyBusy) setSolidifyOpen(false);
