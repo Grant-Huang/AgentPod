@@ -225,6 +225,11 @@ npm run start    # 生产模式运行 server.ts
 | `AGENTPOD_PI_SANDBOX` | 设为 `docker` 启用 Docker 沙箱（`AGENTPOD_PI_SANDBOX_IMAGE` / `AGENTPOD_PI_SANDBOX_NETWORK` 可调镜像与网络） | 环境变量 |
 | `AGENTPOD_PI_ENABLE_BASH` | 设为 `1` 在**宿主**启用 Pi bash（无沙箱时不安全，默认关闭） | 环境变量 |
 | `AGENTPOD_TASKS_FILE` | 任务持久化文件路径（空字符串表示不持久化） | 环境变量 |
+| `AGENTPOD_DESKTOPS_FILE` | 工作桌面持久化文件路径（默认 `.agentpod_desktops.json`） | 环境变量 |
+| `AGENTPOD_GLOSSARY_FILE` | 会议词典持久化文件路径（默认 `.agentpod_glossaries.json`） | 环境变量 |
+| `AGENTPOD_MODEL_OVERRIDES_FILE` | 思考参数覆盖文件路径（默认 `.agentpod_model_overrides.json`，空字符串表示不使用） | 环境变量 |
+| `AGENTPOD_RUNTIME_KEYS_FILE` | 应用内保存的密钥文件路径（默认 `.agentpod_runtime_keys.json`，主要用于测试隔离） | 环境变量 |
+| `TAVILY_BASE_URL` | 覆盖 Tavily 接口地址（默认 `https://api.tavily.com`，走代理或测试时使用） | 环境变量 |
 | `APP_URL` | 应用外部访问地址 | 环境变量 |
 
 > **说明**：`GEMINI_API_KEY` 与 `CUSTOM_LLM_API_KEY` 已从「密钥与连接」页签移除，仅从服务端环境变量读取；此前在界面保存过的自定义端点 Key 不再生效，请改用环境变量。
