@@ -78,6 +78,14 @@ describe('内置能力声明', () => {
     assert.deepEqual(forcedOff.patch, { thinking: { type: 'enabled' }, reasoning_effort: 'low' });
   });
 
+  it('智谱 GLM-5.3-Flash（套餐轻量默认）：不能关闭思考，轻量档默认降到 low 而不是发 disabled', () => {
+    const r = resolveThinking({ provider: 'zhipu', modelId: 'glm-5.3-flash' }, 'lightweight');
+    assert.equal(r.entryId, 'zhipu-glm-5.3-5.4');
+    assert.equal(r.applied, 'low', '官方文档：GLM-5.3-FLASH 不再支持关闭思考，off 降级为最低档');
+    assert.deepEqual(r.patch, { thinking: { type: 'enabled' }, reasoning_effort: 'low' });
+    assert.ok(!JSON.stringify(r.patch).includes('disabled'));
+  });
+
   it('智谱 GLM-4.7（非 FlashX）保持原规则：强制思考，默认不下发任何参数', () => {
     const r = resolveThinking({ provider: 'zhipu', modelId: 'glm-4.7' }, 'lightweight');
     assert.equal(r.entryId, 'zhipu-glm-forced');

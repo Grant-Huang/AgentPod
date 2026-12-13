@@ -280,7 +280,7 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'ZHIPU_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    suggestedSmallModels: ['glm-4.7-flashx', 'glm-4.7', 'glm-5'],
+    suggestedSmallModels: ['glm-5.3-flash', 'glm-4.7-flashx', 'glm-4.7', 'glm-5'],
     suggestedLargeModels: ['glm-5.4', 'glm-5.2', 'glm-5.1'],
   },
   deepseek: {

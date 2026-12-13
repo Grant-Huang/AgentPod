@@ -176,8 +176,9 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
     assert.equal(PROVIDER_CATALOG.deepseek.defaultBaseUrl, 'https://api.deepseek.com');
     assert.equal(PROVIDER_CATALOG.minimax.defaultBaseUrl, 'https://api.minimaxi.com/v1');
     assert.equal(PROVIDER_CATALOG.zhipu.envVarName, 'ZHIPU_API_KEY');
-    // 界面选中该服务商时取列表首项作为默认：轻量 GLM-4.7-FlashX，强推理 GLM-5.4
-    assert.equal(PROVIDER_CATALOG.zhipu.suggestedSmallModels[0], 'glm-4.7-flashx');
+    // 界面选中该服务商时取列表首项作为默认：轻量 GLM-5.3-Flash（Coding Plan 套餐支持的型号），强推理 GLM-5.4
+    assert.equal(PROVIDER_CATALOG.zhipu.suggestedSmallModels[0], 'glm-5.3-flash');
+    assert.ok(PROVIDER_CATALOG.zhipu.suggestedSmallModels.includes('glm-4.7-flashx'), '标准 API 用户仍可选 FlashX');
     assert.equal(PROVIDER_CATALOG.zhipu.suggestedLargeModels[0], 'glm-5.4');
   });
 
