@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { DESKTOP_CATEGORY_LABELS, type OperationsDesktop } from '../shared/desktopTypes';
 import type { ChatSession } from '../shared/types';
+import { isSubmitEnter } from '../shared/ime';
 import { ArtifactCard } from './ArtifactCard';
 
 export type FloatingChatMode = 'expanded' | 'compact' | 'minimized';
@@ -705,7 +706,7 @@ export function DesktopFloatingChat({
           value={composerInput}
           onChange={(e) => setComposerInput(e.target.value)}
           onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+            if (isSubmitEnter(e)) {
               e.preventDefault();
               void handleSubmit();
             }

@@ -29,6 +29,7 @@ import {
 } from '../shared/desktopTypes';
 import { mergeTimeline, offerViewForTurn, resolvePreviewRoundId, versionLabel } from '../shared/desktopConversation';
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
+import { isSubmitEnter } from '../shared/ime';
 import type { ChatSession } from '../shared/types';
 import { DesktopDesignOfferCard } from './DesktopDesignOfferCard';
 import { DesktopDesignPreviewPanel } from './DesktopDesignPreviewPanel';
@@ -434,9 +435,8 @@ export function DesktopDesignSessionView({
               disabled={turnPending}
               onChange={(e) => setPromptInput(e.target.value)}
               onKeyDown={(e) => {
-                // 与普通会话一致：Enter 提交、Shift+Enter 换行；输入法组合中（确认拼音候选）的 Enter 不提交。
-                // keyCode 229 是部分浏览器在组合结束的那次按键上仍会带的标记，一并排除。
-                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
+                // 与普通会话一致：Enter 提交、Shift+Enter 换行；输入法组合中（确认拼音候选）的 Enter 不提交
+                if (isSubmitEnter(e)) {
                   e.preventDefault();
                   handleSubmit();
                 }

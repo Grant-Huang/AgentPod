@@ -22,6 +22,7 @@ import {
 import { DESKTOP_CATEGORY_LABELS, type DesktopSummary } from '../shared/desktopTypes';
 import type { ChatSession } from '../shared/types';
 import { SIDEBAR_COMPACT_WIDTH, SIDEBAR_DEFAULT_WIDTH } from '../shared/sidebarLayout';
+import { isConfirmEnter } from '../shared/ime';
 import {
   CompareSessionIcon,
   CompareSessionPlusIcon,
@@ -308,7 +309,8 @@ export function ChatHistorySidebar({
               value={renameDraft}
               onChange={(e) => setRenameDraft(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter') commitRename(session.id);
+                // 输入法组合中（确认拼音候选）的 Enter 不算确认重命名
+                if (isConfirmEnter(e)) commitRename(session.id);
                 if (e.key === 'Escape') setRenamingId(null);
               }}
               onBlur={() => commitRename(session.id)}
