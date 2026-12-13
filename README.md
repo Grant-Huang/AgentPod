@@ -263,7 +263,7 @@ npm run start    # 生产模式运行 server.ts
 │   └── artifacts.ts           # MD / 交互式 HTML / DOCX / PPTX 生成与内存下载缓存
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / desktopTypes / desktopSpec / experiment / judge / advice / meeting / metrics 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / desktopTypes / desktopSpec / desktopConversation / experiment / judge / advice / meeting / metrics 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 主工作区、单/对比/设计会话调度、SSE 事件解析与流式状态机
 │   └── components/
@@ -272,10 +272,11 @@ npm run start    # 生产模式运行 server.ts
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
 │       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
 │       ├── DesktopFloatingChat.tsx      # 工作桌面浮动、可收起、可拖拽移动专属会话框
-│       ├── DesktopDesignSessionView.tsx # G-UI 多轮设计会话视图与原型卡片分支交互
-│       ├── DesktopDesignPlanBlock.tsx   # 设计会话本轮「设计思路」块（先于页面到达）
+│       ├── DesktopDesignSessionView.tsx # G-UI 对话先行的设计会话视图（对话流、单一发送按钮、版本卡片分支交互）
+│       ├── DesktopDesignPlanBlock.tsx   # 版本卡片里「本版依据的需求」块（由规格转成的设计计划）
 │       ├── DesktopDesignIntro.tsx       # G-UI 设计会话首屏（试试示例、载入示例桌面、只读的世界说明；无任何要填的配置）
-│       ├── DesktopDesignRoundCard.tsx   # G-UI 单轮原型与 Manifest Diff 预览卡片
+│       ├── DesktopDesignOfferCard.tsx   # 对话里的「可生成 / 还差什么」卡片（✦ 按此规格生成，只有点它才触发生成）
+│       ├── DesktopDesignRoundCard.tsx   # G-UI 单个版本（v1、v2…）的原型与 Manifest Diff 预览卡片
 │       ├── DesktopSolidifyModal.tsx     # 确认固化与权限 Diff 审查弹窗
 │       ├── DesktopArchiveModal.tsx      # 个人历史桌面归档库（查看/捞回/删除）
 │       ├── DesktopRemoveModal.tsx       # 桌面移除二选一弹窗（归档 / 彻底删除）

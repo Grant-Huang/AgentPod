@@ -25,7 +25,7 @@ import {
 import type { ChatTraceItem } from '../src/shared/types.ts';
 import { resetDesktopThrottleForTests } from '../server/desktopThrottle.ts';
 import { DesktopStore, invokeDesktopOperation, invokeManifestOperation } from '../server/desktops.ts';
-import { designDesktopWithLLM, formatPlanForPrompt, normalizePlan, verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
+import { designDesktopWithLLM, verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import type { WorldBackend } from '../server/world/backend.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
@@ -38,6 +38,17 @@ const FAKE_WORLD = path.resolve(import.meta.dirname, 'fixtures/fake-world-server
 beforeEach(() => {
   resetDesktopThrottleForTests();
 });
+
+/** 一份已就绪的规格：设计入口必须带规格，这里只关心页面生成本身 */
+const readySpec = {
+  goal: '班组长看 L1 线工单进度',
+  sections: ['KPI'],
+  metrics: ['完工率'],
+  bindings: [{ worldId: 'mes', operationId: 'wo_list', reason: '列工单' }],
+  dataGaps: [],
+  questions: [],
+  assumptions: [],
+};
 
 describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
   it('computeManifestDiff：写操作或新增操作时触发固化审查', () => {
@@ -244,66 +255,6 @@ describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
       assert.equal(formatDurationZh(120_000), '2 分钟');
     });
   });
-
-  describe('设计思路：服务端核对引用、限制体量', () => {
-    const worlds = [
-      { worldId: 'mes', operations: [{ id: 'wo_list', label: '工单列表' }, { id: 'wo_detail', label: '工单详情' }] },
-      { worldId: 'down', unavailable: true, operations: [{ id: 'x', label: 'X' }] },
-    ];
-
-    it('没有"理解"就判为无效（让上层降级为直接生成页面）', () => {
-      assert.equal(normalizePlan({}, worlds).plan, null);
-      assert.equal(normalizePlan({ understanding: '   ' }, worlds).plan, null);
-    });
-
-    it('声称要绑定的操作必须真实存在：不存在的、不可用世界里的都被丢弃并计数；重复的只留一个', () => {
-      const { plan, droppedBindings } = normalizePlan(
-        {
-          understanding: '看工单',
-          bindings: [
-            { worldId: 'mes', operationId: 'wo_list', reason: '列表' },
-            { worldId: 'mes', operationId: 'wo_list', reason: '重复' },
-            { worldId: 'mes', operationId: 'ghost', reason: '编造' },
-            { worldId: 'down', operationId: 'x', reason: '世界不可用' },
-            { worldId: 'nope', operationId: 'y' },
-            'garbage',
-          ],
-        },
-        worlds,
-      );
-      assert.deepEqual(plan!.bindings.map((b) => `${b.worldId}.${b.operationId}`), ['mes.wo_list']);
-      assert.equal(plan!.bindings[0].label, '工单列表', '名称取自真实卡片，不信模型自述');
-      assert.equal(droppedBindings, 4);
-    });
-
-    it('字符串截断、数组限长、类型不对的字段当空处理', () => {
-      const { plan } = normalizePlan(
-        {
-          understanding: 'x'.repeat(500),
-          layout: Array.from({ length: 20 }, (_, i) => `区块${i}`),
-          metrics: 'not-an-array',
-          gaps: ['', '  ', '缺设备数据'],
-        },
-        worlds,
-      );
-      assert.equal(plan!.understanding.length, 200);
-      assert.equal(plan!.layout.length, 8);
-      assert.deepEqual(plan!.metrics, []);
-      assert.deepEqual(plan!.gaps, ['缺设备数据']);
-    });
-
-    it('写进第二阶段提示词：包含理解、绑定和"没有数据来源"的诚实要求', () => {
-      const { plan } = normalizePlan(
-        { understanding: '看工单', layout: ['KPI'], bindings: [{ worldId: 'mes', operationId: 'wo_list', reason: '列表' }], gaps: ['设备数据'] },
-        worlds,
-      );
-      const text = formatPlanForPrompt(plan!);
-      assert.match(text, /已确定的设计思路/);
-      assert.match(text, /mes\.wo_list（工单列表）/);
-      assert.match(text, /暂无数据来源/);
-      assert.match(text, /设备数据/);
-    });
-  });
 });
 
 describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 集成', () => {
@@ -376,6 +327,25 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     reg.register({ worldId: 'mes', label: '仿真 MES', backend });
     return reg;
   };
+
+  it('固化时采纳设计会话里的版本号：取"请求号"与"最新版本+1"中较大者；非法请求号当作没有', () => {
+    const store = new DesktopStore(null);
+    const base = { name: 'N', description: 'd', category: 'oee' as const, html: '<html></html>', manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] }, summary: 's', prompt: 'p' };
+    // 新建：请求 v5 → 5；没请求 → 1；非法（0/负/小数/字符串/超大）→ 1
+    assert.equal(store.createActive({ ...base, versionNumber: 5 }).versions[0].versionNumber, 5);
+    assert.equal(store.createActive({ ...base }).versions[0].versionNumber, 1);
+    for (const bad of [0, -3, 1.5, Number.NaN, 10 ** 9, '7' as unknown as number]) {
+      assert.equal(store.createActive({ ...base, versionNumber: bad }).versions[0].versionNumber, 1, `非法请求号 ${String(bad)}`);
+    }
+    // 替换：当前 v1，请求 v3（v2 被丢弃的草稿）→ 3；请求的号不比"最新+1"大 → 最新+1，不会重号
+    const d = store.createActive({ ...base });
+    const r1 = store.replaceActive(d.id, { ...base, versionNumber: 3 });
+    assert.equal(r1.version.versionNumber, 3);
+    const r2 = store.replaceActive(d.id, { ...base, versionNumber: 2 });
+    assert.equal(r2.version.versionNumber, 4, '请求的 v2 已被占用，取最新+1，不产生重复版本号');
+    const r3 = store.replaceActive(d.id, { ...base });
+    assert.equal(r3.version.versionNumber, 5);
+  });
 
   it('verifyAndNormalizeManifest：强制校正模型声明的 write 属性，不允许降级成 read', async () => {
     const reg = makeTestRegistry();
@@ -567,6 +537,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     const reg = makeTestRegistry();
     const seen: string[] = [];
     const designed = await designDesktopWithLLM({
+      spec: readySpec,
       prompt: '做一个工单看板',
       endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
       reg,
@@ -596,6 +567,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
   it('设计入口：模型没给分类时落到 custom，不会取旧入参', async () => {
     const reg = makeTestRegistry();
     const designed = await designDesktopWithLLM({
+      spec: readySpec,
       prompt: 'x',
       endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
       reg,
@@ -623,123 +595,35 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
       html: '<!DOCTYPE html><html><body>x</body></html>',
       ...over,
     });
-  const isPlanCall = (sys?: string) => (sys ?? '').includes('先不要写任何代码');
 
-  it('两阶段：先出设计思路（几十秒内可见），再带着思路生成页面；思路先于页面推给界面，引用经服务端核对，用量合并', async () => {
-    const reg = makeTestRegistry();
-    const order: string[] = [];
-    const prompts: string[] = [];
-    const endpoints: Array<string | undefined> = [];
-    const traces: ChatTraceItem[] = [];
-    let planSeen: import('../src/shared/desktopTypes.ts').DesktopDesignPlan | undefined;
-    const designed = await designDesktopWithLLM({
-      prompt: '做工单看板',
-      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
-      reg,
-      onProgress: (t) => traces.push(t),
-      onPlan: (p) => {
-        planSeen = p;
-        order.push('plan_event');
-      },
-      invokeModel: async (req) => {
-        endpoints.push(req.endpoint.thinking);
-        if (isPlanCall(req.systemInstruction)) {
-          order.push('plan_call');
-          return {
-            text: JSON.stringify({
-              understanding: '看工单进度',
-              layout: ['KPI'],
-              metrics: ['完工率'],
-              bindings: [
-                { worldId: 'mes', operationId: 'wo_list', reason: '列表' },
-                { worldId: 'mes', operationId: 'ghost', reason: '编造' },
-              ],
-              gaps: ['设备停机原因'],
-            }),
-            toolCalls: [],
-            usage: { promptTokens: 10, completionTokens: 20, totalTokens: 30 },
-          };
-        }
-        order.push('page_call');
-        prompts.push(req.messages.map((m) => m.text).join('\n'));
-        return { text: pageJson(), toolCalls: [], usage: { promptTokens: 100, completionTokens: 200, totalTokens: 300 } };
-      },
-    });
-    assert.deepEqual(order, ['plan_call', 'plan_event', 'page_call'], '思路必须先于页面');
-    assert.equal(endpoints[0], 'low', '思路只要一份简短 JSON，默认低推理，不让用户白等');
-    assert.deepEqual(planSeen!.bindings.map((b) => b.operationId), ['wo_list'], '编造的操作被服务端丢弃');
-    assert.deepEqual(designed.plan, planSeen);
-    assert.match(prompts[0], /已确定的设计思路/);
-    assert.match(prompts[0], /mes\.wo_list/);
-    assert.doesNotMatch(prompts[0], /ghost/, '不存在的操作不会进入第二阶段');
-    assert.equal(designed.usage?.totalTokens, 330, '两次调用的用量合并');
-    const planStep = traces.find((t) => t.id === 'desktop_step_plan' && t.status === 'done')!;
-    assert.equal(planStep.ok, true);
-    assert.match(planStep.detail ?? '', /已忽略 1 项不存在的操作引用/);
-    assert.match(planStep.detail ?? '', /没有对应数据/);
-  });
-
-  it('设计思路没生成成功（返回垃圾或调用失败）只降级：直接生成页面，不让整轮失败，并如实标出', async () => {
-    for (const mode of ['garbage', 'throw'] as const) {
-      const reg = makeTestRegistry();
-      const traces: ChatTraceItem[] = [];
-      let planEvents = 0;
-      const designed = await designDesktopWithLLM({
-        prompt: 'x',
-        endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
-        reg,
-        onProgress: (t) => traces.push(t),
-        onPlan: () => planEvents++,
-        invokeModel: async (req) => {
-          if (isPlanCall(req.systemInstruction)) {
-            if (mode === 'throw') throw new Error('思路接口 500');
-            return { text: '这不是 JSON', toolCalls: [] };
-          }
-          return { text: pageJson(), toolCalls: [] };
-        },
-      });
-      assert.equal(designed.name, '看板', `${mode}: 页面照常生成`);
-      assert.equal(designed.plan, undefined);
-      assert.equal(planEvents, 0);
-      const step = traces.find((t) => t.id === 'desktop_step_plan' && t.status === 'done')!;
-      assert.equal(step.ok, false, `${mode}: 步骤如实标为未成功`);
-      assert.match(step.label, /直接生成页面/);
-    }
-  });
-
-  it('用户中止：思路阶段被中止就整轮停止，不会再去调页面生成', async () => {
+  it('用户中止：模型调用被中止就整轮失败，不返回半成品', async () => {
     const reg = makeTestRegistry();
     const ac = new AbortController();
-    let pageCalls = 0;
     await assert.rejects(
       designDesktopWithLLM({
         prompt: 'x',
+        spec: readySpec,
         endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
         reg,
         signal: ac.signal,
-        invokeModel: async (req) => {
-          if (isPlanCall(req.systemInstruction)) {
-            ac.abort();
-            throw new Error('aborted');
-          }
-          pageCalls++;
-          return { text: pageJson(), toolCalls: [] };
+        invokeModel: async () => {
+          ac.abort();
+          throw new Error('aborted');
         },
       }),
     );
-    assert.equal(pageCalls, 0);
   });
 
   it('步骤细节写具体：世界逐个列出、上下文说明注入了什么、校验结果带操作清单和提醒', async () => {
     const reg = makeTestRegistry();
     const traces: ChatTraceItem[] = [];
     await designDesktopWithLLM({
+      spec: readySpec,
       prompt: 'x',
       endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
       reg,
       onProgress: (t) => traces.push(t),
-      invokeModel: async (req) => {
-        if (isPlanCall(req.systemInstruction)) return { text: '{}', toolCalls: [] };
+      invokeModel: async () => {
         return {
           text: pageJson({
             manifest: {
@@ -908,7 +792,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
   });
 
   it('设计会话端点：design-preview 参数校验、preview-invoke 越界拦截与 solidify-round 更新归档/删除', async () => {
-    // 1. design-preview 空需求校验 -> 400
+    // 1. design-preview 缺少规格 -> 400（生成必须带规格）
     const badDesign = await api('POST', '/api/desktops/design-preview', { prompt: '   ' });
     assert.equal(badDesign.status, 400);
 
@@ -1096,6 +980,7 @@ describe('/api/desktops/preview-invoke 写操作篡改防护集成测试', () =>
       const reg = new WorldRegistry();
       const traces: ChatTraceItem[] = [];
       const designed = await designDesktopWithLLM({
+        spec: readySpec,
         prompt: '构建一个 OEE 监控看板',
         endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
         reg,
@@ -1143,6 +1028,7 @@ describe('/api/desktops/preview-invoke 写操作篡改防护集成测试', () =>
         body: JSON.stringify({
           stream: true,
           prompt: '生成测试桌面',
+          spec: readySpec,
           endpoint: { provider: 'deepseek', modelId: 'deepseek-chat' },
         }),
       });

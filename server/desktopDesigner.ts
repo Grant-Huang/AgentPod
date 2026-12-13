@@ -215,17 +215,7 @@ function describeManifestForTrace(manifest: DesktopManifest, warnings: string[])
   return lines.join('\n');
 }
 
-function sumUsage(a: TokenUsage | undefined, b: TokenUsage | undefined): TokenUsage | undefined {
-  if (!a) return b;
-  if (!b) return a;
-  return {
-    promptTokens: a.promptTokens + b.promptTokens,
-    completionTokens: a.completionTokens + b.completionTokens,
-    totalTokens: a.totalTokens + b.totalTokens,
-  };
-}
-
-// ───────────────────────────── 第一阶段：设计思路 ─────────────────────────────
+// ───────────────────────────── 规格 → 设计思路的辅助 ─────────────────────────────
 
 const PLAN_LIMITS = { items: 8, chars: 200 } as const;
 
@@ -277,31 +267,6 @@ function validateBindings(
   return { bindings, dropped };
 }
 
-/**
- * 把模型给的思路规整成可信的结构。
- * 关键校验在服务端做：思路里声称要绑定的操作必须真实存在于已连接世界的卡片里，
- * 不存在的丢掉并计数——不能让界面展示"将使用某操作"而它根本不存在。
- */
-export function normalizePlan(
-  raw: Record<string, unknown>,
-  worlds: WorldsForCheck,
-): { plan: DesktopDesignPlan | null; droppedBindings: number } {
-  const understanding = clampText(raw.understanding);
-  if (!understanding) return { plan: null, droppedBindings: 0 };
-  const { bindings, dropped } = validateBindings(raw.bindings, worlds);
-  return {
-    plan: {
-      understanding,
-      layout: clampList(raw.layout),
-      metrics: clampList(raw.metrics),
-      bindings,
-      gaps: clampList(raw.gaps),
-      assumptions: clampList(raw.assumptions),
-    },
-    droppedBindings: dropped.length,
-  };
-}
-
 /** 把设计思路写进第二阶段的提示词：页面应按它实现 */
 export function formatPlanForPrompt(plan: DesktopDesignPlan): string {
   const list = (title: string, items: string[]) => (items.length > 0 ? `${title}：\n${items.map((i) => `- ${i}`).join('\n')}` : '');
@@ -318,107 +283,6 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan): string {
   ]
     .filter(Boolean)
     .join('\n');
-}
-
-const PLAN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-UI 架构设计师。现在先不要写任何代码，只用 JSON 说明你打算怎么设计这个桌面，让用户先确认方向。
-
-要求：
-- 只能引用下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。
-- 用户需求里，卡片上没有对应数据或操作的部分，写进 gaps，不要假装有。
-- 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
-- 返回严格 JSON 对象（不要额外解释）：
-{
-  "understanding": "一句话复述你对需求的理解",
-  "layout": ["页面区块，例如：顶部 KPI 卡片"],
-  "metrics": ["要展示的指标与口径，例如：OEE = 稼动率 × 性能率 × 良率"],
-  "bindings": [{ "worldId": "...", "operationId": "...", "reason": "为什么用它" }],
-  "gaps": ["需求里没有对应数据的部分"],
-  "assumptions": ["为补全需求做的假设"]
-}`;
-
-async function runPlanStage(args: {
-  userPrompt: string;
-  endpoint: ModelEndpointConfig;
-  allWorlds: Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string }> }>;
-  callModel: typeof invokeGatewayModel;
-  signal?: AbortSignal;
-  emit: (item: ChatTraceItem) => void;
-  onPlan?: (plan: DesktopDesignPlan) => void;
-}): Promise<{ plan: DesktopDesignPlan | null; usage?: TokenUsage }> {
-  const t0 = Date.now();
-  args.emit({
-    id: 'desktop_step_plan',
-    kind: 'model',
-    label: '正在梳理设计思路（先给方向，再生成页面）…',
-    status: 'running',
-    startedAt: t0,
-    modelId: args.endpoint.modelId,
-  });
-  try {
-    const resp = await args.callModel({
-      endpoint: withPlanReasoning(args.endpoint),
-      tier: 'escalation',
-      systemInstruction: PLAN_SYSTEM_INSTRUCTION,
-      messages: [{ role: 'user', text: args.userPrompt }],
-      allowTools: false,
-      jsonMode: true,
-      maxOutputTokens: 2048,
-      signal: args.signal,
-    });
-    let parsed: Record<string, unknown> = {};
-    try {
-      parsed = extractJsonObject(resp.text || '');
-    } catch {
-      parsed = {};
-    }
-    const { plan, droppedBindings } = normalizePlan(parsed, args.allWorlds);
-    if (!plan) {
-      // 思路只是辅助：没生成成功就直接生成页面，不让整轮失败
-      args.emit({
-        id: 'desktop_step_plan',
-        kind: 'model',
-        label: '设计思路未生成，直接生成页面',
-        status: 'done',
-        ok: false,
-        durationMs: Date.now() - t0,
-        tokens: resp.usage?.totalTokens,
-        detail: '模型没有返回可用的设计思路',
-      });
-      return { plan: null, usage: resp.usage };
-    }
-    args.onPlan?.(plan);
-    args.emit({
-      id: 'desktop_step_plan',
-      kind: 'model',
-      label: '已确定设计思路',
-      status: 'done',
-      ok: true,
-      durationMs: Date.now() - t0,
-      tokens: resp.usage?.totalTokens,
-      detail: [
-        plan.understanding,
-        `${plan.layout.length} 个区块 · ${plan.metrics.length} 项指标 · 计划绑定 ${plan.bindings.length} 项操作`,
-        plan.gaps.length > 0 ? `需求里有 ${plan.gaps.length} 处没有对应数据` : '',
-        droppedBindings > 0 ? `已忽略 ${droppedBindings} 项不存在的操作引用` : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    });
-    return { plan, usage: resp.usage };
-  } catch (err) {
-    // 用户中止：整轮都该停，向上抛；其他失败只是思路没出来，降级为直接生成页面
-    if (args.signal?.aborted) throw err;
-    args.emit({
-      id: 'desktop_step_plan',
-      kind: 'model',
-      label: '设计思路未生成，直接生成页面',
-      status: 'done',
-      ok: false,
-      durationMs: Date.now() - t0,
-      detail: err instanceof Error ? err.message.slice(0, 160) : '设计思路调用失败',
-    });
-    return { plan: null };
-  }
 }
 
 // ───────────────────────────── 设计规格与"是否可生成"门禁 ─────────────────
@@ -640,10 +504,10 @@ export interface DesignDesktopParams {
   /** 设计思路一出来就回调（先于页面生成），让界面立刻展示 */
   onPlan?: (plan: DesktopDesignPlan) => void;
   /**
-   * 已落实的规格（客户端回传，不可信）。传入时：服务端重新规整并判定，未就绪直接拒绝（SpecNotReadyError，不调用模型）；
-   * 就绪则以规格为设计思路，不再自动出思路。不传则沿用"自动先出思路"的旧路径（由后续 PR 的对话流程取代）。
+   * 已落实的规格（客户端回传，不可信，必填）：服务端重新规整并判定，未就绪直接拒绝（SpecNotReadyError，不调用模型）；
+   * 就绪则以规格为设计思路生成页面。
    */
-  spec?: unknown;
+  spec: unknown;
   invokeModel?: typeof invokeGatewayModel;
 }
 
@@ -689,8 +553,8 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
   });
 
   // 规格门禁：传入规格时在这里服务端强制判定。不就绪直接拒绝，不装配上下文、不调用模型（客户端说"就绪"不算数）
-  const approvedSpec = params.spec === undefined ? null : normalizeSpec(params.spec, allWorlds);
-  if (approvedSpec) {
+  const approvedSpec = normalizeSpec(params.spec, allWorlds);
+  {
     const readiness = evaluateSpecReadiness(approvedSpec);
     if (readiness.state === 'blocked') throw new SpecNotReadyError(readiness);
   }
@@ -806,41 +670,25 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 
   // ───────── 第一阶段：先快速出"设计思路"（几十秒内可见），再生成整页代码 ─────────
   const callModel = params.invokeModel ?? invokeGatewayModel;
-  let plan: { plan: DesktopDesignPlan | null; usage?: TokenUsage };
-  if (approvedSpec) {
-    // 已落实的规格就是设计思路：不再多花一次模型调用
-    const fromSpec = specToPlan(approvedSpec);
-    params.onPlan?.(fromSpec);
-    emit({
-      id: 'desktop_step_plan',
-      kind: 'model',
-      label: '按已确认的规格生成',
-      status: 'done',
-      ok: true,
-      durationMs: 0,
-      detail: [
-        fromSpec.understanding,
-        `${fromSpec.layout.length} 个区块 · ${fromSpec.metrics.length} 项指标 · 绑定 ${fromSpec.bindings.length} 项操作`,
-        fromSpec.gaps.length > 0 ? `带着 ${fromSpec.gaps.length} 处数据缺口生成，页面上这些部分会标成未接入` : '',
-      ]
-        .filter(Boolean)
-        .join('\n'),
-    });
-    plan = { plan: fromSpec };
-  } else {
-    plan = await runPlanStage({
-      userPrompt: userPromptBase,
-      endpoint: params.endpoint,
-      allWorlds,
-      callModel,
-      signal: params.signal,
-      emit,
-      onPlan: params.onPlan,
-    });
-  }
-  const userPrompt = plan.plan
-    ? `${userPromptBase}\n\n${formatPlanForPrompt(plan.plan)}`
-    : userPromptBase;
+  // 已落实的规格就是设计思路：不再多花一次模型调用
+  const designPlan = specToPlan(approvedSpec);
+  params.onPlan?.(designPlan);
+  emit({
+    id: 'desktop_step_plan',
+    kind: 'model',
+    label: '按已确认的规格生成',
+    status: 'done',
+    ok: true,
+    durationMs: 0,
+    detail: [
+      designPlan.understanding,
+      `${designPlan.layout.length} 个区块 · ${designPlan.metrics.length} 项指标 · 绑定 ${designPlan.bindings.length} 项操作`,
+      designPlan.gaps.length > 0 ? `带着 ${designPlan.gaps.length} 处数据缺口生成，页面上这些部分会标成未接入` : '',
+    ]
+      .filter(Boolean)
+      .join('\n'),
+  });
+  const userPrompt = `${userPromptBase}\n\n${formatPlanForPrompt(designPlan)}`;
 
   const tModel = Date.now();
   emit({
@@ -946,7 +794,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     html,
     manifest,
     warnings,
-    plan: plan.plan ?? undefined,
-    usage: sumUsage(plan.usage, resp.usage),
+    plan: designPlan,
+    usage: resp.usage,
   };
 }

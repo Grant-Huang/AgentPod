@@ -1,4 +1,5 @@
-import type { DesktopDesignConfig, DesktopDesignRound } from './desktopTypes';
+import type { DesktopDesignConfig, DesktopDesignRound, DesktopDesignTurn } from './desktopTypes';
+import type { DesktopDesignSpec } from './desktopSpec';
 
 export type ProviderId =
   | 'gemini'
@@ -1015,6 +1016,11 @@ export interface ChatSession {
   /** G-UI 桌面设计会话配置与多轮原型记录 */
   desktopDesignConfig?: DesktopDesignConfig;
   desktopDesignRounds?: DesktopDesignRound[];
+  /** 设计会话的规格对话（用户说话、助手回复）；与 desktopDesignRounds（生成出的版本）按时间合并显示 */
+  desktopDesignTurns?: DesktopDesignTurn[];
+  /** 设计会话当前的规格与修订号：规格内容变化时修订号递增，"可生成"卡片据此判断是否过期 */
+  desktopDesignSpec?: DesktopDesignSpec;
+  desktopDesignSpecRevision?: number;
   updatedAt: string;
   messages: ChatMessage[];
   workbook: WorkbookSummary | null;

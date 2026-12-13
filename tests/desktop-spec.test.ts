@@ -382,23 +382,6 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
     assert.deepEqual(designed.plan, planSeen);
     assert.equal(designed.plan?.gaps[0], '设备停机原因');
   });
-
-  it('不带规格：仍走原来的自动先出思路路径（后续 PR 的对话流程会取代它）', async () => {
-    const reg = makeRegistry();
-    let calls = 0;
-    await designDesktopWithLLM({
-      prompt: 'x',
-      endpoint: ENDPOINT,
-      reg,
-      invokeModel: async (req) => {
-        calls++;
-        return (req.systemInstruction ?? '').includes('先不要写任何代码')
-          ? { text: JSON.stringify({ understanding: '理解' }), toolCalls: [] }
-          : { text: pageJson(), toolCalls: [] };
-      },
-    });
-    assert.equal(calls, 2);
-  });
 });
 
 describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () => {
@@ -438,7 +421,15 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
     const r = await post('/api/desktops/design-preview', { spec: { ...spec(), questions: [{ text: '关键', decisive: true }] } });
     assert.equal(r.status, 409, '用规格目标作为需求说明，走到规格门禁而不是 400');
     const r2 = await post('/api/desktops/design-preview', { spec: {} });
-    assert.equal(r2.status, 400);
+    assert.equal(r2.status, 400, '空规格没有目标，也就没有可用的需求说明');
+  });
+
+  it('/design-preview：不带规格 → 400 SPEC_REQUIRED（旧的"只有需求说明就生成"路径已删除）', async () => {
+    for (const body of [{ prompt: '做个看板' }, { prompt: 'x', spec: null }, { prompt: 'x', spec: 'str' }]) {
+      const r = await post('/api/desktops/design-preview', body);
+      assert.equal(r.status, 400);
+      assert.equal(r.body.code, 'SPEC_REQUIRED');
+    }
   });
 
   it('/design-turn：缺 messages → 400；最后一条不是用户发言 → 400', async () => {

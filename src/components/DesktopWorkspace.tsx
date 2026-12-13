@@ -21,6 +21,7 @@ import {
   type DesktopTabState,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
+import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type { ChatSession } from '../shared/types';
 import { DesktopCanvas } from './DesktopCanvas';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
@@ -35,6 +36,8 @@ interface DesktopWorkspaceProps {
   sessions: ChatSession[];
   loadingDesktop: boolean;
   streamingSessionIds: string[];
+  /** 规格对话正在等助手回复的设计会话 */
+  designTurnPendingIds: string[];
   /** 当左侧栏收起时，顶部标签栏左侧渲染 CollapsedSidebarPeek */
   collapsedSidebarPeek?: ReactNode;
   /** 当前激活桌面的专属会话列表（scope === 'desktop' && desktopId === activeTabId） */
@@ -50,7 +53,12 @@ interface DesktopWorkspaceProps {
   onClearTabRefresh: (tabKey: string) => void;
   onStartDesignSession: (targetDesktop?: OperationsDesktop) => void;
   onUpdateDesignConfig: (sessionId: string, next: DesktopDesignConfig) => void;
-  onRunDesignRound: (sessionId: string, prompt: string) => void;
+  /** 设计会话提交一条发言（规格对话，不生成页面） */
+  onSubmitDesignMessage: (sessionId: string, text: string) => void;
+  /** 点「可生成」卡片：按规格生成一版 */
+  onGenerateDesign: (sessionId: string, spec: DesktopDesignSpec) => void;
+  /** 失败的版本按它自己的规格重新生成 */
+  onRegenerateDesignRound: (sessionId: string, round: DesktopDesignRound) => void;
   onAbortDesignRound: (sessionId: string) => void;
   onSolidifyDesignRound: (
     sessionId: string,
@@ -77,6 +85,7 @@ export function DesktopWorkspace({
   sessions,
   loadingDesktop,
   streamingSessionIds,
+  designTurnPendingIds,
   collapsedSidebarPeek,
   desktopSessions,
   activeDesktopSession,
@@ -87,7 +96,9 @@ export function DesktopWorkspace({
   onClearTabRefresh,
   onStartDesignSession,
   onUpdateDesignConfig,
-  onRunDesignRound,
+  onSubmitDesignMessage,
+  onGenerateDesign,
+  onRegenerateDesignRound,
   onAbortDesignRound,
   onSolidifyDesignRound,
   onUploadDesignDocuments,
@@ -231,7 +242,10 @@ export function DesktopWorkspace({
           historyRounds={historyRounds}
           isRunning={streamingSessionIds.includes(activeDesignSession.id)}
           onUpdateConfig={(next) => onUpdateDesignConfig(activeDesignSession.id, next)}
-          onRunRound={(prompt) => onRunDesignRound(activeDesignSession.id, prompt)}
+          turnPending={designTurnPendingIds.includes(activeDesignSession.id)}
+          onSubmitMessage={(text) => onSubmitDesignMessage(activeDesignSession.id, text)}
+          onGenerate={(spec) => onGenerateDesign(activeDesignSession.id, spec)}
+          onRegenerate={(round) => onRegenerateDesignRound(activeDesignSession.id, round)}
           onAbortRound={() => onAbortDesignRound(activeDesignSession.id)}
           onSolidifyRound={(round, opts) => onSolidifyDesignRound(activeDesignSession.id, round, opts)}
           onUploadDocuments={onUploadDesignDocuments}

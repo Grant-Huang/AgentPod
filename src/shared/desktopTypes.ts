@@ -2,6 +2,7 @@
  * 制造运营工作桌面（Operations Desktop）共享类型与纯逻辑函数。
  * 前后端共用，不依赖 Node fs 或 DOM。
  */
+import type { DesktopDesignSpec, SpecReadiness } from './desktopSpec.ts';
 import type { ChatTraceItem, TokenUsage } from './types';
 
 export type DesktopCategory = 'lean' | 'quality' | 'oee' | 'six_sigma' | 'mes_form' | 'custom';
@@ -180,10 +181,32 @@ export interface DesktopDesignPlan {
   assumptions: string[];
 }
 
+/** 设计会话里的一条对话发言（规格阶段）：用户说话，助手回复并更新规格 */
+export interface DesktopDesignTurn {
+  id: string;
+  createdAt: string;
+  role: 'user' | 'assistant';
+  text: string;
+  /** 助手发言：当时规格的快照；"可生成"卡片据此渲染，点击生成时回传服务端重新判定 */
+  spec?: DesktopDesignSpec;
+  /** 助手发言：服务端当时的判定（权威）；界面不自己推断 */
+  readiness?: SpecReadiness;
+  /** 助手发言：当时的规格修订号，用来判断卡片是否已过期 */
+  specRevision?: number;
+  /** 调用失败的提示，不是模型回复；不会被送回模型 */
+  isError?: boolean;
+}
+
 export interface DesktopDesignRound {
   id: string;
   createdAt: string;
+  /** 本版的需求说明：生成时取规格的目标 */
   prompt: string;
+  /** 版本号：新桌面从 v1 起，重设计接着基线往后排；失败的轮次不占号 */
+  versionNumber?: number;
+  /** 生成所依据的规格快照与修订号：重试、"基于规格第 N 版"都用它 */
+  spec?: DesktopDesignSpec;
+  specRevision?: number;
   baseLabel?: string;
   /** 本轮的设计思路（先于页面生成，可能缺失：思路这一步失败时直接生成页面） */
   plan?: DesktopDesignPlan;

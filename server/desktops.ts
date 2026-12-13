@@ -26,6 +26,11 @@ import { WorldError } from './world/errors.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
+/** 客户端请求的版本号只当提示：必须是正整数且不过大，否则当作没有 */
+function sanitizeRequestedVersion(v: unknown): number {
+  return typeof v === 'number' && Number.isInteger(v) && v > 0 && v <= 100000 ? v : 0;
+}
+
 export class DesktopStoreError extends Error {
   readonly status: number;
   readonly code: string;
@@ -159,11 +164,13 @@ export class DesktopStore {
     title?: string;
     star?: boolean;
     builtInSample?: boolean;
+    /** 设计会话里该候选的版本号；采纳为桌面版本号（空出的号如实保留） */
+    versionNumber?: number;
   }): OperationsDesktop {
     const now = new Date().toISOString();
     const version: DesktopVersion = {
       id: makeId('ver'),
-      versionNumber: 1,
+      versionNumber: Math.max(1, sanitizeRequestedVersion(input.versionNumber)),
       status: 'solidified',
       starred: Boolean(input.star),
       title: input.title?.trim() || input.name.trim() || 'v1 初始版本',
@@ -197,7 +204,7 @@ export class DesktopStore {
    */
   replaceActive(
     desktopId: string,
-    input: { html: string; manifest: DesktopManifest; summary: string; prompt: string },
+    input: { html: string; manifest: DesktopManifest; summary: string; prompt: string; versionNumber?: number },
     opts?: { title?: string; star?: boolean; previousBehavior?: DesktopSolidifyPreviousBehavior },
   ): {
     desktop: OperationsDesktop;
@@ -212,7 +219,8 @@ export class DesktopStore {
     const diff = computeManifestDiff(prevActive?.manifest, input.manifest);
     const now = new Date().toISOString();
     const previousBehavior: DesktopSolidifyPreviousBehavior = opts?.previousBehavior ?? 'archive';
-    const nextNumber = Math.max(0, ...d.versions.map((v) => v.versionNumber)) + 1;
+    // 取"请求的版本号"与"最新版本+1"中较大者：两个设计会话撞号时不会产生重复版本号
+    const nextNumber = Math.max(Math.max(0, ...d.versions.map((v) => v.versionNumber)) + 1, sanitizeRequestedVersion(input.versionNumber));
 
     let archivedDesktop: OperationsDesktop | undefined;
     if (prevActive && previousBehavior === 'archive') {
