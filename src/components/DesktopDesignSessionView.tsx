@@ -1,6 +1,8 @@
 /**
  * 工作桌面 G-UI 设计会话完整视图：
- * 顶栏（会话名称 / 重设计目标跳转 / 用量） + 可滚动多轮原型卡片与会话起点配置 + 底部固定输入栏（选定基线轮次 / 文档上传 / Enter 生成 / 中止）。
+ * 顶栏（会话名称 / 重设计目标跳转 / 用量） + 可滚动的对话流（用户发言、助手回复、「可生成」卡片、生成出的版本卡片，按时间合并）
+ * + 底部固定输入栏：只有一个提交按钮，与普通会话一致（Enter 提交、Shift+Enter 换行）；
+ * 生成是对话里「可生成」卡片上的动作，不再有"生成"按钮挂在输入框上，回车不会误触发重任务。
  */
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -9,8 +11,8 @@ import {
   GitBranch,
   Loader2,
   Paperclip,
+  Send,
   Sparkles,
-  Square,
   X,
 } from 'lucide-react';
 import {
@@ -22,7 +24,10 @@ import {
   type DesktopWorldOption,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
+import { mergeTimeline, offerViewForTurn, versionLabel } from '../shared/desktopConversation';
+import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type { ChatSession } from '../shared/types';
+import { DesktopDesignOfferCard } from './DesktopDesignOfferCard';
 import { DesktopDesignRoundCard } from './DesktopDesignRoundCard';
 import { DesktopDesignIntro } from './DesktopDesignIntro';
 
@@ -33,9 +38,17 @@ interface DesktopDesignSessionViewProps {
   targetDesktop: OperationsDesktop | null;
   /** 所有设计会话里的历史轮次，只用来估计"整轮通常要多久" */
   historyRounds: DesktopDesignRound[];
+  /** 有一版正在生成 */
   isRunning: boolean;
+  /** 规格对话的一轮正在进行（助手还没回复）：此时不能再提交 */
+  turnPending: boolean;
   onUpdateConfig: (next: DesktopDesignConfig) => void;
-  onRunRound: (prompt: string) => void;
+  /** 提交一条发言：只更新规格、不生成页面 */
+  onSubmitMessage: (text: string) => void;
+  /** 点「可生成」卡片：按规格生成一版（服务端会重新判定规格是否就绪） */
+  onGenerate: (spec: DesktopDesignSpec) => void;
+  /** 失败的版本按它自己的规格重新生成 */
+  onRegenerate: (round: DesktopDesignRound) => void;
   onAbortRound: () => void;
   onSolidifyRound: (
     round: DesktopDesignRound,
@@ -54,8 +67,11 @@ export function DesktopDesignSessionView({
   targetDesktop,
   historyRounds,
   isRunning,
+  turnPending,
   onUpdateConfig,
-  onRunRound,
+  onSubmitMessage,
+  onGenerate,
+  onRegenerate,
   onAbortRound,
   onSolidifyRound,
   onUploadDocuments,
@@ -64,6 +80,11 @@ export function DesktopDesignSessionView({
   onCreateStarterPack,
 }: DesktopDesignSessionViewProps) {
   const rounds = session.desktopDesignRounds ?? [];
+  const turns = session.desktopDesignTurns ?? [];
+  const timeline = mergeTimeline(turns, rounds);
+  const currentRevision = session.desktopDesignSpecRevision ?? 0;
+  const latestAssistant = [...turns].reverse().find((t) => t.role === 'assistant' && !t.isError);
+  const anyGenerating = isRunning || rounds.some((r) => r.status === 'streaming');
   const config: DesktopDesignConfig = session.desktopDesignConfig ?? {};
 
   const [promptInput, setPromptInput] = useState('');
@@ -107,7 +128,7 @@ export function DesktopDesignSessionView({
       ro.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [session.documents.length, config.baseRoundId, promptInput, rounds.length]);
+  }, [session.documents.length, config.baseRoundId, promptInput, timeline.length]);
 
   useEffect(() => {
     const ta = textareaRef.current;
@@ -120,18 +141,18 @@ export function DesktopDesignSessionView({
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }
-  }, [rounds.length]);
+  }, [timeline.length, turnPending]);
 
   const baseRound = config.baseRoundId
     ? rounds.find((r) => r.id === config.baseRoundId && r.status === 'done' && r.candidate)
     : undefined;
-  const baseRoundIndex = baseRound ? rounds.findIndex((r) => r.id === baseRound.id) + 1 : -1;
 
   const handleSubmit = () => {
     const text = promptInput.trim();
-    if (!text || isRunning) return;
+    // 生成中仍可以讨论（改动记入下一版规格）；只在助手还没回复上一句时不能再提交
+    if (!text || turnPending) return;
     setPromptInput('');
-    onRunRound(text);
+    onSubmitMessage(text);
   };
 
   return (
@@ -182,7 +203,7 @@ export function DesktopDesignSessionView({
         </div>
 
         <div className="flex items-center gap-3 text-[11px] text-slate-500 font-mono tabular-nums shrink-0">
-          <span>{rounds.length} 轮原型</span>
+          <span>{rounds.length} 个版本</span>
           {session.tokenUsage && session.tokenUsage.totalTokens > 0 && (
             <span>{session.tokenUsage.totalTokens.toLocaleString('zh-CN')} tok</span>
           )}
@@ -196,28 +217,73 @@ export function DesktopDesignSessionView({
         style={{ paddingBottom: `${bottomSpacer}px` }}
       >
         <div className="mx-auto max-w-[1160px] space-y-5">
-          {rounds.map((r, idx) => (
-            <DesktopDesignRoundCard
-              key={r.id}
-              index={idx + 1}
-              round={r}
-              allDesktops={allDesktops}
-              targetDesktop={targetDesktop}
-              durationEstimate={r.status === 'streaming' ? estimateRoundDuration(historyRounds, r.model) : null}
-              onUseAsBase={(picked) => {
-                onUpdateConfig({ ...config, baseRoundId: picked.id });
-                requestAnimationFrame(() => textareaRef.current?.focus());
-              }}
-              onRetryPrompt={(p) => {
-                setPromptInput(p);
-                requestAnimationFrame(() => textareaRef.current?.focus());
-              }}
-              onSolidify={onSolidifyRound}
-              onOpenDesktop={onOpenDesktop}
-            />
-          ))}
+          {timeline.map((item) => {
+            if (item.kind === 'round') {
+              const r = item.round;
+              return (
+                <DesktopDesignRoundCard
+                  key={r.id}
+                  round={r}
+                  allDesktops={allDesktops}
+                  targetDesktop={targetDesktop}
+                  durationEstimate={r.status === 'streaming' ? estimateRoundDuration(historyRounds, r.model) : null}
+                  onUseAsBase={(picked) => {
+                    onUpdateConfig({ ...config, baseRoundId: picked.id });
+                    requestAnimationFrame(() => textareaRef.current?.focus());
+                  }}
+                  onRegenerate={onRegenerate}
+                  onAbort={onAbortRound}
+                  onSolidify={onSolidifyRound}
+                  onOpenDesktop={onOpenDesktop}
+                />
+              );
+            }
+            const t = item.turn;
+            if (t.role === 'user') {
+              return (
+                <div key={t.id} className="flex justify-end">
+                  <div className="max-w-[85%] rounded-2xl rounded-br-md bg-blue-600 text-white px-3.5 py-2 text-sm whitespace-pre-wrap leading-relaxed">
+                    {t.text}
+                  </div>
+                </div>
+              );
+            }
+            const view = offerViewForTurn(t, {
+              latestAssistantTurnId: latestAssistant?.id,
+              currentRevision,
+              anyGenerating,
+            });
+            const isLatestCurrent = t.id === latestAssistant?.id && (t.specRevision ?? 0) === currentRevision;
+            return (
+              <div key={t.id} className="space-y-2.5 max-w-[85%]">
+                <div
+                  className={`rounded-2xl rounded-bl-md border px-3.5 py-2 text-sm whitespace-pre-wrap leading-relaxed ${
+                    t.isError ? 'border-red-200 bg-red-50 text-red-800' : 'border-slate-200 bg-white text-slate-800'
+                  }`}
+                >
+                  {t.text}
+                </div>
+                {view.kind !== 'none' && t.spec && (
+                  <DesktopDesignOfferCard
+                    spec={t.spec}
+                    view={view}
+                    chipsEnabled={isLatestCurrent && !turnPending}
+                    onPickOption={onSubmitMessage}
+                    onGenerate={onGenerate}
+                  />
+                )}
+              </div>
+            );
+          })}
 
-          {rounds.length === 0 && (
+          {turnPending && (
+            <div className="flex items-center gap-2 text-xs text-slate-500" role="status">
+              <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
+              <span>正在整理规格…</span>
+            </div>
+          )}
+
+          {timeline.length === 0 && !turnPending && (
             <DesktopDesignIntro
               targetDesktopName={config.targetDesktopName}
               worlds={worlds}
@@ -243,12 +309,12 @@ export function DesktopDesignSessionView({
               {baseRound ? (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md border border-blue-200 bg-blue-50 text-blue-700 font-medium">
                   <GitBranch className="w-3 h-3" />
-                  <span>将基于第 {baseRoundIndex} 轮结果继续调整</span>
+                  <span>下一版将基于 {versionLabel(baseRound.versionNumber)} 继续调整</span>
                   <button
                     type="button"
                     onClick={() => onUpdateConfig({ ...config, baseRoundId: undefined })}
                     className="ml-0.5 text-blue-600 hover:text-blue-900"
-                    title="取消选定基线轮次"
+                    title="取消选定基线版本"
                   >
                     <X className="w-3 h-3" />
                   </button>
@@ -286,17 +352,19 @@ export function DesktopDesignSessionView({
               ref={textareaRef}
               rows={1}
               value={promptInput}
-              disabled={isRunning}
+              disabled={turnPending}
               onChange={(e) => setPromptInput(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && !e.shiftKey) {
+                // 与普通会话一致：Enter 提交、Shift+Enter 换行；输入法组合中（确认拼音候选）的 Enter 不提交。
+                // keyCode 229 是部分浏览器在组合结束的那次按键上仍会带的标记，一并排除。
+                if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && e.keyCode !== 229) {
                   e.preventDefault();
                   handleSubmit();
                 }
               }}
               placeholder={
-                rounds.length > 0
-                  ? '输入本轮想修改或补充的页面元素、指标或表单字段（例：顶部增加停机原因 Top5 柱状图，工单表加良率预警高亮）…'
+                timeline.length > 0
+                  ? '继续说：补充需求、回答上面的问题，或要求修改（例：顶部增加停机原因 Top5 柱状图）…'
                   : '描述你想要的看板或表单：看什么指标、按什么维度、能做什么操作…'
               }
               className="block w-full min-w-0 resize-none border-0 bg-transparent text-xs sm:text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none py-1.5 leading-relaxed"
@@ -305,7 +373,7 @@ export function DesktopDesignSessionView({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <button
                 type="button"
-                disabled={uploading || isRunning}
+                disabled={uploading}
                 onClick={() => fileInputRef.current?.click()}
                 title="上传 SOP / PDF / Markdown 作为设计参考上下文"
                 className="inline-flex shrink-0 items-center gap-1 h-8 px-2.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-50 shrink-0 whitespace-nowrap"
@@ -313,27 +381,18 @@ export function DesktopDesignSessionView({
                 {uploading ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Paperclip className="w-3.5 h-3.5" />}
                 <span className="hidden sm:inline">SOP/文档</span>
               </button>
-              <span className="hidden sm:inline text-[11px] text-slate-400 truncate min-w-0">Enter 生成 · Shift+Enter 换行</span>
-              {isRunning ? (
-                <button
-                  type="button"
-                  onClick={onAbortRound}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 max-w-full min-w-0"
-                >
-                  <Square className="w-3.5 h-3.5 fill-current" />
-                  <span className="truncate">停止生成</span>
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  disabled={!promptInput.trim()}
-                  onClick={handleSubmit}
-                  className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed max-w-full min-w-0"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span className="truncate">{rounds.length > 0 ? '生成新一轮' : '生成首轮原型'}</span>
-                </button>
-              )}
+              <span className="hidden sm:inline text-[11px] text-slate-400 truncate min-w-0">Enter 发送 · Shift+Enter 换行</span>
+              <button
+                type="button"
+                disabled={!promptInput.trim() || turnPending}
+                onClick={handleSubmit}
+                aria-label="发送"
+                title="发送"
+                className="inline-flex items-center justify-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:cursor-not-allowed max-w-full min-w-0"
+              >
+                {turnPending ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Send className="w-3.5 h-3.5" />}
+                <span className="truncate">发送</span>
+              </button>
             </div>
           </div>
 

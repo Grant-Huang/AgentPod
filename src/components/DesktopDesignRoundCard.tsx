@@ -1,7 +1,7 @@
 /**
  * G-UI 设计会话单轮原型卡片（对齐 A/B 对照实验 ExperimentCard 的卡片式迭代体验）。
  * 展示本轮需求、生成耗时/Token、可交互的实时沙箱画布预览（支持直连读与 Dry-run 写校验）、
- * Manifest 权限清单、HTML 源码，以及「基于此轮继续改」与「确认固化此轮」操作。
+ * Manifest 权限清单、HTML 源码，以及「基于此版继续改」与「确认固化此版」操作。版本以 vN 标识，不再用「第几轮」。
  */
 import { useMemo, useState } from 'react';
 import {
@@ -17,6 +17,7 @@ import {
   RefreshCw,
   ShieldAlert,
   ShieldCheck,
+  Square,
   X,
 } from 'lucide-react';
 import {
@@ -31,13 +32,13 @@ import {
   formatDurationZh,
   type RoundDurationEstimate,
 } from '../shared/desktopTypes';
+import { versionLabel } from '../shared/desktopConversation';
 import { DesktopCanvas } from './DesktopCanvas';
 import { DesktopSolidifyModal } from './DesktopSolidifyModal';
 import { DesktopDesignPlanBlock } from './DesktopDesignPlanBlock';
 import { ElapsedTime, ExecutionTraceAccordion } from './ExecutionTraceAccordion';
 
 interface DesktopDesignRoundCardProps {
-  index: number;
   round: DesktopDesignRound;
   allDesktops: DesktopSummary[];
   /** 若绑定重设计目标桌面，传入当前实体详情以供固化 Diff 审查 */
@@ -45,7 +46,10 @@ interface DesktopDesignRoundCardProps {
   /** 本机同模型的历史耗时估计；样本不足时为 null（此时不显示，不编数字） */
   durationEstimate: RoundDurationEstimate | null;
   onUseAsBase: (round: DesktopDesignRound) => void;
-  onRetryPrompt: (prompt: string) => void;
+  /** 失败后按这一版自己的规格重新生成（没有规格的旧数据不显示此按钮） */
+  onRegenerate: (round: DesktopDesignRound) => void;
+  /** 停止本版生成（生成动作在对话里发起，停止就在生成中的版本卡片上） */
+  onAbort: () => void;
   onSolidify: (
     round: DesktopDesignRound,
     opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string },
@@ -62,13 +66,13 @@ function formatTimeShort(iso: string): string {
 }
 
 export function DesktopDesignRoundCard({
-  index,
   round,
   allDesktops,
   targetDesktop,
   durationEstimate,
   onUseAsBase,
-  onRetryPrompt,
+  onRegenerate,
+  onAbort,
   onSolidify,
   onOpenDesktop,
 }: DesktopDesignRoundCardProps) {
@@ -84,6 +88,7 @@ export function DesktopDesignRoundCard({
   const [solidifyError, setSolidifyError] = useState<string | null>(null);
 
   const candidate = round.candidate;
+  const vLabel = versionLabel(round.versionNumber);
   const fallbackStartedAt = useMemo(() => {
     const parsed = Date.parse(round.createdAt);
     return Number.isFinite(parsed) ? parsed : 0;
@@ -111,15 +116,15 @@ export function DesktopDesignRoundCard({
     tabState: DesktopTabState;
   } | null>(() => {
     if (!candidate) return null;
-    const nextVersionNumber = targetDesktop
-      ? Math.max(0, ...targetDesktop.versions.map((v) => v.versionNumber)) + 1
-      : 1;
+    const previewVersionNumber =
+      round.versionNumber ??
+      (targetDesktop ? Math.max(0, ...targetDesktop.versions.map((v) => v.versionNumber)) + 1 : 1);
     const version: DesktopVersion = {
       id: `round_${round.id}`,
-      versionNumber: nextVersionNumber,
+      versionNumber: previewVersionNumber,
       status: 'draft',
       starred: false,
-      title: `第 ${index} 轮 · ${candidate.name}`,
+      title: `${vLabel} · ${candidate.name}`,
       summary: candidate.summary,
       prompt: round.prompt,
       html: candidate.html,
@@ -143,7 +148,7 @@ export function DesktopDesignRoundCard({
       kind: 'desktop',
     };
     return { desktop, version, tabState };
-  }, [candidate, targetDesktop, round.id, round.prompt, round.createdAt, index]);
+  }, [candidate, targetDesktop, round.id, round.prompt, round.createdAt, round.versionNumber, vLabel]);
 
   const handleConfirmSolidify = async (opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string }) => {
     setSolidifyBusy(true);
@@ -161,12 +166,12 @@ export function DesktopDesignRoundCard({
   return (
     <section
       className="rounded-xl border border-slate-200 bg-white overflow-hidden"
-      aria-label={`第 ${index} 轮设计原型`}
+      aria-label={`${vLabel} 设计原型`}
     >
-      {/* 卡片顶栏：轮次序号、基线来源、模型、实测耗时与 Token */}
+      {/* 卡片顶栏：版本号、基线来源、模型、实测耗时与 Token */}
       <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
         <div className="flex flex-wrap items-center gap-2 min-w-0">
-          <span className="font-semibold text-slate-900">第 {index} 轮</span>
+          <span className="font-semibold text-slate-900">{vLabel}</span>
           {round.baseLabel && (
             <>
               <span className="text-slate-300" aria-hidden="true">·</span>
@@ -202,9 +207,11 @@ export function DesktopDesignRoundCard({
         </div>
       </div>
 
-      {/* 本轮用户需求描述 */}
+      {/* 本版依据的需求（取自规格的目标）；规格修订号让用户知道这一版基于哪一版规格 */}
       <div className="px-4 py-3 border-b border-slate-100 bg-white">
-        <div className="text-[11px] text-slate-400 mb-1">本轮设计需求</div>
+        <div className="text-[11px] text-slate-400 mb-1">
+          本版依据的需求{typeof round.specRevision === 'number' && round.specRevision > 0 ? `（规格第 ${round.specRevision} 版）` : ''}
+        </div>
         <div className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">{round.prompt}</div>
       </div>
 
@@ -244,20 +251,28 @@ export function DesktopDesignRoundCard({
             <div className="flex items-center gap-2.5 min-w-0">
               <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
               <span className="text-xs font-medium truncate">
-                {round.liveStatus || `正在用 G-UI 生成第 ${index} 轮工作桌面与 Manifest…`}
+                {round.liveStatus || `正在用 G-UI 生成 ${vLabel} 工作桌面与 Manifest…`}
               </span>
             </div>
-            <span className="font-mono text-[11px] text-blue-600 tabular-nums shrink-0">
-              已用 <ElapsedTime startedAt={fallbackStartedAt || undefined} />
-            </span>
+            <div className="flex items-center gap-2.5 shrink-0">
+              <span className="font-mono text-[11px] text-blue-600 tabular-nums">
+                已用 <ElapsedTime startedAt={fallbackStartedAt || undefined} />
+              </span>
+              <button
+                type="button"
+                onClick={onAbort}
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md bg-slate-900 text-white text-[11px] font-medium hover:bg-slate-800"
+              >
+                <Square className="w-3 h-3 fill-current" />
+                <span>停止生成</span>
+              </button>
+            </div>
           </div>
           <div className="pl-6 text-[11px] text-slate-400 leading-relaxed">
             {durationEstimate
               ? `整轮通常需要 ${formatDurationZh(durationEstimate.lowMs)} 到 ${formatDurationZh(durationEstimate.highMs)}（本机最近 ${durationEstimate.samples} 次同模型记录），这是历史参考，不是进度条。`
               : '模型生成整页代码这一步没有百分比，上方会显示已用时间。'}
-            {round.plan
-              ? ' 设计思路不对？点输入栏的「停止生成」，改好需求再重试。'
-              : ' 可切至其他桌面，完成后自动写回。'}
+            {' 生成期间可以继续在下方对话里讨论修改，改动会记入下一版规格；也可切至其他桌面，完成后自动写回。'}
           </div>
         </div>
       ) : round.status === 'error' || !candidate || !previewBundle ? (
@@ -265,19 +280,21 @@ export function DesktopDesignRoundCard({
           <div className="flex items-start gap-2 text-red-800">
             <AlertTriangle className="w-4 h-4 text-red-600 shrink-0 mt-0.5" />
             <div>
-              <div className="font-semibold">本轮桌面生成未完成</div>
+              <div className="font-semibold">{vLabel} 桌面生成未完成</div>
               <div className="mt-0.5 text-red-700">{round.error || '未获得有效原型结果'}</div>
             </div>
           </div>
-          <div className="flex items-center gap-2 pl-6">
-            <button
-              type="button"
-              onClick={() => onRetryPrompt(round.prompt)}
-              className="px-2.5 py-1 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium"
-            >
-              重新填入输入框重试
-            </button>
-          </div>
+          {round.spec && (
+            <div className="flex items-center gap-2 pl-6">
+              <button
+                type="button"
+                onClick={() => onRegenerate(round)}
+                className="px-2.5 py-1 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium"
+              >
+                按同一规格重新生成
+              </button>
+            </div>
+          )}
         </div>
       ) : (
         <>
@@ -547,7 +564,7 @@ export function DesktopDesignRoundCard({
             </div>
           )}
 
-          {/* 卡片底部操作区：采用此轮 / 基于此轮继续改 */}
+          {/* 卡片底部操作区：采用此版 / 基于此版继续改 */}
           <div className="px-4 py-2.5 border-t border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 min-w-0">
               {round.solidified ? (
@@ -576,7 +593,7 @@ export function DesktopDesignRoundCard({
                 className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 font-medium transition-colors whitespace-nowrap"
               >
                 <GitBranch className="w-3.5 h-3.5 text-slate-500" />
-                <span>基于此轮继续改</span>
+                <span>基于此版继续改</span>
               </button>
 
               <button

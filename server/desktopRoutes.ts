@@ -91,23 +91,22 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
 
   /** 设计会话：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断） */
   r.post('/design-preview', async (req, res) => {
-    // 带规格生成时，需求说明可缺省（以规格目标代替）；规格由服务端重新规整并判定，客户端说"就绪"不算数
+    // 生成必须带规格：规格由服务端重新规整并判定，客户端说"就绪"不算数；需求说明可缺省（以规格目标代替）
     const rawSpec: unknown = req.body?.spec;
+    if (rawSpec === undefined || rawSpec === null || typeof rawSpec !== 'object') {
+      return void res.status(400).json({ error: '缺少设计规格 spec：请先在对话里落实规格再生成', code: 'SPEC_REQUIRED' });
+    }
     const specGoal =
-      rawSpec && typeof rawSpec === 'object' && typeof (rawSpec as Record<string, unknown>).goal === 'string'
-        ? ((rawSpec as Record<string, unknown>).goal as string).trim()
-        : '';
+      typeof (rawSpec as Record<string, unknown>).goal === 'string' ? ((rawSpec as Record<string, unknown>).goal as string).trim() : '';
     const prompt = (typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '') || specGoal;
     if (!prompt) return void res.status(400).json({ error: '请填写桌面设计需求说明' });
-    if (rawSpec !== undefined) {
-      try {
-        await assertSpecReady(rawSpec, reg());
-      } catch (e) {
-        if (e instanceof SpecNotReadyError) {
-          return void res.status(409).json({ error: e.message, code: 'SPEC_NOT_READY', readiness: e.readiness });
-        }
-        return void handleErr(res, e, '规格校验失败');
+    try {
+      await assertSpecReady(rawSpec, reg());
+    } catch (e) {
+      if (e instanceof SpecNotReadyError) {
+        return void res.status(409).json({ error: e.message, code: 'SPEC_NOT_READY', readiness: e.readiness });
       }
+      return void handleErr(res, e, '规格校验失败');
     }
     const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
     const docIds = Array.isArray(req.body?.docIds) ? req.body.docIds : undefined;
@@ -273,6 +272,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     const summary = typeof req.body?.summary === 'string' ? req.body.summary : '';
     const title = typeof req.body?.title === 'string' ? req.body.title : undefined;
     const star = Boolean(req.body?.star);
+    const versionNumber = typeof req.body?.versionNumber === 'number' ? req.body.versionNumber : undefined;
     const previousBehavior: DesktopSolidifyPreviousBehavior =
       req.body?.previousBehavior === 'delete' ? 'delete' : 'archive';
     const validCategories: DesktopCategory[] = ['lean', 'quality', 'oee', 'six_sigma', 'mes_form', 'custom'];
@@ -294,7 +294,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         }
         const { desktop, version, diff, archivedDesktop } = store().replaceActive(
           targetDesktopId,
-          { html, manifest, summary: summary || 'G-UI 设计迭代固化', prompt },
+          { html, manifest, summary: summary || 'G-UI 设计迭代固化', prompt, versionNumber },
           { title, star, previousBehavior },
         );
         return void res.json({
@@ -323,6 +323,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         manifest,
         title,
         star,
+        versionNumber,
       });
       const version = desktop.versions[0];
       // 新建桌面没有旧版本，权限 Diff 即全部新增
