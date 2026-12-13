@@ -317,6 +317,33 @@ export class McpHttpCaller implements McpToolCaller {
     if (name === 'TimeoutError' || name === 'AbortError') {
       return new WorldError('WORLD_UNAVAILABLE', `MCP 服务超过 ${this.timeoutMs} 毫秒没有回应`);
     }
-    return new WorldError('WORLD_UNAVAILABLE', '无法连接 MCP 服务');
+    return new WorldError('WORLD_UNAVAILABLE', `无法连接 MCP 服务：${describeConnectFailure(e)}`);
   }
+}
+
+/**
+ * 把 fetch 抛出的底层错误归类成一句固定的、可以安全展示的原因。
+ *
+ * 为什么要做：Node 的 fetch 只抛 `TypeError: fetch failed`，真正的原因藏在 `cause` 里。
+ * 以前统一回"无法连接"，部署时选了被 Fetch 规范禁用的端口（如 4190）也只看到这句，很难排查。
+ *
+ * 安全约束：返回值只能来自下面的固定文案，**绝不拼入**原始错误信息、地址、主机名、端口或令牌——
+ * 这些可能含内网地址或路径，而这句话会展示在设置页与命令行里。
+ */
+export function describeConnectFailure(e: unknown): string {
+  const cause = (e as { cause?: { code?: unknown; message?: unknown } } | null)?.cause;
+  const code = typeof cause?.code === 'string' ? cause.code : '';
+  const msg = typeof cause?.message === 'string' ? cause.message : '';
+  // 被 Fetch 规范禁用的端口：没有 code，只有 message
+  if (msg === 'bad port') return '端口被 Fetch 规范禁用（例如 4190），请换一个端口';
+  // 我们请求时设了 redirect: 'error'，防止令牌被转发到别处
+  if (msg === 'unexpected redirect') return '服务返回了重定向，已拒绝跟随（防止令牌被转发），请直接填写最终地址';
+  if (code === 'ECONNREFUSED') return '连接被拒绝，该地址与端口上没有服务在监听';
+  if (code === 'ENOTFOUND' || code === 'EAI_AGAIN') return '域名解析失败，请检查 url 里的域名与本机网络';
+  if (code === 'EHOSTUNREACH' || code === 'ENETUNREACH') return '网络不可达，请检查本机到该地址的网络与代理';
+  if (code === 'ECONNRESET' || code === 'EPIPE' || code === 'UND_ERR_SOCKET') return '连接被对方中断';
+  if (code === 'ETIMEDOUT' || code === 'UND_ERR_CONNECT_TIMEOUT') return '连接超时，请检查地址是否可达、防火墙是否放行';
+  // 证书类错误码很多（过期、自签名、主机名不符、链不完整……），统一按前缀归类
+  if (/CERT|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS|ERR_SSL/.test(code)) return '证书校验失败，请检查证书是否过期、是否自签名、域名是否与证书一致';
+  return '原因未知';
 }
