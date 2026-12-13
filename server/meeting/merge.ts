@@ -151,7 +151,7 @@ export async function mergeItems(params: {
     let raw: { clusters?: unknown } | null = null;
     try {
       const resp = await invokeGatewayModel({
-        endpoint: withBatchReasoning(endpoint),
+        endpoint: withBatchReasoning(endpoint, 'escalation'),
         tier: 'escalation',
         systemInstruction: MERGE_SYSTEM_PROMPT,
         messages: [{ role: 'user', text: batch.map(describeItemForMerge).join('\n') }],

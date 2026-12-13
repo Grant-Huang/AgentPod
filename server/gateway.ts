@@ -605,6 +605,11 @@ export interface GatewayTurnResponse {
   /** 本次响应的推理内容；调用方应把它放进下一轮 assistant 消息的 assistantReasoning，不得外传 */
   reasoning?: ModelReasoning;
   usage?: TokenUsage;
+  /**
+   * 结束原因（OpenAI 兼容端点的 finish_reason，如 stop / length）。调用方可据此区分"正常结束"与
+   * "输出额度被耗尽"（思考吃光额度时 content 为空、finish_reason=length）。Gemini 路径不提供。
+   */
+  finishReason?: string;
 }
 
 export const RUN_SQL_DECLARATION: FunctionDeclaration = {
@@ -1399,6 +1404,7 @@ export async function invokeGatewayModel(params: {
 
   const data = (await res.json()) as {
     choices?: Array<{
+      finish_reason?: string | null;
       message?: {
         content?: string | null;
         // DeepSeek 思考模式下，思考过程放在与 content 同级的 reasoning_content
@@ -1455,6 +1461,7 @@ export async function invokeGatewayModel(params: {
     toolCalls,
     reasoning,
     usage,
+    finishReason: data.choices?.[0]?.finish_reason || undefined,
   };
 }
 
