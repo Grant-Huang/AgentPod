@@ -118,12 +118,21 @@ export function DesktopCanvas({
                 params: msg.payload?.params ?? {},
                 runSessionId: runSessionIdRef.current,
               };
-          const res = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(payload),
-          });
-          const data = (await res.json()) as DesktopInvokeResult;
+          const post = async () => {
+            const res = await fetch(url, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify(payload),
+            });
+            return (await res.json()) as DesktopInvokeResult;
+          };
+          let data = await post();
+          // 服务端对相同调用有最短间隔。等待很短（如连点两次“刷新”）时由宿主静默等待并重试一次，
+          // 页面不会收到错误；等待较长（页面在高频轮询）则把 RATE_LIMITED 原样交给页面，由它自己退避。
+          if (data.code === 'RATE_LIMITED' && typeof data.retry_after_sec === 'number' && data.retry_after_sec <= 6) {
+            await new Promise((r) => setTimeout(r, data.retry_after_sec! * 1000 + 50));
+            data = await post();
+          }
           if (data.dryRun && data.payloadPreview) {
             onDryRunPreview?.(data.payloadPreview);
           }

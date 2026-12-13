@@ -80,7 +80,7 @@ export interface DesktopManifest {
   /** 可选关联的 DAG 或 Skill ID */
   linkedDagId?: string;
   linkedSkillId?: string;
-  /** 刷新策略（手动 / 定时秒数，0 表示仅手动） */
+  /** 刷新策略（手动 / 定时秒数，0 表示仅手动）。服务端把它当作相同调用的最短间隔：取 max(5, 该值)，上限 300 秒 */
   refreshIntervalSec?: number;
 }
 ```
@@ -178,12 +178,18 @@ window.AgentPodDesktop = {
 };
 ```
 
-### 3.3 服务端三重门禁（`POST /api/desktops/:id/invoke`）
+### 3.3 服务端四重门禁（`POST /api/desktops/:id/invoke`）
 1. **身份门禁**：挂载于 `app.use('/api', auth.guard)` 之后，只有已认证用户可调用。
 2. **模式与白名单门禁**：
    - **运行态（`mode: 'runtime'`）**：取 `desktop.activeVersionId` 对应版本的 `manifest.operations`，拒绝任何不在清单中的 `worldId / operationId`。**版本与模式都由服务端决定**：`/:id/invoke` 忽略请求体里的 `mode`（伪造 `preview` 也按运行态处理，写操作不会走 Dry-run），且只读激活版本。
    - **开发态（`mode: 'preview'`，只存在于设计会话的候选原型）**：由 `POST /api/desktops/preview-invoke` 以请求里的候选 Manifest（服务端重校验）为准，**不读取任何已保存桌面的数据**；**凡 `access === 'write'` 的操作在服务端强制返回 `{ ok: true, dryRun: true, payloadPreview: ... }`，绝不调用真实写后端**。
-3. **WorldRegistry 策略与参数门禁**：
+3. **刷新频率门禁（`server/desktopThrottle.ts`，对应反模式 7）**：只作用于真正会打到外部世界的读调用，按页面实例（`runSessionId`）隔离，`/:id/invoke` 与 `/preview-invoke` 都生效。
+   - 相同调用（同一绑定 + 同一组参数）两次之间至少间隔 `max(5, manifest.refreshIntervalSec)` 秒，上限 300 秒（防止模型写出 3600 把看板锁死）；
+   - 同一页面实例、同一绑定每分钟最多 60 次，防止“每次换个参数”绕过上一条；
+   - 超限返回 HTTP 429 `{ ok: false, code: 'RATE_LIMITED', retry_after_sec }` 并带标准 `Retry-After` 头；被拒绝的调用不计入，不会因反复重试延长封锁；白名单拒绝、写操作拒绝和 Dry-run 都在它之前返回，不消耗额度。
+   - 宿主画布（`DesktopCanvas`）遇到等待不超过 6 秒的 `RATE_LIMITED` 时静默等待并重试一次，所以连点两次“刷新”页面不会报错；更长的等待（页面在高频轮询）原样交给页面自己退避。设计器提示词也告诉模型不要写小于 5 秒的轮询。
+   - 这些数字（5 秒、300 秒、每分钟 60 次）是第一版经验值，不是依据某个标准得出的；限制是进程内存状态，重启即清零，多进程部署时各进程各自计数。
+4. **WorldRegistry 策略与参数门禁**：
    - Phase 1 只放行 `observe / query / subscribe`，全部经 `getWorldRegistry()` 执行（受 `WorldPolicy` 收窄、`WorldCard` 参数校验、每桌面运行会话级 `ReferenceLedger` 约束）；
    - Phase 1 中若运行态收到 `write` 请求，明确返回 `UNSUPPORTED_CAPABILITY`（「写操作通道将在 Phase 2 开放，当前处于开发态 Dry-run 或需走审批流」）。
 
@@ -259,7 +265,7 @@ desktopId?: string;
 1. **共享类型与纯函数逻辑**（`src/shared/desktopTypes.ts`）：已完成 Manifest、DesignRound、TabKey、Bridge 协议类型与权限 Diff 计算、联动目标匹配、参数校验逻辑。
 2. **服务端存储与门禁引擎**（`server/desktops.ts`, `server/desktopRoutes.ts`, `server/desktopDesigner.ts`, `server.ts`）：
    - 已实现 `.agentpod_desktops.json` 原子落盘（单激活版 + 个人归档库 + 引导示例）；
-   - 已实现 `invokeDesktopOperation` / `invokeManifestOperation` 三重门禁与每桌面运行态 `ReferenceLedger`；
+   - 已实现 `invokeDesktopOperation` / `invokeManifestOperation` 四重门禁与每桌面运行态 `ReferenceLedger`；
    - 已实现 G-UI 无状态设计/重设计流水线与 Manifest Diff 校验。
 3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignSetup.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：
    - 已实现多类型多标签页栏、来源/`as_of` 工具栏、设计会话内的 Dry-run 参数预览横幅、固化审查弹窗、个人历史归档库、设计会话分叉预览与桌面专属分析会话抽屉。
