@@ -132,4 +132,37 @@ describe('文档与代码一致性护栏 (doc-sync)', () => {
     const unignored = Array.from(runtimeFiles).filter((name) => !gitignore.includes(name));
     assert.deepEqual(unignored, [], `.gitignore 缺少运行时持久化文件: ${unignored.join(', ')}`);
   });
+
+  it('README 环境变量表里的每个变量在服务端代码中都有读取', () => {
+    const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
+    const start = readme.indexOf('## 密钥与环境变量配置');
+    assert.ok(start >= 0, '未找到 README 的“密钥与环境变量配置”章节');
+    const end = readme.indexOf('\n---', start);
+    const section = readme.slice(start, end > start ? end : undefined);
+
+    // 只取表格行首列里反引号包裹的大写变量名（一格里可以并列多个，如 A / B）
+    const names = new Set<string>();
+    for (const line of section.split('\n')) {
+      if (!line.startsWith('|')) continue;
+      const firstCell = line.split('|')[1] ?? '';
+      for (const m of firstCell.matchAll(/`([A-Z][A-Z0-9_]+)`/g)) names.add(m[1]);
+    }
+    assert.ok(names.size > 10, `解析到的环境变量过少（${names.size}），表格格式可能变了`);
+
+    const serverFiles = [
+      'server.ts',
+      ...fs
+        .readdirSync(path.join(ROOT, 'server'), { recursive: true })
+        .filter((f): f is string => typeof f === 'string' && f.endsWith('.ts'))
+        .map((f) => path.join('server', f)),
+    ];
+    const source = serverFiles.map((rel) => fs.readFileSync(path.join(ROOT, rel), 'utf8')).join('\n');
+
+    // 认可的读取写法：env.NAME / process.env.NAME，或作为字符串字面量（envInt('NAME')、envKey: 'NAME'）。
+    // 不认注释里的提及，避免“只在注释里出现”的变量蒙混过关。
+    const unread = [...names].filter(
+      (n) => !new RegExp(`env\\.${n}\\b|['"\`]${n}['"\`]`).test(source),
+    );
+    assert.deepEqual(unread, [], `README 环境变量表里这些变量在代码中读不到（可能已删除或改名）: ${unread.join(', ')}`);
+  });
 });
