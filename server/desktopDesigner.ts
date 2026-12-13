@@ -15,6 +15,15 @@ import type {
   DesktopWorldOption,
   OperationsDesktop,
 } from '../src/shared/desktopTypes.ts';
+import {
+  SPEC_LIMITS,
+  emptySpec,
+  evaluateSpecReadiness,
+  specToPlan,
+  type DesktopDesignSpec,
+  type DesktopSpecQuestion,
+  type SpecReadiness,
+} from '../src/shared/desktopSpec.ts';
 import type { ChatTraceItem, ModelEndpointConfig, TokenUsage } from '../src/shared/types.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { getDocumentContexts } from './docParser.ts';
@@ -234,24 +243,22 @@ function clampList(v: unknown): string[] {
   return v.map(clampText).filter(Boolean).slice(0, PLAN_LIMITS.items);
 }
 
-/**
- * 把模型给的思路规整成可信的结构。
- * 关键校验在服务端做：思路里声称要绑定的操作必须真实存在于已连接世界的卡片里，
- * 不存在的丢掉并计数——不能让界面展示"将使用某操作"而它根本不存在。
- */
-export function normalizePlan(
-  raw: Record<string, unknown>,
-  worlds: Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string }> }>,
-): { plan: DesktopDesignPlan | null; droppedBindings: number } {
-  const understanding = clampText(raw.understanding);
-  if (!understanding) return { plan: null, droppedBindings: 0 };
+type WorldsForCheck = Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string }> }>;
 
+/**
+ * 校验模型声称要绑定的操作：必须真实存在于已连接且可用的世界里。
+ * 不存在的丢掉并带回其"理由/标识"，由调用方决定是计数（思路）还是转成数据缺口（规格）。
+ */
+function validateBindings(
+  rawBindings: unknown,
+  worlds: WorldsForCheck,
+): { bindings: DesktopDesignPlan['bindings']; dropped: string[] } {
   const bindings: DesktopDesignPlan['bindings'] = [];
-  let dropped = 0;
-  const rawBindings = Array.isArray(raw.bindings) ? raw.bindings.slice(0, PLAN_LIMITS.items * 2) : [];
-  for (const b of rawBindings) {
+  const dropped: string[] = [];
+  const list = Array.isArray(rawBindings) ? rawBindings.slice(0, PLAN_LIMITS.items * 2) : [];
+  for (const b of list) {
     if (!b || typeof b !== 'object') {
-      dropped++;
+      dropped.push('');
       continue;
     }
     const o = b as Record<string, unknown>;
@@ -260,14 +267,28 @@ export function normalizePlan(
     const world = worlds.find((w) => w.worldId === worldId && !w.unavailable);
     const op = world?.operations.find((x) => x.id === operationId);
     if (!world || !op) {
-      dropped++;
+      dropped.push(clampText(o.reason) || operationId);
       continue;
     }
     if (bindings.some((x) => x.worldId === worldId && x.operationId === operationId)) continue;
     bindings.push({ worldId, operationId, label: op.label || operationId, reason: clampText(o.reason) });
     if (bindings.length >= PLAN_LIMITS.items) break;
   }
+  return { bindings, dropped };
+}
 
+/**
+ * 把模型给的思路规整成可信的结构。
+ * 关键校验在服务端做：思路里声称要绑定的操作必须真实存在于已连接世界的卡片里，
+ * 不存在的丢掉并计数——不能让界面展示"将使用某操作"而它根本不存在。
+ */
+export function normalizePlan(
+  raw: Record<string, unknown>,
+  worlds: WorldsForCheck,
+): { plan: DesktopDesignPlan | null; droppedBindings: number } {
+  const understanding = clampText(raw.understanding);
+  if (!understanding) return { plan: null, droppedBindings: 0 };
+  const { bindings, dropped } = validateBindings(raw.bindings, worlds);
   return {
     plan: {
       understanding,
@@ -277,7 +298,7 @@ export function normalizePlan(
       gaps: clampList(raw.gaps),
       assumptions: clampList(raw.assumptions),
     },
-    droppedBindings: dropped,
+    droppedBindings: dropped.length,
   };
 }
 
@@ -400,6 +421,208 @@ async function runPlanStage(args: {
   }
 }
 
+// ───────────────────────────── 设计规格与"是否可生成"门禁 ─────────────────
+
+/**
+ * 把模型/客户端给的规格规整成可信结构（客户端回传的规格同样不可信，每次都重新规整）。
+ * - 绑定必须真实存在；被丢弃的绑定不静默消失，转成"数据缺口"如实告诉用户
+ * - 问题最多 3 个、关键问题优先；每个问题的候选最多 4 个
+ */
+export function normalizeSpec(raw: unknown, worlds: WorldsForCheck): DesktopDesignSpec {
+  if (!raw || typeof raw !== 'object') return emptySpec();
+  const o = raw as Record<string, unknown>;
+  const { bindings, dropped } = validateBindings(o.bindings, worlds);
+  const dataGaps = clampList(o.dataGaps);
+  for (const why of dropped) {
+    const gap = `「${why || '某项数据'}」所需的数据在已连接世界里不存在`;
+    if (!dataGaps.includes(gap)) dataGaps.push(gap);
+  }
+
+  const questions: DesktopSpecQuestion[] = [];
+  const rawQs = Array.isArray(o.questions) ? o.questions : [];
+  for (const q of rawQs) {
+    if (!q || typeof q !== 'object') continue;
+    const qo = q as Record<string, unknown>;
+    const text = clampText(qo.text);
+    if (!text) continue;
+    const options: DesktopSpecQuestion['options'] = [];
+    for (const opt of Array.isArray(qo.options) ? qo.options : []) {
+      if (!opt || typeof opt !== 'object') continue;
+      const oo = opt as Record<string, unknown>;
+      const label = clampText(oo.label);
+      if (!label) continue;
+      const detail = clampText(oo.detail);
+      options.push(detail ? { label, detail } : { label });
+      if (options.length >= SPEC_LIMITS.options) break;
+    }
+    questions.push({ id: '', text, options, decisive: qo.decisive === true });
+  }
+  // 关键问题排前面，再截断到上限；id 按最终位置生成
+  const kept = [...questions.filter((q) => q.decisive), ...questions.filter((q) => !q.decisive)]
+    .slice(0, SPEC_LIMITS.questions)
+    .map((q, i) => ({ ...q, id: `q${i + 1}` }));
+
+  return {
+    goal: clampText(o.goal),
+    sections: clampList(o.sections),
+    metrics: clampList(o.metrics),
+    bindings,
+    dataGaps: dataGaps.slice(0, SPEC_LIMITS.items),
+    questions: kept,
+    assumptions: clampList(o.assumptions),
+  };
+}
+
+/** 生成前预检（路由在开启流式响应之前调用）：规格未就绪抛 SpecNotReadyError。真正的门禁仍在 designDesktopWithLLM 内。 */
+export async function assertSpecReady(rawSpec: unknown, reg: WorldRegistry): Promise<SpecReadiness> {
+  const worlds = await listDesktopWorldOptions(reg);
+  const readiness = evaluateSpecReadiness(normalizeSpec(rawSpec, worlds));
+  if (readiness.state === 'blocked') throw new SpecNotReadyError(readiness);
+  return readiness;
+}
+
+/** 规格未就绪却要求生成：路由映射为 409，携带阻止原因 */
+export class SpecNotReadyError extends Error {
+  readonly readiness: SpecReadiness;
+  constructor(readiness: SpecReadiness) {
+    super(`规格尚未就绪：${readiness.blockers.join('；')}`);
+    this.name = 'SpecNotReadyError';
+    this.readiness = readiness;
+  }
+}
+
+// ───────────────────────────── 规格阶段：一轮对话 ─────────────────
+
+const TURN_MAX_MESSAGES = 12;
+const TURN_MAX_MESSAGE_CHARS = 4000;
+
+const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-UI 架构设计师，正在和用户讨论要做一个什么样的桌面。现在不要写任何代码，只负责把需求落实成一份「规格」。
+
+工作方式：
+- 先读用户的话和已有规格，更新规格；只有"会改变结果、又无法合理默认"的事才提问，能从世界能力卡片里查到的不要问。
+- 提问最多 3 个。真正无法默认、不答就做不对的，标 decisive=true；其余标 false（用户不答就按常规做法处理）。
+- 需求里确实存在分歧（例如"按产线看"还是"按班次看"）时，用 options 给 2–3 个文字方案，每个方案在 detail 里写优缺点，以及所需数据在卡片里是否具备。没有真实分歧就不要凑方案。
+- 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。需求里卡片没有对应数据或操作的部分，写进 dataGaps，不要假装有。
+- reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
+- 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
+- 返回严格 JSON 对象（不要额外解释）：
+{
+  "reply": "对用户说的话",
+  "spec": {
+    "goal": "目标与使用场景：谁看、做什么决策",
+    "sections": ["页面区块"],
+    "metrics": ["指标与口径"],
+    "bindings": [{ "worldId": "...", "operationId": "...", "reason": "为什么用它" }],
+    "dataGaps": ["需求里没有对应数据的部分"],
+    "questions": [{ "text": "问题", "decisive": true, "options": [{ "label": "候选", "detail": "优缺点/数据是否具备" }] }],
+    "assumptions": ["为补全需求做的假设"]
+  }
+}`;
+
+export interface DesignTurnMessage {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+export interface DesignTurnParams {
+  messages: DesignTurnMessage[];
+  /** 客户端持有的当前规格（不可信，会被重新规整） */
+  spec?: unknown;
+  /** 客户端持有的当前规格修订号；规格内容变化时服务端 +1 */
+  specRevision?: number;
+  endpoint: ModelEndpointConfig;
+  reg: WorldRegistry;
+  signal?: AbortSignal;
+  invokeModel?: typeof invokeGatewayModel;
+}
+
+export interface DesignTurnResult {
+  reply: string;
+  spec: DesktopDesignSpec;
+  /** 规格内容相对上一版有变化才递增；界面用它判断"可生成"卡片是否过期 */
+  specRevision: number;
+  /** 服务端判定，权威；界面据此显示"可生成"卡片或还差什么 */
+  readiness: SpecReadiness;
+  usage?: TokenUsage;
+}
+
+function formatGlossaryForPrompt(): string {
+  const entries = getEffectiveEntries().filter((e) => e.status === 'confirmed').slice(0, 30);
+  if (entries.length === 0) return '（暂无已确认制造术语词典条目）';
+  return entries
+    .map(
+      (e) =>
+        `- ${e.term}（${e.kind}${e.aliases.length > 0 ? `，别名：${e.aliases.join('/')}` : ''}）${e.note ? `：${e.note}` : ''}`,
+    )
+    .join('\n');
+}
+
+/** 规格阶段的一轮对话：只更新规格并回复，不生成页面（便宜、可反复） */
+export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTurnResult> {
+  const allWorlds = await listDesktopWorldOptions(params.reg);
+  const prevSpec = normalizeSpec(params.spec, allWorlds);
+
+  // 只取最近若干条、限制单条长度：对话再长也不会把这一步变成重调用
+  const messages = params.messages
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
+    .slice(-TURN_MAX_MESSAGES)
+    .map((m) => ({ role: m.role, text: m.text.trim().slice(0, TURN_MAX_MESSAGE_CHARS) }));
+  if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
+    throw new Error('规格对话需要以用户的一条发言结尾');
+  }
+
+  const worldContextText =
+    allWorlds.length > 0
+      ? JSON.stringify(allWorlds, null, 2)
+      : '【当前未连接任何外部 World 服务】需求里涉及的数据一律记为数据缺口。';
+  const contextBlock = [
+    `## 可用 World 能力卡片\n${worldContextText}`,
+    `## L1 制造术语词典（已确认）\n${formatGlossaryForPrompt()}`,
+    `## 当前规格\n${JSON.stringify(prevSpec, null, 2)}`,
+  ].join('\n\n');
+
+  const callModel = params.invokeModel ?? invokeGatewayModel;
+  const resp = await callModel({
+    endpoint: withPlanReasoning(params.endpoint),
+    tier: 'escalation',
+    systemInstruction: TURN_SYSTEM_INSTRUCTION,
+    // 背景资料放在对话最前，不挤进用户发言；模型只收到文本，没有工具
+    messages: [
+      { role: 'user', text: contextBlock },
+      { role: 'assistant', text: '好的，我已读完能力卡片与当前规格。请说需求。' },
+      ...messages,
+    ],
+    allowTools: false,
+    jsonMode: true,
+    maxOutputTokens: 2048,
+    signal: params.signal,
+  });
+
+  let parsed: Record<string, unknown> = {};
+  try {
+    parsed = extractJsonObject(resp.text || '');
+  } catch {
+    parsed = {};
+  }
+  // 模型没给出可用规格：保持原规格不变，如实告诉用户，不编造进展
+  const hasSpec = parsed.spec && typeof parsed.spec === 'object';
+  const spec = hasSpec ? normalizeSpec(parsed.spec, allWorlds) : prevSpec;
+  const reply =
+    typeof parsed.reply === 'string' && parsed.reply.trim()
+      ? parsed.reply.trim().slice(0, 600)
+      : '这次没能整理出可用的规格，请换个说法再试一次。';
+
+  const prevRevision = Number.isInteger(params.specRevision) && (params.specRevision as number) >= 0 ? (params.specRevision as number) : 0;
+  const changed = JSON.stringify(spec) !== JSON.stringify(prevSpec);
+  return {
+    reply,
+    spec,
+    specRevision: changed ? prevRevision + 1 : prevRevision,
+    readiness: evaluateSpecReadiness(spec),
+    usage: resp.usage,
+  };
+}
+
 export interface DesignDesktopParams {
   prompt: string;
   endpoint: ModelEndpointConfig;
@@ -416,6 +639,11 @@ export interface DesignDesktopParams {
   onProgress?: (item: ChatTraceItem) => void;
   /** 设计思路一出来就回调（先于页面生成），让界面立刻展示 */
   onPlan?: (plan: DesktopDesignPlan) => void;
+  /**
+   * 已落实的规格（客户端回传，不可信）。传入时：服务端重新规整并判定，未就绪直接拒绝（SpecNotReadyError，不调用模型）；
+   * 就绪则以规格为设计思路，不再自动出思路。不传则沿用"自动先出思路"的旧路径（由后续 PR 的对话流程取代）。
+   */
+  spec?: unknown;
   invokeModel?: typeof invokeGatewayModel;
 }
 
@@ -460,6 +688,13 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
     detail: describeWorldsForTrace(allWorlds, availableWorlds.length, totalWorldOps),
   });
 
+  // 规格门禁：传入规格时在这里服务端强制判定。不就绪直接拒绝，不装配上下文、不调用模型（客户端说"就绪"不算数）
+  const approvedSpec = params.spec === undefined ? null : normalizeSpec(params.spec, allWorlds);
+  if (approvedSpec) {
+    const readiness = evaluateSpecReadiness(approvedSpec);
+    if (readiness.state === 'blocked') throw new SpecNotReadyError(readiness);
+  }
+
   const tContext = Date.now();
   emit({
     id: 'desktop_step_context',
@@ -477,15 +712,7 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
       ? JSON.stringify(allWorlds, null, 2)
       : '【当前未连接任何外部 World 服务】请诚实生成明确标示「演示示例数据（未连接真实系统）」的交互原型，manifest.operations 保持为空数组，不得伪造接口已连线。';
 
-  const glossaryText =
-    glossaryEntries.length > 0
-      ? glossaryEntries
-          .map(
-            (e) =>
-              `- ${e.term}（${e.kind}${e.aliases.length > 0 ? `，别名：${e.aliases.join('/')}` : ''}）${e.note ? `：${e.note}` : ''}`,
-          )
-          .join('\n')
-      : '（暂无已确认制造术语词典条目）';
+  const glossaryText = formatGlossaryForPrompt();
 
   const docsText =
     docs.length > 0
@@ -579,15 +806,38 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 
   // ───────── 第一阶段：先快速出"设计思路"（几十秒内可见），再生成整页代码 ─────────
   const callModel = params.invokeModel ?? invokeGatewayModel;
-  const plan = await runPlanStage({
-    userPrompt: userPromptBase,
-    endpoint: params.endpoint,
-    allWorlds,
-    callModel,
-    signal: params.signal,
-    emit,
-    onPlan: params.onPlan,
-  });
+  let plan: { plan: DesktopDesignPlan | null; usage?: TokenUsage };
+  if (approvedSpec) {
+    // 已落实的规格就是设计思路：不再多花一次模型调用
+    const fromSpec = specToPlan(approvedSpec);
+    params.onPlan?.(fromSpec);
+    emit({
+      id: 'desktop_step_plan',
+      kind: 'model',
+      label: '按已确认的规格生成',
+      status: 'done',
+      ok: true,
+      durationMs: 0,
+      detail: [
+        fromSpec.understanding,
+        `${fromSpec.layout.length} 个区块 · ${fromSpec.metrics.length} 项指标 · 绑定 ${fromSpec.bindings.length} 项操作`,
+        fromSpec.gaps.length > 0 ? `带着 ${fromSpec.gaps.length} 处数据缺口生成，页面上这些部分会标成未接入` : '',
+      ]
+        .filter(Boolean)
+        .join('\n'),
+    });
+    plan = { plan: fromSpec };
+  } else {
+    plan = await runPlanStage({
+      userPrompt: userPromptBase,
+      endpoint: params.endpoint,
+      allWorlds,
+      callModel,
+      signal: params.signal,
+      emit,
+      onPlan: params.onPlan,
+    });
+  }
   const userPrompt = plan.plan
     ? `${userPromptBase}\n\n${formatPlanForPrompt(plan.plan)}`
     : userPromptBase;
