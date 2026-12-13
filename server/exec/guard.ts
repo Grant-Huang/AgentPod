@@ -21,8 +21,9 @@ export interface RiskAssessment {
  * （“修改生产参数” / “把工艺参数修改为 180 度”）。只读查询（查询订单、查看设备状态）不会命中。
  */
 /**
- * 紧跟在「停机」后面、说明它是名词（停机这件事 / 停机记录）的分析类词。
- * 例：设备停机最多、停机原因、停机次数、停机时间最长、停机率。
+ * 紧跟在「停机」「停止」后面、说明它是名词（停机这件事 / 停止原因）的分析类词。
+ * 例：设备停机最多、停机原因、停机次数、停机时间最长、停机率、设备停止原因。
+ * 只对这两个词做例外：「停机设备 A」「把 1 号线停止」这类真正的指令仍然命中。
  */
 const DOWNTIME_NOUN_CUES = [
   '最多', '最少', '最长', '最短', '最久', '最频繁', '较多', '较少',
@@ -42,9 +43,9 @@ const RULES: { verbs: string; objects: string; reason: string }[] = [
     reason: '涉及订单/工单状态变更',
   },
   {
-    // 「停机」后面紧跟分析类词（停机最多 / 停机原因 / 停机时间……）时是名词（downtime），不是控制指令。
-    // 只对「停机」做这个例外：「停机设备 A」「把 1 号线停机」这类真正的指令仍然命中。
-    verbs: `启动|停止|停机(?!${DOWNTIME_NOUN_CUES})|重启|开启|关闭|切换|远程控制|急停`,
+    // 「停机」「停止」后面紧跟分析类词（停机最多 / 停机原因 / 停止原因 / 停止次数……）时是名词，不是控制指令。
+    // 只对这两个词做这个例外：「停机设备 A」「把 1 号线停止」这类真正的指令仍然命中。
+    verbs: `启动|停止(?!${DOWNTIME_NOUN_CUES})|停机(?!${DOWNTIME_NOUN_CUES})|重启|开启|关闭|切换|远程控制|急停`,
     objects: '设备|产线|机台|机器|PLC|机组',
     reason: '涉及设备控制',
   },
@@ -63,9 +64,30 @@ const WRITE_PATTERNS: { re: RegExp; reason: string }[] = [
   { re: /\b(delete\s+from|drop\s+table|truncate\s+table|update\s+\w+\s+set|insert\s+into)\b/i, reason: '包含数据写入/删除指令' },
 ];
 
+/**
+ * 「关闭订单数」这类：状态词 + 对象 + 计数词，说的是"处于该状态的订单有多少"，是只读统计，不是改状态。
+ * 例：统计关闭订单数、本月取消的订单数量、订单关闭率、工单作废占比。
+ *
+ * 刻意收得很窄（宁可多拦一次，不可漏拦真写操作）：
+ * - 只对「取消/关闭/作废/终止/冻结/驳回」这类状态词放行；**不含「删除」**——删除是破坏性操作；
+ * - 计数词只认 数 / 数量 / 个数 / 总数 / 单数 / 占比 / 比例 / 率；
+ * - 「数」后面紧跟「据」（订单数据）不算计数：「删除订单数据」「关闭订单数据」照旧命中；
+ * - 「订单明细 / 记录 / 清单」不在其中：「删除订单记录」是真写操作。
+ */
+const STATE_VERBS = '取消|关闭|作废|终止|冻结|驳回';
+const ORDER_OBJECTS = '订单|工单|批次|采购单|发货单|合同';
+const COUNT_WORDS = '数(?!据)|数量|个数|总数|单数|占比|比例|率';
+const COUNT_PHRASE = new RegExp(
+  `(?:(?:${STATE_VERBS})(?:的)?(?:${ORDER_OBJECTS})|(?:${ORDER_OBJECTS})(?:被)?(?:${STATE_VERBS})(?:的)?)(?:${COUNT_WORDS})`,
+  'g',
+);
+
 export function assessRisk(prompt: string): RiskAssessment {
+  // 先把"统计口径"短语摘掉（换成不会被任何规则命中的占位），再判写操作；其余部分照常判定，
+  // 所以「统计关闭订单数，然后取消订单 WO-9」里的后半句仍然命中。
+  const text = prompt.replace(COUNT_PHRASE, '〔统计口径〕');
   for (const { re, reason } of WRITE_PATTERNS) {
-    if (re.test(prompt)) return { level: 'write', reason };
+    if (re.test(text)) return { level: 'write', reason };
   }
   return { level: 'none' };
 }
