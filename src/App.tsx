@@ -43,6 +43,7 @@ import { ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { SidebarResizer } from './components/SidebarResizer';
 import { CollapsedSidebarPeek } from './components/CollapsedSidebarPeek';
 import { SIDEBAR_DEFAULT_WIDTH, parseStoredSidebarWidth } from './shared/sidebarLayout';
+import { isConfirmEnter, isSubmitEnter } from './shared/ime';
 import { ExperimentSetup } from './components/compare/ExperimentSetup';
 import { ExperimentCard, type JudgeRunOptions } from './components/compare/ExperimentCard';
 import { buildRunInfo } from './shared/runmode';
@@ -4538,7 +4539,7 @@ export default function App() {
                   value={headerTitleDraft}
                   onChange={(e) => setHeaderTitleDraft(e.target.value)}
                   onKeyDown={(e) => {
-                    if (e.key === 'Enter') {
+                    if (isConfirmEnter(e)) {
                       if (headerTitleDraft.trim()) {
                         handleRenameSession(activeSession.id, headerTitleDraft.trim());
                       }
@@ -5370,7 +5371,8 @@ export default function App() {
                       });
                       return;
                     }
-                    if (e.key === 'Enter' && !e.shiftKey) {
+                    // 与所有输入框一致：输入法组合中（确认拼音候选）的 Enter 不提交
+                    if (isSubmitEnter(e)) {
                       e.preventDefault();
                       handleSendMessage();
                     }
