@@ -9,6 +9,9 @@ import {
   DESKTOP_DESIGN_PRESETS,
   computeManifestDiff,
   describeWorldsLine,
+  estimateRoundDuration,
+  formatDurationZh,
+  type DesktopDesignRound,
   findMatchingDesktops,
   getDesktopTabKey,
   sanitizeScalarParams,
@@ -22,7 +25,7 @@ import {
 import type { ChatTraceItem } from '../src/shared/types.ts';
 import { resetDesktopThrottleForTests } from '../server/desktopThrottle.ts';
 import { DesktopStore, invokeDesktopOperation, invokeManifestOperation } from '../server/desktops.ts';
-import { designDesktopWithLLM, verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
+import { designDesktopWithLLM, formatPlanForPrompt, normalizePlan, verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import type { WorldBackend } from '../server/world/backend.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
@@ -187,6 +190,119 @@ describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
     assert.equal(describeWorldsLine([w('a', '工单快照')]), '将使用：工单快照');
     assert.equal(describeWorldsLine([w('a', '甲'), w('b', '乙')]), '将使用：甲、乙');
     assert.equal(describeWorldsLine([w('a', '甲'), w('b', '乙'), w('c', '丙', true), w('d', '丁')]), '将使用：甲、乙 等 3 个世界');
+  });
+
+  describe('设计一轮要多久：只用本机同模型的真实历史，样本不足不编数字', () => {
+    const round = (over: Partial<DesktopDesignRound>): DesktopDesignRound => ({
+      id: `r${Math.random()}`,
+      createdAt: '2026-12-01T00:00:00Z',
+      prompt: 'p',
+      status: 'done',
+      durationMs: 60_000,
+      model: { provider: 'gemini', modelId: 'm1' },
+      ...over,
+    });
+    const m1 = { provider: 'gemini', modelId: 'm1' };
+
+    it('少于 2 条样本不给估计', () => {
+      assert.equal(estimateRoundDuration([], m1), null);
+      assert.equal(estimateRoundDuration([round({})], m1), null);
+    });
+
+    it('只统计同模型、已完成、耗时为正的轮次', () => {
+      const rs = [
+        round({ durationMs: 60_000 }),
+        round({ durationMs: 120_000 }),
+        round({ durationMs: 999_000, model: { provider: 'gemini', modelId: 'other' } }),
+        round({ durationMs: 999_000, status: 'error' }),
+        round({ durationMs: 999_000, status: 'streaming' }),
+        round({ durationMs: 0 }),
+        round({ durationMs: undefined }),
+      ];
+      const e = estimateRoundDuration(rs, m1)!;
+      assert.equal(e.samples, 2);
+      assert.equal(e.lowMs, 60_000);
+      assert.equal(e.highMs, 120_000);
+    });
+
+    it('取最近 10 条、用 25%～75% 分位，极端值不拉偏', () => {
+      const rs: DesktopDesignRound[] = [];
+      for (let i = 0; i < 12; i++) {
+        rs.push(round({ createdAt: `2026-12-${String(i + 1).padStart(2, '0')}T00:00:00Z`, durationMs: (i + 1) * 10_000 }));
+      }
+      // 最早的两条（10s、20s）被挤出；剩 30s..120s
+      const e = estimateRoundDuration(rs, m1)!;
+      assert.equal(e.samples, 10);
+      assert.ok(e.lowMs >= 50_000 && e.lowMs <= 70_000, `low=${e.lowMs}`);
+      assert.ok(e.highMs >= 90_000 && e.highMs <= 110_000, `high=${e.highMs}`);
+    });
+
+    it('没有模型信息时不估计；formatDurationZh 的写法', () => {
+      assert.equal(estimateRoundDuration([round({}), round({})], undefined), null);
+      assert.equal(formatDurationZh(45_000), '45 秒');
+      assert.equal(formatDurationZh(80_000), '1 分 20 秒');
+      assert.equal(formatDurationZh(120_000), '2 分钟');
+    });
+  });
+
+  describe('设计思路：服务端核对引用、限制体量', () => {
+    const worlds = [
+      { worldId: 'mes', operations: [{ id: 'wo_list', label: '工单列表' }, { id: 'wo_detail', label: '工单详情' }] },
+      { worldId: 'down', unavailable: true, operations: [{ id: 'x', label: 'X' }] },
+    ];
+
+    it('没有"理解"就判为无效（让上层降级为直接生成页面）', () => {
+      assert.equal(normalizePlan({}, worlds).plan, null);
+      assert.equal(normalizePlan({ understanding: '   ' }, worlds).plan, null);
+    });
+
+    it('声称要绑定的操作必须真实存在：不存在的、不可用世界里的都被丢弃并计数；重复的只留一个', () => {
+      const { plan, droppedBindings } = normalizePlan(
+        {
+          understanding: '看工单',
+          bindings: [
+            { worldId: 'mes', operationId: 'wo_list', reason: '列表' },
+            { worldId: 'mes', operationId: 'wo_list', reason: '重复' },
+            { worldId: 'mes', operationId: 'ghost', reason: '编造' },
+            { worldId: 'down', operationId: 'x', reason: '世界不可用' },
+            { worldId: 'nope', operationId: 'y' },
+            'garbage',
+          ],
+        },
+        worlds,
+      );
+      assert.deepEqual(plan!.bindings.map((b) => `${b.worldId}.${b.operationId}`), ['mes.wo_list']);
+      assert.equal(plan!.bindings[0].label, '工单列表', '名称取自真实卡片，不信模型自述');
+      assert.equal(droppedBindings, 4);
+    });
+
+    it('字符串截断、数组限长、类型不对的字段当空处理', () => {
+      const { plan } = normalizePlan(
+        {
+          understanding: 'x'.repeat(500),
+          layout: Array.from({ length: 20 }, (_, i) => `区块${i}`),
+          metrics: 'not-an-array',
+          gaps: ['', '  ', '缺设备数据'],
+        },
+        worlds,
+      );
+      assert.equal(plan!.understanding.length, 200);
+      assert.equal(plan!.layout.length, 8);
+      assert.deepEqual(plan!.metrics, []);
+      assert.deepEqual(plan!.gaps, ['缺设备数据']);
+    });
+
+    it('写进第二阶段提示词：包含理解、绑定和"没有数据来源"的诚实要求', () => {
+      const { plan } = normalizePlan(
+        { understanding: '看工单', layout: ['KPI'], bindings: [{ worldId: 'mes', operationId: 'wo_list', reason: '列表' }], gaps: ['设备数据'] },
+        worlds,
+      );
+      const text = formatPlanForPrompt(plan!);
+      assert.match(text, /已确定的设计思路/);
+      assert.match(text, /mes\.wo_list（工单列表）/);
+      assert.match(text, /暂无数据来源/);
+      assert.match(text, /设备数据/);
+    });
   });
 });
 
@@ -495,6 +611,162 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
       }),
     });
     assert.equal(designed.category, 'custom');
+  });
+
+  const pageJson = (over: Record<string, unknown> = {}) =>
+    JSON.stringify({
+      name: '看板',
+      description: 'd',
+      category: 'oee',
+      summary: 's',
+      manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+      html: '<!DOCTYPE html><html><body>x</body></html>',
+      ...over,
+    });
+  const isPlanCall = (sys?: string) => (sys ?? '').includes('先不要写任何代码');
+
+  it('两阶段：先出设计思路（几十秒内可见），再带着思路生成页面；思路先于页面推给界面，引用经服务端核对，用量合并', async () => {
+    const reg = makeTestRegistry();
+    const order: string[] = [];
+    const prompts: string[] = [];
+    const endpoints: Array<string | undefined> = [];
+    const traces: ChatTraceItem[] = [];
+    let planSeen: import('../src/shared/desktopTypes.ts').DesktopDesignPlan | undefined;
+    const designed = await designDesktopWithLLM({
+      prompt: '做工单看板',
+      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+      reg,
+      onProgress: (t) => traces.push(t),
+      onPlan: (p) => {
+        planSeen = p;
+        order.push('plan_event');
+      },
+      invokeModel: async (req) => {
+        endpoints.push(req.endpoint.thinking);
+        if (isPlanCall(req.systemInstruction)) {
+          order.push('plan_call');
+          return {
+            text: JSON.stringify({
+              understanding: '看工单进度',
+              layout: ['KPI'],
+              metrics: ['完工率'],
+              bindings: [
+                { worldId: 'mes', operationId: 'wo_list', reason: '列表' },
+                { worldId: 'mes', operationId: 'ghost', reason: '编造' },
+              ],
+              gaps: ['设备停机原因'],
+            }),
+            toolCalls: [],
+            usage: { promptTokens: 10, completionTokens: 20, totalTokens: 30 },
+          };
+        }
+        order.push('page_call');
+        prompts.push(req.messages.map((m) => m.text).join('\n'));
+        return { text: pageJson(), toolCalls: [], usage: { promptTokens: 100, completionTokens: 200, totalTokens: 300 } };
+      },
+    });
+    assert.deepEqual(order, ['plan_call', 'plan_event', 'page_call'], '思路必须先于页面');
+    assert.equal(endpoints[0], 'low', '思路只要一份简短 JSON，默认低推理，不让用户白等');
+    assert.deepEqual(planSeen!.bindings.map((b) => b.operationId), ['wo_list'], '编造的操作被服务端丢弃');
+    assert.deepEqual(designed.plan, planSeen);
+    assert.match(prompts[0], /已确定的设计思路/);
+    assert.match(prompts[0], /mes\.wo_list/);
+    assert.doesNotMatch(prompts[0], /ghost/, '不存在的操作不会进入第二阶段');
+    assert.equal(designed.usage?.totalTokens, 330, '两次调用的用量合并');
+    const planStep = traces.find((t) => t.id === 'desktop_step_plan' && t.status === 'done')!;
+    assert.equal(planStep.ok, true);
+    assert.match(planStep.detail ?? '', /已忽略 1 项不存在的操作引用/);
+    assert.match(planStep.detail ?? '', /没有对应数据/);
+  });
+
+  it('设计思路没生成成功（返回垃圾或调用失败）只降级：直接生成页面，不让整轮失败，并如实标出', async () => {
+    for (const mode of ['garbage', 'throw'] as const) {
+      const reg = makeTestRegistry();
+      const traces: ChatTraceItem[] = [];
+      let planEvents = 0;
+      const designed = await designDesktopWithLLM({
+        prompt: 'x',
+        endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+        reg,
+        onProgress: (t) => traces.push(t),
+        onPlan: () => planEvents++,
+        invokeModel: async (req) => {
+          if (isPlanCall(req.systemInstruction)) {
+            if (mode === 'throw') throw new Error('思路接口 500');
+            return { text: '这不是 JSON', toolCalls: [] };
+          }
+          return { text: pageJson(), toolCalls: [] };
+        },
+      });
+      assert.equal(designed.name, '看板', `${mode}: 页面照常生成`);
+      assert.equal(designed.plan, undefined);
+      assert.equal(planEvents, 0);
+      const step = traces.find((t) => t.id === 'desktop_step_plan' && t.status === 'done')!;
+      assert.equal(step.ok, false, `${mode}: 步骤如实标为未成功`);
+      assert.match(step.label, /直接生成页面/);
+    }
+  });
+
+  it('用户中止：思路阶段被中止就整轮停止，不会再去调页面生成', async () => {
+    const reg = makeTestRegistry();
+    const ac = new AbortController();
+    let pageCalls = 0;
+    await assert.rejects(
+      designDesktopWithLLM({
+        prompt: 'x',
+        endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+        reg,
+        signal: ac.signal,
+        invokeModel: async (req) => {
+          if (isPlanCall(req.systemInstruction)) {
+            ac.abort();
+            throw new Error('aborted');
+          }
+          pageCalls++;
+          return { text: pageJson(), toolCalls: [] };
+        },
+      }),
+    );
+    assert.equal(pageCalls, 0);
+  });
+
+  it('步骤细节写具体：世界逐个列出、上下文说明注入了什么、校验结果带操作清单和提醒', async () => {
+    const reg = makeTestRegistry();
+    const traces: ChatTraceItem[] = [];
+    await designDesktopWithLLM({
+      prompt: 'x',
+      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+      reg,
+      onProgress: (t) => traces.push(t),
+      invokeModel: async (req) => {
+        if (isPlanCall(req.systemInstruction)) return { text: '{}', toolCalls: [] };
+        return {
+          text: pageJson({
+            manifest: {
+              worldIds: ['mes'],
+              operations: [
+                { id: 'wo_list', worldId: 'mes', operationId: 'wo_list', label: '工单列表', mode: 'observe_list', objectType: 'work_order', access: 'read' },
+                { id: 'wo_report', worldId: 'mes', operationId: 'wo_report', label: '报工', mode: 'write', access: 'write' },
+                { id: 'g', worldId: 'mes', operationId: 'ghost', label: '幽灵', mode: 'query', access: 'read' },
+              ],
+              intents: [],
+              acceptsParams: [],
+            },
+          }),
+          toolCalls: [],
+        };
+      },
+    });
+    const done = (id: string) => traces.find((t) => t.id === id && t.status === 'done')!;
+    assert.match(done('desktop_step_worlds').detail ?? '', /仿真 MES：\d+ 项操作/);
+    assert.match(done('desktop_step_context').detail ?? '', /已确认术语 \d+ 条/);
+    assert.match(done('desktop_step_context').detail ?? '', /全新设计（无基准）/);
+    const modelRun = traces.find((t) => t.id === 'desktop_step_model' && t.status === 'running')!;
+    assert.match(modelRun.detail ?? '', /没有百分比/);
+    const manifestDetail = done('desktop_step_manifest').detail ?? '';
+    assert.match(manifestDetail, /操作：.*工单列表/);
+    assert.match(manifestDetail, /写操作.*Dry-run/);
+    assert.match(manifestDetail, /提醒：/);
   });
 });
 

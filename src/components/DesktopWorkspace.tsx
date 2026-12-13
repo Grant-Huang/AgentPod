@@ -104,6 +104,11 @@ export function DesktopWorkspace({
     () => openTabs.find((t) => getDesktopTabKey(t) === activeTabId) ?? null,
     [openTabs, activeTabId],
   );
+  // 所有设计会话的历史轮次：只用来估计"整轮通常要多久"（同模型、本机真实记录）
+  const historyRounds = useMemo(
+    () => sessions.flatMap((s) => (s.mode === 'desktop_design' ? s.desktopDesignRounds ?? [] : [])),
+    [sessions],
+  );
   const activeDesignSession = useMemo(
     () =>
       activeTab?.kind === 'design' && activeTab.designSessionId
@@ -223,6 +228,7 @@ export function DesktopWorkspace({
           session={activeDesignSession}
           allDesktops={allDesktops}
           targetDesktop={designTargetDesktop}
+          historyRounds={historyRounds}
           isRunning={streamingSessionIds.includes(activeDesignSession.id)}
           onUpdateConfig={(next) => onUpdateDesignConfig(activeDesignSession.id, next)}
           onRunRound={(prompt) => onRunDesignRound(activeDesignSession.id, prompt)}

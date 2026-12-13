@@ -3949,6 +3949,18 @@ export default function App() {
               }),
               false
             );
+          } else if (ev.type === 'plan') {
+            // 设计思路先于页面到达：立刻写进本轮，界面马上能看到
+            updateSession(
+              sessionId,
+              (s) => ({
+                ...s,
+                desktopDesignRounds: (s.desktopDesignRounds ?? []).map((r) =>
+                  r.id === roundId ? { ...r, plan: ev.plan } : r,
+                ),
+              }),
+              false
+            );
           } else if (ev.type === 'done') {
             candidate = ev.candidate;
             usage = ev.usage;

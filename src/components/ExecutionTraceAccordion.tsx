@@ -271,7 +271,7 @@ export function ExecutionTraceAccordion({
                   )}
                 </div>
                 {t.detail && (
-                  <p className={`text-[11px] pl-5 ${t.status === 'error' ? 'text-red-600' : 'text-slate-500'}`}>
+                  <p className={`text-[11px] pl-5 whitespace-pre-line ${t.status === 'error' ? 'text-red-600' : 'text-slate-500'}`}>
                     {t.detail}
                   </p>
                 )}

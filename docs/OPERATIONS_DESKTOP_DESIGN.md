@@ -188,6 +188,16 @@ window.AgentPodDesktop = {
 
 ## 4. G-UI 设计、重设计与固化流水线（`server/desktopDesigner.ts`）
 
+### 4.0 两阶段生成与过程可见性
+一轮设计分两次模型调用，用户在几十秒内就能看到"系统打算怎么做"，不必等整页代码生成完才发现理解错了：
+
+1. **设计思路（先出）**：用低推理（用户显式设置了思考强度则尊重）和 2048 token 上限，返回一份简短 JSON——理解、页面区块、指标与口径、计划绑定的世界操作、需求里没有对应数据的部分（`gaps`）、假设。服务端用 `normalizePlan` 做确定性核对：**声称要绑定的操作必须真实存在于已连接且可用的世界卡片里**，编造的、不可用世界里的一律丢弃并计数；字符串截断到 200 字、数组限 8 项。思路通过 SSE 事件 `plan` 先于页面推给界面，界面在本轮卡片里展示「设计思路」块（生成中展开，完成后收起）。**思路只是说明，不是权限**：真正能调用什么由后面的 Manifest 白名单校验强制。
+2. **页面生成（后出）**：把校验过的思路写进提示词（`formatPlanForPrompt`），再生成整页 HTML 与 Manifest。两次调用的 token 用量合并返回。
+
+**降级**：思路这一步失败（返回垃圾、接口出错）只降级为"直接生成页面"，步骤如实标为"设计思路未生成"，不让整轮失败；用户中止则整轮停止，不会再调页面生成。
+
+**过程信息只显示系统真正知道的事，不做假进度条**：各步骤的细节写具体（逐个世界及其操作数、注入了多少记忆/术语/文档、基准是什么、最终绑定了哪些操作与哪些写操作、校验提醒）；模型生成整页代码这一步没有百分比，界面显示"已用时间"，并在本机同一模型至少有 2 条历史记录时给出"整轮通常需要 X 到 Y"（取最近 10 条的 25%～75% 分位，`estimateRoundDuration`），样本不足就不显示，不编数字。设计思路不对时用户点「停止生成」、改需求再试。
+
 ### 4.1 设计/重设计上下文组装
 当用户在 `desktop_design` 设计态会话新建或点选某桌面「重设计」时，服务端在无状态接口 `/api/desktops/design-preview` 聚合以下上下文送给所选模型（默认 `escalation`）：
 1. **真实 World 能力快照**：从 `getWorldRegistry()` 读取所有可用世界摘要（不再按用户勾选过滤）与 `world_describe` 字段级明细（确保生成的 `AgentPodDesktop.invoke(...)` 操作 ID、参数名和返回字段名 100% 源自真实能力卡片，严禁臆造字段）。
@@ -217,7 +227,7 @@ desktopId?: string;
 
 ### 5.2 运行态桌面专属会话 vs 设计态会话（职责严格隔离）
 - **运行态桌面专属会话（右侧抽屉，`scope === 'desktop'`）**：带着当前桌面的名称、分类、版本状态与绑定操作上下文，走 `/api/chat/stream`（Direct-first 三级执行 + World 只读工具）做精益/6-Sigma 诊断与日常提问；**不直接改写桌面源码**。
-- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。**创建时没有任何要选或要填的配置**：首屏（`DesktopDesignIntro.tsx`）只有输入框、几个「试试」示例和「载入示例桌面」入口，外加一行只读的「将使用哪些世界」说明。业务分类、桌面名称由模型生成（新建桌面时在固化确认弹窗里可改名；重设计保持原名）；数据源默认使用**全部已连接世界**，范围由「设置 → 外部世界」里的操作开关（只能关）与桌面 Manifest 白名单在服务端收窄，不在设计会话里逐次勾选；设计模型统一使用全局重推理档，缺密钥属于全局问题，不在此处提示。每轮卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 模型生成 → HTML/Manifest 校验」主要构建步骤与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
+- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。**创建时没有任何要选或要填的配置**：首屏（`DesktopDesignIntro.tsx`）只有输入框、几个「试试」示例和「载入示例桌面」入口，外加一行只读的「将使用哪些世界」说明。业务分类、桌面名称由模型生成（新建桌面时在固化确认弹窗里可改名；重设计保持原名）；数据源默认使用**全部已连接世界**，范围由「设置 → 外部世界」里的操作开关（只能关）与桌面 Manifest 白名单在服务端收窄，不在设计会话里逐次勾选；设计模型统一使用全局重推理档，缺密钥属于全局问题，不在此处提示。每轮卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 梳理设计思路 → 模型生成 → HTML/Manifest 校验」主要构建步骤（见 §4.0）与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
 
 ### 5.3 跨桌面 Tab 联动与刷新
 - 右侧顶部多标签栏支持同时承载运行态桌面 Tab 与设计会话 Tab（`getDesktopTabKey` 区分 `desktopId` 与 `design:<sessionId>`）。
@@ -237,7 +247,7 @@ desktopId?: string;
 | `GET /api/desktops/archived` | 列出个人历史桌面归档库条目 |
 | `GET /api/desktops/worlds` | 返回给设计器看的可用 World 能力摘要（只含标签、状态与操作元数据，不含连接凭据） |
 | `POST /api/desktops/starter` | 一键生成引导示例桌面（优先直连真实 World，无 World 时生成示例联动双桌面） |
-| `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送主要构建步骤与最终结果）；请求体只认 `prompt`、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取 |
+| `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送 `trace` 构建步骤、先于页面的 `plan` 设计思路与最终 `done` 结果）；请求体只认 `prompt`、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取 |
 | `POST /api/desktops/preview-invoke` | **设计原型预览调用**：强制服务端重校验 Manifest 并锁死 `mode: 'preview'`（写操作必走 Dry-run） |
 | `POST /api/desktops/solidify-round` | 将设计会话某一轮原型正式固化上线（新建桌面或替换已有目标桌面，旧桌面可选 `archive \| delete`） |
 | `POST /api/desktops/design` | 直接创建草稿桌面接口（只读看板可选 `autoSolidify`） |
