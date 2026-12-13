@@ -12,15 +12,21 @@ interface CollapsedSidebarPeekProps {
   onExpand: () => void;
 }
 
-// 悬停多久后弹出浮层 / 移开多久后收回，避免鼠标路过或穿过空隙时闪烁
-const OPEN_DELAY_MS = 120;
+// 悬停多久后弹出浮层 / 移开多久后收回。弹出要“停留一小会儿”才算意图（鼠标路过不弹），收回稍快，避免穿过空隙时闪烁
+const OPEN_DELAY_MS = 400;
 const CLOSE_DELAY_MS = 180;
+// 刚挂载的这段时间内出现的“鼠标进入”，视为点击折叠后光标正好停在新出现的按钮上，不算悬停意图
+const JUST_MOUNTED_MS = 300;
 
 /**
  * 侧栏折叠后顶栏里的“展开”按钮：
  *  - 悬停：在窗口左侧弹出一个默认宽度的侧栏浮层（内容与真实侧栏一致，可直接选会话）
  *  - 点击：以默认宽度恢复并固定侧栏
  * 浮层在鼠标离开按钮和浮层后收回；⋯ 菜单打开期间保持不收。
+ *
+ * 点击侧栏里的“收起”按钮后，这个按钮会出现在同一个位置，光标恰好停在它上面。
+ * 如果这时照常按悬停处理，浮层会在刚折叠的瞬间又弹出来，用户会以为没折叠成功。
+ * 所以：刚挂载的一小段时间里进入的鼠标不触发弹出，必须先移开、再回来悬停。
  */
 export function CollapsedSidebarPeek({ sidebarProps, onExpand }: CollapsedSidebarPeekProps) {
   const [open, setOpen] = useState(false);
@@ -28,6 +34,9 @@ export function CollapsedSidebarPeek({ sidebarProps, onExpand }: CollapsedSideba
   const hovering = useRef(false);
   const menuOpen = useRef(false);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  // 挂载时刻，以及鼠标是否已经离开过按钮（离开过就说明之后的进入是用户有意的悬停）
+  const mountedAt = useRef(Date.now());
+  const leftOnce = useRef(false);
 
   const clearTimer = () => {
     if (timer.current) clearTimeout(timer.current);
@@ -47,11 +56,14 @@ export function CollapsedSidebarPeek({ sidebarProps, onExpand }: CollapsedSideba
   const handleEnter = () => {
     hovering.current = true;
     clearTimer();
+    // 点击折叠后光标停在新按钮上产生的“进入”：只记录位置，不启动弹出计时
+    if (!leftOnce.current && Date.now() - mountedAt.current < JUST_MOUNTED_MS) return;
     if (!open) timer.current = setTimeout(() => setOpen(true), OPEN_DELAY_MS);
   };
 
   const handleLeave = () => {
     hovering.current = false;
+    leftOnce.current = true;
     scheduleClose();
   };
 
