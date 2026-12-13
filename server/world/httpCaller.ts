@@ -297,7 +297,10 @@ export class McpHttpCaller implements McpToolCaller {
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
-      throw new WorldError('WORLD_UNAVAILABLE', `MCP 服务返回 HTTP ${res.status}`);
+      // 404/405 多半是"地址能连上，但那不是 MCP 监听端口"（比如指到了工作台端口）：给出固定提示。
+      // 文案固定，不带地址、端口或路径（设置页对外展示，且服务会经公网访问）。
+      const hint = res.status === 404 || res.status === 405 ? '（该地址可能不是 MCP 监听端口，请检查端口与路径）' : '';
+      throw new WorldError('WORLD_UNAVAILABLE', `MCP 服务返回 HTTP ${res.status}${hint}`);
     }
     return res;
   }
