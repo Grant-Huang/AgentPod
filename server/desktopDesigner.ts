@@ -170,10 +170,7 @@ function extractJsonObject(text: string): Record<string, unknown> {
 
 export interface DesignDesktopParams {
   prompt: string;
-  name?: string;
-  category?: DesktopCategory;
   endpoint: ModelEndpointConfig;
-  worldIds?: string[];
   docIds?: string[];
   existingDesktop?: OperationsDesktop | null;
   baseVersion?: {
@@ -215,11 +212,8 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
     startedAt: tWorlds,
   });
   const allWorlds = await listDesktopWorldOptions(params.reg);
-  const selectedWorlds =
-    params.worldIds && params.worldIds.length > 0
-      ? allWorlds.filter((w) => params.worldIds!.includes(w.worldId))
-      : allWorlds;
-  const availableWorlds = selectedWorlds.filter((w) => !w.unavailable);
+  // 数据源范围不再由设计者逐次勾选：使用全部可用世界，范围在「设置 → 外部世界」里按操作收窄（服务端强制）
+  const availableWorlds = allWorlds.filter((w) => !w.unavailable);
   const totalWorldOps = availableWorlds.reduce((acc, w) => acc + w.operations.length, 0);
   emit({
     id: 'desktop_step_worlds',
@@ -247,8 +241,8 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
   const docs = params.docIds && params.docIds.length > 0 ? getDocumentContexts(params.docIds) : [];
 
   const worldContextText =
-    selectedWorlds.length > 0
-      ? JSON.stringify(selectedWorlds, null, 2)
+    allWorlds.length > 0
+      ? JSON.stringify(allWorlds, null, 2)
       : '【当前未连接任何外部 World 服务】请诚实生成明确标示「演示示例数据（未连接真实系统）」的交互原型，manifest.operations 保持为空数组，不得伪造接口已连线。';
 
   const glossaryText =
@@ -420,10 +414,10 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   }
 
   const validCategories: DesktopCategory[] = ['lean', 'quality', 'oee', 'six_sigma', 'mes_form', 'custom'];
-  const rawCat = typeof parsed.category === 'string' ? parsed.category : params.category;
+  const rawCat = typeof parsed.category === 'string' ? parsed.category : undefined;
   const category: DesktopCategory = validCategories.includes(rawCat as DesktopCategory)
     ? (rawCat as DesktopCategory)
-    : params.category || 'custom';
+    : 'custom';
 
   const { manifest, warnings } = await verifyAndNormalizeManifest(parsed.manifest, params.reg);
   emit({
@@ -438,7 +432,6 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 
   return {
     name:
-      (typeof params.name === 'string' && params.name.trim()) ||
       (typeof parsed.name === 'string' && parsed.name.trim()) ||
       params.existingDesktop?.name ||
       '运营工作桌面',

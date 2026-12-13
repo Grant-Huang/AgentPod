@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
-  Archive,
   ArrowLeft,
   Code2,
   LayoutDashboard,
@@ -22,7 +21,7 @@ import {
   type DesktopTabState,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
-import type { ChatSession, GatewaySettings, ProviderStatus } from '../shared/types';
+import type { ChatSession } from '../shared/types';
 import { DesktopCanvas } from './DesktopCanvas';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
 import { DesktopFloatingChat, type FloatingChatMode } from './DesktopFloatingChat';
@@ -35,8 +34,6 @@ interface DesktopWorkspaceProps {
   desktopDetails: Record<string, OperationsDesktop>;
   sessions: ChatSession[];
   loadingDesktop: boolean;
-  settings: GatewaySettings;
-  providers: ProviderStatus[];
   streamingSessionIds: string[];
   /** 当左侧栏收起时，顶部标签栏左侧渲染 CollapsedSidebarPeek */
   collapsedSidebarPeek?: ReactNode;
@@ -58,14 +55,10 @@ interface DesktopWorkspaceProps {
   onSolidifyDesignRound: (
     sessionId: string,
     round: DesktopDesignRound,
-    opts: { previousBehavior: DesktopSolidifyPreviousBehavior },
+    opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string },
   ) => Promise<void>;
   onUploadDesignDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDesignDocument: (sessionId: string, docId: string) => void;
-  archivedDesktopCount?: number;
-  onOpenArchiveLibrary?: () => void;
-  onJumpToKeys: () => void;
-  onOpenSettings: () => void;
   onCreateStarterPack: () => Promise<void>;
   onSelectDesktopSession: (sessionId: string) => void;
   onCreateDesktopSession: (desktop: OperationsDesktop) => ChatSession;
@@ -83,8 +76,6 @@ export function DesktopWorkspace({
   desktopDetails,
   sessions,
   loadingDesktop,
-  settings,
-  providers,
   streamingSessionIds,
   collapsedSidebarPeek,
   desktopSessions,
@@ -101,10 +92,6 @@ export function DesktopWorkspace({
   onSolidifyDesignRound,
   onUploadDesignDocuments,
   onRemoveDesignDocument,
-  archivedDesktopCount = 0,
-  onOpenArchiveLibrary,
-  onJumpToKeys,
-  onOpenSettings,
   onCreateStarterPack,
   onSelectDesktopSession,
   onCreateDesktopSession,
@@ -140,7 +127,6 @@ export function DesktopWorkspace({
   const [sourceInspectOpen, setSourceInspectOpen] = useState(false);
   const [chatDockMode, setChatDockMode] = useState<FloatingChatMode>('compact');
   const [chatDockDragging, setChatDockDragging] = useState(false);
-  const [starterBusy, setStarterBusy] = useState(false);
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
 
@@ -231,14 +217,12 @@ export function DesktopWorkspace({
         </div>
       </div>
 
-      {/* 主体：设计会话视图 / 空引导 / 加载 / 桌面画布 + 浮动桌面会话 */}
+      {/* 主体：设计会话视图 / 无标签占位 / 加载 / 桌面画布 + 浮动桌面会话 */}
       {activeTab?.kind === 'design' && activeDesignSession ? (
         <DesktopDesignSessionView
           session={activeDesignSession}
           allDesktops={allDesktops}
           targetDesktop={designTargetDesktop}
-          settings={settings}
-          providers={providers}
           isRunning={streamingSessionIds.includes(activeDesignSession.id)}
           onUpdateConfig={(next) => onUpdateDesignConfig(activeDesignSession.id, next)}
           onRunRound={(prompt) => onRunDesignRound(activeDesignSession.id, prompt)}
@@ -247,8 +231,7 @@ export function DesktopWorkspace({
           onUploadDocuments={onUploadDesignDocuments}
           onRemoveDocument={onRemoveDesignDocument}
           onOpenDesktop={(deskId) => onOpenDesktopTab(deskId)}
-          onJumpToKeys={onJumpToKeys}
-          onOpenSettings={onOpenSettings}
+          onCreateStarterPack={onCreateStarterPack}
         />
       ) : loadingDesktop && !activeDesktop ? (
         <div className="flex-1 flex items-center justify-center gap-2 text-sm text-slate-500">
@@ -256,54 +239,16 @@ export function DesktopWorkspace({
           <span>正在加载工作桌面…</span>
         </div>
       ) : !activeDesktop ? (
+        // 没有打开任何标签页（例如用户把最后一个标签关掉了）：只给一个入口，不再摆多个选择
         <div className="flex-1 flex items-center justify-center p-6 bg-slate-50/40">
-          <div className="max-w-lg w-full rounded-xl border border-slate-200 bg-white p-7 text-center space-y-4 shadow-2xs">
-            <div className="w-11 h-11 rounded-xl border border-slate-200 bg-slate-50 mx-auto flex items-center justify-center text-slate-700">
-              <LayoutDashboard className="w-5 h-5" strokeWidth={1.5} />
-            </div>
-            <div className="space-y-1.5">
-              <h2 className="text-base font-semibold text-slate-900">制造运营工作桌面</h2>
-              <p className="text-xs text-slate-600 leading-relaxed">
-                用 G-UI 对话迭代并固化属于工厂的 OEE 看板、6-Sigma 分析台与 MES 直连表单；固化后运行期直接调用 World Protocol / MCP，零模型延迟。
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center justify-center gap-2.5 pt-2">
-              <button
-                type="button"
-                onClick={() => onStartDesignSession()}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition-colors"
-              >
-                <Sparkles className="w-3.5 h-3.5" />
-                <span>用 G-UI 设计桌面</span>
-              </button>
-              <button
-                type="button"
-                disabled={starterBusy}
-                onClick={async () => {
-                  setStarterBusy(true);
-                  try {
-                    await onCreateStarterPack();
-                  } finally {
-                    setStarterBusy(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg border border-slate-300 bg-white text-slate-700 text-xs font-medium hover:bg-slate-50 disabled:opacity-50 transition-colors"
-              >
-                {starterBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                <span>载入引导工作桌面</span>
-              </button>
-              {archivedDesktopCount > 0 && onOpenArchiveLibrary && (
-                <button
-                  type="button"
-                  onClick={onOpenArchiveLibrary}
-                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-slate-50 text-slate-700 text-xs font-medium hover:bg-slate-100 transition-colors"
-                >
-                  <Archive className="w-3.5 h-3.5 text-slate-500" />
-                  <span>从历史库捞回 ({archivedDesktopCount})</span>
-                </button>
-              )}
-            </div>
-          </div>
+          <button
+            type="button"
+            onClick={() => onStartDesignSession()}
+            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition-colors"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>新建桌面</span>
+          </button>
         </div>
       ) : (
         <div className="flex-1 flex flex-col min-h-0">

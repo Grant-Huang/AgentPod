@@ -86,9 +86,6 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
     if (!prompt) return void res.status(400).json({ error: '请填写桌面设计需求说明' });
     const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
-    const category = req.body?.category as DesktopCategory | undefined;
-    const name = typeof req.body?.name === 'string' ? req.body.name : undefined;
-    const worldIds = Array.isArray(req.body?.worldIds) ? req.body.worldIds : undefined;
     const docIds = Array.isArray(req.body?.docIds) ? req.body.docIds : undefined;
     const targetDesktopId = typeof req.body?.targetDesktopId === 'string' ? req.body.targetDesktopId.trim() : undefined;
     const existingDesktop = targetDesktopId ? store().get(targetDesktopId) ?? null : null;
@@ -132,10 +129,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     try {
       const designed = await designDesktopWithLLM({
         prompt,
-        name,
-        category,
         endpoint,
-        worldIds,
         docIds,
         existingDesktop,
         baseVersion,
