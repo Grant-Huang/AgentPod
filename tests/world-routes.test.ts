@@ -114,7 +114,9 @@ describe('/api/world 设置页接口', () => {
   it('子进程起不来：状态 unavailable，不带原始错误', async () => {
     fs.writeFileSync(path.join(dir, '.agentpod_worlds.json'), JSON.stringify({ worlds: [{ id: 'dead', label: 'Dead', type: 'mcp-world', command: '/no/such/bin', args: [] }] }));
     const { body } = await get('/api/world/overview');
-    assert.deepEqual([body.worlds[0].status, body.worlds[0].reason], ['unavailable', undefined]);
+    assert.equal(body.worlds[0].status, 'unavailable');
+    // 联调要能看出"为什么不可用"：给固定短语（#76），但绝不带命令路径等原始错误
+    assert.equal(body.worlds[0].reason, 'MCP 服务已退出');
     assert.ok(!JSON.stringify(body).includes('/no/such/bin'));
   });
 

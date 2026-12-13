@@ -209,7 +209,7 @@ function childEnv(e: StdioWorldEntry): Record<string, string> {
 export async function openCaller(e: WorldConfigEntry): Promise<McpToolCaller> {
   if (isHttpEntry(e)) {
     const token = e.tokenEnv ? process.env[e.tokenEnv] : undefined;
-    if (e.tokenEnv && !token) throw new WorldError('WORLD_UNAVAILABLE', `环境变量 ${e.tokenEnv} 未设置`);
+    if (e.tokenEnv && !token) throw new WorldError('WORLD_UNAVAILABLE', '访问令牌所需的环境变量未设置（请检查 tokenEnv 配置）'); // 不带变量名：这句会展示在设置页
     return McpHttpCaller.connect(e.url, { token });
   }
   return McpStdioCaller.spawn(e.command, e.args, { env: childEnv(e) });

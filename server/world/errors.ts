@@ -50,3 +50,19 @@ export function toWorldError(e: unknown, worldId: string): WorldError {
   if (e instanceof WorldError) return e;
   return new WorldError('WORLD_UNAVAILABLE', `世界「${worldId}」不可用`, e);
 }
+
+/**
+ * 世界不可用时，能展示给设置页（管理员）的原因。**不给模型**（world_list 刻意不带，见 registry.list）。
+ *
+ * 只放行"文案由我们自己写死"的情形，其余一律不带细节：
+ * - WORLD_UNAVAILABLE / INVALID_ARGUMENT：传输层与配置校验抛出的，文案都是固定短语
+ *   （进程已退出、超时、拒绝访问凭据、被禁端口、证书校验失败……），不含命令、参数、环境变量名、地址、端口与令牌；
+ * - INVALID_SOURCE_RESPONSE：对方回包的内容不可信，不转述，只说"不符合协议"；
+ * - 不是 WorldError 的异常：原因未知，不透传原始文案。
+ */
+export function publicFailureReason(e: unknown): string {
+  if (!(e instanceof WorldError)) return '原因未知';
+  if (e.code === 'WORLD_UNAVAILABLE' || e.code === 'INVALID_ARGUMENT') return e.message;
+  if (e.code === 'INVALID_SOURCE_RESPONSE') return '世界服务返回的内容不符合协议';
+  return '原因未知';
+}
