@@ -20,7 +20,7 @@ function getDocFiles(): string[] {
     .filter((f) => f.endsWith('.md'))
     .sort()
     .map((f) => path.join('docs', f));
-  return ['README.md', 'AGENTS.md', 'CLAUDE.md', ...docs];
+  return ['README.md', 'AGENTS.md', ...docs];
 }
 
 describe('文档与代码一致性护栏 (doc-sync)', () => {
