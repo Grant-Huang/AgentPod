@@ -8,20 +8,24 @@ import {
   type DesktopNavigationRequest,
   type DesktopSummary,
   type DesktopTabState,
+  type DesktopVersion,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
 
 interface DesktopCanvasProps {
   desktop: OperationsDesktop;
   tabState: DesktopTabState;
-  viewMode: 'runtime' | 'preview';
+  /** 要渲染的版本：运行态传激活版；设计会话的候选原型传候选版本 */
+  version: DesktopVersion | null;
   /** 若传入预览 Manifest（用于设计会话单轮原型），invoke 走无状态 /api/desktops/preview-invoke */
   previewManifest?: DesktopManifest;
   allDesktops: DesktopSummary[];
   refreshSeq: number;
   onStatusUpdate: (status: { asOf?: string; source?: string }) => void;
-  onRuntimeError: (msg: string) => void;
-  onDryRunPreview: (preview: NonNullable<DesktopInvokeResult['payloadPreview']>) => void;
+  /** 仅设计会话的候选原型需要：收集页面运行异常，用于固化前的健康检查 */
+  onRuntimeError?: (msg: string) => void;
+  /** 仅设计会话的候选原型需要：展示被 Dry-run 拦截的写操作 */
+  onDryRunPreview?: (preview: NonNullable<DesktopInvokeResult['payloadPreview']>) => void;
   onNavigateDesktop: (target: DesktopSummary, params: Record<string, string | number | boolean>) => void;
   onPickNavigationCandidate: (
     candidates: DesktopSummary[],
@@ -33,7 +37,7 @@ interface DesktopCanvasProps {
 export function DesktopCanvas({
   desktop,
   tabState,
-  viewMode,
+  version,
   previewManifest,
   allDesktops,
   refreshSeq,
@@ -47,10 +51,9 @@ export function DesktopCanvas({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const runSessionIdRef = useRef<string>(`run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
 
-  const targetVersion =
-    viewMode === 'preview'
-      ? desktop.draftVersion
-      : desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
+  const targetVersion = version;
+  // 有 previewManifest 即设计会话里的候选原型（固定 Dry-run）；否则是运行态，只读激活版本
+  const viewMode: 'runtime' | 'preview' = previewManifest ? 'preview' : 'runtime';
 
   // 每次版本或模式切换生成独立 bridgeToken，严防跨实例串扰
   const bridgeToken = useMemo(
@@ -94,7 +97,7 @@ export function DesktopCanvas({
         return;
       }
       if (msg.type === 'runtime_error') {
-        if (typeof msg.message === 'string' && msg.message) onRuntimeError(msg.message);
+        if (typeof msg.message === 'string' && msg.message) onRuntimeError?.(msg.message);
         return;
       }
       if (msg.type === 'invoke') {
@@ -113,7 +116,6 @@ export function DesktopCanvas({
             : {
                 bindingId,
                 params: msg.payload?.params ?? {},
-                mode: viewMode,
                 runSessionId: runSessionIdRef.current,
               };
           const res = await fetch(url, {
@@ -123,7 +125,7 @@ export function DesktopCanvas({
           });
           const data = (await res.json()) as DesktopInvokeResult;
           if (data.dryRun && data.payloadPreview) {
-            onDryRunPreview(data.payloadPreview);
+            onDryRunPreview?.(data.payloadPreview);
           }
           if (data.as_of || data.source) {
             onStatusUpdate({ asOf: data.as_of, source: data.source });

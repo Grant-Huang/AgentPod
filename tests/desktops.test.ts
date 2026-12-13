@@ -17,7 +17,7 @@ import {
   type DesktopManifest,
   type DesktopSummary,
 } from '../src/shared/desktopTypes.ts';
-import { DesktopStore, invokeDesktopOperation } from '../server/desktops.ts';
+import { DesktopStore, invokeDesktopOperation, invokeManifestOperation } from '../server/desktops.ts';
 import { verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import type { WorldBackend } from '../server/world/backend.ts';
@@ -72,7 +72,6 @@ describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
         activeVersionId: 'v1',
         activeVersionNumber: 1,
         activeVersionStarred: false,
-        hasDraft: false,
         hasWriteOps: false,
         worldIds: ['mes'],
         intents: ['oee_overview'],
@@ -88,7 +87,6 @@ describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
         activeVersionId: 'v1',
         activeVersionNumber: 1,
         activeVersionStarred: false,
-        hasDraft: false,
         hasWriteOps: true,
         worldIds: ['mes'],
         intents: ['work_order_report'],
@@ -260,59 +258,31 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     assert.equal(manifest.operations[0].access, 'write');
   });
 
-  it('invokeDesktopOperation：开发态写操作走 Dry-run；运行态按 Manifest 白名单放行读操作并拦截越界/写操作', async () => {
+  const woManifest = {
+    worldIds: ['mes'],
+    operations: [
+      { id: 'wo_detail', worldId: 'mes', operationId: 'wo_detail', label: '查工单', mode: 'query' as const, access: 'read' as const },
+      { id: 'wo_report', worldId: 'mes', operationId: 'wo_report', label: '报工', mode: 'write' as const, access: 'write' as const },
+    ],
+    intents: ['work_order_report'],
+    acceptsParams: ['order_no'],
+  };
+
+  it('invokeDesktopOperation：运行态只读激活版，按 Manifest 白名单放行读操作并拦截越界/写操作', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskstore-'));
     try {
       const store = new DesktopStore(path.join(tmpDir, '.agentpod_desktops.json'));
       const reg = makeTestRegistry();
-
-      const desktop = store.createWithDraft({
+      const desktop = store.createActive({
         name: '工单控制台',
         description: 'test',
         category: 'mes_form',
         prompt: 'build',
         summary: 'init',
         html: '<html></html>',
-        manifest: {
-          worldIds: ['mes'],
-          operations: [
-            { id: 'wo_detail', worldId: 'mes', operationId: 'wo_detail', label: '查工单', mode: 'query', access: 'read' },
-            { id: 'wo_report', worldId: 'mes', operationId: 'wo_report', label: '报工', mode: 'write', access: 'write' },
-          ],
-          intents: ['work_order_report'],
-          acceptsParams: ['order_no'],
-        },
+        manifest: woManifest,
       });
 
-      // 1. 开发态（preview）调用读操作 -> 真实直连 WorldRegistry
-      const previewRead = await invokeDesktopOperation(store, reg, desktop.id, {
-        bindingId: 'wo_detail',
-        params: { order_no: 'WO-88' },
-        mode: 'preview',
-      });
-      assert.equal(previewRead.status, 200);
-      assert.equal(previewRead.body.ok, true);
-      assert.deepEqual(previewRead.body.data, { order_no: 'WO-88', good_qty: 120 });
-
-      // 2. 开发态（preview）调用写操作 -> Dry-run 拦截返回参数预览，不碰后端写
-      const previewWrite = await invokeDesktopOperation(store, reg, desktop.id, {
-        bindingId: 'wo_report',
-        params: { order_no: 'WO-88', good_qty: 10 },
-        mode: 'preview',
-      });
-      assert.equal(previewWrite.status, 200);
-      assert.equal(previewWrite.body.dryRun, true);
-      assert.deepEqual(previewWrite.body.payloadPreview?.arguments, { order_no: 'WO-88', good_qty: 10 });
-
-      // 3. 尚未固化时调运行态 -> 400
-      const noRuntime = await invokeDesktopOperation(store, reg, desktop.id, {
-        bindingId: 'wo_detail',
-        mode: 'runtime',
-      });
-      assert.equal(noRuntime.status, 400);
-
-      // 4. 固化后运行态：放行白名单读操作，拒绝未声明操作（403），Phase 1 拦截写操作（403）
-      store.solidify(desktop.id, { star: true });
       const runtimeRead = await invokeDesktopOperation(store, reg, desktop.id, {
         bindingId: 'wo_detail',
         params: { order_no: 'WO-88' },
@@ -320,6 +290,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
       });
       assert.equal(runtimeRead.status, 200);
       assert.equal(runtimeRead.body.ok, true);
+      assert.deepEqual(runtimeRead.body.data, { order_no: 'WO-88', good_qty: 120 });
 
       const undeclared = await invokeDesktopOperation(store, reg, desktop.id, {
         bindingId: 'work_order:list',
@@ -335,50 +306,124 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
       });
       assert.equal(runtimeWrite.status, 403);
       assert.equal(runtimeWrite.body.code, 'UNSUPPORTED_CAPABILITY');
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
 
-      // 5. 更新桌面时：不保留多版本历史栈；可选将旧桌面归档到历史库，或直接删除旧桌面
-      store.setDraft(desktop.id, {
-        html: '<html>v2</html>',
-        manifest: { worldIds: ['mes'], operations: [], intents: [], acceptsParams: [] },
-        summary: 's2',
-        prompt: 'p2',
+  it('invokeDesktopOperation 不信任请求里的 mode：伪造 preview 也按运行态处理，写操作不会走 Dry-run', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskstore-'));
+    try {
+      const store = new DesktopStore(path.join(tmpDir, '.agentpod_desktops.json'));
+      const reg = makeTestRegistry();
+      const desktop = store.createActive({
+        name: '工单控制台', description: 'test', category: 'mes_form', prompt: 'build', summary: 'init',
+        html: '<html></html>', manifest: woManifest,
       });
-      const rArchive = store.solidify(desktop.id, { previousBehavior: 'archive' });
+      const forged = await invokeDesktopOperation(store, reg, desktop.id, {
+        bindingId: 'wo_report',
+        params: { order_no: 'WO-88', good_qty: 10 },
+        mode: 'preview', // 伪造
+      });
+      assert.equal(forged.status, 403);
+      assert.equal(forged.body.code, 'UNSUPPORTED_CAPABILITY');
+      assert.equal(forged.body.dryRun, undefined);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('预览（设计会话）经 invokeManifestOperation：读操作直连，写操作固定 Dry-run 且不碰后端写', async () => {
+    const reg = makeTestRegistry();
+    const read = await invokeManifestOperation(woManifest, reg, {
+      bindingId: 'wo_detail', params: { order_no: 'WO-88' }, mode: 'preview',
+    });
+    assert.equal(read.status, 200);
+    assert.deepEqual(read.body.data, { order_no: 'WO-88', good_qty: 120 });
+    const write = await invokeManifestOperation(woManifest, reg, {
+      bindingId: 'wo_report', params: { order_no: 'WO-88', good_qty: 10 }, mode: 'preview',
+    });
+    assert.equal(write.status, 200);
+    assert.equal(write.body.dryRun, true);
+    assert.deepEqual(write.body.payloadPreview?.arguments, { order_no: 'WO-88', good_qty: 10 });
+  });
+
+  it('replaceActive：不保留多版本历史栈；可选把旧版本归档进历史库或直接丢弃；归档后运行态拦截并可恢复', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskstore-'));
+    try {
+      const store = new DesktopStore(path.join(tmpDir, '.agentpod_desktops.json'));
+      const reg = makeTestRegistry();
+      const desktop = store.createActive({
+        name: '工单控制台', description: 'test', category: 'mes_form', prompt: 'build', summary: 'init',
+        html: '<html></html>', manifest: woManifest,
+      });
+      assert.equal(desktop.versions.length, 1);
+      assert.equal(desktop.versions[0].status, 'solidified');
+
+      const empty = { worldIds: ['mes'], operations: [], intents: [], acceptsParams: [] };
+      const rArchive = store.replaceActive(
+        desktop.id,
+        { html: '<html>v2</html>', manifest: empty, summary: 's2', prompt: 'p2' },
+        { previousBehavior: 'archive' },
+      );
       assert.equal(store.get(desktop.id)!.versions.length, 1);
+      assert.equal(store.get(desktop.id)!.versions[0].versionNumber, 2);
+      assert.equal(store.get(desktop.id)!.versions[0].html, '<html>v2</html>');
+      // 权限 Diff：报工写操作被移除
+      assert.ok(rArchive.diff);
       assert.ok(rArchive.archivedDesktop);
       assert.equal(store.list().length, 1);
       assert.equal(store.listArchived().length, 1);
       assert.equal(store.listArchived()[0].archiveReason, 'replaced');
       assert.equal(store.listArchived()[0].description, 'init');
 
-      // 选择直接删除旧桌面时，不新增历史库归档
-      store.setDraft(desktop.id, {
-        html: '<html>v3</html>',
-        manifest: { worldIds: ['mes'], operations: [], intents: [], acceptsParams: [] },
-        summary: 's3',
-        prompt: 'p3',
-      });
-      const rDelete = store.solidify(desktop.id, { previousBehavior: 'delete' });
+      const rDelete = store.replaceActive(
+        desktop.id,
+        { html: '<html>v3</html>', manifest: empty, summary: 's3', prompt: 'p3' },
+        { previousBehavior: 'delete' },
+      );
       assert.equal(rDelete.archivedDesktop, undefined);
       assert.equal(store.get(desktop.id)!.versions.length, 1);
       assert.equal(store.listArchived().length, 1);
 
-      // 手动归档 -> 对运行态 invoke 拦截 -> 从历史库捞回恢复
       const archivedCopyId = rArchive.archivedDesktop!.id;
       store.archiveDesktop(desktop.id, 'manual');
       assert.equal(store.list().length, 0);
       assert.equal(store.listArchived().length, 2);
-
-      const archivedInvoke = await invokeDesktopOperation(store, reg, desktop.id, {
-        bindingId: 'wo_detail',
-        mode: 'runtime',
-      });
+      const archivedInvoke = await invokeDesktopOperation(store, reg, desktop.id, { bindingId: 'wo_detail', mode: 'runtime' });
       assert.equal(archivedInvoke.status, 403);
       assert.equal(archivedInvoke.body.code, 'ARCHIVED_DESKTOP');
 
       store.restoreDesktop(archivedCopyId);
       assert.equal(store.list().length, 1);
       assert.equal(store.list()[0].id, archivedCopyId);
+    } finally {
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('加载边界归一化：旧文件里的 draftVersion 被丢弃，从未固化的草稿桌面被丢弃，已固化的桌面保持原样', () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskstore-'));
+    try {
+      const file = path.join(tmpDir, '.agentpod_desktops.json');
+      const ver = (id: string) => ({
+        id, versionNumber: 1, status: 'solidified', starred: false, title: 't', summary: 's',
+        prompt: 'p', html: '<html></html>', manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+        createdAt: '2024-01-01T00:00:00.000Z',
+      });
+      const base = { description: '', category: 'custom', createdAt: '2024-01-01T00:00:00.000Z', updatedAt: '2024-01-01T00:00:00.000Z' };
+      fs.writeFileSync(file, JSON.stringify({
+        version: 1,
+        desktops: [
+          { ...base, id: 'd_ok', name: '正常', activeVersionId: 'v1', versions: [ver('v1')], draftVersion: ver('vdraft') },
+          { ...base, id: 'd_draft_only', name: '只有草稿', activeVersionId: null, versions: [], draftVersion: ver('vdraft2') },
+        ],
+      }));
+      const store = new DesktopStore(file);
+      const list = store.list();
+      assert.deepEqual(list.map((d) => d.id), ['d_ok']);
+      assert.equal('draftVersion' in store.get('d_ok')!, false);
+      assert.equal(store.get('d_draft_only'), null);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -481,6 +526,45 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
     const del = await api('DELETE', `/api/desktops/${deskId}`);
     assert.equal(del.status, 200);
     assert.equal((await api('GET', '/api/desktops')).body.desktops.length, 0);
+  });
+
+  it('旧"桌面内草稿"路由已移除；/:id/invoke 忽略请求体里的 mode，写操作不会因伪造 preview 走 Dry-run', async () => {
+    const created = await api('POST', '/api/desktops/solidify-round', {
+      html: '<html></html>',
+      name: '草稿路径移除校验',
+      manifest: {
+        worldIds: ['sim_mes'],
+        operations: [
+          { id: 'wo_list', worldId: 'sim_mes', operationId: 'work_order:list', label: '工单', mode: 'observe_list', objectType: 'work_order', access: 'read' },
+        ],
+        intents: [],
+        acceptsParams: [],
+      },
+    });
+    assert.equal(created.status, 200);
+    const id = created.body.desktop.id as string;
+    assert.equal('draftVersion' in created.body.desktop, false);
+    assert.equal('hasDraft' in created.body.summary, false);
+
+    // 旧接口全部不存在（Express 默认 404，响应不是 JSON 对象，这里只看状态码）
+    for (const [method, url] of [
+      ['POST', '/api/desktops/design'],
+      ['POST', `/api/desktops/${id}/redesign`],
+      ['PUT', `/api/desktops/${id}/draft`],
+      ['DELETE', `/api/desktops/${id}/draft`],
+      ['POST', `/api/desktops/${id}/solidify`],
+    ] as const) {
+      const r = await fetch(baseUrl + url, { method, headers: { 'Content-Type': 'application/json' }, body: method === 'DELETE' ? undefined : '{}' });
+      assert.equal(r.status, 404, `${method} ${url} 应已移除`);
+    }
+
+    // GET 详情不再带 draftDiff
+    const detail = await api('GET', `/api/desktops/${id}`);
+    assert.equal(detail.status, 200);
+    assert.equal('draftDiff' in detail.body, false);
+
+    // 同一个 store 被后面的用例共用，清理本用例创建的桌面
+    assert.equal((await api('DELETE', `/api/desktops/${id}`)).status, 200);
   });
 
   it('设计会话端点：design-preview 参数校验、preview-invoke 越界拦截与 solidify-round 更新归档/删除', async () => {

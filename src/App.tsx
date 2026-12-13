@@ -3852,7 +3852,7 @@ export default function App() {
       return;
     }
     const active = updated.versions.find((v) => v.id === updated.activeVersionId) ?? null;
-    const manifest = active?.manifest ?? updated.draftVersion?.manifest;
+    const manifest = active?.manifest;
     const summary: DesktopSummary = {
       id: updated.id,
       name: updated.name,
@@ -3864,7 +3864,6 @@ export default function App() {
       activeVersionId: updated.activeVersionId,
       activeVersionNumber: active?.versionNumber ?? null,
       activeVersionStarred: Boolean(active?.starred),
-      hasDraft: Boolean(updated.draftVersion),
       hasWriteOps: Boolean(manifest?.operations.some((o) => o.access === 'write')),
       worldIds: manifest?.worldIds ?? [],
       intents: manifest?.intents ?? [],
@@ -3971,9 +3970,7 @@ export default function App() {
 
   const handleStartDesignSession = (targetDesktop?: OperationsDesktop) => {
     const targetVer = targetDesktop
-      ? targetDesktop.draftVersion ??
-        targetDesktop.versions.find((v) => v.id === targetDesktop.activeVersionId) ??
-        null
+      ? targetDesktop.versions.find((v) => v.id === targetDesktop.activeVersionId) ?? null
       : null;
     const config: DesktopDesignConfig = targetDesktop
       ? {
@@ -4233,12 +4230,11 @@ export default function App() {
   };
 
   const handleSendDesktopChat = async (desktop: OperationsDesktop, session: ChatSession, prompt: string) => {
-    const curVer =
-      desktop.draftVersion ?? desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
+    const curVer = desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
     const desktopCtxText = [
       `【当前制造运营工作桌面上下文】`,
       `桌面名称：${desktop.name}（分类：${desktop.category}）`,
-      curVer ? `当前版本：v${curVer.versionNumber}（${curVer.status === 'draft' ? '开发态预览' : '已固化运行态'}）` : '',
+      curVer ? `当前版本：v${curVer.versionNumber}（已固化运行态）` : '',
       curVer?.manifest.worldIds.length ? `绑定世界：${curVer.manifest.worldIds.join('、')}` : '',
       curVer?.manifest.operations.length
         ? `桌面绑定操作：${curVer.manifest.operations.map((o) => `${o.label}(${o.worldId}.${o.operationId})`).join('、')}`
@@ -4408,7 +4404,6 @@ export default function App() {
           onJumpToKeys={() => openUnifiedSettings('keys')}
           onOpenSettings={() => openUnifiedSettings('gateway')}
           onCreateStarterPack={handleCreateStarterPack}
-          onDesktopMutated={handleDesktopMutated}
           onSelectDesktopSession={(sessionId) => {
             if (activeRuntimeDesktopId) {
               setActiveDesktopSessionMap((prev) => ({ ...prev, [activeRuntimeDesktopId]: sessionId }));

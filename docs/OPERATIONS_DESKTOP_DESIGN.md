@@ -50,7 +50,7 @@ flowchart LR
 
 ### 2.1 Manifest 能力绑定契约
 
-每个版本（含未固化的预览草稿）都携带一份结构化 `DesktopManifest`，作为前端审查和服务端白名单拦截的**唯一权威契约**：
+每个版本（含设计会话里尚未固化的候选原型）都携带一份结构化 `DesktopManifest`，作为前端审查和服务端白名单拦截的**唯一权威契约**：
 
 ```ts
 export type DesktopOperationMode = 'observe_list' | 'observe_get' | 'query' | 'subscribe' | 'write';
@@ -116,8 +116,6 @@ export interface OperationsDesktop {
   replacedByDesktopId?: string;
   /** 当前运行态激活的已固化版本 ID */
   activeVersionId: string | null;
-  /** 尚未固化的草稿版本（与运行态严格隔离） */
-  draftVersion: DesktopVersion | null;
   /** 当前仅保留唯一激活固化版本（多轮尝试留在设计会话中） */
   versions: DesktopVersion[];
   createdAt: string;
@@ -183,11 +181,13 @@ window.AgentPodDesktop = {
 ### 3.3 服务端三重门禁（`POST /api/desktops/:id/invoke`）
 1. **身份门禁**：挂载于 `app.use('/api', auth.guard)` 之后，只有已认证用户可调用。
 2. **模式与白名单门禁**：
-   - **运行态（`mode: 'runtime'`）**：取 `desktop.activeVersionId` 对应版本的 `manifest.operations`，拒绝任何不在清单中的 `worldId / operationId`。
-   - **开发态（`mode: 'preview'`）**：取 `desktop.draftVersion.manifest.operations`；**凡 `access === 'write'` 的操作在服务端强制返回 `{ ok: true, dryRun: true, payloadPreview: ... }`，绝不调用真实写后端**。
+   - **运行态（`mode: 'runtime'`）**：取 `desktop.activeVersionId` 对应版本的 `manifest.operations`，拒绝任何不在清单中的 `worldId / operationId`。**版本与模式都由服务端决定**：`/:id/invoke` 忽略请求体里的 `mode`（伪造 `preview` 也按运行态处理，写操作不会走 Dry-run），且只读激活版本。
+   - **开发态（`mode: 'preview'`，只存在于设计会话的候选原型）**：由 `POST /api/desktops/preview-invoke` 以请求里的候选 Manifest（服务端重校验）为准，**不读取任何已保存桌面的数据**；**凡 `access === 'write'` 的操作在服务端强制返回 `{ ok: true, dryRun: true, payloadPreview: ... }`，绝不调用真实写后端**。
 3. **WorldRegistry 策略与参数门禁**：
    - Phase 1 只放行 `observe / query / subscribe`，全部经 `getWorldRegistry()` 执行（受 `WorldPolicy` 收窄、`WorldCard` 参数校验、每桌面运行会话级 `ReferenceLedger` 约束）；
    - Phase 1 中若运行态收到 `write` 请求，明确返回 `UNSUPPORTED_CAPABILITY`（「写操作通道将在 Phase 2 开放，当前处于开发态 Dry-run 或需走审批流」）。
+
+> **旧数据说明**：早期版本的桌面里有“桌面内草稿 `draftVersion`”，现已由设计会话取代并删除（`/design`、`/:id/redesign`、`/:id/draft`、`/:id/solidify` 均已移除）。存量 `.agentpod_desktops.json` 在 `DesktopStore` 加载时一次性归一化：丢弃 `draftVersion` 字段，并丢弃从未固化过的桌面（没有激活版本、无法运行，启动时在日志里提示数量）。
 
 ---
 
@@ -245,17 +245,12 @@ desktopId?: string;
 | `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断） |
 | `POST /api/desktops/preview-invoke` | **设计原型预览调用**：强制服务端重校验 Manifest 并锁死 `mode: 'preview'`（写操作必走 Dry-run） |
 | `POST /api/desktops/solidify-round` | 将设计会话某一轮原型正式固化上线（新建桌面或替换已有目标桌面，旧桌面可选 `archive \| delete`） |
-| `POST /api/desktops/design` | 直接创建草稿桌面接口（只读看板可选 `autoSolidify`） |
-| `GET /api/desktops/:id` | 获取单个桌面完整详情（激活版 HTML/Manifest、草稿及权限 Diff） |
-| `POST /api/desktops/:id/redesign` | 基于指定桌面直接生成重设计草稿（进入开发态预览） |
-| `PUT /api/desktops/:id/draft` | 更新草稿元数据或手工微调草稿代码（仅作用于 `draftVersion`） |
-| `DELETE /api/desktops/:id/draft` | 放弃未固化的重设计草稿，回到当前激活运行态 |
-| `POST /api/desktops/:id/solidify` | 确认固化当前 `draftVersion` 为激活版本（替换原版时按 `previousBehavior` 归档或删除） |
+| `GET /api/desktops/:id` | 获取单个桌面完整详情（激活版 HTML/Manifest；候选版本只存在于设计会话里，不在桌面上） |
 | `POST /api/desktops/:id/archive` | 将桌面归档至个人历史桌面库 |
 | `POST /api/desktops/:id/restore` | 从个人历史桌面库捞回恢复至活跃清单 |
 | `PATCH /api/desktops/:id` | 重命名、置顶、修改描述或分类 |
 | `DELETE /api/desktops/:id` | 彻底删除桌面（含从历史库永久清除） |
-| `POST /api/desktops/:id/invoke` | 固化/预览桌面运行期桥接调用（校验身份 + Manifest 白名单 + 开发/运行态 + WorldRegistry） |
+| `POST /api/desktops/:id/invoke` | 已固化桌面运行期桥接调用（校验身份 + 激活版本 Manifest 白名单 + WorldRegistry；固定运行态，不读请求体 `mode`） |
 
 ---
 
@@ -267,7 +262,7 @@ desktopId?: string;
    - 已实现 `invokeDesktopOperation` / `invokeManifestOperation` 三重门禁与每桌面运行态 `ReferenceLedger`；
    - 已实现 G-UI 无状态设计/重设计流水线与 Manifest Diff 校验。
 3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignSetup.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：
-   - 已实现多类型多标签页栏、来源/`as_of` 工具栏、开发态 Dry-run 参数预览横幅、固化审查弹窗、个人历史归档库、设计会话分叉预览与桌面专属分析会话抽屉。
+   - 已实现多类型多标签页栏、来源/`as_of` 工具栏、设计会话内的 Dry-run 参数预览横幅、固化审查弹窗、个人历史归档库、设计会话分叉预览与桌面专属分析会话抽屉。
 4. **左栏与主应用集成**（`src/components/ChatHistorySidebar.tsx`, `src/App.tsx`, `src/shared/types.ts`）：
    - 已上线左栏顶部「会话 | 工作桌面」切换，支持桌面清单、归档库入口与桌面专属历史会话；
    - 设计会话（`mode: 'desktop_design'`）支持持久化、分叉继续设计与固化上线。
