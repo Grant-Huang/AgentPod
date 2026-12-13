@@ -4,7 +4,6 @@ import remarkGfm from 'remark-gfm';
 import {
   Archive,
   ArrowLeft,
-  Check,
   Code2,
   LayoutDashboard,
   Loader2,
@@ -13,9 +12,7 @@ import {
   Plus,
   RefreshCw,
   Send,
-  ShieldAlert,
   Sparkles,
-  Trash2,
   X,
 } from 'lucide-react';
 import {
@@ -23,7 +20,6 @@ import {
   getDesktopTabKey,
   type DesktopDesignConfig,
   type DesktopDesignRound,
-  type DesktopInvokeResult,
   type DesktopSolidifyPreviousBehavior,
   type DesktopSummary,
   type DesktopTabState,
@@ -33,7 +29,6 @@ import type { ChatSession, GatewaySettings, ProviderStatus } from '../shared/typ
 import { ArtifactCard } from './ArtifactCard';
 import { DesktopCanvas } from './DesktopCanvas';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
-import { DesktopSolidifyModal } from './DesktopSolidifyModal';
 
 interface DesktopWorkspaceProps {
   allDesktops: DesktopSummary[];
@@ -75,7 +70,6 @@ interface DesktopWorkspaceProps {
   onJumpToKeys: () => void;
   onOpenSettings: () => void;
   onCreateStarterPack: () => Promise<void>;
-  onDesktopMutated: (desktop: OperationsDesktop, archivedCount?: number) => void;
   onSelectDesktopSession: (sessionId: string) => void;
   onCreateDesktopSession: (desktop: OperationsDesktop) => ChatSession;
   onSendDesktopChat: (desktop: OperationsDesktop, session: ChatSession, prompt: string) => Promise<void>;
@@ -112,7 +106,6 @@ export function DesktopWorkspace({
   onJumpToKeys,
   onOpenSettings,
   onCreateStarterPack,
-  onDesktopMutated,
   onSelectDesktopSession,
   onCreateDesktopSession,
   onSendDesktopChat,
@@ -133,28 +126,14 @@ export function DesktopWorkspace({
     return tid ? desktopDetails[tid] ?? null : null;
   }, [activeDesignSession?.desktopDesignConfig?.targetDesktopId, desktopDetails]);
 
-  // 当有 draftVersion 且尚未固化过，或者刚生成草稿时默认进入 preview 态
-  const [preferPreview, setPreferPreview] = useState(true);
-  const viewMode: 'runtime' | 'preview' = useMemo(() => {
-    if (!activeDesktop) return 'runtime';
-    if (activeDesktop.draftVersion && (!activeDesktop.activeVersionId || preferPreview)) {
-      return 'preview';
-    }
-    return 'runtime';
-  }, [activeDesktop, preferPreview]);
-
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [statusByDesktop, setStatusByDesktop] = useState<Record<string, { asOf?: string; source?: string }>>({});
-  const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
-  const [dryRunPreview, setDryRunPreview] = useState<NonNullable<DesktopInvokeResult['payloadPreview']> | null>(null);
   const [navPick, setNavPick] = useState<{
     candidates: DesktopSummary[];
     params: Record<string, string | number | boolean>;
   } | null>(null);
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
-  const [solidifyOpen, setSolidifyOpen] = useState(false);
-  const [solidifyBusy, setSolidifyBusy] = useState(false);
   const [sourceInspectOpen, setSourceInspectOpen] = useState(false);
   const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
   const [composerInput, setComposerInput] = useState('');
@@ -164,11 +143,8 @@ export function DesktopWorkspace({
 
   // 切换桌面时重置局部临时横幅
   useEffect(() => {
-    setRuntimeErrors([]);
-    setDryRunPreview(null);
     setNavPick(null);
     setBannerMsg(null);
-    setPreferPreview(true);
   }, [activeDesktop?.id]);
 
   // 若某个标签页标记了 needsRefresh（例如关联 World 数据发生变化），切回时自动触发刷新
@@ -188,51 +164,7 @@ export function DesktopWorkspace({
   const activeVersion = activeDesktop
     ? activeDesktop.versions.find((v) => v.id === activeDesktop.activeVersionId) ?? null
     : null;
-  const shownVersion = viewMode === 'preview' ? activeDesktop?.draftVersion ?? null : activeVersion;
   const liveStatus = activeDesktop ? statusByDesktop[activeDesktop.id] : undefined;
-
-  const handleSolidify = async (opts: { previousBehavior: DesktopSolidifyPreviousBehavior }) => {
-    if (!activeDesktop) return;
-    setSolidifyBusy(true);
-    try {
-      const res = await fetch(`/api/desktops/${encodeURIComponent(activeDesktop.id)}/solidify`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(opts),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setBannerMsg(data.error || '固化失败');
-        return;
-      }
-      setSolidifyOpen(false);
-      setDryRunPreview(null);
-      setRuntimeErrors([]);
-      onDesktopMutated(
-        data.desktop as OperationsDesktop,
-        typeof data.archivedCount === 'number' ? data.archivedCount : undefined,
-      );
-    } catch {
-      setBannerMsg('固化请求失败');
-    } finally {
-      setSolidifyBusy(false);
-    }
-  };
-
-  const handleDiscardDraft = async () => {
-    if (!activeDesktop?.draftVersion) return;
-    try {
-      const res = await fetch(`/api/desktops/${encodeURIComponent(activeDesktop.id)}/draft`, { method: 'DELETE' });
-      const data = await res.json();
-      if (res.ok) {
-        setDryRunPreview(null);
-        setRuntimeErrors([]);
-        onDesktopMutated(data.desktop as OperationsDesktop);
-      }
-    } catch {
-      setBannerMsg('放弃草稿失败');
-    }
-  };
 
   const handleSubmitComposer = async (e?: React.FormEvent) => {
     e?.preventDefault();
@@ -288,12 +220,6 @@ export function DesktopWorkspace({
                     <LayoutDashboard className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
                   )}
                   <span className="truncate">{tabTitle}</span>
-                  {!isDesign && summary?.hasDraft && (
-                    <span
-                      className="w-1.5 h-1.5 rounded-full bg-amber-500 shrink-0"
-                      title="有未固化的预览草稿"
-                    />
-                  )}
                 </button>
                 <button
                   type="button"
@@ -396,7 +322,7 @@ export function DesktopWorkspace({
         </div>
       ) : (
         <div className="flex-1 flex flex-col min-h-0">
-          {/* 桌面副顶栏：来源/as_of、开发态预览/固化控制、刷新、3+★ 版本切换、重新设计小图标、会话开关 */}
+          {/* 桌面副顶栏：来源/as_of、刷新、3+★ 版本切换、重新设计小图标、会话开关 */}
           <div className="shrink-0 px-4 py-2 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
@@ -425,46 +351,13 @@ export function DesktopWorkspace({
               <span className="text-slate-500 truncate">
                 {liveStatus?.source
                   ? `${liveStatus.source}${liveStatus.asOf ? ` · 观测 ${liveStatus.asOf}` : ''}`
-                  : shownVersion?.manifest.worldIds.length
-                    ? `绑定世界: ${shownVersion.manifest.worldIds.join(', ')}`
+                  : activeVersion?.manifest.worldIds.length
+                    ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}`
                     : activeDesktop.description}
               </span>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {/* 草稿存在时显示开发态/运行态切换与固化按钮 */}
-              {activeDesktop.draftVersion && (
-                <div className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5">
-                  {activeDesktop.activeVersionId && (
-                    <button
-                      type="button"
-                      onClick={() => setPreferPreview((v) => !v)}
-                      className="px-1.5 py-0.5 rounded text-[11px] font-medium text-amber-900 hover:bg-amber-100"
-                    >
-                      {viewMode === 'preview' ? '当前: 开发态预览' : '当前: 运行态'}
-                    </button>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setSolidifyOpen(true)}
-                    className="inline-flex items-center gap-1 px-2 py-0.5 rounded bg-slate-900 text-white text-[11px] font-medium hover:bg-slate-800"
-                  >
-                    <Check className="w-3 h-3" />
-                    <span>确认固化</span>
-                  </button>
-                  {activeDesktop.activeVersionId && (
-                    <button
-                      type="button"
-                      onClick={() => void handleDiscardDraft()}
-                      title="放弃未固化草稿"
-                      className="p-0.5 rounded text-amber-800 hover:bg-amber-200/70"
-                    >
-                      <Trash2 className="w-3 h-3" />
-                    </button>
-                  )}
-                </div>
-              )}
-
               <button
                 type="button"
                 onClick={() => setRefreshSeq((n) => n + 1)}
@@ -519,31 +412,7 @@ export function DesktopWorkspace({
             </div>
           </div>
 
-          {/* 提示横幅：开发态 Dry-run 参数预览 / 联动候选桌面选择 / 错误提示 */}
-          {dryRunPreview && (
-            <div className="shrink-0 px-4 py-2.5 border-b border-amber-200 bg-amber-50 text-xs text-amber-950 flex items-start justify-between gap-3">
-              <div className="space-y-1 min-w-0">
-                <div className="font-semibold flex items-center gap-1.5">
-                  <ShieldAlert className="w-4 h-4 text-amber-600 shrink-0" />
-                  <span>
-                    开发态 Dry-run 拦截（未写真实系统）：{dryRunPreview.label} · {dryRunPreview.worldId}.
-                    {dryRunPreview.operationId}
-                  </span>
-                </div>
-                <pre className="text-[11px] font-mono bg-white/80 border border-amber-200 rounded p-2 overflow-x-auto">
-                  {JSON.stringify(dryRunPreview.arguments, null, 2)}
-                </pre>
-              </div>
-              <button
-                type="button"
-                onClick={() => setDryRunPreview(null)}
-                className="text-amber-800 hover:text-amber-950 shrink-0 font-medium"
-              >
-                关闭
-              </button>
-            </div>
-          )}
-
+          {/* 提示横幅：联动候选桌面选择 / 错误提示 */}
           {navPick && (
             <div className="shrink-0 px-4 py-2 border-b border-blue-200 bg-blue-50 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -559,13 +428,12 @@ export function DesktopWorkspace({
                           ...activeDesktop,
                           activeVersionNumber: activeVersion?.versionNumber ?? null,
                           activeVersionStarred: Boolean(activeVersion?.starred),
-                          hasDraft: Boolean(activeDesktop.draftVersion),
                           hasWriteOps: Boolean(
-                            shownVersion?.manifest.operations.some((o) => o.access === 'write'),
+                            activeVersion?.manifest.operations.some((o) => o.access === 'write'),
                           ),
-                          worldIds: shownVersion?.manifest.worldIds ?? [],
-                          intents: shownVersion?.manifest.intents ?? [],
-                          acceptsParams: shownVersion?.manifest.acceptsParams ?? [],
+                          worldIds: activeVersion?.manifest.worldIds ?? [],
+                          intents: activeVersion?.manifest.intents ?? [],
+                          acceptsParams: activeVersion?.manifest.acceptsParams ?? [],
                           versionCount: activeDesktop.versions.length,
                         },
                       });
@@ -595,18 +463,18 @@ export function DesktopWorkspace({
           {/* 画布 + 可选源码审阅 + 可选右侧桌面会话抽屉 */}
           <div className="flex-1 flex min-h-0 overflow-hidden">
             <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
-              {sourceInspectOpen && shownVersion ? (
+              {sourceInspectOpen && activeVersion ? (
                 <div className="flex-1 overflow-auto p-4 bg-slate-50 space-y-4 text-xs">
                   <div>
                     <div className="font-semibold text-slate-900 mb-1.5">Manifest 白名单与联动契约</div>
                     <pre className="p-3 rounded-lg border border-slate-200 bg-white font-mono text-[11px] overflow-x-auto">
-                      {JSON.stringify(shownVersion.manifest, null, 2)}
+                      {JSON.stringify(activeVersion.manifest, null, 2)}
                     </pre>
                   </div>
                   <div>
                     <div className="font-semibold text-slate-900 mb-1.5">HTML 源码</div>
                     <pre className="p-3 rounded-lg border border-slate-200 bg-white font-mono text-[11px] overflow-x-auto">
-                      {shownVersion.html}
+                      {activeVersion.html}
                     </pre>
                   </div>
                 </div>
@@ -614,7 +482,7 @@ export function DesktopWorkspace({
                 <DesktopCanvas
                   desktop={activeDesktop}
                   tabState={activeTab ?? { desktopId: activeDesktop.id }}
-                  viewMode={viewMode}
+                  version={activeVersion}
                   allDesktops={allDesktops}
                   refreshSeq={refreshSeq}
                   onStatusUpdate={(st) =>
@@ -623,8 +491,6 @@ export function DesktopWorkspace({
                       [activeDesktop.id]: { ...prev[activeDesktop.id], ...st },
                     }))
                   }
-                  onRuntimeError={(msg) => setRuntimeErrors((prev) => [...prev.slice(-9), msg])}
-                  onDryRunPreview={(p) => setDryRunPreview(p)}
                   onNavigateDesktop={(target, params) => {
                     const summarySelf = allDesktops.find((d) => d.id === activeDesktop.id);
                     onOpenDesktopTab(target.id, { params, sourceDesktop: summarySelf });
@@ -763,16 +629,6 @@ export function DesktopWorkspace({
         </div>
       )}
 
-      {solidifyOpen && activeDesktop?.draftVersion && (
-        <DesktopSolidifyModal
-          desktop={activeDesktop}
-          draft={activeDesktop.draftVersion}
-          runtimeErrors={runtimeErrors}
-          busy={solidifyBusy}
-          onConfirm={handleSolidify}
-          onClose={() => setSolidifyOpen(false)}
-        />
-      )}
     </main>
   );
 }

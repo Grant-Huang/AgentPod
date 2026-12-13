@@ -653,9 +653,6 @@ export function ChatHistorySidebar({
                       </button>
 
                       <div className="flex items-center gap-0.5 shrink-0">
-                        {d.hasDraft && (
-                          <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mr-0.5" title="有未固化草稿" />
-                        )}
                         <button
                           type="button"
                           onClick={() => onTogglePinDesktop?.(d.id)}
@@ -683,7 +680,7 @@ export function ChatHistorySidebar({
                         {d.worldIds.length > 0 ? ` · ${d.worldIds[0]}` : d.builtInSample ? ' · 示例' : ''}
                       </span>
                       <span className="shrink-0">
-                        {d.activeVersionId ? (d.hasWriteOps ? '可写' : '已固化') : '草稿'}
+                        {d.hasWriteOps ? '可写' : '已固化'}
                       </span>
                     </div>
                   </div>

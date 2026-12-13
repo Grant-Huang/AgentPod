@@ -53,7 +53,7 @@ const makeId = (prefix: string): string =>
 
 export function toDesktopSummary(d: OperationsDesktop): DesktopSummary {
   const active = d.versions.find((v) => v.id === d.activeVersionId) ?? null;
-  const manifest = active?.manifest ?? d.draftVersion?.manifest;
+  const manifest = active?.manifest;
   return {
     id: d.id,
     name: d.name,
@@ -68,7 +68,6 @@ export function toDesktopSummary(d: OperationsDesktop): DesktopSummary {
     activeVersionId: d.activeVersionId,
     activeVersionNumber: active?.versionNumber ?? null,
     activeVersionStarred: Boolean(active?.starred),
-    hasDraft: Boolean(d.draftVersion),
     hasWriteOps: Boolean(manifest?.operations.some((o) => o.access === 'write')),
     worldIds: manifest?.worldIds ?? [],
     intents: manifest?.intents ?? [],
@@ -92,7 +91,22 @@ export class DesktopStore {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<DesktopStoreFile>;
       if (Array.isArray(raw.desktops)) {
-        this.desktops = raw.desktops.filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string');
+        const valid = raw.desktops.filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string');
+        // 兼容边界（只在这里做一次）：旧版本存在"桌面内草稿 draftVersion"，现已由设计会话取代。
+        // - 丢弃 draftVersion 字段；
+        // - 从未固化过的桌面（没有激活版本，只有草稿）无法运行也无法再编辑，直接丢弃并提示数量。
+        let droppedUnsolidified = 0;
+        this.desktops = valid.filter((d) => {
+          delete (d as { draftVersion?: unknown }).draftVersion;
+          if (!d.activeVersionId || !Array.isArray(d.versions) || !d.versions.some((v) => v.id === d.activeVersionId)) {
+            droppedUnsolidified += 1;
+            return false;
+          }
+          return true;
+        });
+        if (droppedUnsolidified > 0) {
+          console.warn(`[desktop] 已丢弃 ${droppedUnsolidified} 个从未固化的旧草稿桌面（旧版"桌面内草稿"机制已移除）`);
+        }
       }
     } catch (e) {
       console.warn(`[desktop] 工作桌面配置读取失败：${e instanceof Error ? e.message : String(e)}`);
@@ -132,7 +146,8 @@ export class DesktopStore {
     return this.desktops.find((d) => d.id === id) ?? null;
   }
 
-  createWithDraft(input: {
+  /** 新建并直接生效一个桌面（唯一激活版本；没有"草稿"中间态——候选版本只存在于设计会话里） */
+  createActive(input: {
     name: string;
     description: string;
     category: DesktopCategory;
@@ -141,22 +156,22 @@ export class DesktopStore {
     summary: string;
     prompt: string;
     title?: string;
+    star?: boolean;
     builtInSample?: boolean;
-    autoSolidify?: boolean;
   }): OperationsDesktop {
     const now = new Date().toISOString();
     const version: DesktopVersion = {
       id: makeId('ver'),
       versionNumber: 1,
-      status: input.autoSolidify ? 'solidified' : 'draft',
-      starred: false,
-      title: input.title || 'v1 初始版本',
+      status: 'solidified',
+      starred: Boolean(input.star),
+      title: input.title?.trim() || input.name.trim() || 'v1 初始版本',
       summary: input.summary || '初始生成版本',
       prompt: input.prompt,
       html: input.html,
       manifest: input.manifest,
       createdAt: now,
-      ...(input.autoSolidify ? { solidifiedAt: now } : {}),
+      solidifiedAt: now,
     };
     const desktop: OperationsDesktop = {
       id: makeId('desk'),
@@ -165,9 +180,8 @@ export class DesktopStore {
       category: input.category,
       pinned: false,
       builtInSample: input.builtInSample,
-      activeVersionId: input.autoSolidify ? version.id : null,
-      draftVersion: input.autoSolidify ? null : version,
-      versions: input.autoSolidify ? [version] : [],
+      activeVersionId: version.id,
+      versions: [version],
       createdAt: now,
       updatedAt: now,
     };
@@ -176,72 +190,13 @@ export class DesktopStore {
     return desktop;
   }
 
-  setDraft(
-    desktopId: string,
-    input: {
-      html: string;
-      manifest: DesktopManifest;
-      summary: string;
-      prompt: string;
-      title?: string;
-    },
-  ): OperationsDesktop {
-    const d = this.get(desktopId);
-    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
-    const maxNum = Math.max(
-      0,
-      ...d.versions.map((v) => v.versionNumber),
-      d.draftVersion?.versionNumber ?? 0,
-    );
-    const now = new Date().toISOString();
-    d.draftVersion = {
-      id: makeId('ver'),
-      versionNumber: maxNum + 1,
-      status: 'draft',
-      starred: false,
-      title: input.title || `v${maxNum + 1} 重设计预览`,
-      summary: input.summary || 'G-UI 重设计草稿',
-      prompt: input.prompt,
-      html: input.html,
-      manifest: input.manifest,
-      createdAt: now,
-    };
-    d.updatedAt = now;
-    this.save();
-    return d;
-  }
-
-  updateDraft(
-    desktopId: string,
-    patch: { html?: string; manifest?: DesktopManifest; summary?: string; title?: string },
-  ): OperationsDesktop {
-    const d = this.get(desktopId);
-    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
-    if (!d.draftVersion) throw new DesktopStoreError(400, 'NO_DRAFT', '当前没有待编辑的预览草稿');
-    if (typeof patch.html === 'string' && patch.html.trim()) d.draftVersion.html = patch.html;
-    if (patch.manifest) d.draftVersion.manifest = patch.manifest;
-    if (typeof patch.summary === 'string') d.draftVersion.summary = patch.summary;
-    if (typeof patch.title === 'string' && patch.title.trim()) d.draftVersion.title = patch.title.trim();
-    d.updatedAt = new Date().toISOString();
-    this.save();
-    return d;
-  }
-
-  discardDraft(desktopId: string): OperationsDesktop {
-    const d = this.get(desktopId);
-    if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
-    d.draftVersion = null;
-    d.updatedAt = new Date().toISOString();
-    this.save();
-    return d;
-  }
-
   /**
-   * 固化预览草稿：计算权限 Diff 并生效当前桌面。
-   * 不再在桌面内部维护多版本历史栈；若替换已有生效桌面，按用户选择将旧桌面归档进历史库或直接删除。
+   * 用新内容替换已有桌面的激活版本，并计算权限 Diff。
+   * 不在桌面内部维护多版本历史栈：旧版本按用户选择归档进历史库（独立桌面条目）或直接丢弃。
    */
-  solidify(
+  replaceActive(
     desktopId: string,
+    input: { html: string; manifest: DesktopManifest; summary: string; prompt: string },
     opts?: { title?: string; star?: boolean; previousBehavior?: DesktopSolidifyPreviousBehavior },
   ): {
     desktop: OperationsDesktop;
@@ -251,12 +206,12 @@ export class DesktopStore {
   } {
     const d = this.get(desktopId);
     if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
-    if (!d.draftVersion) throw new DesktopStoreError(400, 'NO_DRAFT', '当前没有可固化的预览版本');
 
     const prevActive = d.versions.find((v) => v.id === d.activeVersionId) ?? null;
-    const diff = computeManifestDiff(prevActive?.manifest, d.draftVersion.manifest);
+    const diff = computeManifestDiff(prevActive?.manifest, input.manifest);
     const now = new Date().toISOString();
     const previousBehavior: DesktopSolidifyPreviousBehavior = opts?.previousBehavior ?? 'archive';
+    const nextNumber = Math.max(0, ...d.versions.map((v) => v.versionNumber)) + 1;
 
     let archivedDesktop: OperationsDesktop | undefined;
     if (prevActive && previousBehavior === 'archive') {
@@ -276,7 +231,6 @@ export class DesktopStore {
         archiveReason: 'replaced',
         replacedByDesktopId: d.id,
         activeVersionId: archivedVer.id,
-        draftVersion: null,
         versions: [archivedVer],
         createdAt: prevActive.createdAt || d.createdAt,
         updatedAt: prevActive.solidifiedAt || prevActive.createdAt || now,
@@ -285,16 +239,21 @@ export class DesktopStore {
     }
 
     const solidified: DesktopVersion = {
-      ...d.draftVersion,
+      id: makeId('ver'),
+      versionNumber: nextNumber,
       status: 'solidified',
       starred: Boolean(opts?.star),
       title: opts?.title?.trim() || d.name,
+      summary: input.summary || 'G-UI 设计迭代固化',
+      prompt: input.prompt,
+      html: input.html,
+      manifest: input.manifest,
+      createdAt: now,
       solidifiedAt: now,
     };
 
     d.versions = [solidified];
     d.activeVersionId = solidified.id;
-    d.draftVersion = null;
     d.archived = false;
     delete d.archivedAt;
     delete d.archiveReason;
@@ -322,7 +281,6 @@ export class DesktopStore {
       delete d.replacedByDesktopId;
     }
     d.pinned = false;
-    d.draftVersion = null;
     d.updatedAt = now;
     this.save();
     return d;
@@ -387,13 +345,12 @@ export class DesktopStore {
         access: 'read',
       }));
       const firstOp = bindings[0];
-      const d = this.createWithDraft({
+      const d = this.createActive({
         name: `${w.label} · 实时运营看板`,
         description: `直连 World「${w.label}」(${w.source || w.worldId}) 的零 LLM 实时观测桌面`,
         category: 'oee',
         prompt: `为世界 ${w.label} 生成实时只读运营看板`,
         summary: `直连 ${w.label}，绑定 ${bindings.length} 个只读操作`,
-        autoSolidify: true,
         manifest: {
           worldIds: [w.worldId],
           operations: bindings,
@@ -407,12 +364,11 @@ export class DesktopStore {
     }
 
     // 无外部 World 时创建明确标示「示例体验」的联动双桌面，供交互演示与重设计
-    const board = this.createWithDraft({
+    const board = this.createActive({
       name: '产线 OEE 与工单看板（示例）',
       description: '示例引导桌面（未连真实 MES）：支持点击工单行带参跳转到「工单报工台」',
       category: 'oee',
       builtInSample: true,
-      autoSolidify: true,
       prompt: '生成制造产线 OEE 与工单状态看板示例，支持点击工单跳转报工桌面',
       summary: '内置示例 v1（含跨桌面联动跳转演示）',
       manifest: {
@@ -424,12 +380,11 @@ export class DesktopStore {
       html: buildSampleOeeBoardHtml(),
     });
 
-    const form = this.createWithDraft({
+    const form = this.createActive({
       name: '冲压工单报工与排查台（示例）',
       description: '示例引导桌面（未连真实 MES）：接收看板传入工单参数并演示写操作 Dry-run / Phase 1 门禁',
       category: 'mes_form',
       builtInSample: true,
-      autoSolidify: true,
       prompt: '生成工单报工表单示例，支持接收来自 OEE 看板的工单参数并声明写操作绑定',
       summary: '内置示例 v1（演示跨桌面接参与写操作权限声明）',
       manifest: {
@@ -631,23 +586,16 @@ export async function invokeDesktopOperation(
     };
   }
 
-  const version =
-    req.mode === 'preview'
-      ? desktop.draftVersion
-      : desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
-
+  // 运行态只读激活版本：版本与模式由服务端决定，不信任请求体里的 mode（预览走 /preview-invoke，且固定 Dry-run）
+  const version = desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
   if (!version) {
     return {
       status: 400,
-      body: {
-        ok: false,
-        code: 'VERSION_MISSING',
-        error: req.mode === 'preview' ? '当前没有预览草稿版本' : '该桌面尚未固化可运行版本',
-      },
+      body: { ok: false, code: 'VERSION_MISSING', error: '该桌面尚未固化可运行版本' },
     };
   }
 
-  return invokeManifestOperation(version.manifest, reg, req, `${desktopId}:${version.id}`);
+  return invokeManifestOperation(version.manifest, reg, { ...req, mode: 'runtime' }, `${desktopId}:${version.id}`);
 }
 
 let singletonStore: DesktopStore | null = null;

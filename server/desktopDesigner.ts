@@ -231,9 +231,7 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
     (params.existingDesktop
       ? (() => {
           const v =
-            params.existingDesktop.draftVersion ??
-            params.existingDesktop.versions.find((item) => item.id === params.existingDesktop?.activeVersionId) ??
-            null;
+            params.existingDesktop.versions.find((item) => item.id === params.existingDesktop?.activeVersionId) ?? null;
           return v
             ? {
                 name: params.existingDesktop.name,

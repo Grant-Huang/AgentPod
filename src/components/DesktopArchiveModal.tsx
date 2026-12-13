@@ -200,7 +200,6 @@ export function DesktopArchiveModal({
               const inspectVer =
                 isInspecting && inspectDesktop
                   ? inspectDesktop.versions.find((v) => v.id === inspectDesktop.activeVersionId) ??
-                    inspectDesktop.draftVersion ??
                     inspectDesktop.versions[0] ??
                     null
                   : null;

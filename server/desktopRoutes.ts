@@ -191,17 +191,11 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
             category,
           });
         }
-        store().setDraft(targetDesktopId, {
-          html,
-          manifest,
-          summary: summary || 'G-UI 设计迭代固化',
-          prompt,
-        });
-        const { desktop, version, diff, archivedDesktop } = store().solidify(targetDesktopId, {
-          title,
-          star,
-          previousBehavior,
-        });
+        const { desktop, version, diff, archivedDesktop } = store().replaceActive(
+          targetDesktopId,
+          { html, manifest, summary: summary || 'G-UI 设计迭代固化', prompt },
+          { title, star, previousBehavior },
+        );
         return void res.json({
           desktop,
           summary: toDesktopSummary(desktop),
@@ -218,7 +212,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
           ? req.body.description.trim()
           : prompt.slice(0, 80);
 
-      const created = store().createWithDraft({
+      const desktop = store().createActive({
         name,
         description,
         category,
@@ -226,9 +220,12 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         summary: summary || 'G-UI 初始生成',
         html,
         manifest,
-        autoSolidify: false,
+        title,
+        star,
       });
-      const { desktop, version, diff } = store().solidify(created.id, { title, star, previousBehavior: 'delete' });
+      const version = desktop.versions[0];
+      // 新建桌面没有旧版本，权限 Diff 即全部新增
+      const diff = computeManifestDiff(undefined, manifest);
       res.json({
         desktop,
         summary: toDesktopSummary(desktop),
@@ -241,135 +238,11 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     }
   });
 
-  /** G-UI 新建设计桌面（生成草稿；只读看板可选直接固化） */
-  r.post('/design', async (req, res) => {
-    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
-    if (!prompt) return void res.status(400).json({ error: '请填写桌面设计需求说明' });
-    const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
-    const category = req.body?.category as DesktopCategory | undefined;
-    const name = typeof req.body?.name === 'string' ? req.body.name : undefined;
-    const worldIds = Array.isArray(req.body?.worldIds) ? req.body.worldIds : undefined;
-    const docIds = Array.isArray(req.body?.docIds) ? req.body.docIds : undefined;
-
-    try {
-      const designed = await designDesktopWithLLM({
-        prompt,
-        name,
-        category,
-        endpoint,
-        worldIds,
-        docIds,
-        reg: reg(),
-      });
-      const hasWrite = designed.manifest.operations.some((o) => o.access === 'write');
-      const autoSolidify = Boolean(req.body?.autoSolidify) && !hasWrite;
-      const desktop = store().createWithDraft({
-        ...designed,
-        prompt,
-        autoSolidify,
-      });
-      res.json({ desktop, summary: toDesktopSummary(desktop), warnings: designed.warnings });
-    } catch (e) {
-      handleErr(res, e, 'G-UI 生成工作桌面失败');
-    }
-  });
-
-  /** 获取单个桌面完整详情（含激活版、草稿及 3+★ 历史版本） */
+  /** 获取单个桌面完整详情（激活版本；候选版本只存在于设计会话里） */
   r.get('/:id', (req, res) => {
     const desktop = store().get(req.params.id);
     if (!desktop) return void res.status(404).json({ error: '工作桌面不存在' });
-    const active = desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
-    const diff = desktop.draftVersion
-      ? computeManifestDiff(active?.manifest, desktop.draftVersion.manifest)
-      : null;
-    res.json({ desktop, summary: toDesktopSummary(desktop), draftDiff: diff });
-  });
-
-  /** G-UI 重新设计当前桌面（生成新草稿进入开发态预览，不破坏原激活版） */
-  r.post('/:id/redesign', async (req, res) => {
-    const desktop = store().get(req.params.id);
-    if (!desktop) return void res.status(404).json({ error: '工作桌面不存在' });
-    const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
-    if (!prompt) return void res.status(400).json({ error: '请填写重新设计的修改需求' });
-    const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
-    const worldIds = Array.isArray(req.body?.worldIds) ? req.body.worldIds : undefined;
-    const docIds = Array.isArray(req.body?.docIds) ? req.body.docIds : undefined;
-
-    try {
-      const designed = await designDesktopWithLLM({
-        prompt,
-        endpoint,
-        worldIds,
-        docIds,
-        existingDesktop: desktop,
-        reg: reg(),
-      });
-      const updated = store().setDraft(desktop.id, {
-        html: designed.html,
-        manifest: designed.manifest,
-        summary: designed.summary,
-        prompt,
-      });
-      const active = updated.versions.find((v) => v.id === updated.activeVersionId) ?? null;
-      const diff = updated.draftVersion
-        ? computeManifestDiff(active?.manifest, updated.draftVersion.manifest)
-        : null;
-      res.json({ desktop: updated, summary: toDesktopSummary(updated), draftDiff: diff, warnings: designed.warnings });
-    } catch (e) {
-      handleErr(res, e, 'G-UI 重新设计失败');
-    }
-  });
-
-  /** 手工微调草稿 */
-  r.put('/:id/draft', async (req, res) => {
-    try {
-      let manifest = undefined;
-      if (req.body?.manifest) {
-        manifest = (await verifyAndNormalizeManifest(req.body.manifest, reg())).manifest;
-      }
-      const updated = store().updateDraft(req.params.id, {
-        html: typeof req.body?.html === 'string' ? req.body.html : undefined,
-        manifest,
-        summary: typeof req.body?.summary === 'string' ? req.body.summary : undefined,
-        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
-      });
-      res.json({ desktop: updated, summary: toDesktopSummary(updated) });
-    } catch (e) {
-      handleErr(res, e, '更新草稿失败');
-    }
-  });
-
-  /** 放弃预览草稿 */
-  r.delete('/:id/draft', (req, res) => {
-    try {
-      const updated = store().discardDraft(req.params.id);
-      res.json({ desktop: updated, summary: toDesktopSummary(updated) });
-    } catch (e) {
-      handleErr(res, e, '放弃草稿失败');
-    }
-  });
-
-  /** 确认固化预览草稿：生效当前版本，若替换旧桌面则按用户选择归档或删除旧桌面 */
-  r.post('/:id/solidify', (req, res) => {
-    try {
-      const previousBehavior: DesktopSolidifyPreviousBehavior =
-        req.body?.previousBehavior === 'delete' ? 'delete' : 'archive';
-      const { desktop, version, diff, archivedDesktop } = store().solidify(req.params.id, {
-        title: typeof req.body?.title === 'string' ? req.body.title : undefined,
-        star: Boolean(req.body?.star),
-        previousBehavior,
-      });
-      res.json({
-        desktop,
-        summary: toDesktopSummary(desktop),
-        version,
-        diff,
-        archivedDesktop: archivedDesktop ? toDesktopSummary(archivedDesktop) : undefined,
-        archivedCount: store().listArchived().length,
-      });
-    } catch (e) {
-      handleErr(res, e, '固化版本失败');
-    }
+    res.json({ desktop, summary: toDesktopSummary(desktop) });
   });
 
   /** 归档桌面至个人历史桌面库 */
@@ -429,7 +302,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     const invokeReq: DesktopInvokeRequest = {
       bindingId,
       params: req.body?.params,
-      mode: req.body?.mode === 'preview' ? 'preview' : 'runtime',
+      mode: 'runtime', // 运行态固定；不信任请求体里的 mode
       runSessionId: typeof req.body?.runSessionId === 'string' ? req.body.runSessionId : undefined,
     };
     const { status, body } = await invokeDesktopOperation(store(), reg(), req.params.id, invokeReq);

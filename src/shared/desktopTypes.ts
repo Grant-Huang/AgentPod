@@ -109,7 +109,6 @@ export interface OperationsDesktop {
   archiveReason?: DesktopArchiveReason;
   replacedByDesktopId?: string;
   activeVersionId: string | null;
-  draftVersion: DesktopVersion | null;
   versions: DesktopVersion[];
   createdAt: string;
   updatedAt: string;
@@ -129,7 +128,6 @@ export interface DesktopSummary {
   activeVersionId: string | null;
   activeVersionNumber: number | null;
   activeVersionStarred: boolean;
-  hasDraft: boolean;
   hasWriteOps: boolean;
   worldIds: string[];
   intents: string[];

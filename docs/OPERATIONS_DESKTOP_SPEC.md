@@ -2,7 +2,7 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档状态 | **Phase 1 已落地**（G-UI 设计会话、跨桌面联动、开发态 Dry-run、单激活版本 + 个人历史归档库、桌面专属会话均已实现；Phase 2 写通道与独立知识入口待演进） |
+| 文档状态 | **Phase 1 已落地**（G-UI 设计会话、跨桌面联动、设计会话内 Dry-run、单激活版本 + 个人历史归档库、桌面专属会话均已实现；Phase 2 写通道与独立知识入口待演进） |
 | 关联模块 | `ChatHistorySidebar` · `DesktopWorkspace` · `DesktopDesignSessionView` · `server/desktops.ts` · `server/desktopRoutes.ts` · `server/desktopDesigner.ts` · `server/world/*` · `server/exec/*` · `server/dagEngine.ts` · `server/docParser.ts` · `server/meeting/glossary.ts` |
 | 适用范围 | 精益分析、质量分析（6-Sigma / SPC）、设备 OEE 监控、MES / QMS 实时运营看板与业务直连表单 |
 | 原则文档 | [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md)（设计原则、模式、反模式与三端 Token 权限约束） |
@@ -105,7 +105,7 @@ AgentPod 已具备通用对话、多格式文档精读、DAG 工作流以及接�
 
 ### 4.5 固化确认与个人历史归档库机制（已定案并实现）
 - **开发态 / 运行态严格分离**：
-  - **开发态（设计会话 `desktop_design` 预览期或未固化草稿预览期）**：宿主机**默认锁死写接口**；点击写操作按钮仅触发 **Dry-run 预览**（拦截请求并向设计者展示即将提交的参数 JSON），同时允许自由调用 `observe / query` 读接口验证图表与页面布局。
+  - **开发态（仅设计会话 `desktop_design` 的候选原型预览期；桌面本身不再有“草稿版本”）**：宿主机**默认锁死写接口**；点击写操作按钮仅触发 **Dry-run 预览**（拦截请求并向设计者展示即将提交的参数 JSON），同时允许自由调用 `observe / query` 读接口验证图表与页面布局。
   - **固化上线审查卡**：含写操作或权限发生变更的固化/覆盖操作，必须展示人读清单——目标系统、区分 `[只读]` / `[写入⚠]` 的绑定操作清单，以及相对上一版本的权限 Diff；确认后连同 HTML 与 Manifest 白名单一并生效。
   - **运行态（已固化上线后的正常使用期）**：**不再弹出 Dry-run 技术参数预览**，用户填表提交经三重门禁校验后走运行态确定性通道（Phase 1 开放只读，Phase 2 开放写操作执行）。
 - **单激活版本 + 个人历史桌面归档库（替代桌面内多版本栈）**：

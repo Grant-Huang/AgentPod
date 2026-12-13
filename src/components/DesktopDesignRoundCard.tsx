@@ -101,17 +101,13 @@ export function DesktopDesignRoundCard({
       createdAt: round.createdAt,
     };
     const desktop: OperationsDesktop = targetDesktop
-      ? {
-          ...targetDesktop,
-          draftVersion: version,
-        }
+      ? targetDesktop
       : {
           id: `design_preview_${round.id}`,
           name: candidate.name,
           description: candidate.description,
           category: candidate.category,
           activeVersionId: null,
-          draftVersion: version,
           versions: [],
           createdAt: round.createdAt,
           updatedAt: round.createdAt,
@@ -357,7 +353,7 @@ export function DesktopDesignRoundCard({
                 <DesktopCanvas
                   desktop={previewBundle.desktop}
                   tabState={previewBundle.tabState}
-                  viewMode="preview"
+                  version={previewBundle.version}
                   previewManifest={candidate.manifest}
                   allDesktops={allDesktops}
                   refreshSeq={refreshSeq}
