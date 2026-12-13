@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 |---|---|
-| 文档状态 | **Phase 1 已落地**（G-UI 设计会话、跨桌面联动、设计会话内 Dry-run、单激活版本 + 个人历史归档库、桌面专属会话均已实现；Phase 2 写通道与独立知识入口待演进） |
-| 关联模块 | `ChatHistorySidebar` · `DesktopWorkspace` · `DesktopDesignSessionView` · `server/desktops.ts` · `server/desktopRoutes.ts` · `server/desktopDesigner.ts` · `server/world/*` · `server/exec/*` · `server/dagEngine.ts` · `server/docParser.ts` · `server/meeting/glossary.ts` |
+| 文档状态 | **Phase 1 已落地**（G-UI 设计会话、跨桌面联动、开发态 Dry-run、单激活版本 + 个人历史归档库、桌面专属会话均已实现；Phase 2 写通道与独立知识入口待演进） |
+| 关联模块 | `ChatHistorySidebar` · `DesktopWorkspace` · `DesktopFloatingChat` · `DesktopDesignSessionView` · `server/desktops.ts` · `server/desktopRoutes.ts` · `server/desktopDesigner.ts` · `server/world/*` · `server/exec/*` · `server/dagEngine.ts` · `server/docParser.ts` · `server/meeting/glossary.ts` |
 | 适用范围 | 精益分析、质量分析（6-Sigma / SPC）、设备 OEE 监控、MES / QMS 实时运营看板与业务直连表单 |
 | 原则文档 | [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md)（设计原则、模式、反模式与三端 Token 权限约束） |
 
@@ -67,12 +67,14 @@ AgentPod 已具备通用对话、多格式文档精读、DAG 工作流以及接�
 3. **设计态会话（`mode: 'desktop_design'`）**：G-UI 创建与迭代过程作为多轮会话存在于全局会话列表中，同时可在工作区以独立设计标签页打开；每个设计会话基于选定世界与基准轮次分叉生成无状态原型卡片，审核后固化为独立工作桌面或替换指定目标桌面（不同会话新建的同类桌面互相独立、不误覆盖）。
 
 ### 3.2 右侧主区
-1. **顶部多标签页栏**：支持同时打开多个运行态桌面与设计态会话标签页并快速切换；切换时保持各已打开桌面的运行态（筛选条件、表单草稿、滚动位置、订阅游标），不因切页而重置。
-2. **桌面头部微工具栏**：展示数据来源与新鲜度（`source`、`as_of`）、手动刷新开关、版本标识，以及**重新设计入口（跳转至该桌面的设计会话）**、Manifest 源码查看与**桌面会话面板开关**。
-3. **固化 G-UI 运行画布**：承载渲染固化的交互式页面，直接与宿主机桥接通信。
-4. **桌面内专属会话面板（支持展开/收起）**：
-   - 严格承担**业务分析与排障咨询**职责（结合当前桌面元信息与绑定操作使用 Direct-first + World 工具分析异常），**不直接修改左侧桌面源码**；
-   - 需要修改界面时，点击「改界面去设计会话」或工具栏「重设计」，进入专门的 `desktop_design` 设计会话迭代并重新审查固化。
+1. **默认进入规则**：切入「工作桌面」模式时默认打开默认（置顶优先，否则首个）工作桌面；若当前尚无可用工作桌面，则自动进入「新建桌面」G-UI 设计会话。
+2. **顶部多标签页栏**：支持同时打开多个运行态桌面与设计态会话标签页并快速切换；切换时保持各已打开桌面的运行态（筛选条件、表单草稿、滚动位置、订阅游标），不因切页而重置。
+3. **桌面头部微工具栏**：展示数据来源与新鲜度（`source`、`as_of`）、手动刷新开关、版本标识，以及**重新设计入口（跳转至该桌面的设计会话）**、Manifest 源码查看与**浮动桌面会话开关**。
+4. **固化 G-UI 运行画布**：承载渲染固化的交互式页面，直接与宿主机桥接通信。
+5. **桌面内浮动专属会话框（浮动 · 可收起 · 可移动）**：
+   - 采用悬浮卡片形式覆盖于工作桌面画布之上，支持顶部 6 点手柄在画布内自由拖拽移动、下拉切换或新建当前桌面会话，并在底部输入栏集成附件上传与停止生成控制；
+   - 支持三态交互：收起时缩小至画布右下角单个会话图标；在桌面状态下点击画布或外部区域时，自动收起会话正文框、仅保持底部悬浮输入框以便随时追问；
+   - 严格承担**业务分析与排障咨询**职责（结合当前桌面元信息与绑定操作使用 Direct-first + World 工具分析异常），**不直接修改桌面源码**；需要修改界面时，点击右下调节入口「改界面：进入 G-UI 设计会话」或工具栏「重设计」。
 
 ---
 
@@ -90,13 +92,12 @@ AgentPod 已具备通用对话、多格式文档精读、DAG 工作流以及接�
 
 ### 4.3 运行期安全桥接模型（Bridge & Sandbox）
 为确保 G-UI 生成的页面既能直连 MCP，又不引发越权或前端安全风险：
-- **Iframe 沙箱隔离**：固化桌面依然运行在 `<iframe sandbox="allow-scripts">` 中，**不授予 `allow-same-origin`**，使生成页面无法读取主站 Cookie，也无法直接 `fetch('/api/*')`。页面内另有内容安全策略与宿主响应头封堵数据外发（详见 `OPERATIONS_DESKTOP_DESIGN.md` §3.1）。
+- **Iframe 沙箱隔离**：固化桌面依然运行在 `<iframe sandbox="allow-scripts">` 中，**不授予 `allow-same-origin`**，使生成页面无法读取主站 Cookie，也无法直接 `fetch('/api/*')`。
 - **受控 `postMessage` SDK**：宿主向桌面注入极简桥接协议（如 `world.invoke(opId, params)`、`desktop.navigate(target, params)`）。
-- **服务端四重门禁**：宿主机收到调用请求后，转发至专用后端接口（如 `/api/desktops/:desktopId/invoke`），依次校验：
+- **服务端三重门禁**：宿主机收到调用请求后，转发至专用后端接口（如 `/api/desktops/:desktopId/invoke`），依次校验：
   1. **用户身份（AuthGate）**：确认已登录用户及角色；
   2. **桌面 Manifest 白名单**：仅允许调用该桌面**固化时明确声明并经用户确认过的 `(world_id, operation_id)`**，拒绝任何越界工具调用；
-  3. **刷新频率门禁**：相同读调用最短间隔 5 秒（Manifest 声明更大则取更大，上限 300 秒）、每个操作每分钟上限，超限 429 `RATE_LIMITED`（详见 `OPERATIONS_DESKTOP_DESIGN.md` §3.3）；
-  4. **WorldRegistry 策略门禁**：校验 `WorldPolicy` 未关闭该操作、参数符合卡片 Schema 与 `ReferenceLedger` 约束；若为写操作，还需确认 `accessMode === 'writable'`、携带幂等键并写入不可篡改审计日志。
+  3. **WorldRegistry 策略门禁**：校验 `WorldPolicy` 未关闭该操作、参数符合卡片 Schema 与 `ReferenceLedger` 约束；若为写操作，还需确认 `accessMode === 'writable'`、携带幂等键并写入不可篡改审计日志。
 
 ### 4.4 桌面间联动机制（已定案）
 - **交互原则**：仅支持**用户手动点击触发跨桌面 Tab 带参跳转**（禁止一个桌面页面不经交互静默调用另一个桌面的业务接口，保证权限与审计边界清晰）。
@@ -106,9 +107,9 @@ AgentPod 已具备通用对话、多格式文档精读、DAG 工作流以及接�
 
 ### 4.5 固化确认与个人历史归档库机制（已定案并实现）
 - **开发态 / 运行态严格分离**：
-  - **开发态（仅设计会话 `desktop_design` 的候选原型预览期；桌面本身不再有“草稿版本”）**：宿主机**默认锁死写接口**；点击写操作按钮仅触发 **Dry-run 预览**（拦截请求并向设计者展示即将提交的参数 JSON），同时允许自由调用 `observe / query` 读接口验证图表与页面布局。
+  - **开发态（设计会话 `desktop_design` 预览期或未固化草稿预览期）**：宿主机**默认锁死写接口**；点击写操作按钮仅触发 **Dry-run 预览**（拦截请求并向设计者展示即将提交的参数 JSON），同时允许自由调用 `observe / query` 读接口验证图表与页面布局。
   - **固化上线审查卡**：含写操作或权限发生变更的固化/覆盖操作，必须展示人读清单——目标系统、区分 `[只读]` / `[写入⚠]` 的绑定操作清单，以及相对上一版本的权限 Diff；确认后连同 HTML 与 Manifest 白名单一并生效。
-  - **运行态（已固化上线后的正常使用期）**：**不再弹出 Dry-run 技术参数预览**，用户填表提交经四重门禁校验后走运行态确定性通道（Phase 1 开放只读，Phase 2 开放写操作执行）。
+  - **运行态（已固化上线后的正常使用期）**：**不再弹出 Dry-run 技术参数预览**，用户填表提交经三重门禁校验后走运行态确定性通道（Phase 1 开放只读，Phase 2 开放写操作执行）。
 - **单激活版本 + 个人历史桌面归档库（替代桌面内多版本栈）**：
   - 每个工作桌面只保留**当前唯一激活版本**，不在单个桌面内部维护冗余的历史版本堆栈，多轮尝试留在设计会话原型卡片里。
   - 当**重设计替换已有桌面**或**从工作区移除桌面**时，用户明确二选一：

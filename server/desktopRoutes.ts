@@ -5,6 +5,7 @@ import express from 'express';
 import {
   computeManifestDiff,
   type DesktopCategory,
+  type DesktopDesignStreamEvent,
   type DesktopInvokeRequest,
   type DesktopInvokeResult,
   type DesktopSolidifyPreviousBehavior,
@@ -111,6 +112,22 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       if (!res.writableEnded) ac.abort();
     });
 
+    const wantsStream =
+      req.body?.stream === true || String(req.headers.accept || '').includes('text/event-stream');
+
+    const sendSse = (ev: DesktopDesignStreamEvent) => {
+      if (!res.writableEnded) {
+        res.write(`data: ${JSON.stringify(ev)}\n\n`);
+      }
+    };
+
+    if (wantsStream) {
+      res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache, no-transform');
+      res.setHeader('Connection', 'keep-alive');
+      res.flushHeaders?.();
+    }
+
     const t0 = Date.now();
     try {
       const designed = await designDesktopWithLLM({
@@ -124,25 +141,43 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         baseVersion,
         signal: ac.signal,
         reg: reg(),
+        onProgress: wantsStream ? (item) => sendSse({ type: 'trace', item }) : undefined,
       });
-      res.json({
-        candidate: {
-          name: designed.name,
-          description: designed.description,
-          category: designed.category,
-          summary: designed.summary,
-          html: designed.html,
-          manifest: designed.manifest,
-          warnings: designed.warnings,
-        },
-        usage: designed.usage,
-        durationMs: Date.now() - t0,
-      });
+      const candidate = {
+        name: designed.name,
+        description: designed.description,
+        category: designed.category,
+        summary: designed.summary,
+        html: designed.html,
+        manifest: designed.manifest,
+        warnings: designed.warnings,
+      };
+      const durationMs = Date.now() - t0;
+      if (wantsStream) {
+        sendSse({ type: 'done', candidate, usage: designed.usage, durationMs });
+        res.end();
+      } else {
+        res.json({ candidate, usage: designed.usage, durationMs });
+      }
     } catch (e) {
       if (ac.signal.aborted) {
-        return void res.status(499).json({ error: '设计生成已中止' });
+        if (wantsStream) {
+          sendSse({ type: 'error', error: '设计生成已中止' });
+          res.end();
+        } else {
+          res.status(499).json({ error: '设计生成已中止' });
+        }
+        return;
       }
-      handleErr(res, e, 'G-UI 生成工作桌面原型失败');
+      if (wantsStream) {
+        sendSse({
+          type: 'error',
+          error: e instanceof Error ? e.message : 'G-UI 生成工作桌面原型失败',
+        });
+        res.end();
+      } else {
+        handleErr(res, e, 'G-UI 生成工作桌面原型失败');
+      }
     }
   });
 

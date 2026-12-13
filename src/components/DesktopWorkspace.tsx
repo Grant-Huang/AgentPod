@@ -1,6 +1,4 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import {
   Archive,
   ArrowLeft,
@@ -11,7 +9,6 @@ import {
   Paintbrush,
   Plus,
   RefreshCw,
-  Send,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -26,9 +23,9 @@ import {
   type OperationsDesktop,
 } from '../shared/desktopTypes';
 import type { ChatSession, GatewaySettings, ProviderStatus } from '../shared/types';
-import { ArtifactCard } from './ArtifactCard';
 import { DesktopCanvas } from './DesktopCanvas';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
+import { DesktopFloatingChat, type FloatingChatMode } from './DesktopFloatingChat';
 
 interface DesktopWorkspaceProps {
   allDesktops: DesktopSummary[];
@@ -73,6 +70,9 @@ interface DesktopWorkspaceProps {
   onSelectDesktopSession: (sessionId: string) => void;
   onCreateDesktopSession: (desktop: OperationsDesktop) => ChatSession;
   onSendDesktopChat: (desktop: OperationsDesktop, session: ChatSession, prompt: string) => Promise<void>;
+  onStopDesktopChat: (session: ChatSession) => void;
+  onUploadDesktopDocuments: (sessionId: string, files: File[]) => Promise<void>;
+  onRemoveDesktopDocument: (sessionId: string, docId: string) => void;
 }
 
 export function DesktopWorkspace({
@@ -109,6 +109,9 @@ export function DesktopWorkspace({
   onSelectDesktopSession,
   onCreateDesktopSession,
   onSendDesktopChat,
+  onStopDesktopChat,
+  onUploadDesktopDocuments,
+  onRemoveDesktopDocument,
 }: DesktopWorkspaceProps) {
   const activeTab = useMemo(
     () => openTabs.find((t) => getDesktopTabKey(t) === activeTabId) ?? null,
@@ -135,11 +138,11 @@ export function DesktopWorkspace({
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
   const [sourceInspectOpen, setSourceInspectOpen] = useState(false);
-  const [chatDrawerOpen, setChatDrawerOpen] = useState(false);
-  const [composerInput, setComposerInput] = useState('');
+  const [chatDockMode, setChatDockMode] = useState<FloatingChatMode>('compact');
+  const [chatDockDragging, setChatDockDragging] = useState(false);
   const [starterBusy, setStarterBusy] = useState(false);
 
-  const chatScrollRef = useRef<HTMLDivElement | null>(null);
+  const canvasContainerRef = useRef<HTMLDivElement | null>(null);
 
   // 切换桌面时重置局部临时横幅
   useEffect(() => {
@@ -155,28 +158,10 @@ export function DesktopWorkspace({
     }
   }, [activeTab, onClearTabRefresh]);
 
-  useEffect(() => {
-    if (chatScrollRef.current) {
-      chatScrollRef.current.scrollTop = chatScrollRef.current.scrollHeight;
-    }
-  }, [activeDesktopSession?.messages.length, chatDrawerOpen]);
-
   const activeVersion = activeDesktop
     ? activeDesktop.versions.find((v) => v.id === activeDesktop.activeVersionId) ?? null
     : null;
   const liveStatus = activeDesktop ? statusByDesktop[activeDesktop.id] : undefined;
-
-  const handleSubmitComposer = async (e?: React.FormEvent) => {
-    e?.preventDefault();
-    if (!activeDesktop) return;
-    const text = composerInput.trim();
-    if (!text) return;
-
-    const targetSession = activeDesktopSession ?? onCreateDesktopSession(activeDesktop);
-    if (chatBusy) return;
-    setComposerInput('');
-    await onSendDesktopChat(activeDesktop, targetSession, text);
-  };
 
   return (
     <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
@@ -246,7 +231,7 @@ export function DesktopWorkspace({
         </div>
       </div>
 
-      {/* 主体：设计会话视图 / 空引导 / 加载 / 桌面画布 + 桌面会话 */}
+      {/* 主体：设计会话视图 / 空引导 / 加载 / 桌面画布 + 浮动桌面会话 */}
       {activeTab?.kind === 'design' && activeDesignSession ? (
         <DesktopDesignSessionView
           session={activeDesignSession}
@@ -322,7 +307,7 @@ export function DesktopWorkspace({
         </div>
       ) : (
         <div className="flex-1 flex flex-col min-h-0">
-          {/* 桌面副顶栏：来源/as_of、刷新、3+★ 版本切换、重新设计小图标、会话开关 */}
+          {/* 桌面副顶栏：来源/as_of、刷新、重新设计、源码查看、浮动会话开关 */}
           <div className="shrink-0 px-4 py-2 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
@@ -395,10 +380,17 @@ export function DesktopWorkspace({
 
               <button
                 type="button"
-                onClick={() => setChatDrawerOpen((v) => !v)}
-                title="展开/收起当前桌面专属会话"
+                data-desktop-chat-toggle
+                onClick={() =>
+                  setChatDockMode((prev) => (prev === 'expanded' ? 'minimized' : 'expanded'))
+                }
+                title={
+                  chatDockMode === 'expanded'
+                    ? '收起到右下角会话图标'
+                    : '展开当前桌面专属悬浮会话'
+                }
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border transition-colors ${
-                  chatDrawerOpen
+                  chatDockMode === 'expanded'
                     ? 'border-blue-300 bg-blue-50 text-blue-700 font-medium'
                     : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                 }`}
@@ -412,7 +404,6 @@ export function DesktopWorkspace({
             </div>
           </div>
 
-          {/* 提示横幅：联动候选桌面选择 / 错误提示 */}
           {navPick && (
             <div className="shrink-0 px-4 py-2 border-b border-blue-200 bg-blue-50 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
               <div className="flex flex-wrap items-center gap-2">
@@ -460,9 +451,9 @@ export function DesktopWorkspace({
             </div>
           )}
 
-          {/* 画布 + 可选源码审阅 + 可选右侧桌面会话抽屉 */}
+          {/* 画布 + 可选源码审阅 + 浮动可收起可移动的桌面专属会话框 */}
           <div className="flex-1 flex min-h-0 overflow-hidden">
-            <div className="flex-1 flex flex-col min-w-0 min-h-0 relative">
+            <div ref={canvasContainerRef} className="flex-1 flex flex-col min-w-0 min-h-0 relative">
               {sourceInspectOpen && activeVersion ? (
                 <div className="flex-1 overflow-auto p-4 bg-slate-50 space-y-4 text-xs">
                   <div>
@@ -479,156 +470,52 @@ export function DesktopWorkspace({
                   </div>
                 </div>
               ) : (
-                <DesktopCanvas
+                <div className={`flex-1 min-h-0 ${chatDockDragging ? 'pointer-events-none' : ''}`}>
+                  <DesktopCanvas
+                    desktop={activeDesktop}
+                    tabState={activeTab ?? { desktopId: activeDesktop.id }}
+                    version={activeVersion}
+                    allDesktops={allDesktops}
+                    refreshSeq={refreshSeq}
+                    onStatusUpdate={(st) =>
+                      setStatusByDesktop((prev) => ({
+                        ...prev,
+                        [activeDesktop.id]: { ...prev[activeDesktop.id], ...st },
+                      }))
+                    }
+                    onNavigateDesktop={(target, params) => {
+                      const summarySelf = allDesktops.find((d) => d.id === activeDesktop.id);
+                      onOpenDesktopTab(target.id, { params, sourceDesktop: summarySelf });
+                    }}
+                    onPickNavigationCandidate={(candidates, params) => setNavPick({ candidates, params })}
+                    onNavigateError={(msg) => setBannerMsg(msg)}
+                  />
+                </div>
+              )}
+
+              {!sourceInspectOpen && (
+                <DesktopFloatingChat
                   desktop={activeDesktop}
-                  tabState={activeTab ?? { desktopId: activeDesktop.id }}
-                  version={activeVersion}
-                  allDesktops={allDesktops}
-                  refreshSeq={refreshSeq}
-                  onStatusUpdate={(st) =>
-                    setStatusByDesktop((prev) => ({
-                      ...prev,
-                      [activeDesktop.id]: { ...prev[activeDesktop.id], ...st },
-                    }))
-                  }
-                  onNavigateDesktop={(target, params) => {
-                    const summarySelf = allDesktops.find((d) => d.id === activeDesktop.id);
-                    onOpenDesktopTab(target.id, { params, sourceDesktop: summarySelf });
-                  }}
-                  onPickNavigationCandidate={(candidates, params) => setNavPick({ candidates, params })}
-                  onNavigateError={(msg) => setBannerMsg(msg)}
+                  containerRef={canvasContainerRef}
+                  desktopSessions={desktopSessions}
+                  activeDesktopSession={activeDesktopSession}
+                  chatBusy={chatBusy}
+                  mode={chatDockMode}
+                  onModeChange={setChatDockMode}
+                  onDraggingChange={setChatDockDragging}
+                  onSelectDesktopSession={onSelectDesktopSession}
+                  onCreateDesktopSession={onCreateDesktopSession}
+                  onSendDesktopChat={onSendDesktopChat}
+                  onStopDesktopChat={onStopDesktopChat}
+                  onUploadDocuments={onUploadDesktopDocuments}
+                  onRemoveDocument={onRemoveDesktopDocument}
+                  onStartDesignSession={onStartDesignSession}
                 />
               )}
             </div>
-
-            {/* 桌面嵌入式专属会话抽屉 */}
-            {chatDrawerOpen && (
-              <aside className="w-[360px] lg:w-[410px] shrink-0 border-l border-slate-200 bg-slate-50/50 flex flex-col min-h-0">
-                <div className="px-3 py-2 border-b border-slate-200 bg-white flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-1.5 min-w-0 flex-1">
-                    <select
-                      value={activeDesktopSession?.id || ''}
-                      onChange={(e) => e.target.value && onSelectDesktopSession(e.target.value)}
-                      className="flex-1 min-w-0 rounded-md border border-slate-200 bg-white px-2 py-1 text-xs text-slate-800 truncate"
-                    >
-                      {desktopSessions.length === 0 ? (
-                        <option value="">默认桌面会话（发送后创建）</option>
-                      ) : (
-                        desktopSessions.map((s) => (
-                          <option key={s.id} value={s.id}>
-                            {s.title}
-                          </option>
-                        ))
-                      )}
-                    </select>
-                    <button
-                      type="button"
-                      onClick={() => onCreateDesktopSession(activeDesktop)}
-                      title="新建此桌面的专属会话"
-                      className="p-1.5 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 shrink-0"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => setChatDrawerOpen(false)}
-                    className="p-1 rounded text-slate-400 hover:text-slate-700"
-                    aria-label="收起会话"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
-                </div>
-
-                <div ref={chatScrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 text-xs">
-                  {!activeDesktopSession || activeDesktopSession.messages.length === 0 ? (
-                    <div className="rounded-lg border border-dashed border-slate-300 bg-white p-4 text-slate-500 space-y-1.5 leading-relaxed">
-                      <div className="font-semibold text-slate-700">当前桌面专属会话</div>
-                      <p>这里的对话与记忆仅归属于「{activeDesktop.name}」，同时打通全局 Memory / Soul / Taste 与 L1 制造知识库。</p>
-                      <p>你可以切换到「G-UI 重新设计」直接让 AI 修改左侧看板或表单。</p>
-                    </div>
-                  ) : (
-                    activeDesktopSession.messages.map((m) => (
-                      <div
-                        key={m.id}
-                        className={`rounded-lg px-3 py-2.5 ${
-                          m.role === 'user'
-                            ? 'bg-slate-900 text-white ml-6'
-                            : 'bg-white border border-slate-200 text-slate-800 mr-2'
-                        }`}
-                      >
-                        {m.role === 'user' ? (
-                          <div className="whitespace-pre-wrap leading-relaxed">{m.content}</div>
-                        ) : (
-                          <div className="space-y-2">
-                            {m.liveStatus && (
-                              <div className="flex items-center gap-1.5 text-[11px] text-blue-600">
-                                <Loader2 className="w-3 h-3 animate-spin" />
-                                <span>{m.liveStatus}</span>
-                              </div>
-                            )}
-                            {m.content && (
-                              <div className="prose prose-xs max-w-none leading-relaxed">
-                                <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
-                              </div>
-                            )}
-                            {m.error && <div className="text-red-600">{m.error}</div>}
-                            {m.artifacts?.map((a) => (
-                              <ArtifactCard key={a.artifactId} artifact={a} />
-                            ))}
-                          </div>
-                        )}
-                      </div>
-                    ))
-                  )}
-                </div>
-
-                <form onSubmit={handleSubmitComposer} className="p-3 border-t border-slate-200 bg-white space-y-2">
-                  <div className="flex items-center justify-between text-[11px] text-slate-500">
-                    <span>业务分析对话（留在当前桌面）</span>
-                    <button
-                      type="button"
-                      onClick={() => onStartDesignSession(activeDesktop)}
-                      className="inline-flex items-center gap-1 text-blue-600 hover:underline font-medium"
-                    >
-                      <Paintbrush className="w-3 h-3" />
-                      <span>改界面去设计会话</span>
-                    </button>
-                  </div>
-
-                  <div className="flex items-end gap-2">
-                    <textarea
-                      rows={2}
-                      value={composerInput}
-                      onChange={(e) => setComposerInput(e.target.value)}
-                      onKeyDown={(e) => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          void handleSubmitComposer();
-                        }
-                      }}
-                      placeholder="围绕当前桌面提问或发起分析…"
-                      className="flex-1 rounded-lg border border-slate-300 px-2.5 py-1.5 text-xs text-slate-900 focus:border-blue-500 focus:outline-none resize-none"
-                    />
-                    <button
-                      type="submit"
-                      disabled={!composerInput.trim() || chatBusy}
-                      className="h-8 px-3 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-50 inline-flex items-center gap-1 shrink-0"
-                    >
-                      {chatBusy ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Send className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </form>
-              </aside>
-            )}
           </div>
         </div>
       )}
-
     </main>
   );
 }

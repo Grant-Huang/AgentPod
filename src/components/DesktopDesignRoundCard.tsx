@@ -31,6 +31,7 @@ import {
 } from '../shared/desktopTypes';
 import { DesktopCanvas } from './DesktopCanvas';
 import { DesktopSolidifyModal } from './DesktopSolidifyModal';
+import { ExecutionTraceAccordion } from './ExecutionTraceAccordion';
 
 interface DesktopDesignRoundCardProps {
   index: number;
@@ -77,6 +78,25 @@ export function DesktopDesignRoundCard({
   const [solidifyError, setSolidifyError] = useState<string | null>(null);
 
   const candidate = round.candidate;
+  const fallbackStartedAt = useMemo(() => {
+    const parsed = Date.parse(round.createdAt);
+    return Number.isFinite(parsed) ? parsed : 0;
+  }, [round.createdAt]);
+  const traceItems = useMemo(() => {
+    if (round.traces && round.traces.length > 0) return round.traces;
+    if (round.status === 'streaming') {
+      return [
+        {
+          id: 'desktop_step_init',
+          kind: 'route' as const,
+          label: round.liveStatus || '正在初始化 G-UI 桌面构建流水线…',
+          status: 'running' as const,
+          startedAt: fallbackStartedAt || undefined,
+        },
+      ];
+    }
+    return [];
+  }, [round.traces, round.status, round.liveStatus, fallbackStartedAt]);
 
   // 构造给 DesktopCanvas 和 DesktopSolidifyModal 使用的版本与虚拟桌面对象
   const previewBundle = useMemo<{
@@ -178,12 +198,44 @@ export function DesktopDesignRoundCard({
         <div className="text-xs text-slate-800 whitespace-pre-wrap leading-relaxed">{round.prompt}</div>
       </div>
 
+      {/* 构建主要步骤（与普通会话一致，流式实时可见且可折叠） */}
+      {traceItems.length > 0 && (
+        <div className="px-4 pt-3 border-b border-slate-100 bg-white">
+          <ExecutionTraceAccordion
+            traces={traceItems}
+            isStreaming={round.status === 'streaming'}
+            liveStatus={round.liveStatus}
+            title={
+              round.status === 'error'
+                ? '构建过程（未完成）'
+                : candidate
+                  ? `构建过程 · ${candidate.name}`
+                  : '构建过程'
+            }
+            activeModel={round.model?.modelId}
+            usage={round.usage}
+            showStepCount={true}
+            defaultOpen={round.status === 'streaming'}
+            autoCollapseOnDone={round.status !== 'error'}
+            collapsedLabel="查看构建过程"
+            expandedLabel="收起过程"
+            className="mb-3"
+          />
+        </div>
+      )}
+
       {/* 状态主体：生成中 / 失败 / 原型工作区 */}
       {round.status === 'streaming' ? (
-        <div className="p-8 flex flex-col items-center justify-center gap-2.5 text-slate-600 bg-slate-50/40">
-          <Loader2 className="w-5 h-5 animate-spin text-blue-600" />
-          <div className="text-xs font-medium">正在用 G-UI 生成第 {index} 轮工作桌面与 Manifest…</div>
-          <div className="text-[11px] text-slate-400">可切换到其他标签页查看运行态看板，生成完成后自动写回本轮卡片</div>
+        <div className="px-4 py-4 flex items-center justify-between gap-3 text-slate-600 bg-slate-50/40">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <Loader2 className="w-4 h-4 animate-spin text-blue-600 shrink-0" />
+            <span className="text-xs font-medium truncate">
+              {round.liveStatus || `正在用 G-UI 生成第 ${index} 轮工作桌面与 Manifest…`}
+            </span>
+          </div>
+          <span className="text-[11px] text-slate-400 shrink-0">
+            可切至其他桌面，完成后自动写回
+          </span>
         </div>
       ) : round.status === 'error' || !candidate || !previewBundle ? (
         <div className="p-4 bg-red-50/50 space-y-2.5 text-xs">

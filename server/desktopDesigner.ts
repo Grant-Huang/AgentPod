@@ -14,7 +14,7 @@ import type {
   DesktopWorldOption,
   OperationsDesktop,
 } from '../src/shared/desktopTypes.ts';
-import type { ModelEndpointConfig, TokenUsage } from '../src/shared/types.ts';
+import type { ChatTraceItem, ModelEndpointConfig, TokenUsage } from '../src/shared/types.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { invokeGatewayModel } from './gateway.ts';
@@ -184,6 +184,8 @@ export interface DesignDesktopParams {
   } | null;
   signal?: AbortSignal;
   reg: WorldRegistry;
+  onProgress?: (item: ChatTraceItem) => void;
+  invokeModel?: typeof invokeGatewayModel;
 }
 
 export async function designDesktopWithLLM(params: DesignDesktopParams): Promise<{
@@ -196,12 +198,50 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
   warnings: string[];
   usage?: TokenUsage;
 }> {
+  const emit = (item: ChatTraceItem) => {
+    try {
+      params.onProgress?.(item);
+    } catch {
+      // Ignore listener errors
+    }
+  };
+
+  const tWorlds = Date.now();
+  emit({
+    id: 'desktop_step_worlds',
+    kind: 'world',
+    label: '正在读取外部世界能力卡片与可用操作…',
+    status: 'running',
+    startedAt: tWorlds,
+  });
   const allWorlds = await listDesktopWorldOptions(params.reg);
   const selectedWorlds =
     params.worldIds && params.worldIds.length > 0
       ? allWorlds.filter((w) => params.worldIds!.includes(w.worldId))
       : allWorlds;
+  const availableWorlds = selectedWorlds.filter((w) => !w.unavailable);
+  const totalWorldOps = availableWorlds.reduce((acc, w) => acc + w.operations.length, 0);
+  emit({
+    id: 'desktop_step_worlds',
+    kind: 'world',
+    label: '已加载外部世界能力卡片',
+    status: 'done',
+    ok: true,
+    durationMs: Date.now() - tWorlds,
+    detail:
+      availableWorlds.length > 0
+        ? `已匹配 ${availableWorlds.length} 个可用世界（共 ${totalWorldOps} 项绑定操作）`
+        : '未连接外部世界，将生成带示例数据标识的交互原型',
+  });
 
+  const tContext = Date.now();
+  emit({
+    id: 'desktop_step_context',
+    kind: 'memory',
+    label: '正在装配认知宪章、L1 术语词典与参考文档…',
+    status: 'running',
+    startedAt: tContext,
+  });
   const cognition = buildCognitivePromptBlocks({ queryText: params.prompt });
   const glossaryEntries = getEffectiveEntries().filter((e) => e.status === 'confirmed').slice(0, 30);
   const docs = params.docIds && params.docIds.length > 0 ? getDocumentContexts(params.docIds) : [];
@@ -242,6 +282,20 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
             : null;
         })()
       : null);
+
+  emit({
+    id: 'desktop_step_context',
+    kind: 'memory',
+    label: '已装配业务知识与设计基准',
+    status: 'done',
+    ok: true,
+    durationMs: Date.now() - tContext,
+    detail: [
+      `已确认术语 ${glossaryEntries.length} 条`,
+      `参考文档 ${docs.length} 份`,
+      currentVersion ? `基准：${currentVersion.name}` : '全新设计',
+    ].join(' · '),
+  });
 
   const systemInstruction = `你是 AgentPod 制造运营工作桌面的 G-UI 架构设计师。
 你的任务是根据用户需求，生成一个**自包含的、生产级浅色高对比单文件 HTML5 交互桌面**与对应的 **Manifest 能力清单**。
@@ -294,20 +348,74 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     .filter(Boolean)
     .join('\n\n');
 
-  const resp = await invokeGatewayModel({
-    endpoint: params.endpoint,
-    tier: 'escalation',
-    systemInstruction,
-    messages: [{ role: 'user', text: userPrompt }],
-    allowTools: false,
-    jsonMode: true,
-    maxOutputTokens: 16384,
-    signal: params.signal,
+  const tModel = Date.now();
+  emit({
+    id: 'desktop_step_model',
+    kind: 'model',
+    label: `正在调用 ${params.endpoint.modelId} 生成桌面布局与交互逻辑…`,
+    status: 'running',
+    startedAt: tModel,
+    modelId: params.endpoint.modelId,
+  });
+
+  const callModel = params.invokeModel ?? invokeGatewayModel;
+  let resp: Awaited<ReturnType<typeof invokeGatewayModel>>;
+  try {
+    resp = await callModel({
+      endpoint: params.endpoint,
+      tier: 'escalation',
+      systemInstruction,
+      messages: [{ role: 'user', text: userPrompt }],
+      allowTools: false,
+      jsonMode: true,
+      maxOutputTokens: 16384,
+      signal: params.signal,
+    });
+  } catch (err) {
+    emit({
+      id: 'desktop_step_model',
+      kind: 'model',
+      label: `模型生成失败（${params.endpoint.modelId}）`,
+      status: 'error',
+      ok: false,
+      durationMs: Date.now() - tModel,
+      detail: err instanceof Error ? err.message : '模型调用失败',
+    });
+    throw err;
+  }
+
+  emit({
+    id: 'desktop_step_model',
+    kind: 'model',
+    label: `已完成桌面原型代码生成（${params.endpoint.modelId}）`,
+    status: 'done',
+    ok: true,
+    durationMs: Date.now() - tModel,
+    tokens: resp.usage?.totalTokens,
+    modelId: params.endpoint.modelId,
+  });
+
+  const tManifest = Date.now();
+  emit({
+    id: 'desktop_step_manifest',
+    kind: 'artifact',
+    label: '正在解析 HTML 结构并校验 Manifest 权限白名单…',
+    status: 'running',
+    startedAt: tManifest,
   });
 
   const parsed = extractJsonObject(resp.text || '');
   const html = typeof parsed.html === 'string' ? parsed.html.trim() : '';
   if (!html || (!/<html/i.test(html) && !/<body/i.test(html) && !/<div/i.test(html))) {
+    emit({
+      id: 'desktop_step_manifest',
+      kind: 'artifact',
+      label: 'HTML 结构校验未通过',
+      status: 'error',
+      ok: false,
+      durationMs: Date.now() - tManifest,
+      detail: '模型未生成有效的 HTML5 桌面代码',
+    });
     throw new Error('模型未生成有效的 HTML5 桌面代码');
   }
 
@@ -318,6 +426,15 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     : params.category || 'custom';
 
   const { manifest, warnings } = await verifyAndNormalizeManifest(parsed.manifest, params.reg);
+  emit({
+    id: 'desktop_step_manifest',
+    kind: 'artifact',
+    label: '已完成 HTML 与 Manifest 权限规整',
+    status: 'done',
+    ok: true,
+    durationMs: Date.now() - tManifest,
+    detail: `绑定 ${manifest.worldIds.length} 个世界 · ${manifest.operations.length} 项操作${warnings.length > 0 ? ` · ${warnings.length} 条校验提醒` : ''}`,
+  });
 
   return {
     name:

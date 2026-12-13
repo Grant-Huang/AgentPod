@@ -2,7 +2,7 @@
  * 制造运营工作桌面（Operations Desktop）共享类型与纯逻辑函数。
  * 前后端共用，不依赖 Node fs 或 DOM。
  */
-import type { ModelEndpointConfig, TokenUsage } from './types';
+import type { ChatTraceItem, ModelEndpointConfig, TokenUsage } from './types';
 
 export type DesktopCategory = 'lean' | 'quality' | 'oee' | 'six_sigma' | 'mes_form' | 'custom';
 
@@ -169,6 +169,8 @@ export interface DesktopDesignRound {
   durationMs?: number;
   usage?: TokenUsage;
   status: 'streaming' | 'done' | 'error';
+  liveStatus?: string;
+  traces?: ChatTraceItem[];
   error?: string;
   candidate?: DesktopDesignRoundCandidate;
   solidified?: {
@@ -179,6 +181,11 @@ export interface DesktopDesignRound {
     solidifiedAt: string;
   };
 }
+
+export type DesktopDesignStreamEvent =
+  | { type: 'trace'; item: ChatTraceItem }
+  | { type: 'done'; candidate: DesktopDesignRoundCandidate; usage?: TokenUsage; durationMs: number }
+  | { type: 'error'; error: string };
 
 export interface DesktopTabState {
   desktopId: string;

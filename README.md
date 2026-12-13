@@ -124,7 +124,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 14. 制造运营工作桌面（G-UI）与 World Protocol 接入 (`server/desktops.ts`, `server/desktopDesigner.ts`, `server/world/`)
 - **G-UI 设计态会话（`mode: 'desktop_design'`）**：支持基于真实 `WorldCard`、L1 术语表、参考文档与审美 Taste 多轮对话生成并实时预览单文件交互式 HTML5 桌面；每轮产出的候选原型可任意分叉修改，写操作在预览期强制服务端 **Dry-run 拦截**。
 - **单激活版本 + 个人历史桌面库**：审查 `DesktopManifest` 权限 diff 后「确认固化」上线；替换或移除旧桌面时可选择**归档进个人历史桌面库**（日常不可见、可随时捞回）或**彻底删除释放**。
-- **确定性运行态与专属桌面会话（`scope: 'desktop'`）**：运行态桌面画布渲染于 `<iframe sandbox="allow-scripts">`（无 `allow-same-origin`），通过 `window.AgentPodDesktop` 桥接 SDK 经服务端四重门禁直连 World/MCP 接口，并支持跨桌面带参跳转联动；右侧桌面专属会话用于业务分析归因，与界面修改严格隔离。
+- **确定性运行态与专属桌面会话（`scope: 'desktop'`）**：进入工作桌面模式时默认打开默认（置顶/最近）桌面，无桌面时自动进入创建桌面设计会话；运行态桌面画布渲染于 `<iframe sandbox="allow-scripts">`（无 `allow-same-origin`），通过 `window.AgentPodDesktop` 桥接 SDK 经服务端三重门禁直连 World/MCP 接口并支持跨桌面带参跳转联动；桌面内配备浮动、可拖拽移动的专属会话框（支持缩小到右下角会话图标、点击桌面其他区域自动收起正文仅保留输入框），与界面修改严格隔离。
 - **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员 `WorldPolicy` 策略收窄、每会话 `ReferenceLedger` 约束，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。
 
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
@@ -247,10 +247,9 @@ npm run start    # 生产模式运行 server.ts
 │   ├── judge.ts               # A/B 对比评测模型与数字/证据机检打分
 │   ├── compareGuard.ts        # A/B 对比会话只读写入拦截护栏
 │   ├── concurrency.ts         # 有限并发执行辅助
-│   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、四重门禁桥接调用
+│   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁桥接调用
 │   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整
 │   ├── desktopRoutes.ts       # /api/desktops/* 设计预览、固化、归档与运行期调用路由
-│   ├── desktopThrottle.ts     # 桌面读调用的服务端频率限制（相同调用最短间隔 + 每分钟预算）
 │   ├── world/                 # World Protocol 客户端、Registry、策略收窄、Query 护栏与 GapLedger
 │   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等
 │   ├── meeting/               # 会议转写 M0 预处理、客户隔离词典、M1 抽取/归并/多视角渲染流水线
@@ -271,13 +270,15 @@ npm run start    # 生产模式运行 server.ts
 │       ├── compare/           # A/B 实验对照（ExperimentSetup / ExperimentCard / AdoptedBanner）
 │       ├── AbJudgeModal.tsx   # A/B 评测模型弹窗
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
-│       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布、专属会话与固化入口
+│       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
+│       ├── DesktopFloatingChat.tsx      # 工作桌面浮动、可收起、可拖拽移动专属会话框
 │       ├── DesktopDesignSessionView.tsx # G-UI 多轮设计会话视图与原型卡片分支交互
 │       ├── DesktopDesignSetup.tsx       # G-UI 设计会话配置区
 │       ├── DesktopDesignRoundCard.tsx   # G-UI 单轮原型与 Manifest Diff 预览卡片
 │       ├── DesktopSolidifyModal.tsx     # 确认固化与权限 Diff 审查弹窗
 │       ├── DesktopArchiveModal.tsx      # 个人历史桌面归档库（查看/捞回/删除）
 │       ├── DesktopRemoveModal.tsx       # 桌面移除二选一弹窗（归档 / 彻底删除）
+│       ├── ExecutionTraceAccordion.tsx  # 通用可折叠执行过程（普通会话轨迹与桌面构建步骤）
 │       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 10 种 Recharts 图表渲染
 │       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD 模态预览
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
@@ -337,7 +338,7 @@ npm run start    # 生产模式运行 server.ts
 ### 1. 制造工作桌面（G-UI）与安全边界
 - **[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md)**（**核心必读**）：设计原则、推荐模式（Patterns）、严禁反模式（Anti-Patterns）、设计态 vs 运行态会话对比、员工自建桌面风险控制，以及三端 Token 映射与用户态业务子集引导方案。
 - **[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md)**：制造运营工作桌面的顶层业务场景与需求规格说明书。
-- **[`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md)**：G-UI 工作桌面端到端技术设计、沙箱 SDK 协议、服务端四重门禁及 Phase 2 预留契约。
+- **[`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md)**：G-UI 工作桌面端到端技术设计、沙箱 SDK 协议、服务端三重门禁及 Phase 2 预留契约。
 
 ### 2. World Protocol 与外部系统接入（MES / QMS / ERP）
 - **[`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md)**：AgentPod 与外部世界服务之间的 MCP 规范性协议契约。

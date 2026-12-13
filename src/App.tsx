@@ -14,12 +14,9 @@ import {
   Compass,
   Gavel,
   CornerDownLeft,
-  Cpu,
-  Database,
   ExternalLink,
   FileSpreadsheet,
   FileText,
-  GitBranch,
   Globe,
   Layers,
   Lightbulb,
@@ -33,7 +30,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   Workflow,
-  Wrench,
   X,
 } from 'lucide-react';
 import {
@@ -61,11 +57,13 @@ import { UserProfileModal } from './components/UserProfileModal';
 import { DesktopWorkspace } from './components/DesktopWorkspace';
 import { DesktopArchiveModal } from './components/DesktopArchiveModal';
 import { DesktopRemoveModal } from './components/DesktopRemoveModal';
+import { ExecutionTraceAccordion } from './components/ExecutionTraceAccordion';
 import {
   getDesktopTabKey,
   type DesktopDesignConfig,
   type DesktopDesignRound,
   type DesktopDesignRoundCandidate,
+  type DesktopDesignStreamEvent,
   type DesktopSolidifyPreviousBehavior,
   type DesktopSummary,
   type DesktopTabState,
@@ -440,213 +438,21 @@ function GapChip({ message }: { message: ChatMessage }) {
 }
 
 function TraceAccordion({ message }: { message: ChatMessage }) {
-  const [open, setOpen] = useState(false);
-  const traces = message.traces || [];
-  if (traces.length === 0) return null;
-
-  const sqlCount = traces.filter((t) => t.kind === 'sql').length;
-  const searchCount = traces.filter((t) => t.kind === 'search').length;
-  const artifactCount = traces.filter((t) => t.kind === 'artifact').length;
-
   return (
-    <div className="mb-3 rounded-lg border border-slate-200 bg-slate-50/70 overflow-hidden">
-      <button
-        type="button"
-        onClick={() => setOpen((v) => !v)}
-        className="w-full flex items-center justify-between gap-3 px-3.5 py-2 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100/60 transition-colors"
-      >
-        <div className="flex items-center gap-2 min-w-0 truncate">
-          {open ? (
-            <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
-          ) : (
-            <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
-          )}
-          <span className="font-medium text-slate-800 truncate">
-            {message.isStreaming && message.liveStatus
-              ? message.liveStatus
-              : message.intent
-                ? INTENT_LABELS[message.intent]
-                : '执行轨迹'}
-          </span>
-          {message.matchedSkills && message.matchedSkills.length > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-blue-700 font-medium truncate">
-                {message.matchedSkills.join(' / ')}
-              </span>
-            </>
-          )}
-          {!message.isStreaming && message.activeModel && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono text-[11px] text-slate-600 truncate">
-                {message.activeModel}
-              </span>
-            </>
-          )}
-          {sqlCount > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums shrink-0">{sqlCount} 次 SQL</span>
-            </>
-          )}
-          {searchCount > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums shrink-0">{searchCount} 次联网</span>
-            </>
-          )}
-          {artifactCount > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums shrink-0">{artifactCount} 份产物</span>
-            </>
-          )}
-          {!message.isStreaming && message.usage && message.usage.totalTokens > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums shrink-0 text-slate-600 font-medium">
-                消耗 {message.usage.totalTokens.toLocaleString('zh-CN')} tokens
-              </span>
-            </>
-          )}
-          {message.escalated && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="text-amber-700 font-medium shrink-0">已触发熔断升级</span>
-            </>
-          )}
-        </div>
-        <span className="text-[11px] text-slate-400 shrink-0">
-          {open ? '收起过程' : '查看路由与工具'}
-        </span>
-      </button>
-
-      {open && (
-        <div className="border-t border-slate-200 bg-white px-3.5 py-2.5 space-y-2.5">
-          {message.cognitiveSummary && (
-            <div className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 pb-2 border-b border-slate-100">
-              <Brain className="w-3.5 h-3.5 text-teal-600 shrink-0" strokeWidth={1.5} />
-              <span>
-                认知上下文：灵魂宪章 ~{message.cognitiveSummary.soulTokensEst} tok · 长期记忆{' '}
-                {message.cognitiveSummary.memoryCount} 条 ({message.cognitiveSummary.memoryTokensEst}{' '}
-                tok) · 品味契约 {message.cognitiveSummary.tasteRulesCount} 条
-              </span>
-            </div>
-          )}
-          {traces.map((t) => {
-            const metaParts = [
-              t.tokens !== undefined && t.tokens > 0
-                ? `消耗 ${t.tokens.toLocaleString('zh-CN')} tokens`
-                : null,
-              t.rowCount !== undefined ? `${t.rowCount} 行` : null,
-              t.durationMs !== undefined ? `${t.durationMs}ms` : null,
-            ].filter(Boolean);
-
-            return (
-              <div key={t.id} className="text-xs space-y-1">
-                <div className="flex items-center justify-between gap-2 text-slate-700">
-                  <div className="flex items-center gap-2 min-w-0">
-                    {t.status === 'running' ? (
-                      <Loader2
-                        className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0"
-                        strokeWidth={1.5}
-                      />
-                    ) : t.kind === 'escalation' ? (
-                      <ShieldAlert
-                        className="w-3.5 h-3.5 text-amber-600 shrink-0"
-                        strokeWidth={1.5}
-                      />
-                    ) : t.kind === 'model' ? (
-                      <Cpu className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
-                    ) : t.kind === 'sql' ? (
-                      <Database
-                        className={`w-3.5 h-3.5 shrink-0 ${
-                          t.ok === false ? 'text-red-600' : 'text-blue-600'
-                        }`}
-                        strokeWidth={1.5}
-                      />
-                    ) : t.kind === 'search' || t.kind === 'world' ? (
-                      <Globe className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
-                    ) : t.kind === 'gap' ? (
-                      <AlertCircle className="w-3.5 h-3.5 text-amber-600 shrink-0" strokeWidth={1.5} />
-                    ) : t.kind === 'skill' ? (
-                      <Blocks
-                        className="w-3.5 h-3.5 text-emerald-600 shrink-0"
-                        strokeWidth={1.5}
-                      />
-                    ) : t.kind === 'dag' ? (
-                      <Workflow
-                        className="w-3.5 h-3.5 text-indigo-600 shrink-0"
-                        strokeWidth={1.5}
-                      />
-                    ) : t.kind === 'memory' ? (
-                      <Brain className="w-3.5 h-3.5 text-teal-600 shrink-0" strokeWidth={1.5} />
-                    ) : t.kind === 'soul' ? (
-                      <ShieldCheck
-                        className="w-3.5 h-3.5 text-amber-600 shrink-0"
-                        strokeWidth={1.5}
-                      />
-                    ) : t.kind === 'artifact' ? (
-                      <Wrench className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
-                    ) : (
-                      <GitBranch
-                        className="w-3.5 h-3.5 text-slate-500 shrink-0"
-                        strokeWidth={1.5}
-                      />
-                    )}
-                    <span className="font-medium truncate">{t.label}</span>
-                  </div>
-                  {t.status === 'running' ? (
-                    <span className="font-mono text-[11px] text-blue-600 tabular-nums shrink-0">
-                      进行中 · <ElapsedTime startedAt={t.startedAt} />
-                    </span>
-                  ) : (
-                    metaParts.length > 0 && (
-                      <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
-                        {metaParts.join(' · ')}
-                      </span>
-                    )
-                  )}
-                </div>
-                {t.detail && <p className="text-[11px] text-slate-500 pl-5">{t.detail}</p>}
-                {t.sql && (
-                  <pre className="ml-5 p-2 rounded border border-slate-200 bg-slate-50 font-mono text-[11px] text-slate-800 overflow-x-auto">
-                    {t.sql}
-                  </pre>
-                )}
-              </div>
-            );
-          })}
-
-          {!message.isStreaming && message.usage && message.usage.totalTokens > 0 && (
-            <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500 tabular-nums">
-              <span>本轮模型消耗统计</span>
-              <span>
-                总计{' '}
-                <strong className="font-mono font-semibold text-slate-800">
-                  {message.usage.totalTokens.toLocaleString('zh-CN')}
-                </strong>{' '}
-                tokens（输入 {message.usage.promptTokens.toLocaleString('zh-CN')} · 输出{' '}
-                {message.usage.completionTokens.toLocaleString('zh-CN')}）
-              </span>
-            </div>
-          )}
-        </div>
-      )}
-    </div>
+    <ExecutionTraceAccordion
+      traces={message.traces || []}
+      isStreaming={message.isStreaming}
+      liveStatus={message.liveStatus}
+      title={message.intent ? INTENT_LABELS[message.intent] : '执行轨迹'}
+      activeModel={message.activeModel}
+      matchedSkills={message.matchedSkills}
+      usage={message.usage}
+      escalated={message.escalated}
+      cognitiveSummary={message.cognitiveSummary}
+      collapsedLabel="查看路由与工具"
+      expandedLabel="收起过程"
+    />
   );
-}
-
-/** 动态耗时：每 200ms 刷新一次，只重渲染这个小组件 */
-function ElapsedTime({ startedAt }: { startedAt?: number }) {
-  const [now, setNow] = useState(() => Date.now());
-  useEffect(() => {
-    const timer = setInterval(() => setNow(Date.now()), 200);
-    return () => clearInterval(timer);
-  }, []);
-  const sec = Math.max(0, now - (startedAt ?? now)) / 1000;
-  return <>{sec < 60 ? `${sec.toFixed(1)}s` : `${Math.floor(sec / 60)}m ${String(Math.floor(sec % 60)).padStart(2, '0')}s`}</>;
 }
 
 function getBaseMarkdownComponents(fontSize: ChatFontSize) {
@@ -2130,6 +1936,7 @@ export default function App() {
   // 制造运营工作桌面状态
   const [sidebarMode, setSidebarMode] = useState<'sessions' | 'desktop'>('sessions');
   const [desktops, setDesktops] = useState<DesktopSummary[]>([]);
+  const [desktopsLoaded, setDesktopsLoaded] = useState(false);
   const [archivedDesktopCount, setArchivedDesktopCount] = useState(0);
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const [removeTargetDesktop, setRemoveTargetDesktop] = useState<DesktopSummary | null>(null);
@@ -2138,6 +1945,7 @@ export default function App() {
   const [openDesktopTabs, setOpenDesktopTabs] = useState<DesktopTabState[]>([]);
   const [activeDesktopTabId, setActiveDesktopTabId] = useState<string | null>(null);
   const [activeDesktopSessionMap, setActiveDesktopSessionMap] = useState<Record<string, string>>({});
+  const pendingDesktopEntryRef = useRef(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -2332,6 +2140,8 @@ export default function App() {
       }
     } catch {
       // Ignore
+    } finally {
+      setDesktopsLoaded(true);
     }
   }, []);
 
@@ -4066,6 +3876,8 @@ export default function App() {
         thinking: endpoint.thinking,
       },
       status: 'streaming',
+      liveStatus: '正在准备读取外部世界与设计上下文…',
+      traces: [],
     };
 
     const isDefaultTitle =
@@ -4087,9 +3899,13 @@ export default function App() {
     try {
       const res = await fetch('/api/desktops/design-preview', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'text/event-stream, application/json',
+        },
         signal: ac.signal,
         body: JSON.stringify({
+          stream: true,
           prompt,
           name: config.name,
           category: config.category,
@@ -4100,13 +3916,100 @@ export default function App() {
           baseVersion,
         }),
       });
-      const data = await res.json().catch(() => ({}));
-      if (!res.ok || !data.candidate) {
+
+      const contentType = res.headers.get('content-type') || '';
+      if (!res.ok) {
+        const data = await res.json().catch(() => ({}));
         throw new Error(data.error || `G-UI 生成失败 (${res.status})`);
       }
-      const candidate = data.candidate as DesktopDesignRoundCandidate;
-      const usage = data.usage as TokenUsage | undefined;
-      const durationMs = typeof data.durationMs === 'number' ? data.durationMs : Date.now() - t0;
+
+      let candidate: DesktopDesignRoundCandidate | undefined;
+      let usage: TokenUsage | undefined;
+      let durationMs = Date.now() - t0;
+
+      if (contentType.includes('text/event-stream') && res.body) {
+        const reader = res.body.getReader();
+        const decoder = new TextDecoder('utf-8');
+        let buffer = '';
+
+        const handleSsePayload = (ev: DesktopDesignStreamEvent) => {
+          if (ev.type === 'trace') {
+            updateSession(
+              sessionId,
+              (s) => ({
+                ...s,
+                desktopDesignRounds: (s.desktopDesignRounds ?? []).map((r) => {
+                  if (r.id !== roundId) return r;
+                  const existingTraces = r.traces ?? [];
+                  const idx = existingTraces.findIndex((t) => t.id === ev.item.id);
+                  const mergedItem: ChatTraceItem =
+                    idx >= 0
+                      ? {
+                          ...existingTraces[idx],
+                          ...ev.item,
+                          startedAt: ev.item.startedAt ?? existingTraces[idx].startedAt,
+                        }
+                      : ev.item;
+                  const nextTraces =
+                    idx >= 0
+                      ? existingTraces.map((t, i) => (i === idx ? mergedItem : t))
+                      : [...existingTraces, mergedItem];
+                  return {
+                    ...r,
+                    liveStatus:
+                      mergedItem.status === 'running' ? mergedItem.label : r.liveStatus,
+                    traces: nextTraces,
+                  };
+                }),
+              }),
+              false
+            );
+          } else if (ev.type === 'done') {
+            candidate = ev.candidate;
+            usage = ev.usage;
+            if (typeof ev.durationMs === 'number') durationMs = ev.durationMs;
+          } else if (ev.type === 'error') {
+            throw new Error(ev.error || '生成工作桌面原型失败');
+          }
+        };
+
+        while (true) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const frames = buffer.split(/\r?\n\r?\n/);
+          buffer = frames.pop() ?? '';
+          for (const frame of frames) {
+            for (const line of frame.split(/\r?\n/)) {
+              if (!line.startsWith('data:')) continue;
+              const raw = line.slice(5).trim();
+              if (!raw) continue;
+              handleSsePayload(JSON.parse(raw) as DesktopDesignStreamEvent);
+            }
+          }
+        }
+        if (buffer.trim()) {
+          for (const line of buffer.split(/\r?\n/)) {
+            if (!line.startsWith('data:')) continue;
+            const raw = line.slice(5).trim();
+            if (!raw) continue;
+            handleSsePayload(JSON.parse(raw) as DesktopDesignStreamEvent);
+          }
+        }
+      } else {
+        const data = await res.json().catch(() => ({}));
+        if (!data.candidate) {
+          throw new Error(data.error || '未返回有效桌面原型');
+        }
+        candidate = data.candidate as DesktopDesignRoundCandidate;
+        usage = data.usage as TokenUsage | undefined;
+        if (typeof data.durationMs === 'number') durationMs = data.durationMs;
+      }
+
+      if (!candidate) {
+        throw new Error('未获得有效桌面原型结果');
+      }
+      const finalCandidate = candidate;
 
       updateSession(sessionId, (s) => {
         const shouldAutoRename =
@@ -4115,7 +4018,7 @@ export default function App() {
           !s.desktopDesignConfig?.targetDesktopId;
         return {
           ...s,
-          title: shouldAutoRename ? candidate.name || s.title : s.title,
+          title: shouldAutoRename ? finalCandidate.name || s.title : s.title,
           desktopDesignConfig: {
             ...(s.desktopDesignConfig ?? config),
             baseRoundId: roundId,
@@ -4125,9 +4028,20 @@ export default function App() {
               ? {
                   ...r,
                   status: 'done',
-                  candidate,
+                  liveStatus: undefined,
+                  candidate: finalCandidate,
                   usage,
                   durationMs,
+                  traces: (r.traces ?? []).map((t) =>
+                    t.status === 'running'
+                      ? {
+                          ...t,
+                          status: 'done' as const,
+                          ok: true,
+                          durationMs: t.startedAt ? Date.now() - t.startedAt : t.durationMs,
+                        }
+                      : t
+                  ),
                 }
               : r
           ),
@@ -4153,7 +4067,25 @@ export default function App() {
       updateSession(sessionId, (s) => ({
         ...s,
         desktopDesignRounds: (s.desktopDesignRounds ?? []).map((r) =>
-          r.id === roundId ? { ...r, status: 'error', error: errMsg } : r
+          r.id === roundId
+            ? {
+                ...r,
+                status: 'error',
+                liveStatus: undefined,
+                error: errMsg,
+                traces: (r.traces ?? []).map((t) =>
+                  t.status === 'running'
+                    ? {
+                        ...t,
+                        status: 'error' as const,
+                        ok: false,
+                        detail: errMsg,
+                        durationMs: t.startedAt ? Date.now() - t.startedAt : t.durationMs,
+                      }
+                    : t
+                ),
+              }
+            : r
         ),
       }));
     } finally {
@@ -4254,6 +4186,55 @@ export default function App() {
     await sendMessageToSession(enriched, prompt);
   };
 
+  const handleStopDesktopChat = (session: ChatSession) => {
+    for (const c of abortControllersRef.current.get(session.id) ?? []) c.abort();
+    for (const m of session.messages) {
+      if (isTaskPending(m) && m.taskId) {
+        void fetch(`/api/tasks/${m.taskId}/cancel`, { method: 'POST' }).catch(() => undefined);
+      }
+    }
+  };
+
+  const enterDefaultDesktopOrCreate = useCallback(() => {
+    if (activeDesktopTabId) return;
+    if (openDesktopTabs.length > 0) {
+      handleSelectWorkspaceTab(getDesktopTabKey(openDesktopTabs[0]));
+      return;
+    }
+    const defaultDesktop = desktops.find((d) => d.pinned) ?? desktops[0] ?? null;
+    if (defaultDesktop) {
+      handleOpenDesktopTab(defaultDesktop.id);
+      return;
+    }
+    const emptyDesign = sessions.find(
+      (s) =>
+        s.mode === 'desktop_design' &&
+        !s.archived &&
+        !s.desktopDesignConfig?.targetDesktopId &&
+        (s.desktopDesignRounds?.length ?? 0) === 0,
+    );
+    if (emptyDesign) {
+      handleOpenDesignSessionTab(emptyDesign.id);
+    } else {
+      handleStartDesignSession();
+    }
+  }, [
+    activeDesktopTabId,
+    openDesktopTabs,
+    desktops,
+    sessions,
+    handleSelectWorkspaceTab,
+    handleOpenDesktopTab,
+    handleOpenDesignSessionTab,
+  ]);
+
+  useEffect(() => {
+    if (pendingDesktopEntryRef.current && desktopsLoaded && sidebarMode === 'desktop') {
+      pendingDesktopEntryRef.current = false;
+      enterDefaultDesktopOrCreate();
+    }
+  }, [desktopsLoaded, sidebarMode, enterDefaultDesktopOrCreate]);
+
   // 真实侧栏与“折叠后悬浮预览”共用同一组属性，避免两处重复
   const sidebarProps = {
     sessions,
@@ -4263,8 +4244,12 @@ export default function App() {
     sidebarMode,
     onChangeSidebarMode: (nextMode: 'sessions' | 'desktop') => {
       setSidebarMode(nextMode);
-      if (nextMode === 'desktop' && !activeDesktopTabId && desktops.length > 0) {
-        handleOpenDesktopTab(desktops[0].id);
+      if (nextMode === 'desktop') {
+        if (desktopsLoaded) {
+          enterDefaultDesktopOrCreate();
+        } else {
+          pendingDesktopEntryRef.current = true;
+        }
       }
     },
     desktops,
@@ -4411,6 +4396,14 @@ export default function App() {
           }}
           onCreateDesktopSession={(desk) => createDesktopSessionFor(desk)}
           onSendDesktopChat={handleSendDesktopChat}
+          onStopDesktopChat={handleStopDesktopChat}
+          onUploadDesktopDocuments={(sid, files) => handleUploadFiles(files, sid)}
+          onRemoveDesktopDocument={(sid, docId) =>
+            updateSession(sid, (s) => ({
+              ...s,
+              documents: s.documents.filter((d) => d.docId !== docId),
+            }))
+          }
         />
       ) : (
       <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">

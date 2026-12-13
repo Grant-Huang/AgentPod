@@ -14,12 +14,14 @@ import {
   wrapDesktopHtmlWithBridge,
   DESKTOP_IFRAME_CSP,
   DESKTOP_HOST_FRAME_SRC_POLICY,
+  type DesktopDesignStreamEvent,
   type DesktopManifest,
   type DesktopSummary,
 } from '../src/shared/desktopTypes.ts';
+import type { ChatTraceItem } from '../src/shared/types.ts';
 import { resetDesktopThrottleForTests } from '../server/desktopThrottle.ts';
 import { DesktopStore, invokeDesktopOperation, invokeManifestOperation } from '../server/desktops.ts';
-import { verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
+import { designDesktopWithLLM, verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import type { WorldBackend } from '../server/world/backend.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
@@ -748,6 +750,89 @@ describe('/api/desktops/preview-invoke 写操作篡改防护集成测试', () =>
       assert.deepEqual(body.payloadPreview?.arguments, { order_no: 'WO-42', qty: 8 });
       assert.equal(writeExecuted, false);
     } finally {
+      if (srv) await new Promise((r) => srv!.close(r));
+      fs.rmSync(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  it('designDesktopWithLLM 与 POST /api/desktops/design-preview (stream: true) 实时推送主要构建步骤', async () => {
+    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskstream-'));
+    const prevKeyFile = process.env.AGENTPOD_RUNTIME_KEYS_FILE;
+    const prevDeepseek = process.env.DEEPSEEK_API_KEY;
+    let srv: import('node:http').Server | undefined;
+    try {
+      const reg = new WorldRegistry();
+      const traces: ChatTraceItem[] = [];
+      const designed = await designDesktopWithLLM({
+        prompt: '构建一个 OEE 监控看板',
+        endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+        reg,
+        onProgress: (item) => traces.push(item),
+        invokeModel: async () => ({
+          text: JSON.stringify({
+            name: 'OEE 测试看板',
+            description: '测试描述',
+            category: 'oee',
+            summary: '初版',
+            manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+            html: '<!DOCTYPE html><html><body><div>OEE</div></body></html>',
+          }),
+          toolCalls: [],
+          usage: { promptTokens: 100, completionTokens: 200, totalTokens: 300 },
+        }),
+      });
+      assert.equal(designed.name, 'OEE 测试看板');
+      const stepIds = ['desktop_step_worlds', 'desktop_step_context', 'desktop_step_model', 'desktop_step_manifest'];
+      for (const id of stepIds) {
+        assert.ok(traces.some((t) => t.id === id && t.status === 'running'), `缺少 ${id} running 事件`);
+        assert.ok(traces.some((t) => t.id === id && t.status === 'done'), `缺少 ${id} done 事件`);
+      }
+      const modelDone = traces.find((t) => t.id === 'desktop_step_model' && t.status === 'done');
+      assert.equal(modelDone?.tokens, 300);
+
+      // SSE 路由端：无密钥快速失败时仍按 SSE 格式推送前置步骤与模型失败状态
+      const emptyKeyFile = path.join(tmpDir, 'keys.json');
+      fs.writeFileSync(emptyKeyFile, '{}', 'utf8');
+      process.env.AGENTPOD_RUNTIME_KEYS_FILE = emptyKeyFile;
+      delete process.env.DEEPSEEK_API_KEY;
+
+      const store = new DesktopStore(path.join(tmpDir, '.agentpod_desktops.json'));
+      const app = express();
+      app.use('/api/desktops', desktopRouter({ store, registry: reg }));
+      const startedSrv = await new Promise<import('node:http').Server>((resolve) => {
+        const s = app.listen(0, '127.0.0.1', () => resolve(s));
+      });
+      srv = startedSrv;
+      const url = `http://127.0.0.1:${(startedSrv.address() as AddressInfo).port}/api/desktops/design-preview`;
+
+      const resp = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+        body: JSON.stringify({
+          stream: true,
+          prompt: '生成测试桌面',
+          endpoint: { provider: 'deepseek', modelId: 'deepseek-chat' },
+        }),
+      });
+      assert.equal(resp.status, 200);
+      assert.ok((resp.headers.get('content-type') || '').includes('text/event-stream'));
+
+      const rawSse = await resp.text();
+      const events: DesktopDesignStreamEvent[] = rawSse
+        .split(/\r?\n\r?\n/)
+        .flatMap((frame) => frame.split(/\r?\n/))
+        .filter((line) => line.startsWith('data:'))
+        .map((line) => JSON.parse(line.slice(5).trim()) as DesktopDesignStreamEvent);
+
+      assert.ok(events.some((e) => e.type === 'trace' && e.item.id === 'desktop_step_worlds' && e.item.status === 'done'));
+      assert.ok(events.some((e) => e.type === 'trace' && e.item.id === 'desktop_step_context' && e.item.status === 'done'));
+      assert.ok(events.some((e) => e.type === 'trace' && e.item.id === 'desktop_step_model' && e.item.status === 'error'));
+      assert.ok(events.some((e) => e.type === 'error'));
+    } finally {
+      if (prevKeyFile === undefined) delete process.env.AGENTPOD_RUNTIME_KEYS_FILE;
+      else process.env.AGENTPOD_RUNTIME_KEYS_FILE = prevKeyFile;
+      if (prevDeepseek === undefined) delete process.env.DEEPSEEK_API_KEY;
+      else process.env.DEEPSEEK_API_KEY = prevDeepseek;
       if (srv) await new Promise((r) => srv!.close(r));
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
