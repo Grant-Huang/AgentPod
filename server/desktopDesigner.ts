@@ -36,10 +36,11 @@ import type { WorldRegistry } from './world/registry.ts';
 export async function listDesktopWorldOptions(reg: WorldRegistry): Promise<DesktopWorldOption[]> {
   const overviews = await reg.overview();
   return overviews.map((w) => {
+    const label = w.comparisonOf ? `${w.label}（桌面只读对照，权威来源 ${w.comparisonOf}）` : w.label;
     if (w.status !== 'ok' || !w.caps) {
       return {
         worldId: w.worldId,
-        label: w.label,
+        label,
         unavailable: true,
         reason: w.reason || (w.status === 'unavailable' ? '世界服务当前不可用' : '业务域冲突'),
         operations: [],
@@ -49,8 +50,8 @@ export async function listDesktopWorldOptions(reg: WorldRegistry): Promise<Deskt
     const sourceText = src ? (src.instance ? `${src.label}（${src.instance}）` : src.label) : undefined;
     return {
       worldId: w.worldId,
-      label: w.label,
-      accessMode: w.caps.accessMode,
+      label,
+      accessMode: w.comparisonOf ? 'read_only' : w.caps.accessMode,
       domain: w.caps.card?.domain.label,
       source: sourceText,
       operations: w.operations.map((o) => ({
@@ -106,6 +107,7 @@ export async function verifyAndNormalizeManifest(
   const rawWorlds = Array.isArray(obj.worldIds) ? obj.worldIds : [];
 
   const ops: DesktopOperationBinding[] = [];
+  const bindingIds = new Set<string>();
   const cardParameters = new Set<string>();
   let allBindingsVerified = true;
   const worldIdSet = new Set<string>(rawWorlds.filter((x): x is string => typeof x === 'string' && x.length > 0));
@@ -120,7 +122,7 @@ export async function verifyAndNormalizeManifest(
 
     let cardOp: Awaited<ReturnType<WorldRegistry['visibleOperations']>>['operations'][number] | undefined;
     try {
-      const { operations } = await reg.visibleOperations(worldId);
+      const { operations } = await reg.visibleOperations(worldId, 'desktop');
       const found = operations.find(
         (o) =>
           o.id === operationId ||
@@ -145,8 +147,11 @@ export async function verifyAndNormalizeManifest(
     }
     if (cardOp && (mode === 'observe_get' || mode === 'observe_list')) cardParameters.add('limit');
     const access: 'read' | 'write' = mode === 'write' ? 'write' : 'read';
+    const bindingId = typeof item.id === 'string' && item.id.trim() ? item.id.trim() : operationId;
+    if (bindingIds.has(bindingId)) warnings.push(`绑定 ID「${bindingId}」重复。请为不同来源使用唯一 ID 并更新页面调用。`);
+    bindingIds.add(bindingId);
     ops.push({
-      id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : operationId,
+      id: bindingId,
       worldId,
       operationId,
       label: cardOp?.label || (typeof item.label === 'string' && item.label.trim() ? item.label.trim() : operationId),
@@ -742,6 +747,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 ## 宿主机受控桥接 SDK（运行在 sandbox="allow-scripts" iframe 中，已自动注入 window.AgentPodDesktop）
 1. \`await window.AgentPodDesktop.invoke(bindingId, params)\`：
    - 直接调用下方真实 World 卡片里声明的操作（不经过 LLM），返回 \`{ ok, dryRun, payloadPreview, as_of, source, maturity, data, objects, events, error }\`。
+   - 每项 Manifest 绑定使用整个桌面内唯一的 ID。不同世界即使有同名操作也分别绑定。标为「桌面只读对照」的来源只用于明确的比较，不补替权威来源缺失的数据。
    - 若 \`res.as_of\` 存在，务必在页面显眼位置展示“数据观测时间 (as_of)”和“数据来源 (source)”；若 \`res.maturity !== 'verified'\` 标注未验证提示。
    - 若提交写操作处于开发态预览（\`res.dryRun === true\`），在界面内清晰展示 \`res.payloadPreview\` 供人工核对字段映射。
    - 宿主对读调用有服务端频率限制：相同调用（同一操作、同一参数）至少间隔 5 秒，且每个操作每分钟总调用数有上限。**不要写小于 5 秒的定时轮询**；需要自动刷新时用 \`setInterval\` 不小于 30 秒，或监听 \`onEvent\` 的 \`refresh\` 事件。若返回 \`code === 'RATE_LIMITED'\`，按 \`res.retry_after_sec\` 秒后再试，不要立刻重试。

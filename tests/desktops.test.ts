@@ -50,6 +50,20 @@ const readySpec = {
   assumptions: [],
 };
 
+it('桌面操作别名匹配多个世界时拒绝，不静默选择第一个绑定', async () => {
+  const reg = new WorldRegistry();
+  const operationId = 'mes.work_order.find';
+  const manifest: DesktopManifest = {
+    worldIds: ['a', 'b'], intents: [], acceptsParams: [],
+    operations: ['a', 'b'].map((worldId) => ({
+      id: worldId, worldId, operationId, label: worldId, mode: 'query', access: 'read',
+    })),
+  };
+  const result = await invokeManifestOperation(manifest, reg, { bindingId: operationId, params: {}, mode: 'preview' });
+  assert.equal(result.status, 403);
+  assert.match(result.body.error ?? '', /匹配多个绑定/);
+});
+
 describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
   it('computeManifestDiff：写操作或新增操作时触发固化审查', () => {
     const base: DesktopManifest = {

@@ -210,17 +210,54 @@ describe('Registry.query：操作与世界的拦截', () => {
     assert.equal((await reg.query('w', { operation: FIND, arguments: { order_number: 'WO-1' } }, { refs })).data.reference, 'ref-WO-1');
   });
 
-  it('业务域冲突：两个世界声明同一个域，query 也被全部拒绝（与 observe 同一语义：两边的能力都被取过之后）', async () => {
+  it('两个权威世界声明同一个域，query 在首次业务读取前拒绝两边', async () => {
     const a = await world();
     const b = await world();
     const reg = track(new WorldRegistry());
     reg.register({ worldId: 'a', label: 'A', backend: a.backend });
     reg.register({ worldId: 'b', label: 'B', backend: b.backend });
-    await reg.list(); // 真实流程里模型总是先 world_list：它会把所有世界的声明都登记上
     const refs = new ReferenceLedger();
     await assert.rejects(reg.query('a', { operation: SUMMARY, arguments: {} }, { refs }), code('ACCESS_DENIED'));
     await assert.rejects(reg.query('b', { operation: SUMMARY, arguments: {} }, { refs }), code('ACCESS_DENIED'));
     assert.equal(a.calls.query + b.calls.query, 0);
+  });
+
+  it('显式桌面对照与权威源各自读回，引用隔离，额外的权威冲突拦截对照源', async () => {
+    const authority = await world({ INSTANCE: 'snapshot' });
+    const comparison = await world({ INSTANCE: 'sim' });
+    const reg = track(new WorldRegistry());
+    reg.register({ worldId: 'a', label: '快照', backend: authority.backend });
+    reg.register({ worldId: 'b', label: '仿真', backend: comparison.backend, comparisonOf: 'a' });
+    const refs = new ReferenceLedger();
+    assert.deepEqual((await reg.list()).map((w) => w.worldId), ['a']);
+    await assert.rejects(reg.query('b', { operation: FIND, arguments: { order_number: 'WO-1' } }, { refs }), code('ACCESS_DENIED'));
+    assert.equal(comparison.calls.query, 0);
+    assert.ok((await reg.overview()).every((w) => w.status === 'ok'));
+    const a = await reg.query('a', { operation: FIND, arguments: { order_number: 'WO-1' } }, { refs, scope: 'desktop' });
+    const reference = a.data.reference;
+    assert.ok(typeof reference === 'string');
+    await assert.rejects(reg.query('b', { operation: DELAY, arguments: { reference } }, { refs, scope: 'desktop' }), code('INVALID_ARGUMENT'));
+    assert.equal(comparison.calls.query, 0);
+    const b = await reg.query('b', { operation: FIND, arguments: { order_number: 'WO-1' } }, { refs, scope: 'desktop' });
+    assert.equal(b.data.reference, 'ref-WO-1');
+    assert.equal(authority.calls.query, 1);
+    assert.equal(comparison.calls.query, 1);
+    await assert.rejects(reg.subscribe('b', { cursor: Buffer.from(JSON.stringify({ w: 'b', c: '1' })).toString('base64url') }), code('ACCESS_DENIED'));
+    const secondAuthority = await world();
+    reg.register({ worldId: 'c', label: '另一权威源', backend: secondAuthority.backend });
+    for (const id of ['a', 'b', 'c']) {
+      await assert.rejects(reg.query(id, { operation: SUMMARY, arguments: {} }, { refs, scope: 'desktop' }), code('ACCESS_DENIED'));
+    }
+    assert.deepEqual([authority.calls.query, comparison.calls.query, secondAuthority.calls.query], [1, 1, 0]);
+  });
+
+  it('对照源卡片与指定权威源的域不匹配时拒绝桌面读取', async () => {
+    const authority = await world({ DOMAIN: 'erp' });
+    const comparison = await world({ DOMAIN: 'mes' });
+    const reg = registry(authority.backend, undefined, 'a');
+    reg.register({ worldId: 'b', label: '异域', backend: comparison.backend, comparisonOf: 'a' });
+    await assert.rejects(reg.query('b', { operation: SUMMARY, arguments: {} }, { refs: new ReferenceLedger(), scope: 'desktop' }), code('ACCESS_DENIED'));
+    assert.equal(comparison.calls.query, 0);
   });
 });
 

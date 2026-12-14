@@ -65,7 +65,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 | T-UI-04 | P2 |  |  |
 | T-UI-05 | P1 |  |  |
 | T-UI-06 | P2 |  |  |
-| T-UI-07 | P1 | 未测 | [#99](https://github.com/Grant-Huang/AgentPod/issues/99) 已在本地用真实 MOM-MCP 复现同域冲突，生产部署与真实模型生成页面待验 |
+| T-UI-07 | P1 | 未测 | [#99](https://github.com/Grant-Huang/AgentPod/issues/99) 显式配置桌面只读对照源后本地双世界读回通过，目标部署与真实模型生成页面待验 |
 | T-SEC-01 | P0 |  |  |
 | T-DEP-01 | P2 |  |  |
 | T-DATA-01 | P2 |  |  |
@@ -314,10 +314,10 @@ AGENTPOD_HOST=0.0.0.0 node server.ts
 ### T-UI-07　双世界桌面：页面实际发参与读回　P1
 
 - **前置** 在获授权的验收环境准备 MOM 工单快照和站点绑定的仿真，各提供一张可读工单，仿真工单应在快照中不可见。先按 T-MOM-01 验证每个连接。远程连接在 `.agentpod_worlds.json` 配置各自的 HTTPS `/mcp` 地址，以 `tokenEnv` 引用只读凭据。用实际配置的两档模型生成页面。
-- **发现检查** 先查两张 World Card 和 `GET /api/desktops/worlds`。如果两个世界因同为 `mes` 被标为不可用，记录两张卡的 `domain.id` 与拒绝原因，并按 [#99](https://github.com/Grant-Huang/AgentPod/issues/99) 报告。此时双世界运行态无法执行，可以用单世界对照确认各自连通性。
+- **发现检查** 保留快照为权威世界 `mom`，在仿真连接配置 `"comparisonOf": "mom"`。检查两张 World Card 的 `domain.id` 和 `GET /api/desktops/worlds`，预期两边在桌面均可用，普通会话只发现权威世界。在隔离环境省略 `comparisonOf` 做负向对照，确认两个同域权威连接都被拒绝。 [配置说明](WORLD_ADAPTER.md)
 - **步骤** 两个来源均可用时，用真实模型完成设计对话、生成预览、固化和运行态。预览与固化后各输入两张测试工单并点击查询，在浏览器网络面板检查 `preview-invoke` 和 `/:id/invoke` 实际发出的绑定 ID、参数及脱敏回包。与事先用卡片直接读出的结果比对。
 - **通过标准** 页面请求按卡片声明用正确参数和世界。快照查找应发送 `order_number`；若仿真使用工单计划查询，按其卡片发送 `work_order`。两个阶段都应读回正确来源的数据。用未声明的参数做负向对照应收到 `INVALID_ARGUMENT`；去快照查仿真专属工单应收到 `NOT_VISIBLE`，页面如实展示不能读取的状态。核对实际请求，Manifest 归一后的字段仅作为其中一项证据。
-- **本地对照** 在 AgentPod `baddb3a` 与 MOM-MCP `4fca820` 上，两世界同时连接因同域被拦。分别连接时，Chromium 用脚本化页面在预览和运行态都读回工单。快照用 `order_number` 查到 `WO-123`，站点仿真用 `work_order` 查到 `WO-1`，计划数量 10。真实模型生成页面仍待复测。部署回填时记录版本、来源、操作、请求字段、HTTP 状态及页面反馈。 [MOM-MCP D9.4](https://github.com/Grant-Huang/MOM-MCP/blob/master/docs/acceptance/DEPLOYMENT_TEST_CHECKLIST.md#agentpod-会议纪要模型与桌面的补充验收)
+- **本地对照** 用 MOM-MCP `4fca820`、合成数据和受控页面在 Chromium 实测。两世界同时接入时，预览和运行态都查到快照 `WO-123` 的迟交证据 1800 秒和仿真 `WO-1` 的计划数量 10。错域工单返回 `NOT_VISIBLE`，未声明参数返回 `INVALID_ARGUMENT`。真实模型生成页面仍待复测。部署回填时记录版本、来源、操作、请求字段、HTTP 状态及页面反馈。 [MOM-MCP D9.4](https://github.com/Grant-Huang/MOM-MCP/blob/master/docs/acceptance/DEPLOYMENT_TEST_CHECKLIST.md#agentpod-会议纪要模型与桌面的补充验收)
 - **要记录**：浏览器与版本，以及与 Chromium 不同的任何表现。
 
 ---

@@ -358,12 +358,12 @@ describe('Registry：每个业务域只有一个世界', () => {
     }
   });
 
-  it('冲突在 list 之前就被另一个世界稍后暴露：先被用过的那个，下一次调用也被拒', async () => {
+  it('即使没有先列出世界，首次并发读也会在探测到权威冲突后全部拒绝', async () => {
     const reg = await two({ DOMAIN: 'mes' }, { DOMAIN: 'mes' });
     try {
-      assert.equal((await reg.observe('a', { selection: { type: 'work_order' } })).objects.length, 3); // b 还没被看到，a 暂时没冲突
-      await reg.capabilities('b').catch(() => {}); // b 的域被登记 → 冲突成立
-      await assert.rejects(reg.observe('a', { selection: { type: 'work_order' } }), (e: unknown) => e instanceof WorldError && e.code === 'ACCESS_DENIED');
+      await Promise.all(['a', 'b'].map((id) =>
+        assert.rejects(reg.observe(id, { selection: { type: 'work_order' } }), (e: unknown) => e instanceof WorldError && e.code === 'ACCESS_DENIED'),
+      ));
     } finally {
       await reg.close();
     }

@@ -55,6 +55,7 @@ interface WorldOverview {
   worldId: string;
   label: string;
   status: 'ok' | 'unavailable' | 'conflict';
+  comparisonOf?: string;
   reason?: string;
   caps?: {
     accessMode: 'read_only' | 'evented' | 'writable';
@@ -269,7 +270,9 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                         <Badge tone={w.status === 'ok' ? 'bg-emerald-50 text-emerald-700 border-emerald-200' : w.status === 'conflict' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-red-50 text-red-700 border-red-200'}>
                           {w.status === 'ok' ? '已连接' : w.status === 'conflict' ? '业务域冲突' : '不可用'}
                         </Badge>
-                        {w.caps && <Badge tone="bg-slate-50 text-slate-600 border-slate-200">{ACCESS_LABEL[w.caps.accessMode]}</Badge>}
+                        {w.comparisonOf
+                          ? <Badge tone="bg-slate-50 text-slate-600 border-slate-200">桌面只读对照 · {w.comparisonOf}</Badge>
+                          : w.caps && <Badge tone="bg-slate-50 text-slate-600 border-slate-200">{ACCESS_LABEL[w.caps.accessMode]}</Badge>}
                       </div>
                       <button
                         type="button"
