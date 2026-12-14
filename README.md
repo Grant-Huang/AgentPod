@@ -339,6 +339,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 ## 核心 API 速览
 
 - **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
+  - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
 - **制造工作桌面（G-UI）**：规格对话先用轻量档，空规格时用配置的不同升级档重试一次。页面走升级档，截断时同档重试，Manifest 由 World Card 核对参数。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。

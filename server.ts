@@ -6,6 +6,7 @@ import { fileURLToPath } from 'url';
 import type { ViteDevServer } from 'vite';
 import { createAuth, loadSessionSecret, resolveAuthMode } from './server/auth.ts';
 import { DESKTOP_HOST_FRAME_SRC_POLICY } from './src/shared/desktopTypes.ts';
+import { DEFAULT_GATEWAY_SETTINGS } from './src/shared/types.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -63,7 +64,19 @@ async function startServer() {
 
   app.use(express.json({ limit: '4mb' }));
 
-  app.get('/api/health', (_req, res) => {
+  app.get('/api/health', (req, res) => {
+    if (req.query.tiers === '1') {
+      const { lightweight, escalation } = DEFAULT_GATEWAY_SETTINGS;
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({
+        ok: true,
+        localDefaults: {
+          lightweight: lightweight.provider === 'local',
+          escalation: escalation.provider === 'local',
+        },
+      });
+      return;
+    }
     res.json({ ok: true });
   });
 

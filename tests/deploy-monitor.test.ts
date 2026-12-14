@@ -14,18 +14,18 @@ it('部署监控每四次跳过重报停摆，独立探测网关漂移，新提�
   const state = path.join(directory, 'failure.json');
   const commit = 'a'.repeat(40);
   const next = 'b'.repeat(40);
-  let provider = 'local';
+  let localDefaults = { lightweight: true, escalation: true };
+  let includeTiers = true;
   let probes = 0;
   const server = http.createServer((req, res) => {
     assert.equal(req.method, 'GET');
-    assert.equal(req.url, '/api/gateway/providers');
+    assert.equal(req.url, '/api/health?tiers=1');
+    assert.equal(req.headers.cookie, undefined);
     probes += 1;
     res.setHeader('Content-Type', 'application/json');
     res.end(JSON.stringify({
-      defaults: {
-        lightweight: { provider, modelId: 'small' },
-        escalation: { provider: 'local', modelId: 'heavy' },
-      },
+      ok: true,
+      ...(includeTiers ? { localDefaults } : {}),
     }));
   });
   try {
@@ -33,23 +33,30 @@ it('部署监控每四次跳过重报停摆，独立探测网关漂移，新提�
     const address = server.address() as { port: number };
     const monitor = path.resolve(import.meta.dirname, '../scripts/deploy-monitor.mjs');
     const run = async (action: string, sha = commit, ...args: string[]) =>
-      (await execFile(process.execPath, [monitor, action, '--state', state, '--commit', sha, '--port', String(address.port), ...args])).stderr;
+      (await execFile(process.execPath, [monitor, action, '--state', state, '--commit', sha, '--port', String(address.port), ...args], {
+        env: { ...process.env, AGENTPOD_DEPLOY_PROBE_COOKIE: 'old-setting=test-only' },
+      })).stderr;
 
     assert.equal(await run('tick'), '');
     assert.match(await run('fail', commit, '--step', '构建'), /a{40}.*构建.*0 分钟/);
     assert.equal(await run('fail', commit, '--step', '构建'), '');
     assert.equal(await run('tick'), '');
     assert.equal(await run('tick'), '');
-    provider = 'gemini';
+    localDefaults = { lightweight: false, escalation: true };
     const drift = await run('tick');
-    assert.match(drift, /档位漂移.*lightweight=gemini\/small.*escalation=local\/heavy/);
+    assert.match(drift, /档位漂移.*lightweight/);
+    assert.doesNotMatch(drift, /escalation/);
     assert.doesNotMatch(drift, /停摆/);
-    provider = 'local';
+    localDefaults = { lightweight: true, escalation: true };
     assert.match(await run('tick'), /停摆.*构建/);
     assert.equal(await run('tick'), '');
     assert.equal(await run('tick', next), '');
     assert.match(await run('fail', commit, '--step', '验证'), /停摆.*验证/);
-    assert.equal(probes, 7);
+    includeTiers = false;
+    const unavailable = await run('tick');
+    assert.match(unavailable, /无法检查网关默认档位/);
+    assert.doesNotMatch(unavailable, /档位漂移/);
+    assert.equal(probes, 8);
   } finally {
     server.close();
     await rm(directory, { recursive: true, force: true });
