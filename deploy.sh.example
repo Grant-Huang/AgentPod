@@ -109,7 +109,7 @@ log "检查僵尸 launchd job…"
 # launchctl 收到 SIGPIPE，整条管道返回非零，导致误判成「未加载」。
 LAUNCHD_LABELS="$(launchctl list 2>/dev/null | cut -f3 | tr -d ' ')"
 ZOMBIE=0
-for f in "$HOME"/Library/LaunchAgents/<模型服务任务通配>.plist; do   # 【部署时确认】
+for f in "$HOME"/Library/LaunchAgents/com.hermes.llama-*.plist; do   # 【部署时确认】换成本部署模型服务的 launchd 任务通配
     [ -e "$f" ] || continue
     lbl=$(/usr/libexec/PlistBuddy -c "Print :Label" "$f" 2>/dev/null || basename "$f" .plist)
     if printf '%s\n' "$LAUNCHD_LABELS" | grep -Fx -- "$lbl" >/dev/null 2>&1; then
@@ -120,7 +120,7 @@ for f in "$HOME"/Library/LaunchAgents/<模型服务任务通配>.plist; do   # �
     fi
 done
 ports_seen=""
-for f in "$HOME"/Library/LaunchAgents/<模型服务任务通配>.plist; do   # 【部署时确认】
+for f in "$HOME"/Library/LaunchAgents/com.hermes.llama-*.plist; do   # 【部署时确认】换成本部署模型服务的 launchd 任务通配
     [ -e "$f" ] || continue
     lbl=$(/usr/libexec/PlistBuddy -c "Print :Label" "$f" 2>/dev/null || echo "")
     [ -n "$lbl" ] || continue
