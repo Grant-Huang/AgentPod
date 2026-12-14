@@ -641,10 +641,25 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
             id: { type: Type.STRING },
             kind: {
               type: Type.STRING,
-              description: 'metric_grid | chart | table | insight | composite',
+              description: 'metric_grid | chart | table | insight | composite | scenario',
             },
             title: { type: Type.STRING },
             subtitle: { type: Type.STRING },
+            scenarioType: {
+              type: Type.STRING,
+              description:
+                "Only for kind='scenario': registered calculator, currently 'shift_capacity' (shift steady-state capacity and headcount what-if for a single product, serial processes, fixed shifts). The facts (snapshot and the current allocation used as baseline) are NEVER written by you: first call world_query on an operation whose result contains a snapshot_id, then pass only that snapshotId here. Computation is done deterministically by the runtime; read-only, never writes MES.",
+            },
+            snapshotId: {
+              type: Type.STRING,
+              description:
+                "scenario only: the snapshot_id returned by a world_query in THIS analysis (e.g. snap_1). Inline snapshot or baseline data is rejected. If the snapshot reports no current allocation, no scenario can be built — tell the user what is missing instead.",
+            },
+            scenarioJson: {
+              type: Type.STRING,
+              description:
+                "scenario only: optional JSON string of the what-if CHANGES only, e.g. {\"processes\":{\"asm\":{\"headcount\":2}},\"demandQuantity\":150}. Allowed per-process fields: headcount, enabledDevices, overtimeMinutes. Process ids must come from the snapshot summary. Omit to just show the baseline.",
+            },
             chartType: {
               type: Type.STRING,
               description:

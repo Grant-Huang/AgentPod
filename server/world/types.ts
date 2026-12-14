@@ -135,6 +135,11 @@ export interface CardOperation {
   tool?: string;
   /** kind=query：参数清单；没有声明的参数一律不接受 */
   parameters?: QueryParameter[];
+  /**
+   * kind=query：这项查询返回的是哪一种「数据契约」（如 shift_capacity_snapshot@1，见 docs/SCENARIO_SNAPSHOT_CONTRACT.md）。
+   * 客户端只对自己认识的契约做特殊处理；不认识的值照常当普通查询结果，不报错。
+   */
+  produces?: string;
 }
 
 /** v1.1 详细卡片；缺失时客户端按"基础卡片"处理（见 deriveBasicOperations）。 */

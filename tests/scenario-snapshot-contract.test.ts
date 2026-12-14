@@ -1,0 +1,339 @@
+/**
+ * 试算快照契约（docs/SCENARIO_SNAPSHOT_CONTRACT.md）：快照是事实，不是模型的产物。
+ *  1. 账本：只登记世界返回、且内核能用的快照；模型只拿到摘要，没法照着抄；
+ *  2. 卡片：operation.produces 的格式校验（不认识的契约不报错）；
+ *  3. 解析：scenario 组件只认 snapshotId，模型直接写的快照/基线一律拒绝，改动只能是人数等少数字段；
+ *  4. 端到端：假世界 → world_query → 摘要 → emit_report_ui → 组件带出处；编造的引用被拒并告诉模型原因。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { after, afterEach, before, describe, it } from 'node:test';
+import { parseCard } from '../server/world/validate.ts';
+import { SnapshotLedger, SHIFT_CAPACITY_SNAPSHOT_CONTRACT } from '../server/world/snapshotLedger.ts';
+import { parseScenarioComponent, type ResolvedSnapshot, type ScenarioComponent } from '../src/shared/scenarioShiftCapacity.ts';
+import type { StreamEvent } from '../src/shared/types.ts';
+import { BASELINE, snapshot } from './fixtures/scenario-shift-capacity.ts';
+
+const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
+const SNAP_OP = 'mes.shift_capacity.snapshot';
+
+/** 带「当前实际分配」的完整快照（世界该返回的样子） */
+const fullSnapshot = () => snapshot({ currentAllocation: BASELINE });
+
+const register = (ledger: SnapshotLedger, data: unknown) =>
+  ledger.register({ worldId: 'mes', operation: SNAP_OP, source: 'OpenMES（plant-a）', asOf: '2026-12-14T07:30:00+08:00', data });
+
+// ───────────────────────── 1. 账本 ─────────────────────────
+
+describe('SnapshotLedger：只登记世界返回的、能用的快照', () => {
+  it('登记成功：给模型的是摘要和引用，不含任何逐项数据，没法照着抄', () => {
+    const ledger = new SnapshotLedger();
+    const r = register(ledger, fullSnapshot());
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    assert.equal(r.summary.snapshot_id, 'snap_1');
+    assert.deepEqual(r.summary.processes.map((p) => p.id), ['front', 'asm', 'pack']);
+    assert.equal(r.summary.has_current_allocation, true);
+    const text = JSON.stringify(r.summary);
+    for (const leaked of ['laborTime', 'cycleTime', 'standardTimeSource', 'calendar', '"roster":', '420', 'P1', 'HR-skill-matrix']) {
+      assert.ok(!text.includes(leaked), `摘要不应含「${leaked}」`);
+    }
+    assert.ok(ledger.get('snap_1'), '服务端保存了完整快照');
+    assert.equal(ledger.get('snap_1')!.snapshot.processes.length, 3);
+  });
+
+  it('没有当前实际分配：登记但标明不能试算（没有可信基线）', () => {
+    const ledger = new SnapshotLedger();
+    const r = register(ledger, snapshot());
+    assert.equal(r.ok, true);
+    if (!r.ok) return;
+    assert.equal(r.summary.has_current_allocation, false);
+    assert.match(r.summary.note, /没有可信基线/);
+    assert.equal(ledger.get('snap_1')!.baseline, null);
+  });
+
+  it('快照自身有输入错误：不登记，原样给出固定短句错误（最多 5 条）', () => {
+    const ledger = new SnapshotLedger();
+    const bad = fullSnapshot();
+    bad.processes[1].laborTime = { value: 4, unit: '块钱/件' };
+    const r = register(ledger, bad);
+    assert.equal(r.ok, false);
+    if (r.ok) return;
+    assert.match(r.reason, /输入错误/);
+    assert.ok(r.errors && r.errors.length >= 1 && r.errors.length <= 5);
+    assert.equal(ledger.size(), 0);
+  });
+
+  it('不是对象 / 空对象 / 超大：都不登记', () => {
+    const ledger = new SnapshotLedger();
+    assert.equal(register(ledger, null).ok, false);
+    assert.equal(register(ledger, [1, 2]).ok, false);
+    assert.equal(register(ledger, 'x').ok, false);
+    assert.equal(register(ledger, {}).ok, false, '空对象没有工序，内核报输入错误');
+    const huge = fullSnapshot() as unknown as Record<string, unknown>;
+    huge.blob = 'x'.repeat(400_001);
+    const r = register(ledger, huge);
+    assert.equal(r.ok, false);
+    assert.equal(ledger.size(), 0);
+  });
+
+  it('引用只认登记过的：编造的、非字符串的都取不到；超过 8 份挤掉最早的', () => {
+    const ledger = new SnapshotLedger();
+    assert.equal(ledger.get('snap_1'), null);
+    assert.equal(ledger.get(undefined), null);
+    assert.equal(ledger.get({ id: 'snap_1' }), null);
+    for (let i = 0; i < 9; i++) register(ledger, fullSnapshot());
+    assert.equal(ledger.size(), 8);
+    assert.equal(ledger.get('snap_1'), null, '最早的被挤掉');
+    assert.ok(ledger.get('snap_9'));
+  });
+
+  it('人员模型如实标出：人数池 / 个人名册 / 只有人数', () => {
+    const ledger = new SnapshotLedger();
+    const model = (s: ReturnType<typeof fullSnapshot>) => {
+      const r = register(ledger, s);
+      return r.ok ? r.summary.people_model : null;
+    };
+    assert.equal(model(fullSnapshot()), 'roster');
+    const pooled = fullSnapshot();
+    pooled.personnel = { pools: [{ id: 'G', headcount: 4, skills: ['front', 'asm', 'pack'] }] };
+    assert.equal(model(pooled), 'pools');
+    const none = fullSnapshot();
+    none.personnel = {};
+    assert.equal(model(none), 'headcount_only');
+  });
+});
+
+// ───────────────────────── 2. 卡片 produces ─────────────────────────
+
+describe('卡片 operation.produces', () => {
+  const card = (produces: unknown) => ({
+    cardVersion: '1.2',
+    cardRevision: 'r1',
+    domain: { id: 'mes', label: '制造执行' },
+    source: { system: 'openmes', label: 'OpenMES', version: '1', mappingVersion: '1' },
+    identifiers: [],
+    operations: [
+      {
+        id: SNAP_OP, label: '读快照', capability: 'shift_capacity', kind: 'query', status: 'enabled', tool: 't',
+        parameters: [], ...(produces === undefined ? {} : { produces }),
+      },
+    ],
+  });
+
+  it('合法标识保留；不认识的契约名也保留（客户端不认识就当普通查询）', () => {
+    for (const v of [SHIFT_CAPACITY_SNAPSHOT_CONTRACT, 'other_thing@2']) {
+      const c = parseCard(card(v));
+      assert.equal(c.operations.length, 1, v);
+      assert.equal(c.operations[0].produces, v);
+    }
+  });
+
+  it('格式不对：只丢这一项并记警告，不连累整张卡片', () => {
+    for (const bad of ['', 'Shift@1', 'no_version', 'a@x', 123, 'x'.repeat(60) + '@1']) {
+      const c = parseCard(card(bad));
+      assert.equal(c.operations.length, 0, String(bad));
+      assert.ok(c.ignoredOperations?.some((g) => g.id === SNAP_OP && /produces/.test(g.reason ?? '')), String(bad));
+    }
+  });
+});
+
+// ───────────────────────── 3. 解析：只认引用 ─────────────────────────
+
+describe('parseScenarioComponent：快照只认引用', () => {
+  const ledger = new SnapshotLedger();
+  register(ledger, fullSnapshot());
+  register(ledger, snapshot()); // snap_2：没有基线
+  const resolve = (id: string): ResolvedSnapshot | null => {
+    const e = ledger.get(id);
+    return e ? { snapshot: e.snapshot, baseline: e.baseline, provenance: { snapshotId: e.id, worldId: e.worldId, operation: e.operation, source: e.source, asOf: e.asOf } } : null;
+  };
+  const item = (over: Record<string, unknown> = {}) => ({ id: 'sc', kind: 'scenario', scenarioType: 'shift_capacity', snapshotId: 'snap_1', ...over });
+  const ok = (r: ReturnType<typeof parseScenarioComponent>): ScenarioComponent => {
+    assert.equal(r.ok, true, JSON.stringify(r));
+    return (r as { ok: true; component: ScenarioComponent }).component;
+  };
+  const why = (r: ReturnType<typeof parseScenarioComponent>) => {
+    assert.equal(r.ok, false);
+    return (r as { ok: false; reason: string }).reason;
+  };
+
+  it('只给 snapshotId：组件带上服务端保存的快照、事实基线和出处，不带结果', () => {
+    const c = ok(parseScenarioComponent(item(), 'sc', resolve));
+    assert.deepEqual(c.baseline, BASELINE);
+    assert.equal(c.snapshot.snapshotId, 'snap-001');
+    assert.deepEqual(c.provenance, { snapshotId: 'snap_1', worldId: 'mes', operation: SNAP_OP, source: 'OpenMES（plant-a）', asOf: '2026-12-14T07:30:00+08:00' });
+    assert.equal(c.scenario, undefined);
+    for (const k of ['result', 'lineCapacity', 'status']) assert.equal(k in c, false);
+  });
+
+  it('要试的改动：只改人数，由服务端在事实基线上推出方案；基线本身不变', () => {
+    const c = ok(parseScenarioComponent(item({ scenarioJson: JSON.stringify({ processes: { asm: { headcount: 2 }, pack: { headcount: 1 } } }) }), 'sc', resolve));
+    assert.deepEqual(c.scenario?.processes, { front: { headcount: 1 }, asm: { headcount: 2 }, pack: { headcount: 1 } });
+    assert.deepEqual(c.baseline, BASELINE);
+    const d = ok(parseScenarioComponent(item({ scenario: { demandQuantity: 150 } }), 'sc', resolve));
+    assert.equal(d.scenario?.demandQuantity, 150);
+  });
+
+  it('模型直接写快照 / 基线（对象或 JSON 字符串）：一律拒绝，哪怕同时给了合法 snapshotId', () => {
+    for (const extra of [{ snapshot: fullSnapshot() }, { snapshotJson: JSON.stringify(fullSnapshot()) }, { baseline: BASELINE }, { baselineJson: JSON.stringify(BASELINE) }]) {
+      assert.match(why(parseScenarioComponent(item(extra), 'sc', resolve)), /不接受直接写入/);
+    }
+    assert.match(why(parseScenarioComponent({ id: 'sc', scenarioType: 'shift_capacity', snapshotJson: JSON.stringify(fullSnapshot()), baselineJson: JSON.stringify(BASELINE) }, 'sc', resolve)), /不接受直接写入/);
+  });
+
+  it('引用问题：缺失、编造、没有基线，各给固定短句原因', () => {
+    assert.match(why(parseScenarioComponent(item({ snapshotId: undefined }), 'sc', resolve)), /缺少 snapshotId/);
+    assert.match(why(parseScenarioComponent(item({ snapshotId: 'snap_99' }), 'sc', resolve)), /没有这份快照/);
+    assert.match(why(parseScenarioComponent(item({ snapshotId: 7 }), 'sc', resolve)), /缺少 snapshotId/);
+    assert.match(why(parseScenarioComponent(item({ snapshotId: 'snap_2' }), 'sc', resolve)), /没有可信基线/);
+    assert.match(why(parseScenarioComponent(item(), 'sc')), /没有这份快照/, '没有解析器时同样不放行');
+  });
+
+  it('未注册的试算类型、被拒原因不回显模型给的内容', () => {
+    assert.match(why(parseScenarioComponent(item({ scenarioType: 'line_balance' }), 'sc', resolve)), /未注册/);
+    const reason = why(parseScenarioComponent(item({ scenarioJson: JSON.stringify({ processes: { 'evil<script>': { headcount: 1 } } }) }), 'sc', resolve));
+    assert.ok(!reason.includes('evil'), '原因里不能回显模型给的工序名');
+  });
+
+  it('改动越界：不存在的工序、不支持的字段（指派/设备时段）、坏 JSON、超长、非对象都拒绝', () => {
+    const bad = (scenarioJson: unknown) => parseScenarioComponent(item({ scenarioJson }), 'sc', resolve);
+    assert.match(why(bad(JSON.stringify({ processes: { nope: { headcount: 1 } } }))), /不存在的工序/);
+    assert.match(why(bad(JSON.stringify({ processes: { asm: { efficiency: 1 } } }))), /不支持的字段/);
+    assert.match(why(bad(JSON.stringify({ assignments: [{ personId: 'P1', processId: 'asm' }] }))), /不支持的字段/);
+    assert.match(why(bad(JSON.stringify({ deviceUse: [] }))), /不支持的字段/);
+    assert.match(why(bad('{bad')), /形状不对/);
+    assert.match(why(bad(JSON.stringify([1]))), /形状不对/);
+    assert.match(why(bad(' '.repeat(8_001))), /形状不对/);
+    assert.match(why(parseScenarioComponent(item({ scenario: [1] }), 'sc', resolve)), /形状不对/);
+  });
+});
+
+// ───────────────────────── 4. 端到端 ─────────────────────────
+
+const origCwd = process.cwd();
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'snapcontract-'));
+process.chdir(dir);
+fs.writeFileSync(
+  path.join(dir, '.agentpod_worlds.json'),
+  JSON.stringify({
+    worlds: [
+      {
+        id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE],
+        env: { CARD: 'on', QUERY: 'on', SNAPSHOT: 'on', SNAPSHOT_JSON: JSON.stringify(fullSnapshot()), INSTANCE: 'plant-a' },
+      },
+    ],
+  }),
+);
+const { runHarnessSession } = await import('../server/harness.ts');
+const { getWorldRegistry } = await import('../server/world/index.ts');
+const { resetWorldRegistryForTests } = await import('../server/world/config.ts');
+const { setGapLedgerForTests, GapLedger } = await import('../server/world/gaps.ts');
+const http = await import('node:http');
+
+type Call = { name: string; args: Record<string, unknown> };
+/** 脚本化的假模型：第 n 次请求依次返回一个工具调用，脚本用完后返回最终回答。 */
+async function scriptedModel(script: Call[]) {
+  const bodies: unknown[] = [];
+  const server = http.createServer((req, res) => {
+    let raw = '';
+    req.on('data', (c) => (raw += c));
+    req.on('end', () => {
+      bodies.push(JSON.parse(raw));
+      const step = bodies.length - 1;
+      res.setHeader('content-type', 'application/json');
+      const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
+      if (step < script.length) {
+        const c = script[step];
+        res.end(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{ id: `call_${step}`, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } }] } }], usage }));
+      } else {
+        res.end(JSON.stringify({ choices: [{ message: { content: '已按现有数据回答。' } }], usage }));
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`, bodies, close: () => { server.closeAllConnections?.(); server.close(); } };
+}
+
+async function one(script: Call[]) {
+  const ep = await scriptedModel(script);
+  const events: StreamEvent[] = [];
+  try {
+    await runHarnessSession({
+      prompt: '把装配加一个人、包装减一个人，产能会怎样？外部系统工单数据请直接查。',
+      history: [],
+      settings: {
+        lightweight: { provider: 'local', modelId: 'light-m', baseUrl: ep.url },
+        escalation: { provider: 'local', modelId: 'heavy-m', baseUrl: ep.url },
+        maxSteps: 8,
+        sqlErrorThreshold: 2,
+        autoEscalate: false,
+      },
+      emit: (e) => events.push(e),
+    });
+  } finally {
+    ep.close();
+  }
+  return { events, bodies: ep.bodies };
+}
+
+const getSnap: Call = { name: 'world_query', args: { world_id: 'mes', operation: SNAP_OP, arguments_json: '{}' } };
+const emit = (component: Record<string, unknown>): Call => ({ name: 'emit_report_ui', args: { components: [{ id: 'sc1', kind: 'scenario', scenarioType: 'shift_capacity', ...component }] } });
+const surfaces = (events: StreamEvent[]) => events.filter((e): e is Extract<StreamEvent, { type: 'a2ui_surface' }> => e.type === 'a2ui_surface');
+
+describe('端到端：世界 → 摘要 → 试算组件', () => {
+  before(() => setGapLedgerForTests(new GapLedger(path.join(dir, '.agentpod_gaps.json'))));
+  afterEach(() => fs.rmSync(path.join(dir, '.agentpod_gaps.json'), { force: true }));
+  after(async () => {
+    await getWorldRegistry().close().catch(() => {});
+    resetWorldRegistryForTests();
+    process.chdir(origCwd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('模型只拿到摘要和 snapshot_id；用引用出的组件带事实基线和来源，方案由服务端推出', async () => {
+    const { events, bodies } = await one([getSnap, emit({ snapshotId: 'snap_1', title: 'L1 试算', scenarioJson: JSON.stringify({ processes: { asm: { headcount: 2 }, pack: { headcount: 1 } } }) })]);
+
+    // 发给模型的内容里有摘要与引用，没有逐项数据
+    const afterQuery = JSON.stringify(bodies[1]);
+    assert.match(afterQuery, /snap_1/);
+    assert.match(afterQuery, /has_current_allocation/);
+    for (const leaked of ['laborTime', 'standardTimeSource', 'HR-skill-matrix', 'currentAllocation"']) {
+      assert.ok(!afterQuery.includes(leaked), `模型不应看到「${leaked}」`);
+    }
+
+    const s = surfaces(events);
+    assert.equal(s.length, 1);
+    const comp = s[0].surface.components[0] as ScenarioComponent;
+    assert.equal(comp.kind, 'scenario');
+    assert.equal(comp.snapshot.processes.length, 3);
+    assert.deepEqual(comp.baseline, BASELINE);
+    assert.deepEqual(comp.scenario?.processes.asm, { headcount: 2 });
+    assert.equal(comp.provenance?.snapshotId, 'snap_1');
+    assert.equal(comp.provenance?.worldId, 'mes');
+    assert.equal(comp.provenance?.asOf, '2026-12-11T00:00:00Z', '时点取世界返回的 as_of，不是模型写的');
+    assert.match(String(comp.provenance?.source), /OpenMES|制造|MES/);
+  });
+
+  it('编造的 snapshotId：不出组件，原因回给模型（它才知道要如实说明）', async () => {
+    const { events, bodies } = await one([getSnap, emit({ snapshotId: 'snap_42' })]);
+    assert.equal(surfaces(events).length, 0);
+    const last = JSON.stringify(bodies[bodies.length - 1]);
+    assert.match(last, /rejected/);
+    assert.match(last, /没有这份快照/);
+  });
+
+  it('没先查世界就直接引用：同样拒绝', async () => {
+    const { events, bodies } = await one([emit({ snapshotId: 'snap_1' })]);
+    assert.equal(surfaces(events).length, 0);
+    assert.match(JSON.stringify(bodies[bodies.length - 1]), /没有这份快照/);
+  });
+
+  it('模型自己写一份快照塞进组件：拒绝并说明原因，哪怕数字和世界返回的一模一样', async () => {
+    const { events, bodies } = await one([getSnap, emit({ snapshotJson: JSON.stringify(fullSnapshot()), baselineJson: JSON.stringify(BASELINE) })]);
+    assert.equal(surfaces(events).length, 0);
+    assert.match(JSON.stringify(bodies[bodies.length - 1]), /不接受直接写入/);
+  });
+});
