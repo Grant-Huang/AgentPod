@@ -113,6 +113,7 @@ export function ScenarioCard({ component, views }: { component: ScenarioComponen
   // ───────────── 结果区（复用现有指标卡 / 图表 / 表格 / 提示）─────────────
   const cmp = useMemo(() => (result.status === 'cannot_compute' ? null : compareResults(baseResult, result)), [baseResult, result]);
   const canShowNumbers = result.inputErrors.length === 0;
+  const nominalRateIds: string[] = canShowNumbers && Array.isArray((result.evidence as any)?.nominalRateProcessIds) ? (result.evidence as any).nominalRateProcessIds : [];
 
   const metricComponent: Extract<A2UIComponent, { kind: 'metric_grid' }> = {
     id: `${component.id}-metrics`,
@@ -364,6 +365,12 @@ export function ScenarioCard({ component, views }: { component: ScenarioComponen
 
       {/* 结果：复用现有组件，一次切到同一个结果版本 */}
       <div className={`px-4 pb-3 space-y-3 ${stale ? 'opacity-60' : ''}`} data-testid="scenario-results" data-result-id={result.resultId ?? ''}>
+        {nominalRateIds.length > 0 && (
+          // 常显：产能数字是名义节拍估算，不含良率/速度损失/计划外停线，实际通常更低；不折叠，避免被当成预测
+          <div className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded px-2.5 py-1.5" data-testid="scenario-nominal-note">
+            {nominalRateIds.length === result.processes.length ? '全部工序' : `${nominalRateIds.length} 道工序`}按名义节拍 / 标准工时估算，不含良率、速度损失与计划外停线，实际产出通常低于该数字。
+          </div>
+        )}
         <views.MetricGrid component={metricComponent} />
         {chartComponent && <views.Chart component={chartComponent} linkingEnabled={false} />}
         {tableComponent && <views.Table component={tableComponent} linkingEnabled={false} />}

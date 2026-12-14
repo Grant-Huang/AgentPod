@@ -131,6 +131,28 @@ describe('会话报告渲染（SSR）', () => {
     assert.match(html, /84/);
   });
 
+  it('名义节拍提示常显在结果旁（不折叠）：未给效率系数时出现，全部给了就不出现，输入有误时不出现', () => {
+    // 默认夹具没有任何效率系数 → 全部工序按名义节拍
+    const all = render(comp);
+    assert.match(all, /data-testid="scenario-nominal-note"/);
+    assert.match(all, /全部工序按名义节拍/);
+    // 只给一部分 → 提示数量，不是"全部"
+    const part = snapshot();
+    part.processes[1].efficiency = 0.8;
+    part.processes[1].efficiencySource = 'MES 近 30 天 OEE';
+    const partial = render(makeComp({ snapshot: part }));
+    assert.match(partial, /data-testid="scenario-nominal-note"/);
+    assert.doesNotMatch(partial, /全部工序按名义节拍/);
+    // 全部给了 → 不再提示
+    const full = snapshot();
+    for (const p of full.processes) { p.efficiency = 0.9; p.efficiencySource = '工艺评审'; }
+    assert.doesNotMatch(render(makeComp({ snapshot: full })), /data-testid="scenario-nominal-note"/);
+    // 输入有误 → 没有产能数字，也就不挂这条数字说明
+    const bad = snapshot();
+    bad.processes[1].laborTime = { value: -1, unit: '人分钟/件' } as never; // 非法工时 → 输入有误
+    assert.doesNotMatch(render(makeComp({ snapshot: bad })), /data-testid="scenario-nominal-note"/);
+  });
+
   it('提供参数输入、重算和恢复基线', () => {
     const html = render(comp);
     assert.match(html, /重算/);

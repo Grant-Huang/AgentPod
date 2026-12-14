@@ -644,6 +644,8 @@ export function createShiftCapacityEngine() {
         sources: Array.isArray(snap.sources) ? snap.sources : [],
         parameters: prm,
         assumptions: assumptions,
+        // 按名义节拍计算（未提供效率系数）的工序 id：卡片据此在结果旁常显一行提示，不靠匹配假设文字
+        nominalRateProcessIds: nominalOnly.slice(),
       },
     };
   }
