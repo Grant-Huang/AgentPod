@@ -271,8 +271,8 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'OPENROUTER_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://openrouter.ai/api/v1',
-    suggestedSmallModels: ['qwen/qwen-2.5-7b-instruct', 'google/gemini-2.5-flash-lite'],
-    suggestedLargeModels: ['anthropic/claude-sonnet-4', 'openai/gpt-4.1'],
+    suggestedSmallModels: ['openai/gpt-4.1-mini', 'google/gemini-2.5-flash-lite'],
+    suggestedLargeModels: ['anthropic/claude-sonnet-4.6', 'openai/gpt-4.1'],
   },
   zhipu: {
     label: '智谱 GLM（Coding Plan）',
@@ -1398,11 +1398,21 @@ export async function invokeGatewayModel(params: {
   if (!res.ok) {
     const retryAfterMs =
       res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after'), errText) : undefined;
+    const code = extractErrorCode(errText);
+    if (
+      endpoint.provider === 'openrouter' && res.status === 404 &&
+      (code === 'model_not_found' || /no provider serves this model|no endpoints found|no longer available/i.test(errText))
+    ) {
+      throw new GatewayHttpError(
+        `OpenRouter 模型 ${endpoint.modelId} 当前无可用端点（404）。请在「模型网关」选择其他预设或填写可用的模型 ID。`,
+        { status: res.status, code }
+      );
+    }
     // 错误正文只保留前 240 字符；建议等待时间单独追加，避免被截断丢失
     const hint = retryAfterMs !== undefined ? ` [建议 ${(retryAfterMs / 1000).toFixed(1)}s 后重试]` : '';
     throw new GatewayHttpError(
       `${meta.label} 返回错误 (${res.status}): ${errText.slice(0, 240)}${hint}`,
-      { status: res.status, retryAfterMs, code: extractErrorCode(errText) }
+      { status: res.status, retryAfterMs, code }
     );
   }
 

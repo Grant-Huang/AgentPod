@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
-import { getProviderStatuses, invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl, resolveKeyValue } from '../server/gateway.ts';
+import { GatewayHttpError, PROVIDER_CATALOG, getProviderStatuses, invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl, resolveKeyValue } from '../server/gateway.ts';
 import { resolveThinking } from '../server/thinking.ts';
 
 describe('normalizeSchemaForOpenAi', () => {
@@ -158,6 +158,45 @@ describe('local 按档位区分 Base URL', () => {
     light.close();
     heavy.close();
     assert.deepEqual(hits, ['light', 'heavy']);
+  });
+});
+
+describe('OpenRouter 预设与不可用模型提示', () => {
+  it('默认使用当前目录中的轻量与强推理模型', () => {
+    assert.deepEqual(PROVIDER_CATALOG.openrouter.suggestedSmallModels, ['openai/gpt-4.1-mini', 'google/gemini-2.5-flash-lite']);
+    assert.deepEqual(PROVIDER_CATALOG.openrouter.suggestedLargeModels, ['anthropic/claude-sonnet-4.6', 'openai/gpt-4.1']);
+  });
+
+  it('模型无可用端点时提示换模型，普通 404 和配额错误保留原诊断', async () => {
+    const previous = process.env.OPENROUTER_API_KEY;
+    process.env.OPENROUTER_API_KEY = 'test-only';
+    let fault = { status: 404, message: 'No provider serves this model anymore.' };
+    const server = http.createServer((_req, res) => {
+      res.writeHead(fault.status, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ error: { message: fault.message } }));
+    });
+    try {
+      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+      const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
+      const call = () => invokeGatewayModel({
+        endpoint: { provider: 'openrouter', modelId: 'old-model', baseUrl },
+        tier: 'lightweight',
+        systemInstruction: 'test',
+        messages: [{ role: 'user', text: 'test' }],
+        allowTools: false,
+      });
+      await assert.rejects(call, (err: unknown) =>
+        err instanceof GatewayHttpError && err.isModelUnavailable && /old-model.*填写可用的模型 ID/.test(err.message)
+      );
+      fault = { status: 404, message: 'Path not found' };
+      await assert.rejects(call, /Path not found/);
+      fault = { status: 403, message: 'Key limit exceeded' };
+      await assert.rejects(call, /Key limit exceeded/);
+    } finally {
+      if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
+      else process.env.OPENROUTER_API_KEY = previous;
+      server.close();
+    }
   });
 });
 
