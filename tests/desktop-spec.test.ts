@@ -10,6 +10,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, describe, it } from 'node:test';
 import express from 'express';
+import type { DesktopDesignStreamEvent } from '../src/shared/desktopTypes.ts';
 import {
   SPEC_LIMITS,
   emptySpec,
@@ -431,8 +432,17 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
 describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () => {
   let server: import('node:http').Server;
   let baseUrl = '';
+  let modelOutput = '';
+  let modelCalls = 0;
   before(async () => {
     const app = express();
+    app.post('/test-model/chat/completions', (_req, res) => {
+      modelCalls++;
+      res.json({
+        choices: [{ message: { content: modelOutput }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 40, completion_tokens: 60, total_tokens: 100 },
+      });
+    });
     app.use('/api/desktops', desktopRouter({ store: new DesktopStore(null), registry: makeRegistry() }));
     server = await new Promise((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -448,6 +458,83 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
       type: r.headers.get('content-type') ?? '',
       body: (await r.json()) as any,
     }));
+  const endpoint = () => ({ provider: 'local', modelId: 'test-desktop', baseUrl: baseUrl + '/test-model' });
+  const postPreviewStream = async () => {
+    const response = await fetch(baseUrl + '/api/desktops/design-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ spec: spec(), endpoint: endpoint() }),
+    });
+    assert.equal(response.status, 200);
+    assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
+    return (await response.text()).split('\n')
+      .filter((line) => line.startsWith('data: '))
+      .map((line) => JSON.parse(line.slice(6)) as DesktopDesignStreamEvent);
+  };
+
+  it('/design-preview：JSON 和 SSE 均可从单次模型输出恢复 HTML 的裸控制字符', async () => {
+    const html = '<html><body>RAW_CONTROL<div title="双引号">C:\\temp\\n</div> ``` </body></html>';
+    const expected = html.replace('RAW_CONTROL', '\r\n\t\u0001');
+    const raw = JSON.stringify({ html, manifest: {} }, null, 2).replace('RAW_CONTROL', '\r\n\t\u0001');
+    modelOutput = raw;
+    modelCalls = 0;
+    const preview = await post('/api/desktops/design-preview', { spec: spec(), endpoint: endpoint() });
+    assert.equal(preview.status, 200);
+    assert.equal(preview.body.candidate.html, expected);
+    assert.equal(preview.body.modelCalls, 1);
+    modelOutput = '```json\n' + raw + '\n```';
+    const events = await postPreviewStream();
+    const done = events.at(-1);
+    assert.ok(done?.type === 'done');
+    assert.equal(done.candidate.html, expected);
+    assert.equal(modelCalls, 2);
+  });
+
+  it('/design-preview：结构错误保留失败响应，日志可按阶段、用量和结束原因定位', async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    modelOutput = '{"html":"<html>仅存在于模型原文</html>",}';
+    modelCalls = 0;
+    const preview = await post('/api/desktops/design-preview', { spec: spec(), endpoint: endpoint() });
+    assert.equal(preview.status, 500);
+    assert.match(preview.body.error, /JSON/);
+    assert.equal(preview.body.usage.totalTokens, 100);
+    assert.equal(preview.body.modelCalls, 1);
+    const events = await postPreviewStream();
+    assert.ok(events.some((event) => event.type === 'trace' && event.item.id === 'desktop_step_manifest' && event.item.status === 'error'));
+    const error = events.at(-1);
+    assert.ok(error?.type === 'error');
+    assert.equal(error.usage?.totalTokens, 100);
+    assert.equal(modelCalls, 2);
+    assert.equal(log.mock.callCount(), 2);
+    for (const { arguments: args } of log.mock.calls) {
+      assert.match(String(args[0]), /design-preview/);
+      assert.equal(args[1].finishReason, 'stop');
+      assert.equal(args[1].usage.totalTokens, 100);
+      assert.doesNotMatch(JSON.stringify(args), /仅存在于模型原文/);
+    }
+  });
+
+  it('/design-turn：修复规格中的裸换行，无法解析时保留原规格并记录模型诊断', async (t) => {
+    const log = t.mock.method(console, 'error', () => {});
+    const input = { messages: [{ role: 'user', text: '整理看板规格' }], spec: spec(), endpoint: endpoint(), fallbackEndpoint: endpoint() };
+    modelOutput = JSON.stringify({ reply: '指标如下RAW_LINE请核对', spec: spec({ goal: '新目标' }) }).replace('RAW_LINE', '\n');
+    modelCalls = 0;
+    const repaired = await post('/api/desktops/design-turn', input);
+    assert.equal(repaired.status, 200);
+    assert.equal(repaired.body.reply, '指标如下\n请核对');
+    assert.equal(repaired.body.spec.goal, '新目标');
+    assert.equal(log.mock.callCount(), 0);
+    modelOutput = '{"spec":';
+    const failed = await post('/api/desktops/design-turn', input);
+    assert.equal(failed.status, 200);
+    assert.equal(failed.body.spec.goal, input.spec.goal);
+    assert.match(failed.body.reply, /已保留原规格/);
+    assert.equal(modelCalls, 2);
+    assert.equal(log.mock.callCount(), 1);
+    assert.match(String(log.mock.calls[0].arguments[0]), /design-turn/);
+    assert.equal(log.mock.calls[0].arguments[1].finishReason, 'stop');
+    assert.equal(log.mock.calls[0].arguments[1].usage.totalTokens, 100);
+  });
 
   it('/design-preview：规格未就绪 → 409 SPEC_NOT_READY，带 readiness；即使要求流式也在开流之前拒绝', async () => {
     const variants: Array<Record<string, string>> = [{}, { Accept: 'text/event-stream' }];

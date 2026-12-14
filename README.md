@@ -340,6 +340,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
 - **制造工作桌面（G-UI）**：规格对话先用轻量档，空规格时用配置的不同升级档重试一次。页面走升级档，截断时同档重试，Manifest 由 World Card 核对参数。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
+  - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
 - **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`

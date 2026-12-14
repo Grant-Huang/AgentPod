@@ -121,7 +121,7 @@
 | F-DSK-11 | 沙箱外发封堵：页面内策略 + 宿主响应头 `frame-src`、关闭 WebRTC | `src/shared/desktopTypes.ts`、`server.ts` | `tests/desktops.test.ts` | B（Chromium 本机实测图片信标、`no-cors` POST、`sendBeacon`、WebRTC 均被封）；其他浏览器与经 Tunnel 的响应头 C |
 | F-DSK-12 | 服务端刷新频率下限，按桌面与绑定计数（进程内存，重启清零） | `server/desktopThrottle.ts` | `tests/desktop-throttle.test.ts` | A；无全局上限，多标签各自计数 |
 | F-DSK-13 | 专属桌面会话（`scope: 'desktop'`），只在该桌面里 | `src/components/DesktopFloatingChat.tsx`、`server/desktopRoutes.ts` | 无专门测试 | — |
-| F-DSK-14 | 桌面规格空结果后换档重试、页面截断后降思考重试、Manifest 参数名按可见卡片核对；真实生成质量另验 | `server/desktopDesigner.ts` | `tests/desktop-spec.test.ts`、`tests/desktops.test.ts` | A（脚本化模型与卡片）；真实模型与世界 C（T-MODEL-01、T-MODEL-02） |
+| F-DSK-14 | 桌面规格空结果后换档重试、页面截断后降思考重试、模型 JSON 字符串的裸控制字符可原地恢复、失败有诊断、Manifest 参数名按可见卡片核对；真实生成质量另验 | `server/desktopDesigner.ts`、`server/desktopRoutes.ts` | `tests/desktop-spec.test.ts`、`tests/desktops.test.ts` | A（脚本化模型与卡片）；真实模型与世界 C（T-MODEL-01、T-MODEL-02） |
 | F-DSK-15 | 画布与专属会话之间的上下文桥接（画布选中的筛选传给会话） | — | — | **尚未实现**（设计文档列为待办） |
 
 ## 12. 自动测试覆盖不到的功能（汇总）

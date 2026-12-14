@@ -27,7 +27,7 @@ import {
 import type { ChatTraceItem, ModelEndpointConfig, ModelTokenRecord, TokenUsage } from '../src/shared/types.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { getDocumentContexts } from './docParser.ts';
-import { invokeGatewayModel, resolveEndpointBaseUrl } from './gateway.ts';
+import { GatewayHttpError, invokeGatewayModel, resolveEndpointBaseUrl } from './gateway.ts';
 import { resolveThinking } from './thinking.ts';
 import { getEffectiveEntries } from './meeting/glossary.ts';
 import type { WorldRegistry } from './world/registry.ts';
@@ -189,22 +189,70 @@ export async function verifyAndNormalizeManifest(
   return { manifest, warnings };
 }
 
-function extractJsonObject(text: string): Record<string, unknown> {
-  const trimmed = text.trim();
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
-  try {
-    return JSON.parse(candidate) as Record<string, unknown>;
-  } catch {
-    const start = candidate.indexOf('{');
-    const end = candidate.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1)) as Record<string, unknown>;
+/** 只转义字符串内的裸控制字符。保留已有转义和 JSON 结构，HTML 解码后的内容保持原样。 */
+function escapeJsonStringControls(json: string): string {
+  const parts: string[] = [];
+  let inString = false;
+  let start = 0;
+  for (let index = 0; index < json.length; index++) {
+    const char = json[index];
+    if (char === '"') {
+      inString = !inString;
+    } else if (inString && char === '\\') {
+      index++;
+    } else if (inString && json.charCodeAt(index) < 0x20) {
+      parts.push(json.slice(start, index), JSON.stringify(char).slice(1, -1));
+      start = index + 1;
     }
-    throw new Error('模型未返回有效 JSON 格式的工作桌面结构');
   }
+  return parts.length ? parts.join('') + json.slice(start) : json;
 }
 
+function extractJsonObject(text: string): Record<string, unknown> {
+  const trimmed = text.trim();
+  // 裸 JSON 的 HTML 里也可能有 Markdown 围栏；只在外层有包装时拆围栏。
+  const fenced = trimmed.startsWith('{') ? null : trimmed.match(/```(?:json)?\s*([\s\S]*)```/i);
+  const candidate = fenced ? fenced[1].trim() : trimmed;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(escapeJsonStringControls(candidate));
+  } catch (error) {
+    const start = candidate.indexOf('{');
+    const end = candidate.lastIndexOf('}');
+    if (start >= 0 && end > start && (start !== 0 || end !== candidate.length - 1)) {
+      try {
+        parsed = JSON.parse(escapeJsonStringControls(candidate.slice(start, end + 1)));
+      } catch (innerError) {
+        error = innerError;
+      }
+    }
+    if (parsed === undefined) {
+      // V8 的解析错误可能附带模型原文片段。只提取位置，避免在日志或响应里透露内容。
+      const position = error instanceof SyntaxError ? error.message.match(/ at position (\d+)/)?.[1] : undefined;
+      throw new Error(`模型未返回有效 JSON 格式的工作桌面结构${position ? `（字符位置 ${position}）` : ''}`);
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    throw new Error('模型返回的工作桌面 JSON 顶层必须是对象');
+  }
+  return parsed as Record<string, unknown>;
+}
+
+export function logDesktopDesignFailure(
+  route: 'design-turn' | 'design-preview',
+  endpoint: ModelEndpointConfig,
+  error: unknown,
+  diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number } = {},
+): void {
+  const message = error instanceof GatewayHttpError
+    ? `模型网关返回 HTTP ${error.status}`
+    : error instanceof Error ? error.message : '桌面设计失败';
+  console.error(`[desktops/${route}] ${message}`, {
+    provider: endpoint.provider,
+    modelId: endpoint.modelId,
+    ...diagnostics,
+  });
+}
 
 // ───────────────────────────── 过程信息：把"系统在做什么"写具体 ─────────────────────────────
 
@@ -510,7 +558,8 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     let parsed: Record<string, unknown>;
     try {
       parsed = extractJsonObject(response.text || '');
-    } catch {
+    } catch (error) {
+      logDesktopDesignFailure('design-turn', endpoint, error, { usage: response.usage, modelCalls: 1, finishReason: response.finishReason });
       return undefined;
     }
     const spec = normalizeSpec(parsed?.spec, allWorlds);
@@ -530,6 +579,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       result = await run(fallback, policy.retryTier);
     } catch (err) {
       if (params.signal?.aborted) throw err;
+      logDesktopDesignFailure('design-turn', fallback, err);
     }
   }
 
@@ -564,7 +614,7 @@ export interface DesignDesktopParams {
   signal?: AbortSignal;
   reg: WorldRegistry;
   onProgress?: (item: ChatTraceItem) => void;
-  onModelUsage?: (usage: TokenUsage, modelCalls: number) => void;
+  onModelUsage?: (usage: TokenUsage, modelCalls: number, finishReason?: string) => void;
   /** 设计思路一出来就回调（先于页面生成），让界面立刻展示 */
   onPlan?: (plan: DesktopDesignPlan) => void;
   /**
@@ -783,7 +833,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     });
     modelCalls++;
     addDesignUsage(usage, response.usage);
-    params.onModelUsage?.(usage, modelCalls);
+    params.onModelUsage?.(usage, modelCalls, response.finishReason);
     return response;
   };
 
@@ -832,19 +882,25 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     startedAt: tManifest,
   });
 
-  const parsed = extractJsonObject(resp.text || '');
-  const html = typeof parsed.html === 'string' ? parsed.html.trim() : '';
-  if (!html || (!/<html/i.test(html) && !/<body/i.test(html) && !/<div/i.test(html))) {
+  let parsed: Record<string, unknown>;
+  let html: string;
+  try {
+    parsed = extractJsonObject(resp.text || '');
+    html = typeof parsed.html === 'string' ? parsed.html.trim() : '';
+    if (!html || (!/<html/i.test(html) && !/<body/i.test(html) && !/<div/i.test(html))) {
+      throw new Error('模型未生成有效的 HTML5 桌面代码');
+    }
+  } catch (error) {
     emit({
       id: 'desktop_step_manifest',
       kind: 'artifact',
-      label: 'HTML 结构校验未通过',
+      label: '桌面输出解析或 HTML 校验失败',
       status: 'error',
       ok: false,
       durationMs: Date.now() - tManifest,
-      detail: '模型未生成有效的 HTML5 桌面代码',
+      detail: error instanceof Error ? error.message : '桌面输出解析失败',
     });
-    throw new Error('模型未生成有效的 HTML5 桌面代码');
+    throw error;
   }
 
   const validCategories: DesktopCategory[] = ['lean', 'quality', 'oee', 'six_sigma', 'mes_form', 'custom'];
