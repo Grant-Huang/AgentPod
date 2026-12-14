@@ -28,7 +28,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 2. 多工作表 Excel→SQLite 分析与 A2UI 联动看板 (`server/excelToSql.ts`)
 - 上传 `.xlsx/.xls` 后，每个工作表自动转为内存 SQLite 关系表，并提取结构化列画像与样本行。
 - 模型通过 `run_sql` 执行严格只读的 `SELECT / WITH` 聚合及多表 `JOIN` 查询，杜绝数字幻觉。
-- 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `metric_grid` / `chart` / `table` / `insight` / `composite` 5 类组件、**26 种通用/制造/精益图表**（含 `pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge` / `yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant` / `gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`）与 **5 类制造分析预设**（`energy_flow` / `production_attainment` / `resource_load` / `state_timeline` / `correlation_matrix`），并与 G-UI 沙箱共用同一套统计引擎（样本标准差、缺失值剔除、SPC 7 点规则、规格限 `lsl`/`usl` 分离、全量样本分析与保异常下采样），并在主对话、A/B 对比、外部世界查询与工作桌面专属会话中统一可用，支持点击下钻联动与全宽经营洞察卡片。
+- 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `metric_grid` / `chart` / `table` / `insight` / `composite` 5 类通用组件，以及结构化试算组件 `scenario`（首版 `shift_capacity` 班次产能与人员配置试算，见 [A2UI_SCENARIO_GUIDE](docs/A2UI_SCENARIO_GUIDE.md)）、**26 种通用/制造/精益图表**（含 `pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge` / `yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant` / `gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`）与 **5 类制造分析预设**（`energy_flow` / `production_attainment` / `resource_load` / `state_timeline` / `correlation_matrix`），并与 G-UI 沙箱共用同一套统计引擎（样本标准差、缺失值剔除、SPC 7 点规则、规格限 `lsl`/`usl` 分离、全量样本分析与保异常下采样），并在主对话、A/B 对比、外部世界查询与工作桌面专属会话中统一可用，支持点击下钻联动与全宽经营洞察卡片。
 
 ### 3. 多格式文档深度解析与交叉问答 (`server/docParser.ts`)
 - 支持解析 `.txt`、`.md`、`.docx`、`.pptx`、`.pdf`、`.csv`、`.json`、`.html`，并提供上下文抽屉支持**在线审阅、编辑文本与手动新增片段**。
@@ -292,6 +292,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── DesktopRemoveModal.tsx       # 桌面移除二选一弹窗（归档 / 彻底删除）
 │       ├── ExecutionTraceAccordion.tsx  # 通用可折叠执行过程（普通会话轨迹与桌面构建步骤）
 │       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 26 种制造/精益/通用可视化图表渲染（含帕累托/瀑布/SPC/热力/仪表/山积/直方图/哑铃/箱线/四象限/甘特/矩形树/龙卷风/VSM/安灯/桑基）
+│       ├── ScenarioCard.tsx             # A2UI scenario 试算组件（会话报告）：参数草案 / 重算 / 恢复基线 / 证据；结果区复用指标卡、图表、表格、提示组件
 │       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD 模态预览
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
 │       ├── UnifiedSettingsModal.tsx     # 统一设置中心（网关/密钥/DAG/认知/词典/技能/工具/世界/全局）

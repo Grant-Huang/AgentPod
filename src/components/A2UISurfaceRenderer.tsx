@@ -1,3 +1,4 @@
+import { ScenarioCard, type ScenarioViews } from './ScenarioCard';
 import React, { createContext, useContext, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -3780,7 +3781,8 @@ function getBaseColSpan(comp: A2UIComponent, autoPair: boolean): 5 | 6 | 7 | 12 
     comp.kind === 'composite' ||
     comp.kind === 'metric_grid' ||
     comp.kind === 'table' ||
-    comp.kind === 'insight'
+    comp.kind === 'insight' ||
+    comp.kind === 'scenario'
   ) {
     return 12;
   }
@@ -3824,6 +3826,14 @@ const COL_SPAN_CLASS: Record<number, string> = {
   12: 'md:col-span-12',
 };
 
+/** 试算组件的结果区复用本文件的指标卡 / 图表 / 表格 / 提示（经注入，避免与 ScenarioCard 互相 import） */
+const SCENARIO_VIEWS: ScenarioViews = {
+  MetricGrid: MetricGridCard,
+  Chart: ChartCard,
+  Table: DataTableCard,
+  Insight: InsightCard,
+};
+
 export function A2UIComponentGroup({
   components,
   forceTwoCol = false,
@@ -3864,6 +3874,7 @@ export function A2UIComponentGroup({
             )}
             {comp.kind === 'insight' && <InsightCard component={comp} />}
             {comp.kind === 'composite' && <CompositeBlockCard component={comp} />}
+            {comp.kind === 'scenario' && <ScenarioCard component={comp} views={SCENARIO_VIEWS} />}
           </div>
         );
       })}

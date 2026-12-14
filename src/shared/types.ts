@@ -1,3 +1,4 @@
+import type { ScenarioComponent } from './scenarioShiftCapacity.ts';
 import type { DesktopDesignConfig, DesktopDesignRound, DesktopDesignTurn } from './desktopTypes';
 import type { DesktopDesignSpec } from './desktopSpec';
 
@@ -325,7 +326,9 @@ export type A2UIComponent =
       linkField?: string;
       linked?: boolean;
       children: A2UIComponent[];
-    };
+    }
+  /** 结构化试算组件（issue #104）：只携带输入，结果由渲染端用同一确定性内核现算 */
+  | ScenarioComponent;
 
 export interface A2UISurface {
   surfaceId: string;

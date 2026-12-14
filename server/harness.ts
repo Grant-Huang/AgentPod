@@ -26,6 +26,7 @@ import {
   toFiniteNumber,
   type SpcAnalysis,
 } from '../src/shared/a2uiCharts.ts';
+import { parseScenarioComponent } from '../src/shared/scenarioShiftCapacity.ts';
 import { createArtifactFile } from './artifacts.ts';
 import {
   buildCognitivePromptBlocks,
@@ -992,6 +993,11 @@ export function normalizeA2UIComponents(
           : 'info') as 'info' | 'positive' | 'warning',
         layout,
       });
+    } else if (kind === 'scenario') {
+      // 试算组件只做形状检查并原样保留输入；业务校验和计算由确定性内核在渲染端执行，
+      // 错误会如实展示在组件里，不在这里静默丢弃
+      const scenario = parseScenarioComponent(item, id);
+      if (scenario) valid.push(scenario);
     } else if (kind === 'composite') {
       let rawChildren: unknown = Array.isArray(item.children) ? item.children : undefined;
       if (!Array.isArray(rawChildren) && typeof item.childrenJson === 'string') {

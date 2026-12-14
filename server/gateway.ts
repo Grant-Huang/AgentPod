@@ -641,10 +641,18 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
             id: { type: Type.STRING },
             kind: {
               type: Type.STRING,
-              description: 'metric_grid | chart | table | insight | composite',
+              description: 'metric_grid | chart | table | insight | composite | scenario',
             },
             title: { type: Type.STRING },
             subtitle: { type: Type.STRING },
+            scenarioType: {
+              type: Type.STRING,
+              description:
+                "Only for kind='scenario': registered calculator, currently 'shift_capacity' (shift steady-state capacity and headcount what-if for a single product, serial processes, fixed shifts). Provide snapshotJson (baseline facts with source/as-of, from real data only — never invent values), baselineJson (per-process headcount etc.) and optional scenarioJson as JSON strings. Computation is done deterministically by the runtime; read-only, never writes MES.",
+            },
+            snapshotJson: { type: Type.STRING, description: "scenario only: JSON string of the baseline fact snapshot." },
+            baselineJson: { type: Type.STRING, description: "scenario only: JSON string of baseline parameters." },
+            scenarioJson: { type: Type.STRING, description: "scenario only: optional JSON string of initial what-if parameters." },
             chartType: {
               type: Type.STRING,
               description:

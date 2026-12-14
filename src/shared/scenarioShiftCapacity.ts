@@ -151,6 +151,8 @@ export interface ShiftCapacityEngine {
   };
   isStale(result: ShiftCapacityResult | null, snapshot: ShiftCapacitySnapshot, params: ShiftCapacityParams): boolean;
   createResultGate(): { begin(): number; accept(token: number): boolean; latest(): number };
+  /** 键排序的稳定序列化，界面用它判断「草案是否和上次计算的参数一致」 */
+  stableStringify(value: unknown): string;
 }
 
 /** 全站共用的单例；沙箱里则是同一个工厂函数在 iframe 内各自实例化 */
@@ -160,3 +162,73 @@ export const deriveScenario = shiftCapacityEngine.deriveScenario;
 export const compareResults = shiftCapacityEngine.compareResults;
 export const isStale = shiftCapacityEngine.isStale;
 export const createResultGate = shiftCapacityEngine.createResultGate;
+
+// ───────────────────────── A2UI 组件形态与解析 ─────────────────────────
+
+/** 已注册的试算计算器。首版只有 shift_capacity；未注册的类型一律拒绝，不猜 */
+export const SCENARIO_TYPES = ['shift_capacity'] as const;
+export type ScenarioType = (typeof SCENARIO_TYPES)[number];
+
+/**
+ * A2UI `scenario` 结构组件。
+ * 组件只携带「输入」（快照 + 基线参数 + 可选的初始方案参数），**不携带结果**：
+ * 结果由渲染端用同一个确定性内核现算，所以会话报告和桌面沙箱永远一致，也不会出现存了旧结果的组件。
+ */
+export interface ScenarioComponent {
+  id: string;
+  kind: 'scenario';
+  scenarioType: ScenarioType;
+  title: string;
+  subtitle?: string;
+  layout?: 'full';
+  snapshot: ShiftCapacitySnapshot;
+  baseline: ShiftCapacityParams;
+  /** 初始方案参数；缺省时方案 = 基线 */
+  scenario?: ShiftCapacityParams;
+}
+
+/** 单个 JSON 字符串字段的长度上限，防止把整库塞进组件 */
+const MAX_SCENARIO_JSON_CHARS = 200_000;
+
+function readJsonField(item: Record<string, unknown>, key: string): unknown {
+  const direct = item[key];
+  if (direct && typeof direct === 'object') return direct;
+  const asJson = item[`${key}Json`];
+  if (typeof asJson === 'string' && asJson.length <= MAX_SCENARIO_JSON_CHARS) {
+    try {
+      return JSON.parse(asJson);
+    } catch {
+      return undefined;
+    }
+  }
+  return undefined;
+}
+
+const isPlainObject = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/**
+ * 把模型给出的原始项解析成 `scenario` 组件；形状不对就返回 null（调用方丢弃）。
+ * 只做**形状**检查（能不能装进组件）；单位、范围、日历、可行性等业务校验由计算内核执行，
+ * 错误会在结果的 `inputErrors` 里逐条列出，界面如实展示，不在这里静默吞掉。
+ */
+export function parseScenarioComponent(item: Record<string, unknown>, id: string): ScenarioComponent | null {
+  const scenarioType = String(item.scenarioType || '');
+  if (!(SCENARIO_TYPES as readonly string[]).includes(scenarioType)) return null;
+  const snapshot = readJsonField(item, 'snapshot');
+  const baseline = readJsonField(item, 'baseline');
+  const scenario = readJsonField(item, 'scenario');
+  if (!isPlainObject(snapshot) || !Array.isArray(snapshot.processes)) return null;
+  if (!isPlainObject(baseline) || !isPlainObject(baseline.processes)) return null;
+  if (scenario !== undefined && !(isPlainObject(scenario) && isPlainObject(scenario.processes))) return null;
+  return {
+    id,
+    kind: 'scenario',
+    scenarioType: scenarioType as ScenarioType,
+    title: typeof item.title === 'string' && item.title ? item.title : '班次产能与人员配置试算',
+    subtitle: typeof item.subtitle === 'string' ? item.subtitle : undefined,
+    layout: 'full',
+    snapshot: snapshot as unknown as ShiftCapacitySnapshot,
+    baseline: baseline as unknown as ShiftCapacityParams,
+    scenario: scenario === undefined ? undefined : (scenario as unknown as ShiftCapacityParams),
+  };
+}
