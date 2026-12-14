@@ -648,14 +648,22 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
             chartType: {
               type: Type.STRING,
               description:
-                'bar | horizontal_bar | stacked_bar | combo | line | area | pie | scatter | radar | funnel',
+                'bar | horizontal_bar | stacked_bar | combo | line | area | pie | scatter | radar | funnel | pareto | waterfall | spc_control | heatmap | gauge | yamazumi | histogram | dumbbell | boxplot | quadrant | gantt | treemap | tornado | vsm | andon | sankey',
             },
             layout: {
               type: Type.STRING,
               description: 'full | half | wide | narrow (or bento/split_2 for composite)',
             },
-            xKey: { type: Type.STRING },
-            labelKey: { type: Type.STRING },
+            xKey: {
+              type: Type.STRING,
+              description:
+                'Category/time/station/task field (for sankey: source node; for quadrant/scatter: numeric X field; for vsm: step name in flow order).',
+            },
+            labelKey: {
+              type: Type.STRING,
+              description:
+                'Optional dimension/group/status/target field (for heatmap: row dimension; for treemap: parent group; for gantt: status/line; for andon: status text; for sankey: target node).',
+            },
             series: {
               type: Type.ARRAY,
               items: {
@@ -666,6 +674,21 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
                   color: { type: Type.STRING },
                 },
                 required: ['dataKey', 'name'],
+              },
+            },
+            thresholds: {
+              type: Type.OBJECT,
+              description:
+                'Optional target/xTarget/yTarget/UCL/LCL/min/max/unit for spc_control, gauge, yamazumi, histogram, dumbbell, quadrant, gantt, tornado, vsm, or andon.',
+              properties: {
+                target: { type: Type.NUMBER },
+                xTarget: { type: Type.NUMBER },
+                yTarget: { type: Type.NUMBER },
+                ucl: { type: Type.NUMBER },
+                lcl: { type: Type.NUMBER },
+                min: { type: Type.NUMBER },
+                max: { type: Type.NUMBER },
+                unit: { type: Type.STRING },
               },
             },
             dataJson: { type: Type.STRING },

@@ -347,15 +347,19 @@ export function DesktopWorkspace({
                 type="button"
                 data-desktop-chat-toggle
                 onClick={() =>
-                  setChatDockMode((prev) => (prev === 'expanded' ? 'minimized' : 'expanded'))
+                  setChatDockMode((prev) =>
+                    prev === 'minimized' ? 'compact' : prev === 'compact' ? 'expanded' : 'minimized',
+                  )
                 }
                 title={
-                  chatDockMode === 'expanded'
-                    ? '收起到右下角会话图标'
-                    : '展开当前桌面专属悬浮会话'
+                  chatDockMode === 'minimized'
+                    ? '恢复桌面会话小窗（输入框 + 一行历史）'
+                    : chatDockMode === 'compact'
+                      ? '展开当前桌面专属悬浮会话'
+                      : '收起到右下角会话图标'
                 }
                 className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-md border transition-colors ${
-                  chatDockMode === 'expanded'
+                  chatDockMode !== 'minimized'
                     ? 'border-blue-300 bg-blue-50 text-blue-700 font-medium'
                     : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
                 }`}

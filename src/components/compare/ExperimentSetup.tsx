@@ -5,8 +5,8 @@
  * A、B 的初始值都来自全局设置，两侧都可以改。其余一切（附件、上下文规则、其余设置）两侧相同。
  * 底部输入框的发送即"运行实验"，所以这里只负责配置，不放运行按钮。
  */
-import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, FlaskConical, Info } from 'lucide-react';
+import { useState } from 'react';
+import { AlertTriangle, Info } from 'lucide-react';
 import type { CompareVariantValue, GatewaySettings, ProviderStatus, ThinkingSetting } from '../../shared/types';
 import {
   describeExperiment,
@@ -209,8 +209,7 @@ export function ExperimentSetup({
   providers,
   onJumpToKeys,
   disabled,
-  compact,
-  expandToken,
+  drawer,
 }: {
   draft: ExperimentDraft;
   onChange: (next: ExperimentDraft) => void;
@@ -219,25 +218,11 @@ export function ExperimentSetup({
   providers: ProviderStatus[];
   onJumpToKeys: () => void;
   disabled?: boolean;
-  /** 已有实验时折叠成"下一个实验"，默认收起 */
-  compact?: boolean;
-  /** 每次变化（"基于此再来一次"）都展开并滚动到这里 */
-  expandToken?: number;
+  /** 作为输入框上方的轻量「调整 A/B 变量」折叠区渲染 */
+  drawer?: boolean;
 }) {
   const run = draft.run ?? DEFAULT_RUN_OPTIONS;
   const [tipsCollapsed, setTipsCollapsed] = useState(loadTipsCollapsed);
-  const [open, setOpen] = useState(!compact);
-  const rootRef = useRef<HTMLDivElement>(null);
-  // 有了第一个实验后自动折叠成"下一个实验"
-  useEffect(() => {
-    setOpen(!compact);
-  }, [compact]);
-  // 外部请求展开（如"基于此再来一次"）：展开并滚动到可见
-  useEffect(() => {
-    if (!expandToken) return;
-    setOpen(true);
-    requestAnimationFrame(() => rootRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }));
-  }, [expandToken]);
   const spec = draftToSpec(draft, settings);
   const check = validateExperiment(spec);
 
@@ -379,18 +364,8 @@ export function ExperimentSetup({
     </div>
   );
 
-  if (compact) {
-    return (
-      <div ref={rootRef} className="rounded-xl border border-dashed border-slate-300 bg-white/60 px-4 py-3">
-        <button type="button" onClick={() => setOpen((v) => !v)} className="flex w-full items-center gap-2 text-xs font-semibold text-slate-700">
-          {open ? <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} /> : <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />}
-          <FlaskConical className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
-          下一个实验
-          <span className="font-normal text-slate-500 truncate">{check.ok ? describeExperiment(spec) : '（调整配置后，在下方输入框发送即可运行）'}</span>
-        </button>
-        {open && <div className="mt-3">{body}</div>}
-      </div>
-    );
+  if (drawer) {
+    return body;
   }
   return (
     <div className="space-y-5 py-4 sm:py-8">

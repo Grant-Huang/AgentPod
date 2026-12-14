@@ -19,10 +19,13 @@ import {
   PolarRadiusAxis,
   Radar,
   RadarChart,
+  ReferenceArea,
+  ReferenceLine,
   ResponsiveContainer,
   Scatter,
   ScatterChart,
   Tooltip,
+  Treemap,
   XAxis,
   YAxis,
   ZAxis,
@@ -41,7 +44,28 @@ import {
   Layers,
   X,
 } from 'lucide-react';
-import type { A2UIChartType, A2UIComponent, A2UISurface } from '../shared/types';
+import type { A2UIComponent, A2UISurface } from '../shared/types';
+import {
+  analyzeQuadrantData,
+  analyzeSpcSeries,
+  buildAndonTiles,
+  buildBoxplotGroups,
+  buildDumbbellRows,
+  buildGanttBars,
+  buildGaugeItems,
+  buildHeatmapMatrix,
+  buildHistogramAnalysis,
+  buildParetoRows,
+  buildSankeyGraph,
+  buildTornadoRows,
+  buildTreemapNodes,
+  buildVsmAnalysis,
+  buildWaterfallRows,
+  buildYamazumiData,
+  isGanttTimeString,
+  normalizeA2UIChartType,
+  parseA2UIChartThresholds,
+} from '../shared/a2uiCharts';
 import { MermaidBlock } from './MermaidBlock';
 
 const SERIES_COLORS = ['#2563EB', '#0EA5E9', '#16A34A', '#D97706', '#6366F1', '#DC2626'];
@@ -332,6 +356,1143 @@ function FunnelChartList({
   );
 }
 
+function HeatmapMatrixView({
+  component,
+  linkingEnabled = false,
+}: {
+  component: Extract<A2UIComponent, { kind: 'chart' }>;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const matrix = buildHeatmapMatrix(
+    component.data,
+    component.xKey,
+    component.labelKey,
+    component.series
+  );
+  const span = matrix.max - matrix.min;
+
+  const cellStyle = (val: number | null) => {
+    if (val === null) {
+      return { backgroundColor: '#F8FAFC', color: '#94A3B8' };
+    }
+    const t = span > 0 ? Math.max(0, Math.min(1, (val - matrix.min) / span)) : 0.5;
+    // 从浅蓝绿过渡到琥珀/深蓝（浅色底高对比、深色格自动反白字）
+    if (t < 0.35) {
+      return { backgroundColor: `rgba(37, 99, 235, ${(0.08 + t * 0.45).toFixed(2)})`, color: '#1E293B' };
+    }
+    if (t < 0.72) {
+      return { backgroundColor: `rgba(217, 119, 6, ${(0.18 + (t - 0.35) * 0.9).toFixed(2)})`, color: '#0F172A' };
+    }
+    const alpha = Math.min(0.92, 0.55 + (t - 0.72) * 1.3);
+    return { backgroundColor: `rgba(220, 38, 38, ${alpha.toFixed(2)})`, color: alpha >= 0.7 ? '#FFFFFF' : '#7F1D1D' };
+  };
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+        <span>
+          {matrix.rowField} × {matrix.colLabels.length} 维度
+          {linkingEnabled ? '（点击行标题或单元格可联动）' : ''}
+        </span>
+        <div className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+          <span>低 {matrix.min.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
+          <span className="inline-flex h-2 w-16 rounded-full overflow-hidden border border-slate-200">
+            <span className="flex-1 bg-blue-100" />
+            <span className="flex-1 bg-amber-300" />
+            <span className="flex-1 bg-red-600" />
+          </span>
+          <span>高 {matrix.max.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto">
+        <table className="w-full border-separate border-spacing-1 text-xs">
+          <thead>
+            <tr>
+              <th className="text-left px-2 py-1 text-[11px] font-medium text-slate-500 whitespace-nowrap">
+                {matrix.rowField}
+              </th>
+              {matrix.colLabels.map((col) => (
+                <th
+                  key={col}
+                  className="text-center px-2 py-1 text-[11px] font-medium text-slate-600 whitespace-nowrap"
+                >
+                  {col}
+                </th>
+              ))}
+            </tr>
+          </thead>
+          <tbody>
+            {matrix.rowLabels.slice(0, 14).map((rLabel, rIdx) => {
+              const rowSelected = linkingEnabled && activeFilter?.value === rLabel;
+              const rowDimmed = Boolean(linkingEnabled && activeFilter && !rowSelected);
+              return (
+                <tr key={rLabel} className={rowDimmed ? 'opacity-40' : 'opacity-100'}>
+                  <td className="pr-2 py-0.5 whitespace-nowrap">
+                    <button
+                      type="button"
+                      disabled={!linkingEnabled}
+                      onClick={() => linkingEnabled && toggleFilter(matrix.rowField, rLabel, component.title)}
+                      className={`text-left text-xs font-medium truncate max-w-[140px] ${
+                        linkingEnabled ? 'hover:text-blue-600 cursor-pointer' : 'cursor-default'
+                      } ${rowSelected ? 'text-blue-700 font-semibold underline underline-offset-2' : 'text-slate-700'}`}
+                      title={rLabel}
+                    >
+                      {rLabel}
+                    </button>
+                  </td>
+                  {matrix.cells[rIdx].map((val, cIdx) => {
+                    const colLabel = matrix.colLabels[cIdx];
+                    const style = cellStyle(val);
+                    return (
+                      <td key={colLabel} className="p-0">
+                        <button
+                          type="button"
+                          disabled={!linkingEnabled}
+                          onClick={() =>
+                            linkingEnabled && toggleFilter(matrix.rowField, rLabel, component.title)
+                          }
+                          style={style}
+                          title={`${rLabel} / ${colLabel}: ${val === null ? '无数据' : val}`}
+                          className={`w-full min-w-[52px] h-8 px-1.5 rounded-md font-mono tabular-nums text-[11px] font-medium flex items-center justify-center transition-opacity ${
+                            linkingEnabled ? 'hover:ring-1 hover:ring-slate-400 cursor-pointer' : 'cursor-default'
+                          }`}
+                        >
+                          {val === null ? '—' : val.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                        </button>
+                      </td>
+                    );
+                  })}
+                </tr>
+              );
+            })}
+          </tbody>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+function GaugeBulletView({
+  component,
+  linkingEnabled = false,
+}: {
+  component: Extract<A2UIComponent, { kind: 'chart' }>;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const items = buildGaugeItems(
+    component.data,
+    component.xKey,
+    component.labelKey,
+    component.series,
+    component.thresholds
+  );
+  const dimField = component.labelKey || component.xKey;
+
+  const toneColor = (status: 'good' | 'warn' | 'critical') =>
+    status === 'good' ? '#16A34A' : status === 'warn' ? '#D97706' : '#DC2626';
+
+  if (items.length === 1) {
+    const item = items[0];
+    const strokeColor = toneColor(item.status);
+    // 半圆 SVG 弧线（中心 110,104，半径 78）
+    const r = 78;
+    const cx = 110;
+    const cy = 104;
+    const halfCircumference = Math.PI * r;
+    const dashOffset = halfCircumference * (1 - item.pct / 100);
+    const targetAngle = item.targetPct !== undefined ? Math.PI * (1 - item.targetPct / 100) : null;
+    const targetX1 = targetAngle !== null ? cx + (r - 12) * Math.cos(targetAngle) : 0;
+    const targetY1 = targetAngle !== null ? cy - (r - 12) * Math.sin(targetAngle) : 0;
+    const targetX2 = targetAngle !== null ? cx + (r + 12) * Math.cos(targetAngle) : 0;
+    const targetY2 = targetAngle !== null ? cy - (r + 12) * Math.sin(targetAngle) : 0;
+
+    return (
+      <div className="flex flex-col items-center justify-center py-2 space-y-2">
+        <svg viewBox="0 0 220 124" className="w-full max-w-[260px] h-auto overflow-visible" aria-label={item.label}>
+          <path
+            d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
+            fill="none"
+            stroke="#E2E8F0"
+            strokeWidth="14"
+            strokeLinecap="round"
+          />
+          <path
+            d={`M ${cx - r} ${cy} A ${r} ${r} 0 0 1 ${cx + r} ${cy}`}
+            fill="none"
+            stroke={strokeColor}
+            strokeWidth="14"
+            strokeLinecap="round"
+            strokeDasharray={halfCircumference}
+            strokeDashoffset={dashOffset}
+          />
+          {targetAngle !== null && (
+            <line
+              x1={targetX1}
+              y1={targetY1}
+              x2={targetX2}
+              y2={targetY2}
+              stroke="#0F172A"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+            />
+          )}
+          <text
+            x={cx}
+            y={cy - 18}
+            textAnchor="middle"
+            className="fill-slate-900 font-mono font-bold"
+            style={{ fontSize: '24px' }}
+          >
+            {item.value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+            {item.unit ? item.unit : ''}
+          </text>
+          <text
+            x={cx}
+            y={cy + 2}
+            textAnchor="middle"
+            className="fill-slate-500"
+            style={{ fontSize: '11px' }}
+          >
+            {item.label}
+          </text>
+          <text x={cx - r} y={cy + 16} textAnchor="middle" className="fill-slate-400 font-mono" style={{ fontSize: '10px' }}>
+            {item.min}
+          </text>
+          <text x={cx + r} y={cy + 16} textAnchor="middle" className="fill-slate-400 font-mono" style={{ fontSize: '10px' }}>
+            {item.max}
+          </text>
+        </svg>
+
+        <div className="flex flex-wrap items-center justify-center gap-3 text-xs text-slate-600 font-mono tabular-nums">
+          <span>达成率 {item.pct}%</span>
+          {item.target !== undefined && (
+            <span>
+              目标线 {item.target.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+              {item.unit || ''}（差值 {(item.value - item.target) >= 0 ? '+' : ''}
+              {(item.value - item.target).toLocaleString('zh-CN', { maximumFractionDigits: 2 })}）
+            </span>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex items-center justify-between text-[11px] text-slate-400 px-0.5">
+        <span>{linkingEnabled ? '点击条目可联动筛选' : dimField}</span>
+        <span>实际值 / 目标线</span>
+      </div>
+      <div className="space-y-2">
+        {items.slice(0, 12).map((item, idx) => {
+          const isSelected = linkingEnabled && activeFilter?.value === item.label;
+          const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+          const barColor = toneColor(item.status);
+          return (
+            <div
+              key={idx}
+              role={linkingEnabled ? 'button' : undefined}
+              tabIndex={linkingEnabled ? 0 : undefined}
+              onClick={linkingEnabled ? () => toggleFilter(dimField, item.label, component.title) : undefined}
+              className={`rounded-md px-2 py-1.5 transition-all ${
+                linkingEnabled ? 'cursor-pointer hover:bg-slate-50' : ''
+              } ${isSelected ? 'bg-blue-50/80 ring-1 ring-blue-300' : ''} ${
+                isDimmed ? 'opacity-40' : 'opacity-100'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-2 text-xs mb-1">
+                <span className="font-medium text-slate-800 truncate">{item.label}</span>
+                <div className="flex items-center gap-2 font-mono tabular-nums shrink-0">
+                  <span className="font-semibold text-slate-900">
+                    {item.value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                    {item.unit || ''}
+                  </span>
+                  {item.target !== undefined && (
+                    <span className="text-[11px] text-slate-400">
+                      / 目标 {item.target.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                      {item.unit || ''}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="relative h-3 w-full rounded bg-slate-100 overflow-visible">
+                {/* 60% / 80% 区间背景参考 */}
+                <div className="absolute inset-y-0 left-0 w-[60%] bg-slate-200/50 rounded-l pointer-events-none" />
+                <div className="absolute inset-y-0 left-[60%] w-[20%] bg-slate-200/25 pointer-events-none" />
+                <div
+                  className="relative h-full rounded transition-all duration-300"
+                  style={{ width: `${item.pct}%`, backgroundColor: barColor }}
+                />
+                {item.targetPct !== undefined && (
+                  <div
+                    className="absolute -top-0.5 -bottom-0.5 w-0.5 bg-slate-900 z-10 pointer-events-none"
+                    style={{ left: `calc(${item.targetPct}% - 1px)` }}
+                    title={`目标 ${item.target}${item.unit || ''}`}
+                  />
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function DumbbellChartView({
+  component,
+  linkingEnabled = false,
+}: {
+  component: Extract<A2UIComponent, { kind: 'chart' }>;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const dimField = component.labelKey || component.xKey;
+  const { rows, beforeName, afterName, unit } = buildDumbbellRows(
+    component.data,
+    dimField,
+    component.series,
+    component.thresholds
+  );
+
+  if (rows.length === 0) {
+    return <div className="text-xs text-slate-400 py-6 text-center">暂无对比数据</div>;
+  }
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pb-1 border-b border-slate-100">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full border-2 border-slate-500 bg-white inline-block" />
+            {beforeName}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
+            {afterName}
+          </span>
+        </div>
+        <span className="text-slate-400">
+          {linkingEnabled ? '点击条目可联动筛选' : '前后对比与变化幅度'}
+        </span>
+      </div>
+
+      <div className="space-y-2">
+        {rows.slice(0, 16).map((row, idx) => {
+          const isSelected = linkingEnabled && activeFilter?.value === row.label;
+          const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+          const leftPct = Math.min(row.beforePct, row.afterPct);
+          const widthPct = Math.max(0.8, Math.abs(row.afterPct - row.beforePct));
+          const trackColor =
+            row.delta < 0 ? '#0D9488' : row.delta > 0 ? '#2563EB' : '#94A3B8';
+
+          return (
+            <div
+              key={`${row.label}_${idx}`}
+              role={linkingEnabled ? 'button' : undefined}
+              tabIndex={linkingEnabled ? 0 : undefined}
+              onClick={
+                linkingEnabled
+                  ? () => toggleFilter(dimField, row.label, component.title)
+                  : undefined
+              }
+              className={`flex items-center gap-3 rounded-md px-2 py-1.5 transition-all ${
+                linkingEnabled ? 'cursor-pointer hover:bg-slate-50' : ''
+              } ${isSelected ? 'bg-blue-50/80 ring-1 ring-blue-300' : ''} ${
+                isDimmed ? 'opacity-40' : 'opacity-100'
+              }`}
+            >
+              <span
+                className="w-24 sm:w-28 shrink-0 text-xs font-medium text-slate-700 truncate"
+                title={row.label}
+              >
+                {row.label}
+              </span>
+
+              <div className="relative flex-1 h-5 flex items-center">
+                <div className="w-full h-0.5 bg-slate-100 rounded-full" />
+                <div
+                  className="absolute h-1 rounded-full transition-all duration-300"
+                  style={{
+                    left: `${leftPct}%`,
+                    width: `${widthPct}%`,
+                    backgroundColor: trackColor,
+                  }}
+                />
+                <div
+                  className="absolute w-3 h-3 rounded-full border-2 border-slate-500 bg-white shadow-2xs"
+                  style={{ left: `calc(${row.beforePct}% - 6px)` }}
+                  title={`${beforeName}: ${row.before}${unit || ''}`}
+                />
+                <div
+                  className="absolute w-3.5 h-3.5 rounded-full bg-blue-600 ring-2 ring-white shadow-2xs"
+                  style={{ left: `calc(${row.afterPct}% - 7px)` }}
+                  title={`${afterName}: ${row.after}${unit || ''}`}
+                />
+              </div>
+
+              <div className="w-36 sm:w-44 shrink-0 text-right font-mono tabular-nums text-[11px] flex items-center justify-end gap-1.5">
+                <span className="text-slate-500">
+                  {row.before.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                </span>
+                <span className="text-slate-300">→</span>
+                <span className="font-semibold text-slate-900">
+                  {row.after.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                  {unit || ''}
+                </span>
+                {row.deltaPct !== null && (
+                  <span
+                    className={`px-1 py-0.5 rounded text-[10px] font-medium ${
+                      row.delta < 0
+                        ? 'bg-teal-50 text-teal-700'
+                        : row.delta > 0
+                          ? 'bg-blue-50 text-blue-700'
+                          : 'bg-slate-100 text-slate-500'
+                    }`}
+                  >
+                    {row.delta > 0 ? '+' : ''}
+                    {row.deltaPct}%
+                  </span>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function BoxplotChartView({
+  component,
+  linkingEnabled = false,
+}: {
+  component: Extract<A2UIComponent, { kind: 'chart' }>;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const dimField = component.labelKey || component.xKey;
+  const { groups, globalMin, globalMax } = buildBoxplotGroups(
+    component.data,
+    dimField,
+    component.series
+  );
+
+  if (groups.length === 0) {
+    return <div className="text-xs text-slate-400 py-6 text-center">暂无分布数据</div>;
+  }
+
+  const span = globalMax - globalMin || 1;
+  const toPct = (v: number) => Math.max(0, Math.min(100, ((v - globalMin) / span) * 100));
+  const unit = component.thresholds?.unit || '';
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pb-1 border-b border-slate-100">
+        <div className="flex items-center gap-3 font-mono tabular-nums">
+          <span>区间 {globalMin} ~ {globalMax}{unit}</span>
+          <span className="inline-flex items-center gap-1 font-sans">
+            <span className="w-3 h-2.5 rounded-2xs bg-blue-100 border border-blue-500 inline-block" />
+            Q1~Q3
+          </span>
+          <span className="inline-flex items-center gap-1 font-sans">
+            <span className="w-0.5 h-3 bg-blue-800 inline-block" />
+            中位数
+          </span>
+          <span className="inline-flex items-center gap-1 font-sans">
+            <span className="w-2 h-2 rounded-full bg-red-600 inline-block" />
+            离群点
+          </span>
+        </div>
+        <span className="text-slate-400">{linkingEnabled ? '点击行可联动筛选' : dimField}</span>
+      </div>
+
+      <div className="space-y-2">
+        {groups.slice(0, 16).map((g, idx) => {
+          const isSelected = linkingEnabled && activeFilter?.value === g.label;
+          const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+          const wLow = toPct(g.whiskerLow);
+          const wHigh = toPct(g.whiskerHigh);
+          const q1Pct = toPct(g.q1);
+          const q3Pct = toPct(g.q3);
+          const medPct = toPct(g.median);
+          const iqr = Number((g.q3 - g.q1).toFixed(2));
+          const summaryTitle = `${g.label} | Min:${g.min} Q1:${g.q1} 中位:${g.median} Q3:${g.q3} Max:${g.max}${
+            g.outliers.length > 0 ? ` 离群:${g.outliers.join(', ')}` : ''
+          }`;
+
+          return (
+            <div
+              key={`${g.label}_${idx}`}
+              role={linkingEnabled ? 'button' : undefined}
+              tabIndex={linkingEnabled ? 0 : undefined}
+              title={summaryTitle}
+              onClick={
+                linkingEnabled
+                  ? () => toggleFilter(dimField, g.label, component.title)
+                  : undefined
+              }
+              className={`flex items-center gap-3 rounded-md px-2 py-1.5 transition-all ${
+                linkingEnabled ? 'cursor-pointer hover:bg-slate-50' : ''
+              } ${isSelected ? 'bg-blue-50/80 ring-1 ring-blue-300' : ''} ${
+                isDimmed ? 'opacity-40' : 'opacity-100'
+              }`}
+            >
+              <div className="w-24 sm:w-28 shrink-0 flex items-center justify-between gap-1">
+                <span className="text-xs font-medium text-slate-700 truncate">{g.label}</span>
+                {g.count > 1 && (
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">n={g.count}</span>
+                )}
+              </div>
+
+              <div className="relative flex-1 h-6 flex items-center">
+                <div className="w-full h-px bg-slate-100" />
+                {/* 须线 */}
+                <div
+                  className="absolute h-0.5 bg-slate-400"
+                  style={{ left: `${wLow}%`, width: `${Math.max(0.5, wHigh - wLow)}%` }}
+                />
+                <div
+                  className="absolute w-0.5 h-2.5 bg-slate-400"
+                  style={{ left: `${wLow}%` }}
+                />
+                <div
+                  className="absolute w-0.5 h-2.5 bg-slate-400"
+                  style={{ left: `${wHigh}%` }}
+                />
+                {/* Q1~Q3 箱体 */}
+                <div
+                  className="absolute h-4 rounded-2xs bg-blue-100/90 border border-blue-500"
+                  style={{
+                    left: `${q1Pct}%`,
+                    width: `${Math.max(1.2, q3Pct - q1Pct)}%`,
+                  }}
+                />
+                {/* 中位线 */}
+                <div
+                  className="absolute w-0.5 h-5 bg-blue-800"
+                  style={{ left: `calc(${medPct}% - 1px)` }}
+                />
+                {/* 离群点 */}
+                {g.outliers.map((outVal, oIdx) => (
+                  <div
+                    key={`out_${oIdx}`}
+                    className="absolute w-2 h-2 rounded-full bg-red-600 ring-1 ring-white"
+                    style={{ left: `calc(${toPct(outVal)}% - 4px)` }}
+                    title={`离群值: ${outVal}${unit}`}
+                  />
+                ))}
+              </div>
+
+              <div className="w-36 sm:w-44 shrink-0 text-right font-mono tabular-nums text-[11px] text-slate-600">
+                <span className="font-semibold text-slate-900">
+                  中位 {g.median}{unit}
+                </span>
+                <span className="text-slate-400 ml-1.5">IQR {iqr}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function GanttChartView({
+  component,
+  linkingEnabled = false,
+}: {
+  component: Extract<A2UIComponent, { kind: 'chart' }>;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const analysis = buildGanttBars(
+    component.data,
+    component.xKey,
+    component.labelKey,
+    component.series,
+    component.thresholds
+  );
+
+  if (analysis.bars.length === 0) {
+    return <div className="text-xs text-slate-400 py-6 text-center">暂无排程时间轴数据</div>;
+  }
+
+  const groupColors = new Map<string, string>();
+  let colorIdx = 0;
+  const resolveBarColor = (group?: string) => {
+    if (!group) return '#2563EB';
+    if (/(停机|故障|报警|异常|delay|stop|error)/i.test(group)) return '#DC2626';
+    if (/(换型|调试|预警|等待|setup|warn)/i.test(group)) return '#D97706';
+    if (/(运行|正常|完成|run|done|ok)/i.test(group)) return '#16A34A';
+    const cached = groupColors.get(group);
+    if (cached) return cached;
+    const assigned = SERIES_COLORS[colorIdx % SERIES_COLORS.length];
+    colorIdx++;
+    groupColors.set(group, assigned);
+    return assigned;
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pb-1 border-b border-slate-100 font-mono tabular-nums">
+        <span>
+          时间窗 {analysis.minDisplay} ~ {analysis.maxDisplay}
+        </span>
+        <div className="flex items-center gap-3 font-sans">
+          {analysis.targetDisplay && (
+            <span className="text-red-600 font-mono">参考线 {analysis.targetDisplay}</span>
+          )}
+          <span className="text-slate-400">
+            {linkingEnabled ? '点击条块可联动筛选' : `${analysis.bars.length} 项排程`}
+          </span>
+        </div>
+      </div>
+
+      <div className="space-y-2 relative">
+        {analysis.bars.slice(0, 18).map((bar, idx) => {
+          const dimField = component.labelKey && bar.group ? component.labelKey : component.xKey;
+          const dimVal = component.labelKey && bar.group ? bar.group : bar.label;
+          const isSelected =
+            linkingEnabled &&
+            (activeFilter?.value === bar.label || (bar.group && activeFilter?.value === bar.group));
+          const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+          const color = resolveBarColor(bar.group);
+
+          return (
+            <div
+              key={`${bar.label}_${idx}`}
+              role={linkingEnabled ? 'button' : undefined}
+              tabIndex={linkingEnabled ? 0 : undefined}
+              onClick={
+                linkingEnabled
+                  ? () => toggleFilter(dimField, dimVal, component.title)
+                  : undefined
+              }
+              title={`${bar.label}${bar.group ? ` (${bar.group})` : ''}: ${bar.startDisplay} ~ ${bar.endDisplay} (${bar.durationDisplay})`}
+              className={`flex items-center gap-3 rounded-md px-2 py-1 transition-all ${
+                linkingEnabled ? 'cursor-pointer hover:bg-slate-50' : ''
+              } ${isSelected ? 'bg-blue-50/80 ring-1 ring-blue-300' : ''} ${
+                isDimmed ? 'opacity-40' : 'opacity-100'
+              }`}
+            >
+              <div className="w-28 sm:w-36 shrink-0 flex items-center justify-between gap-1.5 min-w-0">
+                <span className="text-xs font-medium text-slate-800 truncate">{bar.label}</span>
+                {bar.group && (
+                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] shrink-0 max-w-[64px] truncate">
+                    {bar.group}
+                  </span>
+                )}
+              </div>
+
+              <div className="relative flex-1 h-5 bg-slate-100/80 rounded overflow-hidden">
+                {analysis.targetPct !== undefined && (
+                  <div
+                    className="absolute inset-y-0 border-l-2 border-dashed border-red-500 z-10 pointer-events-none"
+                    style={{ left: `${analysis.targetPct}%` }}
+                  />
+                )}
+                <div
+                  className="absolute top-1 bottom-1 rounded-xs transition-all duration-300"
+                  style={{
+                    left: `${bar.startPct}%`,
+                    width: `${bar.widthPct}%`,
+                    backgroundColor: color,
+                  }}
+                />
+              </div>
+
+              <div className="w-28 sm:w-36 shrink-0 text-right font-mono tabular-nums text-[11px] text-slate-600 truncate">
+                <span>{bar.startDisplay}</span>
+                <span className="text-slate-300 mx-0.5">~</span>
+                <span>{bar.endDisplay}</span>
+                <span className="text-slate-400 ml-1">({bar.durationDisplay})</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function TornadoChartView({
+  component,
+  linkingEnabled = false,
+}: {
+  component: Extract<A2UIComponent, { kind: 'chart' }>;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const dimField = component.labelKey || component.xKey;
+  const analysis = buildTornadoRows(
+    component.data,
+    dimField,
+    component.series,
+    component.thresholds
+  );
+
+  if (analysis.rows.length === 0) {
+    return <div className="text-xs text-slate-400 py-6 text-center">暂无敏感性/偏差数据</div>;
+  }
+
+  const unit = analysis.unit || '';
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pb-1 border-b border-slate-100">
+        <div className="flex items-center gap-3">
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-xs bg-red-600 inline-block" />
+            {analysis.lowName}
+          </span>
+          <span className="inline-flex items-center gap-1.5">
+            <span className="w-2.5 h-2.5 rounded-xs bg-blue-600 inline-block" />
+            {analysis.highName}
+          </span>
+        </div>
+        <span className="font-mono tabular-nums">
+          基准线 {analysis.baseline}{unit} · 按波动幅度排序
+        </span>
+      </div>
+
+      <div className="space-y-2">
+        {analysis.rows.slice(0, 16).map((row, idx) => {
+          const isSelected = linkingEnabled && activeFilter?.value === row.label;
+          const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+
+          return (
+            <div
+              key={`${row.label}_${idx}`}
+              role={linkingEnabled ? 'button' : undefined}
+              tabIndex={linkingEnabled ? 0 : undefined}
+              onClick={
+                linkingEnabled
+                  ? () => toggleFilter(dimField, row.label, component.title)
+                  : undefined
+              }
+              className={`flex items-center gap-3 rounded-md px-2 py-1.5 transition-all ${
+                linkingEnabled ? 'cursor-pointer hover:bg-slate-50' : ''
+              } ${isSelected ? 'bg-blue-50/80 ring-1 ring-blue-300' : ''} ${
+                isDimmed ? 'opacity-40' : 'opacity-100'
+              }`}
+            >
+              <span
+                className="w-24 sm:w-32 shrink-0 text-xs font-medium text-slate-700 truncate"
+                title={row.label}
+              >
+                {row.label}
+              </span>
+
+              <div className="relative flex-1 h-5 bg-slate-50 rounded flex items-center">
+                <div
+                  className="absolute inset-y-0 w-0.5 bg-slate-700 z-10"
+                  style={{ left: `${analysis.baselinePct}%` }}
+                />
+                {row.leftWidthPct > 0 && (
+                  <div
+                    className="absolute h-3.5 rounded-l-xs bg-red-500/90"
+                    style={{ left: `${row.leftPct}%`, width: `${row.leftWidthPct}%` }}
+                  />
+                )}
+                {row.rightWidthPct > 0 && (
+                  <div
+                    className="absolute h-3.5 rounded-r-xs bg-blue-600/90"
+                    style={{ left: `${analysis.baselinePct}%`, width: `${row.rightWidthPct}%` }}
+                  />
+                )}
+              </div>
+
+              <div className="w-36 sm:w-44 shrink-0 text-right font-mono tabular-nums text-[11px] text-slate-600">
+                <span>
+                  {row.low.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} ~{' '}
+                  {row.high.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                  {unit}
+                </span>
+                <span className="text-slate-400 ml-1.5">幅 {row.swing}</span>
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function VsmChartView({
+  component,
+  linkingEnabled = false,
+}: {
+  component: Extract<A2UIComponent, { kind: 'chart' }>;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const analysis = buildVsmAnalysis(
+    component.data,
+    component.xKey,
+    component.labelKey,
+    component.series,
+    component.thresholds
+  );
+
+  if (analysis.steps.length === 0) {
+    return <div className="text-xs text-slate-400 py-6 text-center">暂无价值流工序数据</div>;
+  }
+
+  const unit = analysis.unit;
+  const pceTone =
+    analysis.pcePct >= 25
+      ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+      : analysis.pcePct >= 10
+        ? 'text-amber-700 bg-amber-50 border-amber-200'
+        : 'text-red-700 bg-red-50 border-red-200';
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pb-2 border-b border-slate-100">
+        <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums text-slate-700">
+          <span>总前置时间 LT {analysis.totalLeadTime}{unit}</span>
+          <span className="text-emerald-700">增值 VA {analysis.totalVa}{unit}</span>
+          <span className="text-amber-700">非增值 NVA {analysis.totalNva}{unit}</span>
+          {analysis.totalWip > 0 && <span className="text-slate-500">WIP {analysis.totalWip}</span>}
+        </div>
+        <div className="flex items-center gap-2">
+          <span className="text-slate-500">
+            瓶颈等待: <strong className="text-slate-800">{analysis.bottleneckStep}</strong>
+          </span>
+          <span className={`px-2 py-0.5 rounded border font-mono tabular-nums font-semibold ${pceTone}`}>
+            PCE {analysis.pcePct}%
+          </span>
+        </div>
+      </div>
+
+      <div className="overflow-x-auto pb-1">
+        <div className="inline-flex items-stretch gap-2 min-w-full">
+          {analysis.steps.map((step, idx) => {
+            const isSelected = linkingEnabled && activeFilter?.value === step.label;
+            const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+            const isBottleneck = step.label === analysis.bottleneckStep && analysis.totalNva > 0;
+            const vaShare = step.leadTime > 0 ? Math.max(4, (step.va / step.leadTime) * 100) : 0;
+
+            return (
+              <React.Fragment key={`${step.label}_${idx}`}>
+                <div
+                  role={linkingEnabled ? 'button' : undefined}
+                  tabIndex={linkingEnabled ? 0 : undefined}
+                  onClick={
+                    linkingEnabled
+                      ? () => toggleFilter(component.xKey, step.label, component.title)
+                      : undefined
+                  }
+                  className={`min-w-[138px] flex-1 rounded-lg border p-2.5 flex flex-col justify-between gap-2 transition-all ${
+                    isBottleneck
+                      ? 'border-amber-300 bg-amber-50/35'
+                      : 'border-slate-200 bg-slate-50/40'
+                  } ${linkingEnabled ? 'cursor-pointer hover:border-blue-300' : ''} ${
+                    isSelected ? 'ring-2 ring-blue-400 border-blue-400' : ''
+                  } ${isDimmed ? 'opacity-40' : 'opacity-100'}`}
+                >
+                  <div>
+                    <div className="flex items-center justify-between gap-1">
+                      <span className="text-xs font-semibold text-slate-900 truncate" title={step.label}>
+                        {step.label}
+                      </span>
+                      <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                        {step.pcePct}%
+                      </span>
+                    </div>
+                    {step.owner && (
+                      <div className="text-[10px] text-slate-400 truncate mt-0.5">{step.owner}</div>
+                    )}
+                  </div>
+
+                  <div className="space-y-1 font-mono tabular-nums text-[11px]">
+                    <div className="flex items-center justify-between text-emerald-700">
+                      <span>VA</span>
+                      <span>{step.va}{unit}</span>
+                    </div>
+                    <div className="flex items-center justify-between text-amber-700">
+                      <span>NVA</span>
+                      <span>{step.nva}{unit}</span>
+                    </div>
+                  </div>
+
+                  {/* VSM 工序锯齿比例条 */}
+                  <div className="h-2 w-full rounded-xs bg-amber-200/80 overflow-hidden flex">
+                    <div
+                      className="h-full bg-emerald-600"
+                      style={{ width: `${vaShare}%` }}
+                      title={`增值占比 ${step.pcePct}%`}
+                    />
+                  </div>
+                </div>
+
+                {idx < analysis.steps.length - 1 && (
+                  <div className="flex flex-col items-center justify-center shrink-0 px-0.5 text-slate-400">
+                    {step.wip !== undefined && (
+                      <span className="text-[10px] font-mono text-amber-700 bg-amber-50 border border-amber-200 rounded px-1 py-0.5 mb-1 whitespace-nowrap">
+                        △ {step.wip}
+                      </span>
+                    )}
+                    <span className="text-sm font-bold leading-none">→</span>
+                  </div>
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
+    </div>
+  );
+}
+
+function AndonBoardView({
+  component,
+  linkingEnabled = false,
+}: {
+  component: Extract<A2UIComponent, { kind: 'chart' }>;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const summary = buildAndonTiles(
+    component.data,
+    component.xKey,
+    component.labelKey,
+    component.series,
+    component.thresholds
+  );
+
+  if (summary.tiles.length === 0) {
+    return <div className="text-xs text-slate-400 py-6 text-center">暂无设备/产线状态数据</div>;
+  }
+
+  const styleMap = {
+    good: {
+      card: 'border-emerald-200 bg-emerald-50/45 border-l-4 border-l-emerald-500',
+      dot: 'bg-emerald-500',
+      badge: 'bg-emerald-100 text-emerald-800',
+    },
+    warn: {
+      card: 'border-amber-200 bg-amber-50/45 border-l-4 border-l-amber-500',
+      dot: 'bg-amber-500',
+      badge: 'bg-amber-100 text-amber-800',
+    },
+    critical: {
+      card: 'border-red-200 bg-red-50/50 border-l-4 border-l-red-600',
+      dot: 'bg-red-600',
+      badge: 'bg-red-100 text-red-800',
+    },
+    idle: {
+      card: 'border-slate-200 bg-slate-50/70 border-l-4 border-l-slate-400',
+      dot: 'bg-slate-400',
+      badge: 'bg-slate-200 text-slate-700',
+    },
+  };
+
+  return (
+    <div className="space-y-3">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pb-1 border-b border-slate-100 text-slate-600">
+        <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+          <span className="inline-flex items-center gap-1">
+            <i className="w-2 h-2 rounded-full bg-emerald-500 inline-block" />正常 {summary.counts.good}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <i className="w-2 h-2 rounded-full bg-amber-500 inline-block" />预警 {summary.counts.warn}
+          </span>
+          <span className="inline-flex items-center gap-1">
+            <i className="w-2 h-2 rounded-full bg-red-600 inline-block" />异常 {summary.counts.critical}
+          </span>
+          {summary.counts.idle > 0 && (
+            <span className="inline-flex items-center gap-1">
+              <i className="w-2 h-2 rounded-full bg-slate-400 inline-block" />待机 {summary.counts.idle}
+            </span>
+          )}
+        </div>
+        <span className="text-slate-400">
+          {linkingEnabled ? '点击卡片可联动筛选' : `${summary.tiles.length} 台/线`}
+        </span>
+      </div>
+
+      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-2.5">
+        {summary.tiles.slice(0, 24).map((tile, idx) => {
+          const st = styleMap[tile.status];
+          const isSelected = linkingEnabled && activeFilter?.value === tile.label;
+          const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+
+          return (
+            <div
+              key={`${tile.label}_${idx}`}
+              role={linkingEnabled ? 'button' : undefined}
+              tabIndex={linkingEnabled ? 0 : undefined}
+              onClick={
+                linkingEnabled
+                  ? () => toggleFilter(component.xKey, tile.label, component.title)
+                  : undefined
+              }
+              className={`rounded-md border p-2.5 space-y-1.5 transition-all ${st.card} ${
+                linkingEnabled ? 'cursor-pointer hover:shadow-xs' : ''
+              } ${isSelected ? 'ring-2 ring-blue-400' : ''} ${
+                isDimmed ? 'opacity-40' : 'opacity-100'
+              }`}
+            >
+              <div className="flex items-center justify-between gap-1.5">
+                <span className="text-xs font-semibold text-slate-900 truncate" title={tile.label}>
+                  {tile.label}
+                </span>
+                <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${st.badge}`}>
+                  {tile.statusText}
+                </span>
+              </div>
+              <div className="flex items-baseline justify-between gap-2">
+                <span className="text-[11px] text-slate-500 truncate">{summary.metricName}</span>
+                <span className="text-sm font-bold font-mono tabular-nums text-slate-900">
+                  {tile.value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                  {tile.unit || ''}
+                </span>
+              </div>
+              {tile.secondaryValue !== undefined && summary.secondaryName && (
+                <div className="flex items-baseline justify-between gap-2 text-[11px] text-slate-500 font-mono tabular-nums">
+                  <span className="truncate font-sans">{summary.secondaryName}</span>
+                  <span>{tile.secondaryValue.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
+                </div>
+              )}
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function SankeyChartView({
+  component,
+  linkingEnabled = false,
+}: {
+  component: Extract<A2UIComponent, { kind: 'chart' }>;
+  linkingEnabled?: boolean;
+}) {
+  const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const [hoveredLink, setHoveredLink] = useState<number | null>(null);
+  const valueKey = component.series[0]?.dataKey ?? '';
+  const graph = buildSankeyGraph(component.data, component.xKey, component.labelKey, valueKey);
+  const unit = component.thresholds?.unit || '';
+
+  if (graph.nodes.length === 0 || graph.links.length === 0) {
+    return (
+      <div className="text-xs text-slate-400 py-6 text-center">
+        暂无有效流向数据（需提供源节点 xKey、目标节点 labelKey 与数值）
+      </div>
+    );
+  }
+
+  const activeLink = hoveredLink !== null ? graph.links[hoveredLink] : null;
+
+  return (
+    <div className="space-y-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pb-1 border-b border-slate-100 text-slate-600">
+        <span className="font-mono tabular-nums">
+          总流量 {graph.totalFlow.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+          {unit} · {graph.nodes.length} 节点 · {graph.links.length} 流向
+        </span>
+        <span className="font-mono tabular-nums text-blue-700 min-h-[16px]">
+          {activeLink
+            ? `${activeLink.source} → ${activeLink.target}: ${activeLink.value.toLocaleString('zh-CN')}${unit} (${activeLink.shareOfTotalPct}%)`
+            : linkingEnabled
+              ? '点击节点或流带可联动筛选'
+              : '悬停流带查看占比'}
+        </span>
+      </div>
+
+      <div className="w-full overflow-x-auto">
+        <svg
+          viewBox={`0 0 ${graph.width} ${graph.height}`}
+          className="w-full h-auto min-w-[520px] select-none"
+          role="img"
+          aria-label={component.title}
+        >
+          {graph.links.map((link, idx) => {
+            const mx = (link.sx + link.tx) / 2;
+            const pathD = `M ${link.sx} ${link.sy0} C ${mx} ${link.sy0}, ${mx} ${link.ty0}, ${link.tx} ${link.ty0} L ${link.tx} ${link.ty1} C ${mx} ${link.ty1}, ${mx} ${link.sy1}, ${link.sx} ${link.sy1} Z`;
+            const isHovered = hoveredLink === idx;
+            const isSelected =
+              linkingEnabled &&
+              activeFilter &&
+              (activeFilter.value === link.source || activeFilter.value === link.target);
+            const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+
+            return (
+              <path
+                key={`sk_link_${idx}`}
+                d={pathD}
+                fill={link.color}
+                fillOpacity={isHovered ? 0.62 : isDimmed ? 0.1 : 0.34}
+                className={linkingEnabled ? 'cursor-pointer transition-opacity' : 'transition-opacity'}
+                onMouseEnter={() => setHoveredLink(idx)}
+                onMouseLeave={() => setHoveredLink(null)}
+                onClick={
+                  linkingEnabled
+                    ? () => toggleFilter(component.xKey, link.source, component.title)
+                    : undefined
+                }
+              >
+                <title>
+                  {`${link.source} → ${link.target}: ${link.value}${unit} (${link.shareOfTotalPct}%)`}
+                </title>
+              </path>
+            );
+          })}
+
+          {graph.nodes.map((node, idx) => {
+            const isLastLayer = node.layer === graph.layerCount - 1 && graph.layerCount > 1;
+            const labelX = isLastLayer ? node.x - 6 : node.x + graph.nodeWidth + 6;
+            const anchor = isLastLayer ? 'end' : 'start';
+            const isSelected = linkingEnabled && activeFilter?.value === node.id;
+            const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+
+            return (
+              <g
+                key={`sk_node_${idx}`}
+                opacity={isDimmed ? 0.35 : 1}
+                className={linkingEnabled ? 'cursor-pointer' : undefined}
+                onClick={
+                  linkingEnabled
+                    ? () => toggleFilter(component.xKey, node.id, component.title)
+                    : undefined
+                }
+              >
+                <rect
+                  x={node.x}
+                  y={node.y}
+                  width={graph.nodeWidth}
+                  height={node.height}
+                  rx={3}
+                  fill={node.color}
+                  stroke={isSelected ? '#0F172A' : '#FFFFFF'}
+                  strokeWidth={isSelected ? 2 : 1}
+                />
+                <text
+                  x={labelX}
+                  y={node.y + node.height / 2}
+                  dy="0.35em"
+                  textAnchor={anchor}
+                  className="fill-slate-800 font-medium"
+                  style={{ fontSize: '11px', paintOrder: 'stroke', stroke: '#FFFFFF', strokeWidth: '3px' }}
+                >
+                  {node.id} ({node.value.toLocaleString('zh-CN', { maximumFractionDigits: 1 })}
+                  {unit})
+                </text>
+              </g>
+            );
+          })}
+        </svg>
+      </div>
+    </div>
+  );
+}
+
 function ChartCard({
   component,
   compact = false,
@@ -389,6 +1550,52 @@ function ChartCard({
     return s.length > 8 ? `${s.slice(0, 7)}…` : s;
   };
 
+  const paretoData =
+    chartType === 'pareto' && primarySeries
+      ? buildParetoRows(component.data, linkDimension, primarySeries.dataKey)
+      : null;
+  const waterfallData =
+    chartType === 'waterfall' && primarySeries
+      ? buildWaterfallRows(component.data, linkDimension, primarySeries.dataKey)
+      : null;
+  const spcAnalysis =
+    chartType === 'spc_control' && primarySeries
+      ? analyzeSpcSeries(component.data, linkDimension, primarySeries.dataKey, component.thresholds)
+      : null;
+  const yamazumiAnalysis =
+    chartType === 'yamazumi' && component.series.length > 0
+      ? buildYamazumiData(component.data, component.xKey, component.series, component.thresholds)
+      : null;
+  const histogramAnalysis =
+    chartType === 'histogram' && primarySeries
+      ? buildHistogramAnalysis(
+          component.data,
+          component.xKey,
+          primarySeries.dataKey,
+          primarySeries.name,
+          component.thresholds
+        )
+      : null;
+  const quadrantAnalysis =
+    chartType === 'quadrant' && primarySeries
+      ? analyzeQuadrantData(
+          component.data,
+          component.xKey,
+          primarySeries.dataKey,
+          component.labelKey,
+          component.thresholds
+        )
+      : null;
+  const treemapAnalysis =
+    chartType === 'treemap' && primarySeries
+      ? buildTreemapNodes(
+          component.data,
+          component.xKey,
+          component.labelKey,
+          primarySeries.dataKey
+        )
+      : null;
+
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden flex flex-col h-full">
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-100">
@@ -434,6 +1641,116 @@ function ChartCard({
         </div>
       )}
 
+      {spcAnalysis && (
+        <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
+          <span>
+            CL {spcAnalysis.cl} · UCL {spcAnalysis.ucl} · LCL {spcAnalysis.lcl}
+          </span>
+          <span
+            className={
+              spcAnalysis.outOfControlCount > 0
+                ? 'text-red-700 font-semibold'
+                : spcAnalysis.runRule7Count > 0
+                  ? 'text-amber-700 font-medium'
+                  : 'text-emerald-700 font-medium'
+            }
+          >
+            {spcAnalysis.outOfControlCount > 0
+              ? `超限异常 ${spcAnalysis.outOfControlCount} 点`
+              : spcAnalysis.runRule7Count > 0
+                ? '连续 7 点同侧偏移预警'
+                : '过程受控'}
+          </span>
+        </div>
+      )}
+
+      {waterfallData && (
+        <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
+          <div className="flex items-center gap-3">
+            <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-blue-600 inline-block" />起点</span>
+            <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-emerald-600 inline-block" />正向</span>
+            <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-red-600 inline-block" />损耗</span>
+            <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-slate-900 inline-block" />净结果</span>
+          </div>
+          <span className="font-mono tabular-nums font-medium text-slate-800">
+            净值 {waterfallData.netTotal.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+          </span>
+        </div>
+      )}
+
+      {yamazumiAnalysis && (
+        <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
+          <span>
+            线平衡率 LOB {yamazumiAnalysis.lineBalanceRate}% · 瓶颈 {yamazumiAnalysis.bottleneckStation} ({yamazumiAnalysis.bottleneckValue}{component.thresholds?.unit || ''})
+          </span>
+          {yamazumiAnalysis.taktTime !== undefined && (
+            <span
+              className={
+                yamazumiAnalysis.overTaktCount > 0
+                  ? 'text-red-700 font-semibold'
+                  : 'text-emerald-700 font-medium'
+              }
+            >
+              Takt {yamazumiAnalysis.taktTime}{component.thresholds?.unit || ''} ·{' '}
+              {yamazumiAnalysis.overTaktCount > 0
+                ? `超节拍 ${yamazumiAnalysis.overTaktCount} 工位`
+                : '全工位达标'}
+            </span>
+          )}
+        </div>
+      )}
+
+      {histogramAnalysis && (
+        <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
+          <span>
+            n={histogramAnalysis.sampleCount}
+            {histogramAnalysis.mean !== undefined ? ` · μ ${histogramAnalysis.mean}` : ''}
+            {histogramAnalysis.sigma !== undefined ? ` · σ ${histogramAnalysis.sigma}` : ''}
+          </span>
+          <div className="flex items-center gap-2">
+            {histogramAnalysis.cp !== undefined && <span>Cp {histogramAnalysis.cp}</span>}
+            {histogramAnalysis.cpk !== undefined && (
+              <span
+                className={
+                  histogramAnalysis.cpk >= 1.33
+                    ? 'text-emerald-700 font-semibold'
+                    : histogramAnalysis.cpk >= 1.0
+                      ? 'text-amber-700 font-medium'
+                      : 'text-red-700 font-semibold'
+                }
+              >
+                Cpk {histogramAnalysis.cpk}
+              </span>
+            )}
+          </div>
+        </div>
+      )}
+
+      {quadrantAnalysis && (
+        <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
+          <span>
+            分隔线 X={quadrantAnalysis.xMid} · Y={quadrantAnalysis.yMid}
+          </span>
+          <span className="font-sans">
+            右上 {quadrantAnalysis.counts.q1} · 左上 {quadrantAnalysis.counts.q2} · 左下{' '}
+            {quadrantAnalysis.counts.q3} · 右下 {quadrantAnalysis.counts.q4}
+          </span>
+        </div>
+      )}
+
+      {treemapAnalysis && (
+        <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
+          <span>
+            总计 {treemapAnalysis.total.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+            {component.thresholds?.unit || ''}
+          </span>
+          <span className="font-sans">
+            最大项 <strong className="text-slate-900">{treemapAnalysis.topLabel}</strong> (
+            {treemapAnalysis.topSharePct}%)
+          </span>
+        </div>
+      )}
+
       <div className="p-4 w-full flex-1">
         {chartType === 'horizontal_bar' && primarySeries ? (
           <HorizontalBarList
@@ -455,10 +1772,685 @@ function ChartCard({
             title={component.title}
             linkingEnabled={canLink}
           />
+        ) : chartType === 'heatmap' && primarySeries ? (
+          <HeatmapMatrixView component={component} linkingEnabled={canLink} />
+        ) : chartType === 'gauge' && primarySeries ? (
+          <GaugeBulletView component={component} linkingEnabled={canLink} />
+        ) : chartType === 'dumbbell' && primarySeries ? (
+          <DumbbellChartView component={component} linkingEnabled={canLink} />
+        ) : chartType === 'boxplot' && primarySeries ? (
+          <BoxplotChartView component={component} linkingEnabled={canLink} />
+        ) : chartType === 'gantt' && primarySeries ? (
+          <GanttChartView component={component} linkingEnabled={canLink} />
+        ) : chartType === 'tornado' && primarySeries ? (
+          <TornadoChartView component={component} linkingEnabled={canLink} />
+        ) : chartType === 'vsm' && primarySeries ? (
+          <VsmChartView component={component} linkingEnabled={canLink} />
+        ) : chartType === 'andon' && primarySeries ? (
+          <AndonBoardView component={component} linkingEnabled={canLink} />
+        ) : chartType === 'sankey' && primarySeries ? (
+          <SankeyChartView component={component} linkingEnabled={canLink} />
         ) : (
           <div style={{ height: `${chartHeight}px` }} className="w-full">
             <ResponsiveContainer width="100%" height="100%">
-              {chartType === 'combo' ? (
+              {treemapAnalysis && primarySeries ? (
+                <Treemap
+                  data={treemapAnalysis.nodes}
+                  dataKey="value"
+                  nameKey="name"
+                  aspectRatio={4 / 3}
+                  isAnimationActive={false}
+                  content={(nodeProps) => {
+                    const { x = 0, y = 0, width = 0, height = 0, depth = 0, name = '', index = 0, value = 0, children } = nodeProps;
+                    if (depth === 0 || width <= 2 || height <= 2) {
+                      return <g />;
+                    }
+                    const isLeaf = !children || children.length === 0;
+                    if (!isLeaf) {
+                      return (
+                        <g>
+                          <rect
+                            x={x}
+                            y={y}
+                            width={width}
+                            height={height}
+                            fill="none"
+                            stroke="#94A3B8"
+                            strokeWidth={1.5}
+                          />
+                        </g>
+                      );
+                    }
+                    const fill = SERIES_COLORS[index % SERIES_COLORS.length];
+                    const showName = width > 44 && height > 24;
+                    const showVal = width > 56 && height > 42;
+                    return (
+                      <g
+                        className={canLink ? 'cursor-pointer' : undefined}
+                        onClick={
+                          canLink
+                            ? () => toggleFilter(component.xKey, String(name), component.title)
+                            : undefined
+                        }
+                      >
+                        <rect
+                          x={x}
+                          y={y}
+                          width={width}
+                          height={height}
+                          rx={3}
+                          fill={fill}
+                          fillOpacity={0.86}
+                          stroke="#FFFFFF"
+                          strokeWidth={2}
+                        />
+                        {showName && (
+                          <text
+                            x={x + 6}
+                            y={y + 16}
+                            fill="#FFFFFF"
+                            fontSize={11}
+                            fontWeight={600}
+                          >
+                            {String(name).slice(0, Math.max(3, Math.floor((width - 10) / 11)))}
+                          </text>
+                        )}
+                        {showVal && (
+                          <text
+                            x={x + 6}
+                            y={y + 32}
+                            fill="#F8FAFC"
+                            fontSize={10}
+                            fontFamily="monospace"
+                          >
+                            {Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}
+                            {component.thresholds?.unit || ''}
+                          </text>
+                        )}
+                      </g>
+                    );
+                  }}
+                >
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const node = payload[0].payload as {
+                        name?: string;
+                        value?: number;
+                        group?: string;
+                        sharePct?: number;
+                      };
+                      return (
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
+                          <div className="font-semibold text-slate-900">
+                            {node.group ? `${node.group} / ` : ''}
+                            {node.name}
+                          </div>
+                          <div className="font-mono tabular-nums text-blue-700">
+                            {primarySeries.name}: {Number(node.value ?? 0).toLocaleString('zh-CN')}
+                            {component.thresholds?.unit || ''}
+                            {node.sharePct !== undefined ? ` (${node.sharePct}%)` : ''}
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
+                </Treemap>
+              ) : yamazumiAnalysis ? (
+                <BarChart
+                  data={component.data}
+                  margin={{ top: 10, right: 12, left: 0, bottom: 2 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey={component.xKey}
+                    interval={0}
+                    tickFormatter={formatShortTick}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    domain={[
+                      0,
+                      (maxVal: number) =>
+                        yamazumiAnalysis.taktTime
+                          ? Math.max(maxVal, Math.ceil(yamazumiAnalysis.taktTime * 1.12))
+                          : maxVal,
+                    ]}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={48}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      borderColor: '#E2E8F0',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                    }}
+                  />
+                  {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
+                  {yamazumiAnalysis.taktTime !== undefined && (
+                    <ReferenceLine
+                      y={yamazumiAnalysis.taktTime}
+                      stroke="#DC2626"
+                      strokeDasharray="5 4"
+                      strokeWidth={1.8}
+                      label={{
+                        value: `Takt ${yamazumiAnalysis.taktTime}${component.thresholds?.unit || ''}`,
+                        position: 'insideTopRight',
+                        fill: '#DC2626',
+                        fontSize: 10,
+                      }}
+                    />
+                  )}
+                  {component.series.map((s, idx) => {
+                    const color = getSeriesColor(idx, s.color);
+                    return (
+                      <Bar
+                        key={s.dataKey}
+                        stackId="yamazumi"
+                        dataKey={s.dataKey}
+                        name={s.name}
+                        fill={color}
+                        maxBarSize={42}
+                        className={canLink ? 'cursor-pointer' : undefined}
+                        onClick={
+                          canLink
+                            ? (entry) => {
+                                const row = (entry?.payload ?? entry) as Record<string, unknown>;
+                                const val = String(row?.[component.xKey] ?? row?.[linkDimension] ?? '');
+                                if (val) toggleFilter(component.xKey, val, component.title);
+                              }
+                            : undefined
+                        }
+                      >
+                        {component.data.map((row, rIdx) => (
+                          <Cell
+                            key={`yam_cell_${rIdx}`}
+                            fill={color}
+                            fillOpacity={isRowHighlighted(row) ? 1 : 0.25}
+                          />
+                        ))}
+                      </Bar>
+                    );
+                  })}
+                </BarChart>
+              ) : histogramAnalysis && primarySeries ? (
+                <BarChart
+                  data={histogramAnalysis.bins}
+                  barCategoryGap={2}
+                  margin={{ top: 10, right: 12, left: 0, bottom: 2 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    interval={0}
+                    tickFormatter={formatShortTick}
+                    tick={{ fontSize: 10, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    allowDecimals={false}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={44}
+                  />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const pt = payload[0].payload as (typeof histogramAnalysis.bins)[number];
+                      const pct =
+                        histogramAnalysis.sampleCount > 0
+                          ? ((pt.count / histogramAnalysis.sampleCount) * 100).toFixed(1)
+                          : '0.0';
+                      return (
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
+                          <div className="font-semibold text-slate-900">区间: {pt.label}</div>
+                          <div className="font-mono tabular-nums text-blue-700">
+                            频数: {pt.count} ({pct}%)
+                          </div>
+                          {pt.outOfSpec && (
+                            <div className="text-red-600 font-medium">超出规格限 (LSL/USL)</div>
+                          )}
+                        </div>
+                      );
+                    }}
+                  />
+                  {histogramAnalysis.lslBinLabel && (
+                    <ReferenceLine
+                      x={histogramAnalysis.lslBinLabel}
+                      stroke="#DC2626"
+                      strokeDasharray="4 4"
+                      label={{
+                        value: `LSL ${histogramAnalysis.lsl}`,
+                        position: 'insideTopLeft',
+                        fill: '#DC2626',
+                        fontSize: 10,
+                      }}
+                    />
+                  )}
+                  {histogramAnalysis.targetBinLabel && (
+                    <ReferenceLine
+                      x={histogramAnalysis.targetBinLabel}
+                      stroke="#16A34A"
+                      strokeDasharray="3 3"
+                      label={{
+                        value: `目标 ${histogramAnalysis.target}`,
+                        position: 'top',
+                        fill: '#15803D',
+                        fontSize: 10,
+                      }}
+                    />
+                  )}
+                  {histogramAnalysis.uslBinLabel && (
+                    <ReferenceLine
+                      x={histogramAnalysis.uslBinLabel}
+                      stroke="#DC2626"
+                      strokeDasharray="4 4"
+                      label={{
+                        value: `USL ${histogramAnalysis.ucl}`,
+                        position: 'insideTopRight',
+                        fill: '#DC2626',
+                        fontSize: 10,
+                      }}
+                    />
+                  )}
+                  <Bar
+                    dataKey="count"
+                    name="频数"
+                    radius={[3, 3, 0, 0]}
+                    maxBarSize={44}
+                  >
+                    {histogramAnalysis.bins.map((b, bIdx) => (
+                      <Cell
+                        key={`hist_cell_${bIdx}`}
+                        fill={b.outOfSpec ? '#DC2626' : getSeriesColor(0, primarySeries.color)}
+                      />
+                    ))}
+                  </Bar>
+                </BarChart>
+              ) : quadrantAnalysis && primarySeries ? (
+                <ScatterChart margin={{ top: 12, right: 16, left: 4, bottom: 10 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                  <XAxis
+                    type="number"
+                    dataKey="x"
+                    name={component.xKey}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    type="number"
+                    dataKey="y"
+                    name={primarySeries.name}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={54}
+                  />
+                  <ZAxis range={[76, 76]} />
+                  <ReferenceLine
+                    x={quadrantAnalysis.xMid}
+                    stroke="#64748B"
+                    strokeDasharray="4 4"
+                    label={{
+                      value: `X=${quadrantAnalysis.xMid}`,
+                      position: 'insideTopRight',
+                      fill: '#475569',
+                      fontSize: 10,
+                    }}
+                  />
+                  <ReferenceLine
+                    y={quadrantAnalysis.yMid}
+                    stroke="#64748B"
+                    strokeDasharray="4 4"
+                    label={{
+                      value: `Y=${quadrantAnalysis.yMid}`,
+                      position: 'insideTopLeft',
+                      fill: '#475569',
+                      fontSize: 10,
+                    }}
+                  />
+                  <Tooltip
+                    cursor={{ strokeDasharray: '3 3' }}
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const pt = payload[0].payload as (typeof quadrantAnalysis.points)[number];
+                      return (
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
+                          <div className="font-semibold text-slate-900">{pt.label}</div>
+                          <div className="text-[11px] text-slate-500">{pt.quadrantName}</div>
+                          <div className="text-slate-600 font-mono tabular-nums">
+                            {component.xKey}: {pt.x}
+                          </div>
+                          <div className="text-blue-700 font-mono tabular-nums">
+                            {primarySeries.name}: {pt.y}
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Scatter
+                    name={primarySeries.name}
+                    data={quadrantAnalysis.points}
+                    className={canLink ? 'cursor-pointer' : undefined}
+                    onClick={
+                      canLink
+                        ? (entry) => {
+                            const pt = (entry?.payload ?? entry) as {
+                              label?: string;
+                              rawRow?: Record<string, unknown>;
+                            };
+                            const val = String(pt?.rawRow?.[linkDimension] ?? pt?.label ?? '');
+                            if (val) toggleFilter(linkDimension, val, component.title);
+                          }
+                        : undefined
+                    }
+                  >
+                    {quadrantAnalysis.points.map((pt, rIdx) => {
+                      const qColor =
+                        pt.quadrant === 'q1'
+                          ? '#2563EB'
+                          : pt.quadrant === 'q2'
+                            ? '#D97706'
+                            : pt.quadrant === 'q3'
+                              ? '#64748B'
+                              : '#16A34A';
+                      return (
+                        <Cell
+                          key={`quad_cell_${rIdx}`}
+                          fill={qColor}
+                          fillOpacity={isRowHighlighted(pt.rawRow) ? 0.92 : 0.22}
+                        />
+                      );
+                    })}
+                  </Scatter>
+                </ScatterChart>
+              ) : paretoData && primarySeries ? (
+                <ComposedChart
+                  data={paretoData}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 2 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    interval={0}
+                    tickFormatter={formatShortTick}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    yAxisId="left"
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={48}
+                  />
+                  <YAxis
+                    yAxisId="right"
+                    orientation="right"
+                    domain={[0, 100]}
+                    tickFormatter={(v) => `${v}%`}
+                    tick={{ fontSize: 11, fill: '#D97706' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={42}
+                  />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const pt = payload[0].payload as (typeof paretoData)[number];
+                      return (
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
+                          <div className="font-semibold text-slate-900">{pt.label}</div>
+                          <div className="text-blue-700 font-mono tabular-nums">
+                            {primarySeries.name}: {pt.value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} ({pt.sharePct}%)
+                          </div>
+                          <div className="text-amber-700 font-mono tabular-nums">
+                            累计占比: {pt.cumPct}%
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <ReferenceLine
+                    yAxisId="right"
+                    y={80}
+                    stroke="#DC2626"
+                    strokeDasharray="4 4"
+                    label={{ value: '80%', position: 'insideTopRight', fill: '#DC2626', fontSize: 10 }}
+                  />
+                  <Bar
+                    yAxisId="left"
+                    dataKey="value"
+                    name={primarySeries.name}
+                    fill={getSeriesColor(0, primarySeries.color)}
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={36}
+                    className={canLink ? 'cursor-pointer' : undefined}
+                    onClick={
+                      canLink
+                        ? (entry) => {
+                            const pt = (entry?.payload ?? entry) as { label?: string };
+                            if (pt?.label) toggleFilter(linkDimension, pt.label, component.title);
+                          }
+                        : undefined
+                    }
+                  >
+                    {paretoData.map((pt, rIdx) => (
+                      <Cell
+                        key={`pareto_cell_${rIdx}`}
+                        fill={pt.cumPct <= 80.5 ? getSeriesColor(0, primarySeries.color) : '#94A3B8'}
+                        fillOpacity={isRowHighlighted(pt.rawRow) ? 1 : 0.25}
+                      />
+                    ))}
+                  </Bar>
+                  <Line
+                    yAxisId="right"
+                    type="monotone"
+                    dataKey="cumPct"
+                    name="累计占比 %"
+                    stroke="#D97706"
+                    strokeWidth={2.2}
+                    dot={{ r: 3.5, fill: '#D97706' }}
+                    activeDot={{ r: 5.5 }}
+                  />
+                </ComposedChart>
+              ) : waterfallData && primarySeries ? (
+                <BarChart
+                  data={waterfallData.rows}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 2 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    interval={0}
+                    tickFormatter={formatShortTick}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={50}
+                  />
+                  <ReferenceLine y={0} stroke="#CBD5E1" />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const pt = payload[0].payload as (typeof waterfallData.rows)[number];
+                      return (
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
+                          <div className="font-semibold text-slate-900">{pt.label}</div>
+                          <div className="font-mono tabular-nums text-slate-700">
+                            {pt.kind === 'start'
+                              ? `初始基数: ${pt.delta.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`
+                              : pt.kind === 'total'
+                                ? `净值汇总: ${pt.delta.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`
+                                : `变化量: ${pt.delta >= 0 ? '+' : ''}${pt.delta.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`}
+                          </div>
+                          <div className="text-slate-500 font-mono tabular-nums">
+                            阶段后累计: {pt.runningTotal.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                          </div>
+                        </div>
+                      );
+                    }}
+                  />
+                  <Bar dataKey="base" stackId="wf" fill="transparent" isAnimationActive={false} />
+                  <Bar
+                    dataKey="magnitude"
+                    stackId="wf"
+                    name={primarySeries.name}
+                    radius={[3, 3, 3, 3]}
+                    maxBarSize={38}
+                    className={canLink ? 'cursor-pointer' : undefined}
+                    onClick={
+                      canLink
+                        ? (entry) => {
+                            const pt = (entry?.payload ?? entry) as { label?: string };
+                            if (pt?.label) toggleFilter(linkDimension, pt.label, component.title);
+                          }
+                        : undefined
+                    }
+                  >
+                    {waterfallData.rows.map((pt, rIdx) => {
+                      const color =
+                        pt.kind === 'start'
+                          ? '#2563EB'
+                          : pt.kind === 'total'
+                            ? '#0F172A'
+                            : pt.kind === 'positive'
+                              ? '#16A34A'
+                              : '#DC2626';
+                      return (
+                        <Cell
+                          key={`wf_cell_${rIdx}`}
+                          fill={color}
+                          fillOpacity={isRowHighlighted(pt.rawRow) ? 1 : 0.25}
+                        />
+                      );
+                    })}
+                  </Bar>
+                </BarChart>
+              ) : spcAnalysis && primarySeries ? (
+                <LineChart
+                  data={spcAnalysis.points}
+                  margin={{ top: 10, right: 16, left: 0, bottom: 2 }}
+                  onClick={
+                    canLink
+                      ? (state) => {
+                          const label = state?.activeLabel;
+                          if (label !== undefined && label !== null) {
+                            toggleFilter(linkDimension, String(label), component.title);
+                          }
+                        }
+                      : undefined
+                  }
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey="label"
+                    interval="preserveStartEnd"
+                    tickFormatter={formatShortTick}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    domain={[
+                      (minVal: number) => Math.min(minVal, spcAnalysis.lcl) - spcAnalysis.sigma * 0.4,
+                      (maxVal: number) => Math.max(maxVal, spcAnalysis.ucl) + spcAnalysis.sigma * 0.4,
+                    ]}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={52}
+                  />
+                  <ReferenceArea
+                    y1={spcAnalysis.lcl}
+                    y2={spcAnalysis.ucl}
+                    fill="#EFF6FF"
+                    fillOpacity={0.55}
+                  />
+                  <ReferenceLine
+                    y={spcAnalysis.ucl}
+                    stroke="#DC2626"
+                    strokeDasharray="4 4"
+                    label={{ value: `UCL ${spcAnalysis.ucl}`, position: 'insideTopRight', fill: '#DC2626', fontSize: 10 }}
+                  />
+                  <ReferenceLine
+                    y={spcAnalysis.cl}
+                    stroke="#16A34A"
+                    strokeDasharray="3 3"
+                    label={{ value: `CL ${spcAnalysis.cl}`, position: 'insideTopLeft', fill: '#15803D', fontSize: 10 }}
+                  />
+                  <ReferenceLine
+                    y={spcAnalysis.lcl}
+                    stroke="#DC2626"
+                    strokeDasharray="4 4"
+                    label={{ value: `LCL ${spcAnalysis.lcl}`, position: 'insideBottomRight', fill: '#DC2626', fontSize: 10 }}
+                  />
+                  <Tooltip
+                    content={({ active, payload }) => {
+                      if (!active || !payload || payload.length === 0) return null;
+                      const pt = payload[0].payload as (typeof spcAnalysis.points)[number];
+                      return (
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
+                          <div className="font-semibold text-slate-900">{pt.label}</div>
+                          <div className="font-mono tabular-nums text-blue-700">
+                            {primarySeries.name}: {pt.value.toLocaleString('zh-CN', { maximumFractionDigits: 3 })}
+                          </div>
+                          {pt.outOfControl && (
+                            <div className="text-red-600 font-medium">超出控制限 (UCL/LCL)</div>
+                          )}
+                          {pt.runRule7 && (
+                            <div className="text-amber-700 font-medium">连续 7 点位于中心线同侧</div>
+                          )}
+                        </div>
+                      );
+                    }}
+                  />
+                  <Line
+                    type="linear"
+                    dataKey="value"
+                    name={primarySeries.name}
+                    stroke="#2563EB"
+                    strokeWidth={2}
+                    dot={(dotProps: { cx?: number; cy?: number; index?: number; payload?: unknown }) => {
+                      const cx = dotProps.cx;
+                      const cy = dotProps.cy;
+                      const pt = dotProps.payload as (typeof spcAnalysis.points)[number] | undefined;
+                      if (typeof cx !== 'number' || typeof cy !== 'number' || !pt) {
+                        return <g key={`spc_empty_${dotProps.index ?? 0}`} />;
+                      }
+                      const fill = pt.outOfControl ? '#DC2626' : pt.runRule7 ? '#D97706' : '#2563EB';
+                      const r = pt.outOfControl || pt.runRule7 ? 5 : 3.5;
+                      return (
+                        <circle
+                          key={`spc_dot_${dotProps.index ?? pt.label}`}
+                          cx={cx}
+                          cy={cy}
+                          r={r}
+                          fill={fill}
+                          stroke="#FFFFFF"
+                          strokeWidth={1.5}
+                          className={canLink ? 'cursor-pointer' : undefined}
+                        />
+                      );
+                    }}
+                    activeDot={{ r: 6 }}
+                  />
+                </LineChart>
+              ) : chartType === 'combo' ? (
                 <ComposedChart
                   data={component.data}
                   margin={{ top: 6, right: useDualAxis ? 8 : 10, left: 0, bottom: 2 }}
@@ -1499,29 +3491,8 @@ function normalizeInlineComponent(
       : [];
     if (data.length === 0) return null;
 
-    const rawType = String(raw.chartType || 'bar').toLowerCase();
-    const chartTypeAlias: Record<string, A2UIChartType> = {
-      bar: 'bar',
-      column: 'bar',
-      line: 'line',
-      area: 'area',
-      pie: 'pie',
-      donut: 'pie',
-      doughnut: 'pie',
-      horizontal_bar: 'horizontal_bar',
-      hbar: 'horizontal_bar',
-      scatter: 'scatter',
-      bubble: 'scatter',
-      combo: 'combo',
-      composed: 'combo',
-      dual_axis: 'combo',
-      bar_line: 'combo',
-      stacked_bar: 'stacked_bar',
-      stacked: 'stacked_bar',
-      radar: 'radar',
-      funnel: 'funnel',
-    };
-    const chartType = chartTypeAlias[rawType] || 'bar';
+    const chartType = normalizeA2UIChartType(raw.chartType);
+    const thresholds = parseA2UIChartThresholds(raw.thresholds);
 
     const keys = Object.keys(data[0]);
     const xKey = typeof raw.xKey === 'string' && keys.includes(raw.xKey) ? raw.xKey : keys[0];
@@ -1536,7 +3507,12 @@ function normalizeInlineComponent(
       : [];
     if (series.length === 0) {
       series = keys
-        .filter((k) => k !== xKey && typeof data[0][k] === 'number')
+        .filter(
+          (k) =>
+            k !== xKey &&
+            (typeof data[0][k] === 'number' ||
+              (chartType === 'gantt' && isGanttTimeString(data[0][k])))
+        )
         .slice(0, 3)
         .map((k, sIdx) => ({
           dataKey: k,
@@ -1564,7 +3540,7 @@ function normalizeInlineComponent(
 
     const normalizedData: Record<string, string | number>[] = data.map((row) => {
       const clean: Record<string, string | number> = {};
-      if (chartType === 'scatter') {
+      if (chartType === 'scatter' || chartType === 'quadrant') {
         clean[xKey] = parseNum(row[xKey]);
       } else {
         clean[xKey] = row[xKey] !== null && row[xKey] !== undefined ? String(row[xKey]) : '-';
@@ -1573,7 +3549,10 @@ function normalizeInlineComponent(
         clean[labelKey] = String(row[labelKey]);
       }
       for (const s of series) {
-        clean[s.dataKey] = parseNum(row[s.dataKey]);
+        clean[s.dataKey] =
+          chartType === 'gantt' && isGanttTimeString(row[s.dataKey])
+            ? String(row[s.dataKey]).trim()
+            : parseNum(row[s.dataKey]);
       }
       return clean;
     });
@@ -1594,6 +3573,7 @@ function normalizeInlineComponent(
       labelKey,
       series,
       data: normalizedData,
+      ...(thresholds ? { thresholds } : {}),
       linked: raw.linked === true,
     };
   }

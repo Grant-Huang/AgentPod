@@ -345,15 +345,15 @@ export function DesktopFloatingChat({
     }
   };
 
-  // 收起态：缩小到右下角一个会话图标
+  // 收起态：缩小到右下角一个会话图标；点击恢复时先进入小窗态（输入框 + 一行历史）
   if (isMinimized) {
     return (
       <button
         type="button"
         data-desktop-chat-toggle
-        onClick={() => onModeChange('expanded')}
-        title={chatBusy ? '正在生成回复，点击展开桌面会话' : '打开桌面专属会话'}
-        aria-label="打开桌面专属会话"
+        onClick={() => onModeChange('compact')}
+        title={chatBusy ? '正在生成回复，点击恢复小窗会话' : '恢复桌面会话小窗'}
+        aria-label="恢复桌面会话小窗"
         className="absolute right-4 bottom-4 z-30 w-11 h-11 rounded-full bg-slate-900 text-white hover:bg-slate-800 shadow-[0_12px_28px_-6px_rgba(15,23,42,0.35)] ring-1 ring-white/15 inline-flex items-center justify-center transition-transform hover:scale-105 active:scale-95"
       >
         {chatBusy ? (
@@ -368,6 +368,25 @@ export function DesktopFloatingChat({
   const activeSessionLabel = activeDesktopSession?.title || `${desktop.name} · 专属会话`;
   const attachedDocs = activeDesktopSession?.documents ?? [];
   const attachedWorkbook = activeDesktopSession?.workbook;
+  const sessionMessages = activeDesktopSession?.messages ?? [];
+  const latestMessage = sessionMessages.length > 0 ? sessionMessages[sessionMessages.length - 1] : null;
+  const latestHistoryTag = !latestMessage
+    ? '历史'
+    : latestMessage.role === 'user'
+      ? '我'
+      : '助手';
+  const latestHistoryText = (() => {
+    if (!latestMessage) return '暂无对话记录，直接提问或点击展开';
+    const normalized = latestMessage.content.replace(/\s+/g, ' ').trim();
+    if (normalized) return normalized;
+    if (latestMessage.liveStatus) return latestMessage.liveStatus;
+    if (latestMessage.error) return latestMessage.error;
+    if (latestMessage.artifacts && latestMessage.artifacts.length > 0) {
+      return `已生成产物：${latestMessage.artifacts[0].title}`;
+    }
+    if (latestMessage.isStreaming) return '正在生成回复…';
+    return '（空消息）';
+  })();
   const starterPrompts = [
     `总结「${desktop.name}」当前关注的核心运营指标与潜在异常`,
     '结合绑定业务系统与桌面数据，排查当前主要瓶颈原因',
@@ -582,8 +601,8 @@ export function DesktopFloatingChat({
         </div>
       </div>
 
-      {/* 展开态：中间可滚动对话消息区 */}
-      {isExpanded && (
+      {/* 展开态：中间可滚动对话消息区；小窗态：仅展示最新一行历史预览 */}
+      {isExpanded ? (
         <div ref={chatScrollRef} className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-3.5">
           {!activeDesktopSession || activeDesktopSession.messages.length === 0 ? (
             <div className="py-2 space-y-3">
@@ -660,6 +679,28 @@ export function DesktopFloatingChat({
             ))
           )}
         </div>
+      ) : (
+        <button
+          type="button"
+          onClick={() => onModeChange('expanded')}
+          title="点击展开完整对话记录"
+          className="w-full px-3.5 py-1.5 border-t border-slate-100 bg-slate-50/60 hover:bg-slate-100/70 flex items-center gap-2 text-left text-xs transition-colors"
+        >
+          <span
+            className={`shrink-0 px-1.5 py-0.5 rounded text-[10px] font-medium ${
+              latestMessage?.role === 'user'
+                ? 'bg-slate-200/80 text-slate-700'
+                : latestMessage
+                  ? 'bg-blue-50 text-blue-700'
+                  : 'bg-slate-100 text-slate-500'
+            }`}
+          >
+            {latestHistoryTag}
+          </span>
+          {chatBusy && <Loader2 className="w-3 h-3 animate-spin text-blue-600 shrink-0" />}
+          <span className="min-w-0 flex-1 truncate text-slate-600">{latestHistoryText}</span>
+          <ChevronUp className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+        </button>
       )}
 
       {/* 底部输入区（展开态与收起正文态共用同一个精致输入框） */}

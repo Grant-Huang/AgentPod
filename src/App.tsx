@@ -29,6 +29,7 @@ import {
   Square,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   Workflow,
   X,
 } from 'lucide-react';
@@ -1932,8 +1933,11 @@ export default function App() {
   const [judgingIds, setJudgingIds] = useState<Set<string>>(() => new Set());
   const [judgeErrors, setJudgeErrors] = useState<Record<string, string>>({});
   const judgeAbortRef = useRef<Map<string, AbortController>>(new Map());
-  /** 每次递增都让"下一个实验"配置区展开并滚动到可见 */
-  const [expandSetupToken, setExpandSetupToken] = useState(0);
+  /** 已跑过实验后，底部输入框上方轻量「调整 A/B 变量」折叠区开关 */
+  const [experimentSetupOpen, setExperimentSetupOpen] = useState(false);
+  useEffect(() => {
+    setExperimentSetupOpen(false);
+  }, [activeSessionId]);
 
   const [userModalOpen, setUserModalOpen] = useState(false);
   const [usageStats, setUsageStats] = useState<GlobalUsageStats>(loadInitialUsageStats);
@@ -3491,6 +3495,7 @@ export default function App() {
         return;
       }
       if (!overridePrompt) setInput('');
+      setExperimentSetupOpen(false);
       await sendExperimentToSession(activeSession, activeDraft, text);
       return;
     }
@@ -4719,7 +4724,7 @@ export default function App() {
                         // 运行方式也一并带过去（再来一次通常想保持同样的测法）
                         run: exp.run ? { serial: exp.run.mode === 'serial', shareToolResults: exp.run.shareToolResults } : undefined,
                       });
-                      setExpandSetupToken((n) => n + 1);
+                      requestAnimationFrame(() => textareaRef.current?.focus());
                     }}
                     onJumpToKeys={() => openUnifiedSettings('keys')}
                     renderMessage={(msg, fallbackModelId) => (
@@ -4737,16 +4742,16 @@ export default function App() {
                     )}
                   />
                 ))}
-                <ExperimentSetup
-                  draft={activeDraft}
-                  onChange={setActiveDraft}
-                  settings={settings}
-                  providers={providers}
-                  onJumpToKeys={() => openUnifiedSettings('keys')}
-                  disabled={isStreaming}
-                  compact={experiments.length > 0}
-                  expandToken={expandSetupToken}
-                />
+                {experiments.length === 0 && (
+                  <ExperimentSetup
+                    draft={activeDraft}
+                    onChange={setActiveDraft}
+                    settings={settings}
+                    providers={providers}
+                    onJumpToKeys={() => openUnifiedSettings('keys')}
+                    disabled={isStreaming}
+                  />
+                )}
               </>
             ) : isCompareSession ? (
               <>
@@ -5280,6 +5285,35 @@ export default function App() {
                 ))}
               </div>
             )}
+            {isExperimentSession && experiments.length > 0 && experimentSetupOpen && (
+              <div className="mb-2 rounded-2xl border border-slate-200 bg-white/98 backdrop-blur-md shadow-[0_12px_36px_rgba(15,23,42,0.12)] overflow-hidden">
+                <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100 bg-slate-50/70">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
+                    <span>调整 A/B 变量</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setExperimentSetupOpen(false)}
+                    className="inline-flex items-center gap-1 text-xs text-slate-500 hover:text-slate-900"
+                  >
+                    <span>收起</span>
+                    <X className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  </button>
+                </div>
+                <div className="max-h-[52vh] overflow-y-auto p-4">
+                  <ExperimentSetup
+                    drawer
+                    draft={activeDraft}
+                    onChange={setActiveDraft}
+                    settings={settings}
+                    providers={providers}
+                    onJumpToKeys={() => openUnifiedSettings('keys')}
+                    disabled={isStreaming}
+                  />
+                </div>
+              </div>
+            )}
             <div className="rounded-2xl border border-slate-200/95 bg-white/95 backdrop-blur-md shadow-[0_10px_32px_rgba(15,23,42,0.08)] px-3 py-2.5 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15 transition-shadow">
               {(workbook || documents.length > 0) && (
                 <div className="flex flex-wrap items-center gap-2 pb-2 mb-1.5 border-b border-slate-100">
@@ -5377,7 +5411,9 @@ export default function App() {
                   }}
                   placeholder={
                     isExperimentSession
-                      ? '输入提示并发送，即运行这一轮对照实验（A、B 收到同一条提示，只差上面选的变量）'
+                      ? experiments.length > 0
+                        ? '换个问题直接发送，即按当前 A/B 配置再跑一轮；需要改变量可点下方「调整 A/B 变量」'
+                        : '输入提示并发送，即运行这一轮对照实验（A、B 收到同一条提示，只差上面选的变量）'
                       : isCompareSession
                       ? '旧版对照会话已改为只读，请新建对照实验'
                       : topRecommendedSuggestion
@@ -5479,6 +5515,18 @@ export default function App() {
                 )}
               </span>
               <div className="flex items-center gap-3 shrink-0">
+                {isExperimentSession && experiments.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setExperimentSetupOpen((v) => !v)}
+                    className={`inline-flex items-center gap-1 font-medium transition-colors whitespace-nowrap ${
+                      experimentSetupOpen ? 'text-blue-600' : 'text-slate-500 hover:text-blue-600'
+                    }`}
+                  >
+                    <SlidersHorizontal className="w-3 h-3" strokeWidth={1.5} />
+                    <span>{experimentSetupOpen ? '收起 A/B 变量' : '调整 A/B 变量'}</span>
+                  </button>
+                )}
                 {!isCompareSession && messages.length >= 2 && (
                   <button
                     type="button"

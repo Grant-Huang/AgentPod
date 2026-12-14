@@ -272,7 +272,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │   └── artifacts.ts           # MD / 交互式 HTML / DOCX / PPTX 生成与内存下载缓存
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / desktopTypes / desktopSpec / desktopConversation / ime / experiment / judge / advice / meeting / metrics 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / a2uiCharts / desktopTypes / desktopSpec / desktopConversation / ime / experiment / judge / advice / meeting / metrics 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 主工作区、单/对比/设计会话调度、SSE 事件解析与流式状态机
 │   └── components/
@@ -291,7 +291,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── DesktopArchiveModal.tsx      # 个人历史桌面归档库（查看/捞回/删除）
 │       ├── DesktopRemoveModal.tsx       # 桌面移除二选一弹窗（归档 / 彻底删除）
 │       ├── ExecutionTraceAccordion.tsx  # 通用可折叠执行过程（普通会话轨迹与桌面构建步骤）
-│       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 10 种 Recharts 图表渲染
+│       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 26 种制造/精益/通用可视化图表渲染（含帕累托/瀑布/SPC/热力/仪表/山积/直方图/哑铃/箱线/四象限/甘特/矩形树/龙卷风/VSM/安灯/桑基）
 │       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD 模态预览
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
 │       ├── UnifiedSettingsModal.tsx     # 统一设置中心（网关/密钥/DAG/认知/词典/技能/工具/世界/全局）
@@ -316,6 +316,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
+    ├── A2UI_CHARTS_GUIDE.md               # 26 类 A2UI 制造运营与精益分析图表选型与数据契约指南
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
 

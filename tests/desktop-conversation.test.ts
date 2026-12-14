@@ -6,11 +6,14 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
   backfillVersionNumbers,
+  countSpecSelections,
+  formatSpecOptionSelections,
   mergeTimeline,
   nextVersionNumber,
   offerViewForTurn,
   previewableRounds,
   resolvePreviewRoundId,
+  toggleSpecOptionSelection,
   turnsToModelMessages,
   versionLabel,
   type OfferContext,
@@ -175,5 +178,46 @@ describe('右侧面板预览哪一版', () => {
   it('点选的版本已不可预览（被删、失败重试后换了 id）：回到最新可预览版本，不指向不存在的版本', () => {
     assert.equal(resolvePreviewRoundId([r('a', 'done'), r('b', 'done')], 'gone'), 'b');
     assert.equal(resolvePreviewRoundId([r('a', 'done'), r('b', 'error')], 'b'), 'a');
+  });
+});
+
+describe('规格卡片多选交互（同题多选与跨题合并提交）', () => {
+  const questions = [
+    {
+      id: 'q1',
+      text: '想看哪些核心指标？',
+      options: [{ label: 'OEE' }, { label: '良率' }, { label: '停机时长' }],
+    },
+    {
+      id: 'q2',
+      text: '覆盖哪些产线？',
+      options: [{ label: 'L1 线' }, { label: 'L2 线' }],
+    },
+  ];
+
+  it('toggleSpecOptionSelection：支持同题多选、再次点击取消、取消到空时清理键', () => {
+    let sel = toggleSpecOptionSelection({}, 'q1', 'OEE');
+    sel = toggleSpecOptionSelection(sel, 'q1', '停机时长');
+    sel = toggleSpecOptionSelection(sel, 'q2', 'L1 线');
+    assert.deepEqual(sel, { q1: ['OEE', '停机时长'], q2: ['L1 线'] });
+    assert.equal(countSpecSelections(questions, sel), 3);
+
+    sel = toggleSpecOptionSelection(sel, 'q2', 'L1 线');
+    assert.deepEqual(sel, { q1: ['OEE', '停机时长'] });
+    assert.equal(countSpecSelections(questions, sel), 2);
+  });
+
+  it('formatSpecOptionSelections：按问题与选项定义顺序格式化为单次回复，忽略失效选项', () => {
+    const sel = {
+      q2: ['L2 线'],
+      q1: ['停机时长', 'OEE', '不存在的选项'],
+      q_removed: ['X'],
+    };
+    assert.equal(countSpecSelections(questions, sel), 3);
+    assert.equal(
+      formatSpecOptionSelections(questions, sel),
+      '想看哪些核心指标？ → OEE、停机时长\n覆盖哪些产线？ → L2 线',
+    );
+    assert.equal(formatSpecOptionSelections(questions, {}), '');
   });
 });

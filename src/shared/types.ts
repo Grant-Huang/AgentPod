@@ -181,7 +181,34 @@ export type A2UIChartType =
   | 'combo'
   | 'stacked_bar'
   | 'radar'
-  | 'funnel';
+  | 'funnel'
+  | 'pareto'
+  | 'waterfall'
+  | 'spc_control'
+  | 'heatmap'
+  | 'gauge'
+  | 'yamazumi'
+  | 'histogram'
+  | 'dumbbell'
+  | 'boxplot'
+  | 'quadrant'
+  | 'gantt'
+  | 'treemap'
+  | 'tornado'
+  | 'vsm'
+  | 'andon'
+  | 'sankey';
+
+export interface A2UIChartThresholds {
+  target?: number;
+  xTarget?: number;
+  yTarget?: number;
+  ucl?: number;
+  lcl?: number;
+  min?: number;
+  max?: number;
+  unit?: string;
+}
 
 export type A2UIComponent =
   | {
@@ -201,6 +228,7 @@ export type A2UIComponent =
       labelKey?: string;
       series: A2UIChartSeries[];
       data: Record<string, string | number>[];
+      thresholds?: A2UIChartThresholds;
       sqlRef?: string;
       linked?: boolean;
     }

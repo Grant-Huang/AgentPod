@@ -44,7 +44,7 @@ flowchart LR
     subgraph Client["前端交互层 (React 19 + Tailwind CSS v4)"]
         App["App.tsx<br/>会话流 / A-B 实验对比 / 设计会话"]
         Desktop["DesktopWorkspace<br/>G-UI 沙箱画布 + 专属会话"]
-        A2UI["A2UISurfaceRenderer<br/>12列 Bento + 10类图表"]
+        A2UI["A2UISurfaceRenderer<br/>12列 Bento + 26类图表"]
         Drawer["ContextDrawer<br/>表注 / 文档正文编辑器"]
         Settings["UnifiedSettingsModal<br/>网关 / 密钥 / DAG / 认知 / 词典 / 技能 / 工具 / 世界"]
     end
@@ -235,6 +235,7 @@ flowchart LR
 
 ## 6. A2UI 声明式可视化与产物工坊规范
 
+- **26 类制造与精益可视化图谱**：除基础 10 类外，内置制造运营一档（`pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge`）、精益分析一档（`yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant`）与制造/精益二档（`gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`），全部复用平铺行数据结构；完整选型与字段契约见 [`docs/A2UI_CHARTS_GUIDE.md`](A2UI_CHARTS_GUIDE.md)。
 - **12 列 Bento 排版纪律**：并排双图使用 `half + half`（6+6）或 `wide + narrow`（7+5）；`insight` 结论卡强制 `full`（跨整行），防止出现孤立半行留白。
 - **全量表与零捏造原则**：图表中的每个数值必须来自 `run_sql` 返回行或已解析文档明确原文。
 - **单向极简视觉克制**：前端 UI 坚持编辑级高信噪比设计，线性 `1.5px` 图标，零卡通 Emoji，动态计算浮动输入框高度留白，让内容与图表成为唯一视觉焦点。

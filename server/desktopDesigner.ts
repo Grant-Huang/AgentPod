@@ -752,6 +752,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 
 ## 严格约束
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。
+- 制造运营可视化优先使用清晰高对比的内联 SVG / CSS Grid 原生绘制，按场景选用：帕累托 80/20 排列图、OEE 损耗瀑布图、SPC 控制图（CL/UCL/LCL 与超限标红）、二维异常热力矩阵、目标仪表盘或子弹图、山积图（含 Takt 节拍线与平衡率）、过程能力直方图（含 LSL/USL）、改善前后哑铃图、波动箱线图、四象限诊断图、排程/设备状态甘特图、层级矩形树图、敏感性龙卷风图、价值流阶梯图（VSM）、产线安灯状态墙（Andon）与物料/能耗流向桑基图。
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！
 - 返回严格 JSON 对象（不要额外解释）：

@@ -1,5 +1,4 @@
 import type {
-  A2UIChartType,
   A2UIComponent,
   A2UISurface,
   DagNodeSpec,
@@ -17,6 +16,11 @@ import type {
   TokenUsage,
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
+import {
+  isGanttTimeString,
+  normalizeA2UIChartType,
+  parseA2UIChartThresholds,
+} from '../src/shared/a2uiCharts.ts';
 import { createArtifactFile } from './artifacts.ts';
 import {
   buildCognitivePromptBlocks,
@@ -598,7 +602,7 @@ function buildHarnessSystemPrompt(params: {
 
   const excelSection =
     tables.length > 0
-      ? `## Excel SQLite 表\n${buildSchemaPrompt(tables, contextConfig?.tableNotes)}\n\n## 图表与看板规范\n- 先用 \`run_sql\` 核实数字，**尽量用 1～2 条 SQL（或同轮并行多个 \`run_sql\`）一次取齐所需维度数据，避免多轮零碎查表**。\n- 10种图表按需选用：\`horizontal_bar\`(横向排名)、\`bar\`(分组)、\`stacked_bar\`(堆叠构成)、\`combo\`(柱折双轴：总量+均值/比率)、\`line\`/\`area\`(趋势)、\`pie\`(占比<=7项)、\`scatter\`(相关)、\`radar\`(多维画像)、\`funnel\`(转化漏斗)。\n- 简单问题输出单个 \`\`\`chart 块或单组件 \`emit_report_ui\`；复杂多维用 \`\`\`composite 或 \`emit_report_ui\` 多组件(metric_grid+chart+table+insight)。并排用 \`half\`(6+6) 或 \`wide\`+\`narrow\`(7+5)，**\`insight\` 必须 \`"layout":"full"\` 跨整行**（可用 \`childrenJson\` 传 composite 子组件或直接平铺到 \`components\`）。`
+      ? `## Excel SQLite 表\n${buildSchemaPrompt(tables, contextConfig?.tableNotes)}\n\n## 图表与看板规范\n- 先用 \`run_sql\` 核实数字，**尽量用 1～2 条 SQL（或同轮并行多个 \`run_sql\`）一次取齐所需维度数据，避免多轮零碎查表**。\n- 26种专业图表按需选用：\n  * 通用基础(10)：\`horizontal_bar\`(横向排名)、\`bar\`(分组)、\`stacked_bar\`(堆叠构成)、\`combo\`(柱折双轴：总量+均值/比率)、\`line\`/\`area\`(趋势)、\`pie\`(占比<=7项)、\`scatter\`(相关)、\`radar\`(多维画像)、\`funnel\`(转化漏斗)。\n  * 制造运营一档(5)：\`pareto\`(80/20停机/缺陷帕累托)、\`waterfall\`(OEE损耗瀑布拆解)、\`spc_control\`(SPC控制图：CL/UCL/LCL及连续7点偏移)、\`heatmap\`(二维热力矩阵：xKey×labelKey或宽表多列)、\`gauge\`(单值仪表盘/多行子弹图，可传thresholds.target)。\n  * 精益分析一档(5)：\`yamazumi\`(山积图/产线平衡：工位堆叠作业时间+Takt线thresholds.target+LOB)、\`histogram\`(过程能力直方图：原始观测值分箱或已分箱频数，thresholds.lcl/ucl/target算Cp/Cpk)、\`dumbbell\`(改善前后哑铃图：series[0]前 vs series[1]后或thresholds.target)、\`boxplot\`(波动箱线图：min/q1/median/q3/max五数列或xKey分组原始明细)、\`quadrant\`(四象限散点：thresholds.xTarget/yTarget或均值线)。\n  * 制造&精益二档(6)：\`gantt\`(排程/设备时间轴：xKey=任务/机台,labelKey=产线/状态,series=[start,end或duration]支持数字或HH:mm/ISO时间,可选thresholds.target参考线)、\`treemap\`(层级矩形树图：xKey=叶节点,labelKey=父级分组,series[0]=面积值)、\`tornado\`(敏感性/正反偏差龙卷风图：series=[低/负,高/正]围绕thresholds.target按波动降序)、\`vsm\`(精益价值流：xKey=工序,series=[va,nva,可选wip]自动算LT与PCE%)、\`andon\`(产线/机台安灯状态墙：xKey=机台,labelKey=状态文本,series=[核心指标,可选副指标],thresholds.target)、\`sankey\`(流向桑基图：xKey=源节点,labelKey=目标节点,series[0]=流量)。\n- 简单问题输出单个 \`\`\`chart 块或单组件 \`emit_report_ui\`；复杂多维用 \`\`\`composite 或 \`emit_report_ui\` 多组件(metric_grid+chart+table+insight)。并排用 \`half\`(6+6) 或 \`wide\`+\`narrow\`(7+5)，**\`insight\` 必须 \`"layout":"full"\` 跨整行**（可用 \`childrenJson\` 传 composite 子组件或直接平铺到 \`components\`）。`
       : '';
 
   const docsSection =
@@ -623,7 +627,7 @@ ${docsSection}${registryHint}
 ${describeToday()}
 ## 输出规范
 1. 查新闻先调 \`web_search\`（检索词写明具体年月）；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
-2. 文档深度解析可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论须标注出处。
+2. 文档深度解析、外部世界(MES/APS/工单)与运营数据洞察可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart（支持 26 种制造/精益/通用图型：如 \`pareto\` / \`waterfall\` / \`spc_control\` / \`heatmap\` / \`gauge\` / \`yamazumi\` / \`histogram\` / \`dumbbell\` / \`boxplot\` / \`quadrant\` / \`gantt\` / \`treemap\` / \`tornado\` / \`vsm\` / \`andon\` / \`sankey\`）、\`\`\`composite、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论与数字须来自真实工具结果或原文并标注出处。
 3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。
 4. 外部系统数据（工单、设备、事件等）只能通过 \`world_list\` / \`world_describe\` / \`world_observe\` / \`world_poll\` / \`world_query\` 读取（均为只读）：先 \`world_list\` 取世界 ID，需要了解有什么数据、字段含义、缺什么时用 \`world_describe\`，不得编造对象 ID、字段或游标；事件按 id 去重；来源不可用就如实告知，不要用记忆或猜测代替。引用外部数据时说明来源（工具结果里的 source）；卡片里标为 not_connected 的数据就是没接入，直接告诉用户缺什么，不要拿别的数据替代；不同世界的记录只有「标识符类型相同且值完全相等」才算同一个业务实体，不得按名称相近来关联；null 表示缺证据，不等于 0。\`world_query\` 用于卡片里 kind 为 query 的命名查询：参数按卡片声明传入，带 from_operation 的是「引用型参数」，值必须原样取自那个操作的返回，不得编造，也不得把用户给的工单号当引用；结果里的 as_of 是观测时间，回答必须写明，快照数据不得说成实时；maturity 不是 verified 的查询要说明数据未经验证；错误码 NOT_VISIBLE 表示「不存在或无权查看」（服务端刻意不区分），不要猜是哪种、不要换着编号反复试，也不要当成数据缺口。
 5. 回答外部系统相关问题时，如果问题答不全是因为世界本身的原因——卡片里没有这类数据（先 \`world_describe\` 确认），或卡片里有但这次读取失败/读回为空——用 \`record_gap\` 记一条缺口（只写本机，不改外部系统），然后继续用已有数据回答并如实说缺了什么。「数据其实有、只是你没找到」不是缺口；不要为了「最好能有」而记；缺口字段里不要写世界返回的具体数值。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
@@ -744,29 +748,8 @@ function normalizeA2UIComponents(
         });
       }
     } else if (kind === 'chart') {
-      const rawChartType = String(item.chartType || 'bar').toLowerCase();
-      const chartTypeAlias: Record<string, A2UIChartType> = {
-        bar: 'bar',
-        column: 'bar',
-        line: 'line',
-        area: 'area',
-        pie: 'pie',
-        donut: 'pie',
-        doughnut: 'pie',
-        horizontal_bar: 'horizontal_bar',
-        hbar: 'horizontal_bar',
-        scatter: 'scatter',
-        bubble: 'scatter',
-        combo: 'combo',
-        composed: 'combo',
-        dual_axis: 'combo',
-        bar_line: 'combo',
-        stacked_bar: 'stacked_bar',
-        stacked: 'stacked_bar',
-        radar: 'radar',
-        funnel: 'funnel',
-      };
-      const chartType = chartTypeAlias[rawChartType] || 'bar';
+      const chartType = normalizeA2UIChartType(item.chartType);
+      const thresholds = parseA2UIChartThresholds(item.thresholds);
       const rawLayout = String(item.layout || 'full');
       const layout = (
         ['full', 'half', 'wide', 'narrow'].includes(rawLayout) ? rawLayout : 'full'
@@ -788,8 +771,11 @@ function normalizeA2UIComponents(
       let data = Array.isArray(rawData)
         ? rawData.filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
         : [];
+      const isHighDensitySampleChart = ['histogram', 'boxplot', 'spc_control', 'quadrant'].includes(
+        chartType
+      );
       if (data.length === 0 && lastSqlRows.length > 0) {
-        data = lastSqlRows.slice(0, 20);
+        data = lastSqlRows.slice(0, isHighDensitySampleChart ? 200 : 20);
       }
       if (data.length === 0) return;
 
@@ -810,7 +796,12 @@ function normalizeA2UIComponents(
         : [];
 
       if (series.length === 0) {
-        const numericKeys = sampleKeys.filter((k) => k !== xKey && typeof data[0][k] === 'number');
+        const numericKeys = sampleKeys.filter(
+          (k) =>
+            k !== xKey &&
+            (typeof data[0][k] === 'number' ||
+              (chartType === 'gantt' && isGanttTimeString(data[0][k])))
+        );
         series = numericKeys.slice(0, 3).map((k, sIdx) => ({
           dataKey: k,
           name: k,
@@ -827,24 +818,30 @@ function normalizeA2UIComponents(
               (k) => k !== xKey && !seriesKeySet.has(k) && typeof data[0][k] === 'string'
             );
 
-      const normalizedData: Record<string, string | number>[] = data.slice(0, 30).map((row) => {
-        const cleanRow: Record<string, string | number> = {};
-        if (chartType === 'scatter') {
-          const xNum = Number(row[xKey]);
-          cleanRow[xKey] = Number.isFinite(xNum) ? xNum : 0;
-        } else {
-          cleanRow[xKey] =
-            row[xKey] !== null && row[xKey] !== undefined ? String(row[xKey]) : '-';
-        }
-        if (labelKey && row[labelKey] !== undefined && row[labelKey] !== null) {
-          cleanRow[labelKey] = String(row[labelKey]);
-        }
-        for (const s of series) {
-          const val = Number(row[s.dataKey]);
-          cleanRow[s.dataKey] = Number.isFinite(val) ? val : 0;
-        }
-        return cleanRow;
-      });
+      const normalizedData: Record<string, string | number>[] = data
+        .slice(0, isHighDensitySampleChart ? 200 : 30)
+        .map((row) => {
+          const cleanRow: Record<string, string | number> = {};
+          if (chartType === 'scatter' || chartType === 'quadrant') {
+            const xNum = Number(row[xKey]);
+            cleanRow[xKey] = Number.isFinite(xNum) ? xNum : 0;
+          } else {
+            cleanRow[xKey] =
+              row[xKey] !== null && row[xKey] !== undefined ? String(row[xKey]) : '-';
+          }
+          if (labelKey && row[labelKey] !== undefined && row[labelKey] !== null) {
+            cleanRow[labelKey] = String(row[labelKey]);
+          }
+          for (const s of series) {
+            if (chartType === 'gantt' && isGanttTimeString(row[s.dataKey])) {
+              cleanRow[s.dataKey] = String(row[s.dataKey]).trim();
+            } else {
+              const val = Number(row[s.dataKey]);
+              cleanRow[s.dataKey] = Number.isFinite(val) ? val : 0;
+            }
+          }
+          return cleanRow;
+        });
 
       valid.push({
         id,
@@ -857,6 +854,7 @@ function normalizeA2UIComponents(
         labelKey,
         series,
         data: normalizedData,
+        ...(thresholds ? { thresholds } : {}),
         sqlRef: lastSqlQuery,
         linked: item.linked === true,
       });

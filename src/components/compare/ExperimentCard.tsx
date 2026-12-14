@@ -162,7 +162,7 @@ export function ExperimentCard({
   judgeError?: string | null;
   onJudge: (opts: JudgeRunOptions) => void;
   onCancelJudge: () => void;
-  /** 把本实验的变量与取值复制到"下一个实验"草稿，换个问题再来一次 */
+  /** 把本实验的变量与取值复制到当前实验草稿，聚焦输入框换个问题再来一次 */
   onReuse: () => void;
   /** 采用某一侧并继续：新建一个普通会话，带上问题与这一侧的回答、设置 */
   onAdopt: (side: 'a' | 'b') => void;

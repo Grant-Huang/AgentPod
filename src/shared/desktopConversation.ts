@@ -5,6 +5,7 @@
  * 这里把"卡片能不能点、为什么不能点""版本号怎么排""哪些话送给模型"集中成可测的纯函数，
  * 界面只负责渲染，不再自己推断（"能否生成"的权威判定在服务端，见 desktopSpec.ts 与 design-turn 响应）。
  */
+import type { DesktopSpecQuestion } from './desktopSpec.ts';
 import type { DesktopDesignRound, DesktopDesignTurn } from './desktopTypes.ts';
 
 /** 一张"可生成"卡片的呈现状态 */
@@ -105,4 +106,61 @@ export function resolvePreviewRoundId(rounds: DesktopDesignRound[], pickedId: st
   const list = previewableRounds(rounds);
   if (pickedId && list.some((r) => r.id === pickedId)) return pickedId;
   return list.length > 0 ? list[list.length - 1].id : undefined;
+}
+
+/** 规格卡片多选状态：按问题 id 记录已选中的选项 label 列表 */
+export type SpecOptionSelections = Record<string, string[]>;
+
+/** 切换某个规格问题下某一张选项卡片的选中状态 */
+export function toggleSpecOptionSelection(
+  prev: SpecOptionSelections,
+  questionId: string,
+  optionLabel: string,
+): SpecOptionSelections {
+  const current = prev[questionId] ?? [];
+  const exists = current.includes(optionLabel);
+  const nextList = exists
+    ? current.filter((label) => label !== optionLabel)
+    : [...current, optionLabel];
+  if (nextList.length === 0) {
+    if (!(questionId in prev)) return prev;
+    const copy = { ...prev };
+    delete copy[questionId];
+    return copy;
+  }
+  return { ...prev, [questionId]: nextList };
+}
+
+/** 统计当前在有效问题中已选中的卡片数量 */
+export function countSpecSelections(
+  questions: Pick<DesktopSpecQuestion, 'id' | 'options'>[],
+  selections: SpecOptionSelections,
+): number {
+  let count = 0;
+  for (const q of questions) {
+    const picked = selections[q.id];
+    if (!picked?.length) continue;
+    const validLabels = new Set(q.options.map((o) => o.label));
+    for (const label of picked) {
+      if (validLabels.has(label)) count += 1;
+    }
+  }
+  return count;
+}
+
+/** 将多选的规格卡片整理为发送给设计会话的用户回复文本（按问题顺序与选项顺序排列） */
+export function formatSpecOptionSelections(
+  questions: Pick<DesktopSpecQuestion, 'id' | 'text' | 'options'>[],
+  selections: SpecOptionSelections,
+): string {
+  const lines: string[] = [];
+  for (const q of questions) {
+    const pickedSet = new Set(selections[q.id] ?? []);
+    if (pickedSet.size === 0) continue;
+    const ordered = q.options.map((o) => o.label).filter((label) => pickedSet.has(label));
+    if (ordered.length > 0) {
+      lines.push(`${q.text} → ${ordered.join('、')}`);
+    }
+  }
+  return lines.join('\n');
 }
