@@ -61,6 +61,8 @@ export async function listDesktopWorldOptions(reg: WorldRegistry): Promise<Deskt
         kind: o.kind,
         objectType: o.objectType,
         mode: o.mode,
+        /** 声明了产出契约的命名查询（如 shift_capacity_snapshot@1）：设计器据此判断能否做班次产能试算 */
+        produces: o.produces,
         status: o.status,
         disabledByPolicy: o.disabledByPolicy,
         parameters: o.parameters?.map((p) => ({
@@ -773,6 +775,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
        - \`correlation_matrix\`（多变量 Pearson 相关系数矩阵 \`[-1,+1]\` 固定对称色阶，零方差或 \`n<3\` 标不可用）
    - \`window.AgentPodDesktop.renderWidget(targetElOrSelector, component)\`：
      * 支持 **5 类结构组件**：\`{ kind: 'metric_grid', title?, items: [{ label, value, delta?, tone?, sparkline? }] }\`、\`{ kind: 'chart', ... }\`、\`{ kind: 'table', title, columns, rows }\`、\`{ kind: 'insight', title, summary, tone: 'info'|'positive'|'warning' }\`、\`{ kind: 'composite', title, layout: 'bento'|'split_2'|'master_detail', children: [...] }\`。
+     * 另支持只读的 **班次产能试算** \`{ kind: 'scenario', scenarioType: 'shift_capacity', title?, snapshot }\`：**仅当**已绑定操作的 \`produces\` 为 \`shift_capacity_snapshot@1\` 时才可使用；\`snapshot\` 必须是页面经 \`AgentPodDesktop.invoke\` 读到的该操作返回值，**原样传入**，不得写死、补全或估算任何字段，**不得传 baseline**（基线只取快照里的 currentAllocation）；没有这样的操作就不要做试算，改用普通指标卡并如实说明缺口。
 
 ## 严格约束
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。

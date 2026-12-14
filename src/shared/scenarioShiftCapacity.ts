@@ -6,6 +6,7 @@
  * 约束：`src/shared/` 不得引用 Node 环境变量或 Node 内置模块。
  */
 import { createShiftCapacityEngine } from './scenarioShiftCapacityCore.js';
+import { createShiftCapacityViews } from './scenarioShiftCapacityViews.js';
 
 /** 带单位的数值（节拍、标准工时）。value 缺失表示「缺数据」，不是 0 */
 export interface ScenarioQuantity {
@@ -176,6 +177,8 @@ export interface ShiftCapacityEngine {
 
 /** 全站共用的单例；沙箱里则是同一个工厂函数在 iframe 内各自实例化 */
 export const shiftCapacityEngine = createShiftCapacityEngine() as ShiftCapacityEngine;
+/** 结果 → 展示描述（指标卡 / 图表 / 表格 / 洞察）。会话报告与桌面沙箱共用这一份，口径不会两边各写一份而漂移 */
+export const shiftCapacityViews = createShiftCapacityViews();
 export const computeShiftCapacity = shiftCapacityEngine.computeShiftCapacity;
 export const deriveScenario = shiftCapacityEngine.deriveScenario;
 export const compareResults = shiftCapacityEngine.compareResults;

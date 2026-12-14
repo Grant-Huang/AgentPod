@@ -174,12 +174,12 @@ window.AgentPodDesktop = {
   reportStatus(status: { asOf?: string; source?: string }): void;
 
   /** 内置图表与组件内核版本（来自 desktopWidgetRuntime.ts） */
-  widgetsVersion: '1.0';
+  widgetsVersion: '1.1';
 
   /** 零 CDN 渲染全部 26 类 A2UI 图表（pareto / waterfall / spc_control / yamazumi / vsm / andon / sankey 等） */
   renderChart(target: string | HTMLElement, spec: Record<string, unknown>): boolean;
 
-  /** 零 CDN 渲染全部 5 类 A2UI 组件（metric_grid / chart / table / insight / composite） */
+  /** 零 CDN 渲染 5 类 A2UI 组件（metric_grid / chart / table / insight / composite）与只读的班次产能试算 scenario（1.1 起） */
   renderWidget(target: string | HTMLElement, component: Record<string, unknown>): boolean;
 };
 ```

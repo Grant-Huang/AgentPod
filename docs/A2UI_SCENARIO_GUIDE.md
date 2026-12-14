@@ -4,7 +4,7 @@
 > **实施进度**：
 > - 已落地：确定性计算内核、数据契约、验收用例（`tests/scenario-shift-capacity.test.ts`）；`emit_report_ui` 的 `scenario` 组件与**会话报告渲染**（`src/components/ScenarioCard.tsx`，`tests/scenario-card.test.ts`）。
 > - 输入契约（#112 收口）：快照是事实，不由模型书写——会话里模型只传 `snapshotId`，快照与基线由服务端从世界读取结果取出；人员默认用人数池；缺省按名义节拍并明说。见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md)。内核版本 `shift_capacity@1.1.0`。
-> - **尚未落地**（后续独立 PR，落地前不要在界面或提示词里宣称可用）：**桌面沙箱渲染**（`window.AgentPodDesktop.renderWidget` 对 `scenario` 的支持）。
+> - 桌面沙箱渲染（#104 第三步）：`window.AgentPodDesktop.renderWidget` 支持 `scenario`（`widgetsVersion` 1.1），与会话报告共用同一份内核和展示构造器；基线只取快照的 `currentAllocation`，页面不得传基线。见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md) §4。
 
 ## 1. 它是什么，不是什么
 
@@ -160,7 +160,7 @@
 ## 11. 尚未验证
 
 - 内核和会话报告界面只在本仓库的自动测试与夹具数据下验证过，**没有用真实工厂数据、真实 MOM-MCP 快照跑过，也没有让真实模型发射过 `scenario` 组件**。模型是否会按工具声明正确组装快照，要部署环境验证。
-- 桌面沙箱渲染（`renderWidget`）尚未实现。
+- 桌面沙箱渲染已实现并在真实 Chromium（含压缩后的构建产物）里点过一遍；**没有**用真实桌面设计流程、真实模型生成的页面验证过，也无法核验页面是否改过快照（见契约 §4 已知限制）。
 - 快照来源已定为「世界的命名查询原样返回」（见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md)），**不再由模型组装**。但真实 MOM-MCP **还没有**声明 `produces` 的操作，所以会话通道目前只在假世界上验证；真实世界能否提供这些事实见 issue #111。
 - 真实模型是否会遵循新的提示规则（先 `world_query` 取 `snapshot_id`、再只传 `snapshotId` 和改动）没有验证过。
 - 效率系数的取值与来源（OEE、良率从哪里取）还没有对应的世界操作；目前只能由世界在快照里给出。

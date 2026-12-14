@@ -17,6 +17,8 @@ import {
 } from '../src/shared/desktopTypes.ts';
 import type { A2UIChartType, A2UIComponent } from '../src/shared/types.ts';
 import { designDesktopWithLLM } from '../server/desktopDesigner.ts';
+import { computeShiftCapacity } from '../src/shared/scenarioShiftCapacity.ts';
+import { BASELINE, snapshot as scenarioSnapshot } from './fixtures/scenario-shift-capacity.ts';
 import { selectToolsForWorkflow } from '../server/harness.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
@@ -124,10 +126,15 @@ function bootWrappedDesktopSdk() {
   return { sdk, headEl, mockDocument };
 }
 
+/** 极简 DOM 里子元素不会并进父元素的 innerHTML，测试里把整棵树的 HTML 摊平再断言 */
+function flatHtml(el: MockEl): string {
+  return el.innerHTML + el.children.map(flatHtml).join('');
+}
+
 describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
-  it('注入的 AgentPodDesktop 包含 widgetsVersion = 1.0 与 renderChart / renderWidget', () => {
+  it('注入的 AgentPodDesktop 包含 widgetsVersion = 1.1 与 renderChart / renderWidget', () => {
     const { sdk, headEl } = bootWrappedDesktopSdk();
-    assert.equal(sdk.widgetsVersion, '1.0');
+    assert.equal(sdk.widgetsVersion, '1.1');
     assert.equal(typeof sdk.renderChart, 'function');
     assert.equal(typeof sdk.renderWidget, 'function');
     assert.deepEqual(JSON.parse(JSON.stringify(sdk.getInitialParams())), { line_id: 'L1' });
@@ -342,5 +349,63 @@ describe('World 外部世界对话自动解锁 emit_report_ui', () => {
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe('G-UI 沙箱：scenario（班次产能试算，只读）', () => {
+  const withAlloc = (over: Record<string, unknown> = {}) => ({ ...scenarioSnapshot(), currentAllocation: BASELINE, ...over });
+
+  it('用与会话报告同一份内核计算：数字与宿主侧 computeShiftCapacity 一致，名义节拍提示常显', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+    const el = makeMockElement();
+    assert.equal(sdk.renderWidget(el, { id: 's1', kind: 'scenario', scenarioType: 'shift_capacity', snapshot: withAlloc(), title: 'L1 试算' }), true);
+    const html = flatHtml(el);
+    const host = computeShiftCapacity(withAlloc() as never, BASELINE as never);
+    assert.equal(host.lineCapacity, 105, '夹具基线整线产能 105（与第一步固定验收用例一致）');
+    assert.match(html, /105/);
+    assert.match(html, /可行，但未达需求/);
+    assert.match(html, /data-testid="scenario-nominal-note"/);
+    assert.match(html, /名义节拍/);
+    assert.match(html, /aria-label="装配分配人数"/);
+    assert.match(html, /aria-label="需求目标"/);
+    assert.match(html, /不核验来源/, '桌面通道无法核验页面是否改过快照，界面如实说明');
+  });
+
+  it('页面不得另传基线；没有当前实际分配的快照不做试算', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+    const a = makeMockElement();
+    assert.equal(sdk.renderWidget(a, { kind: 'scenario', snapshot: withAlloc(), baseline: BASELINE }), false);
+    assert.match(flatHtml(a), /不接受页面传入的基线/);
+    const b = makeMockElement();
+    assert.equal(sdk.renderWidget(b, { kind: 'scenario', snapshot: scenarioSnapshot() }), false);
+    assert.match(flatHtml(b), /没有当前实际分配/);
+    const c = makeMockElement();
+    assert.equal(sdk.renderWidget(c, { kind: 'scenario' }), false);
+    assert.match(flatHtml(c), /缺少快照/);
+    const d = makeMockElement();
+    assert.equal(sdk.renderWidget(d, { kind: 'scenario', scenarioType: 'other', snapshot: withAlloc() }), false);
+  });
+
+  it('工序名与标题里的 HTML 被转义（防 XSS）', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+    const snap = withAlloc();
+    (snap.processes as Array<{ name: string }>)[0].name = '<img src=x onerror=alert(1)>';
+    const el = makeMockElement();
+    sdk.renderWidget(el, { kind: 'scenario', snapshot: snap, title: '<script>alert(2)</script>' });
+    const html = flatHtml(el);
+    assert.doesNotMatch(html, /<img src=x/);
+    assert.doesNotMatch(html, /<script>alert\(2\)/);
+    assert.match(html, /&lt;img/);
+  });
+
+  it('输入有误时不出任何产能数字', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+    const snap = withAlloc();
+    (snap.processes as unknown as Array<Record<string, unknown>>)[1].laborTime = { value: -1, unit: '人分钟/件' };
+    const el = makeMockElement();
+    sdk.renderWidget(el, { kind: 'scenario', snapshot: snap });
+    const html = flatHtml(el);
+    assert.match(html, /输入有误，无法计算/);
+    assert.doesNotMatch(html, /data-testid="scenario-nominal-note"/);
   });
 });

@@ -4,7 +4,7 @@
  * 挂载在 `window.AgentPodDesktop` 上：
  *  - `window.AgentPodDesktop.renderChart(target, spec)`：支持全部 26 类 A2UI 专业图表 + 5 类制造分析预设
  *  - `window.AgentPodDesktop.renderWidget(target, component)`：支持 5 类 A2UI 容器组件
- *    （metric_grid / chart / table / insight / composite）
+ *    （metric_grid / chart / table / insight / composite）与班次产能试算 `scenario`（只读）
  *
  * 约束：
  *  - 零外部依赖、零网络请求（遵循 DESKTOP_IFRAME_CSP `connect-src 'none'`）
@@ -13,15 +13,23 @@
  *    确保与主对话/报告渲染器统计口径 100% 一致（零漂移）。
  */
 import { createA2UIStatsEngine } from './a2uiStatsCore.js';
+import { createShiftCapacityEngine } from './scenarioShiftCapacityCore.js';
+import { createShiftCapacityViews } from './scenarioShiftCapacityViews.js';
 
 const EMBEDDED_STATS_FACTORY = createA2UIStatsEngine
   .toString()
   .replace(/<\/script/gi, '<\\/script');
 
+/** 班次产能内核与展示构造器：同样经 toString() 原样注入沙箱，与会话报告同一份计算、同一个模型版本 */
+const EMBEDDED_SCENARIO_ENGINE = createShiftCapacityEngine.toString().replace(/<\/script/gi, '<\\/script');
+const EMBEDDED_SCENARIO_VIEWS = createShiftCapacityViews.toString().replace(/<\/script/gi, '<\\/script');
+
 export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
   '(function(){\n' +
   '  if (!window.AgentPodDesktop) return;\n' +
   '  var __stats = (' + EMBEDDED_STATS_FACTORY + ')();\n' +
+  '  var __cap = (' + EMBEDDED_SCENARIO_ENGINE + ')();\n' +
+  '  var __scv = (' + EMBEDDED_SCENARIO_VIEWS + ')();\n' +
   String.raw`
   var PALETTE = ['#2563EB', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#14B8A6'];
 
@@ -980,12 +988,169 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     return true;
   }
 
+  // ───────────────────────── scenario（班次产能试算）─────────────────────────
+  // 契约（docs/SCENARIO_SNAPSHOT_CONTRACT.md「桌面通道」）：快照由页面代码经桥接 invoke 读取并原样传入；
+  // 基线只取快照里的 currentAllocation（来源给出的当前实际分配），页面不得另传 baseline；
+  // 本组件只读、不写任何系统，计算与会话报告用同一份内核（__cap）和同一份展示构造器（__scv）。
+  function ensureScenarioStyles() {
+    if (document.getElementById('ap-desktop-scenario-style')) return;
+    var st = document.createElement('style');
+    st.id = 'ap-desktop-scenario-style';
+    st.textContent = [
+      '.apw-scn{border:1px solid #e2e8f0;border-radius:10px;background:#fff;overflow:hidden;font-size:12.5px;color:#0f172a;}',
+      '.apw-scn-hd{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:10px 14px 4px;}',
+      '.apw-scn-ttl{font-weight:600;font-size:13px;}',
+      '.apw-scn-badge{border:1px solid #cbd5e1;border-radius:999px;padding:1px 8px;font-size:11px;background:#f1f5f9;color:#475569;}',
+      '.apw-scn-badge.ok{background:#ecfdf5;border-color:#a7f3d0;color:#047857;}',
+      '.apw-scn-badge.short{background:#fffbeb;border-color:#fde68a;color:#b45309;}',
+      '.apw-scn-badge.bad{background:#fef2f2;border-color:#fecaca;color:#b91c1c;}',
+      '.apw-scn-src{padding:0 14px 6px;font-size:11px;color:#64748b;}',
+      '.apw-scn-note{margin:4px 14px;padding:6px 10px;font-size:11px;border:1px solid #fde68a;background:#fffbeb;color:#92400e;border-radius:6px;}',
+      '.apw-scn-err{margin:4px 14px;padding:6px 10px;font-size:12px;border:1px solid #fecaca;background:#fef2f2;color:#b91c1c;border-radius:6px;}',
+      '.apw-scn-form{padding:6px 14px;overflow-x:auto;}',
+      '.apw-scn-form table{border-collapse:collapse;width:100%;}',
+      '.apw-scn-form th,.apw-scn-form td{padding:3px 6px;text-align:left;font-size:12px;white-space:nowrap;}',
+      '.apw-scn-form input{width:72px;border:1px solid #cbd5e1;border-radius:4px;padding:2px 6px;font-size:12px;}',
+      '.apw-scn-bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap;padding:6px 14px 10px;}',
+      '.apw-scn-btn{border:1px solid #cbd5e1;background:#fff;border-radius:6px;padding:3px 10px;font-size:12px;cursor:pointer;}',
+      '.apw-scn-btn.pri{background:#2563eb;border-color:#2563eb;color:#fff;}',
+      '.apw-scn-stale{font-size:11px;color:#b45309;background:#fffbeb;border:1px solid #fde68a;border-radius:4px;padding:1px 6px;}',
+      '.apw-scn-res{padding:4px 14px 12px;display:grid;gap:10px;}',
+      '.apw-scn-res.stale{opacity:.6;}',
+      '.apw-scn-cons{margin:0;padding-left:16px;font-size:12px;color:#334155;}'
+    ].join('\n');
+    document.head.appendChild(st);
+  }
+
+  function scnFail(el, why) {
+    el.innerHTML = '<div class="apw-scn-err">' + esc(why) + '</div>';
+    return false;
+  }
+
+  function renderScenario(el, comp) {
+    ensureScenarioStyles();
+    if (String(comp.scenarioType || 'shift_capacity') !== 'shift_capacity') return scnFail(el, '不支持的试算类型');
+    if (comp.baseline !== undefined) return scnFail(el, '桌面试算不接受页面传入的基线：基线只取快照里来源给出的当前实际分配（currentAllocation）。');
+    var snap = comp.snapshot;
+    if (!snap || typeof snap !== 'object' || Array.isArray(snap)) return scnFail(el, '缺少快照：请先经桥接 invoke 读取快照，并原样传给 renderWidget。');
+    var base = snap.currentAllocation;
+    if (!base || typeof base !== 'object') return scnFail(el, '快照没有当前实际分配（currentAllocation），无法给出事实基线，不做试算。');
+
+    var unit = (snap.product && snap.product.unit) || (snap.demand && snap.demand.unit) || '';
+    var draft = JSON.parse(JSON.stringify(base));
+    var applied = JSON.parse(JSON.stringify(base));
+    var baseResult = __cap.computeShiftCapacity(snap, base);
+    var result = baseResult;
+
+    function same(a, b) { return __cap.stableStringify(a) === __cap.stableStringify(b); }
+
+    function draw() {
+      var isBaseline = same(applied, base);
+      var cmp = result.status === 'cannot_compute' ? null : __cap.compareResults(baseResult, result);
+      var built = __scv.buildViews({ id: String(comp.id || 'scn'), unit: unit, result: result, baseResult: baseResult, cmp: cmp, isBaseline: isBaseline });
+      var badge = result.status === 'feasible_meets' ? 'ok' : result.status === 'feasible_short' ? 'short' : 'bad';
+      var nominal = built.canShowNumbers && result.evidence && Array.isArray(result.evidence.nominalRateProcessIds) ? result.evidence.nominalRateProcessIds : [];
+      var procs = Array.isArray(snap.processes) ? snap.processes : [];
+
+      var rows = procs.map(function(p) {
+        var row = (draft.processes && draft.processes[p.id]) || {};
+        var nm = esc(p.name || p.id);
+        function cell(field, label) {
+          var v = row[field] == null ? '' : row[field];
+          return '<input type="number" min="0" step="1" data-pid="' + esc(p.id) + '" data-field="' + field + '" aria-label="' + nm + label + '" value="' + esc(v) + '">';
+        }
+        return '<tr><td>' + nm + '</td><td>' + cell('headcount', '分配人数') + '</td><td>' +
+          (p.kind === 'machine' ? cell('enabledDevices', '启用设备数') : '-') + '</td><td>' + cell('overtimeMinutes', '加班分钟') + '</td></tr>';
+      }).join('');
+      var demandVal = draft.demandQuantity == null ? '' : draft.demandQuantity;
+
+      el.innerHTML = '';
+      var root = document.createElement('div');
+      root.className = 'apw-scn';
+      root.innerHTML =
+        '<div class="apw-scn-hd"><span class="apw-scn-ttl">' + esc(comp.title || '班次产能试算') + '</span>' +
+        '<span class="apw-scn-badge ' + badge + '">' + esc(__scv.STATUS_TEXT[result.status] || result.status) + '</span></div>' +
+        '<div class="apw-scn-src">' + esc(comp.source ? '数据来源：' + comp.source : '快照由页面经桥接读取并原样传入；本组件只做计算，不核验来源。') +
+        (snap.asOf ? ' · 数据截至 ' + esc(snap.asOf) : ' · 观测时间未提供') + '</div>' +
+        (nominal.length ? '<div class="apw-scn-note" data-testid="scenario-nominal-note">' + (nominal.length === result.processes.length ? '全部工序' : nominal.length + ' 道工序') +
+          '按名义节拍 / 标准工时估算，不含良率、速度损失与计划外停线，实际产出通常低于该数字。</div>' : '') +
+        '<div class="apw-scn-form"><table><thead><tr><th>工序</th><th>分配人数</th><th>启用设备</th><th>加班分钟</th></tr></thead><tbody>' + rows + '</tbody></table>' +
+        '<div style="margin-top:6px">需求目标 <input type="number" min="0" step="1" data-demand="1" aria-label="需求目标" value="' + esc(demandVal) + '"> ' + esc(unit) + '</div></div>' +
+        '<div class="apw-scn-bar"><button type="button" class="apw-scn-btn pri" data-act="recalc">重算</button>' +
+        '<button type="button" class="apw-scn-btn" data-act="reset">恢复基线</button><span data-slot="stale"></span></div>';
+      el.appendChild(root);
+
+      if (result.inputErrors && result.inputErrors.length) {
+        var errBox = document.createElement('div');
+        errBox.className = 'apw-scn-err';
+        errBox.innerHTML = '输入有误，无法计算：<ul class="apw-scn-cons">' + result.inputErrors.map(function(e) { return '<li>' + esc(e.path) + '：' + esc(e.message) + '</li>'; }).join('') + '</ul>';
+        root.appendChild(errBox);
+      }
+      var res = document.createElement('div');
+      res.className = 'apw-scn-res';
+      root.appendChild(res);
+      [built.metric, built.chart, built.table, built.insight].forEach(function(v) {
+        if (!v) return;
+        var cell = document.createElement('div');
+        res.appendChild(cell);
+        renderWidget(cell, v);
+      });
+      if (built.canShowNumbers && result.constraints && result.constraints.length) {
+        var cons = document.createElement('div');
+        cons.innerHTML = '<ul class="apw-scn-cons">' + result.constraints.map(function(c) {
+          return '<li>[' + (c.severity === 'infeasible' ? '不可行' : '无法核验') + '] ' + esc(c.message) + '</li>';
+        }).join('') + '</ul>';
+        res.appendChild(cons);
+      }
+      wire(root, res);
+    }
+
+    // 交互接线：只在真实 DOM 里存在（测试用的极简 DOM 没有 querySelectorAll，直接跳过）
+    function wire(root, res) {
+      if (typeof root.querySelectorAll !== 'function') return;
+      var slot = root.querySelector('[data-slot=stale]');
+      function markStale() {
+        var stale = !same(draft, applied);
+        if (slot) slot.innerHTML = stale ? '<span class="apw-scn-stale" data-testid="scenario-stale">已过期：点「重算」查看新结果</span>' : '';
+        res.className = 'apw-scn-res' + (stale ? ' stale' : '');
+      }
+      Array.prototype.forEach.call(root.querySelectorAll('input'), function(inp) {
+        inp.addEventListener('input', function() {
+          var raw = inp.value;
+          var v = raw === '' ? undefined : Number(raw);
+          if (inp.getAttribute('data-demand')) { draft.demandQuantity = v; }
+          else {
+            draft.processes = draft.processes || {};
+            var row = (draft.processes[inp.getAttribute('data-pid')] = draft.processes[inp.getAttribute('data-pid')] || {});
+            row[inp.getAttribute('data-field')] = v;
+          }
+          markStale();
+        });
+      });
+      root.querySelector('[data-act=recalc]').addEventListener('click', function() {
+        applied = JSON.parse(JSON.stringify(draft));
+        result = __cap.computeShiftCapacity(snap, applied);
+        draw();
+      });
+      root.querySelector('[data-act=reset]').addEventListener('click', function() {
+        draft = JSON.parse(JSON.stringify(base));
+        applied = JSON.parse(JSON.stringify(base));
+        result = baseResult;
+        draw();
+      });
+    }
+
+    draw();
+    return true;
+  }
+
   function renderWidget(target, comp) {
     ensureStyles();
     var el = resolveEl(target);
     if (!el || !comp || typeof comp !== 'object') return false;
     var kind = String(comp.kind || '');
     if (kind === 'chart') return renderChart(el, comp);
+    if (kind === 'scenario') return renderScenario(el, comp);
     if (kind === 'metric_grid') {
       var items = Array.isArray(comp.items) ? comp.items : [];
       var cards = items.map(function(m) {
@@ -1032,7 +1197,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     return false;
   }
 
-  window.AgentPodDesktop.widgetsVersion = '1.0';
+  window.AgentPodDesktop.widgetsVersion = '1.1';
   window.AgentPodDesktop.renderChart = renderChart;
   window.AgentPodDesktop.renderWidget = renderWidget;
   window.AgentPodDesktop.__stats = __stats;
