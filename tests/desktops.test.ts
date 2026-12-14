@@ -362,6 +362,18 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     assert.equal(manifest.operations[0].access, 'write');
   });
 
+  it('Manifest 参数来自卡片，未声明的名称被移除并告警', async () => {
+    const { manifest, warnings } = await verifyAndNormalizeManifest({
+      operations: [
+        { id: 'wo_detail', worldId: 'mes', operationId: 'wo_detail', parameterNames: ['invented'] },
+      ],
+      acceptsParams: ['work_order_no', 'order_no', 'order_no'],
+    }, makeTestRegistry());
+    assert.deepEqual(manifest.operations[0].parameterNames, ['order_no']);
+    assert.deepEqual(manifest.acceptsParams, ['order_no']);
+    assert.ok(warnings.some((warning) => /work_order_no.*未在绑定卡片中声明/.test(warning)));
+  });
+
   const woManifest = {
     worldIds: ['mes'],
     operations: [

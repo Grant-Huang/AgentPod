@@ -329,6 +329,12 @@ describe('端到端：runMeetingMinutes', () => {
     const extractCalls = light.calls.filter((c) => isExtract(c.system));
     assert.ok(extractCalls.length >= 2, `转写应被切成多片，实际 ${extractCalls.length}`);
     assert.equal(light.calls.length, extractCalls.length, '轻量档只做抽取');
+    assert.ok(extractCalls.every(({ user }) => user.split('\n\n').slice(1).join('\n\n').length <= 800),
+      '未知思考能力的模型按 800 字符预算切片（含重叠）');
+    const extractStep = events.find((event) => event.type === 'step_done' && event.attempts?.length);
+    assert.ok(extractStep?.type === 'step_done');
+    assert.equal(extractStep.attempts?.length, extractCalls.length);
+    assert.equal(extractStep.usage?.completionTokens, extractCalls.length * 5);
     assert.equal(big.calls.filter((c) => isMerge(c.system)).length, 1);
     assert.equal(big.calls.filter((c) => isRender(c.system)).length, 2, 'both = 两个视角各渲染一次');
 

@@ -171,15 +171,18 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
   });
 
   it('provider 目录：官方 Base URL 与密钥变量', async () => {
-    const { PROVIDER_CATALOG } = await import('../server/gateway.ts');
-    assert.equal(PROVIDER_CATALOG.zhipu.defaultBaseUrl, 'https://open.bigmodel.cn/api/paas/v4');
+    const { PROVIDER_CATALOG, resolveEndpointBaseUrl } = await import('../server/gateway.ts');
+    const codingPlan = 'https://open.bigmodel.cn/api/coding/paas/v4';
+    assert.equal(PROVIDER_CATALOG.zhipu.defaultBaseUrl, codingPlan);
     assert.equal(PROVIDER_CATALOG.deepseek.defaultBaseUrl, 'https://api.deepseek.com');
     assert.equal(PROVIDER_CATALOG.minimax.defaultBaseUrl, 'https://api.minimaxi.com/v1');
     assert.equal(PROVIDER_CATALOG.zhipu.envVarName, 'ZHIPU_API_KEY');
-    // 界面选中该服务商时取列表首项作为默认：轻量 GLM-5.3-Flash（Coding Plan 套餐支持的型号），强推理 GLM-5.4
-    assert.equal(PROVIDER_CATALOG.zhipu.suggestedSmallModels[0], 'glm-5.3-flash');
-    assert.ok(PROVIDER_CATALOG.zhipu.suggestedSmallModels.includes('glm-4.7-flashx'), '标准 API 用户仍可选 FlashX');
-    assert.equal(PROVIDER_CATALOG.zhipu.suggestedLargeModels[0], 'glm-5.4');
+    assert.deepEqual(PROVIDER_CATALOG.zhipu.suggestedSmallModels, ['glm-5.3-flash']);
+    assert.deepEqual(PROVIDER_CATALOG.zhipu.suggestedLargeModels, ['glm-5.4']);
+    const zhipuLightweight = { provider: 'zhipu', modelId: 'glm-5.3-flash' } as const;
+    const zhipuEscalation = { provider: 'zhipu', modelId: 'glm-5.4' } as const;
+    assert.equal(resolveEndpointBaseUrl(zhipuLightweight, 'lightweight'), codingPlan);
+    assert.equal(resolveEndpointBaseUrl(zhipuEscalation, 'escalation'), codingPlan);
   });
 
   it('请求带对应 Bearer；MiniMax 附带 reasoning_split 并剥离 <think>；custom 仍可用环境变量密钥', async () => {
@@ -275,14 +278,14 @@ describe('Groq / NVIDIA 预设模型', () => {
     assert.deepEqual(gem.suggestedLargeModels, ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon']);
   });
 
-  it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 轻量 MiniMax-M3（可关闭思考）、重推理 MiniMax-M3.1-Flash', () => {
+  it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 轻量 MiniMax-M3（可关闭思考）、重推理 MiniMax-M4', () => {
     const all = getProviderStatuses();
     const ds = all.find((p) => p.provider === 'deepseek')!;
     assert.equal(ds.suggestedSmallModels[0], 'deepseek-flash');
     assert.equal(ds.suggestedLargeModels[0], 'deepseek-v4-pro');
     const mm = all.find((p) => p.provider === 'minimax')!;
     assert.equal(mm.suggestedSmallModels[0], 'MiniMax-M3');
-    assert.equal(mm.suggestedLargeModels[0], 'MiniMax-M3.1-Flash');
+    assert.deepEqual(mm.suggestedLargeModels, ['MiniMax-M4', 'MiniMax-M3.1-Flash']);
     // 轻量默认型号必须真的能关闭思考：默认下发 disabled，且不会被降级
     const light = resolveThinking({ provider: 'minimax', modelId: mm.suggestedSmallModels[0] } as any, 'lightweight');
     assert.deepEqual(light.patch, { thinking: { type: 'disabled' } });

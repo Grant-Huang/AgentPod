@@ -190,16 +190,36 @@ export function parseExtraction(
 // 并发池已抽到 server/concurrency.ts（DAG 的 map 节点也用）；这里保留导出，避免改动调用方
 export { runPool } from '../concurrency.ts';
 
+export const MEETING_EXTRACT_POLICY = {
+  tier: 'lightweight',
+  maxOutputTokens: 3500,
+  maxCharsWithoutThinking: 1900,
+  maxCharsWithThinking: 800,
+} as const;
+
+export function meetingExtractChunkLimit(endpoint: ModelEndpointConfig): number {
+  const thinking = resolveThinking(withBatchReasoning(endpoint, MEETING_EXTRACT_POLICY.tier), MEETING_EXTRACT_POLICY.tier);
+  return thinking.willSend && thinking.applied === 'off'
+    ? MEETING_EXTRACT_POLICY.maxCharsWithoutThinking
+    : MEETING_EXTRACT_POLICY.maxCharsWithThinking;
+}
+
 export async function extractChunk(params: {
   chunk: TranscriptChunk;
   endpoint: ModelEndpointConfig;
   signal?: AbortSignal;
-}): Promise<{ extraction: ChunkExtraction; usage?: TokenUsage }> {
+}): Promise<{
+  extraction: ChunkExtraction;
+  usage?: TokenUsage;
+  attempts: Array<{ chunkId: string; finishReason?: string; completionTokens?: number; reasoningTokens?: number; usage?: TokenUsage }>;
+}> {
   const { chunk, endpoint, signal } = params;
-  const call = (ep: ModelEndpointConfig): Promise<GatewayTurnResponse> =>
-    invokeGatewayModel({
+  const attempts: Awaited<ReturnType<typeof extractChunk>>['attempts'] = [];
+  let usage: TokenUsage | undefined;
+  const call = async (ep: ModelEndpointConfig): Promise<GatewayTurnResponse> => {
+    const response = await invokeGatewayModel({
       endpoint: ep,
-      tier: 'lightweight',
+      tier: MEETING_EXTRACT_POLICY.tier,
       systemInstruction: EXTRACT_SYSTEM_PROMPT,
       messages: [
         {
@@ -209,15 +229,21 @@ export async function extractChunk(params: {
       ],
       allowTools: false,
       jsonMode: true,
-      maxOutputTokens: 3500,
+      maxOutputTokens: MEETING_EXTRACT_POLICY.maxOutputTokens,
       signal,
       rateLimitMaxWaitMs: MEETING_RATE_LIMIT_WAIT_MS,
       rateLimitMaxRetries: MEETING_RATE_LIMIT_RETRIES,
     });
+    attempts.push({
+      chunkId: chunk.id, finishReason: response.finishReason,
+      completionTokens: response.usage?.completionTokens, reasoningTokens: response.reasoningTokens, usage: response.usage,
+    });
+    usage = addUsage(usage, response.usage);
+    return response;
+  };
   try {
     const first = withBatchReasoning(endpoint, 'lightweight');
     let resp = await call(first);
-    let usage = resp.usage;
 
     // 兜底：输出额度被思考吃光（content 为空且 finish_reason=length）。这是"预算问题"不是"能力问题"，
     // 同参重试一次、仅把思考关掉；模型本来就关不掉（或已经是关的）就不重试，也不升级到强模型。
@@ -225,21 +251,21 @@ export async function extractChunk(params: {
       const t = resolveThinking(first, 'lightweight');
       if (t.known && t.supported.includes('off') && t.applied !== 'off') {
         resp = await call({ ...first, thinking: 'off' });
-        usage = addUsage(usage, resp.usage);
       }
       if (!(resp.text || '').trim() && resp.finishReason === 'length') {
         return {
           extraction: { chunkId: chunk.id, items: [], suspects: [], failed: '输出额度被耗尽（finish_reason=length），模型没有产出内容' },
-          usage,
+          usage, attempts,
         };
       }
     }
-    return { extraction: parseExtraction(resp.text || '', chunk), usage };
+    return { extraction: parseExtraction(resp.text || '', chunk), usage, attempts };
   } catch (err) {
     // 用户取消要如实向上抛；限流、网络等单片失败只记录，不让整份纪要作废
     if (signal?.aborted) throw err;
     return {
       extraction: { chunkId: chunk.id, items: [], suspects: [], failed: err instanceof Error ? err.message.slice(0, 160) : '调用失败' },
+      usage, attempts,
     };
   }
 }

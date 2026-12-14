@@ -20,8 +20,8 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **双档分级**：所有执行与工具仅声明 `lightweight` 或 `escalation` 档位，严禁在业务代码或 DAG 节点中硬编码具体模型 ID。
 - **Thinking 强度分离**：轻量小模型固定配置 `minimal/low` thinking 以换取低延迟与低 Token 消耗；强推理升级档启用 `high` thinking 处理复杂逻辑、红蓝批判与统稿。
 - **确定性熔断升级**：当 `run_sql` 连续报错达到 `sqlErrorThreshold`、单轮工具步数耗尽 `maxSteps` 或小模型端点异常时，自动将上下文摘要与错误轨迹平滑交接给强推理层兜底。
-- **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、OpenRouter、**智谱 GLM（大陆版）、DeepSeek、MiniMax（大陆版）**、本地模型（Ollama / vLLM / LM Studio）及自定义端点。
-- **Thinking 强度可配置**：统一等级 off/low/medium/high/max，轻量档默认关闭、重推理档默认 high；各模型的实际请求参数由 `server/model-capabilities.json` 声明（可用 `.agentpod_model_overrides.json` 覆盖），不支持的等级自动就近降级，未收录的模型不下发任何思考参数；智谱 GLM 预设默认轻量 GLM-5.3-Flash、强推理 GLM-5.4（均为 Coding Plan 套餐支持的型号；未用真实密钥实测）。
+- **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、OpenRouter、**智谱 GLM（Coding Plan）、DeepSeek、MiniMax（大陆版）**、本地模型（Ollama / vLLM / LM Studio）及自定义端点。MiniMax 轻量预设以 MiniMax-M3 开头，重推理预设以 MiniMax-M4 开头。
+- **Thinking 强度可配置**：统一等级 off/low/medium/high/max，轻量档默认关闭、重推理档默认 high；各模型的实际请求参数由 `server/model-capabilities.json` 声明（可用 `.agentpod_model_overrides.json` 覆盖），不支持的等级自动就近降级，未收录的模型不下发任何思考参数；智谱 GLM 使用 Coding Plan 预设，轻量档为 `glm-5.3-flash`、强推理档为 `glm-5.4`（未用真实套餐密钥实测）。
 - **本地模型分档地址**：轻量档与升级档可指向不同端口（`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL`，未设置时回退 `LOCAL_LLM_BASE_URL`，再回退内置默认：轻量 `8201` / 重推理 `8200`）；**全局默认模型即为本地 Qwen**：轻量档 `qwen3.8-9b`、重推理档 `qwen4-35b-a3b`；浏览器里已保存过设置的用户沿用原设置，可在「模型网关」页签点击恢复默认。
 - **OpenAI 兼容端点兼容性处理**：发送工具定义前将 Gemini 风格的大写 schema `type`（如 `OBJECT`）规范化为标准小写；本地 provider 不再把 Base URL 当作 API Key，仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization`；MiniMax 的 `<think>` 推理内容被分离/剥离。
 
@@ -95,7 +95,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 11. 会议纪要流水线 · M1 抽取 → 归并 → 多视角渲染 (`server/meeting/`)
 在 M0 预处理之上，把长调研会转写整理成结构化纪要。载入转写后说"整理这次调研会的纪要"即触发内置 DAG `dag-meeting-minutes`（没有载入文档时不会触发）。
-- **分片抽取**（轻量模型，并发 3）：每片独立抽取事实、痛点/兴奋点线索、行动项、分歧、存疑词。每条必须附原文引文，**代码逐字核对**（忽略空白标点）；模型标成"陈述"却对不上原文的，降级为"推测"并标记。
+- **分片抽取**（轻量模型，并发 3）：抽取输出预算 3500 Token，按能力表实际下发的思考设置切片，关闭思考最多 1900 字符，其他最多 800 字符（均含原文重叠）。额度耗尽且内容为空时，可关思考的模型最多重试一次。步骤详情展示结束原因和可用的输出、思考 Token。每片独立抽取事实、痛点/兴奋点线索、行动项、分歧、存疑词。每条必须附原文引文，**代码逐字核对**（忽略空白标点）；模型标成"陈述"却对不上原文的，降级为"推测"并标记。
 - **归并**（强模型，代码兜底）：模型只负责"哪些条目是同一件事"。引用的条目 id 必须真实存在、同一条只入一个簇；模型漏掉的条目由代码补成单条簇，不丢信息。簇强度（跨片段次数、已核对引文数）由代码统计。
 - **行动项强校验**：负责人只能来自参会说话人或原文点名，"相关人员/团队/待定"等一律改成"待认领"；缺交付物/依赖/时间的标"未闭环"。第 6 节行动项表与"未闭环分歧"由代码生成，模型不参与。
 - **视角渲染**（强模型）：`presales`（售前/产品：痛点与 ROI）、`arch`（交付/架构：数据源、接口、脏数据）、`both`（两份，共用一张行动项表）。只加载被选中的视角块。提问里写明视角（"按售前视角"）优先，否则用工作区偏好 `meetingLens`（`PUT /api/workspace/prefs`，默认 `both`）。
@@ -209,7 +209,7 @@ npm run start    # 生产模式运行 server.ts
 | `GROQ_API_KEY` | Groq Cloud 模型网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `NVIDIA_API_KEY` | NVIDIA NIM 模型网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `OPENROUTER_API_KEY` | OpenRouter 聚合网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
-| `ZHIPU_API_KEY` | 智谱 GLM（大陆版，`open.bigmodel.cn`）密钥；用 Coding Plan 套餐须用套餐专用 Key，并在「模型网关」把 Base URL 改为 `https://open.bigmodel.cn/api/coding/paas/v4` | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `ZHIPU_API_KEY` | 智谱 Coding Plan 套餐专用 Key；预设 Base URL 为 `https://open.bigmodel.cn/api/coding/paas/v4` | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `DEEPSEEK_API_KEY` | DeepSeek（`api.deepseek.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `MINIMAX_API_KEY` | MiniMax 大陆版（`api.minimaxi.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `CUSTOM_LLM_API_KEY` | 自定义 OpenAI 兼容端点 Bearer Token | 仅服务端环境变量（不再提供 UI 入口） |
@@ -335,7 +335,7 @@ npm run start    # 生产模式运行 server.ts
 
 - **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
-- **制造工作桌面（G-UI）**：`GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
+- **制造工作桌面（G-UI）**：规格对话先用轻量档，空规格时用配置的不同升级档重试一次。页面走升级档，截断时同档重试，Manifest 由 World Card 核对参数。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
 - **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`

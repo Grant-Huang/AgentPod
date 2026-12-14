@@ -63,6 +63,8 @@ export interface DesktopOperationBinding {
   label: string;
   mode: DesktopOperationMode;
   objectType?: string;
+  /** 设计时从可见 WorldCard 核对的参数名；运行时仍由卡片校验。 */
+  parameterNames?: string[];
   /** 由服务端核对 WorldCard 后确定性标注，不允许前端或模型伪造 */
   access: 'read' | 'write';
 }
@@ -230,8 +232,8 @@ export interface DesktopDesignRound {
 export type DesktopDesignStreamEvent =
   | { type: 'trace'; item: ChatTraceItem }
   | { type: 'plan'; plan: DesktopDesignPlan }
-  | { type: 'done'; candidate: DesktopDesignRoundCandidate; usage?: TokenUsage; durationMs: number }
-  | { type: 'error'; error: string };
+  | { type: 'done'; candidate: DesktopDesignRoundCandidate; usage?: TokenUsage; modelCalls?: number; durationMs: number }
+  | { type: 'error'; error: string; usage?: TokenUsage; modelCalls?: number };
 
 export interface DesktopTabState {
   desktopId: string;

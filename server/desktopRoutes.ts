@@ -10,7 +10,7 @@ import {
   type DesktopInvokeResult,
   type DesktopSolidifyPreviousBehavior,
 } from '../src/shared/desktopTypes.ts';
-import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
+import { DEFAULT_GATEWAY_SETTINGS, type TokenUsage } from '../src/shared/types.ts';
 import {
   type DesignTurnMessage,
   SpecNotReadyError,
@@ -149,6 +149,8 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     }
 
     const t0 = Date.now();
+    let modelUsage: TokenUsage | undefined;
+    let modelCalls = 0;
     try {
       const designed = await designDesktopWithLLM({
         prompt,
@@ -159,6 +161,10 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         signal: ac.signal,
         reg: reg(),
         spec: rawSpec,
+        onModelUsage: (usage, calls) => {
+          modelUsage = usage;
+          modelCalls = calls;
+        },
         onProgress: wantsStream ? (item) => sendSse({ type: 'trace', item }) : undefined,
         onPlan: wantsStream ? (plan) => sendSse({ type: 'plan', plan }) : undefined,
       });
@@ -173,10 +179,10 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       };
       const durationMs = Date.now() - t0;
       if (wantsStream) {
-        sendSse({ type: 'done', candidate, usage: designed.usage, durationMs });
+        sendSse({ type: 'done', candidate, usage: designed.usage, modelCalls: designed.modelCalls, durationMs });
         res.end();
       } else {
-        res.json({ candidate, plan: designed.plan, usage: designed.usage, durationMs });
+        res.json({ candidate, plan: designed.plan, usage: designed.usage, modelCalls: designed.modelCalls, durationMs });
       }
     } catch (e) {
       if (ac.signal.aborted) {
@@ -192,10 +198,16 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         sendSse({
           type: 'error',
           error: e instanceof Error ? e.message : 'G-UI 生成工作桌面原型失败',
+          usage: modelUsage,
+          modelCalls,
         });
         res.end();
       } else {
-        handleErr(res, e, 'G-UI 生成工作桌面原型失败');
+        if (modelUsage) {
+          res.status(500).json({ error: e instanceof Error ? e.message : 'G-UI 生成工作桌面原型失败', usage: modelUsage, modelCalls });
+        } else {
+          handleErr(res, e, 'G-UI 生成工作桌面原型失败');
+        }
       }
     }
   });
@@ -212,7 +224,8 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       const role = o.role === 'assistant' ? 'assistant' : o.role === 'user' ? 'user' : null;
       return role && typeof o.text === 'string' ? [{ role, text: o.text }] : [];
     });
-    const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
+    const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.lightweight;
+    const fallbackEndpoint = req.body?.fallbackEndpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
     const ac = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) ac.abort();
@@ -224,6 +237,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         spec: req.body?.spec,
         specRevision: typeof req.body?.specRevision === 'number' ? req.body.specRevision : 0,
         endpoint,
+        fallbackEndpoint,
         reg: reg(),
         signal: ac.signal,
       });

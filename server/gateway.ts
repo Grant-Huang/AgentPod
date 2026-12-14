@@ -144,10 +144,10 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
     },
     {
       keyId: 'ZHIPU_API_KEY',
-      label: '智谱 GLM（大陆版）API Key',
+      label: '智谱 Coding Plan API Key',
       category: 'llm',
       editableInUi: true,
-      hint: '在模型网关选择「智谱 GLM（大陆版）」时使用（open.bigmodel.cn 获取）；也可配置服务端环境变量 ZHIPU_API_KEY。',
+      hint: '使用智谱 Coding Plan 套餐专用 Key，也可通过服务端环境变量 ZHIPU_API_KEY 配置。',
     },
     {
       keyId: 'DEEPSEEK_API_KEY',
@@ -275,13 +275,13 @@ export const PROVIDER_CATALOG: Record<
     suggestedLargeModels: ['anthropic/claude-sonnet-4', 'openai/gpt-4.1'],
   },
   zhipu: {
-    label: '智谱 GLM（大陆版）',
-    description: '智谱 BigModel 开放平台（open.bigmodel.cn），OpenAI 兼容接口，原生支持工具调用。',
+    label: '智谱 GLM（Coding Plan）',
+    description: '智谱 Coding Plan 的 OpenAI 兼容接口，使用套餐专用 API Key。',
     envVarName: 'ZHIPU_API_KEY',
     requiresKey: true,
-    defaultBaseUrl: 'https://open.bigmodel.cn/api/paas/v4',
-    suggestedSmallModels: ['glm-5.3-flash', 'glm-4.7-flashx', 'glm-4.7', 'glm-5'],
-    suggestedLargeModels: ['glm-5.4', 'glm-5.2', 'glm-5.1'],
+    defaultBaseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
+    suggestedSmallModels: ['glm-5.3-flash'],
+    suggestedLargeModels: ['glm-5.4'],
   },
   deepseek: {
     label: 'DeepSeek（大陆可直连）',
@@ -300,9 +300,9 @@ export const PROVIDER_CATALOG: Record<
     requiresKey: true,
     defaultBaseUrl: 'https://api.minimaxi.com/v1',
     // 轻量档默认 MiniMax-M3：官方文档里唯一能用 thinking.type=disabled 关闭思考的型号（M4 / M3.1-Flash 强制思考）；
-    // 重推理档默认 MiniMax-M3.1-Flash（可用 reasoning_effort 调节思考深度）
+    // 重推理档默认 MiniMax-M4，保留 M3.1-Flash 备选
     suggestedSmallModels: ['MiniMax-M3', 'MiniMax-M3.1-Flash'],
-    suggestedLargeModels: ['MiniMax-M3.1-Flash'],
+    suggestedLargeModels: ['MiniMax-M4', 'MiniMax-M3.1-Flash'],
   },
   local: {
     label: '本地模型 (Ollama / vLLM / LM Studio)',
@@ -607,9 +607,10 @@ export interface GatewayTurnResponse {
   usage?: TokenUsage;
   /**
    * 结束原因（OpenAI 兼容端点的 finish_reason，如 stop / length）。调用方可据此区分"正常结束"与
-   * "输出额度被耗尽"（思考吃光额度时 content 为空、finish_reason=length）。Gemini 路径不提供。
+   * "输出额度被耗尽"（思考吃光额度时 content 为空、finish_reason=length）。
    */
   finishReason?: string;
+  reasoningTokens?: number;
 }
 
 export const RUN_SQL_DECLARATION: FunctionDeclaration = {
@@ -1306,6 +1307,9 @@ export async function invokeGatewayModel(params: {
       toolCalls,
       geminiRawContent: rawContent,
       usage,
+      finishReason: response.candidates?.[0]?.finishReason === 'MAX_TOKENS'
+        ? 'length' : response.candidates?.[0]?.finishReason?.toLowerCase(),
+      reasoningTokens: um?.thoughtsTokenCount,
     };
   }
 
@@ -1418,6 +1422,7 @@ export async function invokeGatewayModel(params: {
     usage?: {
       prompt_tokens?: number;
       completion_tokens?: number;
+      completion_tokens_details?: { reasoning_tokens?: number };
       total_tokens?: number;
     };
   };
@@ -1462,6 +1467,7 @@ export async function invokeGatewayModel(params: {
     reasoning,
     usage,
     finishReason: data.choices?.[0]?.finish_reason || undefined,
+    reasoningTokens: data.usage?.completion_tokens_details?.reasoning_tokens,
   };
 }
 

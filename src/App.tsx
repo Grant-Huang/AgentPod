@@ -3904,6 +3904,8 @@ export default function App() {
     const ac = new AbortController();
     beginStream(sessionId, ac);
     const t0 = Date.now();
+    let usage: TokenUsage | undefined;
+    let modelCalls = 1;
     try {
       const res = await fetch('/api/desktops/design-preview', {
         method: 'POST',
@@ -3926,11 +3928,12 @@ export default function App() {
       const contentType = res.headers.get('content-type') || '';
       if (!res.ok) {
         const data = await res.json().catch(() => ({}));
+        usage = data.usage;
+        modelCalls = data.modelCalls ?? 1;
         throw new Error(data.error || `G-UI 生成失败 (${res.status})`);
       }
 
       let candidate: DesktopDesignRoundCandidate | undefined;
-      let usage: TokenUsage | undefined;
       let durationMs = Date.now() - t0;
 
       if (contentType.includes('text/event-stream') && res.body) {
@@ -3985,8 +3988,11 @@ export default function App() {
           } else if (ev.type === 'done') {
             candidate = ev.candidate;
             usage = ev.usage;
+            modelCalls = ev.modelCalls ?? 1;
             if (typeof ev.durationMs === 'number') durationMs = ev.durationMs;
           } else if (ev.type === 'error') {
+            usage = ev.usage;
+            modelCalls = ev.modelCalls ?? 1;
             throw new Error(ev.error || '生成工作桌面原型失败');
           }
         };
@@ -4021,6 +4027,7 @@ export default function App() {
         }
         candidate = data.candidate as DesktopDesignRoundCandidate;
         usage = data.usage as TokenUsage | undefined;
+        modelCalls = data.modelCalls ?? 1;
         if (typeof data.durationMs === 'number') durationMs = data.durationMs;
       }
 
@@ -4065,17 +4072,6 @@ export default function App() {
           ),
         };
       });
-      recordUsageIntoStats(sessionId, usage, [
-        {
-          provider: endpoint.provider,
-          modelId: endpoint.modelId,
-          tier: 'escalation',
-          promptTokens: usage?.promptTokens ?? 0,
-          completionTokens: usage?.completionTokens ?? 0,
-          totalTokens: usage?.totalTokens ?? 0,
-          calls: 1,
-        },
-      ]);
     } catch (err) {
       const errMsg = ac.signal.aborted
         ? '已中止本轮生成'
@@ -4107,6 +4103,17 @@ export default function App() {
         ),
       }));
     } finally {
+      recordUsageIntoStats(sessionId, usage, [
+        {
+          provider: endpoint.provider,
+          modelId: endpoint.modelId,
+          tier: 'escalation',
+          promptTokens: usage?.promptTokens ?? 0,
+          completionTokens: usage?.completionTokens ?? 0,
+          totalTokens: usage?.totalTokens ?? 0,
+          calls: modelCalls,
+        },
+      ]);
       endStream(sessionId, ac);
     }
   };
@@ -4143,7 +4150,7 @@ export default function App() {
       desktopDesignTurns: [...(s.desktopDesignTurns ?? []), userTurn],
     }));
 
-    const endpoint = settings.escalation;
+    const endpoint = settings.lightweight;
     try {
       const res = await fetch('/api/desktops/design-turn', {
         method: 'POST',
@@ -4153,6 +4160,7 @@ export default function App() {
           spec: sess.desktopDesignSpec,
           specRevision: sess.desktopDesignSpecRevision ?? 0,
           endpoint,
+          fallbackEndpoint: settings.escalation,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -4174,17 +4182,7 @@ export default function App() {
         desktopDesignSpec: assistantTurn.spec,
         desktopDesignSpecRevision: assistantTurn.specRevision,
       }));
-      recordUsageIntoStats(sessionId, data.usage as TokenUsage | undefined, [
-        {
-          provider: endpoint.provider,
-          modelId: endpoint.modelId,
-          tier: 'escalation',
-          promptTokens: data.usage?.promptTokens ?? 0,
-          completionTokens: data.usage?.completionTokens ?? 0,
-          totalTokens: data.usage?.totalTokens ?? 0,
-          calls: 1,
-        },
-      ]);
+      recordUsageIntoStats(sessionId, data.usage as TokenUsage | undefined, data.usageBreakdown);
     } catch (err) {
       const errTurn: DesktopDesignTurn = {
         id: makeTurnId(),
