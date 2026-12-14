@@ -29,6 +29,17 @@ const entry = (over: Partial<WorldConfigEntry> = {}): WorldConfigEntry => ({
 });
 
 describe('parseWorldConfig', () => {
+  it('对照必须指向配置中的权威世界，拒绝自指和链式引用', () => {
+    const configured = parseWorldConfig({ worlds: [
+      entry({ id: 'snapshot' }), entry({ id: 'sim', comparisonOf: 'snapshot' }),
+    ] });
+    assert.equal(configured[1].comparisonOf, 'snapshot');
+    assert.throws(() => parseWorldConfig({ worlds: [entry({ id: 'sim', comparisonOf: 'sim' })] }), /已配置的权威世界/);
+    assert.throws(() => parseWorldConfig({ worlds: [
+      entry({ id: 'snapshot' }), entry({ id: 'sim', comparisonOf: 'snapshot' }),
+      entry({ id: 'extra', comparisonOf: 'sim' }),
+    ] }), /已配置的权威世界/);
+  });
   it('合法配置通过', () => {
     assert.equal(parseWorldConfig({ worlds: [entry()] }).length, 1);
   });

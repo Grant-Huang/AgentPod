@@ -322,7 +322,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 
 ### 运行时本地持久化文件（已加入 `.gitignore`，不入库）
 - `.agentpod_desktops.json`：工作桌面与个人历史归档库持久化数据
-- `.agentpod_worlds.json` / `.agentpod_world_policy.json` / `.agentpod_gaps.json`：World 清单、策略收窄与数据缺口记录
+- `.agentpod_worlds.json` / `.agentpod_world_policy.json` / `.agentpod_gaps.json`：World 清单、策略收窄与数据缺口记录。部署方可用 `comparisonOf` 配置同域的桌面只读对照连接。 [World 接入配置](docs/WORLD_ADAPTER.md)
 - `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据
 - `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）
 - `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥

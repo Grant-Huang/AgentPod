@@ -261,6 +261,8 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 - `type` 目前只有 `"mcp-world"`。旧的 `"mom-mcp"` 已移除，配置里写它会得到带迁移提示的明确报错（改用 `mcp-world`，`args` 写 `["stdio","--world-protocol","--world-run","<RUN>"]` 并删掉 `runId`）。
 - 接入新服务前先跑一致性检查（协议文档 §7）。
 
+**桌面只读对照源**可在第二条连接设置 `"comparisonOf": "mom"`，指向同一清单中已经配置的权威世界 `mom`。例如，保留工单快照为 `mom`，给站点绑定仿真 `mom-sim` 设置这个字段。两张卡必须声明同一个 `domain.id`。常规世界工具只看权威源，只有桌面 Manifest 中指向对照世界的独立绑定可以执行其 `query` 和 `observe`。对照源的回包带来源标记，权限策略和引用校验按世界分别执行。权威世界不可用、声明冲突或两边业务域不一致时，拒绝对照读取。没有 `comparisonOf` 的配置仍视为权威连接。
+
 ### 9.2 连接生命周期
 
 - **懒连接**：服务启动时不拉起任何子进程，第一次用到才启动。`mcp-world` 的能力来自 `world.describe`，所以 `world_list` 会拉起该服务；起不来的世界在清单里标记不可用。

@@ -56,6 +56,7 @@ interface WorldEntryBase {
   id: string;
   label: string;
   type: 'mcp-world';
+  comparisonOf?: string;
 }
 
 /** 本机子进程（stdio）。 */
@@ -84,11 +85,14 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
   const list = (raw as any)?.worlds;
   if (!Array.isArray(list)) throw new Error('.agentpod_worlds.json 缺少 worlds 数组');
   const ids = new Set<string>();
-  return list.map((w: any, i: number) => {
+  const entries = list.map((w: any, i: number): WorldConfigEntry => {
     if (typeof w?.id !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(w.id)) bad(i, 'id 须为 1～40 位字母数字下划线连字符');
     if (ids.has(w.id)) bad(i, `id「${w.id}」重复`);
     ids.add(w.id);
     if (typeof w.label !== 'string' || !w.label) bad(i, '缺少 label');
+    if (w.comparisonOf !== undefined && (typeof w.comparisonOf !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(w.comparisonOf))) {
+      bad(i, 'comparisonOf 须为权威世界的 ID');
+    }
     if (w.type !== 'mcp-world') {
       // "mom-mcp" 是已删除的过渡兼容层：MOM-MCP 现在直接说 World Protocol，给出迁移提示
       const hint = w.type === 'mom-mcp' ? '（"mom-mcp" 已移除：改用 "mcp-world"，args 写 ["stdio","--world-protocol","--world-run","<RUN>"] 并删掉 runId）' : '';
@@ -118,6 +122,13 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
     }
     return w as WorldConfigEntry;
   });
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  entries.forEach((entry, i) => {
+    if (entry.comparisonOf === undefined) return;
+    const authority = byId.get(entry.comparisonOf);
+    if (!authority || authority.comparisonOf !== undefined) bad(i, 'comparisonOf 须指向已配置的权威世界');
+  });
+  return entries;
 }
 
 /**
@@ -236,7 +247,7 @@ export function getWorldRegistry(): WorldRegistry {
     if (!fs.existsSync(file)) return registry;
     loadedEntries = parseWorldConfig(JSON.parse(fs.readFileSync(file, 'utf8')));
     for (const e of loadedEntries) {
-      registry.register({ worldId: e.id, label: e.label, backend: backendFor(e) });
+      registry.register({ worldId: e.id, label: e.label, backend: backendFor(e), comparisonOf: e.comparisonOf });
     }
   } catch (err) {
     loadError = err instanceof Error ? err.message : String(err);
