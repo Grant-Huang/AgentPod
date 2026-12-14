@@ -1,0 +1,242 @@
+#!/bin/bash
+# ============================================================
+# AgentPod 部署脚本模板（deploy.sh.example）
+#
+# 使用方法：
+#   cp deploy.sh.example deploy.sh     # deploy.sh 已被 .gitignore 排除，不会入库
+#   按文中【部署时确认】标注核对本机差异，然后 ./deploy.sh 部署。
+#
+# 固定流程：
+#   ff-only 拉取 → 本地化补丁审计 → 安装依赖 → 测试 → 应用本地默认档位补丁
+#   → 构建 → 重启（launchd）→ 健康与端到端验证 → 部署监控上报
+#   任何一步失败即退出（非零），绝不会带着坏代码重启服务。
+#
+# 一次性前置（详见 docs/AUTH.md）：
+#   1. 经隧道/反代暴露前必须启用登录：npm run auth:hash 生成哈希，
+#      launchctl setenv AGENTPOD_USER / AGENTPOD_PASSWORD_HASH /
+#      AGENTPOD_COOKIE_SECURE=1 / AGENTPOD_TRUST_PROXY=loopback（按实际代理调整）
+#   2. deploy-local.patch：把上游默认模型档位固定为本部署默认（不入库，
+#      放仓库根目录；测试后、构建前自动应用，拉取前自动还原）
+#   3. scripts/deploy-monitor.mjs 随仓库提供：部署失败上报停摆、
+#      每周期漂移探测与停摆重提醒（接 launchd/定时循环，参考 deploy-check 模式）
+#
+# 环境变量可覆盖：
+#   PORT=8080  LAUNCHD_LABEL=<你的 launchd 标签>  BUN_BIN=/opt/homebrew/bin/bun
+#   LOG_DIR=$HOME/temp/agentpod  CREDS=$HOME/.config/agentpod/login.txt
+# ============================================================
+set -euo pipefail
+
+APP_DIR="$(cd "$(dirname "$0")" && pwd)"
+cd "$APP_DIR"
+
+PORT="${PORT:-8080}"                       # 【部署时确认】服务端口
+LAUNCHD_LABEL="${LAUNCHD_LABEL:-com.example.agentpod}"   # 【部署时确认】launchd 标签
+BUN_BIN="${BUN_BIN:-/opt/homebrew/bin/bun}"
+LOG_DIR="${LOG_DIR:-$HOME/temp/agentpod}"               # 【部署时确认】运行日志目录
+CREDS="${CREDS:-$HOME/.config/agentpod/login.txt}"      # 【部署时确认】登录凭据文件（0600，AGENTPOD_USER / AGENTPOD_PASSWORD 两行）
+DOMAIN="gui/$(id -u)"                      # macOS launchd gui 域；Linux 改 systemd 单元
+LOCAL_PATCH="$APP_DIR/deploy-local.patch"  # 本地默认档位补丁（不入库）
+CHECK_ONLY=0
+[ "${1:-}" = "--check" ] && CHECK_ONLY=1
+
+log()  { echo "[deploy] $*"; }
+fail() {
+  echo "[deploy] ❌ $*" >&2
+  # 部署停摆监控：记录失败提交与步骤，定时循环 tick 每 4 个周期重提醒
+  node "$APP_DIR/scripts/deploy-monitor.mjs" fail \
+    --state "$LOG_DIR/agentpod-deploy-monitor.json" \
+    --commit "$(git rev-parse origin/main 2>/dev/null || echo 0000000000000000000000000000000000000000)" \
+    --step "$*" || true
+  exit 1
+}
+hr()   { echo "────────────────────────────────────────────────"; }
+
+# ── 0. 记录旧进程 PID（用于验证确实重启了）──────────────────
+# launchctl list 给的是 wrapper PID；只有 lsof 拿到的是真实服务进程。
+old_pid() {
+    lsof -nP -iTCP:"${PORT}" -sTCP:LISTEN -t 2>/dev/null | head -1
+}
+OLD_PID="$(old_pid || true)"
+
+# ── 1. 拉取最新代码 ────────────────────────────────────────
+# 用 fetch + merge --ff-only，而不是 `git pull --no-rebase`：
+#   pull --no-rebase 会产生 merge commit；ff-only 失败说明本地有分叉，
+#   此时必须停下来问人，不能自动造 merge commit。
+pull_code() {
+    git fetch origin "${1:-main}" || return 1
+    git merge --ff-only "origin/${1:-main}"
+}
+
+log "拉取最新代码…"
+# 上一次部署留在工作区的本地补丁（未提交改动）会阻碍 ff-only 合并，拉取前先还原。
+# 运行中的服务不受影响（进程启动时已读入旧值），补丁会在本次部署的构建前重新应用。
+git checkout -- src/shared/types.ts 2>/dev/null || true
+if ! pull_code; then
+    log "直连拉取失败，绕过代理重试…"
+    if ! git -c http.proxy= -c https.proxy= fetch origin main \
+       || ! git merge --ff-only origin/main; then
+        fail "拉取失败：本地可能与上游分叉或有冲突，请手动处理后重试"
+    fi
+fi
+log "当前版本：$(git log --oneline -1)"
+
+# ── 2. ⚠️ 审计本地化补丁是否被上游重构回退 ──────────────────
+# 上游大改相关文件时可能静默删掉本地化改造（干净 ff-only 合并 = 没有冲突 = 没有告警）。
+# 必须每次核对；模式与期望命中数按本部署的补丁内容维护。
+log "审计本地化补丁…"
+audit() {  # audit <文件> <模式> <期望最小命中数> <说明>
+    # grep -c 命中 0 时输出 "0" 且退出码非零；不能写 `|| echo 0`（会拼出两行 "0\n0"，
+    # 让下面的 [ 报 integer error 判 false，把硬失败降级成假 ✓）
+    local n
+    n=$(grep -c "$2" "$1" 2>/dev/null) || true
+    if [ -z "$n" ]; then n=0; fi
+    if [ "$n" -lt "$3" ]; then
+        fail "本地化补丁被上游回退：$1 缺少「$4」（命中 $n < $3）。请重新应用后再部署"
+    fi
+    printf "  ✓ %-28s %s\n" "$(basename "$1")" "$4"
+}
+# 【部署时确认】以下审计项按本部署 deploy-local.patch 的内容维护：
+audit server/gateway.ts "normalizeSchemaForOpenAi" 1 "OpenAI schema 归一"
+audit server/gateway.ts "resolveEndpointApiKey"  1 "local 不误发 Authorization"
+audit server/gateway.ts "resolveEndpointBaseUrl" 1 "按档位解析 Base URL"
+audit server.ts        "process.env.PORT"          1 "PORT 可配置"
+[ -s "$LOCAL_PATCH" ] || fail "缺少本地补丁 deploy-local.patch（把默认档位固定为本部署默认），无法部署"
+printf "  ✓ %-28s %s\n" "deploy-local.patch" "存在（测试后应用，不入库）"
+
+# ── 3. 检查僵尸 launchd job（两个 job 抢同一端口 = 无限互杀）────
+log "检查僵尸 launchd job…"
+# 注意：不要写 `launchctl list | grep -q "$lbl"` —— grep -q 提前退出会让
+# launchctl 收到 SIGPIPE，整条管道返回非零，导致误判成「未加载」。
+LAUNCHD_LABELS="$(launchctl list 2>/dev/null | cut -f3 | tr -d ' ')"
+ZOMBIE=0
+for f in "$HOME"/Library/LaunchAgents/<模型服务任务通配>.plist; do   # 【部署时确认】
+    [ -e "$f" ] || continue
+    lbl=$(/usr/libexec/PlistBuddy -c "Print :Label" "$f" 2>/dev/null || basename "$f" .plist)
+    if printf '%s\n' "$LAUNCHD_LABELS" | grep -Fx -- "$lbl" >/dev/null 2>&1; then
+        continue                       # 已加载，正常
+    fi
+    if grep -qE "PORT</key>" "$f" 2>/dev/null; then
+        echo "  ⚠️  $lbl 的 plist 存在但未加载（若模型已被取代，请 launchctl unload）"
+    fi
+done
+ports_seen=""
+for f in "$HOME"/Library/LaunchAgents/<模型服务任务通配>.plist; do   # 【部署时确认】
+    [ -e "$f" ] || continue
+    lbl=$(/usr/libexec/PlistBuddy -c "Print :Label" "$f" 2>/dev/null || echo "")
+    [ -n "$lbl" ] || continue
+    printf '%s\n' "$LAUNCHD_LABELS" | grep -Fx -- "$lbl" >/dev/null 2>&1 || continue
+    pnum=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:PORT" "$f" 2>/dev/null || echo "")
+    [ -n "$pnum" ] || continue
+    case " $ports_seen " in
+        *" $pnum "*)
+            echo "  ⚠️  多个任务指向端口 $pnum：$lbl（会互相杀）"
+            ZOMBIE=1 ;;
+        *) ports_seen="$ports_seen $pnum" ;;
+    esac
+done
+[ "$ZOMBIE" = "0" ] && echo "  ✓ 端口与 job 映射无冲突"
+log "模型服务："
+# 【部署时确认】按本部署的推理服务端口探测；未响应时提示对应的 kickstart 命令
+curl -s -m 3 "http://127.0.0.1:<轻量端口>/v1/models" >/dev/null 2>&1 && echo "  ✓ 轻量模型在线" || echo "  ⚠️  轻量模型未响应"
+curl -s -m 3 "http://127.0.0.1:<推理端口>/v1/models" >/dev/null 2>&1 && echo "  ✓ 推理模型在线" || echo "  ⚠️  推理模型未响应"
+
+if [ "$CHECK_ONLY" = "1" ]; then
+    log "--check 模式：审计完成，未部署。"
+    exit 0
+fi
+
+# ── 4. 安装依赖（仓库带 bun.lock，npm install 会 ERESOLVE）────
+[ -x "$BUN_BIN" ] || fail "找不到 bun：$BUN_BIN"
+log "安装依赖…"
+env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
+    "$BUN_BIN" install --frozen-lockfile || fail "bun install 失败"
+
+# ── 5. 跑测试（必须全绿才继续）──────────────────────────────
+log "运行测试…"
+"$BUN_BIN" run test || fail "测试未通过，已中止部署（服务未重启，仍是旧版本）"
+
+log "类型检查…"
+"$BUN_BIN" run lint || fail "类型检查未通过，已中止部署"
+
+# ── 6. 应用本地默认档位补丁，再构建前端 ────────────────────
+# 补丁必须在测试之后：上游测试断言上游默认档位，先打会把上游测试打红。
+# 构建后不还原：server 由 tsx 直接跑源码，补丁后的默认需常驻工作区（下次拉取前会还原）。
+log "应用本地默认档位补丁（不入库）…"
+git checkout -- src/shared/types.ts 2>/dev/null || true
+if ! git apply --check "$LOCAL_PATCH" 2>/dev/null; then
+    fail "本地补丁无法应用：上游改动了 src/shared/types.ts，需重新生成 deploy-local.patch"
+fi
+git apply "$LOCAL_PATCH" || fail "应用本地补丁失败"
+audit src/shared/types.ts "provider: 'local'" 2 "补丁后默认两档指向本地模型"
+
+log "构建前端…"
+"$BUN_BIN" run build || fail "构建失败，已中止部署"
+
+# ── 7. 重启服务 ─────────────────────────────────────────────
+log "重启 $LAUNCHD_LABEL …"
+: > "$LOG_DIR/launchd.err.log" 2>/dev/null || true
+launchctl kickstart -k "$DOMAIN/$LAUNCHD_LABEL" 2>/dev/null \
+    || launchctl kickstart "$DOMAIN/$LAUNCHD_LABEL" \
+    || fail "launchctl kickstart 失败"
+
+# ── 8. 验证部署成功 ─────────────────────────────────────────
+log "验证部署…"
+NEW_PID=""; ok=""
+for i in $(seq 1 40); do
+    code="$(curl -s -o /dev/null -m 2 -w '%{http_code}' "http://127.0.0.1:${PORT}/" || true)"
+    NEW_PID="$(old_pid || true)"
+    if [ "$code" = "200" ] && [ -n "$NEW_PID" ] && [ "$NEW_PID" != "$OLD_PID" ]; then
+        ok=1; break
+    fi
+    sleep 1
+done
+[ -n "$ok" ] || fail "部署验证失败：:${PORT} 未返回 200 或进程未更新（旧 PID=${OLD_PID:-无}）"
+
+# health 接口（鉴权豁免）
+health="$(curl -s -m 5 "http://127.0.0.1:${PORT}/api/health" || true)"
+case "$health" in *'"ok":true'*) ;; *) fail "health 异常：$health" ;; esac
+
+# 登录取会话（启用登录后 /api 受保护；凭据在 0600 文件，不回显）
+VJAR=/tmp/agentpod-verify-cookie
+rm -f "$VJAR"
+VUSER=$(grep '^AGENTPOD_USER=' "$CREDS" 2>/dev/null | cut -d= -f2-)
+VPASS=$(grep '^AGENTPOD_PASSWORD=' "$CREDS" 2>/dev/null | cut -d= -f2-)
+if [ -n "$VUSER" ] && [ -n "$VPASS" ]; then
+  curl -s -m 20 -c "$VJAR" -X POST "http://127.0.0.1:${PORT}/api/auth/login" \
+    -H 'Content-Type: application/json' \
+    -d "{\"username\":\"$VUSER\",\"password\":\"$VPASS\"}" -o /dev/null || true
+fi
+
+# 网关默认档位必须是本地模型
+curl -s -m 5 -b "$VJAR" "http://127.0.0.1:${PORT}/api/gateway/providers" -o /tmp/_ap.json || true
+if command -v python3 >/dev/null 2>&1 && [ -s /tmp/_ap.json ]; then
+    python3 - <<'PY' || fail "网关默认档位不是本地模型，部署未生效"
+import json,sys
+d=json.load(open('/tmp/_ap.json'))
+lt=d['defaults']['lightweight']; es=d['defaults']['escalation']
+print(f"  ✓ 轻量档 {lt['provider']}/{lt['modelId']}")
+print(f"  ✓ 升级档 {es['provider']}/{es['modelId']}")
+assert lt['provider']=='local' and es['provider']=='local', 'default tiers must be local'
+PY
+fi
+
+# 真实对话（端到端：证明模型真的能回话）
+log "端到端对话验证…"
+curl -s --max-time 180 -N -b "$VJAR" -X POST "http://127.0.0.1:${PORT}/api/chat/stream" \
+    -H "Content-Type: application/json" \
+    -d '{"prompt":"用一句话自我介绍","history":[]}' -o /tmp/_chat.sse || true
+if grep -q '"type":"done"' /tmp/_chat.sse 2>/dev/null; then
+    echo "  ✓ 对话链路正常（done 事件已返回）"
+else
+    fail "端到端对话未返回 done 事件，部署未生效"
+fi
+
+hr
+log "✅ 部署成功！"
+log "   版本：$(git log --oneline -1)"
+log "   PID ：$OLD_PID → $NEW_PID"
+log "   访问：http://127.0.0.1:${PORT}/"
+# 部署成功：漂移探测（默认档位校验）+ 清除同提交的失败停摆状态
+node "$APP_DIR/scripts/deploy-monitor.mjs" tick \
+  --state "$LOG_DIR/agentpod-deploy-monitor.json" \
+  --commit "$(git rev-parse HEAD)" --port "$PORT" || true

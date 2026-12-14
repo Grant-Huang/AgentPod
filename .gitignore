@@ -23,3 +23,5 @@ coverage/
 
 # 部署脚本含环境相关配置，不入库（不带斜杠，任意目录下的 deploy.sh 都生效）
 deploy.sh
+# 本地默认档位补丁：部署时经 deploy.sh 应用，内容为本部署策略（不入库）
+deploy-local.patch
