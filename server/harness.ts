@@ -17,9 +17,14 @@ import type {
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
 import {
+  buildChartAnalysisSnapshot,
+  downsampleSpcDataForDisplay,
   isGanttTimeString,
-  normalizeA2UIChartType,
+  parseA2UIChartMeta,
   parseA2UIChartThresholds,
+  resolveA2UIChartSpec,
+  toFiniteNumber,
+  type SpcAnalysis,
 } from '../src/shared/a2uiCharts.ts';
 import { createArtifactFile } from './artifacts.ts';
 import {
@@ -711,12 +716,24 @@ export function selectToolsForWorkflow(
   return Array.from(toolSet).filter((t) => globallyEnabled.has(t));
 }
 
-function normalizeA2UIComponents(
+export function normalizeA2UIComponents(
   rawComponents: unknown[],
   lastSqlRows: Record<string, string | number | null>[],
   lastSqlColumns: string[],
   lastSqlQuery?: string
 ): A2UIComponent[] {
+  const MAX_ANALYSIS_ROWS = 5000;
+  const PRESERVED_META_COLS = [
+    'shift',
+    'plan_version',
+    'basis',
+    'metering_basis',
+    'unit',
+    'status',
+    'state',
+    'capacity_status',
+    'planned_downtime',
+  ];
   const valid: A2UIComponent[] = [];
 
   rawComponents.forEach((raw, idx) => {
@@ -749,8 +766,13 @@ function normalizeA2UIComponents(
         });
       }
     } else if (kind === 'chart') {
-      const chartType = normalizeA2UIChartType(item.chartType);
+      const resolved = resolveA2UIChartSpec(item);
+      const chartType = resolved.chartType;
       const thresholds = parseA2UIChartThresholds(item.thresholds);
+      const parsedMeta = parseA2UIChartMeta(item.meta) ?? {};
+      if (resolved.preset) parsedMeta.preset = resolved.preset;
+      if (resolved.presetStatus === 'unknown_preset') parsedMeta.presetStatus = 'unknown_preset';
+
       const rawLayout = String(item.layout || 'full');
       const layout = (
         ['full', 'half', 'wide', 'narrow'].includes(rawLayout) ? rawLayout : 'full'
@@ -772,11 +794,10 @@ function normalizeA2UIComponents(
       let data = Array.isArray(rawData)
         ? rawData.filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
         : [];
-      const isHighDensitySampleChart = ['histogram', 'boxplot', 'spc_control', 'quadrant'].includes(
-        chartType
-      );
       if (data.length === 0 && lastSqlRows.length > 0) {
-        data = lastSqlRows.slice(0, isHighDensitySampleChart ? 200 : 20);
+        data = lastSqlRows.slice(0, MAX_ANALYSIS_ROWS);
+      } else if (data.length > MAX_ANALYSIS_ROWS) {
+        data = data.slice(0, MAX_ANALYSIS_ROWS);
       }
       if (data.length === 0) return;
 
@@ -785,6 +806,8 @@ function normalizeA2UIComponents(
         typeof item.xKey === 'string' && sampleKeys.includes(item.xKey)
           ? item.xKey
           : sampleKeys[0];
+
+      const isTimelineChart = chartType === 'gantt' || resolved.preset === 'state_timeline';
 
       let series = Array.isArray(item.series)
         ? item.series
@@ -797,13 +820,18 @@ function normalizeA2UIComponents(
         : [];
 
       if (series.length === 0) {
-        const numericKeys = sampleKeys.filter(
-          (k) =>
-            k !== xKey &&
-            (typeof data[0][k] === 'number' ||
-              (chartType === 'gantt' && isGanttTimeString(data[0][k])))
-        );
-        series = numericKeys.slice(0, 3).map((k, sIdx) => ({
+        const numericKeys = sampleKeys.filter((k) => {
+          if (k === xKey) return false;
+          for (const sampleRow of data.slice(0, 20)) {
+            const v = sampleRow[k];
+            if (v === null || v === undefined || v === '') continue;
+            if (typeof v === 'number' || toFiniteNumber(v) !== null) return true;
+            if (isTimelineChart && isGanttTimeString(v)) return true;
+            return false;
+          }
+          return false;
+        });
+        series = numericKeys.slice(0, 6).map((k, sIdx) => ({
           dataKey: k,
           name: k,
           color: CHART_PALETTE[sIdx % CHART_PALETTE.length],
@@ -815,34 +843,83 @@ function normalizeA2UIComponents(
       const labelKey =
         typeof item.labelKey === 'string' && sampleKeys.includes(item.labelKey)
           ? item.labelKey
-          : sampleKeys.find(
-              (k) => k !== xKey && !seriesKeySet.has(k) && typeof data[0][k] === 'string'
-            );
+          : sampleKeys.find((k) => {
+              if (k === xKey || seriesKeySet.has(k)) return false;
+              const firstNonNull = data.slice(0, 20).find((r) => r[k] !== null && r[k] !== undefined)?.[k];
+              return typeof firstNonNull === 'string';
+            });
 
-      const normalizedData: Record<string, string | number>[] = data
-        .slice(0, isHighDensitySampleChart ? 200 : 30)
-        .map((row) => {
-          const cleanRow: Record<string, string | number> = {};
-          if (chartType === 'scatter' || chartType === 'quadrant') {
-            const xNum = Number(row[xKey]);
-            cleanRow[xKey] = Number.isFinite(xNum) ? xNum : 0;
+      // Normalize FULL sample preserving null (never coercing missing numeric data to 0)
+      const fullNormalizedData: Record<string, string | number | null>[] = data.map((row) => {
+        const cleanRow: Record<string, string | number | null> = {};
+        if (chartType === 'scatter' || chartType === 'quadrant') {
+          cleanRow[xKey] = toFiniteNumber(row[xKey]);
+        } else {
+          cleanRow[xKey] =
+            row[xKey] !== null && row[xKey] !== undefined ? String(row[xKey]) : '-';
+        }
+        if (labelKey && row[labelKey] !== undefined && row[labelKey] !== null) {
+          cleanRow[labelKey] = String(row[labelKey]);
+        }
+        for (const extraCol of PRESERVED_META_COLS) {
+          if (
+            row[extraCol] !== undefined &&
+            (typeof row[extraCol] === 'string' ||
+              typeof row[extraCol] === 'number' ||
+              typeof row[extraCol] === 'boolean')
+          ) {
+            cleanRow[extraCol] =
+              typeof row[extraCol] === 'boolean' ? String(row[extraCol]) : row[extraCol];
+          }
+        }
+        for (const s of series) {
+          if (isTimelineChart && isGanttTimeString(row[s.dataKey])) {
+            cleanRow[s.dataKey] = String(row[s.dataKey]).trim();
           } else {
-            cleanRow[xKey] =
-              row[xKey] !== null && row[xKey] !== undefined ? String(row[xKey]) : '-';
+            cleanRow[s.dataKey] = toFiniteNumber(row[s.dataKey]);
           }
-          if (labelKey && row[labelKey] !== undefined && row[labelKey] !== null) {
-            cleanRow[labelKey] = String(row[labelKey]);
-          }
-          for (const s of series) {
-            if (chartType === 'gantt' && isGanttTimeString(row[s.dataKey])) {
-              cleanRow[s.dataKey] = String(row[s.dataKey]).trim();
-            } else {
-              const val = Number(row[s.dataKey]);
-              cleanRow[s.dataKey] = Number.isFinite(val) ? val : 0;
-            }
-          }
-          return cleanRow;
-        });
+        }
+        return cleanRow;
+      });
+
+      // Compute formal statistical analysis snapshot on FULL sample BEFORE display truncation
+      const analysis = buildChartAnalysisSnapshot({
+        chartType,
+        preset: resolved.preset,
+        xKey,
+        labelKey,
+        series,
+        data: fullNormalizedData,
+        thresholds,
+        meta: parsedMeta,
+      });
+
+      let displayData = fullNormalizedData;
+      if (chartType === 'spc_control' && fullNormalizedData.length > 200) {
+        displayData = downsampleSpcDataForDisplay(
+          fullNormalizedData,
+          labelKey || xKey,
+          series[0].dataKey,
+          analysis?.spc as SpcAnalysis | undefined,
+          200
+        ) as Record<string, string | number | null>[];
+      } else if (
+        ['histogram', 'boxplot', 'quadrant', 'pareto'].includes(chartType) ||
+        resolved.preset === 'correlation_matrix'
+      ) {
+        if (fullNormalizedData.length > 200) {
+          displayData = fullNormalizedData.slice(0, 200);
+        }
+      } else if (fullNormalizedData.length > 120) {
+        displayData = fullNormalizedData.slice(0, 120);
+      }
+
+      parsedMeta.totalRows = analysis?.totalCount ?? fullNormalizedData.length;
+      parsedMeta.validRows = analysis?.validCount ?? fullNormalizedData.length;
+      parsedMeta.excludedRows = analysis?.excludedCount ?? 0;
+      parsedMeta.displayedRows = displayData.length;
+      parsedMeta.truncatedForDisplay = displayData.length < fullNormalizedData.length;
+      if (analysis?.methodVersion) parsedMeta.methodVersion = analysis.methodVersion;
 
       valid.push({
         id,
@@ -850,12 +927,15 @@ function normalizeA2UIComponents(
         title: typeof item.title === 'string' && item.title ? item.title : '数据分布与趋势图',
         subtitle: typeof item.subtitle === 'string' ? item.subtitle : undefined,
         chartType,
+        ...(resolved.preset ? { preset: resolved.preset } : {}),
         layout,
         xKey,
         labelKey,
         series,
-        data: normalizedData,
+        data: displayData,
         ...(thresholds ? { thresholds } : {}),
+        ...(Object.keys(parsedMeta).length > 0 ? { meta: parsedMeta } : {}),
+        ...(analysis ? { analysis } : {}),
         sqlRef: lastSqlQuery,
         linked: item.linked === true,
       });

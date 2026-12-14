@@ -123,7 +123,7 @@
 | F-DSK-13 | 专属桌面会话（`scope: 'desktop'`），只在该桌面里（已接入 `A2UIRichMessageBody` 渲染全部 5 类组件与 26 类图表） | `src/components/DesktopFloatingChat.tsx`、`src/components/A2UISurfaceRenderer.tsx`、`server/desktopRoutes.ts` | 无专门测试 | — |
 | F-DSK-14 | 桌面规格空结果后换档重试、页面截断后降思考重试、模型 JSON 字符串的裸控制字符可原地恢复、失败有诊断、Manifest 参数名按可见卡片核对；真实生成质量另验 | `server/desktopDesigner.ts`、`server/desktopRoutes.ts` | `tests/desktop-spec.test.ts`、`tests/desktops.test.ts` | A（脚本化模型与卡片）；真实模型与世界 C（T-MODEL-01、T-MODEL-02） |
 | F-DSK-15 | 画布与专属会话之间的上下文桥接（画布选中的筛选传给会话） | — | — | **尚未实现**（设计文档列为待办） |
-| F-DSK-16 | G-UI 沙箱内置图表与组件渲染内核（`window.AgentPodDesktop.renderChart` / `renderWidget`，零 CDN 覆盖 26 类图谱与 5 类组件） | `src/shared/desktopWidgetRuntime.ts`、`src/shared/desktopTypes.ts`、`server/desktopDesigner.ts` | `tests/desktop-widgets.test.ts` | A |
+| F-DSK-16 | G-UI 沙箱内置图表与组件渲染内核（`window.AgentPodDesktop.renderChart` / `renderWidget`，零 CDN 覆盖 26 类图谱、5 类组件与 5 类制造分析预设，并与会话报告共用 `a2uiStatsCore.js` 统一度量引擎） | `src/shared/desktopWidgetRuntime.ts`、`src/shared/a2uiStatsCore.js`、`src/shared/a2uiCharts.ts`、`src/shared/desktopTypes.ts`、`server/desktopDesigner.ts` | `tests/desktop-widgets.test.ts`、`tests/a2ui-charts.test.ts`、`tests/a2ui-stats-parity.test.ts` | A |
 
 ## 12. 自动测试覆盖不到的功能（汇总）
 

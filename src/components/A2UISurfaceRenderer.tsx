@@ -46,10 +46,15 @@ import {
 } from 'lucide-react';
 import type { A2UIComponent, A2UISurface } from '../shared/types';
 import {
+  analyzeEnergyFlow,
+  analyzeProductionAttainment,
   analyzeQuadrantData,
+  analyzeResourceLoad,
   analyzeSpcSeries,
   buildAndonTiles,
   buildBoxplotGroups,
+  buildChartAnalysisSnapshot,
+  buildCorrelationMatrix,
   buildDumbbellRows,
   buildGanttBars,
   buildGaugeItems,
@@ -57,14 +62,24 @@ import {
   buildHistogramAnalysis,
   buildParetoRows,
   buildSankeyGraph,
+  buildStateTimeline,
   buildTornadoRows,
   buildTreemapNodes,
   buildVsmAnalysis,
   buildWaterfallRows,
   buildYamazumiData,
+  downsampleSpcDataForDisplay,
   isGanttTimeString,
-  normalizeA2UIChartType,
+  parseA2UIChartMeta,
   parseA2UIChartThresholds,
+  resolveA2UIChartSpec,
+  toFiniteNumber,
+  type CorrelationMatrixAnalysis,
+  type EnergyFlowAnalysis,
+  type ProductionAttainmentAnalysis,
+  type ResourceLoadAnalysis,
+  type SpcAnalysis,
+  type StateTimelineAnalysis,
 } from '../shared/a2uiCharts';
 import { MermaidBlock } from './MermaidBlock';
 
@@ -193,7 +208,7 @@ function HorizontalBarList({
   title,
   linkingEnabled = false,
 }: {
-  data: Record<string, string | number>[];
+  data: Record<string, string | number | null>[];
   xKey: string;
   valueKey: string;
   seriesName: string;
@@ -202,7 +217,10 @@ function HorizontalBarList({
   linkingEnabled?: boolean;
 }) {
   const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
-  const values = data.map((d) => Math.max(0, Number(d[valueKey]) || 0));
+  const values = data.map((d) => {
+    const n = toFiniteNumber(d[valueKey]);
+    return n !== null ? Math.max(0, n) : 0;
+  });
   const maxVal = Math.max(...values, 1);
   const totalVal = values.reduce((a, b) => a + b, 0) || 1;
 
@@ -214,8 +232,9 @@ function HorizontalBarList({
       </div>
       <div className="space-y-1.5">
         {data.slice(0, 12).map((row, idx) => {
-          const val = Number(row[valueKey]) || 0;
-          const widthPct = Math.max(2, Math.min(100, (Math.max(0, val) / maxVal) * 100));
+          const parsedVal = toFiniteNumber(row[valueKey]);
+          const val = parsedVal !== null ? parsedVal : 0;
+          const widthPct = parsedVal !== null ? Math.max(2, Math.min(100, (Math.max(0, val) / maxVal) * 100)) : 0;
           const sharePct = ((Math.max(0, val) / totalVal) * 100).toFixed(1);
           const label = String(row[xKey] ?? '-');
           const isSelected = linkingEnabled && activeFilter?.value === label;
@@ -286,7 +305,7 @@ function FunnelChartList({
   title,
   linkingEnabled = false,
 }: {
-  data: Record<string, string | number>[];
+  data: Record<string, string | number | null>[];
   xKey: string;
   valueKey: string;
   seriesName: string;
@@ -295,7 +314,10 @@ function FunnelChartList({
   linkingEnabled?: boolean;
 }) {
   const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
-  const values = data.map((d) => Math.max(0, Number(d[valueKey]) || 0));
+  const values = data.map((d) => {
+    const n = toFiniteNumber(d[valueKey]);
+    return n !== null ? Math.max(0, n) : 0;
+  });
   const topVal = Math.max(values[0] || 0, ...values, 1);
 
   return (
@@ -306,8 +328,10 @@ function FunnelChartList({
       </div>
       <div className="space-y-2">
         {data.slice(0, 8).map((row, idx) => {
-          const val = Math.max(0, Number(row[valueKey]) || 0);
-          const prevVal = idx > 0 ? Math.max(0, Number(data[idx - 1][valueKey]) || 0) : val;
+          const parsedVal = toFiniteNumber(row[valueKey]);
+          const val = parsedVal !== null ? Math.max(0, parsedVal) : 0;
+          const prevParsed = idx > 0 ? toFiniteNumber(data[idx - 1][valueKey]) : val;
+          const prevVal = prevParsed !== null ? Math.max(0, prevParsed) : 0;
           const widthPct = Math.max(12, Math.min(100, (val / topVal) * 100));
           const overallRate = ((val / topVal) * 100).toFixed(1);
           const stepRate = idx > 0 && prevVal > 0 ? ((val / prevVal) * 100).toFixed(1) : '100.0';
@@ -364,20 +388,60 @@ function HeatmapMatrixView({
   linkingEnabled?: boolean;
 }) {
   const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
-  const matrix = buildHeatmapMatrix(
-    component.data,
-    component.xKey,
-    component.labelKey,
-    component.series
-  );
+  const isCorrelation =
+    component.preset === 'correlation_matrix' ||
+    (component.analysis?.preset as { preset?: string } | undefined)?.preset === 'correlation_matrix';
+
+  const corrMatrix: CorrelationMatrixAnalysis | null = isCorrelation
+    ? ((component.analysis?.preset as { preset?: string } | undefined)?.preset === 'correlation_matrix'
+        ? (component.analysis?.preset as unknown as CorrelationMatrixAnalysis)
+        : buildCorrelationMatrix(
+            component.data,
+            component.xKey,
+            component.labelKey,
+            component.series,
+            component.thresholds,
+            component.meta
+          ))
+    : null;
+
+  const matrix = corrMatrix
+    ? {
+        rowLabels: corrMatrix.rowLabels,
+        colLabels: corrMatrix.colLabels,
+        cells: corrMatrix.cells,
+        min: -1,
+        max: 1,
+        rowField: corrMatrix.rowField,
+        colField: corrMatrix.colField,
+      }
+    : buildHeatmapMatrix(
+        component.data,
+        component.xKey,
+        component.labelKey,
+        component.series
+      );
   const span = matrix.max - matrix.min;
 
   const cellStyle = (val: number | null) => {
     if (val === null) {
       return { backgroundColor: '#F8FAFC', color: '#94A3B8' };
     }
+    if (corrMatrix) {
+      const abs = Math.min(1, Math.abs(val));
+      const alpha = Number((0.08 + abs * 0.72).toFixed(2));
+      if (val >= 0) {
+        return {
+          backgroundColor: `rgba(220, 38, 38, ${alpha})`,
+          color: abs > 0.58 ? '#FFFFFF' : '#0F172A',
+        };
+      }
+      return {
+        backgroundColor: `rgba(37, 99, 235, ${alpha})`,
+        color: abs > 0.58 ? '#FFFFFF' : '#0F172A',
+      };
+    }
     const t = span > 0 ? Math.max(0, Math.min(1, (val - matrix.min) / span)) : 0.5;
-    // 从浅蓝绿过渡到琥珀/深蓝（浅色底高对比、深色格自动反白字）
     if (t < 0.35) {
       return { backgroundColor: `rgba(37, 99, 235, ${(0.08 + t * 0.45).toFixed(2)})`, color: '#1E293B' };
     }
@@ -392,18 +456,31 @@ function HeatmapMatrixView({
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
         <span>
-          {matrix.rowField} × {matrix.colLabels.length} 维度
-          {linkingEnabled ? '（点击行标题或单元格可联动）' : ''}
+          {corrMatrix
+            ? `方法: Pearson · 固定色阶 [-1, +1] (0 为中心) · 样本策略 ${corrMatrix.missingStrategy}`
+            : `${matrix.rowField} × ${matrix.colLabels.length} 维度${linkingEnabled ? '（点击行标题或单元格可联动）' : ''}`}
         </span>
-        <div className="inline-flex items-center gap-1.5 font-mono tabular-nums">
-          <span>低 {matrix.min.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
-          <span className="inline-flex h-2 w-16 rounded-full overflow-hidden border border-slate-200">
-            <span className="flex-1 bg-blue-100" />
-            <span className="flex-1 bg-amber-300" />
-            <span className="flex-1 bg-red-600" />
-          </span>
-          <span>高 {matrix.max.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
-        </div>
+        {corrMatrix ? (
+          <div className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+            <span>-1 负相关(蓝)</span>
+            <span className="inline-flex h-2 w-16 rounded-full overflow-hidden border border-slate-200">
+              <span className="flex-1 bg-blue-600" />
+              <span className="flex-1 bg-white" />
+              <span className="flex-1 bg-red-600" />
+            </span>
+            <span>+1 正相关(红)</span>
+          </div>
+        ) : (
+          <div className="inline-flex items-center gap-1.5 font-mono tabular-nums">
+            <span>低 {matrix.min.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
+            <span className="inline-flex h-2 w-16 rounded-full overflow-hidden border border-slate-200">
+              <span className="flex-1 bg-blue-100" />
+              <span className="flex-1 bg-amber-300" />
+              <span className="flex-1 bg-red-600" />
+            </span>
+            <span>高 {matrix.max.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}</span>
+          </div>
+        )}
       </div>
 
       <div className="overflow-x-auto">
@@ -411,7 +488,7 @@ function HeatmapMatrixView({
           <thead>
             <tr>
               <th className="text-left px-2 py-1 text-[11px] font-medium text-slate-500 whitespace-nowrap">
-                {matrix.rowField}
+                {corrMatrix ? 'Pearson r' : matrix.rowField}
               </th>
               {matrix.colLabels.map((col) => (
                 <th
@@ -445,6 +522,11 @@ function HeatmapMatrixView({
                   {matrix.cells[rIdx].map((val, cIdx) => {
                     const colLabel = matrix.colLabels[cIdx];
                     const style = cellStyle(val);
+                    const nVal = corrMatrix?.counts?.[rIdx]?.[cIdx] ?? null;
+                    const stVal = corrMatrix?.statuses?.[rIdx]?.[cIdx] ?? '';
+                    const tip = corrMatrix
+                      ? `${rLabel} × ${colLabel}: ${val !== null ? `r=${val}` : `不可用 (${stVal})`}${nVal !== null ? `, n=${nVal}` : ''}, Pearson`
+                      : `${rLabel} / ${colLabel}: ${val === null ? '无数据' : val}`;
                     return (
                       <td key={colLabel} className="p-0">
                         <button
@@ -454,12 +536,21 @@ function HeatmapMatrixView({
                             linkingEnabled && toggleFilter(matrix.rowField, rLabel, component.title)
                           }
                           style={style}
-                          title={`${rLabel} / ${colLabel}: ${val === null ? '无数据' : val}`}
-                          className={`w-full min-w-[52px] h-8 px-1.5 rounded-md font-mono tabular-nums text-[11px] font-medium flex items-center justify-center transition-opacity ${
+                          title={tip}
+                          className={`w-full min-w-[54px] h-9 px-1.5 rounded-md font-mono tabular-nums text-[11px] font-medium flex flex-col items-center justify-center leading-tight transition-opacity ${
                             linkingEnabled ? 'hover:ring-1 hover:ring-slate-400 cursor-pointer' : 'cursor-default'
                           }`}
                         >
-                          {val === null ? '—' : val.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                          <span>
+                            {val === null
+                              ? corrMatrix
+                                ? '不可用'
+                                : '—'
+                              : val.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                          </span>
+                          {corrMatrix && nVal !== null && (
+                            <span className="text-[9px] opacity-75 font-normal">n={nVal}</span>
+                          )}
                         </button>
                       </td>
                     );
@@ -778,7 +869,8 @@ function BoxplotChartView({
   const { groups, globalMin, globalMax } = buildBoxplotGroups(
     component.data,
     dimField,
-    component.series
+    component.series,
+    component.analysis
   );
 
   if (groups.length === 0) {
@@ -909,6 +1001,110 @@ function GanttChartView({
   linkingEnabled?: boolean;
 }) {
   const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
+  const isStateTimeline =
+    component.preset === 'state_timeline' ||
+    (component.analysis?.preset as { preset?: string } | undefined)?.preset === 'state_timeline';
+
+  if (isStateTimeline) {
+    const timeline: StateTimelineAnalysis =
+      (component.analysis?.preset as { preset?: string } | undefined)?.preset === 'state_timeline'
+        ? (component.analysis?.preset as unknown as StateTimelineAnalysis)
+        : buildStateTimeline(
+            component.data,
+            component.xKey,
+            component.labelKey,
+            component.series,
+            component.thresholds,
+            component.meta
+          );
+
+    if (timeline.tracks.length === 0) {
+      return <div className="text-xs text-slate-400 py-6 text-center">暂无设备状态时间轴数据</div>;
+    }
+
+    return (
+      <div className="space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500 pb-1 border-b border-slate-100 font-mono tabular-nums">
+          <span>
+            时间窗 {timeline.windowStartDisplay} ~ {timeline.windowEndDisplay}
+          </span>
+          <div className="flex flex-wrap items-center gap-3 font-sans">
+            {timeline.asOfDisplay && (
+              <span className="text-slate-700 font-mono">as_of {timeline.asOfDisplay}</span>
+            )}
+            <span className="text-slate-500">{timeline.tracks.length} 台设备轨道</span>
+          </div>
+        </div>
+
+        <div className="space-y-2 relative">
+          {timeline.tracks.slice(0, 18).map((track, idx) => {
+            const isSelected = linkingEnabled && activeFilter?.value === track.equipment;
+            const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
+            return (
+              <div
+                key={`${track.equipment}_${idx}`}
+                role={linkingEnabled ? 'button' : undefined}
+                tabIndex={linkingEnabled ? 0 : undefined}
+                onClick={
+                  linkingEnabled
+                    ? () => toggleFilter(component.xKey, track.equipment, component.title)
+                    : undefined
+                }
+                className={`flex items-center gap-3 rounded-md px-2 py-1 transition-all ${
+                  linkingEnabled ? 'cursor-pointer hover:bg-slate-50' : ''
+                } ${isSelected ? 'bg-blue-50/80 ring-1 ring-blue-300' : ''} ${
+                  isDimmed ? 'opacity-40' : 'opacity-100'
+                }`}
+              >
+                <div className="w-24 sm:w-32 shrink-0 flex items-center justify-between gap-1.5 min-w-0">
+                  <span className="text-xs font-semibold text-slate-800 truncate">{track.equipment}</span>
+                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                    {track.runningSharePct}%
+                  </span>
+                </div>
+
+                <div className="relative flex-1 h-5 bg-slate-100 rounded overflow-hidden">
+                  {timeline.asOfPct !== undefined && (
+                    <div
+                      className="absolute inset-y-0 border-l-2 border-dashed border-slate-900 z-10 pointer-events-none"
+                      style={{ left: `${timeline.asOfPct}%` }}
+                      title={`观测截至 ${timeline.asOfDisplay || ''}`}
+                    />
+                  )}
+                  {track.segments.map((seg, sIdx) => (
+                    <div
+                      key={`seg_${idx}_${sIdx}`}
+                      title={`${track.equipment} [${seg.state}]: ${seg.startDisplay} ~ ${seg.endDisplay} (${seg.durationDisplay})`}
+                      className="absolute top-0.5 bottom-0.5 rounded-2xs"
+                      style={{
+                        left: `${seg.startPct}%`,
+                        width: `${seg.widthPct}%`,
+                        backgroundColor: seg.color,
+                        opacity: seg.isGap ? 0.65 : 0.92,
+                      }}
+                    />
+                  ))}
+                </div>
+
+                <div className="w-28 sm:w-36 shrink-0 text-right font-mono tabular-nums text-[10.5px] text-slate-500 truncate">
+                  {track.segments.map((s) => s.state).join(' → ')}
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-slate-500">
+          <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-emerald-600 inline-block" />运行</span>
+          <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-amber-600 inline-block" />换型/预警</span>
+          <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-red-600 inline-block" />停机/故障</span>
+          <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-sky-500 inline-block" />计划停机</span>
+          <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-slate-400 inline-block" />未知</span>
+        </div>
+      </div>
+    );
+  }
+
   const analysis = buildGanttBars(
     component.data,
     component.xKey,
@@ -1377,29 +1573,67 @@ function SankeyChartView({
   const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
   const [hoveredLink, setHoveredLink] = useState<number | null>(null);
   const valueKey = component.series[0]?.dataKey ?? '';
-  const graph = buildSankeyGraph(component.data, component.xKey, component.labelKey, valueKey);
-  const unit = component.thresholds?.unit || '';
+  const isEnergyFlow =
+    component.preset === 'energy_flow' ||
+    (component.analysis?.preset as { preset?: string } | undefined)?.preset === 'energy_flow';
+
+  const ef: EnergyFlowAnalysis | null = isEnergyFlow
+    ? ((component.analysis?.preset as { preset?: string } | undefined)?.preset === 'energy_flow'
+        ? (component.analysis?.preset as unknown as EnergyFlowAnalysis)
+        : analyzeEnergyFlow(
+            component.data,
+            component.xKey,
+            component.labelKey,
+            component.series,
+            component.thresholds,
+            component.meta
+          ))
+    : null;
+
+  const graph = ef
+    ? ef.graph
+    : buildSankeyGraph(component.data, component.xKey, component.labelKey, valueKey);
+  const unit = (ef?.unit ?? component.thresholds?.unit) || '';
 
   if (graph.nodes.length === 0 || graph.links.length === 0) {
     return (
       <div className="text-xs text-slate-400 py-6 text-center">
-        暂无有效流向数据（需提供源节点 xKey、目标节点 labelKey 与数值）
+        {ef ? '暂无有效能源流向数据' : '暂无有效流向数据（需提供源节点 xKey、目标节点 labelKey 与数值）'}
       </div>
     );
   }
 
   const activeLink = hoveredLink !== null ? graph.links[hoveredLink] : null;
+  const totalDenom = ef && ef.totalInput > 0 ? ef.totalInput : graph.totalFlow;
 
   return (
     <div className="space-y-2.5">
       <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] pb-1 border-b border-slate-100 text-slate-600">
-        <span className="font-mono tabular-nums">
-          总流量 {graph.totalFlow.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
-          {unit} · {graph.nodes.length} 节点 · {graph.links.length} 流向
-        </span>
+        {ef ? (
+          <div className="flex flex-wrap items-center gap-3 font-mono tabular-nums">
+            <span>
+              总输入 {ef.totalInput.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+              {unit} · 已分配 {ef.allocatedOutput.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+              {unit}
+            </span>
+            {ef.unbalancedResidual > 0 ? (
+              <span className="text-amber-700 font-semibold">
+                未平衡量 {ef.unbalancedResidual.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                {unit} ({ef.unbalancedPct}%)
+              </span>
+            ) : (
+              <span className="text-emerald-700 font-medium">平衡闭合</span>
+            )}
+          </div>
+        ) : (
+          <span className="font-mono tabular-nums">
+            总流量 {graph.totalFlow.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+            {unit} · {graph.nodes.length} 节点 · {graph.links.length} 流向
+          </span>
+        )}
         <span className="font-mono tabular-nums text-blue-700 min-h-[16px]">
           {activeLink
-            ? `${activeLink.source} → ${activeLink.target}: ${activeLink.value.toLocaleString('zh-CN')}${unit} (${activeLink.shareOfTotalPct}%)`
+            ? `${activeLink.source} → ${activeLink.target}: ${activeLink.value.toLocaleString('zh-CN')}${unit} / ${totalDenom.toLocaleString('zh-CN')}${unit} (${totalDenom > 0 ? ((activeLink.value / totalDenom) * 100).toFixed(1) : activeLink.shareOfTotalPct}%)`
             : linkingEnabled
               ? '点击节点或流带可联动筛选'
               : '悬停流带查看占比'}
@@ -1535,20 +1769,59 @@ function ChartCard({
 
   // Detect huge magnitude discrepancy in 2-series bar charts -> automatically upgrade to dual Y-axis
   const seriesMaxes = component.series.map((s) =>
-    Math.max(...component.data.map((r) => Math.abs(Number(r[s.dataKey]) || 0)), 0)
+    Math.max(
+      ...component.data.map((r) => {
+        const v = toFiniteNumber(r[s.dataKey]);
+        return v !== null ? Math.abs(v) : 0;
+      }),
+      0
+    )
   );
   const autoDualAxis =
     (chartType === 'bar' || chartType === 'combo') &&
+    component.preset !== 'production_attainment' &&
     component.series.length === 2 &&
     seriesMaxes[0] > 0 &&
     seriesMaxes[1] > 0 &&
     Math.max(seriesMaxes[0], seriesMaxes[1]) / Math.min(seriesMaxes[0], seriesMaxes[1]) >= 8;
-  const useDualAxis = chartType === 'combo' || autoDualAxis;
+  const useDualAxis = (chartType === 'combo' || autoDualAxis) && component.preset !== 'production_attainment';
 
   const formatShortTick = (val: unknown) => {
     const s = String(val ?? '');
     return s.length > 8 ? `${s.slice(0, 7)}…` : s;
   };
+
+  const preset = component.preset;
+  const unknownPresetWarning =
+    component.meta?.presetStatus === 'unknown_preset' && preset
+      ? `未知制造分析预设「${preset}」，已按基础图表类型渲染；支持预设：energy_flow、production_attainment、resource_load、state_timeline、correlation_matrix`
+      : undefined;
+
+  const prodAttainment: ProductionAttainmentAnalysis | null =
+    preset === 'production_attainment'
+      ? ((component.analysis?.preset as { preset?: string } | undefined)?.preset === 'production_attainment'
+          ? (component.analysis?.preset as unknown as ProductionAttainmentAnalysis)
+          : analyzeProductionAttainment(
+              component.data,
+              component.xKey,
+              component.series,
+              component.thresholds,
+              component.meta
+            ))
+      : null;
+
+  const resourceLoad: ResourceLoadAnalysis | null =
+    preset === 'resource_load'
+      ? ((component.analysis?.preset as { preset?: string } | undefined)?.preset === 'resource_load'
+          ? (component.analysis?.preset as unknown as ResourceLoadAnalysis)
+          : analyzeResourceLoad(
+              component.data,
+              component.xKey,
+              component.series,
+              component.thresholds,
+              component.meta
+            ))
+      : null;
 
   const paretoData =
     chartType === 'pareto' && primarySeries
@@ -1560,10 +1833,17 @@ function ChartCard({
       : null;
   const spcAnalysis =
     chartType === 'spc_control' && primarySeries
-      ? analyzeSpcSeries(component.data, linkDimension, primarySeries.dataKey, component.thresholds)
+      ? analyzeSpcSeries(
+          component.data,
+          linkDimension,
+          primarySeries.dataKey,
+          component.thresholds,
+          component.meta,
+          component.analysis
+        )
       : null;
   const yamazumiAnalysis =
-    chartType === 'yamazumi' && component.series.length > 0
+    chartType === 'yamazumi' && component.series.length > 0 && !resourceLoad
       ? buildYamazumiData(component.data, component.xKey, component.series, component.thresholds)
       : null;
   const histogramAnalysis =
@@ -1573,7 +1853,9 @@ function ChartCard({
           component.xKey,
           primarySeries.dataKey,
           primarySeries.name,
-          component.thresholds
+          component.thresholds,
+          component.meta,
+          component.analysis
         )
       : null;
   const quadrantAnalysis =
@@ -1596,13 +1878,34 @@ function ChartCard({
         )
       : null;
 
+  const presetNotes =
+    (component.analysis?.preset as { notes?: string[] } | undefined)?.notes ??
+    prodAttainment?.notes ??
+    resourceLoad?.notes ??
+    [];
+  const extraMetaNotes = Array.from(
+    new Set([
+      ...(component.meta?.notes || []),
+      ...(spcAnalysis?.notes || []),
+      ...(histogramAnalysis?.notes || []),
+      ...presetNotes,
+    ])
+  );
+
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden flex flex-col h-full">
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-100">
         <div className="min-w-0">
-          <h4 className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
-            {component.title}
-          </h4>
+          <div className="flex items-center gap-2 min-w-0">
+            <h4 className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+              {component.title}
+            </h4>
+            {preset && (
+              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px] shrink-0">
+                {preset}
+              </span>
+            )}
+          </div>
           {component.subtitle && (
             <p className="text-[11px] text-slate-500 mt-0.5 truncate">{component.subtitle}</p>
           )}
@@ -1635,6 +1938,13 @@ function ChartCard({
         </div>
       </div>
 
+      {unknownPresetWarning && (
+        <div className="px-4 py-1.5 bg-amber-50 border-b border-amber-200 text-[11px] text-amber-800 flex items-center gap-1.5">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+          <span>{unknownPresetWarning}</span>
+        </div>
+      )}
+
       {showSql && component.sqlRef && (
         <div className="px-4 py-2 bg-slate-50 border-b border-slate-100 text-[11px] font-mono text-slate-700 overflow-x-auto">
           {component.sqlRef}
@@ -1644,22 +1954,83 @@ function ChartCard({
       {spcAnalysis && (
         <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
           <span>
-            CL {spcAnalysis.cl} · UCL {spcAnalysis.ucl} · LCL {spcAnalysis.lcl}
+            CL {spcAnalysis.cl} · UCL {spcAnalysis.ucl} · LCL {spcAnalysis.lcl} · σ {spcAnalysis.sigma} · n={spcAnalysis.validCount}
+            {spcAnalysis.truncatedForDisplay ? ` (展示 ${spcAnalysis.displayedCount})` : ''}
           </span>
           <span
             className={
-              spcAnalysis.outOfControlCount > 0
-                ? 'text-red-700 font-semibold'
-                : spcAnalysis.runRule7Count > 0
-                  ? 'text-amber-700 font-medium'
-                  : 'text-emerald-700 font-medium'
+              spcAnalysis.status === 'insufficient_data' || spcAnalysis.status === 'empty'
+                ? 'text-slate-600 font-medium'
+                : spcAnalysis.outOfControlCount > 0
+                  ? 'text-red-700 font-semibold'
+                  : spcAnalysis.runRule7Count > 0
+                    ? 'text-amber-700 font-medium'
+                    : 'text-emerald-700 font-medium'
             }
           >
-            {spcAnalysis.outOfControlCount > 0
-              ? `超限异常 ${spcAnalysis.outOfControlCount} 点`
-              : spcAnalysis.runRule7Count > 0
-                ? '连续 7 点同侧偏移预警'
-                : '过程受控'}
+            {spcAnalysis.status === 'empty'
+              ? '暂无有效样本'
+              : spcAnalysis.status === 'insufficient_data'
+                ? `样本不足 (n=${spcAnalysis.validCount})`
+                : spcAnalysis.outOfControlCount > 0
+                  ? `超限异常 ${spcAnalysis.outOfControlCount} 点${spcAnalysis.runRule7Count > 0 ? ` · 连续 7 点同侧偏移预警 (${spcAnalysis.runRule7Count}点)` : ''}`
+                  : spcAnalysis.runRule7Count > 0
+                    ? `连续 7 点同侧偏移预警 (${spcAnalysis.runRule7Count}点)`
+                    : '过程受控'}
+          </span>
+        </div>
+      )}
+
+      {prodAttainment && (
+        <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
+          <span>
+            截止{prodAttainment.latestObservedBucket || '当前'}：累计实际{' '}
+            {prodAttainment.observedActualTotal.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+            {prodAttainment.unit} / 计划{' '}
+            {prodAttainment.observedPlanTotal.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+            {prodAttainment.unit}
+          </span>
+          <span
+            className={
+              prodAttainment.planZeroUnavailable
+                ? 'text-amber-700 font-medium'
+                : (prodAttainment.variance ?? 0) >= 0
+                  ? 'text-emerald-700 font-semibold'
+                  : 'text-red-700 font-semibold'
+            }
+          >
+            累计偏差{' '}
+            {prodAttainment.variance !== null
+              ? `${prodAttainment.variance >= 0 ? '+' : ''}${prodAttainment.variance}${prodAttainment.unit}`
+              : '—'}{' '}
+            · 达成率{' '}
+            {prodAttainment.attainmentPct !== null
+              ? `${prodAttainment.attainmentPct}%`
+              : '计划为0不可用'}
+          </span>
+        </div>
+      )}
+
+      {resourceLoad && (
+        <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
+          <span>
+            总负荷 {resourceLoad.totalLoad}
+            {resourceLoad.unit} / 产能 {resourceLoad.totalCapacity}
+            {resourceLoad.unit} · 利用率{' '}
+            {resourceLoad.overallUtilizationPct !== null
+              ? `${resourceLoad.overallUtilizationPct}%`
+              : '不可用'}
+          </span>
+          <span
+            className={
+              resourceLoad.totalOverload > 0
+                ? 'text-red-700 font-semibold'
+                : 'text-emerald-700 font-medium'
+            }
+          >
+            {resourceLoad.totalOverload > 0
+              ? `超载 ${resourceLoad.totalOverload}${resourceLoad.unit} (${resourceLoad.overloadedBuckets} 时段)`
+              : '无超载'}
           </span>
         </div>
       )}
@@ -1703,13 +2074,13 @@ function ChartCard({
       {histogramAnalysis && (
         <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
           <span>
-            n={histogramAnalysis.sampleCount}
-            {histogramAnalysis.mean !== undefined ? ` · μ ${histogramAnalysis.mean}` : ''}
-            {histogramAnalysis.sigma !== undefined ? ` · σ ${histogramAnalysis.sigma}` : ''}
+            {histogramAnalysis.isPreBinned
+              ? `已分箱直方图 · 样本总数 N=${histogramAnalysis.sampleCount}`
+              : `n=${histogramAnalysis.sampleCount}${histogramAnalysis.mean !== undefined ? ` · μ ${histogramAnalysis.mean}` : ''}${histogramAnalysis.sigma !== undefined ? ` · σ ${histogramAnalysis.sigma}` : ''}`}
           </span>
           <div className="flex items-center gap-2">
             {histogramAnalysis.cp !== undefined && <span>Cp {histogramAnalysis.cp}</span>}
-            {histogramAnalysis.cpk !== undefined && (
+            {histogramAnalysis.cpk !== undefined ? (
               <span
                 className={
                   histogramAnalysis.cpk >= 1.33
@@ -1721,6 +2092,8 @@ function ChartCard({
               >
                 Cpk {histogramAnalysis.cpk}
               </span>
+            ) : (
+              <span className="text-slate-500">Cp/Cpk 不可用</span>
             )}
           </div>
         </div>
@@ -1772,7 +2145,7 @@ function ChartCard({
             title={component.title}
             linkingEnabled={canLink}
           />
-        ) : chartType === 'heatmap' && primarySeries ? (
+        ) : chartType === 'heatmap' && (primarySeries || isCorrelationPreset(preset)) ? (
           <HeatmapMatrixView component={component} linkingEnabled={canLink} />
         ) : chartType === 'gauge' && primarySeries ? (
           <GaugeBulletView component={component} linkingEnabled={canLink} />
@@ -1790,10 +2163,121 @@ function ChartCard({
           <AndonBoardView component={component} linkingEnabled={canLink} />
         ) : chartType === 'sankey' && primarySeries ? (
           <SankeyChartView component={component} linkingEnabled={canLink} />
+        ) : histogramAnalysis && histogramAnalysis.status === 'empty' ? (
+          <div className="text-xs text-slate-400 py-8 text-center">暂无直方图有效样本</div>
+        ) : spcAnalysis && spcAnalysis.status === 'empty' ? (
+          <div className="text-xs text-slate-400 py-8 text-center">暂无有效 SPC 样本数据</div>
         ) : (
           <div style={{ height: `${chartHeight}px` }} className="w-full">
             <ResponsiveContainer width="100%" height="100%">
-              {treemapAnalysis && primarySeries ? (
+              {prodAttainment ? (
+                <ComposedChart
+                  data={prodAttainment.points}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 2 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey="bucket"
+                    interval={0}
+                    tickFormatter={formatShortTick}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={52}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      borderColor: '#E2E8F0',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Bar
+                    dataKey="actual"
+                    name={`当期实际 (${prodAttainment.unit || '数量'})`}
+                    fill="#93C5FD"
+                    radius={[4, 4, 0, 0]}
+                    maxBarSize={32}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="cumActual"
+                    name="累计实际 (截断至最新观测)"
+                    stroke="#2563EB"
+                    strokeWidth={2.4}
+                    connectNulls={false}
+                    dot={{ r: 3.5, fill: '#2563EB' }}
+                    activeDot={{ r: 5.5 }}
+                  />
+                  <Line
+                    type="monotone"
+                    dataKey="cumPlan"
+                    name="累计计划"
+                    stroke="#64748B"
+                    strokeWidth={1.8}
+                    strokeDasharray="5 3"
+                    dot={false}
+                  />
+                </ComposedChart>
+              ) : resourceLoad ? (
+                <ComposedChart
+                  data={resourceLoad.chartData}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 2 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <XAxis
+                    dataKey={component.xKey}
+                    interval={0}
+                    tickFormatter={formatShortTick}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={{ stroke: '#E2E8F0' }}
+                    tickLine={false}
+                  />
+                  <YAxis
+                    domain={[0, resourceLoad.yMax]}
+                    tick={{ fontSize: 11, fill: '#475569' }}
+                    axisLine={false}
+                    tickLine={false}
+                    width={52}
+                  />
+                  <Tooltip
+                    contentStyle={{
+                      backgroundColor: '#FFFFFF',
+                      borderColor: '#E2E8F0',
+                      borderRadius: '8px',
+                      fontSize: '12px',
+                    }}
+                  />
+                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  {resourceLoad.loadSeries.map((s, idx) => (
+                    <Bar
+                      key={s.dataKey}
+                      stackId="rl_load"
+                      dataKey={s.dataKey}
+                      name={s.name}
+                      fill={getSeriesColor(idx, s.color)}
+                      maxBarSize={38}
+                    />
+                  ))}
+                  <Line
+                    type="monotone"
+                    dataKey="__capacity"
+                    name={`可用产能 (${resourceLoad.unit})`}
+                    stroke="#DC2626"
+                    strokeWidth={2}
+                    strokeDasharray="5 3"
+                    connectNulls={false}
+                    dot={{ r: 3.5, fill: '#DC2626' }}
+                  />
+                </ComposedChart>
+              ) : treemapAnalysis && primarySeries ? (
                 <Treemap
                   data={treemapAnalysis.nodes}
                   dataKey="value"
@@ -2053,7 +2537,7 @@ function ChartCard({
                       stroke="#DC2626"
                       strokeDasharray="4 4"
                       label={{
-                        value: `USL ${histogramAnalysis.ucl}`,
+                        value: `USL ${histogramAnalysis.usl}`,
                         position: 'insideTopRight',
                         fill: '#DC2626',
                         fontSize: 10,
@@ -2367,8 +2851,18 @@ function ChartCard({
                   />
                   <YAxis
                     domain={[
-                      (minVal: number) => Math.min(minVal, spcAnalysis.lcl) - spcAnalysis.sigma * 0.4,
-                      (maxVal: number) => Math.max(maxVal, spcAnalysis.ucl) + spcAnalysis.sigma * 0.4,
+                      (minVal: number) =>
+                        Math.min(minVal, spcAnalysis.lcl) -
+                        (spcAnalysis.sigma > 0
+                          ? spcAnalysis.sigma
+                          : Math.max(Math.abs(spcAnalysis.ucl - spcAnalysis.lcl) / 6, 1)) *
+                          0.4,
+                      (maxVal: number) =>
+                        Math.max(maxVal, spcAnalysis.ucl) +
+                        (spcAnalysis.sigma > 0
+                          ? spcAnalysis.sigma
+                          : Math.max(Math.abs(spcAnalysis.ucl - spcAnalysis.lcl) / 6, 1)) *
+                          0.4,
                     ]}
                     tick={{ fontSize: 11, fill: '#475569' }}
                     axisLine={false}
@@ -2425,6 +2919,7 @@ function ChartCard({
                     name={primarySeries.name}
                     stroke="#2563EB"
                     strokeWidth={2}
+                    connectNulls={false}
                     dot={(dotProps: { cx?: number; cy?: number; index?: number; payload?: unknown }) => {
                       const cx = dotProps.cx;
                       const cy = dotProps.cy;
@@ -2687,6 +3182,7 @@ function ChartCard({
                       name={s.name}
                       stroke={s.color || SERIES_COLORS[idx % SERIES_COLORS.length]}
                       strokeWidth={2}
+                      connectNulls={false}
                       dot={{ r: 3.5, className: canLink ? 'cursor-pointer' : undefined }}
                       activeDot={{ r: 5.5 }}
                     />
@@ -2741,6 +3237,7 @@ function ChartCard({
                         fill={color}
                         fillOpacity={0.14}
                         strokeWidth={2}
+                        connectNulls={false}
                       />
                     );
                   })}
@@ -2855,8 +3352,55 @@ function ChartCard({
           </div>
         )}
       </div>
+      {(component.meta?.source ||
+        component.meta?.unit ||
+        component.thresholds?.unit ||
+        component.meta?.coverage ||
+        component.meta?.timeRange ||
+        component.meta?.asOf ||
+        component.meta?.timezone ||
+        component.meta?.totalRows !== undefined ||
+        extraMetaNotes.length > 0) && (
+        <div className="px-4 py-1.5 bg-slate-50/50 border-t border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-slate-500">
+          {component.meta?.source && <span>来源: {component.meta.source}</span>}
+          {(component.meta?.unit || component.thresholds?.unit) && (
+            <span>单位: {component.meta?.unit || component.thresholds?.unit}</span>
+          )}
+          {component.meta?.coverage ? (
+            <span>范围: {component.meta.coverage}</span>
+          ) : (
+            component.meta?.timeRange &&
+            (component.meta.timeRange.start || component.meta.timeRange.end) && (
+              <span>
+                时间窗: {component.meta.timeRange.start || ''} ~ {component.meta.timeRange.end || ''}
+              </span>
+            )
+          )}
+          {component.meta?.asOf && <span>观测截至: {component.meta.asOf}</span>}
+          {component.meta?.timezone && <span>时区: {component.meta.timezone}</span>}
+          {component.meta?.totalRows !== undefined && (
+            <span className="font-mono tabular-nums">
+              分析样本 {component.meta.totalRows} 条
+              {component.meta.validRows !== undefined &&
+              component.meta.validRows !== component.meta.totalRows
+                ? ` (有效 ${component.meta.validRows})`
+                : ''}
+              {component.meta.truncatedForDisplay && component.meta.displayedRows !== undefined
+                ? ` · 展示 ${component.meta.displayedRows} 点`
+                : ''}
+            </span>
+          )}
+          {extraMetaNotes.length > 0 && (
+            <span className="text-slate-600">{extraMetaNotes.join('；')}</span>
+          )}
+        </div>
+      )}
     </div>
   );
+}
+
+function isCorrelationPreset(preset?: string): boolean {
+  return preset === 'correlation_matrix';
 }
 
 function DataTableCard({
@@ -3491,11 +4035,16 @@ function normalizeInlineComponent(
       : [];
     if (data.length === 0) return null;
 
-    const chartType = normalizeA2UIChartType(raw.chartType);
+    const resolved = resolveA2UIChartSpec(raw);
+    const chartType = resolved.chartType;
     const thresholds = parseA2UIChartThresholds(raw.thresholds);
+    const parsedMeta = parseA2UIChartMeta(raw.meta) ?? {};
+    if (resolved.preset) parsedMeta.preset = resolved.preset;
+    if (resolved.presetStatus === 'unknown_preset') parsedMeta.presetStatus = 'unknown_preset';
 
     const keys = Object.keys(data[0]);
     const xKey = typeof raw.xKey === 'string' && keys.includes(raw.xKey) ? raw.xKey : keys[0];
+    const isTimelineChart = chartType === 'gantt' || resolved.preset === 'state_timeline';
     let series = Array.isArray(raw.series)
       ? raw.series
           .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object' && s.dataKey))
@@ -3507,13 +4056,18 @@ function normalizeInlineComponent(
       : [];
     if (series.length === 0) {
       series = keys
-        .filter(
-          (k) =>
-            k !== xKey &&
-            (typeof data[0][k] === 'number' ||
-              (chartType === 'gantt' && isGanttTimeString(data[0][k])))
-        )
-        .slice(0, 3)
+        .filter((k) => {
+          if (k === xKey) return false;
+          for (const sampleRow of data.slice(0, 20)) {
+            const v = sampleRow[k];
+            if (v === null || v === undefined || v === '') continue;
+            if (typeof v === 'number' || toFiniteNumber(v) !== null) return true;
+            if (isTimelineChart && isGanttTimeString(v)) return true;
+            return false;
+          }
+          return false;
+        })
+        .slice(0, 6)
         .map((k, sIdx) => ({
           dataKey: k,
           name: k,
@@ -3526,36 +4080,67 @@ function normalizeInlineComponent(
     const labelKey =
       typeof raw.labelKey === 'string' && keys.includes(raw.labelKey)
         ? raw.labelKey
-        : keys.find((k) => k !== xKey && !seriesKeySet.has(k) && typeof data[0][k] === 'string');
+        : keys.find((k) => {
+            if (k === xKey || seriesKeySet.has(k)) return false;
+            const firstNonNull = data.slice(0, 20).find((r) => r[k] !== null && r[k] !== undefined)?.[k];
+            return typeof firstNonNull === 'string';
+          });
 
-    const parseNum = (v: unknown): number => {
-      if (typeof v === 'number') return Number.isFinite(v) ? v : 0;
-      if (typeof v === 'string') {
-        const cleaned = v.replace(/[,%￥$\s]/g, '');
-        const parsedNum = Number(cleaned);
-        return Number.isFinite(parsedNum) ? parsedNum : 0;
-      }
-      return 0;
-    };
-
-    const normalizedData: Record<string, string | number>[] = data.map((row) => {
-      const clean: Record<string, string | number> = {};
+    const preserveRawStringCols = ['shift', 'plan_version', 'basis', 'metering_basis', 'unit', 'status', 'state', 'capacity_status', 'planned_downtime'];
+    const normalizedData: Record<string, string | number | null>[] = data.map((row) => {
+      const clean: Record<string, string | number | null> = {};
       if (chartType === 'scatter' || chartType === 'quadrant') {
-        clean[xKey] = parseNum(row[xKey]);
+        clean[xKey] = toFiniteNumber(row[xKey]);
       } else {
         clean[xKey] = row[xKey] !== null && row[xKey] !== undefined ? String(row[xKey]) : '-';
       }
       if (labelKey && row[labelKey] !== undefined && row[labelKey] !== null) {
         clean[labelKey] = String(row[labelKey]);
       }
+      for (const extraCol of preserveRawStringCols) {
+        if (row[extraCol] !== undefined && (typeof row[extraCol] === 'string' || typeof row[extraCol] === 'number' || typeof row[extraCol] === 'boolean')) {
+          clean[extraCol] = typeof row[extraCol] === 'boolean' ? String(row[extraCol]) : row[extraCol];
+        }
+      }
       for (const s of series) {
-        clean[s.dataKey] =
-          chartType === 'gantt' && isGanttTimeString(row[s.dataKey])
-            ? String(row[s.dataKey]).trim()
-            : parseNum(row[s.dataKey]);
+        if (isTimelineChart && isGanttTimeString(row[s.dataKey])) {
+          clean[s.dataKey] = String(row[s.dataKey]).trim();
+        } else {
+          clean[s.dataKey] = toFiniteNumber(row[s.dataKey]);
+        }
       }
       return clean;
     });
+
+    // Compute authoritative statistics on FULL sample data BEFORE any display capping
+    const analysis = buildChartAnalysisSnapshot({
+      chartType,
+      preset: resolved.preset,
+      xKey,
+      labelKey,
+      series,
+      data: normalizedData,
+      thresholds,
+      meta: parsedMeta,
+    });
+
+    let displayData = normalizedData;
+    if (chartType === 'spc_control' && normalizedData.length > 200) {
+      displayData = downsampleSpcDataForDisplay(
+        normalizedData,
+        labelKey || xKey,
+        series[0].dataKey,
+        analysis?.spc as SpcAnalysis | undefined,
+        200
+      ) as Record<string, string | number | null>[];
+    }
+
+    parsedMeta.totalRows = analysis?.totalCount ?? normalizedData.length;
+    parsedMeta.validRows = analysis?.validCount ?? normalizedData.length;
+    parsedMeta.excludedRows = analysis?.excludedCount ?? 0;
+    parsedMeta.displayedRows = displayData.length;
+    parsedMeta.truncatedForDisplay = displayData.length < normalizedData.length;
+    if (analysis?.methodVersion) parsedMeta.methodVersion = analysis.methodVersion;
 
     const rawLayout = String(raw.layout || 'full');
     const layout = (
@@ -3568,12 +4153,15 @@ function normalizeInlineComponent(
       title: typeof raw.title === 'string' ? raw.title : '数据对比图表',
       subtitle: typeof raw.subtitle === 'string' ? raw.subtitle : undefined,
       chartType,
+      ...(resolved.preset ? { preset: resolved.preset } : {}),
       layout,
       xKey,
       labelKey,
       series,
-      data: normalizedData,
+      data: displayData,
       ...(thresholds ? { thresholds } : {}),
+      ...(Object.keys(parsedMeta).length > 0 ? { meta: parsedMeta } : {}),
+      ...(analysis ? { analysis } : {}),
       linked: raw.linked === true,
     };
   }
@@ -3654,7 +4242,7 @@ export function looksLikeInlineVisualJson(rawCode: string): boolean {
   const t = rawCode.trim();
   if (!t.startsWith('{') && !t.startsWith('[')) return false;
   return (
-    /"(?:chartType|dataJson|rowsJson|components|items|linkField|summary)"\s*:/.test(t) ||
+    /"(?:chartType|preset|dataJson|rowsJson|components|items|linkField|summary)"\s*:/.test(t) ||
     /"kind"\s*:\s*"(?:chart|table|metric_grid|insight|composite)"/.test(t)
   );
 }

@@ -28,7 +28,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 2. 多工作表 Excel→SQLite 分析与 A2UI 联动看板 (`server/excelToSql.ts`)
 - 上传 `.xlsx/.xls` 后，每个工作表自动转为内存 SQLite 关系表，并提取结构化列画像与样本行。
 - 模型通过 `run_sql` 执行严格只读的 `SELECT / WITH` 聚合及多表 `JOIN` 查询，杜绝数字幻觉。
-- 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `metric_grid` / `chart` / `table` / `insight` / `composite` 5 类组件与 **26 种通用/制造/精益图表**（含 `pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge` / `yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant` / `gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`），并在主对话、A/B 对比、外部世界查询与工作桌面专属会话中统一可用，支持点击下钻联动与全宽经营洞察卡片。
+- 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `metric_grid` / `chart` / `table` / `insight` / `composite` 5 类组件、**26 种通用/制造/精益图表**（含 `pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge` / `yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant` / `gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`）与 **5 类制造分析预设**（`energy_flow` / `production_attainment` / `resource_load` / `state_timeline` / `correlation_matrix`），并与 G-UI 沙箱共用同一套统计引擎（样本标准差、缺失值剔除、SPC 7 点规则、规格限 `lsl`/`usl` 分离、全量样本分析与保异常下采样），并在主对话、A/B 对比、外部世界查询与工作桌面专属会话中统一可用，支持点击下钻联动与全宽经营洞察卡片。
 
 ### 3. 多格式文档深度解析与交叉问答 (`server/docParser.ts`)
 - 支持解析 `.txt`、`.md`、`.docx`、`.pptx`、`.pdf`、`.csv`、`.json`、`.html`，并提供上下文抽屉支持**在线审阅、编辑文本与手动新增片段**。
@@ -272,7 +272,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │   └── artifacts.ts           # MD / 交互式 HTML / DOCX / PPTX 生成与内存下载缓存
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / ime / experiment / judge / advice / meeting / metrics 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / a2uiStatsCore / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / ime / experiment / judge / advice / meeting / metrics 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 主工作区、单/对比/设计会话调度、SSE 事件解析与流式状态机
 │   └── components/
@@ -316,7 +316,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
-    ├── A2UI_CHARTS_GUIDE.md               # 26 类 A2UI 制造运营与精益分析图表选型与数据契约指南
+    ├── A2UI_CHARTS_GUIDE.md               # 26 类 A2UI 制造运营与精益分析图表、5 类分析预设与统一统计口径指南
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
 

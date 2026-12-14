@@ -648,7 +648,12 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
             chartType: {
               type: Type.STRING,
               description:
-                'bar | horizontal_bar | stacked_bar | combo | line | area | pie | scatter | radar | funnel | pareto | waterfall | spc_control | heatmap | gauge | yamazumi | histogram | dumbbell | boxplot | quadrant | gantt | treemap | tornado | vsm | andon | sankey',
+                'bar | horizontal_bar | stacked_bar | combo | line | area | pie | scatter | radar | funnel | pareto | waterfall | spc_control | heatmap | gauge | yamazumi | histogram | dumbbell | boxplot | quadrant | gantt | treemap | tornado | vsm | andon | sankey (also accepts semantic preset names)',
+            },
+            preset: {
+              type: Type.STRING,
+              description:
+                'Optional manufacturing preset: energy_flow | production_attainment | resource_load | state_timeline | correlation_matrix',
             },
             layout: {
               type: Type.STRING,
@@ -657,12 +662,12 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
             xKey: {
               type: Type.STRING,
               description:
-                'Category/time/station/task field (for sankey: source node; for quadrant/scatter: numeric X field; for vsm: step name in flow order).',
+                'Category/time/station/task field (for sankey/energy_flow: source node; for quadrant/scatter: numeric X field; for vsm: step name in flow order).',
             },
             labelKey: {
               type: Type.STRING,
               description:
-                'Optional dimension/group/status/target field (for heatmap: row dimension; for treemap: parent group; for gantt: status/line; for andon: status text; for sankey: target node).',
+                'Optional dimension/group/status/target field (for heatmap: row dimension; for treemap: parent group; for gantt/state_timeline: status/line; for andon: status text; for sankey/energy_flow: target node).',
             },
             series: {
               type: Type.ARRAY,
@@ -679,16 +684,45 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
             thresholds: {
               type: Type.OBJECT,
               description:
-                'Optional target/xTarget/yTarget/UCL/LCL/min/max/unit for spc_control, gauge, yamazumi, histogram, dumbbell, quadrant, gantt, tornado, vsm, or andon.',
+                'Optional thresholds: lsl/usl (histogram specification limits), ucl/lcl (SPC control limits), target/xTarget/yTarget/min/max/unit.',
               properties: {
                 target: { type: Type.NUMBER },
                 xTarget: { type: Type.NUMBER },
                 yTarget: { type: Type.NUMBER },
+                lsl: { type: Type.NUMBER },
+                usl: { type: Type.NUMBER },
                 ucl: { type: Type.NUMBER },
                 lcl: { type: Type.NUMBER },
                 min: { type: Type.NUMBER },
                 max: { type: Type.NUMBER },
                 unit: { type: Type.STRING },
+              },
+            },
+            meta: {
+              type: Type.OBJECT,
+              description:
+                'Optional statistical & preset context: source, unit, coverage, asOf, timezone, timeRange, energyType, energyBasis, conversionBasis, totalInput, planVersion, actualBasis, capacityBasis, capacityKey, targetKey, basisKey, correlationMethod, missingStrategy, windowStart, windowEnd.',
+              properties: {
+                source: { type: Type.STRING },
+                unit: { type: Type.STRING },
+                coverage: { type: Type.STRING },
+                asOf: { type: Type.STRING },
+                timezone: { type: Type.STRING },
+                timeRange: { type: Type.STRING },
+                energyType: { type: Type.STRING },
+                energyBasis: { type: Type.STRING },
+                conversionBasis: { type: Type.STRING },
+                totalInput: { type: Type.NUMBER },
+                planVersion: { type: Type.STRING },
+                actualBasis: { type: Type.STRING },
+                capacityBasis: { type: Type.STRING },
+                capacityKey: { type: Type.STRING },
+                targetKey: { type: Type.STRING },
+                basisKey: { type: Type.STRING },
+                correlationMethod: { type: Type.STRING },
+                missingStrategy: { type: Type.STRING },
+                windowStart: { type: Type.STRING },
+                windowEnd: { type: Type.STRING },
               },
             },
             dataJson: { type: Type.STRING },

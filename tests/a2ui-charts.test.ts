@@ -151,9 +151,10 @@ describe('A2UI 制造运营图表计算与归一化', () => {
     assert.equal(res.lcl, 9);
     assert.equal(res.outOfControlCount, 1);
     assert.equal(res.points[8].outOfControl, true);
-    assert.equal(res.runRule7Count, 8);
+    assert.equal(res.runRule7Count, 9);
     assert.equal(res.points[0].runRule7, true);
     assert.equal(res.points[7].runRule7, true);
+    assert.equal(res.points[8].runRule7, true);
   });
 
   it('buildHeatmapMatrix 同时支持长表维度交叉与宽透视表', () => {

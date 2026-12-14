@@ -199,15 +199,78 @@ export type A2UIChartType =
   | 'andon'
   | 'sankey';
 
+export type A2UIManufacturingPreset =
+  | 'energy_flow'
+  | 'production_attainment'
+  | 'resource_load'
+  | 'state_timeline'
+  | 'correlation_matrix';
+
 export interface A2UIChartThresholds {
   target?: number;
   xTarget?: number;
   yTarget?: number;
   ucl?: number;
   lcl?: number;
+  lsl?: number;
+  usl?: number;
   min?: number;
   max?: number;
   unit?: string;
+}
+
+export interface A2UIChartMeta {
+  source?: string;
+  unit?: string;
+  coverage?: string;
+  timeRange?: { start?: string; end?: string };
+  asOf?: string;
+  timezone?: string;
+  totalRows?: number;
+  validRows?: number;
+  excludedRows?: number;
+  displayedRows?: number;
+  truncatedForDisplay?: boolean;
+  methodVersion?: string;
+  limitSource?:
+    | 'explicit_spec'
+    | 'legacy_control_as_spec'
+    | 'explicit_control'
+    | 'auto_3sigma'
+    | 'none';
+  enabledRules?: string[];
+  notes?: string[];
+  preset?: A2UIManufacturingPreset | string;
+  presetStatus?: 'ok' | 'degraded' | 'unknown_preset';
+  energyType?: string;
+  energyBasis?: string;
+  conversionBasis?: string;
+  totalInput?: number;
+  planVersion?: string;
+  actualBasis?: string;
+  capacityBasis?: string;
+  capacityKey?: string;
+  targetKey?: string;
+  basisKey?: string;
+  correlationMethod?: string;
+  missingStrategy?: 'pairwise' | 'complete' | string;
+  windowStart?: string;
+  windowEnd?: string;
+  plannedDowntimeTrack?: Array<{ start: string; end: string; label?: string }>;
+}
+
+export interface A2UIChartAnalysis {
+  methodVersion: string;
+  totalCount: number;
+  validCount: number;
+  excludedCount: number;
+  displayedCount?: number;
+  status?: string;
+  notes?: string[];
+  spc?: Record<string, unknown>;
+  histogram?: Record<string, unknown>;
+  boxplot?: Record<string, unknown>;
+  preset?: Record<string, unknown>;
 }
 
 export type A2UIComponent =
@@ -223,12 +286,15 @@ export type A2UIComponent =
       title: string;
       subtitle?: string;
       chartType: A2UIChartType;
+      preset?: A2UIManufacturingPreset | string;
       layout?: 'full' | 'half' | 'wide' | 'narrow';
       xKey: string;
       labelKey?: string;
       series: A2UIChartSeries[];
-      data: Record<string, string | number>[];
+      data: Record<string, string | number | null>[];
       thresholds?: A2UIChartThresholds;
+      meta?: A2UIChartMeta;
+      analysis?: A2UIChartAnalysis;
       sqlRef?: string;
       linked?: boolean;
     }

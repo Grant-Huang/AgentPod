@@ -752,18 +752,25 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 4. \`window.AgentPodDesktop.reportStatus({ asOf, source })\`：向宿主工具栏上报最新观测时间。
 5. **内置 A2UI 图表与组件渲染 SDK（零外链，优先调用，禁止从零手写复杂统计 SVG）**：
    - \`window.AgentPodDesktop.renderChart(targetElOrSelector, spec)\`：
-     * \`spec = { chartType, title, subtitle?, xKey, labelKey?, series: [{ dataKey, name, color? }], data: [...], thresholds?: { target?, xTarget?, yTarget?, ucl?, lcl?, min?, max?, unit? }, height? }\`
+     * \`spec = { chartType, preset?, title, subtitle?, xKey, labelKey?, series: [{ dataKey, name, color? }], data: [...], thresholds?: { target?, xTarget?, yTarget?, lsl?, usl?, ucl?, lcl?, min?, max?, unit? }, meta?: { source?, unit?, asOf?, timezone?, energyBasis?, totalInput?, capacityKey?, windowStart?, windowEnd?, correlationMethod?, missingStrategy? }, height? }\`
+     * 统计口径硬规范（与主对话严格一致）：缺失值请保留 \`null\`（绝不填成 \`0\`）；直方图规格限用 \`thresholds.lsl\` / \`usl\`，SPC 控制限用 \`lcl\` / \`ucl\`；SPC 自动检测 Nelson 规则2（连续 7 点严格同侧偏移）。
      * 支持全部 **26 种专业图表**：
        - 通用(10)：\`bar\` / \`horizontal_bar\` / \`stacked_bar\` / \`combo\` / \`line\` / \`area\` / \`pie\` / \`scatter\` / \`radar\` / \`funnel\`
-       - 制造运营一档(5)：\`pareto\`(80/20帕累托+累计线)、\`waterfall\`(OEE损耗瀑布)、\`spc_control\`(CL/UCL/LCL及超限标红)、\`heatmap\`(xKey×labelKey或宽表多列)、\`gauge\`(仪表盘/子弹对比)
-       - 精益分析一档(5)：\`yamazumi\`(工位堆叠+Takt节拍线+LOB%)、\`histogram\`(自动分箱+Cpk)、\`dumbbell\`(改善前后对比)、\`boxplot\`(波动箱线)、\`quadrant\`(xTarget/yTarget四象限)
+       - 制造运营一档(5)：\`pareto\`(80/20帕累托+累计线)、\`waterfall\`(OEE损耗瀑布)、\`spc_control\`(CL/UCL/LCL及超限标红/7点偏移)、\`heatmap\`(xKey×labelKey或宽表多列)、\`gauge\`(仪表盘/子弹对比)
+       - 精益分析一档(5)：\`yamazumi\`(工位堆叠+Takt节拍线+LOB%)、\`histogram\`(自动分箱+Cp/Cpk)、\`dumbbell\`(改善前后对比)、\`boxplot\`(波动箱线)、\`quadrant\`(xTarget/yTarget四象限)
        - 制造&精益二档(6)：\`gantt\`(xKey=任务,labelKey=状态,series=[start,end/duration]支持HH:mm/ISO)、\`treemap\`(层级矩形树)、\`tornado\`(敏感性龙卷风)、\`vsm\`(series=[va,nva,wip]算LT/PCE%)、\`andon\`(机台安灯健康墙)、\`sankey\`(xKey=源,labelKey=目标,series=[流量])
+     * 支持 **5 类制造分析预设（传 \`preset\` 或直接填作 \`chartType\`）**：
+       - \`energy_flow\`（能源流向桑基图，显式计算总输入/已分配/未平衡量与占比）
+       - \`production_attainment\`（计划/实际/累计达成组合图，\`cumActual\` 在 \`asOf\`/\`latestObservedBucket\` 截断）
+       - \`resource_load\`（设备/产线负荷与同轴产能线，显式计算利用率与超载量）
+       - \`state_timeline\`（单设备单轨状态时间轴，支持时间窗裁剪、未闭合按 \`asOf\` 封口、空档标「未知」）
+       - \`correlation_matrix\`（多变量 Pearson 相关系数矩阵 \`[-1,+1]\` 固定对称色阶，零方差或 \`n<3\` 标不可用）
    - \`window.AgentPodDesktop.renderWidget(targetElOrSelector, component)\`：
      * 支持 **5 类结构组件**：\`{ kind: 'metric_grid', title?, items: [{ label, value, delta?, tone?, sparkline? }] }\`、\`{ kind: 'chart', ... }\`、\`{ kind: 'table', title, columns, rows }\`、\`{ kind: 'insight', title, summary, tone: 'info'|'positive'|'warning' }\`、\`{ kind: 'composite', title, layout: 'bento'|'split_2'|'master_detail', children: [...] }\`。
 
 ## 严格约束
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。
-- 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（无论是示例原型数据还是 \`invoke()\` 返回的真实数据），确保 26 种图表的统计口径（Pareto 80%、SPC、LOB%、Cp/Cpk、VSM PCE%）与主对话完全一致。
+- 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（无论是示例原型数据还是 \`invoke()\` 返回的真实数据），确保 26 种图表与 5 类制造分析预设的统计口径（Pareto 80%、SPC 样本标准差与7点规则、LOB%、Cp/Cpk、VSM PCE%、未平衡量等）与主对话完全一致。
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！
 - 返回严格 JSON 对象（不要额外解释）：
