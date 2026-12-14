@@ -125,6 +125,7 @@
 | F-DSK-15 | 画布与专属会话之间的上下文桥接（画布选中的筛选传给会话） | — | — | **尚未实现**（设计文档列为待办） |
 | F-DSK-16 | G-UI 沙箱内置图表与组件渲染内核（`window.AgentPodDesktop.renderChart` / `renderWidget`，零 CDN 覆盖 26 类图谱、5 类组件与 5 类制造分析预设，并与会话报告共用 `a2uiStatsCore.js` 统一度量引擎） | `src/shared/desktopWidgetRuntime.ts`、`src/shared/a2uiStatsCore.js`、`src/shared/a2uiCharts.ts`、`src/shared/desktopTypes.ts`、`server/desktopDesigner.ts` | `tests/desktop-widgets.test.ts`、`tests/a2ui-charts.test.ts`、`tests/a2ui-stats-parity.test.ts` | A |
 | F-DSK-17 | 同域桌面只读对照源。权威冲突继续拒绝，桌面按唯一绑定读回并标明来源 | `server/world/registry.ts`、`server/desktops.ts` | `tests/world-query-registry.test.ts`、`tests/desktops.test.ts` | A；B（Chromium 使用受控页面、真实 MOM-MCP 与合成数据）；真实模型生成页面 C |
+| F-DSK-18 | A2UI `scenario / shift_capacity` 班次稳态产能与人员配置试算的**确定性计算内核**（issue #104 首个 PR）：有效分钟、人员匹配、可行性约束、三态结论、证据、方案对比、陈旧判断。**界面（会话报告、桌面沙箱）与 `emit_report_ui` 接入尚未做** | `src/shared/scenarioShiftCapacityCore.js`、`src/shared/scenarioShiftCapacity.ts`、`docs/A2UI_SCENARIO_GUIDE.md` | `tests/scenario-shift-capacity.test.ts` | A |
 
 ## 12. 自动测试覆盖不到的功能（汇总）
 
