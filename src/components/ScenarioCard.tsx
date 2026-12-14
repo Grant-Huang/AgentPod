@@ -240,6 +240,16 @@ export function ScenarioCard({ component, views }: { component: ScenarioComponen
       </div>
       {component.subtitle && <div className="px-4 pt-2 text-xs text-slate-500">{component.subtitle}</div>}
       <div className="px-4 pt-2 text-[11px] text-slate-500">只读试算：调整人数、设备或加班参数不会修改人员排班、设备日历或 MES。</div>
+      {component.provenance && (
+        <div className="px-4 pt-1 text-[11px] text-slate-500" data-testid="scenario-provenance">
+          数据来源：{component.provenance.source ?? component.provenance.worldId}
+          <span className="mx-1.5 text-slate-300">·</span>
+          {component.provenance.asOf ? `数据截至 ${component.provenance.asOf}` : '观测时间未提供'}
+          <span className="mx-1.5 text-slate-300">·</span>
+          <span className="font-mono">{component.provenance.snapshotId}</span>
+          <span className="ml-1.5 text-slate-400">（基线是来源给出的当前实际分配，不是人工填写）</span>
+        </div>
+      )}
 
       {/* 参数草案 */}
       <div className="px-4 py-3">
@@ -444,7 +454,8 @@ function ProcessEvidence({
       )}
       {cur.effectiveMinutes !== undefined && (
         <div className="text-slate-500 font-mono">
-          ∑有效分钟 {cur.effectiveMinutes} ÷ {cur.laborMinPerUnit ?? cur.cycleMinPerUnit} = {cur.rawUnits} → 向下取整 {cur.capacity}
+          ∑有效分钟 {cur.effectiveMinutes}
+          {cur.efficiency !== undefined && cur.efficiency !== 1 ? ` × 效率 ${cur.efficiency}` : ''} ÷ {cur.laborMinPerUnit ?? cur.cycleMinPerUnit} = {cur.rawUnits} → 向下取整 {cur.capacity}
         </div>
       )}
       {cur.notes.map((n, i) => (

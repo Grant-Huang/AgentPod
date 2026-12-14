@@ -38,6 +38,8 @@ const QUERY_MAX_LENGTH_LIMIT = 4096;
 /** 所有版本都认识的操作类型；query 只在 card_version "1.2" 的卡片里才认识 */
 const OP_KINDS = ['observe', 'subscribe', 'write'];
 const QUERY_PARAM_TYPES = ['string', 'integer', 'number', 'boolean'];
+/** 数据契约标识：小写字母开头的名字 + @ + 版本号，例如 shift_capacity_snapshot@1 */
+const PRODUCES_RE = /^[a-z][a-z0-9_]{0,47}@[0-9]{1,3}$/;
 /** 参数名：标识符形状，不含空白和路径字符 */
 const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;
 /** 会碰到对象原型的名字：不允许当参数名（客户端把参数装进普通对象） */
@@ -154,6 +156,8 @@ export function parseCard(raw: unknown): WorldCard {
  */
 function queryProblem(o: CardOperation): string | null {
   if (!Array.isArray(o.parameters)) return '缺少 parameters';
+  // produces 只是个短标识（名字@整数版本）；不认识的契约不是错误，所以这里只查格式
+  if (o.produces !== undefined && (typeof o.produces !== 'string' || !PRODUCES_RE.test(o.produces))) return 'produces 不合法';
   if (o.parameters.length > CARD_LIMITS.parametersPerOperation) return '参数过多';
   const seen = new Set<string>();
   for (const p of o.parameters as unknown[]) {

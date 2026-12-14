@@ -648,11 +648,18 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
             scenarioType: {
               type: Type.STRING,
               description:
-                "Only for kind='scenario': registered calculator, currently 'shift_capacity' (shift steady-state capacity and headcount what-if for a single product, serial processes, fixed shifts). Provide snapshotJson (baseline facts with source/as-of, from real data only — never invent values), baselineJson (per-process headcount etc.) and optional scenarioJson as JSON strings. Computation is done deterministically by the runtime; read-only, never writes MES.",
+                "Only for kind='scenario': registered calculator, currently 'shift_capacity' (shift steady-state capacity and headcount what-if for a single product, serial processes, fixed shifts). The facts (snapshot and the current allocation used as baseline) are NEVER written by you: first call world_query on an operation whose result contains a snapshot_id, then pass only that snapshotId here. Computation is done deterministically by the runtime; read-only, never writes MES.",
             },
-            snapshotJson: { type: Type.STRING, description: "scenario only: JSON string of the baseline fact snapshot." },
-            baselineJson: { type: Type.STRING, description: "scenario only: JSON string of baseline parameters." },
-            scenarioJson: { type: Type.STRING, description: "scenario only: optional JSON string of initial what-if parameters." },
+            snapshotId: {
+              type: Type.STRING,
+              description:
+                "scenario only: the snapshot_id returned by a world_query in THIS analysis (e.g. snap_1). Inline snapshot or baseline data is rejected. If the snapshot reports no current allocation, no scenario can be built — tell the user what is missing instead.",
+            },
+            scenarioJson: {
+              type: Type.STRING,
+              description:
+                "scenario only: optional JSON string of the what-if CHANGES only, e.g. {\"processes\":{\"asm\":{\"headcount\":2}},\"demandQuantity\":150}. Allowed per-process fields: headcount, enabledDevices, overtimeMinutes. Process ids must come from the snapshot summary. Omit to just show the baseline.",
+            },
             chartType: {
               type: Type.STRING,
               description:

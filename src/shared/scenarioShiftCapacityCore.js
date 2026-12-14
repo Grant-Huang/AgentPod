@@ -18,8 +18,10 @@
  */
 
 export function createShiftCapacityEngine() {
-  var MODEL_VERSION = 'shift_capacity@1.0.0';
+  var MODEL_VERSION = 'shift_capacity@1.1.0';
   var EPS = 1e-9;
+  /** 人数池展开后的人员总数上限：防止一份快照把引擎拖慢 */
+  var MAX_POOL_PEOPLE = 500;
   /** 这些扣减类型算「停机」：计划内要用却落在这些时段里，属于不可行；休息 / 换型只是扣减，不算冲突 */
   var DOWNTIME_KINDS = ['outage', 'planned_downtime', 'breakdown'];
 
@@ -336,6 +338,30 @@ export function createShiftCapacityEngine() {
         roster.push(rec);
       });
     }
+    // 人数池（班组汇总）：只有「班组、人数、资格集合」，没有姓名。展开成匿名名册条目（id 形如 班组#序号），
+    // 这样资格匹配、缺人、无法核验等逻辑和个人名册完全共用一套，不另写第二条路径。
+    var poolsRaw = Array.isArray(personnel.pools) ? personnel.pools : null;
+    if (poolsRaw) {
+      if (rosterRaw === null) rosterRaw = [];
+      var poolPeople = 0;
+      poolsRaw.forEach(function (pl, i) {
+        var path = 'personnel.pools[' + i + ']';
+        if (!pl || !pl.id) return err(path + '.id', '缺少班组（人数池）id');
+        if (!isNonNegInt(pl.headcount)) return err(path + '.headcount', '班组人数必须是非负整数');
+        poolPeople += pl.headcount;
+        if (poolPeople > MAX_POOL_PEOPLE) return err(path + '.headcount', '人数池合计超过 ' + MAX_POOL_PEOPLE + ' 人，请按产线或班次拆分快照');
+        var poolSkills = Array.isArray(pl.skills) ? pl.skills.slice() : null; // null = 没有资格记录
+        var poolTl = resourceTimeline(pl.calendar, windowMin, shiftStartMs, errors, path + '.calendar');
+        for (var k = 1; k <= pl.headcount; k++) {
+          var memberId = pl.id + '#' + k;
+          if (people[memberId]) return err(path + '.id', '班组 id 与其他人员重复：' + pl.id);
+          var member = { id: memberId, name: (pl.name || pl.id) + '#' + k, skills: poolSkills, tl: poolTl };
+          people[memberId] = member;
+          roster.push(member);
+        }
+      });
+      assumptions.push('人员按班组汇总（人数池）建模：没有个人姓名；同一班组的成员视为可互换，班组内个人的排班差异未建模。');
+    }
     var defaultTl = resourceTimeline(personnel.defaultCalendar, windowMin, shiftStartMs, errors, 'personnel.defaultCalendar');
     function skillOf(person, pid) {
       if (person.skills === null) return 'unknown'; // 没有资格记录：不能说有，也不能说没有
@@ -353,6 +379,12 @@ export function createShiftCapacityEngine() {
       if (prcById[p.id]) return err(path + '.id', '工序 id 重复：' + p.id);
       if (p.kind !== 'machine' && p.kind !== 'labor') return err(path + '.kind', 'kind 只能是 machine 或 labor');
       var rec = { id: p.id, name: p.name || p.id, kind: p.kind, raw: p, path: path, missing: [], notes: [] };
+      // 效率系数（良率、速度损失等折减）：可选，必须在 (0, 1]；缺省按名义节拍计算，并在假设里明说
+      if (p.efficiency !== undefined) {
+        if (!(isNum(p.efficiency) && p.efficiency > 0 && p.efficiency <= 1)) err(path + '.efficiency', '效率系数必须在 (0, 1] 之间');
+        else rec.efficiency = p.efficiency;
+      }
+      rec.efficiencySource = typeof p.efficiencySource === 'string' && p.efficiencySource ? p.efficiencySource : null;
       if (p.kind === 'machine') {
         var c = readQuantity(p.cycleTime, CYCLE_UNITS);
         if (c.error) err(path + '.cycleTime', c.error);
@@ -378,6 +410,11 @@ export function createShiftCapacityEngine() {
       prcById[p.id] = rec;
       order.push(p.id);
     });
+
+    var nominalOnly = order.filter(function (pid) { return prcById[pid].efficiency === undefined; });
+    if (nominalOnly.length) {
+      assumptions.push('按名义节拍 / 标准工时计算，不含良率、速度损失与计划外停线（未提供效率系数的工序：' + nominalOnly.map(function (pid) { return prcById[pid].name; }).join('、') + '）；实际产出通常低于该估算。');
+    }
 
     // —— 参数 ——
     var prcParams = prm.processes || {};
@@ -503,7 +540,9 @@ export function createShiftCapacityEngine() {
       var prc = prcById[pid];
       var h = headcount[pid];
       var ot = overtime[pid];
-      var row = { id: pid, name: prc.name, kind: prc.kind, headcount: h, capacity: null, missing: prc.missing.slice(), notes: [], terms: [], overtimeMinutes: ot };
+      var f = prc.efficiency === undefined ? 1 : prc.efficiency;
+      var row = { id: pid, name: prc.name, kind: prc.kind, headcount: h, capacity: null, missing: prc.missing.slice(), notes: [], terms: [], overtimeMinutes: ot, efficiency: f };
+      if (f < 1) row.notes.push('按效率系数 ' + f + ' 折减（' + (prc.efficiencySource || '未注明来源') + '）。');
       if (ot > 0) row.notes.push('含加班 ' + ot + ' 分钟：假定该时段设备与人员可用，未按日历核验。');
       var pool = assignedBy[pid];
       var personIds = pool ? pool.slice() : [];
@@ -522,8 +561,8 @@ export function createShiftCapacityEngine() {
           row.terms = use.map(function (x, i) { return { resource: personIds[i] || '人员' + (i + 1), validMinutes: round6(x) }; });
           row.laborMinPerUnit = prc.laborMin;
           row.effectiveMinutes = round6(total);
-          row.rawUnits = round6(total / prc.laborMin);
-          row.capacity = Math.floor(total / prc.laborMin + EPS);
+          row.rawUnits = round6((total * f) / prc.laborMin);
+          row.capacity = Math.floor((total * f) / prc.laborMin + EPS);
         }
       } else {
         if (prc.missing.length) {
@@ -552,8 +591,8 @@ export function createShiftCapacityEngine() {
           row.devicesPerPerson = per;
           row.enabledDevices = chosen.length;
           row.effectiveMinutes = round6(sum);
-          row.rawUnits = round6(sum / prc.cycleMin);
-          row.capacity = Math.floor(sum / prc.cycleMin + EPS);
+          row.rawUnits = round6((sum * f) / prc.cycleMin);
+          row.capacity = Math.floor((sum * f) / prc.cycleMin + EPS);
         }
       }
       results.push(row);

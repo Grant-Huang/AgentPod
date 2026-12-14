@@ -1,9 +1,9 @@
 /**
  * Issue #104 第二步 · `scenario` 组件进入会话报告：
- *  1. 形状解析（parseScenarioComponent）：已注册类型、JSON 字符串字段、非法形状一律拒绝；
- *  2. 服务端 normalizeA2UIComponents（emit_report_ui 的归一化）保留输入、不携带结果；
- *  3. 会话报告 SSR 渲染：基线 105 / 缺 25 / 装配瓶颈 / 状态与只读声明都在页面上；
- *  4. 输入有误时如实列出错误，不输出任何产能数字。
+ *  1. 服务端 normalizeA2UIComponents（emit_report_ui 的归一化）：只认 snapshotId，保留输入、不携带结果，
+ *     被拒绝的原因按固定短句收集（含嵌套在 composite 里的）；引用/契约本身的测试见 scenario-snapshot-contract.test.ts；
+ *  2. 会话报告 SSR 渲染：基线 105 / 缺 25 / 装配瓶颈 / 状态与只读声明 / 数据来源都在页面上；
+ *  3. 输入有误时如实列出错误，不输出任何产能数字。
  * 交互（改参数 → 已过期 → 重算 → 恢复基线）需要真实 DOM，由浏览器实测覆盖，见 docs/A2UI_SCENARIO_GUIDE.md §10。
  */
 import assert from 'node:assert/strict';
@@ -12,74 +12,80 @@ import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { A2UISurfaceRenderer } from '../src/components/A2UISurfaceRenderer.tsx';
 import { normalizeA2UIComponents } from '../server/harness.ts';
-import { parseScenarioComponent, type ScenarioComponent } from '../src/shared/scenarioShiftCapacity.ts';
+import { SnapshotLedger } from '../server/world/snapshotLedger.ts';
+import type { ScenarioComponent } from '../src/shared/scenarioShiftCapacity.ts';
 import { ADJUSTED, BASELINE, snapshot } from './fixtures/scenario-shift-capacity.ts';
 
-const rawItem = (over: Record<string, unknown> = {}) => ({
+const PROVENANCE = { snapshotId: 'snap_1', worldId: 'mes', operation: 'mes.shift_capacity.snapshot', source: 'OpenMES（plant-a）', asOf: '2026-12-14T07:30:00+08:00' };
+
+/** 渲染端收到的组件：快照、事实基线和出处都已由服务端填好 */
+const makeComp = (over: Partial<ScenarioComponent> = {}): ScenarioComponent => ({
   id: 'sc1',
   kind: 'scenario',
   scenarioType: 'shift_capacity',
   title: 'L1 班次产能试算',
-  snapshotJson: JSON.stringify(snapshot()),
-  baselineJson: JSON.stringify(BASELINE),
+  layout: 'full',
+  snapshot: snapshot(),
+  baseline: BASELINE,
+  provenance: PROVENANCE,
   ...over,
 });
 
 const render = (c: ScenarioComponent) =>
   renderToStaticMarkup(React.createElement(A2UISurfaceRenderer, { surface: { surfaceId: 's', components: [c] } }));
 
-describe('parseScenarioComponent：只做形状检查', () => {
-  it('JSON 字符串字段与对象字段都能解析', () => {
-    const a = parseScenarioComponent(rawItem(), 'sc1');
-    assert.equal(a?.kind, 'scenario');
-    assert.equal(a?.scenarioType, 'shift_capacity');
-    assert.equal(a?.snapshot.snapshotId, 'snap-001');
-    assert.deepEqual(a?.baseline, BASELINE);
-    const b = parseScenarioComponent({ ...rawItem(), snapshotJson: undefined, baselineJson: undefined, snapshot: snapshot(), baseline: BASELINE, scenario: ADJUSTED }, 'sc2');
-    assert.deepEqual(b?.scenario, ADJUSTED);
-  });
-
-  it('未注册的试算类型 → 拒绝，不猜', () => {
-    assert.equal(parseScenarioComponent(rawItem({ scenarioType: 'line_balance' }), 'x'), null);
-    assert.equal(parseScenarioComponent(rawItem({ scenarioType: undefined }), 'x'), null);
-  });
-
-  it('缺快照 / 缺基线 / 形状不对 / 坏 JSON → 拒绝', () => {
-    assert.equal(parseScenarioComponent(rawItem({ snapshotJson: undefined }), 'x'), null);
-    assert.equal(parseScenarioComponent(rawItem({ baselineJson: undefined }), 'x'), null);
-    assert.equal(parseScenarioComponent(rawItem({ snapshotJson: '{bad' }), 'x'), null);
-    assert.equal(parseScenarioComponent(rawItem({ snapshotJson: JSON.stringify({ processes: 'no' }) }), 'x'), null);
-    assert.equal(parseScenarioComponent(rawItem({ scenarioJson: JSON.stringify([1, 2]) }), 'x'), null);
-  });
-
-  it('超长 JSON 字符串被拒绝（防止把整库塞进组件）', () => {
-    assert.equal(parseScenarioComponent(rawItem({ snapshotJson: ' '.repeat(200_001) }), 'x'), null);
-  });
-
-  it('组件只携带输入，不携带任何结果', () => {
-    const c = parseScenarioComponent(rawItem(), 'sc1') as unknown as Record<string, unknown>;
-    for (const k of ['result', 'lineCapacity', 'status']) assert.equal(k in c, false, `不应带 ${k}`);
-  });
-});
-
 describe('服务端 emit_report_ui 归一化', () => {
-  it('scenario 项被保留，和其他组件并存', () => {
+  const ledger = new SnapshotLedger();
+  ledger.register({ worldId: 'mes', operation: PROVENANCE.operation, source: PROVENANCE.source, asOf: PROVENANCE.asOf, data: snapshot({ currentAllocation: BASELINE }) });
+  const resolveSnapshot = (id: string) => {
+    const e = ledger.get(id);
+    return e ? { snapshot: e.snapshot, baseline: e.baseline, provenance: { snapshotId: e.id, worldId: e.worldId, operation: e.operation, source: e.source, asOf: e.asOf } } : null;
+  };
+  const raw = (over: Record<string, unknown> = {}) => ({ id: 'sc1', kind: 'scenario', scenarioType: 'shift_capacity', title: 'L1 试算', snapshotId: 'snap_1', ...over });
+
+  it('scenario 项被保留，和其他组件并存；不携带结果', () => {
+    const rejections: string[] = [];
     const out = normalizeA2UIComponents(
-      [
-        rawItem(),
-        { id: 'in1', kind: 'insight', title: '结论', summary: '见上' },
-        rawItem({ id: 'bad', scenarioType: 'nope' }),
-      ],
+      [raw(), { id: 'in1', kind: 'insight', title: '结论', summary: '见上' }, raw({ id: 'bad', scenarioType: 'nope' })],
       [],
-      []
+      [],
+      undefined,
+      { resolveSnapshot, rejections }
     );
     assert.deepEqual(out.map((c) => c.kind), ['scenario', 'insight'], '未注册类型被丢弃，其余保留');
-    assert.equal(out[0].id, 'sc1');
+    assert.deepEqual(rejections, ['未注册的试算类型']);
+    const c = out[0] as unknown as Record<string, unknown>;
+    for (const k of ['result', 'lineCapacity', 'status']) assert.equal(k in c, false, `不应带 ${k}`);
+    assert.equal((out[0] as ScenarioComponent).provenance?.snapshotId, 'snap_1');
+  });
+
+  it('没有解析器（或引用不存在）：一律不出组件，原因被收集', () => {
+    const rejections: string[] = [];
+    assert.equal(normalizeA2UIComponents([raw()], [], [], undefined, { rejections }).length, 0);
+    assert.equal(normalizeA2UIComponents([raw({ snapshotId: 'snap_9' })], [], [], undefined, { resolveSnapshot, rejections }).length, 0);
+    assert.equal(normalizeA2UIComponents([raw()], [], []).length, 0, '不传上下文也不放行');
+    assert.equal(rejections.length, 2);
+    assert.ok(rejections.every((r) => /没有这份快照/.test(r)));
+  });
+
+  it('嵌套在 composite 里的 scenario 同样走引用校验，被拒原因同样被收集', () => {
+    const rejections: string[] = [];
+    const out = normalizeA2UIComponents(
+      [{ id: 'cp', kind: 'composite', title: '看板', children: [raw({ id: 'ok' }), raw({ id: 'forged', snapshotId: 'snap_77' }), raw({ id: 'inline', snapshotId: undefined, snapshotJson: '{}' })] }],
+      [],
+      [],
+      undefined,
+      { resolveSnapshot, rejections }
+    );
+    assert.equal(out.length, 1);
+    const children = (out[0] as { children: { id: string }[] }).children;
+    assert.deepEqual(children.map((c) => c.id), ['ok']);
+    assert.equal(rejections.length, 2);
   });
 });
 
 describe('会话报告渲染（SSR）', () => {
-  const comp = parseScenarioComponent(rawItem(), 'sc1')!;
+  const comp = makeComp();
 
   it('基线：整线 105、缺 25、装配瓶颈、可行但未达需求，并声明只读', () => {
     const html = render(comp);
@@ -90,7 +96,7 @@ describe('会话报告渲染（SSR）', () => {
     assert.match(html, /瓶颈工序/);
     assert.match(html, /装配/);
     assert.match(html, /只读试算/);
-    assert.match(html, /shift_capacity@1\.0\.0/);
+    assert.match(html, /shift_capacity@1\.1\.0/);
     assert.doesNotMatch(html, /已过期/, '刚渲染时不应有过期提示');
   });
 
@@ -101,6 +107,28 @@ describe('会话报告渲染（SSR）', () => {
     assert.match(html, /余 10/);
     assert.match(html, /并列瓶颈/);
     assert.match(html, /基线 105/, '要显示相对基线的变化');
+  });
+
+  it('显示数据来源、观测时间和快照引用；基线标明来自来源而非人工填写', () => {
+    const html = render(comp);
+    assert.match(html, /数据来源：OpenMES（plant-a）/);
+    assert.match(html, /数据截至 2026-12-14T07:30:00\+08:00/);
+    assert.match(html, /snap_1/);
+    assert.match(html, /不是人工填写/);
+    const noTime = render(makeComp({ provenance: { ...PROVENANCE, asOf: null } }));
+    assert.match(noTime, /观测时间未提供/);
+    assert.doesNotMatch(render(makeComp({ provenance: undefined })), /数据来源：/, '桌面页面代码自己传入时没有出处行');
+  });
+
+  it('名义节拍声明在证据里可见；给了效率系数时公式带上折减', () => {
+    const nominal = render(comp);
+    assert.match(nominal, /不含良率、速度损失/);
+    const snap = snapshot();
+    snap.processes[1].efficiency = 0.8;
+    snap.processes[1].efficiencySource = 'MES 近 30 天 OEE';
+    const html = render(makeComp({ snapshot: snap }));
+    assert.match(html, /× 效率 0\.8/);
+    assert.match(html, /84/);
   });
 
   it('提供参数输入、重算和恢复基线', () => {

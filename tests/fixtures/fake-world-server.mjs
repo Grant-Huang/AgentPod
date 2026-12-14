@@ -37,6 +37,9 @@ const EVENTS = Array.from({ length: 5 }, (_, i) => ({
 
 const CARD = process.env.CARD ?? 'off';
 const QUERY = process.env.QUERY ?? 'off';
+// SNAPSHOT=on（需要 CARD=on QUERY=on）：再多一项「产出试算快照」的命名查询，返回 SNAPSHOT_JSON 里的整份快照
+// （默认关闭，不影响其他用例；用于 docs/SCENARIO_SNAPSHOT_CONTRACT.md 的集成测试）
+const SNAPSHOT = process.env.SNAPSHOT ?? 'off';
 
 /** query 操作（v1.2）。两步查询：find 拿到引用，read_delay 用引用读迟交证据；read_summary 无必填参数（供一致性检查安全地发一次真实调用）。 */
 const queryOps = (domain) => [
@@ -64,6 +67,14 @@ const queryOps = (domain) => [
     fields: [{ name: 'total', type: 'integer', meaning: '工单总数' }],
     status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
   },
+  ...(SNAPSHOT === 'on'
+    ? [{
+        id: `${domain}.shift_capacity.snapshot`, label: '读班次产能试算快照', capability: 'shift_capacity', kind: 'query',
+        tool: 'read_shift_capacity_snapshot', produces: 'shift_capacity_snapshot@1', parameters: [],
+        fields: [{ name: 'processes', type: 'array', meaning: '工序及标准工时' }],
+        status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+      }]
+    : []),
   // 来源没有这项能力：没有 tool，world.query 必须拒绝
   { id: `${domain}.work_order.read_cost`, label: '读工单成本', capability: 'work_order', kind: 'query', parameters: [], status: 'not_connected', reason: 'not_in_source' },
 ].filter((o) => !(BREAK === 'query_only_required' && o.id.endsWith('.read_summary')));
@@ -169,6 +180,7 @@ function query(a) {
       for (const k of Object.keys(args)) if (!op.parameters.some((p) => p.name === k)) return err('INVALID_ARGUMENT');
     }
   }
+  if (op.id.endsWith('.shift_capacity.snapshot')) return reply(JSON.parse(process.env.SNAPSHOT_JSON ?? '{}'));
   if (op.id.endsWith('.find')) {
     return ORDERS.some((o) => o.id === args.order_number) ? reply({ reference: `ref-${args.order_number}` }) : err('NOT_VISIBLE');
   }
@@ -182,7 +194,7 @@ function query(a) {
 // 工具清单：[名字, 是否带 readOnlyHint]。query 世界还要提供 world.query 和各 query 操作声明的普通工具（双入口）
 const TOOLS = [
   ['world.describe', undefined], ['world.observe', undefined], ['world.subscribe', undefined],
-  ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
+  ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ...(SNAPSHOT === 'on' ? [['read_shift_capacity_snapshot', true]] : []), ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
   ...(BREAK === 'query_extra_tool' ? [['drop_everything', true]] : []),
   ...(BREAK === 'expose_write' ? [['world.execute', undefined]] : []),
 ].filter(([n]) => !(BREAK === 'query_no_tool' && n === 'find_work_order'));

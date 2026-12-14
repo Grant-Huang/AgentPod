@@ -102,6 +102,7 @@ function decodeCard(c: Record<string, unknown>): Record<string, unknown> | undef
         objectType: o.object_type, mode: o.mode, eventKinds: o.event_kinds,
         status: o.status, reason: o.reason, maturity: o.maturity,
         tool: o.tool,
+        produces: o.produces,
         parameters: arr(o.parameters, (p) => compact({
           name: p.name, type: p.type, required: p.required, enum: p.enum, maxLength: p.max_length, description: p.description,
           from: isObj(p.from) ? { operation: p.from.operation, field: p.from.field } : p.from,

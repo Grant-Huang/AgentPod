@@ -3,6 +3,7 @@
 > 本文档面向 AgentPod 智能体、G-UI 桌面设计器与前端工程师。
 > **实施进度**：
 > - 已落地：确定性计算内核、数据契约、验收用例（`tests/scenario-shift-capacity.test.ts`）；`emit_report_ui` 的 `scenario` 组件与**会话报告渲染**（`src/components/ScenarioCard.tsx`，`tests/scenario-card.test.ts`）。
+> - 输入契约（#112 收口）：快照是事实，不由模型书写——会话里模型只传 `snapshotId`，快照与基线由服务端从世界读取结果取出；人员默认用人数池；缺省按名义节拍并明说。见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md)。内核版本 `shift_capacity@1.1.0`。
 > - **尚未落地**（后续独立 PR，落地前不要在界面或提示词里宣称可用）：**桌面沙箱渲染**（`window.AgentPodDesktop.renderWidget` 对 `scenario` 的支持）。
 
 ## 1. 它是什么，不是什么
@@ -36,7 +37,9 @@
 | `demand` | `quantity`、`unit`（必须与产品计量单位一致）、`planVersion` |
 | `calendarVersion`、`sources[]` | 日历版本与来源清单，原样进入证据 |
 | `devices[]` | 设备及日历 `calendar.available`（缺省 = 整个班次）与 `calendar.deductions`（休息、计划停机、换型、故障） |
-| `personnel.roster[]` | 人员名册：`id`、`skills`（可上哪些工序；**缺省 = 无资格记录**）、`calendar` |
+| `personnel.pools[]` | **默认推荐**：人数池（班组汇总），`id`、`name?`、`headcount`（非负整数，合计 ≤ 500）、`skills`（可上的工序；**缺省 = 无资格记录**）、`calendar`。没有姓名；内部展开成匿名成员 `班组#序号`，和名册共用同一套资格匹配 / 缺人 / 无法核验逻辑。同一班组成员视为可互换，班组内个人排班差异未建模（结果的假设里会写明） |
+| `personnel.roster[]` | 个人名册（可选，要逐人核验「在班、同时段占用」才需要）：`id`、`skills`（可上哪些工序；**缺省 = 无资格记录**）、`calendar`。涉及个人信息，非必要不给 |
+| `currentAllocation` | 当前实际分配（`ShiftCapacityParams`）：试算的**事实基线**，来自世界。会话里基线只取它，缺了就不出试算组件 |
 | `personnel.defaultCalendar` | 没有名册、只有人数时用的默认人员日历 |
 | `personnel.qualificationSource` | 人员资格依据，原样进入证据 |
 | `processes[]` | 串行工序，见下表 |
@@ -55,6 +58,7 @@
 | `laborTime` | labor：人工标准工时，带单位（`人分钟/件`、`person-min/件`、`人秒/件` 等） |
 | `parallelPeople` | 工艺是否允许多人并行（缺省允许） |
 | `standardTimeSource` | 标准工时来源，进入证据 |
+| `efficiency`、`efficiencySource` | 可选的效率系数（良率、速度损失等折减），必须在 (0, 1]，产能 = ⌊∑有效分钟 × 系数 ÷ 单件分钟⌋；带来源说明，缺来源时备注「未注明来源」。**缺省按名义节拍计算**，结果的假设里明说「不含良率、速度损失与计划外停线，实际产出通常低于该估算」并列出未给系数的工序 |
 
 ## 4. 参数草案 `ShiftCapacityParams`
 
@@ -118,14 +122,14 @@
 | 字段 | 说明 |
 | :-- | :-- |
 | `scenarioType` | 已注册的计算器，目前只有 `shift_capacity`。未注册的类型整项被丢弃，不猜 |
-| `snapshotJson` | 第 3 节快照的 JSON 字符串（也接受 `snapshot` 对象） |
-| `baselineJson` | 第 4 节基线参数的 JSON 字符串（也接受 `baseline` 对象） |
-| `scenarioJson` | 可选：初始方案参数；缺省时方案 = 基线 |
+| `snapshotId` | **必填**。本次分析里某次 `world_query` 返回的 `snapshot_id`（世界声明 `produces: shift_capacity_snapshot@1` 的操作）。快照和事实基线由服务端按它取回 |
+| `scenarioJson` | 可选：**只写要试的改动**，如 `{"processes":{"asm":{"headcount":2}},"demandQuantity":150}`。允许的字段只有各工序的 `headcount` / `enabledDevices` / `overtimeMinutes` 和 `demandQuantity`；工序必须在快照里；服务端在事实基线上推出方案（保留每处覆盖的原值）。缺省时只展示基线 |
 | `title` / `subtitle` | 标题与副标题 |
 
-- **组件只携带输入，不携带结果**：结果由渲染端用同一个确定性内核现算，所以不会出现存了旧结果的组件，会话报告与（后续的）桌面沙箱也天然一致。
-- **服务端只做形状检查**（`parseScenarioComponent`）：`snapshot` 要有 `processes` 数组，`baseline` 要有 `processes` 对象，JSON 字符串不超过 20 万字符。单位、范围、日历、可行性等业务校验由内核执行，**错误会在组件里逐条列出**，不会被服务端静默吞掉。
-- **数据必须来自真实读取**：快照字段要带来源和数据截至时刻。工具声明里写明了「不得编造数值」，但这只是提示；安全边界不靠提示词。
+- **模型不能写快照或基线**：`snapshot` / `snapshotJson` / `baseline` / `baselineJson` 出现就整项拒绝，哪怕数字和世界返回的一模一样。快照是事实，不是模型的产物（原因与完整规则见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md)）。
+- **被拒绝要让模型知道**：编造的 `snapshotId`、快照没有当前实际分配、改动越界等，原因（固定短句，不回显模型给的内容）放在 `emit_report_ui` 工具结果的 `rejected` 里。
+- **组件只携带输入，不携带结果**：结果由渲染端用同一个确定性内核现算，所以不会出现存了旧结果的组件，会话报告与（后续的）桌面沙箱也天然一致。组件带 `provenance`（来源、`as_of`、快照引用），界面显示出来。
+- **服务端只做形状和引用检查**（`parseScenarioComponent`）。单位、范围、日历、可行性等业务校验由内核执行，**错误会在组件里逐条列出**，不会被服务端静默吞掉。
 - 只通过 `emit_report_ui` 发射。内联 `chart` 代码块路径不支持 `scenario`。
 
 ## 10. 会话报告里的体验与验证记录
@@ -144,9 +148,12 @@
 
 | 层次 | 做了什么 | 结果 |
 | :-- | :-- | :-- |
-| 自动测试 | `tests/scenario-card.test.ts`：形状解析、服务端归一化、SSR 渲染（基线 105 / 缺 25 / 余 10 / 不可行 / 输入有误） | 通过 |
-| 真实 Chromium | 用夹具数据挂载真实的会话报告渲染器，脚本点击：改参数 → 已过期 → 重算 → 恢复基线 → 选中工序 → 连续点重算 → 不可行 → 清空人数 → 窄屏（390px）→ 控制台无报错 | 25 项通过 |
-| 未做 | 真实模型发射 `scenario` 组件；真实 MOM-MCP 数据组装的快照；桌面沙箱 | 见第 11 节 |
+| 自动测试 | `tests/scenario-card.test.ts`：服务端归一化（只认引用、被拒原因收集、嵌套 composite）、SSR 渲染（基线 105 / 缺 25 / 余 10 / 不可行 / 输入有误 / 数据来源行 / 效率公式） | 通过 |
+| 自动测试 | `tests/scenario-snapshot-contract.test.ts`：快照账本、卡片 `produces`、引用解析与字段白名单、**世界 → 摘要 → 组件的完整主循环**（脚本化假模型 + 假世界子进程） | 通过 |
+| 自动测试 | `tests/scenario-pools-efficiency.test.ts`：人数池（与名册同一套逻辑、无姓名、缺人 / 资格 / 无法核验 / 输入有误）、效率系数与名义节拍声明、结果版本 | 通过 |
+| 变异检查 | 逐个去掉护栏：引用解析、账本传递、摘要泄漏、放开内联快照、账本放行坏快照、基线必填、效率系数、人数池展开、`produces` 格式校验 | 9 个变异全部被测试抓住 |
+| 真实 Chromium | 用夹具数据挂载真实的会话报告渲染器，脚本点击：改参数 → 已过期 → 重算 → 恢复基线 → 选中工序 → 连续点重算 → 不可行 → 清空人数 → 窄屏（390px）→ 控制台无报错 | 25 项通过（**这次检查发生在输入契约收口之前**：数据来源行与效率公式是之后加的，见下一行） |
+| 未做 | 收口之后的真实 Chromium 复查；真实模型走「先查快照、再只传引用」；真实 MOM-MCP 的快照；桌面沙箱 | 见第 11 节 |
 
 真实 Chromium 检查只用夹具数据。柱状图有入场动画，截图要等动画结束才是最终值（我用柱高换算回数值核对过：方案 140 / 210 / 140，基线 140 / 105 / 280）。
 
@@ -154,4 +161,6 @@
 
 - 内核和会话报告界面只在本仓库的自动测试与夹具数据下验证过，**没有用真实工厂数据、真实 MOM-MCP 快照跑过，也没有让真实模型发射过 `scenario` 组件**。模型是否会按工具声明正确组装快照，要部署环境验证。
 - 桌面沙箱渲染（`renderWidget`）尚未实现。
-- 快照从哪里来（Agent 从 World 只读工具和 SQL 组装，还是由 MOM-MCP 直接提供）尚未定，本文档的字段是计算内核需要的最小事实集合。
+- 快照来源已定为「世界的命名查询原样返回」（见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md)），**不再由模型组装**。但真实 MOM-MCP **还没有**声明 `produces` 的操作，所以会话通道目前只在假世界上验证；真实世界能否提供这些事实见 issue #111。
+- 真实模型是否会遵循新的提示规则（先 `world_query` 取 `snapshot_id`、再只传 `snapshotId` 和改动）没有验证过。
+- 效率系数的取值与来源（OEE、良率从哪里取）还没有对应的世界操作；目前只能由世界在快照里给出。

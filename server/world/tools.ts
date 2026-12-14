@@ -8,6 +8,7 @@ import { type FunctionDeclaration, Type } from '@google/genai';
 import { WorldError } from './errors.ts';
 import { getWorldRegistry } from './config.ts';
 import type { ReferenceLedger } from './queryGuard.ts';
+import { SHIFT_CAPACITY_SNAPSHOT_CONTRACT, type SnapshotLedger } from './snapshotLedger.ts';
 import type { CardOperation } from './types.ts';
 
 export type WorldToolName = 'world_list' | 'world_describe' | 'world_observe' | 'world_poll' | 'world_query';
@@ -20,6 +21,8 @@ export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe'
  */
 export interface WorldToolContext {
   refs?: ReferenceLedger;
+  /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@1 的查询，其返回值只存这里，不整份交给模型 */
+  snapshots?: SnapshotLedger;
 }
 
 /** world_query 的 arguments_json 字符串上限：参数都是短值，过长直接拒绝，不去解析。 */
@@ -293,18 +296,34 @@ export async function runWorldTool(
       const r = await reg.query(worldId, { operation, arguments: parsed.value }, { refs: ctx.refs });
       const card = await reg.card(worldId);
       const op = card?.operations.find((o) => o.kind === 'query' && o.id === operation);
-      const { data, truncated, omitted } = capQueryData(r.data);
       const mode = op?.freshness?.mode;
-      return {
-        ok: true,
+      const sourceLabel = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : null;
+      // 各类查询共用的"出处与可信度"字段
+      const head = {
+        ok: true as const,
         world_id: worldId,
         operation: r.operation,
-        ...(card ? { source: card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label } : {}),
+        ...(sourceLabel ? { source: sourceLabel } : {}),
         // 只有"已验证"的操作才不加提醒；原型或没写成熟度都按未验证说
         ...(op && op.maturity !== 'verified' ? { maturity: op.maturity ?? 'unknown', maturity_note: '该查询尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
         ...(r.asOf ? { as_of: r.asOf } : {}),
         ...(mode ? { freshness: mode } : {}),
         ...(mode === 'snapshot' || mode === 'periodic' ? { freshness_note: '这是某一时刻的快照，不是实时数据；回答里要说明观测时间（as_of）。' } : {}),
+      };
+      // 产出试算快照的查询：完整内容只进服务端账本，模型只拿到引用和摘要（不让它有机会抄错、编造或烧 token）
+      if (op?.produces === SHIFT_CAPACITY_SNAPSHOT_CONTRACT) {
+        if (!ctx.snapshots) return { ok: false, code: 'INVALID_ARGUMENT', error: 'world_query 缺少会话上下文，无法保存试算快照' };
+        if (r.truncated) {
+          return { ...head, snapshot_registered: false, snapshot_problem: '来源返回的快照被截断，不能用于试算；请缩小范围后重试。' };
+        }
+        const saved = ctx.snapshots.register({ worldId, operation: r.operation, source: sourceLabel, asOf: r.asOf ?? null, data: r.data });
+        return saved.ok
+          ? { ...head, snapshot_registered: true, snapshot: saved.summary }
+          : { ...head, snapshot_registered: false, snapshot_problem: saved.reason, ...(saved.errors ? { snapshot_errors: saved.errors } : {}) };
+      }
+      const { data, truncated, omitted } = capQueryData(r.data);
+      return {
+        ...head,
         ...(truncated || r.truncated
           ? { truncated: true, note: omitted ? '结果太大，未返回内容；请换更具体的参数。' : '结果过长已截断，只给了前面部分；如需完整内容请换更具体的参数。' }
           : {}),

@@ -26,7 +26,7 @@ import {
   toFiniteNumber,
   type SpcAnalysis,
 } from '../src/shared/a2uiCharts.ts';
-import { parseScenarioComponent } from '../src/shared/scenarioShiftCapacity.ts';
+import { parseScenarioComponent, type SnapshotResolver } from '../src/shared/scenarioShiftCapacity.ts';
 import { createArtifactFile } from './artifacts.ts';
 import {
   buildCognitivePromptBlocks,
@@ -47,6 +47,7 @@ import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } 
 import { describeToday } from './clock.ts';
 import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE, WORLD_PROMPT_RE } from './world/planAnswer.ts';
 import { GapEvidenceCollector, hasConfiguredWorlds, ReferenceLedger, runRecordGap, runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './world/index.ts';
+import { SnapshotLedger } from './world/snapshotLedger.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import {
@@ -636,7 +637,8 @@ ${describeToday()}
 2. 文档深度解析、外部世界(MES/APS/工单)与运营数据洞察可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart（支持 26 种制造/精益/通用图型：如 \`pareto\` / \`waterfall\` / \`spc_control\` / \`heatmap\` / \`gauge\` / \`yamazumi\` / \`histogram\` / \`dumbbell\` / \`boxplot\` / \`quadrant\` / \`gantt\` / \`treemap\` / \`tornado\` / \`vsm\` / \`andon\` / \`sankey\`）、\`\`\`composite、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论与数字须来自真实工具结果或原文并标注出处。
 3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。
 4. 外部系统数据（工单、设备、事件等）只能通过 \`world_list\` / \`world_describe\` / \`world_observe\` / \`world_poll\` / \`world_query\` 读取（均为只读）：先 \`world_list\` 取世界 ID，需要了解有什么数据、字段含义、缺什么时用 \`world_describe\`，不得编造对象 ID、字段或游标；事件按 id 去重；来源不可用就如实告知，不要用记忆或猜测代替。引用外部数据时说明来源（工具结果里的 source）；卡片里标为 not_connected 的数据就是没接入，直接告诉用户缺什么，不要拿别的数据替代；不同世界的记录只有「标识符类型相同且值完全相等」才算同一个业务实体，不得按名称相近来关联；null 表示缺证据，不等于 0。\`world_query\` 用于卡片里 kind 为 query 的命名查询：参数按卡片声明传入，带 from_operation 的是「引用型参数」，值必须原样取自那个操作的返回，不得编造，也不得把用户给的工单号当引用；结果里的 as_of 是观测时间，回答必须写明，快照数据不得说成实时；maturity 不是 verified 的查询要说明数据未经验证；错误码 NOT_VISIBLE 表示「不存在或无权查看」（服务端刻意不区分），不要猜是哪种、不要换着编号反复试，也不要当成数据缺口。
-5. 回答外部系统相关问题时，如果问题答不全是因为世界本身的原因——卡片里没有这类数据（先 \`world_describe\` 确认），或卡片里有但这次读取失败/读回为空——用 \`record_gap\` 记一条缺口（只写本机，不改外部系统），然后继续用已有数据回答并如实说缺了什么。「数据其实有、只是你没找到」不是缺口；不要为了「最好能有」而记；缺口字段里不要写世界返回的具体数值。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
+5. 班次产能 / 人员配置试算：只有当某项 \`world_query\` 的结果里带 \`snapshot_id\`（世界声明它返回试算快照）才能做。完整快照和当前实际分配由服务端保存，你看不到也不需要复述；用 \`emit_report_ui\` 的 \`scenario\` 组件，只填 \`snapshotId\` 和要试的改动（scenarioJson：各工序人数等）。没有 snapshot_id、或结果说没有当前实际分配，就不要做试算，如实告诉用户缺什么（可 \`record_gap\`）。试算结果是按名义节拍和标准工时的稳态估算，不是实际产出预测，别说成「一定能产出」。
+6. 回答外部系统相关问题时，如果问题答不全是因为世界本身的原因——卡片里没有这类数据（先 \`world_describe\` 确认），或卡片里有但这次读取失败/读回为空——用 \`record_gap\` 记一条缺口（只写本机，不改外部系统），然后继续用已有数据回答并如实说缺了什么。「数据其实有、只是你没找到」不是缺口；不要为了「最好能有」而记；缺口字段里不要写世界返回的具体数值。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
 }
 
 export function selectToolsForWorkflow(
@@ -721,7 +723,12 @@ export function normalizeA2UIComponents(
   rawComponents: unknown[],
   lastSqlRows: Record<string, string | number | null>[],
   lastSqlColumns: string[],
-  lastSqlQuery?: string
+  lastSqlQuery?: string,
+  /**
+   * scenario 组件的引用解析：snapshotId 只认本次分析里世界返回并由服务端保存的快照。
+   * rejections 收集被拒绝的原因（固定短句），由调用方原样回给模型，让它知道为什么没出组件。
+   */
+  scenarioCtx?: { resolveSnapshot?: SnapshotResolver; rejections?: string[] }
 ): A2UIComponent[] {
   const MAX_ANALYSIS_ROWS = 5000;
   const PRESERVED_META_COLS = [
@@ -994,10 +1001,11 @@ export function normalizeA2UIComponents(
         layout,
       });
     } else if (kind === 'scenario') {
-      // 试算组件只做形状检查并原样保留输入；业务校验和计算由确定性内核在渲染端执行，
-      // 错误会如实展示在组件里，不在这里静默丢弃
-      const scenario = parseScenarioComponent(item, id);
-      if (scenario) valid.push(scenario);
+      // 试算组件：快照只认服务端账本里的引用，模型直接写的快照/基线一律拒绝；
+      // 业务校验和计算由确定性内核在渲染端执行，输入错误会如实展示在组件里
+      const parsed = parseScenarioComponent(item, id, scenarioCtx?.resolveSnapshot);
+      if (parsed.ok) valid.push(parsed.component);
+      else scenarioCtx?.rejections?.push(parsed.reason);
     } else if (kind === 'composite') {
       let rawChildren: unknown = Array.isArray(item.children) ? item.children : undefined;
       if (!Array.isArray(rawChildren) && typeof item.childrenJson === 'string') {
@@ -1012,7 +1020,8 @@ export function normalizeA2UIComponents(
           rawChildren,
           lastSqlRows,
           lastSqlColumns,
-          lastSqlQuery
+          lastSqlQuery,
+          scenarioCtx
         );
         if (children.length > 0) {
           const rawLayout = String(item.layout || 'bento');
@@ -1274,6 +1283,8 @@ export async function runHarnessSession(params: {
   const gapEvidence = new GapEvidenceCollector();
   // world_query 的引用记录：只在这一次分析内有效（不持久化）；引用型参数只认本次分析里真正返回过的值
   const worldRefs = new ReferenceLedger();
+  // 试算快照账本：世界按「产出快照的命名查询」返回的快照只存这里，模型只拿引用（见 docs/SCENARIO_SNAPSHOT_CONTRACT.md）
+  const worldSnapshots = new SnapshotLedger();
   // 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次）
   let worldToolCalled = false;
   let planNudged = false;
@@ -2251,7 +2262,7 @@ export async function runHarnessSession(params: {
                   : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
         });
         worldToolCalled = true;
-        const worldRes = await runWorldTool(toolName, call.args, { refs: worldRefs });
+        const worldRes = await runWorldTool(toolName, call.args, { refs: worldRefs, snapshots: worldSnapshots });
         gapEvidence.observe(toolName, call.args, worldRes);
         const worldOk = worldRes.ok === true;
         emit({
@@ -2325,12 +2336,19 @@ export async function runHarnessSession(params: {
         });
 
         const rawComponents = Array.isArray(call.args.components) ? call.args.components : [];
-        const normalized = normalizeA2UIComponents(
-          rawComponents,
-          lastSqlRows,
-          lastSqlColumns,
-          lastSqlQuery
-        );
+        const scenarioRejections: string[] = [];
+        const normalized = normalizeA2UIComponents(rawComponents, lastSqlRows, lastSqlColumns, lastSqlQuery, {
+          rejections: scenarioRejections,
+          resolveSnapshot: (snapshotId) => {
+            const entry = worldSnapshots.get(snapshotId);
+            if (!entry) return null;
+            return {
+              snapshot: entry.snapshot,
+              baseline: entry.baseline,
+              provenance: { snapshotId: entry.id, worldId: entry.worldId, operation: entry.operation, source: entry.source, asOf: entry.asOf },
+            };
+          },
+        });
 
         if (normalized.length > 0) {
           const surface: A2UISurface = {
@@ -2365,7 +2383,8 @@ export async function runHarnessSession(params: {
           role: 'tool',
           toolCallId: call.id,
           toolName: 'emit_report_ui',
-          toolResult: { ok: true, renderedComponents: normalized.length },
+          // 被拒绝的试算组件要如实告诉模型原因，否则它会以为已经出了
+          toolResult: { ok: true, renderedComponents: normalized.length, ...(scenarioRejections.length ? { rejected: scenarioRejections } : {}) },
         });
       }
     }

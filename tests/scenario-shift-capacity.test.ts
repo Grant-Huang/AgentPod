@@ -83,7 +83,7 @@ describe('确定性与版本', () => {
 
   it('结果带模型版本与快照信息：站点、时间范围、数据时点、计划版本、标准工时来源、资格依据、原始参数', () => {
     const r = computeShiftCapacity(snapshot(), BASELINE);
-    assert.equal(r.modelVersion, 'shift_capacity@1.0.0');
+    assert.equal(r.modelVersion, 'shift_capacity@1.1.0');
     const ev = r.evidence as Record<string, any>;
     assert.equal(ev.snapshotId, 'snap-001');
     assert.equal(ev.site, 'WA');
