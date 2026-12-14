@@ -275,14 +275,14 @@ describe('Groq / NVIDIA 预设模型', () => {
     assert.deepEqual(gem.suggestedLargeModels, ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon']);
   });
 
-  it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 轻量 MiniMax-M3（可关闭思考）、重推理 MiniMax-M3.1-Flash', () => {
+  it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 轻量 MiniMax-M3（可关闭思考）、重推理 MiniMax-M4', () => {
     const all = getProviderStatuses();
     const ds = all.find((p) => p.provider === 'deepseek')!;
     assert.equal(ds.suggestedSmallModels[0], 'deepseek-flash');
     assert.equal(ds.suggestedLargeModels[0], 'deepseek-v4-pro');
     const mm = all.find((p) => p.provider === 'minimax')!;
     assert.equal(mm.suggestedSmallModels[0], 'MiniMax-M3');
-    assert.equal(mm.suggestedLargeModels[0], 'MiniMax-M3.1-Flash');
+    assert.deepEqual(mm.suggestedLargeModels, ['MiniMax-M4', 'MiniMax-M3.1-Flash']);
     // 轻量默认型号必须真的能关闭思考：默认下发 disabled，且不会被降级
     const light = resolveThinking({ provider: 'minimax', modelId: mm.suggestedSmallModels[0] } as any, 'lightweight');
     assert.deepEqual(light.patch, { thinking: { type: 'disabled' } });

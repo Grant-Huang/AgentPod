@@ -53,7 +53,7 @@ export function preprocessTranscript(params: {
   warnings.push(...normalized.notes);
   if (!source.trim()) throw new Error('转写内容为空，无法预处理。');
 
-  const maxChunkChars = clamp(Math.round(params.maxChunkChars ?? DEFAULT_MAX_CHUNK_CHARS), 1000, 20000);
+  const maxChunkChars = clamp(Math.round(params.maxChunkChars ?? DEFAULT_MAX_CHUNK_CHARS), 600, 20000);
   const overlapChars = clamp(Math.round(params.overlapChars ?? DEFAULT_OVERLAP_CHARS), 0, Math.floor(maxChunkChars / 4));
 
   const parsed = parseTranscript(source, maxChunkChars);

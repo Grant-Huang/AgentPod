@@ -244,7 +244,7 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
         };
       },
     });
-    assert.equal(seenThinking, 'low', '规格对话是短调用，默认低推理');
+    assert.equal(seenThinking, 'off', '规格对话默认请求关闭思考');
     assert.equal(allowedTools, false, '规格对话不给模型任何工具');
     assert.equal(r.reply, '我理解是看 L1 线工单进度，还有一个问题。');
     assert.equal(r.specRevision, 4);
@@ -253,6 +253,29 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.deepEqual(r.spec.bindings.map((b) => b.operationId), ['wo_list'], '编造的绑定被服务端丢弃');
     assert.ok(r.spec.dataGaps.some((g) => /停机原因/.test(g)), '丢弃的绑定转成数据缺口');
     assert.equal(r.usage?.totalTokens, 11);
+  });
+
+  it('空规格改用配好的升级档一次，并分别记录两次用量', async () => {
+    const usage = { promptTokens: 7, completionTokens: 3, totalTokens: 10 };
+    const tiers: string[] = [];
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: '做工单看板' }],
+      endpoint: { provider: 'local', modelId: 'local-instruct' },
+      fallbackEndpoint: ENDPOINT,
+      reg: makeRegistry(),
+      invokeModel: async (req) => {
+        tiers.push(req.tier);
+        assert.equal(req.endpoint.thinking, 'off');
+        const text = req.tier === 'lightweight' ? '{"spec":{}}' : JSON.stringify({ spec: spec() });
+        return { text, usage, toolCalls: [] };
+      },
+    });
+    assert.deepEqual(tiers, ['lightweight', 'escalation']);
+    assert.equal(r.usage?.totalTokens, 20);
+    assert.deepEqual(r.usageBreakdown.map(({ tier, totalTokens }) => [tier, totalTokens]), [
+      ['lightweight', 10], ['escalation', 10],
+    ]);
+    assert.equal(r.spec.goal, spec().goal);
   });
 
   it('规格没变化：修订号不动（"可生成"卡片不会无故过期）；回传的旧规格同样被重新规整', async () => {
@@ -353,6 +376,27 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
     );
     assert.equal(r.state, 'ready_with_gaps', '指标有了"承认缺口"的出路，但缺口如实带出');
     assert.ok(r.dataGaps.some((g) => /不存在/.test(g)));
+  });
+
+  it('页面达到输出上限时用最低思考重试一次，并累加两次用量', async () => {
+    const usage = { promptTokens: 7, completionTokens: 3, totalTokens: 10 };
+    const thinking: unknown[] = [];
+    const designed = await designDesktopWithLLM({
+      prompt: '做工单看板',
+      endpoint: { ...ENDPOINT, thinking: 'high' },
+      reg: makeRegistry(),
+      spec: spec(),
+      invokeModel: async (req) => {
+        thinking.push(req.endpoint.thinking);
+        assert.equal(req.maxOutputTokens, 16384);
+        if (thinking.length === 1) return { text: '{"html":', finishReason: 'length', usage, toolCalls: [] };
+        assert.match(req.messages[0].text ?? '', /紧凑/);
+        return { text: pageJson(), finishReason: 'stop', usage, toolCalls: [] };
+      },
+    });
+    assert.deepEqual(thinking, ['high', 'off']);
+    assert.equal(designed.usage?.totalTokens, 20);
+    assert.equal(designed.modelCalls, 2);
   });
 
   it('就绪的规格：只调用一次模型（不再自动出思路），规格就是设计思路，先于页面推给界面', async () => {

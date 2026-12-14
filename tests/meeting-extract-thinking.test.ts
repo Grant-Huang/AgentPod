@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import type { ModelEndpointConfig } from '../src/shared/types.ts';
-import { extractChunk } from '../server/meeting/extract.ts';
+import { extractChunk, meetingExtractChunkLimit } from '../server/meeting/extract.ts';
 
 const LINE = '我们设备部每周要手工导出三次报表，大概耗时两个小时。';
 const GOOD = JSON.stringify({
@@ -43,7 +43,7 @@ before(async () => {
           finish_reason: exhausted ? 'length' : 'stop',
           message: { content: exhausted ? '' : GOOD, reasoning_content: exhausted ? '思考…'.repeat(50) : null },
         }],
-        usage: { prompt_tokens: 100, completion_tokens: exhausted ? 3500 : 400, total_tokens: exhausted ? 3600 : 500 },
+        usage: { prompt_tokens: 100, completion_tokens: exhausted ? 3500 : 400, total_tokens: exhausted ? 3600 : 500, completion_tokens_details: { reasoning_tokens: exhausted ? 3500 : 0 } },
       }));
     });
   });
@@ -61,6 +61,13 @@ const run = (ep: ModelEndpointConfig) => {
 };
 
 describe('抽取步：思考策略与额度耗尽兜底', () => {
+  it('3500 输出预算下按模型实际思考设置区分切片上限', () => {
+    const light = { provider: 'deepseek', modelId: 'deepseek-flash' } as const;
+    assert.equal(meetingExtractChunkLimit(light), 1900);
+    assert.equal(meetingExtractChunkLimit({ ...light, thinking: 'high' }), 800);
+    assert.equal(meetingExtractChunkLimit({ provider: 'custom', modelId: 'unknown' }), 800);
+  });
+
   it('DeepSeek 轻量档：第一次请求就显式 disabled，一次成功（根因：不能再强制 low）', async () => {
     behavior = 'think-eats-budget';
     const r = await run({ provider: 'deepseek', modelId: 'deepseek-flash', baseUrl: url });
@@ -79,6 +86,8 @@ describe('抽取步：思考策略与额度耗尽兜底', () => {
     assert.equal(r.extraction.failed, undefined);
     assert.equal(r.extraction.items.length, 1);
     assert.equal(r.usage?.completionTokens, 3500 + 400, '第一次耗尽的用量也要如实计入');
+    assert.deepEqual(r.attempts.map(({ finishReason, completionTokens, reasoningTokens }) =>
+      [finishReason, completionTokens, reasoningTokens]), [['length', 3500, 3500], ['stop', 400, 0]]);
   });
 
   it('重试后仍然耗尽：只重试一次，失败原因写明是额度耗尽而不是"无法解析 JSON"', async () => {

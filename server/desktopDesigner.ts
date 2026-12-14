@@ -24,10 +24,11 @@ import {
   type DesktopSpecQuestion,
   type SpecReadiness,
 } from '../src/shared/desktopSpec.ts';
-import type { ChatTraceItem, ModelEndpointConfig, TokenUsage } from '../src/shared/types.ts';
+import type { ChatTraceItem, ModelEndpointConfig, ModelTokenRecord, TokenUsage } from '../src/shared/types.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { getDocumentContexts } from './docParser.ts';
-import { invokeGatewayModel } from './gateway.ts';
+import { invokeGatewayModel, resolveEndpointBaseUrl } from './gateway.ts';
+import { resolveThinking } from './thinking.ts';
 import { getEffectiveEntries } from './meeting/glossary.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
@@ -105,6 +106,8 @@ export async function verifyAndNormalizeManifest(
   const rawWorlds = Array.isArray(obj.worldIds) ? obj.worldIds : [];
 
   const ops: DesktopOperationBinding[] = [];
+  const cardParameters = new Set<string>();
+  let allBindingsVerified = true;
   const worldIdSet = new Set<string>(rawWorlds.filter((x): x is string => typeof x === 'string' && x.length > 0));
 
   for (let i = 0; i < rawOps.length; i++) {
@@ -115,7 +118,7 @@ export async function verifyAndNormalizeManifest(
     if (!worldId || !operationId) continue;
     worldIdSet.add(worldId);
 
-    let cardOp: { label: string; kind: string; mode?: string; objectType?: string } | undefined;
+    let cardOp: Awaited<ReturnType<WorldRegistry['visibleOperations']>>['operations'][number] | undefined;
     try {
       const { operations } = await reg.visibleOperations(worldId);
       const found = operations.find(
@@ -124,7 +127,7 @@ export async function verifyAndNormalizeManifest(
           (o.kind === 'observe' && o.objectType && `${o.objectType}:${o.mode ?? 'list'}` === operationId),
       );
       if (found) {
-        cardOp = { label: found.label, kind: found.kind, mode: found.mode, objectType: found.objectType };
+        cardOp = found;
       } else {
         warnings.push(`操作「${operationId}」未在世界「${worldId}」当前可见卡片中找到`);
       }
@@ -133,6 +136,14 @@ export async function verifyAndNormalizeManifest(
     }
 
     const mode = normalizeMode(item.mode, cardOp?.kind, cardOp?.mode);
+    if (!cardOp) allBindingsVerified = false;
+    const parameterNames = cardOp?.parameters?.map(({ name }) => name);
+    for (const name of parameterNames ?? []) cardParameters.add(name);
+    if (cardOp && mode === 'observe_get') {
+      cardParameters.add('id');
+      cardParameters.add('object_id');
+    }
+    if (cardOp && (mode === 'observe_get' || mode === 'observe_list')) cardParameters.add('limit');
     const access: 'read' | 'write' = mode === 'write' ? 'write' : 'read';
     ops.push({
       id: typeof item.id === 'string' && item.id.trim() ? item.id.trim() : operationId,
@@ -142,16 +153,32 @@ export async function verifyAndNormalizeManifest(
       mode,
       objectType: cardOp?.objectType || (typeof item.objectType === 'string' ? item.objectType : undefined),
       access,
+      ...(parameterNames ? { parameterNames } : {}),
     });
+  }
+
+  const acceptsParams = new Set<string>();
+  for (const raw of rawAccepts) {
+    if (typeof raw !== 'string' || !/^[A-Za-z0-9_.-]{1,64}$/.test(raw.trim())) continue;
+    const name = raw.trim();
+    if (ops.length === 0 || cardParameters.has(name)) {
+      acceptsParams.add(name);
+    } else if (name === 'work_order_no' && cardParameters.has('order_number') && allBindingsVerified) {
+      acceptsParams.add('order_number');
+      warnings.push('联动参数 work_order_no 已按卡片改为 order_number；请确认生成页面的调用也使用 order_number。');
+    } else if (allBindingsVerified) {
+      warnings.push(`联动参数「${name}」未在绑定卡片中声明，已移除；若生成页面仍用这个名字发参，调用会被拒绝。`);
+    } else {
+      acceptsParams.add(name);
+      warnings.push(`部分绑定卡片不可用，暂无法验证联动参数「${name}」。`);
+    }
   }
 
   const manifest: DesktopManifest = {
     worldIds: [...worldIdSet],
     operations: ops,
     intents: rawIntents.filter((x): x is string => typeof x === 'string' && Boolean(x.trim())).map((x) => x.trim()),
-    acceptsParams: rawAccepts
-      .filter((x): x is string => typeof x === 'string' && /^[A-Za-z0-9_.-]{1,64}$/.test(x.trim()))
-      .map((x) => x.trim()),
+    acceptsParams: [...acceptsParams],
     ...(typeof obj.linkedDagId === 'string' && obj.linkedDagId.trim() ? { linkedDagId: obj.linkedDagId.trim() } : {}),
     ...(typeof obj.linkedSkillId === 'string' && obj.linkedSkillId.trim() ? { linkedSkillId: obj.linkedSkillId.trim() } : {}),
     ...(typeof obj.refreshIntervalSec === 'number' && Number.isFinite(obj.refreshIntervalSec)
@@ -219,9 +246,21 @@ function describeManifestForTrace(manifest: DesktopManifest, warnings: string[])
 
 const PLAN_LIMITS = { items: 8, chars: 200 } as const;
 
-/** 思路只需要一份简短的 JSON，推理放太高会白白等很久；用户在设置里显式选了思考强度的，尊重用户的选择 */
-function withPlanReasoning(endpoint: ModelEndpointConfig): ModelEndpointConfig {
-  return !endpoint.thinking || endpoint.thinking === 'default' ? { ...endpoint, thinking: 'low' } : endpoint;
+// 桌面创建是线性流程；规格校验、Manifest 规整、固化和运行态由确定性代码执行。
+const DESKTOP_MODEL_POLICY = {
+  designTurn: { tier: 'lightweight', thinking: 'off', maxOutputTokens: 2048, retryTier: 'escalation' },
+  preview: { tier: 'escalation', thinking: 'off', maxOutputTokens: 16384, retryThinking: 'off' },
+} as const;
+
+function designEndpoint(endpoint: ModelEndpointConfig, thinking: 'off'): ModelEndpointConfig {
+  return !endpoint.thinking || endpoint.thinking === 'default' ? { ...endpoint, thinking } : endpoint;
+}
+
+function addDesignUsage(total: TokenUsage, usage?: TokenUsage): void {
+  if (!usage) return;
+  total.promptTokens += usage.promptTokens;
+  total.completionTokens += usage.completionTokens;
+  total.totalTokens += usage.totalTokens;
 }
 
 function clampText(v: unknown): string {
@@ -395,6 +434,7 @@ export interface DesignTurnParams {
   /** 客户端持有的当前规格修订号；规格内容变化时服务端 +1 */
   specRevision?: number;
   endpoint: ModelEndpointConfig;
+  fallbackEndpoint?: ModelEndpointConfig;
   reg: WorldRegistry;
   signal?: AbortSignal;
   invokeModel?: typeof invokeGatewayModel;
@@ -408,6 +448,7 @@ export interface DesignTurnResult {
   /** 服务端判定，权威；界面据此显示"可生成"卡片或还差什么 */
   readiness: SpecReadiness;
   usage?: TokenUsage;
+  usageBreakdown: ModelTokenRecord[];
 }
 
 function formatGlossaryForPrompt(): string {
@@ -446,35 +487,56 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   ].join('\n\n');
 
   const callModel = params.invokeModel ?? invokeGatewayModel;
-  const resp = await callModel({
-    endpoint: withPlanReasoning(params.endpoint),
-    tier: 'escalation',
-    systemInstruction: TURN_SYSTEM_INSTRUCTION,
-    // 背景资料放在对话最前，不挤进用户发言；模型只收到文本，没有工具
-    messages: [
-      { role: 'user', text: contextBlock },
-      { role: 'assistant', text: '好的，我已读完能力卡片与当前规格。请说需求。' },
-      ...messages,
-    ],
-    allowTools: false,
-    jsonMode: true,
-    maxOutputTokens: 2048,
-    signal: params.signal,
-  });
+  const policy = DESKTOP_MODEL_POLICY.designTurn;
+  const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  const usageBreakdown: ModelTokenRecord[] = [];
+  const run = async (endpoint: ModelEndpointConfig, tier: 'lightweight' | 'escalation') => {
+    const response = await callModel({
+      endpoint: designEndpoint(endpoint, policy.thinking),
+      tier,
+      systemInstruction: TURN_SYSTEM_INSTRUCTION,
+      messages: [
+        { role: 'user', text: contextBlock },
+        { role: 'assistant', text: '好的，我已读完能力卡片与当前规格。请说需求。' },
+        ...messages,
+      ],
+      allowTools: false,
+      jsonMode: true,
+      maxOutputTokens: policy.maxOutputTokens,
+      signal: params.signal,
+    });
+    addDesignUsage(usage, response.usage);
+    if (response.usage) usageBreakdown.push({ ...response.usage, provider: endpoint.provider, modelId: endpoint.modelId, tier, calls: 1 });
+    let parsed: Record<string, unknown>;
+    try {
+      parsed = extractJsonObject(response.text || '');
+    } catch {
+      return undefined;
+    }
+    const spec = normalizeSpec(parsed?.spec, allWorlds);
+    if (JSON.stringify(spec) === JSON.stringify(emptySpec())) return undefined;
+    return { spec, reply: typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, 600) : '' };
+  };
 
-  let parsed: Record<string, unknown> = {};
-  try {
-    parsed = extractJsonObject(resp.text || '');
-  } catch {
-    parsed = {};
+  let result = await run(params.endpoint, policy.tier);
+  const fallback = params.fallbackEndpoint;
+  if (!result && fallback && (
+    fallback.provider !== params.endpoint.provider ||
+    fallback.modelId !== params.endpoint.modelId ||
+    resolveEndpointBaseUrl(fallback, policy.retryTier) !== resolveEndpointBaseUrl(params.endpoint, policy.tier)
+  )) {
+    params.signal?.throwIfAborted();
+    try {
+      result = await run(fallback, policy.retryTier);
+    } catch (err) {
+      if (params.signal?.aborted) throw err;
+    }
   }
-  // 模型没给出可用规格：保持原规格不变，如实告诉用户，不编造进展
-  const hasSpec = parsed.spec && typeof parsed.spec === 'object';
-  const spec = hasSpec ? normalizeSpec(parsed.spec, allWorlds) : prevSpec;
-  const reply =
-    typeof parsed.reply === 'string' && parsed.reply.trim()
-      ? parsed.reply.trim().slice(0, 600)
-      : '这次没能整理出可用的规格，请换个说法再试一次。';
+
+  const spec = result?.spec ?? prevSpec;
+  const reply = result
+    ? result.reply || '已整理设计规格，请核对目标、数据缺口和待确认事项。'
+    : '这次没能整理出可用的规格，已保留原规格。请在模型网关选用可用的指令模型，例如关思考的 DeepSeek Flash，再试一次。';
 
   const prevRevision = Number.isInteger(params.specRevision) && (params.specRevision as number) >= 0 ? (params.specRevision as number) : 0;
   const changed = JSON.stringify(spec) !== JSON.stringify(prevSpec);
@@ -483,7 +545,8 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     spec,
     specRevision: changed ? prevRevision + 1 : prevRevision,
     readiness: evaluateSpecReadiness(spec),
-    usage: resp.usage,
+    usage: usageBreakdown.length ? usage : undefined,
+    usageBreakdown,
   };
 }
 
@@ -501,6 +564,7 @@ export interface DesignDesktopParams {
   signal?: AbortSignal;
   reg: WorldRegistry;
   onProgress?: (item: ChatTraceItem) => void;
+  onModelUsage?: (usage: TokenUsage, modelCalls: number) => void;
   /** 设计思路一出来就回调（先于页面生成），让界面立刻展示 */
   onPlan?: (plan: DesktopDesignPlan) => void;
   /**
@@ -521,6 +585,7 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
   warnings: string[];
   plan?: DesktopDesignPlan;
   usage?: TokenUsage;
+  modelCalls: number;
 }> {
   const emit = (item: ChatTraceItem) => {
     try {
@@ -651,7 +716,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
       { "id": "绑定别名", "worldId": "...", "operationId": "...", "label": "操作中文名", "mode": "observe_list|observe_get|query|subscribe|write", "objectType": "可选", "access": "read|write" }
     ],
     "intents": ["例如 oee_overview 或 work_order_report"],
-    "acceptsParams": ["例如 work_order_no"]
+    "acceptsParams": ["仅填绑定卡片实际声明的参数名，如 order_number；页面 invoke 同样使用卡片参数名"]
   },
   "html": "<!DOCTYPE html>..."
 }`;
@@ -701,18 +766,37 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     detail: `输入约 ${(systemInstruction.length + userPrompt.length).toLocaleString('zh-CN')} 字符；模型一次性生成整页代码，这一步没有百分比，只能显示已用时间`,
   });
 
-  let resp: Awaited<ReturnType<typeof invokeGatewayModel>>;
-  try {
-    resp = await callModel({
-      endpoint: params.endpoint,
-      tier: 'escalation',
+  const policy = DESKTOP_MODEL_POLICY.preview;
+  const endpoint = designEndpoint(params.endpoint, policy.thinking);
+  const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+  let modelCalls = 0;
+  const generate = async (ep: ModelEndpointConfig, input: string) => {
+    const response = await callModel({
+      endpoint: ep,
+      tier: policy.tier,
       systemInstruction,
-      messages: [{ role: 'user', text: userPrompt }],
+      messages: [{ role: 'user', text: input }],
       allowTools: false,
       jsonMode: true,
-      maxOutputTokens: 16384,
+      maxOutputTokens: policy.maxOutputTokens,
       signal: params.signal,
     });
+    modelCalls++;
+    addDesignUsage(usage, response.usage);
+    params.onModelUsage?.(usage, modelCalls);
+    return response;
+  };
+
+  let resp: Awaited<ReturnType<typeof invokeGatewayModel>>;
+  try {
+    resp = await generate(endpoint, userPrompt);
+    if (resp.finishReason === 'length') {
+      params.signal?.throwIfAborted();
+      const lowest = resolveThinking({ ...endpoint, thinking: policy.retryThinking }, policy.tier).applied ?? policy.retryThinking;
+      resp = await generate({ ...endpoint, thinking: lowest },
+        `${userPrompt}\n\n上次输出到达上限。请使用紧凑 HTML/CSS/JS，保留必要的交互、来源和数据缺口，确保在预算内关闭所有标签并输出完整 JSON。`);
+      if (resp.finishReason === 'length') throw new Error('桌面页面两次生成均达到输出上限，请缩小页面范围或更换生成模型。');
+    }
   } catch (err) {
     emit({
       id: 'desktop_step_model',
@@ -721,6 +805,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
       status: 'error',
       ok: false,
       durationMs: Date.now() - tModel,
+      tokens: usage.totalTokens || undefined,
       detail: err instanceof Error ? err.message : '模型调用失败',
     });
     throw err;
@@ -733,7 +818,8 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     status: 'done',
     ok: true,
     durationMs: Date.now() - tModel,
-    tokens: resp.usage?.totalTokens,
+    tokens: usage.totalTokens || undefined,
+    detail: modelCalls > 1 ? '首次输出达到上限，已用最低可用思考强度重试一次。' : undefined,
     modelId: params.endpoint.modelId,
   });
 
@@ -795,6 +881,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     manifest,
     warnings,
     plan: designPlan,
-    usage: resp.usage,
+    usage: usage.totalTokens ? usage : undefined,
+    modelCalls,
   };
 }

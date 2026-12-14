@@ -15,7 +15,7 @@ import type {
 } from '../../src/shared/types.ts';
 import type { ChunkExtraction, MeetingLens, TranscriptChunk } from '../../src/shared/meeting.ts';
 import { getWorkspaceGovernancePrefs } from '../governance.ts';
-import { extractChunk, runPool } from './extract.ts';
+import { extractChunk, meetingExtractChunkLimit, MEETING_EXTRACT_POLICY, runPool } from './extract.ts';
 import { addPendingSuspects, getEffectiveEntries } from './glossary.ts';
 import { currentSharedRunId, sharedMemo, stableKey } from '../sharedResults.ts';
 import { buildFactBase, mergeItems } from './merge.ts';
@@ -59,7 +59,7 @@ export async function runMeetingMinutes(params: {
   writeGlossaryDelta?: boolean;
   /** 抽取并发（默认 3）。按分钟计的 TPM 限额很紧时（如 8000）调成 1，避免多片同时撞限流互相拖慢 */
   extractConcurrency?: number;
-  /** 单片最大字符数（默认 6000）。单次请求的 token 上限很紧时调小：Groq 会把输入加上请求的最大输出一起算进单次上限 */
+  /** 可进一步调低单片字符预算（包含原文重叠），默认由抽取档位的思考策略决定。 */
   maxChunkChars?: number;
 }): Promise<{ markdown: string }> {
   const { docs, prompt, settings, emit, signal, customerId } = params;
@@ -101,8 +101,12 @@ export async function runMeetingMinutes(params: {
     });
     return { traceId, t0: Date.now() };
   };
-  const endStep = (s: { traceId: string; t0: number }, detail: string, usage?: TokenUsage) =>
-    emit({ type: 'step_done', traceId: s.traceId, detail, usage, durationMs: Date.now() - s.t0 });
+  const endStep = (
+    s: { traceId: string; t0: number },
+    detail: string,
+    usage?: TokenUsage,
+    attempts?: Extract<StreamEvent, { type: 'step_done' }>['attempts'],
+  ) => emit({ type: 'step_done', traceId: s.traceId, detail, usage, attempts, durationMs: Date.now() - s.t0 });
   const finish = (markdown: string) => {
     streamText(markdown, emit);
     emit({
@@ -130,16 +134,21 @@ export async function runMeetingMinutes(params: {
 
   // 1) 预处理（纯脚本，0 模型调用）
   const s1 = beginStep('预处理与词典标注（脚本）');
+  const chunkLimit = Math.max(750, Math.floor(Math.min(
+    params.maxChunkChars ?? Infinity, meetingExtractChunkLimit(settings.lightweight),
+  )));
+  const overlapChars = Math.floor(chunkLimit / 10);
   const { manifest, chunks } = preprocessTranscript({
     text: doc.fullText,
     docId: doc.docId,
     fileName: doc.fileName,
     customerId,
-    maxChunkChars: params.maxChunkChars,
+    maxChunkChars: chunkLimit - overlapChars,
+    overlapChars,
   });
   endStep(
     s1,
-    `切成 ${chunks.length} 片 · 说话人 ${manifest.structure.speakers.length} 位 · 词典标注 ${manifest.glossary.annotationCount} 处`
+    `切成 ${chunks.length} 片（含重叠每片最多 ${chunkLimit} 字符） · 说话人 ${manifest.structure.speakers.length} 位 · 词典标注 ${manifest.glossary.annotationCount} 处`
   );
   const qualityNotes = [...manifest.warnings];
   if (note) qualityNotes.unshift(note);
@@ -163,20 +172,25 @@ export async function runMeetingMinutes(params: {
   const runFactStage = async (): Promise<FactStage> => {
     const notes: string[] = [];
     // 2) 分片抽取（轻量模型，并发）
-    const s2 = beginStep(`分片事实与信号抽取（${chunks.length} 片）`, settings.lightweight);
-    let finished = 0;
+    const extractEndpoint = settings[MEETING_EXTRACT_POLICY.tier];
+    const s2 = beginStep(`分片事实与信号抽取（${chunks.length} 片）`, extractEndpoint);
     const results = await runPool(
       chunks,
       Math.max(1, Math.min(6, Math.round(params.extractConcurrency ?? EXTRACT_CONCURRENCY))),
-      async (chunk: TranscriptChunk) => {
-        const r = await extractChunk({ chunk, endpoint: settings.lightweight, signal });
-        record(settings.lightweight, 'lightweight', r.usage);
-        finished++;
-        return r.extraction;
-      },
+      (chunk: TranscriptChunk) => extractChunk({ chunk, endpoint: extractEndpoint, signal }),
       signal
     );
-    const extractions: ChunkExtraction[] = results;
+    const extractions = results.map(({ extraction }) => extraction);
+    const extractionUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
+    const attempts = results.flatMap((result) => result.attempts.map(({ usage, ...attempt }) => {
+      record(extractEndpoint, MEETING_EXTRACT_POLICY.tier, usage);
+      if (usage) {
+        extractionUsage.promptTokens += usage.promptTokens;
+        extractionUsage.completionTokens += usage.completionTokens;
+        extractionUsage.totalTokens += usage.totalTokens;
+      }
+      return attempt;
+    }));
     const failed = extractions.filter((e) => e.failed);
     if (failed.length) {
       notes.push(
@@ -184,8 +198,14 @@ export async function runMeetingMinutes(params: {
       );
     }
     const itemCount = extractions.reduce((n, e) => n + e.items.length, 0);
-    const s2Detail = `完成 ${finished}/${chunks.length} 片 · 抽到 ${itemCount} 条${failed.length ? ` · 失败 ${failed.length} 片` : ''}`;
-    endStep(s2, s2Detail);
+    const s2Detail = `完成 ${results.length}/${chunks.length} 片 · 抽到 ${itemCount} 条${failed.length ? ` · 失败 ${failed.length} 片` : ''}`;
+    const diagnostics = attempts.map((attempt) =>
+      [attempt.chunkId, attempt.finishReason && `finish_reason=${attempt.finishReason}`,
+        attempt.completionTokens !== undefined && `输出 ${attempt.completionTokens}`,
+        attempt.reasoningTokens !== undefined && `思考 ${attempt.reasoningTokens}`].filter(Boolean).join(' ')
+    ).join('；');
+    endStep(s2, diagnostics ? `${s2Detail} · ${diagnostics}` : s2Detail,
+      extractionUsage.totalTokens > 0 ? extractionUsage : undefined, attempts);
     if (itemCount === 0) return { extractions, itemCount, notes, s2Detail, s3Detail: '' };
 
     // 3) 归并（强模型）+ 确定性校验

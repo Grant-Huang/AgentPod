@@ -300,9 +300,9 @@ export const PROVIDER_CATALOG: Record<
     requiresKey: true,
     defaultBaseUrl: 'https://api.minimaxi.com/v1',
     // 轻量档默认 MiniMax-M3：官方文档里唯一能用 thinking.type=disabled 关闭思考的型号（M4 / M3.1-Flash 强制思考）；
-    // 重推理档默认 MiniMax-M3.1-Flash（可用 reasoning_effort 调节思考深度）
+    // 重推理档默认 MiniMax-M4，保留 M3.1-Flash 备选
     suggestedSmallModels: ['MiniMax-M3', 'MiniMax-M3.1-Flash'],
-    suggestedLargeModels: ['MiniMax-M3.1-Flash'],
+    suggestedLargeModels: ['MiniMax-M4', 'MiniMax-M3.1-Flash'],
   },
   local: {
     label: '本地模型 (Ollama / vLLM / LM Studio)',
@@ -607,9 +607,10 @@ export interface GatewayTurnResponse {
   usage?: TokenUsage;
   /**
    * 结束原因（OpenAI 兼容端点的 finish_reason，如 stop / length）。调用方可据此区分"正常结束"与
-   * "输出额度被耗尽"（思考吃光额度时 content 为空、finish_reason=length）。Gemini 路径不提供。
+   * "输出额度被耗尽"（思考吃光额度时 content 为空、finish_reason=length）。
    */
   finishReason?: string;
+  reasoningTokens?: number;
 }
 
 export const RUN_SQL_DECLARATION: FunctionDeclaration = {
@@ -1306,6 +1307,9 @@ export async function invokeGatewayModel(params: {
       toolCalls,
       geminiRawContent: rawContent,
       usage,
+      finishReason: response.candidates?.[0]?.finishReason === 'MAX_TOKENS'
+        ? 'length' : response.candidates?.[0]?.finishReason?.toLowerCase(),
+      reasoningTokens: um?.thoughtsTokenCount,
     };
   }
 
@@ -1418,6 +1422,7 @@ export async function invokeGatewayModel(params: {
     usage?: {
       prompt_tokens?: number;
       completion_tokens?: number;
+      completion_tokens_details?: { reasoning_tokens?: number };
       total_tokens?: number;
     };
   };
@@ -1462,6 +1467,7 @@ export async function invokeGatewayModel(params: {
     reasoning,
     usage,
     finishReason: data.choices?.[0]?.finish_reason || undefined,
+    reasoningTokens: data.usage?.completion_tokens_details?.reasoning_tokens,
   };
 }
 

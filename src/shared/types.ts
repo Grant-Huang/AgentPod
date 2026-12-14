@@ -665,6 +665,7 @@ export type StreamEvent =
       traceId: string;
       detail?: string;
       usage?: TokenUsage;
+      attempts?: Array<{ chunkId: string; finishReason?: string; completionTokens?: number; reasoningTokens?: number }>;
       durationMs: number;
     }
   | {

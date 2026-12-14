@@ -67,7 +67,7 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-MTG-01 | 转写预处理（切片、说话人、词典标注），不调用模型 | `server/meeting/preprocess.ts`、`server/meeting/normalize.ts`、`server/meeting/transcript.ts` | `tests/meeting-preprocess.test.ts`、`tests/meeting-formats.test.ts`、`tests/meeting-pdf-transcript.test.ts`、`tests/meeting-batch-limits.test.ts` | A |
-| F-MTG-02 | 抽取 → 归并 → 多视角渲染，引文逐字核对 | `server/meeting/pipeline.ts`、`server/meeting/extract.ts`、`server/meeting/merge.ts`、`server/meeting/render.ts` | `tests/meeting-pipeline.test.ts`、`tests/meeting-extract-thinking.test.ts`、`tests/meeting-batch-limits.test.ts` | A；抽取步轻量档按能力表决定思考（DeepSeek 显式关闭），输出额度被思考耗尽时关思考重试一次（假端点复现）；真实模型质量与 DeepSeek 真实表现 C |
+| F-MTG-02 | 抽取 → 归并 → 多视角渲染，引文逐字核对 | `server/meeting/pipeline.ts`、`server/meeting/extract.ts`、`server/meeting/merge.ts`、`server/meeting/render.ts` | `tests/meeting-pipeline.test.ts`、`tests/meeting-extract-thinking.test.ts`、`tests/meeting-batch-limits.test.ts` | A；抽取步轻量档按能力表决定思考（DeepSeek 显式关闭），按思考开关切片；输出额度被思考耗尽时关思考重试一次，步骤携带结束原因和 token（假端点复现）；真实模型质量与 DeepSeek 真实表现 C |
 | F-MTG-03 | 会议词典管理（待确认 / 已确认、冲突校验） | `server/meeting/glossary.ts`、`src/components/GlossaryPanel.tsx` | `tests/glossary-admin.test.ts` | A |
 
 ## 8. 认知体系（Memory · Soul · Taste）
@@ -121,7 +121,7 @@
 | F-DSK-11 | 沙箱外发封堵：页面内策略 + 宿主响应头 `frame-src`、关闭 WebRTC | `src/shared/desktopTypes.ts`、`server.ts` | `tests/desktops.test.ts` | B（Chromium 本机实测图片信标、`no-cors` POST、`sendBeacon`、WebRTC 均被封）；其他浏览器与经 Tunnel 的响应头 C |
 | F-DSK-12 | 服务端刷新频率下限，按桌面与绑定计数（进程内存，重启清零） | `server/desktopThrottle.ts` | `tests/desktop-throttle.test.ts` | A；无全局上限，多标签各自计数 |
 | F-DSK-13 | 专属桌面会话（`scope: 'desktop'`），只在该桌面里 | `src/components/DesktopFloatingChat.tsx`、`server/desktopRoutes.ts` | 无专门测试 | — |
-| F-DSK-14 | 真实模型下的追问质量、数量与整页生成质量 | `server/desktopDesigner.ts` | — | **C**（T-MODEL-01、T-MODEL-02） |
+| F-DSK-14 | 桌面规格空结果后换档重试、页面截断后降思考重试、Manifest 参数名按可见卡片核对；真实生成质量另验 | `server/desktopDesigner.ts` | `tests/desktop-spec.test.ts`、`tests/desktops.test.ts` | A（脚本化模型与卡片）；真实模型与世界 C（T-MODEL-01、T-MODEL-02） |
 | F-DSK-15 | 画布与专属会话之间的上下文桥接（画布选中的筛选传给会话） | — | — | **尚未实现**（设计文档列为待办） |
 
 ## 12. 自动测试覆盖不到的功能（汇总）
