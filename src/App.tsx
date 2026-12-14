@@ -1,6 +1,4 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
 import {
   AlertCircle,
   ArrowRight,
@@ -33,12 +31,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
-import {
-  A2UIComponentGroup,
-  InlineVisualCodeBlock,
-  LinkedFilterBanner,
-  SurfaceLinkProvider,
-} from './components/A2UISurfaceRenderer';
+import { A2UIRichMessageBody } from './components/A2UISurfaceRenderer';
 import { ArtifactCard } from './components/ArtifactCard';
 import { ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { SidebarResizer } from './components/SidebarResizer';
@@ -81,7 +74,6 @@ import {
 import type { DesktopDesignSpec } from './shared/desktopSpec';
 import {
   DEFAULT_GATEWAY_SETTINGS,
-  type A2UIComponent,
   type AbJudgeReport,
   type RunInfo,
   type ChatAttachmentChip,
@@ -467,76 +459,6 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
   );
 }
 
-function getBaseMarkdownComponents(fontSize: ChatFontSize) {
-  const scale = CHAT_FONT_SCALE[fontSize];
-  return {
-    h1: ({ children }: { children?: React.ReactNode }) => (
-      <h3 className={`${scale.h1} font-semibold text-slate-900 mt-3 mb-1.5`}>{children}</h3>
-    ),
-    h2: ({ children }: { children?: React.ReactNode }) => (
-      <h4 className={`${scale.h2} font-semibold text-slate-900 mt-2.5 mb-1`}>{children}</h4>
-    ),
-    h3: ({ children }: { children?: React.ReactNode }) => (
-      <h5 className={`${scale.h3} font-semibold text-slate-800 mt-2 mb-1`}>{children}</h5>
-    ),
-    p: ({ children }: { children?: React.ReactNode }) => (
-      <p className="leading-relaxed">{children}</p>
-    ),
-    ul: ({ children }: { children?: React.ReactNode }) => (
-      <ul className="list-disc pl-5 space-y-1 text-slate-700">{children}</ul>
-    ),
-    ol: ({ children }: { children?: React.ReactNode }) => (
-      <ol className="list-decimal pl-5 space-y-1 text-slate-700">{children}</ol>
-    ),
-    strong: ({ children }: { children?: React.ReactNode }) => (
-      <strong className="font-semibold text-slate-900">{children}</strong>
-    ),
-    code: ({ children }: { children?: React.ReactNode }) => (
-      <code className={`px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono ${scale.code}`}>
-        {children}
-      </code>
-    ),
-    table: ({ children }: { children?: React.ReactNode }) => (
-      <div className="overflow-x-auto my-2 rounded-lg border border-slate-200">
-        <table className={`w-full ${scale.table} text-left border-collapse`}>{children}</table>
-      </div>
-    ),
-    th: ({ children }: { children?: React.ReactNode }) => (
-      <th className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
-        {children}
-      </th>
-    ),
-    td: ({ children }: { children?: React.ReactNode }) => (
-      <td className="px-3 py-2 border-b border-slate-100 text-slate-700 tabular-nums">
-        {children}
-      </td>
-    ),
-  };
-}
-
-const INLINE_VISUAL_LANGS = new Set([
-  'chart',
-  'chart-json',
-  'kpi',
-  'metrics',
-  'a2ui',
-  'table',
-  'insight',
-  'mermaid',
-  'composite',
-  'dashboard',
-  'json',
-]);
-
-function looksLikeInlineVisualJson(rawCode: string): boolean {
-  const t = rawCode.trim();
-  if (!t.startsWith('{') && !t.startsWith('[')) return false;
-  return (
-    /"(?:chartType|dataJson|rowsJson|components|items|linkField|summary)"\s*:/.test(t) ||
-    /"kind"\s*:\s*"(?:chart|table|metric_grid|insight|composite)"/.test(t)
-  );
-}
-
 function SuggestionDropdownButton({
   suggestions,
   disabled,
@@ -617,156 +539,6 @@ function SuggestionDropdownButton({
         </div>
       )}
     </div>
-  );
-}
-
-function buildMarkdownComponents(isStreaming: boolean, fontSize: ChatFontSize) {
-  const base = getBaseMarkdownComponents(fontSize);
-  const scale = CHAT_FONT_SCALE[fontSize];
-  return {
-    ...base,
-    pre: ({ children }: { children?: React.ReactNode }) => {
-      const childArray = React.Children.toArray(children);
-      const firstChild = childArray[0];
-      if (React.isValidElement(firstChild)) {
-        const props = firstChild.props as { className?: string; children?: React.ReactNode };
-        const className = props.className || '';
-        const match = /language-([a-zA-Z0-9_-]+)/.exec(className);
-        const lang = match?.[1]?.toLowerCase();
-        const rawCode = Array.isArray(props.children)
-          ? props.children.join('')
-          : String(props.children ?? '');
-        const cleanCode = rawCode.replace(/\n$/, '');
-
-        if ((lang && INLINE_VISUAL_LANGS.has(lang)) || (!lang && looksLikeInlineVisualJson(cleanCode))) {
-          return (
-            <InlineVisualCodeBlock
-              lang={lang || 'json'}
-              code={cleanCode}
-              isStreaming={isStreaming}
-            />
-          );
-        }
-      }
-      return (
-        <pre className={`my-2 p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono ${scale.code} text-slate-800 overflow-x-auto`}>
-          {children}
-        </pre>
-      );
-    },
-  };
-}
-
-function InlineMessageBody({
-  message,
-  fontSize,
-  onDrillDown,
-}: {
-  message: ChatMessage;
-  fontSize: ChatFontSize;
-  onDrillDown: (prompt: string) => void;
-}) {
-  const markdownComponents = React.useMemo(
-    () => buildMarkdownComponents(Boolean(message.isStreaming), fontSize),
-    [message.isStreaming, fontSize]
-  );
-  const scale = CHAT_FONT_SCALE[fontSize];
-  const allComponents: A2UIComponent[] = (message.surfaces || []).flatMap(
-    (s) => s.components
-  );
-  const compById = new Map<string, A2UIComponent>(
-    allComponents.map((c) => [c.id, c])
-  );
-  const anchoredIds = new Set<string>();
-
-  const content = message.content || '';
-  const anchorRegex = /\[\[([a-zA-Z0-9_\-]+)\]\]/g;
-
-  const segments: Array<
-    | { type: 'markdown'; text: string }
-    | { type: 'components'; components: A2UIComponent[] }
-  > = [];
-
-  if (content) {
-    const lines = content.split('\n');
-    let textBuffer: string[] = [];
-
-    const flushText = () => {
-      const joined = textBuffer.join('\n').trim();
-      if (joined) segments.push({ type: 'markdown', text: joined });
-      textBuffer = [];
-    };
-
-    for (const line of lines) {
-      const matches = [...line.matchAll(anchorRegex)];
-      const stripped = line.replace(anchorRegex, '').trim();
-
-      if (matches.length > 0 && stripped === '') {
-        flushText();
-        const lineComps: A2UIComponent[] = [];
-        for (const m of matches) {
-          const comp = compById.get(m[1]);
-          if (comp && !anchoredIds.has(comp.id)) {
-            anchoredIds.add(comp.id);
-            lineComps.push(comp);
-          }
-        }
-        if (lineComps.length > 0) {
-          segments.push({ type: 'components', components: lineComps });
-        }
-      } else if (matches.length > 0) {
-        const cleanedLine = line.replace(anchorRegex, '').trim();
-        if (cleanedLine) textBuffer.push(cleanedLine);
-        flushText();
-        const lineComps: A2UIComponent[] = [];
-        for (const m of matches) {
-          const comp = compById.get(m[1]);
-          if (comp && !anchoredIds.has(comp.id)) {
-            anchoredIds.add(comp.id);
-            lineComps.push(comp);
-          }
-        }
-        if (lineComps.length > 0) {
-          segments.push({ type: 'components', components: lineComps });
-        }
-      } else {
-        textBuffer.push(line);
-      }
-    }
-    flushText();
-  }
-
-  const unanchoredComponents = allComponents.filter((c) => !anchoredIds.has(c.id));
-
-  return (
-    <SurfaceLinkProvider onDrillDown={onDrillDown}>
-      <div className="space-y-3">
-        <LinkedFilterBanner />
-
-        {unanchoredComponents.length > 0 && (
-          <A2UIComponentGroup components={unanchoredComponents} />
-        )}
-
-        {segments.map((seg, idx) =>
-          seg.type === 'components' ? (
-            <A2UIComponentGroup
-              key={`seg_comp_${idx}`}
-              components={seg.components}
-              forceTwoCol={seg.components.length >= 2}
-            />
-          ) : (
-            <div
-              key={`seg_md_${idx}`}
-              className={`${scale.body} text-slate-800 leading-relaxed space-y-2`}
-            >
-              <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-                {seg.text}
-              </ReactMarkdown>
-            </div>
-          )
-        )}
-      </div>
-    </SurfaceLinkProvider>
   );
 }
 
@@ -979,9 +751,11 @@ function AssistantMessageView({
           </div>
         )}
 
-      <InlineMessageBody
-        message={message}
-        fontSize={fontSize}
+      <A2UIRichMessageBody
+        content={message.content || ''}
+        surfaces={message.surfaces}
+        isStreaming={Boolean(message.isStreaming)}
+        fontScale={CHAT_FONT_SCALE[fontSize]}
         onDrillDown={onDrillDown}
       />
 
@@ -4697,7 +4471,7 @@ export default function App() {
         >
           <div
             className={`mx-auto space-y-6 ${
-              isCompareSession && compareLayout === 'split'
+              isExperimentSession || (isCompareSession && compareLayout === 'split')
                 ? 'max-w-[1440px]'
                 : 'max-w-[900px]'
             }`}

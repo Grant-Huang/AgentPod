@@ -116,9 +116,23 @@ describe('adoptExperimentSide：不可采用的情况', () => {
     assert.equal(adoptExperimentSide(exp(dagSpec, {}, { isStreaming: true }), 'a', ctx()).ok, false);
     assert.equal(adoptExperimentSide(exp(dagSpec, { isStreaming: true }), 'a', ctx()).ok, false);
   });
-  it('所选一侧出错或没有内容：不可采用', () => {
+  it('所选一侧出错或没有内容：不可采用；仅有 surfaces 可视化看板时允许采用', () => {
     assert.equal(adoptExperimentSide(exp(dagSpec, { error: '失败' }), 'a', ctx()).ok, false);
     assert.equal(adoptExperimentSide(exp(dagSpec, { content: '  ' }), 'a', ctx()).ok, false);
+    const surfaceOnly = adoptExperimentSide(
+      exp(dagSpec, {
+        content: '',
+        surfaces: [
+          {
+            surfaceId: 's1',
+            components: [{ id: 'k1', kind: 'metric_grid', title: '指标', items: [{ label: 'OEE', value: '85%' }] }],
+          },
+        ],
+      }),
+      'a',
+      ctx()
+    );
+    assert.equal(surfaceOnly.ok, true);
   });
   it('另一侧出错不影响采用成功的一侧', () => {
     assert.equal(adoptExperimentSide(exp(dagSpec, {}, { error: '失败' }), 'a', ctx()).ok, true);

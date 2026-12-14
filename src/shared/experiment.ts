@@ -335,7 +335,9 @@ export function adoptExperimentSide(
   const other = side === 'a' ? exp.responseB : exp.responseA;
   if (response.isStreaming || other.isStreaming) return { ok: false, reason: '实验还没有跑完。' };
   if (response.error) return { ok: false, reason: '这一侧运行出错，没有可继续的回答。' };
-  if (!response.content.trim()) return { ok: false, reason: '这一侧没有回答内容。' };
+  if (!response.content.trim() && (response.surfaces?.length ?? 0) === 0) {
+    return { ok: false, reason: '这一侧没有回答内容。' };
+  }
 
   const resolved = resolveSide(exp.spec, side);
   const differs = !sameSettings(resolved.settings, ctx.globalSettings);

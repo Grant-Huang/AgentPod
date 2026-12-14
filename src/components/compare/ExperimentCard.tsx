@@ -6,7 +6,7 @@
  * 这样评审进行中即使切换会话，结果也能回写到对应的实验卡。
  */
 import { useMemo, useState, type ReactNode } from 'react';
-import { AlertTriangle, Clock, Gavel, Loader2, Minimize2, Columns2, Lightbulb } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Clock, Gavel, Loader2, Minimize2, Columns2, Lightbulb } from 'lucide-react';
 import type {
   ChatMessage,
   CompareAdvice,
@@ -19,6 +19,8 @@ import { AB_JUDGE_RUBRIC, AB_JUDGE_RUBRIC_PERSPECTIVE, isSameModelEndpoint } fro
 import { describeExperiment, resolveSide } from '../../shared/experiment';
 import { describeRunInfo } from '../../shared/runmode';
 import { blockedWritesOf, compareMetrics, computeSideMetrics, type MetricRow } from '../../shared/metrics';
+import { A2UIRichMessageBody } from '../A2UISurfaceRenderer';
+import { ArtifactCard } from '../ArtifactCard';
 import { TierEditor } from '../UnifiedSettingsModal';
 import { JudgeReportView } from '../JudgeReportView';
 
@@ -137,6 +139,41 @@ function AdviceView({ advice, onReuse }: { advice: CompareAdvice; onReuse: () =>
   );
 }
 
+function renderDefaultExperimentMessage(msg: ChatMessage, fallbackModelId: string): ReactNode {
+  const hasVisualOrText = Boolean(msg.content?.trim() || (msg.surfaces && msg.surfaces.length > 0));
+  return (
+    <div className="space-y-3 min-w-0">
+      {msg.isStreaming && !hasVisualOrText && (msg.artifacts?.length || 0) === 0 && (
+        <div className="flex items-center gap-2 py-1 text-xs text-slate-500">
+          <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" strokeWidth={1.5} />
+          <span>{msg.liveStatus || `正在运行（${msg.activeModel || fallbackModelId}）...`}</span>
+        </div>
+      )}
+      {hasVisualOrText && (
+        <A2UIRichMessageBody
+          content={msg.content || ''}
+          surfaces={msg.surfaces}
+          isStreaming={Boolean(msg.isStreaming)}
+          compact
+        />
+      )}
+      {msg.artifacts && msg.artifacts.length > 0 && (
+        <div className="space-y-2">
+          {msg.artifacts.map((art) => (
+            <ArtifactCard key={art.artifactId} artifact={art} />
+          ))}
+        </div>
+      )}
+      {msg.error && (
+        <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-800 flex items-start gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" strokeWidth={1.5} />
+          <span>{msg.error}</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function ExperimentCard({
   index,
   experiment,
@@ -156,8 +193,8 @@ export function ExperimentCard({
   /** 当前全局设置：评审模型默认取其重推理档 */
   settings: GatewaySettings;
   providers: ProviderStatus[];
-  /** 渲染一侧的助手消息（复用会话里现成的消息视图，保证和单栏看起来一致） */
-  renderMessage: (msg: ChatMessage, fallbackModelId: string) => ReactNode;
+  /** 可选自定义消息视图（例如嵌入过程日志与追问操作）；省略时直接使用统一内联图表渲染器 A2UIRichMessageBody */
+  renderMessage?: (msg: ChatMessage, fallbackModelId: string) => ReactNode;
   judging: boolean;
   judgeError?: string | null;
   onJudge: (opts: JudgeRunOptions) => void;
@@ -226,11 +263,11 @@ export function ExperimentCard({
             <button
               type="button"
               onClick={() => onAdopt(side)}
-              disabled={!finished || Boolean(msg.error) || !msg.content.trim()}
+              disabled={!finished || Boolean(msg.error) || (!msg.content.trim() && (msg.surfaces?.length ?? 0) === 0)}
               title={
                 !finished
                   ? '两侧都跑完后才能采用'
-                  : msg.error || !msg.content.trim()
+                  : msg.error || (!msg.content.trim() && (msg.surfaces?.length ?? 0) === 0)
                     ? '这一侧没有可继续的回答'
                     : `以组合 ${isA ? 'A' : 'B'} 的回答和设置新建一个普通会话继续聊；本实验保留，另一侧丢弃`
               }
@@ -249,7 +286,9 @@ export function ExperimentCard({
             </button>
           </div>
         </div>
-        <div className="p-4">{renderMessage(msg, sideSettings.lightweight.modelId)}</div>
+        <div className="p-4 min-w-0">
+          {renderMessage ? renderMessage(msg, sideSettings.lightweight.modelId) : renderDefaultExperimentMessage(msg, sideSettings.lightweight.modelId)}
+        </div>
       </div>
     );
   };

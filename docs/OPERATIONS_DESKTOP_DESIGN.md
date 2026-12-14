@@ -4,7 +4,7 @@
 |---|---|
 | 对应需求规格 | `docs/OPERATIONS_DESKTOP_SPEC.md`（草案 v0.2） |
 | 文档范围 | Phase 1 完整工程设计 + Phase 2 写通道/审批预留接口契约 |
-| 关键模块 | `src/shared/desktopTypes.ts` · `src/shared/desktopSpec.ts` · `server/desktops.ts` · `server/desktopRoutes.ts` · `server/desktopDesigner.ts` · `src/components/DesktopWorkspace.tsx` · `src/components/DesktopFloatingChat.tsx` · `src/components/DesktopDesignSessionView.tsx` · `src/components/DesktopSolidifyModal.tsx` · `src/components/DesktopArchiveModal.tsx` · `src/components/DesktopRemoveModal.tsx` · `src/components/ChatHistorySidebar.tsx` |
+| 关键模块 | `src/shared/desktopTypes.ts` · `src/shared/desktopWidgetRuntime.ts` · `src/shared/desktopSpec.ts` · `server/desktops.ts` · `server/desktopRoutes.ts` · `server/desktopDesigner.ts` · `src/components/DesktopWorkspace.tsx` · `src/components/DesktopFloatingChat.tsx` · `src/components/DesktopDesignSessionView.tsx` · `src/components/DesktopSolidifyModal.tsx` · `src/components/DesktopArchiveModal.tsx` · `src/components/DesktopRemoveModal.tsx` · `src/components/ChatHistorySidebar.tsx` |
 
 > **演进说明**：设计原则、模式/反模式及三端 Token 权限约束见 [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md)。当前版本生命周期已由早期的“单桌面内部 `3 + ★` 多版本回退”简化升级为**“无状态多轮设计会话（`desktop_design`）+ 单激活运行版本 + 个人历史桌面归档库（`归档/捞回/彻底删除`）”**，以下部分章节保留早期设计背景。
 
@@ -137,9 +137,9 @@ export interface OperationsDesktop {
 ### 3.1 Iframe 沙箱与宿主代理边界
 - 固化桌面与预览态均渲染于 `<iframe sandbox="allow-scripts" srcDoc={wrappedHtml} />`。
 - **绝不授予 `allow-same-origin`**：生成的 JS 位于独立 `null` origin 中，无法读取主站 `localStorage`、无法触发同源 Cookie 请求、无法访问宿主页 DOM。
-- 宿主机向 `srcDoc` 头部注入轻量的 **`AgentPodDesktop` 运行时胶水脚本**（约 60 行纯 Vanilla JS），提供统一的异步调用与联动 API。
+- 宿主机向 `srcDoc` 头部注入轻量的 **`AgentPodDesktop` 运行时胶水与零外部依赖图表渲染内核**（`src/shared/desktopWidgetRuntime.ts`），提供统一的异步调用、联动与 26 类 A2UI 图表/5 类组件渲染 API。
 
-### 3.2 `AgentPodDesktop` Bridge SDK（页面内可用）
+### 3.2 `AgentPodDesktop` Bridge & Widget SDK（页面内可用）
 
 ```ts
 window.AgentPodDesktop = {
@@ -172,6 +172,15 @@ window.AgentPodDesktop = {
 
   /** 上报运行态信息（as_of 观测时间、错误信息用于固化前健康检查） */
   reportStatus(status: { asOf?: string; source?: string }): void;
+
+  /** 内置图表与组件内核版本（来自 desktopWidgetRuntime.ts） */
+  widgetsVersion: '1.0';
+
+  /** 零 CDN 渲染全部 26 类 A2UI 图表（pareto / waterfall / spc_control / yamazumi / vsm / andon / sankey 等） */
+  renderChart(target: string | HTMLElement, spec: Record<string, unknown>): boolean;
+
+  /** 零 CDN 渲染全部 5 类 A2UI 组件（metric_grid / chart / table / insight / composite） */
+  renderWidget(target: string | HTMLElement, component: Record<string, unknown>): boolean;
 };
 ```
 

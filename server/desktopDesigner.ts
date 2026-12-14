@@ -454,6 +454,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
 - 提问最多 3 个。真正无法默认、不答就做不对的，标 decisive=true；其余标 false（用户不答就按常规做法处理）。
 - 需求里确实存在分歧（例如"按产线看"还是"按班次看"）时，用 options 给 2–3 个文字方案，每个方案在 detail 里写优缺点，以及所需数据在卡片里是否具备。没有真实分歧就不要凑方案。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。需求里卡片没有对应数据或操作的部分，写进 dataGaps，不要假装有。
+- 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
 - 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
 - 返回严格 JSON 对象（不要额外解释）：
@@ -749,10 +750,20 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 3. \`window.AgentPodDesktop.getInitialParams()\` 与 \`window.AgentPodDesktop.onEvent((ev) => ...)\`：
    - 页面初始化读取联动传入参数；监听 \`ev.type === 'params_changed'\` 局部刷新/预填表单，监听 \`ev.type === 'refresh'\` 重新拉取数据。
 4. \`window.AgentPodDesktop.reportStatus({ asOf, source })\`：向宿主工具栏上报最新观测时间。
+5. **内置 A2UI 图表与组件渲染 SDK（零外链，优先调用，禁止从零手写复杂统计 SVG）**：
+   - \`window.AgentPodDesktop.renderChart(targetElOrSelector, spec)\`：
+     * \`spec = { chartType, title, subtitle?, xKey, labelKey?, series: [{ dataKey, name, color? }], data: [...], thresholds?: { target?, xTarget?, yTarget?, ucl?, lcl?, min?, max?, unit? }, height? }\`
+     * 支持全部 **26 种专业图表**：
+       - 通用(10)：\`bar\` / \`horizontal_bar\` / \`stacked_bar\` / \`combo\` / \`line\` / \`area\` / \`pie\` / \`scatter\` / \`radar\` / \`funnel\`
+       - 制造运营一档(5)：\`pareto\`(80/20帕累托+累计线)、\`waterfall\`(OEE损耗瀑布)、\`spc_control\`(CL/UCL/LCL及超限标红)、\`heatmap\`(xKey×labelKey或宽表多列)、\`gauge\`(仪表盘/子弹对比)
+       - 精益分析一档(5)：\`yamazumi\`(工位堆叠+Takt节拍线+LOB%)、\`histogram\`(自动分箱+Cpk)、\`dumbbell\`(改善前后对比)、\`boxplot\`(波动箱线)、\`quadrant\`(xTarget/yTarget四象限)
+       - 制造&精益二档(6)：\`gantt\`(xKey=任务,labelKey=状态,series=[start,end/duration]支持HH:mm/ISO)、\`treemap\`(层级矩形树)、\`tornado\`(敏感性龙卷风)、\`vsm\`(series=[va,nva,wip]算LT/PCE%)、\`andon\`(机台安灯健康墙)、\`sankey\`(xKey=源,labelKey=目标,series=[流量])
+   - \`window.AgentPodDesktop.renderWidget(targetElOrSelector, component)\`：
+     * 支持 **5 类结构组件**：\`{ kind: 'metric_grid', title?, items: [{ label, value, delta?, tone?, sparkline? }] }\`、\`{ kind: 'chart', ... }\`、\`{ kind: 'table', title, columns, rows }\`、\`{ kind: 'insight', title, summary, tone: 'info'|'positive'|'warning' }\`、\`{ kind: 'composite', title, layout: 'bento'|'split_2'|'master_detail', children: [...] }\`。
 
 ## 严格约束
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。
-- 制造运营可视化优先使用清晰高对比的内联 SVG / CSS Grid 原生绘制，按场景选用：帕累托 80/20 排列图、OEE 损耗瀑布图、SPC 控制图（CL/UCL/LCL 与超限标红）、二维异常热力矩阵、目标仪表盘或子弹图、山积图（含 Takt 节拍线与平衡率）、过程能力直方图（含 LSL/USL）、改善前后哑铃图、波动箱线图、四象限诊断图、排程/设备状态甘特图、层级矩形树图、敏感性龙卷风图、价值流阶梯图（VSM）、产线安灯状态墙（Andon）与物料/能耗流向桑基图。
+- 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（无论是示例原型数据还是 \`invoke()\` 返回的真实数据），确保 26 种图表的统计口径（Pareto 80%、SPC、LOB%、Cp/Cpk、VSM PCE%）与主对话完全一致。
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！
 - 返回严格 JSON 对象（不要额外解释）：

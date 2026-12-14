@@ -1,0 +1,346 @@
+/**
+ * G-UI 沙箱内置图表/组件内核（desktopWidgetRuntime.ts）+ World emit_report_ui 暴露测试：
+ *  1. 在隔离 vm 上下文中执行 wrapDesktopHtmlWithBridge 注入的 AgentPodDesktop SDK；
+ *  2. 校验 26 类 A2UI 图表（含别名与预分箱/五数概括边界）均可正确 renderChart 产出合法 SVG/HTML；
+ *  3. 校验 5 类 A2UI 容器组件（metric_grid / chart / table / insight / composite）均可 renderWidget；
+ *  4. 校验 Pareto 80/20、Yamazumi LOB%、Histogram Cpk、VSM LT/PCE% 与 XSS 转义；
+ *  5. 校验 desktopDesigner 系统提示词涵盖 26 类图型与 renderChart/renderWidget，且配置 World 后暴露 emit_report_ui。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import vm from 'node:vm';
+import { afterEach, describe, it } from 'node:test';
+import {
+  wrapDesktopHtmlWithBridge,
+} from '../src/shared/desktopTypes.ts';
+import type { A2UIChartType, A2UIComponent } from '../src/shared/types.ts';
+import { designDesktopWithLLM } from '../server/desktopDesigner.ts';
+import { selectToolsForWorkflow } from '../server/harness.ts';
+import { resetWorldRegistryForTests } from '../server/world/config.ts';
+import { WorldRegistry } from '../server/world/registry.ts';
+
+interface MockEl {
+  nodeType: number;
+  id: string;
+  className: string;
+  innerHTML: string;
+  children: MockEl[];
+  appendChild: (ch: MockEl) => MockEl;
+  querySelector: (sel: string) => MockEl | null;
+}
+
+function makeMockElement(): MockEl {
+  const el: MockEl = {
+    nodeType: 1,
+    id: '',
+    className: '',
+    innerHTML: '',
+    children: [],
+    appendChild(ch: MockEl) {
+      el.children.push(ch);
+      return ch;
+    },
+    querySelector(sel: string) {
+      if (sel.startsWith('.')) {
+        const cls = sel.slice(1);
+        for (const c of el.children) {
+          if (c.className.split(/\s+/).includes(cls)) return c;
+        }
+        // Check if innerHTML creates a container with that class
+        if (el.innerHTML.includes(cls)) {
+          const virtual = makeMockElement();
+          virtual.className = cls;
+          el.children.push(virtual);
+          return virtual;
+        }
+      }
+      return null;
+    },
+  };
+  return el;
+}
+
+function bootWrappedDesktopSdk() {
+  const wrapped = wrapDesktopHtmlWithBridge('<!DOCTYPE html><html><head></head><body><div id="app"></div></body></html>', {
+    desktopId: 'desk_test',
+    bridgeToken: 'tok_test',
+    mode: 'preview',
+    initialParams: { line_id: 'L1' },
+  });
+
+  // Extract inline bridge + widget runtime <script> block right before </head>
+  const m = wrapped.match(/<script>([\s\S]*?)<\/script>/);
+  assert.ok(m, 'wrapDesktopHtmlWithBridge 必须注入桥接脚本');
+  const scriptSrc = m[1];
+
+  const byId = new Map<string, MockEl>();
+  const appEl = makeMockElement();
+  appEl.id = 'app';
+  byId.set('app', appEl);
+
+  const headEl = makeMockElement();
+  const docEl = makeMockElement();
+
+  const mockDocument = {
+    head: headEl,
+    documentElement: docEl,
+    getElementById(id: string) {
+      return byId.get(id) ?? null;
+    },
+    querySelector(sel: string) {
+      if (sel.startsWith('#')) return byId.get(sel.slice(1)) ?? null;
+      return appEl;
+    },
+    createElement(_tag: string) {
+      return makeMockElement();
+    },
+  };
+
+  const sandbox: Record<string, unknown> = {
+    window: undefined as unknown,
+    document: mockDocument,
+    parent: { postMessage: () => {} },
+    addEventListener: () => {},
+    Math,
+    Number,
+    String,
+    Array,
+    Object,
+    Date,
+    JSON,
+    RegExp,
+    Error,
+    isFinite: Number.isFinite,
+    RTCPeerConnection: function () {},
+    webkitRTCPeerConnection: function () {},
+  };
+  sandbox.window = sandbox;
+
+  vm.runInNewContext(scriptSrc, sandbox);
+  const sdk = (sandbox.window as any).AgentPodDesktop;
+  assert.ok(sdk, 'window.AgentPodDesktop 应已挂载');
+  return { sdk, headEl, mockDocument };
+}
+
+describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
+  it('注入的 AgentPodDesktop 包含 widgetsVersion = 1.0 与 renderChart / renderWidget', () => {
+    const { sdk, headEl } = bootWrappedDesktopSdk();
+    assert.equal(sdk.widgetsVersion, '1.0');
+    assert.equal(typeof sdk.renderChart, 'function');
+    assert.equal(typeof sdk.renderWidget, 'function');
+    assert.deepEqual(JSON.parse(JSON.stringify(sdk.getInitialParams())), { line_id: 'L1' });
+
+    const el = makeMockElement();
+    const ok = sdk.renderChart(el, {
+      chartType: 'bar',
+      title: '测试',
+      xKey: 'line',
+      series: [{ dataKey: 'qty', name: '产量' }],
+      data: [{ line: 'L1', qty: 100 }],
+    });
+    assert.equal(ok, true);
+    assert.ok(headEl.children.length >= 1, '首次渲染应自动注入基础样式表');
+  });
+
+  it('全部 26 类 A2UIChartType 均可正常渲染输出 SVG 或结构化 HTML', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+
+    const cases: Array<{ chartType: A2UIChartType; spec: Record<string, unknown>; expectSubstr: string }> = [
+      { chartType: 'bar', spec: { xKey: 'k', series: [{ dataKey: 'v', name: 'V' }], data: [{ k: 'A', v: 10 }, { k: 'B', v: 20 }] }, expectSubstr: '<rect' },
+      { chartType: 'horizontal_bar', spec: { xKey: 'k', series: [{ dataKey: 'v', name: 'V' }], data: [{ k: 'A', v: 10 }, { k: 'B', v: 20 }] }, expectSubstr: '<rect' },
+      { chartType: 'stacked_bar', spec: { xKey: 'k', series: [{ dataKey: 'a', name: 'A' }, { dataKey: 'b', name: 'B' }], data: [{ k: 'L1', a: 5, b: 8 }] }, expectSubstr: '<rect' },
+      { chartType: 'combo', spec: { xKey: 'k', series: [{ dataKey: 'a', name: 'A' }, { dataKey: 'b', name: 'B' }], data: [{ k: '周一', a: 100, b: 96.5 }, { k: '周二', a: 120, b: 97.2 }] }, expectSubstr: '<polyline' },
+      { chartType: 'line', spec: { xKey: 'k', series: [{ dataKey: 'v', name: 'V' }], data: [{ k: 'D1', v: 95 }, { k: 'D2', v: 98 }] }, expectSubstr: '<polyline' },
+      { chartType: 'area', spec: { xKey: 'k', series: [{ dataKey: 'v', name: 'V' }], data: [{ k: 'D1', v: 50 }, { k: 'D2', v: 80 }] }, expectSubstr: '<polygon' },
+      { chartType: 'pie', spec: { xKey: 'k', series: [{ dataKey: 'v', name: 'V' }], data: [{ k: '单一占比', v: 100 }] }, expectSubstr: '<circle' },
+      { chartType: 'scatter', spec: { xKey: 'x', labelKey: 'n', series: [{ dataKey: 'y', name: 'Y' }], data: [{ n: 'M1', x: 10, y: 20 }, { n: 'M2', x: 20, y: 40 }] }, expectSubstr: '<circle' },
+      { chartType: 'radar', spec: { xKey: 'k', series: [{ dataKey: 'v', name: '评分' }], data: [{ k: '质量', v: 90 }, { k: '交付', v: 85 }, { k: '效率', v: 88 }] }, expectSubstr: '<polygon' },
+      { chartType: 'funnel', spec: { xKey: 'k', series: [{ dataKey: 'v', name: '数量' }], data: [{ k: '投料', v: 1000 }, { k: '良品', v: 920 }] }, expectSubstr: '92%' },
+      { chartType: 'pareto', spec: { xKey: 'reason', series: [{ dataKey: 'min', name: '耗时' }], data: [{ reason: '换型', min: 40 }, { reason: '故障', min: 120 }, { reason: '缺料', min: 40 }] }, expectSubstr: '前 2 项累计占 80% 主因' },
+      { chartType: 'waterfall', spec: { xKey: 'stage', series: [{ dataKey: 'val', name: 'OEE' }], data: [{ stage: '理论', val: 100 }, { stage: '停机', val: -12 }, { stage: '换型', val: -6 }, { stage: 'OEE', val: 82 }] }, expectSubstr: '净结果 82' },
+      { chartType: 'spc_control', spec: { xKey: 'lot', series: [{ dataKey: 'val', name: '尺寸' }], thresholds: { target: 10, ucl: 12, lcl: 8 }, data: [{ lot: '1', val: 10 }, { lot: '2', val: 12.5 }, { lot: '3', val: 9.8 }] }, expectSubstr: '超限点数 1' },
+      { chartType: 'heatmap', spec: { xKey: 'shift', labelKey: 'line', series: [{ dataKey: 'cnt', name: '异常' }], data: [{ line: 'L1', shift: '白班', cnt: 3 }, { line: 'L1', shift: '夜班', cnt: 9 }] }, expectSubstr: 'apw-tbl' },
+      { chartType: 'gauge', spec: { xKey: 'k', series: [{ dataKey: 'v', name: '达成' }], thresholds: { target: 85, unit: '%' }, data: [{ k: 'OEE', v: 87.5 }] }, expectSubstr: '87.5%' },
+      { chartType: 'yamazumi', spec: { xKey: 'st', series: [{ dataKey: 'va', name: 'VA' }, { dataKey: 'nva', name: 'NVA' }], thresholds: { target: 60, unit: 's' }, data: [{ st: '工位1', va: 40, nva: 10 }, { st: '工位2', va: 45, nva: 5 }] }, expectSubstr: '线平衡率 LOB' },
+      { chartType: 'histogram', spec: { xKey: 'id', series: [{ dataKey: 'v', name: '直径' }], thresholds: { lcl: 9.5, ucl: 10.5 }, data: [{ id: '1', v: 9.9 }, { id: '2', v: 10.0 }, { id: '3', v: 10.1 }, { id: '4', v: 10.05 }, { id: '5', v: 9.95 }] }, expectSubstr: 'Cpk' },
+      { chartType: 'dumbbell', spec: { xKey: 'line', series: [{ dataKey: 'before', name: '前' }, { dataKey: 'after', name: '后' }], thresholds: { unit: 'm' }, data: [{ line: 'L1', before: 45, after: 18 }] }, expectSubstr: '-27m' },
+      { chartType: 'boxplot', spec: { xKey: 'grp', series: [{ dataKey: 'min' }, { dataKey: 'q1' }, { dataKey: 'median' }, { dataKey: 'q3' }, { dataKey: 'max' }], data: [{ grp: '早班', min: 10, q1: 12, median: 15, q3: 18, max: 22 }] }, expectSubstr: 'IQR=[12,18]' },
+      { chartType: 'quadrant', spec: { xKey: 'x', labelKey: 'item', series: [{ dataKey: 'y', name: 'Y' }], thresholds: { xTarget: 50, yTarget: 50 }, data: [{ item: 'A', x: 70, y: 80 }, { item: 'B', x: 20, y: 30 }] }, expectSubstr: '基准线 X=50' },
+      { chartType: 'gantt', spec: { xKey: 'wo', labelKey: 'status', series: [{ dataKey: 's', name: '开工' }, { dataKey: 'e', name: '完工' }], data: [{ wo: 'WO-1', status: '运行', s: '08:00', e: '10:30' }, { wo: 'WO-2', status: '停机', s: '10:30', e: '11:15' }] }, expectSubstr: '#EF4444' },
+      { chartType: 'treemap', spec: { xKey: 'name', labelKey: 'ws', series: [{ dataKey: 'amt', name: '金额' }], thresholds: { unit: '万' }, data: [{ ws: '冲压', name: 'A件', amt: 50 }, { ws: '机加', name: 'B件', amt: 30 }] }, expectSubstr: '总计 80万' },
+      { chartType: 'tornado', spec: { xKey: 'factor', series: [{ dataKey: 'lo', name: '低' }, { dataKey: 'hi', name: '高' }], thresholds: { target: 0 }, data: [{ factor: '停机', lo: -8, hi: 2 }, { factor: '良率', lo: -3, hi: 4 }] }, expectSubstr: '基准线 0' },
+      { chartType: 'vsm', spec: { xKey: 'step', series: [{ dataKey: 'va', name: 'VA' }, { dataKey: 'nva', name: 'NVA' }, { dataKey: 'wip', name: 'WIP' }], thresholds: { unit: 'm' }, data: [{ step: '焊接', va: 10, nva: 30, wip: 50 }, { step: '总装', va: 15, nva: 45, wip: 20 }] }, expectSubstr: 'PCE 25%' },
+      { chartType: 'andon', spec: { xKey: 'eq', labelKey: 'st', series: [{ dataKey: 'oee', name: 'OEE' }], thresholds: { target: 85, unit: '%' }, data: [{ eq: 'CNC-1', st: '运行中', oee: 91 }, { eq: 'CNC-2', st: '故障停机', oee: 42 }] }, expectSubstr: '正常 1 · 预警 0 · 停机 1' },
+      { chartType: 'sankey', spec: { xKey: 'src', labelKey: 'dst', series: [{ dataKey: 'qty', name: '数量' }], data: [{ src: '投料', dst: '良品', qty: 900 }, { src: '投料', dst: '报废', qty: 100 }] }, expectSubstr: '总流入 1,000' },
+    ];
+
+    assert.equal(cases.length, 26, '测试矩阵必须覆盖全部 26 类图表');
+
+    for (const c of cases) {
+      const el = makeMockElement();
+      const ok = sdk.renderChart(el, { chartType: c.chartType, title: c.chartType, ...c.spec });
+      assert.equal(ok, true, `${c.chartType} 渲染返回值应为 true`);
+      assert.ok(el.innerHTML.includes(c.expectSubstr), `${c.chartType} 渲染结果应包含 ${c.expectSubstr}，实际: ${el.innerHTML.slice(0, 300)}`);
+    }
+
+    // 预分箱直方图模式也应正常工作
+    const preBinEl = makeMockElement();
+    assert.equal(
+      sdk.renderChart(preBinEl, {
+        chartType: 'histogram',
+        title: '预分箱',
+        xKey: 'range',
+        series: [{ dataKey: 'count', name: '频数' }],
+        data: [{ range: '0~10', count: 12 }, { range: '10~20', count: 28 }],
+      }),
+      true,
+    );
+    assert.ok(preBinEl.innerHTML.includes('已分箱直方图 · 样本总数 N=40'));
+  });
+
+  it('全部 5 类 A2UIComponent（metric_grid / chart / table / insight / composite）均可 renderWidget 并防 XSS', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+
+    const widgets: A2UIComponent[] = [
+      {
+        id: 'kpi_1',
+        kind: 'metric_grid',
+        title: '核心指标 <script>alert(1)</script>',
+        items: [{ label: 'OEE', value: '86.4%', delta: '+2.1%', tone: 'positive', sparkline: [82, 84, 86.4] }],
+      },
+      {
+        id: 'tbl_1',
+        kind: 'table',
+        title: '工单表',
+        columns: ['wo', 'qty'],
+        rows: [{ wo: 'WO-1 <img onerror=x>', qty: 120 }],
+      },
+      {
+        id: 'ins_1',
+        kind: 'insight',
+        title: '停机根因',
+        summary: '<b>换型时间过长</b>占停机 42%',
+        tone: 'warning',
+      },
+      {
+        id: 'comp_1',
+        kind: 'composite',
+        title: '产线驾驶舱',
+        children: [
+          {
+            id: 'c_chart',
+            kind: 'chart',
+            layout: 'wide',
+            title: '安灯状态',
+            chartType: 'andon',
+            xKey: 'eq',
+            labelKey: 'st',
+            series: [{ dataKey: 'val', name: 'OEE' }],
+            data: [{ eq: 'CNC-1', st: '运行', val: 92 }],
+          },
+          {
+            id: 'c_ins',
+            kind: 'insight',
+            layout: 'narrow',
+            title: '结论',
+            summary: '当前运行稳定',
+            tone: 'positive',
+          },
+        ],
+      },
+    ];
+
+    for (const w of widgets) {
+      const el = makeMockElement();
+      const ok = sdk.renderWidget(el, w);
+      assert.equal(ok, true, `${w.kind} renderWidget 应成功`);
+      assert.ok(!el.innerHTML.includes('<script>alert(1)'), `${w.kind} 必须转义尖括号防止 XSS`);
+    }
+
+    // composite 应创建 .apw-comp-grid 并挂载 2 个子格
+    const compEl = makeMockElement();
+    assert.equal(sdk.renderWidget(compEl, widgets[3]), true);
+    const grid = compEl.querySelector('.apw-comp-grid');
+    assert.ok(grid && grid.children.length === 2);
+    assert.ok(grid.children[0].innerHTML.includes('apw-andon-grid'));
+    assert.ok(grid.children[1].innerHTML.includes('当前运行稳定'));
+  });
+
+  it('desktopDesigner 系统提示注入全部 26 类图型说明与 renderChart / renderWidget 用法', async () => {
+    const seenSystems: string[] = [];
+    const reg = new WorldRegistry();
+    await designDesktopWithLLM({
+      spec: {
+        goal: '看产线综合看板',
+        sections: ['KPI', 'Andon'],
+        metrics: ['OEE'],
+        bindings: [],
+        dataGaps: ['未接入设备表'],
+        questions: [],
+        assumptions: [],
+      },
+      prompt: '生成综合产线看板',
+      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+      reg,
+      invokeModel: async (req) => {
+        seenSystems.push(req.systemInstruction ?? '');
+        return {
+          text: JSON.stringify({
+            name: '综合看板',
+            description: 'd',
+            category: 'oee',
+            summary: 'ok',
+            manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+            html: '<!DOCTYPE html><html><body>ok</body></html>',
+          }),
+          toolCalls: [],
+        };
+      },
+    });
+
+    const sys = seenSystems.join('\n');
+    assert.ok(sys.includes('window.AgentPodDesktop.renderChart'));
+    assert.ok(sys.includes('window.AgentPodDesktop.renderWidget'));
+    for (const ct of ['pareto', 'waterfall', 'spc_control', 'yamazumi', 'vsm', 'andon', 'sankey', 'gantt', 'treemap', 'tornado']) {
+      assert.ok(sys.includes(ct), `设计器提示词应包含图型 ${ct}`);
+    }
+  });
+});
+
+describe('World 外部世界对话自动解锁 emit_report_ui', () => {
+  const origCwd = process.cwd();
+  afterEach(() => {
+    resetWorldRegistryForTests();
+    process.chdir(origCwd);
+  });
+
+  it('已配置 .agentpod_worlds.json 且路由到一般问答时自动暴露 emit_report_ui', () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'worldui-'));
+    try {
+      process.chdir(dir);
+      resetWorldRegistryForTests();
+      fs.writeFileSync(
+        path.join(dir, '.agentpod_worlds.json'),
+        JSON.stringify({
+          worlds: [
+            {
+              id: 'sim_mes',
+              label: '仿真 MES',
+              type: 'mcp-world',
+              command: process.execPath,
+              args: [path.resolve(origCwd, 'tests/fixtures/fake-world-server.mjs')],
+            },
+          ],
+        }),
+      );
+      const tools = selectToolsForWorkflow('general_qa', [], false, '看看 L1 产线今天工单进度并出个图');
+      assert.ok(tools.includes('world_observe'));
+      assert.ok(tools.includes('world_query'));
+      assert.ok(tools.includes('emit_report_ui'), 'World 对话应暴露 emit_report_ui');
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

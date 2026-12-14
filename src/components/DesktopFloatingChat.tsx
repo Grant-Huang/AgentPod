@@ -1,14 +1,4 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-  type PointerEvent as ReactPointerEvent,
-  type RefObject,
-} from 'react';
-import ReactMarkdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   ArrowUp,
   Check,
@@ -30,6 +20,7 @@ import {
 import { DESKTOP_CATEGORY_LABELS, type OperationsDesktop } from '../shared/desktopTypes';
 import type { ChatSession } from '../shared/types';
 import { isSubmitEnter } from '../shared/ime';
+import { A2UIRichMessageBody } from './A2UISurfaceRenderer';
 import { ArtifactCard } from './ArtifactCard';
 
 export type FloatingChatMode = 'expanded' | 'compact' | 'minimized';
@@ -381,6 +372,9 @@ export function DesktopFloatingChat({
     if (normalized) return normalized;
     if (latestMessage.liveStatus) return latestMessage.liveStatus;
     if (latestMessage.error) return latestMessage.error;
+    if (latestMessage.surfaces && latestMessage.surfaces.length > 0) {
+      return `已生成可视化分析面板（${latestMessage.surfaces.reduce((acc, s) => acc + s.components.length, 0)} 个组件）`;
+    }
     if (latestMessage.artifacts && latestMessage.artifacts.length > 0) {
       return `已生成产物：${latestMessage.artifacts[0].title}`;
     }
@@ -402,9 +396,9 @@ export function DesktopFloatingChat({
       ref={panelRef}
       tabIndex={-1}
       style={positionStyle}
-      className={`absolute z-30 w-[480px] sm:w-[520px] max-w-[calc(100%-24px)] rounded-[20px] border border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_18px_48px_-12px_rgba(15,23,42,0.18),0_4px_14px_-4px_rgba(15,23,42,0.08)] flex flex-col focus:outline-none ${
-        isExpanded ? 'h-[min(540px,calc(100%-24px))]' : ''
-      } ${isDragging ? 'select-none ring-2 ring-blue-500/20' : ''}`}
+      className={`absolute z-30 ${
+        isExpanded ? 'w-[520px] sm:w-[600px] h-[min(560px,calc(100%-24px))]' : 'w-[480px] sm:w-[520px]'
+      } max-w-[calc(100%-24px)] rounded-[20px] border border-slate-200/90 bg-white/95 backdrop-blur-md shadow-[0_18px_48px_-12px_rgba(15,23,42,0.18),0_4px_14px_-4px_rgba(15,23,42,0.08)] flex flex-col focus:outline-none ${isDragging ? 'select-none ring-2 ring-blue-500/20' : ''}`}
     >
       <input
         ref={fileInputRef}
@@ -642,10 +636,14 @@ export function DesktopFloatingChat({
                         <span>{m.liveStatus}</span>
                       </div>
                     )}
-                    {m.content && (
-                      <div className="prose prose-sm max-w-none leading-relaxed text-slate-800 prose-p:my-1.5 prose-ul:my-1.5 prose-ol:my-1.5">
-                        <ReactMarkdown remarkPlugins={[remarkGfm]}>{m.content}</ReactMarkdown>
-                      </div>
+                    {(m.content || (m.surfaces && m.surfaces.length > 0)) && (
+                      <A2UIRichMessageBody
+                        content={m.content || ''}
+                        surfaces={m.surfaces}
+                        isStreaming={Boolean(m.isStreaming)}
+                        compact
+                        onDrillDown={(p) => void sendPrompt(p)}
+                      />
                     )}
                     {m.error && <div className="text-xs text-red-600">{m.error}</div>}
                     {m.artifacts?.map((a) => (

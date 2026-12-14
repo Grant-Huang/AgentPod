@@ -3635,3 +3635,243 @@ export function InlineVisualCodeBlock({
 
   return <A2UIComponentGroup components={components} />;
 }
+
+export const INLINE_VISUAL_LANGS = new Set([
+  'chart',
+  'chart-json',
+  'kpi',
+  'metrics',
+  'a2ui',
+  'table',
+  'insight',
+  'mermaid',
+  'composite',
+  'dashboard',
+  'json',
+]);
+
+export function looksLikeInlineVisualJson(rawCode: string): boolean {
+  const t = rawCode.trim();
+  if (!t.startsWith('{') && !t.startsWith('[')) return false;
+  return (
+    /"(?:chartType|dataJson|rowsJson|components|items|linkField|summary)"\s*:/.test(t) ||
+    /"kind"\s*:\s*"(?:chart|table|metric_grid|insight|composite)"/.test(t)
+  );
+}
+
+export interface A2UIMessageFontScale {
+  body: string;
+  h1: string;
+  h2: string;
+  h3: string;
+  code: string;
+  table: string;
+}
+
+const DEFAULT_MESSAGE_FONT_SCALE: A2UIMessageFontScale = {
+  body: 'text-[14px]',
+  h1: 'text-[16px]',
+  h2: 'text-[15px]',
+  h3: 'text-[14px]',
+  code: 'text-[12px]',
+  table: 'text-[12px]',
+};
+
+const COMPACT_MESSAGE_FONT_SCALE: A2UIMessageFontScale = {
+  body: 'text-[13px]',
+  h1: 'text-[14px]',
+  h2: 'text-[13.5px]',
+  h3: 'text-[13px]',
+  code: 'text-[12px]',
+  table: 'text-[12px]',
+};
+
+/**
+ * 统一的消息富文本 + A2UI 图表渲染器：
+ *  - 自动挂载 SurfaceLinkProvider（跨图联动筛选与下钻追问）
+ *  - 渲染 `surfaces`（支持 `[[comp_id]]` 锚点插排与未锚定卡片前置）
+ *  - 渲染内联 ```chart / ```kpi / ```composite / ```insight / ```table / ```mermaid 代码块
+ */
+export function A2UIRichMessageBody({
+  content,
+  surfaces,
+  isStreaming = false,
+  compact = false,
+  fontScale,
+  onDrillDown,
+}: {
+  content: string;
+  surfaces?: A2UISurface[];
+  isStreaming?: boolean;
+  compact?: boolean;
+  fontScale?: A2UIMessageFontScale;
+  onDrillDown?: (prompt: string) => void;
+}) {
+  const scale = fontScale ?? (compact ? COMPACT_MESSAGE_FONT_SCALE : DEFAULT_MESSAGE_FONT_SCALE);
+  const markdownComponents = React.useMemo(
+    () => ({
+      h1: ({ children }: { children?: React.ReactNode }) => (
+        <h3 className={`${scale.h1} font-semibold text-slate-900 mt-3 mb-1.5`}>
+          {children}
+        </h3>
+      ),
+      h2: ({ children }: { children?: React.ReactNode }) => (
+        <h4 className={`${scale.h2} font-semibold text-slate-900 mt-2.5 mb-1`}>
+          {children}
+        </h4>
+      ),
+      h3: ({ children }: { children?: React.ReactNode }) => (
+        <h5 className={`${scale.h3} font-semibold text-slate-800 mt-2 mb-1`}>
+          {children}
+        </h5>
+      ),
+      p: ({ children }: { children?: React.ReactNode }) => (
+        <p className="leading-relaxed">{children}</p>
+      ),
+      ul: ({ children }: { children?: React.ReactNode }) => (
+        <ul className="list-disc pl-5 space-y-1 text-slate-700">{children}</ul>
+      ),
+      ol: ({ children }: { children?: React.ReactNode }) => (
+        <ol className="list-decimal pl-5 space-y-1 text-slate-700">{children}</ol>
+      ),
+      strong: ({ children }: { children?: React.ReactNode }) => (
+        <strong className="font-semibold text-slate-900">{children}</strong>
+      ),
+      code: ({ children }: { children?: React.ReactNode }) => (
+        <code className={`px-1.5 py-0.5 rounded bg-slate-100 text-slate-800 font-mono ${scale.code}`}>
+          {children}
+        </code>
+      ),
+      table: ({ children }: { children?: React.ReactNode }) => (
+        <div className="overflow-x-auto my-2 rounded-lg border border-slate-200">
+          <table className={`w-full ${scale.table} text-left border-collapse`}>{children}</table>
+        </div>
+      ),
+      th: ({ children }: { children?: React.ReactNode }) => (
+        <th className="px-3 py-2 bg-slate-50 border-b border-slate-200 font-semibold text-slate-700">
+          {children}
+        </th>
+      ),
+      td: ({ children }: { children?: React.ReactNode }) => (
+        <td className="px-3 py-2 border-b border-slate-100 text-slate-700 tabular-nums">
+          {children}
+        </td>
+      ),
+      pre: ({ children }: { children?: React.ReactNode }) => {
+        const childArray = React.Children.toArray(children);
+        const firstChild = childArray[0];
+        if (React.isValidElement(firstChild)) {
+          const props = firstChild.props as { className?: string; children?: React.ReactNode };
+          const className = props.className || '';
+          const match = /language-([a-zA-Z0-9_-]+)/.exec(className);
+          const lang = match?.[1]?.toLowerCase();
+          const rawCode = Array.isArray(props.children)
+            ? props.children.join('')
+            : String(props.children ?? '');
+          const cleanCode = rawCode.replace(/\n$/, '');
+
+          if ((lang && INLINE_VISUAL_LANGS.has(lang)) || (!lang && looksLikeInlineVisualJson(cleanCode))) {
+            return (
+              <InlineVisualCodeBlock
+                lang={lang || 'json'}
+                code={cleanCode}
+                isStreaming={isStreaming}
+              />
+            );
+          }
+        }
+        return (
+          <pre className={`my-2 p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono ${scale.code} text-slate-800 overflow-x-auto`}>
+            {children}
+          </pre>
+        );
+      },
+    }),
+    [isStreaming, scale]
+  );
+
+  const allComponents: A2UIComponent[] = (surfaces || []).flatMap((s) => s.components);
+  const compById = new Map<string, A2UIComponent>(allComponents.map((c) => [c.id, c]));
+  const anchoredIds = new Set<string>();
+  const anchorRegex = /\[\[([a-zA-Z0-9_\-]+)\]\]/g;
+
+  const segments: Array<
+    | { type: 'markdown'; text: string }
+    | { type: 'components'; components: A2UIComponent[] }
+  > = [];
+
+  if (content) {
+    const lines = content.split('\n');
+    let textBuffer: string[] = [];
+    const flushText = () => {
+      const joined = textBuffer.join('\n').trim();
+      if (joined) segments.push({ type: 'markdown', text: joined });
+      textBuffer = [];
+    };
+
+    for (const line of lines) {
+      const matches = [...line.matchAll(anchorRegex)];
+      const stripped = line.replace(anchorRegex, '').trim();
+      if (matches.length > 0 && stripped === '') {
+        flushText();
+        const lineComps: A2UIComponent[] = [];
+        for (const m of matches) {
+          const comp = compById.get(m[1]);
+          if (comp && !anchoredIds.has(comp.id)) {
+            anchoredIds.add(comp.id);
+            lineComps.push(comp);
+          }
+        }
+        if (lineComps.length > 0) segments.push({ type: 'components', components: lineComps });
+      } else if (matches.length > 0) {
+        const cleanedLine = line.replace(anchorRegex, '').trim();
+        if (cleanedLine) textBuffer.push(cleanedLine);
+        flushText();
+        const lineComps: A2UIComponent[] = [];
+        for (const m of matches) {
+          const comp = compById.get(m[1]);
+          if (comp && !anchoredIds.has(comp.id)) {
+            anchoredIds.add(comp.id);
+            lineComps.push(comp);
+          }
+        }
+        if (lineComps.length > 0) segments.push({ type: 'components', components: lineComps });
+      } else {
+        textBuffer.push(line);
+      }
+    }
+    flushText();
+  }
+
+  const unanchoredComponents = allComponents.filter((c) => !anchoredIds.has(c.id));
+
+  return (
+    <SurfaceLinkProvider onDrillDown={onDrillDown}>
+      <div className="space-y-3 min-w-0">
+        <LinkedFilterBanner />
+        {unanchoredComponents.length > 0 && (
+          <A2UIComponentGroup components={unanchoredComponents} />
+        )}
+        {segments.map((seg, idx) =>
+          seg.type === 'components' ? (
+            <A2UIComponentGroup
+              key={`seg_comp_${idx}`}
+              components={seg.components}
+              forceTwoCol={seg.components.length >= 2}
+            />
+          ) : (
+            <div
+              key={`seg_md_${idx}`}
+              className={`${scale.body} text-slate-800 leading-relaxed space-y-2`}
+            >
+              <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                {seg.text}
+              </ReactMarkdown>
+            </div>
+          )
+        )}
+      </div>
+    </SurfaceLinkProvider>
+  );
+}
+

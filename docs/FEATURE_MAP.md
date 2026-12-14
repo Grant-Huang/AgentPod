@@ -59,7 +59,7 @@
 
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
-| F-AB-01 | A/B 单变量对照、采纳、指标、分享 | `src/components/compare/`、`server/compareGuard.ts`、`src/shared/experiment.ts`、`src/shared/metrics.ts` | `tests/compare-experiment.test.ts`、`tests/compare-guard.test.ts`、`tests/compare-adopt.test.ts`、`tests/compare-metrics.test.ts`、`tests/compare-runmode.test.ts`、`tests/compare-share.test.ts`、`tests/compare-advice.test.ts` | A |
+| F-AB-01 | A/B 单变量对照、采纳、指标、分享（`ExperimentCard` 默认直连统一内联图表/看板渲染器 `A2UIRichMessageBody`） | `src/components/compare/`、`src/components/A2UISurfaceRenderer.tsx`、`server/compareGuard.ts`、`src/shared/experiment.ts`、`src/shared/metrics.ts` | `tests/compare-experiment.test.ts`、`tests/compare-render.test.ts`、`tests/compare-guard.test.ts`、`tests/compare-adopt.test.ts`、`tests/compare-metrics.test.ts`、`tests/compare-runmode.test.ts`、`tests/compare-share.test.ts`、`tests/compare-advice.test.ts` | A |
 | F-AB-02 | 评测模型分析：机检幻觉、结构化指标、换位复评 | `server/judge.ts`、`src/shared/judge.ts` | `tests/ab-judge.test.ts`、`tests/ab-judge-swap.test.ts`、`tests/ab-judge-experiment.test.ts`、`tests/ab-judge-perspective.test.ts`、`tests/ab-switches.test.ts` | A；真实评测模型 C |
 
 ## 7. 会议纪要
@@ -95,7 +95,7 @@
 | F-WLD-03 | Streamable HTTP 传输：令牌只来自环境变量，非回环必须 https | `server/world/httpCaller.ts` | `tests/world-http.test.ts`、`tests/world-http-real.test.ts`（可选，需设置 `MOM_MCP_HTTP_BIN` 与 `MOM_MCP_HTTP_SNAPSHOT`） | A；B（本机回环，含真实 MOM-MCP 默认启动：一致性检查通过、`world_query` 两步查询走通）；公网 + TLS C |
 | F-WLD-04 | 能力卡片 v1.1 / v1.2（`query` 类操作、`source`、`maturity`、`identifiers`），未知操作类型只忽略该项 | `server/world/validate.ts`、`server/world/types.ts` | `tests/world-card.test.ts`、`tests/world-query.test.ts` | A |
 | F-WLD-05 | `world_query` 命名查询：引用必须出自上一步返回，模型编造被拒 | `server/world/queryGuard.ts`、`server/world/tools.ts` | `tests/world-query-tool.test.ts`、`tests/world-query-registry.test.ts`、`tests/world-query-harness.test.ts` | A；真实模型调用 C |
-| F-WLD-06 | 六个只读世界工具：`world_list` / `world_describe` / `world_observe` / `world_poll` / `world_query` / `record_gap` | `server/world/tools.ts`、`server/harness.ts` | `tests/world-tools.test.ts`、`tests/world.test.ts` | A；真实模型会不会按预期组合调用 C |
+| F-WLD-06 | 六个只读世界工具：`world_list` / `world_describe` / `world_observe` / `world_poll` / `world_query` / `record_gap`（配置世界后同步解锁 `emit_report_ui` 输出 A2UI 看板） | `server/world/tools.ts`、`server/harness.ts` | `tests/world-tools.test.ts`、`tests/world.test.ts`、`tests/desktop-widgets.test.ts` | A；真实模型会不会按预期组合调用 C |
 | F-WLD-07 | 管理员策略收窄（只能关、不能开） | `server/world/policy.ts`、`server/world/registry.ts` | `tests/world-narrow.test.ts` | A |
 | F-WLD-08 | 设置页只读展示 + 连接测试，不暴露命令、参数、环境变量、地址与令牌；世界不可用时总览带固定短语的原因（给设置页，不给模型：`world_list` 不带） | `server/world/routes.ts`、`server/world/registry.ts`、`src/components/WorldSettingsPanel.tsx` | `tests/world-routes.test.ts`、`tests/world-overview-reason.test.ts` | A；B（原因的前端展示没有在浏览器里重新看过：`reason` 字段原本就有渲染，这次只补了后端数据） |
 | F-WLD-09 | 缺口账本：模型主动记录与服务端从失败自动记录，去重，管理员可见 | `server/world/gaps.ts`、`server/world/gapRoutes.ts`、`server/world/gapTool.ts`、`src/components/GapLedgerPanel.tsx` | `tests/world-gaps.test.ts`、`tests/world-gaps-harness.test.ts` | A；B |
@@ -120,9 +120,10 @@
 | F-DSK-10 | 运行态只读激活版；`/:id/invoke` 不信任请求体里的模式 | `server/desktopRoutes.ts` | `tests/desktops.test.ts` | A |
 | F-DSK-11 | 沙箱外发封堵：页面内策略 + 宿主响应头 `frame-src`、关闭 WebRTC | `src/shared/desktopTypes.ts`、`server.ts` | `tests/desktops.test.ts` | B（Chromium 本机实测图片信标、`no-cors` POST、`sendBeacon`、WebRTC 均被封）；其他浏览器与经 Tunnel 的响应头 C |
 | F-DSK-12 | 服务端刷新频率下限，按桌面与绑定计数（进程内存，重启清零） | `server/desktopThrottle.ts` | `tests/desktop-throttle.test.ts` | A；无全局上限，多标签各自计数 |
-| F-DSK-13 | 专属桌面会话（`scope: 'desktop'`），只在该桌面里 | `src/components/DesktopFloatingChat.tsx`、`server/desktopRoutes.ts` | 无专门测试 | — |
+| F-DSK-13 | 专属桌面会话（`scope: 'desktop'`），只在该桌面里（已接入 `A2UIRichMessageBody` 渲染全部 5 类组件与 26 类图表） | `src/components/DesktopFloatingChat.tsx`、`src/components/A2UISurfaceRenderer.tsx`、`server/desktopRoutes.ts` | 无专门测试 | — |
 | F-DSK-14 | 桌面规格空结果后换档重试、页面截断后降思考重试、模型 JSON 字符串的裸控制字符可原地恢复、失败有诊断、Manifest 参数名按可见卡片核对；真实生成质量另验 | `server/desktopDesigner.ts`、`server/desktopRoutes.ts` | `tests/desktop-spec.test.ts`、`tests/desktops.test.ts` | A（脚本化模型与卡片）；真实模型与世界 C（T-MODEL-01、T-MODEL-02） |
 | F-DSK-15 | 画布与专属会话之间的上下文桥接（画布选中的筛选传给会话） | — | — | **尚未实现**（设计文档列为待办） |
+| F-DSK-16 | G-UI 沙箱内置图表与组件渲染内核（`window.AgentPodDesktop.renderChart` / `renderWidget`，零 CDN 覆盖 26 类图谱与 5 类组件） | `src/shared/desktopWidgetRuntime.ts`、`src/shared/desktopTypes.ts`、`server/desktopDesigner.ts` | `tests/desktop-widgets.test.ts` | A |
 
 ## 12. 自动测试覆盖不到的功能（汇总）
 

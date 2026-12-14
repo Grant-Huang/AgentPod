@@ -1,6 +1,6 @@
 # A2UI 制造运营与精益分析图表使用指南（Agent & 开发者参考）
 
-> 本文档面向 **AgentPod 智能体（System Prompt / `excel-sql-analytics` / `emit_report_ui`）** 与前端开发工程师，完整定义全部 **26 类 A2UI 可视化图表** 的适用场景、平铺数据契约（`xKey` / `labelKey` / `series` / `thresholds`）、SQL 映射模式与常见避坑规则。所有前端渲染实现位于 [`src/components/A2UISurfaceRenderer.tsx`](../src/components/A2UISurfaceRenderer.tsx)，纯统计与归一化计算位于 [`src/shared/a2uiCharts.ts`](../src/shared/a2uiCharts.ts)。
+> 本文档面向 **AgentPod 智能体（System Prompt / `excel-sql-analytics` / `emit_report_ui` / World 外部世界问答 / G-UI 桌面设计器）** 与前端开发工程师，完整定义全部 **26 类 A2UI 可视化图表** 的适用场景、平铺数据契约（`xKey` / `labelKey` / `series` / `thresholds`）、SQL 映射模式与常见避坑规则。主对话、A/B 对比会话与工作桌面浮动会话（`src/components/DesktopFloatingChat.tsx`）统一由 [`src/components/A2UISurfaceRenderer.tsx`](../src/components/A2UISurfaceRenderer.tsx) 与 [`src/shared/a2uiCharts.ts`](../src/shared/a2uiCharts.ts) 渲染；G-UI 沙箱画布通过 [`src/shared/desktopWidgetRuntime.ts`](../src/shared/desktopWidgetRuntime.ts) 暴露的 `window.AgentPodDesktop.renderChart` / `renderWidget` 复用同套 5 类组件与 26 类图谱契约。
 
 ---
 

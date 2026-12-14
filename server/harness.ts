@@ -633,7 +633,7 @@ ${describeToday()}
 5. 回答外部系统相关问题时，如果问题答不全是因为世界本身的原因——卡片里没有这类数据（先 \`world_describe\` 确认），或卡片里有但这次读取失败/读回为空——用 \`record_gap\` 记一条缺口（只写本机，不改外部系统），然后继续用已有数据回答并如实说缺了什么。「数据其实有、只是你没找到」不是缺口；不要为了「最好能有」而记；缺口字段里不要写世界返回的具体数值。${handoffContext ? `\n## 升级交接\n${handoffContext}` : ''}`;
 }
 
-function selectToolsForWorkflow(
+export function selectToolsForWorkflow(
   workflow: IntentKind,
   matchedSkills: SkillDefinition[],
   hasWorkbook: boolean,
@@ -677,6 +677,7 @@ function selectToolsForWorkflow(
     if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
       toolSet.add('record_gap');
+      toolSet.add('emit_report_ui');
     }
   }
 

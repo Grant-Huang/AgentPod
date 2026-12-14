@@ -3,6 +3,7 @@
  * 前后端共用，不依赖 Node fs 或 DOM。
  */
 import type { DesktopDesignSpec, SpecReadiness } from './desktopSpec.ts';
+import { DESKTOP_WIDGET_RUNTIME_SCRIPT } from './desktopWidgetRuntime.ts';
 import type { ChatTraceItem, TokenUsage } from './types';
 
 export type DesktopCategory = 'lean' | 'quality' | 'oee' | 'six_sigma' | 'mes_form' | 'custom';
@@ -532,6 +533,7 @@ export function buildDesktopBridgeScript(opts: {
     }
   };
 })();
+${DESKTOP_WIDGET_RUNTIME_SCRIPT}
 </script>`;
 }
 
