@@ -17,6 +17,7 @@ import {
   assertSpecReady,
   designDesktopWithLLM,
   listDesktopWorldOptions,
+  logDesktopDesignFailure,
   runDesignTurn,
   verifyAndNormalizeManifest,
 } from './desktopDesigner.ts';
@@ -151,6 +152,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     const t0 = Date.now();
     let modelUsage: TokenUsage | undefined;
     let modelCalls = 0;
+    let finishReason: string | undefined;
     try {
       const designed = await designDesktopWithLLM({
         prompt,
@@ -161,9 +163,10 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         signal: ac.signal,
         reg: reg(),
         spec: rawSpec,
-        onModelUsage: (usage, calls) => {
+        onModelUsage: (usage, calls, reason) => {
           modelUsage = usage;
           modelCalls = calls;
+          finishReason = reason;
         },
         onProgress: wantsStream ? (item) => sendSse({ type: 'trace', item }) : undefined,
         onPlan: wantsStream ? (plan) => sendSse({ type: 'plan', plan }) : undefined,
@@ -194,6 +197,9 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         }
         return;
       }
+      logDesktopDesignFailure('design-preview', endpoint, e, {
+        usage: modelUsage, modelCalls, finishReason, durationMs: Date.now() - t0,
+      });
       if (wantsStream) {
         sendSse({
           type: 'error',
@@ -247,6 +253,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       const msg = e instanceof Error ? e.message : '';
       // 对话内容不合规（如最后一条不是用户发言）属于调用方错误
       if (msg.startsWith('规格对话需要')) return void res.status(400).json({ error: msg });
+      logDesktopDesignFailure('design-turn', endpoint, e, { durationMs: Date.now() - t0 });
       handleErr(res, e, '规格对话失败');
     }
   });
