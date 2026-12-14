@@ -196,6 +196,8 @@ npm run build    # 前端 Vite 生产打包 (dist/)
 npm run start    # 生产模式运行 server.ts
 ```
 
+本地部署循环可用 `scripts/deploy-monitor.mjs` 记录停摆并检查模型网关档位。接入方式见[部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#本地部署循环监控)。
+
 ---
 
 ## 密钥与环境变量配置
