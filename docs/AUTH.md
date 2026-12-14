@@ -60,6 +60,12 @@ AGENTPOD_PASSWORD_HASH='scrypt$16384$8$1$...'
 
 ## 交给部署的人：发布到 Cloudflare Tunnel 的要点
 
+**通过 Tunnel 暴露回环端口前，必须启用 AgentPod 登录。** 隧道在本机转发时，服务仍可正常绑定 `127.0.0.1`，因此单靠绑定地址无法保证公网请求需要登录。 [部署验收 #103](https://github.com/Grant-Huang/AgentPod/issues/103)
+
+1. 在受信任的部署终端运行 `npm run auth:hash`，把生成的密码保存在部署方的密码管理器。把 `AGENTPOD_USER` 和 `AGENTPOD_PASSWORD_HASH` 写入现有 AgentPod 服务的受保护环境。写入 dotenv 文件时用单引号包住完整的 scrypt 哈希，保留其中的美元符号。
+2. 同时设 `AGENTPOD_COOKIE_SECURE=1`。如果 `cloudflared` 在同机从回环连接，设 `AGENTPOD_TRUST_PROXY=loopback`。如果代理在其他地址，按实际受信任的代理地址设定信任范围。
+3. 用原有进程管理器重启 AgentPod 服务，核对启动日志中出现「登录已启用」。再从外部按 [T-NET-01 和 T-NET-04](DEPLOYMENT_TEST_CHECKLIST.md#5-网络与部署需要-cloudflare-tunnel-与公网域名) 检查匿名请求、Cookie 和两个出口的限速隔离。
+
 以下依据 Cloudflare 官方文档：`cloudflared` 是主动向外连接的，源站不需要对外开放入站端口，把域名映射到本地服务（如 `http://localhost:3000`）即可（[Cloudflare Tunnel](https://developers.cloudflare.com/tunnel/)）。
 
 1. **`cloudflared` 与 AgentPod 在同一台机器上**：`AGENTPOD_HOST` 保持默认 `127.0.0.1` 即可，端口不暴露给局域网。

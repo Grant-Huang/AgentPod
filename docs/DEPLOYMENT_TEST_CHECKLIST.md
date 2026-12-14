@@ -52,7 +52,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 | T-MOM-04 | P1 |  |  |
 | T-MOM-05 | P2 |  |  |
 | T-MOM-06 | P1 |  |  |
-| T-NET-01 | P0 |  |  |
+| T-NET-01 | P0 | 失败 | [#103](https://github.com/Grant-Huang/AgentPod/issues/103) 部署方报告未配置登录时公网访问会话返回 200。待在部署机配置并重启后复测 |
 | T-NET-02 | P0 |  |  |
 | T-NET-03 | P1 |  |  |
 | T-NET-04 | P1 |  |  |
@@ -217,13 +217,14 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 
 ### T-NET-01　登录与 Cookie　P0
 
-- **步骤**：从公网域名访问；用错误密码、正确密码各登录一次；检查登录后的 Cookie；退出登录。
-- **预期**：未登录访问任何 `/api/*`（除健康检查与登录接口）返回 401；登录后 Cookie 带 `HttpOnly`、`SameSite=Lax`、`Secure`；退出后立即失效。
+- **步骤** 按[隧道登录配置](AUTH.md#交给部署的人发布到-cloudflare-tunnel-的要点)重启部署服务。从公网域名先查看健康检查和登录状态，再检测匿名访问受保护接口。用错误密码、正确密码各登录一次，在浏览器检查登录 Cookie。退出后让同一浏览器再次请求受保护接口。
+- **通过标准** 健康检查保持 200，登录状态显示需要登录但当前未认证，匿名受保护接口返回 401。错误密码被拒绝，正确登录后的 Cookie 带 `HttpOnly`、`SameSite=Lax`、`Secure`，登录后能读取受保护接口。退出清除浏览器 Cookie，下一次请求返回 401。再按 T-NET-04 复测双出口登录限速。
 - **命令示例**：
 
 ```bash
 curl -s -o /dev/null -w "%{http_code}\n" https://<实际域名>/api/conversations
-curl -sI https://<实际域名>/ | grep -i set-cookie
+curl -s -o /dev/null -w "%{http_code}\n" https://<实际域名>/api/health
+curl -fsS https://<实际域名>/api/auth/me
 ```
 
 ### T-NET-02　响应头：桌面内嵌框架策略　P0
