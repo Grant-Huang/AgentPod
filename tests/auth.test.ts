@@ -359,6 +359,16 @@ describe('真实 server.ts 进程', () => {
     const base = `http://127.0.0.1:${port}`;
     await waitFor(async () => (await fetch(`${base}/api/health`)).ok);
     assert.match(out(), /登录已启用/);
+    const plainHealth = await fetch(`${base}/api/health`);
+    assert.deepEqual(await plainHealth.json(), { ok: true });
+    const healthWithTiers = await fetch(`${base}/api/health?tiers=1`);
+    assert.equal(healthWithTiers.status, 200);
+    assert.equal(healthWithTiers.headers.get('cache-control'), 'no-store');
+    const tierSummary = await healthWithTiers.json();
+    assert.deepEqual(Object.keys(tierSummary).sort(), ['localDefaults', 'ok']);
+    assert.deepEqual(Object.keys(tierSummary.localDefaults).sort(), ['escalation', 'lightweight']);
+    assert.equal(typeof tierSummary.localDefaults.lightweight, 'boolean');
+    assert.equal(typeof tierSummary.localDefaults.escalation, 'boolean');
 
     // 抽查 server.ts 里真实存在的几类路由：读、写、流式、设置密钥——都必须先登录
     for (const [method, p] of [
@@ -375,6 +385,16 @@ describe('真实 server.ts 进程', () => {
     const res = await login(base);
     assert.equal(res.status, 200);
     const c = cookieOf(res)!;
+    const gateway = await fetch(`${base}/api/gateway/providers`, { headers: { Cookie: c.pair } });
+    assert.equal(gateway.status, 200);
+    const { defaults } = await gateway.json();
+    assert.deepEqual(tierSummary, {
+      ok: true,
+      localDefaults: {
+        lightweight: defaults.lightweight.provider === 'local',
+        escalation: defaults.escalation.provider === 'local',
+      },
+    });
     const authed = await fetch(`${base}/api/skills`, { headers: { Cookie: c.pair } });
     assert.equal(authed.status, 200, '登录后真实接口可用');
 

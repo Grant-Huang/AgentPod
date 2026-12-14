@@ -356,7 +356,9 @@ node scripts/deploy-monitor.mjs fail --state "$monitor_state" --commit "$candida
 
 首次失败立即输出提交、步骤和已经停摆的分钟数。同一提交每跳过四个周期重复提醒，新提交自动清除旧的提醒状态。人工解除停摆时，同时清除循环的失败标记和监控状态文件。把标准错误交给循环现有的通知渠道。
 
-每次 `tick` 通过回环地址只读检查两个默认档位，任一档不是 `local` 时输出两档的 provider 和 modelId。正常状态不输出。若服务启用了登录，可在部署方的安全环境中注入有效会话的 Cookie 请求头到 `AGENTPOD_DEPLOY_PROBE_COOKIE`，过期后更新。认证失败会报告探测错误。探测提醒不改变原有部署决策。
+每次 `tick` 通过回环地址调用 `GET /api/health?tiers=1`。响应只提供两档默认是否为 `local` 的布尔值。监控无需登录，开启登录后也无需维护 Cookie。档位均为 `local` 时保持静默，漂移时输出受影响的档位。服务版本未提供档位摘要或请求失败时，单独报告探测错误。
+
+部署后在登录已启用的环境运行一次 `tick`。正常配置下确认没有鉴权或漂移提示，并检查匿名请求 `GET /api/gateway/providers` 仍返回 401。在隔离环境将一档默认切为非 `local`，再确认监控只报告该档漂移。需要查看具体模型时，使用登录会话从网关设置或受保护接口核对。 [Issue #107](https://github.com/Grant-Huang/AgentPod/issues/107)
 
 ### T-DEP-01　Docker 沙箱与 Pi Agent　P2
 

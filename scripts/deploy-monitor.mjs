@@ -30,21 +30,19 @@ function warnFailure(failure) {
 
 async function probeGateway(port) {
   try {
-    const cookie = process.env.AGENTPOD_DEPLOY_PROBE_COOKIE;
-    const response = await fetch(`http://127.0.0.1:${port}/api/gateway/providers`, {
-      headers: cookie ? { Cookie: cookie } : undefined,
+    const response = await fetch(`http://127.0.0.1:${port}/api/health?tiers=1`, {
       redirect: 'error',
       signal: AbortSignal.timeout(5000),
     });
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
-    const { defaults } = await response.json();
+    const health = await response.json().catch(() => null);
     const tiers = ['lightweight', 'escalation'];
-    if (tiers.some((tier) => typeof defaults?.[tier]?.provider !== 'string' || typeof defaults[tier].modelId !== 'string')) {
-      throw new Error('响应缺少默认档位的 provider/modelId');
+    if (health?.ok !== true || tiers.some((tier) => typeof health.localDefaults?.[tier] !== 'boolean')) {
+      throw new Error('健康检查响应缺少默认档位摘要');
     }
-    if (tiers.some((tier) => defaults[tier].provider !== 'local')) {
-      const actual = tiers.map((tier) => `${tier}=${defaults[tier].provider}/${defaults[tier].modelId}`);
-      console.warn(`[deploy] 网关默认档位漂移：${actual.join('，')}。两档均应为 local。`);
+    const drifted = tiers.filter((tier) => !health.localDefaults[tier]);
+    if (drifted.length) {
+      console.warn(`[deploy] 网关默认档位漂移：${drifted.join('、')} 未使用 local。`);
     }
   } catch (err) {
     console.warn(`[deploy] 无法检查网关默认档位：${err.message}`);
