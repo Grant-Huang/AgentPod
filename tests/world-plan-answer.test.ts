@@ -75,7 +75,7 @@ async function scripted(replies: Reply[]) {
   return { url: `http://127.0.0.1:${(server.address() as any).port}/v1`, bodies, close: () => { server.closeAllConnections?.(); server.close(); } };
 }
 
-async function run(prompt: string, replies: Reply[]) {
+async function run(prompt: string, replies: Reply[], maxSteps?: number) {
   const ep = await scripted(replies);
   const events: StreamEvent[] = [];
   try {
@@ -85,9 +85,9 @@ async function run(prompt: string, replies: Reply[]) {
       settings: {
         lightweight: { provider: 'local', modelId: 'light-m', baseUrl: ep.url },
         escalation: { provider: 'local', modelId: 'heavy-m', baseUrl: ep.url },
-        maxSteps: 4,
+        maxSteps: maxSteps ?? 4,
         sqlErrorThreshold: 2,
-        autoEscalate: false,
+        autoEscalate: maxSteps !== undefined,
       },
       emit: (e) => events.push(e),
     });
@@ -136,4 +136,21 @@ describe('主循环：只写计划不执行', () => {
     assert.equal(r.worldCalls, 1);
     assert.ok(!r.text.includes(PLAN_ANSWER_NOTICE));
   });
+});
+
+it('步数耗尽切换强模型时，保留世界工具定义和已取得的结果（#79）', async () => {
+  const prompt = '查询工单 WO-123 的迟交情况';
+  const r = await run(prompt, [
+    { tool: 'world_list', args: {} },
+    { tool: 'world_describe', args: { world_id: 'mes' } },
+    { text: '已查到制造执行系统的能力清单。' },
+  ], 1);
+  assert.deepEqual(r.bodies.map((body) => body.model), ['light-m', 'heavy-m', 'heavy-m']);
+  const resumed = r.bodies[1];
+  assert.ok(resumed.tools.some((tool: { function: { name: string } }) => tool.function.name === 'world_query'));
+  assert.ok(resumed.messages.some((message: { role: string; content: string }) => message.role === 'user' && message.content.includes(prompt)));
+  const previousResult = resumed.messages.find((message: { role: string }) => message.role === 'tool');
+  assert.equal(previousResult?.tool_call_id, 'call_1');
+  assert.match(previousResult?.content, /制造执行/);
+  assert.equal(r.worldCalls, 2);
 });

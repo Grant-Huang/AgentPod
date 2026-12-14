@@ -74,7 +74,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 
 | 清单外问题 | 发现于 | 处理 |
 | :-- | :-- | :-- |
-| 部署循环停摆无提醒、网关档位漂移探测（[issue #85](https://github.com/Grant-Huang/AgentPod/issues/85)） | 部署自动化 | 属于部署方自己的 `deploy.sh`，不在本仓库，由部署方处理 |
+| 部署循环停摆无提醒、网关档位漂移探测（[issue #85](https://github.com/Grant-Huang/AgentPod/issues/85)） | 部署自动化 | 仓库提供监控命令并完成假服务测试。部署方接入实际定时循环后验收 |
 
 ## 2. 优先级
 
@@ -325,6 +325,22 @@ AGENTPOD_HOST=0.0.0.0 node server.ts
 ---
 
 ## 8. 其他部署项
+
+### 本地部署循环监控
+
+在同一个串行部署循环中使用 `scripts/deploy-monitor.mjs`。状态文件放在持久且仅部署用户可写的目录，仓库目录外即可。以下命令的 `$candidate_sha` 是 fetch 得到的完整 SHA，`$failed_step` 是失败步骤名。
+
+```bash
+# 每个周期执行一次，放在“提交未变化/同一失败提交跳过”判断之前。
+node scripts/deploy-monitor.mjs tick --state "$monitor_state" --commit "$candidate_sha" --port "$PORT"
+
+# 部署失败时记录，保留现有的失败提交跳过规则。
+node scripts/deploy-monitor.mjs fail --state "$monitor_state" --commit "$candidate_sha" --step "$failed_step"
+```
+
+首次失败立即输出提交、步骤和已经停摆的分钟数。同一提交每跳过四个周期重复提醒，新提交自动清除旧的提醒状态。人工解除停摆时，同时清除循环的失败标记和监控状态文件。把标准错误交给循环现有的通知渠道。
+
+每次 `tick` 通过回环地址只读检查两个默认档位，任一档不是 `local` 时输出两档的 provider 和 modelId。正常状态不输出。若服务启用了登录，可在部署方的安全环境中注入有效会话的 Cookie 请求头到 `AGENTPOD_DEPLOY_PROBE_COOKIE`，过期后更新。认证失败会报告探测错误。探测提醒不改变原有部署决策。
 
 ### T-DEP-01　Docker 沙箱与 Pi Agent　P2
 

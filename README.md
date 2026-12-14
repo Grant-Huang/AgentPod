@@ -196,9 +196,13 @@ npm run build    # 前端 Vite 生产打包 (dist/)
 npm run start    # 生产模式运行 server.ts
 ```
 
+本地部署循环可用 `scripts/deploy-monitor.mjs` 记录停摆并检查模型网关档位。接入方式见[部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#本地部署循环监控)。
+
 ---
 
 ## 密钥与环境变量配置
+
+OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthropic/claude-sonnet-4.6`。如果已保存的模型失去可用端点，网关会提示在「模型网关」切换预设或填写可用的模型 ID。
 
 环境变量参考 [`.env.example`](.env.example)：
 
