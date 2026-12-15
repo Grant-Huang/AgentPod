@@ -727,17 +727,21 @@ function metricMentions(text: string, metrics: BrandEvidence['metrics']) {
 function metricCard(item: ZoneItem, metrics: BrandEvidence['metrics']): ZoneItem | undefined {
   const label = normalizeMetric(item.label);
   const withoutSeparator = (value: string) => normalizeMetric(value).replace(/[:：|｜·]/g, '');
+  const sameValue = (candidate: string, source: string) => {
+    const normalized = normalizeMetric(candidate);
+    return normalized === source || normalized.replace(/[项家条个]$/, '') === source;
+  };
   const matched = metrics.find(metric => {
     const sourceLabel = normalizeMetric(metric.label);
     const sourceValue = normalizeMetric(metric.value);
-    return (label === sourceLabel && [item.value, item.detail].some(part => normalizeMetric(part) === sourceValue))
+    return (label === sourceLabel && [item.value, item.detail].some(part => sameValue(part, sourceValue)))
       || withoutSeparator(item.label) === sourceLabel + sourceValue
       || withoutSeparator(item.label) === sourceValue + sourceLabel;
   });
   if (!matched) return { ...item, value: metricMentions(item.value, metrics), detail: metricMentions(item.detail, metrics) };
   const sourceValue = normalizeMetric(matched.value);
-  const value = normalizeMetric(item.value) === sourceValue ? '' : metricMentions(item.value, metrics);
-  const detail = normalizeMetric(item.detail) === sourceValue ? '' : metricMentions(item.detail, metrics);
+  const value = sameValue(item.value, sourceValue) ? '' : metricMentions(item.value, metrics);
+  const detail = sameValue(item.detail, sourceValue) ? '' : metricMentions(item.detail, metrics);
   return value || detail || item.tag ? { ...item, label: matched.label, value, detail } : undefined;
 }
 
@@ -757,12 +761,16 @@ function mergeBrandEvidence(page: Page, evidence: BrandEvidence): Page {
       if (logos.length && zone.kind === 'logo_wall') return [];
       if (metrics.length && zone.kind === 'cards') {
         const items = zone.items.flatMap(item => metricCard(item, metrics) ?? []);
-        return items.length ? [{ ...zone, items }] : [];
+        return items.length ? [{ ...zone, items, detail: metricMentions(zone.detail, metrics) }] : [];
       }
-      return [zone];
+      return metrics.length ? [{ ...zone, detail: metricMentions(zone.detail, metrics) }] : [zone];
     }),
   })).filter(row => row.zones.length);
-  return { ...page, zoneRows };
+  return {
+    ...page, zoneRows,
+    subtitle: metricMentions(page.subtitle, metrics),
+    quote: metricMentions(page.quote, metrics),
+  };
 }
 
 function renderBrandPage(slide: Slide, page: Page, number: number, theme: Palette, assets: {

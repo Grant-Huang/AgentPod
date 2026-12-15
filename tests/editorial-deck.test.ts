@@ -189,8 +189,10 @@ it('来源指标在说明卡片中改写成句子时去掉复述的数值并保�
   ] }];
   const artifact = await createArtifactFile({
     format: 'pptx', title: '证据', pptxRequest: request,
-    slidesJson: { slides: [{ title: '证据', layout: 'brand_composite', zoneRows: [
+    slidesJson: { slides: [{ title: '证据', layout: 'brand_composite',
+      subtitle: '已投入20+项制造研发专项', zoneRows: [
       { zones: [{ kind: 'cards', title: '案例', items: [
+        { label: '制造研发专项', value: '20+项' },
         { label: '项目情况', detail: '承接20+项制造研发专项，支持移动机器人联调。' },
         { label: '行业覆盖', detail: '深耕十大高端制造行业350+头部集团' },
         { label: '数据平台', detail: '已归档200+ TB工业数据供研发复盘' },
@@ -202,6 +204,8 @@ it('来源指标在说明卡片中改写成句子时去掉复述的数值并保�
   for (const text of ['承接制造研发专项', '支持移动机器人联调', '深耕高端制造行业', '头部集团', '已归档工业数据供研发复盘',
     '投入20+台机器人']) assert.ok(xml.includes(text), text);
   assert.doesNotMatch(xml, /承接20\+|十大高端制造|350\+头部|归档200\+/);
+  assert.doesNotMatch(xml, /20\+项/);
+  assert.match(xml, /已投入制造研发专项/);
 });
 
 it('Brand Deck 保留多区原生对象，并仅在明确选择品牌时嵌入配置的素材', async (t) => {
