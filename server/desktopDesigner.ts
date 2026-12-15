@@ -303,7 +303,9 @@ const PLAN_LIMITS = { items: 8, chars: 200 } as const;
 
 // 桌面创建是线性流程；规格校验、Manifest 规整、固化和运行态由确定性代码执行。
 const DESKTOP_MODEL_POLICY = {
-  designTurn: { tier: 'lightweight', thinking: 'off', maxOutputTokens: 2048, retryTier: 'escalation' },
+  // 规格 JSON 与回复文本一起输出，较长对话下 2048 会被截断（issue #115），基础预算取 4096；
+  // 仍被截断（finish_reason=length）时，只在同一端点放宽到 truncationRetryMaxOutputTokens 再试一次，再不行才换升级档。
+  designTurn: { tier: 'lightweight', thinking: 'off', maxOutputTokens: 4096, truncationRetryMaxOutputTokens: 8192, retryTier: 'escalation' },
   preview: { tier: 'escalation', thinking: 'off', maxOutputTokens: 16384, retryThinking: 'off' },
 } as const;
 
@@ -546,7 +548,16 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const policy = DESKTOP_MODEL_POLICY.designTurn;
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const usageBreakdown: ModelTokenRecord[] = [];
-  const run = async (endpoint: ModelEndpointConfig, tier: 'lightweight' | 'escalation') => {
+  /** 一次调用的结果：value 为整理成功的规格与回复；truncated 表示模型输出被长度上限截断（与"模型不可用"区分开） */
+  interface TurnAttempt {
+    value?: { spec: DesktopDesignSpec; reply: string };
+    truncated?: boolean;
+  }
+  const run = async (
+    endpoint: ModelEndpointConfig,
+    tier: 'lightweight' | 'escalation',
+    maxOutputTokens: number = policy.maxOutputTokens,
+  ): Promise<TurnAttempt> => {
     const response = await callModel({
       endpoint: designEndpoint(endpoint, policy.thinking),
       tier,
@@ -558,7 +569,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       ],
       allowTools: false,
       jsonMode: true,
-      maxOutputTokens: policy.maxOutputTokens,
+      maxOutputTokens,
       signal: params.signal,
     });
     addDesignUsage(usage, response.usage);
@@ -568,14 +579,21 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       parsed = extractJsonObject(response.text || '');
     } catch (error) {
       logDesktopDesignFailure('design-turn', endpoint, error, { usage: response.usage, modelCalls: 1, finishReason: response.finishReason });
-      return undefined;
+      return { truncated: response.finishReason === 'length' };
     }
     const spec = normalizeSpec(parsed?.spec, allWorlds);
-    if (JSON.stringify(spec) === JSON.stringify(emptySpec())) return undefined;
-    return { spec, reply: typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, 600) : '' };
+    if (JSON.stringify(spec) === JSON.stringify(emptySpec())) return { truncated: response.finishReason === 'length' };
+    return { value: { spec, reply: typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, 600) : '' } };
   };
 
-  let result = await run(params.endpoint, policy.tier);
+  let attempt = await run(params.endpoint, policy.tier);
+  // 被截断：同一端点放宽预算再试一次（模型本身可用，只是输出放不下）
+  if (!attempt.value && attempt.truncated) {
+    params.signal?.throwIfAborted();
+    attempt = await run(params.endpoint, policy.tier, policy.truncationRetryMaxOutputTokens);
+  }
+  let result = attempt.value;
+  let truncated = attempt.truncated === true;
   const fallback = params.fallbackEndpoint;
   if (!result && fallback && (
     fallback.provider !== params.endpoint.provider ||
@@ -584,7 +602,9 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   )) {
     params.signal?.throwIfAborted();
     try {
-      result = await run(fallback, policy.retryTier);
+      const retried = await run(fallback, policy.retryTier);
+      result = retried.value;
+      truncated = truncated && retried.truncated === true;
     } catch (err) {
       if (params.signal?.aborted) throw err;
       logDesktopDesignFailure('design-turn', fallback, err);
@@ -594,7 +614,10 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const spec = result?.spec ?? prevSpec;
   const reply = result
     ? result.reply || '已整理设计规格，请核对目标、数据缺口和待确认事项。'
-    : '这次没能整理出可用的规格，已保留原规格。请在模型网关选用可用的指令模型，例如关思考的 DeepSeek Flash，再试一次。';
+    : truncated
+      // 模型是可用的，只是本轮输出放不下规格：建议精简或分几次说，而不是换模型（issue #115）
+      ? '这次没能整理出可用的规格：模型输出被长度上限截断，已保留原规格。请精简对话或把需求分几次说，再试一次。'
+      : '这次没能整理出可用的规格，已保留原规格。请在模型网关选用可用的指令模型，例如关思考的 DeepSeek Flash，再试一次。';
 
   const prevRevision = Number.isInteger(params.specRevision) && (params.specRevision as number) >= 0 ? (params.specRevision as number) : 0;
   const changed = JSON.stringify(spec) !== JSON.stringify(prevSpec);

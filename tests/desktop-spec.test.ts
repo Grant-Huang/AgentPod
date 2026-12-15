@@ -279,6 +279,68 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.equal(r.spec.goal, spec().goal);
   });
 
+  it('输出预算：基础 4096；被截断（finish_reason=length）时同端点放宽到 8192 再试一次，不先换升级档（issue #115）', async () => {
+    const budgets: Array<number | undefined> = [];
+    const tiers: string[] = [];
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: '做工单看板' }],
+      specRevision: 1,
+      endpoint: ENDPOINT,
+      fallbackEndpoint: { provider: 'local', modelId: 'never-called' },
+      reg: makeRegistry(),
+      invokeModel: async (req) => {
+        budgets.push(req.maxOutputTokens);
+        tiers.push(req.tier);
+        // 第一次：规格 JSON 写到一半被截断；第二次预算放宽后完整输出
+        if (budgets.length === 1) return { text: '{"reply":"好","spec":{"goal":"看板","sections":["KPI"', finishReason: 'length', toolCalls: [] };
+        return { text: JSON.stringify({ reply: '已整理', spec: spec() }), finishReason: 'stop', toolCalls: [] };
+      },
+    });
+    assert.deepEqual(budgets, [4096, 8192], '先 4096，被截断后同端点放宽到 8192');
+    assert.deepEqual(tiers, ['lightweight', 'lightweight'], '放宽重试仍在同一档，没有急着换升级档');
+    assert.equal(r.reply, '已整理');
+    assert.equal(r.specRevision, 2, '重试成功后规格正常落地、修订号 +1');
+  });
+
+  it('始终被截断：如实说是输出被截断并建议精简对话，不再误导成「换模型」；规格与修订号保持不变', async () => {
+    const prev = spec();
+    let calls = 0;
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: '做工单看板' }],
+      spec: prev,
+      specRevision: 4,
+      endpoint: ENDPOINT,
+      reg: makeRegistry(),
+      invokeModel: async () => {
+        calls += 1;
+        return { text: '{"reply":"好","spec":{"goal":', finishReason: 'length', toolCalls: [] };
+      },
+    });
+    assert.equal(calls, 2, '基础预算一次加放宽预算一次，没有无限重试');
+    assert.match(r.reply, /截断/);
+    assert.match(r.reply, /精简对话/);
+    assert.doesNotMatch(r.reply, /选用可用的指令模型/, '截断不是模型不可用，不能建议换模型');
+    assert.equal(r.specRevision, 4);
+    assert.deepEqual(r.spec.goal, prev.goal);
+  });
+
+  it('不是截断的失败（模型返回垃圾）：不做同端点放宽重试，仍给原来的提示', async () => {
+    let calls = 0;
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: 'x' }],
+      specRevision: 2,
+      endpoint: ENDPOINT,
+      reg: makeRegistry(),
+      invokeModel: async () => {
+        calls += 1;
+        return { text: '这不是 JSON', finishReason: 'stop', toolCalls: [] };
+      },
+    });
+    assert.equal(calls, 1, '没有被截断就不放宽预算重试');
+    assert.match(r.reply, /选用可用的指令模型/);
+    assert.doesNotMatch(r.reply, /截断/);
+  });
+
   it('规格没变化：修订号不动（"可生成"卡片不会无故过期）；回传的旧规格同样被重新规整', async () => {
     const reg = makeRegistry();
     const prev = spec();
