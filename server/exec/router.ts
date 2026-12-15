@@ -61,6 +61,10 @@ const PURE_TEXT_WITH_CONTEXT = [
 /** 提问里明显指向已载入的表格/文档内容：即便是翻译/润色类也必须看得到内容，不能交给 Direct */
 const REFERS_TO_LOADED_DATA = /(这份|这个|该|上传|表格|文档|文件|工作簿|数据|报告|sheet|表里|文中|文里|表头|字段)/i;
 
+export function isPresentationRequest(prompt: string): boolean {
+  return /(?:生成|创建|制作|导出|做一?份|做个|转成|转换成|写一份|另存为|输出).{0,36}(?:\bpptx?\b|幻灯片|演示文稿)/i.test(prompt);
+}
+
 /** 返回 null 表示规则无法确定，交由 Direct 的单次模型调用自行判定 */
 export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
   const { prompt, tables, docs } = ctx;
@@ -74,6 +78,7 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
 
   if (ctx.customSkillHit) return { target: 'native', reason: '命中自定义技能触发词' };
   if (ctx.dagHit) return { target: 'native', reason: '命中 DAG 工作流' };
+  if (isPresentationRequest(text)) return { target: 'native', reason: '生成演示文稿文件' };
 
   for (const { re, reason } of NATIVE_HINTS) {
     if (re.test(text)) return { target: 'native', reason };

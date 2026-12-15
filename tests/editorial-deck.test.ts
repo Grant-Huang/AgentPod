@@ -1,0 +1,213 @@
+import assert from 'node:assert/strict';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { it } from 'node:test';
+import JSZip from 'jszip';
+import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
+import { fastRoute } from '../server/exec/router.ts';
+import { runHarnessSession } from '../server/harness.ts';
+import { preparePptxRequest } from '../server/pptxRequest.ts';
+import type { StreamEvent } from '../src/shared/types.ts';
+
+async function parts(id: string) {
+  const file = getStoredArtifact(id);
+  assert.ok(file);
+  assert.equal(file.mimeType, 'application/vnd.openxmlformats-officedocument.presentationml.presentation');
+  const zip = await JSZip.loadAsync(file.buffer);
+  return { zip, read: (name: string) => zip.file(name)?.async('string') };
+}
+
+it('Editorial Deck 输出可编辑版式、可替换图片占位、主题与独立备注，并兼容旧数组', async () => {
+  const artifact = await createArtifactFile({
+    format: 'pptx', title: '运营路径',
+    slidesJson: JSON.stringify({ theme: 'epichust', slides: [
+      { layout: 'cover', title: '运营路径', highlight: ['路径'], notes: '只在备注里介绍下一章' },
+      { layout: 'compare_visual', title: '两个入口', items: [{ label: '当前' }, { label: '目标' }],
+        visuals: [{ label: '旧流程', steps: ['人工汇总', '审核'] }, { label: '计划页', placeholder: 'picture' }] },
+      { layout: 'group_cards', title: '能力分组', items: [
+        { group: '设计', label: '定义口径', detail: '按班次', tag: '已核对' },
+        { group: '设计', label: '选择来源', detail: '工单快照' },
+      ] },
+      { layout: 'transform_columns', title: '职责转变', items: [{ label: '取数', value: '手工 → 自动', detail: '保留来源' }] },
+    ] }),
+  });
+  const { zip, read } = await parts(artifact.artifactId);
+  const cover = await read('ppt/slides/slide1.xml');
+  assert.match(cover ?? '', /109040/);
+  assert.match(cover ?? '', /<a:t>路径<\/a:t>/);
+  assert.doesNotMatch(cover ?? '', /只在备注/);
+  assert.match(await read('ppt/notesSlides/notesSlide1.xml') ?? '', /只在备注里介绍下一章/);
+  const comparison = await read('ppt/slides/slide2.xml');
+  assert.match(comparison ?? '', /人工汇总/);
+  assert.match(comparison ?? '', /<p:pic>/);
+  assert.ok(zip.file(/^ppt\/media\/.*\.png$/).length);
+  assert.match(await read('ppt/slides/slide3.xml') ?? '', /定义口径/);
+  assert.match(await read('ppt/slides/slide4.xml') ?? '', /手工 → 自动/);
+  const fallbackPng = await zip.file(/^ppt\/media\/.*\.png$/)[0].async('nodebuffer');
+  const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 36"><rect width="32" height="18" fill="#109040"/></svg>';
+  const vectorArtifact = await createArtifactFile({
+    format: 'pptx', title: '矢量和兜底',
+    slidesJson: JSON.stringify({ slides: [{ layout: 'image_two_up', title: '架构图', visuals: [
+      { label: '原图', svg, imageData: `data:image/png;base64,${fallbackPng.toString('base64')}` },
+      { label: '仅静态预览', svg: '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.com/external.png"/></svg>',
+        imageData: `data:image/png;base64,${fallbackPng.toString('base64')}` },
+    ] }] }),
+  });
+  const vectorDeck = await parts(vectorArtifact.artifactId);
+  assert.match(await vectorDeck.read('ppt/slides/slide1.xml') ?? '', /asvg:svgBlip/);
+  const vectors = vectorDeck.zip.file(/^ppt\/media\/.*\.svg$/);
+  assert.equal(vectors.length, 1);
+  assert.equal(await vectors[0].async('string'), svg);
+  const previews = await Promise.all(vectorDeck.zip.file(/^ppt\/media\/.*\.png$/).map(file => file.async('nodebuffer')));
+  assert.ok(previews.length >= 2 && previews.every(png => png.equals(fallbackPng)));
+
+  const legacy = await createArtifactFile({
+    format: 'pptx', title: '旧版',
+    slidesJson: JSON.stringify([{ title: '旧版', bullets: ['保留旧要点'], notes: '备注',
+      table: { headers: ['列一', '列二'], rows: [['', '观测值']] } }]),
+  });
+  const legacySlide = await (await parts(legacy.artifactId)).read('ppt/slides/slide1.xml');
+  assert.match(legacySlide ?? '', /保留旧要点/);
+  assert.match(legacySlide ?? '', /观测值/);
+  assert.match(legacySlide ?? '', /<a:tbl>/);
+
+  await assert.rejects(createArtifactFile({ format: 'pptx', title: '无效结构', slidesJson: '{', content: '## 小结' }), /结构 JSON 无效/);
+  const fallback = await createArtifactFile({ format: 'pptx', title: '大纲', content: '## 小结\n- 回退要点' });
+  assert.match(fallback.previewContent ?? '', /回退要点/);
+});
+
+it('从错放在 content 的 JSON 恢复 PPTX，并校验页数、版式字段及来源指标', async () => {
+  const request = await preparePptxRequest('请根据第 1、5、20、24 页输出四页 Brand Deck PPTX', []);
+  assert.equal(request?.count, 4);
+  assert.deepEqual(request?.sourcePages, [1, 5, 20, 24]);
+  assert.ok(request);
+  const zone = { kind: 'flow', items: [{ label: '流程', detail: '流程解释应保留' }] };
+  const slides = [
+    { layout: 'brand_cover', title: '封面' },
+    { layout: 'brand_composite', title: '架构', zoneRows: [{ zones: [zone] }] },
+    { layout: 'brand_composite', title: '证据', zoneRows: [{ zones: [{ kind: 'cards', items: ['案例'] }] }] },
+    { layout: 'brand_closing', title: '封底', items: [{ label: '收束' }] },
+  ];
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jsgUAAAAASUVORK5CYII=';
+  request.evidence = [{
+    page: 20, text: '', metrics: [{ label: '工业数据积累', value: '200+ TB' }],
+    logos: [{ label: '汽车整车', images: [png] }],
+  }];
+  const issue = (nextSlides: unknown[]) => createArtifactFile({
+    format: 'pptx', title: '实测', pptxRequest: request, content: JSON.stringify({ slides: nextSlides }),
+  });
+  const repaired = await parts((await issue(slides)).artifactId);
+  assert.equal(repaired.zip.file(/^ppt\/slides\/slide\d+\.xml$/).length, 4);
+  assert.match(await repaired.read('ppt/slides/slide2.xml') ?? '', /流程解释应保留/);
+  assert.match(await repaired.read('ppt/slides/slide3.xml') ?? '', /200\+ TB/);
+  assert.match(await repaired.read('ppt/slides/slide3.xml') ?? '', /<p:pic>/);
+  const fixed = await createArtifactFile({
+    format: 'pptx', title: '固定页组', pptxRequest: request,
+    slidesJson: { cover: { title: '品牌封面' }, body: slides.slice(1, -1), closing: { title: '品牌封底' } },
+  });
+  assert.equal((await parts(fixed.artifactId)).zip.file(/^ppt\/slides\/slide\d+\.xml$/).length, 4);
+  await assert.rejects(issue(slides.slice(0, 2)), /需要恰好 4 页/);
+  await assert.rejects(issue(slides.map((slide, i) => i === 0 ? { ...slide, layout: 'cover' } : slide)), /须使用 brand_cover/);
+  await assert.rejects(issue(slides.map((slide, i) => i === 1 ? { ...slide, zoneRows: [{ zones: [{ kind: 'flow',
+    items: [{ label: '流程', tag: '会丢失' }] }] }] } : slide)), /items.tag 不会显示/);
+  await assert.rejects(issue(slides.map((slide, i) => i === 2 ? { ...slide, zoneRows: [{ zones: [{ kind: 'stats',
+    items: [{ label: '产线覆盖', value: '200+ TB' }] }] }] } : slide)), /标签、数值或单位与原稿不符/);
+});
+
+it('Brand Deck 保留多区原生对象，并仅在明确选择品牌时嵌入配置的素材', async (t) => {
+  const brandDir = mkdtempSync(join(tmpdir(), 'agentpod-brand-test-'));
+  const previous = process.env.AGENTPOD_EPICHUST_ASSET_DIR;
+  t.after(() => {
+    if (previous === undefined) delete process.env.AGENTPOD_EPICHUST_ASSET_DIR;
+    else process.env.AGENTPOD_EPICHUST_ASSET_DIR = previous;
+    rmSync(brandDir, { recursive: true, force: true });
+  });
+  const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jsgUAAAAASUVORK5CYII=', 'base64');
+  for (const file of ['logo', 'cover-slogan', 'closing-slogan']) writeFileSync(join(brandDir, `${file}.png`), image);
+  process.env.AGENTPOD_EPICHUST_ASSET_DIR = brandDir;
+  const slides = [
+    { layout: 'brand_cover', title: '品牌封面', statement: '可编辑的开场文字' },
+    { layout: 'brand_composite', title: '多区架构', quote: '复用共同底座', zoneRows: [
+      { zones: [{ kind: 'stats', items: [{ label: '已完成', value: '20+' }] }] },
+      { weight: 3, zones: [
+        { kind: 'flow', title: '业务流程', items: [{ label: '接入' }, { label: '执行' }] },
+        { kind: 'logo_wall', title: '客户分组', items: [{ label: '汽车', detail: '客户名称' }] },
+      ] },
+    ] },
+    { layout: 'brand_closing', title: '品牌封底', items: [{ label: '第一项', detail: '回顾内容' }] },
+  ];
+  const artifact = await createArtifactFile({
+    format: 'pptx', title: '业务计划', slidesJson: JSON.stringify({ brand: 'epichust', footer: '内部资料', slides }),
+  });
+  const { zip, read } = await parts(artifact.artifactId);
+  assert.equal(zip.file(/^ppt\/slides\/slide\d+\.xml$/).length, 3);
+  const cover = await read('ppt/slides/slide1.xml') ?? '';
+  const composite = await read('ppt/slides/slide2.xml') ?? '';
+  const closing = await read('ppt/slides/slide3.xml') ?? '';
+  assert.match(cover, /可编辑的开场文字/);
+  assert.match(cover, /封面书法标语/);
+  assert.match(composite, /<p:sp>/);
+  assert.match(composite, /<a:tailEnd type="triangle"/);
+  for (const value of ['20+', '接入', '执行', '客户名称', '复用共同底座', '内部资料']) assert.ok(composite.includes(value));
+  assert.match(closing, /回顾内容/);
+  assert.match(closing, /封底书法标语/);
+  assert.match(composite, /品牌标志/);
+  assert.ok(zip.file(/^ppt\/media\/.*\.png$/).length >= 3);
+  assert.match(artifact.previewContent ?? '', /客户名称/);
+
+  const unbranded = await createArtifactFile({
+    format: 'pptx', title: '只套用配色', slidesJson: JSON.stringify({ theme: 'epichust', slides: slides.slice(0, 1) }),
+  });
+  assert.equal((await parts(unbranded.artifactId)).zip.file(/^ppt\/media\/.*\.png$/).length, 0);
+  await assert.rejects(createArtifactFile({
+    format: 'pptx', title: '空区块', slidesJson: JSON.stringify({ slides: [{ layout: 'brand_composite' }] }),
+  }), /需要 1–5 个 zoneRows/);
+});
+
+it('会话生成演示文稿时选择更新后的内置技能并返回可下载 PPTX', async () => {
+  const prompt = '把之前的会议纪要转成一份演示文稿';
+  assert.equal(fastRoute({ prompt, tables: [], docs: [] })?.target, 'native');
+  const requests: string[] = [];
+  const model = http.createServer(async (req, res) => {
+    const chunks: Buffer[] = [];
+    for await (const chunk of req) chunks.push(chunk);
+    requests.push(Buffer.concat(chunks).toString());
+    const args = {
+      format: 'pptx', title: '会议决策',
+      deck: { theme: 'navy', slides: [{ layout: 'viewpoint', title: '先确认交期', statement: '交付日期待确认' }] },
+    };
+    const message = requests.length === 1
+      ? { tool_calls: [{ id: 'deck-1', type: 'function', function: { name: 'create_artifact', arguments: JSON.stringify(args) } }] }
+      : { content: '已生成会议决策演示文稿。' };
+    res.setHeader('Content-Type', 'application/json');
+    res.end(JSON.stringify({ choices: [{ message }] }));
+  });
+  await new Promise<void>(resolve => model.listen(0, '127.0.0.1', resolve));
+  const baseUrl = `http://127.0.0.1:${(model.address() as AddressInfo).port}/v1`;
+  try {
+    const events: StreamEvent[] = [];
+    await runHarnessSession({
+      prompt,
+      history: [{ role: 'assistant', content: '会议纪要已经整理。' }],
+      settings: {
+        lightweight: { provider: 'local', modelId: 'scripted', baseUrl },
+        escalation: { provider: 'local', modelId: 'scripted', baseUrl },
+        sqlErrorThreshold: 2, maxSteps: 3, autoEscalate: false, disableDag: true,
+      },
+      emit: event => events.push(event),
+    });
+    assert.match(requests[0], /整份统一主题/);
+    assert.match(requests[0], /"deck":\{"type":"object"/);
+    const artifact = events.find(event => event.type === 'artifact')?.artifact;
+    assert.ok(artifact);
+    assert.equal(artifact.format, 'pptx');
+    assert.match(artifact.downloadUrl, /\/api\/artifacts\/.+\/download$/);
+    assert.match(await (await parts(artifact.artifactId)).read('ppt/slides/slide1.xml') ?? '', /交付日期待确认/);
+  } finally {
+    model.closeAllConnections();
+    await new Promise<void>(resolve => model.close(() => resolve()));
+  }
+});

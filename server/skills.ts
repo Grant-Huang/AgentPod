@@ -168,15 +168,21 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
   },
   {
     id: 'artifact-office-docs',
-    name: 'Word (DOCX) 与 PowerPoint (PPTX) 自动排版工坊',
+    name: 'Editorial Deck 编辑风 PPTX 与 Word 排版',
     description:
-      '根据需求或已有数据/文档上下文生成可下载的真实 Word (.docx) 报告或 PowerPoint (.pptx) 幻灯片。',
+      '生成原生可编辑的咨询汇报和品牌商业计划书 PPTX，支持多区块排版、品牌封面封底及备注。也可生成 Word 报告。',
     workflow: 'artifact_creation',
-    triggers: ['ppt', 'pptx', '幻灯片', '演示文稿', 'word', 'docx', '汇报材料', '方案书'],
+    triggers: ['ppt', 'pptx', '幻灯片', '演示文稿', '编辑风', '咨询风', 'brand-deck', 'word', 'docx', '汇报材料', '方案书'],
     instructions: [
       '1. 当用户要求生成 PPT/PPTX 或 Word/DOCX 文件时，必须调用 create_artifact 工具（format 为 "pptx" 或 "docx"）。',
-      '2. 生成 PPTX 时提供结构化的 slidesJson（每页含 title、subtitle、bullets、notes 等），确保每页要点精炼（3-5 条）、逻辑递进。',
-      '3. 生成 DOCX 时提供结构化的 sectionsJson（含 heading、paragraphs、bullets、table），保证公文/商业报告结构严谨。',
+      '2. PPTX 调用 {format:"pptx",title,deck:{theme,slides}}，deck 直接用对象，避免手写 JSON 字符串。需要图像参数等高级字段时可用 slidesJson。content 只用于明确的 Markdown 大纲。先检查页数、布局及必填字段。整份统一主题。classic 默认，另有 epichust、navy、violet、carbon、teal。',
+      '3. 每页用标题写出一个判断，highlight 数组只标 1–2 个关键词。用 subtitle 补充口径或证据。正文保留观点与事实，每页只选一个主布局。转场、阅读提示和解释放入 notes。缺资料时标注缺口，勿编造数据、来源或图像。',
+      '4. 观点用 viewpoint 的 statement、tags 和 bullets。数据栏、编号网格、流程、公式、文字对比、时间线和大数字通过 data_columns、number_grid、flow、formula、compare、timeline、stats 及 items 表达。items 支持 label、value、detail、tag、group。',
+      '5. 左右图对照用 compare_visual 和两个 visuals。主视觉、双图、三联图分别用 image_hero、image_two_up、image_triptych。visuals 可提供 label、detail、steps 或现成的 imageData（PNG 数据 URI）。若已有配套 PNG，可同时传入静态 svg 原文。缺图时用 detail 写明要求，或用 placeholder="picture" 留可替换图片位。分组卡片用 group_cards（最多三组，每组最多两卡）；转变栏用 transform_columns，value 写成「A → B」。',
+      '6. 用户要求 Brand Deck、密集商业风或品牌 BP 时，规划结论与证据的层次，用 brand_cover 开场、brand_composite 编排多区正文、brand_closing 收束。仅在用户指定 EpicHust 品牌时传 brand:"epichust"，复用部署方配置的 Logo 和首尾标语；footer 填用户指定的页脚。封面用 eyebrow、title、subtitle、tags、statement，封底 items 最多三项（label、detail、tag）。',
+      '7. brand_composite 用 eyebrow、title、subtitle、quote（底部结论）与 zoneRows: [{weight,zones:[{kind,weight,title,detail,tone,columns,items}]}]。1–5 行，每行 1–3 区。cards 的 items 用 label、value、detail、tag；flow 每个节点用独立的 label，可带 value、detail；stats 用 label 和带单位的数字 value；banner 用 title 和 detail，无 items；logo_wall 按组用 label、detail 或已提供的 PNG。若会话标出原 PDF 已提取的指标或 Logo，渲染器会在同页自动放入，zoneRows 只编排其余原稿内容。出稿失败按工具错误修正后重试。',
+      '8. 表格用 table 和 { headers, rows }。常规编辑风仅在已有确切引言或来源时填 quote。生成后在产物卡片交付 PPTX。',
+      '9. DOCX 继续使用 sectionsJson（含 heading、paragraphs、bullets、table）。',
     ].join('\n'),
     tools: ['create_artifact', 'run_sql', 'web_search'],
     builtIn: true,
@@ -234,7 +240,7 @@ export const SKILL_MARKETPLACE_TEMPLATES: SkillTemplate[] = [
     category: '演示排版',
     triggers: ['会议转ppt', '纪要转ppt', '汇报幻灯片', '转成ppt'],
     instructions:
-      '提取关键结论、时间节点、责任人与待办事项，拆分为 5-8 页逻辑清晰的 slidesJson 并调用 create_artifact(format="pptx") 生成可下载文件。',
+      '提取关键结论、时间节点、责任人与待办事项。使用 Editorial Deck 的 { theme, slides } 规划 5–8 页，按需选 viewpoint、timeline、table，解释放入 notes，并调用 create_artifact(format="pptx")。',
     tools: ['create_artifact'],
   },
   {

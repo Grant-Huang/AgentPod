@@ -47,7 +47,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - 支持调用 `create_artifact` 在服务端真实打包生成并预览/下载四类产物：
   - **Markdown (`.md`)**：自动排版元信息、对比表格、Mermaid 架构/流程图与检查清单。
   - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，支持弹窗实时预览。
-  - **Word (`.docx`)** & **PowerPoint (`.pptx`)**：基于 `docx` 与 `pptxgenjs` 编译生成结构化标准办公文档。
+  - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，可校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
 
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`, `src/components/AbJudgeModal.tsx`)
 - 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：支持从模型、思考强度、技能指令、DAG、系统提示词、完整组合或会议视角中选择对比维度，为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
@@ -220,6 +220,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 | `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` | 本地**轻量档**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8201/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_ESCALATION_BASE_URL` | 本地**升级档（重推理）**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8200/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_BASE_URL` | 本地推理的通用默认地址（默认 `http://localhost:11434/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
+| `AGENTPOD_EPICHUST_ASSET_DIR` | EpicHust 品牌 PPTX 的标志和首尾页标语目录，可选 | 部署环境变量，文件名见 [PPTX 配置](docs/EDITORIAL_DECK.md) |
 | `LOCAL_LLM_API_KEY` | 仅严格模式的本地服务（如要求 Bearer 的 vLLM）；不设则不发送 Authorization | 环境变量 |
 | `PORT` | 服务监听端口（默认 `3000`） | 环境变量 |
 | `AGENTPOD_DIRECT_FIRST` | 设为 `0` 回退到原单体 harness（默认启用 Direct-first） | 环境变量 |

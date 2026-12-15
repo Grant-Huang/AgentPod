@@ -8,6 +8,18 @@ import type {
 } from '../src/shared/types.ts';
 
 const documentStore = new Map<string, UploadedDocumentContext>();
+const pdfBuffers = new Map<string, Buffer>();
+const MAX_PDF_BYTES = 64 * 1024 * 1024;
+let storedPdfBytes = 0;
+
+function forgetPdf(docId: string) {
+  storedPdfBytes -= pdfBuffers.get(docId)?.length ?? 0;
+  pdfBuffers.delete(docId);
+}
+
+export function getDocumentPdf(docId: string): Buffer | undefined {
+  return pdfBuffers.get(docId);
+}
 
 const MAX_STORED_DOCS = 60;
 const MAX_DOC_TEXT_CHARS = 80_000;
@@ -272,9 +284,21 @@ export async function ingestDocumentBuffer(
 
   if (documentStore.size >= MAX_STORED_DOCS) {
     const oldestKey = documentStore.keys().next().value;
-    if (oldestKey) documentStore.delete(oldestKey);
+    if (oldestKey) {
+      documentStore.delete(oldestKey);
+      forgetPdf(oldestKey);
+    }
   }
   documentStore.set(docId, docCtx);
+  if (fileType === 'pdf' && buffer.length <= MAX_PDF_BYTES) {
+    while (storedPdfBytes + buffer.length > MAX_PDF_BYTES) {
+      const oldest = pdfBuffers.keys().next().value;
+      if (!oldest) break;
+      forgetPdf(oldest);
+    }
+    pdfBuffers.set(docId, buffer);
+    storedPdfBytes += buffer.length;
+  }
 
   return {
     docId: docCtx.docId,
@@ -323,6 +347,7 @@ export function updateDocumentContent(
 ): UploadedDocumentSummary | null {
   const doc = documentStore.get(docId);
   if (!doc) return null;
+  forgetPdf(docId);
   const trimmed = nextText.trim();
   const fullText =
     trimmed.length > MAX_DOC_TEXT_CHARS
@@ -369,7 +394,10 @@ export function createManualDocumentContext(
 
   if (documentStore.size >= MAX_STORED_DOCS) {
     const oldestKey = documentStore.keys().next().value;
-    if (oldestKey) documentStore.delete(oldestKey);
+    if (oldestKey) {
+      documentStore.delete(oldestKey);
+      forgetPdf(oldestKey);
+    }
   }
   documentStore.set(docId, docCtx);
   return getDocumentSummary(docId)!;
