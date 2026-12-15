@@ -29,6 +29,7 @@ import {
   invokeDesktopOperation,
   invokeManifestOperation,
   toDesktopSummary,
+  withAffectedWorlds,
 } from './desktops.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
@@ -70,8 +71,12 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
   });
 
   /** 活跃桌面列表（不含已归档）及个人历史库数量 */
-  r.get('/', (_req, res) => {
-    res.json({ desktops: store().list(), archivedCount: store().listArchived().length });
+  r.get('/', async (_req, res) => {
+    try {
+      res.json({ desktops: await withAffectedWorlds(store().list(), reg()), archivedCount: store().listArchived().length });
+    } catch (e) {
+      handleErr(res, e, '读取桌面列表失败');
+    }
   });
 
   /** 个人历史桌面库列表（仅当前账号可见） */

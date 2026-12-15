@@ -119,6 +119,13 @@ export interface OperationsDesktop {
   updatedAt: string;
 }
 
+/** 已固化桌面绑定的某个世界当前不可用（如业务域冲突、服务不可用、已不在配置中）。reason 是固定说明，不含连接信息。 */
+export interface DesktopAffectedWorld {
+  worldId: string;
+  label: string;
+  reason: string;
+}
+
 export interface DesktopSummary {
   id: string;
   name: string;
@@ -139,6 +146,8 @@ export interface DesktopSummary {
   acceptsParams: string[];
   versionCount: number;
   updatedAt: string;
+  /** 绑定的世界里当前不可用的那些；没有受影响的世界时不带此字段。只在桌面列表接口里计算 */
+  affectedWorlds?: DesktopAffectedWorld[];
 }
 
 /**

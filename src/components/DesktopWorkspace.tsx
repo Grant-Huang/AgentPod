@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
+  AlertTriangle,
   ArrowLeft,
   Code2,
   LayoutDashboard,
@@ -164,6 +165,8 @@ export function DesktopWorkspace({
     ? activeDesktop.versions.find((v) => v.id === activeDesktop.activeVersionId) ?? null
     : null;
   const liveStatus = activeDesktop ? statusByDesktop[activeDesktop.id] : undefined;
+  /** 绑定的世界当前不可用（来自桌面列表接口）：已固化桌面的面板会读不到数据，要把原因说清楚（issue #121） */
+  const affectedWorlds = activeDesktop ? allDesktops.find((d) => d.id === activeDesktop.id)?.affectedWorlds : undefined;
 
   return (
     <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
@@ -423,6 +426,25 @@ export function DesktopWorkspace({
           {/* 画布 + 可选源码审阅 + 浮动可收起可移动的桌面专属会话框 */}
           <div className="flex-1 flex min-h-0 overflow-hidden">
             <div ref={canvasContainerRef} className="flex-1 flex flex-col min-w-0 min-h-0 relative">
+              {affectedWorlds && affectedWorlds.length > 0 && (
+                <div
+                  role="status"
+                  data-testid="desktop-affected-worlds"
+                  className="shrink-0 flex items-start gap-2 px-3 py-2 border-b border-amber-200 bg-amber-50 text-amber-900 text-xs"
+                >
+                  <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={1.5} />
+                  <div className="min-w-0">
+                    <div className="font-medium">本桌面绑定的外部世界当前不可用，依赖它们的面板会读不到数据</div>
+                    <ul className="mt-0.5 space-y-0.5 text-amber-800">
+                      {affectedWorlds.map((w) => (
+                        <li key={w.worldId} className="break-words">
+                          {w.label}：{w.reason}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                </div>
+              )}
               {sourceInspectOpen && activeVersion ? (
                 <div className="flex-1 overflow-auto p-4 bg-slate-50 space-y-4 text-xs">
                   <div>

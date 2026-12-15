@@ -282,7 +282,7 @@ desktopId?: string;
 
 | 方法与路径 | 说明 |
 |---|---|
-| `GET /api/desktops` | 列出所有活跃工作桌面摘要及个人历史库数量（`{ desktops, archivedCount }`） |
+| `GET /api/desktops` | 列出所有活跃工作桌面摘要及个人历史库数量（`{ desktops, archivedCount }`）。绑定的世界当前不可用（业务域冲突、服务不可用、已不在配置中）的桌面，摘要里带 `affectedWorlds: [{ worldId, label, reason }]`，界面据此在桌面顶部提示；`reason` 是固定说明，不含连接信息。这个字段只在列表接口里按当时的世界状态计算，不写进存储，也不改变任何调用行为（拦截仍由 WorldRegistry 在调用时执行）。读世界总览最多等 3 秒，超时或失败就不标注，不影响列表本身 |
 | `GET /api/desktops/archived` | 列出个人历史桌面归档库条目 |
 | `GET /api/desktops/worlds` | 返回给设计器看的可用 World 能力摘要（只含标签、状态与操作元数据，不含连接凭据） |
 | `POST /api/desktops/starter` | 一键生成引导示例桌面（优先直连真实 World，无 World 时生成示例联动双桌面） |
