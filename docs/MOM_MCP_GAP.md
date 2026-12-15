@@ -37,6 +37,8 @@
 
 ## 3. MOM-MCP 一侧的缺口
 
+> G7 至 G12 已作为一个总 issue 提交给 MOM-MCP：[MOM-MCP#351](https://github.com/Grant-Huang/MOM-MCP/issues/351)（2026-12-15）。实现进展以那个 issue 为准，本表只在复核后更新。
+
 | ID | 缺口 | 影响 | 建议 |
 | :-- | :-- | :-- | :-- |
 | G1 | ~~`--world-card-v1-2` 是显式开启的试用选项，默认形态没有它~~ **已解决**：MOM-MCP#289（`default-world-card-v12`）起 `/MCP` 默认发布 World Protocol | 原先按默认方式部署，AgentPod 在 C01 就连不上 | 已用 MOM-MCP `master` `df1e164` 的真实二进制、**不带该旗标**启动复核：一致性检查通过，经 AgentPod 工具面 `world_query` 两步查询走通（`tests/world-http-real.test.ts`）。旗标本身是否还保留，不影响 AgentPod |
