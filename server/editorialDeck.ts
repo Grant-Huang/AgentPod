@@ -717,7 +717,12 @@ function metricMentions(text: string, metrics: BrandEvidence['metrics']) {
       const wideDigits = [...number].map(digit => `[${digit}${String.fromCharCode(digit.charCodeAt(0) + 0xFEE0)}]`);
       const suffix = value.slice(number.length).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\+/g, '[+＋]\\s*');
       const chinese = value === '10大' ? '|十大' : '';
-      const pattern = new RegExp(`(?<![0-9０-９.])(?:${wideDigits.join('[,，]?')}\\s*${suffix}${chinese})(?![0-9０-９+＋]|\\.[0-9０-９])(?:\\s*[项家条个])?\\s*`, 'giu');
+      // A different unit or a denominator makes this a different numeric fact.
+      const distinctUnit = '万|萬|亿|億|千|百|元|台|件|人|次|天|年|月|大|[%％/／]|[KMGTP]B';
+      const pattern = new RegExp(
+        `(?<![0-9０-９.])(?:${wideDigits.join('[,，]?')}\\s*${suffix}${chinese})` +
+        `(?![0-9０-９+＋]|\\.[0-9０-９]|\\s*(?:${distinctUnit}))(?:\\s*[项家条个])?\\s*`, 'giu',
+      );
       clauses[index] = clauses[index].replace(pattern, '');
     }
   }

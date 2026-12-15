@@ -186,6 +186,7 @@ it('来源指标在说明卡片中改写成句子时去掉复述的数值并保�
     { label: '高端制造重点行业', value: '10 大' },
     { label: '头部工业集团客户', value: '350+' },
     { label: '工业数据积累', value: '200+ TB' },
+    { label: '制造协作项目', value: '20' },
   ] }];
   const artifact = await createArtifactFile({
     format: 'pptx', title: '证据', pptxRequest: request,
@@ -197,6 +198,7 @@ it('来源指标在说明卡片中改写成句子时去掉复述的数值并保�
         { label: '行业覆盖', detail: '深耕十大高端制造行业350+头部集团' },
         { label: '数据平台', detail: '已归档200+ TB工业数据供研发复盘' },
         { label: '联合验证', detail: '本次投入20+台机器人，已通过验收。' },
+        { label: '设备与预算', detail: '制造协作项目投入20 万元并使用20台设备。制造研发专项承接20+项并投入20+台机器人。工业数据积累实测传输速率200+ TB/s。' },
       ] }] },
     ] }] },
   });
@@ -206,6 +208,9 @@ it('来源指标在说明卡片中改写成句子时去掉复述的数值并保�
   assert.doesNotMatch(xml, /承接20\+|十大高端制造|350\+头部|归档200\+/);
   assert.doesNotMatch(xml, /20\+项/);
   assert.match(xml, /已投入制造研发专项/);
+  for (const text of ['投入20 万元并使用20台设备', '制造研发专项承接并投入20+台机器人', '实测传输速率200+ TB/s']) {
+    assert.ok(xml.includes(text), text);
+  }
 });
 
 it('Brand Deck 保留多区原生对象，并仅在明确选择品牌时嵌入配置的素材', async (t) => {
