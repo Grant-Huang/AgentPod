@@ -518,6 +518,99 @@ function brandCard(slide: Slide, item: Item, box: Box, color: string) {
   }
 }
 
+const FLOW_GAP = 0.22;
+const FLOW_NODE_MIN_WIDTH = 1.18;
+const FLOW_NODE_MIN_HEIGHT = 0.43;
+
+function flowGrid(width: number, count: number) {
+  const across = Math.min(count, Math.max(1, Math.floor((width + FLOW_GAP) / (FLOW_NODE_MIN_WIDTH + FLOW_GAP))));
+  return { across, down: Math.ceil(count / across) };
+}
+
+function zoneHeading(zone: Zone, box: Box) {
+  const pad = zone.kind === 'stats' ? 0 : Math.min(0.11, box.h * 0.1);
+  const title = zone.title ? Math.min(0.31, box.h * 0.27) : 0;
+  const detail = zone.detail ? Math.min(0.22, box.h * 0.19) : 0;
+  return { pad, title, detail, inset: title + detail + (zone.title || zone.detail ? 0.05 : 0) };
+}
+
+function flowFits(zone: Zone, box: Box) {
+  const { pad, inset } = zoneHeading(zone, box);
+  const width = box.w - 2 * pad;
+  const { down } = flowGrid(width, zone.items.length);
+  return width >= FLOW_NODE_MIN_WIDTH &&
+    box.h - 2 * pad - inset >= down * FLOW_NODE_MIN_HEIGHT + (down - 1) * FLOW_GAP;
+}
+
+function renderBrandFlow(slide: Slide, items: ZoneItem[], box: Box, color: string) {
+  const { across, down } = flowGrid(box.w, items.length);
+  const nodes = rows(box, down, FLOW_GAP).flatMap((row, index) => {
+    const cells = columns(row, across, FLOW_GAP);
+    return index % 2 ? cells.reverse() : cells;
+  });
+  const line = { color, width: 0.9, endArrowType: 'triangle' as const };
+  items.forEach((item, index) => {
+    const node = nodes[index];
+    const previous = nodes[index - 1];
+    if (previous) {
+      if (previous.y !== node.y) {
+        slide.addShape('line', { x: node.x + node.w / 2, y: previous.y + previous.h + 0.025,
+          w: 0, h: FLOW_GAP - 0.05, line });
+      } else {
+        slide.addShape('line', { x: Math.min(node.x, previous.x) + node.w + 0.025,
+          y: node.y + node.h / 2, w: FLOW_GAP - 0.05, h: 0, flipH: node.x < previous.x, line });
+      }
+    }
+    brandPanel(slide, node);
+    const label = [item.label, item.value, item.detail].filter(Boolean).join('\n');
+    brandText(slide, label, { ...node, x: node.x + 0.055, w: node.w - 0.11 },
+      { color, align: 'center', bold: true, fontSize: 10 });
+  });
+}
+
+function brandRows(box: Box, zoneRows: ZoneRow[]) {
+  if (!zoneRows.length) return [];
+  const rowGap = 0.09;
+  const zoneGap = 0.11;
+  const place = (layout: ZoneRow[], minimums?: number[]) => {
+    const reserved = minimums?.reduce((total, height) => total + height, 0) ?? 0;
+    const shared = splitByWeight({ ...box, h: box.h - reserved }, layout.map(row => row.weight), 'y', rowGap);
+    let extraY = 0;
+    return shared.flatMap((row, i) => {
+      const minimum = minimums?.[i] ?? 0;
+      const frames = splitByWeight({ ...row, y: row.y + extraY, h: row.h + minimum }, layout[i].zones.map(zone => zone.weight), 'x', zoneGap);
+      extraY += minimum;
+      return layout[i].zones.map((zone, n) => ({ zone, box: frames[n], row: i }));
+    });
+  };
+  const original = place(zoneRows);
+  const tight = new Set(original.filter(frame => frame.zone.kind === 'flow' && !flowFits(frame.zone, frame.box)).map(frame => frame.row));
+  if (!tight.size) return original;
+
+  // Give constrained flows their own row and a minimum height before sharing the remaining space by weight.
+  const reflowed = zoneRows.flatMap((row, i) => {
+    if (!tight.has(i)) return [row];
+    const segments: ZoneRow[] = [];
+    for (const zone of row.zones) {
+      const previous = segments.at(-1);
+      if (zone.kind !== 'flow' && previous && previous.zones[0].kind !== 'flow') previous.zones.push(zone);
+      else segments.push({ weight: row.weight, zones: [zone] });
+    }
+    return segments.map(segment => ({ ...segment, weight: row.weight / segments.length }));
+  });
+  const minimums = reflowed.map(row => {
+    const widths = splitByWeight(box, row.zones.map(zone => zone.weight), 'x', zoneGap);
+    return Math.max(0.55, ...row.zones.map((zone, i) => {
+      if (zone.kind !== 'flow') return 0.55;
+      const { down } = flowGrid(widths[i].w - 0.22, zone.items.length);
+      return down * FLOW_NODE_MIN_HEIGHT + (down - 1) * FLOW_GAP + 0.22 +
+        (zone.title ? 0.31 : 0) + (zone.detail ? 0.22 : 0) + (zone.title || zone.detail ? 0.05 : 0);
+    }));
+  });
+  const required = minimums.reduce((total, height) => total + height, 0) + rowGap * (reflowed.length - 1);
+  return required <= box.h ? place(reflowed, minimums) : original;
+}
+
 function renderZone(slide: Slide, zone: Zone, box: Box, theme: Palette) {
   const { kind, title, detail, items } = zone;
   const color = zone.accent ? theme.highlight : theme.accent;
@@ -532,9 +625,7 @@ function renderZone(slide: Slide, zone: Zone, box: Box, theme: Palette) {
     brandPanel(slide, box, theme.pale);
     rect(slide, { ...box, h: 0.025 }, color);
   }
-  const pad = framed ? Math.min(0.11, box.h * 0.1) : 0;
-  const headingHeight = title ? Math.min(0.31, box.h * 0.27) : 0;
-  const detailHeight = detail ? Math.min(0.22, box.h * 0.19) : 0;
+  const { pad, title: headingHeight, detail: detailHeight, inset } = zoneHeading(zone, box);
   const inside = { x: box.x + pad, w: box.w - 2 * pad, y: box.y + pad, h: box.h - 2 * pad };
   brandText(slide, title, { ...inside, h: headingHeight }, { color, bold: true, fontSize: box.h < 1 ? 11 : 14 });
   if (!items.length) {
@@ -542,20 +633,10 @@ function renderZone(slide: Slide, zone: Zone, box: Box, theme: Palette) {
     return;
   }
   if (detail) brandText(slide, detail, { ...inside, y: inside.y + headingHeight, h: detailHeight }, { color: BRAND_MUTED, fontSize: 10 });
-  const inset = headingHeight + detailHeight + (title || detail ? 0.05 : 0);
   const contentBox = { ...inside, y: inside.y + inset, h: inside.h - inset };
   if (kind === 'flow') {
-    const nodes = columns(contentBox, items.length, 0.24);
-    if (nodes[0].w < 0.6 || contentBox.h < 0.14) throw new Error('流程区块空间不足，请加大所在行列的 weight 或减少节点');
-    nodes.forEach((node, i) => {
-      brandPanel(slide, node);
-      const item = items[i];
-      const label = [item.label, item.value, item.detail].filter(Boolean).join('\n');
-      brandText(slide, label, { ...node, x: node.x + 0.055, w: node.w - 0.11 },
-        { color, align: 'center', bold: true, fontSize: node.h < 0.22 ? 9 : 10 });
-      if (i) slide.addShape('line', { x: node.x - 0.2, y: node.y + node.h / 2, w: 0.16, h: 0,
-        line: { color, width: 0.9, endArrowType: 'triangle' } });
-    });
+    if (!flowFits(zone, box)) throw new Error('流程区块空间不足，请减少同页区块或节点');
+    renderBrandFlow(slide, items, contentBox, color);
     return;
   }
   const count = Math.min(items.length, zone.columns || (kind === 'cards' ? 1 : kind === 'logo_wall' ? 2 : 6));
@@ -610,6 +691,53 @@ function coverMotif(slide: Slide, theme: Palette) {
     slide.addShape('ellipse', { x: x - 0.04, y: y - 0.04, w: 0.08, h: 0.08,
       fill: { color }, line: { transparency: 100 } });
   });
+}
+
+type BrandEvidence = PptxRequest['evidence'][number];
+
+function normalizeMetric(value: string) {
+  return value.normalize('NFKC').replace(/[\s,]/g, '').toUpperCase();
+}
+
+function metricCard(item: ZoneItem, metrics: BrandEvidence['metrics']): ZoneItem | undefined {
+  const label = normalizeMetric(item.label);
+  const withoutSeparator = (value: string) => normalizeMetric(value).replace(/[:：|｜·]/g, '');
+  const matched = metrics.find(metric => {
+    const sourceLabel = normalizeMetric(metric.label);
+    const sourceValue = normalizeMetric(metric.value);
+    return (label === sourceLabel && [item.value, item.detail].some(part => normalizeMetric(part) === sourceValue))
+      || withoutSeparator(item.label) === sourceLabel + sourceValue
+      || withoutSeparator(item.label) === sourceValue + sourceLabel;
+  });
+  if (!matched) return item;
+  const sourceValue = normalizeMetric(matched.value);
+  const value = normalizeMetric(item.value) === sourceValue ? '' : item.value;
+  const detail = normalizeMetric(item.detail) === sourceValue ? '' : item.detail;
+  return value || detail || item.tag ? { ...item, label: matched.label, value, detail } : undefined;
+}
+
+function mergeBrandEvidence(page: Page, evidence: BrandEvidence): Page {
+  if (page.layout !== 'brand_composite') return page;
+  const { metrics, logos } = evidence;
+  const zoneRows = page.zoneRows.map(row => ({
+    ...row,
+    zones: row.zones.flatMap(zone => {
+      if (metrics.length && zone.kind === 'stats') {
+        if (zone.items.some(item => !metrics.some(verified => normalizeMetric(item.value) === normalizeMetric(verified.value)
+            && normalizeMetric(item.label) === normalizeMetric(verified.label)))) {
+          throw new Error(`原稿第 ${evidence.page} 页的 stats 标签、数值或单位与原稿不符。请移除手写 stats，工具会插入全部原始指标。`);
+        }
+        return [];
+      }
+      if (logos.length && zone.kind === 'logo_wall') return [];
+      if (metrics.length && zone.kind === 'cards') {
+        const items = zone.items.flatMap(item => metricCard(item, metrics) ?? []);
+        return items.length ? [{ ...zone, items }] : [];
+      }
+      return [zone];
+    }),
+  })).filter(row => row.zones.length);
+  return { ...page, zoneRows };
 }
 
 function renderBrandPage(slide: Slide, page: Page, number: number, theme: Palette, assets: {
@@ -669,21 +797,6 @@ function renderBrandPage(slide: Slide, page: Page, number: number, theme: Palett
       kind: 'logo_wall', title: '原稿客户标志', detail: '', weight: 1, accent: true, columns: 2,
       items: source.logos.map(item => ({ ...itemOf(item), images: item.images.flatMap(png => editorialImage(png) ?? []) })),
     } : undefined;
-    const normalizeMetric = (value: string) => value.normalize('NFKC').replace(/[\s,]/g, '').toUpperCase();
-    const zoneRows = page.zoneRows.map(row => ({
-      ...row,
-      zones: row.zones.filter(zone => {
-        if (metricZone && zone.kind === 'stats') {
-          if (zone.items.some(item => !metricZone.items.some(verified => normalizeMetric(item.value) === normalizeMetric(verified.value)
-              && normalizeMetric(item.label) === normalizeMetric(verified.label)))) {
-            throw new Error(`原稿第 ${source?.page} 页的 stats 标签、数值或单位与原稿不符。请移除手写 stats，工具会插入全部原始指标。`);
-          }
-          return false;
-        }
-        if (logoZone && zone.kind === 'logo_wall') return false;
-        return true;
-      }),
-    })).filter(row => row.zones.length);
     if (metricZone) {
       renderZone(slide, metricZone, { ...bodyArea, h: 0.77 }, theme);
       bodyArea.y += 0.86;
@@ -694,12 +807,8 @@ function renderBrandPage(slide: Slide, page: Page, number: number, theme: Palett
       renderZone(slide, logoZone, logosBox, theme);
       bodyArea.w = textBox.w;
     }
-    if (!zoneRows.length && !metricZone && !logoZone) throw new Error(`第 ${number} 页没有可以渲染的正文区块`);
-    splitByWeight(bodyArea, zoneRows.map(row => row.weight), 'y', 0.09).forEach((rowBox, i) => {
-      const { zones } = zoneRows[i];
-      splitByWeight(rowBox, zones.map(zone => zone.weight), 'x', 0.11)
-        .forEach((zoneBox, n) => renderZone(slide, zones[n], zoneBox, theme));
-    });
+    if (!page.zoneRows.length && !metricZone && !logoZone) throw new Error(`第 ${number} 页没有可以渲染的正文区块`);
+    brandRows(bodyArea, page.zoneRows).forEach(frame => renderZone(slide, frame.zone, frame.box, theme));
     if (page.quote) {
       rect(slide, { ...BRAND_AREA, y: 6.56, h: 0.43 }, 'E0EDF6');
       rect(slide, { ...BRAND_AREA, w: 0.045, y: 6.56, h: 0.43 }, theme.accent);
@@ -739,12 +848,13 @@ export async function buildEditorialDeck(title: string, input: unknown, fallback
   deck.author = 'AgentPod';
   deck.theme = { headFontFace: SANS, bodyFontFace: SANS };
   const preview: string[] = [];
-  pages.forEach((page, i) => {
+  pages.forEach((inputPage, i) => {
+    const evidence = request?.evidence.find(item => item.page === request.sourcePages[i]);
+    const page = evidence ? mergeBrandEvidence(inputPage, evidence) : inputPage;
     const slide = deck.addSlide();
     slide.background = { color: WHITE };
     const branded = page.layout === 'brand_cover' || page.layout === 'brand_composite' || page.layout === 'brand_closing';
     if (branded) {
-      const evidence = request?.evidence.find(item => item.page === request.sourcePages[i]);
       renderBrandPage(slide, page, i + 1, theme, { ...brandAssets, evidence });
     } else if (page.layout === 'cover' || page.layout === 'section') {
       rect(slide, { x: LEFT, y: 1.84, w: 0.11, h: 2.55 }, theme.accent);
@@ -767,6 +877,7 @@ export async function buildEditorialDeck(title: string, input: unknown, fallback
     preview.push(
       `### 第 ${i + 1} 页：${page.title}`, page.subtitle, page.statement, ...page.bullets.map(v => `- ${v}`),
       ...page.items.map(item => `- ${[item.label, item.value, item.detail].filter(Boolean).join(' · ')}`),
+      ...(page.layout === 'brand_composite' ? evidence?.metrics.map(item => `- ${item.label} · ${item.value}`) ?? [] : []),
       ...page.zoneRows.flatMap(row => row.zones.flatMap(zone => [zone.title, zone.detail,
         ...zone.items.map(item => `- ${[item.label, item.value, item.detail].filter(Boolean).join(' · ')}`)])),
       ...page.visuals.map(visual => visual.label), page.headers.join(' · '), ...page.rows.map(row => row.join(' · ')),

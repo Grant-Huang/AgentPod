@@ -117,6 +117,66 @@ it('从错放在 content 的 JSON 恢复 PPTX，并校验页数、版式字段�
     items: [{ label: '产线覆盖', value: '200+ TB' }] }] }] } : slide)), /标签、数值或单位与原稿不符/);
 });
 
+it('Brand Deck 在窄列换行连接流程节点，空间不足时将流程排到独立行', async () => {
+  const flow = { kind: 'flow', title: '战略流程', items: ['发现机会', '明确约束', '协同决策', '检查反馈'] };
+  const banner = { kind: 'banner', title: '战略解读', weight: 6 };
+  const artifact = await createArtifactFile({
+    format: 'pptx', title: '流程',
+    slidesJson: { slides: [
+      { title: '窄列', layout: 'brand_composite', zoneRows: [{ zones: [{ ...flow, weight: 1 }, banner] }] },
+      { title: '让出一行', layout: 'brand_composite', zoneRows: [
+        { weight: 0.5, zones: [{ ...flow, weight: 0.5 }, banner] },
+        { weight: 6, zones: [{ ...banner, title: '后续说明' }] },
+      ] },
+    ] },
+  });
+  const { read } = await parts(artifact.artifactId);
+  for (const index of [1, 2]) {
+    const xml = await read(`ppt/slides/slide${index}.xml`) ?? '';
+    assert.equal((xml.match(/<a:tailEnd type="triangle"/g) ?? []).length, 3);
+    for (const label of [...flow.items, banner.title]) assert.ok(xml.includes(label));
+    const lines = [...xml.matchAll(/<a:ext cx="(\d+)" cy="(\d+)"\/>[\s\S]*?<a:tailEnd type="triangle"/g)];
+    assert.equal(lines.length, 3);
+    for (const line of lines) {
+      const transforms = [...line[0].matchAll(/<a:ext cx="(\d+)" cy="(\d+)"/g)];
+      const [, width, height] = transforms.at(-1)!;
+      assert.equal(index === 1 ? width : height, '0');
+      assert.notEqual(index === 1 ? height : width, '0');
+    }
+  }
+});
+
+it('原稿指标只显示一次，保留指标说明及同数值的不同指标', async () => {
+  const request = await preparePptxRequest('生成一页 Brand Deck PPTX', []);
+  assert.ok(request);
+  request.sourcePages = [20];
+  request.evidence = [{ page: 20, text: '', logos: [], metrics: [
+    { label: '制造项目', value: '1,000+' },
+    { label: '重点行业', value: '10 大' },
+  ] }];
+  const artifact = await createArtifactFile({
+    format: 'pptx', title: '证据', pptxRequest: request,
+    slidesJson: { slides: [{ title: '证据', layout: 'brand_composite', zoneRows: [
+      { zones: [{ kind: 'cards', title: '重复指标区', items: [
+        { label: '制造项目', value: '１０００＋' },
+        { label: '重点行业：10大' },
+      ] }] },
+      { zones: [{ kind: 'cards', title: '案例', items: [
+        { label: '制造项目', detail: '1000+', tag: '包含存量项目和试点' },
+        { label: '员工人数', value: '1000+' },
+      ] }] },
+    ] }] },
+  });
+  const xml = await (await parts(artifact.artifactId)).read('ppt/slides/slide1.xml') ?? '';
+  assert.equal((xml.match(/<a:t>1,000\+<\/a:t>/g) ?? []).length, 1);
+  assert.equal((xml.match(/<a:t>10 大<\/a:t>/g) ?? []).length, 1);
+  assert.equal((xml.match(/<a:t>1000\+<\/a:t>/g) ?? []).length, 1);
+  assert.match(xml, /包含存量项目和试点/);
+  assert.match(xml, /员工人数/);
+  assert.doesNotMatch(xml, /重复指标区|重点行业：10大|１０００＋/);
+  assert.doesNotMatch(artifact.previewContent ?? '', /重复指标区/);
+});
+
 it('Brand Deck 保留多区原生对象，并仅在明确选择品牌时嵌入配置的素材', async (t) => {
   const brandDir = mkdtempSync(join(tmpdir(), 'agentpod-brand-test-'));
   const previous = process.env.AGENTPOD_EPICHUST_ASSET_DIR;
