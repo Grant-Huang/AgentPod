@@ -36,6 +36,7 @@ import fs from 'fs';
 import path from 'path';
 import type { WorldBackend } from './backend.ts';
 import { WorldError } from './errors.ts';
+import { isKnownWorldDomain, WORLD_DOMAINS } from '../../src/shared/worldDomains.ts';
 import { checkWorldUrl, McpHttpCaller } from './httpCaller.ts';
 import type { McpToolCaller } from './mcpBackend.ts';
 import { McpWorldClient } from './protocolClient.ts';
@@ -57,6 +58,12 @@ interface WorldEntryBase {
   label: string;
   type: 'mcp-world';
   comparisonOf?: string;
+  /**
+   * 管理员声明这条连接所属的业务域（目录见 src/shared/worldDomains.ts）。
+   * 有详细卡片的世界以卡片为准，两者不一致就拒绝使用；基础卡片没有业务域，靠它才能参加“一个域一个权威来源”的检查。
+   * 同一个外部系统可以用两条连接以两个身份接入：只要两条声明的业务域不同就不冲突。
+   */
+  domain?: string;
 }
 
 /** 本机子进程（stdio）。 */
@@ -92,6 +99,9 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
     if (typeof w.label !== 'string' || !w.label) bad(i, '缺少 label');
     if (w.comparisonOf !== undefined && (typeof w.comparisonOf !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(w.comparisonOf))) {
       bad(i, 'comparisonOf 须为权威世界的 ID');
+    }
+    if (w.domain !== undefined && !isKnownWorldDomain(w.domain)) {
+      bad(i, `domain 须为 ${WORLD_DOMAINS.map((d) => d.id).join(' / ')} 之一`);
     }
     if (w.type !== 'mcp-world') {
       // "mom-mcp" 是已删除的过渡兼容层：MOM-MCP 现在直接说 World Protocol，给出迁移提示
@@ -247,7 +257,7 @@ export function getWorldRegistry(): WorldRegistry {
     if (!fs.existsSync(file)) return registry;
     loadedEntries = parseWorldConfig(JSON.parse(fs.readFileSync(file, 'utf8')));
     for (const e of loadedEntries) {
-      registry.register({ worldId: e.id, label: e.label, backend: backendFor(e), comparisonOf: e.comparisonOf });
+      registry.register({ worldId: e.id, label: e.label, backend: backendFor(e), comparisonOf: e.comparisonOf, domain: e.domain });
     }
   } catch (err) {
     loadError = err instanceof Error ? err.message : String(err);

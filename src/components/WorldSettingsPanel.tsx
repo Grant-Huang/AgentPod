@@ -11,6 +11,7 @@
  */
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { GapLedgerPanel } from './GapLedgerPanel';
+import { domainIsExclusive, orderWithComparisons } from '../shared/worldDomains';
 import { AlertTriangle, Check, ChevronDown, ChevronRight, Eye, Globe, Loader2, RefreshCw, Search } from 'lucide-react';
 import {
   defaultGroupOpen,
@@ -69,6 +70,10 @@ interface WorldOverview {
   status: 'ok' | 'unavailable' | 'conflict';
   comparisonOf?: string;
   reason?: string;
+  /** 业务域：来自卡片或管理员在配置里的声明；都没有时缺失 */
+  domain?: { id: string; label: string; from: 'card' | 'config' };
+  /** 业务域冲突时，声明同一业务域的所有世界 ID（含自己） */
+  conflictWorlds?: string[];
   caps?: {
     accessMode: 'read_only' | 'evented' | 'writable';
     card?: {
@@ -274,11 +279,17 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
           {/* ───────── 连接 ───────── */}
           {view === 'connections' && (
             <div className="space-y-3">
-              {worlds.map((w) => {
+              {orderWithComparisons(worlds).map((w) => {
                 const card = w.caps?.card;
                 const rep = reports[w.worldId];
+                // 同域的其他世界（只在冲突时有），用名字而不是 ID 告诉管理员该下线谁
+                const sameDomain = (w.conflictWorlds ?? []).filter((id) => id !== w.worldId).map((id) => worlds.find((x) => x.worldId === id)?.label ?? id);
                 return (
-                  <div key={w.worldId} className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-2.5" data-testid={`world-card-${w.worldId}`}>
+                  <div
+                    key={w.worldId}
+                    className={`rounded-lg border border-slate-200 bg-white p-3.5 space-y-2.5 ${w.comparisonOf ? 'ml-6 border-l-4 border-l-slate-300' : ''}`}
+                    data-testid={`world-card-${w.worldId}`}
+                  >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
                         <span className="text-sm font-medium text-slate-800 truncate">{w.label}</span>
@@ -287,8 +298,23 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                           {w.status === 'ok' ? '已连接' : w.status === 'conflict' ? '业务域冲突' : '不可用'}
                         </Badge>
                         {w.comparisonOf
-                          ? <Badge tone="bg-slate-50 text-slate-600 border-slate-200">桌面只读对照 · {w.comparisonOf}</Badge>
+                          ? <Badge tone="bg-slate-50 text-slate-600 border-slate-200">桌面只读对照 · {worlds.find((x) => x.worldId === w.comparisonOf)?.label ?? w.comparisonOf}</Badge>
                           : w.caps && <Badge tone="bg-slate-50 text-slate-600 border-slate-200">{ACCESS_LABEL[w.caps.accessMode]}</Badge>}
+                        {w.domain ? (
+                          <Badge
+                            tone="bg-indigo-50 text-indigo-700 border-indigo-200"
+                            title={`业务域：${w.domain.from === 'card' ? '来自世界的能力卡片' : '管理员在 .agentpod_worlds.json 里声明'}。每个业务域只能有一个权威来源。`}
+                          >
+                            <span data-testid={`world-domain-${w.worldId}`}>{w.domain.label}{domainIsExclusive(w.domain.id) ? '' : ' · 不检查重复'}</span>
+                          </Badge>
+                        ) : !w.comparisonOf && (
+                          <Badge
+                            tone="bg-amber-50 text-amber-800 border-amber-200"
+                            title="这个世界没有详细卡片，配置里也没有声明业务域，所以无法检查它是否与别的世界重复。请在 .agentpod_worlds.json 的该世界下加 domain（mes / erp / scm / crm / qms / wms / plm / other）。"
+                          >
+                            <span data-testid={`world-domain-${w.worldId}`}>未声明业务域，无法检查重复</span>
+                          </Badge>
+                        )}
                       </div>
                       <button
                         type="button"
@@ -313,6 +339,11 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                     ) : null}
 
                     {w.reason && <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-2 leading-relaxed">{w.reason}</div>}
+                    {sameDomain.length > 0 && (
+                      <div className="text-xs text-amber-800" data-testid={`world-conflict-with-${w.worldId}`}>
+                        同一业务域的其他世界：{sameDomain.join('、')}。同一个外部系统可以用两个身份接入，前提是两条连接声明的业务域不同。
+                      </div>
+                    )}
                     {w.status === 'unavailable' && <div className="text-xs text-red-700">世界服务当前无法访问；不会回退到别的来源或模拟数据。</div>}
 
                     {w.change && (
@@ -400,7 +431,9 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                   <div key={w.worldId} className="space-y-2" data-testid={`world-ops-${w.worldId}`}>
                     <div className="text-xs font-medium text-slate-800">
                       {w.label}
-                      {card && <span className="ml-2 font-normal text-slate-500">{card.domain.label} → {sourceName(card.source)}</span>}
+                      {card
+                        ? <span className="ml-2 font-normal text-slate-500">{card.domain.label} → {sourceName(card.source)}</span>
+                        : w.domain && <span className="ml-2 font-normal text-slate-500">{w.domain.label}</span>}
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5" data-testid={`world-summary-${w.worldId}`}>
                       <Badge tone="bg-slate-50 text-slate-600 border-slate-200">共 {summary.total} 项</Badge>

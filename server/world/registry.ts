@@ -13,6 +13,7 @@
  *  6. query（v1.2）：按操作 id 收窄；参数逐项按卡片校验；引用型参数只认本会话返回过的值；结果有大小上限，
  *     快照类结果必须带 as_of。以上都在发出请求之前或拿到结果之后立刻检查，被拒绝的调用不碰后端。
  */
+import { domainIsExclusive, worldDomainLabel } from '../../src/shared/worldDomains.ts';
 import type { WorldBackend } from './backend.ts';
 import { publicFailureReason, toWorldError, WorldError } from './errors.ts';
 import {
@@ -45,6 +46,8 @@ export interface WorldRegistration {
   label: string;
   backend: WorldBackend;
   comparisonOf?: string;
+  /** 管理员在配置里声明的业务域；有卡片时以卡片为准，不一致则拒绝使用（见 src/shared/worldDomains.ts） */
+  domain?: string;
 }
 
 type WorldScope = 'desktop';
@@ -54,7 +57,7 @@ export interface WorldSummary {
   worldId: string;
   label: string;
   accessMode: AccessMode;
-  /** v1.1 卡片里的业务域与来源标签；基础卡片没有 */
+  /** 业务域：v1.1 卡片里的，或管理员在配置里声明的；两者都没有时缺失（该世界不参加重复检查） */
   domain?: { id: string; label: string };
   source?: { system: string; label: string; instance?: string };
 }
@@ -67,6 +70,10 @@ export interface WorldOverview {
   comparisonOf?: string;
   /** 不可用或业务域冲突时有：给运维看的说明（固定短语，不含连接信息；不给模型，world_list 不带它） */
   reason?: string;
+  /** 该世界的业务域及来源（卡片 / 配置）；没有业务域的世界缺失，设置页据此提示“无法检查重复” */
+  domain?: { id: string; label: string; from: 'card' | 'config' };
+  /** 业务域冲突时，声明同一业务域的所有世界 ID（含自己），给设置页指出该下线谁 */
+  conflictWorlds?: string[];
   caps?: WorldCapabilities;
   operations: Array<CardOperation & { disabledByPolicy: boolean }>;
   change?: SourceChange;
@@ -125,6 +132,8 @@ export class WorldRegistry {
   private readonly pendingCapabilities = new Map<string, Promise<WorldCapabilities>>();
   /** 业务域 → 声明它的世界集合；大于 1 即冲突 */
   private readonly domainClaims = new Map<string, Set<string>>();
+  /** 配置声明的业务域与卡片不一致的世界 → 给运维看的说明；这样的世界被拒绝使用 */
+  private readonly domainMismatch = new Map<string, string>();
   /** 尚未被用户确认的来源变化 */
   private readonly changes = new Map<string, SourceChange>();
   private readonly policy?: WorldPolicyView;
@@ -182,17 +191,20 @@ export class WorldRegistry {
       try {
         if (r instanceof Error) throw r;
         this.assertNoDomainConflict(w.worldId); // 此时所有声明都已登记
+        this.assertDeclarationMatches(w.worldId);
+        const domain = this.domainOf(w, r);
         out.push({
           worldId: w.worldId,
           label: w.label,
           accessMode: r.accessMode,
+          ...(domain ? { domain: { id: domain.id, label: domain.label } } : {}),
           ...(r.card
-            ? { domain: r.card.domain, source: { system: r.card.source.system, label: r.card.source.label, ...(r.card.source.instance ? { instance: r.card.source.instance } : {}) } }
+            ? { source: { system: r.card.source.system, label: r.card.source.label, ...(r.card.source.instance ? { instance: r.card.source.instance } : {}) } }
             : {}),
         });
       } catch (e) {
         // 业务域冲突的说明是给运维看的，可以带上；其他故障一律不带细节
-        const reason = e instanceof WorldError && e.code === 'ACCESS_DENIED' && this.domainConflict(w.worldId) ? e.message : undefined;
+        const reason = e instanceof WorldError && e.code === 'ACCESS_DENIED' && this.domainIssue(w.worldId) ? e.message : undefined;
         out.push({ worldId: w.worldId, label: w.label, unavailable: true as const, ...(reason ? { reason } : {}) });
       }
     }
@@ -209,17 +221,21 @@ export class WorldRegistry {
     for (const w of this.worlds.values()) {
       const r = fetched.get(w.worldId)!;
       const conflict = this.domainConflict(w.comparisonOf ?? w.worldId);
+      // 声明与卡片不一致：世界自己或它的权威世界有这个问题都拒绝使用
+      const mismatch = this.domainMismatch.get(w.worldId) ?? (w.comparisonOf ? this.domainMismatch.get(w.comparisonOf) : undefined);
       const comparisonProblem = r instanceof Error ? undefined : this.comparisonProblem(w, r, fetched);
-      if (r instanceof Error || conflict || comparisonProblem) {
+      const domain = this.domainOf(w, r instanceof Error ? undefined : r);
+      const domainInfo = domain ? { domain } : {};
+      if (r instanceof Error || conflict || mismatch || comparisonProblem) {
         out.push({
           worldId: w.worldId,
           label: w.label,
-          status: conflict ? 'conflict' : 'unavailable',
+          status: conflict || mismatch ? 'conflict' : 'unavailable',
           ...(w.comparisonOf ? { comparisonOf: w.comparisonOf } : {}),
+          ...domainInfo,
+          ...(conflict ? { conflictWorlds: conflict.worlds } : {}),
           // 冲突有专门的说明；其余不可用只给固定短语（publicFailureReason 的白名单），让联调时不必靠猜
-          reason: conflict
-            ? `业务域「${conflict.domain}」被多个世界声明（${conflict.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先下线多余的世界`
-            : comparisonProblem ?? publicFailureReason(r),
+          reason: mismatch ?? (conflict ? this.conflictMessage(conflict) : comparisonProblem ?? publicFailureReason(r as Error)),
           operations: [],
         });
         continue;
@@ -231,6 +247,7 @@ export class WorldRegistry {
         label: w.label,
         status: 'ok',
         ...(w.comparisonOf ? { comparisonOf: w.comparisonOf } : {}),
+        ...domainInfo,
         caps: r,
         operations: operationsFor(w, r).map((o) => ({ ...o, disabledByPolicy: Boolean(off?.has(o.id)) })),
         ...(change ? { change } : {}),
@@ -272,12 +289,15 @@ export class WorldRegistry {
     if (w.comparisonOf) {
       const caps = await this.readCapabilities(w);
       this.assertNoDomainConflict(w.comparisonOf);
+      this.assertDeclarationMatches(w.comparisonOf);
+      this.assertDeclarationMatches(worldId);
       const problem = this.comparisonProblem(w, caps, authorities);
       if (problem) throw new WorldError('ACCESS_DENIED', problem);
       return caps;
     }
     const caps = authorities.get(worldId)!;
     if (caps instanceof Error) throw caps;
+    this.assertDeclarationMatches(worldId);
     return caps;
   }
 
@@ -290,7 +310,10 @@ export class WorldRegistry {
     const authority = this.worlds.get(w.comparisonOf);
     const target = fetched.get(w.comparisonOf);
     if (!authority || authority.comparisonOf || !target || target instanceof Error) return '对照源对应的权威世界不可用';
-    if (!caps.card || !target.card || caps.card.domain.id !== target.card.domain.id) return '对照源与权威世界须声明同一业务域';
+    // 业务域取卡片的，没有卡片就取配置声明的；两边都得有，而且相同
+    const mine = caps.card?.domain.id ?? w.domain;
+    const theirs = target.card?.domain.id ?? authority.domain;
+    if (!mine || !theirs || mine !== theirs) return '对照源与权威世界须声明同一业务域';
     return undefined;
   }
 
@@ -305,10 +328,22 @@ export class WorldRegistry {
     this.capCache.set(w.worldId, { at: Date.now(), caps });
     // 先撤掉该世界旧的声明再登记新的（域可能随卡片更新而变）
     for (const set of this.domainClaims.values()) set.delete(w.worldId);
-    if (caps.card && !w.comparisonOf) {
-      const set = this.domainClaims.get(caps.card.domain.id) ?? new Set<string>();
-      set.add(w.worldId);
-      this.domainClaims.set(caps.card.domain.id, set);
+    this.domainMismatch.delete(w.worldId);
+    const cardDomain = caps.card?.domain.id;
+    if (w.domain && cardDomain && w.domain !== cardDomain) {
+      // 配置与卡片各说各的：不静默选一个，整个世界拒绝使用，也不登记业务域
+      this.domainMismatch.set(
+        w.worldId,
+        `配置声明的业务域「${w.domain}」与世界卡片声明的「${cardDomain}」不一致，已拒绝使用：请改正 .agentpod_worlds.json 里的 domain，或确认世界部署的是不是你想接的系统`,
+      );
+    } else {
+      // 有卡片以卡片为准；基础卡片没有业务域，用配置里的声明。对照源不是权威来源，不登记
+      const id = cardDomain ?? w.domain;
+      if (id && domainIsExclusive(id) && !w.comparisonOf) {
+        const set = this.domainClaims.get(id) ?? new Set<string>();
+        set.add(w.worldId);
+        this.domainClaims.set(id, set);
+      }
     }
     this.trackSource(w.worldId, caps);
     return caps;
@@ -343,14 +378,31 @@ export class WorldRegistry {
     return null;
   }
 
+  private conflictMessage(c: { domain: string; worlds: string[] }): string {
+    return `业务域「${c.domain}」被多个世界声明（${c.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先下线多余的世界`;
+  }
+
   private assertNoDomainConflict(worldId: string): void {
     const c = this.domainConflict(worldId);
-    if (c) {
-      throw new WorldError(
-        'ACCESS_DENIED',
-        `业务域「${c.domain}」被多个世界声明（${c.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先下线多余的世界`,
-      );
-    }
+    if (c) throw new WorldError('ACCESS_DENIED', this.conflictMessage(c));
+  }
+
+  /** 配置声明与卡片不一致的世界不能用。 */
+  private assertDeclarationMatches(worldId: string): void {
+    const why = this.domainMismatch.get(worldId);
+    if (why) throw new WorldError('ACCESS_DENIED', why);
+  }
+
+  /** 该世界当前因业务域问题（冲突或声明不一致）被拒绝时的说明；没有问题返回 undefined。 */
+  private domainIssue(worldId: string): string | undefined {
+    const c = this.domainConflict(worldId);
+    return this.domainMismatch.get(worldId) ?? (c ? this.conflictMessage(c) : undefined);
+  }
+
+  /** 世界的业务域：卡片的优先，没有卡片用配置里的声明；都没有返回 undefined。 */
+  private domainOf(w: WorldRegistration, caps?: WorldCapabilities): { id: string; label: string; from: 'card' | 'config' } | undefined {
+    if (caps?.card) return { id: caps.card.domain.id, label: caps.card.domain.label, from: 'card' };
+    return w.domain ? { id: w.domain, label: worldDomainLabel(w.domain), from: 'config' } : undefined;
   }
 
   /**
