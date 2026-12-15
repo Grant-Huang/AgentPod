@@ -699,6 +699,31 @@ function normalizeMetric(value: string) {
   return value.normalize('NFKC').replace(/[\s,]/g, '').toUpperCase();
 }
 
+function metricMentions(text: string, metrics: BrandEvidence['metrics']) {
+  if (!text) return text;
+  const clauses = text.split(/([，。；！？\n])/u);
+  for (let index = 0; index < clauses.length; index += 2) {
+    const original = clauses[index];
+    const words = normalizeMetric(original);
+    for (const metric of metrics) {
+      const label = normalizeMetric(metric.label).replace(/[^\p{Script=Han}]/gu, '');
+      const pairs = [...new Set(Array.from({ length: Math.max(0, label.length - 1) }, (_, i) => label.slice(i, i + 2)))];
+      const matchesLabel = label.length >= 2 && (words.includes(label) ||
+        (pairs.length >= 2 && pairs.filter(pair => words.includes(pair)).length >= 2));
+      if (!matchesLabel) continue;
+      const value = metric.value.normalize('NFKC').replace(/[\s,]/g, '');
+      const [number] = value.match(/^\d+/) ?? [];
+      if (!number) continue;
+      const wideDigits = [...number].map(digit => `[${digit}${String.fromCharCode(digit.charCodeAt(0) + 0xFEE0)}]`);
+      const suffix = value.slice(number.length).replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/\\\+/g, '[+＋]\\s*');
+      const chinese = value === '10大' ? '|十大' : '';
+      const pattern = new RegExp(`(?<![0-9０-９.])(?:${wideDigits.join('[,，]?')}\\s*${suffix}${chinese})(?![0-9０-９+＋]|\\.[0-9０-９])(?:\\s*[项家条个])?\\s*`, 'giu');
+      clauses[index] = clauses[index].replace(pattern, '');
+    }
+  }
+  return clauses.join('');
+}
+
 function metricCard(item: ZoneItem, metrics: BrandEvidence['metrics']): ZoneItem | undefined {
   const label = normalizeMetric(item.label);
   const withoutSeparator = (value: string) => normalizeMetric(value).replace(/[:：|｜·]/g, '');
@@ -709,10 +734,10 @@ function metricCard(item: ZoneItem, metrics: BrandEvidence['metrics']): ZoneItem
       || withoutSeparator(item.label) === sourceLabel + sourceValue
       || withoutSeparator(item.label) === sourceValue + sourceLabel;
   });
-  if (!matched) return item;
+  if (!matched) return { ...item, value: metricMentions(item.value, metrics), detail: metricMentions(item.detail, metrics) };
   const sourceValue = normalizeMetric(matched.value);
-  const value = normalizeMetric(item.value) === sourceValue ? '' : item.value;
-  const detail = normalizeMetric(item.detail) === sourceValue ? '' : item.detail;
+  const value = normalizeMetric(item.value) === sourceValue ? '' : metricMentions(item.value, metrics);
+  const detail = normalizeMetric(item.detail) === sourceValue ? '' : metricMentions(item.detail, metrics);
   return value || detail || item.tag ? { ...item, label: matched.label, value, detail } : undefined;
 }
 
