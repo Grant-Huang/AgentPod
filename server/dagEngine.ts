@@ -17,6 +17,7 @@ import type {
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
 import { createArtifactFile } from './artifacts.ts';
+import { pptxToolInput } from './pptxRequest.ts';
 import { runPool } from './concurrency.ts';
 import { getDagScript, MAX_MAP_ITEMS, type DagItem } from './dagScripts.ts';
 import { runMeetingMinutes } from './meeting/pipeline.ts';
@@ -1744,7 +1745,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
             fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
             content: typeof call.args.content === 'string' ? call.args.content : allPriorText,
             sectionsJson: typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
-            slidesJson: typeof call.args.slidesJson === 'string' ? call.args.slidesJson : undefined,
+            slidesJson: pptxToolInput(call.args),
           });
           emit({ type: 'artifact', artifact });
           emittedArtifact = true;

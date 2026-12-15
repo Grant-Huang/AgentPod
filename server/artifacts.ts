@@ -12,7 +12,8 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import PptxGenJS from 'pptxgenjs';
+import { buildEditorialDeck, type EditorialSlideInput } from './editorialDeck.ts';
+import { parsePptxInput, type PptxRequest } from './pptxRequest.ts';
 import type { GeneratedArtifact } from '../src/shared/types.ts';
 
 interface StoredArtifact {
@@ -28,17 +29,6 @@ interface DocxSectionInput {
   heading?: string;
   paragraphs?: string[];
   bullets?: string[];
-  table?: {
-    headers: string[];
-    rows: string[][];
-  };
-}
-
-interface PptSlideInput {
-  title: string;
-  subtitle?: string;
-  bullets?: string[];
-  notes?: string;
   table?: {
     headers: string[];
     rows: string[][];
@@ -94,9 +84,9 @@ function markdownToDocxSections(md: string): DocxSectionInput[] {
   return sections.length > 0 ? sections : [{ paragraphs: [md] }];
 }
 
-function markdownToSlides(title: string, md: string): PptSlideInput[] {
+function markdownToSlides(title: string, md: string): EditorialSlideInput[] {
   const sections = markdownToDocxSections(md);
-  const slides: PptSlideInput[] = [
+  const slides: EditorialSlideInput[] = [
     {
       title,
       subtitle: `由 SheetFlow 工作台自动生成 · ${new Date().toLocaleDateString('zh-CN')}`,
@@ -228,166 +218,14 @@ async function buildDocxBuffer(
   return { buffer, previewText: previewLines.join('\n') };
 }
 
-async function buildPptxBuffer(
-  title: string,
-  slides: PptSlideInput[]
-): Promise<{ buffer: Buffer; previewText: string }> {
-  const PptxCtor =
-    (PptxGenJS as unknown as { default?: typeof PptxGenJS }).default || PptxGenJS;
-  const pptx = new PptxCtor();
-  pptx.layout = 'LAYOUT_WIDE';
-  pptx.title = title;
-  pptx.author = 'SheetFlow';
-
-  const previewLines: string[] = [];
-
-  slides.forEach((slideSpec, idx) => {
-    const slide = pptx.addSlide();
-    const isCover = idx === 0 && (!slideSpec.bullets || slideSpec.bullets.length === 0) && !slideSpec.table;
-
-    if (isCover) {
-      slide.background = { color: '0F172A' };
-      slide.addShape(pptx.ShapeType.rect, {
-        x: 0.7,
-        y: 1.5,
-        w: 0.12,
-        h: 2.8,
-        fill: { color: '2563EB' },
-      });
-      slide.addText(slideSpec.title || title, {
-        x: 1.05,
-        y: 1.6,
-        w: 11.2,
-        h: 1.4,
-        fontSize: 34,
-        bold: true,
-        color: 'FFFFFF',
-        fontFace: 'Microsoft YaHei',
-      });
-      if (slideSpec.subtitle) {
-        slide.addText(slideSpec.subtitle, {
-          x: 1.05,
-          y: 3.2,
-          w: 10.8,
-          h: 0.8,
-          fontSize: 16,
-          color: 'CBD5E1',
-          fontFace: 'Microsoft YaHei',
-        });
-      }
-      previewLines.push(`### 第 ${idx + 1} 页（封面）：${slideSpec.title || title}`);
-      if (slideSpec.subtitle) previewLines.push(slideSpec.subtitle);
-    } else {
-      slide.background = { color: 'FFFFFF' };
-      slide.addShape(pptx.ShapeType.rect, {
-        x: 0,
-        y: 0,
-        w: 13.33,
-        h: 0.1,
-        fill: { color: '2563EB' },
-      });
-
-      slide.addText(slideSpec.title || `第 ${idx + 1} 页`, {
-        x: 0.7,
-        y: 0.45,
-        w: 11.8,
-        h: 0.65,
-        fontSize: 24,
-        bold: true,
-        color: '0F172A',
-        fontFace: 'Microsoft YaHei',
-      });
-
-      let contentTop = 1.25;
-      if (slideSpec.subtitle) {
-        slide.addText(slideSpec.subtitle, {
-          x: 0.7,
-          y: 1.12,
-          w: 11.8,
-          h: 0.4,
-          fontSize: 13,
-          color: '64748B',
-          fontFace: 'Microsoft YaHei',
-        });
-        contentTop = 1.65;
-      }
-
-      if (slideSpec.bullets && slideSpec.bullets.length > 0) {
-        const textRuns = slideSpec.bullets.map((b) => ({
-          text: b,
-          options: { bullet: true, breakLine: true, paraSpaceAfter: 10 },
-        }));
-        slide.addText(textRuns, {
-          x: 0.8,
-          y: contentTop,
-          w: slideSpec.table ? 5.6 : 11.6,
-          h: 4.8,
-          fontSize: 16,
-          color: '1E293B',
-          valign: 'top',
-          fontFace: 'Microsoft YaHei',
-        });
-      }
-
-      if (slideSpec.table && slideSpec.table.headers.length > 0) {
-        const tableRows = [
-          slideSpec.table.headers.map((h) => ({
-            text: String(h),
-            options: { bold: true, fill: { color: 'F1F5F9' }, color: '0F172A' },
-          })),
-          ...(slideSpec.table.rows || []).map((r) =>
-            slideSpec.table!.headers.map((_h, cIdx) => ({
-              text: String(r[cIdx] ?? ''),
-              options: { color: '334155' },
-            }))
-          ),
-        ];
-        slide.addTable(tableRows, {
-          x: slideSpec.bullets && slideSpec.bullets.length > 0 ? 6.6 : 0.7,
-          y: contentTop,
-          w: slideSpec.bullets && slideSpec.bullets.length > 0 ? 6.0 : 11.8,
-          fontSize: 12,
-          border: { pt: 0.75, color: 'CBD5E1' },
-          fontFace: 'Microsoft YaHei',
-        });
-      }
-
-      slide.addText(`${idx + 1} / ${slides.length}`, {
-        x: 11.8,
-        y: 6.95,
-        w: 1.0,
-        h: 0.3,
-        fontSize: 10,
-        color: '94A3B8',
-        align: 'right',
-      });
-
-      if (slideSpec.notes) {
-        slide.addNotes(slideSpec.notes);
-      }
-
-      previewLines.push(`\n### 第 ${idx + 1} 页：${slideSpec.title}`);
-      if (slideSpec.subtitle) previewLines.push(`*${slideSpec.subtitle}*`);
-      for (const b of slideSpec.bullets || []) {
-        previewLines.push(`- ${b}`);
-      }
-      if (slideSpec.notes) {
-        previewLines.push(`> 备注：${slideSpec.notes}`);
-      }
-    }
-  });
-
-  const arrayBuffer = (await pptx.write({ outputType: 'nodebuffer' })) as Buffer;
-  return { buffer: Buffer.from(arrayBuffer), previewText: previewLines.join('\n') };
-}
-
 export async function createArtifactFile(params: {
   format: 'markdown' | 'html' | 'docx' | 'pptx';
   title: string;
   fileName?: string;
   content?: string;
   sectionsJson?: string;
-  slidesJson?: string;
+  slidesJson?: unknown;
+  pptxRequest?: PptxRequest;
 }): Promise<GeneratedArtifact> {
   const artifactId = crypto.randomUUID();
   const baseName = sanitizeFileBase(params.fileName || params.title);
@@ -432,19 +270,8 @@ export async function createArtifactFile(params: {
   } else {
     finalFileName = `${baseName}.pptx`;
     mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
-    let slides: PptSlideInput[] = [];
-    if (params.slidesJson) {
-      try {
-        const parsed = JSON.parse(params.slidesJson);
-        if (Array.isArray(parsed)) slides = parsed;
-      } catch {
-        slides = [];
-      }
-    }
-    if (slides.length === 0) {
-      slides = markdownToSlides(params.title, content || params.title);
-    }
-    const built = await buildPptxBuffer(params.title, slides);
+    const deck = parsePptxInput(params.slidesJson, content, params.pptxRequest);
+    const built = await buildEditorialDeck(params.title, deck, markdownToSlides(params.title, content || params.title), params.pptxRequest);
     buffer = built.buffer;
     previewContent = built.previewText;
   }

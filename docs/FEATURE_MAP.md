@@ -44,7 +44,7 @@
 | F-DATA-01 | Excel 每个工作表转内存 SQLite，只读 SQL 查询 | `server/excelToSql.ts` | 无专门测试 | — |
 | F-DATA-02 | 多格式文档解析（txt/md/docx/pptx/pdf/csv/json/html），PDF 无文本层明确报错 | `server/docParser.ts` | `tests/doc-skill.test.ts`、`tests/pdf-parse.test.ts` | A |
 | F-DATA-03 | 联网检索与新闻链路、限流回退 | `server/search.ts` | `tests/search.test.ts`、`tests/news-flow.test.ts`、`tests/news-resilience.test.ts` | A；真实 Tavily 调用 C |
-| F-DATA-04 | 多格式产物（md / html / docx / pptx）打包与预览 | `server/artifacts.ts`、`src/components/ArtifactCard.tsx` | `tests/sandbox.test.ts`（仅沙箱相关） | — |
+| F-DATA-04 | 多格式产物打包与预览。PPTX 支持 Editorial Deck、Brand Deck、多区正文和品牌首尾页，校验结构与页数，并读取所选 PDF 页的指标及分组 Logo | `server/artifacts.ts`、`server/editorialDeck.ts`、`server/pptxRequest.ts`、`server/pptxPdfSources.ts` | `tests/editorial-deck.test.ts`、`tests/sandbox.test.ts` | A（PPTX 会话工具与文件结构）；B（LibreOffice 样张） |
 
 ## 5. 技能、工具、DAG、治理
 

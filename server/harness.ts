@@ -42,7 +42,9 @@ import {
   updateExistingDag,
 } from './dagEngine.ts';
 import { getDocumentContexts } from './docParser.ts';
+import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { throwIfAborted } from './exec/abort.ts';
+import { isPresentationRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
 import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE, WORLD_PROMPT_RE } from './world/planAnswer.ts';
@@ -130,7 +132,7 @@ function deterministicFallbackRoute(
     };
   }
 
-  if (/(总结.*历史|历史会话|总结.*刚才|对话总结|会议纪要|复盘.*对话)/i.test(prompt) && historyCount > 0) {
+  if (!isPresentationRequest(prompt) && /(总结.*历史|历史会话|总结.*刚才|对话总结|会议纪要|复盘.*对话)/i.test(prompt) && historyCount > 0) {
     return {
       workflow: 'session_summary',
       matchedSkillIds: ['session-summarizer'],
@@ -139,11 +141,11 @@ function deterministicFallbackRoute(
   }
 
   if (
-    /(创建|生成|制作|导出|写一个|做一份).*(md|markdown|html|网页|单页|ppt|pptx|幻灯片|word|docx)/i.test(
+    isPresentationRequest(prompt) || /(创建|生成|制作|导出|写一个|做一份).*(md|markdown|html|网页|单页|ppt|pptx|幻灯片|word|docx)/i.test(
       lower
     )
   ) {
-    const isOffice = /(ppt|pptx|幻灯片|word|docx)/i.test(lower);
+    const isOffice = /(ppt|pptx|幻灯片|演示文稿|word|docx)/i.test(lower);
     return {
       workflow: 'artifact_creation',
       matchedSkillIds: [isOffice ? 'artifact-office-docs' : 'artifact-md-html'],
@@ -255,14 +257,14 @@ export function shouldBypassSmallModelRouter(
     };
   }
 
-  // 3. Explicit artifact format creation (when no SQL table ambiguity)
+  // 3. Explicit PPTX requests may also use the workbook as a data source.
   if (
-    tables.length === 0 &&
-    /(创建|生成|制作|导出|写一个|做一份).*(md|markdown|html|网页|单页|ppt|pptx|幻灯片|word|docx)/i.test(
+    isPresentationRequest(prompt) ||
+    (tables.length === 0 && /(创建|生成|制作|导出|写一个|做一份).*(md|markdown|html|网页|单页|ppt|pptx|幻灯片|word|docx)/i.test(
       lower
-    )
+    ))
   ) {
-    const isOffice = /(ppt|pptx|幻灯片|word|docx)/i.test(lower);
+    const isOffice = /(ppt|pptx|幻灯片|演示文稿|word|docx)/i.test(lower);
     return {
       workflow: 'artifact_creation',
       matchedSkillIds: [isOffice ? 'artifact-office-docs' : 'artifact-md-html'],
@@ -1196,6 +1198,15 @@ export async function runHarnessSession(params: {
     tables.length > 0,
     prompt
   );
+  let pptxRequest: PptxRequest | undefined;
+  if (routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact')) {
+    try {
+      pptxRequest = await preparePptxRequest(prompt, docs);
+    } catch (error) {
+      emit({ type: 'error', message: error instanceof Error ? error.message : String(error) });
+      return;
+    }
+  }
 
   emit({
     type: 'route',
@@ -1270,6 +1281,9 @@ export async function runHarnessSession(params: {
   let stepCount = 0;
   let emittedSurface = false;
   let emittedArtifact = false;
+  let emittedPptx = false;
+  let nudgedPptx = false;
+  const fixedBrand = tables.length === 0 ? fixedBrandBodyCount(pptxRequest) : undefined;
   let emittedInsightSummary = '';
   let emittedSuggestions: string[] = [];
   let finalAnswerText = '';
@@ -1392,7 +1406,7 @@ export async function runHarnessSession(params: {
 
     const systemInstruction = buildHarnessSystemPrompt({
       tables,
-      docs,
+      docs: pptxRequest?.docs ?? docs,
       queryText: prompt,
       workflow: routeDecision.workflow,
       matchedSkills: promptSkills,
@@ -1403,7 +1417,8 @@ export async function runHarnessSession(params: {
         : undefined,
       cognitiveStableHeader: cognitiveBlocks.stableHeader,
       cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
-    });
+    }) + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
+      + (fixedBrand ? `\n本次工具使用 deck.cover、deck.body（恰好 ${fixedBrand} 个正文页）和 deck.closing，按原稿顺序填写，无需 layout。每页只使用该页的资料。每行最多三个区块，流程超过五步则分两行。用 cards 承载案例，用 flow 表达节点和关系，用 banner 写一句话。已有来源的指标与客户标志会自动放入同页。` : '');
 
     const modelT0 = Date.now();
     let modelResp;
@@ -1415,6 +1430,7 @@ export async function runHarnessSession(params: {
         messages: conversation,
         allowTools: stepTools.length > 0,
         enabledTools: stepTools,
+        fixedBrandBodyCount: fixedBrand,
         // 透传取消信号：用户点"停止"时立即中止进行中的请求（含 429 的 Retry-After 等待）
         signal,
       });
@@ -1477,6 +1493,12 @@ export async function runHarnessSession(params: {
     }
 
     if (modelResp.toolCalls.length === 0) {
+      if (pptxRequest && !emittedPptx && !nudgedPptx && stepCount < maxSteps) {
+        nudgedPptx = true;
+        conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
+        conversation.push({ role: 'user', text: 'PPTX 尚未生成。请直接调用 create_artifact，使用 deck 对象，避免手写 JSON 字符串。' });
+        continue;
+      }
       // 世界工具在工具面上、本次分析一次都没调、回答却像"计划/否认"：这不是答案（issue #79 会话 B）。
       // 先重提示一次让模型直接执行；仍不执行就如实标注，绝不把没执行的计划当成外部系统的数据。
       const worldOnSurface = stepTools.includes('world_list');
@@ -1731,12 +1753,13 @@ export async function runHarnessSession(params: {
             content: typeof call.args.content === 'string' ? call.args.content : undefined,
             sectionsJson:
               typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
-            slidesJson:
-              typeof call.args.slidesJson === 'string' ? call.args.slidesJson : undefined,
+            slidesJson: pptxToolInput(call.args),
+            pptxRequest,
           });
 
           emit({ type: 'artifact', artifact });
           emittedArtifact = true;
+          emittedPptx ||= artifact.format === 'pptx';
           emit({
             type: 'tool_result',
             step: stepCount,
@@ -2389,6 +2412,8 @@ export async function runHarnessSession(params: {
       }
     }
 
+    if (fixedBrand && emittedPptx) break;
+
     // If emit_report_ui succeeded in this step (and no SQL failed), conclude directly without wasting another full-context LLM turn
     if (emittedSurface && modelResp.toolCalls.some((c) => c.name === 'emit_report_ui') && sqlErrorCount === 0) {
       if (modelResp.text && modelResp.text.trim()) {
@@ -2409,6 +2434,9 @@ export async function runHarnessSession(params: {
     }
   }
 
+  if (pptxRequest && !emittedPptx) {
+    finalAnswerText = '这次没有生成通过校验的 PPTX。请查看出稿工具返回的错误。';
+  }
   if (!finalAnswerText.trim()) {
     if (emittedSurface) {
       finalAnswerText = emittedInsightSummary

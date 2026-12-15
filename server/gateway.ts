@@ -802,10 +802,89 @@ export const WEB_SEARCH_DECLARATION: FunctionDeclaration = {
   },
 };
 
+const PPTX_TEXT = { type: Type.STRING };
+const PPTX_ITEM = {
+  type: Type.OBJECT,
+  properties: { label: PPTX_TEXT, value: PPTX_TEXT, detail: PPTX_TEXT, tag: PPTX_TEXT, group: PPTX_TEXT },
+  required: ['label'],
+};
+const PPTX_ZONE = {
+  type: Type.OBJECT,
+  properties: {
+    kind: { type: Type.STRING, enum: ['cards', 'flow', 'stats', 'banner', 'logo_wall'] },
+    title: PPTX_TEXT,
+    detail: PPTX_TEXT,
+    weight: { type: Type.NUMBER },
+    tone: PPTX_TEXT,
+    columns: { type: Type.INTEGER },
+    items: { type: Type.ARRAY, items: PPTX_ITEM },
+  },
+  required: ['kind'],
+};
+const PPTX_SLIDE = {
+  type: Type.OBJECT,
+  properties: {
+    layout: PPTX_TEXT, title: PPTX_TEXT, eyebrow: PPTX_TEXT, subtitle: PPTX_TEXT, statement: PPTX_TEXT,
+    quote: PPTX_TEXT, notes: PPTX_TEXT,
+    tags: { type: Type.ARRAY, items: PPTX_TEXT },
+    highlight: { type: Type.ARRAY, items: PPTX_TEXT },
+    bullets: { type: Type.ARRAY, items: PPTX_TEXT },
+    items: { type: Type.ARRAY, items: PPTX_ITEM },
+    zoneRows: { type: Type.ARRAY, items: {
+      type: Type.OBJECT,
+      properties: { weight: { type: Type.NUMBER }, zones: { type: Type.ARRAY, items: PPTX_ZONE } },
+      required: ['zones'],
+    } },
+  },
+  required: ['layout', 'title'],
+};
+
+function fixedBrandPptxTool(bodyCount: number): FunctionDeclaration {
+  const basic = { title: PPTX_TEXT, eyebrow: PPTX_TEXT, subtitle: PPTX_TEXT,
+    highlight: { type: Type.ARRAY, items: PPTX_TEXT } };
+  const item = { type: Type.OBJECT, properties: { label: PPTX_TEXT, detail: PPTX_TEXT }, required: ['label'] };
+  const zone = { anyOf: ['cards', 'flow', 'banner'].map(kind => ({
+    type: Type.OBJECT,
+    properties: {
+      kind: { type: Type.STRING, enum: [kind] },
+      title: PPTX_TEXT, detail: PPTX_TEXT, weight: { type: Type.NUMBER },
+      ...(kind === 'banner' ? {} : {
+        columns: { type: Type.INTEGER },
+        items: { type: Type.ARRAY, items: item, minItems: '1', maxItems: kind === 'flow' ? '5' : '6' },
+      }),
+    },
+    required: kind === 'banner' ? ['kind', 'title'] : ['kind', 'items'],
+  })) };
+  return {
+    name: 'create_artifact',
+    description: 'Create the requested fixed-page Brand Deck. The cover, body and closing objects are rendered in order. Use source text; verified PDF metrics and Logo images are inserted at export.',
+    parameters: { type: Type.OBJECT, properties: {
+      format: { type: Type.STRING, enum: ['pptx'] },
+      title: PPTX_TEXT,
+      deck: { type: Type.OBJECT, properties: {
+        footer: PPTX_TEXT,
+        cover: { type: Type.OBJECT, properties: {
+          ...basic, tags: { type: Type.ARRAY, items: PPTX_TEXT }, statement: PPTX_TEXT,
+        }, required: ['title'] },
+        body: { type: Type.ARRAY, minItems: String(bodyCount), maxItems: String(bodyCount),
+          items: { type: Type.OBJECT, properties: {
+            ...basic, quote: PPTX_TEXT,
+            zoneRows: { type: Type.ARRAY, minItems: '1', maxItems: '5', items: { type: Type.OBJECT, properties: {
+              weight: { type: Type.NUMBER }, zones: { type: Type.ARRAY, minItems: '1', maxItems: '3', items: zone },
+            }, required: ['zones'] } },
+          }, required: ['title', 'zoneRows'] } },
+        closing: { type: Type.OBJECT, properties: {
+          ...basic, items: { type: Type.ARRAY, items: PPTX_ITEM, minItems: '1', maxItems: '3' },
+        }, required: ['title', 'items'] },
+      }, required: ['cover', 'body', 'closing'] },
+    }, required: ['format', 'title', 'deck'] },
+  };
+}
+
 export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
   name: 'create_artifact',
   description:
-    'Create a real downloadable file artifact in markdown, html, docx (Word), or pptx (PowerPoint) format. For pptx provide slidesJson; for docx provide sectionsJson or content; for markdown/html provide full content.',
+    'Create a downloadable artifact. For pptx prefer the deck object; use slidesJson for other PPTX features. For docx use sectionsJson or content; for markdown/html use content.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -823,17 +902,26 @@ export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
       },
       content: {
         type: Type.STRING,
-        description: 'Full Markdown or complete self-contained HTML5 string (also accepted as fallback outline for docx/pptx).',
+        description: 'Markdown or self-contained HTML5; for a structured PowerPoint use slidesJson.',
       },
       sectionsJson: {
         type: Type.STRING,
         description:
           'Optional JSON string array for docx: [{"heading":"章节标题","paragraphs":["正文"],"bullets":["要点"],"table":{"headers":["列1"],"rows":[["值1"]]}}].',
       },
+      deck: {
+        type: Type.OBJECT,
+        description: 'PowerPoint deck object. Use this for Brand Deck with brand_cover, brand_composite and brand_closing. Include one slides object per final page. Omit content and slidesJson.',
+        properties: {
+          theme: PPTX_TEXT, brand: PPTX_TEXT, footer: PPTX_TEXT,
+          slides: { type: Type.ARRAY, items: PPTX_SLIDE },
+        },
+        required: ['slides'],
+      },
       slidesJson: {
         type: Type.STRING,
         description:
-          'Optional JSON string array for pptx: [{"title":"页标题","subtitle":"副标题","bullets":["核心要点1","核心要点2"],"notes":"演讲备注"}].',
+          'PPTX JSON string. Prefer {"theme":"classic","slides":[{"layout":"viewpoint","title":"用一句话写结论","highlight":["结论"],"statement":"观点","tags":["主题"],"bullets":["证据"],"notes":"演讲备注"}]}. Themes: classic, epichust, navy, violet, carbon, teal. Layouts: cover, section, viewpoint, data_columns, number_grid, flow, formula, compare, timeline, stats, table, image_hero, image_two_up, image_triptych, compare_visual, group_cards, transform_columns. Layouts can take items [{label,value,detail,tag,group}], visuals [{label,detail,steps,placeholder,imageData,svg}], or table {headers,rows}. Use placeholder "picture" for a replaceable image. Use PNG data URIs for imageData and deck logo. Static svg markup is supported only together with a PNG fallback. Never supply file paths or URLs. For Brand Deck use brand_cover (eyebrow, tags, statement), brand_composite (zoneRows [{weight,zones:[{kind,weight,title,detail,tone,columns,items}]}], quote as takeaway), and brand_closing (up to 3 items). Zone kinds: cards, flow, stats, banner, logo_wall. Each flow item may contain label, value and detail. Stats require a numeric value with its unit. Source PDF evidence listed in the prompt is inserted by the server. Logo-wall items use label and up to 5 PNG images or detail. Deck options: brand (epichust opts into supplied logo and slogans), footer, coverSlogan and closingSlogan (PNG data URIs). Existing slide arrays with title, subtitle, bullets, notes and table also work.',
       },
     },
     required: ['format', 'title'],
@@ -1057,7 +1145,8 @@ export function normalizeSchemaForOpenAi<T>(schema: T): T {
       if (k === 'type' && typeof v === 'string') out[k] = v.toLowerCase();
       else if (k === 'type' && Array.isArray(v) && v.every((x) => typeof x === 'string')) {
         out[k] = (v as string[]).map((x) => x.toLowerCase());
-      } else out[k] = normalizeSchemaForOpenAi(v);
+      } else if ((k === 'minItems' || k === 'maxItems') && typeof v === 'string' && /^\d+$/.test(v)) out[k] = Number(v);
+      else out[k] = normalizeSchemaForOpenAi(v);
     }
     return out as T;
   }
@@ -1082,20 +1171,15 @@ export function stripThinkBlocks(text: string, provider: ProviderId): string {
   return text.replace(/<think>[\s\S]*?<\/think>\s*/g, '');
 }
 
-function toOpenAiTools(toolIds: SkillToolId[]) {
-  return toolIds
-    .filter((id) => Boolean(DECLARATION_BY_TOOL[id]))
-    .map((id) => {
-      const decl = DECLARATION_BY_TOOL[id];
-      return {
-        type: 'function',
-        function: {
-          name: decl.name,
-          description: decl.description,
-          parameters: normalizeSchemaForOpenAi(decl.parameters),
-        },
-      };
-    });
+function toOpenAiTools(declarations: FunctionDeclaration[]) {
+  return declarations.map(decl => ({
+    type: 'function',
+    function: {
+      name: decl.name,
+      description: decl.description,
+      parameters: normalizeSchemaForOpenAi(decl.parameters),
+    },
+  }));
 }
 
 function buildGeminiContents(messages: GatewayTurnMessage[]): Content[] {
@@ -1277,6 +1361,7 @@ export async function invokeGatewayModel(params: {
   messages: GatewayTurnMessage[];
   allowTools?: boolean;
   enabledTools?: SkillToolId[];
+  fixedBrandBodyCount?: number;
   jsonMode?: boolean;
   /** 取消信号：中止进行中的模型请求（用户点“停止”时不再白白消耗 Token） */
   signal?: AbortSignal;
@@ -1304,6 +1389,10 @@ export async function invokeGatewayModel(params: {
     enabledTools = ['run_sql', 'emit_report_ui', 'web_search', 'create_artifact', 'install_skill'],
     jsonMode = false,
   } = params;
+  const fixedBrand = enabledTools.includes('create_artifact') ? params.fixedBrandBodyCount : undefined;
+  const declarations = fixedBrand
+    ? [fixedBrandPptxTool(fixedBrand)]
+    : enabledTools.map(tool => DECLARATION_BY_TOOL[tool]).filter(Boolean);
 
   if (endpoint.provider === 'gemini') {
     const ai = getGeminiClient();
@@ -1319,9 +1408,9 @@ export async function invokeGatewayModel(params: {
     }
 
     if (allowTools && enabledTools.length > 0) {
-      const decls = enabledTools.map((t) => DECLARATION_BY_TOOL[t]).filter(Boolean);
-      if (decls.length > 0) {
-        config.tools = [{ functionDeclarations: decls }];
+      if (declarations.length > 0) {
+        config.tools = [{ functionDeclarations: declarations }];
+        if (fixedBrand) config.toolConfig = { functionCallingConfig: { mode: 'ANY', allowedFunctionNames: ['create_artifact'] } };
       }
     }
 
@@ -1411,8 +1500,8 @@ export async function invokeGatewayModel(params: {
     messages: buildOpenAiMessages(systemInstruction, messages, endpoint.provider),
   };
   if (allowTools && enabledTools.length > 0) {
-    body.tools = toOpenAiTools(enabledTools);
-    body.tool_choice = 'auto';
+    body.tools = toOpenAiTools(declarations);
+    body.tool_choice = fixedBrand ? { type: 'function', function: { name: 'create_artifact' } } : 'auto';
   }
   // 按模型能力声明合并思考参数（未收录的模型或“默认且不下发”的条目不会有任何改动）
   const thinkingPatch = resolveThinking(endpoint, tier).patch;
