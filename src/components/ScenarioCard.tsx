@@ -22,6 +22,7 @@ import {
   computeShiftCapacity,
   createResultGate,
   shiftCapacityEngine,
+  shiftCapacityViews,
   type ScenarioComponent,
   type ShiftCapacityParams,
   type ShiftCapacityProcessResult,
@@ -36,12 +37,6 @@ export interface ScenarioViews {
   Insight: ComponentType<{ component: Extract<A2UIComponent, { kind: 'insight' }> }>;
 }
 
-const STATUS_TEXT: Record<ShiftCapacityResult['status'], string> = {
-  feasible_meets: '可行，满足需求',
-  feasible_short: '可行，但未达需求',
-  infeasible: '不可行',
-  cannot_compute: '无法计算',
-};
 const STATUS_CLASS: Record<ShiftCapacityResult['status'], string> = {
   feasible_meets: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   feasible_short: 'bg-amber-50 text-amber-700 border-amber-200',
@@ -51,8 +46,6 @@ const STATUS_CLASS: Record<ShiftCapacityResult['status'], string> = {
 
 const cloneParams = (p: ShiftCapacityParams): ShiftCapacityParams => JSON.parse(JSON.stringify(p));
 const fmt = (n: number | null | undefined, unit = ''): string => (n === null || n === undefined ? '无法计算' : `${n}${unit}`);
-const signed = (n: number | null): string => (n === null ? '-' : n > 0 ? `+${n}` : String(n));
-const totalHeadcount = (r: ShiftCapacityResult): number => r.processes.reduce((n, p) => n + p.headcount, 0);
 
 export function ScenarioCard({ component, views }: { component: ScenarioComponent; views: ScenarioViews }) {
   const { snapshot, baseline } = component;
@@ -115,111 +108,12 @@ export function ScenarioCard({ component, views }: { component: ScenarioComponen
   const canShowNumbers = result.inputErrors.length === 0;
   const nominalRateIds: string[] = canShowNumbers && Array.isArray((result.evidence as any)?.nominalRateProcessIds) ? (result.evidence as any).nominalRateProcessIds : [];
 
-  const metricComponent: Extract<A2UIComponent, { kind: 'metric_grid' }> = {
-    id: `${component.id}-metrics`,
-    kind: 'metric_grid',
-    title: isBaseline ? '基线结果' : '方案结果（相对基线）',
-    items: [
-      {
-        label: '整线产能',
-        value: canShowNumbers ? fmt(result.lineCapacity, ` ${unit}`) : '无法计算',
-        delta: !isBaseline && cmp && cmp.lineCapacityDelta !== null ? `基线 ${fmt(baseResult.lineCapacity)} → ${signed(cmp.lineCapacityDelta)}` : undefined,
-        tone: !isBaseline && cmp?.lineCapacityDelta ? (cmp.lineCapacityDelta > 0 ? 'positive' : 'negative') : 'neutral',
-      },
-      {
-        label: '相对需求',
-        value:
-          result.gap === null
-            ? '无法计算'
-            : result.gap > 0
-              ? `缺 ${result.gap} ${unit}`
-              : result.gap < 0
-                ? `余 ${-result.gap} ${unit}`
-                : '刚好满足',
-        delta: result.demand ? `需求 ${result.demand.quantity} ${unit}` : undefined,
-        tone: result.gap === null ? 'neutral' : result.gap > 0 ? 'negative' : 'positive',
-      },
-      {
-        label: '总人数',
-        value: canShowNumbers ? `${totalHeadcount(result)} 人` : '-',
-        delta: !isBaseline && canShowNumbers && baseResult.processes.length ? `基线 ${totalHeadcount(baseResult)} 人` : undefined,
-        tone: 'neutral',
-      },
-      {
-        label: '瓶颈工序',
-        value: result.bottlenecks.length ? result.bottlenecks.map((id) => result.processes.find((p) => p.id === id)?.name ?? id).join('、') : '-',
-        delta: result.bottlenecks.length > 1 ? '并列瓶颈' : undefined,
-        tone: 'neutral',
-      },
-    ],
-  };
-
-  const chartComponent: Extract<A2UIComponent, { kind: 'chart' }> | null =
-    canShowNumbers && result.processes.length
-      ? {
-          id: `${component.id}-chart`,
-          kind: 'chart',
-          title: `各工序班次产能（${unit}/班）`,
-          subtitle: isBaseline ? '当前为基线' : '基线 vs 方案；整线产能取各工序最小值',
-          chartType: 'bar',
-          layout: 'full',
-          xKey: 'process',
-          series: isBaseline
-            ? [{ dataKey: 'scenario', name: '基线' }]
-            : [
-                { dataKey: 'base', name: '基线' },
-                { dataKey: 'scenario', name: '方案' },
-              ],
-          data: result.processes.map((p) => ({
-            process: p.name,
-            base: baseResult.processes.find((b) => b.id === p.id)?.capacity ?? null,
-            scenario: p.capacity,
-          })),
-        }
-      : null;
-
-  const tableComponent: Extract<A2UIComponent, { kind: 'table' }> | null =
-    canShowNumbers && result.processes.length
-      ? {
-          id: `${component.id}-table`,
-          kind: 'table',
-          title: '工序与人员配置明细',
-          columns: ['工序', '基线人数', '方案人数', '基线产能', '方案产能', '方案有效分钟', '说明'],
-          rows: result.processes.map((p) => {
-            const b = baseResult.processes.find((x) => x.id === p.id);
-            return {
-              工序: p.name,
-              基线人数: b?.headcount ?? null,
-              方案人数: p.headcount,
-              基线产能: b?.capacity ?? null,
-              方案产能: p.capacity,
-              方案有效分钟: p.effectiveMinutes ?? null,
-              说明: p.missing.length ? `缺 ${p.missing.join('、')}` : p.notes.join('；'),
-            };
-          }),
-        }
-      : null;
-
-  const bottleneckNames = result.bottlenecks.map((id) => result.processes.find((p) => p.id === id)?.name ?? id);
-  const insightSummary = !canShowNumbers
-    ? '输入有误，没有输出任何产能数字。请先修正下方列出的问题。'
-    : result.status === 'cannot_compute'
-      ? '缺少关键节拍或标准工时，无法计算对应工序的产能，整线产能也无法给出（缺失值不会按 0 处理）。'
-      : [
-          bottleneckNames.length ? `瓶颈：${bottleneckNames.join('、')}${bottleneckNames.length > 1 ? '（并列）' : ''}，整线产能 ${result.lineCapacity} ${unit}。` : '',
-          result.gap !== null && result.gap > 0 ? `距离需求还差 ${result.gap} ${unit}。` : result.gap !== null ? `满足需求，余 ${-result.gap} ${unit}。` : '',
-          result.verification === 'unverifiable' ? '部分条件缺少证据，下面是带假设的估算，人员可行性无法核验。' : '',
-        ]
-          .filter(Boolean)
-          .join('');
-  const insightComponent: Extract<A2UIComponent, { kind: 'insight' }> = {
-    id: `${component.id}-insight`,
-    kind: 'insight',
-    title: `结论：${STATUS_TEXT[result.status]}`,
-    summary: insightSummary,
-    tone: result.status === 'feasible_meets' ? 'positive' : result.status === 'feasible_short' ? 'info' : 'warning',
-    layout: 'full',
-  };
+  // 指标卡 / 图表 / 表格 / 洞察的内容由共享构造器给出（桌面沙箱用同一份），这里只负责画
+  const built = shiftCapacityViews.buildViews({ id: component.id, unit, result, baseResult, cmp, isBaseline });
+  const metricComponent = built.metric as Extract<A2UIComponent, { kind: 'metric_grid' }>;
+  const chartComponent = built.chart as Extract<A2UIComponent, { kind: 'chart' }> | null;
+  const tableComponent = built.table as Extract<A2UIComponent, { kind: 'table' }> | null;
+  const insightComponent = built.insight as Extract<A2UIComponent, { kind: 'insight' }>;
 
   // ───────────── 选中工序的证据 ─────────────
   const selProc = processes.find((p) => p.id === selectedId) || null;
@@ -232,7 +126,7 @@ export function ScenarioCard({ component, views }: { component: ScenarioComponen
       <div className="px-4 py-2.5 border-b border-slate-100 flex flex-wrap items-center gap-2">
         <span className="text-sm font-semibold text-slate-800">{component.title}</span>
         <span className={`text-[11px] px-2 py-0.5 rounded-full border ${STATUS_CLASS[result.status]}`} data-testid="scenario-status">
-          {STATUS_TEXT[result.status]}
+          {shiftCapacityViews.STATUS_TEXT[result.status as keyof typeof shiftCapacityViews.STATUS_TEXT]}
         </span>
         {result.verification === 'unverifiable' && canShowNumbers && (
           <span className="text-[11px] px-2 py-0.5 rounded-full border bg-amber-50 text-amber-700 border-amber-200">人员可行性无法核验</span>
