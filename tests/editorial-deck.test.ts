@@ -177,6 +177,42 @@ it('原稿指标只显示一次，保留指标说明及同数值的不同指标'
   assert.doesNotMatch(artifact.previewContent ?? '', /重复指标区/);
 });
 
+it('来源指标在说明卡片中改写成句子时去掉复述的数值并保留语境', async () => {
+  const request = await preparePptxRequest('生成一页 Brand Deck PPTX', []);
+  assert.ok(request);
+  request.sourcePages = [20];
+  request.evidence = [{ page: 20, text: '', logos: [], metrics: [
+    { label: '制造研发专项', value: '20+' },
+    { label: '高端制造重点行业', value: '10 大' },
+    { label: '头部工业集团客户', value: '350+' },
+    { label: '工业数据积累', value: '200+ TB' },
+    { label: '制造协作项目', value: '20' },
+  ] }];
+  const artifact = await createArtifactFile({
+    format: 'pptx', title: '证据', pptxRequest: request,
+    slidesJson: { slides: [{ title: '证据', layout: 'brand_composite',
+      subtitle: '已投入20+项制造研发专项', zoneRows: [
+      { zones: [{ kind: 'cards', title: '案例', items: [
+        { label: '制造研发专项', value: '20+项' },
+        { label: '项目情况', detail: '承接20+项制造研发专项，支持移动机器人联调。' },
+        { label: '行业覆盖', detail: '深耕十大高端制造行业350+头部集团' },
+        { label: '数据平台', detail: '已归档200+ TB工业数据供研发复盘' },
+        { label: '联合验证', detail: '本次投入20+台机器人，已通过验收。' },
+        { label: '设备与预算', detail: '制造协作项目投入20 万元并使用20台设备。制造研发专项承接20+项并投入20+台机器人。工业数据积累实测传输速率200+ TB/s。' },
+      ] }] },
+    ] }] },
+  });
+  const xml = await (await parts(artifact.artifactId)).read('ppt/slides/slide1.xml') ?? '';
+  for (const text of ['承接制造研发专项', '支持移动机器人联调', '深耕高端制造行业', '头部集团', '已归档工业数据供研发复盘',
+    '投入20+台机器人']) assert.ok(xml.includes(text), text);
+  assert.doesNotMatch(xml, /承接20\+|十大高端制造|350\+头部|归档200\+/);
+  assert.doesNotMatch(xml, /20\+项/);
+  assert.match(xml, /已投入制造研发专项/);
+  for (const text of ['投入20 万元并使用20台设备', '制造研发专项承接并投入20+台机器人', '实测传输速率200+ TB/s']) {
+    assert.ok(xml.includes(text), text);
+  }
+});
+
 it('Brand Deck 保留多区原生对象，并仅在明确选择品牌时嵌入配置的素材', async (t) => {
   const brandDir = mkdtempSync(join(tmpdir(), 'agentpod-brand-test-'));
   const previous = process.env.AGENTPOD_EPICHUST_ASSET_DIR;
