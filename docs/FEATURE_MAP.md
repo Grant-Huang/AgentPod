@@ -103,6 +103,7 @@
 | F-WLD-11 | 对话里的「缺口 N」标记 | `src/App.tsx`、`src/components/GapLedgerPanel.tsx` | 无专门测试 | B |
 | F-WLD-12 | 连接失败时给出安全的原因提示（被禁端口、拒绝连接、域名解析、证书、重定向、超时；HTTP 404/405 提示「可能不是 MCP 监听端口」，用于指到工作台端口的情形），文案固定，不含地址、端口与令牌；设置页的连接测试也会带上 | `server/world/httpCaller.ts`、`server/world/connectionTest.ts` | `tests/world-http-errors.test.ts` | A；B（真实本机网络：被禁端口、拒绝连接、重定向）；域名解析与证书类原因只用模拟错误验证，真实网络 C |
 | F-WLD-13 | 弱模型对外部系统问题「只写计划不执行」：世界工具可用却一次不调、回答像计划或否认接入时，重提示一次；仍不执行则在回答前如实标注「没有执行查询」，不当作外部系统数据 | `server/world/planAnswer.ts`、`server/harness.ts` | `tests/world-plan-answer.test.ts` | A（脚本化假模型 + 变异检查）；真实 9B 模型在重提示后是否会改为调用工具 C |
+| F-WLD-14 | 业务域声明：配置里可给连接写 `domain`，基础卡片世界也参加“每个业务域只有一个权威来源”的检查；与卡片声明不一致则拒绝使用；`other` 不参加检查；同一外部系统可按两个业务域以两个身份接入；设置页显示业务域徽标、同域世界名单、未声明提示，对照源紧跟权威世界 | `server/world/config.ts`、`server/world/registry.ts`、`src/shared/worldDomains.ts`、`src/components/WorldSettingsPanel.tsx` | `tests/world-domain-declare.test.ts` | A；B（用测试夹具的假世界服务在真实浏览器里看过：同域冲突、同系统两身份、未声明、声明不一致、对照源排序；没有连真实 MOM-MCP，也没有在你的实际部署上看过） |
 
 ## 11. 制造运营工作桌面（G-UI）
 
