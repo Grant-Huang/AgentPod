@@ -11,7 +11,7 @@
  *
  * 本文件在前后端共享：不得读取运行环境变量，也不得引用 Node 内置模块。
  */
-import type { DesktopDesignPlan } from './desktopTypes.ts';
+import type { DesktopDesignPlan, DesktopManifest } from './desktopTypes.ts';
 
 /** 一个需要用户回答的问题；有 options 时同时承担"2–3 个文字方案选一个"的职责 */
 export interface DesktopSpecQuestion {
@@ -99,4 +99,71 @@ export function specToPlan(spec: DesktopDesignSpec): DesktopDesignPlan {
     gaps: spec.dataGaps,
     assumptions: [...spec.assumptions, ...unanswered].slice(0, SPEC_LIMITS.items),
   };
+}
+
+// ───────────────────────────── 标准绑定 ID（issue #133） ────────────
+
+/** 一个绑定的标准 ID：由规格里的 worldId + operationId 确定性派生，与提示词措辞无关 */
+export interface CanonicalBindingId {
+  worldId: string;
+  operationId: string;
+  id: string;
+}
+
+/** 只留字母数字下划线：其余字符（点、冒号、横线、空格…）折成单个下划线，去首尾下划线 */
+const sanitizeIdPart = (raw: string): string => raw.replace(/[^A-Za-z0-9_]+/g, '_').replace(/^_+|_+$/g, '');
+
+/**
+ * 由规格里的绑定派生标准 ID：同一组绑定永远得到同一组 ID，不依赖模型怎么起名。
+ * - 默认取操作 ID 的规整形态，如 `mes.production.read_shift_capacity_snapshot` → `mes_production_read_shift_capacity_snapshot`；
+ * - 两个不同世界出现同名操作时，才加世界 ID 前缀区分（与出现顺序无关）；
+ * - 同一世界同一操作重复出现只算一个。
+ * 上限 64 字符；规整后为空时退回 `op`。
+ */
+export function canonicalBindingIds(
+  bindings: ReadonlyArray<{ worldId: string; operationId: string }>,
+): CanonicalBindingId[] {
+  const seen = new Set<string>();
+  const distinct: Array<{ worldId: string; operationId: string }> = [];
+  for (const b of bindings) {
+    const key = `${b.worldId}\u0000${b.operationId}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    distinct.push({ worldId: b.worldId, operationId: b.operationId });
+  }
+  const base = (b: { operationId: string }) => sanitizeIdPart(b.operationId).slice(0, 64) || 'op';
+  const counts = new Map<string, number>();
+  for (const b of distinct) counts.set(base(b), (counts.get(base(b)) ?? 0) + 1);
+  const used = new Set<string>();
+  return distinct.map((b) => {
+    const clash = (counts.get(base(b)) ?? 0) > 1;
+    let id = clash ? `${sanitizeIdPart(b.worldId)}_${base(b)}`.slice(0, 64) : base(b);
+    // 极端情况（规整后仍相同）：按出现顺序加序号，保证同一 Manifest 里不重复
+    for (let n = 2; used.has(id); n += 1) id = `${id.slice(0, 60)}_${n}`;
+    used.add(id);
+    return { worldId: b.worldId, operationId: b.operationId, id };
+  });
+}
+
+/**
+ * 校验模型输出的 Manifest 是否用了约定的绑定 ID。只报告，不改写：
+ * 页面里写死了模型起的名字，只改 Manifest 会让页面调用对不上白名单。
+ */
+export function checkBindingIds(
+  manifest: Pick<DesktopManifest, 'operations'>,
+  expected: ReadonlyArray<CanonicalBindingId>,
+): string[] {
+  const warnings: string[] = [];
+  for (const e of expected) {
+    const same = manifest.operations.filter((o) => o.worldId === e.worldId && o.operationId === e.operationId);
+    if (same.length === 0) {
+      warnings.push(`规格里的绑定「${e.worldId}.${e.operationId}」没有出现在 Manifest 中，页面可能没有用上它。`);
+    } else if (!same.some((o) => o.id === e.id)) {
+      warnings.push(
+        `绑定「${e.worldId}.${e.operationId}」的 ID 是「${same.map((o) => o.id).join('、')}」，与约定的「${e.id}」不一致；` +
+          '页面与 Manifest 在本次生成内是一致的，但外部集成按约定 ID 调用会被白名单拒绝。',
+      );
+    }
+  }
+  return warnings;
 }
