@@ -287,11 +287,11 @@ desktopId?: string;
 | `GET /api/desktops/worlds` | 返回给设计器看的可用 World 能力摘要（只含标签、状态与操作元数据，不含连接凭据） |
 | `POST /api/desktops/starter` | 一键生成引导示例桌面（优先直连真实 World，无 World 时生成示例联动双桌面） |
 | `POST /api/desktops/design-turn` | **规格阶段的一轮对话**：只更新规格并回复，不生成页面；响应含服务端判定的 `readiness` 与 `specRevision`（见 4.0.1）；最后一条必须是用户发言，否则 400 |
-| `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送 `trace` 构建步骤、由规格转成的 `plan` 与最终 `done` 结果）；请求体只认 `spec`（**必填**，见 4.0.1；缺失 400、未就绪 409）、`prompt`（可缺省，以规格目标代替）、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取 |
+| `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送 `trace` 构建步骤、由规格转成的 `plan` 与最终 `done` 结果）；请求体只认 `spec`（**必填**，见 4.0.1；缺失 400、未就绪 409）、`prompt`（可缺省，以规格目标代替）、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取；**响应里 `candidate.manifest.operations[].id` 只属于这一次生成**（绑定 ID 由模型起名，不同次生成可以不同），页面与 Manifest 在同一次生成内一致；跨次比对或外部集成调用时，应拿固化后的桌面版本里的 `manifest`，不要拿某次预览的草稿 ID |
 | `POST /api/desktops/preview-invoke` | **设计原型预览调用**：强制服务端重校验 Manifest 并锁死 `mode: 'preview'`（写操作必走 Dry-run） |
-| `POST /api/desktops/solidify-round` | 将设计会话某一版原型正式固化上线（新建桌面或替换已有目标桌面，旧桌面可选 `archive \| delete`；可带 `versionNumber`，成为桌面版本号，见 §4.0） |
+| `POST /api/desktops/solidify-round` | 将设计会话某一版原型正式固化上线（新建桌面或替换已有目标桌面，旧桌面可选 `archive \| delete`；可带 `versionNumber`，成为桌面版本号，见 §4.0）。**绑定 ID 原样保存，不改写**：服务端只校验并补全每项操作的读写属性，`manifest.operations[].id` 与页面里的调用保持传入的值；要核对固化结果，以 `GET /api/desktops/:id` 里激活版本的 `manifest` 为准 |
 | `POST /api/desktops/design` | 直接创建草稿桌面接口（只读看板可选 `autoSolidify`） |
-| `GET /api/desktops/:id` | 获取单个桌面完整详情（激活版 HTML/Manifest、草稿及权限 Diff） |
+| `GET /api/desktops/:id` | 获取单个桌面完整详情。响应是 `{ desktop, summary }`：`desktop.versions[]` 里每个版本都带 `html` 与 `manifest`，**当前激活版本 = `versions` 中 `id === desktop.activeVersionId` 的那一项**；响应里没有 `activeVersion` 字段，也不带草稿或权限 Diff（Diff 只在 `solidify-round` 的响应里给）。集成方读绑定 ID 要按这条路径取，取不到字段不代表绑定丢失 |
 | `POST /api/desktops/:id/redesign` | 基于指定桌面直接生成重设计草稿（进入开发态预览） |
 | `PUT /api/desktops/:id/draft` | 更新草稿元数据或手工微调草稿代码（仅作用于 `draftVersion`） |
 | `DELETE /api/desktops/:id/draft` | 放弃未固化的重设计草稿，回到当前激活运行态 |
