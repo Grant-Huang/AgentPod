@@ -19,7 +19,10 @@ import {
   SPEC_LIMITS,
   emptySpec,
   evaluateSpecReadiness,
+  canonicalBindingIds,
+  checkBindingIds,
   specToPlan,
+  type CanonicalBindingId,
   type DesktopDesignSpec,
   type DesktopSpecQuestion,
   type SpecReadiness,
@@ -379,6 +382,17 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan): string {
   ]
     .filter(Boolean)
     .join('\n');
+}
+
+/** 把标准绑定 ID 写进提示词：Manifest 与页面里的 invoke 必须原样使用（issue #133） */
+export function formatBindingIdsForPrompt(ids: ReadonlyArray<CanonicalBindingId>): string {
+  if (ids.length === 0) return '';
+  return [
+    '## 绑定 ID（固定值，必须原样使用）',
+    'Manifest 的 operations[].id，和页面里 invoke(...) 的第一个参数，对下表里的绑定一律使用表里的 ID：',
+    '不要自己起别名、不要加前缀或改写；同一个绑定在 Manifest 和页面里必须是同一个 ID。',
+    ...ids.map((b) => `- ${b.id} ← ${b.worldId}.${b.operationId}`),
+  ].join('\n');
 }
 
 // ───────────────────────────── 设计规格与"是否可生成"门禁 ─────────────────
@@ -814,7 +828,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   "manifest": {
     "worldIds": ["..."],
     "operations": [
-      { "id": "绑定别名", "worldId": "...", "operationId": "...", "label": "操作中文名", "mode": "observe_list|observe_get|query|subscribe|write", "objectType": "可选", "access": "read|write" }
+      { "id": "绑定 ID（规格里的绑定用「绑定 ID」一节给定的值；规格外自己加的操作才自拟）", "worldId": "...", "operationId": "...", "label": "操作中文名", "mode": "observe_list|observe_get|query|subscribe|write", "objectType": "可选", "access": "read|write" }
     ],
     "intents": ["例如 oee_overview 或 work_order_report"],
     "acceptsParams": ["仅填绑定卡片实际声明的参数名，如 order_number；页面 invoke 同样使用卡片参数名"]
@@ -854,7 +868,10 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
       .filter(Boolean)
       .join('\n'),
   });
-  const userPrompt = `${userPromptBase}\n\n${formatPlanForPrompt(designPlan)}`;
+  const expectedBindingIds = canonicalBindingIds(approvedSpec.bindings);
+  const userPrompt = [userPromptBase, formatPlanForPrompt(designPlan), formatBindingIdsForPrompt(expectedBindingIds)]
+    .filter(Boolean)
+    .join('\n\n');
 
   const tModel = Date.now();
   emit({
@@ -961,6 +978,8 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     : 'custom';
 
   const { manifest, warnings } = await verifyAndNormalizeManifest(parsed.manifest, params.reg);
+  // 只报告不改写：页面里写死了模型起的名字，改 Manifest 会让页面调用对不上白名单
+  warnings.push(...checkBindingIds(manifest, expectedBindingIds));
   emit({
     id: 'desktop_step_manifest',
     kind: 'artifact',
