@@ -57,6 +57,43 @@ export const desktopFilePath = (): string =>
 const makeId = (prefix: string): string =>
   `${prefix}_${Date.now().toString(36)}_${crypto.randomBytes(3).toString('hex')}`;
 
+/** 读世界总览最多等这么久；超时就不标注，不能让一个慢世界拖住整个桌面列表 */
+const AFFECTED_WORLDS_TIMEOUT_MS = 3000;
+
+/**
+ * 给桌面列表标注「绑定的世界当前不可用」（issue #121）。
+ * 世界清单变化（业务域冲突、服务不可用、被移出配置）后，已固化桌面的绑定调用会被拒绝，页面只看到面板读不到数据；
+ * 这里把原因带到列表上，让界面能说清是哪个世界、为什么。只读判断，不改任何调用行为：
+ * 仍然由 WorldRegistry 在调用时做权威拦截。读不到总览时原样返回，不让标注失败影响桌面列表。
+ */
+export async function withAffectedWorlds(list: DesktopSummary[], reg: Pick<WorldRegistry, 'overview'>): Promise<DesktopSummary[]> {
+  if (!list.some((d) => d.worldIds.length > 0)) return list; // 没有绑定世界的桌面不必探测
+  let overview: Awaited<ReturnType<WorldRegistry['overview']>>;
+  try {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_resolve, reject) => {
+      timer = setTimeout(() => reject(new Error('timeout')), AFFECTED_WORLDS_TIMEOUT_MS);
+    });
+    try {
+      overview = await Promise.race([reg.overview(), timeout]);
+    } finally {
+      clearTimeout(timer);
+    }
+  } catch {
+    return list;
+  }
+  const byId = new Map(overview.map((w) => [w.worldId, w]));
+  return list.map((d) => {
+    const affectedWorlds = d.worldIds.flatMap((worldId) => {
+      const w = byId.get(worldId);
+      if (!w) return [{ worldId, label: worldId, reason: '该世界已不在外部世界配置中' }];
+      if (w.status === 'ok') return [];
+      return [{ worldId, label: w.label, reason: w.reason || (w.status === 'conflict' ? '业务域冲突' : '世界服务当前不可用') }];
+    });
+    return affectedWorlds.length > 0 ? { ...d, affectedWorlds } : d;
+  });
+}
+
 export function toDesktopSummary(d: OperationsDesktop): DesktopSummary {
   const active = d.versions.find((v) => v.id === d.activeVersionId) ?? null;
   const manifest = active?.manifest;
