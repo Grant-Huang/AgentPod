@@ -15,6 +15,8 @@ export interface FastRouteContext {
   /** 自定义技能 / DAG 命中信息，由调用方预先计算后传入 */
   customSkillHit?: boolean;
   dagHit?: boolean;
+  /** 是否配置了至少一个外部世界：配置了才有「该查世界」的说法，由调用方（orchestrator）传入 */
+  worldsConfigured?: boolean;
 }
 
 export interface FastRouteResult {
@@ -42,6 +44,22 @@ const NATIVE_HINTS: { re: RegExp; reason: string }[] = [
   { re: /(skills\.sh|导入.{0,6}(技能|skill)|安装.{0,6}(技能|skill)|(创建|修改|设计|更新).{0,16}(dag|状态机|工作流))/i, reason: '技能/DAG 工程' },
   { re: /(总结|复盘).{0,6}(历史|会话|对话)/, reason: '历史会话总结' },
 ];
+
+// ── 已配置外部世界时：提问涉及具体的产线 / 班次 / 工序等业务实体，必须查世界才能如实回答 ──
+// Direct 是单次调用、没有工具面：这类问题交给它，小模型只能凭空编出 SQL 表与字段（issue #122），
+// 比慢更糟。所以由确定性规则直接升到 Native，不靠 Direct 自己判断。
+/** 工厂现场的业务词：产线、班次、班组、工位、工序、节拍、产能、人手、排班…… */
+const PLANT_TERMS = /(产线|生产线|班次|班组|工位|工段|工序|节拍|产能|人手|排班|人员配置|在制|换型|停机)/;
+/** 具体到某个对象：形如 LINE-A / WA-VMC-A 的编号、ISO 日期、带量词的数量（115 件） */
+const CONCRETE_ENTITY = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}|\d+\s*(?:件|台|个|套|人|pcs)/i;
+/** 纯概念解释的开头（"什么是节拍时间"）：没有具体对象时不强制查世界 */
+const EXPLAIN_LEAD = /^(请)?(解释|什么是|为什么|怎么理解|如何理解|简述|概括|翻译|润色)/;
+
+export function asksAboutPlantEntities(text: string): boolean {
+  if (!PLANT_TERMS.test(text)) return false;
+  const concrete = CONCRETE_ENTITY.test(text);
+  return concrete || !EXPLAIN_LEAD.test(text);
+}
 
 // ── L1 Complete：明显的轻量文本任务 ──
 const COMPLETE_HINTS = [
@@ -84,6 +102,10 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
     if (re.test(text)) return { target: 'native', reason };
   }
 
+  if (ctx.worldsConfigured && asksAboutPlantEntities(text)) {
+    return { target: 'native', reason: '已配置外部世界，且提问涉及具体产线 / 班次 / 工序等业务实体，需查询世界后作答' };
+  }
+
   // 已载入表格/文档 → 默认 Native。
   // 之前只有提问里恰好带"这份/表格/数据"等词才走 Native，"分析一下使用模式和部门差异"这类问法会落到
   // Direct：9B 小模型拿到的只有表名，却判断"自己能答"，随后编出整篇带数字的分析。
@@ -124,7 +146,7 @@ export function parseDirectProtocol(raw: string): DirectProtocolResult {
 export const DIRECT_SYSTEM_PROMPT = `你是 AgentPod 的 C-Agent 入口（Direct 层），用户始终面对同一个 C-Agent。
 请先判断请求能否由你一次性直接完成：
 - 普通问答、解释、翻译、摘要、润色、文本整理、头脑风暴 → 直接给出完整回答（使用简体中文，除非用户指定其他语言）。
-- 需要查询企业业务数据(MES/ERP/QMS)、联网搜索、读取已上传的表格/文档、日程任务、生成报告文件、数据统计与图表 → 不要自己回答，只输出一行：
+- 需要查询企业业务数据(MES/ERP/QMS，包括具体产线、班次、工序、工单、产能、人手的问题)、联网搜索、读取已上传的表格/文档、日程任务、生成报告文件、数据统计与图表 → 不要自己回答，只输出一行：
   @@ROUTE native | <一句不超过30字的确认语，例如“我来汇总今天的质量异常。”>
 - 只有确实需要写代码并运行测试、复杂多步骤自主研究、反复执行-检查-修正 → 只输出一行：
   @@ROUTE pi | <一句确认语>
