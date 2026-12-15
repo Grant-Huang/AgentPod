@@ -21,6 +21,7 @@ import { getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
 import { getWorkbookSession } from '../excelToSql.ts';
 import { getEnabledSkills } from '../skills.ts';
+import { hasConfiguredWorlds } from '../world/config.ts';
 import { ConversationRegistry } from './conversations.ts';
 import { runDirect } from './direct.ts';
 import { assessRisk } from './guard.ts';
@@ -98,7 +99,7 @@ export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
     // ── 路由 ──
     const risk = assessRisk(prompt);
     let routed: { target: RouteTarget; reason: string; source: RouteSource } | null = null;
-    const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit });
+    const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit, worldsConfigured: hasConfiguredWorlds() });
     if (fast) routed = { ...fast, source: 'heuristic' };
     // 写操作风险：即便规则判为 complete，也不允许绕过审批；至少升到 native 并走审批
     if (risk.level === 'write' && (!routed || routed.target === 'complete')) {
