@@ -11,7 +11,17 @@
  */
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { GapLedgerPanel } from './GapLedgerPanel';
-import { AlertTriangle, Check, ChevronDown, ChevronRight, Eye, Globe, Loader2, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Check, ChevronDown, ChevronRight, Eye, Globe, Loader2, RefreshCw, Search } from 'lucide-react';
+import {
+  defaultGroupOpen,
+  filterOps,
+  groupByKind,
+  isFiltering,
+  producesLabel,
+  reasonLabel,
+  summarizeOps,
+  type StatusFilter,
+} from '../shared/worldOpsView';
 
 interface WorldPanelProps {
   onFeedback: (fb: { type: 'ok' | 'err'; text: string } | null) => void;
@@ -39,6 +49,8 @@ interface Operation {
   status: 'enabled' | 'not_connected' | 'source_unavailable';
   reason?: string;
   maturity?: 'verified' | 'prototype' | 'unknown';
+  /** 产出物契约，如 shift_capacity_snapshot@1 */
+  produces?: string;
   fields?: CardField[];
   scope?: { limits: Array<{ dimension: string; value?: string; enforcement: 'source' | 'binding' | 'unverified' }>; note?: string };
   freshness?: { mode: string; maxAgeSeconds?: number };
@@ -126,6 +138,10 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
   const [busy, setBusy] = useState<string | null>(null);
   const [reports, setReports] = useState<Record<string, TestReport | 'running'>>({});
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
+  // 「能力与启用」页：搜索词、状态筛选，以及用户手动展开/折叠过的分组（没手动动过的用默认规则）
+  const [opQuery, setOpQuery] = useState('');
+  const [opStatus, setOpStatus] = useState<StatusFilter>('all');
+  const [groupOpen, setGroupOpen] = useState<Record<string, boolean>>({});
   const [model, setModel] = useState<{ list: any; worlds: Record<string, any> } | null>(null);
   const [showRaw, setShowRaw] = useState(false);
 
@@ -344,25 +360,79 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
           {view === 'operations' && (
             <div className="space-y-4">
               {okWorlds.length === 0 && <div className="text-xs text-slate-500">没有可用的世界。请先在「连接」里查看状态。</div>}
+              {okWorlds.length > 0 && (
+                <div className="flex flex-wrap items-center gap-2" data-testid="world-ops-controls">
+                  <label className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2 top-1/2 -translate-y-1/2" strokeWidth={1.5} />
+                    <input
+                      type="search"
+                      value={opQuery}
+                      onChange={(e) => setOpQuery(e.target.value)}
+                      placeholder="搜索名称或 ID"
+                      aria-label="搜索能力"
+                      className="pl-7 pr-2 py-1.5 text-xs border border-slate-200 rounded-md w-48 focus:outline-none focus:ring-1 focus:ring-blue-300"
+                    />
+                  </label>
+                  <div className="flex items-center gap-1" role="group" aria-label="状态筛选">
+                    {([['all', '全部'], ['on', '已启用'], ['closed', '已关闭'], ['unusable', '未接入 / 不可用'], ['attention', '需要关注']] as const).map(([id, text]) => (
+                      <button
+                        key={id}
+                        type="button"
+                        aria-pressed={opStatus === id}
+                        onClick={() => setOpStatus(id)}
+                        className={`px-2 py-1 text-[11px] rounded-md border transition-colors ${opStatus === id ? 'bg-blue-50 text-blue-700 border-blue-200' : 'text-slate-600 border-slate-200 hover:bg-slate-50'}`}
+                      >
+                        {text}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
               {okWorlds.map((w) => {
-                const groups = new Map<string, Operation[]>();
-                for (const o of w.operations) groups.set(o.capability, [...(groups.get(o.capability) ?? []), o]);
+                const filter = { query: opQuery, status: opStatus };
+                const filtering = isFiltering(filter);
+                // 按用途（读取 / 查询 / 订阅 / 写入）分组：原来按对象类型分组，几个世界都叫 work_order，名字完全重复
+                const groups = groupByKind(filterOps(w.operations, filter));
+                const summary = summarizeOps(w.operations);
                 const card = w.caps?.card;
+                if (filtering && groups.length === 0) return null;
                 return (
                   <div key={w.worldId} className="space-y-2" data-testid={`world-ops-${w.worldId}`}>
                     <div className="text-xs font-medium text-slate-800">
                       {w.label}
                       {card && <span className="ml-2 font-normal text-slate-500">{card.domain.label} → {sourceName(card.source)}</span>}
                     </div>
+                    <div className="flex flex-wrap items-center gap-1.5" data-testid={`world-summary-${w.worldId}`}>
+                      <Badge tone="bg-slate-50 text-slate-600 border-slate-200">共 {summary.total} 项</Badge>
+                      {summary.on > 0 && <Badge tone="bg-emerald-50 text-emerald-700 border-emerald-200">已启用 {summary.on}</Badge>}
+                      {summary.closed > 0 && <Badge tone="bg-slate-100 text-slate-600 border-slate-200">已关闭 {summary.closed}</Badge>}
+                      {summary.unusable > 0 && <Badge tone="bg-red-50 text-red-700 border-red-200">未接入 / 不可用 {summary.unusable}</Badge>}
+                      {summary.writeLocked > 0 && <Badge tone="bg-slate-50 text-slate-500 border-slate-200">写入暂不可用 {summary.writeLocked}</Badge>}
+                      {summary.attention > 0 && <Badge tone="bg-amber-50 text-amber-800 border-amber-200">需要关注 {summary.attention}</Badge>}
+                    </div>
                     {card && card.identifiers.length > 0 && (
                       <div className="text-[11px] text-slate-500">
                         可用于跨系统对账的标识符：{card.identifiers.map((i) => `${i.label}（${i.kind}）`).join('、')}。类型相同且值完全相等才算同一个业务实体。
                       </div>
                     )}
-                    {[...groups.entries()].map(([cap, ops]) => (
-                      <div key={cap} className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100">
-                        <div className="px-3 py-1.5 text-[11px] font-medium text-slate-500 bg-slate-50 rounded-t-lg">{cap}</div>
-                        {ops.map((o) => {
+                    {groups.map(({ kind, ops }) => {
+                      const gKey = `${w.worldId}/${kind}`;
+                      // 筛选时一律展开；否则用户手动动过就按用户的，没动过用默认规则
+                      const groupIsOpen = filtering || (groupOpen[gKey] ?? defaultGroupOpen(kind, w.operations.length, ops));
+                      const onCount = ops.filter((x) => summarizeOps([x]).on === 1).length;
+                      return (
+                      <div key={kind} className="rounded-lg border border-slate-200 bg-white divide-y divide-slate-100" data-testid={`world-group-${w.worldId}-${kind}`}>
+                        <button
+                          type="button"
+                          aria-expanded={groupIsOpen}
+                          onClick={() => setGroupOpen((g) => ({ ...g, [gKey]: !groupIsOpen }))}
+                          className="w-full flex items-center gap-1.5 px-3 py-1.5 text-[11px] font-medium text-slate-500 bg-slate-50 rounded-t-lg text-left hover:bg-slate-100"
+                        >
+                          {groupIsOpen ? <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} /> : <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                          <span>{KIND_LABEL[kind]}</span>
+                          <span className="font-normal text-slate-400">{kind === 'write' ? `${ops.length} 项 · 暂不可用` : `已启用 ${onCount}/${ops.length}`}</span>
+                        </button>
+                        {groupIsOpen && ops.map((o) => {
                           const key = `${w.worldId}/${o.id}`;
                           const open = expanded[key];
                           const locked = o.status === 'not_connected' || o.kind === 'write';
@@ -388,8 +458,11 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                                     <Badge tone={statusTone(o.status)} title={o.reason}>{STATUS_LABEL[o.status]}</Badge>
                                     {o.maturity && o.maturity !== 'verified' && <Badge tone="bg-amber-50 text-amber-800 border-amber-200">{MATURITY_LABEL[o.maturity]}</Badge>}
                                     {o.disabledByPolicy && <Badge tone="bg-slate-100 text-slate-600 border-slate-200">已被关闭</Badge>}
+                                    {o.produces && <Badge tone="bg-blue-50 text-blue-700 border-blue-200" title={o.produces}>产出{producesLabel(o.produces)}</Badge>}
                                   </div>
                                   <code className="text-[11px] text-slate-400">{o.id}</code>
+                                  {(o.objectType ?? o.capability) && <span className="ml-2 text-[11px] text-slate-400">对象：{o.objectType ?? o.capability}</span>}
+                                  {o.status !== 'enabled' && o.reason && <div className="text-[11px] text-slate-500" data-testid={`op-reason-${o.id}`}>{reasonLabel(o.reason)}</div>}
                                 </div>
                                 <button
                                   type="button"
@@ -453,10 +526,14 @@ export function WorldSettingsPanel({ onFeedback }: WorldPanelProps) {
                           );
                         })}
                       </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 );
               })}
+              {isFiltering({ query: opQuery, status: opStatus }) && okWorlds.every((w) => filterOps(w.operations, { query: opQuery, status: opStatus }).length === 0) && (
+                <div className="text-xs text-slate-500" data-testid="world-ops-nomatch">没有符合条件的操作。清空搜索词或切回「全部」。</div>
+              )}
             </div>
           )}
 
