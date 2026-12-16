@@ -4,6 +4,8 @@
  * 保存两类东西（文件 `.agentpod_world_policy.json`，已 gitignore）：
  *  - disabledOps：被关掉的操作 ID（按世界）。只有"关"这一个方向——没有任何字段能打开世界没提供的操作，
  *    所以世界更新后新增的读操作默认跟随世界，不需要在这里登记。
+ *  - disconnected：被管理员「断开」的世界（可逆，只记在这里，配置文件不动）。断开是收窄，「连接」只是撤销自己的断开，
+ *    没有任何字段能让没配置的世界冒出来。记录里留着断开时的业务域，让设置页重启后还能把它归到「备用」。
  *  - baseline：上一次确认过的来源（系统 / 实例 / 版本 / 映射版本 / 卡片 revision）。
  *    来源与基线不一致时，registry 会报"来源变了"，直到用户确认（acknowledge）。
  *
@@ -30,6 +32,12 @@ export const fingerprintOf = (source: CardSource, revision: string): SourceFinge
   revision,
 });
 
+/** 一个世界被断开的记录：domain 是断开时它所属的业务域（不知道就没有）。 */
+export interface DisconnectRecord {
+  domain?: string;
+  at: string;
+}
+
 /** Registry 只依赖这个只读视图，便于测试时换成内存实现。 */
 export interface WorldPolicyView {
   /** 被关掉的操作 ID */
@@ -42,12 +50,18 @@ export interface WorldPolicyView {
   acknowledge(worldId: string, fp: SourceFingerprint): void;
   /** 关闭或重新打开某项操作（"打开"只是撤销自己之前的关闭，不能打开世界没提供的操作） */
   setOpEnabled(worldId: string, opId: string, enabled: boolean): void;
+  /** 该世界的断开记录；没有断开返回 undefined */
+  disconnected(worldId: string): DisconnectRecord | undefined;
+  /** 一次更新多个世界的连接状态（record = 断开，null = 重新连接）。只落盘一次，切换权威来源时不会留下半个状态。 */
+  setConnections(patch: Record<string, DisconnectRecord | null>): void;
 }
 
 interface PolicyFile {
   version: 1;
   disabledOps: Record<string, string[]>;
   baseline: Record<string, SourceFingerprint>;
+  /** 旧文件没有这个字段：读取时补成空，不需要迁移 */
+  disconnected: Record<string, DisconnectRecord>;
 }
 
 const isFp = (v: any): v is SourceFingerprint =>
@@ -55,7 +69,7 @@ const isFp = (v: any): v is SourceFingerprint =>
 
 /** 文件持久化的策略。文件损坏时不崩溃：按"没有任何收窄"处理会拓宽权限吗？不会——没有收窄就是世界原样，所以安全。 */
 export class FileWorldPolicy implements WorldPolicyView {
-  private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {} };
+  private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {}, disconnected: {} };
   private readonly file: string | null;
 
   constructor(file: string | null) {
@@ -67,6 +81,10 @@ export class FileWorldPolicy implements WorldPolicyView {
           if (Array.isArray(ops)) this.data.disabledOps[w] = ops.filter((x) => typeof x === 'string');
         }
         for (const [w, fp] of Object.entries(raw.baseline ?? {})) if (isFp(fp)) this.data.baseline[w] = fp;
+        for (const [w, rec] of Object.entries(raw.disconnected ?? {})) {
+          const r = rec as Record<string, unknown> | null;
+          if (r && typeof r.at === 'string') this.data.disconnected[w] = { at: r.at, ...(typeof r.domain === 'string' ? { domain: r.domain } : {}) };
+        }
       } catch (e) {
         console.warn(`[world] 策略文件读取失败，按"无收窄"处理：${e instanceof Error ? e.message : e}`);
       }
@@ -85,6 +103,29 @@ export class FileWorldPolicy implements WorldPolicyView {
     if (cur.size) this.data.disabledOps[worldId] = [...cur].sort();
     else delete this.data.disabledOps[worldId];
     this.save();
+  }
+
+  disconnected(worldId: string): DisconnectRecord | undefined {
+    return this.data.disconnected[worldId];
+  }
+
+  setConnections(patch: Record<string, DisconnectRecord | null>): void {
+    const before: Record<string, DisconnectRecord | undefined> = {};
+    for (const [id, rec] of Object.entries(patch)) {
+      before[id] = this.data.disconnected[id];
+      if (rec) this.data.disconnected[id] = rec;
+      else delete this.data.disconnected[id];
+    }
+    try {
+      this.save();
+    } catch (e) {
+      // 落盘失败：撤回内存里的改动再报错，避免界面显示和文件不一致
+      for (const [id, old] of Object.entries(before)) {
+        if (old) this.data.disconnected[id] = old;
+        else delete this.data.disconnected[id];
+      }
+      throw e;
+    }
   }
 
   baseline(worldId: string): SourceFingerprint | undefined {

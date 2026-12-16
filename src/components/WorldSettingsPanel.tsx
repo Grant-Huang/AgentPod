@@ -7,6 +7,8 @@
  *    令牌保存在独立受保护文件，绝不写入 .agentpod_worlds.json，也不接受 stdio 命令参数。
  *  - 其他外部 MCP（方案 A）：输入链接仅做只读自省（tools/list 等），由 Agent 总结能力、推荐业务域与读写风险。
  *  - 只能收窄：开关只能关闭世界已经提供的操作（或撤销自己之前的关闭），不能开启世界没提供的能力。
+ *  - 连接 / 断开：对已配置的世界可逆（只写策略文件，配置和令牌不动）。同业务域已有权威来源时，「连接」变成「切换到此」，
+ *    行内确认后一次完成「断开旧的、连接新的」；断开前会列出绑定了它的固化桌面。确认都在卡片里，不弹窗。
  */
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { GapLedgerPanel } from './GapLedgerPanel';
@@ -30,11 +32,13 @@ import {
   Layers,
   Link2,
   Loader2,
+  Plug,
   Plus,
   RefreshCw,
   Search,
   ShieldAlert,
   Sparkles,
+  Unplug,
 } from 'lucide-react';
 import {
   defaultGroupOpen,
@@ -91,7 +95,7 @@ interface Fingerprint {
 interface WorldOverview {
   worldId: string;
   label: string;
-  status: 'ok' | 'unavailable' | 'conflict';
+  status: 'ok' | 'unavailable' | 'conflict' | 'disconnected';
   comparisonOf?: string;
   reason?: string;
   domain?: { id: string; label: string; from: 'card' | 'config' };
@@ -218,6 +222,14 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings }: WorldPanelPr
   const [model, setModel] = useState<{ list: any; worlds: Record<string, any> } | null>(null);
   const [showRaw, setShowRaw] = useState(false);
   const [refreshingAll, setRefreshingAll] = useState(false);
+
+  // 连接 / 断开：待确认的操作（行内确认，不弹窗）。switch = 同业务域已有权威来源，连接它要先断开那些世界
+  const [pendingConn, setPendingConn] = useState<
+    | { worldId: string; kind: 'disconnect'; desktops: string[] | null }
+    | { worldId: string; kind: 'switch'; domainLabel: string; replaces: Array<{ worldId: string; label: string }> }
+    | null
+  >(null);
+  const [showDisconnected, setShowDisconnected] = useState(true);
 
   // 默认来源 MOM-MCP 自动发现与接入
   const [showMomConnect, setShowMomConnect] = useState(false);
@@ -451,6 +463,118 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings }: WorldPanelPr
     }
   };
 
+  /** 点「断开」：先看有哪些固化桌面绑定了它，再行内确认（读不到桌面列表也照样能确认，只是影响范围写「未知」）。 */
+  const askDisconnect = async (w: WorldOverview) => {
+    setBusy(`${w.worldId}/conn`);
+    let desktops: string[] | null = null;
+    try {
+      const d = await call<{ desktops: Array<{ name: string; worldIds: string[] }> }>('GET', '/api/desktops');
+      desktops = d.desktops.filter((x) => x.worldIds.includes(w.worldId)).map((x) => x.name);
+    } catch {
+      desktops = null;
+    }
+    setPendingConn({ worldId: w.worldId, kind: 'disconnect', desktops });
+    setBusy(null);
+  };
+
+  /** 同业务域里现在在线的权威世界（不含对照源和自己）：连接 w 会和它们互斥。 */
+  const activePeersOf = (w: WorldOverview) =>
+    w.domain && domainIsExclusive(w.domain.id) && !w.comparisonOf
+      ? worldList.filter((x) => x.worldId !== w.worldId && !x.comparisonOf && x.status !== 'disconnected' && x.domain?.id === w.domain!.id)
+      : [];
+
+  /** 点「连接 / 切换到此」：本地看得出同域已有权威来源就直接问；否则直接请求，由服务端判断（409 时再问）。 */
+  const askConnect = (w: WorldOverview) => {
+    const peers = activePeersOf(w);
+    if (peers.length > 0) {
+      setPendingConn({ worldId: w.worldId, kind: 'switch', domainLabel: w.domain!.label, replaces: peers.map((x) => ({ worldId: x.worldId, label: x.label })) });
+      return;
+    }
+    void setConnection(w, true);
+  };
+
+  const setConnection = async (w: WorldOverview, connected: boolean, replace = false) => {
+    setBusy(`${w.worldId}/conn`);
+    try {
+      // 不走 call()：409 要读回要被替换的世界清单
+      const res = await fetch(`/api/world/${encodeURIComponent(w.worldId)}/connection`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connected, ...(replace ? { replace: true } : {}) }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (res.status === 409 && data?.needsReplace) {
+        setPendingConn({ worldId: w.worldId, kind: 'switch', domainLabel: data.domain?.label ?? '', replaces: data.conflictWorlds ?? [] });
+        return;
+      }
+      if (!res.ok) throw new Error(data?.error || `请求失败（${res.status}）`);
+      setPendingConn(null);
+      setModel(null);
+      const replaced: Array<{ label: string }> = data.replaced ?? [];
+      onFeedback({
+        type: 'ok',
+        text: !connected ? `已断开「${w.label}」` : replaced.length ? `已切换：断开 ${replaced.map((x) => `「${x.label}」`).join('、')}，连接「${w.label}」` : `已连接「${w.label}」`,
+      });
+      await load();
+    } catch (e) {
+      onFeedback({ type: 'err', text: e instanceof Error ? e.message : '操作失败' });
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  /** 卡片里的行内确认面板（断开 / 切换）。 */
+  const connConfirm = (w: WorldOverview) => {
+    if (!pendingConn || pendingConn.worldId !== w.worldId) return null;
+    const working = busy === `${w.worldId}/conn`;
+    return (
+      <div className="text-xs rounded-md border border-amber-200 bg-amber-50 text-amber-900 px-2.5 py-2 space-y-1.5" data-testid={`world-conn-confirm-${w.worldId}`}>
+        {pendingConn.kind === 'disconnect' ? (
+          <>
+            <div className="font-medium">断开「{w.label}」？</div>
+            <div className="text-amber-800">断开后模型和桌面都不会再使用它；配置和令牌保留，随时可以重新连接。</div>
+            {pendingConn.desktops === null ? (
+              <div className="text-amber-800">没能读取桌面列表，绑定了它的固化桌面（如果有）会提示该世界不可用。</div>
+            ) : pendingConn.desktops.length > 0 ? (
+              <div className="text-amber-900" data-testid={`world-conn-desktops-${w.worldId}`}>
+                有 {pendingConn.desktops.length} 个固化桌面绑定了它：{pendingConn.desktops.join('、')}。断开后这些桌面里相关面板会提示该世界不可用。
+              </div>
+            ) : (
+              <div className="text-amber-800">没有固化桌面绑定它。</div>
+            )}
+          </>
+        ) : (
+          <>
+            <div className="font-medium" data-testid={`world-conn-switch-${w.worldId}`}>
+              业务域「{pendingConn.domainLabel}」已有权威来源：{pendingConn.replaces.map((x) => x.label).join('、')}
+            </div>
+            <div className="text-amber-800">每个业务域只能有一个权威来源。连接「{w.label}」要先断开{pendingConn.replaces.length > 1 ? '它们' : '它'}；之后随时可以再切回去。</div>
+          </>
+        )}
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => void setConnection(w, pendingConn.kind === 'switch', pendingConn.kind === 'switch')}
+            disabled={working}
+            data-testid={`world-conn-confirm-btn-${w.worldId}`}
+            className="px-2.5 py-1 text-xs font-medium text-amber-900 border border-amber-300 rounded-md bg-white hover:bg-amber-100 disabled:opacity-50"
+          >
+            {working ? '处理中…' : pendingConn.kind === 'switch' ? `断开 ${pendingConn.replaces.map((x) => x.label).join('、')} 并连接「${w.label}」` : '确认断开'}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPendingConn(null)}
+            disabled={working}
+            data-testid={`world-conn-cancel-${w.worldId}`}
+            className="px-2.5 py-1 text-xs text-slate-600 border border-slate-200 rounded-md bg-white hover:bg-slate-50 disabled:opacity-50"
+          >
+            取消
+          </button>
+        </div>
+      </div>
+    );
+  };
+
   const acknowledge = async (w: WorldOverview) => {
     setBusy(`${w.worldId}/ack`);
     try {
@@ -487,7 +611,8 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings }: WorldPanelPr
   }));
   const domainAuthorities = summarizeDomainAuthorities(domainInputs);
   const multiRoleSystems = summarizeMultiRoleSystems(domainInputs);
-  const activeDomainAuthorities = domainAuthorities.filter((d) => d.state !== 'unassigned' || ['mes', 'erp', 'crm'].includes(d.domainId));
+  const activeDomainAuthorities = domainAuthorities.filter((d) => d.state !== 'unassigned' || d.standby.length > 0 || ['mes', 'erp', 'crm'].includes(d.domainId));
+  const disconnectedWorlds = orderWithComparisons(worldList.filter((w) => w.status === 'disconnected'));
   const momPanelVisible = showMomConnect || (worlds !== null && worldList.length === 0);
 
   return (
@@ -766,9 +891,14 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings }: WorldPanelPr
                       </div>
                       <div className="mt-1 text-slate-600 truncate">
                         {d.state === 'unassigned'
-                          ? '可在配置中指定该域连接'
+                          ? d.standby.length > 0 ? '当前没有在线来源，可连接下面的备用' : '可在配置中指定该域连接'
                           : d.worlds.map((w) => w.sourceLabel || w.label).join(' / ')}
                       </div>
+                      {d.standby.length > 0 && (
+                        <div className="mt-0.5 text-[10px] text-slate-500 truncate" data-testid={`world-standby-${d.domainId}`}>
+                          备用（已断开）：{d.standby.map((s) => s.label).join('、')}
+                        </div>
+                      )}
                       {d.comparisons.length > 0 && (
                         <div className="mt-0.5 text-[10px] text-slate-400 truncate">
                           桌面对照：{d.comparisons.map((c) => c.label).join('、')}
@@ -779,7 +909,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings }: WorldPanelPr
                 </div>
               </div>
 
-              {orderWithComparisons(worldList).map((w) => {
+              {orderWithComparisons(worldList.filter((w) => w.status !== 'disconnected')).map((w) => {
                 const card = w.caps?.card;
                 const rep = reports[w.worldId];
                 const isRefreshingOne = busy === `${w.worldId}/refresh`;
@@ -818,6 +948,17 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings }: WorldPanelPr
                         )}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        <button
+                          type="button"
+                          onClick={() => void askDisconnect(w)}
+                          disabled={busy === `${w.worldId}/conn` || pendingConn?.worldId === w.worldId}
+                          data-testid={`world-disconnect-${w.worldId}`}
+                          title="断开后模型和桌面都不再使用它；配置和令牌保留，可随时重新连接"
+                          className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                        >
+                          <Unplug className="w-3.5 h-3.5" strokeWidth={1.5} />
+                          断开
+                        </button>
                         <button
                           type="button"
                           onClick={() => void refreshAdapters(w.worldId)}
@@ -901,9 +1042,62 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings }: WorldPanelPr
                         ))}
                       </div>
                     )}
+                    {connConfirm(w)}
                   </div>
                 );
               })}
+
+              {/* 已断开的世界：折叠成一组，列表不会被同类系统塞满；可一键连接或切换 */}
+              {disconnectedWorlds.length > 0 && (
+                <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50/40" data-testid="world-disconnected-group">
+                  <button
+                    type="button"
+                    onClick={() => setShowDisconnected((v) => !v)}
+                    aria-expanded={showDisconnected}
+                    className="w-full flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium text-slate-600 text-left"
+                  >
+                    {showDisconnected ? <ChevronDown className="w-3.5 h-3.5" strokeWidth={1.5} /> : <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                    已断开（{disconnectedWorlds.length}）
+                    <span className="font-normal text-slate-400">· 模型和桌面不会使用；配置和令牌保留</span>
+                  </button>
+                  {showDisconnected && (
+                    <div className="px-3.5 pb-3 space-y-2">
+                      {disconnectedWorlds.map((w) => {
+                        const peers = activePeersOf(w);
+                        return (
+                          <div key={w.worldId} className="rounded-md border border-slate-200 bg-white px-3 py-2 space-y-2" data-testid={`world-card-${w.worldId}`}>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                <span className="text-sm font-medium text-slate-700 truncate">{w.label}</span>
+                                <code className="text-[11px] font-mono text-slate-400">{w.worldId}</code>
+                                <Badge tone="bg-slate-100 text-slate-600 border-slate-200">已断开</Badge>
+                                {w.comparisonOf && <Badge tone="bg-slate-50 text-slate-600 border-slate-200">桌面只读对照 · {worldList.find((x) => x.worldId === w.comparisonOf)?.label ?? w.comparisonOf}</Badge>}
+                                {w.domain && (
+                                  <Badge tone="bg-indigo-50 text-indigo-700 border-indigo-200">
+                                    <span data-testid={`world-domain-${w.worldId}`}>{w.domain.label}</span>
+                                  </Badge>
+                                )}
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => askConnect(w)}
+                                disabled={busy === `${w.worldId}/conn` || pendingConn?.worldId === w.worldId}
+                                data-testid={`world-connect-${w.worldId}`}
+                                title={peers.length > 0 ? `业务域「${w.domain!.label}」已有权威来源，连接它需要先断开那些世界` : '重新连接这个世界'}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-blue-700 border border-blue-200 rounded-md hover:bg-blue-50 disabled:opacity-50 whitespace-nowrap shrink-0"
+                              >
+                                {busy === `${w.worldId}/conn` ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Plug className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                                {peers.length > 0 ? '切换到此' : '连接'}
+                              </button>
+                            </div>
+                            {connConfirm(w)}
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+              )}
             </>
           )}
         </div>

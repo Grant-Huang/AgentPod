@@ -464,9 +464,9 @@ export async function saveDiscoveredHttpWorlds(
   return reloadWorldRegistry();
 }
 
-/** 是否配置了至少一个世界：决定 world 工具是否出现在模型工具面里。 */
+/** 是否有至少一个已连接的世界：决定 world 工具是否出现在模型工具面里。全部断开等于没有世界。 */
 export function hasConfiguredWorlds(): boolean {
-  return getWorldRegistry().size() > 0;
+  return getWorldRegistry().activeSize() > 0;
 }
 
 /** 配置项（含命令与环境变量）：只给服务端内部用（如连接测试），绝不返回给前端。 */

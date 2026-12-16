@@ -13,7 +13,7 @@
  *  6. query（v1.2）：按操作 id 收窄；参数逐项按卡片校验；引用型参数只认本会话返回过的值；结果有大小上限，
  *     快照类结果必须带 as_of。以上都在发出请求之前或拿到结果之后立刻检查，被拒绝的调用不碰后端。
  */
-import { domainIsExclusive, worldDomainLabel } from '../../src/shared/worldDomains.ts';
+import { domainIsExclusive, worldDomainLabel, type WorldStatus } from '../../src/shared/worldDomains.ts';
 import type { WorldBackend } from './backend.ts';
 import { publicFailureReason, toWorldError, WorldError } from './errors.ts';
 import {
@@ -30,7 +30,7 @@ import {
   type WorldCapabilities,
   type WorldCard,
 } from './types.ts';
-import { fingerprintOf, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
+import { fingerprintOf, type DisconnectRecord, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
 import { parseCapabilities, parseObserveResult, parseQueryResult, parseSubscribeResult } from './validate.ts';
 import { recordReferences, validateQueryArguments, type ReferenceLedger } from './queryGuard.ts';
 
@@ -66,7 +66,7 @@ export interface WorldSummary {
 export interface WorldOverview {
   worldId: string;
   label: string;
-  status: 'ok' | 'unavailable' | 'conflict';
+  status: WorldStatus;
   comparisonOf?: string;
   /** 不可用或业务域冲突时有：给运维看的说明（固定短语，不含连接信息；不给模型，world_list 不带它） */
   reason?: string;
@@ -126,6 +126,14 @@ const operationsOf = (caps: WorldCapabilities): CardOperation[] => caps.card?.op
 const operationsFor = (w: WorldRegistration, caps: WorldCapabilities): CardOperation[] =>
   w.comparisonOf ? operationsOf(caps).filter((op) => op.kind === 'query' || op.kind === 'observe') : operationsOf(caps);
 
+/** 断开的世界在总览里的说明（固定短语）。 */
+const DISCONNECTED_REASON = '已断开（可在设置页重新连接）';
+
+/** 连接结果：需要确认时（同业务域已有权威来源）不改任何状态，把要被替换的世界告诉调用方。 */
+export type ConnectResult =
+  | { ok: true; replaced: Array<{ worldId: string; label: string }> }
+  | { ok: false; needsReplace: true; domain: { id: string; label: string }; conflictWorlds: Array<{ worldId: string; label: string }> };
+
 export class WorldRegistry {
   private readonly worlds = new Map<string, WorldRegistration>();
   private readonly capCache = new Map<string, { at: number; caps: WorldCapabilities }>();
@@ -148,9 +156,21 @@ export class WorldRegistry {
     this.worlds.set(reg.worldId, reg);
   }
 
-  /** 已注册世界数量（同步，用于判断是否向模型暴露 world 工具） */
+  /** 已注册世界数量（含已断开的） */
   size(): number {
     return this.worlds.size;
+  }
+
+  /** 已连接（没被断开）的世界数量：用于判断是否向模型暴露 world 工具；全部断开等于没有世界。 */
+  activeSize(): number {
+    let n = 0;
+    for (const id of this.worlds.keys()) if (!this.isDisconnected(id)) n += 1;
+    return n;
+  }
+
+  /** 管理员是否断开了这个世界（记在策略文件里）。 */
+  isDisconnected(worldId: string): boolean {
+    return Boolean(this.policy?.disconnected(worldId));
   }
 
   comparisonOf(worldId: string): string | undefined {
@@ -163,6 +183,7 @@ export class WorldRegistry {
     const fetched = new Map<string, WorldCapabilities | Error>();
     for (const w of this.worlds.values()) {
       if (w.comparisonOf && !includeComparisons) continue;
+      if (this.isDisconnected(w.worldId)) continue; // 断开的世界不探测：不握手、不登记业务域声明
       try {
         fetched.set(w.worldId, await this.readCapabilities(w));
       } catch (e) {
@@ -186,7 +207,7 @@ export class WorldRegistry {
     const fetched = await this.probeAll();
     const out: Array<WorldSummary | WorldUnavailable> = [];
     for (const w of this.worlds.values()) {
-      if (w.comparisonOf) continue;
+      if (w.comparisonOf || this.isDisconnected(w.worldId)) continue; // 断开的世界不进模型的视野
       const r = fetched.get(w.worldId)!;
       try {
         if (r instanceof Error) throw r;
@@ -219,6 +240,21 @@ export class WorldRegistry {
     const fetched = await this.probeAll(true);
     const out: WorldOverview[] = [];
     for (const w of this.worlds.values()) {
+      const gone = this.policy?.disconnected(w.worldId);
+      if (gone) {
+        // 断开的世界：没有探测结果，也不碰后端。业务域用断开时记下的（或配置声明的），好让设置页把它归到「备用」
+        const did = gone.domain ?? w.domain;
+        out.push({
+          worldId: w.worldId,
+          label: w.label,
+          status: 'disconnected',
+          ...(w.comparisonOf ? { comparisonOf: w.comparisonOf } : {}),
+          ...(did ? { domain: { id: did, label: worldDomainLabel(did), from: 'config' as const } } : {}),
+          reason: DISCONNECTED_REASON,
+          operations: [],
+        });
+        continue;
+      }
       const r = fetched.get(w.worldId)!;
       const conflict = this.domainConflict(w.comparisonOf ?? w.worldId);
       // 声明与卡片不一致：世界自己或它的权威世界有这个问题都拒绝使用
@@ -335,6 +371,8 @@ export class WorldRegistry {
       this.domainMismatch.delete(w.worldId);
       throw toWorldError(e, w.worldId);
     }
+    // 握手进行中被断开：这份结果作废，不能再把它的业务域声明登记回去（否则同域的另一个世界会被误判冲突）
+    if (this.isDisconnected(w.worldId)) throw new WorldError('ACCESS_DENIED', '无权访问该世界');
     this.capCache.set(w.worldId, { at: Date.now(), caps });
     // 先撤掉该世界旧的声明再登记新的（域可能随卡片更新而变）
     for (const set of this.domainClaims.values()) set.delete(w.worldId);
@@ -531,6 +569,70 @@ export class WorldRegistry {
     this.changes.delete(worldId);
   }
 
+  /** 断开时要记下的内容：业务域优先取缓存的卡片，其次配置声明；必须在清缓存之前调用。 */
+  private disconnectRecord(w: WorldRegistration): DisconnectRecord {
+    const domain = this.domainOf(w, this.capCache.get(w.worldId)?.caps)?.id;
+    return { ...(domain ? { domain } : {}), at: new Date().toISOString() };
+  }
+
+  /**
+   * 断开一个世界：只记在策略文件里（可逆，配置文件和令牌都不动），然后清掉缓存和业务域声明、关闭它的后端。
+   * 因为声明立刻被清掉，同业务域的另一个世界马上恢复，不用等缓存过期或手动刷新。
+   * 新的调用立刻被拒绝（与“不存在”同一种报错）；已经发出去的调用由后端自己收尾。
+   */
+  async disconnect(worldId: string): Promise<void> {
+    if (!this.policy) throw new WorldError('UNSUPPORTED_CAPABILITY', '未配置策略存储');
+    const w = this.worlds.get(worldId);
+    if (!w) throw new WorldError('ACCESS_DENIED', '无权访问该世界');
+    if (this.isDisconnected(worldId)) return; // 幂等
+    this.policy.setConnections({ [worldId]: this.disconnectRecord(w) }); // 落盘失败会抛错，状态保持不变
+    this.clearWorldState(worldId);
+    await w.backend.close().catch(() => {});
+  }
+
+  /**
+   * 连接一个已配置但被断开的世界。
+   * 先握手一次看它属于哪个业务域（不缓存、不登记声明）：连不上就保持断开并报错；
+   * 如果这个业务域已经有别的权威来源，没有 replace 就什么都不改，返回需要确认的信息；
+   * 带 replace 则把那些世界断开、连上这个，**一次落盘**，不会留下“两个都断开”或“两个都连上”的中间态。
+   * 对照源（comparisonOf）不占权威名额，不会触发切换。
+   */
+  async connect(worldId: string, opts: { replace?: boolean } = {}): Promise<ConnectResult> {
+    if (!this.policy) throw new WorldError('UNSUPPORTED_CAPABILITY', '未配置策略存储');
+    const w = this.worlds.get(worldId);
+    if (!w) throw new WorldError('ACCESS_DENIED', '无权访问该世界');
+    if (!this.isDisconnected(worldId)) return { ok: true, replaced: [] }; // 幂等
+    let caps: WorldCapabilities;
+    try {
+      caps = parseCapabilities(await w.backend.capabilities());
+    } catch (e) {
+      throw toWorldError(e, worldId);
+    }
+    const domainId = caps.card?.domain.id ?? w.domain;
+    const others: WorldRegistration[] = [];
+    if (domainId && domainIsExclusive(domainId) && !w.comparisonOf) {
+      await this.probeAll(); // 让其余已连接世界的业务域声明是最新的
+      for (const id of this.domainClaims.get(domainId) ?? []) {
+        const o = id === worldId ? undefined : this.worlds.get(id);
+        if (o) others.push(o);
+      }
+    }
+    const brief = (x: WorldRegistration) => ({ worldId: x.worldId, label: x.label });
+    if (others.length > 0 && !opts.replace) {
+      return { ok: false, needsReplace: true, domain: { id: domainId!, label: worldDomainLabel(domainId!) }, conflictWorlds: others.map(brief) };
+    }
+    // 记录要在清缓存之前算好
+    const patch: Record<string, DisconnectRecord | null> = { [worldId]: null };
+    for (const o of others) patch[o.worldId] = this.disconnectRecord(o);
+    this.policy.setConnections(patch);
+    this.clearWorldState(worldId);
+    for (const o of others) {
+      this.clearWorldState(o.worldId);
+      await o.backend.close().catch(() => {});
+    }
+    return { ok: true, replaced: others.map(brief) };
+  }
+
   /**
    * 刷新指定世界（或全部世界）适配器：清掉能力缓存并关闭现有连接，
    * 使下一次探测/调用向 MCP 世界服务重新握手并获取最新的能力卡片与操作清单。
@@ -558,7 +660,8 @@ export class WorldRegistry {
 
   private get(worldId: string): WorldRegistration {
     const w = this.worlds.get(worldId);
-    if (!w) throw new WorldError('ACCESS_DENIED', '无权访问该世界'); // 不区分"不存在"与"无权"
+    // 不区分"不存在""无权"与"已断开"：模型和调用方都看不出差别
+    if (!w || this.isDisconnected(worldId)) throw new WorldError('ACCESS_DENIED', '无权访问该世界');
     return w;
   }
 }
