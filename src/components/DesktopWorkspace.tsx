@@ -14,9 +14,11 @@ import {
 } from 'lucide-react';
 import {
   DESKTOP_CATEGORY_LABELS,
+  formatTimeBases,
   getDesktopTabKey,
   type DesktopDesignConfig,
   type DesktopDesignRound,
+  type DesktopLiveStatus,
   type DesktopSolidifyPreviousBehavior,
   type DesktopSummary,
   type DesktopTabState,
@@ -134,7 +136,7 @@ export function DesktopWorkspace({
   }, [activeDesignSession?.desktopDesignConfig?.targetDesktopId, desktopDetails]);
 
   const [refreshSeq, setRefreshSeq] = useState(0);
-  const [statusByDesktop, setStatusByDesktop] = useState<Record<string, { asOf?: string; source?: string }>>({});
+  const [statusByDesktop, setStatusByDesktop] = useState<Record<string, DesktopLiveStatus>>({});
   const [navPick, setNavPick] = useState<{
     candidates: DesktopSummary[];
     params: Record<string, string | number | boolean>;
@@ -165,6 +167,7 @@ export function DesktopWorkspace({
     ? activeDesktop.versions.find((v) => v.id === activeDesktop.activeVersionId) ?? null
     : null;
   const liveStatus = activeDesktop ? statusByDesktop[activeDesktop.id] : undefined;
+  const timeBasisText = formatTimeBases(liveStatus?.timeBases);
   /** 绑定的世界当前不可用（来自桌面列表接口）：已固化桌面的面板会读不到数据，要把原因说清楚（issue #121） */
   const affectedWorlds = activeDesktop ? allDesktops.find((d) => d.id === activeDesktop.id)?.affectedWorlds : undefined;
 
@@ -308,6 +311,16 @@ export function DesktopWorkspace({
                     ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}`
                     : activeDesktop.description}
               </span>
+              {timeBasisText && (
+                // 来源声明了非墙钟时间基（如运行虚拟分钟）时由外壳固定显示，页面里的时间数字按它理解
+                <span
+                  className="px-2 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 truncate"
+                  title={timeBasisText}
+                  data-testid="desktop-time-basis"
+                >
+                  {timeBasisText}
+                </span>
+              )}
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">

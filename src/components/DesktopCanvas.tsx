@@ -1,13 +1,17 @@
 import { useEffect, useMemo, useRef } from 'react';
 import {
+  extractTimeBasis,
   findMatchingDesktops,
+  mergeTimeBases,
   sanitizeScalarParams,
   wrapDesktopHtmlWithBridge,
   type DesktopInvokeResult,
+  type DesktopLiveStatus,
   type DesktopManifest,
   type DesktopNavigationRequest,
   type DesktopSummary,
   type DesktopTabState,
+  type DesktopTimeBasis,
   type DesktopVersion,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
@@ -21,7 +25,7 @@ interface DesktopCanvasProps {
   previewManifest?: DesktopManifest;
   allDesktops: DesktopSummary[];
   refreshSeq: number;
-  onStatusUpdate: (status: { asOf?: string; source?: string }) => void;
+  onStatusUpdate: (status: DesktopLiveStatus) => void;
   /** 仅设计会话的候选原型需要：收集页面运行异常，用于固化前的健康检查 */
   onRuntimeError?: (msg: string) => void;
   /** 仅设计会话的候选原型需要：展示被 Dry-run 拦截的写操作 */
@@ -52,6 +56,12 @@ export function DesktopCanvas({
   const runSessionIdRef = useRef<string>(`run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
 
   const targetVersion = version;
+
+  // 本画布读到的各来源时间基（按来源分别记）。由宿主从服务端返回的结果里取，不经过页面。
+  const timeBasesRef = useRef<DesktopTimeBasis[]>([]);
+  // onStatusUpdate 在父组件里每次渲染都是新函数；重置副作用只想在版本/模式变化时跑，所以用 ref 拿最新的
+  const onStatusUpdateRef = useRef(onStatusUpdate);
+  onStatusUpdateRef.current = onStatusUpdate;
   // 有 previewManifest 即设计会话里的候选原型（固定 Dry-run）；否则是运行态，只读激活版本
   const viewMode: 'runtime' | 'preview' = previewManifest ? 'preview' : 'runtime';
 
@@ -60,6 +70,12 @@ export function DesktopCanvas({
     () => `bt_${desktop.id}_${targetVersion?.id ?? 'none'}_${viewMode}_${Math.random().toString(36).slice(2, 10)}`,
     [desktop.id, targetVersion?.id, viewMode],
   );
+
+  // 换桌面、换版本或切模式时，之前版本读到的时间基不再适用：清空，并让状态条也清掉
+  useEffect(() => {
+    timeBasesRef.current = [];
+    onStatusUpdateRef.current({ timeBases: [] });
+  }, [desktop.id, targetVersion?.id, viewMode]);
 
   // 初始挂载参数快照（后续变化通过 params_changed 增量推送，不重装整个 iframe）
   const initialParamsRef = useRef(tabState.params ?? {});
@@ -138,6 +154,13 @@ export function DesktopCanvas({
           }
           if (data.as_of || data.source) {
             onStatusUpdate({ asOf: data.as_of, source: data.source });
+          }
+          // 来源在读取结果里声明了时间基（如 run_virtual_minute）：由外壳在状态条固定显示，
+          // 不依赖模型生成的页面有没有写出来。只认服务端返回的结果，页面伪造不了。
+          const basis = extractTimeBasis(data);
+          if (basis) {
+            timeBasesRef.current = mergeTimeBases(timeBasesRef.current, basis);
+            onStatusUpdate({ timeBases: timeBasesRef.current });
           }
           reply(msg.reqId, data);
         } catch {
