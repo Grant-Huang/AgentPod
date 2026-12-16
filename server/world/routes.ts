@@ -2,8 +2,9 @@
  * 设置页用的世界接口（挂在 /api/world，已在登录守卫之内）。
  *
  * 设计约束（docs/WORLD_CARD_V1_1.md §5、§8）：
- *  - 连接只读：没有任何新增、修改、删除世界或命令的接口；世界清单只能改配置文件。
- *  - 只能收窄：唯一的写入口是"关闭 / 重新打开世界已提供的某项操作"和"确认来源变化"。
+ *  - 世界清单本身只能改配置文件，或经「发现并接入」写入（只增改 HTTP 世界，没有删除世界或命令的接口）。
+ *  - 对已配置世界只能收窄：写入口是"关闭 / 重新打开某项操作"、"断开 / 重新连接某个世界"和"确认来源变化"；
+ *    这些都只写策略文件，"重新打开 / 重新连接"只是撤销自己之前的收窄，不会让没配置的东西出现。
  *  - 不返回连接信息：命令、参数、环境变量都不出现在任何响应里。
  */
 import express from 'express';
@@ -17,7 +18,7 @@ import {
 } from './config.ts';
 import { ConnectionTestBusy, testWorldConnection } from './connectionTest.ts';
 import { discoverExternalMcp, discoverMomWorlds } from './discovery.ts';
-import { WorldError } from './errors.ts';
+import { publicFailureReason, WorldError } from './errors.ts';
 import { checkWorldUrl } from './httpCaller.ts';
 import { runWorldTool } from './tools.ts';
 
@@ -202,6 +203,42 @@ export function worldRouter(): express.Router {
       const code = e instanceof WorldError ? e.code : '';
       // 世界不存在与无权同一种报错（ACCESS_DENIED），这里统一当作 404
       res.status(code === 'ACCESS_DENIED' ? 404 : code === 'INVALID_ARGUMENT' ? 404 : 400).json(errBody(e));
+    }
+  });
+
+  /**
+   * 连接 / 断开某个已配置的世界（只写策略文件，可逆）。
+   *  - 断开：立刻生效，世界从模型视野里消失，同业务域的另一个世界马上恢复。
+   *  - 连接：同业务域已有别的权威来源时返回 409 + needsReplace，不改任何状态；带 replace:true 重发才切换（一次落盘）。
+   *  - 连不上的世界不会被标成已连接：保持断开并返回固定短语的原因。
+   */
+  r.put('/:worldId/connection', async (req, res) => {
+    const connected = req.body?.connected;
+    const replace = req.body?.replace;
+    if (typeof connected !== 'boolean') return void res.status(400).json({ error: 'connected 须为布尔值' });
+    if (replace !== undefined && typeof replace !== 'boolean') return void res.status(400).json({ error: 'replace 须为布尔值' });
+    try {
+      const reg = getWorldRegistry();
+      if (!connected) {
+        await reg.disconnect(req.params.worldId);
+        return void res.json({ ok: true, connected: false });
+      }
+      const r = await reg.connect(req.params.worldId, { replace: replace === true });
+      if (!r.ok) {
+        return void res.status(409).json({
+          error: `业务域「${r.domain.label}」已有权威来源：${r.conflictWorlds.map((w) => w.label).join('、')}。连接它需要先断开这些世界，要切换吗？`,
+          needsReplace: true,
+          domain: r.domain,
+          conflictWorlds: r.conflictWorlds,
+        });
+      }
+      res.json({ ok: true, connected: true, replaced: r.replaced });
+    } catch (e) {
+      const code = e instanceof WorldError ? e.code : '';
+      // 世界不存在与无权同一种报错（ACCESS_DENIED），这里统一当作 404；握手失败给固定短语的原因
+      // 对方回包的文字不可信：握手失败（连不上、回包不合协议）一律只给 publicFailureReason 的固定短语
+      const upstream = code === 'WORLD_UNAVAILABLE' || code === 'INVALID_SOURCE_RESPONSE';
+      res.status(code === 'ACCESS_DENIED' ? 404 : upstream ? 502 : 400).json({ error: upstream ? publicFailureReason(e) : errBody(e).error });
     }
   });
 
