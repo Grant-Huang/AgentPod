@@ -296,7 +296,11 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 }
 ```
 
-- **改完配置必须重启 AgentPod 服务**：`.agentpod_worlds.json` 只在进程第一次用到注册表时读取一次（`server/world/config.ts` 的 `getWorldRegistry`），设置页刷新不会重新读取。
+- **配置文件自动探测与网页端接入 MOM-MCP / 发现外部 MCP**：
+  - 支持环境变量 `AGENTPOD_WORLDS_FILE` 指定路径；未设置时按当前目录、`config/`、上级目录、应用根目录、`/data`、`/srv/agentpod` 顺序自动探测 `.agentpod_worlds.json`，设置页「外部世界」顶部直接展示当前定位到的文件路径与来源。
+  - 针对默认来源 MOM-MCP，可在设置页直接填写入口链接（`POST /api/world/mom/discover`），系统自动拉取其一次性列出的多个世界（或单世界卡片），确认后原子写入 `.agentpod_worlds.json`（只保存 HTTPS / 本机回环 URL 与 `tokenEnv`，不接受 `command`；可选令牌加密存放在同目录 `.agentpod_world_tokens.json`，权限 `0600`），并立即热刷新（`POST /api/world/mom/connect`）。
+  - 针对其他外部通用 MCP（方案 A），可在「发现外部 MCP」填写链接（`POST /api/world/mcp/discover`），服务端仅执行只读自省（`tools/list`、`resources/list`、`prompts/list`），结合确定性读写风险分类由 Agent 总结能力范围、推断业务域与接入差距建议，不执行业务调用也不写入世界配置。
+- **改完配置或适配器升级后可热刷新（无需重启 AgentPod 服务）**：设置页顶部「刷新适配器」（`POST /api/world/refresh`）会重新定位并读取 `.agentpod_worlds.json`、安全关闭旧的 MCP 连接与缓存并按新配置重建注册表；每张世界卡片上的「刷新」（`POST /api/world/:worldId/refresh`）会清空该世界能力缓存并重新与对应 MOM-MCP 适配器握手拉取最新能力清单。首次未调用刷新时，`getWorldRegistry` 仍按 60 秒 TTL 缓存能力卡片。
 - 对照源**只在桌面里可用**：对话里 `world_list` 看不到它，模型直接调用会被拒绝（`ACCESS_DENIED`）。所以“同一业务域的两个来源在对话里互补”靠这个配置做不到，见 #138。
 - 对照源只保留读取（`observe`）和查询（`query`），订阅被去掉。
 

@@ -23,7 +23,18 @@
  */
 import { WorldError } from './errors.ts';
 import type { McpToolCaller } from './mcpBackend.ts';
-import { listAllToolNames, listAllTools, unwrapToolResult, type ToolInfo } from './mcpCommon.ts';
+import {
+  listAllToolNames,
+  listAllTools,
+  listDetailedTools,
+  listMcpPrompts,
+  listMcpResources,
+  unwrapToolResult,
+  type DetailedToolInfo,
+  type McpPromptInfo,
+  type McpResourceInfo,
+  type ToolInfo,
+} from './mcpCommon.ts';
 
 export interface HttpOptions {
   /** Bearer 令牌（值由配置层从环境变量取出，本文件不接触环境变量） */
@@ -43,9 +54,19 @@ const OFFERED_VERSION = SUPPORTED_VERSIONS[0];
 const isLoopbackHost = (hostname: string): boolean =>
   hostname === 'localhost' || hostname === '[::1]' || /^127(\.\d{1,3}){3}$/.test(hostname);
 
+const isBlockedMetadataHost = (hostname: string): boolean => {
+  const h = hostname.toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === '0.0.0.0' || h === '::' || h === 'metadata.google.internal' || h.endsWith('.internal')) {
+    return h === 'metadata.google.internal' || h === '0.0.0.0' || h === '::';
+  }
+  if (/^169\.254\./.test(h)) return true;
+  if (/^fe[89ab][0-9a-f]:/i.test(h)) return true;
+  return false;
+};
+
 /**
  * 检查一个世界服务地址是否允许使用；合法返回 null，否则返回原因（配置校验和连接共用）。
- * 规则见文件头"安全约定"。
+ * 规则见文件头"安全约定"，并拦截云元数据及链路本地地址。
  */
 export function checkWorldUrl(raw: string): string | null {
   let u: URL;
@@ -55,6 +76,7 @@ export function checkWorldUrl(raw: string): string | null {
     return 'url 不是合法的地址';
   }
   if (u.protocol !== 'https:' && u.protocol !== 'http:') return 'url 只支持 https（本机回环可用 http）';
+  if (isBlockedMetadataHost(u.hostname)) return '禁止访问链路本地或元数据保留地址';
   if (u.protocol === 'http:' && !isLoopbackHost(u.hostname)) return '非本机地址必须使用 https';
   if (u.username || u.password) return 'url 里不允许写用户名或密码，令牌请用 tokenEnv';
   if (u.search || u.hash) return 'url 里不允许带查询串或片段，令牌请用 tokenEnv';
@@ -136,6 +158,7 @@ export class McpHttpCaller implements McpToolCaller {
   private nextId = 0;
   private sessionId: string | null = null;
   private protocolVersion: string | null = null;
+  private serverInfo: { name?: string; title?: string; version?: string } | null = null;
   private closed = false;
   private readonly url: string;
   private readonly token: string | undefined;
@@ -183,6 +206,14 @@ export class McpHttpCaller implements McpToolCaller {
         throw new WorldError('WORLD_UNAVAILABLE', 'MCP 服务使用了不支持的协议版本');
       }
       caller.protocolVersion = version;
+      if (init.result?.serverInfo && typeof init.result.serverInfo === 'object') {
+        const si = init.result.serverInfo;
+        caller.serverInfo = {
+          ...(typeof si.name === 'string' ? { name: si.name } : {}),
+          ...(typeof si.title === 'string' ? { title: si.title } : {}),
+          ...(typeof si.version === 'string' ? { version: si.version } : {}),
+        };
+      }
       // 有会话的服务会在握手回包里给出会话 ID，之后每个请求都要带上
       const sid = init.headers.get('mcp-session-id');
       if (sid !== null) {
@@ -201,12 +232,28 @@ export class McpHttpCaller implements McpToolCaller {
     return unwrapToolResult(name, await this.request('tools/call', { name, arguments: args }));
   }
 
+  getServerInfo(): { name?: string; title?: string; version?: string } | null {
+    return this.serverInfo;
+  }
+
   listTools(): Promise<string[]> {
     return listAllToolNames((method, params) => this.request(method, params));
   }
 
   listToolInfos(): Promise<ToolInfo[]> {
     return listAllTools((method, params) => this.request(method, params));
+  }
+
+  listDetailedTools(): Promise<DetailedToolInfo[]> {
+    return listDetailedTools((method, params) => this.request(method, params));
+  }
+
+  listResources(): Promise<McpResourceInfo[]> {
+    return listMcpResources((method, params) => this.request(method, params));
+  }
+
+  listPrompts(): Promise<McpPromptInfo[]> {
+    return listMcpPrompts((method, params) => this.request(method, params));
   }
 
   async close(): Promise<void> {

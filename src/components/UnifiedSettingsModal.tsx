@@ -55,8 +55,16 @@ import {
 import { CognitionSettingsPanel } from './CognitionSettingsPanel';
 import { GlossaryPanel } from './GlossaryPanel';
 import { WorldSettingsPanel } from './WorldSettingsPanel';
+import {
+  resolveSettingsRoute,
+  type CapabilitiesSubTab,
+  type KnowledgeSubTab,
+  type ModelsSubTab,
+  type SettingsGroupTab,
+  type SettingsModalTab,
+} from '../shared/settingsTabs';
 
-export type SettingsModalTab = 'gateway' | 'keys' | 'dag' | 'cognition' | 'glossary' | 'skills' | 'tools' | 'world' | 'global';
+export type { SettingsModalTab };
 
 /**
  * 模型网关下拉框可选的服务商：内置 Google Gemini + 「密钥与连接」页管理的六家 + 本地模型。
@@ -437,8 +445,26 @@ export function UnifiedSettingsModal({
   onRefreshTools,
   onHandoffToNewSession,
 }: UnifiedSettingsModalProps) {
-  const [activeTab, setActiveTab] = useState<SettingsModalTab>(initialTab);
+  const initialRoute = resolveSettingsRoute(initialTab);
+  const [activeGroup, setActiveGroup] = useState<SettingsGroupTab>(initialRoute.group);
+  const [modelsSubTab, setModelsSubTab] = useState<ModelsSubTab>(
+    initialRoute.group === 'models' ? (initialRoute.section as ModelsSubTab) : 'gateway'
+  );
+  const [capabilitiesSubTab, setCapabilitiesSubTab] = useState<CapabilitiesSubTab>(
+    initialRoute.group === 'capabilities' ? (initialRoute.section as CapabilitiesSubTab) : 'skills'
+  );
+  const [knowledgeSubTab, setKnowledgeSubTab] = useState<KnowledgeSubTab>(
+    initialRoute.group === 'knowledge' ? (initialRoute.section as KnowledgeSubTab) : 'cognition'
+  );
   const [draft, setDraft] = useState<GatewaySettings>(settings);
+
+  const navigateTo = (tab: SettingsModalTab) => {
+    const route = resolveSettingsRoute(tab);
+    setActiveGroup(route.group);
+    if (route.group === 'models') setModelsSubTab(route.section as ModelsSubTab);
+    else if (route.group === 'capabilities') setCapabilitiesSubTab(route.section as CapabilitiesSubTab);
+    else if (route.group === 'knowledge') setKnowledgeSubTab(route.section as KnowledgeSubTab);
+  };
 
   // Runtime key drafts (never prefilled with plaintext secrets)
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
@@ -482,7 +508,7 @@ export function UnifiedSettingsModal({
 
   useEffect(() => {
     if (open) {
-      setActiveTab(initialTab);
+      navigateTo(initialTab);
       setDraft(settings);
       setFeedback(null);
       setKeyDrafts({});
@@ -924,6 +950,8 @@ export function UnifiedSettingsModal({
 
   const tavilyConfigured = Boolean(keys.find((k) => k.keyId === 'TAVILY_API_KEY')?.configured);
   const configuredKeyCount = keys.filter((k) => k.configured).length;
+  const activeMemoryCount = cognition.memories.filter((m) => m.status === 'active').length;
+  const gatewayDirty = JSON.stringify(draft) !== JSON.stringify(settings);
 
   return (
     <div
@@ -933,7 +961,7 @@ export function UnifiedSettingsModal({
       aria-labelledby="unified-settings-title"
     >
       <div className="w-full max-w-4xl rounded-xl border border-slate-200 bg-slate-50 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        {/* Modal Header + Primary Tabs */}
+        {/* Modal Header + 4 Primary Tabs */}
         <div className="bg-white border-b border-slate-200 px-5 pt-4">
           <div className="flex items-center justify-between gap-4 pb-3">
             <div>
@@ -941,7 +969,7 @@ export function UnifiedSettingsModal({
                 工作台系统设置
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                统一管理双层模型网关与熔断器、技能中心（支持 skills.sh 导入 / 共创测试 / 调整）及工具中心
+                模型网关与密钥 · 技能工具与工作流编排 · 记忆认知与词典 · 外部世界适配器
               </p>
             </div>
             <button
@@ -954,131 +982,77 @@ export function UnifiedSettingsModal({
             </button>
           </div>
 
-          <div className="flex items-center gap-1 overflow-x-auto">
+          <div className="flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="系统设置分类">
             <button
               type="button"
-              onClick={() => setActiveTab('gateway')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'gateway'
+              role="tab"
+              aria-selected={activeGroup === 'models'}
+              onClick={() => setActiveGroup('models')}
+              data-testid="settings-tab-models"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeGroup === 'models'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
               <Cpu className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>模型网关</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('keys')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'keys'
-                  ? 'border-blue-600 text-blue-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <KeyRound className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>密钥与连接</span>
+              <span>模型与密钥</span>
               <span className="text-[11px] text-slate-400 tabular-nums">
                 ({configuredKeyCount}/{keys.length})
               </span>
+              {gatewayDirty && <span className="w-1.5 h-1.5 rounded-full bg-blue-600" title="模型路由有未保存修改" />}
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('dag')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'dag'
-                  ? 'border-blue-600 text-blue-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Workflow className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>工作流 DAG</span>
-              <span className="text-[11px] text-slate-400 tabular-nums">({dags.length})</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('cognition')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'cognition'
-                  ? 'border-blue-600 text-blue-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Brain className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>记忆与品味</span>
-              <span className="text-[11px] text-slate-400 tabular-nums">
-                ({cognition.memories.filter((m) => m.status === 'active').length})
-              </span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('glossary')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'glossary'
-                  ? 'border-blue-600 text-blue-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <BookOpen className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>会议词典</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('skills')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'skills'
+              role="tab"
+              aria-selected={activeGroup === 'capabilities'}
+              onClick={() => setActiveGroup('capabilities')}
+              data-testid="settings-tab-capabilities"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeGroup === 'capabilities'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
               <Blocks className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>技能中心</span>
-              <span className="text-[11px] text-slate-400 tabular-nums">({skills.length})</span>
+              <span>技能与编排</span>
+              <span className="text-[11px] text-slate-400 tabular-nums">
+                ({skills.length + tools.length + dags.length})
+              </span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('tools')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'tools'
+              role="tab"
+              aria-selected={activeGroup === 'knowledge'}
+              onClick={() => setActiveGroup('knowledge')}
+              data-testid="settings-tab-knowledge"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeGroup === 'knowledge'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
-              <Wrench className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>工具中心</span>
-              <span className="text-[11px] text-slate-400 tabular-nums">({tools.length})</span>
+              <Brain className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>知识与词典</span>
+              <span className="text-[11px] text-slate-400 tabular-nums">({activeMemoryCount})</span>
             </button>
 
             <button
               type="button"
-              onClick={() => setActiveTab('world')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'world'
+              role="tab"
+              aria-selected={activeGroup === 'world'}
+              onClick={() => setActiveGroup('world')}
+              data-testid="settings-tab-world"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeGroup === 'world'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
               <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
               <span>外部世界</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveTab('global')}
-              className={`inline-flex items-center gap-1.5 px-3 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeTab === 'global'
-                  ? 'border-blue-600 text-blue-700'
-                  : 'border-transparent text-slate-600 hover:text-slate-900'
-              }`}
-            >
-              <Sliders className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>全局设置</span>
             </button>
           </div>
         </div>
@@ -1104,7 +1078,137 @@ export function UnifiedSettingsModal({
             </div>
           )}
 
-          {activeTab === 'cognition' && (
+          {/* Secondary segmented nav for consolidated groups */}
+          {activeGroup === 'models' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70">
+                <button
+                  type="button"
+                  onClick={() => setModelsSubTab('gateway')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    modelsSubTab === 'gateway'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Cpu className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
+                  <span>模型路由与熔断</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setModelsSubTab('keys')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    modelsSubTab === 'keys'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-amber-600" strokeWidth={1.5} />
+                  <span>服务商与搜索密钥</span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">
+                    {configuredKeyCount}/{keys.length}
+                  </span>
+                </button>
+              </div>
+              {modelsSubTab === 'keys' && gatewayDirty && (
+                <span className="text-[11px] text-blue-700 font-medium">
+                  双层模型配置有未保存修改（可在下方直接保存）
+                </span>
+              )}
+            </div>
+          )}
+
+          {activeGroup === 'capabilities' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70">
+                <button
+                  type="button"
+                  onClick={() => setCapabilitiesSubTab('skills')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    capabilitiesSubTab === 'skills'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Blocks className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
+                  <span>技能中心</span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{skills.length}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCapabilitiesSubTab('tools')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    capabilitiesSubTab === 'tools'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Wrench className="w-3.5 h-3.5 text-slate-700" strokeWidth={1.5} />
+                  <span>工具中心</span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{tools.length}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCapabilitiesSubTab('dag')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    capabilitiesSubTab === 'dag'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Workflow className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                  <span>工作流 DAG</span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{dags.length}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setCapabilitiesSubTab('policy')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    capabilitiesSubTab === 'policy'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
+                  <span>防重与冲突策略</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeGroup === 'knowledge' && (
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70">
+                <button
+                  type="button"
+                  onClick={() => setKnowledgeSubTab('cognition')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    knowledgeSubTab === 'cognition'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Brain className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
+                  <span>记忆 · Soul · Taste</span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{activeMemoryCount}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKnowledgeSubTab('glossary')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    knowledgeSubTab === 'glossary'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <BookOpen className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                  <span>会议词典</span>
+                </button>
+              </div>
+            </div>
+          )}
+
+          {activeGroup === 'knowledge' && knowledgeSubTab === 'cognition' && (
             <CognitionSettingsPanel
               snapshot={cognition}
               onRefreshCognition={onRefreshCognition}
@@ -1113,20 +1217,22 @@ export function UnifiedSettingsModal({
             />
           )}
 
-          {activeTab === 'glossary' && <GlossaryPanel onFeedback={setFeedback} />}
+          {activeGroup === 'knowledge' && knowledgeSubTab === 'glossary' && (
+            <GlossaryPanel onFeedback={setFeedback} />
+          )}
 
-          {activeTab === 'world' && <WorldSettingsPanel onFeedback={setFeedback} />}
+          {activeGroup === 'world' && <WorldSettingsPanel onFeedback={setFeedback} gatewaySettings={settings} />}
 
-          {activeTab === 'gateway' && (
+          {activeGroup === 'models' && modelsSubTab === 'gateway' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
                 <span>
                   系统严格双层调度：轻量层默认<code className="font-mono text-slate-800">关闭</code>思考，强推理层默认{' '}
-                  <code className="font-mono text-slate-800">high</code>（模型不支持时按其能力就近降级，可在每个档位的「思考强度」单独调整）；模型密钥与 Tavily 搜索密钥在「密钥与连接」统一配置。
+                  <code className="font-mono text-slate-800">high</code>（模型不支持时按其能力就近降级，可在每个档位的「思考强度」单独调整）；模型密钥与 Tavily 搜索密钥在「服务商与搜索密钥」统一配置。
                 </span>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('keys')}
+                  onClick={() => setModelsSubTab('keys')}
                   className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0"
                 >
                   <KeyRound className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -1142,7 +1248,7 @@ export function UnifiedSettingsModal({
                 value={draft.lightweight}
                 providers={providers}
                 onChange={(lightweight) => setDraft((d) => ({ ...d, lightweight }))}
-                onJumpToKeys={() => setActiveTab('keys')}
+                onJumpToKeys={() => setModelsSubTab('keys')}
               />
 
               <TierEditor
@@ -1152,7 +1258,7 @@ export function UnifiedSettingsModal({
                 value={draft.escalation}
                 providers={providers}
                 onChange={(escalation) => setDraft((d) => ({ ...d, escalation }))}
-                onJumpToKeys={() => setActiveTab('keys')}
+                onJumpToKeys={() => setModelsSubTab('keys')}
               />
 
               <div className="rounded-lg border border-slate-200 p-4 bg-white space-y-3">
@@ -1217,7 +1323,7 @@ export function UnifiedSettingsModal({
             </div>
           )}
 
-          {activeTab === 'keys' && (
+          {activeGroup === 'models' && modelsSubTab === 'keys' && (
             <div className="space-y-4">
               {(['search', 'llm'] as const).map((cat) => {
                 const items = keys.filter((k) => k.category === cat);
@@ -1249,7 +1355,7 @@ export function UnifiedSettingsModal({
                       {cat === 'llm' && (
                         <button
                           type="button"
-                          onClick={() => setActiveTab('gateway')}
+                          onClick={() => setModelsSubTab('gateway')}
                           className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"
                         >
                           <span>返回模型网关切换模型</span>
@@ -1378,7 +1484,7 @@ export function UnifiedSettingsModal({
             </div>
           )}
 
-          {activeTab === 'dag' && (
+          {activeGroup === 'capabilities' && capabilitiesSubTab === 'dag' && (
             <div className="space-y-4">
               {/* 子导航：与技能中心对齐（已安装与调整 / 新建），右侧是去重合并 */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
@@ -1734,7 +1840,7 @@ export function UnifiedSettingsModal({
             </div>
           )}
 
-          {activeTab === 'global' && (
+          {activeGroup === 'capabilities' && capabilitiesSubTab === 'policy' && (
             <div className="space-y-4">
               {/* 全局设置：目前只有「防重复与冲突替换策略」，对 DAG 与技能同时生效 */}
               <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
@@ -1793,7 +1899,7 @@ export function UnifiedSettingsModal({
             </div>
           )}
 
-          {activeTab === 'skills' && (
+          {activeGroup === 'capabilities' && capabilitiesSubTab === 'skills' && (
             <div className="space-y-4">
               {/* Sub-navigation inside Skill Center + Dedupe Governance */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
@@ -2259,7 +2365,7 @@ export function UnifiedSettingsModal({
             </div>
           )}
 
-              {activeTab === 'tools' && (
+              {activeGroup === 'capabilities' && capabilitiesSubTab === 'tools' && (
             <div className="space-y-3">
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 leading-relaxed">
                 <span>
@@ -2267,7 +2373,7 @@ export function UnifiedSettingsModal({
                 </span>
                 <button
                   type="button"
-                  onClick={() => setActiveTab('keys')}
+                  onClick={() => navigateTo('keys')}
                   className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0"
                 >
                   <KeyRound className="w-3.5 h-3.5" strokeWidth={1.5} />
@@ -2308,7 +2414,7 @@ export function UnifiedSettingsModal({
                               {tool.id === 'web_search' && (
                                 <button
                                   type="button"
-                                  onClick={() => setActiveTab('keys')}
+                                  onClick={() => navigateTo('keys')}
                                   className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border ${
                                     tavilyConfigured
                                       ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
@@ -2455,7 +2561,7 @@ export function UnifiedSettingsModal({
 
         {/* Footer */}
         <div className="flex items-center justify-between px-5 py-3.5 bg-white border-t border-slate-200">
-          {activeTab === 'gateway' ? (
+          {activeGroup === 'models' && (modelsSubTab === 'gateway' || gatewayDirty) ? (
             <>
               <button
                 type="button"

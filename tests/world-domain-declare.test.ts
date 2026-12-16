@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { parseWorldConfig } from '../server/world/config.ts';
 import { McpStdioCaller, McpWorldClient, WorldError, WorldRegistry, type WorldBackend } from '../server/world/index.ts';
-import { isKnownWorldDomain, orderWithComparisons, worldDomainLabel } from '../src/shared/worldDomains.ts';
+import { isKnownWorldDomain, orderWithComparisons, summarizeDomainAuthorities, summarizeMultiRoleSystems, worldDomainLabel } from '../src/shared/worldDomains.ts';
 
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
 const code = (c: string) => (e: unknown) => e instanceof WorldError && e.code === c;
@@ -190,5 +190,58 @@ describe('设置页展示顺序', () => {
     );
     // 权威世界不在列表里：对照源留在原位，不丢
     assert.deepEqual(ids(orderWithComparisons([{ worldId: 'x', comparisonOf: 'gone' }, { worldId: 'b' }])), ['x', 'b']);
+  });
+
+  it('业务域权威矩阵与多角色外部系统汇总：每域 1 套权威、Odoo 可同时任 MES 与 ERP', () => {
+    const sample = [
+      {
+        worldId: 'odoo-mes',
+        label: 'Odoo（MES）',
+        status: 'ok' as const,
+        domain: { id: 'mes', label: 'MES/MOM', from: 'card' as const },
+        source: { system: 'odoo', label: 'Odoo', instance: 'plant-1' },
+      },
+      {
+        worldId: 'odoo-erp',
+        label: 'Odoo（ERP）',
+        status: 'ok' as const,
+        domain: { id: 'erp', label: 'ERP', from: 'card' as const },
+        source: { system: 'odoo', label: 'Odoo', instance: 'corp' },
+      },
+      {
+        worldId: 'sim-mes',
+        label: 'MES 仿真',
+        status: 'ok' as const,
+        comparisonOf: 'odoo-mes',
+        domain: { id: 'mes', label: 'MES/MOM', from: 'card' as const },
+        source: { system: 'sim', label: 'Sim' },
+      },
+      {
+        worldId: 'crm-a',
+        label: 'CRM A',
+        status: 'conflict' as const,
+        domain: { id: 'crm', label: 'CRM', from: 'config' as const },
+        conflictWorlds: ['crm-a', 'crm-b'],
+      },
+      {
+        worldId: 'crm-b',
+        label: 'CRM B',
+        status: 'conflict' as const,
+        domain: { id: 'crm', label: 'CRM', from: 'config' as const },
+        conflictWorlds: ['crm-a', 'crm-b'],
+      },
+    ];
+
+    const authorities = summarizeDomainAuthorities(sample);
+    assert.equal(authorities.find((d) => d.domainId === 'mes')?.state, 'assigned');
+    assert.equal(authorities.find((d) => d.domainId === 'mes')?.comparisons.length, 1);
+    assert.equal(authorities.find((d) => d.domainId === 'erp')?.state, 'assigned');
+    assert.equal(authorities.find((d) => d.domainId === 'crm')?.state, 'conflict');
+    assert.equal(authorities.find((d) => d.domainId === 'wms')?.state, 'unassigned');
+
+    const multi = summarizeMultiRoleSystems(sample);
+    assert.equal(multi.length, 1);
+    assert.equal(multi[0].system, 'odoo');
+    assert.deepEqual(multi[0].roles.map((r) => r.domainId), ['mes', 'erp']);
   });
 });

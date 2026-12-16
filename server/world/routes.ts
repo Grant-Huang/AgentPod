@@ -7,23 +7,173 @@
  *  - 不返回连接信息：命令、参数、环境变量都不出现在任何响应里。
  */
 import express from 'express';
-import { getWorldRegistry, worldConfigError } from './config.ts';
+import {
+  getWorldConfigMeta,
+  getWorldRegistry,
+  reloadWorldRegistry,
+  saveDiscoveredHttpWorlds,
+  worldConfigError,
+  type HttpWorldEntry,
+} from './config.ts';
 import { ConnectionTestBusy, testWorldConnection } from './connectionTest.ts';
+import { discoverExternalMcp, discoverMomWorlds } from './discovery.ts';
 import { WorldError } from './errors.ts';
+import { checkWorldUrl } from './httpCaller.ts';
 import { runWorldTool } from './tools.ts';
 
 const errBody = (e: unknown) => ({ error: e instanceof WorldError ? e.message : '请求失败' });
 
+const TOKEN_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
 export function worldRouter(): express.Router {
   const r = express.Router();
-  r.use(express.json({ limit: '16kb' }));
+  r.use(express.json({ limit: '64kb' }));
 
-  /** 总览：状态 + 卡片 + 操作（含是否被关闭）+ 未确认的来源变化。 */
+  /** 总览：状态 + 卡片 + 操作（含是否被关闭）+ 未确认的来源变化 + 当前定位到的配置文件路径。 */
   r.get('/overview', async (_req, res) => {
     try {
-      res.json({ worlds: await getWorldRegistry().overview(), configError: worldConfigError() });
+      res.json({
+        worlds: await getWorldRegistry().overview(),
+        configError: worldConfigError(),
+        configFile: getWorldConfigMeta(),
+      });
     } catch {
       res.status(500).json({ error: '读取世界总览失败' });
+    }
+  });
+
+  /** 刷新全部世界适配器：重新定位并读取 .agentpod_worlds.json、关闭旧连接并重新握手读取最新能力卡片。 */
+  r.post('/refresh', async (_req, res) => {
+    try {
+      const reg = await reloadWorldRegistry();
+      res.json({
+        worlds: await reg.overview(),
+        configError: worldConfigError(),
+        configFile: getWorldConfigMeta(),
+        refreshedAt: new Date().toISOString(),
+      });
+    } catch {
+      res.status(500).json({ error: '刷新世界适配器失败' });
+    }
+  });
+
+  /** 探测默认来源 MOM-MCP 入口：一次性拉取多世界目录或单端点世界能力。 */
+  r.post('/mom/discover', async (req, res) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url : '';
+    const token = typeof req.body?.token === 'string' ? req.body.token : undefined;
+    const tokenEnv = typeof req.body?.tokenEnv === 'string' ? req.body.tokenEnv.trim() || undefined : undefined;
+    if (tokenEnv && !TOKEN_ENV_RE.test(tokenEnv)) {
+      return void res.status(400).json({ error: 'tokenEnv 须为合法的环境变量名' });
+    }
+    try {
+      const result = await discoverMomWorlds({ url, token, tokenEnv });
+      res.json(result);
+    } catch (e) {
+      const status = e instanceof WorldError && e.code === 'INVALID_ARGUMENT' ? 400 : 502;
+      res.status(status).json(errBody(e));
+    }
+  });
+
+  /**
+   * 确认接入发现到的 MOM-MCP 远端世界：仅接受 HTTP/HTTPS 链接（不接受 stdio command），
+   * 原子写入定位到的 .agentpod_worlds.json（令牌保存在 .agentpod_world_tokens.json 0600），
+   * 并立即热重载世界注册表返回最新总览。
+   */
+  r.post('/mom/connect', async (req, res) => {
+    const rawWorlds = req.body?.worlds;
+    if (!Array.isArray(rawWorlds) || rawWorlds.length === 0) {
+      return void res.status(400).json({ error: '请至少选择一个要接入的世界' });
+    }
+    const sharedToken = typeof req.body?.token === 'string' && req.body.token.trim() ? req.body.token.trim() : undefined;
+    const rawSharedEnv = typeof req.body?.tokenEnv === 'string' ? req.body.tokenEnv.trim() : undefined;
+    if (rawSharedEnv && !TOKEN_ENV_RE.test(rawSharedEnv)) {
+      return void res.status(400).json({ error: 'tokenEnv 须为合法的环境变量名' });
+    }
+
+    const entries: HttpWorldEntry[] = [];
+    const tokenPatch: Record<string, string> = {};
+    let derivedSharedEnv = rawSharedEnv;
+    if (!derivedSharedEnv && sharedToken) {
+      derivedSharedEnv = `AGENTPOD_WORLD_TOKEN_${Date.now().toString(36).toUpperCase()}`;
+      tokenPatch[derivedSharedEnv] = sharedToken;
+    } else if (derivedSharedEnv && sharedToken) {
+      tokenPatch[derivedSharedEnv] = sharedToken;
+    }
+
+    for (const w of rawWorlds) {
+      if (!w || typeof w !== 'object') return void res.status(400).json({ error: '世界配置项格式不正确' });
+      const id = typeof w.id === 'string' ? w.id.trim() : '';
+      const label = typeof w.label === 'string' ? w.label.trim() : '';
+      const url = typeof w.url === 'string' ? w.url.trim() : '';
+      const domain = typeof w.domain === 'string' && w.domain.trim() ? w.domain.trim() : undefined;
+      const comparisonOf = typeof w.comparisonOf === 'string' && w.comparisonOf.trim() ? w.comparisonOf.trim() : undefined;
+      const badUrl = checkWorldUrl(url);
+      if (badUrl) return void res.status(400).json({ error: badUrl });
+
+      const itemEnv = typeof w.tokenEnv === 'string' && w.tokenEnv.trim() ? w.tokenEnv.trim() : derivedSharedEnv;
+      if (itemEnv && !TOKEN_ENV_RE.test(itemEnv)) {
+        return void res.status(400).json({ error: 'tokenEnv 须为合法的环境变量名' });
+      }
+      entries.push({
+        id,
+        label,
+        type: 'mcp-world',
+        url,
+        ...(itemEnv ? { tokenEnv: itemEnv } : {}),
+        ...(domain ? { domain } : {}),
+        ...(comparisonOf ? { comparisonOf } : {}),
+      });
+    }
+
+    try {
+      const reg = await saveDiscoveredHttpWorlds(entries, tokenPatch);
+      res.json({
+        worlds: await reg.overview(),
+        configError: worldConfigError(),
+        configFile: getWorldConfigMeta(),
+        refreshedAt: new Date().toISOString(),
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : '保存世界配置失败';
+      res.status(400).json({ error: msg });
+    }
+  });
+
+  /** 方案 A：外部通用 MCP 只读发现与 Agent 总结（不持久化，不调用业务工具）。 */
+  r.post('/mcp/discover', async (req, res) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url : '';
+    const token = typeof req.body?.token === 'string' ? req.body.token : undefined;
+    const tokenEnv = typeof req.body?.tokenEnv === 'string' ? req.body.tokenEnv.trim() || undefined : undefined;
+    if (tokenEnv && !TOKEN_ENV_RE.test(tokenEnv)) {
+      return void res.status(400).json({ error: 'tokenEnv 须为合法的环境变量名' });
+    }
+    try {
+      const result = await discoverExternalMcp({
+        url,
+        token,
+        tokenEnv,
+        gatewaySettings: req.body?.settings,
+      });
+      res.json(result);
+    } catch (e) {
+      const status = e instanceof WorldError && e.code === 'INVALID_ARGUMENT' ? 400 : 502;
+      res.status(status).json(errBody(e));
+    }
+  });
+
+  /** 刷新单个世界适配器：清缓存并断开重连，向 MOM-MCP 重新拉取能力卡片与操作清单。 */
+  r.post('/:worldId/refresh', async (req, res) => {
+    try {
+      const reg = getWorldRegistry();
+      await reg.refresh(req.params.worldId);
+      res.json({
+        worlds: await reg.overview(),
+        configError: worldConfigError(),
+        configFile: getWorldConfigMeta(),
+        refreshedAt: new Date().toISOString(),
+      });
+    } catch (e) {
+      res.status(e instanceof WorldError && e.code === 'ACCESS_DENIED' ? 404 : 500).json(errBody(e));
     }
   });
 

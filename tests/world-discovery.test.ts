@@ -1,0 +1,282 @@
+/**
+ * 外部世界自动发现与配置定位测试：
+ *  1. AGENTPOD_WORLDS_FILE 环境变量与常见子目录（config/）探测，并在 overview/refresh 返回当前路径；
+ *  2. MOM-MCP 多世界目录探测（/worlds 或 MCP 目录工具），一次性列出多个角色（如 Odoo MES + ERP）并补充能力卡片；
+ *  3. 确认接入：写入 .agentpod_worlds.json（不含明文 token）与 .agentpod_world_tokens.json（权限 0600）并立即热生效；
+ *  4. 方案 A（外部通用 MCP 只读发现）：仅调 initialize / tools/list / resources/list / prompts/list，绝不调 tools/call，
+ *     识别读写风险并产出结构化摘要；拦截云元数据 SSRF 地址。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
+import { after, afterEach, before, describe, it } from 'node:test';
+import express from 'express';
+import { resetWorldRegistryForTests } from '../server/world/config.ts';
+import { getWorldRegistry, McpStdioCaller } from '../server/world/index.ts';
+import { worldRouter } from '../server/world/routes.ts';
+
+const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
+const TOKEN = 'mom_secret_token_for_discovery_test';
+
+async function startMultiWorldMomServer() {
+  const mesBackend = await McpStdioCaller.spawn(process.execPath, [FAKE], {
+    env: { CARD: 'on', SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo', DOMAIN: 'mes' },
+  });
+  const erpBackend = await McpStdioCaller.spawn(process.execPath, [FAKE], {
+    env: { CARD: 'on', SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo', DOMAIN: 'erp' },
+  });
+
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', async () => {
+      if (req.headers.authorization !== `Bearer ${TOKEN}`) {
+        return void res.writeHead(401).end();
+      }
+      if (req.method === 'GET' && req.url === '/worlds') {
+        res.writeHead(200, { 'content-type': 'application/json' }).end(
+          JSON.stringify({
+            worlds: [
+              { id: 'odoo_mes', label: 'Odoo 制造', path: '/mcp/mes', domain: 'mes' },
+              { id: 'odoo_erp', label: 'Odoo 财务采购', path: '/mcp/erp', domain: 'erp' },
+            ],
+          }),
+        );
+        return;
+      }
+      const target = req.url === '/mcp/mes' ? mesBackend : req.url === '/mcp/erp' ? erpBackend : null;
+      if (!target || req.method !== 'POST') return void res.writeHead(404).end();
+      const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const reply = (result: object) =>
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+      if (rpc.method === 'initialize') {
+        return reply({ protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: 'mom-mcp', version: '1.0' } });
+      }
+      if (rpc.method === 'notifications/initialized') return void res.writeHead(202).end();
+      if (rpc.method === 'tools/list') {
+        return reply({ tools: (await target.listTools!()).map((name) => ({ name, inputSchema: { type: 'object' } })) });
+      }
+      if (rpc.method === 'tools/call') {
+        const structuredContent = await target.callTool(rpc.params.name, rpc.params.arguments ?? {});
+        return reply({ structuredContent, content: [] });
+      }
+      res.writeHead(400).end();
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  const baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  return {
+    baseUrl,
+    async close() {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+      await mesBackend.close();
+      await erpBackend.close();
+    },
+  };
+}
+
+async function startGenericExternalMcpServer() {
+  let calledTools = 0;
+  const server = http.createServer((req, res) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (c) => chunks.push(c));
+    req.on('end', () => {
+      if (req.method !== 'POST') return void res.writeHead(405).end();
+      const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8'));
+      const reply = (result: object) =>
+        res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
+      switch (rpc.method) {
+        case 'initialize':
+          return reply({ protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: 'acme-crm-mcp', title: 'ACME CRM MCP', version: '2.1.0' } });
+        case 'notifications/initialized':
+          return void res.writeHead(202).end();
+        case 'tools/list':
+          return reply({
+            tools: [
+              {
+                name: 'get_customer',
+                description: 'Read customer profile and contacts by ID',
+                annotations: { readOnlyHint: true },
+                inputSchema: { type: 'object', properties: { customer_id: { type: 'string' } }, required: ['customer_id'] },
+              },
+              {
+                name: 'create_opportunity',
+                description: 'Create a new sales opportunity in CRM',
+                annotations: { readOnlyHint: false, destructiveHint: false },
+                inputSchema: { type: 'object', properties: { title: { type: 'string' }, amount: { type: 'number' } }, required: ['title'] },
+              },
+            ],
+          });
+        case 'resources/list':
+          return reply({ resources: [{ uri: 'crm://customers/schema', name: 'Customer Schema' }] });
+        case 'prompts/list':
+          return reply({ prompts: [] });
+        case 'tools/call':
+          calledTools += 1;
+          return reply({ structuredContent: {}, content: [] });
+        default:
+          return void res.writeHead(400).end();
+      }
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  return {
+    url: `http://127.0.0.1:${(server.address() as AddressInfo).port}/mcp`,
+    getToolCalls: () => calledTools,
+    async close() {
+      server.closeAllConnections();
+      await new Promise((r) => server.close(r));
+    },
+  };
+}
+
+describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
+  const origCwd = process.cwd();
+  let dir = '';
+  let server: import('node:http').Server;
+  let apiUrl = '';
+  let prevWorldsEnv: string | undefined;
+  let prevTokensEnv: string | undefined;
+
+  before(async () => {
+    prevWorldsEnv = process.env.AGENTPOD_WORLDS_FILE;
+    prevTokensEnv = process.env.AGENTPOD_WORLD_TOKENS_FILE;
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), 'worlddisc-'));
+    process.chdir(dir);
+    const app = express();
+    app.use('/api/world', worldRouter());
+    server = await new Promise((resolve) => {
+      const s = app.listen(0, '127.0.0.1', () => resolve(s));
+    });
+    apiUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterEach(async () => {
+    await getWorldRegistry().close().catch(() => {});
+    resetWorldRegistryForTests();
+    delete process.env.AGENTPOD_WORLDS_FILE;
+    delete process.env.AGENTPOD_WORLD_TOKENS_FILE;
+    for (const f of ['.agentpod_worlds.json', '.agentpod_world_tokens.json', '.agentpod_world_policy.json', 'config', 'custom']) {
+      fs.rmSync(path.join(dir, f), { recursive: true, force: true });
+    }
+  });
+
+  after(async () => {
+    if (prevWorldsEnv !== undefined) process.env.AGENTPOD_WORLDS_FILE = prevWorldsEnv;
+    if (prevTokensEnv !== undefined) process.env.AGENTPOD_WORLD_TOKENS_FILE = prevTokensEnv;
+    await new Promise((r) => server.close(r));
+    process.chdir(origCwd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  const post = async (p: string, body?: unknown) =>
+    fetch(apiUrl + p, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body ?? {}),
+    }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+
+  it('配置文件定位：优先 AGENTPOD_WORLDS_FILE，其次探测 config/.agentpod_worlds.json，并在总览回传位置', async () => {
+    // 1. 默认不存在时返回 default 路径
+    const emptyOv = await fetch(`${apiUrl}/api/world/overview`).then((r) => r.json() as any);
+    assert.equal(emptyOv.configFile.source, 'default');
+    assert.equal(emptyOv.configFile.exists, false);
+    assert.ok(emptyOv.configFile.path.endsWith('.agentpod_worlds.json'));
+
+    // 2. 放入 config/.agentpod_worlds.json，刷新后自动探测命中
+    fs.mkdirSync(path.join(dir, 'config'), { recursive: true });
+    const cfgPath = path.join(dir, 'config', '.agentpod_worlds.json');
+    fs.writeFileSync(cfgPath, JSON.stringify({ worlds: [{ id: 'w1', label: 'W1', type: 'mcp-world', command: process.execPath, args: [FAKE] }] }));
+    const discovered = await post('/api/world/refresh');
+    assert.equal(discovered.status, 200);
+    assert.equal(discovered.body.configFile.source, 'discovered');
+    assert.equal(discovered.body.configFile.exists, true);
+    assert.equal(fs.realpathSync(discovered.body.configFile.path), fs.realpathSync(cfgPath));
+    assert.equal(discovered.body.worlds.length, 1);
+
+    // 3. AGENTPOD_WORLDS_FILE 优先级高于自动探测
+    const customPath = path.join(dir, 'custom', 'my-worlds.json');
+    fs.mkdirSync(path.dirname(customPath), { recursive: true });
+    fs.writeFileSync(customPath, JSON.stringify({ worlds: [] }));
+    process.env.AGENTPOD_WORLDS_FILE = customPath;
+    const byEnv = await post('/api/world/refresh');
+    assert.equal(byEnv.body.configFile.source, 'env');
+    assert.equal(byEnv.body.configFile.exists, true);
+    assert.equal(fs.realpathSync(byEnv.body.configFile.path), fs.realpathSync(customPath));
+    assert.equal(byEnv.body.worlds.length, 0);
+  });
+
+  it('MOM-MCP 多世界发现与接入：一次拉出多角色世界、保存令牌到独立文件（不进配置）并热刷新', async () => {
+    const mom = await startMultiWorldMomServer();
+    try {
+      const disc = await post('/api/world/mom/discover', {
+        url: `${mom.baseUrl}/worlds`,
+        token: TOKEN,
+        tokenEnv: 'MOM_MCP_TOKEN',
+      });
+      assert.equal(disc.status, 200);
+      assert.equal(disc.body.mode, 'multi');
+      assert.equal(disc.body.worlds.length, 2);
+      assert.deepEqual(disc.body.worlds.map((w: any) => w.domain.id), ['mes', 'erp']);
+
+      const connected = await post('/api/world/mom/connect', {
+        token: TOKEN,
+        tokenEnv: 'MOM_MCP_TOKEN',
+        worlds: disc.body.worlds.map((w: any) => ({
+          id: w.suggestedId,
+          label: w.label,
+          url: w.url,
+          domain: w.domain.id,
+        })),
+      });
+      assert.equal(connected.status, 200);
+      assert.equal(connected.body.configError, null);
+      assert.equal(connected.body.configFile.exists, true);
+      assert.equal(connected.body.worlds.length, 2);
+      assert.deepEqual(connected.body.worlds.map((w: any) => w.status), ['ok', 'ok']);
+
+      // 确认配置正文绝不含明文 token
+      const cfgRaw = fs.readFileSync(path.join(dir, '.agentpod_worlds.json'), 'utf8');
+      assert.ok(!cfgRaw.includes(TOKEN), '明文令牌绝不能写入 .agentpod_worlds.json');
+      assert.ok(cfgRaw.includes('MOM_MCP_TOKEN'));
+      const tokFile = path.join(dir, '.agentpod_world_tokens.json');
+      assert.ok(fs.existsSync(tokFile));
+      if (process.platform !== 'win32') assert.equal(fs.statSync(tokFile).mode & 0o777, 0o600);
+      assert.ok(!JSON.stringify(connected.body).includes(TOKEN), '接口返回绝不能回显令牌');
+    } finally {
+      await mom.close();
+    }
+  });
+
+  it('方案 A（外部通用 MCP 发现）：只读自省不触发 tools/call，分类读写风险并识别非 World Protocol', async () => {
+    const ext = await startGenericExternalMcpServer();
+    try {
+      const res = await post('/api/world/mcp/discover', { url: ext.url });
+      assert.equal(res.status, 200);
+      assert.equal(ext.getToolCalls(), 0, '只读发现绝不能触发业务 tools/call');
+      assert.equal(res.body.supportsWorldProtocol, false);
+      assert.equal(res.body.serverInfo.title, 'ACME CRM MCP');
+      assert.equal(res.body.tools.length, 2);
+      assert.equal(res.body.resources.length, 1);
+
+      const readTool = res.body.tools.find((t: any) => t.name === 'get_customer');
+      const writeTool = res.body.tools.find((t: any) => t.name === 'create_opportunity');
+      assert.equal(readTool.riskLevel, 'read_candidate');
+      assert.equal(writeTool.riskLevel, 'write_or_mutating');
+      assert.ok(res.body.summary.suggestedDomains.some((d: any) => d.id === 'crm'));
+      assert.ok(res.body.summary.readWriteAssessment.includes('readOnlyHint'));
+    } finally {
+      await ext.close();
+    }
+  });
+
+  it('安全防线：拦截云元数据/链路本地地址与非 HTTPS 远端链接', async () => {
+    assert.equal((await post('/api/world/mom/discover', { url: 'https://169.254.169.254/mcp' })).status, 400);
+    assert.equal((await post('/api/world/mcp/discover', { url: 'https://metadata.google.internal/mcp' })).status, 400);
+    assert.equal((await post('/api/world/mcp/discover', { url: 'http://example.com/mcp' })).status, 400);
+  });
+});

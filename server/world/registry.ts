@@ -317,12 +317,22 @@ export class WorldRegistry {
     return undefined;
   }
 
+  private clearWorldState(worldId: string): void {
+    this.capCache.delete(worldId);
+    this.pendingCapabilities.delete(worldId);
+    for (const set of this.domainClaims.values()) set.delete(worldId);
+    this.domainMismatch.delete(worldId);
+    this.changes.delete(worldId);
+  }
+
   /** 取能力并登记权威业务域。业务调用在探测完所有权威世界后检查冲突。 */
   private async fetchCapabilities(w: WorldRegistration): Promise<WorldCapabilities> {
     let caps: WorldCapabilities;
     try {
       caps = parseCapabilities(await w.backend.capabilities());
     } catch (e) {
+      for (const set of this.domainClaims.values()) set.delete(w.worldId);
+      this.domainMismatch.delete(w.worldId);
       throw toWorldError(e, w.worldId);
     }
     this.capCache.set(w.worldId, { at: Date.now(), caps });
@@ -521,11 +531,29 @@ export class WorldRegistry {
     this.changes.delete(worldId);
   }
 
+  /**
+   * 刷新指定世界（或全部世界）适配器：清掉能力缓存并关闭现有连接，
+   * 使下一次探测/调用向 MCP 世界服务重新握手并获取最新的能力卡片与操作清单。
+   */
+  async refresh(worldId?: string): Promise<void> {
+    if (worldId !== undefined) {
+      const w = this.get(worldId);
+      this.clearWorldState(worldId);
+      await w.backend.close().catch(() => {});
+      return;
+    }
+    for (const id of this.worlds.keys()) this.clearWorldState(id);
+    await Promise.allSettled([...this.worlds.values()].map((w) => w.backend.close()));
+  }
+
   async close(): Promise<void> {
     await Promise.allSettled([...this.worlds.values()].map((w) => w.backend.close()));
     this.worlds.clear();
     this.capCache.clear();
+    this.pendingCapabilities.clear();
     this.domainClaims.clear();
+    this.domainMismatch.clear();
+    this.changes.clear();
   }
 
   private get(worldId: string): WorldRegistration {

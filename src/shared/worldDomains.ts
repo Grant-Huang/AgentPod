@@ -48,3 +48,98 @@ export function orderWithComparisons<T extends { worldId: string; comparisonOf?:
   }
   return out;
 }
+
+export interface WorldDomainSummaryInput {
+  worldId: string;
+  label: string;
+  status: 'ok' | 'unavailable' | 'conflict';
+  comparisonOf?: string;
+  domain?: { id: string; label: string; from: 'card' | 'config' };
+  conflictWorlds?: string[];
+  source?: { system: string; label: string; instance?: string };
+}
+
+export interface DomainAuthoritySummary {
+  domainId: string;
+  domainLabel: string;
+  state: 'assigned' | 'conflict' | 'unassigned';
+  worlds: Array<{ worldId: string; label: string; status: 'ok' | 'unavailable' | 'conflict'; sourceLabel?: string }>;
+  comparisons: Array<{ worldId: string; label: string; status: 'ok' | 'unavailable' | 'conflict' }>;
+}
+
+/**
+ * 汇总各个独占业务域（MES/MOM、ERP、CRM 等）当前的权威世界归属与冲突情况。
+ * 只统计独占业务域（不含 other），对照源单独列在 comparisons，不占权威名额。
+ */
+export function summarizeDomainAuthorities(worlds: readonly WorldDomainSummaryInput[]): DomainAuthoritySummary[] {
+  const byDomain = new Map<string, WorldDomainSummaryInput[]>();
+  const comparisonsByDomain = new Map<string, WorldDomainSummaryInput[]>();
+
+  for (const w of worlds) {
+    const did = w.domain?.id;
+    if (!did || !domainIsExclusive(did)) continue;
+    if (w.comparisonOf) {
+      const list = comparisonsByDomain.get(did) ?? [];
+      list.push(w);
+      comparisonsByDomain.set(did, list);
+    } else {
+      const list = byDomain.get(did) ?? [];
+      list.push(w);
+      byDomain.set(did, list);
+    }
+  }
+
+  return WORLD_DOMAINS.filter((d) => domainIsExclusive(d.id)).map((d) => {
+    const auths = byDomain.get(d.id) ?? [];
+    const comps = comparisonsByDomain.get(d.id) ?? [];
+    const hasConflict = auths.length > 1 || auths.some((w) => w.status === 'conflict' || (w.conflictWorlds?.length ?? 0) > 1);
+    const state: DomainAuthoritySummary['state'] = hasConflict ? 'conflict' : auths.length === 1 ? 'assigned' : 'unassigned';
+    return {
+      domainId: d.id,
+      domainLabel: d.label,
+      state,
+      worlds: auths.map((w) => ({
+        worldId: w.worldId,
+        label: w.label,
+        status: w.status,
+        ...(w.source ? { sourceLabel: w.source.instance ? `${w.source.label}（${w.source.instance}）` : w.source.label } : {}),
+      })),
+      comparisons: comps.map((c) => ({ worldId: c.worldId, label: c.label, status: c.status })),
+    };
+  });
+}
+
+export interface MultiRoleSystemSummary {
+  system: string;
+  label: string;
+  roles: Array<{ domainId: string; domainLabel: string; worldId: string; worldLabel: string; status: 'ok' | 'unavailable' | 'conflict' }>;
+}
+
+/**
+ * 识别扮演了多个业务域角色的外部系统（如 Odoo 同时以 MES/MOM 与 ERP 两个身份接入）。
+ * 按 source.system 聚合（区分不同 domainId）。
+ */
+export function summarizeMultiRoleSystems(worlds: readonly WorldDomainSummaryInput[]): MultiRoleSystemSummary[] {
+  const bySystem = new Map<string, { label: string; roles: MultiRoleSystemSummary['roles'] }>();
+  for (const w of worlds) {
+    if (w.comparisonOf || !w.source?.system || !w.domain?.id) continue;
+    const key = w.source.system;
+    const entry = bySystem.get(key) ?? { label: w.source.label || key, roles: [] };
+    entry.roles.push({
+      domainId: w.domain.id,
+      domainLabel: w.domain.label,
+      worldId: w.worldId,
+      worldLabel: w.label,
+      status: w.status,
+    });
+    bySystem.set(key, entry);
+  }
+  const out: MultiRoleSystemSummary[] = [];
+  for (const [system, info] of bySystem) {
+    const distinctDomains = new Set(info.roles.map((r) => r.domainId));
+    if (distinctDomains.size >= 2) {
+      out.push({ system, label: info.label, roles: info.roles });
+    }
+  }
+  return out;
+}

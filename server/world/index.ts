@@ -7,7 +7,29 @@ export { FileWorldPolicy, fingerprintOf, type SourceFingerprint, type WorldPolic
 export { McpWorldBackend, type McpBackendConfig, type McpToolCaller, type ToolMapping } from './mcpBackend.ts';
 export { McpStdioCaller, type StdioOptions } from './stdioCaller.ts';
 export { checkWorldUrl, McpHttpCaller, type HttpOptions } from './httpCaller.ts';
-export { getWorldRegistry, hasConfiguredWorlds, parseWorldConfig, LazyWorldBackend, backendFor, type WorldConfigEntry } from './config.ts';
+export {
+  getWorldConfigMeta,
+  getWorldRegistry,
+  hasConfiguredWorlds,
+  LazyWorldBackend,
+  parseWorldConfig,
+  reloadWorldRegistry,
+  resolveWorldConfigFile,
+  saveDiscoveredHttpWorlds,
+  backendFor,
+  type HttpWorldEntry,
+  type WorldConfigEntry,
+  type WorldConfigMeta,
+} from './config.ts';
+export {
+  discoverExternalMcp,
+  discoverMomWorlds,
+  type DiscoveredMomWorld,
+  type ExternalMcpAgentSummary,
+  type ExternalMcpDiscoveryResult,
+  type McpToolAudit,
+  type MomDiscoveryResult,
+} from './discovery.ts';
 export { runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './tools.ts';
 export { GapEvidenceCollector, runRecordGap, RECORD_GAP_DECLARATION } from './gapTool.ts';
 export { GapLedger, getGapLedger, exportMarkdown, type GapRecord, type GapKind, type GapStatus } from './gaps.ts';

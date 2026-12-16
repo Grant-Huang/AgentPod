@@ -33,6 +33,7 @@
  *    **下一次独立调用**才会重新拉起；同一次调用内不自动重试。
  */
 import fs from 'fs';
+import os from 'os';
 import path from 'path';
 import type { WorldBackend } from './backend.ts';
 import { WorldError } from './errors.ts';
@@ -178,9 +179,14 @@ export class LazyWorldBackend implements WorldBackend {
 
   async close(): Promise<void> {
     const b = this.inner;
+    const pending = this.connecting;
     this.inner = null;
     this.connecting = null;
-    if (b) await b.close();
+    if (b) {
+      await b.close();
+    } else if (pending) {
+      await pending.then((conn) => conn.close()).catch(() => {});
+    }
   }
 
   private async run<T>(fn: (b: WorldBackend) => Promise<T>): Promise<T> {
@@ -200,14 +206,23 @@ export class LazyWorldBackend implements WorldBackend {
 
   private async connect(): Promise<WorldBackend> {
     if (this.inner) return this.inner;
-    // 并发的首次调用共用同一次启动
-    this.connecting ??= this.launch().then(
-      (b) => (this.inner = b),
-      (e) => {
-        this.connecting = null;
-        throw e;
-      },
-    );
+    if (!this.connecting) {
+      const p = this.launch().then(
+        (b) => {
+          if (this.connecting === p) {
+            this.inner = b;
+          } else {
+            void b.close().catch(() => {});
+          }
+          return b;
+        },
+        (e) => {
+          if (this.connecting === p) this.connecting = null;
+          throw e;
+        },
+      );
+      this.connecting = p;
+    }
     return this.connecting;
   }
 }
@@ -222,14 +237,61 @@ function childEnv(e: StdioWorldEntry): Record<string, string> {
   return env;
 }
 
+export interface WorldConfigMeta {
+  path: string;
+  exists: boolean;
+  source: 'env' | 'discovered' | 'default';
+}
+
+const TOKEN_FILE = () =>
+  process.env.AGENTPOD_WORLD_TOKENS_FILE?.trim() ||
+  path.join(path.dirname(resolveWorldConfigFile().path), '.agentpod_world_tokens.json');
+
+function loadStoredWorldTokens(): Record<string, string> {
+  try {
+    const file = TOKEN_FILE();
+    if (!fs.existsSync(file)) return {};
+    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === 'string' && v.trim()) out[k] = v.trim();
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+function saveStoredWorldTokens(patch: Record<string, string>): void {
+  const entries = Object.entries(patch).filter(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === 'string' && v.trim());
+  if (entries.length === 0) return;
+  const file = TOKEN_FILE();
+  const merged = { ...loadStoredWorldTokens() };
+  for (const [k, v] of entries) merged[k] = v.trim();
+  const dir = path.dirname(file);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, file);
+  if (process.platform !== 'win32') fs.chmodSync(file, 0o600);
+}
+
+export function resolveWorldToken(tokenEnv?: string): string | undefined {
+  if (!tokenEnv) return undefined;
+  const fromEnv = process.env[tokenEnv]?.trim();
+  if (fromEnv) return fromEnv;
+  return loadStoredWorldTokens()[tokenEnv];
+}
+
 /**
  * 按配置项建立一条到世界服务的连接：stdio 启动子进程，HTTP 完成握手。
  * 懒连接和连接测试共用这一处，保证两者连接方式完全一致。
- * 令牌只在这里从环境变量取出，立刻交给 HTTP 传输，不经过任何别的变量或日志。
+ * 令牌只在这里从环境变量或受保护的运行时令牌文件取出，立刻交给 HTTP 传输，不经过任何别的变量或日志。
  */
 export async function openCaller(e: WorldConfigEntry): Promise<McpToolCaller> {
   if (isHttpEntry(e)) {
-    const token = e.tokenEnv ? process.env[e.tokenEnv] : undefined;
+    const token = resolveWorldToken(e.tokenEnv);
     if (e.tokenEnv && !token) throw new WorldError('WORLD_UNAVAILABLE', '访问令牌所需的环境变量未设置（请检查 tokenEnv 配置）'); // 不带变量名：这句会展示在设置页
     return McpHttpCaller.connect(e.url, { token });
   }
@@ -241,29 +303,165 @@ export function backendFor(e: WorldConfigEntry): WorldBackend {
   return new LazyWorldBackend(async () => new McpWorldClient(await openCaller(e)));
 }
 
-// ───────────── 进程内单例 ─────────────
+// ───────────── 配置文件定位与进程内单例 ─────────────
 
-const CONFIG_FILE = () => path.resolve(process.cwd(), '.agentpod_worlds.json');
+const isInsideTmpDir = (dir: string): boolean => {
+  try {
+    const resolvedDir = fs.realpathSync(dir);
+    const resolvedTmp = fs.realpathSync(os.tmpdir());
+    return resolvedDir === resolvedTmp || resolvedDir.startsWith(resolvedTmp + path.sep);
+  } catch {
+    return false;
+  }
+};
+
+/**
+ * 定位 .agentpod_worlds.json：
+ *  1. 优先读取 AGENTPOD_WORLDS_FILE 环境变量；
+ *  2. 否则按常见部署目录顺序探测（当前目录、config/、上级目录、应用根目录、/data、/srv/agentpod）；
+ *  3. 当工作目录位于系统临时目录（测试隔离）时仅检查当前临时目录及 config/，不越界探测宿主文件。
+ */
+export function resolveWorldConfigFile(): WorldConfigMeta {
+  const envPath = process.env.AGENTPOD_WORLDS_FILE?.trim();
+  if (envPath) {
+    const resolved = path.resolve(process.cwd(), envPath);
+    return { path: resolved, exists: fs.existsSync(resolved), source: 'env' };
+  }
+
+  const cwd = process.cwd();
+  const candidates = [
+    path.resolve(cwd, '.agentpod_worlds.json'),
+    path.resolve(cwd, 'config', '.agentpod_worlds.json'),
+  ];
+  if (!isInsideTmpDir(cwd)) {
+    candidates.push(
+      path.resolve(cwd, '..', '.agentpod_worlds.json'),
+      path.resolve(import.meta.dirname, '..', '..', '.agentpod_worlds.json'),
+      path.join('/data', '.agentpod_worlds.json'),
+      path.join('/srv/agentpod', '.agentpod_worlds.json'),
+    );
+  }
+
+  const seen = new Set<string>();
+  for (const c of candidates) {
+    if (seen.has(c)) continue;
+    seen.add(c);
+    try {
+      if (fs.existsSync(c)) return { path: c, exists: true, source: 'discovered' };
+    } catch {
+      /* 忽略不可访问目录 */
+    }
+  }
+
+  const fallback = path.resolve(cwd, '.agentpod_worlds.json');
+  return { path: fallback, exists: false, source: 'default' };
+}
+
 let registry: WorldRegistry | null = null;
 let loadError: string | null = null;
 let loadedEntries: WorldConfigEntry[] = [];
+let loadedMeta: WorldConfigMeta | null = null;
+let reloading: Promise<WorldRegistry> | null = null;
+
+function buildWorldRegistryFromDisk(): { reg: WorldRegistry; entries: WorldConfigEntry[]; error: string | null; meta: WorldConfigMeta } {
+  const next = new WorldRegistry(new FileWorldPolicy(policyFilePath()));
+  const meta = resolveWorldConfigFile();
+  let entries: WorldConfigEntry[] = [];
+  let error: string | null = null;
+  try {
+    if (meta.exists) {
+      entries = parseWorldConfig(JSON.parse(fs.readFileSync(meta.path, 'utf8')));
+      for (const e of entries) {
+        next.register({ worldId: e.id, label: e.label, backend: backendFor(e), comparisonOf: e.comparisonOf, domain: e.domain });
+      }
+    }
+  } catch (err) {
+    error = err instanceof Error ? err.message : String(err);
+    console.warn(`[world] 世界清单加载失败：${error}`);
+  }
+  return { reg: next, entries, error, meta };
+}
 
 /** 读取配置并建立注册表；配置文件不存在返回空注册表；配置有误时返回空注册表并记录原因（不拖垮服务）。 */
 export function getWorldRegistry(): WorldRegistry {
   if (registry) return registry;
-  registry = new WorldRegistry(new FileWorldPolicy(policyFilePath()));
-  try {
-    const file = CONFIG_FILE();
-    if (!fs.existsSync(file)) return registry;
-    loadedEntries = parseWorldConfig(JSON.parse(fs.readFileSync(file, 'utf8')));
-    for (const e of loadedEntries) {
-      registry.register({ worldId: e.id, label: e.label, backend: backendFor(e), comparisonOf: e.comparisonOf, domain: e.domain });
-    }
-  } catch (err) {
-    loadError = err instanceof Error ? err.message : String(err);
-    console.warn(`[world] 世界清单加载失败：${loadError}`);
-  }
+  const built = buildWorldRegistryFromDisk();
+  registry = built.reg;
+  loadedEntries = built.entries;
+  loadError = built.error;
+  loadedMeta = built.meta;
   return registry;
+}
+
+/**
+ * 重新读取 .agentpod_worlds.json 并重建世界注册表，同时关闭旧连接，
+ * 让后续探测/调用对 MOM-MCP 等世界适配器执行全新的握手与能力发现。
+ */
+export async function reloadWorldRegistry(): Promise<WorldRegistry> {
+  if (reloading) return reloading;
+  reloading = (async () => {
+    const prev = registry;
+    const built = buildWorldRegistryFromDisk();
+    registry = built.reg;
+    loadedEntries = built.entries;
+    loadError = built.error;
+    loadedMeta = built.meta;
+    if (prev) await prev.close().catch(() => {});
+    return registry;
+  })().finally(() => {
+    reloading = null;
+  });
+  return reloading;
+}
+
+/**
+ * 将发现并确认的远端 HTTP 世界（MOM-MCP）写入或更新到定位到的 .agentpod_worlds.json，
+ * 若提供了访问令牌则写入受保护的 .agentpod_world_tokens.json（0600），绝不把明文令牌写入配置文件，
+ * 随后原子落盘并热重载世界注册表。
+ */
+export async function saveDiscoveredHttpWorlds(
+  incoming: HttpWorldEntry[],
+  tokenPatch?: Record<string, string>,
+): Promise<WorldRegistry> {
+  if (incoming.length === 0) throw new WorldError('INVALID_ARGUMENT', '至少需要选择一个要接入的世界');
+  const meta = resolveWorldConfigFile();
+  let existingWorlds: WorldConfigEntry[] = [];
+  if (meta.exists) {
+    const raw = JSON.parse(fs.readFileSync(meta.path, 'utf8'));
+    existingWorlds = parseWorldConfig(raw);
+  }
+
+  const nextWorlds = [...existingWorlds];
+  for (const item of incoming) {
+    const clean: HttpWorldEntry = {
+      id: item.id,
+      label: item.label,
+      type: 'mcp-world',
+      url: item.url,
+      ...(item.tokenEnv ? { tokenEnv: item.tokenEnv } : {}),
+      ...(item.domain ? { domain: item.domain } : {}),
+      ...(item.comparisonOf ? { comparisonOf: item.comparisonOf } : {}),
+    };
+    const idx = nextWorlds.findIndex((w) => w.id === clean.id);
+    if (idx >= 0) nextWorlds[idx] = clean;
+    else nextWorlds.push(clean);
+  }
+
+  // 落盘前完整校验，阻止非法 id / url / 重复 / 域配置污染文件
+  parseWorldConfig({ worlds: nextWorlds });
+
+  if (tokenPatch && Object.keys(tokenPatch).length > 0) {
+    saveStoredWorldTokens(tokenPatch);
+  }
+
+  const dir = path.dirname(meta.path);
+  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
+  const tmp = `${meta.path}.tmp-${process.pid}-${Date.now()}`;
+  fs.writeFileSync(tmp, JSON.stringify({ worlds: nextWorlds }, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
+  fs.renameSync(tmp, meta.path);
+  if (process.platform !== 'win32') fs.chmodSync(meta.path, 0o600);
+
+  return reloadWorldRegistry();
 }
 
 /** 是否配置了至少一个世界：决定 world 工具是否出现在模型工具面里。 */
@@ -277,6 +475,11 @@ export function getWorldConfigEntry(id: string): WorldConfigEntry | undefined {
   return loadedEntries.find((e) => e.id === id);
 }
 
+/** 返回当前定位到的配置文件元信息（不含世界内部命令与凭据）。 */
+export function getWorldConfigMeta(): WorldConfigMeta {
+  return loadedMeta ?? resolveWorldConfigFile();
+}
+
 export function worldConfigError(): string | null {
   return loadError;
 }
@@ -287,4 +490,6 @@ export function resetWorldRegistryForTests(): void {
   registry = null;
   loadError = null;
   loadedEntries = [];
+  loadedMeta = null;
+  reloading = null;
 }

@@ -25,9 +25,8 @@
         "react-markdown": "^10.1.0",
         "recharts": "^3.11.3",
         "remark-gfm": "^4.0.1",
-        "saxes": "5.0.1",
         "sql.js": "^1.17.0",
-        "unpdf": "^3.1.0",
+        "unpdf": "^3.0.0",
         "vite": "^8.3.0",
       },
       "devDependencies": {

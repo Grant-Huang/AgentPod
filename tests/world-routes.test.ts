@@ -168,4 +168,65 @@ describe('/api/world 设置页接口', () => {
     const again = await testWorldConnection('w');
     assert.equal(again?.ok, true);
   });
+
+  it('刷新全部适配器：重读 .agentpod_worlds.json 并热接入多角色外部系统，不泄露连接信息', async () => {
+    writeCfg([{ id: 'odoo-mes', env: { SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo', DOMAIN: 'mes', REVISION: 'r-1' } }]);
+    const initial = await get('/api/world/overview');
+    assert.equal(initial.status, 200);
+    assert.equal(initial.body.worlds.length, 1);
+    assert.equal(initial.body.worlds[0].caps.card.cardRevision, 'r-1');
+
+    // 修改配置文件：同一外部系统 Odoo 升级卡片版本并新增 ERP 角色
+    writeCfg([
+      { id: 'odoo-mes', env: { SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo', DOMAIN: 'mes', REVISION: 'r-2' } },
+      { id: 'odoo-erp', env: { SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo', DOMAIN: 'erp', REVISION: 'r-2' } },
+    ]);
+
+    const refreshed = await send('POST', '/api/world/refresh');
+    assert.equal(refreshed.status, 200);
+    assert.equal(typeof refreshed.body.refreshedAt, 'string');
+    assert.equal(refreshed.body.configError, null);
+    assert.equal(refreshed.body.worlds.length, 2);
+    assert.deepEqual(refreshed.body.worlds.map((w: any) => w.status), ['ok', 'ok']);
+    assert.deepEqual(refreshed.body.worlds.map((w: any) => w.domain.id), ['mes', 'erp']);
+    assert.deepEqual(refreshed.body.worlds.map((w: any) => w.caps.card.cardRevision), ['r-2', 'r-2']);
+
+    const text = JSON.stringify(refreshed.body);
+    for (const leaked of [process.execPath, 'fake-world-server', '"command"', '"args"']) {
+      assert.ok(!text.includes(leaked), `刷新返回不应泄露 ${leaked}`);
+    }
+
+    // 配置文件格式错误时返回 configError，不抛 500
+    fs.writeFileSync(path.join(dir, '.agentpod_worlds.json'), '{bad json');
+    const broken = await send('POST', '/api/world/refresh');
+    assert.equal(broken.status, 200);
+    assert.equal(broken.body.worlds.length, 0);
+    assert.ok(typeof broken.body.configError === 'string' && broken.body.configError.length > 0);
+  });
+
+  it('刷新单个适配器：清缓存重连；不存在的世界返回 404；冲突对端下线后恢复可用', async () => {
+    writeCfg([{ id: 'a', env: { DOMAIN: 'mes' } }, { id: 'b', env: { DOMAIN: 'mes', SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo' } }]);
+    const conflicted = await get('/api/world/overview');
+    assert.deepEqual(conflicted.body.worlds.map((w: any) => w.status), ['conflict', 'conflict']);
+
+    // 把 b 改成不可启动进程后刷新：b 不可用时不应阻塞 a 恢复为 ok
+    fs.writeFileSync(
+      path.join(dir, '.agentpod_worlds.json'),
+      JSON.stringify({
+        worlds: [
+          { id: 'a', label: 'A', type: 'mcp-world', command: process.execPath, args: [FAKE], env: { CARD: 'on', DOMAIN: 'mes' } },
+          { id: 'b', label: 'B', type: 'mcp-world', command: '/no/such/bin', args: [] },
+        ],
+      }),
+    );
+    const afterBDown = await send('POST', '/api/world/refresh');
+    assert.equal(afterBDown.status, 200);
+    assert.equal(afterBDown.body.worlds.find((w: any) => w.worldId === 'a')?.status, 'ok');
+    assert.equal(afterBDown.body.worlds.find((w: any) => w.worldId === 'b')?.status, 'unavailable');
+
+    const one = await send('POST', '/api/world/a/refresh');
+    assert.equal(one.status, 200);
+    assert.equal(one.body.worlds.find((w: any) => w.worldId === 'a')?.status, 'ok');
+    assert.equal((await send('POST', '/api/world/nope/refresh')).status, 404);
+  });
 });
