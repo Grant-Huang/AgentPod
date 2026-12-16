@@ -24,8 +24,10 @@ import {
   X,
 } from 'lucide-react';
 import {
+  formatTimeBases,
   type DesktopDesignRound,
   type DesktopInvokeResult,
+  type DesktopLiveStatus,
   type DesktopSolidifyPreviousBehavior,
   type DesktopSummary,
   type DesktopTabState,
@@ -175,7 +177,7 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
   const vLabel = versionLabel(round.versionNumber);
   const [viewTab, setViewTab] = useState<'preview' | 'manifest' | 'html'>('preview');
   const [refreshSeq, setRefreshSeq] = useState(0);
-  const [liveStatus, setLiveStatus] = useState<{ asOf?: string; source?: string }>({});
+  const [liveStatus, setLiveStatus] = useState<DesktopLiveStatus>({});
   const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
   const [dryRunPreview, setDryRunPreview] = useState<NonNullable<DesktopInvokeResult['payloadPreview']> | null>(null);
   const [navNotice, setNavNotice] = useState<string | null>(null);
@@ -247,6 +249,15 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
               <span className="text-[11px] text-slate-500 font-mono tabular-nums mr-1">
                 {liveStatus.source}
                 {liveStatus.asOf ? ` · ${liveStatus.asOf}` : ''}
+              </span>
+            )}
+            {formatTimeBases(liveStatus.timeBases) && (
+              // 来源声明了非墙钟时间基时由外壳固定显示：设计时就能看到页面实际读到的时间基
+              <span
+                className="text-[11px] px-1.5 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 mr-1"
+                data-testid="desktop-time-basis"
+              >
+                {formatTimeBases(liveStatus.timeBases)}
               </span>
             )}
             {viewTab === 'preview' && (

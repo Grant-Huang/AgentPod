@@ -317,6 +317,69 @@ export interface DesktopInvokeResult {
   retry_after_sec?: number;
 }
 
+/**
+ * 一个来源声明的时间基：取自读取结果 `data.time_base`（例如 run_virtual_minute，按运行虚拟分钟计）。
+ * 由宿主（桌面外壳）从服务端返回的结果里取，不经过模型生成的页面，所以页面写没写、写对没写对都不影响它。
+ */
+export interface DesktopTimeBasis {
+  /** 来源标签（读取结果的 source）；结果没带来源时为空串 */
+  source: string;
+  /** 来源给出的原值，例如 run_virtual_minute */
+  timeBase: string;
+}
+
+/** 桌面顶部状态条的实时状态：由宿主根据页面实际读到的结果累积，设计预览和运行态共用。 */
+export interface DesktopLiveStatus {
+  asOf?: string;
+  source?: string;
+  /** 本桌面读到的各来源的时间基；按来源分别记，混用两个来源时不互相覆盖 */
+  timeBases?: DesktopTimeBasis[];
+}
+
+/** 已知时间基原值的中文名；没见过的值原样显示，不猜。 */
+const TIME_BASE_LABELS: Record<string, string> = {
+  run_virtual_minute: '运行虚拟分钟',
+};
+
+/**
+ * 从一次读取结果里取出来源声明的时间基。只认结果 `data` 对象里的字符串字段 `time_base`：
+ * 不是对象、不是字符串、空串、过长、含控制字符，一律当作没有声明（返回 null），不猜、不补。
+ */
+export function extractTimeBasis(result: {
+  ok?: unknown;
+  source?: unknown;
+  data?: unknown;
+}): DesktopTimeBasis | null {
+  if (!result || result.ok === false) return null;
+  const data = result.data;
+  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
+  const raw = (data as Record<string, unknown>).time_base;
+  if (typeof raw !== 'string') return null;
+  const timeBase = raw.trim();
+  // 控制字符与过长的值不进状态条；这是来自外部世界的文本，只放行短而干净的
+  if (!timeBase || timeBase.length > 64 || /[\u0000-\u001f\u007f]/.test(timeBase)) return null;
+  const source = typeof result.source === 'string' ? result.source.trim().slice(0, 80) : '';
+  return { source, timeBase };
+}
+
+/** 合并一条时间基：同一来源覆盖旧值，不同来源并列保留。没有变化时返回原数组，避免无谓刷新。 */
+export function mergeTimeBases(prev: DesktopTimeBasis[], next: DesktopTimeBasis): DesktopTimeBasis[] {
+  const i = prev.findIndex((e) => e.source === next.source);
+  if (i < 0) return [...prev, next];
+  if (prev[i].timeBase === next.timeBase) return prev;
+  return prev.map((e, j) => (j === i ? next : e));
+}
+
+/** 状态条上的时间基文字，例如「时间基 制造运营（分析场景）：运行虚拟分钟」；没有声明时返回空串。 */
+export function formatTimeBases(list: DesktopTimeBasis[] | undefined): string {
+  if (!list || list.length === 0) return '';
+  const parts = list.map((e) => {
+    const label = TIME_BASE_LABELS[e.timeBase] ?? e.timeBase;
+    return e.source ? `${e.source}：${label}` : label;
+  });
+  return `时间基 ${parts.join('；')}`;
+}
+
 export interface DesktopWorldOption {
   worldId: string;
   label: string;
