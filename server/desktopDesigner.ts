@@ -34,6 +34,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { GatewayHttpError, invokeGatewayModel, resolveEndpointBaseUrl } from './gateway.ts';
 import { resolveThinking } from './thinking.ts';
 import { getEffectiveEntries } from './meeting/glossary.ts';
+import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
 /** 提取前端与设计器可见的 World 能力摘要（绝不返回任何连接命令/URL/密钥） */
@@ -1061,6 +1062,11 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   const { manifest, warnings } = await verifyAndNormalizeManifest(parsed.manifest, params.reg);
   // 只报告不改写：页面里写死了模型起的名字，改 Manifest 会让页面调用对不上白名单
   warnings.push(...checkBindingIds(manifest, expectedBindingIds));
+  // 页面脚本语法错误会让整页卡在“正在初始化…”：这里只提示（草稿仍可查看），固化时由服务端拒绝（#152）
+  const scriptProblems = checkPageScripts(html);
+  if (scriptProblems.length > 0) {
+    warnings.push(`页面脚本有语法错误，固化会被拒绝，请让设计助手修正：${describePageScriptProblems(scriptProblems)}`);
+  }
   emit({
     id: 'desktop_step_manifest',
     kind: 'artifact',
