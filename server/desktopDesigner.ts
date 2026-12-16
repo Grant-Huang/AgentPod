@@ -19,6 +19,7 @@ import {
   SPEC_LIMITS,
   emptySpec,
   evaluateSpecReadiness,
+  resolveOperationId,
   canonicalBindingIds,
   checkBindingIds,
   specToPlan,
@@ -121,22 +122,44 @@ export async function verifyAndNormalizeManifest(
     const item = rawOps[i] as Record<string, unknown>;
     if (!item || typeof item !== 'object') continue;
     const worldId = typeof item.worldId === 'string' ? item.worldId.trim() : '';
-    const operationId = typeof item.operationId === 'string' ? item.operationId.trim() : '';
-    if (!worldId || !operationId) continue;
+    const declaredOperationId = typeof item.operationId === 'string' ? item.operationId.trim() : '';
+    if (!worldId || !declaredOperationId) continue;
     worldIdSet.add(worldId);
+    // 默认沿用模型写的操作名；下面对账后若能唯一对应到卡片里的完整 ID，会改成完整 ID（issue #139）
+    let operationId = declaredOperationId;
 
     let cardOp: Awaited<ReturnType<WorldRegistry['visibleOperations']>>['operations'][number] | undefined;
     try {
       const { operations } = await reg.visibleOperations(worldId, 'desktop');
-      const found = operations.find(
-        (o) =>
-          o.id === operationId ||
-          (o.kind === 'observe' && o.objectType && `${o.objectType}:${o.mode ?? 'list'}` === operationId),
-      );
+      const byShape = (name: string) =>
+        operations.find(
+          (o) =>
+            o.id === name ||
+            (o.kind === 'observe' && o.objectType && `${o.objectType}:${o.mode ?? 'list'}` === name),
+        );
+      let found = byShape(declaredOperationId);
+      let explained = false; // 下面已经给出更具体的提示，就不再重复那条通用的"未找到"
+      if (!found) {
+        // 运行态按卡片里的完整 ID 精确匹配：裸名（去掉了域前缀）会在最后一步才被拒绝。
+        // 唯一对应时在这里改成完整 ID——页面调用用的是绑定 ID（id），不受影响
+        const match = resolveOperationId(declaredOperationId, operations.map((o) => o.id));
+        if (match.kind === 'resolved') {
+          found = byShape(match.id);
+          operationId = match.id;
+          warnings.push(`绑定「${declaredOperationId}」不是卡片里的完整操作 ID，已对应到世界「${worldId}」的「${match.id}」（页面里用的绑定 ID 不变）。`);
+          explained = true;
+        } else if (match.kind === 'ambiguous') {
+          warnings.push(`绑定「${declaredOperationId}」在世界「${worldId}」的卡片里对应多个操作（${match.candidates.join('、')}），无法自动确定；运行时会被拒绝，请指定完整的操作 ID。`);
+          explained = true;
+        } else if (match.kind === 'missing' && match.suggestions.length > 0) {
+          warnings.push(`绑定「${declaredOperationId}」不在世界「${worldId}」的卡片中（最近似：${match.suggestions.join('、')}）；运行时会被拒绝。`);
+          explained = true;
+        }
+      }
       if (found) {
         cardOp = found;
-      } else {
-        warnings.push(`操作「${operationId}」未在世界「${worldId}」当前可见卡片中找到`);
+      } else if (!explained) {
+        warnings.push(`操作「${declaredOperationId}」未在世界「${worldId}」当前可见卡片中找到`);
       }
     } catch {
       warnings.push(`世界「${worldId}」当前不可用，已保留绑定声明等待连接恢复`);
@@ -334,36 +357,84 @@ function clampList(v: unknown): string[] {
 
 type WorldsForCheck = Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string }> }>;
 
+interface DroppedBinding {
+  /** 用来向用户指认这条被丢弃的绑定：优先是模型写的"为什么要用它"，没有就用操作名 */
+  label: string;
+  /** 卡片里名字最接近的操作（只提示，不采用） */
+  hint?: string;
+}
+interface AmbiguousBinding {
+  worldId: string;
+  requested: string;
+  candidates: Array<{ id: string; label: string }>;
+}
+
 /**
- * 校验模型声称要绑定的操作：必须真实存在于已连接且可用的世界里。
- * 不存在的丢掉并带回其"理由/标识"，由调用方决定是计数（思路）还是转成数据缺口（规格）。
+ * 校验模型声称要绑定的操作：必须真实存在于已连接且可用的世界里（issue #139）。
+ * - 卡片里有这个 ID：照常绑定；
+ * - 卡片里没有，但恰好一个操作以「.<该名字>」结尾（模型去掉了域前缀，如 read_work_order_flow）：
+ *   在规格阶段就改成卡片里的完整 ID。此时页面还没生成，后面的标准绑定 ID、Manifest、页面调用
+ *   都由这个完整 ID 派生，不存在"改了规格、页面还在用旧名"的问题；
+ * - 对应多个操作：不替用户猜，交给调用方转成必须回答的问题；
+ * - 对不上：丢掉，并带回名字最接近的几个操作做提示。
+ * 丢掉的由调用方决定是计数（思路）还是转成数据缺口（规格）。
  */
 function validateBindings(
   rawBindings: unknown,
   worlds: WorldsForCheck,
-): { bindings: DesktopDesignPlan['bindings']; dropped: string[] } {
+): {
+  bindings: DesktopDesignPlan['bindings'];
+  dropped: DroppedBinding[];
+  ambiguous: AmbiguousBinding[];
+  resolved: string[];
+} {
   const bindings: DesktopDesignPlan['bindings'] = [];
-  const dropped: string[] = [];
+  const dropped: DroppedBinding[] = [];
+  const ambiguous: AmbiguousBinding[] = [];
+  const resolved: string[] = [];
   const list = Array.isArray(rawBindings) ? rawBindings.slice(0, PLAN_LIMITS.items * 2) : [];
   for (const b of list) {
     if (!b || typeof b !== 'object') {
-      dropped.push('');
+      dropped.push({ label: '' });
       continue;
     }
     const o = b as Record<string, unknown>;
     const worldId = typeof o.worldId === 'string' ? o.worldId : '';
-    const operationId = typeof o.operationId === 'string' ? o.operationId : '';
+    const requested = typeof o.operationId === 'string' ? o.operationId : '';
     const world = worlds.find((w) => w.worldId === worldId && !w.unavailable);
-    const op = world?.operations.find((x) => x.id === operationId);
-    if (!world || !op) {
-      dropped.push(clampText(o.reason) || operationId);
+    if (!world) {
+      dropped.push({ label: clampText(o.reason) || requested });
       continue;
+    }
+    const match = resolveOperationId(requested, world.operations.map((x) => x.id));
+    if (match.kind === 'ambiguous') {
+      if (!ambiguous.some((a) => a.worldId === worldId && a.requested === requested)) {
+        ambiguous.push({
+          worldId,
+          requested,
+          candidates: match.candidates.map((id) => ({ id, label: world.operations.find((x) => x.id === id)?.label || id })),
+        });
+      }
+      continue;
+    }
+    if (match.kind === 'missing') {
+      dropped.push({
+        label: clampText(o.reason) || requested,
+        ...(match.suggestions.length > 0 ? { hint: `卡片里名字最接近的操作：${match.suggestions.join('、')}` } : {}),
+      });
+      continue;
+    }
+    const operationId = match.id;
+    const op = world.operations.find((x) => x.id === operationId);
+    if (!op) continue;
+    if (match.kind === 'resolved') {
+      resolved.push(`绑定「${requested}」已按世界「${worldId}」的卡片对应到完整操作「${operationId}」`);
     }
     if (bindings.some((x) => x.worldId === worldId && x.operationId === operationId)) continue;
     bindings.push({ worldId, operationId, label: op.label || operationId, reason: clampText(o.reason) });
     if (bindings.length >= PLAN_LIMITS.items) break;
   }
-  return { bindings, dropped };
+  return { bindings, dropped, ambiguous, resolved };
 }
 
 /** 把设计思路写进第二阶段的提示词：页面应按它实现 */
@@ -405,10 +476,10 @@ export function formatBindingIdsForPrompt(ids: ReadonlyArray<CanonicalBindingId>
 export function normalizeSpec(raw: unknown, worlds: WorldsForCheck): DesktopDesignSpec {
   if (!raw || typeof raw !== 'object') return emptySpec();
   const o = raw as Record<string, unknown>;
-  const { bindings, dropped } = validateBindings(o.bindings, worlds);
+  const { bindings, dropped, ambiguous, resolved } = validateBindings(o.bindings, worlds);
   const dataGaps = clampList(o.dataGaps);
-  for (const why of dropped) {
-    const gap = `「${why || '某项数据'}」所需的数据在已连接世界里不存在`;
+  for (const d of dropped) {
+    const gap = `「${d.label || '某项数据'}」所需的数据在已连接世界里不存在${d.hint ? `（${d.hint}）` : ''}`;
     if (!dataGaps.includes(gap)) dataGaps.push(gap);
   }
 
@@ -431,6 +502,15 @@ export function normalizeSpec(raw: unknown, worlds: WorldsForCheck): DesktopDesi
     }
     questions.push({ id: '', text, options, decisive: qo.decisive === true });
   }
+  // 绑定的操作名对应卡片里多个操作：不替用户猜，作为必须回答的问题拦在规格阶段
+  for (const a of ambiguous) {
+    questions.push({
+      id: '',
+      text: `绑定「${a.requested}」在世界「${a.worldId}」里对应多个操作，要用哪一个？`,
+      options: a.candidates.slice(0, SPEC_LIMITS.options).map((c) => ({ label: c.label, detail: c.id })),
+      decisive: true,
+    });
+  }
   // 关键问题排前面，再截断到上限；id 按最终位置生成
   const kept = [...questions.filter((q) => q.decisive), ...questions.filter((q) => !q.decisive)]
     .slice(0, SPEC_LIMITS.questions)
@@ -443,7 +523,7 @@ export function normalizeSpec(raw: unknown, worlds: WorldsForCheck): DesktopDesi
     bindings,
     dataGaps: dataGaps.slice(0, SPEC_LIMITS.items),
     questions: kept,
-    assumptions: clampList(o.assumptions),
+    assumptions: [...clampList(o.assumptions), ...resolved.filter((n) => !clampList(o.assumptions).includes(n))].slice(0, SPEC_LIMITS.items),
   };
 }
 
@@ -476,7 +556,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
 - 先读用户的话和已有规格，更新规格；只有"会改变结果、又无法合理默认"的事才提问，能从世界能力卡片里查到的不要问。
 - 提问最多 3 个。真正无法默认、不答就做不对的，标 decisive=true；其余标 false（用户不答就按常规做法处理）。
 - 需求里确实存在分歧（例如"按产线看"还是"按班次看"）时，用 options 给 2–3 个文字方案，每个方案在 detail 里写优缺点，以及所需数据在卡片里是否具备。没有真实分歧就不要凑方案。
-- 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。需求里卡片没有对应数据或操作的部分，写进 dataGaps，不要假装有。
+- 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。operationId 必须逐字照抄卡片里的完整 ID（包括域前缀，如 mes.analysis.read_work_order_flow），不得省略前缀或自行缩写。需求里卡片没有对应数据或操作的部分，写进 dataGaps，不要假装有。
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
 - 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
@@ -818,7 +898,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。
 - 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（无论是示例原型数据还是 \`invoke()\` 返回的真实数据），确保 26 种图表与 5 类制造分析预设的统计口径（Pareto 80%、SPC 样本标准差与7点规则、LOB%、Cp/Cpk、VSM PCE%、未平衡量等）与主对话完全一致。
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
-- 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！
+- 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！Manifest 里的 operationId 必须逐字照抄卡片里的完整 ID（包括域前缀），不得省略前缀或自行缩写。
 - 返回严格 JSON 对象（不要额外解释）：
 {
   "name": "简短中文桌面名称",
