@@ -209,7 +209,7 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 ### 步骤 B 实现时的取舍（与草案正文的差异或补充）
 
 - **`query` 只在 `card_version: "1.2"` 的卡片里才认识。** 1.1 的卡片里出现 `query` 时，和其他未知类型一样被忽略并警告。客户端同时接受 `"1.1"` 与 `"1.2"`；其他版本（含将来的 1.3）仍按基础卡片处理。
-- **`query` 自身的结构不合格，只丢这一项。** 范围是 §5 第 1～3 条：参数（名字、类型、`max_length`、`enum`、`from`）、`tool`（不合法、占用 `world.` 前缀、与别的操作重复）、`from` 引用（目标不存在、字段不在 `fields` 里、成环）。被丢的操作进入 `ignoredOperations`，带 AgentPod 自己写的固定短句原因（不是服务端文字）。丢掉一项可能让引用它的操作失效，所以反复检查直到稳定。**通用字段**（`status`、`freshness`、重复的 `id` 等）不合格，仍然拒收整张卡片。
+- **`query` 自身的结构不合格，只丢这一项。** 范围是 §5 第 1～3 条：参数（名字、类型、`max_length`、`min_value` / `max_value`、`enum`、`from`）、`tool`（不合法、占用 `world.` 前缀、与别的操作重复）、`from` 引用（目标不存在、字段不在 `fields` 里、成环）。被丢的操作进入 `ignoredOperations`，带 AgentPod 自己写的固定短句原因（不是服务端文字）。丢掉一项可能让引用它的操作失效，所以反复检查直到稳定。**通用字段**（`status`、`freshness`、重复的 `id` 等）不合格，仍然拒收整张卡片。
 - **参数的几条具体限制**（草案没写数字）：每项操作最多 32 个参数；`enum` 最多 100 个值，取值类型必须和参数类型一致，`string` 的枚举值不能超过 `max_length`；`max_length` 只能设在 `string` 上；`min_value` / `max_value` 只能设在 `integer` / `number` 上，且 `enum` 的数值必须落在边界内；引用型参数（带 `from`）必须是 `string`。
 - **`guidance` 没有实现。** 解码时被忽略。它进入模型上下文，是新增的注入面，§8 第 3 项仍待你决定。
 - **C15 的含义**：解码时被丢掉的 `query` 操作在这里报告成失败（卡片里一项 `query` 都没有时跳过）。
@@ -234,6 +234,7 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 **2. 通用字段错误 → 拒收整张卡。**
 - 范围：`status`、`freshness`、`maturity`、`reason`、重复的操作 `id`、操作清单本身、标识符清单等（代码：`decodeCard` 里这些检查直接 `bad(...)`）。
 - 理由一（代码）：**操作靠 `id` 标识。** 丢弃时用 `id` 匹配（`ignoredOperations` 也按 `id` 记录），Registry 调用时也按 `id` 找操作（`registry.ts` 的 `find(... o.id === req.operation)`）。重复 `id` 时无法指明丢哪一项，所以只能整卡拒绝。注意这个检查排在「未知 `kind` 忽略」之前，所以未知类型的操作重复 `id` 也会拒收整卡。
+- 理由一的补充（代码）：**策略开关也按操作 `id` 记**（`server/world/policy.ts` 的 `disabledOps` 是“世界 → 被关闭的操作 `id` 集合”）。重复 `id` 会让一个开关同时管两项操作，管理员关一项另一项也被关，所以也不能只丢其中一项。
 - 理由二（代码）：**这些字段被多条共享路径读取。** `status` / `freshness` 被 Registry 的调用前检查与结果检查（`registry.ts`）、模型可见的操作清单（`tools.ts`）、桌面选择可读操作（`desktops.ts`）、设置页展示（`worldOpsView.ts`）共同使用。某一项坏了而继续使用，等于让每条路径各自决定怎么对待坏值。
 - 例外：未知 `kind` 的操作不检查 `status` 等字段（它们属于该类型自己的约定，客户端不认识），而是整项忽略（v1.1 §5 第 3 条）。
 
