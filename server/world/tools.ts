@@ -92,6 +92,7 @@ export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
     'Parameters that the card marks as coming from another operation (from_operation / from_field) are REFERENCES: copy the value exactly from that earlier query result — never invent one, and never put an order number or other user-typed text where a reference is required. ' +
     'The result carries `as_of` (when the data was observed) and the source label. Data from a snapshot is NOT real-time: state the observation time when you answer. ' +
     'If the result says maturity is not verified, say the data has not been verified by the source. ' +
+    'If `data` carries `time_base`, or a field description/unit states its time basis (e.g. "run virtual minutes"), quote that time basis verbatim next to those numbers: do not convert virtual minutes into a calendar date or clock time, and do not invent a time zone. ' +
     'An error with code NOT_VISIBLE means the thing does not exist OR is not visible to this user — the two are deliberately indistinguishable; do not guess which, do not retry with guesses, and do not treat it as a data gap.',
   parameters: {
     type: Type.OBJECT,

@@ -40,6 +40,8 @@ const QUERY = process.env.QUERY ?? 'off';
 // SNAPSHOT=on（需要 CARD=on QUERY=on）：再多一项「产出试算快照」的命名查询，返回 SNAPSHOT_JSON 里的整份快照
 // （默认关闭，不影响其他用例；用于 docs/SCENARIO_SNAPSHOT_CONTRACT.md 的集成测试）
 const SNAPSHOT = process.env.SNAPSHOT ?? 'off';
+// TIME_BASE=on（需要 CARD=on QUERY=on）：read_delay 的回包多带 data.time_base（运行虚拟分钟），卡片字段里也写明（默认关闭）
+const TIME_BASE = process.env.TIME_BASE ?? 'off';
 
 /** query 操作（v1.2）。两步查询：find 拿到引用，read_delay 用引用读迟交证据；read_summary 无必填参数（供一致性检查安全地发一次真实调用）。 */
 const queryOps = (domain) => [
@@ -57,7 +59,10 @@ const queryOps = (domain) => [
       { name: 'reference', type: 'string', required: true, max_length: 64, from: { operation: BREAK === 'query_bad_from' ? `${domain}.no.such_op` : `${domain}.work_order.find`, field: 'reference' } },
       { name: 'detail', type: 'string', enum: ['summary', 'full'] },
     ],
-    fields: [{ name: 'evidence.late_seconds', type: 'integer', unit: '秒', meaning: '迟交秒数', nullable: true, null_means: '缺少证据，不表示零' }],
+    fields: [
+      { name: 'evidence.late_seconds', type: 'integer', unit: '秒', meaning: '迟交秒数', nullable: true, null_means: '缺少证据，不表示零' },
+      ...(TIME_BASE === 'on' ? [{ name: 'time_base', type: 'string', meaning: '时间基；绑定运行固定为 run_virtual_minute' }] : []),
+    ],
     status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
   },
   {
@@ -191,7 +196,7 @@ function query(a) {
     return ORDERS.some((o) => o.id === args.order_number) ? reply({ reference: `ref-${args.order_number}` }) : err('NOT_VISIBLE');
   }
   if (op.id.endsWith('.read_delay')) {
-    return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
+    return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ ...(TIME_BASE === 'on' ? { time_base: 'run_virtual_minute' } : {}), evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
   }
   if (BREAK === 'query_huge') return reply({ total: ORDERS.length, blob: 'x'.repeat(300_000) });
   return reply({ total: ORDERS.length });
