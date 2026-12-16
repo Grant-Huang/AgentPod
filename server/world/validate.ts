@@ -171,6 +171,14 @@ function queryProblem(o: CardOperation): string | null {
       if (p.type !== 'string') return '只有 string 参数能设 max_length';
       if (!Number.isInteger(p.maxLength) || (p.maxLength as number) < 1 || (p.maxLength as number) > QUERY_MAX_LENGTH_LIMIT) return 'max_length 超出范围';
     }
+    // 数值边界（min_value / max_value）：只能设在 integer / number 上；必须是有限数；integer 的边界必须是整数；下限 ≤ 上限
+    for (const key of ['minValue', 'maxValue'] as const) {
+      const b = p[key];
+      if (b === undefined) continue;
+      if (p.type !== 'integer' && p.type !== 'number') return `只有 integer / number 参数能设 ${key === 'minValue' ? 'min_value' : 'max_value'}`;
+      if (typeof b !== 'number' || !Number.isFinite(b) || (p.type === 'integer' && !Number.isSafeInteger(b))) return `${key === 'minValue' ? 'min_value' : 'max_value'} 不合法`;
+    }
+    if (typeof p.minValue === 'number' && typeof p.maxValue === 'number' && p.minValue > p.maxValue) return 'min_value 大于 max_value';
     if (p.enum !== undefined) {
       if (!Array.isArray(p.enum) || p.enum.length === 0 || p.enum.length > CARD_LIMITS.enumValues) return 'enum 不合法';
       // 枚举值的类型必须和参数类型一致；string 枚举值不能超过长度上限
@@ -181,6 +189,7 @@ function queryProblem(o: CardOperation): string | null {
           : p.type === 'integer' ? Number.isInteger(v)
           : typeof v === 'number' && Number.isFinite(v);
         if (!okType) return 'enum 取值与参数类型不符';
+        if (typeof v === 'number' && ((typeof p.minValue === 'number' && v < p.minValue) || (typeof p.maxValue === 'number' && v > p.maxValue))) return 'enum 取值超出数值范围';
       }
     }
     if (p.from !== undefined) {

@@ -68,6 +68,19 @@ describe('world_query 工具（真实 stdio 假世界）', () => {
     assert.ok(!JSON.stringify(d).includes('read_work_order_delay'));
   });
 
+  it('数值边界（#142）：world_describe 把 min_value / max_value 给模型；world_query 超限在本地被拦下，说明点名参数和上限，不发给来源', async () => {
+    open({ BOUNDS: 'on' });
+    const d: any = await runWorldTool('world_describe', { world_id: 'w' });
+    const summary = d.operations.find((o: any) => o.id === 'mes.work_order.read_summary');
+    const limit = summary.parameters.find((p: any) => p.name === 'limit');
+    assert.deepEqual([limit.type, limit.min_value, limit.max_value], ['integer', 1, 100], '模型能看到边界，才能自己写对');
+    const ok: any = await q({ operation: 'mes.work_order.read_summary', arguments_json: JSON.stringify({ limit: 100 }) });
+    assert.equal(ok.ok, true, JSON.stringify(ok));
+    const over: any = await q({ operation: 'mes.work_order.read_summary', arguments_json: JSON.stringify({ limit: 200 }) });
+    assert.deepEqual([over.ok, over.code], [false, 'INVALID_ARGUMENT']);
+    assert.match(String(over.message ?? over.error ?? JSON.stringify(over)), /参数「limit」超出上限 100/);
+  });
+
   it('两步查询走通：结果带来源、as_of、成熟度提醒和"快照不是实时"', async () => {
     open();
     const refs = new ReferenceLedger();

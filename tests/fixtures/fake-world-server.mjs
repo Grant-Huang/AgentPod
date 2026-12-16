@@ -63,7 +63,11 @@ const queryOps = (domain) => [
   {
     id: `${domain}.work_order.read_summary`, label: '读工单汇总', capability: 'work_order', kind: 'query',
     tool: 'read_work_order_summary',
-    parameters: [{ name: 'detail', type: 'string', enum: ['summary', 'full'] }],
+    parameters: [
+      { name: 'detail', type: 'string', enum: ['summary', 'full'] },
+      // BOUNDS=on：带数值边界的整数参数（#142），服务端按边界拒绝；BREAK=query_ignores_bounds 时服务端不查边界（卡片在说谎）
+      ...(process.env.BOUNDS === 'on' ? [{ name: 'limit', type: 'integer', min_value: 1, max_value: 100 }] : []),
+    ],
     fields: [{ name: 'total', type: 'integer', meaning: '工单总数' }],
     status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
   },
@@ -172,9 +176,11 @@ function query(a) {
     for (const p of op.parameters) {
       const v = args[p.name];
       if (v === undefined) { if (p.required) return err('INVALID_ARGUMENT'); continue; }
-      if (typeof v !== p.type) return err('INVALID_ARGUMENT');
+      // integer 在 JS 里是 number：按类型名直接比较会把所有整数参数都当成类型错误（#142 之前没有整数参数，所以没暴露）
+      if (typeof v !== (p.type === 'integer' ? 'number' : p.type) || (p.type === 'integer' && !Number.isInteger(v))) return err('INVALID_ARGUMENT');
       if (p.type === 'string' && v.length > (p.max_length ?? 64)) return err('INVALID_ARGUMENT');
       if (p.enum && !p.enum.includes(v)) return err('INVALID_ARGUMENT');
+      if (BREAK !== 'query_ignores_bounds' && typeof v === 'number' && ((p.max_value !== undefined && v > p.max_value) || (p.min_value !== undefined && v < p.min_value))) return err('INVALID_ARGUMENT');
     }
     if (BREAK !== 'query_accepts_extra_arg') {
       for (const k of Object.keys(args)) if (!op.parameters.some((p) => p.name === k)) return err('INVALID_ARGUMENT');

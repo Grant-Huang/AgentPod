@@ -104,7 +104,7 @@ function decodeCard(c: Record<string, unknown>): Record<string, unknown> | undef
         tool: o.tool,
         produces: o.produces,
         parameters: arr(o.parameters, (p) => compact({
-          name: p.name, type: p.type, required: p.required, enum: p.enum, maxLength: p.max_length, description: p.description,
+          name: p.name, type: p.type, required: p.required, enum: p.enum, maxLength: p.max_length, minValue: p.min_value, maxValue: p.max_value, description: p.description,
           from: isObj(p.from) ? { operation: p.from.operation, field: p.from.field } : p.from,
         })),
         fields: arr(o.fields, (f) => compact({

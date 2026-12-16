@@ -53,6 +53,12 @@ export class ReferenceLedger {
   }
 }
 
+/** 数值参数的边界检查：卡片声明了 min_value / max_value 才查；说明里写出边界，让调用方能自己改正。 */
+function checkBounds(p: { name: string; minValue?: number; maxValue?: number }, v: number): void {
+  if (p.maxValue !== undefined && v > p.maxValue) refusal(`参数「${p.name}」超出上限 ${p.maxValue}`);
+  if (p.minValue !== undefined && v < p.minValue) refusal(`参数「${p.name}」低于下限 ${p.minValue}`);
+}
+
 /**
  * 按卡片声明校验一次 query 的参数，返回只含声明过的参数的副本。
  * epoch / worldId 用来核对引用型参数是否来自本会话、本来源。
@@ -84,9 +90,11 @@ export function validateQueryArguments(
         break;
       case 'integer':
         if (!Number.isSafeInteger(v)) refusal(`参数「${p.name}」必须是整数`);
+        checkBounds(p, v as number);
         break;
       case 'number':
         if (typeof v !== 'number' || !Number.isFinite(v)) refusal(`参数「${p.name}」必须是有限的数字`);
+        checkBounds(p, v as number);
         break;
       case 'boolean':
         if (typeof v !== 'boolean') refusal(`参数「${p.name}」必须是布尔值`);

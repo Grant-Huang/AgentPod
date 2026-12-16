@@ -60,6 +60,9 @@ export interface QueryParameter {
   enum?: Array<string | number | boolean>;
   /** string 的最大长度（1～4096）；卡片没写时按 DEFAULT_QUERY_MAX_LENGTH 处理 */
   maxLength?: number;
+  /** integer / number 的下限（含）与上限（含）；卡片没写就不做边界检查（#142） */
+  minValue?: number;
+  maxValue?: number;
   description?: string;
   /**
    * 引用型参数：值必须取自 operation 操作返回结果里的 field 字段（本会话内）。
