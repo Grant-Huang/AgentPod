@@ -101,6 +101,48 @@ export function specToPlan(spec: DesktopDesignSpec): DesktopDesignPlan {
   };
 }
 
+// ───────────────────────────── 绑定的操作名 vs 世界卡片（issue #139） ────────────
+
+/**
+ * 绑定里的操作名与世界卡片对账的结果。
+ * - exact：卡片里就有这个 ID；
+ * - resolved：卡片里没有，但**恰好一个**操作以「.<该名字>」结尾（模型去掉了域前缀，如
+ *   `read_work_order_flow` → `mes.analysis.read_work_order_flow`），可以确定性地对应过去；
+ * - ambiguous：不止一个操作以它结尾，不替用户猜；
+ * - missing：没有对应的操作（suggestions 是名字相近的几个，只用于提示，绝不自动采用）。
+ */
+export type OperationMatch =
+  | { kind: 'exact'; id: string }
+  | { kind: 'resolved'; id: string }
+  | { kind: 'ambiguous'; candidates: string[] }
+  | { kind: 'missing'; suggestions: string[] };
+
+const SUGGESTION_LIMIT = 3;
+const tokensOf = (s: string): string[] => s.toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+
+/**
+ * 把模型写的操作名对到卡片里的真实操作 ID。纯函数、结果只取决于入参：
+ * 唯一后缀才归一（边界必须是点号，`flow` 不会匹配 `read_work_order_flow`）；
+ * "最近似"只按词重合度排序，用于提示，不参与绑定。
+ */
+export function resolveOperationId(requested: string, cardIds: ReadonlyArray<string>): OperationMatch {
+  const want = requested.trim();
+  if (cardIds.includes(want)) return { kind: 'exact', id: want };
+  if (want) {
+    const bySuffix = cardIds.filter((id) => id.endsWith(`.${want}`));
+    if (bySuffix.length === 1) return { kind: 'resolved', id: bySuffix[0] };
+    if (bySuffix.length > 1) return { kind: 'ambiguous', candidates: [...bySuffix].sort() };
+  }
+  const wantTokens = new Set(tokensOf(want));
+  const scored = wantTokens.size === 0
+    ? []
+    : cardIds
+        .map((id) => ({ id, score: tokensOf(id).filter((t) => wantTokens.has(t)).length / wantTokens.size }))
+        .filter((x) => x.score >= 0.6)
+        .sort((a, b) => b.score - a.score || a.id.localeCompare(b.id));
+  return { kind: 'missing', suggestions: scored.slice(0, SUGGESTION_LIMIT).map((x) => x.id) };
+}
+
 // ───────────────────────────── 标准绑定 ID（issue #133） ────────────
 
 /** 一个绑定的标准 ID：由规格里的 worldId + operationId 确定性派生，与提示词措辞无关 */
