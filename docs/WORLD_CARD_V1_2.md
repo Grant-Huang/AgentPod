@@ -58,6 +58,7 @@ v1.1 的 `observe` 只能表达「按对象类型 + 编号或列表 + 游标」�
 | `required` | 是否必填，默认 `false` |
 | `enum` | 可选，取值白名单 |
 | `max_length` | `string` 的最大长度，**必须声明**，缺省按 64 处理 |
+| `min_value` / `max_value` | 可选。`integer` / `number` 的下限与上限（含边界）。没写就不做边界检查。来源有上限（如 `limit` 最多 100）就应当写出来，AgentPod 才能在发出前拦下，并告诉调用方“参数 limit 超出上限 100” |
 | `description` | 人读说明 |
 | `from` | 可选。`{ "operation": "<操作 id>", "field": "<字段路径>" }`：这个参数的值**必须取自那个操作返回的结果**，见 §4.3 |
 
@@ -122,7 +123,7 @@ v1.1 的 `observe` 只能表达「按对象类型 + 编号或列表 + 游标」�
 
 **校验（失败按 `INVALID_SOURCE_RESPONSE` 拒收对应的操作，不连累整张卡片）：**
 
-1. `query` 操作必须有 `parameters`（可为空数组）；参数名卡片内不重复；`max_length` 在 1～4096 之间。
+1. `query` 操作必须有 `parameters`（可为空数组）；参数名卡片内不重复；`max_length` 在 1～4096 之间；`min_value` / `max_value` 只能设在 `integer` / `number` 上，必须是有限数（`integer` 的边界必须是整数），下限不得大于上限。
 2. `from` 引用的操作必须存在，类型为 `query`，且 `field` 出现在它的 `fields` 里；引用关系**不能成环**。
 3. `tool`（若有）在卡片内不重复。
 4. `freshness.mode` 为 `snapshot` / `periodic` 的 `query`，结果必须带 `as_of`，否则按 `INVALID_SOURCE_RESPONSE` 拒收这次结果。
@@ -131,7 +132,7 @@ v1.1 的 `observe` 只能表达「按对象类型 + 编号或列表 + 游标」�
 **调用 `world.query` 前：**
 
 - 操作存在、`status` 为 `enabled`、没有被 AgentPod 策略关闭；`not_connected` 的操作在客户端预拦截，返回 `UNSUPPORTED_CAPABILITY`（与 observe 一致）；
-- 参数逐项按类型、`required`、`enum`、`max_length` 校验，**多余的参数拒绝**；
+- 参数逐项按类型、`required`、`enum`、`max_length`、`min_value` / `max_value` 校验，**多余的参数拒绝**；超出数值边界在本地就拒绝（`INVALID_ARGUMENT`，说明里点名参数和边界），不发给来源；
 - 带 `from` 的参数按 §4.3 检查；
 - 结果有大小上限。
 
@@ -152,7 +153,7 @@ v1.1 的 `observe` 只能表达「按对象类型 + 编号或列表 + 游标」�
 |---|---|
 | C15 | `query` 操作通过 §5 的结构校验（参数、`from` 引用、不成环） |
 | C16 | `world.query` 对未知操作返回 `INVALID_ARGUMENT`；对 `not_connected` 的操作返回 `UNSUPPORTED_CAPABILITY` |
-| C17 | 参数校验：缺必填、多余参数、超长、枚举外取值，服务端都返回 `INVALID_ARGUMENT` |
+| C17 | 参数校验：缺必填、多余参数、超长、枚举外取值、越过 `min_value` / `max_value`，服务端都返回 `INVALID_ARGUMENT`（卡片声明了边界、来源却放过越界值，按卡片说谎判失败） |
 | C18 | 快照类操作的结果带 `as_of`，`data` 是对象 |
 | C19 | 工具列表只含允许的工具（§4.4）；声明了 `tool` 的工具存在且带 `readOnlyHint: true` |
 
@@ -209,10 +210,10 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 
 - **`query` 只在 `card_version: "1.2"` 的卡片里才认识。** 1.1 的卡片里出现 `query` 时，和其他未知类型一样被忽略并警告。客户端同时接受 `"1.1"` 与 `"1.2"`；其他版本（含将来的 1.3）仍按基础卡片处理。
 - **`query` 自身的结构不合格，只丢这一项。** 范围是 §5 第 1～3 条：参数（名字、类型、`max_length`、`enum`、`from`）、`tool`（不合法、占用 `world.` 前缀、与别的操作重复）、`from` 引用（目标不存在、字段不在 `fields` 里、成环）。被丢的操作进入 `ignoredOperations`，带 AgentPod 自己写的固定短句原因（不是服务端文字）。丢掉一项可能让引用它的操作失效，所以反复检查直到稳定。**通用字段**（`status`、`freshness`、重复的 `id` 等）不合格，仍然拒收整张卡片。
-- **参数的几条具体限制**（草案没写数字）：每项操作最多 32 个参数；`enum` 最多 100 个值，取值类型必须和参数类型一致，`string` 的枚举值不能超过 `max_length`；`max_length` 只能设在 `string` 上；引用型参数（带 `from`）必须是 `string`。
+- **参数的几条具体限制**（草案没写数字）：每项操作最多 32 个参数；`enum` 最多 100 个值，取值类型必须和参数类型一致，`string` 的枚举值不能超过 `max_length`；`max_length` 只能设在 `string` 上；`min_value` / `max_value` 只能设在 `integer` / `number` 上，且 `enum` 的数值必须落在边界内；引用型参数（带 `from`）必须是 `string`。
 - **`guidance` 没有实现。** 解码时被忽略。它进入模型上下文，是新增的注入面，§8 第 3 项仍待你决定。
 - **C15 的含义**：解码时被丢掉的 `query` 操作在这里报告成失败（卡片里一项 `query` 都没有时跳过）。
-- **C17 只发会被拒绝的探测**（缺必填、多余参数、超长、枚举外），每项探测都带类型合法的占位值，不会读到真实数据；它不依赖任何业务取值。
+- **C17 只发会被拒绝的探测**（缺必填、多余参数、超长、枚举外、越界），每项探测都带类型合法的占位值，不会读到真实数据；它不依赖任何业务取值。
 - **C18 只调用没有必填参数的操作**，不去猜业务值；没有这样的操作时跳过。服务端返回 `NOT_VISIBLE` 不算失败（查无此物是合法结果，只是验证不了）。引用型和必填参数的操作因此没有被真实调用过，这是 §8 第 8 项（样例参数）要解决的。
 - **`listTools` 注解**：保持 `listTools()` 返回工具名不变，新增 `listToolInfos()` 返回 `{ name, readOnlyHint? }`。`readOnlyHint` 只有对方明确给了布尔值才有这个字段，它只是服务端的声明，C19 只用来核对"服务端自己说的"，不当作安全保证。
 - **新错误码 `NOT_VISIBLE`** 已加入错误码集合（客户端能解码）。缺口记录里"它不构成证据"的规则在步骤 D 实现。

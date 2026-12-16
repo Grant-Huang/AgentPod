@@ -222,6 +222,20 @@ describe('一致性检查 C15–C19', () => {
     });
   }
 
+  it('数值边界（#142）：卡片声明了 min_value / max_value 且来源真的拒绝越界值，C17 通过', async () => {
+    const r = await conformance({ BOUNDS: 'on' });
+    assert.equal(r.ok, true, JSON.stringify(r.checks.filter((c) => c.status === 'fail')));
+    assert.equal(status(r, 'C17'), 'pass', detail(r, 'C17'));
+  });
+
+  it('数值边界（#142）：卡片声明了边界，来源却放过越界值（卡片在说谎），C17 失败并点名上限', async () => {
+    const r = await conformance({ BOUNDS: 'on', BREAK: 'query_ignores_bounds' });
+    assert.equal(r.ok, false);
+    assert.equal(status(r, 'C17'), 'fail', JSON.stringify(r.checks.filter((c) => c.status !== 'pass')));
+    assert.match(detail(r, 'C17'), /参数 limit 超出上限/);
+    assert.equal(status(r, 'C02'), 'pass'); // 查询的问题不能连带把基础检查标成失败
+  });
+
   it('C18 只发无必填参数的调用；没有这样的操作时跳过，不去猜业务值', async () => {
     const r = await conformance({ BREAK: 'query_only_required' });
     assert.equal(r.ok, true, JSON.stringify(r.checks.filter((c) => c.status === 'fail')));

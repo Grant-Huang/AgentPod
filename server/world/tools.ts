@@ -208,6 +208,8 @@ function describeForModel(
             ...(p.required ? { required: true } : {}),
             ...(p.enum ? { enum: p.enum } : {}),
             ...(p.maxLength ? { max_length: p.maxLength } : {}),
+            ...(p.minValue !== undefined ? { min_value: p.minValue } : {}),
+            ...(p.maxValue !== undefined ? { max_value: p.maxValue } : {}),
             ...(p.description ? { description: p.description } : {}),
             ...(p.from ? { from_operation: p.from.operation, from_field: p.from.field } : {}),
           })),

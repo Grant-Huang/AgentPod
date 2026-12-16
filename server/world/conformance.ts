@@ -32,7 +32,7 @@ const MAX_PAGES = 1000;
  */
 function placeholder(p: QueryParameter): string | number | boolean {
   if (p.enum?.length) return p.enum[0];
-  if (p.type === 'integer' || p.type === 'number') return 1;
+  if (p.type === 'integer' || p.type === 'number') return Math.min(Math.max(1, p.minValue ?? 1), p.maxValue ?? Infinity);
   if (p.type === 'boolean') return true;
   return '__probe__'.slice(0, p.maxLength ?? DEFAULT_QUERY_MAX_LENGTH);
 }
@@ -295,6 +295,11 @@ export async function runConformance(caller: McpToolCaller): Promise<Conformance
           await expectRefused(op, '带了未声明的参数', { ...base, __undeclared__: 'x' });
           const str = params.find((p) => p.type === 'string' && !p.enum);
           if (str) await expectRefused(op, `参数 ${str.name} 超长`, { ...base, [str.name]: 'x'.repeat((str.maxLength ?? DEFAULT_QUERY_MAX_LENGTH) + 1) });
+          // 卡片声明了数值边界：来源必须真的拒绝越界值（否则卡片在说谎，客户端预拦截也就失去依据）
+          const hi = params.find((p) => (p.type === 'integer' || p.type === 'number') && p.maxValue !== undefined && !p.enum);
+          if (hi) await expectRefused(op, `参数 ${hi.name} 超出上限`, { ...base, [hi.name]: (hi.maxValue as number) + 1 });
+          const lo = params.find((p) => (p.type === 'integer' || p.type === 'number') && p.minValue !== undefined && !p.enum);
+          if (lo) await expectRefused(op, `参数 ${lo.name} 低于下限`, { ...base, [lo.name]: (lo.minValue as number) - 1 });
           const en = params.find((p) => p.type === 'string' && p.enum);
           if (en) await expectRefused(op, `参数 ${en.name} 取值在枚举之外`, { ...base, [en.name]: '__not_in_enum__' });
         }
