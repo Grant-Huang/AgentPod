@@ -31,6 +31,7 @@ import {
   toDesktopSummary,
   withAffectedWorlds,
 } from './desktops.ts';
+import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
 export interface DesktopRouterDeps {
@@ -293,6 +294,15 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
   r.post('/solidify-round', async (req, res) => {
     const html = typeof req.body?.html === 'string' ? req.body.html.trim() : '';
     if (!html) return void res.status(400).json({ error: '缺少桌面 HTML 内容' });
+    // 固化前确定性语法检查：脚本解析不了的页面会永远停在“正在初始化…”，不允许上线（#152）
+    const scriptProblems = checkPageScripts(html);
+    if (scriptProblems.length > 0) {
+      return void res.status(400).json({
+        error: `页面脚本有语法错误，不能固化：${describePageScriptProblems(scriptProblems)}`,
+        code: 'PAGE_SCRIPT_SYNTAX',
+        problems: scriptProblems,
+      });
+    }
     const targetDesktopId = typeof req.body?.targetDesktopId === 'string' ? req.body.targetDesktopId.trim() : '';
     const prompt = typeof req.body?.prompt === 'string' && req.body.prompt.trim() ? req.body.prompt.trim() : 'G-UI 设计生成';
     const summary = typeof req.body?.summary === 'string' ? req.body.summary : '';
