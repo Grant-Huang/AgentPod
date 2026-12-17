@@ -153,8 +153,8 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 
 ## 4. MOM-MCP 真实部署（需要 MOM-MCP 部署）
 
-> 前置：MOM-MCP 仓库最新 `master`，能构建其 `analysis_snapshot` 示例；读过 [`docs/MOM_MCP_GAP.md`](MOM_MCP_GAP.md)。
-> 基线提交是 `4876663`，之后若有变化，先看变化再测。
+> 前置：MOM-MCP 仓库最新 `master`，能构建 `mom-mcp` 二进制（下面 T-MOM-01 用 `mes-world` 启动）；读过 [`docs/MOM_MCP_GAP.md`](MOM_MCP_GAP.md)。
+> 本节的基线提交 `4876663` 早于 `mes-world`，T-MOM-01 之后的各项没有按 MOM-MCP 当前 `master` 重新核对；测之前先看它有什么变化。
 
 ### T-MOM-01　联合启动与连接　P0
 
@@ -220,14 +220,13 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 - **通过标准**：上面各项与预期一致；锁开着时世界的连接状态在整个过程中没有任何变化。
 - **要记录**：锁开关前后的设置页截图（不含地址与令牌）、五个入口的状态码、`.agentpod_world_policy.json` 的前后比对结果。
 
-#### 部署记录：mom 快照入口退役，mom-sc 单源（2026-12-17）
+#### 部署记录：mes 域单源，`mom-mes`（2026-12-17，据部署回报 [#183](https://github.com/Grant-Huang/AgentPod/issues/183)）
 
-部署环境已按单源模型落地数据源决策（背景：#143、#144、MOM-MCP#385/#401）：
+部署环境已按单源模型落地数据源决策（背景：#143、#144、MOM-MCP#385/#401）。以下是部署侧的回报，本仓库没有独立复现：
 
-- **保留** `mom-sc`（`stdio --world-analysis-reads`，绑定运行）：mes 域唯一权威，卡片同时提供 `mes.work_order.find` / `mes.work_order.read_delay`（MOM-MCP#385 起，迟交证据来自绑定运行自身，时间基为运行虚拟分钟）与班次产能 / 计划 / 节拍 / 日历。
-- **退役** `mom`（HTTP 授权快照入口）：配置条目已从 `.agentpod_worlds.json` 删除；其迟交职责由 mom-sc 按虚拟分钟口径接管（墙钟字段为 null，页面按 #145 约定标注时间基）。
-- 绑定 `mom` 的 4 个旧桌面待重新固化到 mom-sc（mom-sc 卡片已声明等价的 `mes.work_order.find` / `read_delay`）后恢复。
-- `mom-mcp.inkpath.cc` 公网 D1 入口与本机快照服务不受影响（对外的独立部署）。
+- **`mom-mes`**：`mes-world` 的 HTTP 形态，mes 域唯一权威。卡片 28 项操作（21 项 enabled），含 `mes.work_order.find` / `read_delay` 与班次产能；迟交证据来自绑定运行，时间基为运行虚拟分钟（墙钟字段为 null，页面按 #145 约定标注时间基）。
+- **配置里不再有** `mom`（旧授权快照入口）和 `mom-sc`。绑定过旧世界的已固化桌面需要重新固化后才能恢复（见 #188）。
+- **公网域名 `mom-mcp.inkpath.cc`** 的服务已换成 `mes-world` 的 HTTP 形态，绑定复测运行（不是生产数据）。这一步事先没有经过项目负责人确认；旧服务配置有备份，可回滚。
 
 ---
 

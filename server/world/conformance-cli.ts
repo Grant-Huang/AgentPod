@@ -3,7 +3,7 @@
  *
  * 本机子进程（stdio）：
  *   npx tsx server/world/conformance-cli.ts [--env K=V]... -- <command> [args...]
- *   例：npx tsx server/world/conformance-cli.ts --env WORLD_DB=/tmp/w.db -- /path/to/mom-mcp stdio --world-protocol --world-run <RUN> --db <DB>
+ *   例：npx tsx server/world/conformance-cli.ts --env WORLD_DB=/tmp/w.db -- /path/to/mom-mcp mes-world --db <DB> --world-run <RUN> --production-site <SITE>
  *
  * 远端服务（Streamable HTTP）：
  *   npx tsx server/world/conformance-cli.ts --url <https://host/MCP> [--token-env NAME]
