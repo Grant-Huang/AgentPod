@@ -190,11 +190,8 @@ export function toJudgeExperiment(spec: CompareExperimentSpec): JudgeExperimentI
 
 // ───────────────────────── 配置草稿（界面用）─────────────────────────
 
-/** 新实验可选的变量；lens 只为兼容旧会话保留，不再产生 */
-export type ExperimentVariable = Exclude<CompareVariable, 'lens'>;
-
 /** 初始界面里"要对比什么"单选项：每项一句话说明它回答什么问题 */
-export const EXPERIMENT_VARIABLES: ReadonlyArray<{ id: ExperimentVariable; label: string; question: string }> = [
+export const EXPERIMENT_VARIABLES: ReadonlyArray<{ id: CompareVariable; label: string; question: string }> = [
   { id: 'model', label: '模型', question: '换一个模型，回答质量、速度和成本有什么变化？' },
   { id: 'thinking', label: '思考强度', question: '思考更久，质量提升值不值得多花的时间和 Token？' },
   { id: 'skill', label: '技能', question: '注入技能指令，到底有没有让结果更好？' },
@@ -215,7 +212,7 @@ export interface RunOptions {
 export const DEFAULT_RUN_OPTIONS: RunOptions = { serial: false, shareToolResults: true };
 
 export interface ExperimentDraft {
-  variable: ExperimentVariable;
+  variable: CompareVariable;
   a: CompareVariantValue;
   b: CompareVariantValue;
   /** 运行方式；缺省按 DEFAULT_RUN_OPTIONS */
@@ -223,7 +220,7 @@ export interface ExperimentDraft {
 }
 
 /** 该变量下"保持全局设置"的取值：A、B 的初始值都取它，用户再改其中一侧或两侧 */
-export function defaultVariantValue(variable: ExperimentVariable, base: GatewaySettings): CompareVariantValue {
+export function defaultVariantValue(variable: CompareVariable, base: GatewaySettings): CompareVariantValue {
   switch (variable) {
     case 'model':
       return { variable, lightweight: { ...base.lightweight }, escalation: { ...base.escalation } };
@@ -240,7 +237,7 @@ export function defaultVariantValue(variable: ExperimentVariable, base: GatewayS
   }
 }
 
-export function makeDraft(variable: ExperimentVariable, base: GatewaySettings, run?: RunOptions): ExperimentDraft {
+export function makeDraft(variable: CompareVariable, base: GatewaySettings, run?: RunOptions): ExperimentDraft {
   return { variable, a: defaultVariantValue(variable, base), b: defaultVariantValue(variable, base), ...(run ? { run } : {}) };
 }
 

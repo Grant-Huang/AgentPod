@@ -241,13 +241,12 @@ export function describeExperimentInput(
     prompt: opts.perspective
       ? '两份输出本来就该有侧重差异，不要比较谁更好。'
       : '请评价这一差异带来的影响。',
-    lens: '两份输出本来就该有侧重差异，不要比较谁更好。',
   };
   return { text: `${head}${tails[e.variable] ?? ''}`, confounded: false };
 }
 
 /**
- * 视角对比（lens）的评审提示词。两份输出是写给不同读者/视角的，
+ * 视角口径的评审提示词。两份输出是写给不同读者/视角的，
  * 所以不比"谁更好"、不打总分、不宣布胜负：只评每一份是否做好了"它自己的提示词"要求的事，
  * 并检查两份之间的事实一致性。事实核实（防幻觉）的流程与质量评审一致。
  */
@@ -647,9 +646,7 @@ export async function judgeAbPair(params: {
   userPrompt: string;
   /** B 侧提示词（两侧提示词不同时） */
   userPromptB?: string;
-  /** 对照变量：lens = 视角对比（不判总分、不判胜负、不换位复评）；其余按质量评审 */
-  variable?: 'model' | 'prompt' | 'lens';
-  /** 评审口径：显式指定优先；缺省时 variable==='lens' 视为视角口径，其余为质量口径 */
+  /** 评审口径：quality 按质量评审（默认）；perspective 视角口径（不判总分、不判胜负、不换位复评） */
   mode?: 'quality' | 'perspective';
   /** 结构化实验定义（实验卡传入）；缺省时沿用旧的"从两侧输入反推" */
   experiment?: JudgeExperimentInput;
@@ -663,7 +660,7 @@ export async function judgeAbPair(params: {
   swapCheck?: boolean;
   signal?: AbortSignal;
 }): Promise<AbJudgeReport> {
-  const mode = params.mode ?? (params.variable === 'lens' ? ('perspective' as const) : ('quality' as const));
+  const mode = params.mode ?? ('quality' as const);
   // 视角对比不判胜负，换位复评（排除位置偏好）没有意义，直接跳过省一次调用
   const swapCheck = mode === 'quality' && params.swapCheck !== false;
   const base = {

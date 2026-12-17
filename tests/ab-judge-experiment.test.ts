@@ -154,7 +154,6 @@ describe('judgeAbPair 使用结构化实验定义', () => {
         endpoint: j.endpoint,
         userPrompt: '纪要',
         userPromptB: '纪要，按架构视角',
-        variable: 'prompt',
         mode: 'perspective',
         experiment: { variable: 'prompt', a: '无追加', b: '追加「按架构视角」', attributable: true },
         swapCheck: true,

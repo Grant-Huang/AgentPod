@@ -891,14 +891,13 @@ export function registerApiRoutes(app: express.Router): void {
       const endpoint = req.body?.endpoint;
       const userPrompt = String(req.body?.userPrompt || '').trim();
       const userPromptB = req.body?.userPromptB ? String(req.body.userPromptB).trim() : undefined;
-      const variable = ['model', 'prompt', 'lens'].includes(req.body?.variable) ? req.body.variable : undefined;
-      // 评审口径：显式传入优先（实验卡在评审步骤里选择），缺省时由 judgeAbPair 按 variable 推断
+      // 评审口径：显式传入优先（实验卡在评审步骤里选择），缺省按质量口径
       const mode = ['quality', 'perspective'].includes(req.body?.mode) ? req.body.mode : undefined;
       // 结构化实验定义：只接受已知变量，字段一律规整成字符串/布尔，防止畸形输入进入提示词
       const experiment = sanitizeJudgeExperiment(req.body?.experiment);
       // 运行方式（同时/串行、先后顺序、工具结果是否共用）：只在评审报告里披露，不进评审提示词，避免顺序影响评审
       const run = sanitizeRunInfo(req.body?.run);
-      if (mode === 'perspective' && experiment && !['prompt', 'lens'].includes(experiment.variable)) {
+      if (mode === 'perspective' && experiment && experiment.variable !== 'prompt') {
         res.status(400).json({ error: '视角口径只适用于提示词对比。' });
         return;
       }
@@ -916,7 +915,6 @@ export function registerApiRoutes(app: express.Router): void {
         endpoint,
         userPrompt,
         userPromptB,
-        variable,
         mode,
         experiment,
         run,

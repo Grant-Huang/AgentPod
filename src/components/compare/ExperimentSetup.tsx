@@ -16,7 +16,6 @@ import {
   makeDraft,
   validateExperiment,
   type ExperimentDraft,
-  type ExperimentVariable,
 } from '../../shared/experiment';
 import { TierEditor } from '../UnifiedSettingsModal';
 
@@ -271,7 +270,7 @@ export function ExperimentSetup({
               key={v.id}
               type="button"
               disabled={disabled}
-              onClick={() => v.id !== draft.variable && onChange(makeDraft(v.id as ExperimentVariable, settings, draft.run))}
+              onClick={() => v.id !== draft.variable && onChange(makeDraft(v.id, settings, draft.run))}
               className={`text-left rounded-lg border px-3 py-2 transition-colors ${
                 draft.variable === v.id ? 'border-blue-400 bg-blue-50/70 ring-1 ring-blue-300' : 'border-slate-200 bg-white hover:border-slate-300'
               } ${disabled ? 'opacity-60' : ''}`}

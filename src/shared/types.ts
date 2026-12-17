@@ -980,10 +980,10 @@ export interface CompareTurnPair {
  *  - skill：两侧各自选"默认 / 不注入技能指令"；
  *  - dag：两侧各自选"走 / 不走 DAG"；
  *  - prompt：共享主体 + 两侧各自的追加内容（评审时再选按优劣还是按视角评）；
- *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素；
- *  - lens：旧版"视角"变量，只为兼容已有会话保留，新实验不再产生（视角差异属于 prompt，口径在评审时选）。
+ *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素。
+ *  视角差异属于 prompt 变量，评审口径（按优劣还是按视角）在评审时选。
  */
-export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'prompt' | 'whole' | 'lens';
+export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'prompt' | 'whole';
 
 /** 变量的展示名（界面、实验摘要、评审说明共用，保证各处叫法一致）；Record 保证新增变量时编译期提醒补全 */
 export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
@@ -993,7 +993,6 @@ export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
   dag: 'DAG',
   prompt: '提示词',
   whole: '整体配置',
-  lens: '视角（旧版）',
 };
 
 /** 某一侧在"被选中的那个变量"上的取值；没被选中的部分一律取共同设置（base） */
@@ -1098,7 +1097,7 @@ export interface AdoptedFrom {
 }
 
 export interface CompareSessionConfig {
-  /** 缺省按 'model'（兼容旧会话） */
+  /** 缺省按 'model' */
   variable?: CompareVariable;
   modelB: GatewaySettings;
   layout: 'split' | 'focus_a' | 'focus_b';

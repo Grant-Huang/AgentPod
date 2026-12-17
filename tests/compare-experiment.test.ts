@@ -197,7 +197,7 @@ describe('配置草稿（界面用）', () => {
     assert.equal(base.lightweight.modelId, 'small');
   });
 
-  it('变量选项覆盖全部新实验变量，且不含旧版 lens', () => {
+  it('变量选项覆盖全部对照变量', () => {
     assert.deepEqual(EXPERIMENT_VARIABLES.map((v) => v.id), ['model', 'thinking', 'skill', 'dag', 'prompt', 'whole']);
   });
 

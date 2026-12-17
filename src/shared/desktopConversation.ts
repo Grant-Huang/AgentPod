@@ -77,21 +77,6 @@ export function mergeTimeline(turns: DesktopDesignTurn[], rounds: DesktopDesignR
     .map((x) => x.item);
 }
 
-/**
- * 加载边界的兼容：旧会话里的版本没有版本号，按先后顺序补上（失败的不占号）。
- * 只在存储加载时调用一次，界面里不再有"有没有版本号"的两套分支。
- */
-export function backfillVersionNumbers(rounds: DesktopDesignRound[] | undefined): DesktopDesignRound[] | undefined {
-  if (!rounds) return rounds;
-  let max = 0;
-  for (const r of rounds) if (r.status !== 'error' && typeof r.versionNumber === 'number') max = Math.max(max, r.versionNumber);
-  return rounds.map((r) => {
-    if (typeof r.versionNumber === 'number' || r.status === 'error') return r;
-    max += 1;
-    return { ...r, versionNumber: max };
-  });
-}
-
 /** 能在右侧面板里预览的版本：生成完成且带有候选原型（生成中、失败的没有页面可看） */
 export function previewableRounds(rounds: DesktopDesignRound[]): DesktopDesignRound[] {
   return rounds.filter((r) => r.status === 'done' && !!r.candidate);

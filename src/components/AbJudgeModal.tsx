@@ -5,11 +5,10 @@
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Gavel, Loader2, X } from 'lucide-react';
-import { AB_JUDGE_RUBRIC, AB_JUDGE_RUBRIC_PERSPECTIVE, isSameModelEndpoint } from '../shared/judge';
+import { AB_JUDGE_RUBRIC, isSameModelEndpoint } from '../shared/judge';
 import type {
   AbJudgeReport,
   CompareTurnPair,
-  CompareVariable,
   GatewaySettings,
   ModelEndpointConfig,
   ProviderStatus,
@@ -22,7 +21,6 @@ import { buildSideInput } from '../shared/experiment';
 export function AbJudgeModal({
   open,
   pair,
-  variable = 'model',
   settings,
   modelB,
   modelAName,
@@ -35,11 +33,6 @@ export function AbJudgeModal({
 }: {
   open: boolean;
   pair: CompareTurnPair;
-  /**
-   * 本次对照改变的变量。lens（视角）对照里两份结果本来就写给不同读者，
-   * 所以不判总分和胜负，改评"贴合自己视角的程度、跨侧一致性、遗漏"。
-   */
-  variable?: CompareVariable;
   settings: GatewaySettings;
   modelB: GatewaySettings;
   modelAName: string;
@@ -60,8 +53,7 @@ export function AbJudgeModal({
   const [showRubric, setShowRubric] = useState(false);
   // 换位复评：A/B 顺序对调再评一次，排除评审模型的位置偏好（多一次评审调用，默认开）
   const [swapCheck, setSwapCheck] = useState(true);
-  const perspective = variable === 'lens';
-  const rubric = perspective ? AB_JUDGE_RUBRIC_PERSPECTIVE : AB_JUDGE_RUBRIC;
+  const rubric = AB_JUDGE_RUBRIC;
   const abortRef = useRef<AbortController | null>(null);
 
   // 重新打开时回到初始状态；关闭时中止进行中的评审
@@ -113,12 +105,10 @@ export function AbJudgeModal({
           userPrompt: pair.userMessage.content,
           // B 用了不同的提示词时一并送给评审模型，让它把差异归因到提示词
           userPromptB: pair.userMessageB?.content,
-          variable,
           sideA: buildSideInput(pair.responseA, pair.durationMsA, modelAName, settings),
           sideB: buildSideInput(pair.responseB, pair.durationMsB, modelBName, modelB),
           hasLoadedContext,
-          // 视角对照不做换位复评（本来就不比胜负）
-          swapCheck: perspective ? false : swapCheck,
+          swapCheck,
         }),
       });
       const data = await res.json();
@@ -185,7 +175,7 @@ export function AbJudgeModal({
           {pair.userMessageB && (
             <div className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs space-y-1.5">
               <div className="font-medium text-slate-700">
-                本次对照的唯一变量：{perspective ? '视角 / 读者' : '提示词'}（模型、附件与历史两侧相同）
+                本次对照的唯一变量：提示词（模型、附件与历史两侧相同）
               </div>
               <div className="text-slate-600">
                 <span className="font-semibold text-blue-700">A：</span>
@@ -198,18 +188,9 @@ export function AbJudgeModal({
             </div>
           )}
 
-          {perspective && (
-            <div className="flex items-start gap-2 rounded-lg border border-violet-200 bg-violet-50/60 px-3 py-2 text-xs text-violet-900">
-              <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={1.5} />
-              <span>
-                视角对照不判总分和胜负：两份本来就写给不同读者。评审只看各自贴合自己视角的程度、两份之间是否互相矛盾、各自遗漏了什么。
-              </span>
-            </div>
-          )}
-
           <div className="rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs">
             <button type="button" onClick={() => setShowRubric((v) => !v)} className="font-medium text-slate-700 hover:text-slate-900">
-              评审指标（{rubric.length} 项{perspective ? '，不计总分' : '，总权重 100'}）{showRubric ? '▲' : '▼'}
+              评审指标（{rubric.length} 项，总权重 100）{showRubric ? '▲' : '▼'}
             </button>
             {showRubric && (
               <ul className="mt-2 space-y-1.5 text-slate-600">
@@ -223,7 +204,6 @@ export function AbJudgeModal({
             )}
           </div>
 
-          {!perspective && (
           <label className="flex items-start gap-2 text-xs text-slate-700 cursor-pointer">
             <input type="checkbox" className="mt-0.5" checked={swapCheck} disabled={running} onChange={(e) => setSwapCheck(e.target.checked)} />
             <span>
@@ -231,7 +211,6 @@ export function AbJudgeModal({
               <span className="text-slate-500">（把 A/B 顺序对调再评一次，排除评审模型的位置偏好；评审调用和 Token 约翻倍，耗时也会变长）</span>
             </span>
           </label>
-          )}
 
           {confirmDup ? (
             <div className="rounded-lg border border-amber-300 bg-amber-50 px-4 py-3 text-xs space-y-2">
@@ -272,7 +251,7 @@ export function AbJudgeModal({
               <JudgeReportView report={report} modelAName={modelAName} modelBName={modelBName} />
 
               {/* 可选：把倾向填入偏好选择（用户主动点，不会自动写入任何规则） */}
-              {report.winner !== 'tie' && report.mode !== 'perspective' && (
+              {report.winner !== 'tie' && (
                 <div className="flex flex-wrap items-center gap-2 rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs">
                   <span className="text-slate-600">需要的话，可把这个倾向填到页面上的偏好选择里（仍需你自己确认）：</span>
                   <button
