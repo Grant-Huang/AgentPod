@@ -18,7 +18,7 @@ import {
   type HttpWorldEntry,
 } from './config.ts';
 import { ConnectionTestBusy, testWorldConnection } from './connectionTest.ts';
-import { discoverExternalMcp, discoverMomWorlds, probeExternalSystem } from './discovery.ts';
+import { discoverExternalMcp, probeExternalSystem } from './discovery.ts';
 import { publicFailureReason, WorldError } from './errors.ts';
 import { checkWorldUrl } from './httpCaller.ts';
 import { WORLD_LOCKED_MESSAGE, worldBindingLocked } from './lock.ts';
@@ -68,7 +68,7 @@ export function worldRouter(): express.Router {
     }
   });
 
-  /** 统一只读探测：自动判断入口为 MOM-MCP / World Protocol 还是通用 MCP（方案 A）。 */
+  /** 统一只读探测：自动判断入口是 World Protocol 世界还是通用 MCP（方案 A）。 */
   r.post('/probe', requireUnlocked, async (req, res) => {
     const url = typeof req.body?.url === 'string' ? req.body.url : '';
     const token = typeof req.body?.token === 'string' ? req.body.token : undefined;
@@ -90,76 +90,49 @@ export function worldRouter(): express.Router {
     }
   });
 
-  /** 探测默认来源 MOM-MCP 入口：一次性拉取多世界目录或单端点世界能力。 */
-  r.post('/mom/discover', requireUnlocked, async (req, res) => {
-    const url = typeof req.body?.url === 'string' ? req.body.url : '';
-    const token = typeof req.body?.token === 'string' ? req.body.token : undefined;
-    const tokenEnv = typeof req.body?.tokenEnv === 'string' ? req.body.tokenEnv.trim() || undefined : undefined;
-    if (tokenEnv && !TOKEN_ENV_RE.test(tokenEnv)) {
-      return void res.status(400).json({ error: 'tokenEnv 须为合法的环境变量名' });
-    }
-    try {
-      const result = await discoverMomWorlds({ url, token, tokenEnv });
-      res.json(result);
-    } catch (e) {
-      const status = e instanceof WorldError && e.code === 'INVALID_ARGUMENT' ? 400 : 502;
-      res.status(status).json(errBody(e));
-    }
-  });
-
   /**
-   * 确认接入发现到的 MOM-MCP 远端世界：仅接受 HTTP/HTTPS 链接（不接受 stdio command），
+   * 确认接入探测到的一个远端世界：仅接受 HTTP/HTTPS 链接（不接受 stdio command），
    * 原子写入定位到的 .agentpod_worlds.json（令牌保存在 .agentpod_world_tokens.json 0600），
-   * 并立即热重载世界注册表返回最新总览。
+   * 并立即热重载世界注册表返回最新总览。一次只接入一个世界。
    */
-  r.post('/mom/connect', requireUnlocked, async (req, res) => {
-    const rawWorlds = req.body?.worlds;
-    if (!Array.isArray(rawWorlds) || rawWorlds.length === 0) {
-      return void res.status(400).json({ error: '请至少选择一个要接入的世界' });
+  r.post('/connect', requireUnlocked, async (req, res) => {
+    const w = req.body?.world;
+    if (!w || typeof w !== 'object' || Array.isArray(w)) {
+      return void res.status(400).json({ error: '请提供要接入的世界' });
     }
     const sharedToken = typeof req.body?.token === 'string' && req.body.token.trim() ? req.body.token.trim() : undefined;
-    const rawSharedEnv = typeof req.body?.tokenEnv === 'string' ? req.body.tokenEnv.trim() : undefined;
-    if (rawSharedEnv && !TOKEN_ENV_RE.test(rawSharedEnv)) {
+    const rawEnv = typeof req.body?.tokenEnv === 'string' ? req.body.tokenEnv.trim() : undefined;
+    if (rawEnv && !TOKEN_ENV_RE.test(rawEnv)) {
       return void res.status(400).json({ error: 'tokenEnv 须为合法的环境变量名' });
     }
 
-    const entries: HttpWorldEntry[] = [];
+    const id = typeof w.id === 'string' ? w.id.trim() : '';
+    const label = typeof w.label === 'string' ? w.label.trim() : '';
+    const url = typeof w.url === 'string' ? w.url.trim() : '';
+    const domain = typeof w.domain === 'string' && w.domain.trim() ? w.domain.trim() : undefined;
+    const badUrl = checkWorldUrl(url);
+    if (badUrl) return void res.status(400).json({ error: badUrl });
+
+    // 只给了令牌、没给变量名时，按世界 ID 派生一个变量名，令牌写进受保护的令牌文件
     const tokenPatch: Record<string, string> = {};
-    let derivedSharedEnv = rawSharedEnv;
-    if (!derivedSharedEnv && sharedToken) {
-      const firstId = typeof rawWorlds[0]?.id === 'string' ? rawWorlds[0].id.trim() : '';
-      const suffix = firstId.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase() || 'DEFAULT';
-      derivedSharedEnv = `AGENTPOD_WORLD_TOKEN_${suffix}`.slice(0, 64);
-      tokenPatch[derivedSharedEnv] = sharedToken;
-    } else if (derivedSharedEnv && sharedToken) {
-      tokenPatch[derivedSharedEnv] = sharedToken;
+    let tokenEnv = rawEnv;
+    if (!tokenEnv && sharedToken) {
+      const suffix = id.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase() || 'DEFAULT';
+      tokenEnv = `AGENTPOD_WORLD_TOKEN_${suffix}`.slice(0, 64);
     }
+    if (tokenEnv && sharedToken) tokenPatch[tokenEnv] = sharedToken;
 
-    for (const w of rawWorlds) {
-      if (!w || typeof w !== 'object') return void res.status(400).json({ error: '世界配置项格式不正确' });
-      const id = typeof w.id === 'string' ? w.id.trim() : '';
-      const label = typeof w.label === 'string' ? w.label.trim() : '';
-      const url = typeof w.url === 'string' ? w.url.trim() : '';
-      const domain = typeof w.domain === 'string' && w.domain.trim() ? w.domain.trim() : undefined;
-      const badUrl = checkWorldUrl(url);
-      if (badUrl) return void res.status(400).json({ error: badUrl });
-
-      const itemEnv = typeof w.tokenEnv === 'string' && w.tokenEnv.trim() ? w.tokenEnv.trim() : derivedSharedEnv;
-      if (itemEnv && !TOKEN_ENV_RE.test(itemEnv)) {
-        return void res.status(400).json({ error: 'tokenEnv 须为合法的环境变量名' });
-      }
-      entries.push({
-        id,
-        label,
-        type: 'mcp-world',
-        url,
-        ...(itemEnv ? { tokenEnv: itemEnv } : {}),
-        ...(domain ? { domain } : {}),
-      });
-    }
+    const entry: HttpWorldEntry = {
+      id,
+      label,
+      type: 'mcp-world',
+      url,
+      ...(tokenEnv ? { tokenEnv } : {}),
+      ...(domain ? { domain } : {}),
+    };
 
     try {
-      const reg = await saveDiscoveredHttpWorlds(entries, tokenPatch);
+      const reg = await saveDiscoveredHttpWorlds([entry], tokenPatch);
       res.json({
         worlds: await reg.overview(),
         configError: worldConfigError(),

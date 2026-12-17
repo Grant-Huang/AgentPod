@@ -3,7 +3,7 @@
  *
  * 信息架构（2 个子页签 + 统一接入探测 + 域优先展开控制）：
  *  1. 「业务系统与域」：
- *     - 顶部提供统一的「+ 接入 / 探测外部系统」入口，自动识别 MOM-MCP（直接勾选写入配置）
+ *     - 顶部提供统一的「+ 接入 / 探测外部系统」入口，自动识别 World Protocol 世界（核对后写入配置）
  *       或通用 MCP（只读自省 + Agent 评估报告，可复制报告给后端适配，不直接落库）。
  *     - 主列表按业务域（MES/MOM、ERP、CRM 等）组织，直接展示该域在线权威来源与同域停用备用来源，
  *       支持一键停用 / 启用 / 切换、测试连接、刷新适配器。
@@ -128,8 +128,7 @@ interface TestReport {
   ok: boolean;
   checks: CheckResult[];
 }
-interface DiscoveredMomDraft {
-  selected: boolean;
+interface DiscoveredWorldDraft {
   id: string;
   label: string;
   url: string;
@@ -168,12 +167,11 @@ interface ExternalMcpDiscoveryResult {
 }
 type ProbeResult =
   | {
-      kind: 'mom';
-      mom: {
+      kind: 'world';
+      discovery: {
         entryUrl: string;
-        mode: 'multi' | 'single';
         tokenUsed?: boolean;
-        worlds: Array<{
+        world: {
           suggestedId: string;
           label: string;
           url: string;
@@ -182,7 +180,7 @@ type ProbeResult =
           source?: { system: string; label: string; instance?: string };
           accessMode?: 'read_only' | 'evented' | 'writable';
           operationsCount?: number;
-        }>;
+        };
         notes: string[];
       };
     }
@@ -308,8 +306,8 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
   const [probing, setProbing] = useState(false);
   const [connecting, setConnecting] = useState(false);
   const [probeTokenUsed, setProbeTokenUsed] = useState(false);
-  const [momNotes, setMomNotes] = useState<string[]>([]);
-  const [momDrafts, setMomDrafts] = useState<DiscoveredMomDraft[]>([]);
+  const [worldNotes, setWorldNotes] = useState<string[]>([]);
+  const [worldDraft, setWorldDraft] = useState<DiscoveredWorldDraft | null>(null);
   const [extResult, setExtResult] = useState<ExternalMcpDiscoveryResult | null>(null);
   const [copiedReport, setCopiedReport] = useState(false);
 
@@ -402,14 +400,14 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
 
   const runProbe = async () => {
     if (!probeUrl.trim()) {
-      onFeedback({ type: 'err', text: '请输入外部服务或 MOM-MCP 的链接地址。' });
+      onFeedback({ type: 'err', text: '请输入外部服务的链接地址。' });
       return;
     }
     setProbing(true);
     onFeedback(null);
     setExtResult(null);
-    setMomDrafts([]);
-    setMomNotes([]);
+    setWorldDraft(null);
+    setWorldNotes([]);
     setCopiedReport(false);
     try {
       const res = await call<ProbeResult>('POST', '/api/world/probe', {
@@ -418,26 +416,24 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
         ...(probeToken.trim() ? { token: probeToken.trim() } : {}),
         ...(gatewaySettings ? { settings: gatewaySettings } : {}),
       });
-      if (res.kind === 'mom') {
-        setProbeTokenUsed(Boolean(res.mom.tokenUsed));
-        setMomNotes(res.mom.notes);
-        setMomDrafts(
-          res.mom.worlds.map((w) => ({
-            selected: true,
-            id: w.suggestedId,
-            label: w.label,
-            url: w.url,
-            domain: w.domain?.id ?? '',
-            domainLabel: w.domain?.label,
-            domainFromCard: w.domainFromCard === true,
-            sourceLabel: w.source ? sourceName(w.source) : undefined,
-            accessMode: w.accessMode,
-            operationsCount: w.operationsCount,
-          })),
-        );
+      if (res.kind === 'world') {
+        const w = res.discovery.world;
+        setProbeTokenUsed(Boolean(res.discovery.tokenUsed));
+        setWorldNotes(res.discovery.notes);
+        setWorldDraft({
+          id: w.suggestedId,
+          label: w.label,
+          url: w.url,
+          domain: w.domain?.id ?? '',
+          domainLabel: w.domain?.label,
+          domainFromCard: w.domainFromCard === true,
+          sourceLabel: w.source ? sourceName(w.source) : undefined,
+          accessMode: w.accessMode,
+          operationsCount: w.operationsCount,
+        });
         onFeedback({
           type: 'ok',
-          text: `识别为 World Protocol / MOM-MCP，发现 ${res.mom.worlds.length} 个世界入口；请核对后点击「写入配置并启用」。`,
+          text: '识别为 World Protocol 世界；请核对后点击「写入配置并启用」。',
         });
       } else {
         setExtResult(res.external);
@@ -453,10 +449,9 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
     }
   };
 
-  const connectMomWorlds = async () => {
-    const selected = momDrafts.filter((d) => d.selected);
-    if (selected.length === 0) {
-      onFeedback({ type: 'err', text: '请至少勾选一个要接入的世界。' });
+  const connectWorld = async () => {
+    if (!worldDraft) {
+      onFeedback({ type: 'err', text: '请先探测一个世界。' });
       return;
     }
     setConnecting(true);
@@ -469,22 +464,22 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
         worlds: WorldOverview[];
         configError: string | null;
         configFile?: WorldConfigMeta;
-      }>('POST', '/api/world/mom/connect', {
+      }>('POST', '/api/world/connect', {
         ...(shouldSendEnv ? { tokenEnv: customEnv } : {}),
         ...(hasToken ? { token: probeToken.trim() } : {}),
-        worlds: selected.map((d) => ({
-          id: d.id.trim(),
-          label: d.label.trim(),
-          url: d.url,
-          ...(d.domain ? { domain: d.domain } : {}),
-        })),
+        world: {
+          id: worldDraft.id.trim(),
+          label: worldDraft.label.trim(),
+          url: worldDraft.url,
+          ...(worldDraft.domain ? { domain: worldDraft.domain } : {}),
+        },
       });
       setWorlds(res.worlds);
       setConfigError(res.configError);
       if (res.configFile) setConfigFile(res.configFile);
       setModel(null);
-      setMomDrafts([]);
-      setMomNotes([]);
+      setWorldDraft(null);
+      setWorldNotes([]);
       setProbeToken('');
       setProbeTokenUsed(false);
       setShowProbeDrawer(false);
@@ -1314,7 +1309,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
         <div className="space-y-4">
           {/* 统一接入 / 探测抽屉 */}
           {probePanelVisible && (
-            <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3.5 space-y-3" data-testid="mom-connect-panel">
+            <div className="rounded-lg border border-blue-200 bg-blue-50/40 p-3.5 space-y-3" data-testid="world-connect-panel">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-800">
                   <Link2 className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
@@ -1331,7 +1326,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                 )}
               </div>
               <p className="text-[11px] text-slate-600 leading-relaxed">
-                输入服务地址即可自动识别类型：如果是 <strong>MOM-MCP / World Protocol</strong>，可直接勾选写入上方配置并热启用；如果是<strong>通用第三方 MCP</strong>，将执行只读扫描并生成评估报告，供后端或适配器对接。
+                输入服务地址即可自动识别类型：如果是 <strong>World Protocol 世界</strong>，核对后可直接写入上方配置并热启用；如果是<strong>通用第三方 MCP</strong>，将执行只读扫描并生成评估报告，供后端或适配器对接。
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -1391,24 +1386,24 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                 </button>
               </div>
 
-              {momNotes.length > 0 && (
+              {worldNotes.length > 0 && (
                 <div className="text-[11px] text-blue-800 space-y-0.5">
-                  {momNotes.map((n, i) => (
+                  {worldNotes.map((n, i) => (
                     <div key={i}>• {n}</div>
                   ))}
                 </div>
               )}
 
-              {/* 分支一：MOM-MCP / World Protocol 勾选写入 */}
-              {momDrafts.length > 0 && (
-                <div className="rounded-md border border-slate-200 bg-white p-3 space-y-2.5" data-testid="mom-discovered-list">
+              {/* 分支一：World Protocol 世界，核对后写入（一次只接入一个世界） */}
+              {worldDraft && (
+                <div className="rounded-md border border-slate-200 bg-white p-3 space-y-2.5" data-testid="world-discovered">
                   <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-medium text-slate-800">
-                    <span>发现 World Protocol 世界（共 {momDrafts.length} 个）</span>
+                    <span>发现 World Protocol 世界</span>
                     <button
                       type="button"
-                      onClick={() => void connectMomWorlds()}
+                      onClick={() => void connectWorld()}
                       disabled={connecting}
-                      data-testid="mom-connect-btn"
+                      data-testid="world-connect-btn"
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap shrink-0"
                     >
                       {connecting ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Check className="w-3.5 h-3.5" strokeWidth={1.5} />}
@@ -1416,76 +1411,53 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                     </button>
                   </div>
 
-                  <div className="space-y-2">
-                    {momDrafts.map((d, idx) => {
-                      const willOverwrite = d.selected && existingWorldIds.has(d.id.trim());
-                      return (
-                        <div key={idx} className="rounded border border-slate-200 px-2.5 py-2 space-y-1.5 text-xs">
-                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
-                            <label className="sm:col-span-3 flex items-center gap-2 min-w-0">
-                              <input
-                                type="checkbox"
-                                checked={d.selected}
-                                onChange={(e) =>
-                                  setMomDrafts((prev) => prev.map((x, i) => (i === idx ? { ...x, selected: e.target.checked } : x)))
-                                }
-                                className="rounded border-slate-300"
-                              />
-                              <input
-                                type="text"
-                                value={d.id}
-                                onChange={(e) =>
-                                  setMomDrafts((prev) => prev.map((x, i) => (i === idx ? { ...x, id: e.target.value } : x)))
-                                }
-                                aria-label="世界 ID"
-                                className="w-full px-2 py-1 text-[11px] font-mono border border-slate-200 rounded"
-                              />
-                            </label>
-                            <input
-                              type="text"
-                              value={d.label}
-                              onChange={(e) =>
-                                setMomDrafts((prev) => prev.map((x, i) => (i === idx ? { ...x, label: e.target.value } : x)))
-                              }
-                              aria-label="显示名称"
-                              className="sm:col-span-3 px-2 py-1 text-xs border border-slate-200 rounded"
-                            />
-                            {d.domainFromCard ? (
-                              <div className="sm:col-span-3">
-                                <Badge tone="bg-indigo-50 text-indigo-700 border-indigo-200" title="业务域由该世界能力卡片声明，写入时保持一致">
-                                  卡片声明域：{d.domainLabel || d.domain}
-                                </Badge>
-                              </div>
-                            ) : (
-                              <select
-                                value={d.domain}
-                                onChange={(e) =>
-                                  setMomDrafts((prev) => prev.map((x, i) => (i === idx ? { ...x, domain: e.target.value } : x)))
-                                }
-                                aria-label="业务域"
-                                className="sm:col-span-3 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
-                              >
-                                <option value="">自动识别 / 未指定</option>
-                                {WORLD_DOMAINS.map((dom) => (
-                                  <option key={dom.id} value={dom.id}>
-                                    {dom.label}
-                                  </option>
-                                ))}
-                              </select>
-                            )}
-                            <div className="sm:col-span-3 text-[11px] text-slate-500 truncate" title={d.url}>
-                              {d.sourceLabel ? `${d.sourceLabel} · ` : ''}
-                              {d.operationsCount !== undefined ? `${d.operationsCount} 项操作` : d.url}
-                            </div>
-                          </div>
-                          {willOverwrite && (
-                            <div className="text-[11px] text-amber-700 pl-6">
-                              提示：配置中已存在 ID「{d.id.trim()}」，写入将更新该条目；若想并存请先修改左侧 ID。
-                            </div>
-                          )}
+                  <div className="rounded border border-slate-200 px-2.5 py-2 space-y-1.5 text-xs">
+                    <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                      <input
+                        type="text"
+                        value={worldDraft.id}
+                        onChange={(e) => setWorldDraft((prev) => (prev ? { ...prev, id: e.target.value } : prev))}
+                        aria-label="世界 ID"
+                        className="sm:col-span-3 px-2 py-1 text-[11px] font-mono border border-slate-200 rounded"
+                      />
+                      <input
+                        type="text"
+                        value={worldDraft.label}
+                        onChange={(e) => setWorldDraft((prev) => (prev ? { ...prev, label: e.target.value } : prev))}
+                        aria-label="显示名称"
+                        className="sm:col-span-3 px-2 py-1 text-xs border border-slate-200 rounded"
+                      />
+                      {worldDraft.domainFromCard ? (
+                        <div className="sm:col-span-3">
+                          <Badge tone="bg-indigo-50 text-indigo-700 border-indigo-200" title="业务域由该世界能力卡片声明，写入时保持一致">
+                            卡片声明域：{worldDraft.domainLabel || worldDraft.domain}
+                          </Badge>
                         </div>
-                      );
-                    })}
+                      ) : (
+                        <select
+                          value={worldDraft.domain}
+                          onChange={(e) => setWorldDraft((prev) => (prev ? { ...prev, domain: e.target.value } : prev))}
+                          aria-label="业务域"
+                          className="sm:col-span-3 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
+                        >
+                          <option value="">自动识别 / 未指定</option>
+                          {WORLD_DOMAINS.map((dom) => (
+                            <option key={dom.id} value={dom.id}>
+                              {dom.label}
+                            </option>
+                          ))}
+                        </select>
+                      )}
+                      <div className="sm:col-span-3 text-[11px] text-slate-500 truncate" title={worldDraft.url}>
+                        {worldDraft.sourceLabel ? `${worldDraft.sourceLabel} · ` : ''}
+                        {worldDraft.operationsCount !== undefined ? `${worldDraft.operationsCount} 项操作` : worldDraft.url}
+                      </div>
+                    </div>
+                    {existingWorldIds.has(worldDraft.id.trim()) && (
+                      <div className="text-[11px] text-amber-700">
+                        提示：配置中已存在 ID「{worldDraft.id.trim()}」，写入将更新该条目；若想并存请先修改 ID。
+                      </div>
+                    )}
                   </div>
                 </div>
               )}
@@ -1522,7 +1494,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                   </div>
 
                   <div className="text-[11px] text-slate-600 bg-slate-50 rounded-md px-2.5 py-2">
-                    该服务尚未实现 World Protocol，不会写入系统清单。可复制上方报告提交后端或适配器配置，接入 MOM-MCP 后即可在此一键启用。
+                    该服务尚未实现 World Protocol，不会写入系统清单。可复制上方报告提交后端或适配器配置，改成世界服务后即可在此一键启用。
                   </div>
 
                   <div className="space-y-2 text-xs text-slate-700 leading-relaxed">
@@ -1604,7 +1576,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
           {worlds && worldList.length === 0 && !configError && (
             <div className="rounded-lg border border-dashed border-slate-300 px-4 py-6 text-center text-xs text-slate-500 space-y-1" data-testid="world-empty">
               <div>当前尚未接入任何外部世界。</div>
-              <div>在上方输入 MOM-MCP 或外部 MCP 地址即可自动探测；如需手动配置，可编辑上方路径文件后点「刷新状态」。</div>
+              <div>在上方输入外部服务地址即可自动探测；如需手动配置，可编辑上方路径文件后点「刷新状态」。</div>
             </div>
           )}
 

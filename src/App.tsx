@@ -83,7 +83,7 @@ import {
   type ChatSession,
   type ChatTraceItem,
   type GapTraceInfo,
-  type CognitionSnapshot,
+  type CognitionSnapshotView,
   type CompareExperiment,
   type CompareTurnPair,
   type CompareVariable,
@@ -242,7 +242,7 @@ const EMPTY_USAGE_STATS: GlobalUsageStats = {
   updatedAt: new Date().toISOString(),
 };
 
-const EMPTY_COGNITION_SNAPSHOT: CognitionSnapshot = {
+const EMPTY_COGNITION_SNAPSHOT: CognitionSnapshotView = {
   memories: [],
   soul: {
     identity: '',
@@ -252,6 +252,7 @@ const EMPTY_COGNITION_SNAPSHOT: CognitionSnapshot = {
   },
   proposals: [],
   tasteRules: [],
+  headerTasteRuleIds: [],
   feedbackHistory: [],
 };
 
@@ -1737,7 +1738,7 @@ export default function App() {
   const [skills, setSkills] = useState<SkillDefinition[]>([]);
   const [skillTemplates, setSkillTemplates] = useState<SkillTemplate[]>([]);
   const [tools, setTools] = useState<ToolDefinition[]>([]);
-  const [cognition, setCognition] = useState<CognitionSnapshot>(EMPTY_COGNITION_SNAPSHOT);
+  const [cognition, setCognition] = useState<CognitionSnapshotView>(EMPTY_COGNITION_SNAPSHOT);
 
   // 制造运营工作桌面状态
   const [sidebarMode, setSidebarMode] = useState<'sessions' | 'desktop'>('sessions');
@@ -2002,7 +2003,7 @@ export default function App() {
       const res = await fetch('/api/cognition');
       const data = await res.json();
       if (res.ok && data && typeof data === 'object' && Array.isArray(data.memories) && data.soul) {
-        setCognition(data as CognitionSnapshot);
+        setCognition(data as CognitionSnapshotView);
       }
     } catch {
       // Ignore
@@ -2031,7 +2032,7 @@ export default function App() {
         throw new Error(data.error || '记忆提炼失败');
       }
       if (data.snapshot && Array.isArray(data.snapshot.memories)) {
-        setCognition(data.snapshot as CognitionSnapshot);
+        setCognition(data.snapshot as CognitionSnapshotView);
       } else {
         await refreshCognition();
       }

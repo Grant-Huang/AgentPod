@@ -131,7 +131,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
 - **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或会话抽取（`POST /api/cognition/memories/extract`）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。会话抽取接口返回 `outcome`：`saved` / `nothing_to_save`（模型判断没什么可记）/ `parse_failed`（模型输出为空或无法解析，界面提示「提炼失败，请重试」，不再冒充「没什么可记」）。「请记住…」「以后按…」这类请求由路由层确定性升到 Native，避免 Direct 只口头答应却没保存。
 - **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与词典 > 人设与准则」人工批准后生效。
-- **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，支持从 A/B 对比偏好自动提炼规则（提示词带上已启用规范、要求只提炼新偏好；落库前再与已启用规范做字符二元组相似度去重，近乎复述的不新增，接口返回 `skipped`），并注入 DAG 终审节点与 G-UI 桌面设计器质检闭环。
+- **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，支持从 A/B 对比偏好自动提炼规则（提示词带上已启用规范、要求只提炼新偏好；落库前再与已启用规范做字符二元组相似度去重，近乎复述的不新增，接口返回 `skipped`），并注入 DAG 终审节点与 G-UI 桌面设计器质检闭环。稳定提示头最多带 8 条 Taste 规范，超过时手写 / 内置规范优先于 A/B 自动提炼的，同一维度最多 3 条，剩余名额再按权重补满（避免自动提炼的同类规则把内置规范挤出头部）；终审质检仍用全部已启用规范；设置页「输出品味」会标出哪些已生效的规范没进头部。
 
 ## 系统架构概览
 
@@ -358,10 +358,10 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
 - **制造工作桌面（G-UI）**：规格对话先用轻量档，空规格时用配置的不同升级档重试一次。页面走升级档，截断时同档重试，Manifest 由 World Card 核对参数。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
-- **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/mom/discover`、`POST /api/world/mom/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
+- **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
 - **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`
-- **认知与会议词典**：`GET /api/cognition`、`POST/PATCH/DELETE /api/cognition/memories*`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST/PATCH/DELETE /api/cognition/taste*`、`POST /api/meeting/preprocess`、`GET/POST/PATCH/DELETE /api/meeting/glossary/*`
+- **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」）、`POST/PATCH/DELETE /api/cognition/memories*`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST/PATCH/DELETE /api/cognition/taste*`、`POST /api/meeting/preprocess`、`GET/POST/PATCH/DELETE /api/meeting/glossary/*`
 - **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET/POST/PUT/PATCH/DELETE /api/skills*`、`GET/PUT/PATCH/DELETE /api/tools*`
 
 ---

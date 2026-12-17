@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type {
   CognitionSnapshot,
+  CognitionSnapshotView,
   MemoryCategory,
   MemoryEntry,
   MemoryScope,
@@ -138,7 +139,7 @@ function saveSnapshot(next: CognitionSnapshot) {
   }
 }
 
-export function getCognitionSnapshot(): CognitionSnapshot {
+export function getCognitionSnapshot(): CognitionSnapshotView {
   const s = loadSnapshot();
   return {
     memories: [...s.memories],
@@ -146,6 +147,8 @@ export function getCognitionSnapshot(): CognitionSnapshot {
     proposals: [...s.proposals],
     tasteRules: [...s.tasteRules],
     feedbackHistory: [...s.feedbackHistory],
+    // 与 buildCognitivePromptBlocks 同一个选择函数：设置页据此标出「未进提示头」，部署验收也不必再读日志
+    headerTasteRuleIds: selectHeaderTasteRules(s.tasteRules.filter((r) => r.enabled)).map((r) => r.id),
   };
 }
 
@@ -528,6 +531,57 @@ export function deleteTasteRule(id: string): boolean {
   return true;
 }
 
+/** 稳定提示头里最多放几条 taste 规范 */
+export const TASTE_HEADER_LIMIT = 8;
+/** 名额不够时，同一个维度最多先占几条（够用时不限制，见 selectHeaderTasteRules） */
+export const TASTE_HEADER_PER_DIMENSION = 3;
+
+/**
+ * 从已启用的 taste 规范里挑出放进稳定提示头的那几条（最多 limit 条）。
+ *
+ * 为什么不能直接取列表前 8 条：新规则是插到列表最前面的（见 upsertTasteRule），所以「取前 8 条」
+ * 等于「取最新的 8 条」。A/B 蒸馏每次沉淀一条，同一个维度（尤其 writing）的变体一多，
+ * 最老的内置规范就被挤出头部——实测 1 条手写规则 + 4 条内置 + 4 条蒸馏规则时，内置的 slides 规范已被挤掉，
+ * 再多一条 html_ui 也没了，而这和蒸馏出来的规则是否互相重复无关。
+ *
+ * 规则：
+ *  1. 总数不超过 limit：全部入头，一条不筛（行为与以前一致）。
+ *  2. 超过 limit 时按优先级排队：手写 / 内置规范在前（来源可靠），自动蒸馏的在后；同级按权重从高到低，
+ *     权重相同保持原有顺序（新的在前）。
+ *  3. 先按队伍顺序取，**同一维度先只占 perDimension 条**，保证其他维度的规范不被一个维度挤掉；
+ *     名额还有剩，再按同样的顺序把被跳过的补进来，直到 limit。
+ *  4. 返回时恢复成原列表里的相对顺序，头部文本只取决于「哪些规范入选」，稳定、可复现。
+ *
+ * 不删除任何规则，只决定谁进头部；规则表里的其余规范照常保留，用户可以在设置页处理。
+ */
+export function selectHeaderTasteRules(
+  rules: TasteRule[],
+  limit: number = TASTE_HEADER_LIMIT,
+  perDimension: number = TASTE_HEADER_PER_DIMENSION
+): TasteRule[] {
+  if (rules.length <= limit) return rules;
+
+  const tier = (r: TasteRule): number => (r.source === 'ab_compare' ? 1 : 0);
+  const queue = rules
+    .map((rule, index) => ({ rule, index }))
+    .sort((a, b) => tier(a.rule) - tier(b.rule) || b.rule.weight - a.rule.weight || a.index - b.index);
+
+  const picked = new Set<number>();
+  const perDim = new Map<string, number>();
+  for (const { rule, index } of queue) {
+    if (picked.size >= limit) break;
+    const used = perDim.get(rule.dimension) || 0;
+    if (used >= perDimension) continue;
+    perDim.set(rule.dimension, used + 1);
+    picked.add(index);
+  }
+  for (const { index } of queue) {
+    if (picked.size >= limit) break;
+    picked.add(index);
+  }
+  return rules.filter((_, index) => picked.has(index));
+}
+
 /**
  * Budget-capped memory retrieval + KV-cache-friendly Soul & Taste header assembly.
  */
@@ -560,8 +614,7 @@ export function buildCognitivePromptBlocks(params: {
     activeTaste.length > 0
       ? [
           `## 审美与品味契约 (Taste)`,
-          ...activeTaste
-            .slice(0, 8)
+          ...selectHeaderTasteRules(activeTaste)
             .map(
               (r) =>
                 `- [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `（禁用/避坑：${r.antiPatterns.slice(0, 5).join('、')}）` : ''}`

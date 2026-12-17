@@ -23,13 +23,13 @@ export {
 } from './config.ts';
 export {
   discoverExternalMcp,
-  discoverMomWorlds,
+  discoverWorld,
   probeExternalSystem,
-  type DiscoveredMomWorld,
+  type DiscoveredWorld,
   type ExternalMcpAgentSummary,
   type ExternalMcpDiscoveryResult,
   type McpToolAudit,
-  type MomDiscoveryResult,
+  type WorldDiscoveryResult,
   type ProbeExternalSystemResult,
 } from './discovery.ts';
 export { runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './tools.ts';

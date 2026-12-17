@@ -305,7 +305,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 - **来源拒绝时 401 与 403 是两句不同的说明**，处置不同：
   - `HTTP 401`：来源不认令牌值。核对 `tokenEnv` 指向的值与目标来源一致。
   - `HTTP 403`：**不是令牌值的问题**（令牌错时来源回 401）。AgentPod 作为服务到服务的客户端不发 `Origin` 头，所以 403 多半是来源端或中间代理的访问防护，例如来源的 Host 白名单不含你配置的域名，或网关 / WAF 的拦截规则。来源回包里的具体原因按 §3 的「异常规整」约定不透传，所以说明里只列方向，要看具体原因请查来源端日志。
-- 配置是服务端本机文件。设置页可以：展示和测试连接、在「接入 MOM-MCP」里发现并写入 MOM-MCP 的多个世界、**断开 / 重新连接 / 切换**已配置的世界（见 §9.2a）；不能在页面里改写或删除已有条目。响应里也不出现 `url`、令牌或环境变量名。
+- 配置是服务端本机文件。设置页可以：展示和测试连接、在「接入外部世界」里探测一个入口、确认后写入它对应的那一个世界、**断开 / 重新连接 / 切换**已配置的世界（见 §9.2a）；不能在页面里改写或删除已有条目。响应里也不出现 `url`、令牌或环境变量名。
 - 对一个远端服务跑一致性检查：`MOM_MCP_TOKEN=… npx tsx server/world/conformance-cli.ts --url https://mom-mcp.inkpath.cc/mcp --token-env MOM_MCP_TOKEN`（令牌只从环境变量读，不接受命令行传入）。
 - 接 MOM-MCP 的本机进程时 `args` 从 `"mes-world"` 开始，写法见 §8.3a：运行在服务端启动参数里绑定，AgentPod 配置里没有 `runId`。
 - `env` 放字面值（不要放密钥）；密钥用 `envFromHost` 按名字从 AgentPod 自身环境传给子进程，其余环境变量一律不传。
@@ -335,8 +335,8 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 - **已固化桌面受影响时的表现**：世界因业务域冲突（或服务不可用、已不在配置中）被拒绝后，**已经固化的桌面**里绑定了该世界的数据面板，运行态调用仍返回 HTTP 403（`ACCESS_DENIED`）——拦截行为不变。但桌面列表接口 `GET /api/desktops` 的摘要会带 `affectedWorlds`（世界名与固定说明），桌面顶部显示提示条（F-DSK-21，issue #121）。读世界总览最多等 3 秒，超时或失败就不标注，不影响桌面列表。**同一业务域新增或切换世界之前，仍建议先看哪些桌面绑定了它。**
 - **配置文件自动探测与网页端统一接入 / 探测**：
   - 支持环境变量 `AGENTPOD_WORLDS_FILE` 指定路径；未设置时按当前目录、`config/`、上级目录、应用根目录、`/data`、`/srv/agentpod` 顺序自动探测 `.agentpod_worlds.json`，设置页「外部世界」顶部直接展示当前定位到的文件路径与来源。
-  - 设置页顶部提供统一的「接入 / 探测外部系统」入口（默认预填已验证的 MOM-MCP 入口 `https://mom-mcp.inkpath.cc/mcp` 与变量名 `MOM_MCP_TOKEN`，调用 `POST /api/world/probe`，同时保留 `POST /api/world/mom/discover` 与 `POST /api/world/mcp/discover`）：
-    - 若目标地址识别为 **MOM-MCP / World Protocol**，系统自动拉取其多世界目录或单世界卡片，核对业务域后写入定位到的 `.agentpod_worlds.json`（只保存 HTTPS / 本机回环 URL 与按需填写或生成的 `tokenEnv`，无令牌服务不强写占位 `tokenEnv`；可选令牌存放在同目录 `.agentpod_world_tokens.json`，权限 `0600`）并热刷新（`POST /api/world/mom/connect`）。
+  - 设置页顶部提供统一的「接入 / 探测外部系统」入口（默认预填已验证的 MOM-MCP 入口 `https://mom-mcp.inkpath.cc/mcp` 与变量名 `MOM_MCP_TOKEN`，调用 `POST /api/world/probe`，同时保留 `POST /api/world/mcp/discover`）：
+    - 若目标地址识别为 **MOM-MCP / World Protocol**，系统通过 `world.describe` 读取这个入口的世界卡片（一个入口对应一个世界，没有“多世界目录”约定），核对业务域后写入定位到的 `.agentpod_worlds.json`（只保存 HTTPS / 本机回环 URL 与按需填写或生成的 `tokenEnv`，无令牌服务不强写占位 `tokenEnv`；可选令牌存放在同目录 `.agentpod_world_tokens.json`，权限 `0600`）并热刷新（`POST /api/world/connect`，请求体是单个 `world` 对象）。
     - 若目标地址为**通用第三方 MCP（方案 A）**，服务端仅执行只读自省（`tools/list`、`resources/list`、`prompts/list`），结合确定性读写风险分类由 Agent 生成能力范围、推断业务域与协议差距评估报告（支持一键复制 Markdown 报告），不触发业务调用也不写入世界配置。
 - **改完配置或适配器升级后可热刷新（无需重启 AgentPod 服务）**：设置页顶部「刷新状态」（`POST /api/world/refresh`）会重新定位并读取 `.agentpod_worlds.json`、安全关闭旧连接并重建注册表；每张世界卡片上的「刷新」（`POST /api/world/:worldId/refresh`）会清空该世界能力缓存并重新读取最新能力清单。首次未调用刷新时，`getWorldRegistry` 仍按 60 秒 TTL 缓存能力卡片。
 **同一业务域只绑定一个外部来源：多个连接、切换与部署锁**
@@ -356,8 +356,8 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 
 - 开发阶段这些入口对管理员开放；部署阶段由部署方在环境变量里设 `AGENTPOD_WORLD_LOCK=1` 收起来。**服务端**对下面几个入口直接返回 HTTP 403（`locked: true` 加固定短语，不含地址或令牌），不碰后端，也不改策略文件：
   - 连接 / 停用 / 切换：`PUT /api/world/:worldId/connection`
-  - 新增世界与写令牌：`POST /api/world/mom/connect`
-  - 统一探测及发现入口（新增世界的前一步）：`POST /api/world/probe`、`POST /api/world/mom/discover`、`POST /api/world/mcp/discover`
+  - 新增世界与写令牌：`POST /api/world/connect`
+  - 统一探测及发现入口（新增世界的前一步）：`POST /api/world/probe`、`POST /api/world/mcp/discover`
 - 不受影响（它们只收窄、不改变对接对象）：操作开关、确认来源变化、连接测试、刷新、总览。
 - `GET /api/world/overview` 与刷新响应均带 `bindingLocked`；设置页据此隐藏停用 / 启用 / 切换 / 接入按钮并显示一条说明。**判定在服务端，前端只是同步显示**。
 - 只认 `1`；`0`、`true`、空值都不算锁定。变量每次请求时读取，改完重启服务即生效。
@@ -397,7 +397,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
   ```
 
   然后给 AgentPod 的服务进程设置 `MOM_MCP_TOKEN`，与登录相关的变量用同样的办法（见 `deploy.sh.example` 开头的一次性前置），设置后重启服务。`domain` 对有详细卡片的世界可省略（以卡片为准），基础卡片的世界要写，才能参加“每个业务域只绑定一个来源”的检查。
-- **设置页「接入 MOM-MCP」**：填入口链接，发现它列出的世界，确认后写入清单（只写 HTTPS 或本机回环地址与 `tokenEnv`，不接受 `command`）；可选的令牌存在同目录的 `.agentpod_world_tokens.json`（权限 `0600`，环境变量优先）。**部署锁开启后这条路被关掉**（见 §9.1 的“部署锁”）。
+- **设置页「接入外部世界」**：填入口链接，探测它提供的那一个世界，确认后写入清单（只写 HTTPS 或本机回环地址与 `tokenEnv`，不接受 `command`）；可选的令牌存在同目录的 `.agentpod_world_tokens.json`（权限 `0600`，环境变量优先）。**部署锁开启后这条路被关掉**（见 §9.1 的“部署锁”）。
 
 **3. 创建后核对**
 
