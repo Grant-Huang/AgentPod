@@ -29,6 +29,7 @@ import type { ChatSession } from '../shared/types';
 import { DesktopCanvas } from './DesktopCanvas';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
 import { DesktopFloatingChat, type FloatingChatMode } from './DesktopFloatingChat';
+import { HeaderToast } from './HeaderToast';
 
 interface DesktopWorkspaceProps {
   allDesktops: DesktopSummary[];
@@ -174,7 +175,12 @@ export function DesktopWorkspace({
   return (
     <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
       {/* 顶部多标签页栏（h-12 与左侧边栏第一行高度对齐） */}
-      <div className="h-12 shrink-0 px-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+      <div className="relative h-12 shrink-0 px-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
+        <HeaderToast
+          message={bannerMsg ? { type: 'err', text: bannerMsg } : null}
+          onClose={() => setBannerMsg(null)}
+          testId="desktop-header-toast"
+        />
         <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           {collapsedSidebarPeek && (
             <div className="flex items-center shrink-0 pr-2 border-r border-slate-200">
@@ -423,15 +429,6 @@ export function DesktopWorkspace({
               </div>
               <button type="button" onClick={() => setNavPick(null)} className="text-blue-700 hover:underline">
                 取消
-              </button>
-            </div>
-          )}
-
-          {bannerMsg && (
-            <div className="shrink-0 px-4 py-2 border-b border-red-200 bg-red-50 text-xs text-red-800 flex items-center justify-between gap-2">
-              <span>{bannerMsg}</span>
-              <button type="button" onClick={() => setBannerMsg(null)} className="font-medium hover:underline">
-                关闭
               </button>
             </div>
           )}

@@ -153,4 +153,18 @@ export class FileWorldPolicy implements WorldPolicyView {
   }
 }
 
-export const policyFilePath = (): string => path.resolve(process.cwd(), '.agentpod_world_policy.json');
+export const policyFilePath = (configMeta?: { path: string; source: 'env' | 'discovered' | 'default' }): string => {
+  const envPath = process.env.AGENTPOD_WORLD_POLICY_FILE?.trim();
+  if (envPath) return path.resolve(process.cwd(), envPath);
+  const cwdPolicy = path.resolve(process.cwd(), '.agentpod_world_policy.json');
+  if (configMeta) {
+    const cfgDir = path.dirname(configMeta.path);
+    if (configMeta.source === 'env') {
+      return path.join(cfgDir, '.agentpod_world_policy.json');
+    }
+    if (configMeta.source === 'discovered' && cfgDir !== path.resolve(process.cwd()) && !fs.existsSync(cwdPolicy)) {
+      return path.join(cfgDir, '.agentpod_world_policy.json');
+    }
+  }
+  return cwdPolicy;
+};

@@ -27,6 +27,8 @@ export interface DiscoveredMomWorld {
   label: string;
   url: string;
   domain?: { id: string; label: string };
+  /** 业务域是否来自世界详细卡片（为 true 时配置不可与之冲突） */
+  domainFromCard?: boolean;
   source?: { system: string; label: string; instance?: string };
   accessMode?: 'read_only' | 'evented' | 'writable';
   operationsCount?: number;
@@ -38,6 +40,8 @@ export interface MomDiscoveryResult {
   mode: 'multi' | 'single';
   worlds: DiscoveredMomWorld[];
   notes: string[];
+  /** 本次探测是否实际携带了令牌（无令牌探测成功时不应强写占位 tokenEnv） */
+  tokenUsed?: boolean;
 }
 
 export interface McpToolAudit {
@@ -221,7 +225,7 @@ function toDiscoveredWorldFromCaps(
     suggestedId,
     label: card?.source ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : `${card.source.label}（${card.domain.label}）`) : fallbackLabel,
     url,
-    ...(card?.domain ? { domain: { id: card.domain.id, label: card.domain.label } } : {}),
+    ...(card?.domain ? { domain: { id: card.domain.id, label: card.domain.label }, domainFromCard: true } : {}),
     ...(card?.source
       ? {
           source: {
@@ -330,6 +334,7 @@ export async function discoverMomWorlds(params: {
       mode: 'single',
       worlds: [toDiscoveredWorldFromCaps(suggestedId, singleServerName || 'MOM-MCP 世界', entryUrl, singleCaps)],
       notes,
+      tokenUsed: Boolean(token),
     };
   }
 
@@ -372,6 +377,7 @@ export async function discoverMomWorlds(params: {
           label: item.label || caps.card?.source.label || item.id,
           url: item.url,
           ...(domain ? { domain } : {}),
+          ...(cardDomain ? { domainFromCard: true } : {}),
           ...(caps.card?.source
             ? {
                 source: {
@@ -407,6 +413,7 @@ export async function discoverMomWorlds(params: {
     mode: enriched.length > 1 ? 'multi' : 'single',
     worlds: enriched,
     notes,
+    tokenUsed: Boolean(token),
   };
 }
 
@@ -646,5 +653,83 @@ export async function discoverExternalMcp(params: {
     resources,
     prompts,
     summary,
+  };
+}
+
+export type ProbeExternalSystemResult =
+  | { kind: 'mom'; mom: MomDiscoveryResult }
+  | { kind: 'generic_mcp'; external: ExternalMcpDiscoveryResult };
+
+/**
+ * 统一只读探测入口：用户只需输入一个链接，自动识别对方是 MOM-MCP / World Protocol 入口还是通用 MCP：
+ *  - 若为目录 JSON、或暴露 MOM 目录工具 / world.describe，返回 MOM 世界清单供直接勾选接入；
+ *  - 否则按通用 MCP（方案 A）在同一次只读连接上完成工具审计与 Agent 总结，不写入世界配置。
+ */
+export async function probeExternalSystem(params: {
+  url: string;
+  token?: string;
+  tokenEnv?: string;
+  gatewaySettings?: GatewaySettings;
+}): Promise<ProbeExternalSystemResult> {
+  const url = assertValidUrl(params.url);
+  const token = params.token?.trim() || resolveWorldToken(params.tokenEnv?.trim());
+
+  const directDir = parseRawWorldDirectoryPayload(await fetchJsonDirectory(url, token), url);
+  if (directDir.length > 0) {
+    return { kind: 'mom', mom: await discoverMomWorlds(params) };
+  }
+
+  let caller: McpHttpCaller | null = null;
+  let serverInfo: ExternalMcpDiscoveryResult['serverInfo'] = null;
+  let rawTools: DetailedToolInfo[] | null = null;
+  let resources: McpResourceInfo[] = [];
+  let prompts: McpPromptInfo[] = [];
+  let connectError: unknown = null;
+
+  try {
+    caller = await McpHttpCaller.connect(url, { token, requestTimeoutMs: DISCOVERY_TIMEOUT_MS });
+    serverInfo = caller.getServerInfo();
+    rawTools = await caller.listDetailedTools();
+    const toolNames = new Set(rawTools.map((t) => t.name));
+    const isMom = toolNames.has('world.describe') || rawTools.some((t) => MOM_DIRECTORY_TOOLS.has(t.name));
+    if (isMom) {
+      await caller.close().catch(() => {});
+      caller = null;
+      return { kind: 'mom', mom: await discoverMomWorlds(params) };
+    }
+    [resources, prompts] = await Promise.all([caller.listResources(), caller.listPrompts()]);
+  } catch (e) {
+    connectError = e;
+  } finally {
+    await caller?.close().catch(() => {});
+  }
+
+  if (connectError || rawTools === null) {
+    try {
+      return { kind: 'mom', mom: await discoverMomWorlds(params) };
+    } catch {
+      throw connectError instanceof WorldError
+        ? connectError
+        : new WorldError('WORLD_UNAVAILABLE', '无法连接该服务地址，请检查链接、网络及访问凭证');
+    }
+  }
+
+  const tools = rawTools.map(classifyToolRisk);
+  const summary = await summarizeWithAgent(
+    { serverInfo, supportsWorldProtocol: false, tools, resources, prompts },
+    params.gatewaySettings,
+  );
+
+  return {
+    kind: 'generic_mcp',
+    external: {
+      url,
+      serverInfo,
+      supportsWorldProtocol: false,
+      tools,
+      resources,
+      prompts,
+      summary,
+    },
   };
 }

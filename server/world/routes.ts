@@ -18,7 +18,7 @@ import {
   type HttpWorldEntry,
 } from './config.ts';
 import { ConnectionTestBusy, testWorldConnection } from './connectionTest.ts';
-import { discoverExternalMcp, discoverMomWorlds } from './discovery.ts';
+import { discoverExternalMcp, discoverMomWorlds, probeExternalSystem } from './discovery.ts';
 import { publicFailureReason, WorldError } from './errors.ts';
 import { checkWorldUrl } from './httpCaller.ts';
 import { WORLD_LOCKED_MESSAGE, worldBindingLocked } from './lock.ts';
@@ -68,6 +68,28 @@ export function worldRouter(): express.Router {
     }
   });
 
+  /** 统一只读探测：自动判断入口为 MOM-MCP / World Protocol 还是通用 MCP（方案 A）。 */
+  r.post('/probe', requireUnlocked, async (req, res) => {
+    const url = typeof req.body?.url === 'string' ? req.body.url : '';
+    const token = typeof req.body?.token === 'string' ? req.body.token : undefined;
+    const tokenEnv = typeof req.body?.tokenEnv === 'string' ? req.body.tokenEnv.trim() || undefined : undefined;
+    if (tokenEnv && !TOKEN_ENV_RE.test(tokenEnv)) {
+      return void res.status(400).json({ error: 'tokenEnv 须为合法的环境变量名' });
+    }
+    try {
+      const result = await probeExternalSystem({
+        url,
+        token,
+        tokenEnv,
+        gatewaySettings: req.body?.settings,
+      });
+      res.json(result);
+    } catch (e) {
+      const status = e instanceof WorldError && e.code === 'INVALID_ARGUMENT' ? 400 : 502;
+      res.status(status).json(errBody(e));
+    }
+  });
+
   /** 探测默认来源 MOM-MCP 入口：一次性拉取多世界目录或单端点世界能力。 */
   r.post('/mom/discover', requireUnlocked, async (req, res) => {
     const url = typeof req.body?.url === 'string' ? req.body.url : '';
@@ -105,7 +127,9 @@ export function worldRouter(): express.Router {
     const tokenPatch: Record<string, string> = {};
     let derivedSharedEnv = rawSharedEnv;
     if (!derivedSharedEnv && sharedToken) {
-      derivedSharedEnv = `AGENTPOD_WORLD_TOKEN_${Date.now().toString(36).toUpperCase()}`;
+      const firstId = typeof rawWorlds[0]?.id === 'string' ? rawWorlds[0].id.trim() : '';
+      const suffix = firstId.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase() || 'DEFAULT';
+      derivedSharedEnv = `AGENTPOD_WORLD_TOKEN_${suffix}`.slice(0, 64);
       tokenPatch[derivedSharedEnv] = sharedToken;
     } else if (derivedSharedEnv && sharedToken) {
       tokenPatch[derivedSharedEnv] = sharedToken;
@@ -179,6 +203,7 @@ export function worldRouter(): express.Router {
         worlds: await reg.overview(),
         configError: worldConfigError(),
         configFile: getWorldConfigMeta(),
+        bindingLocked: worldBindingLocked(),
         refreshedAt: new Date().toISOString(),
       });
     } catch (e) {

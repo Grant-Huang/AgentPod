@@ -54,6 +54,7 @@ import {
 } from '../shared/types';
 import { CognitionSettingsPanel } from './CognitionSettingsPanel';
 import { GlossaryPanel } from './GlossaryPanel';
+import { HeaderToast, type HeaderToastMessage } from './HeaderToast';
 import { WorldSettingsPanel } from './WorldSettingsPanel';
 import {
   resolveSettingsRoute,
@@ -488,7 +489,7 @@ export function UnifiedSettingsModal({
   const [testPrompt, setTestPrompt] = useState('');
   const [testResult, setTestResult] = useState<SkillTestResult | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
-  const [feedback, setFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
+  const [feedback, setFeedback] = useState<HeaderToastMessage | null>(null);
   const [expandedSkillId, setExpandedSkillId] = useState<string | null>(null);
 
   // Edit existing skill inline state
@@ -962,14 +963,15 @@ export function UnifiedSettingsModal({
     >
       <div className="w-full max-w-4xl rounded-xl border border-slate-200 bg-slate-50 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Modal Header + 4 Primary Tabs */}
-        <div className="bg-white border-b border-slate-200 px-5 pt-4">
+        <div className="relative bg-white border-b border-slate-200 px-5 pt-4">
+          <HeaderToast message={feedback} onClose={() => setFeedback(null)} testId="settings-header-toast" />
           <div className="flex items-center justify-between gap-4 pb-3">
             <div>
               <h2 id="unified-settings-title" className="text-base font-semibold text-slate-900">
                 工作台系统设置
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                模型网关与密钥 · 技能工具与工作流编排 · 记忆认知与词典 · 外部世界适配器
+                模型网关与密钥 · 技能工具与工作流编排 · 记忆认知与词典 · 外部世界与数据缺口
               </p>
             </div>
             <button
@@ -1059,25 +1061,6 @@ export function UnifiedSettingsModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {feedback && (
-            <div
-              className={`rounded-lg border px-3.5 py-2.5 text-xs flex items-center justify-between gap-2 ${
-                feedback.type === 'ok'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-red-200 bg-red-50 text-red-800'
-              }`}
-            >
-              <span>{feedback.text}</span>
-              <button
-                type="button"
-                onClick={() => setFeedback(null)}
-                className="text-current opacity-70 hover:opacity-100"
-              >
-                <X className="w-3.5 h-3.5" strokeWidth={1.5} />
-              </button>
-            </div>
-          )}
-
           {/* Secondary segmented nav for consolidated groups */}
           {activeGroup === 'models' && (
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
@@ -1221,7 +1204,9 @@ export function UnifiedSettingsModal({
             <GlossaryPanel onFeedback={setFeedback} />
           )}
 
-          {activeGroup === 'world' && <WorldSettingsPanel onFeedback={setFeedback} gatewaySettings={settings} />}
+          <div className={activeGroup === 'world' ? '' : 'hidden'}>
+            <WorldSettingsPanel onFeedback={setFeedback} gatewaySettings={settings} isActive={activeGroup === 'world'} />
+          </div>
 
           {activeGroup === 'models' && modelsSubTab === 'gateway' && (
             <div className="space-y-4">

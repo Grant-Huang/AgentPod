@@ -52,6 +52,7 @@ import { UserProfileModal } from './components/UserProfileModal';
 import { DesktopWorkspace } from './components/DesktopWorkspace';
 import { DesktopArchiveModal } from './components/DesktopArchiveModal';
 import { DesktopRemoveModal } from './components/DesktopRemoveModal';
+import { HeaderToast, type HeaderToastMessage } from './components/HeaderToast';
 import { ExecutionTraceAccordion } from './components/ExecutionTraceAccordion';
 import {
   getDesktopTabKey,
@@ -1693,7 +1694,10 @@ export default function App() {
   };
   const [isUploading, setIsUploading] = useState(false);
   const [isLoadingSample, setIsLoadingSample] = useState(false);
-  const [bannerError, setBannerError] = useState<string | null>(null);
+  const [headerToast, setHeaderToast] = useState<HeaderToastMessage | null>(null);
+  const setBannerError = useCallback((text: string | null) => {
+    setHeaderToast(text ? { type: 'err', text } : null);
+  }, []);
   const [isDragging, setIsDragging] = useState(false);
 
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
@@ -4293,7 +4297,8 @@ export default function App() {
       ) : (
       <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
         {/* Session Title Header Bar (h-12 aligned identically with Left Sidebar Top Row) */}
-        <div className="h-12 shrink-0 px-4 border-b border-slate-200 bg-white flex items-center justify-between gap-4">
+        <div className="relative h-12 shrink-0 px-4 border-b border-slate-200 bg-white flex items-center justify-between gap-4">
+          <HeaderToast message={headerToast} onClose={() => setHeaderToast(null)} testId="app-header-toast" />
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
             {!sidebarOpen && (
               <div className="flex items-center gap-2 shrink-0 pr-2 border-r border-slate-200">
@@ -4443,24 +4448,6 @@ export default function App() {
               if (src) setActiveSessionId(src);
             }}
           />
-        )}
-
-        {bannerError && (
-          <div className="mx-auto mt-3 w-full max-w-[900px] px-4">
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs text-red-800">
-              <div className="flex items-center gap-2">
-                <AlertCircle className="w-4 h-4 shrink-0" strokeWidth={1.5} />
-                <span>{bannerError}</span>
-              </div>
-              <button
-                type="button"
-                onClick={() => setBannerError(null)}
-                className="text-red-700 hover:text-red-900 font-medium"
-              >
-                关闭
-              </button>
-            </div>
-          </div>
         )}
 
         {/* Conversation Scroll Viewport (bottom padding dynamically reserved for floating composer) */}

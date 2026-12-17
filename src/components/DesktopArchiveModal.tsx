@@ -13,6 +13,7 @@ import {
   type DesktopSummary,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
+import { HeaderToast } from './HeaderToast';
 
 interface DesktopArchiveModalProps {
   onRestore: (desktopId: string, openAfterRestore: boolean) => Promise<void>;
@@ -132,7 +133,12 @@ export function DesktopArchiveModal({
     >
       <div className="w-full max-w-3xl rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden flex flex-col max-h-[84vh]">
         {/* Header */}
-        <div className="shrink-0 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div className="relative shrink-0 px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+          <HeaderToast
+            message={error ? { type: 'err', text: error } : null}
+            onClose={() => setError(null)}
+            testId="archive-header-toast"
+          />
           <div className="min-w-0">
             <div className="flex items-center gap-2">
               <Archive className="w-4 h-4 text-slate-700 shrink-0" strokeWidth={1.75} />
@@ -181,8 +187,6 @@ export function DesktopArchiveModal({
               <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
               <span>正在读取历史桌面库…</span>
             </div>
-          ) : error ? (
-            <div className="p-5 text-xs text-red-700">{error}</div>
           ) : filtered.length === 0 ? (
             <div className="py-12 px-6 text-center space-y-1.5">
               <div className="text-xs font-medium text-slate-600">

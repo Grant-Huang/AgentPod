@@ -274,9 +274,68 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
     }
   });
 
+  it('统一探测 /api/world/probe：自动识别 MOM-MCP 与通用 MCP（不写配置、不触发 tools/call）', async () => {
+    const mom = await startMultiWorldMomServer();
+    const ext = await startGenericExternalMcpServer();
+    try {
+      const momProbe = await post('/api/world/probe', { url: `${mom.baseUrl}/worlds`, token: TOKEN });
+      assert.equal(momProbe.status, 200);
+      assert.equal(momProbe.body.kind, 'mom');
+      assert.equal(momProbe.body.mom.tokenUsed, true);
+      assert.equal(momProbe.body.mom.worlds.length, 2);
+      assert.equal(momProbe.body.mom.worlds[0].domainFromCard, true);
+
+      const extProbe = await post('/api/world/probe', { url: ext.url });
+      assert.equal(extProbe.status, 200);
+      assert.equal(extProbe.body.kind, 'generic_mcp');
+      assert.equal(ext.getToolCalls(), 0, '统一探测通用 MCP 绝不能触发业务 tools/call');
+      assert.equal(extProbe.body.external.supportsWorldProtocol, false);
+      assert.equal(extProbe.body.external.tools.length, 2);
+    } finally {
+      await mom.close();
+      await ext.close();
+    }
+  });
+
+  it('连接时省略 tokenEnv：带 token 生成确定性 AGENTPOD_WORLD_TOKEN_<ID>，不带 token 不写入占位 tokenEnv；策略文件跟随 AGENTPOD_WORLDS_FILE 目录', async () => {
+    const customDir = path.join(dir, 'custom', 'site-a');
+    fs.mkdirSync(customDir, { recursive: true });
+    const customCfg = path.join(customDir, 'worlds.json');
+    fs.writeFileSync(customCfg, JSON.stringify({ worlds: [] }));
+    process.env.AGENTPOD_WORLDS_FILE = customCfg;
+    await post('/api/world/refresh');
+
+    const mom = await startMultiWorldMomServer();
+    try {
+      const firstId = 'odoo_mes';
+      const connected = await post('/api/world/mom/connect', {
+        token: TOKEN,
+        worlds: [{ id: firstId, label: 'Odoo MES', url: `${mom.baseUrl}/mcp/mes`, domain: 'mes' }],
+      });
+      assert.equal(connected.status, 200);
+      const cfgRaw = fs.readFileSync(customCfg, 'utf8');
+      assert.ok(cfgRaw.includes('AGENTPOD_WORLD_TOKEN_ODOO_MES'));
+      assert.ok(!cfgRaw.includes(TOKEN));
+
+      // 停用操作应写入 AGENTPOD_WORLDS_FILE 同目录下的 .agentpod_world_policy.json
+      const dis = await fetch(`${apiUrl}/api/world/${firstId}/connection`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ connected: false }),
+      });
+      assert.equal(dis.status, 200);
+      assert.ok(fs.existsSync(path.join(customDir, '.agentpod_world_policy.json')));
+      assert.ok(!fs.existsSync(path.join(dir, '.agentpod_world_policy.json')));
+    } finally {
+      await mom.close();
+    }
+  });
+
   it('安全防线：拦截云元数据/链路本地地址与非 HTTPS 远端链接', async () => {
+    assert.equal((await post('/api/world/probe', { url: 'https://169.254.169.254/mcp' })).status, 400);
     assert.equal((await post('/api/world/mom/discover', { url: 'https://169.254.169.254/mcp' })).status, 400);
     assert.equal((await post('/api/world/mcp/discover', { url: 'https://metadata.google.internal/mcp' })).status, 400);
     assert.equal((await post('/api/world/mcp/discover', { url: 'http://example.com/mcp' })).status, 400);
   });
 });
+

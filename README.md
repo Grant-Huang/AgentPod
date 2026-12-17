@@ -235,6 +235,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 | `AGENTPOD_DESKTOPS_FILE` | 工作桌面持久化文件路径（默认 `.agentpod_desktops.json`） | 环境变量 |
 | `AGENTPOD_WORLDS_FILE` | 外部世界清单文件路径（未设时自动探测当前目录、`config/`、应用根目录及 `/data` 下的 `.agentpod_worlds.json`） | 环境变量 |
 | `AGENTPOD_WORLD_TOKENS_FILE` | 外部世界远端访问令牌文件路径（默认同配置目录下的 `.agentpod_world_tokens.json`，权限 `0600`） | 环境变量 |
+| `AGENTPOD_WORLD_POLICY_FILE` | 外部世界策略收窄与停用状态文件路径（默认跟随 `AGENTPOD_WORLDS_FILE` 或探测目录的 `.agentpod_world_policy.json`） | 环境变量 |
 | `AGENTPOD_WORLD_LOCK` | 部署锁：设为 `1` 后，外部世界的连接 / 断开 / 切换、新增世界与写令牌（含发现探测）在服务端直接返回 403，设置页变只读；操作开关、测试连接、刷新不受影响。只认 `1`，开发阶段不设 | 环境变量 |
 | `AGENTPOD_GLOSSARY_FILE` | 会议词典持久化文件路径（默认 `.agentpod_glossaries.json`） | 环境变量 |
 | `AGENTPOD_MODEL_OVERRIDES_FILE` | 思考参数覆盖文件路径（默认 `.agentpod_model_overrides.json`，空字符串表示不使用） | 环境变量 |
@@ -305,9 +306,10 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── UnifiedSettingsModal.tsx     # 统一设置中心（4 大分组：模型与密钥 / 技能与编排 / 知识与词典 / 外部世界）
 │       ├── CognitionSettingsPanel.tsx   # Memory / Soul 提案 / Taste 规范管理面板
 │       ├── GlossaryPanel.tsx            # 会议转写词典与客户词表管理面板
-│       ├── WorldSettingsPanel.tsx       # 外部世界状态、适配器刷新、业务域权威矩阵、测试连接、策略收窄与模型视图面板
+│       ├── WorldSettingsPanel.tsx       # 外部世界与业务域管理面板（统一探测接入、按域组织、折叠能力开关与高级诊断）
 │       ├── GapLedgerPanel.tsx           # 外部世界数据缺口账本与导出面板
 │       ├── ChatHistorySidebar.tsx       # 会话与工作桌面双模导航、置顶/归档与 Token 统计
+│       ├── HeaderToast.tsx              # 页眉悬浮 Toast（设置与各工作区/弹窗错误信息统一展示）
 │       ├── UserProfileModal.tsx         # 个人空间与登录/同步状态弹窗
 │       └── MermaidBlock.tsx             # Mermaid 图表实时渲染
 └── docs/
@@ -353,7 +355,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
 - **制造工作桌面（G-UI）**：规格对话先用轻量档，空规格时用配置的不同升级档重试一次。页面走升级档，截断时同档重试，Manifest 由 World Card 核对参数。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
-- **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/mom/discover`、`POST /api/world/mom/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
+- **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/mom/discover`、`POST /api/world/mom/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
 - **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`
 - **认知与会议词典**：`GET /api/cognition`、`POST/PATCH/DELETE /api/cognition/memories*`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST/PATCH/DELETE /api/cognition/taste*`、`POST /api/meeting/preprocess`、`GET/POST/PATCH/DELETE /api/meeting/glossary/*`

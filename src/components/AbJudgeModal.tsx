@@ -16,6 +16,7 @@ import type {
 } from '../shared/types';
 import { TierEditor } from './UnifiedSettingsModal';
 import { JudgeReportView } from './JudgeReportView';
+import { HeaderToast } from './HeaderToast';
 import { buildSideInput } from '../shared/experiment';
 
 export function AbJudgeModal({
@@ -140,7 +141,12 @@ export function AbJudgeModal({
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4" role="dialog" aria-modal="true" aria-labelledby="ab-judge-title">
       <div className="w-full max-w-3xl rounded-xl border border-slate-200 bg-slate-50 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
-        <div className="bg-white border-b border-slate-200 px-5 py-4 flex items-center justify-between gap-4">
+        <div className="relative bg-white border-b border-slate-200 px-5 py-4 flex items-center justify-between gap-4">
+          <HeaderToast
+            message={error ? { type: 'err', text: error } : null}
+            onClose={() => setError(null)}
+            testId="ab-judge-header-toast"
+          />
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="w-8 h-8 rounded-lg border border-violet-200 bg-violet-50 flex items-center justify-center text-violet-600 shrink-0">
               <Gavel className="w-4 h-4" strokeWidth={1.5} />
@@ -260,8 +266,6 @@ export function AbJudgeModal({
               )}
             </div>
           )}
-
-          {error && <p className="text-xs text-red-600">{error}</p>}
 
           {report && (
             <div className="space-y-4">

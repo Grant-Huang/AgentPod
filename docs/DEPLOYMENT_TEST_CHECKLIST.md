@@ -214,11 +214,11 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 - **锁关着（开发形态）**：设置页能断开、再连接；同业务域已有已连接来源时，连接另一个会提示切换，确认后旧的断开、新的连上。
 - **锁开着**：设置 `AGENTPOD_WORLD_LOCK=1` 后重启。
   1. `GET /api/world/overview` 带 `bindingLocked: true`，设置页没有连接 / 断开 / 切换 / 接入按钮，有一条锁定说明。
-  2. 带登录会话调用 `PUT /api/world/<某世界>/connection`、`POST /api/world/mom/connect`、`POST /api/world/mom/discover`、`POST /api/world/mcp/discover`，**每个都应返回 403**，响应里 `locked: true`，且不含地址、端口、令牌。调用前后 `.agentpod_world_policy.json` 的内容不变。
+  2. 带登录会话调用 `PUT /api/world/<某世界>/connection`、`POST /api/world/probe`、`POST /api/world/mom/connect`、`POST /api/world/mom/discover`、`POST /api/world/mcp/discover`，**每个都应返回 403**，响应里 `locked: true`，且不含地址、端口、令牌。调用前后 `.agentpod_world_policy.json` 的内容不变。
   3. 操作开关、测试连接、刷新仍可用。
   4. 取值只认 `1`：设成 `true` 不应锁定。
 - **通过标准**：上面各项与预期一致；锁开着时世界的连接状态在整个过程中没有任何变化。
-- **要记录**：锁开关前后的设置页截图（不含地址与令牌）、四个入口的状态码、`.agentpod_world_policy.json` 的前后比对结果。
+- **要记录**：锁开关前后的设置页截图（不含地址与令牌）、五个入口的状态码、`.agentpod_world_policy.json` 的前后比对结果。
 ---
 
 ## 5. 网络与部署（需要 Cloudflare Tunnel 与公网域名）

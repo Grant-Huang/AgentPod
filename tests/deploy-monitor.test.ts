@@ -62,3 +62,25 @@ it('部署监控每四次跳过重报停摆，独立探测网关漂移，新提�
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+it('状态文件父目录不存在时 deploy-monitor fail 自动创建目录并写入状态', async () => {
+  const directory = await mkdtemp(path.join(os.tmpdir(), 'agentpod-deploy-monitor-mkdir-'));
+  const nestedState = path.join(directory, 'nested', 'logs', 'failure.json');
+  const monitor = path.resolve(import.meta.dirname, '../scripts/deploy-monitor.mjs');
+  const commit = 'c'.repeat(40);
+  try {
+    const { stderr } = await execFile(process.execPath, [
+      monitor,
+      'fail',
+      '--state',
+      nestedState,
+      '--commit',
+      commit,
+      '--step',
+      '构建',
+    ]);
+    assert.match(stderr, /c{40}.*构建/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});

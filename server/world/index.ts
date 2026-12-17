@@ -24,11 +24,13 @@ export {
 export {
   discoverExternalMcp,
   discoverMomWorlds,
+  probeExternalSystem,
   type DiscoveredMomWorld,
   type ExternalMcpAgentSummary,
   type ExternalMcpDiscoveryResult,
   type McpToolAudit,
   type MomDiscoveryResult,
+  type ProbeExternalSystemResult,
 } from './discovery.ts';
 export { runWorldTool, WORLD_TOOL_NAMES, type WorldToolName } from './tools.ts';
 export { GapEvidenceCollector, runRecordGap, RECORD_GAP_DECLARATION } from './gapTool.ts';

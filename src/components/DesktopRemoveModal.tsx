@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { Archive, Loader2, Trash2, X } from 'lucide-react';
 import { DESKTOP_CATEGORY_LABELS, type DesktopSummary } from '../shared/desktopTypes';
+import { HeaderToast } from './HeaderToast';
 
 interface DesktopRemoveModalProps {
   desktop: DesktopSummary;
@@ -42,7 +43,12 @@ export function DesktopRemoveModal({
       aria-label="删除或归档工作桌面"
     >
       <div className="w-full max-w-md rounded-xl border border-slate-200 bg-white shadow-xl overflow-hidden">
-        <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div className="relative px-5 py-3.5 border-b border-slate-200 flex items-center justify-between gap-3">
+          <HeaderToast
+            message={error ? { type: 'err', text: error } : null}
+            onClose={() => setError(null)}
+            testId="remove-desktop-header-toast"
+          />
           <h2 className="text-sm font-semibold text-slate-900 truncate">移除工作桌面 · {desktop.name}</h2>
           <button
             type="button"
@@ -69,10 +75,6 @@ export function DesktopRemoveModal({
           <p className="leading-relaxed text-slate-700">
             你可以将此桌面<strong>归档</strong>到个人历史桌面库（平时从工作区隐藏，日后随时可捞回），或者直接<strong>彻底删除</strong>释放资源。
           </p>
-
-          {error && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-red-700">{error}</div>
-          )}
 
           <div className="space-y-2">
             <button

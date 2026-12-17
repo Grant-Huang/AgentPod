@@ -18,6 +18,7 @@ import type {
   UploadedDocumentSummary,
   WorkbookSummary,
 } from '../shared/types';
+import { HeaderToast } from './HeaderToast';
 
 export const DEFAULT_CONTEXT_CONFIG: SessionContextConfig = {
   customInstructions: '',
@@ -172,7 +173,12 @@ export function ContextDrawer({
         aria-labelledby="context-drawer-title"
       >
         {/* Header aligned h-12 */}
-        <div className="h-12 shrink-0 px-5 border-b border-slate-200 flex items-center justify-between gap-3">
+        <div className="relative h-12 shrink-0 px-5 border-b border-slate-200 flex items-center justify-between gap-3">
+          <HeaderToast
+            message={errorMsg ? { type: 'err', text: errorMsg } : null}
+            onClose={() => setErrorMsg(null)}
+            testId="context-header-toast"
+          />
           <div className="flex items-center gap-2 min-w-0">
             <Layers className="w-4 h-4 text-blue-600 shrink-0" strokeWidth={1.5} />
             <h2 id="context-drawer-title" className="text-sm font-semibold text-slate-900 truncate">
@@ -191,12 +197,6 @@ export function ContextDrawer({
 
         {/* Scrollable Content */}
         <div className="flex-1 overflow-y-auto p-5 space-y-6">
-          {errorMsg && (
-            <div className="rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-800">
-              {errorMsg}
-            </div>
-          )}
-
           {/* 1. Custom Session Instructions & Memory Window */}
           <section className="space-y-2.5">
             <div className="flex items-center justify-between gap-2">

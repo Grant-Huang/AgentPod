@@ -24,19 +24,23 @@
 #      部署阶段把切换收起来：launchctl setenv AGENTPOD_WORLD_LOCK=1（与第 1 步同样的办法），重启后生效。
 #
 # 环境变量可覆盖：
-#   PORT=8080  LAUNCHD_LABEL=<你的 launchd 标签>  BUN_BIN=/opt/homebrew/bin/bun
+#   PORT=8080  LAUNCHD_LABEL=com.example.agentpod  BUN_BIN=/opt/homebrew/bin/bun
 #   LOG_DIR=$HOME/temp/agentpod  CREDS=$HOME/.config/agentpod/login.txt
+#   MODEL_PLIST_GLOB='com.example.llm-*.plist'  LOCAL_LIGHTWEIGHT_PORT=8201  LOCAL_ESCALATION_PORT=8200
 # ============================================================
 set -euo pipefail
 
 APP_DIR="$(cd "$(dirname "$0")" && pwd)"
 cd "$APP_DIR"
 
-PORT="${PORT:-8080}"                       # 【部署时确认】服务端口
+PORT="${PORT:-8080}"                                    # 【部署时确认】服务端口
 LAUNCHD_LABEL="${LAUNCHD_LABEL:-com.example.agentpod}"   # 【部署时确认】launchd 标签
+MODEL_PLIST_GLOB="${MODEL_PLIST_GLOB:-}"                 # 【部署时确认】本地模型 launchd plist 通配（留空跳过）
+LOCAL_LIGHTWEIGHT_PORT="${LOCAL_LIGHTWEIGHT_PORT:-8201}" # 【部署时确认】本地轻量模型端口
+LOCAL_ESCALATION_PORT="${LOCAL_ESCALATION_PORT:-8200}"   # 【部署时确认】本地推理模型端口
 BUN_BIN="${BUN_BIN:-/opt/homebrew/bin/bun}"
-LOG_DIR="${LOG_DIR:-$HOME/temp/agentpod}"               # 【部署时确认】运行日志目录
-CREDS="${CREDS:-$HOME/.config/agentpod/login.txt}"      # 【部署时确认】登录凭据文件（0600，AGENTPOD_USER / AGENTPOD_PASSWORD 两行）
+LOG_DIR="${LOG_DIR:-$HOME/temp/agentpod}"                # 【部署时确认】运行日志目录
+CREDS="${CREDS:-$HOME/.config/agentpod/login.txt}"       # 【部署时确认】登录凭据文件（0600，AGENTPOD_USER / AGENTPOD_PASSWORD 两行）
 DOMAIN="gui/$(id -u)"                      # macOS launchd gui 域；Linux 改 systemd 单元
 LOCAL_PATCH="$APP_DIR/deploy-local.patch"  # 本地默认档位补丁（不入库）
 CHECK_ONLY=0
@@ -110,45 +114,55 @@ printf "  ✓ %-28s %s\n" "deploy-local.patch" "存在（测试后应用，不�
 log "检查僵尸 launchd job…"
 # 注意：不要写 `launchctl list | grep -q "$lbl"` —— grep -q 提前退出会让
 # launchctl 收到 SIGPIPE，整条管道返回非零，导致误判成「未加载」。
-LAUNCHD_LABELS="$(launchctl list 2>/dev/null | cut -f3 | tr -d ' ')"
+LAUNCHD_LABELS="$(launchctl list 2>/dev/null | cut -f3 | tr -d ' ' || true)"
 ZOMBIE=0
-for f in "$HOME"/Library/LaunchAgents/<模型服务任务通配>.plist; do   # 【部署时确认】
-    [ -e "$f" ] || continue
-    lbl=$(/usr/libexec/PlistBuddy -c "Print :Label" "$f" 2>/dev/null || basename "$f" .plist)
-    if printf '%s\n' "$LAUNCHD_LABELS" | grep -Fx -- "$lbl" >/dev/null 2>&1; then
-        continue                       # 已加载，正常
-    fi
-    if grep -qE "PORT</key>" "$f" 2>/dev/null; then
-        echo "  ⚠️  $lbl 的 plist 存在但未加载（若模型已被取代，请 launchctl unload）"
-    fi
-done
-ports_seen=""
-for f in "$HOME"/Library/LaunchAgents/<模型服务任务通配>.plist; do   # 【部署时确认】
-    [ -e "$f" ] || continue
-    lbl=$(/usr/libexec/PlistBuddy -c "Print :Label" "$f" 2>/dev/null || echo "")
-    [ -n "$lbl" ] || continue
-    printf '%s\n' "$LAUNCHD_LABELS" | grep -Fx -- "$lbl" >/dev/null 2>&1 || continue
-    pnum=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:PORT" "$f" 2>/dev/null || echo "")
-    [ -n "$pnum" ] || continue
-    case " $ports_seen " in
-        *" $pnum "*)
-            echo "  ⚠️  多个任务指向端口 $pnum：$lbl（会互相杀）"
-            ZOMBIE=1 ;;
-        *) ports_seen="$ports_seen $pnum" ;;
-    esac
-done
+model_plists=()
+if [ -n "$MODEL_PLIST_GLOB" ]; then
+    shopt -s nullglob
+    model_plists=("$HOME"/Library/LaunchAgents/$MODEL_PLIST_GLOB)
+    shopt -u nullglob
+fi
+if [ "${#model_plists[@]}" -gt 0 ]; then
+    for f in "${model_plists[@]}"; do
+        [ -e "$f" ] || continue
+        lbl=$(/usr/libexec/PlistBuddy -c "Print :Label" "$f" 2>/dev/null || basename "$f" .plist)
+        if printf '%s\n' "$LAUNCHD_LABELS" | grep -Fx -- "$lbl" >/dev/null 2>&1; then
+            continue                       # 已加载，正常
+        fi
+        if grep -qE "PORT</key>" "$f" 2>/dev/null; then
+            echo "  ⚠️  $lbl 的 plist 存在但未加载（若模型已被取代，请 launchctl unload）"
+        fi
+    done
+    ports_seen=""
+    for f in "${model_plists[@]}"; do
+        [ -e "$f" ] || continue
+        lbl=$(/usr/libexec/PlistBuddy -c "Print :Label" "$f" 2>/dev/null || echo "")
+        [ -n "$lbl" ] || continue
+        printf '%s\n' "$LAUNCHD_LABELS" | grep -Fx -- "$lbl" >/dev/null 2>&1 || continue
+        pnum=$(/usr/libexec/PlistBuddy -c "Print :EnvironmentVariables:PORT" "$f" 2>/dev/null || echo "")
+        [ -n "$pnum" ] || continue
+        case " $ports_seen " in
+            *" $pnum "*)
+                echo "  ⚠️  多个任务指向端口 $pnum：$lbl（会互相杀）"
+                ZOMBIE=1 ;;
+            *) ports_seen="$ports_seen $pnum" ;;
+        esac
+    done
+else
+    echo "  ℹ️  未配置 MODEL_PLIST_GLOB，跳过本地模型 launchd 扫描"
+fi
 [ "$ZOMBIE" = "0" ] && echo "  ✓ 端口与 job 映射无冲突"
 log "模型服务："
 # 【部署时确认】按本部署的推理服务端口探测；未响应时提示对应的 kickstart 命令
-curl -s -m 3 "http://127.0.0.1:<轻量端口>/v1/models" >/dev/null 2>&1 && echo "  ✓ 轻量模型在线" || echo "  ⚠️  轻量模型未响应"
-curl -s -m 3 "http://127.0.0.1:<推理端口>/v1/models" >/dev/null 2>&1 && echo "  ✓ 推理模型在线" || echo "  ⚠️  推理模型未响应"
+curl -s -m 3 "http://127.0.0.1:${LOCAL_LIGHTWEIGHT_PORT}/v1/models" >/dev/null 2>&1 && echo "  ✓ 轻量模型在线 (:${LOCAL_LIGHTWEIGHT_PORT})" || echo "  ⚠️  轻量模型未响应 (:${LOCAL_LIGHTWEIGHT_PORT})"
+curl -s -m 3 "http://127.0.0.1:${LOCAL_ESCALATION_PORT}/v1/models" >/dev/null 2>&1 && echo "  ✓ 推理模型在线 (:${LOCAL_ESCALATION_PORT})" || echo "  ⚠️  推理模型未响应 (:${LOCAL_ESCALATION_PORT})"
 
 if [ "$CHECK_ONLY" = "1" ]; then
     log "--check 模式：审计完成，未部署。"
     exit 0
 fi
 
-# ── 4. 安装依赖（仓库带 bun.lock，npm install 会 ERESOLVE）────
+# ── 4. 安装依赖（优先使用 bun.lock 锁定版本）──────────────────
 [ -x "$BUN_BIN" ] || fail "找不到 bun：$BUN_BIN"
 log "安装依赖…"
 env -u http_proxy -u https_proxy -u all_proxy -u HTTP_PROXY -u HTTPS_PROXY -u ALL_PROXY \
@@ -200,35 +214,51 @@ health="$(curl -s -m 5 "http://127.0.0.1:${PORT}/api/health" || true)"
 case "$health" in *'"ok":true'*) ;; *) fail "health 异常：$health" ;; esac
 
 # 登录取会话（启用登录后 /api 受保护；凭据在 0600 文件，不回显）
-VJAR=/tmp/agentpod-verify-cookie
-rm -f "$VJAR"
-VUSER=$(grep '^AGENTPOD_USER=' "$CREDS" 2>/dev/null | cut -d= -f2-)
-VPASS=$(grep '^AGENTPOD_PASSWORD=' "$CREDS" 2>/dev/null | cut -d= -f2-)
+WORK_TMP="$(mktemp -d "${TMPDIR:-/tmp}/agentpod-deploy.XXXXXX")"
+cleanup_tmp() { rm -rf "$WORK_TMP"; }
+trap cleanup_tmp EXIT
+VJAR="$WORK_TMP/cookie"
+PROVIDERS_JSON="$WORK_TMP/providers.json"
+CHAT_SSE="$WORK_TMP/chat.sse"
+touch "$VJAR"
+chmod 600 "$VJAR"
+
+VUSER="$(grep '^AGENTPOD_USER=' "$CREDS" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r' || true)"
+VPASS="$(grep '^AGENTPOD_PASSWORD=' "$CREDS" 2>/dev/null | head -1 | cut -d= -f2- | tr -d '\r' || true)"
 if [ -n "$VUSER" ] && [ -n "$VPASS" ]; then
-  curl -s -m 20 -c "$VJAR" -X POST "http://127.0.0.1:${PORT}/api/auth/login" \
+  login_payload="$(node -e 'process.stdout.write(JSON.stringify({ username: process.argv[1], password: process.argv[2] }))' "$VUSER" "$VPASS")"
+  login_code="$(curl -s -m 20 -c "$VJAR" -X POST "http://127.0.0.1:${PORT}/api/auth/login" \
     -H 'Content-Type: application/json' \
-    -d "{\"username\":\"$VUSER\",\"password\":\"$VPASS\"}" -o /dev/null || true
+    -d "$login_payload" -o /dev/null -w '%{http_code}' || true)"
+  [ "$login_code" = "200" ] || fail "登录校验失败（HTTP ${login_code:-000}），请核对 $CREDS"
 fi
 
 # 网关默认档位必须是本地模型
-curl -s -m 5 -b "$VJAR" "http://127.0.0.1:${PORT}/api/gateway/providers" -o /tmp/_ap.json || true
-if command -v python3 >/dev/null 2>&1 && [ -s /tmp/_ap.json ]; then
-    python3 - <<'PY' || fail "网关默认档位不是本地模型，部署未生效"
-import json,sys
-d=json.load(open('/tmp/_ap.json'))
-lt=d['defaults']['lightweight']; es=d['defaults']['escalation']
-print(f"  ✓ 轻量档 {lt['provider']}/{lt['modelId']}")
-print(f"  ✓ 升级档 {es['provider']}/{es['modelId']}")
-assert lt['provider']=='local' and es['provider']=='local', 'default tiers must be local'
-PY
+providers_code="$(curl -s -m 5 -b "$VJAR" "http://127.0.0.1:${PORT}/api/gateway/providers" -o "$PROVIDERS_JSON" -w '%{http_code}' || true)"
+if [ "$providers_code" = "401" ]; then
+    fail "请求 /api/gateway/providers 返回 401（服务已启用登录，请检查 $CREDS 是否配置有效凭据）"
+elif [ "$providers_code" != "200" ]; then
+    fail "请求 /api/gateway/providers 失败（HTTP ${providers_code:-000}）"
 fi
+node --input-type=commonjs - "$PROVIDERS_JSON" <<'JS' || fail "网关默认档位不是本地模型，部署未生效"
+const fs = require('node:fs');
+const d = JSON.parse(fs.readFileSync(process.argv[2], 'utf8'));
+const lt = d?.defaults?.lightweight;
+const es = d?.defaults?.escalation;
+if (!lt || !es) throw new Error('missing defaults');
+console.log(`  ✓ 轻量档 ${lt.provider}/${lt.modelId}`);
+console.log(`  ✓ 升级档 ${es.provider}/${es.modelId}`);
+if (lt.provider !== 'local' || es.provider !== 'local') {
+  throw new Error('default tiers must be local');
+}
+JS
 
 # 真实对话（端到端：证明模型真的能回话）
 log "端到端对话验证…"
 curl -s --max-time 180 -N -b "$VJAR" -X POST "http://127.0.0.1:${PORT}/api/chat/stream" \
     -H "Content-Type: application/json" \
-    -d '{"prompt":"用一句话自我介绍","history":[]}' -o /tmp/_chat.sse || true
-if grep -q '"type":"done"' /tmp/_chat.sse 2>/dev/null; then
+    -d '{"prompt":"用一句话自我介绍","history":[]}' -o "$CHAT_SSE" || true
+if grep -q '"type":"done"' "$CHAT_SSE" 2>/dev/null; then
     echo "  ✓ 对话链路正常（done 事件已返回）"
 else
     fail "端到端对话未返回 done 事件，部署未生效"

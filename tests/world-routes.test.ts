@@ -115,9 +115,10 @@ describe('/api/world 设置页接口', () => {
       // 策略文件在读取能力时就会记下来源基线，所以不能断言“文件不存在”，而是断言被拒绝的请求没有改动它
       const policyFile = path.join(dir, '.agentpod_world_policy.json');
       const policyBefore = fs.existsSync(policyFile) ? fs.readFileSync(policyFile, 'utf8') : null;
-      // 会改变“谁和 AgentPod 对接”的四个入口：全部 403 + 固定短语
+      // 会改变“谁和 AgentPod 对接”的入口：全部 403 + 固定短语
       const attempts: Array<[string, string, unknown]> = [
         ['PUT', '/api/world/w/connection', { connected: false }],
+        ['POST', '/api/world/probe', { url: 'http://127.0.0.1:1/mcp' }],
         ['POST', '/api/world/mom/connect', { worlds: [] }],
         ['POST', '/api/world/mom/discover', { url: 'http://127.0.0.1:1/mcp' }],
         ['POST', '/api/world/mcp/discover', { url: 'http://127.0.0.1:1/mcp' }],
@@ -279,6 +280,7 @@ describe('/api/world 设置页接口', () => {
 
     const one = await send('POST', '/api/world/a/refresh');
     assert.equal(one.status, 200);
+    assert.equal(one.body.bindingLocked, false);
     assert.equal(one.body.worlds.find((w: any) => w.worldId === 'a')?.status, 'ok');
     assert.equal((await send('POST', '/api/world/nope/refresh')).status, 404);
   });

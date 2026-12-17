@@ -281,11 +281,12 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 
 - **设置页和设计会话口径一致**：设计会话的世界清单直接取自设置页同一个总览结果（`server/desktopDesigner.ts` 的 `listDesktopWorldOptions` 调用 `reg.overview()`），不会出现“设置页显示正常、设计会话却被禁用”的两套口径。`tests/desktop-world-conflict-status.test.ts` 固定了这个行为。
 - **已固化桌面受影响时的表现**：世界因业务域冲突（或服务不可用、已不在配置中）被拒绝后，**已经固化的桌面**里绑定了该世界的数据面板，运行态调用仍返回 HTTP 403（`ACCESS_DENIED`）——拦截行为不变。但桌面列表接口 `GET /api/desktops` 的摘要会带 `affectedWorlds`（世界名与固定说明），桌面顶部显示提示条（F-DSK-21，issue #121）。读世界总览最多等 3 秒，超时或失败就不标注，不影响桌面列表。**同一业务域新增或切换世界之前，仍建议先看哪些桌面绑定了它。**
-- **配置文件自动探测与网页端接入 MOM-MCP / 发现外部 MCP**：
+- **配置文件自动探测与网页端统一接入 / 探测**：
   - 支持环境变量 `AGENTPOD_WORLDS_FILE` 指定路径；未设置时按当前目录、`config/`、上级目录、应用根目录、`/data`、`/srv/agentpod` 顺序自动探测 `.agentpod_worlds.json`，设置页「外部世界」顶部直接展示当前定位到的文件路径与来源。
-  - 针对默认来源 MOM-MCP，可在设置页直接填写入口链接（`POST /api/world/mom/discover`），系统自动拉取其一次性列出的多个世界（或单世界卡片），确认后原子写入 `.agentpod_worlds.json`（只保存 HTTPS / 本机回环 URL 与 `tokenEnv`，不接受 `command`；可选令牌加密存放在同目录 `.agentpod_world_tokens.json`，权限 `0600`），并立即热刷新（`POST /api/world/mom/connect`）。
-  - 针对其他外部通用 MCP（方案 A），可在「发现外部 MCP」填写链接（`POST /api/world/mcp/discover`），服务端仅执行只读自省（`tools/list`、`resources/list`、`prompts/list`），结合确定性读写风险分类由 Agent 总结能力范围、推断业务域与接入差距建议，不执行业务调用也不写入世界配置。
-- **改完配置或适配器升级后可热刷新（无需重启 AgentPod 服务）**：设置页顶部「刷新适配器」（`POST /api/world/refresh`）会重新定位并读取 `.agentpod_worlds.json`、安全关闭旧的 MCP 连接与缓存并按新配置重建注册表；每张世界卡片上的「刷新」（`POST /api/world/:worldId/refresh`）会清空该世界能力缓存并重新与对应 MOM-MCP 适配器握手拉取最新能力清单。首次未调用刷新时，`getWorldRegistry` 仍按 60 秒 TTL 缓存能力卡片。
+  - 设置页顶部提供统一的「接入 / 探测外部系统」入口（`POST /api/world/probe`，同时保留 `POST /api/world/mom/discover` 与 `POST /api/world/mcp/discover`）：
+    - 若目标地址识别为 **MOM-MCP / World Protocol**，系统自动拉取其多世界目录或单世界卡片，核对业务域后写入定位到的 `.agentpod_worlds.json`（只保存 HTTPS / 本机回环 URL 与按需填写或生成的 `tokenEnv`，无令牌服务不强写占位 `tokenEnv`；可选令牌存放在同目录 `.agentpod_world_tokens.json`，权限 `0600`）并热刷新（`POST /api/world/mom/connect`）。
+    - 若目标地址为**通用第三方 MCP（方案 A）**，服务端仅执行只读自省（`tools/list`、`resources/list`、`prompts/list`），结合确定性读写风险分类由 Agent 生成能力范围、推断业务域与协议差距评估报告（支持一键复制 Markdown 报告），不触发业务调用也不写入世界配置。
+- **改完配置或适配器升级后可热刷新（无需重启 AgentPod 服务）**：设置页顶部「刷新状态」（`POST /api/world/refresh`）会重新定位并读取 `.agentpod_worlds.json`、安全关闭旧连接并重建注册表；每张世界卡片上的「刷新」（`POST /api/world/:worldId/refresh`）会清空该世界能力缓存并重新读取最新能力清单。首次未调用刷新时，`getWorldRegistry` 仍按 60 秒 TTL 缓存能力卡片。
 **同一业务域只绑定一个外部来源：多个连接、切换与部署锁**
 
 - **原则**：每个业务域（`mes`、`erp` 等）同一时刻只绑定**一个**外部来源，对话和桌面走同一个出口；没有“只读对照源”这种例外。
@@ -302,16 +303,16 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 **部署锁 `AGENTPOD_WORLD_LOCK=1`**
 
 - 开发阶段这些入口对管理员开放；部署阶段由部署方在环境变量里设 `AGENTPOD_WORLD_LOCK=1` 收起来。**服务端**对下面几个入口直接返回 HTTP 403（`locked: true` 加固定短语，不含地址或令牌），不碰后端，也不改策略文件：
-  - 连接 / 断开 / 切换：`PUT /api/world/:worldId/connection`
+  - 连接 / 停用 / 切换：`PUT /api/world/:worldId/connection`
   - 新增世界与写令牌：`POST /api/world/mom/connect`
-  - 发现探测（新增世界的前一步）：`POST /api/world/mom/discover`、`POST /api/world/mcp/discover`
+  - 统一探测及发现入口（新增世界的前一步）：`POST /api/world/probe`、`POST /api/world/mom/discover`、`POST /api/world/mcp/discover`
 - 不受影响（它们只收窄、不改变对接对象）：操作开关、确认来源变化、连接测试、刷新、总览。
-- `GET /api/world/overview` 与 `POST /api/world/refresh` 的响应带 `bindingLocked`；设置页据此隐藏连接 / 断开 / 切换 / 接入按钮并显示一条说明。**判定在服务端，前端只是同步显示**。
+- `GET /api/world/overview` 与刷新响应均带 `bindingLocked`；设置页据此隐藏停用 / 启用 / 切换 / 接入按钮并显示一条说明。**判定在服务端，前端只是同步显示**。
 - 只认 `1`；`0`、`true`、空值都不算锁定。变量每次请求时读取，改完重启服务即生效。
 
 **验证到什么程度**
 
-- **自动测试**（`tests/world-routes.test.ts`、`tests/world-tools.test.ts`、`tests/world-domain-declare.test.ts`、`tests/world-connection.test.ts`）：同域冲突、断开后同域另一个恢复、部署锁拦截四个入口且不改策略文件、锁不影响收窄类入口、只认 `1`。
+- **自动测试**（`tests/world-routes.test.ts`、`tests/world-tools.test.ts`、`tests/world-domain-declare.test.ts`、`tests/world-connection.test.ts`、`tests/world-discovery.test.ts`）：同域冲突、断开后同域另一个恢复、部署锁拦截上述入口且不改策略文件、锁不影响收窄类入口、只认 `1`、统一探测识别与策略路径跟随 `AGENTPOD_WORLDS_FILE`。
 - **真实 MOM-MCP 进程**（`tests/world-domain-real.test.ts`，需设置 `MOM_MCP_HTTP_BIN` 与 `MOM_MCP_HTTP_SNAPSHOT`，否则跳过）：两个真实进程的卡片都声明 `mes`，同时连接时双双被拒绝；只连一个时正常读到数据。两个世界是同一个二进制、同一份快照，不是部署里的两个不同来源。
 - **没有验证到**：设置页在锁定状态下的界面表现（没有在浏览器里核对）；部署环境里锁是否生效（部署验收清单 T-WLD-01）。
 
@@ -366,9 +367,9 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 
 - **断开**（`PUT /api/world/:worldId/connection`，body `{"connected": false}`）：该世界不再被探测，不进 `world_list`，`world_observe` 等调用与“不存在”同一种报错（`ACCESS_DENIED`），其业务域声明立刻撤销，同域的另一个世界马上恢复为权威来源；子进程类后端会被关闭，重新连接时再按懒连接拉起。已经发出去的调用由后端自己收尾。断开后，全部世界都断开等于没有配置世界：模型工具面不再出现 world 工具。
 - **连接**（`{"connected": true}`）：先握手一次确认它属于哪个业务域（握手结果不缓存、不登记声明）；连不上则保持断开并返回 502（只给固定短语，不转述对端文字）。如果该业务域已有别的权威来源，不做任何改动，返回 **409** `{needsReplace, domain, conflictWorlds}`，由界面提示“是否切换”；带 `"replace": true` 重发才执行切换：断开旧的、连接新的，**一次落盘**，不会出现“两个都断开”或“两个都连上”的中间状态。`other` 业务域不互斥，不触发切换确认。
-- **只存在策略文件里**：断开记录写在 `.agentpod_world_policy.json` 的 `disconnected`（含该世界所属业务域，便于断开后仍在业务域矩阵里显示为“备用”）；`.agentpod_worlds.json` 和令牌文件不动，所以随时可以连回去，重启后状态保持。旧的策略文件没有这个字段，按“全部连接”读取。落盘失败时内存状态回滚并报错，不会界面与文件不一致。
+- **只存在策略文件里**：停用/断开记录与操作禁用写在 `.agentpod_world_policy.json`（可通过 `AGENTPOD_WORLD_POLICY_FILE` 指定，否则跟随 `AGENTPOD_WORLDS_FILE` 或探测目录）；`.agentpod_worlds.json` 和令牌文件不动，所以随时可以连回去，重启后状态保持。旧的策略文件没有这个字段，按“全部连接”读取。落盘失败时内存状态回滚并报错，不会界面与文件不一致。
 - **注意（与已有的操作禁用相同的特性）**：策略文件损坏时加载按“没有收窄”处理，即断开记录会丢失，世界会重新连接。需要把策略文件当作受保护文件备份。
-- **展示**：设置页把已断开的世界收进“已断开”折叠分组（配置和令牌保留），业务域矩阵里列为“备用”；桌面的世界状态沿用原因文本，显示“已断开（可在设置页重新连接）”。固化桌面如果绑定了被断开的世界，断开前的确认面板会列出这些桌面。
+- **展示**：设置页只保留「业务系统与域」和「数据缺口」2 个子页签；主视图按业务域归组展示当前在线权威来源与同域已停用的备用来源（一键切换或启用），单世界的能力开关与模型可见内容调试视图收进卡片展开抽屉，不再平铺 5 个顶层子页签。固化的桌面里若绑定了被停用世界，确认面板会列出受影响桌面。
 - **范围**：只做“切换”（同域只留一个在线）。“同时使用多个同类系统”（比如按工厂分流）和“从清单里移除世界”都没有做。
 
 ### 9.3 模型工具

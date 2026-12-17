@@ -352,8 +352,8 @@ let loadedMeta: WorldConfigMeta | null = null;
 let reloading: Promise<WorldRegistry> | null = null;
 
 function buildWorldRegistryFromDisk(): { reg: WorldRegistry; entries: WorldConfigEntry[]; error: string | null; meta: WorldConfigMeta } {
-  const next = new WorldRegistry(new FileWorldPolicy(policyFilePath()));
   const meta = resolveWorldConfigFile();
+  const next = new WorldRegistry(new FileWorldPolicy(policyFilePath(meta)));
   let entries: WorldConfigEntry[] = [];
   let error: string | null = null;
   try {
