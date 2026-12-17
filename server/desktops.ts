@@ -7,6 +7,8 @@ import path from 'path';
 import crypto from 'crypto';
 import {
   computeManifestDiff,
+  DESKTOP_WRITE_NOT_ENABLED_CODE,
+  DESKTOP_WRITE_NOT_ENABLED_MESSAGE,
   type DesktopArchiveReason,
   type DesktopCategory,
   type DesktopInvokeRequest,
@@ -414,7 +416,7 @@ export class DesktopStore {
 
     const form = this.createActive({
       name: '冲压工单报工与排查台（示例）',
-      description: '示例引导桌面（未连真实 MES）：接收看板传入工单参数并演示写操作 Dry-run / Phase 1 门禁',
+      description: '示例引导桌面（未连真实 MES）：接收看板传入工单参数并演示写操作的 Dry-run 预览，以及运行态当前不支持直接写入时的说明',
       category: 'mes_form',
       builtInSample: true,
       prompt: '生成工单报工表单示例，支持接收来自 OEE 看板的工单参数并声明写操作绑定',
@@ -508,8 +510,8 @@ export async function invokeManifestOperation(
       status: 403,
       body: {
         ok: false,
-        code: 'UNSUPPORTED_CAPABILITY',
-        error: '直连写通道将在 Phase 2 开放；当前可先在「重设计 → 开发态」做 Dry-run 核对。',
+        code: DESKTOP_WRITE_NOT_ENABLED_CODE,
+        error: DESKTOP_WRITE_NOT_ENABLED_MESSAGE,
       },
     };
   }
@@ -888,7 +890,7 @@ function buildSampleReportFormHtml(): string {
   <div class="page">
     <div class="card">
       <div class="title">MES 工单报工与异常录入（示例直连表单）</div>
-      <div class="sub">从 OEE 看板跳转时会自动带入工单号与产线；点击提交可演示「开发态 Dry-run 参数核对 / 运行态 Phase 1 门禁」。</div>
+      <div class="sub">从 OEE 看板跳转时会自动带入工单号与产线；点击提交可演示「开发态 Dry-run 参数核对」，以及运行态当前不支持直接写入时的说明。</div>
       <form id="frm">
         <div class="grid">
           <label>工单号<input id="wo" required placeholder="例如 WO-2026-1042" /></label>
@@ -899,7 +901,7 @@ function buildSampleReportFormHtml(): string {
           <label class="full">异常备注<textarea id="note" rows="2" placeholder="可选：记录停机原因或不良现象"></textarea></label>
         </div>
         <div class="actions">
-          <button type="submit" class="primary">提交报工单</button>
+          <button type="button" id="go" class="primary">提交报工单</button>
         </div>
       </form>
       <div id="result" class="res"></div>
@@ -916,9 +918,14 @@ function buildSampleReportFormHtml(): string {
     window.AgentPodDesktop.onEvent(function(ev){
       if (ev.type === 'params_changed') applyParams(ev.payload);
     });
-    document.getElementById('frm').addEventListener('submit', async function(e){
-      e.preventDefault();
+    // 注意：桌面沙箱没有 allow-forms，浏览器会拦截 <form> 的提交，submit 事件不会触发；所以用普通按钮 + 点击事件，输入校验自己写
+    document.getElementById('go').addEventListener('click', async function(){
       var box = document.getElementById('result');
+      if (!document.getElementById('wo').value.trim()) {
+        box.className = 'res show err';
+        box.textContent = '请先填写工单号';
+        return;
+      }
       var payload = {
         work_order_no: document.getElementById('wo').value,
         line_id: document.getElementById('line').value,

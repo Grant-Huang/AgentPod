@@ -191,7 +191,7 @@ window.AgentPodDesktop = {
    - **开发态（`mode: 'preview'`）**：取 `desktop.draftVersion.manifest.operations`；**凡 `access === 'write'` 的操作在服务端强制返回 `{ ok: true, dryRun: true, payloadPreview: ... }`，绝不调用真实写后端**。
 3. **WorldRegistry 策略与参数门禁**：
    - Phase 1 只放行 `observe / query / subscribe`，全部经 `getWorldRegistry()` 执行（受 `WorldPolicy` 收窄、`WorldCard` 参数校验、每桌面运行会话级 `ReferenceLedger` 约束）；
-   - Phase 1 中若运行态收到 `write` 请求，明确返回 `UNSUPPORTED_CAPABILITY`（「写操作通道将在 Phase 2 开放，当前处于开发态 Dry-run 或需走审批流」）。
+   - 当前版本运行态收到 `write` 请求一律返回 HTTP 403，错误码 `WRITE_NOT_ENABLED`，说明文字是固定短语（写入会修改外部系统数据，必须先有人工批准、幂等执行和读回确认的流程，这条通道还没有开放；这不是页面故障）。外壳（`DesktopCanvas`）收到这个错误码时，在画布上方显示一条可关闭的说明，不依赖页面自己展示错误。开放写通道后再改。
 
 ---
 

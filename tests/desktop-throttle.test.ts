@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import express from 'express';
-import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
+import { DESKTOP_WRITE_NOT_ENABLED_CODE, type DesktopManifest } from '../src/shared/desktopTypes.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import {
   DesktopInvokeThrottle,
@@ -188,7 +188,7 @@ describe('经 invokeManifestOperation 的集成', () => {
       assert.equal(denied.status, 403);
       const write = await invokeManifestOperation(manifest(), reg, { bindingId: 'wo_report', params: { a: 1 }, mode: 'runtime', runSessionId: 's1' }, 'd1:v1');
       assert.equal(write.status, 403);
-      assert.equal(write.body.code, 'UNSUPPORTED_CAPABILITY');
+      assert.equal(write.body.code, DESKTOP_WRITE_NOT_ENABLED_CODE);
       const dry = await invokeManifestOperation(manifest(), reg, { bindingId: 'wo_report', params: { a: 1 }, mode: 'preview', runSessionId: 's1' }, 'd1:v1');
       assert.equal(dry.status, 200);
       assert.equal(dry.body.dryRun, true);

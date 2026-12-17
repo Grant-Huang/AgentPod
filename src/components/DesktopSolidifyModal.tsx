@@ -160,7 +160,7 @@ export function DesktopSolidifyModal({
 
           {diff.writeOps.length > 0 && (
             <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-2.5 text-[11px] text-amber-900">
-              本桌面包含写入类操作声明：固化上线进入运行态后将不再弹出 Dry-run 参数 JSON 预览；Phase 1 仍由服务端统一拦截真实写库，待 Phase 2 开放写通道后直接按此白名单执行。
+              本桌面包含写入类操作声明：固化上线进入运行态后将不再弹出 Dry-run 参数 JSON 预览。当前版本不支持从桌面直接写入（写入会修改外部系统数据，必须先有人工批准、幂等执行和读回确认的流程，这条通道还没有开放），运行态点击写操作会被服务端拒绝并向用户说明；开放后才会按此白名单执行。
             </div>
           )}
 

@@ -1,5 +1,6 @@
-import { useEffect, useMemo, useRef } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  DESKTOP_WRITE_NOT_ENABLED_CODE,
   extractTimeBasis,
   findMatchingDesktops,
   mergeTimeBases,
@@ -59,6 +60,8 @@ export function DesktopCanvas({
 
   // 本画布读到的各来源时间基（按来源分别记）。由宿主从服务端返回的结果里取，不经过页面。
   const timeBasesRef = useRef<DesktopTimeBasis[]>([]);
+  // 写入被拒绝时的说明：由外壳显示，不依赖页面自己有没有把错误展示出来（页面是模型写的）
+  const [writeNotice, setWriteNotice] = useState<string | null>(null);
   // onStatusUpdate 在父组件里每次渲染都是新函数；重置副作用只想在版本/模式变化时跑，所以用 ref 拿最新的
   const onStatusUpdateRef = useRef(onStatusUpdate);
   onStatusUpdateRef.current = onStatusUpdate;
@@ -149,6 +152,9 @@ export function DesktopCanvas({
             await new Promise((r) => setTimeout(r, data.retry_after_sec! * 1000 + 50));
             data = await post();
           }
+          if (data.code === DESKTOP_WRITE_NOT_ENABLED_CODE && typeof data.error === 'string') {
+            setWriteNotice(data.error);
+          }
           if (data.dryRun && data.payloadPreview) {
             onDryRunPreview?.(data.payloadPreview);
           }
@@ -236,13 +242,32 @@ export function DesktopCanvas({
   }
 
   return (
-    <iframe
-      ref={iframeRef}
-      key={`${desktop.id}-${targetVersion.id}-${viewMode}`}
-      title={desktop.name}
-      srcDoc={wrappedHtml}
-      sandbox="allow-scripts"
-      className="w-full h-full border-0 bg-white block"
-    />
+    <div className="relative w-full h-full">
+      <iframe
+        ref={iframeRef}
+        key={`${desktop.id}-${targetVersion.id}-${viewMode}`}
+        title={desktop.name}
+        srcDoc={wrappedHtml}
+        sandbox="allow-scripts"
+        className="w-full h-full border-0 bg-white block"
+      />
+      {writeNotice && (
+        <div
+          role="status"
+          data-testid="desktop-write-not-enabled"
+          className="absolute top-2 left-2 right-2 flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow-sm"
+        >
+          <span className="flex-1">{writeNotice}</span>
+          <button
+            type="button"
+            aria-label="关闭说明"
+            className="shrink-0 text-amber-700 hover:text-amber-900"
+            onClick={() => setWriteNotice(null)}
+          >
+            ✕
+          </button>
+        </div>
+      )}
+    </div>
   );
 }

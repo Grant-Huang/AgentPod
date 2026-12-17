@@ -17,6 +17,8 @@ import {
   sanitizeScalarParams,
   wrapDesktopHtmlWithBridge,
   DESKTOP_IFRAME_CSP,
+  DESKTOP_WRITE_NOT_ENABLED_CODE,
+  DESKTOP_WRITE_NOT_ENABLED_MESSAGE,
   DESKTOP_HOST_FRAME_SRC_POLICY,
   type DesktopDesignStreamEvent,
   type DesktopManifest,
@@ -435,7 +437,13 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
         mode: 'runtime',
       });
       assert.equal(runtimeWrite.status, 403);
-      assert.equal(runtimeWrite.body.code, 'UNSUPPORTED_CAPABILITY');
+      // 专用错误码 + 固定说明：外壳据此在画布上显示原因；说明里不带世界、操作名、参数或阶段代号
+      // 错误码是字面量约定：设计器提示词里写死了 'WRITE_NOT_ENABLED'，改这里必须同步改提示词
+      assert.equal(DESKTOP_WRITE_NOT_ENABLED_CODE, 'WRITE_NOT_ENABLED');
+      assert.equal(runtimeWrite.body.code, DESKTOP_WRITE_NOT_ENABLED_CODE);
+      assert.equal(runtimeWrite.body.error, DESKTOP_WRITE_NOT_ENABLED_MESSAGE);
+      assert.match(DESKTOP_WRITE_NOT_ENABLED_MESSAGE, /安全/);
+      assert.doesNotMatch(DESKTOP_WRITE_NOT_ENABLED_MESSAGE, /Phase|wo_report|WO-|mes\.|http|:\d{2,5}/);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }
@@ -456,7 +464,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
         mode: 'preview', // 伪造
       });
       assert.equal(forged.status, 403);
-      assert.equal(forged.body.code, 'UNSUPPORTED_CAPABILITY');
+      assert.equal(forged.body.code, DESKTOP_WRITE_NOT_ENABLED_CODE);
       assert.equal(forged.body.dryRun, undefined);
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
