@@ -12,7 +12,7 @@ import {
   X,
 } from 'lucide-react';
 import type {
-  CognitionSnapshot,
+  CognitionSnapshotView,
   MemoryCategory,
   MemoryEntry,
   MemoryScope,
@@ -23,7 +23,7 @@ export type CognitionSection = 'memory' | 'soul' | 'taste';
 
 interface CognitionSettingsPanelProps {
   section: CognitionSection;
-  snapshot: CognitionSnapshot;
+  snapshot: CognitionSnapshotView;
   onRefreshCognition: () => Promise<void>;
   onFeedback: (fb: { type: 'ok' | 'err'; text: string } | null) => void;
   onHandoff: (title: string, prompt: string) => void;
@@ -108,6 +108,10 @@ export function CognitionSettingsPanel({
     memFilter === 'all' ? true : m.status === memFilter
   );
 
+  // 稳定提示头容量有限：超出时，哪些已生效的规范没进头部（仍参与终审质检）。数字全来自服务端，这里不写死上限。
+  const headerRuleIds = new Set(snapshot.headerTasteRuleIds);
+  const enabledTasteCount = snapshot.tasteRules.filter((r) => r.enabled).length;
+  const tasteHeaderTrimmed = enabledTasteCount > headerRuleIds.size;
   const filteredTasteRules = snapshot.tasteRules.filter((r) =>
     tasteFilter === 'all' ? true : r.dimension === tasteFilter
   );
@@ -741,6 +745,12 @@ export function CognitionSettingsPanel({
             ))}
           </div>
 
+          <p className="text-[11px] text-slate-500 leading-relaxed">
+            {tasteHeaderTrimmed
+              ? `已生效 ${enabledTasteCount} 条，稳定提示头带其中 ${headerRuleIds.size} 条（手写 / 内置优先，同一维度有上限）；没进头部的标「未进提示头」，仍参与终审质检。`
+              : `已生效 ${enabledTasteCount} 条，全部进入稳定提示头。`}
+          </p>
+
           <div className="space-y-2.5">
             {filteredTasteRules.map((rule) => (
               <div key={rule.id} className="rounded-lg border border-slate-200 bg-white p-4">
@@ -758,6 +768,14 @@ export function CognitionSettingsPanel({
                             ? '系统内置基线'
                             : '手动制定'}
                       </span>
+                      {rule.enabled && tasteHeaderTrimmed && !headerRuleIds.has(rule.id) && (
+                        <span
+                          title="稳定提示头容量有限，这条没带进去；它仍参与终审质检。可停用同维度里相近的规则，或把它改成手写。"
+                          className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-500"
+                        >
+                          未进提示头
+                        </span>
+                      )}
                     </div>
                     <p className="text-xs text-slate-700 leading-relaxed">{rule.rule}</p>
                     {rule.antiPatterns.length > 0 && (

@@ -99,4 +99,28 @@ describe('稳定提示头（用真实的认知存储）', () => {
     assert.ok(!lines.some((l) => l.includes('技术设计描述')) && !lines.some((l) => l.includes('决议类沟通')));
     assert.ok(lines.some((l) => l.includes('产线总结')));
   });
+
+  it('快照的 headerTasteRuleIds 与头部实际带的规范逐条对应（设置页标「未进提示头」、部署验收都靠它）', () => {
+    const snap = cognition.getCognitionSnapshot();
+    const byId = new Map(snap.tasteRules.map((r) => [r.id, r]));
+    const ids = snap.headerTasteRuleIds;
+    assert.equal(ids.length, 8);
+    // 逐条对应：顺序与头部一致，每个 id 的规范文本就是头部那一行
+    const lines = tasteLines();
+    ids.forEach((id, i) => assert.ok(lines[i].includes(byId.get(id)!.rule), `第 ${i + 1} 条应是 ${id}`));
+    // 没进头部的恰好是最老的两条蒸馏规则
+    const out = snap.tasteRules.filter((r) => r.enabled && !ids.includes(r.id)).map((r) => r.rule);
+    assert.equal(out.length, 2);
+    assert.ok(out.some((t) => t.includes('技术设计描述')) && out.some((t) => t.includes('决议类沟通')));
+  });
+
+  it('停用的规范不会出现在 headerTasteRuleIds 里，名额由下一条补上', () => {
+    const before = cognition.getCognitionSnapshot();
+    const builtIn = before.tasteRules.find((r) => r.source === 'built_in')!;
+    cognition.toggleOrUpdateTasteRule(builtIn.id, { enabled: false });
+    const after = cognition.getCognitionSnapshot();
+    assert.ok(!after.headerTasteRuleIds.includes(builtIn.id), '停用的不进头部');
+    assert.equal(after.headerTasteRuleIds.length, 8, '仍满 8 条：停用腾出的名额由下一条已生效规范补上');
+    assert.equal(tasteLines().length, 8, '头部文本也只有 8 条');
+  });
 });

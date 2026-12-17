@@ -38,7 +38,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_GATEWAY_SETTINGS,
-  type CognitionSnapshot,
+  type CognitionSnapshotView,
   type ConflictPolicy,
   type DagNodeSpec,
   type DagWorkflowDefinition,
@@ -118,7 +118,7 @@ interface UnifiedSettingsModalProps {
   keys: KeyConnectionStatus[];
   dags: DagWorkflowDefinition[];
   conflictPolicy: ConflictPolicy;
-  cognition: CognitionSnapshot;
+  cognition: CognitionSnapshotView;
   skills: SkillDefinition[];
   templates: SkillTemplate[];
   tools: ToolDefinition[];
