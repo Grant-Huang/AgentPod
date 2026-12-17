@@ -560,26 +560,101 @@ export function selectHeaderTasteRules(
   perDimension: number = TASTE_HEADER_PER_DIMENSION
 ): TasteRule[] {
   if (rules.length <= limit) return rules;
+  const picked = new Set(rankTasteRulesForHeader(rules, perDimension).slice(0, limit));
+  return rules.filter((r) => picked.has(r));
+}
 
+/**
+ * 把已启用的 taste 规范按「该先进头部的顺序」排队（全部返回，不截断）：
+ * 手写 / 内置在前，自动蒸馏在后；同级按权重从高到低，权重相同保持原列表顺序（新的在前）；
+ * 同一维度先只排 perDimension 条，被跳过的统一排在后面，保证其他维度不被一个维度挤掉。
+ *
+ * selectHeaderTasteRules（按条数取前 limit 条）和 buildDirectHeader（按字符预算取前几条）共用这一个顺序，
+ * 所以「谁更值得进头部」只有一个定义。
+ */
+export function rankTasteRulesForHeader(
+  rules: TasteRule[],
+  perDimension: number = TASTE_HEADER_PER_DIMENSION
+): TasteRule[] {
   const tier = (r: TasteRule): number => (r.source === 'ab_compare' ? 1 : 0);
   const queue = rules
     .map((rule, index) => ({ rule, index }))
     .sort((a, b) => tier(a.rule) - tier(b.rule) || b.rule.weight - a.rule.weight || a.index - b.index);
 
-  const picked = new Set<number>();
+  const first: TasteRule[] = [];
+  const deferred: TasteRule[] = [];
   const perDim = new Map<string, number>();
-  for (const { rule, index } of queue) {
-    if (picked.size >= limit) break;
+  for (const { rule } of queue) {
     const used = perDim.get(rule.dimension) || 0;
-    if (used >= perDimension) continue;
+    if (used >= perDimension) {
+      deferred.push(rule);
+      continue;
+    }
     perDim.set(rule.dimension, used + 1);
-    picked.add(index);
+    first.push(rule);
   }
-  for (const { index } of queue) {
-    if (picked.size >= limit) break;
-    picked.add(index);
+  return [...first, ...deferred];
+}
+
+/** 稳定提示头里 Soul 的几行（完整头部与 Direct 头部共用，保证文字一致） */
+function soulHeaderLines(snap: CognitionSnapshot): string[] {
+  return [
+    `## Agent Soul 宪章`,
+    snap.soul.identity,
+    `核心准则：${snap.soul.principles.map((p, i) => `${i + 1}) ${p}`).join(' ')}`,
+    `硬性边界：${snap.soul.boundaries.join('；')}`,
+  ];
+}
+
+/** 稳定提示头里一条 taste 规范的文字（完整头部与 Direct 头部共用） */
+function tasteHeaderLine(r: TasteRule): string {
+  return `- [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `（禁用/避坑：${r.antiPatterns.slice(0, 5).join('、')}）` : ''}`;
+}
+
+const TASTE_HEADER_TITLE = `## 审美与品味契约 (Taste)`;
+
+/**
+ * Direct（单轮、不带工具的轻量调用）用的头部：总长不超过 maxChars，**按行取，不从句子中间切开**。
+ *
+ * 以前是把完整头部直接 slice(0, 600)：Soul 先占掉约 356 个字符，剩下的位置里规范是新的在前，
+ * 所以最多看到最新的一两条，还会在句子中间被截断；自动蒸馏的规则一多，内置规范就完全看不到。
+ * 现在：
+ *  1. Soul 的几行整行放入，放不下的行不放（Soul 本身超预算时只放得下的前几行）；
+ *  2. Taste 规范按 rankTasteRulesForHeader 的顺序（手写 / 内置优先）逐条放，**放不下就停**，
+ *     不跳过去塞后面更短的，避免用一条自动蒸馏的短规则顶掉更可靠的长规范；
+ *  3. 一条规范都放不下时不出现 Taste 标题，免得留一个空标题。
+ * 不改写任何规则，只决定 Direct 这一路带哪几条。
+ */
+export function buildDirectHeader(maxChars: number): string {
+  const snap = loadSnapshot();
+  const lines: string[] = [];
+  let used = 0;
+  const tryAdd = (line: string, reserve = 0): boolean => {
+    const cost = line.length + (lines.length > 0 ? 1 : 0); // 行与行之间的换行
+    if (used + cost + reserve > maxChars) return false;
+    lines.push(line);
+    used += cost;
+    return true;
+  };
+
+  for (const line of soulHeaderLines(snap)) {
+    if (!tryAdd(line)) return lines.join('\n');
   }
-  return rules.filter((_, index) => picked.has(index));
+
+  const ranked = rankTasteRulesForHeader(snap.tasteRules.filter((r) => r.enabled));
+  const body: string[] = [];
+  let bodyUsed = 0;
+  // 标题与第一条规范必须一起放得下，否则整段 Taste 都不放
+  for (const r of ranked) {
+    const line = tasteHeaderLine(r);
+    const cost = line.length + 1;
+    // 标题（及其前面的换行）只要放了规范就一定在，每一条都要把它算进去
+    if (used + TASTE_HEADER_TITLE.length + 1 + bodyUsed + cost > maxChars) break;
+    body.push(line);
+    bodyUsed += cost;
+  }
+  if (body.length > 0) lines.push(TASTE_HEADER_TITLE, ...body);
+  return lines.join('\n');
 }
 
 /**
@@ -604,21 +679,12 @@ export function buildCognitivePromptBlocks(params: {
   const activeTaste = snap.tasteRules.filter((r) => r.enabled);
 
   // 1. KV-Cache friendly stable header (Soul + compact Taste)
-  const soulLines = [
-    `## Agent Soul 宪章`,
-    snap.soul.identity,
-    `核心准则：${snap.soul.principles.map((p, i) => `${i + 1}) ${p}`).join(' ')}`,
-    `硬性边界：${snap.soul.boundaries.join('；')}`,
-  ];
+  const soulLines = soulHeaderLines(snap);
   const tasteLines =
     activeTaste.length > 0
       ? [
-          `## 审美与品味契约 (Taste)`,
-          ...selectHeaderTasteRules(activeTaste)
-            .map(
-              (r) =>
-                `- [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `（禁用/避坑：${r.antiPatterns.slice(0, 5).join('、')}）` : ''}`
-            ),
+          TASTE_HEADER_TITLE,
+          ...selectHeaderTasteRules(activeTaste).map(tasteHeaderLine),
         ]
       : [];
 

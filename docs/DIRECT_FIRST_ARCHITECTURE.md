@@ -23,7 +23,7 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 | :-- | :-- |
 | `orchestrator.ts` | `handleUserMessage`：串联风险判定、路由、Direct 回复与后台 Task 创建 |
 | `router.ts` | `fastRoute` 规则路由、Direct 协议解析（`@@ROUTE`）、确认语模板 |
-| `direct.ts` | L1 Direct：单次调用、不加载工具、轻量上下文（最近 4 轮压缩历史 + Soul/Taste 稳定头） |
+| `direct.ts` | L1 Direct：单次调用、不加载工具、轻量上下文（最近 4 轮压缩历史 + Soul/Taste 稳定头，稳定头限 600 个字符，由 `buildDirectHeader` 按行、按手写/内置优先取，不在句子中间切开） |
 | `runner.ts` | `AgentRunner` 统一抽象接口、执行事件与预算结构定义 |
 | `runners.ts` | `NativeRunner`（复用现有 `runHarnessSession`）实现与向 Pi 升级衔接 |
 | `piRunner.ts` | `PiRunner`：接入 `@earendil-works/pi-coding-agent` 实现 L3 自主执行 |
