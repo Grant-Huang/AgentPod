@@ -8,7 +8,7 @@ import path from 'node:path';
 import { afterEach, describe, it } from 'node:test';
 import { parseWorldConfig } from '../server/world/config.ts';
 import { McpStdioCaller, McpWorldClient, WorldError, WorldRegistry, type WorldBackend } from '../server/world/index.ts';
-import { isKnownWorldDomain, orderWithComparisons, summarizeDomainAuthorities, summarizeMultiRoleSystems, worldDomainLabel } from '../src/shared/worldDomains.ts';
+import { isKnownWorldDomain, summarizeDomainAuthorities, summarizeMultiRoleSystems, worldDomainLabel } from '../src/shared/worldDomains.ts';
 
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
 const code = (c: string) => (e: unknown) => e instanceof WorldError && e.code === c;
@@ -154,44 +154,7 @@ describe('业务域声明：与卡片不一致', () => {
   });
 });
 
-describe('业务域声明：对照源', () => {
-  it('基础卡片的对照源与权威世界声明同域：可用；声明不同域：拒绝', async () => {
-    const authority = await basic();
-    const same = await basic();
-    const other = await basic();
-    const reg = registryOf();
-    reg.register({ worldId: 'a', label: 'A', backend: authority.backend, domain: 'mes' });
-    reg.register({ worldId: 'sim', label: '仿真', backend: same.backend, comparisonOf: 'a', domain: 'mes' });
-    reg.register({ worldId: 'bad', label: '异域', backend: other.backend, comparisonOf: 'a', domain: 'erp' });
-    const ov = await reg.overview();
-    assert.equal(ov.find((w) => w.worldId === 'a')?.status, 'ok');
-    assert.equal(ov.find((w) => w.worldId === 'sim')?.status, 'ok');
-    const bad = ov.find((w) => w.worldId === 'bad');
-    assert.equal(bad?.status, 'unavailable');
-    assert.equal(bad?.reason, '对照源与权威世界须声明同一业务域');
-  });
-
-  it('没声明业务域的基础卡片对照源仍按原规则拒绝（两边都得有业务域）', async () => {
-    const authority = await basic();
-    const cmp = await basic();
-    const reg = registryOf();
-    reg.register({ worldId: 'a', label: 'A', backend: authority.backend });
-    reg.register({ worldId: 'sim', label: '仿真', backend: cmp.backend, comparisonOf: 'a' });
-    assert.equal((await reg.overview()).find((w) => w.worldId === 'sim')?.reason, '对照源与权威世界须声明同一业务域');
-  });
-});
-
-describe('设置页展示顺序', () => {
-  it('对照源紧跟它的权威世界，其余保持原顺序', () => {
-    const ids = (l: Array<{ worldId: string }>) => l.map((w) => w.worldId);
-    assert.deepEqual(
-      ids(orderWithComparisons([{ worldId: 'a' }, { worldId: 'b' }, { worldId: 'sim', comparisonOf: 'a' }, { worldId: 'c' }])),
-      ['a', 'sim', 'b', 'c'],
-    );
-    // 权威世界不在列表里：对照源留在原位，不丢
-    assert.deepEqual(ids(orderWithComparisons([{ worldId: 'x', comparisonOf: 'gone' }, { worldId: 'b' }])), ['x', 'b']);
-  });
-
+describe('设置页汇总', () => {
   it('业务域权威矩阵与多角色外部系统汇总：每域 1 套权威、Odoo 可同时任 MES 与 ERP', () => {
     const sample = [
       {
@@ -207,14 +170,6 @@ describe('设置页展示顺序', () => {
         status: 'ok' as const,
         domain: { id: 'erp', label: 'ERP', from: 'card' as const },
         source: { system: 'odoo', label: 'Odoo', instance: 'corp' },
-      },
-      {
-        worldId: 'sim-mes',
-        label: 'MES 仿真',
-        status: 'ok' as const,
-        comparisonOf: 'odoo-mes',
-        domain: { id: 'mes', label: 'MES/MOM', from: 'card' as const },
-        source: { system: 'sim', label: 'Sim' },
       },
       {
         worldId: 'crm-a',
@@ -234,7 +189,6 @@ describe('设置页展示顺序', () => {
 
     const authorities = summarizeDomainAuthorities(sample);
     assert.equal(authorities.find((d) => d.domainId === 'mes')?.state, 'assigned');
-    assert.equal(authorities.find((d) => d.domainId === 'mes')?.comparisons.length, 1);
     assert.equal(authorities.find((d) => d.domainId === 'erp')?.state, 'assigned');
     assert.equal(authorities.find((d) => d.domainId === 'crm')?.state, 'conflict');
     assert.equal(authorities.find((d) => d.domainId === 'wms')?.state, 'unassigned');

@@ -125,7 +125,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **G-UI 设计态会话（`mode: 'desktop_design'`）**：支持基于真实 `WorldCard`、L1 术语表、参考文档与审美 Taste 多轮对话生成并实时预览单文件交互式 HTML5 桌面；每轮产出的候选原型可任意分叉修改，写操作在预览期强制服务端 **Dry-run 拦截**。
 - **单激活版本 + 个人历史桌面库**：审查 `DesktopManifest` 权限 diff 后「确认固化」上线；替换或移除旧桌面时可选择**归档进个人历史桌面库**（日常不可见、可随时捞回）或**彻底删除释放**。
 - **确定性运行态与专属桌面会话（`scope: 'desktop'`）**：进入工作桌面模式时默认打开默认（置顶/最近）桌面，无桌面时自动进入创建桌面设计会话；运行态桌面画布渲染于 `<iframe sandbox="allow-scripts">`（无 `allow-same-origin`），通过 `window.AgentPodDesktop` 桥接 SDK（含零 CDN 内置 `renderChart` / `renderWidget` 渲染 26 类图谱与 5 类组件）经服务端三重门禁直连 World/MCP 接口并支持跨桌面带参跳转联动；桌面内配备浮动、可拖拽移动的专属会话框（支持缩小到右下角会话图标、点击桌面其他区域自动收起正文仅保留输入框，并支持全部 A2UI 图表与 `[[comp_id]]` 富媒体渲染），与界面修改严格隔离。
-- **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员 `WorldPolicy` 策略收窄、每会话 `ReferenceLedger` 约束、`emit_report_ui` 可视化报告，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。
+- **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员 `WorldPolicy` 策略收窄、每会话 `ReferenceLedger` 约束、`emit_report_ui` 可视化报告，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。每个业务域同一时刻只绑定一个外部来源（没有“对照源”这种例外），多个连接可以配在清单里、已连接的才算绑定，部署阶段用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [`docs/WORLD_ADAPTER.md`](docs/WORLD_ADAPTER.md) §9.1。
 
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
 - **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或会话抽取（`POST /api/cognition/memories/extract`）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。
@@ -186,6 +186,8 @@ npm run dev
 
 > **监听与登录**：服务默认只监听本机（`127.0.0.1`），本机开发不需要登录。要对外访问（容器、局域网、Cloudflare Tunnel 等），必须先配置登录——监听非本机地址却没配登录时，服务会拒绝启动。运行 `npm run auth:hash` 生成凭据，详见 [docs/AUTH.md](docs/AUTH.md)。
 
+> **外部世界清单**：接入 MOM-MCP 等外部系统要在部署机上准备 `.agentpod_worlds.json`（本地运行文件，不入库，`deploy.sh.example` 不会创建它）。放在哪里、手写还是在设置页接入、令牌怎么放、部署阶段怎么用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [部署者：创建和维护世界清单](docs/WORLD_ADAPTER.md)（§9.1a）。
+
 ### 构建与校验命令
 
 ```bash
@@ -233,6 +235,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 | `AGENTPOD_DESKTOPS_FILE` | 工作桌面持久化文件路径（默认 `.agentpod_desktops.json`） | 环境变量 |
 | `AGENTPOD_WORLDS_FILE` | 外部世界清单文件路径（未设时自动探测当前目录、`config/`、应用根目录及 `/data` 下的 `.agentpod_worlds.json`） | 环境变量 |
 | `AGENTPOD_WORLD_TOKENS_FILE` | 外部世界远端访问令牌文件路径（默认同配置目录下的 `.agentpod_world_tokens.json`，权限 `0600`） | 环境变量 |
+| `AGENTPOD_WORLD_LOCK` | 部署锁：设为 `1` 后，外部世界的连接 / 断开 / 切换、新增世界与写令牌（含发现探测）在服务端直接返回 403，设置页变只读；操作开关、测试连接、刷新不受影响。只认 `1`，开发阶段不设 | 环境变量 |
 | `AGENTPOD_GLOSSARY_FILE` | 会议词典持久化文件路径（默认 `.agentpod_glossaries.json`） | 环境变量 |
 | `AGENTPOD_MODEL_OVERRIDES_FILE` | 思考参数覆盖文件路径（默认 `.agentpod_model_overrides.json`，空字符串表示不使用） | 环境变量 |
 | `AGENTPOD_RUNTIME_KEYS_FILE` | 应用内保存的密钥文件路径（默认 `.agentpod_runtime_keys.json`，主要用于测试隔离） | 环境变量 |
@@ -263,7 +266,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整
 │   ├── pageScriptCheck.ts     # 桌面页面内联脚本语法检查（只解析不执行，固化前闸门）
 │   ├── desktopRoutes.ts       # /api/desktops/* 设计预览、固化、归档与运行期调用路由
-│   ├── world/                 # World Protocol 客户端、Registry、策略收窄、Query 护栏、GapLedger 与试算快照账本（snapshotLedger.ts）
+│   ├── world/                 # World Protocol 客户端、Registry、策略收窄、部署锁（lock.ts）、Query 护栏、GapLedger 与试算快照账本（snapshotLedger.ts）
 │   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等
 │   ├── meeting/               # 会议转写 M0 预处理、客户隔离词典、M1 抽取/归并/多视角渲染流水线
 │   ├── harness.ts             # 意图路由、多轮 Tool Loop、失败熔断升级、DAG/Skill 编排入口

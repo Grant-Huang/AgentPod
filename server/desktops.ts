@@ -502,9 +502,6 @@ export async function invokeManifestOperation(
   const rawParams = req.params && typeof req.params === 'object' && !Array.isArray(req.params) ? req.params : {};
 
   if (binding.access === 'write' || binding.mode === 'write') {
-    if (reg.comparisonOf(binding.worldId)) {
-      return { status: 403, body: { ok: false, code: 'ACCESS_DENIED', error: '桌面只读对照源不提供写操作' } };
-    }
     if (req.mode === 'preview') {
       return {
         status: 200,
@@ -554,9 +551,8 @@ export async function invokeManifestOperation(
   }
 
   try {
-    const card = await reg.card(binding.worldId, 'desktop');
-    const source = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : binding.worldId;
-    const sourceLabel = reg.comparisonOf(binding.worldId) ? `${source}（只读对照 ${binding.worldId}）` : source;
+    const card = await reg.card(binding.worldId);
+    const sourceLabel = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : binding.worldId;
 
     if (binding.mode === 'query') {
       const cleanArgs: Record<string, string | number | boolean> = {};
@@ -567,7 +563,7 @@ export async function invokeManifestOperation(
       const r = await reg.query(
         binding.worldId,
         { operation: binding.operationId, arguments: cleanArgs },
-        { refs: getRunLedger(runKey), scope: 'desktop' },
+        { refs: getRunLedger(runKey) },
       );
       const op = card?.operations.find((o) => o.kind === 'query' && o.id === binding.operationId);
       return {
@@ -599,7 +595,7 @@ export async function invokeManifestOperation(
       const r = await reg.observe(binding.worldId, {
         selection: { type: objectType, ...(objectId ? { id: objectId } : {}) },
         limit,
-      }, 'desktop');
+      });
       return {
         status: 200,
         body: {

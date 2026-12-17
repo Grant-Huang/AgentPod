@@ -41,7 +41,7 @@ import type { WorldRegistry } from './world/registry.ts';
 export async function listDesktopWorldOptions(reg: WorldRegistry): Promise<DesktopWorldOption[]> {
   const overviews = await reg.overview();
   return overviews.map((w) => {
-    const label = w.comparisonOf ? `${w.label}（桌面只读对照，权威来源 ${w.comparisonOf}）` : w.label;
+    const label = w.label;
     if (w.status !== 'ok' || !w.caps) {
       return {
         worldId: w.worldId,
@@ -56,7 +56,7 @@ export async function listDesktopWorldOptions(reg: WorldRegistry): Promise<Deskt
     return {
       worldId: w.worldId,
       label,
-      accessMode: w.comparisonOf ? 'read_only' : w.caps.accessMode,
+      accessMode: w.caps.accessMode,
       domain: w.caps.card?.domain.label,
       source: sourceText,
       operations: w.operations.map((o) => ({
@@ -131,7 +131,7 @@ export async function verifyAndNormalizeManifest(
 
     let cardOp: Awaited<ReturnType<WorldRegistry['visibleOperations']>>['operations'][number] | undefined;
     try {
-      const { operations } = await reg.visibleOperations(worldId, 'desktop');
+      const { operations } = await reg.visibleOperations(worldId);
       const byShape = (name: string) =>
         operations.find(
           (o) =>
@@ -867,7 +867,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 ## 宿主机受控桥接 SDK（运行在 sandbox="allow-scripts" iframe 中，已自动注入 window.AgentPodDesktop）
 1. \`await window.AgentPodDesktop.invoke(bindingId, params)\`：
    - 直接调用下方真实 World 卡片里声明的操作（不经过 LLM），返回 \`{ ok, dryRun, payloadPreview, as_of, source, maturity, data, objects, events, error }\`。
-   - 每项 Manifest 绑定使用整个桌面内唯一的 ID。不同世界即使有同名操作也分别绑定。标为「桌面只读对照」的来源只用于明确的比较，不补替权威来源缺失的数据。
+   - 每项 Manifest 绑定使用整个桌面内唯一的 ID。不同世界即使有同名操作也分别绑定。
    - 若 \`res.as_of\` 存在，务必在页面显眼位置展示“数据观测时间 (as_of)”和“数据来源 (source)”；若 \`res.maturity !== 'verified'\` 标注未验证提示。
    - **时间基**：返回字段的 \`meaning\` 或 \`unit\` 若写明了时间基（例如「按运行虚拟分钟计」「墙钟」「UTC」），页面展示这些字段时，必须在字段旁或区块标题处**原样写出这个时间基**。不要把虚拟分钟换算成日期或时刻，不要补上卡片没有给出的时区；换算不了就如实显示原值和单位。
    - 若提交写操作处于开发态预览（\`res.dryRun === true\`），在界面内清晰展示 \`res.payloadPreview\` 供人工核对字段映射。

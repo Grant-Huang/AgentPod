@@ -58,7 +58,6 @@ interface WorldEntryBase {
   id: string;
   label: string;
   type: 'mcp-world';
-  comparisonOf?: string;
   /**
    * 管理员声明这条连接所属的业务域（目录见 src/shared/worldDomains.ts）。
    * 有详细卡片的世界以卡片为准，两者不一致就拒绝使用；基础卡片没有业务域，靠它才能参加“一个域一个权威来源”的检查。
@@ -98,8 +97,9 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
     if (ids.has(w.id)) bad(i, `id「${w.id}」重复`);
     ids.add(w.id);
     if (typeof w.label !== 'string' || !w.label) bad(i, '缺少 label');
-    if (w.comparisonOf !== undefined && (typeof w.comparisonOf !== 'string' || !/^[A-Za-z0-9_-]{1,40}$/.test(w.comparisonOf))) {
-      bad(i, 'comparisonOf 须为权威世界的 ID');
+    // 已移除的旧字段：同一业务域同一时刻只绑定一个外部来源，不再有“桌面只读对照源”。在加载边界明确拒绝并给迁移提示，不静默忽略
+    if (w.comparisonOf !== undefined) {
+      bad(i, 'comparisonOf 已移除：同一业务域只能绑定一个外部来源。请删除这个字段；不用的来源在设置页断开，或从清单里去掉');
     }
     if (w.domain !== undefined && !isKnownWorldDomain(w.domain)) {
       bad(i, `domain 须为 ${WORLD_DOMAINS.map((d) => d.id).join(' / ')} 之一`);
@@ -132,12 +132,6 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
       bad(i, 'envFromHost 须为字符串数组');
     }
     return w as WorldConfigEntry;
-  });
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  entries.forEach((entry, i) => {
-    if (entry.comparisonOf === undefined) return;
-    const authority = byId.get(entry.comparisonOf);
-    if (!authority || authority.comparisonOf !== undefined) bad(i, 'comparisonOf 须指向已配置的权威世界');
   });
   return entries;
 }
@@ -372,7 +366,7 @@ function buildWorldRegistryFromDisk(): { reg: WorldRegistry; entries: WorldConfi
     if (meta.exists) {
       entries = parseWorldConfig(JSON.parse(fs.readFileSync(meta.path, 'utf8')));
       for (const e of entries) {
-        next.register({ worldId: e.id, label: e.label, backend: backendFor(e), comparisonOf: e.comparisonOf, domain: e.domain });
+        next.register({ worldId: e.id, label: e.label, backend: backendFor(e), domain: e.domain });
       }
     }
   } catch (err) {
@@ -440,7 +434,6 @@ export async function saveDiscoveredHttpWorlds(
       url: item.url,
       ...(item.tokenEnv ? { tokenEnv: item.tokenEnv } : {}),
       ...(item.domain ? { domain: item.domain } : {}),
-      ...(item.comparisonOf ? { comparisonOf: item.comparisonOf } : {}),
     };
     const idx = nextWorlds.findIndex((w) => w.id === clean.id);
     if (idx >= 0) nextWorlds[idx] = clean;
