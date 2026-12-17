@@ -68,7 +68,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 8. 技能中心、工具定制与防重治理 (`server/skills.ts`, `server/governance.ts`)
 - **Tool 与 Skill 持久化定制**：所有内置与自定义 Tools、Skills 及 DAG 均可在设置中心或对话中修改更新，并持久化到本地 JSON 覆盖层（内置项支持一键还原默认）。支持从 `skills.sh` 解析导入开源技能，以及由强模型自主编写并试跑测试用例。
-- **防重与冲突治理**：通过 `findConflictMatch` 检测 `ID 相同`、`规范化名称碰撞` 与 `触发词高度重叠（重叠数 >= 2 且 Jaccard >= 0.45 或包含度 >= 0.65）`。工作区全局支持三种冲突策略：`replace`（自动覆盖替换，默认）、`block`（拦截提醒并引导调用更新接口）与 `create_copy`（保留副本并追加编号），并提供一键去重合并按钮。冲突策略在「工作台系统设置 → 全局设置」页切换；「工作流 DAG」与「技能中心」页的结构一致（已安装与调整 / 新建），去重合并按钮各自在页内右上角。
+- **防重与冲突治理**：通过 `findConflictMatch` 检测 `ID 相同`、`规范化名称碰撞` 与 `触发词高度重叠（重叠数 >= 2 且 Jaccard >= 0.45 或包含度 >= 0.65）`。工作区全局支持三种冲突策略：`replace`（自动覆盖替换，默认）、`block`（拦截提醒并引导调用更新接口）与 `create_copy`（保留副本并追加编号），并提供一键去重合并按钮。冲突策略在「工作台系统设置 → 技能与工作流 → 高级与权限」页切换；「技能」与「工作流」页默认展示已安装列表，通过顶部按钮展开新建/导入抽屉，去重合并按钮位于右上角。
 
 ---
 
@@ -129,7 +129,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
 - **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或会话抽取（`POST /api/cognition/memories/extract`）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。
-- **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与认知」人工批准后生效。
+- **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与词典 > 人设与准则」人工批准后生效。
 - **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，支持从 A/B 对比偏好自动提炼规则，并注入 DAG 终审节点与 G-UI 桌面设计器质检闭环。
 
 ## 系统架构概览
@@ -303,8 +303,8 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── ScenarioCard.tsx             # A2UI scenario 试算组件（会话报告）：参数草案 / 重算 / 恢复基线 / 证据；结果区复用指标卡、图表、表格、提示组件
 │       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD 模态预览
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
-│       ├── UnifiedSettingsModal.tsx     # 统一设置中心（4 大分组：模型与密钥 / 技能与编排 / 知识与词典 / 外部世界）
-│       ├── CognitionSettingsPanel.tsx   # Memory / Soul 提案 / Taste 规范管理面板
+│       ├── UnifiedSettingsModal.tsx     # 统一设置中心（4 大分组：模型与密钥 / 技能与工作流 / 记忆与词典 / 外部世界，全页签即时保存）
+│       ├── CognitionSettingsPanel.tsx   # 业务记忆 / 人设与准则 / 输出品味管理面板
 │       ├── GlossaryPanel.tsx            # 会议转写词典与客户词表管理面板
 │       ├── WorldSettingsPanel.tsx       # 外部世界与业务域管理面板（统一探测接入、按域组织、折叠能力开关与高级诊断）
 │       ├── GapLedgerPanel.tsx           # 外部世界数据缺口账本与导出面板

@@ -1,20 +1,20 @@
 /**
- * 设置弹窗的 4 组一级页签与子视图映射（前后端/测试共用纯逻辑，不依赖 DOM 或 Node 模块）。
+ * 设置弹窗的 4 组一级页签与扁平二级子视图映射（前后端/测试共用纯逻辑，不依赖 DOM 或 Node 模块）。
  *
- * 将原本 9 个平铺一级 Tab 收拢为 4 个清晰分组：
- *  1. models       模型与密钥（双层模型路由 + 服务商/搜索密钥）
- *  2. capabilities 技能与编排（技能中心 + 工具中心 + 工作流 DAG + 防重与冲突策略）
- *  3. knowledge    知识与词典（记忆/Soul/Taste 认知体系 + 会议词典）
- *  4. world        外部世界（MCP World Adapter 连接、域权威矩阵、能力收窄、模型视图与缺口账本）
+ * 消除原本的三层嵌套导航，每组一级页签内最多一层二级切换：
+ *  1. models       模型与密钥（模型选择与调度 + API 密钥管理）
+ *  2. capabilities 技能与工作流（技能 + 工作流 + 高级与权限[冲突策略 & 底层工具权限]）
+ *  3. knowledge    记忆与词典（业务记忆 + 人设与准则 + 输出品味 + 会议词典）
+ *  4. world        外部世界（MCP World Adapter 连接、域管理、能力开关与数据缺口）
  *
- * 同时完整兼容所有历史深链参数（initialTab='gateway'|'keys'|'dag'|'cognition'|'glossary'|'skills'|'tools'|'world'|'global'）。
+ * 同时兼容全部历史深链参数（gateway / keys / skills / tools / dag / global / cognition / glossary / world）。
  */
 
 export type SettingsGroupTab = 'models' | 'capabilities' | 'knowledge' | 'world';
 
 export type ModelsSubTab = 'gateway' | 'keys';
-export type CapabilitiesSubTab = 'skills' | 'tools' | 'dag' | 'policy';
-export type KnowledgeSubTab = 'cognition' | 'glossary';
+export type CapabilitiesSubTab = 'skills' | 'dag' | 'advanced';
+export type KnowledgeSubTab = 'memory' | 'soul' | 'taste' | 'glossary';
 
 export type SettingsSubSection = ModelsSubTab | CapabilitiesSubTab | KnowledgeSubTab | 'world';
 
@@ -24,9 +24,13 @@ export type SettingsModalTab =
   | 'keys'
   | 'dag'
   | 'cognition'
+  | 'memory'
+  | 'soul'
+  | 'taste'
   | 'glossary'
   | 'skills'
   | 'tools'
+  | 'advanced'
   | 'global';
 
 export interface ResolvedSettingsRoute {
@@ -44,15 +48,20 @@ export function resolveSettingsRoute(tab: SettingsModalTab = 'gateway'): Resolve
     case 'capabilities':
     case 'skills':
       return { group: 'capabilities', section: 'skills' };
-    case 'tools':
-      return { group: 'capabilities', section: 'tools' };
     case 'dag':
       return { group: 'capabilities', section: 'dag' };
+    case 'tools':
     case 'global':
-      return { group: 'capabilities', section: 'policy' };
+    case 'advanced':
+      return { group: 'capabilities', section: 'advanced' };
     case 'knowledge':
     case 'cognition':
-      return { group: 'knowledge', section: 'cognition' };
+    case 'memory':
+      return { group: 'knowledge', section: 'memory' };
+    case 'soul':
+      return { group: 'knowledge', section: 'soul' };
+    case 'taste':
+      return { group: 'knowledge', section: 'taste' };
     case 'glossary':
       return { group: 'knowledge', section: 'glossary' };
     case 'world':

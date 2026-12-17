@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
   ArrowUpRight,
@@ -8,6 +8,9 @@ import {
   Brain,
   Check,
   CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Compass,
   Cpu,
   Database,
   DownloadCloud,
@@ -23,6 +26,7 @@ import {
   Play,
   Plus,
   RotateCcw,
+  Shield,
   ShieldAlert,
   ShieldCheck,
   Sliders,
@@ -68,9 +72,9 @@ import {
 export type { SettingsModalTab };
 
 /**
- * 模型网关下拉框可选的服务商：内置 Google Gemini + 「密钥与连接」页管理的六家 + 本地模型。
- * Google Gemini 使用服务端 GEMINI_API_KEY（无需在密钥页录入）；本地模型不需要密钥；
- * 轻量档与重推理档各有一个编辑器，各自使用独立配置。
+ * 模型网关下拉框可选的服务商：内置 Google Gemini + 密钥管理页支持的第三方服务商 + 本地模型。
+ * Google Gemini 使用服务端 GEMINI_API_KEY；本地模型无需密钥；
+ * 快速档与强推理档各有独立配置。
  */
 const KEY_MANAGED_PROVIDERS: ProviderId[] = ['gemini', 'groq', 'nvidia', 'openrouter', 'zhipu', 'deepseek', 'minimax', 'local'];
 
@@ -170,7 +174,6 @@ function ThinkingSelect({
 }) {
   const [info, setInfo] = useState<ThinkingInfo | null>(null);
 
-  // 服务商/模型/当前设置变化后（防抖）重新查询该模型支持的等级
   useEffect(() => {
     let cancelled = false;
     const timer = setTimeout(() => {
@@ -232,6 +235,7 @@ export function TierEditor({
   providers,
   onChange,
   onJumpToKeys,
+  onQuickSaveKey,
   hideThinking = false,
 }: {
   title: string;
@@ -241,11 +245,17 @@ export function TierEditor({
   providers: ProviderStatus[];
   onChange: (next: ModelEndpointConfig) => void;
   onJumpToKeys?: () => void;
+  /** 设置弹窗内支持就地保存缺失密钥，避免跳转离开 */
+  onQuickSaveKey?: (keyId: RuntimeKeyId, rawKey: string) => Promise<boolean>;
   /** 对照实验里"换模型"时思考强度沿用全局，不在这里改，隐藏以免误导 */
   hideThinking?: boolean;
 }) {
+  const [inlineKeyOpen, setInlineKeyOpen] = useState(false);
+  const [inlineKeyValue, setInlineKeyValue] = useState('');
+  const [inlineKeyVisible, setInlineKeyVisible] = useState(false);
+  const [inlineKeyBusy, setInlineKeyBusy] = useState(false);
+
   const selectedProvider = providers.find((p) => p.provider === value.provider) || providers[0];
-  // local 的默认地址按档位区分；其他 provider 只有一个默认地址
   const tierDefaultUrl =
     (tierKind === 'small'
       ? selectedProvider?.defaultBaseUrls?.lightweight
@@ -254,6 +264,11 @@ export function TierEditor({
     tierKind === 'small'
       ? selectedProvider?.suggestedSmallModels || []
       : selectedProvider?.suggestedLargeModels || [];
+
+  useEffect(() => {
+    setInlineKeyOpen(false);
+    setInlineKeyValue('');
+  }, [value.provider]);
 
   const handleProviderChange = (providerId: ProviderId) => {
     const meta = providers.find((p) => p.provider === providerId);
@@ -274,6 +289,28 @@ export function TierEditor({
     });
   };
 
+  const canInlineSaveKey =
+    Boolean(onQuickSaveKey) &&
+    Boolean(selectedProvider) &&
+    !selectedProvider.configured &&
+    selectedProvider.requiresKey &&
+    selectedProvider.provider !== 'gemini' &&
+    selectedProvider.provider !== 'custom';
+
+  const handleInlineKeySubmit = async () => {
+    if (!onQuickSaveKey || !selectedProvider?.envVarName || !inlineKeyValue.trim()) return;
+    setInlineKeyBusy(true);
+    try {
+      const ok = await onQuickSaveKey(selectedProvider.envVarName as RuntimeKeyId, inlineKeyValue.trim());
+      if (ok) {
+        setInlineKeyValue('');
+        setInlineKeyOpen(false);
+      }
+    } finally {
+      setInlineKeyBusy(false);
+    }
+  };
+
   return (
     <div className="rounded-lg border border-slate-200 p-4 space-y-3 bg-white">
       <div className="flex items-start justify-between gap-3">
@@ -283,12 +320,12 @@ export function TierEditor({
         </div>
 
         {selectedProvider && (
-          <div className="flex items-center gap-1.5 text-xs shrink-0">
+          <div className="flex items-center gap-1.5 text-xs shrink-0 whitespace-nowrap">
             {selectedProvider.configured ? (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
                 <span className="text-emerald-700 font-medium">
-                  {selectedProvider.provider === 'local' ? '本地端点模式' : '服务端密钥就绪'}
+                  {selectedProvider.provider === 'local' ? '本地端点模式' : '密钥已就绪'}
                 </span>
               </>
             ) : (
@@ -320,7 +357,6 @@ export function TierEditor({
                   {p.label}
                 </option>
               ))}
-            {/* 已保存的设置若仍是自定义端点（旧配置或环境变量方案），保留为当前项，避免下拉显示错乱 */}
             {!KEY_MANAGED_PROVIDERS.includes(value.provider) && (
               <option value={value.provider} disabled>
                 {(selectedProvider?.label ?? value.provider) + '（当前，已不可再选）'}
@@ -337,7 +373,7 @@ export function TierEditor({
             type="text"
             value={value.modelId}
             onChange={(e) => onChange({ ...value, modelId: e.target.value, label: e.target.value })}
-            placeholder="输入或点击下方预设模型"
+            placeholder="输入或点击下方推荐模型"
             className="w-full px-3 py-2 text-xs font-mono rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
           />
         </div>
@@ -387,36 +423,77 @@ export function TierEditor({
       )}
 
       {selectedProvider && !selectedProvider.configured && selectedProvider.requiresKey && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800">
-          <div className="flex items-start gap-2 min-w-0 flex-1">
-            <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
-            <span>
-              {selectedProvider.provider === 'gemini' ? (
-                <>
-                  当前未检测到环境变量 <code className="font-mono">GEMINI_API_KEY</code>
-                  。请在 AI Studio 左侧/右上角环境变量 <strong>Secrets</strong> 面板添加，或切换至已配置密钥的第三方服务商。
-                </>
-              ) : (
-                <>
-                  当前未配置密钥 <code className="font-mono">{selectedProvider.envVarName}</code>
-                  ，运行时无法调用该端点。
-                </>
-              )}
-            </span>
-          </div>
-          {onJumpToKeys && (
-            <button
-              type="button"
-              onClick={onJumpToKeys}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-50 transition-colors whitespace-nowrap shrink-0"
-            >
+        <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2.5 text-xs text-amber-800 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-start gap-2 min-w-0 flex-1">
+              <Info className="w-3.5 h-3.5 shrink-0 mt-0.5" strokeWidth={1.5} />
               <span>
-                {selectedProvider.provider === 'gemini'
-                  ? '查看密钥与连接状态'
-                  : '前往「密钥与连接」配置'}
+                {selectedProvider.provider === 'gemini' ? (
+                  <>
+                    当前未检测到环境变量 <code className="font-mono">GEMINI_API_KEY</code>
+                    。请在平台 <strong>Secrets</strong> 面板添加，或切换至其他已配置密钥的服务商。
+                  </>
+                ) : (
+                  <>
+                    当前未配置密钥 <code className="font-mono">{selectedProvider.envVarName}</code>
+                    ，保存后即可调用该服务商模型。
+                  </>
+                )}
               </span>
-              <ArrowUpRight className="w-3 h-3" strokeWidth={1.5} />
-            </button>
+            </div>
+            <div className="flex items-center gap-2 shrink-0">
+              {canInlineSaveKey && (
+                <button
+                  type="button"
+                  onClick={() => setInlineKeyOpen((v) => !v)}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-300 bg-white text-amber-900 font-medium hover:bg-amber-50 transition-colors whitespace-nowrap"
+                >
+                  <KeyRound className="w-3 h-3" strokeWidth={1.5} />
+                  <span>{inlineKeyOpen ? '收起输入' : '直接填写密钥'}</span>
+                </button>
+              )}
+              {onJumpToKeys && (
+                <button
+                  type="button"
+                  onClick={onJumpToKeys}
+                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded border border-amber-200 bg-white/80 text-amber-800 hover:bg-white transition-colors whitespace-nowrap"
+                >
+                  <span>{selectedProvider.provider === 'gemini' ? '查看密钥状态' : '密钥管理总览'}</span>
+                  <ArrowUpRight className="w-3 h-3" strokeWidth={1.5} />
+                </button>
+              )}
+            </div>
+          </div>
+
+          {canInlineSaveKey && inlineKeyOpen && (
+            <div className="flex flex-wrap items-center gap-2 pt-1 border-t border-amber-200/70">
+              <div className="relative flex-1 min-w-[200px]">
+                <input
+                  type={inlineKeyVisible ? 'text' : 'password'}
+                  value={inlineKeyValue}
+                  onChange={(e) => setInlineKeyValue(e.target.value)}
+                  placeholder={`粘贴 ${selectedProvider.envVarName}`}
+                  className="w-full rounded-md border border-amber-300 bg-white pl-3 pr-8 py-1.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                />
+                <button
+                  type="button"
+                  onClick={() => setInlineKeyVisible((v) => !v)}
+                  aria-label={inlineKeyVisible ? '隐藏密钥' : '显示密钥'}
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+                >
+                  {inlineKeyVisible ? <EyeOff className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Eye className="w-3.5 h-3.5" strokeWidth={1.5} />}
+                </button>
+              </div>
+              <button
+                type="button"
+                disabled={!inlineKeyValue.trim() || inlineKeyBusy}
+                onClick={handleInlineKeySubmit}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap"
+              >
+                {inlineKeyBusy && <Loader2 className="w-3 h-3 animate-spin" strokeWidth={1.5} />}
+                <span>保存密钥</span>
+              </button>
+            </div>
           )}
         </div>
       )}
@@ -455,7 +532,7 @@ export function UnifiedSettingsModal({
     initialRoute.group === 'capabilities' ? (initialRoute.section as CapabilitiesSubTab) : 'skills'
   );
   const [knowledgeSubTab, setKnowledgeSubTab] = useState<KnowledgeSubTab>(
-    initialRoute.group === 'knowledge' ? (initialRoute.section as KnowledgeSubTab) : 'cognition'
+    initialRoute.group === 'knowledge' ? (initialRoute.section as KnowledgeSubTab) : 'memory'
   );
   const [draft, setDraft] = useState<GatewaySettings>(settings);
 
@@ -467,12 +544,16 @@ export function UnifiedSettingsModal({
     else if (route.group === 'knowledge') setKnowledgeSubTab(route.section as KnowledgeSubTab);
   };
 
+  // Collapsible advanced sections (collapsed by default to reduce visual clutter)
+  const [showAdvancedGateway, setShowAdvancedGateway] = useState(false);
+  const [showAdvancedTools, setShowAdvancedTools] = useState(false);
+
   // Runtime key drafts (never prefilled with plaintext secrets)
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
   const [showKeyText, setShowKeyText] = useState<Record<string, boolean>>({});
 
-  // DAG states
-  const [dagSubTab, setDagSubTab] = useState<'installed' | 'create'>('installed');
+  // DAG states (inline create drawer instead of 3rd-level tab)
+  const [showDagCreate, setShowDagCreate] = useState(false);
   const [dagPromptInput, setDagPromptInput] = useState('');
   const [editingDagId, setEditingDagId] = useState<string | null>(null);
   const [dagEditName, setDagEditName] = useState('');
@@ -482,8 +563,8 @@ export function UnifiedSettingsModal({
   const [dagEditMaxWords, setDagEditMaxWords] = useState('');
   const [dagEditNodes, setDagEditNodes] = useState<DagNodeSpec[]>([]);
 
-  // Skill states
-  const [skillSubTab, setSkillSubTab] = useState<'installed' | 'skills_sh' | 'create_test' | 'templates'>('installed');
+  // Skill states (dismissible inline drawer above installed list instead of 3rd-level tab)
+  const [skillDrawer, setSkillDrawer] = useState<'create_test' | 'skills_sh' | 'templates' | null>(null);
   const [skillsShInput, setSkillsShInput] = useState('');
   const [goalPrompt, setGoalPrompt] = useState('');
   const [testPrompt, setTestPrompt] = useState('');
@@ -507,33 +588,43 @@ export function UnifiedSettingsModal({
   const [toolEditParams, setToolEditParams] = useState('');
   const [toolEditHint, setToolEditHint] = useState('');
 
+  // Only initialize & refresh when transitioning from closed -> open
+  const wasOpenRef = useRef(false);
   useEffect(() => {
-    if (open) {
+    if (open && !wasOpenRef.current) {
       navigateTo(initialTab);
       setDraft(settings);
       setFeedback(null);
       setKeyDrafts({});
+      setSkillDrawer(null);
+      setShowDagCreate(false);
       onRefreshDags();
       onRefreshSkills();
       onRefreshTools();
     }
+    wasOpenRef.current = open;
   }, [open, initialTab, settings, onRefreshDags, onRefreshSkills, onRefreshTools]);
 
   if (!open) return null;
 
+  /** 模型设置即时保存生效，与其他页签保持一致 */
+  const applyGatewaySettings = (
+    updater: GatewaySettings | ((prev: GatewaySettings) => GatewaySettings)
+  ) => {
+    setDraft((prev) => {
+      const next = typeof updater === 'function' ? updater(prev) : updater;
+      onSaveSettings(next);
+      return next;
+    });
+  };
+
   const installedIds = new Set(skills.map((s) => s.id));
 
-  /**
-   * DAG / 技能 / 工具 三个列表共用的“调整中”样式：
-   * 被调整的条目整张卡片变色（淡蓝底 + 蓝色描边），编辑面板紧接在该条目下方展开，
-   * 一眼就能看出正在调整哪一项。
-   */
   const itemCardClass = (editing: boolean) =>
     `rounded-lg border overflow-hidden transition-colors ${
       editing ? 'border-blue-300 bg-blue-50/60 ring-1 ring-blue-200' : 'border-slate-200 bg-white'
     }`;
   const EDIT_PANEL_CLASS = 'border-t border-blue-200 bg-blue-100/40 p-4 space-y-3';
-  /** 点“调整”后把该条目滚到可视区顶部，让它和紧随其下的编辑面板同时可见（面板较高时不必再手动找） */
   const revealEditingItem = (domId: string) => {
     requestAnimationFrame(() =>
       requestAnimationFrame(() =>
@@ -636,7 +727,7 @@ export function UnifiedSettingsModal({
       if (!res.ok) throw new Error(data.error || '导入失败');
       await onRefreshSkills();
       setSkillsShInput('');
-      setSkillSubTab('installed');
+      setSkillDrawer(null);
       setFeedback({
         type: 'ok',
         text: `${data.originNote}，已成功注册技能「${data.skill?.name || '新技能'}」。`,
@@ -700,15 +791,17 @@ export function UnifiedSettingsModal({
 
   const handleToggleTool = async (tool: ToolDefinition) => {
     setBusyKey(`tool_${tool.id}`);
+    setFeedback(null);
     try {
       const res = await fetch(`/api/tools/${encodeURIComponent(tool.id)}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !tool.enabled }),
       });
-      if (res.ok) {
-        await onRefreshTools();
-      }
+      if (!res.ok) throw new Error('工具状态更新失败');
+      await onRefreshTools();
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '工具状态更新失败' });
     } finally {
       setBusyKey(null);
     }
@@ -803,10 +896,10 @@ export function UnifiedSettingsModal({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'DAG 保存失败');
+      if (!res.ok) throw new Error(data.error || '工作流保存失败');
       await onRefreshDags();
       setEditingDagId(null);
-      setFeedback({ type: 'ok', text: `已保存对 DAG「${data.dag?.name || dagId}」的调整。` });
+      setFeedback({ type: 'ok', text: `已保存对工作流「${data.dag?.name || dagId}」的调整。` });
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : '保存失败' });
     } finally {
@@ -838,8 +931,8 @@ export function UnifiedSettingsModal({
       setFeedback({
         type: 'ok',
         text: dag.overriddenBuiltIn
-          ? `已将内置 DAG「${dag.name}」恢复为默认状态。`
-          : `已删除自定义 DAG「${dag.name}」。`,
+          ? `已将内置工作流「${dag.name}」恢复为默认状态。`
+          : `已删除自定义工作流「${dag.name}」。`,
       });
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : '删除失败' });
@@ -859,18 +952,19 @@ export function UnifiedSettingsModal({
         body: JSON.stringify({ naturalPrompt: dagPromptInput.trim(), settings: draft }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '编译 DAG 失败');
+      if (!res.ok) throw new Error(data.error || '创建工作流失败');
       await onRefreshDags();
       setDagPromptInput('');
+      setShowDagCreate(false);
       setFeedback({
         type: 'ok',
         text:
           data.governanceAction === 'replaced'
-            ? `防重策略已生效：覆盖更新了同类 DAG「${data.dag?.name}」。`
-            : `已编译并持久化 DAG「${data.dag?.name}」（共 ${data.dag?.nodes?.length || 0} 个节点）。`,
+            ? `防重策略已生效：覆盖更新了同类工作流「${data.dag?.name}」。`
+            : `已创建并保存工作流「${data.dag?.name}」（共 ${data.dag?.nodes?.length || 0} 个阶段）。`,
       });
     } catch (err) {
-      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '编译 DAG 失败' });
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '创建工作流失败' });
     } finally {
       setBusyKey(null);
     }
@@ -887,8 +981,8 @@ export function UnifiedSettingsModal({
         type: 'ok',
         text:
           data.removedCount > 0
-            ? `已去重合并 ${data.removedCount} 个重复 DAG：${(data.mergedNames || []).join('；')}`
-            : '当前所有 DAG 无重复冲突。',
+            ? `已去重合并 ${data.removedCount} 个重复工作流：${(data.mergedNames || []).join('；')}`
+            : '当前所有工作流无重复冲突。',
       });
     } finally {
       setBusyKey(null);
@@ -914,9 +1008,9 @@ export function UnifiedSettingsModal({
     }
   };
 
-  const handleSaveRuntimeKey = async (keyId: RuntimeKeyId, clear = false) => {
-    const val = clear ? '' : (keyDrafts[keyId] || '').trim();
-    if (!clear && !val) return;
+  const saveKeyValue = async (keyId: RuntimeKeyId, rawValue: string, clear = false): Promise<boolean> => {
+    const val = clear ? '' : rawValue.trim();
+    if (!clear && !val) return false;
     setBusyKey(`key_${keyId}`);
     setFeedback(null);
     try {
@@ -937,11 +1031,17 @@ export function UnifiedSettingsModal({
           ? `已清除本地配置的 ${keyId}。`
           : `已保存 ${keyId}（仅服务端持久化，前端不回显明文）。`,
       });
+      return true;
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : '密钥更新失败' });
+      return false;
     } finally {
       setBusyKey(null);
     }
+  };
+
+  const handleSaveRuntimeKey = async (keyId: RuntimeKeyId, clear = false) => {
+    await saveKeyValue(keyId, keyDrafts[keyId] || '', clear);
   };
 
   const handoff = (title: string, prompt: string) => {
@@ -952,7 +1052,20 @@ export function UnifiedSettingsModal({
   const tavilyConfigured = Boolean(keys.find((k) => k.keyId === 'TAVILY_API_KEY')?.configured);
   const configuredKeyCount = keys.filter((k) => k.configured).length;
   const activeMemoryCount = cognition.memories.filter((m) => m.status === 'active').length;
-  const gatewayDirty = JSON.stringify(draft) !== JSON.stringify(settings);
+  const pendingProposalsCount = cognition.proposals.filter((p) => p.status === 'pending').length;
+  const enabledTasteCount = cognition.tasteRules.filter((r) => r.enabled).length;
+
+  const webSearchTool = tools.find((t) => t.id === 'web_search');
+  const advancedTools = tools.filter((t) => t.id !== 'web_search');
+
+  const footerHint =
+    activeGroup === 'models'
+      ? '模型选择、调度参数与密钥配置均即时保存生效。'
+      : activeGroup === 'capabilities'
+        ? '技能、工作流与权限策略修改均即时保存；也可转入新会话让助手共创。'
+        : activeGroup === 'knowledge'
+          ? '业务记忆、输出规范与词典修改即时生效；准则修改提案需手动审批。'
+          : '外部世界连接按业务域绑定，开关与策略调整即时生效。';
 
   return (
     <div
@@ -971,7 +1084,7 @@ export function UnifiedSettingsModal({
                 工作台系统设置
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                模型网关与密钥 · 技能工具与工作流编排 · 记忆认知与词典 · 外部世界与数据缺口
+                模型与密钥 · 技能与工作流 · 记忆与词典 · 外部世界
               </p>
             </div>
             <button
@@ -1002,7 +1115,6 @@ export function UnifiedSettingsModal({
               <span className="text-[11px] text-slate-400 tabular-nums">
                 ({configuredKeyCount}/{keys.length})
               </span>
-              {gatewayDirty && <span className="w-1.5 h-1.5 rounded-full bg-blue-600" title="模型路由有未保存修改" />}
             </button>
 
             <button
@@ -1018,9 +1130,9 @@ export function UnifiedSettingsModal({
               }`}
             >
               <Blocks className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>技能与编排</span>
+              <span>技能与工作流</span>
               <span className="text-[11px] text-slate-400 tabular-nums">
-                ({skills.length + tools.length + dags.length})
+                ({skills.length + dags.length})
               </span>
             </button>
 
@@ -1037,7 +1149,7 @@ export function UnifiedSettingsModal({
               }`}
             >
               <Brain className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>知识与词典</span>
+              <span>记忆与词典</span>
               <span className="text-[11px] text-slate-400 tabular-nums">({activeMemoryCount})</span>
             </button>
 
@@ -1061,7 +1173,7 @@ export function UnifiedSettingsModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {/* Secondary segmented nav for consolidated groups */}
+          {/* Secondary segmented nav */}
           {activeGroup === 'models' && (
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
               <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70">
@@ -1075,7 +1187,7 @@ export function UnifiedSettingsModal({
                   }`}
                 >
                   <Cpu className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
-                  <span>模型路由与熔断</span>
+                  <span>模型选择与调度</span>
                 </button>
                 <button
                   type="button"
@@ -1093,11 +1205,6 @@ export function UnifiedSettingsModal({
                   </span>
                 </button>
               </div>
-              {modelsSubTab === 'keys' && gatewayDirty && (
-                <span className="text-[11px] text-blue-700 font-medium">
-                  双层模型配置有未保存修改（可在下方直接保存）
-                </span>
-              )}
             </div>
           )}
 
@@ -1114,21 +1221,8 @@ export function UnifiedSettingsModal({
                   }`}
                 >
                   <Blocks className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
-                  <span>技能中心</span>
+                  <span>技能</span>
                   <span className="font-mono text-[11px] text-slate-400 tabular-nums">{skills.length}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setCapabilitiesSubTab('tools')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    capabilitiesSubTab === 'tools'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Wrench className="w-3.5 h-3.5 text-slate-700" strokeWidth={1.5} />
-                  <span>工具中心</span>
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{tools.length}</span>
                 </button>
                 <button
                   type="button"
@@ -1140,20 +1234,20 @@ export function UnifiedSettingsModal({
                   }`}
                 >
                   <Workflow className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
-                  <span>工作流 DAG</span>
+                  <span>工作流</span>
                   <span className="font-mono text-[11px] text-slate-400 tabular-nums">{dags.length}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={() => setCapabilitiesSubTab('policy')}
+                  onClick={() => setCapabilitiesSubTab('advanced')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    capabilitiesSubTab === 'policy'
+                    capabilitiesSubTab === 'advanced'
                       ? 'bg-white text-slate-900 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
-                  <span>防重与冲突策略</span>
+                  <span>高级与权限</span>
                 </button>
               </div>
             </div>
@@ -1164,16 +1258,46 @@ export function UnifiedSettingsModal({
               <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70">
                 <button
                   type="button"
-                  onClick={() => setKnowledgeSubTab('cognition')}
+                  onClick={() => setKnowledgeSubTab('memory')}
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    knowledgeSubTab === 'cognition'
+                    knowledgeSubTab === 'memory'
                       ? 'bg-white text-slate-900 shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
                   <Brain className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
-                  <span>记忆 · Soul · Taste</span>
+                  <span>业务记忆</span>
                   <span className="font-mono text-[11px] text-slate-400 tabular-nums">{activeMemoryCount}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKnowledgeSubTab('soul')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    knowledgeSubTab === 'soul'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Shield className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                  <span>人设与准则</span>
+                  {pendingProposalsCount > 0 && (
+                    <span className="font-mono text-[11px] text-amber-700 tabular-nums">
+                      {pendingProposalsCount}待批
+                    </span>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setKnowledgeSubTab('taste')}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    knowledgeSubTab === 'taste'
+                      ? 'bg-white text-slate-900 shadow-2xs'
+                      : 'text-slate-600 hover:text-slate-900'
+                  }`}
+                >
+                  <Compass className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
+                  <span>输出品味</span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{enabledTasteCount}</span>
                 </button>
                 <button
                   type="button"
@@ -1184,15 +1308,16 @@ export function UnifiedSettingsModal({
                       : 'text-slate-600 hover:text-slate-900'
                   }`}
                 >
-                  <BookOpen className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                  <BookOpen className="w-3.5 h-3.5 text-slate-700" strokeWidth={1.5} />
                   <span>会议词典</span>
                 </button>
               </div>
             </div>
           )}
 
-          {activeGroup === 'knowledge' && knowledgeSubTab === 'cognition' && (
+          {activeGroup === 'knowledge' && knowledgeSubTab !== 'glossary' && (
             <CognitionSettingsPanel
+              section={knowledgeSubTab}
               snapshot={cognition}
               onRefreshCognition={onRefreshCognition}
               onFeedback={setFeedback}
@@ -1208,102 +1333,112 @@ export function UnifiedSettingsModal({
             <WorldSettingsPanel onFeedback={setFeedback} gatewaySettings={settings} isActive={activeGroup === 'world'} />
           </div>
 
+          {/* 1. 模型与密钥 */}
           {activeGroup === 'models' && modelsSubTab === 'gateway' && (
             <div className="space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-2.5 text-xs text-slate-600">
-                <span>
-                  系统严格双层调度：轻量层默认<code className="font-mono text-slate-800">关闭</code>思考，强推理层默认{' '}
-                  <code className="font-mono text-slate-800">high</code>（模型不支持时按其能力就近降级，可在每个档位的「思考强度」单独调整）；模型密钥与 Tavily 搜索密钥在「服务商与搜索密钥」统一配置。
-                </span>
-                <button
-                  type="button"
-                  onClick={() => setModelsSubTab('keys')}
-                  className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0"
-                >
-                  <KeyRound className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>前往配置密钥</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-                </button>
-              </div>
-
               <TierEditor
-                title="一、轻量小模型层（主路由 · Fast Tier）"
-                subtitle="优先承担意图确认、技能路由、Tavily 搜索摘要、常规 SQL 与文档问答（思考默认：关闭）。"
+                title="一、日常默认模型（快速响应）"
+                subtitle="优先承担意图路由、联网摘要、常规表格与文档问答（默认关闭深度思考）。"
                 tierKind="small"
                 value={draft.lightweight}
                 providers={providers}
-                onChange={(lightweight) => setDraft((d) => ({ ...d, lightweight }))}
+                onChange={(lightweight) => applyGatewaySettings((d) => ({ ...d, lightweight }))}
+                onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
                 onJumpToKeys={() => setModelsSubTab('keys')}
               />
 
               <TierEditor
-                title="二、强推理大模型层（熔断升级 · Escalation Tier）"
-                subtitle="当轻量模型 SQL 连续失败或超出推理步数上限时，自动读取交接摘要接管任务（思考默认：High）。"
+                title="二、复杂任务模型（深度推理）"
+                subtitle="当常规模型多次报错或遇到复杂分析、桌面生成任务时自动接管（默认开启 High 思考）。"
                 tierKind="large"
                 value={draft.escalation}
                 providers={providers}
-                onChange={(escalation) => setDraft((d) => ({ ...d, escalation }))}
+                onChange={(escalation) => applyGatewaySettings((d) => ({ ...d, escalation }))}
+                onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
                 onJumpToKeys={() => setModelsSubTab('keys')}
               />
 
-              <div className="rounded-lg border border-slate-200 p-4 bg-white space-y-3">
-                <div className="flex items-center justify-between gap-4">
-                  <div>
-                    <h4 className="text-sm font-semibold text-slate-900">三、步数熔断与升级交接策略</h4>
-                    <p className="text-xs text-slate-500 mt-0.5">
-                      确定性计数器拦截小模型死循环，不依赖模型自我评估
-                    </p>
-                  </div>
-                  <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800">
-                    <input
-                      type="checkbox"
-                      checked={draft.autoEscalate}
-                      onChange={(e) => setDraft((d) => ({ ...d, autoEscalate: e.target.checked }))}
-                      className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                    />
-                    <span>启用自动熔断升级</span>
-                  </label>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="font-medium text-slate-700">轻量层最大推理步数</span>
-                      <span className="font-mono tabular-nums text-slate-900 font-semibold">
-                        {draft.maxSteps} 步
-                      </span>
+              {/* 高级调度与熔断参数（默认折叠） */}
+              <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setShowAdvancedGateway((v) => !v)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900">高级调度与熔断参数</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                      自动熔断升级：{draft.autoEscalate ? '已开启' : '已关闭'} · 轻量上限 {draft.maxSteps} 步 · SQL 报错阈值 {draft.sqlErrorThreshold} 次
                     </div>
-                    <input
-                      type="range"
-                      min={2}
-                      max={6}
-                      step={1}
-                      value={draft.maxSteps}
-                      onChange={(e) => setDraft((d) => ({ ...d, maxSteps: Number(e.target.value) }))}
-                      className="w-full accent-blue-600"
-                    />
                   </div>
+                  {showAdvancedGateway ? (
+                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.5} />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.5} />
+                  )}
+                </button>
 
-                  <div>
-                    <div className="flex items-center justify-between text-xs mb-1">
-                      <span className="font-medium text-slate-700">SQL 报错熔断阈值</span>
-                      <span className="font-mono tabular-nums text-slate-900 font-semibold">
-                        {draft.sqlErrorThreshold} 次
-                      </span>
+                {showAdvancedGateway && (
+                  <div className="border-t border-slate-100 p-4 space-y-3">
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-xs font-medium text-slate-800">步数熔断与升级交接策略</div>
+                        <p className="text-[11px] text-slate-500 mt-0.5">
+                          用确定性计数器拦截轻量模型死循环，达到阈值后交接给复杂任务模型继续完成
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800 whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          checked={draft.autoEscalate}
+                          onChange={(e) => applyGatewaySettings((d) => ({ ...d, autoEscalate: e.target.checked }))}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span>启用自动熔断升级</span>
+                      </label>
                     </div>
-                    <input
-                      type="range"
-                      min={1}
-                      max={4}
-                      step={1}
-                      value={draft.sqlErrorThreshold}
-                      onChange={(e) =>
-                        setDraft((d) => ({ ...d, sqlErrorThreshold: Number(e.target.value) }))
-                      }
-                      className="w-full accent-blue-600"
-                    />
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="font-medium text-slate-700">日常模型最大推理步数</span>
+                          <span className="font-mono tabular-nums text-slate-900 font-semibold">
+                            {draft.maxSteps} 步
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={2}
+                          max={6}
+                          step={1}
+                          value={draft.maxSteps}
+                          onChange={(e) => applyGatewaySettings((d) => ({ ...d, maxSteps: Number(e.target.value) }))}
+                          className="w-full accent-blue-600"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="font-medium text-slate-700">SQL 报错熔断阈值</span>
+                          <span className="font-mono tabular-nums text-slate-900 font-semibold">
+                            {draft.sqlErrorThreshold} 次
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={4}
+                          step={1}
+                          value={draft.sqlErrorThreshold}
+                          onChange={(e) =>
+                            applyGatewaySettings((d) => ({ ...d, sqlErrorThreshold: Number(e.target.value) }))
+                          }
+                          className="w-full accent-blue-600"
+                        />
+                      </div>
+                    </div>
                   </div>
-                </div>
+                )}
               </div>
             </div>
           )}
@@ -1316,8 +1451,8 @@ export function UnifiedSettingsModal({
                 return (
                   <div key={cat} className="space-y-2.5">
                     <div className="flex items-center justify-between">
-                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 uppercase tracking-wider">
-                        <span>{cat === 'search' ? '一、联网搜索服务密钥' : '二、大模型网关与服务商密钥'}</span>
+                      <h3 className="flex items-center gap-1.5 text-xs font-semibold text-slate-700">
+                        <span>{cat === 'search' ? '一、联网搜索服务密钥' : '二、大模型服务商密钥'}</span>
                         <TipIcon>
                           {cat === 'search' ? (
                             <p>
@@ -1341,9 +1476,9 @@ export function UnifiedSettingsModal({
                         <button
                           type="button"
                           onClick={() => setModelsSubTab('gateway')}
-                          className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline"
+                          className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline whitespace-nowrap"
                         >
-                          <span>返回模型网关切换模型</span>
+                          <span>返回选择模型</span>
                           <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
                         </button>
                       )}
@@ -1364,11 +1499,12 @@ export function UnifiedSettingsModal({
                               <span className="text-sm font-semibold text-slate-900">
                                 {item.label}
                               </span>
-                              <code className="text-[11px] font-mono px-1.5 py-0.5 rounded bg-slate-100 text-slate-700">
+                              <span className="text-slate-300">·</span>
+                              <code className="text-[11px] font-mono text-slate-600">
                                 {item.keyId}
                               </code>
                             </div>
-                            <div className="flex items-center gap-1.5 text-xs shrink-0">
+                            <div className="flex items-center gap-1.5 text-xs shrink-0 whitespace-nowrap">
                               {item.configured ? (
                                 <>
                                   <CheckCircle2
@@ -1469,57 +1605,550 @@ export function UnifiedSettingsModal({
             </div>
           )}
 
-          {activeGroup === 'capabilities' && capabilitiesSubTab === 'dag' && (
+          {/* 2. 技能与工作流 - 技能 */}
+          {activeGroup === 'capabilities' && capabilitiesSubTab === 'skills' && (
             <div className="space-y-4">
-              {/* 子导航：与技能中心对齐（已安装与调整 / 新建），右侧是去重合并 */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
-                  {[
-                    { id: 'installed', label: `已安装与调整 (${dags.length})` },
-                    { id: 'create', label: '新建' },
-                  ].map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() => setDagSubTab(item.id as 'installed' | 'create')}
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-                        dagSubTab === item.id
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-2 text-[11px]">
                   <button
                     type="button"
-                    disabled={busyKey === 'dag_dedupe'}
-                    onClick={handleDedupeDags}
-                    className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium"
+                    onClick={() => setSkillDrawer((d) => (d === 'create_test' ? null : 'create_test'))}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                      skillDrawer === 'create_test'
+                        ? 'border-blue-600 bg-blue-600 text-white'
+                        : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                    }`}
                   >
-                    {busyKey === 'dag_dedupe' ? '去重中...' : 'DAG 去重合并'}
+                    <Sparkles className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>AI 生成技能</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSkillDrawer((d) => (d === 'skills_sh' ? null : 'skills_sh'))}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                      skillDrawer === 'skills_sh'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <DownloadCloud className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>从 skills.sh 导入</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setSkillDrawer((d) => (d === 'templates' ? null : 'templates'))}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                      skillDrawer === 'templates'
+                        ? 'border-slate-900 bg-slate-900 text-white'
+                        : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                    }`}
+                  >
+                    <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    <span>预置模板库 ({templates.length})</span>
                   </button>
                 </div>
+
+                <button
+                  type="button"
+                  disabled={busyKey === 'skill_dedupe'}
+                  onClick={handleDedupeSkills}
+                  className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50 font-medium whitespace-nowrap"
+                >
+                  {busyKey === 'skill_dedupe' ? '去重中...' : '技能去重合并'}
+                </button>
               </div>
 
-              {dagSubTab === 'create' && (
+              {skillDrawer === 'skills_sh' && (
                 <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
-                  <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-start justify-between gap-4">
                     <div>
-                      <h4 className="text-sm font-semibold text-slate-900">新建或智能编译 DAG 状态机</h4>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        输入自然语言描述节点阶段与字数控制目标，系统自动编译为可复用状态机，也可直接在会话里对话创建。
+                      <h3 className="text-sm font-semibold text-slate-900">
+                        从 skills.sh 导入开源技能
+                      </h3>
+                      <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                        支持输入 <code className="font-mono text-slate-700">skills.sh</code> 链接（如{' '}
+                        <code className="font-mono">https://skills.sh/anthropics/skills/frontend-design</code>
+                        ）、Slug 或直接输入技能名称。
                       </p>
                     </div>
+                    <button
+                      type="button"
+                      onClick={() => setSkillDrawer(null)}
+                      aria-label="收起导入面板"
+                      className="p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-4 h-4" strokeWidth={1.5} />
+                    </button>
+                  </div>
+
+                  <input
+                    type="text"
+                    value={skillsShInput}
+                    onChange={(e) => setSkillsShInput(e.target.value)}
+                    placeholder="输入 skills.sh 技能名称、Slug 或完整 https://skills.sh/... 链接"
+                    className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-600"
+                  />
+
+                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
+                    <span>常用示例:</span>
+                    {[
+                      'https://skills.sh/anthropics/skills/frontend-design',
+                      'vercel-labs/agent-skills/react-best-practices',
+                      'pdf-processing',
+                    ].map((ex) => (
+                      <button
+                        key={ex}
+                        type="button"
+                        onClick={() => setSkillsShInput(ex)}
+                        className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:border-slate-300 font-mono text-slate-700"
+                      >
+                        {ex}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      disabled={!skillsShInput.trim()}
+                      onClick={() =>
+                        handoff(
+                          `导入技能 · ${skillsShInput.trim().slice(0, 18)}`,
+                          `请帮我从 skills.sh 导入技能「${skillsShInput.trim()}」（调用 import_skills_sh 工具），注册后总结该技能的核心规则并用一个示例验证一下它的效果。`
+                        )
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
+                    >
+                      <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      <span>转入新会话导入并测试</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={!skillsShInput.trim() || busyKey === 'import_sh'}
+                      onClick={handleImportSkillsSh}
+                      className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0"
+                    >
+                      {busyKey === 'import_sh' ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                      ) : (
+                        <DownloadCloud className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      )}
+                      <span>立即导入并安装</span>
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {skillDrawer === 'create_test' && (
+                <div className="space-y-3">
+                  <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+                    <div className="flex items-start justify-between gap-4">
+                      <div>
+                        <h3 className="text-sm font-semibold text-slate-900">
+                          调用大模型生成新技能并试跑验证
+                        </h3>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          用自然语言描述目标与规约，系统会生成完整技能指令并立即用测试输入验证效果。
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setSkillDrawer(null)}
+                        aria-label="收起生成面板"
+                        className="p-1 text-slate-400 hover:text-slate-700"
+                      >
+                        <X className="w-4 h-4" strokeWidth={1.5} />
+                      </button>
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        技能目标与能力描述
+                      </label>
+                      <textarea
+                        rows={3}
+                        value={goalPrompt}
+                        onChange={(e) => setGoalPrompt(e.target.value)}
+                        placeholder="例如：创建一个「SQL 性能与表结构评审」技能，当用户给出 SQL 或表设计时，逐条排查索引缺失、N+1 查询与命名规范并给出优化版 SQL。"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        测试输入样例（可选，留空将自动模拟业务输入）
+                      </label>
+                      <input
+                        type="text"
+                        value={testPrompt}
+                        onChange={(e) => setTestPrompt(e.target.value)}
+                        placeholder="例如：帮我评审这条 SQL：SELECT * FROM orders WHERE YEAR(created_at) = 2025;"
+                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
+                      <button
+                        type="button"
+                        disabled={!goalPrompt.trim()}
+                        onClick={() =>
+                          handoff(
+                            '共创并测试新技能',
+                            `我想创建一个新技能并立即在对话中测试：\n需求描述：${goalPrompt.trim()}\n${testPrompt.trim() ? `测试样例：${testPrompt.trim()}` : '请帮我设计一条真实测试样例'}\n请先调用 install_skill 创建注册，然后立刻执行一次实测输出并给出改进建议。`
+                          )
+                        }
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <span>转入新会话共创并测试</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={!goalPrompt.trim() || busyKey === 'create_test'}
+                        onClick={handleCreateAndTestSkill}
+                        className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 whitespace-nowrap shrink-0"
+                      >
+                        {busyKey === 'create_test' ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                        ) : (
+                          <Play className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        )}
+                        <span>立即生成并运行测试</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {testResult && (
+                    <div className="rounded-lg border border-emerald-200 bg-white p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
+                        <div className="text-xs font-semibold text-slate-900">
+                          测试验收结果 · {testResult.skill.name}
+                        </div>
+                        <span className="text-[11px] font-mono text-slate-500 tabular-nums">
+                          {testResult.durationMs}ms
+                        </span>
+                      </div>
+                      <div className="text-xs text-slate-600">
+                        <span className="font-medium text-slate-800">测试输入：</span>
+                        {testResult.testPrompt}
+                      </div>
+                      <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed max-h-52 overflow-y-auto">
+                        {testResult.testOutput}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {skillDrawer === 'templates' && (
+                <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-slate-900">预置扩展模板库</h3>
+                    <button
+                      type="button"
+                      onClick={() => setSkillDrawer(null)}
+                      aria-label="收起模板库"
+                      className="p-1 text-slate-400 hover:text-slate-700"
+                    >
+                      <X className="w-4 h-4" strokeWidth={1.5} />
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                    {templates.map((tpl) => {
+                      const isInstalled = installedIds.has(tpl.id);
+                      return (
+                        <div
+                          key={tpl.id}
+                          className="rounded-lg border border-slate-200 bg-slate-50/50 p-3.5 flex flex-col justify-between gap-3"
+                        >
+                          <div>
+                            <div className="flex items-center justify-between gap-2">
+                              <span className="text-sm font-semibold text-slate-900 truncate">
+                                {tpl.name}
+                              </span>
+                              <span className="text-[11px] text-slate-500 shrink-0">
+                                {tpl.category}
+                              </span>
+                            </div>
+                            <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                              {tpl.description}
+                            </p>
+                          </div>
+
+                          <div className="flex justify-end">
+                            <button
+                              type="button"
+                              disabled={isInstalled || busyKey === `tpl_${tpl.id}`}
+                              onClick={() => handleInstallTemplate(tpl.id)}
+                              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                                isInstalled
+                                  ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
+                                  : 'border border-slate-200 bg-white text-slate-900 hover:bg-slate-50'
+                              }`}
+                            >
+                              {busyKey === `tpl_${tpl.id}` ? (
+                                <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
+                              ) : isInstalled ? (
+                                <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
+                              ) : (
+                                <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                              )}
+                              <span>{isInstalled ? '已安装' : '一键安装'}</span>
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* 已安装技能列表始终可见 */}
+              <div className="space-y-2.5">
+                {skills.map((skill) => {
+                  const isExpanded = expandedSkillId === skill.id;
+                  const isEditing = editingSkillId === skill.id;
+                  return (
+                    <div
+                      key={skill.id}
+                      id={`edit-item-skill-${skill.id}`}
+                      className={itemCardClass(isEditing)}
+                    >
+                      <div className="flex items-start justify-between gap-4 p-4">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <span className="text-sm font-semibold text-slate-900 truncate">
+                              {skill.name}
+                            </span>
+                            <span className="text-xs text-slate-400">·</span>
+                            <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
+                              {skill.sourceLabel || (skill.builtIn ? '系统内置' : '自定义')}
+                            </span>
+                          </div>
+                          <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                            {skill.description}
+                          </p>
+                          <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
+                            {skill.triggers.length > 0 && (
+                              <span className="truncate max-w-[420px]">
+                                触发词: {skill.triggers.slice(0, 6).join(' / ')}
+                              </span>
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => setExpandedSkillId(isExpanded ? null : skill.id)}
+                              className="text-blue-600 hover:underline font-medium"
+                            >
+                              {isExpanded ? '收起指令' : '查看指令'}
+                            </button>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (isEditing) {
+                                setEditingSkillId(null);
+                              } else {
+                                startEditingSkill(skill);
+                                revealEditingItem(`edit-item-skill-${skill.id}`);
+                              }
+                            }}
+                            title="在线调整此技能"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                          >
+                            <Pencil className="w-3 h-3" strokeWidth={1.5} />
+                            <span>{isEditing ? '取消' : '调整'}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
+                              handoff(
+                                `调整技能 · ${skill.name}`,
+                                `请帮我查看并优化调整现有技能「${skill.name}」（skillId: ${skill.id}）。\n当前描述：${skill.description}\n当前指令：\n${skill.instructions}\n\n请先询问我希望侧重改进哪方面，或直接给出 2-3 条优化建议后调用 update_skill 完成更新并做一次验证测试。`
+                              )
+                            }
+                            title="转入新会话通过对话调整此技能"
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                          >
+                            <ArrowUpRight className="w-3 h-3" strokeWidth={1.5} />
+                            <span>会话调整</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={busyKey === `toggle_${skill.id}`}
+                            onClick={() => handleToggleSkill(skill)}
+                            className={`px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                              skill.enabled
+                                ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                                : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
+                            }`}
+                          >
+                            {skill.enabled ? '已启用' : '已停用'}
+                          </button>
+
+                          {(!skill.builtIn || skill.overriddenBuiltIn) && (
+                            <button
+                              type="button"
+                              disabled={busyKey === `del_${skill.id}`}
+                              onClick={() => handleDeleteSkill(skill)}
+                              title={skill.overriddenBuiltIn ? '恢复内置默认' : '卸载此技能'}
+                              className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors"
+                            >
+                              {skill.overriddenBuiltIn ? (
+                                <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                              ) : (
+                                <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                              )}
+                            </button>
+                          )}
+                        </div>
+                      </div>
+
+                      {isEditing && (
+                        <div className={EDIT_PANEL_CLASS}>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                技能名称
+                              </label>
+                              <input
+                                type="text"
+                                value={editName}
+                                onChange={(e) => setEditName(e.target.value)}
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                              />
+                            </div>
+                            <div>
+                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                触发关键词（逗号分隔）
+                              </label>
+                              <input
+                                type="text"
+                                value={editTriggers}
+                                onChange={(e) => setEditTriggers(e.target.value)}
+                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                              />
+                            </div>
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                              功能简介
+                            </label>
+                            <input
+                              type="text"
+                              value={editDesc}
+                              onChange={(e) => setEditDesc(e.target.value)}
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                            />
+                          </div>
+                          <div>
+                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                              执行指令与输出规约
+                            </label>
+                            <textarea
+                              rows={4}
+                              value={editInstructions}
+                              onChange={(e) => setEditInstructions(e.target.value)}
+                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-800"
+                            />
+                          </div>
+                          <div className="space-y-2">
+                            <div className="text-[11px] text-slate-600 font-medium">可使用能力:</div>
+                            <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5 text-xs text-slate-700">
+                              {tools.map((t) => (
+                                <label
+                                  key={t.id}
+                                  title={t.id}
+                                  className="inline-flex items-center gap-1.5 cursor-pointer"
+                                >
+                                  <input
+                                    type="checkbox"
+                                    checked={editTools.includes(t.id)}
+                                    onChange={(e) =>
+                                      setEditTools((prev) =>
+                                        e.target.checked
+                                          ? [...prev, t.id]
+                                          : prev.filter((x) => x !== t.id)
+                                      )
+                                    }
+                                    className="rounded border-slate-300 text-blue-600"
+                                  />
+                                  <span className="text-xs">{t.name}</span>
+                                </label>
+                              ))}
+                            </div>
+                            <div className="flex justify-end pt-1">
+                              <button
+                                type="button"
+                                disabled={busyKey === `edit_${skill.id}`}
+                                onClick={() => handleSaveSkillEdit(skill.id)}
+                                className="px-3.5 py-1.5 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
+                              >
+                                保存调整
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      )}
+
+                      {isExpanded && !isEditing && (
+                        <div className="border-t border-slate-100 bg-slate-50 px-4 py-3 text-xs font-mono text-slate-700 whitespace-pre-wrap leading-relaxed">
+                          {skill.instructions}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* 2. 技能与工作流 - 工作流 */}
+          {activeGroup === 'capabilities' && capabilitiesSubTab === 'dag' && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <button
+                  type="button"
+                  onClick={() => setShowDagCreate((v) => !v)}
+                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
+                    showDagCreate
+                      ? 'border-slate-900 bg-slate-900 text-white'
+                      : 'border-slate-200 bg-white text-slate-800 hover:bg-slate-50'
+                  }`}
+                >
+                  <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <span>{showDagCreate ? '收起新建' : '新建工作流'}</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={busyKey === 'dag_dedupe'}
+                  onClick={handleDedupeDags}
+                  className="px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs text-slate-700 hover:bg-slate-50 font-medium whitespace-nowrap"
+                >
+                  {busyKey === 'dag_dedupe' ? '去重中...' : '工作流去重合并'}
+                </button>
+              </div>
+
+              {showDagCreate && (
+                <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-900">新建或智能生成多阶段工作流</h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      描述希望串联的执行阶段与字数预算要求，系统将自动编排并保存，也可转入对话共同设计。
+                    </p>
                   </div>
                   <textarea
                     rows={2}
                     value={dagPromptInput}
                     onChange={(e) => setDagPromptInput(e.target.value)}
-                    placeholder="例如：帮我设计一个「技术架构方案评审」DAG：Planner 拆解模块与1800字预算 -> SectionWriter 分节拟稿 -> BudgetTracker 控制字数 -> Verifier 安全红队挑刺 -> Reviewer 统稿输出 DOCX。"
+                    placeholder="例如：帮我设计一个「技术架构方案评审」工作流：规划大纲与1800字预算 -> 分节拟稿 -> 核验字数 -> 红队挑刺 -> 终稿输出 DOCX。"
                     className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
                   />
                   <div className="flex flex-wrap items-center justify-end gap-2">
@@ -1528,14 +2157,14 @@ export function UnifiedSettingsModal({
                       disabled={!dagPromptInput.trim()}
                       onClick={() =>
                         handoff(
-                          '会话创建 DAG',
-                          `请调用 create_dag 工具为我设计并保存如下多阶段 DAG 状态机，然后简要展示节点流转结构：\n${dagPromptInput.trim()}`
+                          '会话创建工作流',
+                          `请调用 create_dag 工具为我设计并保存如下多阶段工作流，然后简要展示各阶段结构：\n${dagPromptInput.trim()}`
                         )
                       }
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap"
                     >
                       <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      <span>转入新会话共创 DAG</span>
+                      <span>转入新会话共创</span>
                     </button>
                     <button
                       type="button"
@@ -1548,13 +2177,12 @@ export function UnifiedSettingsModal({
                       ) : (
                         <Workflow className="w-3.5 h-3.5" strokeWidth={1.5} />
                       )}
-                      <span>立即编译并保存</span>
+                      <span>立即生成并保存</span>
                     </button>
                   </div>
                 </div>
               )}
 
-              {dagSubTab === 'installed' && (
               <div className="space-y-2.5">
                 {dags.map((dag) => {
                   const isEditing = editingDagId === dag.id;
@@ -1571,15 +2199,17 @@ export function UnifiedSettingsModal({
                               <span className="text-sm font-semibold text-slate-900">
                                 {dag.name}
                               </span>
-                              <code className="text-[11px] font-mono text-slate-500">{dag.id}</code>
                               <span className="text-xs text-slate-400">·</span>
                               <span className="text-xs text-slate-500">
-                                {dag.sourceLabel || (dag.builtIn ? '系统内置 DAG' : '自定义 DAG')}
+                                {dag.sourceLabel || (dag.builtIn ? '系统内置' : '自定义')}
                               </span>
                               {dag.defaultWordBudget && (
-                                <span className="px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-[11px] font-mono text-blue-700">
-                                  {dag.defaultWordBudget.min}~{dag.defaultWordBudget.max} 字
-                                </span>
+                                <>
+                                  <span className="text-xs text-slate-400">·</span>
+                                  <span className="text-[11px] font-mono tabular-nums text-blue-700">
+                                    {dag.defaultWordBudget.min}~{dag.defaultWordBudget.max} 字
+                                  </span>
+                                </>
                               )}
                             </div>
                             <p className="mt-1 text-xs text-slate-600 leading-relaxed">
@@ -1608,8 +2238,8 @@ export function UnifiedSettingsModal({
                               type="button"
                               onClick={() =>
                                 handoff(
-                                  `运行 DAG · ${dag.name.slice(0, 14)}`,
-                                  `请使用「${dag.name}」工作流（${dag.id}）帮我撰写一份主题为《AgentPod 轻量路由器与 DAG 状态机架构实践》的深度报告${dag.defaultWordBudget ? `，总字数控制在 ${dag.defaultWordBudget.min}~${dag.defaultWordBudget.max} 字` : ''}。`
+                                  `试运行 · ${dag.name.slice(0, 14)}`,
+                                  `请使用「${dag.name}」工作流（${dag.id}）帮我撰写一份主题为《AgentPod 轻量路由器与工作流实践》的深度报告${dag.defaultWordBudget ? `，总字数控制在 ${dag.defaultWordBudget.min}~${dag.defaultWordBudget.max} 字` : ''}。`
                                 )
                               }
                               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
@@ -1636,7 +2266,7 @@ export function UnifiedSettingsModal({
                                 type="button"
                                 disabled={busyKey === `dag_del_${dag.id}`}
                                 onClick={() => handleDeleteDag(dag)}
-                                title={dag.overriddenBuiltIn ? '恢复内置默认 DAG' : '删除此 DAG'}
+                                title={dag.overriddenBuiltIn ? '恢复内置默认工作流' : '删除此工作流'}
                                 className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors"
                               >
                                 {dag.overriddenBuiltIn ? (
@@ -1663,7 +2293,7 @@ export function UnifiedSettingsModal({
                               >
                                 <span className="font-medium">{node.name}</span>
                                 <span className="text-[10px] opacity-75">
-                                  {node.tier === 'escalation' ? '强推理' : '轻量'}
+                                  {node.tier === 'escalation' ? '强推理' : '快速'}
                                 </span>
                               </div>
                               {idx < dag.nodes.length - 1 && (
@@ -1685,7 +2315,7 @@ export function UnifiedSettingsModal({
                           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                             <div>
                               <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                DAG 名称
+                                工作流名称
                               </label>
                               <input
                                 type="text"
@@ -1749,7 +2379,7 @@ export function UnifiedSettingsModal({
 
                           <div className="space-y-2">
                             <div className="text-[11px] font-medium text-slate-700">
-                              节点执行编排与模型层级（不写死模型，动态取系统双层配置）
+                              各阶段模型档位（动态采用当前全局「日常 / 复杂任务模型」配置）
                             </div>
                             {dagEditNodes.map((node, nIdx) => (
                               <div
@@ -1785,8 +2415,8 @@ export function UnifiedSettingsModal({
                                     }
                                     className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
                                   >
-                                    <option value="lightweight">轻量模型层 (Low/Min)</option>
-                                    <option value="escalation">强推理模型层 (High)</option>
+                                    <option value="lightweight">快速模型（日常档）</option>
+                                    <option value="escalation">强推理模型（复杂档）</option>
                                   </select>
                                 </div>
                                 <textarea
@@ -1812,7 +2442,7 @@ export function UnifiedSettingsModal({
                               onClick={() => handleSaveDagEdit(dag.id)}
                               className="px-3.5 py-1.5 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
                             >
-                              保存 DAG 调整
+                              保存调整
                             </button>
                           </div>
                         </div>
@@ -1821,21 +2451,20 @@ export function UnifiedSettingsModal({
                   );
                 })}
               </div>
-              )}
             </div>
           )}
 
-          {activeGroup === 'capabilities' && capabilitiesSubTab === 'policy' && (
+          {/* 2. 技能与工作流 - 高级与权限 */}
+          {activeGroup === 'capabilities' && capabilitiesSubTab === 'advanced' && (
             <div className="space-y-4">
-              {/* 全局设置：目前只有「防重复与冲突替换策略」，对 DAG 与技能同时生效 */}
+              {/* 1) 防重复与冲突策略 */}
               <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
                 <div className="flex items-center gap-2">
                   <ShieldCheck className="w-4 h-4 text-blue-600 shrink-0" strokeWidth={1.5} />
                   <div>
-                    <h3 className="text-sm font-semibold text-slate-900">防重复与冲突替换策略</h3>
+                    <h3 className="text-sm font-semibold text-slate-900">新建与导入冲突处理策略</h3>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      全局作用于工作流 DAG 与技能：新建时遇到同名或高重合触发词的处理方式。DAG 保存在服务端{' '}
-                      <code className="font-mono">.agentpod_dags.json</code>，跨会话与 A/B 对比永久复用。
+                      同时作用于技能与工作流：遇到同名或触发词高度重叠的新增定义时的处理方式。
                     </p>
                   </div>
                 </div>
@@ -1846,17 +2475,17 @@ export function UnifiedSettingsModal({
                       {
                         id: 'replace' as ConflictPolicy,
                         title: '覆盖替换（推荐默认）',
-                        desc: '同名或高重合触发词时，直接原地更新已有 DAG/Skill，绝不产生重复项',
+                        desc: '同名或高重合触发词时，直接原地更新已有项，不产生重复条目',
                       },
                       {
                         id: 'block' as ConflictPolicy,
                         title: '冲突拦截提示',
-                        desc: '检测到重复定义时拒绝新建，强制模型或用户改为调用 update 定向修改',
+                        desc: '检测到重复定义时拒绝新建，引导改用定向修改更新原项',
                       },
                       {
                         id: 'create_copy' as ConflictPolicy,
                         title: '自动保留副本',
-                        desc: '保留旧版本，为新版本自动追加序号区分（适合实验对比）',
+                        desc: '保留旧版本，为新版本自动追加编号区分（适合实验对比）',
                       },
                     ]
                   ).map((opt) => (
@@ -1881,716 +2510,264 @@ export function UnifiedSettingsModal({
                   ))}
                 </div>
               </div>
-            </div>
-          )}
 
-          {activeGroup === 'capabilities' && capabilitiesSubTab === 'skills' && (
-            <div className="space-y-4">
-              {/* Sub-navigation inside Skill Center + Dedupe Governance */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-200 pb-3">
-                <div className="flex flex-wrap items-center gap-2">
-                  {[
-                    { id: 'installed', label: `已安装与调整 (${skills.length})` },
-                    { id: 'skills_sh', label: '从 skills.sh 导入' },
-                    { id: 'create_test', label: '大模型创建并测试' },
-                    { id: 'templates', label: '扩展模板库' },
-                  ].map((item) => (
-                    <button
-                      key={item.id}
-                      type="button"
-                      onClick={() =>
-                        setSkillSubTab(
-                          item.id as 'installed' | 'skills_sh' | 'create_test' | 'templates'
-                        )
-                      }
-                      className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-                        skillSubTab === item.id
-                          ? 'border-slate-900 bg-slate-900 text-white'
-                          : 'border-slate-200 bg-white text-slate-700 hover:border-slate-300'
-                      }`}
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-2 text-[11px]">
+              {/* 2) 面向用户的联网能力开关 */}
+              {webSearchTool && (
+                <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0 flex-1">
+                    <div className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0 text-slate-700">
+                      <Globe className="w-4 h-4" strokeWidth={1.5} />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm font-semibold text-slate-900">实时联网检索</span>
+                        <span className="text-slate-300">·</span>
+                        <button
+                          type="button"
+                          onClick={() => navigateTo('keys')}
+                          className={`text-xs font-medium hover:underline ${
+                            tavilyConfigured ? 'text-emerald-700' : 'text-amber-700'
+                          }`}
+                        >
+                          {tavilyConfigured ? 'Tavily Key 已就绪' : '未配置 Tavily Key → 前往配置'}
+                        </button>
+                      </div>
+                      <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                        允许助手在回答新闻、行业资料或实时数据时检索公开网页并附带引用链接。
+                      </p>
+                    </div>
+                  </div>
                   <button
                     type="button"
-                    disabled={busyKey === 'skill_dedupe'}
-                    onClick={handleDedupeSkills}
-                    className="px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 font-medium"
+                    disabled={busyKey === `tool_${webSearchTool.id}`}
+                    onClick={() => handleToggleTool(webSearchTool)}
+                    className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap ${
+                      webSearchTool.enabled
+                        ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                        : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
+                    }`}
                   >
-                    {busyKey === 'skill_dedupe' ? '去重中...' : '技能去重合并'}
+                    {webSearchTool.enabled ? '已启用' : '已停用'}
                   </button>
                 </div>
-              </div>
-
-              {skillSubTab === 'skills_sh' && (
-                <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-4">
-                  <div className="flex items-start justify-between gap-4">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        从 skills.sh 导入开源 Agent Skill
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-1 leading-relaxed">
-                        支持输入 <code className="font-mono text-slate-700">skills.sh</code> 链接（如{' '}
-                        <code className="font-mono">https://skills.sh/anthropics/skills/frontend-design</code>
-                        ）、Slug（如 <code className="font-mono">vercel-labs/agent-skills/pptx</code>）或直接输入技能名称。
-                      </p>
-                    </div>
-                  </div>
-
-                  <input
-                    type="text"
-                    value={skillsShInput}
-                    onChange={(e) => setSkillsShInput(e.target.value)}
-                    placeholder="输入 skills.sh 技能名称、Slug 或完整 https://skills.sh/... 链接"
-                    className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-xs font-mono text-slate-900 focus:outline-none focus:border-blue-600"
-                  />
-
-                  <div className="flex flex-wrap items-center gap-2 text-[11px] text-slate-500">
-                    <span>常用示例:</span>
-                    {[
-                      'https://skills.sh/anthropics/skills/frontend-design',
-                      'vercel-labs/agent-skills/react-best-practices',
-                      'pdf-processing',
-                    ].map((ex) => (
-                      <button
-                        key={ex}
-                        type="button"
-                        onClick={() => setSkillsShInput(ex)}
-                        className="px-2 py-0.5 rounded border border-slate-200 bg-slate-50 hover:border-slate-300 font-mono text-slate-700"
-                      >
-                        {ex}
-                      </button>
-                    ))}
-                  </div>
-
-                  <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-                    <button
-                      type="button"
-                      disabled={!skillsShInput.trim()}
-                      onClick={() =>
-                        handoff(
-                          `导入技能 · ${skillsShInput.trim().slice(0, 18)}`,
-                          `请帮我从 skills.sh 导入技能「${skillsShInput.trim()}」（调用 import_skills_sh 工具），注册后总结该技能的核心规则并用一个示例验证一下它的效果。`
-                        )
-                      }
-                      className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
-                    >
-                      <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      <span>转入新会话导入并测试</span>
-                    </button>
-
-                    <button
-                      type="button"
-                      disabled={!skillsShInput.trim() || busyKey === 'import_sh'}
-                      onClick={handleImportSkillsSh}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 disabled:opacity-40 whitespace-nowrap shrink-0"
-                    >
-                      {busyKey === 'import_sh' ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                      ) : (
-                        <DownloadCloud className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      )}
-                      <span>立即抓取编译并安装</span>
-                    </button>
-                  </div>
-                </div>
               )}
 
-              {skillSubTab === 'create_test' && (
-                <div className="space-y-4">
-                  <div className="rounded-lg border border-slate-200 bg-white p-5 space-y-3.5">
-                    <div>
-                      <h3 className="text-sm font-semibold text-slate-900">
-                        调用大模型创建新技能并沙箱测试
-                      </h3>
-                      <p className="text-xs text-slate-500 mt-0.5">
-                        描述你的需求，系统会调用强推理模型生成完整 Skill 指令规约，并立即使用测试样例试运行验证效果。
-                      </p>
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        技能目标与能力描述
-                      </label>
-                      <textarea
-                        rows={3}
-                        value={goalPrompt}
-                        onChange={(e) => setGoalPrompt(e.target.value)}
-                        placeholder="例如：创建一个「SQL 性能与表结构评审」技能，当用户给出 SQL 或表设计时，逐条排查索引缺失、N+1 查询与命名规范并给出优化版 SQL。"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
-                      />
-                    </div>
-
-                    <div>
-                      <label className="block text-xs font-medium text-slate-700 mb-1">
-                        测试输入样例（可选，留空将自动模拟业务输入）
-                      </label>
-                      <input
-                        type="text"
-                        value={testPrompt}
-                        onChange={(e) => setTestPrompt(e.target.value)}
-                        placeholder="例如：帮我评审这条 SQL：SELECT * FROM orders WHERE YEAR(created_at) = 2025;"
-                        className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
-                      />
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-end gap-2.5 pt-2 border-t border-slate-100">
-                      <button
-                        type="button"
-                        disabled={!goalPrompt.trim()}
-                        onClick={() =>
-                          handoff(
-                            '共创并测试新技能',
-                            `我想创建一个新技能并立即在对话中测试：\n需求描述：${goalPrompt.trim()}\n${testPrompt.trim() ? `测试样例：${testPrompt.trim()}` : '请帮我设计一条真实测试样例'}\n请先调用 install_skill 创建注册，然后立刻执行一次实测输出并给出改进建议。`
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-md border border-slate-300 bg-white text-slate-800 text-xs font-medium hover:bg-slate-50 disabled:opacity-40 whitespace-nowrap shrink-0"
-                      >
-                        <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        <span>转入新会话共创并测试</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        disabled={!goalPrompt.trim() || busyKey === 'create_test'}
-                        onClick={handleCreateAndTestSkill}
-                        className="inline-flex items-center gap-1.5 px-4 py-2 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 whitespace-nowrap shrink-0"
-                      >
-                        {busyKey === 'create_test' ? (
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                        ) : (
-                          <Play className="w-3.5 h-3.5" strokeWidth={1.5} />
-                        )}
-                        <span>立即创建并运行测试</span>
-                      </button>
-                    </div>
-                  </div>
-
-                  {testResult && (
-                    <div className="rounded-lg border border-emerald-200 bg-white p-4 space-y-2.5">
-                      <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-2">
-                        <div className="text-xs font-semibold text-slate-900">
-                          测试验收结果 · {testResult.skill.name}
-                        </div>
-                        <span className="text-[11px] font-mono text-slate-500 tabular-nums">
-                          {testResult.durationMs}ms
-                        </span>
-                      </div>
-                      <div className="text-xs text-slate-600">
-                        <span className="font-medium text-slate-800">测试输入：</span>
-                        {testResult.testPrompt}
-                      </div>
-                      <div className="rounded-md border border-slate-200 bg-slate-50 p-3 text-xs text-slate-800 whitespace-pre-wrap leading-relaxed max-h-60 overflow-y-auto">
-                        {testResult.testOutput}
-                      </div>
-                    </div>
-                  )}
-                </div>
-              )}
-
-              {skillSubTab === 'installed' && (
-                <div className="space-y-2.5">
-                  {skills.map((skill) => {
-                    const isExpanded = expandedSkillId === skill.id;
-                    const isEditing = editingSkillId === skill.id;
-                    return (
-                      <div
-                        key={skill.id}
-                        id={`edit-item-skill-${skill.id}`}
-                        className={itemCardClass(isEditing)}
-                      >
-                        <div className="flex items-start justify-between gap-4 p-4">
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-2">
-                              <span className="text-sm font-semibold text-slate-900 truncate">
-                                {skill.name}
-                              </span>
-                              <span className="text-xs text-slate-400">·</span>
-                              <span className="text-xs text-slate-500 whitespace-nowrap shrink-0">
-                                {skill.sourceLabel || (skill.builtIn ? '系统内置' : '自定义')}
-                              </span>
-                            </div>
-                            <p className="mt-1 text-xs text-slate-600 leading-relaxed">
-                              {skill.description}
-                            </p>
-                            <div className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
-                              <span>工具: {skill.tools.join(', ')}</span>
-                              {skill.triggers.length > 0 && (
-                                <>
-                                  <span aria-hidden="true">·</span>
-                                  <span className="truncate max-w-[360px]">
-                                    触发词: {skill.triggers.slice(0, 6).join(' / ')}
-                                  </span>
-                                </>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setExpandedSkillId(isExpanded ? null : skill.id)}
-                                className="text-blue-600 hover:underline font-medium"
-                              >
-                                {isExpanded ? '收起指令' : '查看指令'}
-                              </button>
-                            </div>
-                          </div>
-
-                          <div className="flex items-center gap-1.5 shrink-0">
-                            <button
-                              type="button"
-                              onClick={() => {
-                                if (isEditing) {
-                                  setEditingSkillId(null);
-                                } else {
-                                  startEditingSkill(skill);
-                                  revealEditingItem(`edit-item-skill-${skill.id}`);
-                                }
-                              }}
-                              title="在线调整此技能"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                            >
-                              <Pencil className="w-3 h-3" strokeWidth={1.5} />
-                              <span>{isEditing ? '取消' : '调整'}</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handoff(
-                                  `调整技能 · ${skill.name}`,
-                                  `请帮我查看并优化调整现有技能「${skill.name}」（skillId: ${skill.id}）。\n当前描述：${skill.description}\n当前指令：\n${skill.instructions}\n\n请先询问我希望侧重改进哪方面，或直接给出 2-3 条优化建议后调用 update_skill 完成更新并做一次验证测试。`
-                                )
-                              }
-                              title="转入新会话通过对话调整此技能"
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                            >
-                              <ArrowUpRight className="w-3 h-3" strokeWidth={1.5} />
-                              <span>会话调整</span>
-                            </button>
-
-                            <button
-                              type="button"
-                              disabled={busyKey === `toggle_${skill.id}`}
-                              onClick={() => handleToggleSkill(skill)}
-                              className={`px-2.5 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap shrink-0 ${
-                                skill.enabled
-                                  ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-                                  : 'border-slate-200 bg-slate-50 text-slate-600 hover:bg-slate-100'
-                              }`}
-                            >
-                              {skill.enabled ? '已启用' : '已停用'}
-                            </button>
-
-                            {(!skill.builtIn || skill.overriddenBuiltIn) && (
-                              <button
-                                type="button"
-                                disabled={busyKey === `del_${skill.id}`}
-                                onClick={() => handleDeleteSkill(skill)}
-                                title={skill.overriddenBuiltIn ? '恢复内置默认' : '卸载此技能'}
-                                className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors"
-                              >
-                                {skill.overriddenBuiltIn ? (
-                                  <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                ) : (
-                                  <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                                )}
-                              </button>
-                            )}
-                          </div>
-                        </div>
-
-                        {isEditing && (
-                          <div className={EDIT_PANEL_CLASS}>
-                            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                              <div>
-                                <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                  技能名称
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editName}
-                                  onChange={(e) => setEditName(e.target.value)}
-                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                                />
-                              </div>
-                              <div>
-                                <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                  触发关键词（逗号分隔）
-                                </label>
-                                <input
-                                  type="text"
-                                  value={editTriggers}
-                                  onChange={(e) => setEditTriggers(e.target.value)}
-                                  className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                                />
-                              </div>
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                功能简介
-                              </label>
-                              <input
-                                type="text"
-                                value={editDesc}
-                                onChange={(e) => setEditDesc(e.target.value)}
-                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                执行指令与输出规约
-                              </label>
-                              <textarea
-                                rows={4}
-                                value={editInstructions}
-                                onChange={(e) => setEditInstructions(e.target.value)}
-                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-800"
-                              />
-                            </div>
-                            <div className="flex flex-wrap items-center justify-between gap-3">
-                              <div className="flex flex-wrap items-center gap-2 text-xs text-slate-700">
-                                <span className="text-[11px] text-slate-500">关联工具:</span>
-                                {(['run_sql', 'emit_report_ui', 'web_search', 'create_artifact'] as SkillToolId[]).map(
-                                  (tid) => (
-                                    <label key={tid} className="inline-flex items-center gap-1 cursor-pointer">
-                                      <input
-                                        type="checkbox"
-                                        checked={editTools.includes(tid)}
-                                        onChange={(e) =>
-                                          setEditTools((prev) =>
-                                            e.target.checked
-                                              ? [...prev, tid]
-                                              : prev.filter((x) => x !== tid)
-                                          )
-                                        }
-                                        className="rounded border-slate-300 text-blue-600"
-                                      />
-                                      <span className="font-mono text-[11px]">{tid}</span>
-                                    </label>
-                                  )
-                                )}
-                              </div>
-                              <button
-                                type="button"
-                                disabled={busyKey === `edit_${skill.id}`}
-                                onClick={() => handleSaveSkillEdit(skill.id)}
-                                className="px-3.5 py-1.5 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
-                              >
-                                保存调整
-                              </button>
-                            </div>
-                          </div>
-                        )}
-
-                        {isExpanded && !isEditing && (
-                          <div className="border-t border-slate-100 bg-slate-50 px-4 py-3 text-xs font-mono text-slate-700 whitespace-pre-wrap leading-relaxed">
-                            {skill.instructions}
-                          </div>
-                        )}
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-
-              {skillSubTab === 'templates' && (
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                  {templates.map((tpl) => {
-                    const isInstalled = installedIds.has(tpl.id);
-                    return (
-                      <div
-                        key={tpl.id}
-                        className="rounded-lg border border-slate-200 bg-white p-4 flex flex-col justify-between gap-3"
-                      >
-                        <div>
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-sm font-semibold text-slate-900 truncate">
-                              {tpl.name}
-                            </span>
-                            <span className="text-[11px] text-slate-500 shrink-0">
-                              {tpl.category}
-                            </span>
-                          </div>
-                          <p className="mt-1.5 text-xs text-slate-600 leading-relaxed">
-                            {tpl.description}
-                          </p>
-                          <div className="mt-2 text-[11px] font-mono text-slate-400">
-                            工具: {tpl.tools.join(' · ')}
-                          </div>
-                        </div>
-
-                        <div className="flex justify-end">
-                          <button
-                            type="button"
-                            disabled={isInstalled || busyKey === `tpl_${tpl.id}`}
-                            onClick={() => handleInstallTemplate(tpl.id)}
-                            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                              isInstalled
-                                ? 'border border-emerald-200 bg-emerald-50 text-emerald-700'
-                                : 'border border-slate-200 bg-white text-slate-900 hover:bg-slate-50'
-                            }`}
-                          >
-                            {busyKey === `tpl_${tpl.id}` ? (
-                              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                            ) : isInstalled ? (
-                              <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            ) : (
-                              <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            )}
-                            <span>{isInstalled ? '已安装' : '一键安装'}</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </div>
-          )}
-
-              {activeGroup === 'capabilities' && capabilitiesSubTab === 'tools' && (
-            <div className="space-y-3">
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs text-slate-600 leading-relaxed">
-                <span>
-                  工具中心控制 Agent 运行时可调用的底层原子工具权限。其中联网检索（web_search）使用 Tavily + 系统轻量模型摘要。
-                </span>
+              {/* 3) 折叠的底层系统工具权限（排障/高级定制用） */}
+              <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
                 <button
                   type="button"
-                  onClick={() => navigateTo('keys')}
-                  className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-700 whitespace-nowrap shrink-0"
+                  onClick={() => setShowAdvancedTools((v) => !v)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
                 >
-                  <KeyRound className="w-3.5 h-3.5" strokeWidth={1.5} />
-                  <span>{tavilyConfigured ? '管理 Tavily Key' : '配置 Tavily Key'}</span>
-                  <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  <div>
+                    <div className="text-xs font-semibold text-slate-900">
+                      底层系统工具权限（排障与高级定制，{advancedTools.length} 项）
+                    </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      包含 SQL 查询、看板渲染、文件生成、记忆写入与外部世界底层能力；日常无需改动
+                    </div>
+                  </div>
+                  {showAdvancedTools ? (
+                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.5} />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.5} />
+                  )}
                 </button>
-              </div>
 
-              <div className="grid grid-cols-1 gap-2.5">
-                {tools.map((tool) => {
-                  const Icon = TOOL_ICON_MAP[tool.id] || Wrench;
-                  const isEditingTool = editingToolId === tool.id;
-                  return (
-                    <div
-                      key={tool.id}
-                      id={`edit-item-tool-${tool.id}`}
-                      className={itemCardClass(isEditingTool)}
-                    >
-                      <div className="p-4 flex items-start justify-between gap-4">
-                        <div className="flex items-start gap-3 min-w-0 flex-1">
-                          <div className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0 mt-0.5 text-slate-700">
-                            <Icon className="w-4 h-4" strokeWidth={1.5} />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                              <span className="text-sm font-semibold text-slate-900">
-                                {tool.name}
-                              </span>
-                              <span className="text-xs text-slate-400">·</span>
-                              <span className="font-mono text-xs text-blue-700">{tool.id}</span>
-                              <span className="text-xs text-slate-400">·</span>
-                              <span className="text-xs text-slate-500">{tool.category}</span>
-                              {tool.overriddenBuiltIn && (
-                                <span className="px-1.5 py-0.5 rounded border border-blue-200 bg-blue-50 text-[10px] font-medium text-blue-700">
-                                  已自定义持久化
-                                </span>
-                              )}
-                              {tool.id === 'web_search' && (
+                {showAdvancedTools && (
+                  <div className="border-t border-slate-200 p-4 space-y-3 bg-slate-50/50">
+                    <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900 leading-relaxed">
+                      <strong>注意：</strong>底层工具是模型执行数据分析、图表渲染、文档生成的核心接口，禁用后对应能力会失效。若需管理 ERP / MES / QMS 等外部业务系统的查询与操作权限，建议前往「外部世界」按业务系统开关。
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5">
+                      {advancedTools.map((tool) => {
+                        const Icon = TOOL_ICON_MAP[tool.id] || Wrench;
+                        const isEditingTool = editingToolId === tool.id;
+                        return (
+                          <div
+                            key={tool.id}
+                            id={`edit-item-tool-${tool.id}`}
+                            className={itemCardClass(isEditingTool)}
+                          >
+                            <div className="p-3.5 flex items-start justify-between gap-4">
+                              <div className="flex items-start gap-3 min-w-0 flex-1">
+                                <div className="w-7 h-7 rounded-md border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0 mt-0.5 text-slate-700">
+                                  <Icon className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex flex-wrap items-center gap-2">
+                                    <span className="text-xs font-semibold text-slate-900">
+                                      {tool.name}
+                                    </span>
+                                    <span className="text-slate-300">·</span>
+                                    <span className="font-mono text-[11px] text-blue-700">{tool.id}</span>
+                                    <span className="text-slate-300">·</span>
+                                    <span className="text-[11px] text-slate-500">{tool.category}</span>
+                                    {tool.overriddenBuiltIn && (
+                                      <>
+                                        <span className="text-slate-300">·</span>
+                                        <span className="text-[11px] font-medium text-blue-700">
+                                          已自定义
+                                        </span>
+                                      </>
+                                    )}
+                                  </div>
+                                  <p className="mt-1 text-xs text-slate-600 leading-relaxed">
+                                    {tool.description}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div className="flex items-center gap-1.5 shrink-0">
                                 <button
                                   type="button"
-                                  onClick={() => navigateTo('keys')}
-                                  className={`inline-flex items-center gap-1 px-2 py-0.5 rounded text-[11px] font-medium border ${
-                                    tavilyConfigured
-                                      ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
-                                      : 'border-amber-200 bg-amber-50 text-amber-800 hover:bg-amber-100'
+                                  onClick={() => {
+                                    if (isEditingTool) {
+                                      setEditingToolId(null);
+                                    } else {
+                                      startEditingTool(tool);
+                                      revealEditingItem(`edit-item-tool-${tool.id}`);
+                                    }
+                                  }}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                                >
+                                  <Pencil className="w-3 h-3" strokeWidth={1.5} />
+                                  <span>{isEditingTool ? '取消' : '调整'}</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  onClick={() => handoff(`测试工具 · ${tool.name}`, tool.testPromptHint)}
+                                  className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                                >
+                                  <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                  <span>测试</span>
+                                </button>
+
+                                <button
+                                  type="button"
+                                  disabled={busyKey === `tool_${tool.id}`}
+                                  onClick={() => handleToggleTool(tool)}
+                                  className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap ${
+                                    tool.enabled
+                                      ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                                      : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
                                   }`}
                                 >
-                                  <span>
-                                    {tavilyConfigured ? 'Tavily Key 已就绪' : '未配置 Tavily Key →'}
-                                  </span>
+                                  {tool.enabled ? '已启用' : '已停用'}
                                 </button>
-                              )}
+
+                                {tool.overriddenBuiltIn && (
+                                  <button
+                                    type="button"
+                                    disabled={busyKey === `tool_reset_${tool.id}`}
+                                    onClick={() => handleResetTool(tool)}
+                                    title="恢复工具默认说明"
+                                    className="p-1 rounded-md border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors"
+                                  >
+                                    <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+                                  </button>
+                                )}
+                              </div>
                             </div>
-                            <p className="mt-1 text-xs text-slate-600 leading-relaxed">
-                              {tool.description}
-                            </p>
-                            <div className="mt-1.5 text-[11px] font-mono text-slate-400 truncate">
-                              参数签名: ({tool.parametersSummary})
-                            </div>
-                          </div>
-                        </div>
 
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              {
-                                if (isEditingTool) {
-                                  setEditingToolId(null);
-                                } else {
-                                  startEditingTool(tool);
-                                  revealEditingItem(`edit-item-tool-${tool.id}`);
-                                }
-                              }
-                            }
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                          >
-                            <Pencil className="w-3 h-3" strokeWidth={1.5} />
-                            <span>{isEditingTool ? '取消' : '调整'}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={() => handoff(`测试工具 · ${tool.name}`, tool.testPromptHint)}
-                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                          >
-                            <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            <span>测试</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={busyKey === `tool_${tool.id}`}
-                            onClick={() => handleToggleTool(tool)}
-                            className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap ${
-                              tool.enabled
-                                ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-                                : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
-                            }`}
-                          >
-                            {tool.enabled ? '已启用' : '已禁用'}
-                          </button>
-
-                          {tool.overriddenBuiltIn && (
-                            <button
-                              type="button"
-                              disabled={busyKey === `tool_reset_${tool.id}`}
-                              onClick={() => handleResetTool(tool)}
-                              title="恢复工具默认说明"
-                              className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-red-600 hover:border-red-200 hover:bg-red-50 transition-colors"
-                            >
-                              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
-                            </button>
-                          )}
-                        </div>
-                      </div>
-
-                      {isEditingTool && (
-                        <div className={EDIT_PANEL_CLASS}>
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                            <div>
-                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                工具展示名称
-                              </label>
-                              <input
-                                type="text"
-                                value={toolEditName}
-                                onChange={(e) => setToolEditName(e.target.value)}
-                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                              />
-                            </div>
-                            <div>
-                              <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                参数签名摘要
-                              </label>
-                              <input
-                                type="text"
-                                value={toolEditParams}
-                                onChange={(e) => setToolEditParams(e.target.value)}
-                                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900"
-                              />
-                            </div>
+                            {isEditingTool && (
+                              <div className={EDIT_PANEL_CLASS}>
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                      工具展示名称
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={toolEditName}
+                                      onChange={(e) => setToolEditName(e.target.value)}
+                                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                                    />
+                                  </div>
+                                  <div>
+                                    <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                      参数签名摘要（开发用）
+                                    </label>
+                                    <input
+                                      type="text"
+                                      value={toolEditParams}
+                                      onChange={(e) => setToolEditParams(e.target.value)}
+                                      className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-mono text-slate-900"
+                                    />
+                                  </div>
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                    功能说明
+                                  </label>
+                                  <textarea
+                                    rows={2}
+                                    value={toolEditDesc}
+                                    onChange={(e) => setToolEditDesc(e.target.value)}
+                                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                                  />
+                                </div>
+                                <div>
+                                  <label className="block text-[11px] font-medium text-slate-700 mb-1">
+                                    快捷测试提示词
+                                  </label>
+                                  <input
+                                    type="text"
+                                    value={toolEditHint}
+                                    onChange={(e) => setToolEditHint(e.target.value)}
+                                    className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
+                                  />
+                                </div>
+                                <div className="flex justify-end">
+                                  <button
+                                    type="button"
+                                    disabled={busyKey === `tool_edit_${tool.id}`}
+                                    onClick={() => handleSaveToolEdit(tool.id)}
+                                    className="px-3.5 py-1.5 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
+                                  >
+                                    保存工具调整
+                                  </button>
+                                </div>
+                              </div>
+                            )}
                           </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                              功能说明
-                            </label>
-                            <textarea
-                              rows={2}
-                              value={toolEditDesc}
-                              onChange={(e) => setToolEditDesc(e.target.value)}
-                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                            />
-                          </div>
-                          <div>
-                            <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                              快捷测试提示词
-                            </label>
-                            <input
-                              type="text"
-                              value={toolEditHint}
-                              onChange={(e) => setToolEditHint(e.target.value)}
-                              className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
-                            />
-                          </div>
-                          <div className="flex justify-end">
-                            <button
-                              type="button"
-                              disabled={busyKey === `tool_edit_${tool.id}`}
-                              onClick={() => handleSaveToolEdit(tool.id)}
-                              className="px-3.5 py-1.5 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-700"
-                            >
-                              保存工具调整
-                            </button>
-                          </div>
-                        </div>
-                      )}
+                        );
+                      })}
                     </div>
-                  );
-                })}
+                  </div>
+                )}
               </div>
             </div>
           )}
         </div>
 
-        {/* Footer */}
-        <div className="flex items-center justify-between px-5 py-3.5 bg-white border-t border-slate-200">
-          {activeGroup === 'models' && (modelsSubTab === 'gateway' || gatewayDirty) ? (
-            <>
+        {/* Footer（所有页签统一即时保存语义） */}
+        <div className="flex items-center justify-between gap-4 px-5 py-3.5 bg-white border-t border-slate-200">
+          <div className="flex items-center gap-3 min-w-0">
+            {activeGroup === 'models' && modelsSubTab === 'gateway' && (
               <button
                 type="button"
-                onClick={() => setDraft(DEFAULT_GATEWAY_SETTINGS)}
-                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-md hover:bg-slate-100 transition-colors"
+                onClick={() => {
+                  applyGatewaySettings(DEFAULT_GATEWAY_SETTINGS);
+                  setFeedback({ type: 'ok', text: '已恢复默认模型配置并即时生效。' });
+                }}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 rounded-md hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
               >
                 <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>恢复默认模型配置</span>
+                <span>恢复默认模型</span>
               </button>
-
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={onClose}
-                  className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
-                >
-                  取消
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    onSaveSettings(draft);
-                    onClose();
-                  }}
-                  className="px-4 py-2 text-xs font-medium text-white bg-blue-600 rounded-md hover:bg-blue-700 transition-colors"
-                >
-                  保存并应用
-                </button>
-              </div>
-            </>
-          ) : (
-            <>
-              <span className="text-xs text-slate-500">
-                提示：涉及技能创建、skills.sh 导入或微调均可直接点击「转入新会话」在对话中完成
-              </span>
-              <button
-                type="button"
-                onClick={onClose}
-                className="px-4 py-2 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 transition-colors"
-              >
-                完成
-              </button>
-            </>
-          )}
+            )}
+            <span className="text-xs text-slate-500 truncate">{footerHint}</span>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+          >
+            完成
+          </button>
         </div>
       </div>
     </div>

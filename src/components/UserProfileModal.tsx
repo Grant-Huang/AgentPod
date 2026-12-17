@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import type { ChatFontSize, GlobalUsageStats, TokenUsage } from '../shared/types';
 import { useAuth } from '../auth/AuthGate';
+import { HeaderToast, type HeaderToastMessage } from './HeaderToast';
 
 interface UserProfileModalProps {
   open: boolean;
@@ -48,12 +49,12 @@ export function UserProfileModal({
   const { authRequired, user: authUser, logout } = useAuth();
   const [tab, setTab] = useState<'usage' | 'memory' | 'account'>('usage');
   const [memoryDraft, setMemoryDraft] = useState(userMemoryNote);
-  const [savedFlag, setSavedFlag] = useState(false);
+  const [toast, setToast] = useState<HeaderToastMessage | null>(null);
 
   useEffect(() => {
     if (open) {
       setMemoryDraft(userMemoryNote);
-      setSavedFlag(false);
+      setToast(null);
     }
   }, [open, userMemoryNote]);
 
@@ -71,7 +72,8 @@ export function UserProfileModal({
       aria-labelledby="user-profile-title"
     >
       <div className="w-full max-w-2xl rounded-xl border border-slate-200 bg-slate-50 shadow-2xl overflow-hidden flex flex-col max-h-[88vh]">
-        <div className="bg-white border-b border-slate-200 px-5 pt-4">
+        <div className="relative bg-white border-b border-slate-200 px-5 pt-4">
+          <HeaderToast message={toast} onClose={() => setToast(null)} testId="profile-header-toast" />
           <div className="flex items-center justify-between gap-3 pb-3">
             <div className="flex items-center gap-2.5">
               <div className="w-8 h-8 rounded-full border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-700">
@@ -82,7 +84,7 @@ export function UserProfileModal({
                   个人工作空间 · AgentPod
                 </h2>
                 <p className="text-xs text-slate-500">
-                  管理 Token 用量统计、全局记忆偏好与账号连接状态
+                  管理个人 Token 用量、对话字号、随手备忘与登录状态
                 </p>
               </div>
             </div>
@@ -119,7 +121,7 @@ export function UserProfileModal({
               }`}
             >
               <BrainCircuit className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>全局记忆与个性化</span>
+              <span>界面与个人偏好</span>
             </button>
             <button
               type="button"
@@ -273,35 +275,32 @@ export function UserProfileModal({
                   />
                   <div>
                     <h3 className="text-xs font-semibold text-slate-900">
-                      全局用户记忆与个性化偏好
+                      个人随手备忘（仅保存在当前浏览器）
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      在此填写你的身份背景、常用行业术语或输出风格，所有新建会话与 Agent 路由都会自动参考。
+                      适合填写你的个人岗位背景或临时交代；长期业务口径、指标定义与输出规范请放入下方「系统设置 · 记忆与词典」。
                     </p>
                   </div>
                 </div>
 
                 <textarea
-                  rows={5}
+                  rows={4}
                   value={memoryDraft}
                   onChange={(e) => setMemoryDraft(e.target.value)}
-                  placeholder="例如：我是产品与数据分析负责人，日常偏好结论先行 + 要点分条 + 必要时直接输出可执行 SQL 或 Markdown 简报。"
+                  placeholder="例如：我是生产运营负责人，偏好结论先行 + 要点分条，展示数字时请标明时间口径。"
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
                 />
 
-                <div className="flex items-center justify-between">
-                  <span className="text-[11px] text-emerald-700">
-                    {savedFlag ? '已保存并应用到工作台全局上下文' : ''}
-                  </span>
+                <div className="flex items-center justify-end">
                   <button
                     type="button"
                     onClick={() => {
                       onSaveMemoryNote(memoryDraft);
-                      setSavedFlag(true);
+                      setToast({ type: 'ok', text: '已保存个人随手备忘并应用到当前对话上下文。' });
                     }}
                     className="px-4 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
                   >
-                    保存个性化记忆
+                    保存个人备忘
                   </button>
                 </div>
               </div>
@@ -310,12 +309,12 @@ export function UserProfileModal({
                 <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
                   <div>
                     <div className="text-xs font-semibold text-slate-900">
-                      结构化记忆库 · Soul 宪章 · Taste 品味契约
+                      业务记忆 · 人设准则 · 输出品味（服务端持久化）
                     </div>
                     <p className="text-[11px] text-slate-500 mt-0.5">
                       {cognitionSummary
-                        ? `当前 ${cognitionSummary.activeMemories} 条生效记忆${cognitionSummary.disputedMemories > 0 ? `（${cognitionSummary.disputedMemories} 条冲突待裁决）` : ''} · ${cognitionSummary.activeTaste} 条品味规则${cognitionSummary.pendingProposals > 0 ? ` · ${cognitionSummary.pendingProposals} 条 Soul 提案待批` : ''}`
-                        : '管理 800-token 预算检索、冲突口径裁决与 A/B 对比品味规则'}
+                        ? `当前 ${cognitionSummary.activeMemories} 条生效记忆${cognitionSummary.disputedMemories > 0 ? `（${cognitionSummary.disputedMemories} 条冲突待裁决）` : ''} · ${cognitionSummary.activeTaste} 条输出规则${cognitionSummary.pendingProposals > 0 ? ` · ${cognitionSummary.pendingProposals} 条准则提案待批` : ''}`
+                        : '管理长期业务口径、冲突裁决与全局输出品味规范'}
                     </p>
                   </div>
                   <button
@@ -326,7 +325,7 @@ export function UserProfileModal({
                     }}
                     className="px-3.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap"
                   >
-                    前往结构化记忆与品味中心 →
+                    前往设置 · 记忆与词典 →
                   </button>
                 </div>
               )}

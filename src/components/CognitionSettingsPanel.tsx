@@ -3,12 +3,10 @@ import {
   AlertTriangle,
   Archive,
   ArrowUpRight,
-  Brain,
   Check,
-  Compass,
+  Info,
   Plus,
   RotateCcw,
-  Shield,
   Sparkles,
   Trash2,
   X,
@@ -21,7 +19,10 @@ import type {
   TasteDimension,
 } from '../shared/types';
 
+export type CognitionSection = 'memory' | 'soul' | 'taste';
+
 interface CognitionSettingsPanelProps {
+  section: CognitionSection;
   snapshot: CognitionSnapshot;
   onRefreshCognition: () => Promise<void>;
   onFeedback: (fb: { type: 'ok' | 'err'; text: string } | null) => void;
@@ -42,13 +43,33 @@ const TASTE_DIMENSION_LABELS: Record<TasteDimension, string> = {
   slides: '幻灯片',
 };
 
+function InlineTip({ children }: { children: React.ReactNode }) {
+  return (
+    <span className="relative inline-flex group align-middle">
+      <button
+        type="button"
+        aria-label="查看说明"
+        className="inline-flex text-slate-400 hover:text-blue-600 focus:text-blue-600 focus:outline-none"
+      >
+        <Info className="w-3.5 h-3.5" strokeWidth={1.5} />
+      </button>
+      <span
+        role="tooltip"
+        className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-72 rounded-md border border-slate-200 bg-white p-2.5 text-xs font-normal leading-relaxed text-slate-600 shadow-lg group-hover:block group-focus-within:block"
+      >
+        {children}
+      </span>
+    </span>
+  );
+}
+
 export function CognitionSettingsPanel({
+  section,
   snapshot,
   onRefreshCognition,
   onFeedback,
   onHandoff,
 }: CognitionSettingsPanelProps) {
-  const [subTab, setSubTab] = useState<'memory' | 'soul' | 'taste'>('memory');
   const [busyKey, setBusyKey] = useState<string | null>(null);
 
   // Memory states
@@ -115,10 +136,10 @@ export function CognitionSettingsPanel({
         type: data.action === 'disputed' ? 'err' : 'ok',
         text:
           data.action === 'disputed'
-            ? `检测到与既有记忆存在数值或口径冲突，已标记为「待裁决」，请在下方确认保留版本。`
+            ? '检测到与既有记忆存在数值或口径冲突，已标记为「待裁决」，请在下方确认保留版本。'
             : data.action === 'updated'
-              ? `同主题记忆已自动去重并刷新。`
-              : `已写入结构化长期记忆。`,
+              ? '同主题记忆已自动去重并刷新。'
+              : '已写入长期业务记忆。',
       });
     } catch (err) {
       onFeedback({ type: 'err', text: err instanceof Error ? err.message : '写入记忆失败' });
@@ -191,11 +212,11 @@ export function CognitionSettingsPanel({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || 'Soul 宪章保存失败');
+      if (!res.ok) throw new Error(data.error || '准则保存失败');
       await onRefreshCognition();
-      onFeedback({ type: 'ok', text: 'Soul 宪章已更新（已固定在系统提示前缀以复用缓存）。' });
+      onFeedback({ type: 'ok', text: '助手身份与协作准则已保存生效。' });
     } catch (err) {
-      onFeedback({ type: 'err', text: err instanceof Error ? err.message : 'Soul 保存失败' });
+      onFeedback({ type: 'err', text: err instanceof Error ? err.message : '准则保存失败' });
     } finally {
       setBusyKey(null);
     }
@@ -215,7 +236,7 @@ export function CognitionSettingsPanel({
       await onRefreshCognition();
       onFeedback({
         type: 'ok',
-        text: decision === 'approved' ? '已批准该提案并合入 Soul 宪章。' : '已拒绝该 Soul 变更提案。',
+        text: decision === 'approved' ? '已批准该提案并合入助手准则。' : '已拒绝该准则变更提案。',
       });
     } catch (err) {
       onFeedback({ type: 'err', text: err instanceof Error ? err.message : '提案处理失败' });
@@ -242,13 +263,13 @@ export function CognitionSettingsPanel({
         }),
       });
       const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '品味规范保存失败');
+      if (!res.ok) throw new Error(data.error || '输出规则保存失败');
       await onRefreshCognition();
       setNewTasteRule('');
       setNewTasteAnti('');
-      onFeedback({ type: 'ok', text: '已新增审美与品味契约（将同步注入 DAG Reviewer 质检闸门）。' });
+      onFeedback({ type: 'ok', text: '已新增输出规范，后续回答与评审将自动遵守。' });
     } catch (err) {
-      onFeedback({ type: 'err', text: err instanceof Error ? err.message : '品味规范保存失败' });
+      onFeedback({ type: 'err', text: err instanceof Error ? err.message : '输出规则保存失败' });
     } finally {
       setBusyKey(null);
     }
@@ -282,90 +303,33 @@ export function CognitionSettingsPanel({
 
   return (
     <div className="space-y-4">
-      {/* Sub-navigation bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg">
-          <button
-            type="button"
-            onClick={() => setSubTab('memory')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-              subTab === 'memory'
-                ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Brain className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
-            <span>记忆库 Memory</span>
-            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-              {activeMemCount}
-              {disputedCount > 0 ? ` · ${disputedCount}冲突` : ''}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('soul')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-              subTab === 'soul'
-                ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Shield className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
-            <span>灵魂宪章 Soul</span>
-            {pendingProposals.length > 0 && (
-              <span className="font-mono text-[11px] text-amber-700 tabular-nums">
-                {pendingProposals.length}待批
-              </span>
-            )}
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setSubTab('taste')}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md transition-colors ${
-              subTab === 'taste'
-                ? 'bg-white text-slate-900 shadow-2xs'
-                : 'text-slate-600 hover:text-slate-900'
-            }`}
-          >
-            <Compass className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
-            <span>审美品味 Taste</span>
-            <span className="font-mono text-[11px] text-slate-400 tabular-nums">
-              {snapshot.tasteRules.filter((r) => r.enabled).length}
-            </span>
-          </button>
-        </div>
-
-        <span className="text-[11px] text-slate-500">
-          检索注入预算上限 <strong className="font-mono text-slate-700">800 tok</strong> · 写入自动冲突检测
-        </span>
-      </div>
-
-      {/* 1. MEMORY PANEL */}
-      {subTab === 'memory' && (
+      {/* 1. 业务记忆 */}
+      {section === 'memory' && (
         <div className="space-y-4">
           <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h4 className="text-sm font-semibold text-slate-900">
-                  新增结构化 L2 记忆（事实 · 指标口径 · 协作偏好）
+                <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                  <span>新增长期业务记忆</span>
+                  <InlineTip>
+                    按相关性检索注入对话，每次最多占用约 800 tokens 预算；写入时会自动与已有条目查重，数值或口径冲突会进入「冲突待裁决」。
+                  </InlineTip>
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  除手动录入外，可在对话中让助手「记住某口径」，或点击每轮回答底部的「提炼记忆」自动抽取。
+                  记录公司业务口径、常用规则与协作约定；也可在对话中直接让助手记住，或点击回答底部的「提炼记忆」。
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() =>
                   onHandoff(
-                    '测试结构化记忆写入',
+                    '测试业务记忆写入',
                     '请记住这条业务口径：我们公司的财年从每年 4 月 1 日开始计算，所有季度指标均按财年 Q1-Q4 统计。'
                   )
                 }
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
               >
-                <span>对话记忆测试</span>
+                <span>在对话中试记一条</span>
                 <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
               </button>
             </div>
@@ -375,7 +339,7 @@ export function CognitionSettingsPanel({
                 type="text"
                 value={newMemKey}
                 onChange={(e) => setNewMemKey(e.target.value)}
-                placeholder="主题键（如：财年起始月）"
+                placeholder="记忆名称（如：财年起始月）"
                 className="sm:col-span-2 px-3 py-1.5 text-xs rounded-md border border-slate-300 bg-white text-slate-900"
               />
               <select
@@ -393,8 +357,8 @@ export function CognitionSettingsPanel({
                 onChange={(e) => setNewMemScope(e.target.value as MemoryScope)}
                 className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 bg-white text-slate-900"
               >
-                <option value="global">全局作用域</option>
-                <option value="workbook">当前工作簿作用域</option>
+                <option value="global">全局生效</option>
+                <option value="workbook">仅当前工作簿</option>
               </select>
             </div>
 
@@ -413,7 +377,7 @@ export function CognitionSettingsPanel({
                 className="inline-flex items-center justify-center gap-1.5 px-4 py-1.5 rounded-md bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-50 whitespace-nowrap"
               >
                 <Plus className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span>写入记忆</span>
+                <span>保存记忆</span>
               </button>
             </div>
           </div>
@@ -435,7 +399,7 @@ export function CognitionSettingsPanel({
                   key={f.id}
                   type="button"
                   onClick={() => setMemFilter(f.id)}
-                  className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
+                  className={`px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap ${
                     memFilter === f.id
                       ? 'bg-white text-slate-900 font-medium shadow-2xs'
                       : 'text-slate-600 hover:text-slate-900'
@@ -473,7 +437,7 @@ export function CognitionSettingsPanel({
                         <span className="text-slate-300">·</span>
                         <span className="text-slate-500">
                           {mem.scope === 'workbook'
-                            ? `表:${mem.scopeRef || '工作簿'}`
+                            ? `工作簿: ${mem.scopeRef || '当前'}`
                             : '全局生效'}
                         </span>
                         <span className="text-slate-300">·</span>
@@ -555,17 +519,17 @@ export function CognitionSettingsPanel({
         </div>
       )}
 
-      {/* 2. SOUL PANEL */}
-      {subTab === 'soul' && (
+      {/* 2. 人设与准则 */}
+      {section === 'soul' && (
         <div className="space-y-4">
           {pendingProposals.length > 0 && (
             <div className="rounded-lg border border-amber-200 bg-amber-50/40 p-4 space-y-3">
               <div className="flex items-center justify-between gap-2">
                 <h4 className="text-sm font-semibold text-slate-900">
-                  待审批的 Soul 变更提案（{pendingProposals.length}）
+                  待审批的准则修改建议（{pendingProposals.length}）
                 </h4>
                 <span className="text-[11px] text-amber-800">
-                  Agent 无法静默修改宪章，必须由您点击批准
+                  助手无权擅自修改基础准则，需由您确认批准后才生效
                 </span>
               </div>
               <div className="space-y-2.5">
@@ -621,19 +585,22 @@ export function CognitionSettingsPanel({
           <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
-                <h4 className="text-sm font-semibold text-slate-900">
-                  Soul 宪法级定位与原则（KV-Cache 稳定前缀）
+                <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                  <span>助手身份定位与基础准则</span>
+                  <InlineTip>
+                    该部分固定置于每次对话请求最前面（约 300–600 tokens），以复用模型前缀缓存并确保全局约束始终稳定生效。
+                  </InlineTip>
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  保持精简稳定（约 300–600 tokens），固定置于每次请求头部以最大化复用前缀缓存。
+                  定义助手的角色定位、长期协作准则与不可逾越的事实验证边界，建议保持精简稳定。
                 </p>
               </div>
               <button
                 type="button"
                 onClick={() =>
                   onHandoff(
-                    '发起 Soul 原则变更提案',
-                    '请调用 propose_soul_update 工具发起一条 Soul 提案：以后每次输出技术或架构方案时，必须附带「回滚与止损预案」小节。'
+                    '发起准则修改建议',
+                    '请调用 propose_soul_update 工具发起一条准则建议：以后每次输出技术或架构方案时，必须附带「回滚与止损预案」小节。'
                   )
                 }
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
@@ -684,25 +651,26 @@ export function CognitionSettingsPanel({
                 onClick={handleSaveSoul}
                 className="px-4 py-2 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800"
               >
-                保存 Soul 宪章
+                保存人设与准则
               </button>
             </div>
           </div>
         </div>
       )}
 
-      {/* 3. TASTE PANEL */}
-      {subTab === 'taste' && (
+      {/* 3. 输出品味 */}
+      {section === 'taste' && (
         <div className="space-y-4">
           <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
             <div>
-              <h4 className="text-sm font-semibold text-slate-900">
-                新增审美与输出品味规范（Taste Contract）
+              <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
+                <span>新增输出风格与避坑规范</span>
+                <InlineTip>
+                  已启用的规范会自动注入全局输出要求，并在长文撰写与红蓝审校工作流的终审环节中自动排查和清洗禁用词句与版式问题。
+                </InlineTip>
               </h4>
               <p className="text-xs text-slate-500 mt-0.5">
-                已启用的品味规则会注入全局前缀，并在长文 / 红蓝对抗 DAG 的{' '}
-                <strong className="text-slate-700">Reviewer / Verifier 质检闸门</strong>{' '}
-                中强制清洗反模式词句与版式毛病。
+                针对文章写作、图表展示、HTML 页面和 PPTX 幻灯片设定明确的风格要求，也可从 A/B 对比中自动沉淀。
               </p>
             </div>
 
@@ -712,16 +680,16 @@ export function CognitionSettingsPanel({
                 onChange={(e) => setNewTasteDim(e.target.value as TasteDimension)}
                 className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 bg-white text-slate-900"
               >
-                <option value="writing">写作规范 (writing)</option>
-                <option value="charts">图表可视化 (charts)</option>
-                <option value="html_ui">HTML 交互 (html_ui)</option>
-                <option value="slides">幻灯片 (slides)</option>
+                <option value="writing">写作规范</option>
+                <option value="charts">图表可视化</option>
+                <option value="html_ui">HTML 交互</option>
+                <option value="slides">幻灯片</option>
               </select>
               <input
                 type="text"
                 value={newTasteRule}
                 onChange={(e) => setNewTasteRule(e.target.value)}
-                placeholder="可执行品味要求（如：技术方案必须附带复杂度与回滚边界对比表）"
+                placeholder="具体要求（如：技术方案必须附带复杂度与回滚边界对比表）"
                 className="sm:col-span-3 px-3 py-1.5 text-xs rounded-md border border-slate-300 bg-white text-slate-900"
               />
             </div>
@@ -731,7 +699,7 @@ export function CognitionSettingsPanel({
                 type="text"
                 value={newTasteAnti}
                 onChange={(e) => setNewTasteAnti(e.target.value)}
-                placeholder="可选：禁用/避坑反模式（逗号分隔，如：综上所述, 众所周知, 空洞排比）"
+                placeholder="可选：禁用词句或避坑反模式（逗号分隔，如：综上所述, 众所周知, 空洞排比）"
                 className="flex-1 px-3 py-1.5 text-xs rounded-md border border-slate-300 bg-white text-slate-900"
               />
               <button
@@ -760,7 +728,7 @@ export function CognitionSettingsPanel({
                 key={d.id}
                 type="button"
                 onClick={() => setTasteFilter(d.id)}
-                className={`px-2.5 py-1 text-xs rounded-md transition-colors ${
+                className={`px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap ${
                   tasteFilter === d.id
                     ? 'bg-white text-slate-900 font-medium shadow-2xs'
                     : 'text-slate-600 hover:text-slate-900'
@@ -802,7 +770,7 @@ export function CognitionSettingsPanel({
                       type="button"
                       disabled={busyKey === `taste_tgl_${rule.id}`}
                       onClick={() => handleToggleTaste(rule.id, !rule.enabled)}
-                      className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors ${
+                      className={`px-2.5 py-1 rounded-md text-xs font-medium border transition-colors whitespace-nowrap ${
                         rule.enabled
                           ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
                           : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'

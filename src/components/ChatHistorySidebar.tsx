@@ -769,7 +769,7 @@ export function ChatHistorySidebar({
         <button
           type="button"
           onClick={onOpenUserModal}
-          title="个人空间 · 记忆与 Token 用量"
+          title="个人工作台 · Token 用量与界面偏好"
           className="flex items-center gap-2 min-w-0 px-1.5 py-1 rounded-md hover:bg-slate-100 transition-colors text-left"
         >
           <div className="w-7 h-7 rounded-full border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-700 shrink-0">
@@ -780,7 +780,7 @@ export function ChatHistorySidebar({
             <div className="text-[10px] text-slate-400 tabular-nums truncate">
               {totalGlobalTokens > 0
                 ? `${totalGlobalTokens.toLocaleString('zh-CN')} tokens`
-                : '记忆 · 用量 · 偏好'}
+                : '用量 · 字号 · 账号'}
             </div>
           </div>
         </button>
@@ -788,7 +788,7 @@ export function ChatHistorySidebar({
         <button
           type="button"
           onClick={onOpenSettings}
-          title="设置（模型网关 · 技能中心 · 工具中心）"
+          title="工作台系统设置（模型 · 技能 · 记忆 · 外部世界）"
           aria-label="设置"
           className="w-8 h-8 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center transition-colors shrink-0"
         >

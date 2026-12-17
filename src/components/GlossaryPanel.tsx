@@ -1,5 +1,5 @@
 /**
- * 会议词典管理面板（设置中心 →「会议词典」）。
+ * 会议词典管理面板（设置中心 →「记忆与词典 → 会议词典」）。
  *
  * 核心规则（界面里也明说）：
  *  - 只有「已确认」的词条会参与转写标注；「待确认」的永远不参与，所以确认是把词放行的唯一入口；
@@ -29,7 +29,7 @@ const KINDS = Object.keys(KIND_LABELS) as GlossaryKind[];
 const parseAliases = (raw: string): string[] =>
   [...new Set(raw.split(/[,，、;；\n]/).map((s) => s.trim()).filter(Boolean))];
 
-async function call<T = any>(method: string, url: string, body?: unknown): Promise<T> {
+async function call<T = unknown>(method: string, url: string, body?: unknown): Promise<T> {
   const res = await fetch(url, {
     method,
     headers: body !== undefined ? { 'Content-Type': 'application/json' } : undefined,
@@ -64,6 +64,8 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
   const [editing, setEditing] = useState<{ id: string; term: string; aliases: string; kind: GlossaryKind; note: string } | null>(null);
   const [confirming, setConfirming] = useState<{ id: string; term: string } | null>(null);
   const [moving, setMoving] = useState<{ id: string; to: ScopeId } | null>(null);
+  const [deletingEntryId, setDeletingEntryId] = useState<string | null>(null);
+  const [confirmDeleteCustomer, setConfirmDeleteCustomer] = useState(false);
 
   // 客户词表的新建/重命名
   const [customerForm, setCustomerForm] = useState<{ mode: 'create' | 'rename'; name: string } | null>(null);
@@ -107,7 +109,10 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
 
   // 当前客户被删除后，回到全局
   useEffect(() => {
-    if (scope !== 'global' && store && !store.customers[scope]) setScope('global');
+    if (scope !== 'global' && store && !store.customers[scope]) {
+      setScope('global');
+      setConfirmDeleteCustomer(false);
+    }
   }, [scope, store]);
 
   const scopeEntries: GlossaryEntry[] = useMemo(() => {
@@ -117,7 +122,6 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
 
   const pendingCount = scopeEntries.filter((e) => e.status === 'pending').length;
   const confirmedCount = scopeEntries.length - pendingCount;
-  // 其他词表里的待确认总数：提示用户别漏看
   const otherPending = useMemo(() => {
     if (!store) return 0;
     const all = [...store.global.entries, ...Object.values(store.customers).flatMap((c) => c.entries)];
@@ -160,9 +164,9 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
 
   return (
     <div className="space-y-3">
-      <div className="rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2.5 text-xs text-blue-900 leading-relaxed">
+      <div className="rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs text-blue-900 leading-relaxed">
         会议词典用于给转写里的 ASR 谐音、系统简称加上 <code className="font-mono">⟦原词→标准词⟧</code> 标注（只标注，不替换原文）。
-        <b>只有「已确认」的词条参与标注，「待确认」的永远不参与</b>——纪要流水线发现的存疑词会先进待确认区，由你确认后才生效。
+        <strong>只有「已确认」的词条参与标注，「待确认」的永远不参与</strong>——纪要流水线发现的存疑词会先进待确认区，由您确认后才生效。
       </div>
 
       {/* 词表选择 */}
@@ -174,8 +178,10 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
             setEditing(null);
             setConfirming(null);
             setMoving(null);
+            setDeletingEntryId(null);
+            setConfirmDeleteCustomer(false);
           }}
-          className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs"
+          className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
         >
           <option value="global">全局词表（{store?.global.entries.length ?? 0}）</option>
           {customers.map((c) => (
@@ -184,27 +190,73 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
             </option>
           ))}
         </select>
-        <button type="button" onClick={() => setCustomerForm({ mode: 'create', name: '' })} className="inline-flex items-center gap-1 rounded-md border border-slate-300 px-2 py-1.5 text-xs hover:bg-slate-50">
+        <button
+          type="button"
+          onClick={() => {
+            setConfirmDeleteCustomer(false);
+            setCustomerForm({ mode: 'create', name: '' });
+          }}
+          className="inline-flex items-center gap-1 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+        >
           <Plus className="w-3 h-3" strokeWidth={1.5} />
           新建客户词表
         </button>
         {scope !== 'global' && (
           <>
-            <button type="button" onClick={() => setCustomerForm({ mode: 'rename', name: scopeName })} className="rounded-md border border-slate-300 px-2 py-1.5 text-xs hover:bg-slate-50">
-              重命名
-            </button>
             <button
               type="button"
-              disabled={busy}
               onClick={() => {
-                const n = scopeEntries.length;
-                if (n > 0 && !window.confirm(`客户「${scopeName}」词表里还有 ${n} 条词条，删除会一并丢弃。确定删除？`)) return;
-                void act(() => call('DELETE', `/api/meeting/glossary/customers/${scope}?force=${n > 0}`), `已删除客户词表「${scopeName}」`);
+                setConfirmDeleteCustomer(false);
+                setCustomerForm({ mode: 'rename', name: scopeName });
               }}
-              className="rounded-md border border-red-200 px-2 py-1.5 text-xs text-red-700 hover:bg-red-50"
+              className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-700 hover:bg-slate-50 whitespace-nowrap"
             >
-              删除该词表
+              重命名
             </button>
+            {!confirmDeleteCustomer ? (
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  if (scopeEntries.length === 0) {
+                    void act(
+                      () => call('DELETE', `/api/meeting/glossary/customers/${scope}?force=false`),
+                      `已删除客户词表「${scopeName}」`
+                    );
+                  } else {
+                    setConfirmDeleteCustomer(true);
+                  }
+                }}
+                className="rounded-md border border-red-200 bg-white px-2.5 py-1.5 text-xs text-red-700 hover:bg-red-50 whitespace-nowrap"
+              >
+                删除该词表
+              </button>
+            ) : (
+              <div className="inline-flex items-center gap-1.5 rounded-md border border-red-200 bg-red-50 px-2.5 py-1 text-xs text-red-800">
+                <span>含 {scopeEntries.length} 条词条，一并删除？</span>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={async () => {
+                    const ok = await act(
+                      () => call('DELETE', `/api/meeting/glossary/customers/${scope}?force=true`),
+                      `已删除客户词表「${scopeName}」`
+                    );
+                    if (ok) setConfirmDeleteCustomer(false);
+                  }}
+                  className="rounded bg-red-600 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-red-700"
+                >
+                  确认删除
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDeleteCustomer(false)}
+                  className="text-[11px] text-slate-600 hover:text-slate-900"
+                >
+                  取消
+                </button>
+              </div>
+            )}
           </>
         )}
       </div>
@@ -216,7 +268,7 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
             value={customerForm.name}
             onChange={(e) => setCustomerForm({ ...customerForm, name: e.target.value })}
             placeholder="客户名称"
-            className="w-56 rounded-md border border-slate-300 px-2 py-1.5 text-xs"
+            className="w-56 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs"
           />
           <button
             type="button"
@@ -236,7 +288,7 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
               );
               if (ok) setCustomerForm(null);
             }}
-            className="rounded-md bg-blue-600 px-2.5 py-1.5 text-xs text-white disabled:opacity-50"
+            className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
           >
             {customerForm.mode === 'create' ? '创建' : '保存'}
           </button>
@@ -253,7 +305,7 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
             key={v}
             type="button"
             onClick={() => setView(v)}
-            className={`px-3 py-2 text-xs font-medium border-b-2 ${view === v ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}
+            className={`px-3 py-2 text-xs font-medium border-b-2 whitespace-nowrap ${view === v ? 'border-blue-600 text-blue-700' : 'border-transparent text-slate-600 hover:text-slate-900'}`}
           >
             {v === 'pending' ? '待确认' : '已确认'}
             <span className="ml-1 tabular-nums text-slate-400">({v === 'pending' ? pendingCount : confirmedCount})</span>
@@ -261,7 +313,7 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
         ))}
         {otherPending > 0 && <span className="text-[11px] text-amber-700">其他词表还有 {otherPending} 条待确认</span>}
         <div className="ml-auto flex items-center gap-2 pb-1">
-          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索标准写法或别名" className="w-44 rounded-md border border-slate-300 px-2 py-1 text-xs" />
+          <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="搜索标准写法或别名" className="w-44 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs" />
           <select value={kindFilter} onChange={(e) => setKindFilter(e.target.value as 'all' | GlossaryKind)} className="rounded-md border border-slate-300 bg-white px-1.5 py-1 text-xs">
             <option value="all">全部类别</option>
             {KINDS.map((k) => (
@@ -275,24 +327,24 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
 
       {/* 新增 */}
       <div>
-        <button type="button" onClick={() => setShowAdd((v) => !v)} className="inline-flex items-center gap-1 text-xs text-blue-700 hover:underline">
+        <button type="button" onClick={() => setShowAdd((v) => !v)} className="inline-flex items-center gap-1 text-xs font-medium text-blue-700 hover:underline">
           <Plus className="w-3 h-3" strokeWidth={1.5} />
           {showAdd ? '收起' : `向「${scopeName}」新增已确认词条`}
         </button>
         {showAdd && (
           <div className="mt-2 grid grid-cols-1 sm:grid-cols-2 gap-2 rounded-lg border border-slate-200 bg-slate-50 p-3">
-            <input value={addTerm} onChange={(e) => setAddTerm(e.target.value)} placeholder="标准写法，如 MES" className="rounded-md border border-slate-300 px-2 py-1.5 text-xs" />
-            <select value={addKind} onChange={(e) => setAddKind(e.target.value as GlossaryKind)} className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs">
+            <input value={addTerm} onChange={(e) => setAddTerm(e.target.value)} placeholder="标准写法，如 MES" className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
+            <select value={addKind} onChange={(e) => setAddKind(e.target.value as GlossaryKind)} className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
               {KINDS.filter((k) => k !== 'asr_homophone').map((k) => (
                 <option key={k} value={k}>
                   {KIND_LABELS[k]}
                 </option>
               ))}
             </select>
-            <input value={addAliases} onChange={(e) => setAddAliases(e.target.value)} placeholder="别名/ASR 谐音，用顿号或逗号分隔，如 慢死、慢斯" className="sm:col-span-2 rounded-md border border-slate-300 px-2 py-1.5 text-xs" />
-            <input value={addNote} onChange={(e) => setAddNote(e.target.value)} placeholder="备注（可选）" className="sm:col-span-2 rounded-md border border-slate-300 px-2 py-1.5 text-xs" />
+            <input value={addAliases} onChange={(e) => setAddAliases(e.target.value)} placeholder="别名/ASR 谐音，用顿号或逗号分隔，如 慢死、慢斯" className="sm:col-span-2 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
+            <input value={addNote} onChange={(e) => setAddNote(e.target.value)} placeholder="备注（可选）" className="sm:col-span-2 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
             <div className="sm:col-span-2 flex justify-end">
-              <button type="button" disabled={busy || !addTerm.trim()} onClick={() => void submitAdd()} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white disabled:opacity-50">
+              <button type="button" disabled={busy || !addTerm.trim()} onClick={() => void submitAdd()} className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50">
                 添加
               </button>
             </div>
@@ -302,7 +354,7 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
 
       {/* 列表 */}
       {visible.length === 0 ? (
-        <div className="rounded-lg border border-dashed border-slate-300 py-8 text-center text-xs text-slate-500">
+        <div className="rounded-lg border border-dashed border-slate-300 bg-white py-8 text-center text-xs text-slate-500">
           {view === 'pending'
             ? '没有待确认的词条。整理会议纪要时发现的存疑词和新术语会出现在这里。'
             : scopeEntries.length === 0
@@ -315,22 +367,23 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
             const isEditing = editing?.id === e.id;
             const isConfirming = confirming?.id === e.id;
             const isMoving = moving?.id === e.id;
+            const isConfirmingDelete = deletingEntryId === e.id;
             const warns = warnings[e.id] || [];
             const needsStandard = e.status === 'pending' && e.kind === 'asr_homophone';
             return (
-              <li key={e.id} className="rounded-lg border border-slate-200 bg-white p-3 space-y-2">
+              <li key={e.id} className="rounded-lg border border-slate-200 bg-white p-3.5 space-y-2">
                 {isEditing ? (
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                    <input value={editing.term} onChange={(ev) => setEditing({ ...editing, term: ev.target.value })} className="rounded-md border border-slate-300 px-2 py-1.5 text-xs" />
-                    <select value={editing.kind} onChange={(ev) => setEditing({ ...editing, kind: ev.target.value as GlossaryKind })} className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs">
+                    <input value={editing.term} onChange={(ev) => setEditing({ ...editing, term: ev.target.value })} className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
+                    <select value={editing.kind} onChange={(ev) => setEditing({ ...editing, kind: ev.target.value as GlossaryKind })} className="rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs">
                       {KINDS.map((k) => (
                         <option key={k} value={k}>
                           {KIND_LABELS[k]}
                         </option>
                       ))}
                     </select>
-                    <input value={editing.aliases} onChange={(ev) => setEditing({ ...editing, aliases: ev.target.value })} placeholder="别名，顿号或逗号分隔" className="sm:col-span-2 rounded-md border border-slate-300 px-2 py-1.5 text-xs" />
-                    <input value={editing.note} onChange={(ev) => setEditing({ ...editing, note: ev.target.value })} placeholder="备注" className="sm:col-span-2 rounded-md border border-slate-300 px-2 py-1.5 text-xs" />
+                    <input value={editing.aliases} onChange={(ev) => setEditing({ ...editing, aliases: ev.target.value })} placeholder="别名，顿号或逗号分隔" className="sm:col-span-2 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
+                    <input value={editing.note} onChange={(ev) => setEditing({ ...editing, note: ev.target.value })} placeholder="备注" className="sm:col-span-2 rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs" />
                     <div className="sm:col-span-2 flex justify-end gap-2">
                       <button type="button" onClick={() => setEditing(null)} className="text-xs text-slate-500 hover:text-slate-800">
                         取消
@@ -346,7 +399,7 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
                           );
                           if (ok) setEditing(null);
                         }}
-                        className="rounded-md bg-blue-600 px-3 py-1.5 text-xs text-white disabled:opacity-50"
+                        className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white disabled:opacity-50"
                       >
                         保存
                       </button>
@@ -355,19 +408,21 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
                 ) : (
                   <div className="flex items-start justify-between gap-3">
                     <div className="min-w-0 space-y-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
                         <span className="text-sm font-semibold text-slate-900 break-all">{e.term}</span>
-                        <span className="rounded bg-slate-100 px-1.5 py-0.5 text-[10px] text-slate-600">{KIND_LABELS[e.kind]}</span>
-                        {e.status === 'pending' && <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-amber-800">待确认</span>}
+                        <span className="text-slate-300">·</span>
+                        <span className="text-xs text-slate-500">{KIND_LABELS[e.kind]}</span>
+                        {e.status === 'pending' && (
+                          <>
+                            <span className="text-slate-300">·</span>
+                            <span className="text-xs font-medium text-amber-700">待确认</span>
+                          </>
+                        )}
                       </div>
                       {e.aliases.length > 0 && (
-                        <div className="flex flex-wrap items-center gap-1 text-[11px]">
-                          <span className="text-slate-500">别名：</span>
-                          {e.aliases.map((a) => (
-                            <span key={a} className="rounded bg-blue-50 px-1.5 py-0.5 text-blue-800">
-                              {a}
-                            </span>
-                          ))}
+                        <div className="text-[11px] text-slate-600">
+                          <span className="text-slate-400">别名 / 谐音：</span>
+                          <span className="font-mono text-slate-700">{e.aliases.join(' · ')}</span>
                         </div>
                       )}
                       {e.note && <div className="text-[11px] text-slate-500">{e.note}</div>}
@@ -384,33 +439,70 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
                           type="button"
                           disabled={busy}
                           onClick={() => {
+                            setDeletingEntryId(null);
                             if (needsStandard) setConfirming(isConfirming ? null : { id: e.id, term: '' });
                             else void act(() => call('POST', `/api/meeting/glossary/entries/${e.id}/confirm`, {}), `已确认「${e.term}」，之后的转写会按它标注`);
                           }}
-                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2 py-1 text-[11px] text-white hover:bg-emerald-700 disabled:opacity-50"
+                          className="inline-flex items-center gap-1 rounded-md bg-emerald-600 px-2.5 py-1 text-[11px] font-medium text-white hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap"
                         >
                           <Check className="w-3 h-3" strokeWidth={1.5} />
                           确认
                         </button>
                       )}
-                      <button type="button" title="编辑" onClick={() => setEditing({ id: e.id, term: e.term, aliases: e.aliases.join('、'), kind: e.kind, note: e.note || '' })} className="rounded p-1 text-slate-500 hover:bg-slate-100">
+                      <button
+                        type="button"
+                        title="编辑"
+                        onClick={() => {
+                          setDeletingEntryId(null);
+                          setEditing({ id: e.id, term: e.term, aliases: e.aliases.join('、'), kind: e.kind, note: e.note || '' });
+                        }}
+                        className="rounded p-1.5 text-slate-500 hover:bg-slate-100"
+                      >
                         <Pencil className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      </button>
-                      <button type="button" title="移到其他词表" onClick={() => setMoving(isMoving ? null : { id: e.id, to: scope === 'global' ? customers[0]?.id ?? 'global' : 'global' })} className="rounded p-1 text-slate-500 hover:bg-slate-100">
-                        <ArrowRightLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </button>
                       <button
                         type="button"
-                        title="删除"
-                        disabled={busy}
+                        title="移到其他词表"
                         onClick={() => {
-                          if (!window.confirm(`删除词条「${e.term}」？`)) return;
-                          void act(() => call('DELETE', `/api/meeting/glossary/entries/${e.id}`), '已删除');
+                          setDeletingEntryId(null);
+                          setMoving(isMoving ? null : { id: e.id, to: scope === 'global' ? customers[0]?.id ?? 'global' : 'global' });
                         }}
-                        className="rounded p-1 text-red-500 hover:bg-red-50"
+                        className="rounded p-1.5 text-slate-500 hover:bg-slate-100"
                       >
-                        <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        <ArrowRightLeft className="w-3.5 h-3.5" strokeWidth={1.5} />
                       </button>
+                      {!isConfirmingDelete ? (
+                        <button
+                          type="button"
+                          title="删除"
+                          disabled={busy}
+                          onClick={() => setDeletingEntryId(e.id)}
+                          className="rounded p-1.5 text-slate-400 hover:text-red-600 hover:bg-red-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                        </button>
+                      ) : (
+                        <div className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50 px-2 py-0.5 text-[11px]">
+                          <button
+                            type="button"
+                            disabled={busy}
+                            onClick={async () => {
+                              const ok = await act(() => call('DELETE', `/api/meeting/glossary/entries/${e.id}`), '已删除');
+                              if (ok) setDeletingEntryId(null);
+                            }}
+                            className="font-medium text-red-700 hover:underline whitespace-nowrap"
+                          >
+                            确认删除
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setDeletingEntryId(null)}
+                            className="text-slate-500 hover:text-slate-800 whitespace-nowrap"
+                          >
+                            取消
+                          </button>
+                        </div>
+                      )}
                     </div>
                   </div>
                 )}
@@ -418,7 +510,7 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
                 {isConfirming && confirming && (
                   <div className="flex flex-wrap items-center gap-2 rounded-md bg-emerald-50 p-2">
                     <span className="text-[11px] text-emerald-900">「{e.term}」对应的标准写法：</span>
-                    <input autoFocus value={confirming.term} onChange={(ev) => setConfirming({ ...confirming, term: ev.target.value })} placeholder="如 MES" className="w-40 rounded-md border border-emerald-300 px-2 py-1 text-xs" />
+                    <input autoFocus value={confirming.term} onChange={(ev) => setConfirming({ ...confirming, term: ev.target.value })} placeholder="如 MES" className="w-40 rounded-md border border-emerald-300 bg-white px-2 py-1 text-xs" />
                     <button
                       type="button"
                       disabled={busy || !confirming.term.trim()}
