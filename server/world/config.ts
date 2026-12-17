@@ -97,10 +97,6 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
     if (ids.has(w.id)) bad(i, `id「${w.id}」重复`);
     ids.add(w.id);
     if (typeof w.label !== 'string' || !w.label) bad(i, '缺少 label');
-    // 已移除的旧字段：同一业务域同一时刻只绑定一个外部来源，不再有“桌面只读对照源”。在加载边界明确拒绝并给迁移提示，不静默忽略
-    if (w.comparisonOf !== undefined) {
-      bad(i, 'comparisonOf 已移除：同一业务域只能绑定一个外部来源。请删除这个字段；不用的来源在设置页断开，或从清单里去掉');
-    }
     if (w.domain !== undefined && !isKnownWorldDomain(w.domain)) {
       bad(i, `domain 须为 ${WORLD_DOMAINS.map((d) => d.id).join(' / ')} 之一`);
     }
