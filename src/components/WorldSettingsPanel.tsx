@@ -13,6 +13,8 @@
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { GapLedgerPanel } from './GapLedgerPanel';
 import {
+  DEFAULT_MOM_MCP_TOKEN_ENV,
+  DEFAULT_MOM_MCP_URL,
   domainIsExclusive,
   summarizeDomainAuthorities,
   summarizeMultiRoleSystems,
@@ -298,10 +300,10 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
     | null
   >(null);
 
-  // 统一接入 / 探测抽屉
+  // 统一接入 / 探测抽屉（默认预填已验证的 MOM-MCP 入口）
   const [showProbeDrawer, setShowProbeDrawer] = useState(false);
-  const [probeUrl, setProbeUrl] = useState('');
-  const [probeTokenEnv, setProbeTokenEnv] = useState('');
+  const [probeUrl, setProbeUrl] = useState(DEFAULT_MOM_MCP_URL);
+  const [probeTokenEnv, setProbeTokenEnv] = useState(DEFAULT_MOM_MCP_TOKEN_ENV);
   const [probeToken, setProbeToken] = useState('');
   const [probing, setProbing] = useState(false);
   const [connecting, setConnecting] = useState(false);
@@ -1337,7 +1339,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                   type="url"
                   value={probeUrl}
                   onChange={(e) => setProbeUrl(e.target.value)}
-                  placeholder="https://mom.example.com/mcp 或外部 MCP 链接"
+                  placeholder={`${DEFAULT_MOM_MCP_URL} 或其他外部 MCP 链接`}
                   aria-label="外部服务链接"
                   data-testid="world-probe-url-input"
                   className="sm:col-span-6 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-400"
@@ -1355,7 +1357,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                   type="text"
                   value={probeTokenEnv}
                   onChange={(e) => setProbeTokenEnv(e.target.value)}
-                  placeholder="可选：令牌变量名"
+                  placeholder={`${DEFAULT_MOM_MCP_TOKEN_ENV}（无鉴权可留空）`}
                   aria-label="令牌环境变量名"
                   className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md font-mono focus:outline-none focus:ring-1 focus:ring-blue-400"
                 />
@@ -1364,6 +1366,18 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-slate-500">
                   非本机地址须使用 HTTPS；若填写了访问令牌，系统将单独存于受保护密钥文件（0600），不写入配置文件正文。
+                  {probeUrl.trim() !== DEFAULT_MOM_MCP_URL && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProbeUrl(DEFAULT_MOM_MCP_URL);
+                        if (!probeTokenEnv.trim()) setProbeTokenEnv(DEFAULT_MOM_MCP_TOKEN_ENV);
+                      }}
+                      className="ml-2 text-blue-600 hover:underline"
+                    >
+                      填入默认 MOM-MCP
+                    </button>
+                  )}
                 </span>
                 <button
                   type="button"

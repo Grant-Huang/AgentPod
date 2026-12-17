@@ -245,7 +245,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
       "id": "mom",
       "label": "制造运营",
       "type": "mcp-world",
-      "url": "https://mom.example.com/MCP",
+      "url": "https://mom-mcp.inkpath.cc/mcp",
       "tokenEnv": "MOM_MCP_TOKEN"
     }
   ]
@@ -259,7 +259,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
   - `HTTP 401`：来源不认令牌值。核对 `tokenEnv` 指向的值与目标来源一致。
   - `HTTP 403`：**不是令牌值的问题**（令牌错时来源回 401）。AgentPod 作为服务到服务的客户端不发 `Origin` 头，所以 403 多半是来源端或中间代理的访问防护，例如来源的 Host 白名单不含你配置的域名，或网关 / WAF 的拦截规则。来源回包里的具体原因按 §3 的「异常规整」约定不透传，所以说明里只列方向，要看具体原因请查来源端日志。
 - 配置是服务端本机文件。设置页可以：展示和测试连接、在「接入 MOM-MCP」里发现并写入 MOM-MCP 的多个世界、**断开 / 重新连接 / 切换**已配置的世界（见 §9.2a）；不能在页面里改写或删除已有条目。响应里也不出现 `url`、令牌或环境变量名。
-- 对一个远端服务跑一致性检查：`MOM_MCP_TOKEN=… npx tsx server/world/conformance-cli.ts --url https://mom.example.com/MCP --token-env MOM_MCP_TOKEN`（令牌只从环境变量读，不接受命令行传入）。
+- 对一个远端服务跑一致性检查：`MOM_MCP_TOKEN=… npx tsx server/world/conformance-cli.ts --url https://mom-mcp.inkpath.cc/mcp --token-env MOM_MCP_TOKEN`（令牌只从环境变量读，不接受命令行传入）。
 - 接 MOM-MCP 的本机进程时 `args` 写 `["stdio", "--world-protocol", "--world-run", "<RUN>"]`：运行在服务端启动参数里绑定，AgentPod 配置里没有 `runId`。
 - `env` 放字面值（不要放密钥）；密钥用 `envFromHost` 按名字从 AgentPod 自身环境传给子进程，其余环境变量一律不传。
 - 服务端说 World Protocol，选哪个世界/运行由服务端自己的启动参数决定，AgentPod 配置里**没有 runId**。
@@ -288,7 +288,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 - **已固化桌面受影响时的表现**：世界因业务域冲突（或服务不可用、已不在配置中）被拒绝后，**已经固化的桌面**里绑定了该世界的数据面板，运行态调用仍返回 HTTP 403（`ACCESS_DENIED`）——拦截行为不变。但桌面列表接口 `GET /api/desktops` 的摘要会带 `affectedWorlds`（世界名与固定说明），桌面顶部显示提示条（F-DSK-21，issue #121）。读世界总览最多等 3 秒，超时或失败就不标注，不影响桌面列表。**同一业务域新增或切换世界之前，仍建议先看哪些桌面绑定了它。**
 - **配置文件自动探测与网页端统一接入 / 探测**：
   - 支持环境变量 `AGENTPOD_WORLDS_FILE` 指定路径；未设置时按当前目录、`config/`、上级目录、应用根目录、`/data`、`/srv/agentpod` 顺序自动探测 `.agentpod_worlds.json`，设置页「外部世界」顶部直接展示当前定位到的文件路径与来源。
-  - 设置页顶部提供统一的「接入 / 探测外部系统」入口（`POST /api/world/probe`，同时保留 `POST /api/world/mom/discover` 与 `POST /api/world/mcp/discover`）：
+  - 设置页顶部提供统一的「接入 / 探测外部系统」入口（默认预填已验证的 MOM-MCP 入口 `https://mom-mcp.inkpath.cc/mcp` 与变量名 `MOM_MCP_TOKEN`，调用 `POST /api/world/probe`，同时保留 `POST /api/world/mom/discover` 与 `POST /api/world/mcp/discover`）：
     - 若目标地址识别为 **MOM-MCP / World Protocol**，系统自动拉取其多世界目录或单世界卡片，核对业务域后写入定位到的 `.agentpod_worlds.json`（只保存 HTTPS / 本机回环 URL 与按需填写或生成的 `tokenEnv`，无令牌服务不强写占位 `tokenEnv`；可选令牌存放在同目录 `.agentpod_world_tokens.json`，权限 `0600`）并热刷新（`POST /api/world/mom/connect`）。
     - 若目标地址为**通用第三方 MCP（方案 A）**，服务端仅执行只读自省（`tools/list`、`resources/list`、`prompts/list`），结合确定性读写风险分类由 Agent 生成能力范围、推断业务域与协议差距评估报告（支持一键复制 Markdown 报告），不触发业务调用也不写入世界配置。
 - **改完配置或适配器升级后可热刷新（无需重启 AgentPod 服务）**：设置页顶部「刷新状态」（`POST /api/world/refresh`）会重新定位并读取 `.agentpod_worlds.json`、安全关闭旧连接并重建注册表；每张世界卡片上的「刷新」（`POST /api/world/:worldId/refresh`）会清空该世界能力缓存并重新读取最新能力清单。首次未调用刷新时，`getWorldRegistry` 仍按 60 秒 TTL 缓存能力卡片。

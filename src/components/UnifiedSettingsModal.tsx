@@ -80,7 +80,17 @@ const KEY_MANAGED_PROVIDERS: ProviderId[] = ['gemini', 'groq', 'nvidia', 'openro
 /**
  * 标题旁的提示图标：鼠标悬停或键盘聚焦时显示说明（纯 CSS，无额外依赖）。
  */
-function TipIcon({ children }: { children: React.ReactNode }) {
+function TipIcon({
+  children,
+  align = 'left',
+}: {
+  children: React.ReactNode;
+  align?: 'left' | 'center';
+}) {
+  const posClass =
+    align === 'center'
+      ? 'left-0 sm:left-1/2 sm:-translate-x-1/2 w-72'
+      : 'left-0 w-80';
   return (
     <span className="relative inline-flex group align-middle normal-case tracking-normal font-normal">
       <button
@@ -92,7 +102,7 @@ function TipIcon({ children }: { children: React.ReactNode }) {
       </button>
       <span
         role="tooltip"
-        className="pointer-events-none absolute left-0 top-full z-30 mt-1.5 hidden w-80 rounded-md border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-700 shadow-lg group-hover:block group-focus-within:block"
+        className={`pointer-events-none absolute ${posClass} top-full z-30 mt-1.5 hidden rounded-md border border-slate-200 bg-white p-3 text-xs leading-relaxed text-slate-700 shadow-lg group-hover:block group-focus-within:block`}
       >
         {children}
       </span>
@@ -226,11 +236,11 @@ function ThinkingSelect({
         : '默认';
 
   return (
-    <div className="sm:col-span-2">
+    <div>
       <div className="flex items-center justify-between text-xs mb-1 gap-2">
-        <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+        <span className="inline-flex items-center gap-1.5 font-medium text-slate-700 whitespace-nowrap">
           <span>思考强度</span>
-          <TipIcon>
+          <TipIcon align="center">
             {!info ? (
               <p>正在查询当前模型支持的思考强度等级…</p>
             ) : !known ? (
@@ -253,7 +263,7 @@ function ThinkingSelect({
           </TipIcon>
         </span>
 
-        <span className="inline-flex items-center gap-2 shrink-0">
+        <span className="inline-flex items-center gap-2 shrink-0 whitespace-nowrap">
           {known && !isDefault && supported.length > 1 && (
             <button
               type="button"
@@ -273,20 +283,22 @@ function ThinkingSelect({
         </span>
       </div>
 
-      <input
-        type="range"
-        min={0}
-        max={canSlide ? supported.length - 1 : 1}
-        step={1}
-        disabled={!canSlide}
-        value={canSlide ? sliderIndex : known ? 1 : 0}
-        onChange={(e) => {
-          const nextLevel = supported[Number(e.target.value)];
-          if (nextLevel) onChange({ ...value, thinking: nextLevel });
-        }}
-        aria-label="思考强度"
-        className="w-full accent-blue-600 disabled:opacity-40 disabled:cursor-not-allowed"
-      />
+      <div className="h-[34px] flex items-center">
+        <input
+          type="range"
+          min={0}
+          max={canSlide ? supported.length - 1 : 1}
+          step={1}
+          disabled={!canSlide}
+          value={canSlide ? sliderIndex : known ? 1 : 0}
+          onChange={(e) => {
+            const nextLevel = supported[Number(e.target.value)];
+            if (nextLevel) onChange({ ...value, thinking: nextLevel });
+          }}
+          aria-label="思考强度"
+          className="w-full accent-blue-600 disabled:opacity-40 disabled:cursor-not-allowed"
+        />
+      </div>
     </div>
   );
 }
@@ -405,7 +417,7 @@ export function TierEditor({
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-        <div>
+        <div className={value.provider === 'gemini' ? 'sm:col-span-2' : ''}>
           <label className="block text-xs font-medium text-slate-700 mb-1">
             模型服务商 / 协议类型
           </label>
@@ -429,7 +441,22 @@ export function TierEditor({
           </select>
         </div>
 
-        <div>
+        {value.provider !== 'gemini' && (
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">
+              OpenAI 兼容接口 Base URL
+            </label>
+            <input
+              type="text"
+              value={value.baseUrl ?? tierDefaultUrl ?? ''}
+              onChange={(e) => onChange({ ...value, baseUrl: e.target.value })}
+              placeholder={tierDefaultUrl}
+              className="w-full px-3 py-2 text-xs font-mono rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+            />
+          </div>
+        )}
+
+        <div className={hideThinking ? 'sm:col-span-2' : ''}>
           <label className="block text-xs font-medium text-slate-700 mb-1">
             模型 ID
           </label>
@@ -468,21 +495,6 @@ export function TierEditor({
               {m}
             </button>
           ))}
-        </div>
-      )}
-
-      {value.provider !== 'gemini' && (
-        <div>
-          <label className="block text-xs font-medium text-slate-700 mb-1">
-            OpenAI 兼容接口 Base URL
-          </label>
-          <input
-            type="text"
-            value={value.baseUrl ?? tierDefaultUrl ?? ''}
-            onChange={(e) => onChange({ ...value, baseUrl: e.target.value })}
-            placeholder={tierDefaultUrl}
-            className="w-full px-3 py-2 text-xs font-mono rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-          />
         </div>
       )}
 

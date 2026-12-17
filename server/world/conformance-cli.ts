@@ -8,7 +8,7 @@
  * 远端服务（Streamable HTTP）：
  *   npx tsx server/world/conformance-cli.ts --url <https://host/MCP> [--token-env NAME]
  *   令牌只从名为 NAME 的环境变量读取，**不接受命令行传令牌**（会留在 shell 历史和进程列表里）。
- *   例：MOM_MCP_TOKEN=... npx tsx server/world/conformance-cli.ts --url https://mom.example.com/MCP --token-env MOM_MCP_TOKEN
+ *   例：MOM_MCP_TOKEN=... npx tsx server/world/conformance-cli.ts --url https://mom-mcp.inkpath.cc/mcp --token-env MOM_MCP_TOKEN
  *
  * 退出码：0 通过（可含提醒），1 有失败，2 用法错误 / 无法连接。
  */
