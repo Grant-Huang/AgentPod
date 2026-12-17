@@ -49,7 +49,6 @@ import {
   type ProviderStatus,
   type RuntimeKeyId,
   type ThinkingEffort,
-  type ThinkingSetting,
   type SkillDefinition,
   type SkillTemplate,
   type SkillTestResult,
@@ -162,7 +161,9 @@ interface ThinkingInfo {
   note?: string;
 }
 
-/** 思考强度下拉：选项来自服务端 model-capabilities.json 对当前模型的声明 */
+const THINKING_ORDER: ThinkingEffort[] = ['off', 'low', 'medium', 'high', 'max'];
+
+/** 思考强度拖动条：支持等级与说明来自服务端 model-capabilities.json 对当前模型的声明 */
 function ThinkingSelect({
   value,
   tier,
@@ -197,32 +198,95 @@ function ThinkingSelect({
   }, [value.provider, value.modelId, value.thinking, tier]);
 
   const known = Boolean(info?.known);
-  const defaultText = info
-    ? `默认（${THINKING_LABELS[info.defaultLevel]}${info.willSend || !known ? '' : '，不下发'}）`
-    : '默认';
+  const supported = known
+    ? THINKING_ORDER.filter((l) => (info?.supported ?? []).includes(l))
+    : [];
+  const isDefault = !value.thinking || value.thinking === 'default';
+  const currentLevel: ThinkingEffort | undefined =
+    known && supported.length > 0
+      ? !isDefault && supported.includes(value.thinking as ThinkingEffort)
+        ? (value.thinking as ThinkingEffort)
+        : info?.applied && supported.includes(info.applied)
+          ? info.applied
+          : supported[0]
+      : undefined;
+
+  const sliderIndex =
+    currentLevel && supported.length > 0 ? Math.max(0, supported.indexOf(currentLevel)) : 0;
+  const canSlide = known && supported.length > 1;
+
+  const readout = !info
+    ? '读取中…'
+    : !known
+      ? '由模型决定'
+      : currentLevel
+        ? isDefault
+          ? `默认 · ${THINKING_LABELS[currentLevel]}`
+          : THINKING_LABELS[currentLevel]
+        : '默认';
 
   return (
-    <div>
-      <label className="block text-xs font-medium text-slate-700 mb-1">思考强度</label>
-      <select
-        value={value.thinking && value.thinking !== 'default' ? value.thinking : 'default'}
-        disabled={!known}
-        onChange={(e) => onChange({ ...value, thinking: e.target.value as ThinkingSetting })}
-        className="w-full px-3 py-2 text-xs rounded-md border border-slate-300 bg-white text-slate-900 disabled:bg-slate-50 disabled:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-      >
-        <option value="default">{known ? defaultText : '由模型决定（未收录该模型的思考参数）'}</option>
-        {(info?.supported ?? []).map((l) => (
-          <option key={l} value={l}>
-            {THINKING_LABELS[l]}
-          </option>
-        ))}
-      </select>
-      {info?.known && (info.clamped || info.note) && (
-        <p className="mt-1 text-[11px] leading-relaxed text-slate-500">
-          {info.clamped && info.applied ? `当前设置将按「${THINKING_LABELS[info.applied]}」发送。` : ''}
-          {info.note}
-        </p>
-      )}
+    <div className="sm:col-span-2">
+      <div className="flex items-center justify-between text-xs mb-1 gap-2">
+        <span className="inline-flex items-center gap-1.5 font-medium text-slate-700">
+          <span>思考强度</span>
+          <TipIcon>
+            {!info ? (
+              <p>正在查询当前模型支持的思考强度等级…</p>
+            ) : !known ? (
+              <p>未收录该模型的思考参数，将由模型自行决定。</p>
+            ) : (
+              <div className="space-y-1">
+                <p>
+                  默认档位：{THINKING_LABELS[info.defaultLevel]}
+                  {info.willSend ? '' : '（默认不下发额外思考参数）'}
+                </p>
+                <p>支持调节：{supported.map((l) => THINKING_LABELS[l]).join(' / ')}</p>
+                {info.clamped && info.applied && (
+                  <p className="text-amber-700">
+                    当前设置将按「{THINKING_LABELS[info.applied]}」发送。
+                  </p>
+                )}
+                {info.note && <p className="text-slate-500">{info.note}</p>}
+              </div>
+            )}
+          </TipIcon>
+        </span>
+
+        <span className="inline-flex items-center gap-2 shrink-0">
+          {known && !isDefault && supported.length > 1 && (
+            <button
+              type="button"
+              onClick={() => onChange({ ...value, thinking: 'default' })}
+              className="text-[11px] font-medium text-blue-600 hover:underline"
+            >
+              恢复默认
+            </button>
+          )}
+          <span
+            className={`font-mono tabular-nums font-semibold ${
+              known ? 'text-slate-900' : 'text-slate-400 font-normal'
+            }`}
+          >
+            {readout}
+          </span>
+        </span>
+      </div>
+
+      <input
+        type="range"
+        min={0}
+        max={canSlide ? supported.length - 1 : 1}
+        step={1}
+        disabled={!canSlide}
+        value={canSlide ? sliderIndex : known ? 1 : 0}
+        onChange={(e) => {
+          const nextLevel = supported[Number(e.target.value)];
+          if (nextLevel) onChange({ ...value, thinking: nextLevel });
+        }}
+        aria-label="思考强度"
+        className="w-full accent-blue-600 disabled:opacity-40 disabled:cursor-not-allowed"
+      />
     </div>
   );
 }
@@ -367,7 +431,7 @@ export function TierEditor({
 
         <div>
           <label className="block text-xs font-medium text-slate-700 mb-1">
-            模型 ID（支持自定义输入）
+            模型 ID
           </label>
           <input
             type="text"
@@ -1777,13 +1841,13 @@ export function UnifiedSettingsModal({
 
                     <div>
                       <label className="block text-xs font-medium text-slate-700 mb-1">
-                        测试输入样例（可选，留空将自动模拟业务输入）
+                        测试输入样例
                       </label>
                       <input
                         type="text"
                         value={testPrompt}
                         onChange={(e) => setTestPrompt(e.target.value)}
-                        placeholder="例如：帮我评审这条 SQL：SELECT * FROM orders WHERE YEAR(created_at) = 2025;"
+                        placeholder="留空自动模拟；例如：帮我评审这条 SQL：SELECT * FROM orders WHERE YEAR(created_at) = 2025;"
                         className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:border-blue-600"
                       />
                     </div>
@@ -2026,12 +2090,13 @@ export function UnifiedSettingsModal({
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                触发关键词（逗号分隔）
+                                触发关键词
                               </label>
                               <input
                                 type="text"
                                 value={editTriggers}
                                 onChange={(e) => setEditTriggers(e.target.value)}
+                                placeholder="多个关键词用逗号分隔"
                                 className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                               />
                             </div>
@@ -2326,12 +2391,13 @@ export function UnifiedSettingsModal({
                             </div>
                             <div>
                               <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                触发关键词（逗号分隔）
+                                触发关键词
                               </label>
                               <input
                                 type="text"
                                 value={dagEditTriggers}
                                 onChange={(e) => setDagEditTriggers(e.target.value)}
+                                placeholder="多个关键词用逗号分隔"
                                 className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900"
                               />
                             </div>
@@ -2415,8 +2481,8 @@ export function UnifiedSettingsModal({
                                     }
                                     className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
                                   >
-                                    <option value="lightweight">快速模型（日常档）</option>
-                                    <option value="escalation">强推理模型（复杂档）</option>
+                                    <option value="lightweight">快速模型</option>
+                                    <option value="escalation">强推理模型</option>
                                   </select>
                                 </div>
                                 <textarea
@@ -2688,7 +2754,7 @@ export function UnifiedSettingsModal({
                                   </div>
                                   <div>
                                     <label className="block text-[11px] font-medium text-slate-700 mb-1">
-                                      参数签名摘要（开发用）
+                                      参数签名摘要
                                     </label>
                                     <input
                                       type="text"

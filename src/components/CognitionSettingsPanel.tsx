@@ -622,24 +622,26 @@ export function CognitionSettingsPanel({
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                核心协作准则（每行 1 条，建议 3–6 条）
+                核心协作准则
               </label>
               <textarea
                 rows={5}
                 value={soulPrinciplesText}
                 onChange={(e) => setSoulPrinciplesText(e.target.value)}
+                placeholder="每行填写 1 条，建议 3–6 条"
                 className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 leading-relaxed"
               />
             </div>
 
             <div>
               <label className="block text-xs font-medium text-slate-700 mb-1">
-                硬性安全与事实边界（每行 1 条）
+                硬性安全与事实边界
               </label>
               <textarea
                 rows={3}
                 value={soulBoundariesText}
                 onChange={(e) => setSoulBoundariesText(e.target.value)}
+                placeholder="每行填写 1 条"
                 className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 leading-relaxed"
               />
             </div>
