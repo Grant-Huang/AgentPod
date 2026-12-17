@@ -119,8 +119,7 @@ describe('/api/world 设置页接口', () => {
       const attempts: Array<[string, string, unknown]> = [
         ['PUT', '/api/world/w/connection', { connected: false }],
         ['POST', '/api/world/probe', { url: 'http://127.0.0.1:1/mcp' }],
-        ['POST', '/api/world/mom/connect', { worlds: [] }],
-        ['POST', '/api/world/mom/discover', { url: 'http://127.0.0.1:1/mcp' }],
+        ['POST', '/api/world/connect', { world: { id: 'x', label: 'x', url: 'http://127.0.0.1:1/mcp' } }],
         ['POST', '/api/world/mcp/discover', { url: 'http://127.0.0.1:1/mcp' }],
       ];
       for (const [m, pth, body] of attempts) {

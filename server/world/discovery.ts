@@ -1,5 +1,8 @@
 /**
- * 外部世界与通用 MCP 自动发现引擎（MOM-MCP 多世界发现 + 第三方 MCP 只读审计与 Agent 总结）。
+ * 外部世界与通用 MCP 自动发现引擎（World Protocol 单世界发现 + 第三方 MCP 只读审计与 Agent 总结）。
+ *
+ * 一个入口地址对应一个世界：握手后调用 world.describe 读取能力卡片。
+ * 没有“多世界目录”约定：协议里没定义，也没有任何真实服务提供，不再猜测目录路径或目录工具。
  *
  * 安全约束：
  *  - URL 必须通过 checkWorldUrl（非回环强制 HTTPS，拦截云元数据/链路本地地址，禁止凭据与查询串）。
@@ -19,10 +22,8 @@ import { McpWorldClient } from './protocolClient.ts';
 import type { WorldCapabilities } from './types.ts';
 
 const DISCOVERY_TIMEOUT_MS = 10_000;
-const DISCOVERY_MAX_BYTES = 1024 * 1024;
-const MOM_DIRECTORY_TOOLS = new Set(['world.list', 'worlds.list', 'list_worlds', 'mom.list_worlds', 'mom.worlds.list']);
 
-export interface DiscoveredMomWorld {
+export interface DiscoveredWorld {
   suggestedId: string;
   label: string;
   url: string;
@@ -35,10 +36,9 @@ export interface DiscoveredMomWorld {
   cardVersion?: string;
 }
 
-export interface MomDiscoveryResult {
+export interface WorldDiscoveryResult {
   entryUrl: string;
-  mode: 'multi' | 'single';
-  worlds: DiscoveredMomWorld[];
+  world: DiscoveredWorld;
   notes: string[];
   /** 本次探测是否实际携带了令牌（无令牌探测成功时不应强写占位 tokenEnv） */
   tokenUsed?: boolean;
@@ -91,135 +91,12 @@ const slugWorldId = (raw: string, fallback: string): string => {
   return cleaned || fallback;
 };
 
-function resolveSameOriginEndpoint(rawEndpoint: unknown, baseUrl: string): string | null {
-  if (typeof rawEndpoint !== 'string' || !rawEndpoint.trim()) return null;
-  let resolved: URL;
-  let base: URL;
-  try {
-    base = new URL(baseUrl);
-    resolved = new URL(rawEndpoint.trim(), base);
-  } catch {
-    return null;
-  }
-  if (resolved.origin !== base.origin) return null;
-  const href = resolved.toString();
-  return checkWorldUrl(href) === null ? href : null;
-}
-
-async function fetchJsonDirectory(url: string, token?: string): Promise<any | null> {
-  const headers: Record<string, string> = { accept: 'application/json' };
-  if (token) headers.authorization = `Bearer ${token}`;
-  let res: Response;
-  try {
-    res = await fetch(url, {
-      method: 'GET',
-      headers,
-      redirect: 'error',
-      signal: AbortSignal.timeout(DISCOVERY_TIMEOUT_MS),
-    });
-  } catch {
-    return null;
-  }
-  if (!res.ok) {
-    await res.body?.cancel().catch(() => {});
-    return null;
-  }
-  const type = res.headers.get('content-type') ?? '';
-  if (!type.includes('application/json')) {
-    await res.body?.cancel().catch(() => {});
-    return null;
-  }
-  const text = await res.text();
-  if (text.length > DISCOVERY_MAX_BYTES) return null;
-  try {
-    return JSON.parse(text);
-  } catch {
-    return null;
-  }
-}
-
-interface RawMomWorldEntry {
-  id: string;
-  label: string;
-  url: string;
-  domainId?: string;
-  domainLabel?: string;
-  source?: { system: string; label: string; instance?: string };
-  accessMode?: 'read_only' | 'evented' | 'writable';
-  operationsCount?: number;
-}
-
-function parseRawWorldDirectoryPayload(payload: unknown, baseUrl: string): RawMomWorldEntry[] {
-  const list = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === 'object' && Array.isArray((payload as any).worlds)
-      ? (payload as any).worlds
-      : null;
-  if (!list) return [];
-
-  const out: RawMomWorldEntry[] = [];
-  const seenIds = new Set<string>();
-  for (let i = 0; i < list.length; i++) {
-    const item = list[i];
-    if (!item || typeof item !== 'object') continue;
-    const rawId = item.id ?? item.world_id ?? item.worldId ?? item.run_id ?? item.runId;
-    const suggestedId = typeof rawId === 'string' ? slugWorldId(rawId, `mom_${i + 1}`) : `mom_${i + 1}`;
-    const uniqueId = seenIds.has(suggestedId) ? slugWorldId(`${suggestedId}_${i + 1}`, `mom_${i + 1}`) : suggestedId;
-    seenIds.add(uniqueId);
-
-    const rawUrl = item.url ?? item.mcp_url ?? item.mcpUrl ?? item.endpoint ?? item.path;
-    const endpoint = rawUrl !== undefined ? resolveSameOriginEndpoint(rawUrl, baseUrl) : baseUrl;
-    if (!endpoint) continue;
-
-    const label =
-      typeof item.label === 'string' && item.label.trim()
-        ? item.label.trim()
-        : typeof item.name === 'string' && item.name.trim()
-          ? item.name.trim()
-          : uniqueId;
-
-    const rawDomain = typeof item.domain === 'string' ? item.domain : item.domain?.id;
-    const domainId = typeof rawDomain === 'string' && rawDomain.trim() ? rawDomain.trim() : undefined;
-    const domainLabel =
-      typeof item.domain?.label === 'string' && item.domain.label.trim()
-        ? item.domain.label.trim()
-        : domainId
-          ? worldDomainLabel(domainId)
-          : undefined;
-
-    const src = item.source && typeof item.source === 'object' ? item.source : undefined;
-    const source =
-      src && typeof src.system === 'string' && typeof src.label === 'string'
-        ? {
-            system: src.system,
-            label: src.label,
-            ...(typeof src.instance === 'string' && src.instance ? { instance: src.instance } : {}),
-          }
-        : undefined;
-
-    const am = item.access_mode ?? item.accessMode;
-    const accessMode = am === 'read_only' || am === 'evented' || am === 'writable' ? am : undefined;
-    const operationsCount = typeof item.operations_count === 'number' ? item.operations_count : typeof item.operationsCount === 'number' ? item.operationsCount : undefined;
-
-    out.push({
-      id: uniqueId,
-      label,
-      url: endpoint,
-      ...(domainId ? { domainId, domainLabel } : {}),
-      ...(source ? { source } : {}),
-      ...(accessMode ? { accessMode } : {}),
-      ...(operationsCount !== undefined ? { operationsCount } : {}),
-    });
-  }
-  return out;
-}
-
 function toDiscoveredWorldFromCaps(
   suggestedId: string,
   fallbackLabel: string,
   url: string,
   caps: WorldCapabilities,
-): DiscoveredMomWorld {
+): DiscoveredWorld {
   const card = caps.card;
   return {
     suggestedId,
@@ -242,179 +119,39 @@ function toDiscoveredWorldFromCaps(
 }
 
 /**
- * 探测 MOM-MCP 入口：
- *  1. 若传入 URL 本身是目录 JSON（GET 返回 { worlds: [...] }）或 MCP 端点暴露目录工具，则一次性拉出多世界清单；
- *  2. 若为单个 MCP World 端点，则握手调用 world.describe 获取能力卡片；
- *  3. 若仍未拿到多世界目录，则尝试同源常见发现路径（/worlds、/api/worlds、/mcp/worlds）。
+ * 发现一个 World Protocol 世界：握手后调用 world.describe 读取能力卡片。
+ * 一个入口地址对应一个世界；对方没有实现 world.describe 时抛错，由调用方决定是否按通用 MCP 处理。
  */
-export async function discoverMomWorlds(params: {
+export async function discoverWorld(params: {
   url: string;
   token?: string;
   tokenEnv?: string;
-}): Promise<MomDiscoveryResult> {
+}): Promise<WorldDiscoveryResult> {
   const entryUrl = assertValidUrl(params.url);
   const token = params.token?.trim() || resolveWorldToken(params.tokenEnv?.trim());
-  const notes: string[] = [];
 
-  // 1) 直接 GET 入口（目录型入口）
-  const directDir = parseRawWorldDirectoryPayload(await fetchJsonDirectory(entryUrl, token), entryUrl);
-  let rawEntries: RawMomWorldEntry[] = directDir;
-  let singleCaps: WorldCapabilities | null = null;
-  let singleServerName: string | undefined;
-
-  // 2) 若直接 GET 未拿到列表，尝试 MCP 握手（可能是 /mcp 目录工具或标准 world.describe）
-  if (rawEntries.length === 0) {
-    let mcpCaller: McpHttpCaller | null = null;
-    try {
-      mcpCaller = await McpHttpCaller.connect(entryUrl, { token, requestTimeoutMs: DISCOVERY_TIMEOUT_MS });
-      const si = mcpCaller.getServerInfo();
-      singleServerName = si?.title || si?.name;
-      const toolNames = await mcpCaller.listTools();
-      const dirTool = toolNames.find((n) => MOM_DIRECTORY_TOOLS.has(n));
-      if (dirTool) {
-        try {
-          const toolRes = await mcpCaller.callTool(dirTool, {});
-          rawEntries = parseRawWorldDirectoryPayload(toolRes, entryUrl);
-          if (rawEntries.length > 0) notes.push(`已通过 MCP 工具 ${dirTool} 发现 ${rawEntries.length} 个世界入口。`);
-        } catch {
-          notes.push(`检测到 ${dirTool} 工具但未能读取目录，已回退单节点探测。`);
-        }
-      }
-      if (rawEntries.length === 0 && toolNames.includes('world.describe')) {
-        singleCaps = await new McpWorldClient(mcpCaller).capabilities();
-      }
-    } catch (e) {
-      // 如果 MCP 握手失败，再尝试同源常见 HTTP 目录路径
-      const u = new URL(entryUrl);
-      const candidates = [
-        `${u.origin}/worlds`,
-        `${u.origin}/api/worlds`,
-        `${u.origin}/mcp/worlds`,
-      ].filter((p) => p !== entryUrl);
-      for (const p of candidates) {
-        const found = parseRawWorldDirectoryPayload(await fetchJsonDirectory(p, token), entryUrl);
-        if (found.length > 0) {
-          rawEntries = found;
-          notes.push(`已从同源目录接口发现 ${found.length} 个世界入口。`);
-          break;
-        }
-      }
-      if (rawEntries.length === 0 && !singleCaps) {
-        throw e instanceof WorldError ? e : new WorldError('WORLD_UNAVAILABLE', '无法从该链接读取 MOM-MCP 世界信息');
-      }
-    } finally {
-      await mcpCaller?.close().catch(() => {});
+  let caller: McpHttpCaller | null = null;
+  try {
+    caller = await McpHttpCaller.connect(entryUrl, { token, requestTimeoutMs: DISCOVERY_TIMEOUT_MS });
+    const serverInfo = caller.getServerInfo();
+    const toolNames = await caller.listTools();
+    if (!toolNames.includes('world.describe')) {
+      throw new WorldError('INVALID_SOURCE_RESPONSE', '该链接没有暴露 world.describe，不是 World Protocol 世界');
     }
-  } else {
-    notes.push(`已从入口地址读取到 ${directDir.length} 个世界配置。`);
-  }
-
-  // 3) 若只有单端点 world.describe，也看看同源 /worlds 有没有更多兄弟世界
-  if (rawEntries.length === 0 && singleCaps) {
-    const u = new URL(entryUrl);
-    for (const p of [`${u.origin}/worlds`, `${u.origin}/api/worlds`]) {
-      if (p === entryUrl) continue;
-      const found = parseRawWorldDirectoryPayload(await fetchJsonDirectory(p, token), entryUrl);
-      if (found.length > 0) {
-        rawEntries = found;
-        notes.push(`已从同源目录接口发现 ${found.length} 个世界入口。`);
-        break;
-      }
-    }
-  }
-
-  // 4) 单个世界兜底
-  if (rawEntries.length === 0 && singleCaps) {
-    const hostHint = new URL(entryUrl).hostname.split('.')[0] || 'mom';
-    const baseSlug = slugWorldId(singleCaps.card?.source.system || singleServerName || hostHint, 'mom');
-    const domainPart = singleCaps.card?.domain.id ? `_${slugWorldId(singleCaps.card.domain.id, 'world')}` : '';
-    const suggestedId = slugWorldId(`${baseSlug}${domainPart}`, 'mom');
+    const caps = await new McpWorldClient(caller).capabilities();
+    const hostHint = new URL(entryUrl).hostname.split('.')[0] || 'world';
+    const baseSlug = slugWorldId(caps.card?.source.system || serverInfo?.title || serverInfo?.name || hostHint, 'world');
+    const domainPart = caps.card?.domain.id ? `_${slugWorldId(caps.card.domain.id, 'world')}` : '';
+    const suggestedId = slugWorldId(`${baseSlug}${domainPart}`, 'world');
     return {
       entryUrl,
-      mode: 'single',
-      worlds: [toDiscoveredWorldFromCaps(suggestedId, singleServerName || 'MOM-MCP 世界', entryUrl, singleCaps)],
-      notes,
+      world: toDiscoveredWorldFromCaps(suggestedId, serverInfo?.title || serverInfo?.name || '外部世界', entryUrl, caps),
+      notes: [],
       tokenUsed: Boolean(token),
     };
+  } finally {
+    await caller?.close().catch(() => {});
   }
-
-  if (rawEntries.length === 0) {
-    throw new WorldError('INVALID_SOURCE_RESPONSE', '该链接没有返回世界清单，也未暴露 world.describe');
-  }
-
-  // 5) 对多世界目录中的每个节点尝试补充 world.describe 卡片（上限 8 个，并发 3）
-  const limited = rawEntries.slice(0, 8);
-  if (rawEntries.length > limited.length) {
-    notes.push(`发现超过 ${limited.length} 个世界，已展示前 ${limited.length} 项。`);
-  }
-
-  const enriched: DiscoveredMomWorld[] = new Array(limited.length);
-  let cursor = 0;
-  const worker = async () => {
-    while (cursor < limited.length) {
-      const i = cursor++;
-      const item = limited[i];
-      let caps: WorldCapabilities | null = item.url === entryUrl && singleCaps ? singleCaps : null;
-      if (!caps && (!item.domainId || !item.source || item.operationsCount === undefined)) {
-        let caller: McpHttpCaller | null = null;
-        try {
-          caller = await McpHttpCaller.connect(item.url, { token, requestTimeoutMs: 6_000 });
-          const tools = await caller.listTools();
-          if (tools.includes('world.describe')) {
-            caps = await new McpWorldClient(caller).capabilities();
-          }
-        } catch {
-          /* 若子节点暂不可达或入口本身不含各子节点握手，保留目录字段 */
-        } finally {
-          await caller?.close().catch(() => {});
-        }
-      }
-      if (caps) {
-        const cardDomain = caps.card?.domain;
-        const domain = cardDomain ?? (item.domainId ? { id: item.domainId, label: item.domainLabel || worldDomainLabel(item.domainId) } : undefined);
-        enriched[i] = {
-          suggestedId: item.id,
-          label: item.label || caps.card?.source.label || item.id,
-          url: item.url,
-          ...(domain ? { domain } : {}),
-          ...(cardDomain ? { domainFromCard: true } : {}),
-          ...(caps.card?.source
-            ? {
-                source: {
-                  system: caps.card.source.system,
-                  label: caps.card.source.label,
-                  ...(caps.card.source.instance ? { instance: caps.card.source.instance } : {}),
-                },
-              }
-            : item.source
-              ? { source: item.source }
-              : {}),
-          accessMode: caps.accessMode,
-          operationsCount: caps.card?.operations.length ?? caps.objectTypes.length,
-          ...(caps.card ? { cardVersion: caps.card.cardVersion } : {}),
-        };
-      } else {
-        enriched[i] = {
-          suggestedId: item.id,
-          label: item.label,
-          url: item.url,
-          ...(item.domainId ? { domain: { id: item.domainId, label: item.domainLabel || worldDomainLabel(item.domainId) } } : {}),
-          ...(item.source ? { source: item.source } : {}),
-          ...(item.accessMode ? { accessMode: item.accessMode } : {}),
-          ...(item.operationsCount !== undefined ? { operationsCount: item.operationsCount } : {}),
-        };
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(3, limited.length) }, () => worker()));
-
-  return {
-    entryUrl,
-    mode: enriched.length > 1 ? 'multi' : 'single',
-    worlds: enriched,
-    notes,
-    tokenUsed: Boolean(token),
-  };
 }
 
 // ───────────────────── 方案 A：外部通用 MCP 只读发现与 Agent 总结 ─────────────────────
@@ -499,12 +236,12 @@ function buildHeuristicSummary(params: {
       : `全部 ${readTools.length} 个工具均呈只读特征，但 readOnlyHint 仍属自述提示，正式接入需经过严格只读策略确认。`;
 
   const worldProtocolGap = params.supportsWorldProtocol
-    ? '该服务暴露了 world.describe 与 world.observe，已具备 World Protocol 基础特征，可直接按 MOM-MCP / World Adapter 方式验证一致性并接入。'
+    ? '该服务暴露了 world.describe 与 world.observe，已具备 World Protocol 基础特征，可直接按 World Adapter 方式验证一致性并接入。'
     : '该服务为通用 MCP，未实现 World Protocol（缺少 world.describe 能力卡片、业务域与来源指纹、time_base 时间基声明、游标水位及 queryGuard 引用校验）。';
 
   const integrationRecommendation = params.supportsWorldProtocol
-    ? '建议改用上方「接入 MOM-MCP」直接完成协议探测与自动配置。'
-    : `建议先通过外部适配器（如 MOM-MCP 或独立 Adapter 服务）将上述只读工具包装为 World Protocol（v1.2 query + 卡片），再统一纳入对应业务域；注意独占业务域（${suggestedDomains.map((d) => d.label).filter((_, idx) => domainIsExclusive(suggestedDomains[idx].id)).join(' / ') || 'MES/ERP 等'}）每域仅允许 1 套权威来源。`;
+    ? '建议改用上方「接入外部世界」直接完成协议探测与自动配置。'
+    : `建议先通过外部适配器（世界服务）将上述只读工具包装为 World Protocol（v1.2 query + 卡片），再统一纳入对应业务域；注意独占业务域（${suggestedDomains.map((d) => d.label).filter((_, idx) => domainIsExclusive(suggestedDomains[idx].id)).join(' / ') || 'MES/ERP 等'}）每域仅允许 1 套权威来源。`;
 
   return {
     systemOverview: `${serverName}${params.serverInfo?.version ? `（v${params.serverInfo.version}）` : ''} 提供 ${params.tools.length} 项 MCP 工具能力。`,
@@ -657,12 +394,12 @@ export async function discoverExternalMcp(params: {
 }
 
 export type ProbeExternalSystemResult =
-  | { kind: 'mom'; mom: MomDiscoveryResult }
+  | { kind: 'world'; discovery: WorldDiscoveryResult }
   | { kind: 'generic_mcp'; external: ExternalMcpDiscoveryResult };
 
 /**
- * 统一只读探测入口：用户只需输入一个链接，自动识别对方是 MOM-MCP / World Protocol 入口还是通用 MCP：
- *  - 若为目录 JSON、或暴露 MOM 目录工具 / world.describe，返回 MOM 世界清单供直接勾选接入；
+ * 统一只读探测入口：用户只需输入一个链接，自动识别对方是 World Protocol 世界还是通用 MCP：
+ *  - 暴露 world.describe：返回这个世界的能力摘要，供核对后写入配置；
  *  - 否则按通用 MCP（方案 A）在同一次只读连接上完成工具审计与 Agent 总结，不写入世界配置。
  */
 export async function probeExternalSystem(params: {
@@ -674,44 +411,33 @@ export async function probeExternalSystem(params: {
   const url = assertValidUrl(params.url);
   const token = params.token?.trim() || resolveWorldToken(params.tokenEnv?.trim());
 
-  const directDir = parseRawWorldDirectoryPayload(await fetchJsonDirectory(url, token), url);
-  if (directDir.length > 0) {
-    return { kind: 'mom', mom: await discoverMomWorlds(params) };
-  }
-
   let caller: McpHttpCaller | null = null;
   let serverInfo: ExternalMcpDiscoveryResult['serverInfo'] = null;
   let rawTools: DetailedToolInfo[] | null = null;
   let resources: McpResourceInfo[] = [];
   let prompts: McpPromptInfo[] = [];
   let connectError: unknown = null;
+  let isWorld = false;
 
   try {
     caller = await McpHttpCaller.connect(url, { token, requestTimeoutMs: DISCOVERY_TIMEOUT_MS });
     serverInfo = caller.getServerInfo();
     rawTools = await caller.listDetailedTools();
-    const toolNames = new Set(rawTools.map((t) => t.name));
-    const isMom = toolNames.has('world.describe') || rawTools.some((t) => MOM_DIRECTORY_TOOLS.has(t.name));
-    if (isMom) {
-      await caller.close().catch(() => {});
-      caller = null;
-      return { kind: 'mom', mom: await discoverMomWorlds(params) };
-    }
-    [resources, prompts] = await Promise.all([caller.listResources(), caller.listPrompts()]);
+    // 暴露 world.describe 就按 World Protocol 世界处理，不再做通用 MCP 的资源与提示扫描
+    isWorld = rawTools.some((t) => t.name === 'world.describe');
+    if (!isWorld) [resources, prompts] = await Promise.all([caller.listResources(), caller.listPrompts()]);
   } catch (e) {
     connectError = e;
   } finally {
     await caller?.close().catch(() => {});
   }
 
+  if (isWorld) return { kind: 'world', discovery: await discoverWorld(params) };
+
   if (connectError || rawTools === null) {
-    try {
-      return { kind: 'mom', mom: await discoverMomWorlds(params) };
-    } catch {
-      throw connectError instanceof WorldError
-        ? connectError
-        : new WorldError('WORLD_UNAVAILABLE', '无法连接该服务地址，请检查链接、网络及访问凭证');
-    }
+    throw connectError instanceof WorldError
+      ? connectError
+      : new WorldError('WORLD_UNAVAILABLE', '无法连接该服务地址，请检查链接、网络及访问凭证');
   }
 
   const tools = rawTools.map(classifyToolRisk);
