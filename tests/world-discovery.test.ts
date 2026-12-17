@@ -64,7 +64,7 @@ async function startSingleWorldServer() {
   };
 }
 
-async function startGenericExternalMcpServer() {
+async function startGenericExternalMcpServer(opts?: { title?: string; tools?: object[]; resources?: object[] }) {
   let calledTools = 0;
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -76,12 +76,12 @@ async function startGenericExternalMcpServer() {
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
       switch (rpc.method) {
         case 'initialize':
-          return reply({ protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: 'acme-crm-mcp', title: 'ACME CRM MCP', version: '2.1.0' } });
+          return reply({ protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: 'acme-crm-mcp', title: opts?.title ?? 'ACME CRM MCP', version: '2.1.0' } });
         case 'notifications/initialized':
           return void res.writeHead(202).end();
         case 'tools/list':
           return reply({
-            tools: [
+            tools: opts?.tools ?? [
               {
                 name: 'get_customer',
                 description: 'Read customer profile and contacts by ID',
@@ -97,7 +97,7 @@ async function startGenericExternalMcpServer() {
             ],
           });
         case 'resources/list':
-          return reply({ resources: [{ uri: 'crm://customers/schema', name: 'Customer Schema' }] });
+          return reply({ resources: opts?.resources ?? [{ uri: 'crm://customers/schema', name: 'Customer Schema' }] });
         case 'prompts/list':
           return reply({ prompts: [] });
         case 'tools/call':
@@ -264,6 +264,32 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
       assert.equal(writeTool.riskLevel, 'write_or_mutating');
       assert.ok(res.body.summary.suggestedDomains.some((d: any) => d.id === 'crm'));
       assert.ok(res.body.summary.readWriteAssessment.includes('readOnlyHint'));
+    } finally {
+      await ext.close();
+    }
+  });
+
+  it('方案 A 的业务域猜测只看通用业务词，不看系统名：服务名叫 Odoo 但工具没有业务词时不猜 erp', async () => {
+    const ext = await startGenericExternalMcpServer({
+      title: 'Odoo Connector',
+      resources: [],
+      tools: [
+        {
+          name: 'get_record',
+          description: 'Read one record by id',
+          annotations: { readOnlyHint: true },
+          inputSchema: { type: 'object', properties: { id: { type: 'string' } }, required: ['id'] },
+        },
+      ],
+    });
+    try {
+      const res = await post('/api/world/mcp/discover', { url: ext.url });
+      assert.equal(res.status, 200);
+      assert.deepEqual(
+        res.body.summary.suggestedDomains.map((d: any) => d.id),
+        ['other'],
+        '系统名不该影响业务域猜测',
+      );
     } finally {
       await ext.close();
     }
