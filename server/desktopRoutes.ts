@@ -71,6 +71,24 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     }
   });
 
+  /** 取回单项启用操作的完整字段；每次重新应用当前管理员策略。 */
+  r.get('/worlds/:worldId/operations/:operationId', async (req, res) => {
+    try {
+      const worlds = await listDesktopWorldOptions(reg(), { fullFields: true });
+      const world = worlds.find((w) => w.worldId === req.params.worldId);
+      const operation = world?.operations.find((o) => o.id === req.params.operationId);
+      if (operation?.disabledByPolicy) {
+        return void res.status(403).json({ error: '该操作已被管理员关闭', code: 'ACCESS_DENIED' });
+      }
+      if (operation?.status !== 'enabled') {
+        return void res.status(404).json({ error: '未找到可用的世界操作', code: 'NOT_FOUND' });
+      }
+      res.json({ operation });
+    } catch (e) {
+      handleErr(res, e, '读取世界操作定义失败');
+    }
+  });
+
   /** 活跃桌面列表（不含已归档）及个人历史库数量 */
   r.get('/', async (_req, res) => {
     try {
@@ -82,7 +100,11 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
 
   /** 个人历史桌面库列表（仅当前账号可见） */
   r.get('/archived', (_req, res) => {
-    res.json({ desktops: store().listArchived() });
+    try {
+      res.json({ desktops: store().listArchived() });
+    } catch (e) {
+      handleErr(res, e, '读取归档桌面失败');
+    }
   });
 
   /** 一键生成引导示例桌面 */
@@ -118,7 +140,12 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
     const docIds = Array.isArray(req.body?.docIds) ? req.body.docIds : undefined;
     const targetDesktopId = typeof req.body?.targetDesktopId === 'string' ? req.body.targetDesktopId.trim() : undefined;
-    const existingDesktop = targetDesktopId ? store().get(targetDesktopId) ?? null : null;
+    let existingDesktop;
+    try {
+      existingDesktop = targetDesktopId ? store().get(targetDesktopId) : null;
+    } catch (e) {
+      return void handleErr(res, e, '读取目标工作桌面失败');
+    }
 
     let baseVersion: { name: string; description?: string; html: string; manifest: any } | null = null;
     if (req.body?.baseVersion && typeof req.body.baseVersion === 'object') {
@@ -321,17 +348,17 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       if (targetDesktopId) {
         const existing = store().get(targetDesktopId);
         if (!existing) return void res.status(404).json({ error: '目标工作桌面不存在' });
-        if (typeof req.body?.name === 'string' && req.body.name.trim() && req.body.name.trim() !== existing.name) {
-          store().patchDesktop(targetDesktopId, {
+        const metadata = typeof req.body?.name === 'string' && req.body.name.trim() && req.body.name.trim() !== existing.name
+          ? {
             name: req.body.name.trim(),
             ...(typeof req.body?.description === 'string' ? { description: req.body.description.trim() } : {}),
             category,
-          });
-        }
+          }
+          : undefined;
         const { desktop, version, diff, archivedDesktop } = store().replaceActive(
           targetDesktopId,
           { html, manifest, summary: summary || 'G-UI 设计迭代固化', prompt, versionNumber },
-          { title, star, previousBehavior },
+          { title, star, previousBehavior, metadata },
         );
         return void res.json({
           desktop,
@@ -378,9 +405,13 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
 
   /** 获取单个桌面完整详情（激活版本；候选版本只存在于设计会话里） */
   r.get('/:id', (req, res) => {
-    const desktop = store().get(req.params.id);
-    if (!desktop) return void res.status(404).json({ error: '工作桌面不存在' });
-    res.json({ desktop, summary: toDesktopSummary(desktop) });
+    try {
+      const desktop = store().get(req.params.id);
+      if (!desktop) return void res.status(404).json({ error: '工作桌面不存在' });
+      res.json({ desktop, summary: toDesktopSummary(desktop) });
+    } catch (e) {
+      handleErr(res, e, '读取工作桌面失败');
+    }
   });
 
   /** 归档桌面至个人历史桌面库 */
@@ -428,9 +459,13 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
 
   /** 彻底删除桌面（含从历史库中永久清除） */
   r.delete('/:id', (req, res) => {
-    const ok = store().deleteDesktop(req.params.id);
-    if (!ok) return void res.status(404).json({ error: '工作桌面不存在' });
-    res.json({ ok: true, archivedCount: store().listArchived().length });
+    try {
+      const ok = store().deleteDesktop(req.params.id);
+      if (!ok) return void res.status(404).json({ error: '工作桌面不存在' });
+      res.json({ ok: true, archivedCount: store().listArchived().length });
+    } catch (e) {
+      handleErr(res, e, '删除工作桌面失败');
+    }
   });
 
   /** 受控运行期/开发态桥接调用（不经过 LLM，直接经 Manifest 白名单 + WorldRegistry） */
@@ -443,8 +478,12 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       mode: 'runtime', // 运行态固定；不信任请求体里的 mode
       runSessionId: typeof req.body?.runSessionId === 'string' ? req.body.runSessionId : undefined,
     };
-    const { status, body } = await invokeDesktopOperation(store(), reg(), req.params.id, invokeReq);
-    sendInvokeResult(res, status, body);
+    try {
+      const { status, body } = await invokeDesktopOperation(store(), reg(), req.params.id, invokeReq);
+      sendInvokeResult(res, status, body);
+    } catch (e) {
+      handleErr(res, e, '运行工作桌面失败');
+    }
   });
 
   return r;

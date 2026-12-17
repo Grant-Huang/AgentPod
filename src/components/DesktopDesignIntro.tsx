@@ -30,6 +30,7 @@ export function DesktopDesignIntro({
   onLoadStarter,
 }: DesktopDesignIntroProps) {
   const [starterBusy, setStarterBusy] = useState(false);
+  const [starterError, setStarterError] = useState<string | null>(null);
 
   return (
     <div className="mx-auto max-w-2xl py-10 sm:py-14 text-center space-y-5">
@@ -70,8 +71,11 @@ export function DesktopDesignIntro({
                 disabled={starterBusy}
                 onClick={async () => {
                   setStarterBusy(true);
+                  setStarterError(null);
                   try {
                     await onLoadStarter();
+                  } catch (error) {
+                    setStarterError(error instanceof Error ? error.message : '加载引导桌面失败，请重试。');
                   } finally {
                     setStarterBusy(false);
                   }
@@ -86,6 +90,7 @@ export function DesktopDesignIntro({
         </div>
       )}
 
+      {starterError && <p role="alert" className="text-xs text-red-700">{starterError}</p>}
       {worlds && (
         <div className="text-[11px] text-slate-400">{describeWorldsLine(worlds)}</div>
       )}

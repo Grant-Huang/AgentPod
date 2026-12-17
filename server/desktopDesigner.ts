@@ -38,7 +38,7 @@ import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.
 import type { WorldRegistry } from './world/registry.ts';
 
 /** 提取前端与设计器可见的 World 能力摘要（绝不返回任何连接命令/URL/密钥） */
-export async function listDesktopWorldOptions(reg: WorldRegistry): Promise<DesktopWorldOption[]> {
+export async function listDesktopWorldOptions(reg: WorldRegistry, { fullFields = false } = {}): Promise<DesktopWorldOption[]> {
   const overviews = await reg.overview();
   return overviews.map((w) => {
     const label = w.label;
@@ -59,32 +59,45 @@ export async function listDesktopWorldOptions(reg: WorldRegistry): Promise<Deskt
       accessMode: w.caps.accessMode,
       domain: w.caps.card?.domain.label,
       source: sourceText,
-      operations: w.operations.map((o) => ({
-        id: o.id,
-        label: o.label,
-        capability: o.capability,
-        kind: o.kind,
-        objectType: o.objectType,
-        mode: o.mode,
-        /** 声明了产出契约的命名查询（如 shift_capacity_snapshot@1）：设计器据此判断能否做班次产能试算 */
-        produces: o.produces,
-        status: o.status,
-        disabledByPolicy: o.disabledByPolicy,
-        parameters: o.parameters?.map((p) => ({
-          name: p.name,
-          type: p.type,
-          required: p.required,
-          description: p.description,
-          fromOperation: p.from?.operation,
-          fromField: p.from?.field,
-        })),
-        fields: o.fields?.slice(0, 12).map((f) => ({
-          name: f.name,
-          type: f.type,
-          unit: f.unit,
-          meaning: f.meaning,
-        })),
-      })),
+      operations: w.operations.map((o) => {
+        const visible = !o.disabledByPolicy && o.status === 'enabled';
+        const fields = visible ? o.fields : undefined;
+        const truncated = !fullFields && fields && fields.length > 12;
+        return {
+          id: o.id,
+          label: o.label,
+          capability: o.capability,
+          kind: o.kind,
+          objectType: o.objectType,
+          mode: o.mode,
+          /** 声明了产出契约的命名查询（如 shift_capacity_snapshot@1）：设计器据此判断能否做班次产能试算 */
+          produces: o.produces,
+          status: o.status,
+          disabledByPolicy: o.disabledByPolicy,
+          parameters: (visible ? o.parameters : undefined)?.map((p) => ({
+            name: p.name,
+            type: p.type,
+            required: p.required,
+            enum: p.enum,
+            minValue: p.minValue,
+            maxValue: p.maxValue,
+            maxLength: p.maxLength,
+            description: p.description,
+            fromOperation: p.from?.operation,
+            fromField: p.from?.field,
+          })),
+          fields: (truncated ? fields.slice(0, 12) : fields)?.map((f) => ({
+            name: f.name,
+            type: f.type,
+            unit: f.unit,
+            meaning: f.meaning,
+            nullable: f.nullable,
+            nullMeans: f.nullMeans,
+            identifierKind: f.identifierKind,
+          })),
+          ...(truncated ? { fieldCount: fields.length } : {}),
+        };
+      }),
     };
   });
 }
@@ -617,7 +630,7 @@ function formatGlossaryForPrompt(): string {
 
 /** 规格阶段的一轮对话：只更新规格并回复，不生成页面（便宜、可反复） */
 export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTurnResult> {
-  const allWorlds = await listDesktopWorldOptions(params.reg);
+  const allWorlds = await listDesktopWorldOptions(params.reg, { fullFields: true });
   const prevSpec = normalizeSpec(params.spec, allWorlds);
 
   // 只取最近若干条、限制单条长度：对话再长也不会把这一步变成重调用
@@ -779,7 +792,7 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
     status: 'running',
     startedAt: tWorlds,
   });
-  const allWorlds = await listDesktopWorldOptions(params.reg);
+  const allWorlds = await listDesktopWorldOptions(params.reg, { fullFields: true });
   // 数据源范围不再由设计者逐次勾选：使用全部可用世界，范围在「设置 → 外部世界」里按操作收窄（服务端强制）
   const availableWorlds = allWorlds.filter((w) => !w.unavailable);
   const totalWorldOps = availableWorlds.reduce((acc, w) => acc + w.operations.length, 0);
@@ -903,6 +916,8 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 - 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（无论是示例原型数据还是 \`invoke()\` 返回的真实数据），确保 26 种图表与 5 类制造分析预设的统计口径（Pareto 80%、SPC 样本标准差与7点规则、LOB%、Cp/Cpk、VSM PCE%、未平衡量等）与主对话完全一致。
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！Manifest 里的 operationId 必须逐字照抄卡片里的完整 ID（包括域前缀），不得省略前缀或自行缩写。
+- 只为已启用且未被管理员关闭的操作提供控件。按卡片的 enum 生成下拉选项，发送原值并保留原类型；数值框使用 minValue / maxValue，文本框使用 maxLength。单对象读取先收集对象 ID，引用参数先查询卡片声明的来源操作，订阅先获取有效游标。前置条件未满足时解释下一步，不发送空参或伪造值。
+- 字段含义和单位按卡片显示。缺失字段或 null 按 nullMeans（若有）解释为缺少数据，不填成 0。
 - 返回严格 JSON 对象（不要额外解释）：
 {
   "name": "简短中文桌面名称",

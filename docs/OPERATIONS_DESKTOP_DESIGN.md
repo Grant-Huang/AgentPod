@@ -127,6 +127,7 @@ export interface OperationsDesktop {
 1. **设计期多轮试错留在设计会话（`mode: 'desktop_design'`）**：每一轮产出 `DesktopDesignRound` 无状态原型卡片，可基于任意已完成轮次分叉重生成，不污染运行态桌面。
 2. **工作桌面单激活态**：每次确认固化（唯一入口 `POST /api/desktops/solidify-round`）使目标桌面仅保留当前唯一激活版；
 3. **旧版本 / 移除桌面二选一**：替换已有桌面或从日常清单移除桌面时，用户显式选择**「归档」**（以独立只读快照形式进入个人历史桌面库，仅自己可见，可随时恢复到活跃清单）或**「彻底删除」**（立即清理释放）。
+4. **保存事务**：同一次固化涉及的名称、激活版和归档副本一起落盘。联动引导的两个示例也一起落盘。成功替换文件后才发布内存状态；失败后可以重试。读取或解析失败返回 503 并保留原件，文件修复后可直接重新读取。
 
 ---
 
@@ -189,6 +190,7 @@ window.AgentPodDesktop = {
    - **开发态（`mode: 'preview'`）**：只存在于设计会话的原型预览，走独立接口 `POST /api/desktops/preview-invoke`（不是本接口）。该接口的请求体带原型 Manifest，服务端先重新校验并规整，再按它的 `operations` 做白名单；本接口的 `mode` 由服务端固定为 `runtime`，不信任请求体里的值。**凡 `access === 'write'` 的操作在服务端强制返回 `{ ok: true, dryRun: true, payloadPreview: ... }`，绝不调用真实写后端**。
 3. **WorldRegistry 策略与参数门禁**：
    - Phase 1 只放行 `observe / query / subscribe`，全部经 `getWorldRegistry()` 执行（受 `WorldPolicy` 收窄、`WorldCard` 参数校验、每桌面运行会话级 `ReferenceLedger` 约束）；
+   - `observe_get` 在预览和运行态都要求非空字符串 `object_id` 或 `id`，缺失或无效返回 400 / `INVALID_ARGUMENT`。`observe_list` 始终按列表策略执行。
    - 当前版本运行态收到 `write` 请求一律返回 HTTP 403，错误码 `WRITE_NOT_ENABLED`，说明文字是固定短语（写入会修改外部系统数据，必须先有人工批准、幂等执行和读回确认的流程，这条通道还没有开放；这不是页面故障）。外壳（`DesktopCanvas`）收到这个错误码时，在画布上方显示一条可关闭的说明，不依赖页面自己展示错误。开放写通道后再改。
 
 ---
@@ -237,7 +239,7 @@ window.AgentPodDesktop = {
 
 ### 4.1 设计/重设计上下文组装
 当用户在 `desktop_design` 设计态会话新建或点选某桌面「重设计」时，服务端在无状态接口 `/api/desktops/design-preview` 聚合以下上下文送给所选模型（默认 `escalation`）：
-1. **真实 World 能力快照**：从 `getWorldRegistry()` 读取所有可用世界摘要（不再按用户勾选过滤）与 `world_describe` 字段级明细（确保生成的 `AgentPodDesktop.invoke(...)` 操作 ID、参数名和返回字段名 100% 源自真实能力卡片，严禁臆造字段）。
+1. **真实 World 能力快照**：从 `getWorldRegistry()` 读取能力卡片。授权操作的定义包含枚举、数值上下限、文本长度、引用来源、字段单位和空值含义。设计器以卡片定义生成控件，服务端在查询时继续校验参数。
    - 若工作区暂未配置 `.agentpod_worlds.json` 或没有已连接世界，模型需诚实告知用户并仅生成**明确标示「演示示例数据」的纯静态交互原型**（Manifest 为空或仅作结构示意），绝不伪造实时系统连线。
 2. **记忆与 Taste 约束**：注入 `cognition.ts` 中已确认的工厂 `Memory`、核心 `Soul` 原则及 `html_ui` / `charts` 维度 `TasteRule`（高对比浅色工作台、零失效外链、零占位死按钮、图表量纲对齐）。
 3. **L1 制造知识库摘要**：注入当前关联的术语词典（`glossary.ts` 已确认词条）及设计会话中挂载的 SOP/文档关键片段（`docParser.ts`）。
@@ -282,8 +284,9 @@ desktopId?: string;
 |---|---|
 | `GET /api/desktops` | 列出所有活跃工作桌面摘要及个人历史库数量（`{ desktops, archivedCount }`）。绑定的世界当前不可用（业务域冲突、服务不可用、已不在配置中）的桌面，摘要里带 `affectedWorlds: [{ worldId, label, reason }]`，界面据此在桌面顶部提示；`reason` 是固定说明，不含连接信息。这个字段只在列表接口里按当时的世界状态计算，不写进存储，也不改变任何调用行为（拦截仍由 WorldRegistry 在调用时执行）。读世界总览最多等 3 秒，超时或失败就不标注，不影响列表本身 |
 | `GET /api/desktops/archived` | 列出个人历史桌面归档库条目 |
-| `GET /api/desktops/worlds` | 返回给设计器看的可用 World 能力摘要（只含标签、状态与操作元数据，不含连接凭据） |
-| `POST /api/desktops/starter` | 一键生成引导示例桌面（优先直连真实 World，无 World 时生成示例联动双桌面） |
+| `GET /api/desktops/worlds` | 返回世界摘要与授权操作的参数约束。每项操作显示最多 12 个输出字段，超出时附 `fieldCount` |
+| `GET /api/desktops/worlds/:worldId/operations/:operationId` | 读取单项操作的完整定义。管理员关闭返回 403，未接入或无可用定义返回 404 |
+| `POST /api/desktops/starter` | 从可用世界选取最多六项无需前置条件即可读取的操作，显示可选枚举及暂不可读的原因。未配置世界时生成标注为示例的联动双桌面 |
 | `POST /api/desktops/design-turn` | **规格阶段的一轮对话**：只更新规格并回复，不生成页面；响应含服务端判定的 `readiness` 与 `specRevision`（见 4.0.1）；最后一条必须是用户发言，否则 400 |
 | `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送 `trace` 构建步骤、由规格转成的 `plan` 与最终 `done` 结果）；请求体只认 `spec`（**必填**，见 4.0.1；缺失 400、未就绪 409）、`prompt`（可缺省，以规格目标代替）、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取；**绑定 ID 由服务端先定**：规格里每个绑定的标准 ID 由 `worldId` + `operationId` 确定性派生（操作 ID 规整成字母数字下划线，只有两个世界出现同名操作时才加世界前缀；实现见 `canonicalBindingIds`），写进提示词要求 Manifest 与页面的 `invoke` 原样使用。模型输出后服务端**只校验不改写**：没照做就在响应的 `warnings` 里报告（页面里写死了模型起的名字，改 Manifest 会让页面调用对不上白名单）。这能压低跨次生成的漂移，但**不能保证**模型一定照做；规格之外模型自己加的操作仍由模型起名。外部集成调用运行态时，仍应以固化后桌面激活版本的 `manifest` 为准，不要拿某次预览的 ID。**操作名与世界卡片对账**（issue #139）：模型写的 `operationId` 若不是卡片里的完整 ID、但恰好一个操作以「.<该名字>」结尾（如裸名 `read_work_order_flow` 对应 `mes.analysis.read_work_order_flow`），规格阶段与 Manifest 阶段都会改成完整 ID（Manifest 里的绑定 `id` 不变，页面调用不受影响）；对应多个操作时规格被阻止并要求用户选择；对不上时在 `warnings` 里报最近似的操作，但不自动采用 |
 | `POST /api/desktops/preview-invoke` | **设计原型预览调用**：强制服务端重校验 Manifest 并锁死 `mode: 'preview'`（写操作必走 Dry-run） |

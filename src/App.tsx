@@ -3559,8 +3559,8 @@ export default function App() {
 
   const handleCreateStarterPack = async () => {
     const res = await fetch('/api/desktops/starter', { method: 'POST' });
-    const data = await res.json();
-    if (!res.ok) return;
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(data.error || '加载引导桌面失败，请重试。');
     const created = (data.created || []) as OperationsDesktop[];
     for (const d of created) {
       handleDesktopMutated(d);
