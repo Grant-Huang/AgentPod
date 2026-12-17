@@ -204,6 +204,7 @@ describe('端到端（假评测端点）', () => {
       const report = await judgeAbPair({
         endpoint: { provider: 'local', modelId: 'judge-m', baseUrl: url },
         userPrompt: PROMPT,
+        experiment: { variable: 'model', a: 'A', b: 'B', attributable: true },
         sideA: fabricated,
         sideB: grounded,
         hasLoadedContext: true,

@@ -168,27 +168,10 @@ describe('judgeAbPair 使用结构化实验定义', () => {
       j.close();
     }
   });
-
-  it('不传实验定义时沿用旧行为（从两侧输入反推）', async () => {
-    const j = await judgeServer(QUALITY_JSON);
-    try {
-      const r = await judgeAbPair({
-        endpoint: j.endpoint,
-        userPrompt: 'q',
-        swapCheck: false,
-        sideA: side('a', { modelKey: 'local/x' }),
-        sideB: side('b', { modelKey: 'local/y' }),
-        hasLoadedContext: false,
-      });
-      assert.match(r.experiment!.text, /使用的模型不同/);
-    } finally {
-      j.close();
-    }
-  });
 });
 
 describe('sanitizeJudgeExperiment：请求体里的实验定义不被信任', () => {
-  it('未知变量 / 非对象 → undefined（退回旧行为）', () => {
+  it('未知变量 / 非对象 → undefined（路由据此返回 400）', () => {
     assert.equal(sanitizeJudgeExperiment(null), undefined);
     assert.equal(sanitizeJudgeExperiment('x'), undefined);
     assert.equal(sanitizeJudgeExperiment({ variable: 'evil', a: 'a', b: 'b' }), undefined);

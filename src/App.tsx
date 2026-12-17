@@ -7,10 +7,6 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  Clock,
-  Columns2,
-  Compass,
-  Gavel,
   CornerDownLeft,
   ExternalLink,
   FileSpreadsheet,
@@ -19,7 +15,6 @@ import {
   Layers,
   Lightbulb,
   Loader2,
-  Minimize2,
   PenLine,
   Pencil,
   Plus,
@@ -42,7 +37,6 @@ import { ExperimentSetup } from './components/compare/ExperimentSetup';
 import { ExperimentCard, type JudgeRunOptions } from './components/compare/ExperimentCard';
 import { buildRunInfo } from './shared/runmode';
 import { AdoptedBanner } from './components/compare/AdoptedBanner';
-import { AbJudgeModal } from './components/AbJudgeModal';
 import { ContextDrawer, DEFAULT_CONTEXT_CONFIG } from './components/ContextDrawer';
 import {
   type SettingsModalTab,
@@ -84,9 +78,6 @@ import {
   type GapTraceInfo,
   type CognitionSnapshotView,
   type CompareExperiment,
-  type CompareTurnPair,
-  type CompareVariable,
-  COMPARE_VARIABLE_LABEL,
   type ConflictPolicy,
   type DagWorkflowDefinition,
   type ExecutionState,
@@ -320,11 +311,6 @@ function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
                 : ('single' as const),
           contextConfig: { ...DEFAULT_CONTEXT_CONFIG, ...(s.contextConfig || {}) },
           messages: (s.messages || []).map((m) => ({ ...m, isStreaming: false })),
-          comparePairs: s.comparePairs?.map((p) => ({
-            ...p,
-            responseA: { ...p.responseA, isStreaming: false },
-            responseB: { ...p.responseB, isStreaming: false },
-          })),
           compareExperiments: s.compareExperiments?.map((e) => ({
             ...e,
             responseA: { ...e.responseA, isStreaming: false },
@@ -396,6 +382,449 @@ function loadInitialChatFontSize(): ChatFontSize {
   return 'sm';
 }
 
+/** 给新出现的“进行中”轨迹打开始时间戳（事件到达即开始），供动态耗时使用 */
+function reduceMessageWithStreamEvent(
+  m: ChatMessage,
+  event: StreamEvent,
+  onSkillInstalled?: () => void,
+  onDagSaved?: () => void,
+  onCognitionChanged?: () => void
+): ChatMessage {
+  const next = reduceMessageCore(m, event, onSkillInstalled, onDagSaved, onCognitionChanged);
+  if (!next.traces?.some((t) => t.status === 'running' && t.startedAt === undefined)) return next;
+  const now = Date.now();
+  return {
+    ...next,
+    traces: next.traces.map((t) =>
+      t.status === 'running' && t.startedAt === undefined ? { ...t, startedAt: now } : t
+    ),
+  };
+}
+
+function reduceMessageCore(
+  m: ChatMessage,
+  event: StreamEvent,
+  onSkillInstalled?: () => void,
+  onDagSaved?: () => void,
+  onCognitionChanged?: () => void
+): ChatMessage {
+  if (event.type === 'step') {
+    const traceId = event.traceId || `tr_step_${event.step}_${Date.now()}`;
+    const isDagStep = event.status.includes('DAG') || event.status.includes('字数预算');
+    const kind: ChatTraceItem['kind'] =
+      event.phase === 'route' ? 'route' : isDagStep ? 'dag' : 'model';
+    const existing = m.traces || [];
+    const idx = existing.findIndex((t) => t.id === traceId);
+    const nextItem: ChatTraceItem = {
+      id: traceId,
+      kind,
+      label: event.status,
+      status: 'running',
+      modelId: event.modelId,
+    };
+    const nextTraces =
+      idx >= 0
+        ? existing.map((t, i) => (i === idx ? { ...t, ...nextItem } : t))
+        : [...existing, nextItem];
+    return {
+      ...m,
+      liveStatus: event.status,
+      activeModel: event.modelId || m.activeModel,
+      traces: nextTraces,
+    };
+  }
+  if (event.type === 'step_done') {
+    return {
+      ...m,
+      traces: (m.traces || []).map((t) =>
+        t.id === event.traceId
+          ? {
+              ...t,
+              label: toCompletedTraceLabel(t.label, true),
+              status: 'done' as const,
+              ok: true,
+              detail: event.detail || t.detail,
+              durationMs: event.durationMs,
+              tokens: event.usage?.totalTokens ?? t.tokens,
+            }
+          : t
+      ),
+    };
+  }
+  if (event.type === 'route') {
+    const routeDetail = [
+      `编排结果: ${INTENT_LABELS[event.intent]}`,
+      event.matchedSkills?.length ? `命中技能: ${event.matchedSkills.join('、')}` : '',
+      event.reason || '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
+
+    const existing = m.traces || [];
+    const idx = existing.findIndex((t) => t.id === 'trace_route');
+    const routeTrace: ChatTraceItem = {
+      id: 'trace_route',
+      kind: 'route',
+      label: `路由已完成（${event.modelId}）`,
+      status: 'done',
+      ok: true,
+      modelId: event.modelId,
+      detail: routeDetail,
+      durationMs: event.durationMs,
+      tokens: event.usage?.totalTokens,
+    };
+    const nextTraces =
+      idx >= 0
+        ? existing.map((t, i) => (i === idx ? routeTrace : t))
+        : [routeTrace, ...existing];
+
+    return {
+      ...m,
+      intent: event.intent,
+      matchedSkills: event.matchedSkills,
+      activeTier: event.tier,
+      activeProvider: event.provider,
+      activeModel: event.modelId,
+      liveStatus: `正在编排 ${INTENT_LABELS[event.intent]}（${event.modelId}）`,
+      traces: nextTraces,
+    };
+  }
+  if (event.type === 'tool_call') {
+    const isSkillTool =
+      event.tool === 'install_skill' ||
+      event.tool === 'import_skills_sh' ||
+      event.tool === 'update_skill';
+    const isDagTool = event.tool === 'create_dag' || event.tool === 'update_dag';
+    const kind: ChatTraceItem['kind'] =
+      event.tool === 'web_search'
+        ? 'search'
+        : event.tool === 'create_artifact'
+          ? 'artifact'
+          : isDagTool
+            ? 'dag'
+            : isSkillTool
+              ? 'skill'
+              : event.tool === 'save_memory'
+                ? 'memory'
+                : event.tool === 'propose_soul_update'
+                  ? 'soul'
+                  : event.tool === 'emit_report_ui'
+                    ? 'model'
+                    : event.tool === 'record_gap'
+                      ? 'gap'
+                      : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll' || event.tool === 'world_query'
+                        ? 'world'
+                        : 'sql';
+    const traceId = event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
+    const rawLabel = event.purpose || `正在执行 ${event.tool}`;
+    const isSyncUiEmit = event.tool === 'emit_report_ui';
+    const label = isSyncUiEmit ? toCompletedTraceLabel(rawLabel, true) : rawLabel;
+
+    return {
+      ...m,
+      liveStatus: rawLabel,
+      traces: [
+        ...(m.traces || []),
+        {
+          id: traceId,
+          kind,
+          label,
+          status: isSyncUiEmit ? 'done' : 'running',
+          ok: isSyncUiEmit ? true : undefined,
+          modelId: event.modelId,
+          sql: event.sql,
+        },
+      ],
+    };
+  }
+  if (event.type === 'tool_result') {
+    const isSkillTool =
+      event.tool === 'install_skill' ||
+      event.tool === 'import_skills_sh' ||
+      event.tool === 'update_skill';
+    const isDagTool = event.tool === 'create_dag' || event.tool === 'update_dag';
+    const kind: ChatTraceItem['kind'] =
+      event.tool === 'web_search'
+        ? 'search'
+        : event.tool === 'create_artifact'
+          ? 'artifact'
+          : isDagTool
+            ? 'dag'
+            : isSkillTool
+              ? 'skill'
+              : event.tool === 'save_memory'
+                ? 'memory'
+                : event.tool === 'propose_soul_update'
+                  ? 'soul'
+                  : event.tool === 'record_gap'
+                    ? 'gap'
+                    : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll' || event.tool === 'world_query'
+                      ? 'world'
+                      : 'sql';
+    const fallbackLabel =
+      event.tool === 'web_search'
+        ? event.ok
+          ? '联网检索已完成'
+          : `检索失败: ${event.error || ''}`
+        : event.tool === 'create_artifact'
+          ? event.ok
+            ? '生成可下载文件已完成'
+            : `文件生成失败: ${event.error || ''}`
+          : event.tool === 'import_skills_sh'
+            ? event.ok
+              ? 'skills.sh 导入已完成'
+              : `导入失败: ${event.error || ''}`
+            : event.tool === 'update_skill'
+              ? event.ok
+                ? '技能调整已保存'
+                : `调整失败: ${event.error || ''}`
+              : event.tool === 'install_skill'
+                ? event.ok
+                  ? '自主创建 Skill 已完成'
+                  : `Skill 创建失败: ${event.error || ''}`
+                : event.tool === 'create_dag'
+                  ? event.ok
+                    ? '创建 DAG 工作流已完成'
+                    : `DAG 创建失败: ${event.error || ''}`
+                  : event.tool === 'update_dag'
+                    ? event.ok
+                      ? '更新 DAG 工作流已完成'
+                      : `DAG 更新失败: ${event.error || ''}`
+                    : event.tool === 'save_memory'
+                      ? event.ok
+                        ? '写入长期记忆已完成'
+                        : `记忆写入失败: ${event.error || ''}`
+                      : event.tool === 'propose_soul_update'
+                        ? event.ok
+                          ? '提交 Soul 宪章提案已完成'
+                          : `提案提交失败: ${event.error || ''}`
+                        : event.ok
+                          ? 'SQL 查询已完成'
+                          : `SQL 执行失败: ${event.error || ''}`;
+
+    const existing = m.traces || [];
+    const idx = event.traceId ? existing.findIndex((t) => t.id === event.traceId) : -1;
+    if (idx >= 0) {
+      const prev = existing[idx];
+      const updated: ChatTraceItem = {
+        ...prev,
+        label: event.blockedWrite
+          ? `对照实验已拦截：${event.blockedWrite}`
+          : toCompletedTraceLabel(prev.label, event.ok),
+        blockedWrite: event.blockedWrite ?? prev.blockedWrite,
+        gap: event.gap ?? prev.gap,
+        status: event.ok ? 'done' : 'error',
+        ok: event.ok,
+        detail: event.detail || event.error || prev.detail,
+        sql: event.sql || prev.sql,
+        durationMs: event.durationMs,
+        rowCount: event.rowCount,
+        tokens: event.usage?.totalTokens ?? prev.tokens,
+      };
+      return {
+        ...m,
+        traces: existing.map((t, i) => (i === idx ? updated : t)),
+      };
+    }
+
+    const trace: ChatTraceItem = {
+      id: event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`,
+      kind,
+      label: event.blockedWrite ? `对照实验已拦截：${event.blockedWrite}` : fallbackLabel,
+      blockedWrite: event.blockedWrite,
+      gap: event.gap,
+      status: event.ok ? 'done' : 'error',
+      detail: event.detail || event.error,
+      sql: event.sql,
+      ok: event.ok,
+      durationMs: event.durationMs,
+      rowCount: event.rowCount,
+      tokens: event.usage?.totalTokens,
+    };
+    return {
+      ...m,
+      traces: [...existing, trace],
+    };
+  }
+  if (event.type === 'escalation') {
+    const liveLabel = `正在升级强模型接管（${event.toModel}）`;
+    const trace: ChatTraceItem = {
+      id: `tr_esc_${Date.now()}`,
+      kind: 'escalation',
+      label: `升级强模型接管已完成（${event.toModel}）`,
+      status: 'done',
+      ok: true,
+      modelId: event.toModel,
+      detail: event.handoffSummary,
+    };
+    return {
+      ...m,
+      escalated: true,
+      activeTier: 'escalation',
+      activeProvider: event.toProvider,
+      activeModel: event.toModel,
+      liveStatus: liveLabel,
+      traces: [...(m.traces || []), trace],
+    };
+  }
+  if (event.type === 'text_delta') {
+    return {
+      ...m,
+      content: m.content + event.delta,
+    };
+  }
+  if (event.type === 'a2ui_surface') {
+    return {
+      ...m,
+      surfaces: [...(m.surfaces || []), event.surface],
+    };
+  }
+  if (event.type === 'artifact') {
+    return {
+      ...m,
+      artifacts: [...(m.artifacts || []), event.artifact],
+    };
+  }
+  if (event.type === 'sources') {
+    return {
+      ...m,
+      sources: event.items,
+    };
+  }
+  if (event.type === 'skill_installed') {
+    onSkillInstalled?.();
+    return {
+      ...m,
+      installedSkills: [...(m.installedSkills || []), event.skill],
+    };
+  }
+  if (event.type === 'dag_saved') {
+    onDagSaved?.();
+    return {
+      ...m,
+      savedDags: [...(m.savedDags || []), event.dag],
+    };
+  }
+  if (event.type === 'cognitive_context') {
+    return {
+      ...m,
+      cognitiveSummary: {
+        memoryCount: event.memoryCount,
+        memoryTokensEst: event.memoryTokensEst,
+        soulTokensEst: event.soulTokensEst,
+        tasteRulesCount: event.tasteRulesCount,
+      },
+    };
+  }
+  if (event.type === 'memory_saved') {
+    onCognitionChanged?.();
+    const existing = m.savedMemories || [];
+    const filtered = existing.filter((item) => item.id !== event.entry.id);
+    return {
+      ...m,
+      savedMemories: [...filtered, event.entry],
+    };
+  }
+  if (event.type === 'soul_proposed') {
+    onCognitionChanged?.();
+    const existing = m.soulProposals || [];
+    const filtered = existing.filter((item) => item.id !== event.proposal.id);
+    return {
+      ...m,
+      soulProposals: [...filtered, event.proposal],
+    };
+  }
+  if (event.type === 'suggestions') {
+    return {
+      ...m,
+      suggestions: event.items,
+    };
+  }
+  if (event.type === 'direct_route') {
+    const tierLabel =
+      event.target === 'complete' ? 'Direct 直接回答' : event.target === 'native' ? 'Native Agent' : 'Pi Agent';
+    const trace: ChatTraceItem = {
+      id: 'trace_direct_route',
+      kind: 'route',
+      label: `Direct 路由 → ${tierLabel}`,
+      status: 'done',
+      ok: true,
+      detail: `${event.reason} · 路由 ${event.routeMs}ms · 模型调用 ${event.modelCalls} 次`,
+      durationMs: event.routeMs,
+    };
+    return { ...m, traces: [trace, ...(m.traces || []).filter((t) => t.id !== trace.id)] };
+  }
+  if (event.type === 'task_created') {
+    return {
+      ...m,
+      taskId: event.task.taskId,
+      taskState: event.task.state,
+      taskTier: event.task.tier,
+      liveStatus: event.task.state === 'awaiting_approval' ? '等待审批' : '后台任务执行中',
+    };
+  }
+  if (event.type === 'approval_required') {
+    return { ...m, taskId: event.taskId, taskState: 'awaiting_approval', approvalReason: event.reason };
+  }
+  if (event.type === 'task_update') {
+    const terminal =
+      event.state === 'completed' || event.state === 'failed' || event.state === 'cancelled';
+    return {
+      ...m,
+      taskId: event.taskId,
+      taskState: event.state,
+      taskTier: event.tier,
+      taskDetail: event.detail,
+      isStreaming: terminal || event.state === 'awaiting_approval' ? false : true,
+      liveStatus: terminal ? undefined : m.liveStatus,
+      error: event.state === 'failed' && !m.error ? event.detail : m.error,
+    };
+  }
+  if (event.type === 'done') {
+    // 后台任务尚未结束时，Direct 的 done 不代表整条回复结束
+    const taskPending =
+      Boolean(m.taskId) &&
+      (m.taskState === 'queued' || m.taskState === 'running' || m.taskState === undefined);
+    return {
+      ...m,
+      isStreaming: taskPending ? true : false,
+      liveStatus: taskPending ? m.liveStatus : undefined,
+      escalated: event.escalated,
+      activeProvider: event.activeProvider,
+      activeModel: event.activeModel,
+      usage: event.usage,
+      traces: (m.traces || []).map((t) =>
+        t.status === 'running'
+          ? {
+              ...t,
+              label: toCompletedTraceLabel(t.label, t.ok ?? true),
+              status: 'done',
+              ok: t.ok ?? true,
+            }
+          : t
+      ),
+    };
+  }
+  if (event.type === 'error') {
+    return {
+      ...m,
+      isStreaming: false,
+      liveStatus: undefined,
+      error: event.message,
+      traces: (m.traces || []).map((t) =>
+        t.status === 'running'
+          ? {
+              ...t,
+              label: toCompletedTraceLabel(t.label, false),
+              status: 'error',
+              ok: false,
+            }
+          : t
+      ),
+    };
+  }
+  return m;
+}
 /**
  * 回答下方的「缺口 N」小标记：这次分析里，外部世界有哪些数据没有 / 读不到，被记进了本机缺口账本。
  * 刻意做得很小、默认收起，不抢回答本身的注意力；点开才看明细。
@@ -852,685 +1281,6 @@ function AssistantMessageView({
   );
 }
 
-function CompareTasteFeedbackBar({
-  pair,
-  modelAName,
-  modelBName,
-  settings,
-  onSuccess,
-  onOpenCognitionSettings,
-  prefill,
-}: {
-  pair: CompareTurnPair;
-  modelAName: string;
-  modelBName: string;
-  settings: GatewaySettings;
-  onSuccess: () => void;
-  onOpenCognitionSettings: () => void;
-  /** 评审弹窗里用户点了"填入偏好"时传入；nonce 变化才会覆盖当前选择 */
-  prefill?: { winner: 'a' | 'b'; reason: string; nonce: number } | null;
-}) {
-  const [winner, setWinner] = useState<'a' | 'b' | null>(null);
-  const [reason, setReason] = useState('');
-  useEffect(() => {
-    if (!prefill) return;
-    setWinner(prefill.winner);
-    setReason(prefill.reason);
-  }, [prefill?.nonce]);
-  const [submitting, setSubmitting] = useState(false);
-  const [distilledText, setDistilledText] = useState<string | null>(null);
-  // 蒸馏被跳过（与已有规范重复，或没有新偏好）：结果区不能写成「已沉淀」
-  const [distilledSkipped, setDistilledSkipped] = useState(false);
-  const [errorMsg, setErrorMsg] = useState<string | null>(null);
-
-  if (pair.responseA.isStreaming || pair.responseB.isStreaming) return null;
-  if (!pair.responseA.content && !pair.responseB.content) return null;
-
-  const handleSubmit = async () => {
-    if (!winner || submitting) return;
-    setSubmitting(true);
-    setErrorMsg(null);
-    try {
-      const winnerModel = winner === 'a' ? pair.responseA.activeModel || modelAName : pair.responseB.activeModel || modelBName;
-      const loserModel = winner === 'a' ? pair.responseB.activeModel || modelBName : pair.responseA.activeModel || modelAName;
-      const winnerExcerpt =
-        (winner === 'a' ? pair.responseA.content : pair.responseB.content)?.trim() ||
-        '（输出包含图表或结构化产物）';
-      const loserExcerpt =
-        (winner === 'a' ? pair.responseB.content : pair.responseA.content)?.trim() || '';
-
-      const res = await fetch('/api/cognition/taste/from-compare', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          winner,
-          winnerModel,
-          loserModel,
-          userPrompt: pair.userMessage.content,
-          winnerExcerpt,
-          loserExcerpt,
-          reason: reason.trim() || undefined,
-          settings,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) throw new Error(data.error || '品味提炼失败');
-      if (data.skipped === 'duplicate') {
-        setDistilledSkipped(true);
-        setDistilledText(`与已有规范近乎重复，未新增：${data.duplicateOf?.rule ?? ''}`);
-      } else if (data.skipped === 'no_new_preference') {
-        setDistilledSkipped(true);
-        setDistilledText('这次对比没有提炼出新的偏好，未新增规范');
-      } else {
-        setDistilledText(data.rule?.rule || '已记录本次对比偏好');
-      }
-      onSuccess();
-    } catch (err) {
-      setErrorMsg(err instanceof Error ? err.message : '提炼失败');
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs space-y-2">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex items-center gap-2 text-slate-700 font-medium">
-          <Compass className="w-3.5 h-3.5 text-blue-600 shrink-0" strokeWidth={1.5} />
-          <span>Taste 品味校准</span>
-          <span className="text-slate-400 font-normal">· 选择更符合你审美的输出，将提炼为可复用契约</span>
-        </div>
-
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            disabled={submitting || Boolean(distilledText)}
-            onClick={() => setWinner('a')}
-            className={`px-2.5 py-1 rounded-md border font-medium transition-colors ${
-              winner === 'a'
-                ? 'border-blue-600 bg-blue-50 text-blue-700'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            偏好组合 A
-          </button>
-          <button
-            type="button"
-            disabled={submitting || Boolean(distilledText)}
-            onClick={() => setWinner('b')}
-            className={`px-2.5 py-1 rounded-md border font-medium transition-colors ${
-              winner === 'b'
-                ? 'border-indigo-600 bg-indigo-50 text-indigo-700'
-                : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-100'
-            }`}
-          >
-            偏好组合 B
-          </button>
-        </div>
-      </div>
-
-      {winner && !distilledText && (
-        <div className="flex flex-wrap items-center gap-2 pt-1">
-          <input
-            type="text"
-            value={reason}
-            onChange={(e) => setReason(e.target.value)}
-            placeholder="可选原因（如：结论更前置、结构更克制、没有多余废话）"
-            className="flex-1 min-w-[220px] rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-600"
-          />
-          <button
-            type="button"
-            disabled={submitting}
-            onClick={handleSubmit}
-            className="inline-flex items-center gap-1.5 rounded-md bg-blue-600 hover:bg-blue-700 text-white px-3 py-1.5 text-xs font-medium disabled:opacity-50"
-          >
-            {submitting ? (
-              <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-            ) : (
-              <Check className="w-3.5 h-3.5" strokeWidth={1.5} />
-            )}
-            <span>{submitting ? '正在提炼契约...' : '提炼为 Taste 规则'}</span>
-          </button>
-        </div>
-      )}
-
-      {distilledText && (
-        <div className="flex items-center justify-between gap-3 text-emerald-800 pt-0.5">
-          <span className="truncate">
-            {distilledSkipped ? <strong>{distilledText}</strong> : <>已沉淀 Taste 规则：<strong>{distilledText}</strong></>}
-          </span>
-          <button
-            type="button"
-            onClick={onOpenCognitionSettings}
-            className="text-blue-600 hover:underline font-medium shrink-0"
-          >
-            在设置·记忆与品味查看
-          </button>
-        </div>
-      )}
-
-      {errorMsg && <p className="text-red-600">{errorMsg}</p>}
-    </div>
-  );
-}
-
-/**
- * A/B 对比结果下方的操作区：左侧"评审模型分析"，下方是 Taste 偏好栏。
- * 两者只是放在一起，评审不依赖 Taste；评审报告里的"填入偏好"由用户主动点击才会预填下方选择。
- */
-function CompareEvaluationBar({
-  pair,
-  settings,
-  modelB,
-  providers,
-  hasLoadedContext,
-  onSuccess,
-  onOpenCognitionSettings,
-  onJumpToKeys,
-}: {
-  pair: CompareTurnPair;
-  settings: GatewaySettings;
-  modelB: GatewaySettings;
-  providers: ProviderStatus[];
-  hasLoadedContext: boolean;
-  onSuccess: () => void;
-  onOpenCognitionSettings: () => void;
-  onJumpToKeys: () => void;
-}) {
-  const [judgeOpen, setJudgeOpen] = useState(false);
-  const [prefill, setPrefill] = useState<{ winner: 'a' | 'b'; reason: string; nonce: number } | null>(null);
-  const ready =
-    !pair.responseA.isStreaming &&
-    !pair.responseB.isStreaming &&
-    Boolean(pair.responseA.content || pair.responseB.content);
-
-  return (
-    <div className="space-y-2">
-      {ready && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-violet-200 bg-violet-50/50 px-3.5 py-2 text-xs">
-          <span className="text-slate-700">
-            <span className="font-medium">评审模型分析</span>
-            <span className="text-slate-500"> · 让一个模型核实两侧输出的真实性，并按指标对输出与过程日志打分</span>
-          </span>
-          <button
-            type="button"
-            onClick={() => setJudgeOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-md border border-violet-300 bg-white hover:bg-violet-50 text-violet-700 px-2.5 py-1 font-medium"
-          >
-            <Gavel className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span>评审</span>
-          </button>
-        </div>
-      )}
-      <CompareTasteFeedbackBar
-        pair={pair}
-        modelAName={settings.lightweight.modelId}
-        modelBName={modelB.lightweight.modelId}
-        settings={settings}
-        onSuccess={onSuccess}
-        onOpenCognitionSettings={onOpenCognitionSettings}
-        prefill={prefill}
-      />
-      <AbJudgeModal
-        open={judgeOpen}
-        pair={pair}
-        settings={settings}
-        modelB={modelB}
-        modelAName={settings.lightweight.modelId}
-        modelBName={modelB.lightweight.modelId}
-        providers={providers}
-        hasLoadedContext={hasLoadedContext}
-        onClose={() => setJudgeOpen(false)}
-        onJumpToKeys={onJumpToKeys}
-        onApplyPreference={(winner, reason) => setPrefill({ winner, reason, nonce: Date.now() })}
-      />
-    </div>
-  );
-}
-
-/** 给新出现的“进行中”轨迹打开始时间戳（事件到达即开始），供动态耗时使用 */
-function reduceMessageWithStreamEvent(
-  m: ChatMessage,
-  event: StreamEvent,
-  onSkillInstalled?: () => void,
-  onDagSaved?: () => void,
-  onCognitionChanged?: () => void
-): ChatMessage {
-  const next = reduceMessageCore(m, event, onSkillInstalled, onDagSaved, onCognitionChanged);
-  if (!next.traces?.some((t) => t.status === 'running' && t.startedAt === undefined)) return next;
-  const now = Date.now();
-  return {
-    ...next,
-    traces: next.traces.map((t) =>
-      t.status === 'running' && t.startedAt === undefined ? { ...t, startedAt: now } : t
-    ),
-  };
-}
-
-function reduceMessageCore(
-  m: ChatMessage,
-  event: StreamEvent,
-  onSkillInstalled?: () => void,
-  onDagSaved?: () => void,
-  onCognitionChanged?: () => void
-): ChatMessage {
-  if (event.type === 'step') {
-    const traceId = event.traceId || `tr_step_${event.step}_${Date.now()}`;
-    const isDagStep = event.status.includes('DAG') || event.status.includes('字数预算');
-    const kind: ChatTraceItem['kind'] =
-      event.phase === 'route' ? 'route' : isDagStep ? 'dag' : 'model';
-    const existing = m.traces || [];
-    const idx = existing.findIndex((t) => t.id === traceId);
-    const nextItem: ChatTraceItem = {
-      id: traceId,
-      kind,
-      label: event.status,
-      status: 'running',
-      modelId: event.modelId,
-    };
-    const nextTraces =
-      idx >= 0
-        ? existing.map((t, i) => (i === idx ? { ...t, ...nextItem } : t))
-        : [...existing, nextItem];
-    return {
-      ...m,
-      liveStatus: event.status,
-      activeModel: event.modelId || m.activeModel,
-      traces: nextTraces,
-    };
-  }
-  if (event.type === 'step_done') {
-    return {
-      ...m,
-      traces: (m.traces || []).map((t) =>
-        t.id === event.traceId
-          ? {
-              ...t,
-              label: toCompletedTraceLabel(t.label, true),
-              status: 'done' as const,
-              ok: true,
-              detail: event.detail || t.detail,
-              durationMs: event.durationMs,
-              tokens: event.usage?.totalTokens ?? t.tokens,
-            }
-          : t
-      ),
-    };
-  }
-  if (event.type === 'route') {
-    const routeDetail = [
-      `编排结果: ${INTENT_LABELS[event.intent]}`,
-      event.matchedSkills?.length ? `命中技能: ${event.matchedSkills.join('、')}` : '',
-      event.reason || '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-
-    const existing = m.traces || [];
-    const idx = existing.findIndex((t) => t.id === 'trace_route');
-    const routeTrace: ChatTraceItem = {
-      id: 'trace_route',
-      kind: 'route',
-      label: `路由已完成（${event.modelId}）`,
-      status: 'done',
-      ok: true,
-      modelId: event.modelId,
-      detail: routeDetail,
-      durationMs: event.durationMs,
-      tokens: event.usage?.totalTokens,
-    };
-    const nextTraces =
-      idx >= 0
-        ? existing.map((t, i) => (i === idx ? routeTrace : t))
-        : [routeTrace, ...existing];
-
-    return {
-      ...m,
-      intent: event.intent,
-      matchedSkills: event.matchedSkills,
-      activeTier: event.tier,
-      activeProvider: event.provider,
-      activeModel: event.modelId,
-      liveStatus: `正在编排 ${INTENT_LABELS[event.intent]}（${event.modelId}）`,
-      traces: nextTraces,
-    };
-  }
-  if (event.type === 'tool_call') {
-    const isSkillTool =
-      event.tool === 'install_skill' ||
-      event.tool === 'import_skills_sh' ||
-      event.tool === 'update_skill';
-    const isDagTool = event.tool === 'create_dag' || event.tool === 'update_dag';
-    const kind: ChatTraceItem['kind'] =
-      event.tool === 'web_search'
-        ? 'search'
-        : event.tool === 'create_artifact'
-          ? 'artifact'
-          : isDagTool
-            ? 'dag'
-            : isSkillTool
-              ? 'skill'
-              : event.tool === 'save_memory'
-                ? 'memory'
-                : event.tool === 'propose_soul_update'
-                  ? 'soul'
-                  : event.tool === 'emit_report_ui'
-                    ? 'model'
-                    : event.tool === 'record_gap'
-                      ? 'gap'
-                      : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll' || event.tool === 'world_query'
-                        ? 'world'
-                        : 'sql';
-    const traceId = event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
-    const rawLabel = event.purpose || `正在执行 ${event.tool}`;
-    const isSyncUiEmit = event.tool === 'emit_report_ui';
-    const label = isSyncUiEmit ? toCompletedTraceLabel(rawLabel, true) : rawLabel;
-
-    return {
-      ...m,
-      liveStatus: rawLabel,
-      traces: [
-        ...(m.traces || []),
-        {
-          id: traceId,
-          kind,
-          label,
-          status: isSyncUiEmit ? 'done' : 'running',
-          ok: isSyncUiEmit ? true : undefined,
-          modelId: event.modelId,
-          sql: event.sql,
-        },
-      ],
-    };
-  }
-  if (event.type === 'tool_result') {
-    const isSkillTool =
-      event.tool === 'install_skill' ||
-      event.tool === 'import_skills_sh' ||
-      event.tool === 'update_skill';
-    const isDagTool = event.tool === 'create_dag' || event.tool === 'update_dag';
-    const kind: ChatTraceItem['kind'] =
-      event.tool === 'web_search'
-        ? 'search'
-        : event.tool === 'create_artifact'
-          ? 'artifact'
-          : isDagTool
-            ? 'dag'
-            : isSkillTool
-              ? 'skill'
-              : event.tool === 'save_memory'
-                ? 'memory'
-                : event.tool === 'propose_soul_update'
-                  ? 'soul'
-                  : event.tool === 'record_gap'
-                    ? 'gap'
-                    : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll' || event.tool === 'world_query'
-                      ? 'world'
-                      : 'sql';
-    const fallbackLabel =
-      event.tool === 'web_search'
-        ? event.ok
-          ? '联网检索已完成'
-          : `检索失败: ${event.error || ''}`
-        : event.tool === 'create_artifact'
-          ? event.ok
-            ? '生成可下载文件已完成'
-            : `文件生成失败: ${event.error || ''}`
-          : event.tool === 'import_skills_sh'
-            ? event.ok
-              ? 'skills.sh 导入已完成'
-              : `导入失败: ${event.error || ''}`
-            : event.tool === 'update_skill'
-              ? event.ok
-                ? '技能调整已保存'
-                : `调整失败: ${event.error || ''}`
-              : event.tool === 'install_skill'
-                ? event.ok
-                  ? '自主创建 Skill 已完成'
-                  : `Skill 创建失败: ${event.error || ''}`
-                : event.tool === 'create_dag'
-                  ? event.ok
-                    ? '创建 DAG 工作流已完成'
-                    : `DAG 创建失败: ${event.error || ''}`
-                  : event.tool === 'update_dag'
-                    ? event.ok
-                      ? '更新 DAG 工作流已完成'
-                      : `DAG 更新失败: ${event.error || ''}`
-                    : event.tool === 'save_memory'
-                      ? event.ok
-                        ? '写入长期记忆已完成'
-                        : `记忆写入失败: ${event.error || ''}`
-                      : event.tool === 'propose_soul_update'
-                        ? event.ok
-                          ? '提交 Soul 宪章提案已完成'
-                          : `提案提交失败: ${event.error || ''}`
-                        : event.ok
-                          ? 'SQL 查询已完成'
-                          : `SQL 执行失败: ${event.error || ''}`;
-
-    const existing = m.traces || [];
-    const idx = event.traceId ? existing.findIndex((t) => t.id === event.traceId) : -1;
-    if (idx >= 0) {
-      const prev = existing[idx];
-      const updated: ChatTraceItem = {
-        ...prev,
-        label: event.blockedWrite
-          ? `对照实验已拦截：${event.blockedWrite}`
-          : toCompletedTraceLabel(prev.label, event.ok),
-        blockedWrite: event.blockedWrite ?? prev.blockedWrite,
-        gap: event.gap ?? prev.gap,
-        status: event.ok ? 'done' : 'error',
-        ok: event.ok,
-        detail: event.detail || event.error || prev.detail,
-        sql: event.sql || prev.sql,
-        durationMs: event.durationMs,
-        rowCount: event.rowCount,
-        tokens: event.usage?.totalTokens ?? prev.tokens,
-      };
-      return {
-        ...m,
-        traces: existing.map((t, i) => (i === idx ? updated : t)),
-      };
-    }
-
-    const trace: ChatTraceItem = {
-      id: event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`,
-      kind,
-      label: event.blockedWrite ? `对照实验已拦截：${event.blockedWrite}` : fallbackLabel,
-      blockedWrite: event.blockedWrite,
-      gap: event.gap,
-      status: event.ok ? 'done' : 'error',
-      detail: event.detail || event.error,
-      sql: event.sql,
-      ok: event.ok,
-      durationMs: event.durationMs,
-      rowCount: event.rowCount,
-      tokens: event.usage?.totalTokens,
-    };
-    return {
-      ...m,
-      traces: [...existing, trace],
-    };
-  }
-  if (event.type === 'escalation') {
-    const liveLabel = `正在升级强模型接管（${event.toModel}）`;
-    const trace: ChatTraceItem = {
-      id: `tr_esc_${Date.now()}`,
-      kind: 'escalation',
-      label: `升级强模型接管已完成（${event.toModel}）`,
-      status: 'done',
-      ok: true,
-      modelId: event.toModel,
-      detail: event.handoffSummary,
-    };
-    return {
-      ...m,
-      escalated: true,
-      activeTier: 'escalation',
-      activeProvider: event.toProvider,
-      activeModel: event.toModel,
-      liveStatus: liveLabel,
-      traces: [...(m.traces || []), trace],
-    };
-  }
-  if (event.type === 'text_delta') {
-    return {
-      ...m,
-      content: m.content + event.delta,
-    };
-  }
-  if (event.type === 'a2ui_surface') {
-    return {
-      ...m,
-      surfaces: [...(m.surfaces || []), event.surface],
-    };
-  }
-  if (event.type === 'artifact') {
-    return {
-      ...m,
-      artifacts: [...(m.artifacts || []), event.artifact],
-    };
-  }
-  if (event.type === 'sources') {
-    return {
-      ...m,
-      sources: event.items,
-    };
-  }
-  if (event.type === 'skill_installed') {
-    onSkillInstalled?.();
-    return {
-      ...m,
-      installedSkills: [...(m.installedSkills || []), event.skill],
-    };
-  }
-  if (event.type === 'dag_saved') {
-    onDagSaved?.();
-    return {
-      ...m,
-      savedDags: [...(m.savedDags || []), event.dag],
-    };
-  }
-  if (event.type === 'cognitive_context') {
-    return {
-      ...m,
-      cognitiveSummary: {
-        memoryCount: event.memoryCount,
-        memoryTokensEst: event.memoryTokensEst,
-        soulTokensEst: event.soulTokensEst,
-        tasteRulesCount: event.tasteRulesCount,
-      },
-    };
-  }
-  if (event.type === 'memory_saved') {
-    onCognitionChanged?.();
-    const existing = m.savedMemories || [];
-    const filtered = existing.filter((item) => item.id !== event.entry.id);
-    return {
-      ...m,
-      savedMemories: [...filtered, event.entry],
-    };
-  }
-  if (event.type === 'soul_proposed') {
-    onCognitionChanged?.();
-    const existing = m.soulProposals || [];
-    const filtered = existing.filter((item) => item.id !== event.proposal.id);
-    return {
-      ...m,
-      soulProposals: [...filtered, event.proposal],
-    };
-  }
-  if (event.type === 'suggestions') {
-    return {
-      ...m,
-      suggestions: event.items,
-    };
-  }
-  if (event.type === 'direct_route') {
-    const tierLabel =
-      event.target === 'complete' ? 'Direct 直接回答' : event.target === 'native' ? 'Native Agent' : 'Pi Agent';
-    const trace: ChatTraceItem = {
-      id: 'trace_direct_route',
-      kind: 'route',
-      label: `Direct 路由 → ${tierLabel}`,
-      status: 'done',
-      ok: true,
-      detail: `${event.reason} · 路由 ${event.routeMs}ms · 模型调用 ${event.modelCalls} 次`,
-      durationMs: event.routeMs,
-    };
-    return { ...m, traces: [trace, ...(m.traces || []).filter((t) => t.id !== trace.id)] };
-  }
-  if (event.type === 'task_created') {
-    return {
-      ...m,
-      taskId: event.task.taskId,
-      taskState: event.task.state,
-      taskTier: event.task.tier,
-      liveStatus: event.task.state === 'awaiting_approval' ? '等待审批' : '后台任务执行中',
-    };
-  }
-  if (event.type === 'approval_required') {
-    return { ...m, taskId: event.taskId, taskState: 'awaiting_approval', approvalReason: event.reason };
-  }
-  if (event.type === 'task_update') {
-    const terminal =
-      event.state === 'completed' || event.state === 'failed' || event.state === 'cancelled';
-    return {
-      ...m,
-      taskId: event.taskId,
-      taskState: event.state,
-      taskTier: event.tier,
-      taskDetail: event.detail,
-      isStreaming: terminal || event.state === 'awaiting_approval' ? false : true,
-      liveStatus: terminal ? undefined : m.liveStatus,
-      error: event.state === 'failed' && !m.error ? event.detail : m.error,
-    };
-  }
-  if (event.type === 'done') {
-    // 后台任务尚未结束时，Direct 的 done 不代表整条回复结束
-    const taskPending =
-      Boolean(m.taskId) &&
-      (m.taskState === 'queued' || m.taskState === 'running' || m.taskState === undefined);
-    return {
-      ...m,
-      isStreaming: taskPending ? true : false,
-      liveStatus: taskPending ? m.liveStatus : undefined,
-      escalated: event.escalated,
-      activeProvider: event.activeProvider,
-      activeModel: event.activeModel,
-      usage: event.usage,
-      traces: (m.traces || []).map((t) =>
-        t.status === 'running'
-          ? {
-              ...t,
-              label: toCompletedTraceLabel(t.label, t.ok ?? true),
-              status: 'done',
-              ok: t.ok ?? true,
-            }
-          : t
-      ),
-    };
-  }
-  if (event.type === 'error') {
-    return {
-      ...m,
-      isStreaming: false,
-      liveStatus: undefined,
-      error: event.message,
-      traces: (m.traces || []).map((t) =>
-        t.status === 'running'
-          ? {
-              ...t,
-              label: toCompletedTraceLabel(t.label, false),
-              status: 'error',
-              ok: false,
-            }
-          : t
-      ),
-    };
-  }
-  return m;
-}
 
 function buildWorkbookIntroMessage(wb: WorkbookSummary): ChatMessage {
   const totalRows = wb.tables.reduce((acc, t) => acc + t.rowCount, 0);
@@ -1779,16 +1529,6 @@ export default function App() {
     (streamCounts[s.id] ?? 0) > 0 || s.messages.some(isTaskPending);
   const isBusy = activeSession ? sessionBusy(activeSession) : false;
   const isCompareSession = activeSession?.mode === 'compare';
-  const comparePairs = useMemo(
-    () => activeSession?.comparePairs || [],
-    [activeSession?.comparePairs]
-  );
-  const compareLayout = activeSession?.compareConfig?.layout || 'split';
-  const compareModelB = activeSession?.compareConfig?.modelB || settings;
-  /** 本次对照改变的变量；旧会话缺省按 model。提示词/视角对照时 B 有自己的输入框 */
-  const compareVariable: CompareVariable = activeSession?.compareConfig?.variable ?? 'model';
-  /** 新版对照实验会话（带 compareExperiments）；旧版多轮对照会话只读 */
-  const isExperimentSession = isCompareSession && Array.isArray(activeSession?.compareExperiments);
   const experiments = activeSession?.compareExperiments ?? [];
   /** 当前会话的"下一个实验"草稿；还没动过时是以全局设置为起点的"模型"对比 */
   const activeDraft: ExperimentDraft = activeSession
@@ -1807,20 +1547,7 @@ export default function App() {
 
   const topRecommendedSuggestion = useMemo(() => {
     // 对照实验之间互相独立，上一个实验的"追问建议"对下一个实验没有意义
-    if (isExperimentSession) return '';
-    if (isCompareSession) {
-      for (let i = comparePairs.length - 1; i >= 0; i--) {
-        const pair = comparePairs[i];
-        const sugs =
-          !pair.responseA.isStreaming && pair.responseA.suggestions?.length
-            ? pair.responseA.suggestions
-            : !pair.responseB.isStreaming && pair.responseB.suggestions?.length
-              ? pair.responseB.suggestions
-              : null;
-        if (sugs && sugs.length > 0) return sugs[0];
-      }
-      return '';
-    }
+    if (isCompareSession) return '';
     for (let i = messages.length - 1; i >= 0; i--) {
       const m = messages[i];
       if (m.role === 'assistant' && !m.isStreaming && m.suggestions && m.suggestions.length > 0) {
@@ -1828,7 +1555,7 @@ export default function App() {
       }
     }
     return '';
-  }, [isCompareSession, isExperimentSession, comparePairs, messages]);
+  }, [isCompareSession, messages]);
 
   useEffect(() => {
     try {
@@ -2117,7 +1844,7 @@ export default function App() {
       ro.disconnect();
       window.removeEventListener('resize', measure);
     };
-  }, [workbook, documents.length, input, isStreaming, messages.length, comparePairs.length]);
+  }, [workbook, documents.length, input, isStreaming, messages.length]);
 
   // Auto-resize textarea smoothly to content height
   useEffect(() => {
@@ -2134,7 +1861,7 @@ export default function App() {
     } else {
       messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
     }
-  }, [messages.length, comparePairs.length, isStreaming]);
+  }, [messages.length, isStreaming]);
 
   // Lazy-hydrate sample session if it has sampleKey and no workbook loaded yet
   const hydrateSampleIfNeeded = useCallback(
@@ -2223,7 +1950,6 @@ export default function App() {
     const compareSess: ChatSession = {
       ...createEmptySession('对照实验'),
       mode: 'compare',
-      compareConfig: { modelB: settings, layout: 'split' },
       compareExperiments: [],
     };
     setSessions((prev) => [compareSess, ...prev]);
@@ -2280,22 +2006,6 @@ export default function App() {
     setActiveSessionId(newSess.id);
     setEditingHeaderTitle(false);
     setBannerError(null);
-  };
-
-  const handleSetCompareLayout = (layout: 'split' | 'focus_a' | 'focus_b') => {
-    if (!activeSession || activeSession.mode !== 'compare') return;
-    updateSession(
-      activeSession.id,
-      (s) => ({
-        ...s,
-        compareConfig: {
-          modelB: s.compareConfig?.modelB || settings,
-          layout,
-          variable: s.compareConfig?.variable,
-        },
-      }),
-      false
-    );
   };
 
   const handleDeleteSession = (sessionId: string) => {
@@ -2498,7 +2208,7 @@ export default function App() {
     ) => {
       const isFirstUserTurn =
         session.mode === 'compare'
-          ? (session.comparePairs?.length || 0) === 0 && (session.compareExperiments?.length || 0) === 0
+          ? (session.compareExperiments?.length || 0) === 0
           : session.messages.filter((m) => m.role === 'user').length === 0;
       const hasDefaultTitle =
         session.title === '新会话' || session.title.startsWith('模型对比 ·') || session.title === 'A/B 对照实验' || session.title === '对照实验';
@@ -3268,11 +2978,6 @@ export default function App() {
     // 对比会话需要两路完整结果，进行中不接受新消息；普通会话允许补充
     if (isStreaming && activeSession.mode === 'compare') return;
     if (activeSession.mode === 'compare') {
-      // 旧版多轮对照会话保持只读：不再接收新消息，请新建对照实验
-      if (!Array.isArray(activeSession.compareExperiments)) {
-        setBannerError('这是旧版对照会话，已改为只读。请在左侧点「新建对照」开始新的对照实验。');
-        return;
-      }
       // 实验的配置不完整、或两侧没有差异时不运行，把原因告诉用户
       if (!activeDraftCheck.ok) {
         setBannerError(activeDraftCheck.error);
@@ -4364,7 +4069,7 @@ export default function App() {
                 </h1>
                 {isCompareSession && (
                   <span className="px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50/70 text-[11px] font-medium text-indigo-700 shrink-0">
-                    {isExperimentSession ? '对照实验' : `A/B 对比（旧版，只读） · ${COMPARE_VARIABLE_LABEL[compareVariable]}`}
+                    对照实验
                   </span>
                 )}
                 {activeSession && (
@@ -4385,33 +4090,6 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {isCompareSession && !isExperimentSession && (
-              <>
-                <div className="hidden md:inline-flex items-center rounded-md border border-slate-200 bg-slate-50 p-0.5 text-[11px]">
-                  {(
-                    [
-                      { id: 'split', label: '等宽对比' },
-                      { id: 'focus_a', label: '仅看 A' },
-                      { id: 'focus_b', label: '仅看 B' },
-                    ] as const
-                  ).map((opt) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => handleSetCompareLayout(opt.id)}
-                      className={`px-2 py-1 rounded transition-colors font-medium whitespace-nowrap ${
-                        compareLayout === opt.id
-                          ? 'bg-white text-slate-900 shadow-2xs'
-                          : 'text-slate-500 hover:text-slate-900'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </>
-            )}
-
             {activeSession?.tokenUsage && activeSession.tokenUsage.totalTokens > 0 && (
               <button
                 type="button"
@@ -4464,12 +4142,12 @@ export default function App() {
         >
           <div
             className={`mx-auto space-y-6 ${
-              isExperimentSession || (isCompareSession && compareLayout === 'split')
+              isCompareSession
                 ? 'max-w-[1440px]'
                 : 'max-w-[900px]'
             }`}
           >
-            {isExperimentSession ? (
+            {isCompareSession ? (
               <>
                 {experiments.map((exp, idx) => (
                   <ExperimentCard
@@ -4518,316 +4196,6 @@ export default function App() {
                     onJumpToKeys={() => openUnifiedSettings('keys')}
                     disabled={isStreaming}
                   />
-                )}
-              </>
-            ) : isCompareSession ? (
-              <>
-                {compareLayout !== 'split' && (
-                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-xs text-slate-600">
-                    <span>
-                      当前已折叠{' '}
-                      <strong>{compareLayout === 'focus_a' ? '组合 B' : '组合 A'}</strong>
-                      ，正在全宽聚焦查看{' '}
-                      <strong>{compareLayout === 'focus_a' ? '组合 A' : '组合 B'}</strong>
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() => handleSetCompareLayout('split')}
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded border border-slate-200 bg-white text-slate-800 font-medium hover:bg-slate-100 transition-colors"
-                    >
-                      <Columns2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-                      <span>恢复 A/B 等宽并排</span>
-                    </button>
-                  </div>
-                )}
-
-                {comparePairs.length === 0 ? (
-                  <div className="py-8 sm:py-12 space-y-6">
-                    <div className="space-y-2.5 max-w-3xl">
-                      <h2
-                        className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 font-display"
-                        style={{ textWrap: 'balance' }}
-                      >
-                        A/B 模型组合对比沙箱
-                      </h2>
-                      <p className="text-sm text-slate-600 leading-relaxed">
-                        共享下方同一个输入框与文件上下文，并发请求组合 A 与组合 B，实时对比回答质量、推理速度、图表样式与准确性（Thinking 策略已自动与 A 同步）。
-                      </p>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                      <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-blue-700">
-                            组合 A（系统默认基准）
-                          </span>
-                          <span className="text-[11px] text-slate-400">
-                            Thinking: Minimal/Low · High
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-600 space-y-1">
-                          <div>
-                            轻量路由：
-                            <code className="font-mono text-slate-900">
-                              {settings.lightweight.provider} / {settings.lightweight.modelId}
-                            </code>
-                          </div>
-                          <div>
-                            升级兜底：
-                            <code className="font-mono text-slate-900">
-                              {settings.escalation.provider} / {settings.escalation.modelId}
-                            </code>
-                          </div>
-                        </div>
-                      </div>
-
-                      <div className="rounded-xl border border-indigo-200 bg-indigo-50/30 p-4 space-y-2">
-                        <div className="flex items-center justify-between">
-                          <span className="text-xs font-semibold text-indigo-700">
-                            组合 B（当前对比组合）
-                          </span>
-                        </div>
-                        <div className="text-xs text-slate-600 space-y-1">
-                          <div>
-                            轻量路由：
-                            <code className="font-mono text-slate-900">
-                              {compareModelB.lightweight.provider} / {compareModelB.lightweight.modelId}
-                            </code>
-                          </div>
-                          <div>
-                            升级兜底：
-                            <code className="font-mono text-slate-900">
-                              {compareModelB.escalation.provider} / {compareModelB.escalation.modelId}
-                            </code>
-                          </div>
-                          {(compareModelB.disableSkillInstructions || compareModelB.disableDag) && (
-                            <div className="flex flex-wrap gap-1.5 pt-0.5">
-                              {compareModelB.disableSkillInstructions && (
-                                <span className="rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] text-violet-700">
-                                  B 不注入技能指令
-                                </span>
-                              )}
-                              {compareModelB.disableDag && (
-                                <span className="rounded border border-violet-200 bg-violet-50 px-1.5 py-0.5 text-[11px] text-violet-700">
-                                  B 不走 DAG
-                                </span>
-                              )}
-                            </div>
-                          )}
-                        </div>
-                      </div>
-                    </div>
-
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                      {[
-                        {
-                          title: '结构化分析与复杂推理对比',
-                          prompt:
-                            '请针对「企业内部落地多 Agent 智能办公桌面」写一份架构选型对比方案，包含核心风险矩阵和 Mermaid 流程图。',
-                        },
-                        {
-                          title: '交互式 HTML 生成风格与质量对比',
-                          prompt:
-                            '帮我创建一个交互式 HTML 团队项目预算与工时投入计算器页面，支持滑块调节人数并实时展示图表分布。',
-                        },
-                      ].map((item, idx) => (
-                        <button
-                          key={idx}
-                          type="button"
-                          onClick={() => handleSendMessage(item.prompt)}
-                          className="text-left p-4 rounded-xl border border-slate-200 bg-white hover:border-blue-300 hover:bg-slate-50/60 transition-colors group"
-                        >
-                          <div className="flex items-center justify-between gap-2">
-                            <span className="text-xs font-semibold text-slate-900">
-                              {item.title}
-                            </span>
-                            <ArrowRight
-                              className="w-3.5 h-3.5 text-slate-400 group-hover:text-blue-600 transition-colors"
-                              strokeWidth={1.5}
-                            />
-                          </div>
-                          <p className="mt-1 text-xs text-slate-500 line-clamp-2">{item.prompt}</p>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : (
-                  comparePairs.map((pair) => {
-                    const renderColumn = (
-                      side: 'a' | 'b',
-                      msg: ChatMessage,
-                      durationMs: number | undefined,
-                      endpointSettings: GatewaySettings
-                    ) => {
-                      const isSideA = side === 'a';
-                      const otherFocus = isSideA ? 'focus_b' : 'focus_a';
-                      return (
-                        <div className="rounded-xl border border-slate-200 bg-white overflow-hidden min-w-0">
-                          <div className="px-4 py-2.5 border-b border-slate-200 bg-slate-50/75 flex flex-wrap items-center justify-between gap-2">
-                            <div className="flex items-center gap-2 min-w-0">
-                              <span
-                                className={`px-2 py-0.5 rounded text-[11px] font-semibold shrink-0 ${
-                                  isSideA
-                                    ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                                    : 'bg-indigo-50 text-indigo-700 border border-indigo-200'
-                                }`}
-                              >
-                                {isSideA ? '组合 A' : '组合 B'}
-                              </span>
-                              <span className="font-mono text-xs text-slate-700 truncate">
-                                {msg.activeModel || endpointSettings.lightweight.modelId}
-                              </span>
-                            </div>
-
-                            <div className="flex items-center gap-2.5 text-[11px] text-slate-500 shrink-0 tabular-nums">
-                              {durationMs !== undefined && (
-                                <span className="inline-flex items-center gap-1 font-mono">
-                                  <Clock className="w-3 h-3 text-slate-400" strokeWidth={1.5} />
-                                  {(durationMs / 1000).toFixed(2)}s
-                                </span>
-                              )}
-                              {msg.usage && msg.usage.totalTokens > 0 && (
-                                <span className="font-mono">
-                                  {msg.usage.totalTokens.toLocaleString('zh-CN')} tok
-                                </span>
-                              )}
-                              {compareLayout === 'split' ? (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSetCompareLayout(otherFocus)}
-                                  title={`折叠${isSideA ? '组合 A' : '组合 B'}`}
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-                                >
-                                  <Minimize2 className="w-3 h-3" strokeWidth={1.5} />
-                                  <span>折叠</span>
-                                </button>
-                              ) : (
-                                <button
-                                  type="button"
-                                  onClick={() => handleSetCompareLayout('split')}
-                                  title="恢复 A/B 等宽对比"
-                                  className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-                                >
-                                  <Columns2 className="w-3 h-3" strokeWidth={1.5} />
-                                  <span>等宽</span>
-                                </button>
-                              )}
-                            </div>
-                          </div>
-
-                          <div className="p-4">
-                            <AssistantMessageView
-                              message={msg}
-                              fontSize={chatFontSize}
-                              isStreaming={isStreaming}
-                              fallbackModelId={endpointSettings.lightweight.modelId}
-                              onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
-                              onOpenSkillsSettings={() => openUnifiedSettings('skills')}
-                              onOpenDagSettings={() => openUnifiedSettings('dag')}
-                              onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
-                            />
-                          </div>
-                        </div>
-                      );
-                    };
-
-                    // 派生时从原会话带来的历史轮次：两侧共用同一条回复，只作背景展示，折叠起来
-                    if (pair.inherited) {
-                      return (
-                        <details
-                          key={pair.id}
-                          className="rounded-lg border border-slate-200 bg-slate-50/60 px-3.5 py-2 text-xs text-slate-600"
-                        >
-                          <summary className="cursor-pointer select-none text-slate-500">
-                            来自原会话的上下文（两侧相同）：
-                            <span className="text-slate-700">
-                              {pair.userMessage.content.slice(0, 48)}
-                              {pair.userMessage.content.length > 48 ? '…' : ''}
-                            </span>
-                          </summary>
-                          <div className="mt-2 space-y-2">
-                            <div className="whitespace-pre-wrap text-slate-800">{pair.userMessage.content}</div>
-                            <div className="whitespace-pre-wrap text-slate-600 border-t border-slate-200 pt-2">
-                              {pair.responseA.content || '（该轮没有文字回复）'}
-                            </div>
-                          </div>
-                        </details>
-                      );
-                    }
-
-                    return (
-                      <div key={pair.id} className="space-y-3">
-                        <div className="flex justify-end">
-                          <div className="max-w-[82%] space-y-1.5">
-                            {pair.userMessage.attachments && pair.userMessage.attachments.length > 0 && (
-                              <div className="flex flex-wrap justify-end gap-2 text-[11px] text-slate-500">
-                                {pair.userMessage.attachments.map((att, idx) => (
-                                  <span key={idx} className="inline-flex items-center gap-1">
-                                    {att.kind === 'excel' ? (
-                                      <FileSpreadsheet
-                                        className="w-3 h-3 text-blue-600"
-                                        strokeWidth={1.5}
-                                      />
-                                    ) : (
-                                      <FileText
-                                        className="w-3 h-3 text-slate-500"
-                                        strokeWidth={1.5}
-                                      />
-                                    )}
-                                    <span>{att.name}</span>
-                                  </span>
-                                ))}
-                              </div>
-                            )}
-                            <div
-                              className={`rounded-2xl bg-[#EEF3FB] border border-blue-100/80 px-4 py-2.5 ${CHAT_FONT_SCALE[chatFontSize].body} text-slate-900 leading-relaxed whitespace-pre-wrap`}
-                            >
-                              {pair.userMessageB ? (
-                                <div className="space-y-2">
-                                  <div>
-                                    <span className="mr-1.5 rounded bg-blue-50 border border-blue-200 px-1.5 py-0.5 text-[11px] font-semibold text-blue-700">
-                                      A 的提示词
-                                    </span>
-                                    {pair.userMessage.content}
-                                  </div>
-                                  <div className="border-t border-blue-200/70 pt-2">
-                                    <span className="mr-1.5 rounded bg-indigo-50 border border-indigo-200 px-1.5 py-0.5 text-[11px] font-semibold text-indigo-700">
-                                      B 的提示词
-                                    </span>
-                                    {pair.userMessageB.content}
-                                  </div>
-                                </div>
-                              ) : (
-                                pair.userMessage.content
-                              )}
-                            </div>
-                          </div>
-                        </div>
-
-                        {compareLayout === 'split' ? (
-                          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 items-start">
-                            {renderColumn('a', pair.responseA, pair.durationMsA, settings)}
-                            {renderColumn('b', pair.responseB, pair.durationMsB, compareModelB)}
-                          </div>
-                        ) : compareLayout === 'focus_a' ? (
-                          <div>{renderColumn('a', pair.responseA, pair.durationMsA, settings)}</div>
-                        ) : (
-                          <div>{renderColumn('b', pair.responseB, pair.durationMsB, compareModelB)}</div>
-                        )}
-
-                        <CompareEvaluationBar
-                          pair={pair}
-                          settings={settings}
-                          modelB={compareModelB}
-                          providers={providers}
-                          hasLoadedContext={Boolean(workbook) || documents.length > 0}
-                          onSuccess={refreshCognition}
-                          onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
-                          onJumpToKeys={() => openUnifiedSettings('keys')}
-                        />
-                      </div>
-                    );
-                  })
                 )}
               </>
             ) : isLoadingSample && messages.length === 0 ? (
@@ -5051,7 +4419,7 @@ export default function App() {
                 ))}
               </div>
             )}
-            {isExperimentSession && experiments.length > 0 && experimentSetupOpen && (
+            {isCompareSession && experiments.length > 0 && experimentSetupOpen && (
               <div className="mb-2 rounded-2xl border border-slate-200 bg-white/98 backdrop-blur-md shadow-[0_12px_36px_rgba(15,23,42,0.12)] overflow-hidden">
                 <div className="flex items-center justify-between px-4 py-2.5 border-b border-slate-100 bg-slate-50/70">
                   <div className="flex items-center gap-2 text-xs font-semibold text-slate-800">
@@ -5176,12 +4544,10 @@ export default function App() {
                     }
                   }}
                   placeholder={
-                    isExperimentSession
+                    isCompareSession
                       ? experiments.length > 0
                         ? '换个问题直接发送，即按当前 A/B 配置再跑一轮；需要改变量可点下方「调整 A/B 变量」'
                         : '输入提示并发送，即运行这一轮对照实验（A、B 收到同一条提示，只差上面选的变量）'
-                      : isCompareSession
-                      ? '旧版对照会话已改为只读，请新建对照实验'
                       : topRecommendedSuggestion
                       ? topRecommendedSuggestion
                       : workbook
@@ -5243,21 +4609,21 @@ export default function App() {
                     type="button"
                     disabled={
                       !input.trim() ||
-                      (isCompareSession && (!isExperimentSession || !activeDraftCheck.ok))
+                      (isCompareSession && !activeDraftCheck.ok)
                     }
                     title={
-                      isExperimentSession && !activeDraftCheck.ok
+                      isCompareSession && !activeDraftCheck.ok
                         ? activeDraftCheck.error
                         : isBusy && !isCompareSession
                           ? '加入队列：当前任务结束后自动发送'
                           : undefined
                     }
                     onClick={() => handleSendMessage()}
-                    aria-label={isExperimentSession ? '运行实验' : isBusy ? '加入队列' : '发送'}
+                    aria-label={isCompareSession ? '运行实验' : isBusy ? '加入队列' : '发送'}
                     className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 transition-colors disabled:opacity-40 disabled:cursor-not-allowed shrink-0 whitespace-nowrap"
                   >
                     <Send className="w-3.5 h-3.5" strokeWidth={1.5} />
-                    <span className="hidden sm:inline">{isExperimentSession ? '运行实验' : '发送'}</span>
+                    <span className="hidden sm:inline">{isCompareSession ? '运行实验' : '发送'}</span>
                   </button>
                 )}
               </div>
@@ -5265,14 +4631,12 @@ export default function App() {
 
             <div className="mt-1.5 flex items-center justify-between text-[11px] text-slate-400 px-1 gap-3">
               <span className="truncate">
-                {isExperimentSession ? (
+                {isCompareSession ? (
                   activeDraftCheck.ok ? (
                     <>{describeExperiment(draftToSpec(activeDraft, settings))}</>
                   ) : (
                     <>{activeDraftCheck.error}</>
                   )
-                ) : isCompareSession ? (
-                  <>旧版对照会话（只读）</>
                 ) : (
                   <>
                     轻量路由: <code className="font-mono">{settings.lightweight.modelId}</code> · 升级兜底:{' '}
@@ -5281,7 +4645,7 @@ export default function App() {
                 )}
               </span>
               <div className="flex items-center gap-3 shrink-0">
-                {isExperimentSession && experiments.length > 0 && (
+                {isCompareSession && experiments.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setExperimentSetupOpen((v) => !v)}

@@ -9,7 +9,7 @@ import http from 'node:http';
 import { describe, it } from 'node:test';
 import type { AbJudgeSideInput, StreamEvent } from '../src/shared/types.ts';
 import { runHarnessSession, shouldBypassSmallModelRouter } from '../server/harness.ts';
-import { describeExperimentDiff, renderSideBlock, runEvidenceCheck } from '../server/judge.ts';
+import { describeExperimentInput, renderSideBlock, runEvidenceCheck } from '../server/judge.ts';
 
 /** 假模型端点：记录每次请求体，始终返回一段纯文本答案（不调用工具） */
 async function fakeModel() {
@@ -111,22 +111,17 @@ describe('评测材料带技能信息与差异说明', () => {
   const base: AbJudgeSideInput = { content: '结论…', modelKey: 'local/m' };
 
   it('唯一差异：只关了技能指令 → 明确说明，不算混淆', () => {
-    const d = describeExperimentDiff(base, { ...base, skillInstructionsDisabled: true });
+    const d = describeExperimentInput({ variable: 'skill', a: '开启', b: '关闭', attributable: true });
     assert.equal(d.confounded, false);
-    assert.match(d.text, /唯一的已知差异：组合 B 关闭了技能指令注入/);
+    assert.match(d.text, /唯一的已知差异：技能。/);
+    assert.match(d.text, /组合 A：开启；组合 B：关闭/);
   });
 
-  it('模型不同 + 开关不同 → 标为混淆，要求不要归因到单一因素', () => {
-    const d = describeExperimentDiff(base, { ...base, modelKey: 'groq/x', dagDisabled: true });
+  it('整体配置对比（多个差异）→ 标为混淆，要求不要归因到单一因素', () => {
+    const d = describeExperimentInput({ variable: 'whole', a: 'x', b: 'y', attributable: false, areas: ['使用的模型', 'DAG 状态机'] });
     assert.equal(d.confounded, true);
-    assert.deepEqual(d.diffs, ['使用的模型不同', '组合 B 关闭了DAG 状态机']);
+    assert.match(d.text, /差异所在：使用的模型、DAG 状态机/);
     assert.match(d.text, /不能把输出差异归因/);
-  });
-
-  it('无差异：按常规对比；两侧都开同一开关也不算差异', () => {
-    assert.equal(describeExperimentDiff(base, base).diffs.length, 0);
-    const both = { ...base, dagDisabled: true };
-    assert.equal(describeExperimentDiff(both, both).diffs.length, 0);
   });
 
   it('单侧材料写出命中的技能或"已关闭"，且不泄露 modelKey', () => {

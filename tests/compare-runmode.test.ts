@@ -16,6 +16,9 @@ import { _resetSharedResultsForTest, currentSharedRunId, sharedMemo, withSharedR
 import { isWriteBlockedInCompare } from '../server/compareGuard.ts';
 import { judgeAbPair } from '../server/judge.ts';
 
+/** 结构化实验定义：本文件只测运行方式，不关心具体变量 */
+const EXP = { variable: 'model', a: 'A', b: 'B', attributable: true } as const;
+
 afterEach(() => _resetSharedResultsForTest());
 
 describe('运行顺序', () => {
@@ -109,7 +112,7 @@ describe('评审报告披露运行方式', () => {
     const j = await judgeServer();
     try {
       const run: RunInfo = { mode: 'serial', order: ['b', 'a'], shareToolResults: false };
-      const r = await judgeAbPair({ endpoint: j.endpoint, userPrompt: '问', sideA: side, sideB: side, hasLoadedContext: false, run });
+      const r = await judgeAbPair({ endpoint: j.endpoint, userPrompt: '问', experiment: EXP, sideA: side, sideB: side, hasLoadedContext: false, run });
       assert.deepEqual(r.run, run);
       assert.ok(j.seen.length >= 1);
       for (const body of j.seen) {
@@ -119,10 +122,10 @@ describe('评审报告披露运行方式', () => {
       j.close();
     }
   });
-  it('没有传运行方式（旧实验）：报告里没有这一项', async () => {
+  it('没有传运行方式：报告里没有这一项', async () => {
     const j = await judgeServer();
     try {
-      const r = await judgeAbPair({ endpoint: j.endpoint, userPrompt: '问', sideA: side, sideB: side, hasLoadedContext: false });
+      const r = await judgeAbPair({ endpoint: j.endpoint, userPrompt: '问', experiment: EXP, sideA: side, sideB: side, hasLoadedContext: false });
       assert.equal(r.run, undefined);
     } finally {
       j.close();

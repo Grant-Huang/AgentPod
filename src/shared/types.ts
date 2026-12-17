@@ -952,26 +952,6 @@ export interface ChatMessage {
   approvalReason?: string;
 }
 
-export interface CompareTurnPair {
-  id: string;
-  /** 组合 A 的用户消息（也是两侧共用的消息；两侧提示词相同时只有这一条） */
-  userMessage: ChatMessage;
-  /**
-   * 组合 B 的用户消息：仅当对照变量是"提示词/视角"、B 侧用了不同提示词时存在。
-   * 缺省表示 B 与 A 用同一条提示词。
-   */
-  userMessageB?: ChatMessage;
-  /**
-   * 派生对照会话时从原会话带过来的历史轮次：两侧拿到完全相同的上下文，
-   * 只作为后续提问的背景展示，不参与评审。
-   */
-  inherited?: boolean;
-  responseA: ChatMessage;
-  responseB: ChatMessage;
-  durationMsA?: number;
-  durationMsB?: number;
-}
-
 /**
  * 一次对照实验只改一个变量（其余两侧完全相同）：
  *  - model：两侧各自任选一组模型（轻量档 + 重推理档），思考强度沿用共同设置；
@@ -1095,13 +1075,6 @@ export interface AdoptedFrom {
   blockedWrites: string[];
 }
 
-export interface CompareSessionConfig {
-  /** 缺省按 'model' */
-  variable?: CompareVariable;
-  modelB: GatewaySettings;
-  layout: 'split' | 'focus_a' | 'focus_b';
-}
-
 export interface ChatSession {
   id: string;
   title: string;
@@ -1114,9 +1087,7 @@ export interface ChatSession {
   desktopId?: string;
   sampleKey?: 'ecommerce' | 'saas';
   mode?: 'single' | 'compare' | 'desktop_design';
-  compareConfig?: CompareSessionConfig;
-  comparePairs?: CompareTurnPair[];
-  /** 新版对照会话：由若干实验卡组成（旧会话仍用 comparePairs，只读保留） */
+  /** 对照会话：由若干实验卡组成 */
   compareExperiments?: CompareExperiment[];
   /** G-UI 桌面设计会话配置与多轮原型记录 */
   desktopDesignConfig?: DesktopDesignConfig;

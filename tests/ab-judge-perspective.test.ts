@@ -9,7 +9,7 @@ import http from 'node:http';
 import { describe, it } from 'node:test';
 import type { AbJudgeSideInput } from '../src/shared/types.ts';
 import { AB_JUDGE_RUBRIC_PERSPECTIVE } from '../src/shared/judge.ts';
-import { buildPerspectiveJudgeSystemPrompt, describeExperimentDiff, judgeAbPair, parseJudgeOutput } from '../server/judge.ts';
+import { buildPerspectiveJudgeSystemPrompt, describeExperimentInput, judgeAbPair, parseJudgeOutput } from '../server/judge.ts';
 
 const noEvidence = { dataToolCalls: 0, numbersInOutput: 0, unsupportedNumbers: [], answeredWithoutEvidence: false };
 const ev = { a: noEvidence, b: noEvidence };
@@ -74,18 +74,16 @@ describe('评测提示词与差异说明', () => {
     for (const d of AB_JUDGE_RUBRIC_PERSPECTIVE) assert.ok(p.includes(d.id));
   });
 
-  it('提示词不同被识别为差异；单一差异不算混杂，叠加模型不同才算混杂', () => {
-    const a = side('x');
-    const b = side('y');
-    const one = describeExperimentDiff(a, b, { promptsDiffer: true });
-    assert.equal(one.confounded, false);
-    assert.match(one.text, /唯一的已知差异：提示词不同/);
-    const lens = describeExperimentDiff(a, b, { promptsDiffer: true, perspective: true });
-    assert.match(lens.text, /视角\/读者不同/);
+  it('提示词对照：单一变量可归因；视角口径提示"不要比较谁更好"；整体配置对比不归因', () => {
+    const quality = describeExperimentInput({ variable: 'prompt', a: '甲', b: '乙', attributable: true });
+    assert.equal(quality.confounded, false);
+    assert.match(quality.text, /唯一的已知差异：提示词/);
+    const lens = describeExperimentInput({ variable: 'prompt', a: '售前', b: '架构', attributable: true }, { perspective: true });
+    assert.equal(lens.confounded, false);
     assert.match(lens.text, /不要比较谁更好/);
-    const both = describeExperimentDiff(a, side('y', { modelKey: 'other/m' }), { promptsDiffer: true });
-    assert.equal(both.confounded, true);
-    assert.match(both.text, /提示词不同；使用的模型不同/);
+    const whole = describeExperimentInput({ variable: 'whole', a: 'x', b: 'y', attributable: false, areas: ['模型', '提示词'] });
+    assert.equal(whole.confounded, true);
+    assert.match(whole.text, /不能把输出差异归因/);
   });
 });
 
@@ -115,6 +113,7 @@ describe('judgeAbPair：端到端（假评测端点）', () => {
     try {
       const r = await judgeAbPair({
         endpoint: j.endpoint, mode: 'perspective', swapCheck: true,
+        experiment: { variable: 'prompt', a: '售前视角', b: '架构视角', attributable: true },
         userPrompt: '整理纪要，按售前视角', userPromptB: '整理纪要，按架构视角',
         sideA: side('售前版'), sideB: side('架构版'), hasLoadedContext: true,
       });
@@ -125,7 +124,8 @@ describe('judgeAbPair：端到端（假评测端点）', () => {
       assert.equal(r.mode, 'perspective');
       assert.equal(r.winner, 'tie');
       assert.equal(r.positionCheck, undefined);
-      assert.match(r.experiment!.text, /视角\/读者不同/);
+      assert.match(r.experiment!.text, /提示词。组合 A：售前视角；组合 B：架构视角/);
+      assert.match(r.experiment!.text, /不要比较谁更好/);
     } finally {
       j.close();
     }
@@ -137,6 +137,7 @@ describe('judgeAbPair：端到端（假评测端点）', () => {
     try {
       const r = await judgeAbPair({
         endpoint: j.endpoint, swapCheck: true,
+        experiment: { variable: 'prompt', a: '提示词甲', b: '提示词乙', attributable: true },
         userPrompt: '提示词甲', userPromptB: '提示词乙',
         sideA: side('甲的输出'), sideB: side('乙的输出'), hasLoadedContext: false,
       });
