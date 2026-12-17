@@ -101,9 +101,7 @@ export function parseWorldConfig(raw: unknown): WorldConfigEntry[] {
       bad(i, `domain 须为 ${WORLD_DOMAINS.map((d) => d.id).join(' / ')} 之一`);
     }
     if (w.type !== 'mcp-world') {
-      // "mom-mcp" 是已删除的过渡兼容层：MOM-MCP 现在直接说 World Protocol，给出迁移提示
-      const hint = w.type === 'mom-mcp' ? '（"mom-mcp" 已移除：改用 "mcp-world"，args 写 ["stdio","--world-protocol","--world-run","<RUN>"] 并删掉 runId）' : '';
-      bad(i, `type 只支持 "mcp-world"，收到 ${JSON.stringify(w.type)}${hint}`);
+      bad(i, `type 只支持 "mcp-world"，收到 ${JSON.stringify(w.type)}`);
     }
     // 本机子进程（command）与远端服务（url）二选一
     if ((w.command === undefined) === (w.url === undefined)) bad(i, '须且只能配置 command（本机子进程）或 url（远端服务）之一');
