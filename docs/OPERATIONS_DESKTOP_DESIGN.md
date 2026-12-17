@@ -50,7 +50,7 @@ flowchart LR
 
 ### 2.1 Manifest 能力绑定契约
 
-每个版本（含未固化的预览草稿）都携带一份结构化 `DesktopManifest`，作为前端审查和服务端白名单拦截的**唯一权威契约**：
+每个已固化版本，以及设计会话里尚未固化的原型，都携带一份结构化 `DesktopManifest`，作为前端审查和服务端白名单拦截的**唯一权威契约**：
 
 ```ts
 export type DesktopOperationMode = 'observe_list' | 'observe_get' | 'query' | 'subscribe' | 'write';
@@ -116,8 +116,6 @@ export interface OperationsDesktop {
   replacedByDesktopId?: string;
   /** 当前运行态激活的已固化版本 ID */
   activeVersionId: string | null;
-  /** 尚未固化的草稿版本（与运行态严格隔离） */
-  draftVersion: DesktopVersion | null;
   /** 当前仅保留唯一激活固化版本（多轮尝试留在设计会话中） */
   versions: DesktopVersion[];
   createdAt: string;
@@ -127,7 +125,7 @@ export interface OperationsDesktop {
 
 #### 归档与替换生命周期（替代原 `3 + ★` 栈）
 1. **设计期多轮试错留在设计会话（`mode: 'desktop_design'`）**：每一轮产出 `DesktopDesignRound` 无状态原型卡片，可基于任意已完成轮次分叉重生成，不污染运行态桌面。
-2. **工作桌面单激活态**：每次确认固化（`POST /api/desktops/solidify-round` 或 `POST /api/desktops/:id/solidify`）使目标桌面仅保留当前唯一激活版；
+2. **工作桌面单激活态**：每次确认固化（唯一入口 `POST /api/desktops/solidify-round`）使目标桌面仅保留当前唯一激活版；
 3. **旧版本 / 移除桌面二选一**：替换已有桌面或从日常清单移除桌面时，用户显式选择**「归档」**（以独立只读快照形式进入个人历史桌面库，仅自己可见，可随时恢复到活跃清单）或**「彻底删除」**（立即清理释放）。
 
 ---
@@ -188,7 +186,7 @@ window.AgentPodDesktop = {
 1. **身份门禁**：挂载于 `app.use('/api', auth.guard)` 之后，只有已认证用户可调用。
 2. **模式与白名单门禁**：
    - **运行态（`mode: 'runtime'`）**：取 `desktop.activeVersionId` 对应版本的 `manifest.operations`，拒绝任何不在清单中的 `worldId / operationId`。
-   - **开发态（`mode: 'preview'`）**：取 `desktop.draftVersion.manifest.operations`；**凡 `access === 'write'` 的操作在服务端强制返回 `{ ok: true, dryRun: true, payloadPreview: ... }`，绝不调用真实写后端**。
+   - **开发态（`mode: 'preview'`）**：只存在于设计会话的原型预览，走独立接口 `POST /api/desktops/preview-invoke`（不是本接口）。该接口的请求体带原型 Manifest，服务端先重新校验并规整，再按它的 `operations` 做白名单；本接口的 `mode` 由服务端固定为 `runtime`，不信任请求体里的值。**凡 `access === 'write'` 的操作在服务端强制返回 `{ ok: true, dryRun: true, payloadPreview: ... }`，绝不调用真实写后端**。
 3. **WorldRegistry 策略与参数门禁**：
    - Phase 1 只放行 `observe / query / subscribe`，全部经 `getWorldRegistry()` 执行（受 `WorldPolicy` 收窄、`WorldCard` 参数校验、每桌面运行会话级 `ReferenceLedger` 约束）；
    - 当前版本运行态收到 `write` 请求一律返回 HTTP 403，错误码 `WRITE_NOT_ENABLED`，说明文字是固定短语（写入会修改外部系统数据，必须先有人工批准、幂等执行和读回确认的流程，这条通道还没有开放；这不是页面故障）。外壳（`DesktopCanvas`）收到这个错误码时，在画布上方显示一条可关闭的说明，不依赖页面自己展示错误。开放写通道后再改。
@@ -290,12 +288,7 @@ desktopId?: string;
 | `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送 `trace` 构建步骤、由规格转成的 `plan` 与最终 `done` 结果）；请求体只认 `spec`（**必填**，见 4.0.1；缺失 400、未就绪 409）、`prompt`（可缺省，以规格目标代替）、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取；**绑定 ID 由服务端先定**：规格里每个绑定的标准 ID 由 `worldId` + `operationId` 确定性派生（操作 ID 规整成字母数字下划线，只有两个世界出现同名操作时才加世界前缀；实现见 `canonicalBindingIds`），写进提示词要求 Manifest 与页面的 `invoke` 原样使用。模型输出后服务端**只校验不改写**：没照做就在响应的 `warnings` 里报告（页面里写死了模型起的名字，改 Manifest 会让页面调用对不上白名单）。这能压低跨次生成的漂移，但**不能保证**模型一定照做；规格之外模型自己加的操作仍由模型起名。外部集成调用运行态时，仍应以固化后桌面激活版本的 `manifest` 为准，不要拿某次预览的 ID。**操作名与世界卡片对账**（issue #139）：模型写的 `operationId` 若不是卡片里的完整 ID、但恰好一个操作以「.<该名字>」结尾（如裸名 `read_work_order_flow` 对应 `mes.analysis.read_work_order_flow`），规格阶段与 Manifest 阶段都会改成完整 ID（Manifest 里的绑定 `id` 不变，页面调用不受影响）；对应多个操作时规格被阻止并要求用户选择；对不上时在 `warnings` 里报最近似的操作，但不自动采用 |
 | `POST /api/desktops/preview-invoke` | **设计原型预览调用**：强制服务端重校验 Manifest 并锁死 `mode: 'preview'`（写操作必走 Dry-run） |
 | `POST /api/desktops/solidify-round` | 将设计会话某一版原型正式固化上线（新建桌面或替换已有目标桌面，旧桌面可选 `archive \| delete`；**固化前先做页面脚本语法检查**：任何一个内联经典脚本解析不了，返回 400（`code: 'PAGE_SCRIPT_SYNTAX'`，`problems[]` 带脚本块序号、页面行号和引擎报错），不新建也不替换，旧版本原样保留；可带 `versionNumber`，成为桌面版本号，见 §4.0）。**绑定 ID 原样保存，不改写**：服务端只校验并补全每项操作的读写属性，`manifest.operations[].id` 与页面里的调用保持传入的值（`operationId` 是卡片完整 ID 的唯一后缀时会改成完整 ID，见上）；要核对固化结果，以 `GET /api/desktops/:id` 里激活版本的 `manifest` 为准 |
-| `POST /api/desktops/design` | 直接创建草稿桌面接口（只读看板可选 `autoSolidify`） |
 | `GET /api/desktops/:id` | 获取单个桌面完整详情。响应是 `{ desktop, summary }`：`desktop.versions[]` 里每个版本都带 `html` 与 `manifest`，**当前激活版本 = `versions` 中 `id === desktop.activeVersionId` 的那一项**；响应里没有 `activeVersion` 字段，也不带草稿或权限 Diff（Diff 只在 `solidify-round` 的响应里给）。集成方读绑定 ID 要按这条路径取，取不到字段不代表绑定丢失 |
-| `POST /api/desktops/:id/redesign` | 基于指定桌面直接生成重设计草稿（进入开发态预览） |
-| `PUT /api/desktops/:id/draft` | 更新草稿元数据或手工微调草稿代码（仅作用于 `draftVersion`） |
-| `DELETE /api/desktops/:id/draft` | 放弃未固化的重设计草稿，回到当前激活运行态 |
-| `POST /api/desktops/:id/solidify` | 确认固化当前 `draftVersion` 为激活版本（替换原版时按 `previousBehavior` 归档或删除） |
 | `POST /api/desktops/:id/archive` | 将桌面归档至个人历史桌面库 |
 | `POST /api/desktops/:id/restore` | 从个人历史桌面库捞回恢复至活跃清单 |
 | `PATCH /api/desktops/:id` | 重命名、置顶、修改描述或分类 |
