@@ -13,8 +13,8 @@ const start = (env: Record<string, string>) => McpStdioCaller.spawn(process.exec
 
 async function registry(a: Record<string, string>, b: Record<string, string>): Promise<WorldRegistry> {
   const reg = new WorldRegistry();
-  reg.register({ worldId: 'mom', label: 'MOM 快照', backend: new McpWorldClient(await start(a)) });
-  reg.register({ worldId: 'mom-analysis', label: 'MOM 分析', backend: new McpWorldClient(await start(b)) });
+  reg.register({ worldId: 'world-a', label: '世界 A', backend: new McpWorldClient(await start(a)) });
+  reg.register({ worldId: 'world-b', label: '世界 B', backend: new McpWorldClient(await start(b)) });
   return reg;
 }
 
@@ -32,8 +32,8 @@ describe('同一业务域多个世界：总览与设计会话口径一致', () =
         assert.deepEqual(option.operations, []);
         // 说明里要有业务域和冲突的世界，让人知道该下线谁，而不是只有「业务域冲突」四个字
         assert.match(option.reason ?? '', /业务域「mes」/);
-        assert.match(option.reason ?? '', /mom/);
-        assert.match(option.reason ?? '', /mom-analysis/);
+        assert.match(option.reason ?? '', /world-a/);
+        assert.match(option.reason ?? '', /world-b/);
         assert.match(option.reason ?? '', /下线多余的世界/);
       }
     } finally {

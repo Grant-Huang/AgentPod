@@ -21,7 +21,7 @@ const wire = (parameters: unknown[]) =>
       access_mode: 'read_only', object_types: [], event_kinds: [], snapshot_consistency: 'per_source', actions: [],
       card_version: '1.2', card_revision: 'r1',
       domain: { id: 'mes', label: 'MES' },
-      source: { system: 'mom', label: 'MOM', version: '1', mapping_version: '1' },
+      source: { system: 'mes-source', label: 'MES', version: '1', mapping_version: '1' },
       identifiers: [],
       operations: [{ id: 'mes.equipment.read_overview', label: '设备总览', capability: 'equipment', kind: 'query', status: 'enabled', tool: 't', parameters }],
     },

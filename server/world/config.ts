@@ -5,7 +5,7 @@
  * {
  *   "worlds": [
  *     {
- *       "id": "mom",                       // 世界 ID：模型调用工具时用它
+ *       "id": "mes",                       // 世界 ID：模型调用工具时用它
  *       "label": "制造运营",                 // 给人看的名字
  *       "type": "mcp-world",               // World Protocol 服务（如 MOM-MCP），见 docs/WORLD_PROTOCOL.md
  *       "command": "/path/to/server",      // 可执行文件
@@ -18,7 +18,7 @@
  *
  * 远端服务（Streamable HTTP）用 url 代替 command / args / env / envFromHost，二者只能选一种：
  *     {
- *       "id": "mom", "label": "制造运营", "type": "mcp-world",
+ *       "id": "mes", "label": "制造运营", "type": "mcp-world",
  *       "url": "https://mom.example.com/MCP",   // 非本机地址必须 https；不允许带用户名密码、查询串
  *       "tokenEnv": "MOM_MCP_TOKEN"             // 令牌放在这个环境变量里；配置文件里不写令牌
  *     }

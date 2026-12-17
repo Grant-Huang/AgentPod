@@ -22,8 +22,8 @@ const idOf = (list: ReturnType<typeof canonicalBindingIds>, w: string, o: string
 
 describe('canonicalBindingIds：确定性派生', () => {
   it('操作 ID 规整成字母数字下划线：点、冒号、横线折成下划线', () => {
-    const ids = canonicalBindingIds([b('mom-sc', 'mes.production.read_shift_capacity_snapshot'), b('mes', 'work_order:list')]);
-    assert.equal(idOf(ids, 'mom-sc', 'mes.production.read_shift_capacity_snapshot'), 'mes_production_read_shift_capacity_snapshot');
+    const ids = canonicalBindingIds([b('world-b', 'mes.production.read_shift_capacity_snapshot'), b('mes', 'work_order:list')]);
+    assert.equal(idOf(ids, 'world-b', 'mes.production.read_shift_capacity_snapshot'), 'mes_production_read_shift_capacity_snapshot');
     assert.equal(idOf(ids, 'mes', 'work_order:list'), 'work_order_list');
   });
 
@@ -34,10 +34,10 @@ describe('canonicalBindingIds：确定性派生', () => {
   });
 
   it('两个世界出现同名操作时才加世界前缀；不冲突的不加', () => {
-    const ids = canonicalBindingIds([b('mom', 'read_plan'), b('mom-sc', 'read_plan'), b('mom', 'read_calendar')]);
-    assert.equal(idOf(ids, 'mom', 'read_plan'), 'mom_read_plan');
-    assert.equal(idOf(ids, 'mom-sc', 'read_plan'), 'mom_sc_read_plan');
-    assert.equal(idOf(ids, 'mom', 'read_calendar'), 'read_calendar');
+    const ids = canonicalBindingIds([b('world-a', 'read_plan'), b('world-b', 'read_plan'), b('world-a', 'read_calendar')]);
+    assert.equal(idOf(ids, 'world-a', 'read_plan'), 'world_a_read_plan');
+    assert.equal(idOf(ids, 'world-b', 'read_plan'), 'world_b_read_plan');
+    assert.equal(idOf(ids, 'world-a', 'read_calendar'), 'read_calendar');
   });
 
   it('同一世界同一操作重复出现只算一个；规整后为空退回 op；结果里没有重复 ID', () => {

@@ -286,7 +286,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 **当前状态与没验证到的部分**：
 
 - **班次产能**：MOM-MCP 已把它接进 `mes-world`（[#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)）：有已登记的班次产能计划时 `mes.production.read_shift_capacity_snapshot` 才启用，没登记就是 `not_connected`。依赖它的班次产能试算卡原则上可以走 `mes-world` 了，**我没有在 `mes-world` 上验证过**。
-- **公网入口**：AgentPod 设置页预填的公网地址（`DEFAULT_MOM_MCP_URL`，`src/shared/worldDomains.ts`）由哪个入口在服务取决于部署，本仓库不核对。部署侧回报（[#183](https://github.com/Grant-Huang/AgentPod/issues/183)）该域名现在是 `mes-world` 的 HTTP 形态，绑定的是复测运行；它与旧的授权快照入口数据口径不同（墙钟时间与冻结工单，对比虚拟分钟与随水位增长的工单），不能互换。
+- **公网入口**：AgentPod 设置页预填的公网地址（`DEFAULT_MOM_MCP_URL`，`src/shared/worldDomains.ts`）由哪个入口在服务取决于部署，本仓库不核对。部署侧回报（[#183](https://github.com/Grant-Huang/AgentPod/issues/183)）该域名现在是 `mes-world` 的 HTTP 形态，绑定的是复测运行。
 
 ## 9. 与 AgentPod 的衔接
 
@@ -298,7 +298,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 {
   "worlds": [
     {
-      "id": "mom",
+      "id": "mes",
       "label": "制造运营",
       "type": "mcp-world",
       "command": "/path/to/world-server",
@@ -316,7 +316,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 {
   "worlds": [
     {
-      "id": "mom",
+      "id": "mes",
       "label": "制造运营",
       "type": "mcp-world",
       "url": "https://mom-mcp.inkpath.cc/mcp",
@@ -412,7 +412,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
   {
     "worlds": [
       {
-        "id": "mom",
+        "id": "mes",
         "label": "制造运营",
         "type": "mcp-world",
         "url": "https://<部署域名>/mcp",
