@@ -1,7 +1,7 @@
 /**
  * 外部世界自动发现与配置定位测试：
  *  1. AGENTPOD_WORLDS_FILE 环境变量与常见子目录（config/）探测，并在 overview/refresh 返回当前路径；
- *  2. MOM-MCP 多世界目录探测（/worlds 或 MCP 目录工具），一次性列出多个角色（如 Odoo MES + ERP）并补充能力卡片；
+ *  2. 单世界探测：一个入口对应一个世界，通过 world.describe 读取世界卡片（不存在“多世界目录”约定）；
  *  3. 确认接入：写入 .agentpod_worlds.json（不含明文 token）与 .agentpod_world_tokens.json（权限 0600）并立即热生效；
  *  4. 方案 A（外部通用 MCP 只读发现）：仅调 initialize / tools/list / resources/list / prompts/list，绝不调 tools/call，
  *     识别读写风险并产出结构化摘要；拦截云元数据 SSRF 地址。
@@ -19,14 +19,12 @@ import { getWorldRegistry, McpStdioCaller } from '../server/world/index.ts';
 import { worldRouter } from '../server/world/routes.ts';
 
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
-const TOKEN = 'mom_secret_token_for_discovery_test';
+const TOKEN = 'world_secret_token_for_discovery_test';
 
-async function startMultiWorldMomServer() {
-  const mesBackend = await McpStdioCaller.spawn(process.execPath, [FAKE], {
-    env: { CARD: 'on', SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo', DOMAIN: 'mes' },
-  });
-  const erpBackend = await McpStdioCaller.spawn(process.execPath, [FAKE], {
-    env: { CARD: 'on', SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo', DOMAIN: 'erp' },
+// 单世界服务：一个入口对应一个世界，只在 /mcp 上提供 World Protocol（不存在“多世界目录”约定）
+async function startSingleWorldServer() {
+  const backend = await McpStdioCaller.spawn(process.execPath, [FAKE], {
+    env: { CARD: 'on', SYSTEM: 'acme', SYSTEM_LABEL: 'Acme', DOMAIN: 'mes' },
   });
 
   const server = http.createServer((req, res) => {
@@ -36,31 +34,19 @@ async function startMultiWorldMomServer() {
       if (req.headers.authorization !== `Bearer ${TOKEN}`) {
         return void res.writeHead(401).end();
       }
-      if (req.method === 'GET' && req.url === '/worlds') {
-        res.writeHead(200, { 'content-type': 'application/json' }).end(
-          JSON.stringify({
-            worlds: [
-              { id: 'odoo_mes', label: 'Odoo 制造', path: '/mcp/mes', domain: 'mes' },
-              { id: 'odoo_erp', label: 'Odoo 财务采购', path: '/mcp/erp', domain: 'erp' },
-            ],
-          }),
-        );
-        return;
-      }
-      const target = req.url === '/mcp/mes' ? mesBackend : req.url === '/mcp/erp' ? erpBackend : null;
-      if (!target || req.method !== 'POST') return void res.writeHead(404).end();
+      if (req.url !== '/mcp' || req.method !== 'POST') return void res.writeHead(404).end();
       const rpc = JSON.parse(Buffer.concat(chunks).toString('utf8'));
       const reply = (result: object) =>
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
       if (rpc.method === 'initialize') {
-        return reply({ protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: 'mom-mcp', version: '1.0' } });
+        return reply({ protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: 'acme-world', version: '1.0' } });
       }
       if (rpc.method === 'notifications/initialized') return void res.writeHead(202).end();
       if (rpc.method === 'tools/list') {
-        return reply({ tools: (await target.listTools!()).map((name) => ({ name, inputSchema: { type: 'object' } })) });
+        return reply({ tools: (await backend.listTools!()).map((name) => ({ name, inputSchema: { type: 'object' } })) });
       }
       if (rpc.method === 'tools/call') {
-        const structuredContent = await target.callTool(rpc.params.name, rpc.params.arguments ?? {});
+        const structuredContent = await backend.callTool(rpc.params.name, rpc.params.arguments ?? {});
         return reply({ structuredContent, content: [] });
       }
       res.writeHead(400).end();
@@ -73,8 +59,7 @@ async function startMultiWorldMomServer() {
     async close() {
       server.closeAllConnections();
       await new Promise((r) => server.close(r));
-      await mesBackend.close();
-      await erpBackend.close();
+      await backend.close();
     },
   };
 }
@@ -210,45 +195,55 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
     assert.equal(byEnv.body.worlds.length, 0);
   });
 
-  it('MOM-MCP 多世界发现与接入：一次拉出多角色世界、保存令牌到独立文件（不进配置）并热刷新', async () => {
-    const mom = await startMultiWorldMomServer();
+  it('单世界发现与接入：探测识别世界卡片、保存令牌到独立文件（不进配置）并热刷新', async () => {
+    const world = await startSingleWorldServer();
     try {
-      const disc = await post('/api/world/mom/discover', {
-        url: `${mom.baseUrl}/worlds`,
+      const disc = await post('/api/world/probe', {
+        url: `${world.baseUrl}/mcp`,
         token: TOKEN,
-        tokenEnv: 'MOM_MCP_TOKEN',
+        tokenEnv: 'WORLD_TEST_TOKEN',
       });
       assert.equal(disc.status, 200);
-      assert.equal(disc.body.mode, 'multi');
-      assert.equal(disc.body.worlds.length, 2);
-      assert.deepEqual(disc.body.worlds.map((w: any) => w.domain.id), ['mes', 'erp']);
+      assert.equal(disc.body.kind, 'world');
+      const w = disc.body.discovery.world;
+      assert.equal(w.domain.id, 'mes');
+      assert.equal(w.domainFromCard, true);
 
-      const connected = await post('/api/world/mom/connect', {
+      const connected = await post('/api/world/connect', {
         token: TOKEN,
-        tokenEnv: 'MOM_MCP_TOKEN',
-        worlds: disc.body.worlds.map((w: any) => ({
-          id: w.suggestedId,
-          label: w.label,
-          url: w.url,
-          domain: w.domain.id,
-        })),
+        tokenEnv: 'WORLD_TEST_TOKEN',
+        world: { id: w.suggestedId, label: w.label, url: w.url, domain: w.domain.id },
       });
       assert.equal(connected.status, 200);
       assert.equal(connected.body.configError, null);
       assert.equal(connected.body.configFile.exists, true);
-      assert.equal(connected.body.worlds.length, 2);
-      assert.deepEqual(connected.body.worlds.map((w: any) => w.status), ['ok', 'ok']);
+      assert.equal(connected.body.worlds.length, 1);
+      assert.equal(connected.body.worlds[0].status, 'ok');
 
       // 确认配置正文绝不含明文 token
       const cfgRaw = fs.readFileSync(path.join(dir, '.agentpod_worlds.json'), 'utf8');
       assert.ok(!cfgRaw.includes(TOKEN), '明文令牌绝不能写入 .agentpod_worlds.json');
-      assert.ok(cfgRaw.includes('MOM_MCP_TOKEN'));
+      assert.ok(cfgRaw.includes('WORLD_TEST_TOKEN'));
       const tokFile = path.join(dir, '.agentpod_world_tokens.json');
       assert.ok(fs.existsSync(tokFile));
       if (process.platform !== 'win32') assert.equal(fs.statSync(tokFile).mode & 0o777, 0o600);
       assert.ok(!JSON.stringify(connected.body).includes(TOKEN), '接口返回绝不能回显令牌');
     } finally {
-      await mom.close();
+      await world.close();
+    }
+  });
+
+  it('不再有多世界目录约定：目录路径与目录工具名不会被探测，连接信息缺失时给出固定报错', async () => {
+    const world = await startSingleWorldServer();
+    try {
+      // 原先猜测的 /worlds 目录路径在服务上不存在，探测不会去找它，只会按单世界处理
+      const miss = await post('/api/world/probe', { url: `${world.baseUrl}/worlds`, token: TOKEN });
+      assert.notEqual(miss.status, 200, '没有 world.describe 的地址不应被当作世界');
+      // 缺少 world 对象的连接请求被拒绝（旧的 worlds 数组写法已不存在）
+      const bad = await post('/api/world/connect', { worlds: [] });
+      assert.equal(bad.status, 400);
+    } finally {
+      await world.close();
     }
   });
 
@@ -274,16 +269,16 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
     }
   });
 
-  it('统一探测 /api/world/probe：自动识别 MOM-MCP 与通用 MCP（不写配置、不触发 tools/call）', async () => {
-    const mom = await startMultiWorldMomServer();
+  it('统一探测 /api/world/probe：自动识别世界与通用 MCP（不写配置、不触发 tools/call）', async () => {
+    const world = await startSingleWorldServer();
     const ext = await startGenericExternalMcpServer();
     try {
-      const momProbe = await post('/api/world/probe', { url: `${mom.baseUrl}/worlds`, token: TOKEN });
-      assert.equal(momProbe.status, 200);
-      assert.equal(momProbe.body.kind, 'mom');
-      assert.equal(momProbe.body.mom.tokenUsed, true);
-      assert.equal(momProbe.body.mom.worlds.length, 2);
-      assert.equal(momProbe.body.mom.worlds[0].domainFromCard, true);
+      const worldProbe = await post('/api/world/probe', { url: `${world.baseUrl}/mcp`, token: TOKEN });
+      assert.equal(worldProbe.status, 200);
+      assert.equal(worldProbe.body.kind, 'world');
+      assert.equal(worldProbe.body.discovery.tokenUsed, true);
+      assert.equal(worldProbe.body.discovery.world.domainFromCard, true);
+      assert.ok(!fs.existsSync(path.join(dir, '.agentpod_worlds.json')), '探测不写配置');
 
       const extProbe = await post('/api/world/probe', { url: ext.url });
       assert.equal(extProbe.status, 200);
@@ -292,7 +287,7 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
       assert.equal(extProbe.body.external.supportsWorldProtocol, false);
       assert.equal(extProbe.body.external.tools.length, 2);
     } finally {
-      await mom.close();
+      await world.close();
       await ext.close();
     }
   });
@@ -305,16 +300,16 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
     process.env.AGENTPOD_WORLDS_FILE = customCfg;
     await post('/api/world/refresh');
 
-    const mom = await startMultiWorldMomServer();
+    const world = await startSingleWorldServer();
     try {
-      const firstId = 'odoo_mes';
-      const connected = await post('/api/world/mom/connect', {
+      const firstId = 'acme_mes';
+      const connected = await post('/api/world/connect', {
         token: TOKEN,
-        worlds: [{ id: firstId, label: 'Odoo MES', url: `${mom.baseUrl}/mcp/mes`, domain: 'mes' }],
+        world: { id: firstId, label: 'Acme MES', url: `${world.baseUrl}/mcp`, domain: 'mes' },
       });
       assert.equal(connected.status, 200);
       const cfgRaw = fs.readFileSync(customCfg, 'utf8');
-      assert.ok(cfgRaw.includes('AGENTPOD_WORLD_TOKEN_ODOO_MES'));
+      assert.ok(cfgRaw.includes('AGENTPOD_WORLD_TOKEN_ACME_MES'));
       assert.ok(!cfgRaw.includes(TOKEN));
 
       // 停用操作应写入 AGENTPOD_WORLDS_FILE 同目录下的 .agentpod_world_policy.json
@@ -327,13 +322,13 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
       assert.ok(fs.existsSync(path.join(customDir, '.agentpod_world_policy.json')));
       assert.ok(!fs.existsSync(path.join(dir, '.agentpod_world_policy.json')));
     } finally {
-      await mom.close();
+      await world.close();
     }
   });
 
   it('安全防线：拦截云元数据/链路本地地址与非 HTTPS 远端链接', async () => {
     assert.equal((await post('/api/world/probe', { url: 'https://169.254.169.254/mcp' })).status, 400);
-    assert.equal((await post('/api/world/mom/discover', { url: 'https://169.254.169.254/mcp' })).status, 400);
+    assert.equal((await post('/api/world/connect', { world: { id: 'x', label: 'x', url: 'https://169.254.169.254/mcp' } })).status, 400);
     assert.equal((await post('/api/world/mcp/discover', { url: 'https://metadata.google.internal/mcp' })).status, 400);
     assert.equal((await post('/api/world/mcp/discover', { url: 'http://example.com/mcp' })).status, 400);
   });
