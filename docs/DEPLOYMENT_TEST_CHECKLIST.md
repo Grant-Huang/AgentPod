@@ -219,6 +219,16 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
   4. 取值只认 `1`：设成 `true` 不应锁定。
 - **通过标准**：上面各项与预期一致；锁开着时世界的连接状态在整个过程中没有任何变化。
 - **要记录**：锁开关前后的设置页截图（不含地址与令牌）、五个入口的状态码、`.agentpod_world_policy.json` 的前后比对结果。
+
+#### 部署记录：mom 快照入口退役，mom-sc 单源（2026-12-17）
+
+部署环境已按单源模型落地数据源决策（背景：#143、#144、MOM-MCP#385/#401）：
+
+- **保留** `mom-sc`（`stdio --world-analysis-reads`，绑定运行）：mes 域唯一权威，卡片同时提供 `mes.work_order.find` / `mes.work_order.read_delay`（MOM-MCP#385 起，迟交证据来自绑定运行自身，时间基为运行虚拟分钟）与班次产能 / 计划 / 节拍 / 日历。
+- **退役** `mom`（HTTP 授权快照入口）：配置条目已从 `.agentpod_worlds.json` 删除；其迟交职责由 mom-sc 按虚拟分钟口径接管（墙钟字段为 null，页面按 #145 约定标注时间基）。
+- 绑定 `mom` 的 4 个旧桌面待重新固化到 mom-sc（mom-sc 卡片已声明等价的 `mes.work_order.find` / `read_delay`）后恢复。
+- `mom-mcp.inkpath.cc` 公网 D1 入口与本机快照服务不受影响（对外的独立部署）。
+
 ---
 
 ## 5. 网络与部署（需要 Cloudflare Tunnel 与公网域名）
