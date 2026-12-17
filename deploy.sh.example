@@ -19,6 +19,9 @@
 #      放仓库根目录；测试后、构建前自动应用，拉取前自动还原）
 #   3. scripts/deploy-monitor.mjs 随仓库提供：部署失败上报停摆、
 #      每周期漂移探测与停摆重提醒（接 launchd/定时循环，参考 deploy-check 模式）
+#   4. 外部世界清单 .agentpod_worlds.json：部署机本地文件，不入库，本脚本不会创建也不会覆盖。
+#      放在哪里、怎么写、令牌怎么放见 docs/WORLD_ADAPTER.md §9.1a。
+#      部署阶段把切换收起来：launchctl setenv AGENTPOD_WORLD_LOCK=1（与第 1 步同样的办法），重启后生效。
 #
 # 环境变量可覆盖：
 #   PORT=8080  LAUNCHD_LABEL=<你的 launchd 标签>  BUN_BIN=/opt/homebrew/bin/bun

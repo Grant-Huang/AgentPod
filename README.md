@@ -186,6 +186,8 @@ npm run dev
 
 > **监听与登录**：服务默认只监听本机（`127.0.0.1`），本机开发不需要登录。要对外访问（容器、局域网、Cloudflare Tunnel 等），必须先配置登录——监听非本机地址却没配登录时，服务会拒绝启动。运行 `npm run auth:hash` 生成凭据，详见 [docs/AUTH.md](docs/AUTH.md)。
 
+> **外部世界清单**：接入 MOM-MCP 等外部系统要在部署机上准备 `.agentpod_worlds.json`（本地运行文件，不入库，`deploy.sh.example` 不会创建它）。放在哪里、手写还是在设置页接入、令牌怎么放、部署阶段怎么用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [部署者：创建和维护世界清单](docs/WORLD_ADAPTER.md)（§9.1a）。
+
 ### 构建与校验命令
 
 ```bash
