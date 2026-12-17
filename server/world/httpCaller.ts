@@ -186,7 +186,7 @@ export class McpHttpCaller implements McpToolCaller {
     if (bad) throw new WorldError('INVALID_ARGUMENT', bad);
     // 令牌进请求头，必须是可见 ASCII，避免换行等字符造成头注入
     if (opts.token !== undefined && !/^[\x21-\x7e]+$/.test(opts.token)) {
-      throw new WorldError('WORLD_UNAVAILABLE', '访问令牌格式不合法');
+      throw new WorldError('WORLD_UNAVAILABLE', describeBadToken(opts.token));
     }
     const caller = new McpHttpCaller(
       url,
@@ -340,7 +340,8 @@ export class McpHttpCaller implements McpToolCaller {
     }
     if (res.status === 401 || res.status === 403) {
       await res.body?.cancel().catch(() => {});
-      throw new WorldError('WORLD_UNAVAILABLE', 'MCP 服务拒绝了访问凭据');
+      // 两种拒绝的处置完全不同，不能合并成一句：401 换令牌值，403 查服务端的访问防护。
+      throw new WorldError('WORLD_UNAVAILABLE', res.status === 401 ? REJECTED_CREDENTIAL : REJECTED_REQUEST);
     }
     if (!res.ok) {
       await res.body?.cancel().catch(() => {});
@@ -369,6 +370,34 @@ export class McpHttpCaller implements McpToolCaller {
     }
     return new WorldError('WORLD_UNAVAILABLE', `无法连接 MCP 服务：${describeConnectFailure(e)}`);
   }
+}
+
+/**
+ * 401：来源认出了这次请求，但不认令牌值。处置：核对 tokenEnv 指向的令牌值与目标来源一致。
+ * 文案固定，不带地址、令牌或来源回包（设置页对外展示）。
+ */
+const REJECTED_CREDENTIAL = 'MCP 服务拒绝了访问凭据（HTTP 401）：请核对 tokenEnv 指向的令牌值与目标服务一致';
+
+/**
+ * 403：不是令牌值的问题（令牌错时来源回的是 401）。AgentPod 作为服务到服务的客户端从不发 Origin 头，
+ * 所以这里多半是来源端或中间代理的访问防护：例如来源的 Host 白名单不含你配置的域名、
+ * 网关 / WAF / 反向代理的拦截规则。来源回包里的具体原因按约定不透传，所以只能列出方向。
+ */
+const REJECTED_REQUEST = 'MCP 服务拒绝了这次请求（HTTP 403），不是令牌值错误：请检查服务端的访问防护（如 Host 白名单是否放行你配置的域名）与中间代理 / 网关的拦截规则';
+
+/**
+ * 令牌不能进请求头时，说明是哪一类问题。
+ *
+ * 只按字符类别判断，**不回显令牌的任何内容或长度**：这句话会展示在设置页。
+ * 前缀「访问令牌格式不合法」保持不变。首尾空白在生产路径上已于 config.ts 的 resolveWorldToken
+ * 统一裁剪（环境变量、运行时令牌文件、设置页发现都经过它），能走到这里的只有中间夹着空白、
+ * 非 ASCII 或控制字符的值，所以不再在这里重复裁剪。
+ */
+function describeBadToken(token: string): string {
+  const head = '访问令牌格式不合法';
+  if (token.length === 0) return `${head}：令牌为空`;
+  if (/\s/.test(token)) return `${head}：令牌中间含空格或换行等空白字符，请检查环境变量的导出方式（不要带引号、换行或「Bearer 」前缀）`;
+  return `${head}：令牌含非 ASCII 或控制字符，请检查是否复制了全角字符或不可见字符`;
 }
 
 /**

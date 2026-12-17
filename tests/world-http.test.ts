@@ -215,6 +215,49 @@ describe('握手与请求头', () => {
     await assert.rejects(McpHttpCaller.connect(f.url, { token: 'a\r\nx-evil: 1' }), (e: WorldError) => e.code === 'WORLD_UNAVAILABLE' && /令牌格式不合法/.test(e.message));
     assert.equal(f.seen.length, 0);
   });
+
+  // #174：同样是「格式不合法」，部署者要能分清是空白、非 ASCII 还是空值；说明里不得带令牌内容。
+  it('令牌格式不合法按原因给固定说明，且不回显令牌内容', async () => {
+    const f = await front();
+    const cases: Array<[string, RegExp]> = [
+      ['secretAA bbSECRET', /中间含空格或换行等空白字符/],
+      ['secretＡＡ全角SECRET', /非 ASCII 或控制字符/],
+      ['', /令牌为空/],
+    ];
+    for (const [token, reason] of cases) {
+      await assert.rejects(McpHttpCaller.connect(f.url, { token }), (e: WorldError) => {
+        assert.equal(e.code, 'WORLD_UNAVAILABLE');
+        assert.match(e.message, /^访问令牌格式不合法/);
+        assert.match(e.message, reason);
+        assert.ok(!e.message.includes('SECRET'), '说明里不能出现令牌内容');
+        return true;
+      });
+    }
+    assert.equal(f.seen.length, 0, '令牌不合法时不应发出任何请求');
+  });
+
+  // #173：401（令牌值不对）与 403（访问防护拒绝）处置完全不同，不能是同一句。
+  it('401 与 403 给出不同的固定说明，都不含地址与令牌', async () => {
+    const reply = (status: number): typeof fetch => (async () => new Response('upstream-secret-detail', { status })) as typeof fetch;
+    const url = 'https://mom.example.com/MCP';
+    const msg = async (status: number): Promise<string> => {
+      try {
+        await McpHttpCaller.connect(url, { token: TOKEN, fetchImpl: reply(status) });
+      } catch (e) {
+        assert.equal((e as WorldError).code, 'WORLD_UNAVAILABLE');
+        return (e as WorldError).message;
+      }
+      throw new Error('应当失败');
+    };
+    const m401 = await msg(401);
+    const m403 = await msg(403);
+    assert.match(m401, /HTTP 401.*令牌值/);
+    assert.match(m403, /HTTP 403.*不是令牌值错误.*Host 白名单/);
+    assert.notEqual(m401, m403);
+    for (const m of [m401, m403]) {
+      assert.ok(!m.includes(TOKEN) && !m.includes('mom.example.com') && !m.includes('upstream-secret-detail'), '不透传地址、令牌与来源回包');
+    }
+  });
 });
 
 describe('令牌不外泄与故障处理', () => {
@@ -279,6 +322,23 @@ describe('配置与懒连接', () => {
     assert.throws(() => parseWorldConfig(entry({ url: 'https://a.example/MCP', tokenEnv: 'bad name' })), /tokenEnv/);
     assert.throws(() => parseWorldConfig(entry({ url: 'http://mom.example.com/MCP' })), /https/);
     assert.throws(() => parseWorldConfig(entry({ command: 'x', args: [], tokenEnv: 'K' })), /tokenEnv 只用于 url/);
+  });
+
+  // #174 的复现步骤：环境变量值带尾随换行 / 空格（从 .env 或文档复制时最常见）。首尾空白在 resolveWorldToken 统一裁剪。
+  it('环境变量里的令牌带首尾空白或换行：照常连通', async () => {
+    const f = await front();
+    const e = parseWorldConfig(entry({ url: f.url, tokenEnv: 'AGENTPOD_TEST_WORLD_TOKEN' }))[0] as WorldConfigEntry;
+    for (const dirty of [`${TOKEN}\n`, `${TOKEN}\r\n`, `  ${TOKEN} `, `\t${TOKEN}\n\n`]) {
+      process.env.AGENTPOD_TEST_WORLD_TOKEN = dirty;
+      const backend = backendFor(e);
+      try {
+        const caps = await backend.capabilities();
+        assert.equal(caps.accessMode, 'evented', `值 ${JSON.stringify(dirty.replace(TOKEN, '<T>'))} 应当连通`);
+      } finally {
+        delete process.env.AGENTPOD_TEST_WORLD_TOKEN;
+        await backend.close();
+      }
+    }
   });
 
   it('经配置建立后端：令牌从 tokenEnv 指向的环境变量取；环境变量没设置就失败', async () => {

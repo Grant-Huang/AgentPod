@@ -30,7 +30,7 @@
 | stdio，**不带** `--world-card-v1-2`（基线 `4876663` 时的默认形态） | **C01 失败，0 项通过**（"MCP 协议错误"）。**此行已过时**：MOM-MCP#289 之后默认就带 World Protocol，见 G1 |
 | HTTP `/mcp`，带令牌 | 与 stdio 带参数一致：11 / 0 / 2 / 2 |
 | HTTP `/MCP`（大写） | 同上 |
-| HTTP 不带令牌 / 令牌错 | 均为"MCP 服务拒绝了访问凭据"，不泄露细节 |
+| HTTP 不带令牌 / 令牌错 | 来源回 401。AgentPod 提示「MCP 服务拒绝了访问凭据（HTTP 401）」，不泄露细节（早期版本 401 与 403 合并成同一句，已拆开，见 `docs/WORLD_ADAPTER.md` §9.1） |
 
 卡片内容：`cardVersion` / `cardRevision` / `domain` / `source` / `identifiers` / `operations`。
 `source` 为 `{system: "openmes", label: "OpenMES", version: "unknown", mappingVersion: "analysis-snapshot-v1"}`，无 `instance`（演示快照没填）。
