@@ -7,6 +7,7 @@
  *    因此「普通问答」始终只有 1 次模型调用，不存在单独的路由模型调用。
  */
 import type { RouteTarget, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
+import { MEMORY_SAVE_INTENT_RE, SOUL_UPDATE_INTENT_RE } from '../cognitionIntent.ts';
 
 export interface FastRouteContext {
   prompt: string;
@@ -43,6 +44,10 @@ const NATIVE_HINTS: { re: RegExp; reason: string }[] = [
   { re: /(汇总|统计|聚合|排名|占比|趋势|对比分析|可视化|图表|看板|仪表盘|同比|环比)/, reason: '数据汇总/可视化' },
   { re: /(skills\.sh|导入.{0,6}(技能|skill)|安装.{0,6}(技能|skill)|(创建|修改|设计|更新).{0,16}(dag|状态机|工作流))/i, reason: '技能/DAG 工程' },
   { re: /(总结|复盘).{0,6}(历史|会话|对话)/, reason: '历史会话总结' },
+  // 保存长期记忆 / 调整自身宪章：Direct 没有工具面，落到它只会回一句「好的我记住了」却什么都没保存。
+  // 规则在 cognitionIntent.ts，与 harness 的工具门控共用；这里用严格档，不拦普通问答。
+  { re: MEMORY_SAVE_INTENT_RE, reason: '保存长期记忆（需要 save_memory 落盘）' },
+  { re: SOUL_UPDATE_INTENT_RE, reason: '调整自身宪章（需要 propose_soul_update 提交提案）' },
 ];
 
 // ── 已配置外部世界时：提问涉及具体的产线 / 班次 / 工序等业务实体，必须查世界才能如实回答 ──
@@ -146,7 +151,8 @@ export function parseDirectProtocol(raw: string): DirectProtocolResult {
 export const DIRECT_SYSTEM_PROMPT = `你是 AgentPod 的 C-Agent 入口（Direct 层），用户始终面对同一个 C-Agent。
 请先判断请求能否由你一次性直接完成：
 - 普通问答、解释、翻译、摘要、润色、文本整理、头脑风暴 → 直接给出完整回答（使用简体中文，除非用户指定其他语言）。
-- 需要查询企业业务数据(MES/ERP/QMS，包括具体产线、班次、工序、工单、产能、人手的问题)、联网搜索、读取已上传的表格/文档、日程任务、生成报告文件、数据统计与图表 → 不要自己回答，只输出一行：
+- 需要查询企业业务数据(MES/ERP/QMS，包括具体产线、班次、工序、工单、产能、人手的问题)、联网搜索、读取已上传的表格/文档、日程任务、生成报告文件、数据统计，
+  以及用户要求你「记住 / 长期保存」某个事实、口径或偏好，或要求调整你自己的身份、定位、协作原则（你自己无法保存，必须交给 native，否则只是口头答应）与图表 → 不要自己回答，只输出一行：
   @@ROUTE native | <一句不超过30字的确认语，例如“我来汇总今天的质量异常。”>
 - 只有确实需要写代码并运行测试、复杂多步骤自主研究、反复执行-检查-修正 → 只输出一行：
   @@ROUTE pi | <一句确认语>

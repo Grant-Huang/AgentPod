@@ -74,7 +74,10 @@
 
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
-| F-COG-01 | 分层记忆、Soul 提案审批、Taste 规则 | `server/cognition.ts`、`src/components/CognitionSettingsPanel.tsx` | 无专门测试 | — |
+| F-COG-01 | 分层记忆、Soul 提案审批、Taste 规则 | `server/cognition.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/compare-guard.test.ts`（对照运行里的写入拦截）；其余无专门测试 | — |
+| F-COG-02 | 会话记忆提炼结果三态：`saved` / `nothing_to_save` / `parse_failed`，模型空输出或坏 JSON 不再冒充「没什么可记」，界面提示重试 | `server/cognition.ts`（`extractMemoryCandidatesWithLLM`）、`src/App.tsx` | `tests/cognition-fixes.test.ts` | A；只用假模型端点验证，未用真实轻量模型复现过 #178 的偶发空输出 |
+| F-COG-03 | 「请记住… / 以后按… / 调整你的身份」由路由层确定性升到 Native；`propose_soul_update` 常驻通用问答（只出待审批提案），`save_memory` 按措辞门控；两层共用同一套意图规则 | `server/cognitionIntent.ts`、`server/exec/router.ts`、`server/harness.ts` | `tests/cognition-fixes.test.ts` | A；规则按措辞模式匹配，不是语义理解，没覆盖的说法仍会漏；未在真实模型上验证 |
+| F-COG-04 | A/B 蒸馏 taste 规则不复读已有规范：提示词带上已启用规范，落库前相似度去重（阈值 0.3），近乎重复或模型判断没有新偏好时不新增 | `server/cognition.ts`（`distillTasteFromCompareWithLLM`、`findSimilarTasteRule`）、`src/App.tsx` | `tests/cognition-fixes.test.ts` | A；阈值依据内置规则实测，未在真实蒸馏输出上调过 |
 
 ## 9. 登录与部署
 
@@ -146,6 +149,7 @@
 - `server/excelToSql.ts`（Excel → SQLite）
 - `server/governance.ts`（防重与冲突治理）
 - `server/cognition.ts`（Memory · Soul · Taste）
+- `server/cognitionIntent.ts`（记忆 / 宪章意图规则，路由与工具门控共用）
 - `server/artifacts.ts`（产物打包）
 - `server/skills.ts`（技能中心，仅文档技能有测试）
 

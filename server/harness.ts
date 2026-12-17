@@ -28,6 +28,7 @@ import {
 } from '../src/shared/a2uiCharts.ts';
 import { parseScenarioComponent, type SnapshotResolver } from '../src/shared/scenarioShiftCapacity.ts';
 import { createArtifactFile } from './artifacts.ts';
+import { MEMORY_TOOL_HINT_RE, SOUL_TOOL_HINT_RE } from './cognitionIntent.ts';
 import {
   buildCognitivePromptBlocks,
   proposeSoulUpdate,
@@ -706,10 +707,15 @@ export function selectToolsForWorkflow(
   if (/(修改|调整|更新|优化|查看).{0,14}(dag|状态机|工作流)/i.test(prompt)) {
     toolSet.add('update_dag');
   }
-  if (/(记住|记忆|口径|备忘|以后按|偏好.*记住|记下来)/i.test(prompt)) {
+  // 认知元工具：识别规则与路由层共用（cognitionIntent.ts），避免两层各写一套而漂移。
+  // save_memory 直接写入长期记忆（只有写前去重与冲突标记，没有人工审批），所以仍按措辞门控，
+  // 不常驻：小模型在无关对话里乱存记忆会污染记忆库。
+  if (MEMORY_TOOL_HINT_RE.test(prompt)) {
     toolSet.add('save_memory');
   }
-  if (/(soul|灵魂|宪章|协作原则|行为边界|提案.*原则)/i.test(prompt)) {
+  // propose_soul_update 只生成「待审批」的提案、永远不直接改宪章，常驻通用问答的代价和风险都低；
+  // 这样用户换一种说法调整身份时，模型也拿得到工具。其他工作流仍按措辞门控。
+  if (workflow === 'general_qa' || SOUL_TOOL_HINT_RE.test(prompt)) {
     toolSet.add('propose_soul_update');
   }
 
