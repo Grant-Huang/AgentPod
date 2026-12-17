@@ -125,6 +125,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 14. 制造运营工作桌面（G-UI）与 World Protocol 接入 (`server/desktops.ts`, `server/desktopDesigner.ts`, `server/world/`)
 - **G-UI 设计态会话（`mode: 'desktop_design'`）**：支持基于真实 `WorldCard`、L1 术语表、参考文档与审美 Taste 多轮对话生成并实时预览单文件交互式 HTML5 桌面；每轮产出的候选原型可任意分叉修改，写操作在预览期强制服务端 **Dry-run 拦截**。
 - **单激活版本 + 个人历史桌面库**：审查 `DesktopManifest` 权限 diff 后「确认固化」上线；替换或移除旧桌面时可选择**归档进个人历史桌面库**（日常不可见、可随时捞回）或**彻底删除释放**。
+- **桌面保存与引导**：工作桌面文件原子替换成功后才更新界面可读的状态；文件损坏时保留原件并提示恢复。直连引导页只提供管理员授权且无需前置输入的读取，按能力卡片显示可选枚举，列出其他操作缺少的条件。
 - **确定性运行态与专属桌面会话（`scope: 'desktop'`）**：进入工作桌面模式时默认打开默认（置顶/最近）桌面，无桌面时自动进入创建桌面设计会话；运行态桌面画布渲染于 `<iframe sandbox="allow-scripts">`（无 `allow-same-origin`），通过 `window.AgentPodDesktop` 桥接 SDK（含零 CDN 内置 `renderChart` / `renderWidget` 渲染 26 类图谱与 5 类组件）经服务端三重门禁直连 World/MCP 接口并支持跨桌面带参跳转联动；桌面内配备浮动、可拖拽移动的专属会话框（支持缩小到右下角会话图标、点击桌面其他区域自动收起正文仅保留输入框，并支持全部 A2UI 图表与 `[[comp_id]]` 富媒体渲染），与界面修改严格隔离。
 - **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员 `WorldPolicy` 策略收窄、每会话 `ReferenceLedger` 约束、`emit_report_ui` 可视化报告，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。每个业务域同一时刻只绑定一个外部来源（没有“对照源”这种例外），多个连接可以配在清单里、已连接的才算绑定，部署阶段用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [`docs/WORLD_ADAPTER.md`](docs/WORLD_ADAPTER.md) §9.1。
 
@@ -357,6 +358,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
   - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
 - **制造工作桌面（G-UI）**：规格对话先用轻量档，空规格时用配置的不同升级档重试一次。页面走升级档，截断时同档重试，Manifest 由 World Card 核对参数。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
+- **世界操作定义**：`GET /api/desktops/worlds` 提供卡片参数约束，输出字段摘要最多 12 项，截断时给出 `fieldCount`。可用 `GET /api/desktops/worlds/:worldId/operations/:operationId` 取回已启用操作的完整定义。预览和运行态的单对象读取都要求非空字符串 `object_id` 或 `id`。
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`

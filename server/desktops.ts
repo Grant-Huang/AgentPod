@@ -19,6 +19,7 @@ import {
   type DesktopSolidifyPreviousBehavior,
   type DesktopSummary,
   type DesktopVersion,
+  type DesktopWorldOperation,
   type DesktopWorldOption,
   type OperationsDesktop,
 } from '../src/shared/desktopTypes.ts';
@@ -52,6 +53,8 @@ interface DesktopStoreFile {
   version: 1;
   desktops: OperationsDesktop[];
 }
+
+type DesktopPatch = Partial<Pick<OperationsDesktop, 'name' | 'description' | 'pinned' | 'category'>>;
 
 export const desktopFilePath = (): string =>
   process.env.AGENTPOD_DESKTOPS_FILE || path.resolve(process.cwd(), '.agentpod_desktops.json');
@@ -114,44 +117,83 @@ export function toDesktopSummary(d: OperationsDesktop): DesktopSummary {
     activeVersionNumber: active?.versionNumber ?? null,
     activeVersionStarred: Boolean(active?.starred),
     hasWriteOps: Boolean(manifest?.operations.some((o) => o.access === 'write')),
-    worldIds: manifest?.worldIds ?? [],
-    intents: manifest?.intents ?? [],
-    acceptsParams: manifest?.acceptsParams ?? [],
+    worldIds: [...(manifest?.worldIds ?? [])],
+    intents: [...(manifest?.intents ?? [])],
+    acceptsParams: [...(manifest?.acceptsParams ?? [])],
     versionCount: d.versions.length,
     updatedAt: d.updatedAt,
   };
 }
 
 export class DesktopStore {
-  private desktops: OperationsDesktop[] = [];
+  private savedDesktops: OperationsDesktop[] | null = null;
   private readonly file: string | null;
 
   constructor(file: string | null = desktopFilePath()) {
     this.file = file;
-    this.load();
   }
 
-  private load(): void {
-    if (!this.file || !fs.existsSync(this.file)) return;
+  private get desktops(): OperationsDesktop[] {
+    return this.savedDesktops ??= this.load();
+  }
+
+  private load(): OperationsDesktop[] {
+    if (!this.file) return [];
+    let contents: string;
     try {
-      const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<DesktopStoreFile>;
-      if (Array.isArray(raw.desktops)) {
-        // 设计阶段不做向前兼容（见 AGENTS.md §3）：旧格式的文件删掉重来，这里只过滤结构不合法的条目
-        this.desktops = raw.desktops.filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string');
+      contents = fs.readFileSync(this.file, 'utf8');
+    } catch (error) {
+      // lstat 区分缺失文件与目标丢失的符号链接；后者也应保留。
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') {
+        try {
+          fs.lstatSync(this.file);
+        } catch (statError) {
+          if ((statError as NodeJS.ErrnoException).code === 'ENOENT') return [];
+        }
       }
-    } catch (e) {
-      console.warn(`[desktop] 工作桌面配置读取失败：${e instanceof Error ? e.message : String(e)}`);
+      throw new DesktopStoreError(503, 'DESKTOP_STORE_UNREADABLE', '工作桌面文件读取失败，请检查文件和目录权限后重试。');
     }
+    try {
+      const raw = JSON.parse(contents) as DesktopStoreFile;
+      if (raw?.version === 1 && Array.isArray(raw.desktops) && raw.desktops.every((d) =>
+        d && typeof d.id === 'string' && typeof d.name === 'string' && typeof d.updatedAt === 'string' &&
+        Array.isArray(d.versions) && d.versions.every((v) =>
+          v && typeof v.id === 'string' && Number.isInteger(v.versionNumber) &&
+          typeof v.html === 'string' && Array.isArray(v.manifest?.operations) &&
+          v.manifest.operations.every((op) => op && typeof op.id === 'string') &&
+          Array.isArray(v.manifest.worldIds) && Array.isArray(v.manifest.intents) && Array.isArray(v.manifest.acceptsParams)
+        ) && (d.activeVersionId === null || d.versions.some((v) => v.id === d.activeVersionId))
+      )) return raw.desktops;
+    } catch {
+      // 解析失败与结构不合法都保留原文件，修复文件后可直接重试。
+    }
+    throw new DesktopStoreError(503, 'DESKTOP_STORE_INVALID', '工作桌面文件损坏或格式无效，请从备份恢复后重试。');
   }
 
-  private save(): void {
-    if (!this.file) return;
-    const dir = path.dirname(this.file);
-    if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    const payload: DesktopStoreFile = { version: 1, desktops: this.desktops };
-    fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+  private commit(desktops: OperationsDesktop[]): void {
+    if (this.file) {
+      let stagingDir: string | undefined;
+      try {
+        const dir = path.dirname(this.file);
+        fs.mkdirSync(dir, { recursive: true });
+        stagingDir = fs.mkdtempSync(path.join(dir, '.desktop-save-'));
+        const tmp = path.join(stagingDir, 'desktops.json');
+        const payload: DesktopStoreFile = { version: 1, desktops };
+        fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), { mode: 0o600 });
+        fs.renameSync(tmp, this.file);
+      } catch {
+        throw new DesktopStoreError(503, 'DESKTOP_STORE_SAVE_FAILED', '保存工作桌面失败，请检查磁盘空间和目录权限后重试。');
+      } finally {
+        if (stagingDir) {
+          try {
+            fs.rmSync(stagingDir, { recursive: true, force: true });
+          } catch {
+            console.warn('[desktop] 无法清理保存工作桌面时创建的临时目录');
+          }
+        }
+      }
+    }
+    this.savedDesktops = desktops;
   }
 
   /** 活跃工作桌面清单（不包含已归档进入历史库的桌面） */
@@ -174,11 +216,11 @@ export class DesktopStore {
   }
 
   get(id: string): OperationsDesktop | null {
-    return this.desktops.find((d) => d.id === id) ?? null;
+    const desktop = this.desktops.find((d) => d.id === id);
+    return desktop ? structuredClone(desktop) : null;
   }
 
-  /** 新建并直接生效一个桌面（唯一激活版本；没有"草稿"中间态——候选版本只存在于设计会话里） */
-  createActive(input: {
+  private buildActive(input: {
     name: string;
     description: string;
     category: DesktopCategory;
@@ -202,11 +244,11 @@ export class DesktopStore {
       summary: input.summary || '初始生成版本',
       prompt: input.prompt,
       html: input.html,
-      manifest: input.manifest,
+      manifest: structuredClone(input.manifest),
       createdAt: now,
       solidifiedAt: now,
     };
-    const desktop: OperationsDesktop = {
+    return {
       id: makeId('desk'),
       name: input.name.trim() || '未命名工作桌面',
       description: input.description.trim(),
@@ -218,9 +260,18 @@ export class DesktopStore {
       createdAt: now,
       updatedAt: now,
     };
-    this.desktops.unshift(desktop);
-    this.save();
-    return desktop;
+  }
+
+  /** 新建并直接生效一个桌面，候选版本只存在于设计会话里。 */
+  createActive(input: Parameters<DesktopStore['buildActive']>[0]): OperationsDesktop {
+    const desktop = this.buildActive(input);
+    this.commit([desktop, ...this.desktops]);
+    return structuredClone(desktop);
+  }
+
+  private commitUpdate(desktop: OperationsDesktop, archivedDesktop?: OperationsDesktop): void {
+    const next = this.desktops.map((saved) => saved.id === desktop.id ? desktop : saved);
+    this.commit(archivedDesktop ? [archivedDesktop, ...next] : next);
   }
 
   /**
@@ -230,7 +281,7 @@ export class DesktopStore {
   replaceActive(
     desktopId: string,
     input: { html: string; manifest: DesktopManifest; summary: string; prompt: string; versionNumber?: number },
-    opts?: { title?: string; star?: boolean; previousBehavior?: DesktopSolidifyPreviousBehavior },
+    opts?: { title?: string; star?: boolean; previousBehavior?: DesktopSolidifyPreviousBehavior; metadata?: DesktopPatch },
   ): {
     desktop: OperationsDesktop;
     version: DesktopVersion;
@@ -239,6 +290,7 @@ export class DesktopStore {
   } {
     const d = this.get(desktopId);
     if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
+    Object.assign(d, opts?.metadata);
 
     const prevActive = d.versions.find((v) => v.id === d.activeVersionId) ?? null;
     const diff = computeManifestDiff(prevActive?.manifest, input.manifest);
@@ -269,7 +321,6 @@ export class DesktopStore {
         createdAt: prevActive.createdAt || d.createdAt,
         updatedAt: prevActive.solidifiedAt || prevActive.createdAt || now,
       };
-      this.desktops.unshift(archivedDesktop);
     }
 
     const solidified: DesktopVersion = {
@@ -281,7 +332,7 @@ export class DesktopStore {
       summary: input.summary || 'G-UI 设计迭代固化',
       prompt: input.prompt,
       html: input.html,
-      manifest: input.manifest,
+      manifest: structuredClone(input.manifest),
       createdAt: now,
       solidifiedAt: now,
     };
@@ -293,8 +344,8 @@ export class DesktopStore {
     delete d.archiveReason;
     delete d.replacedByDesktopId;
     d.updatedAt = now;
-    this.save();
-    return { desktop: d, version: solidified, diff, ...(archivedDesktop ? { archivedDesktop } : {}) };
+    this.commitUpdate(d, archivedDesktop);
+    return structuredClone({ desktop: d, version: solidified, diff, ...(archivedDesktop ? { archivedDesktop } : {}) });
   }
 
   /** 将桌面归档进入个人历史桌面库（工作区清单不可见，可随时恢复） */
@@ -316,8 +367,8 @@ export class DesktopStore {
     }
     d.pinned = false;
     d.updatedAt = now;
-    this.save();
-    return d;
+    this.commitUpdate(d);
+    return structuredClone(d);
   }
 
   /** 从个人历史桌面库捞回恢复至活跃工作桌面清单 */
@@ -329,13 +380,13 @@ export class DesktopStore {
     delete d.archiveReason;
     delete d.replacedByDesktopId;
     d.updatedAt = new Date().toISOString();
-    this.save();
-    return d;
+    this.commitUpdate(d);
+    return structuredClone(d);
   }
 
   patchDesktop(
     desktopId: string,
-    patch: { name?: string; description?: string; pinned?: boolean; category?: DesktopCategory },
+    patch: DesktopPatch,
   ): OperationsDesktop {
     const d = this.get(desktopId);
     if (!d) throw new DesktopStoreError(404, 'NOT_FOUND', '工作桌面不存在');
@@ -344,41 +395,41 @@ export class DesktopStore {
     if (typeof patch.pinned === 'boolean') d.pinned = patch.pinned;
     if (patch.category) d.category = patch.category;
     d.updatedAt = new Date().toISOString();
-    this.save();
-    return d;
+    this.commitUpdate(d);
+    return structuredClone(d);
   }
 
   deleteDesktop(desktopId: string): boolean {
-    const idx = this.desktops.findIndex((d) => d.id === desktopId);
-    if (idx < 0) return false;
-    this.desktops.splice(idx, 1);
-    this.save();
+    const current = this.desktops;
+    const next = current.filter((d) => d.id !== desktopId);
+    if (next.length === current.length) return false;
+    this.commit(next);
     return true;
   }
 
-  /** 创建引导示例桌面：若已有真实连接的世界，则绑定真实 World；否则创建清晰标注「示例体验」的联动双桌面 */
+  /** 已配置世界时生成直连引导；未配置时生成明确标注为示例的联动桌面。 */
   createStarterPack(worlds: DesktopWorldOption[]): OperationsDesktop[] {
-    const live = worlds.filter((w) => !w.unavailable && w.operations.some((o) => o.kind !== 'write' && o.status === 'enabled'));
-    if (live.length > 0) {
-      const w = live[0];
-      const readOps = w.operations.filter((o) => o.kind !== 'write' && o.status === 'enabled').slice(0, 6);
+    if (worlds.length > 0) {
+      const candidates = worlds.map((world) => ({
+        world,
+        classified: world.operations.map((operation) => ({ operation, reason: starterBlockReason(operation) })),
+      }));
+      const { world: w, classified } = candidates.find(({ world, classified }) =>
+        !world.unavailable && classified.some(({ reason }) => !reason)
+      ) ?? candidates.find(({ world }) => !world.unavailable) ?? candidates[0];
+      const readOps = w.unavailable ? [] : classified.filter(({ reason }) => !reason).slice(0, 6).map(({ operation }) => operation);
       const bindings: DesktopOperationBinding[] = readOps.map((o) => ({
         id: o.id,
         worldId: w.worldId,
-        operationId: o.kind === 'observe' && o.objectType ? `${o.objectType}:${o.mode ?? 'list'}` : o.id,
+        operationId: o.id,
         label: o.label,
-        mode:
-          o.kind === 'query'
-            ? 'query'
-            : o.kind === 'subscribe'
-              ? 'subscribe'
-              : o.mode === 'get'
-                ? 'observe_get'
-                : 'observe_list',
+        mode: o.kind === 'query' ? 'query' : 'observe_list',
         objectType: o.objectType,
         access: 'read',
       }));
-      const firstOp = bindings[0];
+      const notes = w.unavailable
+        ? [w.reason || '世界服务当前不可用，请在设置中检查连接。']
+        : classified.flatMap(({ operation, reason }) => reason ? [`${operation.label}：${reason}`] : []);
       const d = this.createActive({
         name: `${w.label} · 实时运营看板`,
         description: `直连 World「${w.label}」(${w.source || w.worldId}) 的零 LLM 实时观测桌面`,
@@ -386,19 +437,19 @@ export class DesktopStore {
         prompt: `为世界 ${w.label} 生成实时只读运营看板`,
         summary: `直连 ${w.label}，绑定 ${bindings.length} 个只读操作`,
         manifest: {
-          worldIds: [w.worldId],
+          worldIds: bindings.length ? [w.worldId] : [],
           operations: bindings,
           intents: ['world_overview'],
-          acceptsParams: ['id', 'order_number', 'equipment_id'],
+          acceptsParams: [],
           refreshIntervalSec: 0,
         },
-        html: buildLiveWorldStarterHtml(w.label, bindings, firstOp?.id ?? ''),
+        html: buildLiveWorldStarterHtml(w.label, readOps, notes),
       });
       return [d];
     }
 
     // 无外部 World 时创建明确标示「示例体验」的联动双桌面，供交互演示与重设计
-    const board = this.createActive({
+    const board = this.buildActive({
       name: '产线 OEE 与工单看板（示例）',
       description: '示例引导桌面（未连真实 MES）：支持点击工单行带参跳转到「工单报工台」',
       category: 'oee',
@@ -414,7 +465,7 @@ export class DesktopStore {
       html: buildSampleOeeBoardHtml(),
     });
 
-    const form = this.createActive({
+    const form = this.buildActive({
       name: '冲压工单报工与排查台（示例）',
       description: '示例引导桌面（未连真实 MES）：接收看板传入工单参数并演示写操作的 Dry-run 预览，以及运行态当前不支持直接写入时的说明',
       category: 'mes_form',
@@ -438,7 +489,8 @@ export class DesktopStore {
       },
       html: buildSampleReportFormHtml(),
     });
-    return [board, form];
+    this.commit([form, board, ...this.desktops]);
+    return structuredClone([board, form]);
   }
 }
 
@@ -516,6 +568,12 @@ export async function invokeManifestOperation(
     };
   }
 
+  const rawObjectId = rawParams.object_id === undefined ? rawParams.id : rawParams.object_id;
+  const objectId = typeof rawObjectId === 'string' && rawObjectId.trim() ? rawObjectId : undefined;
+  if (binding.mode === 'observe_get' && objectId === undefined) {
+    return { status: 400, body: { ok: false, code: 'INVALID_ARGUMENT', error: '请先选择要读取的对象，并传入非空的 object_id 或 id。' } };
+  }
+
   // 频率限制：只作用于真正会打到外部世界的读调用（上面的白名单拒绝与写操作拒绝/Dry-run 不消耗额度）
   const throttle = getDesktopInvokeThrottle().check(
     `${ledgerScope}:${req.runSessionId || 'default'}`,
@@ -570,18 +628,12 @@ export async function invokeManifestOperation(
 
     if (binding.mode === 'observe_list' || binding.mode === 'observe_get') {
       const objectType = binding.objectType || binding.operationId.split(':')[0] || String(rawParams.object_type ?? '');
-      const objectId =
-        binding.mode === 'observe_get' && rawParams.object_id !== undefined
-          ? String(rawParams.object_id)
-          : binding.mode === 'observe_get' && rawParams.id !== undefined
-            ? String(rawParams.id)
-            : undefined;
       const limit =
         typeof rawParams.limit === 'number' && Number.isFinite(rawParams.limit)
           ? Math.min(Math.max(1, Math.trunc(rawParams.limit)), 100)
           : 20;
       const r = await reg.observe(binding.worldId, {
-        selection: { type: objectType, ...(objectId ? { id: objectId } : {}) },
+        selection: { type: objectType, ...(binding.mode === 'observe_get' ? { id: objectId } : {}) },
         limit,
       });
       return {
@@ -674,8 +726,27 @@ export function getDefaultWorldRegistry(): WorldRegistry {
 
 // ───────────────────── 引导示例页面生成器 ─────────────────────
 
-function buildLiveWorldStarterHtml(worldLabel: string, bindings: DesktopOperationBinding[], defaultBindingId: string): string {
-  const opsJson = JSON.stringify(bindings.map((b) => ({ id: b.id, label: b.label, mode: b.mode }))).replace(/</g, '\\u003c');
+function starterBlockReason(op: DesktopWorldOperation): string | undefined {
+  if (op.disabledByPolicy) return '管理员已关闭此操作。';
+  if (op.status === 'not_connected') return '来源未接入此项能力。';
+  if (op.status === 'source_unavailable') return '来源当前不可用，请检查连接。';
+  if (op.kind === 'write') return '引导页仅支持读取。';
+  if (op.kind === 'subscribe') return '请先通过观测取得游标，再使用订阅。';
+  if (op.kind === 'observe') {
+    if (op.mode !== 'list') return '请先选择要读取的对象。';
+    if (!op.objectType) return '卡片未声明要读取的对象类型。';
+  }
+  if (op.parameters?.some((p) => p.fromOperation)) return '请先运行前序查询取得引用。';
+  const required = op.parameters?.filter((p) => p.required).map((p) => p.name);
+  if (required?.length) return `请先填写参数：${required.join('、')}。`;
+  return undefined;
+}
+
+function buildLiveWorldStarterHtml(worldLabel: string, operations: DesktopWorldOperation[], notes: string[]): string {
+  const opsJson = JSON.stringify(operations.map((o) => ({
+    id: o.id, label: o.label,
+    enums: o.parameters?.filter((p) => p.enum?.length).map((p) => ({ name: p.name, values: p.enum })),
+  }))).replace(/</g, '\\u003c');
   return `<!DOCTYPE html>
 <html lang="zh-CN">
 <head>
@@ -688,7 +759,7 @@ function buildLiveWorldStarterHtml(worldLabel: string, bindings: DesktopOperatio
     .hdr { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 16px; }
     .title { font-size: 18px; font-weight: 700; }
     .sub { font-size: 12px; color: #64748b; margin-top: 2px; }
-    .bar { display: flex; gap: 8px; align-items: center; }
+    .bar, #filters { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     select, button { font-size: 13px; border-radius: 8px; border: 1px solid #cbd5e1; padding: 7px 12px; background: #fff; color: #0f172a; }
     button.primary { background: #0f172a; color: #fff; border-color: #0f172a; cursor: pointer; }
     button.primary:disabled { opacity: 0.5; }
@@ -701,36 +772,62 @@ function buildLiveWorldStarterHtml(worldLabel: string, bindings: DesktopOperatio
     <div class="hdr">
       <div>
         <div class="title">${escapeHtml(worldLabel)} · 直连工作台</div>
-        <div class="sub" id="meta">正在准备直连 World Protocol（零 LLM 延迟）…</div>
+        <div class="sub" id="meta">${operations.length ? '正在准备直连读取…' : '当前没有可直接读取的操作。'}</div>
       </div>
-      <div class="bar">
-        <select id="opSelect"></select>
+      ${operations.length ? `<div class="bar">
+        <select id="opSelect" aria-label="读取操作"></select>
+        <div id="filters"></div>
         <button class="primary" id="runBtn">立即刷新读取</button>
-      </div>
+      </div>` : ''}
     </div>
     <div class="card">
-      <pre id="out">点击右上角按钮直接查询数据，或点击工作桌面右上角「重新设计」按你的业务需求定制图表与表单。</pre>
+      <pre id="out">${operations.length ? '正在准备读取。' : '请检查来源连接或操作策略，或在「重新设计」中加入操作所需的输入。'}</pre>
+      ${notes.length ? `<details${operations.length ? '' : ' open'}><summary>暂不可直接读取的原因</summary><ul>${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul></details>` : ''}
     </div>
   </div>
-  <script>
+  ${operations.length ? `<script>
     var OPS = ${opsJson};
     var sel = document.getElementById('opSelect');
+    var filters = document.getElementById('filters');
     var btn = document.getElementById('runBtn');
     var meta = document.getElementById('meta');
     var out = document.getElementById('out');
     OPS.forEach(function(o){
       var opt = document.createElement('option');
       opt.value = o.id;
-      opt.textContent = o.label + ' (' + o.mode + ')';
+      opt.textContent = o.label;
       sel.appendChild(opt);
     });
-    if (${JSON.stringify(defaultBindingId)}) sel.value = ${JSON.stringify(defaultBindingId)};
+    var selectedFilters = [];
+    function showFilters() {
+      filters.replaceChildren();
+      var op = OPS.find(function(o) { return o.id === sel.value; });
+      selectedFilters = (op.enums || []).map(function(p) {
+        var input = document.createElement('select');
+        input.setAttribute('aria-label', p.name);
+        input.appendChild(new Option(p.name + '（默认）', ''));
+        p.values.forEach(function(value, index) { input.appendChild(new Option(String(value), String(index))); });
+        filters.appendChild(input);
+        return { input: input, param: p };
+      });
+    }
     async function load() {
-      if (!sel.value) return;
+      if (!sel.value || btn.disabled) return;
       btn.disabled = true;
+      sel.disabled = true;
       meta.textContent = '直连查询中…';
-      var res = await window.AgentPodDesktop.invoke(sel.value, {});
-      btn.disabled = false;
+      var params = Object.fromEntries(selectedFilters
+        .filter(function(filter) { return filter.input.value !== ''; })
+        .map(function(filter) { return [filter.param.name, filter.param.values[Number(filter.input.value)]]; }));
+      var res;
+      try {
+        res = await window.AgentPodDesktop.invoke(sel.value, params);
+      } catch {
+        res = { ok: false, error: '读取失败，请重试。' };
+      } finally {
+        btn.disabled = false;
+        sel.disabled = false;
+      }
       if (!res.ok) {
         meta.textContent = '调用失败：' + (res.error || res.code || '未知错误');
         out.textContent = JSON.stringify(res, null, 2);
@@ -740,10 +837,12 @@ function buildLiveWorldStarterHtml(worldLabel: string, bindings: DesktopOperatio
       window.AgentPodDesktop.reportStatus({ asOf: res.as_of, source: res.source });
       out.textContent = JSON.stringify(res.objects || res.data || res.events || res, null, 2);
     }
+    sel.addEventListener('change', showFilters);
+    showFilters();
     btn.addEventListener('click', load);
     window.AgentPodDesktop.onEvent(function(ev){ if (ev.type === 'refresh') load(); });
     load();
-  </script>
+  </script>` : ''}
 </body>
 </html>`;
 }

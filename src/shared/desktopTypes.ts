@@ -397,30 +397,42 @@ export interface DesktopWorldOption {
   accessMode?: 'read_only' | 'evented' | 'writable';
   domain?: string;
   source?: string;
-  operations: Array<{
-    id: string;
-    label: string;
-    capability: string;
-    kind: 'observe' | 'subscribe' | 'write' | 'query';
-    objectType?: string;
-    mode?: 'get' | 'list';
-    status: 'enabled' | 'not_connected' | 'source_unavailable';
-    disabledByPolicy?: boolean;
-    parameters?: Array<{
-      name: string;
-      type: string;
-      required?: boolean;
-      description?: string;
-      fromOperation?: string;
-      fromField?: string;
-    }>;
-    fields?: Array<{
-      name: string;
-      type: string;
-      unit?: string;
-      meaning: string;
-    }>;
+  operations: DesktopWorldOperation[];
+}
+
+export interface DesktopWorldOperation {
+  id: string;
+  label: string;
+  capability: string;
+  kind: 'observe' | 'subscribe' | 'write' | 'query';
+  objectType?: string;
+  mode?: 'get' | 'list';
+  status: 'enabled' | 'not_connected' | 'source_unavailable';
+  disabledByPolicy?: boolean;
+  produces?: string;
+  parameters?: Array<{
+    name: string;
+    type: string;
+    required?: boolean;
+    enum?: Array<string | number | boolean>;
+    minValue?: number;
+    maxValue?: number;
+    maxLength?: number;
+    description?: string;
+    fromOperation?: string;
+    fromField?: string;
   }>;
+  fields?: Array<{
+    name: string;
+    type: string;
+    unit?: string;
+    meaning: string;
+    nullable?: boolean;
+    nullMeans?: string;
+    identifierKind?: string;
+  }>;
+  /** 字段列表被截断时，给出卡片声明的总数。 */
+  fieldCount?: number;
 }
 
 function bindingKey(op: DesktopOperationBinding): string {
