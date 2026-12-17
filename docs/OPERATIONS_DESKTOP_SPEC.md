@@ -92,7 +92,7 @@ AgentPod 已具备通用对话、多格式文档精读、DAG 工作流以及接�
 
 ### 4.3 运行期安全桥接模型（Bridge & Sandbox）
 为确保 G-UI 生成的页面既能直连 MCP，又不引发越权或前端安全风险：
-- **Iframe 沙箱隔离**：固化桌面依然运行在 `<iframe sandbox="allow-scripts">` 中，**不授予 `allow-same-origin`**，使生成页面无法读取主站 Cookie，也无法直接 `fetch('/api/*')`。
+- **Iframe 沙箱隔离**：固化桌面依然运行在 `<iframe sandbox="allow-scripts">` 中，**不授予 `allow-same-origin`**，使生成页面无法读取主站 Cookie，也无法直接 `fetch('/api/*')`。沙箱也没有 `allow-forms`：浏览器会拦截 `<form>` 的提交，`submit` 事件不会触发，所以页面里的表单一律用普通按钮和点击事件处理，输入校验自己写（设计器提示词里有这条要求）。
 - **受控 `postMessage` SDK**：宿主向桌面注入极简桥接协议（如 `world.invoke(opId, params)`、`desktop.navigate(target, params)`）。
 - **服务端三重门禁**：宿主机收到调用请求后，转发至专用后端接口（如 `/api/desktops/:desktopId/invoke`），依次校验：
   1. **用户身份（AuthGate）**：确认已登录用户及角色；

@@ -292,6 +292,15 @@ export interface DesktopInvokeRequest {
   runSessionId?: string;
 }
 
+/**
+ * 运行态直连写入被拒绝时的错误码与说明。
+ * 写入会改变外部系统的数据，必须先有“人工批准、幂等执行、读回确认”这条通道（见 WORLD_PROTOCOL §8），它还没有实现，
+ * 所以目前一律拒绝。说明文字是固定短语：不带世界地址、操作名、参数或任何内部细节，页面和外壳都可以直接给用户看。
+ */
+export const DESKTOP_WRITE_NOT_ENABLED_CODE = 'WRITE_NOT_ENABLED';
+export const DESKTOP_WRITE_NOT_ENABLED_MESSAGE =
+  '当前版本暂不支持从桌面直接写入：写入会修改外部系统的数据，出于数据安全，必须先有人工批准、幂等执行和读回确认的流程，这条通道还没有开放。这不是页面故障，读取类功能不受影响。';
+
 export interface DesktopInvokeResult {
   ok: boolean;
   dryRun?: boolean;
