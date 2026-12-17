@@ -134,22 +134,8 @@ export class DesktopStore {
     try {
       const raw = JSON.parse(fs.readFileSync(this.file, 'utf8')) as Partial<DesktopStoreFile>;
       if (Array.isArray(raw.desktops)) {
-        const valid = raw.desktops.filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string');
-        // 兼容边界（只在这里做一次）：旧版本存在"桌面内草稿 draftVersion"，现已由设计会话取代。
-        // - 丢弃 draftVersion 字段；
-        // - 从未固化过的桌面（没有激活版本，只有草稿）无法运行也无法再编辑，直接丢弃并提示数量。
-        let droppedUnsolidified = 0;
-        this.desktops = valid.filter((d) => {
-          delete (d as { draftVersion?: unknown }).draftVersion;
-          if (!d.activeVersionId || !Array.isArray(d.versions) || !d.versions.some((v) => v.id === d.activeVersionId)) {
-            droppedUnsolidified += 1;
-            return false;
-          }
-          return true;
-        });
-        if (droppedUnsolidified > 0) {
-          console.warn(`[desktop] 已丢弃 ${droppedUnsolidified} 个从未固化的旧草稿桌面（旧版"桌面内草稿"机制已移除）`);
-        }
+        // 设计阶段不做向前兼容（见 AGENTS.md §3）：旧格式的文件删掉重来，这里只过滤结构不合法的条目
+        this.desktops = raw.desktops.filter((d) => d && typeof d.id === 'string' && typeof d.name === 'string');
       }
     } catch (e) {
       console.warn(`[desktop] 工作桌面配置读取失败：${e instanceof Error ? e.message : String(e)}`);
