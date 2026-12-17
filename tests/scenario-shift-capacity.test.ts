@@ -140,6 +140,27 @@ describe('有效分钟：重叠扣减只扣一次', () => {
     // 480 − 并集 90 分钟 = 390；另一台 420
     assert.deepEqual(front.terms.map((t) => t.validMinutes).sort(), [390, 420]);
   });
+
+  // 部署复测（#144）里，MOM-MCP 的快照把未恢复故障与计划停机分别输出且不合并区间；
+  // 计划停机完整落在故障段内时，内核必须按并集只扣一次，不能把两段相加
+  it('计划停机完整落在故障段内：只扣故障段（班次 480 − 180 = 300），不是 480 − 198', () => {
+    const s = snapshot();
+    s.devices = [
+      {
+        id: 'D-A',
+        calendar: {
+          deductions: [
+            { start: '2026-12-14T08:00:00+08:00', end: '2026-12-14T11:00:00+08:00', kind: 'breakdown' },
+            { start: '2026-12-14T09:20:00+08:00', end: '2026-12-14T09:38:00+08:00', kind: 'planned_downtime' },
+          ],
+        },
+      },
+      { id: 'D-B' },
+    ];
+    const r = computeShiftCapacity(s, BASELINE);
+    const front = r.processes.find((p) => p.id === 'front')!;
+    assert.deepEqual(front.terms.map((t) => t.validMinutes).sort((x, y) => x - y), [300, 480]);
+  });
 });
 
 describe('可行性约束：指出工序、时段与原因', () => {
