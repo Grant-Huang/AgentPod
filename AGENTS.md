@@ -7,7 +7,7 @@
 ## 1. 第一时间必读顺序
 
 1. [`README.md`](README.md)：全局特性、目录结构、持久化文件、API 速览与常用命令。
-2. [`docs/DESIGN_CHARTER.md`](docs/DESIGN_CHARTER.md)：**设计宪章**，一页总纲：11 条已落实的设计原则、各自的理由与细则出处；改动要违反其中一条时，先改宪章再改代码。
+2. [`docs/DESIGN_CHARTER.md`](docs/DESIGN_CHARTER.md)：**设计宪章**，一页总纲：12 条已落实的设计原则、各自的理由与细则出处；改动要违反其中一条时，先改宪章再改代码。
 3. [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md)：G-UI 制造工作桌面的 5 条设计原则、推荐模式、反模式、设计态 vs 运行态隔离与三端 Token 约束。
 4. [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)：Direct / Native / Pi 三级执行、任务状态与预算限制。
 5. [`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md) & [`docs/AUTH.md`](docs/AUTH.md)：外部世界 MCP 契约与单用户登录门安全规则。

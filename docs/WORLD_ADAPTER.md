@@ -204,15 +204,62 @@ new McpWorldBackend(caller, {
 
 MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其仓库、源码或其文档约定**；不配置就不存在，AgentPod 其余功能不受影响。
 
-MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)，已合并），启动参数为 `stdio --world-protocol --world-run <RUN> --db <库>`。它在服务端内部屏蔽 Odoo、OpenMES、仿真等异构，AgentPod 侧用的就是 §8.0 的标准协议客户端，配置里没有任何 MOM 专属字段。AgentPod 不再保留任何 MOM-MCP 专用的翻译代码（早期的过渡兼容层 `MomMcpBackend` 与 `type: "mom-mcp"` 已删除）。
+MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)，已合并）。`mes` 业务域的标准入口是它的统一子命令 `mes-world`（见 §8.3a）；更早的 `stdio --world-protocol --world-run <RUN> --db <库>` 启动方式仍在，但 AgentPod 的部署不再用它。它在服务端内部屏蔽 Odoo、OpenMES、仿真等异构，AgentPod 侧用的就是 §8.0 的标准协议客户端，配置里没有任何 MOM 专属字段。AgentPod 不再保留任何 MOM-MCP 专用的翻译代码（早期的过渡兼容层 `MomMcpBackend` 与 `type: "mom-mcp"` 已删除）。
 
 对它的了解只有协议本身加下面这些**服务端当前能力**（来自其协议文档，非 AgentPod 缺陷）：
 
-- 目前只映射 `work_order` 一种对象类型；设备状态、库存、质量等待按需增补。
+- 能读到哪些对象与查询，以世界卡片为准，不在本文里列清单：`mes-world` 的清单见 §8.3a，早期 `stdio --world-protocol` 启动方式只映射 `work_order` 一种对象类型。
 - 运行在服务端启动时绑定，换运行要重启对应进程（改配置的 `args` 并重启 AgentPod）。
 - 事件游标对客户端不透明；服务端已在内部绕开其网关 `read_events` 的 `after ≤ 10000` 限制，越界或无效游标统一返回 `CURSOR_EXPIRED`。
 - 事件只带虚拟分钟，不带 UTC 时间，所以事件的 `occurredAt` 缺省、`clock` 有值。
 - 未验证：与生产站点绑定的运行（`--production-site`）组合使用的路径。
+
+### 8.3a 统一入口 `mes-world`：`mes` 业务域的标准接法
+
+**这一节写的是 MOM-MCP 当前提供的东西，来自它的仓库文档和源码，我没有在本机运行过它。** 它仍在开发，依赖前请重新核对其最新提交（[MOM-MCP#402](https://github.com/Grant-Huang/MOM-MCP/issues/402)、[#403](https://github.com/Grant-Huang/MOM-MCP/pull/403)、[#406](https://github.com/Grant-Huang/MOM-MCP/issues/406)）。
+
+**它是什么**：MOM-MCP 的一个子命令 `mom-mcp mes-world`，对外只露**一个** `mes` 业务域世界、一条连接。它背后读哪一个数据来源由部署方在启动参数里**二选一**，不是客户端选，也不会两个同时读。这和 AgentPod 的规则（同一业务域同一时刻只有一个来源，见 §9.1 与[设计宪章](DESIGN_CHARTER.md)第 7 条）一致：AgentPod 不去拼合两个来源，也不看对面是仿真还是真实系统。
+
+**两个来源**：
+
+| 来源 | 启动参数 | 时间基 | 现状 |
+|---|---|---|---|
+| 绑定运行 | `mes-world --db <运行库> --world-run <运行标识> --production-site <站点> --production-settings-db <站点设置库>`（可选 `--production-start`） | `run_virtual_minute`（运行虚拟分钟） | **AgentPod 部署只用这一种** |
+| 授权快照 | `mes-world --snapshot <授权快照.json>` | `snapshot_observed_at`（快照观察时刻） | MOM-MCP 已计划去掉，见 [MOM-MCP#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)；不要新部署用它 |
+
+**AgentPod 里的配置**（本机子进程，只写绑定运行这一种；路径与运行标识按部署填）：
+
+```json
+{
+  "worlds": [
+    {
+      "id": "mes",
+      "label": "制造执行",
+      "type": "mcp-world",
+      "command": "/path/to/mom-mcp",
+      "args": [
+        "mes-world",
+        "--db", "/srv/mom-mcp/runs.sqlite3",
+        "--world-run", "<运行标识>",
+        "--production-site", "<站点>",
+        "--production-settings-db", "/srv/mom-mcp/site-settings.sqlite3"
+      ]
+    }
+  ]
+}
+```
+
+- 配置里没有任何 MOM 专属字段；`domain` 可省略，业务域以卡片为准。
+- 想开放更多桌面读取（设备、质量、仓库、计划、精益）时，由**受信的部署方**在 `args` 里加对应开关：`--world-equipment-analysis`、`--world-quality-analysis`、`--world-warehouse-analysis`、`--world-planning-analysis`、`--world-lean-analysis`。这些开关在 MOM-MCP 一侧要求同时给了 `--db`；没开的、或场景里没登记的能力，卡片里仍会列出，状态是 `not_connected`。
+- 运行在启动时绑定，要换运行就改 `args` 并重启对应进程；要换整个数据来源，是**切换外部来源**，属于运维动作，部署后被 `AGENTPOD_WORLD_LOCK` 锁住（§9.2a）。
+
+**操作与未接入**：同一业务域下，两种来源返回同一套操作标识（10 项），来源不具备的操作在卡片里保留并标 `not_connected`（原因 `source_lacks_capability`）。模型和桌面设计器都能看到这个状态，所以会如实说「这类数据没接入」，不会去猜。引用只在产生它的来源里有效；换来源后要重新 `find` 取得新的引用。
+
+**当前已知的限制（都在 MOM-MCP 一侧）**：
+
+- **班次产能还没接进 `mes-world`**：`mes.production.read_shift_capacity_snapshot` 在统一入口里是 `not_connected`（从其源码看，绑定运行形态下写死了不开放班次产能与计划事件）。依赖这项能力的班次产能试算卡，暂时只能继续用旧的 `--world-analysis-reads` 入口，已请求接入，见 [MOM-MCP#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)。
+- **`mes-world` 只有 stdio，没有 HTTP**。`https://…/mcp` 这种远程入口目前仍由旧的 `analysis_snapshot` 示例程序提供（授权快照）。AgentPod 设置页默认预填的就是这个远程入口。`mes-world` 能否也提供 HTTP、旧入口何时下线，由 MOM-MCP 决定。
+- 旧入口（`analysis_snapshot`、HTTP `/mcp`、基础 `stdio`）MOM-MCP 仍保留以服务原调用方；AgentPod 处于开发阶段，不为它们保留任何兼容写法，新的部署一律按本节。
 
 ## 9. 与 AgentPod 的衔接
 
@@ -260,7 +307,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
   - `HTTP 403`：**不是令牌值的问题**（令牌错时来源回 401）。AgentPod 作为服务到服务的客户端不发 `Origin` 头，所以 403 多半是来源端或中间代理的访问防护，例如来源的 Host 白名单不含你配置的域名，或网关 / WAF 的拦截规则。来源回包里的具体原因按 §3 的「异常规整」约定不透传，所以说明里只列方向，要看具体原因请查来源端日志。
 - 配置是服务端本机文件。设置页可以：展示和测试连接、在「接入 MOM-MCP」里发现并写入 MOM-MCP 的多个世界、**断开 / 重新连接 / 切换**已配置的世界（见 §9.2a）；不能在页面里改写或删除已有条目。响应里也不出现 `url`、令牌或环境变量名。
 - 对一个远端服务跑一致性检查：`MOM_MCP_TOKEN=… npx tsx server/world/conformance-cli.ts --url https://mom-mcp.inkpath.cc/mcp --token-env MOM_MCP_TOKEN`（令牌只从环境变量读，不接受命令行传入）。
-- 接 MOM-MCP 的本机进程时 `args` 写 `["stdio", "--world-protocol", "--world-run", "<RUN>"]`：运行在服务端启动参数里绑定，AgentPod 配置里没有 `runId`。
+- 接 MOM-MCP 的本机进程时 `args` 从 `"mes-world"` 开始，写法见 §8.3a：运行在服务端启动参数里绑定，AgentPod 配置里没有 `runId`。
 - `env` 放字面值（不要放密钥）；密钥用 `envFromHost` 按名字从 AgentPod 自身环境传给子进程，其余环境变量一律不传。
 - 服务端说 World Protocol，选哪个世界/运行由服务端自己的启动参数决定，AgentPod 配置里**没有 runId**。
 - `type` 目前只有 `"mcp-world"`。
