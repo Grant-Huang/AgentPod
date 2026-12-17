@@ -264,7 +264,7 @@ flowchart LR
 ### 7.2 Soul 宪章：稳定、短小、提案式变更
 
 - Agent 绝不静默篡改自身 Soul；若在长期协作中发现某条行为准需要调整，仅能通过 `propose_soul_update` 生成一条 `SoulProposal` 待用户在「设置 > 记忆与认知」点击批准。
-- 将不变的 Soul 与活跃 Taste 摘要前置在系统提示词头部（`buildCognitivePromptBlocks`），可最大化复用前缀缓存并降低多轮对话单 Token 成本。
+- 将不变的 Soul 与活跃 Taste 摘要前置在系统提示词头部（`buildCognitivePromptBlocks`），可最大化复用前缀缓存并降低多轮对话单 Token 成本。头部最多带 8 条 Taste 规范（`selectHeaderTasteRules`）：不超过 8 条时全带；超过时手写 / 内置规范排在 A/B 自动提炼的前面，同一维度最多 3 条，剩余名额再按权重补满，并保持原列表顺序（新规则在列表最前，若只“取前 8 条”，同类自动提炼规则会把较早的内置规范挤出头部）。终审质检 `tasteGateChecklist` 不受此限，仍用全部已启用规范。
 
 ### 7.3 Taste 飞轮：把“说不清的好看”变成可执行契约
 

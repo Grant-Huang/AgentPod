@@ -131,7 +131,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
 - **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或会话抽取（`POST /api/cognition/memories/extract`）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。会话抽取接口返回 `outcome`：`saved` / `nothing_to_save`（模型判断没什么可记）/ `parse_failed`（模型输出为空或无法解析，界面提示「提炼失败，请重试」，不再冒充「没什么可记」）。「请记住…」「以后按…」这类请求由路由层确定性升到 Native，避免 Direct 只口头答应却没保存。
 - **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与词典 > 人设与准则」人工批准后生效。
-- **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，支持从 A/B 对比偏好自动提炼规则（提示词带上已启用规范、要求只提炼新偏好；落库前再与已启用规范做字符二元组相似度去重，近乎复述的不新增，接口返回 `skipped`），并注入 DAG 终审节点与 G-UI 桌面设计器质检闭环。
+- **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，支持从 A/B 对比偏好自动提炼规则（提示词带上已启用规范、要求只提炼新偏好；落库前再与已启用规范做字符二元组相似度去重，近乎复述的不新增，接口返回 `skipped`），并注入 DAG 终审节点与 G-UI 桌面设计器质检闭环。稳定提示头最多带 8 条 Taste 规范，超过时手写 / 内置规范优先于 A/B 自动提炼的，同一维度最多 3 条，剩余名额再按权重补满（避免自动提炼的同类规则把内置规范挤出头部）；终审质检仍用全部已启用规范。
 
 ## 系统架构概览
 

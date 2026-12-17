@@ -78,6 +78,7 @@
 | F-COG-02 | 会话记忆提炼结果三态：`saved` / `nothing_to_save` / `parse_failed`，模型空输出或坏 JSON 不再冒充「没什么可记」，界面提示重试 | `server/cognition.ts`（`extractMemoryCandidatesWithLLM`）、`src/App.tsx` | `tests/cognition-fixes.test.ts` | A；只用假模型端点验证，未用真实轻量模型复现过 #178 的偶发空输出 |
 | F-COG-03 | 「请记住… / 以后按… / 调整你的身份」由路由层确定性升到 Native；`propose_soul_update` 常驻通用问答（只出待审批提案），`save_memory` 按措辞门控；两层共用同一套意图规则 | `server/cognitionIntent.ts`、`server/exec/router.ts`、`server/harness.ts` | `tests/cognition-fixes.test.ts` | A；规则按措辞模式匹配，不是语义理解，没覆盖的说法仍会漏；未在真实模型上验证 |
 | F-COG-04 | A/B 蒸馏 taste 规则不复读已有规范：提示词带上已启用规范，落库前相似度去重（阈值 0.3），近乎重复或模型判断没有新偏好时不新增 | `server/cognition.ts`（`distillTasteFromCompareWithLLM`、`findSimilarTasteRule`）、`src/App.tsx` | `tests/cognition-fixes.test.ts` | A；阈值依据内置规则实测，未在真实蒸馏输出上调过 |
+| F-COG-05 | 稳定提示头选 Taste 规范不被自动提炼的同类规则挤占：超过 8 条时手写 / 内置优先，同一维度最多 3 条，其余按权重补满，保持原顺序；终审质检仍用全部规范 | `server/cognition.ts`（`selectHeaderTasteRules`、`buildCognitivePromptBlocks`） | `tests/taste-header.test.ts` | A；优先级与“每维度 3 条”是设计取舍，未在真实模型输出上验证效果 |
 
 ## 9. 登录与部署
 
