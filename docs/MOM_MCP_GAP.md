@@ -14,14 +14,16 @@
 | 变化 | 来源 | 对 AgentPod 的意义 |
 | :-- | :-- | :-- |
 | `source.label` 改成给人看的名称（`OpenMES` / `Odoo` / `Carbon`），不再是系统标识 | MOM-MCP #287 | 设置页能直接显示可读来源名 |
-| 快照里可带 `source_instance`、`source_version`（各限 128 字符），卡片据此填 `source.instance` / `source.version` | #287 | 来源版本变化检测有了数据来源，**前提是部署方给快照填了这两个字段** |
-| 新增联合启动脚本：一条命令同时拉起工作台与带令牌的 MCP 监听；`/MCP` 与 `/mcp` 都可用，无令牌或令牌错返回 401 | #288 | 部署方式明确，AgentPod 只需要填地址和令牌 |
+| 快照里可带 `source_instance`、`source_version`（各限 128 字符），卡片据此填 `source.instance` / `source.version` | #287 | 来源版本变化检测有了数据来源，**前提是部署方给快照填了这两个字段** **此行已过时**：这条只对已退役的授权快照入口（`analysis_snapshot` 示例）成立。现在唯一的 mes 来源是 `mes-world`，它的卡片来源段只有系统名、版本（取自它自己的构建版本）和映射版本，没有实例字段（我读它的源码得出，没有实测），见 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §8.3a。 |
+| 新增联合启动脚本：一条命令同时拉起工作台与带令牌的 MCP 监听；`/MCP` 与 `/mcp` 都可用，无令牌或令牌错返回 401 | #288 | 部署方式明确，AgentPod 只需要填地址和令牌 **此行已过时**：联合启动脚本对应已退役的授权快照入口；`mes-world` 的 HTTP 入口怎么发布，见 MOM-MCP 的部署指南和 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §8.3a。 |
 | `/MCP` 默认发布 World Protocol 工具（`world.describe` / `observe` / `subscribe` / `query`），不再需要显式旗标 | MOM-MCP#289 | 默认部署即可被 AgentPod 使用，缺口 G1 关闭 |
 | 设计文档把分工写成与我们商定的一致：来源绑定、快照刷新与过期撤权、令牌签发、服务运行都归 MOM-MCP 部署方；AgentPod 不启动、不回收服务，不维护来源，来源不可用时不替代 | 其设计文档 | 与 AgentPod 的「不回退」「只收窄不拓宽」一致 |
 | 受信部署方加 `--world-analysis-reads` 后，多出三个只读分析操作：`mes.work_order.read_plan`（工单计划）、`mes.production.read_cycle_standard`（标准节拍）、`mes.equipment.read_calendar`（班次与设备日历） | MOM-MCP 的 world 分析读取实现与协议测试 | 试算需要的班次、标准工时、需求有了读取通道；**通道通了不等于数据有**，见 §3 的 G7 至 G12 |
 | 新增 `mes.production.read_shift_capacity_snapshot`：按产线、班次、当地日期返回服务端合成的班次产能快照，卡片声明 `produces: "shift_capacity_snapshot@1"`；班次与人员登记走场景的 `analysis_plan.shift_capacity`；操作只在显式启用分析读取、有站点与运行绑定、且已登记班次的连接上出现 | MOM-MCP#353 | AgentPod 的会话与桌面试算终于有了快照来源；**是否能出数取决于部署方有没有登记**，缺的字段如实缺失 |
 
 ## 2. 本次实测结果（AgentPod 真实代码对 MOM-MCP 真实二进制）
+
+> **时点说明**：本节是基线时点对 `analysis_snapshot` 示例（授权快照入口）的实测。该入口已不再是 mes 域的来源，下面的结果只作历史对照，不代表现在唯一的来源 `mes-world`；`mes-world` 的现状见 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §8.3a。
 
 被测对象：MOM-MCP 的 `analysis_snapshot` 示例，加载其自带的脱敏演示快照，用 AgentPod 的一致性检查 CLI 与真实 HTTP 调用器。
 
