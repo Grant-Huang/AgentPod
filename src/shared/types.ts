@@ -235,7 +235,6 @@ export interface A2UIChartMeta {
   methodVersion?: string;
   limitSource?:
     | 'explicit_spec'
-    | 'legacy_control_as_spec'
     | 'explicit_control'
     | 'auto_3sigma'
     | 'none';
