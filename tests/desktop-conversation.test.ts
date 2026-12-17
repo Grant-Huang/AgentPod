@@ -5,7 +5,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import {
-  backfillVersionNumbers,
   countSpecSelections,
   formatSpecOptionSelections,
   mergeTimeline,
@@ -126,32 +125,6 @@ describe('turnsToModelMessages / mergeTimeline', () => {
       items.map((i) => (i.kind === 'turn' ? i.turn.id : i.round.id)),
       ['t1', 'r1', 't2', 't3', 'r2'],
     );
-  });
-});
-
-describe('backfillVersionNumbers：加载边界的旧数据兼容', () => {
-  const r = (id: string, status: DesktopDesignRound['status'], versionNumber?: number) => ({ id, status, versionNumber }) as DesktopDesignRound;
-
-  it('旧数据没有版本号：按先后顺序补 v1、v2…，失败的不占号也不补', () => {
-    const out = backfillVersionNumbers([r('a', 'done'), r('b', 'error'), r('c', 'done')])!;
-    assert.deepEqual(out.map((x) => x.versionNumber), [1, undefined, 2]);
-  });
-
-  it('已有版本号的保持不变，新补的接在最大号之后；幂等', () => {
-    const once = backfillVersionNumbers([r('a', 'done', 4), r('b', 'done')])!;
-    assert.deepEqual(once.map((x) => x.versionNumber), [4, 5]);
-    assert.deepEqual(backfillVersionNumbers(once)!.map((x) => x.versionNumber), [4, 5]);
-  });
-
-  it('失败轮即使带着版本号，也不抬高补号的起点（与 nextVersionNumber 的口径一致）', () => {
-    // 失败的一轮不占号：它在运行时拿过 v9，但补号时不能让后面的版本从 v10 起
-    const out = backfillVersionNumbers([r('a', 'error', 9), r('b', 'done')])!;
-    assert.equal(out[1].versionNumber, 1);
-  });
-
-  it('没有轮次（undefined / 空数组）原样返回', () => {
-    assert.equal(backfillVersionNumbers(undefined), undefined);
-    assert.deepEqual(backfillVersionNumbers([]), []);
   });
 });
 

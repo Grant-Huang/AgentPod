@@ -67,7 +67,6 @@ import {
   type OperationsDesktop,
 } from './shared/desktopTypes';
 import {
-  backfillVersionNumbers,
   nextVersionNumber,
   turnsToModelMessages,
   versionLabel,
@@ -331,12 +330,10 @@ function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
             responseA: { ...e.responseA, isStreaming: false },
             responseB: { ...e.responseB, isStreaming: false },
           })),
-          desktopDesignRounds: backfillVersionNumbers(
-            s.desktopDesignRounds?.map((r) =>
-              r.status === 'streaming'
-                ? { ...r, status: 'error' as const, error: r.error || '页面刷新中断，请重新生成' }
-                : r
-            ),
+          desktopDesignRounds: s.desktopDesignRounds?.map((r) =>
+            r.status === 'streaming'
+              ? { ...r, status: 'error' as const, error: r.error || '页面刷新中断，请重新生成' }
+              : r
           ),
         }));
         const general = sanitized.filter((s) => s.scope !== 'desktop');
@@ -1023,7 +1020,6 @@ function CompareTasteFeedbackBar({
  */
 function CompareEvaluationBar({
   pair,
-  variable,
   settings,
   modelB,
   providers,
@@ -1033,8 +1029,6 @@ function CompareEvaluationBar({
   onJumpToKeys,
 }: {
   pair: CompareTurnPair;
-  /** 本次对照改变的变量；视角对照不判总分，也不提炼 Taste 偏好 */
-  variable: CompareVariable;
   settings: GatewaySettings;
   modelB: GatewaySettings;
   providers: ProviderStatus[];
@@ -1068,8 +1062,6 @@ function CompareEvaluationBar({
           </button>
         </div>
       )}
-      {/* 视角对照里两份本来就写给不同读者，"哪个更好"没有意义，所以不提供偏好选择 */}
-      {variable !== 'lens' && (
       <CompareTasteFeedbackBar
         pair={pair}
         modelAName={settings.lightweight.modelId}
@@ -1079,11 +1071,9 @@ function CompareEvaluationBar({
         onOpenCognitionSettings={onOpenCognitionSettings}
         prefill={prefill}
       />
-      )}
       <AbJudgeModal
         open={judgeOpen}
         pair={pair}
-        variable={variable}
         settings={settings}
         modelB={modelB}
         modelAName={settings.lightweight.modelId}
@@ -4827,7 +4817,6 @@ export default function App() {
 
                         <CompareEvaluationBar
                           pair={pair}
-                          variable={compareVariable}
                           settings={settings}
                           modelB={compareModelB}
                           providers={providers}

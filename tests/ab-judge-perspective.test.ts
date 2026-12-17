@@ -1,6 +1,6 @@
 /**
  * 视角/提示词对照的评测：
- *  - 视角对比（lens）不判总分、不判胜负、不做换位复评，改评"各自契合度 + 跨侧事实一致性 + 遗漏"；
+ *  - 视角对比（mode: perspective）不判总分、不判胜负、不做换位复评，改评"各自契合度 + 跨侧事实一致性 + 遗漏"；
  *  - 提示词对照（prompt）仍按质量评测，但两侧各自的提示词都要进评测材料，换位时跟着对调；
  *  - 事实核实的硬规则在视角对比里同样生效（编造的一侧事实与证据两维封顶 2 分）。
  */
@@ -114,7 +114,7 @@ describe('judgeAbPair：端到端（假评测端点）', () => {
     const j = await judgeServer(PERSP_JSON);
     try {
       const r = await judgeAbPair({
-        endpoint: j.endpoint, variable: 'lens', swapCheck: true,
+        endpoint: j.endpoint, mode: 'perspective', swapCheck: true,
         userPrompt: '整理纪要，按售前视角', userPromptB: '整理纪要，按架构视角',
         sideA: side('售前版'), sideB: side('架构版'), hasLoadedContext: true,
       });
@@ -136,7 +136,7 @@ describe('judgeAbPair：端到端（假评测端点）', () => {
     const j = await judgeServer(quality);
     try {
       const r = await judgeAbPair({
-        endpoint: j.endpoint, variable: 'prompt', swapCheck: true,
+        endpoint: j.endpoint, swapCheck: true,
         userPrompt: '提示词甲', userPromptB: '提示词乙',
         sideA: side('甲的输出'), sideB: side('乙的输出'), hasLoadedContext: false,
       });
