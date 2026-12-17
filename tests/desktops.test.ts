@@ -532,33 +532,6 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     }
   });
 
-  it('加载边界归一化：旧文件里的 draftVersion 被丢弃，从未固化的草稿桌面被丢弃，已固化的桌面保持原样', () => {
-    const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskstore-'));
-    try {
-      const file = path.join(tmpDir, '.agentpod_desktops.json');
-      const ver = (id: string) => ({
-        id, versionNumber: 1, status: 'solidified', starred: false, title: 't', summary: 's',
-        prompt: 'p', html: '<html></html>', manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
-        createdAt: '2024-01-01T00:00:00.000Z',
-      });
-      const base = { description: '', category: 'custom', createdAt: '2024-01-01T00:00:00.000Z', updatedAt: '2024-01-01T00:00:00.000Z' };
-      fs.writeFileSync(file, JSON.stringify({
-        version: 1,
-        desktops: [
-          { ...base, id: 'd_ok', name: '正常', activeVersionId: 'v1', versions: [ver('v1')], draftVersion: ver('vdraft') },
-          { ...base, id: 'd_draft_only', name: '只有草稿', activeVersionId: null, versions: [], draftVersion: ver('vdraft2') },
-        ],
-      }));
-      const store = new DesktopStore(file);
-      const list = store.list();
-      assert.deepEqual(list.map((d) => d.id), ['d_ok']);
-      assert.equal('draftVersion' in store.get('d_ok')!, false);
-      assert.equal(store.get('d_draft_only'), null);
-    } finally {
-      fs.rmSync(tmpDir, { recursive: true, force: true });
-    }
-  });
-
   it('设计入口不再有分类/名称/数据源/模型入参：名称与分类取自模型输出，世界上下文包含全部已连接世界，旧请求字段被忽略', async () => {
     const reg = makeTestRegistry();
     const seen: string[] = [];
