@@ -473,7 +473,7 @@ function buildHeuristicSummary(params: {
 
   const domainHints: Array<{ id: string; re: RegExp; reason: string }> = [
     { id: 'mes', re: /\b(mes|mom|work_order|equipment|downtime|production|shift|oee|line)\b|工单|设备|产线|班次|停机/, reason: '工具名称或描述涉及工单、设备、班次或产线指标' },
-    { id: 'erp', re: /\b(erp|invoice|ledger|journal|purchase|accounting|bom|odoo)\b|财务|采购|总账|订单|物料清单/, reason: '工具名称或描述涉及采购、订单、账务或主数据' },
+    { id: 'erp', re: /\b(erp|invoice|ledger|journal|purchase|accounting|bom)\b|财务|采购|总账|订单|物料清单/, reason: '工具名称或描述涉及采购、订单、账务或主数据' },
     { id: 'crm', re: /\b(crm|lead|opportunity|customer|contact|deal|account)\b|客户|商机|线索|联系人/, reason: '工具名称或描述涉及客户、线索或商机' },
     { id: 'wms', re: /\b(wms|warehouse|inventory|stock|shipment|picking|lot)\b|库存|仓库|出库|入库|库位/, reason: '工具名称或描述涉及库存、库位或出入库' },
     { id: 'qms', re: /\b(qms|quality|defect|ncr|inspection|spc)\b|质检|不良|质量|缺陷/, reason: '工具名称或描述涉及质检、缺陷或质量记录' },
