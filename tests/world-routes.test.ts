@@ -103,6 +103,59 @@ describe('/api/world 设置页接口', () => {
     }
   });
 
+  it('部署锁：连接 / 断开 / 切换、新增世界、发现探测在服务端直接 403，状态不变；收窄类入口照常可用', async () => {
+    writeCfg([{ id: 'w' }]);
+    // 没锁时总览说明没锁
+    assert.equal((await get('/api/world/overview')).body.bindingLocked, false);
+    process.env.AGENTPOD_WORLD_LOCK = '1';
+    try {
+      const ov = await get('/api/world/overview');
+      assert.equal(ov.body.bindingLocked, true);
+      assert.equal(ov.body.worlds[0].status, 'ok');
+      // 策略文件在读取能力时就会记下来源基线，所以不能断言“文件不存在”，而是断言被拒绝的请求没有改动它
+      const policyFile = path.join(dir, '.agentpod_world_policy.json');
+      const policyBefore = fs.existsSync(policyFile) ? fs.readFileSync(policyFile, 'utf8') : null;
+      // 会改变“谁和 AgentPod 对接”的四个入口：全部 403 + 固定短语
+      const attempts: Array<[string, string, unknown]> = [
+        ['PUT', '/api/world/w/connection', { connected: false }],
+        ['POST', '/api/world/mom/connect', { worlds: [] }],
+        ['POST', '/api/world/mom/discover', { url: 'http://127.0.0.1:1/mcp' }],
+        ['POST', '/api/world/mcp/discover', { url: 'http://127.0.0.1:1/mcp' }],
+      ];
+      for (const [m, pth, body] of attempts) {
+        const r = await send(m, pth, body);
+        assert.equal(r.status, 403, `${m} ${pth}`);
+        assert.equal(r.body.locked, true, `${m} ${pth}`);
+        assert.match(r.body.error, /部署已锁定外部世界的绑定/);
+        assert.ok(!JSON.stringify(r.body).includes('127.0.0.1'), '提示里不带地址');
+      }
+      assert.equal(fs.existsSync(policyFile) ? fs.readFileSync(policyFile, 'utf8') : null, policyBefore, '被拒绝的请求不改策略文件');
+      assert.equal((await get('/api/world/overview')).body.worlds[0].status, 'ok', '世界仍是已连接');
+      // 只收窄、不改变对接对象的入口不受影响：操作开关、测试连接、刷新、总览
+      assert.equal((await send('PUT', '/api/world/w/operations/mes.work_order.read_status', { enabled: false })).status, 200);
+      assert.equal((await send('POST', '/api/world/w/test')).status, 200);
+      const refreshed = await send('POST', '/api/world/refresh');
+      assert.equal(refreshed.status, 200);
+      assert.equal(refreshed.body.bindingLocked, true);
+    } finally {
+      delete process.env.AGENTPOD_WORLD_LOCK;
+    }
+    // 解锁后恢复：同一个断开请求可以执行
+    assert.equal((await send('PUT', '/api/world/w/connection', { connected: false })).status, 200);
+  });
+
+  it('部署锁只认 AGENTPOD_WORLD_LOCK=1：其他取值（0 / true / 空）都不算锁定', async () => {
+    writeCfg([{ id: 'w' }]);
+    for (const v of ['0', 'true', '']) {
+      process.env.AGENTPOD_WORLD_LOCK = v;
+      try {
+        assert.equal((await get('/api/world/overview')).body.bindingLocked, false, `值 ${JSON.stringify(v)}`);
+      } finally {
+        delete process.env.AGENTPOD_WORLD_LOCK;
+      }
+    }
+  });
+
   it('业务域冲突：总览标为 conflict 并说明，两个世界都不可用', async () => {
     writeCfg([{ id: 'a' }, { id: 'b', env: { SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo' } }]);
     const { body } = await get('/api/world/overview');

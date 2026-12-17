@@ -224,20 +224,6 @@ describe('连接 / 断开：注册表', () => {
     assert.equal(ov.find((w) => w.worldId === 'b')!.status, 'ok', 'b 不能因为 a 的陈旧声明而冲突');
   });
 
-  it('对照源：权威世界断开后对照源一并不可用，重新连接后恢复', async () => {
-    const reg = make(policy());
-    reg.register({ worldId: 'auth', label: '权威', backend: mem().backend, domain: 'mes' });
-    reg.register({ worldId: 'cmp', label: '对照', backend: mem().backend, domain: 'mes', comparisonOf: 'auth' });
-    assert.equal((await reg.overview()).find((w) => w.worldId === 'cmp')!.status, 'ok');
-    await reg.disconnect('auth');
-    const cmp = (await reg.overview()).find((w) => w.worldId === 'cmp')!;
-    assert.equal(cmp.status, 'unavailable');
-    assert.match(String(cmp.reason), /权威世界不可用/);
-    await assert.rejects(() => reg.capabilities('cmp', 'desktop'), code('ACCESS_DENIED'));
-    await reg.connect('auth');
-    assert.equal((await reg.overview()).find((w) => w.worldId === 'cmp')!.status, 'ok');
-  });
-
   it('没有策略存储：断开 / 连接都明确报错，不假装成功', async () => {
     const reg = make();
     reg.register({ worldId: 'a', label: 'A', backend: mem().backend });

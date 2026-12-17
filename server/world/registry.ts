@@ -2,7 +2,7 @@
  * WorldRegistry：世界注册表 + 统一入口。
  *
  * 所有对世界的访问（Agent 工具、HTTP 接口、DAG 节点）都只走这里，这里统一做：
- *  0. 业务域唯一：两个权威世界声明同一业务域时全部拒绝。部署方可显式绑定桌面专用只读对照源。
+ *  0. 业务域唯一：同一业务域同一时刻只绑定一个外部来源；已连接的世界里有两个声明同一业务域，两个都拒绝使用。
  *  0b. 策略收窄：AgentPod 只能关掉世界提供的操作，被关的调用不碰后端；不能拓宽、不能改道
  *  0c. 来源变化：来源系统/实例变了，旧游标作废（CURSOR_EXPIRED）；其余变化只提示，等用户确认
  *  1. 世界是否已注册（未注册 → ACCESS_DENIED，不泄露存在性）
@@ -45,12 +45,9 @@ export interface WorldRegistration {
   /** 给人看的名字（客户叫法） */
   label: string;
   backend: WorldBackend;
-  comparisonOf?: string;
   /** 管理员在配置里声明的业务域；有卡片时以卡片为准，不一致则拒绝使用（见 src/shared/worldDomains.ts） */
   domain?: string;
 }
-
-type WorldScope = 'desktop';
 
 /** 对外（模型 / 前端）可见的世界摘要：不含后端地址、凭据、进程信息。 */
 export interface WorldSummary {
@@ -67,7 +64,6 @@ export interface WorldOverview {
   worldId: string;
   label: string;
   status: WorldStatus;
-  comparisonOf?: string;
   /** 不可用或业务域冲突时有：给运维看的说明（固定短语，不含连接信息；不给模型，world_list 不带它） */
   reason?: string;
   /** 该世界的业务域及来源（卡片 / 配置）；没有业务域的世界缺失，设置页据此提示“无法检查重复” */
@@ -123,9 +119,6 @@ export interface SourceChange {
 /** 一个世界当前生效的操作清单：详细卡片，或由旧字段推出的基础卡片。 */
 const operationsOf = (caps: WorldCapabilities): CardOperation[] => caps.card?.operations ?? deriveBasicOperations(caps);
 
-const operationsFor = (w: WorldRegistration, caps: WorldCapabilities): CardOperation[] =>
-  w.comparisonOf ? operationsOf(caps).filter((op) => op.kind === 'query' || op.kind === 'observe') : operationsOf(caps);
-
 /** 断开的世界在总览里的说明（固定短语）。 */
 const DISCONNECTED_REASON = '已断开（可在设置页重新连接）';
 
@@ -173,16 +166,11 @@ export class WorldRegistry {
     return Boolean(this.policy?.disconnected(worldId));
   }
 
-  comparisonOf(worldId: string): string | undefined {
-    return this.worlds.get(worldId)?.comparisonOf;
-  }
-
   /** 列出已注册世界及其接入程度；某个世界取能力失败时如实标记不可用，不影响其他世界。 */
   /** 先把所有世界的能力都取一遍：业务域冲突要在任何一个世界被使用之前就暴露出来。 */
-  private async probeAll(includeComparisons = false): Promise<Map<string, WorldCapabilities | Error>> {
+  private async probeAll(): Promise<Map<string, WorldCapabilities | Error>> {
     const fetched = new Map<string, WorldCapabilities | Error>();
     for (const w of this.worlds.values()) {
-      if (w.comparisonOf && !includeComparisons) continue;
       if (this.isDisconnected(w.worldId)) continue; // 断开的世界不探测：不握手、不登记业务域声明
       try {
         fetched.set(w.worldId, await this.readCapabilities(w));
@@ -207,7 +195,7 @@ export class WorldRegistry {
     const fetched = await this.probeAll();
     const out: Array<WorldSummary | WorldUnavailable> = [];
     for (const w of this.worlds.values()) {
-      if (w.comparisonOf || this.isDisconnected(w.worldId)) continue; // 断开的世界不进模型的视野
+      if (this.isDisconnected(w.worldId)) continue; // 断开的世界不进模型的视野
       const r = fetched.get(w.worldId)!;
       try {
         if (r instanceof Error) throw r;
@@ -237,7 +225,7 @@ export class WorldRegistry {
    * 不含任何连接信息（命令、参数、环境变量）。
    */
   async overview(): Promise<WorldOverview[]> {
-    const fetched = await this.probeAll(true);
+    const fetched = await this.probeAll();
     const out: WorldOverview[] = [];
     for (const w of this.worlds.values()) {
       const gone = this.policy?.disconnected(w.worldId);
@@ -248,7 +236,6 @@ export class WorldRegistry {
           worldId: w.worldId,
           label: w.label,
           status: 'disconnected',
-          ...(w.comparisonOf ? { comparisonOf: w.comparisonOf } : {}),
           ...(did ? { domain: { id: did, label: worldDomainLabel(did), from: 'config' as const } } : {}),
           reason: DISCONNECTED_REASON,
           operations: [],
@@ -256,22 +243,20 @@ export class WorldRegistry {
         continue;
       }
       const r = fetched.get(w.worldId)!;
-      const conflict = this.domainConflict(w.comparisonOf ?? w.worldId);
-      // 声明与卡片不一致：世界自己或它的权威世界有这个问题都拒绝使用
-      const mismatch = this.domainMismatch.get(w.worldId) ?? (w.comparisonOf ? this.domainMismatch.get(w.comparisonOf) : undefined);
-      const comparisonProblem = r instanceof Error ? undefined : this.comparisonProblem(w, r, fetched);
+      const conflict = this.domainConflict(w.worldId);
+      // 声明与卡片不一致：拒绝使用
+      const mismatch = this.domainMismatch.get(w.worldId);
       const domain = this.domainOf(w, r instanceof Error ? undefined : r);
       const domainInfo = domain ? { domain } : {};
-      if (r instanceof Error || conflict || mismatch || comparisonProblem) {
+      if (r instanceof Error || conflict || mismatch) {
         out.push({
           worldId: w.worldId,
           label: w.label,
           status: conflict || mismatch ? 'conflict' : 'unavailable',
-          ...(w.comparisonOf ? { comparisonOf: w.comparisonOf } : {}),
           ...domainInfo,
           ...(conflict ? { conflictWorlds: conflict.worlds } : {}),
           // 冲突有专门的说明；其余不可用只给固定短语（publicFailureReason 的白名单），让联调时不必靠猜
-          reason: mismatch ?? (conflict ? this.conflictMessage(conflict) : comparisonProblem ?? publicFailureReason(r as Error)),
+          reason: mismatch ?? (conflict ? this.conflictMessage(conflict) : publicFailureReason(r as Error)),
           operations: [],
         });
         continue;
@@ -282,10 +267,9 @@ export class WorldRegistry {
         worldId: w.worldId,
         label: w.label,
         status: 'ok',
-        ...(w.comparisonOf ? { comparisonOf: w.comparisonOf } : {}),
         ...domainInfo,
         caps: r,
-        operations: operationsFor(w, r).map((o) => ({ ...o, disabledByPolicy: Boolean(off?.has(o.id)) })),
+        operations: operationsOf(r).map((o) => ({ ...o, disabledByPolicy: Boolean(off?.has(o.id)) })),
         ...(change ? { change } : {}),
       });
     }
@@ -297,8 +281,8 @@ export class WorldRegistry {
    */
   async setOperationEnabled(worldId: string, opId: string, enabled: boolean): Promise<void> {
     if (!this.policy) throw new WorldError('UNSUPPORTED_CAPABILITY', '未配置策略存储');
-    const caps = await this.capabilities(worldId, 'desktop');
-    if (!operationsFor(this.get(worldId), caps).some((o) => o.id === opId)) throw new WorldError('INVALID_ARGUMENT', '该世界没有这项操作');
+    const caps = await this.capabilities(worldId);
+    if (!operationsOf(caps).some((o) => o.id === opId)) throw new WorldError('INVALID_ARGUMENT', '该世界没有这项操作');
     this.policy.setOpEnabled(worldId, opId, enabled);
   }
 
@@ -306,51 +290,25 @@ export class WorldRegistry {
    * 模型实际可见的操作：卡片（或基础卡片）里的操作，去掉被 AgentPod 策略关掉的。
    * not_connected 的操作保留——模型需要知道"这类数据没接入"，才能如实告诉用户而不是瞎猜。
    */
-  async visibleOperations(worldId: string, scope?: WorldScope): Promise<{ caps: WorldCapabilities; operations: CardOperation[] }> {
-    const caps = await this.capabilities(worldId, scope);
+  async visibleOperations(worldId: string): Promise<{ caps: WorldCapabilities; operations: CardOperation[] }> {
+    const caps = await this.capabilities(worldId);
     const off = this.policy?.disabledOps(worldId);
-    return { caps, operations: operationsFor(this.get(worldId), caps).filter((o) => !off?.has(o.id)) };
+    return { caps, operations: operationsOf(caps).filter((o) => !off?.has(o.id)) };
   }
 
   /** 世界的能力卡片：v1.1 详细卡片，没有时返回 undefined（调用方用 deriveBasicOperations 兜底）。 */
-  async card(worldId: string, scope?: WorldScope): Promise<WorldCard | undefined> {
-    return (await this.capabilities(worldId, scope)).card;
+  async card(worldId: string): Promise<WorldCard | undefined> {
+    return (await this.capabilities(worldId)).card;
   }
 
-  async capabilities(worldId: string, scope?: WorldScope): Promise<WorldCapabilities> {
-    const w = this.get(worldId);
-    if (w.comparisonOf && scope !== 'desktop') throw new WorldError('ACCESS_DENIED', '无权访问该世界');
+  async capabilities(worldId: string): Promise<WorldCapabilities> {
+    this.get(worldId); // 未注册或已断开：统一拒绝
     const authorities = await this.probeAll();
-    this.assertNoDomainConflict(w.comparisonOf ?? worldId);
-    if (w.comparisonOf) {
-      const caps = await this.readCapabilities(w);
-      this.assertNoDomainConflict(w.comparisonOf);
-      this.assertDeclarationMatches(w.comparisonOf);
-      this.assertDeclarationMatches(worldId);
-      const problem = this.comparisonProblem(w, caps, authorities);
-      if (problem) throw new WorldError('ACCESS_DENIED', problem);
-      return caps;
-    }
+    this.assertNoDomainConflict(worldId);
     const caps = authorities.get(worldId)!;
     if (caps instanceof Error) throw caps;
     this.assertDeclarationMatches(worldId);
     return caps;
-  }
-
-  private comparisonProblem(
-    w: WorldRegistration,
-    caps: WorldCapabilities,
-    fetched: ReadonlyMap<string, WorldCapabilities | Error>,
-  ): string | undefined {
-    if (!w.comparisonOf) return undefined;
-    const authority = this.worlds.get(w.comparisonOf);
-    const target = fetched.get(w.comparisonOf);
-    if (!authority || authority.comparisonOf || !target || target instanceof Error) return '对照源对应的权威世界不可用';
-    // 业务域取卡片的，没有卡片就取配置声明的；两边都得有，而且相同
-    const mine = caps.card?.domain.id ?? w.domain;
-    const theirs = target.card?.domain.id ?? authority.domain;
-    if (!mine || !theirs || mine !== theirs) return '对照源与权威世界须声明同一业务域';
-    return undefined;
   }
 
   private clearWorldState(worldId: string): void {
@@ -385,9 +343,9 @@ export class WorldRegistry {
         `配置声明的业务域「${w.domain}」与世界卡片声明的「${cardDomain}」不一致，已拒绝使用：请改正 .agentpod_worlds.json 里的 domain，或确认世界部署的是不是你想接的系统`,
       );
     } else {
-      // 有卡片以卡片为准；基础卡片没有业务域，用配置里的声明。对照源不是权威来源，不登记
+      // 有卡片以卡片为准；基础卡片没有业务域，用配置里的声明
       const id = cardDomain ?? w.domain;
-      if (id && domainIsExclusive(id) && !w.comparisonOf) {
+      if (id && domainIsExclusive(id)) {
         const set = this.domainClaims.get(id) ?? new Set<string>();
         set.add(w.worldId);
         this.domainClaims.set(id, set);
@@ -470,13 +428,13 @@ export class WorldRegistry {
     return null;
   }
 
-  async observe(worldId: string, req: ObserveRequest, scope?: WorldScope): Promise<ObserveResult> {
+  async observe(worldId: string, req: ObserveRequest): Promise<ObserveResult> {
     const w = this.get(worldId);
     if (!req?.selection?.type) throw new WorldError('INVALID_ARGUMENT', 'selection.type 必填');
     if (req.limit !== undefined && !(Number.isInteger(req.limit) && req.limit >= 1 && req.limit <= MAX_PAGE)) {
       throw new WorldError('INVALID_ARGUMENT', `limit 须为 1～${MAX_PAGE} 的整数`);
     }
-    const caps = await this.capabilities(worldId, scope);
+    const caps = await this.capabilities(worldId);
     // objectTypes 非空时，只允许读已声明的类型
     if (caps.objectTypes.length && !caps.objectTypes.includes(req.selection.type)) {
       throw new WorldError('UNSUPPORTED_CAPABILITY', `该世界不提供对象类型「${req.selection.type}」`);
@@ -530,10 +488,10 @@ export class WorldRegistry {
    * refs 是**会话级**的引用记录（调用方每个对话/运行一份）：引用型参数只认这里登记过的值。
    * 来源系统换了（来源纪元变化）旧引用自动失效。
    */
-  async query(worldId: string, req: QueryRequest, ctx: { refs: ReferenceLedger; scope?: WorldScope }): Promise<QueryResult> {
+  async query(worldId: string, req: QueryRequest, ctx: { refs: ReferenceLedger }): Promise<QueryResult> {
     const w = this.get(worldId);
     if (!req || typeof req.operation !== 'string' || !req.operation) throw new WorldError('INVALID_ARGUMENT', 'operation 必填');
-    const caps = await this.capabilities(worldId, ctx.scope);
+    const caps = await this.capabilities(worldId);
     const card = caps.card;
     // 没有 1.2 卡片 / 卡片里一项 query 都没有：这个世界不提供命名查询
     if (!card || !card.operations.some((o) => o.kind === 'query')) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
@@ -563,7 +521,7 @@ export class WorldRegistry {
 
   /** 用户确认"我知道来源变了"：当前来源成为新基线，提示消失。 */
   async acknowledgeSource(worldId: string): Promise<void> {
-    const caps = await this.capabilities(worldId, 'desktop');
+    const caps = await this.capabilities(worldId);
     if (!this.policy || !caps.card) return;
     this.policy.acknowledge(worldId, fingerprintOf(caps.card.source, caps.card.cardRevision));
     this.changes.delete(worldId);
@@ -595,7 +553,6 @@ export class WorldRegistry {
    * 先握手一次看它属于哪个业务域（不缓存、不登记声明）：连不上就保持断开并报错；
    * 如果这个业务域已经有别的权威来源，没有 replace 就什么都不改，返回需要确认的信息；
    * 带 replace 则把那些世界断开、连上这个，**一次落盘**，不会留下“两个都断开”或“两个都连上”的中间态。
-   * 对照源（comparisonOf）不占权威名额，不会触发切换。
    */
   async connect(worldId: string, opts: { replace?: boolean } = {}): Promise<ConnectResult> {
     if (!this.policy) throw new WorldError('UNSUPPORTED_CAPABILITY', '未配置策略存储');
@@ -610,7 +567,7 @@ export class WorldRegistry {
     }
     const domainId = caps.card?.domain.id ?? w.domain;
     const others: WorldRegistration[] = [];
-    if (domainId && domainIsExclusive(domainId) && !w.comparisonOf) {
+    if (domainId && domainIsExclusive(domainId)) {
       await this.probeAll(); // 让其余已连接世界的业务域声明是最新的
       for (const id of this.domainClaims.get(domainId) ?? []) {
         const o = id === worldId ? undefined : this.worlds.get(id);

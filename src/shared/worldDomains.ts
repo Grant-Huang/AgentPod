@@ -35,21 +35,6 @@ export const worldDomainLabel = (id: string): string => WORLD_DOMAINS.find((d) =
 export const domainIsExclusive = (id: string): boolean => id !== OTHER_DOMAIN;
 
 /**
- * 设置页里世界的展示顺序：权威世界在前，它的对照源紧跟其后；其余保持原顺序。
- * 找不到权威世界的对照源（配置不会这样，但总览里权威可能不可用）按原位置放。
- */
-export function orderWithComparisons<T extends { worldId: string; comparisonOf?: string }>(worlds: readonly T[]): T[] {
-  const ids = new Set(worlds.map((w) => w.worldId));
-  const out: T[] = [];
-  for (const w of worlds) {
-    if (w.comparisonOf && ids.has(w.comparisonOf)) continue; // 跟在权威世界后面再放
-    out.push(w);
-    for (const c of worlds) if (c.comparisonOf === w.worldId) out.push(c);
-  }
-  return out;
-}
-
-/**
  * 世界在总览里的状态。disconnected = 管理员在设置页断开了它（可逆，只记在策略文件里）：
  * 不探测、不进模型的 world_list、不占业务域的权威名额。
  */
@@ -59,7 +44,6 @@ export interface WorldDomainSummaryInput {
   worldId: string;
   label: string;
   status: WorldStatus;
-  comparisonOf?: string;
   domain?: { id: string; label: string; from: 'card' | 'config' };
   conflictWorlds?: string[];
   source?: { system: string; label: string; instance?: string };
@@ -73,29 +57,21 @@ export interface DomainAuthoritySummary {
   worlds: Array<{ worldId: string; label: string; status: WorldStatus; sourceLabel?: string }>;
   /** 已断开的备用世界：可以一键切换为权威，不算冲突 */
   standby: Array<{ worldId: string; label: string }>;
-  comparisons: Array<{ worldId: string; label: string; status: WorldStatus }>;
 }
 
 /**
  * 汇总各个独占业务域（MES/MOM、ERP、CRM 等）当前的权威世界归属与冲突情况。
- * 只统计独占业务域（不含 other），对照源单独列在 comparisons，不占权威名额。
+ * 只统计独占业务域（不含 other）。
  */
 export function summarizeDomainAuthorities(worlds: readonly WorldDomainSummaryInput[]): DomainAuthoritySummary[] {
   const byDomain = new Map<string, WorldDomainSummaryInput[]>();
-  const comparisonsByDomain = new Map<string, WorldDomainSummaryInput[]>();
 
   for (const w of worlds) {
     const did = w.domain?.id;
     if (!did || !domainIsExclusive(did)) continue;
-    if (w.comparisonOf) {
-      const list = comparisonsByDomain.get(did) ?? [];
-      list.push(w);
-      comparisonsByDomain.set(did, list);
-    } else {
-      const list = byDomain.get(did) ?? [];
-      list.push(w);
-      byDomain.set(did, list);
-    }
+    const list = byDomain.get(did) ?? [];
+    list.push(w);
+    byDomain.set(did, list);
   }
 
   return WORLD_DOMAINS.filter((d) => domainIsExclusive(d.id)).map((d) => {
@@ -103,7 +79,6 @@ export function summarizeDomainAuthorities(worlds: readonly WorldDomainSummaryIn
     // 已断开的不参与权威判定：否则「一个在线 + 一个备用」会被误判成冲突
     const auths = all.filter((w) => w.status !== 'disconnected');
     const standby = all.filter((w) => w.status === 'disconnected');
-    const comps = comparisonsByDomain.get(d.id) ?? [];
     const hasConflict = auths.length > 1 || auths.some((w) => w.status === 'conflict' || (w.conflictWorlds?.length ?? 0) > 1);
     const state: DomainAuthoritySummary['state'] = hasConflict ? 'conflict' : auths.length === 1 ? 'assigned' : 'unassigned';
     return {
@@ -117,7 +92,6 @@ export function summarizeDomainAuthorities(worlds: readonly WorldDomainSummaryIn
         status: w.status,
         ...(w.source ? { sourceLabel: w.source.instance ? `${w.source.label}（${w.source.instance}）` : w.source.label } : {}),
       })),
-      comparisons: comps.map((c) => ({ worldId: c.worldId, label: c.label, status: c.status })),
     };
   });
 }
@@ -135,7 +109,7 @@ export interface MultiRoleSystemSummary {
 export function summarizeMultiRoleSystems(worlds: readonly WorldDomainSummaryInput[]): MultiRoleSystemSummary[] {
   const bySystem = new Map<string, { label: string; roles: MultiRoleSystemSummary['roles'] }>();
   for (const w of worlds) {
-    if (w.comparisonOf || w.status === 'disconnected' || !w.source?.system || !w.domain?.id) continue;
+    if (w.status === 'disconnected' || !w.source?.system || !w.domain?.id) continue;
     const key = w.source.system;
     const entry = bySystem.get(key) ?? { label: w.source.label || key, roles: [] };
     entry.roles.push({

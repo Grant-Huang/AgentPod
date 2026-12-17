@@ -6,6 +6,7 @@
  *  - 对已配置世界只能收窄：写入口是"关闭 / 重新打开某项操作"、"断开 / 重新连接某个世界"和"确认来源变化"；
  *    这些都只写策略文件，"重新打开 / 重新连接"只是撤销自己之前的收窄，不会让没配置的东西出现。
  *  - 不返回连接信息：命令、参数、环境变量都不出现在任何响应里。
+ *  - 部署锁（AGENTPOD_WORLD_LOCK=1，见 lock.ts）：连接 / 断开 / 切换、新增世界、写令牌这几个入口在服务端直接 403。
  */
 import express from 'express';
 import {
@@ -20,11 +21,18 @@ import { ConnectionTestBusy, testWorldConnection } from './connectionTest.ts';
 import { discoverExternalMcp, discoverMomWorlds } from './discovery.ts';
 import { publicFailureReason, WorldError } from './errors.ts';
 import { checkWorldUrl } from './httpCaller.ts';
+import { WORLD_LOCKED_MESSAGE, worldBindingLocked } from './lock.ts';
 import { runWorldTool } from './tools.ts';
 
 const errBody = (e: unknown) => ({ error: e instanceof WorldError ? e.message : '请求失败' });
 
 const TOKEN_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+/** 部署锁中间件：加在会改变“谁和 AgentPod 对接”的入口前面。 */
+const requireUnlocked: express.RequestHandler = (_req, res, next) => {
+  if (worldBindingLocked()) return void res.status(403).json({ error: WORLD_LOCKED_MESSAGE, locked: true });
+  next();
+};
 
 export function worldRouter(): express.Router {
   const r = express.Router();
@@ -37,6 +45,7 @@ export function worldRouter(): express.Router {
         worlds: await getWorldRegistry().overview(),
         configError: worldConfigError(),
         configFile: getWorldConfigMeta(),
+        bindingLocked: worldBindingLocked(),
       });
     } catch {
       res.status(500).json({ error: '读取世界总览失败' });
@@ -51,6 +60,7 @@ export function worldRouter(): express.Router {
         worlds: await reg.overview(),
         configError: worldConfigError(),
         configFile: getWorldConfigMeta(),
+        bindingLocked: worldBindingLocked(),
         refreshedAt: new Date().toISOString(),
       });
     } catch {
@@ -59,7 +69,7 @@ export function worldRouter(): express.Router {
   });
 
   /** 探测默认来源 MOM-MCP 入口：一次性拉取多世界目录或单端点世界能力。 */
-  r.post('/mom/discover', async (req, res) => {
+  r.post('/mom/discover', requireUnlocked, async (req, res) => {
     const url = typeof req.body?.url === 'string' ? req.body.url : '';
     const token = typeof req.body?.token === 'string' ? req.body.token : undefined;
     const tokenEnv = typeof req.body?.tokenEnv === 'string' ? req.body.tokenEnv.trim() || undefined : undefined;
@@ -80,7 +90,7 @@ export function worldRouter(): express.Router {
    * 原子写入定位到的 .agentpod_worlds.json（令牌保存在 .agentpod_world_tokens.json 0600），
    * 并立即热重载世界注册表返回最新总览。
    */
-  r.post('/mom/connect', async (req, res) => {
+  r.post('/mom/connect', requireUnlocked, async (req, res) => {
     const rawWorlds = req.body?.worlds;
     if (!Array.isArray(rawWorlds) || rawWorlds.length === 0) {
       return void res.status(400).json({ error: '请至少选择一个要接入的世界' });
@@ -107,7 +117,6 @@ export function worldRouter(): express.Router {
       const label = typeof w.label === 'string' ? w.label.trim() : '';
       const url = typeof w.url === 'string' ? w.url.trim() : '';
       const domain = typeof w.domain === 'string' && w.domain.trim() ? w.domain.trim() : undefined;
-      const comparisonOf = typeof w.comparisonOf === 'string' && w.comparisonOf.trim() ? w.comparisonOf.trim() : undefined;
       const badUrl = checkWorldUrl(url);
       if (badUrl) return void res.status(400).json({ error: badUrl });
 
@@ -122,7 +131,6 @@ export function worldRouter(): express.Router {
         url,
         ...(itemEnv ? { tokenEnv: itemEnv } : {}),
         ...(domain ? { domain } : {}),
-        ...(comparisonOf ? { comparisonOf } : {}),
       });
     }
 
@@ -141,7 +149,7 @@ export function worldRouter(): express.Router {
   });
 
   /** 方案 A：外部通用 MCP 只读发现与 Agent 总结（不持久化，不调用业务工具）。 */
-  r.post('/mcp/discover', async (req, res) => {
+  r.post('/mcp/discover', requireUnlocked, async (req, res) => {
     const url = typeof req.body?.url === 'string' ? req.body.url : '';
     const token = typeof req.body?.token === 'string' ? req.body.token : undefined;
     const tokenEnv = typeof req.body?.tokenEnv === 'string' ? req.body.tokenEnv.trim() || undefined : undefined;
@@ -212,7 +220,7 @@ export function worldRouter(): express.Router {
    *  - 连接：同业务域已有别的权威来源时返回 409 + needsReplace，不改任何状态；带 replace:true 重发才切换（一次落盘）。
    *  - 连不上的世界不会被标成已连接：保持断开并返回固定短语的原因。
    */
-  r.put('/:worldId/connection', async (req, res) => {
+  r.put('/:worldId/connection', requireUnlocked, async (req, res) => {
     const connected = req.body?.connected;
     const replace = req.body?.replace;
     if (typeof connected !== 'boolean') return void res.status(400).json({ error: 'connected 须为布尔值' });

@@ -52,6 +52,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 | T-MOM-04 | P1 |  |  |
 | T-MOM-05 | P2 |  |  |
 | T-MOM-06 | P1 |  |  |
+| T-WLD-01 | P1 |  |  |
 | T-NET-01 | P0 | 失败 | [#103](https://github.com/Grant-Huang/AgentPod/issues/103) 部署方报告未配置登录时公网访问会话返回 200。待在部署机配置并重启后复测 |
 | T-NET-02 | P0 |  |  |
 | T-NET-03 | P1 |  |  |
@@ -65,7 +66,6 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 | T-UI-04 | P2 |  |  |
 | T-UI-05 | P1 |  |  |
 | T-UI-06 | P2 |  |  |
-| T-UI-07 | P1 | 未测 | [#99](https://github.com/Grant-Huang/AgentPod/issues/99) 显式配置桌面只读对照源后本地双世界读回通过，目标部署与真实模型生成页面待验 |
 | T-SEC-01 | P0 |  |  |
 | T-DEP-01 | P2 |  |  |
 | T-DATA-01 | P2 |  |  |
@@ -81,7 +81,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 | 优先级 | 含义 | 条目 |
 | :-- | :-- | :-- |
 | **P0** | 对外发布前必须过 | T-NET-01、T-NET-02、T-NET-05、T-SEC-01、T-MOM-01 |
-| **P1** | 影响主要使用路径 | T-MODEL-01～06、T-NET-03、T-MOM-02～04、T-UI-01、T-UI-05、T-UI-07 |
+| **P1** | 影响主要使用路径 | T-MODEL-01～06、T-NET-03、T-MOM-02～04、T-WLD-01、T-UI-01、T-UI-05 |
 | **P2** | 边界与兼容性 | 其余（含 T-NET-07） |
 
 ---
@@ -207,6 +207,20 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 - **预期**：停止期间如实说"来源不可用"，不编数据。
 - **要记录**：重启 MOM-MCP 后，下一次调用是否自动重连、是否需要重启 AgentPod。stdio 传输有"下一次调用再拉起"的设计并有测试；**HTTP 传输是否同样自动恢复，我没有核对过**。
 
+
+### T-WLD-01　同一业务域只绑定一个来源、切换与部署锁　P1
+
+- **背景**：同一业务域同一时刻只绑定一个外部来源，不再有“桌面只读对照源”；部署阶段用 `AGENTPOD_WORLD_LOCK=1` 把切换收起来。这一项只在自动测试和本机假世界上验证过，没有在真实部署上验证。 [配置说明](WORLD_ADAPTER.md)
+- **前置**：部署的世界清单里如果还有 `comparisonOf`（旧配置里的对照源），先看下面“旧配置迁移”一步；这次改动会让它在加载时报错。
+- **旧配置迁移**：用旧清单启动，预期清单被拒绝加载，报错写明第几项、`comparisonOf 已移除`；设置页能看到配置错误，不能静默忽略。把 `comparisonOf` 字段删掉、把不用的来源断开或从清单里去掉，刷新适配器后恢复。**记录**：报错原文，以及此前依赖对照源的桌面表现（`GET /api/desktops` 里的 `affectedWorlds`）。
+- **锁关着（开发形态）**：设置页能断开、再连接；同业务域已有已连接来源时，连接另一个会提示切换，确认后旧的断开、新的连上。
+- **锁开着**：设置 `AGENTPOD_WORLD_LOCK=1` 后重启。
+  1. `GET /api/world/overview` 带 `bindingLocked: true`，设置页没有连接 / 断开 / 切换 / 接入按钮，有一条锁定说明。
+  2. 带登录会话调用 `PUT /api/world/<某世界>/connection`、`POST /api/world/mom/connect`、`POST /api/world/mom/discover`、`POST /api/world/mcp/discover`，**每个都应返回 403**，响应里 `locked: true`，且不含地址、端口、令牌。调用前后 `.agentpod_world_policy.json` 的内容不变。
+  3. 操作开关、测试连接、刷新仍可用。
+  4. 取值只认 `1`：设成 `true` 不应锁定。
+- **通过标准**：上面各项与预期一致；锁开着时世界的连接状态在整个过程中没有任何变化。
+- **要记录**：锁开关前后的设置页截图（不含地址与令牌）、四个入口的状态码、`.agentpod_world_policy.json` 的前后比对结果。
 ---
 
 ## 5. 网络与部署（需要 Cloudflare Tunnel 与公网域名）
@@ -311,15 +325,6 @@ AGENTPOD_HOST=0.0.0.0 node server.ts
 
 - **步骤**：在 Safari 与 Firefox 上完整走一遍：登录、新建桌面设计、预览、全屏、固化、运行态。
 - **预期**：功能一致。重点看：沙箱 iframe 的页面内策略是否生效、预览是否正常渲染。
-
-### T-UI-07　双世界桌面：页面实际发参与读回　P1
-
-- **前置** 在获授权的验收环境准备 MOM 工单快照和站点绑定的仿真，各提供一张可读工单，仿真工单应在快照中不可见。先按 T-MOM-01 验证每个连接。远程连接在 `.agentpod_worlds.json` 配置各自的 HTTPS `/mcp` 地址，以 `tokenEnv` 引用只读凭据。用实际配置的两档模型生成页面。
-- **发现检查** 保留快照为权威世界 `mom`，在仿真连接配置 `"comparisonOf": "mom"`。检查两张 World Card 的 `domain.id` 和 `GET /api/desktops/worlds`，预期两边在桌面均可用，普通会话只发现权威世界。在隔离环境省略 `comparisonOf` 做负向对照，确认两个同域权威连接都被拒绝。 [配置说明](WORLD_ADAPTER.md)
-- **步骤** 两个来源均可用时，用真实模型完成设计对话、生成预览、固化和运行态。预览与固化后各输入两张测试工单并点击查询，在浏览器网络面板检查 `preview-invoke` 和 `/:id/invoke` 实际发出的绑定 ID、参数及脱敏回包。与事先用卡片直接读出的结果比对。
-- **通过标准** 页面请求按卡片声明用正确参数和世界。快照查找应发送 `order_number`；若仿真使用工单计划查询，按其卡片发送 `work_order`。两个阶段都应读回正确来源的数据。用未声明的参数做负向对照应收到 `INVALID_ARGUMENT`；去快照查仿真专属工单应收到 `NOT_VISIBLE`，页面如实展示不能读取的状态。核对实际请求，Manifest 归一后的字段仅作为其中一项证据。
-- **本地对照** 用 MOM-MCP `4fca820`、合成数据和受控页面在 Chromium 实测。两世界同时接入时，预览和运行态都查到快照 `WO-123` 的迟交证据 1800 秒和仿真 `WO-1` 的计划数量 10。错域工单返回 `NOT_VISIBLE`，未声明参数返回 `INVALID_ARGUMENT`。真实模型生成页面仍待复测。部署回填时记录版本、来源、操作、请求字段、HTTP 状态及页面反馈。 [MOM-MCP D9.4](https://github.com/Grant-Huang/MOM-MCP/blob/master/docs/acceptance/DEPLOYMENT_TEST_CHECKLIST.md#agentpod-会议纪要模型与桌面的补充验收)
-- **要记录**：浏览器与版本，以及与 Chromium 不同的任何表现。
 
 ---
 
