@@ -258,7 +258,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 - 接 MOM-MCP 的本机进程时 `args` 写 `["stdio", "--world-protocol", "--world-run", "<RUN>"]`：运行在服务端启动参数里绑定，AgentPod 配置里没有 `runId`。
 - `env` 放字面值（不要放密钥）；密钥用 `envFromHost` 按名字从 AgentPod 自身环境传给子进程，其余环境变量一律不传。
 - 服务端说 World Protocol，选哪个世界/运行由服务端自己的启动参数决定，AgentPod 配置里**没有 runId**。
-- `type` 目前只有 `"mcp-world"`。旧的 `"mom-mcp"` 已移除，配置里写它会得到带迁移提示的明确报错（改用 `mcp-world`，`args` 写 `["stdio","--world-protocol","--world-run","<RUN>"]` 并删掉 `runId`）。
+- `type` 目前只有 `"mcp-world"`。
 - 接入新服务前先跑一致性检查（协议文档 §7）。
 - **`domain`（可选）：声明这条连接属于哪个业务域**，取值 `mes` / `erp` / `scm` / `crm` / `qms` / `wms` / `plm` / `other`（目录在 `src/shared/worldDomains.ts`）。作用：
   - 没有详细卡片的世界（基础卡片）自己说不出业务域，不声明就**无法参加“每个业务域只有一个权威来源”的检查**；声明后才会参加。

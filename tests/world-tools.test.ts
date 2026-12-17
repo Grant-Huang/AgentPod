@@ -37,8 +37,6 @@ describe('parseWorldConfig', () => {
     assert.throws(() => parseWorldConfig({ worlds: [entry({ id: 'bad id!' })] }), /第 1 项.*id/);
     assert.throws(() => parseWorldConfig({ worlds: [entry(), entry()] }), /第 2 项.*重复/);
     assert.throws(() => parseWorldConfig({ worlds: [entry({ type: 'x' as any })] }), /type/);
-    // 已删除的过渡兼容层：给出迁移提示，而不是含糊的 type 错误
-    assert.throws(() => parseWorldConfig({ worlds: [entry({ type: 'mom-mcp' as any })] }), /已移除.*mcp-world.*--world-protocol/);
     // 运行/世界由服务端启动参数决定，配置里没有 runId 这个概念
     assert.equal(parseWorldConfig({ worlds: [entry()] }).length, 1);
     assert.throws(() => parseWorldConfig({ worlds: [entry({ args: [1] as any })] }), /args/);
