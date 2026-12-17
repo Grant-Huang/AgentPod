@@ -124,3 +124,68 @@ describe('稳定提示头（用真实的认知存储）', () => {
     assert.equal(tasteLines().length, 8, '头部文本也只有 8 条');
   });
 });
+
+// ---------------------------------------------------------------------------
+// Direct（单轮、不带工具）头部：按字符预算按行取，不在句子中间切开，手写 / 内置优先
+// 背景：以前是把完整头部 slice(0, 600)，Soul 先占掉约 356 个字符，剩下的位置只够看到最新的一两条规范，
+// 还会在句子中间被截断；自动蒸馏的规则一多，内置规范就完全看不到。
+// ---------------------------------------------------------------------------
+describe('rankTasteRulesForHeader（排队顺序，Direct 与完整头部共用）', () => {
+  it('手写 / 内置在自动蒸馏之前；同级按权重，权重相同新的在前', () => {
+    const rs = [
+      rule('d-new', 'writing', 'ab_compare', 5),
+      rule('m-1', 'charts', 'manual', 4),
+      rule('b-1', 'slides', 'built_in', 5),
+      rule('d-old', 'html_ui', 'ab_compare', 5),
+    ];
+    assert.deepEqual(ids(cognition.rankTasteRulesForHeader(rs)), ['b-1', 'm-1', 'd-new', 'd-old']);
+  });
+
+  it('同一维度先只排 perDimension 条，被跳过的统一排到最后（不丢弃）', () => {
+    const rs = [rule('w1', 'writing', 'built_in'), rule('w2', 'writing', 'built_in'), rule('c1', 'charts', 'built_in')];
+    const out = ids(cognition.rankTasteRulesForHeader(rs, 1));
+    assert.deepEqual(out, ['w1', 'c1', 'w2']);
+    assert.equal(out.length, rs.length, '只是排队，不删任何规则');
+  });
+});
+
+describe('buildDirectHeader（Direct 路径的头部）', () => {
+  /** 头部里 Taste 规范那几行（"- [维度] 规范"） */
+  const direct = (n: number) => cognition.buildDirectHeader(n);
+  const tasteOf = (h: string) => h.split('\n').filter((l) => l.startsWith('- ['));
+
+  it('预算足够大时：Soul 几行与完整稳定头部逐字相同，完整头部里的每条规范 Direct 也都有（只是排序按优先级）', () => {
+    const full = cognition.buildCognitivePromptBlocks({ queryText: '周报' }).stableHeader.split('\n');
+    const d = direct(100000).split('\n');
+    const taste = full.indexOf('## 审美与品味契约 (Taste)');
+    assert.deepEqual(d.slice(0, taste), full.slice(0, taste), 'Soul 部分一字不改');
+    for (const l of full.slice(taste)) assert.ok(d.includes(l), `Direct 缺了完整头部里的「${l.slice(0, 20)}…」`);
+  });
+
+  it('任意预算下总长不超过预算，且每一行都是完整的一行（不在句子中间切开）', () => {
+    // 所有可能出现的整行 = 预算足够大时的全部行
+    const allLines = new Set(direct(100000).split('\n'));
+    for (const n of [0, 10, 100, 300, 356, 400, 500, 600, 700, 900]) {
+      const h = direct(n);
+      assert.ok(h.length <= n, `预算 ${n}：实际 ${h.length}`);
+      for (const l of h.split('\n').filter(Boolean)) assert.ok(allLines.has(l), `预算 ${n}：出现了被切开的行「${l.slice(0, 20)}…」`);
+    }
+  });
+
+  it('只放得下 Soul 时不留空的 Taste 标题', () => {
+    const h = direct(400);
+    assert.ok(!h.includes('Taste'), '一条规范都放不下，就不放标题');
+  });
+
+  it('自动蒸馏的规则再多，内置规范也排在前面（以前 3 条蒸馏规则就让 Direct 只剩 1 条被截断的内置）', () => {
+    for (const t of ['技术设计描述必须显式拆解架构组件', '决议类沟通必须输出动作量化指标截止节点负责人', '商务汇报必须先给结论再给依据']) {
+      cognition.upsertTasteRule({ dimension: 'writing', rule: t, source: 'ab_compare', weight: 5 });
+    }
+    const lines = tasteOf(direct(600));
+    assert.ok(lines.length >= 1, '600 预算下至少放得下一条');
+    // 放进来的每一条都排在所有蒸馏规则之前，或者全是内置：不能出现「蒸馏在前、内置没有」
+    const firstBuiltIn = cognition.DEFAULT_TASTE_RULES[0].rule.slice(0, 12);
+    assert.ok(lines[0].includes(firstBuiltIn) || !lines.some((l) => l.includes('技术设计描述')), '内置规范先于自动蒸馏的规则');
+    assert.ok(!lines.some((l) => l.includes('技术设计描述')), '600 预算下不该让蒸馏规则顶掉内置规范');
+  });
+});

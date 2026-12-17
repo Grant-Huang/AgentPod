@@ -3,7 +3,7 @@
  * 只使用轻量上下文（最近 4 轮压缩历史 + Soul/Taste 稳定头，不含全量记忆与组织知识）。
  */
 import type { GatewaySettings, StreamEvent, TableProfile, TokenUsage, UploadedDocumentContext } from '../../src/shared/types.ts';
-import { buildCognitivePromptBlocks } from '../cognition.ts';
+import { buildDirectHeader } from '../cognition.ts';
 import { type GatewayTurnMessage, invokeGatewayModel } from '../gateway.ts';
 import { DIRECT_SYSTEM_PROMPT, parseDirectProtocol } from './router.ts';
 import type { DirectProtocolResult } from './router.ts';
@@ -57,7 +57,8 @@ export async function runDirect(params: {
 }): Promise<DirectResult> {
   const { prompt, history, settings, tables, docs, allowRoute, emit, startedAt } = params;
 
-  const header = buildCognitivePromptBlocks({ queryText: prompt }).stableHeader.slice(0, HEADER_CHARS);
+  // 按行取、不在句子中间切开；手写 / 内置规范优先（见 buildDirectHeader）
+  const header = buildDirectHeader(HEADER_CHARS);
   const ctxLine =
     tables.length + docs.length > 0
       ? `当前会话已载入：${tables.length} 张数据表（${tables.map((t) => t.tableName).slice(0, 5).join('、') || '无'}）、${docs.length} 份文档（${docs.map((d) => d.fileName).slice(0, 5).join('、') || '无'}）。\n` +
