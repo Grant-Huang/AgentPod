@@ -121,7 +121,7 @@
 | F-DSK-02 | 创建桌面首屏只有一个输入框，不选模型、分类、数据源 | `src/components/DesktopDesignIntro.tsx`、`src/components/DesktopDesignSessionView.tsx` | 无专门测试 | B |
 | F-DSK-03 | 桌面规格与可生成判定：`ready` / `ready_with_gaps` / `blocked` 由服务端确定，数据缺口允许带缺口生成，信息缺口必须先补 | `src/shared/desktopSpec.ts`、`server/desktopDesigner.ts`、`server/desktopRoutes.ts` | `tests/desktop-spec.test.ts` | A |
 | F-DSK-04 | 对话先行：「可生成」卡片是唯一生成入口，文字「生成吧」不触发；输入框只有一个发送按钮 | `src/components/DesktopDesignOfferCard.tsx`、`src/shared/desktopConversation.ts` | `tests/desktop-conversation.test.ts`（卡片状态判定，含规格变化后卡片过期） | A；B（模型为脚本化） |
-| F-DSK-05 | 版本号取代「第几轮」，固化时沿用候选编号 | `src/components/DesktopDesignRoundCard.tsx`、`src/shared/desktopTypes.ts` | `tests/desktops.test.ts` | A |
+| F-DSK-05 | 候选用版本号标识，固化时沿用候选编号 | `src/components/DesktopDesignRoundCard.tsx`、`src/shared/desktopTypes.ts` | `tests/desktops.test.ts` | A |
 | F-DSK-06 | 右侧桌面预览面板，支持全屏（页内覆盖层，iframe 不重挂载） | `src/components/DesktopDesignPreviewPanel.tsx` | — | B；非 Chromium、真实生成页面 C |
 | F-DSK-07 | 窄屏「对话 \| 预览」分段切换 | `src/components/DesktopDesignPreviewPanel.tsx`、`src/components/DesktopDesignSessionView.tsx` | — | B（仅 Chromium） |
 | F-DSK-08 | 输入法组合输入时 Enter 不误发送 | `src/shared/ime.ts` | `tests/ime.test.ts` | A；真实中文输入法 C |

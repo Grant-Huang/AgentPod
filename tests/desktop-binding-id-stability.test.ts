@@ -51,7 +51,7 @@ describe('绑定 ID 全程保持不变', () => {
     (await fetch(`${baseUrl}${url}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).json() as Promise<any>;
 
   it('预览规整、固化响应、读回详情里的绑定 ID 一致，且都是设计器起的名字', async () => {
-    const raw = { worldIds: ['mom-sc'], operations: [{ id: 'shift_capacity', worldId: 'mom-sc', operationId: OP, mode: 'query' }], intents: [], acceptsParams: [] };
+    const raw = { worldIds: ['world-b'], operations: [{ id: 'shift_capacity', worldId: 'world-b', operationId: OP, mode: 'query' }], intents: [], acceptsParams: [] };
     const preview: DesktopManifest = (await verifyAndNormalizeManifest(raw, registry)).manifest;
     const sol = await post('/api/desktops/solidify-round', { html: '<html><body>x</body></html>', manifest: preview, name: 'T', prompt: 'p' });
     const detail = await (await fetch(`${baseUrl}/api/desktops/${sol.desktop.id}`)).json() as { desktop: OperationsDesktop };
@@ -64,7 +64,7 @@ describe('绑定 ID 全程保持不变', () => {
   });
 
   it('GET 详情没有 activeVersion 字段：激活版本要按 activeVersionId 从 versions 里取', async () => {
-    const m = (await verifyAndNormalizeManifest({ worldIds: ['mom-sc'], operations: [{ id: 'a', worldId: 'mom-sc', operationId: OP, mode: 'query' }], intents: [], acceptsParams: [] }, registry)).manifest;
+    const m = (await verifyAndNormalizeManifest({ worldIds: ['world-b'], operations: [{ id: 'a', worldId: 'world-b', operationId: OP, mode: 'query' }], intents: [], acceptsParams: [] }, registry)).manifest;
     const sol = await post('/api/desktops/solidify-round', { html: '<html><body>x</body></html>', manifest: m, name: 'T2', prompt: 'p' });
     const detail = await (await fetch(`${baseUrl}/api/desktops/${sol.desktop.id}`)).json() as Record<string, any>;
     assert.equal('activeVersion' in detail, false);

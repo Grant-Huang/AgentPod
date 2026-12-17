@@ -27,14 +27,14 @@ const world = (worldId: string, status: 'ok' | 'conflict' | 'unavailable', reaso
 describe('withAffectedWorlds：标注绑定的世界当前不可用', () => {
   it('冲突、不可用、已移出配置的世界都被标出，并带上固定说明；可用的世界不标', async () => {
     const reg = fakeReg(async () => [
-      world('mom', 'conflict', '业务域「mes」被多个世界声明（mom、mom-sc），已全部拒绝使用'),
-      world('mom-sc', 'unavailable'),
+      world('world-a', 'conflict', '业务域「mes」被多个世界声明（world-a、world-b），已全部拒绝使用'),
+      world('world-b', 'unavailable'),
       world('odoo', 'ok'),
     ]);
-    const out = await withAffectedWorlds([summary('d1', ['mom', 'odoo', 'mom-sc', 'gone']), summary('d2', ['odoo'])], reg);
+    const out = await withAffectedWorlds([summary('d1', ['world-a', 'odoo', 'world-b', 'gone']), summary('d2', ['odoo'])], reg);
     assert.deepEqual(out[0].affectedWorlds?.map((w) => [w.worldId, w.reason]), [
-      ['mom', '业务域「mes」被多个世界声明（mom、mom-sc），已全部拒绝使用'],
-      ['mom-sc', '世界服务当前不可用'],
+      ['world-a', '业务域「mes」被多个世界声明（world-a、world-b），已全部拒绝使用'],
+      ['world-b', '世界服务当前不可用'],
       ['gone', '该世界已不在外部世界配置中'],
     ]);
     assert.equal(out[1].affectedWorlds, undefined, '绑定的世界都可用：不带该字段');
@@ -49,13 +49,13 @@ describe('withAffectedWorlds：标注绑定的世界当前不可用', () => {
   });
 
   it('读总览失败：原样返回桌面列表，不让标注影响列表', async () => {
-    const list = [summary('d1', ['mom'])];
+    const list = [summary('d1', ['world-a'])];
     const out = await withAffectedWorlds(list, fakeReg(async () => { throw new Error('boom'); }));
     assert.deepEqual(out, list);
   });
 
   it('读总览太慢：超时后原样返回，不拖住桌面列表', { timeout: 10_000 }, async () => {
-    const list = [summary('d1', ['mom'])];
+    const list = [summary('d1', ['world-a'])];
     const started = Date.now();
     const out = await withAffectedWorlds(list, fakeReg(() => new Promise<Overview>(() => {})));
     assert.deepEqual(out, list);
@@ -72,13 +72,13 @@ describe('GET /api/desktops：列表带 affectedWorlds', () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'deskaffected-'));
     const store = new DesktopStore(path.join(dir, '.agentpod_desktops.json'));
     const manifest: DesktopManifest = {
-      worldIds: ['mom'],
-      operations: [{ id: 'op1', worldId: 'mom', operationId: 'mes.work_order.find', label: '查工单', mode: 'query', access: 'read' }],
+      worldIds: ['world-a'],
+      operations: [{ id: 'op1', worldId: 'world-a', operationId: 'mes.work_order.find', label: '查工单', mode: 'query', access: 'read' }],
       intents: [], acceptsParams: [],
     };
     store.createActive({ name: '工单桌面', description: 'd', category: 'mes_form', prompt: 'p', summary: 's', html: '<html></html>', manifest });
     const app = express();
-    const registry = fakeReg(async () => [world('mom', 'conflict', '业务域冲突说明')]) as unknown as WorldRegistry;
+    const registry = fakeReg(async () => [world('world-a', 'conflict', '业务域冲突说明')]) as unknown as WorldRegistry;
     app.use('/api/desktops', desktopRouter({ store, registry }));
     server = await new Promise((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
@@ -94,7 +94,7 @@ describe('GET /api/desktops：列表带 affectedWorlds', () => {
   it('桌面列表里受影响的桌面带说明；存储里不保存该字段', async () => {
     const body = await (await fetch(`${baseUrl}/api/desktops`)).json() as { desktops: DesktopSummary[] };
     assert.equal(body.desktops.length, 1);
-    assert.deepEqual(body.desktops[0].affectedWorlds, [{ worldId: 'mom', label: '世界 mom', reason: '业务域冲突说明' }]);
+    assert.deepEqual(body.desktops[0].affectedWorlds, [{ worldId: 'world-a', label: '世界 world-a', reason: '业务域冲突说明' }]);
     // 标注只在列表接口里按当时的世界状态计算，不写进存储
     const stored = new DesktopStore(path.join(dir, '.agentpod_desktops.json'));
     assert.equal(stored.list()[0].affectedWorlds, undefined);

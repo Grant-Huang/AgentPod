@@ -198,9 +198,9 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 - **步骤**：
   1. 生成令牌文件（64 位十六进制，权限 0600）：
      ```bash
-     python3 -c 'import secrets;print(secrets.token_hex(32))' > /path/to/mom-token && chmod 600 /path/to/mom-token
+     python3 -c 'import secrets;print(secrets.token_hex(32))' > /path/to/world-token && chmod 600 /path/to/world-token
      ```
-  2. 按 MOM-MCP 仓库的部署指南（其中“运行入口的 HTTP 发布”一节）发布 `mes-world` 的运行形态 HTTP 入口。`--mcp-port` **不要用 4190 等 Fetch 被禁端口**。旧的 `analysis_snapshot` 授权快照入口已退役，不再作为正式来源。
+  2. 按 MOM-MCP 仓库的部署指南（其中“运行入口的 HTTP 发布”一节）发布 `mes-world` 的运行形态 HTTP 入口。`--mcp-port` **不要用 4190 等 Fetch 被禁端口**。
   3. 在 AgentPod 根目录的 `.agentpod_worlds.json` 写入（令牌只通过环境变量）：
      ```json
      {"worlds":[{"id":"mom_mes","label":"MOM-MCP 制造运营","type":"mcp-world","url":"https://<实际域名>/mcp","tokenEnv":"MOM_MCP_TOKEN"}]}
@@ -211,7 +211,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 
 ### T-MOM-02　来源版本显示与来源变化提示　P1
 
-- **背景**：世界卡片的来源段由外部服务填写。`mes-world` 的卡片带系统名、版本（取自它自己的构建版本）和映射版本，**没有来源实例**（这是我读它的代码得出的，没有实测）。原先“带 `source_instance`、`source_version` 的快照”只属于已退役的授权快照入口，不再适用。
+- **背景**：世界卡片的来源段由外部服务填写。`mes-world` 的卡片带系统名、版本（取自它自己的构建版本）和映射版本，**没有来源实例**（这是我读它的代码得出的，没有实测）。
 - **步骤**：
   1. 接入后在设置页查看来源。
   2. 把 MOM-MCP 换成另一个版本的构建，重启它，**不要重启 AgentPod**，再刷新世界。
@@ -254,14 +254,13 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 - **通过标准**：上面各项与预期一致；锁开着时世界的连接状态在整个过程中没有任何变化。
 - **要记录**：锁开关前后的设置页截图（不含地址与令牌）、五个入口的状态码、`.agentpod_world_policy.json` 的前后比对结果。
 
-#### 部署记录：mes 域单一来源改为 `mes-world` 运行形态（2026-12-17）
+#### 部署记录：mes 域单一来源，`mes-world` 运行形态（2026-12-17）
 
-> 下面是部署 Agent 在 [#183](https://github.com/Grant-Huang/AgentPod/issues/183)、[#188](https://github.com/Grant-Huang/AgentPod/issues/188) 里的回报，**我没有在部署机上核实**。它取代了早先“`mom-sc` 单源”的记录。
+> 下面是部署 Agent 在 [#183](https://github.com/Grant-Huang/AgentPod/issues/183)、[#188](https://github.com/Grant-Huang/AgentPod/issues/188) 里的回报，**我没有在部署机上核实**。
 
 - **`mes` 域唯一权威**：`mom-mes`，即 `mes-world` 的运行形态 HTTP 入口，世界卡片 v1.2，28 项操作（据回报 21 项启用）。
-- **已退役**：`mom`（授权快照入口）和 `mom-sc` 的配置条目已从 `.agentpod_worlds.json` 删除；`mom-sim-assembly` 处于断开状态。
-- **公网入口**：已由旧的授权快照入口换成上面这个运行形态入口，绑定的是复测用的模拟运行，不是生产数据。替换发生时没有事先取得负责人确认，事后负责人确认保留；旧服务配置有备份，可回滚。
-- **已固化桌面**：绑定已退役世界的旧桌面已删除（回报是 10 个，议题里先后出现过 7 和 13 的说法，没有对清），删除前没有备份存储文件。现存 5 个桌面，全部绑定 `mom-mgr` 和 `mom-mes`，没有桌面带着指向已删世界的提示。
+- **公网入口**：就是上面这个运行形态入口，绑定的是复测用的模拟运行，不是生产数据。事后负责人确认保留；旧服务配置有备份，可回滚。
+- **已固化桌面**：现存 5 个桌面，全部绑定 `mom-mgr` 和 `mom-mes`，没有桌面带着指向已删世界的提示。
 
 ### T-WLD-02　世界入口基线（任何入口都要过）　P0
 

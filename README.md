@@ -24,7 +24,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、OpenRouter、**智谱 GLM（Coding Plan）、DeepSeek、MiniMax（大陆版）**、本地模型（Ollama / vLLM / LM Studio）及自定义端点。MiniMax 轻量预设以 MiniMax-M3 开头，重推理预设以 MiniMax-M4 开头。
 - **Thinking 强度可配置**：统一等级 off/low/medium/high/max，轻量档默认关闭、重推理档默认 high；各模型的实际请求参数由 `server/model-capabilities.json` 声明（可用 `.agentpod_model_overrides.json` 覆盖），不支持的等级自动就近降级，未收录的模型不下发任何思考参数；智谱 GLM 使用 Coding Plan 预设，轻量档为 `glm-5.3-flash`、强推理档为 `glm-5.4`（未用真实套餐密钥实测）。
 - **本地模型分档地址**：轻量档与升级档可指向不同端口（`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL`，未设置时回退 `LOCAL_LLM_BASE_URL`，再回退内置默认：轻量 `8201` / 重推理 `8200`）；**全局默认模型即为本地 Qwen**：轻量档 `qwen3.8-9b`、重推理档 `qwen4-35b-a3b`；浏览器里已保存过设置的用户沿用原设置，可在「模型网关」页签点击恢复默认。
-- **OpenAI 兼容端点兼容性处理**：发送工具定义前将 Gemini 风格的大写 schema `type`（如 `OBJECT`）规范化为标准小写；本地 provider 不再把 Base URL 当作 API Key，仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization`；MiniMax 的 `<think>` 推理内容被分离/剥离。
+- **OpenAI 兼容端点兼容性处理**：发送工具定义前将 Gemini 风格的大写 schema `type`（如 `OBJECT`）规范化为标准小写；本地 provider 仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization`；MiniMax 的 `<think>` 推理内容被分离/剥离。
 
 ### 2. 多工作表 Excel→SQLite 分析与 A2UI 联动看板 (`server/excelToSql.ts`)
 - 上传 `.xlsx/.xls` 后，每个工作表自动转为内存 SQLite 关系表，并提取结构化列画像与样本行。
@@ -219,7 +219,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 | `ZHIPU_API_KEY` | 智谱 Coding Plan 套餐专用 Key；预设 Base URL 为 `https://open.bigmodel.cn/api/coding/paas/v4` | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `DEEPSEEK_API_KEY` | DeepSeek（`api.deepseek.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
 | `MINIMAX_API_KEY` | MiniMax 大陆版（`api.minimaxi.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
-| `CUSTOM_LLM_API_KEY` | 自定义 OpenAI 兼容端点 Bearer Token | 仅服务端环境变量（不再提供 UI 入口） |
+| `CUSTOM_LLM_API_KEY` | 自定义 OpenAI 兼容端点 Bearer Token | 仅服务端环境变量 |
 | `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` | 本地**轻量档**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8201/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_ESCALATION_BASE_URL` | 本地**升级档（重推理）**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8200/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
 | `LOCAL_LLM_BASE_URL` | 本地推理的通用默认地址（默认 `http://localhost:11434/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |

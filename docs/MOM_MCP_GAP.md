@@ -1,6 +1,6 @@
 # MOM-MCP 对接缺口记录（Gap）
 
-> 第五次核对：MOM-MCP 仓库 `master` 提交 `6329d80`（2026-12-17）。新增统一入口 `mes-world`（#402、#403）和五桌面的 18 项只读读取（#406），写法见 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §8.3a。我读了它的源码和文档，没有运行；两处仍是缺口：班次产能在 `mes-world` 里未接入、`mes-world` 只有 stdio 没有 HTTP，已向 MOM-MCP 提出（[#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)，班次产能与只保留运行形态；HTTP 一项我还没有提）。
+> 第五次核对：MOM-MCP 仓库 `master` 提交 `6329d80`（2026-12-17）。新增统一入口 `mes-world`（#402、#403）和五桌面的 18 项只读读取（#406），写法见 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §8.3a。我读了它的源码和文档，没有运行；当时记下的两处缺口已在 MOM-MCP 一侧关闭：班次产能已接入 `mes-world`（[#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)），`mes-world` 的 HTTP 入口已可用（[#409](https://github.com/Grant-Huang/MOM-MCP/issues/409)）；这两项的现状以 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §8.3a 为准（核对到 MOM-MCP `ad46c98`）。
 > **时点快照，不是长期事实。** 基线：MOM-MCP 仓库 `master` 提交 `4876663`（2026-12-13）；G1 在 `df1e164`（同日）复核过。
 > 第四次核对（#119）：部署 agent 用 MOM-MCP `1742bb2`（含 #353 的 `ca493f0`）在**测试场景**里验证了 G7 至 G12 的大部分，数据由其自行登记，不是真实工厂；我核对了该提交号确含 `ca493f0`，但没有复跑，原始输出只在 #119 的评论里。
 > 第三次核对：MOM-MCP 仓库 `master` 提交 `25b5edf`（2026-12-15），含 #353；上面 G7 至 G12 的状态按此更新，我只在代码里确认了操作名、契约名和测试断言，没有自己复跑。
@@ -18,7 +18,7 @@
 | 新增联合启动脚本：一条命令同时拉起工作台与带令牌的 MCP 监听；`/MCP` 与 `/mcp` 都可用，无令牌或令牌错返回 401 | #288 | 部署方式明确，AgentPod 只需要填地址和令牌 |
 | `/MCP` 默认发布 World Protocol 工具（`world.describe` / `observe` / `subscribe` / `query`），不再需要显式旗标 | MOM-MCP#289 | 默认部署即可被 AgentPod 使用，缺口 G1 关闭 |
 | 设计文档把分工写成与我们商定的一致：来源绑定、快照刷新与过期撤权、令牌签发、服务运行都归 MOM-MCP 部署方；AgentPod 不启动、不回收服务，不维护来源，来源不可用时不替代 | 其设计文档 | 与 AgentPod 的「不回退」「只收窄不拓宽」一致 |
-| 受信部署方加 `--world-analysis-reads` 后，多出三个只读分析操作：`mes.work_order.read_plan`（工单计划）、`mes.production.read_cycle_standard`（标准节拍）、`mes.equipment.read_calendar`（班次与设备日历） | MOM-MCP 的 world 分析读取实现与协议测试 | 试算需要的班次、标准工时、需求有了读取通道；**通道通了不等于数据有**，见 §3 的 G7 至 G12 |
+| 受信部署方在 `mes-world` 上打开对应的桌面读取开关后，多出三个只读分析操作（原先的 `--world-analysis-reads` 已被 MOM-MCP 删除；开关与这三个操作的逐项对应我没有核对）：`mes.work_order.read_plan`（工单计划）、`mes.production.read_cycle_standard`（标准节拍）、`mes.equipment.read_calendar`（班次与设备日历） | MOM-MCP 的 world 分析读取实现与协议测试 | 试算需要的班次、标准工时、需求有了读取通道；**通道通了不等于数据有**，见 §3 的 G7 至 G12 |
 | 新增 `mes.production.read_shift_capacity_snapshot`：按产线、班次、当地日期返回服务端合成的班次产能快照，卡片声明 `produces: "shift_capacity_snapshot@1"`；班次与人员登记走场景的 `analysis_plan.shift_capacity`；操作只在显式启用分析读取、有站点与运行绑定、且已登记班次的连接上出现 | MOM-MCP#353 | AgentPod 的会话与桌面试算终于有了快照来源；**是否能出数取决于部署方有没有登记**，缺的字段如实缺失 |
 
 ## 2. 本次实测结果（AgentPod 真实代码对 MOM-MCP 真实二进制）
@@ -31,7 +31,7 @@
 | stdio，**不带** `--world-card-v1-2`（基线 `4876663` 时的默认形态） | **C01 失败，0 项通过**（"MCP 协议错误"）。**此行已过时**：MOM-MCP#289 之后默认就带 World Protocol，见 G1 |
 | HTTP `/mcp`，带令牌 | 与 stdio 带参数一致：11 / 0 / 2 / 2 |
 | HTTP `/MCP`（大写） | 同上 |
-| HTTP 不带令牌 / 令牌错 | 来源回 401。AgentPod 提示「MCP 服务拒绝了访问凭据（HTTP 401）」，不泄露细节（早期版本 401 与 403 合并成同一句，已拆开，见 `docs/WORLD_ADAPTER.md` §9.1） |
+| HTTP 不带令牌 / 令牌错 | 来源回 401。AgentPod 提示「MCP 服务拒绝了访问凭据（HTTP 401）」，不泄露细节（401 与 403 是两句不同的固定说明，见 `docs/WORLD_ADAPTER.md` §9.1） |
 
 卡片内容：`cardVersion` / `cardRevision` / `domain` / `source` / `identifiers` / `operations`。
 `source` 为 `{system: "openmes", label: "OpenMES", version: "unknown", mappingVersion: "analysis-snapshot-v1"}`，无 `instance`（演示快照没填）。

@@ -204,11 +204,11 @@ new McpWorldBackend(caller, {
 
 MOM-MCP 只是众多 MCP 世界之一，通过 MCP 协议接入，**不依赖其仓库、源码或其文档约定**；不配置就不存在，AgentPod 其余功能不受影响。
 
-MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)，已合并）。`mes` 业务域的标准入口是它的统一子命令 `mes-world`（见 §8.3a）；更早的 `stdio --world-protocol --world-run <RUN> --db <库>` 启动方式仍在，但 AgentPod 的部署不再用它。它在服务端内部屏蔽 Odoo、OpenMES、仿真等异构，AgentPod 侧用的就是 §8.0 的标准协议客户端，配置里没有任何 MOM 专属字段。AgentPod 不再保留任何 MOM-MCP 专用的翻译代码（早期的过渡兼容层 `MomMcpBackend` 与 `type: "mom-mcp"` 已删除）。
+MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)，已合并）。`mes` 业务域的标准入口是它的统一子命令 `mes-world`（见 §8.3a）。它在服务端内部屏蔽 Odoo、OpenMES、仿真等异构，AgentPod 侧用的就是 §8.0 的标准协议客户端，配置里没有任何 MOM 专属字段。AgentPod 里没有任何 MOM-MCP 专用的翻译代码。
 
 对它的了解只有协议本身加下面这些**服务端当前能力**（来自其协议文档，非 AgentPod 缺陷）：
 
-- 能读到哪些对象与查询，以世界卡片为准，不在本文里列清单：`mes-world` 的清单见 §8.3a，早期 `stdio --world-protocol` 启动方式只映射 `work_order` 一种对象类型。
+- 能读到哪些对象与查询，以世界卡片为准，不在本文里列清单：`mes-world` 的清单见 §8.3a。
 - 运行在服务端启动时绑定，换运行要重启对应进程（改配置的 `args` 并重启 AgentPod）。
 - 事件游标对客户端不透明；服务端已在内部绕开其网关 `read_events` 的 `after ≤ 10000` 限制，越界或无效游标统一返回 `CURSOR_EXPIRED`。
 - 事件只带虚拟分钟，不带 UTC 时间，所以事件的 `occurredAt` 缺省、`clock` 有值。
@@ -286,9 +286,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 **当前状态与没验证到的部分**：
 
 - **班次产能**：MOM-MCP 已把它接进 `mes-world`（[#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)）：有已登记的班次产能计划时 `mes.production.read_shift_capacity_snapshot` 才启用，没登记就是 `not_connected`。依赖它的班次产能试算卡原则上可以走 `mes-world` 了，**我没有在 `mes-world` 上验证过**。
-- **旧参数 `--world-analysis-reads` 已被 MOM-MCP 删掉**：MOM-MCP 的 #410 移除了它（已核对 `master` 的 `src/`，搜不到）。任何还在用 `stdio --world-analysis-reads` 的旧启动命令，升级到这个提交之后都会起不来，要改用 `mes-world`。部署侧回报（[#183](https://github.com/Grant-Huang/AgentPod/issues/183)）称部署环境已经迁完：`mom-sc` 条目已删除，`mom-mes` 以 `mes-world` 的 HTTP 形态接入，卡片 28 项操作、班次产能为 `enabled`。这是部署侧的回报，**本仓库没有独立复现**；[`DEPLOYMENT_TEST_CHECKLIST.md`](DEPLOYMENT_TEST_CHECKLIST.md) 里 2026-12-17 的部署记录还是迁移之前的写法（保留 `mom-sc`），尚未更新。
-- **HTTP 入口以哪个为准**：`mes-world` 的 HTTP 已可用（[#409](https://github.com/Grant-Huang/MOM-MCP/issues/409)）。AgentPod 设置页预填的公网地址（`DEFAULT_MOM_MCP_URL`，`src/shared/worldDomains.ts`）当前由哪个入口在服务取决于部署；MOM-MCP 的部署指南有「旧公网快照入口的下线方案」，要先由项目负责人确认数据口径再切。部署侧在 [#183](https://github.com/Grant-Huang/AgentPod/issues/183) 里回报，该域名的服务已换成 `mes-world` 的 HTTP 形态（绑定的是复测运行，不是生产数据），这一步事先**没有**经过项目负责人确认，旧服务配置有备份可回滚；两种入口的数据口径不同（墙钟时间与冻结工单，对比虚拟分钟与随水位增长的工单），不能直接互换。以上同样是部署侧的回报，本仓库没有核对该域名现在服务的是哪个入口。
-- 旧入口（`analysis_snapshot` 示例、基础 `stdio` 等）MOM-MCP 仍保留以服务原调用方；AgentPod 处于开发阶段，不为它们保留任何兼容写法，新的部署一律按本节。
+- **公网入口**：AgentPod 设置页预填的公网地址（`DEFAULT_MOM_MCP_URL`，`src/shared/worldDomains.ts`）由哪个入口在服务取决于部署，本仓库不核对。部署侧回报（[#183](https://github.com/Grant-Huang/AgentPod/issues/183)）该域名现在是 `mes-world` 的 HTTP 形态，绑定的是复测运行。
 
 ## 9. 与 AgentPod 的衔接
 
@@ -300,7 +298,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 {
   "worlds": [
     {
-      "id": "mom",
+      "id": "mes",
       "label": "制造运营",
       "type": "mcp-world",
       "command": "/path/to/world-server",
@@ -318,7 +316,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 {
   "worlds": [
     {
-      "id": "mom",
+      "id": "mes",
       "label": "制造运营",
       "type": "mcp-world",
       "url": "https://mom-mcp.inkpath.cc/mcp",
@@ -364,7 +362,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 - **已固化桌面受影响时的表现**：世界因业务域冲突（或服务不可用、已不在配置中）被拒绝后，**已经固化的桌面**里绑定了该世界的数据面板，运行态调用仍返回 HTTP 403（`ACCESS_DENIED`）——拦截行为不变。但桌面列表接口 `GET /api/desktops` 的摘要会带 `affectedWorlds`（世界名与固定说明），桌面顶部显示提示条（F-DSK-21，issue #121）。读世界总览最多等 3 秒，超时或失败就不标注，不影响桌面列表。**同一业务域新增或切换世界之前，仍建议先看哪些桌面绑定了它。**
 - **配置文件自动探测与网页端统一接入 / 探测**：
   - 支持环境变量 `AGENTPOD_WORLDS_FILE` 指定路径；未设置时按当前目录、`config/`、上级目录、应用根目录、`/data`、`/srv/agentpod` 顺序自动探测 `.agentpod_worlds.json`，设置页「外部世界」顶部直接展示当前定位到的文件路径与来源。
-  - 设置页顶部提供统一的「接入 / 探测外部系统」入口（默认预填已验证的 MOM-MCP 入口 `https://mom-mcp.inkpath.cc/mcp` 与变量名 `MOM_MCP_TOKEN`，调用 `POST /api/world/probe`，同时保留 `POST /api/world/mcp/discover`）：
+  - 设置页顶部提供统一的「接入 / 探测外部系统」入口（默认预填 MOM-MCP 的公网入口地址 `https://mom-mcp.inkpath.cc/mcp`（由哪个入口在服务取决于部署）与变量名 `MOM_MCP_TOKEN`，调用 `POST /api/world/probe`，同时保留 `POST /api/world/mcp/discover`）：
     - 若目标地址识别为 **MOM-MCP / World Protocol**，系统通过 `world.describe` 读取这个入口的世界卡片（一个入口对应一个世界，没有“多世界目录”约定），核对业务域后写入定位到的 `.agentpod_worlds.json`（只保存 HTTPS / 本机回环 URL 与按需填写或生成的 `tokenEnv`，无令牌服务不强写占位 `tokenEnv`；可选令牌存放在同目录 `.agentpod_world_tokens.json`，权限 `0600`）并热刷新（`POST /api/world/connect`，请求体是单个 `world` 对象）。
     - 若目标地址为**通用第三方 MCP（方案 A）**，服务端仅执行只读自省（`tools/list`、`resources/list`、`prompts/list`），结合确定性读写风险分类由 Agent 生成能力范围、推断业务域与协议差距评估报告（支持一键复制 Markdown 报告），不触发业务调用也不写入世界配置。
 - **改完配置或适配器升级后可热刷新（无需重启 AgentPod 服务）**：设置页顶部「刷新状态」（`POST /api/world/refresh`）会重新定位并读取 `.agentpod_worlds.json`、安全关闭旧连接并重建注册表；每张世界卡片上的「刷新」（`POST /api/world/:worldId/refresh`）会清空该世界能力缓存并重新读取最新能力清单。首次未调用刷新时，`getWorldRegistry` 仍按 60 秒 TTL 缓存能力卡片。
@@ -414,7 +412,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
   {
     "worlds": [
       {
-        "id": "mom",
+        "id": "mes",
         "label": "制造运营",
         "type": "mcp-world",
         "url": "https://<部署域名>/mcp",

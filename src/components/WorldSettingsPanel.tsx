@@ -298,7 +298,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
     | null
   >(null);
 
-  // 统一接入 / 探测抽屉（默认预填已验证的 MOM-MCP 入口）
+  // 统一接入 / 探测抽屉（默认预填 MOM-MCP 的公网入口地址；该地址由哪个入口在服务取决于部署）
   const [showProbeDrawer, setShowProbeDrawer] = useState(false);
   const [probeUrl, setProbeUrl] = useState(DEFAULT_MOM_MCP_URL);
   const [probeTokenEnv, setProbeTokenEnv] = useState(DEFAULT_MOM_MCP_TOKEN_ENV);
