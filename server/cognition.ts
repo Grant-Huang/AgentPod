@@ -656,6 +656,28 @@ export function buildCognitivePromptBlocks(params: {
   };
 }
 
+/**
+ * 记忆提炼的结果类型，调用方据此决定提示什么：
+ *  - saved：写入了至少一条；
+ *  - nothing_to_save：模型给出了合法回答，判断这段对话没有值得长期记的；
+ *  - parse_failed：模型输出为空、不是合法 JSON，或给出的条目全都缺字段。
+ *    轻量小模型偶发空 / 坏输出是常态，这种情况必须和 nothing_to_save 分开，
+ *    否则用户会误以为「没什么可记」，其实是提炼失败、值得重试。
+ */
+export type MemoryExtractOutcome = 'saved' | 'nothing_to_save' | 'parse_failed';
+
+/** 从模型文本里取出 `memories` 数组；取不到（空文本、没有 JSON、解析失败、不是数组）返回 null。 */
+function parseMemoryExtractJson(text: string): Array<{ key?: string; content?: string; category?: string; scope?: string }> | null {
+  const match = text.match(/\{[\s\S]*\}/);
+  if (!match) return null;
+  try {
+    const parsed = JSON.parse(match[0]) as { memories?: unknown };
+    return Array.isArray(parsed.memories) ? (parsed.memories as Array<{ key?: string; content?: string; category?: string; scope?: string }>) : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function extractMemoryCandidatesWithLLM(params: {
   userPrompt: string;
   assistantReply: string;
@@ -666,6 +688,7 @@ export async function extractMemoryCandidatesWithLLM(params: {
     entry: MemoryEntry;
     action: 'created' | 'updated' | 'disputed';
   }>;
+  outcome: MemoryExtractOutcome;
   usage?: TokenUsage;
 }> {
   const sys = `你是 AgentPod 记忆提炼器（Memory Extractor）。
@@ -697,25 +720,20 @@ export async function extractMemoryCandidatesWithLLM(params: {
     jsonMode: true,
   });
 
-  const match = (resp.text || '').match(/\{[\s\S]*\}/);
-  if (!match) {
-    return { results: [], usage: resp.usage };
+  const items = parseMemoryExtractJson(resp.text || '');
+  if (!items) {
+    return { results: [], outcome: 'parse_failed', usage: resp.usage };
   }
-
-  const parsed = JSON.parse(match[0]) as {
-    memories?: Array<{
-      key?: string;
-      content?: string;
-      category?: string;
-      scope?: string;
-    }>;
-  };
+  // 合法的空数组 = 模型判断没有值得记的；有条目却全缺 key / content = 输出坏了
+  const usable = items.slice(0, 3).filter((item) => item && item.key && item.content);
+  if (items.length > 0 && usable.length === 0) {
+    return { results: [], outcome: 'parse_failed', usage: resp.usage };
+  }
 
   const validCats = new Set<MemoryCategory>(['fact', 'metric_def', 'preference', 'episodic']);
   const results: Array<{ entry: MemoryEntry; action: 'created' | 'updated' | 'disputed' }> = [];
 
-  for (const item of (parsed.memories || []).slice(0, 3)) {
-    if (!item.key || !item.content) continue;
+  for (const item of usable) {
     const saved = upsertMemoryEntry({
       key: String(item.key),
       content: String(item.content),
@@ -730,7 +748,51 @@ export async function extractMemoryCandidatesWithLLM(params: {
     results.push({ entry: saved.entry, action: saved.action });
   }
 
-  return { results, usage: resp.usage };
+  return { results, outcome: results.length > 0 ? 'saved' : 'nothing_to_save', usage: resp.usage };
+}
+
+/**
+ * 蒸馏结果与已有规范「近乎重复」的判定阈值（字符二元组 Dice 系数，0~1）。
+ *
+ * 依据（用仓库内置规则实测，不是在真实蒸馏输出上调出来的）：
+ *  - 内置的 4 条不同规则两两相似度 0.00~0.03，全新的偏好对全部内置规则最高 0.02；
+ *  - 对内置规则的复述：近乎逐字 0.74，换了几处措辞 0.51 / 0.35，大幅改写但意思相同 0.27。
+ * 取 0.3：远高于「无关」的噪声，能拦住近乎逐字和中等程度的复述；大幅改写的复述拦不住，
+ * 需要靠提示词里「不要复述已有规范」再挡一层。真实数据积累后应回头核对这个值。
+ */
+export const TASTE_DUPLICATE_THRESHOLD = 0.3;
+
+/** 字符二元组的 Dice 相似度：中文没有空格分词，取相邻两字作特征，对个别字词的改动不敏感。 */
+export function tasteSimilarity(a: string, b: string): number {
+  const grams = (s: string): Map<string, number> => {
+    const t = normalizeEntityName(s);
+    const m = new Map<string, number>();
+    for (let i = 0; i < t.length - 1; i++) {
+      const g = t.slice(i, i + 2);
+      m.set(g, (m.get(g) || 0) + 1);
+    }
+    return m;
+  };
+  const A = grams(a);
+  const B = grams(b);
+  let na = 0;
+  let nb = 0;
+  let inter = 0;
+  for (const v of A.values()) na += v;
+  for (const v of B.values()) nb += v;
+  if (na + nb === 0) return 0;
+  for (const [k, v] of A) inter += Math.min(v, B.get(k) || 0);
+  return (2 * inter) / (na + nb);
+}
+
+/** 在已有规范里找与 ruleText 近乎重复的一条（取相似度最高且达到阈值的）；没有返回 null。 */
+export function findSimilarTasteRule(ruleText: string, rules: TasteRule[]): TasteRule | null {
+  let best: { rule: TasteRule; score: number } | null = null;
+  for (const r of rules) {
+    const score = tasteSimilarity(ruleText, r.rule);
+    if (score >= TASTE_DUPLICATE_THRESHOLD && (!best || score > best.score)) best = { rule: r, score };
+  }
+  return best ? best.rule : null;
 }
 
 export async function distillTasteFromCompareWithLLM(params: {
@@ -743,10 +805,24 @@ export async function distillTasteFromCompareWithLLM(params: {
   reason?: string;
   endpoint: ModelEndpointConfig;
 }): Promise<{
-  rule: TasteRule;
+  /** 新建或合并的规则；被跳过（重复或没有新偏好）时为 null */
+  rule: TasteRule | null;
+  /** 跳过原因：duplicate = 与已启用规范近乎重复；no_new_preference = 模型判断这次对比没有新的偏好 */
+  skipped?: 'duplicate' | 'no_new_preference';
+  /** skipped 为 duplicate 时，与之重复的已有规范 */
+  duplicateOf?: TasteRule;
   feedback: TasteFeedbackRecord;
   usage?: TokenUsage;
 }> {
+  // 已启用的规范（含内置）：既交给模型「不要复述」，落库前也用它兜底去重
+  const activeRules = loadSnapshot().tasteRules.filter((r) => r.enabled);
+  const existingBlock =
+    activeRules.length > 0
+      ? `\n\n已有规范（不要复述或改写这些，只提炼本次对比里**新出现**的偏好；若本次对比没有新的偏好，rule 返回空字符串）：\n${activeRules
+          .slice(0, 12)
+          .map((r, i) => `${i + 1}. [${r.dimension}] ${r.rule.slice(0, 80)}`)
+          .join('\n')}`
+      : '';
   const sys = `你是 AgentPod 审美与品味提炼器（Taste Distiller）。
 用户在 A/B 对比评测中选择了偏好的回答，请对比胜出方与落败方（并结合用户可选点评），提炼出 1 条具体、可检验的通用「品味规范（Taste Rule）」。
 严格输出 JSON：
@@ -754,7 +830,7 @@ export async function distillTasteFromCompareWithLLM(params: {
   "dimension": "writing | charts | html_ui | slides",
   "rule": "清晰的一句话可执行品味规范（20-60字，如：结构化汇报优先使用对照矩阵+行动勾选清单，避免泛泛段落）",
   "antiPatterns": ["要避免的写法或毛病1", "要避免的毛病2"]
-}`;
+}${existingBlock}`;
 
   const resp = await invokeGatewayModel({
     endpoint: params.endpoint,
@@ -782,6 +858,8 @@ ${params.loserExcerpt.slice(0, 1000)}`,
   let ruleText =
     params.reason?.trim() || '回答保持结论先行、结构清晰且带具体证据支撑，减少空洞铺垫。';
   let antiPatterns: string[] = [];
+  // 模型明确给出空 rule：它判断这次对比没有新偏好（提示词里允许这样回答）
+  let modelSaysNothingNew = false;
 
   if (match) {
     try {
@@ -795,6 +873,8 @@ ${params.loserExcerpt.slice(0, 1000)}`,
       }
       if (typeof parsed.rule === 'string' && parsed.rule.trim()) {
         ruleText = parsed.rule.trim();
+      } else if (typeof parsed.rule === 'string') {
+        modelSaysNothingNew = true;
       }
       if (Array.isArray(parsed.antiPatterns)) {
         antiPatterns = parsed.antiPatterns.map(String).filter(Boolean);
@@ -804,14 +884,26 @@ ${params.loserExcerpt.slice(0, 1000)}`,
     }
   }
 
-  const rule = upsertTasteRule({
-    dimension,
-    rule: ruleText,
-    antiPatterns,
-    source: 'ab_compare',
-    weight: 4,
-  });
+  // 落库前兜底去重：蒸馏的初衷是沉淀本次对比里「新的」偏好，复读已启用规范（含内置）只会
+  // 让规则表膨胀，并挤占稳定提示头里 active taste 的名额。提示词已要求不要复述，这里防模型不听话。
+  const duplicateOf = modelSaysNothingNew ? null : findSimilarTasteRule(ruleText, activeRules);
+  const skipped: 'duplicate' | 'no_new_preference' | undefined = modelSaysNothingNew
+    ? 'no_new_preference'
+    : duplicateOf
+      ? 'duplicate'
+      : undefined;
 
+  const rule = skipped
+    ? null
+    : upsertTasteRule({
+        dimension,
+        rule: ruleText,
+        antiPatterns,
+        source: 'ab_compare',
+        weight: 4,
+      });
+
+  // 用户这次的 A/B 选择本身仍记入历史；只有真的产生了规则才关联规则 id
   const snap = loadSnapshot();
   const feedback: TasteFeedbackRecord = {
     id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -820,13 +912,13 @@ ${params.loserExcerpt.slice(0, 1000)}`,
     loserModel: params.loserModel,
     promptSnippet: params.userPrompt.slice(0, 120),
     reason: params.reason?.trim() || undefined,
-    distilledRuleId: rule.id,
-    distilledRuleText: rule.rule,
+    distilledRuleId: rule?.id,
+    distilledRuleText: rule?.rule,
     createdAt: new Date().toISOString(),
   };
   snap.feedbackHistory.unshift(feedback);
   snap.feedbackHistory = snap.feedbackHistory.slice(0, 40);
   saveSnapshot(snap);
 
-  return { rule, feedback, usage: resp.usage };
+  return { rule, ...(skipped ? { skipped } : {}), ...(duplicateOf ? { duplicateOf } : {}), feedback, usage: resp.usage };
 }

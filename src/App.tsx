@@ -881,6 +881,8 @@ function CompareTasteFeedbackBar({
   }, [prefill?.nonce]);
   const [submitting, setSubmitting] = useState(false);
   const [distilledText, setDistilledText] = useState<string | null>(null);
+  // 蒸馏被跳过（与已有规范重复，或没有新偏好）：结果区不能写成「已沉淀」
+  const [distilledSkipped, setDistilledSkipped] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
   if (pair.responseA.isStreaming || pair.responseB.isStreaming) return null;
@@ -915,7 +917,15 @@ function CompareTasteFeedbackBar({
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '品味提炼失败');
-      setDistilledText(data.rule?.rule || '已记录本次对比偏好');
+      if (data.skipped === 'duplicate') {
+        setDistilledSkipped(true);
+        setDistilledText(`与已有规范近乎重复，未新增：${data.duplicateOf?.rule ?? ''}`);
+      } else if (data.skipped === 'no_new_preference') {
+        setDistilledSkipped(true);
+        setDistilledText('这次对比没有提炼出新的偏好，未新增规范');
+      } else {
+        setDistilledText(data.rule?.rule || '已记录本次对比偏好');
+      }
       onSuccess();
     } catch (err) {
       setErrorMsg(err instanceof Error ? err.message : '提炼失败');
@@ -989,7 +999,7 @@ function CompareTasteFeedbackBar({
       {distilledText && (
         <div className="flex items-center justify-between gap-3 text-emerald-800 pt-0.5">
           <span className="truncate">
-            已沉淀 Taste 规则：<strong>{distilledText}</strong>
+            {distilledSkipped ? <strong>{distilledText}</strong> : <>已沉淀 Taste 规则：<strong>{distilledText}</strong></>}
           </span>
           <button
             type="button"
@@ -2036,7 +2046,12 @@ export default function App() {
       if (updatedCount > 0) parts.push(`已合并去重 ${updatedCount} 条`);
       if (disputedCount > 0) parts.push(`${disputedCount} 条冲突待裁决`);
       if (parts.length === 0) {
-        parts.push('暂无需要长期保存的新事实');
+        // 轻量模型偶发空 / 坏输出：这是提炼失败，不是「没什么可记」，要提示重试
+        parts.push(
+          data.outcome === 'parse_failed'
+            ? '提炼失败：模型输出无法解析，请重试'
+            : '暂无需要长期保存的新事实'
+        );
       }
       return {
         createdCount,

@@ -1,0 +1,201 @@
+/**
+ * 认知模块的三处缺口（#178 / #179 / #180）：
+ *  - #178 记忆提炼：模型空输出 / 坏 JSON 要和「确实没什么可记」区分（outcome 三态）；
+ *  - #179 「记住 / 调整身份」类请求：路由层必须升到 Native（Direct 没有工具，只会口头答应），
+ *    工具门控与路由共用同一套意图规则；
+ *  - #180 taste 蒸馏：与已启用规范（含内置）近乎重复的结果不落库，提示词里带上已有规范。
+ * 假模型端点（本机 HTTP），不访问网络；认知存储文件写在临时目录，不污染仓库。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, describe, it } from 'node:test';
+
+// cognition.ts 在模块加载时按 cwd 固定存储文件位置，所以必须先切到临时目录再动态导入
+const origCwd = process.cwd();
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'cognition-fixes-'));
+process.chdir(dir);
+const cognition = await import('../server/cognition.ts');
+const intent = await import('../server/cognitionIntent.ts');
+const router = await import('../server/exec/router.ts');
+const { selectToolsForWorkflow } = await import('../server/harness.ts');
+
+/** 起一个按脚本逐次回话的 OpenAI 兼容假端点；记下每次请求体，便于断言提示词内容 */
+async function fakeModel(replies: string[]) {
+  const bodies: any[] = [];
+  let i = 0;
+  const srv = http.createServer((req, res) => {
+    let b = '';
+    req.on('data', (c) => (b += c));
+    req.on('end', () => {
+      bodies.push(JSON.parse(b));
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message: { content: replies[Math.min(i++, replies.length - 1)] } }] }));
+    });
+  });
+  await new Promise<void>((r) => srv.listen(0, '127.0.0.1', r));
+  const endpoint = { provider: 'custom', modelId: 'fake', baseUrl: `http://127.0.0.1:${(srv.address() as any).port}/v1` } as const;
+  return { endpoint, bodies, close: () => srv.close() };
+}
+
+process.env.CUSTOM_LLM_API_KEY = 'test-key';
+
+after(() => {
+  process.chdir(origCwd);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+
+describe('#178 记忆提炼：失败与「没什么可记」要能区分', () => {
+  const run = async (reply: string) => {
+    const f = await fakeModel([reply]);
+    try {
+      return await cognition.extractMemoryCandidatesWithLLM({ userPrompt: '问', assistantReply: '答', endpoint: f.endpoint });
+    } finally {
+      f.close();
+    }
+  };
+
+  it('模型输出为空 / 没有 JSON / JSON 损坏 / memories 不是数组：parse_failed', async () => {
+    for (const reply of ['', '好的，我觉得没有什么要记的。', '{"memories": [ {"key": "a"', '{"memories": "none"}', '{"other": 1}']) {
+      const r = await run(reply);
+      assert.equal(r.outcome, 'parse_failed', JSON.stringify(reply));
+      assert.deepEqual(r.results, []);
+    }
+  });
+
+  it('有条目却全缺 key / content：parse_failed，不当作「没什么可记」', async () => {
+    const r = await run('{"memories":[{"foo":1},{"key":"只有键"}]}');
+    assert.equal(r.outcome, 'parse_failed');
+  });
+
+  it('合法的空数组：nothing_to_save（模型判断没有值得记的）', async () => {
+    const r = await run('{"memories":[]}');
+    assert.equal(r.outcome, 'nothing_to_save');
+    assert.deepEqual(r.results, []);
+  });
+
+  it('有效条目：saved 并落库；被代码围栏包着的 JSON 也能解析', async () => {
+    const r = await run('```json\n{"memories":[{"key":"财年起始月","content":"财年从 4 月开始","category":"fact","scope":"global"}]}\n```');
+    assert.equal(r.outcome, 'saved');
+    assert.equal(r.results.length, 1);
+    assert.equal(r.results[0].action, 'created');
+  });
+});
+
+describe('#179 「记住 / 调整身份」类请求：路由与工具门控', () => {
+  const memYes = ['请记住：我们车间的班次代码是 SHIFT-E2', '记住我偏好周报用三段式', '帮我记下来：财年从4月开始', '你要牢记毛利率口径按含税计算', '以后按万元为单位汇报', '今后都用中文回答', '默认按周维度汇总', '别忘了我们的报价含运费', '把这条存入记忆'];
+  const memNo = ['什么是毛利率口径', '怎么记住英语单词', '毛利率口径是什么', '如何牢记公式', '解释一下记忆的概念', '你好', '以后再说吧', '帮我翻译这段话'];
+  const soulYes = ['建议你把自己的身份调整为『制造运营数据分析专员』，请生成相应的宪章变更提案', '调整你的身份为数据分析专员', '以后你的定位是质量工程顾问', '请修改你的协作原则，增加一条先给结论', '提交一个宪章修改提案', '把你的角色设为生产计划助手', '你今后的身份是设备运维顾问'];
+  const soulNo = ['什么是宪章', '介绍一下公司的身份认证流程', '帮我写一份角色定位说明', '你好', '身份证号怎么校验'];
+
+  it('严格档规则：命中明确的持久化 / 调整意图，不拦普通问答', () => {
+    for (const s of memYes) assert.ok(intent.MEMORY_SAVE_INTENT_RE.test(s), `应命中记忆：${s}`);
+    for (const s of memNo) assert.ok(!intent.MEMORY_SAVE_INTENT_RE.test(s), `不应命中记忆：${s}`);
+    for (const s of soulYes) assert.ok(intent.SOUL_UPDATE_INTENT_RE.test(s), `应命中宪章：${s}`);
+    for (const s of soulNo) assert.ok(!intent.SOUL_UPDATE_INTENT_RE.test(s), `不应命中宪章：${s}`);
+  });
+
+  it('宽松档是严格档的超集（门控不会比路由更窄）', () => {
+    for (const s of memYes) assert.ok(intent.MEMORY_TOOL_HINT_RE.test(s), s);
+    for (const s of soulYes) assert.ok(intent.SOUL_TOOL_HINT_RE.test(s), s);
+  });
+
+  it('路由：这类请求确定性升到 Native，不落到只会口头答应的 Direct', () => {
+    const route = (prompt: string) => router.fastRoute({ prompt, tables: [], docs: [] });
+    for (const s of [...memYes, ...soulYes]) assert.equal(route(s)?.target, 'native', `应升 Native：${s}`);
+    // 回归：普通问答仍走 Direct（Complete 或交给 Direct 自行判断），不被多拦进 Native
+    for (const s of ['什么是毛利率口径', '毛利率口径是什么', '怎么记住英语单词', '你好', '帮我翻译这段话']) {
+      assert.notEqual(route(s)?.target, 'native', `不应升 Native：${s}`);
+    }
+  });
+
+  it('Direct 提示词里写明「要求记住 / 调整自身」必须交给 native', () => {
+    assert.match(router.DIRECT_SYSTEM_PROMPT, /记住.*长期保存/s);
+    assert.match(router.DIRECT_SYSTEM_PROMPT, /身份、定位、协作原则/);
+  });
+
+  it('工具门控：通用问答常驻 propose_soul_update（只出待审批提案），save_memory 仍按措辞', () => {
+    const tools = (wf: any, prompt: string) => selectToolsForWorkflow(wf, [], false, prompt);
+    // 例 2：换个说法调整身份，不含「宪章」二字也拿得到工具
+    assert.ok(tools('general_qa', '以后你的定位是质量工程顾问').includes('propose_soul_update'));
+    assert.ok(tools('general_qa', '你好').includes('propose_soul_update'), '通用问答常驻');
+    assert.ok(!tools('general_qa', '你好').includes('save_memory'), 'save_memory 直接写记忆，不常驻');
+    assert.ok(tools('general_qa', '以后按万元为单位汇报').includes('save_memory'));
+    // 非通用问答工作流：不常驻，按措辞带上
+    assert.ok(!tools('excel_sql_analysis', '统计各部门人数').includes('propose_soul_update'));
+    assert.ok(tools('excel_sql_analysis', '调整你的身份为数据分析专员').includes('propose_soul_update'));
+  });
+});
+
+describe('#180 taste 蒸馏：不复读已有规范', () => {
+  const builtin = () => cognition.DEFAULT_TASTE_RULES.find((r) => r.id === 'taste-writing-anti-slop')!;
+  const distill = async (replies: string[]) => {
+    const f = await fakeModel(replies);
+    try {
+      const out = await cognition.distillTasteFromCompareWithLLM({
+        winner: 'a', userPrompt: '写一段产线周报总结', winnerExcerpt: '胜出', loserExcerpt: '落败', endpoint: f.endpoint,
+      });
+      return { out, bodies: f.bodies };
+    } finally {
+      f.close();
+    }
+  };
+  const count = () => cognition.getCognitionSnapshot().tasteRules.length;
+
+  it('相似度：无关规则接近 0，复述超过阈值', () => {
+    const b = builtin().rule;
+    assert.ok(cognition.tasteSimilarity(b, '结论里的金额统一用万元并保留一位小数，同比用百分点而不是百分比。') < 0.1);
+    assert.ok(cognition.tasteSimilarity(b, '正文去除 AI 腔与空洞套话：直接切入主题，少用泛化排比，每段须带具体事实、数据或可执行动作。') >= cognition.TASTE_DUPLICATE_THRESHOLD);
+    assert.equal(cognition.tasteSimilarity('', ''), 0);
+  });
+
+  it('近乎复述内置规范：不新增，返回 duplicate 与被复述的规则；A/B 选择仍记入历史', async () => {
+    const before = count();
+    const histBefore = cognition.getCognitionSnapshot().feedbackHistory.length;
+    const { out } = await distill(['{"dimension":"writing","rule":"正文去除 AI 腔与空洞套话：直接切入主题，少用泛化排比，每段须带具体事实、数据或可执行动作。","antiPatterns":["综上所述"]}']);
+    assert.equal(out.rule, null);
+    assert.equal(out.skipped, 'duplicate');
+    assert.equal(out.duplicateOf?.id, 'taste-writing-anti-slop');
+    assert.equal(count(), before, '规则表不膨胀');
+    assert.equal(cognition.getCognitionSnapshot().feedbackHistory.length, histBefore + 1);
+    assert.equal(out.feedback.distilledRuleId, undefined, '没有产生规则就不关联规则 id');
+  });
+
+  it('真正新的偏好：照常新增', async () => {
+    const before = count();
+    const { out } = await distill(['{"dimension":"writing","rule":"结论里的金额统一用万元并保留一位小数，同比用百分点而不是百分比。","antiPatterns":[]}']);
+    assert.equal(out.skipped, undefined);
+    assert.ok(out.rule);
+    assert.equal(count(), before + 1);
+    assert.equal(out.feedback.distilledRuleId, out.rule!.id);
+  });
+
+  it('模型明确返回空 rule：no_new_preference，不落库', async () => {
+    const before = count();
+    const { out } = await distill(['{"dimension":"writing","rule":"","antiPatterns":[]}']);
+    assert.equal(out.skipped, 'no_new_preference');
+    assert.equal(out.rule, null);
+    assert.equal(count(), before);
+  });
+
+  it('提示词里带上已启用规范，并要求只提炼新出现的偏好', async () => {
+    const { bodies } = await distill(['{"dimension":"writing","rule":"","antiPatterns":[]}']);
+    const sys = JSON.stringify(bodies[0].messages[0]);
+    assert.match(sys, /已有规范/);
+    assert.match(sys, /不要复述/);
+    assert.ok(sys.includes('正文去 AI 腔'), '内置规范应出现在提示词里');
+  });
+
+  it('已被用户停用的规范不参与去重（用户关掉它，说明不想要）', async () => {
+    cognition.toggleOrUpdateTasteRule('taste-writing-anti-slop', { enabled: false });
+    try {
+      const { out } = await distill(['{"dimension":"writing","rule":"正文去除 AI 腔与空洞套话：直接切入主题，少用泛化排比，每段须带具体事实、数据或可执行动作。","antiPatterns":[]}']);
+      assert.equal(out.skipped, undefined);
+      assert.ok(out.rule);
+    } finally {
+      cognition.toggleOrUpdateTasteRule('taste-writing-anti-slop', { enabled: true });
+    }
+  });
+});
