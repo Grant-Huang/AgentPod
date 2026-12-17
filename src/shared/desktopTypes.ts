@@ -86,7 +86,7 @@ export interface DesktopVersion {
   id: string;
   versionNumber: number;
   status: 'draft' | 'solidified';
-  /** 加星（★）锁存：永不参与 3+★ 自动清理 */
+  /** 版本是否加星（★）标记 */
   starred: boolean;
   title: string;
   summary: string;

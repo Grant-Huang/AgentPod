@@ -1,5 +1,5 @@
 /**
- * 制造运营工作桌面存储、3+★ 版本管理与受控桥接执行器。
+ * 制造运营工作桌面存储、单激活版本管理与受控桥接执行器。
  * 持久化文件：`.agentpod_desktops.json`（已 gitignore）。
  */
 import fs from 'fs';
