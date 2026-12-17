@@ -447,6 +447,15 @@ export interface CognitionSnapshot {
   feedbackHistory: TasteFeedbackRecord[];
 }
 
+/**
+ * 对外（REST / 设置页）的认知快照 = 存储形状 + 计算出来的只读字段。
+ * `headerTasteRuleIds`：稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；
+ * 与 buildCognitivePromptBlocks 用同一个选择函数，不单独存盘。
+ */
+export interface CognitionSnapshotView extends CognitionSnapshot {
+  headerTasteRuleIds: string[];
+}
+
 export type DagNodeRole =
   | 'planner'
   | 'section_writer'

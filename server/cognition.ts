@@ -2,6 +2,7 @@ import fs from 'fs';
 import path from 'path';
 import type {
   CognitionSnapshot,
+  CognitionSnapshotView,
   MemoryCategory,
   MemoryEntry,
   MemoryScope,
@@ -138,7 +139,7 @@ function saveSnapshot(next: CognitionSnapshot) {
   }
 }
 
-export function getCognitionSnapshot(): CognitionSnapshot {
+export function getCognitionSnapshot(): CognitionSnapshotView {
   const s = loadSnapshot();
   return {
     memories: [...s.memories],
@@ -146,6 +147,8 @@ export function getCognitionSnapshot(): CognitionSnapshot {
     proposals: [...s.proposals],
     tasteRules: [...s.tasteRules],
     feedbackHistory: [...s.feedbackHistory],
+    // 与 buildCognitivePromptBlocks 同一个选择函数：设置页据此标出「未进提示头」，部署验收也不必再读日志
+    headerTasteRuleIds: selectHeaderTasteRules(s.tasteRules.filter((r) => r.enabled)).map((r) => r.id),
   };
 }
 
