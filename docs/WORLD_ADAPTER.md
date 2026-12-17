@@ -216,18 +216,20 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 
 ### 8.3a 统一入口 `mes-world`：`mes` 业务域的标准接法
 
-**这一节写的是 MOM-MCP 当前提供的东西，来自它的仓库文档和源码，我没有在本机运行过它。** 它仍在开发，依赖前请重新核对其最新提交（[MOM-MCP#402](https://github.com/Grant-Huang/MOM-MCP/issues/402)、[#403](https://github.com/Grant-Huang/MOM-MCP/pull/403)、[#406](https://github.com/Grant-Huang/MOM-MCP/issues/406)）。
+**这一节写的是 MOM-MCP 当前提供的东西，来自它的仓库文档和源码（`master` 提交 `ad46c98`，2026-12-17），我没有在本机运行过它。** 它仍在开发，依赖前请重新核对其最新提交（[MOM-MCP#402](https://github.com/Grant-Huang/MOM-MCP/issues/402)、[#403](https://github.com/Grant-Huang/MOM-MCP/pull/403)、[#406](https://github.com/Grant-Huang/MOM-MCP/issues/406)、[#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)、[#409](https://github.com/Grant-Huang/MOM-MCP/issues/409)）。
 
-**它是什么**：MOM-MCP 的一个子命令 `mom-mcp mes-world`，对外只露**一个** `mes` 业务域世界、一条连接。它背后读哪一个数据来源由部署方在启动参数里**二选一**，不是客户端选，也不会两个同时读。这和 AgentPod 的规则（同一业务域同一时刻只有一个来源，见 §9.1 与[设计宪章](DESIGN_CHARTER.md)第 7 条）一致：AgentPod 不去拼合两个来源，也不看对面是仿真还是真实系统。
+**它是什么**：MOM-MCP 的一个子命令 `mom-mcp mes-world`，对外只露**一个** `mes` 业务域世界、一条连接，只读部署方在启动参数里绑定的**一个运行**（一个站点、一个运行）。绑哪个由部署方决定，不是客户端选。这个子命令以前还能选「授权快照」作来源，已在 [MOM-MCP#408](https://github.com/Grant-Huang/MOM-MCP/issues/408) 去掉：它现在没有 `--snapshot`，只有绑定运行（我在其 `src/main.rs` 的 `MesWorld` 参数里核对过）。这和 AgentPod 的规则（同一业务域同一时刻只有一个来源，见 §9.1 与[设计宪章](DESIGN_CHARTER.md)第 7 条）一致：AgentPod 不去拼合来源，也不看对面是仿真还是真实系统。
 
-**两个来源**：
+**启动参数与时间基**：
 
-| 来源 | 启动参数 | 时间基 | 现状 |
-|---|---|---|---|
-| 绑定运行 | `mes-world --db <运行库> --world-run <运行标识> --production-site <站点> --production-settings-db <站点设置库>`（可选 `--production-start`） | `run_virtual_minute`（运行虚拟分钟） | **AgentPod 部署只用这一种** |
-| 授权快照 | `mes-world --snapshot <授权快照.json>` | `snapshot_observed_at`（快照观察时刻） | MOM-MCP 已计划去掉，见 [MOM-MCP#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)；不要新部署用它 |
+| 项 | 内容 |
+|---|---|
+| 数据与运行 | `mes-world --db <运行库> --world-run <运行标识>` |
+| 站点 | `--production-site <站点> --production-settings-db <站点设置库>`（可选 `--production-start`）；站点须与运行创建时冻结的设置一致 |
+| 时间基 | `run_virtual_minute`（运行虚拟分钟）。命名查询也在 `data.time_base` 里声明；站点日历和班次快照可附带按冻结时区投影的日期和时刻 |
+| 传输 | 默认 stdio；加 `--http-listen` 等参数后提供 Streamable HTTP（见下） |
 
-**AgentPod 里的配置**（本机子进程，只写绑定运行这一种；路径与运行标识按部署填）：
+**AgentPod 里的配置**（本机子进程；路径与运行标识按部署填）：
 
 ```json
 {
@@ -249,17 +251,44 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 }
 ```
 
+远程（Streamable HTTP）用 `url` 和 `tokenEnv` 代替 `command` / `args`，二者只能选一种（§9.1）：
+
+```json
+{
+  "worlds": [
+    {
+      "id": "mes",
+      "label": "制造执行",
+      "type": "mcp-world",
+      "url": "https://<部署域名>/mcp",
+      "tokenEnv": "MOM_MCP_TOKEN"
+    }
+  ]
+}
+```
+
 - 配置里没有任何 MOM 专属字段；`domain` 可省略，业务域以卡片为准。
-- 想开放更多桌面读取（设备、质量、仓库、计划、精益）时，由**受信的部署方**在 `args` 里加对应开关：`--world-equipment-analysis`、`--world-quality-analysis`、`--world-warehouse-analysis`、`--world-planning-analysis`、`--world-lean-analysis`。这些开关在 MOM-MCP 一侧要求同时给了 `--db`；没开的、或场景里没登记的能力，卡片里仍会列出，状态是 `not_connected`。
+- 想开放更多桌面读取（设备、质量、仓库、计划、精益）时，由**受信的部署方**在 `args` 里加对应开关：`--world-equipment-analysis`、`--world-quality-analysis`、`--world-warehouse-analysis`、`--world-planning-analysis`、`--world-lean-analysis`。这些开关在 MOM-MCP 一侧要求同时给了 `--db`。
 - 运行在启动时绑定，要换运行就改 `args` 并重启对应进程；要换整个数据来源，是**切换外部来源**，属于运维动作，部署后被 `AGENTPOD_WORLD_LOCK` 锁住（§9.2a）。
+- Odoo 的 ERP 读取不在 `mes-world` 里，是 MOM-MCP 的另一个子命令 `odoo-world-stdio`（`--url`、`--database`、`--company-id`，可用 `--world-domain mes|erp` 声明身份）。同一个外部系统以两个身份接入见 §9.1「同一个外部系统可以用两个身份接入」一条；我只核对了这个子命令存在，没有核对它的操作清单。
 
-**操作与未接入**：同一业务域下，两种来源返回同一套操作标识（10 项），来源不具备的操作在卡片里保留并标 `not_connected`（原因 `source_lacks_capability`）。模型和桌面设计器都能看到这个状态，所以会如实说「这类数据没接入」，不会去猜。引用只在产生它的来源里有效；换来源后要重新 `find` 取得新的引用。
+**远程入口（Streamable HTTP）**：
 
-**当前已知的限制（都在 MOM-MCP 一侧）**：
+- **服务端**：在同一条 `mes-world` 命令上加 `--http-listen 127.0.0.1:<端口> --http-token-file <私有令牌文件>`；`--http-host <部署域名>` 可额外放行代理转发的 Host。端点只监听回环，由部署方的 TLS 代理只发布 `/mcp` 和 `/MCP`。
+- **令牌**：专用的 64 位十六进制令牌，逐请求校验 Bearer；缺失与错误回同一个 401。带 `Origin` 的请求回 403，AgentPod 本来就不发 `Origin`（§8.2a）。AgentPod 一侧令牌值放 `tokenEnv` 指向的环境变量。
+- **无状态**：不发 `Mcp-Session-Id`；AgentPod 的 HTTP 调用器两种服务端都支持（§8.2a）。
+- **请求体上限 8192 字节**，超限回 413。AgentPod 会把非 2xx 一律当作来源不可用（§8.2a 的统一处理）；413 具体显示成什么是我从这条推出来的，没有验证。
+- 与 stdio 共用同样的运行绑定、v1.2 卡片、命名查询和时间基。
+- 一致性检查：`MOM_MCP_TOKEN=… npx tsx server/world/conformance-cli.ts --url <地址> --token-env MOM_MCP_TOKEN`（§9.1）。
 
-- **班次产能还没接进 `mes-world`**：`mes.production.read_shift_capacity_snapshot` 在统一入口里是 `not_connected`（从其源码看，绑定运行形态下写死了不开放班次产能与计划事件）。依赖这项能力的班次产能试算卡，暂时只能继续用旧的 `--world-analysis-reads` 入口，已请求接入，见 [MOM-MCP#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)。
-- **`mes-world` 只有 stdio，没有 HTTP**。`https://…/mcp` 这种远程入口目前仍由旧的 `analysis_snapshot` 示例程序提供（授权快照）。AgentPod 设置页默认预填的就是这个远程入口。`mes-world` 能否也提供 HTTP、旧入口何时下线，由 MOM-MCP 决定。
-- 旧入口（`analysis_snapshot`、HTTP `/mcp`、基础 `stdio`）MOM-MCP 仍保留以服务原调用方；AgentPod 处于开发阶段，不为它们保留任何兼容写法，新的部署一律按本节。
+**操作与未接入**：卡片列出 28 项操作（基础 10 项加 18 项桌面读取）。桌面开关没开，或缺少冻结场景前提（例如班次产能要先登记 `analysis_plan.shift_capacity`）的操作，在卡片里保留并标 `not_connected`（原因 `source_lacks_capability`），直接调用返回 `UNSUPPORTED_CAPABILITY`。模型和桌面设计器都能看到这个状态，所以会如实说「这类数据没接入」，不会去猜。引用（工单查找给出的 `reference`）只在产生它的绑定运行里有效：按数据库路径和运行编号确定，重启后仍绑定同一数据库和运行就还能用；跨运行引用返回 `INVALID_ARGUMENT`。
+
+**当前状态与没验证到的部分**：
+
+- **班次产能**：MOM-MCP 已把它接进 `mes-world`（[#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)）：有已登记的班次产能计划时 `mes.production.read_shift_capacity_snapshot` 才启用，没登记就是 `not_connected`。依赖它的班次产能试算卡原则上可以走 `mes-world` 了，**我没有在 `mes-world` 上验证过**。
+- **部署在用的旧参数已被 MOM-MCP 删掉**：部署环境的 `mom-sc` 用的是 `stdio --world-analysis-reads`（见 [`DEPLOYMENT_TEST_CHECKLIST.md`](DEPLOYMENT_TEST_CHECKLIST.md) 的部署记录）。这个参数在 MOM-MCP 的 #410 里已被移除（我查了 `master` 的 `src/`，已搜不到），所以**把 MOM-MCP 升到这个提交之后，`mom-sc` 现有的启动命令会起不来**，要先迁到 `mes-world`。迁移本身（stdio 或 HTTP）还没有在部署上验证。
+- **HTTP 入口以哪个为准**：`mes-world` 的 HTTP 已可用（[#409](https://github.com/Grant-Huang/MOM-MCP/issues/409)）。AgentPod 设置页预填的公网地址（`DEFAULT_MOM_MCP_URL`，`src/shared/worldDomains.ts`）当前由哪个入口在服务取决于部署；MOM-MCP 的部署指南有「旧公网快照入口的下线方案」，要先由项目负责人确认数据口径再切。我没有核对该域名现在服务的是哪个入口。
+- 旧入口（`analysis_snapshot` 示例、基础 `stdio` 等）MOM-MCP 仍保留以服务原调用方；AgentPod 处于开发阶段，不为它们保留任何兼容写法，新的部署一律按本节。
 
 ## 9. 与 AgentPod 的衔接
 
