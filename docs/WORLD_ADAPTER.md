@@ -286,8 +286,8 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 **当前状态与没验证到的部分**：
 
 - **班次产能**：MOM-MCP 已把它接进 `mes-world`（[#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)）：有已登记的班次产能计划时 `mes.production.read_shift_capacity_snapshot` 才启用，没登记就是 `not_connected`。依赖它的班次产能试算卡原则上可以走 `mes-world` 了，**我没有在 `mes-world` 上验证过**。
-- **部署在用的旧参数已被 MOM-MCP 删掉**：部署环境的 `mom-sc` 用的是 `stdio --world-analysis-reads`（见 [`DEPLOYMENT_TEST_CHECKLIST.md`](DEPLOYMENT_TEST_CHECKLIST.md) 的部署记录）。这个参数在 MOM-MCP 的 #410 里已被移除（我查了 `master` 的 `src/`，已搜不到），所以**把 MOM-MCP 升到这个提交之后，`mom-sc` 现有的启动命令会起不来**，要先迁到 `mes-world`。迁移本身（stdio 或 HTTP）还没有在部署上验证。
-- **HTTP 入口以哪个为准**：`mes-world` 的 HTTP 已可用（[#409](https://github.com/Grant-Huang/MOM-MCP/issues/409)）。AgentPod 设置页预填的公网地址（`DEFAULT_MOM_MCP_URL`，`src/shared/worldDomains.ts`）当前由哪个入口在服务取决于部署；MOM-MCP 的部署指南有「旧公网快照入口的下线方案」，要先由项目负责人确认数据口径再切。我没有核对该域名现在服务的是哪个入口。
+- **旧参数 `--world-analysis-reads` 已被 MOM-MCP 删掉**：MOM-MCP 的 #410 移除了它（已核对 `master` 的 `src/`，搜不到）。任何还在用 `stdio --world-analysis-reads` 的旧启动命令，升级到这个提交之后都会起不来，要改用 `mes-world`。部署侧回报（[#183](https://github.com/Grant-Huang/AgentPod/issues/183)）称部署环境已经迁完：`mom-sc` 条目已删除，`mom-mes` 以 `mes-world` 的 HTTP 形态接入，卡片 28 项操作、班次产能为 `enabled`。这是部署侧的回报，**本仓库没有独立复现**；[`DEPLOYMENT_TEST_CHECKLIST.md`](DEPLOYMENT_TEST_CHECKLIST.md) 里 2026-12-17 的部署记录还是迁移之前的写法（保留 `mom-sc`），尚未更新。
+- **HTTP 入口以哪个为准**：`mes-world` 的 HTTP 已可用（[#409](https://github.com/Grant-Huang/MOM-MCP/issues/409)）。AgentPod 设置页预填的公网地址（`DEFAULT_MOM_MCP_URL`，`src/shared/worldDomains.ts`）当前由哪个入口在服务取决于部署；MOM-MCP 的部署指南有「旧公网快照入口的下线方案」，要先由项目负责人确认数据口径再切。部署侧在 [#183](https://github.com/Grant-Huang/AgentPod/issues/183) 里回报，该域名的服务已换成 `mes-world` 的 HTTP 形态（绑定的是复测运行，不是生产数据），这一步事先**没有**经过项目负责人确认，旧服务配置有备份可回滚；两种入口的数据口径不同（墙钟时间与冻结工单，对比虚拟分钟与随水位增长的工单），不能直接互换。以上同样是部署侧的回报，本仓库没有核对该域名现在服务的是哪个入口。
 - 旧入口（`analysis_snapshot` 示例、基础 `stdio` 等）MOM-MCP 仍保留以服务原调用方；AgentPod 处于开发阶段，不为它们保留任何兼容写法，新的部署一律按本节。
 
 ## 9. 与 AgentPod 的衔接
