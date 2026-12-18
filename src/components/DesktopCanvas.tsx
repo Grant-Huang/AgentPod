@@ -1,4 +1,5 @@
 import { describeEvidence } from '../shared/worldEvidence';
+import { appendReadRecord, buildReadRecord, type DesktopReadRecord } from '../shared/desktopReadLog';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DESKTOP_WRITE_NOT_ENABLED_CODE,
@@ -28,6 +29,8 @@ interface DesktopCanvasProps {
   allDesktops: DesktopSummary[];
   refreshSeq: number;
   onStatusUpdate: (status: DesktopLiveStatus) => void;
+  /** 仅运行态使用：画布最近读取记录有变化时回传（换版本/来源变化时回传空数组），供专属会话作上下文 */
+  onReadLogChange?: (records: DesktopReadRecord[]) => void;
   /** 仅设计会话的候选原型需要：收集页面运行异常，用于固化前的健康检查 */
   onRuntimeError?: (msg: string) => void;
   /** 仅设计会话的候选原型需要：展示被 Dry-run 拦截的写操作 */
@@ -48,6 +51,7 @@ export function DesktopCanvas({
   allDesktops,
   refreshSeq,
   onStatusUpdate,
+  onReadLogChange,
   onRuntimeError,
   onDryRunPreview,
   onNavigateDesktop,
@@ -67,6 +71,10 @@ export function DesktopCanvas({
 
   // 本画布读到的各来源时间基（按来源分别记）。由宿主从服务端返回的结果里取，不经过页面。
   const timeBasesRef = useRef<DesktopTimeBasis[]>([]);
+  // 本画布最近的读取记录（运行态）：只由宿主从服务端返回结果生成，页面改不了；经 onReadLogChange 交给专属会话
+  const readLogRef = useRef<DesktopReadRecord[]>([]);
+  const onReadLogChangeRef = useRef(onReadLogChange);
+  onReadLogChangeRef.current = onReadLogChange;
   // 写入被拒绝时的说明：由外壳显示，不依赖页面自己有没有把错误展示出来（页面是模型写的）
   const [writeNotice, setWriteNotice] = useState<string | null>(null);
   // onStatusUpdate 在父组件里每次渲染都是新函数；重置副作用只想在版本/模式变化时跑，所以用 ref 拿最新的
@@ -87,6 +95,8 @@ export function DesktopCanvas({
     successful.current.clear();
     setEvidence({});
     timeBasesRef.current = [];
+    readLogRef.current = [];
+    onReadLogChangeRef.current?.([]);
     onStatusUpdateRef.current({ timeBases: [] });
   }, [bridgeToken]);
 
@@ -171,6 +181,9 @@ export function DesktopCanvas({
           if ((old && old !== data.readSession) || (denied && successful.current.has(bindingId))) {
             runSessionIdRef.current = `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
             setNotice('来源或权限已变化，已清除旧页面并重新读取。历史试算仍使用原快照。');
+            // 旧来源的读取记录不能再当作当前桌面的上下文
+            readLogRef.current = [];
+            onReadLogChangeRef.current?.([]);
             onStatusUpdate({ source: undefined, asOf: undefined, timeBases: [] });
             setGeneration((n) => n + 1);
             return;
@@ -181,6 +194,14 @@ export function DesktopCanvas({
             if (data.sourceChanged) setNotice('当前来源与确认基线不同。实时桌面使用当前来源，历史证据保持不变。');
             const description = `${data.source ?? data.worldId} · ${bindingId} · ${describeEvidence(data)}`;
             setEvidence((previous) => ({ ...previous, [bindingId]: description }));
+            // 运行态才记录；设计预览是无状态的原型，不属于使用现场
+            if (!previewManifest && !data.dryRun) {
+              readLogRef.current = appendReadRecord(
+                readLogRef.current,
+                buildReadRecord(bindingId, sanitizeScalarParams(msg.payload?.params), data),
+              );
+              onReadLogChangeRef.current?.(readLogRef.current);
+            }
           }
           if (data.code === DESKTOP_WRITE_NOT_ENABLED_CODE && typeof data.error === 'string') {
             setWriteNotice(data.error);

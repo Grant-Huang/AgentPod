@@ -27,6 +27,7 @@ import {
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type { ChatSession } from '../shared/types';
 import { DesktopCanvas } from './DesktopCanvas';
+import { formatCanvasContext, type DesktopReadRecord } from '../shared/desktopReadLog';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
 import { DesktopFloatingChat, type FloatingChatMode } from './DesktopFloatingChat';
 import { HeaderToast } from './HeaderToast';
@@ -74,7 +75,13 @@ interface DesktopWorkspaceProps {
   onCreateStarterPack: () => Promise<void>;
   onSelectDesktopSession: (sessionId: string) => void;
   onCreateDesktopSession: (desktop: OperationsDesktop) => ChatSession;
-  onSendDesktopChat: (desktop: OperationsDesktop, session: ChatSession, prompt: string) => Promise<void>;
+  /** canvasContext：画布最近读取的数据（由宿主从服务端结果记录），随这一次提问附给 agent；没有读取记录时为空 */
+  onSendDesktopChat: (
+    desktop: OperationsDesktop,
+    session: ChatSession,
+    prompt: string,
+    canvasContext?: string,
+  ) => Promise<void>;
   onStopDesktopChat: (session: ChatSession) => void;
   onUploadDesktopDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDesktopDocument: (sessionId: string, docId: string) => void;
@@ -115,6 +122,8 @@ export function DesktopWorkspace({
   onUploadDesktopDocuments,
   onRemoveDesktopDocument,
 }: DesktopWorkspaceProps) {
+  // 各桌面画布最近的读取记录。只放 ref：它不参与渲染，只在用户提问那一刻被格式化后附给 agent
+  const readLogsRef = useRef<Record<string, DesktopReadRecord[]>>({});
   const activeTab = useMemo(
     () => openTabs.find((t) => getDesktopTabKey(t) === activeTabId) ?? null,
     [openTabs, activeTabId],
@@ -484,6 +493,9 @@ export function DesktopWorkspace({
                         [activeDesktop.id]: { ...prev[activeDesktop.id], ...st },
                       }))
                     }
+                    onReadLogChange={(records) => {
+                      readLogsRef.current[activeDesktop.id] = records;
+                    }}
                     onNavigateDesktop={(target, params) => {
                       const summarySelf = allDesktops.find((d) => d.id === activeDesktop.id);
                       onOpenDesktopTab(target.id, { params, sourceDesktop: summarySelf });
@@ -506,7 +518,10 @@ export function DesktopWorkspace({
                   onDraggingChange={setChatDockDragging}
                   onSelectDesktopSession={onSelectDesktopSession}
                   onCreateDesktopSession={onCreateDesktopSession}
-                  onSendDesktopChat={onSendDesktopChat}
+                  onSendDesktopChat={(d, s, prompt) =>
+                    // 提问那一刻才取读取记录，保证带的是画布最新读到的数据
+                    onSendDesktopChat(d, s, prompt, formatCanvasContext(readLogsRef.current[d.id] ?? []))
+                  }
                   onStopDesktopChat={onStopDesktopChat}
                   onUploadDocuments={onUploadDesktopDocuments}
                   onRemoveDocument={onRemoveDesktopDocument}
