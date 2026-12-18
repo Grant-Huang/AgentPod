@@ -39,6 +39,7 @@
 | :-- | :-- | :-- | :-- | :-- |
 | F-GW-01 | 双档（lightweight / escalation）路由，业务代码不写死模型 ID，确定性熔断升级 | `server/gateway.ts`、`server/harness.ts` | `tests/gateway.test.ts` | A（含智谱 Coding Plan 默认端点与双档预设）；各服务商真实调用 C（未用真实密钥逐家实测） |
 | F-GW-02 | 思考强度统一等级与按模型下发参数 | `server/thinking.ts`、`server/model-capabilities.json` | `tests/thinking.test.ts`、`tests/deepseek-reasoning.test.ts`、`tests/groq-thinking.test.ts`、`tests/nvidia-thinking.test.ts`、`tests/zhipu-minimax-thinking.test.ts` | A；真实服务商未实测 C（含智谱 Coding Plan 的 GLM-5.3-Flash / GLM-5.4 预设） |
+| F-GW-03 | 模型调用流式请求与“无响应”看门狗：兼容 OpenAI 协议的服务商流式读取，首字 / 块间空闲两层上限，到点以固定文案按 504 中止；服务端忽略 `stream` 或不认 `stream_options` 时自动降级；断流整体丢弃；截断的工具参数带 `argsError`，生成文件时报错而不是产出空文件；路由命中产物生成的任务才放宽总超时 | `server/modelStream.ts`、`server/gateway.ts`、`server/exec/tasks.ts`、`server/harness.ts` | `tests/model-stream.test.ts` | A（流解析、看门狗、对回环假服务的降级与卡死中止、任务超时放宽）；C（真实服务商是否按标准分块返回工具参数、MiniMax 等的首字耗时与合适的上限取值，均未实测） |
 
 ## 4. 数据、文档、检索、产物
 

@@ -1,0 +1,178 @@
+/**
+ * 模型调用的流式读取与"无响应"看门狗（兼容 OpenAI 聊天补全协议的那一路）。
+ *
+ * 为什么需要：原来是一次非流式请求，等完整 JSON 才返回——慢和卡死分不开，只能靠任务总超时兜底，
+ * 总超时调大又会让卡死的请求长时间占着并发槽位。改成流式后，健康的长输出会持续有数据块到达，
+ * 真正卡住的请求"几十秒没有任何新数据"，可以单独、尽早地判定并中止。
+ *
+ * 本文件只处理协议与计时，不依赖网关其余部分，便于单独测试。
+ */
+
+/** 看门狗判定"无响应"时抛出（由网关转成对用户可读的固定文案，不含地址与密钥） */
+export class StreamIdleError extends Error {
+  readonly phase: 'first_byte' | 'idle';
+  readonly waitedMs: number;
+  constructor(phase: 'first_byte' | 'idle', waitedMs: number) {
+    super(
+      phase === 'first_byte'
+        ? `模型服务超过 ${Math.round(waitedMs / 1000)} 秒没有开始返回内容，已中止`
+        : `模型服务连续 ${Math.round(waitedMs / 1000)} 秒没有返回新内容，已中止`
+    );
+    this.name = 'StreamIdleError';
+    this.phase = phase;
+    this.waitedMs = waitedMs;
+  }
+}
+
+/**
+ * 无响应看门狗：发请求前 arm(首字等待上限)，之后每收到一个数据块 touch(块间空闲上限)。
+ * 到点就用 StreamIdleError 中止请求；signal 要和任务自己的取消信号一起交给 fetch。
+ */
+export class IdleGuard {
+  private readonly ctl = new AbortController();
+  private timer: NodeJS.Timeout | null = null;
+  /** 看门狗触发的错误；为空表示不是它中止的（可能是用户取消或任务总超时） */
+  tripped: StreamIdleError | null = null;
+
+  get signal(): AbortSignal {
+    return this.ctl.signal;
+  }
+
+  /** 重新计时：ms 内没有再次 arm / touch 就判定无响应 */
+  arm(ms: number, phase: 'first_byte' | 'idle'): void {
+    this.clear();
+    if (!(ms > 0)) return; // ≤0 表示关闭
+    this.timer = setTimeout(() => {
+      this.tripped = new StreamIdleError(phase, ms);
+      this.ctl.abort(this.tripped);
+    }, ms);
+    this.timer.unref?.();
+  }
+
+  clear(): void {
+    if (this.timer) clearTimeout(this.timer);
+    this.timer = null;
+  }
+}
+
+/** 与非流式响应同形的结果，网关后面的处理代码不用区分两种来源 */
+export interface ChatCompletionData {
+  choices: Array<{
+    finish_reason?: string | null;
+    message: {
+      content: string;
+      reasoning_content: string;
+      tool_calls: Array<{ id?: string; function: { name?: string; arguments: string } }>;
+    };
+  }>;
+  usage?: {
+    prompt_tokens?: number;
+    completion_tokens?: number;
+    completion_tokens_details?: { reasoning_tokens?: number };
+    total_tokens?: number;
+  };
+}
+
+interface DeltaToolCall {
+  index?: number;
+  id?: string;
+  function?: { name?: string; arguments?: string };
+}
+
+/**
+ * 读取 text/event-stream 形式的聊天补全，累积成一份完整结果。
+ * - 每收到一个数据块（含心跳注释行）就调用 onChunk，用来给看门狗续命、给进度回调计数；
+ * - 流在没有 finish_reason、也没有 [DONE] 时就结束，说明连接中途断了：直接抛错，
+ *   不把已收到的半截内容（尤其是被截断的工具参数）当成完整结果。
+ */
+export async function readChatCompletionStream(
+  res: Response,
+  onChunk: (receivedChars: number) => void = () => {}
+): Promise<ChatCompletionData> {
+  const reader = res.body?.getReader();
+  if (!reader) throw new Error('模型服务返回了空的数据流');
+  const decoder = new TextDecoder();
+
+  let buf = '';
+  let content = '';
+  let reasoning = '';
+  let finishReason: string | null = null;
+  let usage: ChatCompletionData['usage'];
+  let sawDone = false;
+  let received = 0;
+  const calls: Array<{ id?: string; name?: string; arguments: string }> = [];
+  let lastToolIdx = 0;
+
+  const handleLine = (raw: string): void => {
+    const line = raw.trim();
+    if (!line || line.startsWith(':')) return; // 空行与心跳注释
+    if (!line.startsWith('data:')) return;
+    const payload = line.slice(5).trim();
+    if (payload === '[DONE]') { sawDone = true; return; }
+    let json: {
+      error?: { message?: string } | string;
+      choices?: Array<{
+        finish_reason?: string | null;
+        delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: DeltaToolCall[] };
+      }>;
+      usage?: ChatCompletionData['usage'];
+    };
+    try { json = JSON.parse(payload); } catch { return; } // 个别服务商会夹杂非 JSON 行，忽略
+    if (json.error) {
+      const msg = typeof json.error === 'string' ? json.error : json.error.message || '未知错误';
+      throw new Error(`模型服务在输出过程中返回错误：${String(msg).slice(0, 200)}`);
+    }
+    if (json.usage) usage = json.usage;
+    const choice = json.choices?.[0];
+    if (!choice) return;
+    const d = choice.delta;
+    if (d) {
+      if (typeof d.content === 'string') content += d.content;
+      const r = d.reasoning_content ?? d.reasoning;
+      if (typeof r === 'string') reasoning += r;
+      for (const tc of d.tool_calls ?? []) {
+        // 标准写法带 index；缺 index 时：带新 id 视为新调用，否则接在上一个后面
+        let idx = tc.index;
+        if (idx === undefined) idx = tc.id && calls[lastToolIdx]?.id && calls[lastToolIdx].id !== tc.id ? calls.length : lastToolIdx;
+        lastToolIdx = idx;
+        const slot = (calls[idx] ??= { arguments: '' });
+        if (tc.id) slot.id = tc.id;
+        if (tc.function?.name) slot.name = (slot.name || '') + tc.function.name;
+        if (typeof tc.function?.arguments === 'string') slot.arguments += tc.function.arguments;
+      }
+    }
+    if (choice.finish_reason) finishReason = choice.finish_reason;
+  };
+
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    const text = decoder.decode(value, { stream: true });
+    received += text.length;
+    onChunk(received);
+    buf += text;
+    let nl: number;
+    while ((nl = buf.indexOf('\n')) >= 0) {
+      handleLine(buf.slice(0, nl));
+      buf = buf.slice(nl + 1);
+    }
+  }
+  buf += decoder.decode();
+  if (buf.trim()) handleLine(buf);
+
+  if (!finishReason && !sawDone) {
+    throw new Error(`模型服务在输出中途断开了连接（已收到 ${content.length + reasoning.length + calls.reduce((n, c) => n + c.arguments.length, 0)} 个字符），本次结果不完整，已丢弃`);
+  }
+
+  return {
+    choices: [{
+      finish_reason: finishReason,
+      message: {
+        content,
+        reasoning_content: reasoning,
+        tool_calls: calls.filter(Boolean).map((c) => ({ id: c.id, function: { name: c.name, arguments: c.arguments } })),
+      },
+    }],
+    usage,
+  };
+}

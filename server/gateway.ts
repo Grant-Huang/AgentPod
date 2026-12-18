@@ -22,6 +22,7 @@ import { localDateInfo } from './clock.ts';
 import { WORLD_DESCRIBE_DECLARATION, WORLD_LIST_DECLARATION, WORLD_OBSERVE_DECLARATION, WORLD_POLL_DECLARATION, WORLD_QUERY_DECLARATION } from './world/tools.ts';
 import { RECORD_GAP_DECLARATION } from './world/gapTool.ts';
 import { deepMerge, resolveThinking } from './thinking.ts';
+import { IdleGuard, readChatCompletionStream, type ChatCompletionData } from './modelStream.ts';
 import { sharedMemo, stableKey } from './sharedResults.ts';
 import {
   rankResults,
@@ -561,6 +562,11 @@ export interface UnifiedToolCall {
   id: string;
   name: string;
   args: Record<string, unknown>;
+  /**
+   * 模型给的参数不是合法 JSON（最常见原因：输出被截断）时的说明；此时 args 为空对象。
+   * 调用方不要把它当成"模型什么参数都没给"——生成文件类工具应当报错让模型重试，而不是产出空文件。
+   */
+  argsError?: string;
 }
 
 /**
@@ -1366,6 +1372,21 @@ function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+/** 是否对兼容 OpenAI 协议的服务商使用流式请求；AGENTPOD_MODEL_STREAM=0 可整体关闭（回到一次性请求） */
+function modelStreamEnabled(): boolean {
+  return (process.env.AGENTPOD_MODEL_STREAM || '').trim() !== '0';
+}
+
+function envMs(name: string, fallback: number): number {
+  const n = Number((process.env[name] || '').trim());
+  return Number.isFinite(n) && n >= 0 && (process.env[name] || '').trim() !== '' ? n : fallback;
+}
+
+/** 请求发出后等第一个数据块的上限（毫秒）：思考型模型可能先默默想一阵，所以比块间空闲宽松；0 表示不限 */
+const modelFirstByteMs = (): number => envMs('AGENTPOD_MODEL_FIRST_BYTE_MS', 120_000);
+/** 之后两个数据块之间的空闲上限（毫秒）；0 表示不限 */
+const modelIdleMs = (): number => envMs('AGENTPOD_MODEL_IDLE_MS', 60_000);
+
 export async function invokeGatewayModel(params: {
   endpoint: ModelEndpointConfig;
   tier: 'lightweight' | 'escalation';
@@ -1542,20 +1563,47 @@ export async function invokeGatewayModel(params: {
     body[endpoint.provider === 'groq' ? 'max_completion_tokens' : 'max_tokens'] = Math.floor(maxOut);
   }
 
+  // 流式 + 无响应看门狗：健康的长输出会持续有数据块；"几十秒没有任何新内容"才判定为卡住。
+  let useStream = modelStreamEnabled();
+  if (useStream) {
+    body.stream = true;
+    body.stream_options = { include_usage: true };
+  }
+  const guard = new IdleGuard();
+  // 任务自己的取消 / 总超时信号与看门狗信号合并：谁先触发都能中止这次请求
+  const reqSignal = signal ? AbortSignal.any([signal, guard.signal]) : guard.signal;
+
   // 429 处理：服务端明确告知等待时间且不太久时，原地等待后重试同一模型，
   // 而不是立刻上抛让上层"升级换模型"（换模型既不解决限流，还可能撞上已下线的模型）。
   let res: Response;
   let errText = '';
+  let data: ChatCompletionData | undefined;
+  try {
   for (let attempt = 0; ; attempt++) {
+    guard.arm(modelFirstByteMs(), 'first_byte');
     res = await fetch(`${baseUrl}/chat/completions`, {
       method: 'POST',
       headers,
       body: JSON.stringify(body),
-      signal,
+      signal: reqSignal,
     });
-    if (res.ok) break;
+    if (res.ok) {
+      // 服务端忽略了 stream、直接回 JSON 的情况照旧按一次性响应处理（对外部服务的容错）
+      if (useStream && (res.headers.get('content-type') || '').includes('text/event-stream')) {
+        data = await readChatCompletionStream(res, () => guard.arm(modelIdleMs(), 'idle'));
+      }
+      break;
+    }
 
     errText = await res.text().catch(() => '');
+    // 个别兼容服务不认 stream / stream_options：关掉流式原地重试一次，不占 429 的重试次数
+    if (useStream && (res.status === 400 || res.status === 422) && /stream/i.test(errText)) {
+      useStream = false;
+      delete body.stream;
+      delete body.stream_options;
+      attempt--;
+      continue;
+    }
     if (res.status === 429) {
       const waitMs = parseRetryAfterMs(res.headers.get('retry-after'), errText);
       const maxRetries = params.rateLimitMaxRetries ?? MAX_RATE_LIMIT_RETRIES;
@@ -1566,6 +1614,15 @@ export async function invokeGatewayModel(params: {
       }
     }
     break;
+  }
+  } catch (err) {
+    // 看门狗触发的中止：转成带固定文案的网关错误；用户取消与任务总超时保持原样向上抛
+    if (guard.tripped) {
+      throw new GatewayHttpError(`${meta.label}：${guard.tripped.message}`, { status: 504, code: 'model_idle_timeout' });
+    }
+    throw err;
+  } finally {
+    guard.clear();
   }
 
   if (!res.ok) {
@@ -1589,7 +1646,7 @@ export async function invokeGatewayModel(params: {
     );
   }
 
-  const data = (await res.json()) as {
+  const finalData = data ?? ((await res.json()) as {
     choices?: Array<{
       finish_reason?: string | null;
       message?: {
@@ -1602,39 +1659,40 @@ export async function invokeGatewayModel(params: {
         }>;
       };
     }>;
-    usage?: {
-      prompt_tokens?: number;
-      completion_tokens?: number;
-      completion_tokens_details?: { reasoning_tokens?: number };
-      total_tokens?: number;
-    };
-  };
+    usage?: ChatCompletionData['usage'];
+  });
 
-  const msg = data.choices?.[0]?.message;
+  const msg = finalData.choices?.[0]?.message;
   const toolCalls: UnifiedToolCall[] = [];
   if (msg?.tool_calls && Array.isArray(msg.tool_calls)) {
     msg.tool_calls.forEach((tc, idx) => {
       let parsedArgs: Record<string, unknown> = {};
+      let argsError: string | undefined;
       try {
         parsedArgs = tc.function?.arguments ? JSON.parse(tc.function.arguments) : {};
       } catch {
         parsedArgs = {};
+        // 不再静默当成"没给参数"：被截断时明确说出来，让生成文件类工具报错而不是产出空文件
+        argsError = finalData.choices?.[0]?.finish_reason === 'length'
+          ? '工具参数不是完整的 JSON：模型输出被长度上限截断了。请缩短内容（例如精简页面或分几次生成）后重新调用。'
+          : '工具参数不是合法的 JSON。请检查引号与转义后重新调用。';
       }
       toolCalls.push({
         id: tc.id || `oai_call_${Date.now()}_${idx}`,
         name: tc.function?.name || 'run_sql',
         args: parsedArgs,
+        ...(argsError ? { argsError } : {}),
       });
     });
   }
 
-  const usage: TokenUsage | undefined = data.usage
+  const usage: TokenUsage | undefined = finalData.usage
     ? {
-        promptTokens: data.usage.prompt_tokens || 0,
-        completionTokens: data.usage.completion_tokens || 0,
+        promptTokens: finalData.usage.prompt_tokens || 0,
+        completionTokens: finalData.usage.completion_tokens || 0,
         totalTokens:
-          data.usage.total_tokens ||
-          (data.usage.prompt_tokens || 0) + (data.usage.completion_tokens || 0),
+          finalData.usage.total_tokens ||
+          (finalData.usage.prompt_tokens || 0) + (finalData.usage.completion_tokens || 0),
       }
     : undefined;
 
@@ -1649,8 +1707,8 @@ export async function invokeGatewayModel(params: {
     toolCalls,
     reasoning,
     usage,
-    finishReason: data.choices?.[0]?.finish_reason || undefined,
-    reasoningTokens: data.usage?.completion_tokens_details?.reasoning_tokens,
+    finishReason: finalData.choices?.[0]?.finish_reason || undefined,
+    reasoningTokens: finalData.usage?.completion_tokens_details?.reasoning_tokens,
   };
 }
 

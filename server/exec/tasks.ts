@@ -57,6 +57,12 @@ export interface TaskManagerOptions {
   getRunner: (tier: ExecutionTier) => AgentRunner;
 }
 
+/** 生成文档 / 页面产物任务的总超时（毫秒）；只在路由命中产物生成时才替换默认的 3 分钟 */
+function artifactTimeoutMs(): number {
+  const v = Number(process.env.AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS);
+  return Number.isFinite(v) && v > 0 ? v : 8 * 60_000;
+}
+
 export function defaultBudget(tier: ExecutionTier, maxSteps: number): ExecutionBudget {
   const envInt = (k: string, d: number) => {
     const v = Number(process.env[k]);
@@ -312,15 +318,31 @@ export class TaskManager {
 
       const ctrl = new AbortController();
       this.controllers.set(task.taskId, ctrl);
-      const timer = setTimeout(
-        () => ctrl.abort(new TaskAbortedError('timeout', `执行超时（>${Math.round(task.budget.timeoutMs / 1000)}s）`)),
-        task.budget.timeoutMs
-      );
-      timer.unref?.();
+      const runStartedMs = Date.now();
+      let timer: NodeJS.Timeout | undefined;
+      /** 以本次运行开始时刻为起点，在 totalMs 处触发总超时 */
+      const armTimeout = (totalMs: number) => {
+        if (timer) clearTimeout(timer);
+        timer = setTimeout(
+          () => ctrl.abort(new TaskAbortedError('timeout', `执行超时（>${Math.round(task.budget.timeoutMs / 1000)}s）`)),
+          Math.max(0, totalMs - (Date.now() - runStartedMs))
+        );
+        timer.unref?.();
+      };
+      armTimeout(task.budget.timeoutMs);
 
       let sawError: string | null = null;
       const emit = (ev: StreamEvent) => {
         if (ev.type === 'error') sawError = ev.message;
+        // 路由确定是“生成文档/页面产物”后，只对这一类放宽总超时：长输出是慢但健康的，
+        // 真正卡死的请求由模型调用层的“无响应超时”单独、更早地中止，不靠总超时兜底。
+        if (ev.type === 'route' && ev.intent === 'artifact_creation' && task.tier === 'native') {
+          const extended = artifactTimeoutMs();
+          if (extended > task.budget.timeoutMs) {
+            task.budget.timeoutMs = extended;
+            armTimeout(extended);
+          }
+        }
         this.record(task, run, ev, ctrl);
       };
 
@@ -359,7 +381,7 @@ export class TaskManager {
         }
         return;
       } finally {
-        clearTimeout(timer);
+        if (timer) clearTimeout(timer);
         this.controllers.delete(task.taskId);
       }
     }
