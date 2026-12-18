@@ -879,10 +879,11 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 
 ## 宿主机受控桥接 SDK（运行在 sandbox="allow-scripts" iframe 中，已自动注入 window.AgentPodDesktop）
 1. \`await window.AgentPodDesktop.invoke(bindingId, params)\`：
-   - 直接调用下方真实 World 卡片里声明的操作（不经过 LLM），返回 \`{ ok, dryRun, payloadPreview, as_of, source, maturity, data, objects, events, error }\`。
+   - 直接调用下方真实 World 卡片里声明的操作（不经过 LLM），返回 \`{ ok, dryRun, payloadPreview, scope, pageLimit, truncated, as_of, time_base, clock, source, maturity, data, objects, events, error }\`。
    - 每项 Manifest 绑定使用整个桌面内唯一的 ID。不同世界即使有同名操作也分别绑定。
    - 若 \`res.as_of\` 存在，务必在页面显眼位置展示“数据观测时间 (as_of)”和“数据来源 (source)”；若 \`res.maturity !== 'verified'\` 标注未验证提示。
-   - **时间基**：返回字段的 \`meaning\` 或 \`unit\` 若写明了时间基（例如「按运行虚拟分钟计」「墙钟」「UTC」），页面展示这些字段时，必须在字段旁或区块标题处**原样写出这个时间基**。不要把虚拟分钟换算成日期或时刻，不要补上卡片没有给出的时区；换算不了就如实显示原值和单位。
+   - 按 scope.limits 展示公开范围、时间窗和执行方式，未公开值不推断；缺失、未验证、截断、分页必须提示，不得把局部证据写成全厂。
+   - **时间基**：res.time_base 说明来源时钟的单位，适用于 res.clock 和事件的 clock；与观测时间 as_of 分开展示，缺失时不推断 UTC。返回字段的 \`meaning\` 或 \`unit\` 若写明了时间基（例如「按运行虚拟分钟计」「墙钟」「UTC」），页面展示这些字段时，必须在字段旁或区块标题处**原样写出这个时间基**。不要把虚拟分钟换算成日期或时刻，不要补上卡片没有给出的时区；换算不了就如实显示原值和单位。
    - 若提交写操作处于开发态预览（\`res.dryRun === true\`），在界面内清晰展示 \`res.payloadPreview\` 供人工核对字段映射。
    - **沙箱没有 allow-forms**：浏览器会拦截 \`<form>\` 的提交，\`submit\` 事件不会触发。表单一律用 \`type="button"\` 的按钮和点击事件处理，输入校验自己写，不要依赖 \`<form>\` 提交或 \`required\` 的原生校验。
    - 运行态的写操作目前一律被拒绝，返回 \`{ ok: false, code: 'WRITE_NOT_ENABLED', error }\`。这是产品当前不支持，不是故障：把 \`res.error\` 原样展示给用户，不要重试，也不要把按钮显示成已提交成功。

@@ -7,7 +7,7 @@
  */
 import { WorldError } from './errors.ts';
 import { McpWorldClient } from './protocolClient.ts';
-import type { McpToolCaller } from './mcpBackend.ts';
+import type { McpToolCaller } from './mcpCommon.ts';
 import { ACCESS_RANK, type CardOperation, type QueryParameter, type WorldCapabilities } from './types.ts';
 import { cardWarnings, DEFAULT_QUERY_MAX_LENGTH } from './validate.ts';
 import { WORLD_PROTOCOL_TOOLS, WORLD_WRITE_TOOLS } from './wire.ts';

@@ -1,3 +1,4 @@
+import type { ReadEvidence } from '../src/shared/worldEvidence.ts';
 /**
  * 制造运营工作桌面存储、单激活版本管理与受控桥接执行器。
  * 持久化文件：`.agentpod_desktops.json`（已 gitignore）。
@@ -495,9 +496,14 @@ export class DesktopStore {
 }
 
 /** 运行态每个桌面 Tab 会话的引用账本缓存（供 World query from_operation/from_field 核对） */
-const ledgerMap = new Map<string, { at: number; refs: ReferenceLedger }>();
+const registryLedgers = new WeakMap<WorldRegistry, Map<string, { at: number; refs: ReferenceLedger }>>();
 
-function getRunLedger(key: string): ReferenceLedger {
+function getRunLedger(reg: WorldRegistry, key: string): ReferenceLedger {
+  let ledgerMap = registryLedgers.get(reg);
+  if (!ledgerMap) {
+    ledgerMap = new Map();
+    registryLedgers.set(reg, ledgerMap);
+  }
   const now = Date.now();
   for (const [k, v] of ledgerMap) {
     if (now - v.at > 6 * 3600 * 1000) ledgerMap.delete(k);
@@ -517,6 +523,11 @@ function getRunLedger(key: string): ReferenceLedger {
  *  - 写操作：开发态（preview）拦截并返回 Dry-run JSON 预览；运行态（runtime）在 Phase 1 明确拒绝
  *  - 读操作：全部经 WorldRegistry 执行（含 Policy 收窄、Schema 校验、ReferenceLedger 引用核对）
  */
+function desktopEvidence(r: ReadEvidence & { truncated?: boolean }) {
+  const { scope, sourceFingerprint, sourceChanged, readSession, pageLimit, truncated } = r;
+  return { scope, sourceFingerprint, sourceChanged, readSession, pageLimit, truncated };
+}
+
 export async function invokeManifestOperation(
   manifest: DesktopManifest,
   reg: WorldRegistry,
@@ -609,18 +620,20 @@ export async function invokeManifestOperation(
       const r = await reg.query(
         binding.worldId,
         { operation: binding.operationId, arguments: cleanArgs },
-        { refs: getRunLedger(runKey) },
+        { refs: getRunLedger(reg, runKey) },
       );
       const op = card?.operations.find((o) => o.kind === 'query' && o.id === binding.operationId);
       return {
         status: 200,
         body: {
           ok: true,
+          ...desktopEvidence(r),
+          ...(r.timeBase ? { time_base: r.timeBase } : {}),
           as_of: r.asOf,
           source: sourceLabel,
+          worldId: binding.worldId,
           maturity: op?.maturity ?? 'unknown',
           freshness: op?.freshness?.mode,
-          truncated: r.truncated,
           data: r.data,
         },
       };
@@ -640,8 +653,12 @@ export async function invokeManifestOperation(
         status: 200,
         body: {
           ok: true,
+          ...desktopEvidence(r),
+          ...(r.timeBase ? { time_base: r.timeBase } : {}),
           as_of: r.asOf,
           source: sourceLabel,
+          worldId: binding.worldId,
+          ...(r.clock !== undefined ? { clock: r.clock } : {}),
           nextCursor: r.cursor,
           objects: r.objects.map((o) => ({
             type: o.ref.type,
@@ -666,7 +683,10 @@ export async function invokeManifestOperation(
       body: {
         ok: true,
         source: sourceLabel,
+        worldId: binding.worldId,
         nextCursor: r.nextCursor,
+        ...desktopEvidence(r),
+        ...(r.timeBase ? { time_base: r.timeBase } : {}),
         events: r.events,
       },
     };

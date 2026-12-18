@@ -10,7 +10,7 @@
 import { getWorldConfigEntry, isHttpEntry, openCaller } from './config.ts';
 import { runConformance, type ConformanceReport } from './conformance.ts';
 import { WorldError } from './errors.ts';
-import type { McpToolCaller } from './mcpBackend.ts';
+import type { McpToolCaller } from './mcpCommon.ts';
 
 const TEST_TIMEOUT_MS = 90_000;
 const running = new Set<string>();

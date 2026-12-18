@@ -1,3 +1,4 @@
+import type { ReadEvidence } from './worldEvidence.ts';
 /**
  * 制造运营工作桌面（Operations Desktop）共享类型与纯逻辑函数。
  * 前后端共用，不依赖 Node fs 或 DOM。
@@ -301,7 +302,7 @@ export const DESKTOP_WRITE_NOT_ENABLED_CODE = 'WRITE_NOT_ENABLED';
 export const DESKTOP_WRITE_NOT_ENABLED_MESSAGE =
   '当前版本暂不支持从桌面直接写入：写入会修改外部系统的数据，出于数据安全，必须先有人工批准、幂等执行和读回确认的流程，这条通道还没有开放。这不是页面故障，读取类功能不受影响。';
 
-export interface DesktopInvokeResult {
+export interface DesktopInvokeResult extends Partial<ReadEvidence> {
   ok: boolean;
   dryRun?: boolean;
   payloadPreview?: {
@@ -311,6 +312,9 @@ export interface DesktopInvokeResult {
     arguments: Record<string, unknown>;
     note: string;
   };
+  worldId?: string;
+  time_base?: string;
+  clock?: number;
   as_of?: string;
   source?: string;
   maturity?: string;
@@ -327,10 +331,11 @@ export interface DesktopInvokeResult {
 }
 
 /**
- * 一个来源声明的时间基：取自读取结果 `data.time_base`（例如 run_virtual_minute，按运行虚拟分钟计）。
+ * 一个来源声明的时间基：取自读取结果 `time_base`（例如 run_virtual_minute，按运行虚拟分钟计）。
  * 由宿主（桌面外壳）从服务端返回的结果里取，不经过模型生成的页面，所以页面写没写、写对没写对都不影响它。
  */
 export interface DesktopTimeBasis {
+  worldId?: string;
   /** 来源标签（读取结果的 source）；结果没带来源时为空串 */
   source: string;
   /** 来源给出的原值，例如 run_virtual_minute */
@@ -351,31 +356,34 @@ const TIME_BASE_LABELS: Record<string, string> = {
 };
 
 /**
- * 从一次读取结果里取出来源声明的时间基。只认结果 `data` 对象里的字符串字段 `time_base`：
+ * 从一次读取结果里取出来源声明的时间基。读取顶层 time_base 或 Query 的 data.time_base：
  * 不是对象、不是字符串、空串、过长、含控制字符，一律当作没有声明（返回 null），不猜、不补。
  */
 export function extractTimeBasis(result: {
   ok?: unknown;
+  worldId?: unknown;
+  time_base?: unknown;
   source?: unknown;
   data?: unknown;
 }): DesktopTimeBasis | null {
   if (!result || result.ok === false) return null;
   const data = result.data;
-  if (!data || typeof data !== 'object' || Array.isArray(data)) return null;
-  const raw = (data as Record<string, unknown>).time_base;
+  const nested = data && typeof data === 'object' && !Array.isArray(data) ? (data as Record<string, unknown>).time_base : undefined;
+  const raw = result.time_base === undefined ? nested : result.time_base;
+  if (nested !== undefined && (typeof nested !== 'string' || nested.trim() !== String(raw).trim())) return null;
   if (typeof raw !== 'string') return null;
   const timeBase = raw.trim();
   // 控制字符与过长的值不进状态条；这是来自外部世界的文本，只放行短而干净的
   if (!timeBase || timeBase.length > 64 || /[\u0000-\u001f\u007f]/.test(timeBase)) return null;
   const source = typeof result.source === 'string' ? result.source.trim().slice(0, 80) : '';
-  return { source, timeBase };
+  return { source, timeBase, ...(typeof result.worldId === 'string' ? { worldId: result.worldId } : {}) };
 }
 
 /** 合并一条时间基：同一来源覆盖旧值，不同来源并列保留。没有变化时返回原数组，避免无谓刷新。 */
 export function mergeTimeBases(prev: DesktopTimeBasis[], next: DesktopTimeBasis): DesktopTimeBasis[] {
-  const i = prev.findIndex((e) => e.source === next.source);
+  const i = prev.findIndex((e) => next.worldId ? e.worldId === next.worldId : !e.worldId && e.source === next.source);
   if (i < 0) return [...prev, next];
-  if (prev[i].timeBase === next.timeBase) return prev;
+  if (prev[i].timeBase === next.timeBase && prev[i].source === next.source) return prev;
   return prev.map((e, j) => (j === i ? next : e));
 }
 
@@ -383,8 +391,10 @@ export function mergeTimeBases(prev: DesktopTimeBasis[], next: DesktopTimeBasis)
 export function formatTimeBases(list: DesktopTimeBasis[] | undefined): string {
   if (!list || list.length === 0) return '';
   const parts = list.map((e) => {
-    const label = TIME_BASE_LABELS[e.timeBase] ?? e.timeBase;
-    return e.source ? `${e.source}：${label}` : label;
+    const label = Object.hasOwn(TIME_BASE_LABELS, e.timeBase) ? TIME_BASE_LABELS[e.timeBase] : e.timeBase;
+    const duplicate = list.some((other) => other !== e && other.source === e.source);
+    const source = duplicate && e.worldId ? `${e.source}（${e.worldId}）` : e.source;
+    return source ? `${source}：${label}` : label;
   });
   return `时间基 ${parts.join('；')}`;
 }

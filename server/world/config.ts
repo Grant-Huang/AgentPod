@@ -8,6 +8,7 @@
  *       "id": "mes",                       // 世界 ID：模型调用工具时用它
  *       "label": "制造运营",                 // 给人看的名字
  *       "type": "mcp-world",               // World Protocol 服务（如 MOM-MCP），见 docs/WORLD_PROTOCOL.md
+ *       "domain": "mes",
  *       "command": "/path/to/server",      // 可执行文件
  *       "args": ["stdio", "--world"],      // 启动参数：选哪个世界/运行由服务端自己决定
  *       "env": { "SOME_VAR": "literal" },  // 额外环境变量（字面值，不要放密钥）
@@ -19,6 +20,7 @@
  * 远端服务（Streamable HTTP）用 url 代替 command / args / env / envFromHost，二者只能选一种：
  *     {
  *       "id": "mes", "label": "制造运营", "type": "mcp-world",
+ *       "domain": "mes",
  *       "url": "https://mom.example.com/MCP",   // 非本机地址必须 https；不允许带用户名密码、查询串
  *       "tokenEnv": "MOM_MCP_TOKEN"             // 令牌放在这个环境变量里；配置文件里不写令牌
  *     }
@@ -32,15 +34,16 @@
  *  - 子进程失效（退出 / 超时）后，该世界当次调用报 WORLD_UNAVAILABLE 并丢弃旧连接，
  *    **下一次独立调用**才会重新拉起；同一次调用内不自动重试。
  */
+import { createHmac, randomBytes } from 'node:crypto';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
 import type { WorldBackend } from './backend.ts';
 import { WorldError } from './errors.ts';
-import { isKnownWorldDomain, WORLD_DOMAINS } from '../../src/shared/worldDomains.ts';
+import { worldDomainLabel, isKnownWorldDomain, WORLD_DOMAINS } from '../../src/shared/worldDomains.ts';
 import { checkWorldUrl, McpHttpCaller } from './httpCaller.ts';
-import type { McpToolCaller } from './mcpBackend.ts';
-import { McpWorldClient } from './protocolClient.ts';
+import type { McpToolCaller } from './mcpCommon.ts';
+import { checkProtocolTools, McpWorldClient } from './protocolClient.ts';
 import { FileWorldPolicy, policyFilePath } from './policy.ts';
 import { WorldRegistry } from './registry.ts';
 import { McpStdioCaller } from './stdioCaller.ts';
@@ -60,7 +63,7 @@ interface WorldEntryBase {
   type: 'mcp-world';
   /**
    * 管理员声明这条连接所属的业务域（目录见 src/shared/worldDomains.ts）。
-   * 有详细卡片的世界以卡片为准，两者不一致就拒绝使用；基础卡片没有业务域，靠它才能参加“一个域一个权威来源”的检查。
+   * 有详细卡片的世界以卡片为准，两者不一致就拒绝使用；基础卡片必须显式声明业务域，否则仅供诊断。
    * 同一个外部系统可以用两条连接以两个身份接入：只要两条声明的业务域不同就不冲突。
    */
   domain?: string;
@@ -74,7 +77,7 @@ export interface StdioWorldEntry extends WorldEntryBase {
   envFromHost?: string[];
 }
 
-/** 远端服务（Streamable HTTP）。令牌只通过 tokenEnv 指向的环境变量传入。 */
+/** 远端服务（Streamable HTTP）。tokenEnv 优先取环境变量，再查受保护的令牌文件。 */
 export interface HttpWorldEntry extends WorldEntryBase {
   url: string;
   tokenEnv?: string;
@@ -251,20 +254,6 @@ function loadStoredWorldTokens(): Record<string, string> {
   }
 }
 
-function saveStoredWorldTokens(patch: Record<string, string>): void {
-  const entries = Object.entries(patch).filter(([k, v]) => /^[A-Za-z_][A-Za-z0-9_]*$/.test(k) && typeof v === 'string' && v.trim());
-  if (entries.length === 0) return;
-  const file = TOKEN_FILE();
-  const merged = { ...loadStoredWorldTokens() };
-  for (const [k, v] of entries) merged[k] = v.trim();
-  const dir = path.dirname(file);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  const tmp = `${file}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(merged, null, 2), { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmp, file);
-  if (process.platform !== 'win32') fs.chmodSync(file, 0o600);
-}
-
 export function resolveWorldToken(tokenEnv?: string): string | undefined {
   if (!tokenEnv) return undefined;
   const fromEnv = process.env[tokenEnv]?.trim();
@@ -277,9 +266,9 @@ export function resolveWorldToken(tokenEnv?: string): string | undefined {
  * 懒连接和连接测试共用这一处，保证两者连接方式完全一致。
  * 令牌只在这里从环境变量或受保护的运行时令牌文件取出，立刻交给 HTTP 传输，不经过任何别的变量或日志。
  */
-export async function openCaller(e: WorldConfigEntry): Promise<McpToolCaller> {
+export async function openCaller(e: WorldConfigEntry, candidateToken?: string): Promise<McpToolCaller> {
   if (isHttpEntry(e)) {
-    const token = resolveWorldToken(e.tokenEnv);
+    const token = candidateToken ?? resolveWorldToken(e.tokenEnv);
     if (e.tokenEnv && !token) throw new WorldError('WORLD_UNAVAILABLE', '访问令牌所需的环境变量未设置（请检查 tokenEnv 配置）'); // 不带变量名：这句会展示在设置页
     return McpHttpCaller.connect(e.url, { token });
   }
@@ -287,8 +276,24 @@ export async function openCaller(e: WorldConfigEntry): Promise<McpToolCaller> {
 }
 
 /** 按配置项建立后端：只有 mcp-world，能力来自服务端的 world.describe（列清单会建立连接）。 */
-export function backendFor(e: WorldConfigEntry): WorldBackend {
-  return new LazyWorldBackend(async () => new McpWorldClient(await openCaller(e)));
+export function backendFor(e: WorldConfigEntry, candidateToken?: string): WorldBackend {
+  return new LazyWorldBackend(async () => {
+    const caller = await openCaller(e, candidateToken);
+    candidateToken = undefined;
+    const client = new McpWorldClient(caller);
+    return {
+      async capabilities() {
+        const tools = await caller.listTools!();
+        const caps = await client.capabilities();
+        checkProtocolTools(caps, tools);
+        return caps;
+      },
+      observe: (req) => client.observe(req),
+      query: client.query.bind(client),
+      subscribe: client.subscribe,
+      close: () => client.close(),
+    };
+  });
 }
 
 // ───────────── 配置文件定位与进程内单例 ─────────────
@@ -402,53 +407,99 @@ export async function reloadWorldRegistry(): Promise<WorldRegistry> {
   return reloading;
 }
 
-/**
- * 将发现并确认的远端 HTTP 世界（MOM-MCP）写入或更新到定位到的 .agentpod_worlds.json，
- * 若提供了访问令牌则写入受保护的 .agentpod_world_tokens.json（0600），绝不把明文令牌写入配置文件，
- * 随后原子落盘并热重载世界注册表。
- */
-export async function saveDiscoveredHttpWorlds(
-  incoming: HttpWorldEntry[],
-  tokenPatch?: Record<string, string>,
-): Promise<WorldRegistry> {
-  if (incoming.length === 0) throw new WorldError('INVALID_ARGUMENT', '至少需要选择一个要接入的世界');
+const confirmationKey = randomBytes(32);
+const readFile = (file: string) => fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null;
+
+function replaceFile(file: string, content: string | null) {
+  if (content === null) return fs.rmSync(file, { force: true });
+  fs.mkdirSync(path.dirname(file), { recursive: true });
+  const tmp = file + '.' + randomBytes(12).toString('hex');
+  try {
+    fs.writeFileSync(tmp, content, { mode: 0o600, flag: 'wx' });
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+}
+
+/** 在隔离注册表内完成握手、切换和总览检查。提交区不跨 await，失败时恢复已写文件。 */
+export async function bindWorld(target: HttpWorldEntry | string, token?: string, confirmation?: string) {
+  const current = getWorldRegistry();
   const meta = resolveWorldConfigFile();
-  let existingWorlds: WorldConfigEntry[] = [];
-  if (meta.exists) {
-    const raw = JSON.parse(fs.readFileSync(meta.path, 'utf8'));
-    existingWorlds = parseWorldConfig(raw);
+  const files = [meta.path, TOKEN_FILE(), policyFilePath(meta)];
+  if (new Set(files.map((f) => path.resolve(f))).size !== files.length) throw new Error('配置文件路径重复');
+  const before = files.map(readFile);
+  const entries = before[0] === null ? [] : parseWorldConfig(JSON.parse(before[0]));
+  const id = typeof target === 'string' ? target : target.id;
+  const index = entries.findIndex((w) => w.id === id);
+  const old = entries[index];
+  const entry = typeof target === 'string' ? old : target;
+  if (!entry) throw new WorldError('ACCESS_DENIED', '无权访问该世界');
+  const rebind = typeof target !== 'string' && !!old;
+  if (index < 0) entries.push(entry);
+  else entries[index] = entry;
+  parseWorldConfig({ worlds: entries });
+  const key = isHttpEntry(entry) ? entry.tokenEnv : undefined;
+  const next = [...before];
+  if (typeof target !== 'string') next[0] = JSON.stringify({ worlds: entries }, null, 2) + '\n';
+  if (token && key) {
+    const stored = JSON.parse(before[1] ?? '{}');
+    if (!stored || typeof stored !== 'object' || Array.isArray(stored)) throw new Error('令牌文件无效');
+    if (token !== resolveWorldToken(key) && (process.env[key]?.trim() ||
+      entries.some((e) => e.id !== id && isHttpEntry(e) && e.tokenEnv === key))) {
+      throw new WorldError('INVALID_ARGUMENT', '令牌变量已被占用，请为此连接指定独立变量');
+    }
+    next[1] = JSON.stringify({ ...stored, [key]: token }, null, 2);
   }
 
-  const nextWorlds = [...existingWorlds];
-  for (const item of incoming) {
-    const clean: HttpWorldEntry = {
-      id: item.id,
-      label: item.label,
-      type: 'mcp-world',
-      url: item.url,
-      ...(item.tokenEnv ? { tokenEnv: item.tokenEnv } : {}),
-      ...(item.domain ? { domain: item.domain } : {}),
-    };
-    const idx = nextWorlds.findIndex((w) => w.id === clean.id);
-    if (idx >= 0) nextWorlds[idx] = clean;
-    else nextWorlds.push(clean);
+  const policy = new FileWorldPolicy(files[2], true);
+  policy.setConnections({ [id]: { at: new Date().toISOString() } });
+  const reg = new WorldRegistry(policy);
+  try {
+    for (const e of entries) {
+      reg.register({ worldId: e.id, label: e.label, backend: backendFor(e, e.id === id ? token : undefined), domain: e.domain });
+    }
+    const result = await reg.connect(id, { replace: true });
+    if (!result.ok) throw new Error('候选世界切换失败');
+    const worlds = await reg.overview();
+    const candidate = worlds.find((w) => w.worldId === id);
+    if (candidate?.status !== 'ok' || !candidate.domain) throw new WorldError('WORLD_UNAVAILABLE', '候选世界不可用');
+    const conflictWorlds = [...result.replaced];
+    if (rebind) conflictWorlds.push({ worldId: id, label: old.label });
+    const ticket = createHmac('sha256', confirmationKey)
+      .update(JSON.stringify([files, before, target, token, candidate.domain.id, candidate.caps?.card?.source, conflictWorlds])).digest('hex');
+    if (current !== registry || reloading || files.some((f, i) => readFile(f) !== before[i]) ||
+        (confirmation !== undefined && confirmation !== ticket)) {
+      return { ok: false, error: '绑定状态已变化，请刷新后重新确认' } as const;
+    }
+    if (conflictWorlds.length && !confirmation) {
+      const domain = { id: candidate.domain.id, label: worldDomainLabel(candidate.domain.id) };
+      return { ok: false, needsReplace: true, domain, conflictWorlds, confirmation: ticket,
+        error: '请确认替换原有来源' } as const;
+    }
+
+    next[2] = policy.stagedContent();
+    const written: number[] = [];
+    try {
+      for (const i of [1, 0, 2]) {
+        if (next[i] === before[i]) continue;
+        replaceFile(files[i], next[i]);
+        written.push(i);
+      }
+    } catch (e) {
+      for (const i of written.reverse()) replaceFile(files[i], before[i]);
+      throw e;
+    }
+    policy.activate();
+    registry = reg;
+    loadedEntries = entries;
+    loadedMeta = resolveWorldConfigFile();
+    loadError = null;
+    void current.close().catch(() => {});
+    return { ok: true, worlds, replaced: result.replaced } as const;
+  } finally {
+    if (registry !== reg) await reg.close().catch(() => {});
   }
-
-  // 落盘前完整校验，阻止非法 id / url / 重复 / 域配置污染文件
-  parseWorldConfig({ worlds: nextWorlds });
-
-  if (tokenPatch && Object.keys(tokenPatch).length > 0) {
-    saveStoredWorldTokens(tokenPatch);
-  }
-
-  const dir = path.dirname(meta.path);
-  if (!fs.existsSync(dir)) fs.mkdirSync(dir, { recursive: true });
-  const tmp = `${meta.path}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify({ worlds: nextWorlds }, null, 2) + '\n', { encoding: 'utf8', mode: 0o600 });
-  fs.renameSync(tmp, meta.path);
-  if (process.platform !== 'win32') fs.chmodSync(meta.path, 0o600);
-
-  return reloadWorldRegistry();
 }
 
 /** 是否有至少一个已连接的世界：决定 world 工具是否出现在模型工具面里。全部断开等于没有世界。 */

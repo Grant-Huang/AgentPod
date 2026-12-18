@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import type { EvidenceSource, PublicScope } from '../../src/shared/worldEvidence.ts';
 /**
  * 快照账本：本次分析（一次 harness 运行）里，世界通过「产出快照的命名查询」真正返回过的试算快照。
  *
@@ -25,6 +27,9 @@ const MAX_SNAPSHOT_CHARS = 400_000;
 
 /** 登记成功后保存的内容：完整快照 + 它是怎么来的（来源与时点必须随快照走） */
 export interface SnapshotEntry {
+  sourceFingerprint: EvidenceSource | null;
+  scope: PublicScope | null;
+  evidenceVersion: string;
   id: string;
   worldId: string;
   operation: string;
@@ -65,7 +70,7 @@ export class SnapshotLedger {
    *  2. 内核能否用它算出基线——有输入错误就**不登记**，把错误原样（固定短句）告诉模型，
    *     由它如实报告，而不是让一份有毛病的快照进入试算。
    */
-  register(input: { worldId: string; operation: string; source: string | null; asOf: string | null; data: unknown }): SnapshotRegisterResult {
+  register(input: { sourceFingerprint?: EvidenceSource | null; scope?: PublicScope | null; worldId: string; operation: string; source: string | null; asOf: string | null; data: unknown }): SnapshotRegisterResult {
     const data = input.data;
     if (typeof data !== 'object' || data === null || Array.isArray(data)) return { ok: false, reason: '来源返回的不是一份快照对象' };
     let size = 0;
@@ -76,7 +81,7 @@ export class SnapshotLedger {
     }
     if (size > MAX_SNAPSHOT_CHARS) return { ok: false, reason: '快照过大，请让来源按产线或班次缩小范围' };
 
-    const snapshot = data as ShiftCapacitySnapshot;
+    const snapshot = structuredClone(data) as ShiftCapacitySnapshot;
     const baseline = snapshot.currentAllocation && typeof snapshot.currentAllocation === 'object' ? snapshot.currentAllocation : null;
     // 用内核验一遍：没有基线就用空参数，只为暴露快照自身的输入错误（缺工序、日历坏等）
     const probe = computeShiftCapacity(snapshot, baseline ?? { processes: {} });
@@ -84,7 +89,15 @@ export class SnapshotLedger {
     if (snapshotErrors.length > 0) return { ok: false, reason: '快照本身有输入错误，不能用于试算', errors: snapshotErrors.slice(0, 5) };
 
     const id = `snap_${++this.counter}`;
-    const entry: SnapshotEntry = { id, worldId: input.worldId, operation: input.operation, source: input.source, asOf: input.asOf, snapshot, baseline };
+    const sourceFingerprint = structuredClone(input.sourceFingerprint ?? null);
+    const scope = structuredClone(input.scope ?? null);
+    const evidenceVersion = createHash('sha256').update(JSON.stringify([
+      SHIFT_CAPACITY_SNAPSHOT_CONTRACT, input.worldId, input.operation, sourceFingerprint, scope, input.asOf, snapshot,
+    ])).digest('hex');
+    const entry: SnapshotEntry = {
+      id, worldId: input.worldId, operation: input.operation, source: input.source, asOf: input.asOf,
+      sourceFingerprint, scope, evidenceVersion, snapshot, baseline,
+    };
     this.entries.set(id, entry);
     if (this.entries.size > MAX_SNAPSHOTS) this.entries.delete(this.entries.keys().next().value as string);
 

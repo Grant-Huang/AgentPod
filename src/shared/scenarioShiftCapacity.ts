@@ -1,3 +1,4 @@
+import type { EvidenceSource, PublicScope } from './worldEvidence.ts';
 /**
  * A2UI `scenario / shift_capacity` 的类型与入口（计算本体在 `scenarioShiftCapacityCore.js`）。
  *
@@ -193,6 +194,9 @@ export type ScenarioType = (typeof SCENARIO_TYPES)[number];
 
 /** 试算输入的来源：随组件一起展示，让用户看到「数据从哪个系统来、是哪一时刻的」 */
 export interface ScenarioProvenance {
+  evidenceVersion?: string;
+  sourceFingerprint?: EvidenceSource | null;
+  scope?: PublicScope | null;
   /** 服务端快照账本里的引用 id */
   snapshotId: string;
   worldId: string;

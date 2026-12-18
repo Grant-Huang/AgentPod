@@ -5,8 +5,10 @@
  * 全部由世界服务（如 MOM-MCP）在内部消化；AgentPod 只说 world.describe / world.observe / world.subscribe。
  * 因此这里没有任何具体系统的名字、工具名或字段映射。
  */
+import { WorldError } from './errors.ts';
+import { ACCESS_RANK } from './types.ts';
 import type { WorldBackend } from './backend.ts';
-import type { McpToolCaller } from './mcpBackend.ts';
+import type { McpToolCaller } from './mcpCommon.ts';
 import type {
   ObserveRequest,
   ObserveResult,
@@ -26,6 +28,15 @@ import {
   encodeSubscribe,
   WORLD_PROTOCOL_TOOLS as T,
 } from './wire.ts';
+
+export function checkProtocolTools(caps: WorldCapabilities, tools: string[]): void {
+  const required: string[] = [T.describe, T.observe];
+  if (ACCESS_RANK[caps.accessMode] >= ACCESS_RANK.evented) required.push(T.subscribe);
+  if (caps.card?.operations.some((op) => op.kind === 'query')) required.push(T.query);
+  for (const name of required) {
+    if (!tools.includes(name)) throw new WorldError('INVALID_SOURCE_RESPONSE', `世界缺少必需工具 ${name}`);
+  }
+}
 
 export class McpWorldClient implements WorldBackend {
   private readonly caller: McpToolCaller;

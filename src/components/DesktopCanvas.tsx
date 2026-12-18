@@ -1,3 +1,4 @@
+import { describeEvidence } from '../shared/worldEvidence';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DESKTOP_WRITE_NOT_ENABLED_CODE,
@@ -56,6 +57,12 @@ export function DesktopCanvas({
   const iframeRef = useRef<HTMLIFrameElement | null>(null);
   const runSessionIdRef = useRef<string>(`run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
 
+  const [generation, setGeneration] = useState(0);
+  const [evidence, setEvidence] = useState<Record<string, string>>({});
+  const [notice, setNotice] = useState('');
+  const sessions = useRef(new Map<string, string>());
+  const successful = useRef(new Set<string>());
+
   const targetVersion = version;
 
   // 本画布读到的各来源时间基（按来源分别记）。由宿主从服务端返回的结果里取，不经过页面。
@@ -71,14 +78,19 @@ export function DesktopCanvas({
   // 每次版本或模式切换生成独立 bridgeToken，严防跨实例串扰
   const bridgeToken = useMemo(
     () => `bt_${desktop.id}_${targetVersion?.id ?? 'none'}_${viewMode}_${Math.random().toString(36).slice(2, 10)}`,
-    [desktop.id, targetVersion?.id, viewMode],
+    [desktop.id, targetVersion?.id, viewMode, generation],
   );
 
   // 换桌面、换版本或切模式时，之前版本读到的时间基不再适用：清空，并让状态条也清掉
   useEffect(() => {
+    sessions.current.clear();
+    successful.current.clear();
+    setEvidence({});
     timeBasesRef.current = [];
     onStatusUpdateRef.current({ timeBases: [] });
-  }, [desktop.id, targetVersion?.id, viewMode]);
+  }, [bridgeToken]);
+
+  useEffect(() => { setNotice(''); }, [desktop.id, targetVersion?.id, viewMode]);
 
   // 初始挂载参数快照（后续变化通过 params_changed 增量推送，不重装整个 iframe）
   const initialParamsRef = useRef(tabState.params ?? {});
@@ -152,6 +164,24 @@ export function DesktopCanvas({
             await new Promise((r) => setTimeout(r, data.retry_after_sec! * 1000 + 50));
             data = await post();
           }
+          // 来源变更时丢弃旧页面内的记录、游标和引用，由新页面重新发起读取。
+          if (ev.source !== iframeRef.current?.contentWindow || payload.runSessionId !== runSessionIdRef.current) return;
+          const old = data.worldId && sessions.current.get(data.worldId);
+          const denied = !data.ok && ['ACCESS_DENIED', 'CURSOR_EXPIRED', 'NOT_VISIBLE', 'UNSUPPORTED_CAPABILITY', 'WORLD_UNAVAILABLE'].includes(data.code ?? '');
+          if ((old && old !== data.readSession) || (denied && successful.current.has(bindingId))) {
+            runSessionIdRef.current = `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
+            setNotice('来源或权限已变化，已清除旧页面并重新读取。历史试算仍使用原快照。');
+            onStatusUpdate({ source: undefined, asOf: undefined, timeBases: [] });
+            setGeneration((n) => n + 1);
+            return;
+          }
+          if (data.ok && data.worldId && data.readSession) {
+            sessions.current.set(data.worldId, data.readSession);
+            successful.current.add(bindingId);
+            if (data.sourceChanged) setNotice('当前来源与确认基线不同。实时桌面使用当前来源，历史证据保持不变。');
+            const description = `${data.source ?? data.worldId} · ${bindingId} · ${describeEvidence(data)}`;
+            setEvidence((previous) => ({ ...previous, [bindingId]: description }));
+          }
           if (data.code === DESKTOP_WRITE_NOT_ENABLED_CODE && typeof data.error === 'string') {
             setWriteNotice(data.error);
           }
@@ -166,6 +196,9 @@ export function DesktopCanvas({
           const basis = extractTimeBasis(data);
           if (basis) {
             timeBasesRef.current = mergeTimeBases(timeBasesRef.current, basis);
+            onStatusUpdate({ timeBases: timeBasesRef.current });
+          } else if (data.ok && data.worldId) {
+            timeBasesRef.current = timeBasesRef.current.filter((item) => item.worldId !== data.worldId);
             onStatusUpdate({ timeBases: timeBasesRef.current });
           }
           reply(msg.reqId, data);
@@ -242,14 +275,20 @@ export function DesktopCanvas({
   }
 
   return (
-    <div className="relative w-full h-full">
+    <div className="relative w-full h-full flex flex-col">
+      {notice && <div role="status" className="px-3 py-1 text-xs bg-amber-50 text-amber-900">{notice}</div>}
+      {Object.keys(evidence).length > 0 && (
+        <div className="shrink-0 max-h-20 overflow-auto bg-slate-50 px-3 py-1 text-[11px] text-slate-700" data-testid="desktop-evidence">
+          {Object.entries(evidence).map(([id, text]) => <div key={id}>{text}</div>)}
+        </div>
+      )}
       <iframe
         ref={iframeRef}
-        key={`${desktop.id}-${targetVersion.id}-${viewMode}`}
+        key={bridgeToken}
         title={desktop.name}
         srcDoc={wrappedHtml}
         sandbox="allow-scripts"
-        className="w-full h-full border-0 bg-white block"
+        className="w-full flex-1 min-h-0 border-0 bg-white block"
       />
       {writeNotice && (
         <div

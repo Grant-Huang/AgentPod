@@ -17,7 +17,7 @@ import {
   type DesktopTimeBasis,
 } from '../src/shared/desktopTypes.ts';
 
-describe('extractTimeBasis：只认来源在结果 data 里声明的字符串 time_base', () => {
+describe('extractTimeBasis：读取来源在顶层或 Query data 里声明的字符串 time_base', () => {
   it('取到时间基和来源，空白会被去掉', () => {
     assert.deepEqual(
       extractTimeBasis({ ok: true, source: '  制造运营（分析场景）  ', data: { time_base: ' run_virtual_minute ', x: 1 } }),
@@ -105,6 +105,13 @@ describe('formatTimeBases：状态条文字', () => {
       '时间基 分析场景：运行虚拟分钟；工单快照：wall_clock',
     );
   });
+});
+
+it('顶层时间基区分同名世界，虚拟分钟和 UTC 分别展示', () => {
+  const a = extractTimeBasis({ worldId: 'a', source: '生产', time_base: 'run_virtual_minute' })!;
+  const b = extractTimeBasis({ worldId: 'b', source: '生产', time_base: 'UTC' })!;
+  assert.equal(formatTimeBases(mergeTimeBases([a], b)), '时间基 生产（a）：运行虚拟分钟；生产（b）：UTC');
+  assert.equal(extractTimeBasis({ time_base: 'UTC', data: { time_base: 'run_virtual_minute' } }), null);
 });
 
 describe('接线守卫：画布取值，工作区和设计预览面板都显示', () => {

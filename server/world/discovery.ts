@@ -18,7 +18,7 @@ import { resolveWorldToken } from './config.ts';
 import { WorldError } from './errors.ts';
 import { checkWorldUrl, McpHttpCaller } from './httpCaller.ts';
 import type { DetailedToolInfo, McpPromptInfo, McpResourceInfo } from './mcpCommon.ts';
-import { McpWorldClient } from './protocolClient.ts';
+import { checkProtocolTools, McpWorldClient } from './protocolClient.ts';
 import type { WorldCapabilities } from './types.ts';
 
 const DISCOVERY_TIMEOUT_MS = 10_000;
@@ -139,6 +139,7 @@ export async function discoverWorld(params: {
       throw new WorldError('INVALID_SOURCE_RESPONSE', '该链接没有暴露 world.describe，不是 World Protocol 世界');
     }
     const caps = await new McpWorldClient(caller).capabilities();
+    checkProtocolTools(caps, toolNames);
     const hostHint = new URL(entryUrl).hostname.split('.')[0] || 'world';
     const baseSlug = slugWorldId(caps.card?.source.system || serverInfo?.title || serverInfo?.name || hostHint, 'world');
     const domainPart = caps.card?.domain.id ? `_${slugWorldId(caps.card.domain.id, 'world')}` : '';
@@ -236,7 +237,7 @@ function buildHeuristicSummary(params: {
       : `全部 ${readTools.length} 个工具均呈只读特征，但 readOnlyHint 仍属自述提示，正式接入需经过严格只读策略确认。`;
 
   const worldProtocolGap = params.supportsWorldProtocol
-    ? '该服务暴露了 world.describe 与 world.observe，已具备 World Protocol 基础特征，可直接按 World Adapter 方式验证一致性并接入。'
+    ? '该服务暴露了 world.describe 与 world.observe，已具备 World Protocol 基础特征，可直接按 World Client 方式验证一致性并接入。'
     : '该服务为通用 MCP，未实现 World Protocol（缺少 world.describe 能力卡片、业务域与来源指纹、time_base 时间基声明、游标水位及 queryGuard 引用校验）。';
 
   const integrationRecommendation = params.supportsWorldProtocol

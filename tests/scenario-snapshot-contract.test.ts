@@ -27,6 +27,25 @@ const register = (ledger: SnapshotLedger, data: unknown) =>
 
 // ───────────────────────── 1. 账本 ─────────────────────────
 
+it('历史试算固定 A 的证据，B 同 ID 同操作不能替换，恢复报告不恢复账本权限', () => {
+  const ledger = new SnapshotLedger();
+  const data = fullSnapshot();
+  const save = (instance: string) => ledger.register({
+    worldId: 'mes', operation: SNAP_OP, source: 'MES', asOf: '2026-12-11T00:00:00Z', data,
+    sourceFingerprint: { system: 'mes', instance, version: '1', mappingVersion: '1', revision: 'r1' },
+  });
+  const a = save('A');
+  assert.ok(a.ok);
+  const persisted = JSON.stringify(a.entry);
+  data.site = 'B';
+  const b = save('B');
+  assert.ok(b.ok);
+  assert.notEqual(a.entry.evidenceVersion, b.entry.evidenceVersion);
+  assert.equal(JSON.stringify(ledger.get(a.entry.id)), persisted);
+  assert.equal(JSON.parse(persisted).sourceFingerprint.instance, 'A');
+  assert.equal(new SnapshotLedger().get(a.entry.id), null);
+});
+
 describe('SnapshotLedger：只登记世界返回的、能用的快照', () => {
   it('登记成功：给模型的是摘要和引用，不含任何逐项数据，没法照着抄', () => {
     const ledger = new SnapshotLedger();
@@ -312,6 +331,8 @@ describe('端到端：世界 → 摘要 → 试算组件', () => {
     assert.deepEqual(comp.baseline, BASELINE);
     assert.deepEqual(comp.scenario?.processes.asm, { headcount: 2 });
     assert.equal(comp.provenance?.snapshotId, 'snap_1');
+    assert.match(comp.provenance?.evidenceVersion ?? '', /^[a-f0-9]{64}$/);
+    assert.equal(comp.provenance?.sourceFingerprint?.revision, 'r-1');
     assert.equal(comp.provenance?.worldId, 'mes');
     assert.equal(comp.provenance?.asOf, '2026-12-11T00:00:00Z', '时点取世界返回的 as_of，不是模型写的');
     assert.match(String(comp.provenance?.source), /OpenMES|制造|MES/);

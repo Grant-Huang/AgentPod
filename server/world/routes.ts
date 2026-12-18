@@ -13,7 +13,7 @@ import {
   getWorldConfigMeta,
   getWorldRegistry,
   reloadWorldRegistry,
-  saveDiscoveredHttpWorlds,
+  bindWorld,
   worldConfigError,
   type HttpWorldEntry,
 } from './config.ts';
@@ -114,13 +114,11 @@ export function worldRouter(): express.Router {
     if (badUrl) return void res.status(400).json({ error: badUrl });
 
     // 只给了令牌、没给变量名时，按世界 ID 派生一个变量名，令牌写进受保护的令牌文件
-    const tokenPatch: Record<string, string> = {};
     let tokenEnv = rawEnv;
     if (!tokenEnv && sharedToken) {
       const suffix = id.replace(/[^A-Za-z0-9]+/g, '_').replace(/^_+|_+$/g, '').toUpperCase() || 'DEFAULT';
       tokenEnv = `AGENTPOD_WORLD_TOKEN_${suffix}`.slice(0, 64);
     }
-    if (tokenEnv && sharedToken) tokenPatch[tokenEnv] = sharedToken;
 
     const entry: HttpWorldEntry = {
       id,
@@ -132,16 +130,17 @@ export function worldRouter(): express.Router {
     };
 
     try {
-      const reg = await saveDiscoveredHttpWorlds([entry], tokenPatch);
+      const result = await bindWorld(entry, sharedToken, req.body.confirmation);
+      if (!result.ok) return void res.status(409).json(result);
       res.json({
-        worlds: await reg.overview(),
+        worlds: result.worlds,
         configError: worldConfigError(),
         configFile: getWorldConfigMeta(),
         refreshedAt: new Date().toISOString(),
       });
     } catch (e) {
-      const msg = e instanceof Error ? e.message : '保存世界配置失败';
-      res.status(400).json({ error: msg });
+      const upstream = e instanceof WorldError && ['INVALID_SOURCE_RESPONSE', 'WORLD_UNAVAILABLE'].includes(e.code);
+      res.status(upstream ? 502 : 400).json({ error: upstream ? publicFailureReason(e) : errBody(e).error });
     }
   });
 
@@ -215,7 +214,7 @@ export function worldRouter(): express.Router {
   /**
    * 连接 / 断开某个已配置的世界（只写策略文件，可逆）。
    *  - 断开：立刻生效，世界从模型视野里消失，同业务域的另一个世界马上恢复。
-   *  - 连接：同业务域已有别的权威来源时返回 409 + needsReplace，不改任何状态；带 replace:true 重发才切换（一次落盘）。
+   *  - 连接：同业务域已有别的权威来源时返回 409 + needsReplace，不改任何状态；携带 replace:true 和本次 confirmation 才切换。
    *  - 连不上的世界不会被标成已连接：保持断开并返回固定短语的原因。
    */
   r.put('/:worldId/connection', requireUnlocked, async (req, res) => {
@@ -229,15 +228,8 @@ export function worldRouter(): express.Router {
         await reg.disconnect(req.params.worldId);
         return void res.json({ ok: true, connected: false });
       }
-      const r = await reg.connect(req.params.worldId, { replace: replace === true });
-      if (!r.ok) {
-        return void res.status(409).json({
-          error: `业务域「${r.domain.label}」已有权威来源：${r.conflictWorlds.map((w) => w.label).join('、')}。连接它需要先断开这些世界，要切换吗？`,
-          needsReplace: true,
-          domain: r.domain,
-          conflictWorlds: r.conflictWorlds,
-        });
-      }
+      const r = await bindWorld(req.params.worldId, undefined, replace === true ? req.body.confirmation : undefined);
+      if (!r.ok) return void res.status(409).json(r);
       res.json({ ok: true, connected: true, replaced: r.replaced });
     } catch (e) {
       const code = e instanceof WorldError ? e.code : '';

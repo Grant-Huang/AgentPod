@@ -5,7 +5,7 @@
  *  1. models       模型与密钥（模型选择与调度 + API 密钥管理）
  *  2. capabilities 技能与工作流（技能 + 工作流 + 高级与权限[冲突策略 & 底层工具权限]）
  *  3. knowledge    记忆与词典（业务记忆 + 人设与准则 + 输出品味 + 会议词典）
- *  4. world        外部世界（MCP World Adapter 连接、域管理、能力开关与数据缺口）
+ *  4. world        外部世界（World Client 连接、域管理、能力开关与数据缺口）
  *
  * 同时兼容全部历史深链参数（gateway / keys / skills / tools / dag / global / cognition / glossary / world）。
  */

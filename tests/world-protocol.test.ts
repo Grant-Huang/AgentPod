@@ -1,3 +1,4 @@
+import { decodeQuery } from '../server/world/wire.ts';
 /**
  * World Protocol：线上格式解码 + 协议客户端 + 一致性检查。
  * 一致性检查本身也要被测：既要放行合规服务，也要抓得住各种不合规的服务（用 BREAK 开关造出来）。
@@ -31,6 +32,17 @@ const status = (r: ConformanceReport, id: string) => r.checks.find((c) => c.id =
 
 describe('wire 解码', () => {
   const okEnv = { ok: true, protocol_version: 1 };
+  it('时间基不猜测，拒绝冲突、控制字符与非有限时钟', () => {
+    const obs = { ...okEnv, as_of: '2026-01-01T00:00:00Z', objects: [], consistency: 'consistent', clock: 0 };
+    assert.equal(decodeObserve(obs).timeBase, undefined);
+    assert.equal(decodeObserve({ ...obs, time_base: 'UTC' }).timeBase, 'UTC');
+    assert.throws(() => decodeObserve({ ...obs, clock: Infinity }));
+    assert.throws(() => decodeSubscribe({ ...okEnv, events: [], next_cursor: 'c', time_base: 'x\ny' }));
+    const query = { ...okEnv, operation: 'test', data: { time_base: 'UTC' } };
+    assert.equal(decodeQuery(query, 'test').timeBase, 'UTC');
+    assert.throws(() => decodeQuery({ ...query, time_base: 'run_virtual_minute' }, 'test'));
+  });
+
 
   it('snake_case → camelCase，业务内容（state / payload）键名原样保留', () => {
     const r = decodeObserve({
@@ -85,7 +97,7 @@ describe('McpWorldClient（真实 stdio 子进程）', () => {
   it('经 Registry：describe → observe → subscribe，游标绑定世界', async () => {
     const caller = await start();
     const reg = new WorldRegistry();
-    reg.register({ worldId: 'w', label: 'W', backend: new McpWorldClient(caller) });
+    reg.register({ worldId: 'w', label: 'W', domain: 'mes', backend: new McpWorldClient(caller) });
     const snap = await reg.observe('w', { selection: { type: 'work_order' } });
     assert.equal(snap.objects.length, 3);
     const p1 = await reg.subscribe('w', { cursor: snap.cursor!, limit: 3 });
@@ -98,7 +110,7 @@ describe('McpWorldClient（真实 stdio 子进程）', () => {
   it('只读服务：Registry 在客户端侧就拦截订阅', async () => {
     const caller = await start({ WORLD_MODE: 'read_only' });
     const reg = new WorldRegistry();
-    reg.register({ worldId: 'w', label: 'W', backend: new McpWorldClient(caller) });
+    reg.register({ worldId: 'w', label: 'W', domain: 'mes', backend: new McpWorldClient(caller) });
     const snap = await reg.observe('w', { selection: { type: 'work_order' } });
     assert.equal(snap.cursor, null);
     await assert.rejects(reg.subscribe('w', { cursor: 'x' }), { code: 'ACCESS_DENIED' }); // 游标不属于该世界（null 游标无从构造）

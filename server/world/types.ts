@@ -1,5 +1,5 @@
 /**
- * World Adapter 公共类型。
+ * World Client 公共类型。
  *
  * 设计原则（详见 docs/WORLD_ADAPTER.md）：
  *  - "世界"= 任何一个外部系统（MES、ERP、工单、监控、仿真……）。AgentPod 只通过本契约读它，
@@ -132,7 +132,7 @@ export interface CardOperation {
   reason?: string;
   maturity?: OperationMaturity;
   fields?: CardField[];
-  scope?: { limits: ScopeLimit[]; note?: string };
+  scope?: { limits: ScopeLimit[] };
   freshness?: { mode: 'live' | 'snapshot' | 'periodic'; maxAgeSeconds?: number };
   /** kind=query：这项操作对应的普通 MCP 工具名（双入口，见 v1.2 §4.4）；AgentPod 自己不调它 */
   tool?: string;
@@ -208,6 +208,8 @@ export interface WorldObject {
 }
 
 export interface ObserveResult {
+  truncated?: boolean;
+  timeBase?: string;
   objects: WorldObject[];
   /** 快照截止时间（RFC 3339 UTC） */
   asOf: string;
@@ -240,6 +242,8 @@ export interface WorldEvent {
 }
 
 export interface SubscribeResult {
+  truncated?: boolean;
+  timeBase?: string;
   events: WorldEvent[];
   /** 空页也要返回；消费者应用完事件后保存它 */
   nextCursor: string;
@@ -254,6 +258,7 @@ export interface QueryRequest {
 }
 
 export interface QueryResult {
+  timeBase?: string;
   /** 回显请求的操作 id；与请求不一致按 INVALID_SOURCE_RESPONSE 拒收 */
   operation: string;
   /** 业务内容，键名原样透传；必须是对象 */

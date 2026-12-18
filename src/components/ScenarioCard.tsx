@@ -1,3 +1,4 @@
+import { describeScope } from '../shared/worldEvidence';
 /**
  * A2UI `scenario` 结构组件的会话报告渲染（issue #104，首版只有 shift_capacity）。
  *
@@ -142,7 +143,12 @@ export function ScenarioCard({ component, views }: { component: ScenarioComponen
           {component.provenance.asOf ? `数据截至 ${component.provenance.asOf}` : '观测时间未提供'}
           <span className="mx-1.5 text-slate-300">·</span>
           <span className="font-mono">{component.provenance.snapshotId}</span>
-          <span className="ml-1.5 text-slate-400">（基线是来源给出的当前实际分配，不是人工填写）</span>
+          <div>
+            {describeScope(component.provenance.scope)} · {component.provenance.sourceFingerprint?.instance && component.provenance.evidenceVersion && component.provenance.asOf
+              ? `原实例 ${component.provenance.sourceFingerprint.instance} · 卡片 ${component.provenance.sourceFingerprint.revision} · 证据 ${component.provenance.evidenceVersion.slice(0, 12)}（未重新核验）`
+              : '原始证据身份或时点不完整，无法核实'}
+          </div>
+          <span className="ml-1.5 text-slate-400">（基线来自历史快照，不是人工填写。试算不会重新读取当前来源。）</span>
         </div>
       )}
 
