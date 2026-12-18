@@ -129,7 +129,7 @@ flowchart LR
 
 ### 3.2.2 流式请求与无响应超时
 
-兼容 OpenAI 协议的服务商一律流式请求（`AGENTPOD_MODEL_STREAM=0` 可关）：健康的长输出持续有数据块到达，卡死的请求则“很久没有任何新内容”，由看门狗（首字 `AGENTPOD_MODEL_FIRST_BYTE_MS`、块间 `AGENTPOD_MODEL_IDLE_MS`）单独、尽早中止；任务总超时不再是唯一防线。断流不完整的结果整体丢弃，工具参数被截断时带 `argsError` 交给调用方处理。Gemini 原生一路未改。细则见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) 的环境变量一节。
+兼容 OpenAI 协议的服务商一律流式请求（`AGENTPOD_MODEL_STREAM=0` 可关）：健康的长输出持续有数据块到达，卡死的请求则“很久没有任何新内容”，由看门狗（首字 `AGENTPOD_MODEL_FIRST_BYTE_MS`、块间 `AGENTPOD_MODEL_IDLE_MS`）单独、尽早中止；任务总超时不再是唯一防线。断流不完整的结果整体丢弃，工具参数被截断时带 `argsError` 交给调用方处理。主循环的模型调用被任务总超时中止时，失败原因里会追加最后一次调用的进度（数据块数、正文 / 思考 / 工具参数字数），用来分清“请求卡死”和“一直有数据只是太慢”（例如本地模型长时间输出思考内容，块间看门狗不会触发）。Gemini 原生一路未改。细则见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) 的环境变量一节。
 
 ### 3.3 密钥分离与本地安全边界
 
@@ -329,7 +329,7 @@ Direct / Native / Pi 的输出统一收集为 Text / Data / UI / Action / Task �
 
 ### 8.6 现状与待办（如实说明）
 
-- 网关为非流式，Direct 的文字在收到完整回复后分块推送，**首字延迟尚未真正降低**；省掉的是单独的路由模型调用。
+- 网关对兼容端点在传输层是流式读取，但累积成完整回复才返回上层，Direct 的文字在收到完整回复后分块推送，**首字延迟尚未真正降低**；省掉的是单独的路由模型调用。
 - 写操作识别为关键词规则，审批无 RBAC（单用户语义）；Native 目前没有写类业务工具，审批门为后续写通道预留；World Protocol 只读接入（`server/world/`）与制造工作桌面 G-UI（`server/desktops.ts`）均已落地，详见 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) 与 [`DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md)。
 - 页面刷新后按消息上的 `taskSeq` 自动重新订阅进行中任务（已实现）；待发送队列仍仅在内存。
 - Pi 不是安全边界；Docker 沙箱未在真实 Docker 守护进程上验证；Pi 未用真实模型验证。

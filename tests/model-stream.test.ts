@@ -11,7 +11,13 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import { invokeGatewayModel, GatewayHttpError } from '../server/gateway.ts';
-import { IdleGuard, readChatCompletionStream, StreamIdleError } from '../server/modelStream.ts';
+import {
+  IdleGuard,
+  createStreamProgress,
+  describeStreamProgress,
+  readChatCompletionStream,
+  StreamIdleError,
+} from '../server/modelStream.ts';
 import { TaskManager } from '../server/exec/tasks.ts';
 import type { AgentRunner, RunnerContext, RunnerResult } from '../server/exec/runner.ts';
 
@@ -68,6 +74,49 @@ describe('readChatCompletionStream', () => {
   it('只有 [DONE]、没有 finish_reason 也算正常结束（个别服务商如此）', async () => {
     const out = await readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: 'x' } }] }, 'data: [DONE]\n\n')));
     assert.equal(out.choices[0].message.content, 'x');
+  });
+});
+
+describe('进度快照：说明被中止时是“没有数据”还是“一直有数据但太慢”', () => {
+  it('readChatCompletionStream 边读边记：数据块数、正文、思考、工具参数字数', async () => {
+    const p = createStreamProgress();
+    await readChatCompletionStream(sseResponse(sse(
+      { choices: [{ delta: { reasoning_content: '先想一想' } }] },
+      { choices: [{ delta: { content: '你好' } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, id: 'c1', function: { name: 'x', arguments: '{"a":' } }] } }] },
+      { choices: [{ delta: { tool_calls: [{ index: 0, function: { arguments: '1}' } }] } }] },
+      { choices: [{ delta: {}, finish_reason: 'stop' }] },
+      'data: [DONE]\n\n'
+    )), () => {}, p);
+    assert.ok(p.chunks >= 1);
+    assert.equal(p.contentChars, 2);
+    assert.equal(p.reasoningChars, 4);
+    assert.equal(p.toolArgChars, '{"a":'.length + '1}'.length);
+    assert.ok(p.firstChunkAt && p.lastChunkAt && p.lastChunkAt >= p.firstChunkAt);
+  });
+
+  it('describeStreamProgress：四种情形都是固定句式，只含秒数和字数', () => {
+    const now = 1_000_000;
+    // 没发出过请求：不返回内容，调用方据此不拼接
+    assert.equal(describeStreamProgress(createStreamProgress(), now), '');
+    // 一次性请求：说明无法得知进度
+    const single = { ...createStreamProgress(), mode: 'single' as const, startedAt: now - 30_000 };
+    assert.match(describeStreamProgress(single, now), /已等待 30 秒.*未使用流式/);
+    // 流式但始终没有数据
+    const none = { ...createStreamProgress(), mode: 'stream' as const, startedAt: now - 480_000 };
+    assert.match(describeStreamProgress(none, now), /已等待 480 秒，始终没有收到任何数据/);
+    // 流式且一直有数据（例如思考内容）
+    const slow = {
+      ...createStreamProgress(), mode: 'stream' as const, startedAt: now - 480_000,
+      chunks: 1320, contentChars: 0, reasoningChars: 9800, toolArgChars: 0,
+      firstChunkAt: now - 470_000, lastChunkAt: now - 3_000,
+    };
+    const text = describeStreamProgress(slow, now);
+    assert.match(text, /已等待 480 秒，共收到 1320 个数据块/);
+    assert.match(text, /正文 0 字、思考 9800 字、工具参数 0 字/);
+    assert.match(text, /首个数据块在发出请求 10 秒后到达，最近一个在 3 秒前到达/);
+    // 固定句式里不得出现地址、端口、环境变量等细节
+    assert.doesNotMatch(text, /https?:|localhost|127\.0\.0\.1|_KEY|_TOKEN/i);
   });
 });
 
@@ -134,6 +183,12 @@ describe('invokeGatewayModel：流式与无响应超时（回环假服务）', (
           return;
         }
         if (mode === 'silent') return; // 连响应头都不发
+        if (mode === 'slow-reasoning') {
+          // 一直有数据、只有思考内容、永远不结束（模拟本地模型长时间“思考”）
+          const timer = setInterval(() => res.write(sse({ choices: [{ delta: { reasoning_content: '想' } }] })), 25);
+          res.on('close', () => clearInterval(timer));
+          return;
+        }
         if (mode === 'truncated-args') {
           res.write(sse(
             { choices: [{ delta: { tool_calls: [{ index: 0, id: 't1', function: { name: 'create_artifact', arguments: '{"format":"html","title":"报告","content":"<html>' } }] } }] },
@@ -219,6 +274,47 @@ describe('invokeGatewayModel：流式与无响应超时（回环假服务）', (
     await withEnv({ AGENTPOD_MODEL_FIRST_BYTE_MS: '150', AGENTPOD_MODEL_IDLE_MS: '5000' }, async () => {
       await assert.rejects(call(), (e: unknown) => e instanceof GatewayHttpError && /没有开始返回/.test(e.message));
     });
+  });
+
+  it('被中止时进度快照分得清两种情形：一直有思考数据 / 始终没有数据', async () => {
+    // 情形一：持续输出思考内容，块间空闲上限不会触发，最终被外部总超时中止
+    mode = 'slow-reasoning';
+    const p1 = createStreamProgress();
+    const ctl1 = new AbortController();
+    setTimeout(() => ctl1.abort(new Error('总超时')), 300);
+    await withEnv({ AGENTPOD_MODEL_IDLE_MS: '5000' }, async () => {
+      await assert.rejects(
+        invokeGatewayModel({
+          endpoint: { provider: 'local', modelId: 'm', baseUrl: url },
+          tier: 'lightweight', systemInstruction: 's', messages: [{ role: 'user', text: 'hi' }],
+          allowTools: true, enabledTools: ['create_artifact'], signal: ctl1.signal, progress: p1,
+        }),
+        /总超时/
+      );
+    });
+    assert.equal(p1.mode, 'stream');
+    assert.ok(p1.chunks >= 3, `应收到多个数据块，实际 ${p1.chunks}`);
+    assert.ok(p1.reasoningChars >= 3);
+    assert.equal(p1.contentChars, 0);
+    assert.match(describeStreamProgress(p1), /共收到 \d+ 个数据块.*正文 0 字、思考 \d+ 字/);
+
+    // 情形二：连响应头都不给，被外部中止
+    mode = 'silent';
+    const p2 = createStreamProgress();
+    const ctl2 = new AbortController();
+    setTimeout(() => ctl2.abort(new Error('总超时')), 200);
+    await withEnv({ AGENTPOD_MODEL_FIRST_BYTE_MS: '5000' }, async () => {
+      await assert.rejects(
+        invokeGatewayModel({
+          endpoint: { provider: 'local', modelId: 'm', baseUrl: url },
+          tier: 'lightweight', systemInstruction: 's', messages: [{ role: 'user', text: 'hi' }],
+          allowTools: true, enabledTools: ['create_artifact'], signal: ctl2.signal, progress: p2,
+        }),
+        /总超时/
+      );
+    });
+    assert.equal(p2.chunks, 0);
+    assert.match(describeStreamProgress(p2), /始终没有收到任何数据/);
   });
 
   it('任务自己的取消信号仍然优先：中止原因保持原样，不被说成“无响应”', async () => {

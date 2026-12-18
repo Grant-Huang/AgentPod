@@ -22,7 +22,7 @@ import { localDateInfo } from './clock.ts';
 import { WORLD_DESCRIBE_DECLARATION, WORLD_LIST_DECLARATION, WORLD_OBSERVE_DECLARATION, WORLD_POLL_DECLARATION, WORLD_QUERY_DECLARATION } from './world/tools.ts';
 import { RECORD_GAP_DECLARATION } from './world/gapTool.ts';
 import { deepMerge, resolveThinking } from './thinking.ts';
-import { IdleGuard, readChatCompletionStream, type ChatCompletionData } from './modelStream.ts';
+import { IdleGuard, readChatCompletionStream, type ChatCompletionData, type StreamProgress } from './modelStream.ts';
 import { sharedMemo, stableKey } from './sharedResults.ts';
 import {
   rankResults,
@@ -1411,6 +1411,11 @@ export async function invokeGatewayModel(params: {
    */
   rateLimitMaxWaitMs?: number;
   rateLimitMaxRetries?: number;
+  /**
+   * 进度快照（可选）：调用方传入一个空的 StreamProgress，网关边读边更新；
+   * 调用被总超时或用户中止时，调用方可以据此说明当时是“没有任何数据”还是“一直有数据但太慢”。
+   */
+  progress?: StreamProgress;
 }): Promise<GatewayTurnResponse> {
   const signal = params.signal;
   const {
@@ -1581,6 +1586,19 @@ export async function invokeGatewayModel(params: {
   try {
   for (let attempt = 0; ; attempt++) {
     guard.arm(modelFirstByteMs(), 'first_byte');
+    if (params.progress) {
+      // 每次发出请求都重新开始记（429 重试、关闭流式重试都算新的一次）
+      Object.assign(params.progress, {
+        mode: useStream ? 'stream' : 'single',
+        startedAt: Date.now(),
+        chunks: 0,
+        contentChars: 0,
+        reasoningChars: 0,
+        toolArgChars: 0,
+        firstChunkAt: undefined,
+        lastChunkAt: undefined,
+      });
+    }
     try {
       res = await fetch(`${baseUrl}/chat/completions`, {
         method: 'POST',
@@ -1600,7 +1618,7 @@ export async function invokeGatewayModel(params: {
     if (res.ok) {
       // 服务端忽略了 stream、直接回 JSON 的情况照旧按一次性响应处理（对外部服务的容错）
       if (useStream && (res.headers.get('content-type') || '').includes('text/event-stream')) {
-        data = await readChatCompletionStream(res, () => guard.arm(modelIdleMs(), 'idle'));
+        data = await readChatCompletionStream(res, () => guard.arm(modelIdleMs(), 'idle'), params.progress);
       }
       break;
     }

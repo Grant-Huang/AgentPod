@@ -48,6 +48,50 @@ const run = (light: string, heavy: string, signal: AbortSignal, events: StreamEv
     signal,
   });
 
+describe('主循环：总超时中止时，失败原因带上最后一次模型调用的进度', () => {
+  it('一直有思考数据却太慢：错误里写明数据块数与思考字数，并发出带同样说明的 step_done', async () => {
+    const slow = await endpoint((_req, res) => {
+      res.setHeader('content-type', 'text/event-stream');
+      const timer = setInterval(
+        () => res.write(`data: ${JSON.stringify({ choices: [{ delta: { reasoning_content: '想' } }] })}\n\n`),
+        25
+      );
+      res.on('close', () => clearInterval(timer));
+    });
+    const events: StreamEvent[] = [];
+    const ac = new AbortController();
+    try {
+      const p = run(slow.url, slow.url, ac.signal, events);
+      // 模拟任务总超时：和 TaskManager 的做法一致，用 reason 为 timeout 的 TaskAbortedError 中止
+      setTimeout(() => ac.abort(new TaskAbortedError('timeout', '执行超时（>480s）')), 400);
+      await assert.rejects(p, (e: any) => {
+        assert.ok(e instanceof TaskAbortedError);
+        assert.equal(e.reason, 'timeout');
+        assert.match(e.message, /^执行超时（>480s）；最后一次模型调用已等待 \d+ 秒，共收到 \d+ 个数据块/);
+        assert.match(e.message, /正文 0 字、思考 \d+ 字/);
+        return true;
+      });
+      const done = events.filter((e) => e.type === 'step_done' && /总超时中止/.test(e.detail ?? ''));
+      assert.equal(done.length, 1, '步骤记录里应有一条说明');
+    } finally {
+      slow.close();
+    }
+  });
+
+  it('用户点“停止”（cancelled）不拼接进度：原因保持原样', async () => {
+    const slow = await endpoint(() => {});
+    const events: StreamEvent[] = [];
+    const ac = new AbortController();
+    try {
+      const p = run(slow.url, slow.url, ac.signal, events);
+      setTimeout(() => ac.abort(new TaskAbortedError('cancelled')), 150);
+      await assert.rejects(p, (e: any) => e instanceof TaskAbortedError && e.reason === 'cancelled' && !/最后一次模型调用/.test(e.message));
+    } finally {
+      slow.close();
+    }
+  });
+});
+
 describe('主循环模型调用透传取消信号', () => {
   it('模型请求进行中被取消：立即结束，抛出原 TaskAbortedError，不升级、不报 error', async () => {
     // 轻量端点永远不应答（模拟慢请求）；升级端点若被调用说明取消被误当成了 provider 错误

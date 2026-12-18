@@ -55,6 +55,52 @@ export class IdleGuard {
   }
 }
 
+/**
+ * 一次模型调用的进度快照（可变对象，由调用方创建并传入）。
+ * 用途：调用被任务总超时或用户中止时，说明“当时在做什么”——是一直没有数据（卡死），
+ * 还是一直有数据只是太慢（例如本地模型长时间输出思考内容）。这两种情况处理方法完全不同，
+ * 但中止之后调用栈里什么都没留下，所以要边读边记。
+ */
+export interface StreamProgress {
+  /** single：一次性请求（没有逐块进度可言）；stream：流式 */
+  mode: 'single' | 'stream';
+  /** 本次请求发出的时刻（毫秒时间戳）；0 表示还没发出 */
+  startedAt: number;
+  /** 已收到的网络数据块数 */
+  chunks: number;
+  /** 已累计的正文、思考内容、工具参数字符数 */
+  contentChars: number;
+  reasoningChars: number;
+  toolArgChars: number;
+  firstChunkAt?: number;
+  lastChunkAt?: number;
+}
+
+export function createStreamProgress(): StreamProgress {
+  return { mode: 'single', startedAt: 0, chunks: 0, contentChars: 0, reasoningChars: 0, toolArgChars: 0 };
+}
+
+/**
+ * 把进度写成一句给人看的固定句式。只含秒数和字数，不含地址、端口、模型服务的原始报错。
+ * 没发出过请求（startedAt 为 0）时返回空串，调用方据此不拼接。
+ */
+export function describeStreamProgress(p: StreamProgress, now: number = Date.now()): string {
+  if (!p.startedAt) return '';
+  const sec = (ms: number) => Math.max(0, Math.round(ms / 1000));
+  const waited = sec(now - p.startedAt);
+  if (p.mode === 'single') {
+    return `最后一次模型调用已等待 ${waited} 秒（该请求未使用流式，期间无法得知进度）`;
+  }
+  if (p.chunks === 0) return `最后一次模型调用已等待 ${waited} 秒，始终没有收到任何数据`;
+  const first = sec((p.firstChunkAt ?? p.startedAt) - p.startedAt);
+  const ago = sec(now - (p.lastChunkAt ?? p.startedAt));
+  return (
+    `最后一次模型调用已等待 ${waited} 秒，共收到 ${p.chunks} 个数据块` +
+    `（正文 ${p.contentChars} 字、思考 ${p.reasoningChars} 字、工具参数 ${p.toolArgChars} 字），` +
+    `首个数据块在发出请求 ${first} 秒后到达，最近一个在 ${ago} 秒前到达`
+  );
+}
+
 /** 与非流式响应同形的结果，网关后面的处理代码不用区分两种来源 */
 export interface ChatCompletionData {
   choices: Array<{
@@ -87,7 +133,8 @@ interface DeltaToolCall {
  */
 export async function readChatCompletionStream(
   res: Response,
-  onChunk: (receivedChars: number) => void = () => {}
+  onChunk: (receivedChars: number) => void = () => {},
+  progress?: StreamProgress
 ): Promise<ChatCompletionData> {
   const reader = res.body?.getReader();
   if (!reader) throw new Error('模型服务返回了空的数据流');
@@ -127,9 +174,15 @@ export async function readChatCompletionStream(
     if (!choice) return;
     const d = choice.delta;
     if (d) {
-      if (typeof d.content === 'string') content += d.content;
+      if (typeof d.content === 'string') {
+        content += d.content;
+        if (progress) progress.contentChars += d.content.length;
+      }
       const r = d.reasoning_content ?? d.reasoning;
-      if (typeof r === 'string') reasoning += r;
+      if (typeof r === 'string') {
+        reasoning += r;
+        if (progress) progress.reasoningChars += r.length;
+      }
       for (const tc of d.tool_calls ?? []) {
         // 标准写法带 index；缺 index 时：带新 id 视为新调用，否则接在上一个后面
         let idx = tc.index;
@@ -138,7 +191,10 @@ export async function readChatCompletionStream(
         const slot = (calls[idx] ??= { arguments: '' });
         if (tc.id) slot.id = tc.id;
         if (tc.function?.name) slot.name = (slot.name || '') + tc.function.name;
-        if (typeof tc.function?.arguments === 'string') slot.arguments += tc.function.arguments;
+        if (typeof tc.function?.arguments === 'string') {
+          slot.arguments += tc.function.arguments;
+          if (progress) progress.toolArgChars += tc.function.arguments.length;
+        }
       }
     }
     if (choice.finish_reason) finishReason = choice.finish_reason;
@@ -149,6 +205,12 @@ export async function readChatCompletionStream(
     if (done) break;
     const text = decoder.decode(value, { stream: true });
     received += text.length;
+    if (progress) {
+      const now = Date.now();
+      progress.chunks++;
+      progress.firstChunkAt ??= now;
+      progress.lastChunkAt = now;
+    }
     onChunk(received);
     buf += text;
     let nl: number;
