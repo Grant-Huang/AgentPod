@@ -85,6 +85,7 @@ import {
   updateExistingSkill,
   updateExistingTool,
 } from './skills.ts';
+import { SSE_HEARTBEAT_MS } from '../src/shared/taskRecovery.ts';
 import {
   DEFAULT_GATEWAY_SETTINGS,
   type ConflictPolicy,
@@ -1002,11 +1003,20 @@ export function registerApiRoutes(app: express.Router): void {
     const after = Number(req.query.after) || Number(req.headers['last-event-id']) || 0;
     const clientAbort = new AbortController();
     res.on('close', () => clientAbort.abort());
-    await taskManager.follow(task.taskId, {
-      afterSeq: after,
-      signal: clientAbort.signal,
-      emit: ({ seq, event }) => res.write(`id: ${seq}\ndata: ${JSON.stringify(event)}\n\n`),
-    });
+    // 心跳：长任务在两次事件之间可能很久没有输出；定期写一行注释帧，客户端才能分辨
+    // “任务还在跑只是暂时没有新事件”和“连接已经断了”（半开连接两端都不会报错）
+    const heartbeat = setInterval(() => {
+      if (!res.writableEnded) res.write(': ping\n\n');
+    }, SSE_HEARTBEAT_MS);
+    try {
+      await taskManager.follow(task.taskId, {
+        afterSeq: after,
+        signal: clientAbort.signal,
+        emit: ({ seq, event }) => res.write(`id: ${seq}\ndata: ${JSON.stringify(event)}\n\n`),
+      });
+    } finally {
+      clearInterval(heartbeat);
+    }
     res.end();
   });
 

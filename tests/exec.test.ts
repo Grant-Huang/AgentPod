@@ -218,6 +218,29 @@ describe('TaskManager', () => {
     assert.equal(resumed.some((e) => e.type === 'text_delta' && e.delta === 'A') && first.length === 0, false);
   });
 
+  it('对已结束的任务从头回放：必须回放全部事件直到完成帧（断线续传不能丢中间产出）', async () => {
+    // 回归：回放时若逐条用“当前状态”判断结束，会在第一条 task_update 就收尾，后面的内容全丢
+    const m = mgr(
+      new FakeRunner('native', async (ctx) => {
+        ctx.emit({ type: 'text_delta', delta: 'A' });
+        ctx.emit({ type: 'text_delta', delta: 'B' });
+        ctx.emit({ type: 'text_delta', delta: 'C' });
+      })
+    );
+    const { task } = mk(m, 'replay-all');
+    await waitFor(() => m.get(task.taskId)!.state === 'completed');
+    const expected = m.getEvents(task.taskId, 0);
+    assert.ok(expected.length >= 5, '至少包含排队、运行、三段文字与完成');
+    const replayed: number[] = [];
+    await m.follow(task.taskId, { afterSeq: 0, emit: (e) => replayed.push(e.seq) });
+    assert.deepEqual(replayed, expected.map((e) => e.seq), '回放序列必须与历史完全一致');
+    // 从中间序号续传同理：只回放其后的全部事件
+    const mid = expected[2].seq;
+    const rest: number[] = [];
+    await m.follow(task.taskId, { afterSeq: mid, emit: (e) => rest.push(e.seq) });
+    assert.deepEqual(rest, expected.filter((e) => e.seq > mid).map((e) => e.seq));
+  });
+
   it('持久化与重启恢复：运行中的任务标记为 interrupted，可重试', async () => {
     const fs = await import('node:fs');
     const os = await import('node:os');

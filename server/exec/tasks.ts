@@ -263,11 +263,16 @@ export class TaskManager {
       };
       if (opts.signal?.aborted) return finish();
       opts.signal?.addEventListener('abort', finish, { once: true });
+      // 回放历史事件时不能逐条判断“是否结束”：check() 看的是任务的当前状态，
+      // 对已结束的任务从头回放，会在第一条 task_update 就提前收尾，后面的产出和完成帧全丢。
+      // 所以回放阶段只管转发，回放完再统一判断一次；之后的实时事件才逐条判断。
+      let replaying = true;
       unsub = this.subscribe(taskId, opts.afterSeq ?? 0, (e) => {
         if (settled) return;
         opts.emit(e);
-        if (e.event.type === 'task_update') check();
+        if (!replaying && e.event.type === 'task_update') check();
       });
+      replaying = false;
       // 回放阶段就已结束时 finish 看不到 unsub，这里补一次清理，避免监听器泄漏
       if (settled) unsub();
       else check();
