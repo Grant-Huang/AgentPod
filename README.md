@@ -317,7 +317,8 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── ChatHistorySidebar.tsx       # 会话与工作桌面双模导航、置顶/归档与 Token 统计
 │       ├── HeaderToast.tsx              # 页眉悬浮 Toast（设置与各工作区/弹窗错误信息统一展示）
 │       ├── UserProfileModal.tsx         # 个人空间与登录/同步状态弹窗
-│       └── MermaidBlock.tsx             # Mermaid 图表实时渲染
+│       ├── MermaidBlock.tsx             # Mermaid 图表实时渲染（语法错误时回退为原文）
+│       └── mermaidConfig.ts             # Mermaid 初始化配置（关闭自带错误图，避免错误图残留在页面）
 └── docs/
     ├── DESIGN_CHARTER.md                  # 设计宪章：已落实的 12 条设计原则（总纲）
     ├── DESKTOP_ARCHITECTURE_PRINCIPLES.md # 工作桌面设计原则、架构模式、反模式与权限边界（必读）
