@@ -348,6 +348,8 @@ export interface DesktopLiveStatus {
   source?: string;
   /** 本桌面读到的各来源的时间基；按来源分别记，混用两个来源时不互相覆盖 */
   timeBases?: DesktopTimeBasis[];
+  /** 本桌面读到的各操作的成熟度（操作名 → 服务端原值），由宿主累积；整体替换，不做增量合并 */
+  readMaturity?: Record<string, string>;
 }
 
 /** 已知时间基原值的中文名；没见过的值原样显示，不猜。 */
