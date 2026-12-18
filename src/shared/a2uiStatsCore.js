@@ -928,20 +928,14 @@ export function createA2UIStatsEngine() {
     var notes = [];
 
     var hasExplicitSpec = Boolean(thresholds && (thresholds.lsl !== undefined || thresholds.usl !== undefined));
-    var hasLegacyControl = Boolean(thresholds && (thresholds.lcl !== undefined || thresholds.ucl !== undefined));
 
-    var lsl = hasExplicitSpec ? thresholds.lsl : (hasLegacyControl ? thresholds.lcl : undefined);
-    var usl = hasExplicitSpec ? thresholds.usl : (hasLegacyControl ? thresholds.ucl : undefined);
+    // 规格限只认 lsl / usl；lcl / ucl 是控制图的控制限，不当作规格限（只传控制限 = 没有规格限）
+    var lsl = hasExplicitSpec ? thresholds.lsl : undefined;
+    var usl = hasExplicitSpec ? thresholds.usl : undefined;
     var lcl = thresholds ? thresholds.lcl : undefined;
     var ucl = thresholds ? thresholds.ucl : undefined;
     var target = thresholds ? thresholds.target : undefined;
-    var limitSource = hasExplicitSpec
-      ? 'explicit_spec'
-      : (hasLegacyControl ? 'legacy_control_as_spec' : 'none');
-
-    if (limitSource === 'legacy_control_as_spec') {
-      notes.push('未显式传入 LSL/USL，已按兼容口径沿用 thresholds.lcl/ucl 作为规格限');
-    }
+    var limitSource = hasExplicitSpec ? 'explicit_spec' : 'none';
 
     var firstX = safeData[0] ? String(safeData[0][xKey] || '').trim() : '';
     var isPreBinned =

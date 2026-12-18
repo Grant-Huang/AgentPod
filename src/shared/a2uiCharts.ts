@@ -248,7 +248,7 @@ export interface HistogramAnalysis {
   lcl?: number;
   ucl?: number;
   target?: number;
-  limitSource: 'explicit_spec' | 'legacy_control_as_spec' | 'none';
+  limitSource: 'explicit_spec' | 'none';
   capabilityStatus:
     | 'two_sided'
     | 'one_sided_upper'

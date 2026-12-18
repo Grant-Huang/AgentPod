@@ -146,7 +146,7 @@ flowchart LR
 - **实现**：
   - 新建对比会话时在页首直接呈现单变量对照配置区（`src/components/compare/ExperimentSetup.tsx`，配合 `ExperimentCard.tsx` 与 `AdoptedBanner.tsx`），支持单选对比变量（模型 / 思考强度 / 技能指令 / DAG / 系统提示词 / 完整组合 / 会议视角），并为组合 A 与组合 B 独立设定取值；
   - 共用底部单输入框，前端并发向 `/api/chat/stream` 发起 A/B 两路 SSE 请求；对比期间由 `compareGuard.ts` 限制只读执行；
-  - 对话区切换为 `split` 等宽双栏，或一键折叠为 `focus_a` / `focus_b` 单栏精读，并记录各自的耗时 `durationMs` 与 Token 消耗明细；支持打开 `AbJudgeModal` 调用评测模型对输出与过程日志核验打分。
+  - 实验卡支持等宽双栏，或折叠一侧、聚焦另一侧精读，并记录各自的耗时与 Token 消耗明细；实验卡内联「评测」步骤，调用评测模型对输出与过程日志核验打分。
 
 ---
 

@@ -53,9 +53,11 @@ async function judgeServer(scorer: Scorer) {
 }
 
 /** GOOD 当前排在"组合 A"的块里吗 */
+/** 结构化实验定义（对照说明的唯一来源）：本文件不关心具体变量 */
+const EXP = { variable: 'model', a: 'A', b: 'B', attributable: true } as const;
 const goodIsFirst = (t: string) => t.indexOf('GOOD') < t.indexOf('===== 组合 B');
 const run = (s: Awaited<ReturnType<typeof judgeServer>>, over: object = {}) =>
-  judgeAbPair({ endpoint: s.endpoint, userPrompt: 'q', sideA: good, sideB: bad, hasLoadedContext: false, ...over });
+  judgeAbPair({ endpoint: s.endpoint, userPrompt: 'q', experiment: EXP, sideA: good, sideB: bad, hasLoadedContext: false, ...over });
 
 describe('换位复评', () => {
   it('位置偏好型评测者：两次结论相反 → 判平局、置信度低，并写明原因', async () => {
@@ -153,7 +155,7 @@ describe('换位复评', () => {
     };
     const s = await judgeServer((t) => (t.indexOf('FAB') < t.indexOf('===== 组合 B') ? { a: 5, b: 3 } : { a: 3, b: 5 }));
     try {
-      const r = await judgeAbPair({ endpoint: s.endpoint, userPrompt: 'q', sideA: fab, sideB: ok, hasLoadedContext: true });
+      const r = await judgeAbPair({ endpoint: s.endpoint, userPrompt: 'q', experiment: EXP, sideA: fab, sideB: ok, hasLoadedContext: true });
       assert.equal(r.positionCheck?.consistency, 'consistent');
       // 事实/证据两维被机检封顶后，FAB 一侧不得单独判胜
       assert.notEqual(r.winner, 'a');

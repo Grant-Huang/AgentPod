@@ -882,7 +882,7 @@ export function registerApiRoutes(app: express.Router): void {
 
   // A/B 评审模型：对两侧输出与过程日志做核实、打分，返回结构化报告（不写入任何偏好/规则）
   app.post('/api/ab/judge', async (req, res) => {
-    // 客户端断开（关弹窗/点取消）时中止评审请求，避免白白消耗 Token
+    // 客户端断开（关闭页面/点取消）时中止评审请求，避免白白消耗 Token
     const ac = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) ac.abort();
@@ -897,7 +897,11 @@ export function registerApiRoutes(app: express.Router): void {
       const experiment = sanitizeJudgeExperiment(req.body?.experiment);
       // 运行方式（同时/串行、先后顺序、工具结果是否共用）：只在评审报告里披露，不进评审提示词，避免顺序影响评审
       const run = sanitizeRunInfo(req.body?.run);
-      if (mode === 'perspective' && experiment && experiment.variable !== 'prompt') {
+      if (!experiment) {
+        res.status(400).json({ error: '缺少有效的实验定义（对照变量），无法评审。' });
+        return;
+      }
+      if (mode === 'perspective' && experiment.variable !== 'prompt') {
         res.status(400).json({ error: '视角口径只适用于提示词对比。' });
         return;
       }

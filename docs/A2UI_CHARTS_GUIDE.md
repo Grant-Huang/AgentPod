@@ -244,7 +244,7 @@
 1. **会话报告与 G-UI 桌面统计同源**：两端的均值、样本标准差（`n - 1`）、SPC 7 点连串判异（Nelson 规则 2：严格同侧连串）、直方图 Sturges 分箱与 `Cp`/`Cpk`、以及 5 类制造预设均由 [`src/shared/a2uiStatsCore.js`](../src/shared/a2uiStatsCore.js) 唯一实现，保证同一份数据在主对话、A/B 对照卡片与 G-UI 桌面沙箱里指标零偏差。
 2. **缺失值与规格限/控制限严格隔离**：
    - `null`、`""` 与非数值从样本统计中剔除并计入 `excludedCount`，**绝不静默强转为 `0`**；样本不足（`validCount < 2`）或零方差（`σ = 0`）会显式返回状态标签而不编造 `Cp/Cpk` 或控制限。
-   - **直方图规格限**请使用 `thresholds.lsl` / `usl`（支持单边规格只传其中之一，仅输出 `Cpk`）；`thresholds.lcl` / `ucl` 仅供 `spc_control` 控制图使用。若直方图历史调用仅传了 `lcl`/`ucl`，引擎会集中降级映射并标注 `legacy_control_as_spec`。
+   - **直方图规格限**请使用 `thresholds.lsl` / `usl`（支持单边规格只传其中之一，仅输出 `Cpk`）；`thresholds.lcl` / `ucl` 仅供 `spc_control` 控制图使用。直方图只传了 `lcl`/`ucl` 时，按没有规格限处理：不算 `Cp` / `Cpk`，`limitSource` 为 `none`。
 3. **全量分析与展示抽样解耦**：
    - 服务端 `normalizeA2UIComponents` 与前端内联 JSON 解析器先保留最高 **5000 行**有效观测样本，在全量样本上执行 `buildChartAnalysisSnapshot` 计算并冻结 `analysis` 与 `meta`（`totalCount` / `validCount` / `excludedCount` / `displayedCount` / `methodVersion`）。
    - 对 `spc_control` 超过 200 点的展示序列，使用 `downsampleSpcDataForDisplay` 进行保异常下采样（强制保留首尾点、所有 `outOfControl` 点、Nelson 7 点规则首尾点及窗口极值点），既控制渲染开销，又确保**展示抽样不稀释异常告警与权威统计结论**。

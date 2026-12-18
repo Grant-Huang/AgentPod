@@ -239,9 +239,10 @@ describe('A2UI 制造运营图表计算与归一化', () => {
       9.8, 9.9, 10.0, 10.0, 10.1, 10.2, 9.95, 10.05, 10.0, 10.1,
       9.85, 10.15, 10.0, 10.02, 9.98, 10.03,
     ].map((val, idx) => ({ id: `S${idx + 1}`, val }));
+    // 规格限用 lsl / usl；lcl / ucl 是控制图的控制限，不会被当作规格限
     const rawHist = buildHistogramAnalysis(rawValues, 'id', 'val', '尺寸', {
-      lcl: 9.5,
-      ucl: 10.5,
+      lsl: 9.5,
+      usl: 10.5,
       target: 10.0,
     });
     assert.equal(rawHist.isPreBinned, false);

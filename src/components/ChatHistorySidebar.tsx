@@ -218,16 +218,6 @@ export function ChatHistorySidebar({
     if (!queryLower) return true;
     if (s.title.toLowerCase().includes(queryLower)) return true;
     if (s.messages.some((m) => m.content.toLowerCase().includes(queryLower))) return true;
-    if (
-      s.comparePairs?.some(
-        (p) =>
-          p.userMessage.content.toLowerCase().includes(queryLower) ||
-          p.responseA.content.toLowerCase().includes(queryLower) ||
-          p.responseB.content.toLowerCase().includes(queryLower)
-      )
-    ) {
-      return true;
-    }
     return false;
   };
 
@@ -289,7 +279,7 @@ export function ChatHistorySidebar({
     const turnCount = isDesign
       ? session.desktopDesignRounds?.length || 0
       : isCompare
-        ? session.compareExperiments?.length || session.comparePairs?.length || 0
+        ? session.compareExperiments?.length || 0
         : session.messages.filter((m) => m.role === 'user').length;
 
     return (

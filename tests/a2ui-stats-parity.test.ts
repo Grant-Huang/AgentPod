@@ -179,7 +179,7 @@ describe('Issue #101：会话报告与 G-UI 沙箱统计计算一致性及分析
     assert.equal(empty.status, 'empty');
   });
 
-  it('Histogram 明确区分规格限 lsl/usl 与控制限兜底，并支持单边规格与预分箱态', () => {
+  it('Histogram 只认规格限 lsl/usl（只传控制限 = 没有规格限），并支持单边规格与预分箱态', () => {
     const raw = [9.9, 10.0, 10.1, 9.95, 10.05, 10.0, 9.98, 10.02, 10.04, 9.96].map((v, i) => ({ id: `${i}`, v }));
 
     const twoSided = buildHistogramAnalysis(raw, 'id', 'v', '尺寸', { lsl: 9.5, usl: 10.5 });
@@ -188,10 +188,13 @@ describe('Issue #101：会话报告与 G-UI 沙箱统计计算一致性及分析
     assert.equal(twoSided.usl, 10.5);
     assert.ok(twoSided.cp !== undefined && twoSided.cpk !== undefined);
 
-    // 仅传控制限 lcl/ucl 时走集中兼容路径并标注 legacy_control_as_spec
-    const legacy = buildHistogramAnalysis(raw, 'id', 'v', '尺寸', { lcl: 9.5, ucl: 10.5 });
-    assert.equal(legacy.limitSource, 'legacy_control_as_spec');
-    assert.equal(legacy.cpk, twoSided.cpk);
+    // 仅传控制限 lcl/ucl：控制限不是规格限，按没有规格限处理（不算 Cp / Cpk）
+    const controlOnly = buildHistogramAnalysis(raw, 'id', 'v', '尺寸', { lcl: 9.5, ucl: 10.5 });
+    assert.equal(controlOnly.limitSource, 'none');
+    assert.equal(controlOnly.lsl, undefined);
+    assert.equal(controlOnly.usl, undefined);
+    assert.equal(controlOnly.cp, undefined);
+    assert.equal(controlOnly.cpk, undefined);
 
     // 单边上限仅算 Cpk，不输出双边 Cp
     const upperOnly = buildHistogramAnalysis(raw, 'id', 'v', '尺寸', { usl: 10.5 });
