@@ -14,7 +14,7 @@ import {
 } from 'docx';
 import { buildEditorialDeck, type EditorialSlideInput } from './editorialDeck.ts';
 import { parsePptxInput, type PptxRequest } from './pptxRequest.ts';
-import { inlineSvgsIntoHtml, sanitizeSvg, type InlineSvgInput } from './svgSanitize.ts';
+import { inlineSvgsIntoHtml, sanitizeDataUriSvgs, sanitizeSvg, type InlineSvgInput } from './svgSanitize.ts';
 import type { GeneratedArtifact } from '../src/shared/types.ts';
 
 interface StoredArtifact {
@@ -259,6 +259,11 @@ export async function createArtifactFile(params: {
       finalHtml = inlined.html;
       if (inlined.warnings.length > 0) warnings = inlined.warnings;
     }
+    // 无论有没有 svgs：HTML 里以 data:image/svg+xml 嵌入的图片也要解码、净化、重新编码（issue #236），
+    // 坏的 base64 / 残缺 viewBox 抛 SvgRejectedError 退给模型重试
+    const dataUri = sanitizeDataUriSvgs(finalHtml);
+    finalHtml = dataUri.html;
+    if (dataUri.warnings.length > 0) warnings = [...(warnings ?? []), ...dataUri.warnings];
     previewContent = finalHtml;
     buffer = Buffer.from(finalHtml, 'utf8');
   } else if (params.format === 'svg') {

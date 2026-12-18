@@ -27,7 +27,8 @@ import {
   type SpcAnalysis,
 } from '../src/shared/a2uiCharts.ts';
 import { parseScenarioComponent, type SnapshotResolver } from '../src/shared/scenarioShiftCapacity.ts';
-import { createArtifactFile } from './artifacts.ts';
+import { createArtifactFile, getStoredArtifact } from './artifacts.ts';
+import { scrubDeadArtifactLinks } from './artifactLinks.ts';
 import { parseInlineSvgsArg } from './svgSanitize.ts';
 import { MEMORY_TOOL_HINT_RE, SOUL_TOOL_HINT_RE } from './cognitionIntent.ts';
 import {
@@ -2600,7 +2601,10 @@ export async function runHarnessSession(params: {
     }
   }
 
-  streamTextChunks(finalAnswerText, emit);
+  // 模型没调 create_artifact 却在正文里写下载链接时，链接指向的文件并不存在（点开是 404）：
+  // 流出之前由代码核对，无效链接改写成明确说明，不让用户拿到一个假链接。
+  const scrubbed = scrubDeadArtifactLinks(finalAnswerText, (id) => getStoredArtifact(id) !== null);
+  streamTextChunks(scrubbed.text, emit);
 
   if (emittedSuggestions.length === 0) {
     emittedSuggestions = buildFallbackSuggestions(tables, docs, routeDecision.workflow);

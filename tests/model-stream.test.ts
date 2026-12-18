@@ -350,7 +350,7 @@ describe('产物生成任务才放宽总超时', () => {
   it('路由命中 artifact_creation：总超时放宽，原先会超时的任务能跑完', async () => {
     process.env.AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS = '600';
     try {
-      const m = new TaskManager({ file: null, getRunner: () => new Runner(async (ctx) => { ctx.emit(route('artifact_creation')); await sleep(150); }) });
+      const m = new TaskManager({ file: null, getRunner: () => new Runner(async (ctx) => { ctx.emit(route('artifact_creation')); await sleep(150); ctx.emit({ type: 'artifact', artifact: { artifactId: 'a1' } } as never); }) });
       const { task } = m.create({ conversationId: 'c', messageId: 'a', prompt: 'p', tier: 'native', input: input(), budget: { timeoutMs: 60 } });
       await waitFor(() => ['completed', 'failed'].includes(m.get(task.taskId)!.state));
       assert.equal(m.get(task.taskId)!.state, 'completed');

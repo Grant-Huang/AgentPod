@@ -87,6 +87,10 @@ interface PersistedEntry {
   events: SeqEvent[];
 }
 
+/** 任务路由为生成文件、却没有任何文件产出时的失败原因（会展示给用户） */
+export const ARTIFACT_MISSING_MESSAGE =
+  '本次要求生成文件，但模型没有真正产出文件（未成功调用 create_artifact）。回复正文里的代码块、排版说明或下载链接都不是可下载的产物。请重试，或换用能力更强的模型。';
+
 export class TaskManager {
   private tasks = new Map<string, TaskRecord>();
   private inputs = new Map<string, ChatInput>();
@@ -337,8 +341,13 @@ export class TaskManager {
       armTimeout(task.budget.timeoutMs);
 
       let sawError: string | null = null;
+      // 本次运行是否被路由为“生成文件”，以及是否真的产出过文件（用于结束时的后置条件检查）
+      let routedToArtifact = false;
+      let sawArtifact = false;
       const emit = (ev: StreamEvent) => {
         if (ev.type === 'error') sawError = ev.message;
+        if (ev.type === 'artifact') sawArtifact = true;
+        if (ev.type === 'route' && ev.intent === 'artifact_creation') routedToArtifact = true;
         // 路由确定是“生成文档/页面产物”后，只对这一类放宽总超时：长输出是慢但健康的，
         // 真正卡死的请求由模型调用层的“无响应超时”单独、更早地中止，不靠总超时兜底。
         if (ev.type === 'route' && ev.intent === 'artifact_creation' && task.tier === 'native') {
@@ -368,6 +377,13 @@ export class TaskManager {
         }
         if (sawError) {
           this.finalize(task, 'failed', sawError);
+        } else if (routedToArtifact && !sawArtifact) {
+          // 后置条件（issue #235 / #238）：任务被路由为“生成文件”，却没有任何文件产出。
+          // 小模型常把 SVG 写成正文代码块、只写排版说明或编造下载链接后就“正常结束”，
+          // 这不能当作完成：由代码判定失败，用户据此重试或换更强的模型。
+          const msg = ARTIFACT_MISSING_MESSAGE;
+          this.pushEvent(task, { type: 'error', message: msg });
+          this.finalize(task, 'failed', msg);
         } else {
           this.finalize(task, 'completed');
         }
