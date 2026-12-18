@@ -210,16 +210,26 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
     try {
       assert.equal((await connect('a')).status, 200);
       const current = getWorldRegistry();
-      const files = ['worlds', 'world_tokens', 'world_policy'].map((key) => path.join(dir, '.agentpod_' + key + '.json'));
+      // 服务端按 process.cwd() 解析文件路径，而 cwd 总是物理路径；macOS 的 os.tmpdir() 是符号链接
+      // （/var → /private/var），直接用 dir 拼出的字符串和服务端传给 renameSync 的路径永远不相等，
+      // 模拟的写入失败就不会触发。所以这里统一用真实路径
+      const realDir = fs.realpathSync(dir);
+      const files = ['worlds', 'world_tokens', 'world_policy'].map((key) => path.join(realDir, '.agentpod_' + key + '.json'));
       const snapshot = () => files.map((f) => fs.readFileSync(f, 'utf8'));
       const before = snapshot();
       const ask = await connect('b');
       const rename = fs.renameSync;
+      let injected = 0;
       t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
-        if (to === files[2]) throw new Error('模拟策略写入失败');
+        if (to === files[2]) {
+          injected += 1;
+          throw new Error('模拟策略写入失败');
+        }
         rename(from, to);
       });
       assert.notEqual((await connect('b', ask.body.confirmation)).status, 200);
+      // 必须真的注入过一次失败，否则这条用例什么也没验证（路径对不上时会悄悄变成"写入成功"）
+      assert.ok(injected >= 1, '没有触发模拟的策略写入失败：renameSync 的目标路径与预期不一致');
       assert.deepEqual(snapshot(), before);
       assert.equal(getWorldRegistry(), current);
       assert.equal((await current.overview())[0].status, 'ok');
