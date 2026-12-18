@@ -381,6 +381,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - **[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md)**（**核心必读**）：设计原则、推荐模式（Patterns）、严禁反模式（Anti-Patterns）、设计态 vs 运行态会话对比、员工自建桌面风险控制，以及三端 Token 映射与用户态业务子集引导方案。
 - **[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md)**：制造运营工作桌面的顶层业务场景与需求规格说明书。
 - **[`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md)**：G-UI 工作桌面端到端技术设计、沙箱 SDK 协议、服务端三重门禁及 Phase 2 预留契约。
+- **[`docs/DESKTOP_LAYOUT_SPEC.md`](docs/DESKTOP_LAYOUT_SPEC.md)**：声明式桌面（布局清单）**设计草案，尚未实现**：去掉模型自由写页面，改由宿主按清单渲染；含删除清单、宪章修改要点与分步实施。
 
 ### 2. World Protocol 与外部系统接入（MES / QMS / ERP）
 - **[`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md)**：AgentPod 与外部世界服务之间的 MCP 规范性协议契约。

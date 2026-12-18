@@ -24,6 +24,7 @@
 - **为什么**：页面是模型写的，一旦有缺陷或被恶意构造，同源权限会让它读到主站会话、越权调用接口。沙箱本身不限制网络，所以不能只靠提示词里的“不要外链”。
 - **现状**：两处内嵌框架都只有 `allow-scripts`（`src/components/DesktopCanvas.tsx`、`src/components/ArtifactCard.tsx`），全仓没有 `allow-same-origin`；内容安全策略在 `src/shared/desktopTypes.ts` 里注入。
 - **详见**：[`DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md) 原则 2 与反模式 6。
+- **拟变更（尚未实施）**：负责人已决定去掉模型自由写页面的做法，改为声明式布局清单，届时本条改写，见 [`DESKTOP_LAYOUT_SPEC.md`](DESKTOP_LAYOUT_SPEC.md)。上面的“现状”在实施前仍然成立。
 
 ### 3. 刷新频率由服务端强制，不靠页面自觉
 
