@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+import { currentTraceId, withTrace } from '../observability.ts';
 /**
  * Direct-first 编排入口：所有用户消息先进入这里。
  *
@@ -15,6 +17,7 @@ import type {
   RouteTarget,
   SessionContextConfig,
   StreamEvent,
+  TaskRecord,
   TokenUsage,
 } from '../../src/shared/types.ts';
 import { getDocumentContexts } from '../docParser.ts';
@@ -25,11 +28,11 @@ import { hasConfiguredWorlds } from '../world/config.ts';
 import { ConversationRegistry } from './conversations.ts';
 import { runDirect } from './direct.ts';
 import { assessRisk } from './guard.ts';
-import { logRoute, patchRoute } from './routelog.ts';
+import { getRouteLog, logRoute, patchRoute } from './routelog.ts';
 import { buildAck, fastRoute } from './router.ts';
 import type { AgentRunner, ChatInput } from './runner.ts';
 import { getPiRunner, NativeRunner } from './runners.ts';
-import { TaskManager } from './tasks.ts';
+import { taskFailureCode, TaskManager } from './tasks.ts';
 
 const nativeRunner = new NativeRunner();
 
@@ -66,7 +69,14 @@ export interface HandleMessageParams {
   clientSignal?: AbortSignal;
 }
 
-export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
+export function handleUserMessage(p: HandleMessageParams): Promise<void> {
+  const traceId = currentTraceId();
+  if (traceId) return executeMessage(p, traceId);
+  const id = randomUUID();
+  return withTrace(id, () => executeMessage(p, id));
+}
+
+async function executeMessage(p: HandleMessageParams, traceId: string): Promise<void> {
   const t0 = Date.now();
   const { conversationId, messageId, prompt, emit } = p;
   const docIds = p.docIds || [];
@@ -108,6 +118,7 @@ export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
 
     let directUsage: TokenUsage | undefined;
     let modelCalls = 0;
+    let directAttempted = false;
     let firstOutputMs: number | undefined;
     let ack: string | undefined;
 
@@ -115,6 +126,7 @@ export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
 
     if (!routed || routed.target === 'complete') {
       // Direct 单次模型调用：规则已判 complete 只回答；未命中则「判断 + 回答」
+      directAttempted = true;
       let d;
       try {
         d = await runDirect({
@@ -128,13 +140,13 @@ export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
           startedAt: t0,
           signal: p.clientSignal,
         });
-      } catch (err) {
+      } catch {
         // 用户已点“停止”（SSE 已断开）：不降级、不创建任务，直接结束
         if (p.clientSignal?.aborted) return;
         // Direct 失败（网关异常）→ 降级交给 Native，让其按原有熔断逻辑处理
         routed = {
           target: 'native',
-          reason: `Direct 调用失败，降级 Native：${err instanceof Error ? err.message : String(err)}`,
+          reason: 'Direct 调用失败，降级 Native',
           source: 'fallback',
         };
         d = null;
@@ -150,7 +162,8 @@ export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
           emit({ type: 'direct_route', target: 'complete', source, reason, routeMs, modelCalls });
           emit(doneEvent(p.settings, directUsage));
           logRoute({
-            at: new Date().toISOString(), conversationId, messageId, target: 'complete', source, reason,
+            at: new Date(t0).toISOString(), traceId, conversationId, messageId, target: 'complete', source, reason,
+            executionPath: ['direct'], outcome: 'completed', endedAt: new Date().toISOString(),
             routeMs, firstOutputMs, totalMs: Date.now() - t0, modelCalls, tokens: directUsage?.totalTokens || 0,
           });
           return; // Complete：不启动任何 Agent
@@ -199,6 +212,7 @@ export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
     const { task } = taskManager.create({
       conversationId,
       messageId,
+      traceId,
       prompt,
       tier,
       input,
@@ -207,9 +221,13 @@ export async function handleUserMessage(p: HandleMessageParams): Promise<void> {
     if (degradeNote) taskManager.get(task.taskId)?.audit.push({ at: new Date().toISOString(), actor: 'direct', action: 'pi_unavailable_degraded', detail: degradeNote });
 
     logRoute({
-      at: new Date().toISOString(), conversationId, messageId, taskId: task.taskId, target, source: routed!.source,
+      at: new Date(t0).toISOString(), traceId, conversationId, messageId, taskId: task.taskId, target, source: routed!.source,
+      plannedTier: tier, executionPath: [...(directAttempted ? ['direct' as const] : []), ...task.runs.map((run) => run.tier)],
+      outcome: task.state,
       reason, routeMs, firstOutputMs, modelCalls, tokens: directUsage?.totalTokens || 0,
     });
+
+    if (['completed', 'failed', 'cancelled'].includes(task.state)) updateTaskRoute(task);
 
     const detached = p.detach || needApproval;
     emit({ type: 'task_created', task, detached });
@@ -234,15 +252,29 @@ async function follow(taskId: string, p: HandleMessageParams): Promise<void> {
   });
 }
 
-// 任务进入终态后，把总耗时与 Token 回填到路由日志（验收指标用）
-taskManager.onTaskState((t) => {
-  if (t.state === 'completed' || t.state === 'failed' || t.state === 'cancelled') {
-    patchRoute(t.messageId, {
-      totalMs: Date.parse(t.updatedAt) - Date.parse(t.createdAt),
-      tokens: t.tokens,
-    });
-  }
-});
+function updateTaskRoute(task: TaskRecord): void {
+  const entry = getRouteLog(1000, task.traceId).find((row) => row.taskId === task.taskId);
+  if (!entry) return;
+  const terminal = task.state === 'completed' || task.state === 'failed' || task.state === 'cancelled';
+  const resultCode = task.interrupted ? 'INTERRUPTED' : task.state === 'cancelled' ? 'CANCELLED'
+    : task.state === 'failed' ? taskFailureCode(task.error) : undefined;
+  patchRoute(task.taskId, {
+    executionPath: [...(entry.executionPath?.includes('direct') ? ['direct' as const] : []), ...task.runs.map((run) => run.tier)],
+    outcome: task.state,
+    endedAt: terminal ? task.updatedAt : undefined,
+    totalMs: terminal ? Math.max(0, Date.parse(task.updatedAt) - Date.parse(entry.at)) : undefined,
+    resultCode: terminal ? resultCode : undefined,
+    tokens: task.tokens,
+  });
+}
+
+taskManager.onTaskState(updateTaskRoute);
+for (const entry of getRouteLog(1000)) {
+  if (!entry.taskId || entry.endedAt) continue;
+  const task = taskManager.get(entry.taskId);
+  if (task) updateTaskRoute(task);
+  else patchRoute(entry.taskId, { outcome: 'failed', resultCode: 'INTERRUPTED', endedAt: new Date().toISOString() });
+}
 
 function doneEvent(settings: GatewaySettings, usage?: TokenUsage): StreamEvent {
   return {

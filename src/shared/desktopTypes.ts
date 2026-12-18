@@ -579,8 +579,10 @@ export function buildDesktopBridgeScript(opts: {
   function rpc(type, payload) {
     return new Promise(function(resolve) {
       var reqId = 'req_' + (++seq) + '_' + Date.now();
+      var startedAt = performance.now();
       var timer = setTimeout(function() {
         delete pending[reqId];
+        if (type === 'invoke') post('invoke_timeout', { durationMs: performance.now() - startedAt });
         resolve({ ok: false, code: 'TIMEOUT', error: '宿主机桥接响应超时' });
       }, 30000);
       pending[reqId] = function(resp) {

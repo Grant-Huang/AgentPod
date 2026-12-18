@@ -79,7 +79,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - 所有消息先进入 **Direct**：简单问答单次模型调用直接完成（不创建任务、不启动 Agent）；工具/业务类交给 **Native Agent**（复用现有 harness）；复杂自主执行（开发、构建测试、多步骤自主研究）交给 **Pi Agent**。
 - **Pi Agent**：接入官方 Pi SDK（`@earendil-works/pi-coding-agent`，可选依赖，Node ≥ 22.19）。每任务独立临时工作目录 + 路径约束；可选 Docker 沙箱执行 bash/Python（`AGENTPOD_PI_SANDBOX=docker`）；任务产出文件自动登记为可下载产物。SDK 不可用时自动降级为 Native 并如实告知。
 - Native 步数预算耗尽时可携带交接摘要升级到 Pi（用过 SQL 或外部世界工具的运行除外，由强模型继续收口）；写类操作（改生产参数、取消订单、控制设备）进入 **待审批** 状态，批准前不执行。
-- Conversation 与 Execution 状态分离，后台任务异步运行、可取消/重试/审批、断线可按序号回放，结果回流原会话；任务与路由日志落盘，重启后可恢复。详见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)。
+- Conversation 与 Execution 状态分离，后台任务异步运行、可取消/重试/审批、断线可按序号回放，结果回流原会话；后台任务和最近 1,000 条结构化路由记录分别落盘，重启后可查询。详见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)。
 
 ---
 
@@ -240,6 +240,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 | `AGENTPOD_MODEL_STREAM` | 兼容 OpenAI 协议的服务商是否用流式请求，设为 `0` 关闭（回到一次性请求）；默认开启 | 环境变量 |
 | `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；设为 `0` 不限 | 环境变量 |
 | `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` | Pi 任务 Token / 超时预算 | 环境变量 |
+| `AGENTPOD_ROUTE_LOG_FILE` | 路由记录路径，默认 `.agentpod_routes.json`；设空字符串关闭落盘 | 环境变量 |
 | `AGENTPOD_PI_ENABLED` | 设为 `0` 禁用 Pi（路由到 Pi 的请求降级为 Native） | 环境变量 |
 | `AGENTPOD_PI_SANDBOX` | 设为 `docker` 启用 Docker 沙箱（`AGENTPOD_PI_SANDBOX_IMAGE` / `AGENTPOD_PI_SANDBOX_NETWORK` 可调镜像与网络） | 环境变量 |
 | `AGENTPOD_PI_ENABLE_BASH` | 设为 `1` 在**宿主**启用 Pi bash（无沙箱时不安全，默认关闭） | 环境变量 |
@@ -360,6 +361,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - `.sheetflow_custom_skills.json`：自定义技能、`skills.sh` 导入技能与内置技能启用/覆盖状态
 - `.agentpod_custom_tools.json`：内置工具的启用状态、名称/描述/测试提示覆盖层
 - `.agentpod_model_overrides.json`：（可选）模型 thinking 能力声明的本地覆盖
+- `.agentpod_routes.json` 保存最近 1,000 条路由决策和执行终态，支持按 `traceId` 查询。
 - `.agentpod_tasks.json`：Direct-first 后台任务记录（重启后未完成任务标记为中断，可重试）
 
 ---
@@ -374,7 +376,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
-- **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`
+- **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`（明细可用 `?traceId=...` 查询）
 - **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」）、`POST/PATCH/DELETE /api/cognition/memories*`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST/PATCH/DELETE /api/cognition/taste*`、`POST /api/meeting/preprocess`、`GET/POST/PATCH/DELETE /api/meeting/glossary/*`
 - **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET/POST/PUT/PATCH/DELETE /api/skills*`、`GET/PUT/PATCH/DELETE /api/tools*`
 

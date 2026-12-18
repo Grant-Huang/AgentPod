@@ -40,6 +40,7 @@ interface DesktopWorkspaceProps {
   activeTabId: string | null;
   activeDesktop: OperationsDesktop | null;
   desktopDetails: Record<string, OperationsDesktop>;
+  desktopLoad?: { traceId: string; error?: string };
   sessions: ChatSession[];
   loadingDesktop: boolean;
   streamingSessionIds: string[];
@@ -95,6 +96,7 @@ export function DesktopWorkspace({
   activeTabId,
   activeDesktop,
   desktopDetails,
+  desktopLoad,
   sessions,
   loadingDesktop,
   streamingSessionIds,
@@ -194,7 +196,8 @@ export function DesktopWorkspace({
       {/* 顶部多标签页栏（h-12 与左侧边栏第一行高度对齐） */}
       <div className="relative h-12 shrink-0 px-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
         <HeaderToast
-          message={bannerMsg ? { type: 'err', text: bannerMsg } : null}
+          message={desktopLoad?.error ? { type: 'err', text: `${desktopLoad.error}（追踪编号：${desktopLoad.traceId}）` }
+            : bannerMsg ? { type: 'err', text: bannerMsg } : null}
           onClose={() => setBannerMsg(null)}
           testId="desktop-header-toast"
         />
@@ -505,6 +508,7 @@ export function DesktopWorkspace({
                 <div className={`flex-1 min-h-0 ${chatDockDragging ? 'pointer-events-none' : ''}`}>
                   <DesktopCanvas
                     desktop={activeDesktop}
+                    traceId={desktopLoad?.traceId}
                     tabState={activeTab ?? { desktopId: activeDesktop.id }}
                     version={activeVersion}
                     allDesktops={allDesktops}

@@ -571,6 +571,7 @@ export interface SkillTestResult {
 }
 
 export interface GeneratedArtifact {
+  traceId?: string;
   artifactId: string;
   /** file = Pi/沙箱产出的任意文件，仅提供下载（不做 HTML 渲染）*/
   format: 'markdown' | 'html' | 'svg' | 'docx' | 'pptx' | 'file';
@@ -667,6 +668,7 @@ export interface TaskAuditEntry {
 
 /** 后台任务：独立 Task ID，关联 Conversation 与触发它的 Message */
 export interface TaskRecord {
+  traceId?: string;
   taskId: string;
   conversationId: string;
   messageId: string;
@@ -691,6 +693,13 @@ export interface TaskRecord {
 
 /** 路由日志：记录每条消息的路由结果与耗时，用于验收指标 */
 export interface RouteLogEntry {
+  traceId?: string;
+  /** 路由目标与实际运行档独立记录；等待审批或取消可能没有运行档。 */
+  plannedTier?: ExecutionTier;
+  executionPath?: Array<'direct' | ExecutionTier>;
+  outcome?: ExecutionState;
+  endedAt?: string;
+  resultCode?: string;
   at: string;
   conversationId: string;
   messageId: string;

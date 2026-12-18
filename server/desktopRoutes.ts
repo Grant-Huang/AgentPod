@@ -1,3 +1,4 @@
+import { desktopTelemetry, traceStage } from './observability.ts';
 /**
  * 制造运营工作桌面 Express 路由（挂载在 /api/desktops，位于 auth.guard 之后）。
  */
@@ -41,6 +42,8 @@ export interface DesktopRouterDeps {
 
 /** 桥接调用的统一响应：被频率限制（429）时同时带上标准 Retry-After 头。 */
 function sendInvokeResult(res: express.Response, status: number, body: DesktopInvokeResult): void {
+  res.locals.traceCode = body.code;
+  res.locals.traceTimedOut = body.code === 'WORLD_UNAVAILABLE' && /毫秒没有回应/.test(body.error || '');
   if (status === 429 && typeof body.retry_after_sec === 'number') {
     res.setHeader('Retry-After', String(body.retry_after_sec));
   }
@@ -51,11 +54,14 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
   const r = express.Router();
   r.use(express.json({ limit: '4mb' }));
 
+  r.post('/telemetry', desktopTelemetry);
+
   const store = () => deps.store ?? getDesktopStore();
   const reg = () => deps.registry ?? getDefaultWorldRegistry();
 
   const handleErr = (res: express.Response, e: unknown, fallback: string) => {
     if (e instanceof DesktopStoreError) {
+      res.locals.traceCode = e.code;
       return void res.status(e.status).json({ error: e.message, code: e.code });
     }
     const msg = e instanceof Error ? e.message : fallback;
@@ -404,10 +410,13 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
   });
 
   /** 获取单个桌面完整详情（激活版本；候选版本只存在于设计会话里） */
-  r.get('/:id', (req, res) => {
+  r.get('/:id', async (req, res) => {
     try {
-      const desktop = store().get(req.params.id);
-      if (!desktop) return void res.status(404).json({ error: '工作桌面不存在' });
+      const desktop = await traceStage('desktop.store.read', () => store().get(req.params.id));
+      if (!desktop) {
+        res.locals.traceCode = 'NOT_FOUND';
+        return void res.status(404).json({ error: '工作桌面不存在' });
+      }
       res.json({ desktop, summary: toDesktopSummary(desktop) });
     } catch (e) {
       handleErr(res, e, '读取工作桌面失败');

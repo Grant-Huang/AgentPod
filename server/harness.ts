@@ -1,3 +1,4 @@
+import { currentTraceId, traceStage } from './observability.ts';
 import type {
   A2UIComponent,
   A2UISurface,
@@ -1780,6 +1781,7 @@ export async function runHarnessSession(params: {
         ) as 'markdown' | 'html' | 'svg' | 'docx' | 'pptx';
         const title = String(call.args.title || '生成文档');
         const toolTraceId = `trace_artifact_${stepCount}_${Date.now()}_${Math.random()}`;
+        const executionTraceId = currentTraceId();
         const t0 = Date.now();
 
         emit({
@@ -1792,18 +1794,21 @@ export async function runHarnessSession(params: {
 
         try {
           // 参数被截断或不是合法 JSON 时直接报错让模型重试，不能拿空参数去生成一份空白文件
-          if (call.argsError) throw new Error(call.argsError);
-          const artifact = await createArtifactFile({
+          const svgs = await traceStage('artifact.arguments', () => {
+            if (call.argsError) throw new Error(call.argsError);
+            return parseInlineSvgsArg(call.args.svgs);
+          }, { format });
+          const artifact = await traceStage('artifact.create', () => createArtifactFile({
             format,
             title,
             fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
             content: typeof call.args.content === 'string' ? call.args.content : undefined,
-            svgs: parseInlineSvgsArg(call.args.svgs),
+            svgs,
             sectionsJson:
               typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
             slidesJson: pptxToolInput(call.args),
             pptxRequest,
-          });
+          }), { format });
 
           emit({ type: 'artifact', artifact });
           emittedArtifact = true;
@@ -1839,7 +1844,7 @@ export async function runHarnessSession(params: {
             traceId: toolTraceId,
             tool: 'create_artifact',
             ok: false,
-            error: msg,
+            error: executionTraceId ? `${msg}（追踪编号：${executionTraceId}）` : msg,
             durationMs: Date.now() - t0,
           });
           conversation.push({

@@ -16,6 +16,7 @@ import { NativeRunner, setPiRunner } from '../server/exec/runners.ts';
 import { UnavailablePiRunner } from '../server/exec/runners.ts';
 
 process.env.AGENTPOD_TASKS_FILE = ''; // 测试不读写持久化文件
+process.env.AGENTPOD_ROUTE_LOG_FILE = '';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const input = (prompt = 'x'): ChatInput => ({ docIds: [], prompt, history: [], settings: DEFAULT_GATEWAY_SETTINGS });
 const waitFor = async (cond: () => boolean, ms = 2000) => {

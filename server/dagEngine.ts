@@ -1,3 +1,4 @@
+import { traceStage } from './observability.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import fs from 'fs';
 import path from 'path';
@@ -1742,15 +1743,19 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
           const format = (
             ['markdown', 'html', 'svg', 'docx', 'pptx'].includes(formatRaw) ? formatRaw : 'markdown'
           ) as 'markdown' | 'html' | 'svg' | 'docx' | 'pptx';
-          const artifact = await createArtifactFile({
+          const svgs = await traceStage('artifact.arguments', () => {
+            if (call.argsError) throw new Error(call.argsError);
+            return parseInlineSvgsArg(call.args.svgs);
+          }, { format });
+          const artifact = await traceStage('artifact.create', () => createArtifactFile({
             format,
             title: String(call.args.title || dag.name),
             fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
             content: typeof call.args.content === 'string' ? call.args.content : allPriorText,
-            svgs: parseInlineSvgsArg(call.args.svgs),
+            svgs,
             sectionsJson: typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
             slidesJson: pptxToolInput(call.args),
-          });
+          }), { format });
           emit({ type: 'artifact', artifact });
           emittedArtifact = true;
           if (!nodeText.trim()) {

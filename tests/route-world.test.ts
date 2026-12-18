@@ -14,6 +14,7 @@ import { asksAboutPlantEntities, fastRoute } from '../server/exec/router.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
 
 process.env.AGENTPOD_TASKS_FILE = ''; // 测试不读写持久化文件
+process.env.AGENTPOD_ROUTE_LOG_FILE = '';
 
 /** 线上翻车的原句（部署实测）：不含「工单 / mes / 库存」等原有触发词 */
 const ISSUE_PROMPT = 'LINE-A 产线 2030-01-02 的 WA-VMC-A 班次，人手怎么配、能不能满足需求 115 件？';
