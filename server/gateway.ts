@@ -1547,12 +1547,21 @@ export async function invokeGatewayModel(params: {
   let res: Response;
   let errText = '';
   for (let attempt = 0; ; attempt++) {
-    res = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal,
-    });
+    try {
+      res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal,
+      });
+    } catch (err) {
+      if (!signal?.aborted) {
+        console.warn(
+          `[gateway] ${endpoint.provider}/${endpoint.modelId} fetch failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+      throw err;
+    }
     if (res.ok) break;
 
     errText = await res.text().catch(() => '');
@@ -1569,6 +1578,9 @@ export async function invokeGatewayModel(params: {
   }
 
   if (!res.ok) {
+    console.warn(
+      `[gateway] ${endpoint.provider}/${endpoint.modelId} HTTP ${res.status}: ${errText.slice(0, 180)}`
+    );
     const retryAfterMs =
       res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after'), errText) : undefined;
     const code = extractErrorCode(errText);

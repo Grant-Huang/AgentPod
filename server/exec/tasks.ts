@@ -420,7 +420,13 @@ export class TaskManager {
 
   private finalize(task: TaskRecord, state: ExecutionState, detail?: string) {
     if (isTerminalState(task.state)) return;
-    if (state === 'failed') task.error = detail;
+    if (state === 'failed') {
+      task.error = detail;
+      const elapsedMs = Math.max(0, Date.now() - Date.parse(task.createdAt));
+      console.warn(
+        `[tasks] task=${task.taskId} tier=${task.tier} state=failed elapsedMs=${elapsedMs} tokens=${task.tokens} :: ${detail || '未知原因'}`
+      );
+    }
     this.closeOpenRun(task, state, detail);
     this.setState(task, state, detail);
   }
@@ -510,6 +516,7 @@ export class TaskManager {
     if (!this.file || !fs.existsSync(this.file)) return;
     try {
       const data = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { entries?: PersistedEntry[] };
+      let recoveredAny = false;
       for (const { task, input, events } of data.entries || []) {
         this.tasks.set(task.taskId, task);
         this.inputs.set(task.taskId, input);
@@ -517,6 +524,7 @@ export class TaskManager {
         this.idem.set(`${task.conversationId}:${task.messageId}`, task.taskId);
         // 重启时没有存活的 Runner：queued/running 的任务只能标记为被中断，由用户决定重试
         if (task.state === 'queued' || task.state === 'running') {
+          recoveredAny = true;
           task.interrupted = true;
           this.closeOpenRun(task, 'failed', '服务重启导致中断');
           task.error = '服务重启导致任务中断，可点击重试';
@@ -526,6 +534,7 @@ export class TaskManager {
           this.pushUpdate(task, task.error);
         }
       }
+      if (recoveredAny) this.schedulePersist();
     } catch (err) {
       console.warn('[tasks] 读取持久化文件失败，已忽略:', err instanceof Error ? err.message : err);
     }

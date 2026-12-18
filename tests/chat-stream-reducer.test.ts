@@ -1,0 +1,163 @@
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import {
+  closeRunningTraces,
+  reduceMessageWithStreamEvent,
+  stripProvisionalTaskAck,
+} from '../src/shared/chatStreamReducer.ts';
+import type { ChatMessage } from '../src/shared/types.ts';
+
+function baseMessage(overrides: Partial<ChatMessage> = {}): ChatMessage {
+  return {
+    id: 'a_1',
+    role: 'assistant',
+    content: '',
+    createdAt: '2026-12-18T06:17:34.799Z',
+    isStreaming: true,
+    ...overrides,
+  };
+}
+
+describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
+  it('任务超时失败时收口进行中步骤、停止计时并清除临时“后台执行中”占位语', () => {
+    let msg = baseMessage();
+    msg = reduceMessageWithStreamEvent(msg, {
+      type: 'text_delta',
+      delta: '我来处理：「帮我根据这个会话整理一个html的报告」。后台执行中，你可以继续提问，完成后结果会回到本会话。\n\n',
+    });
+    msg = reduceMessageWithStreamEvent(msg, {
+      type: 'task_created',
+      detached: true,
+      task: {
+        taskId: 'task_1',
+        conversationId: 'c1',
+        messageId: 'u1',
+        title: 't',
+        prompt: 'p',
+        tier: 'native',
+        state: 'queued',
+        budget: { maxSteps: 4, maxTokens: 80000, timeoutMs: 180000 },
+        runs: [],
+        createdAt: '2026-12-18T06:17:34.799Z',
+        updatedAt: '2026-12-18T06:17:34.799Z',
+        outputs: [],
+        audit: [],
+        tokens: 0,
+        lastEventSeq: 1,
+      },
+    });
+    msg = reduceMessageWithStreamEvent(msg, {
+      type: 'step',
+      step: 1,
+      maxSteps: 4,
+      traceId: 'trace_model_1',
+      phase: 'model',
+      modelId: 'MiniMax-M3',
+      status: '正在编排并生成文档产物（MiniMax-M3）',
+    });
+
+    assert.equal(msg.traces?.[0]?.status, 'running');
+    assert.ok(msg.traces?.[0]?.startedAt !== undefined);
+
+    msg = reduceMessageWithStreamEvent(msg, {
+      type: 'task_update',
+      taskId: 'task_1',
+      state: 'failed',
+      tier: 'native',
+      detail: '执行超时（>180s）',
+      tokens: 627,
+    });
+
+    assert.equal(msg.isStreaming, false);
+    assert.equal(msg.liveStatus, undefined);
+    assert.equal(msg.taskState, 'failed');
+    assert.equal(msg.error, '执行超时（>180s）');
+    assert.equal(msg.content, '');
+    assert.equal(msg.traces?.[0]?.status, 'error');
+    assert.equal(msg.traces?.[0]?.ok, false);
+    assert.equal(msg.traces?.[0]?.label, '编排并生成文档产物失败（MiniMax-M3）');
+    assert.equal(msg.traces?.[0]?.detail, '执行超时（>180s）');
+    assert.ok(typeof msg.traces?.[0]?.durationMs === 'number');
+  });
+
+  it('任务成功产出正文后去掉临时“后台执行中”占位前缀，并保留真实输出', () => {
+    let msg = baseMessage({
+      taskId: 'task_2',
+      taskState: 'running',
+      content: '我来处理：「整理报告」。后台执行中，你可以继续提问，完成后结果会回到本会话。\n\n已完成 HTML 报告生成。',
+      traces: [
+        {
+          id: 'trace_model_1',
+          kind: 'model',
+          label: '正在编排并生成文档产物（MiniMax-M3）',
+          status: 'running',
+          startedAt: Date.now() - 1000,
+        },
+      ],
+    });
+
+    msg = reduceMessageWithStreamEvent(msg, {
+      type: 'task_update',
+      taskId: 'task_2',
+      state: 'completed',
+      tier: 'native',
+      tokens: 1200,
+    });
+
+    assert.equal(msg.isStreaming, false);
+    assert.equal(msg.content, '已完成 HTML 报告生成。');
+    assert.equal(msg.traces?.[0]?.status, 'done');
+    assert.equal(msg.traces?.[0]?.label, '编排并生成文档产物已完成（MiniMax-M3）');
+  });
+
+  it('stripProvisionalTaskAck 与 closeRunningTraces 保留真实部分输出并在加载旧消息时不伪造耗时', () => {
+    const kept = stripProvisionalTaskAck('自定义确认语（后台执行中，你可以继续提问）\n\n部分正文输出');
+    assert.equal(kept, '部分正文输出');
+
+    const closed = closeRunningTraces(
+      [{ id: 't1', kind: 'model', label: '正在推理（MiniMax-M3）', status: 'running', startedAt: 1000 }],
+      false,
+      '服务重启导致任务中断',
+      false
+    );
+    assert.equal(closed?.[0]?.status, 'error');
+    assert.equal(closed?.[0]?.durationMs, undefined);
+    assert.equal(closed?.[0]?.label, '推理失败（MiniMax-M3）');
+  });
+
+  it('重试复用同 traceId 的 step 时清空上一轮的失败详情与旧计时', () => {
+    const failedMsg = baseMessage({
+      isStreaming: false,
+      traces: [
+        {
+          id: 'step_1',
+          kind: 'model',
+          label: '编排并生成文档产物失败（MiniMax-M3）',
+          status: 'error',
+          ok: false,
+          detail: '执行超时（>180s）',
+          durationMs: 180000,
+          startedAt: 1000,
+          tokens: 627,
+        },
+      ],
+    });
+
+    const retried = reduceMessageWithStreamEvent(failedMsg, {
+      type: 'step',
+      step: 1,
+      maxSteps: 4,
+      traceId: 'step_1',
+      phase: 'model',
+      modelId: 'MiniMax-M3',
+      status: '正在编排并生成文档产物（MiniMax-M3）',
+    });
+
+    assert.equal(retried.traces?.[0]?.status, 'running');
+    assert.equal(retried.traces?.[0]?.detail, undefined);
+    assert.equal(retried.traces?.[0]?.durationMs, undefined);
+    assert.equal(retried.traces?.[0]?.ok, undefined);
+    assert.equal(retried.traces?.[0]?.tokens, undefined);
+    assert.ok((retried.traces?.[0]?.startedAt ?? 0) > 1000);
+  });
+});
