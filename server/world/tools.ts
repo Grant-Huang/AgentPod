@@ -1,3 +1,5 @@
+import { createHash } from 'node:crypto';
+import { describeScope, type EvidenceSource, type PublicScope, type ReadEvidence } from '../../src/shared/worldEvidence.ts';
 /**
  * 给模型用的 world 工具：world_list / world_observe / world_poll。
  *
@@ -56,7 +58,7 @@ export const WORLD_DESCRIBE_DECLARATION: FunctionDeclaration = {
 export const WORLD_OBSERVE_DECLARATION: FunctionDeclaration = {
   name: 'world_observe',
   description:
-    'Read the current state of objects (e.g. work orders) in one connected world. Read-only snapshot. The result includes a `cursor`: keep it and pass it to world_poll to read later events. Never invent object ids; list first, then fetch a single object by id.',
+    'Read the current state of objects (e.g. work orders) in one connected world. Read-only snapshot. Keep as_of separate from clock and report time_base verbatim when present. The result includes a `cursor`: keep it and pass it to world_poll to read later events. Never invent object ids; list first, then fetch a single object by id.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -72,7 +74,7 @@ export const WORLD_OBSERVE_DECLARATION: FunctionDeclaration = {
 export const WORLD_POLL_DECLARATION: FunctionDeclaration = {
   name: 'world_poll',
   description:
-    'Read events that happened in a world after a cursor (from world_observe or a previous world_poll). Read-only. Each event has a stable id: treat an event with an id you have already seen as a duplicate. Save `next_cursor` for the next poll; an empty page still returns a cursor. If the code is CURSOR_EXPIRED, call world_observe again to get a fresh cursor.',
+    'Read events that happened in a world after a cursor (from world_observe or a previous world_poll). Read-only. Report event clock with the declared time_base and never infer occurred_at from it. Each event has a stable id: treat an event with an id you have already seen as a duplicate. Save `next_cursor` for the next poll; an empty page still returns a cursor. If the code is CURSOR_EXPIRED, call world_observe again to get a fresh cursor.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -92,7 +94,7 @@ export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
     'Parameters that the card marks as coming from another operation (from_operation / from_field) are REFERENCES: copy the value exactly from that earlier query result — never invent one, and never put an order number or other user-typed text where a reference is required. ' +
     'The result carries `as_of` (when the data was observed) and the source label. Data from a snapshot is NOT real-time: state the observation time when you answer. ' +
     'If the result says maturity is not verified, say the data has not been verified by the source. ' +
-    'If `data` carries `time_base`, or a field description/unit states its time basis (e.g. "run virtual minutes"), quote that time basis verbatim next to those numbers: do not convert virtual minutes into a calendar date or clock time, and do not invent a time zone. ' +
+    'If the result or its `data` carries `time_base`, or a field description/unit states its time basis (e.g. "run virtual minutes"), quote that time basis verbatim next to those numbers: do not convert virtual minutes into a calendar date or clock time, and do not invent a time zone. ' +
     'An error with code NOT_VISIBLE means the thing does not exist OR is not visible to this user — the two are deliberately indistinguishable; do not guess which, do not retry with guesses, and do not treat it as a data gap.',
   parameters: {
     type: Type.OBJECT,
@@ -118,6 +120,34 @@ function capByChars<T>(items: T[], budget = MAX_RESULT_CHARS): { kept: T[]; trun
     kept.push(it);
   }
   return { kept, truncated: false };
+}
+
+/** 保存当次工具结果的公开出处。排除游标和连接信息，不为历史记录重查当前世界。 */
+export function worldReadDetail(name: WorldToolName, result: Record<string, unknown>): string {
+  const fp = result.source_fingerprint as EvidenceSource | null;
+  const scope = result.scope as PublicScope | null;
+  const source = fp ? [fp.system, fp.instance || '实例未公开', fp.version, fp.mappingVersion, fp.revision].join(' · ') : '来源指纹未公开';
+  const summary = name === 'world_query' ? `查询 ${result.operation}` : `获取 ${result.count} 条${name === 'world_observe' ? '对象' : '事件'}`;
+  const version = result.evidence_version ?? createHash('sha256').update(JSON.stringify([
+    name, result.world_id, fp, scope, result.operation, result.as_of, result.time_base, result.clock,
+    result.truncated, result.data, result.objects, result.events,
+  ])).digest('hex');
+  return [
+    summary, result.world_id, source, result.as_of ? `观测时间 ${result.as_of}` : '观测时间未提供',
+    describeScope(scope), result.truncated && '已截断', `证据 ${String(version).slice(0, 16)}`,
+    fp?.instance && result.as_of ? '历史记录，未重新核验' : '无法核实原始证据',
+  ].filter(Boolean).join(' · ');
+}
+
+function evidence(r: ReadEvidence & { truncated?: boolean }) {
+  return {
+    scope: r.scope,
+    source_fingerprint: r.sourceFingerprint,
+    ...(r.sourceChanged ? { source_changed: true } : {}),
+    ...(r.pageLimit ? { page_limit: r.pageLimit } : {}),
+    ...(r.truncated ? { truncated: true } : {}),
+    coverage_note: '仅限本次返回。范围或时间窗未声明、值未公开、限制未验证、分页或截断时须明确说明，不得推断全厂覆盖。',
+  };
 }
 
 const clampInt = (v: unknown, def: number, max: number): number => {
@@ -216,10 +246,7 @@ function describeForModel(
           })),
         }
       : {}),
-    // 只把"范围没有被验证执行"的限制告诉模型：它据此不得声称"这是全貌"
-    ...(o.scope?.limits.some((l) => l.enforcement === 'unverified')
-      ? { unverified_scope: o.scope.limits.filter((l) => l.enforcement === 'unverified').map((l) => (l.value ? `${l.dimension}=${l.value}` : l.dimension)) }
-      : {}),
+    scope: o.scope ?? null,
     ...(detail && o.fields
       ? {
           fields: o.fields.map((f) => ({
@@ -303,6 +330,8 @@ export async function runWorldTool(
       const sourceLabel = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : null;
       // 各类查询共用的"出处与可信度"字段
       const head = {
+        ...evidence(r),
+        ...(r.timeBase ? { time_base: r.timeBase } : {}),
         ok: true as const,
         world_id: worldId,
         operation: r.operation,
@@ -319,9 +348,9 @@ export async function runWorldTool(
         if (r.truncated) {
           return { ...head, snapshot_registered: false, snapshot_problem: '来源返回的快照被截断，不能用于试算；请缩小范围后重试。' };
         }
-        const saved = ctx.snapshots.register({ worldId, operation: r.operation, source: sourceLabel, asOf: r.asOf ?? null, data: r.data });
+        const saved = ctx.snapshots.register({ worldId, operation: r.operation, source: sourceLabel, sourceFingerprint: r.sourceFingerprint, scope: r.scope, asOf: r.asOf ?? null, data: r.data });
         return saved.ok
-          ? { ...head, snapshot_registered: true, snapshot: saved.summary }
+          ? { ...head, snapshot_registered: true, evidence_version: saved.entry.evidenceVersion, snapshot: saved.summary }
           : { ...head, snapshot_registered: false, snapshot_problem: saved.reason, ...(saved.errors ? { snapshot_errors: saved.errors } : {}) };
       }
       const { data, truncated, omitted } = capQueryData(r.data);
@@ -355,8 +384,10 @@ export async function runWorldTool(
       return {
         ok: true,
         world_id: worldId,
+        ...evidence(r),
         ...(card ? { source: card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label } : {}),
         ...(unverified ? { maturity: usedOps[0].maturity ?? 'unknown', maturity_note: '该读取尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
+        ...(r.timeBase ? { time_base: r.timeBase } : {}),
         as_of: r.asOf,
         ...(r.clock !== undefined ? { clock: r.clock } : {}),
         consistency: r.consistency,
@@ -382,10 +413,10 @@ export async function runWorldTool(
     const { kept, truncated } = capByChars(shaped);
     // 截断时不能前移游标，否则被丢弃的事件会永久丢失：让模型用原游标缩小 limit 重读
     if (truncated) {
-      return { ok: true, world_id: worldId, count: kept.length, truncated: true, next_cursor: String(args.cursor), events: kept,
+      return { ok: true, world_id: worldId, ...evidence(r), ...(r.timeBase ? { time_base: r.timeBase } : {}), count: kept.length, truncated: true, next_cursor: String(args.cursor), events: kept,
         note: '结果过长已截断；next_cursor 保持不变，请减小 limit 后重读，避免丢事件。' };
     }
-    return { ok: true, world_id: worldId, count: kept.length, next_cursor: r.nextCursor, events: kept };
+    return { ok: true, world_id: worldId, ...evidence(r), ...(r.timeBase ? { time_base: r.timeBase } : {}), count: kept.length, next_cursor: r.nextCursor, events: kept };
   } catch (e) {
     if (e instanceof WorldError) return { ok: false, code: e.code, error: e.message };
     return { ok: false, code: 'WORLD_UNAVAILABLE', error: '世界调用失败' };

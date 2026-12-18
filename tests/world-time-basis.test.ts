@@ -114,11 +114,14 @@ describe('会话侧：外部数据的时间基', () => {
   it('回包里的 data.time_base 原样交到模型手里；卡片字段里的时间基说明也送到', async () => {
     const { events, bodies } = await one([{ name: 'world_describe', args: { world_id: 'mes', operation_id: DELAY } }, find('WO-1'), delay('ref-WO-1')]);
     assert.ok(events.some((e) => e.type === 'tool_result' && e.tool === 'world_query' && e.ok === true));
+    assert.ok(events.some((e) => e.type === 'tool_result' && e.tool === 'world_query' &&
+      /plant-a.*r-1.*观测时间.*证据 [a-f0-9]{16}.*未重新核验/.test(e.detail ?? '')));
     const sent = bodies[bodies.length - 1].messages as any[];
     // 精确取 read_delay 那条工具回包（不能只在整段请求里找词：提示词、字段说明里也有这些词，会让断言空转）
     const toolMsgs = sent.filter((m) => m.role === 'tool').map((m) => JSON.parse(String(m.content)));
     const delayResult = toolMsgs.find((m) => m.operation === DELAY);
     assert.ok(delayResult, '模型收到了 read_delay 的结果');
+    assert.equal(delayResult.time_base, 'run_virtual_minute');
     assert.equal(delayResult.data.time_base, 'run_virtual_minute', '回包里的时间基没有被裁剪或改写');
     assert.equal(delayResult.data.evidence.late_seconds, 3600, '其余数据照常');
     // world_describe 带 operation_id 看字段详情时，字段说明里的时间基也送到了模型手里

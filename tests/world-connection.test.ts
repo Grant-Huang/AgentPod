@@ -356,7 +356,7 @@ describe('连接 / 断开：/api/world 接口（真实 express + 真实 stdio �
     assert.deepEqual(ask.body.domain, { id: 'mes', label: 'MES/MOM' });
     assert.deepEqual(await statuses(), { a: 'ok', b: 'disconnected' }, '没确认：状态不变');
 
-    const done = await send('PUT', '/api/world/b/connection', { connected: true, replace: true });
+    const done = await send('PUT', '/api/world/b/connection', { connected: true, replace: true, confirmation: ask.body.confirmation });
     assert.equal(done.status, 200);
     assert.deepEqual(done.body.replaced, [{ worldId: 'a', label: 'A' }]);
     assert.deepEqual(await statuses(), { a: 'disconnected', b: 'ok' });

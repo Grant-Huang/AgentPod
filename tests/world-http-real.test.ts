@@ -40,25 +40,42 @@ async function startEndpoint() {
   const child: ChildProcess = spawn(BIN!, [SNAPSHOT!, '--http-listen', '127.0.0.1:0', '--http-token-file', tokenFile], {
     stdio: ['ignore', 'ignore', 'pipe'],
   });
-  const address = await new Promise<string>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error('端点 10 秒内没有就绪')), 10_000);
-    child.stderr!.on('data', (chunk) => {
-      const m = /MCP listening on (127\.0\.0\.1:\d+)\/MCP/.exec(String(chunk));
-      if (m) {
+  const exited = new Promise<void>((resolve) => child.once('close', () => resolve()));
+  const stop = async () => {
+    child.kill();
+    await exited;
+    rmSync(dir, { recursive: true, force: true });
+  };
+  let address: string;
+  try {
+    address = await new Promise<string>((resolve, reject) => {
+      let stderr = '';
+      const timer = setTimeout(() => reject(new Error('端点 15 秒内没有就绪')), 15_000);
+      child.stderr!.on('data', (chunk) => {
+        stderr = (stderr + String(chunk)).slice(-8192);
+        const match = /MCP listening on (127\.0\.0\.1:\d+)\/MCP/.exec(stderr);
+        if (match) {
+          clearTimeout(timer);
+          resolve(match[1]);
+        }
+      });
+      child.once('close', () => {
         clearTimeout(timer);
-        resolve(m[1]);
-      }
+        reject(new Error('端点未就绪即退出'));
+      });
+      child.once('error', (error) => {
+        clearTimeout(timer);
+        reject(error);
+      });
     });
-    child.on('exit', () => reject(new Error('端点启动后立即退出')));
-  });
+  } catch (error) {
+    await stop();
+    throw error;
+  }
   return {
     token,
     url: (p = '/MCP') => `http://${address}${p}`,
-    async stop() {
-      child.kill();
-      await new Promise((r) => child.once('exit', r));
-      rmSync(dir, { recursive: true, force: true });
-    },
+    stop,
   };
 }
 

@@ -1,4 +1,4 @@
-# World Adapter：外部系统接入层（设计草案）
+# World Client / World Registry：外部系统接入
 
 | 项目 | 内容 |
 |---|---|
@@ -29,12 +29,12 @@ AgentPod 与外部系统之间隔着一层**世界服务**（如 MOM-MCP），�
 ```mermaid
 flowchart LR
   subgraph AgentPod
-    T[Agent 工具 / DAG 节点 / HTTP]
+    T[Agent 工具 / 桌面 / HTTP]
     R[WorldRegistry\n能力拦截 · 游标绑定 · 结构校验 · 错误规整]
     T --> R
+    R --> C[McpWorldClient\nWorld Protocol 客户端]
   end
-  R --> C[McpWorldClient\nWorld Protocol 客户端]
-  C -->|McpStdioCaller| S1[MOM-MCP\n内部屏蔽 Odoo / OpenMES / 仿真等异构]
+  C -->|stdio 或 HTTP| S1[World Adapter / MOM-MCP\n内部屏蔽 Odoo / OpenMES / 仿真等异构]
   C -->|McpStdioCaller| S2[其他世界服务]
 ```
 
@@ -43,9 +43,9 @@ flowchart LR
 | 组件 | 职责 | 文件 |
 |---|---|---|
 | 类型与契约 | 统一的请求、响应、能力、错误 | `server/world/types.ts`、`errors.ts` |
-| `WorldBackend` | 每种接入方式实现一个，只负责"说话"：翻译请求与结果 | `backend.ts` |
+| `WorldBackend` | Registry 使用的协议后端接口，生产由 World Client 实现 | `backend.ts` |
 | `McpWorldClient` | **标准路径**：World Protocol 客户端，不含任何具体系统的知识 | `protocolClient.ts`、`wire.ts` |
-| `McpWorldBackend` | 通用映射表后端，仅用于接**不说协议**的简单 MCP 系统（应急，非首选） | `mcpBackend.ts` |
+| `McpToolCaller` | stdio / HTTP 共用的 MCP 传输接口 | `mcpCommon.ts` |
 | 一致性检查 | 验证一个世界服务是否合规 | `conformance.ts`、`conformance-cli.ts` |
 | `WorldRegistry` | 所有访问的唯一入口，统一做第 3 节的强制检查 | `registry.ts` |
 | 结构校验 | 来源返回不符合契约一律拒收 | `validate.ts` |
@@ -147,7 +147,7 @@ Agent 提出方案(Propose) → 人在授权入口批准 → 可信服务 Execut
 
 ### 8.0 标准路径：World Protocol 客户端
 
-`McpWorldClient(caller)`：把 `world.describe` / `world.observe` / `world.subscribe` 三个协议工具接成一个 `WorldBackend`。线上 snake_case 与内部 camelCase 的转换、版本校验、错误码映射都在 `wire.ts`：
+`McpWorldClient(caller)`：把 `world.describe` / `world.observe` / `world.subscribe` / `world.query` 四个协议工具接成一个 `WorldBackend`。线上 snake_case 与内部 camelCase 的转换、版本校验、错误码映射都在 `wire.ts`：
 
 - `state` / `payload` / `parameters_schema` 原样透传，不改键名；
 - 服务端回包的 `message` **不转发**，只用错误码；
@@ -155,28 +155,9 @@ Agent 提出方案(Propose) → 人在授权入口批准 → 可信服务 Execut
 
 配置 `type: "mcp-world"` 即用此路径，**不需要 `runId`**：选哪个世界/运行由服务端的启动参数决定。
 
-### 8.1 通用映射表后端（应急）
+### 8.1 通用 MCP 仅供诊断
 
-`McpWorldBackend(caller, config)`：
-
-- `caller: McpToolCaller` 抽象一次工具调用（`callTool(name, args) → 结构化结果`），传输方式（stdio 子进程 / HTTP）在它背后，便于测试与替换。
-- `config` 是**映射表**：Observe / Subscribe 各自对应对方的哪个工具（`tool`）、请求如何转参数（`toArgs`）、结果如何转回统一结构（`fromResult`）。对方本来就按本契约返回时，三项都可省略。
-- 能力声明可直接写在配置里，也可映射到对方某个工具读取。
-- 配置了 `subscribe` 才支持订阅；没配则该世界天然是 `read_only`。
-
-示例（配置形状，非真实系统）：
-
-```ts
-new McpWorldBackend(caller, {
-  capabilities: { accessMode: 'read_only', objectTypes: ['work_order'], eventKinds: [],
-                  snapshotConsistency: 'per_source', actions: [] },
-  observe: {
-    tool: 'list_orders',
-    toArgs: (r) => ({ max: r.limit ?? 50 }),
-    fromResult: (raw) => toObserveResult(raw), // 把对方字段转成统一结构
-  },
-});
-```
+普通 MCP 可只读枚举工具、资源和提示，生成评估报告，不能注册为正式业务来源。新厂商的字段、状态、授权和运行绑定由外部 World Adapter / World Service（例如 MOM-MCP）实现。AgentPod 只登记 `mcp-world`，通过一致性检查验证。AgentPod 可以对已取得的快照做本地班次产能试算。DES 推进、重置、运行选择和实验编排均留在 MOM-MCP。
 
 ### 8.2 stdio 传输（`McpStdioCaller`）
 
@@ -238,6 +219,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
       "id": "mes",
       "label": "制造执行",
       "type": "mcp-world",
+      "domain": "mes",
       "command": "/path/to/mom-mcp",
       "args": [
         "mes-world",
@@ -260,6 +242,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
       "id": "mes",
       "label": "制造执行",
       "type": "mcp-world",
+      "domain": "mes",
       "url": "https://<部署域名>/mcp",
       "tokenEnv": "MOM_MCP_TOKEN"
     }
@@ -301,6 +284,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
       "id": "mes",
       "label": "制造运营",
       "type": "mcp-world",
+      "domain": "mes",
       "command": "/path/to/world-server",
       "args": ["stdio", "--world"],
       "env": { "SOME_VAR": "literal" },
@@ -319,6 +303,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
       "id": "mes",
       "label": "制造运营",
       "type": "mcp-world",
+      "domain": "mes",
       "url": "https://mom-mcp.inkpath.cc/mcp",
       "tokenEnv": "MOM_MCP_TOKEN"
     }
@@ -326,7 +311,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 }
 ```
 
-- **令牌只通过 `tokenEnv` 指向的环境变量传入**；配置文件里写 `token` 会被拒绝（配置文件可能被备份或误提交）。环境变量未设置时该世界当次调用报 `WORLD_UNAVAILABLE`，不会发出任何请求。
+- **`tokenEnv` 优先读取环境变量，其次读取受保护的令牌文件**；配置文件里写 `token` 会被拒绝（配置文件可能被备份或误提交）。两处均未设置时该世界当次调用报 `WORLD_UNAVAILABLE`，不会发出任何请求。
 - **同名 `tokenEnv` 共享同一个令牌值**：令牌按变量名取（先环境变量，再设置页写入的运行时令牌文件）。两个世界指向不同的令牌后端时，**必须用不同的变量名**，否则切换目标后必然 401。
 - **令牌首尾空白会被自动去掉**（从 `.env` 或文档复制时常带尾随换行或空格；环境变量、运行时令牌文件、设置页发现都经同一处裁剪）。夹在中间的空白、非 ASCII 和控制字符仍然拒绝，因为令牌会进请求头；拒绝时的说明按原因区分（空值 / 含空白 / 含非 ASCII），**不回显令牌内容**。
 - **来源拒绝时 401 与 403 是两句不同的说明**，处置不同：
@@ -339,11 +324,11 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 - 服务端说 World Protocol，选哪个世界/运行由服务端自己的启动参数决定，AgentPod 配置里**没有 runId**。
 - `type` 目前只有 `"mcp-world"`。
 - 接入新服务前先跑一致性检查（协议文档 §7）。
-- **`domain`（可选）：声明这条连接属于哪个业务域**，取值 `mes` / `erp` / `scm` / `crm` / `qms` / `wms` / `plm` / `other`（目录在 `src/shared/worldDomains.ts`）。作用：
-  - 没有详细卡片的世界（基础卡片）自己说不出业务域，不声明就**无法参加“每个业务域只有一个权威来源”的检查**；声明后才会参加。
+- **`domain`（详细卡片可省略）：声明这条连接属于哪个业务域**，取值 `mes` / `erp` / `scm` / `crm` / `qms` / `wms` / `plm` / `other`（目录在 `src/shared/worldDomains.ts`）。作用：
+  - 基础卡片必须由管理员声明域。缺域只允许诊断，模型、桌面和直接业务调用均拒绝。补齐后刷新，已有同域来源时先确认切换。
   - 有详细卡片的世界以卡片的 `domain.id` 为准；配置与卡片不一致时，**这个世界被拒绝使用**（设置页显示两边各说了什么），不会静默选一个。
   - `other` 表示不属于上面任何一类，不参加重复检查。
-  - 不写 `domain` 的基础卡片世界**照常放行**，设置页在该世界上标“未声明业务域，无法检查重复”。
+  - 不根据地址、系统名或世界 ID 推断业务域，也不默认填 `other`。
 - **同一个外部系统可以用两个身份接入**：重复检查按业务域，不按外部系统。例如 Odoo 既是 ERP 又承担 MES，就配两条连接，一条 `"domain": "erp"`、一条 `"domain": "mes"`，两条都正常；若两条都写 `mes` 则全部拒绝。注意这是 AgentPod 一侧的规则；同一个外部系统能否同时发布两种身份的数据，由 MOM-MCP 一侧决定，AgentPod 没有验证过。
 
 **多个世界并存时怎么判定**（同一业务域、同一运行、同一外部系统）
@@ -355,11 +340,11 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 | 两个已连接的世界声明同一业务域（卡片的 `domain.id` 或配置的 `domain`） | 两个世界**一律拒绝使用**：设置页总览标“业务域冲突”，设计会话里同样不可用，说明里点名业务域和冲突的世界；业务调用返回 `ACCESS_DENIED`，不碰后端 | 同一业务域同一时刻只绑定一个外部来源。多配的来源在设置页断开作备用，需要时切换（见下）；不存在“只读对照源”这种例外 |
 | 业务域不同 | 正常并存，互不影响 | 同一个外部系统、甚至同一个 MOM-MCP 运行，只要业务域不同都可以 |
 | 两个世界绑定了**同一个运行 ID** | **AgentPod 不检查**。AgentPod 配置里没有 `runId`，运行由 MOM-MCP 的启动参数绑定，AgentPod 看不到它。是否冲突只取决于这两个世界声明的业务域 | 同一运行被两个世界以不同入口（例如快照与分析场景）接入时，如果两者声明了同一业务域就会冲突；部署时先决定谁是权威来源 |
-| 基础卡片、没写 `domain` | 放行，但**无法检查重复**；设置页在该世界上标“未声明业务域，无法检查重复” | 给它加 `domain` |
+| 基础卡片、没写 `domain` | 仅可诊断，业务调用返回 `ACCESS_DENIED` | 补齐 `domain` 后刷新或重新探测接入 |
 | 配置的 `domain` 与卡片的 `domain.id` 不一致 | 该世界被拒绝使用，说明里写明两边各说了什么 | 改正配置或确认接的是不是想要的系统 |
 
 - **设置页和设计会话口径一致**：设计会话的世界清单直接取自设置页同一个总览结果（`server/desktopDesigner.ts` 的 `listDesktopWorldOptions` 调用 `reg.overview()`），不会出现“设置页显示正常、设计会话却被禁用”的两套口径。`tests/desktop-world-conflict-status.test.ts` 固定了这个行为。
-- **已固化桌面受影响时的表现**：世界因业务域冲突（或服务不可用、已不在配置中）被拒绝后，**已经固化的桌面**里绑定了该世界的数据面板，运行态调用仍返回 HTTP 403（`ACCESS_DENIED`）——拦截行为不变。但桌面列表接口 `GET /api/desktops` 的摘要会带 `affectedWorlds`（世界名与固定说明），桌面顶部显示提示条（F-DSK-21，issue #121）。读世界总览最多等 3 秒，超时或失败就不标注，不影响桌面列表。**同一业务域新增或切换世界之前，仍建议先看哪些桌面绑定了它。**
+- **已固化桌面受影响时的表现**：世界因业务域冲突（或服务不可用、已不在配置中）被拒绝后，**已经固化的桌面**里绑定了该世界的数据面板，运行态调用仍返回 HTTP 403（`ACCESS_DENIED`）——拦截行为不变。但桌面列表接口 `GET /api/desktops` 的摘要会带 `affectedWorlds`（世界名与固定说明），桌面顶部显示提示条（F-DSK-21，issue #121）。读世界总览最多等 3 秒，超时或失败就不标注，不影响桌面列表。替换来源前，设置页会列出绑定旧来源的桌面。
 - **配置文件自动探测与网页端统一接入 / 探测**：
   - 支持环境变量 `AGENTPOD_WORLDS_FILE` 指定路径；未设置时按当前目录、`config/`、上级目录、应用根目录、`/data`、`/srv/agentpod` 顺序自动探测 `.agentpod_worlds.json`，设置页「外部世界」顶部直接展示当前定位到的文件路径与来源。
   - 设置页顶部提供统一的「接入 / 探测外部系统」入口（默认预填 MOM-MCP 的公网入口地址 `https://mom-mcp.inkpath.cc/mcp`（由哪个入口在服务取决于部署）与变量名 `MOM_MCP_TOKEN`，调用 `POST /api/world/probe`，同时保留 `POST /api/world/mcp/discover`）：
@@ -376,7 +361,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 **切换**（开发阶段在设置页做；部署后被锁）
 
 - 断开：立刻生效，世界从模型视野里消失，同业务域的另一个世界马上恢复可用。
-- 连接：同业务域已有别的已连接来源时，服务端返回 409，界面确认“是否切换”；确认后断开旧的、连上新的，一次落盘。换来源后，来源系统或实例变了会让旧游标作废（`CURSOR_EXPIRED`），设置页提示“来源变化”等你确认；已固化桌面里绑定了旧世界操作的面板，按上文“已固化桌面受影响时的表现”处理（运行态仍返回 403，桌面列表带“受影响的世界”提示）。这一整套换来源时的表现没有在真实部署上验证过。
+- 连接：同业务域已有别的已连接来源时，服务端返回 409，界面确认“是否切换”；确认后切换来源。换来源后，来源系统或实例变了会让旧游标作废（`CURSOR_EXPIRED`），设置页提示“来源变化”等你确认；已固化桌面里绑定了旧世界操作的面板，按上文“已固化桌面受影响时的表现”处理（运行态仍返回 403，桌面列表带“受影响的世界”提示）。这一整套换来源时的表现没有在真实部署上验证过。
 - 测试多个外部系统的办法：① 用独立的测试实例，`AGENTPOD_WORLDS_FILE` 指向它自己的世界清单（桌面文件、端口也各自独立），不碰生产配置；② 同一实例里把备选来源都配上，用上面的断开 / 连接逐个切换。**不要在生产清单里直接再加一个同业务域的已连接世界**，那会让两个都被拒绝，包括正在用的那个。
 
 **部署锁 `AGENTPOD_WORLD_LOCK=1`**
@@ -428,11 +413,11 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 
 **3. 创建后核对**
 
-1. 设置页点「刷新适配器」（不用重启）。
+1. 设置页点「刷新世界连接」（不用重启）。
 2. 每个世界的状态应是“已连接”，业务域显示正确；同一业务域只能有一个已连接的世界，多出来的在设置页断开，或从清单里去掉。
 3. 对远端服务跑一次一致性检查：`MOM_MCP_TOKEN=… npx tsx server/world/conformance-cli.ts --url https://<部署域名>/mcp --token-env MOM_MCP_TOKEN`（令牌只从环境变量读）。
 
-**4. 部署阶段收起切换**：在服务进程环境里设 `AGENTPOD_WORLD_LOCK=1` 并重启。之后设置页不能再连接、断开、切换或新增世界，要改对接对象只能在服务器上编辑这个文件，再点「刷新适配器」。
+**4. 部署阶段收起切换**：在服务进程环境里设 `AGENTPOD_WORLD_LOCK=1` 并重启。之后设置页不能再连接、断开、切换或新增世界，要改对接对象只能在服务器上编辑这个文件，再点「刷新世界连接」。
 
 ### 9.2 连接生命周期
 
@@ -445,7 +430,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 一个业务域（MES/ERP/CRM 等）同一时间只允许一个权威来源。现场常常配置了同类的多个系统（新旧 ERP、两个工厂的 MES），这时用**断开 / 切换**而不是改配置文件：
 
 - **断开**（`PUT /api/world/:worldId/connection`，body `{"connected": false}`）：该世界不再被探测，不进 `world_list`，`world_observe` 等调用与“不存在”同一种报错（`ACCESS_DENIED`），其业务域声明立刻撤销，同域的另一个世界马上恢复为权威来源；子进程类后端会被关闭，重新连接时再按懒连接拉起。已经发出去的调用由后端自己收尾。断开后，全部世界都断开等于没有配置世界：模型工具面不再出现 world 工具。
-- **连接**（`{"connected": true}`）：先握手一次确认它属于哪个业务域（握手结果不缓存、不登记声明）；连不上则保持断开并返回 502（只给固定短语，不转述对端文字）。如果该业务域已有别的权威来源，不做任何改动，返回 **409** `{needsReplace, domain, conflictWorlds}`，由界面提示“是否切换”；带 `"replace": true` 重发才执行切换：断开旧的、连接新的，**一次落盘**，不会出现“两个都断开”或“两个都连上”的中间状态。`other` 业务域不互斥，不触发切换确认。
+- **新增、改绑、重新启用**：`POST /api/world/connect` 和 `PUT /api/world/:worldId/connection`（`connected: true`）使用实际候选地址和凭据握手，检查业务域、`world.describe`、`world.observe`、事件档的 `world.subscribe` 和有查询操作时的 `world.query`。同 ID 改绑或独占域替换返回 409，包含 `needsReplace`、`domain`、`conflictWorlds`、`confirmation`。设置页列出旧来源和绑定桌面，用户同意后原请求附上 `confirmation` 重发，PUT 还需 `replace: true`。候选或文件发生变化须重新确认。单服务进程内先在隔离注册表试切换，再逐文件原子替换，写入失败回滚；不提供跨进程事务或断电恢复。部署锁仍返回 403。
 - **只存在策略文件里**：停用/断开记录与操作禁用写在 `.agentpod_world_policy.json`（可通过 `AGENTPOD_WORLD_POLICY_FILE` 指定，否则跟随 `AGENTPOD_WORLDS_FILE` 或探测目录）；`.agentpod_worlds.json` 和令牌文件不动，所以随时可以连回去，重启后状态保持。旧的策略文件没有这个字段，按“全部连接”读取。落盘失败时内存状态回滚并报错，不会界面与文件不一致。
 - **注意（与已有的操作禁用相同的特性）**：策略文件损坏时加载按“没有收窄”处理，即断开记录会丢失，世界会重新连接。需要把策略文件当作受保护文件备份。
 - **展示**：设置页只保留「业务系统与域」和「数据缺口」2 个子页签；主视图按业务域归组展示当前在线权威来源与同域已停用的备用来源（一键切换或启用），单世界的能力开关与模型可见内容调试视图收进卡片展开抽屉，不再平铺 5 个顶层子页签。固化的桌面里若绑定了被停用世界，确认面板会列出受影响桌面。
@@ -469,6 +454,10 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 - **错误**：一律 `{ok:false, code, error}`，不抛异常；提示词要求模型不得编造对象 ID 与游标，来源不可用时如实告知。
 - 在 harness 里以 `tool_call` / `tool_result` 事件展示，和其他工具一致。
 
+### 9.3a 实时与历史
+
+实时桌面按 worldId 和操作访问当前授权来源，读取结果带公开指纹、范围、时间基和分页限制。连接、权限或版本变化后，桌面在后续读取检测到变化时丢弃旧页面状态和引用，提示后重新取数。缺少实例时无法证明跨连接连续性。事件游标规则见 [来源变化](WORLD_CARD_V1_1.md)。普通会话工具记录保留当次公开指纹、观测时点、范围与证据摘要前缀，未提供实例或时点时标注无法核实。摘要仅用于区分返回内容，不构成授权。切换不会静默改写[历史试算证据](SCENARIO_SNAPSHOT_CONTRACT.md)，原始证据无法核实时应明示。这里只处理客户端状态，外部服务仍须独立隔离运行和游标。
+
 ### 9.4 现状与待办
 
 | 项 | 方案 / 状态 |
@@ -477,7 +466,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 | DAG 节点使用世界工具 | `dagEngine.ts` 的节点工具白名单目前不含 world 工具，待有明确场景再加 |
 | 事件消费辅助 | 按 `event_id` 去重、先持久化再前移游标；供非对话场景（后台监听、告警）使用 |
 | MOM-MCP 扩展对象类型 | 设备、库存、质量等对象类型由 MOM-MCP 服务端增补；AgentPod 侧无需改代码，跑一致性检查即可 |
-| 写契约与用户级授权 | Phase 2 实现（参见 [DESKTOP_ARCHITECTURE_PRINCIPLES.md](DESKTOP_ARCHITECTURE_PRINCIPLES.md)） |
+| 写契约与用户级授权 | 当前仅单用户和全局开关，员工授权尚未实现，见 [职责矩阵](AUTH.md)（参见 [DESKTOP_ARCHITECTURE_PRINCIPLES.md](DESKTOP_ARCHITECTURE_PRINCIPLES.md)） |
 
 ## 10. 验收用例
 
@@ -488,7 +477,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 | WA-03 | 对象类型不在声明列表内被拒 | 已有测试 |
 | WA-04 | 来源返回坏结构 → `INVALID_SOURCE_RESPONSE` | 已有测试 |
 | WA-05 | 来源故障 → `WORLD_UNAVAILABLE`，文案不含来源原始内容，不影响其他世界 | 已有测试 |
-| WA-06 | 映射表的工具名、参数、结果转换生效 | 已有测试 |
+| WA-06 | 普通 MCP 只读诊断，缺少必需工具时拒绝接入 | 回环 HTTP 测试 |
 | WA-07 | 事件重复交付只应用一次；空页推进游标；游标过期后可重新 Observe 恢复 | 待实现 |
 | WA-08 | Agent 工具面无任何写入或控制类工具；未配置世界时不暴露 | 已有测试（`tests/world-tools.test.ts`）+ 后端只调只读工具（WA-09b） |
 | WA-11 | 线上格式：snake↔camel 转换、业务内容（state/payload）键名不改、`message` 不转发、版本/字段不合规拒收 | 已有测试（`tests/world-protocol.test.ts`） |
@@ -506,9 +495,12 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 
 测试：`npx tsx --test tests/world*.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-protocol-real.test.ts`；HTTP 真机见 WA-14b。
 
+### MOM-MCP 联调记录
+
+在独立目录以 MOM-MCP `ad46c98`、种子 43 预热 120 分钟。使用同一恢复运行的两个入口验证，`mes-world` 返回 4 张工单，缺业务域的基础协议连接只能诊断。卡片中的 `SITE-A` 与绑定执行方式正常显示，运行限制不展示内部运行号。Observe 与 Subscribe 解码均保留 `run_virtual_minute`，观测时钟为 120，首条事件时钟为 45。真实 stdio、回环 Streamable HTTP 及业务域检查共 8 项通过。Chromium 用本地测试来源验证 A → B 切换后刷新重建桌面、重新读取并提示来源变化。
+
 ## 11. 设计取舍说明
 
 - **去掉"仿真/真实"标注**：与你的要求一致。代价是 AgentPod 本身无法提醒用户"当前看到的是模拟数据"；如果将来需要，应由来源通过 `state` / `source` 自行标注，而不是由 AgentPod 引入分支逻辑。
 - **只读先行**：写入涉及授权身份、幂等与回查，等有明确的第一个写场景再定稿；现在只预留类型，避免过早固化。
 - **能力分档借鉴自既有实践**，但本文自成一体，不引用也不依赖其他项目的文档或代码。
-- **映射表而非适配器类**：新接一个 MCP 系统只写配置与两个转换函数；只有协议完全不同（非 MCP）时才需要新写 `WorldBackend`。

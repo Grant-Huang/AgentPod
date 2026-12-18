@@ -14,7 +14,7 @@ import { spawn, type ChildProcessByStdio } from 'node:child_process';
 import type { Readable, Writable } from 'node:stream';
 import { createInterface } from 'node:readline';
 import { WorldError } from './errors.ts';
-import type { McpToolCaller } from './mcpBackend.ts';
+import type { McpToolCaller } from './mcpCommon.ts';
 import { listAllToolNames, listAllTools, unwrapToolResult, type ToolInfo } from './mcpCommon.ts';
 
 export interface StdioOptions {

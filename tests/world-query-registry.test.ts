@@ -46,6 +46,21 @@ const registry = (backend: WorldBackend, policy?: FileWorldPolicy, id = 'w') => 
 };
 
 describe('Registry.query：两步查询与引用记录', () => {
+  it('撤权再启用、重建同 ID 注册表时，缓存的引用不能恢复权限', async () => {
+    const w = await world({ INSTANCE: 'plant-a' });
+    const reg = registry(w.backend, new FileWorldPolicy(null));
+    const refs = new ReferenceLedger();
+    const read = (r: WorldRegistry) => r.query('w', { operation: DELAY, arguments: { reference: 'ref-WO-1' } }, { refs });
+    await reg.query('w', { operation: FIND, arguments: { order_number: 'WO-1' } }, { refs });
+    await reg.setOperationEnabled('w', DELAY, false);
+    await assert.rejects(read(reg), code('ACCESS_DENIED'));
+    await reg.setOperationEnabled('w', DELAY, true);
+    await assert.rejects(read(reg), code('INVALID_ARGUMENT'));
+    await reg.query('w', { operation: FIND, arguments: { order_number: 'WO-1' } }, { refs });
+    await assert.rejects(read(registry(w.backend)), code('INVALID_ARGUMENT'));
+    assert.equal(w.calls.query, 2);
+  });
+
   it('find 返回的引用才能用于 read_delay；结果带 as_of；后端各被调用一次', async () => {
     const w = await world();
     const reg = registry(w.backend);

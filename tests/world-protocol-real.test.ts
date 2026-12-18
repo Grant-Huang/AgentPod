@@ -19,6 +19,7 @@ describe('真实 MOM-MCP 世界协议服务', { skip: BIN ? false : '未设置 M
   it('建运行 → 推进 → 一致性检查无失败；经 Registry Observe / Subscribe；越界游标显式报错', async () => {
     const dir = mkdtempSync(path.join(tmpdir(), 'momproto-'));
     const db = path.join(dir, 'runs.sqlite3');
+    const reg = new WorldRegistry();
     try {
       // 受信通道造一个运行并推进到第 30 分钟
       const trusted = await McpStdioCaller.spawn(BIN!, ['stdio', '--world-execute', '--db', db]);
@@ -36,8 +37,7 @@ describe('真实 MOM-MCP 世界协议服务', { skip: BIN ? false : '未设置 M
       assert.equal(report.ok, true, JSON.stringify(report.checks.filter((c) => c.status === 'fail')));
 
       const client = new McpWorldClient(await McpStdioCaller.spawn(BIN!, args));
-      const reg = new WorldRegistry();
-      reg.register({ worldId: 'mom', label: 'MOM', backend: client });
+      reg.register({ worldId: 'mom', label: 'MOM', domain: 'mes', backend: client });
 
       const snap = await reg.observe('mom', { selection: { type: 'work_order' } });
       assert.ok(snap.objects.length > 0);
@@ -60,7 +60,6 @@ describe('真实 MOM-MCP 世界协议服务', { skip: BIN ? false : '未设置 M
 
       // 超过网关 read_events 上限（10000）的游标：由服务端统一报 CURSOR_EXPIRED，而不是透传内部校验错误
       await assert.rejects(client.subscribe({ cursor: '99999999' }), { code: 'CURSOR_EXPIRED' });
-      await reg.close();
 
       // 运行不存在：进程拒绝启动，AgentPod 侧表现为 WORLD_UNAVAILABLE
       await assert.rejects(
@@ -68,6 +67,7 @@ describe('真实 MOM-MCP 世界协议服务', { skip: BIN ? false : '未设置 M
         { code: 'WORLD_UNAVAILABLE' },
       );
     } finally {
+      await reg.close();
       rmSync(dir, { recursive: true, force: true });
     }
   });

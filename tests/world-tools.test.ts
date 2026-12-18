@@ -1,3 +1,4 @@
+import { describeEvidence } from '../src/shared/worldEvidence.ts';
 /**
  * World 配置、懒连接与模型工具测试。
  *  - 配置解析：合法 / 各种非法项都有明确报错
@@ -5,6 +6,9 @@
  *  - 工具：world_list / world_observe / world_poll 端到端（真实 stdio 子进程 = 假世界服务，说 World Protocol）；
  *          未配置世界时不暴露；错误统一为 ok:false + 错误码
  */
+import { invokeManifestOperation } from '../server/desktops.ts';
+import { extractTimeBasis, type DesktopManifest } from '../src/shared/desktopTypes.ts';
+import { reloadWorldRegistry } from '../server/world/config.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
@@ -139,13 +143,80 @@ describe('world 工具（真实 stdio 子进程）', () => {
     for (const id of ['world_list', 'world_observe', 'world_poll']) assert.ok(ids.includes(id as any), id);
   });
 
+  it('站点、未验证产线、隐藏运行号、时间窗经卡片、模型与实时桌面一致，换实例后重新取数', async () => {
+    const configure = (instance: string) => writeCfg([entry({ env: { CARD: 'on', INSTANCE: instance, TEST_PLANT: instance } })]);
+    configure('A');
+    const manifest: DesktopManifest = {
+      worldIds: ['w'], intents: [], acceptsParams: [],
+      operations: [{ id: 'order', label: '工单', access: 'read', worldId: 'w', operationId: 'work_order:get', mode: 'observe_get' }],
+    };
+    const read = async (session: string) => (await invokeManifestOperation(manifest, getWorldRegistry(), {
+      mode: 'runtime', bindingId: 'order', params: { object_id: 'WO-1', limit: 1 }, runSessionId: session,
+    })).body;
+    const details: any = await runWorldTool('world_describe', { world_id: 'w', operation_id: 'mes.work_order.read_status' });
+    const observed: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'work_order', object_id: 'WO-1', limit: 1 });
+    const a = await read('first');
+    assert.equal(a.ok, true);
+    assert.deepEqual(a.scope, details.operations[0].scope);
+    assert.deepEqual(observed.scope, a.scope);
+    assert.doesNotMatch(JSON.stringify([details, observed, a]), /internal-123|private|secret/);
+    assert.match(describeEvidence(a), /SITE-A.*未验证.*run=未公开.*08:00-12:00.*本页最多 1 条.*不代表全厂/);
+    assert.match(describeEvidence({ truncated: true, scope: null }), /范围未声明.*时间窗未声明.*结果已截断/);
+    configure('B');
+    await reloadWorldRegistry();
+    const b = await read('after');
+    assert.equal(b.sourceChanged, true);
+    assert.equal(a.sourceFingerprint?.instance, 'A');
+    assert.equal(b.sourceFingerprint?.instance, 'B');
+    assert.notEqual(b.readSession, a.readSession);
+    assert.notDeepEqual(a.objects, b.objects);
+    const poll: any = await runWorldTool('world_poll', { world_id: 'w', cursor: observed.cursor });
+    assert.equal(poll.code, 'CURSOR_EXPIRED');
+    await getWorldRegistry().setOperationEnabled('w', 'mes.work_order.read_status', false);
+    assert.equal((await read('revoked')).code, 'ACCESS_DENIED');
+  });
+
+  it('基础卡片缺域时拒绝模型与桌面，补齐并重载后透传观测和事件时间基', async () => {
+    const world = entry({ env: { TIME_BASE: 'on', FAKE_START: '0' } });
+    writeCfg([world]);
+    const manifest: DesktopManifest = {
+      worldIds: ['w'], intents: [], acceptsParams: [],
+      operations: [
+        { id: 'orders', label: '工单', access: 'read', worldId: 'w', operationId: 'work_order:list', mode: 'observe_list' },
+        { id: 'events', label: '事件', access: 'read', worldId: 'w', operationId: 'events', mode: 'subscribe' },
+      ],
+    };
+    const desktop = async (bindingId: string, params = {}, scope = 'valid') =>
+      (await invokeManifestOperation(manifest, getWorldRegistry(), { mode: 'runtime', bindingId, params }, scope)).body;
+    const observe = async (): Promise<any> => runWorldTool('world_observe', { world_id: 'w', object_type: 'work_order' });
+    assert.equal((await observe()).code, 'ACCESS_DENIED');
+    assert.equal((await desktop('orders', {}, 'missing')).code, 'ACCESS_DENIED');
+    writeCfg([{ ...world, domain: 'mes' }]);
+    await reloadWorldRegistry();
+    const snap = await observe();
+    const page: any = await runWorldTool('world_poll', { world_id: 'w', cursor: snap.cursor });
+    const empty: any = await runWorldTool('world_poll', { world_id: 'w', cursor: page.next_cursor });
+    assert.deepEqual(empty.events, []);
+    const orders = await desktop('orders');
+    const events = await desktop('events', { cursor: orders.nextCursor });
+    for (const result of [snap, page, empty, orders, events]) {
+      assert.equal(extractTimeBasis(result)?.timeBase, 'run_virtual_minute');
+    }
+    assert.equal(snap.clock, 120);
+    assert.equal(orders.clock, 120);
+    assert.equal(orders.as_of, '2026-12-11T00:00:00Z');
+    assert.equal(page.events[0].clock, 45);
+    assert.equal((events.events![0] as any).clock, 45);
+    assert.equal(page.events[0].occurred_at, undefined);
+  });
+
   it('list → observe → poll 全链路：游标续读、去重用事件 id、错误统一为 ok:false 且不转发服务端 message', async () => {
     // FAKE_START=2：observe 的游标落在第 2 个事件之后，续读应收到 ev-3 起的事件
-    writeCfg([{ id: 'w', label: 'W', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env: { FAKE_START: '2' } }]);
+    writeCfg([{ id: 'w', label: 'W', domain: 'mes', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env: { FAKE_START: '2' } }]);
     assert.equal(hasConfiguredWorlds(), true);
 
     const list: any = await runWorldTool('world_list', {});
-    assert.deepEqual(list.worlds, [{ world_id: 'w', label: 'W', access_mode: 'evented' }]);
+    assert.deepEqual(list.worlds, [{ world_id: 'w', label: 'W', access_mode: 'evented', domain: 'MES/MOM' }]);
 
     const obs: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'work_order', limit: 3 });
     assert.equal(obs.ok, true);

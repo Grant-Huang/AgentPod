@@ -38,6 +38,8 @@ AgentPod 要接很多外部系统，每个系统的对象、字段、状态、�
 
 ## 4. 工具
 
+Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `run_virtual_minute` 或 `UTC`。Query 也可在 `data.time_base` 声明，两处去除首尾空白后必须一致。值限 1–64 个字符，拒绝控制字符、空白、非字符串和冲突声明（`INVALID_SOURCE_RESPONSE`）。Observe 的 `clock` 和 Subscribe 的 `events[].clock` 必须是有限数值，零有效。空页仍保留时间基。模型工具和桌面桥接统一输出顶层 `time_base`，保留 Query 原始数据。未声明则省略，不从 `as_of`、`observed_at` 或事件时钟猜测时间基。
+
 ### 4.1 `world.describe`
 
 参数：无。
@@ -81,6 +83,7 @@ AgentPod 要接很多外部系统，每个系统的对象、字段、状态、�
   "as_of": "2026-12-11T00:00:00Z",
   "cursor": "opaque-string-or-null",
   "consistency": "per_source",
+  "time_base": "run_virtual_minute",
   "clock": 14
 }
 ```
@@ -100,10 +103,11 @@ AgentPod 要接很多外部系统，每个系统的对象、字段、状态、�
 ```json
 {
   "ok": true, "protocol_version": 1,
+  "time_base": "run_virtual_minute",
   "events": [
     { "id": "ev-1", "kind": "equipment_stopped",
       "subject": {"type": "equipment", "id": "CNC-1"},
-      "occurred_at": "2026-12-11T00:00:00Z", "clock": 12,
+      "clock": 12,
       "payload": { "reason": "tool_break" } }
   ],
   "next_cursor": "opaque"

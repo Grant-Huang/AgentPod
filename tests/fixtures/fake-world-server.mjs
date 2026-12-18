@@ -28,10 +28,12 @@ const ORDERS = [
   { id: 'WO-2', state: { status: 'blocked', reason: 'material' } },
   { id: 'WO-3', state: { status: 'done' } },
 ];
+// TIME_BASE=on：复现 #201 的观测和事件时钟，Query 同时在 data 声明时间基。
+const TIME_BASE = process.env.TIME_BASE ?? 'off';
 const EVENTS = Array.from({ length: 5 }, (_, i) => ({
   id: BREAK === 'dup_ids' && i === 3 ? 'ev-2' : `ev-${i + 1}`,
   kind: i === 2 ? 'equipment_stopped' : 'equipment_alarm',
-  clock: 10 + i,
+  clock: (TIME_BASE === 'on' ? 45 : 10) + i,
   payload: { equipment: 'CNC-1', n: i, some_key: 'kept-as-is' },
 }));
 
@@ -40,8 +42,6 @@ const QUERY = process.env.QUERY ?? 'off';
 // SNAPSHOT=on（需要 CARD=on QUERY=on）：再多一项「产出试算快照」的命名查询，返回 SNAPSHOT_JSON 里的整份快照
 // （默认关闭，不影响其他用例；用于 docs/SCENARIO_SNAPSHOT_CONTRACT.md 的集成测试）
 const SNAPSHOT = process.env.SNAPSHOT ?? 'off';
-// TIME_BASE=on（需要 CARD=on QUERY=on）：read_delay 的回包多带 data.time_base（运行虚拟分钟），卡片字段里也写明（默认关闭）
-const TIME_BASE = process.env.TIME_BASE ?? 'off';
 
 /** query 操作（v1.2）。两步查询：find 拿到引用，read_delay 用引用读迟交证据；read_summary 无必填参数（供一致性检查安全地发一次真实调用）。 */
 const queryOps = (domain) => [
@@ -100,7 +100,12 @@ const card = () => {
         { name: 'status', type: 'string', meaning: '来源系统原始状态，未改写' },
         { name: 'completed_qty', type: 'integer', unit: '件', meaning: '车间报工累计完成数量，不代表财务已过账', nullable: true, null_means: '缺少报工证据' },
       ],
-      scope: { limits: [{ dimension: 'site', value: 'WA', enforcement: 'binding' }, { dimension: 'line', enforcement: 'unverified' }] },
+      scope: { limits: [
+        { dimension: 'site', value: 'SITE-A', enforcement: 'binding' },
+        { dimension: 'line', enforcement: 'unverified' },
+        { dimension: 'run', value: 'internal-123', enforcement: 'binding' },
+        { dimension: 'time_window', value: '08:00-12:00', enforcement: 'source' },
+      ], note: '/private/secret' },
       freshness: { mode: 'live' },
     },
     { id: BREAK === 'card_dup_ids' ? `${domain}.work_order.read_status` : `${domain}.work_order.read_list`, label: '读工单列表', capability: 'work_order', kind: 'observe', object_type: 'work_order', mode: 'list', status: 'enabled' },
@@ -142,10 +147,11 @@ function call(name, a) {
       rows = rows.slice(0, a.limit ?? 50);
       const toObj = (o) => BREAK === 'camel_case'
         ? { ref: { type: BREAK === 'wrong_type' ? 'x' : 'work_order', id: o.id }, state: o.state, observedAt: 'T' }
-        : { ref: { type: BREAK === 'wrong_type' ? 'x' : 'work_order', id: o.id }, state: o.state, observed_at: '2026-12-11T00:00:00Z' };
+        : { ref: { type: BREAK === 'wrong_type' ? 'x' : 'work_order', id: o.id }, state: process.env.TEST_PLANT ? { ...o.state, plant: process.env.TEST_PLANT } : o.state, observed_at: '2026-12-11T00:00:00Z' };
       return {
         ok: true, protocol_version: V, objects: rows.map(toObj), as_of: '2026-12-11T00:00:00Z',
-        cursor: MODE === 'evented' ? String(START) : null, consistency: 'per_source', clock: 14,
+        cursor: MODE === 'evented' ? String(START) : null, consistency: 'per_source',
+        ...(TIME_BASE === 'on' ? { time_base: 'run_virtual_minute', clock: 120 } : { clock: 14 }),
       };
     }
     case 'world.subscribe': {
@@ -156,7 +162,7 @@ function call(name, a) {
       }
       const events = EVENTS.slice(after, after + (a.limit ?? 100));
       const next = after + events.length;
-      const page = { ok: true, protocol_version: V, events: events.map((e) => ({ ...e, occurred_at: undefined })), next_cursor: String(next) };
+      const page = { ok: true, protocol_version: V, ...(TIME_BASE === 'on' ? { time_base: 'run_virtual_minute' } : {}), events: events.map((e) => ({ ...e, occurred_at: undefined })), next_cursor: String(next) };
       if (BREAK === 'empty_page_no_cursor' && events.length === 0) delete page.next_cursor;
       return page;
     }

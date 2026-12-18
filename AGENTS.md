@@ -40,6 +40,9 @@
 
 ---
 
+- **World 职责**：AgentPod 只做 World Client / Registry、只读诊断和本地业务试算。厂商映射与 DES 编排归 MOM-MCP 等外部 World Adapter。传递公开范围、执行方式和证据限制，禁止从局部推断全厂。实时换源清状态，历史试算固定出处。操作开关属于单用户全局策略，员工授权仍在规划中。
+- **World 接入**：基础卡片缺域仅供诊断，禁止自动填 `other`。新增、改绑和启用走 `bindWorld`，保留部署锁、冲突确认和失败回滚。模型与桌面都要保留来源时间基和时钟，禁止推算 UTC。用回环 HTTP 和 stdio 假服务验证后，单列真实 MOM-MCP 联调情况。
+
 ## 4. 每次改动的完成定义（Definition of Done）
 
 凡新增/删除/重命名文件、修改 REST API、变更内置工具（`SkillToolId`）或调整架构行为，提交前必须完成：

@@ -22,7 +22,7 @@
  * 同一次调用内不重试、不回退。
  */
 import { WorldError } from './errors.ts';
-import type { McpToolCaller } from './mcpBackend.ts';
+import type { McpToolCaller } from './mcpCommon.ts';
 import {
   listAllToolNames,
   listAllTools,

@@ -1,3 +1,4 @@
+import { describeScope } from '../shared/worldEvidence';
 /**
  * 外部世界设置页（设置中心 →「外部世界」）。
  *
@@ -6,7 +7,7 @@
  *     - 顶部提供统一的「+ 接入 / 探测外部系统」入口，自动识别 World Protocol 世界（核对后写入配置）
  *       或通用 MCP（只读自省 + Agent 评估报告，可复制报告给后端适配，不直接落库）。
  *     - 主列表按业务域（MES/MOM、ERP、CRM 等）组织，直接展示该域在线权威来源与同域停用备用来源，
- *       支持一键停用 / 启用 / 切换、测试连接、刷新适配器。
+ *       支持一键停用 / 启用 / 切换、测试连接、刷新世界连接。
  *     - 每个系统的「能力开关」与「高级诊断（含模型实际可见内容）」收进各自展开抽屉，不平铺冗余页签。
  *  2. 「数据缺口」：缺口账本（GapLedgerPanel）。
  */
@@ -83,7 +84,7 @@ interface Operation {
   maturity?: 'verified' | 'prototype' | 'unknown';
   produces?: string;
   fields?: CardField[];
-  scope?: { limits: Array<{ dimension: string; value?: string; enforcement: 'source' | 'binding' | 'unverified' }>; note?: string };
+  scope?: { limits: Array<{ dimension: string; value?: string; enforcement: 'source' | 'binding' | 'unverified' }> };
   freshness?: { mode: string; maxAgeSeconds?: number };
   disabledByPolicy: boolean;
 }
@@ -197,6 +198,41 @@ async function call<T = any>(method: string, url: string, body?: unknown): Promi
   return data as T;
 }
 
+async function affectedDesktops(worldIds: string[]): Promise<string[] | null> {
+  try {
+    const d = await call<{ desktops: Array<{ name: string; worldIds: string[] }> }>('GET', '/api/desktops');
+    return d.desktops.filter((x) => x.worldIds.some((id) => worldIds.includes(id))).map((x) => x.name);
+  } catch {
+    return null;
+  }
+}
+
+function impactText(names: string[] | null) {
+  return names === null ? '无法读取受影响的桌面，请先核对绑定。' : '受影响的桌面：' + (names.join('、') || '无');
+}
+
+export async function submitWorldBinding(
+  request: { world: { id: string; label: string; url: string; domain?: string }; token?: string; tokenEnv?: string },
+  confirm: (message: string) => boolean,
+): Promise<{ worlds: WorldOverview[]; configError: string | null; configFile?: WorldConfigMeta } | undefined> {
+  const path = '/api/world/connect';
+  const response = await fetch(path, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+  });
+  let res = await response.json();
+  if (response.status === 409 && res.needsReplace) {
+    const sources: Array<{ worldId: string; label: string }> = res.conflictWorlds;
+    const desktops = await affectedDesktops(sources.map((x) => x.worldId));
+    const names = sources.map((x) => `${x.label}（${x.worldId}）`).join('、');
+    if (!confirm(`启用「${request.world.label}」将替换来源：${names}。\n${impactText(desktops)}\n确认切换？`)) return;
+    res = await call('POST', path, { ...request, confirmation: res.confirmation });
+  } else if (!response.ok) throw new Error(res.error || '接入失败');
+  if (res.configError || res.worlds?.find((x: WorldOverview) => x.worldId === request.world.id)?.status !== 'ok') {
+    throw new Error(res.configError || '候选世界未启用，请刷新检查连接状态。');
+  }
+  return res;
+}
+
 const ACCESS_LABEL = { read_only: '只读', evented: '只读 + 事件', writable: '可写' } as const;
 const KIND_LABEL = { observe: '读取', subscribe: '订阅', write: '写入', query: '查询' } as const;
 const STATUS_LABEL = { enabled: '已启用', not_connected: '未接入', source_unavailable: '来源不可用' } as const;
@@ -294,7 +330,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
   // 停用 / 启用 / 切换 行内确认
   const [pendingConn, setPendingConn] = useState<
     | { worldId: string; kind: 'disconnect'; desktops: string[] | null }
-    | { worldId: string; kind: 'switch'; domainLabel: string; replaces: Array<{ worldId: string; label: string }> }
+    | { worldId: string; kind: 'switch'; desktops: string[] | null; confirmation: string; domainLabel: string; replaces: Array<{ worldId: string; label: string }> }
     | null
   >(null);
 
@@ -362,13 +398,13 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
           onFeedback({
             type: 'ok',
             text: d.worlds.length > 0
-              ? `已重新定位配置并刷新适配器（${okCount}/${d.worlds.length} 就绪）。`
+              ? `已重新定位配置并刷新世界连接（${okCount}/${d.worlds.length} 就绪）。`
               : '已重新检测配置文件并刷新完成（当前未配置外部世界）。',
           });
         }
       }
     } catch (e) {
-      if (!silent) onFeedback({ type: 'err', text: e instanceof Error ? e.message : '刷新适配器失败' });
+      if (!silent) onFeedback({ type: 'err', text: e instanceof Error ? e.message : '刷新世界连接失败' });
     } finally {
       if (worldId) setBusy(null);
       else setRefreshingAll(false);
@@ -460,11 +496,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
       const hasToken = probeToken.trim().length > 0;
       const customEnv = probeTokenEnv.trim();
       const shouldSendEnv = Boolean(customEnv && (hasToken || probeTokenUsed));
-      const res = await call<{
-        worlds: WorldOverview[];
-        configError: string | null;
-        configFile?: WorldConfigMeta;
-      }>('POST', '/api/world/connect', {
+      const request = {
         ...(shouldSendEnv ? { tokenEnv: customEnv } : {}),
         ...(hasToken ? { token: probeToken.trim() } : {}),
         world: {
@@ -473,7 +505,9 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
           url: worldDraft.url,
           ...(worldDraft.domain ? { domain: worldDraft.domain } : {}),
         },
-      });
+      };
+      const res = await submitWorldBinding(request, (message) => window.confirm(message));
+      if (!res) return;
       setWorlds(res.worlds);
       setConfigError(res.configError);
       if (res.configFile) setConfigFile(res.configFile);
@@ -484,10 +518,8 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
       setProbeTokenUsed(false);
       setShowProbeDrawer(false);
       onFeedback({
-        type: res.configError ? 'err' : 'ok',
-        text: res.configError
-          ? `已写入配置但发现问题：${res.configError}`
-          : `已写入配置文件并完成适配器刷新，当前共有 ${res.worlds.length} 个世界。`,
+        type: 'ok',
+        text: `已启用「${request.world.label}」。`,
       });
     } catch (e) {
       onFeedback({ type: 'err', text: e instanceof Error ? e.message : '写入配置并接入失败' });
@@ -542,13 +574,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
 
   const askDisconnect = async (w: WorldOverview) => {
     setBusy(`${w.worldId}/conn`);
-    let desktops: string[] | null = null;
-    try {
-      const d = await call<{ desktops: Array<{ name: string; worldIds: string[] }> }>('GET', '/api/desktops');
-      desktops = d.desktops.filter((x) => x.worldIds.includes(w.worldId)).map((x) => x.name);
-    } catch {
-      desktops = null;
-    }
+    const desktops = await affectedDesktops([w.worldId]);
     setPendingConn({ worldId: w.worldId, kind: 'disconnect', desktops });
     setBusy(null);
   };
@@ -562,29 +588,25 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
       : [];
 
   const askConnect = (w: WorldOverview) => {
-    const peers = activePeersOf(w);
-    if (peers.length > 0) {
-      setPendingConn({ worldId: w.worldId, kind: 'switch', domainLabel: w.domain!.label, replaces: peers.map((x) => ({ worldId: x.worldId, label: x.label })) });
-      return;
-    }
     void setConnection(w, true);
   };
 
-  const setConnection = async (w: WorldOverview, connected: boolean, replace = false) => {
+  const setConnection = async (w: WorldOverview, connected: boolean, confirmation?: string) => {
     setBusy(`${w.worldId}/conn`);
     try {
       const res = await fetch(`/api/world/${encodeURIComponent(w.worldId)}/connection`, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ connected, ...(replace ? { replace: true } : {}) }),
+        body: JSON.stringify({ connected, ...(confirmation ? { replace: true, confirmation } : {}) }),
       });
       const data = await res.json().catch(() => ({}));
       if (res.status === 409 && data?.needsReplace) {
-        setPendingConn({ worldId: w.worldId, kind: 'switch', domainLabel: data.domain?.label ?? '', replaces: data.conflictWorlds ?? [] });
+        const desktops = await affectedDesktops(data.conflictWorlds.map((x: { worldId: string }) => x.worldId));
+        setPendingConn({ worldId: w.worldId, kind: 'switch', desktops, confirmation: data.confirmation, domainLabel: data.domain?.label ?? '', replaces: data.conflictWorlds ?? [] });
         return;
       }
-      if (!res.ok) throw new Error(data?.error || `请求失败（${res.status}）`);
       setPendingConn(null);
+      if (!res.ok || !data.ok || data.connected !== connected) throw new Error(data?.error || '连接状态未确认，请刷新后重试。');
       setModel(null);
       const replaced: Array<{ label: string }> = data.replaced ?? [];
       onFeedback({
@@ -634,20 +656,20 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
         ) : (
           <>
             <div className="font-medium" data-testid={`world-conn-switch-${w.worldId}`}>
-              业务域「{pendingConn.domainLabel}」已有权威来源：{pendingConn.replaces.map((x) => x.label).join('、')}
+              业务域「{pendingConn.domainLabel}」已有权威来源：{pendingConn.replaces.map((x) => `${x.label}（${x.worldId}）`).join('、')}
             </div>
-            <div className="text-amber-800">每个业务域同一时刻只绑定一个来源。启用「{w.label}」会同步停用{pendingConn.replaces.length > 1 ? '它们' : '它'}；之后随时可以再切回。</div>
+            <div className="text-amber-800">{impactText(pendingConn.desktops)}。每个业务域同一时刻只绑定一个来源。启用「{w.label}」会同步停用{pendingConn.replaces.length > 1 ? '它们' : '它'}；之后随时可以再切回。</div>
           </>
         )}
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void setConnection(w, pendingConn.kind === 'switch', pendingConn.kind === 'switch')}
+            onClick={() => void setConnection(w, pendingConn.kind === 'switch', pendingConn.kind === 'switch' ? pendingConn.confirmation : undefined)}
             disabled={working}
             data-testid={`world-conn-confirm-btn-${w.worldId}`}
             className="px-2.5 py-1 text-xs font-medium text-amber-900 border border-amber-300 rounded-md bg-white hover:bg-amber-100 disabled:opacity-50"
           >
-            {working ? '处理中…' : pendingConn.kind === 'switch' ? `停用 ${pendingConn.replaces.map((x) => x.label).join('、')} 并启用「${w.label}」` : '确认停用'}
+            {working ? '处理中…' : pendingConn.kind === 'switch' ? `停用 ${pendingConn.replaces.map((x) => `${x.label}（${x.worldId}）`).join('、')} 并启用「${w.label}」` : '确认停用'}
           </button>
           <button
             type="button"
@@ -847,6 +869,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                                     {o.freshness.maxAgeSeconds ? `（最长滞后 ${o.freshness.maxAgeSeconds} 秒）` : ''}
                                   </div>
                                 )}
+                                {!o.scope?.limits.length && <div>范围未声明，不能推断全厂覆盖。</div>}
                                 {o.scope && (
                                   <div className="space-y-0.5">
                                     <div>范围限制：</div>
@@ -854,7 +877,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                                       <div key={i} className="pl-3 flex items-center gap-1.5">
                                         <span>
                                           {l.dimension}
-                                          {l.value ? ` = ${l.value}` : ''}
+                                          {l.value ? ` = ${l.value}` : '（值未公开）'}
                                         </span>
                                         <Badge tone={l.enforcement === 'unverified' ? 'bg-amber-50 text-amber-800 border-amber-200' : 'bg-emerald-50 text-emerald-700 border-emerald-200'}>
                                           {ENFORCE_LABEL[l.enforcement]}
@@ -864,7 +887,6 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                                     {o.scope.limits.some((l) => l.enforcement === 'unverified') && (
                                       <div className="pl-3 text-amber-800">标为「未验证」的限制没有被证实执行，不能据此说这是全貌。</div>
                                     )}
-                                    {o.scope.note && <div className="pl-3 text-slate-500">{o.scope.note}</div>}
                                   </div>
                                 )}
                                 {o.fields && o.fields.length > 0 && (
@@ -987,7 +1009,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                                 <Badge tone={statusTone(o.status)}>{STATUS_LABEL[o.status as keyof typeof STATUS_LABEL] ?? o.status}</Badge>
                                 <span className="text-slate-700">{o.label}</span>
                                 <code className="text-slate-400">{o.id}</code>
-                                {o.unverified_scope && <span className="text-amber-700">范围未验证：{o.unverified_scope.join('、')}</span>}
+                                <span className="text-amber-700">{describeScope(o.scope)}</span>
                               </div>
                             ))}
                           </div>
@@ -1051,7 +1073,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
             ) : (
               <Badge
                 tone="bg-amber-50 text-amber-800 border-amber-200"
-                title="基础卡片未声明业务域，无法参与同域冲突检查。可在配置文件下添加 domain。"
+                title="仅供诊断。请在配置文件补齐 domain 并刷新，或重新探测并选择业务域。"
               >
                 <span data-testid={`world-domain-${w.worldId}`}>未声明业务域</span>
               </Badge>
@@ -1078,7 +1100,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
               onClick={() => void refreshAdapters(w.worldId)}
               disabled={isRefreshingOne || refreshingAll}
               data-testid={`world-refresh-${w.worldId}`}
-              title="清空缓存并重新读取该适配器最新能力卡片"
+              title="清空缓存并重新读取该世界最新能力卡片"
               className="inline-flex items-center gap-1 px-2 py-1 text-xs font-medium text-slate-700 border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshingOne ? 'animate-spin' : ''}`} strokeWidth={1.5} />
@@ -1136,7 +1158,8 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
             <div className="text-amber-800">
               {w.change.changed.map((k) => `${CHANGED_LABEL[k]}：${w.change!.from[k] || '（无）'} → ${w.change!.to[k] || '（无）'}`).join('；')}
             </div>
-            {w.change.cursorsInvalidated && <div>来源系统或实例已变更，历史事件游标已作废。</div>}
+            <div>实时桌面下次读取将跟随当前来源。历史试算保留原快照，确认变化不会改写历史。</div>
+            {w.change.cursorsInvalidated && <div>来源已变化或实例无法核实，历史事件游标已作废。</div>}
             <button
               type="button"
               onClick={() => void acknowledge(w)}
@@ -1221,6 +1244,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
             外部世界与业务域管理
           </div>
           <p className="text-xs text-slate-500 leading-relaxed">
+            当前仅支持单用户。操作开关对整个部署生效，不能隔离员工权限。来源授权由外部服务执行。
             每个独占业务域（MES/MOM、ERP、CRM 等）同一时刻仅启用 <strong>1 个权威来源</strong>，同域可留多套备用随时切换；同一套外部系统（如 Odoo）也可分别担任多个业务域角色。
           </p>
         </div>
@@ -1241,7 +1265,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
             onClick={() => void refreshAdapters()}
             disabled={loading || refreshingAll}
             data-testid="world-refresh-all"
-            title="重新探测配置文件位置并刷新所有外部世界适配器"
+            title="重新探测配置文件位置并刷新所有世界连接"
             className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 rounded-md hover:bg-slate-50 disabled:opacity-50 whitespace-nowrap shrink-0"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading || refreshingAll ? 'animate-spin' : ''}`} strokeWidth={1.5} />
@@ -1326,7 +1350,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                 )}
               </div>
               <p className="text-[11px] text-slate-600 leading-relaxed">
-                输入服务地址即可自动识别类型：如果是 <strong>World Protocol 世界</strong>，核对后可直接写入上方配置并热启用；如果是<strong>通用第三方 MCP</strong>，将执行只读扫描并生成评估报告，供后端或适配器对接。
+                输入服务地址即可自动识别类型：如果是 <strong>World Protocol 世界</strong>，核对后可直接写入上方配置并热启用；如果是<strong>通用第三方 MCP</strong>，将执行只读扫描并生成评估报告，供 MOM-MCP 等外部 World Adapter 做厂商映射。
               </p>
 
               <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
@@ -1402,7 +1426,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                     <button
                       type="button"
                       onClick={() => void connectWorld()}
-                      disabled={connecting}
+                      disabled={connecting || !worldDraft.domain}
                       data-testid="world-connect-btn"
                       className="inline-flex items-center gap-1 px-3 py-1.5 text-xs font-medium text-white bg-emerald-600 rounded-md hover:bg-emerald-700 disabled:opacity-50 whitespace-nowrap shrink-0"
                     >
@@ -1440,7 +1464,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                           aria-label="业务域"
                           className="sm:col-span-3 px-2 py-1 text-xs border border-slate-200 rounded bg-white"
                         >
-                          <option value="">自动识别 / 未指定</option>
+                          <option value="">请选择业务域（必填）</option>
                           {WORLD_DOMAINS.map((dom) => (
                             <option key={dom.id} value={dom.id}>
                               {dom.label}
@@ -1455,7 +1479,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                     </div>
                     {existingWorldIds.has(worldDraft.id.trim()) && (
                       <div className="text-[11px] text-amber-700">
-                        提示：配置中已存在 ID「{worldDraft.id.trim()}」，写入将更新该条目；若想并存请先修改 ID。
+                        提示：配置中已存在 ID「{worldDraft.id.trim()}」，确认后将替换该条目；若想并存请先修改 ID。
                       </div>
                     )}
                   </div>
@@ -1641,7 +1665,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                 <div className="rounded-lg border border-slate-200 bg-slate-50/30 p-3 space-y-2.5" data-testid="world-domain-section-other">
                   <div className="flex items-center gap-2">
                     <span className="text-xs font-semibold text-slate-800">通用域 / 未声明业务域</span>
-                    <Badge tone="bg-slate-100 text-slate-600 border-slate-200">不参与独占域冲突检查</Badge>
+                    <Badge tone="bg-slate-100 text-slate-600 border-slate-200">未声明仅供诊断，其他域须明确选择</Badge>
                   </div>
                   {nonExclusiveWorlds.filter((w) => w.status !== 'disconnected').map(renderWorldCard)}
                   {nonExclusiveWorlds.filter((w) => w.status === 'disconnected').map(renderStandbyRow)}

@@ -71,8 +71,19 @@ const isFp = (v: any): v is SourceFingerprint =>
 export class FileWorldPolicy implements WorldPolicyView {
   private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {}, disconnected: {} };
   private readonly file: string | null;
+  private staged = false;
 
-  constructor(file: string | null) {
+  /** 候选注册表只能在内存中修改策略。提交后才允许后续操作写盘。 */
+  stagedContent(): string {
+    return JSON.stringify(this.data, null, 2);
+  }
+
+  activate(): void {
+    this.staged = false;
+  }
+
+  constructor(file: string | null, staged = false) {
+    this.staged = staged;
     this.file = file;
     if (file && fs.existsSync(file)) {
       try {
@@ -86,6 +97,7 @@ export class FileWorldPolicy implements WorldPolicyView {
           if (r && typeof r.at === 'string') this.data.disconnected[w] = { at: r.at, ...(typeof r.domain === 'string' ? { domain: r.domain } : {}) };
         }
       } catch (e) {
+        if (staged) throw new Error('策略文件读取失败');
         console.warn(`[world] 策略文件读取失败，按"无收窄"处理：${e instanceof Error ? e.message : e}`);
       }
     }
@@ -145,7 +157,7 @@ export class FileWorldPolicy implements WorldPolicyView {
   }
 
   private save(): void {
-    if (!this.file) return;
+    if (this.staged || !this.file) return;
     // 先写临时文件再改名，避免中途失败留下半个文件
     const tmp = `${this.file}.${process.pid}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 });

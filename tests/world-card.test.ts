@@ -322,14 +322,14 @@ describe('Registry：按卡片预拦截', () => {
     }
   });
 
-  it('基础卡片（旧世界服务）行为不变', async () => {
+  it('基础卡片显式声明业务域后可读取', async () => {
     const reg = new WorldRegistry();
-    reg.register({ worldId: 'w', label: 'W', backend: new McpWorldClient(await start({ CARD: 'off' })) });
+    reg.register({ worldId: 'w', label: 'W', domain: 'mes', backend: new McpWorldClient(await start({ CARD: 'off' })) });
     try {
       assert.equal((await reg.observe('w', { selection: { type: 'work_order' } })).objects.length, 3);
       assert.equal(await reg.card('w'), undefined);
       const [w] = await reg.list();
-      assert.ok(!('unavailable' in w) && w.domain === undefined);
+      assert.ok(!('unavailable' in w) && w.domain?.id === 'mes');
     } finally {
       await reg.close();
     }

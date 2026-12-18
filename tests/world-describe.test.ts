@@ -30,7 +30,7 @@ describe('world_describe', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
   const writeCfg = (env: Record<string, string> = { CARD: 'on' }, id = 'w') =>
-    fs.writeFileSync(path.join(dir, '.agentpod_worlds.json'), JSON.stringify({ worlds: [{ id, label: 'W', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env }] }));
+    fs.writeFileSync(path.join(dir, '.agentpod_worlds.json'), JSON.stringify({ worlds: [{ id, label: 'W', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env, ...(env.CARD === 'off' ? { domain: 'mes' } : {}) }] }));
 
   it('已登记为内置工具，并在 world 工具清单里', () => {
     assert.ok(WORLD_TOOL_NAMES.includes('world_describe'));
@@ -66,8 +66,13 @@ describe('world_describe', () => {
     const qty = op.fields.find((f: any) => f.name === 'completed_qty');
     assert.deepEqual(qty, { name: 'completed_qty', type: 'integer', unit: '件', meaning: '车间报工累计完成数量，不代表财务已过账', nullable: true, null_means: '缺少报工证据' });
     assert.equal(op.fields.find((f: any) => f.name === 'order_no').identifier_kind, 'work_order_no');
-    // 产线范围没有被验证执行：模型必须知道，不得声称"这是全貌"；已由绑定执行的站点限制不需要提醒
-    assert.deepEqual(op.unverified_scope, ['line']);
+    assert.deepEqual(op.scope.limits, [
+      { dimension: 'site', value: 'SITE-A', enforcement: 'binding' },
+      { dimension: 'line', enforcement: 'unverified' },
+      { dimension: 'run', enforcement: 'binding' },
+      { dimension: 'time_window', value: '08:00-12:00', enforcement: 'source' },
+    ]);
+    assert.doesNotMatch(JSON.stringify(r), /internal-123|private|secret/);
     assert.equal(op.maturity, undefined, 'verified 不单独标注');
   });
 

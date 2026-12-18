@@ -233,7 +233,9 @@
 | `limits[].dimension` | `site`、`line`、`company`、`record`、`time_window` 等 |
 | `limits[].value` | 限制的取值，可选（比如不便透露时省略） |
 | `limits[].enforcement` | **谁在执行这个限制**：`source`（来源系统自己按身份限制）、`binding`（MOM-MCP 按可信绑定限制）、`unverified`（没有验证过是否被执行） |
-| `note` | 人读补充 |
+| `note` | 来源侧自由文本，客户端不转发 |
+
+客户端透传范围维度与执行方式。只展示来源已公开的站点、产线、公司、工厂、车间、部门、设备、仓库、记录、班次及时间窗的安全短值。运行号、路径、认证信息、未知维度取值不展示，不从部署配置或业务数据补齐。例：`site=SITE-A`（binding）、`run`（binding，值未公开）、`line`（unverified）不能证明全厂覆盖。缺少范围或时间窗时明确标注；分页上限与已截断分开说明，观测时刻不代表统计时间窗。
 
 为什么要有 `enforcement`：MOM-MCP 的盘点文档（`docs/EXTERNAL_ANALYSIS_COVERAGE.md`）记录了一个实测：OpenMES 的 `/oee`、`/downtimes` 在同租户内，只分配到一条产线的令牌**仍能读到另一条产线的记录**。接口身份验证和产线范围是两种不同的检查。所以「声明了产线范围」和「范围确实被执行」不能画等号。`unverified` 就是对这种情况的诚实标注：模型看到它，就不应声称「这是全厂数据」或「只有这条产线」。
 
@@ -267,7 +269,7 @@
 **每个业务域只有一个权威世界（AgentPod 侧强制）**
 
 - 在首次业务读取前探测已配置的权威世界。两个已连接的世界声明相同 `domain.id` 时，两个世界都返回 `ACCESS_DENIED`。同一业务域同一时刻只绑定一个外部来源；换来源时先断开旧连接。
-- 业务域取卡片的 `domain.id`；基础卡片没有业务域，部署方可在 `.agentpod_worlds.json` 的该世界里写 `domain` 来参加检查（见 [AgentPod 接入配置](WORLD_ADAPTER.md) §9.1）。卡片与配置声明不一致时该世界被拒绝使用。不声明的基础卡片世界放行，但设置页标出“无法检查重复”。
+- 业务域取卡片的 `domain.id`。基础卡片须由部署方在 [接入配置](WORLD_ADAPTER.md) 声明 `domain`。缺域仅供诊断，配置与卡片冲突时拒绝使用。
 - 检查按业务域而不是按外部系统：同一个外部系统可以用两个身份（不同业务域）接入。
 - 这只防止配置错误，**不是**让 AgentPod 去选来源。选哪个系统仍是 MOM-MCP 部署配置的事（见 §8 第 1 项）。
 
@@ -279,13 +281,13 @@
 
 **来源变化：**
 
-- AgentPod 保存最近一次看到的 `source.system`、`source.version`、`source.mapping_version`。三者任一变化，界面给出提示。
+- AgentPod 保存已确认的系统、实例、版本、映射版本和卡片修订。任一变化，界面给出提示。
 - 其中 `source.system` 或 `source.instance` 变化（比如 OpenMES 换成 Carbon，或换了另一套 Odoo）时：已发出的游标一律作废（游标里带来源标识，不符返回 `CURSOR_EXPIRED`），已保存的分析需标明出自哪个来源和版本。
-- `card_revision` 变化但上面三者没变，只提示「能力清单有更新」，不作废游标。
+- 实例明确且系统与实例不变时，仅修订号或版本变化不作废事件游标。缺少实例时，重新握手或重启后必须重新观测。查询引用在换源、刷新、撤权或注册表重建后失效。
 
 **给模型的卡片（`world_describe` 工具）：**
 
-- 只给模型必要的部分：来源标签、操作的 `id`、`label`、`status`、字段名和 `meaning`、标识符、范围里 `enforcement` 为 `unverified` 的项。不给 `reason` 的内部细节，也不给来源版本和映射版本。
+- 只给模型必要的部分：来源标签、操作的 `id`、`label`、`status`、字段名和 `meaning`、标识符、经筛选的 `scope.limits`（含 source、binding、unverified）。不给 `reason` 的内部细节，也不给来源版本和映射版本。
 - 被 AgentPod 策略关掉的操作，模型看不到；`not_connected` 的操作保留，让模型知道「这类数据没接入」。
 - 默认只给紧凑的操作清单（不含字段明细），指定 `capability` 或 `operation_id` 才展开字段。
 - 卡片太大时按能力分组分页给，不整张塞进上下文。

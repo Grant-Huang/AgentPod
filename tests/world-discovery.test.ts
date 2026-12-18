@@ -22,7 +22,7 @@ const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs')
 const TOKEN = 'world_secret_token_for_discovery_test';
 
 // 单世界服务：一个入口对应一个世界，只在 /mcp 上提供 World Protocol（不存在“多世界目录”约定）
-async function startSingleWorldServer() {
+async function startSingleWorldServer(omit?: string) {
   const backend = await McpStdioCaller.spawn(process.execPath, [FAKE], {
     env: { CARD: 'on', SYSTEM: 'acme', SYSTEM_LABEL: 'Acme', DOMAIN: 'mes' },
   });
@@ -43,7 +43,7 @@ async function startSingleWorldServer() {
       }
       if (rpc.method === 'notifications/initialized') return void res.writeHead(202).end();
       if (rpc.method === 'tools/list') {
-        return reply({ tools: (await backend.listTools!()).map((name) => ({ name, inputSchema: { type: 'object' } })) });
+        return reply({ tools: (await backend.listTools!()).filter((name) => name !== omit).map((name) => ({ name, inputSchema: { type: 'object' } })) });
       }
       if (rpc.method === 'tools/call') {
         const structuredContent = await backend.callTool(rpc.params.name, rpc.params.arguments ?? {});
@@ -164,6 +164,80 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(body ?? {}),
     }).then(async (r) => ({ status: r.status, body: (await r.json()) as any }));
+
+  it('新增和同 ID 改绑共用确认流程，错误凭据、域冲突和过期确认均不落盘', async () => {
+    const server = await startSingleWorldServer();
+    const other = await startSingleWorldServer();
+    const endpoint = '/api/world/connect';
+    const request = (id: string, base = server.baseUrl) => ({
+      token: TOKEN, world: { id, label: id.toUpperCase(), url: base + '/mcp', domain: 'mes' },
+    });
+    const snapshot = () => ['worlds', 'world_tokens', 'world_policy'].map((key) =>
+      fs.readFileSync(path.join(dir, '.agentpod_' + key + '.json'), 'utf8'));
+    try {
+      assert.equal((await post(endpoint, request('a'))).status, 200);
+      const before = snapshot();
+      const b = request('b');
+      assert.equal((await post(endpoint, { ...b, token: 'invalid' })).status, 502);
+      assert.equal((await post(endpoint, { ...b, world: { ...b.world, domain: 'erp' } })).status, 400);
+      const ask = await post(endpoint, b);
+      assert.equal(ask.status, 409);
+      assert.equal(ask.body.conflictWorlds[0].worldId, 'a');
+      const move = request('a', other.baseUrl);
+      const change = await post(endpoint, move);
+      assert.equal(change.status, 409);
+      assert.deepEqual(snapshot(), before);
+      assert.equal((await post(endpoint, { ...move, confirmation: change.body.confirmation })).status, 200);
+      const moved = snapshot();
+      assert.ok(moved[0].includes(other.baseUrl));
+      assert.equal((await post(endpoint, { ...b, confirmation: ask.body.confirmation })).status, 409);
+      assert.deepEqual(snapshot(), moved);
+      const fresh = await post(endpoint, b);
+      const confirm = () => post(endpoint, { ...b, confirmation: fresh.body.confirmation });
+      const pair = await Promise.all([confirm(), confirm()]);
+      assert.deepEqual(pair.map((r) => r.status).sort(), [200, 409]);
+      assert.deepEqual(pair.find((r) => r.status === 200)!.body.worlds.map((w: any) => w.status), ['disconnected', 'ok']);
+    } finally {
+      await Promise.all([server.close(), other.close()]);
+    }
+  });
+
+  it('策略写入失败时还原令牌、配置和在线注册表', async (t) => {
+    const server = await startSingleWorldServer();
+    const connect = (id: string, confirmation?: string) => post('/api/world/connect', {
+      token: TOKEN, confirmation, world: { id, label: id, url: server.baseUrl + '/mcp' },
+    });
+    try {
+      assert.equal((await connect('a')).status, 200);
+      const current = getWorldRegistry();
+      const files = ['worlds', 'world_tokens', 'world_policy'].map((key) => path.join(dir, '.agentpod_' + key + '.json'));
+      const snapshot = () => files.map((f) => fs.readFileSync(f, 'utf8'));
+      const before = snapshot();
+      const ask = await connect('b');
+      const rename = fs.renameSync;
+      t.mock.method(fs, 'renameSync', (from: fs.PathLike, to: fs.PathLike) => {
+        if (to === files[2]) throw new Error('模拟策略写入失败');
+        rename(from, to);
+      });
+      assert.notEqual((await connect('b', ask.body.confirmation)).status, 200);
+      assert.deepEqual(snapshot(), before);
+      assert.equal(getWorldRegistry(), current);
+      assert.equal((await current.overview())[0].status, 'ok');
+    } finally {
+      await server.close();
+    }
+  });
+
+  it('不能只凭 describe 接入缺少 observe 的服务', async () => {
+    const server = await startSingleWorldServer('world.observe');
+    try {
+      const res = await post('/api/world/connect', { token: TOKEN, world: { id: 'a', label: 'A', url: server.baseUrl + '/mcp' } });
+      assert.equal(res.status, 502);
+      assert.equal(fs.existsSync(path.join(dir, '.agentpod_worlds.json')), false);
+    } finally {
+      await server.close();
+    }
+  });
 
   it('配置文件定位：优先 AGENTPOD_WORLDS_FILE，其次探测 config/.agentpod_worlds.json，并在总览回传位置', async () => {
     // 1. 默认不存在时返回 default 路径

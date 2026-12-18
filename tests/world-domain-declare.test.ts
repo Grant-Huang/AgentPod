@@ -106,15 +106,17 @@ describe('业务域声明：重复检查', () => {
     assert.deepEqual(ov.map((w) => w.domain?.from), ['config', 'config']);
   });
 
-  it('没声明业务域的基础卡片世界仍放行（无法检查重复），总览里没有 domain', async () => {
+  it('基础卡片缺域仅供诊断，模型与直接调用均拒绝', async () => {
     const a = await basic();
     const b = await basic();
     const reg = registryOf();
     reg.register({ worldId: 'a', label: 'A', backend: a.backend });
     reg.register({ worldId: 'b', label: 'B', backend: b.backend });
     const ov = await reg.overview();
-    assert.deepEqual(ov.map((w) => w.status), ['ok', 'ok']);
-    assert.ok(ov.every((w) => w.domain === undefined));
+    assert.deepEqual(ov.map((w) => w.status), ['unavailable', 'unavailable']);
+    assert.ok(ov.every((w) => w.domain === undefined && w.reason?.includes('domain')));
+    assert.ok((await reg.list()).every((w) => 'unavailable' in w));
+    await assert.rejects(reg.observe('a', { selection: { type: 'work_order' } }), code('ACCESS_DENIED'));
   });
 
   it("'other' 不参加重复检查：两个都声明 other 也正常", async () => {

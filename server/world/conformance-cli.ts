@@ -14,7 +14,7 @@
  */
 import { formatReport, runConformance } from './conformance.ts';
 import { McpHttpCaller } from './httpCaller.ts';
-import type { McpToolCaller } from './mcpBackend.ts';
+import type { McpToolCaller } from './mcpCommon.ts';
 import { McpStdioCaller } from './stdioCaller.ts';
 
 const usage = () => {

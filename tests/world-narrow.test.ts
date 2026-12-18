@@ -97,7 +97,7 @@ describe('按操作收窄', () => {
     const raw = track(new McpWorldClient(await start({ CARD: 'off' })));
     const policy = new FileWorldPolicy(null);
     const reg = track(new WorldRegistry(policy));
-    reg.register({ worldId: 'w', label: 'W', backend: raw });
+    reg.register({ worldId: 'w', label: 'W', domain: 'mes', backend: raw });
     try {
       policy.setOpEnabled('w', 'work_order.get', false);
       await assert.rejects(reg.observe('w', { selection: { type: 'work_order', id: 'WO-1' } }), code('ACCESS_DENIED'));
@@ -155,15 +155,26 @@ describe('来源变化', () => {
     return reg;
   };
 
-  it('第一次见到登记基线；版本变了只提示，旧游标仍可用', async () => {
+  it('实例未公开时只允许同一连接续读，重启不得沿用旧游标', async () => {
+    const file = path.join(tmp(), 'policy.json');
     const w = await world();
+    const first = fresh(new FileWorldPolicy(file), w.backend);
+    const snap = await first.observe('w', { selection: { type: 'work_order' } });
+    assert.ok((await first.subscribe('w', { cursor: snap.cursor! })).events.length);
+    const restarted = fresh(new FileWorldPolicy(file), w.backend);
+    await assert.rejects(restarted.subscribe('w', { cursor: snap.cursor! }), code('CURSOR_EXPIRED'));
+    assert.equal(w.calls.subscribe, 1);
+  });
+
+  it('第一次见到登记基线；版本变了只提示，旧游标仍可用', async () => {
+    const w = await world({ fn: withSource({ instance: 'A' }) });
     const policy = new FileWorldPolicy(null);
     const r1 = fresh(policy, w.backend);
     const o = await r1.observe('w', { selection: { type: 'work_order' } });
     assert.deepEqual(r1.sourceChanges(), []);
     assert.equal(policy.baseline('w')?.system, 'openmes');
 
-    w.patch.fn = withSource({ version: 'v2', mappingVersion: '0.2' });
+    w.patch.fn = withSource({ instance: 'A', version: 'v2', mappingVersion: '0.2' });
     const r2 = fresh(policy, w.backend);
     await r2.observe('w', { selection: { type: 'work_order' } });
     const [ch] = r2.sourceChanges();
@@ -176,10 +187,10 @@ describe('来源变化', () => {
   });
 
   it('只有 card_revision 变了：提示，不作废游标', async () => {
-    const w = await world();
+    const w = await world({ fn: withSource({ instance: 'A' }) });
     const policy = new FileWorldPolicy(null);
     await fresh(policy, w.backend).observe('w', { selection: { type: 'work_order' } });
-    w.patch.fn = withSource({ revision: 'r-2' });
+    w.patch.fn = withSource({ instance: 'A', revision: 'r-2' });
     const r = fresh(policy, w.backend);
     await r.observe('w', { selection: { type: 'work_order' } });
     assert.deepEqual(r.sourceChanges().map((c) => [c.changed, c.cursorsInvalidated]), [[['revision'], false]]);

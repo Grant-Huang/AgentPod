@@ -112,7 +112,7 @@ function decodeCard(c: Record<string, unknown>): Record<string, unknown> | undef
           nullable: f.nullable, nullMeans: f.null_means, identifierKind: f.identifier_kind,
         })),
         scope: isObj(o.scope)
-          ? compact({ limits: arr((o.scope as any).limits, (l) => compact({ dimension: l.dimension, value: l.value, enforcement: l.enforcement })), note: (o.scope as any).note })
+          ? compact({ limits: arr((o.scope as any).limits, (l) => compact({ dimension: l.dimension, value: l.value, enforcement: l.enforcement })) })
           : o.scope,
         freshness: isObj(o.freshness) ? compact({ mode: (o.freshness as any).mode, maxAgeSeconds: (o.freshness as any).max_age_seconds }) : o.freshness,
       }),
@@ -167,6 +167,8 @@ export function decodeObserve(raw: unknown): ObserveResult {
       cursor: r.cursor === undefined ? null : r.cursor,
       consistency: r.consistency,
       clock: r.clock,
+      truncated: r.truncated,
+      timeBase: r.time_base,
     }),
   );
 }
@@ -188,6 +190,8 @@ export function decodeSubscribe(raw: unknown): SubscribeResult {
         : e,
     ),
     nextCursor: r.next_cursor,
+    ...(r.truncated !== undefined ? { truncated: r.truncated } : {}),
+    ...(r.time_base !== undefined ? { timeBase: r.time_base } : {}),
   });
 }
 
@@ -198,7 +202,7 @@ export function decodeSubscribe(raw: unknown): SubscribeResult {
 export function decodeQuery(raw: unknown, expectedOperation: string): QueryResult {
   const r = unwrap(raw, WORLD_PROTOCOL_TOOLS.query);
   return parseQueryResult(
-    compact({ operation: r.operation, data: r.data, asOf: r.as_of, truncated: r.truncated === undefined ? false : r.truncated }),
+    compact({ timeBase: r.time_base, operation: r.operation, data: r.data, asOf: r.as_of, truncated: r.truncated === undefined ? false : r.truncated }),
     expectedOperation,
   );
 }

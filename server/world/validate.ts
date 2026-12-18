@@ -88,6 +88,13 @@ export function parseCard(raw: unknown): WorldCard {
   const src = raw.source;
   if (!isObj(src) || !isStr(src.system) || !isStr(src.label) || !isStr(src.version) || !isStr(src.mappingVersion)) bad(`${what}（source）`);
   if (isObj(src) && src.instance !== undefined && !isStr(src.instance)) bad(`${what}（source.instance）`);
+  // 来源指纹会进入历史记录，不能携带连接 URL、文件路径或认证头。
+  const identity = src as Record<string, unknown>;
+  for (const value of [identity.system, identity.label, identity.instance, identity.version, identity.mappingVersion, raw.cardRevision]) {
+    if (typeof value === 'string' && (!value.trim() || /[\\\u0000-\u001f]|(?:^|\s|:)\/|(?:bearer\s|(?:token|password|secret)=|^sk-)/i.test(value))) {
+      bad('来源标识含非公开信息');
+    }
+  }
 
   // 标识符：kind 不重复
   if (!Array.isArray(raw.identifiers)) bad(`${what}（identifiers）`);
@@ -104,7 +111,7 @@ export function parseCard(raw: unknown): WorldCard {
   const ids = new Set<string>();
   const kept: unknown[] = [];
   const ignored: NonNullable<WorldCard['ignoredOperations']> = [];
-  for (const op of raw.operations as unknown[]) {
+  for (let op of raw.operations as unknown[]) {
     if (!isObj(op) || !isStr(op.id) || !OP_ID_RE.test(op.id) || !isStr(op.label) || !isStr(op.capability)) bad(`${what}（操作）`);
     const o = op as Record<string, unknown>;
     if (ids.has(o.id as string)) bad(`${what}（操作标识重复）`);
@@ -130,9 +137,18 @@ export function parseCard(raw: unknown): WorldCard {
     if (o.scope !== undefined) {
       const sc = o.scope;
       if (!isObj(sc) || !Array.isArray(sc.limits)) bad(`${what}（scope）`);
-      for (const l of (sc as Record<string, unknown>).limits as unknown[]) {
-        if (!isObj(l) || !isStr(l.dimension) || !ENFORCEMENT.includes(l.enforcement as string)) bad(`${what}（范围限制）`);
-      }
+      const limits = ((sc as Record<string, unknown>).limits as unknown[]).map((l) => {
+        if (!isObj(l) || !isStr(l.dimension) || !ENFORCEMENT.includes(l.enforcement as string)) return bad('范围限制');
+        if (!/^[a-zA-Z][a-zA-Z0-9_]{0,63}$/.test(l.dimension)) return bad('范围维度');
+        if (l.value !== undefined && typeof l.value !== 'string') return bad('范围取值');
+        // 来源决定是否公开。运行标识、连接信息、任意备注及未知维度的取值不进入展示层。
+        const value = typeof l.value === 'string' ? l.value.trim() : '';
+        const publish = /^(site|line|company|plant|factory|workshop|department|equipment|warehouse|record|shift|time_window)$/.test(l.dimension)
+          && /^[\p{L}\p{N} _.,:~+–-]{1,128}$/u.test(value)
+          && !/^(?:bearer |sk-|token[: ]|password[: ]|secret[: ])/i.test(value);
+        return { dimension: l.dimension, enforcement: l.enforcement, ...(publish ? { value } : {}) };
+      });
+      op = { ...o, scope: { limits } };
     }
     if (o.freshness !== undefined && (!isObj(o.freshness) || !FRESHNESS.includes(o.freshness.mode as string))) bad(`${what}（freshness）`);
     // query 自己的结构（参数、tool）不合格：只丢这一项，不连累整张卡片（v1.2 §5）
@@ -251,13 +267,23 @@ function dropInvalidQueries(kept: CardOperation[], ignored: NonNullable<WorldCar
   }
 }
 
+function resultBasis(raw: Record<string, unknown>, nested?: unknown): { timeBase?: string } {
+  if (raw.truncated !== undefined && typeof raw.truncated !== 'boolean') bad('截断标志');
+  const values = [raw.timeBase, nested].filter((v) => v !== undefined).map((v) => {
+    if (typeof v !== 'string' || !v.trim() || v.length > 64 || /[\u0000-\u001f\u007f]/.test(v)) return bad('时间基');
+    return v.trim();
+  });
+  if (new Set(values).size > 1) bad('时间基冲突');
+  return values.length ? { timeBase: values[0] } : {};
+}
+
 /** 校验 world.query 的结果（解码后的 camelCase 形式）。asOf 是否必需取决于卡片的 freshness，由调用方检查。 */
 export function parseQueryResult(raw: unknown, expectedOperation: string): QueryResult {
   if (!isObj(raw) || !isStr(raw.operation) || !isObj(raw.data)) return bad('查询结果');
   if (raw.operation !== expectedOperation) bad('查询结果（操作与请求不一致）');
   if (raw.asOf !== undefined && !isStr(raw.asOf)) bad('查询结果（as_of）');
   if (typeof raw.truncated !== 'boolean') bad('查询结果（truncated）');
-  return raw as unknown as QueryResult;
+  return { ...raw, ...resultBasis(raw, raw.data.time_base) } as unknown as QueryResult;
 }
 
 function parseObject(raw: unknown): WorldObject {
@@ -270,8 +296,9 @@ export function parseObserveResult(raw: unknown): ObserveResult {
   if (!isObj(raw) || !Array.isArray(raw.objects) || !isStr(raw.asOf)) return bad('观测结果');
   if (!(raw.cursor === null || isStr(raw.cursor))) bad('观测游标');
   if (!CONSISTENCY.includes(raw.consistency as string)) bad('观测一致性');
+  if (raw.clock !== undefined && !Number.isFinite(raw.clock)) bad('观测时钟');
   raw.objects.forEach(parseObject);
-  return raw as unknown as ObserveResult;
+  return { ...raw, ...resultBasis(raw) } as unknown as ObserveResult;
 }
 
 function parseEvent(raw: unknown): WorldEvent {
@@ -280,12 +307,12 @@ function parseEvent(raw: unknown): WorldEvent {
   }
   // occurredAt / clock 均可省略；出现时类型必须正确
   if (raw.occurredAt !== undefined && !isStr(raw.occurredAt)) bad('事件时间');
-  if (raw.clock !== undefined && typeof raw.clock !== 'number') bad('事件时钟');
+  if (raw.clock !== undefined && !Number.isFinite(raw.clock)) bad('事件时钟');
   return raw as unknown as WorldEvent;
 }
 
 export function parseSubscribeResult(raw: unknown): SubscribeResult {
   if (!isObj(raw) || !Array.isArray(raw.events) || !isStr(raw.nextCursor)) return bad('事件页');
   raw.events.forEach(parseEvent);
-  return raw as unknown as SubscribeResult;
+  return { ...raw, ...resultBasis(raw) } as unknown as SubscribeResult;
 }
