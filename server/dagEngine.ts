@@ -24,6 +24,7 @@ import { runMeetingMinutes } from './meeting/pipeline.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { executeReadOnlySql } from './excelToSql.ts';
 import { invokeGatewayModel, runSharedTavilyWebSearch } from './gateway.ts';
+import { MERMAID_SYNTAX_RULES } from './mermaidRules.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import {
   dedupeTriggers,
@@ -252,10 +253,10 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
         id: 'synthesizer',
         name: 'Synthesizer · 结构化简报成稿',
         role: 'synthesizer',
-        description: '输出含对比表格、Mermaid 格局图与来源引用的调研报告，可选导出文档。',
+        description: '输出含对比表格与来源引用的调研报告（适合时配 Mermaid 格局图），可选导出文档。',
         tier: 'lightweight',
         promptTemplate:
-          '基于核验后的证据输出精炼调研简报（含对比表与关键建议），所有数据必须标注来源序号；如用户要求导出，调用 create_artifact。',
+          '基于核验后的证据输出精炼调研简报（含对比表与关键建议），所有数据必须标注来源序号；如用户要求导出，调用 create_artifact。需要画格局图时：' + MERMAID_SYNTAX_RULES,
         dependsOn: ['verifier'],
         tools: ['create_artifact'],
       },

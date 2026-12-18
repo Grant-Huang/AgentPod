@@ -17,6 +17,7 @@ import {
   getWorkspaceGovernancePrefs,
 } from './governance.ts';
 import { buildMinutesSkillInstructions } from './meeting/template.ts';
+import { MERMAID_SYNTAX_RULES } from './mermaidRules.ts';
 
 const CUSTOM_SKILLS_FILE = path.resolve(process.cwd(), '.sheetflow_custom_skills.json');
 const CUSTOM_TOOLS_FILE = path.resolve(process.cwd(), '.agentpod_custom_tools.json');
@@ -111,7 +112,7 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
       '3. 交叉比对：多份文档、或文档与 Excel 数据互相核验时，输出 Markdown 对比矩阵，列出各方原值与出处，并标 `[一致]`、`[差异]`、`[待补充]`；比较数值前先统一单位与口径（如元/万元、含税/不含税），原文口径不明就标 `[待补充]`，不要替它选一个。不同格式的出处写法不同（页码、标题、JSONPath），照实写。',
       '4. 合同/方案/纪要类文本按「核心结论摘要 -> 关键条款与责任主体 -> 风险等级(高/中/低) -> P0/P1 行动清单（含 `- [ ]` 勾选框）」组织。',
       '5. 丰富化表现形式（按内容特征自主组合，只对文档里真实出现的数字作图）：',
-      '   - 流程、组织架构、知识脉络类问题：内嵌 ```mermaid 流程图或思维导图（节点文案简洁）。',
+      '   - 流程、组织架构、知识脉络类问题：内嵌 ```mermaid 流程图或思维导图。' + MERMAID_SYNTAX_RULES,
       '   - 文档内提取出定量指标、预算拆分、阶段占比或时间线里程碑时：直接内嵌 ```kpi、```chart（如 bar/pie/funnel/line）或 ```insight 代码块（或调用 emit_report_ui）把枯燥数字变成清晰图表，重要综合结论使用全宽 insight。',
       '6. 若用户明确希望归档、分享或沉淀这份精读/对比报告，可同步调用 create_artifact 导出高质量 .md 或 .docx。',
     ].join('\n'),
@@ -146,14 +147,15 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
     id: 'artifact-md-html',
     name: 'Markdown 与交互式 HTML 生成器',
     description:
-      '生成内容充实、结构立体的专业 Markdown 文档（含目录、表格、Mermaid 架构图与清单），或自包含交互式单文件 HTML5 应用（含实时控件、动态图表与数据导出）。',
+      '生成内容充实、结构立体的专业 Markdown 文档（含目录、表格、清单，必要时配 Mermaid 流程/架构图），或自包含交互式单文件 HTML5 应用（含实时控件、动态图表与数据导出）。',
     workflow: 'artifact_creation',
     triggers: ['markdown', 'md文档', '生成md', 'html', '网页', '单页', '计算器', '页面', '导出md', '看板', '工具页'],
     instructions: [
       '1. 必须调用 create_artifact 工具（format 为 "markdown" 或 "html"），严禁只把大段源码直接贴在对话文本里。',
       '2. 生成 Markdown (.md) 文档的充实度规范：',
-      '   - 采用专业排版骨架：文档标题与元信息栏（日期/版本/适用范围）-> `> 核心摘要` 引用块 -> 递进式 `##` / `###` 章节 -> 至少 1 张结构化 Markdown 对比/参数表 -> 至少 1 段内嵌 ```mermaid 流程图或架构图 -> 可执行 `- [ ]` 行动检查清单。',
+      '   - 采用专业排版骨架：文档标题与元信息栏（日期/版本/适用范围）-> `> 核心摘要` 引用块 -> 递进式 `##` / `###` 章节 -> 至少 1 张结构化 Markdown 对比/参数表 -> 内容涉及流程或架构时再内嵌 ```mermaid 流程图或架构图（不适合画图就不画，不要硬凑） -> 可执行 `- [ ]` 行动检查清单。',
       '   - 内容必须结合上下文事实或具体工程/业务示例展开，禁止只写空洞提纲。',
+      '   - 内嵌 Mermaid 图时：' + MERMAID_SYNTAX_RULES,
       '3. 生成交互式 HTML (.html) 应用的高品质规范：',
       '   - 输出完整自包含单文件 HTML5（零外部失效依赖，内置精细现代 CSS 变量与响应式栅格布局 + `@media print` 打印适配），视觉遵循克制、高辨识度浅色/编辑级工作台风格，禁止卡通 Emoji。',
       '   - 必须提供真实可用、立即可点的交互功能：按主题配备参数滑块/实时输入框/多维筛选器/标签页切换或可排序明细表，驱动关键 KPI 数值与动态 SVG/Canvas 图表实时联动重绘。',
