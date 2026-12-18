@@ -7,7 +7,8 @@ import { beforeEach, it } from 'node:test';
 import { runInNewContext } from 'node:vm';
 import express from 'express';
 import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
-import { listDesktopWorldOptions } from '../server/desktopDesigner.ts';
+import { emptySpec } from '../src/shared/desktopSpec.ts';
+import { designDesktopWithLLM, listDesktopWorldOptions } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import { resetDesktopThrottleForTests } from '../server/desktopThrottle.ts';
 import { DesktopStore, invokeDesktopOperation, invokeManifestOperation } from '../server/desktops.ts';
@@ -80,6 +81,71 @@ function fixture(operations: CardOperation[]) {
 }
 
 beforeEach(() => resetDesktopThrottleForTests());
+
+it('生成提示按规范化后的绑定保留完整嵌套字段，其他操作仅传摘要，且不读取业务数据', async (t) => {
+  const fields: NonNullable<CardOperation['fields']> = [
+    { name: 'rows', type: 'array', meaning: '设备记录' },
+    { name: 'rows.efficiency', type: 'object', meaning: '效率容器' },
+    ...Array.from({ length: 24 }, (_, i) => ({ name: `rows.metric_${i}`, type: 'number', meaning: '过程指标' })),
+    { name: 'rows.efficiency.ratio', type: 'number', unit: '比例', meaning: '设备效率', nullable: true, nullMeans: '缺少样本' },
+  ];
+  const selected = { ...QUERY, id: 'mes.planning_orders', fields };
+  const unselected = {
+    ...QUERY,
+    id: 'mes.unselected',
+    fields: [{ name: 'summary_only_secret_field', type: 'object', meaning: '摘要中不应出现的字段说明' }],
+  };
+  const disabled = {
+    ...QUERY,
+    id: 'mes.disabled',
+    fields: [{ name: 'disabled_field', type: 'object', meaning: '管理员关闭的字段' }],
+  };
+  const { registry, observations, queries } = fixture([selected, unselected, disabled]);
+  t.after(() => registry.close());
+  await registry.setOperationEnabled('mes', disabled.id, false);
+  let userPrompt = '';
+  let system = '';
+  await designDesktopWithLLM({
+    reg: registry,
+    endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+    prompt: '做设备看板',
+    spec: {
+      ...emptySpec(), goal: '看设备效率', sections: ['设备效率'], metrics: ['效率比例'],
+      bindings: [
+        { worldId: 'mes', operationId: 'planning_orders', label: selected.label, reason: '设备效率' },
+        { worldId: 'mes', operationId: disabled.id, label: disabled.label, reason: '补充统计' },
+      ],
+    },
+    invokeModel: async (request) => {
+      userPrompt = request.messages[0].text ?? '';
+      system = request.systemInstruction;
+      return { toolCalls: [], text: JSON.stringify({
+        name: '设备看板', description: '看效率', category: 'oee', summary: '设备看板',
+        html: '<!doctype html><html><body>设备看板</body></html>',
+        manifest: { ...blankManifest, worldIds: ['mes'], operations: [{
+          id: selected.id, operationId: selected.id, worldId: 'mes', label: selected.label, mode: 'query', access: 'read',
+        }] },
+      }) };
+    },
+  });
+  const cardText = userPrompt.split('## 可用 World 能力卡片\n')[1].split('\n\n## ')[0];
+  const [world] = JSON.parse(cardText) as Array<{ operations: Array<{
+    id: string; fieldCount?: number; fields?: typeof fields; parameters?: CardOperation['parameters'];
+  }> }>;
+  const bound = world.operations.find((operation) => operation.id === selected.id);
+  assert.deepEqual(bound?.fields?.map((field) => field.name), fields.map((field) => field.name));
+  assert.deepEqual(bound?.fields?.at(-1), { ...fields.at(-1), arrayAncestors: ['rows'] });
+  const summary = world.operations.find((operation) => operation.id === unselected.id);
+  assert.equal(summary?.fields, undefined);
+  assert.equal(summary?.fieldCount, 1);
+  assert.deepEqual(summary?.parameters, unselected.parameters);
+  assert.doesNotMatch(userPrompt, /summary_only_secret_field|disabled_field/);
+  assert.match(system, /字段路径只以卡片的 fields\[\]\.name 为准/);
+  assert.match(system, /typeof v === 'number' && Number\.isFinite\(v\)/);
+  assert.match(system, /刷新失败保留数据.*RATE_LIMITED.*独立提示栏/);
+  assert.deepEqual(observations, []);
+  assert.deepEqual(queries, []);
+});
 
 it('单对象参数必填，预览及运行态均按指定 ID 读取，列表策略独立', async () => {
   const { registry, observations } = fixture([LIST, GET]);
@@ -221,10 +287,11 @@ it('引导页只调用筛选后的读操作，下拉项按卡片实际传参，�
   assert.deepEqual(version.manifest.operations.map((binding) => binding.id), [LIST.id, QUERY.id, 'lean']);
   assert.match(version.html, /选择要读取的对象.*前序查询取得引用.*管理员已关闭.*equipment_id.*from_minute.*取得游标/s);
 
-  const elements = new Map(['opSelect', 'filters', 'runBtn', 'meta', 'out'].map((id) => [id, new PageControl()]));
+  const elements = new Map(['opSelect', 'filters', 'runBtn', 'meta', 'out', 'readNotice'].map((id) => [id, new PageControl()]));
   let pending: Promise<unknown> | undefined;
   const requests: { bindingId: string; params: Record<string, unknown> }[] = [];
   const outcomes: number[] = [];
+  let temporaryFailure: 'limited' | 'network' | undefined;
   const script = version.html.match(/<script>([\s\S]*?)<\/script>/)?.[1];
   assert.ok(script);
   runInNewContext(script, {
@@ -235,6 +302,10 @@ it('引导页只调用筛选后的读操作，下拉项按卡片实际传参，�
     window: {
       AgentPodDesktop: {
         invoke(bindingId: string, params: Record<string, unknown>) {
+          if (temporaryFailure === 'network') return Promise.reject(new Error('网络断开'));
+          if (temporaryFailure === 'limited') {
+            return Promise.resolve({ ok: false, code: 'RATE_LIMITED', error: '请求过快', retry_after_sec: 15 });
+          }
           requests.push({ bindingId, params: { ...params } });
           return pending = invokeDesktopOperation(store, registry, desktop.id, {
             bindingId, params, mode: 'runtime', runSessionId: String(requests.length),
@@ -265,6 +336,28 @@ it('引导页只调用筛选后的读操作，下拉项按卡片实际传参，�
   assert.deepEqual(outcomes, [200, 200, 200]);
   assert.equal(observations.length, 1);
   assert.deepEqual(queries.map((query) => query.arguments), [{ view: 'work_in_process' }, {}]);
+  const lastData = elements.get('out')!.textContent;
+  const lastSource = elements.get('meta')!.textContent;
+  assert.ok(lastData.includes('count'));
+  temporaryFailure = 'limited';
+  await click();
+  assert.equal(elements.get('out')!.textContent, lastData);
+  assert.equal(elements.get('meta')!.textContent, lastSource);
+  assert.match(elements.get('readNotice')!.textContent, /请求过快.*15 秒.*保留/);
+  temporaryFailure = 'network';
+  await click();
+  assert.equal(elements.get('out')!.textContent, lastData);
+  assert.equal(elements.get('meta')!.textContent, lastSource);
+  assert.match(elements.get('readNotice')!.textContent, /读取失败.*保留/);
+  temporaryFailure = undefined;
+  select.value = LIST.id;
+  select.events.get('change')!();
+  await click();
+  assert.notEqual(elements.get('out')!.textContent, lastData);
+  assert.equal(elements.get('readNotice')!.textContent, '');
+  select.value = 'lean';
+  select.events.get('change')!();
+
   await registry.setOperationEnabled('mes', 'lean', false);
   await click();
   assert.equal(outcomes.at(-1), 403);

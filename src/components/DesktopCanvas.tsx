@@ -220,8 +220,10 @@ export function DesktopCanvas({
           // 来源变更时丢弃旧页面内的记录、游标和引用，由新页面重新发起读取。
           if (ev.source !== iframeRef.current?.contentWindow || payload.runSessionId !== runSessionIdRef.current) return;
           const old = data.worldId && sessions.current.get(data.worldId);
-          const denied = !data.ok && ['ACCESS_DENIED', 'CURSOR_EXPIRED', 'NOT_VISIBLE', 'UNSUPPORTED_CAPABILITY', 'WORLD_UNAVAILABLE'].includes(data.code ?? '');
-          if ((old && old !== data.readSession) || (denied && successful.current.has(bindingId))) {
+          // 临时网络/来源不可用及限流由页面提示，保留已显示的结果。
+          const invalidated = !data.ok && ['ACCESS_DENIED', 'CURSOR_EXPIRED', 'NOT_VISIBLE', 'UNSUPPORTED_CAPABILITY'].includes(data.code ?? '');
+          const changedSource = data.ok && old && data.readSession && old !== data.readSession;
+          if (changedSource || (invalidated && successful.current.has(bindingId))) {
             runSessionIdRef.current = `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
             setNotice('来源或权限已变化，已清除旧页面并重新读取。历史试算仍使用原快照。');
             // 旧来源的读取记录不能再当作当前桌面的上下文
