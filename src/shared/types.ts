@@ -573,13 +573,15 @@ export interface SkillTestResult {
 export interface GeneratedArtifact {
   artifactId: string;
   /** file = Pi/沙箱产出的任意文件，仅提供下载（不做 HTML 渲染）*/
-  format: 'markdown' | 'html' | 'docx' | 'pptx' | 'file';
+  format: 'markdown' | 'html' | 'svg' | 'docx' | 'pptx' | 'file';
   title: string;
   fileName: string;
   sizeBytes: number;
   previewContent?: string;
   downloadUrl: string;
   createdAt: string;
+  /** 仅 svg：净化时发现的布局 / 属性问题（不拒绝，随工具结果回给模型） */
+  warnings?: string[];
 }
 
 export interface GroundSource {

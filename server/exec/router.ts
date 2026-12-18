@@ -35,6 +35,9 @@ const PI_STRONG = [
   /(数据建模|训练.{0,6}模型|特征工程)/,
 ];
 
+/** 矢量图设计的对象词（isSvgDesignRequest 用） */
+const SVG_OBJECTS = '信息图|流程图|示意图|架构图|海报|图标|logo|插图|矢量图|泳道图|拓扑图|svg';
+
 // ── L2 Native：数据/文档/搜索/业务系统/日程/报告生成等「确定性工具 + 有限步骤」 ──
 const NATIVE_HINTS: { re: RegExp; reason: string }[] = [
   { re: /(mes|erp|qms|wms|scm|crm)\b|质量异常|不良率|良率|工单|报工|设备.{0,4}(状态|数据|报警)|库存|采购/i, reason: '业务系统数据查询' },
@@ -88,6 +91,22 @@ export function isPresentationRequest(prompt: string): boolean {
   return /(?:生成|创建|制作|导出|做一?份|做个|转成|转换成|写一份|另存为|输出).{0,36}(?:\bpptx?\b|幻灯片|演示文稿)/i.test(prompt);
 }
 
+/**
+ * 是否是「设计一张信息图 / 流程图 / 示意图 / 海报 / 图标」这类矢量图设计请求（走 SVG 产物）。
+ * 刻意收窄：
+ *  - 点名 mermaid 的不算（用户要的是可编辑的 Mermaid 文本）；
+ *  - 不含思维导图、关系图（现有文档技能用 Mermaid 画）；
+ *  - 要生成 md / html / ppt / word 文件的，由原来的产物路由先接走（调用方保证顺序）。
+ */
+export function isSvgDesignRequest(prompt: string): boolean {
+  if (/mermaid/i.test(prompt)) return false;
+  if (/\bsvg\b/i.test(prompt)) return true;
+  return (
+    new RegExp(`(?:画|绘制|设计|生成|制作|做|创建|输出|来|出).{0,16}(?:${SVG_OBJECTS})`, 'i').test(prompt) ||
+    new RegExp(`(?:${SVG_OBJECTS}).{0,8}(?:设计|绘制|制作|生成)`, 'i').test(prompt)
+  );
+}
+
 /** 返回 null 表示规则无法确定，交由 Direct 的单次模型调用自行判定 */
 export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
   const { prompt, tables, docs } = ctx;
@@ -102,6 +121,8 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
   if (ctx.customSkillHit) return { target: 'native', reason: '命中自定义技能触发词' };
   if (ctx.dagHit) return { target: 'native', reason: '命中 DAG 工作流' };
   if (isPresentationRequest(text)) return { target: 'native', reason: '生成演示文稿文件' };
+  // 信息图 / 流程图 / 海报 / 图标：要调 create_artifact 生成 SVG 产物；Direct 没有工具面，只会把源码贴进对话
+  if (isSvgDesignRequest(text)) return { target: 'native', reason: '矢量图设计（SVG 产物）' };
 
   for (const { re, reason } of NATIVE_HINTS) {
     if (re.test(text)) return { target: 'native', reason };

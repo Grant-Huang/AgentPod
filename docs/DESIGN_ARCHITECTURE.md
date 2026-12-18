@@ -238,6 +238,7 @@ flowchart LR
 - **26 类制造与精益可视化图谱**：除基础 10 类外，内置制造运营一档（`pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge`）、精益分析一档（`yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant`）与制造/精益二档（`gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`），全部复用平铺行数据结构；完整选型与字段契约见 [`docs/A2UI_CHARTS_GUIDE.md`](A2UI_CHARTS_GUIDE.md)。
 - **12 列 Bento 排版纪律**：并排双图使用 `half + half`（6+6）或 `wide + narrow`（7+5）；`insight` 结论卡强制 `full`（跨整行），防止出现孤立半行留白。
 - **全量表与零捏造原则**：图表中的每个数值必须来自 `run_sql` 返回行或已解析文档明确原文。
+- **SVG 产物（信息图 / 流程图）**：`create_artifact` 的 `svg` 格式。安全底线在服务端确定性代码（`server/svgSanitize.ts`）：解析 → 白名单 → 重新生成，而不是“检查后原样放行”；硬错误（脚本、事件属性、外部引用、结构不合法等）退回给模型重试，版面问题（文字超出画布、引用了不存在的 `#id`）只给警告。预览用 `<img>` 数据地址显示，浏览器在这种方式下不执行脚本、不加载外部资源；设计方法由内置技能 `artifact-svg-design` 承载。第一版不支持滤镜、图案、蒙版、内嵌图片，也不做流式预览（工具参数不是增量下发的），产物仍在服务端内存里，重启后下载会提示过期。
 - **单向极简视觉克制**：前端 UI 坚持编辑级高信噪比设计，线性 `1.5px` 图标，零卡通 Emoji，动态计算浮动输入框高度留白，让内容与图表成为唯一视觉焦点。
 
 ---

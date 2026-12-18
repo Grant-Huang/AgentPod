@@ -7,6 +7,7 @@ import {
   Eye,
   EyeOff,
   FileCode2,
+  FileImage,
   FileText,
   Presentation,
 } from 'lucide-react';
@@ -15,21 +16,67 @@ import type { GeneratedArtifact } from '../shared/types';
 const FORMAT_LABELS: Record<GeneratedArtifact['format'], string> = {
   markdown: 'Markdown 文档 (.md)',
   html: '交互式网页 (.html)',
+  svg: '矢量图 (.svg)',
   docx: 'Word 文档 (.docx)',
   pptx: 'PowerPoint 演示文稿 (.pptx)',
   file: '任务产出文件',
 };
 
+/** SVG 的数据地址：用 <img> 渲染，浏览器不会执行 SVG 里的脚本，也不会加载外部资源 */
+function svgDataUrl(svg: string): string {
+  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+}
+
+/**
+ * 把 SVG 栅格化成 PNG 并下载（纯前端，不经过后端）。
+ * 尺寸取根元素上的 width / height（服务端净化时已按 viewBox 写入），放大 2 倍保证清晰。
+ * 文字用的是本机字体，导出的字形可能与别的设备略有差异。
+ */
+function exportSvgAsPng(svg: string, fileBase: string): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const w = Number(/<svg[^>]*\swidth="([\d.]+)"/.exec(svg)?.[1]);
+    const h = Number(/<svg[^>]*\sheight="([\d.]+)"/.exec(svg)?.[1]);
+    if (!(w > 0) || !(h > 0)) return reject(new Error('读不到画布尺寸'));
+    const img = new Image();
+    img.onload = () => {
+      const scale = 2;
+      const canvas = document.createElement('canvas');
+      canvas.width = Math.round(w * scale);
+      canvas.height = Math.round(h * scale);
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return reject(new Error('浏览器不支持画布'));
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+      ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+      canvas.toBlob((blob) => {
+        if (!blob) return reject(new Error('导出失败'));
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${fileBase}.png`;
+        a.click();
+        URL.revokeObjectURL(url);
+        resolve();
+      }, 'image/png');
+    };
+    img.onerror = () => reject(new Error('图片加载失败'));
+    img.src = svgDataUrl(svg);
+  });
+}
+
 export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
-  const [previewOpen, setPreviewOpen] = useState(artifact.format === 'html');
+  const [previewOpen, setPreviewOpen] = useState(artifact.format === 'html' || artifact.format === 'svg');
   const [showHtmlSource, setShowHtmlSource] = useState(false);
+  const [pngError, setPngError] = useState<string | null>(null);
 
   const Icon =
     artifact.format === 'pptx'
       ? Presentation
       : artifact.format === 'html'
         ? FileCode2
-        : FileText;
+        : artifact.format === 'svg'
+          ? FileImage
+          : FileText;
 
   const sizeLabel =
     artifact.sizeBytes >= 1024
@@ -73,14 +120,31 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
             </button>
           )}
 
-          {artifact.format === 'html' && previewOpen && (
+          {(artifact.format === 'html' || artifact.format === 'svg') && previewOpen && (
             <button
               type="button"
               onClick={() => setShowHtmlSource((v) => !v)}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
             >
               <Code2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>{showHtmlSource ? '网页视图' : 'HTML 源码'}</span>
+              <span>{showHtmlSource ? (artifact.format === 'svg' ? '图形视图' : '网页视图') : artifact.format === 'svg' ? 'SVG 源码' : 'HTML 源码'}</span>
+            </button>
+          )}
+
+          {artifact.format === 'svg' && artifact.previewContent && (
+            <button
+              type="button"
+              onClick={() => {
+                setPngError(null);
+                exportSvgAsPng(artifact.previewContent as string, artifact.fileName.replace(/\.svg$/i, '')).catch((e: unknown) =>
+                  setPngError(e instanceof Error ? e.message : '导出失败'),
+                );
+              }}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:bg-slate-50 transition-colors"
+              title="导出 2 倍清晰度的 PNG 图片（在浏览器本地生成）"
+            >
+              <FileImage className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>导出 PNG</span>
             </button>
           )}
 
@@ -95,9 +159,25 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
         </div>
       </div>
 
+      {pngError && (
+        <div className="px-4 py-1.5 text-xs text-red-700 bg-red-50 border-t border-red-100">PNG 导出失败：{pngError}</div>
+      )}
+
       {previewOpen && artifact.previewContent && (
         <div className="border-t border-slate-200 bg-white">
-          {artifact.format === 'html' && !showHtmlSource ? (
+          {artifact.format === 'svg' && !showHtmlSource ? (
+            <div className="p-3 bg-white flex justify-center">
+              <img
+                alt={artifact.title}
+                src={svgDataUrl(artifact.previewContent)}
+                className="block max-w-full max-h-[520px] w-auto h-auto"
+              />
+            </div>
+          ) : artifact.format === 'svg' && showHtmlSource ? (
+            <pre className="p-4 max-h-[340px] overflow-auto bg-slate-50 font-mono text-xs text-slate-800">
+              {artifact.previewContent}
+            </pre>
+          ) : artifact.format === 'html' && !showHtmlSource ? (
             <iframe
               title={artifact.title}
               srcDoc={artifact.previewContent}

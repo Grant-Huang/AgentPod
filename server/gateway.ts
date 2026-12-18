@@ -884,13 +884,13 @@ function fixedBrandPptxTool(bodyCount: number): FunctionDeclaration {
 export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
   name: 'create_artifact',
   description:
-    'Create a downloadable artifact. For pptx prefer the deck object; use slidesJson for other PPTX features. For docx use sectionsJson or content; for markdown/html use content.',
+    'Create a downloadable artifact. For pptx prefer the deck object; use slidesJson for other PPTX features. For docx use sectionsJson or content; for markdown/html use content. For svg put one complete <svg viewBox="0 0 W H"> document in content: it is validated and rebuilt server-side, so only basic shapes, path, text/tspan, gradients, clipPath, marker, g/defs/use are kept; script, style, image, foreignObject, filter and external URLs are rejected. If the tool returns an error, fix exactly what it lists and call again; if it returns warnings, fix them and call again with the same title.',
   parameters: {
     type: Type.OBJECT,
     properties: {
       format: {
         type: Type.STRING,
-        description: "One of: 'markdown' | 'html' | 'docx' | 'pptx'",
+        description: "One of: 'markdown' | 'html' | 'svg' | 'docx' | 'pptx'",
       },
       title: {
         type: Type.STRING,
@@ -902,7 +902,7 @@ export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
       },
       content: {
         type: Type.STRING,
-        description: 'Markdown or self-contained HTML5; for a structured PowerPoint use slidesJson.',
+        description: 'Markdown, self-contained HTML5, or one complete <svg> document; for a structured PowerPoint use slidesJson.',
       },
       sectionsJson: {
         type: Type.STRING,

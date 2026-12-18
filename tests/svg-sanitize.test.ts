@@ -1,0 +1,245 @@
+/**
+ * SVG 产物（create_artifact 的 svg 格式）：服务端净化 / 校验 / 路由。
+ *
+ * 要守住的几件事：
+ *  - 安全：脚本、事件属性、外部地址、内嵌网页元素带不过来（解析后按白名单重建，不是“查一下”）；
+ *  - 失败要给模型能照着改的原因（拒绝），布局类问题只警告不拒绝；
+ *  - 重建后的 SVG 能直接用 <img> 渲染：带命名空间、viewBox、宽高；
+ *  - 路由：信息图 / 流程图 / 海报 / 图标走 SVG 技能；点名 Mermaid、要生成 md / html 文件的不被抢走。
+ */
+import assert from 'node:assert/strict';
+import { describe, it } from 'node:test';
+import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
+import { fastRoute, isSvgDesignRequest } from '../server/exec/router.ts';
+import { shouldBypassSmallModelRouter } from '../server/harness.ts';
+import { listAllSkills } from '../server/skills.ts';
+import { estimateTextWidth, sanitizeSvg, SvgRejectedError } from '../server/svgSanitize.ts';
+
+/** 一个像样的最小流程图：胶囊 + 矩形 + 箭头 + 居中文字 */
+const FLOW = `<?xml version="1.0" encoding="UTF-8"?>
+<!-- 注释会被去掉 -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="600" height="400">
+  <title>注册流程</title>
+  <defs>
+    <marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 Z" fill="#475569"/></marker>
+    <linearGradient id="g1" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#2563eb"/><stop offset="1" stop-color="#1d4ed8"/></linearGradient>
+  </defs>
+  <rect x="100" y="100" width="240" height="80" rx="40" fill="url(#g1)"/>
+  <text x="220" y="148" text-anchor="middle" font-size="20" fill="#fff" font-family="PingFang SC, sans-serif">开始 &amp; 登录</text>
+  <line x1="340" y1="140" x2="500" y2="140" stroke="#475569" stroke-width="2" marker-end="url(#arrow)"/>
+</svg>`;
+
+const reject = (src: string): string => {
+  try {
+    sanitizeSvg(src);
+  } catch (e) {
+    assert.ok(e instanceof SvgRejectedError, '应抛 SvgRejectedError');
+    return (e as Error).message;
+  }
+  assert.fail('应该被拒绝');
+};
+
+const wrap = (inner: string): string => `<svg viewBox="0 0 1000 600">${inner}</svg>`;
+
+describe('sanitizeSvg：正常输入', () => {
+  it('流程图通过；输出带命名空间、viewBox、宽高（按 viewBox 重写），注释和 XML 声明被去掉', () => {
+    const r = sanitizeSvg(FLOW);
+    assert.equal(r.width, 1200);
+    assert.equal(r.height, 800);
+    assert.ok(r.svg.startsWith('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 800" width="1200" height="800"'));
+    assert.ok(!r.svg.includes('<?xml') && !r.svg.includes('注释'));
+    assert.ok(r.svg.includes('marker-end="url(#arrow)"'));
+    assert.ok(r.svg.includes('开始 &amp; 登录'), '文字里的 & 重新转义');
+    assert.deepEqual(r.warnings, []);
+  });
+
+  it('幂等：净化后的结果再净化，内容不变', () => {
+    const once = sanitizeSvg(FLOW).svg;
+    assert.equal(sanitizeSvg(once).svg, once);
+  });
+
+  it('xlink:href 与 style 属性被折算成标准属性；不认识的属性丢弃并给警告', () => {
+    const r = sanitizeSvg(
+      wrap('<defs><g id="a"><circle cx="5" cy="5" r="4"/></g></defs><use xlink:href="#a" class="x" data-k="1"/><rect width="50" height="20" style="fill:#fff;stroke:#000;position:absolute"/>'),
+    );
+    assert.ok(r.svg.includes('<use href="#a"/>'));
+    assert.ok(r.svg.includes('fill="#fff"') && r.svg.includes('stroke="#000"'));
+    assert.ok(!r.svg.includes('style=') && !r.svg.includes('position'));
+    assert.ok(r.warnings.some((w) => w.includes('class') && w.includes('data-k')), r.warnings.join('|'));
+  });
+});
+
+describe('sanitizeSvg：安全（解析后按白名单重建）', () => {
+  it('脚本、样式、图片、内嵌网页元素、滤镜、链接都被拒绝，且原因可读', () => {
+    const cases: Array<[string, string]> = [
+      ['<script>alert(1)</script>', 'script'],
+      ['<style>rect{fill:red}</style>', '<style>'],
+      ['<image href="http://evil/x.png" width="10" height="10"/>', '<image>'],
+      ['<foreignObject width="10" height="10"><div>x</div></foreignObject>', 'foreignObject'],
+      ['<filter id="f"><feGaussianBlur stdDeviation="2"/></filter>', '<filter>'],
+      ['<a href="http://evil"><rect width="1" height="1"/></a>', '<a>'],
+      ['<animate attributeName="x" from="0" to="9"/>', '<animate>'],
+    ];
+    for (const [inner, hint] of cases) {
+      const msg = reject(wrap(inner));
+      assert.ok(msg.includes(hint) || msg.includes('不允许'), `${inner} → ${msg}`);
+    }
+  });
+
+  it('事件属性被丢弃，不会出现在结果里', () => {
+    const r = sanitizeSvg(wrap('<rect width="10" height="10" onclick="alert(1)" onload="x()"/>'));
+    assert.ok(!/onclick|onload|alert/.test(r.svg), r.svg);
+    assert.ok(r.warnings.some((w) => w.includes('onclick')));
+  });
+
+  it('外部地址、javascript:、data:、非本图引用一律拒绝', () => {
+    for (const v of [
+      'fill="url(http://evil/x#a)"',
+      'fill="url(&quot;//evil&quot;)"',
+      'fill="javascript:alert(1)"',
+      'stroke="data:text/html,x"',
+      'fill="url(#a) url(x)"',
+    ]) {
+      assert.ok(reject(wrap(`<rect width="1" height="1" ${v}/>`)).length > 0, v);
+    }
+    assert.ok(reject(wrap('<use href="http://evil/x.svg#a"/>')).includes('#'));
+    assert.ok(reject(wrap('<use href="data:image/svg+xml,x"/>')).includes('#'));
+  });
+
+  it('DOCTYPE、实体声明、CDATA、处理指令、未知实体都拒绝', () => {
+    assert.ok(reject('<!DOCTYPE svg><svg viewBox="0 0 100 100"/>').includes('DOCTYPE'));
+    assert.ok(reject('<!DOCTYPE svg [<!ENTITY x "y">]><svg viewBox="0 0 100 100"/>').includes('DOCTYPE'));
+    assert.ok(reject(wrap('<text x="1" y="1"><![CDATA[x]]></text>')).includes('CDATA'));
+    assert.ok(reject(wrap('<text x="1" y="1">&nbsp;</text>')).includes('&nbsp;'));
+    assert.ok(reject(wrap('<text x="1" y="1">a & b</text>')).includes('&amp;'));
+  });
+
+  it('<use> 只能指向同一张图里的元素，且目标里不能再有 <use>（防指数展开）', () => {
+    const msg = reject(wrap('<defs><g id="a"><use href="#b"/></g><g id="b"><rect width="1" height="1"/></g></defs><use href="#a"/>'));
+    assert.ok(msg.includes('嵌套'), msg);
+  });
+
+  it('路径数据和 points 只能含合法字符', () => {
+    assert.ok(reject(wrap('<path d="M0 0 L10 10 alert(1)"/>')).includes('d'));
+    assert.ok(reject(wrap('<polygon points="0,0 10,10 x"/>')).includes('points'));
+  });
+});
+
+describe('sanitizeSvg：语法与结构错误给出可改的原因', () => {
+  it('缺 viewBox / viewBox 不合法 / 画布过大', () => {
+    assert.ok(reject('<svg width="100" height="100"/>').includes('viewBox'));
+    assert.ok(reject('<svg viewBox="0 0 0 0"/>').includes('viewBox'));
+    assert.ok(reject('<svg viewBox="0 0 99999 100"/>').includes('100 到 5000'));
+  });
+
+  it('标签不匹配、前面有说明文字、没有根元素、根不是 svg、重复 id', () => {
+    assert.ok(reject('<svg viewBox="0 0 200 200"><g></svg>').includes('不匹配'));
+    assert.ok(reject('下面是图：<svg viewBox="0 0 200 200"/>').includes('开头'));
+    assert.ok(reject('').includes('为空'));
+    assert.ok(reject('<div viewBox="0 0 200 200"/>').includes('根元素必须是 <svg>'));
+    assert.ok(reject(wrap('<rect id="a" width="1" height="1"/><rect id="a" width="1" height="1"/>')).includes('重复'));
+  });
+
+  it('非空白文字放在 <text> 之外会被指出', () => {
+    assert.ok(reject(wrap('<g>漏了 text 标签</g>')).includes('<text>'));
+  });
+
+  it('体量上限：过长源码、过多元素', () => {
+    assert.ok(reject(`<svg viewBox="0 0 200 200">${'<rect width="1" height="1"/>'.repeat(3100)}</svg>`).includes('元素超过'));
+    assert.ok(reject(`<svg viewBox="0 0 200 200"><!--${'x'.repeat(200_001)}--></svg>`).includes('超过'));
+  });
+
+  it('一次最多列出几条错误，且只列一遍', () => {
+    const msg = reject(wrap('<script/><style/><image/><filter/><pattern/><mask/><symbol/><script/>'));
+    const lines = msg.split('\n').filter((l) => /^\d+\./.test(l));
+    assert.ok(lines.length <= 6 && lines.length >= 3, msg);
+  });
+});
+
+describe('sanitizeSvg：布局警告（不拒绝）', () => {
+  it('文字估计超出画布右边界 / 左边界', () => {
+    const r = sanitizeSvg(
+      '<svg viewBox="0 0 400 200"><text x="380" y="50" font-size="20">这是一段非常非常长的中文说明文字</text>' +
+        '<text x="10" y="100" font-size="20" text-anchor="end">这是一段非常非常长的中文说明文字</text></svg>',
+    );
+    assert.ok(r.warnings.some((w) => w.includes('右边界')), r.warnings.join('|'));
+    assert.ok(r.warnings.some((w) => w.includes('左边界')), r.warnings.join('|'));
+  });
+
+  it('居中放在框里的文字、带 transform 的文字不误报', () => {
+    const ok = sanitizeSvg('<svg viewBox="0 0 400 200"><text x="200" y="50" font-size="20" text-anchor="middle">短标题</text></svg>');
+    assert.deepEqual(ok.warnings, []);
+    const moved = sanitizeSvg('<svg viewBox="0 0 400 200"><g transform="translate(-300,0)"><text x="390" y="50" font-size="20">这是一段非常非常长的中文说明</text></g></svg>');
+    assert.deepEqual(moved.warnings, []);
+  });
+
+  it('多行 tspan 各自按自己的 x 估算；引用不存在的 id 给警告', () => {
+    const r = sanitizeSvg(
+      '<svg viewBox="0 0 400 200"><text font-size="20"><tspan x="10" y="30">第一行</tspan><tspan x="380" y="60">第二行超出右边界的文字</tspan></text>' +
+        '<rect width="10" height="10" fill="url(#nope)"/></svg>',
+    );
+    assert.ok(r.warnings.some((w) => w.includes('第二行')), r.warnings.join('|'));
+    assert.ok(!r.warnings.some((w) => w.includes('第一行')));
+    assert.ok(r.warnings.some((w) => w.includes('#nope')));
+  });
+
+  it('文字宽度估算：中文按 1 个字号，英文数字约 0.55 倍', () => {
+    assert.equal(estimateTextWidth('中文', 20), 40);
+    assert.ok(Math.abs(estimateTextWidth('abcd', 20) - 44) < 1e-9);
+    assert.ok(estimateTextWidth('1234', 20) > estimateTextWidth('abcd', 20));
+  });
+});
+
+describe('create_artifact 的 svg 格式', () => {
+  it('登记为 svg 产物：文件名、类型、预览内容是重建后的源码，下载按 image/svg+xml', async () => {
+    const a = await createArtifactFile({ format: 'svg', title: '注册流程', content: FLOW });
+    assert.equal(a.format, 'svg');
+    assert.equal(a.fileName, '注册流程.svg');
+    assert.ok(a.previewContent?.startsWith('<svg xmlns='));
+    const stored = getStoredArtifact(a.artifactId);
+    assert.ok(stored?.mimeType.startsWith('image/svg+xml'));
+    assert.equal(stored?.buffer.toString('utf8'), a.previewContent);
+  });
+
+  it('净化警告随产物返回（给模型改），不合格抛出可读原因', async () => {
+    const warn = await createArtifactFile({
+      format: 'svg', title: '超出', content: '<svg viewBox="0 0 400 200"><text x="380" y="50" font-size="20">这是一段非常非常长的中文说明文字</text></svg>',
+    });
+    assert.ok(warn.warnings && warn.warnings.length > 0);
+    await assert.rejects(
+      createArtifactFile({ format: 'svg', title: '坏图', content: wrap('<script>alert(1)</script>') }),
+      (e: Error) => e instanceof SvgRejectedError && e.message.includes('script'),
+    );
+    await assert.rejects(createArtifactFile({ format: 'svg', title: '空', content: '' }), /为空/);
+  });
+});
+
+describe('路由：信息图 / 流程图走 SVG 技能', () => {
+  it('isSvgDesignRequest：设计类说法命中；点名 Mermaid、纯概念提问不命中', () => {
+    for (const p of [
+      '画一张用户注册的流程图', '帮我设计一张产品信息图', '做个公司 logo', '生成一份活动海报', '来一个服务器架构示意图',
+      '输出 SVG', '信息图设计一下这份季度回顾', '绘制一个泳道图',
+    ]) assert.equal(isSvgDesignRequest(p), true, p);
+    for (const p of ['用 mermaid 画一个流程图', '什么是流程图', '流程图和甘特图有什么区别', '帮我总结一下会议纪要']) {
+      assert.equal(isSvgDesignRequest(p), false, p);
+    }
+  });
+
+  it('fastRoute：直接升到 Native（Direct 没有工具面，只会把源码贴进对话）', () => {
+    assert.equal(fastRoute({ prompt: '画一张用户注册的流程图', tables: [], docs: [] })?.target, 'native');
+  });
+
+  it('确定性路由：命中内置技能 artifact-svg-design；要生成 html / md 文件的仍走原来的产物技能；有表格不抢走', () => {
+    const skills = listAllSkills();
+    assert.ok(skills.some((s) => s.id === 'artifact-svg-design' && s.tools.includes('create_artifact')));
+    const hit = shouldBypassSmallModelRouter('画一张用户注册的流程图', [], [], skills, 0);
+    assert.equal(hit?.workflow, 'artifact_creation');
+    assert.deepEqual(hit?.matchedSkillIds, ['artifact-svg-design']);
+
+    const html = shouldBypassSmallModelRouter('生成一个包含流程图的 html 网页', [], [], skills, 0);
+    assert.deepEqual(html?.matchedSkillIds, ['artifact-md-html']);
+
+    const withTable = shouldBypassSmallModelRouter('画一张信息图', [{ tableName: '销量' } as never], [], skills, 0);
+    assert.notDeepEqual(withTable?.matchedSkillIds, ['artifact-svg-design']);
+  });
+});
