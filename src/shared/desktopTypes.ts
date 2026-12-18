@@ -635,6 +635,157 @@ export function buildDesktopBridgeScript(opts: {
       post('status', { status: status || {} });
     }
   };
+
+  // ---- 交互桥接（仅运行态）：划选文字、组件引用、筛选控件当前值 ----
+  // 这里报给宿主的内容都是页面自报：页面脚本与本脚本在同一个 window，能改写这些函数，
+  // 所以宿主只拿它说明"用户指的是哪里、页面上选了什么条件"，不当作事实（事实只认服务端读取记录）。
+  // 注意：本段在 TS 模板字符串里，正则里的反斜杠必须写成双反斜杠，不得出现反引号与美元花括号。
+  if (CFG.mode === 'runtime') (function() {
+    var SEND_MAX = 2000;
+    function rectOf(r) { return { x: r.left, y: r.top, w: r.width, h: r.height }; }
+
+    // 1) 划选：松开鼠标/按住 Shift 选择后上报文字与位置，由宿主在选区旁画"问问这个"按钮
+    var selShown = false;
+    var scrollTimer = null;
+    function reportSelection() {
+      var sel = window.getSelection && window.getSelection();
+      var text = sel ? String(sel.toString()) : '';
+      if (!sel || sel.rangeCount === 0 || !text.trim()) { clearSelection(); return; }
+      selShown = true;
+      post('selection', { payload: { text: text.slice(0, SEND_MAX), length: text.length, rect: rectOf(sel.getRangeAt(0).getBoundingClientRect()) } });
+    }
+    function clearSelection() {
+      if (!selShown) return;
+      selShown = false;
+      post('selection', { payload: { text: '' } });
+    }
+    document.addEventListener('mouseup', function() { setTimeout(reportSelection, 0); });
+    document.addEventListener('keyup', function(e) {
+      if (e.shiftKey || ((e.ctrlKey || e.metaKey) && e.key === 'a')) setTimeout(reportSelection, 0);
+    });
+    document.addEventListener('selectionchange', function() {
+      var s = window.getSelection && window.getSelection();
+      if (!s || !String(s.toString()).trim()) clearSelection();
+    });
+    // 滚动时选区位置变了：先隐藏按钮，停下后按新位置重报
+    window.addEventListener('scroll', function() {
+      if (!selShown) return;
+      post('selection', { payload: { text: '' } });
+      clearTimeout(scrollTimer);
+      scrollTimer = setTimeout(reportSelection, 200);
+    }, true);
+
+    // 2) 组件引用：鼠标移到带 data-apw-ref 的块上，出现虚线框和"问问这个"按钮
+    var pickBtn = null, pickFrame = null, pickTarget = null;
+    function ensurePick() {
+      if (pickBtn) return;
+      pickFrame = document.createElement('div');
+      pickFrame.style.cssText = 'all:initial;position:fixed;z-index:2147483646;display:none;pointer-events:none;border:2px dashed #2563eb;border-radius:6px;box-sizing:border-box';
+      pickBtn = document.createElement('button');
+      pickBtn.type = 'button';
+      pickBtn.textContent = '问问这个';
+      pickBtn.style.cssText = 'all:initial;position:fixed;z-index:2147483647;display:none;padding:0 8px;height:22px;border-radius:5px;background:#2563eb;color:#fff;font:12px/22px sans-serif;cursor:pointer;box-shadow:0 1px 4px rgba(0,0,0,.25)';
+      pickBtn.addEventListener('click', function(ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        var el = pickTarget;
+        if (!el) return;
+        var text = String(el.innerText || el.textContent || '');
+        post('pick', { payload: {
+          label: el.getAttribute('data-apw-ref') || '',
+          bindingId: el.getAttribute('data-apw-binding') || '',
+          text: text.slice(0, SEND_MAX),
+          length: text.length
+        } });
+        hidePick();
+      });
+      document.documentElement.appendChild(pickFrame);
+      document.documentElement.appendChild(pickBtn);
+    }
+    function hidePick() {
+      pickTarget = null;
+      if (pickBtn) { pickBtn.style.display = 'none'; pickFrame.style.display = 'none'; }
+    }
+    function showPick(el) {
+      var r = el.getBoundingClientRect();
+      if (r.width < 40 || r.height < 24) { hidePick(); return; }
+      ensurePick();
+      pickTarget = el;
+      pickFrame.style.display = 'block';
+      pickFrame.style.left = r.left + 'px';
+      pickFrame.style.top = r.top + 'px';
+      pickFrame.style.width = r.width + 'px';
+      pickFrame.style.height = r.height + 'px';
+      pickBtn.style.display = 'block';
+      pickBtn.style.top = Math.max(4, r.top + 4) + 'px';
+      pickBtn.style.left = Math.max(4, Math.min(window.innerWidth - 72, r.right - 72)) + 'px';
+    }
+    document.addEventListener('mouseover', function(e) {
+      var t = e.target;
+      if (t === pickBtn) return;
+      var el = t && t.closest ? t.closest('[data-apw-ref]') : null;
+      if (el) showPick(el); else hidePick();
+    });
+    document.addEventListener('mousedown', function(e) { if (e.target !== pickBtn) hidePick(); });
+    document.addEventListener('mouseleave', hidePick);
+
+    // 3) 筛选控件当前值：input/select/textarea 的可见标签与值。密码、隐藏域、文件框不收。
+    var SKIP_TYPES = { password: 1, hidden: 1, file: 1, button: 1, submit: 1, reset: 1, image: 1 };
+    function labelText(lb) {
+      var s = '';
+      for (var n = lb.firstChild; n; n = n.nextSibling) {
+        if (n.nodeType === 3) s += n.nodeValue;
+        else if (n.nodeType === 1 && !/^(SELECT|INPUT|TEXTAREA|OPTION)$/.test(n.tagName)) s += n.textContent;
+      }
+      return s;
+    }
+    function labelOf(el) {
+      var t = el.getAttribute('aria-label');
+      if (!t && el.labels && el.labels.length) t = labelText(el.labels[0]);
+      if (!t) t = el.getAttribute('placeholder') || el.getAttribute('title') || el.getAttribute('name') || el.id;
+      return String(t || '').replace(/\\s+/g, ' ').trim();
+    }
+    function optText(o) { return String(o.textContent || '').replace(/\\s+/g, ' ').trim(); }
+    function controlOf(el) {
+      var tag = el.tagName, type = String(el.type || '').toLowerCase();
+      if (SKIP_TYPES[type] || el.closest('[data-apw-private]')) return null;
+      if (el.offsetParent === null && window.getComputedStyle(el).position !== 'fixed') return null;
+      if (tag === 'SELECT') {
+        var opts = el.selectedOptions ? Array.prototype.slice.call(el.selectedOptions) : [];
+        if (!opts.length) return null;
+        var v = opts.map(function(o) { var tx = optText(o); return tx && o.value && tx !== o.value ? tx + '（' + o.value + '）' : (tx || o.value); }).join('、');
+        return { label: labelOf(el), value: v };
+      }
+      if (type === 'checkbox') return { label: labelOf(el), value: el.checked ? '已勾选' : '未勾选' };
+      if (type === 'radio') {
+        if (!el.checked) return null;
+        var fs = el.closest('fieldset');
+        var lg = fs && fs.querySelector('legend');
+        return { label: (lg && lg.textContent) || el.getAttribute('name') || labelOf(el), value: labelOf(el) || el.value };
+      }
+      return { label: labelOf(el), value: String(el.value || '') };
+    }
+    var lastCtl = '';
+    function pushControls() {
+      var list = [];
+      var els = document.querySelectorAll('input,select,textarea');
+      for (var i = 0; i < els.length && list.length < 40; i++) {
+        var c = controlOf(els[i]);
+        if (c && c.label && c.value) list.push(c);
+      }
+      var s = JSON.stringify(list);
+      if (s === lastCtl) return;
+      lastCtl = s;
+      post('controls', { payload: list });
+    }
+    var ctlTimer = null;
+    function schedulePush(ms) { clearTimeout(ctlTimer); ctlTimer = setTimeout(pushControls, ms); }
+    document.addEventListener('input', function() { schedulePush(300); }, true);
+    document.addEventListener('change', function() { schedulePush(300); }, true);
+    window.addEventListener('load', function() { schedulePush(500); });
+    // 页面重绘筛选区、接口返回后才出现控件等情况没有统一事件，低频比对兜底；内容没变不上报
+    setInterval(pushControls, 2000);
+  })();
 })();
 ${DESKTOP_WIDGET_RUNTIME_SCRIPT}
 </script>`;
