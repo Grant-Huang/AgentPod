@@ -482,12 +482,12 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 | WA-08 | Agent 工具面无任何写入或控制类工具；未配置世界时不暴露 | 已有测试（`tests/world-tools.test.ts`）+ 后端只调只读工具（WA-09b） |
 | WA-11 | 线上格式：snake↔camel 转换、业务内容（state/payload）键名不改、`message` 不转发、版本/字段不合规拒收 | 已有测试（`tests/world-protocol.test.ts`） |
 | WA-12 | 一致性检查：放行合规服务（evented / 只读），并抓得住 8 种不合规实现 | 已有测试 |
-| WA-13 | 真实 MOM-MCP（主线，已含 #271）通过一致性检查 | **通过（C05 警告）**：C01–C04、C06、C07、C09 通过；C05 为警告，因被测运行在快照游标之后没有新事件，无法验证翻页（翻页由 MOM-MCP 侧 `tests/world_protocol.rs` 覆盖）。可选真机测试 `tests/world-protocol-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
+| WA-13 | 真实 MOM-MCP（主线，已含 #271）通过一致性检查 | **通过（C05 警告）**：C01–C04、C06、C07、C09 通过；C05 为警告，因被测运行在快照游标之后没有新事件，无法验证翻页（翻页由 MOM-MCP 侧 `tests/world_protocol.rs` 覆盖；经 AgentPod Registry 的连续订阅见 WA-09c）。可选真机测试 `tests/world-protocol-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
 | WA-08a | 配置解析、懒连接（不预启动、并发只启一次、故障后下次重拉）、list→observe→poll 全链路 | 已有测试 |
 | WA-09 | stdio 子进程端到端：Observe → Subscribe 续读、分页、空页游标不回退 | 已有测试（假世界服务，`tests/world-protocol.test.ts`、`tests/world-tools.test.ts`） |
 | WA-09a | 子进程退出 / 请求超时 → `WORLD_UNAVAILABLE` 且之后立即失败；不继承环境变量；错误文案不含 stderr | 已有测试 |
 | WA-09b | 协议客户端只调用 `world.describe` / `world.observe` / `world.subscribe` 三个只读工具；服务端工具面不含写入类工具（一致性检查 C09） | 已有测试 |
-| WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、一致性检查、读工单、读事件、越界游标、未知运行拒绝启动） | 已验证；`tests/world-protocol-real.test.ts`，设置 `MOM_MCP_BIN` 才运行 |
+| WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、一致性检查、读工单、**经 Registry 原样连续订阅**：≥3 个有事件的页且空页可续读、跨世界游标 `ACCESS_DENIED`、越界游标、未知运行拒绝启动） | 已验证：对 MOM-MCP `46e592c`（本地 `cargo build` 构建）通过；`tests/world-protocol-real.test.ts`，设置 `MOM_MCP_BIN` 才运行。Registry 层的来源纪元换绑拒绝（`CURSOR_EXPIRED`）只有假服务端测试（`tests/world-card.test.ts`、`tests/world-narrow.test.ts`）覆盖，真实二进制上未测 |
 | WA-14 | HTTP 传输：握手与请求头、JSON / SSE 两种响应、有会话服务（带会话标识、关闭发 `DELETE`）、协议版本协商；一致性检查原样跑在 HTTP 上；连接失败给出安全的原因提示 | 已有测试（`tests/world-http.test.ts`，对真实 HTTP 服务器转发到假世界服务；`tests/world-http-errors.test.ts`，原因分类与不泄漏）。域名解析与证书两类原因只用模拟错误验证，未在真实网络验证 |
 | WA-14a | 令牌不外泄：错误文案不含令牌与地址；不跟随重定向；非法令牌字符拒绝；`url` 规则；配置里不许写 `token` | 已有测试，含突变检查 |
 | WA-14b | 真实 MOM-MCP `/MCP` 端点：握手、发现工具、两步读取、`NOT_VISIBLE`、错误令牌、`/MCP` 与 `/mcp` | 已验证；`tests/world-http-real.test.ts`（设置 `MOM_MCP_HTTP_BIN` 才运行）。**该端点目前没有 `world.*`，一致性检查在 C01 失败是当前预期** |
