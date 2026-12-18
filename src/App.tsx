@@ -3430,7 +3430,12 @@ export default function App() {
     }));
   };
 
-  const handleSendDesktopChat = async (desktop: OperationsDesktop, session: ChatSession, prompt: string) => {
+  const handleSendDesktopChat = async (
+    desktop: OperationsDesktop,
+    session: ChatSession,
+    prompt: string,
+    canvasContext = '',
+  ) => {
     const curVer = desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
     const desktopCtxText = [
       `【当前制造运营工作桌面上下文】`,
@@ -3449,7 +3454,8 @@ export default function App() {
       ...session,
       contextConfig: {
         ...prevCtx,
-        customInstructions: [desktopCtxText, prevCtx.customInstructions.trim()].filter(Boolean).join('\n\n'),
+        // 桌面元数据 + 画布最近读取的数据（后者没有时省略）；用户自己的自定义指令排在最后
+        customInstructions: [desktopCtxText, canvasContext, prevCtx.customInstructions.trim()].filter(Boolean).join('\n\n'),
       },
     };
     await sendMessageToSession(enriched, prompt);

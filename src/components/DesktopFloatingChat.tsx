@@ -20,6 +20,7 @@ import {
 import { DESKTOP_CATEGORY_LABELS, type OperationsDesktop } from '../shared/desktopTypes';
 import type { ChatSession } from '../shared/types';
 import { isSubmitEnter } from '../shared/ime';
+import { QUOTE_MAX_CHARS, type DesktopQuote } from '../shared/desktopQuote';
 import { A2UIRichMessageBody } from './A2UISurfaceRenderer';
 import { ArtifactCard } from './ArtifactCard';
 
@@ -37,6 +38,9 @@ interface DesktopFloatingChatProps {
   onSelectDesktopSession: (sessionId: string) => void;
   onCreateDesktopSession: (desktop: OperationsDesktop) => ChatSession;
   onSendDesktopChat: (desktop: OperationsDesktop, session: ChatSession, prompt: string) => Promise<void>;
+  /** 用户从画布引用的一段内容（划选文字或组件）；同一时刻最多一个，发送一次后由上层清除 */
+  quote?: DesktopQuote | null;
+  onClearQuote?: () => void;
   onStopDesktopChat: (session: ChatSession) => void;
   onUploadDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDocument: (sessionId: string, docId: string) => void;
@@ -92,6 +96,8 @@ export function DesktopFloatingChat({
   onSelectDesktopSession,
   onCreateDesktopSession,
   onSendDesktopChat,
+  quote,
+  onClearQuote,
   onStopDesktopChat,
   onUploadDocuments,
   onRemoveDocument,
@@ -739,6 +745,36 @@ export function DesktopFloatingChat({
           </div>
         )}
 
+        {quote && (
+          <div
+            data-testid="desktop-quote-card"
+            className="mb-2 flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-2.5 py-1.5 text-[12px] text-slate-700"
+          >
+            <div className="min-w-0 flex-1">
+              <div className="font-medium text-blue-700">
+                引用 · {quote.kind === 'selection' ? '划选文字' : `组件「${quote.label}」`}
+              </div>
+              <div className="line-clamp-2 whitespace-pre-line break-words text-slate-600" title={quote.text}>
+                {quote.text}
+              </div>
+              {quote.truncated && (
+                <div className="mt-0.5 text-[11px] text-amber-700">
+                  原文共 {quote.originalLength} 字，只带入前 {QUOTE_MAX_CHARS} 字
+                </div>
+              )}
+            </div>
+            <button
+              type="button"
+              aria-label="移除引用"
+              title="移除引用"
+              onClick={onClearQuote}
+              className="shrink-0 text-slate-400 hover:text-slate-700"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        )}
+
         <textarea
           ref={textareaRef}
           rows={1}
@@ -750,7 +786,7 @@ export function DesktopFloatingChat({
               void handleSubmit();
             }
           }}
-          placeholder="围绕当前桌面提问或发起分析…"
+          placeholder={quote ? '针对引用的内容提问…' : '围绕当前桌面提问或发起分析…'}
           className="w-full bg-transparent text-[13px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none"
         />
 

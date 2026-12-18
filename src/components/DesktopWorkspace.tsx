@@ -27,6 +27,8 @@ import {
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type { ChatSession } from '../shared/types';
 import { DesktopCanvas } from './DesktopCanvas';
+import { formatCanvasContext, type DesktopReadRecord } from '../shared/desktopReadLog';
+import { formatInteractionContext, type DesktopControlValue, type DesktopQuote } from '../shared/desktopQuote';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
 import { DesktopFloatingChat, type FloatingChatMode } from './DesktopFloatingChat';
 import { HeaderToast } from './HeaderToast';
@@ -74,7 +76,13 @@ interface DesktopWorkspaceProps {
   onCreateStarterPack: () => Promise<void>;
   onSelectDesktopSession: (sessionId: string) => void;
   onCreateDesktopSession: (desktop: OperationsDesktop) => ChatSession;
-  onSendDesktopChat: (desktop: OperationsDesktop, session: ChatSession, prompt: string) => Promise<void>;
+  /** canvasContext：画布最近读取的数据（由宿主从服务端结果记录），随这一次提问附给 agent；没有读取记录时为空 */
+  onSendDesktopChat: (
+    desktop: OperationsDesktop,
+    session: ChatSession,
+    prompt: string,
+    canvasContext?: string,
+  ) => Promise<void>;
   onStopDesktopChat: (session: ChatSession) => void;
   onUploadDesktopDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDesktopDocument: (sessionId: string, docId: string) => void;
@@ -115,6 +123,12 @@ export function DesktopWorkspace({
   onUploadDesktopDocuments,
   onRemoveDesktopDocument,
 }: DesktopWorkspaceProps) {
+  // 各桌面画布最近的读取记录。只放 ref：它不参与渲染，只在用户提问那一刻被格式化后附给 agent
+  const readLogsRef = useRef<Record<string, DesktopReadRecord[]>>({});
+  // 页面上筛选控件的当前值（页面自报，已校验），同样只在提问那一刻取
+  const controlsRef = useRef<Record<string, DesktopControlValue[]>>({});
+  // 用户引用的一段内容：同一时刻只有一个，记着它属于哪个桌面（切走再切回仍在，发送一次后清除）
+  const [quoteState, setQuoteState] = useState<{ desktopId: string; quote: DesktopQuote } | null>(null);
   const activeTab = useMemo(
     () => openTabs.find((t) => getDesktopTabKey(t) === activeTabId) ?? null,
     [openTabs, activeTabId],
@@ -484,6 +498,17 @@ export function DesktopWorkspace({
                         [activeDesktop.id]: { ...prev[activeDesktop.id], ...st },
                       }))
                     }
+                    onReadLogChange={(records) => {
+                      readLogsRef.current[activeDesktop.id] = records;
+                    }}
+                    onControlsChange={(controls) => {
+                      controlsRef.current[activeDesktop.id] = controls;
+                    }}
+                    onQuote={(quote) => {
+                      // 新引用直接替换旧的；展开会话框，用户立刻能补一句问题
+                      setQuoteState({ desktopId: activeDesktop.id, quote });
+                      setChatDockMode('expanded');
+                    }}
                     onNavigateDesktop={(target, params) => {
                       const summarySelf = allDesktops.find((d) => d.id === activeDesktop.id);
                       onOpenDesktopTab(target.id, { params, sourceDesktop: summarySelf });
@@ -506,7 +531,28 @@ export function DesktopWorkspace({
                   onDraggingChange={setChatDockDragging}
                   onSelectDesktopSession={onSelectDesktopSession}
                   onCreateDesktopSession={onCreateDesktopSession}
-                  onSendDesktopChat={onSendDesktopChat}
+                  quote={quoteState && quoteState.desktopId === activeDesktop.id ? quoteState.quote : null}
+                  onClearQuote={() => setQuoteState(null)}
+                  onSendDesktopChat={async (d, s, prompt) => {
+                    // 提问那一刻才取数据，保证带的是画布最新的状态：
+                    // 读取记录（事实依据）+ 联动参数/筛选控件值/用户引用（页面自报，已标注）
+                    const log = readLogsRef.current[d.id] ?? [];
+                    const quote = quoteState && quoteState.desktopId === d.id ? quoteState.quote : null;
+                    const context = [
+                      formatCanvasContext(log),
+                      formatInteractionContext({
+                        quote,
+                        controls: controlsRef.current[d.id] ?? [],
+                        hostParams: activeTab?.params,
+                        readLog: log,
+                      }),
+                    ]
+                      .filter(Boolean)
+                      .join('\n\n');
+                    // 引用只对这一次提问有效，发出后清除，避免后面的问题继续带着旧引用
+                    if (quote) setQuoteState(null);
+                    await onSendDesktopChat(d, s, prompt, context);
+                  }}
                   onStopDesktopChat={onStopDesktopChat}
                   onUploadDocuments={onUploadDesktopDocuments}
                   onRemoveDocument={onRemoveDesktopDocument}

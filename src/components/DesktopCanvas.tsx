@@ -1,4 +1,6 @@
 import { describeEvidence } from '../shared/worldEvidence';
+import { appendReadRecord, buildReadRecord, type DesktopReadRecord } from '../shared/desktopReadLog';
+import { sanitizeControls, sanitizeQuote, type DesktopControlValue, type DesktopQuote } from '../shared/desktopQuote';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   DESKTOP_WRITE_NOT_ENABLED_CODE,
@@ -28,6 +30,12 @@ interface DesktopCanvasProps {
   allDesktops: DesktopSummary[];
   refreshSeq: number;
   onStatusUpdate: (status: DesktopLiveStatus) => void;
+  /** 仅运行态使用：画布最近读取记录有变化时回传（换版本/来源变化时回传空数组），供专属会话作上下文 */
+  onReadLogChange?: (records: DesktopReadRecord[]) => void;
+  /** 仅运行态使用：用户点了选区旁的"问问这个"，或组件上的"问问这个"。内容是页面自报，已校验并截到 800 字 */
+  onQuote?: (quote: DesktopQuote) => void;
+  /** 仅运行态使用：页面上筛选/输入控件的当前值有变化时回传（页面自报，已校验）；换版本时回传空数组 */
+  onControlsChange?: (controls: DesktopControlValue[]) => void;
   /** 仅设计会话的候选原型需要：收集页面运行异常，用于固化前的健康检查 */
   onRuntimeError?: (msg: string) => void;
   /** 仅设计会话的候选原型需要：展示被 Dry-run 拦截的写操作 */
@@ -48,6 +56,9 @@ export function DesktopCanvas({
   allDesktops,
   refreshSeq,
   onStatusUpdate,
+  onReadLogChange,
+  onQuote,
+  onControlsChange,
   onRuntimeError,
   onDryRunPreview,
   onNavigateDesktop,
@@ -67,6 +78,17 @@ export function DesktopCanvas({
 
   // 本画布读到的各来源时间基（按来源分别记）。由宿主从服务端返回的结果里取，不经过页面。
   const timeBasesRef = useRef<DesktopTimeBasis[]>([]);
+  // 本画布最近的读取记录（运行态）：只由宿主从服务端返回结果生成，页面改不了；经 onReadLogChange 交给专属会话
+  const readLogRef = useRef<DesktopReadRecord[]>([]);
+  const onReadLogChangeRef = useRef(onReadLogChange);
+  onReadLogChangeRef.current = onReadLogChange;
+  const onQuoteRef = useRef(onQuote);
+  onQuoteRef.current = onQuote;
+  const onControlsChangeRef = useRef(onControlsChange);
+  onControlsChangeRef.current = onControlsChange;
+  const wrapperRef = useRef<HTMLDivElement | null>(null);
+  // 选区旁的"问问这个"按钮：由宿主绘制（页面样式伪造不了），位置按 iframe 内选区矩形换算到画布容器坐标
+  const [selectionAsk, setSelectionAsk] = useState<{ left: number; top: number; quote: DesktopQuote } | null>(null);
   // 写入被拒绝时的说明：由外壳显示，不依赖页面自己有没有把错误展示出来（页面是模型写的）
   const [writeNotice, setWriteNotice] = useState<string | null>(null);
   // onStatusUpdate 在父组件里每次渲染都是新函数；重置副作用只想在版本/模式变化时跑，所以用 ref 拿最新的
@@ -87,6 +109,10 @@ export function DesktopCanvas({
     successful.current.clear();
     setEvidence({});
     timeBasesRef.current = [];
+    readLogRef.current = [];
+    onReadLogChangeRef.current?.([]);
+    onControlsChangeRef.current?.([]);
+    setSelectionAsk(null);
     onStatusUpdateRef.current({ timeBases: [] });
   }, [bridgeToken]);
 
@@ -125,6 +151,33 @@ export function DesktopCanvas({
 
       if (msg.type === 'status') {
         onStatusUpdate(msg.status || {});
+        return;
+      }
+      // 划选 / 组件引用 / 控件值：只在运行态处理（设计预览里没有专属会话）。内容是页面自报，
+      // 这里只做校验与截断；宿主据此告诉 agent"用户指向哪里"，不据此判定任何事实。
+      if (msg.type === 'selection' || msg.type === 'pick' || msg.type === 'controls') {
+        if (previewManifest) return;
+        if (msg.type === 'controls') {
+          onControlsChangeRef.current?.(sanitizeControls(msg.payload));
+          return;
+        }
+        if (msg.type === 'pick') {
+          const q = sanitizeQuote({ ...(msg.payload ?? {}), kind: 'component' });
+          if (q) onQuoteRef.current?.(q);
+          return;
+        }
+        const q = sanitizeQuote({ ...(msg.payload ?? {}), kind: 'selection' });
+        const rect = msg.payload?.rect;
+        const frame = iframeRef.current?.getBoundingClientRect();
+        const wrap = wrapperRef.current?.getBoundingClientRect();
+        if (!q || !frame || !wrap || !rect || ![rect.x, rect.y, rect.w, rect.h].every((n) => typeof n === 'number' && Number.isFinite(n))) {
+          setSelectionAsk(null);
+          return;
+        }
+        // 按钮放在选区下方居中；贴边时收进画布内
+        const left = Math.min(Math.max(frame.left - wrap.left + rect.x + rect.w / 2 - 36, 4), Math.max(4, wrap.width - 84));
+        const top = Math.min(Math.max(frame.top - wrap.top + rect.y + rect.h + 6, 4), Math.max(4, wrap.height - 32));
+        setSelectionAsk({ left, top, quote: q });
         return;
       }
       if (msg.type === 'runtime_error') {
@@ -171,6 +224,9 @@ export function DesktopCanvas({
           if ((old && old !== data.readSession) || (denied && successful.current.has(bindingId))) {
             runSessionIdRef.current = `run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2)}`;
             setNotice('来源或权限已变化，已清除旧页面并重新读取。历史试算仍使用原快照。');
+            // 旧来源的读取记录不能再当作当前桌面的上下文
+            readLogRef.current = [];
+            onReadLogChangeRef.current?.([]);
             onStatusUpdate({ source: undefined, asOf: undefined, timeBases: [] });
             setGeneration((n) => n + 1);
             return;
@@ -181,6 +237,14 @@ export function DesktopCanvas({
             if (data.sourceChanged) setNotice('当前来源与确认基线不同。实时桌面使用当前来源，历史证据保持不变。');
             const description = `${data.source ?? data.worldId} · ${bindingId} · ${describeEvidence(data)}`;
             setEvidence((previous) => ({ ...previous, [bindingId]: description }));
+            // 运行态才记录；设计预览是无状态的原型，不属于使用现场
+            if (!previewManifest && !data.dryRun) {
+              readLogRef.current = appendReadRecord(
+                readLogRef.current,
+                buildReadRecord(bindingId, sanitizeScalarParams(msg.payload?.params), data),
+              );
+              onReadLogChangeRef.current?.(readLogRef.current);
+            }
           }
           if (data.code === DESKTOP_WRITE_NOT_ENABLED_CODE && typeof data.error === 'string') {
             setWriteNotice(data.error);
@@ -275,7 +339,7 @@ export function DesktopCanvas({
   }
 
   return (
-    <div className="relative w-full h-full flex flex-col">
+    <div ref={wrapperRef} className="relative w-full h-full flex flex-col">
       {notice && <div role="status" className="px-3 py-1 text-xs bg-amber-50 text-amber-900">{notice}</div>}
       {Object.keys(evidence).length > 0 && (
         <div className="shrink-0 max-h-20 overflow-auto bg-slate-50 px-3 py-1 text-[11px] text-slate-700" data-testid="desktop-evidence">
@@ -290,6 +354,22 @@ export function DesktopCanvas({
         sandbox="allow-scripts"
         className="w-full flex-1 min-h-0 border-0 bg-white block"
       />
+      {selectionAsk && (
+        <button
+          type="button"
+          data-testid="desktop-selection-ask"
+          // mousedown 默认会让 iframe 失焦并清掉选区，按钮点下去之前选区要保持
+          onMouseDown={(e) => e.preventDefault()}
+          onClick={() => {
+            onQuote?.(selectionAsk.quote);
+            setSelectionAsk(null);
+          }}
+          style={{ left: selectionAsk.left, top: selectionAsk.top }}
+          className="absolute z-20 h-7 rounded-md bg-blue-600 px-2.5 text-xs font-medium text-white shadow-md hover:bg-blue-700"
+        >
+          问问这个
+        </button>
+      )}
       {writeNotice && (
         <div
           role="status"

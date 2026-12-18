@@ -961,10 +961,23 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     return renderCartesianChart(cfg);
   }
 
+  // 给组件容器打上"可引用"标记：桥接脚本据此在鼠标悬停时提供"问问这个"。
+  // 标题来自组件自己的 title；可选 bindingId 是页面声明的数据来源操作（宿主会用读取记录核对，核对不了就如实说明）。
+  // 页面自己已经写了标记的不覆盖。
+  function tagRef(el, comp) {
+    try {
+      var t = comp && comp.title != null ? String(comp.title) : '';
+      if (t && !el.getAttribute('data-apw-ref')) el.setAttribute('data-apw-ref', t.slice(0, 60));
+      var b = comp && typeof comp.bindingId === 'string' ? comp.bindingId : '';
+      if (b && !el.getAttribute('data-apw-binding')) el.setAttribute('data-apw-binding', b.slice(0, 120));
+    } catch (e) {}
+  }
+
   function renderChart(target, spec) {
     ensureStyles();
     var el = resolveEl(target);
     if (!el) return false;
+    tagRef(el, spec);
     var cfg = normalizeSpec(spec);
     if (!cfg.data.length) {
       el.innerHTML = '<div class="apw-card"><div class="apw-empty">暂无图表数据</div></div>';
@@ -1148,6 +1161,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     ensureStyles();
     var el = resolveEl(target);
     if (!el || !comp || typeof comp !== 'object') return false;
+    tagRef(el, comp);
     var kind = String(comp.kind || '');
     if (kind === 'chart') return renderChart(el, comp);
     if (kind === 'scenario') return renderScenario(el, comp);
@@ -1161,7 +1175,9 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
           var pts = m.sparkline.map(function(v, i) { return (i * (80 / (m.sparkline.length - 1))).toFixed(1) + ',' + (22 - ((v - mn) / sp) * 18).toFixed(1); }).join(' ');
           spark = '<svg width="80" height="24" viewBox="0 0 80 24" style="margin-top:6px"><polyline fill="none" stroke="#2563EB" stroke-width="1.6" points="' + pts + '"/></svg>';
         }
-        return '<div class="apw-kpi-item"><div class="apw-kpi-lbl">' + esc(m.label) + '</div><div class="apw-kpi-val">' + esc(m.value) + '</div>' + (m.delta ? '<div class="apw-kpi-delta apw-tone-' + esc(tone) + '">' + esc(m.delta) + '</div>' : '') + spark + '</div>';
+        // 每张指标卡单独可引用（标签就是卡片名）；继承组件声明的数据来源操作
+        var refAttrs = ' data-apw-ref="' + esc(String(m.label == null ? '' : m.label).slice(0, 60)) + '"' + (typeof comp.bindingId === 'string' && comp.bindingId ? ' data-apw-binding="' + esc(comp.bindingId.slice(0, 120)) + '"' : '');
+        return '<div class="apw-kpi-item"' + refAttrs + '><div class="apw-kpi-lbl">' + esc(m.label) + '</div><div class="apw-kpi-val">' + esc(m.value) + '</div>' + (m.delta ? '<div class="apw-kpi-delta apw-tone-' + esc(tone) + '">' + esc(m.delta) + '</div>' : '') + spark + '</div>';
       }).join('');
       el.innerHTML = (comp.title ? '<div style="font-size:13px;font-weight:600;margin-bottom:8px;color:#0f172a">' + esc(comp.title) + '</div>' : '') + '<div class="apw-kpi-grid">' + cards + '</div>';
       return true;

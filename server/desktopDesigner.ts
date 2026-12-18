@@ -915,6 +915,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 ## 严格约束
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。
 - 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（无论是示例原型数据还是 \`invoke()\` 返回的真实数据），确保 26 种图表与 5 类制造分析预设的统计口径（Pareto 80%、SPC 样本标准差与7点规则、LOB%、Cp/Cpk、VSM PCE%、未平衡量等）与主对话完全一致。
+- 用户可以把桌面上的某个块"引用"到专属会话里提问（鼠标移上去出现「问问这个」）。\`renderChart\` / \`renderWidget\` 渲染的组件会自动带上可引用标记（用它的 \`title\`，指标卡用卡片标签）；组件可选传 \`bindingId\`（它的数据来自哪个已绑定操作，逐字照抄 operationId），宿主会用服务端读取记录核对，核对不了会如实告知会话，所以不要乱填。自己手写的关键区块（如自绘的表格、自定义卡片）请加 \`data-apw-ref="块的名称"\`，数据来自某个操作时再加 \`data-apw-binding="operationId"\`。筛选控件（input / select / textarea）请写清楚可见标签（\`<label>\` 或 \`aria-label\`），页面会把它们的当前值报给会话；不想上报的控件加 \`data-apw-private\`，密码框不会上报。
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！Manifest 里的 operationId 必须逐字照抄卡片里的完整 ID（包括域前缀），不得省略前缀或自行缩写。
 - 只为已启用且未被管理员关闭的操作提供控件。按卡片的 enum 生成下拉选项，发送原值并保留原类型；数值框使用 minValue / maxValue，文本框使用 maxLength。单对象读取先收集对象 ID，引用参数先查询卡片声明的来源操作，订阅先获取有效游标。前置条件未满足时解释下一步，不发送空参或伪造值。

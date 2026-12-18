@@ -31,6 +31,9 @@ interface MockEl {
   children: MockEl[];
   appendChild: (ch: MockEl) => MockEl;
   querySelector: (sel: string) => MockEl | null;
+  attrs: Record<string, string>;
+  getAttribute: (name: string) => string | null;
+  setAttribute: (name: string, value: string) => void;
 }
 
 function makeMockElement(): MockEl {
@@ -40,6 +43,13 @@ function makeMockElement(): MockEl {
     className: '',
     innerHTML: '',
     children: [],
+    attrs: {},
+    getAttribute(name: string) {
+      return name in el.attrs ? el.attrs[name] : null;
+    },
+    setAttribute(name: string, value: string) {
+      el.attrs[name] = String(value);
+    },
     appendChild(ch: MockEl) {
       el.children.push(ch);
       return ch;
@@ -205,6 +215,43 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
       true,
     );
     assert.ok(preBinEl.innerHTML.includes('已分箱直方图 · 样本总数 N=40'));
+  });
+
+  it('renderWidget 给组件打"可引用"标记：容器带标题，指标卡按卡片名，页面声明的 bindingId 一并带上，已有标记不覆盖', () => {
+    const { sdk, mockDocument } = bootWrappedDesktopSdk();
+    const el = mockDocument.querySelector('#app') as unknown as MockEl;
+    sdk.renderWidget(el, {
+      id: 'kpi_ref',
+      kind: 'metric_grid',
+      title: '质量总览',
+      bindingId: 'mes_quality_read_overview',
+      items: [{ label: '首过率 (FPY) "x"', value: '95.1%' }],
+    });
+    assert.equal(el.attrs['data-apw-ref'], '质量总览');
+    assert.equal(el.attrs['data-apw-binding'], 'mes_quality_read_overview');
+    // 指标卡单独可引用，卡片名里的引号被转义，不能破坏属性
+    assert.match(el.innerHTML, /class="apw-kpi-item" data-apw-ref="首过率 \(FPY\) &quot;x&quot;" data-apw-binding="mes_quality_read_overview"/);
+
+    // 页面自己已写的标记不被覆盖；没有标题的组件不打标记
+    const el2 = makeMockElement();
+    el2.setAttribute('data-apw-ref', '页面自定');
+    sdk.renderWidget(el2, { id: 'i', kind: 'insight', title: '别的名字', summary: 's' });
+    assert.equal(el2.attrs['data-apw-ref'], '页面自定');
+    const el3 = makeMockElement();
+    sdk.renderWidget(el3, { id: 't', kind: 'table', columns: ['a'], rows: [{ a: 1 }] });
+    assert.equal('data-apw-ref' in el3.attrs, false);
+  });
+
+  it('运行态才安装交互桥接（划选/组件引用/控件值）；设计预览不装', () => {
+    const preview = wrapDesktopHtmlWithBridge('<html></html>', { desktopId: 'd', bridgeToken: 't', mode: 'preview' });
+    const runtime = wrapDesktopHtmlWithBridge('<html></html>', { desktopId: 'd', bridgeToken: 't', mode: 'runtime' });
+    // 两种模式脚本相同，由脚本内的 CFG.mode 判断；这里只确认脚本里确有这三类上报
+    for (const html of [preview, runtime]) {
+      assert.match(html, /post\('selection'/);
+      assert.match(html, /post\('pick'/);
+      assert.match(html, /post\('controls'/);
+      assert.match(html, /CFG\.mode === 'runtime'/);
+    }
   });
 
   it('全部 5 类 A2UIComponent（metric_grid / chart / table / insight / composite）均可 renderWidget 并防 XSS', () => {
