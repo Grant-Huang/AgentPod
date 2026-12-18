@@ -194,6 +194,8 @@ npm run dev
 
 ### 构建与校验命令
 
+[GitHub Actions CI](.github/workflows/ci.yml) 在 PR 创建或更新时以及推送到 `main` 时运行。CI 使用 Node.js 24，通过 `bun install --frozen-lockfile` 安装锁定依赖，再运行 `npm run lint`、`npm test` 和 `npm run build`。
+
 ```bash
 npm run lint     # TypeScript 类型与未用符号检查 (tsc --noEmit)
 npm test         # 路由/任务/World/G-UI/评测及文档一致性测试 (tsx --test)
