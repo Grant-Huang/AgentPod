@@ -1,5 +1,6 @@
 import { describeEvidence } from '../shared/worldEvidence';
 import { appendReadRecord, buildReadRecord, type DesktopReadRecord } from '../shared/desktopReadLog';
+import { groupEvidenceLines, normalizeMaturity, type EvidenceEntry } from '../shared/desktopEvidenceView';
 import { sanitizeControls, sanitizeQuote, type DesktopControlValue, type DesktopQuote } from '../shared/desktopQuote';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -69,7 +70,10 @@ export function DesktopCanvas({
   const runSessionIdRef = useRef<string>(`run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
 
   const [generation, setGeneration] = useState(0);
-  const [evidence, setEvidence] = useState<Record<string, string>>({});
+  // 证据条的原料：按操作名记最新一次读取的来源与限制说明；展示时由 groupEvidenceLines 合并相同内容
+  const [evidence, setEvidence] = useState<Record<string, EvidenceEntry>>({});
+  // 各操作的成熟度（服务端原值）；整体回传给外壳，由顶栏统一显示一个说明清楚的标签
+  const maturityRef = useRef<Record<string, string>>({});
   const [notice, setNotice] = useState('');
   const sessions = useRef(new Map<string, string>());
   const successful = useRef(new Set<string>());
@@ -108,12 +112,13 @@ export function DesktopCanvas({
     sessions.current.clear();
     successful.current.clear();
     setEvidence({});
+    maturityRef.current = {};
     timeBasesRef.current = [];
     readLogRef.current = [];
     onReadLogChangeRef.current?.([]);
     onControlsChangeRef.current?.([]);
     setSelectionAsk(null);
-    onStatusUpdateRef.current({ timeBases: [] });
+    onStatusUpdateRef.current({ timeBases: [], readMaturity: {} });
   }, [bridgeToken]);
 
   useEffect(() => { setNotice(''); }, [desktop.id, targetVersion?.id, viewMode]);
@@ -229,7 +234,8 @@ export function DesktopCanvas({
             // 旧来源的读取记录不能再当作当前桌面的上下文
             readLogRef.current = [];
             onReadLogChangeRef.current?.([]);
-            onStatusUpdate({ source: undefined, asOf: undefined, timeBases: [] });
+            maturityRef.current = {};
+            onStatusUpdate({ source: undefined, asOf: undefined, timeBases: [], readMaturity: {} });
             setGeneration((n) => n + 1);
             return;
           }
@@ -237,8 +243,14 @@ export function DesktopCanvas({
             sessions.current.set(data.worldId, data.readSession);
             successful.current.add(bindingId);
             if (data.sourceChanged) setNotice('当前来源与确认基线不同。实时桌面使用当前来源，历史证据保持不变。');
-            const description = `${data.source ?? data.worldId} · ${bindingId} · ${describeEvidence(data)}`;
-            setEvidence((previous) => ({ ...previous, [bindingId]: description }));
+            const entry: EvidenceEntry = { bindingId, source: String(data.source ?? data.worldId), evidence: describeEvidence(data) };
+            setEvidence((previous) => ({ ...previous, [bindingId]: entry }));
+            // 成熟度取服务端返回的值；缺失或不认识按"未验证"，不猜成已验证
+            const maturity = normalizeMaturity(data.maturity);
+            if (maturityRef.current[bindingId] !== maturity) {
+              maturityRef.current = { ...maturityRef.current, [bindingId]: maturity };
+              onStatusUpdate({ readMaturity: maturityRef.current });
+            }
             // 运行态才记录；设计预览是无状态的原型，不属于使用现场
             if (!previewManifest && !data.dryRun) {
               readLogRef.current = appendReadRecord(
@@ -345,7 +357,7 @@ export function DesktopCanvas({
       {notice && <div role="status" className="px-3 py-1 text-xs bg-amber-50 text-amber-900">{notice}</div>}
       {Object.keys(evidence).length > 0 && (
         <div className="shrink-0 max-h-20 overflow-auto bg-slate-50 px-3 py-1 text-[11px] text-slate-700" data-testid="desktop-evidence">
-          {Object.entries(evidence).map(([id, text]) => <div key={id}>{text}</div>)}
+          {groupEvidenceLines(Object.values(evidence)).map((line) => <div key={line}>{line}</div>)}
         </div>
       )}
       <iframe

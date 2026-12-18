@@ -27,6 +27,7 @@ import {
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type { ChatSession } from '../shared/types';
 import { DesktopCanvas } from './DesktopCanvas';
+import { describeMaturity } from '../shared/desktopEvidenceView';
 import { formatCanvasContext, type DesktopReadRecord } from '../shared/desktopReadLog';
 import { formatInteractionContext, type DesktopControlValue, type DesktopQuote } from '../shared/desktopQuote';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
@@ -183,6 +184,8 @@ export function DesktopWorkspace({
     : null;
   const liveStatus = activeDesktop ? statusByDesktop[activeDesktop.id] : undefined;
   const timeBasisText = formatTimeBases(liveStatus?.timeBases);
+  // 成熟度不是"已验证"时在顶栏显示一个标签；全部已验证时没有标签
+  const maturityView = describeMaturity(liveStatus?.readMaturity);
   /** 绑定的世界当前不可用（来自桌面列表接口）：已固化桌面的面板会读不到数据，要把原因说清楚（issue #121） */
   const affectedWorlds = activeDesktop ? allDesktops.find((d) => d.id === activeDesktop.id)?.affectedWorlds : undefined;
 
@@ -331,6 +334,20 @@ export function DesktopWorkspace({
                     ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}`
                     : activeDesktop.description}
               </span>
+              {maturityView && (
+                // 页面不再自己画"数据未验证"：由外壳统一显示，悬停说明是哪些操作、该怎么看
+                <span
+                  className={`px-2 py-0.5 rounded border truncate ${
+                    maturityView.level === 'unknown'
+                      ? 'border-rose-200 bg-rose-50 text-rose-700'
+                      : 'border-amber-200 bg-amber-50 text-amber-800'
+                  }`}
+                  title={maturityView.detail}
+                  data-testid="desktop-maturity"
+                >
+                  {maturityView.label}
+                </span>
+              )}
               {timeBasisText && (
                 // 来源声明了非墙钟时间基（如运行虚拟分钟）时由外壳固定显示，页面里的时间数字按它理解
                 <span

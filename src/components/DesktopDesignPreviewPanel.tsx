@@ -36,6 +36,7 @@ import {
 } from '../shared/desktopTypes';
 import { versionLabel } from '../shared/desktopConversation';
 import { DesktopCanvas } from './DesktopCanvas';
+import { describeMaturity } from '../shared/desktopEvidenceView';
 import { DesktopSolidifyModal } from './DesktopSolidifyModal';
 
 interface DesktopDesignPreviewPanelProps {
@@ -178,6 +179,7 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
   const [viewTab, setViewTab] = useState<'preview' | 'manifest' | 'html'>('preview');
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [liveStatus, setLiveStatus] = useState<DesktopLiveStatus>({});
+  const maturityView = describeMaturity(liveStatus.readMaturity);
   const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
   const [dryRunPreview, setDryRunPreview] = useState<NonNullable<DesktopInvokeResult['payloadPreview']> | null>(null);
   const [navNotice, setNavNotice] = useState<string | null>(null);
@@ -258,6 +260,20 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
                 data-testid="desktop-time-basis"
               >
                 {formatTimeBases(liveStatus.timeBases)}
+              </span>
+            )}
+            {maturityView && (
+              // 与运行态顶栏一致：成熟度由外壳统一显示，设计时就能看到页面读到的数据是否已验证
+              <span
+                className={`text-[11px] px-1.5 py-0.5 rounded border mr-1 ${
+                  maturityView.level === 'unknown'
+                    ? 'border-rose-200 bg-rose-50 text-rose-700'
+                    : 'border-amber-200 bg-amber-50 text-amber-800'
+                }`}
+                title={maturityView.detail}
+                data-testid="desktop-maturity"
+              >
+                {maturityView.label}
               </span>
             )}
             {viewTab === 'preview' && (
