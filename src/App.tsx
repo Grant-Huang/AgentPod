@@ -55,6 +55,18 @@ import {
   stripProvisionalTaskAck,
 } from './shared/chatStreamReducer';
 import {
+  MAX_RESUBSCRIBE,
+  RECONNECTED_STATUS,
+  RECONNECTING_STATUS,
+  SSE_IDLE_LIMIT_MS,
+  convergeTask,
+  interruptedPatch,
+  lostTaskPatch,
+  readWithIdleTimeout,
+  settledPatch,
+  type TaskProbe,
+} from './shared/taskRecovery';
+import {
   getDesktopTabKey,
   type DesktopDesignConfig,
   type DesktopDesignRound,
@@ -1812,7 +1824,8 @@ export default function App() {
     sessionId: string,
     assistantId: string,
     taskId: string,
-    onFinished?: (reply: string) => void
+    onFinished?: (reply: string) => void,
+    resubscribes = 0
   ) => {
     // 同一任务只保留一条订阅，避免重复追加内容
     if (followingTasksRef.current.has(taskId)) return;
@@ -1833,22 +1846,22 @@ export default function App() {
     };
 
     let reply = '';
+    // 订阅中途断开（断网、服务重启窗口、连接假死）时置位：下面要核对任务真实状态再决定怎么收口
+    let interrupted = false;
     try {
       const after = taskSeqRef.current.get(taskId) || 0;
-      const res = await fetch(`/api/tasks/${taskId}/stream?after=${after}`);
+      // 连接建立阶段也可能假死（请求发出去了，一直收不到响应头）：同样用空闲上限兜底
+      const connectGuard = new AbortController();
+      const connectTimer = setTimeout(() => connectGuard.abort(), SSE_IDLE_LIMIT_MS);
+      let res: Response;
+      try {
+        res = await fetch(`/api/tasks/${taskId}/stream?after=${after}`, { signal: connectGuard.signal });
+      } finally {
+        clearTimeout(connectTimer);
+      }
       if (res.status === 404) {
         // 服务端已没有这条任务（例如服务重启后记录丢失）：别让消息一直停在“执行中”
-        const lostMsg = '任务记录已不存在（服务可能已重启），无法恢复';
-        update((m) => ({
-          ...m,
-          content: stripProvisionalTaskAck(m.content),
-          isStreaming: false,
-          liveStatus: undefined,
-          taskState: 'failed',
-          taskDetail: lostMsg,
-          error: m.error || lostMsg,
-          traces: closeRunningTraces(m.traces, false, lostMsg),
-        }));
+        update((m) => ({ ...m, ...lostTaskPatch(m) }));
         return;
       }
       if (!res.ok || !res.body) throw new Error(`任务订阅失败 (${res.status})`);
@@ -1856,7 +1869,8 @@ export default function App() {
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
       while (true) {
-        const { done, value } = await reader.read();
+        // 带空闲超时的读取：服务端每 15 秒发一次心跳，超过 45 秒没有任何字节就是连接已死
+        const { done, value } = await readWithIdleTimeout(reader, SSE_IDLE_LIMIT_MS);
         if (done) break;
         buffer += decoder.decode(value, { stream: true });
         const frames = buffer.split('\n\n');
@@ -1885,20 +1899,46 @@ export default function App() {
           }));
         }
       }
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : '任务订阅中断';
-      update((m) => ({
-        ...m,
-        content: stripProvisionalTaskAck(m.content),
-        isStreaming: false,
-        liveStatus: undefined,
-        error: msg,
-        traces: closeRunningTraces(m.traces, false, msg),
-      }));
+    } catch {
+      // 不再把原始网络错误直接写进消息：任务多半还在服务端执行，先核对真实状态
+      interrupted = true;
     } finally {
       followingTasksRef.current.delete(taskId);
     }
+
+    if (interrupted) {
+      // 立刻给出可见提示（保持“进行中”，终止按钮仍可用），再按退避间隔核对任务状态
+      update((m) => ({ ...m, isStreaming: true, liveStatus: RECONNECTING_STATUS }));
+      const outcome = await convergeTask(
+        () => probeTask(taskId),
+        (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+      );
+      if ((outcome.kind === 'active' || outcome.kind === 'settled') && resubscribes < MAX_RESUBSCRIBE) {
+        // 任务还在跑，或在断线期间已经结束：都从“已收到的最后序号”续传。
+        // 服务端会回放断线期间错过的事件（含最终产物与完成帧），不重复追加已显示的内容；
+        // 不能直接跳到任务的最新序号，那样会丢掉这段期间的输出。
+        update((m) => ({ ...m, liveStatus: RECONNECTED_STATUS }));
+        await followTask(sessionId, assistantId, taskId, onFinished, resubscribes + 1);
+        return;
+      }
+      if (outcome.kind === 'settled') update((m) => ({ ...m, ...settledPatch(m, outcome.task) }));
+      else if (outcome.kind === 'missing') update((m) => ({ ...m, ...lostTaskPatch(m) }));
+      else update((m) => ({ ...m, ...interruptedPatch(m) }));
+    }
     onFinished?.(reply);
+  };
+
+  /** 查一次任务真实状态：联系上了 / 服务说没有 / 联系不上（断网中） */
+  const probeTask = async (taskId: string): Promise<TaskProbe> => {
+    try {
+      const res = await fetch(`/api/tasks/${taskId}`);
+      if (res.status === 404) return { status: 'missing' };
+      if (!res.ok) return { status: 'unreachable' };
+      const { task } = (await res.json()) as { task: TaskRecord };
+      return { status: 'ok', task };
+    } catch {
+      return { status: 'unreachable' };
+    }
   };
 
   // 页面加载时恢复仍在执行的后台任务：刷新会清掉 isStreaming，任务却还在服务端运行；
@@ -1941,41 +1981,13 @@ export default function App() {
       void fetch(`/api/tasks/${taskId}`)
         .then(async (res) => {
           if (res.status === 404) {
-            const lostMsg = '任务记录已不存在（服务可能已重启），无法恢复';
-            patchMessage(sessionId, msg.id, {
-              content: stripProvisionalTaskAck(msg.content),
-              isStreaming: false,
-              liveStatus: undefined,
-              taskState: 'failed',
-              taskDetail: lostMsg,
-              error: msg.error || lostMsg,
-              traces: closeRunningTraces(msg.traces, false, lostMsg, false),
-            });
+            patchMessage(sessionId, msg.id, lostTaskPatch(msg));
             return;
           }
           const { task } = (await res.json()) as { task: TaskRecord };
           taskSeqRef.current.set(taskId, task.lastEventSeq || 0);
           if (task.state === 'queued' || task.state === 'running') resume();
-          else {
-            const ok = task.state === 'completed';
-            const stripped = stripProvisionalTaskAck(msg.content);
-            const hasRichOutput =
-              stripped.trim().length > 0 ||
-              (msg.surfaces?.length || 0) > 0 ||
-              (msg.artifacts?.length || 0) > 0;
-            patchMessage(sessionId, msg.id, {
-              content:
-                task.state === 'failed' || task.state === 'cancelled' || (ok && hasRichOutput)
-                  ? stripped
-                  : msg.content,
-              isStreaming: false,
-              liveStatus: undefined,
-              taskState: task.state,
-              taskDetail: task.error,
-              error: task.state === 'failed' ? msg.error || task.error : undefined,
-              traces: closeRunningTraces(msg.traces, ok, task.error, false),
-            });
-          }
+          else patchMessage(sessionId, msg.id, settledPatch(msg, task));
         })
         .catch(() => {
           patchMessage(sessionId, msg.id, {
@@ -2133,6 +2145,8 @@ export default function App() {
     const controller = new AbortController();
     beginStream(targetSessionId, controller);
     let createdTaskId: string | undefined;
+    // 已确认转后台的任务（Direct 确认后服务端继续执行）；聊天流中断时靠它接着订阅任务流
+    let detachedTaskId: string | undefined;
 
     let finalReplyText = '';
 
@@ -2178,7 +2192,6 @@ export default function App() {
       const reader = res.body.getReader();
       const decoder = new TextDecoder('utf-8');
       let buffer = '';
-      let detachedTaskId: string | undefined;
 
       while (true) {
         const { done, value } = await reader.read();
@@ -2246,6 +2259,31 @@ export default function App() {
         }));
         if (createdTaskId) {
           void fetch(`/api/tasks/${createdTaskId}/cancel`, { method: 'POST' }).catch(() => undefined);
+        }
+      } else if (createdTaskId) {
+        // 聊天流断了但服务端任务已建立、仍在执行：不报“出错”，改走任务订阅的核对与续传
+        // （已转后台的从头订阅；未转后台的只接收之后的新事件，避免重复追加已显示的内容）
+        const taskIdToFollow = createdTaskId;
+        const onFinished = (reply: string) =>
+          maybeAutoSummarizeTitle(session, trimmed, finalReplyText + reply);
+        if (detachedTaskId) {
+          void followTask(targetSessionId, assistantId, taskIdToFollow, onFinished);
+        } else {
+          updateAssistant((m) => ({ ...m, isStreaming: true, liveStatus: RECONNECTING_STATUS }));
+          const outcome = await convergeTask(
+            () => probeTask(taskIdToFollow),
+            (ms) => new Promise((resolve) => setTimeout(resolve, ms))
+          );
+          if (outcome.kind === 'active') {
+            taskSeqRef.current.set(taskIdToFollow, outcome.lastEventSeq);
+            void followTask(targetSessionId, assistantId, taskIdToFollow, onFinished);
+          } else if (outcome.kind === 'settled') {
+            updateAssistant((m) => ({ ...m, ...settledPatch(m, outcome.task) }));
+          } else if (outcome.kind === 'missing') {
+            updateAssistant((m) => ({ ...m, ...lostTaskPatch(m) }));
+          } else {
+            updateAssistant((m) => ({ ...m, ...interruptedPatch(m) }));
+          }
         }
       } else {
         const msg = err instanceof Error ? err.message : '流式处理中断';
