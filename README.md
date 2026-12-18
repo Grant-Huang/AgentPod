@@ -234,7 +234,10 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 | `LOCAL_LLM_API_KEY` | 仅严格模式的本地服务（如要求 Bearer 的 vLLM）；不设则不发送 Authorization | 环境变量 |
 | `PORT` | 服务监听端口（默认 `3000`） | 环境变量 |
 | `AGENTPOD_DIRECT_FIRST` | 设为 `0` 回退到原单体 harness（默认启用 Direct-first） | 环境变量 |
-| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算 | 环境变量 |
+| `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒） | 环境变量 |
+| `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS` | 路由命中“生成文档 / 页面产物”的 Native 任务的总超时（默认 8 分钟）；其他任务仍用上一行的预算 | 环境变量 |
+| `AGENTPOD_MODEL_STREAM` | 兼容 OpenAI 协议的服务商是否用流式请求，设为 `0` 关闭（回到一次性请求）；默认开启 | 环境变量 |
+| `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；设为 `0` 不限 | 环境变量 |
 | `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` | Pi 任务 Token / 超时预算 | 环境变量 |
 | `AGENTPOD_PI_ENABLED` | 设为 `0` 禁用 Pi（路由到 Pi 的请求降级为 Native） | 环境变量 |
 | `AGENTPOD_PI_SANDBOX` | 设为 `docker` 启用 Docker 沙箱（`AGENTPOD_PI_SANDBOX_IMAGE` / `AGENTPOD_PI_SANDBOX_NETWORK` 可调镜像与网络） | 环境变量 |

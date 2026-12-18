@@ -1772,6 +1772,8 @@ export async function runHarnessSession(params: {
         });
 
         try {
+          // 参数被截断或不是合法 JSON 时直接报错让模型重试，不能拿空参数去生成一份空白文件
+          if (call.argsError) throw new Error(call.argsError);
           const artifact = await createArtifactFile({
             format,
             title,
