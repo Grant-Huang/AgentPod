@@ -45,7 +45,7 @@ import {
 import { getDocumentContexts } from './docParser.ts';
 import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { throwIfAborted } from './exec/abort.ts';
-import { isPresentationRequest } from './exec/router.ts';
+import { isPresentationRequest, isSvgDesignRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
 import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE, WORLD_PROMPT_RE } from './world/planAnswer.ts';
@@ -154,6 +154,15 @@ function deterministicFallbackRoute(
       reason: isOffice
         ? '识别到 Office 文件创建意图，将调用排版工具生成可下载 DOCX/PPTX'
         : '识别到文档/网页生成意图，将调用产物工坊生成可预览下载文件',
+    };
+  }
+
+  // 信息图 / 流程图 / 海报 / 图标：生成经服务端校验的 SVG 产物（要生成 md / html / ppt / word 的上面已先接走）
+  if (isSvgDesignRequest(prompt)) {
+    return {
+      workflow: 'artifact_creation',
+      matchedSkillIds: ['artifact-svg-design'],
+      reason: '识别到信息图 / 流程图设计意图，将设计 SVG 矢量图并生成可预览下载的产物',
     };
   }
 
@@ -271,6 +280,15 @@ export function shouldBypassSmallModelRouter(
       workflow: 'artifact_creation',
       matchedSkillIds: [isOffice ? 'artifact-office-docs' : 'artifact-md-html'],
       reason: isOffice ? '直达 Office 排版生成工作流' : '直达文档与网页生成工作流',
+    };
+  }
+
+  // 4. 信息图 / 流程图 / 海报 / 图标（没有载入表格时；有表格的多半是按数据出图，交给图表组件）
+  if (tables.length === 0 && isSvgDesignRequest(prompt)) {
+    return {
+      workflow: 'artifact_creation',
+      matchedSkillIds: ['artifact-svg-design'],
+      reason: '直达 SVG 矢量图设计工作流',
     };
   }
 
@@ -1730,7 +1748,7 @@ export async function runHarnessSession(params: {
       } else if (call.name === 'create_artifact') {
         const formatRaw = String(call.args.format || 'markdown').toLowerCase();
         const format = (
-          ['markdown', 'html', 'docx', 'pptx'].includes(formatRaw)
+          ['markdown', 'html', 'svg', 'docx', 'pptx'].includes(formatRaw)
             ? formatRaw
             : formatRaw === 'md'
               ? 'markdown'
@@ -1739,7 +1757,7 @@ export async function runHarnessSession(params: {
                 : formatRaw === 'ppt'
                   ? 'pptx'
                   : 'markdown'
-        ) as 'markdown' | 'html' | 'docx' | 'pptx';
+        ) as 'markdown' | 'html' | 'svg' | 'docx' | 'pptx';
         const title = String(call.args.title || '生成文档');
         const toolTraceId = `trace_artifact_${stepCount}_${Date.now()}_${Math.random()}`;
         const t0 = Date.now();
@@ -1786,6 +1804,8 @@ export async function runHarnessSession(params: {
               fileName: artifact.fileName,
               format: artifact.format,
               downloadUrl: artifact.downloadUrl,
+              // svg：布局 / 属性问题不拒绝，但要告诉模型，由它决定是否修正后用同一标题重新生成
+              ...(artifact.warnings ? { warnings: artifact.warnings } : {}),
             },
           });
         } catch (err) {

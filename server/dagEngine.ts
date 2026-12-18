@@ -1738,8 +1738,8 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
         if (call.name === 'create_artifact') {
           const formatRaw = String(call.args.format || 'markdown').toLowerCase();
           const format = (
-            ['markdown', 'html', 'docx', 'pptx'].includes(formatRaw) ? formatRaw : 'markdown'
-          ) as 'markdown' | 'html' | 'docx' | 'pptx';
+            ['markdown', 'html', 'svg', 'docx', 'pptx'].includes(formatRaw) ? formatRaw : 'markdown'
+          ) as 'markdown' | 'html' | 'svg' | 'docx' | 'pptx';
           const artifact = await createArtifactFile({
             format,
             title: String(call.args.title || dag.name),

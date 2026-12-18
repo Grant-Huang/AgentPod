@@ -14,6 +14,7 @@ import {
 } from 'docx';
 import { buildEditorialDeck, type EditorialSlideInput } from './editorialDeck.ts';
 import { parsePptxInput, type PptxRequest } from './pptxRequest.ts';
+import { sanitizeSvg } from './svgSanitize.ts';
 import type { GeneratedArtifact } from '../src/shared/types.ts';
 
 interface StoredArtifact {
@@ -38,7 +39,7 @@ interface DocxSectionInput {
 function sanitizeFileBase(name: string): string {
   return (
     name
-      .replace(/\.(md|markdown|html|htm|docx|pptx)$/i, '')
+      .replace(/\.(md|markdown|html|htm|svg|docx|pptx)$/i, '')
       .replace(/[^\p{L}\p{N}_\- ]/gu, '_')
       .trim()
       .replace(/\s+/g, '_')
@@ -219,7 +220,7 @@ async function buildDocxBuffer(
 }
 
 export async function createArtifactFile(params: {
-  format: 'markdown' | 'html' | 'docx' | 'pptx';
+  format: 'markdown' | 'html' | 'svg' | 'docx' | 'pptx';
   title: string;
   fileName?: string;
   content?: string;
@@ -235,6 +236,8 @@ export async function createArtifactFile(params: {
   let mimeType: string;
   let finalFileName: string;
   let previewContent: string;
+  /** 仅 svg：净化时发现的布局 / 属性问题，随结果返回给模型，不拒绝 */
+  let warnings: string[] | undefined;
 
   if (params.format === 'markdown') {
     finalFileName = `${baseName}.md`;
@@ -249,6 +252,15 @@ export async function createArtifactFile(params: {
       `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${params.title}</title></head><body><h1>${params.title}</h1></body></html>`;
     previewContent = rawHtml;
     buffer = Buffer.from(rawHtml, 'utf8');
+  } else if (params.format === 'svg') {
+    // 不是“检查一下”：解析后按白名单重建再序列化，产物里只可能有白名单内的元素和属性。
+    // 不合格抛 SvgRejectedError，原因由调用方原样退给模型让它改了重试。
+    const cleaned = sanitizeSvg(content);
+    finalFileName = `${baseName}.svg`;
+    mimeType = 'image/svg+xml; charset=utf-8';
+    previewContent = cleaned.svg;
+    buffer = Buffer.from(cleaned.svg, 'utf8');
+    if (cleaned.warnings.length > 0) warnings = cleaned.warnings;
   } else if (params.format === 'docx') {
     finalFileName = `${baseName}.docx`;
     mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
@@ -285,6 +297,7 @@ export async function createArtifactFile(params: {
     previewContent,
     downloadUrl: `/api/artifacts/${artifactId}/download`,
     createdAt: new Date().toISOString(),
+    ...(warnings ? { warnings } : {}),
   };
 
   if (artifactStore.size >= MAX_ARTIFACTS) {

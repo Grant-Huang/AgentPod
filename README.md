@@ -45,9 +45,10 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **限流与回退**：OpenAI 兼容通道遇到 429 时按 `Retry-After`（或错误正文里的 "try again in …"）原地等待并重试，等待超过 20 秒才升级强模型；若升级模型本身不可用（如已下线返回 404），回退到轻量模型完成本轮回答。
 
 ### 5. 多格式产物工坊 (`server/artifacts.ts`)
-- 支持调用 `create_artifact` 在服务端真实打包生成并预览/下载四类产物：
+- 支持调用 `create_artifact` 在服务端真实打包生成并预览/下载五类产物：
   - **Markdown (`.md`)**：自动排版元信息、对比表格、内容适合时配 Mermaid 流程/架构图（提示词内置语法规则）与检查清单。
   - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，支持弹窗实时预览。
+  - **矢量图 (`.svg`)**：信息图、流程图、架构图等。模型给出 SVG 源码，服务端（`server/svgSanitize.ts`）解析后只保留白名单元素与属性并**重新生成**，脚本、事件属性、外部引用、内嵌网页一律拒绝，不合格时把具体原因退回让模型重试；预览用 `<img>` 显示（不执行脚本、不加载外部资源），可切换查看源码、下载 `.svg` 或在浏览器里导出 PNG。内置技能 `artifact-svg-design` 写明画布、分行、配色和流程图画法。含数据的图表仍走 `emit_report_ui`，不手画。
   - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，可校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
 
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
@@ -162,7 +163,7 @@ flowchart TB
     Tools --> SQL["Excel → SQLite 沙盒 (excelToSql.ts)"]
     Tools --> Doc["多格式文档分片检索 (docParser.ts)"]
     Tools --> Search["Tavily 搜索 + 小模型摘要"]
-    Tools --> Art["产物编译 .md/.html/.docx/.pptx (artifacts.ts)"]
+    Tools --> Art["产物编译 .md/.html/.svg/.docx/.pptx (artifacts.ts)"]
 ```
 
 ---
@@ -285,7 +286,8 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │   ├── skills.ts              # 内置/自定义 Skills 与 Tools 管理、skills.sh 导入与试跑测试
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
-│   └── artifacts.ts           # MD / 交互式 HTML / DOCX / PPTX 生成与内存下载缓存
+│   ├── artifacts.ts           # MD / 交互式 HTML / SVG / DOCX / PPTX 生成与内存下载缓存
+│   └── svgSanitize.ts         # SVG 解析、白名单净化与重新生成（产物 svg 格式的安全闸门）
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
 │   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / worldDomains / worldOpsView / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / ime / experiment / judge / advice / meeting / metrics 等）
@@ -308,7 +310,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── ExecutionTraceAccordion.tsx  # 通用可折叠执行过程（普通会话轨迹与桌面构建步骤）
 │       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 26 种制造/精益/通用可视化图表渲染（含帕累托/瀑布/SPC/热力/仪表/山积/直方图/哑铃/箱线/四象限/甘特/矩形树/龙卷风/VSM/安灯/桑基）
 │       ├── ScenarioCard.tsx             # A2UI scenario 试算组件（会话报告）：参数草案 / 重算 / 恢复基线 / 证据；结果区复用指标卡、图表、表格、提示组件
-│       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD 模态预览
+│       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD/SVG 模态预览
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
 │       ├── UnifiedSettingsModal.tsx     # 统一设置中心（4 大分组：模型与密钥 / 技能与工作流 / 记忆与词典 / 外部世界，全页签即时保存）
 │       ├── CognitionSettingsPanel.tsx   # 业务记忆 / 人设与准则 / 输出品味管理面板
