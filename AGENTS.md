@@ -52,7 +52,7 @@
 2. **清理废代码**：用 `grep` 确认被替代的旧符号在全库再无引用，清理无用导入、导出与测试桩。
 3. **跑通全量校验**：
    - `npm run lint`（`tsc --noEmit`，含未用符号检查）
-   - `npm test`（含 `tests/doc-sync.test.ts` 文档与 `.gitignore` 自动校验）
+   - `npm test`（含 `tests/doc-sync.test.ts` 文档与 `.gitignore` 自动校验）。**部署与验收的测试门槛只认这条**：它用 Node 自带测试运行器（`tsx --test`），CI 也跑这条；Bun 只负责装依赖。不要用 `bun test` 判断通过与否：它在同一进程里跑所有文件、`fetch` 的错误形状也和 Node 不同，会得到大量与产品无关的失败（实测同一份代码 `npm test` 全过、`bun test` 约 32 例失败）
    - `npm run build`（生产前端打包检查）
    - 若修改了 `server.ts` / `server/`：确认 `PORT=3123 DISABLE_HMR=true timeout 4s node server.ts` 可无语法错误启动。
 

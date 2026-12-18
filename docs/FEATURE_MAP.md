@@ -67,7 +67,7 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-AB-01 | A/B 单变量对照、采纳、指标、分享（`ExperimentCard` 默认直连统一内联图表/看板渲染器 `A2UIRichMessageBody`） | `src/components/compare/`、`src/components/A2UISurfaceRenderer.tsx`、`server/compareGuard.ts`、`src/shared/experiment.ts`、`src/shared/metrics.ts` | `tests/compare-experiment.test.ts`、`tests/compare-render.test.ts`、`tests/compare-guard.test.ts`、`tests/compare-adopt.test.ts`、`tests/compare-metrics.test.ts`、`tests/compare-runmode.test.ts`、`tests/compare-share.test.ts`、`tests/compare-advice.test.ts` | A |
-| F-AB-02 | 评测模型分析：机检幻觉、结构化指标、换位复评 | `server/judge.ts`、`src/shared/judge.ts` | `tests/ab-judge.test.ts`、`tests/ab-judge-swap.test.ts`、`tests/ab-judge-experiment.test.ts`、`tests/ab-judge-perspective.test.ts`、`tests/ab-switches.test.ts` | A；真实评测模型 C |
+| F-AB-02 | 评测模型分析：机检幻觉、结构化指标、换位复评 | `server/judge.ts`、`src/shared/judge.ts` | `tests/ab-judge.test.ts`、`tests/ab-judge-swap.test.ts`、`tests/ab-judge-experiment.test.ts`、`tests/ab-judge-perspective.test.ts`、`tests/ab-judge-route.test.ts`、`tests/ab-switches.test.ts` | A；真实评测模型 C |
 
 ## 7. 会议纪要
 
