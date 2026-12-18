@@ -633,3 +633,72 @@ export function parseInlineSvgsArg(raw: unknown): InlineSvgInput[] | undefined {
     return { id: String(o.id ?? ''), content: String(o.content ?? '') };
   });
 }
+
+// ─────────────────────────── HTML 里的 data URI SVG（issue #236） ───────────────────────────
+
+const MAX_DATA_URI_SVGS = 24;
+/** data:image/svg+xml[;参数…],载荷；载荷到引号、尖括号、右括号或空白为止（覆盖 <img src>、srcset、CSS url()） */
+const DATA_URI_SVG_RE = /data:image\/svg\+xml((?:;[^,"'<>\s)]*)*),([^"'<>\s)]*)/gi;
+const BASE64_RE = /^[A-Za-z0-9+/]*={0,2}$/;
+
+/**
+ * 解码一个 data URI 载荷成 SVG 源码；解不出来就抛带原因的 Error。
+ * base64 必须字符合法且解出的字节是合法 UTF-8（否则图片在浏览器里是破图）；非 base64 按百分号编码解。
+ */
+function decodeSvgDataUri(params: string, payload: string): string {
+  if (/;base64/i.test(params)) {
+    const b64 = payload.replace(/\s+/g, '');
+    if (!BASE64_RE.test(b64) || b64.length % 4 === 1) throw new Error('base64 内容不合法');
+    const bytes = Buffer.from(b64, 'base64');
+    try {
+      return new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+    } catch {
+      throw new Error('base64 解码后不是合法的 UTF-8 文本（常见原因：手写 base64 时编码错误，或对中文按字节而非 UTF-8 编码）');
+    }
+  }
+  try {
+    return decodeURIComponent(payload);
+  } catch {
+    throw new Error('百分号编码不合法');
+  }
+}
+
+/**
+ * 净化 HTML 里以 data:image/svg+xml 嵌入的图片（<img src>、srcset、CSS url() 均覆盖）。
+ * 这类图片绕开了占位符流程里的 sanitizeSvg，模型手写的 base64 经常是坏的（解码后非 UTF-8、viewBox 残缺），
+ * 页面上就是破图。处理方式：解码 → 走同一套 sanitizeSvg 白名单重建 → 用重建结果重新编码为 base64 写回；
+ * 解不出来或校验不过的，原因一次性汇总抛 SvgRejectedError，退给模型重试。
+ */
+export function sanitizeDataUriSvgs(html: string): { html: string; warnings: string[] } {
+  if (!/data:image\/svg\+xml/i.test(html)) return { html, warnings: [] };
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  let order = 0;
+  const out = html.replace(DATA_URI_SVG_RE, (_whole, params: string, payload: string) => {
+    order++;
+    const label = `data URI 图片第 ${order} 张：`;
+    if (order > MAX_DATA_URI_SVGS) {
+      if (order === MAX_DATA_URI_SVGS + 1) problems.push(`data URI 形式的 SVG 最多 ${MAX_DATA_URI_SVGS} 张，请精简`);
+      return '';
+    }
+    try {
+      const source = decodeSvgDataUri(params, payload);
+      const r = sanitizeSvg(source, { label });
+      warnings.push(...r.warnings);
+      return `data:image/svg+xml;base64,${Buffer.from(r.svg, 'utf8').toString('base64')}`;
+    } catch (err) {
+      if (err instanceof SvgRejectedError) problems.push(...(err.errors.length > 0 ? err.errors : [`${label}${err.message}`])); // errors 已带 label
+      else problems.push(`${label}${err instanceof Error ? err.message : String(err)}`);
+      return '';
+    }
+  });
+  if (problems.length > 0) {
+    throw new SvgRejectedError(
+      'HTML 里以 data URI 嵌入的 SVG 结构不合法，请按下面的提示修改后重新调用。更稳妥的做法：不要手写 base64，' +
+        '改用 svgs 参数配合 <!--svg:id--> 占位符，或直接在 HTML 里内联 <svg>：\n' +
+        problems.map((e, i) => `${i + 1}. ${e}`).join('\n'),
+      problems
+    );
+  }
+  return { html: out, warnings };
+}

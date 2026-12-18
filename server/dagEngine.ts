@@ -16,7 +16,8 @@ import type {
   TokenUsage,
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
-import { createArtifactFile } from './artifacts.ts';
+import { createArtifactFile, getStoredArtifact } from './artifacts.ts';
+import { scrubDeadArtifactLinks } from './artifactLinks.ts';
 import { parseInlineSvgsArg } from './svgSanitize.ts';
 import { pptxToolInput } from './pptxRequest.ts';
 import { runPool } from './concurrency.ts';
@@ -1780,7 +1781,8 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
     finalOutputText = outlineSections.map((s) => s.draftText || '').join('\n\n') || 'DAG 工作流执行已完成。';
   }
 
-  streamTextChunks(finalOutputText, emit);
+  // 同 harness：正文里指向不存在产物的下载链接在流出前改写成“文件并未生成”
+  streamTextChunks(scrubDeadArtifactLinks(finalOutputText, (id) => getStoredArtifact(id) !== null).text, emit);
 
   emit({
     type: 'suggestions',
