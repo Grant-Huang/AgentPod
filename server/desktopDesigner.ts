@@ -35,11 +35,17 @@ import { GatewayHttpError, invokeGatewayModel, resolveEndpointBaseUrl } from './
 import { resolveThinking } from './thinking.ts';
 import { getEffectiveEntries } from './meeting/glossary.ts';
 import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
-import type { WorldRegistry } from './world/registry.ts';
+import type { WorldOverview, WorldRegistry } from './world/registry.ts';
 
 /** 提取前端与设计器可见的 World 能力摘要（绝不返回任何连接命令/URL/密钥） */
 export async function listDesktopWorldOptions(reg: WorldRegistry, { fullFields = false } = {}): Promise<DesktopWorldOption[]> {
-  const overviews = await reg.overview();
+  return projectDesktopWorldOptions(await reg.overview(), () => fullFields ? Infinity : 12);
+}
+
+function projectDesktopWorldOptions(
+  overviews: WorldOverview[],
+  fieldLimitFor: (worldId: string, operationId: string) => number,
+): DesktopWorldOption[] {
   return overviews.map((w) => {
     const label = w.label;
     if (w.status !== 'ok' || !w.caps) {
@@ -62,7 +68,8 @@ export async function listDesktopWorldOptions(reg: WorldRegistry, { fullFields =
       operations: w.operations.map((o) => {
         const visible = !o.disabledByPolicy && o.status === 'enabled';
         const fields = visible ? o.fields : undefined;
-        const truncated = !fullFields && fields && fields.length > 12;
+        const fieldLimit = fieldLimitFor(w.worldId, o.id);
+        const truncated = fields && fields.length > fieldLimit;
         return {
           id: o.id,
           label: o.label,
@@ -82,11 +89,11 @@ export async function listDesktopWorldOptions(reg: WorldRegistry, { fullFields =
             minValue: p.minValue,
             maxValue: p.maxValue,
             maxLength: p.maxLength,
-            description: p.description,
+            description: fieldLimit > 0 ? p.description : undefined,
             fromOperation: p.from?.operation,
             fromField: p.from?.field,
           })),
-          fields: (truncated ? fields.slice(0, 12) : fields)?.map((f) => ({
+          fields: (fieldLimit === 0 ? undefined : truncated ? fields.slice(0, fieldLimit) : fields)?.map((f) => ({
             name: f.name,
             type: f.type,
             unit: f.unit,
@@ -100,6 +107,34 @@ export async function listDesktopWorldOptions(reg: WorldRegistry, { fullFields =
       }),
     };
   });
+}
+
+/** 生成阶段只为规格绑定展开字段。与规格校验共用同一份 Registry 快照。 */
+function designWorldContext(overviews: WorldOverview[], bindings: DesktopDesignSpec['bindings']) {
+  const selected = new Map<string, Set<string>>();
+  for (const { worldId, operationId } of bindings) {
+    const operations = selected.get(worldId) ?? new Set<string>();
+    operations.add(operationId);
+    selected.set(worldId, operations);
+  }
+  const worlds = projectDesktopWorldOptions(overviews, (worldId, id) => selected.get(worldId)?.has(id) ? Infinity : 0);
+  return worlds.map((world) => ({
+    ...world,
+    operations: world.operations.map((operation) => {
+      if (!operation.fields?.length) return operation;
+      const arrays = new Set(operation.fields.filter((field) => field.type === 'array').map((field) => field.name));
+      return {
+        ...operation,
+        fields: operation.fields.map((field) => {
+          const parts = field.name.split('.');
+          const arrayAncestors = parts.slice(0, -1)
+            .map((_, i) => parts.slice(0, i + 1).join('.'))
+            .filter((path) => arrays.has(path));
+          return arrayAncestors.length ? { ...field, arrayAncestors } : field;
+        }),
+      };
+    }),
+  }));
 }
 
 function normalizeMode(rawMode: unknown, cardKind?: string, cardObsMode?: string): DesktopOperationMode {
@@ -630,7 +665,7 @@ function formatGlossaryForPrompt(): string {
 
 /** 规格阶段的一轮对话：只更新规格并回复，不生成页面（便宜、可反复） */
 export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTurnResult> {
-  const allWorlds = await listDesktopWorldOptions(params.reg, { fullFields: true });
+  const allWorlds = await listDesktopWorldOptions(params.reg);
   const prevSpec = normalizeSpec(params.spec, allWorlds);
 
   // 只取最近若干条、限制单条长度：对话再长也不会把这一步变成重调用
@@ -792,7 +827,8 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
     status: 'running',
     startedAt: tWorlds,
   });
-  const allWorlds = await listDesktopWorldOptions(params.reg, { fullFields: true });
+  const overviews = await params.reg.overview();
+  const allWorlds = projectDesktopWorldOptions(overviews, () => 0);
   // 数据源范围不再由设计者逐次勾选：使用全部可用世界，范围在「设置 → 外部世界」里按操作收窄（服务端强制）
   const availableWorlds = allWorlds.filter((w) => !w.unavailable);
   const totalWorldOps = availableWorlds.reduce((acc, w) => acc + w.operations.length, 0);
@@ -827,7 +863,7 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
 
   const worldContextText =
     allWorlds.length > 0
-      ? JSON.stringify(allWorlds, null, 2)
+      ? JSON.stringify(designWorldContext(overviews, approvedSpec.bindings))
       : '【当前未连接任何外部 World 服务】请诚实生成明确标示「演示示例数据（未连接真实系统）」的交互原型，manifest.operations 保持为空数组，不得伪造接口已连线。';
 
   const glossaryText = formatGlossaryForPrompt();
@@ -879,7 +915,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 
 ## 宿主机受控桥接 SDK（运行在 sandbox="allow-scripts" iframe 中，已自动注入 window.AgentPodDesktop）
 1. \`await window.AgentPodDesktop.invoke(bindingId, params)\`：
-   - 直接调用下方真实 World 卡片里声明的操作（不经过 LLM），返回 \`{ ok, dryRun, payloadPreview, scope, pageLimit, truncated, as_of, time_base, clock, source, maturity, data, objects, events, error }\`。
+   - 直接调用下方真实 World 卡片里声明的操作（不经过 LLM），返回 \`{ ok, dryRun, payloadPreview, scope, pageLimit, truncated, as_of, time_base, clock, source, maturity, data, objects, events, code, error, retry_after_sec }\`。
    - 每项 Manifest 绑定使用整个桌面内唯一的 ID。不同世界即使有同名操作也分别绑定。
    - 若 \`res.as_of\` 存在，务必在页面显眼位置展示“数据观测时间 (as_of)”和“数据来源 (source)”；若 \`res.maturity !== 'verified'\` 标注未验证提示。
    - 按 scope.limits 展示公开范围、时间窗和执行方式，未公开值不推断；缺失、未验证、截断、分页必须提示，不得把局部证据写成全厂。
@@ -888,6 +924,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
    - **沙箱没有 allow-forms**：浏览器会拦截 \`<form>\` 的提交，\`submit\` 事件不会触发。表单一律用 \`type="button"\` 的按钮和点击事件处理，输入校验自己写，不要依赖 \`<form>\` 提交或 \`required\` 的原生校验。
    - 运行态的写操作目前一律被拒绝，返回 \`{ ok: false, code: 'WRITE_NOT_ENABLED', error }\`。这是产品当前不支持，不是故障：把 \`res.error\` 原样展示给用户，不要重试，也不要把按钮显示成已提交成功。
    - 宿主对读调用有服务端频率限制：相同调用（同一操作、同一参数）至少间隔 5 秒，且每个操作每分钟总调用数有上限。**不要写小于 5 秒的定时轮询**；需要自动刷新时用 \`setInterval\` 不小于 30 秒，或监听 \`onEvent\` 的 \`refresh\` 事件。若返回 \`code === 'RATE_LIMITED'\`，按 \`res.retry_after_sec\` 秒后再试，不要立刻重试。
+   - **刷新失败保留数据**：加载中保留上一次成功的 KPI、表格、图表和观测时点。只有 \`res.ok === true\` 且读结果有效时才更新对应区块。遇到 \`RATE_LIMITED\`、超时、网络错误、异常或单次读取失败，只在独立提示栏用 \`textContent\` 展示 \`res.error\` 和适用的等待秒数；不要重置数据、渲染空数组或用错误替换区块。首次没有成功结果时才显示缺数据；并行读取按区块处理，成功后清掉该区块的提示。
 2. \`await window.AgentPodDesktop.navigate({ targetDesktopId?, intent?, params })\`：
    - 必须在用户手动点击行/按钮时调用，用于带标量参数跳转到其他桌面 Tab（如 \`{ intent: 'work_order_report', params: { work_order_no } }\`）。
 3. \`window.AgentPodDesktop.getInitialParams()\` 与 \`window.AgentPodDesktop.onEvent((ev) => ...)\`：
@@ -919,6 +956,9 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！Manifest 里的 operationId 必须逐字照抄卡片里的完整 ID（包括域前缀），不得省略前缀或自行缩写。
 - 只为已启用且未被管理员关闭的操作提供控件。按卡片的 enum 生成下拉选项，发送原值并保留原类型；数值框使用 minValue / maxValue，文本框使用 maxLength。单对象读取先收集对象 ID，引用参数先查询卡片声明的来源操作，订阅先获取有效游标。前置条件未满足时解释下一步，不发送空参或伪造值。
+- **字段路径只以卡片的 fields[].name 为准**。本次规格绑定展开完整字段，其他操作只提供摘要，摘要可用于前置查询和了解参数，不能据此接入新的业务字段。卡片漏写的路径标记为数据缺口。严禁猜测或回退到未声明的别名，例如 *_count、status；也不能从旧版页面、需求或返回 JSON 猜键名。
+- 点号表示嵌套路径。命名查询从 res.data 读取；Observe 的业务字段从每项 objects[].state 读取。字段上的 arrayAncestors 按外到内列出已声明的数组容器；用 Array.isArray 校验后逐元素读取后续路径。object 和 array 只作容器，容器没有声明子路径时不生成依赖子字段的 KPI、图表或列。
+- **数值守卫**：数值或百分比在计算或格式化前必须满足 \`typeof v === 'number' && Number.isFinite(v)\`，计算结果也必须有限。禁止对容器乘 100、转换成数字或直接渲染为文本，百分比只按卡片声明的单位换算。无效值按 null / 缺数据展示，不得出现 NaN 或 Infinity。
 - 字段含义和单位按卡片显示。缺失字段或 null 按 nullMeans（若有）解释为缺少数据，不填成 0。
 - 返回严格 JSON 对象（不要额外解释）：
 {

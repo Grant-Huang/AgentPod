@@ -793,6 +793,7 @@ function buildLiveWorldStarterHtml(worldLabel: string, operations: DesktopWorldO
       <div>
         <div class="title">${escapeHtml(worldLabel)} · 直连工作台</div>
         <div class="sub" id="meta">${operations.length ? '正在准备直连读取…' : '当前没有可直接读取的操作。'}</div>
+        ${operations.length ? '<div class="sub" id="readNotice" role="status"></div>' : ''}
       </div>
       ${operations.length ? `<div class="bar">
         <select id="opSelect" aria-label="读取操作"></select>
@@ -812,6 +813,8 @@ function buildLiveWorldStarterHtml(worldLabel: string, operations: DesktopWorldO
     var btn = document.getElementById('runBtn');
     var meta = document.getElementById('meta');
     var out = document.getElementById('out');
+    var readNotice = document.getElementById('readNotice');
+    var hasData = false;
     OPS.forEach(function(o){
       var opt = document.createElement('option');
       opt.value = o.id;
@@ -835,7 +838,7 @@ function buildLiveWorldStarterHtml(worldLabel: string, operations: DesktopWorldO
       if (!sel.value || btn.disabled) return;
       btn.disabled = true;
       sel.disabled = true;
-      meta.textContent = '直连查询中…';
+      readNotice.textContent = '直连查询中…';
       var params = Object.fromEntries(selectedFilters
         .filter(function(filter) { return filter.input.value !== ''; })
         .map(function(filter) { return [filter.param.name, filter.param.values[Number(filter.input.value)]]; }));
@@ -848,11 +851,17 @@ function buildLiveWorldStarterHtml(worldLabel: string, operations: DesktopWorldO
         btn.disabled = false;
         sel.disabled = false;
       }
-      if (!res.ok) {
-        meta.textContent = '调用失败：' + (res.error || res.code || '未知错误');
-        out.textContent = JSON.stringify(res, null, 2);
+      if (res?.ok !== true) {
+        var error = res?.error || res?.code || '未知错误';
+        var retry = res?.retry_after_sec;
+        var wait = res?.code === 'RATE_LIMITED' && Number.isFinite(retry) && retry > 0
+          ? ' · 请等待 ' + Math.ceil(retry) + ' 秒后重试' : '';
+        readNotice.textContent = '读取失败：' + error + wait + (hasData ? ' · 保留上次成功结果' : '');
+        if (!hasData) out.textContent = '暂无成功读取的数据。';
         return;
       }
+      hasData = true;
+      readNotice.textContent = '';
       meta.textContent = '来源：' + (res.source || '') + (res.as_of ? ' · 观测时间：' + res.as_of : '');
       window.AgentPodDesktop.reportStatus({ asOf: res.as_of, source: res.source });
       out.textContent = JSON.stringify(res.objects || res.data || res.events || res, null, 2);

@@ -568,7 +568,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     assert.equal(designed.name, '模型起的名字', '名称来自模型，不是入参');
     assert.equal(designed.category, 'quality', '分类来自模型，不是入参');
     // 旧入参 worldIds 指向不存在的世界，如果还被读取，世界上下文里就看不到 mes
-    assert.ok(seen[0].includes('"worldId": "mes"'), '设计者应看到全部已连接世界');
+    assert.match(seen[0], /"worldId":\s*"mes"/, '设计者应看到全部已连接世界');
   });
 
   it('设计入口：模型没给分类时落到 custom，不会取旧入参', async () => {
