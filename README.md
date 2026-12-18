@@ -306,7 +306,8 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── GapLedgerPanel.tsx           # 外部世界数据缺口账本与导出面板
 │       ├── ChatHistorySidebar.tsx       # 会话与工作桌面双模导航、置顶/归档与 Token 统计
 │       ├── UserProfileModal.tsx         # 个人空间与登录/同步状态弹窗
-│       └── MermaidBlock.tsx             # Mermaid 图表实时渲染
+│       ├── MermaidBlock.tsx             # Mermaid 图表实时渲染（语法错误时回退为原文）
+│       └── mermaidConfig.ts             # Mermaid 初始化配置（关闭自带错误图，避免错误图残留在页面）
 └── docs/
     ├── DESKTOP_ARCHITECTURE_PRINCIPLES.md # 工作桌面设计原则、架构模式、反模式与权限边界（必读）
     ├── OPERATIONS_DESKTOP_SPEC.md         # 制造运营工作桌面顶层需求规格说明书

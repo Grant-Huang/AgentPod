@@ -1,16 +1,14 @@
 import { useEffect, useId, useState } from 'react';
 import mermaid from 'mermaid';
+import { MERMAID_CONFIG } from './mermaidConfig';
 
 let mermaidInitialized = false;
 
 function ensureMermaidInit() {
   if (!mermaidInitialized) {
-    mermaid.initialize({
-      startOnLoad: false,
-      theme: 'neutral',
-      securityLevel: 'strict',
-      fontFamily: '"DM Sans", -apple-system, BlinkMacSystemFont, sans-serif',
-    });
+    // 配置集中在 mermaidConfig.ts：其中的 suppressErrorRendering 防止语法错误的图表
+    // 把 Mermaid 自带的错误图画进页面（见该文件的说明）
+    mermaid.initialize(MERMAID_CONFIG);
     mermaidInitialized = true;
   }
 }
