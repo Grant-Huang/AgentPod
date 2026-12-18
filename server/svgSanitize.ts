@@ -16,10 +16,21 @@
  */
 
 export class SvgRejectedError extends Error {
-  constructor(message: string) {
+  /** 逐条原因（不含“请按下面的提示修改”这类抬头），多张图汇总时使用 */
+  errors: string[];
+  constructor(message: string, errors: string[] = []) {
     super(message);
     this.name = 'SvgRejectedError';
+    this.errors = errors;
   }
+}
+
+/** sanitizeSvg 的可选项；不传时行为与独立 SVG 产物一致 */
+export interface SvgSanitizeOptions {
+  /** 嵌入 HTML 时使用：所有 id 及其引用加上这个前缀，避免同一页里多张图互相串用 */
+  idPrefix?: string;
+  /** 给每条错误和警告加的前缀，例如“第 2 张图（id=flow）：” */
+  label?: string;
 }
 
 export interface SvgSanitizeResult {
@@ -227,10 +238,13 @@ interface Ctx {
   useCount: number;
   textChars: number;
   viewBox: { x: number; y: number; w: number; h: number };
+  /** 错误与警告的统一前缀（多张图时指明是哪一张） */
+  label: string;
 }
 
 function pushError(ctx: Ctx, msg: string): void {
-  if (ctx.errors.length < MAX_ERRORS && !ctx.errors.includes(msg)) ctx.errors.push(msg);
+  const text = ctx.label + msg;
+  if (ctx.errors.length < MAX_ERRORS && !ctx.errors.includes(text)) ctx.errors.push(text);
 }
 
 const URL_LOCAL_RE = /url\(\s*(['"]?)#([A-Za-z][\w-]*)\1\s*\)/g;
@@ -465,7 +479,8 @@ function checkLayout(node: Node, env: TextEnv, ctx: Ctx): void {
 }
 
 function pushWarning(ctx: Ctx, msg: string): void {
-  if (ctx.warnings.length < MAX_WARNINGS && !ctx.warnings.includes(msg)) ctx.warnings.push(msg);
+  const text = ctx.label + msg;
+  if (ctx.warnings.length < MAX_WARNINGS && !ctx.warnings.includes(text)) ctx.warnings.push(text);
 }
 
 /** <use> 指向的元素里不能再有 <use>（防止嵌套展开成指数级） */
@@ -480,6 +495,17 @@ function checkUseTargets(root: Node, ctx: Ctx): void {
     const target = href ? byId.get(href.slice(1)) : undefined;
     if (target && containsUse(target)) pushError(ctx, `<use href="${href}"> 指向的元素里还有 <use>，不支持嵌套引用`);
   });
+}
+
+/** 给整棵树的 id 与对它们的引用（href="#x"、url(#x)）统一加前缀；只在校验通过后的树上做 */
+function prefixIds(node: Node, prefix: string): void {
+  node.attrs = node.attrs.map(([k, v]) => {
+    if (k === 'id') return [k, prefix + v] as [string, string];
+    if (k === 'href' && v.startsWith('#')) return [k, `#${prefix}${v.slice(1)}`] as [string, string];
+    if (/url\(/i.test(v)) return [k, v.replace(URL_LOCAL_RE, (_m, q: string, id: string) => `url(${q}#${prefix}${id}${q})`)] as [string, string];
+    return [k, v] as [string, string];
+  });
+  for (const c of node.children) if (typeof c !== 'string') prefixIds(c, prefix);
 }
 
 // ─────────────────────────── 序列化 ───────────────────────────
@@ -498,7 +524,7 @@ function serialize(node: Node, rootExtras: Array<[string, string]> | null): stri
 // ─────────────────────────── 入口 ───────────────────────────
 
 /** 解析、按白名单重建并校验一份 SVG 源码；不合格抛 SvgRejectedError（message 可直接退给模型） */
-export function sanitizeSvg(raw: string): SvgSanitizeResult {
+export function sanitizeSvg(raw: string, options: SvgSanitizeOptions = {}): SvgSanitizeResult {
   if (typeof raw !== 'string' || !raw.trim()) {
     throw new SvgRejectedError('svg 内容为空：请在 content 里给出完整的 <svg …>…</svg> 源码');
   }
@@ -507,7 +533,7 @@ export function sanitizeSvg(raw: string): SvgSanitizeResult {
   const tree = parseXml(raw);
   const ctx: Ctx = {
     errors: [], warnings: [], droppedAttrs: new Set(), ids: new Set(), refs: new Set(),
-    useCount: 0, textChars: 0, viewBox: { x: 0, y: 0, w: 0, h: 0 },
+    useCount: 0, textChars: 0, viewBox: { x: 0, y: 0, w: 0, h: 0 }, label: options.label || '',
   };
   const hasViewBox = findRootViewBox(tree, ctx);
   const clean = validate(ctx, tree, 0, true);
@@ -515,7 +541,7 @@ export function sanitizeSvg(raw: string): SvgSanitizeResult {
   if (clean) checkUseTargets(clean, ctx);
   if (ctx.errors.length > 0 || !clean || !hasViewBox) {
     const list = ctx.errors.length > 0 ? ctx.errors : ['svg 结构不合法'];
-    throw new SvgRejectedError(`SVG 未通过校验，请按下面的提示修改后重新调用：\n${list.map((e, i) => `${i + 1}. ${e}`).join('\n')}`);
+    throw new SvgRejectedError(`SVG 未通过校验，请按下面的提示修改后重新调用：\n${list.map((e, i) => `${i + 1}. ${e}`).join('\n')}`, list);
   }
 
   for (const id of ctx.refs) {
@@ -527,11 +553,83 @@ export function sanitizeSvg(raw: string): SvgSanitizeResult {
   checkLayout(clean, { fontSize: 16, anchor: 'start', transformed: false }, ctx);
 
   const { x, y, w, h } = ctx.viewBox;
-  const svg = serialize(clean, [
-    ['xmlns', SVG_NS],
-    ['viewBox', `${x} ${y} ${w} ${h}`],
-    ['width', String(w)],
-    ['height', String(h)],
-  ]);
+  if (options.idPrefix) prefixIds(clean, options.idPrefix);
+  // 嵌入网页时不写死宽高：按容器宽度缩放，但不超过画布原始宽度
+  const rootExtras: Array<[string, string]> = options.idPrefix
+    ? [['xmlns', SVG_NS], ['viewBox', `${x} ${y} ${w} ${h}`], ['width', '100%'], ['style', `max-width:${w}px;height:auto;display:block`], ['role', 'img']]
+    : [['xmlns', SVG_NS], ['viewBox', `${x} ${y} ${w} ${h}`], ['width', String(w)], ['height', String(h)]];
+  const svg = serialize(clean, rootExtras);
   return { svg, width: w, height: h, warnings: ctx.warnings };
+}
+
+// ─────────────────────────── 把若干张 SVG 嵌进 HTML ───────────────────────────
+
+export interface InlineSvgInput { id: string; content: string }
+
+const MAX_INLINE_SVGS = 12;
+const PLACEHOLDER_RE = /<!--\s*svg:([A-Za-z][\w-]*)\s*-->/g;
+
+/**
+ * HTML 产物里的 SVG 占位符替换：HTML 里写 <!--svg:某个id-->，对应的 SVG 源码放在 svgs 里。
+ * 每张图都走 sanitizeSvg（白名单重建），并给 id 加前缀后内联，所以同一页里多张图不会互相串用。
+ * 只处理占位符，不碰 HTML 里本来就手写的 <svg>——那些可能带脚本交互，不归这里管。
+ * 任何一张不合格就整体拒绝，所有图的原因一次性汇总返回，让模型一轮改完。
+ */
+export function inlineSvgsIntoHtml(html: string, svgs: InlineSvgInput[]): { html: string; warnings: string[] } {
+  const problems: string[] = [];
+  const warnings: string[] = [];
+  if (svgs.length > MAX_INLINE_SVGS) problems.push(`svgs 最多 ${MAX_INLINE_SVGS} 张，请精简`);
+
+  const byId = new Map<string, InlineSvgInput>();
+  svgs.slice(0, MAX_INLINE_SVGS).forEach((item, i) => {
+    const id = String(item?.id ?? '');
+    if (!/^[A-Za-z][\w-]{0,31}$/.test(id)) { problems.push(`第 ${i + 1} 张图的 id「${id}」不合法（字母开头，只含字母、数字、下划线、连字符，最长 32 位）`); return; }
+    if (byId.has(id)) { problems.push(`svgs 里 id「${id}」重复`); return; }
+    byId.set(id, { id, content: String(item?.content ?? '') });
+  });
+
+  // 占位符：每个必须有对应的图，且只能出现一次（同一张图内联两次会让 id 重复）
+  const seen = new Set<string>();
+  for (const m of html.matchAll(PLACEHOLDER_RE)) {
+    const id = m[1];
+    if (!byId.has(id)) problems.push(`HTML 里的占位符 <!--svg:${id}--> 在 svgs 里找不到对应的图`);
+    else if (seen.has(id)) problems.push(`占位符 <!--svg:${id}--> 出现了多次，每张图只能放一处；需要重复就给它另起一个 id`);
+    seen.add(id);
+  }
+  for (const id of byId.keys()) if (!seen.has(id)) warnings.push(`svgs 里的图「${id}」没有在 HTML 里用 <!--svg:${id}--> 放置，已忽略`);
+
+  const rendered = new Map<string, string>();
+  let order = 0;
+  for (const [id, item] of byId) {
+    if (!seen.has(id)) continue;
+    order++;
+    try {
+      const r = sanitizeSvg(item.content, { idPrefix: `${id}-`, label: `第 ${order} 张图（id=${id}）：` });
+      rendered.set(id, r.svg);
+      warnings.push(...r.warnings);
+    } catch (err) {
+      if (err instanceof SvgRejectedError) problems.push(...(err.errors.length > 0 ? err.errors : [`第 ${order} 张图（id=${id}）：${err.message}`]));
+      else throw err;
+    }
+  }
+  if (problems.length > 0) {
+    throw new SvgRejectedError(
+      `HTML 里的内联 SVG 未通过校验，请按下面的提示修改 svgs 或占位符后重新调用：\n${problems.map((e, i) => `${i + 1}. ${e}`).join('\n')}`,
+      problems
+    );
+  }
+  return { html: html.replace(PLACEHOLDER_RE, (_m, id: string) => rendered.get(id) ?? ''), warnings };
+}
+
+/** create_artifact 的 svgs 参数归一化：接受数组，也接受数组的 JSON 字符串（模型有时这样写）；没有就返回 undefined */
+export function parseInlineSvgsArg(raw: unknown): InlineSvgInput[] | undefined {
+  let v: unknown = raw;
+  if (typeof v === 'string') {
+    try { v = JSON.parse(v); } catch { return undefined; }
+  }
+  if (!Array.isArray(v) || v.length === 0) return undefined;
+  return v.map((x) => {
+    const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
+    return { id: String(o.id ?? ''), content: String(o.content ?? '') };
+  });
 }

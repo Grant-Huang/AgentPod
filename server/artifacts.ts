@@ -14,7 +14,7 @@ import {
 } from 'docx';
 import { buildEditorialDeck, type EditorialSlideInput } from './editorialDeck.ts';
 import { parsePptxInput, type PptxRequest } from './pptxRequest.ts';
-import { sanitizeSvg } from './svgSanitize.ts';
+import { inlineSvgsIntoHtml, sanitizeSvg, type InlineSvgInput } from './svgSanitize.ts';
 import type { GeneratedArtifact } from '../src/shared/types.ts';
 
 interface StoredArtifact {
@@ -224,6 +224,8 @@ export async function createArtifactFile(params: {
   title: string;
   fileName?: string;
   content?: string;
+  /** 仅 html：用占位符 <!--svg:id--> 放进页面的 SVG，服务端校验后内联 */
+  svgs?: InlineSvgInput[];
   sectionsJson?: string;
   slidesJson?: unknown;
   pptxRequest?: PptxRequest;
@@ -236,7 +238,7 @@ export async function createArtifactFile(params: {
   let mimeType: string;
   let finalFileName: string;
   let previewContent: string;
-  /** 仅 svg：净化时发现的布局 / 属性问题，随结果返回给模型，不拒绝 */
+  /** svg 与带内联图的 html：净化时发现的布局 / 属性问题，随结果返回给模型，不拒绝 */
   let warnings: string[] | undefined;
 
   if (params.format === 'markdown') {
@@ -250,8 +252,15 @@ export async function createArtifactFile(params: {
     const rawHtml =
       content ||
       `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><title>${params.title}</title></head><body><h1>${params.title}</h1></body></html>`;
-    previewContent = rawHtml;
-    buffer = Buffer.from(rawHtml, 'utf8');
+    let finalHtml = rawHtml;
+    // 带 svgs 时：占位符替换成校验过的内联 SVG；不合格抛 SvgRejectedError，原因退给模型一次改完
+    if (params.svgs && params.svgs.length > 0) {
+      const inlined = inlineSvgsIntoHtml(rawHtml, params.svgs);
+      finalHtml = inlined.html;
+      if (inlined.warnings.length > 0) warnings = inlined.warnings;
+    }
+    previewContent = finalHtml;
+    buffer = Buffer.from(finalHtml, 'utf8');
   } else if (params.format === 'svg') {
     // 不是“检查一下”：解析后按白名单重建再序列化，产物里只可能有白名单内的元素和属性。
     // 不合格抛 SvgRejectedError，原因由调用方原样退给模型让它改了重试。

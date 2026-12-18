@@ -884,7 +884,7 @@ function fixedBrandPptxTool(bodyCount: number): FunctionDeclaration {
 export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
   name: 'create_artifact',
   description:
-    'Create a downloadable artifact. For pptx prefer the deck object; use slidesJson for other PPTX features. For docx use sectionsJson or content; for markdown/html use content. For svg put one complete <svg viewBox="0 0 W H"> document in content: it is validated and rebuilt server-side, so only basic shapes, path, text/tspan, gradients, clipPath, marker, g/defs/use are kept; script, style, image, foreignObject, filter and external URLs are rejected. If the tool returns an error, fix exactly what it lists and call again; if it returns warnings, fix them and call again with the same title.',
+    'Create a downloadable artifact. For pptx prefer the deck object; use slidesJson for other PPTX features. For docx use sectionsJson or content; for markdown/html use content. For svg put one complete <svg viewBox="0 0 W H"> document in content: it is validated and rebuilt server-side, so only basic shapes, path, text/tspan, gradients, clipPath, marker, g/defs/use are kept; script, style, image, foreignObject, filter and external URLs are rejected. If the tool returns an error, fix exactly what it lists and call again; if it returns warnings, fix them and call again with the same title. For an html page that needs static infographics or flow diagrams, do not hand-write <svg> in content: put a placeholder <!--svg:ID--> where each figure goes and pass svgs [{id, content}], each content a complete <svg viewBox> document validated exactly like the svg format and inlined server-side (ids are prefixed automatically; each placeholder may appear once). Errors name the failing figure by id. Hand-written <svg> that scripts must manipulate (interactive charts) stays in content as before.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -903,6 +903,18 @@ export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
       content: {
         type: Type.STRING,
         description: 'Markdown, self-contained HTML5, or one complete <svg> document; for a structured PowerPoint use slidesJson.',
+      },
+      svgs: {
+        type: Type.ARRAY,
+        description: "Only for format 'html': figures placed at <!--svg:ID--> placeholders in content. Each item is {id, content}; content is one complete <svg viewBox=\"0 0 W H\"> document.",
+        items: {
+          type: Type.OBJECT,
+          properties: {
+            id: { type: Type.STRING, description: 'Letters, digits, _ or -, starting with a letter, up to 32 chars; unique within the call.' },
+            content: { type: Type.STRING, description: 'A complete <svg viewBox=...> document.' },
+          },
+          required: ['id', 'content'],
+        },
       },
       sectionsJson: {
         type: Type.STRING,

@@ -17,6 +17,7 @@ import type {
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
 import { createArtifactFile } from './artifacts.ts';
+import { parseInlineSvgsArg } from './svgSanitize.ts';
 import { pptxToolInput } from './pptxRequest.ts';
 import { runPool } from './concurrency.ts';
 import { getDagScript, MAX_MAP_ITEMS, type DagItem } from './dagScripts.ts';
@@ -1745,6 +1746,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
             title: String(call.args.title || dag.name),
             fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
             content: typeof call.args.content === 'string' ? call.args.content : allPriorText,
+            svgs: parseInlineSvgsArg(call.args.svgs),
             sectionsJson: typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
             slidesJson: pptxToolInput(call.args),
           });

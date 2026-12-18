@@ -28,6 +28,7 @@ import {
 } from '../src/shared/a2uiCharts.ts';
 import { parseScenarioComponent, type SnapshotResolver } from '../src/shared/scenarioShiftCapacity.ts';
 import { createArtifactFile } from './artifacts.ts';
+import { parseInlineSvgsArg } from './svgSanitize.ts';
 import { MEMORY_TOOL_HINT_RE, SOUL_TOOL_HINT_RE } from './cognitionIntent.ts';
 import {
   buildCognitivePromptBlocks,
@@ -1776,6 +1777,7 @@ export async function runHarnessSession(params: {
             title,
             fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
             content: typeof call.args.content === 'string' ? call.args.content : undefined,
+            svgs: parseInlineSvgsArg(call.args.svgs),
             sectionsJson:
               typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
             slidesJson: pptxToolInput(call.args),

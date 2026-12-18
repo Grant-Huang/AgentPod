@@ -13,7 +13,7 @@ import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
 import { fastRoute, isSvgDesignRequest } from '../server/exec/router.ts';
 import { shouldBypassSmallModelRouter } from '../server/harness.ts';
 import { listAllSkills } from '../server/skills.ts';
-import { estimateTextWidth, sanitizeSvg, SvgRejectedError } from '../server/svgSanitize.ts';
+import { estimateTextWidth, inlineSvgsIntoHtml, parseInlineSvgsArg, sanitizeSvg, SvgRejectedError } from '../server/svgSanitize.ts';
 
 /** 一个像样的最小流程图：胶囊 + 矩形 + 箭头 + 居中文字 */
 const FLOW = `<?xml version="1.0" encoding="UTF-8"?>
@@ -241,5 +241,122 @@ describe('路由：信息图 / 流程图走 SVG 技能', () => {
 
     const withTable = shouldBypassSmallModelRouter('画一张信息图', [{ tableName: '销量' } as never], [], skills, 0);
     assert.notDeepEqual(withTable?.matchedSkillIds, ['artifact-svg-design']);
+  });
+});
+
+// ─────────────────────────── HTML 里内联 SVG（占位符 + svgs 参数） ───────────────────────────
+
+const flow = (extra = '') =>
+  `<svg viewBox="0 0 200 100"><defs><marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto"><path d="M0 0L10 5L0 10z"/></marker><linearGradient id="g"><stop offset="0" stop-color="#fff"/><stop offset="1" stop-color="#ccc"/></linearGradient></defs><rect id="box" x="10" y="10" width="60" height="30" fill="url(#g)"/><line x1="70" y1="25" x2="150" y2="25" stroke="#333" marker-end="url(#ar)"/>${extra}</svg>`;
+
+describe('sanitizeSvg 选项：id 前缀与错误标签', () => {
+  it('idPrefix 同时改写 id、href、url(#…) 引用，并输出可缩放的根', () => {
+    const r = sanitizeSvg(
+      `<svg viewBox="0 0 100 100"><defs><linearGradient id="g"><stop offset="0" stop-color="#fff"/></linearGradient><rect id="r" width="5" height="5"/></defs><use href="#r"/><rect width="9" height="9" fill="url(#g)"/></svg>`,
+      { idPrefix: 'a-' }
+    );
+    assert.ok(r.svg.includes('id="a-g"') && r.svg.includes('id="a-r"'));
+    assert.ok(r.svg.includes('href="#a-r"') && r.svg.includes('url(#a-g)'));
+    assert.ok(r.svg.includes('width="100%"') && r.svg.includes('max-width:100px'));
+    assert.ok(!/ height="100"/.test(r.svg));
+  });
+
+  it('label 会加在每一条错误前面，errors 列表可单独取出', () => {
+    try {
+      sanitizeSvg('<svg viewBox="0 0 100 100"><script>1</script></svg>', { label: '第 2 张图（id=x）：' });
+      assert.fail('应当抛错');
+    } catch (e) {
+      assert.ok(e instanceof SvgRejectedError);
+      assert.ok(e.errors.length > 0 && e.errors.every((m) => m.startsWith('第 2 张图（id=x）：')));
+    }
+  });
+});
+
+describe('inlineSvgsIntoHtml：占位符替换', () => {
+  const page = (body: string) => `<!doctype html><html><body>${body}</body></html>`;
+
+  it('多张图都带同名 id 也不会串：各自加前缀，占位符被替换，其余 HTML 原样保留', () => {
+    const html = page('<h1>说明</h1><!--svg:a--><p>中间</p><!-- svg:b -->');
+    const r = inlineSvgsIntoHtml(html, [{ id: 'a', content: flow() }, { id: 'b', content: flow() }]);
+    assert.ok(r.html.includes('<h1>说明</h1>') && r.html.includes('<p>中间</p>'));
+    assert.ok(!r.html.includes('<!--svg:') && !r.html.includes('svg:b'));
+    assert.ok(r.html.includes('id="a-ar"') && r.html.includes('id="b-ar"'));
+    assert.ok(r.html.includes('url(#a-g)') && r.html.includes('url(#b-g)'));
+    // 每个 id 在整页里只出现一次
+    const ids = [...r.html.matchAll(/ id="([^"]+)"/g)].map((m) => m[1]);
+    assert.equal(new Set(ids).size, ids.length);
+  });
+
+  it('只处理占位符：HTML 里手写的 <svg>（可能被脚本操作）原样保留', () => {
+    const hand = '<svg id="chart" viewBox="0 0 10 10" onclick="x()"><rect class="bar" width="1" height="1"/></svg>';
+    const r = inlineSvgsIntoHtml(page(`${hand}<!--svg:a-->`), [{ id: 'a', content: flow() }]);
+    assert.ok(r.html.includes(hand));
+  });
+
+  it('占位符没有对应的图、占位符重复、svgs 里 id 不合法或重复：一次性全部列出', () => {
+    try {
+      inlineSvgsIntoHtml(page('<!--svg:a--><!--svg:a--><!--svg:ghost-->'), [
+        { id: 'a', content: flow() }, { id: 'a', content: flow() }, { id: '1bad', content: flow() },
+      ]);
+      assert.fail('应当抛错');
+    } catch (e) {
+      assert.ok(e instanceof SvgRejectedError);
+      const m = e.message;
+      assert.ok(m.includes('ghost') && m.includes('多次') && m.includes('重复') && m.includes('不合法'));
+    }
+  });
+
+  it('某几张图不合格：按图指明原因，其他合格的不影响汇总，且整体拒绝', () => {
+    try {
+      inlineSvgsIntoHtml(page('<!--svg:ok--><!--svg:bad1--><!--svg:bad2-->'), [
+        { id: 'ok', content: flow() },
+        { id: 'bad1', content: '<svg viewBox="0 0 10 10"><script>1</script></svg>' },
+        { id: 'bad2', content: '<svg><rect width="1" height="1"/></svg>' },
+      ]);
+      assert.fail('应当抛错');
+    } catch (e) {
+      assert.ok(e instanceof SvgRejectedError);
+      assert.ok(e.message.includes('id=bad1') && e.message.includes('id=bad2'));
+      assert.ok(!e.message.includes('id=ok'));
+      assert.ok(e.message.includes('svgs'));
+    }
+  });
+
+  it('没用到的图只给警告；图的警告带上第几张与 id；超过 12 张拒绝', () => {
+    const r = inlineSvgsIntoHtml(page('<!--svg:a-->'), [
+      { id: 'a', content: '<svg viewBox="0 0 100 100"><text x="90" y="50" font-size="20">超出画布的一行很长的文字</text></svg>' },
+      { id: 'unused', content: flow() },
+    ]);
+    assert.ok(r.warnings.some((w) => w.startsWith('第 1 张图（id=a）：')));
+    assert.ok(r.warnings.some((w) => w.includes('unused')));
+    const many = Array.from({ length: 13 }, (_, i) => ({ id: `f${i}`, content: flow() }));
+    assert.throws(() => inlineSvgsIntoHtml(page(''), many), /最多 12/);
+  });
+
+  it('替换内容里的 $ 符号不会被当作替换模式', () => {
+    const r = inlineSvgsIntoHtml(page('<!--svg:a-->'), [{ id: 'a', content: '<svg viewBox="0 0 100 100"><text x="5" y="20" font-size="12">$&amp; $1 $$</text></svg>' }]);
+    assert.ok(r.html.includes('$&amp; $1 $$'));
+  });
+});
+
+describe('parseInlineSvgsArg 与 createArtifactFile(html + svgs)', () => {
+  it('数组与数组的 JSON 字符串都接受，空或坏输入返回 undefined', () => {
+    assert.equal(parseInlineSvgsArg(undefined), undefined);
+    assert.equal(parseInlineSvgsArg('不是 json'), undefined);
+    assert.equal(parseInlineSvgsArg([]), undefined);
+    assert.deepEqual(parseInlineSvgsArg('[{"id":"a","content":"<svg/>"}]'), [{ id: 'a', content: '<svg/>' }]);
+    assert.deepEqual(parseInlineSvgsArg([{ id: 'a' }]), [{ id: 'a', content: '' }]);
+  });
+
+  it('html 产物：预览与下载内容都是替换后的完整页面；不合格抛错；不带 svgs 时与原来一致', async () => {
+    const html = '<!doctype html><html><body><h1>t</h1><!--svg:a--></body></html>';
+    const ok = await createArtifactFile({ format: 'html', title: '页', content: html, svgs: [{ id: 'a', content: flow() }] });
+    assert.ok(ok.previewContent?.includes('id="a-ar"') && !ok.previewContent?.includes('<!--svg:a-->'));
+    await assert.rejects(
+      createArtifactFile({ format: 'html', title: '页', content: html, svgs: [{ id: 'a', content: '<svg viewBox="0 0 9 9"><script/></svg>' }] }),
+      /id=a/
+    );
+    const plain = await createArtifactFile({ format: 'html', title: '页', content: html });
+    assert.equal(plain.previewContent, html);
   });
 });
