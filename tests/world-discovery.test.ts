@@ -64,7 +64,7 @@ async function startSingleWorldServer(omit?: string) {
   };
 }
 
-async function startGenericExternalMcpServer(opts?: { title?: string; tools?: object[]; resources?: object[] }) {
+async function startGenericExternalMcpServer(opts?: { name?: string; title?: string; tools?: object[]; resources?: object[] }) {
   let calledTools = 0;
   const server = http.createServer((req, res) => {
     const chunks: Buffer[] = [];
@@ -76,7 +76,7 @@ async function startGenericExternalMcpServer(opts?: { title?: string; tools?: ob
         res.writeHead(200, { 'content-type': 'application/json' }).end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
       switch (rpc.method) {
         case 'initialize':
-          return reply({ protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: 'acme-crm-mcp', title: opts?.title ?? 'ACME CRM MCP', version: '2.1.0' } });
+          return reply({ protocolVersion: rpc.params.protocolVersion, capabilities: {}, serverInfo: { name: opts?.name ?? 'acme-crm-mcp', title: opts?.title ?? 'ACME CRM MCP', version: '2.1.0' } });
         case 'notifications/initialized':
           return void res.writeHead(202).end();
         case 'tools/list':
@@ -345,6 +345,7 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
 
   it('方案 A 的业务域猜测只看通用业务词，不看系统名：服务名叫 Odoo 但工具没有业务词时不猜 erp', async () => {
     const ext = await startGenericExternalMcpServer({
+      name: 'odoo-connector',
       title: 'Odoo Connector',
       resources: [],
       tools: [
@@ -357,7 +358,14 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
       ],
     });
     try {
-      const res = await post('/api/world/mcp/discover', { url: ext.url });
+      const res = await post('/api/world/mcp/discover', {
+        url: ext.url,
+        settings: {
+          lightweight: { provider: 'local', modelId: 'offline-test', baseUrl: 'http://127.0.0.1:9/v1' },
+          escalation: { provider: 'local', modelId: 'offline-test', baseUrl: 'http://127.0.0.1:9/v1' },
+          autoEscalate: false,
+        },
+      });
       assert.equal(res.status, 200);
       assert.deepEqual(
         res.body.summary.suggestedDomains.map((d: any) => d.id),
@@ -431,6 +439,44 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
     assert.equal((await post('/api/world/connect', { world: { id: 'x', label: 'x', url: 'https://169.254.169.254/mcp' } })).status, 400);
     assert.equal((await post('/api/world/mcp/discover', { url: 'https://metadata.google.internal/mcp' })).status, 400);
     assert.equal((await post('/api/world/mcp/discover', { url: 'http://example.com/mcp' })).status, 400);
+  });
+
+  it('探测鉴权提示：区分环境变量未设置、未填令牌 401 与令牌错误 401，overview 只返回布尔状态', async () => {
+    const prevMom = process.env.MOM_MCP_TOKEN;
+    delete process.env.MOM_MCP_TOKEN;
+    const world = await startSingleWorldServer();
+    try {
+      const ovFalse = await fetch(`${apiUrl}/api/world/overview`).then((r) => r.json() as any);
+      assert.equal(ovFalse.defaultTokenConfigured, false);
+
+      // 1) 传了未配置的 tokenEnv 且未填 token：直接提示环境变量未设置，且不回显变量名
+      const unsetEnvRes = await post('/api/world/probe', { url: `${world.baseUrl}/mcp`, tokenEnv: 'MOM_MCP_TOKEN' });
+      assert.equal(unsetEnvRes.status, 502);
+      assert.match(unsetEnvRes.body.error, /环境变量未设置/);
+      assert.ok(!unsetEnvRes.body.error.includes('MOM_MCP_TOKEN'));
+
+      // 2) 未填 token 也未填 tokenEnv，对方回 401：提示需要填写访问令牌（而非让用户去核对 tokenEnv）
+      const noTokRes = await post('/api/world/probe', { url: `${world.baseUrl}/mcp` });
+      assert.equal(noTokRes.status, 502);
+      assert.match(noTokRes.body.error, /请填写访问令牌/);
+
+      // 3) 填了错误的 token，对方回 401：保留凭据被拒绝提示
+      const badTokRes = await post('/api/world/probe', { url: `${world.baseUrl}/mcp`, token: 'wrong_token' });
+      assert.equal(badTokRes.status, 502);
+      assert.match(badTokRes.body.error, /HTTP 401/);
+      assert.match(badTokRes.body.error, /拒绝了访问凭据/);
+
+      // 4) 配好 MOM_MCP_TOKEN 后 overview 返回 true 且不泄漏变量名或值
+      process.env.MOM_MCP_TOKEN = TOKEN;
+      const ovTrue = await fetch(`${apiUrl}/api/world/overview`).then((r) => r.json() as any);
+      assert.equal(ovTrue.defaultTokenConfigured, true);
+      const serialized = JSON.stringify(ovTrue);
+      assert.ok(!serialized.includes('MOM_MCP_TOKEN') && !serialized.includes(TOKEN));
+    } finally {
+      if (prevMom === undefined) delete process.env.MOM_MCP_TOKEN;
+      else process.env.MOM_MCP_TOKEN = prevMom;
+      await world.close();
+    }
   });
 });
 

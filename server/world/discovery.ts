@@ -118,6 +118,28 @@ function toDiscoveredWorldFromCaps(
   };
 }
 
+function resolveDiscoveryToken(params: { token?: string; tokenEnv?: string }): string | undefined {
+  const direct = params.token?.trim();
+  if (direct) return direct;
+  const envName = params.tokenEnv?.trim();
+  if (!envName) return undefined;
+  const fromEnv = resolveWorldToken(envName);
+  if (!fromEnv) {
+    throw new WorldError(
+      'WORLD_UNAVAILABLE',
+      '访问令牌所需的环境变量未设置：请直接在「访问令牌」中填写，或先在服务端配置对应环境变量',
+    );
+  }
+  return fromEnv;
+}
+
+function normalizeDiscoveryAuthError(err: unknown, hasToken: boolean): unknown {
+  if (!hasToken && err instanceof WorldError && err.message.includes('HTTP 401')) {
+    return new WorldError('WORLD_UNAVAILABLE', '目标服务需要访问凭据（HTTP 401）：请填写访问令牌后再探测');
+  }
+  return err;
+}
+
 /**
  * 发现一个 World Protocol 世界：握手后调用 world.describe 读取能力卡片。
  * 一个入口地址对应一个世界；对方没有实现 world.describe 时抛错，由调用方决定是否按通用 MCP 处理。
@@ -128,11 +150,15 @@ export async function discoverWorld(params: {
   tokenEnv?: string;
 }): Promise<WorldDiscoveryResult> {
   const entryUrl = assertValidUrl(params.url);
-  const token = params.token?.trim() || resolveWorldToken(params.tokenEnv?.trim());
+  const token = resolveDiscoveryToken(params);
 
   let caller: McpHttpCaller | null = null;
   try {
-    caller = await McpHttpCaller.connect(entryUrl, { token, requestTimeoutMs: DISCOVERY_TIMEOUT_MS });
+    try {
+      caller = await McpHttpCaller.connect(entryUrl, { token, requestTimeoutMs: DISCOVERY_TIMEOUT_MS });
+    } catch (e) {
+      throw normalizeDiscoveryAuthError(e, Boolean(token));
+    }
     const serverInfo = caller.getServerInfo();
     const toolNames = await caller.listTools();
     if (!toolNames.includes('world.describe')) {
@@ -289,6 +315,7 @@ async function summarizeWithAgent(
         '你是 AgentPod 的外部系统集成架构助手。',
         '请根据只读拉取到的 MCP 元数据，严格依据输入事实输出 JSON 总结（禁止编造不存在的工具、字段或数据）。',
         '必须遵守：MCP 的 readOnlyHint 只是服务端自述，不是安全保证；若未实现 world.describe / world.observe，须指明缺少 World Protocol 契约（能力卡片、来源指纹、时间基 time_base、引用校验）。',
+        '业务域推断（suggestedDomains）只看工具与资源实际涉及的业务操作词，禁止仅凭系统名或品牌名（如 Odoo、SAP、Salesforce）猜测业务域；若工具与资源没有明确业务域关键词，必须归类为 other。',
         '返回合法 JSON 对象，字段如下：',
         '{',
         '  "systemOverview": "一句话概括这个 MCP 服务代表什么系统与核心用途",',
@@ -358,7 +385,7 @@ export async function discoverExternalMcp(params: {
   gatewaySettings?: GatewaySettings;
 }): Promise<ExternalMcpDiscoveryResult> {
   const url = assertValidUrl(params.url);
-  const token = params.token?.trim() || resolveWorldToken(params.tokenEnv?.trim());
+  const token = resolveDiscoveryToken(params);
 
   let caller: McpHttpCaller | null = null;
   let serverInfo: ExternalMcpDiscoveryResult['serverInfo'] = null;
@@ -367,7 +394,11 @@ export async function discoverExternalMcp(params: {
   let prompts: McpPromptInfo[] = [];
 
   try {
-    caller = await McpHttpCaller.connect(url, { token, requestTimeoutMs: DISCOVERY_TIMEOUT_MS });
+    try {
+      caller = await McpHttpCaller.connect(url, { token, requestTimeoutMs: DISCOVERY_TIMEOUT_MS });
+    } catch (e) {
+      throw normalizeDiscoveryAuthError(e, Boolean(token));
+    }
     serverInfo = caller.getServerInfo();
     rawTools = await caller.listDetailedTools();
     [resources, prompts] = await Promise.all([caller.listResources(), caller.listPrompts()]);
@@ -410,7 +441,7 @@ export async function probeExternalSystem(params: {
   gatewaySettings?: GatewaySettings;
 }): Promise<ProbeExternalSystemResult> {
   const url = assertValidUrl(params.url);
-  const token = params.token?.trim() || resolveWorldToken(params.tokenEnv?.trim());
+  const token = resolveDiscoveryToken(params);
 
   let caller: McpHttpCaller | null = null;
   let serverInfo: ExternalMcpDiscoveryResult['serverInfo'] = null;
@@ -428,7 +459,7 @@ export async function probeExternalSystem(params: {
     isWorld = rawTools.some((t) => t.name === 'world.describe');
     if (!isWorld) [resources, prompts] = await Promise.all([caller.listResources(), caller.listPrompts()]);
   } catch (e) {
-    connectError = e;
+    connectError = normalizeDiscoveryAuthError(e, Boolean(token));
   } finally {
     await caller?.close().catch(() => {});
   }
