@@ -46,7 +46,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 5. 多格式产物工坊 (`server/artifacts.ts`)
 - 支持调用 `create_artifact` 在服务端真实打包生成并预览/下载四类产物：
-  - **Markdown (`.md`)**：自动排版元信息、对比表格、Mermaid 架构/流程图与检查清单。
+  - **Markdown (`.md`)**：自动排版元信息、对比表格、内容适合时配 Mermaid 流程/架构图（提示词内置语法规则）与检查清单。
   - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，支持弹窗实时预览。
   - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，可校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
 
@@ -269,6 +269,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │   ├── cognitionIntent.ts     # 「记住 / 调整身份」类请求的意图规则（路由与工具门控共用）
 │   ├── judge.ts               # A/B 对比评测模型与数字/证据机检打分
 │   ├── compareGuard.ts        # A/B 对比会话只读写入拦截护栏
+│   ├── mermaidRules.ts        # Mermaid 语法规则（注入技能/DAG/通用提示词，约束模型只写 flowchart/sequenceDiagram/mindmap）
 │   ├── concurrency.ts         # 有限并发执行辅助
 │   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁桥接调用
 │   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整
@@ -317,7 +318,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── ChatHistorySidebar.tsx       # 会话与工作桌面双模导航、置顶/归档与 Token 统计
 │       ├── HeaderToast.tsx              # 页眉悬浮 Toast（设置与各工作区/弹窗错误信息统一展示）
 │       ├── UserProfileModal.tsx         # 个人空间与登录/同步状态弹窗
-│       ├── MermaidBlock.tsx             # Mermaid 图表实时渲染（语法错误时回退为原文）
+│       ├── MermaidBlock.tsx             # Mermaid 图表实时渲染（语法错误时回退为原文并提示“图表语法有误”）
 │       └── mermaidConfig.ts             # Mermaid 初始化配置（关闭自带错误图，避免错误图残留在页面）
 └── docs/
     ├── DESIGN_CHARTER.md                  # 设计宪章：已落实的 12 条设计原则（总纲）

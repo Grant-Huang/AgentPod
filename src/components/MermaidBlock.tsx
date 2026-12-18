@@ -61,9 +61,17 @@ export function MermaidBlock({
 
   if (failed || !svg) {
     return (
-      <pre className="my-2 p-3 rounded-lg border border-slate-200 bg-slate-50 text-xs font-mono text-slate-700 overflow-x-auto">
-        {code}
-      </pre>
+      <div className="my-2">
+        {failed && (
+          // 明确告诉用户这是图表语法错误而不是页面坏了；原文照常显示，方便复制修改
+          <div data-testid="mermaid-failed-hint" className="mb-1 text-[11px] text-amber-700">
+            图表语法有误，已显示原文
+          </div>
+        )}
+        <pre className="p-3 rounded-lg border border-slate-200 bg-slate-50 text-xs font-mono text-slate-700 overflow-x-auto">
+          {code}
+        </pre>
+      </div>
     );
   }
 

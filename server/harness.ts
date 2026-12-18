@@ -53,6 +53,7 @@ import { GapEvidenceCollector, hasConfiguredWorlds, ReferenceLedger, runRecordGa
 import { SnapshotLedger } from './world/snapshotLedger.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
+import { MERMAID_SYNTAX_BRIEF } from './mermaidRules.ts';
 import {
   GatewayHttpError,
   type GatewayTurnMessage,
@@ -637,7 +638,7 @@ ${docsSection}${registryHint}
 ${describeToday()}
 ## 输出规范
 1. 查新闻先调 \`web_search\`（检索词写明具体年月）；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
-2. 文档深度解析、外部世界(MES/APS/工单)与运营数据洞察可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart（支持 26 种制造/精益/通用图型：如 \`pareto\` / \`waterfall\` / \`spc_control\` / \`heatmap\` / \`gauge\` / \`yamazumi\` / \`histogram\` / \`dumbbell\` / \`boxplot\` / \`quadrant\` / \`gantt\` / \`treemap\` / \`tornado\` / \`vsm\` / \`andon\` / \`sankey\`）、\`\`\`composite、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论与数字须来自真实工具结果或原文并标注出处。
+2. 文档深度解析、外部世界(MES/APS/工单)与运营数据洞察可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart（支持 26 种制造/精益/通用图型：如 \`pareto\` / \`waterfall\` / \`spc_control\` / \`heatmap\` / \`gauge\` / \`yamazumi\` / \`histogram\` / \`dumbbell\` / \`boxplot\` / \`quadrant\` / \`gantt\` / \`treemap\` / \`tornado\` / \`vsm\` / \`andon\` / \`sankey\`）、\`\`\`composite、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论与数字须来自真实工具结果或原文并标注出处。内嵌 mermaid 时：${MERMAID_SYNTAX_BRIEF}
 3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。
 4. 外部系统数据（工单、设备、事件等）只能通过 \`world_list\` / \`world_describe\` / \`world_observe\` / \`world_poll\` / \`world_query\` 读取（均为只读）：先 \`world_list\` 取世界 ID，需要了解有什么数据、字段含义、缺什么时用 \`world_describe\`，不得编造对象 ID、字段或游标；事件按 id 去重；来源不可用就如实告知，不要用记忆或猜测代替。引用外部数据时说明来源（工具结果里的 source）；卡片里标为 not_connected 的数据就是没接入，直接告诉用户缺什么，不要拿别的数据替代；不同世界的记录只有「标识符类型相同且值完全相等」才算同一个业务实体，不得按名称相近来关联；null 表示缺证据，不等于 0。\`world_query\` 用于卡片里 kind 为 query 的命名查询：参数按卡片声明传入，带 from_operation 的是「引用型参数」，值必须原样取自那个操作的返回，不得编造，也不得把用户给的工单号当引用；结果里的 as_of 是观测时间，回答必须写明，快照数据不得说成实时；按 scope 说明公开范围、时间窗和执行方式，未公开值不推断；未验证限制、缺失、截断或分页须披露，局部证据不得说成全厂。回包顶层或 data 里带 time_base，或卡片字段的 meaning / unit 写明了时间基（例如「按运行虚拟分钟计」「墙钟」「UTC」）时，回答在引用这些数字的地方必须原样写出这个时间基：不要把虚拟分钟换算成日期或时刻，不要补上卡片没有给出的时区，换算不了就如实给出原值和单位，用户追问实际日期时说明数据只有运行内的时间、没有日历日期，不得编造；maturity 不是 verified 的查询要说明数据未经验证；错误码 NOT_VISIBLE 表示「不存在或无权查看」（服务端刻意不区分），不要猜是哪种、不要换着编号反复试，也不要当成数据缺口。
 5. 班次产能 / 人员配置试算：只有当某项 \`world_query\` 的结果里带 \`snapshot_id\`（世界声明它返回试算快照）才能做。完整快照和当前实际分配由服务端保存，你看不到也不需要复述；用 \`emit_report_ui\` 的 \`scenario\` 组件，只填 \`snapshotId\` 和要试的改动（scenarioJson：各工序人数等）。没有 snapshot_id、或结果说没有当前实际分配，就不要做试算，如实告诉用户缺什么（可 \`record_gap\`）。试算结果是按名义节拍和标准工时的稳态估算，不是实际产出预测，别说成「一定能产出」。

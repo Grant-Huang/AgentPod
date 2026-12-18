@@ -48,6 +48,7 @@
 | F-DATA-02 | 多格式文档解析（txt/md/docx/pptx/pdf/csv/json/html），PDF 无文本层明确报错 | `server/docParser.ts` | `tests/doc-skill.test.ts`、`tests/pdf-parse.test.ts` | A |
 | F-DATA-03 | 联网检索与新闻链路、限流回退 | `server/search.ts` | `tests/search.test.ts`、`tests/news-flow.test.ts`、`tests/news-resilience.test.ts` | A；真实 Tavily 调用 C |
 | F-DATA-04 | 多格式产物打包与预览。PPTX 支持 Editorial Deck、Brand Deck、多区正文和品牌首尾页，校验结构与页数，并读取所选 PDF 页的指标及分组 Logo | `server/artifacts.ts`、`server/editorialDeck.ts`、`server/pptxRequest.ts`、`server/pptxPdfSources.ts` | `tests/editorial-deck.test.ts`、`tests/sandbox.test.ts` | A（PPTX 会话工具与文件结构）；B（LibreOffice 样张） |
+| F-DATA-05 | Mermaid 图表：提示词内置语法规则（只写 flowchart/sequenceDiagram/mindmap，含标点的节点文字加双引号，时间线用表格或 `chart` 的 gantt），技能/DAG 不再强制画图；前端渲染失败时显示原文并提示“图表语法有误”，且不再向页面泄漏 Mermaid 自带的错误图 | `server/mermaidRules.ts`、`server/skills.ts`、`server/harness.ts`、`server/dagEngine.ts`、`src/components/MermaidBlock.tsx`、`src/components/mermaidConfig.ts` | `tests/mermaid-rules.test.ts`、`tests/mermaid-config.test.ts` | A（提示词注入点、配置）；B（真实 `MermaidBlock` 在 Chromium 里：错误图不泄漏、提示条出现）；**提示词规则对真实模型的实际效果 C，未测**（见 PR 说明里的小实验，样本小，仅为倾向） |
 
 ## 5. 技能、工具、DAG、治理
 
