@@ -1581,12 +1581,22 @@ export async function invokeGatewayModel(params: {
   try {
   for (let attempt = 0; ; attempt++) {
     guard.arm(modelFirstByteMs(), 'first_byte');
-    res = await fetch(`${baseUrl}/chat/completions`, {
-      method: 'POST',
-      headers,
-      body: JSON.stringify(body),
-      signal: reqSignal,
-    });
+    try {
+      res = await fetch(`${baseUrl}/chat/completions`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify(body),
+        signal: reqSignal,
+      });
+    } catch (err) {
+      // 用户取消 / 任务总超时 / 无响应看门狗触发的中止是预期情况，不当作连接故障记日志
+      if (!reqSignal.aborted) {
+        console.warn(
+          `[gateway] ${endpoint.provider}/${endpoint.modelId} fetch failed: ${err instanceof Error ? err.message : String(err)}`
+        );
+      }
+      throw err;
+    }
     if (res.ok) {
       // 服务端忽略了 stream、直接回 JSON 的情况照旧按一次性响应处理（对外部服务的容错）
       if (useStream && (res.headers.get('content-type') || '').includes('text/event-stream')) {
@@ -1626,6 +1636,9 @@ export async function invokeGatewayModel(params: {
   }
 
   if (!res.ok) {
+    console.warn(
+      `[gateway] ${endpoint.provider}/${endpoint.modelId} HTTP ${res.status}: ${errText.slice(0, 180)}`
+    );
     const retryAfterMs =
       res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after'), errText) : undefined;
     const code = extractErrorCode(errText);

@@ -192,6 +192,7 @@ export function ExecutionTraceAccordion({
             </div>
           )}
           {traces.map((t) => {
+            const isItemRunning = t.status === 'running' && isStreaming;
             const metaParts = [
               t.tokens !== undefined && t.tokens > 0
                 ? `消耗 ${t.tokens.toLocaleString('zh-CN')} tokens`
@@ -204,13 +205,15 @@ export function ExecutionTraceAccordion({
               <div key={t.id} className="text-xs space-y-1">
                 <div className="flex items-center justify-between gap-2 text-slate-700">
                   <div className="flex items-center gap-2 min-w-0">
-                    {t.status === 'running' ? (
+                    {isItemRunning ? (
                       <Loader2
                         className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0"
                         strokeWidth={1.5}
                       />
                     ) : t.status === 'error' ? (
                       <AlertCircle className="w-3.5 h-3.5 text-red-600 shrink-0" strokeWidth={1.5} />
+                    ) : t.status === 'running' ? (
+                      <AlertCircle className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
                     ) : t.kind === 'escalation' ? (
                       <ShieldAlert
                         className="w-3.5 h-3.5 text-amber-600 shrink-0"
@@ -255,12 +258,16 @@ export function ExecutionTraceAccordion({
                       />
                     )}
                     <span className={`font-medium truncate ${t.status === 'error' ? 'text-red-700' : ''}`}>
-                      {t.label}
+                      {t.status === 'running' && !isStreaming ? t.label.replace(/^正在/, '') : t.label}
                     </span>
                   </div>
-                  {t.status === 'running' ? (
+                  {isItemRunning ? (
                     <span className="font-mono text-[11px] text-blue-600 tabular-nums shrink-0">
                       进行中 · <ElapsedTime startedAt={t.startedAt} />
+                    </span>
+                  ) : t.status === 'running' ? (
+                    <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                      未完成
                     </span>
                   ) : (
                     metaParts.length > 0 && (

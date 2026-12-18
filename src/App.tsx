@@ -49,6 +49,12 @@ import { DesktopRemoveModal } from './components/DesktopRemoveModal';
 import { HeaderToast, type HeaderToastMessage } from './components/HeaderToast';
 import { ExecutionTraceAccordion } from './components/ExecutionTraceAccordion';
 import {
+  INTENT_LABELS,
+  closeRunningTraces,
+  reduceMessageWithStreamEvent,
+  stripProvisionalTaskAck,
+} from './shared/chatStreamReducer';
+import {
   getDesktopTabKey,
   type DesktopDesignConfig,
   type DesktopDesignRound,
@@ -83,7 +89,6 @@ import {
   type ExecutionState,
   type GatewaySettings,
   type GlobalUsageStats,
-  type IntentKind,
   type KeyConnectionStatus,
   type ModelTokenRecord,
   type ProviderStatus,
@@ -158,42 +163,6 @@ const CHAT_FONT_SCALE: Record<
     code: 'text-[13px]',
     table: 'text-[13px]',
   },
-};
-
-function toCompletedTraceLabel(label: string, ok = true): string {
-  const suffix = ok ? '已完成' : '失败';
-  let clean = label.trim();
-  if (!clean) return ok ? '执行已完成' : '执行失败';
-  if (
-    clean.endsWith('已完成') ||
-    clean.includes('已完成（') ||
-    clean.includes('已完成：') ||
-    clean.endsWith('失败') ||
-    clean.includes('失败（') ||
-    clean.includes('失败：')
-  ) {
-    return clean;
-  }
-  clean = clean.replace(/^正在/, '');
-  const modelParenMatch = clean.match(/^(.*?)(（[^）]+）)$/);
-  if (modelParenMatch) {
-    return `${modelParenMatch[1].trim()}${suffix}${modelParenMatch[2]}`;
-  }
-  const colonIdx = clean.indexOf('：');
-  if (colonIdx > 0 && colonIdx < 24) {
-    return `${clean.slice(0, colonIdx)}${suffix}${clean.slice(colonIdx)}`;
-  }
-  return `${clean}${suffix}`;
-}
-
-const INTENT_LABELS: Record<IntentKind, string> = {
-  excel_sql_analysis: 'Excel SQL 数据分析',
-  document_qa: '多文档上下文精读',
-  news_search: '实时新闻检索',
-  artifact_creation: '文档与网页产物生成',
-  session_summary: '历史会话总结',
-  general_qa: '通用智能问答',
-  custom_skill: '自定义技能工作流',
 };
 
 /**
@@ -310,7 +279,31 @@ function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
                 ? ('desktop_design' as const)
                 : ('single' as const),
           contextConfig: { ...DEFAULT_CONTEXT_CONFIG, ...(s.contextConfig || {}) },
-          messages: (s.messages || []).map((m) => ({ ...m, isStreaming: false })),
+          messages: (s.messages || []).map((m) => {
+            const activeBgTask = Boolean(m.taskId && (m.taskState === 'queued' || m.taskState === 'running'));
+            if (activeBgTask) return { ...m, isStreaming: false };
+            const hadInterruptedStream = Boolean(m.error || m.stopped || m.isStreaming);
+            const ok = m.taskState ? m.taskState === 'completed' : !hadInterruptedStream;
+            const stripped = stripProvisionalTaskAck(m.content);
+            const hasRichOutput =
+              stripped.trim().length > 0 ||
+              (m.surfaces?.length || 0) > 0 ||
+              (m.artifacts?.length || 0) > 0;
+            const staleContent =
+              m.taskState === 'failed' ||
+              m.taskState === 'cancelled' ||
+              (m.taskState === 'completed' && hasRichOutput) ||
+              hadInterruptedStream
+                ? stripped
+                : m.content;
+            return {
+              ...m,
+              isStreaming: false,
+              liveStatus: undefined,
+              content: staleContent,
+              traces: closeRunningTraces(m.traces, ok, m.error || m.taskDetail, false),
+            };
+          }),
           compareExperiments: s.compareExperiments?.map((e) => ({
             ...e,
             responseA: { ...e.responseA, isStreaming: false },
@@ -380,450 +373,6 @@ function loadInitialChatFontSize(): ChatFontSize {
     // Ignore
   }
   return 'sm';
-}
-
-/** 给新出现的“进行中”轨迹打开始时间戳（事件到达即开始），供动态耗时使用 */
-function reduceMessageWithStreamEvent(
-  m: ChatMessage,
-  event: StreamEvent,
-  onSkillInstalled?: () => void,
-  onDagSaved?: () => void,
-  onCognitionChanged?: () => void
-): ChatMessage {
-  const next = reduceMessageCore(m, event, onSkillInstalled, onDagSaved, onCognitionChanged);
-  if (!next.traces?.some((t) => t.status === 'running' && t.startedAt === undefined)) return next;
-  const now = Date.now();
-  return {
-    ...next,
-    traces: next.traces.map((t) =>
-      t.status === 'running' && t.startedAt === undefined ? { ...t, startedAt: now } : t
-    ),
-  };
-}
-
-function reduceMessageCore(
-  m: ChatMessage,
-  event: StreamEvent,
-  onSkillInstalled?: () => void,
-  onDagSaved?: () => void,
-  onCognitionChanged?: () => void
-): ChatMessage {
-  if (event.type === 'step') {
-    const traceId = event.traceId || `tr_step_${event.step}_${Date.now()}`;
-    const isDagStep = event.status.includes('DAG') || event.status.includes('字数预算');
-    const kind: ChatTraceItem['kind'] =
-      event.phase === 'route' ? 'route' : isDagStep ? 'dag' : 'model';
-    const existing = m.traces || [];
-    const idx = existing.findIndex((t) => t.id === traceId);
-    const nextItem: ChatTraceItem = {
-      id: traceId,
-      kind,
-      label: event.status,
-      status: 'running',
-      modelId: event.modelId,
-    };
-    const nextTraces =
-      idx >= 0
-        ? existing.map((t, i) => (i === idx ? { ...t, ...nextItem } : t))
-        : [...existing, nextItem];
-    return {
-      ...m,
-      liveStatus: event.status,
-      activeModel: event.modelId || m.activeModel,
-      traces: nextTraces,
-    };
-  }
-  if (event.type === 'step_done') {
-    return {
-      ...m,
-      traces: (m.traces || []).map((t) =>
-        t.id === event.traceId
-          ? {
-              ...t,
-              label: toCompletedTraceLabel(t.label, true),
-              status: 'done' as const,
-              ok: true,
-              detail: event.detail || t.detail,
-              durationMs: event.durationMs,
-              tokens: event.usage?.totalTokens ?? t.tokens,
-            }
-          : t
-      ),
-    };
-  }
-  if (event.type === 'route') {
-    const routeDetail = [
-      `编排结果: ${INTENT_LABELS[event.intent]}`,
-      event.matchedSkills?.length ? `命中技能: ${event.matchedSkills.join('、')}` : '',
-      event.reason || '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-
-    const existing = m.traces || [];
-    const idx = existing.findIndex((t) => t.id === 'trace_route');
-    const routeTrace: ChatTraceItem = {
-      id: 'trace_route',
-      kind: 'route',
-      label: `路由已完成（${event.modelId}）`,
-      status: 'done',
-      ok: true,
-      modelId: event.modelId,
-      detail: routeDetail,
-      durationMs: event.durationMs,
-      tokens: event.usage?.totalTokens,
-    };
-    const nextTraces =
-      idx >= 0
-        ? existing.map((t, i) => (i === idx ? routeTrace : t))
-        : [routeTrace, ...existing];
-
-    return {
-      ...m,
-      intent: event.intent,
-      matchedSkills: event.matchedSkills,
-      activeTier: event.tier,
-      activeProvider: event.provider,
-      activeModel: event.modelId,
-      liveStatus: `正在编排 ${INTENT_LABELS[event.intent]}（${event.modelId}）`,
-      traces: nextTraces,
-    };
-  }
-  if (event.type === 'tool_call') {
-    const isSkillTool =
-      event.tool === 'install_skill' ||
-      event.tool === 'import_skills_sh' ||
-      event.tool === 'update_skill';
-    const isDagTool = event.tool === 'create_dag' || event.tool === 'update_dag';
-    const kind: ChatTraceItem['kind'] =
-      event.tool === 'web_search'
-        ? 'search'
-        : event.tool === 'create_artifact'
-          ? 'artifact'
-          : isDagTool
-            ? 'dag'
-            : isSkillTool
-              ? 'skill'
-              : event.tool === 'save_memory'
-                ? 'memory'
-                : event.tool === 'propose_soul_update'
-                  ? 'soul'
-                  : event.tool === 'emit_report_ui'
-                    ? 'model'
-                    : event.tool === 'record_gap'
-                      ? 'gap'
-                      : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll' || event.tool === 'world_query'
-                        ? 'world'
-                        : 'sql';
-    const traceId = event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
-    const rawLabel = event.purpose || `正在执行 ${event.tool}`;
-    const isSyncUiEmit = event.tool === 'emit_report_ui';
-    const label = isSyncUiEmit ? toCompletedTraceLabel(rawLabel, true) : rawLabel;
-
-    return {
-      ...m,
-      liveStatus: rawLabel,
-      traces: [
-        ...(m.traces || []),
-        {
-          id: traceId,
-          kind,
-          label,
-          status: isSyncUiEmit ? 'done' : 'running',
-          ok: isSyncUiEmit ? true : undefined,
-          modelId: event.modelId,
-          sql: event.sql,
-        },
-      ],
-    };
-  }
-  if (event.type === 'tool_result') {
-    const isSkillTool =
-      event.tool === 'install_skill' ||
-      event.tool === 'import_skills_sh' ||
-      event.tool === 'update_skill';
-    const isDagTool = event.tool === 'create_dag' || event.tool === 'update_dag';
-    const kind: ChatTraceItem['kind'] =
-      event.tool === 'web_search'
-        ? 'search'
-        : event.tool === 'create_artifact'
-          ? 'artifact'
-          : isDagTool
-            ? 'dag'
-            : isSkillTool
-              ? 'skill'
-              : event.tool === 'save_memory'
-                ? 'memory'
-                : event.tool === 'propose_soul_update'
-                  ? 'soul'
-                  : event.tool === 'record_gap'
-                    ? 'gap'
-                    : event.tool === 'world_list' || event.tool === 'world_describe' || event.tool === 'world_observe' || event.tool === 'world_poll' || event.tool === 'world_query'
-                      ? 'world'
-                      : 'sql';
-    const fallbackLabel =
-      event.tool === 'web_search'
-        ? event.ok
-          ? '联网检索已完成'
-          : `检索失败: ${event.error || ''}`
-        : event.tool === 'create_artifact'
-          ? event.ok
-            ? '生成可下载文件已完成'
-            : `文件生成失败: ${event.error || ''}`
-          : event.tool === 'import_skills_sh'
-            ? event.ok
-              ? 'skills.sh 导入已完成'
-              : `导入失败: ${event.error || ''}`
-            : event.tool === 'update_skill'
-              ? event.ok
-                ? '技能调整已保存'
-                : `调整失败: ${event.error || ''}`
-              : event.tool === 'install_skill'
-                ? event.ok
-                  ? '自主创建 Skill 已完成'
-                  : `Skill 创建失败: ${event.error || ''}`
-                : event.tool === 'create_dag'
-                  ? event.ok
-                    ? '创建 DAG 工作流已完成'
-                    : `DAG 创建失败: ${event.error || ''}`
-                  : event.tool === 'update_dag'
-                    ? event.ok
-                      ? '更新 DAG 工作流已完成'
-                      : `DAG 更新失败: ${event.error || ''}`
-                    : event.tool === 'save_memory'
-                      ? event.ok
-                        ? '写入长期记忆已完成'
-                        : `记忆写入失败: ${event.error || ''}`
-                      : event.tool === 'propose_soul_update'
-                        ? event.ok
-                          ? '提交 Soul 宪章提案已完成'
-                          : `提案提交失败: ${event.error || ''}`
-                        : event.ok
-                          ? 'SQL 查询已完成'
-                          : `SQL 执行失败: ${event.error || ''}`;
-
-    const existing = m.traces || [];
-    const idx = event.traceId ? existing.findIndex((t) => t.id === event.traceId) : -1;
-    if (idx >= 0) {
-      const prev = existing[idx];
-      const updated: ChatTraceItem = {
-        ...prev,
-        label: event.blockedWrite
-          ? `对照实验已拦截：${event.blockedWrite}`
-          : toCompletedTraceLabel(prev.label, event.ok),
-        blockedWrite: event.blockedWrite ?? prev.blockedWrite,
-        gap: event.gap ?? prev.gap,
-        status: event.ok ? 'done' : 'error',
-        ok: event.ok,
-        detail: event.detail || event.error || prev.detail,
-        sql: event.sql || prev.sql,
-        durationMs: event.durationMs,
-        rowCount: event.rowCount,
-        tokens: event.usage?.totalTokens ?? prev.tokens,
-      };
-      return {
-        ...m,
-        traces: existing.map((t, i) => (i === idx ? updated : t)),
-      };
-    }
-
-    const trace: ChatTraceItem = {
-      id: event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`,
-      kind,
-      label: event.blockedWrite ? `对照实验已拦截：${event.blockedWrite}` : fallbackLabel,
-      blockedWrite: event.blockedWrite,
-      gap: event.gap,
-      status: event.ok ? 'done' : 'error',
-      detail: event.detail || event.error,
-      sql: event.sql,
-      ok: event.ok,
-      durationMs: event.durationMs,
-      rowCount: event.rowCount,
-      tokens: event.usage?.totalTokens,
-    };
-    return {
-      ...m,
-      traces: [...existing, trace],
-    };
-  }
-  if (event.type === 'escalation') {
-    const liveLabel = `正在升级强模型接管（${event.toModel}）`;
-    const trace: ChatTraceItem = {
-      id: `tr_esc_${Date.now()}`,
-      kind: 'escalation',
-      label: `升级强模型接管已完成（${event.toModel}）`,
-      status: 'done',
-      ok: true,
-      modelId: event.toModel,
-      detail: event.handoffSummary,
-    };
-    return {
-      ...m,
-      escalated: true,
-      activeTier: 'escalation',
-      activeProvider: event.toProvider,
-      activeModel: event.toModel,
-      liveStatus: liveLabel,
-      traces: [...(m.traces || []), trace],
-    };
-  }
-  if (event.type === 'text_delta') {
-    return {
-      ...m,
-      content: m.content + event.delta,
-    };
-  }
-  if (event.type === 'a2ui_surface') {
-    return {
-      ...m,
-      surfaces: [...(m.surfaces || []), event.surface],
-    };
-  }
-  if (event.type === 'artifact') {
-    return {
-      ...m,
-      artifacts: [...(m.artifacts || []), event.artifact],
-    };
-  }
-  if (event.type === 'sources') {
-    return {
-      ...m,
-      sources: event.items,
-    };
-  }
-  if (event.type === 'skill_installed') {
-    onSkillInstalled?.();
-    return {
-      ...m,
-      installedSkills: [...(m.installedSkills || []), event.skill],
-    };
-  }
-  if (event.type === 'dag_saved') {
-    onDagSaved?.();
-    return {
-      ...m,
-      savedDags: [...(m.savedDags || []), event.dag],
-    };
-  }
-  if (event.type === 'cognitive_context') {
-    return {
-      ...m,
-      cognitiveSummary: {
-        memoryCount: event.memoryCount,
-        memoryTokensEst: event.memoryTokensEst,
-        soulTokensEst: event.soulTokensEst,
-        tasteRulesCount: event.tasteRulesCount,
-      },
-    };
-  }
-  if (event.type === 'memory_saved') {
-    onCognitionChanged?.();
-    const existing = m.savedMemories || [];
-    const filtered = existing.filter((item) => item.id !== event.entry.id);
-    return {
-      ...m,
-      savedMemories: [...filtered, event.entry],
-    };
-  }
-  if (event.type === 'soul_proposed') {
-    onCognitionChanged?.();
-    const existing = m.soulProposals || [];
-    const filtered = existing.filter((item) => item.id !== event.proposal.id);
-    return {
-      ...m,
-      soulProposals: [...filtered, event.proposal],
-    };
-  }
-  if (event.type === 'suggestions') {
-    return {
-      ...m,
-      suggestions: event.items,
-    };
-  }
-  if (event.type === 'direct_route') {
-    const tierLabel =
-      event.target === 'complete' ? 'Direct 直接回答' : event.target === 'native' ? 'Native Agent' : 'Pi Agent';
-    const trace: ChatTraceItem = {
-      id: 'trace_direct_route',
-      kind: 'route',
-      label: `Direct 路由 → ${tierLabel}`,
-      status: 'done',
-      ok: true,
-      detail: `${event.reason} · 路由 ${event.routeMs}ms · 模型调用 ${event.modelCalls} 次`,
-      durationMs: event.routeMs,
-    };
-    return { ...m, traces: [trace, ...(m.traces || []).filter((t) => t.id !== trace.id)] };
-  }
-  if (event.type === 'task_created') {
-    return {
-      ...m,
-      taskId: event.task.taskId,
-      taskState: event.task.state,
-      taskTier: event.task.tier,
-      liveStatus: event.task.state === 'awaiting_approval' ? '等待审批' : '后台任务执行中',
-    };
-  }
-  if (event.type === 'approval_required') {
-    return { ...m, taskId: event.taskId, taskState: 'awaiting_approval', approvalReason: event.reason };
-  }
-  if (event.type === 'task_update') {
-    const terminal =
-      event.state === 'completed' || event.state === 'failed' || event.state === 'cancelled';
-    return {
-      ...m,
-      taskId: event.taskId,
-      taskState: event.state,
-      taskTier: event.tier,
-      taskDetail: event.detail,
-      isStreaming: terminal || event.state === 'awaiting_approval' ? false : true,
-      liveStatus: terminal ? undefined : m.liveStatus,
-      error: event.state === 'failed' && !m.error ? event.detail : m.error,
-    };
-  }
-  if (event.type === 'done') {
-    // 后台任务尚未结束时，Direct 的 done 不代表整条回复结束
-    const taskPending =
-      Boolean(m.taskId) &&
-      (m.taskState === 'queued' || m.taskState === 'running' || m.taskState === undefined);
-    return {
-      ...m,
-      isStreaming: taskPending ? true : false,
-      liveStatus: taskPending ? m.liveStatus : undefined,
-      escalated: event.escalated,
-      activeProvider: event.activeProvider,
-      activeModel: event.activeModel,
-      usage: event.usage,
-      traces: (m.traces || []).map((t) =>
-        t.status === 'running'
-          ? {
-              ...t,
-              label: toCompletedTraceLabel(t.label, t.ok ?? true),
-              status: 'done',
-              ok: t.ok ?? true,
-            }
-          : t
-      ),
-    };
-  }
-  if (event.type === 'error') {
-    return {
-      ...m,
-      isStreaming: false,
-      liveStatus: undefined,
-      error: event.message,
-      traces: (m.traces || []).map((t) =>
-        t.status === 'running'
-          ? {
-              ...t,
-              label: toCompletedTraceLabel(t.label, false),
-              status: 'error',
-              ok: false,
-            }
-          : t
-      ),
-    };
-  }
-  return m;
 }
 /**
  * 回答下方的「缺口 N」小标记：这次分析里，外部世界有哪些数据没有 / 读不到，被记进了本机缺口账本。
@@ -1131,7 +680,9 @@ function AssistantMessageView({
             {message.taskState === 'awaiting_approval' && message.approvalReason
               ? `（${message.approvalReason}）`
               : ''}
-            {message.taskState === 'failed' && message.taskDetail ? `：${message.taskDetail}` : ''}
+            {message.taskState === 'failed' && message.taskDetail && message.taskDetail !== message.error
+              ? `：${message.taskDetail}`
+              : ''}
           </span>
           <span className="flex items-center gap-3 shrink-0">
             {message.taskState === 'awaiting_approval' && (
@@ -2287,12 +1838,16 @@ export default function App() {
       const res = await fetch(`/api/tasks/${taskId}/stream?after=${after}`);
       if (res.status === 404) {
         // 服务端已没有这条任务（例如服务重启后记录丢失）：别让消息一直停在“执行中”
+        const lostMsg = '任务记录已不存在（服务可能已重启），无法恢复';
         update((m) => ({
           ...m,
+          content: stripProvisionalTaskAck(m.content),
           isStreaming: false,
           liveStatus: undefined,
           taskState: 'failed',
-          taskDetail: '任务记录已不存在（服务可能已重启），无法恢复',
+          taskDetail: lostMsg,
+          error: m.error || lostMsg,
+          traces: closeRunningTraces(m.traces, false, lostMsg),
         }));
         return;
       }
@@ -2332,7 +1887,14 @@ export default function App() {
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : '任务订阅中断';
-      update((m) => ({ ...m, isStreaming: false, error: msg }));
+      update((m) => ({
+        ...m,
+        content: stripProvisionalTaskAck(m.content),
+        isStreaming: false,
+        liveStatus: undefined,
+        error: msg,
+        traces: closeRunningTraces(m.traces, false, msg),
+      }));
     } finally {
       followingTasksRef.current.delete(taskId);
     }
@@ -2379,18 +1941,49 @@ export default function App() {
       void fetch(`/api/tasks/${taskId}`)
         .then(async (res) => {
           if (res.status === 404) {
+            const lostMsg = '任务记录已不存在（服务可能已重启），无法恢复';
             patchMessage(sessionId, msg.id, {
+              content: stripProvisionalTaskAck(msg.content),
+              isStreaming: false,
+              liveStatus: undefined,
               taskState: 'failed',
-              taskDetail: '任务记录已不存在（服务可能已重启），无法恢复',
+              taskDetail: lostMsg,
+              error: msg.error || lostMsg,
+              traces: closeRunningTraces(msg.traces, false, lostMsg, false),
             });
             return;
           }
           const { task } = (await res.json()) as { task: TaskRecord };
           taskSeqRef.current.set(taskId, task.lastEventSeq || 0);
           if (task.state === 'queued' || task.state === 'running') resume();
-          else patchMessage(sessionId, msg.id, { taskState: task.state, taskDetail: task.error });
+          else {
+            const ok = task.state === 'completed';
+            const stripped = stripProvisionalTaskAck(msg.content);
+            const hasRichOutput =
+              stripped.trim().length > 0 ||
+              (msg.surfaces?.length || 0) > 0 ||
+              (msg.artifacts?.length || 0) > 0;
+            patchMessage(sessionId, msg.id, {
+              content:
+                task.state === 'failed' || task.state === 'cancelled' || (ok && hasRichOutput)
+                  ? stripped
+                  : msg.content,
+              isStreaming: false,
+              liveStatus: undefined,
+              taskState: task.state,
+              taskDetail: task.error,
+              error: task.state === 'failed' ? msg.error || task.error : undefined,
+              traces: closeRunningTraces(msg.traces, ok, task.error, false),
+            });
+          }
         })
-        .catch(() => undefined);
+        .catch(() => {
+          patchMessage(sessionId, msg.id, {
+            isStreaming: false,
+            liveStatus: undefined,
+            traces: closeRunningTraces(msg.traces, false, '无法同步后台任务状态', false),
+          });
+        });
     }
   }, []);
 
@@ -2413,7 +2006,48 @@ export default function App() {
         const err = await res.json().catch(() => ({}));
         throw new Error(err.error || `操作失败 (${res.status})`);
       }
-      if (action === 'retry' || action === 'approve') void followTask(sessionId, msg.id, msg.taskId);
+      const data = (await res.json().catch(() => ({}))) as { task?: TaskRecord };
+      if (action === 'retry' || action === 'approve') {
+        if (!taskSeqRef.current.has(msg.taskId)) {
+          const fallbackSeq = msg.taskSeq ?? Math.max(0, (data.task?.lastEventSeq ?? 1) - 1);
+          taskSeqRef.current.set(msg.taskId, fallbackSeq);
+        }
+        setSessions((prev) =>
+          prev.map((s) =>
+            s.id === sessionId
+              ? {
+                  ...s,
+                  messages: s.messages.map((m) =>
+                    m.id === msg.id
+                      ? {
+                          ...m,
+                          ...(action === 'retry'
+                            ? {
+                                content: '',
+                                surfaces: undefined,
+                                artifacts: undefined,
+                                sources: undefined,
+                                suggestions: undefined,
+                                escalated: false,
+                                usage: undefined,
+                                traces: (m.traces || []).filter((t) => t.id === 'trace_direct_route'),
+                              }
+                            : {}),
+                          isStreaming: true,
+                          error: undefined,
+                          stopped: false,
+                          taskState: data.task?.state ?? 'queued',
+                          taskDetail: action === 'retry' ? '已重新排队' : '已批准，准备执行',
+                          liveStatus: action === 'retry' ? '后台任务重新执行中' : '后台任务执行中',
+                        }
+                      : m
+                  ),
+                }
+              : s
+          )
+        );
+        void followTask(sessionId, msg.id, msg.taskId);
+      }
     } catch (err) {
       setBannerError(err instanceof Error ? err.message : '任务操作失败');
     }
@@ -2596,16 +2230,7 @@ export default function App() {
         ...m,
         isStreaming: false,
         liveStatus: undefined,
-        traces: (m.traces || []).map((t) =>
-          t.status === 'running'
-            ? {
-                ...t,
-                label: toCompletedTraceLabel(t.label, t.ok ?? true),
-                status: 'done',
-                ok: t.ok ?? true,
-              }
-            : t
-        ),
+        traces: closeRunningTraces(m.traces, !m.error),
       }));
       maybeAutoSummarizeTitle(session, trimmed, finalReplyText);
     } catch (err) {
@@ -2613,12 +2238,11 @@ export default function App() {
         // 用户点了“停止”：保留已生成内容，标记为已停止；若已建后台任务则一并取消，避免继续消耗
         updateAssistant((m) => ({
           ...m,
+          content: stripProvisionalTaskAck(m.content),
           isStreaming: false,
           liveStatus: undefined,
           stopped: true,
-          traces: (m.traces || []).map((t) =>
-            t.status === 'running' ? { ...t, status: 'error', ok: false, detail: '已停止' } : t
-          ),
+          traces: closeRunningTraces(m.traces, false, '已停止'),
         }));
         if (createdTaskId) {
           void fetch(`/api/tasks/${createdTaskId}/cancel`, { method: 'POST' }).catch(() => undefined);
@@ -2627,8 +2251,11 @@ export default function App() {
         const msg = err instanceof Error ? err.message : '流式处理中断';
         updateAssistant((m) => ({
           ...m,
+          content: stripProvisionalTaskAck(m.content),
           isStreaming: false,
+          liveStatus: undefined,
           error: msg,
+          traces: closeRunningTraces(m.traces, false, msg),
         }));
       }
     } finally {
@@ -2796,18 +2423,20 @@ export default function App() {
             ...m,
             isStreaming: false,
             liveStatus: undefined,
-            traces: (m.traces || []).map((t) =>
-              t.status === 'running'
-                ? { ...t, label: toCompletedTraceLabel(t.label, t.ok ?? true), status: 'done' as const, ok: t.ok ?? true }
-                : t
-            ),
+            traces: closeRunningTraces(m.traces, !m.error),
           },
           durationMs: (side === 'a' ? e.durationMsA : e.durationMsB) ?? finalElapsed,
         }));
       } catch (err) {
         const msg = err instanceof Error ? err.message : '流式处理中断';
         updateSide(side, (m) => ({
-          msg: { ...m, isStreaming: false, liveStatus: undefined, error: msg },
+          msg: {
+            ...m,
+            isStreaming: false,
+            liveStatus: undefined,
+            error: msg,
+            traces: closeRunningTraces(m.traces, false, msg),
+          },
           durationMs: Math.round(performance.now() - t0),
         }));
       }
