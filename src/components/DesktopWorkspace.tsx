@@ -41,6 +41,7 @@ interface DesktopWorkspaceProps {
   activeDesktop: OperationsDesktop | null;
   desktopDetails: Record<string, OperationsDesktop>;
   desktopLoad?: { traceId: string; error?: string };
+  desktopListFailure: { traceId: string; error: string } | null;
   sessions: ChatSession[];
   loadingDesktop: boolean;
   streamingSessionIds: string[];
@@ -97,6 +98,7 @@ export function DesktopWorkspace({
   activeDesktop,
   desktopDetails,
   desktopLoad,
+  desktopListFailure,
   sessions,
   loadingDesktop,
   streamingSessionIds,
@@ -159,6 +161,7 @@ export function DesktopWorkspace({
     candidates: DesktopSummary[];
     params: Record<string, string | number | boolean>;
   } | null>(null);
+  const loadFailure = desktopLoad?.error ? desktopLoad : desktopListFailure;
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
   const [sourceInspectOpen, setSourceInspectOpen] = useState(false);
@@ -196,7 +199,7 @@ export function DesktopWorkspace({
       {/* 顶部多标签页栏（h-12 与左侧边栏第一行高度对齐） */}
       <div className="relative h-12 shrink-0 px-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
         <HeaderToast
-          message={desktopLoad?.error ? { type: 'err', text: `${desktopLoad.error}（追踪编号：${desktopLoad.traceId}）` }
+          message={loadFailure ? { type: 'err', text: `${loadFailure.error}（追踪编号：${loadFailure.traceId}）` }
             : bannerMsg ? { type: 'err', text: bannerMsg } : null}
           onClose={() => setBannerMsg(null)}
           testId="desktop-header-toast"

@@ -309,7 +309,7 @@ desktopId?: string;
 
 ---
 
-工作桌面详情请求返回 `X-Trace-ID`。同一次桌面加载的浏览器、画布、运行态桥接及世界调用共用这个编号。找不到或打不开桌面、画布加载超时、脚本异常、运行调用失败时，界面显示编号。按编号从服务端 JSON 行查找 `desktop.load`、`desktop.canvas.*`、`desktop.invoke` 和 `desktop.world.*`，各阶段分别记录耗时与结果。
+工作桌面列表与详情请求返回 `X-Trace-ID`。同一次桌面加载的浏览器、画布、运行态桥接及世界调用共用这个编号。找不到或打不开桌面、画布加载超时、脚本异常、运行调用失败时，界面显示编号。按编号从服务端 JSON 行查找 `desktop.load`、`desktop.canvas.*`、`desktop.invoke` 和 `desktop.world.*`，各阶段分别记录耗时与结果。
 
 `POST /api/desktops/telemetry` 接收宿主上报的固定事件类型和耗时，使用现有 API 登录保护。上报的是浏览器观察，服务端响应和世界调用由服务端自行记录。日志不收集页面源码、参数值、业务回包或脚本报错原文。
 

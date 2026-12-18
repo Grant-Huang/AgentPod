@@ -1052,6 +1052,7 @@ export default function App() {
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const [removeTargetDesktop, setRemoveTargetDesktop] = useState<DesktopSummary | null>(null);
   const desktopLoadRequests = useRef(new Map<string, string>());
+  const [desktopListFailure, setDesktopListFailure] = useState<{ traceId: string; error: string } | null>(null);
   const [desktopLoads, setDesktopLoads] = useState<Record<string, { traceId: string; error?: string }>>({});
   const [desktopDetails, setDesktopDetails] = useState<Record<string, OperationsDesktop>>({});
   const [loadingDesktopId, setLoadingDesktopId] = useState<string | null>(null);
@@ -1219,17 +1220,30 @@ export default function App() {
   );
 
   const refreshDesktops = useCallback(async () => {
+    const traceId = newDesktopTraceId();
+    const startedAt = performance.now();
     try {
-      const res = await fetch('/api/desktops');
+      const res = await fetch('/api/desktops', {
+        headers: { [DESKTOP_TRACE_HEADER]: traceId },
+        signal: AbortSignal.timeout(30_000),
+      });
       const data = await res.json();
-      if (Array.isArray(data.desktops)) {
-        setDesktops(data.desktops as DesktopSummary[]);
+      if (!res.ok || !Array.isArray(data.desktops)) {
+        setDesktopListFailure({
+          traceId,
+          error: typeof data.error === 'string' ? data.error : `加载桌面列表失败（HTTP ${res.status}）`,
+        });
+        return;
       }
+      setDesktopListFailure(null);
+      setDesktops(data.desktops as DesktopSummary[]);
       if (typeof data.archivedCount === 'number') {
         setArchivedDesktopCount(data.archivedCount);
       }
-    } catch {
-      // Ignore
+    } catch (err) {
+      const timeout = err instanceof Error && err.name === 'TimeoutError';
+      reportDesktopStage(traceId, timeout ? 'load_timeout' : 'load_network', startedAt);
+      setDesktopListFailure({ traceId, error: timeout ? '加载桌面列表超时' : '无法加载桌面列表，请检查网络后重试' });
     } finally {
       setDesktopsLoaded(true);
     }
@@ -3641,6 +3655,7 @@ export default function App() {
           activeDesktop={activeDesktop}
           desktopDetails={desktopDetails}
           desktopLoad={activeRuntimeDesktopId ? desktopLoads[activeRuntimeDesktopId] : undefined}
+          desktopListFailure={desktopListFailure}
           sessions={sessions}
           loadingDesktop={Boolean(activeRuntimeDesktopId && loadingDesktopId === activeRuntimeDesktopId)}
           streamingSessionIds={sidebarProps.streamingSessionIds}
