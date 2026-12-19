@@ -137,10 +137,30 @@ export function createShiftCapacityEngine() {
     return normalizeIntervals(out);
   }
 
-  /** 把分钟偏移还原成可读的 ISO 时刻（沿用班次开始时刻的偏移展示不了，统一输出 UTC，避免时区歧义） */
-  function fmtWindow(win, shiftStartMs) {
+  /**
+   * 把分钟偏移还原成可读的 ISO 时刻。
+   * 用班次 start 自带的固定偏移格式化（#245），禁止经本机/浏览器 IANA tzdb 重投影。
+   * sampleIso 无偏移时才退回 UTC（Z）。
+   */
+  function fmtWindow(win, shiftStartMs, sampleIso) {
+    var offsetMatch = typeof sampleIso === 'string' ? sampleIso.trim().match(/(Z|[+-]\d{2}:?\d{2})$/i) : null;
+    var offset = offsetMatch ? offsetMatch[1].toUpperCase() : 'Z';
+    if (/^[+-]\d{4}$/.test(offset)) offset = offset.slice(0, 3) + ':' + offset.slice(3);
     function f(m) {
-      return new Date(shiftStartMs + m * 60000).toISOString();
+      var ms = shiftStartMs + m * 60000;
+      if (offset === 'Z') return new Date(ms).toISOString();
+      var sign = offset.charAt(0) === '-' ? -1 : 1;
+      var hm = offset.slice(1).split(':');
+      var minutes = sign * (Number(hm[0]) * 60 + Number(hm[1] || 0));
+      if (!isFinite(minutes)) return new Date(ms).toISOString();
+      var local = new Date(ms + minutes * 60000);
+      var y = local.getUTCFullYear();
+      var mo = String(local.getUTCMonth() + 1).padStart(2, '0');
+      var d = String(local.getUTCDate()).padStart(2, '0');
+      var h = String(local.getUTCHours()).padStart(2, '0');
+      var mi = String(local.getUTCMinutes()).padStart(2, '0');
+      var s = String(local.getUTCSeconds()).padStart(2, '0');
+      return y + '-' + mo + '-' + d + 'T' + h + ':' + mi + ':' + s + offset;
     }
     return { start: f(win[0]), end: f(win[1]) };
   }
@@ -473,12 +493,12 @@ export function createShiftCapacityEngine() {
           if (sk === 'no') constraints.push({ code: 'qualification', severity: 'infeasible', processId: u.pid, message: '人员「' + person.name + '」没有「' + prcById[u.pid].name + '」的资格' });
           if (sk === 'unknown') markUnverifiable('qualification_unverifiable', u.pid, '人员「' + person.name + '」缺少资格记录，无法核验是否可上「' + prcById[u.pid].name + '」');
           var outside = subtractIntervals([u.win], person.tl.intervals);
-          if (outside.length) constraints.push({ code: 'person_unavailable', severity: 'infeasible', processId: u.pid, window: fmtWindow(outside[0], shiftStartMs), message: '人员「' + person.name + '」在指派时段内不可用（休息、缺勤或不在班）' });
+          if (outside.length) constraints.push({ code: 'person_unavailable', severity: 'infeasible', processId: u.pid, window: fmtWindow(outside[0], shiftStartMs, shift.start), message: '人员「' + person.name + '」在指派时段内不可用（休息、缺勤或不在班）' });
         });
         for (var a = 0; a < list.length; a++) {
           for (var b = a + 1; b < list.length; b++) {
             var ov = intersectIntervals([list[a].win], [list[b].win]);
-            if (ov.length) constraints.push({ code: 'person_double_booked', severity: 'infeasible', processId: list[a].pid, window: fmtWindow(ov[0], shiftStartMs), message: '人员「' + person.name + '」在同一时段同时被安排到「' + prcById[list[a].pid].name + '」和「' + prcById[list[b].pid].name + '」' });
+            if (ov.length) constraints.push({ code: 'person_double_booked', severity: 'infeasible', processId: list[a].pid, window: fmtWindow(ov[0], shiftStartMs, shift.start), message: '人员「' + person.name + '」在同一时段同时被安排到「' + prcById[list[a].pid].name + '」和「' + prcById[list[b].pid].name + '」' });
           }
         }
       });
@@ -525,7 +545,7 @@ export function createShiftCapacityEngine() {
         }
         dev.tl.downtime.forEach(function (d) {
           var ov = intersectIntervals([[s, e]], [d.win]);
-          if (ov.length) constraints.push({ code: 'device_downtime', severity: 'infeasible', processId: prc.id, window: fmtWindow(ov[0], shiftStartMs), message: '设备「' + dev.name + '」在该时段停机（' + (d.reason || d.kind) + '），不能安排生产' });
+          if (ov.length) constraints.push({ code: 'device_downtime', severity: 'infeasible', processId: prc.id, window: fmtWindow(ov[0], shiftStartMs, shift.start), message: '设备「' + dev.name + '」在该时段停机（' + (d.reason || d.kind) + '），不能安排生产' });
         });
       });
       if (errors.length) return finalizeInvalid(errors);

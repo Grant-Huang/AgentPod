@@ -26,10 +26,23 @@ import {
   type OperationsDesktop,
 } from '../src/shared/desktopTypes.ts';
 import { effectiveMinIntervalSec, getDesktopInvokeThrottle, paramsFingerprint } from './desktopThrottle.ts';
+import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { getWorldRegistry } from './world/config.ts';
 import { WorldError } from './world/errors.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
+import type { WorldTimeContext } from './world/types.ts';
+
+/** 桌面桥接结果上的时间字段：透传 time_context，盖本机接收时间。 */
+function desktopTimeFields(r: { timeBase?: string; asOf?: string; clock?: number; timeContext?: WorldTimeContext }) {
+  return {
+    ...(r.timeBase ? { time_base: r.timeBase } : {}),
+    ...(r.asOf !== undefined ? { as_of: r.asOf } : {}),
+    ...(r.clock !== undefined ? { clock: r.clock } : {}),
+    ...(r.timeContext ? { time_context: timeContextToWire(r.timeContext) } : {}),
+    received_at: new Date().toISOString(),
+  };
+}
 
 /** 客户端请求的版本号只当提示：必须是正整数且不过大，否则当作没有 */
 function sanitizeRequestedVersion(v: unknown): number {
@@ -629,8 +642,7 @@ export async function invokeManifestOperation(
         body: {
           ok: true,
           ...desktopEvidence(r),
-          ...(r.timeBase ? { time_base: r.timeBase } : {}),
-          as_of: r.asOf,
+          ...desktopTimeFields(r),
           source: sourceLabel,
           worldId: binding.worldId,
           maturity: op?.maturity ?? 'unknown',
@@ -655,11 +667,9 @@ export async function invokeManifestOperation(
         body: {
           ok: true,
           ...desktopEvidence(r),
-          ...(r.timeBase ? { time_base: r.timeBase } : {}),
-          as_of: r.asOf,
+          ...desktopTimeFields(r),
           source: sourceLabel,
           worldId: binding.worldId,
-          ...(r.clock !== undefined ? { clock: r.clock } : {}),
           nextCursor: r.cursor,
           objects: r.objects.map((o) => ({
             type: o.ref.type,
@@ -687,7 +697,7 @@ export async function invokeManifestOperation(
         worldId: binding.worldId,
         nextCursor: r.nextCursor,
         ...desktopEvidence(r),
-        ...(r.timeBase ? { time_base: r.timeBase } : {}),
+        ...desktopTimeFields(r),
         events: r.events,
       },
     };
@@ -863,8 +873,20 @@ function buildLiveWorldStarterHtml(worldLabel: string, operations: DesktopWorldO
       }
       hasData = true;
       readNotice.textContent = '';
-      meta.textContent = '来源：' + (res.source || '') + (res.as_of ? ' · 观测时间：' + res.as_of : '');
-      window.AgentPodDesktop.reportStatus({ asOf: res.as_of, source: res.source });
+      var biz = (res.time_context && res.time_context.business_as_of) || res.as_of;
+      var timeLabel = res.time_context && res.time_context.business_as_of
+        ? ('业务截至：' + res.time_context.business_as_of)
+        : (res.as_of ? ('来源时间：' + res.as_of + '（口径未声明）') : '');
+      meta.textContent = '来源：' + (res.source || '') + (timeLabel ? ' · ' + timeLabel : '');
+      window.AgentPodDesktop.reportStatus({
+        asOf: biz,
+        source: res.source,
+        businessAsOf: res.time_context && res.time_context.business_as_of,
+        capturedAt: res.time_context && res.time_context.captured_at,
+        receivedAt: res.received_at,
+        siteLocal: res.time_context && res.time_context.site_time && res.time_context.site_time.site_local,
+        timeSemantics: (res.time_context && res.time_context.business_as_of) ? 'business' : (res.as_of ? 'undeclared' : undefined),
+      });
       out.textContent = JSON.stringify(res.objects || res.data || res.events || res, null, 2);
     }
     sel.addEventListener('change', showFilters);

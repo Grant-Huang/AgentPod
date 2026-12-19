@@ -265,7 +265,17 @@ export function DesktopCanvas({
             readLogRef.current = [];
             onReadLogChangeRef.current?.([]);
             maturityRef.current = {};
-            onStatusUpdate({ source: undefined, asOf: undefined, timeBases: [], readMaturity: {} });
+            onStatusUpdate({
+              source: undefined,
+              asOf: undefined,
+              businessAsOf: undefined,
+              capturedAt: undefined,
+              receivedAt: undefined,
+              siteLocal: undefined,
+              timeSemantics: undefined,
+              timeBases: [],
+              readMaturity: {},
+            });
             setGeneration((n) => n + 1);
             return;
           }
@@ -296,8 +306,19 @@ export function DesktopCanvas({
           if (data.dryRun && data.payloadPreview) {
             onDryRunPreview?.(data.payloadPreview);
           }
-          if (data.as_of || data.source) {
-            onStatusUpdate({ asOf: data.as_of, source: data.source });
+          if (data.as_of || data.source || data.time_context || data.received_at) {
+            const tc = data.time_context && typeof data.time_context === 'object' ? data.time_context as Record<string, unknown> : null;
+            const site = tc?.site_time && typeof tc.site_time === 'object' ? tc.site_time as Record<string, unknown> : null;
+            const businessAsOf = typeof tc?.business_as_of === 'string' ? tc.business_as_of : undefined;
+            onStatusUpdate({
+              asOf: businessAsOf || data.as_of,
+              source: data.source,
+              businessAsOf,
+              capturedAt: typeof tc?.captured_at === 'string' ? tc.captured_at : undefined,
+              receivedAt: typeof data.received_at === 'string' ? data.received_at : undefined,
+              siteLocal: typeof site?.site_local === 'string' ? site.site_local : undefined,
+              timeSemantics: businessAsOf ? 'business' : data.as_of ? 'undeclared' : undefined,
+            });
           }
           // 来源在读取结果里声明了时间基（如 run_virtual_minute）：由外壳在状态条固定显示，
           // 不依赖模型生成的页面有没有写出来。只认服务端返回的结果，页面伪造不了。

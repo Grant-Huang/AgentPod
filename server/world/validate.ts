@@ -3,10 +3,24 @@
  * 不符合契约一律抛 INVALID_SOURCE_RESPONSE，不猜、不补默认值（避免把坏数据当真）。
  */
 import { WorldError } from './errors.ts';
-import type { CardOperation, ObserveResult, QueryParameter, QueryResult, SubscribeResult, WorldCapabilities, WorldCard, WorldEvent, WorldObject } from './types.ts';
+import type {
+  BindingTimeBasisMode,
+  CardOperation,
+  ObserveResult,
+  QueryParameter,
+  QueryResult,
+  SubscribeResult,
+  WorldBinding,
+  WorldCapabilities,
+  WorldCard,
+  WorldEvent,
+  WorldObject,
+  WorldTimeContext,
+} from './types.ts';
 
 const MODES = ['read_only', 'evented', 'writable'];
 const CONSISTENCY = ['consistent', 'per_source'];
+const BINDING_TIME_MODES: BindingTimeBasisMode[] = ['run_virtual_minute', 'per_request', 'snapshot'];
 
 const bad = (what: string): never => {
   throw new WorldError('INVALID_SOURCE_RESPONSE', `来源返回的${what}不符合契约`);
@@ -15,15 +29,101 @@ const isObj = (v: unknown): v is Record<string, unknown> => typeof v === 'object
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const isStrArr = (v: unknown): v is string[] => Array.isArray(v) && v.every((x) => typeof x === 'string');
 
+/** 绑定声明可选；出现则必须可识别，否则整张能力拒收。 */
+function parseBinding(raw: unknown): WorldBinding {
+  if (!isObj(raw) || !isStr(raw.id) || raw.id.length > 64) return bad('绑定声明（id）');
+  if (!isStr(raw.access) || raw.access.length > 32) return bad('绑定声明（access）');
+  if (!isObj(raw.timeBasis) || !BINDING_TIME_MODES.includes(raw.timeBasis.mode as BindingTimeBasisMode)) {
+    return bad('绑定声明（time_basis.mode）');
+  }
+  const asOf = raw.timeBasis.asOf;
+  if (asOf !== undefined && !isStr(asOf)) return bad('绑定声明（time_basis.as_of）');
+  if (raw.timeBasis.mode === 'snapshot' && asOf !== undefined && !isStr(asOf)) {
+    return bad('绑定声明（snapshot as_of）');
+  }
+  return {
+    id: raw.id,
+    access: raw.access,
+    timeBasis: {
+      mode: raw.timeBasis.mode as BindingTimeBasisMode,
+      ...(typeof asOf === 'string' ? { asOf } : {}),
+    },
+  };
+}
+
+/**
+ * 类型化时间上下文可选。出现时字段类型须正确；站点投影与业务 UTC 冲突时拒收（避免静默错班）。
+ * 不补默认值、不从 as_of 猜测 business_as_of。
+ */
+export function parseTimeContext(raw: unknown): WorldTimeContext {
+  if (!isObj(raw)) return bad('时间上下文');
+  const out: WorldTimeContext = {};
+  if (raw.timelineVersion !== undefined) {
+    if (!isStr(raw.timelineVersion) || raw.timelineVersion.length > 128) return bad('时间上下文（timeline_version）');
+    out.timelineVersion = raw.timelineVersion;
+  }
+  if (raw.committedMinute !== undefined) {
+    if (typeof raw.committedMinute !== 'number' || !Number.isFinite(raw.committedMinute)) {
+      return bad('时间上下文（committed_minute）');
+    }
+    out.committedMinute = raw.committedMinute;
+  }
+  if (raw.businessAsOf !== undefined) {
+    if (!isStr(raw.businessAsOf) || raw.businessAsOf.length > 80) return bad('时间上下文（business_as_of）');
+    out.businessAsOf = raw.businessAsOf;
+  }
+  if (raw.capturedAt !== undefined) {
+    if (!isStr(raw.capturedAt) || raw.capturedAt.length > 80) return bad('时间上下文（captured_at）');
+    out.capturedAt = raw.capturedAt;
+  }
+  if (raw.coverage !== undefined) {
+    if (!isStr(raw.coverage) || raw.coverage.length > 200) return bad('时间上下文（coverage）');
+    out.coverage = raw.coverage;
+  }
+  if (raw.siteTime !== undefined) {
+    if (!isObj(raw.siteTime)) return bad('时间上下文（site_time）');
+    const s = raw.siteTime;
+    const site: NonNullable<WorldTimeContext['siteTime']> = {};
+    if (s.siteLocal !== undefined) {
+      if (!isStr(s.siteLocal) || s.siteLocal.length > 80) return bad('时间上下文（site_local）');
+      site.siteLocal = s.siteLocal;
+    }
+    if (s.offset !== undefined) {
+      if (!isStr(s.offset) || s.offset.length > 16) return bad('时间上下文（offset）');
+      site.offset = s.offset;
+    }
+    if (s.timeZone !== undefined) {
+      if (!isStr(s.timeZone) || s.timeZone.length > 64) return bad('时间上下文（time_zone）');
+      site.timeZone = s.timeZone;
+    }
+    if (s.ruleVersion !== undefined) {
+      if (!isStr(s.ruleVersion) || s.ruleVersion.length > 64) return bad('时间上下文（rule_version）');
+      site.ruleVersion = s.ruleVersion;
+    }
+    if (Object.keys(site).length) out.siteTime = site;
+  }
+  // 有站点本地时刻且有业务 UTC 时，校验是否同一瞬间；冲突则拒收，避免本机规则覆盖来源
+  if (out.siteTime?.siteLocal && out.businessAsOf) {
+    const a = Date.parse(out.siteTime.siteLocal);
+    const b = Date.parse(out.businessAsOf);
+    if (Number.isFinite(a) && Number.isFinite(b) && a !== b) {
+      return bad('时间上下文（站点投影与业务截止不是同一瞬间）');
+    }
+  }
+  return out;
+}
+
 export function parseCapabilities(raw: unknown): WorldCapabilities {
   if (!isObj(raw)) return bad('能力声明');
   if (!MODES.includes(raw.accessMode as string)) bad('能力声明（accessMode）');
   if (!isStrArr(raw.objectTypes) || !isStrArr(raw.eventKinds)) bad('能力声明（类型列表）');
   if (!CONSISTENCY.includes(raw.snapshotConsistency as string)) bad('能力声明（一致性）');
   if (!Array.isArray(raw.actions)) bad('能力声明（动作）');
+  const binding = raw.binding !== undefined ? parseBinding(raw.binding) : undefined;
   // 用校验后的卡片替换原卡片：未知类型的操作在这里被剔除（见 parseCard）
-  if (raw.card !== undefined) return { ...raw, card: parseCard(raw.card) } as unknown as WorldCapabilities;
-  return raw as unknown as WorldCapabilities;
+  const base = binding ? { ...raw, binding } : { ...raw };
+  if (raw.card !== undefined) return { ...base, card: parseCard(raw.card) } as unknown as WorldCapabilities;
+  return base as unknown as WorldCapabilities;
 }
 
 // ───────────────────────── 能力卡片 v1.1 ─────────────────────────
@@ -277,13 +377,18 @@ function resultBasis(raw: Record<string, unknown>, nested?: unknown): { timeBase
   return values.length ? { timeBase: values[0] } : {};
 }
 
+function resultTimeContext(raw: Record<string, unknown>): { timeContext?: WorldTimeContext } {
+  if (raw.timeContext === undefined) return {};
+  return { timeContext: parseTimeContext(raw.timeContext) };
+}
+
 /** 校验 world.query 的结果（解码后的 camelCase 形式）。asOf 是否必需取决于卡片的 freshness，由调用方检查。 */
 export function parseQueryResult(raw: unknown, expectedOperation: string): QueryResult {
   if (!isObj(raw) || !isStr(raw.operation) || !isObj(raw.data)) return bad('查询结果');
   if (raw.operation !== expectedOperation) bad('查询结果（操作与请求不一致）');
   if (raw.asOf !== undefined && !isStr(raw.asOf)) bad('查询结果（as_of）');
   if (typeof raw.truncated !== 'boolean') bad('查询结果（truncated）');
-  return { ...raw, ...resultBasis(raw, raw.data.time_base) } as unknown as QueryResult;
+  return { ...raw, ...resultBasis(raw, raw.data.time_base), ...resultTimeContext(raw) } as unknown as QueryResult;
 }
 
 function parseObject(raw: unknown): WorldObject {
@@ -298,7 +403,7 @@ export function parseObserveResult(raw: unknown): ObserveResult {
   if (!CONSISTENCY.includes(raw.consistency as string)) bad('观测一致性');
   if (raw.clock !== undefined && !Number.isFinite(raw.clock)) bad('观测时钟');
   raw.objects.forEach(parseObject);
-  return { ...raw, ...resultBasis(raw) } as unknown as ObserveResult;
+  return { ...raw, ...resultBasis(raw), ...resultTimeContext(raw) } as unknown as ObserveResult;
 }
 
 function parseEvent(raw: unknown): WorldEvent {
@@ -314,5 +419,5 @@ function parseEvent(raw: unknown): WorldEvent {
 export function parseSubscribeResult(raw: unknown): SubscribeResult {
   if (!isObj(raw) || !Array.isArray(raw.events) || !isStr(raw.nextCursor)) return bad('事件页');
   raw.events.forEach(parseEvent);
-  return { ...raw, ...resultBasis(raw) } as unknown as SubscribeResult;
+  return { ...raw, ...resultBasis(raw), ...resultTimeContext(raw) } as unknown as SubscribeResult;
 }

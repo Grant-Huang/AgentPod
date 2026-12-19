@@ -46,8 +46,12 @@ export function localDateInfo(now: Date = new Date(), timeZone?: string): LocalD
   return { isoDate, year, month, day, weekday, timeZone: tz };
 }
 
-/** 注入系统提示的一行日期说明。 */
+/**
+ * 注入系统提示的一行日期说明。
+ * 仅约束新闻、联网检索等**现实世界**相对日期；外部世界（仿真 MES 等）的「今天 / 上一班」
+ * 必须按该世界的绑定时间基与站点日历解析，见 harness 规则与 #246。
+ */
 export function describeToday(now: Date = new Date(), timeZone?: string): string {
   const d = localDateInfo(now, timeZone);
-  return `当前日期：${d.isoDate}（${d.weekday}，时区 ${d.timeZone}）。涉及"今天/最近/最新"时一律以此日期为准，不要凭记忆推断年月。`;
+  return `当前日期：${d.isoDate}（${d.weekday}，时区 ${d.timeZone}）。涉及新闻、联网检索等现实世界的「今天/最近/最新」时以此日期为准，不要凭记忆推断年月。外部世界数据的相对日期不要用这一行，而用来源的绑定时间基、业务截止与站点日历。`;
 }

@@ -1,4 +1,9 @@
 import { createHash } from 'node:crypto';
+import {
+  bindingToWire,
+  describeTimeColumns,
+  timeContextToWire,
+} from '../../src/shared/worldTime.ts';
 import { describeScope, type EvidenceSource, type PublicScope, type ReadEvidence } from '../../src/shared/worldEvidence.ts';
 /**
  * 给模型用的 world 工具：world_list / world_observe / world_poll。
@@ -11,7 +16,7 @@ import { WorldError } from './errors.ts';
 import { getWorldRegistry } from './config.ts';
 import type { ReferenceLedger } from './queryGuard.ts';
 import { SHIFT_CAPACITY_SNAPSHOT_CONTRACT, type SnapshotLedger } from './snapshotLedger.ts';
-import type { CardOperation } from './types.ts';
+import type { CardOperation, WorldTimeContext } from './types.ts';
 
 export type WorldToolName = 'world_list' | 'world_describe' | 'world_observe' | 'world_poll' | 'world_query';
 export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe', 'world_observe', 'world_poll', 'world_query'];
@@ -58,7 +63,7 @@ export const WORLD_DESCRIBE_DECLARATION: FunctionDeclaration = {
 export const WORLD_OBSERVE_DECLARATION: FunctionDeclaration = {
   name: 'world_observe',
   description:
-    'Read the current state of objects (e.g. work orders) in one connected world. Read-only snapshot. Keep as_of separate from clock and report time_base verbatim when present. The result includes a `cursor`: keep it and pass it to world_poll to read later events. Never invent object ids; list first, then fetch a single object by id.',
+    'Read the current state of objects (e.g. work orders) in one connected world. Read-only snapshot — a read never advances simulation. Keep business cutoff, capture time, and host receive time separate when time_context is present; if only as_of is present, label it as source time with undeclared semantics and do not use it for freshness. Keep as_of separate from clock and report time_base / binding.time_basis verbatim. Prefer source site_time strings over client timezone conversion. The result includes a `cursor`: keep it and pass it to world_poll to read later events. Never invent object ids; list first, then fetch a single object by id.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -92,9 +97,10 @@ export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
     'Run one named, read-only query offered by a connected world (an operation of kind "query" in its capability card, e.g. "find a work order", "read why it was late"). ' +
     'Call world_describe first to see which query operations exist and their parameters. Pass the operation id as `operation` and its parameters as a JSON object string in `arguments_json`. ' +
     'Parameters that the card marks as coming from another operation (from_operation / from_field) are REFERENCES: copy the value exactly from that earlier query result — never invent one, and never put an order number or other user-typed text where a reference is required. ' +
-    'The result carries `as_of` (when the data was observed) and the source label. Data from a snapshot is NOT real-time: state the observation time when you answer. ' +
+    'When time_context is present, report business_as_of / captured_at / received_at and site_time separately; only business_as_of is a business freshness watermark. If only as_of is present, say "source time, semantics undeclared" and do not treat wall-clock age as stale business data. Snapshot data is NOT real-time. ' +
+    'Relative dates for THIS world ("today", "previous shift") follow the source binding time basis and site calendar — never the server news date alone. Across worlds, only reconcile when a shared cutoff is verifiable; otherwise state the gap. ' +
     'If the result says maturity is not verified, say the data has not been verified by the source. ' +
-    'If the result or its `data` carries `time_base`, or a field description/unit states its time basis (e.g. "run virtual minutes"), quote that time basis verbatim next to those numbers: do not convert virtual minutes into a calendar date or clock time, and do not invent a time zone. ' +
+    'If the result or its `data` carries `time_base`, or a field description/unit states its time basis (e.g. "run virtual minutes"), quote that time basis verbatim next to those numbers: do not convert virtual minutes into a calendar date or clock time, and do not invent a time zone or reproject site local time with the client tzdb. ' +
     'An error with code NOT_VISIBLE means the thing does not exist OR is not visible to this user — the two are deliberately indistinguishable; do not guess which, do not retry with guesses, and do not treat it as a data gap.',
   parameters: {
     type: Type.OBJECT,
@@ -122,6 +128,38 @@ function capByChars<T>(items: T[], budget = MAX_RESULT_CHARS): { kept: T[]; trun
   return { kept, truncated: false };
 }
 
+/** 把结果里的 time_context（线上或内部）收成展示用对象。 */
+function timeContextFromResult(result: Record<string, unknown>): WorldTimeContext | null {
+  const raw = result.time_context ?? result.timeContext;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+  const o = raw as Record<string, unknown>;
+  const siteRaw = o.site_time ?? o.siteTime;
+  const site =
+    siteRaw && typeof siteRaw === 'object' && !Array.isArray(siteRaw)
+      ? {
+          siteLocal: typeof (siteRaw as any).site_local === 'string' ? (siteRaw as any).site_local
+            : typeof (siteRaw as any).siteLocal === 'string' ? (siteRaw as any).siteLocal : undefined,
+          offset: typeof (siteRaw as any).offset === 'string' ? (siteRaw as any).offset : undefined,
+          timeZone: typeof (siteRaw as any).time_zone === 'string' ? (siteRaw as any).time_zone
+            : typeof (siteRaw as any).timeZone === 'string' ? (siteRaw as any).timeZone : undefined,
+          ruleVersion: typeof (siteRaw as any).rule_version === 'string' ? (siteRaw as any).rule_version
+            : typeof (siteRaw as any).ruleVersion === 'string' ? (siteRaw as any).ruleVersion : undefined,
+        }
+      : undefined;
+  return {
+    timelineVersion: typeof (o.timeline_version ?? o.timelineVersion) === 'string'
+      ? String(o.timeline_version ?? o.timelineVersion) : undefined,
+    committedMinute: typeof (o.committed_minute ?? o.committedMinute) === 'number'
+      ? Number(o.committed_minute ?? o.committedMinute) : undefined,
+    businessAsOf: typeof (o.business_as_of ?? o.businessAsOf) === 'string'
+      ? String(o.business_as_of ?? o.businessAsOf) : undefined,
+    capturedAt: typeof (o.captured_at ?? o.capturedAt) === 'string'
+      ? String(o.captured_at ?? o.capturedAt) : undefined,
+    coverage: typeof o.coverage === 'string' ? o.coverage : undefined,
+    ...(site && Object.values(site).some(Boolean) ? { siteTime: site } : {}),
+  };
+}
+
 /** 保存当次工具结果的公开出处。排除游标和连接信息，不为历史记录重查当前世界。 */
 export function worldReadDetail(name: WorldToolName, result: Record<string, unknown>): string {
   const fp = result.source_fingerprint as EvidenceSource | null;
@@ -130,13 +168,30 @@ export function worldReadDetail(name: WorldToolName, result: Record<string, unkn
   const summary = name === 'world_query' ? `查询 ${result.operation}` : `获取 ${result.count} 条${name === 'world_observe' ? '对象' : '事件'}`;
   const version = result.evidence_version ?? createHash('sha256').update(JSON.stringify([
     name, result.world_id, fp, scope, result.operation, result.as_of, result.time_base, result.clock,
-    result.truncated, result.data, result.objects, result.events,
+    result.time_context, result.received_at, result.truncated, result.data, result.objects, result.events,
   ])).digest('hex');
+  const cols = describeTimeColumns({
+    asOf: typeof result.as_of === 'string' ? result.as_of : null,
+    timeContext: timeContextFromResult(result),
+    receivedAt: typeof result.received_at === 'string' ? result.received_at : null,
+    clock: typeof result.clock === 'number' ? result.clock : undefined,
+  });
   return [
-    summary, result.world_id, source, result.as_of ? `观测时间 ${result.as_of}` : '观测时间未提供',
+    summary, result.world_id, source, cols.business, cols.site || undefined, cols.captured, cols.received,
     describeScope(scope), result.truncated && '已截断', `证据 ${String(version).slice(0, 16)}`,
     fp?.instance && result.as_of ? '历史记录，未重新核验' : '无法核实原始证据',
   ].filter(Boolean).join(' · ');
+}
+
+/** 读结果上的时间字段：透传 time_context，并盖本机接收时间（只读刷新不推进仿真）。 */
+function timeFields(r: { timeBase?: string; asOf?: string; clock?: number; timeContext?: WorldTimeContext }, now = new Date()) {
+  return {
+    ...(r.timeBase ? { time_base: r.timeBase } : {}),
+    ...(r.asOf ? { as_of: r.asOf } : {}),
+    ...(r.clock !== undefined ? { clock: r.clock } : {}),
+    ...(r.timeContext ? { time_context: timeContextToWire(r.timeContext) } : {}),
+    received_at: now.toISOString(),
+  };
 }
 
 function evidence(r: ReadEvidence & { truncated?: boolean }) {
@@ -269,6 +324,7 @@ function describeForModel(
     ok: true,
     world_id: worldId,
     access_mode: caps.accessMode,
+    ...(caps.binding ? { binding: bindingToWire(caps.binding) } : {}),
     ...(card
       ? {
           domain: card.domain.label,
@@ -331,16 +387,20 @@ export async function runWorldTool(
       // 各类查询共用的"出处与可信度"字段
       const head = {
         ...evidence(r),
-        ...(r.timeBase ? { time_base: r.timeBase } : {}),
+        ...timeFields(r),
         ok: true as const,
         world_id: worldId,
         operation: r.operation,
         ...(sourceLabel ? { source: sourceLabel } : {}),
         // 只有"已验证"的操作才不加提醒；原型或没写成熟度都按未验证说
         ...(op && op.maturity !== 'verified' ? { maturity: op.maturity ?? 'unknown', maturity_note: '该查询尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
-        ...(r.asOf ? { as_of: r.asOf } : {}),
         ...(mode ? { freshness: mode } : {}),
-        ...(mode === 'snapshot' || mode === 'periodic' ? { freshness_note: '这是某一时刻的快照，不是实时数据；回答里要说明观测时间（as_of）。' } : {}),
+        ...(mode === 'snapshot' || mode === 'periodic'
+          ? {
+              freshness_note:
+                '这是某一时刻的快照，不是实时数据；有 time_context.business_as_of 时以业务截止为准，否则把 as_of 标为「来源时间，口径未声明」，不要用墙钟年龄判断业务过期。',
+            }
+          : {}),
       };
       // 产出试算快照的查询：完整内容只进服务端账本，模型只拿到引用和摘要（不让它有机会抄错、编造或烧 token）
       if (op?.produces === SHIFT_CAPACITY_SNAPSHOT_CONTRACT) {
@@ -387,9 +447,7 @@ export async function runWorldTool(
         ...evidence(r),
         ...(card ? { source: card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label } : {}),
         ...(unverified ? { maturity: usedOps[0].maturity ?? 'unknown', maturity_note: '该读取尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
-        ...(r.timeBase ? { time_base: r.timeBase } : {}),
-        as_of: r.asOf,
-        ...(r.clock !== undefined ? { clock: r.clock } : {}),
+        ...timeFields(r),
         consistency: r.consistency,
         cursor: r.cursor,
         count: kept.length,
@@ -413,10 +471,13 @@ export async function runWorldTool(
     const { kept, truncated } = capByChars(shaped);
     // 截断时不能前移游标，否则被丢弃的事件会永久丢失：让模型用原游标缩小 limit 重读
     if (truncated) {
-      return { ok: true, world_id: worldId, ...evidence(r), ...(r.timeBase ? { time_base: r.timeBase } : {}), count: kept.length, truncated: true, next_cursor: String(args.cursor), events: kept,
-        note: '结果过长已截断；next_cursor 保持不变，请减小 limit 后重读，避免丢事件。' };
+      return {
+        ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), count: kept.length, truncated: true,
+        next_cursor: String(args.cursor), events: kept,
+        note: '结果过长已截断；next_cursor 保持不变，请减小 limit 后重读，避免丢事件。',
+      };
     }
-    return { ok: true, world_id: worldId, ...evidence(r), ...(r.timeBase ? { time_base: r.timeBase } : {}), count: kept.length, next_cursor: r.nextCursor, events: kept };
+    return { ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), count: kept.length, next_cursor: r.nextCursor, events: kept };
   } catch (e) {
     if (e instanceof WorldError) return { ok: false, code: e.code, error: e.message };
     return { ok: false, code: 'WORLD_UNAVAILABLE', error: '世界调用失败' };

@@ -335,7 +335,13 @@ export function DesktopWorkspace({
               )}
               <span className="text-slate-500 truncate">
                 {liveStatus?.source
-                  ? `${liveStatus.source}${liveStatus.asOf ? ` · 观测 ${liveStatus.asOf}` : ''}`
+                  ? `${liveStatus.source}${
+                      liveStatus.businessAsOf
+                        ? ` · 业务截至 ${liveStatus.businessAsOf}`
+                        : liveStatus.asOf
+                          ? ` · 来源时间 ${liveStatus.asOf}${liveStatus.timeSemantics === 'undeclared' ? '（口径未声明）' : ''}`
+                          : ''
+                    }${liveStatus.siteLocal ? ` · 站点 ${liveStatus.siteLocal}` : ''}`
                   : activeVersion?.manifest.worldIds.length
                     ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}`
                     : activeDesktop.description}

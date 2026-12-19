@@ -10,6 +10,7 @@
  * 但其中的行数据来自外部世界，对 agent 来说是"数据"不是"指令"，格式化时明确标注。
  * 本文件不得使用 Node 环境变量或 Node 内置模块（会被 Vite 前端打包）。
  */
+import { describeTimeColumns, parseTimeContextWire, type WorldTimeContext } from './worldTime.ts';
 import { describeEvidence, type ReadEvidence } from './worldEvidence.ts';
 
 /** 一次成功读取的记录 */
@@ -27,6 +28,8 @@ export interface DesktopReadRecord {
   asOf?: string;
   timeBase?: string;
   clock?: number;
+  /** 类型化时间上下文（可选） */
+  timeContext?: WorldTimeContext;
   /** 范围/截断/分页等限制的一句话说明（worldEvidence.describeEvidence） */
   evidence: string;
   truncated?: boolean;
@@ -97,6 +100,8 @@ export interface ReadResultInput extends Partial<ReadEvidence> {
   as_of?: string;
   time_base?: string;
   clock?: number;
+  time_context?: unknown;
+  received_at?: string;
   truncated?: boolean;
   data?: unknown;
   objects?: unknown[];
@@ -117,15 +122,21 @@ export function buildReadRecord(
       ? (result.data as Record<string, unknown>).time_base
       : undefined;
   const timeBase = typeof result.time_base === 'string' ? result.time_base : typeof nestedBasis === 'string' ? nestedBasis : undefined;
+  const timeContext = parseTimeContextWire(result.time_context) ?? undefined;
+  const readAt =
+    typeof result.received_at === 'string' && result.received_at.trim()
+      ? clean(result.received_at).slice(0, 80)
+      : now.toISOString();
   return {
     bindingId: clean(bindingId).slice(0, 120),
     ...(result.worldId ? { worldId: clean(result.worldId).slice(0, 120) } : {}),
     ...(result.source ? { source: clean(result.source).slice(0, 120) } : {}),
     params,
-    readAt: now.toISOString(),
+    readAt,
     ...(result.as_of ? { asOf: clean(result.as_of).slice(0, 80) } : {}),
     ...(timeBase ? { timeBase: clean(timeBase).slice(0, 64) } : {}),
     ...(typeof result.clock === 'number' ? { clock: result.clock } : {}),
+    ...(timeContext ? { timeContext } : {}),
     evidence: clean(describeEvidence(result)),
     ...(result.truncated ? { truncated: true } : {}),
     ...(s.total !== undefined ? { rowCount: s.total } : {}),
@@ -168,7 +179,17 @@ export function formatCanvasContext(log: DesktopReadRecord[], maxChars = MAX_CON
     const lines = [
       `■ ${r.bindingId}${r.source ? ` · 来源 ${r.source}` : ''}`,
       `  参数：${Object.keys(r.params).length ? JSON.stringify(r.params) : '无'}`,
-      `  读取时间（宿主时钟）：${r.readAt}${r.asOf ? `；来源观测时间：${r.asOf}` : ''}${r.timeBase ? `；时间基：${r.timeBase}${r.clock !== undefined ? `（clock=${r.clock}）` : ''}` : ''}`,
+      (() => {
+        const cols = describeTimeColumns({
+          asOf: r.asOf,
+          timeContext: r.timeContext,
+          receivedAt: r.readAt,
+          clock: r.clock,
+        });
+        return `  ${cols.business}${cols.site ? `；${cols.site}` : ''}；${cols.captured}；${cols.received}${
+          r.timeBase ? `；时间基：${r.timeBase}${r.clock !== undefined ? `（clock=${r.clock}）` : ''}` : ''
+        }`;
+      })(),
       `  范围与限制：${r.evidence}${r.truncated ? ' · 来源标明结果已截断' : ''}`,
       `  返回行数：${r.rowCount ?? '未知（非数组）'}${
         r.sampleTruncated

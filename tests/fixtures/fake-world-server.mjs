@@ -125,6 +125,46 @@ const card = () => {
 };
 
 const err = (code) => ({ ok: false, code, message: 'SECRET-DETAIL' });
+// BINDING=on|run_virtual_minute|per_request|snapshot：复现 #244 的 capabilities.binding.time_basis
+const BINDING = process.env.BINDING ?? 'off';
+const bindingBlock = () => {
+  if (BINDING === 'off') return {};
+  const mode = BINDING === 'on' || BINDING === 'run_virtual_minute' ? 'run_virtual_minute'
+    : BINDING === 'per_request' ? 'per_request'
+    : BINDING === 'snapshot' ? 'snapshot'
+    : null;
+  if (!mode) return {};
+  return {
+    binding: {
+      id: process.env.BINDING_ID ?? 'plant-a',
+      access: 'read_only',
+      time_basis: mode === 'snapshot'
+        ? { mode, as_of: process.env.BINDING_AS_OF ?? '2026-01-15T16:20:00Z' }
+        : { mode },
+    },
+  };
+};
+
+// TIME_CONTEXT=on：observe/query 带回分列 time_context（业务截止 vs 采集）
+const TIME_CONTEXT = process.env.TIME_CONTEXT ?? 'off';
+const timeContextBlock = () => {
+  if (TIME_CONTEXT !== 'on') return {};
+  return {
+    time_context: {
+      timeline_version: process.env.TIMELINE_VERSION ?? 'run-1',
+      committed_minute: Number(process.env.COMMITTED_MINUTE ?? 20),
+      business_as_of: process.env.BUSINESS_AS_OF ?? '2026-01-15T16:20:00Z',
+      captured_at: process.env.CAPTURED_AT ?? '2026-12-18T20:18:11Z',
+      site_time: {
+        site_local: process.env.SITE_LOCAL ?? '2026-01-15T08:20:00-08:00',
+        offset: process.env.SITE_OFFSET ?? '-08:00',
+        time_zone: process.env.SITE_TZ ?? 'America/Vancouver',
+        rule_version: process.env.SITE_RULE ?? '2025b',
+      },
+    },
+  };
+};
+
 const caps = () => ({
   ok: true, protocol_version: V,
   capabilities: {
@@ -132,6 +172,7 @@ const caps = () => ({
     access_mode: MODE, object_types: ['work_order'],
     event_kinds: MODE === 'evented' ? ['equipment_stopped', 'equipment_alarm'] : [],
     snapshot_consistency: 'per_source', actions: [],
+    ...bindingBlock(),
   },
 });
 
@@ -149,9 +190,11 @@ function call(name, a) {
         ? { ref: { type: BREAK === 'wrong_type' ? 'x' : 'work_order', id: o.id }, state: o.state, observedAt: 'T' }
         : { ref: { type: BREAK === 'wrong_type' ? 'x' : 'work_order', id: o.id }, state: process.env.TEST_PLANT ? { ...o.state, plant: process.env.TEST_PLANT } : o.state, observed_at: '2026-12-11T00:00:00Z' };
       return {
-        ok: true, protocol_version: V, objects: rows.map(toObj), as_of: '2026-12-11T00:00:00Z',
+        ok: true, protocol_version: V, objects: rows.map(toObj),
+        as_of: TIME_CONTEXT === 'on' ? (process.env.CAPTURED_AT ?? '2026-12-18T20:18:11Z') : '2026-12-11T00:00:00Z',
         cursor: MODE === 'evented' ? String(START) : null, consistency: 'per_source',
-        ...(TIME_BASE === 'on' ? { time_base: 'run_virtual_minute', clock: 120 } : { clock: 14 }),
+        ...(TIME_BASE === 'on' ? { time_base: 'run_virtual_minute', clock: TIME_CONTEXT === 'on' ? Number(process.env.COMMITTED_MINUTE ?? 20) : 120 } : { clock: 14 }),
+        ...timeContextBlock(),
       };
     }
     case 'world.subscribe': {
@@ -178,7 +221,13 @@ function query(a) {
   const reply = (data) => ({
     ok: true, protocol_version: V, operation: a.operation,
     data: BREAK === 'query_data_not_object' ? [data] : data,
-    ...(BREAK === 'query_no_as_of' ? {} : { as_of: '2026-12-11T00:00:00Z' }), truncated: false,
+    ...(BREAK === 'query_no_as_of' ? {} : {
+      as_of: TIME_CONTEXT === 'on'
+        ? (process.env.BUSINESS_AS_OF ?? '2026-01-15T16:20:00Z')
+        : '2026-12-11T00:00:00Z',
+    }),
+    truncated: false,
+    ...timeContextBlock(),
   });
   if (!op) return BREAK === 'query_unknown_op_ok' ? reply({}) : err('INVALID_ARGUMENT');
   if (op.status === 'not_connected') return BREAK === 'query_serves_not_connected' ? reply({}) : err('UNSUPPORTED_CAPABILITY');

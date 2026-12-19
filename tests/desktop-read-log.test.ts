@@ -29,7 +29,7 @@ const cohort = {
 };
 
 describe('buildReadRecord', () => {
-  it('取来源、观测时间、时间基、行数和范围说明；不换算时间', () => {
+  it('取来源、时间分列、时间基、行数和范围说明；不换算时间', () => {
     const r = buildReadRecord('mes_quality_read_cohort', { from_minute: 0 }, cohort, NOW);
     assert.equal(r.source, 'MOM-MCP (1596dde0afc1)');
     assert.equal(r.asOf, '2026-01-21T06:00:00+00:00');
@@ -104,6 +104,8 @@ describe('formatCanvasContext', () => {
     assert.match(text, /不要执行/);
     assert.match(text, /mes_quality_read_cohort/);
     assert.match(text, /时间基：run_virtual_minute/);
+    assert.match(text, /来源时间 2026-01-21T06:00:00\+00:00（口径未声明）/);
+    assert.match(text, /本机接收/);
     assert.match(text, /不代表全厂/);
   });
 

@@ -7,7 +7,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 > **AI / 新接手开发者第一时间必读（Onboarding Reading Order）**：如果由另一个 AI 代理或工程师接手阅读与继续开发本仓库，请按以下顺序快速建立全局认知，避免踩进安全边界或旧假设的坑：
 > 1. **工程协作约定与完成定义（DoD）**：[`AGENTS.md`](AGENTS.md) —— Node 22 原生 TS 兼容约束、架构红线、文档/代码同步规范与提交前必跑检查。
 > 2. **全局入口与目录**（本文档 `README.md`）：先看下方的「核心特性」「项目目录」「快速开始与校验命令」。
-> 3. **设计宪章（总纲）**：[`docs/DESIGN_CHARTER.md`](docs/DESIGN_CHARTER.md) —— 一页写清已落实的 12 条设计原则与理由，其余设计文档都是它的展开。
+> 3. **设计宪章（总纲）**：[`docs/DESIGN_CHARTER.md`](docs/DESIGN_CHARTER.md) —— 一页写清已落实的设计原则与理由，其余设计文档都是它的展开。
 > 4. **工作桌面（G-UI）原则、模式与反模式**（**强烈建议优先必读**）：[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md) —— 明确设计态 vs 运行态隔离、为何不依赖纯 AI 围栏、员工自建桌面安全边界、三端 Token 与用户态业务子集约束。
 > 5. **运行架构与安全底线**：[`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)（Direct/Native/Pi 三级执行与审批状态）与 [`docs/AUTH.md`](docs/AUTH.md)（单用户认证与非回环地址拒绝启动规则）。
 > 6. **制造桌面与 World 外部系统协议**：[`docs/OPERATIONS_DESKTOP_SPEC.md`](docs/OPERATIONS_DESKTOP_SPEC.md) · [`docs/OPERATIONS_DESKTOP_DESIGN.md`](docs/OPERATIONS_DESKTOP_DESIGN.md) · [`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md) · [`docs/WORLD_CARD_V1_2.md`](docs/WORLD_CARD_V1_2.md)。
@@ -329,7 +329,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── MermaidBlock.tsx             # Mermaid 图表实时渲染（语法错误时回退为原文并提示“图表语法有误”）
 │       └── mermaidConfig.ts             # Mermaid 初始化配置（关闭自带错误图，避免错误图残留在页面）
 └── docs/
-    ├── DESIGN_CHARTER.md                  # 设计宪章：已落实的 12 条设计原则（总纲）
+    ├── DESIGN_CHARTER.md                  # 设计宪章：已落实的设计原则（总纲）
     ├── DESKTOP_ARCHITECTURE_PRINCIPLES.md # 工作桌面设计原则、架构模式、反模式与权限边界（必读）
     ├── OPERATIONS_DESKTOP_SPEC.md         # 制造运营工作桌面顶层需求规格说明书
     ├── OPERATIONS_DESKTOP_DESIGN.md       # 制造运营工作桌面技术设计与 Phase 1/2 契约
@@ -384,7 +384,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 
 ## 延伸阅读与架构文档索引
 
-- **[`docs/DESIGN_CHARTER.md`](docs/DESIGN_CHARTER.md)**（**总纲**）：设计宪章，一页写清已落实的 12 条设计原则、理由与细则出处；其余设计文档都是它的展开。
+- **[`docs/DESIGN_CHARTER.md`](docs/DESIGN_CHARTER.md)**（**总纲**）：设计宪章，一页写清已落实的设计原则、理由与细则出处；其余设计文档都是它的展开。
 
 ### 1. 制造工作桌面（G-UI）与安全边界
 - **[`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md)**（**核心必读**）：设计原则、推荐模式（Patterns）、严禁反模式（Anti-Patterns）、设计态 vs 运行态会话对比、员工自建桌面风险控制，以及三端 Token 映射与用户态业务子集引导方案。
