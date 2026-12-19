@@ -189,6 +189,40 @@ export function DesktopWorkspace({
     ? activeDesktop.versions.find((v) => v.id === activeDesktop.activeVersionId) ?? null
     : null;
   const liveStatus = activeDesktop ? statusByDesktop[activeDesktop.id] : undefined;
+  const [shiftLine, setShiftLine] = useState('');
+  const boundWorldId = activeVersion?.manifest.worldIds[0];
+  useEffect(() => {
+    if (!boundWorldId) {
+      setShiftLine('');
+      return;
+    }
+    let cancelled = false;
+    const load = () => {
+      fetch(`/api/world/shift-window?world_id=${encodeURIComponent(boundWorldId)}`)
+        .then((res) => res.json())
+        .then((body: { relative_window?: { current_shift?: { kind?: string; label?: string; shiftDate?: string; startLocal?: string; endLocal?: string; reason?: string }; time_base_note?: string; data_cutoff_note?: string } }) => {
+          if (cancelled) return;
+          const shift = body.relative_window?.current_shift;
+          const note = body.relative_window?.time_base_note || body.relative_window?.data_cutoff_note;
+          const line = shift?.kind === 'resolved'
+            ? `${shift.label} ${shift.shiftDate}（${shift.startLocal} ～ ${shift.endLocal}）`
+            : (shift?.reason || '班次不可用');
+          setShiftLine(note ? `${line} · ${note}` : line);
+        })
+        .catch(() => {
+          if (!cancelled) setShiftLine('班次窗口读取失败');
+        });
+    };
+    load();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [boundWorldId]);
   const timeBasisText = formatTimeBases(liveStatus?.timeBases);
   // 成熟度不是"已验证"时在顶栏显示一个标签；全部已验证时没有标签
   const maturityView = describeMaturity(liveStatus?.readMaturity);
@@ -348,12 +382,18 @@ export function DesktopWorkspace({
                 </span>
               )}
               <span className="text-slate-500 truncate">
-                {liveStatus?.source
-                  ? [liveStatus.source, describeTimeColumns(liveStatus).statusLine,
-                      liveStatus.receivedAt && `本机接收 ${liveStatus.receivedAt}`].filter(Boolean).join(' · ')
-                  : activeVersion?.manifest.worldIds.length
+                {[
+                  liveStatus?.source,
+                  liveStatus ? describeTimeColumns(liveStatus).statusLine : null,
+                  liveStatus?.receivedAt && `本机接收 ${liveStatus.receivedAt}`,
+                  shiftLine,
+                  !liveStatus?.source && activeVersion?.manifest.worldIds.length
                     ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}`
-                    : activeDesktop.description}
+                    : null,
+                  !liveStatus?.source && !activeVersion?.manifest.worldIds.length
+                    ? activeDesktop.description
+                    : null,
+                ].filter(Boolean).join(' · ')}
               </span>
               {maturityView && (
                 // 页面不再自己画"数据未验证"：由外壳统一显示，悬停说明是哪些操作、该怎么看

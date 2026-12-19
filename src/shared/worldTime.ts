@@ -1,10 +1,18 @@
+import {
+  previousShiftWindow,
+  resolveShiftWindow,
+  siteLocalFromUtc,
+  type ShiftWindow,
+  type SiteCalendar,
+} from './siteShift.ts';
+
 /**
- * 世界时间口径（#244 / #245 / #246）：绑定时间基、分列时间上下文、站点投影与跨源对账。
+ * 世界时间口径（#244 / #245 / #246 / #262）：绑定时间基、分列时间上下文、站点投影、班次与跨源对账。
  * 前后端共享；不得引用 Node 环境变量或 Node 内置模块。
  *
  * 原则：
  *  - 业务截止、来源采集、本机接收分列；口径不明时标明，不猜新鲜度。
- *  - 站点日/班次以可追溯的来源投影为准，不用本机 tzdb 重算历史投影。
+ *  - 站点日/班次以可追溯的来源投影或维护者固定偏移为准，不用本机 tzdb 或浏览器时区重算。
  *  - 跨世界比较必须有可核对的共同截止；否则只披露缺口。
  */
 
@@ -467,18 +475,67 @@ export interface WorldRelativeWindow {
   last24h:
     | { kind: 'run_minutes'; minutes: 1440; coveredMinutes: number }
     | { kind: 'unavailable'; reason: string };
-  previousShift: { kind: 'unavailable'; reason: string };
+  currentShift: ShiftWindow;
+  previousShift: ShiftWindow;
   coverageNote?: string;
+  /** 回放、快照或仿真不得冒充实时班次 */
+  timeBaseNote?: string;
+  dataCutoffNote?: string;
+}
+
+function replayLike(bindingMode: string | null | undefined, ctx: WorldTimeContext | null): boolean {
+  return bindingMode === 'run_virtual_minute' || bindingMode === 'snapshot' || ctx?.kind === 'run' || ctx?.kind === 'snapshot';
+}
+
+function resolveShifts(input: {
+  bindingMode?: string | null;
+  timeContext?: WorldTimeContext | null;
+  calendar?: SiteCalendar | null;
+  serverNow?: string;
+}): { currentShift: ShiftWindow; previousShift: ShiftWindow; timeBaseNote?: string } {
+  const calendar = input.calendar ?? null;
+  if (!calendar) {
+    const missing = { kind: 'unavailable' as const, reason: '维护者尚未配置该世界的站点班次，已停止班次判断' };
+    return { currentShift: missing, previousShift: missing };
+  }
+  const ctx = input.timeContext ?? null;
+  const replay = replayLike(input.bindingMode, ctx);
+  const sourceLocal = ctx?.siteTime?.siteLocal;
+  let current: ShiftWindow;
+  if (replay) {
+    current = sourceLocal
+      ? resolveShiftWindow(sourceLocal, calendar, 'source_site_projection')
+      : { kind: 'unavailable', reason: '回放或仿真来源没有站点时刻，不能用服务端墙钟判断班次' };
+  } else if (sourceLocal) {
+    current = resolveShiftWindow(sourceLocal, calendar, 'source_site_projection');
+  } else if (input.serverNow) {
+    const projected = siteLocalFromUtc(input.serverNow, calendar.offset);
+    current = projected
+      ? resolveShiftWindow(projected, calendar, 'configured_offset')
+      : { kind: 'unavailable', reason: '服务端当前时刻无法按配置偏移投影' };
+  } else {
+    current = { kind: 'unavailable', reason: '没有站点时刻，也没有本轮固定的服务端时刻' };
+  }
+  const previous = current.kind === 'resolved'
+    ? previousShiftWindow(current, calendar)
+    : { kind: 'unavailable' as const, reason: current.reason };
+  return {
+    currentShift: current,
+    previousShift: previous,
+    ...(replay ? { timeBaseNote: input.bindingMode === 'snapshot' || ctx?.kind === 'snapshot' ? '回放或快照，不作为实时班次' : '仿真运行，班次按来源站点时刻，不按服务端墙钟' } : {}),
+  };
 }
 
 /**
  * 按来源时间上下文解析世界相对日期。站点日期只从来源投影字符串截取，不经本机 tzdb。
- * 上一班窗口若来源未给出，保持不可用，不按客户端日历推算。
+ * 班次只在维护者配置了站点日历时解析；缺配置时停止班次判断，不按浏览器时区推算。
  */
 export function resolveWorldRelativeWindow(input: {
   bindingMode?: string | null;
   timeContext?: WorldTimeContext | null;
   clock?: number;
+  calendar?: SiteCalendar | null;
+  serverNow?: string;
 }): WorldRelativeWindow {
   const ctx = input.timeContext ?? null;
   const minute = ctx?.committedMinute ?? input.clock;
@@ -500,11 +557,16 @@ export function resolveWorldRelativeWindow(input: {
         ? `站点日 ${siteDate} 已提交 ${minute} 分钟；覆盖起点为 ${anchorDate}`
         : `站点日 ${siteDate} 已提交 ${minute} 分钟；覆盖起点未声明`
     : undefined;
+  const shifts = resolveShifts(input);
+  const cutoff = ctx?.businessAsOf ?? ctx?.capturedAt;
   return {
     today,
     last24h,
-    previousShift: { kind: 'unavailable', reason: '来源未给出上一班窗口，不能按本机日历推算' },
+    currentShift: shifts.currentShift,
+    previousShift: shifts.previousShift,
     ...(coverageNote ? { coverageNote } : {}),
+    ...(shifts.timeBaseNote ? { timeBaseNote: shifts.timeBaseNote } : {}),
+    ...(cutoff && input.serverNow && Date.parse(cutoff) < Date.parse(input.serverNow) ? { dataCutoffNote: `数据截至 ${cutoff}` } : {}),
   };
 }
 
@@ -515,7 +577,10 @@ export function relativeWindowToWire(window: WorldRelativeWindow): Record<string
     last_24h: window.last24h.kind === 'run_minutes'
       ? { kind: 'run_minutes', minutes: window.last24h.minutes, covered_minutes: window.last24h.coveredMinutes }
       : window.last24h,
+    current_shift: window.currentShift,
     previous_shift: window.previousShift,
     ...(window.coverageNote ? { coverage_note: window.coverageNote } : {}),
+    ...(window.timeBaseNote ? { time_base_note: window.timeBaseNote } : {}),
+    ...(window.dataCutoffNote ? { data_cutoff_note: window.dataCutoffNote } : {}),
   };
 }

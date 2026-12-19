@@ -104,10 +104,10 @@
 
 ### 13. 业务日与班次以可追溯的来源规则为准
 
-- **规则**：站点本地时刻、偏移、时区名与规则版本以来源给出的投影为准；客户端不得用本机或浏览器当前 tzdb 静默重算历史投影。缺少权威投影时保留原始分钟或 UTC，禁止自动归班。可校验来源偏移与对应 UTC 是否同一瞬间；冲突则停止依赖该值的计算。
+- **规则**：站点本地时刻、偏移、时区名与规则版本以来源给出的投影为准；客户端不得用本机或浏览器当前 tzdb 静默重算历史投影。缺少来源投影时，只有维护者配置了站点固定偏移和班次，才把本轮固定的服务端时刻按该偏移投到站点钟面。没有投影也没有这项配置时，保留原始分钟或 UTC，禁止自动归班。仿真和快照没有站点时刻时，不用服务端墙钟判断班次。可校验来源偏移与对应 UTC 是否同一瞬间；冲突则停止依赖该值的计算。
 - **为什么**：同一 UTC 瞬间在不同 tzdb 规则下可得到不同站点钟点，会改变班次归属。
-- **现状**：班次窗口格式化沿用来源 `shift.start` 的固定偏移（`src/shared/scenarioShiftCapacityCore.js`）；站点投影经 `time_context.site_time` 原样透传，导出也不按本机 tzdb 重算（`src/shared/worldTime.ts`、`src/shared/desktopReadLog.ts`）。
-- **详见**：[`MOM_MCP_GAP.md`](MOM_MCP_GAP.md) A4、[#245](https://github.com/Grant-Huang/AgentPod/issues/245)。
+- **现状**：班次窗口格式化沿用来源 `shift.start` 的固定偏移（`src/shared/scenarioShiftCapacityCore.js`）；站点投影经 `time_context.site_time` 原样透传，导出也不按本机 tzdb 重算（`src/shared/worldTime.ts`、`src/shared/desktopReadLog.ts`）。当前班次和上一班由 `src/shared/siteShift.ts` 按来源站点时刻或维护者固定偏移解析，会话和桌面只展示服务端结果。
+- **详见**：[`MOM_MCP_GAP.md`](MOM_MCP_GAP.md) A4、[#245](https://github.com/Grant-Huang/AgentPod/issues/245)、[#262](https://github.com/Grant-Huang/AgentPod/issues/262)。
 
 ### 14. 跨世界比较必须声明基准和覆盖范围
 
