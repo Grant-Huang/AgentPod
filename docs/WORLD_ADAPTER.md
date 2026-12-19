@@ -384,6 +384,8 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 
 `.agentpod_worlds.json` 是**部署机上的本地运行文件**：已加入 `.gitignore`，不入库；`deploy.sh.example` 只管拉取、测试、构建和重启，**不会创建也不会覆盖它**。没有这个文件就没有任何世界，AgentPod 其余功能不受影响。
 
+站点班次由维护者另写 `.agentpod_site_calendar.json`（或 `AGENTPOD_SITE_CALENDAR_FILE`）。每个站点写 `siteId`、绑定的 `worldIds`、固定偏移 `offset`（如 `-08:00`）、生产日起点 `productionDayStart` 和班次起止。缺文件或某个世界没有唯一配置时，会话和桌面停止班次判断并提示维护者。一线用户不用选择时区。真实 MOM 班历联调见部署清单，假源通过不能代替。
+
 **1. 文件放哪**
 
 - 设置环境变量 `AGENTPOD_WORLDS_FILE` 指向它；没设就按顺序探测：服务工作目录、工作目录下的 `config/`、上一级目录、应用根目录、`/data`、`/srv/agentpod`。
