@@ -4139,7 +4139,15 @@ export default function App() {
               </div>
             ) : messages.length === 0 ? (
               <div className="py-10 sm:py-16 space-y-8">
-                <WatchPanel follow={text=>{setInput(text);textareaRef.current?.focus()}} />
+                <WatchPanel follow={(text) => {
+                  const next = applyAnalysisDraft(input, text);
+                  if (next.preserved) {
+                    setBannerError('输入框已有草稿，请先处理原内容再带入发现。');
+                    return;
+                  }
+                  setInput(next.text);
+                  textareaRef.current?.focus();
+                }} />
                 <div className="space-y-3 max-w-2xl">
                   <h2
                     className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 font-display"
