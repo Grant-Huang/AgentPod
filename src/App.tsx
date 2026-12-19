@@ -27,6 +27,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
+import { LayoutPreview } from './components/LayoutPreview';
 import { CollectComponents, DraftList, useComponentDraft } from './components/ComponentDraft';
 import { A2UIRichMessageBody } from './components/A2UISurfaceRenderer';
 import { ArtifactCard } from './components/ArtifactCard';
@@ -3643,10 +3644,12 @@ export default function App() {
       : 'ready';
 
   const draftState = useComponentDraft(activeRuntimeDesktopId || '', sidebarMode === 'desktop');
+  const [previewLayout,setPreviewLayout]=useState(false);
   const [showDraft,setShowDraft]=useState(false);
   const draftCount=draftState.draft?.items.length??0;
   useEffect(()=>{
     setShowDraft(false);
+    setPreviewLayout(false);
   }, [sidebarMode, activeRuntimeDesktopId]);
   const desktopEntryDecision = useMemo(
     () =>
@@ -3805,7 +3808,8 @@ export default function App() {
       />
 
       {sidebarMode==='desktop' && activeRuntimeDesktopId && draftCount>0 && <button className="fixed top-16 right-5 z-30 bg-white shadow rounded-lg px-3 py-2 text-sm" onClick={()=>setShowDraft(true)}>有 {draftCount} 项待加入</button>}
-      {showDraft && <DraftList state={draftState} close={()=>setShowDraft(false)}/>}
+      {previewLayout && draftState.draft && <LayoutPreview manage={()=>{setPreviewLayout(false);setShowDraft(true)}} draft={draftState.draft} close={()=>setPreviewLayout(false)}/>}
+      {showDraft && <DraftList preview={()=>{setShowDraft(false);setPreviewLayout(true)}} state={draftState} close={()=>setShowDraft(false)}/>}
       {/* Right Column: Full-height Operations Desktop OR Conversation Workspace */}
       {sidebarMode === 'desktop' ? (
         <DesktopWorkspace
@@ -3824,7 +3828,7 @@ export default function App() {
           onReturnToSessions={() => setSidebarMode('sessions')}
           onDesktopSuggestion={(suggestion) => {
             if (suggestion === 'assets' || suggestion === 'organize' || suggestion === 'layout' || suggestion === 'preview') {
-              if (suggestion === 'layout') setShowDraft(true);
+              if (suggestion === 'layout') setPreviewLayout(true);
               else if (suggestion === 'assets') openAssetCenter('world', 'analyses');
               else setSidebarMode('sessions');
               return;
