@@ -36,6 +36,7 @@ import {
 import { fingerprintOf, type DisconnectRecord, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
 import { parseCapabilities, parseObserveResult, parseQueryResult, parseSubscribeResult } from './validate.ts';
 import { recordReferences, validateQueryArguments, type ReferenceLedger } from './queryGuard.ts';
+import { MAX_READ_ROWS, noteOrCheckQueryFields, runReadWithBudget } from './callBudget.ts';
 
 /** 能力声明缓存时长：避免每次读取都多一次后端往返。 */
 const CAPABILITY_TTL_MS = 60_000;
@@ -520,7 +521,19 @@ export class WorldRegistry {
     if (refused) throw refused;
     try {
       const session = this.session(worldId);
-      const r = parseObserveResult(await traceStage('world.source.observe', () => w.backend.observe(req)));
+      const operation = operationsOf(caps).find(matches)?.id ?? `${req.selection.type}:${mode}`;
+      const rowLimit = req.limit ?? MAX_READ_ROWS;
+      const r = await traceStage('world.source.observe', () => runReadWithBudget({
+        worldId,
+        operation,
+        version: caps.card?.cardRevision ?? 'unknown',
+        call: async () => {
+          const parsed = parseObserveResult(await w.backend.observe(req));
+          if (parsed.objects.length > rowLimit) throw new WorldError('INVALID_SOURCE_RESPONSE', '读取结果超过本次行数上限');
+          return parsed;
+        },
+        isEmpty: (value) => value.objects.length === 0,
+      }));
       this.assertCurrent(worldId, caps, session);
       this.trackTimeline(worldId, r.timeContext?.timelineVersion);
       // 把后端游标包成绑定了世界和来源纪元的对外游标
@@ -551,7 +564,19 @@ export class WorldRegistry {
     if (cur.e !== this.epochOf(worldId, caps)) throw new WorldError('CURSOR_EXPIRED', '来源已变更，游标作废，请重新读取');
     try {
       const session = this.session(worldId);
-      const r = parseSubscribeResult(await traceStage('world.source.subscribe', () => w.backend.subscribe!({ ...req, cursor: cur.c })));
+      const operation = operationsOf(caps).find((o) => o.kind === 'subscribe')?.id ?? 'subscribe';
+      const rowLimit = req.limit ?? MAX_READ_ROWS;
+      const r = await traceStage('world.source.subscribe', () => runReadWithBudget({
+        worldId,
+        operation,
+        version: caps.card?.cardRevision ?? 'unknown',
+        call: async () => {
+          const parsed = parseSubscribeResult(await w.backend.subscribe!({ ...req, cursor: cur.c }));
+          if (parsed.events.length > rowLimit) throw new WorldError('INVALID_SOURCE_RESPONSE', '读取结果超过本次行数上限');
+          return parsed;
+        },
+        isEmpty: (value) => value.events.length === 0,
+      }));
       this.assertCurrent(worldId, caps, session);
       if (this.trackTimeline(worldId, r.timeContext?.timelineVersion)) {
         throw new WorldError('CURSOR_EXPIRED', '时间线已变更，游标作废，请重新读取');
@@ -591,7 +616,17 @@ export class WorldRegistry {
     const args = validateQueryArguments(op, req.arguments ?? {}, refCtx);
     try {
       const session = this.session(worldId);
-      const r = parseQueryResult(await traceStage('world.source.query', () => w.backend.query!({ operation: op.id, arguments: args })), op.id);
+      const r = await traceStage('world.source.query', () => runReadWithBudget({
+        worldId,
+        operation: op.id,
+        version: card.cardRevision,
+        call: async () => {
+          const parsed = parseQueryResult(await w.backend.query!({ operation: op.id, arguments: args }), op.id);
+          return parsed;
+        },
+        validate: (value) => noteOrCheckQueryFields(worldId, op.id, card.cardRevision, op.fields ?? [], value.data),
+        isEmpty: (value) => Array.isArray(value.data.items) && value.data.items.length === 0,
+      }));
       this.assertCurrent(worldId, caps, session);
       // 快照/周期类结果必须带观测时间：否则模型会把旧数据说成实时
       if ((op.freshness?.mode === 'snapshot' || op.freshness?.mode === 'periodic') && !r.asOf) {

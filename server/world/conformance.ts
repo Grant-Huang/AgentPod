@@ -22,6 +22,12 @@ export interface CheckResult {
 export interface ConformanceReport {
   ok: boolean; // 没有 fail 即为 ok（warn 不算失败）
   checks: CheckResult[];
+  /** 连通、工具验证、能力可用分开记录；旧客户端可以忽略 */
+  stages?: {
+    connectivity: 'pass' | 'fail';
+    toolVerification: 'pass' | 'fail' | 'skip';
+    capabilityAvailability: 'available' | 'unavailable';
+  };
 }
 
 const MAX_PAGES = 1000;

@@ -9,6 +9,7 @@
  */
 import { getWorldConfigEntry, isHttpEntry, openCaller } from './config.ts';
 import { runConformance, type ConformanceReport } from './conformance.ts';
+import { clearWorldIsolation, describeConnectionStages, recordAccessVerification } from './callBudget.ts';
 import { WorldError } from './errors.ts';
 import type { McpToolCaller } from './mcpCommon.ts';
 
@@ -21,16 +22,24 @@ export class ConnectionTestBusy extends Error {
   }
 }
 
-const failed = (detail: string): ConformanceReport => ({
-  ok: false,
-  checks: [{ id: 'C01', title: '连接世界服务', status: 'fail', detail }],
-});
+const failed = (detail: string): ConformanceReport => {
+  const report: ConformanceReport = {
+    ok: false,
+    checks: [{ id: 'C01', title: '连接世界服务', status: 'fail', detail }],
+  };
+  return { ...report, stages: describeConnectionStages(report) };
+};
 
 /** 返回 null 表示没有这个世界。 */
 export async function testWorldConnection(worldId: string, timeoutMs = TEST_TIMEOUT_MS): Promise<ConformanceReport | null> {
   const entry = getWorldConfigEntry(worldId);
   if (!entry) return null;
   if (running.has(worldId)) throw new ConnectionTestBusy();
+  const finish = (report: ConformanceReport): ConformanceReport => {
+    recordAccessVerification(worldId, report.ok);
+    if (report.ok) clearWorldIsolation(worldId);
+    return { ...report, stages: describeConnectionStages(report) };
+  };
   running.add(worldId);
   let caller: McpToolCaller | null = null;
   try {
@@ -41,11 +50,11 @@ export async function testWorldConnection(worldId: string, timeoutMs = TEST_TIME
       // HTTP 传输的 WorldError 文案本身是固定的（见 httpCaller.ts 的 describeConnectFailure，不含地址与令牌），
       // 可以附在后面，让部署的人看到具体原因（端口被禁、拒绝连接、证书错误等）。
       const reason = isHttpEntry(entry) && e instanceof WorldError ? `（${e.message}）` : '';
-      return failed(
+      return finish(failed(
         isHttpEntry(entry)
           ? `无法连接世界服务${reason}。请检查 .agentpod_worlds.json 里的 url，以及 tokenEnv 指向的环境变量是否已设置、令牌是否有效`
           : '无法启动世界服务进程，请检查 .agentpod_worlds.json 里的 command / args',
-      );
+      ));
     }
     const c = caller;
     let timer: NodeJS.Timeout | undefined;
@@ -53,7 +62,7 @@ export async function testWorldConnection(worldId: string, timeoutMs = TEST_TIME
       timer = setTimeout(() => resolve(failed(`测试超过 ${Math.round(timeoutMs / 1000)} 秒仍未完成，已中止`)), timeoutMs);
     });
     try {
-      return await Promise.race([runConformance(c), timeout]);
+      return finish(await Promise.race([runConformance(c), timeout]));
     } finally {
       clearTimeout(timer);
     }
