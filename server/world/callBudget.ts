@@ -71,6 +71,7 @@ export function classifyWorldFailure(error: unknown): FailureKind {
   if (/HTTP 403/.test(message) || code === 'ACCESS_DENIED' || code === 'NOT_VISIBLE') return 'denied';
   if (/401|凭据|未授权/.test(message)) return 'auth';
   if (code === 'INVALID_ARGUMENT' || code === 'UNSUPPORTED_CAPABILITY' || code === 'CURSOR_EXPIRED') return 'invalid';
+  if (/HTTP 4(?!08|29)\d\d\b/.test(message)) return 'invalid';
   if (/429|限流|太多请求/.test(message)) return 'rate_limit';
   if (/超时|没有回应|已中止/.test(message)) return 'timeout';
   if (code === 'INVALID_SOURCE_RESPONSE') return 'structure';
@@ -156,6 +157,7 @@ export async function runReadWithBudget<T>(input: {
   operation: string;
   version: string;
   call: () => Promise<T>;
+  validate?: (value: T) => void;
   isEmpty?: (value: T) => boolean;
   deadlineMs?: number;
   retryDelayMs?: number;
@@ -172,10 +174,23 @@ export async function runReadWithBudget<T>(input: {
   while (attempts <= MAX_READ_RETRIES) {
     attempts += 1;
     try {
-      const value = await input.call();
-      if (Date.now() > deadline) {
-        throw new WorldError('WORLD_UNAVAILABLE', '读取超过共享时限，已丢弃迟到结果');
+      const remaining = deadline - Date.now();
+      const expired = () => new WorldError('WORLD_UNAVAILABLE', '共享读取超时，已丢弃迟到结果');
+      if (remaining <= 0) throw expired();
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      let value: T;
+      try {
+        value = await Promise.race([
+          input.call(),
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(expired()), remaining);
+          }),
+        ]);
+      } finally {
+        clearTimeout(timer);
       }
+      if (Date.now() >= deadline) throw expired();
+      input.validate?.(value);
       const empty = input.isEmpty?.(value) ?? false;
       if (attempts === 1) firstOutcome = 'success';
       noteSuccess(input.worldId, input.operation);
@@ -196,7 +211,8 @@ export async function runReadWithBudget<T>(input: {
       lastError = error;
       const kind = classifyWorldFailure(error);
       if (attempts === 1) firstOutcome = kind;
-      const canRetry = isRetryableFailure(kind) && attempts <= MAX_READ_RETRIES && Date.now() < deadline;
+      const delay = input.retryDelayMs ?? 20;
+      const canRetry = isRetryableFailure(kind) && attempts <= MAX_READ_RETRIES && Date.now() + delay < deadline;
       if (!canRetry) {
         noteFailure(input.worldId, input.operation, kind);
         remember({
@@ -213,7 +229,7 @@ export async function runReadWithBudget<T>(input: {
         });
         throw error;
       }
-      await sleep(input.retryDelayMs ?? 20);
+      await sleep(delay);
     }
   }
   throw lastError;
@@ -295,6 +311,9 @@ export function noteOrCheckQueryFields(
   fields: Array<{ name: string }>,
   data: Record<string, unknown>,
 ): void {
+  if (Array.isArray(data.items) && data.items.length > MAX_READ_ROWS) {
+    throw new WorldError('INVALID_SOURCE_RESPONSE', '读取结果超过本次行数上限');
+  }
   if (Array.isArray(data.items) && data.items.length === 0) return;
   const present = fields.filter((field) => readPath(data, field.name).found).map((field) => field.name);
   const key = `${worldId}\0${operation}\0${version}`;

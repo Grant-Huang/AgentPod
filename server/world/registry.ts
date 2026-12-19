@@ -622,9 +622,9 @@ export class WorldRegistry {
         version: card.cardRevision,
         call: async () => {
           const parsed = parseQueryResult(await w.backend.query!({ operation: op.id, arguments: args }), op.id);
-          noteOrCheckQueryFields(worldId, op.id, card.cardRevision, op.fields ?? [], parsed.data);
           return parsed;
         },
+        validate: (value) => noteOrCheckQueryFields(worldId, op.id, card.cardRevision, op.fields ?? [], value.data),
         isEmpty: (value) => Array.isArray(value.data.items) && value.data.items.length === 0,
       }));
       this.assertCurrent(worldId, caps, session);

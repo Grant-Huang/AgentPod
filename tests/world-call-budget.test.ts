@@ -288,3 +288,29 @@ describe('假世界只读故障', () => {
     }
   });
 });
+
+it('共享时限截断未返回的调用，不用迟到结果更新字段基线', async () => {
+  let release!: () => void;
+  let checks = 0;
+  const late = new Promise<void>(resolve => { release = resolve; });
+  await assert.rejects(runReadWithBudget({
+    worldId: 'late', operation: 'query', version: '1', deadlineMs: 15,
+    call: () => late, validate: () => { checks++; },
+  }), /超时/);
+  release();
+  await late;
+  assert.equal(checks, 0);
+  assert.equal(listLogicalCalls()[0].attempts, 1);
+});
+
+it('固定 HTTP 404 错误和超出剩余预算的退避均不重试', async () => {
+  for (const code of [404, 429]) {
+    let calls = 0;
+    await assert.rejects(runReadWithBudget({
+      worldId: 'test', operation: 'read', version: '1', deadlineMs: 100,
+      retryDelayMs: code === 404 ? 0 : 500,
+      call: async () => { calls++; throw new WorldError('WORLD_UNAVAILABLE', 'HTTP ' + code); },
+    }));
+    assert.equal(calls, 1);
+  }
+});
