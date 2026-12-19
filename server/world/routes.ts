@@ -20,6 +20,7 @@ import {
   type HttpWorldEntry,
 } from './config.ts';
 import { ConnectionTestBusy, testWorldConnection } from './connectionTest.ts';
+import { listLogicalCalls, summarizeCallMetrics } from './callBudget.ts';
 import { discoverExternalMcp, probeExternalSystem } from './discovery.ts';
 import { publicFailureReason, WorldError } from './errors.ts';
 import { checkWorldUrl } from './httpCaller.ts';
@@ -252,6 +253,11 @@ export function worldRouter(): express.Router {
     } catch (e) {
       res.status(e instanceof WorldError && e.code === 'ACCESS_DENIED' ? 404 : 400).json(errBody(e));
     }
+  });
+
+  /** 只读调用的脱敏基线：首轮接入率、首次/最终成功率、拒绝、空集、超时、P95 与样本量。 */
+  r.get('/call-metrics', (_req, res) => {
+    res.json({ metrics: summarizeCallMetrics(), calls: listLogicalCalls() });
   });
 
   /** 测试连接：跑一遍一致性检查（只读）。 */

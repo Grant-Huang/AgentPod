@@ -128,6 +128,11 @@ interface CheckResult {
 interface TestReport {
   ok: boolean;
   checks: CheckResult[];
+  stages?: {
+    connectivity: 'pass' | 'fail';
+    toolVerification: 'pass' | 'fail' | 'skip';
+    capabilityAvailability: 'available' | 'unavailable';
+  };
 }
 interface DiscoveredWorldDraft {
   id: string;
@@ -1194,6 +1199,13 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
         {rep && rep !== 'running' && (
           <div className="rounded-md border border-slate-200 bg-slate-50 px-2.5 py-2 space-y-1" data-testid={`world-report-${w.worldId}`}>
             <div className={`text-xs font-medium ${rep.ok ? 'text-emerald-700' : 'text-red-700'}`}>{rep.ok ? '一致性检查通过' : '一致性检查未通过'}</div>
+            {rep.stages && (
+              <div className="text-[11px] text-slate-600" data-testid={`world-stages-${w.worldId}`}>
+                连通 {rep.stages.connectivity === 'pass' ? '通过' : '失败'}
+                {' · '}工具验证 {rep.stages.toolVerification === 'pass' ? '通过' : rep.stages.toolVerification === 'skip' ? '未做' : '失败'}
+                {' · '}能力 {rep.stages.capabilityAvailability === 'available' ? '可用' : '不可用'}
+              </div>
+            )}
             {rep.checks.map((c) => (
               <div key={c.id} className="text-[11px] text-slate-600 leading-relaxed">
                 <span className={c.status === 'pass' ? 'text-emerald-600' : c.status === 'fail' ? 'text-red-600' : c.status === 'warn' ? 'text-amber-600' : 'text-slate-400'}>
