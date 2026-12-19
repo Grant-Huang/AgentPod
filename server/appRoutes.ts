@@ -1,3 +1,4 @@
+import { watchRouter } from './watch.ts';
 import express from 'express';
 import multer from 'multer';
 import path from 'path';
@@ -130,6 +131,7 @@ export function registerApiRoutes(app: express.Router): void {
   app.use('/api/desktops', desktopRouter());
   app.use('/api/analyses', analysisRouter());
   app.use('/api/knowledge', knowledgeRouter());
+  app.use('/api/watch', watchRouter());
   app.use('/api/workflows', workflowRouter());
 
   app.get('/api/gateway/providers', (_req, res) => {

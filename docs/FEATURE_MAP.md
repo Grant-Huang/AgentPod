@@ -146,6 +146,7 @@
 | F-UI-03 | 会话收集桌面快照（#264），按目标和基础版本隔离，版本冲突拒绝覆盖，撤权试算保留占位 | `server/componentDraft.ts`、`src/components/ComponentDraft.tsx`、`src/shared/componentDraft.ts` | `tests/component-draft.test.ts` | A；[隔离会话界面](evidence/component-draft.png) |
 | F-UI-03 | 本机网格预览（#265），增量填空、锁定位置、显式重排、撤销重做 | `src/shared/componentLayout.ts`、`src/components/LayoutPreview.tsx` | `tests/component-layout.test.ts` | A；[离线预览](evidence/layout-preview.png) |
 | F-UI-03 | 浮窗意图、候选版本冲突与重复提交（#266） | `src/shared/desktopIntent.ts`、`server/desktopRoutes.ts`、`server/desktops.ts` | `tests/desktop-intent.test.ts`、`tests/desktops.test.ts`、`tests/desktop-blocks.test.ts` | A；[隔离界面](evidence/floating-layout.png) |
+| F-UI-03 | 站内只读检查（#270） | `server/watch.ts`、`src/components/WatchPanel.tsx`、`src/shared/watch.ts` | `tests/watch.test.ts` | A；[模拟发现与追问](evidence/watch.png) |
 | F-UI-03 | 依据本机摘要提供唯一整理入口（#269） | `src/shared/desktopHistory.ts`、`src/components/HistoryPicker.tsx` | `tests/desktop-history.test.ts` | A；[选择与来源](evidence/history-picker.png) |
 | F-DSK-02 | 创建桌面首屏只有一个输入框，不选模型、分类、数据源 | `src/components/DesktopDesignIntro.tsx`、`src/components/DesktopDesignSessionView.tsx` | 无专门测试 | B |
 | F-DSK-03 | 桌面设计 Agent 读取能力卡、逐项试读、复核字段、用户确认。数据缺口或关键问题阻止生成，生成及固化时重验 | `src/shared/desktopSpec.ts`、`src/shared/desktopData.ts`、`server/desktopDataCheck.ts`、`server/desktopDesigner.ts`、`server/desktopRoutes.ts` | `tests/desktop-spec.test.ts`、`tests/desktop-data-check.test.ts` | A |
