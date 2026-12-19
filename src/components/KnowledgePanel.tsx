@@ -30,6 +30,8 @@ export function KnowledgePanel() {
   const [appliesTo, setAppliesTo] = useState('L1');
   const [unit, setUnit] = useState('min');
   const [threshold, setThreshold] = useState('30');
+  const [boundary, setBoundary] = useState('');
+  const [effectiveFrom, setEffectiveFrom] = useState('');
 
   const reload = () => {
     fetch('/api/knowledge')
@@ -104,11 +106,13 @@ export function KnowledgePanel() {
           <input value={appliesTo} onChange={(event) => setAppliesTo(event.target.value)} aria-label="适用对象" className="rounded-md border border-slate-200 px-2 py-1.5 text-xs" />
           <input value={unit} onChange={(event) => setUnit(event.target.value)} aria-label="单位" className="rounded-md border border-slate-200 px-2 py-1.5 text-xs" />
           <input value={threshold} onChange={(event) => setThreshold(event.target.value)} aria-label="阈值" className="rounded-md border border-slate-200 px-2 py-1.5 text-xs" />
+          <select aria-label="阈值边界" value={boundary} onChange={e=>setBoundary(e.target.value)}><option value="">选择边界</option><option value="inclusive">含等号</option><option value="exclusive">不含等号</option></select>
+          <label>生效日（默认今天 UTC）<input type="date" value={effectiveFrom} onChange={e=>setEffectiveFrom(e.target.value)} /></label>
         </div>
         {corrections.filter((item) => item.status !== 'withdrawn').map((item) => (
           <div key={`confirm-${item.id}`} className="flex gap-2">
             {item.status !== 'confirmed' && (
-              <button type="button" className="text-xs underline" data-testid={`confirm-${item.id}`} onClick={() => post(`/api/knowledge/corrections/${item.id}/confirm`, { metric, unit, threshold: Number(threshold), boundary: 'inclusive', appliesTo, clause: item.excerpt, effectiveFrom: '2026-01-01' }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '操作失败'))}>确认 {item.id}</button>
+              <button type="button" className="text-xs underline" data-testid={`confirm-${item.id}`} onClick={() => post(`/api/knowledge/corrections/${item.id}/confirm`, { metric, unit, threshold: threshold.trim() ? Number(threshold) : null, boundary, appliesTo, clause: item.excerpt, effectiveFrom }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '操作失败'))}>确认 {item.id}</button>
             )}
             <button type="button" className="text-xs underline" data-testid={`withdraw-${item.id}`} onClick={() => post(`/api/knowledge/corrections/${item.id}/withdraw`, {}).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '操作失败'))}>撤回 {item.id}</button>
           </div>

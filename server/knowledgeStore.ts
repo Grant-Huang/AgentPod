@@ -126,6 +126,7 @@ export function setRuleStatus(id: string, version: number, status: 'approved' | 
   const data = loadKnowledge();
   const rule = data.rules.find((item) => item.id === id && item.version === version);
   if (!rule) throw new Error('没有这条规则');
+  if (status === 'approved' && rule.status === 'withdrawn') throw new Error('已撤回的规则需新建版本');
   rule.status = status;
   rule.approvedBy = status === 'approved' ? '本人' : rule.approvedBy;
   saveKnowledge(data);
@@ -148,6 +149,7 @@ export function recordCorrection(excerpt: string, persist: boolean, extra: Corre
     ? data.interviews.find((item) => item.id === requested)
     : [...data.interviews].reverse().find((item) => item.topic === '会话纠错' && item.status !== 'withdrawn' && item.status !== 'confirmed');
   if (requested && !existing) throw new Error('没有这项访谈');
+  if (existing?.status === 'withdrawn' || existing?.status === 'confirmed') throw new Error('访谈已结束');
   const taskId = existing ? existing.id : 'i'+(data.interviews.length+1);
   if (!existing) {
     data.interviews.push({id:taskId,topic:'会话纠错',purpose:'核对适用范围与反例',status:'open',notes:[fragment]});

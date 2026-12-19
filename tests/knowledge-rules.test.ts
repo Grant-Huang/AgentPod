@@ -128,6 +128,9 @@ describe('知识库写入', () => {
     setRuleStatus(candidate.id, candidate.version, 'approved');
     assert.equal(evaluateStored({ at: '2026-07-01', mode: 'event', metric: 'downtime', value: 40, unit: 'min', appliesTo: 'L1', fieldData: true }).decision, 'over');
     withdrawCorrection(submitted.id);
+    assert.throws(() => setRuleStatus(candidate.id, candidate.version, 'approved'), /撤回/);
+    updateInterview(task.id, 'confirmed', '已核对');
+    assert.throws(() => recordCorrection('新片段', true, { taskId: task.id }), /结束/);
     assert.equal(evaluateStored({ at: '2026-07-01', mode: 'event', metric: 'downtime', value: 40, unit: 'min', appliesTo: 'L1', fieldData: true }).decision, 'cannot_conclude');
   });
 });
