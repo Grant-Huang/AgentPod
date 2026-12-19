@@ -21,7 +21,7 @@ import {
   type DesktopDesignConfig,
   type DesktopDesignRound,
   type DesktopLiveStatus,
-  type DesktopSolidifyPreviousBehavior,
+  type DesktopSolidifyOptions,
   type DesktopSummary,
   type DesktopTabState,
   type OperationsDesktop,
@@ -74,7 +74,7 @@ interface DesktopWorkspaceProps {
   onSolidifyDesignRound: (
     sessionId: string,
     round: DesktopDesignRound,
-    opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string },
+    opts: DesktopSolidifyOptions,
   ) => Promise<void>;
   onUploadDesignDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDesignDocument: (sessionId: string, docId: string) => void;

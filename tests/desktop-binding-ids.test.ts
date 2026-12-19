@@ -109,6 +109,7 @@ const makeRegistry = () => {
 const specWith = () => ({
   ...emptySpec(), goal: '班组长看 L1 线工单进度', sections: ['KPI', '工单表'], metrics: ['完工率'],
   bindings: [{ worldId: 'mes', operationId: 'wo_list', label: '工单列表', reason: '列工单' }],
+  blocks: [{ id: 'qty', label: '数量', worldId: 'mes', operationId: 'wo_list', type: 'number', path: 'data.qty' }],
 });
 const pageWith = (id: string) =>
   JSON.stringify({

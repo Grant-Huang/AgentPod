@@ -22,7 +22,7 @@ import {
   type DesktopDesignConfig,
   type DesktopDesignRound,
   estimateRoundDuration,
-  type DesktopSolidifyPreviousBehavior,
+  type DesktopSolidifyOptions,
   type DesktopSummary,
   type DesktopWorldOption,
   type OperationsDesktop,
@@ -60,7 +60,7 @@ interface DesktopDesignSessionViewProps {
   onAbortRound: () => void;
   onSolidifyRound: (
     round: DesktopDesignRound,
-    opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string },
+    opts: DesktopSolidifyOptions,
   ) => Promise<void>;
   onUploadDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDocument: (sessionId: string, docId: string) => void;

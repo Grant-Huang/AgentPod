@@ -1,3 +1,4 @@
+import { desktopBlockEngine, judgeBlockCheck } from '../shared/desktopBlocks';
 import { previewHasData } from '../shared/desktopData';
 import { parseTimeContextWire } from '../shared/worldTime.ts';
 import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from '../shared/desktopTelemetry';
@@ -13,6 +14,7 @@ import {
   mergeTimeBases,
   sanitizeScalarParams,
   wrapDesktopHtmlWithBridge,
+  type DesktopBlockCheck,
   type DesktopInvokeResult,
   type DesktopLiveStatus,
   type DesktopManifest,
@@ -23,6 +25,11 @@ import {
   type DesktopVersion,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
+
+/** 参数按键排序后再比较：页面传参的键顺序不影响“是不是规格里的那次读取” */
+function sortedParams(p: unknown): Array<[string, unknown]> {
+  return p && typeof p === 'object' ? Object.entries(p as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)) : [];
+}
 
 interface DesktopCanvasProps {
   desktop: OperationsDesktop;
@@ -87,6 +94,9 @@ export function DesktopCanvas({
 
   // 本画布读到的各来源时间基（按来源分别记）。由宿主从服务端返回的结果里取，不经过页面。
   const previewReads = useRef(new Set<string>());
+  // 必需区块：宿主用服务端回包自己算出的期望结果（区块 ID → 结果）与页面运行时的自报；两者一致才算核验通过
+  const hostBlocks = useRef(new Map<string, ReturnType<typeof desktopBlockEngine.evaluateBlock>>());
+  const blockReports = useRef(new Map<string, { rendered?: boolean; signature?: string; visible?: string[]; state?: string; reason?: string }>());
   const timeBasesRef = useRef<DesktopTimeBasis[]>([]);
   // 本画布最近的读取记录（运行态）：只由宿主从服务端返回结果生成，页面改不了；经 onReadLogChange 交给专属会话
   const readLogRef = useRef<DesktopReadRecord[]>([]);
@@ -118,6 +128,8 @@ export function DesktopCanvas({
     sessions.current.clear();
     successful.current.clear();
     previewReads.current.clear();
+    hostBlocks.current.clear();
+    blockReports.current.clear();
     setEvidence({});
     maturityRef.current = {};
     timeBasesRef.current = [];
@@ -126,6 +138,7 @@ export function DesktopCanvas({
     onControlsChangeRef.current?.([]);
     setSelectionAsk(null);
     onStatusUpdateRef.current({ source: undefined, asOf: undefined, timeContext: undefined, receivedAt: undefined, previewReads: [], timeBases: [], readMaturity: {} });
+    onStatusUpdateRef.current({ blockChecks: {} });
   }, [bridgeToken]);
 
   useEffect(() => { setNotice(''); }, [desktop.id, targetVersion?.id, viewMode]);
@@ -153,13 +166,27 @@ export function DesktopCanvas({
 
   const wrappedHtml = useMemo(() => {
     if (!targetVersion?.html) return '';
+    const manifest = previewManifest ?? targetVersion.manifest;
     return wrapDesktopHtmlWithBridge(targetVersion.html, {
       desktopId: desktop.id,
       bridgeToken,
       mode: viewMode,
       initialParams: initialParamsRef.current,
+      blocks: manifest.blocks,
+      bindings: manifest.operations,
     });
   }, [targetVersion?.html, desktop.id, bridgeToken, viewMode]);
+
+  // 汇总必需区块核验：每个区块必须同时满足——宿主按真实回包算出可显示、页面运行时报告已渲染、
+  // 两边的结构签名与首行可见文本一致。缺任何一项都是未通过，并写明原因。
+  const publishBlockChecks = () => {
+    if (!previewManifest) return;
+    const out: Record<string, DesktopBlockCheck> = {};
+    for (const block of previewManifest.blocks ?? []) {
+      out[block.id] = judgeBlockCheck(hostBlocks.current.get(block.id), blockReports.current.get(block.id));
+    }
+    onStatusUpdateRef.current({ blockChecks: out });
+  };
 
   // 处理来自 sandbox iframe 的受控 postMessage 请求
   useEffect(() => {
@@ -211,6 +238,20 @@ export function DesktopCanvas({
         const left = Math.min(Math.max(frame.left - wrap.left + rect.x + rect.w / 2 - 36, 4), Math.max(4, wrap.width - 84));
         const top = Math.min(Math.max(frame.top - wrap.top + rect.y + rect.h + 6, 4), Math.max(4, wrap.height - 32));
         setSelectionAsk({ left, top, quote: q });
+        return;
+      }
+      if (msg.type === 'block_report') {
+        const p = msg.payload;
+        if (previewManifest && p && typeof p.id === 'string') {
+          blockReports.current.set(p.id, {
+            rendered: p.rendered === true,
+            signature: typeof p.signature === 'string' ? p.signature : undefined,
+            visible: Array.isArray(p.visible) ? p.visible.filter((x: unknown) => typeof x === 'string').slice(0, 3) : [],
+            state: typeof p.state === 'string' ? p.state : undefined,
+            reason: typeof p.reason === 'string' ? p.reason : undefined,
+          });
+          publishBlockChecks();
+        }
         return;
       }
       if (msg.type === 'runtime_error') {
@@ -297,6 +338,16 @@ export function DesktopCanvas({
             return;
           }
           if (previewManifest) updateRead(previewHasData(data));
+          // 必需区块：用服务端回包按已确认的映射自己算一遍（实参必须与规格一致才算该区块的读取）
+          if (previewManifest && data.ok) {
+            const op = previewManifest.operations.find((o) => o.id === bindingId);
+            for (const block of previewManifest.blocks ?? []) {
+              if (!op || op.worldId !== block.worldId || op.operationId !== block.operationId) continue;
+              if (JSON.stringify(sortedParams(msg.payload?.params)) !== JSON.stringify(sortedParams(block.arguments))) continue;
+              hostBlocks.current.set(block.id, desktopBlockEngine.evaluateBlock(block, desktopBlockEngine.buildRoot(data)));
+            }
+            publishBlockChecks();
+          }
           if (data.ok && data.worldId && data.readSession) {
             sessions.current.set(data.worldId, data.readSession);
             successful.current.add(bindingId);

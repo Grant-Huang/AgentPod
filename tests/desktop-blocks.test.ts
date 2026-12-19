@@ -1,0 +1,312 @@
+/**
+ * #255 必需业务区块：读错字段、空明细、静态占位等不能固化为“无数据桌面”。
+ *
+ * 覆盖：核验内核（0/false 合法、各类不合法状态）、区块声明规整、范围核对逐块指出路径、
+ * 宿主核验判定、服务端预览证据（签发/过期/篡改/跨候选复用）、verify-preview 与 solidify-round 路由。
+ */
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { after, before, beforeEach, describe, it } from 'node:test';
+import express from 'express';
+import { desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { reviewDesktopScope } from '../server/desktopDataCheck.ts';
+import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
+import { desktopRouter } from '../server/desktopRoutes.ts';
+import { checkPreviewEvidence, issuePreviewEvidence, PREVIEW_EVIDENCE_TTL_MS, PreviewEvidenceError } from '../server/desktopEvidence.ts';
+import { DesktopStore } from '../server/desktops.ts';
+import { WorldRegistry } from '../server/world/registry.ts';
+
+const root = (data: unknown) => desktopBlockEngine.buildRoot({ data });
+const num = (path: string, extra: Partial<DesktopRequiredBlock> = {}): DesktopRequiredBlock =>
+  ({ id: 'm', label: '指标', worldId: 'w', operationId: 'op', type: 'number', path, ...extra });
+const list = (path: string, columns: string[], extra: Partial<DesktopRequiredBlock> = {}): DesktopRequiredBlock =>
+  ({ id: 't', label: '明细', worldId: 'w', operationId: 'op', type: 'list', path, columns: columns.map((key) => ({ key })), ...extra });
+
+describe('区块核验内核', () => {
+  it('合法的 0 和 false 通过，且按原值显示', () => {
+    assert.equal(desktopBlockEngine.evaluateBlock(num('data.qty'), root({ qty: 0 })).ok, true);
+    assert.deepEqual(desktopBlockEngine.evaluateBlock(num('data.qty'), root({ qty: 0 })).visible, ['0']);
+    const bool = desktopBlockEngine.evaluateBlock({ ...num('data.flag'), type: 'boolean' }, root({ flag: false }));
+    assert.equal(bool.ok, true);
+    assert.deepEqual(bool.visible, ['false']);
+  });
+
+  it('读错路径：items 写成 rows，明确指出区块与路径（#255 复现）', () => {
+    const r = desktopBlockEngine.evaluateBlock(list('data.rows', ['order_no']), root({ items: [{ order_no: 'A' }] }));
+    assert.equal(r.ok, false);
+    assert.equal(r.state, 'missing_path');
+    assert.match(r.reason ?? '', /data\.rows/);
+  });
+
+  it('空明细、全空值、仅元数据、类型错误、列不存在、分母为 0 都不通过', () => {
+    const cases: Array<[DesktopRequiredBlock, unknown, string]> = [
+      [list('data.items', ['a']), { items: [] }, 'empty'],
+      [list('data.items', ['a']), { items: [{ a: null }, { a: '  ' }] }, 'all_null'],
+      [num('data.truncated'), { truncated: false }, 'metadata_only'],
+      [num('data.qty'), { qty: '3' }, 'type_error'],
+      [num('data.qty'), { qty: null }, 'all_null'],
+      [list('data.items', ['ghost']), { items: [{ a: 1 }] }, 'no_column'],
+      [list('data.items', [], { derived: { agg: 'ratio', field: 'good', denominator: 'total' } }), { items: [{ good: 0, total: 0 }] }, 'zero_denominator'],
+    ];
+    for (const [block, data, state] of cases) {
+      const r = desktopBlockEngine.evaluateBlock(block, root(data));
+      assert.equal(r.ok, false, state);
+      assert.equal(r.state, state);
+    }
+  });
+
+  it('列部分缺失也不放行：不能只有一列读对', () => {
+    const r = desktopBlockEngine.evaluateBlock(list('data.items', ['a', 'ghost']), root({ items: [{ a: 1 }] }));
+    assert.equal(r.ok, false);
+    assert.match(r.reason ?? '', /ghost/);
+  });
+
+  it('用户确认过的可选区块允许空状态，且必须写明原因；没确认就不行', () => {
+    const allowed = list('data.items', ['a'], { allowEmpty: { confirmed: true, reason: '夜班无工单' } });
+    const r = desktopBlockEngine.evaluateBlock(allowed, root({ items: [] }));
+    assert.equal(r.ok, true);
+    assert.equal(r.allowedEmpty, true);
+    assert.equal(normalizeBlocks([{ ...list('data.items', ['a']), allowEmpty: { confirmed: true } }]).blocks[0].allowEmpty, undefined);
+  });
+
+  it('派生指标：求和、均值、比率按声明计算，写出算法与单位，缺值行被排除并计数', () => {
+    const data = { items: [{ good: 8, total: 10 }, { good: 1, total: 10 }, { good: null, total: 5 }] };
+    const sum = desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'sum', field: 'good', unit: '件' } }), root(data));
+    assert.equal(sum.value, 9);
+    assert.match(sum.caption ?? '', /sum\(good\).*单位：件.*排除缺值行 1/);
+    const ratio = desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'ratio', field: 'good', denominator: 'total', window: '本班' } }), root(data));
+    assert.equal(ratio.value, 9 / 20);
+    assert.match(ratio.caption ?? '', /Σgood ÷ Σtotal.*时间范围：本班/);
+    assert.equal(desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'count' } }), root(data)).value, 3);
+  });
+
+  it('结构签名不含数值：数据变化但结构不变，签名不变', () => {
+    const a = desktopBlockEngine.evaluateBlock(list('data.items', ['a']), root({ items: [{ a: 1 }] }));
+    const b = desktopBlockEngine.evaluateBlock(list('data.items', ['a']), root({ items: [{ a: 99 }, { a: 100 }] }));
+    assert.equal(a.signature, b.signature);
+  });
+});
+
+describe('区块声明规整与页面占位', () => {
+  it('形状有误的区块不静默丢弃：作为问题返回', () => {
+    const { blocks, problems } = normalizeBlocks([
+      { id: 'ok1', label: 'A', worldId: 'w', operationId: 'op', type: 'number', path: 'data.qty' },
+      { id: '1bad', label: 'B', worldId: 'w', operationId: 'op', type: 'number', path: 'data.qty' },
+      { id: 'dup', label: 'C', worldId: 'w', operationId: 'op', type: 'list', path: 'data.items' },
+      { id: 'ok1', label: 'D', worldId: 'w', operationId: 'op', type: 'number', path: 'data.q' },
+    ]);
+    assert.deepEqual(blocks.map((b) => b.id), ['ok1']);
+    assert.equal(problems.length, 3);
+  });
+
+  it('缺少占位的区块被指出；占位只认 data-ap-block 属性', () => {
+    const blocks = [num('data.qty', { id: 'a' }), num('data.qty', { id: 'b' })];
+    assert.deepEqual(missingBlockPlaceholders('<div data-ap-block="a"></div><div id="b"></div>', blocks).map((b) => b.id), ['b']);
+  });
+});
+
+describe('宿主核验判定：页面自报不被采信', () => {
+  const host = desktopBlockEngine.evaluateBlock(list('data.items', ['a']), root({ items: [{ a: 'X' }] }));
+  it('宿主算出可显示、页面报告已渲染、签名与可见文本一致才通过', () => {
+    assert.equal(judgeBlockCheck(host, { rendered: true, signature: host.signature, visible: ['X'] }).ok, true);
+  });
+  it('未读取、读错、未渲染、被隐藏、内容不一致都不通过', () => {
+    assert.equal(judgeBlockCheck(undefined, undefined).state, 'unread');
+    const bad = desktopBlockEngine.evaluateBlock(list('data.rows', ['a']), root({ items: [{ a: 1 }] }));
+    assert.equal(judgeBlockCheck(bad, { rendered: true, signature: host.signature, visible: ['X'] }).ok, false, '页面自称渲染成功也不行');
+    assert.equal(judgeBlockCheck(host, undefined).state, 'not_rendered');
+    assert.match(judgeBlockCheck(host, { rendered: false, reason: 'not_visible' }).reason ?? '', /隐藏或清除/);
+    assert.match(judgeBlockCheck(host, { rendered: false, reason: 'missing_placeholder' }).reason ?? '', /占位/);
+    assert.equal(judgeBlockCheck(host, { rendered: true, signature: host.signature, visible: ['静态替代值'] }).state, 'mismatch');
+  });
+});
+
+// ───────────────────────── 服务端：范围核对、证据与路由 ─────────────────────────
+
+const OP = 'mes.planning.read_orders';
+let current: Record<string, unknown> = {};
+function registry() {
+  const reg = new WorldRegistry();
+  reg.register({ worldId: 'mes', label: 'MES', backend: {
+    async capabilities() {
+      return {
+        accessMode: 'read_only', objectTypes: [], eventKinds: [], snapshotConsistency: 'consistent', actions: [],
+        card: {
+          cardVersion: '1.2', cardRevision: 'rev1', domain: { id: 'mes', label: '制造' },
+          source: { system: 'test', label: 'MES', instance: 'line-01', version: '1', mappingVersion: '1' },
+          identifiers: [], operations: [{ id: OP, label: '工单', capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }],
+        },
+      };
+    },
+    async observe() { throw new Error('unexpected'); },
+    async query(req) { return { operation: req.operation, truncated: false, data: current }; },
+    async close() {},
+  } });
+  return reg;
+}
+const orders = (n: number) => ({ items: Array.from({ length: n }, (_, i) => ({ order_no: 'WO-' + i, qty: i })) });
+const block = (path: string, extra: Record<string, unknown> = {}) => ({
+  id: 'wip', label: '在制工单', worldId: 'mes', operationId: OP, type: 'list', path, columns: [{ key: 'order_no', label: '工单号' }], ...extra,
+});
+const rawSpec = (blocks: unknown[]) => ({
+  goal: '看在制工单', sections: ['工单'], metrics: ['工单数'], bindings: [{ worldId: 'mes', operationId: OP, arguments: {} }], blocks,
+});
+const PAGE = '<html><body><div data-ap-block="wip"></div></body></html>';
+const MANIFEST = { worldIds: ['mes'], operations: [{ id: 'orders', worldId: 'mes', operationId: OP, label: '工单', mode: 'query', access: 'read' }], intents: [], acceptsParams: [] };
+
+describe('必需区块：范围核对、证据与固化路由', () => {
+  let server: import('node:http').Server;
+  let baseUrl = '';
+  let store: DesktopStore;
+  let reg: WorldRegistry;
+  before(async () => {
+    reg = registry();
+    store = new DesktopStore(null);
+    const app = express();
+    app.use(express.json({ limit: '5mb' }));
+    app.use('/api/desktops', desktopRouter({ store, registry: reg }));
+    server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+  after(async () => { await new Promise<void>((r) => server.close(() => r())); });
+  beforeEach(() => { current = orders(3); for (const d of store.list()) store.deleteDesktop(d.id); });
+
+  const post = async (url: string, body: unknown) => {
+    const r = await fetch(baseUrl + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: r.status, body: (await r.json()) as any };
+  };
+  /** 用户“确认范围”：服务端试读后给出范围凭证；读错路径时没有凭证（返回 blockers） */
+  async function confirm(blocks: unknown[]) {
+    const worlds = await listDesktopWorldOptions(reg);
+    const spec = normalizeSpec(rawSpec(blocks), worlds);
+    const readiness = await reviewDesktopScope(spec, worlds, reg);
+    return { spec: { ...spec, reviewId: readiness.scope ?? 'none' }, readiness };
+  }
+  const checksOf = (readiness: { blocks?: Array<{ id: string; ok: boolean; signature: string }> }) =>
+    Object.fromEntries((readiness.blocks ?? []).map((b) => [b.id, { ok: b.ok, signature: b.signature }]));
+  async function verified(blocks = [block('data.items')], html = PAGE) {
+    const { spec, readiness } = await confirm(blocks);
+    const manifest = { ...MANIFEST, blocks: spec.blocks };
+    const v = await post('/api/desktops/verify-preview', { spec, html, manifest, blockChecks: checksOf(readiness) });
+    return { spec, manifest, html, v };
+  }
+  const solidify = (extra: Record<string, unknown>) => post('/api/desktops/solidify-round', { name: '工单看板', prompt: 'p', ...extra });
+
+  it('范围核对：读错字段（rows）逐块指出区块与路径，没有范围凭证', async () => {
+    const { readiness } = await confirm([block('data.rows')]);
+    assert.equal(readiness.state, 'blocked');
+    assert.equal(readiness.scope, undefined);
+    assert.ok(readiness.blockers.some((b) => b.includes('在制工单') && b.includes('data.rows')), readiness.blockers.join('|'));
+    assert.equal(readiness.blocks?.[0].ok, false);
+  });
+
+  it('读错字段的候选：verify-preview 与直接提交固化都返回 409，桌面数不变（#255 复现）', async () => {
+    const { spec } = await confirm([block('data.rows')]);
+    const manifest = { ...MANIFEST, blocks: spec.blocks };
+    const v = await post('/api/desktops/verify-preview', { spec, html: PAGE, manifest, blockChecks: {} });
+    assert.equal(v.status, 409);
+    assert.match(JSON.stringify(v.body), /data\.rows/);
+    const before = store.list().length;
+    const s = await solidify({ spec, html: PAGE, manifest });
+    assert.equal(s.status, 409);
+    assert.equal(store.list().length, before);
+  });
+
+  it('正确映射：没有证据不能固化；有证据后仅新增一次', async () => {
+    const { spec, manifest, html, v } = await verified();
+    assert.equal(v.status, 200, JSON.stringify(v.body));
+    const noEvidence = await solidify({ spec, html, manifest });
+    assert.equal(noEvidence.status, 409);
+    assert.equal(noEvidence.body.code, 'PREVIEW_EVIDENCE_REQUIRED');
+    assert.equal(store.list().length, 0);
+    const ok = await solidify({ spec, html, manifest, previewEvidence: v.body.previewEvidence });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+    assert.equal(store.list().length, 1);
+    assert.deepEqual(ok.body.version.manifest.blocks.map((b: { id: string }) => b.id), ['wip']);
+  });
+
+  it('覆盖已有桌面同样要证据；被拒绝时旧版本和桌面数不变', async () => {
+    const first = await verified();
+    const created = await solidify({ spec: first.spec, html: first.html, manifest: first.manifest, previewEvidence: first.v.body.previewEvidence });
+    const id = created.body.desktop.id as string;
+    const activeBefore = created.body.desktop.activeVersionId as string;
+    const replace = await solidify({ spec: first.spec, html: first.html + '<!-- v2 -->', manifest: first.manifest, targetDesktopId: id, previewEvidence: first.v.body.previewEvidence });
+    assert.equal(replace.status, 409, '证据绑定的是上一版页面内容');
+    assert.equal(store.get(id)?.activeVersionId, activeBefore);
+    assert.equal(store.list().length, 1);
+  });
+
+  it('证据不能伪造、跨候选复用或在映射变化后复用', async () => {
+    const a = await verified();
+    const token = a.v.body.previewEvidence as string;
+    const forged = await solidify({ spec: a.spec, html: a.html, manifest: a.manifest, previewEvidence: token.slice(0, -2) + 'xx' });
+    assert.equal(forged.status, 409);
+    // 换了映射（多一列）：规格重新确认后证据对不上
+    const b = await confirm([block('data.items', { columns: [{ key: 'order_no' }, { key: 'qty' }] })]);
+    const moved = await solidify({ spec: b.spec, html: a.html, manifest: { ...MANIFEST, blocks: b.spec.blocks }, previewEvidence: token });
+    assert.equal(moved.status, 409);
+    assert.equal(store.list().length, 0);
+  });
+
+  it('页面缺少区块占位：明确指出区块，不签发也不固化', async () => {
+    const { spec, readiness } = await confirm([block('data.items')]);
+    const manifest = { ...MANIFEST, blocks: spec.blocks };
+    const v = await post('/api/desktops/verify-preview', { spec, html: '<html><body>暂无数据</body></html>', manifest, blockChecks: checksOf(readiness) });
+    assert.equal(v.status, 409);
+    assert.equal(v.body.code, 'BLOCK_PLACEHOLDER_MISSING');
+    assert.deepEqual(v.body.blockIds, ['wip']);
+  });
+
+  it('Manifest 里的区块映射被改动：拒绝', async () => {
+    const { spec, readiness } = await confirm([block('data.items')]);
+    const tampered = { ...MANIFEST, blocks: [{ ...spec.blocks[0], path: 'data.rows' }] };
+    const v = await post('/api/desktops/verify-preview', { spec, html: PAGE, manifest: tampered, blockChecks: checksOf(readiness) });
+    assert.equal(v.status, 409);
+    assert.equal(v.body.code, 'BLOCKS_CHANGED');
+  });
+
+  it('前端核验未通过或与服务端结构不符：不签发', async () => {
+    const { spec, readiness } = await confirm([block('data.items')]);
+    const manifest = { ...MANIFEST, blocks: spec.blocks };
+    const notOk = await post('/api/desktops/verify-preview', { spec, html: PAGE, manifest, blockChecks: { wip: { ok: false, signature: 'x' } } });
+    assert.equal(notOk.body.code, 'PREVIEW_BLOCK_UNVERIFIED');
+    const wrong = await post('/api/desktops/verify-preview', { spec, html: PAGE, manifest, blockChecks: { wip: { ok: true, signature: 'ok|list|other' } } });
+    assert.equal(wrong.body.code, 'PREVIEW_BLOCK_UNVERIFIED');
+    assert.equal((await post('/api/desktops/verify-preview', { spec, html: PAGE, manifest, blockChecks: checksOf(readiness) })).status, 200);
+  });
+
+  it('核验后数据变为空：固化被拒，数据恢复并重新核验后才新增，且只新增一次', async () => {
+    const { spec, manifest, html, v } = await verified();
+    current = orders(0);
+    const emptied = await solidify({ spec, html, manifest, previewEvidence: v.body.previewEvidence });
+    assert.equal(emptied.status, 409);
+    assert.match(JSON.stringify(emptied.body), /为空/);
+    assert.equal(store.list().length, 0);
+    current = orders(2);
+    const again = await verified();
+    assert.equal((await solidify({ spec: again.spec, html, manifest: again.manifest, previewEvidence: again.v.body.previewEvidence })).status, 200);
+    assert.equal(store.list().length, 1);
+  });
+
+  it('正常水位推进（数值变化、结构不变）不使证据失效，也不必重复确认', async () => {
+    const { spec, manifest, html, v } = await verified();
+    current = orders(9);
+    const ok = await solidify({ spec, html, manifest, previewEvidence: v.body.previewEvidence });
+    assert.equal(ok.status, 200, JSON.stringify(ok.body));
+  });
+
+  it('用户确认可为空的区块：空明细可核验固化', async () => {
+    current = { ...orders(0), total: 0 }; // 同一回包里还有别的业务值（合计 0），接口本身读得到业务数据
+    const { spec, manifest, html, v } = await verified([block('data.items', { allowEmpty: { confirmed: true, reason: '夜班无在制工单' } })]);
+    assert.equal(v.status, 200, JSON.stringify(v.body));
+    assert.equal((await solidify({ spec, html, manifest, previewEvidence: v.body.previewEvidence })).status, 200);
+  });
+
+  it('证据有效期：过期后拒绝', async () => {
+    const { spec, readiness } = await confirm([block('data.items')]);
+    const manifest = { ...MANIFEST, blocks: spec.blocks } as any;
+    const { token } = issuePreviewEvidence({ html: PAGE, spec, manifest, readiness, clientChecks: checksOf(readiness), now: 1_000 });
+    assert.doesNotThrow(() => checkPreviewEvidence(token, { html: PAGE, spec, manifest, readiness, now: 1_000 + PREVIEW_EVIDENCE_TTL_MS - 1 }));
+    assert.throws(() => checkPreviewEvidence(token, { html: PAGE, spec, manifest, readiness, now: 1_000 + PREVIEW_EVIDENCE_TTL_MS + 1 }), PreviewEvidenceError);
+  });
+});

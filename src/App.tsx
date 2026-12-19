@@ -74,7 +74,7 @@ import {
   type DesktopDesignRoundCandidate,
   type DesktopDesignStreamEvent,
   type DesktopDesignTurn,
-  type DesktopSolidifyPreviousBehavior,
+  type DesktopSolidifyOptions,
   type DesktopSummary,
   type DesktopTabState,
   type OperationsDesktop,
@@ -3398,7 +3398,7 @@ export default function App() {
   const handleSolidifyDesignRound = async (
     sessionId: string,
     round: DesktopDesignRound,
-    opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string }
+    opts: DesktopSolidifyOptions
   ) => {
     const sess = sessions.find((s) => s.id === sessionId);
     const candidate = round.candidate;
@@ -3423,6 +3423,7 @@ export default function App() {
         html: candidate.html,
         manifest: candidate.manifest,
         previousBehavior: opts.previousBehavior,
+        previewEvidence: opts.previewEvidence,
         versionNumber: round.versionNumber,
       }),
     });

@@ -29,6 +29,7 @@ import {
   type SpecReadiness,
 } from '../src/shared/desktopSpec.ts';
 import type { ChatTraceItem, ModelEndpointConfig, ModelTokenRecord, TokenUsage } from '../src/shared/types.ts';
+import { missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { GatewayHttpError, invokeGatewayModel } from './gateway.ts';
@@ -441,12 +442,12 @@ function validateBindings(
   rawBindings: unknown,
   worlds: WorldsForCheck,
 ): {
-  bindings: DesktopDesignPlan['bindings'];
+  bindings: DesktopDesignSpec['bindings'];
   dropped: DroppedBinding[];
   ambiguous: AmbiguousBinding[];
   resolved: string[];
 } {
-  const bindings: DesktopDesignPlan['bindings'] = [];
+  const bindings: DesktopDesignSpec['bindings'] = [];
   const dropped: DroppedBinding[] = [];
   const ambiguous: AmbiguousBinding[] = [];
   const resolved: string[] = [];
@@ -500,7 +501,7 @@ function validateBindings(
 }
 
 /** 把设计思路写进第二阶段的提示词：页面应按它实现 */
-export function formatPlanForPrompt(plan: DesktopDesignPlan): string {
+export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyArray<DesktopRequiredBlock>): string {
   const list = (title: string, items: string[]) => (items.length > 0 ? `${title}：\n${items.map((i) => `- ${i}`).join('\n')}` : '');
   return [
     '## 已确定的设计思路（页面请按此实现，不要偏离）。Manifest 必须恰好包含所有确认的操作，页面实际调用对应读取，禁止示例、假数据或未接入区块。',
@@ -511,6 +512,10 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan): string {
       ? `计划绑定的世界操作：\n${plan.bindings.map((b) => `- ${b.worldId}.${b.operationId}（${b.label}）${b.reason ? `：${b.reason}` : ''}`).join('\n')}`
       : '',
     '首次读取使用确认的参数：' + JSON.stringify(plan.bindings),
+    blocks?.length
+      ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，位置和样式由你决定；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。其余内容（布局、筛选、联动、说明）由你自由设计。\n' +
+        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg : ''}）`).join('\n')
+      : '',
     list('假设', plan.assumptions),
   ]
     .filter(Boolean)
@@ -578,11 +583,31 @@ export function normalizeSpec(raw: unknown, worlds: WorldsForCheck): DesktopDesi
     .slice(0, SPEC_LIMITS.questions)
     .map((q, i) => ({ ...q, id: `q${i + 1}` }));
 
+  // 必需区块：形状有误的不静默丢弃，作为数据缺口拦在规格阶段；来源只允许落在已确认的绑定上（#255）
+  const normalizedBlocks = normalizeBlocks(o.blocks);
+  const blocks: DesktopRequiredBlock[] = [];
+  for (const problem of normalizedBlocks.problems) {
+    if (!dataGaps.includes(problem)) dataGaps.push(problem);
+  }
+  for (const b of normalizedBlocks.blocks) {
+    const sameWorld = bindings.filter((x) => x.worldId === b.worldId);
+    const exact = sameWorld.find((x) => x.operationId === b.operationId);
+    const bySuffix = sameWorld.filter((x) => x.operationId.endsWith('.' + b.operationId));
+    const target = exact ?? (bySuffix.length === 1 ? bySuffix[0] : undefined);
+    if (!target) {
+      const gap = '区块「' + b.label + '」的来源「' + b.operationId + '」不在已确认的接口里';
+      if (!dataGaps.includes(gap)) dataGaps.push(gap);
+      continue;
+    }
+    blocks.push({ ...b, operationId: target.operationId, ...(target.arguments && Object.keys(target.arguments).length ? { arguments: target.arguments } : {}) });
+  }
+
   return {
     goal: clampText(o.goal),
     sections: clampList(o.sections),
     metrics: clampList(o.metrics),
     bindings,
+    blocks,
     dataGaps: dataGaps.slice(0, SPEC_LIMITS.items),
     questions: kept,
     assumptions: [...clampList(o.assumptions), ...resolved.filter((n) => !clampList(o.assumptions).includes(n))].slice(0, SPEC_LIMITS.items),
@@ -627,6 +652,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
 - 提问最多 3 个。真正无法默认、不答就做不对的，标 decisive=true；其余标 false（用户不答就按常规做法处理）。
 - 需求里确实存在分歧（例如"按产线看"还是"按班次看"）时，用 options 给 2–3 个文字方案，每个方案在 detail 里写优缺点，以及所需数据在卡片里是否具备。没有真实分歧就不要凑方案。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。operationId 必须逐字照抄卡片里的完整 ID（包括域前缀，如 mes.analysis.read_work_order_flow），不得省略前缀或自行缩写。需求里卡片没有对应数据或操作的部分，写进 dataGaps，不要假装有。
+- **必需业务区块 blocks**：每个要给用户看的业务数据区块（明细表、KPI）都要声明 id（字母开头的英文标识）、label、来源 worldId+operationId、type（list/number/string/boolean）和回包字段路径 path。命名查询的路径以 data. 开头（如 data.items），Observe 以 objects 开头；字段路径只以卡片 fields[].name 为准，不猜别名。list 要给 columns（相对每行的字段子路径）；需要汇总指标时用 derived：{ agg: count|sum|avg|min|max|ratio, field, denominator（ratio 用）, unit, window, grain }，宿主会按它做受控计算并保留依据，不要在页面里自己算数。区块为空时默认不允许固化；只有用户明确同意「这个区块可以为空」时才写 allowEmpty:{confirmed:true, reason}。
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
 - 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
@@ -638,6 +664,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
     "sections": ["页面区块"],
     "metrics": ["指标与口径"],
     "bindings": [{ "worldId": "...", "operationId": "...", "reason": "支持哪个区块和指标", "arguments": {} }],
+    "blocks": [{ "id": "wip_orders", "label": "在制工单", "worldId": "...", "operationId": "...", "type": "list", "path": "data.items", "columns": [{ "key": "order_no", "label": "工单号" }] }],
     "dataGaps": ["需求里没有对应数据的部分"],
     "questions": [{ "text": "问题", "decisive": true, "options": [{ "label": "候选", "detail": "优缺点/数据是否具备" }] }],
     "assumptions": ["为补全需求做的假设"]
@@ -1048,7 +1075,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
       .join('\n'),
   });
   const expectedBindingIds = canonicalBindingIds(approvedSpec.bindings);
-  const userPrompt = [userPromptBase, formatPlanForPrompt(designPlan), formatBindingIdsForPrompt(expectedBindingIds)]
+  const userPrompt = [userPromptBase, formatPlanForPrompt(designPlan, approvedSpec.blocks), formatBindingIdsForPrompt(expectedBindingIds)]
     .filter(Boolean)
     .join('\n\n');
 
@@ -1161,6 +1188,11 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   }
   // 只报告不改写：页面里写死了模型起的名字，改 Manifest 会让页面调用对不上白名单
   warnings.push(...checkBindingIds(manifest, expectedBindingIds));
+  // 必需区块以已确认的规格为准写入 Manifest，模型输出里的同名字段一律忽略（#255）
+  manifest.blocks = approvedSpec.blocks;
+  for (const b of missingBlockPlaceholders(html, approvedSpec.blocks)) {
+    warnings.push(`页面缺少必需区块「${b.label}」的占位 data-ap-block="${b.id}"，固化会被拒绝，请让设计助手补上。`);
+  }
   // 页面脚本语法错误会让整页卡在“正在初始化…”：这里只提示（草稿仍可查看），固化时由服务端拒绝（#152）
   const scriptProblems = checkPageScripts(html);
   if (scriptProblems.length > 0) {
