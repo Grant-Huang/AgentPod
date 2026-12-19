@@ -50,6 +50,8 @@ interface DesktopWorkspaceProps {
   entryDecision: DesktopEntryDecision;
   onRetryDesktopList: () => void;
   onReturnToSessions: () => void;
+  historyOff?:boolean;
+  onHistoryOff?:(off:boolean)=>void;
   onDesktopSuggestion: (suggestion: 'layout' | 'preview' | 'organize' | 'assets' | 'start_chat') => void;
   sessions: ChatSession[];
   loadingDesktop: boolean;
@@ -112,6 +114,7 @@ export function DesktopWorkspace({
   entryDecision,
   onRetryDesktopList,
   onReturnToSessions,
+  historyOff, onHistoryOff,
   onDesktopSuggestion,
   sessions,
   loadingDesktop,
@@ -379,6 +382,7 @@ export function DesktopWorkspace({
               >
                 {entryDecision.actionLabel}
               </button>
+              <label className="block text-xs text-slate-500"><input type="checkbox" checked={!historyOff} onChange={e=>onHistoryOff?.(!e.target.checked)}/> 使用本机会话摘要建议桌面</label>
             </div>
           ) : (
             <div className="flex items-center gap-2 text-sm text-slate-500">
