@@ -9,7 +9,6 @@ import {
   Loader2,
   MessageSquare,
   Paintbrush,
-  Plus,
   RefreshCw,
   Sparkles,
   X,
@@ -35,6 +34,7 @@ import { formatInteractionContext, type DesktopControlValue, type DesktopQuote }
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
 import { DesktopFloatingChat, type FloatingChatMode } from './DesktopFloatingChat';
 import { HeaderToast } from './HeaderToast';
+import type { DesktopEntryDecision } from '../shared/desktopEntry';
 
 interface DesktopWorkspaceProps {
   allDesktops: DesktopSummary[];
@@ -44,6 +44,13 @@ interface DesktopWorkspaceProps {
   desktopDetails: Record<string, OperationsDesktop>;
   desktopLoad?: { traceId: string; error?: string };
   desktopListFailure: { traceId: string; error: string } | null;
+  /** 清单尚未返回时为 loading；失败时只允许重试 */
+  desktopListStatus: 'loading' | 'failed' | 'ready';
+  /** 无运行桌面时的唯一建议；有桌面时仍用于关闭最后一个标签后的恢复 */
+  entryDecision: DesktopEntryDecision;
+  onRetryDesktopList: () => void;
+  onReturnToSessions: () => void;
+  onDesktopSuggestion: (suggestion: 'layout' | 'preview' | 'organize' | 'assets' | 'start_chat') => void;
   sessions: ChatSession[];
   loadingDesktop: boolean;
   streamingSessionIds: string[];
@@ -100,6 +107,11 @@ export function DesktopWorkspace({
   desktopDetails,
   desktopLoad,
   desktopListFailure,
+  desktopListStatus,
+  entryDecision,
+  onRetryDesktopList,
+  onReturnToSessions,
+  onDesktopSuggestion,
   sessions,
   loadingDesktop,
   streamingSessionIds,
@@ -166,6 +178,7 @@ export function DesktopWorkspace({
   const [bannerMsg, setBannerMsg] = useState<string | null>(null);
 
   const [sourceInspectOpen, setSourceInspectOpen] = useState(false);
+  const [designToolsOpen, setDesignToolsOpen] = useState(false);
   const [chatDockMode, setChatDockMode] = useState<FloatingChatMode>('compact');
   const [chatDockDragging, setChatDockDragging] = useState(false);
 
@@ -225,6 +238,14 @@ export function DesktopWorkspace({
               {collapsedSidebarPeek}
             </div>
           )}
+          <button
+            type="button"
+            onClick={() => onReturnToSessions()}
+            data-testid="desktop-return-sessions"
+            className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-xs text-slate-600 hover:text-slate-900 hover:bg-white shrink-0"
+          >
+            ‹ 会话
+          </button>
 
           {openTabs.map((tab) => {
             const tabKey = getDesktopTabKey(tab);
@@ -271,15 +292,6 @@ export function DesktopWorkspace({
             );
           })}
 
-          <button
-            type="button"
-            onClick={() => onStartDesignSession()}
-            title="新建 G-UI 设计会话"
-            className="inline-flex items-center gap-1 h-7 px-2 rounded-md text-xs text-slate-600 hover:text-slate-900 hover:bg-white border border-transparent hover:border-slate-200 transition-colors shrink-0"
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span>新建桌面</span>
-          </button>
         </div>
       </div>
 
@@ -302,22 +314,42 @@ export function DesktopWorkspace({
           onRemoveDocument={onRemoveDesignDocument}
           onOpenDesktop={(deskId) => onOpenDesktopTab(deskId)}
         />
-      ) : loadingDesktop && !activeDesktop ? (
-        <div className="flex-1 flex items-center justify-center gap-2 text-sm text-slate-500">
+      ) : desktopListStatus === 'loading' || (loadingDesktop && !activeDesktop) ? (
+        <div className="flex-1 flex items-center justify-center gap-2 text-sm text-slate-500" data-testid="desktop-entry-loading">
           <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
-          <span>正在加载工作桌面…</span>
+          <span>{desktopListStatus === 'loading' ? '正在读取工作桌面清单…' : '正在加载工作桌面…'}</span>
         </div>
-      ) : !activeDesktop ? (
-        // 没有打开任何标签页（例如用户把最后一个标签关掉了）：只给一个入口，不再摆多个选择
-        <div className="flex-1 flex items-center justify-center p-6 bg-slate-50/40">
+      ) : desktopListStatus === 'failed' && !activeDesktop ? (
+        <div className="flex-1 flex flex-col items-center justify-center gap-3 p-6 bg-slate-50/40" data-testid="desktop-entry-failed">
+          <p className="text-sm text-slate-700">{desktopListFailure?.error ?? '无法加载桌面列表'}</p>
           <button
             type="button"
-            onClick={() => onStartDesignSession()}
+            onClick={() => onRetryDesktopList()}
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition-colors"
           >
-            <Sparkles className="w-3.5 h-3.5" />
-            <span>新建桌面</span>
+            重试
           </button>
+        </div>
+      ) : !activeDesktop ? (
+        <div className="flex-1 flex items-center justify-center p-6 bg-slate-50/40" data-testid="desktop-entry-suggest">
+          {entryDecision.kind === 'suggest' ? (
+            <div className="max-w-md text-center space-y-3">
+              <p className="text-base font-medium text-slate-900">{entryDecision.title}</p>
+              <p className="text-sm text-slate-600">{entryDecision.detail}</p>
+              <button
+                type="button"
+                onClick={() => onDesktopSuggestion(entryDecision.suggestion)}
+                className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition-colors"
+              >
+                {entryDecision.actionLabel}
+              </button>
+            </div>
+          ) : (
+            <div className="flex items-center gap-2 text-sm text-slate-500">
+              <Loader2 className="w-4 h-4 animate-spin text-blue-600" />
+              <span>正在打开工作桌面…</span>
+            </div>
+          )}
         </div>
       ) : (
         <div className="flex-1 flex flex-col min-h-0">
@@ -402,30 +434,43 @@ export function DesktopWorkspace({
                 <span className="hidden sm:inline">刷新</span>
               </button>
 
-              {/* 打开或新建本桌面的 G-UI 设计会话标签页 */}
-              <button
-                type="button"
-                onClick={() => onStartDesignSession(activeDesktop)}
-                title="开启 G-UI 设计会话对当前桌面进行多轮重新设计与固化"
-                aria-label="重新设计桌面"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-blue-700 hover:border-blue-300 hover:bg-blue-50/60 transition-colors"
-              >
-                <Paintbrush className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span className="hidden md:inline">重设计</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setSourceInspectOpen((v) => !v)}
-                title="查看当前 Manifest 权限与源码"
-                className={`p-1.5 rounded-md border transition-colors ${
-                  sourceInspectOpen
-                    ? 'border-slate-400 bg-slate-100 text-slate-900'
-                    : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                <Code2 className="w-3.5 h-3.5" strokeWidth={1.5} />
-              </button>
+              <div className="relative">
+                <button
+                  type="button"
+                  onClick={() => setDesignToolsOpen((v) => !v)}
+                  aria-expanded={designToolsOpen}
+                  data-testid="desktop-more-tools"
+                  className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+                >
+                  更多
+                </button>
+                {designToolsOpen && (
+                  <div className="absolute right-0 top-full mt-1 z-20 w-40 rounded-md border border-slate-200 bg-white shadow-lg py-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDesignToolsOpen(false);
+                        onStartDesignSession(activeDesktop);
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                    >
+                      <Paintbrush className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      重新设计
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setDesignToolsOpen(false);
+                        setSourceInspectOpen((v) => !v);
+                      }}
+                      className="w-full text-left px-3 py-1.5 text-xs text-slate-700 hover:bg-slate-50 inline-flex items-center gap-1.5"
+                    >
+                      <Code2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                      {sourceInspectOpen ? '返回画布' : '查看源码'}
+                    </button>
+                  </div>
+                )}
+              </div>
 
               <button
                 type="button"

@@ -3,7 +3,13 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { resolveSettingsRoute, type ResolvedSettingsRoute, type SettingsModalTab } from '../src/shared/settingsTabs.ts';
+import {
+  readLegacySettingsTab,
+  resolveSettingsRoute,
+  resolveSettingsSurface,
+  type ResolvedSettingsRoute,
+  type SettingsModalTab,
+} from '../src/shared/settingsTabs.ts';
 
 describe('设置弹窗分组标签路由', () => {
   it('默认打开模型与密钥（gateway）且 4 个分组、扁平子视图与历史深链都能无损路由', () => {
@@ -34,5 +40,20 @@ describe('设置弹窗分组标签路由', () => {
 
     const uniqueGroups = new Set(cases.map(([, r]) => r.group));
     assert.deepEqual([...uniqueGroups], ['models', 'capabilities', 'knowledge', 'world']);
+  });
+
+  it('业务连接、技能和工作流旧链接进入资产中心，模型与高级权限仍留在设置', () => {
+    assert.equal(resolveSettingsSurface('world'), 'assets');
+    assert.equal(resolveSettingsSurface('skills'), 'assets');
+    assert.equal(resolveSettingsSurface('dag'), 'assets');
+    assert.equal(resolveSettingsSurface('capabilities'), 'assets');
+    assert.equal(resolveSettingsSurface('gateway'), 'settings');
+    assert.equal(resolveSettingsSurface('advanced'), 'settings');
+    assert.equal(resolveSettingsSurface('tools'), 'settings');
+    assert.equal(resolveSettingsSurface('cognition'), 'settings');
+    assert.equal(readLegacySettingsTab('?settings=skills', ''), 'skills');
+    assert.equal(readLegacySettingsTab('', '#settings=world'), 'world');
+    assert.equal(readLegacySettingsTab('', '#dag'), 'dag');
+    assert.equal(readLegacySettingsTab('?settings=unknown', ''), null);
   });
 });
