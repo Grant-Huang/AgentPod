@@ -62,6 +62,7 @@ import { HeaderToast, type HeaderToastMessage } from './HeaderToast';
 import { WorldSettingsPanel } from './WorldSettingsPanel';
 import { AnalysisCatalogPanel } from './AnalysisCatalogPanel';
 import { KnowledgePanel } from './KnowledgePanel';
+import { WorkflowTemplatePanel } from './WorkflowTemplatePanel';
 import {
   resolveSettingsRoute,
   type CapabilitiesSubTab,
@@ -1419,6 +1420,7 @@ export function UnifiedSettingsModal({
                 <button
                   type="button"
                   onClick={() => setCapabilitiesSubTab('dag')}
+                  data-testid="asset-tab-workflows"
                   className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                     capabilitiesSubTab === 'dag'
                       ? 'bg-white text-slate-900 shadow-2xs'
@@ -2310,6 +2312,7 @@ export function UnifiedSettingsModal({
           {/* 2. 技能与工作流 - 工作流 */}
           {surface === 'assets' && activeGroup === 'capabilities' && capabilitiesSubTab === 'dag' && (
             <div className="space-y-4">
+              <WorkflowTemplatePanel />
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
                   type="button"
