@@ -72,3 +72,38 @@ it('策略关闭后不对禁用接口试读，不能复用旧确认', async () =
   reg.query = async () => assert.fail('禁用接口不得调用');
   await assert.rejects(assertSpecReady(spec, reg), /没有数据来源/);
 });
+
+it('#258：规划疑点不污染独立字段复核，真实缺口、缺分母或复核截断仍阻断', async () => {
+  const note = '已移除能耗';
+  for (const audit of [{ gaps: ['缺分母'] }, { gaps: [], truncated: true }, { gaps: [null] }]) {
+    let calls = 0;
+    const result = await runDesignTurn({ endpoint, messages, reg: exampleRegistry(), invokeModel: async req => {
+      if (++calls === 1) return { text: JSON.stringify({ spec: { ...proposal, dataGaps: [note] } }), toolCalls: [] };
+      assert.doesNotMatch(req.messages[0].text!, /已移除能耗/);
+      assert.match(req.messages[0].text!, /data.qty/);
+      return { text: JSON.stringify(audit), toolCalls: [], finishReason: audit.truncated ? 'length' : 'stop' };
+    } });
+    assert.equal(calls, 2);
+    assert.equal(result.readiness.state, 'blocked');
+    assert.equal(result.readiness.scope, undefined);
+    assert.ok(result.readiness.blockers.some(b => /缺分母|复核未完成/.test(b)));
+  }
+});
+
+it('#258：即使规划称已移除，仍引用的失效绑定、错误字段或关键问题不能降级为提示', async () => {
+  for (const change of [
+    { bindings: [...proposal.bindings, { worldId: 'mes', operationId: 'missing' }] },
+    { blocks: [{ ...proposal.blocks[0], path: 'data.missing' }] },
+    { questions: [{ text: '哪条线？', decisive: true }] },
+    { dataGaps: Array(9).fill('疑点') },
+  ]) {
+    let calls = 0;
+    const result = await runDesignTurn({ endpoint, messages, reg: exampleRegistry(), invokeModel: async () => {
+      calls++;
+      return { text: JSON.stringify({ spec: { ...proposal, dataGaps: ['已移除'], ...change }, gaps: [] }), toolCalls: [] };
+    } });
+    assert.equal(calls, 1);
+    assert.equal(result.readiness.state, 'blocked');
+    assert.equal(result.readiness.scope, undefined);
+  }
+});

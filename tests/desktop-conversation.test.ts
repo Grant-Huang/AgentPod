@@ -194,3 +194,22 @@ describe('规格卡片多选交互（同题多选与跨题合并提交）', () =
     assert.equal(formatSpecOptionSelections(questions, {}), '');
   });
 });
+
+it('#258：范围提示与已核验区块同时显示，操作文案区别于常规确认', async () => {
+  const { createElement } = await import('react');
+  const { renderToStaticMarkup } = await import('react-dom/server');
+  const { DesktopDesignOfferCard } = await import('../src/components/DesktopDesignOfferCard.tsx');
+  const { emptySpec } = await import('../src/shared/desktopSpec.ts');
+  const card = (scopeNotes?: string[]) => renderToStaticMarkup(createElement(DesktopDesignOfferCard, {
+    spec: { ...emptySpec(), scopeNotes, blocks: [
+      { id: 'qty', label: '工单数量', worldId: 'mes', operationId: 'wo_list', type: 'number', path: 'data.qty' },
+    ] },
+    readiness: { ...ready, scope: 'verified' }, view: { kind: 'ready', canGenerate: true },
+    chipsEnabled: true, onPickOption() {}, onGenerate() {},
+  }));
+  const markup = card(['不含工序']);
+  assert.match(markup, /不含工序/);
+  assert.match(markup, /工单数量/);
+  assert.match(markup, /已知晓，仅按核验范围生成/);
+  assert.match(card(), /确认数据范围并生成/);
+});
