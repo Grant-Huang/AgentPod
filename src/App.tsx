@@ -27,6 +27,8 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
+import { HistoryPicker } from './components/HistoryPicker';
+import { historySessions, wantsDesktop } from './shared/desktopHistory';
 import { LayoutPreview } from './components/LayoutPreview';
 import { CollectComponents, DraftList, useComponentDraft } from './components/ComponentDraft';
 import { A2UIRichMessageBody } from './components/A2UISurfaceRenderer';
@@ -2812,6 +2814,11 @@ export default function App() {
     const text = (overridePrompt ?? input).trim();
     if (!text) return;
     // 对比会话需要两路完整结果，进行中不接受新消息；普通会话允许补充
+    if (!isBusy && !overridePrompt && activeSession.mode !== 'compare' && wantsDesktop(text)) {
+      setInput('');
+      setHistoryRequest(activeSession.id);
+      return;
+    }
     if (isStreaming && activeSession.mode === 'compare') return;
     if (activeSession.mode === 'compare') {
       // 实验的配置不完整、或两侧没有差异时不运行，把原因告诉用户
@@ -3646,8 +3653,13 @@ export default function App() {
       ? 'failed'
       : 'ready';
 
-  const draftState = useComponentDraft(activeRuntimeDesktopId || '', sidebarMode === 'desktop');
   const [previewLayout,setPreviewLayout]=useState<boolean | import('./shared/desktopIntent').LayoutCommand>(false);
+  const [historyRequest,setHistoryRequest]=useState<string|null>(null);
+  const [historyOff,setHistoryOff]=useState(()=>{
+    try{return localStorage.getItem('desktop-history-off')==='1'}catch{return true}
+  });
+  const historyAvailable=useMemo(()=>historySessions(sessions,historyOff).length>0,[sessions,historyOff]);
+  const draftState = useComponentDraft(sidebarMode==='desktop'?activeRuntimeDesktopId || '':'', sidebarMode === 'desktop'||historyRequest!==null||!!previewLayout);
   const [showDraft,setShowDraft]=useState(false);
   const draftCount=draftState.draft?.items.length??0;
   useEffect(()=>{
@@ -3661,11 +3673,12 @@ export default function App() {
         desktops,
         lastRuntimeId: lastRuntimeDesktopId,
         drafts: {
+          historyAvailable, personalizationOff:historyOff,
           componentCount:draftCount,
           usableAssets: usableAssetCount > 0 || skills.length > 0 || dags.length > 0,
         },
       }),
-    [draftCount, desktopListStatus, desktops, lastRuntimeDesktopId, usableAssetCount, skills.length, dags.length],
+    [historyAvailable, historyOff, draftCount, desktopListStatus, desktops, lastRuntimeDesktopId, usableAssetCount, skills.length, dags.length],
   );
 
   const enterDefaultDesktopOrCreate = useCallback(() => {
@@ -3811,6 +3824,10 @@ export default function App() {
       />
 
       {sidebarMode==='desktop' && activeRuntimeDesktopId && draftCount>0 && <button className="fixed top-16 right-5 z-30 bg-white shadow rounded-lg px-3 py-2 text-sm" onClick={()=>setShowDraft(true)}>有 {draftCount} 项待加入</button>}
+      {historyRequest!==null && <HistoryPicker sessions={sessions} off={historyOff} explicit={historyRequest||undefined}
+        state={draftState} close={()=>setHistoryRequest(null)}
+        exclude={id=>updateSession(id,s=>({...s,excludeDesktopHistory:true}))}
+        preview={()=>{setHistoryRequest(null);setPreviewLayout(true)}}/>}
       {previewLayout && draftState.draft && <LayoutPreview command={typeof previewLayout==='object'?previewLayout:undefined} manage={()=>{setPreviewLayout(false);setShowDraft(true)}} draft={draftState.draft} close={()=>setPreviewLayout(false)}/>}
       {showDraft && <DraftList preview={()=>{setShowDraft(false);setPreviewLayout(true)}} state={draftState} close={()=>setShowDraft(false)}/>}
       {/* Right Column: Full-height Operations Desktop OR Conversation Workspace */}
@@ -3829,9 +3846,12 @@ export default function App() {
             void refreshDesktops();
           }}
           onReturnToSessions={() => setSidebarMode('sessions')}
+          historyOff={historyOff}
+          onHistoryOff={off=>{setHistoryOff(off);try{localStorage.setItem('desktop-history-off',off?'1':'0')}catch{setBannerError('偏好仅本次有效')}}}
           onDesktopSuggestion={(suggestion) => {
             if (suggestion === 'assets' || suggestion === 'organize' || suggestion === 'layout' || suggestion === 'preview') {
               if (suggestion === 'layout') setPreviewLayout(true);
+              else if (suggestion === 'organize') setHistoryRequest('');
               else if (suggestion === 'assets') openAssetCenter('world', 'analyses');
               else setSidebarMode('sessions');
               return;
