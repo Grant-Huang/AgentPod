@@ -46,7 +46,7 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 
 | 接口 | 说明 |
 | :-- | :-- |
-| `POST /api/chat/stream` | 新增可选字段 `conversationId`、`messageId`（幂等）、`detach`。`detach:true`：Direct 确认后结束 SSE，任务后台继续；缺省：SSE 保持到任务结束（A/B 对比沿用） |
+| `POST /api/chat/stream` | `enterpriseAssets: "none"` 在路由前隔离历史、文档和工作簿，并在 Native 排除技能、DAG、记忆与世界工具。新增可选字段 `conversationId`、`messageId`（幂等）、`detach`。`detach:true`：Direct 确认后结束 SSE，任务后台继续；缺省：SSE 保持到任务结束（A/B 对比沿用） |
 | `GET /api/tasks[?conversationId=&active=1]` / `GET /api/tasks/:id` | 任务列表/详情（含 Run、审计、预算、输出部件） |
 | `GET /api/tasks/:id/stream?after=<seq>` | 订阅任务事件；先回放再实时；断线用最后的 `id` 重连 |
 | `POST /api/tasks/:id/cancel` · `/retry` · `/approval {approved}` | 取消 / 重试 / 审批 |

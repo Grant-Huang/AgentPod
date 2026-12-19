@@ -824,6 +824,10 @@ export function selectToolsForWorkflow(
     toolSet.delete('run_sql');
   }
 
+  if (enterpriseAssets === 'none') {
+    for (const name of WORLD_TOOL_NAMES) toolSet.delete(name);
+    toolSet.delete('record_gap');
+  }
   const globallyEnabled = getEnabledToolIds();
   return Array.from(toolSet).filter((t) => globallyEnabled.has(t));
 }
@@ -1217,7 +1221,9 @@ export async function runHarnessSession(params: {
   /** none：本轮不使用企业资产，服务端去掉世界工具，并丢掉历史里的助手回答 */
   enterpriseAssets?: 'auto' | 'none';
 }) {
-  const { workbookId, docIds = [], prompt, settings, contextConfig, emit, signal } = params;
+  const { prompt, settings, contextConfig, emit, signal } = params;
+  const workbookId = params.enterpriseAssets === 'none' ? undefined : params.workbookId;
+  const docIds = params.enterpriseAssets === 'none' ? [] : params.docIds ?? [];
   const enterpriseAssets = params.enterpriseAssets === 'none' ? 'none' : 'auto';
   const history = historyForEnterpriseScope(params.history, enterpriseAssets);
 
@@ -1225,8 +1231,8 @@ export async function runHarnessSession(params: {
   const disabledSet = new Set(contextConfig?.disabledTables || []);
   const tables = (session?.tables || []).filter((t) => !disabledSet.has(t.tableName));
   const docs = getDocumentContexts(docIds);
-  const enabledSkills = getEnabledSkills();
-  const skipDag = settings.disableDag === true;
+  const enabledSkills = enterpriseAssets === 'none' ? [] : getEnabledSkills();
+  const skipDag = enterpriseAssets === 'none' || settings.disableDag === true;
 
   const totalUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const breakdownMap = new Map<string, ModelTokenRecord>();
@@ -1298,7 +1304,7 @@ export async function runHarnessSession(params: {
       `已关闭技能指令注入${matchedSkills.length ? `，原本命中：${matchedSkills.map((s) => s.name).join('、')}` : ''}`
     );
   }
-  if (skipDag) {
+  if (skipDag && enterpriseAssets !== 'none') {
     const wouldMatch = matchDagForPrompt(prompt, tables, docs);
     experimentNotes.push(`已关闭 DAG${wouldMatch ? `，原本会命中「${wouldMatch.name}」` : ''}`);
   }
@@ -1333,7 +1339,10 @@ export async function runHarnessSession(params: {
     durationMs: Date.now() - routeT0,
   });
 
-  const cognitiveBlocks = buildCognitivePromptBlocks({
+  const cognitiveBlocks = enterpriseAssets === 'none' ? {
+    stableHeader: '', dynamicMemoryBlock: '',
+    stats: { memoryCount: 0, memoryTokensEst: 0, soulTokensEst: 0, tasteRulesCount: 0 },
+  } : buildCognitivePromptBlocks({
     queryText: prompt,
     workbookName: session?.fileName,
   });

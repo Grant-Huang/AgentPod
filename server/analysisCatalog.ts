@@ -8,15 +8,18 @@ import {
   type AnalysisCatalogFacts,
   type AnalysisCatalogItem,
 } from '../src/shared/analysisCatalog.ts';
-import { getEnabledSkills } from './skills.ts';
+import { computeShiftCapacity, type ShiftCapacitySnapshot } from '../src/shared/scenarioShiftCapacity.ts';
+import { getEnabledSkills, getEnabledToolIds } from './skills.ts';
 import { calendarForWorld } from './world/siteCalendar.ts';
-import { worldVerification } from './world/callBudget.ts';
+import { isToolIsolated, worldVerification } from './world/callBudget.ts';
 import { WorldError } from './world/errors.ts';
 import { getWorldRegistry } from './world/config.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
 
 export async function loadAnalysisFacts(documentCount = 0): Promise<AnalysisCatalogFacts> {
-  const overview = await getWorldRegistry().overview();
+  const registry = getWorldRegistry();
+  const canQuery = getEnabledToolIds().has('world_query');
+  const overview = await registry.overview();
   return {
     skillInstalled: getEnabledSkills().length > 0,
     documentCount,
@@ -25,13 +28,13 @@ export async function loadAnalysisFacts(documentCount = 0): Promise<AnalysisCata
       label: world.label,
       domain: world.domain?.id ?? null,
       status: world.status,
-      verification: worldVerification(world.worldId),
+      verification: worldVerification(world.worldId, registry.verificationKey(world.worldId)),
       calendarConfigured: calendarForWorld(world.worldId) !== null,
       operations: world.operations.map((operation) => ({
         id: operation.id,
         label: operation.label,
         produces: operation.produces,
-        disabledByPolicy: operation.disabledByPolicy,
+        disabledByPolicy: !canQuery || operation.disabledByPolicy || isToolIsolated(world.worldId, operation.id),
         status: operation.status,
       })),
     })),
@@ -57,7 +60,8 @@ function detailOf(data: Record<string, unknown>): Record<string, unknown> {
   };
 }
 
-export async function runAnalysis(id: string, scope: { line?: string; shift?: string }): Promise<Record<string, unknown>> {
+export async function runAnalysis(id: string, scope: { line?: string; shift?: string; local_date?: string }): Promise<Record<string, unknown>> {
+  const registry = getWorldRegistry();
   const items = await listAnalyses();
   const item = items.find((entry) => entry.id === id);
   if (!item) throw new WorldError('INVALID_ARGUMENT', '没有这项分析');
@@ -65,24 +69,49 @@ export async function runAnalysis(id: string, scope: { line?: string; shift?: st
     throw new WorldError('ACCESS_DENIED', item.reason);
   }
   if (!item.worldId || !item.operationId) throw new WorldError('ACCESS_DENIED', '这项分析当前没有可读取的查询');
-  const result = await getWorldRegistry().query(item.worldId, { operation: item.operationId, arguments: {} }, { refs: new ReferenceLedger() });
+  const card = await registry.card(item.worldId);
+  const operation = card?.operations.find((op) => op.id === item.operationId && op.produces === item.entry.produces);
+  if (!operation || getWorldRegistry() !== registry || worldVerification(item.worldId, registry.verificationKey(item.worldId)) !== 'passed') {
+    throw new WorldError('ACCESS_DENIED', '来源已变更，请重新验证');
+  }
+  // 只下发卡片声明的范围。无参快照仍须核对回包，不能把别的班次当作本次结果。
+  const args: Record<string, string> = {};
+  for (const name of ['line', 'shift', 'local_date'] as const) {
+    const value = scope[name];
+    if (value === undefined) continue;
+    if (typeof value !== 'string' || !value.trim()) throw new WorldError('INVALID_ARGUMENT', '限定范围必须为非空字符串');
+    if (operation.parameters?.some((parameter) => parameter.name === name)) args[name] = value;
+  }
+  const result = await registry.query(item.worldId, { operation: item.operationId, arguments: args }, { refs: new ReferenceLedger() });
+  const snapshot = result.data as unknown as ShiftCapacitySnapshot;
+  const date = typeof snapshot.shift?.start === 'string' ? snapshot.shift.start.slice(0, 10) : null;
+  if (scope.local_date && date !== scope.local_date) throw new WorldError('INVALID_ARGUMENT', '开班日期不在限定范围内');
   const details = detailOf(result.data);
   if (scope.line && details.line !== scope.line) throw new WorldError('INVALID_ARGUMENT', '返回的产线不在这次限定范围内');
   if (scope.shift && details.shift !== scope.shift) throw new WorldError('INVALID_ARGUMENT', '返回的班次不在这次限定范围内');
-  const card = await getWorldRegistry().card(item.worldId);
+  const baseline = snapshot.currentAllocation;
+  const capacity = baseline && !result.truncated ? computeShiftCapacity(snapshot, baseline) : null;
+  const verified = capacity?.verification === 'verified' && capacity.status !== 'cannot_compute';
   const source = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : null;
   return {
     analysisId: item.id,
     version: item.version,
     status: item.status,
     output: item.outputs,
+    capacity: capacity ?? {
+      status: 'cannot_compute', verification: 'unverifiable', lineCapacity: null, gap: null,
+      reason: result.truncated ? '快照被截断' : '未登记当前人员分配，无法核实产能',
+    },
+    verified,
+    sourceScope: result.scope,
+    timeContext: result.timeContext ?? null,
     source,
     time: {
       asOf: result.asOf ?? null,
       businessAsOf: result.timeContext?.businessAsOf ?? null,
       receivedAt: new Date().toISOString(),
     },
-    scope: { line: details.line, shift: details.shift },
+    scope: { line: details.line, shift: details.shift, local_date: date },
     details,
     shiftNote: item.status === 'partial' ? item.reason : null,
   };
@@ -101,9 +130,9 @@ export function analysisRouter(): express.Router {
   });
   router.post('/:id/run', async (req, res) => {
     try {
-      const line = typeof req.body?.line === 'string' ? req.body.line : undefined;
-      const shift = typeof req.body?.shift === 'string' ? req.body.shift : undefined;
-      res.json(await runAnalysis(req.params.id, { line, shift }));
+      if (req.body?.enterpriseAssets === 'none') throw new WorldError('ACCESS_DENIED', '本轮不使用企业资产');
+      const { line, shift, local_date } = req.body ?? {};
+      res.json(await runAnalysis(req.params.id, { line, shift, local_date }));
     } catch (error) {
       const code = error instanceof WorldError ? error.code : '';
       const status = code === 'ACCESS_DENIED' ? 403 : code === 'INVALID_ARGUMENT' ? 400 : 502;

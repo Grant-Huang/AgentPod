@@ -17,7 +17,7 @@ import {
 } from '../src/shared/analysisCatalog.ts';
 import { analysisRouter, listAnalyses, runAnalysis } from '../server/analysisCatalog.ts';
 import { selectToolsForWorkflow } from '../server/harness.ts';
-import { resetCallBudgetForTests } from '../server/world/callBudget.ts';
+import { recordAccessVerification, resetCallBudgetForTests } from '../server/world/callBudget.ts';
 import { getWorldRegistry } from '../server/world/index.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
 import { testWorldConnection } from '../server/world/connectionTest.ts';
@@ -90,7 +90,7 @@ describe('分析目录判定', () => {
       { role: 'user' as const, content: '上一问' },
       { role: 'assistant' as const, content: '上次班次产量 120' },
     ];
-    assert.deepEqual(historyForEnterpriseScope(history, 'none'), [{ role: 'user', content: '上一问' }]);
+    assert.deepEqual(historyForEnterpriseScope(history, 'none'), []);
     assert.equal(historyForEnterpriseScope(history, 'auto').length, 2);
   });
 });
@@ -128,7 +128,7 @@ describe('分析目录接口与限定范围运行', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  const writeWorld = (snapshotOn: boolean) => {
+  const writeWorld = (snapshotOn: boolean, scoped = false) => {
     fs.writeFileSync(path.join(dir, '.agentpod_worlds.json'), JSON.stringify({
       worlds: [{
         id: 'mes',
@@ -137,6 +137,7 @@ describe('分析目录接口与限定范围运行', () => {
         command: process.execPath,
         args: [FAKE],
         env: {
+          SCOPED_SNAPSHOT: scoped ? 'on' : 'off',
           CARD: 'on',
           QUERY: 'on',
           SNAPSHOT: snapshotOn ? 'on' : 'off',
@@ -197,5 +198,31 @@ describe('分析目录接口与限定范围运行', () => {
     assert.equal(tools.includes('world_query'), false);
     const autoTools = selectToolsForWorkflow('general_qa', [], false, '看看 L1 产线班次产能', 'auto');
     assert.equal(autoTools.includes('world_query'), true);
+  });
+
+  it('按 MOM-MCP 三个必填参数查询，拒绝日期错配、资产排除和失效的验证', async () => {
+    writeWorld(true, true);
+    assert.equal((await testWorldConnection('mes'))?.ok, true);
+    const run = (body: Record<string, unknown>) => fetch(`${url}/api/analyses/shift-capacity/run`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    });
+    const scope = { line: 'L1', shift: 'D1', local_date: '2026-12-14' };
+    assert.equal((await run({ ...scope, enterpriseAssets: 'none' })).status, 403);
+    assert.equal((await run({ ...scope, shift: 2 })).status, 400);
+    assert.equal((await run({ ...scope, local_date: undefined })).status, 400);
+    assert.equal((await run({ ...scope, local_date: '2026-12-15' })).status, 400);
+    const response = await run(scope);
+    assert.equal(response.status, 200);
+    const result = await response.json();
+    assert.deepEqual(result.scope, scope);
+    assert.equal(result.capacity.lineCapacity, 105);
+    assert.equal(result.capacity.gap, 25);
+    const registry = getWorldRegistry();
+    recordAccessVerification('mes', false, registry.verificationKey('mes'));
+    assert.equal((await run(scope)).status, 403);
+    assert.equal((await testWorldConnection('mes'))?.ok, true);
+    assert.equal((await run(scope)).status, 200);
+    await registry.refresh('mes');
+    assert.equal((await listAnalyses())[0].status, 'pending');
   });
 });

@@ -60,7 +60,7 @@ export const SHIFT_CAPACITY_ANALYSIS: AnalysisDefinition = {
   title: '班次产能',
   question: '当前班次的产能和人员配置是否够用？',
   domain: 'mes',
-  inputs: ['产线', '班次'],
+  inputs: ['产线', '班次', '开班日期'],
   outputs: ['产能结论', '工序明细', '来源与时间'],
   entry: { kind: 'query', produces: 'shift_capacity_snapshot@1' },
   dependsOn: ['班次产能快照查询'],
@@ -83,7 +83,7 @@ export function analysisStatusLabel(status: AnalysisStatus): string {
 
 function draftFor(definition: AnalysisDefinition, worldId: string | null): string {
   const scope = worldId ? `范围：${definition.domain} · ${worldId}` : `范围：${definition.domain}`;
-  return `${definition.question}\n${scope}\n分析：${definition.id}@${definition.version}\n请按当前来源重新读取，不要沿用上次数字。`;
+  return `${definition.question}\n${scope}\n分析：${definition.id}@${definition.version}\n请先确认产线、班次和站点开班日期，缺少范围时向我询问。请按当前来源重新读取，不要沿用上次数字。`;
 }
 
 /** 已有未发送草稿时原样保留，不覆盖，也不表示已经发送。 */
@@ -92,13 +92,13 @@ export function applyAnalysisDraft(existing: string, draft: string): { text: str
   return { text: draft, preserved: false };
 }
 
-/** 排除企业资产时，历史里的助手回答不能再带入本轮。 */
+/** 排除企业资产时，历史里的问题和回答都可能包含上次引用的企业数据。 */
 export function historyForEnterpriseScope<T extends { role: 'user' | 'assistant'; content: string }>(
   history: T[],
   scope: EnterpriseAssetScope,
 ): T[] {
   if (scope !== 'none') return history;
-  return history.filter((item) => item.role === 'user');
+  return [];
 }
 
 export function readEnterpriseAssetScope(value: unknown): EnterpriseAssetScope {
@@ -142,6 +142,9 @@ function evaluateOne(definition: AnalysisDefinition, facts: AnalysisCatalogFacts
     operationId: operation.id,
     draft: draftFor(definition, ready.worldId),
   };
+  if (operation.status === 'source_unavailable') {
+    return { ...located, status: 'unavailable', reason: '查询来源暂不可用，请恢复后再试' };
+  }
   if (operation.disabledByPolicy) {
     return { ...located, status: 'unavailable', reason: '这项查询已被关闭，不能继续分析' };
   }
