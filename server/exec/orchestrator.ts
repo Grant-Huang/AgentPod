@@ -61,6 +61,7 @@ export interface HandleMessageParams {
   workbookId?: string;
   docIds?: string[];
   contextConfig?: SessionContextConfig;
+  enterpriseAssets?: 'auto' | 'none';
   /**
    * true：Direct 确认后立即结束本次 SSE，任务在后台运行（前端用 /api/tasks/:id/stream 订阅）；
    * false：本次 SSE 保持到任务结束（A/B 对比等需要完整结果的调用方）。
@@ -219,6 +220,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       history: p.history,
       settings: inputSettings,
       contextConfig: p.contextConfig,
+      enterpriseAssets: p.enterpriseAssets === 'none' ? 'none' : 'auto',
     };
     const { task } = taskManager.create({
       conversationId,

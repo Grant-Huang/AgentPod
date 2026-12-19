@@ -130,7 +130,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **字段与刷新**：设计器只为规格绑定展开完整字段，未声明的嵌套路径按数据缺口处理。生成规范要求临时刷新失败时保留上次成功数据，错误和重试等待时间单独显示。
 - **单激活版本 + 个人历史桌面库**：审查 `DesktopManifest` 权限 diff 后「确认固化」上线；替换或移除旧桌面时可选择**归档进个人历史桌面库**（日常不可见、可随时捞回）或**彻底删除释放**。
 - **桌面保存与引导**：设计 Agent 先查授权 MCP 能力卡，按目标只读试查，再用字段名复核需求。无数据、缺少必要参数或存在缺口时不能生成。用户核对来源、接口与参数后点击「确认数据范围并生成」。预览读到数据后才开放固化，服务端重新检查范围和数据。生成后可续问检查缺口、指标口径或下钻机会。文件原子替换成功后才更新状态。
-- **资产与能力中心**：会话右上角「资产与能力」打开全页，管理业务连接、技能和工作流。模型、密钥、记忆和高级权限仍在侧栏设置。旧链接 `?settings=world`、`?settings=skills`、`?settings=dag` 进入中心对应页。
+- **资产与能力中心**：会话右上角「资产与能力」打开全页，默认展示当前可做的分析，并管理业务连接、技能和工作流。只安装技能、尚未验证数据时，分析不会标成可用。点击「开始分析」只把问题和范围写入空草稿，不覆盖已有输入，也不自动发送。会话可选择「不使用企业资产」，此时服务端不向外部世界发请求，也不从历史回答补入企业数据。模型、密钥、记忆和高级权限仍在侧栏设置。旧链接 `?settings=world`、`?settings=skills`、`?settings=dag` 进入中心对应页。
 - **确定性运行态与专属桌面会话（`scope: 'desktop'`）**：进入工作桌面时先读取清单。加载中不展示首次建议；失败只提示重试。已有桌面按上次运行、置顶、清单首项恢复。没有正式桌面时只给一个建议，不自动新建设计会话。运行态把重新设计和源码收进「更多」，浮动会话仍可拖动、展开和最小化。运行态桌面画布渲染于 `<iframe sandbox="allow-scripts">`（无 `allow-same-origin`），通过 `window.AgentPodDesktop` 桥接 SDK（含零 CDN 内置 `renderChart` / `renderWidget` 渲染 26 类图谱与 5 类组件）经服务端三重门禁直连 World/MCP 接口并支持跨桌面带参跳转联动；桌面内配备浮动、可拖拽移动的专属会话框（支持缩小到右下角会话图标、点击桌面其他区域自动收起正文仅保留输入框，并支持全部 A2UI 图表与 `[[comp_id]]` 富媒体渲染），与界面修改严格隔离；桌面顶部由外壳统一显示来源、观测时间、时间基与数据成熟度（非“已验证”时显示“数据未验证 / 原型数据”标签，悬停说明哪些操作、该怎么看），证据条里相同内容合并，页面不再重复这些信息（`src/shared/desktopEvidenceView.ts`）；提问时自动附带画布最近读取的数据（由宿主从服务端返回结果记录：来源、参数、观测时间与时间基、范围限制、行数与按行截断的原始行，页面脚本无法改写），并支持把桌面上的内容“引用”进会话：划选文字后点选区旁的「问问这个」，或鼠标移到带标记的组件上点「问问这个」（同一时刻一个引用，上限 800 字，发送一次后清除），页面上筛选控件的当前值与跳转联动参数一并带入；这些页面内容均为页面自报、未验证，会在上下文中逐段标注，页面上显示的数值也视为页面自算、口径未验证，见 `src/shared/desktopReadLog.ts`、`src/shared/desktopQuote.ts`。
 - **只读看板刷新**：沙箱 SDK 的 `createReadRefresh` 统一处理页内按钮与宿主刷新。读取失败时保留已显示的 KPI、趋势和表格，在独立提示栏显示错误或限流等待时间，并恢复刷新按钮。未填写的可选筛选省略，设备 OEE 缺失时显示「缺失」。
 - **接入职责与权限**：当前只支持可信单用户，操作开关全局生效，[员工级授权](docs/AUTH.md)尚未实现。AgentPod 是 World Client / World Registry，普通 MCP 仅供只读诊断。厂商映射、来源授权、运行绑定和 DES 控制归 MOM-MCP 等外部 World Adapter / World Service。实时桌面按当前授权读取并展示公开范围、时间窗及截断限制。历史试算保留原快照、指纹与证据版本，不跟随换源。
@@ -324,7 +324,8 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── ScenarioCard.tsx             # A2UI scenario 试算组件（会话报告）：参数草案 / 重算 / 恢复基线 / 证据；结果区复用指标卡、图表、表格、提示组件
 │       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD/SVG 模态预览
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
-│       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型与密钥 / 记忆与词典 / 高级与权限）以及全页「资产与能力」（业务连接 / 技能 / 工作流）
+│       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型与密钥 / 记忆与词典 / 高级与权限）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
+│       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析列表：按业务域搜索，默认只展示已验证可用项
 │       ├── CognitionSettingsPanel.tsx   # 业务记忆 / 人设与准则 / 输出品味管理面板
 │       ├── GlossaryPanel.tsx            # 会议转写词典与客户词表管理面板
 │       ├── WorldSettingsPanel.tsx       # 外部世界与业务域管理面板（统一探测接入、按域组织、折叠能力开关与高级诊断）
@@ -377,7 +378,8 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 
 - **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
   - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
-- **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
+- **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
+- **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按限定范围只读运行，返回来源、时间和明细。关闭对应查询后再次运行会被拒绝
 - **制造工作桌面（G-UI）**：设计会话全程使用重推理档的高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
 - **世界操作定义**：`GET /api/desktops/worlds` 提供卡片参数约束，输出字段摘要最多 12 项，截断时给出 `fieldCount`。可用 `GET /api/desktops/worlds/:worldId/operations/:operationId` 取回已启用操作的完整定义。预览和运行态的单对象读取都要求非空字符串 `object_id` 或 `id`。
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。

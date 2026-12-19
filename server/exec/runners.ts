@@ -109,6 +109,7 @@ export class NativeRunner implements AgentRunner {
         history: ctx.input.history,
         settings: ctx.input.settings,
         contextConfig: ctx.input.contextConfig,
+        enterpriseAssets: ctx.input.enterpriseAssets,
         emit,
         signal: local.signal,
       });

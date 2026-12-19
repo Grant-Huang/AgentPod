@@ -111,6 +111,12 @@ export function recordAccessVerification(worldId: string, ok: boolean): void {
   if (!accessFirst.has(worldId)) accessFirst.set(worldId, ok);
 }
 
+/** 分析目录用：没测过、通过、未通过。只反映本进程里的连接验证，不把技能安装当成验证。 */
+export function worldVerification(worldId: string): 'untested' | 'passed' | 'failed' {
+  if (!accessFirst.has(worldId)) return 'untested';
+  return accessFirst.get(worldId) ? 'passed' : 'failed';
+}
+
 export function summarizeCallMetrics(rows: LogicalCallRecord[] = log): CallMetrics {
   const samples = rows.length;
   const rate = (count: number) => (samples === 0 ? 0 : count / samples);

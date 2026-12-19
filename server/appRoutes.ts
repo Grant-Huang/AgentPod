@@ -24,6 +24,8 @@ import { runHarnessSession } from './harness.ts';
 import { worldRouter } from './world/routes.ts';
 import { gapsRouter } from './world/gapRoutes.ts';
 import { desktopRouter } from './desktopRoutes.ts';
+import { analysisRouter } from './analysisCatalog.ts';
+import { readEnterpriseAssetScope } from '../src/shared/analysisCatalog.ts';
 import { judgeAbPair, sanitizeJudgeExperiment } from './judge.ts';
 import { sanitizeRunInfo } from '../src/shared/runmode.ts';
 import { withSharedRun } from './sharedResults.ts';
@@ -124,6 +126,7 @@ export function registerApiRoutes(app: express.Router): void {
   app.use('/api/world', worldRouter());
   app.use('/api/gaps', gapsRouter());
   app.use('/api/desktops', desktopRouter());
+  app.use('/api/analyses', analysisRouter());
 
   app.get('/api/gateway/providers', (_req, res) => {
     res.json({
@@ -1089,6 +1092,7 @@ export function registerApiRoutes(app: express.Router): void {
     const docIds = Array.isArray(req.body?.docIds) ? req.body.docIds.map(String) : [];
     const prompt = String(req.body?.prompt || '').trim();
     const history = Array.isArray(req.body?.history) ? req.body.history : [];
+    const enterpriseAssets = readEnterpriseAssetScope(req.body?.enterpriseAssets);
     const contextConfig = req.body?.contextConfig;
     const settings: GatewaySettings = {
       ...DEFAULT_GATEWAY_SETTINGS,
@@ -1129,7 +1133,7 @@ export function registerApiRoutes(app: express.Router): void {
       await withSharedRun(compareRunId, async () => {
         if (process.env.AGENTPOD_DIRECT_FIRST === '0') {
           // 紧急回退开关：绕过 Direct-first，沿用原单体 harness
-          await runHarnessSession({ workbookId, docIds, prompt, history, settings, contextConfig, emit });
+          await runHarnessSession({ workbookId, docIds, prompt, history, settings, contextConfig, emit, enterpriseAssets });
         } else {
           const conversationId = String(req.body?.conversationId || `conv_${Date.now().toString(36)}`);
           const messageId = String(req.body?.messageId || `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
@@ -1143,6 +1147,7 @@ export function registerApiRoutes(app: express.Router): void {
             workbookId,
             docIds,
             contextConfig,
+            enterpriseAssets,
             detach: req.body?.detach === true,
             emit,
             clientSignal: clientAbort.signal,
