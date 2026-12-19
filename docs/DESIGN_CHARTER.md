@@ -99,21 +99,21 @@
 
 - **规则**：保留来源声明的绑定时间基（`capabilities.binding.time_basis`）与类型化时间上下文。业务截止、事件发生、来源采集和本机接收分别记录与展示；只有真实业务完整水位适用于业务新鲜度判断。只读刷新不得推进仿真。证据不足时禁止推测日历日期、实时性或暂停状态；仅有未分列的 `as_of` 时标明「来源时间，口径未声明」。
 - **为什么**：仿真世界的 `observe.as_of` 可能随墙钟前进，而业务水位停在冻结分钟；混用同一字段做新鲜度会误报过期。
-- **现状**：解码保留 `binding` 与 `time_context`（`server/world/wire.ts`）；工具、桌面桥接与读取账本分列展示（`server/world/tools.ts`、`src/shared/worldTime.ts`、`src/shared/desktopReadLog.ts`）。
+- **现状**：解码保留 `binding` 与 `time_context`（`server/world/wire.ts`）；工具、桌面桥接与读取账本分列展示（`server/world/tools.ts`、`src/shared/worldTime.ts`、`src/shared/desktopReadLog.ts`）。桌面可导出读取证据，业务截止、站点投影与本机接收保持分列。
 - **详见**：[`WORLD_PROTOCOL.md`](WORLD_PROTOCOL.md) §4、[#244](https://github.com/Grant-Huang/AgentPod/issues/244)。
 
 ### 13. 业务日与班次以可追溯的来源规则为准
 
 - **规则**：站点本地时刻、偏移、时区名与规则版本以来源给出的投影为准；客户端不得用本机或浏览器当前 tzdb 静默重算历史投影。缺少权威投影时保留原始分钟或 UTC，禁止自动归班。可校验来源偏移与对应 UTC 是否同一瞬间；冲突则停止依赖该值的计算。
 - **为什么**：同一 UTC 瞬间在不同 tzdb 规则下可得到不同站点钟点，会改变班次归属。
-- **现状**：班次窗口格式化沿用来源 `shift.start` 的固定偏移（`src/shared/scenarioShiftCapacityCore.js`）；站点投影经 `time_context.site_time` 原样透传（`src/shared/worldTime.ts`）。
+- **现状**：班次窗口格式化沿用来源 `shift.start` 的固定偏移（`src/shared/scenarioShiftCapacityCore.js`）；站点投影经 `time_context.site_time` 原样透传，导出也不按本机 tzdb 重算（`src/shared/worldTime.ts`、`src/shared/desktopReadLog.ts`）。
 - **详见**：[`MOM_MCP_GAP.md`](MOM_MCP_GAP.md) A4、[#245](https://github.com/Grant-Huang/AgentPod/issues/245)。
 
 ### 14. 跨世界比较必须声明基准和覆盖范围
 
 - **规则**：现实问题的「今天」用服务/用户时区；世界问题按该世界绑定时间基与站点日历解析相对日期，缺锚只答分钟或说明缺口。跨世界对账须有可核对的共同业务截止（或同一时间线与已提交分钟）且覆盖完整；证据不足不得推断实时性、跨源一致性或实际超期。
 - **为什么**：同屏仿真 MES 与逐请求 ERP 的「今天」不是同一天；服务端新闻日期会与仿真日冲突。
-- **现状**：提示词区分现实日与世界相对日（`server/clock.ts`、`server/harness.ts`）；对账判定见 `assessCrossWorldReconcile`（`src/shared/worldTime.ts`）。
+- **现状**：提示词区分现实日与世界相对日（`server/clock.ts`、`server/harness.ts`）；世界工具按来源时间上下文给出 `relative_window`，同一次分析读到第二个世界后由 `TimeSliceLedger` 调用 `assessCrossWorldReconcile`（`server/world/tools.ts`、`server/world/timeSliceLedger.ts`、`src/shared/worldTime.ts`）。桌面在已读到两个世界时显示对账结论。
 - **详见**：[#246](https://github.com/Grant-Huang/AgentPod/issues/246)。
 
 ---

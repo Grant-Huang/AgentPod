@@ -9,7 +9,9 @@ import {
   MAX_READ_RECORDS,
   appendReadRecord,
   buildReadRecord,
+  describeDesktopReconcile,
   formatCanvasContext,
+  formatReadEvidenceExport,
   sampleRows,
 } from '../src/shared/desktopReadLog.ts';
 
@@ -124,5 +126,47 @@ describe('formatCanvasContext', () => {
     assert.match(text, /op7/);
     assert.ok(!/■ op0/.test(text));
     assert.match(text, /另有 \d+ 条较早的读取记录因篇幅未带入/);
+  });
+});
+
+describe('桌面对账与导出保留时间证据（#244 / #246）', () => {
+  const mes = buildReadRecord('mes_observe', {}, {
+    ok: true,
+    worldId: 'mes',
+    source: 'MES',
+    time_context: {
+      business_as_of: '2026-01-15T08:20:00-08:00',
+      captured_at: '2026-12-18T20:18:11Z',
+      committed_minute: 20,
+      timeline_version: 'run-a',
+      site_time: { site_local: '2026-01-15T08:20:00-08:00', offset: '-08:00', rule_version: '2025b' },
+      coverage: { kind: 'operation_scope', consistency_token: 'tok-a' },
+      watermark: { kind: 'run_commit', event_position: 1, business_position: 1 },
+    },
+    received_at: '2026-12-18T20:18:12Z',
+    data: [{ n: 1 }],
+  }, NOW);
+  const erp = buildReadRecord('erp_orders', {}, {
+    ok: true,
+    worldId: 'erp',
+    source: 'ERP',
+    as_of: '2026-12-18T20:18:11Z',
+    received_at: '2026-12-18T20:18:12Z',
+    data: [{ n: 2 }],
+  }, NOW);
+
+  it('两个世界缺少共同截止时提示不可精确对账', () => {
+    const note = describeDesktopReconcile([mes, erp]);
+    assert.ok(note);
+    assert.match(note!, /不可精确对账/);
+  });
+
+  it('导出保留业务截止、站点投影和本机接收，不改写成浏览器本地时间', () => {
+    const exported = formatReadEvidenceExport([mes], '2026-12-19T08:00:00.000Z');
+    assert.equal(exported.records[0].business, '业务截至 2026-01-15T08:20:00-08:00');
+    assert.match(exported.records[0].site, /2026-01-15T08:20:00-08:00/);
+    assert.match(exported.records[0].site, /规则 2025b/);
+    assert.equal(exported.records[0].received, '本机接收 2026-12-18T20:18:12Z');
+    assert.equal(exported.records[0].time_context?.business_as_of, '2026-01-15T08:20:00-08:00');
   });
 });

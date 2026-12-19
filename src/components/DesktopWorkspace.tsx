@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Code2,
+  Download,
   LayoutDashboard,
   Loader2,
   MessageSquare,
@@ -29,7 +30,7 @@ import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type { ChatSession } from '../shared/types';
 import { DesktopCanvas } from './DesktopCanvas';
 import { describeMaturity } from '../shared/desktopEvidenceView';
-import { formatCanvasContext, type DesktopReadRecord } from '../shared/desktopReadLog';
+import { describeDesktopReconcile, formatCanvasContext, formatReadEvidenceExport, type DesktopReadRecord } from '../shared/desktopReadLog';
 import { formatInteractionContext, type DesktopControlValue, type DesktopQuote } from '../shared/desktopQuote';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
 import { DesktopFloatingChat, type FloatingChatMode } from './DesktopFloatingChat';
@@ -127,8 +128,9 @@ export function DesktopWorkspace({
   onUploadDesktopDocuments,
   onRemoveDesktopDocument,
 }: DesktopWorkspaceProps) {
-  // 各桌面画布最近的读取记录。只放 ref：它不参与渲染，只在用户提问那一刻被格式化后附给 agent
+  // 各桌面画布最近的读取记录。提问时从 ref 取最新记录；同时写入 state，供对账提示和导出使用
   const readLogsRef = useRef<Record<string, DesktopReadRecord[]>>({});
+  const [readLogsByDesktop, setReadLogsByDesktop] = useState<Record<string, DesktopReadRecord[]>>({});
   // 页面上筛选控件的当前值（页面自报，已校验），同样只在提问那一刻取
   const controlsRef = useRef<Record<string, DesktopControlValue[]>>({});
   // 用户引用的一段内容：同一时刻只有一个，记着它属于哪个桌面（切走再切回仍在，发送一次后清除）
@@ -192,6 +194,20 @@ export function DesktopWorkspace({
   const maturityView = describeMaturity(liveStatus?.readMaturity);
   /** 绑定的世界当前不可用（来自桌面列表接口）：已固化桌面的面板会读不到数据，要把原因说清楚（issue #121） */
   const affectedWorlds = activeDesktop ? allDesktops.find((d) => d.id === activeDesktop.id)?.affectedWorlds : undefined;
+  const activeReadLog = activeDesktop ? (readLogsByDesktop[activeDesktop.id] ?? []) : [];
+  const reconcileNote = describeDesktopReconcile(activeReadLog);
+
+  const exportReadEvidence = () => {
+    if (!activeDesktop) return;
+    const payload = formatReadEvidenceExport(readLogsRef.current[activeDesktop.id] ?? []);
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${activeDesktop.id.replace(/[^\p{L}\p{N}_-]/gu, '_')}-read-evidence.json`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
@@ -368,6 +384,16 @@ export function DesktopWorkspace({
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
+                onClick={exportReadEvidence}
+                title="导出当前桌面的读取证据（业务截止、站点投影与本机接收保持分列）"
+                data-testid="desktop-export-evidence"
+                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50"
+              >
+                <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span className="hidden sm:inline">导出证据</span>
+              </button>
+              <button
+                type="button"
                 onClick={() => setRefreshSeq((n) => n + 1)}
                 title="刷新当前桌面数据"
                 className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50"
@@ -430,6 +456,15 @@ export function DesktopWorkspace({
               </button>
             </div>
           </div>
+
+          {reconcileNote && (
+            <div
+              className="shrink-0 px-4 py-1.5 border-b border-amber-200 bg-amber-50 text-xs text-amber-900"
+              data-testid="desktop-reconcile"
+            >
+              {reconcileNote}
+            </div>
+          )}
 
           {navPick && (
             <div className="shrink-0 px-4 py-2 border-b border-blue-200 bg-blue-50 text-xs text-blue-900 flex flex-wrap items-center justify-between gap-2">
@@ -523,6 +558,7 @@ export function DesktopWorkspace({
                     }
                     onReadLogChange={(records) => {
                       readLogsRef.current[activeDesktop.id] = records;
+                      setReadLogsByDesktop((prev) => ({ ...prev, [activeDesktop.id]: records }));
                     }}
                     onControlsChange={(controls) => {
                       controlsRef.current[activeDesktop.id] = controls;
