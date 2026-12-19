@@ -20,15 +20,42 @@ export const template = [
   '- 下一位 Agent：',
 ].join('\n');
 
-export function report(comments, number) {
+// The control and planned work always use the full development handoff.
+const specialized = {
+  '缺陷修复': ['修复提交或 PR', '复现与修复', '回归结果', '下一步'],
+  '部署验收': ['环境与版本', '实测结果', '证据链接', '遗留风险与下一步'],
+  '调查诊断': ['调查结果', '原因与依据', '证据链接', '后续建议'],
+  '取消': ['关闭原因', '替代任务或决策链接'],
+};
+function category(repo, issue) {
+  const {control, tasks} = plans[repo];
+  if (repo !== 'Grant-Huang/AgentPod') return;
+  if (issue.state_reason === 'not_planned') return '取消';
+  if (issue.number === control || tasks.includes(issue.number)) return;
+  if (issue.number === 258) return '缺陷修复';
+  if ([207,221,227,244,245,246,254].includes(issue.number)) return '部署验收';
+  if ([234,251].includes(issue.number)) return '调查诊断';
+  const labels = (issue.labels ?? []).map(label => label.name);
+  const matches = ['bug','部署验收','调查诊断'].filter(name => labels.includes(name));
+  if (matches.length === 1) return matches[0] === 'bug' ? '缺陷修复' : matches[0];
+}
+
+function instructions(kind) {
+  if (!kind) return template;
+  return ['## 交接｜#编号｜'+kind+'｜负责 Agent｜日期',
+    ...specialized[kind].map(name => '- '+name+'：')].join('\n');
+}
+
+export function report(comments, number, kind) {
   const title = new RegExp('^## +交接[｜|]#'+number+'[｜|]');
   const latest = comments.filter(c => trusted(c) && title.test(c.body.trim())).at(-1);
   if (!latest) return null;
   const [heading, ...lines] = latest.body.trim().split(/\r?\n/);
   const [, , state, owner, date, extra] = heading.split(/[｜|]/).map(s => s.trim());
-  if (extra !== undefined || state !== '已验收' || !owner || owner === '负责 Agent' ||
+  if (extra !== undefined || (state !== kind && (state !== '已验收' || kind === '取消')) || !owner || owner === '负责 Agent' ||
       !/^\d{4}-\d\d-\d\d$/.test(date ?? '')) return null;
-  const fields = template.split('\n').slice(1).map(line => line.slice(2,-1));
+  const mode = state === '已验收' ? undefined : kind;
+  const fields = instructions(mode).split('\n').slice(1).map(line => line.slice(2,-1));
   let index = -1;
   const parts = fields.map(() => []);
   for (const line of lines) {
@@ -40,7 +67,14 @@ export function report(comments, number) {
   }
   const values = parts.map(p => p.join(' ').trim());
   if (values.some(v => v.length < 2 || /^(?:待填|待补|TODO|TBD|N\/A|无|[-. …]+)$/i.test(v))) return null;
-  if (!/\b[a-f0-9]{7,40}\b|#\d+|https:\/\//i.test(values[1])) return null;
+  const link = /https:\/\/[^\s)]+/;
+  const change = /\b[a-f0-9]{7,40}\b|#\d+|https:\/\/[^\s)]+/i;
+  const passed = v => /通过/.test(v) && !/未通过|待验收|未测|未执行|未跑|不通过|未完成|失败|未能通过|未全部通过|没有通过|尚未通过/.test(v);
+  if (mode === '取消') return link.test(values[1]) ? latest : null;
+  if (mode === '调查诊断') return link.test(values[2]) ? latest : null;
+  if (mode === '部署验收') return passed(values[1]) && link.test(values[2]) ? latest : null;
+  if (mode === '缺陷修复') return change.test(values[0]) && passed(values[2]) ? latest : null;
+  if (!change.test(values[1])) return null;
   if (!/通过/.test(values[3]) || /未通过|待验收|未测|未执行|未跑|不通过/.test(values[3])) return null;
   return latest;
 }
@@ -56,6 +90,9 @@ export async function reconcile(repo, event, api) {
     }
   };
   const closed = x => !x.pull_request && x.state === 'closed' && x.state_reason !== 'not_planned';
+  // Preserve earlier cancellations. A documented cancellation never satisfies a planned task.
+  const auditCancellation = x => repo === 'Grant-Huang/AgentPod' && !x.pull_request &&
+    x.state === 'closed' && x.state_reason === 'not_planned' && x.closed_at >= '2026-12-19T23:02:00Z';
   const issue = event.issue;
   async function invalidate(number) {
     ledger ??= await list('issues/'+control+'/comments');
@@ -70,9 +107,10 @@ export async function reconcile(repo, event, api) {
   if (issue?.pull_request) return;
   const failures = [];
   let ledger;
-  async function ensure(number, comments) {
-    const result = report(comments, number);
-    if (!result) return '缺少符合模板的已验收交接评论';
+  async function ensure(number, comments, kind) {
+    const result = report(comments, number, kind);
+    if (!result) return '缺少符合模板的'+(kind ?? '已验收')+'交接评论';
+    if (kind === '取消') { await invalidate(number); return null; }
     if (!Number.isSafeInteger(result.id)) throw Error('Invalid comment ID');
     const url = 'https://github.com/'+repo+'/issues/'+number+'#issuecomment-'+result.id;
     ledger ??= await list('issues/'+control+'/comments');
@@ -91,25 +129,26 @@ export async function reconcile(repo, event, api) {
   }
   async function check(number) {
     const current = await api('issues/'+number);
-    if (!closed(current) || current.closed_at < start) return false;
+    if ((!closed(current) && !auditCancellation(current)) || current.closed_at < start) return false;
+    const kind = category(repo, current);
     let reason, comments;
     try {
       comments = await list('issues/'+number+'/comments');
-      reason = await ensure(number, comments);
+      reason = await ensure(number, comments, kind);
     } catch (e) {
       console.error(number, e.message);
       reason = '交接记录读取或总控回填失败';
     }
-    if (!reason) return true;
+    if (!reason) return closed(current);
     // Recheck the closing instance before changing state.
     const now = await api('issues/'+number);
-    if (!closed(now) || now.closed_at !== current.closed_at) return;
+    if (now.state !== 'closed' || now.state_reason !== current.state_reason || now.closed_at !== current.closed_at) return;
     await api('issues/'+number,'PATCH',{state:'open',state_reason:'reopened'});
     failures.push(number);
     await invalidate(number);
     const mark = '<!-- handoff-required -->';
     const message = mark+'\n**已重新打开** · '+reason+'。由仓库协作者按 #'+control+
-      ' 填写下列各项，替换编号、负责人、日期，附提交或 PR 和通过证据，再关闭。\n\n~~~md\n'+template+'\n~~~';
+      ' 填写下列各项，替换编号、负责人、日期，附实际依据，再关闭。\n\n~~~md\n'+instructions(kind)+'\n~~~';
     const notice = comments?.find(c => c.user.login === bot && c.body.startsWith(mark));
     if (!notice) await api('issues/'+number+'/comments','POST',{body:message});
     else if (notice.body !== message) await api('issues/comments/'+notice.id,'PATCH',{body:message});
@@ -121,9 +160,9 @@ export async function reconcile(repo, event, api) {
       } else await check(issue.number);
     }
     catch (e) { failures.push(issue.number); console.error(e.message); }
-    if ((failures.length || event.action === 'reopened') && tasks.includes(issue.number)) {
+    if ((failures.length || event.action === 'reopened' || issue.state_reason === 'not_planned') && tasks.includes(issue.number)) {
       const root = await api('issues/'+control);
-      if (closed(root) && (await api('issues/'+issue.number)).state === 'open') {
+      if (closed(root) && !closed(await api('issues/'+issue.number))) {
         await api('issues/'+control,'PATCH',{state:'open',state_reason:'reopened'});
         await invalidate(control);
       }
@@ -134,7 +173,7 @@ export async function reconcile(repo, event, api) {
     const pending = new Set(tasks);
     for (const row of rows) {
       if (row.pull_request || row.number === control) continue;
-      if (!closed(row)) { await invalidate(row.number); continue; }
+      if (!closed(row) && !auditCancellation(row)) { await invalidate(row.number); continue; }
       if (row.closed_at < start) continue;
       try {
         if (await check(row.number)) pending.delete(row.number);
@@ -149,7 +188,7 @@ export async function reconcile(repo, event, api) {
       failures.push(control);
       await invalidate(control);
       await api('issues/'+control+'/comments','POST',{body:'总控仍有未验收任务：'+[...pending].map(n=>'#'+n).join(' ')});
-    } else if (closed(root)) await check(control);
+    } else if (closed(root) || auditCancellation(root)) await check(control);
     else await invalidate(control);
   }
   if (failures.length) throw Error('Handoff unresolved: '+failures.join(', '));

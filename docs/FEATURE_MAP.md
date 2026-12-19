@@ -207,3 +207,9 @@
 [`README.md`](../README.md) · [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md) · [`docs/OPERATIONS_DESKTOP_SPEC.md`](OPERATIONS_DESKTOP_SPEC.md) · [`docs/OPERATIONS_DESKTOP_DESIGN.md`](OPERATIONS_DESKTOP_DESIGN.md) · [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) · [`docs/DESIGN_ARCHITECTURE.md`](DESIGN_ARCHITECTURE.md) · [`docs/AUTH.md`](AUTH.md) · [`docs/WORLD_PROTOCOL.md`](WORLD_PROTOCOL.md) · [`docs/WORLD_ADAPTER.md`](WORLD_ADAPTER.md) · [`docs/WORLD_CARD_V1_1.md`](WORLD_CARD_V1_1.md) · [`docs/WORLD_CARD_V1_2.md`](WORLD_CARD_V1_2.md) · [`docs/WORLD_GAP_LEDGER.md`](WORLD_GAP_LEDGER.md)
 
 分批部署与隔离恢复证据见 [#271 检查清单](DEPLOYMENT_TEST_CHECKLIST.md#271-分批验证与回退记录)。现场签收仍待完成。
+
+
+### Issue 验收与成果索引
+
+- 入口为 GitHub Actions 的 Issue handoff。总控与计划任务保留七字段，专项任务可按 README 的分类提交证据。取消不计入完成。
+- 规则与索引维护见 `scripts/issue-handoff.mjs`。用 `node --test scripts/issue-handoff.test.mjs` 在模拟 API 验证类型、作者、重开与回填。现场证据由验收者核实。

@@ -81,6 +81,7 @@ test('排除 PR、历史已结案和取消的任务',async()=>{
   const {api,rows,add}=fixture();
   rows.get(260).closed_at='2025-01-01T00:00:00Z';
   add(261);rows.get(261).state_reason='not_planned';
+  rows.get(261).closed_at='2026-12-19T21:00:00Z';
   add(262);rows.get(262).pull_request={};
   await reconcile(repo,{},api);
   for(const n of [260,261,262])assert.equal(rows.get(n).state,'closed');
@@ -95,4 +96,62 @@ test('重新打开子单会撤销原回填并重开总控',async()=>{
   await reconcile(repo,{issue,action:'reopened'},api);
   assert.equal(rows.get(259).state,'open');
   assert.match(notes.get(259)[0].body,/失效/);
+});
+
+const shortReport = (n, kind, lines) => ({
+  ...valid(n), body:['## 交接｜#'+n+'｜'+kind+'｜dev｜2026-12-20', ...lines.map(s=>'- '+s)].join('\n')
+});
+const evidence='证据链接：https://github.com/Grant-Huang/AgentPod/issues/234#issuecomment-7858186901';
+const investigation=['调查结果：本轮未复现', '原因与依据：模型持续输出，耗时 376 秒',evidence,'后续建议：保留耗时基线'];
+for (const [n,kind,lines] of [
+  [258,'缺陷修复',['修复提交或 PR：#123','复现与修复：修复确认门禁','回归结果：确认与拒绝均通过','下一步：部署复核']],
+  [244,'部署验收',['环境与版本：隔离 123abcd','实测结果：时间与导出一致，通过',evidence,'遗留风险与下一步：复核历史版本']],
+  [251,'调查诊断',investigation]
+]) {
+  test(kind+' 要求协作者、逐项证据、回填和撤销后重开', async()=>{
+    const {notes,rows,api}=fixture(n);
+    const c=shortReport(n,kind,lines);
+    const run=()=>reconcile(repo,{issue:{number:n}},api);
+    notes.set(n,[c]);
+    await run();
+    assert.match(notes.get(259)[0].body,/issuecomment-/);
+    assert.equal(report([{...c,author_association:'NONE'}],n,kind),null);
+    c.body=c.body.replace(/https:.*|#123/,'待补');
+    await assert.rejects(run);
+    assert.equal(rows.get(n).state,'open');
+    assert.match(notes.get(259)[0].body,/失效/);
+    assert.ok(notes.get(n).at(-1).body.includes('｜'+kind+'｜'));
+    assert.ok(report([valid(n)],n,kind));
+  });
+}
+
+test('标签只适用于普通任务，不能跳过总控或开发任务',async()=>{
+  for(const n of [260,300,301]){
+    const {notes,rows,api}=fixture(n);
+    if(n!==300)rows.get(n).labels=[{name:'调查诊断'}];
+    notes.set(n,[shortReport(n,'调查诊断',investigation)]);
+    const run=()=>reconcile(repo,{issue:{number:n}},api);
+    if(n===301) await run();
+    else await assert.rejects(run);
+  }
+  assert.equal(report([shortReport(259,'调查诊断',investigation)],259),null);
+});
+test('部署失败不能通过，旧模板继续接受',()=>{
+  const c=shortReport(207,'部署验收',['环境与版本：测试环境','实测结果：未通过',evidence,'遗留风险与下一步：补测']);
+  assert.equal(report([c],207,'部署验收'),null);
+  assert.ok(report([valid(207)],207,'部署验收'));
+});
+test('取消需要理由和链接，不计为计划完成，撤销后可重新核对',async()=>{
+  const {notes,rows,api}=fixture();
+  const issue=rows.get(260);
+  issue.state_reason='not_planned';
+  rows.get(259).state='closed';
+  notes.set(260,[shortReport(260,'取消',['关闭原因：重复任务','替代任务或决策链接：https://github.com/Grant-Huang/AgentPod/issues/262'])]);
+  await reconcile(repo,{issue},api);
+  assert.equal(rows.get(260).state,'closed');
+  assert.equal(rows.get(259).state,'open');
+  assert.equal(notes.get(259).length,0);
+  notes.set(260,[]);
+  await assert.rejects(reconcile(repo,{},api));
+  assert.equal(rows.get(260).state,'open');
 });
