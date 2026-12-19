@@ -1,13 +1,3 @@
-/**
- * 设计会话里的「可生成」卡片：挂在助手发言之后。
- *
- * - 规格就绪：摘要（目标、区块、指标、绑定的数据）、数据缺口（明说"这部分会显示未接入"）、假设，
- *   以及生成按钮。生成是对话里的一个动作，输入框只有一个提交按钮。
- * - 规格没落实：不给生成按钮，只列出还差什么；问题带候选答案，点一下就是一条用户发言。
- *
- * 能不能生成由服务端判定（design-turn 响应里的 readiness），卡片只负责渲染 `OfferView`；
- * 卡片过期、上一版还在生成等情形由 `offerViewForTurn` 给出，按钮置灰并写明原因。
- */
 import { useState } from 'react';
 import { AlertTriangle, Check, CheckCircle2, Send, Sparkles } from 'lucide-react';
 import {
@@ -17,10 +7,11 @@ import {
   type OfferView,
   type SpecOptionSelections,
 } from '../shared/desktopConversation';
-import type { DesktopDesignSpec, DesktopSpecQuestion } from '../shared/desktopSpec';
+import type { DesktopDesignSpec, DesktopSpecQuestion, SpecReadiness } from '../shared/desktopSpec';
 
 interface DesktopDesignOfferCardProps {
   spec: DesktopDesignSpec;
+  readiness: SpecReadiness;
   view: Exclude<OfferView, { kind: 'none' }>;
   /** 点候选答案：支持多选后一起提交为一条用户发言；卡片不是最新时为 false，候选不可点 */
   chipsEnabled: boolean;
@@ -143,7 +134,21 @@ function QuestionChips({
   );
 }
 
-export function DesktopDesignOfferCard({ spec, view, chipsEnabled, onPickOption, onGenerate }: DesktopDesignOfferCardProps) {
+export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, onPickOption, onGenerate }: DesktopDesignOfferCardProps) {
+  const evidence = readiness.checks?.length ? (
+    <div className="space-y-2 text-xs text-slate-700">
+      <div className="font-semibold">MCP 试读结果</div>
+      {readiness.checks.map(c => {
+        const b = spec.bindings.find(v => v.worldId === c.worldId && v.operationId === c.operationId);
+        return <div className="break-words rounded-lg bg-white/80 p-2" key={JSON.stringify([c.worldId, c.operationId])}>
+          <div className="font-medium">{c.source} · {b?.label}</div>
+          <code className="break-all">{c.worldId} / {c.operationId} {b?.arguments && JSON.stringify(b.arguments)}</code>
+          <div>读到字段 · {c.fields.join('、')}</div>
+          {b?.reason && <div>{b.reason}</div>}
+        </div>;
+      })}
+    </div>
+  ) : null;
   if (view.kind === 'blocked') {
     return (
       <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 space-y-2.5" aria-label="还差这些才能生成">
@@ -156,6 +161,9 @@ export function DesktopDesignOfferCard({ spec, view, chipsEnabled, onPickOption,
             <li key={b}>{b}</li>
           ))}
         </ul>
+        {evidence}
+        {evidence && chipsEnabled && <button type="button" className="text-xs text-blue-700 hover:underline"
+          onClick={() => onPickOption('仅保留试读成功的接口及其能支持的指标，移除缺口区块，请重新核对并给我确认。可用接口为 ' + readiness.checks?.map(c => c.worldId + '/' + c.operationId).join('、'))}>仅保留有数据的部分，重新核对</button>}
         <QuestionChips questions={spec.questions} enabled={chipsEnabled} onPick={onPickOption} />
       </div>
     );
@@ -163,10 +171,10 @@ export function DesktopDesignOfferCard({ spec, view, chipsEnabled, onPickOption,
 
   const nonDecisive = spec.questions.filter((q) => !q.decisive);
   return (
-    <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 space-y-2.5" aria-label="规格已就绪，可以生成">
+    <div className="rounded-xl border border-emerald-200 bg-emerald-50/50 px-4 py-3 space-y-2.5" aria-label="请确认桌面范围和试读结果">
       <div className="flex items-center gap-1.5 text-xs font-semibold text-emerald-900">
         <CheckCircle2 className="w-3.5 h-3.5" />
-        <span>规格已就绪，可以生成</span>
+        <span>请确认桌面范围和试读结果</span>
       </div>
 
       <div className="space-y-1 text-xs text-slate-800">
@@ -198,29 +206,19 @@ export function DesktopDesignOfferCard({ spec, view, chipsEnabled, onPickOption,
         )}
       </div>
 
-      {spec.dataGaps.length > 0 && (
-        <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900 space-y-0.5">
-          <div className="font-semibold">数据缺口：下面这些在已连接的世界里没有，页面上这部分会显示「未接入」，不会编造</div>
-          <ul className="list-disc pl-5">
-            {spec.dataGaps.map((g) => (
-              <li key={g}>{g}</li>
-            ))}
-          </ul>
-        </div>
-      )}
-
+      {evidence}
       <QuestionChips questions={nonDecisive} enabled={chipsEnabled} onPick={onPickOption} />
 
       <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
         <button
           type="button"
-          disabled={!view.canGenerate}
-          onClick={() => onGenerate(spec)}
+          disabled={!view.canGenerate || !readiness.scope}
+          onClick={() => onGenerate({ ...spec, reviewId: readiness.scope })}
           title={view.disabledReason}
           className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:hover:bg-blue-600"
         >
           <Sparkles className="w-3.5 h-3.5" />
-          <span>按此规格生成</span>
+          <span>确认数据范围并生成</span>
         </button>
         {view.disabledReason ? (
           <span className="text-[11px] text-slate-500">{view.disabledReason}</span>

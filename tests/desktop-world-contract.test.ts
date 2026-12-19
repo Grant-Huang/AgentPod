@@ -107,13 +107,12 @@ it('生成提示按规范化后的绑定保留完整嵌套字段，其他操作�
   let system = '';
   await designDesktopWithLLM({
     reg: registry,
-    endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+    endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' },
     prompt: '做设备看板',
     spec: {
       ...emptySpec(), goal: '看设备效率', sections: ['设备效率'], metrics: ['效率比例'],
       bindings: [
         { worldId: 'mes', operationId: 'planning_orders', label: selected.label, reason: '设备效率' },
-        { worldId: 'mes', operationId: disabled.id, label: disabled.label, reason: '补充统计' },
       ],
     },
     invokeModel: async (request) => {
@@ -219,8 +218,9 @@ it('桌面保存出错时内存、重启读回及原件保持一致，修复故�
     return result;
   };
 
-  const starter = failThenRetry(() => store.createStarterPack([]), 'writeFileSync');
-  assert.equal(store.list().length, 2);
+  assert.deepEqual(store.createStarterPack([]), []);
+  const starter = failThenRetry(() => store.createActive({ ...page, name: '写入测试', category: 'oee', description: '' }), 'writeFileSync');
+  assert.equal(store.list().length, 1);
   const first = failThenRetry(() => store.createActive({ ...page, name: '初版', category: 'oee', description: '' }));
   const replaced = failThenRetry(() => store.replaceActive(first.id, { ...page, html: '<html>第二版</html>' }, {
     metadata: { name: '已更名' }, previousBehavior: 'archive',
@@ -233,8 +233,8 @@ it('桌面保存出错时内存、重启读回及原件保持一致，修复故�
   failThenRetry(() => store.restoreDesktop(first.id));
   assert.equal(store.listArchived().length, 1);
   failThenRetry(() => store.patchDesktop(first.id, { pinned: true }));
-  failThenRetry(() => store.deleteDesktop(starter[0].id));
-  assert.equal(store.list().length, 2);
+  failThenRetry(() => store.deleteDesktop(starter.id));
+  assert.equal(store.list().length, 1);
 });
 
 it('损坏、结构异常与不可读的桌面文件保持原样，恢复后同一实例可以重试', (t) => {
@@ -242,18 +242,19 @@ it('损坏、结构异常与不可读的桌面文件保持原样，恢复后同�
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const file = path.join(dir, 'desktops.json');
   const store = new DesktopStore(file);
+  const create = () => store.createActive({ ...page, name: '存储恢复', category: 'oee', description: '' });
   for (const contents of ['{"desktops":[{"name":"原文件"', '{"version":1,"desktops":[{"id":"desk","name":"原文件"}]}']) {
     fs.writeFileSync(file, contents);
-    assert.throws(() => store.createStarterPack([]), { code: 'DESKTOP_STORE_INVALID' });
+    assert.throws(create, { code: 'DESKTOP_STORE_INVALID' });
     assert.equal(fs.readFileSync(file, 'utf8'), contents);
   }
   fs.unlinkSync(file);
   fs.mkdirSync(file);
-  assert.throws(() => store.createStarterPack([]), { code: 'DESKTOP_STORE_UNREADABLE' });
+  assert.throws(create, { code: 'DESKTOP_STORE_UNREADABLE' });
   assert.ok(fs.statSync(file).isDirectory());
   fs.rmdirSync(file);
-  assert.equal(store.createStarterPack([]).length, 2);
-  assert.equal(new DesktopStore(file).list().length, 2);
+  create();
+  assert.equal(new DesktopStore(file).list().length, 1);
 });
 
 class PageControl {

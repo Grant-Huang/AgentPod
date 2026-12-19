@@ -45,9 +45,9 @@ describe('offerViewForTurn：「可生成」卡片的状态', () => {
     assert.deepEqual(offerViewForTurn(turn({ readiness: ready, specRevision: 2 }), ctx()), { kind: 'ready', canGenerate: true });
   });
 
-  it('带数据缺口的就绪（ready_with_gaps）同样可生成', () => {
-    const r = { state: 'ready_with_gaps' as const, blockers: [], dataGaps: ['停机原因'] };
-    assert.deepEqual(offerViewForTurn(turn({ readiness: r, specRevision: 2 }), ctx()), { kind: 'ready', canGenerate: true });
+  it('数据缺口只显示阻止原因', () => {
+    const r = { state: 'blocked' as const, blockers: ['停机原因'], dataGaps: ['停机原因'] };
+    assert.deepEqual(offerViewForTurn(turn({ readiness: r, specRevision: 2 }), ctx()), { kind: 'blocked', blockers: r.blockers });
   });
 
   it('规格之后又变了（修订号不一致）：卡片过期，按钮不可点并说明原因', () => {

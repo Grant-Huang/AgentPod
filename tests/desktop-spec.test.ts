@@ -1,3 +1,4 @@
+import { reviewed } from './desktopReviewFixture.ts';
 /**
  * 桌面设计规格（Spec）：服务端"是否可生成"的确定性判定、规格规整、规格对话与生成门禁。
  *
@@ -65,14 +66,14 @@ describe('evaluateSpecReadiness：是否可生成（确定性判定）', () => {
   it('指标没有任何数据来源、也没承认缺口：阻止（否则指标会变成凭空编造的数字）', () => {
     const r = evaluateSpecReadiness(spec({ bindings: [] }));
     assert.equal(r.state, 'blocked');
-    assert.ok(r.blockers.some((b) => /指标还没有数据来源/.test(b)));
+    assert.ok(r.blockers.some((b) => /还没有数据来源/.test(b)));
   });
 
-  it('数据缺口不阻止生成：带着缺口生成，并把缺口原样带出', () => {
+  it('数据缺口阻止生成并明确原因', () => {
     const r = evaluateSpecReadiness(spec({ bindings: [], dataGaps: ['设备停机原因'] }));
-    assert.equal(r.state, 'ready_with_gaps');
+    assert.equal(r.state, 'blocked');
     assert.deepEqual(r.dataGaps, ['设备停机原因']);
-    assert.deepEqual(r.blockers, []);
+    assert.ok(r.blockers.some(b => b.includes('设备停机原因')));
   });
 
   it('关键问题（decisive）阻止生成，非关键问题不阻止', () => {
@@ -197,7 +198,7 @@ const makeRegistry = () => {
       };
     },
     async observe() {
-      return { asOf: '2026-12-11T10:00:00Z', consistency: 'consistent', cursor: 'c1', objects: [] };
+      return { asOf: '2026-12-11T10:00:00Z', consistency: 'consistent', cursor: 'c1', objects: [{ ref: { type: 'work_order', id: '1' }, state: { status: 'running' }, observedAt: '2026-12-11T10:00:00Z' }] };
     },
     async close() {},
   };
@@ -211,10 +212,10 @@ const pageJson = () =>
     description: 'd',
     category: 'oee',
     summary: 's',
-    manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+    manifest: { worldIds: ['mes'], operations: [{ id: 'wo_list', worldId: 'mes', operationId: 'wo_list', mode: 'observe_list' }], intents: [], acceptsParams: [] },
     html: '<!DOCTYPE html><html><body>x</body></html>',
   });
-const ENDPOINT = { provider: 'gemini' as const, modelId: 'gemini-2.5-flash' };
+const ENDPOINT = { provider: 'gemini' as const, modelId: 'gemini-3-flash' };
 
 describe('runDesignTurn：规格阶段的一轮对话', () => {
   it('更新规格、给出回复，并由服务端判定 readiness；规格内容变化时修订号 +1', async () => {
@@ -245,59 +246,44 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
         };
       },
     });
-    assert.equal(seenThinking, 'off', '规格对话默认请求关闭思考');
+    assert.equal(seenThinking, 'high');
     assert.equal(allowedTools, false, '规格对话不给模型任何工具');
     assert.equal(r.reply, '我理解是看 L1 线工单进度，还有一个问题。');
     assert.equal(r.specRevision, 4);
     assert.equal(r.readiness.state, 'blocked', '有关键问题没答');
-    assert.deepEqual(r.readiness.blockers, ['待回答：按班次还是按天？']);
+    assert.ok(r.readiness.blockers.includes('待回答：按班次还是按天？'));
     assert.deepEqual(r.spec.bindings.map((b) => b.operationId), ['wo_list'], '编造的绑定被服务端丢弃');
     assert.ok(r.spec.dataGaps.some((g) => /停机原因/.test(g)), '丢弃的绑定转成数据缺口');
     assert.equal(r.usage?.totalTokens, 11);
   });
 
-  it('空规格改用配好的升级档一次，并分别记录两次用量', async () => {
-    const usage = { promptTokens: 7, completionTokens: 3, totalTokens: 10 };
-    const tiers: string[] = [];
-    const r = await runDesignTurn({
+  it('能力未知时不静默降级', async () => {
+    await assert.rejects(runDesignTurn({
       messages: [{ role: 'user', text: '做工单看板' }],
-      endpoint: { provider: 'local', modelId: 'local-instruct' },
-      fallbackEndpoint: ENDPOINT,
-      reg: makeRegistry(),
-      invokeModel: async (req) => {
-        tiers.push(req.tier);
-        assert.equal(req.endpoint.thinking, 'off');
-        const text = req.tier === 'lightweight' ? '{"spec":{}}' : JSON.stringify({ spec: spec() });
-        return { text, usage, toolCalls: [] };
-      },
-    });
-    assert.deepEqual(tiers, ['lightweight', 'escalation']);
-    assert.equal(r.usage?.totalTokens, 20);
-    assert.deepEqual(r.usageBreakdown.map(({ tier, totalTokens }) => [tier, totalTokens]), [
-      ['lightweight', 10], ['escalation', 10],
-    ]);
-    assert.equal(r.spec.goal, spec().goal);
+      endpoint: { provider: 'local', modelId: 'local-instruct' }, reg: makeRegistry(),
+      invokeModel: async () => assert.fail('不应调用不支持高推理的端点'),
+    }), /高推理/);
   });
 
-  it('输出预算：基础 4096；被截断（finish_reason=length）时同端点放宽到 8192 再试一次，不先换升级档（issue #115）', async () => {
+  it('输出预算：基础 8192；被截断（finish_reason=length）时同端点放宽到 16384 再试一次，不先换升级档（issue #115）', async () => {
     const budgets: Array<number | undefined> = [];
     const tiers: string[] = [];
     const r = await runDesignTurn({
       messages: [{ role: 'user', text: '做工单看板' }],
       specRevision: 1,
       endpoint: ENDPOINT,
-      fallbackEndpoint: { provider: 'local', modelId: 'never-called' },
       reg: makeRegistry(),
       invokeModel: async (req) => {
         budgets.push(req.maxOutputTokens);
         tiers.push(req.tier);
         // 第一次：规格 JSON 写到一半被截断；第二次预算放宽后完整输出
+        if (budgets.length === 3) return { text: '{"gaps":[]}', toolCalls: [] };
         if (budgets.length === 1) return { text: '{"reply":"好","spec":{"goal":"看板","sections":["KPI"', finishReason: 'length', toolCalls: [] };
         return { text: JSON.stringify({ reply: '已整理', spec: spec() }), finishReason: 'stop', toolCalls: [] };
       },
     });
-    assert.deepEqual(budgets, [4096, 8192], '先 4096，被截断后同端点放宽到 8192');
-    assert.deepEqual(tiers, ['lightweight', 'lightweight'], '放宽重试仍在同一档，没有急着换升级档');
+    assert.deepEqual(budgets, [8192, 16384, 8192], '先 8192，被截断后同端点放宽到 16384');
+    assert.deepEqual(tiers, ['escalation', 'escalation', 'escalation'], '放宽重试仍在同一档，没有急着换升级档');
     assert.equal(r.reply, '已整理');
     assert.equal(r.specRevision, 2, '重试成功后规格正常落地、修订号 +1');
   });
@@ -319,7 +305,7 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.equal(calls, 2, '基础预算一次加放宽预算一次，没有无限重试');
     assert.match(r.reply, /截断/);
     assert.match(r.reply, /精简对话/);
-    assert.doesNotMatch(r.reply, /选用可用的指令模型/, '截断不是模型不可用，不能建议换模型');
+    assert.doesNotMatch(r.reply, /检查重推理模型/, '截断不是模型不可用，不能建议换模型');
     assert.equal(r.specRevision, 4);
     assert.deepEqual(r.spec.goal, prev.goal);
   });
@@ -337,7 +323,7 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
       },
     });
     assert.equal(calls, 1, '没有被截断就不放宽预算重试');
-    assert.match(r.reply, /选用可用的指令模型/);
+    assert.match(r.reply, /检查重推理模型/);
     assert.doesNotMatch(r.reply, /截断/);
   });
 
@@ -353,7 +339,7 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
       invokeModel: async () => ({ text: JSON.stringify({ reply: '好', spec: { ...prev, bindings: [{ worldId: 'mes', operationId: 'wo_list', reason: '列工单' }], dataGaps: ['「r」所需的数据在已连接世界里不存在'] } }), toolCalls: [] }),
     });
     assert.equal(r.specRevision, 5);
-    assert.equal(r.readiness.state, 'ready_with_gaps');
+    assert.equal(r.readiness.state, 'blocked');
   });
 
   it('模型返回垃圾：规格保持不变、如实告知，不编造进展，修订号不动', async () => {
@@ -433,15 +419,11 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
 
   it('客户端伪造的绑定不算数：编造的绑定被丢弃并转成数据缺口，而不是被当成真实数据来源', async () => {
     const reg = makeRegistry();
-    const r = await assertSpecReady(
-      { ...spec(), bindings: [{ worldId: 'mes', operationId: 'ghost', label: '假的', reason: 'r' }], dataGaps: [] },
-      reg,
-    );
-    assert.equal(r.state, 'ready_with_gaps', '指标有了"承认缺口"的出路，但缺口如实带出');
-    assert.ok(r.dataGaps.some((g) => /不存在/.test(g)));
+    await assert.rejects(assertSpecReady({ ...spec(), bindings: [{ worldId: 'mes', operationId: 'ghost' }] }, reg),
+      (e: unknown) => e instanceof SpecNotReadyError && e.readiness.dataGaps.some(g => g.includes('不存在')));
   });
 
-  it('页面达到输出上限时用最低思考重试一次，并累加两次用量', async () => {
+  it('页面达到输出上限时保持高推理重试一次，并累加两次用量', async () => {
     const usage = { promptTokens: 7, completionTokens: 3, totalTokens: 10 };
     const thinking: unknown[] = [];
     const designed = await designDesktopWithLLM({
@@ -457,7 +439,7 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
         return { text: pageJson(), finishReason: 'stop', usage, toolCalls: [] };
       },
     });
-    assert.deepEqual(thinking, ['high', 'off']);
+    assert.deepEqual(thinking, ['high', 'high']);
     assert.equal(designed.usage?.totalTokens, 20);
     assert.equal(designed.modelCalls, 2);
   });
@@ -470,7 +452,7 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
       prompt: '做工单看板',
       endpoint: ENDPOINT,
       reg,
-      spec: spec({ dataGaps: ['设备停机原因'] }),
+      spec: spec(),
       onPlan: (p) => {
         planSeen = p;
         calls.push('plan_event');
@@ -480,20 +462,21 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
         const text = req.messages.map((m) => m.text).join('\n');
         assert.match(text, /已确定的设计思路/);
         assert.match(text, /班组长看 L1 线工单进度/);
-        assert.match(text, /暂无数据来源/, '数据缺口要求页面如实标注未接入');
-        assert.match(text, /设备停机原因/);
+        assert.match(text, /禁止示例/);
         return { text: pageJson(), toolCalls: [] };
       },
     });
     assert.deepEqual(calls, ['plan_event', 'model']);
     assert.deepEqual(designed.plan, planSeen);
-    assert.equal(designed.plan?.gaps[0], '设备停机原因');
+    assert.deepEqual(designed.plan?.gaps, []);
+    assert.match(designed.followUps[0], /缺口/);
   });
 });
 
 describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () => {
   let server: import('node:http').Server;
   let baseUrl = '';
+  const registry = makeRegistry();
   let modelOutput = '';
   let modelCalls = 0;
   before(async () => {
@@ -505,7 +488,7 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
         usage: { prompt_tokens: 40, completion_tokens: 60, total_tokens: 100 },
       });
     });
-    app.use('/api/desktops', desktopRouter({ store: new DesktopStore(null), registry: makeRegistry() }));
+    app.use('/api/desktops', desktopRouter({ store: new DesktopStore(null), registry }));
     server = await new Promise((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
@@ -520,12 +503,12 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
       type: r.headers.get('content-type') ?? '',
       body: (await r.json()) as any,
     }));
-  const endpoint = () => ({ provider: 'local', modelId: 'test-desktop', baseUrl: baseUrl + '/test-model' });
+  const endpoint = () => ({ provider: 'local', modelId: 'qwen3.8-9b', baseUrl: baseUrl + '/test-model' });
   const postPreviewStream = async () => {
     const response = await fetch(baseUrl + '/api/desktops/design-preview', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
-      body: JSON.stringify({ spec: spec(), endpoint: endpoint() }),
+      body: JSON.stringify({ spec: await reviewed(registry, spec()), endpoint: endpoint() }),
     });
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-type') ?? '', /text\/event-stream/);
@@ -537,10 +520,10 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
   it('/design-preview：JSON 和 SSE 均可从单次模型输出恢复 HTML 的裸控制字符', async () => {
     const html = '<html><body>RAW_CONTROL<div title="双引号">C:\\temp\\n</div> ``` </body></html>';
     const expected = html.replace('RAW_CONTROL', '\r\n\t\u0001');
-    const raw = JSON.stringify({ html, manifest: {} }, null, 2).replace('RAW_CONTROL', '\r\n\t\u0001');
+    const raw = JSON.stringify({ html, manifest: { worldIds: ['mes'], operations: [{ id: 'wo_list', worldId: 'mes', operationId: 'wo_list', mode: 'observe_list' }], intents: [], acceptsParams: [] } }, null, 2).replace('RAW_CONTROL', '\r\n\t\u0001');
     modelOutput = raw;
     modelCalls = 0;
-    const preview = await post('/api/desktops/design-preview', { spec: spec(), endpoint: endpoint() });
+    const preview = await post('/api/desktops/design-preview', { spec: await reviewed(registry, spec()), endpoint: endpoint() });
     assert.equal(preview.status, 200);
     assert.equal(preview.body.candidate.html, expected);
     assert.equal(preview.body.modelCalls, 1);
@@ -556,7 +539,7 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
     const log = t.mock.method(console, 'error', () => {});
     modelOutput = '{"html":"<html>仅存在于模型原文</html>",}';
     modelCalls = 0;
-    const preview = await post('/api/desktops/design-preview', { spec: spec(), endpoint: endpoint() });
+    const preview = await post('/api/desktops/design-preview', { spec: await reviewed(registry, spec()), endpoint: endpoint() });
     assert.equal(preview.status, 500);
     assert.match(preview.body.error, /JSON/);
     assert.equal(preview.body.usage.totalTokens, 100);
@@ -578,8 +561,8 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
 
   it('/design-turn：修复规格中的裸换行，无法解析时保留原规格并记录模型诊断', async (t) => {
     const log = t.mock.method(console, 'error', () => {});
-    const input = { messages: [{ role: 'user', text: '整理看板规格' }], spec: spec(), endpoint: endpoint(), fallbackEndpoint: endpoint() };
-    modelOutput = JSON.stringify({ reply: '指标如下RAW_LINE请核对', spec: spec({ goal: '新目标' }) }).replace('RAW_LINE', '\n');
+    const input = { messages: [{ role: 'user', text: '整理看板规格' }], spec: await reviewed(registry, spec()), endpoint: endpoint() };
+    modelOutput = JSON.stringify({ gaps: [], reply: '指标如下RAW_LINE请核对', spec: spec({ goal: '新目标' }) }).replace('RAW_LINE', '\n');
     modelCalls = 0;
     const repaired = await post('/api/desktops/design-turn', input);
     assert.equal(repaired.status, 200);
@@ -591,7 +574,7 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
     assert.equal(failed.status, 200);
     assert.equal(failed.body.spec.goal, input.spec.goal);
     assert.match(failed.body.reply, /已保留原规格/);
-    assert.equal(modelCalls, 2);
+    assert.equal(modelCalls, 3);
     assert.equal(log.mock.callCount(), 1);
     assert.match(String(log.mock.calls[0].arguments[0]), /design-turn/);
     assert.equal(log.mock.calls[0].arguments[1].finishReason, 'stop');

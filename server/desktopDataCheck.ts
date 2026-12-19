@@ -1,0 +1,77 @@
+import { createHmac, randomBytes } from 'node:crypto';
+import { evaluateSpecReadiness, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
+import type { DesktopManifest, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
+import { businessFields } from '../src/shared/desktopData.ts';
+import { ReferenceLedger, pickStrings } from './world/queryGuard.ts';
+import type { WorldRegistry } from './world/registry.ts';
+
+// Only a digest of the reviewed scope travels back to the client. Never sign sample values.
+const key = randomBytes(32);
+export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: DesktopWorldOption[], reg: WorldRegistry, signal?: AbortSignal): Promise<SpecReadiness> {
+  const readiness = evaluateSpecReadiness(spec);
+  const checks: NonNullable<SpecReadiness['checks']> = [];
+  const scope = [];
+  const refs = new ReferenceLedger();
+  const results = new Map<string, Record<string, unknown>>();
+  for (const b of spec.bindings) {
+    signal?.throwIfAborted();
+    const world = worlds.find(w => !w.unavailable && w.worldId === b.worldId);
+    const op = world?.operations.find(o => o.id === b.operationId && o.status === 'enabled' && !o.disabledByPolicy);
+    const fail = (reason: string) => readiness.blockers.push(b.label + ' · ' + reason);
+    if (!world || !op) { fail('接口不可用或已停用'); continue; }
+    if (op.kind === 'write' || op.kind === 'subscribe') {
+      // Optional interactions can accompany a verified read. Never execute them to probe a desktop.
+      scope.push([world.source, op]);
+      continue;
+    }
+    const args = { ...b.arguments };
+    for (const p of op.parameters ?? []) {
+      if (!p.fromOperation || !p.fromField || !p.required || args[p.name] !== undefined) continue;
+      const upstream = results.get(JSON.stringify([b.worldId, p.fromOperation]));
+      const values = upstream ? pickStrings(upstream, p.fromField) : [];
+      if (values.length === 1) args[p.name] = values[0];
+    }
+    const missing = op.parameters?.filter(p => p.required && args[p.name] == null).map(p => p.name) ?? [];
+    if (op.kind === 'observe') {
+      if (op.mode === 'get' && (typeof args.id !== 'string' || !args.id.trim())) missing.push('id');
+      if (Object.keys(args).some(k => k !== 'id' || op.mode !== 'get')) { fail('观测参数与接口不匹配'); continue; }
+    }
+    if (missing.length) { fail('请补充试读参数 ' + missing.join('、')); continue; }
+    try {
+      const { caps } = await reg.visibleOperations(b.worldId);
+      scope.push([caps.card?.source, caps.card?.cardRevision, op]);
+      let rows: Record<string, unknown>[];
+      if (op.kind === 'query') {
+        const r = await reg.query(b.worldId, { operation: op.id, arguments: args }, { refs });
+        scope.push([r.readSession, r.sourceFingerprint, r.scope]);
+        results.set(JSON.stringify([b.worldId, op.id]), r.data);
+        rows = r.data.ok === false ? [] : [r.data];
+      } else {
+        const r = await reg.observe(b.worldId, {
+          selection: { type: op.objectType!, ...(op.mode === 'get' ? { id: String(args.id) } : {}) }, limit: 1,
+        });
+        scope.push([r.readSession, r.sourceFingerprint, r.scope]);
+        rows = r.objects.map(o => o.state);
+      }
+      const fields = businessFields(rows);
+      if (!fields.length) { fail('未读到业务数据，请调整范围或移除此项'); continue; }
+      checks.push({ worldId: b.worldId, operationId: op.id, source: world.source ?? world.label, fields });
+    } catch (error) {
+      signal?.throwIfAborted();
+      fail((error as { code?: string })?.code === 'INVALID_ARGUMENT' ? '试读参数无效，请核对筛选条件' : '试读失败，请检查连接和权限后重试');
+    }
+  }
+  if (!checks.length) readiness.blockers.push('需要至少一个能读到业务数据的 MCP 接口');
+  readiness.checks = checks;
+  if (readiness.blockers.length) readiness.state = 'blocked';
+  else readiness.scope = createHmac('sha256', key).update(JSON.stringify([spec, scope, checks])).digest('hex');
+  return readiness;
+}
+
+export function matchesDesktopScope(manifest: DesktopManifest, spec: DesktopDesignSpec): boolean {
+  const bindings = new Set(spec.bindings.map(b => JSON.stringify([b.worldId, b.operationId])));
+  return bindings.size > 0 && manifest.operations.length === bindings.size &&
+    new Set(manifest.operations.map(op => op.id)).size === bindings.size &&
+    manifest.operations.every(op => bindings.delete(JSON.stringify([op.worldId, op.operationId]))) &&
+    manifest.worldIds.every(id => spec.bindings.some(b => b.worldId === id));
+}

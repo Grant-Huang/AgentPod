@@ -127,9 +127,9 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 14. 制造运营工作桌面（G-UI）与 World Protocol 接入 (`server/desktops.ts`, `server/desktopDesigner.ts`, `server/world/`)
 - **G-UI 设计态会话（`mode: 'desktop_design'`）**：支持基于真实 `WorldCard`、L1 术语表、参考文档与审美 Taste 多轮对话生成并实时预览单文件交互式 HTML5 桌面；每轮产出的候选原型可任意分叉修改，写操作在预览期强制服务端 **Dry-run 拦截**。
-- **字段与刷新**：设计器只为规格绑定展开完整字段，未声明的嵌套路径按数据缺口处理。生成规范与直连引导模板要求临时刷新失败时保留上次成功数据，错误和重试等待时间单独显示。
+- **字段与刷新**：设计器只为规格绑定展开完整字段，未声明的嵌套路径按数据缺口处理。生成规范要求临时刷新失败时保留上次成功数据，错误和重试等待时间单独显示。
 - **单激活版本 + 个人历史桌面库**：审查 `DesktopManifest` 权限 diff 后「确认固化」上线；替换或移除旧桌面时可选择**归档进个人历史桌面库**（日常不可见、可随时捞回）或**彻底删除释放**。
-- **桌面保存与引导**：工作桌面文件原子替换成功后才更新界面可读的状态；文件损坏时保留原件并提示恢复。直连引导页只提供管理员授权且无需前置输入的读取，按能力卡片显示可选枚举，列出其他操作缺少的条件。
+- **桌面保存与引导**：设计 Agent 先查授权 MCP 能力卡，按目标只读试查，再用字段名复核需求。无数据、缺少必要参数或存在缺口时不能生成。用户核对来源、接口与参数后点击「确认数据范围并生成」。预览读到数据后才开放固化，服务端重新检查范围和数据。生成后可续问检查缺口、指标口径或下钻机会。文件原子替换成功后才更新状态。
 - **确定性运行态与专属桌面会话（`scope: 'desktop'`）**：进入工作桌面模式时默认打开默认（置顶/最近）桌面，无桌面时自动进入创建桌面设计会话；运行态桌面画布渲染于 `<iframe sandbox="allow-scripts">`（无 `allow-same-origin`），通过 `window.AgentPodDesktop` 桥接 SDK（含零 CDN 内置 `renderChart` / `renderWidget` 渲染 26 类图谱与 5 类组件）经服务端三重门禁直连 World/MCP 接口并支持跨桌面带参跳转联动；桌面内配备浮动、可拖拽移动的专属会话框（支持缩小到右下角会话图标、点击桌面其他区域自动收起正文仅保留输入框，并支持全部 A2UI 图表与 `[[comp_id]]` 富媒体渲染），与界面修改严格隔离；桌面顶部由外壳统一显示来源、观测时间、时间基与数据成熟度（非“已验证”时显示“数据未验证 / 原型数据”标签，悬停说明哪些操作、该怎么看），证据条里相同内容合并，页面不再重复这些信息（`src/shared/desktopEvidenceView.ts`）；提问时自动附带画布最近读取的数据（由宿主从服务端返回结果记录：来源、参数、观测时间与时间基、范围限制、行数与按行截断的原始行，页面脚本无法改写），并支持把桌面上的内容“引用”进会话：划选文字后点选区旁的「问问这个」，或鼠标移到带标记的组件上点「问问这个」（同一时刻一个引用，上限 800 字，发送一次后清除），页面上筛选控件的当前值与跳转联动参数一并带入；这些页面内容均为页面自报、未验证，会在上下文中逐段标注，页面上显示的数值也视为页面自算、口径未验证，见 `src/shared/desktopReadLog.ts`、`src/shared/desktopQuote.ts`。
 - **只读看板刷新**：沙箱 SDK 的 `createReadRefresh` 统一处理页内按钮与宿主刷新。读取失败时保留已显示的 KPI、趋势和表格，在独立提示栏显示错误或限流等待时间，并恢复刷新按钮。未填写的可选筛选省略，设备 OEE 缺失时显示「缺失」。
 - **接入职责与权限**：当前只支持可信单用户，操作开关全局生效，[员工级授权](docs/AUTH.md)尚未实现。AgentPod 是 World Client / World Registry，普通 MCP 仅供只读诊断。厂商映射、来源授权、运行绑定和 DES 控制归 MOM-MCP 等外部 World Adapter / World Service。实时桌面按当前授权读取并展示公开范围、时间窗及截断限制。历史试算保留原快照、指纹与证据版本，不跟随换源。
@@ -309,8 +309,8 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 │       ├── DesktopFloatingChat.tsx      # 工作桌面浮动、可收起、可拖拽移动专属会话框（复用 A2UIRichMessageBody）
 │       ├── DesktopDesignSessionView.tsx # G-UI 对话先行的设计会话视图（左对话 + 右桌面预览；窄屏「对话 | 预览」分段；单一发送按钮）
 │       ├── DesktopDesignPlanBlock.tsx   # 版本卡片里「本版依据的需求」块（由规格转成的设计计划）
-│       ├── DesktopDesignIntro.tsx       # G-UI 设计会话首屏（试试示例、载入示例桌面、只读的世界说明；无任何要填的配置）
-│       ├── DesktopDesignOfferCard.tsx   # 对话里的「可生成 / 还差什么」卡片（✦ 按此规格生成，只有点它才触发生成）
+│       ├── DesktopDesignIntro.tsx       # G-UI 设计会话首屏（试试示例、根据可用数据推荐、只读的世界说明；无任何要填的配置）
+│       ├── DesktopDesignOfferCard.tsx   # 对话里的「可生成 / 还差什么」卡片（确认数据范围并生成，只有点它才触发生成）
 │       ├── DesktopDesignRoundCard.tsx   # 对话流里「一个版本」的小卡片（需求、构建过程、摘要与警告、在右侧预览 / 基于此版继续改）
 │       ├── DesktopDesignPreviewPanel.tsx # 设计会话右侧桌面预览面板（版本切换、实时沙箱预览、全屏、Manifest/HTML 源码、固化入口）
 │       ├── DesktopSolidifyModal.tsx     # 确认固化与权限 Diff 审查弹窗
@@ -374,7 +374,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
   - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
-- **制造工作桌面（G-UI）**：规格对话先用轻量档，空规格时用配置的不同升级档重试一次。页面走升级档，截断时同档重试，Manifest 由 World Card 核对参数。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
+- **制造工作桌面（G-UI）**：设计会话全程使用重推理档的高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
 - **世界操作定义**：`GET /api/desktops/worlds` 提供卡片参数约束，输出字段摘要最多 12 项，截断时给出 `fieldCount`。可用 `GET /api/desktops/worlds/:worldId/operations/:operationId` 取回已启用操作的完整定义。预览和运行态的单对象读取都要求非空字符串 `object_id` 或 `id`。
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`

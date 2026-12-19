@@ -1,15 +1,4 @@
-/**
- * 制造运营工作桌面 · G-UI 设计会话首屏（还没有任何一轮原型时显示）。
- *
- * 只做三件事，不再有任何要选或要填的配置：
- *  1. 一句话告诉用户"直接在下方输入框描述想看什么"；
- *  2. 给几个「试试」示例（点击只是把提示词填进输入框）和一个「载入示例桌面」入口；
- *  3. 只读地说明这次会用到哪些外部世界（范围在「设置 → 外部世界」里收窄，这里不提供勾选）。
- *
- * 业务分类、桌面名称由模型生成，固化时可改名；设计模型统一用全局重推理档（缺密钥属于全局问题，这里不提示）。
- */
-import { useState } from 'react';
-import { Loader2, Sparkles } from 'lucide-react';
+import { Sparkles } from 'lucide-react';
 import { DESKTOP_DESIGN_PRESETS, describeWorldsLine, type DesktopWorldOption } from '../shared/desktopTypes';
 
 interface DesktopDesignIntroProps {
@@ -19,19 +8,13 @@ interface DesktopDesignIntroProps {
   worlds: DesktopWorldOption[] | null;
   /** 点「试试」示例：把提示词填进输入框 */
   onPickPrompt: (prompt: string) => void;
-  /** 载入示例桌面（重设计会话里不提供） */
-  onLoadStarter?: () => Promise<void>;
 }
 
 export function DesktopDesignIntro({
   targetDesktopName,
   worlds,
   onPickPrompt,
-  onLoadStarter,
 }: DesktopDesignIntroProps) {
-  const [starterBusy, setStarterBusy] = useState(false);
-  const [starterError, setStarterError] = useState<string | null>(null);
-
   return (
     <div className="mx-auto max-w-2xl py-10 sm:py-14 text-center space-y-5">
       <div className="w-10 h-10 rounded-xl border border-blue-200 bg-blue-50 mx-auto flex items-center justify-center text-blue-600">
@@ -45,7 +28,7 @@ export function DesktopDesignIntro({
         <p className="text-xs text-slate-500 leading-relaxed">
           {targetDesktopName
             ? '在下方说明要改什么，会基于当前版本继续迭代。'
-            : '在下方用一句话描述你的看板或表单，生成后可以逐轮修改，满意再固化。'}
+            : '先说想解决的问题。设计 Agent 会检查 MCP 接口并试读数据，等你确认可用范围后再生成。'}
         </p>
       </div>
 
@@ -62,35 +45,10 @@ export function DesktopDesignIntro({
               {p.label}
             </button>
           ))}
-          {onLoadStarter && (
-            <>
-              <span className="text-slate-300 mx-1" aria-hidden="true">|</span>
-              <span className="text-slate-500">没有想法？</span>
-              <button
-                type="button"
-                disabled={starterBusy}
-                onClick={async () => {
-                  setStarterBusy(true);
-                  setStarterError(null);
-                  try {
-                    await onLoadStarter();
-                  } catch (error) {
-                    setStarterError(error instanceof Error ? error.message : '加载引导桌面失败，请重试。');
-                  } finally {
-                    setStarterBusy(false);
-                  }
-                }}
-                className="inline-flex items-center gap-1 text-blue-600 hover:underline font-medium disabled:opacity-50"
-              >
-                {starterBusy && <Loader2 className="w-3 h-3 animate-spin" />}
-                <span>载入示例桌面</span>
-              </button>
-            </>
-          )}
+          <button type="button" className="text-blue-700 hover:underline" onClick={() => onPickPrompt('先检查能用的 MCP 接口和实际数据，推荐一个有数据支撑的工作桌面，等我确认再生成。')}>根据可用数据推荐</button>
         </div>
       )}
 
-      {starterError && <p role="alert" className="text-xs text-red-700">{starterError}</p>}
       {worlds && (
         <div className="text-[11px] text-slate-400">{describeWorldsLine(worlds)}</div>
       )}

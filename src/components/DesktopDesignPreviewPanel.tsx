@@ -219,7 +219,14 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
     return { desktop, version, tabState: { desktopId: desktop.id, kind: 'desktop' } };
   }, [candidate, targetDesktop, round.id, round.prompt, round.createdAt, round.versionNumber, vLabel]);
 
+  const unverified = candidate.manifest.operations.filter(op =>
+    op.access === 'read' && op.mode !== 'subscribe' && !liveStatus.previewReads?.includes(op.id));
+  const previewBlocked = unverified.length > 0 || runtimeErrors.length > 0;
   const handleConfirmSolidify = async (opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string }) => {
+    if (previewBlocked) {
+      setSolidifyError('请先在实时预览完成数据读取并排除脚本错误。');
+      return;
+    }
     setSolidifyBusy(true);
     setSolidifyError(null);
     try {
@@ -298,11 +305,12 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
             </button>
             <button
               type="button"
+              disabled={previewBlocked}
               onClick={() => {
                 setSolidifyError(null);
                 setSolidifyOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[11px] font-medium hover:bg-slate-800 whitespace-nowrap"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 text-white text-[11px] font-medium hover:bg-slate-800 whitespace-nowrap disabled:opacity-40"
             >
               <ShieldCheck className="w-3.5 h-3.5" />
               <span>{targetDesktop ? '确认更新替换桌面' : round.solidified ? '再次固化替换' : '确认固化上线'}</span>
@@ -310,6 +318,11 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
           </div>
         </div>
 
+        {previewBlocked && (
+          <p role="status" className="text-xs text-amber-800">
+            {unverified.length ? '固化前请在预览中读到数据 · ' + unverified.map(op => op.label).join('、') : '请先修复预览中的脚本错误'}
+          </p>
+        )}
         {candidate.warnings.length > 0 && (
           <div className="rounded-md border border-amber-200 bg-amber-50 px-3 py-1.5 text-[11px] text-amber-900 space-y-0.5">
             {candidate.warnings.map((w, i) => (

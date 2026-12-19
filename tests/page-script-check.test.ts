@@ -14,7 +14,7 @@ import express from 'express';
 import { DesktopStore } from '../server/desktops.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import { checkPageScripts, describePageScriptProblems } from '../server/pageScriptCheck.ts';
-import type { WorldRegistry } from '../server/world/registry.ts';
+import { exampleRegistry, reviewed } from './desktopReviewFixture.ts';
 
 // #152 的原始写法：`?x.y.z` 之后缺了 `: 0`，逗号变成 num() 的参数分隔符
 const BROKEN = `function num(v,d){return typeof v==='number'?v:d}
@@ -68,8 +68,8 @@ describe('solidify-round 拒绝语法错误的页面', () => {
   let server: import('node:http').Server;
   let baseUrl = '';
   let store: DesktopStore;
-  const registry = { visibleOperations: async () => ({ operations: [] }), overview: async () => [] } as unknown as WorldRegistry;
-  const manifest = { worldIds: [], operations: [], intents: [], acceptsParams: [] };
+  const registry = exampleRegistry();
+  const manifest = { worldIds: ['mes'], operations: [{ id: 'wo_list', worldId: 'mes', operationId: 'wo_list', mode: 'query' }], intents: [], acceptsParams: [] };
 
   before(async () => {
     dir = fs.mkdtempSync(path.join(os.tmpdir(), 'pagescript-'));
@@ -92,7 +92,7 @@ describe('solidify-round 拒绝语法错误的页面', () => {
     const r = await fetch(`${baseUrl}/api/desktops/solidify-round`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ html, manifest, name: 'T', prompt: 'p', ...extra }),
+      body: JSON.stringify({ spec: await reviewed(registry), html, manifest, name: 'T', prompt: 'p', ...extra }),
     });
     return { status: r.status, body: (await r.json()) as any };
   };

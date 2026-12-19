@@ -47,12 +47,12 @@ export const DESKTOP_DESIGN_PRESETS: DesktopDesignPreset[] = [
   },
 ];
 
-/** 把可用世界概括成设计会话首屏的一行只读文字；没有可用世界时如实说明将生成演示数据原型 */
+/** 把可用世界概括成设计会话首屏的一行只读文字；没有可用世界时提示先连接 */
 export function describeWorldsLine(worlds: DesktopWorldOption[]): string {
   const usable = worlds.filter((w) => !w.unavailable);
-  if (usable.length === 0) return '未连接外部世界：将生成带「示例数据」标识的原型';
+  if (usable.length === 0) return '未连接外部世界：请先在设置中连接可读取业务数据的 MCP 服务';
   const names = usable.slice(0, 2).map((w) => w.label || w.worldId);
-  return `将使用：${names.join('、')}${usable.length > 2 ? ` 等 ${usable.length} 个世界` : ''}`;
+  return `已连接：${names.join('、')}${usable.length > 2 ? ` 等 ${usable.length} 个世界` : ''}`;
 }
 
 export type DesktopOperationMode = 'observe_list' | 'observe_get' | 'query' | 'subscribe' | 'write';
@@ -173,6 +173,7 @@ export interface DesktopDesignRoundCandidate {
   html: string;
   manifest: DesktopManifest;
   warnings: string[];
+  followUps?: string[];
 }
 
 /**
@@ -349,6 +350,7 @@ export interface DesktopTimeBasis {
 
 /** 桌面顶部状态条的实时状态：由宿主根据页面实际读到的结果累积，设计预览和运行态共用。 */
 export interface DesktopLiveStatus {
+  previewReads?: string[];
   asOf?: string;
   source?: string;
   timeContext?: WorldTimeContext;

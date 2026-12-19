@@ -1,0 +1,74 @@
+import assert from 'node:assert/strict';
+import { it } from 'node:test';
+import { previewHasData, businessFields } from '../src/shared/desktopData.ts';
+import { assertSpecReady, runDesignTurn, SpecNotReadyError } from '../server/desktopDesigner.ts';
+import { exampleRegistry, reviewed } from './desktopReviewFixture.ts';
+import { matchesDesktopScope } from '../server/desktopDataCheck.ts';
+
+const endpoint = { provider: 'local' as const, modelId: 'qwen3.8-9b', thinking: 'off' as const };
+const messages = [{ role: 'user' as const, text: '看工单数量' }];
+const proposal = { goal: '工单数量', metrics: ['数量'], bindings: [{ worldId: 'mes', operationId: 'wo_list' }] };
+
+it('试读和预览拒绝空列表、仅元数据、全空嵌套、错误及写入预览，保留真实零值', () => {
+  assert.equal(previewHasData({ ok: true, data: { ok: true, site_id: 'a', items: [], committed_minute: 20 } }), false);
+  assert.equal(previewHasData({ ok: true, objects: [{ id: 'a', state: { rows: [{ qty: null }] } }] }), false);
+  assert.equal(previewHasData({ ok: false, data: { qty: 1 } }), false);
+  assert.equal(previewHasData({ ok: true, dryRun: true, data: { qty: 1 } }), false);
+  assert.equal(previewHasData({ ok: true, objects: [{ state: { qty: 0 } }] }), true);
+  assert.deepEqual(businessFields([{ rows: [{ qty: 0, active: false, desc: '' }] }]), ['rows.active', 'rows.qty']);
+});
+
+it('高推理 Agent 先看卡片，试读后只复核字段，缺口阻止签发；不执行写入', async () => {
+  const reg = exampleRegistry();
+  const trace: string[] = [];
+  const query = reg.query.bind(reg);
+  reg.query = async (...args) => {
+    trace.push('read');
+    const result = await query(...args);
+    return { ...result, data: { customer: 'PRIVATE_SAMPLE', qty: 0 } };
+  };
+  const result = await runDesignTurn({ endpoint, messages, reg, invokeModel: async req => {
+    assert.equal(req.tier, 'escalation');
+    assert.equal(req.endpoint.thinking, 'high');
+    assert.equal(req.allowTools, false);
+    if (!trace.length) {
+      trace.push('plan');
+      assert.match(req.messages[0].text!, /wo_list/);
+      return { text: JSON.stringify({ spec: proposal }), toolCalls: [] };
+    }
+    trace.push('audit');
+    assert.match(req.messages[0].text!, /qty/);
+    assert.doesNotMatch(req.messages[0].text!, /PRIVATE_SAMPLE/);
+    return { text: JSON.stringify({ gaps: ['缺少汇总范围'] }), toolCalls: [] };
+  } });
+  assert.deepEqual(trace, ['plan', 'read', 'audit']);
+  assert.equal(result.readiness.state, 'blocked');
+  assert.equal(result.readiness.scope, undefined);
+  assert.deepEqual(result.spec.dataGaps, ['缺少汇总范围']);
+});
+
+it('生成必须确认本次试读，改规格、换源、空数据和越界绑定都不会被放行', async () => {
+  const reg = exampleRegistry();
+  const result = await runDesignTurn({ endpoint, messages, reg, invokeModel: async () => ({
+    text: JSON.stringify({ spec: proposal, gaps: [] }), toolCalls: [],
+  }) });
+  const spec = { ...result.spec, reviewId: result.readiness.scope };
+  assert.ok(spec.reviewId);
+  await assertSpecReady(spec, reg);
+  await assert.rejects(assertSpecReady(result.spec, reg), SpecNotReadyError);
+  await assert.rejects(assertSpecReady({ ...spec, goal: '另一个目标' }, reg), SpecNotReadyError);
+  await assert.rejects(assertSpecReady(spec, exampleRegistry()), SpecNotReadyError);
+  assert.equal(matchesDesktopScope({ worldIds: [], operations: [], acceptsParams: [], intents: [] }, spec), false);
+  const query = reg.query.bind(reg);
+  reg.query = async (...args) => ({ ...await query(...args), data: { items: [] } });
+  await assert.rejects(assertSpecReady(spec, reg), /未读到业务数据/);
+});
+
+it('策略关闭后不对禁用接口试读，不能复用旧确认', async () => {
+  const reg = exampleRegistry();
+  const spec = await reviewed(reg, proposal);
+  const worlds = await reg.overview();
+  reg.overview = async () => worlds.map(w => ({ ...w, operations: w.operations.map(op => ({ ...op, disabledByPolicy: true })) }));
+  reg.query = async () => assert.fail('禁用接口不得调用');
+  await assert.rejects(assertSpecReady(spec, reg), /没有数据来源/);
+});

@@ -993,7 +993,7 @@ export default function App() {
   const [sendQueue, setSendQueue] = useState<Record<string, QueuedMessage[]>>({});
   // 正在派发队首消息的会话，避免同一时刻重复派发
   const dispatchLockRef = useRef(new Set<string>());
-  /** 规格对话（design-turn）进行中的设计会话：它很短、不可中止，不占用 beginStream 的"生成中"状态 */
+  /** 规格对话（design-turn）进行中的设计会话：独立执行试读和字段复核，不占用 beginStream 的"生成中"状态 */
   const designTurnPendingRef = useRef<Set<string>>(new Set());
   const [designTurnPendingIds, setDesignTurnPendingIds] = useState<string[]>([]);
   const beginStream = (sessionId: string, controller: AbortController) => {
@@ -2970,20 +2970,6 @@ export default function App() {
     handleCloseDesktopTab(desktopId);
   };
 
-  const handleCreateStarterPack = async () => {
-    const res = await fetch('/api/desktops/starter', { method: 'POST' });
-    const data = await res.json().catch(() => ({}));
-    if (!res.ok) throw new Error(data.error || '加载引导桌面失败，请重试。');
-    const created = (data.created || []) as OperationsDesktop[];
-    for (const d of created) {
-      handleDesktopMutated(d);
-    }
-    if (created[0]) {
-      handleOpenDesktopTab(created[0].id);
-    }
-    await refreshDesktops();
-  };
-
   const createDesktopSessionFor = (desktop: OperationsDesktop): ChatSession => {
     const sess = createEmptySession(`${desktop.name} · 专属会话`, {
       scope: 'desktop',
@@ -3091,7 +3077,7 @@ export default function App() {
       model: {
         provider: endpoint.provider,
         modelId: endpoint.modelId,
-        thinking: endpoint.thinking,
+        thinking: endpoint.thinking === 'max' ? 'max' : 'high',
       },
       status: 'streaming',
       liveStatus: '正在准备读取外部世界与设计上下文…',
@@ -3322,12 +3308,17 @@ export default function App() {
 
   /** 失败的版本按它自己的规格重新生成（服务端仍会重新判定规格） */
   const handleRegenerateDesignRound = (sessionId: string, round: DesktopDesignRound) => {
-    if (!round.spec) return;
+    if (!round.spec?.reviewId) return;
+    const current = sessions.find(s => s.id === sessionId);
+    if (designTurnPendingRef.current.has(sessionId) || current?.desktopDesignTurns?.at(-1)?.readiness?.scope !== round.spec.reviewId) {
+      setBannerError('请重新核对最新的数据范围后生成');
+      return;
+    }
     void handleRunDesignRound(sessionId, round.spec);
   };
 
   /**
-   * 设计会话提交一条发言：只更新规格、回复用户，不生成页面（便宜、可反复）。
+   * 设计会话提交一条发言：只更新规格、回复用户，不生成页面。
    * 响应里的 readiness 由服务端判定，是「可生成」卡片的唯一依据；本函数不自己推断。
    */
   const handleSubmitDesignMessage = async (sessionId: string, text: string) => {
@@ -3352,7 +3343,7 @@ export default function App() {
       desktopDesignTurns: [...(s.desktopDesignTurns ?? []), userTurn],
     }));
 
-    const endpoint = settings.lightweight;
+    const endpoint = settings.escalation;
     try {
       const res = await fetch('/api/desktops/design-turn', {
         method: 'POST',
@@ -3362,7 +3353,6 @@ export default function App() {
           spec: sess.desktopDesignSpec,
           specRevision: sess.desktopDesignSpecRevision ?? 0,
           endpoint,
-          fallbackEndpoint: settings.escalation,
         }),
       });
       const data = await res.json().catch(() => ({}));
@@ -3428,6 +3418,7 @@ export default function App() {
         description: candidate.description,
         category: candidate.category,
         prompt: round.prompt,
+        spec: round.spec,
         summary: candidate.summary,
         html: candidate.html,
         manifest: candidate.manifest,
@@ -3704,7 +3695,6 @@ export default function App() {
               documents: s.documents.filter((d) => d.docId !== docId),
             }))
           }
-          onCreateStarterPack={handleCreateStarterPack}
           onSelectDesktopSession={(sessionId) => {
             if (activeRuntimeDesktopId) {
               setActiveDesktopSessionMap((prev) => ({ ...prev, [activeRuntimeDesktopId]: sessionId }));
