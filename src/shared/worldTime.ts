@@ -52,6 +52,7 @@ const COVERAGE = {
   kind: 'text', from_minute: 'position', requested_from_minute: 'position',
   requested_to_minute: 'position', covered_to_minute: 'position',
   after_position: 'position', through_position: 'position', has_more: 'flag',
+  endpoint_policy: 'text', consistency_token: 'text',
 } as const;
 const WATERMARK = {
   kind: 'text', minute: 'position', event_position: 'position', business_position: 'position',
@@ -354,11 +355,12 @@ export interface CrossWorldTimeSlice {
   businessAsOf?: string;
   committedMinute?: number;
   timelineVersion?: string;
+  consistencyToken?: string;
   coverageComplete?: boolean;
 }
 
 /**
- * 跨源对账：只有共同业务截止（或同一时间线+同一已提交分钟）且覆盖完整时才可精确对账。
+ * 跨源对账要求共同业务截止和完整覆盖。运行截面还须核对同一提交。
  */
 export function assessCrossWorldReconcile(slices: CrossWorldTimeSlice[]): {
   status: CrossWorldReconcileStatus;
@@ -371,13 +373,20 @@ export function assessCrossWorldReconcile(slices: CrossWorldTimeSlice[]): {
   if (slices.some((s) => s.coverageComplete !== true)) {
     return { status: 'incomparable', reason: '存在未声明或未完整覆盖的时间窗，不可精确对账' };
   }
-  const business = slices.map((s) => s.businessAsOf).filter(Boolean) as string[];
-  if (business.length === slices.length) {
-    const first = business[0];
-    if (business.every((b) => checkSiteProjectionInstant(b, first) === 'match')) {
-      return { status: 'comparable', reason: '共享业务截止可核对', sharedCutoff: first };
+  const hasRunSlice = slices.some((slice) =>
+    slice.timelineVersion !== undefined || slice.committedMinute !== undefined || slice.consistencyToken !== undefined
+  );
+  if (!hasRunSlice) {
+    const cutoff = slices[0].businessAsOf;
+    if (cutoff && slices.every((slice) => slice.businessAsOf
+        && checkSiteProjectionInstant(slice.businessAsOf, cutoff) === 'match')) {
+      return { status: 'comparable', reason: '共享业务截止可核对', sharedCutoff: cutoff };
     }
-    return { status: 'incomparable', reason: '各世界业务截止不一致，不可精确对账' };
+    return { status: 'incomparable', reason: '各世界缺少共同业务截止，不可精确对账' };
+  }
+  const token = slices[0].consistencyToken;
+  if (!token || !slices.every((slice) => slice.consistencyToken === token)) {
+    return { status: 'incomparable', reason: '缺少同一运行提交的证据，不可精确对账' };
   }
   const minutes = slices.map((s) => s.committedMinute);
   const timelines = slices.map((s) => s.timelineVersion);
@@ -389,7 +398,7 @@ export function assessCrossWorldReconcile(slices: CrossWorldTimeSlice[]): {
   ) {
     return {
       status: 'comparable',
-      reason: '共享时间线与已提交分钟可核对',
+      reason: '共享时间线、已提交分钟和一致性令牌可核对',
       sharedCutoff: `timeline=${timelines[0]};minute=${minutes[0]}`,
     };
   }

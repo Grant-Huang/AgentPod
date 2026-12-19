@@ -166,7 +166,8 @@ describe('time_context 分列（#244）', () => {
         version: 1, kind: 'run', legacy_as_of: 'business_cutoff',
         business_as_of: cutoff, captured_at: '2026-12-18T20:18:11.002Z',
         timeline_version: 'opaque-run', committed_minute: 20,
-        coverage: { kind: 'requested_window', from_minute: 0, requested_to_minute: 25, covered_to_minute: 20 },
+        coverage: { kind: 'requested_window', from_minute: 0, requested_to_minute: 25, covered_to_minute: 20,
+          endpoint_policy: 'half_open_exclusive_end', consistency_token: 'opaque-run:8:2:20' },
         watermark: { kind: 'run_commit', event_position: 8, business_position: 2 },
         anchor: { start_utc: '2026-11-01T09:40:00Z', anchor_source: 'configured',
           anchor_local: null, timezone_rules_version: rule, site_timezone: 'America/Vancouver',
@@ -277,6 +278,25 @@ describe('相对日期与跨源对账（#246）', () => {
     assert.match(text, /现实世界/);
     assert.match(text, /外部世界数据的相对日期不要用这一行/);
     assert.ok(!/一律以此日期为准/.test(text));
+  });
+
+  it('同一虚拟分钟内仍须匹配运行提交', () => {
+    const equipment = {
+      worldId: 'mes', timelineVersion: 'opaque-run', committedMinute: 20,
+      businessAsOf: '2026-01-15T08:20:00-08:00', consistencyToken: 'opaque-run:8:2:20',
+      coverageComplete: true,
+    };
+    const quality = { ...equipment };
+    assert.equal(assessCrossWorldReconcile([equipment, quality]).status, 'comparable');
+    assert.equal(assessCrossWorldReconcile([
+      equipment, { ...quality, consistencyToken: 'opaque-run:8:3:20' },
+    ]).status, 'incomparable');
+    assert.equal(assessCrossWorldReconcile([
+      equipment, { ...quality, consistencyToken: undefined },
+    ]).status, 'incomparable');
+    assert.equal(assessCrossWorldReconcile([
+      equipment, { ...quality, timelineVersion: 'different-run' },
+    ]).status, 'incomparable');
   });
 
   it('无共同截止则不可精确对账；共享业务截止可对账', () => {

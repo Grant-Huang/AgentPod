@@ -52,10 +52,12 @@ Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `ru
 | `anchor` | MOM-MCP 给出的 IANA 区域、规则及班历版本和起点。站点投影使用带偏移的 `business_as_of` 原值 |
 | `source_observed_at` | 历史产物中原始观测时刻，与本次读取的 `captured_at` 保持独立 |
 | `legacy_as_of` | 来源声明的历史 `as_of` 口径 |
-| `coverage` | 结构化请求范围、实际覆盖及交付位置，兼容旧来源的文字说明 |
+| `coverage` | 结构化请求范围、实际覆盖、交付位置、`endpoint_policy` 和不透明 `consistency_token`。也接受旧来源的文字说明 |
 | `site_time` | 来源权威站点投影：`site_local` / `offset` / `time_zone` / `rule_version`（客户端原样展示，不用本机 tzdb 重算，#245） |
 
 业务截止和锚点的 `null` 表示缺证据，此时保留已提交分钟。跨时区偏移的班次保留来源端点，内部时点缺少适用偏移时显示 UTC。旧服务可只给 `as_of`：客户端标为「来源时间，口径未声明」，不得用墙钟年龄判断仿真业务过期。AgentPod 另在工具与桌面桥接结果上盖 `received_at`（本机接收时间）。
+
+对运行结果做精确对账时，要分别核对共同时间线与同一提交令牌，以及实际覆盖和端点口径。业务截止时间或已提交分钟相同，仍可能对应不同提交。缺少这些证据时说明读取截面或覆盖范围的限制。
 
 ### 4.1 `world.describe`
 
