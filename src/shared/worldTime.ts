@@ -407,3 +407,115 @@ export function assessCrossWorldReconcile(slices: CrossWorldTimeSlice[]): {
     reason: '缺少共同业务截止或已提交水位，不可精确对账',
   };
 }
+
+function coverageRecord(coverage: WorldTimeContext['coverage']): Metadata<typeof COVERAGE> | null {
+  return coverage && typeof coverage === 'object' ? coverage : null;
+}
+
+/**
+ * 一次读取能否当作完整覆盖。截断、仍有后页、实际覆盖短于请求窗口，或缺少业务截止/水位时，不算完整。
+ */
+export function readCoverageComplete(input: {
+  truncated?: boolean;
+  timeContext?: WorldTimeContext | null;
+}): boolean {
+  if (input.truncated) return false;
+  const ctx = input.timeContext;
+  if (!ctx) return false;
+  const coverage = coverageRecord(ctx.coverage);
+  if (!coverage) return false;
+  if (coverage.has_more === true) return false;
+  if (
+    typeof coverage.requested_to_minute === 'number'
+    && typeof coverage.covered_to_minute === 'number'
+    && coverage.covered_to_minute < coverage.requested_to_minute
+  ) return false;
+  return Boolean(ctx.businessAsOf || ctx.watermark || ctx.sourceObservedAt);
+}
+
+/** 从一次读取结果取出对账截面。缺世界 ID 时返回 null。 */
+export function sliceFromTimeRead(input: {
+  worldId?: string;
+  source?: string;
+  truncated?: boolean;
+  timeContext?: WorldTimeContext | null;
+}): CrossWorldTimeSlice | null {
+  if (!input.worldId) return null;
+  const ctx = input.timeContext ?? null;
+  const coverage = coverageRecord(ctx?.coverage);
+  return {
+    worldId: input.worldId,
+    ...(input.source ? { source: input.source } : {}),
+    ...(ctx?.businessAsOf ? { businessAsOf: ctx.businessAsOf } : {}),
+    ...(ctx?.committedMinute !== undefined ? { committedMinute: ctx.committedMinute } : {}),
+    ...(ctx?.timelineVersion ? { timelineVersion: ctx.timelineVersion } : {}),
+    ...(coverage?.consistency_token ? { consistencyToken: coverage.consistency_token } : {}),
+    coverageComplete: readCoverageComplete({ truncated: input.truncated, timeContext: ctx }),
+  };
+}
+
+function siteDateOf(iso: string | undefined): string | null {
+  const match = iso?.match(/^(\d{4}-\d{2}-\d{2})T/);
+  return match ? match[1] : null;
+}
+
+export interface WorldRelativeWindow {
+  today:
+    | { kind: 'site_date'; date: string; basis: 'source_site_projection' }
+    | { kind: 'minutes_only'; minute: number }
+    | { kind: 'unavailable'; reason: string };
+  last24h:
+    | { kind: 'run_minutes'; minutes: 1440; coveredMinutes: number }
+    | { kind: 'unavailable'; reason: string };
+  previousShift: { kind: 'unavailable'; reason: string };
+  coverageNote?: string;
+}
+
+/**
+ * 按来源时间上下文解析世界相对日期。站点日期只从来源投影字符串截取，不经本机 tzdb。
+ * 上一班窗口若来源未给出，保持不可用，不按客户端日历推算。
+ */
+export function resolveWorldRelativeWindow(input: {
+  bindingMode?: string | null;
+  timeContext?: WorldTimeContext | null;
+  clock?: number;
+}): WorldRelativeWindow {
+  const ctx = input.timeContext ?? null;
+  const minute = ctx?.committedMinute ?? input.clock;
+  const siteDate = siteDateOf(ctx?.siteTime?.siteLocal) ?? siteDateOf(ctx?.businessAsOf);
+  const today: WorldRelativeWindow['today'] = siteDate
+    ? { kind: 'site_date', date: siteDate, basis: 'source_site_projection' }
+    : typeof minute === 'number'
+      ? { kind: 'minutes_only', minute }
+      : { kind: 'unavailable', reason: '来源未给出站点日期或已提交分钟' };
+  const runBasis = input.bindingMode === 'run_virtual_minute' || ctx?.kind === 'run' || typeof minute === 'number';
+  const last24h: WorldRelativeWindow['last24h'] = runBasis && typeof minute === 'number'
+    ? { kind: 'run_minutes', minutes: 1440, coveredMinutes: Math.min(1440, minute) }
+    : { kind: 'unavailable', reason: '来源未给出可按 1440 分钟核对的运行进度' };
+  const anchorDate = siteDateOf(ctx?.anchor?.anchor_local);
+  const coverageNote = siteDate && typeof minute === 'number'
+    ? anchorDate === siteDate
+      ? `站点日 ${siteDate} 自起点起已提交 ${minute} 分钟；起点之前未覆盖`
+      : anchorDate
+        ? `站点日 ${siteDate} 已提交 ${minute} 分钟；覆盖起点为 ${anchorDate}`
+        : `站点日 ${siteDate} 已提交 ${minute} 分钟；覆盖起点未声明`
+    : undefined;
+  return {
+    today,
+    last24h,
+    previousShift: { kind: 'unavailable', reason: '来源未给出上一班窗口，不能按本机日历推算' },
+    ...(coverageNote ? { coverageNote } : {}),
+  };
+}
+
+/** 给模型的 snake_case 相对日期结论 */
+export function relativeWindowToWire(window: WorldRelativeWindow): Record<string, unknown> {
+  return {
+    today: window.today,
+    last_24h: window.last24h.kind === 'run_minutes'
+      ? { kind: 'run_minutes', minutes: window.last24h.minutes, covered_minutes: window.last24h.coveredMinutes }
+      : window.last24h,
+    previous_shift: window.previousShift,
+    ...(window.coverageNote ? { coverage_note: window.coverageNote } : {}),
+  };
+}

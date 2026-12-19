@@ -246,6 +246,25 @@ describe('world 工具（真实 stdio 子进程）', () => {
     await getWorldRegistry().close();
   });
 
+  it('同一次分析读取两个世界时，服务端给出相对日期和对账结论', async () => {
+    writeCfg([
+      { id: 'mes', label: 'MES', domain: 'mes', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env: { CARD: 'on', BINDING: 'on', TIME_CONTEXT: 'on', TIME_BASE: 'on' } },
+      { id: 'erp', label: 'ERP', domain: 'erp', type: 'mcp-world', command: process.execPath, args: [FAKE_WORLD], env: { CARD: 'on', DOMAIN: 'erp', BINDING: 'per_request', TIME_CONTEXT: 'on' } },
+    ]);
+    const { TimeSliceLedger } = await import('../server/world/timeSliceLedger.ts');
+    const timeSlices = new TimeSliceLedger();
+    const mes: any = await runWorldTool('world_observe', { world_id: 'mes', object_type: 'work_order', limit: 1 }, { timeSlices });
+    assert.equal(mes.ok, true);
+    assert.equal(mes.relative_window.today.date, '2026-01-15');
+    assert.equal(mes.relative_window.previous_shift.kind, 'unavailable');
+    assert.equal(mes.reconcile, undefined);
+    const erp: any = await runWorldTool('world_observe', { world_id: 'erp', object_type: 'work_order', limit: 1 }, { timeSlices });
+    assert.equal(erp.ok, true);
+    assert.equal(erp.reconcile.status, 'incomparable');
+    assert.match(erp.reconcile.reason, /不可精确对账|覆盖/);
+    await getWorldRegistry().close();
+  });
+
   it('子进程起不来：world_list 标记不可用，observe 返回 WORLD_UNAVAILABLE', async () => {
     writeCfg([{ id: 'dead', label: 'Dead', type: 'mcp-world', command: '/no/such/bin', args: [] }]);
     const list: any = await runWorldTool('world_list', {});

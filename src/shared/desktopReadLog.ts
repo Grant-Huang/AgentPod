@@ -10,7 +10,14 @@
  * 但其中的行数据来自外部世界，对 agent 来说是"数据"不是"指令"，格式化时明确标注。
  * 本文件不得使用 Node 环境变量或 Node 内置模块（会被 Vite 前端打包）。
  */
-import { describeTimeColumns, parseTimeContextWire, type WorldTimeContext } from './worldTime.ts';
+import {
+  assessCrossWorldReconcile,
+  describeTimeColumns,
+  parseTimeContextWire,
+  sliceFromTimeRead,
+  timeContextToWire,
+  type WorldTimeContext,
+} from './worldTime.ts';
 import { describeEvidence, type ReadEvidence } from './worldEvidence.ts';
 
 /** 一次成功读取的记录 */
@@ -201,6 +208,9 @@ export function formatCanvasContext(log: DesktopReadRecord[], maxChars = MAX_CON
     return lines.join('\n');
   });
 
+  const reconcile = describeDesktopReconcile(log);
+  if (reconcile) blocks.unshift(reconcile);
+
   // blocks 已按"最新在前"排列；超预算时丢最旧的
   const kept: string[] = [];
   let used = header.length;
@@ -211,4 +221,67 @@ export function formatCanvasContext(log: DesktopReadRecord[], maxChars = MAX_CON
   }
   const dropped = blocks.length - kept.length;
   return [header, ...kept, dropped > 0 ? `（另有 ${dropped} 条较早的读取记录因篇幅未带入）` : ''].filter(Boolean).join('\n\n');
+}
+
+/** 桌面已读到两个及以上世界时，给出服务端对账结论；不足两个世界则返回空。 */
+export function describeDesktopReconcile(log: DesktopReadRecord[]): string | null {
+  const latest = new Map<string, DesktopReadRecord>();
+  for (const record of log) {
+    if (record.worldId) latest.set(record.worldId, record);
+  }
+  if (latest.size < 2) return null;
+  const slices = [...latest.values()].map((record) => sliceFromTimeRead({
+    worldId: record.worldId,
+    source: record.source,
+    truncated: record.truncated,
+    timeContext: record.timeContext,
+  })).filter((slice): slice is NonNullable<typeof slice> => slice !== null);
+  const verdict = assessCrossWorldReconcile(slices);
+  return verdict.status === 'comparable'
+    ? `跨世界对账：可核对共同截止 ${verdict.sharedCutoff ?? ''}`.trim()
+    : `跨世界对账：${verdict.reason}`;
+}
+
+export interface ReadEvidenceExport {
+  exported_at: string;
+  reconcile: string | null;
+  records: Array<{
+    binding_id: string;
+    world_id?: string;
+    source?: string;
+    business: string;
+    site: string;
+    captured: string;
+    received: string;
+    time_context?: Record<string, unknown>;
+  }>;
+}
+
+/** 导出桌面读取证据。时间列沿用来源投影，不改写成浏览器本地时间。 */
+export function formatReadEvidenceExport(
+  log: DesktopReadRecord[],
+  exportedAt: string = new Date().toISOString(),
+): ReadEvidenceExport {
+  return {
+    exported_at: exportedAt,
+    reconcile: describeDesktopReconcile(log),
+    records: log.map((record) => {
+      const cols = describeTimeColumns({
+        asOf: record.asOf,
+        timeContext: record.timeContext,
+        receivedAt: record.readAt,
+        clock: record.clock,
+      });
+      return {
+        binding_id: record.bindingId,
+        ...(record.worldId ? { world_id: record.worldId } : {}),
+        ...(record.source ? { source: record.source } : {}),
+        business: cols.business,
+        site: cols.site,
+        captured: cols.captured,
+        received: cols.received,
+        ...(record.timeContext ? { time_context: timeContextToWire(record.timeContext) } : {}),
+      };
+    }),
+  };
 }

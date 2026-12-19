@@ -3,8 +3,11 @@ import {
   bindingToWire,
   describeTimeColumns,
   parseTimeContextWire,
+  relativeWindowToWire,
+  resolveWorldRelativeWindow,
   timeContextToWire,
 } from '../../src/shared/worldTime.ts';
+import type { TimeSliceLedger } from './timeSliceLedger.ts';
 import { describeScope, type EvidenceSource, type PublicScope, type ReadEvidence } from '../../src/shared/worldEvidence.ts';
 /**
  * 给模型用的 world 工具：world_list / world_observe / world_poll。
@@ -31,6 +34,8 @@ export interface WorldToolContext {
   refs?: ReferenceLedger;
   /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@1 的查询，其返回值只存这里，不整份交给模型 */
   snapshots?: SnapshotLedger;
+  /** 本次分析里各世界最近读取截面；第二个世界读到后由服务端给出对账结论 */
+  timeSlices?: TimeSliceLedger;
 }
 
 /** world_query 的 arguments_json 字符串上限：参数都是短值，过长直接拒绝，不去解析。 */
@@ -64,7 +69,7 @@ export const WORLD_DESCRIBE_DECLARATION: FunctionDeclaration = {
 export const WORLD_OBSERVE_DECLARATION: FunctionDeclaration = {
   name: 'world_observe',
   description:
-    'Read the current state of objects (e.g. work orders) in one connected world. Read-only snapshot — a read never advances simulation. Keep business cutoff, capture time, and host receive time separate when time_context is present; if only as_of is present, label it as source time with undeclared semantics and do not use it for freshness. Keep as_of separate from clock and report time_base / binding.time_basis verbatim. Prefer source site_time strings over client timezone conversion. The result includes a `cursor`: keep it and pass it to world_poll to read later events. Never invent object ids; list first, then fetch a single object by id.',
+    'Read the current state of objects (e.g. work orders) in one connected world. Read-only snapshot — a read never advances simulation. Keep business cutoff, capture time, and host receive time separate when time_context is present; if only as_of is present, label it as source time with undeclared semantics and do not use it for freshness. Keep as_of separate from clock and report time_base / binding.time_basis verbatim. Prefer source site_time strings over client timezone conversion. The result includes relative_window resolved by the server from the source time context: quote it for "today" / "previous shift" / "last 24 hours", and do not invent a previous-shift window when it is unavailable. After this analysis has read a second world, the result may also include reconcile; if status is not comparable, say the worlds cannot be exactly reconciled. The result includes a `cursor`: keep it and pass it to world_poll to read later events. Never invent object ids; list first, then fetch a single object by id.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -100,7 +105,7 @@ export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
     'Parameters that the card marks as coming from another operation (from_operation / from_field) are REFERENCES: copy the value exactly from that earlier query result — never invent one, and never put an order number or other user-typed text where a reference is required. ' +
     'When time_context is present, report business_as_of / captured_at / received_at and site_time separately; only a cutoff with a complete business watermark can establish freshness. If only as_of is present, say "source time, semantics undeclared" and do not treat wall-clock age as stale business data. Snapshot data is NOT real-time. ' +
     'For run evidence, verify matching timeline_version and coverage.consistency_token before exact reconciliation. Check actual coverage and endpoint_policy separately. Disclose separate reads or incomplete evidence when they cannot be verified. ' +
-    'Relative dates for THIS world ("today", "previous shift") follow the source binding time basis and site calendar — never the server news date alone. Across worlds, only reconcile when a shared cutoff is verifiable; otherwise state the gap. ' +
+    'Relative dates for THIS world ("today", "previous shift", "last 24 hours") follow the server-resolved relative_window from the source binding time basis and site calendar — never the server news date alone, and never invent a previous-shift window when relative_window says it is unavailable. After this analysis has read a second world, follow reconcile: only treat worlds as exactly reconcilable when status is comparable; otherwise state the gap. ' +
     'If the result says maturity is not verified, say the data has not been verified by the source. ' +
     'If the result or its `data` carries `time_base`, or a field description/unit states its time basis (e.g. "run virtual minutes"), quote that time basis verbatim next to those numbers: do not convert virtual minutes into a calendar date or clock time, and do not invent a time zone or reproject site local time with the client tzdb. ' +
     'An error with code NOT_VISIBLE means the thing does not exist OR is not visible to this user — the two are deliberately indistinguishable; do not guess which, do not retry with guesses, and do not treat it as a data gap.',
@@ -161,6 +166,38 @@ function timeFields(r: { timeBase?: string; asOf?: string; clock?: number; timeC
     ...(r.clock !== undefined ? { clock: r.clock } : {}),
     ...(r.timeContext ? { time_context: timeContextToWire(r.timeContext) } : {}),
     received_at: now.toISOString(),
+  };
+}
+
+/** 附上服务端解析的相对日期；同一次分析已读到另一个世界时，附上对账结论。 */
+async function sessionTimeFields(
+  worldId: string,
+  r: { source?: string; truncated?: boolean; clock?: number; timeContext?: WorldTimeContext },
+  ctx: WorldToolContext,
+): Promise<Record<string, unknown>> {
+  const caps = await getWorldRegistry().capabilities(worldId);
+  const relative = relativeWindowToWire(resolveWorldRelativeWindow({
+    bindingMode: caps.binding?.timeBasis.mode,
+    timeContext: r.timeContext,
+    clock: r.clock,
+  }));
+  const verdict = ctx.timeSlices?.noteAndReconcile({
+    worldId,
+    source: r.source,
+    truncated: r.truncated,
+    timeContext: r.timeContext,
+  });
+  return {
+    relative_window: relative,
+    ...(verdict
+      ? {
+          reconcile: {
+            status: verdict.status,
+            reason: verdict.reason,
+            ...(verdict.sharedCutoff ? { shared_cutoff: verdict.sharedCutoff } : {}),
+          },
+        }
+      : {}),
   };
 }
 
@@ -379,13 +416,24 @@ export async function runWorldTool(
           return { ...head, snapshot_registered: false, snapshot_problem: '来源返回的快照被截断，不能用于试算；请缩小范围后重试。' };
         }
         const saved = ctx.snapshots.register({ worldId, operation: r.operation, source: sourceLabel, sourceFingerprint: r.sourceFingerprint, scope: r.scope, asOf: r.asOf ?? null, timeContext: r.timeContext, receivedAt: head.received_at, data: r.data });
+        const sessionTime = await sessionTimeFields(worldId, {
+          source: sourceLabel ?? undefined,
+          truncated: Boolean(r.truncated),
+          timeContext: r.timeContext,
+        }, ctx);
         return saved.ok
-          ? { ...head, snapshot_registered: true, evidence_version: saved.entry.evidenceVersion, snapshot: saved.summary }
-          : { ...head, snapshot_registered: false, snapshot_problem: saved.reason, ...(saved.errors ? { snapshot_errors: saved.errors } : {}) };
+          ? { ...head, ...sessionTime, snapshot_registered: true, evidence_version: saved.entry.evidenceVersion, snapshot: saved.summary }
+          : { ...head, ...sessionTime, snapshot_registered: false, snapshot_problem: saved.reason, ...(saved.errors ? { snapshot_errors: saved.errors } : {}) };
       }
       const { data, truncated, omitted } = capQueryData(r.data);
+      const sessionTime = await sessionTimeFields(worldId, {
+        source: sourceLabel ?? undefined,
+        truncated: Boolean(truncated || r.truncated),
+        timeContext: r.timeContext,
+      }, ctx);
       return {
         ...head,
+        ...sessionTime,
         ...(truncated || r.truncated
           ? { truncated: true, note: omitted ? '结果太大，未返回内容；请换更具体的参数。' : '结果过长已截断，只给了前面部分；如需完整内容请换更具体的参数。' }
           : {}),
@@ -411,13 +459,21 @@ export async function runWorldTool(
       const card = await reg.card(worldId);
       const usedOps = card?.operations.filter((o) => o.kind === 'observe' && o.objectType === type && o.mode === (id ? 'get' : 'list')) ?? [];
       const unverified = usedOps.length > 0 && !usedOps.some((o) => o.maturity === 'verified');
+      const sourceLabel = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : undefined;
+      const sessionTime = await sessionTimeFields(worldId, {
+        source: sourceLabel,
+        truncated: Boolean(truncated || r.truncated),
+        clock: r.clock,
+        timeContext: r.timeContext,
+      }, ctx);
       return {
         ok: true,
         world_id: worldId,
         ...evidence(r),
-        ...(card ? { source: card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label } : {}),
+        ...(sourceLabel ? { source: sourceLabel } : {}),
         ...(unverified ? { maturity: usedOps[0].maturity ?? 'unknown', maturity_note: '该读取尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
         ...timeFields(r),
+        ...sessionTime,
         consistency: r.consistency,
         cursor: r.cursor,
         count: kept.length,
@@ -440,14 +496,18 @@ export async function runWorldTool(
     }));
     const { kept, truncated } = capByChars(shaped);
     // 截断时不能前移游标，否则被丢弃的事件会永久丢失：让模型用原游标缩小 limit 重读
+    const sessionTime = await sessionTimeFields(worldId, {
+      truncated: Boolean(truncated || r.truncated),
+      timeContext: r.timeContext,
+    }, ctx);
     if (truncated) {
       return {
-        ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), count: kept.length, truncated: true,
+        ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), ...sessionTime, count: kept.length, truncated: true,
         next_cursor: String(args.cursor), events: kept,
         note: '结果过长已截断；next_cursor 保持不变，请减小 limit 后重读，避免丢事件。',
       };
     }
-    return { ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), count: kept.length, next_cursor: r.nextCursor, events: kept };
+    return { ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), ...sessionTime, count: kept.length, next_cursor: r.nextCursor, events: kept };
   } catch (e) {
     if (e instanceof WorldError) return { ok: false, code: e.code, error: e.message };
     return { ok: false, code: 'WORLD_UNAVAILABLE', error: '世界调用失败' };

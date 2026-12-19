@@ -17,6 +17,9 @@ import {
   checkSiteProjectionInstant,
   describeTimeColumns,
   formatInstantWithSampleOffset,
+  readCoverageComplete,
+  resolveWorldRelativeWindow,
+  sliceFromTimeRead,
   timeContextToWire,
 } from '../src/shared/worldTime.ts';
 import { createShiftCapacityEngine } from '../src/shared/scenarioShiftCapacityCore.js';
@@ -326,5 +329,65 @@ describe('相对日期与跨源对账（#246）', () => {
       { worldId: 'mes', businessAsOf: '2026-01-15T08:20:00-08:00', coverageComplete: true },
       { worldId: 'erp', businessAsOf: '2026-01-15T16:20:00Z', coverageComplete: true },
     ]).status, 'comparable');
+  });
+
+  it('站点今天取来源投影日期，缺锚只报分钟，上一班不按本机日历推算', () => {
+    const anchored = resolveWorldRelativeWindow({
+      bindingMode: 'run_virtual_minute',
+      timeContext: {
+        committedMinute: 20,
+        businessAsOf: '2026-01-15T08:20:00-08:00',
+        siteTime: { siteLocal: '2026-01-15T08:20:00-08:00', timeZone: 'America/Vancouver', ruleVersion: '2025b' },
+        anchor: { anchor_local: '2026-01-15T08:00:00-08:00', site_timezone: 'America/Vancouver' },
+      },
+    });
+    assert.deepEqual(anchored.today, { kind: 'site_date', date: '2026-01-15', basis: 'source_site_projection' });
+    assert.equal(anchored.last24h.kind, 'run_minutes');
+    assert.equal(anchored.last24h.kind === 'run_minutes' ? anchored.last24h.minutes : 0, 1440);
+    assert.equal(anchored.last24h.kind === 'run_minutes' ? anchored.last24h.coveredMinutes : 0, 20);
+    assert.equal(anchored.previousShift.kind, 'unavailable');
+    assert.match(anchored.coverageNote ?? '', /起点之前未覆盖/);
+
+    const noAnchor = resolveWorldRelativeWindow({
+      bindingMode: 'run_virtual_minute',
+      timeContext: { committedMinute: 20 },
+      clock: 20,
+    });
+    assert.deepEqual(noAnchor.today, { kind: 'minutes_only', minute: 20 });
+    assert.equal(noAnchor.previousShift.kind, 'unavailable');
+  });
+
+  it('覆盖不完整或截断时不得当作完整截面', () => {
+    assert.equal(readCoverageComplete({
+      truncated: true,
+      timeContext: { businessAsOf: '2026-01-15T16:20:00Z', coverage: { kind: 'operation_scope' } },
+    }), false);
+    assert.equal(readCoverageComplete({
+      timeContext: {
+        businessAsOf: '2026-01-15T16:20:00Z',
+        coverage: { kind: 'requested_window', requested_to_minute: 25, covered_to_minute: 20 },
+      },
+    }), false);
+    assert.equal(readCoverageComplete({
+      timeContext: {
+        businessAsOf: '2026-01-15T16:20:00Z',
+        watermark: { kind: 'run_commit', event_position: 8, business_position: 2 },
+        coverage: { kind: 'requested_window', requested_to_minute: 20, covered_to_minute: 20, consistency_token: 'tok' },
+      },
+    }), true);
+    const slice = sliceFromTimeRead({
+      worldId: 'mes',
+      truncated: false,
+      timeContext: {
+        businessAsOf: '2026-01-15T08:20:00-08:00',
+        timelineVersion: 'opaque-run',
+        committedMinute: 20,
+        coverage: { kind: 'operation_scope', consistency_token: 'opaque-run:8:2:20' },
+        watermark: { kind: 'run_commit' },
+      },
+    });
+    assert.ok(slice);
+    assert.equal(slice.coverageComplete, true);
+    assert.equal(slice.consistencyToken, 'opaque-run:8:2:20');
   });
 });
