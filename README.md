@@ -411,3 +411,24 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - **[`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)**：Direct-first 三级执行架构（Direct / Native / Pi）、任务持久化和写入审批设计。
 - **[`docs/DESIGN_ARCHITECTURE.md`](docs/DESIGN_ARCHITECTURE.md)**：系统总体设计思路、双层模型路由、上下文分片治理、DAG 状态机、防重算法及 **Memory · Soul · Taste** 演化蓝图。
 - **[`docs/AUTH.md`](docs/AUTH.md)**：单用户登录门、密码哈希生成及非回环监听强制鉴权规则。
+
+## Issue 交接检查
+
+总控 #259。自 2026-12-19 18:18:44 UTC 起以完成方式关闭的 Issue 均需交接，包括合并 PR 联动关闭的 Issue。历史结案、PR 本身和取消（not_planned）不计入完成。总控还要求计划内 #260–271 全部完成。新增计划任务时同步维护 scripts/issue-handoff.mjs 的 tasks。
+
+由仓库所有者、组织成员或协作者在原 Issue 发表独立评论。复制以下内容并填完，去掉代码围栏，使用实际编号、负责人及日期。以最后一条对应编号的交接为准。提交栏写提交短 SHA、PR 编号或证据链接，验收栏逐项列命令、预期、实际和“通过”证据。未测项不能报已验收。
+
+~~~md
+## 交接｜#编号｜已验收｜负责 Agent｜日期
+- 交付成果与使用入口：
+- 基线 → 提交 SHA / PR / 合并状态：
+- 改动文件、接口版本、配置与兼容影响：
+- 验收逐条：
+- 环境与数据：
+- 风险、未完成项、阻塞责任方与回退步骤：
+- 下一位 Agent：
+~~~
+
+工作流合入默认分支后运行。关闭后自动写入或修复总控索引评论，缺交接或回填写入失败会重开并报告。撤回交接、修改回填和重开任务会触发复核。每 6 小时及手动运行可补查被跳过的事件。若 Actions 或 API 不可用，先按待验收处理，恢复后从默认分支手动运行 Issue handoff。检查只验证结构与关联，业务证据须人工复核。撤回工作流可停止自动处理，不删除历史评论。
+
+本地验证用 node --test scripts/issue-handoff.test.mjs。模拟 API 覆盖两个仓库，测试不写真实 Issue。
