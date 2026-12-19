@@ -114,6 +114,10 @@ function TipIcon({
 interface UnifiedSettingsModalProps {
   open: boolean;
   initialTab?: SettingsModalTab;
+  /** settings 只保留模型、记忆和高级权限；assets 展示业务连接、技能和工作流 */
+  surface?: 'settings' | 'assets';
+  /** page 为可返回的全页中心；modal 为设置弹窗 */
+  presentation?: 'modal' | 'page';
   settings: GatewaySettings;
   providers: ProviderStatus[];
   keys: KeyConnectionStatus[];
@@ -581,6 +585,8 @@ export function TierEditor({
 export function UnifiedSettingsModal({
   open,
   initialTab = 'gateway',
+  surface = 'settings',
+  presentation = 'modal',
   settings,
   providers,
   keys,
@@ -615,9 +621,22 @@ export function UnifiedSettingsModal({
 
   const navigateTo = (tab: SettingsModalTab) => {
     const route = resolveSettingsRoute(tab);
+    if (surface === 'assets') {
+      if (route.group === 'world') {
+        setActiveGroup('world');
+        return;
+      }
+      setActiveGroup('capabilities');
+      setCapabilitiesSubTab(route.section === 'dag' ? 'dag' : 'skills');
+      return;
+    }
+    if (route.group === 'capabilities' || route.group === 'world') {
+      setActiveGroup('capabilities');
+      setCapabilitiesSubTab('advanced');
+      return;
+    }
     setActiveGroup(route.group);
     if (route.group === 'models') setModelsSubTab(route.section as ModelsSubTab);
-    else if (route.group === 'capabilities') setCapabilitiesSubTab(route.section as CapabilitiesSubTab);
     else if (route.group === 'knowledge') setKnowledgeSubTab(route.section as KnowledgeSubTab);
   };
 
@@ -1139,42 +1158,58 @@ export function UnifiedSettingsModal({
     activeGroup === 'models'
       ? '模型选择、调度参数与密钥配置均即时保存生效。'
       : activeGroup === 'capabilities'
-        ? '技能、工作流与权限策略修改均即时保存；也可转入新会话让助手共创。'
+        ? surface === 'assets'
+          ? '技能与工作流修改均即时保存；也可转入新会话让助手共创。'
+          : '冲突策略与底层工具权限修改均即时保存。'
         : activeGroup === 'knowledge'
           ? '业务记忆、输出规范与词典修改即时生效；准则修改提案需手动审批。'
           : '外部世界连接按业务域绑定，开关与策略调整即时生效。';
 
+  const page = presentation === 'page';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4"
+      className={
+        page
+          ? 'fixed inset-0 z-40 flex flex-col bg-slate-50'
+          : 'fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[1px] p-4'
+      }
       role="dialog"
       aria-modal="true"
       aria-labelledby="unified-settings-title"
+      data-testid={page ? 'asset-capability-center' : 'unified-settings-modal'}
     >
-      <div className="w-full max-w-4xl rounded-xl border border-slate-200 bg-slate-50 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div
+        className={
+          page
+            ? 'w-full h-full bg-slate-50 overflow-hidden flex flex-col'
+            : 'w-full max-w-4xl rounded-xl border border-slate-200 bg-slate-50 shadow-2xl overflow-hidden flex flex-col max-h-[90vh]'
+        }
+      >
         {/* Modal Header + 4 Primary Tabs */}
         <div className="relative bg-white border-b border-slate-200 px-5 pt-4">
           <HeaderToast message={feedback} onClose={() => setFeedback(null)} testId="settings-header-toast" />
           <div className="flex items-center justify-between gap-4 pb-3">
             <div>
               <h2 id="unified-settings-title" className="text-base font-semibold text-slate-900">
-                工作台系统设置
+                {surface === 'assets' ? '资产与能力' : '工作台系统设置'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                模型与密钥 · 技能与工作流 · 记忆与词典 · 外部世界
+                {surface === 'assets' ? '业务连接 · 技能 · 工作流' : '模型与密钥 · 记忆与词典 · 高级与权限'}
               </p>
             </div>
             <button
               type="button"
               onClick={onClose}
               className="p-1.5 rounded-md text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition-colors"
-              aria-label="关闭设置"
+              aria-label={surface === 'assets' ? '返回会话' : '关闭设置'}
             >
               <X className="w-4 h-4" strokeWidth={1.5} />
             </button>
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="系统设置分类">
+            {surface === 'settings' && (
             <button
               type="button"
               role="tab"
@@ -1193,12 +1228,16 @@ export function UnifiedSettingsModal({
                 ({configuredKeyCount}/{keys.length})
               </span>
             </button>
+            )}
 
             <button
               type="button"
               role="tab"
               aria-selected={activeGroup === 'capabilities'}
-              onClick={() => setActiveGroup('capabilities')}
+              onClick={() => {
+                setActiveGroup('capabilities');
+                if (surface === 'settings') setCapabilitiesSubTab('advanced');
+              }}
               data-testid="settings-tab-capabilities"
               className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 activeGroup === 'capabilities'
@@ -1207,12 +1246,15 @@ export function UnifiedSettingsModal({
               }`}
             >
               <Blocks className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>技能与工作流</span>
-              <span className="text-[11px] text-slate-400 tabular-nums">
-                ({skills.length + dags.length})
-              </span>
+              <span>{surface === 'assets' ? '技能与工作流' : '高级与权限'}</span>
+              {surface === 'assets' && (
+                <span className="text-[11px] text-slate-400 tabular-nums">
+                  ({skills.length + dags.length})
+                </span>
+              )}
             </button>
 
+            {surface === 'settings' && (
             <button
               type="button"
               role="tab"
@@ -1229,7 +1271,9 @@ export function UnifiedSettingsModal({
               <span>记忆与词典</span>
               <span className="text-[11px] text-slate-400 tabular-nums">({activeMemoryCount})</span>
             </button>
+            )}
 
+            {surface === 'assets' && (
             <button
               type="button"
               role="tab"
@@ -1243,8 +1287,9 @@ export function UnifiedSettingsModal({
               }`}
             >
               <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>外部世界</span>
+              <span>接入管理</span>
             </button>
+            )}
           </div>
         </div>
 
@@ -1292,6 +1337,7 @@ export function UnifiedSettingsModal({
           {activeGroup === 'capabilities' && (
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
               <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70">
+                {surface === 'assets' && (
                 <button
                   type="button"
                   onClick={() => setCapabilitiesSubTab('skills')}
@@ -1305,6 +1351,8 @@ export function UnifiedSettingsModal({
                   <span>技能</span>
                   <span className="font-mono text-[11px] text-slate-400 tabular-nums">{skills.length}</span>
                 </button>
+                )}
+                {surface === 'assets' && (
                 <button
                   type="button"
                   onClick={() => setCapabilitiesSubTab('dag')}
@@ -1318,6 +1366,8 @@ export function UnifiedSettingsModal({
                   <span>工作流</span>
                   <span className="font-mono text-[11px] text-slate-400 tabular-nums">{dags.length}</span>
                 </button>
+                )}
+                {surface === 'settings' && (
                 <button
                   type="button"
                   onClick={() => setCapabilitiesSubTab('advanced')}
@@ -1330,6 +1380,7 @@ export function UnifiedSettingsModal({
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
                   <span>高级与权限</span>
                 </button>
+                )}
               </div>
             </div>
           )}
@@ -1689,7 +1740,7 @@ export function UnifiedSettingsModal({
           )}
 
           {/* 2. 技能与工作流 - 技能 */}
-          {activeGroup === 'capabilities' && capabilitiesSubTab === 'skills' && (
+          {surface === 'assets' && activeGroup === 'capabilities' && capabilitiesSubTab === 'skills' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -2194,7 +2245,7 @@ export function UnifiedSettingsModal({
           )}
 
           {/* 2. 技能与工作流 - 工作流 */}
-          {activeGroup === 'capabilities' && capabilitiesSubTab === 'dag' && (
+          {surface === 'assets' && activeGroup === 'capabilities' && capabilitiesSubTab === 'dag' && (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <button
@@ -2851,7 +2902,7 @@ export function UnifiedSettingsModal({
             onClick={onClose}
             className="px-4 py-1.5 text-xs font-medium text-white bg-slate-900 rounded-md hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
           >
-            完成
+            {surface === 'assets' ? '返回会话' : '完成'}
           </button>
         </div>
       </div>

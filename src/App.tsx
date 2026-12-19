@@ -42,6 +42,8 @@ import {
   type SettingsModalTab,
   UnifiedSettingsModal,
 } from './components/UnifiedSettingsModal';
+import { readLegacySettingsTab, resolveSettingsSurface } from './shared/settingsTabs';
+import { decideDesktopEntry, isCurrentDesktopListRequest } from './shared/desktopEntry';
 import { UserProfileModal } from './components/UserProfileModal';
 import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from './shared/desktopTelemetry';
 import { DesktopWorkspace } from './components/DesktopWorkspace';
@@ -971,7 +973,9 @@ export default function App() {
       return SIDEBAR_DEFAULT_WIDTH;
     }
   });
+  const sidebarPreferenceLockedRef = useRef(false);
   useEffect(() => {
+    if (sidebarPreferenceLockedRef.current) return;
     try {
       localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, sidebarOpen ? '1' : '0');
       localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
@@ -1019,6 +1023,10 @@ export default function App() {
   const [keyStatuses, setKeyStatuses] = useState<KeyConnectionStatus[]>([]);
   const [settings, setSettings] = useState<GatewaySettings>(loadInitialSettings);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
+  const [assetCenterOpen, setAssetCenterOpen] = useState(false);
+  const [assetCenterTab, setAssetCenterTab] = useState<SettingsModalTab>('world');
+  const sessionReturnRef = useRef<{ scrollTop: number; restoreFocus: boolean } | null>(null);
+  const [usableAssetCount, setUsableAssetCount] = useState(0);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsModalTab>('gateway');
   /** 对照实验的配置草稿，按会话隔离；只在内存里，不记住上一次的实验配置 */
   const [experimentDrafts, setExperimentDrafts] = useState<Record<string, ExperimentDraft>>({});
@@ -1052,7 +1060,15 @@ export default function App() {
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const [removeTargetDesktop, setRemoveTargetDesktop] = useState<DesktopSummary | null>(null);
   const desktopLoadRequests = useRef(new Map<string, string>());
+  const desktopListRequestRef = useRef('');
   const [desktopListFailure, setDesktopListFailure] = useState<{ traceId: string; error: string } | null>(null);
+  const [lastRuntimeDesktopId, setLastRuntimeDesktopId] = useState<string | null>(() => {
+    try {
+      return localStorage.getItem('agentpod_last_runtime_desktop');
+    } catch {
+      return null;
+    }
+  });
   const [desktopLoads, setDesktopLoads] = useState<Record<string, { traceId: string; error?: string }>>({});
   const [desktopDetails, setDesktopDetails] = useState<Record<string, OperationsDesktop>>({});
   const [loadingDesktopId, setLoadingDesktopId] = useState<string | null>(null);
@@ -1222,12 +1238,15 @@ export default function App() {
   const refreshDesktops = useCallback(async () => {
     const traceId = newDesktopTraceId();
     const startedAt = performance.now();
+    desktopListRequestRef.current = traceId;
+    setDesktopsLoaded(false);
     try {
       const res = await fetch('/api/desktops', {
         headers: { [DESKTOP_TRACE_HEADER]: traceId },
         signal: AbortSignal.timeout(30_000),
       });
       const data = await res.json();
+      if (!isCurrentDesktopListRequest(desktopListRequestRef.current, traceId)) return;
       if (!res.ok || !Array.isArray(data.desktops)) {
         setDesktopListFailure({
           traceId,
@@ -1241,11 +1260,12 @@ export default function App() {
         setArchivedDesktopCount(data.archivedCount);
       }
     } catch (err) {
+      if (!isCurrentDesktopListRequest(desktopListRequestRef.current, traceId)) return;
       const timeout = err instanceof Error && err.name === 'TimeoutError';
       reportDesktopStage(traceId, timeout ? 'load_timeout' : 'load_network', startedAt);
       setDesktopListFailure({ traceId, error: timeout ? '加载桌面列表超时' : '无法加载桌面列表，请检查网络后重试' });
     } finally {
-      setDesktopsLoaded(true);
+      if (isCurrentDesktopListRequest(desktopListRequestRef.current, traceId)) setDesktopsLoaded(true);
     }
   }, []);
 
@@ -1327,6 +1347,31 @@ export default function App() {
   useEffect(() => {
     refreshDesktops();
   }, [refreshDesktops]);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch('/api/world/overview')
+      .then((res) => res.json())
+      .then((data: { worlds?: unknown[] }) => {
+        if (!cancelled && Array.isArray(data.worlds)) setUsableAssetCount(data.worlds.length);
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    const tab = readLegacySettingsTab(window.location.search, window.location.hash);
+    if (!tab) return;
+    if (resolveSettingsSurface(tab) === 'assets') {
+      setAssetCenterTab(tab);
+      setAssetCenterOpen(true);
+      return;
+    }
+    setSettingsInitialTab(tab);
+    setSettingsModalOpen(true);
+  }, []);
 
   const handleExtractMemoryFromTurn = useCallback(
     async (userPrompt: string, assistantReply: string) => {
@@ -1527,7 +1572,45 @@ export default function App() {
     }
   };
 
+  const rememberSessionReturn = () => {
+    sessionReturnRef.current = {
+      scrollTop: scrollContainerRef.current?.scrollTop ?? 0,
+      restoreFocus: true,
+    };
+  };
+
+  const restoreSessionReturn = () => {
+    const saved = sessionReturnRef.current;
+    sessionReturnRef.current = null;
+    if (!saved) return;
+    // 等全页中心卸掉后再恢复，避免关闭按钮把焦点留在 body
+    window.setTimeout(() => {
+      if (scrollContainerRef.current) scrollContainerRef.current.scrollTop = saved.scrollTop;
+      if (saved.restoreFocus) textareaRef.current?.focus();
+    }, 0);
+  };
+
+  const openAssetCenter = (tab: SettingsModalTab = 'world') => {
+    rememberSessionReturn();
+    setAssetCenterTab(tab);
+    setAssetCenterOpen(true);
+  };
+
+  useEffect(() => {
+    if (!assetCenterOpen) return;
+    rememberSessionReturn();
+  }, [assetCenterOpen]);
+
+  const closeAssetCenter = () => {
+    setAssetCenterOpen(false);
+    restoreSessionReturn();
+  };
+
   const openUnifiedSettings = (tab: SettingsModalTab = 'gateway') => {
+    if (resolveSettingsSurface(tab) === 'assets') {
+      openAssetCenter(tab);
+      return;
+    }
     setSettingsInitialTab(tab);
     setSettingsModalOpen(true);
   };
@@ -2779,6 +2862,12 @@ export default function App() {
     ) => {
       setSidebarMode('desktop');
       setActiveDesktopTabId(desktopId);
+      setLastRuntimeDesktopId(desktopId);
+      try {
+        localStorage.setItem('agentpod_last_runtime_desktop', desktopId);
+      } catch {
+        // 隐私模式下忽略
+      }
       setOpenDesktopTabs((prev) => {
         const existing = prev.find((t) => getDesktopTabKey(t) === desktopId);
         if (existing) {
@@ -3503,39 +3592,32 @@ export default function App() {
     }
   };
 
+  const desktopListStatus: 'loading' | 'failed' | 'ready' = !desktopsLoaded
+    ? 'loading'
+    : desktopListFailure
+      ? 'failed'
+      : 'ready';
+
+  const desktopEntryDecision = useMemo(
+    () =>
+      decideDesktopEntry({
+        listStatus: desktopListStatus,
+        desktops,
+        lastRuntimeId: lastRuntimeDesktopId,
+        drafts: {
+          usableAssets: usableAssetCount > 0 || skills.length > 0 || dags.length > 0,
+        },
+      }),
+    [desktopListStatus, desktops, lastRuntimeDesktopId, usableAssetCount, skills.length, dags.length],
+  );
+
   const enterDefaultDesktopOrCreate = useCallback(() => {
     if (activeDesktopTabId) return;
-    if (openDesktopTabs.length > 0) {
-      handleSelectWorkspaceTab(getDesktopTabKey(openDesktopTabs[0]));
-      return;
+    if (desktopEntryDecision.kind === 'loading' || desktopEntryDecision.kind === 'failed') return;
+    if (desktopEntryDecision.kind === 'run') {
+      handleOpenDesktopTab(desktopEntryDecision.desktopId);
     }
-    const defaultDesktop = desktops.find((d) => d.pinned) ?? desktops[0] ?? null;
-    if (defaultDesktop) {
-      handleOpenDesktopTab(defaultDesktop.id);
-      return;
-    }
-    const emptyDesign = sessions.find(
-      (s) =>
-        s.mode === 'desktop_design' &&
-        !s.archived &&
-        !s.desktopDesignConfig?.targetDesktopId &&
-        (s.desktopDesignRounds?.length ?? 0) === 0 &&
-        (s.desktopDesignTurns?.length ?? 0) === 0,
-    );
-    if (emptyDesign) {
-      handleOpenDesignSessionTab(emptyDesign.id);
-    } else {
-      handleStartDesignSession();
-    }
-  }, [
-    activeDesktopTabId,
-    openDesktopTabs,
-    desktops,
-    sessions,
-    handleSelectWorkspaceTab,
-    handleOpenDesktopTab,
-    handleOpenDesignSessionTab,
-  ]);
+  }, [activeDesktopTabId, desktopEntryDecision, handleOpenDesktopTab]);
 
   useEffect(() => {
     if (pendingDesktopEntryRef.current && desktopsLoaded && sidebarMode === 'desktop') {
@@ -3543,6 +3625,30 @@ export default function App() {
       enterDefaultDesktopOrCreate();
     }
   }, [desktopsLoaded, sidebarMode, enterDefaultDesktopOrCreate]);
+
+  useEffect(() => {
+    if (sidebarMode !== 'desktop' || activeDesktopTabId) return;
+    if (desktopEntryDecision.kind === 'run') enterDefaultDesktopOrCreate();
+  }, [sidebarMode, activeDesktopTabId, desktopEntryDecision, enterDefaultDesktopOrCreate]);
+
+  const sidebarBeforeDesktopRef = useRef<{ open: boolean; width: number } | null>(null);
+  const focusedRuntimeDesktop = sidebarMode === 'desktop' && Boolean(activeRuntimeDesktopId);
+  useEffect(() => {
+    if (focusedRuntimeDesktop) {
+      if (!sidebarBeforeDesktopRef.current) {
+        sidebarBeforeDesktopRef.current = { open: sidebarOpen, width: sidebarWidth };
+        sidebarPreferenceLockedRef.current = true;
+        setSidebarOpen(false);
+      }
+      return;
+    }
+    const saved = sidebarBeforeDesktopRef.current;
+    if (!saved) return;
+    sidebarBeforeDesktopRef.current = null;
+    setSidebarOpen(saved.open);
+    setSidebarWidth(saved.width);
+    sidebarPreferenceLockedRef.current = false;
+  }, [focusedRuntimeDesktop, sidebarOpen, sidebarWidth]);
 
   // 真实侧栏与“折叠后悬浮预览”共用同一组属性，避免两处重复
   const sidebarProps = {
@@ -3568,7 +3674,8 @@ export default function App() {
     desktopSessions: sidebarDesktopSessions,
     activeDesktopSessionId: activeDesktopSession?.id || '',
     onSelectDesktop: (id: string) => handleOpenDesktopTab(id),
-    onCreateDesktop: () => handleStartDesignSession(),
+    onCreateDesktop: undefined,
+    showCreateDesktop: false,
     onOpenArchiveLibrary: () => setArchiveModalOpen(true),
     onTogglePinDesktop: handleTogglePinDesktop,
     onRequestRemoveDesktop: (d: DesktopSummary) => setRemoveTargetDesktop(d),
@@ -3656,6 +3763,21 @@ export default function App() {
           desktopDetails={desktopDetails}
           desktopLoad={activeRuntimeDesktopId ? desktopLoads[activeRuntimeDesktopId] : undefined}
           desktopListFailure={desktopListFailure}
+          desktopListStatus={desktopListStatus}
+          entryDecision={desktopEntryDecision}
+          onRetryDesktopList={() => {
+            void refreshDesktops();
+          }}
+          onReturnToSessions={() => setSidebarMode('sessions')}
+          onDesktopSuggestion={(suggestion) => {
+            if (suggestion === 'assets' || suggestion === 'organize' || suggestion === 'layout' || suggestion === 'preview') {
+              if (suggestion === 'assets') openAssetCenter('world');
+              else setSidebarMode('sessions');
+              return;
+            }
+            setSidebarMode('sessions');
+            requestAnimationFrame(() => textareaRef.current?.focus());
+          }}
           sessions={sessions}
           loadingDesktop={Boolean(activeRuntimeDesktopId && loadingDesktopId === activeRuntimeDesktopId)}
           streamingSessionIds={sidebarProps.streamingSessionIds}
@@ -3807,6 +3929,17 @@ export default function App() {
                 <span>{activeSession.tokenUsage.totalTokens.toLocaleString('zh-CN')} tok</span>
               </button>
             )}
+
+            <button
+              type="button"
+              onClick={() => openAssetCenter('world')}
+              data-testid="open-asset-center"
+              title="资产与能力"
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Blocks className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>资产与能力</span>
+            </button>
 
             <button
               type="button"
@@ -4442,10 +4575,42 @@ export default function App() {
         onQuickPrompt={(p) => handleSendMessage(p)}
       />
 
-      {/* Unified Settings Modal (Gateway · Keys · DAG · Skills · Tools · Cognition) */}
+      <UnifiedSettingsModal
+        open={assetCenterOpen}
+        initialTab={assetCenterTab}
+        surface="assets"
+        presentation="page"
+        settings={settings}
+        providers={providers}
+        keys={keyStatuses}
+        dags={dags}
+        conflictPolicy={conflictPolicy}
+        skills={skills}
+        templates={skillTemplates}
+        tools={tools}
+        cognition={cognition}
+        onClose={closeAssetCenter}
+        onSaveSettings={handleSaveSettings}
+        onKeysUpdated={(nextProviders, nextKeys) => {
+          setProviders(nextProviders);
+          setKeyStatuses(nextKeys);
+        }}
+        onChangeConflictPolicy={handleChangeConflictPolicy}
+        onRefreshDags={refreshDags}
+        onRefreshSkills={refreshSkills}
+        onRefreshTools={refreshTools}
+        onRefreshCognition={refreshCognition}
+        onHandoffToNewSession={(title, prompt) => {
+          closeAssetCenter();
+          handleHandoffToNewSession(title, prompt);
+        }}
+      />
+
+      {/* Unified Settings Modal (Gateway · Keys · Tools · Cognition) */}
       <UnifiedSettingsModal
         open={settingsModalOpen}
         initialTab={settingsInitialTab}
+        surface="settings"
         settings={settings}
         providers={providers}
         keys={keyStatuses}

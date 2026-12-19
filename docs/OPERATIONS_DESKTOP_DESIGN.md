@@ -268,7 +268,7 @@ desktopId?: string;
 
 ### 5.2 运行态桌面专属会话 vs 设计态会话（职责严格隔离）
 - **运行态桌面专属会话（右侧抽屉，`scope === 'desktop'`）**：带着当前桌面的名称、分类、版本状态与绑定操作上下文，走 `/api/chat/stream`（Direct-first 三级执行 + World 只读工具）做精益/6-Sigma 诊断与日常提问；**不直接改写桌面源码**。
-- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。**创建时没有任何要选或要填的配置**：首屏（`DesktopDesignIntro.tsx`）只有输入框、几个「试试」示例和「根据可用数据推荐」入口，外加一行只读的「已连接」说明。业务分类、桌面名称由模型生成（新建桌面时在固化确认弹窗里可改名；重设计保持原名）；能力发现覆盖全部已连接世界，生成仅使用已确认范围，范围由「设置 → 外部世界」里的操作开关（只能关）与桌面 Manifest 白名单在服务端收窄，不在设计会话里逐次勾选；设计模型统一使用全局重推理档，缺密钥属于全局问题，不在此处提示。对话先行（见 §4.0）：先用 `POST /api/desktops/design-turn` 在对话里落实规格，点「可生成」卡片后才调用 `design-preview`。每个版本卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 按已确认的规格生成 → HTML/Manifest 校验」主要构建步骤（见 §4.0）与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后在右侧预览面板里点「确认固化上线」，走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
+- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：在运行桌面的「更多 → 重新设计」打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。**创建时没有任何要选或要填的配置**：首屏（`DesktopDesignIntro.tsx`）只有输入框、几个「试试」示例和「根据可用数据推荐」入口，外加一行只读的「已连接」说明。业务分类、桌面名称由模型生成（新建桌面时在固化确认弹窗里可改名；重设计保持原名）；能力发现覆盖全部已连接世界，生成仅使用已确认范围，范围由「设置 → 外部世界」里的操作开关（只能关）与桌面 Manifest 白名单在服务端收窄，不在设计会话里逐次勾选；设计模型统一使用全局重推理档，缺密钥属于全局问题，不在此处提示。对话先行（见 §4.0）：先用 `POST /api/desktops/design-turn` 在对话里落实规格，点「可生成」卡片后才调用 `design-preview`。每个版本卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 按已确认的规格生成 → HTML/Manifest 校验」主要构建步骤（见 §4.0）与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后在右侧预览面板里点「确认固化上线」，走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
 
 #### 生成时的字段契约
 
@@ -325,7 +325,7 @@ desktopId?: string;
 3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopFloatingChat.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignPreviewPanel.tsx`, `src/components/DesktopDesignIntro.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：
    - 已实现多类型多标签页栏、来源/`as_of` 工具栏、开发态 Dry-run 参数预览横幅、固化审查弹窗、个人历史归档库、设计会话分叉预览（右侧预览面板含全屏）与浮动可收起/可拖拽移动的桌面专属分析会话框（收起至右下角图标，点击其他桌面区域自动折叠正文仅保留输入框）。
 4. **左栏与主应用集成**（`src/components/ChatHistorySidebar.tsx`, `src/App.tsx`, `src/shared/types.ts`）：
-   - 已上线左栏顶部「会话 | 工作桌面」切换，进入工作桌面时自动打开默认桌面（置顶优先，无桌面时进入新建设计会话；已有空的新建设计会话时复用，不重复新建），支持桌面清单、归档库入口与桌面专属历史会话；
+   - 已上线左栏顶部「会话 | 工作桌面」切换。进入工作桌面时先读取清单：失败只提示重试；有桌面时按上次运行、置顶、清单首项恢复；没有正式桌面时只给一个建议，不自动新建设计会话。归档仍留在历史库。支持桌面清单与桌面专属历史会话；
    - 设计会话（`mode: 'desktop_design'`）支持持久化、分叉继续设计与固化上线。
 5. **自动化测试覆盖**（`tests/desktops.test.ts`）：
    - 已覆盖单激活版本固化与替换归档/删除、个人历史库恢复、Manifest 白名单越权拦截、开发态与原型预览写操作 Dry-run 锁死、权限 Diff 计算、跨桌面联动匹配及端到端假 World 服务集成验证。
