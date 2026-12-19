@@ -9,11 +9,27 @@ interface InterviewTask {
   notes: string[];
 }
 
+interface CorrectionRecord {
+  id: string;
+  excerpt: string;
+  stored: boolean;
+  taskId?: string;
+  status?: string;
+  verdict?: string | null;
+  reason?: string;
+}
+
 export function KnowledgePanel() {
   const [rules, setRules] = useState<KnowledgeRule[]>([]);
   const [interviews, setInterviews] = useState<InterviewTask[]>([]);
+  const [corrections, setCorrections] = useState<CorrectionRecord[]>([]);
+  const [selected, setSelected] = useState<string[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [topic, setTopic] = useState('停机口径');
+  const [metric, setMetric] = useState('downtime');
+  const [appliesTo, setAppliesTo] = useState('L1');
+  const [unit, setUnit] = useState('min');
+  const [threshold, setThreshold] = useState('30');
 
   const reload = () => {
     fetch('/api/knowledge')
@@ -22,6 +38,7 @@ export function KnowledgePanel() {
         if (!response.ok) throw new Error(body.error || '知识库读取失败');
         setRules(Array.isArray(body.rules) ? body.rules : []);
         setInterviews(Array.isArray(body.interviews) ? body.interviews : []);
+        setCorrections(Array.isArray(body.corrections) ? body.corrections : []);
       })
       .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '知识库读取失败'));
   };
@@ -29,6 +46,7 @@ export function KnowledgePanel() {
   useEffect(() => { reload(); }, []);
 
   const post = async (url: string, body: unknown) => {
+    setError(null);
     const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || '操作失败');
@@ -60,6 +78,40 @@ export function KnowledgePanel() {
               <button type="button" className="text-xs underline" onClick={() => post(`/api/knowledge/interviews/${task.id}`, { status: 'withdrawn', note: '撤回' })}>撤回</button>
             </div>
           </article>
+        ))}
+      </div>
+      <div className="space-y-2" data-testid="knowledge-review-queue">
+        <h3 className="text-sm font-semibold text-slate-900">待审核片段</h3>
+        {corrections.filter((item) => item.status !== 'confirmed' && item.status !== 'withdrawn').length === 0 && (
+          <p className="text-xs text-slate-500">还没有提交到中心的纠错。</p>
+        )}
+        {corrections.filter((item) => item.status !== 'confirmed' && item.status !== 'withdrawn').map((item) => (
+          <label key={item.id} className="flex items-start gap-2 rounded-lg border border-slate-200 bg-white px-4 py-3 text-xs" data-testid={`correction-${item.id}`}>
+            <input
+              type="checkbox"
+              checked={selected.includes(item.id)}
+              onChange={(event) => setSelected((current) => event.target.checked ? [...current, item.id] : current.filter((id) => id !== item.id))}
+            />
+            <span>
+              <span className="block text-slate-900">{item.excerpt}</span>
+              <span className="block text-slate-500">任务 {item.taskId ?? '无'} · {item.verdict ?? '未标注'} · {item.reason || '无原因'}</span>
+            </span>
+          </label>
+        ))}
+        <button type="button" data-testid="batch-annotate" className="rounded-md border border-slate-200 px-3 py-1.5 text-xs" onClick={() => post('/api/knowledge/corrections/annotate', { ids: selected, verdict: 'wrong', reason: '中心批量核对反例' }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '操作失败'))}>批量标为错误</button>
+        <div className="grid grid-cols-2 gap-2">
+          <input value={metric} onChange={(event) => setMetric(event.target.value)} aria-label="指标" className="rounded-md border border-slate-200 px-2 py-1.5 text-xs" />
+          <input value={appliesTo} onChange={(event) => setAppliesTo(event.target.value)} aria-label="适用对象" className="rounded-md border border-slate-200 px-2 py-1.5 text-xs" />
+          <input value={unit} onChange={(event) => setUnit(event.target.value)} aria-label="单位" className="rounded-md border border-slate-200 px-2 py-1.5 text-xs" />
+          <input value={threshold} onChange={(event) => setThreshold(event.target.value)} aria-label="阈值" className="rounded-md border border-slate-200 px-2 py-1.5 text-xs" />
+        </div>
+        {corrections.filter((item) => item.status !== 'withdrawn').map((item) => (
+          <div key={`confirm-${item.id}`} className="flex gap-2">
+            {item.status !== 'confirmed' && (
+              <button type="button" className="text-xs underline" data-testid={`confirm-${item.id}`} onClick={() => post(`/api/knowledge/corrections/${item.id}/confirm`, { metric, unit, threshold: Number(threshold), boundary: 'inclusive', appliesTo, clause: item.excerpt, effectiveFrom: '2026-01-01' }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '操作失败'))}>确认 {item.id}</button>
+            )}
+            <button type="button" className="text-xs underline" data-testid={`withdraw-${item.id}`} onClick={() => post(`/api/knowledge/corrections/${item.id}/withdraw`, {}).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '操作失败'))}>撤回 {item.id}</button>
+          </div>
         ))}
       </div>
       <div className="space-y-2">

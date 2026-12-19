@@ -9,12 +9,15 @@ import { after, before, describe, it } from 'node:test';
 import { draftChecklist, evaluateKnowledge, type KnowledgeRule } from '../src/shared/knowledgeRules.ts';
 import {
   addCandidate,
+  annotateCorrections,
+  confirmCorrection,
   evaluateStored,
   recordCorrection,
   loadKnowledge,
   setRuleStatus,
   startInterview,
   updateInterview,
+  withdrawCorrection,
 } from '../server/knowledgeStore.ts';
 
 const rule = (over: Partial<KnowledgeRule>): KnowledgeRule => ({
@@ -84,6 +87,8 @@ describe('知识库写入', () => {
     const submitted=recordCorrection("核对换型",true);
     assert.equal(loadKnowledge().interviews[0].id, submitted.taskId);
     assert.deepEqual(loadKnowledge().interviews[0].notes,["核对换型"]);
+    const again=recordCorrection("计划换型应单独统计",true);
+    assert.equal(again.taskId, submitted.taskId);
     assert.equal(loadKnowledge().rules.length,0);
     assert.equal(evaluateStored({ at: '2026-07-01', mode: 'realtime', metric: 'temperature', value: 90, unit: 'C', appliesTo: 'L1', fieldData: true }).decision, 'cannot_conclude');
 
@@ -101,5 +106,28 @@ describe('知识库写入', () => {
     const resumed = updateInterview(task.id, 'paused', '反例：计划换型');
     assert.equal(resumed.status, 'paused');
     assert.equal(updateInterview(task.id, 'confirmed', '本人确认').status, 'confirmed');
+  });
+
+  it('提交后共用任务，批量标注不生成规则，确认须有单位和阈值，撤回后判断失效', () => {
+    const task = startInterview('停机口径', '核对反例');
+    const submitted = recordCorrection('换型停机不计入故障停机', true, { taskId: task.id, verdict: 'wrong', reason: '换型不是故障' });
+    assert.equal(submitted.taskId, task.id);
+    assert.equal(submitted.stored, true);
+    const floating = recordCorrection('计划换型应单独统计', true, { taskId: task.id, verdict: 'missing', reason: '缺少例外' });
+    assert.equal(floating.taskId, task.id);
+    const rulesBefore = loadKnowledge().rules.length;
+    annotateCorrections([submitted.id, floating.id], 'wrong', '中心批量核对反例');
+    assert.equal(loadKnowledge().corrections.find((item) => item.id === submitted.id)?.reason, '中心批量核对反例');
+    assert.equal(loadKnowledge().rules.length, rulesBefore);
+    assert.throws(() => confirmCorrection(submitted.id, { metric: 'downtime', appliesTo: 'L1', boundary: 'inclusive' }), /单位|阈值/);
+    const candidate = confirmCorrection(submitted.id, {
+      metric: 'downtime', unit: 'min', threshold: 30, boundary: 'inclusive', appliesTo: 'L1', effectiveFrom: '2026-01-01',
+    });
+    assert.equal(candidate.status, 'candidate');
+    assert.equal(evaluateStored({ at: '2026-07-01', mode: 'event', metric: 'downtime', value: 40, unit: 'min', appliesTo: 'L1', fieldData: true }).decision, 'cannot_conclude');
+    setRuleStatus(candidate.id, candidate.version, 'approved');
+    assert.equal(evaluateStored({ at: '2026-07-01', mode: 'event', metric: 'downtime', value: 40, unit: 'min', appliesTo: 'L1', fieldData: true }).decision, 'over');
+    withdrawCorrection(submitted.id);
+    assert.equal(evaluateStored({ at: '2026-07-01', mode: 'event', metric: 'downtime', value: 40, unit: 'min', appliesTo: 'L1', fieldData: true }).decision, 'cannot_conclude');
   });
 });
