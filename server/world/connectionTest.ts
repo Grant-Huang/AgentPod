@@ -7,7 +7,7 @@
  *  - 同一个世界同时只允许一次测试（重复点击返回 busy，不会叠起多个子进程）；
  *  - 整体有超时；启动失败、超时都转成一份"失败"的报告，不透传子进程的原始错误文案（可能含路径）。
  */
-import { getWorldConfigEntry, isHttpEntry, openCaller } from './config.ts';
+import { getWorldRegistry, getWorldConfigEntry, isHttpEntry, openCaller } from './config.ts';
 import { runConformance, type ConformanceReport } from './conformance.ts';
 import { clearWorldIsolation, describeConnectionStages, recordAccessVerification } from './callBudget.ts';
 import { WorldError } from './errors.ts';
@@ -35,8 +35,10 @@ export async function testWorldConnection(worldId: string, timeoutMs = TEST_TIME
   const entry = getWorldConfigEntry(worldId);
   if (!entry) return null;
   if (running.has(worldId)) throw new ConnectionTestBusy();
+  const key = getWorldRegistry().verificationKey(worldId);
   const finish = (report: ConformanceReport): ConformanceReport => {
-    recordAccessVerification(worldId, report.ok);
+    if (getWorldRegistry().verificationKey(worldId) !== key) return failed('连接已变更，请重新验证');
+    recordAccessVerification(worldId, report.ok, key);
     if (report.ok) clearWorldIsolation(worldId);
     return { ...report, stages: describeConnectionStages(report) };
   };

@@ -53,6 +53,7 @@ const log: LogicalCallRecord[] = [];
 const consecutive = new Map<string, number>();
 const isolated = new Set<string>();
 const accessFirst = new Map<string, boolean>();
+const accessLatest = new Map<string, { key: string; ok: boolean }>();
 const observedFields = new Map<string, string[]>();
 
 const keyOf = (worldId: string, operation: string) => `${worldId}\0${operation}`;
@@ -62,6 +63,7 @@ export function resetCallBudgetForTests(): void {
   consecutive.clear();
   isolated.clear();
   accessFirst.clear();
+  accessLatest.clear();
   observedFields.clear();
 }
 
@@ -107,8 +109,16 @@ function percentile95(values: number[]): number {
   return sorted[index] ?? 0;
 }
 
-export function recordAccessVerification(worldId: string, ok: boolean): void {
+export function recordAccessVerification(worldId: string, ok: boolean, key = ''): void {
+  accessLatest.set(worldId, { key, ok });
   if (!accessFirst.has(worldId)) accessFirst.set(worldId, ok);
+}
+
+/** 分析目录用：没测过、通过、未通过。只反映本进程里的连接验证，不把技能安装当成验证。 */
+export function worldVerification(worldId: string, key = ''): 'untested' | 'passed' | 'failed' {
+  const latest = accessLatest.get(worldId);
+  if (!latest || latest.key !== key) return 'untested';
+  return latest.ok ? 'passed' : 'failed';
 }
 
 export function summarizeCallMetrics(rows: LogicalCallRecord[] = log): CallMetrics {

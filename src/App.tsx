@@ -43,6 +43,7 @@ import {
   UnifiedSettingsModal,
 } from './components/UnifiedSettingsModal';
 import { readLegacySettingsTab, resolveSettingsSurface } from './shared/settingsTabs';
+import { applyAnalysisDraft, type EnterpriseAssetScope } from './shared/analysisCatalog';
 import { decideDesktopEntry, isCurrentDesktopListRequest } from './shared/desktopEntry';
 import { UserProfileModal } from './components/UserProfileModal';
 import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from './shared/desktopTelemetry';
@@ -1025,6 +1026,8 @@ export default function App() {
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [assetCenterOpen, setAssetCenterOpen] = useState(false);
   const [assetCenterTab, setAssetCenterTab] = useState<SettingsModalTab>('world');
+  const [assetCenterSection, setAssetCenterSection] = useState<'analyses' | 'manage'>('analyses');
+  const [enterpriseAssets, setEnterpriseAssets] = useState<EnterpriseAssetScope>('auto');
   const sessionReturnRef = useRef<{ scrollTop: number; restoreFocus: boolean } | null>(null);
   const [usableAssetCount, setUsableAssetCount] = useState(0);
   const [settingsInitialTab, setSettingsInitialTab] = useState<SettingsModalTab>('gateway');
@@ -1400,6 +1403,7 @@ export default function App() {
     if (!tab) return;
     if (resolveSettingsSurface(tab) === 'assets') {
       setAssetCenterTab(tab);
+      setAssetCenterSection('manage');
       setAssetCenterOpen(true);
       return;
     }
@@ -1624,9 +1628,10 @@ export default function App() {
     }, 0);
   };
 
-  const openAssetCenter = (tab: SettingsModalTab = 'world') => {
+  const openAssetCenter = (tab: SettingsModalTab = 'world', section: 'analyses' | 'manage' = 'manage') => {
     rememberSessionReturn();
     setAssetCenterTab(tab);
+    setAssetCenterSection(section);
     setAssetCenterOpen(true);
   };
 
@@ -2333,6 +2338,7 @@ export default function App() {
           // 采用对照实验某一侧后，本会话可带会话级设置覆盖；没有则用全局设置
           settings: effectiveSessionSettings(session, settings),
           contextConfig: effectiveContextConfig,
+          enterpriseAssets,
           // Direct-first：会话/消息 ID 用于关联与幂等；detach=Direct 确认后释放输入框，任务后台继续
           conversationId: session.id,
           messageId: userMsg.id,
@@ -2573,6 +2579,7 @@ export default function App() {
             history: [],
             settings: resolved.settings,
             contextConfig: effectiveContextConfig,
+            enterpriseAssets,
             // 同一个实验的 A、B 共用运行标识：服务端据此让两侧复用同一次工具结果，差异只来自变量本身；
             // 同时它也是"这是对照运行"的标记（写入拦截靠它），所以关闭共用时只关共用、不去掉它
             compareRunId: expId,
@@ -3805,7 +3812,7 @@ export default function App() {
           onReturnToSessions={() => setSidebarMode('sessions')}
           onDesktopSuggestion={(suggestion) => {
             if (suggestion === 'assets' || suggestion === 'organize' || suggestion === 'layout' || suggestion === 'preview') {
-              if (suggestion === 'assets') openAssetCenter('world');
+              if (suggestion === 'assets') openAssetCenter('world', 'analyses');
               else setSidebarMode('sessions');
               return;
             }
@@ -3971,7 +3978,7 @@ export default function App() {
 
             <button
               type="button"
-              onClick={() => openAssetCenter('world')}
+              onClick={() => openAssetCenter('world', 'analyses')}
               data-testid="open-asset-center"
               title="资产与能力"
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
@@ -4382,6 +4389,22 @@ export default function App() {
                 </div>
               )}
 
+              <div className="flex items-center justify-end px-1">
+                <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-500">
+                  <span>企业资产</span>
+                  <select
+                    value={enterpriseAssets}
+                    onChange={(event) => setEnterpriseAssets(event.target.value === 'none' ? 'none' : 'auto')}
+                    aria-label="企业资产使用范围"
+                    data-testid="enterprise-asset-scope"
+                    className="rounded border border-slate-200 bg-white px-1.5 py-0.5 text-[11px] text-slate-700"
+                  >
+                    <option value="auto">自动选择资产</option>
+                    <option value="none">不使用企业资产</option>
+                  </select>
+                </label>
+              </div>
+
               <div className="flex items-end gap-2">
                 <button
                   type="button"
@@ -4617,6 +4640,7 @@ export default function App() {
       <UnifiedSettingsModal
         open={assetCenterOpen}
         initialTab={assetCenterTab}
+        initialAssetSection={assetCenterSection}
         surface="assets"
         presentation="page"
         settings={settings}
@@ -4642,6 +4666,12 @@ export default function App() {
         onHandoffToNewSession={(title, prompt) => {
           closeAssetCenter();
           handleHandoffToNewSession(title, prompt);
+        }}
+        onStartAnalysis={(draft) => {
+          const next = applyAnalysisDraft(input, draft);
+          if (next.preserved) setBannerError('已有未发送草稿，分析问题没有覆盖它，也没有自动发送。');
+          else setInput(next.text);
+          closeAssetCenter();
         }}
       />
 

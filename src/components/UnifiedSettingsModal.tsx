@@ -60,6 +60,7 @@ import { CognitionSettingsPanel } from './CognitionSettingsPanel';
 import { GlossaryPanel } from './GlossaryPanel';
 import { HeaderToast, type HeaderToastMessage } from './HeaderToast';
 import { WorldSettingsPanel } from './WorldSettingsPanel';
+import { AnalysisCatalogPanel } from './AnalysisCatalogPanel';
 import {
   resolveSettingsRoute,
   type CapabilitiesSubTab,
@@ -114,8 +115,11 @@ function TipIcon({
 interface UnifiedSettingsModalProps {
   open: boolean;
   initialTab?: SettingsModalTab;
-  /** settings 只保留模型、记忆和高级权限；assets 展示业务连接、技能和工作流 */
+  /** settings 只保留模型、记忆和高级权限；assets 展示可做的分析、业务连接、技能和工作流 */
   surface?: 'settings' | 'assets';
+  /** 资产中心首次打开的页面。旧链接仍按 initialTab 进入技能、工作流或接入管理。 */
+  initialAssetSection?: 'analyses' | 'manage';
+  onStartAnalysis?: (draft: string) => void;
   /** page 为可返回的全页中心；modal 为设置弹窗 */
   presentation?: 'modal' | 'page';
   settings: GatewaySettings;
@@ -586,6 +590,8 @@ export function UnifiedSettingsModal({
   open,
   initialTab = 'gateway',
   surface = 'settings',
+  initialAssetSection = 'analyses',
+  onStartAnalysis,
   presentation = 'modal',
   settings,
   providers,
@@ -618,10 +624,12 @@ export function UnifiedSettingsModal({
     initialRoute.group === 'knowledge' ? (initialRoute.section as KnowledgeSubTab) : 'memory'
   );
   const [draft, setDraft] = useState<GatewaySettings>(settings);
+  const [showAnalyses, setShowAnalyses] = useState(surface === 'assets' && initialAssetSection === 'analyses');
 
   const navigateTo = (tab: SettingsModalTab) => {
     const route = resolveSettingsRoute(tab);
     if (surface === 'assets') {
+      setShowAnalyses(false);
       if (route.group === 'world') {
         setActiveGroup('world');
         return;
@@ -688,7 +696,8 @@ export function UnifiedSettingsModal({
   const wasOpenRef = useRef(false);
   useEffect(() => {
     if (open && !wasOpenRef.current) {
-      navigateTo(initialTab);
+      if (surface === 'assets' && initialAssetSection === 'analyses') setShowAnalyses(true);
+      else navigateTo(initialTab);
       setDraft(settings);
       setFeedback(null);
       setKeyDrafts({});
@@ -699,7 +708,7 @@ export function UnifiedSettingsModal({
       onRefreshTools();
     }
     wasOpenRef.current = open;
-  }, [open, initialTab, settings, onRefreshDags, onRefreshSkills, onRefreshTools]);
+  }, [open, initialTab, initialAssetSection, surface, settings, onRefreshDags, onRefreshSkills, onRefreshTools]);
 
   if (!open) return null;
 
@@ -1195,7 +1204,7 @@ export function UnifiedSettingsModal({
                 {surface === 'assets' ? '资产与能力' : '工作台系统设置'}
               </h2>
               <p className="text-xs text-slate-500 mt-0.5">
-                {surface === 'assets' ? '业务连接 · 技能 · 工作流' : '模型与密钥 · 记忆与词典 · 高级与权限'}
+                {surface === 'assets' ? '可做的分析 · 业务连接 · 技能 · 工作流' : '模型与密钥 · 记忆与词典 · 高级与权限'}
               </p>
             </div>
             <button
@@ -1209,6 +1218,22 @@ export function UnifiedSettingsModal({
           </div>
 
           <div className="flex items-center gap-1.5 overflow-x-auto" role="tablist" aria-label="系统设置分类">
+            {surface === 'assets' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showAnalyses}
+              onClick={() => setShowAnalyses(true)}
+              data-testid="asset-tab-analyses"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                showAnalyses
+                  ? 'border-blue-600 text-blue-700'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>可做的分析</span>
+            </button>
+            )}
             {surface === 'settings' && (
             <button
               type="button"
@@ -1233,14 +1258,15 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               role="tab"
-              aria-selected={activeGroup === 'capabilities'}
+              aria-selected={!showAnalyses && activeGroup === 'capabilities'}
               onClick={() => {
+                setShowAnalyses(false);
                 setActiveGroup('capabilities');
                 if (surface === 'settings') setCapabilitiesSubTab('advanced');
               }}
               data-testid="settings-tab-capabilities"
               className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeGroup === 'capabilities'
+                !showAnalyses && activeGroup === 'capabilities'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
@@ -1277,11 +1303,14 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               role="tab"
-              aria-selected={activeGroup === 'world'}
-              onClick={() => setActiveGroup('world')}
+              aria-selected={!showAnalyses && activeGroup === 'world'}
+              onClick={() => {
+                setShowAnalyses(false);
+                setActiveGroup('world');
+              }}
               data-testid="settings-tab-world"
               className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                activeGroup === 'world'
+                !showAnalyses && activeGroup === 'world'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
@@ -1295,6 +1324,10 @@ export function UnifiedSettingsModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {surface === 'assets' && showAnalyses && onStartAnalysis && (
+            <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} />
+          )}
+          <div className={surface === 'assets' && showAnalyses ? 'hidden' : 'contents'}>
           {/* Secondary segmented nav */}
           {activeGroup === 'models' && (
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
@@ -1462,7 +1495,7 @@ export function UnifiedSettingsModal({
           )}
 
           <div className={activeGroup === 'world' ? '' : 'hidden'}>
-            <WorldSettingsPanel onFeedback={setFeedback} gatewaySettings={settings} isActive={activeGroup === 'world'} />
+            <WorldSettingsPanel onFeedback={setFeedback} gatewaySettings={settings} isActive={!showAnalyses && activeGroup === 'world'} />
           </div>
 
           {/* 1. 模型与密钥 */}
@@ -2877,6 +2910,7 @@ export function UnifiedSettingsModal({
               </div>
             </div>
           )}
+          </div>
         </div>
 
         {/* Footer（所有页签统一即时保存语义） */}

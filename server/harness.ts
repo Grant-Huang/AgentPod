@@ -55,6 +55,7 @@ import { describeToday } from './clock.ts';
 import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE, WORLD_PROMPT_RE } from './world/planAnswer.ts';
 import { GapEvidenceCollector, hasConfiguredWorlds, ReferenceLedger, runRecordGap, runWorldTool, worldReadDetail, WORLD_TOOL_NAMES, type WorldToolName } from './world/index.ts';
 import { SnapshotLedger } from './world/snapshotLedger.ts';
+import { historyForEnterpriseScope } from '../src/shared/analysisCatalog.ts';
 import { TimeSliceLedger } from './world/timeSliceLedger.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
@@ -747,7 +748,8 @@ export function selectToolsForWorkflow(
   workflow: IntentKind,
   matchedSkills: SkillDefinition[],
   hasWorkbook: boolean,
-  prompt: string
+  prompt: string,
+  enterpriseAssets: 'auto' | 'none' = 'auto',
 ): SkillToolId[] {
   const toolSet = new Set<SkillToolId>();
 
@@ -782,7 +784,7 @@ export function selectToolsForWorkflow(
   }
 
   // 外部系统（世界）：只有配置了世界清单才暴露；通用问答与自定义技能工作流默认带上，其余工作流按关键词触发
-  if (hasConfiguredWorlds()) {
+  if (enterpriseAssets !== 'none' && hasConfiguredWorlds()) {
     const mentionsWorld = WORLD_PROMPT_RE.test(prompt);
     if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
@@ -822,6 +824,10 @@ export function selectToolsForWorkflow(
     toolSet.delete('run_sql');
   }
 
+  if (enterpriseAssets === 'none') {
+    for (const name of WORLD_TOOL_NAMES) toolSet.delete(name);
+    toolSet.delete('record_gap');
+  }
   const globallyEnabled = getEnabledToolIds();
   return Array.from(toolSet).filter((t) => globallyEnabled.has(t));
 }
@@ -1212,15 +1218,21 @@ export async function runHarnessSession(params: {
   emit: (ev: StreamEvent) => void;
   /** 取消/超时/预算信号：在每轮模型调用与每次工具调用前检查，抛出 TaskAbortedError */
   signal?: AbortSignal;
+  /** none：本轮不使用企业资产，服务端去掉世界工具，并丢掉历史里的助手回答 */
+  enterpriseAssets?: 'auto' | 'none';
 }) {
-  const { workbookId, docIds = [], prompt, history, settings, contextConfig, emit, signal } = params;
+  const { prompt, settings, contextConfig, emit, signal } = params;
+  const workbookId = params.enterpriseAssets === 'none' ? undefined : params.workbookId;
+  const docIds = params.enterpriseAssets === 'none' ? [] : params.docIds ?? [];
+  const enterpriseAssets = params.enterpriseAssets === 'none' ? 'none' : 'auto';
+  const history = historyForEnterpriseScope(params.history, enterpriseAssets);
 
   const session = workbookId ? getWorkbookSession(workbookId) : null;
   const disabledSet = new Set(contextConfig?.disabledTables || []);
   const tables = (session?.tables || []).filter((t) => !disabledSet.has(t.tableName));
   const docs = getDocumentContexts(docIds);
-  const enabledSkills = getEnabledSkills();
-  const skipDag = settings.disableDag === true;
+  const enabledSkills = enterpriseAssets === 'none' ? [] : getEnabledSkills();
+  const skipDag = enterpriseAssets === 'none' || settings.disableDag === true;
 
   const totalUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const breakdownMap = new Map<string, ModelTokenRecord>();
@@ -1292,7 +1304,7 @@ export async function runHarnessSession(params: {
       `已关闭技能指令注入${matchedSkills.length ? `，原本命中：${matchedSkills.map((s) => s.name).join('、')}` : ''}`
     );
   }
-  if (skipDag) {
+  if (skipDag && enterpriseAssets !== 'none') {
     const wouldMatch = matchDagForPrompt(prompt, tables, docs);
     experimentNotes.push(`已关闭 DAG${wouldMatch ? `，原本会命中「${wouldMatch.name}」` : ''}`);
   }
@@ -1301,7 +1313,8 @@ export async function runHarnessSession(params: {
     routeDecision.workflow,
     matchedSkills,
     tables.length > 0,
-    prompt
+    prompt,
+    enterpriseAssets,
   );
   let pptxRequest: PptxRequest | undefined;
   if (routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact')) {
@@ -1326,7 +1339,10 @@ export async function runHarnessSession(params: {
     durationMs: Date.now() - routeT0,
   });
 
-  const cognitiveBlocks = buildCognitivePromptBlocks({
+  const cognitiveBlocks = enterpriseAssets === 'none' ? {
+    stableHeader: '', dynamicMemoryBlock: '',
+    stats: { memoryCount: 0, memoryTokensEst: 0, soulTokensEst: 0, tasteRulesCount: 0 },
+  } : buildCognitivePromptBlocks({
     queryText: prompt,
     workbookName: session?.fileName,
   });
@@ -1376,7 +1392,7 @@ export async function runHarnessSession(params: {
       role: h.role,
       text: compressHistoryTurn(h.content, idx, recentHistory.length),
     })),
-    { role: 'user', text: prompt },
+    { role: 'user', text: enterpriseAssets === 'none' ? `${prompt}\n\n[本轮不使用企业资产。不得根据历史回答补入企业数据，也不得请求外部世界。]` : prompt },
   ];
 
   const maxSteps = Math.max(1, Math.min(8, settings.maxSteps || 4));
@@ -2399,6 +2415,12 @@ export async function runHarnessSession(params: {
         }
       } else if (WORLD_TOOL_NAMES.includes(call.name as WorldToolName)) {
         // 外部系统（世界）只读工具：失败只回传脱敏后的错误码与说明，不回退到别的数据
+        if (enterpriseAssets === 'none') {
+          const blocked = { ok: false, code: 'ACCESS_DENIED', error: '本轮已选择不使用企业资产，未向外部世界发请求' };
+          emit({ type: 'tool_result', step: stepCount, traceId: `trace_world_blocked_${stepCount}`, tool: call.name as WorldToolName, ok: false, error: blocked.error, durationMs: 0 });
+          conversation.push({ role: 'tool', toolCallId: call.id, toolName: call.name, toolResult: blocked });
+          continue;
+        }
         const toolName = call.name as WorldToolName;
         const t0 = Date.now();
         const toolTraceId = `trace_world_${stepCount}_${Date.now()}_${Math.random()}`;
@@ -2444,6 +2466,12 @@ export async function runHarnessSession(params: {
           toolResult: worldRes,
         });
       } else if (call.name === 'record_gap') {
+        if (enterpriseAssets === 'none') {
+          const blocked = { ok: false, code: 'ACCESS_DENIED', error: '本轮已选择不使用企业资产，未记录企业数据缺口' };
+          emit({ type: 'tool_result', step: stepCount, tool: 'record_gap', ok: false, error: blocked.error, durationMs: 0 });
+          conversation.push({ role: 'tool', toolCallId: call.id, toolName: 'record_gap', toolResult: blocked });
+          continue;
+        }
         // 缺口记录：只写本机账本；证据（本轮真的查过 / 真的读不到）由 gapEvidence 核对，不信模型自述
         const t0 = Date.now();
         const toolTraceId = `trace_gap_${stepCount}_${Date.now()}_${Math.random()}`;

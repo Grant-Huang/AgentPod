@@ -24,6 +24,7 @@ import type {
 import { getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
 import { getWorkbookSession } from '../excelToSql.ts';
+import { historyForEnterpriseScope } from '../../src/shared/analysisCatalog.ts';
 import { getEnabledSkills } from '../skills.ts';
 import { hasConfiguredWorlds } from '../world/config.ts';
 import { ConversationRegistry } from './conversations.ts';
@@ -61,6 +62,7 @@ export interface HandleMessageParams {
   workbookId?: string;
   docIds?: string[];
   contextConfig?: SessionContextConfig;
+  enterpriseAssets?: 'auto' | 'none';
   /**
    * true：Direct 确认后立即结束本次 SSE，任务在后台运行（前端用 /api/tasks/:id/stream 订阅）；
    * false：本次 SSE 保持到任务结束（A/B 对比等需要完整结果的调用方）。
@@ -81,7 +83,9 @@ export function handleUserMessage(p: HandleMessageParams): Promise<void> {
 async function executeMessage(p: HandleMessageParams, traceId: string): Promise<void> {
   const t0 = Date.now();
   const { conversationId, messageId, prompt, emit } = p;
-  const docIds = p.docIds || [];
+  const isolated = p.enterpriseAssets === 'none';
+  const history = historyForEnterpriseScope(p.history, isolated ? 'none' : 'auto');
+  const docIds = isolated ? [] : p.docIds || [];
 
   const sendState = (state: ReturnType<ConversationRegistry['beginTurn']>) =>
     emit({ type: 'conversation_state', conversationId, state });
@@ -98,20 +102,20 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       return;
     }
 
-    const session = p.workbookId ? getWorkbookSession(p.workbookId) : null;
+    const session = !isolated && p.workbookId ? getWorkbookSession(p.workbookId) : null;
     const disabled = new Set(p.contextConfig?.disabledTables || []);
     const tables = (session?.tables || []).filter((t) => !disabled.has(t.tableName));
     const docs = getDocumentContexts(docIds);
     const lower = prompt.toLowerCase();
-    const customSkillHit = getEnabledSkills().some(
+    const customSkillHit = !isolated && getEnabledSkills().some(
       (s) => !s.builtIn && s.triggers.some((t) => lower.includes(t.toLowerCase()))
     );
-    const dagHit = Boolean(matchDagForPrompt(prompt, tables, docs));
+    const dagHit = !isolated && Boolean(matchDagForPrompt(prompt, tables, docs));
 
     // ── 路由 ──
     const risk = assessRisk(prompt);
     let routed: { target: RouteTarget; reason: string; source: RouteSource; ruleId: RoutingRuleId } | null = null;
-    const worldsConfigured = hasConfiguredWorlds();
+    const worldsConfigured = !isolated && hasConfiguredWorlds();
     const routeContext = { documents: docs.length > 0, tables: tables.length > 0, worlds: worldsConfigured,
       customSkill: customSkillHit, dag: dagHit, comparison: p.comparison === true };
     const directMetrics = emptyRouteMetrics();
@@ -138,7 +142,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       try {
         d = await collectRouteMetrics(directMetrics, () => runDirect({
           prompt,
-          history: p.history,
+          history,
           settings: p.settings,
           tables,
           docs,
@@ -213,12 +217,13 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     emit({ type: 'text_delta', delta: '\n\n' });
 
     const input: ChatInput = {
-      workbookId: p.workbookId,
+      workbookId: isolated ? undefined : p.workbookId,
       docIds,
       prompt,
-      history: p.history,
+      history,
       settings: inputSettings,
       contextConfig: p.contextConfig,
+      enterpriseAssets: p.enterpriseAssets === 'none' ? 'none' : 'auto',
     };
     const { task } = taskManager.create({
       conversationId,

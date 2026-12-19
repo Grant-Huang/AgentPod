@@ -17,6 +17,7 @@ export interface ChatInput {
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;
   contextConfig?: SessionContextConfig;
+  enterpriseAssets?: 'auto' | 'none';
 }
 
 export interface RunnerContext {

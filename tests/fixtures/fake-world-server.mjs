@@ -79,7 +79,10 @@ const queryOps = (domain) => [
   ...(SNAPSHOT === 'on'
     ? [{
         id: `${domain}.shift_capacity.snapshot`, label: '读班次产能试算快照', capability: 'shift_capacity', kind: 'query',
-        tool: 'read_shift_capacity_snapshot', produces: 'shift_capacity_snapshot@1', parameters: [],
+        tool: 'read_shift_capacity_snapshot', produces: 'shift_capacity_snapshot@1',
+        parameters: process.env.SCOPED_SNAPSHOT === 'on'
+          ? ['line', 'shift', 'local_date'].map((name) => ({ name, type: 'string', required: true }))
+          : [],
         fields: [{ name: 'processes', type: 'array', meaning: '工序及标准工时' }],
         status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
       }]

@@ -146,6 +146,13 @@ export class WorldRegistry {
     return timeline ? JSON.stringify([identity, timeline]) : identity;
   }
 
+  // 在首次握手前也可测试连接。初次加载能力不会作废同一来源的验证。
+  private readonly verificationKeys = new Map<string, string>();
+  verificationKey(worldId: string): string {
+    if (!this.verificationKeys.has(worldId)) this.verificationKeys.set(worldId, randomUUID());
+    return this.verificationKeys.get(worldId)!;
+  }
+
   private session(worldId: string): string {
     if (!this.sessions.has(worldId)) this.sessions.set(worldId, randomUUID());
     return this.sessions.get(worldId)!;
@@ -157,6 +164,7 @@ export class WorldRegistry {
     this.timelineVersions.set(worldId, version);
     if (previous === undefined || previous === version) return false;
     this.sessions.delete(worldId);
+    this.verificationKeys.delete(worldId);
     return true;
   }
 
@@ -337,6 +345,7 @@ export class WorldRegistry {
     if (!operationsOf(caps).some((o) => o.id === opId)) throw new WorldError('INVALID_ARGUMENT', '该世界没有这项操作');
     this.policy.setOpEnabled(worldId, opId, enabled);
     this.sessions.delete(worldId);
+    this.verificationKeys.delete(worldId);
   }
 
   /**
@@ -366,6 +375,7 @@ export class WorldRegistry {
 
   private clearWorldState(worldId: string): void {
     this.sessions.delete(worldId);
+    this.verificationKeys.delete(worldId);
     this.timelineVersions.delete(worldId);
     this.capCache.delete(worldId);
     this.pendingCapabilities.delete(worldId);
@@ -400,6 +410,7 @@ export class WorldRegistry {
         previous.source.system !== caps.card.source.system || previous.cardRevision !== caps.card.cardRevision ||
         previous.source.mappingVersion !== caps.card.source.mappingVersion || previous.source.version !== caps.card.source.version) {
       this.sessions.delete(w.worldId);
+      if (previous) this.verificationKeys.delete(w.worldId);
       if (!caps.card?.source.instance || previous?.source.instance !== caps.card.source.instance ||
           previous.source.system !== caps.card.source.system) {
         this.timelineVersions.delete(w.worldId);
@@ -741,6 +752,7 @@ export class WorldRegistry {
     // 先撤销旧注册表，避免等待连接关闭时的握手把旧基线写回新策略。
     this.worlds.clear();
     this.sessions.clear();
+    this.verificationKeys.clear();
     this.timelineVersions.clear();
     this.capCache.clear();
     this.pendingCapabilities.clear();
