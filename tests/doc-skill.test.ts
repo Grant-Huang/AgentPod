@@ -141,3 +141,63 @@ describe('注入提示：完整注入与片段注入的标题行不同（指令�
     assert.match(prompt, /按相关性提取 \d+\/\d+ 段/);
   });
 });
+
+describe('片段注入附带完整章节大纲，并均匀覆盖全文（避免生成产物时只覆盖少数章节）', () => {
+  /** 合成约 4.3 万字、40 个章节的 Markdown：每章 1 个标题 + 若干段落。 */
+  async function longMarkdownDoc() {
+    const chapters = Array.from({ length: 40 }, (_, i) => {
+      const body = `第${i + 1}章的正文内容。`.repeat(90); // 每章约 1000 字
+      return `## 章节${i + 1}标题\n\n${body}`;
+    });
+    return ingest(chapters.join('\n\n'), 'long.md');
+  }
+
+  it('大纲列出全部章节标题，并标注载入状态', async () => {
+    const doc = await longMarkdownDoc();
+    const prompt = buildDocumentsPrompt([doc], '帮我看看这份文档', 'document_qa');
+    assert.match(prompt, /#### 文档大纲/);
+    for (let i = 1; i <= 40; i++) assert.ok(prompt.includes(`章节${i}标题 〔`), `缺少章节${i}`);
+    assert.match(prompt, /〔正文未载入〕/); // 普通问答只取部分片段，必有未载入章节
+    assert.match(prompt, /〔已载入〕|〔部分载入〕/);
+  });
+
+  it('产物生成任务：片段均匀铺开，已载入章节分布在全文各处', async () => {
+    const doc = await longMarkdownDoc();
+    const prompt = buildDocumentsPrompt([doc], '基于文档生成交互式 HTML 报告', 'artifact_creation');
+    // 取大纲里状态非「正文未载入」的章节序号
+    const loaded = [...prompt.matchAll(/章节(\d+)标题 〔(已载入|部分载入)〕/g)].map((m) => Number(m[1]));
+    assert.ok(loaded.length >= 6, `已载入章节过少：${loaded.length}`);
+    assert.ok(Math.min(...loaded) <= 5, '前部章节应被覆盖');
+    assert.ok(Math.max(...loaded) >= 36, '后部章节应被覆盖');
+    // 任意相邻已载入章节的间隔不应过大（均匀铺开）
+    const sorted = [...new Set(loaded)].sort((a, b) => a - b);
+    const maxGap = Math.max(...sorted.slice(1).map((v, i) => v - sorted[i]));
+    assert.ok(maxGap <= 12, `已载入章节出现大空洞：${maxGap}`);
+  });
+
+  it('提示词含「完整」时，大纲仍保留全部章节标题', async () => {
+    const doc = await longMarkdownDoc();
+    const prompt = buildDocumentsPrompt([doc], '请完整总结这份文档', 'document_qa');
+    for (let i = 1; i <= 40; i++) assert.ok(prompt.includes(`章节${i}标题 〔`), `缺少章节${i}`);
+  });
+
+  it('无标题的纯文本长文档不生成大纲', async () => {
+    const doc = await ingest('没有任何标题的长段落内容。'.repeat(1500), 'plain.md');
+    const prompt = buildDocumentsPrompt([doc], '总结', 'document_qa');
+    assert.doesNotMatch(prompt, /文档大纲/);
+    assert.match(prompt, /按相关性提取 \d+\/\d+ 段/);
+  });
+
+  it('短文档完整注入时不加大纲', async () => {
+    const doc = await ingest('## 一\n\n短内容\n\n## 二\n\n短内容', 'tiny.md');
+    const prompt = buildDocumentsPrompt([doc], '总结', 'document_qa');
+    assert.doesNotMatch(prompt, /文档大纲/);
+  });
+
+  it('产物生成技能要求：只展开已载入章节，未载入的如实标注，不得编造', () => {
+    const artifactSkill = listAllSkills().find((x) => x.id === 'artifact-md-html');
+    assert.ok(artifactSkill);
+    assert.match(artifactSkill.instructions, /正文未载入/);
+    assert.match(artifactSkill.instructions, /严禁编造/);
+  });
+});

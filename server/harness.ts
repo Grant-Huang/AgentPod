@@ -534,6 +534,65 @@ function splitDocumentChunks(text: string, maxChunkChars = 850): string[] {
   return chunks.length > 0 ? chunks : [text.slice(0, maxChunkChars)];
 }
 
+/** 章节大纲占用的字数上限（独立于片段预算，只放标题与载入状态，不放正文）。 */
+const OUTLINE_MAX_CHARS = 3_000;
+/** 大纲里单个标题最多保留的字数。 */
+const OUTLINE_TITLE_MAX = 60;
+/** 大纲最多列出的章节标题数；超出的部分在末尾说明数量。 */
+const OUTLINE_MAX_ITEMS = 200;
+
+/**
+ * 为"按片段注入"的长文档生成完整章节大纲，并标注每个章节的正文是否已载入。
+ *
+ * 为什么需要：片段注入时模型只看得到部分正文；若不给全貌，生成报告时目录与章节导航
+ * 要么残缺、要么靠臆测补全。大纲只含标题与载入状态，成本很小（上限 OUTLINE_MAX_CHARS）。
+ *
+ * 载入状态按"章节所跨的片段"判断：章节从标题所在片段开始，延续到下一个标题之前；
+ * 其跨越的片段全部被选中 = 已载入，部分被选中 = 部分载入，一个都没选中 = 正文未载入。
+ * 没有标题（纯文本）或标题少于 2 个的文档不生成大纲，返回空串。
+ */
+function buildDocumentOutline(chunks: string[], pickedIdx: Set<number>): string {
+  // 1) 收集所有标题及其所在片段、是否位于片段开头
+  const heads: { chunk: number; atStart: boolean; level: number; title: string }[] = [];
+  chunks.forEach((text, chunk) => {
+    for (const m of text.matchAll(/^(#{1,4})\s+(.+)$/gm)) {
+      heads.push({
+        chunk,
+        atStart: (m.index ?? 0) === 0,
+        level: m[1].length,
+        title: m[2].trim(),
+      });
+    }
+  });
+  if (heads.length < 2) return '';
+
+  // 2) 逐个标题判断载入状态
+  const lines: string[] = [];
+  let used = 0;
+  let listed = 0;
+  for (let i = 0; i < heads.length; i++) {
+    const h = heads[i];
+    const next = heads[i + 1];
+    // 章节末片段：下一个标题若位于片段开头，则上一个片段是本章最后一段；否则本章延伸到该片段
+    const last = next ? (next.atStart ? next.chunk - 1 : next.chunk) : chunks.length - 1;
+    const end = Math.max(h.chunk, last);
+    let loaded = 0;
+    for (let c = h.chunk; c <= end; c++) if (pickedIdx.has(c)) loaded++;
+    const total = end - h.chunk + 1;
+    const status = loaded === 0 ? '正文未载入' : loaded === total ? '已载入' : '部分载入';
+    const title =
+      h.title.length > OUTLINE_TITLE_MAX ? `${h.title.slice(0, OUTLINE_TITLE_MAX)}…` : h.title;
+    const line = `${'  '.repeat(Math.min(h.level - 1, 3))}- ${title} 〔${status}〕`;
+    if (listed >= OUTLINE_MAX_ITEMS || used + line.length + 1 > OUTLINE_MAX_CHARS) break;
+    lines.push(line);
+    used += line.length + 1;
+    listed++;
+  }
+  const omitted = heads.length - listed;
+  if (omitted > 0) lines.push(`（另有 ${omitted} 个章节标题因篇幅略去）`);
+  return lines.join('\n');
+}
+
 export function buildDocumentsPrompt(
   docs: UploadedDocumentContext[],
   queryText: string,
@@ -545,6 +604,9 @@ export function buildDocumentsPrompt(
   const wantsFullOverview =
     workflow === 'session_summary' ||
     /(全文|通篇|完整|所有页|逐页|整篇|全部内容|提纲|大纲|总结.*文档)/i.test(queryText);
+  // 需要覆盖全文的任务（总结类提示词，或生成文档/页面产物）：片段按位置均匀铺开，
+  // 而不是按关键词相关性挑选，否则成品会只围绕少数章节，其余部分靠臆测补全。
+  const wantsEvenCoverage = wantsFullOverview || workflow === 'artifact_creation';
 
   if (totalChars <= 4500) {
     return docs
@@ -567,12 +629,20 @@ export function buildDocumentsPrompt(
       }
 
       const chunks = splitDocumentChunks(d.fullText, 850);
+      // 均匀铺开：按预算估算能放下几段，在全文上等距取样，并保留最后一段
+      const evenSet = new Set<number>();
+      if (wantsEvenCoverage) {
+        const avgLen = d.fullText.length / chunks.length + 20;
+        const slots = Math.max(1, Math.floor(perDocBudget / avgLen));
+        const stride = chunks.length / slots;
+        for (let k = 0; k < slots; k++) evenSet.add(Math.min(chunks.length - 1, Math.floor(k * stride)));
+        evenSet.add(chunks.length - 1);
+      }
       const scored = chunks.map((text, idx) => {
         const lower = text.toLowerCase();
         let score = idx === 0 ? 2.5 : 0; // Always bias intro chunk slightly
-        if (wantsFullOverview && (idx === chunks.length - 1 || idx % 2 === 0)) {
-          score += 1.5;
-        }
+        // 均匀取样的加分要压过标题加分（0.6），保证覆盖不被"标题多的段"挤掉
+        if (evenSet.has(idx)) score += 2;
         for (const kw of keywords) {
           if (lower.includes(kw)) {
             score += kw.length >= 3 ? 3 : 1.5;
@@ -596,7 +666,12 @@ export function buildDocumentsPrompt(
       budget -= used;
 
       const body = picked.map((p) => p.text).join('\n\n[...片段间隔...]\n\n');
-      return `### 文档: ${d.fileName} (${d.fileType.toUpperCase()}, 全文${d.charCount}字, 按相关性提取 ${picked.length}/${chunks.length} 段)\n${body}`;
+      // 片段注入时附上完整章节大纲，让模型知道全貌，以及哪些章节的正文没有看到
+      const outline = buildDocumentOutline(chunks, new Set(picked.map((p) => p.idx)));
+      const outlineBlock = outline
+        ? `\n#### 文档大纲（全部章节；〔正文未载入〕的章节只有标题，不得编造其内容）\n${outline}\n#### 已载入的正文片段\n`
+        : '\n';
+      return `### 文档: ${d.fileName} (${d.fileType.toUpperCase()}, 全文${d.charCount}字, 按相关性提取 ${picked.length}/${chunks.length} 段)${outlineBlock}${body}`;
     })
     .join('\n\n---\n\n');
 }
