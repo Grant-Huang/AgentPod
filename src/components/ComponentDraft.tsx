@@ -214,9 +214,11 @@ function Picker({
 }
 
 export function DraftList({
+  preview,
   state,
   close,
 }: {
+  preview:()=>void;
   state: ReturnType<typeof useComponentDraft>;
   close: () => void;
 }) {
@@ -230,6 +232,7 @@ export function DraftList({
       >
         <div className="flex justify-between">
           <strong>桌面草稿 · {draft?.items.length ?? 0}</strong>
+          <button disabled={!draft?.items.length} onClick={preview}>自动布局</button>
           <button onClick={close}>关闭</button>
         </div>
         {draft?.stale && <p>运行版已变更，请移除旧组件并重新确认。</p>}
