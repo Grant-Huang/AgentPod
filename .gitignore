@@ -31,3 +31,4 @@ deploy.sh
 # 本地默认档位补丁：部署时经 deploy.sh 应用，内容为本部署策略（不入库）
 deploy-local.patch
 .agentpod_component_drafts.json*
+.agentpod_watch.json*

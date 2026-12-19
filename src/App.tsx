@@ -1,3 +1,4 @@
+import { WatchPanel } from './components/WatchPanel';
 import { CorrectionAction } from './components/CorrectionAction';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -4138,6 +4139,7 @@ export default function App() {
               </div>
             ) : messages.length === 0 ? (
               <div className="py-10 sm:py-16 space-y-8">
+                <WatchPanel follow={text=>{setInput(text);textareaRef.current?.focus()}} />
                 <div className="space-y-3 max-w-2xl">
                   <h2
                     className="text-3xl sm:text-4xl font-bold tracking-tight text-slate-900 font-display"
