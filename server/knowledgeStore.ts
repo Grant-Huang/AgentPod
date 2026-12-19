@@ -21,11 +21,34 @@ export interface InterviewTask {
   notes: string[];
 }
 
+export type CorrectionVerdict = 'correct' | 'wrong' | 'missing';
+
 export interface CorrectionRecord {
   id: string;
   excerpt: string;
   stored: boolean;
   taskId?: string;
+  status?: 'pending_review' | 'confirmed' | 'withdrawn';
+  verdict?: CorrectionVerdict | null;
+  reason?: string;
+  ruleId?: string | null;
+  ruleVersion?: number | null;
+}
+
+export interface CorrectionSubmit {
+  taskId?: string;
+  verdict?: CorrectionVerdict;
+  reason?: string;
+}
+
+export interface CorrectionConfirm {
+  metric?: unknown;
+  unit?: unknown;
+  threshold?: unknown;
+  boundary?: unknown;
+  appliesTo?: unknown;
+  clause?: unknown;
+  effectiveFrom?: unknown;
 }
 
 interface KnowledgeFile {
@@ -103,6 +126,7 @@ export function setRuleStatus(id: string, version: number, status: 'approved' | 
   const data = loadKnowledge();
   const rule = data.rules.find((item) => item.id === id && item.version === version);
   if (!rule) throw new Error('没有这条规则');
+  if (status === 'approved' && rule.status === 'withdrawn') throw new Error('已撤回的规则需新建版本');
   rule.status = status;
   rule.approvedBy = status === 'approved' ? '本人' : rule.approvedBy;
   saveKnowledge(data);
@@ -115,15 +139,99 @@ export function evaluateStored(input: EvaluateInput) {
   return evaluateKnowledge(loadKnowledge().rules, {...input, at});
 }
 
-export function recordCorrection(excerpt: string, persist: boolean): CorrectionRecord {
+export function recordCorrection(excerpt: string, persist: boolean, extra: CorrectionSubmit = {}): CorrectionRecord {
   const fragment = text(excerpt, 'excerpt');
   if(fragment.length>1000) throw new Error("只允许提交必要片段");
   if(!persist) return {id:'',excerpt:fragment,stored:false};
   const data=loadKnowledge();
-  const taskId='i'+(data.interviews.length+1);
-  const record={id:'c'+(data.corrections.length+1),excerpt:fragment,stored:true,taskId};
+  const requested = typeof extra.taskId === 'string' ? extra.taskId.trim() : '';
+  const existing = requested
+    ? data.interviews.find((item) => item.id === requested)
+    : [...data.interviews].reverse().find((item) => item.topic === '会话纠错' && item.status !== 'withdrawn' && item.status !== 'confirmed');
+  if (requested && !existing) throw new Error('没有这项访谈');
+  if (existing?.status === 'withdrawn' || existing?.status === 'confirmed') throw new Error('访谈已结束');
+  const taskId = existing ? existing.id : 'i'+(data.interviews.length+1);
+  if (!existing) {
+    data.interviews.push({id:taskId,topic:'会话纠错',purpose:'核对适用范围与反例',status:'open',notes:[fragment]});
+  } else {
+    existing.notes.push(fragment);
+  }
+  const verdict = extra.verdict === 'correct' || extra.verdict === 'wrong' || extra.verdict === 'missing' ? extra.verdict : null;
+  const record: CorrectionRecord = {
+    id:'c'+(data.corrections.length+1),
+    excerpt:fragment,
+    stored:true,
+    taskId,
+    status:'pending_review',
+    verdict,
+    reason: typeof extra.reason === 'string' ? extra.reason.trim() : '',
+    ruleId: null,
+    ruleVersion: null,
+  };
   data.corrections.push(record);
-  data.interviews.push({id:taskId,topic:'会话纠错',purpose:'核对适用范围与反例',status:'open',notes:[fragment]});
+  saveKnowledge(data);
+  return record;
+}
+
+export function annotateCorrections(ids: string[], verdict: CorrectionVerdict, reason: string): CorrectionRecord[] {
+  if (!Array.isArray(ids) || ids.length === 0) throw new Error('请选择要标注的片段');
+  if (verdict !== 'correct' && verdict !== 'wrong' && verdict !== 'missing') throw new Error('标注结果无效');
+  const data = loadKnowledge();
+  const updated: CorrectionRecord[] = [];
+  for (const id of ids) {
+    const record = data.corrections.find((item) => item.id === id);
+    if (!record) throw new Error('没有这条纠错');
+    if (record.status === 'withdrawn') throw new Error('已撤回的纠错不能再标注');
+    record.verdict = verdict;
+    record.reason = text(reason, 'reason');
+    updated.push(record);
+  }
+  saveKnowledge(data);
+  return updated;
+}
+
+export function confirmCorrection(id: string, input: CorrectionConfirm): KnowledgeRule {
+  const data = loadKnowledge();
+  const record = data.corrections.find((item) => item.id === id);
+  if (!record) throw new Error('没有这条纠错');
+  if (record.status === 'withdrawn') throw new Error('已撤回的纠错不能确认');
+  const unit = typeof input.unit === 'string' ? input.unit.trim() : '';
+  const threshold = typeof input.threshold === 'number' ? input.threshold : NaN;
+  if (!unit) throw new Error('确认前须填写单位');
+  if (!Number.isFinite(threshold)) throw new Error('确认前须填写阈值');
+  const rule = addCandidate({
+    id: `from-${record.id}`,
+    version: 1,
+    clause: typeof input.clause === 'string' && input.clause.trim() ? input.clause.trim() : record.excerpt,
+    sourceFragment: record.excerpt,
+    effectiveFrom: typeof input.effectiveFrom === 'string' && input.effectiveFrom.trim() ? input.effectiveFrom.trim() : new Date().toISOString().slice(0, 10),
+    appliesTo: input.appliesTo,
+    metric: input.metric,
+    unit,
+    threshold,
+    boundary: input.boundary,
+  });
+  const latest = loadKnowledge();
+  const saved = latest.corrections.find((item) => item.id === id);
+  if (saved) {
+    saved.status = 'confirmed';
+    saved.ruleId = rule.id;
+    saved.ruleVersion = rule.version;
+    saveKnowledge(latest);
+  }
+  return rule;
+}
+
+export function withdrawCorrection(id: string): CorrectionRecord {
+  const data = loadKnowledge();
+  const record = data.corrections.find((item) => item.id === id);
+  if (!record) throw new Error('没有这条纠错');
+  record.status = 'withdrawn';
+  record.stored = false;
+  if (record.ruleId && record.ruleVersion) {
+    const rule = data.rules.find((item) => item.id === record.ruleId && item.version === record.ruleVersion);
+    if (rule) rule.status = 'withdrawn';
+  }
   saveKnowledge(data);
   return record;
 }
@@ -183,7 +291,26 @@ export function knowledgeRouter(): express.Router {
     } catch (error) { fail(res, error); }
   });
   router.post('/corrections', (req, res) => {
-    try { res.json(recordCorrection(String(req.body?.excerpt ?? ''), req.body?.persist === true)); } catch (error) { fail(res, error); }
+    try {
+      const body = req.body ?? {};
+      res.json(recordCorrection(String(body.excerpt ?? ''), body.persist === true, {
+        taskId: typeof body.taskId === 'string' ? body.taskId : undefined,
+        verdict: body.verdict,
+        reason: typeof body.reason === 'string' ? body.reason : undefined,
+      }));
+    } catch (error) { fail(res, error); }
+  });
+  router.post('/corrections/annotate', (req, res) => {
+    try {
+      const ids = Array.isArray(req.body?.ids) ? req.body.ids.map((id: unknown) => String(id)) : [];
+      res.json(annotateCorrections(ids, req.body?.verdict, String(req.body?.reason ?? '')));
+    } catch (error) { fail(res, error); }
+  });
+  router.post('/corrections/:id/confirm', (req, res) => {
+    try { res.json(confirmCorrection(req.params.id, req.body ?? {})); } catch (error) { fail(res, error); }
+  });
+  router.post('/corrections/:id/withdraw', (req, res) => {
+    try { res.json(withdrawCorrection(req.params.id)); } catch (error) { fail(res, error); }
   });
   router.post('/interviews', (req, res) => {
     try { res.json(startInterview(String(req.body?.topic ?? ''), String(req.body?.purpose ?? ''))); } catch (error) { fail(res, error); }
