@@ -254,6 +254,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 | `AGENTPOD_WORLD_TOKENS_FILE` | 外部世界远端访问令牌文件路径（默认同配置目录下的 `.agentpod_world_tokens.json`，权限 `0600`） | 环境变量 |
 | `AGENTPOD_WORLD_POLICY_FILE` | 外部世界策略收窄与停用状态文件路径（默认跟随 `AGENTPOD_WORLDS_FILE` 或探测目录的 `.agentpod_world_policy.json`） | 环境变量 |
 | `AGENTPOD_SITE_CALENDAR_FILE` | 站点班次配置路径（默认跟随世界清单目录下的 `.agentpod_site_calendar.json`）。缺配置时停止班次判断 | 环境变量 |
+| `AGENTPOD_KNOWLEDGE_FILE` | 规范与访谈存储路径（默认跟随世界清单目录下的 `.agentpod_knowledge.json`） | 环境变量 |
 | `AGENTPOD_FIXED_NOW_FILE` | 可选。文件内容是一条带偏移的 ISO 时刻，班次解析和本轮分析固定使用它。未设置时用服务端墙钟。只用于换班回归，生产不要设置 | 环境变量 |
 | `AGENTPOD_WORLD_LOCK` | 部署锁：设为 `1` 后，外部世界的连接 / 断开 / 切换、新增世界与写令牌（含发现探测）在服务端直接返回 403，设置页变只读；操作开关、测试连接、刷新不受影响。只认 `1`，开发阶段不设 | 环境变量 |
 | `AGENTPOD_GLOSSARY_FILE` | 会议词典持久化文件路径（默认 `.agentpod_glossaries.json`） | 环境变量 |
@@ -360,6 +361,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - `.agentpod_desktops.json`：工作桌面与个人历史归档库持久化数据
 - `.agentpod_worlds.json` / `.agentpod_world_tokens.json` / `.agentpod_world_policy.json` / `.agentpod_gaps.json`：World 清单（支持 `AGENTPOD_WORLDS_FILE` 与目录探测）、受保护远端令牌（`0600`，不进配置正文）、策略收窄（含外部世界的**断开记录**：设置页可断开/重新连接已配置的世界，只记在策略文件里，配置文件与令牌不动）与数据缺口记录。用 `domain` 声明连接所属业务域（每个业务域同一时刻只绑定一个外部来源，同一外部系统可按不同业务域以多身份接入）。 [World 接入配置](docs/WORLD_ADAPTER.md)
 - `.agentpod_site_calendar.json`：维护者站点班次（固定偏移、生产日起点、班次起止）。缺这个文件时停止班次判断，不按浏览器时区推算。可用 `AGENTPOD_SITE_CALENDAR_FILE` 指定路径
+- `.agentpod_knowledge.json`：规范条款、访谈任务和纠错记录。可用 `AGENTPOD_KNOWLEDGE_FILE` 指定路径。会话纠错默认不写入候选规则
 - `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据
 - `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）
 - `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥
@@ -379,6 +381,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
   - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
+- **知识与规则**：`GET /api/knowledge` 读取条款和访谈；`POST /api/knowledge/evaluate` 按事件时间或当前时间判定；`POST /api/knowledge/corrections` 默认不把会话纠错写入知识库
 - **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具
 - **制造工作桌面（G-UI）**：设计会话全程使用重推理档的高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
 - **世界操作定义**：`GET /api/desktops/worlds` 提供卡片参数约束，输出字段摘要最多 12 项，截断时给出 `fieldCount`。可用 `GET /api/desktops/worlds/:worldId/operations/:operationId` 取回已启用操作的完整定义。预览和运行态的单对象读取都要求非空字符串 `object_id` 或 `id`。

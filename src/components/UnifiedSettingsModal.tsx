@@ -61,6 +61,7 @@ import { GlossaryPanel } from './GlossaryPanel';
 import { HeaderToast, type HeaderToastMessage } from './HeaderToast';
 import { WorldSettingsPanel } from './WorldSettingsPanel';
 import { AnalysisCatalogPanel } from './AnalysisCatalogPanel';
+import { KnowledgePanel } from './KnowledgePanel';
 import {
   resolveSettingsRoute,
   type CapabilitiesSubTab,
@@ -625,11 +626,13 @@ export function UnifiedSettingsModal({
   );
   const [draft, setDraft] = useState<GatewaySettings>(settings);
   const [showAnalyses, setShowAnalyses] = useState(surface === 'assets' && initialAssetSection === 'analyses');
+  const [showKnowledge, setShowKnowledge] = useState(false);
 
   const navigateTo = (tab: SettingsModalTab) => {
     const route = resolveSettingsRoute(tab);
     if (surface === 'assets') {
       setShowAnalyses(false);
+      setShowKnowledge(false);
       if (route.group === 'world') {
         setActiveGroup('world');
         return;
@@ -696,8 +699,10 @@ export function UnifiedSettingsModal({
   const wasOpenRef = useRef(false);
   useEffect(() => {
     if (open && !wasOpenRef.current) {
-      if (surface === 'assets' && initialAssetSection === 'analyses') setShowAnalyses(true);
-      else navigateTo(initialTab);
+      if (surface === 'assets' && initialAssetSection === 'analyses') {
+        setShowAnalyses(true);
+        setShowKnowledge(false);
+      } else navigateTo(initialTab);
       setDraft(settings);
       setFeedback(null);
       setKeyDrafts({});
@@ -1223,7 +1228,10 @@ export function UnifiedSettingsModal({
               type="button"
               role="tab"
               aria-selected={showAnalyses}
-              onClick={() => setShowAnalyses(true)}
+              onClick={() => {
+                setShowAnalyses(true);
+                setShowKnowledge(false);
+              }}
               data-testid="asset-tab-analyses"
               className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
                 showAnalyses
@@ -1258,15 +1266,16 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               role="tab"
-              aria-selected={!showAnalyses && activeGroup === 'capabilities'}
+              aria-selected={!showAnalyses && !showKnowledge && activeGroup === 'capabilities'}
               onClick={() => {
                 setShowAnalyses(false);
+                setShowKnowledge(false);
                 setActiveGroup('capabilities');
                 if (surface === 'settings') setCapabilitiesSubTab('advanced');
               }}
               data-testid="settings-tab-capabilities"
               className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                !showAnalyses && activeGroup === 'capabilities'
+                !showAnalyses && !showKnowledge && activeGroup === 'capabilities'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
@@ -1303,20 +1312,40 @@ export function UnifiedSettingsModal({
             <button
               type="button"
               role="tab"
-              aria-selected={!showAnalyses && activeGroup === 'world'}
+              aria-selected={!showAnalyses && !showKnowledge && activeGroup === 'world'}
               onClick={() => {
                 setShowAnalyses(false);
+                setShowKnowledge(false);
                 setActiveGroup('world');
               }}
               data-testid="settings-tab-world"
               className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
-                !showAnalyses && activeGroup === 'world'
+                !showAnalyses && !showKnowledge && activeGroup === 'world'
                   ? 'border-blue-600 text-blue-700'
                   : 'border-transparent text-slate-600 hover:text-slate-900'
               }`}
             >
               <Globe className="w-3.5 h-3.5" strokeWidth={1.5} />
               <span>接入管理</span>
+            </button>
+            )}
+            {surface === 'assets' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={showKnowledge}
+              onClick={() => {
+                setShowAnalyses(false);
+                setShowKnowledge(true);
+              }}
+              data-testid="asset-tab-knowledge"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                showKnowledge
+                  ? 'border-blue-600 text-blue-700'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <span>知识采集</span>
             </button>
             )}
           </div>
@@ -1327,7 +1356,8 @@ export function UnifiedSettingsModal({
           {surface === 'assets' && showAnalyses && onStartAnalysis && (
             <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} />
           )}
-          <div className={surface === 'assets' && showAnalyses ? 'hidden' : 'contents'}>
+          {surface === 'assets' && showKnowledge && <KnowledgePanel />}
+          <div className={surface === 'assets' && (showAnalyses || showKnowledge) ? 'hidden' : 'contents'}>
           {/* Secondary segmented nav */}
           {activeGroup === 'models' && (
             <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
