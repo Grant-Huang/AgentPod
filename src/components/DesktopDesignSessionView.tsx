@@ -92,7 +92,7 @@ export function DesktopDesignSessionView({
   const anyGenerating = isRunning || rounds.some((r) => r.status === 'streaming');
   const config: DesktopDesignConfig = session.desktopDesignConfig ?? {};
 
-  const [promptInput, setPromptInput] = useState('');
+  const [promptInput, setPromptInput] = useState(() => turns.length ? '' : config.initialRequest ?? '');
   // 右侧预览面板：用户点选的版本（null=跟随最新）；窄屏下的分段；工作区够不够宽放下两栏
   const [pickedId, setPickedId] = useState<string | null>(null);
   const [narrowTab, setNarrowTab] = useState<'chat' | 'preview'>('chat');

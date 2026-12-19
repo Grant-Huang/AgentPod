@@ -71,7 +71,7 @@ export function arrange(
   if (!manual && (!previous.length || reset))
     remaining.sort((a, b) => a.priority - b.priority || a.group.localeCompare(b.group, 'zh'));
   for (const i of remaining) {
-    const w = input.length === 1 ? columns : Math.min(columns, Math.max(i.min, i.width));
+    const w = input.length === 1 && !manual ? columns : Math.min(columns, Math.max(i.min, i.width));
     if (!Number.isInteger(w) || w < 1) throw Error('无效宽度');
     outer: for (let y = 0; ; y++)
       for (let x = 0; x <= columns - w; x++) {

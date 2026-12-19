@@ -1,3 +1,4 @@
+import { desktopIntent, type LayoutCommand } from '../shared/desktopIntent';
 import { CorrectionAction } from './CorrectionAction';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
@@ -45,7 +46,8 @@ interface DesktopFloatingChatProps {
   onStopDesktopChat: (session: ChatSession) => void;
   onUploadDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDocument: (sessionId: string, docId: string) => void;
-  onStartDesignSession: (desktop: OperationsDesktop) => void;
+  onStartDesignSession: (desktop: OperationsDesktop, request?: string) => void;
+  onLayoutRequest?: (command: LayoutCommand) => string;
 }
 
 interface DockPosition {
@@ -103,6 +105,7 @@ export function DesktopFloatingChat({
   onUploadDocuments,
   onRemoveDocument,
   onStartDesignSession,
+  onLayoutRequest,
 }: DesktopFloatingChatProps) {
   const [composerInput, setComposerInput] = useState('');
   const [position, setPosition] = useState<DockPosition | null>(null);
@@ -304,9 +307,23 @@ export function DesktopFloatingChat({
     }
   };
 
+  const [layoutNotice,setLayoutNotice]=useState('');
+  useEffect(()=>setLayoutNotice(''),[desktop.id]);
   const sendPrompt = async (rawText: string) => {
     const text = rawText.trim();
     if (!text || chatBusy) return;
+    const intent=desktopIntent(text);
+    setLayoutNotice('');
+    if(intent==='design'){
+      onStartDesignSession(desktop,text);
+      return;
+    }
+    if(intent!=='chat'){
+      const notice=intent==='clarify'?'请指定操作和唯一组件标题，例如“放大趋势图”。':onLayoutRequest?.(intent) ?? '当前没有可编辑草稿';
+      setLayoutNotice(notice);
+      if(!notice)setComposerInput('');
+      return;
+    }
     const targetSession = activeDesktopSession ?? onCreateDesktopSession(desktop);
     setComposerInput('');
     if (!isExpanded) {
@@ -717,6 +734,7 @@ export function DesktopFloatingChat({
         }}
         className={`shrink-0 px-3.5 pt-2 pb-2.5 ${isExpanded ? 'border-t border-slate-100' : 'border-t border-slate-100/80'}`}
       >
+        <p role="status" className="text-xs text-slate-500">运行版 · {desktop.name} · 布局仅调整组件草稿 {layoutNotice}</p>
         {(attachedWorkbook || attachedDocs.length > 0) && (
           <div className="flex flex-wrap items-center gap-1.5 pb-2 text-[11px]">
             {attachedWorkbook && (

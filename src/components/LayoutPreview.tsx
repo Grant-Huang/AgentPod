@@ -1,3 +1,4 @@
+import { layoutCommand, type LayoutCommand } from "../shared/desktopIntent";
 import { useEffect, useState } from "react";
 import {
   arrange,
@@ -13,10 +14,12 @@ export function LayoutPreview({
   draft,
   close,
   manage,
+  command,
 }: {
   draft: ComponentDraft;
   close: () => void;
   manage: () => void;
+  command?: LayoutCommand;
 }) {
   const [cols, setCols] = useState(() => widthOf(window.innerWidth));
   useEffect(() => {
@@ -29,6 +32,7 @@ export function LayoutPreview({
   return (
     <Canvas
       manage={manage}
+      command={command}
       key={cols}
       cols={cols}
       draft={draft}
@@ -42,11 +46,13 @@ function Canvas({
   cols,
   close,
   manage,
+  command,
 }: {
   draft: ComponentDraft;
   cols: Columns;
   close: () => void;
   manage: () => void;
+  command?: LayoutCommand;
 }) {
   const key = JSON.stringify([
     "agentpod_layout_v1",
@@ -72,10 +78,25 @@ function Canvas({
       };
     }
   });
-  const [tiles, setTiles] = useState(initial.tiles);
-  const [past, setPast] = useState<Tile[][]>([]);
+  const [requested] = useState(() => {
+    if (!command || initial.error) return initial;
+    try {
+      const target = draft.items.filter((i) => i.title === command.title);
+      if (target.length !== 1) throw Error("请指定唯一组件");
+      return {
+        tiles: layoutCommand(command, target[0].id, input, cols, initial.tiles),
+        error: "",
+      };
+    } catch (e) {
+      return { ...initial, error: e instanceof Error ? e.message : "布局冲突" };
+    }
+  });
+  const [tiles, setTiles] = useState(requested.tiles);
+  const [past, setPast] = useState<Tile[][]>(
+    command && !requested.error ? [initial.tiles] : [],
+  );
   const [future, setFuture] = useState<Tile[][]>([]);
-  const [error, setError] = useState(initial.error);
+  const [error, setError] = useState(requested.error);
   function edit(fn: () => Tile[]) {
     try {
       const next = fn();
@@ -146,7 +167,9 @@ function Canvas({
       data-testid="layout-preview"
     >
       <header className="sticky top-0 z-10 flex flex-wrap items-center gap-3 border-b bg-white p-4 [&_button:disabled]:opacity-40">
-        <strong className="mr-auto">布局预览 · 尚未应用</strong>
+        <strong className="mr-auto">
+          布局预览 · 尚未应用 {command && command.action + command.title}
+        </strong>
         <button onClick={manage}>管理组件</button>
         <button onClick={() => edit(() => arrange(input, cols, tiles, true))}>
           重新排列全部

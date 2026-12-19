@@ -89,6 +89,7 @@ export interface DesktopManifest {
 }
 
 export interface DesktopVersion {
+  activation?: { key: string; fingerprint: string };
   id: string;
   versionNumber: number;
   status: 'draft' | 'solidified';
@@ -168,6 +169,7 @@ export interface DesktopSummary {
  * 设计模型统一使用全局重推理档。旧会话里残留的 name/category/worldIds/endpoint 字段不再被读取。
  */
 export interface DesktopDesignConfig {
+  initialRequest?: string;
   /** 若绑定已有桌面，则为重设计会话 */
   targetDesktopId?: string;
   targetDesktopName?: string;
@@ -223,6 +225,7 @@ export interface DesktopDesignTurn {
 }
 
 export interface DesktopDesignRound {
+  baseActiveVersionId?: string | null;
   id: string;
   createdAt: string;
   /** 本版的需求说明：生成时取规格的目标 */

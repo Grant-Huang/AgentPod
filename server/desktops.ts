@@ -235,7 +235,13 @@ export class DesktopStore {
     return desktop ? structuredClone(desktop) : null;
   }
 
+  findActivation(key: string) {
+    const desktop = this.desktops.find(d => d.versions.some(v => v.activation?.key === key));
+    return desktop && structuredClone(desktop);
+  }
+
   private buildActive(input: {
+    activation?: DesktopVersion['activation'];
     name: string;
     description: string;
     category: DesktopCategory;
@@ -260,6 +266,7 @@ export class DesktopStore {
       prompt: input.prompt,
       html: input.html,
       manifest: structuredClone(input.manifest),
+      ...(input.activation ? { activation: input.activation } : {}),
       createdAt: now,
       solidifiedAt: now,
     };
@@ -295,7 +302,7 @@ export class DesktopStore {
    */
   replaceActive(
     desktopId: string,
-    input: { html: string; manifest: DesktopManifest; summary: string; prompt: string; versionNumber?: number },
+    input: { activation?: DesktopVersion['activation']; html: string; manifest: DesktopManifest; summary: string; prompt: string; versionNumber?: number },
     opts?: { title?: string; star?: boolean; previousBehavior?: DesktopSolidifyPreviousBehavior; metadata?: DesktopPatch },
   ): {
     desktop: OperationsDesktop;
@@ -348,6 +355,7 @@ export class DesktopStore {
       prompt: input.prompt,
       html: input.html,
       manifest: structuredClone(input.manifest),
+      ...(input.activation ? { activation: input.activation } : {}),
       createdAt: now,
       solidifiedAt: now,
     };

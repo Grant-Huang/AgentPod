@@ -3114,9 +3114,9 @@ export default function App() {
     return sess;
   };
 
-  const handleStartDesignSession = (targetDesktop?: OperationsDesktop) => {
+  const handleStartDesignSession = (targetDesktop?: OperationsDesktop, initialRequest?: string) => {
     const config: DesktopDesignConfig = targetDesktop
-      ? { targetDesktopId: targetDesktop.id, targetDesktopName: targetDesktop.name }
+      ? { initialRequest, targetDesktopId: targetDesktop.id, targetDesktopName: targetDesktop.name }
       : {};
 
     const sess: ChatSession = {
@@ -3201,6 +3201,7 @@ export default function App() {
     const targetDetail = config.targetDesktopId ? desktopDetails[config.targetDesktopId] : undefined;
     const baseMaxVersion = targetDetail ? Math.max(0, ...targetDetail.versions.map((v) => v.versionNumber)) : 0;
     const newRound: DesktopDesignRound = {
+      baseActiveVersionId: targetDetail?.activeVersionId,
       id: roundId,
       createdAt: new Date().toISOString(),
       prompt,
@@ -3548,6 +3549,8 @@ export default function App() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         targetDesktopId,
+        baseActiveVersionId: round.baseActiveVersionId,
+        activationKey: round.id,
         name,
         description: candidate.description,
         category: candidate.category,
@@ -3644,7 +3647,7 @@ export default function App() {
       : 'ready';
 
   const draftState = useComponentDraft(activeRuntimeDesktopId || '', sidebarMode === 'desktop');
-  const [previewLayout,setPreviewLayout]=useState(false);
+  const [previewLayout,setPreviewLayout]=useState<boolean | import('./shared/desktopIntent').LayoutCommand>(false);
   const [showDraft,setShowDraft]=useState(false);
   const draftCount=draftState.draft?.items.length??0;
   useEffect(()=>{
@@ -3808,7 +3811,7 @@ export default function App() {
       />
 
       {sidebarMode==='desktop' && activeRuntimeDesktopId && draftCount>0 && <button className="fixed top-16 right-5 z-30 bg-white shadow rounded-lg px-3 py-2 text-sm" onClick={()=>setShowDraft(true)}>有 {draftCount} 项待加入</button>}
-      {previewLayout && draftState.draft && <LayoutPreview manage={()=>{setPreviewLayout(false);setShowDraft(true)}} draft={draftState.draft} close={()=>setPreviewLayout(false)}/>}
+      {previewLayout && draftState.draft && <LayoutPreview command={typeof previewLayout==='object'?previewLayout:undefined} manage={()=>{setPreviewLayout(false);setShowDraft(true)}} draft={draftState.draft} close={()=>setPreviewLayout(false)}/>}
       {showDraft && <DraftList preview={()=>{setShowDraft(false);setPreviewLayout(true)}} state={draftState} close={()=>setShowDraft(false)}/>}
       {/* Right Column: Full-height Operations Desktop OR Conversation Workspace */}
       {sidebarMode === 'desktop' ? (
@@ -3862,6 +3865,13 @@ export default function App() {
               prev.map((t) => (getDesktopTabKey(t) === tabKey ? { ...t, needsRefresh: false } : t))
             )
           }
+          onLayoutRequest={command=>{
+            const draft=draftState.draft;
+            if (!draft || draft.stale || draft.base!==desktopDetails[draft.target]?.activeVersionId) return '请重新核对目标桌面及草稿版本';
+            if (draft.items.filter(i=>i.title===command.title).length!==1) return '请提供草稿中的唯一完整标题，原桌面未修改';
+            setPreviewLayout(command);
+            return '';
+          }}
           onStartDesignSession={handleStartDesignSession}
           onUpdateDesignConfig={handleUpdateDesignConfig}
           onSubmitDesignMessage={handleSubmitDesignMessage}

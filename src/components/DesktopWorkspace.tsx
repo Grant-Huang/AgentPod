@@ -69,7 +69,8 @@ interface DesktopWorkspaceProps {
     opts?: { params?: Record<string, string | number | boolean>; sourceDesktop?: DesktopSummary },
   ) => void;
   onClearTabRefresh: (tabKey: string) => void;
-  onStartDesignSession: (targetDesktop?: OperationsDesktop) => void;
+  onStartDesignSession: (targetDesktop?: OperationsDesktop, request?: string) => void;
+  onLayoutRequest?: (command: import('../shared/desktopIntent').LayoutCommand) => string;
   onUpdateDesignConfig: (sessionId: string, next: DesktopDesignConfig) => void;
   /** 设计会话提交一条发言（规格对话，不生成页面） */
   onSubmitDesignMessage: (sessionId: string, text: string) => void;
@@ -125,6 +126,7 @@ export function DesktopWorkspace({
   onOpenDesktopTab,
   onClearTabRefresh,
   onStartDesignSession,
+  onLayoutRequest,
   onUpdateDesignConfig,
   onSubmitDesignMessage,
   onGenerateDesign,
@@ -665,6 +667,7 @@ export function DesktopWorkspace({
 
               {!sourceInspectOpen && (
                 <DesktopFloatingChat
+                  onLayoutRequest={onLayoutRequest}
                   desktop={activeDesktop}
                   containerRef={canvasContainerRef}
                   desktopSessions={desktopSessions}

@@ -3,6 +3,7 @@ import { desktopTelemetry, traceStage } from './observability.ts';
 /**
  * 制造运营工作桌面 Express 路由（挂载在 /api/desktops，位于 auth.guard 之后）。
  */
+import { createHash } from 'node:crypto';
 import express from 'express';
 import {
   computeManifestDiff,
@@ -382,8 +383,34 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       manifest.blocks = spec.blocks;
       checkPreviewEvidence(req.body?.previewEvidence, { html, spec, manifest, readiness });
 
+      // All asynchronous checks precede this synchronous compare-and-commit section.
+      const key = req.body.activationKey;
+      if (key !== undefined && (typeof key !== 'string' || !key.trim() || key.length > 128)) {
+        return void res.status(400).json({ error: '启用编号无效' });
+      }
+      const base = req.body.baseActiveVersionId;
+      const activation = key ? {
+        key,
+        fingerprint: createHash('sha256').update(JSON.stringify([
+          targetDesktopId, base, html, req.body.manifest, spec, prompt, summary, versionNumber,
+          previousBehavior, title, star, category, req.body.name, req.body.description,
+        ])).digest('hex'),
+      } : undefined;
+      const prior = activation && store().findActivation(activation.key);
+      if (prior && activation) {
+        const version = prior.versions.find(v => v.id === prior.activeVersionId);
+        if (prior.archived || version?.activation?.fingerprint !== activation.fingerprint) {
+          return void res.status(409).json({ code: 'ACTIVATION_CONFLICT', error: '候选已变化，请重新预览' });
+        }
+        return void res.json({ desktop: prior, summary: toDesktopSummary(prior), version,
+          replayed: true, diff: computeManifestDiff(version.manifest, version.manifest),
+          archivedCount: store().listArchived().length });
+      }
       if (targetDesktopId) {
         const existing = store().get(targetDesktopId);
+        if (existing && (existing.archived || existing.activeVersionId !== base)) {
+          return void res.status(409).json({ code: 'STALE_BASE', error: '原桌面版本已变化，请保留草稿并重新预览' });
+        }
         if (!existing) return void res.status(404).json({ error: '目标工作桌面不存在' });
         const metadata = typeof req.body?.name === 'string' && req.body.name.trim() && req.body.name.trim() !== existing.name
           ? {
@@ -394,7 +421,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
           : undefined;
         const { desktop, version, diff, archivedDesktop } = store().replaceActive(
           targetDesktopId,
-          { html, manifest, summary: summary || 'G-UI 设计迭代固化', prompt, versionNumber },
+          { activation, html, manifest, summary: summary || 'G-UI 设计迭代固化', prompt, versionNumber },
           { title, star, previousBehavior, metadata },
         );
         return void res.json({
@@ -414,6 +441,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
           : prompt.slice(0, 80);
 
       const desktop = store().createActive({
+        activation,
         name,
         description,
         category,
