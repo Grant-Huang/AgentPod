@@ -2,32 +2,59 @@
  * 路由日志：记录每条消息的路由结果与耗时，支撑验收指标
  *（普通问答不启动 Pi、简单请求一次模型调用、首字/确认延迟等）。
  */
+import fs from 'node:fs';
+import path from 'node:path';
 import type { RouteLogEntry, RouteTarget } from '../../src/shared/types.ts';
 
 const MAX = 1000;
+const configured = process.env.AGENTPOD_ROUTE_LOG_FILE;
+const file = configured === '' ? null : configured ?? path.resolve('.agentpod_routes.json');
 const entries: RouteLogEntry[] = [];
+
+if (file) {
+  try {
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    if (data.version !== 1 || !Array.isArray(data.entries)) throw new Error('invalid format');
+    entries.push(...data.entries.slice(-MAX).filter((e: RouteLogEntry) =>
+      e && ['complete', 'native', 'pi'].includes(e.target) && typeof e.at === 'string' && typeof e.messageId === 'string'));
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[route] 无法读取路由记录');
+  }
+}
+
+function persist(): void {
+  if (!file) return;
+  const tmp = `${file}.${process.pid}.tmp`;
+  try {
+    fs.writeFileSync(tmp, JSON.stringify({ version: 1, entries }), { mode: 0o600 });
+    fs.renameSync(tmp, file);
+  } catch {
+    console.warn('[route] 保存路由记录失败');
+  }
+}
+
+function print(event: string, entry: RouteLogEntry): void {
+  console.info(JSON.stringify({ event, ...entry }));
+}
 
 export function logRoute(entry: RouteLogEntry): void {
   entries.push(entry);
   if (entries.length > MAX) entries.splice(0, entries.length - MAX);
-  console.log(
-    `[route] conv=${entry.conversationId} msg=${entry.messageId} -> ${entry.target} (${entry.source}) ` +
-      `routeMs=${entry.routeMs} firstOutputMs=${entry.firstOutputMs ?? '-'} calls=${entry.modelCalls} :: ${entry.reason}`
-  );
+  persist();
+  print('route.decision', entry);
 }
 
-/** 事后补充（如任务完成后的总耗时与 Token） */
-export function patchRoute(messageId: string, patch: Partial<RouteLogEntry>): void {
-  for (let i = entries.length - 1; i >= 0; i--) {
-    if (entries[i].messageId === messageId) {
-      Object.assign(entries[i], patch);
-      return;
-    }
-  }
+export function patchRoute(taskId: string, patch: Partial<RouteLogEntry>): void {
+  const entry = entries.slice().reverse().find((e) => e.taskId === taskId);
+  if (!entry) return;
+  Object.assign(entry, patch);
+  persist();
+  if (patch.endedAt) print('route.result', entry);
 }
 
-export function getRouteLog(limit = 100): RouteLogEntry[] {
-  return entries.slice(-limit).reverse();
+export function getRouteLog(limit = 100, traceId?: string): RouteLogEntry[] {
+  const selected = traceId ? entries.filter((entry) => entry.traceId === traceId) : entries;
+  return selected.slice(-Math.max(1, limit)).reverse();
 }
 
 export function getRouteStats() {
@@ -63,7 +90,7 @@ export function getRouteStats() {
     byTarget,
     // 验收：普通问答（complete）应恰好 1 次模型调用，且从不启动 Pi
     completeSingleCallRate: complete.length
-      ? Number((complete.filter((e) => e.modelCalls <= 1).length / complete.length).toFixed(3))
+      ? Number((complete.filter((e) => e.modelCalls === 1).length / complete.length).toFixed(3))
       : null,
     heuristicRate: entries.length
       ? Number((entries.filter((e) => e.source === 'heuristic').length / entries.length).toFixed(3))

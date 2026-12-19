@@ -1,3 +1,4 @@
+import { traceStage } from './observability.ts';
 import type { ReadEvidence } from '../src/shared/worldEvidence.ts';
 /**
  * 制造运营工作桌面存储、单激活版本管理与受控桥接执行器。
@@ -608,7 +609,7 @@ export async function invokeManifestOperation(
   }
 
   try {
-    const card = await reg.card(binding.worldId);
+    const card = await traceStage('desktop.world.card', () => reg.card(binding.worldId));
     const sourceLabel = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : binding.worldId;
 
     if (binding.mode === 'query') {
@@ -617,11 +618,11 @@ export async function invokeManifestOperation(
         if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') cleanArgs[k] = v;
       }
       const runKey = `${ledgerScope}:${req.runSessionId || 'default'}`;
-      const r = await reg.query(
+      const r = await traceStage('desktop.world.query', () => reg.query(
         binding.worldId,
         { operation: binding.operationId, arguments: cleanArgs },
         { refs: getRunLedger(reg, runKey) },
-      );
+      ));
       const op = card?.operations.find((o) => o.kind === 'query' && o.id === binding.operationId);
       return {
         status: 200,
@@ -645,10 +646,10 @@ export async function invokeManifestOperation(
         typeof rawParams.limit === 'number' && Number.isFinite(rawParams.limit)
           ? Math.min(Math.max(1, Math.trunc(rawParams.limit)), 100)
           : 20;
-      const r = await reg.observe(binding.worldId, {
+      const r = await traceStage('desktop.world.observe', () => reg.observe(binding.worldId, {
         selection: { type: objectType, ...(binding.mode === 'observe_get' ? { id: objectId } : {}) },
         limit,
-      });
+      }));
       return {
         status: 200,
         body: {
@@ -677,7 +678,7 @@ export async function invokeManifestOperation(
       typeof rawParams.limit === 'number' && Number.isFinite(rawParams.limit)
         ? Math.min(Math.max(1, Math.trunc(rawParams.limit)), 100)
         : 20;
-    const r = await reg.subscribe(binding.worldId, { cursor, limit });
+    const r = await traceStage('desktop.world.subscribe', () => reg.subscribe(binding.worldId, { cursor, limit }));
     return {
       status: 200,
       body: {
@@ -705,7 +706,7 @@ export async function invokeDesktopOperation(
   desktopId: string,
   req: DesktopInvokeRequest,
 ): Promise<{ status: number; body: DesktopInvokeResult }> {
-  const desktop = store.get(desktopId);
+  const desktop = await traceStage('desktop.lookup', () => store.get(desktopId));
   if (!desktop) {
     return { status: 404, body: { ok: false, code: 'NOT_FOUND', error: '工作桌面不存在' } };
   }

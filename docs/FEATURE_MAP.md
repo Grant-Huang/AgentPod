@@ -154,6 +154,7 @@
 | F-DSK-28 | #194：桌面文件落盘后发布状态；损坏原件保留；固化元数据和归档副本一起保存 | `server/desktops.ts`、`server/desktopRoutes.ts` | `tests/desktop-world-contract.test.ts` | A（写入与重命名故障、重启读回及重试） |
 | F-DSK-29 | #195、#196：引导按钮筛选与枚举控件、世界摘要约束和完整定义 | `server/desktops.ts`、`server/desktopDesigner.ts`、`server/desktopRoutes.ts` | `tests/desktop-world-contract.test.ts` | A（页面脚本、桥接、策略与参数约束）；真实部署见 T-UI-07 |
 | F-DSK-30 | 桌面顶部证据去重：来源、观测时间、时间基、成熟度由**外壳**统一显示，页面不再重复。证据条里证据相同的操作合并成一行，只有一个来源时不重复来源名；成熟度不是“已验证”时顶栏显示“数据未验证 / 原型数据”标签，悬停说明列出哪些操作、为什么、怎么看，缺失或不认识的成熟度值按“未验证”处理，不显示原始英文值。设计器提示词改为：页面不要在标题区重画这些全局信息，只在对应数据块旁提示这一块自己的缺失、截断、分页 | `src/shared/desktopEvidenceView.ts`、`src/components/DesktopCanvas.tsx`、`src/components/DesktopWorkspace.tsx`、`src/components/DesktopDesignPreviewPanel.tsx`、`server/desktopDesigner.ts` | `tests/desktop-evidence-view.test.ts` | A（纯逻辑单测）；B（真实应用 + 假世界里看过顶栏、合并与悬停说明）。**已生成的旧桌面里页面自己画的重复内容不会消失，需重设计**；新提示词是否让真实模型不再重复未验证（模型行为只能压低不能保证），归 C 级待测 |
+| F-DSK-31 | 按追踪编号串查桌面加载、画布、桥接与世界请求，记录失败和各阶段耗时 | `server/observability.ts`、`server/desktopRoutes.ts`、`src/components/DesktopCanvas.tsx` | `tests/observability.test.ts` | A（统一追踪及异常分类）；部署日志留存由运行环境控制 |
 
 ## 12. 自动测试覆盖不到的功能（汇总）
 

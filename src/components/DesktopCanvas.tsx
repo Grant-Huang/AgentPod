@@ -1,3 +1,4 @@
+import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from '../shared/desktopTelemetry';
 import { describeEvidence } from '../shared/worldEvidence';
 import { appendReadRecord, buildReadRecord, type DesktopReadRecord } from '../shared/desktopReadLog';
 import { groupEvidenceLines, normalizeMaturity, type EvidenceEntry } from '../shared/desktopEvidenceView';
@@ -23,6 +24,7 @@ import {
 
 interface DesktopCanvasProps {
   desktop: OperationsDesktop;
+  traceId?: string;
   tabState: DesktopTabState;
   /** 要渲染的版本：运行态传激活版；设计会话的候选原型传候选版本 */
   version: DesktopVersion | null;
@@ -51,6 +53,7 @@ interface DesktopCanvasProps {
 
 export function DesktopCanvas({
   desktop,
+  traceId,
   tabState,
   version,
   previewManifest,
@@ -123,6 +126,21 @@ export function DesktopCanvas({
 
   useEffect(() => { setNotice(''); }, [desktop.id, targetVersion?.id, viewMode]);
 
+  const canvasTraceId = useMemo(() => traceId ?? newDesktopTraceId(), [traceId, bridgeToken]);
+  const canvasStartedAt = useMemo(() => performance.now(), [bridgeToken]);
+  const canvasDone = useRef<number | null>(null);
+  const lastScriptReport = useRef<number | null>(null);
+  const [diagnostic, setDiagnostic] = useState<{ traceId: string; message: string } | null>(null);
+  useEffect(() => {
+    if (!targetVersion) return;
+    const timer = window.setTimeout(() => {
+      if (canvasDone.current === canvasStartedAt) return;
+      reportDesktopStage(canvasTraceId, 'canvas_timeout', canvasStartedAt);
+      setDiagnostic({ traceId: canvasTraceId, message: '桌面页面加载超时' });
+    }, 15_000);
+    return () => window.clearTimeout(timer);
+  }, [canvasTraceId, canvasStartedAt, targetVersion]);
+
   // 初始挂载参数快照（后续变化通过 params_changed 增量推送，不重装整个 iframe）
   const initialParamsRef = useRef(tabState.params ?? {});
   useEffect(() => {
@@ -186,10 +204,22 @@ export function DesktopCanvas({
         return;
       }
       if (msg.type === 'runtime_error') {
+        if (lastScriptReport.current !== canvasStartedAt) {
+          lastScriptReport.current = canvasStartedAt;
+          reportDesktopStage(canvasTraceId, 'script_error', canvasStartedAt);
+        }
+        setDiagnostic({ traceId: canvasTraceId, message: '桌面脚本运行异常' });
         if (typeof msg.message === 'string' && msg.message) onRuntimeError?.(msg.message);
         return;
       }
+      if (msg.type === 'invoke_timeout') {
+        const elapsed = typeof msg.durationMs === 'number' && Number.isFinite(msg.durationMs) ? msg.durationMs : 30_000;
+        reportDesktopStage(canvasTraceId, 'bridge_timeout', performance.now() - elapsed);
+        setDiagnostic({ traceId: canvasTraceId, message: '桌面桥接响应超时' });
+        return;
+      }
       if (msg.type === 'invoke') {
+        const invokeStartedAt = performance.now();
         const bindingId = typeof msg.payload?.bindingId === 'string' ? msg.payload.bindingId : '';
         try {
           const url = previewManifest
@@ -210,7 +240,7 @@ export function DesktopCanvas({
           const post = async () => {
             const res = await fetch(url, {
               method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
+              headers: { 'Content-Type': 'application/json', [DESKTOP_TRACE_HEADER]: canvasTraceId },
               body: JSON.stringify(payload),
             });
             return (await res.json()) as DesktopInvokeResult;
@@ -279,8 +309,14 @@ export function DesktopCanvas({
             timeBasesRef.current = timeBasesRef.current.filter((item) => item.worldId !== data.worldId);
             onStatusUpdate({ timeBases: timeBasesRef.current });
           }
+          if (data.ok) setDiagnostic(null);
+          else if (data.code !== DESKTOP_WRITE_NOT_ENABLED_CODE) setDiagnostic({
+            traceId: canvasTraceId, message: data.error || '桌面读取失败',
+          });
           reply(msg.reqId, data);
         } catch {
+          reportDesktopStage(canvasTraceId, 'bridge_network', invokeStartedAt);
+          setDiagnostic({ traceId: canvasTraceId, message: '无法连接 AgentPod 桥接接口' });
           reply(msg.reqId, { ok: false, code: 'NETWORK_ERROR', error: '无法连接 AgentPod 桥接接口' });
         }
         return;
@@ -314,6 +350,8 @@ export function DesktopCanvas({
     return () => window.removeEventListener('message', onMessage);
   }, [
     bridgeToken,
+    canvasTraceId,
+    canvasStartedAt,
     desktop.id,
     viewMode,
     previewManifest,
@@ -360,7 +398,16 @@ export function DesktopCanvas({
           {groupEvidenceLines(Object.values(evidence)).map((line) => <div key={line}>{line}</div>)}
         </div>
       )}
+      {diagnostic?.traceId === canvasTraceId && (
+        <div role="status" className="px-3 py-1 text-xs bg-amber-50 text-amber-900">
+          {diagnostic.message}（追踪编号：{canvasTraceId}）
+        </div>
+      )}
       <iframe
+        onLoad={() => {
+          canvasDone.current = canvasStartedAt;
+          reportDesktopStage(canvasTraceId, 'canvas_ready', canvasStartedAt);
+        }}
         ref={iframeRef}
         key={bridgeToken}
         title={desktop.name}

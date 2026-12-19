@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { traceHttp } from './server/observability.ts';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
@@ -62,6 +63,7 @@ async function startServer() {
     next();
   });
 
+  app.use(traceHttp);
   app.use(express.json({ limit: '4mb' }));
 
   app.get('/api/health', (req, res) => {

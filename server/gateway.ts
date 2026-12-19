@@ -1,3 +1,4 @@
+import { errorOutcome, recordStage, traceStage } from './observability.ts';
 import fs from 'fs';
 import path from 'path';
 import {
@@ -1387,7 +1388,7 @@ const modelFirstByteMs = (): number => envMs('AGENTPOD_MODEL_FIRST_BYTE_MS', 120
 /** 之后两个数据块之间的空闲上限（毫秒）；0 表示不限 */
 const modelIdleMs = (): number => envMs('AGENTPOD_MODEL_IDLE_MS', 60_000);
 
-export async function invokeGatewayModel(params: {
+interface GatewayInvokeParams {
   endpoint: ModelEndpointConfig;
   tier: 'lightweight' | 'escalation';
   systemInstruction: string;
@@ -1416,7 +1417,15 @@ export async function invokeGatewayModel(params: {
    * 调用被总超时或用户中止时，调用方可以据此说明当时是“没有任何数据”还是“一直有数据但太慢”。
    */
   progress?: StreamProgress;
-}): Promise<GatewayTurnResponse> {
+}
+
+export function invokeGatewayModel(params: GatewayInvokeParams): Promise<GatewayTurnResponse> {
+  const { provider, modelId } = params.endpoint;
+  return traceStage('model.call', () => callGatewayModel(params), { provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
+      modelId: /^[a-zA-Z0-9_./:@-]{1,160}$/.test(modelId) ? modelId : undefined, tier: params.tier });
+}
+
+async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTurnResponse> {
   const signal = params.signal;
   const {
     endpoint,
@@ -1583,8 +1592,14 @@ export async function invokeGatewayModel(params: {
   let res: Response;
   let errText = '';
   let data: ChatCompletionData | undefined;
+  let requestNumber = 0;
+  let sentAt = 0;
+  let firstChunk = false;
   try {
   for (let attempt = 0; ; attempt++) {
+    sentAt = performance.now();
+    firstChunk = false;
+    requestNumber++;
     guard.arm(modelFirstByteMs(), 'first_byte');
     if (params.progress) {
       // 每次发出请求都重新开始记（429 重试、关闭流式重试都算新的一次）
@@ -1618,11 +1633,19 @@ export async function invokeGatewayModel(params: {
     if (res.ok) {
       // 服务端忽略了 stream、直接回 JSON 的情况照旧按一次性响应处理（对外部服务的容错）
       if (useStream && (res.headers.get('content-type') || '').includes('text/event-stream')) {
-        data = await readChatCompletionStream(res, () => guard.arm(modelIdleMs(), 'idle'), params.progress);
+        data = await readChatCompletionStream(res, () => {
+          if (!firstChunk) {
+            recordStage('model.first_chunk', sentAt, 'ok', { attempt: requestNumber });
+            firstChunk = true;
+          }
+          guard.arm(modelIdleMs(), 'idle');
+        }, params.progress);
+        recordStage('model.response', sentAt, 'ok', { attempt: requestNumber, status: res.status });
       }
       break;
     }
 
+    recordStage('model.response', sentAt, 'error', { attempt: requestNumber, status: res.status });
     errText = await res.text().catch(() => '');
     // 个别兼容服务不认 stream / stream_options：关掉流式原地重试一次，不占 429 的重试次数
     if (useStream && (res.status === 400 || res.status === 422) && /stream/i.test(errText)) {
@@ -1646,8 +1669,11 @@ export async function invokeGatewayModel(params: {
   } catch (err) {
     // 看门狗触发的中止：转成带固定文案的网关错误；用户取消与任务总超时保持原样向上抛
     if (guard.tripped) {
+      recordStage('model.response', sentAt, 'timeout', { attempt: requestNumber, code: guard.tripped.phase === 'first_byte' ? 'FIRST_BYTE' : 'IDLE', timeoutMs: guard.tripped.waitedMs });
       throw new GatewayHttpError(`${meta.label}：${guard.tripped.message}`, { status: 504, code: 'model_idle_timeout' });
     }
+    const { outcome, code } = errorOutcome(signal?.aborted ? signal.reason : err);
+    recordStage('model.response', sentAt, outcome, { attempt: requestNumber, code });
     throw err;
   } finally {
     guard.clear();
@@ -1693,6 +1719,7 @@ export async function invokeGatewayModel(params: {
     usage?: ChatCompletionData['usage'];
   });
 
+  if (!data) recordStage('model.response', sentAt, 'ok', { attempt: requestNumber, status: res.status });
   const msg = finalData.choices?.[0]?.message;
   const toolCalls: UnifiedToolCall[] = [];
   if (msg?.tool_calls && Array.isArray(msg.tool_calls)) {

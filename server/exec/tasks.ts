@@ -1,3 +1,4 @@
+import { errorOutcome, traceStage, withTrace } from '../observability.ts';
 /**
  * TaskManager：Execution 层。
  *
@@ -40,6 +41,7 @@ const newId = (prefix: string) =>
   `${prefix}_${Date.now().toString(36)}${(idCounter++).toString(36)}${Math.random().toString(36).slice(2, 6)}`;
 
 export interface CreateTaskParams {
+  traceId?: string;
   conversationId: string;
   messageId: string;
   prompt: string;
@@ -90,6 +92,13 @@ interface PersistedEntry {
 /** 任务路由为生成文件、却没有任何文件产出时的失败原因（会展示给用户） */
 export const ARTIFACT_MISSING_MESSAGE =
   '本次要求生成文件，但模型没有真正产出文件（未成功调用 create_artifact）。回复正文里的代码块、排版说明或下载链接都不是可下载的产物。请重试，或换用能力更强的模型。';
+
+export function taskFailureCode(detail?: string): string {
+  if (detail === ARTIFACT_MISSING_MESSAGE) return 'ARTIFACT_MISSING';
+  if (/执行超时|没有(?:开始)?返回(?:新)?内容/.test(detail ?? '')) return 'TIMEOUT';
+  if (/预算耗尽/.test(detail ?? '')) return 'BUDGET_EXCEEDED';
+  return 'FAILED';
+}
 
 export class TaskManager {
   private tasks = new Map<string, TaskRecord>();
@@ -156,6 +165,7 @@ export class TaskManager {
     const brief = p.prompt.replace(/\s+/g, ' ').trim();
     const task: TaskRecord = {
       taskId: newId('task'),
+      traceId: p.traceId,
       conversationId: p.conversationId,
       messageId: p.messageId,
       title: brief.length > 40 ? `${brief.slice(0, 40)}…` : brief,
@@ -295,7 +305,7 @@ export class TaskManager {
       const task = this.tasks.get(id);
       if (!task || task.state !== 'queued') continue;
       this.running++;
-      this.execute(task)
+      (task.traceId ? withTrace(task.traceId, () => this.execute(task)) : this.execute(task))
         .catch((err) => {
           // execute 自身已处理所有预期错误；这里只兜底，避免未处理的 rejection
           this.finalize(task, 'failed', err instanceof Error ? err.message : String(err));
@@ -361,7 +371,16 @@ export class TaskManager {
       };
 
       try {
-        const result = await runner.run({ task, runId: run.runId, input, emit, signal: ctrl.signal, handoff });
+        const result = await traceStage('task.run', () =>
+          runner.run({ task, runId: run.runId, input, emit, signal: ctrl.signal, handoff }),
+        { tier: run.tier, runId: run.runId, taskId: task.taskId }, (response) => {
+          if (ctrl.signal.aborted) return errorOutcome(ctrl.signal.reason);
+          if (response.outcome === 'upgrade') return { outcome: 'ok', code: 'UPGRADE' };
+          const failure = sawError || (routedToArtifact && !sawArtifact ? ARTIFACT_MISSING_MESSAGE : undefined);
+          if (!failure) return { outcome: 'ok' };
+          const code = taskFailureCode(failure);
+          return { outcome: code === 'TIMEOUT' ? 'timeout' : 'error', code };
+        });
         if (isTerminalState(task.state)) return; // 已被取消
         if (result.outcome === 'upgrade') {
           run.state = 'cancelled';

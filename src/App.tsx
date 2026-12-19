@@ -43,6 +43,7 @@ import {
   UnifiedSettingsModal,
 } from './components/UnifiedSettingsModal';
 import { UserProfileModal } from './components/UserProfileModal';
+import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from './shared/desktopTelemetry';
 import { DesktopWorkspace } from './components/DesktopWorkspace';
 import { DesktopArchiveModal } from './components/DesktopArchiveModal';
 import { DesktopRemoveModal } from './components/DesktopRemoveModal';
@@ -1050,6 +1051,9 @@ export default function App() {
   const [archivedDesktopCount, setArchivedDesktopCount] = useState(0);
   const [archiveModalOpen, setArchiveModalOpen] = useState(false);
   const [removeTargetDesktop, setRemoveTargetDesktop] = useState<DesktopSummary | null>(null);
+  const desktopLoadRequests = useRef(new Map<string, string>());
+  const [desktopListFailure, setDesktopListFailure] = useState<{ traceId: string; error: string } | null>(null);
+  const [desktopLoads, setDesktopLoads] = useState<Record<string, { traceId: string; error?: string }>>({});
   const [desktopDetails, setDesktopDetails] = useState<Record<string, OperationsDesktop>>({});
   const [loadingDesktopId, setLoadingDesktopId] = useState<string | null>(null);
   const [openDesktopTabs, setOpenDesktopTabs] = useState<DesktopTabState[]>([]);
@@ -1216,34 +1220,63 @@ export default function App() {
   );
 
   const refreshDesktops = useCallback(async () => {
+    const traceId = newDesktopTraceId();
+    const startedAt = performance.now();
     try {
-      const res = await fetch('/api/desktops');
+      const res = await fetch('/api/desktops', {
+        headers: { [DESKTOP_TRACE_HEADER]: traceId },
+        signal: AbortSignal.timeout(30_000),
+      });
       const data = await res.json();
-      if (Array.isArray(data.desktops)) {
-        setDesktops(data.desktops as DesktopSummary[]);
+      if (!res.ok || !Array.isArray(data.desktops)) {
+        setDesktopListFailure({
+          traceId,
+          error: typeof data.error === 'string' ? data.error : `加载桌面列表失败（HTTP ${res.status}）`,
+        });
+        return;
       }
+      setDesktopListFailure(null);
+      setDesktops(data.desktops as DesktopSummary[]);
       if (typeof data.archivedCount === 'number') {
         setArchivedDesktopCount(data.archivedCount);
       }
-    } catch {
-      // Ignore
+    } catch (err) {
+      const timeout = err instanceof Error && err.name === 'TimeoutError';
+      reportDesktopStage(traceId, timeout ? 'load_timeout' : 'load_network', startedAt);
+      setDesktopListFailure({ traceId, error: timeout ? '加载桌面列表超时' : '无法加载桌面列表，请检查网络后重试' });
     } finally {
       setDesktopsLoaded(true);
     }
   }, []);
 
   const loadDesktopDetail = useCallback(async (desktopId: string) => {
+    const traceId = newDesktopTraceId();
+    const startedAt = performance.now();
+    desktopLoadRequests.current.set(desktopId, traceId);
+    const isLatest = () => desktopLoadRequests.current.get(desktopId) === traceId;
+    let error: string | undefined;
     setLoadingDesktopId(desktopId);
     try {
-      const res = await fetch(`/api/desktops/${encodeURIComponent(desktopId)}`);
+      const res = await fetch(`/api/desktops/${encodeURIComponent(desktopId)}`, {
+        headers: { [DESKTOP_TRACE_HEADER]: traceId },
+        signal: AbortSignal.timeout(30_000),
+      });
       const data = await res.json();
       if (res.ok && data.desktop) {
-        setDesktopDetails((prev) => ({ ...prev, [desktopId]: data.desktop as OperationsDesktop }));
+        if (isLatest()) setDesktopDetails((prev) => ({ ...prev, [desktopId]: data.desktop as OperationsDesktop }));
+      } else {
+        error = typeof data.error === 'string' ? data.error : `加载工作桌面失败（HTTP ${res.status}）`;
       }
-    } catch {
-      // Ignore
+    } catch (err) {
+      const timeout = err instanceof Error && err.name === 'TimeoutError';
+      reportDesktopStage(traceId, timeout ? 'load_timeout' : 'load_network', startedAt);
+      error = timeout ? '加载工作桌面超时' : '无法加载工作桌面，请检查网络后重试';
     } finally {
-      setLoadingDesktopId((cur) => (cur === desktopId ? null : cur));
+      if (isLatest()) {
+        desktopLoadRequests.current.delete(desktopId);
+        setDesktopLoads((previous) => ({ ...previous, [desktopId]: { traceId, error } }));
+        setLoadingDesktopId((cur) => (cur === desktopId ? null : cur));
+      }
     }
   }, []);
 
@@ -3621,6 +3654,8 @@ export default function App() {
           activeTabId={activeDesktopTabId}
           activeDesktop={activeDesktop}
           desktopDetails={desktopDetails}
+          desktopLoad={activeRuntimeDesktopId ? desktopLoads[activeRuntimeDesktopId] : undefined}
+          desktopListFailure={desktopListFailure}
           sessions={sessions}
           loadingDesktop={Boolean(activeRuntimeDesktopId && loadingDesktopId === activeRuntimeDesktopId)}
           streamingSessionIds={sidebarProps.streamingSessionIds}

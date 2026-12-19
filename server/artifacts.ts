@@ -1,3 +1,4 @@
+import { currentTraceId, traceStage } from './observability.ts';
 import crypto from 'crypto';
 import path from 'path';
 import {
@@ -255,7 +256,8 @@ export async function createArtifactFile(params: {
     let finalHtml = rawHtml;
     // 带 svgs 时：占位符替换成校验过的内联 SVG；不合格抛 SvgRejectedError，原因退给模型一次改完
     if (params.svgs && params.svgs.length > 0) {
-      const inlined = inlineSvgsIntoHtml(rawHtml, params.svgs);
+      const figures = params.svgs;
+      const inlined = await traceStage('artifact.svg.inline', () => inlineSvgsIntoHtml(rawHtml, figures), { figures: figures.length });
       finalHtml = inlined.html;
       if (inlined.warnings.length > 0) warnings = inlined.warnings;
     }
@@ -269,7 +271,7 @@ export async function createArtifactFile(params: {
   } else if (params.format === 'svg') {
     // 不是“检查一下”：解析后按白名单重建再序列化，产物里只可能有白名单内的元素和属性。
     // 不合格抛 SvgRejectedError，原因由调用方原样退给模型让它改了重试。
-    const cleaned = sanitizeSvg(content);
+    const cleaned = await traceStage('artifact.svg.validate', () => sanitizeSvg(content), { inputChars: content.length });
     finalFileName = `${baseName}.svg`;
     mimeType = 'image/svg+xml; charset=utf-8';
     previewContent = cleaned.svg;
@@ -304,6 +306,7 @@ export async function createArtifactFile(params: {
 
   const meta: GeneratedArtifact = {
     artifactId,
+    traceId: currentTraceId(),
     format: params.format,
     title: params.title,
     fileName: finalFileName,
@@ -318,7 +321,7 @@ export async function createArtifactFile(params: {
     const oldest = artifactStore.keys().next().value;
     if (oldest) artifactStore.delete(oldest);
   }
-  artifactStore.set(artifactId, { meta, buffer, mimeType });
+  await traceStage('artifact.register', () => artifactStore.set(artifactId, { meta, buffer, mimeType }), { artifactId, format: params.format, bytes: buffer.length });
 
   return meta;
 }

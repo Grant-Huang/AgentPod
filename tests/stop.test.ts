@@ -7,6 +7,7 @@ import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
 import { invokeGatewayModel } from '../server/gateway.ts';
 
 process.env.AGENTPOD_TASKS_FILE = '';
+process.env.AGENTPOD_ROUTE_LOG_FILE = '';
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 /** 假的慢速 OpenAI 兼容服务：延迟 delayMs 后才应答；记录请求是否被客户端中途断开 */

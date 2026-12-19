@@ -942,6 +942,8 @@ export function registerApiRoutes(app: express.Router): void {
   app.get('/api/artifacts/:id/download', (req, res) => {
     const artifactId = String(req.params.id || '');
     const stored = getStoredArtifact(artifactId);
+    if (/^[a-f0-9-]{36}$/i.test(artifactId)) res.locals.traceArtifactId = artifactId;
+    res.locals.originTraceId = stored?.meta.traceId;
     if (!stored) {
       res.status(404).json({ error: '文件已过期或不存在。' });
       return;
@@ -1053,7 +1055,7 @@ export function registerApiRoutes(app: express.Router): void {
   });
 
   app.get('/api/routing/log', (req, res) => {
-    res.json({ entries: getRouteLog(Math.min(500, Number(req.query.limit) || 100)) });
+    res.json({ entries: getRouteLog(Math.min(500, Number(req.query.limit) || 100), typeof req.query.traceId === 'string' ? req.query.traceId : undefined) });
   });
 
   // Streaming chat endpoint (works with or without Excel workbook; supports multi-doc context + editable contextConfig)
