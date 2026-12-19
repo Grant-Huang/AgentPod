@@ -216,7 +216,8 @@ function classifyStep(line: string): Pick<WorkflowStep, 'kind' | 'manualReason' 
   if (/写入|下发|提交工单|改写/.test(line)) return { kind: 'write' };
   if (/延期|风险/.test(line)) return { kind: 'compute', compute: 'delay_rank' };
   if (/交接|交班/.test(line)) return { kind: 'compute', compute: 'handover_summary' };
-  return { kind: 'query', query: { operation: 'shift_plan_report' } };
+  if (/当班|报工|工单|班次|计划/.test(line)) return { kind: 'query', query: { operation: 'shift_plan_report' } };
+  return { kind: 'manual', manualReason: '未识别的步骤需人工核对' };
 }
 
 function stepFromLine(line: string, index: number, kind: WorkflowSourceKind, locator: string): WorkflowStep {
@@ -267,7 +268,7 @@ function assertRunnableShape(template: WorkflowTemplate): void {
 export function extractWorkflowCandidate(input: Record<string, unknown>): { candidate: WorkflowTemplate; similar: ReturnType<typeof findSimilarWorkflows> } {
   const source = input.source;
   if (source !== 'sop' && source !== 'task' && source !== 'expert') throw new Error('只支持从 SOP、成功任务或已确认专家条件提取');
-  const name = text(input.name, 'name');
+  const name = stripSecrets(text(input.name, 'name'));
   let lines: Array<{ text: string; locator: string }> = [];
   if (source === 'sop') {
     const body = text(input.text, 'text');
@@ -291,7 +292,7 @@ export function extractWorkflowCandidate(input: Record<string, unknown>): { cand
   } else {
     if (input.confirmed !== true) throw new Error('只有已确认的专家条件才能生成候选');
     const condition = text(input.condition, 'condition');
-    lines = [{ text: stripSecrets(condition), locator: text(input.locator || '专家确认', 'locator') }];
+    lines = [{ text: stripSecrets(condition), locator: stripSecrets(text(input.locator || '专家确认', 'locator')) }];
   }
   const steps = lines.map((line, index) => stepFromLine(line.text, index, source, line.locator));
   if (source === 'expert') {
@@ -483,13 +484,11 @@ export function trialWorkflow(id: string, version: number): WorkflowTemplate {
     else if (param.id === 'shift') sample.shift = 'A';
     else if (param.required) sample[param.id] = param.type === 'date' ? '2026-03-08' : '样例';
   }
-  const previous = template.status;
-  template.status = 'published';
-  saveWorkflows({ ...data, templates: data.templates.map((item) => (item.id === id && item.version === version ? template : item)) });
+  if (template.status === 'published') throw new Error('已发布版本请派生后再试跑');
   const result = runWorkflow(id, version, sample, 'trial');
   const latest = loadWorkflows();
   const current = findTemplate(latest, id, version);
-  current.status = result.status === 'completed' || result.status === 'needs_manual' ? 'trialed' : previous;
+  current.status = result.status === 'completed' || result.status === 'needs_manual' ? 'trialed' : 'candidate';
   current.trialPassed = result.status === 'completed' || result.status === 'needs_manual';
   current.fullyAutomatic = result.status === 'completed' && current.steps.every((step) => step.kind !== 'manual' && step.kind !== 'write');
   current.updatedAt = now();
@@ -504,7 +503,9 @@ export function trialWorkflow(id: string, version: number): WorkflowTemplate {
 export function publishWorkflow(id: string, version: number): WorkflowTemplate {
   const data = loadWorkflows();
   const template = findTemplate(data, id, version);
-  if (!template.trialPassed) throw new Error('试跑通过后才能审核发布');
+  if (template.status !== 'trialed' || !template.trialPassed) throw new Error('试跑通过后才能审核发布');
+  assertRunnableShape(template);
+  for (const step of template.steps) resolveStep(data, step);
   template.status = 'published';
   template.updatedAt = now();
   saveWorkflows(data);
@@ -526,7 +527,7 @@ export function deriveWorkflow(id: string, version: number, name?: string): Work
   const derived: WorkflowTemplate = {
     ...structuredClone(parent),
     version: nextVersion(data, id),
-    name: name?.trim() || `${parent.name} 派生`,
+    name: stripSecrets(name?.trim() || '') || `${parent.name} 派生`,
     status: 'candidate',
     parent: { id: parent.id, version: parent.version },
     trialPassed: false,

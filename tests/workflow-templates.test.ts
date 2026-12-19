@@ -56,7 +56,12 @@ describe('工作流模板', () => {
     const oldBrief = loadWorkflows().templates.find((item) => item.id === 'wf-handover-brief' && item.version === 1);
     assert.deepEqual(oldBrief?.dependencies, [{ templateId: 'wf-shift-check', version: 1, stepId: 'shift-check' }]);
     assert.deepEqual(publishedBrief.dependencies, [{ templateId: 'wf-shift-check', version: 1, stepId: 'shift-check' }]);
+    const waiting = deriveWorkflow('wf-handover-brief', 1);
+    trialWorkflow(waiting.id, waiting.version);
     disableWorkflow('wf-shift-check', 1);
+    assert.throws(() => publishWorkflow(waiting.id, waiting.version), /停用/);
+    assert.throws(() => publishWorkflow('wf-shift-check', 1), /试跑/);
+    assert.throws(() => trialWorkflow('wf-shift-check', 2), /派生/);
     const blocked = runWorkflow('wf-handover-brief', 1, { line: 'L1', shift: 'A', ticket: 'WO-100' });
     assert.equal(blocked.status, 'blocked');
     assert.match(blocked.reason, /已停用，不会隐式升级/);
