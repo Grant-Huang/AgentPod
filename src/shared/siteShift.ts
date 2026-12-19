@@ -61,6 +61,11 @@ export function parseSiteCalendar(raw: unknown): SiteCalendar | null {
     const shift = item as Record<string, unknown>;
     if (typeof shift.id !== 'string' || typeof shift.label !== 'string') return null;
     if (typeof shift.start !== 'string' || typeof shift.end !== 'string' || !HM.test(shift.start) || !HM.test(shift.end)) return null;
+    const start = hmToMinutes(shift.start);
+    const end = hmToMinutes(shift.end);
+    if (!shift.id.trim() || start === end || shifts.some((other) =>
+      other.id === shift.id || contains(start, hmToMinutes(other.start), hmToMinutes(other.end))
+      || contains(hmToMinutes(other.start), start, end))) return null;
     shifts.push({ id: shift.id, label: shift.label, start: shift.start, end: shift.end });
   }
   return {
@@ -138,24 +143,11 @@ export function resolveShiftWindow(siteLocal: string, calendar: SiteCalendar, ba
 }
 
 export function previousShiftWindow(current: ResolvedShiftWindow, calendar: SiteCalendar): ShiftWindow {
-  const index = calendar.shifts.findIndex((item) => item.id === current.shiftId);
+  const ordered = [...calendar.shifts].sort((a, b) => hmToMinutes(a.start) - hmToMinutes(b.start));
+  const index = ordered.findIndex((item) => item.id === current.shiftId);
   if (index < 0) return { kind: 'unavailable', reason: '当前班次不在配置里' };
-  const previous = calendar.shifts[(index + calendar.shifts.length - 1) % calendar.shifts.length];
-  const start = hmToMinutes(previous.start);
-  const end = hmToMinutes(previous.end);
-  const overnight = start > end;
-  const endDate = current.shiftDate;
-  const shiftDate = overnight ? addDays(endDate, -1) : endDate;
-  return {
-    kind: 'resolved',
-    siteId: calendar.siteId,
-    shiftId: previous.id,
-    label: previous.label,
-    shiftDate,
-    productionDate: current.productionDate,
-    startLocal: `${shiftDate}T${previous.start}:00${calendar.offset}`,
-    endLocal: `${overnight ? endDate : shiftDate}T${previous.end}:00${calendar.offset}`,
-    siteLocal: current.siteLocal,
-    basis: current.basis,
-  };
+  const previous = ordered[(index + ordered.length - 1) % ordered.length];
+  const date = index === 0 ? addDays(current.shiftDate, -1) : current.shiftDate;
+  const window = resolveShiftWindow(`${date}T${previous.start}:00${calendar.offset}`, calendar, current.basis);
+  return window.kind === 'resolved' ? { ...window, siteLocal: current.siteLocal } : window;
 }

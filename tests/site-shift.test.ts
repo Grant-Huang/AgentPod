@@ -8,6 +8,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { analysisClockNow } from '../server/world/siteCalendar.ts';
 import {
+  parseSiteCalendar,
   previousShiftWindow,
   resolveShiftWindow,
   siteLocalFromUtc,
@@ -129,4 +130,24 @@ describe('站点班次', () => {
       fs.rmSync(dir, { recursive: true, force: true });
     }
   });
+});
+
+it('上班次按钟面排序并独立计算跨年生产日和单班日期', () => {
+  for (const shifts of [[...plantA.shifts].reverse(), plantA.shifts.slice(0, 1)]) {
+    const calendar = { ...plantA, shifts };
+    const current = resolveShiftWindow('2026-01-01T06:01:00-08:00', calendar, 'configured_offset');
+    assert.ok(current.kind === 'resolved');
+    const previous = previousShiftWindow(current, calendar);
+    assert.ok(previous.kind === 'resolved');
+    assert.equal(previous.shiftId, shifts.length === 1 ? 'day' : 'night');
+    assert.equal(previous.shiftDate, '2025-12-31');
+    assert.equal(previous.productionDate, '2025-12-31');
+  }
+});
+
+it('拒绝重叠、重名和零时长班次', () => {
+  assert.ok(parseSiteCalendar(plantA));
+  for (const patch of [{ start: '05:59' }, { id: 'night' }, { end: '06:00' }]) {
+    assert.equal(parseSiteCalendar({ ...plantA, shifts: [{ ...plantA.shifts[0], ...patch }, ...plantA.shifts.slice(1)] }), null);
+  }
 });
