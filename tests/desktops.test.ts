@@ -849,9 +849,9 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
     assert.equal(sol1.status, 200);
     const createdId = sol1.body.desktop.id as string;
 
-    const sol2 = await api('POST', '/api/desktops/solidify-round', await withEvidence(baseUrl, getWorldRegistry(), {
+    const second = await withEvidence(baseUrl, getWorldRegistry(), {
       spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
-      targetDesktopId: createdId,
+      targetDesktopId: createdId, baseActiveVersionId: sol1.body.version.id, activationKey: 'second',
       name: '设计会话新建看板',
       category: 'oee',
       prompt: '第 2 轮重设计',
@@ -859,7 +859,16 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
       html: '<!DOCTYPE html><html><body>round-2</body></html>',
       manifest: previewManifest,
       previousBehavior: 'archive',
-    }));
+    });
+    const activate = (body: typeof second) => api('POST', '/api/desktops/solidify-round', body);
+    const responses = await Promise.all([activate(second), activate(second)]);
+    const [sol2, duplicate] = responses[0].body.replayed ? responses.reverse() : responses;
+    assert.equal(duplicate.body.replayed, true);
+    assert.equal(duplicate.status, 200);
+    assert.equal(duplicate.body.version.id, sol2.body.version.id);
+    const stale = await activate({...second, activationKey: 'different'});
+    assert.equal(stale.status, 409);
+    assert.equal(stale.body.code, 'STALE_BASE');
     assert.equal(sol2.status, 200);
     assert.equal(sol2.body.desktop.id, createdId);
     assert.equal(sol2.body.desktop.versions.length, 1);
@@ -869,7 +878,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
 
     const sol3 = await api('POST', '/api/desktops/solidify-round', await withEvidence(baseUrl, getWorldRegistry(), {
       spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
-      targetDesktopId: createdId,
+      targetDesktopId: createdId, baseActiveVersionId: sol2.body.version.id,
       name: '设计会话新建看板',
       category: 'oee',
       prompt: '第 3 轮重设计',

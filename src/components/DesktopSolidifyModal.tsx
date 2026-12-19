@@ -140,6 +140,19 @@ export function DesktopSolidifyModal({
             </div>
           </div>
 
+          {active && (
+            <details className="rounded-lg border border-slate-200 p-3 text-xs">
+              <summary>数据来源与字段对照 · 运行版 v{active.versionNumber} → 草稿</summary>
+              {[active, draft].map((version,index) => (
+                <div key={index} className="mt-2 break-words">
+                  <strong>{index ? '草稿' : '运行版'} · {version.manifest.worldIds.join('、') || '无来源'}</strong>
+                  {version.manifest.blocks?.length ? version.manifest.blocks.map(block => (
+                    <p key={block.id}>{block.label} · {block.worldId} / {block.operationId} · {block.path} · {block.columns?.map(c=>c.key).join('、')}</p>
+                  )) : <p>无结构化字段映射</p>}
+                </div>
+              ))}
+            </details>
+          )}
           {/* 相对原桌面权限变化 */}
           {active && (diff.addedOps.length > 0 || diff.removedOps.length > 0) && (
             <div className="space-y-1.5">
