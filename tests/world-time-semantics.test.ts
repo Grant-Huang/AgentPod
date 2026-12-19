@@ -9,7 +9,7 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { describe, it } from 'node:test';
 import { describeToday } from '../server/clock.ts';
-import { decodeDescribe, decodeObserve, decodeQuery, McpStdioCaller, McpWorldClient } from '../server/world/index.ts';
+import { decodeDescribe, decodeObserve, decodeQuery, decodeSubscribe, McpStdioCaller, McpWorldClient } from '../server/world/index.ts';
 import { WorldError } from '../server/world/errors.ts';
 import { parseTimeContext } from '../server/world/validate.ts';
 import {
@@ -17,6 +17,7 @@ import {
   checkSiteProjectionInstant,
   describeTimeColumns,
   formatInstantWithSampleOffset,
+  timeContextToWire,
 } from '../src/shared/worldTime.ts';
 import { createShiftCapacityEngine } from '../src/shared/scenarioShiftCapacityCore.js';
 
@@ -156,6 +157,59 @@ describe('time_context 分列（#244）', () => {
     );
   });
 
+  it('接受 MOM-MCP #452 的覆盖、水位及冻结站点规则', () => {
+    for (const [rule, cutoff] of [
+      ['2025b', '2026-11-01T02:00:00-08:00'],
+      ['2026e', '2026-11-01T03:00:00-07:00'],
+    ]) {
+      const time_context = {
+        version: 1, kind: 'run', legacy_as_of: 'business_cutoff',
+        business_as_of: cutoff, captured_at: '2026-12-18T20:18:11.002Z',
+        timeline_version: 'opaque-run', committed_minute: 20,
+        coverage: { kind: 'requested_window', from_minute: 0, requested_to_minute: 25, covered_to_minute: 20 },
+        watermark: { kind: 'run_commit', event_position: 8, business_position: 2 },
+        anchor: { start_utc: '2026-11-01T09:40:00Z', anchor_source: 'configured',
+          anchor_local: null, timezone_rules_version: rule, site_timezone: 'America/Vancouver',
+          calendar_version: 4, rules_status: 'frozen' },
+      };
+      const q = decodeQuery({ ...okEnv, operation: 'test.read', data: {}, truncated: false, as_of: cutoff, time_context }, 'test.read');
+      assert.equal(q.timeContext?.siteTime?.siteLocal, cutoff);
+      assert.equal(q.timeContext?.siteTime?.ruleVersion, rule);
+      assert.equal(q.timeContext?.anchor?.calendar_version, 4);
+      assert.deepEqual(q.timeContext?.watermark, time_context.watermark);
+      assert.deepEqual(timeContextToWire(q.timeContext!).coverage, time_context.coverage);
+      assert.match(describeTimeColumns(q).site, new RegExp(`规则 ${rule}`));
+    }
+    const page = decodeSubscribe({
+      ...okEnv, events: [], next_cursor: 'same', time_context: {
+        version: 1, kind: 'run', committed_minute: 20, business_as_of: null, anchor: null,
+        coverage: { kind: 'event_page', after_position: 8, through_position: 8, has_more: false },
+      },
+    });
+    assert.deepEqual(page.events, []);
+    assert.equal(page.timeContext?.businessAsOf, undefined);
+    assert.equal(describeTimeColumns(page).business, '已提交分钟 20');
+    assert.throws(() => parseTimeContext({ business_as_of: '2026-11-01T02:00:00' }), WorldError);
+    assert.throws(() => parseTimeContext({ watermark: { event_position: -1 } }), WorldError);
+    assert.throws(() => parseTimeContext({
+      site_time: { site_local: '2026-11-01T02:00:00-08:00', offset: '-07:00' },
+    }), WorldError);
+  });
+
+  it('分列历史来源的原始观测和本次读取时间', () => {
+    const q = decodeQuery({ ...okEnv, operation: 'test.read', data: {}, truncated: false,
+      as_of: '2026-01-15T16:20:00Z', time_context: {
+        version: 1, kind: 'historical_snapshot', legacy_as_of: 'source_observed',
+        source_observed_at: '2026-01-15T16:20:00Z', captured_at: '2026-12-18T20:18:11Z',
+        coverage: { kind: 'operation_scope' },
+      },
+    }, 'test.read');
+    assert.equal(q.timeContext?.watermark, undefined);
+    const columns = describeTimeColumns(q);
+    assert.match(columns.business, /来源原始观测 2026-01-15/);
+    assert.equal(columns.captured, '采集 2026-12-18T20:18:11Z');
+  });
+
   it('口径未声明时文案标明；有业务截止时不把采集当成业务新鲜度', () => {
     const undeclared = describeTimeColumns({ asOf: '2026-12-18T20:18:11Z', receivedAt: '2026-12-18T20:18:12Z' });
     assert.match(undeclared.business, /口径未声明/);
@@ -187,10 +241,12 @@ describe('站点投影不经本机 tzdb 重算（#245）', () => {
     assert.equal(checkSiteProjectionInstant('2026-11-01T03:00:00-08:00', '2026-11-01T10:00:00Z'), 'conflict');
   });
 
-  it('班次约束窗口沿用 shift.start 的偏移，不输出 Z', () => {
+  for (const [shiftEnd, expectedEnd] of [
+    ['2026-11-01T10:00:00-08:00', '2026-11-01T02:30:00-08:00'],
+    ['2026-11-01T11:00:00-07:00', '2026-11-01T10:30:00.000Z'],
+  ]) it(`班次约束使用已知偏移，跨偏移时内部时刻保留 UTC（${shiftEnd}）`, () => {
     const { computeShiftCapacity } = createShiftCapacityEngine();
     const shiftStart = '2026-11-01T02:00:00-08:00';
-    const shiftEnd = '2026-11-01T10:00:00-08:00';
     const result = computeShiftCapacity(
       {
         shift: { id: 'SHIFT-0', start: shiftStart, end: shiftEnd, timezone: 'America/Vancouver' },
@@ -211,7 +267,7 @@ describe('站点投影不经本机 tzdb 重算（#245）', () => {
     const downtime = (result.constraints || []).find((c: { code?: string; window?: { start: string } }) => c.code === 'device_downtime');
     assert.ok(downtime, '应检出设备停机约束');
     assert.match(String(downtime!.window!.start), /-08:00$/);
-    assert.ok(!String(downtime!.window!.start).endsWith('Z'));
+    assert.equal(downtime.window!.end, expectedEnd);
   });
 });
 
@@ -242,5 +298,13 @@ describe('相对日期与跨源对账（#246）', () => {
       { worldId: 'erp', businessAsOf: '2026-01-15T16:20:00Z', coverageComplete: true },
     ]);
     assert.equal(incomplete.status, 'incomparable');
+    assert.equal(assessCrossWorldReconcile([
+      { worldId: 'mes', businessAsOf: '2026-01-15T08:20:00-08:00', coverageComplete: true },
+      { worldId: 'erp', businessAsOf: '2026-01-15T16:20:00Z' },
+    ]).status, 'incomparable');
+    assert.equal(assessCrossWorldReconcile([
+      { worldId: 'mes', businessAsOf: '2026-01-15T08:20:00-08:00', coverageComplete: true },
+      { worldId: 'erp', businessAsOf: '2026-01-15T16:20:00Z', coverageComplete: true },
+    ]).status, 'comparable');
   });
 });

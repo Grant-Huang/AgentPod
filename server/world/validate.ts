@@ -3,6 +3,7 @@
  * 不符合契约一律抛 INVALID_SOURCE_RESPONSE，不猜、不补默认值（避免把坏数据当真）。
  */
 import { WorldError } from './errors.ts';
+import { readTimeContext } from '../../src/shared/worldTime.ts';
 import type {
   BindingTimeBasisMode,
   CardOperation,
@@ -56,61 +57,7 @@ function parseBinding(raw: unknown): WorldBinding {
  * 不补默认值、不从 as_of 猜测 business_as_of。
  */
 export function parseTimeContext(raw: unknown): WorldTimeContext {
-  if (!isObj(raw)) return bad('时间上下文');
-  const out: WorldTimeContext = {};
-  if (raw.timelineVersion !== undefined) {
-    if (!isStr(raw.timelineVersion) || raw.timelineVersion.length > 128) return bad('时间上下文（timeline_version）');
-    out.timelineVersion = raw.timelineVersion;
-  }
-  if (raw.committedMinute !== undefined) {
-    if (typeof raw.committedMinute !== 'number' || !Number.isFinite(raw.committedMinute)) {
-      return bad('时间上下文（committed_minute）');
-    }
-    out.committedMinute = raw.committedMinute;
-  }
-  if (raw.businessAsOf !== undefined) {
-    if (!isStr(raw.businessAsOf) || raw.businessAsOf.length > 80) return bad('时间上下文（business_as_of）');
-    out.businessAsOf = raw.businessAsOf;
-  }
-  if (raw.capturedAt !== undefined) {
-    if (!isStr(raw.capturedAt) || raw.capturedAt.length > 80) return bad('时间上下文（captured_at）');
-    out.capturedAt = raw.capturedAt;
-  }
-  if (raw.coverage !== undefined) {
-    if (!isStr(raw.coverage) || raw.coverage.length > 200) return bad('时间上下文（coverage）');
-    out.coverage = raw.coverage;
-  }
-  if (raw.siteTime !== undefined) {
-    if (!isObj(raw.siteTime)) return bad('时间上下文（site_time）');
-    const s = raw.siteTime;
-    const site: NonNullable<WorldTimeContext['siteTime']> = {};
-    if (s.siteLocal !== undefined) {
-      if (!isStr(s.siteLocal) || s.siteLocal.length > 80) return bad('时间上下文（site_local）');
-      site.siteLocal = s.siteLocal;
-    }
-    if (s.offset !== undefined) {
-      if (!isStr(s.offset) || s.offset.length > 16) return bad('时间上下文（offset）');
-      site.offset = s.offset;
-    }
-    if (s.timeZone !== undefined) {
-      if (!isStr(s.timeZone) || s.timeZone.length > 64) return bad('时间上下文（time_zone）');
-      site.timeZone = s.timeZone;
-    }
-    if (s.ruleVersion !== undefined) {
-      if (!isStr(s.ruleVersion) || s.ruleVersion.length > 64) return bad('时间上下文（rule_version）');
-      site.ruleVersion = s.ruleVersion;
-    }
-    if (Object.keys(site).length) out.siteTime = site;
-  }
-  // 有站点本地时刻且有业务 UTC 时，校验是否同一瞬间；冲突则拒收，避免本机规则覆盖来源
-  if (out.siteTime?.siteLocal && out.businessAsOf) {
-    const a = Date.parse(out.siteTime.siteLocal);
-    const b = Date.parse(out.businessAsOf);
-    if (Number.isFinite(a) && Number.isFinite(b) && a !== b) {
-      return bad('时间上下文（站点投影与业务截止不是同一瞬间）');
-    }
-  }
-  return out;
+  return readTimeContext(raw, (field) => bad(`时间上下文（${field}）`));
 }
 
 export function parseCapabilities(raw: unknown): WorldCapabilities {

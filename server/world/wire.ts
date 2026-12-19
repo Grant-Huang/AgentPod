@@ -133,27 +133,6 @@ function decodeBinding(raw: unknown): unknown {
   };
 }
 
-/** 解码 time_context；缺省不补，不从 as_of 猜测。 */
-function decodeTimeContext(raw: unknown): unknown {
-  if (!isObj(raw)) return raw;
-  const site = raw.site_time;
-  return compact({
-    timelineVersion: raw.timeline_version,
-    committedMinute: raw.committed_minute,
-    businessAsOf: raw.business_as_of,
-    capturedAt: raw.captured_at,
-    coverage: raw.coverage,
-    siteTime: isObj(site)
-      ? compact({
-          siteLocal: site.site_local,
-          offset: site.offset,
-          timeZone: site.time_zone,
-          ruleVersion: site.rule_version,
-        })
-      : site,
-  });
-}
-
 /** ignoreCard：只给一致性检查用——卡片坏了也要能读出基础能力，好让 C10 单独报告卡片问题。 */
 export function decodeDescribe(raw: unknown, opts?: { ignoreCard?: boolean }): WorldCapabilities {
   const r = unwrap(raw, WORLD_PROTOCOL_TOOLS.describe);
@@ -204,7 +183,7 @@ export function decodeObserve(raw: unknown): ObserveResult {
       clock: r.clock,
       truncated: r.truncated,
       timeBase: r.time_base,
-      ...(r.time_context !== undefined ? { timeContext: decodeTimeContext(r.time_context) } : {}),
+      ...(r.time_context !== undefined ? { timeContext: r.time_context } : {}),
     }),
   );
 }
@@ -228,7 +207,7 @@ export function decodeSubscribe(raw: unknown): SubscribeResult {
     nextCursor: r.next_cursor,
     ...(r.truncated !== undefined ? { truncated: r.truncated } : {}),
     ...(r.time_base !== undefined ? { timeBase: r.time_base } : {}),
-    ...(r.time_context !== undefined ? { timeContext: decodeTimeContext(r.time_context) } : {}),
+    ...(r.time_context !== undefined ? { timeContext: r.time_context } : {}),
   });
 }
 
@@ -245,7 +224,7 @@ export function decodeQuery(raw: unknown, expectedOperation: string): QueryResul
       data: r.data,
       asOf: r.as_of,
       truncated: r.truncated === undefined ? false : r.truncated,
-      ...(r.time_context !== undefined ? { timeContext: decodeTimeContext(r.time_context) } : {}),
+      ...(r.time_context !== undefined ? { timeContext: r.time_context } : {}),
     }),
     expectedOperation,
   );

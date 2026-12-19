@@ -137,18 +137,24 @@ export function createShiftCapacityEngine() {
     return normalizeIntervals(out);
   }
 
-  /**
-   * 把分钟偏移还原成可读的 ISO 时刻。
-   * 用班次 start 自带的固定偏移格式化（#245），禁止经本机/浏览器 IANA tzdb 重投影。
-   * sampleIso 无偏移时才退回 UTC（Z）。
-   */
-  function fmtWindow(win, shiftStartMs, sampleIso) {
-    var offsetMatch = typeof sampleIso === 'string' ? sampleIso.trim().match(/(Z|[+-]\d{2}:?\d{2})$/i) : null;
-    var offset = offsetMatch ? offsetMatch[1].toUpperCase() : 'Z';
-    if (/^[+-]\d{4}$/.test(offset)) offset = offset.slice(0, 3) + ':' + offset.slice(3);
+  /** 优先原样保留来源端点。跨偏移的内部时刻仅表示绝对 UTC 时刻。 */
+  function fmtWindow(win, shiftStartMs, shift) {
+    function offsetOf(iso) {
+      var match = typeof iso === 'string' ? iso.trim().match(/(Z|[+-]\d{2}:?\d{2})$/i) : null;
+      if (!match) return null;
+      var value = match[1].toUpperCase();
+      if (value === '+00:00' || value === '+0000') return 'Z';
+      return /^[+-]\d{4}$/.test(value) ? value.slice(0, 3) + ':' + value.slice(3) : value;
+    }
+    var endMs = Date.parse(shift.end);
+    var startOffset = offsetOf(shift.start);
+    var endOffset = offsetOf(shift.end);
     function f(m) {
       var ms = shiftStartMs + m * 60000;
-      if (offset === 'Z') return new Date(ms).toISOString();
+      if (ms === shiftStartMs && startOffset) return shift.start;
+      if (ms === endMs && endOffset) return shift.end;
+      var offset = startOffset === endOffset ? startOffset : null;
+      if (!offset || offset === 'Z') return new Date(ms).toISOString();
       var sign = offset.charAt(0) === '-' ? -1 : 1;
       var hm = offset.slice(1).split(':');
       var minutes = sign * (Number(hm[0]) * 60 + Number(hm[1] || 0));
@@ -493,12 +499,12 @@ export function createShiftCapacityEngine() {
           if (sk === 'no') constraints.push({ code: 'qualification', severity: 'infeasible', processId: u.pid, message: '人员「' + person.name + '」没有「' + prcById[u.pid].name + '」的资格' });
           if (sk === 'unknown') markUnverifiable('qualification_unverifiable', u.pid, '人员「' + person.name + '」缺少资格记录，无法核验是否可上「' + prcById[u.pid].name + '」');
           var outside = subtractIntervals([u.win], person.tl.intervals);
-          if (outside.length) constraints.push({ code: 'person_unavailable', severity: 'infeasible', processId: u.pid, window: fmtWindow(outside[0], shiftStartMs, shift.start), message: '人员「' + person.name + '」在指派时段内不可用（休息、缺勤或不在班）' });
+          if (outside.length) constraints.push({ code: 'person_unavailable', severity: 'infeasible', processId: u.pid, window: fmtWindow(outside[0], shiftStartMs, shift), message: '人员「' + person.name + '」在指派时段内不可用（休息、缺勤或不在班）' });
         });
         for (var a = 0; a < list.length; a++) {
           for (var b = a + 1; b < list.length; b++) {
             var ov = intersectIntervals([list[a].win], [list[b].win]);
-            if (ov.length) constraints.push({ code: 'person_double_booked', severity: 'infeasible', processId: list[a].pid, window: fmtWindow(ov[0], shiftStartMs, shift.start), message: '人员「' + person.name + '」在同一时段同时被安排到「' + prcById[list[a].pid].name + '」和「' + prcById[list[b].pid].name + '」' });
+            if (ov.length) constraints.push({ code: 'person_double_booked', severity: 'infeasible', processId: list[a].pid, window: fmtWindow(ov[0], shiftStartMs, shift), message: '人员「' + person.name + '」在同一时段同时被安排到「' + prcById[list[a].pid].name + '」和「' + prcById[list[b].pid].name + '」' });
           }
         }
       });
@@ -545,7 +551,7 @@ export function createShiftCapacityEngine() {
         }
         dev.tl.downtime.forEach(function (d) {
           var ov = intersectIntervals([[s, e]], [d.win]);
-          if (ov.length) constraints.push({ code: 'device_downtime', severity: 'infeasible', processId: prc.id, window: fmtWindow(ov[0], shiftStartMs, shift.start), message: '设备「' + dev.name + '」在该时段停机（' + (d.reason || d.kind) + '），不能安排生产' });
+          if (ov.length) constraints.push({ code: 'device_downtime', severity: 'infeasible', processId: prc.id, window: fmtWindow(ov[0], shiftStartMs, shift), message: '设备「' + dev.name + '」在该时段停机（' + (d.reason || d.kind) + '），不能安排生产' });
         });
       });
       if (errors.length) return finalizeInvalid(errors);

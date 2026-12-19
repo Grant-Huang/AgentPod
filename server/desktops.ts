@@ -873,20 +873,7 @@ function buildLiveWorldStarterHtml(worldLabel: string, operations: DesktopWorldO
       }
       hasData = true;
       readNotice.textContent = '';
-      var biz = (res.time_context && res.time_context.business_as_of) || res.as_of;
-      var timeLabel = res.time_context && res.time_context.business_as_of
-        ? ('业务截至：' + res.time_context.business_as_of)
-        : (res.as_of ? ('来源时间：' + res.as_of + '（口径未声明）') : '');
-      meta.textContent = '来源：' + (res.source || '') + (timeLabel ? ' · ' + timeLabel : '');
-      window.AgentPodDesktop.reportStatus({
-        asOf: biz,
-        source: res.source,
-        businessAsOf: res.time_context && res.time_context.business_as_of,
-        capturedAt: res.time_context && res.time_context.captured_at,
-        receivedAt: res.received_at,
-        siteLocal: res.time_context && res.time_context.site_time && res.time_context.site_time.site_local,
-        timeSemantics: (res.time_context && res.time_context.business_as_of) ? 'business' : (res.as_of ? 'undeclared' : undefined),
-      });
+      meta.textContent = '来源：' + (res.source || '');
       out.textContent = JSON.stringify(res.objects || res.data || res.events || res, null, 2);
     }
     sel.addEventListener('change', showFilters);

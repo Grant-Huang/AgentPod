@@ -1,3 +1,4 @@
+import { timeContextToWire, type WorldTimeContext } from '../../src/shared/worldTime.ts';
 import { createHash } from 'node:crypto';
 import type { EvidenceSource, PublicScope } from '../../src/shared/worldEvidence.ts';
 /**
@@ -37,6 +38,8 @@ export interface SnapshotEntry {
   source: string | null;
   /** 世界返回的观测时间；没有就是 null（界面要如实显示「未提供」） */
   asOf: string | null;
+  timeContext?: WorldTimeContext;
+  receivedAt?: string;
   snapshot: ShiftCapacitySnapshot;
   /** 事实基线（snapshot.currentAllocation）；快照没给就是 null，此时不能出试算组件 */
   baseline: ShiftCapacityParams | null;
@@ -54,6 +57,8 @@ export interface SnapshotSummary {
   shift: string | null;
   demand: string | null;
   as_of: string | null;
+  time_context?: Record<string, unknown>;
+  received_at?: string;
   processes: { id: string; name: string; kind: string }[];
   has_current_allocation: boolean;
   people_model: 'pools' | 'roster' | 'headcount_only';
@@ -70,7 +75,7 @@ export class SnapshotLedger {
    *  2. 内核能否用它算出基线——有输入错误就**不登记**，把错误原样（固定短句）告诉模型，
    *     由它如实报告，而不是让一份有毛病的快照进入试算。
    */
-  register(input: { sourceFingerprint?: EvidenceSource | null; scope?: PublicScope | null; worldId: string; operation: string; source: string | null; asOf: string | null; data: unknown }): SnapshotRegisterResult {
+  register(input: { sourceFingerprint?: EvidenceSource | null; scope?: PublicScope | null; worldId: string; operation: string; source: string | null; asOf: string | null; timeContext?: WorldTimeContext; receivedAt?: string; data: unknown }): SnapshotRegisterResult {
     const data = input.data;
     if (typeof data !== 'object' || data === null || Array.isArray(data)) return { ok: false, reason: '来源返回的不是一份快照对象' };
     let size = 0;
@@ -94,9 +99,12 @@ export class SnapshotLedger {
     const evidenceVersion = createHash('sha256').update(JSON.stringify([
       SHIFT_CAPACITY_SNAPSHOT_CONTRACT, input.worldId, input.operation, sourceFingerprint, scope, input.asOf, snapshot,
     ])).digest('hex');
+    const timeContext = input.timeContext ? structuredClone(input.timeContext) : undefined;
     const entry: SnapshotEntry = {
       id, worldId: input.worldId, operation: input.operation, source: input.source, asOf: input.asOf,
       sourceFingerprint, scope, evidenceVersion, snapshot, baseline,
+      ...(timeContext ? { timeContext } : {}),
+      ...(input.receivedAt ? { receivedAt: input.receivedAt } : {}),
     };
     this.entries.set(id, entry);
     if (this.entries.size > MAX_SNAPSHOTS) this.entries.delete(this.entries.keys().next().value as string);
@@ -112,6 +120,8 @@ export class SnapshotLedger {
         shift: snapshot.shift ? `${snapshot.shift.start} ～ ${snapshot.shift.end}` : null,
         demand: snapshot.demand ? `${snapshot.demand.quantity}${snapshot.demand.unit ?? ''}` : null,
         as_of: input.asOf,
+        ...(timeContext ? { time_context: timeContextToWire(timeContext) } : {}),
+        ...(input.receivedAt ? { received_at: input.receivedAt } : {}),
         processes: (snapshot.processes ?? []).map((p) => ({ id: p.id, name: p.name ?? p.id, kind: p.kind })),
         has_current_allocation: baseline !== null,
         people_model: people,

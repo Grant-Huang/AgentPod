@@ -124,7 +124,7 @@ describe('接线守卫：画布取值，工作区和设计预览面板都显示'
     assert.match(src, /mergeTimeBases\(timeBasesRef\.current, basis\)/);
     assert.match(src, /onStatusUpdate\(\{ timeBases: timeBasesRef\.current \}\)/);
     // 换桌面/版本时同时清空时间基和各操作的成熟度（旧版本读到的不能留在新版本的顶栏上）
-    assert.match(src, /onStatusUpdateRef\.current\(\{ timeBases: \[\], readMaturity: \{\} \}\)/);
+    assert.match(src, /onStatusUpdateRef\.current\(\{[^}]*timeContext: undefined,[^}]*timeBases: \[\], readMaturity: \{\} \}\)/);
   });
 
   it('运行态工作区与设计预览面板都用 formatTimeBases 显示', () => {

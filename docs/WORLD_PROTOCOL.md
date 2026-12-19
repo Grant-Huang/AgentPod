@@ -44,14 +44,18 @@ Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `ru
 
 | 字段 | 含义 |
 |---|---|
-| `business_as_of` | 业务完整水位（业务新鲜度只认它） |
+| `business_as_of` | 业务截止。只有结合完整业务水位时可据此判断新鲜度 |
 | `captured_at` | 来源采集墙钟（适配器读到数据的真实时刻） |
 | `committed_minute` | 已提交虚拟分钟（`run_virtual_minute`） |
-| `timeline_version` | 不透明时间线版本 |
-| `coverage` | 覆盖范围说明 |
+| `timeline_version` | 不透明时间线版本。变化后使已知旧游标和引用失效 |
+| `watermark`、`latest_commit` | 类型化水位和旧页可选的最新提交位置。下界或局部水位不代表完整覆盖 |
+| `anchor` | MOM-MCP 给出的 IANA 区域、规则及班历版本和起点。站点投影使用带偏移的 `business_as_of` 原值 |
+| `source_observed_at` | 历史产物中原始观测时刻，与本次读取的 `captured_at` 保持独立 |
+| `legacy_as_of` | 来源声明的历史 `as_of` 口径 |
+| `coverage` | 结构化请求范围、实际覆盖及交付位置，兼容旧来源的文字说明 |
 | `site_time` | 来源权威站点投影：`site_local` / `offset` / `time_zone` / `rule_version`（客户端原样展示，不用本机 tzdb 重算，#245） |
 
-旧服务可只给 `as_of`：客户端标为「来源时间，口径未声明」，不得用墙钟年龄判断仿真业务过期。AgentPod 另在工具与桌面桥接结果上盖 `received_at`（本机接收时间）。
+业务截止和锚点的 `null` 表示缺证据，此时保留已提交分钟。跨时区偏移的班次保留来源端点，内部时点缺少适用偏移时显示 UTC。旧服务可只给 `as_of`：客户端标为「来源时间，口径未声明」，不得用墙钟年龄判断仿真业务过期。AgentPod 另在工具与桌面桥接结果上盖 `received_at`（本机接收时间）。
 
 ### 4.1 `world.describe`
 

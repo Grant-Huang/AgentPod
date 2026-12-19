@@ -191,26 +191,8 @@ export interface WorldBinding {
   timeBasis: BindingTimeBasis;
 }
 
-/** 来源给出的站点时刻投影：原样展示，禁止用本机 tzdb 重算（#245） */
-export interface SiteTimeProjection {
-  siteLocal?: string;
-  offset?: string;
-  timeZone?: string;
-  ruleVersion?: string;
-}
-
-/**
- * 同一读取截面的类型化时间（#244）。来源可选；缺省时 as_of 口径未声明。
- * 业务截止 / 采集 / 本机接收分列；只有 businessAsOf 适合业务新鲜度判断。
- */
-export interface WorldTimeContext {
-  timelineVersion?: string;
-  committedMinute?: number;
-  businessAsOf?: string;
-  capturedAt?: string;
-  coverage?: string;
-  siteTime?: SiteTimeProjection;
-}
+export type { WorldTimeContext } from '../../src/shared/worldTime.ts';
+import type { WorldTimeContext } from '../../src/shared/worldTime.ts';
 
 /** 世界能力：只用于发现，每次调用服务端仍会重新校验。 */
 export interface WorldCapabilities {

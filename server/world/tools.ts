@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import {
   bindingToWire,
   describeTimeColumns,
+  parseTimeContextWire,
   timeContextToWire,
 } from '../../src/shared/worldTime.ts';
 import { describeScope, type EvidenceSource, type PublicScope, type ReadEvidence } from '../../src/shared/worldEvidence.ts';
@@ -97,7 +98,7 @@ export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
     'Run one named, read-only query offered by a connected world (an operation of kind "query" in its capability card, e.g. "find a work order", "read why it was late"). ' +
     'Call world_describe first to see which query operations exist and their parameters. Pass the operation id as `operation` and its parameters as a JSON object string in `arguments_json`. ' +
     'Parameters that the card marks as coming from another operation (from_operation / from_field) are REFERENCES: copy the value exactly from that earlier query result — never invent one, and never put an order number or other user-typed text where a reference is required. ' +
-    'When time_context is present, report business_as_of / captured_at / received_at and site_time separately; only business_as_of is a business freshness watermark. If only as_of is present, say "source time, semantics undeclared" and do not treat wall-clock age as stale business data. Snapshot data is NOT real-time. ' +
+    'When time_context is present, report business_as_of / captured_at / received_at and site_time separately; only a cutoff with a complete business watermark can establish freshness. If only as_of is present, say "source time, semantics undeclared" and do not treat wall-clock age as stale business data. Snapshot data is NOT real-time. ' +
     'Relative dates for THIS world ("today", "previous shift") follow the source binding time basis and site calendar — never the server news date alone. Across worlds, only reconcile when a shared cutoff is verifiable; otherwise state the gap. ' +
     'If the result says maturity is not verified, say the data has not been verified by the source. ' +
     'If the result or its `data` carries `time_base`, or a field description/unit states its time basis (e.g. "run virtual minutes"), quote that time basis verbatim next to those numbers: do not convert virtual minutes into a calendar date or clock time, and do not invent a time zone or reproject site local time with the client tzdb. ' +
@@ -128,38 +129,6 @@ function capByChars<T>(items: T[], budget = MAX_RESULT_CHARS): { kept: T[]; trun
   return { kept, truncated: false };
 }
 
-/** 把结果里的 time_context（线上或内部）收成展示用对象。 */
-function timeContextFromResult(result: Record<string, unknown>): WorldTimeContext | null {
-  const raw = result.time_context ?? result.timeContext;
-  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
-  const o = raw as Record<string, unknown>;
-  const siteRaw = o.site_time ?? o.siteTime;
-  const site =
-    siteRaw && typeof siteRaw === 'object' && !Array.isArray(siteRaw)
-      ? {
-          siteLocal: typeof (siteRaw as any).site_local === 'string' ? (siteRaw as any).site_local
-            : typeof (siteRaw as any).siteLocal === 'string' ? (siteRaw as any).siteLocal : undefined,
-          offset: typeof (siteRaw as any).offset === 'string' ? (siteRaw as any).offset : undefined,
-          timeZone: typeof (siteRaw as any).time_zone === 'string' ? (siteRaw as any).time_zone
-            : typeof (siteRaw as any).timeZone === 'string' ? (siteRaw as any).timeZone : undefined,
-          ruleVersion: typeof (siteRaw as any).rule_version === 'string' ? (siteRaw as any).rule_version
-            : typeof (siteRaw as any).ruleVersion === 'string' ? (siteRaw as any).ruleVersion : undefined,
-        }
-      : undefined;
-  return {
-    timelineVersion: typeof (o.timeline_version ?? o.timelineVersion) === 'string'
-      ? String(o.timeline_version ?? o.timelineVersion) : undefined,
-    committedMinute: typeof (o.committed_minute ?? o.committedMinute) === 'number'
-      ? Number(o.committed_minute ?? o.committedMinute) : undefined,
-    businessAsOf: typeof (o.business_as_of ?? o.businessAsOf) === 'string'
-      ? String(o.business_as_of ?? o.businessAsOf) : undefined,
-    capturedAt: typeof (o.captured_at ?? o.capturedAt) === 'string'
-      ? String(o.captured_at ?? o.capturedAt) : undefined,
-    coverage: typeof o.coverage === 'string' ? o.coverage : undefined,
-    ...(site && Object.values(site).some(Boolean) ? { siteTime: site } : {}),
-  };
-}
-
 /** 保存当次工具结果的公开出处。排除游标和连接信息，不为历史记录重查当前世界。 */
 export function worldReadDetail(name: WorldToolName, result: Record<string, unknown>): string {
   const fp = result.source_fingerprint as EvidenceSource | null;
@@ -172,7 +141,7 @@ export function worldReadDetail(name: WorldToolName, result: Record<string, unkn
   ])).digest('hex');
   const cols = describeTimeColumns({
     asOf: typeof result.as_of === 'string' ? result.as_of : null,
-    timeContext: timeContextFromResult(result),
+    timeContext: parseTimeContextWire(result.time_context ?? result.timeContext),
     receivedAt: typeof result.received_at === 'string' ? result.received_at : null,
     clock: typeof result.clock === 'number' ? result.clock : undefined,
   });
@@ -398,7 +367,7 @@ export async function runWorldTool(
         ...(mode === 'snapshot' || mode === 'periodic'
           ? {
               freshness_note:
-                '这是某一时刻的快照，不是实时数据；有 time_context.business_as_of 时以业务截止为准，否则把 as_of 标为「来源时间，口径未声明」，不要用墙钟年龄判断业务过期。',
+                '这是某一时刻的快照，不是实时数据；保留 time_context.business_as_of 和来源原始观测时间，否则把 as_of 标为「来源时间，口径未声明」，不要用墙钟年龄判断业务过期。',
             }
           : {}),
       };
@@ -408,7 +377,7 @@ export async function runWorldTool(
         if (r.truncated) {
           return { ...head, snapshot_registered: false, snapshot_problem: '来源返回的快照被截断，不能用于试算；请缩小范围后重试。' };
         }
-        const saved = ctx.snapshots.register({ worldId, operation: r.operation, source: sourceLabel, sourceFingerprint: r.sourceFingerprint, scope: r.scope, asOf: r.asOf ?? null, data: r.data });
+        const saved = ctx.snapshots.register({ worldId, operation: r.operation, source: sourceLabel, sourceFingerprint: r.sourceFingerprint, scope: r.scope, asOf: r.asOf ?? null, timeContext: r.timeContext, receivedAt: head.received_at, data: r.data });
         return saved.ok
           ? { ...head, snapshot_registered: true, evidence_version: saved.entry.evidenceVersion, snapshot: saved.summary }
           : { ...head, snapshot_registered: false, snapshot_problem: saved.reason, ...(saved.errors ? { snapshot_errors: saved.errors } : {}) };

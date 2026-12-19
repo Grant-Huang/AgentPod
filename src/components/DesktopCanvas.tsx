@@ -1,3 +1,4 @@
+import { parseTimeContextWire } from '../shared/worldTime.ts';
 import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from '../shared/desktopTelemetry';
 import { describeEvidence } from '../shared/worldEvidence';
 import { appendReadRecord, buildReadRecord, type DesktopReadRecord } from '../shared/desktopReadLog';
@@ -121,7 +122,7 @@ export function DesktopCanvas({
     onReadLogChangeRef.current?.([]);
     onControlsChangeRef.current?.([]);
     setSelectionAsk(null);
-    onStatusUpdateRef.current({ timeBases: [], readMaturity: {} });
+    onStatusUpdateRef.current({ source: undefined, asOf: undefined, timeContext: undefined, receivedAt: undefined, timeBases: [], readMaturity: {} });
   }, [bridgeToken]);
 
   useEffect(() => { setNotice(''); }, [desktop.id, targetVersion?.id, viewMode]);
@@ -173,7 +174,13 @@ export function DesktopCanvas({
       };
 
       if (msg.type === 'status') {
-        onStatusUpdate(msg.status || {});
+        // Generated pages may report a generic status. Typed evidence always comes from the read response.
+        if (!successful.current.size) {
+          onStatusUpdate({
+            source: typeof msg.status?.source === 'string' ? msg.status.source : undefined,
+            asOf: typeof msg.status?.asOf === 'string' ? msg.status.asOf : undefined,
+          });
+        }
         return;
       }
       // 划选 / 组件引用 / 控件值：只在运行态处理（设计预览里没有专属会话）。内容是页面自报，
@@ -268,11 +275,8 @@ export function DesktopCanvas({
             onStatusUpdate({
               source: undefined,
               asOf: undefined,
-              businessAsOf: undefined,
-              capturedAt: undefined,
+              timeContext: undefined,
               receivedAt: undefined,
-              siteLocal: undefined,
-              timeSemantics: undefined,
               timeBases: [],
               readMaturity: {},
             });
@@ -307,17 +311,11 @@ export function DesktopCanvas({
             onDryRunPreview?.(data.payloadPreview);
           }
           if (data.as_of || data.source || data.time_context || data.received_at) {
-            const tc = data.time_context && typeof data.time_context === 'object' ? data.time_context as Record<string, unknown> : null;
-            const site = tc?.site_time && typeof tc.site_time === 'object' ? tc.site_time as Record<string, unknown> : null;
-            const businessAsOf = typeof tc?.business_as_of === 'string' ? tc.business_as_of : undefined;
             onStatusUpdate({
-              asOf: businessAsOf || data.as_of,
+              asOf: data.as_of,
               source: data.source,
-              businessAsOf,
-              capturedAt: typeof tc?.captured_at === 'string' ? tc.captured_at : undefined,
-              receivedAt: typeof data.received_at === 'string' ? data.received_at : undefined,
-              siteLocal: typeof site?.site_local === 'string' ? site.site_local : undefined,
-              timeSemantics: businessAsOf ? 'business' : data.as_of ? 'undeclared' : undefined,
+              timeContext: parseTimeContextWire(data.time_context) ?? undefined,
+              receivedAt: data.received_at,
             });
           }
           // 来源在读取结果里声明了时间基（如 run_virtual_minute）：由外壳在状态条固定显示，

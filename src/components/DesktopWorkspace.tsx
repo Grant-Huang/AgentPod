@@ -1,3 +1,4 @@
+import { describeTimeColumns } from '../shared/worldTime.ts';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
@@ -335,13 +336,8 @@ export function DesktopWorkspace({
               )}
               <span className="text-slate-500 truncate">
                 {liveStatus?.source
-                  ? `${liveStatus.source}${
-                      liveStatus.businessAsOf
-                        ? ` · 业务截至 ${liveStatus.businessAsOf}`
-                        : liveStatus.asOf
-                          ? ` · 来源时间 ${liveStatus.asOf}${liveStatus.timeSemantics === 'undeclared' ? '（口径未声明）' : ''}`
-                          : ''
-                    }${liveStatus.siteLocal ? ` · 站点 ${liveStatus.siteLocal}` : ''}`
+                  ? [liveStatus.source, describeTimeColumns(liveStatus).statusLine,
+                      liveStatus.receivedAt && `本机接收 ${liveStatus.receivedAt}`].filter(Boolean).join(' · ')
                   : activeVersion?.manifest.worldIds.length
                     ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}`
                     : activeDesktop.description}

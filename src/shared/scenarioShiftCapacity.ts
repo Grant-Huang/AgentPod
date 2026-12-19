@@ -1,3 +1,4 @@
+import type { WorldTimeContext } from './worldTime.ts';
 import type { EvidenceSource, PublicScope } from './worldEvidence.ts';
 /**
  * A2UI `scenario / shift_capacity` 的类型与入口（计算本体在 `scenarioShiftCapacityCore.js`）。
@@ -205,6 +206,8 @@ export interface ScenarioProvenance {
   source: string | null;
   /** 世界返回的观测时间；没有就是 null（界面如实显示「未提供」） */
   asOf: string | null;
+  timeContext?: WorldTimeContext;
+  receivedAt?: string;
 }
 
 /**

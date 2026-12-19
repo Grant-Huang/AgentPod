@@ -1,3 +1,4 @@
+import type { WorldTimeContext } from './worldTime.ts';
 import type { ReadEvidence } from './worldEvidence.ts';
 /**
  * 制造运营工作桌面（Operations Desktop）共享类型与纯逻辑函数。
@@ -317,19 +318,7 @@ export interface DesktopInvokeResult extends Partial<ReadEvidence> {
   clock?: number;
   as_of?: string;
   /** 类型化时间上下文（线上 snake_case）；缺省时 as_of 口径未声明 */
-  time_context?: {
-    business_as_of?: string;
-    captured_at?: string;
-    committed_minute?: number;
-    timeline_version?: string;
-    coverage?: string;
-    site_time?: {
-      site_local?: string;
-      offset?: string;
-      time_zone?: string;
-      rule_version?: string;
-    };
-  };
+  time_context?: Record<string, unknown>;
   /** 本机接收时间（宿主盖戳） */
   received_at?: string;
   source?: string;
@@ -360,19 +349,10 @@ export interface DesktopTimeBasis {
 
 /** 桌面顶部状态条的实时状态：由宿主根据页面实际读到的结果累积，设计预览和运行态共用。 */
 export interface DesktopLiveStatus {
-  /** 兼容旧字段：优先业务截止，否则为口径未声明的来源 as_of */
   asOf?: string;
   source?: string;
-  /** 业务截止（time_context.business_as_of） */
-  businessAsOf?: string;
-  /** 来源采集墙钟 */
-  capturedAt?: string;
-  /** 本机接收时间 */
+  timeContext?: WorldTimeContext;
   receivedAt?: string;
-  /** 来源给出的站点本地时刻（原样，不经本机 tzdb 重算） */
-  siteLocal?: string;
-  /** business = 已声明业务截止；undeclared = 仅有 as_of */
-  timeSemantics?: 'business' | 'undeclared';
   /** 本桌面读到的各来源的时间基；按来源分别记，混用两个来源时不互相覆盖 */
   timeBases?: DesktopTimeBasis[];
   /** 本桌面读到的各操作的成熟度（操作名 → 服务端原值），由宿主累积；整体替换，不做增量合并 */

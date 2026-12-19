@@ -109,14 +109,29 @@ describe('会话报告渲染（SSR）', () => {
     assert.match(html, /基线 105/, '要显示相对基线的变化');
   });
 
+  it('保留历史试算的来源站点时刻和规则版本', () => {
+    const html = render(makeComp({ provenance: { ...PROVENANCE,
+      timeContext: {
+        businessAsOf: '2026-11-01T02:00:00-08:00',
+        capturedAt: '2026-12-18T20:18:11Z',
+        siteTime: { siteLocal: '2026-11-01T02:00:00-08:00', ruleVersion: '2025b' },
+      },
+      receivedAt: '2026-12-18T20:18:12Z',
+    }}));
+    assert.match(html, /业务截至 2026-11-01T02:00:00-08:00/);
+    assert.match(html, /规则 2025b/);
+    assert.match(html, /采集 2026-12-18T20:18:11Z/);
+    assert.match(html, /本机接收 2026-12-18T20:18:12Z/);
+  });
+
   it('显示数据来源、观测时间和快照引用；基线标明来自来源而非人工填写', () => {
     const html = render(comp);
     assert.match(html, /数据来源：OpenMES（plant-a）/);
-    assert.match(html, /数据截至 2026-12-14T07:30:00\+08:00/);
+    assert.match(html, /来源时间 2026-12-14T07:30:00\+08:00（口径未声明）/);
     assert.match(html, /snap_1/);
     assert.match(html, /不是人工填写/);
     const noTime = render(makeComp({ provenance: { ...PROVENANCE, asOf: null } }));
-    assert.match(noTime, /观测时间未提供/);
+    assert.match(noTime, /业务截至未提供/);
     assert.doesNotMatch(render(makeComp({ provenance: undefined })), /数据来源：/, '桌面页面代码自己传入时没有出处行');
   });
 

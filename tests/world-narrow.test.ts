@@ -186,6 +186,34 @@ describe('来源变化', () => {
     await r2.close();
   });
 
+  it('同一来源的时间线变更会使已交付游标作废', async () => {
+    const w = await world({ fn: withSource({ instance: 'A' }) });
+    let timeline = 'run-a';
+    const backend: WorldBackend = {
+      ...w.backend,
+      observe: async (request) => ({
+        ...await w.backend.observe(request), timeContext: { timelineVersion: timeline },
+      }),
+      subscribe: async (request) => ({
+        ...await w.backend.subscribe!(request), timeContext: { timelineVersion: timeline },
+      }),
+    };
+    const r = fresh(new FileWorldPolicy(null), backend);
+    const request = { selection: { type: 'work_order' } };
+    const before = await r.observe('w', request);
+    timeline = 'run-b';
+    await assert.rejects(r.subscribe('w', { cursor: before.cursor! }), code('CURSOR_EXPIRED'));
+    const after = await r.observe('w', request);
+    assert.notEqual(after.readSession, before.readSession);
+    assert.notEqual(after.cursor, before.cursor);
+    const count = w.calls.subscribe;
+    await assert.rejects(r.subscribe('w', { cursor: before.cursor! }), code('CURSOR_EXPIRED'));
+    assert.equal(w.calls.subscribe, count);
+    await r.subscribe('w', { cursor: after.cursor! });
+    assert.equal(w.calls.subscribe, count + 1);
+    await r.close();
+  });
+
   it('只有 card_revision 变了：提示，不作废游标', async () => {
     const w = await world({ fn: withSource({ instance: 'A' }) });
     const policy = new FileWorldPolicy(null);
