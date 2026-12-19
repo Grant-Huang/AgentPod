@@ -7,6 +7,7 @@ import {
   resolveWorldRelativeWindow,
   timeContextToWire,
 } from '../../src/shared/worldTime.ts';
+import { calendarForWorld } from './siteCalendar.ts';
 import type { TimeSliceLedger } from './timeSliceLedger.ts';
 import { describeScope, type EvidenceSource, type PublicScope, type ReadEvidence } from '../../src/shared/worldEvidence.ts';
 /**
@@ -69,7 +70,7 @@ export const WORLD_DESCRIBE_DECLARATION: FunctionDeclaration = {
 export const WORLD_OBSERVE_DECLARATION: FunctionDeclaration = {
   name: 'world_observe',
   description:
-    'Read the current state of objects (e.g. work orders) in one connected world. Read-only snapshot — a read never advances simulation. Keep business cutoff, capture time, and host receive time separate when time_context is present; if only as_of is present, label it as source time with undeclared semantics and do not use it for freshness. Keep as_of separate from clock and report time_base / binding.time_basis verbatim. Prefer source site_time strings over client timezone conversion. The result includes relative_window resolved by the server from the source time context: quote it for "today" / "previous shift" / "last 24 hours", and do not invent a previous-shift window when it is unavailable. After this analysis has read a second world, the result may also include reconcile; if status is not comparable, say the worlds cannot be exactly reconciled. The result includes a `cursor`: keep it and pass it to world_poll to read later events. Never invent object ids; list first, then fetch a single object by id.',
+    'Read the current state of objects (e.g. work orders) in one connected world. Read-only snapshot — a read never advances simulation. Keep business cutoff, capture time, and host receive time separate when time_context is present; if only as_of is present, label it as source time with undeclared semantics and do not use it for freshness. Keep as_of separate from clock and report time_base / binding.time_basis verbatim. Prefer source site_time strings over client timezone conversion. The result includes relative_window resolved by the server from the source time context: quote it for "today" / "previous shift" / "last 24 hours", and do not invent a current or previous shift when relative_window says it is unavailable. After this analysis has read a second world, the result may also include reconcile; if status is not comparable, say the worlds cannot be exactly reconciled. The result includes a `cursor`: keep it and pass it to world_poll to read later events. Never invent object ids; list first, then fetch a single object by id.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -169,6 +170,10 @@ function timeFields(r: { timeBase?: string; asOf?: string; clock?: number; timeC
   };
 }
 
+function analysisNow(ctx: WorldToolContext): Date {
+  return ctx.timeSlices ? new Date(ctx.timeSlices.frozenAt) : new Date();
+}
+
 /** 附上服务端解析的相对日期；同一次分析已读到另一个世界时，附上对账结论。 */
 async function sessionTimeFields(
   worldId: string,
@@ -180,6 +185,8 @@ async function sessionTimeFields(
     bindingMode: caps.binding?.timeBasis.mode,
     timeContext: r.timeContext,
     clock: r.clock,
+    calendar: calendarForWorld(worldId),
+    serverNow: analysisNow(ctx).toISOString(),
   }));
   const verdict = ctx.timeSlices?.noteAndReconcile({
     worldId,
@@ -394,7 +401,7 @@ export async function runWorldTool(
       // 各类查询共用的"出处与可信度"字段
       const head = {
         ...evidence(r),
-        ...timeFields(r),
+        ...timeFields(r, analysisNow(ctx)),
         ok: true as const,
         world_id: worldId,
         operation: r.operation,
@@ -472,7 +479,7 @@ export async function runWorldTool(
         ...evidence(r),
         ...(sourceLabel ? { source: sourceLabel } : {}),
         ...(unverified ? { maturity: usedOps[0].maturity ?? 'unknown', maturity_note: '该读取尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
-        ...timeFields(r),
+        ...timeFields(r, analysisNow(ctx)),
         ...sessionTime,
         consistency: r.consistency,
         cursor: r.cursor,
@@ -502,12 +509,12 @@ export async function runWorldTool(
     }, ctx);
     if (truncated) {
       return {
-        ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), ...sessionTime, count: kept.length, truncated: true,
+        ok: true, world_id: worldId, ...evidence(r), ...timeFields(r, analysisNow(ctx)), ...sessionTime, count: kept.length, truncated: true,
         next_cursor: String(args.cursor), events: kept,
         note: '结果过长已截断；next_cursor 保持不变，请减小 limit 后重读，避免丢事件。',
       };
     }
-    return { ok: true, world_id: worldId, ...evidence(r), ...timeFields(r), ...sessionTime, count: kept.length, next_cursor: r.nextCursor, events: kept };
+    return { ok: true, world_id: worldId, ...evidence(r), ...timeFields(r, analysisNow(ctx)), ...sessionTime, count: kept.length, next_cursor: r.nextCursor, events: kept };
   } catch (e) {
     if (e instanceof WorldError) return { ok: false, code: e.code, error: e.message };
     return { ok: false, code: 'WORLD_UNAVAILABLE', error: '世界调用失败' };

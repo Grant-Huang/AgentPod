@@ -1046,6 +1046,7 @@ export default function App() {
 
   // 制造运营工作桌面状态
   const [sidebarMode, setSidebarMode] = useState<'sessions' | 'desktop'>('sessions');
+  const [sessionShiftLine, setSessionShiftLine] = useState('');
   const [desktops, setDesktops] = useState<DesktopSummary[]>([]);
   const [desktopsLoaded, setDesktopsLoaded] = useState(false);
   const [archivedDesktopCount, setArchivedDesktopCount] = useState(0);
@@ -1327,6 +1328,39 @@ export default function App() {
   useEffect(() => {
     refreshDesktops();
   }, [refreshDesktops]);
+
+  // 会话顶栏显示服务端按站点日历解析的当前班次；回到前台时重读，不使用浏览器时区
+  useEffect(() => {
+    if (sidebarMode !== 'sessions') return;
+    let cancelled = false;
+    const load = async () => {
+      try {
+        const overview = await fetch('/api/world/overview').then((res) => res.json()) as { worlds?: Array<{ worldId?: string }> };
+        const ids = (overview.worlds ?? []).map((world) => world.worldId).filter((id): id is string => Boolean(id)).slice(0, 3);
+        const lines: string[] = [];
+        for (const id of ids) {
+          const body = await fetch(`/api/world/shift-window?world_id=${encodeURIComponent(id)}`).then((res) => res.json()) as {
+            relative_window?: { current_shift?: { kind?: string; label?: string; shiftDate?: string; reason?: string } };
+          };
+          const shift = body.relative_window?.current_shift;
+          if (shift?.kind === 'resolved' && shift.label && shift.shiftDate) lines.push(`${shift.label} ${shift.shiftDate}`);
+          else if (shift?.reason) lines.push(shift.reason);
+        }
+        if (!cancelled) setSessionShiftLine(lines.join(' · '));
+      } catch {
+        if (!cancelled) setSessionShiftLine('');
+      }
+    };
+    void load();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible') void load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      cancelled = true;
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [sidebarMode]);
 
   const handleExtractMemoryFromTurn = useCallback(
     async (userPrompt: string, assistantReply: string) => {
@@ -3777,6 +3811,11 @@ export default function App() {
                 {isCompareSession && (
                   <span className="px-1.5 py-0.5 rounded border border-indigo-200 bg-indigo-50/70 text-[11px] font-medium text-indigo-700 shrink-0">
                     对照实验
+                  </span>
+                )}
+                {sessionShiftLine && (
+                  <span className="text-[11px] text-slate-500 truncate" title={sessionShiftLine}>
+                    {sessionShiftLine}
                   </span>
                 )}
                 {activeSession && (
