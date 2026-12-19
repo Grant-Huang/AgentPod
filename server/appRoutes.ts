@@ -41,7 +41,8 @@ import {
 } from './meeting/glossary.ts';
 import { preprocessTranscript } from './meeting/preprocess.ts';
 import { conversations, handleUserMessage, taskManager } from './exec/orchestrator.ts';
-import { getRouteLog, getRouteStats } from './exec/routelog.ts';
+import { getRouteLog, getRouteStats, markRouteAdopted, ROUTE_LOG_LIMIT } from './exec/routelog.ts';
+import { buildRouteReport, exportRouteReport, parseRouteReportFilters } from './exec/routeReport.ts';
 import {
   compileDagWithLLM,
   dedupeCustomDags,
@@ -1055,7 +1056,31 @@ export function registerApiRoutes(app: express.Router): void {
   });
 
   app.get('/api/routing/log', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
     res.json({ entries: getRouteLog(Math.min(500, Number(req.query.limit) || 100), typeof req.query.traceId === 'string' ? req.query.traceId : undefined) });
+  });
+
+  app.get('/api/routing/report', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const filter = parseRouteReportFilters(req.query);
+    if (!filter) return void res.status(400).json({ error: '路由报表筛选条件无效。' });
+    const offset = Math.min(ROUTE_LOG_LIMIT, Math.max(0, Math.trunc(Number(req.query.offset) || 0)));
+    res.json(buildRouteReport(getRouteLog(ROUTE_LOG_LIMIT), filter, offset));
+  });
+
+  app.get('/api/routing/export', (req, res) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const filter = parseRouteReportFilters(req.query);
+    if (!filter) return void res.status(400).json({ error: '路由报表筛选条件无效。' });
+    res.attachment('routing-report.json').json(exportRouteReport(getRouteLog(ROUTE_LOG_LIMIT), filter));
+  });
+
+  app.post('/api/routing/feedback', (req, res) => {
+    const { traceId, action } = req.body ?? {};
+    if (action !== 'adopted' || typeof traceId !== 'string' || !/^[0-9a-f-]{36}$/i.test(traceId)) {
+      return void res.sendStatus(400);
+    }
+    res.sendStatus(markRouteAdopted(traceId) ? 204 : 404);
   });
 
   // Streaming chat endpoint (works with or without Excel workbook; supports multi-doc context + editable contextConfig)
@@ -1111,6 +1136,7 @@ export function registerApiRoutes(app: express.Router): void {
           await handleUserMessage({
             conversationId,
             messageId,
+            comparison: Boolean(compareRunId),
             prompt,
             history,
             settings,

@@ -1,3 +1,4 @@
+import type { RouteMetrics, RouteTransition, RoutingRuleId } from './routingReport.ts';
 import type { ScenarioComponent } from './scenarioShiftCapacity.ts';
 import type { DesktopDesignConfig, DesktopDesignRound, DesktopDesignTurn } from './desktopTypes';
 import type { DesktopDesignSpec } from './desktopSpec';
@@ -668,6 +669,15 @@ export interface TaskAuditEntry {
 
 /** 后台任务：独立 Task ID，关联 Conversation 与触发它的 Message */
 export interface TaskRecord {
+  routeMetrics?: RouteMetrics;
+  routeIntent?: IntentKind;
+  routeSkillCount?: number;
+  routeBuiltinSkills?: string[];
+  routeTransitions?: RouteTransition[];
+  routeRetries?: number;
+  routeUserCancelled?: boolean;
+  routeQueueMs?: number;
+  routeQueuedAt?: string;
   traceId?: string;
   taskId: string;
   conversationId: string;
@@ -693,6 +703,23 @@ export interface TaskRecord {
 
 /** 路由日志：记录每条消息的路由结果与耗时，用于验收指标 */
 export interface RouteLogEntry {
+  ruleVersion?: string;
+  ruleId?: RoutingRuleId;
+  initialRuleId?: RoutingRuleId;
+  initialTarget?: RouteTarget;
+  intent?: IntentKind;
+  context?: { documents: boolean; tables: boolean; worlds: boolean; customSkill: boolean; dag: boolean; comparison: boolean };
+  matchedSkillCount?: number;
+  matchedBuiltinSkills?: string[];
+  transitions?: RouteTransition[];
+  retries?: number;
+  userCancelled?: boolean;
+  adopted?: boolean;
+  directMetrics?: RouteMetrics;
+  metrics?: RouteMetrics;
+  directTokens?: number;
+  queueMs?: number;
+  executionMs?: number;
   traceId?: string;
   /** 路由目标与实际运行档独立记录；等待审批或取消可能没有运行档。 */
   plannedTier?: ExecutionTier;
@@ -732,6 +759,7 @@ export type StreamEvent =
       modelId: string;
       reason: string;
       matchedSkills?: string[];
+      matchedBuiltinSkills?: string[];
       usage?: TokenUsage;
       durationMs?: number;
     }
@@ -921,6 +949,7 @@ export interface ChatAttachmentChip {
 }
 
 export interface ChatMessage {
+  routeTraceId?: string;
   id: string;
   role: 'user' | 'assistant' | 'system';
   content: string;

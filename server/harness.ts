@@ -1245,6 +1245,7 @@ export async function runHarnessSession(params: {
     modelId: activeEndpoint.modelId,
     reason: routeDecision.reason + experimentNote,
     matchedSkills: promptSkills.map((s) => s.name),
+    matchedBuiltinSkills: promptSkills.filter((s) => s.builtIn).map((s) => s.id),
     usage: routeDecision.usage,
     durationMs: Date.now() - routeT0,
   });

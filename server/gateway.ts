@@ -1472,6 +1472,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     let response;
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
+        recordStage('model.request', performance.now(), 'ok', { attempt: attempt + 1 });
         response = await ai.models.generateContent({
           model: endpoint.modelId,
           contents: buildGeminiContents(messages),
@@ -1600,6 +1601,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     sentAt = performance.now();
     firstChunk = false;
     requestNumber++;
+    recordStage('model.request', sentAt, 'ok', { attempt: requestNumber });
     guard.arm(modelFirstByteMs(), 'first_byte');
     if (params.progress) {
       // 每次发出请求都重新开始记（429 重试、关闭流式重试都算新的一次）

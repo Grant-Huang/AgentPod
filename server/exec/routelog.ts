@@ -6,7 +6,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { RouteLogEntry, RouteTarget } from '../../src/shared/types.ts';
 
-const MAX = 1000;
+export const ROUTE_LOG_LIMIT = 5000;
+const routeDays = Number(process.env.AGENTPOD_ROUTE_LOG_DAYS) || 30;
+const retentionMs = Math.min(90, Math.max(1, Math.floor(routeDays))) * 86_400_000;
+const retained = (entry: RouteLogEntry, now: number) => Date.parse(entry.at) >= now - retentionMs;
 const configured = process.env.AGENTPOD_ROUTE_LOG_FILE;
 const file = configured === '' ? null : configured ?? path.resolve('.agentpod_routes.json');
 const entries: RouteLogEntry[] = [];
@@ -15,8 +18,8 @@ if (file) {
   try {
     const data = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (data.version !== 1 || !Array.isArray(data.entries)) throw new Error('invalid format');
-    entries.push(...data.entries.slice(-MAX).filter((e: RouteLogEntry) =>
-      e && ['complete', 'native', 'pi'].includes(e.target) && typeof e.at === 'string' && typeof e.messageId === 'string'));
+    entries.push(...data.entries.slice(-ROUTE_LOG_LIMIT).filter((e: RouteLogEntry) =>
+      e && ['complete', 'native', 'pi'].includes(e.target) && typeof e.at === 'string' && typeof e.messageId === 'string' && retained(e, Date.now())));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.warn('[route] 无法读取路由记录');
   }
@@ -39,7 +42,8 @@ function print(event: string, entry: RouteLogEntry): void {
 
 export function logRoute(entry: RouteLogEntry): void {
   entries.push(entry);
-  if (entries.length > MAX) entries.splice(0, entries.length - MAX);
+  const now = Date.now();
+  while (entries.length && (entries.length > ROUTE_LOG_LIMIT || !retained(entries[0], now))) entries.shift();
   persist();
   print('route.decision', entry);
 }
@@ -53,8 +57,19 @@ export function patchRoute(taskId: string, patch: Partial<RouteLogEntry>): void 
 }
 
 export function getRouteLog(limit = 100, traceId?: string): RouteLogEntry[] {
-  const selected = traceId ? entries.filter((entry) => entry.traceId === traceId) : entries;
+  const now = Date.now();
+  const selected = entries.filter((entry) => retained(entry, now) && (!traceId || entry.traceId === traceId));
   return selected.slice(-Math.max(1, limit)).reverse();
+}
+
+export function markRouteAdopted(traceId: string): boolean {
+  const entry = entries.find((row) => row.traceId === traceId && row.context?.comparison && row.outcome === 'completed');
+  if (!entry) return false;
+  if (!entry.adopted) {
+    entry.adopted = true;
+    persist();
+  }
+  return true;
 }
 
 export function getRouteStats() {
@@ -68,7 +83,8 @@ export function getRouteStats() {
     native: { r: 0, f: 0, fn: 0, c: 0 },
     pi: { r: 0, f: 0, fn: 0, c: 0 },
   };
-  for (const e of entries) {
+  const recent = getRouteLog(ROUTE_LOG_LIMIT);
+  for (const e of recent) {
     const s = sums[e.target];
     byTarget[e.target].count++;
     s.r += e.routeMs;
@@ -84,16 +100,16 @@ export function getRouteStats() {
     byTarget[k].avgModelCalls = Number((sums[k].c / n).toFixed(2));
     byTarget[k].avgFirstOutputMs = sums[k].fn ? Math.round(sums[k].f / sums[k].fn) : 0;
   });
-  const complete = entries.filter((e) => e.target === 'complete');
+  const complete = recent.filter((e) => e.target === 'complete');
   return {
-    total: entries.length,
+    total: recent.length,
     byTarget,
     // 验收：普通问答（complete）应恰好 1 次模型调用，且从不启动 Pi
     completeSingleCallRate: complete.length
       ? Number((complete.filter((e) => e.modelCalls === 1).length / complete.length).toFixed(3))
       : null,
-    heuristicRate: entries.length
-      ? Number((entries.filter((e) => e.source === 'heuristic').length / entries.length).toFixed(3))
+    heuristicRate: recent.length
+      ? Number((recent.filter((e) => e.source === 'heuristic').length / recent.length).toFixed(3))
       : null,
   };
 }

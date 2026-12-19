@@ -1,3 +1,4 @@
+import { RoutingReportPanel } from './RoutingReportPanel';
 import { useEffect, useRef, useState } from 'react';
 import {
   ArrowRight,
@@ -1280,6 +1281,10 @@ export function UnifiedSettingsModal({
                     {configuredKeyCount}/{keys.length}
                   </span>
                 </button>
+                <button type="button" onClick={() => setModelsSubTab('routing')}
+                  className={`px-3 py-1.5 rounded-md text-xs font-medium ${modelsSubTab === 'routing' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}>
+                  路由报表
+                </button>
               </div>
             </div>
           )}
@@ -1518,6 +1523,8 @@ export function UnifiedSettingsModal({
               </div>
             </div>
           )}
+
+          {activeGroup === 'models' && modelsSubTab === 'routing' && <RoutingReportPanel />}
 
           {activeGroup === 'models' && modelsSubTab === 'keys' && (
             <div className="space-y-4">

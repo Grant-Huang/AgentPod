@@ -1573,6 +1573,12 @@ export default function App() {
       setBannerError(`无法采用：${result.reason}`);
       return;
     }
+    const routeTraceId = (side === 'a' ? exp.responseA : exp.responseB).routeTraceId;
+    if (routeTraceId) void fetch('/api/routing/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ traceId: routeTraceId, action: 'adopted' }),
+    }).catch(() => {});
     const { adopted } = result;
     const base = createEmptySession(exp.userMessage.content.trim().slice(0, 24) || '对照实验后续');
     const baseCtx = sourceSession.contextConfig || DEFAULT_CONTEXT_CONFIG;
@@ -2460,6 +2466,8 @@ export default function App() {
           const errData = await res.json().catch(() => ({}));
           throw new Error(errData.error || `请求失败 (${res.status})`);
         }
+        const routeTraceId = res.headers.get('x-trace-id');
+        if (routeTraceId) updateSide(side, (m) => ({ msg: { ...m, routeTraceId } }));
         const reader = res.body.getReader();
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
