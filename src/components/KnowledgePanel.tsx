@@ -1,0 +1,81 @@
+import { useEffect, useState } from 'react';
+import type { KnowledgeRule } from '../shared/knowledgeRules';
+
+interface InterviewTask {
+  id: string;
+  topic: string;
+  purpose: string;
+  status: string;
+  notes: string[];
+}
+
+export function KnowledgePanel() {
+  const [rules, setRules] = useState<KnowledgeRule[]>([]);
+  const [interviews, setInterviews] = useState<InterviewTask[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [topic, setTopic] = useState('停机口径');
+
+  const reload = () => {
+    fetch('/api/knowledge')
+      .then(async (response) => {
+        const body = await response.json();
+        if (!response.ok) throw new Error(body.error || '知识库读取失败');
+        setRules(Array.isArray(body.rules) ? body.rules : []);
+        setInterviews(Array.isArray(body.interviews) ? body.interviews : []);
+      })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '知识库读取失败'));
+  };
+
+  useEffect(() => { reload(); }, []);
+
+  const post = async (url: string, body: unknown) => {
+    const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const data = await response.json();
+    if (!response.ok) throw new Error(data.error || '操作失败');
+    reload();
+  };
+
+  return (
+    <section className="space-y-4" data-testid="knowledge-panel">
+      <p className="text-xs text-slate-500">会话里的纠错默认不进入知识库。确认后的规则才参与判定，撤回后相关判断失效。</p>
+      {error && <p className="text-xs text-red-600">{error}</p>}
+      <div className="flex gap-2">
+        <input value={topic} onChange={(event) => setTopic(event.target.value)} aria-label="访谈主题" className="flex-1 rounded-md border border-slate-200 px-3 py-1.5 text-xs" />
+        <button type="button" data-testid="start-interview" className="rounded-md bg-slate-900 px-3 py-1.5 text-xs text-white" onClick={() => post('/api/knowledge/interviews', { topic, purpose: '核对适用范围和反例' }).catch((reason: unknown) => setError(reason instanceof Error ? reason.message : '操作失败'))}>
+          发起访谈
+        </button>
+      </div>
+      <div className="space-y-2">
+        {interviews.map((task) => (
+          <article key={task.id} className="rounded-lg border border-slate-200 bg-white px-4 py-3" data-testid={`interview-${task.id}`}>
+            <h3 className="text-sm font-semibold text-slate-900">{task.topic} · {task.id}</h3>
+            {task.notes.map((n,i)=><p key={i} className="text-xs whitespace-pre-wrap">{n}</p>)}
+            <p className="mt-1 text-xs text-slate-500">{task.purpose} · {task.status}</p>
+            <div className="mt-2 flex gap-2">
+              <button type="button" className="text-xs underline" onClick={() => {
+                const note=window.prompt('请填写核对结果、适用范围或反例');
+                if(note?.trim()) void post('/api/knowledge/interviews/'+task.id,{status:'paused',note}).catch(e=>setError(e.message));
+              }}>续访</button>
+              <button type="button" className="text-xs underline" onClick={() => post(`/api/knowledge/interviews/${task.id}`, { status: 'confirmed', note: '本人确认' })}>确认</button>
+              <button type="button" className="text-xs underline" onClick={() => post(`/api/knowledge/interviews/${task.id}`, { status: 'withdrawn', note: '撤回' })}>撤回</button>
+            </div>
+          </article>
+        ))}
+      </div>
+      <div className="space-y-2">
+        {rules.map((rule) => (
+          <article key={`${rule.id}-${rule.version}`} className="rounded-lg border border-slate-200 bg-white px-4 py-3">
+            <h3 className="text-sm font-semibold text-slate-900">{rule.clause}</h3>
+            <p className="mt-1 text-xs text-slate-500">{rule.id}@{rule.version} · {rule.status} · {rule.unit} {rule.threshold}</p>
+            {rule.status === 'candidate' && (
+              <button type="button" className="mt-2 text-xs underline" onClick={() => post(`/api/knowledge/rules/${encodeURIComponent(rule.id)}/${rule.version}/approve`, {})}>确认规则</button>
+            )}
+            {rule.status === 'approved' && (
+              <button type="button" className="mt-2 text-xs underline" onClick={() => post(`/api/knowledge/rules/${encodeURIComponent(rule.id)}/${rule.version}/withdraw`, {})}>撤回规则</button>
+            )}
+          </article>
+        ))}
+      </div>
+    </section>
+  );
+}

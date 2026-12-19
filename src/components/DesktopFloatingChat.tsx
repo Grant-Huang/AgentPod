@@ -1,3 +1,4 @@
+import { CorrectionAction } from './CorrectionAction';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
 import {
   ArrowUp,
@@ -651,6 +652,7 @@ export function DesktopFloatingChat({
                         onDrillDown={(p) => void sendPrompt(p)}
                       />
                     )}
+      {m.content && !m.isStreaming && <CorrectionAction />}
                     {m.error && <div className="text-xs text-red-600">{m.error}</div>}
                     {m.artifacts?.map((a) => (
                       <ArtifactCard key={a.artifactId} artifact={a} />
