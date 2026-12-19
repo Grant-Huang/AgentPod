@@ -1,3 +1,4 @@
+import { componentDraftRouter } from './componentDraft.ts';
 import { desktopTelemetry, traceStage } from './observability.ts';
 /**
  * 制造运营工作桌面 Express 路由（挂载在 /api/desktops，位于 auth.guard 之后）。
@@ -61,6 +62,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
 
   const store = () => deps.store ?? getDesktopStore();
   const reg = () => deps.registry ?? getDefaultWorldRegistry();
+  r.use('/component-draft', componentDraftRouter(store,reg));
 
   const handleErr = (res: express.Response, e: unknown, fallback: string) => {
     if (e instanceof SpecNotReadyError) {

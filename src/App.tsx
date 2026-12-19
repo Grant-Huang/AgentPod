@@ -26,6 +26,7 @@ import {
   Workflow,
   X,
 } from 'lucide-react';
+import { CollectComponents, DraftList, useComponentDraft } from './components/ComponentDraft';
 import { A2UIRichMessageBody } from './components/A2UISurfaceRenderer';
 import { ArtifactCard } from './components/ArtifactCard';
 import { ChatHistorySidebar } from './components/ChatHistorySidebar';
@@ -3639,6 +3640,12 @@ export default function App() {
       ? 'failed'
       : 'ready';
 
+  const draftState = useComponentDraft(activeRuntimeDesktopId || '', sidebarMode === 'desktop');
+  const [showDraft,setShowDraft]=useState(false);
+  const draftCount=draftState.draft?.items.length??0;
+  useEffect(()=>{
+    setShowDraft(false);
+  }, [sidebarMode, activeRuntimeDesktopId]);
   const desktopEntryDecision = useMemo(
     () =>
       decideDesktopEntry({
@@ -3646,10 +3653,11 @@ export default function App() {
         desktops,
         lastRuntimeId: lastRuntimeDesktopId,
         drafts: {
+          componentCount:draftCount,
           usableAssets: usableAssetCount > 0 || skills.length > 0 || dags.length > 0,
         },
       }),
-    [desktopListStatus, desktops, lastRuntimeDesktopId, usableAssetCount, skills.length, dags.length],
+    [draftCount, desktopListStatus, desktops, lastRuntimeDesktopId, usableAssetCount, skills.length, dags.length],
   );
 
   const enterDefaultDesktopOrCreate = useCallback(() => {
@@ -3794,6 +3802,8 @@ export default function App() {
         onToggle={() => setSidebarOpen((v) => !v)}
       />
 
+      {sidebarMode==='desktop' && activeRuntimeDesktopId && draftCount>0 && <button className="fixed top-16 right-5 z-30 bg-white shadow rounded-lg px-3 py-2 text-sm" onClick={()=>setShowDraft(true)}>有 {draftCount} 项待加入</button>}
+      {showDraft && <DraftList state={draftState} close={()=>setShowDraft(false)}/>}
       {/* Right Column: Full-height Operations Desktop OR Conversation Workspace */}
       {sidebarMode === 'desktop' ? (
         <DesktopWorkspace
@@ -3812,7 +3822,8 @@ export default function App() {
           onReturnToSessions={() => setSidebarMode('sessions')}
           onDesktopSuggestion={(suggestion) => {
             if (suggestion === 'assets' || suggestion === 'organize' || suggestion === 'layout' || suggestion === 'preview') {
-              if (suggestion === 'assets') openAssetCenter('world', 'analyses');
+              if (suggestion === 'layout') setShowDraft(true);
+              else if (suggestion === 'assets') openAssetCenter('world', 'analyses');
               else setSidebarMode('sessions');
               return;
             }
@@ -4255,6 +4266,7 @@ export default function App() {
                           onExtractMemory={handleExtractMemoryFromTurn}
                           onTaskAction={(m, action) => handleTaskAction(activeSession.id, m, action)}
                         />
+                        {!msg.isStreaming && msg.surfaces?.some(s=>s.components.length) && <CollectComponents messages={messages} sessionId={activeSession.id} messageId={msg.id} workbookId={activeSession.workbook?.workbookId} desktops={desktops}/>}
                       </div>
                     )}
                   </div>

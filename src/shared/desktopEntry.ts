@@ -73,7 +73,7 @@ const SUGGESTIONS: Record<DesktopSuggestionKind, Omit<DesktopSuggestionCopy, 'su
   },
 };
 
-function suggestion(kind: DesktopSuggestionKind): DesktopEntryDecision {
+function suggestion(kind: DesktopSuggestionKind): Extract<DesktopEntryDecision, {kind:'suggest'}> {
   return { kind: 'suggest', suggestion: kind, ...SUGGESTIONS[kind] };
 }
 
@@ -97,7 +97,7 @@ export function decideDesktopEntry(input: DesktopEntryInput): DesktopEntryDecisi
 
   const drafts = input.drafts ?? {};
   if (drafts.layoutPreview) return suggestion('preview');
-  if ((drafts.componentCount ?? 0) > 0) return suggestion('layout');
+  if ((drafts.componentCount ?? 0) > 0) return { ...suggestion('layout'), title: `已收集 ${drafts.componentCount} 个组件`, actionLabel: '查看草稿' };
   if (!drafts.personalizationOff && drafts.historyAvailable) return suggestion('organize');
   if (drafts.usableAssets) return suggestion('assets');
   return suggestion('start_chat');
