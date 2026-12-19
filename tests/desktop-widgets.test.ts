@@ -451,6 +451,7 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
         sections: ['KPI', 'Andon'],
         metrics: ['OEE'],
         bindings: [{ worldId: 'mes', operationId: 'wo_list' }],
+        blocks: [{ id: 'qty', label: '数量', worldId: 'mes', operationId: 'wo_list', type: 'number', path: 'data.qty' }],
         dataGaps: [],
         questions: [],
         assumptions: [],

@@ -48,6 +48,7 @@ const spec = (over: Partial<DesktopDesignSpec> = {}): DesktopDesignSpec => ({
   sections: ['KPI', '工单表'],
   metrics: ['完工率'],
   bindings: [{ worldId: 'mes', operationId: 'wo_list', label: '工单列表', reason: '列工单' }],
+  blocks: [{ id: 'orders', label: '工单', worldId: 'mes', operationId: 'wo_list', type: 'list', path: 'objects', columns: [{ key: 'status', label: '状态' }] }],
   ...over,
 });
 

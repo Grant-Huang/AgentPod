@@ -34,6 +34,7 @@ import {
   withAffectedWorlds,
 } from './desktops.ts';
 import { matchesDesktopScope } from './desktopDataCheck.ts';
+import { assertCandidateMatchesBlocks, checkPreviewEvidence, issuePreviewEvidence, PreviewEvidenceError } from './desktopEvidence.ts';
 import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
@@ -316,6 +317,32 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     }
   });
 
+  /**
+   * 预览核验（#255）：服务端重读真实数据，逐块复核宿主前端的核验结果，通过才签发与本候选绑定的证据。
+   * 固化接口必须带这份证据；签发依据是服务端自己读到的数据，不采信页面自报。
+   */
+  r.post('/verify-preview', async (req, res) => {
+    const html = typeof req.body?.html === 'string' ? req.body.html : '';
+    if (!html.trim()) return void res.status(400).json({ error: '缺少桌面 HTML 内容' });
+    try {
+      const readiness = await assertSpecReady(req.body?.spec, reg());
+      const spec = normalizeSpec(req.body.spec, await listDesktopWorldOptions(reg()));
+      const { manifest } = await verifyAndNormalizeManifest(req.body?.manifest, reg());
+      if (!matchesDesktopScope(manifest, spec)) {
+        return void res.status(409).json({ code: 'SCOPE_CHANGED', error: '接口范围已变，请重新核对后再核验' });
+      }
+      assertCandidateMatchesBlocks(html, req.body.manifest ?? {}, spec);
+      manifest.blocks = spec.blocks;
+      const evidence = issuePreviewEvidence({ html, spec, manifest, readiness, clientChecks: req.body?.blockChecks });
+      res.json({ previewEvidence: evidence.token, expiresAt: evidence.expiresAt, blocks: readiness.blocks });
+    } catch (e) {
+      if (e instanceof PreviewEvidenceError) {
+        return void res.status(409).json({ code: e.code, error: e.message, blockIds: e.blockIds });
+      }
+      handleErr(res, e, '预览核验失败');
+    }
+  });
+
   /** 将设计会话某一轮原型正式固化上线（新建桌面或替换已有目标桌面，旧桌面可选归档或删除） */
   r.post('/solidify-round', async (req, res) => {
     const html = typeof req.body?.html === 'string' ? req.body.html.trim() : '';
@@ -342,12 +369,16 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     const category: DesktopCategory = validCategories.includes(rawCat) ? rawCat : 'custom';
 
     try {
-      await assertSpecReady(req.body?.spec, reg());
+      // 固化前重读真实数据并逐块核验：数据失效（区块转空、字段消失）直接拒绝（#255）
+      const readiness = await assertSpecReady(req.body?.spec, reg());
       const spec = normalizeSpec(req.body.spec, await listDesktopWorldOptions(reg()));
       const { manifest } = await verifyAndNormalizeManifest(req.body?.manifest, reg());
       if (!matchesDesktopScope(manifest, spec)) {
         return void res.status(409).json({ code: 'SCOPE_CHANGED', error: '接口范围已变，请重新核对后再固化' });
       }
+      assertCandidateMatchesBlocks(html, req.body.manifest ?? {}, spec);
+      manifest.blocks = spec.blocks;
+      checkPreviewEvidence(req.body?.previewEvidence, { html, spec, manifest, readiness });
 
       if (targetDesktopId) {
         const existing = store().get(targetDesktopId);
@@ -403,6 +434,9 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         archivedCount: store().listArchived().length,
       });
     } catch (e) {
+      if (e instanceof PreviewEvidenceError) {
+        return void res.status(409).json({ code: e.code, error: e.message, blockIds: e.blockIds });
+      }
       handleErr(res, e, '固化设计原型失败');
     }
   });

@@ -11,6 +11,7 @@
  *
  * 本文件在前后端共享：不得读取运行环境变量，也不得引用 Node 内置模块。
  */
+import type { DesktopBlockState, DesktopRequiredBlock } from './desktopBlocks.ts';
 import type { DesktopDesignPlan, DesktopManifest } from './desktopTypes.ts';
 
 /** 一个需要用户回答的问题；有 options 时同时承担"2–3 个文字方案选一个"的职责 */
@@ -36,6 +37,8 @@ export interface DesktopDesignSpec {
   metrics: string[];
   /** 计划绑定的世界操作（已由服务端核对确实存在） */
   bindings: Array<{ worldId: string; operationId: string; label: string; reason: string; arguments?: Record<string, string | number | boolean> }>;
+  /** 必需业务区块：每块声明来源、操作、字段路径、类型与聚合规则，由宿主按真实回包校验并渲染（#255） */
+  blocks: DesktopRequiredBlock[];
   /** 确认按钮带回的范围凭证，服务端重新核验。 */
   reviewId?: string;
   /** 数据缺口：需求要的数据在已连接世界里没有。用户当场无法解决，不靠追问 */
@@ -49,7 +52,7 @@ export interface DesktopDesignSpec {
 export const SPEC_LIMITS = { items: 8, chars: 200, questions: 3, options: 4 } as const;
 
 export function emptySpec(): DesktopDesignSpec {
-  return { goal: '', sections: [], metrics: [], bindings: [], dataGaps: [], questions: [], assumptions: [] };
+  return { goal: '', sections: [], metrics: [], bindings: [], blocks: [], dataGaps: [], questions: [], assumptions: [] };
 }
 
 /**
@@ -63,6 +66,8 @@ export interface SpecReadiness {
   state: SpecReadinessState;
   scope?: string;
   checks?: Array<{ worldId: string; operationId: string; source: string; fields: string[] }>;
+  /** 必需区块按真实回包的逐块核验结果（#255）；signature 只含结构事实 */
+  blocks?: Array<{ id: string; label: string; ok: boolean; state: DesktopBlockState; reason?: string; signature: string }>;
   /** 阻止生成的原因（信息缺口）；state 不是 blocked 时为空 */
   blockers: string[];
   /** 数据缺口，原样带出，供界面明说"请移除缺口或补足数据" */
@@ -77,6 +82,13 @@ export function evaluateSpecReadiness(spec: DesktopDesignSpec): SpecReadiness {
     blockers.push('还没有确定页面区块或要看的指标');
   }
   if (!spec.bindings.length) blockers.push('还没有数据来源，请先连接可用的 MCP 接口');
+  // 每个读取绑定至少对应一个必需区块；区块的来源必须在绑定里（#255）
+  if (spec.bindings.length && !spec.blocks.length) blockers.push('还没有声明必需业务区块（来源、字段路径、类型）');
+  for (const b of spec.blocks) {
+    if (!spec.bindings.some((x) => x.worldId === b.worldId && x.operationId === b.operationId)) {
+      blockers.push('区块「' + b.label + '」的来源不在已确认的接口里');
+    }
+  }
   for (const gap of spec.dataGaps) blockers.push('未覆盖 · ' + gap);
   for (const q of spec.questions) {
     if (q.decisive) blockers.push(`待回答：${q.text}`);

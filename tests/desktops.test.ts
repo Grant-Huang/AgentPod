@@ -1,4 +1,4 @@
-import { exampleRegistry, reviewed } from './desktopReviewFixture.ts';
+import { exampleRegistry, reviewed, withEvidence } from './desktopReviewFixture.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
@@ -48,6 +48,7 @@ const readySpec = {
   sections: ['KPI'],
   metrics: ['完工率'],
   bindings: [{ worldId: 'mes', operationId: 'wo_list', reason: '列工单' }],
+  blocks: [{ id: 'qty', label: '数量', worldId: 'mes', operationId: 'wo_list', type: 'number', path: 'data.qty' }],
   dataGaps: [],
   questions: [],
   assumptions: [],
@@ -759,7 +760,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
   });
 
   it('旧"桌面内草稿"路由已移除；/:id/invoke 忽略请求体里的 mode，写操作不会因伪造 preview 走 Dry-run', async () => {
-    const created = await api('POST', '/api/desktops/solidify-round', {
+    const created = await api('POST', '/api/desktops/solidify-round', await withEvidence(baseUrl, getWorldRegistry(), {
       spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
       html: '<html></html>',
       name: '草稿路径移除校验',
@@ -771,7 +772,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
         intents: [],
         acceptsParams: [],
       },
-    });
+    }));
     assert.equal(created.status, 200);
     const id = created.body.desktop.id as string;
     assert.equal('draftVersion' in created.body.desktop, false);
@@ -836,7 +837,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
     assert.equal(pDenied.body.code, 'ACCESS_DENIED');
 
     // 3. solidify-round 新建桌面 -> 更新替换并选择归档旧桌面 -> 更新替换并选择直接删除旧桌面 -> 捞回归档桌面
-    const sol1 = await api('POST', '/api/desktops/solidify-round', {
+    const sol1 = await api('POST', '/api/desktops/solidify-round', await withEvidence(baseUrl, getWorldRegistry(), {
       spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
       name: '设计会话新建看板',
       category: 'oee',
@@ -844,11 +845,11 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
       summary: '初版看板',
       html: '<!DOCTYPE html><html><body>round-1</body></html>',
       manifest: previewManifest,
-    });
+    }));
     assert.equal(sol1.status, 200);
     const createdId = sol1.body.desktop.id as string;
 
-    const sol2 = await api('POST', '/api/desktops/solidify-round', {
+    const sol2 = await api('POST', '/api/desktops/solidify-round', await withEvidence(baseUrl, getWorldRegistry(), {
       spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
       targetDesktopId: createdId,
       name: '设计会话新建看板',
@@ -858,7 +859,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
       html: '<!DOCTYPE html><html><body>round-2</body></html>',
       manifest: previewManifest,
       previousBehavior: 'archive',
-    });
+    }));
     assert.equal(sol2.status, 200);
     assert.equal(sol2.body.desktop.id, createdId);
     assert.equal(sol2.body.desktop.versions.length, 1);
@@ -866,7 +867,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
     assert.equal(sol2.body.archivedCount, 1);
     const archivedPrevId = sol2.body.archivedDesktop.id as string;
 
-    const sol3 = await api('POST', '/api/desktops/solidify-round', {
+    const sol3 = await api('POST', '/api/desktops/solidify-round', await withEvidence(baseUrl, getWorldRegistry(), {
       spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
       targetDesktopId: createdId,
       name: '设计会话新建看板',
@@ -876,7 +877,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
       html: '<!DOCTYPE html><html><body>round-3</body></html>',
       manifest: previewManifest,
       previousBehavior: 'delete',
-    });
+    }));
     assert.equal(sol3.status, 200);
     assert.equal(sol3.body.archivedDesktop, undefined);
     assert.equal(sol3.body.archivedCount, 1);

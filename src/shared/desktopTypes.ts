@@ -4,7 +4,9 @@ import type { ReadEvidence } from './worldEvidence.ts';
  * 制造运营工作桌面（Operations Desktop）共享类型与纯逻辑函数。
  * 前后端共用，不依赖 Node fs 或 DOM。
  */
+import type { DesktopRequiredBlock } from './desktopBlocks.ts';
 import type { DesktopDesignSpec, SpecReadiness } from './desktopSpec.ts';
+import { DESKTOP_BLOCK_RUNTIME_SCRIPT } from './desktopBlockRuntime.ts';
 import { DESKTOP_WIDGET_RUNTIME_SCRIPT } from './desktopWidgetRuntime.ts';
 import type { ChatTraceItem, TokenUsage } from './types';
 
@@ -82,6 +84,8 @@ export interface DesktopManifest {
   linkedDagId?: string;
   linkedSkillId?: string;
   refreshIntervalSec?: number;
+  /** 必需业务区块：固化时由服务端按已确认规格写入，页面和模型不能改；宿主据此渲染并核验（#255） */
+  blocks?: DesktopRequiredBlock[];
 }
 
 export interface DesktopVersion {
@@ -101,6 +105,12 @@ export interface DesktopVersion {
 
 export type DesktopArchiveReason = 'manual' | 'replaced';
 export type DesktopSolidifyPreviousBehavior = 'archive' | 'delete';
+export interface DesktopSolidifyOptions {
+  previousBehavior: DesktopSolidifyPreviousBehavior;
+  name?: string;
+  /** 服务端核验必需区块后签发的预览证据；固化接口必带（#255） */
+  previewEvidence?: string;
+}
 
 export interface OperationsDesktop {
   id: string;
@@ -349,8 +359,19 @@ export interface DesktopTimeBasis {
 }
 
 /** 桌面顶部状态条的实时状态：由宿主根据页面实际读到的结果累积，设计预览和运行态共用。 */
+/** 宿主对一个必需区块的核验：期望由宿主用服务端回包自己算出，页面自报只用来比对（#255） */
+export interface DesktopBlockCheck {
+  ok: boolean;
+  state: string;
+  /** 结构签名：只含状态、类型、列，不含数值 */
+  signature: string;
+  reason?: string;
+}
+
 export interface DesktopLiveStatus {
   previewReads?: string[];
+  /** 设计预览：各必需区块的宿主核验结果（区块 ID → 结果）；整体替换 */
+  blockChecks?: Record<string, DesktopBlockCheck>;
   asOf?: string;
   source?: string;
   timeContext?: WorldTimeContext;
@@ -555,6 +576,10 @@ export function buildDesktopBridgeScript(opts: {
   bridgeToken: string;
   mode: 'runtime' | 'preview';
   initialParams?: Record<string, string | number | boolean>;
+  /** 必需业务区块：宿主据此在页面里渲染占位元素（#255） */
+  blocks?: DesktopRequiredBlock[];
+  /** 区块对应的 Manifest 绑定 ID（按 worldId+operationId 解析） */
+  bindings?: Array<{ id: string; worldId: string; operationId: string }>;
 }): string {
   const safeInit = JSON.stringify({
     desktopId: opts.desktopId,
@@ -562,6 +587,12 @@ export function buildDesktopBridgeScript(opts: {
     mode: opts.mode,
     initialParams: opts.initialParams ?? {},
   }).replace(/</g, '\\u003c');
+  // 解析不到绑定的区块不下发：页面里该占位不会被渲染，核验会指出缺哪一块
+  const runtimeBlocks = (opts.blocks ?? []).flatMap((b) => {
+    const binding = opts.bindings?.find((x) => x.worldId === b.worldId && x.operationId === b.operationId);
+    return binding ? [{ ...b, bindingId: binding.id }] : [];
+  });
+  const safeBlocks = JSON.stringify(runtimeBlocks).replace(/</g, '\\u003c');
 
   return `<script>
 (function(){
@@ -706,6 +737,11 @@ export function buildDesktopBridgeScript(opts: {
       post('status', { status: status || {} });
     }
   };
+
+  // 必需业务区块的下发数据与桥接令牌：供后面注入的区块运行时读取（#255）
+  window.__AP_BLOCKS__ = ${safeBlocks};
+  window.__AP_BLOCK_TOKEN__ = CFG.bridgeToken;
+  window.__AP_BLOCK_DESKTOP__ = CFG.desktopId;
 
   // ---- 交互桥接（仅运行态）：划选文字、组件引用、筛选控件当前值 ----
   // 这里报给宿主的内容都是页面自报：页面脚本与本脚本在同一个 window，能改写这些函数，
@@ -859,6 +895,7 @@ export function buildDesktopBridgeScript(opts: {
   })();
 })();
 ${DESKTOP_WIDGET_RUNTIME_SCRIPT}
+${DESKTOP_BLOCK_RUNTIME_SCRIPT}
 </script>`;
 }
 
@@ -870,6 +907,8 @@ export function wrapDesktopHtmlWithBridge(
     bridgeToken: string;
     mode: 'runtime' | 'preview';
     initialParams?: Record<string, string | number | boolean>;
+    blocks?: DesktopRequiredBlock[];
+    bindings?: Array<{ id: string; worldId: string; operationId: string }>;
   },
 ): string {
   // 内容安全策略与桥接脚本都放在**整个文档的最前面**，不去按字符串找 <head>：

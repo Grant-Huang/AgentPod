@@ -16,7 +16,7 @@ import type { DesktopManifest, OperationsDesktop } from '../src/shared/desktopTy
 import { DesktopStore } from '../server/desktops.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import { verifyAndNormalizeManifest } from '../server/desktopDesigner.ts';
-import { exampleRegistry, reviewed } from './desktopReviewFixture.ts';
+import { exampleRegistry, reviewed, withEvidence } from './desktopReviewFixture.ts';
 
 const OP = 'mes.production.read_shift_capacity_snapshot';
 const registry = exampleRegistry(OP, 'world-b');
@@ -49,7 +49,7 @@ describe('绑定 ID 全程保持不变', () => {
   it('预览规整、固化响应、读回详情里的绑定 ID 一致，且都是设计器起的名字', async () => {
     const raw = { worldIds: ['world-b'], operations: [{ id: 'shift_capacity', worldId: 'world-b', operationId: OP, mode: 'query' }], intents: [], acceptsParams: [] };
     const preview: DesktopManifest = (await verifyAndNormalizeManifest(raw, registry)).manifest;
-    const sol = await post('/api/desktops/solidify-round', { spec: await reviewed(registry), html: '<html><body>x</body></html>', manifest: preview, name: 'T', prompt: 'p' });
+    const sol = await post('/api/desktops/solidify-round', await withEvidence(baseUrl, registry, { spec: await reviewed(registry), html: '<html><body>x</body></html>', manifest: preview, name: 'T', prompt: 'p' }));
     const detail = await (await fetch(`${baseUrl}/api/desktops/${sol.desktop.id}`)).json() as { desktop: OperationsDesktop };
 
     const ids = (m: DesktopManifest | undefined) => (m?.operations ?? []).map((o) => o.id);
@@ -61,7 +61,7 @@ describe('绑定 ID 全程保持不变', () => {
 
   it('GET 详情没有 activeVersion 字段：激活版本要按 activeVersionId 从 versions 里取', async () => {
     const m = (await verifyAndNormalizeManifest({ worldIds: ['world-b'], operations: [{ id: 'a', worldId: 'world-b', operationId: OP, mode: 'query' }], intents: [], acceptsParams: [] }, registry)).manifest;
-    const sol = await post('/api/desktops/solidify-round', { spec: await reviewed(registry), html: '<html><body>x</body></html>', manifest: m, name: 'T2', prompt: 'p' });
+    const sol = await post('/api/desktops/solidify-round', await withEvidence(baseUrl, registry, { spec: await reviewed(registry), html: '<html><body>x</body></html>', manifest: m, name: 'T2', prompt: 'p' }));
     const detail = await (await fetch(`${baseUrl}/api/desktops/${sol.desktop.id}`)).json() as Record<string, any>;
     assert.equal('activeVersion' in detail, false);
     assert.equal('activeVersion' in detail.desktop, false);

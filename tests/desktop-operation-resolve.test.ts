@@ -67,6 +67,10 @@ const specOf = (bindings: unknown[], extra: Record<string, unknown> = {}) => ({
   sections: ['流动'],
   metrics: ['在制'],
   bindings,
+  // 区块沿用绑定里的原始写法（可能是裸名），用来同时覆盖区块来源的归一
+  blocks: bindings.length
+    ? [{ id: 'flow', label: '流转', worldId: 'mom-mgr', operationId: (bindings[0] as { operationId: string }).operationId, type: 'number', path: 'data.qty' }]
+    : [],
   ...extra,
 });
 const bind = (operationId: string, worldId = 'mom-mgr') => ({ worldId, operationId, label: 'x', reason: '看工单流转' });

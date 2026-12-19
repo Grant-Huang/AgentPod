@@ -114,6 +114,7 @@ it('生成提示按规范化后的绑定保留完整嵌套字段，其他操作�
       bindings: [
         { worldId: 'mes', operationId: 'planning_orders', label: selected.label, reason: '设备效率' },
       ],
+      blocks: [{ id: 'orders', label: '工单', worldId: 'mes', operationId: 'planning_orders', type: 'number', path: 'data.qty' }],
     },
     invokeModel: async (request) => {
       userPrompt = request.messages[0].text ?? '';

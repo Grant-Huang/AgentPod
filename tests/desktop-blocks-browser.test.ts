@@ -1,0 +1,151 @@
+/**
+ * #255 浏览器回归：在真实 Chromium 的沙箱 iframe（sandbox="allow-scripts"）里运行宿主注入的区块运行时。
+ *
+ * 宿主这一侧用最小脚本模拟 DesktopCanvas 的桥接协议（收到 invoke 就按剧本回包，收集 block_report），
+ * 核验判定调用与生产同一个 judgeBlockCheck。没有 Playwright 或浏览器时跳过（不算通过），见部署清单 T-UI-07。
+ */
+import assert from 'node:assert/strict';
+import { createRequire } from 'node:module';
+import { after, before, describe, it } from 'node:test';
+import { desktopBlockEngine, judgeBlockCheck, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { wrapDesktopHtmlWithBridge } from '../src/shared/desktopTypes.ts';
+
+type Browser = { newPage(): Promise<any>; close(): Promise<void> };
+let browser: Browser | undefined;
+let skipReason = '';
+
+before(async () => {
+  try {
+    const { chromium } = createRequire(import.meta.url)('playwright');
+    browser = await chromium.launch();
+  } catch (e) {
+    skipReason = 'Playwright/Chromium 不可用：' + (e instanceof Error ? e.message.split('\n')[0] : String(e));
+  }
+});
+after(async () => { await browser?.close(); });
+
+const TOKEN = 'tok';
+const block = (over: Partial<DesktopRequiredBlock> = {}): DesktopRequiredBlock => ({
+  id: 'wip', label: '在制工单', worldId: 'mes', operationId: 'op', type: 'list', path: 'data.items',
+  columns: [{ key: 'order_no', label: '工单号' }], ...over,
+});
+const MANIFEST_OPS = [{ id: 'orders', worldId: 'mes', operationId: 'op' }];
+
+/** 在浏览器里跑一页：返回 iframe 的可见文本与宿主收到的区块报告 */
+async function run(opts: { body: string; script?: string; blocks: DesktopRequiredBlock[]; reply: unknown; mode?: 'preview' | 'runtime'; waitMs?: number }) {
+  assert.ok(browser, skipReason);
+  const html = wrapDesktopHtmlWithBridge(
+    `<!DOCTYPE html><html><body>${opts.body}<script>${opts.script ?? ''}</script></body></html>`,
+    { desktopId: 'd', bridgeToken: TOKEN, mode: opts.mode ?? 'preview', blocks: opts.blocks, bindings: MANIFEST_OPS },
+  );
+  const page = await browser.newPage();
+  try {
+    await page.setContent('<!DOCTYPE html><body><iframe id="f" sandbox="allow-scripts" style="width:900px;height:700px"></iframe></body>');
+    await page.evaluate(({ html, reply, token }: { html: string; reply: unknown; token: string }) => {
+      const w = window as any;
+      w.reports = {};
+      w.invokes = [];
+      window.addEventListener('message', (ev: MessageEvent) => {
+        const m = ev.data;
+        if (!m || m.__agentpodDesktop !== true || m.token !== token) return;
+        const frame = (document.getElementById('f') as HTMLIFrameElement).contentWindow!;
+        if (m.type === 'invoke') {
+          w.invokes.push(m.payload);
+          frame.postMessage({ __agentpodHost: true, token, type: 'rpc_reply', reqId: m.reqId, result: reply }, '*');
+        }
+        if (m.type === 'block_report') w.reports[m.payload.id] = m.payload;
+      });
+      (document.getElementById('f') as HTMLIFrameElement).srcdoc = html;
+    }, { html, reply: opts.reply, token: TOKEN });
+    await page.waitForTimeout(opts.waitMs ?? 2200);
+    const frame = page.frames().find((f: any) => f !== page.mainFrame());
+    const text: string = await frame.evaluate(() => document.body.innerText);
+    const reports = await page.evaluate(() => (window as any).reports);
+    const invokes = await page.evaluate(() => (window as any).invokes);
+    // 宿主自己用服务端回包按已确认映射算一遍，再和页面自报比对（与 DesktopCanvas 同一个判定函数）
+    const checks = Object.fromEntries(opts.blocks.map((b) => [b.id, judgeBlockCheck(
+      (opts.reply as { ok?: boolean }).ok ? desktopBlockEngine.evaluateBlock(b, desktopBlockEngine.buildRoot(opts.reply)) : undefined,
+      reports[b.id],
+    )]));
+    return { text, reports, invokes, checks };
+  } finally {
+    await page.close();
+  }
+}
+
+const ITEMS = { ok: true, data: { items: [{ order_no: 'WO-1' }, { order_no: 'WO-2' }, { order_no: 'WO-3' }] } };
+
+describe('必需区块 · 真实浏览器', { skip: false }, () => {
+  const guard = (fn: () => Promise<void>) => async (t: { skip(m?: string): void }) => {
+    if (!browser) return void t.skip(skipReason);
+    await fn();
+  };
+
+  it('页面读错字段（rows）自绘“暂无数据”也不影响：宿主渲染 3 条真实工单并核验通过', guard(async () => {
+    const r = await run({
+      blocks: [block()], reply: ITEMS,
+      body: '<div id="own"></div><div data-ap-block="wip"></div>',
+      script: `window.AgentPodDesktop.invoke('orders', {}).then(function(r){ var rows = r.data && r.data.rows; document.getElementById('own').textContent = rows && rows.length ? '工单数 ' + rows.length : '暂无数据'; });`,
+    });
+    assert.match(r.text, /WO-1[\s\S]*WO-2[\s\S]*WO-3/);
+    assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
+    assert.ok(r.invokes.some((i: { bindingId: string }) => i.bindingId === 'orders'));
+  }));
+
+  it('缺少占位：报告缺失，核验不通过', guard(async () => {
+    const r = await run({ blocks: [block()], reply: ITEMS, body: '<div>暂无数据</div>' });
+    assert.equal(r.reports.wip.reason, 'missing_placeholder');
+    assert.equal(r.checks.wip.ok, false);
+  }));
+
+  it('渲染后页面脚本把区块清空或隐藏：复核发现，核验不通过', guard(async () => {
+    const r = await run({
+      blocks: [block()], reply: ITEMS, body: '<div data-ap-block="wip"></div>',
+      script: `setTimeout(function(){ document.querySelector('[data-ap-block]').style.display = 'none'; }, 800);`,
+      waitMs: 3200,
+    });
+    assert.equal(r.reports.wip.reason, 'not_visible');
+    assert.equal(r.checks.wip.ok, false);
+  }));
+
+  it('空明细：预览里显示错误而不是“暂无数据”，核验不通过', guard(async () => {
+    const r = await run({ blocks: [block()], reply: { ok: true, data: { items: [] } }, body: '<div data-ap-block="wip"></div>' });
+    assert.match(r.text, /必需明细为空/);
+    assert.equal(r.checks.wip.ok, false);
+  }));
+
+  it('读取失败：显示失败原因并声明不是业务清零', guard(async () => {
+    const r = await run({ blocks: [block()], reply: { ok: false, error: '来源暂不可用' }, body: '<div data-ap-block="wip"></div>' });
+    assert.match(r.text, /读取失败/);
+    assert.match(r.text, /不是业务清零|来源暂不可用/);
+    assert.equal(r.checks.wip.ok, false);
+  }));
+
+  it('已固化桌面（运行态）自然转空：保留桌面并明示业务空状态，不当成错误', guard(async () => {
+    const r = await run({ blocks: [block()], reply: { ok: true, data: { items: [] } }, body: '<div data-ap-block="wip"></div>', mode: 'runtime' });
+    assert.match(r.text, /当前无记录/);
+    assert.match(r.text, /业务空状态/);
+  }));
+
+  it('合法的 0 显示为 0；派生比率显示算法与单位，数值来自宿主计算', guard(async () => {
+    const zero = await run({ blocks: [block({ id: 'z', type: 'number', path: 'data.defects', columns: undefined })], reply: { ok: true, data: { defects: 0 } }, body: '<div data-ap-block="z"></div>' });
+    assert.match(zero.text, /0/);
+    assert.equal(zero.checks.z.ok, true);
+    const ratio = await run({
+      blocks: [block({ id: 'r', columns: undefined, unit: undefined, derived: { agg: 'ratio', field: 'good', denominator: 'total', unit: '%', window: '本班' } } as Partial<DesktopRequiredBlock>)],
+      reply: { ok: true, data: { items: [{ good: 9, total: 10 }, { good: 1, total: 10 }] } },
+      body: '<div data-ap-block="r"></div>',
+    });
+    assert.match(ratio.text, /0\.5/);
+    assert.match(ratio.text, /Σgood ÷ Σtotal/);
+    assert.match(ratio.text, /本班/);
+    assert.equal(ratio.checks.r.ok, true);
+  }));
+
+  it('数据改变后显示跟随变化（排除硬编码）', guard(async () => {
+    const a = await run({ blocks: [block()], reply: ITEMS, body: '<div data-ap-block="wip"></div>' });
+    const b = await run({ blocks: [block()], reply: { ok: true, data: { items: [{ order_no: 'ZZ-9' }] } }, body: '<div data-ap-block="wip"></div>' });
+    assert.ok(a.text.includes('WO-1') && !a.text.includes('ZZ-9'));
+    assert.ok(b.text.includes('ZZ-9') && !b.text.includes('WO-1'));
+  }));
+});

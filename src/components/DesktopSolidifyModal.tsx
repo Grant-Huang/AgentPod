@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { AlertTriangle, Archive, CheckCircle2, ShieldCheck, Trash2, X } from 'lucide-react';
 import {
   computeManifestDiff,
+  type DesktopSolidifyOptions,
   type DesktopSolidifyPreviousBehavior,
   type DesktopVersion,
   type OperationsDesktop,
@@ -15,7 +16,7 @@ interface DesktopSolidifyModalProps {
   confirmLabel?: string;
   /** 新建桌面时允许确认/修改名称（名称由模型生成，用户不必事先填写）；更新已有桌面时保持原名 */
   allowRename?: boolean;
-  onConfirm: (opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string }) => Promise<void>;
+  onConfirm: (opts: DesktopSolidifyOptions) => Promise<void>;
   onClose: () => void;
 }
 

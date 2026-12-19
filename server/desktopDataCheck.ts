@@ -2,6 +2,7 @@ import { createHmac, randomBytes } from 'node:crypto';
 import { evaluateSpecReadiness, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
 import type { DesktopManifest, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
 import { businessFields } from '../src/shared/desktopData.ts';
+import { BLOCK_STATE_LABELS, desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
 import { ReferenceLedger, pickStrings } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
@@ -13,6 +14,8 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   const scope = [];
   const refs = new ReferenceLedger();
   const results = new Map<string, Record<string, unknown>>();
+  // 每个读取绑定的真实回包根（data + objects），供必需区块逐块核验
+  const roots = new Map<string, unknown>();
   for (const b of spec.bindings) {
     signal?.throwIfAborted();
     const world = worlds.find(w => !w.unavailable && w.worldId === b.worldId);
@@ -45,6 +48,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         const r = await reg.query(b.worldId, { operation: op.id, arguments: args }, { refs });
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
         results.set(JSON.stringify([b.worldId, op.id]), r.data);
+        roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data }));
         rows = r.data.ok === false ? [] : [r.data];
       } else {
         const r = await reg.observe(b.worldId, {
@@ -52,6 +56,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         });
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
         rows = r.objects.map(o => o.state);
+        roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ objects: r.objects }));
       }
       const fields = businessFields(rows);
       if (!fields.length) { fail('未读到业务数据，请调整范围或移除此项'); continue; }
@@ -61,6 +66,20 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
       fail((error as { code?: string })?.code === 'INVALID_ARGUMENT' ? '试读参数无效，请核对筛选条件' : '试读失败，请检查连接和权限后重试');
     }
   }
+  // 必需区块：宿主按真实回包逐块校验。读错路径、空明细、类型不符都指出具体区块与原因，不放行（#255）
+  const blockChecks: NonNullable<SpecReadiness['blocks']> = [];
+  for (const block of spec.blocks) {
+    const root = roots.get(JSON.stringify([block.worldId, block.operationId]));
+    if (root === undefined) {
+      // 绑定本身没读到：已有对应阻止原因，区块只记录未核验
+      blockChecks.push({ id: block.id, label: block.label, ok: false, state: 'missing_path', reason: '来源未能读取', signature: 'unread' });
+      continue;
+    }
+    const r = desktopBlockEngine.evaluateBlock(block, root);
+    blockChecks.push({ id: block.id, label: block.label, ok: r.ok, state: r.state, ...(r.ok ? {} : { reason: r.reason }), signature: r.signature });
+    if (!r.ok) readiness.blockers.push('区块「' + block.label + '」（' + block.id + '）· ' + BLOCK_STATE_LABELS[r.state] + '：' + r.reason);
+  }
+  readiness.blocks = blockChecks;
   if (!checks.length) readiness.blockers.push('需要至少一个能读到业务数据的 MCP 接口');
   readiness.checks = checks;
   if (readiness.blockers.length) readiness.state = 'blocked';

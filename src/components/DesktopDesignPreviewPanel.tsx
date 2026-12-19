@@ -28,7 +28,7 @@ import {
   type DesktopDesignRound,
   type DesktopInvokeResult,
   type DesktopLiveStatus,
-  type DesktopSolidifyPreviousBehavior,
+  type DesktopSolidifyOptions,
   type DesktopSummary,
   type DesktopTabState,
   type DesktopVersion,
@@ -50,7 +50,7 @@ interface DesktopDesignPreviewPanelProps {
   targetDesktop: OperationsDesktop | null;
   onSolidify: (
     round: DesktopDesignRound,
-    opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string },
+    opts: DesktopSolidifyOptions,
   ) => Promise<void>;
 }
 
@@ -221,16 +221,29 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
 
   const unverified = candidate.manifest.operations.filter(op =>
     op.access === 'read' && op.mode !== 'subscribe' && !liveStatus.previewReads?.includes(op.id));
-  const previewBlocked = unverified.length > 0 || runtimeErrors.length > 0;
-  const handleConfirmSolidify = async (opts: { previousBehavior: DesktopSolidifyPreviousBehavior; name?: string }) => {
+  // 必需业务区块：每块都要在预览里显示出真实数据（宿主按服务端回包核验），否则不能固化（#255）
+  const requiredBlocks = candidate.manifest.blocks ?? [];
+  const failedBlocks = requiredBlocks.filter((b) => !liveStatus.blockChecks?.[b.id]?.ok);
+  const previewBlocked = unverified.length > 0 || runtimeErrors.length > 0 || failedBlocks.length > 0 || requiredBlocks.length === 0;
+  const handleConfirmSolidify = async (opts: DesktopSolidifyOptions) => {
     if (previewBlocked) {
-      setSolidifyError('请先在实时预览完成数据读取并排除脚本错误。');
+      setSolidifyError('请先在实时预览完成数据读取、让每个必需区块显示真实数据，并排除脚本错误。');
       return;
     }
     setSolidifyBusy(true);
     setSolidifyError(null);
     try {
-      await onSolidify(round, opts);
+      // 服务端重读真实数据复核，通过才签发与本候选绑定的证据；固化接口会再次校验
+      const vr = await fetch('/api/desktops/verify-preview', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ spec: round.spec, manifest: candidate.manifest, html: candidate.html, blockChecks: liveStatus.blockChecks }),
+      });
+      const verified = await vr.json().catch(() => ({}));
+      if (!vr.ok || typeof verified.previewEvidence !== 'string') {
+        throw new Error(verified.error || (Array.isArray(verified.readiness?.blockers) ? verified.readiness.blockers.join('；') : '预览核验未通过'));
+      }
+      await onSolidify(round, { ...opts, previewEvidence: verified.previewEvidence });
       setSolidifyOpen(false);
     } catch (e) {
       setSolidifyError(e instanceof Error ? e.message : '固化失败');
@@ -320,7 +333,11 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
 
         {previewBlocked && (
           <p role="status" className="text-xs text-amber-800">
-            {unverified.length ? '固化前请在预览中读到数据 · ' + unverified.map(op => op.label).join('、') : '请先修复预览中的脚本错误'}
+            {requiredBlocks.length === 0
+              ? '这一版没有声明必需业务区块，不能固化；请回到规格确认区块后重新生成'
+              : failedBlocks.length
+                ? '这些必需区块还没有显示真实数据 · ' + failedBlocks.map((b) => b.label + '（' + (liveStatus.blockChecks?.[b.id]?.reason ?? '尚未读取') + '）').join('；')
+                : unverified.length ? '固化前请在预览中读到数据 · ' + unverified.map(op => op.label).join('、') : '请先修复预览中的脚本错误'}
           </p>
         )}
         {candidate.warnings.length > 0 && (
