@@ -5,6 +5,7 @@ import {
   type AnalysisCatalogItem,
   type AnalysisStatus,
 } from '../shared/analysisCatalog';
+import { FindingMonitorPanel } from './FindingMonitorPanel';
 
 export function AnalysisCatalogPanel({ onStartAnalysis }: { onStartAnalysis: (draft: string) => void }) {
   const [items, setItems] = useState<AnalysisCatalogItem[]>([]);
@@ -63,6 +64,7 @@ export function AnalysisCatalogPanel({ onStartAnalysis }: { onStartAnalysis: (dr
 
   return (
     <section className="space-y-3" data-testid="analysis-catalog">
+      <FindingMonitorPanel onFollow={onStartAnalysis} />
       <div className="flex flex-wrap gap-2">
         <input
           value={text}

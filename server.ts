@@ -161,6 +161,9 @@ async function startServer() {
 
   apiRoutesPromise = import('./server/appRoutes.ts').then(({ registerApiRoutes }) => {
     registerApiRoutes(apiRouter);
+    return import('./server/findingMonitor.ts').then(({ startFindingScheduler }) => {
+      startFindingScheduler();
+    });
   });
   apiRoutesPromise.catch((err) => {
     apiRoutesError = err instanceof Error ? err : new Error(String(err));

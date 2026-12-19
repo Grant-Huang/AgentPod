@@ -27,6 +27,7 @@ import { desktopRouter } from './desktopRoutes.ts';
 import { analysisRouter } from './analysisCatalog.ts';
 import { knowledgeRouter } from './knowledgeStore.ts';
 import { workflowRouter } from './workflowTemplates.ts';
+import { findingRouter } from './findingMonitor.ts';
 import { readEnterpriseAssetScope } from '../src/shared/analysisCatalog.ts';
 import { judgeAbPair, sanitizeJudgeExperiment } from './judge.ts';
 import { sanitizeRunInfo } from '../src/shared/runmode.ts';
@@ -131,6 +132,7 @@ export function registerApiRoutes(app: express.Router): void {
   app.use('/api/analyses', analysisRouter());
   app.use('/api/knowledge', knowledgeRouter());
   app.use('/api/workflows', workflowRouter());
+  app.use('/api/findings', findingRouter());
 
   app.get('/api/gateway/providers', (_req, res) => {
     res.json({

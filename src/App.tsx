@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { HistoryPicker } from './components/HistoryPicker';
+import { FindingHomeCard } from './components/FindingHomeCard';
 import { historySessions, wantsDesktop } from './shared/desktopHistory';
 import { LayoutPreview } from './components/LayoutPreview';
 import { CollectComponents, DraftList, useComponentDraft } from './components/ComponentDraft';
@@ -4149,6 +4150,14 @@ export default function App() {
                     小模型智能路由与多技能协同：支持多格式文档问答、Excel 多表联动图表、实时新闻检索、skills.sh 技能导入共创，以及可下载 Markdown、HTML、Word 与 PPTX 产物。点击输入框「+」上传文件，或点击右上角上下文图标随时编辑背景规则。
                   </p>
                 </div>
+
+                <FindingHomeCard
+                  onFollow={(draft) => {
+                    const next = applyAnalysisDraft(input, draft);
+                    if (next.preserved) setBannerError('已有未发送草稿，发现上下文没有覆盖它，也没有自动发送。');
+                    else setInput(next.text);
+                  }}
+                />
 
                 <div className="space-y-3">
                   <div className="text-xs font-semibold text-slate-500">
