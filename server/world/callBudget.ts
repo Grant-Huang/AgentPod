@@ -1,0 +1,323 @@
+/**
+ * 只读世界调用的共享预算：总时限、最多两次重试、鉴权失败立即停止、连续失败隔离。
+ * 记录按逻辑请求计，文案脱敏，不含令牌、地址或原始回包。
+ */
+import { randomUUID } from 'node:crypto';
+import { WorldError } from './errors.ts';
+
+export const MAX_READ_RETRIES = 2;
+export const READ_DEADLINE_MS = 30_000;
+export const MAX_READ_ROWS = 1000;
+export const ISOLATE_AFTER_FAILURES = 3;
+const MAX_LOG = 500;
+
+/** 建议门槛。真实部署基线建立前只作对照，不作为上线阻断。 */
+export const SUGGESTED_GATES = {
+  firstSuccessRate: 0.9,
+  finalSuccessRate: 0.98,
+  timeoutRateMax: 0.05,
+  minSamples: 30,
+  note: '建议门槛，真实部署基线建立前不作为上线阻断',
+} as const;
+
+export type FailureKind = 'auth' | 'denied' | 'invalid' | 'timeout' | 'rate_limit' | 'unavailable' | 'structure' | 'empty' | 'other';
+
+export interface LogicalCallRecord {
+  traceId: string;
+  worldId: string;
+  operation: string;
+  version: string;
+  attempts: number;
+  firstOutcome: string;
+  finalOutcome: string;
+  durationMs: number;
+  empty: boolean;
+  rejected: boolean;
+}
+
+export interface CallMetrics {
+  samples: number;
+  firstAccessPassRate: number | null;
+  firstSuccessRate: number;
+  finalSuccessRate: number;
+  analysisCompletionRate: number | null;
+  analysisCompletionNote: string;
+  rejectRate: number;
+  emptyRate: number;
+  timeoutRate: number;
+  p95Ms: number;
+  suggestedGates: typeof SUGGESTED_GATES;
+}
+
+const log: LogicalCallRecord[] = [];
+const consecutive = new Map<string, number>();
+const isolated = new Set<string>();
+const accessFirst = new Map<string, boolean>();
+const observedFields = new Map<string, string[]>();
+
+const keyOf = (worldId: string, operation: string) => `${worldId}\0${operation}`;
+
+export function resetCallBudgetForTests(): void {
+  log.length = 0;
+  consecutive.clear();
+  isolated.clear();
+  accessFirst.clear();
+  observedFields.clear();
+}
+
+export function classifyWorldFailure(error: unknown): FailureKind {
+  const message = error instanceof Error ? error.message : '';
+  const code = error instanceof WorldError ? error.code : '';
+  if (/HTTP 403/.test(message) || code === 'ACCESS_DENIED' || code === 'NOT_VISIBLE') return 'denied';
+  if (/401|凭据|未授权/.test(message)) return 'auth';
+  if (code === 'INVALID_ARGUMENT' || code === 'UNSUPPORTED_CAPABILITY' || code === 'CURSOR_EXPIRED') return 'invalid';
+  if (/429|限流|太多请求/.test(message)) return 'rate_limit';
+  if (/超时|没有回应|已中止/.test(message)) return 'timeout';
+  if (code === 'INVALID_SOURCE_RESPONSE') return 'structure';
+  if (code === 'WORLD_UNAVAILABLE') return 'unavailable';
+  return 'other';
+}
+
+export function isRetryableFailure(kind: FailureKind): boolean {
+  return kind === 'timeout' || kind === 'rate_limit' || kind === 'unavailable';
+}
+
+export function isToolIsolated(worldId: string, operation: string): boolean {
+  return isolated.has(keyOf(worldId, operation));
+}
+
+export function clearWorldIsolation(worldId: string): void {
+  for (const key of [...isolated]) {
+    if (key.startsWith(`${worldId}\0`)) isolated.delete(key);
+  }
+  for (const key of [...consecutive.keys()]) {
+    if (key.startsWith(`${worldId}\0`)) consecutive.delete(key);
+  }
+}
+
+export function listLogicalCalls(): LogicalCallRecord[] {
+  return log.map((row) => ({ ...row }));
+}
+
+function percentile95(values: number[]): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const index = Math.min(sorted.length - 1, Math.ceil(sorted.length * 0.95) - 1);
+  return sorted[index] ?? 0;
+}
+
+export function recordAccessVerification(worldId: string, ok: boolean): void {
+  if (!accessFirst.has(worldId)) accessFirst.set(worldId, ok);
+}
+
+export function summarizeCallMetrics(rows: LogicalCallRecord[] = log): CallMetrics {
+  const samples = rows.length;
+  const rate = (count: number) => (samples === 0 ? 0 : count / samples);
+  const accessSamples = accessFirst.size;
+  const accessPass = [...accessFirst.values()].filter(Boolean).length;
+  return {
+    samples,
+    firstAccessPassRate: accessSamples === 0 ? null : accessPass / accessSamples,
+    firstSuccessRate: rate(rows.filter((row) => row.firstOutcome === 'success').length),
+    finalSuccessRate: rate(rows.filter((row) => row.finalOutcome === 'success').length),
+    analysisCompletionRate: null,
+    analysisCompletionNote: '端到端分析完成率需要真实会话样本，本接口只统计只读逻辑请求',
+    rejectRate: rate(rows.filter((row) => row.rejected).length),
+    emptyRate: rate(rows.filter((row) => row.empty).length),
+    timeoutRate: rate(rows.filter((row) => row.finalOutcome === 'timeout').length),
+    p95Ms: percentile95(rows.map((row) => row.durationMs)),
+    suggestedGates: SUGGESTED_GATES,
+  };
+}
+
+function remember(record: LogicalCallRecord): void {
+  log.push(record);
+  if (log.length > MAX_LOG) log.shift();
+}
+
+function noteFailure(worldId: string, operation: string, kind: FailureKind): void {
+  if (kind !== 'timeout' && kind !== 'rate_limit' && kind !== 'unavailable' && kind !== 'structure') return;
+  const key = keyOf(worldId, operation);
+  const next = (consecutive.get(key) ?? 0) + 1;
+  consecutive.set(key, next);
+  if (next >= ISOLATE_AFTER_FAILURES) isolated.add(key);
+}
+
+function noteSuccess(worldId: string, operation: string): void {
+  const key = keyOf(worldId, operation);
+  consecutive.delete(key);
+  isolated.delete(key);
+}
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+export async function runReadWithBudget<T>(input: {
+  worldId: string;
+  operation: string;
+  version: string;
+  call: () => Promise<T>;
+  isEmpty?: (value: T) => boolean;
+  deadlineMs?: number;
+  retryDelayMs?: number;
+}): Promise<T> {
+  if (isToolIsolated(input.worldId, input.operation)) {
+    throw new WorldError('ACCESS_DENIED', '这项读取连续失败，已暂停。请先重新验证后再试');
+  }
+  const traceId = randomUUID();
+  const started = Date.now();
+  const deadline = started + (input.deadlineMs ?? READ_DEADLINE_MS);
+  let attempts = 0;
+  let firstOutcome = 'other';
+  let lastError: unknown;
+  while (attempts <= MAX_READ_RETRIES) {
+    attempts += 1;
+    try {
+      const value = await input.call();
+      if (Date.now() > deadline) {
+        throw new WorldError('WORLD_UNAVAILABLE', '读取超过共享时限，已丢弃迟到结果');
+      }
+      const empty = input.isEmpty?.(value) ?? false;
+      if (attempts === 1) firstOutcome = 'success';
+      noteSuccess(input.worldId, input.operation);
+      remember({
+        traceId,
+        worldId: input.worldId,
+        operation: input.operation,
+        version: input.version,
+        attempts,
+        firstOutcome,
+        finalOutcome: 'success',
+        durationMs: Date.now() - started,
+        empty,
+        rejected: false,
+      });
+      return value;
+    } catch (error) {
+      lastError = error;
+      const kind = classifyWorldFailure(error);
+      if (attempts === 1) firstOutcome = kind;
+      const canRetry = isRetryableFailure(kind) && attempts <= MAX_READ_RETRIES && Date.now() < deadline;
+      if (!canRetry) {
+        noteFailure(input.worldId, input.operation, kind);
+        remember({
+          traceId,
+          worldId: input.worldId,
+          operation: input.operation,
+          version: input.version,
+          attempts,
+          firstOutcome,
+          finalOutcome: kind,
+          durationMs: Date.now() - started,
+          empty: false,
+          rejected: kind === 'auth' || kind === 'denied' || kind === 'invalid',
+        });
+        throw error;
+      }
+      await sleep(input.retryDelayMs ?? 20);
+    }
+  }
+  throw lastError;
+}
+
+/** 最小只读样例：字段、分页、单位和合法空集分开判断。 */
+export function inspectReadSample(sample: {
+  expectedFields: string[];
+  fields: string[];
+  rows: unknown[] | null;
+  unit?: string | null;
+  expectedUnit?: string | null;
+  paginated?: boolean;
+  cursor?: string | null;
+}): { ok: boolean; empty: boolean; problems: string[] } {
+  const problems: string[] = [];
+  for (const field of sample.expectedFields) {
+    if (!sample.fields.includes(field)) problems.push(`缺少字段 ${field}`);
+  }
+  if (sample.expectedUnit && sample.unit !== sample.expectedUnit) problems.push('单位与声明不一致');
+  if (sample.paginated && sample.cursor === undefined) problems.push('分页结果没有给出游标位置');
+  const empty = Array.isArray(sample.rows) && sample.rows.length === 0;
+  if (Array.isArray(sample.rows) && sample.rows.length > MAX_READ_ROWS) problems.push('结果超过行数上限');
+  return { ok: problems.length === 0, empty, problems };
+}
+
+function readPath(data: Record<string, unknown>, name: string): { found: boolean; value: unknown } {
+  let cursor: unknown = data;
+  for (const part of name.split('.')) {
+    if (!cursor || typeof cursor !== 'object' || Array.isArray(cursor) || !(part in cursor)) return { found: false, value: undefined };
+    cursor = (cursor as Record<string, unknown>)[part];
+  }
+  return { found: true, value: cursor };
+}
+
+/** 查询结果按卡片字段核对。合法空数组不要求行内字段；声明了单位且回包带了单位时才比对。 */
+export function assertQuerySample(
+  fields: Array<{ name: string; unit?: string; nullable?: boolean }>,
+  data: Record<string, unknown>,
+): { empty: boolean } {
+  const rows = Array.isArray(data.items) ? data.items : null;
+  const required = fields.filter((field) => field.nullable !== true);
+  const present = (record: Record<string, unknown>, name: string) => readPath(record, name).found;
+  const inspected = inspectReadSample({
+    expectedFields: rows && rows.length === 0 ? [] : required.map((field) => field.name),
+    fields: rows && rows.length === 0 ? [] : required.filter((field) => present(data, field.name)).map((field) => field.name),
+    rows: rows ?? [data],
+    paginated: Object.hasOwn(data, 'next_cursor'),
+    cursor: typeof data.next_cursor === 'string' || data.next_cursor === null ? data.next_cursor : undefined,
+  });
+  const problems = [...inspected.problems];
+  if (rows && rows.length > 0) {
+    for (const field of required) {
+      for (const row of rows) {
+        if (!row || typeof row !== 'object' || Array.isArray(row) || !present(row as Record<string, unknown>, field.name)) {
+          problems.push(`缺少字段 ${field.name}`);
+          break;
+        }
+      }
+    }
+  }
+  for (const field of fields) {
+    if (!field.unit) continue;
+    const echoed = readPath(data, `${field.name}_unit`);
+    if (echoed.found && echoed.value !== field.unit) problems.push('单位与声明不一致');
+  }
+  if (problems.length > 0) throw new WorldError('INVALID_SOURCE_RESPONSE', problems[0] ?? '查询结果与卡片不一致');
+  return { empty: inspected.empty };
+}
+
+/**
+ * 卡片字段是输出说明，不一定每次都出现。第一次非空成功记下当时实际出现的声明字段；
+ * 之后同一工具版本若丢掉这些字段，按结构变化拒绝。合法空集不改基线。
+ */
+export function noteOrCheckQueryFields(
+  worldId: string,
+  operation: string,
+  version: string,
+  fields: Array<{ name: string }>,
+  data: Record<string, unknown>,
+): void {
+  if (Array.isArray(data.items) && data.items.length === 0) return;
+  const present = fields.filter((field) => readPath(data, field.name).found).map((field) => field.name);
+  const key = `${worldId}\0${operation}\0${version}`;
+  const previous = observedFields.get(key);
+  if (!previous) {
+    observedFields.set(key, present);
+    return;
+  }
+  const missing = previous.filter((name) => !readPath(data, name).found);
+  if (missing.length > 0) throw new WorldError('INVALID_SOURCE_RESPONSE', `缺少字段 ${missing[0]}`);
+}
+
+export function describeConnectionStages(report: { ok: boolean; checks: Array<{ id: string; status: string }> }): {
+  connectivity: 'pass' | 'fail';
+  toolVerification: 'pass' | 'fail' | 'skip';
+  capabilityAvailability: 'available' | 'unavailable';
+} {
+  const connect = report.checks.find((check) => check.id === 'C01');
+  const connectivity = connect?.status === 'fail' || report.checks.length === 0 ? 'fail' : 'pass';
+  const toolVerification = connectivity === 'fail' ? 'skip' : report.ok ? 'pass' : 'fail';
+  return {
+    connectivity,
+    toolVerification,
+    capabilityAvailability: report.ok ? 'available' : 'unavailable',
+  };
+}
