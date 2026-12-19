@@ -55,6 +55,8 @@ interface ChatHistorySidebarProps {
   activeDesktopSessionId?: string;
   onSelectDesktop?: (desktopId: string) => void;
   onCreateDesktop?: () => void;
+  /** 空清单时隐藏新建入口，避免自动或重复创建设计会话 */
+  showCreateDesktop?: boolean;
   onOpenArchiveLibrary?: () => void;
   onTogglePinDesktop?: (desktopId: string) => void;
   onRequestRemoveDesktop?: (desktop: DesktopSummary) => void;
@@ -120,6 +122,7 @@ export function ChatHistorySidebar({
   activeDesktopSessionId = '',
   onSelectDesktop,
   onCreateDesktop,
+  showCreateDesktop = true,
   onOpenArchiveLibrary,
   onTogglePinDesktop,
   onRequestRemoveDesktop,
@@ -540,6 +543,7 @@ export function ChatHistorySidebar({
         <div className="flex-1 min-h-0 flex flex-col" data-testid="desktop-sidebar">
           {/* 工作桌面模式动作条：+ 新建桌面 + 历史桌面库 + 搜索 */}
           <div className="shrink-0 px-2.5 py-2 flex items-center gap-1 border-b border-slate-200 bg-white">
+            {showCreateDesktop && (
             <button
               type="button"
               onClick={() => onCreateDesktop?.()}
@@ -548,6 +552,7 @@ export function ChatHistorySidebar({
               <Plus className="w-4 h-4 shrink-0 text-slate-600" strokeWidth={1.75} />
               <span className="truncate">新建桌面</span>
             </button>
+            )}
             {onOpenArchiveLibrary && (
               <button
                 type="button"
@@ -683,7 +688,7 @@ export function ChatHistorySidebar({
                 <>
                   {filteredDesktops.length === 0 ? (
                     <div className="px-3 py-6 text-center text-xs text-slate-400">
-                      {q ? '没有匹配的工作桌面' : '暂无工作桌面，点上方「新建桌面」开始设计'}
+                      {q ? '没有匹配的工作桌面' : '暂无工作桌面'}
                     </div>
                   ) : (
                     <>
@@ -727,7 +732,7 @@ export function ChatHistorySidebar({
             <div className="flex-1 overflow-y-auto px-2 py-1.5 space-y-0.5">
               {desktopSessions.filter((s) => !s.archived).length === 0 ? (
                 <div className="px-2 py-3 text-center text-[11px] text-slate-400">
-                  暂无桌面设计或历史对话，点上方「新建桌面」开启设计会话
+                  暂无桌面设计或历史对话
                 </div>
               ) : (
                 desktopSessions
@@ -778,7 +783,7 @@ export function ChatHistorySidebar({
         <button
           type="button"
           onClick={onOpenSettings}
-          title="工作台系统设置（模型 · 技能 · 记忆 · 外部世界）"
+          title="工作台系统设置（模型 · 记忆 · 高级与权限）"
           aria-label="设置"
           className="w-8 h-8 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center transition-colors shrink-0"
         >

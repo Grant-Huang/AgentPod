@@ -128,7 +128,8 @@
 
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
-| F-DSK-01 | 侧栏「会话 \| 工作桌面」切换；无桌面时直接进入新建设计会话 | `src/components/ChatHistorySidebar.tsx`、`src/App.tsx`、`src/shared/sidebarLayout.ts` | `tests/sidebar-layout.test.ts` | A；B |
+| F-DSK-01 | 侧栏「会话 \| 工作桌面」切换。进入桌面先读清单：加载中不给建议，失败只提示重试；有桌面时按上次运行、置顶、清单首项恢复；空清单只给一个建议，不自动新建设计会话，也不显示重复的新建按钮。运行态收起重新设计和源码到「更多」，浮动会话仍可拖动、展开、最小化 | `src/shared/desktopEntry.ts`、`src/components/ChatHistorySidebar.tsx`、`src/App.tsx`、`src/components/DesktopWorkspace.tsx`、`src/shared/sidebarLayout.ts` | `tests/desktop-entry.test.ts`、`tests/sidebar-layout.test.ts` | A；B（本机 Chromium：延迟、失败重试、空清单、归档计数、带附件草稿往返资产中心、桌面与手机宽度打开已有桌面） |
+| F-UI-01 | 会话右上角「资产与能力」打开全页中心，迁入业务连接、技能和工作流。`?settings=` / `#settings=` 以及应用内旧跳转：world、skills、dag 进中心对应页，模型、密钥、记忆和高级权限仍开设置。打开中心不丢输入、附件、滚动和侧栏偏好 | `src/App.tsx`、`src/components/UnifiedSettingsModal.tsx`、`src/shared/settingsTabs.ts`、`src/components/WorldSettingsPanel.tsx` | `tests/settings-tabs.test.ts` | A；B（本机 Chromium：右上角进入全页中心、`?settings=skills` 旧链接、返回后草稿和附件仍在） |
 | F-DSK-02 | 创建桌面首屏只有一个输入框，不选模型、分类、数据源 | `src/components/DesktopDesignIntro.tsx`、`src/components/DesktopDesignSessionView.tsx` | 无专门测试 | B |
 | F-DSK-03 | 桌面设计 Agent 读取能力卡、逐项试读、复核字段、用户确认。数据缺口或关键问题阻止生成，生成及固化时重验 | `src/shared/desktopSpec.ts`、`src/shared/desktopData.ts`、`server/desktopDataCheck.ts`、`server/desktopDesigner.ts`、`server/desktopRoutes.ts` | `tests/desktop-spec.test.ts`、`tests/desktop-data-check.test.ts` | A |
 | F-DSK-04 | 对话先行：「可生成」卡片是唯一生成入口，文字「生成吧」不触发；输入框只有一个发送按钮 | `src/components/DesktopDesignOfferCard.tsx`、`src/shared/desktopConversation.ts` | `tests/desktop-conversation.test.ts`（卡片状态判定，含规格变化后卡片过期） | A；B（模型为脚本化） |
