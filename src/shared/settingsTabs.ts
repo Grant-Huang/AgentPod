@@ -39,6 +39,52 @@ export interface ResolvedSettingsRoute {
   section: SettingsSubSection;
 }
 
+/** 业务连接、技能和工作流进入资产中心；模型、记忆和高级权限留在设置。 */
+export type SettingsSurface = 'settings' | 'assets';
+
+const SETTINGS_MODAL_TABS: readonly SettingsModalTab[] = [
+  'models',
+  'capabilities',
+  'knowledge',
+  'world',
+  'gateway',
+  'routing',
+  'keys',
+  'dag',
+  'cognition',
+  'memory',
+  'soul',
+  'taste',
+  'glossary',
+  'skills',
+  'tools',
+  'advanced',
+  'global',
+];
+
+export function isSettingsModalTab(value: string): value is SettingsModalTab {
+  return (SETTINGS_MODAL_TABS as readonly string[]).includes(value);
+}
+
+export function resolveSettingsSurface(tab: SettingsModalTab = 'gateway'): SettingsSurface {
+  const route = resolveSettingsRoute(tab);
+  if (route.group === 'world') return 'assets';
+  if (route.group === 'capabilities' && route.section !== 'advanced') return 'assets';
+  return 'settings';
+}
+
+/** 兼容 `?settings=skills` 与 `#settings=world` 这类旧链接。 */
+export function readLegacySettingsTab(search: string, hash: string): SettingsModalTab | null {
+  const params = new URLSearchParams(search.startsWith('?') ? search.slice(1) : search);
+  const fromQuery = params.get('settings');
+  if (fromQuery && isSettingsModalTab(fromQuery)) return fromQuery;
+  const rawHash = hash.startsWith('#') ? hash.slice(1) : hash;
+  const hashParams = new URLSearchParams(rawHash.includes('=') ? rawHash : '');
+  const fromHash = hashParams.get('settings') ?? (isSettingsModalTab(rawHash) ? rawHash : null);
+  if (fromHash && isSettingsModalTab(fromHash)) return fromHash;
+  return null;
+}
+
 export function resolveSettingsRoute(tab: SettingsModalTab = 'gateway'): ResolvedSettingsRoute {
   switch (tab) {
     case 'models':
