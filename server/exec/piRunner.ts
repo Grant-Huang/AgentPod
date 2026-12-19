@@ -1,3 +1,4 @@
+import { recordStage } from '../observability.ts';
 /**
  * Pi Runner（L3）：接入 Pi SDK（@earendil-works/pi-coding-agent，pi.dev）。
  *
@@ -212,14 +213,17 @@ export class PiRunner implements AgentRunner {
         durationMs: 0,
       });
 
+      let modelStartedAt: number | undefined;
       session.subscribe((ev: any) => {
         try {
-          if (ev.type === 'message_update' && ev.assistantMessageEvent?.type === 'text_delta') {
+          if (ev.type === 'message_start' && ev.message?.role === 'assistant') {
+            modelStartedAt = performance.now();
+          } else if (ev.type === 'message_update' && ev.assistantMessageEvent?.type === 'text_delta') {
             emit({ type: 'text_delta', delta: ev.assistantMessageEvent.delta });
           } else if (ev.type === 'tool_execution_start') {
             step++;
             const traceId = `trace_pi_${step}_${ev.toolCallId}`;
-            openSteps.set(ev.toolCallId, { traceId, at: Date.now() });
+            openSteps.set(ev.toolCallId, { traceId, at: performance.now() });
             emit({ type: 'step', step, maxSteps, traceId, phase: 'model', modelId: endpoint.modelId, status: toolSummary(ev.toolName, ev.args) });
             if (step > maxSteps && !exceeded) {
               exceeded = true;
@@ -228,15 +232,18 @@ export class PiRunner implements AgentRunner {
           } else if (ev.type === 'tool_execution_end') {
             const open = openSteps.get(ev.toolCallId);
             if (open) {
+              recordStage('pi.tool', open.at, ev.isError ? 'error' : 'ok');
               emit({
                 type: 'step_done',
                 traceId: open.traceId,
                 detail: ev.isError ? `工具 ${ev.toolName} 返回错误` : `工具 ${ev.toolName} 完成`,
-                durationMs: ev.durationMs ?? Date.now() - open.at,
+                durationMs: ev.durationMs ?? performance.now() - open.at,
               });
               openSteps.delete(ev.toolCallId);
             }
           } else if (ev.type === 'message_end' && ev.message?.role === 'assistant' && ev.message.usage) {
+            if (modelStartedAt !== undefined) recordStage('pi.model', modelStartedAt, 'ok');
+            modelStartedAt = undefined;
             // 每条 assistant 消息的用量记入任务 Token 计量（TaskManager 据此执行 Token 预算）
             const u = ev.message.usage;
             const usage: TokenUsage = {

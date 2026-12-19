@@ -12,7 +12,7 @@
 
 export type SettingsGroupTab = 'models' | 'capabilities' | 'knowledge' | 'world';
 
-export type ModelsSubTab = 'gateway' | 'keys';
+export type ModelsSubTab = 'gateway' | 'keys' | 'routing';
 export type CapabilitiesSubTab = 'skills' | 'dag' | 'advanced';
 export type KnowledgeSubTab = 'memory' | 'soul' | 'taste' | 'glossary';
 
@@ -21,6 +21,7 @@ export type SettingsSubSection = ModelsSubTab | CapabilitiesSubTab | KnowledgeSu
 export type SettingsModalTab =
   | SettingsGroupTab
   | 'gateway'
+  | 'routing'
   | 'keys'
   | 'dag'
   | 'cognition'
@@ -43,6 +44,8 @@ export function resolveSettingsRoute(tab: SettingsModalTab = 'gateway'): Resolve
     case 'models':
     case 'gateway':
       return { group: 'models', section: 'gateway' };
+    case 'routing':
+      return { group: 'models', section: 'routing' };
     case 'keys':
       return { group: 'models', section: 'keys' };
     case 'capabilities':

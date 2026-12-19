@@ -1,3 +1,4 @@
+import type { RouteMetrics } from '../src/shared/routingReport.ts';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { randomUUID } from 'node:crypto';
 import type { RequestHandler } from 'express';
@@ -5,7 +6,7 @@ import type { RequestHandler } from 'express';
 type Outcome = 'ok' | 'error' | 'timeout' | 'cancelled';
 type Fields = Record<string, string | number | undefined>;
 
-const context = new AsyncLocalStorage<{ traceId: string; spanId?: string }>();
+const context = new AsyncLocalStorage<{ traceId: string; spanId?: string; metrics?: RouteMetrics }>();
 export const TRACE_HEADER = 'x-trace-id';
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 
@@ -13,8 +14,13 @@ export function currentTraceId(): string | undefined {
   return context.getStore()?.traceId;
 }
 
-export function withTrace<T>(traceId: string, fn: () => T): T {
-  return context.run({ traceId }, fn);
+export function withTrace<T>(traceId: string, fn: () => T, metrics?: RouteMetrics): T {
+  return context.run({ traceId, metrics }, fn);
+}
+
+export function collectRouteMetrics<T>(metrics: RouteMetrics, fn: () => T): T {
+  const active = context.getStore();
+  return active ? context.run({ ...active, metrics }, fn) : fn();
 }
 
 export function errorOutcome(error: unknown): { outcome: Outcome; code: string } {
@@ -32,9 +38,25 @@ export function errorOutcome(error: unknown): { outcome: Outcome; code: string }
 function write(stage: string, durationMs: number, outcome: Outcome, fields: Fields): void {
   const span = context.getStore();
   if (!span) return;
+  const elapsed = Math.round(Math.max(0, durationMs));
+  const metrics = span.metrics;
+  if (metrics) {
+    if (stage === 'model.call' || stage === 'pi.model') {
+      metrics.modelCalls++;
+      metrics.modelMs += elapsed;
+    } else if (stage === 'model.request') {
+      metrics.modelRequests++;
+    } else if (stage.startsWith('world.source.')) {
+      metrics.worldCalls++;
+      metrics.worldMs += elapsed;
+    } else if (stage === 'pi.tool') {
+      metrics.toolCalls++;
+      metrics.toolMs += elapsed;
+    }
+  }
   console.info(JSON.stringify({
-    event: 'trace', at: new Date().toISOString(), ...span, stage,
-    durationMs: Math.round(Math.max(0, durationMs)), outcome, ...fields,
+    event: 'trace', at: new Date().toISOString(), traceId: span.traceId, spanId: span.spanId, stage,
+    durationMs: elapsed, outcome, ...fields,
   }));
 }
 
@@ -52,7 +74,7 @@ export async function traceStage<T>(
   if (!parent) return fn();
   const startedAt = performance.now();
   const spanId = randomUUID();
-  return context.run({ traceId: parent.traceId, spanId }, async () => {
+  return context.run({ ...parent, spanId }, async () => {
     const detail = { ...fields, parentSpanId: parent.spanId };
     try {
       const result = await fn();

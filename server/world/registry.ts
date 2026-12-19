@@ -1,3 +1,4 @@
+import { traceStage } from '../observability.ts';
 import { randomUUID } from 'node:crypto';
 import type { ReadEvidence } from '../../src/shared/worldEvidence.ts';
 /**
@@ -501,7 +502,7 @@ export class WorldRegistry {
     if (refused) throw refused;
     try {
       const session = this.session(worldId);
-      const r = parseObserveResult(await w.backend.observe(req));
+      const r = parseObserveResult(await traceStage('world.source.observe', () => w.backend.observe(req)));
       this.assertCurrent(worldId, caps, session);
       // 把后端游标包成绑定了世界和来源纪元的对外游标
       return {
@@ -531,7 +532,7 @@ export class WorldRegistry {
     if (cur.e !== this.epochOf(worldId, caps)) throw new WorldError('CURSOR_EXPIRED', '来源已变更，游标作废，请重新读取');
     try {
       const session = this.session(worldId);
-      const r = parseSubscribeResult(await w.backend.subscribe({ ...req, cursor: cur.c }));
+      const r = parseSubscribeResult(await traceStage('world.source.subscribe', () => w.backend.subscribe!({ ...req, cursor: cur.c })));
       this.assertCurrent(worldId, caps, session);
       return {
         ...r,
@@ -568,7 +569,7 @@ export class WorldRegistry {
     const args = validateQueryArguments(op, req.arguments ?? {}, refCtx);
     try {
       const session = this.session(worldId);
-      const r = parseQueryResult(await w.backend.query({ operation: op.id, arguments: args }), op.id);
+      const r = parseQueryResult(await traceStage('world.source.query', () => w.backend.query!({ operation: op.id, arguments: args })), op.id);
       this.assertCurrent(worldId, caps, session);
       // 快照/周期类结果必须带观测时间：否则模型会把旧数据说成实时
       if ((op.freshness?.mode === 'snapshot' || op.freshness?.mode === 'periodic') && !r.asOf) {

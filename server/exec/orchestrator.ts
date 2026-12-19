@@ -1,5 +1,6 @@
+import { emptyRouteMetrics, ROUTING_RULE_VERSION, type RoutingRuleId } from '../../src/shared/routingReport.ts';
 import { randomUUID } from 'node:crypto';
-import { currentTraceId, withTrace } from '../observability.ts';
+import { collectRouteMetrics, currentTraceId, withTrace } from '../observability.ts';
 /**
  * Direct-first 编排入口：所有用户消息先进入这里。
  *
@@ -28,7 +29,7 @@ import { hasConfiguredWorlds } from '../world/config.ts';
 import { ConversationRegistry } from './conversations.ts';
 import { runDirect } from './direct.ts';
 import { assessRisk } from './guard.ts';
-import { getRouteLog, logRoute, patchRoute } from './routelog.ts';
+import { getRouteLog, logRoute, patchRoute, ROUTE_LOG_LIMIT } from './routelog.ts';
 import { buildAck, fastRoute } from './router.ts';
 import type { AgentRunner, ChatInput } from './runner.ts';
 import { getPiRunner, NativeRunner } from './runners.ts';
@@ -53,6 +54,7 @@ export interface HandleMessageParams {
   conversationId: string;
   /** 客户端生成的消息 ID，用于幂等（重复提交不会重复创建任务） */
   messageId: string;
+  comparison?: boolean;
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;
@@ -108,12 +110,17 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
 
     // ── 路由 ──
     const risk = assessRisk(prompt);
-    let routed: { target: RouteTarget; reason: string; source: RouteSource } | null = null;
-    const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit, worldsConfigured: hasConfiguredWorlds() });
+    let routed: { target: RouteTarget; reason: string; source: RouteSource; ruleId: RoutingRuleId } | null = null;
+    const worldsConfigured = hasConfiguredWorlds();
+    const routeContext = { documents: docs.length > 0, tables: tables.length > 0, worlds: worldsConfigured,
+      customSkill: customSkillHit, dag: dagHit, comparison: p.comparison === true };
+    const directMetrics = emptyRouteMetrics();
+    const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit, worldsConfigured });
+    const initialDecision = { initialRuleId: fast?.ruleId, initialTarget: fast?.target };
     if (fast) routed = { ...fast, source: 'heuristic' };
     // 写操作风险：即便规则判为 complete，也不允许绕过审批；至少升到 native 并走审批
     if (risk.level === 'write' && (!routed || routed.target === 'complete')) {
-      routed = { target: 'native', reason: risk.reason || '写操作需走执行与审批', source: 'heuristic' };
+      routed = { target: 'native', reason: risk.reason || '写操作需走执行与审批', source: 'heuristic', ruleId: 'write_guard' };
     }
 
     let directUsage: TokenUsage | undefined;
@@ -129,7 +136,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       directAttempted = true;
       let d;
       try {
-        d = await runDirect({
+        d = await collectRouteMetrics(directMetrics, () => runDirect({
           prompt,
           history: p.history,
           settings: p.settings,
@@ -139,7 +146,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
           emit,
           startedAt: t0,
           signal: p.clientSignal,
-        });
+        }));
       } catch {
         // 用户已点“停止”（SSE 已断开）：不降级、不创建任务，直接结束
         if (p.clientSignal?.aborted) return;
@@ -148,6 +155,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
           target: 'native',
           reason: 'Direct 调用失败，降级 Native',
           source: 'fallback',
+          ruleId: 'direct_failure',
         };
         d = null;
       }
@@ -164,6 +172,8 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
           logRoute({
             at: new Date(t0).toISOString(), traceId, conversationId, messageId, target: 'complete', source, reason,
             executionPath: ['direct'], outcome: 'completed', endedAt: new Date().toISOString(),
+            ruleVersion: ROUTING_RULE_VERSION, ruleId: routed?.ruleId ?? 'direct_model', context: routeContext, ...initialDecision, intent: 'general_qa',
+            metrics: directMetrics, executionMs: 0, queueMs: 0,
             routeMs, firstOutputMs, totalMs: Date.now() - t0, modelCalls, tokens: directUsage?.totalTokens || 0,
           });
           return; // Complete：不启动任何 Agent
@@ -172,6 +182,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
           target: d.target,
           reason: 'Direct 单次调用判定需要执行 Agent',
           source: 'direct_model',
+          ruleId: 'direct_model',
         };
         ack = d.text || undefined;
       }
@@ -224,6 +235,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       at: new Date(t0).toISOString(), traceId, conversationId, messageId, taskId: task.taskId, target, source: routed!.source,
       plannedTier: tier, executionPath: [...(directAttempted ? ['direct' as const] : []), ...task.runs.map((run) => run.tier)],
       outcome: task.state,
+      ruleVersion: ROUTING_RULE_VERSION, ruleId: routed!.ruleId, context: routeContext, ...initialDecision,
+      transitions: [...(degradeNote ? ['pi_unavailable' as const] : []), ...(routed!.source === 'fallback' ? ['direct_failure' as const] : [])],
+      directMetrics, directTokens: directUsage?.totalTokens || 0, metrics: directMetrics,
       reason, routeMs, firstOutputMs, modelCalls, tokens: directUsage?.totalTokens || 0,
     });
 
@@ -253,23 +267,35 @@ async function follow(taskId: string, p: HandleMessageParams): Promise<void> {
 }
 
 function updateTaskRoute(task: TaskRecord): void {
-  const entry = getRouteLog(1000, task.traceId).find((row) => row.taskId === task.taskId);
+  const entry = getRouteLog(ROUTE_LOG_LIMIT, task.traceId).find((row) => row.taskId === task.taskId);
   if (!entry) return;
   const terminal = task.state === 'completed' || task.state === 'failed' || task.state === 'cancelled';
   const resultCode = task.interrupted ? 'INTERRUPTED' : task.state === 'cancelled' ? 'CANCELLED'
     : task.state === 'failed' ? taskFailureCode(task.error) : undefined;
+  const metrics = emptyRouteMetrics();
+  for (const key of Object.keys(metrics) as Array<keyof typeof metrics>) {
+    metrics[key] = (entry.directMetrics?.[key] ?? 0) + (task.routeMetrics?.[key] ?? 0);
+  }
+  const executionMs = task.runs.reduce((sum, run) =>
+    sum + (run.endedAt ? Math.max(0, Date.parse(run.endedAt) - Date.parse(run.startedAt)) : 0), 0);
   patchRoute(task.taskId, {
     executionPath: [...(entry.executionPath?.includes('direct') ? ['direct' as const] : []), ...task.runs.map((run) => run.tier)],
     outcome: task.state,
     endedAt: terminal ? task.updatedAt : undefined,
     totalMs: terminal ? Math.max(0, Date.parse(task.updatedAt) - Date.parse(entry.at)) : undefined,
     resultCode: terminal ? resultCode : undefined,
-    tokens: task.tokens,
+    tokens: (entry.directTokens ?? 0) + task.tokens,
+    ...(entry.ruleVersion ? {
+      metrics, intent: task.routeIntent, matchedSkillCount: task.routeSkillCount, matchedBuiltinSkills: task.routeBuiltinSkills,
+      transitions: [...new Set([...(entry.transitions ?? []), ...(task.routeTransitions ?? [])])],
+      retries: task.routeRetries ?? 0, userCancelled: task.routeUserCancelled === true,
+      queueMs: task.routeQueueMs, executionMs: task.runs.some((run) => run.endedAt) ? executionMs : undefined,
+    } : {}),
   });
 }
 
 taskManager.onTaskState(updateTaskRoute);
-for (const entry of getRouteLog(1000)) {
+for (const entry of getRouteLog(ROUTE_LOG_LIMIT)) {
   if (!entry.taskId || entry.endedAt) continue;
   const task = taskManager.get(entry.taskId);
   if (task) updateTaskRoute(task);

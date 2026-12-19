@@ -1,3 +1,4 @@
+import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
 /**
  * TaskManager：Execution 层。
@@ -166,6 +167,8 @@ export class TaskManager {
     const task: TaskRecord = {
       taskId: newId('task'),
       traceId: p.traceId,
+      routeMetrics: p.traceId ? emptyRouteMetrics() : undefined,
+      routeQueuedAt: p.approvalReason ? undefined : now,
       conversationId: p.conversationId,
       messageId: p.messageId,
       title: brief.length > 40 ? `${brief.slice(0, 40)}…` : brief,
@@ -207,6 +210,7 @@ export class TaskManager {
     task.approval = { ...(task.approval || { reason: '' }), approved, decidedAt: new Date().toISOString() };
     this.audit(task, 'user', approved ? 'approved' : 'rejected');
     if (approved) {
+      task.routeQueuedAt = new Date().toISOString();
       this.setState(task, 'queued', '审批通过，已排队');
       this.enqueue(taskId);
     } else {
@@ -219,11 +223,12 @@ export class TaskManager {
     const task = this.must(taskId);
     if (isTerminalState(task.state)) return task;
     this.audit(task, by, 'cancel_requested');
+    if (by === 'user') task.routeUserCancelled = true;
     this.queue = this.queue.filter((id) => id !== taskId);
     const ctrl = this.controllers.get(taskId);
     // 先落终态再通知 Runner：之后 Runner 仍在发的事件会被丢弃
-    this.setState(task, 'cancelled', '已取消');
     this.closeOpenRun(task, 'cancelled', '用户取消');
+    this.setState(task, 'cancelled', '已取消');
     ctrl?.abort(new TaskAbortedError('cancelled'));
     return task;
   }
@@ -236,6 +241,8 @@ export class TaskManager {
     task.error = undefined;
     task.interrupted = false;
     this.audit(task, 'user', 'retry');
+    task.routeRetries = (task.routeRetries ?? 0) + 1;
+    task.routeQueuedAt = new Date().toISOString();
     this.setState(task, 'queued', '已重新排队');
     this.enqueue(taskId);
     return task;
@@ -305,7 +312,8 @@ export class TaskManager {
       const task = this.tasks.get(id);
       if (!task || task.state !== 'queued') continue;
       this.running++;
-      (task.traceId ? withTrace(task.traceId, () => this.execute(task)) : this.execute(task))
+      if (task.traceId) task.routeMetrics ??= emptyRouteMetrics();
+      (task.traceId ? withTrace(task.traceId, () => this.execute(task), task.routeMetrics) : this.execute(task))
         .catch((err) => {
           // execute 自身已处理所有预期错误；这里只兜底，避免未处理的 rejection
           this.finalize(task, 'failed', err instanceof Error ? err.message : String(err));
@@ -319,6 +327,10 @@ export class TaskManager {
 
   private async execute(task: TaskRecord): Promise<void> {
     const input = this.inputs.get(task.taskId)!;
+    if (task.routeQueuedAt) {
+      task.routeQueueMs = (task.routeQueueMs ?? 0) + Math.max(0, Date.now() - Date.parse(task.routeQueuedAt));
+      task.routeQueuedAt = undefined;
+    }
     this.setState(task, 'running', '开始执行');
 
     let handoff: string | undefined;
@@ -387,6 +399,7 @@ export class TaskManager {
           run.endedAt = new Date().toISOString();
           run.reason = `升级到 ${result.to}: ${result.reason}`;
           this.audit(task, task.tier, 'upgrade', result.reason);
+          task.routeTransitions = [...new Set([...(task.routeTransitions ?? []), 'native_to_pi' as const])];
           handoff = result.handoff;
           task.tier = result.to;
           // 升级后用 Pi 的预算
@@ -443,6 +456,19 @@ export class TaskManager {
     } else if (usage?.totalTokens) {
       run.tokens += usage.totalTokens;
       task.tokens += usage.totalTokens;
+    }
+
+    if (task.routeMetrics) {
+      if (ev.type === 'route') {
+        task.routeIntent = ev.intent;
+        task.routeSkillCount = ev.matchedSkills?.length ?? 0;
+        task.routeBuiltinSkills = ev.matchedBuiltinSkills;
+      } else if (ev.type === 'tool_call') task.routeMetrics.toolCalls++;
+      else if (ev.type === 'tool_result') task.routeMetrics.toolMs += ev.durationMs;
+      else if (ev.type === 'artifact') task.routeMetrics.artifacts++;
+      else if (ev.type === 'escalation') {
+        task.routeTransitions = [...new Set([...(task.routeTransitions ?? []), ev.reason])];
+      }
     }
 
     this.collectPart(task, ev);
