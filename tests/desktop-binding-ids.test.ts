@@ -116,7 +116,7 @@ const pageWith = (id: string) =>
     manifest: { worldIds: ['mes'], operations: [{ id, worldId: 'mes', operationId: 'wo_list', mode: 'observe_list' }], intents: [], acceptsParams: [] },
     html: `<!DOCTYPE html><html><body><script>AgentPodDesktop.invoke('${id}')</script></body></html>`,
   });
-const ENDPOINT = { provider: 'gemini' as const, modelId: 'gemini-2.5-flash' };
+const ENDPOINT = { provider: 'gemini' as const, modelId: 'gemini-3-flash' };
 
 describe('designDesktopWithLLM：标准 ID 进提示词，输出后只校验', () => {
   it('提示词里带约定的绑定 ID', async () => {

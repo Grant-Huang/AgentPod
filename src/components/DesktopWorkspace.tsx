@@ -77,7 +77,6 @@ interface DesktopWorkspaceProps {
   ) => Promise<void>;
   onUploadDesignDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDesignDocument: (sessionId: string, docId: string) => void;
-  onCreateStarterPack: () => Promise<void>;
   onSelectDesktopSession: (sessionId: string) => void;
   onCreateDesktopSession: (desktop: OperationsDesktop) => ChatSession;
   /** canvasContext：画布最近读取的数据（由宿主从服务端结果记录），随这一次提问附给 agent；没有读取记录时为空 */
@@ -121,7 +120,6 @@ export function DesktopWorkspace({
   onSolidifyDesignRound,
   onUploadDesignDocuments,
   onRemoveDesignDocument,
-  onCreateStarterPack,
   onSelectDesktopSession,
   onCreateDesktopSession,
   onSendDesktopChat,
@@ -287,7 +285,6 @@ export function DesktopWorkspace({
           onUploadDocuments={onUploadDesignDocuments}
           onRemoveDocument={onRemoveDesignDocument}
           onOpenDesktop={(deskId) => onOpenDesktopTab(deskId)}
-          onCreateStarterPack={onCreateStarterPack}
         />
       ) : loadingDesktop && !activeDesktop ? (
         <div className="flex-1 flex items-center justify-center gap-2 text-sm text-slate-500">

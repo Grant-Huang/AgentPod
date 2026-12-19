@@ -1,3 +1,4 @@
+import { previewHasData } from '../shared/desktopData';
 import { parseTimeContextWire } from '../shared/worldTime.ts';
 import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from '../shared/desktopTelemetry';
 import { describeEvidence } from '../shared/worldEvidence';
@@ -85,6 +86,7 @@ export function DesktopCanvas({
   const targetVersion = version;
 
   // 本画布读到的各来源时间基（按来源分别记）。由宿主从服务端返回的结果里取，不经过页面。
+  const previewReads = useRef(new Set<string>());
   const timeBasesRef = useRef<DesktopTimeBasis[]>([]);
   // 本画布最近的读取记录（运行态）：只由宿主从服务端返回结果生成，页面改不了；经 onReadLogChange 交给专属会话
   const readLogRef = useRef<DesktopReadRecord[]>([]);
@@ -115,6 +117,7 @@ export function DesktopCanvas({
   useEffect(() => {
     sessions.current.clear();
     successful.current.clear();
+    previewReads.current.clear();
     setEvidence({});
     maturityRef.current = {};
     timeBasesRef.current = [];
@@ -122,7 +125,7 @@ export function DesktopCanvas({
     onReadLogChangeRef.current?.([]);
     onControlsChangeRef.current?.([]);
     setSelectionAsk(null);
-    onStatusUpdateRef.current({ source: undefined, asOf: undefined, timeContext: undefined, receivedAt: undefined, timeBases: [], readMaturity: {} });
+    onStatusUpdateRef.current({ source: undefined, asOf: undefined, timeContext: undefined, receivedAt: undefined, previewReads: [], timeBases: [], readMaturity: {} });
   }, [bridgeToken]);
 
   useEffect(() => { setNotice(''); }, [desktop.id, targetVersion?.id, viewMode]);
@@ -228,6 +231,15 @@ export function DesktopCanvas({
       if (msg.type === 'invoke') {
         const invokeStartedAt = performance.now();
         const bindingId = typeof msg.payload?.bindingId === 'string' ? msg.payload.bindingId : '';
+        const updateRead = (ok: boolean) => {
+          if (!previewManifest) return;
+          const op = previewManifest.operations.find(o => o.id === bindingId) ??
+            previewManifest.operations.find(o => o.operationId === bindingId);
+          if (!op) return;
+          if (ok) previewReads.current.add(op.id);
+          else previewReads.current.delete(op.id);
+          onStatusUpdate({ previewReads: [...previewReads.current] });
+        };
         try {
           const url = previewManifest
             ? '/api/desktops/preview-invoke'
@@ -272,17 +284,19 @@ export function DesktopCanvas({
             readLogRef.current = [];
             onReadLogChangeRef.current?.([]);
             maturityRef.current = {};
+            previewReads.current.clear();
             onStatusUpdate({
               source: undefined,
               asOf: undefined,
               timeContext: undefined,
               receivedAt: undefined,
               timeBases: [],
-              readMaturity: {},
+              readMaturity: {}, previewReads: [],
             });
             setGeneration((n) => n + 1);
             return;
           }
+          if (previewManifest) updateRead(previewHasData(data));
           if (data.ok && data.worldId && data.readSession) {
             sessions.current.set(data.worldId, data.readSession);
             successful.current.add(bindingId);
@@ -334,6 +348,7 @@ export function DesktopCanvas({
           });
           reply(msg.reqId, data);
         } catch {
+          updateRead(false);
           reportDesktopStage(canvasTraceId, 'bridge_network', invokeStartedAt);
           setDiagnostic({ traceId: canvasTraceId, message: '无法连接 AgentPod 桥接接口' });
           reply(msg.reqId, { ok: false, code: 'NETWORK_ERROR', error: '无法连接 AgentPod 桥接接口' });

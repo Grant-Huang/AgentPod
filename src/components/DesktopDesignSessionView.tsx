@@ -65,8 +65,6 @@ interface DesktopDesignSessionViewProps {
   onUploadDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDocument: (sessionId: string, docId: string) => void;
   onOpenDesktop: (desktopId: string) => void;
-  /** 载入示例桌面（首屏「没有想法？」入口） */
-  onCreateStarterPack: () => Promise<void>;
 }
 
 export function DesktopDesignSessionView({
@@ -85,13 +83,12 @@ export function DesktopDesignSessionView({
   onUploadDocuments,
   onRemoveDocument,
   onOpenDesktop,
-  onCreateStarterPack,
 }: DesktopDesignSessionViewProps) {
   const rounds = session.desktopDesignRounds ?? [];
   const turns = session.desktopDesignTurns ?? [];
   const timeline = mergeTimeline(turns, rounds);
   const currentRevision = session.desktopDesignSpecRevision ?? 0;
-  const latestAssistant = [...turns].reverse().find((t) => t.role === 'assistant' && !t.isError);
+  const latestAssistant = [...turns].reverse().find((t) => t.role === 'assistant');
   const anyGenerating = isRunning || rounds.some((r) => r.status === 'streaming');
   const config: DesktopDesignConfig = session.desktopDesignConfig ?? {};
 
@@ -162,16 +159,16 @@ export function DesktopDesignSessionView({
     ta.style.height = `${Math.min(144, Math.max(38, ta.scrollHeight))}px`;
   }, [promptInput]);
 
+  const latestPreviewId = resolvePreviewRoundId(rounds, null);
   useEffect(() => {
     if (scrollRef.current) {
       scrollRef.current.scrollTo({ top: scrollRef.current.scrollHeight, behavior: 'smooth' });
     }
-  }, [timeline.length, turnPending]);
+  }, [timeline.length, turnPending, latestPreviewId]);
 
   // 右侧预览哪一版：点选过就用它，否则跟随最新的可预览版本；
   // 最新可预览版本一变（新的一版生成完成）就自动切过去，窄屏下在"预览"分段上亮一个点提示
   const selectedId = resolvePreviewRoundId(rounds, pickedId);
-  const latestPreviewId = resolvePreviewRoundId(rounds, null);
   const prevLatestRef = useRef(latestPreviewId);
   useEffect(() => {
     if (latestPreviewId === prevLatestRef.current) return;
@@ -219,6 +216,7 @@ export function DesktopDesignSessionView({
           <span className="inline-flex items-center gap-1 font-semibold text-slate-900 truncate">
             <Sparkles className="w-3.5 h-3.5 text-blue-600 shrink-0" />
             <span className="truncate">{session.title}</span>
+            <span className="shrink-0 text-blue-700">设计 Agent · 高推理</span>
           </span>
           {config.targetDesktopId && (
             <button
@@ -298,8 +296,8 @@ export function DesktopDesignSessionView({
             if (item.kind === 'round') {
               const r = item.round;
               return (
+                <div key={r.id} className="space-y-3">
                 <DesktopDesignRoundCard
-                  key={r.id}
                   round={r}
                   durationEstimate={r.status === 'streaming' ? estimateRoundDuration(historyRounds, r.model) : null}
                   previewing={r.id === selectedId}
@@ -316,6 +314,19 @@ export function DesktopDesignSessionView({
                   onAbort={onAbortRound}
                   onOpenDesktop={onOpenDesktop}
                 />
+                {r.status === 'done' && r.candidate?.followUps?.length && r.id === latestPreviewId ? (
+                  <div className="flex flex-col items-start gap-2" aria-label="建议续问">
+                    <span className="text-xs text-slate-500">{r.solidified ? '桌面已固化' : '原型已生成'} · 还可以问</span>
+                    {r.candidate.followUps.map((question, index) => (
+                      <button key={index} type="button" disabled={turnPending || anyGenerating}
+                        onClick={() => onSubmitMessage(question)}
+                        className="rounded-xl border border-blue-200 bg-white px-3 py-2 text-left text-xs text-blue-800 hover:bg-blue-50 disabled:opacity-50">
+                        {question}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+                </div>
               );
             }
             const t = item.turn;
@@ -331,7 +342,7 @@ export function DesktopDesignSessionView({
             const view = offerViewForTurn(t, {
               latestAssistantTurnId: latestAssistant?.id,
               currentRevision,
-              anyGenerating,
+              anyGenerating: anyGenerating || turnPending,
             });
             const isLatestCurrent = t.id === latestAssistant?.id && (t.specRevision ?? 0) === currentRevision;
             return (
@@ -347,6 +358,7 @@ export function DesktopDesignSessionView({
                   <DesktopDesignOfferCard
                     spec={t.spec}
                     view={view}
+                    readiness={t.readiness!}
                     chipsEnabled={isLatestCurrent && !turnPending}
                     onPickOption={onSubmitMessage}
                     onGenerate={onGenerate}
@@ -359,7 +371,7 @@ export function DesktopDesignSessionView({
           {turnPending && (
             <div className="flex items-center gap-2 text-xs text-slate-500" role="status">
               <Loader2 className="w-3.5 h-3.5 animate-spin text-blue-600" />
-              <span>正在整理规格…</span>
+              <span>正在核对 MCP 接口、参数和可用数据…</span>
             </div>
           )}
 
@@ -371,7 +383,6 @@ export function DesktopDesignSessionView({
                 setPromptInput(presetPrompt);
                 requestAnimationFrame(() => textareaRef.current?.focus());
               }}
-              onLoadStarter={config.targetDesktopId ? undefined : onCreateStarterPack}
             />
           )}
         </div>

@@ -21,7 +21,7 @@ import { computeShiftCapacity } from '../src/shared/scenarioShiftCapacity.ts';
 import { BASELINE, snapshot as scenarioSnapshot } from './fixtures/scenario-shift-capacity.ts';
 import { selectToolsForWorkflow } from '../server/harness.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
-import { WorldRegistry } from '../server/world/registry.ts';
+import { exampleRegistry } from './desktopReviewFixture.ts';
 
 interface MockEl {
   nodeType: number;
@@ -444,19 +444,19 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
 
   it('desktopDesigner 系统提示注入全部 26 类图型说明与 renderChart / renderWidget 用法', async () => {
     const seenSystems: string[] = [];
-    const reg = new WorldRegistry();
+    const reg = exampleRegistry();
     await designDesktopWithLLM({
       spec: {
         goal: '看产线综合看板',
         sections: ['KPI', 'Andon'],
         metrics: ['OEE'],
-        bindings: [],
-        dataGaps: ['未接入设备表'],
+        bindings: [{ worldId: 'mes', operationId: 'wo_list' }],
+        dataGaps: [],
         questions: [],
         assumptions: [],
       },
       prompt: '生成综合产线看板',
-      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+      endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' },
       reg,
       invokeModel: async (req) => {
         seenSystems.push(req.systemInstruction ?? '');
@@ -466,7 +466,7 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
             description: 'd',
             category: 'oee',
             summary: 'ok',
-            manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+            manifest: { worldIds: ['mes'], operations: [{ id: 'wo_list', worldId: 'mes', operationId: 'wo_list', mode: 'query' }], intents: [], acceptsParams: [] },
             html: '<!DOCTYPE html><html><body>ok</body></html>',
           }),
           toolCalls: [],

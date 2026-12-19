@@ -35,7 +35,9 @@ export interface DesktopDesignSpec {
   /** 指标与口径 */
   metrics: string[];
   /** 计划绑定的世界操作（已由服务端核对确实存在） */
-  bindings: Array<{ worldId: string; operationId: string; label: string; reason: string }>;
+  bindings: Array<{ worldId: string; operationId: string; label: string; reason: string; arguments?: Record<string, string | number | boolean> }>;
+  /** 确认按钮带回的范围凭证，服务端重新核验。 */
+  reviewId?: string;
   /** 数据缺口：需求要的数据在已连接世界里没有。用户当场无法解决，不靠追问 */
   dataGaps: string[];
   /** 信息缺口：要用户回答的问题（最多 3 个，关键问题优先） */
@@ -53,16 +55,17 @@ export function emptySpec(): DesktopDesignSpec {
 /**
  * 是否可以生成：
  *  - blocked：信息缺口，用户能补，必须先补；`blockers` 逐条写明还差什么
- *  - ready_with_gaps：信息齐全，但有数据缺口；允许带着生成，页面上这部分显示"未接入"
  *  - ready：可以直接生成
  */
-export type SpecReadinessState = 'ready' | 'ready_with_gaps' | 'blocked';
+export type SpecReadinessState = 'ready' | 'blocked';
 
 export interface SpecReadiness {
   state: SpecReadinessState;
+  scope?: string;
+  checks?: Array<{ worldId: string; operationId: string; source: string; fields: string[] }>;
   /** 阻止生成的原因（信息缺口）；state 不是 blocked 时为空 */
   blockers: string[];
-  /** 数据缺口，原样带出，供界面明说"这部分会显示未接入" */
+  /** 数据缺口，原样带出，供界面明说"请移除缺口或补足数据" */
   dataGaps: string[];
 }
 
@@ -73,16 +76,14 @@ export function evaluateSpecReadiness(spec: DesktopDesignSpec): SpecReadiness {
   if (spec.sections.length === 0 && spec.metrics.length === 0) {
     blockers.push('还没有确定页面区块或要看的指标');
   }
-  // 有指标却没有任何数据来源、也没承认缺口：指标会变成凭空编造的数字
-  if (spec.metrics.length > 0 && spec.bindings.length === 0 && spec.dataGaps.length === 0) {
-    blockers.push('指标还没有数据来源：请说明数据从哪里来，或确认这些数据目前没有');
-  }
+  if (!spec.bindings.length) blockers.push('还没有数据来源，请先连接可用的 MCP 接口');
+  for (const gap of spec.dataGaps) blockers.push('未覆盖 · ' + gap);
   for (const q of spec.questions) {
     if (q.decisive) blockers.push(`待回答：${q.text}`);
   }
 
   if (blockers.length > 0) return { state: 'blocked', blockers, dataGaps: spec.dataGaps };
-  return { state: spec.dataGaps.length > 0 ? 'ready_with_gaps' : 'ready', blockers: [], dataGaps: spec.dataGaps };
+  return { state: 'ready', blockers: [], dataGaps: spec.dataGaps };
 }
 
 /**

@@ -16,6 +16,7 @@ import {
   type DesignTurnMessage,
   SpecNotReadyError,
   assertSpecReady,
+  normalizeSpec,
   designDesktopWithLLM,
   listDesktopWorldOptions,
   logDesktopDesignFailure,
@@ -32,6 +33,7 @@ import {
   toDesktopSummary,
   withAffectedWorlds,
 } from './desktops.ts';
+import { matchesDesktopScope } from './desktopDataCheck.ts';
 import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
@@ -60,6 +62,9 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
   const reg = () => deps.registry ?? getDefaultWorldRegistry();
 
   const handleErr = (res: express.Response, e: unknown, fallback: string) => {
+    if (e instanceof SpecNotReadyError) {
+      return void res.status(409).json({ code: 'SPEC_NOT_READY', error: e.message, readiness: e.readiness });
+    }
     if (e instanceof DesktopStoreError) {
       res.locals.traceCode = e.code;
       return void res.status(e.status).json({ error: e.message, code: e.code });
@@ -110,17 +115,6 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       res.json({ desktops: store().listArchived() });
     } catch (e) {
       handleErr(res, e, '读取归档桌面失败');
-    }
-  });
-
-  /** 一键生成引导示例桌面 */
-  r.post('/starter', async (_req, res) => {
-    try {
-      const worlds = await listDesktopWorldOptions(reg());
-      const created = store().createStarterPack(worlds);
-      res.json({ desktops: created.map(toDesktopSummary), created });
-    } catch (e) {
-      handleErr(res, e, '创建引导示例失败');
     }
   });
 
@@ -218,6 +212,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         html: designed.html,
         manifest: designed.manifest,
         warnings: designed.warnings,
+        followUps: designed.followUps,
       };
       const durationMs = Date.now() - t0;
       if (wantsStream) {
@@ -258,7 +253,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
   });
 
   /**
-   * 设计会话规格阶段：一轮对话。只更新规格并回复，不生成页面（低推理、短调用，可反复）。
+   * 设计会话规格阶段：一轮对话。规划、只读试查并复核字段，不生成页面。
    * 响应里的 readiness 由服务端判定，是"能否生成"的唯一依据。
    */
   r.post('/design-turn', async (req, res) => {
@@ -269,8 +264,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       const role = o.role === 'assistant' ? 'assistant' : o.role === 'user' ? 'user' : null;
       return role && typeof o.text === 'string' ? [{ role, text: o.text }] : [];
     });
-    const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.lightweight;
-    const fallbackEndpoint = req.body?.fallbackEndpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
+    const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
     const ac = new AbortController();
     res.on('close', () => {
       if (!res.writableEnded) ac.abort();
@@ -282,7 +276,6 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         spec: req.body?.spec,
         specRevision: typeof req.body?.specRevision === 'number' ? req.body.specRevision : 0,
         endpoint,
-        fallbackEndpoint,
         reg: reg(),
         signal: ac.signal,
       });
@@ -349,7 +342,12 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     const category: DesktopCategory = validCategories.includes(rawCat) ? rawCat : 'custom';
 
     try {
+      await assertSpecReady(req.body?.spec, reg());
+      const spec = normalizeSpec(req.body.spec, await listDesktopWorldOptions(reg()));
       const { manifest } = await verifyAndNormalizeManifest(req.body?.manifest, reg());
+      if (!matchesDesktopScope(manifest, spec)) {
+        return void res.status(409).json({ code: 'SCOPE_CHANGED', error: '接口范围已变，请重新核对后再固化' });
+      }
 
       if (targetDesktopId) {
         const existing = store().get(targetDesktopId);

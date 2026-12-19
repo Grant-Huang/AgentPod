@@ -127,7 +127,7 @@ export interface OperationsDesktop {
 1. **设计期多轮试错留在设计会话（`mode: 'desktop_design'`）**：每一轮产出 `DesktopDesignRound` 无状态原型卡片，可基于任意已完成轮次分叉重生成，不污染运行态桌面。
 2. **工作桌面单激活态**：每次确认固化（唯一入口 `POST /api/desktops/solidify-round`）使目标桌面仅保留当前唯一激活版；
 3. **旧版本 / 移除桌面二选一**：替换已有桌面或从日常清单移除桌面时，用户显式选择**「归档」**（以独立只读快照形式进入个人历史桌面库，仅自己可见，可随时恢复到活跃清单）或**「彻底删除」**（立即清理释放）。
-4. **保存事务**：同一次固化涉及的名称、激活版和归档副本一起落盘。联动引导的两个示例也一起落盘。成功替换文件后才发布内存状态；失败后可以重试。读取或解析失败返回 503 并保留原件，文件修复后可直接重新读取。
+4. **保存事务**：同一次固化涉及的名称、激活版和归档副本一起落盘。成功替换文件后才发布内存状态；失败后可以重试。读取或解析失败返回 503 并保留原件，文件修复后可直接重新读取。
 
 ---
 
@@ -202,7 +202,7 @@ window.AgentPodDesktop = {
 生成整页桌面是重任务。设计会话因此是**对话先行**的：先在对话里把需求落实成一份规格（见 4.0.1），规格可生成时由系统在对话里追加一张「可生成」卡片，用户点卡片才触发整页生成。
 
 - **输入框只有一个「发送」按钮**，与主聊天一致：`Enter` 发送、`Shift+Enter` 换行，输入法组合输入中的 `Enter` 不触发发送。设计会话里任何输入都只是"说话"，没有任何输入会直接触发重任务。
-- **「可生成」卡片**（`DesktopDesignOfferCard.tsx`）由服务端对规格的判定驱动：`blocked` 时不给生成按钮，逐条列出还差什么，问题带可多选的候选答案卡片（支持同题多选与跨题一起选，点「提交已选」合并发一条用户消息）；`ready` / `ready_with_gaps` 时给「✦ 按此规格生成」，数据缺口明说"页面上这部分会显示「未接入」，不会编造"。文字"生成吧"不触发生成，只有点卡片。
+- **确认卡**展示试读成功的来源、接口、参数、字段以及待补条件。关键问题支持多选。存在缺口时可选择仅保留有数据的部分，复核后再点「确认数据范围并生成」。文字输入不直接触发生成。
 - **卡片会过期**：用户在卡片之后又说了话、规格有了新版本，旧卡片按钮置灰并注明"规格已更新，请使用后面最新的卡片"。生成中也置灰（"上一版还在生成，完成后再点"），同一时刻只允许一个生成，避免并行烧钱与结果错位。
 - **生成不阻塞讨论**：生成期间可继续在同一输入框发言（规格阶段对话走独立的 `design-turn`，不占用"生成中"状态，也不会被「停止生成」中止）；生成结果标注它依据的规格版本，之后规格再变化不会让旧结果"变成"新规格。
 - **版本号**：新桌面的候选从 v1 起，重新设计已有桌面则接着目标桌面最大版本号往后排（基线 v3，候选就是 v4、v5…）；失败的一轮不占号。固化时把所选候选的编号作为桌面版本号提交，服务端取 `max(最新版本+1, 请求编号)`（替换）或 `max(1, 请求编号)`（新建）；被丢弃的候选编号就空着，如实反映"那一版没有成为桌面版本"。
@@ -224,23 +224,23 @@ window.AgentPodDesktop = {
 | 类型 | 含义 | 对生成的影响 |
 |---|---|---|
 | 信息缺口（`questions`） | 用户能补的信息，如"看哪条产线"；`decisive=true` 的关键问题不答就无法可靠生成 | **阻止生成**，`blockers` 逐条写明还差什么 |
-| 数据缺口（`dataGaps`） | 需求要的数据在已连接世界里没有，用户当场解决不了 | **不阻止**：带着缺口生成，页面上这部分标成"暂无数据来源"，不编造 |
+| 数据缺口（`dataGaps`） | 目标缺乏可用数据或必要字段 | 阻止生成，明确缩小范围或补足数据后重新检查 |
 
-`evaluateSpecReadiness` 的结论只有三种：`ready`、`ready_with_gaps`、`blocked`。规则是确定性的：目标为空、既没有区块也没有指标、有指标却没有数据来源也没承认缺口、存在关键问题未答，任一成立即 `blocked`。
+规格状态只有 `ready` 和 `blocked`。目标、区块或指标、数据绑定均需明确。任何关键问题、数据缺口、不可用读取均阻止生成。零和 false 是有效值。空集合、全空值和仅有协议元数据的结果不能作为业务证据。
 
 **边界（安全边界不外包给 Prompt）**：
 - 模型只负责"提议"规格内容和要问用户的问题；能不能生成由服务端判定，客户端回传的规格（包括它声称的"就绪"）每次都被 `normalizeSpec` 重新规整。
 - 绑定必须真实存在于已连接且可用的世界；被丢弃的绑定**不静默消失**，转成一条数据缺口告诉用户。
 - 问题最多 3 个、关键问题优先、每题候选最多 4 个；`decisive` 只有严格等于 `true` 才算。
-- `POST /api/desktops/design-turn` 只更新规格并回复（低推理、基础输出预算 4096 token（被长度截断时在同一端点放宽到 8192 再试一次，仍不够才换升级档；截断时提示「精简对话」而不是「换模型」）、不给模型任何工具、对话只取最近 12 条），响应里的 `readiness` 是"能否生成"的唯一依据；`specRevision` 仅在规格内容变化时递增，供界面判断"可生成"卡片是否过期。
-- `POST /api/desktops/design-preview` **必须带 `spec`**（缺失返回 `400 { code: 'SPEC_REQUIRED' }`）：路由在开启流式响应**之前**预检，未就绪返回 `409 { code: 'SPEC_NOT_READY', readiness }`；`designDesktopWithLLM` 内再强制一次，未就绪**不调用任何模型**。就绪时以规格作为设计思路（`specToPlan`），不再自动多调一次模型出思路。
+- `POST /api/desktops/design-turn` 由设计 Agent 规划、只读试查、复核字段。规格优先使用 8192 输出预算，截断时放宽到 16384。全程使用重推理档 high 或 max，缺少能力映射时提示配置。模型不接收试读业务值。写入及订阅不做试查，也不计入成功读取。只返回字段摘要和通过复核的范围凭证 `readiness.scope`。
+- 用户确认后将 `readiness.scope` 放进 `spec.reviewId`，随 `POST /api/desktops/design-preview` 和 `POST /api/desktops/solidify-round` 发送。生成开流前及固化前均重读，核对规范化规格、来源会话和字段摘要。服务重启、换源或范围变更后需重新确认。缺少规格的生成请求返回 400，未就绪返回 409。Manifest 必须匹配确认的操作。宿主逐项核对预览桥接的实际读取结果，无数据时关闭固化入口。成功原型下的续问可以发起下一轮讨论。
 
 **界面与状态**：对话里的「可生成」卡片、单一提交按钮、版本号、右侧独立的桌面预览面板（版本切换、全屏）均已上线（见 4.0）。规格就是设计计划，一次生成只调用一次模型。
 
 ### 4.1 设计/重设计上下文组装
 当用户在 `desktop_design` 设计态会话新建或点选某桌面「重设计」时，服务端在无状态接口 `/api/desktops/design-preview` 聚合以下上下文送给所选模型（默认 `escalation`）：
 1. **真实 World 能力快照**：从 `getWorldRegistry()` 读取能力卡片。授权操作的定义包含枚举、数值上下限、文本长度、引用来源、字段单位和空值含义。设计器以卡片定义生成控件，服务端在查询时继续校验参数。
-   - 若工作区暂未配置 `.agentpod_worlds.json` 或没有已连接世界，模型需诚实告知用户并仅生成**明确标示「演示示例数据」的纯静态交互原型**（Manifest 为空或仅作结构示意），绝不伪造实时系统连线。
+   - 没有可用世界时提示连接 MCP 服务，不创建静态示例。
 2. **记忆与 Taste 约束**：注入 `cognition.ts` 中已确认的工厂 `Memory`、核心 `Soul` 原则及 `html_ui` / `charts` 维度 `TasteRule`（高对比浅色工作台、零失效外链、零占位死按钮、图表量纲对齐）。
 3. **L1 制造知识库摘要**：注入当前关联的术语词典（`glossary.ts` 已确认词条）及设计会话中挂载的 SOP/文档关键片段（`docParser.ts`）。
 4. **基线增量上下文**：若传入 `baseVersion`（设计会话的某历史轮次）或绑定 `existingDesktop`（重设计会话），注入其当前 `html`、`manifest` 及用户修改意见，要求增量演进而非丢失原有有效绑定。
@@ -266,7 +266,7 @@ desktopId?: string;
 
 ### 5.2 运行态桌面专属会话 vs 设计态会话（职责严格隔离）
 - **运行态桌面专属会话（右侧抽屉，`scope === 'desktop'`）**：带着当前桌面的名称、分类、版本状态与绑定操作上下文，走 `/api/chat/stream`（Direct-first 三级执行 + World 只读工具）做精益/6-Sigma 诊断与日常提问；**不直接改写桌面源码**。
-- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。**创建时没有任何要选或要填的配置**：首屏（`DesktopDesignIntro.tsx`）只有输入框、几个「试试」示例和「载入示例桌面」入口，外加一行只读的「将使用哪些世界」说明。业务分类、桌面名称由模型生成（新建桌面时在固化确认弹窗里可改名；重设计保持原名）；数据源默认使用**全部已连接世界**，范围由「设置 → 外部世界」里的操作开关（只能关）与桌面 Manifest 白名单在服务端收窄，不在设计会话里逐次勾选；设计模型统一使用全局重推理档，缺密钥属于全局问题，不在此处提示。对话先行（见 §4.0）：先用 `POST /api/desktops/design-turn` 在对话里落实规格，点「可生成」卡片后才调用 `design-preview`。每个版本卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 按已确认的规格生成 → HTML/Manifest 校验」主要构建步骤（见 §4.0）与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后在右侧预览面板里点「确认固化上线」，走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
+- **G-UI 设计/重设计会话（`mode === 'desktop_design'`，`DesktopDesignSessionView`）**：点击工具栏「重设计」或「新建工作桌面」后打开设计会话标签页，通过 `/api/desktops/design-preview`（开启 `stream: true` 返回 SSE）进行多轮无状态原型试跑（写操作 `/api/desktops/preview-invoke` 强制 Dry-run）。**创建时没有任何要选或要填的配置**：首屏（`DesktopDesignIntro.tsx`）只有输入框、几个「试试」示例和「根据可用数据推荐」入口，外加一行只读的「已连接」说明。业务分类、桌面名称由模型生成（新建桌面时在固化确认弹窗里可改名；重设计保持原名）；能力发现覆盖全部已连接世界，生成仅使用已确认范围，范围由「设置 → 外部世界」里的操作开关（只能关）与桌面 Manifest 白名单在服务端收窄，不在设计会话里逐次勾选；设计模型统一使用全局重推理档，缺密钥属于全局问题，不在此处提示。对话先行（见 §4.0）：先用 `POST /api/desktops/design-turn` 在对话里落实规格，点「可生成」卡片后才调用 `design-preview`。每个版本卡片借助 `src/components/ExecutionTraceAccordion.tsx` 像普通会话一样实时展示「读取 World 能力 → 装配记忆/术语/文档 → 按已确认的规格生成 → HTML/Manifest 校验」主要构建步骤（见 §4.0）与耗时/Token，并在构建中或完成后均可随时折叠/展开回看；满意后在右侧预览面板里点「确认固化上线」，走 `DesktopSolidifyModal` 权限审查固化，并由用户选择归档或删除被替换的旧桌面。
 
 #### 生成时的字段契约
 
@@ -295,7 +295,6 @@ desktopId?: string;
 | `GET /api/desktops/archived` | 列出个人历史桌面归档库条目 |
 | `GET /api/desktops/worlds` | 返回世界摘要与授权操作的参数约束。每项操作显示最多 12 个输出字段，超出时附 `fieldCount` |
 | `GET /api/desktops/worlds/:worldId/operations/:operationId` | 读取单项操作的完整定义。管理员关闭返回 403，未接入或无可用定义返回 404 |
-| `POST /api/desktops/starter` | 从可用世界选取最多六项无需前置条件即可读取的操作，显示可选枚举及暂不可读的原因。未配置世界时生成标注为示例的联动双桌面 |
 | `POST /api/desktops/design-turn` | **规格阶段的一轮对话**：只更新规格并回复，不生成页面；响应含服务端判定的 `readiness` 与 `specRevision`（见 4.0.1）；最后一条必须是用户发言，否则 400 |
 | `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送 `trace` 构建步骤、由规格转成的 `plan` 与最终 `done` 结果）；请求体只认 `spec`（**必填**，见 4.0.1；缺失 400、未就绪 409）、`prompt`（可缺省，以规格目标代替）、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取；**绑定 ID 由服务端先定**：规格里每个绑定的标准 ID 由 `worldId` + `operationId` 确定性派生（操作 ID 规整成字母数字下划线，只有两个世界出现同名操作时才加世界前缀；实现见 `canonicalBindingIds`），写进提示词要求 Manifest 与页面的 `invoke` 原样使用。模型输出后服务端**只校验不改写**：没照做就在响应的 `warnings` 里报告（页面里写死了模型起的名字，改 Manifest 会让页面调用对不上白名单）。这能压低跨次生成的漂移，但**不能保证**模型一定照做；规格之外模型自己加的操作仍由模型起名。外部集成调用运行态时，仍应以固化后桌面激活版本的 `manifest` 为准，不要拿某次预览的 ID。**操作名与世界卡片对账**（issue #139）：模型写的 `operationId` 若不是卡片里的完整 ID、但恰好一个操作以「.<该名字>」结尾（如裸名 `read_work_order_flow` 对应 `mes.analysis.read_work_order_flow`），规格阶段与 Manifest 阶段都会改成完整 ID（Manifest 里的绑定 `id` 不变，页面调用不受影响）；对应多个操作时规格被阻止并要求用户选择；对不上时在 `warnings` 里报最近似的操作，但不自动采用 |
 | `POST /api/desktops/preview-invoke` | **设计原型预览调用**：强制服务端重校验 Manifest 并锁死 `mode: 'preview'`（写操作必走 Dry-run） |
@@ -317,7 +316,7 @@ desktopId?: string;
 
 1. **共享类型与纯函数逻辑**（`src/shared/desktopTypes.ts`）：已完成 Manifest、DesignRound、TabKey、Bridge 协议类型与权限 Diff 计算、联动目标匹配、参数校验逻辑。
 2. **服务端存储与门禁引擎**（`server/desktops.ts`, `server/desktopRoutes.ts`, `server/desktopDesigner.ts`, `server.ts`）：
-   - 已实现 `.agentpod_desktops.json` 原子落盘（单激活版 + 个人归档库 + 引导示例）；
+   - 已实现 `.agentpod_desktops.json` 原子落盘（单激活版 + 个人归档库）；
    - 已实现 `invokeDesktopOperation` / `invokeManifestOperation` 三重门禁与每桌面运行态 `ReferenceLedger`；
    - 已实现 G-UI 无状态设计/重设计流水线与 Manifest Diff 校验。
 3. **前端工作区与沙箱桥接**（`src/components/DesktopWorkspace.tsx`, `src/components/DesktopFloatingChat.tsx`, `src/components/DesktopCanvas.tsx`, `src/components/DesktopDesignSessionView.tsx`, `src/components/DesktopDesignRoundCard.tsx`, `src/components/DesktopDesignPreviewPanel.tsx`, `src/components/DesktopDesignIntro.tsx`, `src/components/DesktopSolidifyModal.tsx`, `src/components/DesktopArchiveModal.tsx`, `src/components/DesktopRemoveModal.tsx`）：

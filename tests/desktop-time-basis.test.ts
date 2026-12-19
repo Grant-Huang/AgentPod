@@ -53,7 +53,7 @@ describe('设计器：字段时间基', () => {
   it('系统提示词要求页面原样写出时间基，不把虚拟分钟换算成日期', async () => {
     let system = '';
     await designDesktopWithLLM({
-      prompt: '做看板', endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' }, reg: makeRegistry(), spec: spec(),
+      prompt: '做看板', endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' }, reg: makeRegistry(), spec: spec(),
       invokeModel: async (req) => { system = req.systemInstruction; return { text: page, toolCalls: [] }; },
     });
     assert.match(system, /时间基/);
@@ -64,7 +64,7 @@ describe('设计器：字段时间基', () => {
   it('卡片字段 meaning 里的时间基确实送到了模型手上', async () => {
     let user = '';
     await designDesktopWithLLM({
-      prompt: '做看板', endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' }, reg: makeRegistry(), spec: spec(),
+      prompt: '做看板', endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' }, reg: makeRegistry(), spec: spec(),
       invokeModel: async (req) => { user = req.messages.map((m) => m.text).join('\n'); return { text: page, toolCalls: [] }; },
     });
     assert.match(user, /按运行虚拟分钟计/);

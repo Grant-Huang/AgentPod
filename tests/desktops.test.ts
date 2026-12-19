@@ -1,3 +1,4 @@
+import { exampleRegistry, reviewed } from './desktopReviewFixture.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import type { AddressInfo } from 'node:net';
@@ -210,13 +211,13 @@ describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
     }
   });
 
-  it('describeWorldsLine：只读说明将使用哪些世界；没有可用世界时如实说明是示例数据原型', () => {
+  it('describeWorldsLine：只读说明将使用哪些世界；没有可用世界时引导连接数据', () => {
     const w = (id: string, label: string, unavailable = false) => ({ worldId: id, label, unavailable, operations: [] });
     assert.match(describeWorldsLine([]), /未连接外部世界/);
     assert.match(describeWorldsLine([w('a', 'A', true)]), /未连接外部世界/, '不可用的世界不算连接');
-    assert.equal(describeWorldsLine([w('a', '工单快照')]), '将使用：工单快照');
-    assert.equal(describeWorldsLine([w('a', '甲'), w('b', '乙')]), '将使用：甲、乙');
-    assert.equal(describeWorldsLine([w('a', '甲'), w('b', '乙'), w('c', '丙', true), w('d', '丁')]), '将使用：甲、乙 等 3 个世界');
+    assert.equal(describeWorldsLine([w('a', '工单快照')]), '已连接：工单快照');
+    assert.equal(describeWorldsLine([w('a', '甲'), w('b', '乙')]), '已连接：甲、乙');
+    assert.equal(describeWorldsLine([w('a', '甲'), w('b', '乙'), w('c', '丙', true), w('d', '丁')]), '已连接：甲、乙 等 3 个世界');
   });
 
   describe('设计一轮要多久：只用本机同模型的真实历史，样本不足不编数字', () => {
@@ -546,7 +547,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     const designed = await designDesktopWithLLM({
       spec: readySpec,
       prompt: '做一个工单看板',
-      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+      endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' },
       reg,
       // 旧版客户端/旧会话可能还带着这些字段：类型上已不存在，运行时必须被忽略（用类型断言模拟旧请求）
       ...({ name: '旧名字', category: 'oee', worldIds: ['不存在的世界'] } as object),
@@ -558,7 +559,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
             description: 'd',
             category: 'quality',
             summary: 's',
-            manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+            manifest: { worldIds: ['mes'], operations: [{ id: 'wo_list', worldId: 'mes', operationId: 'wo_list', mode: 'observe_list' }], intents: [], acceptsParams: [] },
             html: '<!DOCTYPE html><html><body>x</body></html>',
           }),
           toolCalls: [],
@@ -576,14 +577,14 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     const designed = await designDesktopWithLLM({
       spec: readySpec,
       prompt: 'x',
-      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+      endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' },
       reg,
       ...({ category: 'oee' } as object),
       invokeModel: async () => ({
         text: JSON.stringify({
           description: 'd',
           summary: 's',
-          manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+          manifest: { worldIds: ['mes'], operations: [{ id: 'wo_list', worldId: 'mes', operationId: 'wo_list', mode: 'observe_list' }], intents: [], acceptsParams: [] },
           html: '<!DOCTYPE html><html><body>x</body></html>',
         }),
         toolCalls: [],
@@ -598,7 +599,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
       description: 'd',
       category: 'oee',
       summary: 's',
-      manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+      manifest: { worldIds: ['mes'], operations: [{ id: 'wo_list', worldId: 'mes', operationId: 'wo_list', mode: 'observe_list' }], intents: [], acceptsParams: [] },
       html: '<!DOCTYPE html><html><body>x</body></html>',
       ...over,
     });
@@ -610,7 +611,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
       designDesktopWithLLM({
         prompt: 'x',
         spec: readySpec,
-        endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+        endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' },
         reg,
         signal: ac.signal,
         invokeModel: async () => {
@@ -625,9 +626,9 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     const reg = makeTestRegistry();
     const traces: ChatTraceItem[] = [];
     await designDesktopWithLLM({
-      spec: readySpec,
+      spec: { ...readySpec, bindings: [...readySpec.bindings, { worldId: 'mes', operationId: 'wo_report' }] },
       prompt: 'x',
-      endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+      endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' },
       reg,
       onProgress: (t) => traces.push(t),
       invokeModel: async () => {
@@ -638,7 +639,6 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
               operations: [
                 { id: 'wo_list', worldId: 'mes', operationId: 'wo_list', label: '工单列表', mode: 'observe_list', objectType: 'work_order', access: 'read' },
                 { id: 'wo_report', worldId: 'mes', operationId: 'wo_report', label: '报工', mode: 'write', access: 'write' },
-                { id: 'g', worldId: 'mes', operationId: 'ghost', label: '幽灵', mode: 'query', access: 'read' },
               ],
               intents: [],
               acceptsParams: [],
@@ -657,7 +657,7 @@ describe('制造运营工作桌面 · 存储、白名单门禁与 WorldRegistry 
     const manifestDetail = done('desktop_step_manifest').detail ?? '';
     assert.match(manifestDetail, /操作：.*工单列表/);
     assert.match(manifestDetail, /写操作.*Dry-run/);
-    assert.match(manifestDetail, /提醒：/);
+    assert.doesNotMatch(manifestDetail, /幽灵/);
   });
 });
 
@@ -719,10 +719,9 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
     assert.equal(worldsResp.body.worlds[0].worldId, 'sim_mes');
 
     // 创建绑定真实 sim_mes 世界的引导桌面
-    const starter = await api('POST', '/api/desktops/starter');
-    assert.equal(starter.status, 200);
-    assert.equal(starter.body.created.length, 1);
-    const deskId = starter.body.created[0].id as string;
+    assert.equal((await fetch(baseUrl + '/api/desktops/starter', { method: 'POST' })).status, 404);
+    assert.equal(store.list().length, 0);
+    const deskId = store.createStarterPack(worldsResp.body.worlds)[0].id;
 
     // 经 /api/desktops/:id/invoke 直接触发 observe_list，绕过 LLM 拿到真实假世界数据
     const inv = await api('POST', `/api/desktops/${deskId}/invoke`, {
@@ -761,12 +760,13 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
 
   it('旧"桌面内草稿"路由已移除；/:id/invoke 忽略请求体里的 mode，写操作不会因伪造 preview 走 Dry-run', async () => {
     const created = await api('POST', '/api/desktops/solidify-round', {
+      spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
       html: '<html></html>',
       name: '草稿路径移除校验',
       manifest: {
         worldIds: ['sim_mes'],
         operations: [
-          { id: 'wo_list', worldId: 'sim_mes', operationId: 'work_order:list', label: '工单', mode: 'observe_list', objectType: 'work_order', access: 'read' },
+          { id: 'wo_list', worldId: 'sim_mes', operationId: 'mes.work_order.read_list', label: '工单', mode: 'observe_list', objectType: 'work_order', access: 'read' },
         ],
         intents: [],
         acceptsParams: [],
@@ -810,7 +810,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
         {
           id: 'wo_list',
           worldId: 'sim_mes',
-          operationId: 'work_order:list',
+          operationId: 'mes.work_order.read_list',
           label: '读工单列表',
           mode: 'observe_list',
           objectType: 'work_order',
@@ -837,6 +837,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
 
     // 3. solidify-round 新建桌面 -> 更新替换并选择归档旧桌面 -> 更新替换并选择直接删除旧桌面 -> 捞回归档桌面
     const sol1 = await api('POST', '/api/desktops/solidify-round', {
+      spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
       name: '设计会话新建看板',
       category: 'oee',
       prompt: '第 1 轮设计',
@@ -848,6 +849,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
     const createdId = sol1.body.desktop.id as string;
 
     const sol2 = await api('POST', '/api/desktops/solidify-round', {
+      spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
       targetDesktopId: createdId,
       name: '设计会话新建看板',
       category: 'oee',
@@ -865,6 +867,7 @@ describe('/api/desktops HTTP 端到端集成（含真实 stdio 假世界服务�
     const archivedPrevId = sol2.body.archivedDesktop.id as string;
 
     const sol3 = await api('POST', '/api/desktops/solidify-round', {
+      spec: await reviewed(getWorldRegistry(), { ...readySpec, bindings: [{ worldId: 'sim_mes', operationId: 'mes.work_order.read_list' }] }),
       targetDesktopId: createdId,
       name: '设计会话新建看板',
       category: 'oee',
@@ -984,12 +987,12 @@ describe('/api/desktops/preview-invoke 写操作篡改防护集成测试', () =>
     const prevDeepseek = process.env.DEEPSEEK_API_KEY;
     let srv: import('node:http').Server | undefined;
     try {
-      const reg = new WorldRegistry();
+      const reg = exampleRegistry();
       const traces: ChatTraceItem[] = [];
       const designed = await designDesktopWithLLM({
         spec: readySpec,
         prompt: '构建一个 OEE 监控看板',
-        endpoint: { provider: 'gemini', modelId: 'gemini-2.5-flash' },
+        endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' },
         reg,
         onProgress: (item) => traces.push(item),
         invokeModel: async () => ({
@@ -998,7 +1001,7 @@ describe('/api/desktops/preview-invoke 写操作篡改防护集成测试', () =>
             description: '测试描述',
             category: 'oee',
             summary: '初版',
-            manifest: { worldIds: [], operations: [], intents: [], acceptsParams: [] },
+            manifest: { worldIds: ['mes'], operations: [{ id: 'wo_list', worldId: 'mes', operationId: 'wo_list', mode: 'observe_list' }], intents: [], acceptsParams: [] },
             html: '<!DOCTYPE html><html><body><div>OEE</div></body></html>',
           }),
           toolCalls: [],
@@ -1035,8 +1038,8 @@ describe('/api/desktops/preview-invoke 写操作篡改防护集成测试', () =>
         body: JSON.stringify({
           stream: true,
           prompt: '生成测试桌面',
-          spec: readySpec,
-          endpoint: { provider: 'deepseek', modelId: 'deepseek-chat' },
+          spec: await reviewed(reg, readySpec),
+          endpoint: { provider: 'deepseek', modelId: 'deepseek-v4-pro' },
         }),
       });
       assert.equal(resp.status, 200);
