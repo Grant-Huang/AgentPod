@@ -1,3 +1,4 @@
+import { describeTimeColumns } from '../shared/worldTime.ts';
 import { describeScope } from '../shared/worldEvidence';
 /**
  * A2UI `scenario` 结构组件的会话报告渲染（issue #104，首版只有 shift_capacity）。
@@ -140,7 +141,8 @@ export function ScenarioCard({ component, views }: { component: ScenarioComponen
         <div className="px-4 pt-1 text-[11px] text-slate-500" data-testid="scenario-provenance">
           数据来源：{component.provenance.source ?? component.provenance.worldId}
           <span className="mx-1.5 text-slate-300">·</span>
-          {component.provenance.asOf ? `数据截至 ${component.provenance.asOf}` : '观测时间未提供'}
+          {describeTimeColumns(component.provenance).statusLine}
+          {component.provenance.receivedAt && ` · 本机接收 ${component.provenance.receivedAt}`}
           <span className="mx-1.5 text-slate-300">·</span>
           <span className="font-mono">{component.provenance.snapshotId}</span>
           <div>

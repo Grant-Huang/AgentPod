@@ -120,6 +120,19 @@ function decodeCard(c: Record<string, unknown>): Record<string, unknown> | undef
   };
 }
 
+/** 解码 capabilities.binding（线上 snake_case → 内部 camelCase）；缺省不补。 */
+function decodeBinding(raw: unknown): unknown {
+  if (!isObj(raw)) return raw;
+  const tb = raw.time_basis;
+  return {
+    id: raw.id,
+    access: raw.access,
+    timeBasis: isObj(tb)
+      ? { mode: tb.mode, ...(tb.as_of !== undefined ? { asOf: tb.as_of } : {}) }
+      : tb,
+  };
+}
+
 /** ignoreCard：只给一致性检查用——卡片坏了也要能读出基础能力，好让 C10 单独报告卡片问题。 */
 export function decodeDescribe(raw: unknown, opts?: { ignoreCard?: boolean }): WorldCapabilities {
   const r = unwrap(raw, WORLD_PROTOCOL_TOOLS.describe);
@@ -144,6 +157,7 @@ export function decodeDescribe(raw: unknown, opts?: { ignoreCard?: boolean }): W
             : a,
         )
       : c.actions,
+    ...(c.binding !== undefined ? { binding: decodeBinding(c.binding) } : {}),
   });
 }
 
@@ -169,6 +183,7 @@ export function decodeObserve(raw: unknown): ObserveResult {
       clock: r.clock,
       truncated: r.truncated,
       timeBase: r.time_base,
+      ...(r.time_context !== undefined ? { timeContext: r.time_context } : {}),
     }),
   );
 }
@@ -192,6 +207,7 @@ export function decodeSubscribe(raw: unknown): SubscribeResult {
     nextCursor: r.next_cursor,
     ...(r.truncated !== undefined ? { truncated: r.truncated } : {}),
     ...(r.time_base !== undefined ? { timeBase: r.time_base } : {}),
+    ...(r.time_context !== undefined ? { timeContext: r.time_context } : {}),
   });
 }
 
@@ -202,7 +218,14 @@ export function decodeSubscribe(raw: unknown): SubscribeResult {
 export function decodeQuery(raw: unknown, expectedOperation: string): QueryResult {
   const r = unwrap(raw, WORLD_PROTOCOL_TOOLS.query);
   return parseQueryResult(
-    compact({ timeBase: r.time_base, operation: r.operation, data: r.data, asOf: r.as_of, truncated: r.truncated === undefined ? false : r.truncated }),
+    compact({
+      timeBase: r.time_base,
+      operation: r.operation,
+      data: r.data,
+      asOf: r.as_of,
+      truncated: r.truncated === undefined ? false : r.truncated,
+      ...(r.time_context !== undefined ? { timeContext: r.time_context } : {}),
+    }),
     expectedOperation,
   );
 }

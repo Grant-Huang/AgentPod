@@ -172,6 +172,28 @@ export interface WorldCard {
   }>;
 }
 
+/**
+ * 绑定时间基（capabilities.binding.time_basis）。
+ * 与结果级 time_base 并存：前者说明绑定如何计时，后者说明本次回包数字的单位。
+ */
+export type BindingTimeBasisMode = 'run_virtual_minute' | 'per_request' | 'snapshot';
+
+export interface BindingTimeBasis {
+  mode: BindingTimeBasisMode;
+  /** snapshot 模式可钉死的观测点 */
+  asOf?: string;
+}
+
+/** describe 回包里的绑定声明（可选；旧服务没有） */
+export interface WorldBinding {
+  id: string;
+  access: string;
+  timeBasis: BindingTimeBasis;
+}
+
+export type { WorldTimeContext } from '../../src/shared/worldTime.ts';
+import type { WorldTimeContext } from '../../src/shared/worldTime.ts';
+
 /** 世界能力：只用于发现，每次调用服务端仍会重新校验。 */
 export interface WorldCapabilities {
   /** v1.1 详细卡片；没有时为基础卡片 */
@@ -184,6 +206,8 @@ export interface WorldCapabilities {
   snapshotConsistency: SnapshotConsistency;
   /** 可用动作；非 writable 时为空 */
   actions: ActionSpec[];
+  /** 绑定与时间基声明（MOM world-adapter 注入；旧服务可缺） */
+  binding?: WorldBinding;
 }
 
 // ───────────────────────────── Observe ─────────────────────────────
@@ -211,13 +235,18 @@ export interface ObserveResult {
   truncated?: boolean;
   timeBase?: string;
   objects: WorldObject[];
-  /** 快照截止时间（RFC 3339 UTC） */
+  /**
+   * 来源给出的时间戳（RFC 3339）。语义取决于绑定时间基与 timeContext：
+   * 有 businessAsOf 时本字段可能是采集墙钟；口径未声明时不得当作业务新鲜度。
+   */
   asOf: string;
   /** 从该游标起可续读事件；不支持订阅或无游标时为 null */
   cursor: string | null;
   consistency: SnapshotConsistency;
   /** 来源自带的时钟读数（单位由来源定，如虚拟分钟）；来源没有时钟概念时省略 */
   clock?: number;
+  /** 类型化时间上下文（可选） */
+  timeContext?: WorldTimeContext;
 }
 
 // ───────────────────────────── Subscribe ─────────────────────────────
@@ -247,6 +276,7 @@ export interface SubscribeResult {
   events: WorldEvent[];
   /** 空页也要返回；消费者应用完事件后保存它 */
   nextCursor: string;
+  timeContext?: WorldTimeContext;
 }
 
 // ───────────────────────────── Query（v1.2） ───────────────────
@@ -263,10 +293,14 @@ export interface QueryResult {
   operation: string;
   /** 业务内容，键名原样透传；必须是对象 */
   data: Record<string, unknown>;
-  /** 数据的观测时间（RFC 3339）；快照类操作必须有（由调用方按卡片检查） */
+  /**
+   * 来源时间戳；快照/周期类操作必须有（由调用方按卡片检查）。
+   * 有 timeContext.businessAsOf 时以业务截止为准做新鲜度判断。
+   */
   asOf?: string;
   /** 服务端因大小限制截断了结果 */
   truncated: boolean;
+  timeContext?: WorldTimeContext;
 }
 
 // ───────────────────── Propose / Execute / Confirm（第二阶段，仅类型预留） ─────────────────────

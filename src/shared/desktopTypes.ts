@@ -1,3 +1,4 @@
+import type { WorldTimeContext } from './worldTime.ts';
 import type { ReadEvidence } from './worldEvidence.ts';
 /**
  * 制造运营工作桌面（Operations Desktop）共享类型与纯逻辑函数。
@@ -316,6 +317,10 @@ export interface DesktopInvokeResult extends Partial<ReadEvidence> {
   time_base?: string;
   clock?: number;
   as_of?: string;
+  /** 类型化时间上下文（线上 snake_case）；缺省时 as_of 口径未声明 */
+  time_context?: Record<string, unknown>;
+  /** 本机接收时间（宿主盖戳） */
+  received_at?: string;
   source?: string;
   maturity?: string;
   freshness?: string;
@@ -346,6 +351,8 @@ export interface DesktopTimeBasis {
 export interface DesktopLiveStatus {
   asOf?: string;
   source?: string;
+  timeContext?: WorldTimeContext;
+  receivedAt?: string;
   /** 本桌面读到的各来源的时间基；按来源分别记，混用两个来源时不互相覆盖 */
   timeBases?: DesktopTimeBasis[];
   /** 本桌面读到的各操作的成熟度（操作名 → 服务端原值），由宿主累积；整体替换，不做增量合并 */

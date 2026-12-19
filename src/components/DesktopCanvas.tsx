@@ -1,3 +1,4 @@
+import { parseTimeContextWire } from '../shared/worldTime.ts';
 import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from '../shared/desktopTelemetry';
 import { describeEvidence } from '../shared/worldEvidence';
 import { appendReadRecord, buildReadRecord, type DesktopReadRecord } from '../shared/desktopReadLog';
@@ -121,7 +122,7 @@ export function DesktopCanvas({
     onReadLogChangeRef.current?.([]);
     onControlsChangeRef.current?.([]);
     setSelectionAsk(null);
-    onStatusUpdateRef.current({ timeBases: [], readMaturity: {} });
+    onStatusUpdateRef.current({ source: undefined, asOf: undefined, timeContext: undefined, receivedAt: undefined, timeBases: [], readMaturity: {} });
   }, [bridgeToken]);
 
   useEffect(() => { setNotice(''); }, [desktop.id, targetVersion?.id, viewMode]);
@@ -173,7 +174,13 @@ export function DesktopCanvas({
       };
 
       if (msg.type === 'status') {
-        onStatusUpdate(msg.status || {});
+        // Generated pages may report a generic status. Typed evidence always comes from the read response.
+        if (!successful.current.size) {
+          onStatusUpdate({
+            source: typeof msg.status?.source === 'string' ? msg.status.source : undefined,
+            asOf: typeof msg.status?.asOf === 'string' ? msg.status.asOf : undefined,
+          });
+        }
         return;
       }
       // 划选 / 组件引用 / 控件值：只在运行态处理（设计预览里没有专属会话）。内容是页面自报，
@@ -265,7 +272,14 @@ export function DesktopCanvas({
             readLogRef.current = [];
             onReadLogChangeRef.current?.([]);
             maturityRef.current = {};
-            onStatusUpdate({ source: undefined, asOf: undefined, timeBases: [], readMaturity: {} });
+            onStatusUpdate({
+              source: undefined,
+              asOf: undefined,
+              timeContext: undefined,
+              receivedAt: undefined,
+              timeBases: [],
+              readMaturity: {},
+            });
             setGeneration((n) => n + 1);
             return;
           }
@@ -296,8 +310,13 @@ export function DesktopCanvas({
           if (data.dryRun && data.payloadPreview) {
             onDryRunPreview?.(data.payloadPreview);
           }
-          if (data.as_of || data.source) {
-            onStatusUpdate({ asOf: data.as_of, source: data.source });
+          if (data.as_of || data.source || data.time_context || data.received_at) {
+            onStatusUpdate({
+              asOf: data.as_of,
+              source: data.source,
+              timeContext: parseTimeContextWire(data.time_context) ?? undefined,
+              receivedAt: data.received_at,
+            });
           }
           // 来源在读取结果里声明了时间基（如 run_virtual_minute）：由外壳在状态条固定显示，
           // 不依赖模型生成的页面有没有写出来。只认服务端返回的结果，页面伪造不了。

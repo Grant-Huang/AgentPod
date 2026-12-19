@@ -7,7 +7,7 @@
 ## 1. 第一时间必读顺序
 
 1. [`README.md`](README.md)：全局特性、目录结构、持久化文件、API 速览与常用命令。
-2. [`docs/DESIGN_CHARTER.md`](docs/DESIGN_CHARTER.md)：**设计宪章**，一页总纲：12 条已落实的设计原则、各自的理由与细则出处；改动要违反其中一条时，先改宪章再改代码。
+2. [`docs/DESIGN_CHARTER.md`](docs/DESIGN_CHARTER.md)：**设计宪章**，一页总纲：已落实的设计原则、各自的理由与细则出处；改动要违反其中一条时，先改宪章再改代码。
 3. [`docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md`](docs/DESKTOP_ARCHITECTURE_PRINCIPLES.md)：G-UI 制造工作桌面的 5 条设计原则、推荐模式、反模式、设计态 vs 运行态隔离与三端 Token 约束。
 4. [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)：Direct / Native / Pi 三级执行、任务状态与预算限制。
 5. [`docs/WORLD_PROTOCOL.md`](docs/WORLD_PROTOCOL.md) & [`docs/AUTH.md`](docs/AUTH.md)：外部世界 MCP 契约与单用户登录门安全规则。
@@ -41,7 +41,7 @@
 ---
 
 - **World 职责**：AgentPod 只做 World Client / Registry、只读诊断和本地业务试算。厂商映射与 DES 编排归 MOM-MCP 等外部 World Adapter。传递公开范围、执行方式和证据限制，禁止从局部推断全厂。实时换源清状态，历史试算固定出处。操作开关属于单用户全局策略，员工授权仍在规划中。
-- **World 接入**：基础卡片缺域仅供诊断，禁止自动填 `other`。新增、改绑和启用走 `bindWorld`，保留部署锁、冲突确认和失败回滚。模型与桌面都要保留来源时间基和时钟，禁止推算 UTC。用回环 HTTP 和 stdio 假服务验证后，单列真实 MOM-MCP 联调情况。
+- **World 接入**：基础卡片缺域仅供诊断，禁止自动填 `other`。新增、改绑和启用走 `bindWorld`，保留部署锁、冲突确认和失败回滚。模型与桌面都要保留来源时间基、绑定时间基和时钟，透传 `time_context`（业务截止 / 采集 / 站点投影），盖本机接收时间；禁止用本机 tzdb 重算站点时刻，禁止推算 UTC。用回环 HTTP 和 stdio 假服务验证后，单列真实 MOM-MCP 联调情况。
 
 ## 4. 每次改动的完成定义（Definition of Done）
 

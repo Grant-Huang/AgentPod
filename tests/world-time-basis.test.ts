@@ -98,7 +98,7 @@ describe('会话侧：外部数据的时间基', () => {
     assert.match(system, /time_base/);
     assert.match(system, /原样写出这个时间基/);
     assert.match(system, /不要把虚拟分钟换算成日期或时刻/);
-    assert.match(system, /不要补上卡片没有给出的时区/);
+    assert.match(system, /不要用本机或浏览器时区规则重算来源给出的站点时刻/);
     assert.match(system, /不得编造/);
     assert.ok(!system.includes('run_virtual_minute'), '规则要对任何来源通用，具体时间基由来源在回包或字段说明里给');
   });
@@ -115,7 +115,7 @@ describe('会话侧：外部数据的时间基', () => {
     const { events, bodies } = await one([{ name: 'world_describe', args: { world_id: 'mes', operation_id: DELAY } }, find('WO-1'), delay('ref-WO-1')]);
     assert.ok(events.some((e) => e.type === 'tool_result' && e.tool === 'world_query' && e.ok === true));
     assert.ok(events.some((e) => e.type === 'tool_result' && e.tool === 'world_query' &&
-      /plant-a.*r-1.*观测时间.*证据 [a-f0-9]{16}.*未重新核验/.test(e.detail ?? '')));
+      /plant-a.*r-1.*来源时间.*口径未声明.*证据 [a-f0-9]{16}.*未重新核验/.test(e.detail ?? '')));
     const sent = bodies[bodies.length - 1].messages as any[];
     // 精确取 read_delay 那条工具回包（不能只在整段请求里找词：提示词、字段说明里也有这些词，会让断言空转）
     const toolMsgs = sent.filter((m) => m.role === 'tool').map((m) => JSON.parse(String(m.content)));

@@ -107,7 +107,7 @@ describe('world_query 在主循环里的接线', () => {
     assert.ok(first.includes('"name":"world_query"'), 'world_query 应在工具清单里');
     assert.match(first, /arguments_json/);
     assert.match(first, /引用型参数/);
-    assert.match(first, /as_of 是观测时间/);
+    assert.match(first, /来源时间，口径未声明/);
     assert.match(first, /NOT_VISIBLE/);
     assert.match(first, /不得把用户给的工单号当引用/);
   });
@@ -116,7 +116,7 @@ describe('world_query 在主循环里的接线', () => {
     const { events, bodies } = await one([{ name: 'world_describe', args: { world_id: 'mes' } }, find('WO-1'), delay('ref-WO-1')]);
     const r = queryResults(events);
     assert.deepEqual(r.map((e) => e.ok), [true, true]);
-    assert.match(String(r[0].detail), /观测时间 2026-12-11/);
+    assert.match(String(r[0].detail), /来源时间 2026-12-11.*口径未声明/);
     assert.ok(events.some((e) => e.type === 'tool_call' && e.tool === 'world_query' && /查询外部系统/.test(String((e as any).purpose))));
     // 最后一次发给模型的请求里带着第二步的结果
     const last = JSON.stringify(bodies[bodies.length - 1]);

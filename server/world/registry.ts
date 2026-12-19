@@ -136,15 +136,27 @@ function declarationError(w: WorldRegistration, caps: WorldCapabilities): string
 export class WorldRegistry {
   // 缺少实例时，不能把重启/重新握手前的游标当成当前来源的游标。
   private readonly sessions = new Map<string, string>();
+  private readonly timelineVersions = new Map<string, string>();
 
   private epochOf(worldId: string, caps: WorldCapabilities): string {
     const source = caps.card?.source;
-    return source?.instance ? JSON.stringify([source.system, source.instance]) : this.session(worldId);
+    const identity = source?.instance ? JSON.stringify([source.system, source.instance]) : this.session(worldId);
+    const timeline = this.timelineVersions.get(worldId);
+    return timeline ? JSON.stringify([identity, timeline]) : identity;
   }
 
   private session(worldId: string): string {
     if (!this.sessions.has(worldId)) this.sessions.set(worldId, randomUUID());
     return this.sessions.get(worldId)!;
+  }
+
+  private trackTimeline(worldId: string, version: string | undefined): boolean {
+    if (!version) return false;
+    const previous = this.timelineVersions.get(worldId);
+    this.timelineVersions.set(worldId, version);
+    if (previous === undefined || previous === version) return false;
+    this.sessions.delete(worldId);
+    return true;
   }
 
   private evidence(worldId: string, caps: WorldCapabilities, match: (op: CardOperation) => boolean, pageLimit?: number): ReadEvidence {
@@ -353,6 +365,7 @@ export class WorldRegistry {
 
   private clearWorldState(worldId: string): void {
     this.sessions.delete(worldId);
+    this.timelineVersions.delete(worldId);
     this.capCache.delete(worldId);
     this.pendingCapabilities.delete(worldId);
     for (const set of this.domainClaims.values()) set.delete(worldId);
@@ -369,6 +382,7 @@ export class WorldRegistry {
     } catch (e) {
       if (session !== this.sessions.get(w.worldId)) throw toWorldError(e, w.worldId);
       this.sessions.delete(w.worldId);
+      this.timelineVersions.delete(w.worldId);
       for (const set of this.domainClaims.values()) set.delete(w.worldId);
       this.domainMismatch.delete(w.worldId);
       throw toWorldError(e, w.worldId);
@@ -385,6 +399,10 @@ export class WorldRegistry {
         previous.source.system !== caps.card.source.system || previous.cardRevision !== caps.card.cardRevision ||
         previous.source.mappingVersion !== caps.card.source.mappingVersion || previous.source.version !== caps.card.source.version) {
       this.sessions.delete(w.worldId);
+      if (!caps.card?.source.instance || previous?.source.instance !== caps.card.source.instance ||
+          previous.source.system !== caps.card.source.system) {
+        this.timelineVersions.delete(w.worldId);
+      }
     }
     this.capCache.set(w.worldId, { at: Date.now(), caps });
     // 先撤掉该世界旧的声明再登记新的（域可能随卡片更新而变）
@@ -504,6 +522,7 @@ export class WorldRegistry {
       const session = this.session(worldId);
       const r = parseObserveResult(await traceStage('world.source.observe', () => w.backend.observe(req)));
       this.assertCurrent(worldId, caps, session);
+      this.trackTimeline(worldId, r.timeContext?.timelineVersion);
       // 把后端游标包成绑定了世界和来源纪元的对外游标
       return {
         ...r,
@@ -534,6 +553,9 @@ export class WorldRegistry {
       const session = this.session(worldId);
       const r = parseSubscribeResult(await traceStage('world.source.subscribe', () => w.backend.subscribe!({ ...req, cursor: cur.c })));
       this.assertCurrent(worldId, caps, session);
+      if (this.trackTimeline(worldId, r.timeContext?.timelineVersion)) {
+        throw new WorldError('CURSOR_EXPIRED', '时间线已变更，游标作废，请重新读取');
+      }
       return {
         ...r,
         ...this.evidence(worldId, caps, (o) => o.kind === 'subscribe', req.limit),
@@ -578,6 +600,11 @@ export class WorldRegistry {
       if (JSON.stringify(r.data).length > QUERY_RESULT_MAX_CHARS) {
         throw new WorldError('INVALID_SOURCE_RESPONSE', `「${op.label}」的结果超过 ${QUERY_RESULT_MAX_CHARS} 字符上限`);
       }
+      if (this.trackTimeline(worldId, r.timeContext?.timelineVersion)
+        && op.parameters?.some((parameter) => parameter.from && Object.hasOwn(args, parameter.name))) {
+        throw new WorldError('ACCESS_DENIED', '时间线已变更，请重新读取引用');
+      }
+      refCtx.epoch = this.session(worldId);
       recordReferences(card, op, r.data, refCtx);
       return { ...r, ...this.evidence(worldId, caps, (o) => o.id === op.id) };
     } catch (e) {
@@ -679,6 +706,7 @@ export class WorldRegistry {
     // 先撤销旧注册表，避免等待连接关闭时的握手把旧基线写回新策略。
     this.worlds.clear();
     this.sessions.clear();
+    this.timelineVersions.clear();
     this.capCache.clear();
     this.pendingCapabilities.clear();
     this.domainClaims.clear();

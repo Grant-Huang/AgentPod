@@ -176,8 +176,9 @@ describe('可行性约束：指出工序、时段与原因', () => {
     assert.equal(r.status, 'infeasible');
     const c = r.constraints.find((x) => x.code === 'person_double_booked')!;
     assert.ok(c, '应报同时段占用');
-    assert.equal(c.window?.start, '2026-12-14T02:00:00.000Z');
-    assert.equal(c.window?.end, '2026-12-14T03:00:00.000Z');
+    // #245：约束窗口沿用班次 start 的固定偏移，不再改写成 UTC Z
+    assert.equal(c.window?.start, '2026-12-14T10:00:00+08:00');
+    assert.equal(c.window?.end, '2026-12-14T11:00:00+08:00');
     assert.match(c.message, /装配/);
     assert.match(c.message, /包装/);
   });
@@ -200,8 +201,8 @@ describe('可行性约束：指出工序、时段与原因', () => {
     const c = r.constraints.find((x) => x.code === 'device_downtime')!;
     assert.equal(c.processId, 'front');
     assert.match(c.message, /主轴维修/);
-    assert.equal(c.window?.start, '2026-12-14T01:30:00.000Z');
-    assert.equal(c.window?.end, '2026-12-14T02:00:00.000Z');
+    assert.equal(c.window?.start, '2026-12-14T09:30:00+08:00');
+    assert.equal(c.window?.end, '2026-12-14T10:00:00+08:00');
   });
 
   it('人员没有该工序资格 → 不可行', () => {
