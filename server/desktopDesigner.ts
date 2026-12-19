@@ -191,7 +191,14 @@ export async function verifyAndNormalizeManifest(
       if (!found) {
         // 运行态按卡片里的完整 ID 精确匹配：裸名（去掉了域前缀）会在最后一步才被拒绝。
         // 唯一对应时在这里改成完整 ID——页面调用用的是绑定 ID（id），不受影响
-        const match = resolveOperationId(declaredOperationId, operations.map((o) => o.id));
+        const ids = operations.map((o) => o.id);
+        const extraWorldPrefix = `${worldId}.`;
+        const unprefixed = declaredOperationId.startsWith(extraWorldPrefix)
+          ? declaredOperationId.slice(extraWorldPrefix.length)
+          : '';
+        const match = ids.includes(unprefixed)
+          ? { kind: 'resolved' as const, id: unprefixed }
+          : resolveOperationId(declaredOperationId, ids);
         if (match.kind === 'resolved') {
           found = byShape(match.id);
           operationId = match.id;
@@ -924,7 +931,8 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
    - **沙箱没有 allow-forms**：浏览器会拦截 \`<form>\` 的提交，\`submit\` 事件不会触发。表单一律用 \`type="button"\` 的按钮和点击事件处理，输入校验自己写，不要依赖 \`<form>\` 提交或 \`required\` 的原生校验。
    - 运行态的写操作目前一律被拒绝，返回 \`{ ok: false, code: 'WRITE_NOT_ENABLED', error }\`。这是产品当前不支持，不是故障：把 \`res.error\` 原样展示给用户，不要重试，也不要把按钮显示成已提交成功。
    - 宿主对读调用有服务端频率限制：相同调用（同一操作、同一参数）至少间隔 5 秒，且每个操作每分钟总调用数有上限。**不要写小于 5 秒的定时轮询**；需要自动刷新时用 \`setInterval\` 不小于 30 秒，或监听 \`onEvent\` 的 \`refresh\` 事件。若返回 \`code === 'RATE_LIMITED'\`，按 \`res.retry_after_sec\` 秒后再试，不要立刻重试。
-   - **刷新失败保留数据**：加载中保留上一次成功的 KPI、表格、图表和观测时点。只有 \`res.ok === true\` 且读结果有效时才更新对应区块。遇到 \`RATE_LIMITED\`、超时、网络错误、异常或单次读取失败，只在独立提示栏用 \`textContent\` 展示 \`res.error\` 和适用的等待秒数；不要重置数据、渲染空数组或用错误替换区块。首次没有成功结果时才显示缺数据；并行读取按区块处理，成功后清掉该区块的提示。
+   - **只读看板统一使用 \`createReadRefresh\`**：\`const refresh = sdk.createReadRefresh({ button, notice, reads: [{ bindingId, params, filters }], render(replies) { /* 用成功回包更新各区块 */ } }); refresh();\`（\`sdk = window.AgentPodDesktop\`）。\`button\` 和 \`notice\` 是 DOM 元素，提示栏用 \`role="status"\`，放在图表和表格的渲染目标外。SDK 自带按钮点击和宿主 refresh 监听、防重入、失败等待提示和按钮恢复。\`replies\` 与 \`reads\` 同序，只有所有读取成功才调用 render；检查返回结构后再更新 KPI、图表和表格。不要另写清空内容的错误分支。
+   - \`params\` 放查询必需参数，\`filters\` 放可选参数。未选择的可选筛选（如空的 \`equipment_id\`）必须省略。SDK 会从 \`filters\` 排除空字符串、纯空白和 null，保留数值 0 和 false。直接调用 invoke 时也要省略未填写的可选筛选。
 2. \`await window.AgentPodDesktop.navigate({ targetDesktopId?, intent?, params })\`：
    - 必须在用户手动点击行/按钮时调用，用于带标量参数跳转到其他桌面 Tab（如 \`{ intent: 'work_order_report', params: { work_order_no } }\`）。
 3. \`window.AgentPodDesktop.getInitialParams()\` 与 \`window.AgentPodDesktop.onEvent((ev) => ...)\`：
@@ -947,6 +955,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
        - \`correlation_matrix\`（多变量 Pearson 相关系数矩阵 \`[-1,+1]\` 固定对称色阶，零方差或 \`n<3\` 标不可用）
    - \`window.AgentPodDesktop.renderWidget(targetElOrSelector, component)\`：
      * 支持 **5 类结构组件**：\`{ kind: 'metric_grid', title?, items: [{ label, value, delta?, tone?, sparkline? }] }\`、\`{ kind: 'chart', ... }\`、\`{ kind: 'table', title, columns, rows }\`、\`{ kind: 'insight', title, summary, tone: 'info'|'positive'|'warning' }\`、\`{ kind: 'composite', title, layout: 'bento'|'split_2'|'master_detail', children: [...] }\`。
+     * 表格 \`columns\` 支持字符串键或 \`{ key, label, format? }\`。\`key\` 对应扁平行对象中的键，\`label\` 是表头。比例列用 \`format: 'percent'\`，行值传原始有限数值或 null（例如设备 OEE 取卡片声明的标量子路径）。SDK 显示百分比或「缺失」，不要提前乘 100 或用 0 补 null。
      * 另支持只读的 **班次产能试算** \`{ kind: 'scenario', scenarioType: 'shift_capacity', title?, snapshot }\`：**仅当**已绑定操作的 \`produces\` 为 \`shift_capacity_snapshot@1\` 时才可使用；\`snapshot\` 必须是页面经 \`AgentPodDesktop.invoke\` 读到的该操作返回值，**原样传入**，不得写死、补全或估算任何字段，**不得传 baseline**（基线只取快照里的 currentAllocation）；没有这样的操作就不要做试算，改用普通指标卡并如实说明缺口。
 
 ## 严格约束
@@ -968,6 +977,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   "summary": "本次设计或修改的核心变化摘要",
   "manifest": {
     "worldIds": ["..."],
+    "refreshIntervalSec": 30,
     "operations": [
       { "id": "绑定 ID（规格里的绑定用「绑定 ID」一节给定的值；规格外自己加的操作才自拟）", "worldId": "...", "operationId": "...", "label": "操作中文名", "mode": "observe_list|observe_get|query|subscribe|write", "objectType": "可选", "access": "read|write" }
     ],

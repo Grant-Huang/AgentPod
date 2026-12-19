@@ -623,6 +623,64 @@ export function buildDesktopBridgeScript(opts: {
     invoke: function(bindingId, params) {
       return rpc('invoke', { bindingId: String(bindingId || ''), params: params || {}, mode: CFG.mode });
     },
+    createReadRefresh: function(config) {
+      var button = config.button;
+      var notice = config.notice;
+      var reads = config.reads;
+      var label = button.textContent;
+      var noticeDisplay = notice.style.display;
+      var busy = false;
+
+      function setNotice(message) {
+        notice.textContent = message;
+        notice.style.display = message ? noticeDisplay : 'none';
+        if (message && window.getComputedStyle(notice).display === 'none') notice.style.display = 'block';
+      }
+
+      async function refresh() {
+        if (busy) return;
+        busy = true;
+        button.disabled = true;
+        button.textContent = '刷新中…';
+        try {
+          var replies = await Promise.all(reads.map(function(read) {
+            var params = Object.assign({}, read.params);
+            Object.entries(read.filters || {}).forEach(function(entry) {
+              var value = entry[1];
+              if (value != null && (typeof value !== 'string' || value.trim() !== '')) params[entry[0]] = value;
+            });
+            return window.AgentPodDesktop.invoke(read.bindingId, params);
+          }));
+          var failed = replies.filter(function(reply) { return reply?.ok !== true; });
+          if (failed.length) {
+            var wait = Math.max(0, ...failed.map(function(reply) {
+              var seconds = reply?.retry_after_sec;
+              return reply?.code === 'RATE_LIMITED' && Number.isFinite(seconds) ? Math.ceil(seconds) : 0;
+            }));
+            setNotice(wait > 0
+              ? '刷新过于频繁，请等待 ' + wait + ' 秒后重试。'
+              : (failed[0]?.error || '读取失败，请重试。'));
+            return;
+          }
+          await config.render(replies);
+          setNotice('');
+        } catch {
+          setNotice('刷新失败，请重试。');
+        } finally {
+          busy = false;
+          button.textContent = label;
+          button.disabled = false;
+        }
+      }
+
+      notice.setAttribute('role', 'status');
+      setNotice('');
+      button.addEventListener('click', refresh);
+      window.AgentPodDesktop.onEvent(function(ev) {
+        if (ev.type === 'refresh') refresh();
+      });
+      return refresh;
+    },
     navigate: function(req) {
       return rpc('navigate', req || {});
     },
