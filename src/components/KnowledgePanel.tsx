@@ -48,10 +48,14 @@ export function KnowledgePanel() {
       <div className="space-y-2">
         {interviews.map((task) => (
           <article key={task.id} className="rounded-lg border border-slate-200 bg-white px-4 py-3" data-testid={`interview-${task.id}`}>
-            <h3 className="text-sm font-semibold text-slate-900">{task.topic}</h3>
+            <h3 className="text-sm font-semibold text-slate-900">{task.topic} · {task.id}</h3>
+            {task.notes.map((n,i)=><p key={i} className="text-xs whitespace-pre-wrap">{n}</p>)}
             <p className="mt-1 text-xs text-slate-500">{task.purpose} · {task.status}</p>
             <div className="mt-2 flex gap-2">
-              <button type="button" className="text-xs underline" onClick={() => post(`/api/knowledge/interviews/${task.id}`, { status: 'paused', note: '续访' })}>续访</button>
+              <button type="button" className="text-xs underline" onClick={() => {
+                const note=window.prompt('请填写核对结果、适用范围或反例');
+                if(note?.trim()) void post('/api/knowledge/interviews/'+task.id,{status:'paused',note}).catch(e=>setError(e.message));
+              }}>续访</button>
               <button type="button" className="text-xs underline" onClick={() => post(`/api/knowledge/interviews/${task.id}`, { status: 'confirmed', note: '本人确认' })}>确认</button>
               <button type="button" className="text-xs underline" onClick={() => post(`/api/knowledge/interviews/${task.id}`, { status: 'withdrawn', note: '撤回' })}>撤回</button>
             </div>
@@ -64,10 +68,10 @@ export function KnowledgePanel() {
             <h3 className="text-sm font-semibold text-slate-900">{rule.clause}</h3>
             <p className="mt-1 text-xs text-slate-500">{rule.id}@{rule.version} · {rule.status} · {rule.unit} {rule.threshold}</p>
             {rule.status === 'candidate' && (
-              <button type="button" className="mt-2 text-xs underline" onClick={() => post(`/api/knowledge/rules/${rule.id}/${rule.version}/approve`, {})}>确认规则</button>
+              <button type="button" className="mt-2 text-xs underline" onClick={() => post(`/api/knowledge/rules/${encodeURIComponent(rule.id)}/${rule.version}/approve`, {})}>确认规则</button>
             )}
             {rule.status === 'approved' && (
-              <button type="button" className="mt-2 text-xs underline" onClick={() => post(`/api/knowledge/rules/${rule.id}/${rule.version}/withdraw`, {})}>撤回规则</button>
+              <button type="button" className="mt-2 text-xs underline" onClick={() => post(`/api/knowledge/rules/${encodeURIComponent(rule.id)}/${rule.version}/withdraw`, {})}>撤回规则</button>
             )}
           </article>
         ))}

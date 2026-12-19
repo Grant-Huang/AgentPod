@@ -11,6 +11,7 @@ import {
   addCandidate,
   evaluateStored,
   recordCorrection,
+  loadKnowledge,
   setRuleStatus,
   startInterview,
   updateInterview,
@@ -79,6 +80,11 @@ describe('知识库写入', () => {
   it('会话纠错默认不入库，确认后可判定，撤回后相关判断失效', () => {
     const correction = recordCorrection('换型停机不计入故障停机', false);
     assert.equal(correction.stored, false);
+    assert.equal(fs.existsSync(process.env.AGENTPOD_KNOWLEDGE_FILE!),false);
+    const submitted=recordCorrection("核对换型",true);
+    assert.equal(loadKnowledge().interviews[0].id, submitted.taskId);
+    assert.deepEqual(loadKnowledge().interviews[0].notes,["核对换型"]);
+    assert.equal(loadKnowledge().rules.length,0);
     assert.equal(evaluateStored({ at: '2026-07-01', mode: 'realtime', metric: 'temperature', value: 90, unit: 'C', appliesTo: 'L1', fieldData: true }).decision, 'cannot_conclude');
 
     addCandidate({

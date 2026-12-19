@@ -1,3 +1,4 @@
+import { CorrectionAction } from './components/CorrectionAction';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
@@ -754,6 +755,7 @@ function AssistantMessageView({
         onDrillDown={onDrillDown}
       />
 
+      {message.content && !message.isStreaming && <CorrectionAction />}
       {!message.isStreaming && <GapChip message={message} />}
 
       {message.artifacts && message.artifacts.length > 0 && (

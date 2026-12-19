@@ -53,7 +53,7 @@ export function selectRules(rules: KnowledgeRule[], input: Pick<EvaluateInput, '
 }
 
 export function evaluateKnowledge(rules: KnowledgeRule[], input: EvaluateInput): EvaluateResult {
-  if (!input.fieldData) {
+  if (!input.fieldData || !Number.isFinite(input.value)) {
     return { decision: 'cannot_conclude', reason: '只有规范、没有现场数据，不能给出合规结论', ruleId: null, version: null, clause: null };
   }
   const matched = selectRules(rules, input);

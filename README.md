@@ -361,7 +361,7 @@ OpenRouter 轻量档预设首选 `openai/gpt-4.1-mini`，升级档首选 `anthro
 - `.agentpod_desktops.json`：工作桌面与个人历史归档库持久化数据
 - `.agentpod_worlds.json` / `.agentpod_world_tokens.json` / `.agentpod_world_policy.json` / `.agentpod_gaps.json`：World 清单（支持 `AGENTPOD_WORLDS_FILE` 与目录探测）、受保护远端令牌（`0600`，不进配置正文）、策略收窄（含外部世界的**断开记录**：设置页可断开/重新连接已配置的世界，只记在策略文件里，配置文件与令牌不动）与数据缺口记录。用 `domain` 声明连接所属业务域（每个业务域同一时刻只绑定一个外部来源，同一外部系统可按不同业务域以多身份接入）。 [World 接入配置](docs/WORLD_ADAPTER.md)
 - `.agentpod_site_calendar.json`：维护者站点班次（固定偏移、生产日起点、班次起止）。缺这个文件时停止班次判断，不按浏览器时区推算。可用 `AGENTPOD_SITE_CALENDAR_FILE` 指定路径
-- `.agentpod_knowledge.json`：规范条款、访谈任务和纠错记录。可用 `AGENTPOD_KNOWLEDGE_FILE` 指定路径。会话纠错默认不写入候选规则
+- `.agentpod_knowledge.json`：规范条款、访谈任务和纠错记录。可用 `AGENTPOD_KNOWLEDGE_FILE` 指定路径。会话纠错默认不落盘，确认后仅将必要片段转为有编号的访谈，审核规则另行创建
 - `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据
 - `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）
 - `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥

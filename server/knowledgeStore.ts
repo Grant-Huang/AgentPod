@@ -25,6 +25,7 @@ export interface CorrectionRecord {
   id: string;
   excerpt: string;
   stored: boolean;
+  taskId?: string;
 }
 
 interface KnowledgeFile {
@@ -54,12 +55,15 @@ export function loadKnowledge(): KnowledgeFile {
       corrections: Array.isArray(raw.corrections) ? raw.corrections : [],
     };
   } catch {
-    return emptyFile();
+    throw new Error("知识库文件损坏，已停止写入");
   }
 }
 
 function saveKnowledge(data: KnowledgeFile): void {
-  fs.writeFileSync(knowledgePath(), JSON.stringify(data, null, 2));
+  const file = knowledgePath();
+  const tmp = file + '.tmp';
+  fs.writeFileSync(tmp, JSON.stringify(data, null, 2), {mode:0o600});
+  fs.renameSync(tmp,file);
 }
 
 function text(value: unknown, name: string): string {
@@ -80,12 +84,16 @@ export function addCandidate(input: Record<string, unknown>): KnowledgeRule {
     status: 'candidate',
     metric: text(input.metric, 'metric'),
     unit: text(input.unit, 'unit'),
-    threshold: Number(input.threshold),
+    threshold: typeof input.threshold === "number" ? input.threshold : NaN,
     boundary: input.boundary === 'exclusive' ? 'exclusive' : 'inclusive',
     approvedBy: null,
   };
   if (!Number.isInteger(rule.version) || rule.version < 1) throw new Error('version 须为正整数');
   if (!Number.isFinite(rule.threshold)) throw new Error('threshold 须为数字');
+  if (input.boundary !== "inclusive" && input.boundary !== "exclusive") throw new Error("请指定阈值边界");
+  if (data.rules.some(r=>r.id===rule.id && r.version===rule.version)) throw new Error("条款版本已存在");
+  const validDate=(date:string)=>/^\d{4}-\d{2}-\d{2}$/.test(date) && Number.isFinite(Date.parse(date)) && new Date(date).toISOString().slice(0,10)===date;
+  if(!validDate(rule.effectiveFrom) || (rule.effectiveTo!==null && (!validDate(rule.effectiveTo)||rule.effectiveTo<=rule.effectiveFrom))) throw new Error("生效日期无效");
   data.rules.push(rule);
   saveKnowledge(data);
   return rule;
@@ -102,30 +110,20 @@ export function setRuleStatus(id: string, version: number, status: 'approved' | 
 }
 
 export function evaluateStored(input: EvaluateInput) {
-  return evaluateKnowledge(loadKnowledge().rules, input);
+  const at = input.mode === "realtime" ? new Date().toISOString() : input.at;
+  if(!Number.isFinite(Date.parse(at))) throw new Error("时间无效");
+  return evaluateKnowledge(loadKnowledge().rules, {...input, at});
 }
 
 export function recordCorrection(excerpt: string, persist: boolean): CorrectionRecord {
-  const data = loadKnowledge();
-  const record = { id: `c${data.corrections.length + 1}`, excerpt: text(excerpt, 'excerpt'), stored: persist };
+  const fragment = text(excerpt, 'excerpt');
+  if(fragment.length>1000) throw new Error("只允许提交必要片段");
+  if(!persist) return {id:'',excerpt:fragment,stored:false};
+  const data=loadKnowledge();
+  const taskId='i'+(data.interviews.length+1);
+  const record={id:'c'+(data.corrections.length+1),excerpt:fragment,stored:true,taskId};
   data.corrections.push(record);
-  if (persist) {
-    data.rules.push({
-      id: `from-${record.id}`,
-      version: 1,
-      clause: record.excerpt,
-      sourceFragment: record.excerpt,
-      effectiveFrom: '1970-01-01',
-      effectiveTo: null,
-      appliesTo: '未指定',
-      status: 'candidate',
-      metric: '未指定',
-      unit: '未指定',
-      threshold: 0,
-      boundary: 'inclusive',
-      approvedBy: null,
-    });
-  }
+  data.interviews.push({id:taskId,topic:'会话纠错',purpose:'核对适用范围与反例',status:'open',notes:[fragment]});
   saveKnowledge(data);
   return record;
 }
@@ -174,10 +172,10 @@ export function knowledgeRouter(): express.Router {
     try {
       const body = req.body ?? {};
       res.json(evaluateStored({
-        at: text(body.at, 'at'),
+        at: body.mode==='event'?text(body.at,'at'):'',
         mode: body.mode === 'event' ? 'event' : 'realtime',
         metric: text(body.metric, 'metric'),
-        value: Number(body.value),
+        value: typeof body.value==="number"?body.value:NaN,
         unit: text(body.unit, 'unit'),
         appliesTo: text(body.appliesTo, 'appliesTo'),
         fieldData: body.fieldData === true,
