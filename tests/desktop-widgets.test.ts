@@ -94,6 +94,7 @@ function bootWrappedDesktopSdk() {
 
   const headEl = makeMockElement();
   const docEl = makeMockElement();
+  const onMessage: Array<(event: { data: unknown }) => void> = [];
 
   const mockDocument = {
     head: headEl,
@@ -114,7 +115,10 @@ function bootWrappedDesktopSdk() {
     window: undefined as unknown,
     document: mockDocument,
     parent: { postMessage: () => {} },
-    addEventListener: () => {},
+    getComputedStyle: (element: { style: { display: string } }) => ({ display: element.style.display || 'none' }),
+    addEventListener(type: string, callback: (event: { data: unknown }) => void) {
+      if (type === 'message') onMessage.push(callback);
+    },
     Math,
     Number,
     String,
@@ -133,7 +137,9 @@ function bootWrappedDesktopSdk() {
   vm.runInNewContext(scriptSrc, sandbox);
   const sdk = (sandbox.window as any).AgentPodDesktop;
   assert.ok(sdk, 'window.AgentPodDesktop 应已挂载');
-  return { sdk, headEl, mockDocument };
+  return { sdk, headEl, mockDocument, hostRefresh: () => {
+    for (const callback of onMessage) callback({ data: { __agentpodHost: true, token: 'tok_test', type: 'refresh' } });
+  } };
 }
 
 /** 极简 DOM 里子元素不会并进父元素的 innerHTML，测试里把整棵树的 HTML 摊平再断言 */
@@ -142,6 +148,120 @@ function flatHtml(el: MockEl): string {
 }
 
 describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
+  it('设备表按列键取值并用标签作表头，OEE 区分缺失与 0%', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+    const el = makeMockElement();
+    sdk.renderWidget(el, {
+      kind: 'table',
+      columns: [{ key: 'id', label: '设备<编号>' }, { key: 'oee', label: 'OEE', format: 'percent' }, '故障分钟'],
+      rows: [
+        { id: 'VMC-01', oee: null, 故障分钟: 424 },
+        { id: 'VMC-02', oee: 0, 故障分钟: 0 },
+        { id: 'VMC-03', oee: 0.873, 故障分钟: 1 },
+        { id: 'VMC-04', oee: { oee: 0.5 }, 故障分钟: { total: 3 } },
+        { id: 'VMC-05', oee: Infinity },
+        { id: 'VMC-06', oee: '0.8' },
+      ],
+    });
+    assert.match(el.innerHTML, /<th>设备&lt;编号&gt;<\/th><th>OEE<\/th><th>故障分钟<\/th>/);
+    assert.match(el.innerHTML, /<td>VMC-01<\/td><td>缺失<\/td><td>424<\/td>/);
+    assert.match(el.innerHTML, /<td>VMC-02<\/td><td>0\.0%<\/td><td>0<\/td>/);
+    assert.match(el.innerHTML, /<td>VMC-03<\/td><td>87\.3%<\/td><td>1<\/td>/);
+    for (const id of ['VMC-04', 'VMC-05', 'VMC-06']) {
+      assert.ok(el.innerHTML.includes(`<td>${id}</td><td>缺失</td><td>-</td>`));
+    }
+    assert.doesNotMatch(el.innerHTML, /NaN|Infinity|\[object Object\]/);
+  });
+
+  it('三项读取刷新省略空筛选，遇到限流或失败保留全部区块并恢复按钮', async () => {
+    const { sdk, hostRefresh } = bootWrappedDesktopSdk();
+    let click = async () => {};
+    const button = {
+      textContent: '刷新数据', disabled: false,
+      addEventListener(type: string, handler: () => Promise<void>) {
+        assert.equal(type, 'click');
+        click = handler;
+      },
+    };
+    const attributes = new Map<string, string>();
+    const notice = { textContent: '', style: { display: '' }, setAttribute: (name: string, value: string) => attributes.set(name, value) };
+    const sections = ['kpi', 'trend', 'equipment'].map(() => makeMockElement());
+    let pendingFailure: Record<string, unknown> | undefined;
+    let rejectRead = false;
+    let rejectRender = false;
+    let revision = 1;
+    let calls = 0;
+    sdk.invoke = async (id: string, params: unknown) => {
+      calls++;
+      if (id === 'equipment') {
+        assert.deepEqual(JSON.parse(JSON.stringify(params)), { from_minute: 0, limit: 50, include_idle: false, line_id: 'L1' });
+        if (rejectRead) throw Error('network failure');
+        if (pendingFailure) return pendingFailure;
+      }
+      return { ok: true, data: `${id}:${revision}` };
+    };
+    const refresh = sdk.createReadRefresh({
+      button, notice,
+      reads: [
+        { bindingId: 'kpi' },
+        { bindingId: 'trend' },
+        { bindingId: 'equipment', params: { from_minute: 0 }, filters: {
+          equipment_id: '', work_center_id: '  ', cursor: null, limit: 50, include_idle: false, line_id: 'L1',
+        } },
+      ],
+      render(replies: Array<{ data: string }>) {
+        if (rejectRender) throw Error('invalid read shape');
+        replies.forEach((reply, index) => { sections[index].innerHTML = reply.data; });
+      },
+    });
+    const snapshot = () => sections.map(section => section.innerHTML);
+    await refresh();
+    assert.deepEqual(snapshot(), ['kpi:1', 'trend:1', 'equipment:1']);
+    const original = snapshot();
+    revision++;
+    pendingFailure = { ok: false, code: 'RATE_LIMITED', error: '请求过快', retry_after_sec: 8 };
+    const limited = click();
+    assert.equal(button.disabled, true);
+    assert.equal(button.textContent, '刷新中…');
+    hostRefresh();
+    await limited;
+    assert.equal(calls, 6, '刷新期间忽略重复的宿主刷新');
+    assert.deepEqual(snapshot(), original);
+    assert.match(notice.textContent, /等待 8 秒/);
+    assert.equal(notice.style.display, 'block');
+    assert.equal(attributes.get('role'), 'status');
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, '刷新数据');
+
+    pendingFailure = { ok: false, code: 'TIMEOUT', error: '读取超时' };
+    await click();
+    assert.equal(notice.textContent, '读取超时');
+    assert.deepEqual(snapshot(), original);
+    assert.equal(button.disabled, false);
+
+    pendingFailure = undefined;
+    rejectRead = true;
+    await click();
+    assert.match(notice.textContent, /刷新失败/);
+    assert.deepEqual(snapshot(), original);
+    assert.equal(button.disabled, false);
+
+    rejectRead = false;
+    rejectRender = true;
+    await click();
+    assert.deepEqual(snapshot(), original);
+    assert.equal(button.disabled, false);
+
+    rejectRender = false;
+    hostRefresh();
+    await new Promise<void>(resolve => setImmediate(resolve));
+    assert.deepEqual(snapshot(), ['kpi:2', 'trend:2', 'equipment:2']);
+    assert.equal(notice.textContent, '');
+    assert.equal(notice.style.display, 'none');
+    assert.equal(button.disabled, false);
+    assert.equal(button.textContent, '刷新数据');
+  });
+
   it('注入的 AgentPodDesktop 包含 widgetsVersion = 1.1 与 renderChart / renderWidget', () => {
     const { sdk, headEl } = bootWrappedDesktopSdk();
     assert.equal(sdk.widgetsVersion, '1.1');

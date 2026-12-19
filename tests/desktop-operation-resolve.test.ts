@@ -171,6 +171,23 @@ describe('verifyAndNormalizeManifest：运行态用的 operationId 对得上卡�
     assert.equal(manifest.operations[0].operationId, FLOW);
     assert.deepEqual(warnings, []);
   });
+  it('只去掉本世界多写的一层前缀，调用仍使用原绑定 ID', async () => {
+    const calls: string[] = [];
+    const reg = makeRegistry(calls);
+    const { manifest, warnings } = await verifyAndNormalizeManifest(manifestWith(`mom-mgr.${FLOW}`), reg);
+    const { id, operationId } = manifest.operations[0];
+    assert.equal(id, 'read_work_order_flow');
+    assert.equal(operationId, FLOW);
+    assert.match(warnings[0], /已对应到世界「mom-mgr」/);
+    const result = await invokeManifestOperation(manifest, reg, { bindingId: id, mode: 'runtime' });
+    assert.equal(result.status, 200);
+    assert.deepEqual(calls, [FLOW]);
+
+    for (const mismatch of [`other.${FLOW}`, `mom-mgr.mom-mgr.${FLOW}`, 'mom-mgr.read_work_order_flow']) {
+      const { manifest: unresolved } = await verifyAndNormalizeManifest(manifestWith(mismatch), reg);
+      assert.equal(unresolved.operations[0].operationId, mismatch);
+    }
+  });
   it('对不上但有相近操作：警告里写出"最近似"，不自动改写', async () => {
     const { manifest, warnings } = await verifyAndNormalizeManifest(manifestWith('read_workorder_flow'), makeRegistry([]));
     assert.equal(manifest.operations[0].operationId, 'read_workorder_flow');

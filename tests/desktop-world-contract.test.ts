@@ -142,7 +142,9 @@ it('生成提示按规范化后的绑定保留完整嵌套字段，其他操作�
   assert.doesNotMatch(userPrompt, /summary_only_secret_field|disabled_field/);
   assert.match(system, /字段路径只以卡片的 fields\[\]\.name 为准/);
   assert.match(system, /typeof v === 'number' && Number\.isFinite\(v\)/);
-  assert.match(system, /刷新失败保留数据.*RATE_LIMITED.*独立提示栏/);
+  assert.match(system, /只读看板统一使用.*createReadRefresh.*只有所有读取成功才调用 render/);
+  assert.match(system, /可选筛选（如空的 `equipment_id`）必须省略/);
+  assert.match(system, /`format: 'percent'`.*原始有限数值或 null/);
   assert.deepEqual(observations, []);
   assert.deepEqual(queries, []);
 });

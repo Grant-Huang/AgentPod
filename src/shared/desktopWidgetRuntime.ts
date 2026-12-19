@@ -51,6 +51,16 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     var r = Math.round((v + Number.EPSILON) * p) / p;
     return Number(r).toLocaleString('zh-CN', { maximumFractionDigits: digits });
   }
+  function tableCell(row, column) {
+    var value = row?.[column.key];
+    if (column.format === 'percent') {
+      if (!Number.isFinite(value)) return '缺失';
+      var percent = value * 100;
+      return Number.isFinite(percent) ? percent.toFixed(1) + '%' : '缺失';
+    }
+    if (typeof value === 'string' || typeof value === 'boolean' || Number.isFinite(value)) return value;
+    return '-';
+  }
   function resolveEl(target) {
     if (!target) return null;
     if (typeof target === 'string') return document.querySelector(target);
@@ -1185,9 +1195,14 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     if (kind === 'table') {
       var rows = Array.isArray(comp.rows) ? comp.rows : [];
       var cols = Array.isArray(comp.columns) && comp.columns.length ? comp.columns : (rows[0] ? Object.keys(rows[0]) : []);
+      cols = cols.flatMap(function(col) {
+        if (typeof col === 'string') return [{ key: col, label: col }];
+        if (typeof col?.key !== 'string') return [];
+        return [{ key: col.key, label: typeof col.label === 'string' ? col.label : col.key, format: col.format }];
+      });
       var tbl = '<div class="apw-card">' + (comp.title ? '<div class="apw-hdr"><div class="apw-title">' + esc(comp.title) + '</div></div>' : '') +
-        '<div class="apw-tbl-wrap"><table class="apw-tbl"><thead><tr>' + cols.map(function(c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-        rows.slice(0, 50).map(function(r) { return '<tr>' + cols.map(function(c) { return '<td>' + esc(r[c] == null ? '-' : r[c]) + '</td>'; }).join('') + '</tr>'; }).join('') +
+        '<div class="apw-tbl-wrap"><table class="apw-tbl"><thead><tr>' + cols.map(function(c) { return '<th>' + esc(c.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        rows.slice(0, 50).map(function(r) { return '<tr>' + cols.map(function(c) { return '<td>' + esc(tableCell(r, c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
         '</tbody></table></div></div>';
       el.innerHTML = tbl;
       return true;

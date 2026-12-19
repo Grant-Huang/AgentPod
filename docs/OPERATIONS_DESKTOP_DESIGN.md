@@ -248,7 +248,7 @@ window.AgentPodDesktop = {
 ### 4.2 结构化输出与健康验证
 模型返回严格 JSON（带容错解析与自动剥离代码块）：
 - `name` / `description` / `category` / `summary`
-- `manifest`（经过服务端 `verifyAndNormalizeManifest` 与真实 WorldRegistry 能力核验，自动标记每个操作真实的 `read | write` 属性与存在性警告）
+- `manifest`（经过服务端 `verifyAndNormalizeManifest` 与真实 WorldRegistry 能力核验，自动标记每个操作真实的 `read | write` 属性与存在性警告。模型多写一层世界 ID 前缀时，仅当去掉该前缀后的操作 ID 精确匹配同一世界的卡片时才归一，页面用的绑定 ID 原样保留）
 - `html`（完整单文件 HTML5，内置轻量样式 + SVG/Canvas 或内置微图表脚本，无外部 CDN 依赖，全部数据通过 `window.AgentPodDesktop.invoke(...)` 获取）
 
 ---
@@ -276,7 +276,7 @@ desktopId?: string;
 
 ### 5.3 跨桌面 Tab 联动与刷新
 
-普通刷新在请求期间和临时失败时保留上次成功的 KPI、表格、图表与观测时点。每个区块单独处理结果，读取成功后才替换数据。限流、超时或网络错误显示在单独提示栏，限流提示沿用 `retry_after_sec`，不立即重试。确认换源或权限失效时，宿主仍丢弃旧页面和读取记录。内置直连引导桌面也用单独的读取提示保留上次结果。
+只读看板通过 `AgentPodDesktop.createReadRefresh({ button, notice, reads, render })` 处理首次读取、页内按钮和宿主刷新。每项读取的 `params` 保留必需值，`filters` 中空白或未填写的可选条件（如 `equipment_id`）会省略。SDK 等本轮读取全部成功后才调用 `render`。读取失败时保留上次成功的 KPI、表格和图表，独立提示栏显示错误或 `retry_after_sec`，并恢复刷新按钮。确认换源或权限失效时，宿主仍丢弃旧页面和读取记录。内置直连引导桌面也用单独的读取提示保留上次结果。
 
 - 右侧顶部多标签栏支持同时承载运行态桌面 Tab 与设计会话 Tab（`getDesktopTabKey` 区分 `desktopId` 与 `design:<sessionId>`）。
 - 源桌面调用 `AgentPodDesktop.navigate(...)` 后：
