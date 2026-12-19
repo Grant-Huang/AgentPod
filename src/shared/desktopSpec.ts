@@ -41,7 +41,11 @@ export interface DesktopDesignSpec {
   blocks: DesktopRequiredBlock[];
   /** 确认按钮带回的范围凭证，服务端重新核验。 */
   reviewId?: string;
-  /** 数据缺口：需求要的数据在已连接世界里没有。用户当场无法解决，不靠追问 */
+  /** 规划时提出、经试读和字段复核不影响保留范围的疑点。随规格签名，不进入生成计划。 */
+  scopeNotes?: string[];
+  /** 仅在用户点击带范围说明的确认按钮时带回，不参与规格归一化。 */
+  acceptedScopeNotes?: boolean;
+  /** 影响已选范围的数据缺口，不能通过确认跳过。 */
   dataGaps: string[];
   /** 信息缺口：要用户回答的问题（最多 3 个，关键问题优先） */
   questions: DesktopSpecQuestion[];

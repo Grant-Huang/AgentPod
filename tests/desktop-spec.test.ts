@@ -582,6 +582,35 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
     assert.equal(log.mock.calls[0].arguments[1].usage.totalTokens, 100);
   });
 
+  it('#258：试读证实的字段和已移除项仅作提示，缺少显式确认或篡改提示在开流前拒绝', async () => {
+    const notes = ['已按要求移除计划数量', '状态字段未列名，请试读确认'];
+    modelOutput = JSON.stringify({ spec: spec({ metrics: ['工单状态'], dataGaps: notes }), gaps: [] });
+    modelCalls = 0;
+    const turn = await post('/api/desktops/design-turn', {
+      messages: [{ role: 'user', text: '不看计划数量，只看工单状态' }], endpoint: endpoint(),
+    });
+    assert.equal(turn.status, 200);
+    assert.equal(turn.body.readiness.state, 'ready');
+    assert.ok(turn.body.readiness.checks[0].fields.includes('status'));
+    assert.deepEqual(turn.body.spec.scopeNotes, notes);
+    assert.deepEqual(turn.body.spec.dataGaps, []);
+    const verified = { ...turn.body.spec, reviewId: turn.body.readiness.scope };
+    assert.ok(verified.reviewId);
+    for (const candidate of [verified, { ...verified, acceptedScopeNotes: true, scopeNotes: [] },
+      { ...verified, acceptedScopeNotes: true, scopeNotes: ['另一范围'] }]) {
+      const r = await post('/api/desktops/design-preview', { spec: candidate, endpoint: endpoint() }, { Accept: 'text/event-stream' });
+      assert.equal(r.status, 409);
+      assert.equal(r.body.code, 'SPEC_NOT_READY');
+    }
+    assert.equal(modelCalls, 2);
+    modelOutput = pageJson();
+    const r = await post('/api/desktops/design-preview', {
+      spec: { ...verified, acceptedScopeNotes: true }, endpoint: endpoint(),
+    });
+    assert.equal(r.status, 200);
+    assert.equal(modelCalls, 3);
+  });
+
   it('/design-preview：规格未就绪 → 409 SPEC_NOT_READY，带 readiness；即使要求流式也在开流之前拒绝', async () => {
     const variants: Array<Record<string, string>> = [{}, { Accept: 'text/event-stream' }];
     for (const headers of variants) {

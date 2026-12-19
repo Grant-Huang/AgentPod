@@ -71,7 +71,8 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   for (const block of spec.blocks) {
     const root = roots.get(JSON.stringify([block.worldId, block.operationId]));
     if (root === undefined) {
-      // 绑定本身没读到：已有对应阻止原因，区块只记录未核验
+      // 写入、订阅等非试读操作也可能被错误用于必需区块，不能借另一个成功的读取放行。
+      readiness.blockers.push('区块「' + block.label + '」没有可核验的读取结果');
       blockChecks.push({ id: block.id, label: block.label, ok: false, state: 'missing_path', reason: '来源未能读取', signature: 'unread' });
       continue;
     }

@@ -207,18 +207,25 @@ export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, on
       </div>
 
       {evidence}
+      {spec.scopeNotes?.length ? (
+        <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-950 space-y-1">
+          <div className="font-medium">请核对规划时提出的疑点</div>
+          <ul className="list-disc pl-5">{spec.scopeNotes.map((note, i) => <li key={i}>{note}</li>)}</ul>
+          <div>本次仅生成已核验的区块「{spec.blocks.map(b => b.label).join('、')}」。如需补充，请先继续讨论。</div>
+        </div>
+      ) : null}
       <QuestionChips questions={nonDecisive} enabled={chipsEnabled} onPick={onPickOption} />
 
       <div className="flex flex-wrap items-center gap-2.5 pt-0.5">
         <button
           type="button"
           disabled={!view.canGenerate || !readiness.scope}
-          onClick={() => onGenerate({ ...spec, reviewId: readiness.scope })}
+          onClick={() => onGenerate({ ...spec, reviewId: readiness.scope, ...(spec.scopeNotes?.length ? { acceptedScopeNotes: true } : {}) })}
           title={view.disabledReason}
           className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-xl bg-blue-600 text-white text-xs font-medium hover:bg-blue-700 disabled:opacity-40 disabled:hover:bg-blue-600"
         >
           <Sparkles className="w-3.5 h-3.5" />
-          <span>确认数据范围并生成</span>
+          <span>{spec.scopeNotes?.length ? '已知晓，仅按核验范围生成' : '确认数据范围并生成'}</span>
         </button>
         {view.disabledReason ? (
           <span className="text-[11px] text-slate-500">{view.disabledReason}</span>
