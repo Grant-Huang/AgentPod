@@ -7,7 +7,7 @@ import {
   resolveWorldRelativeWindow,
   timeContextToWire,
 } from '../../src/shared/worldTime.ts';
-import { calendarForWorld } from './siteCalendar.ts';
+import { lookupCalendarForWorld } from './siteCalendar.ts';
 import type { TimeSliceLedger } from './timeSliceLedger.ts';
 import { describeScope, type EvidenceSource, type PublicScope, type ReadEvidence } from '../../src/shared/worldEvidence.ts';
 /**
@@ -37,6 +37,8 @@ export interface WorldToolContext {
   snapshots?: SnapshotLedger;
   /** 本次分析里各世界最近读取截面；第二个世界读到后由服务端给出对账结论 */
   timeSlices?: TimeSliceLedger;
+  /** 本轮已对某世界的班次快照做过一次读取。班历缺口不再重复查询 */
+  calendarStops?: Map<string, Record<string, unknown>>;
 }
 
 /** world_query 的 arguments_json 字符串上限：参数都是短值，过长直接拒绝，不去解析。 */
@@ -181,13 +183,19 @@ async function sessionTimeFields(
   ctx: WorldToolContext,
 ): Promise<Record<string, unknown>> {
   const caps = await getWorldRegistry().capabilities(worldId);
+  const lookup = lookupCalendarForWorld(worldId);
   const relative = relativeWindowToWire(resolveWorldRelativeWindow({
     bindingMode: caps.binding?.timeBasis.mode,
     timeContext: r.timeContext,
     clock: r.clock,
-    calendar: calendarForWorld(worldId),
+    calendar: lookup.calendar,
     serverNow: analysisNow(ctx).toISOString(),
   }));
+  if (lookup.reason) {
+    const unavailable = { kind: 'unavailable', reason: lookup.reason };
+    relative.current_shift = unavailable;
+    relative.previous_shift = unavailable;
+  }
   const verdict = ctx.timeSlices?.noteAndReconcile({
     worldId,
     source: r.source,
@@ -393,9 +401,27 @@ export async function runWorldTool(
       const operation = String(args.operation ?? '');
       const parsed = parseQueryArguments(args);
       if (!parsed.ok) return { ok: false, code: 'INVALID_ARGUMENT', error: 'arguments_json 必须是 JSON 对象字符串（例如 {"order_number":"WO-1"}），且不能过长' };
+      const cardBefore = await reg.card(worldId);
+      const opBefore = cardBefore?.operations.find((o) => o.kind === 'query' && o.id === operation);
+      const calendar = lookupCalendarForWorld(worldId);
+      const stopKey = `${worldId}|${operation}|${JSON.stringify(parsed.value)}`;
+      if (calendar.gap && opBefore?.produces === SHIFT_CAPACITY_SNAPSHOT_CONTRACT) {
+        const cached = ctx.calendarStops?.get(stopKey);
+        if (cached) return { ...cached, retry: false, note: '本轮已确认班次判断不可用，不再重复查询' };
+        const required = new Set((opBefore.parameters ?? []).filter((parameter) => parameter.required).map((parameter) => parameter.name));
+        if (required.has('line') && (typeof parsed.value.line !== 'string' || !String(parsed.value.line).trim())) {
+          return { ok: false, code: 'INVALID_ARGUMENT', error: '缺少产线，请先确认产线。不要把缺产线当成班历故障去重试', retry: false };
+        }
+        if ((required.has('shift') && (typeof parsed.value.shift !== 'string' || !String(parsed.value.shift).trim()))
+          || (required.has('local_date') && (typeof parsed.value.local_date !== 'string' || !String(parsed.value.local_date).trim()))) {
+          const stopped = { ok: false, code: 'SHIFT_UNAVAILABLE', error: calendar.reason, retry: false, shift_judgment: 'unavailable' };
+          ctx.calendarStops?.set(stopKey, stopped);
+          return stopped;
+        }
+      }
       const r = await reg.query(worldId, { operation, arguments: parsed.value }, { refs: ctx.refs });
-      const card = await reg.card(worldId);
-      const op = card?.operations.find((o) => o.kind === 'query' && o.id === operation);
+      const card = cardBefore ?? await reg.card(worldId);
+      const op = opBefore ?? card?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const mode = op?.freshness?.mode;
       const sourceLabel = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : null;
       // 各类查询共用的"出处与可信度"字段
@@ -420,7 +446,13 @@ export async function runWorldTool(
       if (op?.produces === SHIFT_CAPACITY_SNAPSHOT_CONTRACT) {
         if (!ctx.snapshots) return { ok: false, code: 'INVALID_ARGUMENT', error: 'world_query 缺少会话上下文，无法保存试算快照' };
         if (r.truncated) {
-          return { ...head, snapshot_registered: false, snapshot_problem: '来源返回的快照被截断，不能用于试算；请缩小范围后重试。' };
+          const truncated = { ...head, snapshot_registered: false, snapshot_problem: '来源返回的快照被截断，不能用于试算；请缩小范围后重试。' };
+          if (calendar.gap) {
+            const stopped = { ...truncated, shift_judgment: 'unavailable', shift_note: calendar.reason, retry: false };
+            ctx.calendarStops?.set(stopKey, stopped);
+            return stopped;
+          }
+          return truncated;
         }
         const saved = ctx.snapshots.register({ worldId, operation: r.operation, source: sourceLabel, sourceFingerprint: r.sourceFingerprint, scope: r.scope, asOf: r.asOf ?? null, timeContext: r.timeContext, receivedAt: head.received_at, data: r.data });
         const sessionTime = await sessionTimeFields(worldId, {
@@ -428,9 +460,15 @@ export async function runWorldTool(
           truncated: Boolean(r.truncated),
           timeContext: r.timeContext,
         }, ctx);
-        return saved.ok
+        const snapshotResult = saved.ok
           ? { ...head, ...sessionTime, snapshot_registered: true, evidence_version: saved.entry.evidenceVersion, snapshot: saved.summary }
           : { ...head, ...sessionTime, snapshot_registered: false, snapshot_problem: saved.reason, ...(saved.errors ? { snapshot_errors: saved.errors } : {}) };
+        if (calendar.gap) {
+          const stopped = { ...snapshotResult, shift_judgment: 'unavailable', shift_note: calendar.reason, retry: false };
+          ctx.calendarStops?.set(stopKey, stopped);
+          return stopped;
+        }
+        return snapshotResult;
       }
       const { data, truncated, omitted } = capQueryData(r.data);
       const sessionTime = await sessionTimeFields(worldId, {

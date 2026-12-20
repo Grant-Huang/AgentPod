@@ -12,16 +12,60 @@ export function siteCalendarPath(): string {
   return path.join(path.dirname(resolveWorldConfigFile().path), '.agentpod_site_calendar.json');
 }
 
-export function loadSiteCalendars(): SiteCalendar[] {
+export type CalendarGapCode = 'missing_file' | 'no_match' | 'multiple_match' | 'invalid';
+
+export interface CalendarLookup {
+  calendar: SiteCalendar | null;
+  gap: CalendarGapCode | null;
+  reason: string | null;
+}
+
+const GAP_REASON: Record<CalendarGapCode, string> = {
+  missing_file: '站点班历文件不存在，仅可读快照，班次判断不可用。请维护者补配站点班次',
+  no_match: '该世界没有匹配的站点班次，仅可读快照，班次判断不可用。请维护者补配站点班次',
+  multiple_match: '该世界匹配到多份站点班次，不能选择其中一份。仅可读快照，班次判断不可用。请维护者只保留一份配置',
+  invalid: '站点班次配置无效，仅可读快照，班次判断不可用。请维护者修正配置',
+};
+
+function rawSiteListsWorld(raw: unknown, worldId: string): boolean {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return false;
+  const worldIds = (raw as { worldIds?: unknown }).worldIds;
+  return Array.isArray(worldIds) && worldIds.includes(worldId);
+}
+
+function readCalendarFile(): { kind: 'missing' } | { kind: 'invalid' } | { kind: 'ok'; sites: unknown[]; calendars: SiteCalendar[] } {
   const file = siteCalendarPath();
-  if (!fs.existsSync(file)) return [];
+  if (!fs.existsSync(file)) return { kind: 'missing' };
   try {
     const raw = JSON.parse(fs.readFileSync(file, 'utf8')) as { sites?: unknown };
-    if (!Array.isArray(raw.sites)) return [];
-    return raw.sites.map(parseSiteCalendar).filter((item): item is SiteCalendar => item !== null);
+    if (!Array.isArray(raw.sites)) return { kind: 'invalid' };
+    return {
+      kind: 'ok',
+      sites: raw.sites,
+      calendars: raw.sites.map(parseSiteCalendar).filter((item): item is SiteCalendar => item !== null),
+    };
   } catch {
-    return [];
+    return { kind: 'invalid' };
   }
+}
+
+export function loadSiteCalendars(): SiteCalendar[] {
+  const file = readCalendarFile();
+  return file.kind === 'ok' ? file.calendars : [];
+}
+
+/** 区分缺文件、无匹配、多重匹配和无效配置。任何一种都不猜班次。 */
+export function lookupCalendarForWorld(worldId: string): CalendarLookup {
+  const file = readCalendarFile();
+  if (file.kind === 'missing') return { calendar: null, gap: 'missing_file', reason: GAP_REASON.missing_file };
+  if (file.kind === 'invalid') return { calendar: null, gap: 'invalid', reason: GAP_REASON.invalid };
+  if (file.sites.some((site) => rawSiteListsWorld(site, worldId) && parseSiteCalendar(site) === null)) {
+    return { calendar: null, gap: 'invalid', reason: GAP_REASON.invalid };
+  }
+  const hits = file.calendars.filter((item) => item.worldIds.includes(worldId));
+  if (hits.length === 1) return { calendar: hits[0], gap: null, reason: null };
+  if (hits.length > 1) return { calendar: null, gap: 'multiple_match', reason: GAP_REASON.multiple_match };
+  return { calendar: null, gap: 'no_match', reason: GAP_REASON.no_match };
 }
 
 export function calendarForWorld(worldId: string, calendars = loadSiteCalendars()): SiteCalendar | null {

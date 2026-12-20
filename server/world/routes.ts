@@ -26,7 +26,7 @@ import { publicFailureReason, WorldError } from './errors.ts';
 import { checkWorldUrl } from './httpCaller.ts';
 import { WORLD_LOCKED_MESSAGE, worldBindingLocked } from './lock.ts';
 import { runWorldTool } from './tools.ts';
-import { analysisClockNow, calendarForWorld } from './siteCalendar.ts';
+import { analysisClockNow, lookupCalendarForWorld } from './siteCalendar.ts';
 import { relativeWindowToWire, resolveWorldRelativeWindow } from '../../src/shared/worldTime.ts';
 
 const errBody = (e: unknown) => ({ error: e instanceof WorldError ? e.message : '请求失败' });
@@ -263,12 +263,19 @@ export function worldRouter(): express.Router {
     if (!worldId) return void res.status(400).json({ error: 'world_id 必填' });
     try {
       const caps = await getWorldRegistry().capabilities(worldId);
+      const lookup = lookupCalendarForWorld(worldId);
       const window = resolveWorldRelativeWindow({
         bindingMode: caps.binding?.timeBasis.mode,
-        calendar: calendarForWorld(worldId),
+        calendar: lookup.calendar,
         serverNow: analysisClockNow().toISOString(),
       });
-      res.json({ world_id: worldId, relative_window: relativeWindowToWire(window) });
+      const relative = relativeWindowToWire(window);
+      if (lookup.reason) {
+        const unavailable = { kind: 'unavailable', reason: lookup.reason };
+        relative.current_shift = unavailable;
+        relative.previous_shift = unavailable;
+      }
+      res.json({ world_id: worldId, relative_window: relative });
     } catch (e) {
       res.status(e instanceof WorldError && e.code === 'ACCESS_DENIED' ? 404 : 400).json(errBody(e));
     }

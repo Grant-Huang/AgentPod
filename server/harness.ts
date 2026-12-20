@@ -1422,6 +1422,7 @@ export async function runHarnessSession(params: {
   // 试算快照账本：世界按「产出快照的命名查询」返回的快照只存这里，模型只拿引用（见 docs/SCENARIO_SNAPSHOT_CONTRACT.md）
   const worldSnapshots = new SnapshotLedger();
   const worldTimeSlices = new TimeSliceLedger();
+  const calendarStops = new Map<string, Record<string, unknown>>();
   // 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次）
   let worldToolCalled = false;
   let planNudged = false;
@@ -2440,7 +2441,7 @@ export async function runHarnessSession(params: {
                   : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
         });
         worldToolCalled = true;
-        const worldRes = await runWorldTool(toolName, call.args, { refs: worldRefs, snapshots: worldSnapshots, timeSlices: worldTimeSlices });
+        const worldRes = await runWorldTool(toolName, call.args, { refs: worldRefs, snapshots: worldSnapshots, timeSlices: worldTimeSlices, calendarStops });
         gapEvidence.observe(toolName, call.args, worldRes);
         const worldOk = worldRes.ok === true;
         emit({
