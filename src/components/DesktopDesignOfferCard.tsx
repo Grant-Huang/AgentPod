@@ -150,6 +150,10 @@ export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, on
     </div>
   ) : null;
   if (view.kind === 'blocked') {
+    const verified = readiness.blocks?.filter(b => b.ok).map(b => b.id) ?? [];
+    const narrow = verified.length
+      ? '仅保留已核验区块 ' + verified.join('、') + ' 及其有依据的指标，移除缺口区块，同步缩小目标和绑定，重新试读后让我确认。'
+      : '请根据试读字段提出一个最小可行范围，说明需要移除的内容，等我确认后再缩减。';
     return (
       <div className="rounded-xl border border-amber-200 bg-amber-50/60 px-4 py-3 space-y-2.5" aria-label="还差这些才能生成">
         <div className="flex items-center gap-1.5 text-xs font-semibold text-amber-900">
@@ -163,7 +167,9 @@ export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, on
         </ul>
         {evidence}
         {evidence && chipsEnabled && <button type="button" className="text-xs text-blue-700 hover:underline"
-          onClick={() => onPickOption('仅保留试读成功的接口及其能支持的指标，移除缺口区块，请重新核对并给我确认。可用接口为 ' + readiness.checks?.map(c => c.worldId + '/' + c.operationId).join('、'))}>仅保留有数据的部分，重新核对</button>}
+          onClick={() => onPickOption(narrow)}>
+          {verified.length ? '仅保留已核验区块，重新核对' : '请建议可保留的范围'}
+        </button>}
         <QuestionChips questions={spec.questions} enabled={chipsEnabled} onPick={onPickOption} />
       </div>
     );

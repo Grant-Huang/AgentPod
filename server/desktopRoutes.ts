@@ -278,6 +278,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       const turn = await runDesignTurn({
         messages,
         spec: req.body?.spec,
+        planningFeedback: req.body?.planningFeedback,
         specRevision: typeof req.body?.specRevision === 'number' ? req.body.specRevision : 0,
         endpoint,
         reg: reg(),
