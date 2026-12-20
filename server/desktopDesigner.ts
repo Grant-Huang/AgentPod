@@ -787,9 +787,9 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const feedback = previous && typeof previous.details === 'string' && typeof previous.candidate === 'string' &&
     previous.proof === feedbackDigest(params.spec, prevRevision, visibleWorlds, previous.details, previous.candidate)
     ? previous : undefined;
-  // 反馈缺失、过期或服务重启后，仍按当前规格重新试读，避免下一轮规划看不到区块失败原因。
+  // 只有反馈缺失或失效时才补读一次。有效摘要已经绑定当前规格和修订号，不再另做一轮试读。
   let feedbackBlock = '';
-  if (prevSpec.bindings.length || prevSpec.blocks.length) {
+  if (!feedback && (prevSpec.bindings.length || prevSpec.blocks.length)) {
     const prior = await reviewDesktopScope(prevSpec, allWorlds, params.reg, params.signal);
     const fieldWorlds = await listDesktopWorldOptions(params.reg, { fullFields: true });
     feedbackBlock = formatDesignFeedback(buildDesignFeedback(prevSpec, prior, fieldWorlds, prevRevision));

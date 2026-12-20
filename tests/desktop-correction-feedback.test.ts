@@ -5,6 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { turnsToModelMessages } from '../src/shared/desktopConversation.ts';
+import { buildDesignFeedback } from '../src/shared/desktopCorrection.ts';
 import { emptySpec, type DesktopDesignSpec } from '../src/shared/desktopSpec.ts';
 import { runDesignTurn } from '../server/desktopDesigner.ts';
 import type { WorldBackend } from '../server/world/backend.ts';
@@ -22,7 +23,7 @@ const spec = (over: Partial<DesktopDesignSpec> = {}): DesktopDesignSpec => ({
   ...over,
 });
 
-function makeRegistry(): WorldRegistry {
+function makeRegistry(onObserve?: () => void): WorldRegistry {
   const reg = new WorldRegistry();
   const backend: WorldBackend = {
     async capabilities() {
@@ -45,6 +46,7 @@ function makeRegistry(): WorldRegistry {
       };
     },
     async observe() {
+      onObserve?.();
       return { asOf: '2026-12-11T10:00:00Z', consistency: 'consistent', cursor: 'c1', objects: [{ ref: { type: 'work_order', id: '1' }, state: { status: 'running' }, observedAt: '2026-12-11T10:00:00Z' }] };
     },
     async close() {},
@@ -369,6 +371,72 @@ describe('#293 规划纠错反馈', () => {
     assert.match(seen, /卡片未声明|cardDeclared/);
     assert.match(seen, /缺交期口径/);
     assert.doesNotMatch(seen, /"high"/);
+  });
+
+  it('有效反馈不重复试读，缺失或失效反馈只补读一次，字段摘要限长', async () => {
+    let reads = 0;
+    const reg = makeRegistry(() => { reads += 1; });
+    const blocked = spec({ blocks: [{ id: 'orders', label: '工单', worldId: 'mes', operationId: 'wo_list', type: 'list', path: 'items', columns: [{ key: 'status', label: '状态' }] }] });
+    const first = await runDesignTurn({
+      messages: [{ role: 'user', text: '做工单看板' }],
+      endpoint: ENDPOINT,
+      reg,
+      invokeModel: async () => ({ text: JSON.stringify({ reply: '核对', spec: blocked }), toolCalls: [] }),
+    });
+    assert.equal(first.readiness.state, 'blocked');
+    assert.ok(first.readiness.planningFeedback);
+
+    const next = async (planningFeedback?: typeof first.readiness.planningFeedback) => {
+      reads = 0;
+      let seen = '';
+      const turn = await runDesignTurn({
+        messages: [{ role: 'user', text: '继续核对' }],
+        spec: first.spec,
+        specRevision: first.specRevision,
+        planningFeedback,
+        endpoint: ENDPOINT,
+        reg,
+        invokeModel: async (req) => {
+          if (req.systemInstruction?.includes('架构设计师')) {
+            seen = planText(req);
+            return { text: JSON.stringify({ reply: '核对', spec: blocked }), toolCalls: [] };
+          }
+          return { text: JSON.stringify({ gaps: [] }), toolCalls: [] };
+        },
+      });
+      return { turn, seen, reads };
+    };
+
+    const valid = await next(first.readiness.planningFeedback);
+    assert.equal(valid.turn.diagnostics.feedbackApplied, true);
+    assert.match(valid.seen, /上轮试读反馈/);
+    assert.doesNotMatch(valid.seen, /当前规格的服务端核验反馈/);
+    assert.equal(valid.reads, 1, '有效反馈后只做本轮确认用的试读');
+
+    const missing = await next();
+    assert.equal(missing.turn.diagnostics.feedbackApplied, false);
+    assert.match(missing.seen, /当前规格的服务端核验反馈/);
+    assert.equal(missing.reads, 2, '无反馈时补读一次，再加上本轮确认试读');
+
+    const stale = await next({ ...first.readiness.planningFeedback!, details: 'fake' });
+    assert.equal(stale.turn.diagnostics.feedbackApplied, false);
+    assert.doesNotMatch(stale.seen, /fake/);
+    assert.match(stale.seen, /当前规格的服务端核验反馈/);
+    assert.equal(stale.reads, 2, '失效反馈只补读一次');
+
+    const longFields = Array.from({ length: 30 }, (_, i) => 'field_' + i + '_' + 'x'.repeat(90));
+    const clipped = buildDesignFeedback(spec(), {
+      state: 'blocked', blockers: [], dataGaps: [],
+      checks: [{ worldId: 'mes', operationId: 'wo_list', source: '仿真 MES', fields: longFields }],
+      blocks: [{ id: 'orders', label: '工单', ok: true, state: 'ok', signature: 'ok' }],
+    }, [{
+      worldId: 'mes', label: '仿真 MES', source: '仿真 MES',
+      operations: [{ id: 'wo_list', label: '工单列表', capability: 'production', kind: 'observe', status: 'enabled', fields: longFields.map((name) => ({ name, type: 'string', meaning: name })) }],
+    }], 1);
+    assert.equal(clipped.interfaces[0]?.readFields.length, 24);
+    assert.equal(clipped.interfaces[0]?.cardFields.length, 24);
+    assert.ok(clipped.interfaces[0]?.readFields.every((name) => name.length <= 80));
+    assert.equal(clipped.blocks[0]?.readFields.length, 24);
   });
 
   it('规范化丢掉的区块记入诊断；截断与候选未改分开记录', async () => {

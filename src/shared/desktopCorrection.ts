@@ -78,6 +78,14 @@ export function samePlanningShape(a: SpecShape, b: SpecShape): boolean {
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 }
 
+/** 与上轮签名反馈同一上限：最多 24 个字段名，每个最多 80 字。 */
+const FEEDBACK_FIELD_LIMIT = 24;
+const FEEDBACK_FIELD_CHARS = 80;
+
+function clipFeedbackFields(fields: string[]): string[] {
+  return fields.slice(0, FEEDBACK_FIELD_LIMIT).map((name) => name.slice(0, FEEDBACK_FIELD_CHARS));
+}
+
 export function buildDesignFeedback(
   spec: DesktopDesignSpec,
   readiness: SpecReadiness,
@@ -87,8 +95,10 @@ export function buildDesignFeedback(
   const interfaces = spec.bindings.map((binding) => {
     const check = readiness.checks?.find((c) => c.worldId === binding.worldId && c.operationId === binding.operationId);
     const op = worlds.find((w) => w.worldId === binding.worldId)?.operations.find((o) => o.id === binding.operationId);
-    const cardFields = (op?.fields ?? []).map((f) => f.name);
-    const readFields = check?.fields ?? [];
+    const cardNames = (op?.fields ?? []).map((f) => f.name);
+    const readNames = check?.fields ?? [];
+    const cardFields = clipFeedbackFields(cardNames);
+    const readFields = clipFeedbackFields(readNames);
     return {
       worldId: binding.worldId,
       operationId: binding.operationId,
@@ -96,12 +106,12 @@ export function buildDesignFeedback(
       readFields,
       cardFields,
       cardDeclared: cardFields,
-      undeclaredRead: readFields.filter((name) => !cardFields.includes(name)),
+      undeclaredRead: clipFeedbackFields(readNames.filter((name) => !cardNames.includes(name))),
     };
   });
   const blocks = spec.blocks.map((block) => {
     const checked = readiness.blocks?.find((b) => b.id === block.id);
-    const readFields = readiness.checks?.find((c) => c.worldId === block.worldId && c.operationId === block.operationId)?.fields ?? [];
+    const readFields = clipFeedbackFields(readiness.checks?.find((c) => c.worldId === block.worldId && c.operationId === block.operationId)?.fields ?? []);
     return {
       id: block.id,
       label: block.label,
