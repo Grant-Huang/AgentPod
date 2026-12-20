@@ -1,3 +1,4 @@
+import { verifiedTargets } from './desktopReviewFixture.ts';
 /**
  * #293：规格对话必须把与当前版本匹配的服务端核验反馈送回下一轮规划。
  * 两组现场证据分开覆盖：确定性区块失败丢失，以及规划备注 / 复核缺口不能被字段名直接清掉。
@@ -82,7 +83,7 @@ describe('#293 规划纠错反馈', () => {
             audit = true;
             return { text: JSON.stringify({ reply: '核对', spec: next }), toolCalls: [] };
           }
-          return { text: JSON.stringify({ gaps: auditGaps, reply: '请确认或缩小范围' }), toolCalls: [] };
+          return { text: JSON.stringify({ ...(auditGaps.length ? { gaps: auditGaps } : verifiedTargets(req.messages[0].text!)), reply: '请确认或缩小范围' }), toolCalls: [] };
         },
       });
       history.push({ role: 'assistant', text: result.reply });
@@ -132,7 +133,7 @@ describe('#293 规划纠错反馈', () => {
             planningRequests.push(planText(req));
             return { text: JSON.stringify({ reply: '核对', spec: spec() }), toolCalls: [] };
           }
-          return { text: JSON.stringify({ gaps: auditGaps, reply: '还缺分母' }), toolCalls: [] };
+          return { text: JSON.stringify({ ...(auditGaps.length ? { gaps: auditGaps } : verifiedTargets(req.messages[0].text!)), reply: '还缺分母' }), toolCalls: [] };
         },
       });
       current = result.spec;
@@ -167,7 +168,7 @@ describe('#293 规划纠错反馈', () => {
       reg,
       invokeModel: async (req) => {
         if (req.systemInstruction?.includes('架构设计师')) return { text: JSON.stringify({ reply: '核对', spec: mixed }), toolCalls: [] };
-        return { text: JSON.stringify({ gaps: [] }), toolCalls: [] };
+        return { text: JSON.stringify(verifiedTargets(req.messages[0].text!)), toolCalls: [] };
       },
     });
     assert.equal(first.readiness.state, 'blocked');
@@ -186,7 +187,7 @@ describe('#293 规划纠错反馈', () => {
           seen = planText(req);
           return { text: JSON.stringify({ reply: '核对', spec: mixed }), toolCalls: [] };
         }
-        return { text: JSON.stringify({ gaps: [] }), toolCalls: [] };
+        return { text: JSON.stringify(verifiedTargets(req.messages[0].text!)), toolCalls: [] };
       },
     });
     assert.match(seen, /"id": "orders"/);
@@ -264,7 +265,7 @@ describe('#293 规划纠错反馈', () => {
       reg,
       invokeModel: async (req) => {
         if (req.systemInstruction?.includes('架构设计师')) return { text: JSON.stringify({ reply: '已改路径', spec: spec() }), toolCalls: [] };
-        return { text: JSON.stringify({ gaps: [], reply: '可以确认' }), toolCalls: [] };
+        return { text: JSON.stringify({ ...verifiedTargets(req.messages[0].text!), reply: '可以确认' }), toolCalls: [] };
       },
     });
     assert.equal(fixed.readiness.state, 'ready');
@@ -282,7 +283,7 @@ describe('#293 规划纠错反馈', () => {
           seen = planText(req);
           return { text: JSON.stringify({ reply: '保持', spec: spec() }), toolCalls: [] };
         }
-        return { text: JSON.stringify({ gaps: [], reply: '可以确认' }), toolCalls: [] };
+        return { text: JSON.stringify({ ...verifiedTargets(req.messages[0].text!), reply: '可以确认' }), toolCalls: [] };
       },
     });
     assert.match(seen, new RegExp('"specRevision": ' + fixed.specRevision));
@@ -401,7 +402,7 @@ describe('#293 规划纠错反馈', () => {
             seen = planText(req);
             return { text: JSON.stringify({ reply: '核对', spec: blocked }), toolCalls: [] };
           }
-          return { text: JSON.stringify({ gaps: [] }), toolCalls: [] };
+          return { text: JSON.stringify(verifiedTargets(req.messages[0].text!)), toolCalls: [] };
         },
       });
       return { turn, seen, reads };
@@ -457,7 +458,7 @@ describe('#293 规划纠错反馈', () => {
             toolCalls: [],
           };
         }
-        return { text: JSON.stringify({ gaps: [] }), toolCalls: [] };
+        return { text: JSON.stringify(verifiedTargets(req.messages[0].text!)), toolCalls: [] };
       },
     });
     assert.ok(dropped.diagnostics.normalizationLoss.length > 0);

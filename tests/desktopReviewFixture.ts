@@ -61,3 +61,9 @@ export async function withEvidence<T extends { spec: any; html: string; manifest
   if (!v.previewEvidence) throw new Error('verify-preview 失败：' + (v.error ?? r.status));
   return { ...body, html, manifest, previewEvidence: v.previewEvidence };
 }
+
+// Respond only to the requirements actually sent for this turn.
+export function verifiedTargets(text: string) {
+  const { targets } = JSON.parse(text) as { targets: string[] };
+  return { verdicts: targets.map(() => 'ok'), notes: [] };
+}

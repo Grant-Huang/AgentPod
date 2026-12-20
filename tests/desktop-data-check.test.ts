@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { previewHasData, businessFields } from '../src/shared/desktopData.ts';
 import { assertSpecReady, runDesignTurn, SpecNotReadyError } from '../server/desktopDesigner.ts';
-import { exampleRegistry, reviewed } from './desktopReviewFixture.ts';
+import { exampleRegistry, reviewed, verifiedTargets } from './desktopReviewFixture.ts';
 import { matchesDesktopScope } from '../server/desktopDataCheck.ts';
 
 const endpoint = { provider: 'local' as const, modelId: 'qwen3.8-9b', thinking: 'off' as const };
@@ -49,8 +49,8 @@ it('高推理 Agent 先看卡片，试读后只复核字段，缺口阻止签发
 
 it('生成必须确认本次试读，改规格、换源、空数据和越界绑定都不会被放行', async () => {
   const reg = exampleRegistry();
-  const result = await runDesignTurn({ endpoint, messages, reg, invokeModel: async () => ({
-    text: JSON.stringify({ spec: proposal, gaps: [] }), toolCalls: [],
+  const result = await runDesignTurn({ endpoint, messages, reg, invokeModel: async req => ({
+    text: JSON.stringify(req.messages[0].text!.startsWith('{"targets":') ? verifiedTargets(req.messages[0].text!) : { spec: proposal }), toolCalls: [],
   }) });
   const spec = { ...result.spec, reviewId: result.readiness.scope };
   assert.ok(spec.reviewId);
@@ -105,5 +105,68 @@ it('#258：即使规划称已移除，仍引用的失效绑定、错误字段或
     assert.equal(calls, 1);
     assert.equal(result.readiness.state, 'blocked');
     assert.equal(result.readiness.scope, undefined);
+  }
+});
+
+async function scopedReview(audit: object, reg = exampleRegistry(), previous?: Awaited<ReturnType<typeof runDesignTurn>>) {
+  let calls = 0;
+  return runDesignTurn({ endpoint, messages, reg, spec: previous?.spec, specRevision: previous?.specRevision,
+    invokeModel: async req => {
+      if (++calls === 1) return { text: JSON.stringify({ spec: proposal }), toolCalls: [] };
+      assert.deepEqual(JSON.parse(req.messages[0].text!).targets, ['工单数量', '数量', 'qty · 数量']);
+      return { text: JSON.stringify(audit), toolCalls: [] };
+    },
+  });
+}
+
+it('#254 额外分组和时间窗口只作范围说明，须确认，签名覆盖说明且复核不累积', async () => {
+  const reg = exampleRegistry();
+  const audit = { verdicts: ['ok', 'ok', 'ok'], notes: ['wider_period', 'extra_dimension', 'extra_dimension'] };
+  let turn = await scopedReview(audit, reg);
+  assert.equal(turn.readiness.state, 'ready');
+  assert.equal(turn.spec.scopeNotes?.length, 2);
+  assert.deepEqual(turn.spec.dataGaps, []);
+  const reviewedSpec = { ...turn.spec, reviewId: turn.readiness.scope };
+  await assert.rejects(assertSpecReady(reviewedSpec, reg), /请知晓/);
+  const accepted = { ...reviewedSpec, acceptedScopeNotes: true };
+  await assertSpecReady(accepted, reg);
+  for (const scopeNotes of [[], ['篡改']]) {
+    await assert.rejects(assertSpecReady({ ...accepted, scopeNotes }, reg), SpecNotReadyError);
+  }
+  const revision = turn.specRevision;
+  for (let i = 0; i < 6; i++) {
+    turn = await scopedReview(audit, reg, turn);
+    assert.equal(turn.specRevision, revision);
+    assert.equal(turn.spec.scopeNotes?.length, 2);
+    assert.equal(turn.readiness.state, 'ready');
+  }
+  const next = await scopedReview({ verdicts: audit.verdicts, notes: ['presentation'] }, reg, turn);
+  assert.equal(next.spec.scopeNotes?.length, 1);
+  assert.equal(next.specRevision, revision + 1);
+  await assert.rejects(assertSpecReady({ ...accepted, scopeNotes: next.spec.scopeNotes }, reg), SpecNotReadyError);
+});
+
+it('#254 必要口径缺失不得用可选疑点覆盖，混合结果只回传阻断项', async () => {
+  for (const reason of ['field', 'denominator', 'coverage', 'grain', 'meaning', 'period']) {
+    const turn = await scopedReview({ verdicts: ['ok', reason, 'ok'], notes: ['extra_metric'] });
+    assert.equal(turn.readiness.state, 'blocked');
+    assert.equal(turn.readiness.scope, undefined);
+    assert.equal(turn.spec.scopeNotes, undefined);
+    assert.equal(turn.spec.dataGaps.length, 1);
+    assert.match(turn.spec.dataGaps[0], /数量/);
+    assert.equal(turn.diagnostics.auditGaps, 1);
+  }
+});
+
+it('#254 缺项、范围外条目、未知类别及混合协议均拒签', async () => {
+  const verdicts = ['ok', 'ok', 'ok'];
+  for (const audit of [
+    { gaps: [] }, { verdicts: ['ok'], notes: [] }, { verdicts: [...verdicts, 'ok'], notes: [] },
+    { verdicts: ['ok', 'unknown', 'ok'], notes: [] }, { verdicts, notes: ['denominator'] },
+    { verdicts, notes: [], gaps: ['缺分母'] }, { gaps: [], notes: ['extra_metric'] },
+  ]) {
+    const turn = await scopedReview(audit);
+    assert.equal(turn.readiness.state, 'blocked');
+    assert.equal(turn.readiness.scope, undefined);
   }
 });
