@@ -370,6 +370,30 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.equal(r.diagnostics.fallbackRetried, true);
   });
 
+  it('组合路径：截断→放宽重试→非 JSON 时不再叠加同预算重试，规划调用 ≤ 2（评审第 1 项回归）', async () => {
+    const prev = spec();
+    const calls: Array<number | undefined> = [];
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: '做工单看板' }],
+      spec: prev,
+      specRevision: 4,
+      endpoint: ENDPOINT,
+      reg: makeRegistry(),
+      invokeModel: async (req) => {
+        calls.push(req.maxOutputTokens);
+        if (calls.length === 1) return { text: '{"reply":"好","spec":{"goal":"看板"', finishReason: 'length', toolCalls: [] };
+        // 放宽重试后返回非 JSON（评审实测的组合形态）
+        return { text: '这不是 JSON', finishReason: 'stop', toolCalls: [] };
+      },
+    });
+    assert.deepEqual(calls, [8192, 16384], '规划调用恰好 2 次：基础预算 + 放宽重试，不叠加同预算重试');
+    assert.match(r.reply, /截断/, '最终文案如实报告截断');
+    assert.equal(r.diagnostics.fallbackRetried, false, '截断重试已发生时不再叠加解析/空规格重试');
+    assert.equal(r.diagnostics.candidate, 'truncated');
+    assert.equal(r.specRevision, 4, '原规格与修订号保持不变');
+    assert.deepEqual(r.spec.goal, prev.goal);
+  });
+
   it('规划输出不是有效 JSON（非截断）：同预算重试一次后成功', async () => {
     let calls = 0;
     const r = await runDesignTurn({

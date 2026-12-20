@@ -347,7 +347,7 @@ export function logDesktopDesignFailure(
   route: 'design-turn' | 'design-preview',
   endpoint: ModelEndpointConfig,
   error: unknown,
-  diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number; textHead?: string } = {},
+  diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number; textLength?: number; topKeys?: string[] } = {},
 ): void {
   const message = error instanceof GatewayHttpError
     ? `模型网关返回 HTTP ${error.status}`
@@ -816,8 +816,18 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     parseFallback?: boolean;
     fallbackKind?: 'parse' | 'empty';
     finishReason?: string;
-    textHead?: string;
+    /** 脱敏诊断：只记长度与顶层键名，不记模型输出内容 */
+    textLength?: number;
+    topKeys?: string[];
   }
+  const topKeysOf = (text: string | undefined): string[] => {
+    try {
+      const parsed = JSON.parse(text || '');
+      return parsed && typeof parsed === 'object' ? Object.keys(parsed).slice(0, 8) : [];
+    } catch {
+      return [];
+    }
+  };
   const run = async (
     endpoint: ModelEndpointConfig,
     tier: 'escalation',
@@ -846,7 +856,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       logDesktopDesignFailure('design-turn', endpoint, error, { usage: response.usage, modelCalls: 1, finishReason: response.finishReason });
       return {
         truncated: response.finishReason === 'length', parseFallback: true, fallbackKind: 'parse',
-        finishReason: response.finishReason, textHead: (response.text || '').slice(0, 160),
+        finishReason: response.finishReason, textLength: (response.text || '').length, topKeys: topKeysOf(response.text),
       };
     }
     // 仅规划模型的自由文本可成为疑点。服务端归一化新增的缺口仍全部硬阻断。
@@ -859,11 +869,11 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       // 规划输出里没有可用的规格（如只回了纯文本）：如实记日志并标注原因，供重试与文案区分（#293 现场实录 R4–R6）
       logDesktopDesignFailure('design-turn', endpoint, new Error('规划输出未包含有效规格（规整后为空）'), {
         usage: response.usage, modelCalls: 1, finishReason: response.finishReason,
-        textHead: (response.text || '').slice(0, 160),
+        textLength: (response.text || '').length, topKeys: Object.keys(parsed),
       });
       return {
         truncated: response.finishReason === 'length', parseFallback: true, fallbackKind: 'empty',
-        finishReason: response.finishReason, textHead: (response.text || '').slice(0, 160),
+        finishReason: response.finishReason, textLength: (response.text || '').length, topKeys: Object.keys(parsed),
       };
     }
     return { value: { spec, candidate: feedbackDigest(plan), reply: typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, 600) : '', raw: plan } };
@@ -880,17 +890,14 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   }
   // 解析失败或空规格（非截断）：同预算重试一次。长对话下模型偶发只回纯文本/JSON 不完整，
   // 盲落 prevSpec 会把用户锁进「本轮未完成」循环（F299 单域六轮 R4–R6 实录，#293）。
+  // 上界：每轮至多一次额外规划调用——截断重试已发生（retried）时不再叠加，
+  // 也不在重试轮内二次放宽预算（评审第 1 项：组合路径规划调用 ≤ 2）。
   let fallbackRetried = false;
-  if (!attempt.value && !attempt.truncated) {
+  if (!attempt.value && !attempt.truncated && !retried) {
     params.signal?.throwIfAborted();
     attempt = await run(params.endpoint, policy.tier);
     fallbackRetried = true;
     truncated = truncated || Boolean(attempt.truncated);
-    if (!attempt.value && attempt.truncated) {
-      // 重试轮被截断：与既有截断路径一致，放宽预算再试一次
-      attempt = await run(params.endpoint, policy.tier, policy.truncationRetryMaxOutputTokens);
-      truncated = true;
-    }
   }
   const result = attempt.value;
   const spec = result?.spec ?? prevSpec;
