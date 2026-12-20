@@ -213,3 +213,6 @@
 
 - 入口为 GitHub Actions 的 Issue handoff。总控与计划任务保留七字段，专项任务可按 README 的分类提交证据。取消不计入完成。
 - 规则与索引维护见 `scripts/issue-handoff.mjs`。用 `node --test scripts/issue-handoff.test.mjs` 在模拟 API 验证类型、作者、重开与回填。现场证据由验收者核实。
+
+### 工程验收巡检
+`scripts/issue-handoff-watch.mjs` 在 Issue handoff 定时及手动运行时汇总已合并 PR 的同仓引用、原单记录、#259 独立永久链接和部署复核项。用 `node --test scripts/issue-handoff.test.mjs` 验证引用过滤、单评论幂等更新与回链隔离。此表不改变任务状态。
