@@ -347,7 +347,7 @@ export function logDesktopDesignFailure(
   route: 'design-turn' | 'design-preview',
   endpoint: ModelEndpointConfig,
   error: unknown,
-  diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number } = {},
+  diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number; textHead?: string } = {},
 ): void {
   const message = error instanceof GatewayHttpError
     ? `模型网关返回 HTTP ${error.status}`
@@ -732,8 +732,9 @@ function planningDetails(readiness: SpecReadiness) {
 export interface DesignTurnResult {
   diagnostics: DesignTurnDiagnostics & {
     feedbackApplied: boolean;
-    candidate: 'first' | 'same' | 'different' | 'invalid' | 'truncated';
+    candidate: 'first' | 'same' | 'different' | 'invalid' | 'empty' | 'truncated';
     retried: boolean;
+    fallbackRetried: boolean;
     normalizedChanged: boolean;
     revisionChanged: boolean;
     auditGaps: number;
@@ -807,11 +808,15 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const policy = DESKTOP_MODEL_POLICY.designTurn;
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const usageBreakdown: ModelTokenRecord[] = [];
-  /** 一次调用的结果：value 为整理成功的规格与回复；truncated 表示模型输出被长度上限截断（与"模型不可用"区分开） */
+  /** 一次调用的结果：value 为整理成功的规格与回复；truncated 表示模型输出被长度上限截断（与"模型不可用"区分开）；
+   *  fallbackKind 记录无有效规格的原因（parse=不是有效 JSON / empty=规整后为空规格），用于重试决策与可区分文案（#293） */
   interface TurnAttempt {
     value?: { spec: DesktopDesignSpec; reply: string; candidate: string; raw: unknown };
     truncated?: boolean;
     parseFallback?: boolean;
+    fallbackKind?: 'parse' | 'empty';
+    finishReason?: string;
+    textHead?: string;
   }
   const run = async (
     endpoint: ModelEndpointConfig,
@@ -839,7 +844,10 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       parsed = extractJsonObject(response.text || '');
     } catch (error) {
       logDesktopDesignFailure('design-turn', endpoint, error, { usage: response.usage, modelCalls: 1, finishReason: response.finishReason });
-      return { truncated: response.finishReason === 'length', parseFallback: true };
+      return {
+        truncated: response.finishReason === 'length', parseFallback: true, fallbackKind: 'parse',
+        finishReason: response.finishReason, textHead: (response.text || '').slice(0, 160),
+      };
     }
     // 仅规划模型的自由文本可成为疑点。服务端归一化新增的缺口仍全部硬阻断。
     const plan = parsed?.spec as Record<string, unknown> | undefined;
@@ -847,7 +855,17 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     if (plan?.dataGaps != null && (!Array.isArray(plan.dataGaps) || plan.dataGaps.length !== (spec.scopeNotes?.length ?? 0))) {
       spec.dataGaps.push('规划缺口格式不完整，请重新核对');
     }
-    if (JSON.stringify(spec) === JSON.stringify(emptySpec())) return { truncated: response.finishReason === 'length', parseFallback: true };
+    if (JSON.stringify(spec) === JSON.stringify(emptySpec())) {
+      // 规划输出里没有可用的规格（如只回了纯文本）：如实记日志并标注原因，供重试与文案区分（#293 现场实录 R4–R6）
+      logDesktopDesignFailure('design-turn', endpoint, new Error('规划输出未包含有效规格（规整后为空）'), {
+        usage: response.usage, modelCalls: 1, finishReason: response.finishReason,
+        textHead: (response.text || '').slice(0, 160),
+      });
+      return {
+        truncated: response.finishReason === 'length', parseFallback: true, fallbackKind: 'empty',
+        finishReason: response.finishReason, textHead: (response.text || '').slice(0, 160),
+      };
+    }
     return { value: { spec, candidate: feedbackDigest(plan), reply: typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, 600) : '', raw: plan } };
   };
 
@@ -860,6 +878,20 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     attempt = await run(params.endpoint, policy.tier, policy.truncationRetryMaxOutputTokens);
     truncated = truncated || Boolean(attempt.truncated);
   }
+  // 解析失败或空规格（非截断）：同预算重试一次。长对话下模型偶发只回纯文本/JSON 不完整，
+  // 盲落 prevSpec 会把用户锁进「本轮未完成」循环（F299 单域六轮 R4–R6 实录，#293）。
+  let fallbackRetried = false;
+  if (!attempt.value && !attempt.truncated) {
+    params.signal?.throwIfAborted();
+    attempt = await run(params.endpoint, policy.tier);
+    fallbackRetried = true;
+    truncated = truncated || Boolean(attempt.truncated);
+    if (!attempt.value && attempt.truncated) {
+      // 重试轮被截断：与既有截断路径一致，放宽预算再试一次
+      attempt = await run(params.endpoint, policy.tier, policy.truncationRetryMaxOutputTokens);
+      truncated = true;
+    }
+  }
   const result = attempt.value;
   const spec = result?.spec ?? prevSpec;
   let reply = result
@@ -867,7 +899,9 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     : truncated
       // 模型是可用的，只是本轮输出放不下规格：建议精简或分几次说，而不是换模型（issue #115）
       ? '这次没能整理出可用的规格：模型输出被长度上限截断，已保留原规格。请精简对话或把需求分几次说，再试一次。'
-      : '这次没能整理出可用的规格，已保留原规格。请检查重推理模型配置后再试。';
+      : attempt.fallbackKind === 'parse'
+        ? '这次没能整理出可用的规格：模型输出不是有效的规格 JSON，已保留原规格。请重试一次，或精简对话后再试。'
+        : '这次没能整理出可用的规格：模型输出未包含有效规格 JSON，已保留原规格。请重试一次，或把需求再说具体些。';
 
   const normalizedChanged = JSON.stringify(spec) !== JSON.stringify(prevSpec);
   let auditGaps = 0;
@@ -946,8 +980,8 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const returnedShape = specShape(spec);
   return {
     diagnostics: {
-      feedbackApplied: !!feedback, retried, normalizedChanged, revisionChanged: changed, auditGaps,
-      candidate: !result ? (truncated ? 'truncated' : 'invalid') :
+      feedbackApplied: !!feedback, retried, fallbackRetried, normalizedChanged, revisionChanged: changed, auditGaps,
+      candidate: !result ? (truncated ? 'truncated' : attempt.fallbackKind === 'empty' ? 'empty' : 'invalid') :
         !feedback?.candidate ? 'first' : result.candidate === feedback.candidate ? 'same' : 'different',
       specRevision,
       instructionDelivered: messages.some((m) => m.role === 'user' && m.text === userText),

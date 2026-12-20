@@ -311,21 +311,104 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.deepEqual(r.spec.goal, prev.goal);
   });
 
-  it('不是截断的失败（模型返回垃圾）：不做同端点放宽重试，仍给原来的提示', async () => {
+  it('规划输出没有规格（纯文本应答）：同预算重试一次，采用第二次的有效规格（#293 R4–R6 实录回归）', async () => {
+    const prev = spec();
     let calls = 0;
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: '同意移除两个计数卡，直接给确认卡。' }],
+      spec: prev,
+      specRevision: 4,
+      endpoint: ENDPOINT,
+      reg: makeRegistry(),
+      invokeModel: async (req) => {
+        calls += 1;
+        let reviewMsg: { targets?: unknown } | null = null;
+        try { reviewMsg = JSON.parse(req.messages[0].text!); } catch { reviewMsg = null; }
+        if (reviewMsg && Array.isArray(reviewMsg.targets)) {
+          // 复核调用：全 ok 判定
+          return { text: JSON.stringify(verifiedTargets(req.messages[0].text!)), toolCalls: [], usage: { promptTokens: 9, completionTokens: 5, totalTokens: 14 } };
+        }
+        if (calls === 1) {
+          // 有效 JSON，但只有 reply 没有 spec——规整后为空规格（现场「本轮未完成」的静默形态）
+          return { text: JSON.stringify({ reply: '好的，已按你的决定整理。' }), toolCalls: [], usage: { promptTokens: 9, completionTokens: 3, totalTokens: 12 } };
+        }
+        // 重试轮：返回有效规格
+        return { text: JSON.stringify({ reply: '规划已就绪。', spec: spec() }), toolCalls: [], usage: { promptTokens: 9, completionTokens: 8, totalTokens: 17 } };
+      },
+    });
+    assert.equal(calls, 3, '无规格的非截断失败重试一次（2 次规划）+ 1 次复核');
+    assert.match(r.reply, /规划已就绪/, '重试轮的规格被采用');
+    assert.ok(r.readiness.scope, '复核通过并签发范围凭证');
+    assert.equal(r.specRevision, 4, '重试规格与原规格相同则修订号不增（去重语义）');
+    assert.deepEqual(r.spec.goal, prev.goal);
+    assert.equal(r.diagnostics.fallbackRetried, true);
+    assert.equal(r.diagnostics.parseFallback, false);
+  });
+
+  it('两轮都只有纯文本应答：恰好两次规划调用，保留原规格，文案明确说「未包含有效规格 JSON」而不是误导成模型配置问题', async () => {
+    const prev = spec();
+    let calls = 0;
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: '同意移除两个计数卡，直接给确认卡。' }],
+      spec: prev,
+      specRevision: 4,
+      endpoint: ENDPOINT,
+      reg: makeRegistry(),
+      invokeModel: async () => {
+        calls += 1;
+        return { text: JSON.stringify({ reply: '好的。' }), toolCalls: [], usage: { promptTokens: 9, completionTokens: 2, totalTokens: 11 } };
+      },
+    });
+    assert.equal(calls, 2, '无规格失败重试一次即止，不无限循环');
+    assert.match(r.reply, /未包含有效规格 JSON/);
+    assert.doesNotMatch(r.reply, /请检查重推理模型配置/, '模型可用且返回了 JSON，不能误导成配置问题');
+    assert.ok(r.readiness.blockers.includes('本轮未完成，请重试后确认规格'));
+    assert.equal(r.specRevision, 4, '原规格与修订号保持不变');
+    assert.deepEqual(r.spec.goal, prev.goal);
+    assert.equal(r.diagnostics.candidate, 'empty');
+    assert.equal(r.diagnostics.parseFallback, true);
+    assert.equal(r.diagnostics.fallbackRetried, true);
+  });
+
+  it('规划输出不是有效 JSON（非截断）：同预算重试一次后成功', async () => {
+    let calls = 0;
+    const r = await runDesignTurn({
+      messages: [{ role: 'user', text: '做工单看板' }],
+      specRevision: 1,
+      endpoint: ENDPOINT,
+      reg: makeRegistry(),
+      invokeModel: async () => {
+        calls += 1;
+        if (calls === 1) return { text: '好的，我来整理一下需求。', toolCalls: [], finishReason: 'stop', usage: { promptTokens: 5, completionTokens: 4, totalTokens: 9 } };
+        return { text: JSON.stringify({ reply: '已整理', spec: spec() }), toolCalls: [], finishReason: 'stop', usage: { promptTokens: 5, completionTokens: 6, totalTokens: 11 } };
+      },
+    });
+    assert.equal(calls, 3, '2 次规划（重试成功）+ 1 次复核');
+    assert.equal(r.reply, '已整理');
+    assert.equal(r.specRevision, 2);
+    assert.equal(r.diagnostics.candidate, 'first');
+  });
+
+  it('不是截断的失败（模型返回垃圾）：同预算重试一次但不放宽预算；两轮都失败时文案区分「不是有效规格 JSON」', async () => {
+    let calls = 0;
+    const budgets: Array<number | undefined> = [];
     const r = await runDesignTurn({
       messages: [{ role: 'user', text: 'x' }],
       specRevision: 2,
       endpoint: ENDPOINT,
       reg: makeRegistry(),
-      invokeModel: async () => {
+      invokeModel: async (req) => {
         calls += 1;
+        budgets.push(req.maxOutputTokens);
         return { text: '这不是 JSON', finishReason: 'stop', toolCalls: [] };
       },
     });
-    assert.equal(calls, 1, '没有被截断就不放宽预算重试');
-    assert.match(r.reply, /检查重推理模型/);
+    assert.equal(calls, 2, '垃圾输出同预算重试一次');
+    assert.deepEqual(budgets, [8192, 8192], '没有被截断就不放宽预算');
+    assert.match(r.reply, /不是有效的规格 JSON/);
     assert.doesNotMatch(r.reply, /截断/);
+    assert.doesNotMatch(r.reply, /检查重推理模型配置/, '模型能返回 JSON 形态，不能误导成配置问题');
+    assert.equal(r.specRevision, 2);
   });
 
   it('规格没变化：修订号不动（"可生成"卡片不会无故过期）；回传的旧规格同样被重新规整', async () => {
@@ -577,11 +660,13 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
     assert.equal(failed.status, 200);
     assert.equal(failed.body.spec.goal, input.spec.goal);
     assert.match(failed.body.reply, /已保留原规格/);
-    assert.equal(modelCalls, 3);
-    assert.equal(log.mock.callCount(), 1);
-    assert.match(String(log.mock.calls[0].arguments[0]), /design-turn/);
-    assert.equal(log.mock.calls[0].arguments[1].finishReason, 'stop');
-    assert.equal(log.mock.calls[0].arguments[1].usage.totalTokens, 100);
+    assert.equal(modelCalls, 4, '解析失败同预算重试一次（1 次原始 + 1 次重试）+ 1 次复核');
+    assert.equal(log.mock.callCount(), 2, '两次解析失败都留日志');
+    for (const call of log.mock.calls) {
+      assert.match(String(call.arguments[0]), /design-turn/);
+      assert.equal(call.arguments[1].finishReason, 'stop');
+      assert.equal(call.arguments[1].usage.totalTokens, 100);
+    }
   });
 
   it('#258：试读证实的字段和已移除项仅作提示，缺少显式确认或篡改提示在开流前拒绝', async () => {
@@ -660,7 +745,14 @@ describe('#293 规划纠错', () => {
       spec: prev?.spec, specRevision: prev?.specRevision,
       planningFeedback: prev?.readiness.planningFeedback,
       invokeModel: async req => {
-        if (input) return { text: JSON.stringify(gaps.length ? { gaps } : verifiedTargets(req.messages[0].text!)), toolCalls: [] };
+        // 复核调用的首条消息是 JSON（targets/spec/checks）；规划调用的首条是上下文文本块。
+        // #293 修复后解析失败也有一次规划重试——重试轮与首轮一样按规划应答处理。
+        let reviewMsg: { targets?: unknown } | null = null;
+        try { reviewMsg = JSON.parse(req.messages[0].text!); } catch { reviewMsg = null; }
+        if (reviewMsg && Array.isArray(reviewMsg.targets)) {
+          return { text: JSON.stringify(gaps.length ? { gaps } : verifiedTargets(req.messages[0].text!)), toolCalls: [] };
+        }
+        if (input) return { text: 'bad json', toolCalls: [] };
         input = JSON.stringify(req.messages);
         return { text: plan === null ? 'bad json' : JSON.stringify({ spec: plan }), toolCalls: [] };
       },
