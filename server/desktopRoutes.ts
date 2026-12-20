@@ -279,6 +279,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         messages,
         spec: req.body?.spec,
         specRevision: typeof req.body?.specRevision === 'number' ? req.body.specRevision : 0,
+        clientFeedback: req.body?.feedback ?? req.body?.readiness,
         endpoint,
         reg: reg(),
         signal: ac.signal,
