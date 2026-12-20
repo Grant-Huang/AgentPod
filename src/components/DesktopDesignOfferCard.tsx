@@ -7,6 +7,7 @@ import {
   type OfferView,
   type SpecOptionSelections,
 } from '../shared/desktopConversation';
+import { shrinkOptionsFor } from '../shared/desktopCorrection';
 import type { DesktopDesignSpec, DesktopSpecQuestion, SpecReadiness } from '../shared/desktopSpec';
 
 interface DesktopDesignOfferCardProps {
@@ -137,16 +138,23 @@ function QuestionChips({
 export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, onPickOption, onGenerate }: DesktopDesignOfferCardProps) {
   const evidence = readiness.checks?.length ? (
     <div className="space-y-2 text-xs text-slate-700">
-      <div className="font-semibold">MCP 试读结果</div>
+      <div className="font-semibold">MCP 试读结果 · 试读成功不等于区块可用</div>
       {readiness.checks.map(c => {
         const b = spec.bindings.find(v => v.worldId === c.worldId && v.operationId === c.operationId);
         return <div className="break-words rounded-lg bg-white/80 p-2" key={JSON.stringify([c.worldId, c.operationId])}>
-          <div className="font-medium">{c.source} · {b?.label}</div>
+          <div className="font-medium">{c.source} · {b?.label} · 试读成功</div>
           <code className="break-all">{c.worldId} / {c.operationId} {b?.arguments && JSON.stringify(b.arguments)}</code>
           <div>读到字段 · {c.fields.join('、')}</div>
           {b?.reason && <div>{b.reason}</div>}
         </div>;
       })}
+      {readiness.blocks?.length ? (
+        <ul className="list-disc pl-5">
+          {readiness.blocks.map((block) => (
+            <li key={block.id}>{block.id} · {block.label} · {block.ok ? '区块可用' : (block.reason || '区块未通过')}</li>
+          ))}
+        </ul>
+      ) : null}
     </div>
   ) : null;
   if (view.kind === 'blocked') {
@@ -166,10 +174,15 @@ export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, on
           ))}
         </ul>
         {evidence}
-        {evidence && chipsEnabled && <button type="button" className="text-xs text-blue-700 hover:underline"
-          onClick={() => onPickOption(narrow)}>
-          {verified.length ? '仅保留已核验区块，重新核对' : '请建议可保留的范围'}
-        </button>}
+        {evidence && chipsEnabled && <div className="space-y-1">
+          <button type="button" className="text-xs text-blue-700 hover:underline"
+            onClick={() => onPickOption(narrow)}>
+            {verified.length ? '仅保留已核验区块，重新核对' : '请建议可保留的范围'}
+          </button>
+          {shrinkOptionsFor(spec, readiness).map((option) => (
+            <button key={option} type="button" className="block text-left text-xs text-blue-700 hover:underline" onClick={() => onPickOption(option)}>{option}</button>
+          ))}
+        </div>}
         <QuestionChips questions={spec.questions} enabled={chipsEnabled} onPick={onPickOption} />
       </div>
     );
