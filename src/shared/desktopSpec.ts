@@ -68,6 +68,8 @@ export type SpecReadinessState = 'ready' | 'blocked';
 
 export interface SpecReadiness {
   state: SpecReadinessState;
+  /** Only a hint for the next planning call. Never a generation credential. */
+  planningFeedback?: { details: string; candidate: string; proof: string };
   scope?: string;
   checks?: Array<{ worldId: string; operationId: string; source: string; fields: string[] }>;
   /** 必需区块按真实回包的逐块核验结果（#255）；signature 只含结构事实 */
