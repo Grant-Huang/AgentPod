@@ -1,4 +1,4 @@
-import { reviewed } from './desktopReviewFixture.ts';
+import { reviewed, verifiedTargets } from './desktopReviewFixture.ts';
 /**
  * 桌面设计规格（Spec）：服务端"是否可生成"的确定性判定、规格规整、规格对话与生成门禁。
  *
@@ -278,7 +278,7 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
         budgets.push(req.maxOutputTokens);
         tiers.push(req.tier);
         // 第一次：规格 JSON 写到一半被截断；第二次预算放宽后完整输出
-        if (budgets.length === 3) return { text: '{"gaps":[]}', toolCalls: [] };
+        if (budgets.length === 3) return { text: JSON.stringify(verifiedTargets(req.messages[0].text!)), toolCalls: [] };
         if (budgets.length === 1) return { text: '{"reply":"好","spec":{"goal":"看板","sections":["KPI"', finishReason: 'length', toolCalls: [] };
         return { text: JSON.stringify({ reply: '已整理', spec: spec() }), finishReason: 'stop', toolCalls: [] };
       },
@@ -482,10 +482,12 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
   let modelCalls = 0;
   before(async () => {
     const app = express();
-    app.post('/test-model/chat/completions', (_req, res) => {
+    app.post('/test-model/chat/completions', express.json(), (req, res) => {
+      const prompt = req.body.messages.at(-1).content;
+      const audit = typeof prompt === 'string' && prompt.startsWith('{"targets":');
       modelCalls++;
       res.json({
-        choices: [{ message: { content: modelOutput }, finish_reason: 'stop' }],
+        choices: [{ message: { content: audit ? JSON.stringify(verifiedTargets(prompt)) : modelOutput }, finish_reason: 'stop' }],
         usage: { prompt_tokens: 40, completion_tokens: 60, total_tokens: 100 },
       });
     });
@@ -658,7 +660,7 @@ describe('#293 规划纠错', () => {
       spec: prev?.spec, specRevision: prev?.specRevision,
       planningFeedback: prev?.readiness.planningFeedback,
       invokeModel: async req => {
-        if (input) return { text: JSON.stringify({ gaps }), toolCalls: [] };
+        if (input) return { text: JSON.stringify(gaps.length ? { gaps } : verifiedTargets(req.messages[0].text!)), toolCalls: [] };
         input = JSON.stringify(req.messages);
         return { text: plan === null ? 'bad json' : JSON.stringify({ spec: plan }), toolCalls: [] };
       },
