@@ -107,3 +107,49 @@ it('#258：即使规划称已移除，仍引用的失效绑定、错误字段或
     assert.equal(result.readiness.scope, undefined);
   }
 });
+
+it('二次复核区分当前目标的必要缺口与范围外建议，缺分母和完整性仍阻断', async () => {
+  const device = { ...proposal, goal: '看设备数', metrics: ['设备数'] };
+  const auditTurn = async (spec: typeof proposal, audit: Record<string, unknown>, reg = exampleRegistry()) => {
+    let calls = 0;
+    const result = await runDesignTurn({ endpoint, messages, reg, invokeModel: async () => {
+      calls += 1;
+      if (calls === 1) return { text: JSON.stringify({ spec }), toolCalls: [] };
+      return { text: JSON.stringify(audit), toolCalls: [] };
+    } });
+    return result;
+  };
+
+  const missing = await auditTurn(proposal, { gaps: ['缺分母'], suggestions: [] });
+  assert.equal(missing.readiness.state, 'blocked');
+  assert.ok(missing.readiness.blockers.some((item) => item.includes('缺分母')));
+  assert.deepEqual(missing.spec.dataGaps, ['缺分母']);
+
+  const complete = await auditTurn(device, { gaps: ['设备数完整性不足'], suggestions: [] });
+  assert.equal(complete.readiness.state, 'blocked');
+  assert.ok(complete.spec.dataGaps.includes('设备数完整性不足'));
+
+  const outsideReg = exampleRegistry();
+  const outside = await auditTurn(proposal, { gaps: [], suggestions: ['建议补充能耗对比'] }, outsideReg);
+  assert.equal(outside.readiness.state, 'ready');
+  assert.ok(outside.readiness.scope);
+  assert.deepEqual(outside.spec.dataGaps, []);
+  assert.ok(outside.spec.scopeNotes?.includes('建议补充能耗对比'));
+  assert.equal(outside.diagnostics.auditGaps, 0);
+  await assert.rejects(assertSpecReady({ ...outside.spec, reviewId: outside.readiness.scope }, outsideReg), /规划疑点/);
+  await assertSpecReady({ ...outside.spec, reviewId: outside.readiness.scope, acceptedScopeNotes: true }, outsideReg);
+
+  const mislabeled = await auditTurn(proposal, { gaps: ['建议补充成本分析'], suggestions: ['缺分母'] });
+  assert.equal(mislabeled.readiness.state, 'blocked');
+  assert.ok(mislabeled.spec.dataGaps.includes('缺分母'));
+  assert.ok(!mislabeled.spec.dataGaps.includes('建议补充成本分析'));
+
+  const removed = await auditTurn(proposal, { gaps: ['设备数分母口径'], suggestions: [] });
+  assert.equal(removed.readiness.state, 'ready');
+  assert.deepEqual(removed.spec.dataGaps, []);
+  assert.ok(removed.spec.scopeNotes?.includes('设备数分母口径'));
+
+  const stillClaimed = await auditTurn(device, { gaps: ['设备数分母口径'], suggestions: [] });
+  assert.equal(stillClaimed.readiness.state, 'blocked');
+  assert.ok(stillClaimed.spec.dataGaps.includes('设备数分母口径'));
+});
