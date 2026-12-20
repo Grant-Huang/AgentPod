@@ -155,3 +155,44 @@ test('取消需要理由和链接，不计为计划完成，撤销后可重新�
   await assert.rejects(reconcile(repo,{},api));
   assert.equal(rows.get(260).state,'open');
 });
+
+import { dashboard, watch } from './issue-handoff-watch.mjs';
+
+test('merged PR watch separates deployment, local references and history', () => {
+  const issues=[207,244,251,259,300].map(number=>({number,state:'open'}));
+  const pulls=[
+    {number:320,title:'关联 #207、#244',body:'Grant-Huang/MOM-MCP#251',merged_at:'2026-12-20'},
+    {number:321,title:'open #251',merged_at:null},
+    {number:322,title:'docs',body:'https://github.com/Grant-Huang/AgentPod/issues/300',merged_at:'2026-12-20'},
+  ];
+  const note={issue_url:'repo/244',id:12,body:'复测',author_association:'OWNER',user:{login:'a'}};
+  const ledger={...note,issue_url:'repo/259',body:'https://github.com/Grant-Huang/AgentPod/issues/244#issuecomment-120'};
+  const result=dashboard(issues,pulls,[note,ledger],()=>null);
+  assert.match(result,/\|#244\|#320\|.*\|缺\|部署 Agent/);
+  assert.match(result,/\|#251\|无\|缺原单记录/);
+  assert.match(result,/\|#300\|#322\|/);
+  assert.doesNotMatch(result,/\|#259\|/);
+});
+
+test('watch updates one bot comment, cannot certify itself or change issue state', async () => {
+  const writes=[];
+  const rows=[{number:244,state:'open'}];
+  const notes=[{issue_url:'repo/244',id:123,body:'复测',author_association:'OWNER',user:{login:'a'}}];
+  const api=async (path,method,payload)=>{
+    if(method) {
+      writes.push([path,method]);
+      notes.push({id:999,issue_url:'repo/259',body:payload.body,user:{login:'github-actions[bot]'}});
+      return;
+    }
+    if(path.startsWith('issues/comments')) return notes;
+    if(path.startsWith('issues?')) return rows;
+    return [];
+  };
+  await watch(api,()=>null);
+  await watch(api,()=>null);
+  assert.deepEqual(writes,[['issues/259/comments','POST']]);
+  notes.push({...notes[0],issue_url:'repo/259',body:'https://github.com/Grant-Huang/AgentPod/issues/244#issuecomment-123'});
+  await watch(api,()=>null);
+  assert.deepEqual(writes[1],['issues/comments/999','PATCH']);
+  assert.match(notes.at(-1).body,/\|有\|部署 Agent/);
+});

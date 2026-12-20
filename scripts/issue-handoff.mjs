@@ -27,7 +27,7 @@ const specialized = {
   '调查诊断': ['调查结果', '原因与依据', '证据链接', '后续建议'],
   '取消': ['关闭原因', '替代任务或决策链接'],
 };
-function category(repo, issue) {
+export function category(repo, issue) {
   const {control, tasks} = plans[repo];
   if (repo !== 'Grant-Huang/AgentPod') return;
   if (issue.state_reason === 'not_planned') return '取消';
@@ -197,7 +197,7 @@ export async function reconcile(repo, event, api) {
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const repo = process.env.GITHUB_REPOSITORY;
   const event = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH,'utf8'));
-  await reconcile(repo,event,async (path,method='GET',body) => {
+  const api = async (path,method='GET',body) => {
     const response = await fetch('https://api.github.com/repos/'+repo+'/'+path,{
       method, redirect:'error', signal:AbortSignal.timeout(30000),
       headers:{Authorization:'Bearer '+process.env.GH_TOKEN, 'Content-Type':'application/json'},
@@ -205,5 +205,13 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     });
     if (!response.ok) throw Error(method+' '+path+' HTTP '+response.status);
     return response.json();
-  });
+  };
+  try {
+    await reconcile(repo,event,api);
+  } finally {
+    if (repo==='Grant-Huang/AgentPod' && ['schedule','workflow_dispatch'].includes(process.env.GITHUB_EVENT_NAME)) {
+      const {watch}=await import('./issue-handoff-watch.mjs');
+      await watch(api,(issue,comments)=>report(comments,issue.number,category(repo,issue)));
+    }
+  }
 }
