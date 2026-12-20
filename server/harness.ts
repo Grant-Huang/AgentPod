@@ -1422,7 +1422,7 @@ export async function runHarnessSession(params: {
   // 试算快照账本：世界按「产出快照的命名查询」返回的快照只存这里，模型只拿引用（见 docs/SCENARIO_SNAPSHOT_CONTRACT.md）
   const worldSnapshots = new SnapshotLedger();
   const worldTimeSlices = new TimeSliceLedger();
-  const calendarStops = new Map<string, Record<string, unknown>>();
+  const calendarStops = new Set<string>();
   // 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次）
   let worldToolCalled = false;
   let planNudged = false;

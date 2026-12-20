@@ -38,7 +38,7 @@ export interface WorldToolContext {
   /** 本次分析里各世界最近读取截面；第二个世界读到后由服务端给出对账结论 */
   timeSlices?: TimeSliceLedger;
   /** 本轮已对某世界的班次快照做过一次读取。班历缺口不再重复查询 */
-  calendarStops?: Map<string, Record<string, unknown>>;
+  calendarStops?: Set<string>;
 }
 
 /** world_query 的 arguments_json 字符串上限：参数都是短值，过长直接拒绝，不去解析。 */
@@ -404,10 +404,14 @@ export async function runWorldTool(
       const cardBefore = await reg.card(worldId);
       const opBefore = cardBefore?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const calendar = lookupCalendarForWorld(worldId);
-      const stopKey = `${worldId}|${operation}|${JSON.stringify(parsed.value)}`;
+      // Flat scalar arguments: key order must not change the stop decision.
+      const stopKey = JSON.stringify([worldId, operation, Object.keys(parsed.value).sort().map(k => [k, parsed.value[k]])]);
       if (calendar.gap && opBefore?.produces === SHIFT_CAPACITY_SNAPSHOT_CONTRACT) {
-        const cached = ctx.calendarStops?.get(stopKey);
-        if (cached) return { ...cached, retry: false, note: '本轮已确认班次判断不可用，不再重复查询' };
+        // Never replay a successful result before Registry checks current permissions.
+        if (ctx.calendarStops?.has(stopKey)) {
+          return { ok: false, code: 'SHIFT_UNAVAILABLE', retry: false, shift_judgment: 'unavailable',
+            error: calendar.reason, note: '本轮已确认班次判断不可用，不再重复查询' };
+        }
         const required = new Set((opBefore.parameters ?? []).filter((parameter) => parameter.required).map((parameter) => parameter.name));
         if (required.has('line') && (typeof parsed.value.line !== 'string' || !String(parsed.value.line).trim())) {
           return { ok: false, code: 'INVALID_ARGUMENT', error: '缺少产线，请先确认产线。不要把缺产线当成班历故障去重试', retry: false };
@@ -415,7 +419,7 @@ export async function runWorldTool(
         if ((required.has('shift') && (typeof parsed.value.shift !== 'string' || !String(parsed.value.shift).trim()))
           || (required.has('local_date') && (typeof parsed.value.local_date !== 'string' || !String(parsed.value.local_date).trim()))) {
           const stopped = { ok: false, code: 'SHIFT_UNAVAILABLE', error: calendar.reason, retry: false, shift_judgment: 'unavailable' };
-          ctx.calendarStops?.set(stopKey, stopped);
+          ctx.calendarStops?.add(stopKey);
           return stopped;
         }
       }
@@ -449,7 +453,7 @@ export async function runWorldTool(
           const truncated = { ...head, snapshot_registered: false, snapshot_problem: '来源返回的快照被截断，不能用于试算；请缩小范围后重试。' };
           if (calendar.gap) {
             const stopped = { ...truncated, shift_judgment: 'unavailable', shift_note: calendar.reason, retry: false };
-            ctx.calendarStops?.set(stopKey, stopped);
+            ctx.calendarStops?.add(stopKey);
             return stopped;
           }
           return truncated;
@@ -465,7 +469,7 @@ export async function runWorldTool(
           : { ...head, ...sessionTime, snapshot_registered: false, snapshot_problem: saved.reason, ...(saved.errors ? { snapshot_errors: saved.errors } : {}) };
         if (calendar.gap) {
           const stopped = { ...snapshotResult, shift_judgment: 'unavailable', shift_note: calendar.reason, retry: false };
-          ctx.calendarStops?.set(stopKey, stopped);
+          ctx.calendarStops?.add(stopKey);
           return stopped;
         }
         return snapshotResult;

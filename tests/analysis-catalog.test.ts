@@ -271,7 +271,7 @@ describe('分析目录接口与限定范围运行', () => {
 
     const { runWorldTool, ReferenceLedger } = await import('../server/world/index.ts');
     const { SnapshotLedger } = await import('../server/world/snapshotLedger.ts');
-    const stops = new Map<string, Record<string, unknown>>();
+    const stops = new Set<string>();
     const ctx = { refs: new ReferenceLedger(), snapshots: new SnapshotLedger(), calendarStops: stops };
     const call = { world_id: 'mes', operation: 'mes.shift_capacity.snapshot', arguments_json: JSON.stringify({ line: 'L1', shift: 'D1', local_date: '2026-12-14' }) };
     const first: any = await runWorldTool('world_query', call, ctx);
@@ -280,6 +280,13 @@ describe('分析目录接口与限定范围运行', () => {
     assert.equal(queries, 2);
     const second: any = await runWorldTool('world_query', call, ctx);
     assert.equal(second.retry, false);
+    assert.equal(second.ok, false);
+    assert.equal('snapshot' in second, false);
+    const reordered = await runWorldTool('world_query', {
+      ...call, arguments_json: JSON.stringify({ shift: 'D1', local_date: '2026-12-14', line: 'L1' }),
+    }, ctx);
+    assert.deepEqual(reordered, second);
+    assert.equal(stops.size, 1);
     assert.match(String(second.note ?? ''), /不再重复查询/);
     assert.equal(queries, 2);
 
@@ -291,7 +298,7 @@ describe('分析目录接口与限定范围运行', () => {
     const restored = await listAnalyses();
     assert.equal(restored[0]?.status, 'available');
     assert.match(restored[0]?.draft ?? '', /请先确认产线、班次/);
-    const again: any = await runWorldTool('world_query', call, { refs: new ReferenceLedger(), snapshots: new SnapshotLedger(), calendarStops: new Map() });
+    const again: any = await runWorldTool('world_query', call, { refs: new ReferenceLedger(), snapshots: new SnapshotLedger(), calendarStops: new Set() });
     assert.equal(again.ok, true);
     assert.equal(again.retry, undefined);
     assert.equal(queries, 3);
