@@ -645,3 +645,71 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
     assert.match(r.body.error, /以用户的一条发言结尾/);
   });
 });
+
+describe('#293 规划纠错', () => {
+  type Turn = Awaited<ReturnType<typeof runDesignTurn>>;
+  const original = spec().blocks[0];
+  const mixed = spec({ blocks: [original, { ...original, id: 'wrong', label: '错误项', path: 'items' }] });
+  async function step(plan: unknown, prev?: Turn, gaps: string[] = []) {
+    let input = '';
+    const turn = await runDesignTurn({
+      reg: makeRegistry(), endpoint: ENDPOINT,
+      messages: [{ role: 'user', text: '只保留能支持的区块' }],
+      spec: prev?.spec, specRevision: prev?.specRevision,
+      planningFeedback: prev?.readiness.planningFeedback,
+      invokeModel: async req => {
+        if (input) return { text: JSON.stringify({ gaps }), toolCalls: [] };
+        input = JSON.stringify(req.messages);
+        return { text: plan === null ? 'bad json' : JSON.stringify({ spec: plan }), toolCalls: [] };
+      },
+    });
+    return { turn, input };
+  }
+
+  it('同接口成功和失败区块可区分，回读后纠错，原始行与凭证不进提示', async () => {
+    const first = (await step(mixed)).turn;
+    assert.equal(first.readiness.state, 'blocked');
+    const { turn, input } = await step(mixed, JSON.parse(JSON.stringify(first)));
+    assert.match(input, /上轮试读反馈/);
+    assert.match(input, /真实回包里没有路径/);
+    assert.doesNotMatch(input, /running|signature|proof/);
+    assert.equal(turn.diagnostics.candidate, 'same');
+    assert.equal(turn.specRevision, first.specRevision);
+    assert.match(turn.reply, /规格未变化.*已核验区块（工单）/);
+    assert.equal(turn.readiness.scope, undefined);
+    const fixed = (await step(spec(), turn)).turn;
+    assert.equal(fixed.diagnostics.candidate, 'different');
+    assert.equal(fixed.specRevision, turn.specRevision + 1);
+    assert.equal(fixed.readiness.state, 'ready');
+    assert.ok(fixed.readiness.scope);
+    assert.equal((await step(spec(), JSON.parse(JSON.stringify(fixed)))).turn.specRevision, fixed.specRevision);
+  });
+
+  it('改版、改规格、伪造反馈均忽略，仍独立检查', async () => {
+    const first = (await step(mixed)).turn;
+    for (const stale of [
+      { ...first, specRevision: 42 },
+      { ...first, spec: spec() },
+      { ...first, readiness: { ...first.readiness, planningFeedback: { ...first.readiness.planningFeedback!, details: 'fake' } } },
+    ]) {
+      const { turn, input } = await step(mixed, stale);
+      assert.equal(turn.diagnostics.feedbackApplied, false);
+      assert.doesNotMatch(input, /上轮试读反馈|fake/);
+      assert.equal(turn.readiness.state, 'blocked');
+    }
+  });
+
+  it('解析失败回退与模型重复可区分，复核缺口继续阻断', async () => {
+    const first = (await step(spec(), undefined, ['缺测试分母'])).turn;
+    assert.equal(first.diagnostics.auditGaps, 1);
+    const bad = (await step(null, first)).turn;
+    assert.equal(bad.diagnostics.candidate, 'invalid');
+    assert.equal(bad.specRevision, first.specRevision);
+    assert.equal(bad.readiness.scope, undefined);
+    const { input, turn } = await step(spec(), bad, ['缺测试分母']);
+    assert.match(input, /缺测试分母/);
+    assert.equal(turn.diagnostics.candidate, 'same');
+    assert.equal(turn.readiness.state, 'blocked');
+    assert.equal(turn.readiness.scope, undefined);
+  });
+});

@@ -3493,6 +3493,7 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           messages: turnsToModelMessages([...existingTurns, userTurn]),
+          planningFeedback: existingTurns.at(-1)?.readiness?.planningFeedback,
           spec: sess.desktopDesignSpec,
           specRevision: sess.desktopDesignSpecRevision ?? 0,
           endpoint,
