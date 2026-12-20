@@ -55,7 +55,7 @@ export function AnalysisCatalogPanel({ onStartAnalysis }: { onStartAnalysis: (dr
           data-testid={`start-analysis-${item.id}`}
           onClick={() => onStartAnalysis(item.draft)}
         >
-          开始分析
+          {item.draft.includes('仅可读快照') ? '读取快照' : '开始分析'}
         </button>
       )}
     </article>

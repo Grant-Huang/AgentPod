@@ -166,6 +166,9 @@ describe('分析目录接口与限定范围运行', () => {
     assert.equal(report?.ok, true);
     const partial = await listAnalyses();
     assert.equal(partial[0]?.status, 'partial');
+    assert.match(partial[0]?.reason ?? '', /班历文件不存在/);
+    assert.match(partial[0]?.draft ?? '', /仅可读快照/);
+    assert.doesNotMatch(partial[0]?.draft ?? '', /请先确认产线、班次/);
 
     fs.writeFileSync(path.join(dir, '.agentpod_site_calendar.json'), JSON.stringify({
       sites: [{
@@ -224,5 +227,80 @@ describe('分析目录接口与限定范围运行', () => {
     assert.equal((await run(scope)).status, 200);
     await registry.refresh('mes');
     assert.equal((await listAnalyses())[0].status, 'pending');
+  });
+
+  it('缺班历、冲突和无效配置分开说明，缺产线不查询，同轮快照不重复读取', async () => {
+    writeWorld(true, true);
+    assert.equal((await testWorldConnection('mes'))?.ok, true);
+    const missing = await listAnalyses();
+    assert.equal(missing[0]?.status, 'partial');
+    assert.match(missing[0]?.reason ?? '', /班历文件不存在/);
+
+    fs.writeFileSync(path.join(dir, '.agentpod_site_calendar.json'), '{');
+    assert.match((await listAnalyses())[0]?.reason ?? '', /配置无效/);
+
+    const site = {
+      siteId: 'WA', worldIds: ['mes'], offset: '+08:00', productionDayStart: '06:00',
+      shifts: [{ id: 'D1', label: '白班', start: '08:00', end: '16:00' }],
+    };
+    fs.writeFileSync(path.join(dir, '.agentpod_site_calendar.json'), JSON.stringify({ sites: [{ ...site, offset: 'bad' }] }));
+    assert.match((await listAnalyses())[0]?.reason ?? '', /配置无效/);
+
+    fs.writeFileSync(path.join(dir, '.agentpod_site_calendar.json'), JSON.stringify({ sites: [{ ...site, worldIds: ['other'] }] }));
+    assert.match((await listAnalyses())[0]?.reason ?? '', /没有匹配/);
+
+    fs.writeFileSync(path.join(dir, '.agentpod_site_calendar.json'), JSON.stringify({ sites: [site, { ...site, siteId: 'WB' }] }));
+    assert.match((await listAnalyses())[0]?.reason ?? '', /多份/);
+
+    const registry = getWorldRegistry();
+    let queries = 0;
+    const original = registry.query.bind(registry);
+    registry.query = async (...args) => {
+      queries += 1;
+      return original(...args);
+    };
+    await assert.rejects(runAnalysis('shift-capacity', { shift: 'D1', local_date: '2026-12-14' }), /缺少产线/);
+    assert.equal(queries, 0);
+    await assert.rejects(runAnalysis('shift-capacity', { line: 'L1' }), /班次判断不可用|多份/);
+    assert.equal(queries, 0);
+
+    const snap = await runAnalysis('shift-capacity', { line: 'L1', shift: 'D1', local_date: '2026-12-14' });
+    assert.equal(queries, 1);
+    assert.match(String(snap.shiftNote ?? ''), /多份/);
+    assert.equal((snap.details as { line: string }).line, 'L1');
+
+    const { runWorldTool, ReferenceLedger } = await import('../server/world/index.ts');
+    const { SnapshotLedger } = await import('../server/world/snapshotLedger.ts');
+    const stops = new Set<string>();
+    const ctx = { refs: new ReferenceLedger(), snapshots: new SnapshotLedger(), calendarStops: stops };
+    const call = { world_id: 'mes', operation: 'mes.shift_capacity.snapshot', arguments_json: JSON.stringify({ line: 'L1', shift: 'D1', local_date: '2026-12-14' }) };
+    const first: any = await runWorldTool('world_query', call, ctx);
+    assert.equal(first.ok, true);
+    assert.equal(first.retry, false);
+    assert.equal(queries, 2);
+    const second: any = await runWorldTool('world_query', call, ctx);
+    assert.equal(second.retry, false);
+    assert.equal(second.ok, false);
+    assert.equal('snapshot' in second, false);
+    const reordered = await runWorldTool('world_query', {
+      ...call, arguments_json: JSON.stringify({ shift: 'D1', local_date: '2026-12-14', line: 'L1' }),
+    }, ctx);
+    assert.deepEqual(reordered, second);
+    assert.equal(stops.size, 1);
+    assert.match(String(second.note ?? ''), /不再重复查询/);
+    assert.equal(queries, 2);
+
+    const excluded = selectToolsForWorkflow('general_qa', [], false, '看看 L1 产线班次产能', 'none');
+    assert.equal(excluded.includes('world_query'), false);
+    assert.deepEqual(applyAnalysisDraft('未发送的草稿', missing[0]?.draft ?? ''), { text: '未发送的草稿', preserved: true });
+
+    fs.writeFileSync(path.join(dir, '.agentpod_site_calendar.json'), JSON.stringify({ sites: [site] }));
+    const restored = await listAnalyses();
+    assert.equal(restored[0]?.status, 'available');
+    assert.match(restored[0]?.draft ?? '', /请先确认产线、班次/);
+    const again: any = await runWorldTool('world_query', call, { refs: new ReferenceLedger(), snapshots: new SnapshotLedger(), calendarStops: new Set() });
+    assert.equal(again.ok, true);
+    assert.equal(again.retry, undefined);
+    assert.equal(queries, 3);
   });
 });

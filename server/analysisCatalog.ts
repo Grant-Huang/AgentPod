@@ -10,7 +10,7 @@ import {
 } from '../src/shared/analysisCatalog.ts';
 import { computeShiftCapacity, type ShiftCapacitySnapshot } from '../src/shared/scenarioShiftCapacity.ts';
 import { getEnabledSkills, getEnabledToolIds } from './skills.ts';
-import { calendarForWorld } from './world/siteCalendar.ts';
+import { lookupCalendarForWorld } from './world/siteCalendar.ts';
 import { isToolIsolated, worldVerification } from './world/callBudget.ts';
 import { WorldError } from './world/errors.ts';
 import { getWorldRegistry } from './world/config.ts';
@@ -23,21 +23,25 @@ export async function loadAnalysisFacts(documentCount = 0): Promise<AnalysisCata
   return {
     skillInstalled: getEnabledSkills().length > 0,
     documentCount,
-    worlds: overview.map((world) => ({
-      worldId: world.worldId,
-      label: world.label,
-      domain: world.domain?.id ?? null,
-      status: world.status,
-      verification: worldVerification(world.worldId, registry.verificationKey(world.worldId)),
-      calendarConfigured: calendarForWorld(world.worldId) !== null,
-      operations: world.operations.map((operation) => ({
-        id: operation.id,
-        label: operation.label,
-        produces: operation.produces,
-        disabledByPolicy: !canQuery || operation.disabledByPolicy || isToolIsolated(world.worldId, operation.id),
-        status: operation.status,
-      })),
-    })),
+    worlds: overview.map((world) => {
+      const calendar = lookupCalendarForWorld(world.worldId);
+      return {
+        worldId: world.worldId,
+        label: world.label,
+        domain: world.domain?.id ?? null,
+        status: world.status,
+        verification: worldVerification(world.worldId, registry.verificationKey(world.worldId)),
+        calendarConfigured: calendar.calendar !== null,
+        calendarGap: calendar.reason,
+        operations: world.operations.map((operation) => ({
+          id: operation.id,
+          label: operation.label,
+          produces: operation.produces,
+          disabledByPolicy: !canQuery || operation.disabledByPolicy || isToolIsolated(world.worldId, operation.id),
+          status: operation.status,
+        })),
+      };
+    }),
   };
 }
 
@@ -73,6 +77,15 @@ export async function runAnalysis(id: string, scope: { line?: string; shift?: st
   const operation = card?.operations.find((op) => op.id === item.operationId && op.produces === item.entry.produces);
   if (!operation || getWorldRegistry() !== registry || worldVerification(item.worldId, registry.verificationKey(item.worldId)) !== 'passed') {
     throw new WorldError('ACCESS_DENIED', '来源已变更，请重新验证');
+  }
+  const calendar = lookupCalendarForWorld(item.worldId);
+  const required = new Set((operation.parameters ?? []).filter((parameter) => parameter.required).map((parameter) => parameter.name));
+  // 用户没给产线，和班历没配好，是两种缺口。缺产线时先停，不把班历问题拿去重试。
+  if (required.has('line') && (typeof scope.line !== 'string' || !scope.line.trim())) {
+    throw new WorldError('INVALID_ARGUMENT', '缺少产线，请先确认产线');
+  }
+  if (calendar.gap && ((required.has('shift') && (typeof scope.shift !== 'string' || !scope.shift.trim())) || (required.has('local_date') && (typeof scope.local_date !== 'string' || !scope.local_date.trim())))) {
+    throw new WorldError('INVALID_ARGUMENT', calendar.reason ?? '班次判断不可用');
   }
   // 只下发卡片声明的范围。无参快照仍须核对回包，不能把别的班次当作本次结果。
   const args: Record<string, string> = {};

@@ -31,6 +31,8 @@ export interface AnalysisWorldFact {
   status: 'ok' | 'unavailable' | 'conflict' | 'disconnected';
   verification: 'untested' | 'passed' | 'failed';
   calendarConfigured: boolean;
+  /** 缺班历的具体原因。有值时不得把部分可用写成同一种故障 */
+  calendarGap?: string | null;
   operations: Array<{
     id: string;
     label: string;
@@ -81,9 +83,12 @@ export function analysisStatusLabel(status: AnalysisStatus): string {
   return STATUS_LABEL[status];
 }
 
-function draftFor(definition: AnalysisDefinition, worldId: string | null): string {
+function draftFor(definition: AnalysisDefinition, worldId: string | null, calendarUnavailable = false): string {
   const scope = worldId ? `范围：${definition.domain} · ${worldId}` : `范围：${definition.domain}`;
-  return `${definition.question}\n${scope}\n分析：${definition.id}@${definition.version}\n请先确认产线、班次和站点开班日期，缺少范围时向我询问。请按当前来源重新读取，不要沿用上次数字。`;
+  const ask = calendarUnavailable
+    ? '仅可读快照，班次判断不可用。请维护者补配站点班次。缺少产线时向我询问，不要推断班次，也不要按浏览器时区判断。请按当前来源读取快照，不要沿用上次数字。'
+    : '请先确认产线、班次和站点开班日期，缺少范围时向我询问。请按当前来源重新读取，不要沿用上次数字。';
+  return `${definition.question}\n${scope}\n分析：${definition.id}@${definition.version}\n${ask}`;
 }
 
 /** 已有未发送草稿时原样保留，不覆盖，也不表示已经发送。 */
@@ -155,7 +160,13 @@ function evaluateOne(definition: AnalysisDefinition, facts: AnalysisCatalogFacts
     return { ...located, status: 'unavailable', reason: '连接验证未通过，不能宣称这项分析可用' };
   }
   if (!ready.calendarConfigured) {
-    return { ...located, status: 'partial', reason: '可以读取产能快照，但站点班次尚未配置，班次判断不可用' };
+    const reason = ready.calendarGap?.trim() || '可以读取产能快照，但站点班次尚未配置，班次判断不可用';
+    return {
+      ...located,
+      status: 'partial',
+      reason,
+      draft: draftFor(definition, ready.worldId, true),
+    };
   }
   return { ...located, status: 'available', reason: '查询已验证，可以按当前范围重新读取' };
 }
