@@ -8,7 +8,9 @@ import type { WorldRegistry } from './world/registry.ts';
 
 // Only a digest of the reviewed scope travels back to the client. Never sign sample values.
 const key = randomBytes(32);
-export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: DesktopWorldOption[], reg: WorldRegistry, signal?: AbortSignal): Promise<SpecReadiness> {
+export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: DesktopWorldOption[], reg: WorldRegistry, signal?: AbortSignal,
+  beforeSign?: (review: SpecReadiness) => Promise<void>,
+): Promise<SpecReadiness> {
   const readiness = evaluateSpecReadiness(spec);
   const checks: NonNullable<SpecReadiness['checks']> = [];
   const scope = [];
@@ -83,8 +85,14 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   readiness.blocks = blockChecks;
   if (!checks.length) readiness.blockers.push('需要至少一个能读到业务数据的 MCP 接口');
   readiness.checks = checks;
+  // Review once against the same reads. Sign the final notes, never a preliminary scope.
+  if (!readiness.blockers.length && beforeSign) await beforeSign(readiness);
   if (readiness.blockers.length) readiness.state = 'blocked';
-  else readiness.scope = createHmac('sha256', key).update(JSON.stringify([spec, scope, checks])).digest('hex');
+  else {
+    // Notes may be appended after normalization. Keep their key order stable on readback.
+    const { scopeNotes, ...core } = spec;
+    readiness.scope = createHmac('sha256', key).update(JSON.stringify([core, scopeNotes, scope, checks])).digest('hex');
+  }
   return readiness;
 }
 

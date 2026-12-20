@@ -228,7 +228,7 @@ export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, on
       {evidence}
       {spec.scopeNotes?.length ? (
         <div className="rounded-lg bg-amber-50 p-2 text-xs text-amber-950 space-y-1">
-          <div className="font-medium">请核对规划时提出的疑点</div>
+          <div className="font-medium">请核对规划与复核提出的范围说明</div>
           <ul className="list-disc pl-5">{spec.scopeNotes.map((note, i) => <li key={i}>{note}</li>)}</ul>
           <div>本次仅生成已核验的区块「{spec.blocks.map(b => b.label).join('、')}」。如需补充，请先继续讨论。</div>
         </div>
