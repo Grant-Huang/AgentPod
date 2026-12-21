@@ -1230,6 +1230,39 @@ function buildGeminiContents(messages: GatewayTurnMessage[]): Content[] {
   return contents;
 }
 
+/** 仅对同一本地模型服务使用其原生模板和分词器。不转发密钥，不跟随重定向。 */
+export async function countLocalDesignTokens(
+  endpoint: ModelEndpointConfig, system: string, messages: GatewayTurnMessage[], signal?: AbortSignal,
+): Promise<number | undefined> {
+  if (endpoint.provider !== 'local') return;
+  const base = resolveEndpointBaseUrl(endpoint, 'escalation');
+  if (!base.endsWith('/v1')) return;
+  const timeout = AbortSignal.timeout(2500);
+  const post = async (path: string, body: object) => {
+    const res = await fetch(base.slice(0, -3) + path, {
+      method: 'POST', redirect: 'error', headers: { 'Content-Type': 'application/json' },
+      signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
+      body: JSON.stringify({ ...body, model: endpoint.modelId }),
+    });
+    if (!res.ok) { await res.body?.cancel(); return; }
+    return await res.json() as { prompt?: string; tokens?: unknown };
+  };
+  try {
+    const template = await post('/apply-template', {
+      messages: buildOpenAiMessages(system, messages, endpoint.provider), add_generation_prompt: true,
+      ...resolveThinking(endpoint, 'escalation').patch,
+    });
+    const prompt = template?.prompt;
+    if (typeof prompt !== 'string' || !prompt.includes(system) ||
+        !messages.every(m => m.text && prompt.includes(m.text))) return;
+    const tokens = (await post('/tokenize', { content: prompt, add_special: true, parse_special: true }))?.tokens;
+    if (Array.isArray(tokens) && tokens.length && tokens.every(Number.isSafeInteger)) return tokens.length;
+  } catch {
+    signal?.throwIfAborted();
+    // 不支持原生计量时由调用方保守估算。
+  }
+}
+
 function buildOpenAiMessages(
   systemInstruction: string,
   messages: GatewayTurnMessage[],
