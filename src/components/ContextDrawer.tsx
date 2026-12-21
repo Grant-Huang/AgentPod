@@ -32,8 +32,11 @@ interface ContextDrawerProps {
   workbook: WorkbookSummary | null;
   documents: UploadedDocumentSummary[];
   contextConfig: SessionContextConfig;
+  rollingSummary?: string;
+  summarizedCount?: number;
   onClose: () => void;
   onUpdateContextConfig: (next: SessionContextConfig) => void;
+  onUpdateRollingSummary?: (summary: string) => void;
   onClearWorkbook: () => void;
   onRemoveDocument: (docId: string) => void;
   onUpdateDocumentSummary: (updated: UploadedDocumentSummary) => void;
@@ -46,8 +49,11 @@ export function ContextDrawer({
   workbook,
   documents,
   contextConfig,
+  rollingSummary,
+  summarizedCount,
   onClose,
   onUpdateContextConfig,
+  onUpdateRollingSummary,
   onClearWorkbook,
   onRemoveDocument,
   onUpdateDocumentSummary,
@@ -55,6 +61,7 @@ export function ContextDrawer({
   onQuickPrompt,
 }: ContextDrawerProps) {
   const [draftConfig, setDraftConfig] = useState<SessionContextConfig>(contextConfig);
+  const [draftSummary, setDraftSummary] = useState(rollingSummary || '');
   const [editingDocId, setEditingDocId] = useState<string | null>(null);
   const [editingDocTitle, setEditingDocTitle] = useState('');
   const [editingDocText, setEditingDocText] = useState('');
@@ -71,10 +78,11 @@ export function ContextDrawer({
   useEffect(() => {
     if (open) {
       setDraftConfig({ ...DEFAULT_CONTEXT_CONFIG, ...contextConfig });
+      setDraftSummary(rollingSummary || '');
       setErrorMsg(null);
       setSavedNotice(false);
     }
-  }, [open, contextConfig]);
+  }, [open, contextConfig, rollingSummary]);
 
   if (!open) return null;
 
@@ -261,6 +269,47 @@ export function ContextDrawer({
                 ))}
               </div>
             </div>
+
+            {onUpdateRollingSummary && (
+              <details className="rounded-lg border border-slate-200 bg-slate-50/50 px-3 py-2 text-xs">
+                <summary className="cursor-pointer select-none font-medium text-slate-700 flex items-center justify-between gap-2">
+                  <span>历史滚动摘要</span>
+                  <span className="text-[11px] font-normal text-slate-500 tabular-nums">
+                    {rollingSummary ? `已压缩 ${summarizedCount || 0} 条` : '暂未触发'}
+                  </span>
+                </summary>
+                <div className="mt-2 space-y-2">
+                  <textarea
+                    rows={4}
+                    value={draftSummary}
+                    onChange={(e) => setDraftSummary(e.target.value)}
+                    placeholder="超出近期窗口且达到水位后会自动生成五段结构化摘要；也可在此手动编辑或清空。"
+                    className="w-full rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-[11px] text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-blue-500"
+                  />
+                  <div className="flex items-center justify-end gap-2">
+                    {(rollingSummary || draftSummary.trim()) && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setDraftSummary('');
+                          onUpdateRollingSummary('');
+                        }}
+                        className="text-[11px] text-red-600 hover:underline"
+                      >
+                        清空并重算
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => onUpdateRollingSummary(draftSummary)}
+                      className="px-2.5 py-1 rounded border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-medium text-slate-700"
+                    >
+                      保存摘要
+                    </button>
+                  </div>
+                </div>
+              </details>
+            )}
           </section>
 
           {/* 2. Excel SQLite Tables Scope & Table Business Notes */}

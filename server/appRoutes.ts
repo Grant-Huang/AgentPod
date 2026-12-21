@@ -1101,6 +1101,15 @@ export function registerApiRoutes(app: express.Router): void {
     const docIds = Array.isArray(req.body?.docIds) ? req.body.docIds.map(String) : [];
     const prompt = String(req.body?.prompt || '').trim();
     const history = Array.isArray(req.body?.history) ? req.body.history : [];
+    const rollingSummary =
+      typeof req.body?.rollingSummary === 'string' && req.body.rollingSummary.trim()
+        ? req.body.rollingSummary.trim().slice(0, 4000)
+        : undefined;
+    const rawSummarizedCount = Number(req.body?.summarizedCount);
+    const summarizedCount =
+      Number.isFinite(rawSummarizedCount) && rawSummarizedCount > 0
+        ? Math.floor(rawSummarizedCount)
+        : 0;
     const enterpriseAssets = readEnterpriseAssetScope(req.body?.enterpriseAssets);
     const contextConfig = req.body?.contextConfig;
     const rawStrategy = req.body?.settings?.routingStrategy;
@@ -1161,7 +1170,7 @@ export function registerApiRoutes(app: express.Router): void {
       await withSharedRun(compareRunId, async () => {
         if (process.env.AGENTPOD_DIRECT_FIRST === '0') {
           // 紧急回退开关：绕过 Direct-first，沿用原单体 harness
-          await runHarnessSession({ workbookId, docIds, prompt, history, settings, contextConfig, emit, enterpriseAssets });
+          await runHarnessSession({ workbookId, docIds, prompt, history, rollingSummary, settings, contextConfig, emit, enterpriseAssets });
         } else {
           const conversationId = String(req.body?.conversationId || `conv_${Date.now().toString(36)}`);
           const messageId = String(req.body?.messageId || `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
@@ -1171,6 +1180,8 @@ export function registerApiRoutes(app: express.Router): void {
             comparison: Boolean(compareRunId),
             prompt,
             history,
+            rollingSummary,
+            summarizedCount,
             settings,
             workbookId,
             docIds,

@@ -839,6 +839,11 @@ export type StreamEvent =
       ack?: string;
     }
   | {
+      type: 'context_summary';
+      summary: string;
+      summarizedCount: number;
+    }
+  | {
       type: 'conversation_state';
       conversationId: string;
       state: ConversationState;
@@ -1225,6 +1230,10 @@ export interface ChatSession {
   workbook: WorkbookSummary | null;
   documents: UploadedDocumentSummary[];
   contextConfig?: SessionContextConfig;
+  /** 早期对话的滚动结构化摘要（超出近期窗口且达到水位后增量更新） */
+  rollingSummary?: string;
+  /** 已折叠进 rollingSummary 的有效对话条数（按 user / 非空 assistant 过滤计数） */
+  summarizedCount?: number;
   tokenUsage?: TokenUsage;
   /**
    * 会话级设置覆盖：有值时本会话的每次请求用它，而不是全局设置。

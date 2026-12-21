@@ -244,6 +244,7 @@ export function buildHandoffSummary(params: {
   docs: UploadedDocumentContext[];
   historyCount: number;
   isolated: boolean;
+  hasRollingSummary?: boolean;
 }): string {
   const lines = [
     `路由模式：${params.strategy} → 目标执行层：${params.target === 'pi' ? 'Pi Agent' : 'Native Agent'}`,
@@ -259,7 +260,8 @@ export function buildHandoffSummary(params: {
     const docDesc = params.docs.length
       ? `${params.docs.length} 份（${params.docs.map((d) => d.fileName).slice(0, 8).join('、')}${params.docs.length > 8 ? ' 等' : ''}）`
       : '无';
-    lines.push(`已传递上下文：数据表 ${tableDesc}；文档 ${docDesc}；近期对话 ${params.historyCount} 条。`);
+    const summaryHint = params.hasRollingSummary ? '（含更早对话滚动摘要）' : '';
+    lines.push(`已传递上下文：数据表 ${tableDesc}；文档 ${docDesc}；近期对话 ${params.historyCount} 条${summaryHint}。`);
     if (params.target === 'pi') {
       lines.push('提示：上述附件与对话历史已挂载到工作目录 inputs/ 下，请先按需读取；Pi 不具备实时 run_sql / mom-mcp 工具。');
     }

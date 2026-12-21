@@ -111,6 +111,7 @@ export class NativeRunner implements AgentRunner {
         contextConfig: ctx.input.contextConfig,
         enterpriseAssets: ctx.input.enterpriseAssets,
         handoffContext: ctx.handoff,
+        rollingSummary: ctx.input.rollingSummary,
         emit,
         signal: local.signal,
       });

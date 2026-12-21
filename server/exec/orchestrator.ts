@@ -34,6 +34,7 @@ import { runDirect } from './direct.ts';
 import { assessRisk } from './guard.ts';
 import { getRouteLog, logRoute, patchRoute, ROUTE_LOG_LIMIT } from './routelog.ts';
 import { buildAck, buildHandoffSummary, checkDirectEscalation, fastRoute } from './router.ts';
+import { compactConversationHistory } from './contextCompaction.ts';
 import type { AgentRunner, ChatInput } from './runner.ts';
 import { getPiRunner, NativeRunner } from './runners.ts';
 import { taskFailureCode, TaskManager } from './tasks.ts';
@@ -60,6 +61,8 @@ export interface HandleMessageParams {
   comparison?: boolean;
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
+  rollingSummary?: string;
+  summarizedCount?: number;
   settings: GatewaySettings;
   workbookId?: string;
   docIds?: string[];
@@ -86,7 +89,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
   const t0 = Date.now();
   const { conversationId, messageId, prompt, emit } = p;
   const isolated = p.enterpriseAssets === 'none';
-  const history = historyForEnterpriseScope(p.history, isolated ? 'none' : 'auto');
+  const rawHistory = historyForEnterpriseScope(p.history, isolated ? 'none' : 'auto');
   const docIds = isolated ? [] : p.docIds || [];
 
   const sendState = (state: ReturnType<ConversationRegistry['beginTurn']>) =>
@@ -102,6 +105,26 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       emit(doneEvent(p.settings));
       if (!p.detach) await follow(existing.taskId, p);
       return;
+    }
+
+    // ── 多轮上下文滚动摘要（仅在窗口外溢出消息达到水位时触发一次轻量压缩） ──
+    const compacted = await compactConversationHistory({
+      history: rawHistory,
+      existingSummary: p.rollingSummary,
+      existingSummarizedCount: p.summarizedCount,
+      historyWindow: p.contextConfig?.historyWindow || 6,
+      endpoint: p.settings.lightweight,
+      isolated,
+      signal: p.clientSignal,
+    });
+    const history = compacted.recentHistory;
+    const rollingSummary = compacted.summary;
+    if (compacted.compacted && rollingSummary) {
+      emit({
+        type: 'context_summary',
+        summary: rollingSummary,
+        summarizedCount: compacted.summarizedCount,
+      });
     }
 
     const session = !isolated && p.workbookId ? getWorkbookSession(p.workbookId) : null;
@@ -162,6 +185,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
           d = await collectRouteMetrics(directMetrics, () => runDirect({
             prompt,
             history,
+            rollingSummary,
             settings: p.settings,
             tables,
             docs,
@@ -269,6 +293,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       docs,
       historyCount: history.length,
       isolated,
+      hasRollingSummary: Boolean(rollingSummary),
     });
 
     const input: ChatInput = {
@@ -280,6 +305,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       contextConfig: p.contextConfig,
       enterpriseAssets: p.enterpriseAssets === 'none' ? 'none' : 'auto',
       handoff,
+      rollingSummary,
     };
     const { task } = taskManager.create({
       conversationId,

@@ -2293,14 +2293,22 @@ export default function App() {
     };
 
     const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
-    const historyWindow = Math.max(2, Math.min(30, sessCtx.historyWindow || 6));
-    const historyPayload = session.messages
+    const allFilteredHistory = session.messages
       .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content.trim()))
-      .slice(-historyWindow)
       .map((m) => ({
         role: m.role as 'user' | 'assistant',
         content: m.content,
       }));
+    const rawSummarizedCount =
+      typeof session.summarizedCount === 'number' && session.summarizedCount > 0
+        ? Math.floor(session.summarizedCount)
+        : 0;
+    // 若历史条数被缩减（如手动清理/回退），自动重置摘要偏移，防止越界丢消息
+    const safeSummarizedCount =
+      rawSummarizedCount <= allFilteredHistory.length ? rawSummarizedCount : 0;
+    const effectiveRollingSummary =
+      safeSummarizedCount === rawSummarizedCount ? session.rollingSummary : undefined;
+    const historyPayload = allFilteredHistory.slice(safeSummarizedCount);
 
     const combinedInstructions = [
       userMemoryNote.trim() ? `【个人全局记忆】\n${userMemoryNote.trim()}` : '',
@@ -2354,6 +2362,8 @@ export default function App() {
           docIds: session.documents.map((d) => d.docId),
           prompt: trimmed,
           history: historyPayload,
+          rollingSummary: effectiveRollingSummary,
+          summarizedCount: safeSummarizedCount,
           // 采用对照实验某一侧后，本会话可带会话级设置覆盖；没有则用全局设置
           settings: effectiveSessionSettings(session, settings),
           contextConfig: effectiveContextConfig,
@@ -2401,6 +2411,17 @@ export default function App() {
           }
           if (event.type === 'text_delta') {
             finalReplyText += event.delta;
+          }
+          if (event.type === 'context_summary') {
+            updateSession(
+              targetSessionId,
+              (s) => ({
+                ...s,
+                rollingSummary: event.summary,
+                summarizedCount: event.summarizedCount,
+              }),
+              false
+            );
           }
           if (event.type === 'done' && event.usage) {
             recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
@@ -4684,10 +4705,25 @@ export default function App() {
         workbook={workbook}
         documents={documents}
         contextConfig={contextConfig}
+        rollingSummary={activeSession?.rollingSummary}
+        summarizedCount={activeSession?.summarizedCount}
         onClose={() => setContextDrawerOpen(false)}
         onUpdateContextConfig={(next) => {
           if (!activeSession) return;
           updateSession(activeSession.id, (s) => ({ ...s, contextConfig: next }), false);
+        }}
+        onUpdateRollingSummary={(summary) => {
+          if (!activeSession) return;
+          const clean = summary.trim();
+          updateSession(
+            activeSession.id,
+            (s) => ({
+              ...s,
+              rollingSummary: clean || undefined,
+              summarizedCount: clean ? s.summarizedCount : 0,
+            }),
+            false
+          );
         }}
         onClearWorkbook={() => {
           if (!activeSession) return;

@@ -199,14 +199,25 @@ export function materializePiInputs(cwd: string, input: ChatInput): PiMaterializ
     typeof winSetting === 'number' && Number.isFinite(winSetting) && winSetting > 0
       ? Math.min(MAX_HISTORY_MESSAGES, Math.round(winSetting))
       : MAX_HISTORY_MESSAGES;
+  const rollingSummary = input.enterpriseAssets === 'none' ? '' : (input.rollingSummary?.trim() || '');
   const historySlice = rawHistory.slice(-maxMsgs);
-  if (historySlice.length > 0) {
-    const mdLines = [
-      `# 当前会话历史记录（最近 ${historySlice.length} 条）`,
-      '',
-      ...historySlice.map((h, idx) => `### ${idx + 1}. ${h.role === 'user' ? '用户' : '助手'}\n${h.content}`),
-    ];
-    writeFile('_conversation_history.md', mdLines.join('\n\n'), `会话历史讨论记录（${historySlice.length} 条）`);
+  if (historySlice.length > 0 || rollingSummary) {
+    const mdLines: string[] = [];
+    if (rollingSummary) {
+      mdLines.push('# 更早对话滚动摘要', '', rollingSummary, '');
+    }
+    if (historySlice.length > 0) {
+      mdLines.push(
+        `# 当前会话历史记录（最近 ${historySlice.length} 条）`,
+        '',
+        ...historySlice.map((h, idx) => `### ${idx + 1}. ${h.role === 'user' ? '用户' : '助手'}\n${h.content}`)
+      );
+    }
+    writeFile(
+      '_conversation_history.md',
+      mdLines.join('\n\n'),
+      `会话历史讨论记录（${rollingSummary ? '含滚动摘要，' : ''}${historySlice.length} 条）`
+    );
   }
 
   // ── 组装附加到 prompt 的上下文段 ──
@@ -215,6 +226,10 @@ export function materializePiInputs(cwd: string, input: ChatInput): PiMaterializ
   const customRules = input.contextConfig?.customInstructions?.trim();
   if (customRules) {
     sections.push(`【会话上下文规则】\n${customRules}`);
+  }
+
+  if (rollingSummary) {
+    sections.push(`【更早对话滚动摘要】\n${rollingSummary}`);
   }
 
   if (historySlice.length > 0) {

@@ -47,6 +47,7 @@ export interface DirectResult extends DirectProtocolResult {
 export async function runDirect(params: {
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
+  rollingSummary?: string;
   settings: GatewaySettings;
   tables: TableProfile[];
   docs: UploadedDocumentContext[];
@@ -55,17 +56,20 @@ export async function runDirect(params: {
   startedAt: number;
   signal?: AbortSignal;
 }): Promise<DirectResult> {
-  const { prompt, history, settings, tables, docs, allowRoute, emit, startedAt } = params;
+  const { prompt, history, rollingSummary, settings, tables, docs, allowRoute, emit, startedAt } = params;
 
   // 按行取、不在句子中间切开；手写 / 内置规范优先（见 buildDirectHeader）
   const header = buildDirectHeader(HEADER_CHARS);
+  const summarySection = rollingSummary?.trim()
+    ? `【更早对话滚动摘要】\n${rollingSummary.trim()}`
+    : '';
   const ctxLine =
     tables.length + docs.length > 0
       ? `当前会话已载入：${tables.length} 张数据表（${tables.map((t) => t.tableName).slice(0, 5).join('、') || '无'}）、${docs.length} 份文档（${docs.map((d) => d.fileName).slice(0, 5).join('、') || '无'}）。\n` +
         // 这里只给了名称：模型若不知道自己看不到内容，就会凭名称编造数据和结论
         '注意：你在这里只能看到上述名称，看不到这些表/文档的任何内容，也没有查询工具。凡是涉及表/文档内容、数据统计或分析的问题，只输出 @@ROUTE native | 确认语，绝不要自己编造数据、数字或结论。'
       : '';
-  const systemInstruction = [allowRoute ? DIRECT_SYSTEM_PROMPT : PLAIN_SYSTEM_PROMPT, ctxLine, header]
+  const systemInstruction = [allowRoute ? DIRECT_SYSTEM_PROMPT : PLAIN_SYSTEM_PROMPT, ctxLine, header, summarySection]
     .filter(Boolean)
     .join('\n\n');
 

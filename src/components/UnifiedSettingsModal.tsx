@@ -636,6 +636,8 @@ export function UnifiedSettingsModal({
     initialRoute.group === 'knowledge' ? (initialRoute.section as KnowledgeSubTab) : 'memory'
   );
   const [draft, setDraft] = useState<GatewaySettings>(settings);
+  const draftRef = useRef<GatewaySettings>(settings);
+  draftRef.current = draft;
   const [showAnalyses, setShowAnalyses] = useState(surface === 'assets' && initialAssetSection === 'analyses');
   const [showKnowledge, setShowKnowledge] = useState(false);
 
@@ -715,6 +717,7 @@ export function UnifiedSettingsModal({
         setShowAnalyses(true);
         setShowKnowledge(false);
       } else navigateTo(initialTab);
+      draftRef.current = settings;
       setDraft(settings);
       setFeedback(null);
       setKeyDrafts({});
@@ -733,11 +736,10 @@ export function UnifiedSettingsModal({
   const applyGatewaySettings = (
     updater: GatewaySettings | ((prev: GatewaySettings) => GatewaySettings)
   ) => {
-    setDraft((prev) => {
-      const next = typeof updater === 'function' ? updater(prev) : updater;
-      onSaveSettings(next);
-      return next;
-    });
+    const next = typeof updater === 'function' ? updater(draftRef.current) : updater;
+    draftRef.current = next;
+    setDraft(next);
+    onSaveSettings(next);
   };
 
   const installedIds = new Set(skills.map((s) => s.id));

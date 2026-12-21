@@ -689,6 +689,7 @@ function buildHarnessSystemPrompt(params: {
   handoffContext?: string;
   cognitiveStableHeader?: string;
   cognitiveMemoryBlock?: string;
+  rollingSummary?: string;
 }): string {
   const {
     tables,
@@ -701,6 +702,7 @@ function buildHarnessSystemPrompt(params: {
     handoffContext,
     cognitiveStableHeader,
     cognitiveMemoryBlock,
+    rollingSummary,
   } = params;
 
   const skillSection =
@@ -724,13 +726,17 @@ function buildHarnessSystemPrompt(params: {
     ? `\n## 会话规则\n${contextConfig.customInstructions.trim()}`
     : '';
 
+  const rollingSummarySection = rollingSummary?.trim()
+    ? `\n## 历史对话滚动摘要\n${rollingSummary.trim()}`
+    : '';
+
   const registryHint = allSkillsSummary
     ? `\n## 已注册技能与 DAG 工作流（修改时优先复用已有 ID，避免重复）\n${allSkillsSummary}`
     : '';
 
   return `${cognitiveStableHeader ? `${cognitiveStableHeader}\n\n` : ''}你是多模态智能工作台助手，当前工作流: ${workflow}。
 ## 激活 Skill
-${skillSection}${cognitiveMemoryBlock ? `\n\n${cognitiveMemoryBlock}` : ''}${customInstrSection}
+${skillSection}${cognitiveMemoryBlock ? `\n\n${cognitiveMemoryBlock}` : ''}${customInstrSection}${rollingSummarySection}
 ${excelSection}
 ${docsSection}${registryHint}
 ## 当前时间
@@ -1222,6 +1228,8 @@ export async function runHarnessSession(params: {
   enterpriseAssets?: 'auto' | 'none';
   /** 上游路由（如 Direct）传递给 Native 的交接摘要 */
   handoffContext?: string;
+  /** 早期对话的滚动结构化摘要 */
+  rollingSummary?: string;
 }) {
   const { prompt, settings, contextConfig, emit, signal } = params;
   const workbookId = params.enterpriseAssets === 'none' ? undefined : params.workbookId;
@@ -1548,6 +1556,7 @@ export async function runHarnessSession(params: {
         .join('\n\n') || undefined,
       cognitiveStableHeader: cognitiveBlocks.stableHeader,
       cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
+      rollingSummary: enterpriseAssets === 'none' ? undefined : params.rollingSummary,
     }) + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
       + (fixedBrand ? `\n本次工具使用 deck.cover、deck.body（恰好 ${fixedBrand} 个正文页）和 deck.closing，按原稿顺序填写，无需 layout。每页只使用该页的资料。每行最多三个区块，流程超过五步则分两行。用 cards 承载案例，用 flow 表达节点和关系，用 banner 写一句话。已有来源的指标与客户标志会自动放入同页。` : '');
 
