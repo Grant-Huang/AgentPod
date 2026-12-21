@@ -95,6 +95,7 @@ import {
 import { SSE_HEARTBEAT_MS } from '../src/shared/taskRecovery.ts';
 import {
   DEFAULT_GATEWAY_SETTINGS,
+  normalizeRoutingStrategy,
   type ConflictPolicy,
   type MeetingLensPref,
   type DagNodeSpec,
@@ -1103,8 +1104,8 @@ export function registerApiRoutes(app: express.Router): void {
     const enterpriseAssets = readEnterpriseAssetScope(req.body?.enterpriseAssets);
     const contextConfig = req.body?.contextConfig;
     const rawStrategy = req.body?.settings?.routingStrategy;
-    const validStrategies = new Set(['auto', 'direct_only', 'direct_then_pi', 'pi_only']);
-    const routingStrategy = validStrategies.has(rawStrategy) ? rawStrategy : undefined;
+    const routingStrategy =
+      rawStrategy !== undefined ? normalizeRoutingStrategy(rawStrategy) : undefined;
     const rawPi = req.body?.settings?.pi;
     const validThinking = new Set(['auto', 'off', 'low', 'medium', 'high']);
     const pi =

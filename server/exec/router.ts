@@ -71,23 +71,48 @@ export function asksAboutPlantEntities(text: string): boolean {
   return concrete || !EXPLAIN_LEAD.test(text);
 }
 
-// ── L1 Complete：明显的轻量文本任务 ──
+/** Direct 层允许处理的最大输入字数；超过该长度（即使是翻译/摘要）一律升级 */
+export const DIRECT_MAX_PROMPT_CHARS = 1000;
+
+/** 涉及「详细 XXX / 分析 XX / 对比 / 方案」等稍复杂要求，即便无附件也不允许 Direct 自行作答 */
+const COMPLEX_OR_DETAILED_RE =
+  /(详细|深入|全面|系统|深度|完整|逐条|逐步|逐项|展开|详述|长文|长篇|万字|千字|分析|剖析|评估|诊断|拆解|对比|比较|权衡|论证|推导|策划|方案|规划|策略|路线图|架构|设计|复盘|排查|溯源|归因|优化建议|改进建议|可行性)/;
+
+// ── L1 Complete：严格收窄到极简轻量文本任务（问候、简短普通问答、名词解释、短语翻译、短文摘要/润色） ──
 const COMPLETE_HINTS = [
-  /^(你好|您好|hi|hello|嗨|在吗|谢谢|多谢|早上好|晚上好)[\s!！。.~]*$/i,
-  /^(请)?(翻译|润色|改写|纠错|校对|解释|什么是|为什么|怎么理解|如何理解|简述|概括)/,
+  /^(你好|您好|hi|hello|嗨|在吗|谢谢|多谢|早上好|下午好|晚上好|拜拜|再见)[\s!！。.~？?]*$/i,
+  /^(请)?(翻译|润色|改写|纠错|校对|解释|什么是|为什么|怎么理解|如何理解|简述|概括|摘要|总结一下)/,
 ];
 
 /**
- * 已载入表格/文档时，仍允许交给 Direct 的"纯文本任务"：问候致谢 + 翻译/润色/改写/纠错/校对。
+ * 已载入表格/文档时，仍允许交给 Direct 的"纯文本任务"：问候致谢 + 短语翻译/润色/改写/纠错/校对。
  * 其余一律走 Native——Direct 是单次调用，没有工具，上下文里也只有表名，看不到表/文档内容。
  */
 const PURE_TEXT_WITH_CONTEXT = [
-  /^(你好|您好|hi|hello|嗨|在吗|谢谢|多谢|早上好|晚上好)[\s!！。.~]*$/i,
+  /^(你好|您好|hi|hello|嗨|在吗|谢谢|多谢|早上好|下午好|晚上好|拜拜|再见)[\s!！。.~？?]*$/i,
   /^(请)?(翻译|润色|改写|纠错|校对)/,
 ];
 
 /** 提问里明显指向已载入的表格/文档内容：即便是翻译/润色类也必须看得到内容，不能交给 Direct */
 const REFERS_TO_LOADED_DATA = /(这份|这个|该|上传|表格|文档|文件|工作簿|数据|报告|sheet|表里|文中|文里|表头|字段)/i;
+
+/** 判断是否因超长或稍复杂特征而不允许 Direct 自行回答（0 次模型调用） */
+export function checkDirectEscalation(prompt: string): { ruleId: RoutingRuleId; reason: string } | null {
+  const text = prompt.trim();
+  if (text.length > DIRECT_MAX_PROMPT_CHARS) {
+    return {
+      ruleId: 'long_input',
+      reason: `输入超过 ${DIRECT_MAX_PROMPT_CHARS} 字（当前 ${text.length} 字），升级由 Agent 处理`,
+    };
+  }
+  if (COMPLEX_OR_DETAILED_RE.test(text)) {
+    return {
+      ruleId: 'detailed_complex',
+      reason: '涉及详细/分析/方案等较复杂要求，升级由 Agent 处理',
+    };
+  }
+  return null;
+}
 
 export function isPresentationRequest(prompt: string): boolean {
   return /(?:生成|创建|制作|导出|做一?份|做个|转成|转换成|写一份|另存为|输出).{0,36}(?:\bpptx?\b|幻灯片|演示文稿)/i.test(prompt);
@@ -134,6 +159,12 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
     return { target: 'native', reason: '已配置外部世界，且提问涉及具体产线 / 班次 / 工序等业务实体，需查询世界后作答', ruleId: 'plant_entities' };
   }
 
+  // 超长输入（>1000 字）或涉及「详细/分析/方案」等较复杂请求：一律升级，不允许 Direct 自行作答
+  const directGuard = checkDirectEscalation(text);
+  if (directGuard) {
+    return { target: 'native', ruleId: directGuard.ruleId, reason: directGuard.reason };
+  }
+
   // 已载入表格/文档 → 默认 Native。
   // 之前只有提问里恰好带"这份/表格/数据"等词才走 Native，"分析一下使用模式和部门差异"这类问法会落到
   // Direct：9B 小模型拿到的只有表名，却判断"自己能答"，随后编出整篇带数字的分析。
@@ -146,9 +177,9 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
     return null;
   }
 
-  // 短文本、纯文本任务、无上下文依赖 → Complete
+  // 短文本、纯文本极简任务、无上下文依赖 → Complete
   if (!hasContext && COMPLETE_HINTS.some((re) => re.test(text))) {
-    return { target: 'complete', reason: '普通问答/翻译/解释类，单轮直接响应', ruleId: 'plain_text' };
+    return { target: 'complete', reason: '极简问候/名词解释/短语翻译/短文摘要，单轮直接响应', ruleId: 'plain_text' };
   }
   return null;
 }
@@ -161,26 +192,35 @@ export interface DirectProtocolResult {
 }
 
 const ROUTE_LINE = /^\s*@@ROUTE\s+(native|pi)\s*(?:\|\s*([^\n]*))?/i;
+const MALFORMED_ROUTE_LINE = /^\s*@@ROUTE\b/i;
 
 export function parseDirectProtocol(raw: string): DirectProtocolResult {
   const out = (raw || '').trim();
   const m = out.match(ROUTE_LINE);
-  if (!m) return { target: 'complete', text: out };
-  const target = m[1].toLowerCase() as 'native' | 'pi';
-  const ack = (m[2] || '').trim();
-  return { target, text: ack };
+  if (m) {
+    const target = m[1].toLowerCase() as 'native' | 'pi';
+    const ack = (m[2] || '').trim();
+    return { target, text: ack };
+  }
+  // 防止模型输出畸形 @@ROUTE 指令被当作正式回答直接泄露给用户
+  if (MALFORMED_ROUTE_LINE.test(out)) {
+    return { target: 'native', text: '' };
+  }
+  return { target: 'complete', text: out };
 }
 
-export const DIRECT_SYSTEM_PROMPT = `你是 AgentPod 的 C-Agent 入口（Direct 层），用户始终面对同一个 C-Agent。
-请先判断请求能否由你一次性直接完成：
-- 普通问答、解释、翻译、摘要、润色、文本整理、头脑风暴 → 直接给出完整回答（使用简体中文，除非用户指定其他语言）。
+export const DIRECT_SYSTEM_PROMPT = `你是 AgentPod 的 C-Agent 入口（Direct 层），只负责极简快答与快速确认转交，用户始终面对同一个 C-Agent。
+请严格判断请求是否属于极简可直答范围：
+- 仅限以下非常简单的短请求可直接回答（使用简体中文，除非用户指定其他语言）：问候、简短普通问答、名词解释、短语翻译、短文摘要或短句润色（且输入不超过 ${DIRECT_MAX_PROMPT_CHARS} 字）。
+- 凡涉及「详细XXX」「分析XX」「评估/对比/方案/规划/设计/排查」等稍复杂的问题，或输入超过 ${DIRECT_MAX_PROMPT_CHARS} 字（即便是翻译、摘要），不要自己回答，只输出一行：
+  @@ROUTE native | <一句不超过30字的确认语，例如“我来处理，稍后给你完整结果。”>
 - 需要查询企业业务数据(MES/ERP/QMS，包括具体产线、班次、工序、工单、产能、人手的问题)、联网搜索、读取已上传的表格/文档、日程任务、生成报告文件、数据统计，
   以及用户要求你「记住 / 长期保存」某个事实、口径或偏好，或要求调整你自己的身份、定位、协作原则（你自己无法保存，必须交给 native，否则只是口头答应）与图表 → 不要自己回答，只输出一行：
   @@ROUTE native | <一句不超过30字的确认语，例如“我来汇总今天的质量异常。”>
 - 只有确实需要写代码并运行测试、复杂多步骤自主研究、反复执行-检查-修正 → 只输出一行：
   @@ROUTE pi | <一句确认语>
 涉及修改生产参数、取消订单、控制设备等真实世界操作的请求，一律输出 @@ROUTE native（执行前需人工审批）。
-不要仅因为请求提到数据、文档或工具就选择 pi。输出 @@ROUTE 时不要附加任何其他内容。`;
+拿不准能否简短答好时，一律转交 @@ROUTE native。不要仅因为请求提到数据、文档或工具就选择 pi。输出 @@ROUTE 时不要附加任何其他内容。`;
 
 /** 确定性的确认语（0 次模型调用）。快速确认不等于执行授权。 */
 export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApproval: boolean, riskReason?: string): string {
@@ -192,4 +232,37 @@ export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApprov
   return target === 'pi'
     ? `收到，这是一个需要多步骤自主执行的任务，我在后台处理：「${shortPrompt}」。你可以继续提问，完成后结果会回到本会话。`
     : `我来处理：「${shortPrompt}」。后台执行中，你可以继续提问，完成后结果会回到本会话。`;
+}
+
+/** 构造上游路由到 Native / Pi 的确定性交接摘要（确保升级时上下文显式传递） */
+export function buildHandoffSummary(params: {
+  strategy: string;
+  target: 'native' | 'pi';
+  reason: string;
+  ack?: string;
+  tables: TableProfile[];
+  docs: UploadedDocumentContext[];
+  historyCount: number;
+  isolated: boolean;
+}): string {
+  const lines = [
+    `路由模式：${params.strategy} → 目标执行层：${params.target === 'pi' ? 'Pi Agent' : 'Native Agent'}`,
+    `升级原因：${params.reason}`,
+  ];
+  if (params.ack) lines.push(`已向用户回复的确认语：${params.ack}`);
+  if (params.isolated) {
+    lines.push('上下文范围：已开启隔离模式（未传入企业附件与历史助手回答）。');
+  } else {
+    const tableDesc = params.tables.length
+      ? `${params.tables.length} 张（${params.tables.map((t) => t.tableName).slice(0, 8).join('、')}${params.tables.length > 8 ? ' 等' : ''}）`
+      : '无';
+    const docDesc = params.docs.length
+      ? `${params.docs.length} 份（${params.docs.map((d) => d.fileName).slice(0, 8).join('、')}${params.docs.length > 8 ? ' 等' : ''}）`
+      : '无';
+    lines.push(`已传递上下文：数据表 ${tableDesc}；文档 ${docDesc}；近期对话 ${params.historyCount} 条。`);
+    if (params.target === 'pi') {
+      lines.push('提示：上述附件与对话历史已挂载到工作目录 inputs/ 下，请先按需读取；Pi 不具备实时 run_sql / mom-mcp 工具。');
+    }
+  }
+  return lines.join('\n');
 }

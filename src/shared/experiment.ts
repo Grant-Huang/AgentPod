@@ -21,7 +21,7 @@ import type {
   ThinkingSetting,
   TokenUsage,
 } from './types.ts';
-import { COMPARE_VARIABLE_LABEL, ROUTING_STRATEGY_LABEL } from './types.ts';
+import { COMPARE_VARIABLE_LABEL, normalizeRoutingStrategy, ROUTING_STRATEGY_LABEL } from './types.ts';
 import { isSameModelEndpoint } from './judge.ts';
 
 /** 两侧可能出现差异的方面 */
@@ -87,7 +87,7 @@ export function resolveSide(
       return {
         settings: {
           ...base,
-          routingStrategy: v.strategy,
+          routingStrategy: normalizeRoutingStrategy(v.strategy),
           lightweight: v.lightweight ?? base.lightweight,
           escalation: v.escalation ?? base.escalation,
         },
@@ -115,7 +115,7 @@ export function diffAreas(
   if (thinkingOf(A.lightweight) !== thinkingOf(B.lightweight) || thinkingOf(A.escalation) !== thinkingOf(B.escalation)) out.push('thinking');
   if (Boolean(A.disableSkillInstructions) !== Boolean(B.disableSkillInstructions)) out.push('skill');
   if (Boolean(A.disableDag) !== Boolean(B.disableDag)) out.push('dag');
-  if ((A.routingStrategy ?? 'auto') !== (B.routingStrategy ?? 'auto')) out.push('routing');
+  if (normalizeRoutingStrategy(A.routingStrategy) !== normalizeRoutingStrategy(B.routingStrategy)) out.push('routing');
   if (a.promptAddition.trim() !== b.promptAddition.trim()) out.push('prompt');
   if (A.maxSteps !== B.maxSteps || A.sqlErrorThreshold !== B.sqlErrorThreshold || A.autoEscalate !== B.autoEscalate) out.push('other');
   return out;
@@ -168,9 +168,9 @@ export function experimentWarnings(spec: CompareExperimentSpec, piAvailable?: bo
   const warnings: string[] = [];
   const aRes = resolveSide(spec, 'a');
   const bRes = resolveSide(spec, 'b');
-  const stratA: RoutingStrategy = aRes.settings.routingStrategy ?? 'auto';
-  const stratB: RoutingStrategy = bRes.settings.routingStrategy ?? 'auto';
-  const usesPi = (s: RoutingStrategy) => s === 'pi_only' || s === 'direct_then_pi';
+  const stratA: RoutingStrategy = normalizeRoutingStrategy(aRes.settings.routingStrategy);
+  const stratB: RoutingStrategy = normalizeRoutingStrategy(bRes.settings.routingStrategy);
+  const usesPi = (s: RoutingStrategy) => s === 'pi' || s === 'direct_plus';
 
   if (spec.a.variable === 'routing') {
     const diff = diffAreas(aRes, bRes);
@@ -291,7 +291,7 @@ export function defaultVariantValue(variable: CompareVariable, base: GatewaySett
     case 'dag':
       return { variable, disableDag: false };
     case 'routing':
-      return { variable, strategy: base.routingStrategy ?? 'auto' };
+      return { variable, strategy: normalizeRoutingStrategy(base.routingStrategy) };
     case 'prompt':
       return { variable, addition: '' };
     case 'whole':
@@ -363,7 +363,7 @@ export function sameSettings(a: GatewaySettings, b: GatewaySettings): boolean {
   const norm = (s: GatewaySettings) =>
     stableJson({
       ...s,
-      routingStrategy: s.routingStrategy ?? 'auto',
+      routingStrategy: normalizeRoutingStrategy(s.routingStrategy),
       disableSkillInstructions: s.disableSkillInstructions === true,
       disableDag: s.disableDag === true,
     });

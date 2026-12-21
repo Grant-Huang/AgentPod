@@ -28,16 +28,22 @@ export interface ModelEndpointConfig {
   thinking?: ThinkingSetting;
 }
 
-/** 整体执行路由策略 */
-export type RoutingStrategy = 'auto' | 'direct_only' | 'direct_then_pi' | 'pi_only';
+/** 整体执行路由策略：auto（三阶段自动）、direct_plus（Direct 先确认再转 Native/Pi）、pi（直接 Pi 处理） */
+export type RoutingStrategy = 'auto' | 'direct_plus' | 'pi';
 
 /** 路由策略的展示名 */
 export const ROUTING_STRATEGY_LABEL: Record<RoutingStrategy, string> = {
-  auto: '三阶段自动（Direct → Native → Pi）',
-  direct_then_pi: '两段式（Direct → Pi，跳过 Native）',
-  pi_only: '只用 Pi（跳过 Direct 与 Native）',
-  direct_only: '仅直答（单次模型调用）',
+  auto: 'auto（三阶段：Direct → Native → Pi）',
+  direct_plus: 'direct_plus（Direct 确认后转 Native / Pi）',
+  pi: 'pi（直接交由 Pi 处理全部问题）',
 };
+
+/** 归一化路由策略（加载边界兼容旧值） */
+export function normalizeRoutingStrategy(raw: unknown): RoutingStrategy {
+  if (raw === 'direct_plus' || raw === 'direct_then_pi') return 'direct_plus';
+  if (raw === 'pi' || raw === 'pi_only') return 'pi';
+  return 'auto';
+}
 
 /** Pi 思考强度覆盖：auto 表示沿用升级档模型能力声明 */
 export type PiThinkingOverride = 'auto' | 'off' | 'low' | 'medium' | 'high';
@@ -829,6 +835,8 @@ export type StreamEvent =
       firstOutputMs?: number;
       executionPath?: Array<'direct' | ExecutionTier>;
       degraded?: string;
+      /** Direct 层发出的确认语（任务完成后会从正文移除，但保留在执行轨迹中） */
+      ack?: string;
     }
   | {
       type: 'conversation_state';

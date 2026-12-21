@@ -125,6 +125,31 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
     assert.equal(closed?.[0]?.label, '推理失败（MiniMax-M3）');
   });
 
+  it('direct_route 携带 ack 时保留在路由轨迹中，即使正文确认语被清理也不丢失', () => {
+    let msg = baseMessage({ content: '我来处理：「分析方案」。后台执行中，你可以继续提问，完成后结果会回到本会话。\n\n' });
+    msg = reduceMessageWithStreamEvent(msg, {
+      type: 'direct_route',
+      target: 'native',
+      source: 'heuristic',
+      reason: '涉及详细/分析/方案等较复杂要求',
+      routeMs: 2,
+      modelCalls: 0,
+      executionPath: ['direct', 'native'],
+      ack: '我来处理：「分析方案」。后台执行中，你可以继续提问，完成后结果会回到本会话。',
+    });
+    assert.match(msg.traces?.[0]?.detail || '', /确认语：「我来处理：「分析方案」/);
+    msg = reduceMessageWithStreamEvent(msg, { type: 'text_delta', delta: '正式结果正文。' });
+    msg = reduceMessageWithStreamEvent(msg, {
+      type: 'task_update',
+      taskId: 't_ack',
+      state: 'completed',
+      tier: 'native',
+      tokens: 100,
+    });
+    assert.equal(msg.content, '正式结果正文。');
+    assert.match(msg.traces?.[0]?.detail || '', /确认语：「我来处理：「分析方案」/);
+  });
+
   it('重试复用同 traceId 的 step 时清空上一轮的失败详情与旧计时', () => {
     const failedMsg = baseMessage({
       isStreaming: false,

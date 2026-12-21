@@ -47,6 +47,15 @@ describe('fastRoute（0 次模型调用的确定性路由）', () => {
   it('无法确定 → null（交给 Direct 单次调用判定）', () => {
     assert.equal(fastRoute({ ...base, prompt: '随便聊聊最近的心情吧' }), null);
   });
+  it('超长输入（>1000 字）即便翻译/摘要也必须升级 native', () => {
+    assert.equal(fastRoute({ ...base, prompt: `翻译：${'a'.repeat(1000)}` })?.target, 'native');
+    assert.equal(fastRoute({ ...base, prompt: `摘要：${'测'.repeat(1005)}` })?.target, 'native');
+  });
+  it('详细/分析/方案等稍复杂请求必须升级 native', () => {
+    assert.equal(fastRoute({ ...base, prompt: '详细解释一下什么是 TCP 三次握手' })?.target, 'native');
+    assert.equal(fastRoute({ ...base, prompt: '分析一下 AI Agent 的发展趋势' })?.target, 'native');
+    assert.equal(fastRoute({ ...base, prompt: '写一个项目方案' })?.target, 'native');
+  });
   it('自定义技能 / DAG 命中 → native', () => {
     assert.equal(fastRoute({ ...base, prompt: 'abc', customSkillHit: true })?.target, 'native');
     assert.equal(fastRoute({ ...base, prompt: 'abc', dagHit: true })?.target, 'native');
@@ -58,6 +67,8 @@ describe('Direct 协议解析', () => {
   it('@@ROUTE native → 带确认语', () =>
     assert.deepEqual(parseDirectProtocol('@@ROUTE native | 我来汇总今天的质量异常。'), { target: 'native', text: '我来汇总今天的质量异常。' }));
   it('@@ROUTE pi 无确认语', () => assert.deepEqual(parseDirectProtocol('@@ROUTE pi'), { target: 'pi', text: '' }));
+  it('畸形 @@ROUTE 指令兜底转 native，不泄露原文', () =>
+    assert.deepEqual(parseDirectProtocol('@@ROUTE unknown | oops'), { target: 'native', text: '' }));
 });
 
 describe('guard：确认≠授权', () => {
@@ -201,6 +212,31 @@ describe('TaskManager', () => {
     assert.deepEqual(t.runs.map((r) => r.tier), ['native', 'pi']);
     assert.equal(gotHandoff, '已完成 3 步');
     assert.ok(t.audit.some((a) => a.action === 'upgrade'));
+  });
+
+  it('初始 handoff 上下文：直转与二次升级均保留交接摘要', async () => {
+    let nativeHandoff: string | undefined;
+    let piHandoff: string | undefined;
+    const native = new FakeRunner('native', async (ctx) => {
+      nativeHandoff = ctx.handoff;
+      return { outcome: 'upgrade', to: 'pi', reason: '太复杂', handoff: '已完成 2 步' };
+    });
+    const pi = new FakeRunner('pi', async (ctx) => {
+      piHandoff = ctx.handoff;
+      ctx.emit({ type: 'text_delta', delta: 'ok' });
+    });
+    const m = mgr(native, pi);
+    const { task } = m.create({
+      conversationId: 'c1',
+      messageId: 'init-handoff',
+      prompt: 'p',
+      tier: 'native',
+      input: { ...input(), handoff: '上游路由：direct_plus' },
+    });
+    await waitFor(() => m.get(task.taskId)!.state === 'completed');
+    assert.equal(nativeHandoff, '上游路由：direct_plus');
+    assert.match(piHandoff || '', /上游路由：direct_plus/);
+    assert.match(piHandoff || '', /已完成 2 步/);
   });
 
   it('客户端断开订阅不影响任务；可凭 seq 断线重连并回放', async () => {
@@ -376,6 +412,20 @@ describe('端到端（Direct → Complete / Native）', () => {
     const s = getRouteStats();
     assert.ok(s.total >= 6);
     assert.equal(s.completeSingleCallRate, 1);
+  });
+
+  it('direct_plus 模式：命中规则时先发确认语、轨迹含 direct 且携带 handoff', async () => {
+    reply = () => '分析完成。';
+    const { events, taskManager } = await run('分析一下这个方案的风险', {
+      settings: { ...settings, routingStrategy: 'direct_plus' },
+    });
+    const dr = events.find((e) => e.type === 'direct_route') as any;
+    assert.equal(dr.target, 'native');
+    assert.deepEqual(dr.executionPath, ['direct', 'native']);
+    assert.ok(dr.ack && dr.ack.includes('我来处理'));
+    assert.equal(calls, 1, '命中规则时不应额外浪费一次 Direct 模型调用');
+    const created = events.find((e) => e.type === 'task_created') as TaskCreated;
+    assert.equal(taskManager.get(created.task.taskId)!.state, 'completed');
   });
 });
 

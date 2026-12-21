@@ -343,7 +343,7 @@ export class TaskManager {
     }
     this.setState(task, 'running', '开始执行');
 
-    let handoff: string | undefined;
+    let handoff: string | undefined = input.handoff;
     // 最多允许一次 Native→Pi 升级，避免来回升级
     for (let attempt = 0; attempt < 2; attempt++) {
       const runner = this.getRunner(task.tier);
@@ -410,10 +410,10 @@ export class TaskManager {
           run.reason = `升级到 ${result.to}: ${result.reason}`;
           this.audit(task, task.tier, 'upgrade', result.reason);
           task.routeTransitions = [...new Set([...(task.routeTransitions ?? []), 'native_to_pi' as const])];
-          handoff = result.handoff;
+          handoff = [handoff, result.handoff].filter(Boolean).join('\n\n') || undefined;
           task.tier = result.to;
-          // 升级后用 Pi 的预算
-          task.budget = defaultBudget(result.to, input.settings?.maxSteps);
+          // 升级后用 Pi 的预算（保留用户配置的 Pi 参数）
+          task.budget = defaultBudget(result.to, input.settings?.maxSteps, input.settings?.pi);
           this.pushUpdate(task, `升级到 ${result.to.toUpperCase()}：${result.reason}`);
           continue;
         }

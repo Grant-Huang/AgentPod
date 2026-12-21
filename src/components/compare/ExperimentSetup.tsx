@@ -8,6 +8,7 @@
 import { useState } from 'react';
 import { AlertTriangle, Info } from 'lucide-react';
 import {
+  normalizeRoutingStrategy,
   ROUTING_STRATEGY_LABEL,
   type CompareVariantValue,
   type GatewaySettings,
@@ -180,17 +181,16 @@ function VariantEditor({
           <div className="space-y-2">
             {(
               [
-                { id: 'auto', hint: '先规则/Direct，再按需升 Native / Pi' },
-                { id: 'direct_then_pi', hint: 'Direct 能答则直答，否则跳过 Native 直进 Pi' },
-                { id: 'pi_only', hint: '跳过 Direct/Native 直进 Pi（工具面不设限）' },
-                { id: 'direct_only', hint: '仅单次模型直答，不启动 Agent' },
+                { id: 'auto', hint: '三阶段自动：极简问题 Direct 直答，其余直转 Native / Pi' },
+                { id: 'direct_plus', hint: 'Direct 输出确认语后带上下文转 Native / Pi（极简短问题直答）' },
+                { id: 'pi', hint: '跳过 Direct 与 Native，直接由 Pi 处理全部问题' },
               ] as Array<{ id: RoutingStrategy; hint: string }>
             ).map((opt) => (
               <RadioRow
                 key={opt.id}
                 name={name}
                 disabled={disabled}
-                checked={value.strategy === opt.id}
+                checked={normalizeRoutingStrategy(value.strategy) === opt.id}
                 onChange={() => onChange({ ...value, strategy: opt.id })}
                 label={ROUTING_STRATEGY_LABEL[opt.id]}
                 hint={opt.hint}
@@ -257,7 +257,7 @@ function VariantEditor({
             <span className="text-slate-700 font-medium">路由策略</span>
             <select
               disabled={disabled}
-              value={value.settings.routingStrategy ?? 'auto'}
+              value={normalizeRoutingStrategy(value.settings.routingStrategy)}
               onChange={(e) => onChange({ ...value, settings: { ...value.settings, routingStrategy: e.target.value as RoutingStrategy } })}
               className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
             >

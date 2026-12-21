@@ -287,7 +287,7 @@ export class PiRunner implements AgentRunner {
 
       const promptParts = [input.prompt];
       if (materialized.contextSection) promptParts.push(materialized.contextSection);
-      if (ctx.handoff) promptParts.push(`【上一层 Native Agent 的交接摘要】\n${ctx.handoff}`);
+      if (ctx.handoff) promptParts.push(`【上游路由与执行交接摘要】\n${ctx.handoff}`);
       const prompt = promptParts.join('\n\n');
       try {
         await session.prompt(prompt);

@@ -40,6 +40,7 @@ import {
 import {
   DEFAULT_GATEWAY_SETTINGS,
   DEFAULT_PI_CONFIG,
+  normalizeRoutingStrategy,
   ROUTING_STRATEGY_LABEL,
   type CognitionSnapshotView,
   type ConflictPolicy,
@@ -1658,7 +1659,7 @@ export function UnifiedSettingsModal({
                   <div className="min-w-0">
                     <div className="text-xs font-semibold text-slate-900">三、默认路由策略与 Pi Agent 参数</div>
                     <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                      策略：{ROUTING_STRATEGY_LABEL[draft.routingStrategy ?? 'auto']} · Pi{' '}
+                      策略：{ROUTING_STRATEGY_LABEL[normalizeRoutingStrategy(draft.routingStrategy)]} · Pi{' '}
                       {piStatus?.available ? '可用' : piStatus?.disabledByEnv ? '已禁用' : piStatus ? '未安装 SDK' : '状态未知'} · 沙箱{' '}
                       {piStatus?.sandboxMode === 'docker' ? 'Docker' : '临时目录'} · 步数上限 {(draft.pi ?? DEFAULT_PI_CONFIG).maxSteps}
                     </div>
@@ -1678,9 +1679,9 @@ export function UnifiedSettingsModal({
                     <div className="border-t border-slate-100 p-4 space-y-4">
                       {/* 默认路由策略 */}
                       <div className="space-y-1.5">
-                        <label className="block text-xs font-medium text-slate-800">默认执行路由策略</label>
+                        <label className="block text-xs font-medium text-slate-800">默认会话模式（路由策略）</label>
                         <select
-                          value={draft.routingStrategy ?? 'auto'}
+                          value={normalizeRoutingStrategy(draft.routingStrategy)}
                           onChange={(e) =>
                             applyGatewaySettings((d) => ({ ...d, routingStrategy: e.target.value as RoutingStrategy }))
                           }
@@ -1694,7 +1695,7 @@ export function UnifiedSettingsModal({
                           ))}
                         </select>
                         <p className="text-[11px] text-slate-500">
-                          普通对话默认建议保持「三阶段自动」；在对照实验页可临时为 A/B 两侧分别选择不同策略对比效果。
+                          auto 与 direct_plus 下，Direct 仅处理问候、普通问答、名词解释、短语翻译、短文摘要等极简短请求；涉及「详细/分析/方案」等稍复杂问题或输入超过 1000 字时均会带上下文转交 Native / Pi（确认语保留在执行轨迹中）。
                         </p>
                       </div>
 

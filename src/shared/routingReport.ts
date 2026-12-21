@@ -7,6 +7,7 @@ export const ROUTING_RULES = {
   web_search: '联网检索', agenda: '日程任务', document: '文档生成', analysis: '数据分析',
   skill_workflow: '技能与工作流', history: '历史总结', memory: '保存记忆', soul: '调整宪章',
   plant_entities: '现场业务查询', loaded_context: '已载入上下文', plain_text: '直接回答',
+  long_input: '超长输入升级', detailed_complex: '复杂/详细请求',
   write_guard: '写入审批', direct_model: '模型决策', direct_failure: 'Direct 失败后交接',
 } as const;
 

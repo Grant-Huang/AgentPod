@@ -11,16 +11,17 @@ import { collectRouteMetrics, currentTraceId, withTrace } from '../observability
  *
  * Conversation 持续在线；Execution 以 Task 形式异步运行，结果回流到原会话。
  */
-import type {
-  ExecutionTier,
-  GatewaySettings,
-  RouteSource,
-  RouteTarget,
-  RoutingStrategy,
-  SessionContextConfig,
-  StreamEvent,
-  TaskRecord,
-  TokenUsage,
+import {
+  normalizeRoutingStrategy,
+  type ExecutionTier,
+  type GatewaySettings,
+  type RouteSource,
+  type RouteTarget,
+  type RoutingStrategy,
+  type SessionContextConfig,
+  type StreamEvent,
+  type TaskRecord,
+  type TokenUsage,
 } from '../../src/shared/types.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
@@ -32,7 +33,7 @@ import { ConversationRegistry } from './conversations.ts';
 import { runDirect } from './direct.ts';
 import { assessRisk } from './guard.ts';
 import { getRouteLog, logRoute, patchRoute, ROUTE_LOG_LIMIT } from './routelog.ts';
-import { buildAck, fastRoute } from './router.ts';
+import { buildAck, buildHandoffSummary, checkDirectEscalation, fastRoute } from './router.ts';
 import type { AgentRunner, ChatInput } from './runner.ts';
 import { getPiRunner, NativeRunner } from './runners.ts';
 import { taskFailureCode, TaskManager } from './tasks.ts';
@@ -115,7 +116,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
 
     // ── 路由 ──
     const risk = assessRisk(prompt);
-    const strategy: RoutingStrategy = p.settings.routingStrategy ?? 'auto';
+    const strategy: RoutingStrategy = normalizeRoutingStrategy(p.settings.routingStrategy);
     let routed: { target: RouteTarget; reason: string; source: RouteSource; ruleId: RoutingRuleId } | null = null;
     const worldsConfigured = !isolated && hasConfiguredWorlds();
     const routeContext = { documents: docs.length > 0, tables: tables.length > 0, worlds: worldsConfigured,
@@ -123,22 +124,12 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const directMetrics = emptyRouteMetrics();
     let initialDecision: { initialRuleId?: RoutingRuleId; initialTarget?: RouteTarget } = {};
 
-    if (strategy === 'direct_only') {
-      routed = { target: 'complete', reason: '按配置仅使用单次模型直答（不启动 Agent）', source: 'heuristic', ruleId: 'plain_text' };
+    if (strategy === 'pi') {
+      routed = { target: 'pi', reason: '按配置直接交由 Pi Agent 处理（跳过 Direct 与 Native）', source: 'heuristic', ruleId: 'complex' };
       initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
-    } else if (strategy === 'pi_only') {
-      routed = { target: 'pi', reason: '按配置直接交由 Pi Agent 执行（跳过 Direct 与 Native）', source: 'heuristic', ruleId: 'complex' };
-      initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
-    } else if (strategy === 'direct_then_pi') {
-      const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit, worldsConfigured });
-      initialDecision = { initialRuleId: fast?.ruleId, initialTarget: fast?.target };
-      if (fast?.target === 'pi') {
-        routed = { ...fast, source: 'heuristic' };
-      } else if (risk.level === 'write') {
-        routed = { target: 'pi', reason: `${risk.reason || '写操作需走执行与审批'}（两段式：跳过 Native 直接交由 Pi）`, source: 'heuristic', ruleId: 'write_guard' };
-      }
-      // 未直接命中 pi 时留空，交由 Direct 单次调用判断：complete 直答，否则跳过 Native 直接升 Pi
     } else {
+      // auto 与 direct_plus 共用同一套收窄后的确定性路由：
+      // 只有极简问候/普通问答/名词解释/短语翻译/短文摘要（且 ≤1000 字、无复杂词/无附件）才允许 Direct 直答。
       const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit, worldsConfigured });
       initialDecision = { initialRuleId: fast?.ruleId, initialTarget: fast?.target };
       if (fast) routed = { ...fast, source: 'heuristic' };
@@ -150,79 +141,85 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
 
     let directUsage: TokenUsage | undefined;
     let modelCalls = 0;
-    let directAttempted = false;
+    // direct_plus 始终在路径中体现 Direct 确认前台层
+    let directAttempted = strategy === 'direct_plus';
     let firstOutputMs: number | undefined;
     let ack: string | undefined;
 
     sendState(conversations.responding(conversationId));
 
     if (!routed || routed.target === 'complete') {
-      // Direct 单次模型调用：规则已判 complete（或 direct_only）只回答；未命中则「判断 + 回答」
+      // Direct 单次模型调用：规则已判 complete 只负责极简回答；未命中则「判断 + 极简回答或输出 @@ROUTE」
       directAttempted = true;
-      const allowRoute = !routed && strategy !== 'direct_only';
-      let d;
-      try {
-        d = await collectRouteMetrics(directMetrics, () => runDirect({
-          prompt,
-          history,
-          settings: p.settings,
-          tables,
-          docs,
-          allowRoute,
-          emit,
-          startedAt: t0,
-          signal: p.clientSignal,
-        }));
-      } catch {
-        // 用户已点“停止”（SSE 已断开）：不降级、不创建任务，直接结束
-        if (p.clientSignal?.aborted) return;
-        if (strategy === 'direct_only') throw new Error('Direct 单次模型调用失败');
-        // Direct 失败（网关异常）→ 降级交给 Native 或 Pi（direct_then_pi 跳过 Native）
-        const fallbackTarget: 'native' | 'pi' = strategy === 'direct_then_pi' ? 'pi' : 'native';
-        routed = {
-          target: fallbackTarget,
-          reason: fallbackTarget === 'pi' ? 'Direct 调用失败，直接转交 Pi' : 'Direct 调用失败，降级 Native',
-          source: 'fallback',
-          ruleId: 'direct_failure',
-        };
-        d = null;
-      }
-      if (d) {
-        modelCalls += d.modelCalls;
-        directUsage = d.usage;
-        firstOutputMs = d.firstOutputMs;
-        if (d.target === 'complete' || strategy === 'direct_only') {
-          const routeMs = Date.now() - t0;
-          const reason = routed?.reason || 'Direct 单次调用判定可直接回答';
-          const source: RouteSource = routed ? 'heuristic' : 'direct_model';
-          emit({
-            type: 'direct_route',
-            target: 'complete',
-            source,
-            reason,
-            routeMs,
-            modelCalls,
-            firstOutputMs,
-            executionPath: ['direct'],
-          });
-          emit(doneEvent(p.settings, directUsage));
-          logRoute({
-            at: new Date(t0).toISOString(), traceId, conversationId, messageId, target: 'complete', source, reason,
-            executionPath: ['direct'], outcome: 'completed', endedAt: new Date().toISOString(),
-            ruleVersion: ROUTING_RULE_VERSION, ruleId: routed?.ruleId ?? 'direct_model', context: routeContext, ...initialDecision, intent: 'general_qa',
-            metrics: directMetrics, executionMs: 0, queueMs: 0,
-            routeMs, firstOutputMs, totalMs: Date.now() - t0, modelCalls, tokens: directUsage?.totalTokens || 0,
-          });
-          return; // Complete：不启动任何 Agent
+      const allowRoute = !routed;
+      // 确定性安全兜底：即便绕过 fastRoute，超长或复杂请求也不允许 Direct 自行作答
+      const directGuard = checkDirectEscalation(prompt);
+      if (directGuard) {
+        routed = { target: 'native', reason: directGuard.reason, source: 'heuristic', ruleId: directGuard.ruleId };
+      } else {
+        let d;
+        try {
+          d = await collectRouteMetrics(directMetrics, () => runDirect({
+            prompt,
+            history,
+            settings: p.settings,
+            tables,
+            docs,
+            allowRoute,
+            emit,
+            startedAt: t0,
+            signal: p.clientSignal,
+          }));
+        } catch {
+          // 用户已点“停止”（SSE 已断开）：不降级、不创建任务，直接结束
+          if (p.clientSignal?.aborted) return;
+          // Direct 失败（网关异常）→ 降级交给 Native
+          routed = {
+            target: 'native',
+            reason: 'Direct 调用失败，降级 Native',
+            source: 'fallback',
+            ruleId: 'direct_failure',
+          };
+          d = null;
         }
-        const nextTarget: 'native' | 'pi' = strategy === 'direct_then_pi' ? 'pi' : d.target;
-        routed = {
-          target: nextTarget,
-          reason: strategy === 'direct_then_pi' ? 'Direct 判定需要 Agent（两段式：跳过 Native 直接交由 Pi）' : 'Direct 单次调用判定需要执行 Agent',
-          source: 'direct_model',
-          ruleId: 'direct_model',
-        };
-        ack = d.text || undefined;
+        if (d) {
+          modelCalls += d.modelCalls;
+          directUsage = d.usage;
+          firstOutputMs = d.firstOutputMs;
+          if (d.target === 'complete') {
+            const routeMs = Date.now() - t0;
+            const reason = routed?.reason || 'Direct 单次调用判定属于极简问题，直接回答';
+            const source: RouteSource = routed ? 'heuristic' : 'direct_model';
+            emit({
+              type: 'direct_route',
+              target: 'complete',
+              source,
+              reason,
+              routeMs,
+              modelCalls,
+              firstOutputMs,
+              executionPath: ['direct'],
+            });
+            emit(doneEvent(p.settings, directUsage));
+            logRoute({
+              at: new Date(t0).toISOString(), traceId, conversationId, messageId, target: 'complete', source, reason,
+              executionPath: ['direct'], outcome: 'completed', endedAt: new Date().toISOString(),
+              ruleVersion: ROUTING_RULE_VERSION, ruleId: routed?.ruleId ?? 'direct_model', context: routeContext, ...initialDecision, intent: 'general_qa',
+              metrics: directMetrics, executionMs: 0, queueMs: 0,
+              routeMs, firstOutputMs, totalMs: Date.now() - t0, modelCalls, tokens: directUsage?.totalTokens || 0,
+            });
+            return; // Complete：不启动任何 Agent
+          }
+          routed = {
+            target: d.target,
+            reason: strategy === 'direct_plus'
+              ? `Direct 确认后转交 ${d.target === 'pi' ? 'Pi' : 'Native'} 执行`
+              : 'Direct 单次调用判定需要升级执行',
+            source: 'direct_model',
+            ruleId: 'direct_model',
+          };
+          ack = d.text || undefined;
+        }
       }
     }
 
@@ -240,9 +237,13 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       degradeNote = 'Pi Agent 尚未接入或已被禁用，已降级为 Native Agent（强模型 + 满额步数）执行';
     }
 
+    const needApproval = risk.level === 'write';
+    ack = needApproval || !ack ? buildAck(target, prompt, needApproval, risk.reason) : `${ack}（后台执行中，你可以继续提问）`;
+
     const routeMs = Date.now() - t0;
     const reason = degradeNote ? `${routed!.reason}；${degradeNote}` : routed!.reason;
     const plannedPath: Array<'direct' | ExecutionTier> = [...(directAttempted ? ['direct' as const] : []), tier];
+    firstOutputMs ??= Date.now() - t0;
     emit({
       type: 'direct_route',
       target,
@@ -250,15 +251,25 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       reason,
       routeMs,
       modelCalls,
+      firstOutputMs,
       executionPath: plannedPath,
       degraded: degradeNote || undefined,
+      ack,
     });
 
-    const needApproval = risk.level === 'write';
-    ack = needApproval || !ack ? buildAck(target, prompt, needApproval, risk.reason) : `${ack}（后台执行中，你可以继续提问）`;
-    firstOutputMs ??= Date.now() - t0;
     for (let i = 0; i < ack.length; i += 18) emit({ type: 'text_delta', delta: ack.slice(i, i + 18) });
     emit({ type: 'text_delta', delta: '\n\n' });
+
+    const handoff = buildHandoffSummary({
+      strategy,
+      target: tier,
+      reason,
+      ack,
+      tables,
+      docs,
+      historyCount: history.length,
+      isolated,
+    });
 
     const input: ChatInput = {
       workbookId: isolated ? undefined : p.workbookId,
@@ -268,6 +279,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       settings: inputSettings,
       contextConfig: p.contextConfig,
       enterpriseAssets: p.enterpriseAssets === 'none' ? 'none' : 'auto',
+      handoff,
     };
     const { task } = taskManager.create({
       conversationId,

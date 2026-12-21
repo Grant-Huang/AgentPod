@@ -97,6 +97,7 @@ import type { DesktopDesignSpec } from './shared/desktopSpec';
 import {
   DEFAULT_GATEWAY_SETTINGS,
   DEFAULT_PI_CONFIG,
+  normalizeRoutingStrategy,
   type AbJudgeReport,
   type RunInfo,
   type ChatAttachmentChip,
@@ -280,6 +281,7 @@ function loadInitialSettings(): GatewaySettings {
         ...DEFAULT_GATEWAY_SETTINGS.escalation,
         ...(parsed.escalation || {}),
       },
+      routingStrategy: normalizeRoutingStrategy(parsed.routingStrategy),
       pi: {
         ...DEFAULT_PI_CONFIG,
         ...(parsed.pi || {}),

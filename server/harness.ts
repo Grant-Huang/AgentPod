@@ -1220,6 +1220,8 @@ export async function runHarnessSession(params: {
   signal?: AbortSignal;
   /** none：本轮不使用企业资产，服务端去掉世界工具，并丢掉历史里的助手回答 */
   enterpriseAssets?: 'auto' | 'none';
+  /** 上游路由（如 Direct）传递给 Native 的交接摘要 */
+  handoffContext?: string;
 }) {
   const { prompt, settings, contextConfig, emit, signal } = params;
   const workbookId = params.enterpriseAssets === 'none' ? undefined : params.workbookId;
@@ -1536,9 +1538,14 @@ export async function runHarnessSession(params: {
       matchedSkills: promptSkills,
       contextConfig,
       allSkillsSummary,
-      handoffContext: escalated
-        ? '已从轻量模型熔断升级，请严谨检查参数、SQLite 表名/列名与生成工具参数，准确完成任务。'
-        : undefined,
+      handoffContext: [
+        params.handoffContext,
+        escalated
+          ? '已从轻量模型熔断升级，请严谨检查参数、SQLite 表名/列名与生成工具参数，准确完成任务。'
+          : undefined,
+      ]
+        .filter(Boolean)
+        .join('\n\n') || undefined,
       cognitiveStableHeader: cognitiveBlocks.stableHeader,
       cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
     }) + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')

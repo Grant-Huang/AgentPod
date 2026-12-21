@@ -205,14 +205,14 @@ describe('配置草稿（界面用）', () => {
   it('路由策略对比：允许同时换模型（不阻断），但给出提示且标为不可单变量归因', () => {
     const s = spec(
       { variable: 'routing', strategy: 'auto' },
-      { variable: 'routing', strategy: 'pi_only', escalation: ep('other-big') }
+      { variable: 'routing', strategy: 'pi', escalation: ep('other-big') }
     );
     assert.deepEqual(validateExperiment(s), { ok: true });
     assert.equal(toJudgeExperiment(s).attributable, false);
     const warnings = experimentWarnings(s, false);
     assert.ok(warnings.some((w) => /模型或思考强度不同/.test(w)));
     assert.ok(warnings.some((w) => /降级为 Native/.test(w)));
-    const pure = spec({ variable: 'routing', strategy: 'auto' }, { variable: 'routing', strategy: 'direct_then_pi' });
+    const pure = spec({ variable: 'routing', strategy: 'auto' }, { variable: 'routing', strategy: 'direct_plus' });
     assert.equal(toJudgeExperiment(pure).attributable, true);
   });
 

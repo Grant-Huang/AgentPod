@@ -18,6 +18,8 @@ export interface ChatInput {
   settings: GatewaySettings;
   contextConfig?: SessionContextConfig;
   enterpriseAssets?: 'auto' | 'none';
+  /** 上游路由（Direct / Native）传递给执行层的交接摘要 */
+  handoff?: string;
 }
 
 export interface RunnerContext {
