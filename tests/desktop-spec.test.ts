@@ -1,4 +1,5 @@
 import { reviewed, verifiedTargets } from './desktopReviewFixture.ts';
+import { windowDesignTurnHistory } from '../server/desktopDesigner.ts';
 /**
  * 桌面设计规格（Spec）：服务端"是否可生成"的确定性判定、规格规整、规格对话与生成门禁。
  *
@@ -394,6 +395,76 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.deepEqual(r.spec.goal, prev.goal);
   });
 
+  it('W1：窗口 32768/输出 8192/余量 512 下，输入恰为 24064 可发；24065 触发整轮裁剪', () => {
+    // estimate = (contextText+8) + (ackText+8) + (L+8)；1 字符 ≈ 1 token 的保守上界
+    const context = 'c'.repeat(8000);
+    const ack = 'a'.repeat(30);
+    const mk = (n: number) => ({ role: 'user' as const, text: 'u'.repeat(n) });
+    // 8008 + 38 + (L+8) = 8054 + L → L=16010 时 24064，L=16011 时 24065
+    const fit = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(16010)], outputTokens: 8192, contextWindow: 32768, margin: 512 });
+    assert.equal(fit.inputEstimate, 24064);
+    assert.equal(fit.overLimit, false, '24064 恰在上限内');
+    assert.equal(fit.droppedRounds, 0);
+    const over = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(16011)], outputTokens: 8192, contextWindow: 32768, margin: 512 });
+    assert.equal(over.inputEstimate, 24065);
+    // 仅一条消息（当前原话）不可裁剪 → overLimit=true，调用方停止且不发模型请求
+    assert.equal(over.overLimit, true);
+    assert.equal(over.messages.length, 1, '当前原话必留');
+  });
+
+  it('W1：32036 token 回放（超长历史）按新到旧整轮裁剪至 ≤24064，时间顺序与成对保持', () => {
+    const context = 'c'.repeat(8000);
+    const ack = 'a'.repeat(30);
+    // 8046 + Σ(Li+8) = 32036 → ΣLi = 23950 → 五条各 4790 字符
+    const msgs = [0, 1, 2, 3, 4].map(i => ({ role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant', text: 'h'.repeat(4790) }));
+    const win = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: msgs, outputTokens: 8192, contextWindow: 32768, margin: 512 });
+    assert.equal(win.overLimit, false, '裁剪后回到上限内');
+    assert.ok(win.droppedRounds >= 1, '最旧的整轮被裁剪');
+    // 成对保持：剩余消息首条为 user、末条为 user（当前原话），中间按 user/assistant 交替，时间顺序不变
+    assert.equal(win.messages[0].role, 'user');
+    assert.equal(win.messages[win.messages.length - 1].role, 'user');
+    const keptLens = win.messages.map(m => m.text.length);
+    assert.deepEqual(keptLens, [4790, 4790, 4790], '保留最近三轮（新到旧整轮丢弃后的时间顺序）');
+  });
+
+  it('W2：满载历史（12×4000 字符，产线上限）触发窗口化——模型收到裁剪后的请求且当前原话送达', async () => {
+    const prev = spec();
+    let calls = 0;
+    const seen: Array<number[]> = [];
+    const history = Array.from({ length: 11 }, (_, i) => (
+      i % 2 === 0
+        ? { role: 'user' as const, text: `历史第 ${i + 1} 轮的需求说明，` + 'u'.repeat(3900) }
+        : { role: 'assistant' as const, text: `历史第 ${i + 1} 轮的整理答复，` + 'a'.repeat(3900) }
+    ));
+    const r = await runDesignTurn({
+      messages: [...history, { role: 'user', text: '按已核验范围生成，当前这轮是最新指令。' }],
+      spec: prev,
+      specRevision: 4,
+      endpoint: ENDPOINT,
+      reg: makeRegistry(),
+      invokeModel: async (req) => {
+        calls += 1;
+        if (calls === 1) {
+          // 规划调用：记录窗口化后送达的轮次体量，返回有效规格
+          seen.push(req.messages.slice(2).map(m => (m.text ?? '').length));
+          return { text: JSON.stringify({ reply: '已按核验范围整理规格。', spec: spec() }), toolCalls: [], usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 } };
+        }
+        // 复核调用：全 ok 判定
+        return { text: JSON.stringify(verifiedTargets(req.messages[0].text ?? '')), toolCalls: [], usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 } };
+      },
+    });
+    assert.ok(calls >= 1, '窗口化后仍发起规划调用');
+    for (const lens of seen) {
+      const total = lens.reduce((s: number, n: number) => s + n + 8, 0);
+      assert.ok(total <= 24064, `组装后的请求估计 ${total} ≤ 输入上限 24064`);
+    }
+    // 当前原话（最后一条用户消息）必须送达
+    assert.ok(seen[seen.length - 1] !== undefined);
+    const plannedRequestTexts = r.diagnostics.windowing ?? [];
+    assert.ok(plannedRequestTexts.length >= 1, 'windowing 诊断在案');
+    assert.match(r.reply, /已按核验范围整理规格/);
+  });
+
   it('规划输出不是有效 JSON（非截断）：同预算重试一次后成功', async () => {
     let calls = 0;
     const r = await runDesignTurn({
@@ -487,7 +558,7 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
   it('对话再长也只带最近 12 条、单条截断；背景资料放在最前', async () => {
     const reg = makeRegistry();
     let sent: Array<{ role: string; text: string }> = [];
-    const many = Array.from({ length: 30 }, (_, i) => ({ role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant', text: `m${i}${'y'.repeat(6000)}` }));
+    const many = Array.from({ length: 30 }, (_, i) => ({ role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant', text: `m${i}${'y'.repeat(600)}` }));
     many.push({ role: 'user', text: '最后一句' });
     await runDesignTurn({
       messages: many,

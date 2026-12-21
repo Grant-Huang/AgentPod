@@ -42,6 +42,13 @@ export interface DesignCorrectionFeedback {
   retainedScope: string[];
 }
 
+export interface DesignTurnWindowingRecord {
+  droppedRounds: number;
+  inputEstimate: number;
+  outputBudget: number;
+  overLimit: boolean;
+}
+
 export interface DesignTurnDiagnostics {
   specRevision: number;
   instructionDelivered: boolean;
@@ -56,6 +63,8 @@ export interface DesignTurnDiagnostics {
   candidateShape: SpecShape | null;
   returnedShape: SpecShape;
   readbackDiff: boolean;
+  /** AP-293-W1：每次规划调用的窗口组装记录（脱敏计数，不含原文） */
+  windowing?: DesignTurnWindowingRecord[];
 }
 
 export function specShape(spec: DesktopDesignSpec): SpecShape {
