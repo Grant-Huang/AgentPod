@@ -216,3 +216,9 @@ MOM-MCP 已有只读世界通道（`--world-read-only`）与业务读工具。�
 已知需要服务端先解决的点：现有 `read_events` 的 `after` 参数上限为 10000，长运行会读不到；协议层应由服务端用自己的续读方式解决，对客户端保持不透明游标。
 
 **实现状态**：MOM-MCP 已实现本协议并合并（[Grant-Huang/MOM-MCP#271](https://github.com/Grant-Huang/MOM-MCP/pull/271)）。`mes` 业务域的标准入口是 MOM-MCP 的统一子命令 `mes-world`，写法见 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §8.3a。运行在服务端启动时绑定并校验，协议里没有运行编号；事件游标的 10000 上限已在服务端内部绕开。
+
+### MOM 查询兼容边界
+
+- 查询返回 `INVALID_CURSOR` 时，桌面返回 HTTP 409。丢弃已拼接分页，重新读取首页。订阅仍使用 `CURSOR_EXPIRED`。
+- `array` 参数仅支持一维字符串列表，最多 64 项，每项最长 64 个 UTF-16 码元，不支持 enum、from 或嵌套。阶段名称的业务有效性由来源判断。
+- 仅当字段明确声明 `nullable: true` 且 `null_means` 以“，键省略”结尾时，允许该键在后续窗口消失。其余已观察字段继续检查结构变化。

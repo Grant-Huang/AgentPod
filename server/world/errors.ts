@@ -13,6 +13,7 @@ export type WorldErrorCode =
   /** 世界未声明该能力（如 read_only 世界调用 Subscribe） */
   | 'UNSUPPORTED_CAPABILITY'
   /** 游标过期：重新 Observe 取新游标 */
+  | 'INVALID_CURSOR'
   | 'CURSOR_EXPIRED'
   /** 来源不可用（进程退出、超时、网络失败） */
   | 'WORLD_UNAVAILABLE'

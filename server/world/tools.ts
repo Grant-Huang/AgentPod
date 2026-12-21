@@ -264,7 +264,7 @@ export function capQueryData(
 }
 
 /** 解析 world_query 的参数：优先 arguments_json（字符串），兼容部分模型直接给 arguments 对象。失败返回固定文案，不回显输入。 */
-function parseQueryArguments(args: Record<string, unknown>): { ok: true; value: Record<string, string | number | boolean> } | { ok: false } {
+function parseQueryArguments(args: Record<string, unknown>): { ok: true; value: Record<string, string | number | boolean | string[]> } | { ok: false } {
   let raw: unknown = args.arguments_json ?? args.arguments;
   if (raw === undefined || raw === null || raw === '') return { ok: true, value: {} };
   if (typeof raw === 'string') {
@@ -276,7 +276,7 @@ function parseQueryArguments(args: Record<string, unknown>): { ok: true; value: 
     }
   }
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return { ok: false };
-  return { ok: true, value: raw as Record<string, string | number | boolean> };
+  return { ok: true, value: raw as Record<string, string | number | boolean | string[]> };
 }
 
 

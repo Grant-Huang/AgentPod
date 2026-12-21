@@ -46,7 +46,7 @@ export interface ActionSpec {
 export type OperationKind = 'observe' | 'subscribe' | 'write' | 'query';
 
 /** query 参数的类型：第一版只有标量（docs/WORLD_CARD_V1_2.md §4.1）；日期窗口等待定。 */
-export type QueryParamType = 'string' | 'integer' | 'number' | 'boolean';
+export type QueryParamType = 'string' | 'integer' | 'number' | 'boolean' | 'array';
 
 /**
  * query 操作的一个参数。故意不用完整的 JSON Schema：没有 $ref、没有正则、没有嵌套对象，
@@ -284,7 +284,7 @@ export interface SubscribeResult {
 /** 调用一项 query 操作：operation 是卡片里 query 操作的 id；arguments 只能是它声明过的参数。 */
 export interface QueryRequest {
   operation: string;
-  arguments: Record<string, string | number | boolean>;
+  arguments: Record<string, string | number | boolean | string[]>;
 }
 
 export interface QueryResult {

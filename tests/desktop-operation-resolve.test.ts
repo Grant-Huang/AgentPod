@@ -76,6 +76,15 @@ const specOf = (bindings: unknown[], extra: Record<string, unknown> = {}) => ({
 const bind = (operationId: string, worldId = 'mom-mgr') => ({ worldId, operationId, label: 'x', reason: '看工单流转' });
 
 describe('normalizeSpec：规格阶段对账', () => {
+  it('保留阶段筛选到区块，拒绝无效数组以免静默扩大查询范围', () => {
+    const plan = (value_add_stages: unknown) => normalizeSpec(specOf([
+      { ...bind(FLOW), arguments: { value_add_stages } },
+    ]), [world(CARD_IDS)]);
+    const spec = plan(['processing']);
+    assert.deepEqual(spec.bindings[0].arguments, { value_add_stages: ['processing'] });
+    assert.deepEqual(spec.blocks?.[0].arguments, spec.bindings[0].arguments);
+    assert.throws(() => plan([1]), /查询列表参数/);
+  });
   it('裸名被改成卡片里的完整 ID，并如实写进假设', () => {
     const spec = normalizeSpec(specOf([bind('read_work_order_flow')]), [world(CARD_IDS)]);
     assert.deepEqual(spec.bindings.map((b) => b.operationId), [FLOW]);
@@ -163,6 +172,15 @@ const manifestWith = (operationId: string) => ({
 });
 
 describe('verifyAndNormalizeManifest：运行态用的 operationId 对得上卡片', () => {
+  it('保留阶段筛选到区块，拒绝无效数组以免静默扩大查询范围', () => {
+    const plan = (value_add_stages: unknown) => normalizeSpec(specOf([
+      { ...bind(FLOW), arguments: { value_add_stages } },
+    ]), [world(CARD_IDS)]);
+    const spec = plan(['processing']);
+    assert.deepEqual(spec.bindings[0].arguments, { value_add_stages: ['processing'] });
+    assert.deepEqual(spec.blocks?.[0].arguments, spec.bindings[0].arguments);
+    assert.throws(() => plan([1]), /查询列表参数/);
+  });
   it('裸名被改成完整 ID；页面调用用的绑定 id 不变；有一条说明', async () => {
     const { manifest, warnings } = await verifyAndNormalizeManifest(manifestWith('read_work_order_flow'), makeRegistry([]));
     assert.equal(manifest.operations[0].operationId, FLOW);

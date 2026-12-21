@@ -36,7 +36,7 @@ export interface DesktopDesignSpec {
   /** 指标与口径 */
   metrics: string[];
   /** 计划绑定的世界操作（已由服务端核对确实存在） */
-  bindings: Array<{ worldId: string; operationId: string; label: string; reason: string; arguments?: Record<string, string | number | boolean> }>;
+  bindings: Array<{ worldId: string; operationId: string; label: string; reason: string; arguments?: Record<string, string | number | boolean | string[]> }>;
   /** 必需业务区块：每块声明来源、操作、字段路径、类型与聚合规则，由宿主按真实回包校验并渲染（#255） */
   blocks: DesktopRequiredBlock[];
   /** 确认按钮带回的范围凭证，服务端重新核验。 */

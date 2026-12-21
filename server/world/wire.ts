@@ -63,6 +63,9 @@ export function unwrap(raw: unknown, tool: string): Record<string, any> {
   if (!isObj(raw)) return bad(`${tool} 返回不是对象`);
   if (raw.ok === false) {
     const code = ERROR_CODES.find((c) => c === raw.code);
+    if (tool === WORLD_PROTOCOL_TOOLS.query && raw.code === 'INVALID_CURSOR') {
+      throw new WorldError('INVALID_CURSOR', '分页游标已失效，请丢弃已读分页并从第一页重新读取');
+    }
     if (!code) return bad(`${tool} 返回了未知错误码`);
     // 不转发服务端的 message
     throw new WorldError(code, `世界服务拒绝请求（${code}）`);
