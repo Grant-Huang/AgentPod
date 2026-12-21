@@ -1198,6 +1198,8 @@ export interface RunInfo {
 }
 
 export interface CompareExperiment {
+  planning?: import('./evaluation.ts').Planning;
+  pastReviews?: AbJudgeReport[];
   id: string;
   createdAt: string;
   /** 运行方式；缺省视为同时运行、工具结果共用（旧实验） */
@@ -1295,6 +1297,7 @@ export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
 
 /** 评审维度 id（见 server/judge.ts 的 AB_JUDGE_RUBRIC，权重合计 100） */
 export type JudgeDimensionId =
+  | `${'A'|'B'|'C'|'D'|'E'|'F'|'G'|'I'|'X'}${number}`
   | 'factuality'
   | 'grounding'
   | 'completeness'
@@ -1305,6 +1308,7 @@ export type JudgeDimensionId =
 
 /** 送给评审模型的"单侧"材料：最终输出 + 过程日志 */
 export interface AbJudgeSideInput {
+  artifactIds?:string[];
   /** 展示用模型名（只用于报告回显；发给评审模型的是匿名的"组合 A/B"，避免品牌偏见） */
   modelName?: string;
   content: string;
@@ -1394,6 +1398,12 @@ export interface AbJudgePositionCheck {
 }
 
 export interface AbJudgeReport {
+  contract?: import('./evaluation.ts').Contract;
+  recommendation?: import('./evaluation.ts').Contract;
+  confirmedAt?:string;
+  firstUsage?:TokenUsage;
+  swapUsage?:TokenUsage;
+  unranked?:string;
   /** 实验的运行方式（披露用：串行时的先后顺序、工具结果是否共用）；旧报告没有 */
   run?: RunInfo;
   /** 加权总分（0–100，由服务端按权重重算，不采信模型自报） */

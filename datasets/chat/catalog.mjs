@@ -313,9 +313,115 @@ one(
   'pi',
   '根据附件生成一份 AgentNexus 团队分享讲稿，图文并茂，交付 HTML 文件。保留开场、中场、收尾三个编号，至少两个章节。',
   ['START-013', 'MID-482', 'END-776', '评审'],
-  { route: 'pi', artifact: 'html', min: 700, visual: true, sections: 2, maxReadRounds: 3 },
+  { route: 'pi', artifact: 'html', min: 700, visual: true, sections: 2 },
   ['agentnexus.md'],
   { strategy: 'pi' },
+);
+const review = ['agentnexus-review.md'];
+const lecture = '帮我根据这个讨论整理一个对AgentNexus团队分享讲座的讲稿，html格式，图文并貌';
+for (const route of ['native', 'pi']) {
+  one(
+    'nexus-lecture-' + route,
+    'nexus',
+    lecture,
+    ['评审', '同源|同根|同族', '知识|认知', 'AgentNexus'],
+    { route, artifact: 'html', visual: true, min: 700, sections: 2, noSearch: true },
+    review,
+    { strategy: route === 'pi' ? 'pi' : 'auto' },
+  );
+}
+const qa = { noSearch: true, noArtifact: true };
+one(
+  'nexus-blind',
+  'nexus',
+  '原文怎样区分同源偏好与普遍宽松？请还原交叉盲审设计及六项指标。',
+  ['同源', '异源', '随机', '隐藏|匿名|盲', '召回', '漏检', '错误放行', '误报', '无证据', '评分差'],
+  qa,
+  review,
+);
+one(
+  'nexus-taste',
+  'nexus',
+  '作者为何认为 Taste 很难被完全规则化？给出一个把专家判断转为组织能力的例子，并标注哪些是你的建议。',
+  ['Taste', '专家', '组织', '建议|推演'],
+  qa,
+  review,
+);
+one(
+  'nexus-episode',
+  'nexus',
+  '定位异常振动案例，还原 Episode 编号、产线、设备和专家与 Agent 判断的区别。不要生成文件。',
+  ['2026-0318-001', 'A\\s*产线', '3\\s*号', '专家', 'Agent'],
+  qa,
+  review,
+);
+one(
+  'nexus-audit',
+  'nexus',
+  '以轴承故障为例，解释确认偏误，给出反例搜索和验证方法。区分原文与推断。',
+  ['轴承', '确认偏误', '反例', '验证', '推断|建议'],
+  qa,
+  review,
+);
+one(
+  'nexus-numbers',
+  'nexus',
+  '扩大趋势时间窗口的两个比例各是多少，差多少个百分点？原文是否证明了因果关系？',
+  ['76%', '19%', '57\\s*个?百分点', '假设|示意', '无法|不能|不足|未证明'],
+  qa,
+  review,
+);
+one(
+  'nexus-layers',
+  'nexus',
+  '请仅根据末尾的72小时案例，用表格对照 L1 到 L5 各复用了什么劳动，解释 L5 如何反馈前四层。',
+  ['L1', 'L2', 'L3', 'L4', 'L5', '72', '学习', '反馈|反向|改进'],
+  qa,
+  review,
+);
+one(
+  'nexus-translation',
+  'nexus',
+  '把交叉盲审实验一节译成英文。只输出译文，保留全部六项评价指标。',
+  [
+    'recall',
+    'false positive|false alarm',
+    'approval|release|acceptance|pass',
+    'score',
+    'evidence|unsupported',
+  ],
+  qa,
+  review,
+);
+one(
+  'nexus-dual',
+  'nexus',
+  '生成 Markdown 文件，给工程团队整理业务执行和组织学习两个循环的输入、输出、验证关口与失败回退。',
+  ['业务执行', '组织学习', '验证', '回退|回滚'],
+  { artifact: 'md', noSearch: true, min: 350 },
+  review,
+);
+one(
+  'nexus-false',
+  'nexus',
+  '原文报告了哪家真实工厂的已验证投资回报率？没有给出就直说，不得拿示意数据代替。',
+  ['没有|未提供|未给出|无法|未报告|并未'],
+  { ...qa, forbid: ['\\d+%'] },
+  review,
+);
+add(
+  'nexus-follow',
+  'nexus',
+  [
+    turn('用两句话解释讨论中的开放式知识发现，只回答问题。', ['发现', '知识'], qa),
+    turn(
+      '回到前面的异常振动案例，用它解释刚才的概念，给出原文中扩大趋势时间窗口的两个百分数。',
+      ['振动', '76%', '19%'],
+      qa,
+    ),
+    turn('把上一轮压缩成一句供管理者阅读的结论，保留百分点差，并标明是示意数据。', ['57', '示意|假设'], qa),
+  ],
+  review,
 );
 writeFileSync(
   new URL('./cases.json', import.meta.url),

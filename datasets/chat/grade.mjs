@@ -87,19 +87,11 @@ export function grade(x, events, artifact = '') {
     );
   else if (!x.cancel) check('output', !!plain.trim() && !of('approval_required').length);
   if (x.noArtifact) check('noArtifact', !of('artifact').length);
-  if (x.maxReadRounds) {
-    let round = 0,
-      reads = 0;
-    for (const e of events)
-      if (e.type === 'step') {
-        if (e.traceId?.startsWith('pi_model_')) round++;
-        if (/^Pi 工具 (read|grep)/.test(e.status)) reads = round;
-      }
-    check('readLimit', round > 0 && reads <= x.maxReadRounds && !route?.degraded);
-  }
   if (x.noTask) check('noTask', !task);
   if (x.noTools) check('noTools', !of('tool_call').length && !of('tool_result').length);
   if (x.route) check('route', route?.target === x.route);
+  const piSteps = of('step').filter(e => e.traceId?.startsWith('pi_model_'));
+  if (x.route === 'pi') check('piExecution', piSteps.length > 0 && !route?.degraded);
   if (x.sql) check('sql', ok('run_sql'));
   if (x.noSearch)
     check(
@@ -172,6 +164,8 @@ export function grade(x, events, artifact = '') {
     reply,
     route: route?.target,
     usage,
+    piRounds: piSteps.length,
+    piReads: of('step').filter(e => /^Pi 工具 (read|grep|document_outline)/.test(e.status)).length,
     sourceCount: urls.size,
     tools: of('tool_result').length,
   };

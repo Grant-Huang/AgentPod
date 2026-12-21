@@ -1,3 +1,4 @@
+import {originalScores} from '../shared/evaluation';
 /**
  * 评审报告的展示（纯展示，无状态）：弹窗与实验卡共用，保证两处看到的报告一致。
  * 不含"填入偏好"之类的操作——那是弹窗/调用方自己的事。
@@ -68,8 +69,9 @@ export function JudgeReportView({
   modelAName: string;
   modelBName: string;
 }) {
-  const winnerText =
-    report.winner === 'tie' ? '两侧接近（平局）' : `组合 ${report.winner.toUpperCase()} 更优`;
+  const scores=report.contract&&report.recommendation?originalScores(report.recommendation,report.contract,report.dimensions):undefined;
+  const winnerText = report.unranked??(
+    report.winner === 'tie' ? '两侧接近（平局）' : `组合 ${report.winner.toUpperCase()} 更优`);
   return (
     <div className="space-y-4">
               {report.positionCheck && report.mode !== 'perspective' && (
@@ -122,6 +124,12 @@ export function JudgeReportView({
                     {report.usage ? ` · ${report.usage.totalTokens.toLocaleString()} tokens` : ''}
                   </div>
                 </div>
+                {report.contract&&<details className="text-xs space-y-2">
+                  <summary>已确认的评测方案 · {report.confirmedAt?.slice(0,10)} · 正评 {report.firstUsage?.totalTokens??'未知'} / 换位 {report.swapUsage?.totalTokens??'—'} Token</summary>
+                  <p>{report.contract.goal}</p>
+                  {report.contract.items.map(r=><p key={r.id}>{r.label}（{r.weight}%） {r.rule}</p>)}
+                  {scores?<p>按原推荐权重复算 A {scores[0]} / B {scores[1]}，最终 A {report.totalA} / B {report.totalB}</p>:<p>细则变化或评分缺失，不复算原方案。</p>}
+                </details>}
                 {report.run && (
                   <div className="text-[11px] text-slate-500" data-testid="judge-run-info">
                     运行方式：{describeRunInfo(report.run)}

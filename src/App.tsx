@@ -1,3 +1,4 @@
+import {defaultContract,validateContract,type Planning} from './shared/evaluation';
 import { WatchPanel } from './components/WatchPanel';
 import { CorrectionAction } from './components/CorrectionAction';
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -343,6 +344,7 @@ function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
           }),
           compareExperiments: s.compareExperiments?.map((e) => ({
             ...e,
+            planning:e.planning ? {...e.planning,preferences:{...e.planning.preferences,automatic:false},status:e.planning.status==='pending'?'paused':e.planning.status} : undefined,
             responseA: { ...e.responseA, isStreaming: false },
             responseB: { ...e.responseB, isStreaming: false },
           })),
@@ -2515,6 +2517,35 @@ export default function App() {
    * 两侧用各自还原出的真实设置并发运行；结果写进一张新的实验卡。
    * 每个实验独立（不带历史），所以没有"两侧各自的多轮对话"这回事。
    */
+  const planRequests=useRef(new Map<string,AbortController>());
+  const editPlanning=(sid:string,id:string,p:Planning)=>updateSession(sid,s=>({...s,compareExperiments:s.compareExperiments?.map(e=>e.id===id?{...e,planning:p}:e)}),false);
+  const requestPlanning=async(sid:string,exp:CompareExperiment)=>{
+    const previous=exp.planning;
+    if(!previous||planRequests.current.has(exp.id))return;
+    const ctrl=new AbortController();
+    planRequests.current.set(exp.id,ctrl);
+    const p:Planning={...previous,status:'pending',preferences:{...previous.preferences,automatic:false}};
+    editPlanning(sid,exp.id,p);
+    const prompt=composePrompt(exp.userMessage.content,resolveSide(exp.spec,'a').promptAddition);
+    const other=composePrompt(exp.userMessage.content,resolveSide(exp.spec,'b').promptAddition);
+    const history=p.original?[...(p.history??[]),p.original]:p.history;
+    try{
+      const res=await fetch('/api/ab/plan',{method:'POST',headers:{'Content-Type':'application/json'},signal:ctrl.signal,
+        body:JSON.stringify({prompt,promptB:prompt!==other?other:undefined,docIds:p.docs,focus:[...(p.preferences.priorities??[]),p.preferences.focus].filter(Boolean).join('、'),endpoint:p.preferences.endpoint??settings.lightweight})});
+      if(!res.ok)throw Error('规划请求失败');
+      const data=await res.json();
+      const original=validateContract(data.contract);
+      if(!ctrl.signal.aborted)editPlanning(sid,exp.id,{...p,status:'ready',history,key:data.key,original,draft:original,fallback:data.fallback,
+        attempts:data.usage?[...(p.attempts??[]),data.usage]:p.attempts});
+    }catch{
+      if(ctrl.signal.aborted)editPlanning(sid,exp.id,{...p,status:'paused'});
+      else{
+        const original=defaultContract(prompt);
+        editPlanning(sid,exp.id,{...p,status:'ready',key:undefined,original,draft:original,history,fallback:'规划请求失败，使用本地量表'});
+      }
+    }finally{planRequests.current.delete(exp.id)}
+  };
+
   const sendExperimentToSession = async (session: ChatSession, draft: ExperimentDraft, promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed || isStreaming) return;
@@ -2536,6 +2567,7 @@ export default function App() {
       ...session.documents.map((d) => ({ name: d.fileName, kind: 'document' as const, detail: `${d.charCount} 字` })),
     ];
 
+    if(draft.evaluation?.mode==='template'&&!draft.evaluation.template){setBannerError('请先选择评测模板');return}
     const expId = `exp_${Date.now()}`;
     const userMessage: ChatMessage = {
       id: `u_${Date.now()}`,
@@ -2561,7 +2593,11 @@ export default function App() {
     // 运行方式在发送这一刻决定并记进实验卡：串行时当场随机先后，之后评审与建议都按它披露
     const run: RunInfo = buildRunInfo(draft.run ?? DEFAULT_RUN_OPTIONS);
     const waitingSide = run.mode === 'serial' && run.order ? run.order[1] : undefined;
+    const preferences={...draft.evaluation,endpoint:draft.evaluation?.endpoint??settings.lightweight};
+    const template=preferences.mode==='template'?preferences.template:undefined;
     const experiment: CompareExperiment = {
+      planning:{preferences,docs:enterpriseAssets==='none'?[]:session.documents.map(d=>d.docId),original:template,draft:template,
+        status:preferences.mode==='off'?'off':template?'ready':preferences.mode==='manual'?'paused':'pending'},
       id: expId,
       createdAt: new Date().toISOString(),
       run,
@@ -2582,6 +2618,8 @@ export default function App() {
 
     const targetSessionId = session.id;
     updateSession(targetSessionId, (s) => ({ ...s, compareExperiments: [...(s.compareExperiments || []), experiment] }));
+
+    if(experiment.planning?.status==='pending')void requestPlanning(targetSessionId,experiment);
 
     // 实验进行中不可停止（两侧都要有完整结果才有对比意义）；控制器仅用于内部清理
     const controller = new AbortController();
@@ -2729,7 +2767,12 @@ export default function App() {
   const runExperimentJudge = async (sessionId: string, expId: string, opts: JudgeRunOptions) => {
     const session = sessions.find((s) => s.id === sessionId);
     const exp = session?.compareExperiments?.find((e) => e.id === expId);
-    if (!session || !exp || judgeAbortRef.current.has(expId)) return;
+    if (!session || !exp || judgeAbortRef.current.has(expId)||exp.responseA.isStreaming||exp.responseB.isStreaming) return;
+    const planning=exp.planning;
+    if(planning && planning.status!=='ready')return;
+    const contract=planning&&opts.mode==='quality'?validateContract(planning.draft):undefined;
+    const at=new Date().toISOString();
+    if(planning)editPlanning(sessionId,expId,{...planning,confirmed:contract,at,preferences:{...planning.preferences,automatic:false}});
 
     const sideA = resolveSide(exp.spec, 'a');
     const sideB = resolveSide(exp.spec, 'b');
@@ -2749,6 +2792,7 @@ export default function App() {
         signal: ac.signal,
         body: JSON.stringify({
           endpoint: opts.endpoint,
+          contract,confirmed:!!contract,docIds:planning?.docs,sourceKey:planning?.key,
           userPrompt: promptA,
           // 两侧提示不同（提示词变量 / 整体配置带追加）时一并送给评审模型
           userPromptB: promptB !== promptA ? promptB : undefined,
@@ -2758,13 +2802,15 @@ export default function App() {
           run: exp.run,
           sideA: buildSideInput(exp.responseA, exp.durationMsA, exp.responseA.activeModel || sideA.settings.lightweight.modelId, sideA.settings),
           sideB: buildSideInput(exp.responseB, exp.durationMsB, exp.responseB.activeModel || sideB.settings.lightweight.modelId, sideB.settings),
-          hasLoadedContext: Boolean(session.workbook) || session.documents.length > 0,
+          hasLoadedContext: Boolean(session.workbook) || (planning?.docs.length??session.documents.length)>0,
           swapCheck: opts.swapCheck,
         }),
       });
       const data = await res.json();
       if (!res.ok) throw new Error(data.error || '评审失败');
       const report = data.report as AbJudgeReport;
+      report.recommendation=contract?planning?.original:undefined;
+      report.confirmedAt=at;
       const metrics = {
         a: computeSideMetrics(exp.responseA, exp.durationMsA),
         b: computeSideMetrics(exp.responseB, exp.durationMsB),
@@ -2782,7 +2828,7 @@ export default function App() {
         sessionId,
         (s) => ({
           ...s,
-          compareExperiments: (s.compareExperiments || []).map((e) => (e.id === expId ? { ...e, judge: report, advice } : e)),
+          compareExperiments: (s.compareExperiments || []).map((e) => (e.id === expId ? { ...e,pastReviews:e.judge?[...(e.pastReviews??[]),e.judge]:e.pastReviews, judge: report, advice:report.unranked?undefined:advice } : e)),
         }),
         false
       );
@@ -4141,6 +4187,9 @@ export default function App() {
                     judging={judgingIds.has(exp.id)}
                     judgeError={judgeErrors[exp.id]}
                     onJudge={(opts) => activeSession && void runExperimentJudge(activeSession.id, exp.id, opts)}
+                    onPlanEdit={p=>activeSession&&editPlanning(activeSession.id,exp.id,p)}
+                    onReplan={()=>activeSession&&void requestPlanning(activeSession.id,exp)}
+                    onStopPlan={()=>planRequests.current.get(exp.id)?.abort()}
                     onCancelJudge={() => judgeAbortRef.current.get(exp.id)?.abort()}
                     onAdopt={(side) => activeSession && handleAdoptSide(activeSession, exp.id, side)}
                     onReuse={() => {

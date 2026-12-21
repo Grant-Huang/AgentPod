@@ -1,7 +1,11 @@
 import path from 'node:path';
 
 // Only coalesce successful bounded reads that remain visible. A later write invalidates the index.
-export function documentContext(phase: () => 'prepare' | 'write' | 'finish', compactReads = true) {
+export function documentContext(
+  phase: () => 'prepare' | 'write' | 'finish',
+  compactReads = true,
+  feedback?: () => string,
+) {
   const ranges = new Map<string, { path: string; first: number; last: number }>();
   function range(input: any) {
     if (typeof input?.path !== 'string') return;
@@ -19,9 +23,7 @@ export function documentContext(phase: () => 'prepare' | 'write' | 'finish', com
   }
   return (pi: any) => {
     pi.on('tool_call', (ev: any) => {
-      if (phase() !== 'prepare' && !['write', 'edit'].includes(ev.toolName))
-        return { block: true, reason: '准备预算已用完。请立即写入成果并说明资料缺口。' };
-      if (['write', 'edit', 'bash'].includes(ev.toolName)) ranges.clear();
+      if (['file_append', 'write', 'edit', 'bash'].includes(ev.toolName)) ranges.clear();
       if (ev.toolName !== 'read') return;
       const r = range(ev.input);
       if (r && [...ranges.values()].some((a) => a.path === r.path && a.first <= r.first && a.last >= r.last))
@@ -39,10 +41,12 @@ export function documentContext(phase: () => 'prepare' | 'write' | 'finish', com
         .reverse()
         .map((m) => {
           if (m.role === 'assistant' && Array.isArray(m.content)) {
+            if (m.stopReason === 'length' && !m.content.some((c: any) => c.type === 'toolCall'))
+              return { ...m, content: [{ type: 'text', text: '上轮输出被截断，详见实际文件。' }] };
             return {
               ...m,
               content: m.content.map((c: any) => {
-                if (c.type !== 'toolCall' || !['write', 'edit'].includes(c.name)) return c;
+                if (c.type !== 'toolCall' || !['file_append', 'write', 'edit'].includes(c.name)) return c;
                 const size = JSON.stringify(c.arguments || {}).length;
                 if (size <= 512) return c;
                 return {
@@ -59,7 +63,7 @@ export function documentContext(phase: () => 'prepare' | 'write' | 'finish', com
             !compactReads ||
             m.role !== 'toolResult' ||
             m.isError ||
-            !['read', 'grep', 'find', 'ls'].includes(m.toolName)
+            !['read', 'grep', 'find', 'ls', 'document_outline'].includes(m.toolName)
           )
             return m;
           if (m.content.some((c: any) => c.type !== 'text')) return m;
@@ -72,11 +76,13 @@ export function documentContext(phase: () => 'prepare' | 'write' | 'finish', com
         })
         .reverse();
       for (const id of ranges.keys()) if (!visible.has(id)) ranges.delete(id);
-      const last = compact.at(-1);
-      if (phase() !== 'prepare' && last?.role === 'toolResult') {
-        const text = phase() === 'finish' ? '立即收尾并结束。' : '现在写入文件，不再搜集资料。';
-        compact[compact.length - 1] = { ...last, content: [...last.content, { type: 'text', text }] };
-      }
+      // Project a transient reminder only, never persist stale counters in the transcript.
+      if (feedback)
+        compact.push({
+          role: 'user',
+          timestamp: Date.now(),
+          content: [{ type: 'text', text: '【运行状态】' + feedback() }],
+        });
       return { messages: compact };
     });
   };

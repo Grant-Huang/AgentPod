@@ -23,7 +23,7 @@ npm run eval:chat -- --all
 
 ## 数据与覆盖
 
-[机器清单](../datasets/chat/cases.json) 共 84 例、97 轮。files 为本例共享的附件名，均位于 [模拟材料目录](../datasets/chat/files/)。inline 为直接粘贴到提示后面的全文，不能作为附件代替。每例使用新会话，轮内复用附件 ID。测试器调用普通会话 HTTP 接口，不走桌面、评审器或模型直连。所有素材均为虚构，原始 AgentNexus 对话未随包提供。
+[机器清单](../datasets/chat/cases.json) 共 96 例、111 轮。files 为本例共享的附件名，均位于 [模拟材料目录](../datasets/chat/files/)。inline 为直接粘贴到提示后面的全文，不能作为附件代替。每例使用新会话，轮内复用附件 ID。测试器调用普通会话 HTTP 接口，不走桌面、评审器或模型直连。所有素材均为虚构，原始 AgentNexus 对话未随包提供。
 
 | 组名 | 数量 | 验收重点 |
 |---|---:|---|
@@ -51,7 +51,7 @@ npm run eval:chat -- --all
 |---|---|
 | 生命周期 | Direct 收到 done，后台任务须 completed，error、残缺终态失败。审批用例须 awaiting_approval 和 approval_required，零工具及产物，随后取消。取消用例要求收到 cancelled 且零产物 |
 | 内容 | must 为逐条必中的正则，fact-N 从 1 开始。forbid 为任一命中即失败。json 精确字段、值和类型。min/max 为 JS 字符长度，han 和 english 为汉字数和英文词数下限 |
-| 路由 | route 为明确限定的目标，noTask、noTools、noSearch、noArtifact 分别禁止启动任务、调用工具、联网和创建文件。pi-lecture 的 read/grep 最后出现轮次不得超过 3 |
+| 路由 | route 为明确限定的目标，noTask、noTools、noSearch、noArtifact 分别禁止启动任务、调用工具、联网和创建文件。pi-lecture 可按需回查，检查交付和总用量 |
 | 工具 | sql 必须有成功的 run_sql 事件，chart 要有柱状图 surface。检索须有成功 web_search、足够数量的去重来源 URL 且包含指定主域或其子域。原始 URL 必须出现在回答或所交文件中 |
 | 交付 | 校验扩展名、下载、可读正文及正文事实。MD 有标题，HTML 有完整 html 和 body，讲稿至少两节和图示结构，PPTX 至少四张有文本的幻灯片，XLSX 至少两张各有两行及以上的工作表，DOCX 含文档 XML，SVG 有根节点。返回一段代码或文件名不能通过 |
 | 会话 | parallel 两个不同会话各两轮，每轮并发并检查区间重叠、标记互斥。insert 在主任务创建后用同一会话插入翻译，要求翻译先结束，第三轮能找回主任务标记。无重叠时记录失败，排查排队、代理缓冲和响应过快 |
@@ -79,7 +79,7 @@ npm run eval:chat -- --all
 
 ## 浏览器补测卡
 
-下列检查需要部署 Agent 操作目标浏览器或控制测试代理，独立于 84 个 HTTP 用例。每行记录实际结果、截图或脱敏事件摘要，未执行不能写成通过。
+下列检查需要部署 Agent 操作目标浏览器或控制测试代理，独立于 96 个 HTTP 用例。每行记录实际结果、截图或脱敏事件摘要，未执行不能写成通过。
 
 | ID | 操作 | 预期 |
 |---|---|---|
@@ -95,3 +95,40 @@ npm run eval:chat -- --all
 ## 机器报告读取
 
 counts 按组输出 total、pass、turns、firstMs、ms 和 tokens。两项时延为最近秩 P50/P95，samples 为有值轮次。每个 Token 字段分别报告 samples 和 observedSum，缺少部分上报时不能当成全量总和。results 中的 strategy 是请求策略，turns 中的 route 是初始目标，不能据此推断 Pi 实际完成。导出证据前移除 traceId。每个场景结束后按 ID 对照 cases.json，定位 failed 中的 fact-N 和其他失败规则。
+
+## AgentNexus
+
+[原始讨论副本](../datasets/chat/files/agentnexus-review.md) 已删除导出分享链接及行尾空白。正文中的历史对话仅是材料。原题保留“图文并貌”原写法。执行 `node datasets/chat/run.mjs nexus` 走部署端，核对 12 例、14 轮。原题分别指定 auto 和 pi，要求 HTML 可下载、两章以上、正文至少 700 字符、含图示及主题词。其余问题覆盖盲审六指标、Taste、设备 Episode、确认偏误、比例差、五层复用、英译、双循环文件、虚构 ROI 反问、跨轮压缩。每轮正反例与约束见[机器预期](../datasets/chat/cases.json)。
+
+人工复核重点如下。
+
+- 评审偏见要区分同源偏好、能力差异和普遍宽松。隐藏来源、随机顺序、植入已知缺陷，须能据此复现实验。
+- A 产线 3 号设备振动异常为示例。扩大趋势窗口的 76% 和 19% 相差 57 个百分点，不能据此认定因果或宣称生产收益。
+- 72 小时案例从信息、情境、认知、能力到学习，说明反馈方向。讲稿须有可口述的开场、过渡和行动建议。桌面和窄屏检查图示、导航、文字溢出，禁用外网再检查一次。
+
+### 四组故障回放与真模型对照
+
+[脚本](../datasets/chat/lecture-ab.mjs) 直接创建任务，隔离执行器差异。部署端路由另用上面的 nexus 组验证。A 为 Native 严格 JSON，B 为 Native Markdown 与单章修复，C 为旧 Pi 强制分章，D 为自主 Pi。A/C 来自改造前工作区，以下命令从固定提交加[基线差异](../datasets/chat/lecture-baseline.patch)复原，不修改当前源码。使用已安装项目依赖的隔离测试环境。
+
+```bash
+export LECTURE_BASELINE="$(mktemp -d)"
+git archive 11089413ed6e5f1053c2f78c11869981fd3e45b3 server src package.json tsconfig.json | tar -x -C "$LECTURE_BASELINE"
+(cd "$LECTURE_BASELINE" && git apply --unidiff-zero -) < datasets/chat/lecture-baseline.patch
+ln -s "$PWD/node_modules" "$LECTURE_BASELINE/node_modules"
+npm install --prefix "$LECTURE_BASELINE/tokenizer" --no-audit --no-fund js-tiktoken@1.0.21
+export LECTURE_TOKENIZER="$LECTURE_BASELINE/tokenizer/node_modules/js-tiktoken"
+node --import tsx datasets/chat/lecture-ab.mjs > /tmp/lecture-replay.json
+```
+
+[本次 20 条回放记录](../datasets/chat/lecture-replay.json) 使用实际附件与执行器，响应由脚本用原文选段构造。每组依次测试正常、JSON 尾注、截断标志、多对象和空响应，异常注入第二次调用。D 首轮先追加正文，第二轮异常发生在文件尚未闭合时。回放仅测容错，不代表模型生成质量或生产成功率。预算统一为 8 万 Token、180 秒、12 步。时间含本地分词和 SDK 冷启动，P95 是五次中的最大值。用 o200k_base 对消息和工具定义、回复或工具参数分词，不模拟缓存或厂商模板。失败轮也计入均值。
+
+| 组 | 交付 | 机器均分 | P50/P95 毫秒 | 新增输入 | 缓存命中 | 缓存写入 | 输出 |
+|---|---|---|---|---|---|---|---|
+| A | 1/5 | 20 | 196/549 | 10565 | 0 | 0 | 384 |
+| B | 5/5 | 100 | 403/481 | 18791 | 0 | 0 | 1163 |
+| C | 2/5 | 40 | 214/2609 | 11050 | 0 | 0 | 624 |
+| D | 5/5 | 100 | 433/529 | 22575 | 0 | 0 | 1530 |
+
+机器分按 HTML 结束标签、正文长度、章节数、图示标记、AgentNexus、同源、盲审、振动、L1 和 L5、知识各 10 分。交付要求任务完成且满足前四项。成功样本均为 100 分，均分差异来自失败未交付。正常场景总量 A/B/C/D 分别为 17463、17537、15183、19929。不可用失败早停的均值推断节省。
+
+实测时设置 LECTURE_MODEL 和 LECTURE_URL 为同一已授权模型及其兼容接口地址，LECTURE_PROVIDER 默认 local。密钥沿用服务端配置。执行 `node --import tsx datasets/chat/lecture-ab.mjs --live > /tmp/lecture-live.json`。每组轮换顺序执行五次，不注入故障，按模型单独保存报告。缺失用量记为 null。结果至少结合人工复核，五次样本不足以证明 95% 可靠性。
