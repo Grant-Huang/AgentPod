@@ -7,7 +7,9 @@ import {
   Download,
   LayoutDashboard,
   Loader2,
+  Maximize2,
   MessageSquare,
+  Minimize2,
   Paintbrush,
   RefreshCw,
   Sparkles,
@@ -37,6 +39,9 @@ import { HeaderToast } from './HeaderToast';
 import type { DesktopEntryDecision } from '../shared/desktopEntry';
 
 interface DesktopWorkspaceProps {
+  /** 完整全屏：不画顶部标签栏（左侧栏由 App 按同一状态隐藏） */
+  fullscreen: boolean;
+  onFullscreenChange: (next: boolean) => void;
   allDesktops: DesktopSummary[];
   openTabs: DesktopTabState[];
   activeTabId: string | null;
@@ -103,6 +108,8 @@ interface DesktopWorkspaceProps {
 }
 
 export function DesktopWorkspace({
+  fullscreen,
+  onFullscreenChange,
   allDesktops,
   openTabs,
   activeTabId,
@@ -189,6 +196,17 @@ export function DesktopWorkspace({
 
   const canvasContainerRef = useRef<HTMLDivElement | null>(null);
 
+  // 全屏时按 Esc 退出。焦点在沙箱 iframe 内时按键到不了宿主，所以右上角另有常显的收起图标。
+  // 输入法组字中的 Esc 只是取消候选词，不能当作退出
+  useEffect(() => {
+    if (!fullscreen) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !e.isComposing && !e.defaultPrevented) onFullscreenChange(false);
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [fullscreen, onFullscreenChange]);
+
   // 切换桌面时重置局部临时横幅
   useEffect(() => {
     setNavPick(null);
@@ -261,16 +279,25 @@ export function DesktopWorkspace({
     URL.revokeObjectURL(url);
   };
 
+  const hideTabBar = fullscreen && Boolean(activeDesktop);
+  const headerToast = (
+    <HeaderToast
+      message={loadFailure ? { type: 'err', text: `${loadFailure.error}（追踪编号：${loadFailure.traceId}）` }
+        : bannerMsg ? { type: 'err', text: bannerMsg } : null}
+      onClose={() => setBannerMsg(null)}
+      testId="desktop-header-toast"
+    />
+  );
+
   return (
     <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
-      {/* 顶部多标签页栏（h-12 与左侧边栏第一行高度对齐） */}
+      {/* 顶部多标签页栏（h-12 与左侧边栏第一行高度对齐）。
+          全屏且桌面已就绪时换成零高容器：错误提示仍能浮出；桌面加载中则保留整行 */}
+      {hideTabBar ? (
+        <div className="relative h-0 shrink-0">{headerToast}</div>
+      ) : (
       <div className="relative h-12 shrink-0 px-3 border-b border-slate-200 bg-slate-50/70 flex items-center justify-between gap-2">
-        <HeaderToast
-          message={loadFailure ? { type: 'err', text: `${loadFailure.error}（追踪编号：${loadFailure.traceId}）` }
-            : bannerMsg ? { type: 'err', text: bannerMsg } : null}
-          onClose={() => setBannerMsg(null)}
-          testId="desktop-header-toast"
-        />
+        {headerToast}
         <div className="flex items-center gap-1.5 min-w-0 flex-1 overflow-x-auto no-scrollbar">
           {collapsedSidebarPeek && (
             <div className="flex items-center shrink-0 pr-2 border-r border-slate-200">
@@ -332,7 +359,36 @@ export function DesktopWorkspace({
           })}
 
         </div>
+        {/* 固定在标签栏最右侧（不随标签横向滚动）；设计会话有自己的预览全屏，这里不显示 */}
+        {activeTab && activeTab.kind !== 'design' && activeDesktop && (
+          <button
+            type="button"
+            onClick={() => onFullscreenChange(true)}
+            title="全屏（隐藏侧栏和标签栏）"
+            aria-label="全屏显示桌面"
+            data-testid="desktop-enter-fullscreen"
+            className="w-7 h-7 shrink-0 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white inline-flex items-center justify-center"
+          >
+            <Maximize2 className="w-4 h-4" strokeWidth={1.5} />
+          </button>
+        )}
       </div>
+      )}
+
+      {/* 全屏后，标签栏里的全屏图标变为浮在右上角的收起图标。
+          放在这里而不是副顶栏内，查看源码、切换桌面等状态下位置都不变 */}
+      {hideTabBar && (
+        <button
+          type="button"
+          onClick={() => onFullscreenChange(false)}
+          title="退出全屏（Esc）"
+          aria-label="退出全屏"
+          data-testid="desktop-exit-fullscreen"
+          className="absolute top-2 right-2 z-30 w-7 h-7 rounded-md border border-slate-200 bg-white/95 text-slate-600 shadow-md hover:text-slate-900 hover:bg-white inline-flex items-center justify-center"
+        >
+          <Minimize2 className="w-4 h-4" strokeWidth={1.5} />
+        </button>
+      )}
 
       {/* 主体：设计会话视图 / 无标签占位 / 加载 / 桌面画布 + 浮动桌面会话 */}
       {activeTab?.kind === 'design' && activeDesignSession ? (
@@ -394,7 +450,7 @@ export function DesktopWorkspace({
       ) : (
         <div className="flex-1 flex flex-col min-h-0">
           {/* 桌面副顶栏：来源/as_of、刷新、重新设计、源码查看、浮动会话开关 */}
-          <div className="shrink-0 px-4 py-2 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs">
+          <div className={`shrink-0 pl-4 ${hideTabBar ? 'pr-12' : 'pr-4'} py-2 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs`}>
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
                 {DESKTOP_CATEGORY_LABELS[activeDesktop.category]}

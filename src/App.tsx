@@ -998,9 +998,7 @@ export default function App() {
       return SIDEBAR_DEFAULT_WIDTH;
     }
   });
-  const sidebarPreferenceLockedRef = useRef(false);
   useEffect(() => {
-    if (sidebarPreferenceLockedRef.current) return;
     try {
       localStorage.setItem(SIDEBAR_OPEN_STORAGE_KEY, sidebarOpen ? '1' : '0');
       localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, String(sidebarWidth));
@@ -3796,24 +3794,15 @@ export default function App() {
     if (desktopEntryDecision.kind === 'run') enterDefaultDesktopOrCreate();
   }, [sidebarMode, activeDesktopTabId, desktopEntryDecision, enterDefaultDesktopOrCreate]);
 
-  const sidebarBeforeDesktopRef = useRef<{ open: boolean; width: number } | null>(null);
-  const focusedRuntimeDesktop = sidebarMode === 'desktop' && Boolean(activeRuntimeDesktopId);
+  // 运行桌面的两档显示：默认保留左侧栏和顶部标签栏；点标签栏最右侧按钮才进入完整全屏。
+  // 全屏只决定“画不画”侧栏，不改 sidebarOpen / sidebarWidth，退出后用户原有偏好自然还在。
+  const [desktopFullscreenWanted, setDesktopFullscreen] = useState(false);
+  const runningDesktopShown = sidebarMode === 'desktop' && Boolean(activeRuntimeDesktopId);
+  const desktopFullscreen = desktopFullscreenWanted && runningDesktopShown;
+  // 离开运行桌面（回会话、切到设计标签、关掉最后一个标签）即退出，下次打开仍是默认档
   useEffect(() => {
-    if (focusedRuntimeDesktop) {
-      if (!sidebarBeforeDesktopRef.current) {
-        sidebarBeforeDesktopRef.current = { open: sidebarOpen, width: sidebarWidth };
-        sidebarPreferenceLockedRef.current = true;
-        setSidebarOpen(false);
-      }
-      return;
-    }
-    const saved = sidebarBeforeDesktopRef.current;
-    if (!saved) return;
-    sidebarBeforeDesktopRef.current = null;
-    setSidebarOpen(saved.open);
-    setSidebarWidth(saved.width);
-    sidebarPreferenceLockedRef.current = false;
-  }, [focusedRuntimeDesktop, sidebarOpen, sidebarWidth]);
+    if (!runningDesktopShown) setDesktopFullscreen(false);
+  }, [runningDesktopShown]);
 
   // 真实侧栏与“折叠后悬浮预览”共用同一组属性，避免两处重复
   const sidebarProps = {
@@ -3903,7 +3892,7 @@ export default function App() {
       />
 
       {/* Left Column: AgentPod Session History Rail */}
-      {sidebarOpen && (
+      {sidebarOpen && !desktopFullscreen && (
         <ChatHistorySidebar
           {...sidebarProps}
           width={sidebarWidth}
@@ -3911,12 +3900,14 @@ export default function App() {
         />
       )}
       {/* 侧栏与主会话区之间的分割线：拖拽调宽，点击折叠 / 展开 */}
-      <SidebarResizer
-        width={sidebarWidth}
-        open={sidebarOpen}
-        onResize={setSidebarWidth}
-        onToggle={() => setSidebarOpen((v) => !v)}
-      />
+      {!desktopFullscreen && (
+        <SidebarResizer
+          width={sidebarWidth}
+          open={sidebarOpen}
+          onResize={setSidebarWidth}
+          onToggle={() => setSidebarOpen((v) => !v)}
+        />
+      )}
 
       {sidebarMode==='desktop' && activeRuntimeDesktopId && draftCount>0 && <button className="fixed top-16 right-5 z-30 bg-white shadow rounded-lg px-3 py-2 text-sm" onClick={()=>setShowDraft(true)}>有 {draftCount} 项待加入</button>}
       {historyRequest!==null && <HistoryPicker sessions={sessions} off={historyOff} explicit={historyRequest||undefined}
@@ -3928,6 +3919,8 @@ export default function App() {
       {/* Right Column: Full-height Operations Desktop OR Conversation Workspace */}
       {sidebarMode === 'desktop' ? (
         <DesktopWorkspace
+          fullscreen={desktopFullscreen}
+          onFullscreenChange={setDesktopFullscreen}
           allDesktops={desktops}
           openTabs={openDesktopTabs}
           activeTabId={activeDesktopTabId}
