@@ -84,7 +84,7 @@ const QUERY_MAX_LENGTH_LIMIT = 4096;
 
 /** 所有版本都认识的操作类型；query 只在 card_version "1.2" 的卡片里才认识 */
 const OP_KINDS = ['observe', 'subscribe', 'write'];
-const QUERY_PARAM_TYPES = ['string', 'integer', 'number', 'boolean'];
+const QUERY_PARAM_TYPES = ['string', 'integer', 'number', 'boolean', 'array'];
 /** 数据契约标识：小写字母开头的名字 + @ + 版本号，例如 shift_capacity_snapshot@1 */
 const PRODUCES_RE = /^[a-z][a-z0-9_]{0,47}@[0-9]{1,3}$/;
 /** 参数名：标识符形状，不含空白和路径字符 */
@@ -227,6 +227,7 @@ function queryProblem(o: CardOperation): string | null {
     if (!isObj(p) || typeof p.name !== 'string' || !PARAM_NAME_RE.test(p.name) || RESERVED_PARAM_NAMES.includes(p.name)) return '参数名不合法';
     if (seen.has(p.name)) return '参数名重复';
     seen.add(p.name);
+    if (p.type === 'array' && (p.enum !== undefined || p.from !== undefined)) return '字符串数组不支持 enum 或 from';
     if (!QUERY_PARAM_TYPES.includes(p.type as string)) return '参数类型不支持';
     if (p.required !== undefined && typeof p.required !== 'boolean') return '参数 required 不合法';
     if (p.description !== undefined && (typeof p.description !== 'string' || p.description.length > 500)) return '参数说明不合法';

@@ -13,6 +13,11 @@ import { DEFAULT_QUERY_MAX_LENGTH } from './validate.ts';
 
 /** 每个（世界，来源纪元，操作，字段）最多记多少个引用值；超出时丢弃最早的 */
 export const MAX_REFERENCES_PER_FIELD = 1000;
+
+export function isQueryStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.length <= 64 &&
+    Array.from(value).every(item => typeof item === 'string' && item.length <= DEFAULT_QUERY_MAX_LENGTH);
+}
 /** 单个引用值的长度上限（与 string 参数的最大 max_length 一致） */
 const MAX_REFERENCE_LENGTH = 4096;
 
@@ -67,7 +72,7 @@ export function validateQueryArguments(
   op: CardOperation,
   args: unknown,
   ctx: { worldId: string; epoch: string; refs: ReferenceLedger },
-): Record<string, Scalar> {
+): Record<string, Scalar | string[]> {
   if (typeof args !== 'object' || args === null || Array.isArray(args)) return refusal('arguments 必须是对象');
   const given = args as Record<string, unknown>;
   const params = op.parameters ?? [];
@@ -76,7 +81,7 @@ export function validateQueryArguments(
     // 键名来自模型，不回显；只列卡片声明过的参数名（来自服务端卡片，名字格式已校验），让模型能自己改正
     if (!declared.has(k)) return refusal(`有未声明的参数；这项操作只接受：${[...declared].join('、') || '（无参数）'}`);
   }
-  const out: Record<string, Scalar> = {};
+  const out: Record<string, Scalar | string[]> = {};
   for (const p of params) {
     const v = given[p.name];
     if (v === undefined) {
@@ -96,6 +101,12 @@ export function validateQueryArguments(
         if (typeof v !== 'number' || !Number.isFinite(v)) refusal(`参数「${p.name}」必须是有限的数字`);
         checkBounds(p, v as number);
         break;
+      case 'array':
+        if (!isQueryStringArray(v)) {
+          return refusal(`参数「${p.name}」必须是最多 64 项的短字符串数组`);
+        }
+        out[p.name] = [...v];
+        continue;
       case 'boolean':
         if (typeof v !== 'boolean') refusal(`参数「${p.name}」必须是布尔值`);
         break;

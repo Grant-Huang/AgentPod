@@ -31,7 +31,7 @@ export interface DesktopRequiredBlock {
   /** 回包里的字段路径：命名查询以 `data.` 开头，Observe 以 `objects` 开头 */
   path: string;
   /** 读取时使用的实参：由服务端按已确认的绑定写入，页面和模型给的值一律忽略 */
-  arguments?: Record<string, string | number | boolean>;
+  arguments?: Record<string, string | number | boolean | string[]>;
   columns?: Array<{ key: string; label?: string }>;
   derived?: DesktopBlockDerived;
   /** 仅经用户明确确认的可选区块允许空状态，须写明原因 */

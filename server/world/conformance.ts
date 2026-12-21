@@ -36,13 +36,14 @@ const MAX_PAGES = 1000;
  * 给一个参数造一个"类型合法"的占位值（用于探测服务端的参数校验）。
  * 只用于被服务端拒绝或查无此物的探测，不代表任何真实业务值。
  */
-function placeholder(p: QueryParameter): string | number | boolean {
+function placeholder(p: QueryParameter): string | number | boolean | string[] {
+  if (p.type === 'array') return ['__probe__'];
   if (p.enum?.length) return p.enum[0];
   if (p.type === 'integer' || p.type === 'number') return Math.min(Math.max(1, p.minValue ?? 1), p.maxValue ?? Infinity);
   if (p.type === 'boolean') return true;
   return '__probe__'.slice(0, p.maxLength ?? DEFAULT_QUERY_MAX_LENGTH);
 }
-const requiredArgs = (op: CardOperation): Record<string, string | number | boolean> =>
+const requiredArgs = (op: CardOperation): Record<string, string | number | boolean | string[]> =>
   Object.fromEntries((op.parameters ?? []).filter((p) => p.required).map((p) => [p.name, placeholder(p)]));
 
 /** 协议允许的"拒绝"类错误码：这些都算服务端正确地拒绝了请求。 */
@@ -253,7 +254,7 @@ export async function runConformance(caller: McpToolCaller): Promise<Conformance
     const enabled = queries.filter((o) => o.status === 'enabled');
     const queryClient = client as McpWorldClient;
     /** 发一次 world.query，返回它抛出的错误码（成功返回 'OK'） */
-    const attempt = async (operation: string, args: Record<string, string | number | boolean>): Promise<string> => {
+    const attempt = async (operation: string, args: Record<string, string | number | boolean | string[]>): Promise<string> => {
       try {
         await queryClient.query({ operation, arguments: args });
         return 'OK';
@@ -289,7 +290,7 @@ export async function runConformance(caller: McpToolCaller): Promise<Conformance
       await check('C17', '服务端校验 query 参数（缺必填、多余、超长、枚举外）', async () => {
         const problems: string[] = [];
         let probes = 0;
-        const expectRefused = async (op: CardOperation, what: string, args: Record<string, string | number | boolean>) => {
+        const expectRefused = async (op: CardOperation, what: string, args: Record<string, string | number | boolean | string[]>) => {
           probes += 1;
           const r = await attempt(op.id, args);
           if (r !== 'INVALID_ARGUMENT') problems.push(`${op.id}：${what}，期望 INVALID_ARGUMENT，实际 ${r}`);

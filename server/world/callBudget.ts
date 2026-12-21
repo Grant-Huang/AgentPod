@@ -72,7 +72,7 @@ export function classifyWorldFailure(error: unknown): FailureKind {
   const code = error instanceof WorldError ? error.code : '';
   if (/HTTP 403/.test(message) || code === 'ACCESS_DENIED' || code === 'NOT_VISIBLE') return 'denied';
   if (/401|凭据|未授权/.test(message)) return 'auth';
-  if (code === 'INVALID_ARGUMENT' || code === 'UNSUPPORTED_CAPABILITY' || code === 'CURSOR_EXPIRED') return 'invalid';
+  if (code === 'INVALID_ARGUMENT' || code === 'UNSUPPORTED_CAPABILITY' || code === 'INVALID_CURSOR' || code === 'CURSOR_EXPIRED') return 'invalid';
   if (/HTTP 4(?!08|29)\d\d\b/.test(message)) return 'invalid';
   if (/429|限流|太多请求/.test(message)) return 'rate_limit';
   if (/超时|没有回应|已中止/.test(message)) return 'timeout';
@@ -318,14 +318,18 @@ export function noteOrCheckQueryFields(
   worldId: string,
   operation: string,
   version: string,
-  fields: Array<{ name: string }>,
+  fields: Array<{ name: string; nullable?: boolean; nullMeans?: string }>,
   data: Record<string, unknown>,
 ): void {
   if (Array.isArray(data.items) && data.items.length > MAX_READ_ROWS) {
     throw new WorldError('INVALID_SOURCE_RESPONSE', '读取结果超过本次行数上限');
   }
   if (Array.isArray(data.items) && data.items.length === 0) return;
-  const present = fields.filter((field) => readPath(data, field.name).found).map((field) => field.name);
+  // MOM 声明“键省略”的阶段统计随窗口变化。仅允许 null 的字段仍须保持结构稳定。
+  const present = fields
+    .filter((field) => !(field.nullable === true && typeof field.nullMeans === 'string' && field.nullMeans.endsWith('，键省略')))
+    .filter((field) => readPath(data, field.name).found)
+    .map((field) => field.name);
   const key = `${worldId}\0${operation}\0${version}`;
   const previous = observedFields.get(key);
   if (!previous) {

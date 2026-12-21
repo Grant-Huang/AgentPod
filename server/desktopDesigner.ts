@@ -51,6 +51,7 @@ import { matchesDesktopScope, reviewDesktopScope } from './desktopDataCheck.ts';
 import { resolveThinking } from './thinking.ts';
 import { getEffectiveEntries } from './meeting/glossary.ts';
 import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
+import { isQueryStringArray } from './world/queryGuard.ts';
 import type { WorldOverview, WorldRegistry } from './world/registry.ts';
 
 /** 提取前端与设计器可见的 World 能力摘要（绝不返回任何连接命令/URL/密钥） */
@@ -507,7 +508,10 @@ function validateBindings(
     }
     if (bindings.some((x) => x.worldId === worldId && x.operationId === operationId)) continue;
     const args = o.arguments && typeof o.arguments === 'object' && !Array.isArray(o.arguments)
-      ? Object.fromEntries(Object.entries(o.arguments).filter(([, v]) => ['string', 'number', 'boolean'].includes(typeof v)).slice(0, 32))
+      ? Object.fromEntries(Object.entries(o.arguments).filter(([, v]) => {
+          if (Array.isArray(v) && !isQueryStringArray(v)) throw new Error('查询列表参数需要最多 64 项短字符串');
+          return Array.isArray(v) || ['string', 'number', 'boolean'].includes(typeof v);
+        }).slice(0, 32))
       : {};
     bindings.push({ worldId, operationId, label: op.label || operationId, reason: clampText(o.reason),
       ...(Object.keys(args).length ? { arguments: args } : {}) });

@@ -592,9 +592,11 @@ export async function invokeManifestOperation(
     const sourceLabel = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : binding.worldId;
 
     if (binding.mode === 'query') {
-      const cleanArgs: Record<string, string | number | boolean> = {};
+      const cleanArgs: Record<string, string | number | boolean | string[]> = {};
       for (const [k, v] of Object.entries(rawParams)) {
-        if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') cleanArgs[k] = v;
+        if (Array.isArray(v)) cleanArgs[k] = v;
+        else if (typeof v === 'string' || typeof v === 'number' || typeof v === 'boolean') cleanArgs[k] = v;
+        else throw new WorldError('INVALID_ARGUMENT', '查询参数类型不支持');
       }
       const runKey = `${ledgerScope}:${req.runSessionId || 'default'}`;
       const r = await traceStage('desktop.world.query', () => reg.query(
@@ -669,7 +671,7 @@ export async function invokeManifestOperation(
     };
   } catch (e) {
     if (e instanceof WorldError) {
-      const httpStatus = e.code === 'ACCESS_DENIED' ? 403 : e.code === 'INVALID_ARGUMENT' ? 400 : 502;
+      const httpStatus = e.code === 'ACCESS_DENIED' ? 403 : e.code === 'INVALID_CURSOR' ? 409 : e.code === 'INVALID_ARGUMENT' ? 400 : 502;
       return { status: httpStatus, body: { ok: false, code: e.code, error: e.message } };
     }
     return { status: 500, body: { ok: false, code: 'WORLD_UNAVAILABLE', error: '世界调用失败' } };
