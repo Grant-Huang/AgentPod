@@ -1,0 +1,14 @@
+{
+  "id": "SPEC-025",
+  "metric": {
+    "nominal": 25,
+    "unit": "mm",
+    "tolerance": 0.04
+  },
+  "samples": [
+    24.95,
+    25.04,
+    25.05
+  ],
+  "includeBoundary": true
+}
