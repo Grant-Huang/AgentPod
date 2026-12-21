@@ -491,13 +491,14 @@ export class TaskManager {
     }
 
     const input = this.inputs.get(task.taskId)!;
+    if (run.tier === 'pi' && run.usage) run.piCost = estimatedCost(run.usage, input.settings.pi?.prices);
     const used = task.tokens - (input.attemptStartTokens ?? 0);
     if (input.checkpoint && ev.type === 'text_delta') {
       input.checkpoint.notes = ((input.checkpoint.notes || '') + ev.delta).slice(-3000);
     }
     if (ev.type === 'step_done' && usage) {
       if (input.checkpoint) this.schedulePersist();
-      const phase = input.checkpoint ? { prepare: '准备', write: '写作', finish: '收尾' }[deliveryPhase(used, task.budget.maxTokens)] : '';
+      const phase = input.checkpoint ? { prepare: '准备', write: '写作', finish: '收尾' }[ev.deliveryStage ?? deliveryPhase(used, task.budget.maxTokens)] : '';
       const breakdown = ev.traceId.startsWith('pi_model_') ? '' : '输入 ' + usage.promptTokens + ' · 输出 ' + usage.completionTokens;
       const pi = run.tier === 'pi' ? input.settings.pi : undefined;
       const cost = run.usage && estimatedCost(run.usage, pi?.prices);
@@ -505,7 +506,7 @@ export class TaskManager {
       const overCost = cost !== undefined && typeof cap === 'number' && cap > 0 && cost >= cap;
       if (overCost && !ctrl.signal.aborted) ctrl.abort(new TaskAbortedError('budget', 'Pi 预估费用预算耗尽（' + cost.toFixed(6) + '/' + cap + '）'));
       const over = used > task.budget.maxTokens || overCost;
-      ev = { ...ev, ok: over ? false : ev.ok,
+      ev = { ...ev, cumulativeUsage: this.taskUsage(task), ok: over ? false : ev.ok,
         detail: [ev.detail, breakdown, phase, cost === undefined ? '' : '预估费用 ' + cost.toFixed(6), overCost ? '费用预算耗尽' : over ? 'Token 预算耗尽' : '', '本次累计 ' + used + '/' + task.budget.maxTokens]
           .filter(Boolean).join(' · ') };
     }
@@ -593,11 +594,15 @@ export class TaskManager {
     this.schedulePersist();
   }
 
+  private taskUsage(task: TaskRecord) {
+    return task.runs.reduce((sum, r) => r.usage ? sumUsage(sum, r.usage) : sum,
+      this.inputs.get(task.taskId)?.directUsage);
+  }
+
   private pushUpdate(task: TaskRecord, detail?: string) {
     this.pushEvent(task, {
       type: 'task_update',
-      usage: task.runs.reduce((sum, r) => r.usage ? sumUsage(sum, r.usage) : sum,
-        this.inputs.get(task.taskId)?.directUsage),
+      usage: this.taskUsage(task),
       taskId: task.taskId,
       state: task.state,
       tier: task.tier,

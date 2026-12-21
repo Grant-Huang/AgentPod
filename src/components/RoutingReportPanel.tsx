@@ -118,7 +118,8 @@ export function RoutingReportPanel() {
       {!loading && !error && report && summary && (
         <>
           <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2 text-slate-700 tabular-nums">
-            <p>{report.total.toLocaleString()} 条记录 · 已结束 {summary.terminal} · 失败率 {rate(summary.failed, summary.terminal)} · 超时率 {rate(summary.timedOut, summary.terminal)} · 取消 {summary.cancelled}</p>
+            <p>{report.total.toLocaleString()} 条记录 · 已结束 {summary.terminal} · 失败率 {rate(summary.failed, summary.terminal)} · 超时率 {rate(summary.timedOut, summary.terminal)} · 取消 {summary.cancelled} · 澄清 {summary.clarifications ?? 0}</p>
+            <p>Pi 预估费用 {summary.piCost == null ? '—' : summary.piCost.toFixed(6)} · 有价格记录的任务 {summary.pricedRuns ?? 0} 条，仅在配置币种一致时可比较</p>
           </div>
           <div className="grid grid-cols-2 gap-2.5 sm:grid-cols-4" aria-label="阶段延迟">
             {routeLatencyKeys.map((stage) => {

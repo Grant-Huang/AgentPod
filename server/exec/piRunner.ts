@@ -176,7 +176,18 @@ export class PiRunner implements AgentRunner {
       const phase = () => deliveryPhase(task.tokens - (input.attemptStartTokens ?? 0), task.budget.maxTokens);
       const fileTask = docs.length > 0 && (output === 'html' || output === 'markdown') && !input.workbookId &&
         !/(编程|代码|运行|测试|脚本|python|bash|安装|构建)/i.test(input.prompt);
-      const documentExtension = documentContext(() => longDelivery ? phase() : 'prepare', docs.length > 0);
+      const bounded = Boolean(longDelivery && fileTask);
+      let writing = false;
+      let recovering = false;
+      let retries = 0;
+      if (bounded) source += '\n最多用三轮定点核对资料，每轮最多两次查询。不要在对话中展开讲稿或长篇计划。随后立即用 write 写入完整可用的首版文件，再用 edit 分段完善。';
+      const documentExtension = documentContext(() => longDelivery ?
+        (writing && phase() === 'prepare' ? 'write' : phase()) : 'prepare', docs.length > 0);
+      function startWriting() {
+        if (writing || !bounded) return;
+        writing = true;
+        session?.setActiveToolsByName(['write','edit']);
+      }
       const resourceLoader = new sdk.DefaultResourceLoader({
         cwd: sandbox.cwd,
         agentDir,
@@ -246,11 +257,14 @@ export class PiRunner implements AgentRunner {
       let modelStartedAt: number | undefined;
       session.subscribe((ev: any) => {
         try {
+          if (ev.type === 'auto_retry_start') retries++;
+          if (ev.type === 'turn_end' && bounded && ev.message?.stopReason === 'error') startWriting();
+          if (ev.type === 'turn_end' && bounded && (round >= 3 || phase() !== 'prepare' || step >= maxSteps - 2)) startWriting();
           if (ev.type === 'message_start' && ev.message?.role === 'assistant') {
             modelStartedAt = performance.now();
             modelTrace = 'pi_model_' + ctx.runId + '_' + (++round);
             emit({ type: 'step', traceId: modelTrace, phase: 'model', step: round, maxSteps,
-              modelId: endpoint.modelId, status: 'Pi 模型第 ' + round + ' 轮' });
+              modelId: endpoint.modelId, status: 'Pi 模型第 ' + round + ' 轮' + (recovering ? '（网络恢复）' : '') });
           } else if (ev.type === 'message_update' && ev.assistantMessageEvent?.type === 'text_delta') {
             emit({ type: 'text_delta', delta: ev.assistantMessageEvent.delta });
           } else if (ev.type === 'tool_execution_start') {
@@ -290,12 +304,13 @@ export class PiRunner implements AgentRunner {
                 traceId: open.traceId,
                 ok: !ev.isError,
                 detail: ev.isError ? `工具 ${ev.toolName} 返回错误 · ${errorText}` : `工具 ${ev.toolName} 完成`,
-                durationMs: ev.durationMs ?? performance.now() - open.at,
+                durationMs: Math.round(ev.durationMs ?? performance.now() - open.at),
               });
               openSteps.delete(ev.toolCallId);
             }
           } else if (ev.type === 'message_end' && ev.message?.role === 'assistant' && ev.message.usage) {
-            if (modelStartedAt !== undefined) recordStage('pi.model', modelStartedAt, 'ok');
+            const failed = ['error','aborted'].includes(ev.message.stopReason);
+            if (modelStartedAt !== undefined) recordStage('pi.model', modelStartedAt, failed ? 'error' : 'ok');
             // 每条 assistant 消息的用量记入任务 Token 计量（TaskManager 据此执行 Token 预算）
             const u = ev.message.usage;
             const usage: TokenUsage = {
@@ -307,12 +322,13 @@ export class PiRunner implements AgentRunner {
               totalTokens: u.totalTokens || (u.input || 0) + (u.output || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0),
             };
             if (usage.totalTokens) aggregate = sumUsage(aggregate, usage);
-            const failed = ['error','aborted'].includes(ev.message.stopReason);
             emit({ type: 'step_done', traceId: modelTrace, ok: !failed, usage,
-              detail: (failed ? '模型调用失败 · ' : '') + '新增输入 ' + (usage.newInputTokens ?? '—') + ' · 输出 ' + usage.completionTokens
+              deliveryStage: writing && phase() !== 'finish' ? 'write' : undefined,
+              detail: (failed ? '模型调用失败 · ' : '') + (recovering ? '网络中断，保留上下文恢复写作 · ' : '') + '新增输入 ' + (usage.newInputTokens ?? '—') + ' · 输出 ' + usage.completionTokens
                 + ' · 缓存读取 ' + (u.cacheRead ?? '—') + ' · 缓存写入 ' + (u.cacheWrite ?? '—'),
-              durationMs: modelStartedAt === undefined ? 0 : performance.now() - modelStartedAt });
+              durationMs: modelStartedAt === undefined ? 0 : Math.round(performance.now() - modelStartedAt) });
             modelStartedAt = undefined;
+            recovering = false;
           }
         } catch {
           /* 事件映射异常不得中断 Pi 运行 */
@@ -342,7 +358,20 @@ export class PiRunner implements AgentRunner {
       if (ctx.handoff) promptParts.push(`【上游路由与执行交接摘要】\n${ctx.handoff}`);
       const prompt = promptParts.join('\n\n');
       try {
-        await session.prompt(prompt + source);
+        try {
+          await session.prompt(prompt + source);
+          const last = session.messages.at(-1) as any;
+          if (bounded && last?.role === 'assistant' && last.stopReason === 'error') throw Error('Pi 模型调用失败：' + (last.errorMessage || 'unknown error'));
+        } catch (error) {
+          throwIfAborted(signal);
+          // No tool replay: continue the same sandbox once, only for transient transport failures.
+          if (!bounded || exceeded || retries >= maxRetries || step >= maxSteps ||
+              !/network[ _]error|ECONNRESET|ETIMEDOUT|fetch failed|socket hang up|connection reset/i.test(String(error))) throw error;
+          startWriting();
+          recovering = true;
+          settingsManager.setRetryEnabled(false);
+          await session.prompt('网络中断。根据已有摘录立即写入要求的文件，保留已有成果，不重复查询。');
+        }
       } finally {
         signal.removeEventListener('abort', onAbort);
       }

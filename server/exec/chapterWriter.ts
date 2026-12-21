@@ -46,6 +46,30 @@ function outline(data: any, plan: Plan): Draft {
     throw Error('大纲缺少标题、章节重复或章节数超出预算');
   return { title, outline: items, sections: [] };
 }
+// Never publish a partial chapter. The outline alone can be reconstructed without another call.
+function localOutline(plan: Plan, docs: UploadedDocumentContext[], prompt: string): Draft {
+  const lecture = /讲稿|讲座|演讲/.test(prompt);
+  const headings = lecture
+    ? ['开场与核心问题', '关键观点与案例', '实践建议与讨论']
+    : ['背景与问题', '分析与依据', '结论与建议'];
+  if (plan.maxChapters === 2) headings.splice(0, 2, '核心问题与分析');
+  const source = docs[0]?.fileName
+    .replace(/\.[^.]+$/, '')
+    .replace(/^ChatGPT-/, '')
+    .replace(/-\d{8}-\d{4}$/, '');
+  const topic = text(source || prompt, 70);
+  const title = topic + (lecture ? ' · 分享讲稿' : '');
+  const outline = headings.map((heading, i) => {
+    const fraction = (i + 0.5) / headings.length;
+    const pos = fraction * docs.length;
+    const index = Math.floor(pos);
+    const lines = docs[index]?.fullText.split('\n') ?? [];
+    const line = Math.floor((pos - index) * lines.length) + 1;
+    return { heading, focus: heading + '，围绕' + topic, doc: index + 1, line };
+  });
+  return { title, outline, sections: [] };
+}
+
 function body(data: any): Body {
   const paragraphs = strings(data.paragraphs, 12000);
   if (!paragraphs.length) throw Error('本章正文为空');
@@ -127,7 +151,13 @@ export async function writeChapters(p: {
   const { plan, prompt, docs, settings, emit, signal } = p;
   const endpoint = settings.lightweight;
   let step = 0;
-  const ask = async <T>(label: string, request: string, cap: number, validate: (o: any) => T): Promise<T> => {
+  const ask = async <T>(
+    label: string,
+    request: string,
+    cap: number,
+    validate: (o: any) => T,
+    recover?: () => T,
+  ): Promise<T> => {
     throwIfAborted(signal);
     if (p.remaining() < 500) throw new TaskAbortedError('budget', '章节生成预算耗尽');
     const traceId = 'chapter_' + Date.now() + '_' + ++step;
@@ -158,9 +188,29 @@ export async function writeChapters(p: {
       });
       usage = r.usage;
       p.record(usage);
-      if (r.finishReason === 'length') throw Error('章节响应被截断');
-      const value = validate(parse(r.text));
-      emit({ type: 'step_done', traceId, usage, durationMs: Date.now() - start, detail: label });
+      throwIfAborted(signal);
+      let value: T;
+      let detail = label;
+      try {
+        value = validate(parse(r.text));
+        if (r.finishReason === 'length') detail += ' · 达到输出上限，已校验完整结构';
+      } catch (error) {
+        if (!recover || !['length', 'stop', 'end_turn', undefined].includes(r.finishReason)) {
+          if (r.finishReason === 'length') throw Error('章节正文被截断，保留已完成章节');
+          throw error;
+        }
+        value = recover();
+        detail +=
+          (r.finishReason === 'length' ? ' · 大纲被截断' : ' · 大纲结构无效') + '，已使用本地分章计划';
+      }
+      emit({
+        type: 'step_done',
+        traceId,
+        usage,
+        deliveryStage: recover ? 'prepare' : 'write',
+        durationMs: Date.now() - start,
+        detail,
+      });
       throwIfAborted(signal);
       return value;
     } catch (e) {
@@ -186,7 +236,7 @@ export async function writeChapters(p: {
   if (!draft) {
     draft = await ask(
       '规划创作大纲',
-      '规划 2 到 ' +
+      '只列大纲，不写正文、讲词、说明或图示。标题不超过40字，每章目标不超过30字。规划 2 到 ' +
         plan.maxChapters +
         ' 章，全文约 ' +
         plan.words +
@@ -194,6 +244,7 @@ export async function writeChapters(p: {
         documentBrief(docs, 7500),
       1400,
       (o) => outline(o, plan),
+      () => localOutline(plan, docs, prompt),
     );
     p.save?.('chapters-v1\n' + JSON.stringify(draft));
   }

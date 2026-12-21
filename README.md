@@ -1,5 +1,9 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
+长文讲稿在大纲截断时可使用本地分章计划。Pi 处理普通长附件转 HTML 或 Markdown 时最多取材三轮，A/B 评测按轮显示累计 Token。
+
+Direct 支持缺项澄清、固定任务、工作流与自主探索分流。direct_plus 对部分复合请求额外判断。详见[路由决策与 A/B 回放](docs/DIRECT_FIRST_ARCHITECTURE.md)。
+
 A/B 评测可分别比较新增输入、缓存命中、缓存写入和模型输出。长附件生成讲稿时，Native 可先列大纲再分章写作，Pi 会缩短历史工具参数。Agent 设置中可填写 Pi 四类单价与单次费用上限。
 
 模型设置中的「高级调度与熔断参数」可配置任务和网关超时，按秒保存到当前浏览器。已有环境变量优先。详见[执行架构与长文档断点](docs/DIRECT_FIRST_ARCHITECTURE.md)。

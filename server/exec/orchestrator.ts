@@ -34,11 +34,12 @@ import { ConversationRegistry } from './conversations.ts';
 import { runDirect } from './direct.ts';
 import { assessRisk } from './guard.ts';
 import { getRouteLog, logRoute, patchRoute, ROUTE_LOG_LIMIT } from './routelog.ts';
-import { buildAck, buildHandoffSummary, checkDirectEscalation, fastRoute } from './router.ts';
+import { missingQuestion, planBudget, type Classification } from "./decision.ts";
+import { collectSignals, buildAck, buildHandoffSummary, checkDirectEscalation, fastRoute } from './router.ts';
 import { compactConversationHistory } from './contextCompaction.ts';
 import type { AgentRunner, ChatInput } from './runner.ts';
 import { getPiRunner, NativeRunner } from './runners.ts';
-import { taskFailureCode, TaskManager } from './tasks.ts';
+import { defaultBudget, taskFailureCode, TaskManager } from './tasks.ts';
 
 const nativeRunner = new NativeRunner();
 
@@ -136,7 +137,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const customSkillHit = !isolated && getEnabledSkills().some(
       (s) => !s.builtIn && s.triggers.some((t) => lower.includes(t.toLowerCase()))
     );
-    const dagHit = !isolated && Boolean(matchDagForPrompt(prompt, tables, docs));
+    const dagHit = !isolated && !p.settings.disableDag && Boolean(matchDagForPrompt(prompt, tables, docs));
 
     // ── 路由 ──
     const risk = assessRisk(prompt);
@@ -145,6 +146,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const worldsConfigured = !isolated && hasConfiguredWorlds();
     const routeContext = { documents: docs.length > 0, tables: tables.length > 0, worlds: worldsConfigured,
       customSkill: customSkillHit, dag: dagHit, comparison: p.comparison === true };
+    const ctx={prompt,tables,docs,customSkillHit,dagHit,worldsConfigured,hasHistory:!!(history.length||rollingSummary)};
+    const conflict=strategy==='direct_plus'&&risk.level!=='write'&&collectSignals(ctx).conflict&&prompt.length<=1000;
+    let model: Classification | undefined;
     const directMetrics = emptyRouteMetrics();
     let initialDecision: { initialRuleId?: RoutingRuleId; initialTarget?: RouteTarget } = {};
 
@@ -154,9 +158,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     } else {
       // auto 与 direct_plus 共用同一套收窄后的确定性路由：
       // 只有极简问候/普通问答/名词解释/短语翻译/短文摘要（且 ≤1000 字、无复杂词/无附件）才允许 Direct 直答。
-      const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit, worldsConfigured });
+      const fast = fastRoute(ctx);
       initialDecision = { initialRuleId: fast?.ruleId, initialTarget: fast?.target };
-      if (fast) routed = { ...fast, source: 'heuristic' };
+      if (fast && !conflict) routed = { ...fast, source: 'heuristic' };
       // 写操作风险：即便规则判为 complete，也不允许绕过审批；至少升到 native 并走审批
       if (risk.level === 'write' && (!routed || routed.target === 'complete')) {
         routed = { target: 'native', reason: risk.reason || '写操作需走执行与审批', source: 'heuristic', ruleId: 'write_guard' };
@@ -177,20 +181,26 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       directAttempted = true;
       const allowRoute = !routed;
       // 确定性安全兜底：即便绕过 fastRoute，超长或复杂请求也不允许 Direct 自行作答
-      const directGuard = checkDirectEscalation(prompt);
+      const question=routed?.ruleId==='clarify'?missingQuestion(ctx):undefined;
+      const directGuard = conflict || question ? null : checkDirectEscalation(prompt);
       if (directGuard) {
         routed = { target: 'native', reason: directGuard.reason, source: 'heuristic', ruleId: directGuard.ruleId };
       } else {
         let d;
         try {
-          d = await collectRouteMetrics(directMetrics, () => runDirect({
+          if(question){
+            emit({type:'text_delta',delta:question});
+            d={target:'complete' as const,modelCalls:0,firstOutputMs:Date.now()-t0,
+              text:question,decision:{task_type:'clarify' as const,reason:'缺少业务对象或必要材料',confidence:.5,needs_approval:false,budget_class:'XS' as const,text:question}};
+          } else d = await collectRouteMetrics(directMetrics, () => runDirect({
             prompt,
             history,
             rollingSummary,
             settings: p.settings,
             tables,
             docs,
-            allowRoute,
+            allowRoute,conflict,
+            capabilities:JSON.stringify({customSkillHit,dagHit,worldsConfigured,pi:getPiRunner().isAvailable(),conflict}),
             emit,
             startedAt: t0,
             signal: p.clientSignal,
@@ -208,16 +218,19 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
           d = null;
         }
         if (d) {
+          model=d.decision;
           modelCalls += d.modelCalls;
           if (d.usage) directUsage = sumUsage(directUsage, d.usage);
           firstOutputMs = d.firstOutputMs;
           if (d.target === 'complete') {
             const routeMs = Date.now() - t0;
-            const reason = routed?.reason || 'Direct 单次调用判定属于极简问题，直接回答';
+            const decision=planBudget(ctx,'complete','direct_model',[],model);
+            const completeRule=model?.task_type==='clarify'?'clarify':routed?.ruleId??'direct_model';
+            const reason = model?.reason || routed?.reason || 'Direct 单次调用判定属于极简问题，直接回答';
             const source: RouteSource = routed ? 'heuristic' : 'direct_model';
             emit({
               type: 'direct_route',
-              target: 'complete',
+              target: 'complete', decision,
               source,
               reason,
               routeMs,
@@ -229,7 +242,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
             logRoute({
               at: new Date(t0).toISOString(), traceId, conversationId, messageId, target: 'complete', source, reason,
               executionPath: ['direct'], outcome: 'completed', endedAt: new Date().toISOString(),
-              ruleVersion: ROUTING_RULE_VERSION, ruleId: routed?.ruleId ?? 'direct_model', context: routeContext, ...initialDecision, intent: 'general_qa',
+              ruleVersion: ROUTING_RULE_VERSION, ruleId: completeRule, decision, context: routeContext, ...initialDecision, intent: 'general_qa',
               metrics: directMetrics, executionMs: 0, queueMs: 0,
               routeMs, firstOutputMs, totalMs: Date.now() - t0, modelCalls, tokens: directUsage?.totalTokens || 0,
             });
@@ -237,9 +250,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
           }
           routed = {
             target: d.target,
-            reason: strategy === 'direct_plus'
+            reason: model?.reason ?? (strategy === 'direct_plus'
               ? `Direct 确认后转交 ${d.target === 'pi' ? 'Pi' : 'Native'} 执行`
-              : 'Direct 单次调用判定需要升级执行',
+              : 'Direct 单次调用判定需要升级执行'),
             source: 'direct_model',
             ruleId: 'direct_model',
           };
@@ -262,7 +275,12 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       degradeNote = 'Pi Agent 尚未接入或已被禁用，已降级为 Native Agent（强模型 + 满额步数）执行';
     }
 
-    const needApproval = risk.level === 'write';
+    const needApproval = risk.level === 'write'||!!model?.needs_approval;
+    const decision=planBudget(ctx,tier,routed!.ruleId,getRouteLog(500).reverse(),model);
+    decision.approval=needApproval;
+    const configured=defaultBudget(tier,inputSettings.maxSteps,inputSettings.pi,inputSettings.timeouts);
+    decision.ceiling=Math.min(configured.maxTokens,strategy==='pi'?configured.maxTokens:decision.ceiling??configured.maxTokens);
+    if(degradeNote||conflict)ack=undefined;
     ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps}) : `${ack}（后台执行中，你可以继续提问）`;
 
     const routeMs = Date.now() - t0;
@@ -271,7 +289,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     firstOutputMs ??= Date.now() - t0;
     emit({
       type: 'direct_route',
-      target,
+      target, decision,
       source: routed!.source,
       reason,
       routeMs,
@@ -306,7 +324,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       settings: inputSettings,
       contextConfig: p.contextConfig,
       enterpriseAssets: p.enterpriseAssets === 'none' ? 'none' : 'auto',
-      handoff,
+      handoff: handoff + "\n任务类型 "+decision.kind+"，交付格式 "+(decision.deliverable??"按用户要求")+"，Token 上限 "+decision.ceiling,
       rollingSummary,
     };
     const { task } = taskManager.create({
@@ -316,13 +334,14 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       prompt,
       tier,
       input,
+      budget:{maxTokens:decision.ceiling},
       approvalReason: needApproval ? risk.reason || '真实世界写操作' : undefined,
     });
     if (degradeNote) taskManager.get(task.taskId)?.audit.push({ at: new Date().toISOString(), actor: 'direct', action: 'pi_unavailable_degraded', detail: degradeNote });
 
     logRoute({
       at: new Date(t0).toISOString(), traceId, conversationId, messageId, taskId: task.taskId, target, source: routed!.source,
-      plannedTier: tier, executionPath: [...(directAttempted ? ['direct' as const] : []), ...task.runs.map((run) => run.tier)],
+      decision, plannedTier: tier, executionPath: [...(directAttempted ? ['direct' as const] : []), ...task.runs.map((run) => run.tier)],
       outcome: task.state,
       ruleVersion: ROUTING_RULE_VERSION, ruleId: routed!.ruleId, context: routeContext, ...initialDecision,
       transitions: [...(degradeNote ? ['pi_unavailable' as const] : []), ...(routed!.source === 'fallback' ? ['direct_failure' as const] : [])],
@@ -367,7 +386,10 @@ function updateTaskRoute(task: TaskRecord): void {
   }
   const executionMs = task.runs.reduce((sum, run) =>
     sum + (run.endedAt ? Math.max(0, Date.parse(run.endedAt) - Date.parse(run.startedAt)) : 0), 0);
+  const piRuns = task.runs.filter(run => run.tier === 'pi');
   patchRoute(task.taskId, {
+    piCost: piRuns.length && piRuns.every(run => run.piCost != null)
+      ? piRuns.reduce((total,run)=>total + run.piCost!,0) : undefined,
     executionPath: [...(entry.executionPath?.includes('direct') ? ['direct' as const] : []), ...task.runs.map((run) => run.tier)],
     outcome: task.state,
     endedAt: terminal ? task.updatedAt : undefined,

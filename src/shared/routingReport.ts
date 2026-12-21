@@ -1,7 +1,8 @@
 import type { RouteLogEntry } from './types.ts';
 
-export const ROUTING_RULE_VERSION = '3';
+export const ROUTING_RULE_VERSION = '4';
 export const ROUTING_RULES = {
+  clarify: '补充必要信息',
   complex: '复杂自主任务', custom_skill: '自定义技能', dag: '工作流',
   presentation: '演示文稿', svg: 'SVG 产物', world_query: '外部世界查询',
   web_search: '联网检索', agenda: '日程任务', document: '文档生成', analysis: '数据分析',
@@ -35,6 +36,9 @@ export type RouteLatencyKey = typeof routeLatencyKeys[number];
 export type RouteLatency = Record<RouteLatencyKey, { count: number; p50: number | null; p95: number | null }>;
 
 export interface RouteReportGroup {
+  piCost?: number;
+  pricedRuns?: number;
+  clarifications?: number;
   ruleVersion: string;
   ruleId: string;
   executionPath: string;

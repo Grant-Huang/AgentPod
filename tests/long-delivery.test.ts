@@ -60,10 +60,10 @@ it('交付格式优先于材料、历史、表格与图示，排除否定和概�
   assert.equal(deliveryPhase(90, 100), 'finish');
 });
 
-for (const mode of ['native', 'single', 'pi', 'resume'] as const)
+for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network'] as const)
   it(mode + ' 4400 行讨论交付 HTML', async (t) => {
-    const tier = mode === 'pi' ? 'pi' : 'native';
-    const chaptered = mode === 'native' || mode === 'resume';
+    const tier = mode === 'pi' || mode === 'network' ? 'pi' : 'native';
+    const chaptered = mode === 'native' || mode === 'resume' || mode === 'truncated';
     const doc = createManualDocumentContext(
       title,
       Array.from({ length: 4400 }, (_, i) =>
@@ -75,9 +75,26 @@ for (const mode of ['native', 'single', 'pi', 'resume'] as const)
       let raw = '';
       for await (const c of req) raw += c;
       const body = JSON.parse(raw);
-      const n = requests.push(body);
+      const index = requests.push(body);
+      if (mode === 'network' && index === 4) {
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        res.end(
+          'data: ' +
+            JSON.stringify({
+              choices: [{ index: 0, delta: { role: 'assistant' }, finish_reason: 'network_error' }],
+            }) +
+            '\n\ndata: [DONE]\n\n',
+        );
+        return;
+      }
+      const n = mode === 'network' && index > 4 ? index - 1 : index;
+      const cut = mode === 'truncated' && n === 1;
       const tokens = tier === 'pi' && n <= 3 ? 94000 : tier === 'native' && n === 1 ? 45000 : 30;
-      const usage = { prompt_tokens: tokens - 10, completion_tokens: 10, total_tokens: tokens };
+      const usage = cut
+        ? { prompt_tokens: 4764, completion_tokens: 1400, total_tokens: 6164 }
+        : mode === 'network'
+          ? { prompt_tokens: 7890, completion_tokens: 10, total_tokens: 7900 }
+          : { prompt_tokens: tokens - 10, completion_tokens: 10, total_tokens: tokens };
       if (chaptered) {
         const data =
           n === 1
@@ -99,7 +116,13 @@ for (const mode of ['native', 'single', 'pi', 'resume'] as const)
         res.end(
           JSON.stringify({
             choices: [
-              { message: { role: 'assistant', content: JSON.stringify(data) }, finish_reason: 'stop' },
+              {
+                message: {
+                  role: 'assistant',
+                  content: cut ? '{"title":"讲稿","outline":[{"heading":"评审' : JSON.stringify(data),
+                },
+                finish_reason: cut ? 'length' : 'stop',
+              },
             ],
             usage: { ...usage, prompt_tokens_details: { cached_tokens: 5, cache_write_tokens: 2 } },
           }),
@@ -202,7 +225,7 @@ for (const mode of ['native', 'single', 'pi', 'resume'] as const)
     assert.match(first, /评审偏见/);
     assert.ok(first.includes('知识资产终章'), '尾部材料未覆盖');
     if (chaptered) {
-      assert.equal(requests.length, mode === 'resume' ? 4 : 3);
+      assert.equal(requests.length, mode === 'resume' || mode === 'truncated' ? 4 : 3);
       const artifact = events.find((e) => e.type === 'artifact');
       assert.ok(artifact?.type === 'artifact');
       const raw = getStoredArtifact(artifact.artifact.artifactId)!.buffer.toString();
@@ -214,7 +237,11 @@ for (const mode of ['native', 'single', 'pi', 'resume'] as const)
       assert.equal(last?.usage?.cacheReadTokens, requests.length * 5);
       assert.equal(last?.usage?.cacheWriteTokens, requests.length * 2);
       assert.equal(last?.usage?.totalTokens, task.tokens);
-      assert.equal(last?.usage?.completionTokens, 10 * requests.length);
+      assert.equal(last?.usage?.completionTokens, 10 * requests.length + (mode === 'truncated' ? 1390 : 0));
+      if (mode === 'truncated') {
+        assert.equal(task.tokens, 6254);
+        assert.ok(events.some((e) => e.type === 'step_done' && e.detail?.includes('已使用本地分章计划')));
+      }
     }
     if (mode === 'single') {
       assert.equal(requests.length, 2);
@@ -222,6 +249,21 @@ for (const mode of ['native', 'single', 'pi', 'resume'] as const)
         requests[1].tools.map((t: any) => t.function.name),
         ['create_artifact'],
       );
+    }
+    if (mode === 'network') {
+      assert.equal(requests.length, 7);
+      assert.deepEqual(requests[3].tools.map((t: any) => t.function.name).sort(), ['edit', 'write']);
+      assert.deepEqual(requests[4].tools.map((t: any) => t.function.name).sort(), ['edit', 'write']);
+      assert.ok(task.tokens < 60000);
+      assert.ok(
+        events.some(
+          (e) => e.type === 'step_done' && e.deliveryStage === 'write' && !e.detail?.includes('准备'),
+        ),
+      );
+      assert.ok(
+        events.some((e) => e.type === 'step_done' && e.ok === false && e.traceId.startsWith('pi_model_')),
+      );
+      return;
     }
     if (tier === 'pi') {
       assert.equal(requests.length, 6);
