@@ -11,6 +11,7 @@ import type {
 
 /** 一次用户消息对应的执行输入（持久化以支持重试/恢复） */
 export interface ChatInput {
+  directUsage?: import('../../src/shared/types.ts').TokenUsage;
   /** Private task persistence only. */
   checkpoint?: { docs: import('../../src/shared/types.ts').UploadedDocumentContext[]; draft?: string; notes?: string };
   attemptStartTokens?: number;

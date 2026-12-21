@@ -1,5 +1,6 @@
+import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
-import { documentOutput, deliveryPhase } from './documentPlan.ts';
+import { documentOutput, deliveryPhase, writingPlan } from './documentPlan.ts';
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
@@ -200,9 +201,11 @@ export class TaskManager {
     };
     this.tasks.set(task.taskId, task);
     const input = { ...p.input };
-    if (input.enterpriseAssets !== 'none' && input.docIds?.length && documentOutput(input.prompt)) {
-      const docs = getDocumentContexts(input.docIds);
-      if (docs.reduce((n, d) => n + d.fullText.length, 0) > 14000) input.checkpoint = { docs };
+    if (input.enterpriseAssets !== 'none' && documentOutput(input.prompt)) {
+      const docs = getDocumentContexts(input.docIds ?? []);
+      if (docs.reduce((n, d) => n + d.fullText.length, 0) > 14000 ||
+          (p.tier === 'native' && writingPlan(input.prompt, docs, input.workbookId ? 1 : 0, input.settings.maxSteps)))
+        input.checkpoint = { docs };
     }
     this.inputs.set(task.taskId, input);
     this.events.set(task.taskId, []);
@@ -477,10 +480,12 @@ export class TaskManager {
     const usage =
       ev.type === 'route' || ev.type === 'step_done' || ev.type === 'tool_result' ? ev.usage : undefined;
     if (ev.type === 'done' && ev.usage) {
+      if (ev.usage.totalTokens >= run.tokens) run.usage = ev.usage;
       const delta = Math.max(0, ev.usage.totalTokens - run.tokens);
       run.tokens += delta;
       task.tokens += delta;
     } else if (usage?.totalTokens) {
+      run.usage = sumUsage(run.usage, usage);
       run.tokens += usage.totalTokens;
       task.tokens += usage.totalTokens;
     }
@@ -494,9 +499,14 @@ export class TaskManager {
       if (input.checkpoint) this.schedulePersist();
       const phase = input.checkpoint ? { prepare: '准备', write: '写作', finish: '收尾' }[deliveryPhase(used, task.budget.maxTokens)] : '';
       const breakdown = ev.traceId.startsWith('pi_model_') ? '' : '输入 ' + usage.promptTokens + ' · 输出 ' + usage.completionTokens;
-      const over = used > task.budget.maxTokens;
+      const pi = run.tier === 'pi' ? input.settings.pi : undefined;
+      const cost = run.usage && estimatedCost(run.usage, pi?.prices);
+      const cap = pi?.maxCost;
+      const overCost = cost !== undefined && typeof cap === 'number' && cap > 0 && cost >= cap;
+      if (overCost && !ctrl.signal.aborted) ctrl.abort(new TaskAbortedError('budget', 'Pi 预估费用预算耗尽（' + cost.toFixed(6) + '/' + cap + '）'));
+      const over = used > task.budget.maxTokens || overCost;
       ev = { ...ev, ok: over ? false : ev.ok,
-        detail: [ev.detail, breakdown, phase, over ? 'Token 预算耗尽' : '', '本次累计 ' + used + '/' + task.budget.maxTokens]
+        detail: [ev.detail, breakdown, phase, cost === undefined ? '' : '预估费用 ' + cost.toFixed(6), overCost ? '费用预算耗尽' : over ? 'Token 预算耗尽' : '', '本次累计 ' + used + '/' + task.budget.maxTokens]
           .filter(Boolean).join(' · ') };
     }
     if (task.routeMetrics) {
@@ -586,6 +596,8 @@ export class TaskManager {
   private pushUpdate(task: TaskRecord, detail?: string) {
     this.pushEvent(task, {
       type: 'task_update',
+      usage: task.runs.reduce((sum, r) => r.usage ? sumUsage(sum, r.usage) : sum,
+        this.inputs.get(task.taskId)?.directUsage),
       taskId: task.taskId,
       state: task.state,
       tier: task.tier,
@@ -632,6 +644,7 @@ export class TaskManager {
   }
 
   persistNow() {
+    if (this.persistTimer) { clearTimeout(this.persistTimer); this.persistTimer = null; }
     if (!this.file) return;
     try {
       const entries: PersistedEntry[] = this.list()

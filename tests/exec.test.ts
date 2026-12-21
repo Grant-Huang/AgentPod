@@ -422,7 +422,7 @@ describe('端到端（Direct → Complete / Native）', () => {
     const dr = events.find((e) => e.type === 'direct_route') as any;
     assert.equal(dr.target, 'native');
     assert.deepEqual(dr.executionPath, ['direct', 'native']);
-    assert.ok(dr.ack && dr.ack.includes('我来处理'));
+    assert.ok(dr.ack && dr.ack.includes('风险') && dr.ack.includes('应对建议'));
     assert.equal(calls, 1, '命中规则时不应额外浪费一次 Direct 模型调用');
     const created = events.find((e) => e.type === 'task_created') as TaskCreated;
     assert.equal(taskManager.get(created.task.taskId)!.state, 'completed');

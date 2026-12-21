@@ -50,6 +50,8 @@ export type PiThinkingOverride = 'auto' | 'off' | 'low' | 'medium' | 'high';
 
 /** Pi Agent 可在配置页面调整的关键参数 */
 export interface PiConfig {
+  prices?: import('./tokenUsage.ts').TokenPrices;
+  maxCost?: number;
   /** 思考强度：auto=按升级档模型能力声明，其余显式覆盖（主要对 Gemini 生效） */
   thinkingLevel: PiThinkingOverride;
   /** 工具调用步数上限（1–100，默认 50） */
@@ -110,18 +112,18 @@ export interface GatewaySettings {
 }
 
 export interface TokenUsage {
+  newInputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   promptTokens: number;
   completionTokens: number;
   totalTokens: number;
 }
 
-export interface ModelTokenRecord {
+export interface ModelTokenRecord extends TokenUsage {
   provider: ProviderId;
   modelId: string;
   tier: 'lightweight' | 'escalation';
-  promptTokens: number;
-  completionTokens: number;
-  totalTokens: number;
   calls: number;
 }
 
@@ -715,6 +717,7 @@ export interface ExecutionBudget {
 
 /** 一次 Agent Run（同一 Task 可因升级/重试产生多次 Run，各有独立 Run ID） */
 export interface AgentRunRecord {
+  usage?: TokenUsage;
   runId: string;
   tier: ExecutionTier;
   state: ExecutionState;
@@ -859,6 +862,7 @@ export type StreamEvent =
     }
   | {
       type: 'task_update';
+      usage?: TokenUsage;
       taskId: string;
       state: ExecutionState;
       tier: ExecutionTier;

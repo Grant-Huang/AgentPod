@@ -511,6 +511,7 @@ function reduceMessageCore(
       taskState: event.state,
       taskTier: event.tier,
       taskDetail: event.detail,
+      usage: event.usage ?? m.usage,
       isStreaming: terminal || event.state === 'awaiting_approval' ? false : true,
       liveStatus: terminal ? undefined : event.state === 'queued' || event.state === 'running' ? m.liveStatus || '后台任务执行中' : m.liveStatus,
       error:
@@ -541,7 +542,7 @@ function reduceMessageCore(
       escalated: event.escalated,
       activeProvider: event.activeProvider,
       activeModel: event.activeModel,
-      usage: event.usage,
+      usage: event.usage ?? m.usage,
       traces: taskPending ? m.traces : closeRunningTraces(m.traces, true),
     };
   }

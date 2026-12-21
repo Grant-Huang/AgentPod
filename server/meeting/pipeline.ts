@@ -1,3 +1,4 @@
+import { sumUsage } from '../../src/shared/tokenUsage.ts';
 /**
  * 会议纪要流水线（M1）：预处理 → 分片抽取 → 归并 → 视角渲染。
  *
@@ -70,16 +71,12 @@ export async function runMeetingMinutes(params: {
   const total: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const record = (endpoint: ModelEndpointConfig, tier: 'lightweight' | 'escalation', u?: TokenUsage) => {
     if (!u) return;
-    total.promptTokens += u.promptTokens || 0;
-    total.completionTokens += u.completionTokens || 0;
-    total.totalTokens += u.totalTokens || 0;
+    Object.assign(total, sumUsage(total, u));
     const key = `${endpoint.provider}:${endpoint.modelId}:${tier}`;
     const r =
       usageByTier.get(key) ||
       { provider: endpoint.provider, modelId: endpoint.modelId, tier, promptTokens: 0, completionTokens: 0, totalTokens: 0, calls: 0 };
-    r.promptTokens += u.promptTokens || 0;
-    r.completionTokens += u.completionTokens || 0;
-    r.totalTokens += u.totalTokens || 0;
+    Object.assign(r, sumUsage(r, u));
     r.calls += 1;
     usageByTier.set(key, r);
   };
@@ -185,9 +182,7 @@ export async function runMeetingMinutes(params: {
     const attempts = results.flatMap((result) => result.attempts.map(({ usage, ...attempt }) => {
       record(extractEndpoint, MEETING_EXTRACT_POLICY.tier, usage);
       if (usage) {
-        extractionUsage.promptTokens += usage.promptTokens;
-        extractionUsage.completionTokens += usage.completionTokens;
-        extractionUsage.totalTokens += usage.totalTokens;
+        Object.assign(extractionUsage, sumUsage(extractionUsage, usage));
       }
       return attempt;
     }));

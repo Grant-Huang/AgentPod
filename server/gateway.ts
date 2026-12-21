@@ -1,3 +1,4 @@
+import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { errorOutcome, recordStage, traceStage } from './observability.ts';
 import fs from 'fs';
@@ -1507,9 +1508,11 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     const usage: TokenUsage | undefined = um
       ? {
           promptTokens: um.promptTokenCount || 0,
-          completionTokens: um.candidatesTokenCount || 0,
+          completionTokens: (um.candidatesTokenCount || 0) + (um.thoughtsTokenCount || 0),
+          ...(um.cachedContentTokenCount == null ? {} : { cacheReadTokens: um.cachedContentTokenCount,
+            newInputTokens: Math.max(0, (um.promptTokenCount || 0) - um.cachedContentTokenCount) }),
           totalTokens:
-            um.totalTokenCount || (um.promptTokenCount || 0) + (um.candidatesTokenCount || 0),
+            um.totalTokenCount || (um.promptTokenCount || 0) + (um.candidatesTokenCount || 0) + (um.thoughtsTokenCount || 0),
         }
       : undefined;
 
@@ -1749,13 +1752,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
   }
 
   const usage: TokenUsage | undefined = finalData.usage
-    ? {
-        promptTokens: finalData.usage.prompt_tokens || 0,
-        completionTokens: finalData.usage.completion_tokens || 0,
-        totalTokens:
-          finalData.usage.total_tokens ||
-          (finalData.usage.prompt_tokens || 0) + (finalData.usage.completion_tokens || 0),
-      }
+    ? gatewayUsage(finalData.usage)
     : undefined;
 
   // 只为需要回传的服务商采集推理内容；其余服务商（含本地 Qwen）即使返回了也丢弃

@@ -17,6 +17,9 @@ export interface SideMetrics {
   durationMs?: number;
   /** 首个可见输出耗时（ms） */
   firstOutputMs?: number;
+  newInputTokens?: number;
+  cacheReadTokens?: number;
+  cacheWriteTokens?: number;
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
@@ -69,12 +72,15 @@ export function computeSideMetrics(msg: ChatMessage, durationMs?: number): SideM
   return {
     durationMs,
     firstOutputMs: msg.firstOutputMs,
+    newInputTokens: usage?.newInputTokens,
+    cacheReadTokens: usage?.cacheReadTokens,
+    cacheWriteTokens: usage?.cacheWriteTokens,
     promptTokens: usage?.promptTokens,
     completionTokens: usage?.completionTokens,
     totalTokens: usage?.totalTokens,
     // 模型调用：生成步骤（kind=model），以及任何记录了 Token 的步骤（路由、DAG 节点、检索后的摘要等）。
     // 规则路由、纯 SQL/检索这类没有 Token 记录的步骤不算。
-    modelCalls: traces.filter((t) => t.kind === 'model' || (t.tokens ?? 0) > 0).length,
+    modelCalls: traces.filter((t) => (t.kind === 'model' && !t.id.startsWith('trace_pi_') && !t.label?.startsWith('Pi 工具 ')) || (t.tokens ?? 0) > 0).length,
     sqlCalls: traces.filter((t) => t.kind === 'sql' && !t.blockedWrite).length,
     sqlErrors: traces.filter((t) => t.kind === 'sql' && !t.blockedWrite && failed(t)).length,
     searchCalls: traces.filter((t) => t.kind === 'search').length,
@@ -143,8 +149,10 @@ export function compareMetrics(a: SideMetrics, b: SideMetrics): MetricRow[] {
     row('firstOutput', '首字延迟', 'ms', a.firstOutputMs, b.firstOutputMs, true),
     row('duration', '总耗时', 'ms', a.durationMs, b.durationMs, true, sharedNote),
     row('totalTokens', '总 Token', 'tok', a.totalTokens, b.totalTokens, true, sharedNote),
-    row('promptTokens', '输入 Token', 'tok', a.promptTokens, b.promptTokens, true),
-    row('completionTokens', '输出 Token', 'tok', a.completionTokens, b.completionTokens, true),
+    row('newInputTokens', '新增输入', 'tok', a.newInputTokens, b.newInputTokens, true),
+    row('cacheReadTokens', '缓存命中', 'tok', a.cacheReadTokens, b.cacheReadTokens, false),
+    row('cacheWriteTokens', '缓存写入', 'tok', a.cacheWriteTokens, b.cacheWriteTokens, false),
+    row('completionTokens', '模型输出', 'tok', a.completionTokens, b.completionTokens, true),
     row('toolSteps', '工具步数', '步', a.toolSteps, b.toolSteps, true),
     row('artifactsCount', '产出文件', '个', a.artifactsCount, b.artifactsCount, false),
     row('modelCalls', '模型调用', '次', a.modelCalls, b.modelCalls, true),

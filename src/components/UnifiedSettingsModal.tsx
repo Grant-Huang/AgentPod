@@ -1,3 +1,4 @@
+import { tokenBuckets, tokenLabels } from '../shared/tokenUsage.ts';
 import { executionLimits, type LimitKey } from '../shared/executionLimits.ts';
 import { RoutingReportPanel } from './RoutingReportPanel';
 import { useEffect, useRef, useState } from 'react';
@@ -1848,6 +1849,24 @@ export function UnifiedSettingsModal({
                         className="w-full accent-blue-600 mt-2"
                       />
                     </label>
+
+                    <details className="col-span-full text-xs">
+                      <summary className="cursor-pointer font-medium">Pi 费用预算与缓存单价（可选）</summary>
+                      <p className="my-2 text-slate-500">按当前 Agent 模型每百万 Token 的同币种价格填写。四项单价齐全才估算，达到上限后停止下一轮。切换模型请核对单价。Token 硬上限始终生效。</p>
+                      <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
+                        {([...tokenBuckets, 'maxCost'] as const).map((key,i) => (
+                          <label key={key}>{tokenLabels[i] ?? '每次费用上限'}
+                            <input type="number" min={0} step="any" placeholder="未配置" className="w-full border rounded p-1"
+                              value={(key === 'maxCost' ? piCfg.maxCost : piCfg.prices?.[key]) ?? ''}
+                              onChange={e => {
+                                const n = e.currentTarget.valueAsNumber;
+                                const value = Number.isFinite(n) && n >= 0 ? n : undefined;
+                                updatePi(key === 'maxCost' ? { maxCost: value || undefined } : { prices: {...piCfg.prices,[key]:value} });
+                              }}/>
+                          </label>
+                        ))}
+                      </div>
+                    </details>
 
                     <label className="space-y-1 text-xs">
                       <span className="font-medium text-slate-700">Token 预算上限</span>

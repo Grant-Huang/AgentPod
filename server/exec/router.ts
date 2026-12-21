@@ -1,4 +1,4 @@
-import { documentOutput } from './documentPlan.ts';
+import { documentOutput, writingPlan } from './documentPlan.ts';
 import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
 /**
  * Direct-first 路由：两段式。
@@ -226,15 +226,30 @@ export const DIRECT_SYSTEM_PROMPT = `你是 AgentPod 的 C-Agent 入口（Direct
 拿不准能否简短答好时，一律转交 @@ROUTE native。不要仅因为请求提到数据、文档或工具就选择 pi。输出 @@ROUTE 时不要附加任何其他内容。`;
 
 /** 确定性的确认语（0 次模型调用）。快速确认不等于执行授权。 */
-export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApproval: boolean, riskReason?: string): string {
+export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApproval: boolean, riskReason?: string,
+  context?: {docs: import('../../src/shared/types.ts').UploadedDocumentContext[]; tables:number; maxSteps?:number}): string {
   const brief = prompt.replace(/\s+/g, ' ').trim();
   const shortPrompt = brief.length > 28 ? `${brief.slice(0, 28)}…` : brief;
   if (awaitingApproval) {
     return `收到。「${shortPrompt}」${riskReason ? `${riskReason}，` : ''}属于真实世界操作，需要你审批通过后才会执行。`;
   }
-  return target === 'pi'
-    ? `收到，这是一个需要多步骤自主执行的任务，我在后台处理：「${shortPrompt}」。你可以继续提问，完成后结果会回到本会话。`
-    : `我来处理：「${shortPrompt}」。后台执行中，你可以继续提问，完成后结果会回到本会话。`;
+  const docs = context?.docs ?? [];
+  const output = documentOutput(prompt);
+  const plan = target === 'native' && writingPlan(prompt, docs, context?.tables ?? 0, context?.maxSteps);
+  const source = docs.length > 1 ? '对照' + docs.length + '份附件' : docs.length ? '根据附件' : context?.tables ? '结合已载入的表格' : '';
+  const subject = /讲稿|讲座|演讲/.test(prompt) ? '讲稿' : /报告/.test(prompt) ? '报告' : /白皮书/.test(prompt) ? '白皮书' : '文档';
+  const format = output && {html:'HTML', markdown:'Markdown', word:'Word', presentation:'PPTX'}[output];
+  let action: string;
+  if (plan) action = '梳理' + subject + '大纲，分章撰写，再合并为' + (plan.visual ? '带图示的 ' : ' ') + format + ' 文件';
+  else if (format) action = '整理内容并生成 ' + format + ' ' + (output === 'presentation' ? '演示文稿' : subject);
+  else if (target === 'pi' && /修复|代码|测试|调试/.test(prompt)) action = '检查相关代码，定位问题并验证修改';
+  else if (/联网|搜索|今日新闻/.test(prompt)) action = '查找相关资料，整理要点并标明来源';
+  else if (context?.tables) action = '核对数据口径，计算并汇总结果';
+  else if (/风险|隐患|可行性/.test(prompt)) action = '梳理关键假设和风险，按影响列出应对建议';
+  else if (docs.length) action = '提取相关段落，整理结论和依据';
+  else if (isSvgDesignRequest(prompt)) action = '梳理图示结构并生成 SVG 文件';
+  else action = '处理「' + shortPrompt + '」';
+  return '我会' + source + action + '。（后台执行中，你可以继续提问）';
 }
 
 /** 构造上游路由到 Native / Pi 的确定性交接摘要（确保升级时上下文显式传递） */

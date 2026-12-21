@@ -47,7 +47,7 @@ function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
     () =>
       compareMetrics(mA, mB
       // 两侧都没有数据、或两侧都是 0 的计数行没有信息量，不展示；首字/总耗时/Token/工具步数始终展示
-      ).filter((r) => ['firstOutput', 'duration', 'totalTokens', 'toolSteps'].includes(r.id) ? r.a !== undefined || r.b !== undefined : (r.a ?? 0) !== 0 || (r.b ?? 0) !== 0),
+      ).filter((r) => r.unit === 'tok' || (['firstOutput', 'duration', 'totalTokens', 'toolSteps'].includes(r.id) ? r.a !== undefined || r.b !== undefined : (r.a ?? 0) !== 0 || (r.b ?? 0) !== 0)),
     [mA, mB]
   );
   const notes = [...new Set(rows.map((r) => r.note).filter(Boolean))] as string[];
@@ -85,7 +85,7 @@ function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
         </tbody>
       </table>
       <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-500 space-y-0.5">
-        <div>首字延迟与总耗时是前端实测时间（含网络，串行时不含等待另一侧的时间）；Token 来自接口返回的真实用量；差距达到 20% 才标「更省」。</div>
+        <div>首字延迟与总耗时是前端实测时间（含网络，串行时不含等待另一侧的时间）；Token 按接口或 SDK 上报统计，— 表示未提供完整数据。Pi SDK 可能把未返回的缓存项记为 0。新增输入扣除已报告的缓存，命中和写入不单独判优。差距达到 20% 才标「更省」。</div>
         <div data-testid="run-info">运行方式：{describeRunInfo(experiment.run)}。</div>
         {mA.routingDegraded && <div className="text-amber-700">⚠ 组合 A 降级：{mA.routingDegraded}</div>}
         {mB.routingDegraded && <div className="text-amber-700">⚠ 组合 B 降级：{mB.routingDegraded}</div>}

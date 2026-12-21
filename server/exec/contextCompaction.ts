@@ -70,6 +70,7 @@ export interface CompactHistoryParams {
 }
 
 export interface CompactHistoryResult {
+  usage?: import('../../src/shared/types.ts').TokenUsage;
   summary?: string;
   summarizedCount: number;
   recentHistory: HistoryTurn[];
@@ -139,32 +140,33 @@ export async function compactConversationHistory(
   ].join('\n\n');
 
   try {
-    const raw = params.summarizer
+    const response = params.summarizer
       ? await params.summarizer({
           systemInstruction: COMPACTION_SYSTEM_PROMPT,
           userText,
           signal: params.signal,
         })
-      : (
-          await invokeGatewayModel({
+      : await invokeGatewayModel({
             endpoint: params.endpoint,
             tier: 'lightweight',
             systemInstruction: COMPACTION_SYSTEM_PROMPT,
             messages: [{ role: 'user', text: userText }],
             allowTools: false,
             signal: params.signal,
-          })
-        ).text;
+          });
+    const raw = typeof response === 'string' ? response : response.text;
+    const usage = typeof response === 'string' ? undefined : response.usage;
 
     const nextSummary = (raw || '').trim();
     if (!nextSummary) {
-      return { summary: cleanExisting, summarizedCount: baseCount, recentHistory, compacted: false };
+      return { usage, summary: cleanExisting, summarizedCount: baseCount, recentHistory, compacted: false };
     }
     const clipped =
       nextSummary.length > COMPACTION_MAX_SUMMARY_CHARS
         ? `${nextSummary.slice(0, COMPACTION_MAX_SUMMARY_CHARS)}…`
         : nextSummary;
     return {
+      ...(usage ? {usage} : {}),
       summary: clipped,
       summarizedCount: baseCount + overflow.length,
       recentHistory,
