@@ -1645,7 +1645,7 @@ export async function runHarnessSession(params: {
       if (
         tryEscalate(
           'provider_error',
-          `${PROVIDER_CATALOG[activeEndpoint.provider].label} 调用异常: ${msg}`
+          `${PROVIDER_CATALOG[activeEndpoint.provider]?.label ?? '未知服务商'} 调用异常: ${msg}`
         )
       ) {
         continue;

@@ -114,7 +114,7 @@ Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底�
 接入官方 Pi SDK [`@earendil-works/pi-coding-agent`](https://pi.dev/docs/latest/sdk)（可选依赖，需 Node ≥ 22.19）。`PiRunner` 实现 `AgentRunner`，其余模块无需改动。
 
 - **复用 Pi 的 Agent Loop**：`createAgentSession()` + `session.prompt()`，订阅 `message_update / tool_execution_* / message_end` 映射为 AgentPod 的 `text_delta / step / step_done`，与 Direct、Native 共用同一套渲染与 Token 计量。
-- **模型**：Pi 任务优先使用独立的 `settings.agent`（在「设置 → 模型与密钥 → 模型选择与调度」配置），未指定时默认跟随 `settings.escalation` 档。Gemini → Pi 内置 `google` provider；Groq/NVIDIA/OpenRouter/本地/自定义 → 注入 OpenAI 兼容 provider（`models.json` 写入每任务独立的临时目录，凭据只用 `setRuntimeApiKey` 放内存）。
+- **模型**：Pi 任务优先使用独立的 `settings.agent`（在「设置 → 模型与密钥 → 模型选择与调度」配置），未指定时默认跟随 `settings.escalation` 档。Gemini → Pi 内置 `google` provider；Groq/NVIDIA/本地/自定义 → 注入 OpenAI 兼容 provider（`models.json` 写入每任务独立的临时目录，凭据只用 `setRuntimeApiKey` 放内存）。
 - **最小权限**：每任务独立临时工作目录；`DefaultResourceLoader` 关闭 extension/skill/prompt/theme/上下文文件发现；内存会话不写 session 文件；不暴露 AgentPod 业务工具与密钥。
 - **路径约束**（`confine.ts`）：通过 Pi 的 `tool_call` 钩子，在执行前阻断 `read/write/edit/ls/find/grep` 中解析后落在工作目录之外的路径（`..`、绝对路径、`~`、符号链接逃逸）。
 - **Docker 沙箱**（`dockerSandbox.ts`，`AGENTPOD_PI_SANDBOX=docker` 启用）：bash/Python 经 `docker exec` 在一次性容器内执行；`--network none`（默认，`AGENTPOD_PI_SANDBOX_NETWORK=bridge` 可放开）、`--cap-drop ALL`、`no-new-privileges`、内存/CPU/pids 限制、宿主 uid 运行、仅挂载任务工作目录；任务结束 `docker rm -f` 并清理目录。沙箱提供 bash 时自动启用 bash 工具；无沙箱时默认**不开 bash**（`AGENTPOD_PI_ENABLE_BASH=1` 会在宿主执行，不安全）。镜像默认 `python:3.12-slim`（`AGENTPOD_PI_SANDBOX_IMAGE`）。

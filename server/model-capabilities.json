@@ -177,19 +177,6 @@
         "high": { "chat_template_kwargs": { "enable_thinking": true } }
       },
       "note": "Nemotron 3 Ultra / 3.5 Super VL：enable_thinking 开/关，中等强度用 medium_effort=true（必须与 enable_thinking=true 同发；不是 reasoning_effort）。reasoning_budget 在 Ultra 页面里是客户端代码而非服务端参数，所以未接入。响应字段名与回传要求文档均未说明。来源：https://huggingface.co/nvidia/NVIDIA-Nemotron-3-Ultra-550B-A55B-BF16 与 https://huggingface.co/nvidia/NVIDIA-Nemotron-3.5-Super-VL-120B-A12B-BF16"
-    },
-    {
-      "id": "openrouter-unified",
-      "providers": ["openrouter"],
-      "match": ".*",
-      "applyOnDefault": false,
-      "levels": {
-        "off": { "reasoning": { "effort": "none" } },
-        "low": { "reasoning": { "effort": "low" } },
-        "medium": { "reasoning": { "effort": "medium" } },
-        "high": { "reasoning": { "effort": "high" } }
-      },
-      "note": "OpenRouter 统一 reasoning 参数；强制推理的模型不接受 off。默认不发送，仅在手动选择时生效。"
     }
   ]
 }

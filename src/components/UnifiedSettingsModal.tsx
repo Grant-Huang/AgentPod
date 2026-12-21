@@ -51,6 +51,8 @@ import {
   type DagWorkflowDefinition,
   type GatewaySettings,
   type KeyConnectionStatus,
+  changeLightweightLocalModel,
+  localAddressTier,
   type ModelEndpointConfig,
   type PiConfig,
   type PiRuntimeStatus,
@@ -88,7 +90,7 @@ export type { SettingsModalTab };
  * Google Gemini 使用服务端 GEMINI_API_KEY；本地模型无需密钥；
  * 快速档与强推理档各有独立配置。
  */
-const KEY_MANAGED_PROVIDERS: ProviderId[] = ['gemini', 'groq', 'nvidia', 'openrouter', 'zhipu', 'deepseek', 'minimax', 'local'];
+const KEY_MANAGED_PROVIDERS: ProviderId[] = ['gemini', 'groq', 'nvidia', 'zhipu', 'deepseek', 'minimax', 'local'];
 
 /**
  * 标题旁的提示图标：鼠标悬停或键盘聚焦时显示说明（纯 CSS，无额外依赖）。
@@ -356,11 +358,17 @@ export function TierEditor({
   const [inlineKeyVisible, setInlineKeyVisible] = useState(false);
   const [inlineKeyBusy, setInlineKeyBusy] = useState(false);
 
-  const selectedProvider = providers.find((p) => p.provider === value.provider) || providers[0];
-  const tierDefaultUrl =
-    (tierKind === 'small'
-      ? selectedProvider?.defaultBaseUrls?.lightweight
-      : selectedProvider?.defaultBaseUrls?.escalation) ?? selectedProvider?.defaultBaseUrl;
+  const selectedProvider = providers.find((p) => p.provider === value.provider);
+  const lightweightLocal = tierKind === 'small' && value.provider === 'local';
+  const addressTier = lightweightLocal
+    ? localAddressTier('lightweight', value.modelId)
+    : tierKind === 'small' ? 'lightweight' : 'escalation';
+  const tierDefaultUrl = selectedProvider?.defaultBaseUrls?.[addressTier] ?? selectedProvider?.defaultBaseUrl;
+  const handleModelChange = (modelId: string) => {
+    onChange(lightweightLocal
+      ? changeLightweightLocalModel(value, modelId, selectedProvider?.defaultBaseUrls)
+      : { ...value, modelId, label: modelId });
+  };
   const suggestedModels =
     tierKind === 'small'
       ? selectedProvider?.suggestedSmallModels || []
@@ -392,7 +400,7 @@ export function TierEditor({
 
   const canInlineSaveKey =
     Boolean(onQuickSaveKey) &&
-    Boolean(selectedProvider) &&
+    selectedProvider !== undefined &&
     !selectedProvider.configured &&
     selectedProvider.requiresKey &&
     selectedProvider.provider !== 'gemini' &&
@@ -463,7 +471,7 @@ export function TierEditor({
               ))}
             {!KEY_MANAGED_PROVIDERS.includes(value.provider) && (
               <option value={value.provider} disabled>
-                {(selectedProvider?.label ?? value.provider) + '（当前，已不可再选）'}
+                {(selectedProvider?.label ?? '服务商已移除') + '（当前，已不可再选）'}
               </option>
             )}
           </select>
@@ -491,7 +499,7 @@ export function TierEditor({
           <input
             type="text"
             value={value.modelId}
-            onChange={(e) => onChange({ ...value, modelId: e.target.value, label: e.target.value })}
+            onChange={(e) => handleModelChange(e.target.value)}
             placeholder="输入或点击下方推荐模型"
             className="w-full px-3 py-2 text-xs font-mono rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
           />
@@ -513,7 +521,7 @@ export function TierEditor({
             <button
               key={m}
               type="button"
-              onClick={() => onChange({ ...value, modelId: m, label: m })}
+              onClick={() => handleModelChange(m)}
               className={`px-2 py-1 text-xs font-mono rounded border transition-colors ${
                 value.modelId === m
                   ? 'border-blue-600 bg-blue-50 text-blue-700 font-medium'
@@ -1959,7 +1967,7 @@ export function UnifiedSettingsModal({
                           ) : (
                             <div className="space-y-1.5">
                               <p>
-                                第三方模型服务商（Groq / NVIDIA / OpenRouter / 智谱 GLM / DeepSeek / MiniMax）：可直接在下方录入并保存至本地服务端安全文件，保存后立即生效，前端永不回显明文。
+                                第三方模型服务商（Groq / NVIDIA / 智谱 GLM / DeepSeek / MiniMax）：可直接在下方录入并保存至本地服务端安全文件，保存后立即生效，前端永不回显明文。
                               </p>
                               <p>
                                 Google Gemini 与自定义 OpenAI 兼容端点的密钥不在此页管理：请通过服务端环境变量{' '}

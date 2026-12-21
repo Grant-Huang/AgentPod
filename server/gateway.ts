@@ -11,6 +11,7 @@ import {
   ThinkingLevel,
   Type,
 } from '@google/genai';
+import { localAddressTier } from '../src/shared/types.ts';
 import type {
   GroundSource,
   KeyConnectionStatus,
@@ -44,7 +45,6 @@ const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
   'TAVILY_API_KEY',
   'GROQ_API_KEY',
   'NVIDIA_API_KEY',
-  'OPENROUTER_API_KEY',
   'ZHIPU_API_KEY',
   'DEEPSEEK_API_KEY',
   'MINIMAX_API_KEY',
@@ -140,13 +140,6 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
       hint: '在模型网关选择 NVIDIA NIM 时使用；也可配置在服务端环境变量 NVIDIA_API_KEY。',
     },
     {
-      keyId: 'OPENROUTER_API_KEY',
-      label: 'OpenRouter API Key',
-      category: 'llm',
-      editableInUi: true,
-      hint: '在模型网关选择 OpenRouter 聚合网关时使用；也可配置在服务端环境变量 OPENROUTER_API_KEY。',
-    },
-    {
       keyId: 'ZHIPU_API_KEY',
       label: '智谱 Coding Plan API Key',
       category: 'llm',
@@ -224,8 +217,9 @@ export function resolveEndpointBaseUrl(
   endpoint: ModelEndpointConfig,
   tier: 'lightweight' | 'escalation'
 ): string {
+  if (!Object.hasOwn(PROVIDER_CATALOG, endpoint.provider)) throw new Error('模型服务商已不可用，请在模型设置中重新选择。');
   const fallback =
-    endpoint.provider === 'local' ? localBaseUrlForTier(tier) : PROVIDER_CATALOG[endpoint.provider].defaultBaseUrl;
+    endpoint.provider === 'local' ? localBaseUrlForTier(localAddressTier(tier, endpoint.modelId)) : PROVIDER_CATALOG[endpoint.provider].defaultBaseUrl;
   return (endpoint.baseUrl || fallback).replace(/\/+$/, '');
 }
 
@@ -269,15 +263,6 @@ export const PROVIDER_CATALOG: Record<
     suggestedSmallModels: ['nvidia/nemotron-3.5-lightning-30b-a3b', 'nvidia/nemotron-3-nano'],
     suggestedLargeModels: ['nvidia/nemotron-3-ultra-550b-a55b', 'nvidia/nemotron-3.5-super-vl-120b-a12b'],
   },
-  openrouter: {
-    label: 'OpenRouter 聚合网关',
-    description: '统一接入多厂商开源小模型与旗舰推理模型。',
-    envVarName: 'OPENROUTER_API_KEY',
-    requiresKey: true,
-    defaultBaseUrl: 'https://openrouter.ai/api/v1',
-    suggestedSmallModels: ['openai/gpt-4.1-mini', 'google/gemini-2.5-flash-lite'],
-    suggestedLargeModels: ['anthropic/claude-sonnet-4.6', 'openai/gpt-4.1'],
-  },
   zhipu: {
     label: '智谱 GLM（Coding Plan）',
     description: '智谱 Coding Plan 的 OpenAI 兼容接口，使用套餐专用 API Key。',
@@ -285,7 +270,7 @@ export const PROVIDER_CATALOG: Record<
     requiresKey: true,
     defaultBaseUrl: 'https://open.bigmodel.cn/api/coding/paas/v4',
     suggestedSmallModels: ['glm-5.3-flash'],
-    suggestedLargeModels: ['glm-5.4'],
+    suggestedLargeModels: ['glm-5.4', 'glm-5.3-flash'],
   },
   deepseek: {
     label: 'DeepSeek（大陆可直连）',
@@ -303,21 +288,19 @@ export const PROVIDER_CATALOG: Record<
     envVarName: 'MINIMAX_API_KEY',
     requiresKey: true,
     defaultBaseUrl: 'https://api.minimaxi.com/v1',
-    // 轻量档默认 MiniMax-M3：官方文档里唯一能用 thinking.type=disabled 关闭思考的型号（M4 / M3.1-Flash 强制思考）；
-    // 重推理档默认 MiniMax-M4，保留 M3.1-Flash 备选
-    suggestedSmallModels: ['MiniMax-M3', 'MiniMax-M3.1-Flash'],
+    suggestedSmallModels: ['MiniMax-M3.1-Flash'],
     suggestedLargeModels: ['MiniMax-M4', 'MiniMax-M3.1-Flash'],
   },
   local: {
     label: '本地模型 (Ollama / vLLM / LM Studio)',
     description:
-      '连接本地 OpenAI 兼容推理端口（无需外部密钥）。默认：轻量档 Qwen3.8-9B（端口 8201），重推理档 Qwen4-35B-A3B（端口 8200）。',
+      '连接本地 OpenAI 兼容推理端口（无需外部密钥）。默认端口随模型切换，Qwen3.8-9B 使用 8201，Qwen4-35B-A3B 使用 8200。',
     envVarName: 'LOCAL_LLM_BASE_URL',
     requiresKey: false,
     defaultBaseUrl: localBaseUrlForTier(undefined),
     // 列表第一项是切换到本地模型时的默认值
-    suggestedSmallModels: ['qwen3.8-9b', 'qwen2.5:7b', 'llama3.2:3b', 'qwen3:8b'],
-    suggestedLargeModels: ['qwen4-35b-a3b', 'qwen2.5:32b', 'deepseek-r1:32b'],
+    suggestedSmallModels: ['qwen3.8-9b', 'qwen4-35b-a3b'],
+    suggestedLargeModels: ['qwen4-35b-a3b'],
   },
   custom: {
     label: '其他 OpenAI 兼容端点',
@@ -1543,11 +1526,6 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
   if (apiKey) {
     headers.Authorization = `Bearer ${apiKey}`;
   }
-  if (endpoint.provider === 'openrouter') {
-    headers['HTTP-Referer'] = process.env.APP_URL || 'http://localhost:3000';
-    headers['X-Title'] = 'AgentPod';
-  }
-
   const body: Record<string, unknown> = {
     model: endpoint.modelId,
     messages: buildOpenAiMessages(systemInstruction, messages, endpoint.provider),
@@ -1693,15 +1671,6 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     const retryAfterMs =
       res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after'), errText) : undefined;
     const code = extractErrorCode(errText);
-    if (
-      endpoint.provider === 'openrouter' && res.status === 404 &&
-      (code === 'model_not_found' || /no provider serves this model|no endpoints found|no longer available/i.test(errText))
-    ) {
-      throw new GatewayHttpError(
-        `OpenRouter 模型 ${endpoint.modelId} 当前无可用端点（404）。请在「模型网关」选择其他预设或填写可用的模型 ID。`,
-        { status: res.status, code }
-      );
-    }
     // 错误正文只保留前 240 字符；建议等待时间单独追加，避免被截断丢失
     const hint = retryAfterMs !== undefined ? ` [建议 ${(retryAfterMs / 1000).toFixed(1)}s 后重试]` : '';
     throw new GatewayHttpError(

@@ -5,8 +5,8 @@ import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
-import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
-import { GatewayHttpError, PROVIDER_CATALOG, getProviderStatuses, invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl, resolveKeyValue } from '../server/gateway.ts';
+import { changeLightweightLocalModel, DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
+import { getProviderStatuses, invokeGatewayModel, localBaseUrlForTier, normalizeSchemaForOpenAi, resolveEndpointBaseUrl, resolveKeyValue } from '../server/gateway.ts';
 import { resolveThinking } from '../server/thinking.ts';
 
 describe('normalizeSchemaForOpenAi', () => {
@@ -161,43 +161,8 @@ describe('local 按档位区分 Base URL', () => {
   });
 });
 
-describe('OpenRouter 预设与不可用模型提示', () => {
-  it('默认使用当前目录中的轻量与强推理模型', () => {
-    assert.deepEqual(PROVIDER_CATALOG.openrouter.suggestedSmallModels, ['openai/gpt-4.1-mini', 'google/gemini-2.5-flash-lite']);
-    assert.deepEqual(PROVIDER_CATALOG.openrouter.suggestedLargeModels, ['anthropic/claude-sonnet-4.6', 'openai/gpt-4.1']);
-  });
-
-  it('模型无可用端点时提示换模型，普通 404 和配额错误保留原诊断', async () => {
-    const previous = process.env.OPENROUTER_API_KEY;
-    process.env.OPENROUTER_API_KEY = 'test-only';
-    let fault = { status: 404, message: 'No provider serves this model anymore.' };
-    const server = http.createServer((_req, res) => {
-      res.writeHead(fault.status, { 'content-type': 'application/json' });
-      res.end(JSON.stringify({ error: { message: fault.message } }));
-    });
-    try {
-      await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
-      const baseUrl = `http://127.0.0.1:${(server.address() as { port: number }).port}/v1`;
-      const call = () => invokeGatewayModel({
-        endpoint: { provider: 'openrouter', modelId: 'old-model', baseUrl },
-        tier: 'lightweight',
-        systemInstruction: 'test',
-        messages: [{ role: 'user', text: 'test' }],
-        allowTools: false,
-      });
-      await assert.rejects(call, (err: unknown) =>
-        err instanceof GatewayHttpError && err.isModelUnavailable && /old-model.*填写可用的模型 ID/.test(err.message)
-      );
-      fault = { status: 404, message: 'Path not found' };
-      await assert.rejects(call, /Path not found/);
-      fault = { status: 403, message: 'Key limit exceeded' };
-      await assert.rejects(call, /Key limit exceeded/);
-    } finally {
-      if (previous === undefined) delete process.env.OPENROUTER_API_KEY;
-      else process.env.OPENROUTER_API_KEY = previous;
-      server.close();
-    }
-  });
+it('已移除的服务商提示重新选择', () => {
+  assert.throws(() => resolveEndpointBaseUrl({ provider: 'removed' as never, modelId: 'old' }, 'lightweight'), /重新选择/);
 });
 
 describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
@@ -217,7 +182,7 @@ describe('大陆模型服务商（智谱 / DeepSeek / MiniMax）', () => {
     assert.equal(PROVIDER_CATALOG.minimax.defaultBaseUrl, 'https://api.minimaxi.com/v1');
     assert.equal(PROVIDER_CATALOG.zhipu.envVarName, 'ZHIPU_API_KEY');
     assert.deepEqual(PROVIDER_CATALOG.zhipu.suggestedSmallModels, ['glm-5.3-flash']);
-    assert.deepEqual(PROVIDER_CATALOG.zhipu.suggestedLargeModels, ['glm-5.4']);
+    assert.deepEqual(PROVIDER_CATALOG.zhipu.suggestedLargeModels, ['glm-5.4', 'glm-5.3-flash']);
     const zhipuLightweight = { provider: 'zhipu', modelId: 'glm-5.3-flash' } as const;
     const zhipuEscalation = { provider: 'zhipu', modelId: 'glm-5.4' } as const;
     assert.equal(resolveEndpointBaseUrl(zhipuLightweight, 'lightweight'), codingPlan);
@@ -317,24 +282,36 @@ describe('Groq / NVIDIA 预设模型', () => {
     assert.deepEqual(gem.suggestedLargeModels, ['gemini-4-hydrogen', 'gemini-4-neon', 'gemini-4-carbon', 'gemini-4-argon']);
   });
 
-  it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 轻量 MiniMax-M3（可关闭思考）、重推理 MiniMax-M4', () => {
+  it('DeepSeek / MiniMax 预设：轻量 deepseek-flash、重推理 deepseek-v4-pro；MiniMax 轻量 MiniMax-M3.1-Flash、重推理 MiniMax-M4', () => {
     const all = getProviderStatuses();
     const ds = all.find((p) => p.provider === 'deepseek')!;
     assert.equal(ds.suggestedSmallModels[0], 'deepseek-flash');
     assert.equal(ds.suggestedLargeModels[0], 'deepseek-v4-pro');
     const mm = all.find((p) => p.provider === 'minimax')!;
-    assert.equal(mm.suggestedSmallModels[0], 'MiniMax-M3');
+    assert.deepEqual(mm.suggestedSmallModels, ['MiniMax-M3.1-Flash']);
     assert.deepEqual(mm.suggestedLargeModels, ['MiniMax-M4', 'MiniMax-M3.1-Flash']);
-    // 轻量默认型号必须真的能关闭思考：默认下发 disabled，且不会被降级
+    // Flash 强制开启思考，轻量档使用最低强度。
     const light = resolveThinking({ provider: 'minimax', modelId: mm.suggestedSmallModels[0] } as any, 'lightweight');
-    assert.deepEqual(light.patch, { thinking: { type: 'disabled' } });
-    assert.equal(light.clamped, false);
+    assert.deepEqual(light.patch, { thinking: { type: 'adaptive' }, reasoning_effort: 'low' });
+    assert.equal(light.clamped, true);
+  });
+
+  it('轻量本地模型双向切换默认地址，保留自定义地址', () => {
+    const urls = getProviderStatuses().find((p) => p.provider === 'local')!.defaultBaseUrls!;
+    const small = { provider: 'local', modelId: 'qwen3.8-9b', baseUrl: urls.lightweight } as const;
+    const large = changeLightweightLocalModel(small, 'qwen4-35b-a3b', urls);
+    assert.equal(resolveEndpointBaseUrl(large, 'lightweight'), urls.escalation);
+    const back = changeLightweightLocalModel({ ...large, baseUrl: urls.escalation }, small.modelId, urls);
+    assert.equal(resolveEndpointBaseUrl(back, 'lightweight'), urls.lightweight);
+    const baseUrl = 'http://localhost:9000/v1';
+    const custom = changeLightweightLocalModel({ ...small, baseUrl }, large.modelId, urls);
+    assert.equal(resolveEndpointBaseUrl(custom, 'lightweight'), baseUrl);
   });
 
   it('本地模型：默认(第一项)轻量 qwen3.8-9b / 重推理 qwen4-35b-a3b，并带分档默认端口', () => {
     const l = getProviderStatuses().find((p) => p.provider === 'local')!;
-    assert.equal(l.suggestedSmallModels[0], 'qwen3.8-9b');
-    assert.equal(l.suggestedLargeModels[0], 'qwen4-35b-a3b');
+    assert.deepEqual(l.suggestedSmallModels, ['qwen3.8-9b', 'qwen4-35b-a3b']);
+    assert.deepEqual(l.suggestedLargeModels, ['qwen4-35b-a3b']);
     // 未设置任何本地环境变量时：轻量 8201、重推理 8200
     if (!process.env.LOCAL_LLM_BASE_URL && !process.env.LOCAL_LLM_LIGHTWEIGHT_BASE_URL && !process.env.LOCAL_LLM_ESCALATION_BASE_URL) {
       assert.equal(l.defaultBaseUrls?.lightweight, 'http://localhost:8201/v1');

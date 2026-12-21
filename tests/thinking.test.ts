@@ -31,7 +31,7 @@ describe('clampThinking', () => {
 describe('内置能力声明', () => {
   it('条目都通过校验并可加载', () => {
     const ids = loadCapabilityEntries().map((e) => e.id);
-    for (const id of ['gemini-lite', 'gemini-4-xhigh', 'gemini-3-4', 'qwen3.8-9b', 'qwen4-35b-a3b', 'openrouter-unified']) {
+    for (const id of ['gemini-lite', 'gemini-4-xhigh', 'gemini-3-4', 'qwen3.8-9b', 'qwen4-35b-a3b']) {
       assert.ok(ids.includes(id), id);
     }
   });
@@ -93,13 +93,6 @@ describe('内置能力声明', () => {
     assert.equal(r.patch, undefined);
   });
 
-  it('OpenRouter：默认不下发，手动选择才下发', () => {
-    assert.equal(resolveThinking({ provider: 'openrouter', modelId: 'x/y' }, 'lightweight').patch, undefined);
-    assert.deepEqual(
-      resolveThinking({ provider: 'openrouter', modelId: 'x/y', thinking: 'high' }, 'lightweight').patch,
-      { reasoning: { effort: 'high' } }
-    );
-  });
 });
 
 describe('覆盖文件', () => {

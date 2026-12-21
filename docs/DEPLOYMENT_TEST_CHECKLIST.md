@@ -68,7 +68,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 | T-MODEL-04 | P2 |  |  |
 | T-MODEL-05 | P1 |  | #78：守卫误判 → 已修，需真实提问复测 |
 | T-MODEL-06 | P1 | 未测 | #87 的分片预算、关思考重试及引文核对通过自动测试，待真实 DeepSeek 验收 |
-| T-MODEL-07 | P2 | 未测 | #92 的智谱 Coding Plan 与 MiniMax 预设已更新。#81 的 OpenRouter 预设已更新。真实套餐与模型回包待验 |
+| T-MODEL-07 | P2 | 未测 | #92 的智谱 Coding Plan 与 MiniMax 预设已更新。真实套餐与模型回包待验 |
 | T-MODEL-08 | P0 | 未测 | 流式请求与“无响应”超时只用回环假服务验证过。真实服务商（MiniMax 等）的流式、工具参数分块、首字耗时与默认上限是否合适，未实测 |
 | T-MOM-01 | P0 |  | #75、#76 → 已修 |
 | T-MOM-02 | P1 |  |  |
@@ -196,13 +196,13 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
 
 ### T-MODEL-07　各服务商预设模型是否仍在架　P2
 
-- **前置** 配置智谱 Coding Plan 专用 `ZHIPU_API_KEY` 和 MiniMax 大陆站 `MINIMAX_API_KEY`，确认套餐可用并允许出站访问 `open.bigmodel.cn`、`api.minimaxi.com`。如已有 OpenRouter 密钥，也复核 [#81](https://github.com/Grant-Huang/AgentPod/issues/81) 更新后的预设。
+- **前置** 配置智谱 Coding Plan 专用 `ZHIPU_API_KEY` 和 MiniMax 大陆站 `MINIMAX_API_KEY`，确认套餐可用并允许出站访问 `open.bigmodel.cn`、`api.minimaxi.com`。
 - **步骤** 核对设置中的默认地址和模型。对下表每个部署采用的首选模型，从 AgentPod 的模型网关各发一条最小请求（「你好」即可）。确认执行轨迹里实际调用了所测模型，智谱两档另核对供应商侧的套餐用量。
 
 | 服务商 | 默认地址 | 轻量档 / 升级档 |
 | :-- | :-- | :-- |
-| 智谱 Coding Plan | `https://open.bigmodel.cn/api/coding/paas/v4` | `glm-5.3-flash` / `glm-5.4` |
-| MiniMax（大陆版） | `https://api.minimaxi.com/v1` | `MiniMax-M3` / `MiniMax-M4`，升级档备选 `MiniMax-M3.1-Flash` |
+| 智谱 Coding Plan | `https://open.bigmodel.cn/api/coding/paas/v4` | `glm-5.3-flash` / `glm-5.4`，升级档备选 `glm-5.3-flash` |
+| MiniMax（大陆版） | `https://api.minimaxi.com/v1` | `MiniMax-M3.1-Flash` / `MiniMax-M4`，升级档备选 `MiniMax-M3.1-Flash` |
 
 - **通过标准** 各部署采用的模型均返回 HTTP 200 和非空正文。预设显示正确与实际调用成功分别记录。
 - **要记录** 服务商、实际模型 ID、HTTP 状态、是否有正文、套餐或额度限制。区分出站代理返回的 403、供应商鉴权或计费拒绝、无可用模型端点。缺少密钥或没有运行的模型标为未测。

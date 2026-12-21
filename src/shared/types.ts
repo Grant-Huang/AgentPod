@@ -7,7 +7,6 @@ export type ProviderId =
   | 'gemini'
   | 'groq'
   | 'nvidia'
-  | 'openrouter'
   | 'zhipu'
   | 'deepseek'
   | 'minimax'
@@ -26,6 +25,20 @@ export interface ModelEndpointConfig {
   label?: string;
   /** 思考强度；缺省等同 'default' */
   thinking?: ThinkingSetting;
+}
+
+// 轻量档可复用重推理服务的地址，执行档位与思考设置保持不变。
+export function localAddressTier(tier: 'lightweight' | 'escalation', modelId: string) {
+  return modelId === 'qwen4-35b-a3b' ? 'escalation' : tier;
+}
+
+export function changeLightweightLocalModel(
+  value: ModelEndpointConfig,
+  modelId: string,
+  urls: ProviderStatus['defaultBaseUrls'],
+): ModelEndpointConfig {
+  const useDefault = !value.baseUrl || value.baseUrl === urls?.lightweight || value.baseUrl === urls?.escalation;
+  return { ...value, modelId, label: modelId, baseUrl: useDefault ? undefined : value.baseUrl };
 }
 
 /** 整体执行路由策略：auto（三阶段自动）、direct_plus（Direct 先确认再转 Native/Pi）、pi（直接 Pi 处理） */
@@ -149,7 +162,6 @@ export type RuntimeKeyId =
   | 'TAVILY_API_KEY'
   | 'GROQ_API_KEY'
   | 'NVIDIA_API_KEY'
-  | 'OPENROUTER_API_KEY'
   | 'ZHIPU_API_KEY'
   | 'DEEPSEEK_API_KEY'
   | 'MINIMAX_API_KEY';
