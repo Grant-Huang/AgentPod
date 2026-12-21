@@ -162,6 +162,19 @@ describe('TaskManager', () => {
     assert.match(m.get(task.taskId)!.error!, /超时/);
   });
 
+  it('设备清单反馈：按任务累计 31834/30000，即使单次均未超限也停止', async () => {
+    const m = mgr(new FakeRunner('native', async ctx => {
+      for (const n of [8100, 9500, 14234]) {
+        ctx.emit({ type: 'step_done', traceId: String(n), durationMs: 1,
+          usage: { promptTokens: n - 100, completionTokens: 100, totalTokens: n } });
+        throwIfAborted(ctx.signal);
+      }
+    }));
+    const { task } = mk(m, '设备清单', { budget: { maxTokens: 30000 } });
+    await waitFor(() => m.get(task.taskId)!.state === 'failed');
+    assert.match(m.get(task.taskId)!.error!, /Token 预算耗尽（31834\/30000）/);
+  });
+
   it('Token 预算耗尽 → failed', async () => {
     const m = mgr(new FakeRunner('native', async (ctx) => {
       ctx.emit({ type: 'step_done', traceId: 'a', durationMs: 1, usage: { promptTokens: 0, completionTokens: 0, totalTokens: 500 } });

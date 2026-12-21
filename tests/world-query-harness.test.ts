@@ -59,14 +59,14 @@ async function scriptedModel(script: Call[]) {
   return { url: `http://127.0.0.1:${(server.address() as any).port}/v1`, bodies, close: () => { server.closeAllConnections?.(); server.close(); } };
 }
 
-const run = (url: string, events: StreamEvent[]) =>
+const run = (url: string, events: StreamEvent[], prompt = '工单 WO-1 为什么迟交？', maxSteps = 8) =>
   runHarnessSession({
-    prompt: '工单 WO-1 为什么迟交？',
+    prompt,
     history: [],
     settings: {
       lightweight: { provider: 'local', modelId: 'light-m', baseUrl: url },
       escalation: { provider: 'local', modelId: 'heavy-m', baseUrl: url },
-      maxSteps: 8,
+      maxSteps,
       sqlErrorThreshold: 2,
       autoEscalate: false,
     },
@@ -99,6 +99,62 @@ describe('world_query 在主循环里的接线', () => {
     resetWorldRegistryForTests();
     process.chdir(origCwd);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('设备监控桌面请求走只读查询和可收集组件，不携带文件生成工具', async () => {
+    const prompt = '帮我创建一个设备监控桌面，只需要一个设备列表，展示设备名称、当前状态和所属产线。使用真实数据，不要模拟数据。';
+    const row = { name: 'fixture-1', status: 'idle', line: 'L1' };
+    const reg = getWorldRegistry();
+    reg.register({ worldId: 'factory', domain: 'lab', label: '测试设备', backend: {
+      async capabilities() { return { accessMode: 'read_only', objectTypes: ['device'], eventKinds: [], actions: [], snapshotConsistency: 'consistent' }; },
+      async observe() { return { asOf: '2026-12-11T10:00:00Z', consistency: 'consistent', cursor: 'c1',
+        objects: [{ ref: { type: 'device', id: '1' }, state: row, observedAt: '2026-12-11T10:00:00Z' }] }; },
+      async close() {},
+    } });
+    const ep = await scriptedModel([
+      { name: 'world_list', args: {} },
+      { name: 'world_describe', args: { world_id: 'factory' } },
+      { name: 'world_observe', args: { world_id: 'factory', object_type: 'device' } },
+      { name: 'emit_report_ui', args: { components: [{ id: 'devices', kind: 'table', title: '设备', columns: Object.keys(row), rows: [row] }] } },
+    ]);
+    const events: StreamEvent[] = [];
+    try {
+      await run(ep.url, events, prompt, 4);
+      assert.ok(ep.bodies.every(b => b.tools?.length));
+      assert.equal(ep.bodies.length, 4);
+      const names = ep.bodies.map(b => b.tools.map((t: any) => t.function.name));
+      assert.deepEqual(names[0], ['world_list']);
+      assert.deepEqual(names[1], ['world_describe']);
+      assert.ok(names[2].includes('world_observe'));
+      assert.ok(!names[2].includes('emit_report_ui'));
+      assert.ok(names[3].includes('emit_report_ui'));
+      assert.ok(!names.flat().includes('create_artifact'));
+      assert.match(JSON.stringify(ep.bodies[3].messages), /fixture-1/);
+      assert.ok(events.some(e => e.type === 'a2ui_surface'));
+    } finally {
+      ep.close();
+      resetWorldRegistryForTests();
+    }
+  });
+
+  it('设备清单未读取到来源时，拒绝提前提交表格，不伪造结果', async () => {
+    const ep = await scriptedModel([{ name: 'emit_report_ui', args: { components: [
+      { id: 'invalid', kind: 'table', columns: ['name'], rows: [{ name: 'unsupported' }] },
+    ] } }]);
+    const events: StreamEvent[] = [];
+    try {
+      await run(ep.url, events, '请创建一个设备监控桌面，展示设备清单');
+      assert.equal(events.some(e => e.type === 'a2ui_surface'), false);
+      assert.match(JSON.stringify(ep.bodies[1].messages), /当前步骤不支持/);
+    } finally { ep.close(); }
+  });
+
+  it('明确要求导出 HTML 文件时仍保留文件工具', async () => {
+    const ep = await scriptedModel([]);
+    try {
+      await run(ep.url, [], '请创建一个设备监控桌面列表，导出 HTML 文件');
+      assert.ok(ep.bodies.some(b => b.tools?.some((t: any) => t.function.name === 'create_artifact')));
+    } finally { ep.close(); }
   });
 
   it('模型拿到 world_query 声明；提示词里有引用、观测时间、NOT_VISIBLE 三条规则', async () => {
