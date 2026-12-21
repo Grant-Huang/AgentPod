@@ -1,3 +1,4 @@
+import { modelObject } from './exec/modelOutput.ts';
 import { writeChapters } from './exec/chapterWriter.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
@@ -422,9 +423,7 @@ workflow枚举: excel_sql_analysis | document_qa | news_search | artifact_creati
     });
 
     const rawText = (resp.text || '').trim();
-    const jsonMatch = rawText.match(/\{[\s\S]*\}/);
-    if (!jsonMatch) return fallback;
-    const parsed = JSON.parse(jsonMatch[0]) as {
+    const parsed = modelObject(rawText) as {
       workflow?: string;
       matchedSkillIds?: unknown;
       reason?: string;
@@ -1233,6 +1232,7 @@ function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
 
 export async function runHarnessSession(params: {
   tokenLimit?: number;
+  feedback?: (progress?: string) => string;
   checkpoint?: import('./exec/runner.ts').ChatInput['checkpoint'];
   saveDraft?: (content: string) => void;
   workbookId?: string;
@@ -1392,6 +1392,7 @@ export async function runHarnessSession(params: {
       context: [cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
         ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
+      feedback: params.feedback,
       remaining: () => (params.tokenLimit ?? 80000) - totalUsage.totalTokens,
       record: u => recordUsage(activeEndpoint, activeTier, u),
     });
@@ -1612,7 +1613,7 @@ export async function runHarnessSession(params: {
         timeouts: settings.timeouts,
         endpoint: activeEndpoint,
         tier: activeTier,
-        systemInstruction,
+        systemInstruction: [systemInstruction,params.feedback?.('第 ' + stepCount + ' 步')].filter(Boolean).join('\n'),
         messages: conversation,
         allowTools: stepTools.length > 0,
         enabledTools: stepTools,

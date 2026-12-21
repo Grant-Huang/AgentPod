@@ -1,3 +1,5 @@
+import {validateContract} from '../src/shared/evaluation.ts';
+import {planEvaluation, reviewSide,evidence} from './evaluation.ts';
 import { watchRouter } from './watch.ts';
 import express from 'express';
 import multer from 'multer';
@@ -896,6 +898,12 @@ export function registerApiRoutes(app: express.Router): void {
   app.delete('/api/meeting/glossary/customers/:id', glossaryRoute((req) => deleteCustomer(String(req.params.id), req.query.force === 'true')));
 
   // A/B 评审模型：对两侧输出与过程日志做核实、打分，返回结构化报告（不写入任何偏好/规则）
+  app.post('/api/ab/plan', async (req,res)=>{
+    const ac=new AbortController();
+    res.on('close',()=>{if(!res.writableEnded)ac.abort()});
+    try{res.json(await planEvaluation(req.body,ac.signal))}
+    catch{if(!ac.signal.aborted)res.status(400).json({error:'评测规划参数无效'})}
+  });
   app.post('/api/ab/judge', async (req, res) => {
     // 客户端断开（关闭页面/点取消）时中止评审请求，避免白白消耗 Token
     const ac = new AbortController();
@@ -930,15 +938,20 @@ export function registerApiRoutes(app: express.Router): void {
         res.status(400).json({ error: '缺少对比内容，无法评审。' });
         return;
       }
+      const contract=req.body.contract===undefined?undefined:validateContract(req.body.contract);
+      if(contract && (mode==='perspective'||req.body.confirmed!==true))throw Error('质量评测需要确认有效的评分方案');
+      const materials=evidence(req.body.docIds??[]);
+      if(req.body.sourceKey && req.body.sourceKey!==materials.key)throw Error('附件内容已变化，请重新制定方案');
       const report = await judgeAbPair({
+        contract,source:materials.source,
         endpoint,
         userPrompt,
         userPromptB,
         mode,
         experiment,
         run,
-        sideA,
-        sideB,
+        sideA:await reviewSide(sideA,contract?userPrompt:undefined),
+        sideB:await reviewSide(sideB,contract?(userPromptB??userPrompt):undefined),
         hasLoadedContext: Boolean(req.body?.hasLoadedContext),
         // 换位复评默认开启；前端显式传 false 才关闭
         swapCheck: req.body?.swapCheck !== false,

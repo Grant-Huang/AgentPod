@@ -1,5 +1,9 @@
 # AgentPod 功能地图（Feature Map）
 
+**实验评测契约**　[设计与实施](AB_EVALUATION.md) · `src/shared/evaluation.ts`、`src/components/compare/EvaluationPlan.tsx`、`server/evaluation.ts`、`server/judge.ts`，模拟回归 `tests/evaluation.test.ts`，真实模型待校准。
+
+**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
+
 **普通会话部署验证**　[测试要求、模拟附件与机器预期](CHAT_DEPLOYMENT_TESTS.md) · [回归检查](../tests/chat-dataset.test.ts)。真实部署待验收。
 
 **长文故障恢复**　见 `server/exec/chapterWriter.ts`、`server/exec/piRunner.ts`、`server/appRoutes.ts`。大纲截断及网络故障用例见 `tests/long-delivery.test.ts`，断流计量见 `tests/chat-stream-reducer.test.ts`。

@@ -8,7 +8,7 @@ export function documentOutput(prompt: string) {
   let result: 'presentation' | 'word' | 'html' | 'markdown' | undefined;
   for (const clause of clean.split(/[。！？；\n]|[，,](?!\s*(?:格式|html|markdown|word|ppt|docx))/i)) {
     const action =
-      /(?:生成|创建|制作|导出|做一?份|做个|做一个|写一[个份篇]|另存为|输出|转(?:换)?[成为]|整理(?:成|为|一[个份篇])?|改编成|撰写|编写)/i.exec(
+      /(?:生成|创建|制作|交付(?=\s*(?:HTML?|Markdown|PPTX?|Word|DOCX)\b)|导出|做一?份|做个|做一个|写一[个份篇]|另存为|输出|转(?:换)?[成为]|整理(?:成|为|一[个份篇])?|改编成|撰写|编写)/i.exec(
         clause,
       );
     if (

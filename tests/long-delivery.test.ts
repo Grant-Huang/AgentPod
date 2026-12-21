@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { buildAck } from '../server/exec/router.ts';
 import assert from 'node:assert/strict';
@@ -60,15 +61,28 @@ it('交付格式优先于材料、历史、表格与图示，排除否定和概�
   assert.equal(deliveryPhase(90, 100), 'finish');
 });
 
-for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network'] as const)
+for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 'piCut', 'piResume'] as const)
   it(mode + ' 4400 行讨论交付 HTML', async (t) => {
-    const tier = mode === 'pi' || mode === 'network' ? 'pi' : 'native';
-    const chaptered = mode === 'native' || mode === 'resume' || mode === 'truncated';
+    const lecturePath = mode === 'piCut' || mode === 'piResume';
+    const tier = lecturePath || mode === 'pi' || mode === 'network' ? 'pi' : 'native';
+    const chaptered = lecturePath || mode === 'native' || mode === 'resume' || mode === 'truncated';
+    const taskPrompt =
+      mode === 'piResume'
+        ? JSON.parse(readFileSync('datasets/chat/cases.json', 'utf8')).cases.find(
+            (c: { id: string }) => c.id === 'pi-lecture',
+          ).turns[0].prompt
+        : tier === 'pi' && !lecturePath
+          ? '根据附件生成 HTML 网页，图文并茂'
+          : mode === 'single'
+            ? prompt + '，一次生成'
+            : prompt;
     const doc = createManualDocumentContext(
       title,
-      Array.from({ length: 4400 }, (_, i) =>
-        i === 0 ? '评审偏见' : i === 4399 ? '知识资产终章' : '双循环讨论第' + i + '行',
-      ).join('\n'),
+      lecturePath
+        ? readFileSync('datasets/chat/files/agentnexus.md', 'utf8')
+        : Array.from({ length: 4400 }, (_, i) =>
+            i === 0 ? '评审偏见' : i === 4399 ? '知识资产终章' : '双循环讨论第' + i + '行',
+          ).join('\n'),
     );
     const requests: any[] = [];
     const server = createServer(async (req, res) => {
@@ -95,6 +109,47 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network'] 
         : mode === 'network'
           ? { prompt_tokens: 7890, completion_tokens: 10, total_tokens: 7900 }
           : { prompt_tokens: tokens - 10, completion_tokens: 10, total_tokens: tokens };
+      if (lecturePath) {
+        const truncated = n === 2 || (mode === 'piResume' && n === 3);
+        const finish = n === (mode === 'piCut' ? 4 : 5);
+        const fragment =
+          n === 1
+            ? '<html><body><svg><circle r="3"/></svg>' + '评审案例'.repeat(60)
+            : (mode === 'piResume' ? '<html><body><svg><circle r="3"/></svg>' + '重试正文'.repeat(60) : '') +
+              '收尾</body></html>';
+        const delta =
+          truncated || finish
+            ? { role: 'assistant', content: truncated ? '截断残片' : '完成' }
+            : {
+                role: 'assistant',
+                tool_calls: [
+                  {
+                    index: 0,
+                    id: 'call_' + n,
+                    type: 'function',
+                    function: {
+                      name: 'file_append',
+                      arguments: JSON.stringify({ path: 'talk.html', content: fragment }),
+                    },
+                  },
+                ],
+              };
+        res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+        for (const chunk of [
+          { choices: [{ index: 0, delta }] },
+          {
+            choices: [
+              { index: 0, delta: {}, finish_reason: truncated ? 'length' : finish ? 'stop' : 'tool_calls' },
+            ],
+            usage: truncated
+              ? { prompt_tokens: 11984, completion_tokens: 16384, total_tokens: 28368 }
+              : { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 },
+          },
+        ])
+          res.write('data: ' + JSON.stringify(chunk) + '\n\n');
+        res.end('data: [DONE]\n\n');
+        return;
+      }
       if (chaptered) {
         const data =
           n === 1
@@ -105,7 +160,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network'] 
                   { heading: '资产', line: 4400 },
                 ],
               }
-            : mode === 'resume' && n === 3
+            : mode === 'resume' && (n === 3 || n === 4)
               ? {}
               : {
                   paragraphs: ['第' + n + '次独立正文<script>'],
@@ -199,18 +254,18 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network'] 
       conversationId: tier,
       messageId: 'doc',
       tier,
-      prompt,
+      prompt: taskPrompt,
       input: {
-        prompt: mode === 'single' ? prompt + '，一次生成' : prompt,
+        prompt: taskPrompt,
         settings,
         docIds: [doc.docId],
         history: [],
       },
     });
     await manager.follow(task.taskId, { emit: (e) => events.push(e.event) });
-    if (mode === 'resume') {
+    if (mode === 'resume' || mode === 'piResume') {
       assert.equal(task.state, 'failed');
-      assert.match(task.error || '', /正文为空/);
+      assert.match(task.error || '', lecturePath ? /截断/ : /正文为空/);
       const afterSeq = task.lastEventSeq;
       manager.retry(task.taskId);
       await manager.follow(task.taskId, { afterSeq, emit: (e) => events.push(e.event) });
@@ -223,12 +278,25 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network'] 
     );
     const first = JSON.stringify(requests[0].messages);
     assert.match(first, /评审偏见/);
-    assert.ok(first.includes('知识资产终章'), '尾部材料未覆盖');
+    if (lecturePath) assert.match(first, /START-013.*MID-482.*END-776/);
+    else assert.ok(first.includes('知识资产终章'), '尾部材料未覆盖');
     if (chaptered) {
-      assert.equal(requests.length, mode === 'resume' || mode === 'truncated' ? 4 : 3);
+      if (!lecturePath) assert.equal(requests.length, mode === 'resume' ? 5 : mode === 'truncated' ? 4 : 3);
       const artifact = events.find((e) => e.type === 'artifact');
       assert.ok(artifact?.type === 'artifact');
       const raw = getStoredArtifact(artifact.artifact.artifactId)!.buffer.toString();
+      if (lecturePath) {
+        assert.equal(requests.length, mode === 'piCut' ? 4 : 5);
+        assert.match(raw, /收尾<\/body>/);
+        assert.ok(requests.every((r) => r.tools.some((t: any) => t.function.name === 'file_append')));
+        assert.ok(!JSON.stringify(requests).includes('截断残片'));
+        if (mode === 'piResume') assert.match(JSON.stringify(requests[3].messages), /断点草稿/);
+        assert.ok(
+          events.some((e) => e.type === 'step_done' && e.ok === false && e.usage?.completionTokens === 16384),
+        );
+        if (mode === 'piCut') assert.equal(task.tokens, 28458);
+        return;
+      }
       assert.match(raw, /第2次独立正文/);
       assert.match(raw, /&lt;script&gt;/);
       assert.match(raw, /<ol>/);
@@ -252,8 +320,20 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network'] 
     }
     if (mode === 'network') {
       assert.equal(requests.length, 7);
-      assert.deepEqual(requests[3].tools.map((t: any) => t.function.name).sort(), ['edit', 'write']);
-      assert.deepEqual(requests[4].tools.map((t: any) => t.function.name).sort(), ['edit', 'write']);
+      assert.deepEqual(requests[3].tools.map((t: any) => t.function.name).sort(), [
+        'document_outline',
+        'edit',
+        'grep',
+        'read',
+        'write',
+      ]);
+      assert.deepEqual(requests[4].tools.map((t: any) => t.function.name).sort(), [
+        'document_outline',
+        'edit',
+        'grep',
+        'read',
+        'write',
+      ]);
       assert.ok(task.tokens < 60000);
       assert.ok(
         events.some(
@@ -283,7 +363,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network'] 
         ),
       );
       assert.ok(task.tokens > 275000);
-      assert.ok(JSON.stringify(requests[3].messages).includes('准备预算已用完'));
+      assert.ok(JSON.stringify(requests[3].messages).includes('已用 Token 282000/500000'));
       const results = JSON.stringify(requests[3].messages.filter((m: any) => m.role === 'tool'));
       assert.ok(results.includes('较早资料已压缩') && results.length < 7500, results.slice(0, 250));
     }
@@ -410,6 +490,7 @@ it('Direct 的引导语和执行计划共用分章条件，审批优先', () => 
   const ctx = { docs: [{ fullText: 'x'.repeat(16000) } as never], tables: 0 };
   assert.match(buildAck('native', prompt, false, undefined, ctx), /讲稿大纲.*分章.*图示.*HTML/);
   assert.doesNotMatch(buildAck('pi', prompt, false, undefined, ctx), /分章/);
+  assert.doesNotMatch(buildAck('pi', prompt + '，一次生成', false, undefined, ctx), /分章/);
   assert.doesNotMatch(buildAck('native', prompt, false, undefined, { ...ctx, maxSteps: 2 }), /分章/);
   assert.match(buildAck('native', prompt, true, undefined, ctx), /审批/);
 });

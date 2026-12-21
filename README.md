@@ -1,8 +1,10 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
-[普通会话集成测试要求与部署 Agent 操作步骤](docs/CHAT_DEPLOYMENT_TESTS.md) · [84 例机器预期](datasets/chat/cases.json) · [模拟附件](datasets/chat/files/)
+[AgentNexus 原始讨论与四组讲稿评测](docs/CHAT_DEPLOYMENT_TESTS.md#agentnexus)。Native 使用 JSON 大纲和 Markdown 正文，Pi 自主选择取材与写入顺序。两者都能看到已用和剩余时间、Token。
 
-长文讲稿在大纲截断时可使用本地分章计划。Pi 处理普通长附件转 HTML 或 Markdown 时最多取材三轮，A/B 评测按轮显示累计 Token。
+[普通会话集成测试要求与部署 Agent 操作步骤](docs/CHAT_DEPLOYMENT_TESTS.md) · [96 例机器预期](datasets/chat/cases.json) · [测试附件](datasets/chat/files/)
+
+长文讲稿在大纲截断时可使用本地分章计划。Pi 支持长附件标题索引、讲稿分段追加和交付检查，A/B 评测按轮显示累计 Token。
 
 Direct 支持缺项澄清、固定任务、工作流与自主探索分流。direct_plus 对部分复合请求额外判断。详见[路由决策与 A/B 回放](docs/DIRECT_FIRST_ARCHITECTURE.md)。
 
@@ -65,9 +67,9 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
 - 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：支持从模型、思考强度、技能指令、DAG、系统提示词、完整组合或会议视角中选择对比维度，为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
 - Thinking 策略直接复用系统规范，输出区通过 `ExperimentCard.tsx`（内置复用统一 `A2UIRichMessageBody` 内联图表/看板渲染器，与主对话及桌面浮窗保持一致）支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本，并可通过 `AdoptedBanner.tsx` 记录采纳结果。
-- **评测模型分析**（`server/judge.ts`、`src/components/compare/ExperimentCard.tsx`、`src/components/JudgeReportView.tsx`）：在实验卡里点「开始评审」，从模型网关列表选一个评测模型（与 A/B 任一方相同时会二次确认），对两侧**最终输出 + 过程日志**做核实与打分。
+- **评测模型分析**（`server/judge.ts`、`src/components/compare/ExperimentCard.tsx`、`src/components/JudgeReportView.tsx`）：[设计与实施计划](docs/AB_EVALUATION.md)。默认并行推荐，双方完成后确认再评分；支持模板、暂缓、调整权重和换位复评。模板存放在浏览器 agentpod-evaluation-templates-v1，草稿和历史报告随实验保存。
   - **核实幻觉**：先做不依赖模型的机检（输出里的具体数字能否在 SQL/检索来源里找到出处；已载入数据却没取数就报数字会被标红），再由评测模型逐条核实关键断言（有证据 / 无出处 / 与日志相悖 / 无法核实）。
-  - **结构化指标**（`src/shared/judge.ts`，权重合计 100）：事实与数据可信度 35、过程证据支撑 25（两项合计 60）、完整度与洞察深度 15、任务契合度 10、结构与可读性 8、过程效率 7。总分与胜负由服务端按权重重算；无证据作答的一侧不会被判单独胜出。机检按“完整数字”核对输出中的数字是否出现在过程日志里（不会把 25 误认为出现在 2025 中）。**评测只针对被点击的那一轮**，不会把前几轮的输出与日志当作证据。
+  - **旧实验的固定结构化指标**（`src/shared/judge.ts`，权重合计 100）：事实与数据可信度 35、过程证据支撑 25（两项合计 60）、完整度与洞察深度 15、任务契合度 10、结构与可读性 8、过程效率 7。总分与胜负由服务端按权重重算；无证据作答的一侧不会被判单独胜出。机检按“完整数字”核对输出中的数字是否出现在过程日志里（不会把 25 误认为出现在 2025 中）。**评测只针对被点击的那一轮**，不会把前几轮的输出与日志当作证据。
   - **对照开关**：支持针对组合 B 设置「不注入技能指令」（路由与工具集不变，只去掉技能的指令文本）和/或「不走 DAG 状态机」。想单独验证技能或 DAG 的作用时，将单变量切到「技能 / DAG」并保持两侧模型相同即可。评测材料会带上两侧命中的技能，并自动写出"两侧差异"；若模型也不同，会标明差异不止一个、结论不可归因。
   - **换位复评**（默认开，可在弹窗关闭）：把 A/B 顺序对调再评一次，排除评测模型的位置偏好。两次一致则保持结论；一次判胜负一次判平局，置信度最高给「中」；两次结论相反则判平局并提示换评测模型。分项取两次平均；评语、断言核实只采用第一次。代价是评测调用和 Token 约翻倍。
   - 评测时两侧身份匿名，不含模型名。核实只对照过程日志里的内部证据，不联网查证外部事实。报告独立于 Taste，只有你点「填入偏好」才会预填下方的偏好选择。
@@ -392,7 +394,7 @@ npm run start    # 生产模式运行 server.ts
 
 - **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
   - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
-- **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/judge`
+- **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/plan`（隔离规划）、`POST /api/ab/judge`（确认后评分）
 - **知识与规则**：`GET /api/knowledge` 读取条款、访谈和纠错；`POST /api/knowledge/evaluate` 按事件时间或当前时间判定；`POST /api/knowledge/corrections` 默认不把会话纠错写入知识库，`persist` 为真时进入待审核并可挂到已有访谈；`POST /api/knowledge/corrections/annotate` 批量标注；`POST /api/knowledge/corrections/:id/confirm` 须带单位、阈值和边界后才生成候选规则
 - **可审核工作流**：`GET /api/workflows` 读取模板和运行记录；`POST /api/workflows/extract` 从 SOP、成功任务或已确认专家条件生成候选并返回相似流程；`POST /api/workflows/:id/:version/trial|publish|derive|disable`；`POST /api/workflows/:id/:version/run` 按产线、班次和工单运行。`mode: "desktop_refresh"` 只返回未写入。当班查询使用本机假源样例，真实 MOM 部署未接入
 - **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。缺班历、无匹配、多重匹配或配置无效时，目录标为部分可用，快照仍可按已给范围读取，班次判断停止；缺少产线时先要求补产线。同一轮不重复查询同一班次快照。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具

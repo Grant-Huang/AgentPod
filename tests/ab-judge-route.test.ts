@@ -55,6 +55,7 @@ describe('POST /api/ab/judge 入参校验', () => {
 
   // 一份合法的实验定义：变量必须是已知值（这里用"模型"），其余字段会被规整成短文本
   const validExperiment = { variable: 'model', a: 'A 模型', b: 'B 模型', attributable: true };
+  it("拒绝未确认的动态评测契约",async()=>{const {defaultContract}=await import("../src/shared/evaluation.ts"); const r=await post({experiment:validExperiment,contract:defaultContract("问题"),endpoint:{provider:"local",modelId:"demo"},userPrompt:"问题",sideA:{content:"A"},sideB:{content:"B"}}); assert.equal(r.status,400);assert.match(r.error,/确认/)});
 
   it('不带 experiment：400，且说明缺的是实验定义', async () => {
     const r = await post({ userPrompt: '问题', sideA: { content: 'a' }, sideB: { content: 'b' } });

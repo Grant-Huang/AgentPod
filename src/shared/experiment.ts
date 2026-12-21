@@ -272,6 +272,7 @@ export interface RunOptions {
 export const DEFAULT_RUN_OPTIONS: RunOptions = { serial: false, shareToolResults: true };
 
 export interface ExperimentDraft {
+  evaluation?:import('./evaluation.ts').Preferences;
   variable: CompareVariable;
   a: CompareVariantValue;
   b: CompareVariantValue;
@@ -322,6 +323,7 @@ export function buildSideInput(
     skillInstructionsDisabled: sideSettings.disableSkillInstructions === true,
     dagDisabled: sideSettings.disableDag === true,
     modelName,
+    artifactIds:msg.artifacts?.map(a=>a.artifactId),
     content: msg.content || '',
     traces: msg.traces,
     sources: msg.sources,

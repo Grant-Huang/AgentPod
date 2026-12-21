@@ -1,3 +1,4 @@
+import {PlanSettings} from './EvaluationPlan';
 /**
  * 对照实验的配置区：直接嵌在会话开头（没有弹窗），和单栏会话的"开始页"一致。
  *
@@ -360,7 +361,7 @@ export function ExperimentSetup({
               key={v.id}
               type="button"
               disabled={disabled}
-              onClick={() => v.id !== draft.variable && onChange(makeDraft(v.id, settings, draft.run))}
+              onClick={() => v.id !== draft.variable && onChange({...makeDraft(v.id, settings, draft.run),evaluation:draft.evaluation})}
               className={`text-left rounded-lg border px-3 py-2 transition-colors ${
                 draft.variable === v.id ? 'border-blue-400 bg-blue-50/70 ring-1 ring-blue-300' : 'border-slate-200 bg-white hover:border-slate-300'
               } ${disabled ? 'opacity-60' : ''}`}
@@ -397,6 +398,14 @@ export function ExperimentSetup({
         ))}
       </div>
 
+      <details className="text-xs space-y-3 border border-violet-200 rounded-lg p-3">
+        <summary className="cursor-pointer font-semibold text-violet-900">评测 Agent · {draft.evaluation?.mode==='off'?'已关闭':draft.evaluation?.mode==='manual'?'手动制定':draft.evaluation?.template?'固定模板':'并行推荐，确认后评分'}</summary>
+        <fieldset disabled={disabled} className="space-y-2">
+         <PlanSettings value={draft.evaluation} change={evaluation=>onChange({...draft,evaluation})}/>
+         {(!draft.evaluation?.mode||draft.evaluation.mode==='auto'||draft.evaluation.mode==='manual')&&
+         <TierEditor title="规划模型" subtitle="仅用于制定评测标准，建议与参评模型错开资源。" tierKind="large" providers={providers} value={draft.evaluation?.endpoint??settings.lightweight} onChange={endpoint=>onChange({...draft,evaluation:{...draft.evaluation,endpoint}})} onJumpToKeys={onJumpToKeys}/>}
+        </fieldset>
+      </details>
       {/* 运行方式：同时/串行、工具结果是否共用。两项默认都关（同时运行、共用） */}
       <fieldset className="rounded-lg border border-slate-200 bg-white px-3 py-2.5 text-xs text-slate-700 space-y-2" disabled={disabled}>
         <legend className="px-1 font-medium text-slate-800">运行方式</legend>

@@ -7,9 +7,9 @@ import { grade, extract } from '../datasets/chat/grade.mjs';
 const files = (name: string) => readFileSync('datasets/chat/files/' + name);
 const { cases } = JSON.parse(readFileSync('datasets/chat/cases.json', 'utf8'));
 it('部署普通会话矩阵完整，包含全部输入格式、长文与并行日程', async () => {
-  assert.equal(cases.length, 84);
+  assert.equal(cases.length, 96);
   assert.equal(new Set(cases.map((c: any) => c.id)).size, cases.length);
-  assert.equal(cases.flatMap((c: any) => c.turns).length, 97);
+  assert.equal(cases.flatMap((c: any) => c.turns).length, 111);
   const names = new Set<string>();
   for (const c of cases) {
     for (const f of c.files) names.add(f);
@@ -34,6 +34,10 @@ it('部署普通会话矩阵完整，包含全部输入格式、长文与并行�
       const doc = await ingestDocumentBuffer(files(name), name);
       const text = getDocumentDetail(doc.docId)!.fullText;
       assert.ok(text.length > 40, name);
+      if (name === 'agentnexus-review.md') {
+        assert.match(text, /交叉盲审实验[\s\S]*2026-0318-001[\s\S]*76%[\s\S]*19%[\s\S]*组织可以复用的能力/);
+        assert.doesNotMatch(text, /chatgpt\.com\/s\//);
+      }
       if (name === 'agentnexus.md') {
         assert.equal(text.split('\n').length, 4400);
         assert.match(text, /START-013[\s\S]*MID-482[\s\S]*END-776/);

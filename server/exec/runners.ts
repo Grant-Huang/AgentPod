@@ -1,3 +1,4 @@
+import { budgetFeedback } from './feedback.ts';
 /**
  * Native Runner（L2）：复用现有 harness（有限轮次 Tool Calling / DAG / A2UI / 产物）。
  * Pi Runner（L3）：接口 + 占位实现，真实 Pi SDK 在第二阶段接入。
@@ -105,6 +106,7 @@ export class NativeRunner implements AgentRunner {
       await this.session({
         workbookId: ctx.input.workbookId,
         docIds: ctx.input.docIds,
+        feedback: ctx.task.budget ? budgetFeedback(ctx) : undefined,
         tokenLimit: ctx.task.budget ? ctx.task.budget.maxTokens - ctx.task.tokens + (ctx.input.attemptStartTokens ?? 0) : undefined,
         checkpoint: ctx.input.checkpoint,
         saveDraft: ctx.saveDraft,

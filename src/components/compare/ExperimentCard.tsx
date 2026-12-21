@@ -1,3 +1,5 @@
+import {EvaluationPlan,planError} from './EvaluationPlan';
+import type {Planning} from '../../shared/evaluation';
 /**
  * 一张实验卡：一次提问 + 两侧结果 + 实测对比 + 评审 + 建议，全部嵌在会话里（无弹窗）。
  * 评审报告与建议存进 experiment 本身，随会话保存，刷新或离开再回来仍然在。
@@ -5,7 +7,7 @@
  * 本组件只负责展示与收集评审设置；真正发请求、落盘由上层（App）完成，
  * 这样评审进行中即使切换会话，结果也能回写到对应的实验卡。
  */
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect,useMemo, useState, type ReactNode } from 'react';
 import { AlertCircle, AlertTriangle, Clock, Gavel, Loader2, Minimize2, Columns2, Lightbulb } from 'lucide-react';
 import type {
   ChatMessage,
@@ -194,6 +196,7 @@ export function ExperimentCard({
   judging,
   judgeError,
   onJudge,
+  onPlanEdit,onReplan,onStopPlan,
   onCancelJudge,
   onReuse,
   onAdopt,
@@ -209,6 +212,9 @@ export function ExperimentCard({
   judging: boolean;
   judgeError?: string | null;
   onJudge: (opts: JudgeRunOptions) => void;
+  onPlanEdit?:(p:Planning)=>void;
+  onReplan?:()=>void;
+  onStopPlan?:()=>void;
   onCancelJudge: () => void;
   /** 把本实验的变量与取值复制到当前实验草稿，聚焦输入框换个问题再来一次 */
   onReuse: () => void;
@@ -230,7 +236,11 @@ export function ExperimentCard({
   const [collapsedSide, setCollapsedSide] = useState<'a' | 'b' | null>(null);
 
   const perspective = mode === 'perspective';
-  const rubric = perspective ? AB_JUDGE_RUBRIC_PERSPECTIVE : AB_JUDGE_RUBRIC;
+  const plan=experiment.planning;
+  const overhead=[...(plan?.attempts??[]),...([...experiment.pastReviews??[],experiment.judge].map(r=>r?.usage))].reduce((sum,u)=>sum+(u?.totalTokens??0),0);
+  const enabled=!plan||plan.status==='ready';
+  const invalid=!!plan&&!perspective&&!!planError(plan.draft);
+  const rubric=perspective?AB_JUDGE_RUBRIC_PERSPECTIVE:plan?.draft?.items??AB_JUDGE_RUBRIC;
 
   // 评审模型是否与两侧配置或实际使用的任一模型相同（自评偏好风险），相同时在行内提示
   const duplicateWith = useMemo(() => {
@@ -247,6 +257,10 @@ export function ExperimentCard({
   }, [judge, sideA, sideB, responseA, responseB]);
 
   const start = () => onJudge({ endpoint: judge, swapCheck: perspective ? false : swapCheck, mode });
+  useEffect(()=>{
+    if(finished&&!judging&&!experiment.judge&&!judgeError&&plan?.preferences.mode==='template'&&plan.preferences.template&&plan.preferences.automatic&&enabled&&!invalid&&!duplicateWith.length&&!perspective)start();
+  },[finished,judging,experiment.judge,judgeError,plan,enabled,invalid,duplicateWith.length,perspective]);
+
 
   const renderColumn = (side: 'a' | 'b', msg: ChatMessage, durationMs: number | undefined, sideSettings: GatewaySettings) => {
     const isA = side === 'a';
@@ -369,6 +383,7 @@ export function ExperimentCard({
         </div>
       )}
 
+      {plan&&onPlanEdit&&onReplan&&onStopPlan&&<EvaluationPlan p={plan} edit={onPlanEdit} replan={onReplan} stop={onStopPlan} finished={finished} busy={judging}/>}
       {finished && (
         <>
           {/* 实测对比 */}
@@ -379,7 +394,7 @@ export function ExperimentCard({
             {showMetrics && <MetricsTable experiment={experiment} />}
           </div>
 
-          {/* 评审 */}
+          {enabled&&<>
           <div className="rounded-xl border border-violet-200 bg-violet-50/30 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">
@@ -443,7 +458,7 @@ export function ExperimentCard({
             <div className="flex items-center gap-2">
               <button
                 type="button"
-                disabled={judging}
+                disabled={judging||invalid}
                 onClick={start}
                 className={`inline-flex items-center gap-1.5 rounded-md text-white px-3.5 py-2 text-xs font-medium disabled:opacity-50 ${
                   duplicateWith.length > 0 ? 'bg-amber-600 hover:bg-amber-700' : 'bg-violet-600 hover:bg-violet-700'
@@ -451,7 +466,7 @@ export function ExperimentCard({
               >
                 {judging ? <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} /> : <Gavel className="w-3.5 h-3.5" strokeWidth={1.5} />}
                 <span>
-                  {judging ? '评审中…' : duplicateWith.length > 0 ? '仍然使用该模型评审' : experiment.judge ? '重新评审' : '开始评审'}
+                  {judging ? '评审中…' : duplicateWith.length > 0 ? '仍然使用该模型评审' : plan?'确认并开始评测':experiment.judge ? '重新评审' : '开始评审'}
                 </span>
               </button>
               {judging && (
@@ -462,6 +477,8 @@ export function ExperimentCard({
             </div>
             {judgeError && <p className="text-xs text-red-600">{judgeError}</p>}
 
+            </div></>}
+            {overhead>0&&<p className="text-xs text-slate-500">规划与历次评测已记录 {overhead.toLocaleString()} Token（独立计量）{responseA.usage&&responseB.usage?' · 实验合计 '+(responseA.usage.totalTokens+responseB.usage.totalTokens+overhead).toLocaleString()+' Token':''}</p>}
             {experiment.judge && (
               <JudgeReportView
                 report={experiment.judge}
@@ -469,7 +486,7 @@ export function ExperimentCard({
                 modelBName={responseB.activeModel || sideB.settings.lightweight.modelId}
               />
             )}
-          </div>
+          {!!experiment.pastReviews?.length&&<details className="text-xs"><summary>历史评测（{experiment.pastReviews.length}）</summary>{experiment.pastReviews.map((report,i)=><JudgeReportView key={i} report={report} modelAName={responseA.activeModel||'A'} modelBName={responseB.activeModel||'B'}/>)}</details>}
 
           {experiment.advice && <AdviceView advice={experiment.advice} onReuse={onReuse} />}
         </>
