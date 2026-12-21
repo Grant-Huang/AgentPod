@@ -43,6 +43,7 @@ export interface DesignCorrectionFeedback {
 }
 
 export interface DesignTurnWindowingRecord {
+  counting?: 'bytes' | 'tokenizer';
   droppedRounds: number;
   inputEstimate: number;
   outputBudget: number;

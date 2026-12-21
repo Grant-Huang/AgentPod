@@ -395,29 +395,29 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.deepEqual(r.spec.goal, prev.goal);
   });
 
-  it('W1：窗口 32768/输出 8192/余量 512 下，输入恰为 24064 可发；24065 触发整轮裁剪', () => {
+  it('W1：窗口 32768/输出 8192/余量 512 下，输入恰为 24064 可发；24065 触发整轮裁剪', async () => {
     // estimate = (contextText+8) + (ackText+8) + (L+8)；1 字符 ≈ 1 token 的保守上界
     const context = 'c'.repeat(8000);
     const ack = 'a'.repeat(30);
     const mk = (n: number) => ({ role: 'user' as const, text: 'u'.repeat(n) });
     // 8008 + 38 + (L+8) = 8054 + L → L=16010 时 24064，L=16011 时 24065
-    const fit = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(16010)], outputTokens: 8192, contextWindow: 32768, margin: 512 });
+    const fit = await windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(16010)], outputTokens: 8192, contextWindow: 32768, margin: 512 });
     assert.equal(fit.inputEstimate, 24064);
     assert.equal(fit.overLimit, false, '24064 恰在上限内');
     assert.equal(fit.droppedRounds, 0);
-    const over = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(16011)], outputTokens: 8192, contextWindow: 32768, margin: 512 });
+    const over = await windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(16011)], outputTokens: 8192, contextWindow: 32768, margin: 512 });
     assert.equal(over.inputEstimate, 24065);
     // 仅一条消息（当前原话）不可裁剪 → overLimit=true，调用方停止且不发模型请求
     assert.equal(over.overLimit, true);
     assert.equal(over.messages.length, 1, '当前原话必留');
   });
 
-  it('W1：32036 token 回放（超长历史）按新到旧整轮裁剪至 ≤24064，时间顺序与成对保持', () => {
+  it('W1：32036 token 回放（超长历史）按新到旧整轮裁剪至 ≤24064，时间顺序与成对保持', async () => {
     const context = 'c'.repeat(8000);
     const ack = 'a'.repeat(30);
     // 8046 + Σ(Li+8) = 32036 → ΣLi = 23950 → 五条各 4790 字符
     const msgs = [0, 1, 2, 3, 4].map(i => ({ role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant', text: 'h'.repeat(4790) }));
-    const win = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: msgs, outputTokens: 8192, contextWindow: 32768, margin: 512 });
+    const win = await windowDesignTurnHistory({ contextText: context, ackText: ack, messages: msgs, outputTokens: 8192, contextWindow: 32768, margin: 512 });
     assert.equal(win.overLimit, false, '裁剪后回到上限内');
     assert.ok(win.droppedRounds >= 1, '最旧的整轮被裁剪');
     // 成对保持：剩余消息首条为 user、末条为 user（当前原话），中间按 user/assistant 交替，时间顺序不变
@@ -569,7 +569,7 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
         return { text: JSON.stringify({ reply: 'ok', spec: {} }), toolCalls: [] };
       },
     });
-    assert.equal(sent.length, 2 + 12);
+    assert.equal(sent.length, 2 + 11);
     assert.match(sent[0].text, /可用 World 能力卡片/);
     assert.equal(sent[sent.length - 1].text, '最后一句');
     assert.ok(sent.slice(2).every((m) => m.text.length <= 4000));
@@ -855,6 +855,29 @@ describe('#293 规划纠错', () => {
     return { turn, input };
   }
 
+  it('W3 六轮隔离回放：R2 重复、缺口复核、解析失败及恢复分开记录', async () => {
+    const r1 = (await step(mixed)).turn;
+    const r2 = (await step(mixed, r1)).turn;
+    assert.equal(r2.diagnostics.candidate, 'same');
+    assert.equal(r2.diagnostics.revisionChanged, false);
+    assert.equal(r2.diagnostics.fallbackRetried, false);
+    const r3 = (await step(spec(), r2, ['缺分母'])).turn;
+    assert.equal(r3.diagnostics.auditGaps, 1);
+    assert.equal(r3.readiness.state, 'blocked');
+    const r4 = (await step(null, r3)).turn;
+    assert.equal(r4.diagnostics.fallbackRetried, true);
+    assert.equal(r4.specRevision, r3.specRevision);
+    const r5 = (await step(spec(), r4)).turn;
+    assert.equal(r5.readiness.state, 'ready');
+    const r6 = (await step(spec(), r5)).turn;
+    assert.equal(r6.specRevision, r5.specRevision);
+    assert.equal(r6.readiness.state, 'ready');
+    for (const turn of [r1, r2, r3, r4, r5, r6]) {
+      assert.ok(turn.diagnostics.instructionDelivered);
+      assert.equal(turn.diagnostics.windowing?.length, turn === r4 ? 2 : 1);
+    }
+  });
+
   it('同接口成功和失败区块可区分，回读后纠错，原始行与凭证不进提示', async () => {
     const first = (await step(mixed)).turn;
     assert.equal(first.readiness.state, 'blocked');
@@ -900,5 +923,78 @@ describe('#293 规划纠错', () => {
     assert.equal(turn.diagnostics.candidate, 'same');
     assert.equal(turn.readiness.state, 'blocked');
     assert.equal(turn.readiness.scope, undefined);
+  });
+});
+
+describe('#293 v1.1 完整模板与必留输入', () => {
+  it('空历史 28 操作，按本地模板计量；超限不推理，边界请求保留原话', async () => {
+    const app = express();
+    app.use(express.json({ limit: '2mb' }));
+    let count = 29027;
+    let template = '';
+    let calls = 0;
+    const question = '设备表';
+    const reg = makeRegistry();
+    const worlds = await reg.overview();
+    const op = worlds[0].operations[0];
+    worlds[0].operations = Array.from({ length: 28 }, (_, i) => ({
+      ...op, id: 'operation_' + i, label: '设备状态'.repeat(240) + i,
+    }));
+    reg.overview = async () => worlds;
+    app.post('/apply-template', (req, res) => {
+      template = req.body.messages.map((m: { content: string }) => m.content).join('\n');
+      res.json({ prompt: template });
+    });
+    app.post('/tokenize', (req, res) => {
+      if (req.body.content !== template || !count) return res.sendStatus(404);
+      res.json({ tokens: Array(count).fill(1) });
+    });
+    app.post('/v1/chat/completions', (_req, res) => {
+      calls++;
+      res.json({ choices: [{ message: { role: 'assistant', content: JSON.stringify({ reply: '请确认', spec: {} }) }, finish_reason: 'stop' }] });
+    });
+    const server = app.listen(0, '127.0.0.1');
+    const stream = process.env.AGENTPOD_MODEL_STREAM;
+    try {
+      await new Promise<void>(resolve => server.once('listening', resolve));
+      process.env.AGENTPOD_MODEL_STREAM = '0';
+      const baseUrl = 'http://127.0.0.1:' + (server.address() as AddressInfo).port + '/v1';
+      const ask = () => runDesignTurn({
+        endpoint: { provider: 'local', modelId: 'qwen4-35b-a3b', baseUrl },
+        messages: [{ role: 'user', text: question }], reg, specRevision: 7,
+      });
+      for (count of [29027, 24065, 0]) {
+        const r = await ask();
+        assert.equal(r.specRevision, 7);
+        assert.equal(r.diagnostics.instructionDelivered, false);
+        assert.equal(r.diagnostics.windowing?.[0].counting, count ? 'tokenizer' : 'bytes');
+        assert.equal(r.diagnostics.windowing?.[0].overLimit, true);
+        assert.equal(calls, 0);
+      }
+      count = 24064;
+      const result = await ask();
+      assert.equal(result.diagnostics.windowing?.[0].inputEstimate, count);
+      assert.match(template, /operation_27/);
+      assert.match(template, /修订 7/);
+      assert.ok(template.endsWith(question));
+      assert.ok(calls > 0);
+    } finally {
+      if (stream === undefined) delete process.env.AGENTPOD_MODEL_STREAM;
+      else process.env.AGENTPOD_MODEL_STREAM = stream;
+      server.close();
+    }
+  });
+
+  it('重试放宽输出后上限 15872，孤立回复不能带走末句', async () => {
+    const last = { role: 'user' as const, text: '原话'.repeat(2200) };
+    for (const n of [15872, 15873]) {
+      const w = await windowDesignTurnHistory({
+        contextText: '', ackText: '', messages: [{ role: 'assistant', text: '旧回复' }, last],
+        contextWindow: 32768, outputTokens: 16384, margin: 512,
+        measure: async history => history.length === 1 ? n : 30000,
+      });
+      assert.deepEqual(w.messages, [last]);
+      assert.equal(w.overLimit, n > 15872);
+    }
   });
 });
