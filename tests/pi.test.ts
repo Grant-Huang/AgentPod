@@ -5,11 +5,16 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { StreamEvent } from '../src/shared/types.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
+import { createManualDocumentContext } from '../server/docParser.ts';
+import { materializePiInputs } from '../server/exec/piInputs.ts';
 import { buildModelConfig, getPiRuntimeStatus, PiRunner } from '../server/exec/piRunner.ts';
 import { defaultBudget, TaskManager } from '../server/exec/tasks.ts';
+import { collectWorkspaceArtifacts } from '../server/exec/workspaceArtifacts.ts';
 
 const sdkInstalled = (() => {
   try {
@@ -54,6 +59,44 @@ describe('Pi 运行环境状态与预算覆盖', () => {
     assert.equal(b.maxSteps, 100);
     assert.equal(b.maxTokens, 10_000);
     assert.equal(b.timeoutMs, 120 * 60_000);
+  });
+});
+
+describe('materializePiInputs 与产物回收', () => {
+  it('将文档、历史记录与规则写入 inputs/，拦截路径穿越，且产物回收跳过 inputs/', () => {
+    const cwd = fs.mkdtempSync(path.join(os.tmpdir(), 'pi-inputs-test-'));
+    try {
+      const doc = createManualDocumentContext('../../evil-report', '# 质量报告\n不良率 2.3%');
+      const res = materializePiInputs(cwd, {
+        docIds: [doc.docId, 'doc_missing_id'],
+        workbookId: 'wb_missing_id',
+        prompt: '请总结报告并给出建议',
+        history: [
+          { role: 'user', content: '先看下上周的良率情况' },
+          { role: 'assistant', content: '上周良率整体为 97.7%。' },
+        ],
+        settings: DEFAULT_GATEWAY_SETTINGS,
+        contextConfig: { customInstructions: '结论优先', disabledTables: [], tableNotes: {}, historyWindow: 10 },
+      });
+
+      const docEntry = res.files.find((f) => f.relPath.endsWith('evil-report.md'));
+      assert.ok(docEntry && docEntry.relPath.startsWith('inputs/') && !docEntry.relPath.includes('..'), '路径穿越文件名应被清洗到 inputs/ 内');
+      assert.ok(res.files.some((f) => f.relPath === 'inputs/_conversation_history.md'));
+      assert.equal(fs.readFileSync(path.join(cwd, docEntry.relPath), 'utf8'), '# 质量报告\n不良率 2.3%');
+      assert.match(res.contextSection, /结论优先/);
+      assert.match(res.contextSection, /上周良率整体为 97\.7%/);
+      assert.equal(res.missing.length, 2, '缺失的 docId 与 workbookId 应显式列出');
+
+      // 写入一个真实输出文件，验证产物回收只收输出、不回收 inputs/
+      fs.writeFileSync(path.join(cwd, 'summary.md'), '# 总结\n完成');
+      const collected = collectWorkspaceArtifacts(cwd);
+      assert.deepEqual(
+        collected.artifacts.map((a) => a.fileName),
+        ['summary.md']
+      );
+    } finally {
+      fs.rmSync(cwd, { recursive: true, force: true });
+    }
   });
 });
 

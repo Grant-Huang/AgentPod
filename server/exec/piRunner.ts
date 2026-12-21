@@ -24,6 +24,7 @@ import { PROVIDER_CATALOG, resolveEndpointApiKey, resolveEndpointBaseUrl, resolv
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { confinementExtension } from './confine.ts';
 import { resolveThinking } from '../thinking.ts';
+import { materializePiInputs } from './piInputs.ts';
 import { collectWorkspaceArtifacts } from './workspaceArtifacts.ts';
 import type { AgentRunner, RunnerContext, RunnerResult } from './runner.ts';
 
@@ -137,6 +138,8 @@ export class PiRunner implements AgentRunner {
     const t0 = Date.now();
 
     try {
+      // ── 挂载当前会话的上传附件、表格与历史记录到 inputs/（产物回收会自动跳过 inputs/） ──
+      const materialized = materializePiInputs(sandbox.cwd, input);
       // ── 模型与凭据：只在内存中注入，不落盘到宿主 ~/.pi ──
       const { modelsJson, piProvider, apiKey } = buildModelConfig(endpoint);
       const modelsPath = path.join(agentDir, 'models.json');
@@ -269,9 +272,23 @@ export class PiRunner implements AgentRunner {
       if (signal.aborted) onAbort();
       else signal.addEventListener('abort', onAbort, { once: true });
 
-      const prompt = ctx.handoff
-        ? `${input.prompt}\n\n【上一层 Native Agent 的交接摘要】\n${ctx.handoff}`
-        : input.prompt;
+      if (materialized.files.length > 0 || materialized.missing.length > 0) {
+        const parts = [
+          materialized.files.length > 0 ? `已挂载 ${materialized.files.length} 个输入文件到 inputs/` : '',
+          materialized.missing.length > 0 ? `未找到 ${materialized.missing.length} 项附件` : '',
+        ].filter(Boolean);
+        emit({
+          type: 'step_done',
+          traceId: `trace_pi_inputs_${task.taskId}`,
+          detail: parts.join('，'),
+          durationMs: 0,
+        });
+      }
+
+      const promptParts = [input.prompt];
+      if (materialized.contextSection) promptParts.push(materialized.contextSection);
+      if (ctx.handoff) promptParts.push(`【上一层 Native Agent 的交接摘要】\n${ctx.handoff}`);
+      const prompt = promptParts.join('\n\n');
       try {
         await session.prompt(prompt);
       } finally {

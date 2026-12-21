@@ -13,7 +13,7 @@ export interface CollectLimits {
   maxTotalBytes: number;
 }
 const DEFAULT_LIMITS: CollectLimits = { maxFiles: 20, maxFileBytes: 5 * 1024 * 1024, maxTotalBytes: 20 * 1024 * 1024 };
-const SKIP_DIRS = new Set(['node_modules', '__pycache__', '.git', '.cache', 'venv', '.venv']);
+const SKIP_DIRS = new Set(['node_modules', '__pycache__', '.git', '.cache', 'venv', '.venv', 'inputs']);
 
 export function collectWorkspaceArtifacts(
   root: string,
