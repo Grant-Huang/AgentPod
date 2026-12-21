@@ -215,3 +215,13 @@ it('Pi 工具错误、总超时和预算耗尽不显示已完成', () => {
     assert.equal(end.traces?.[0].detail, detail);
   }
 });
+
+it('评测断流前的最后一轮保留累计用量，重复帧不会重复计数', () => {
+  const cumulativeUsage = {promptTokens:218358, completionTokens:13865, totalTokens:232223,
+    newInputTokens:120438, cacheReadTokens:97920, cacheWriteTokens:0};
+  const step = {type:'step_done' as const, traceId:'pi_model_15', durationMs:820, cumulativeUsage};
+  const first = reduceMessageWithStreamEvent(baseMessage(), step);
+  const replay = reduceMessageWithStreamEvent(first, step);
+  const end = reduceMessageWithStreamEvent(replay, {type:'error', message:'network error'});
+  assert.deepEqual(end.usage,cumulativeUsage);
+});

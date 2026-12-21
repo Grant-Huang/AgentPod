@@ -132,6 +132,7 @@ function reduceMessageCore(
     const ok = event.ok !== false;
     return {
       ...m,
+      usage: event.cumulativeUsage ?? m.usage,
       traces: (m.traces || []).map((t) =>
         t.id === event.traceId
           ? {
@@ -449,14 +450,18 @@ function reduceMessageCore(
       event.target === 'complete' ? 'Direct 直接回答' : event.target === 'native' ? 'Native Agent' : 'Pi Agent';
     const skippedDirect =
       Array.isArray(event.executionPath) && event.executionPath.length > 0 && !event.executionPath.includes('direct');
+    const d = event.decision;
+    const kind = d && ({clarify:'信息澄清', answer:'直接回答', fixed:'固定任务', workflow:'工作流', explore:'自主探索'} as Record<string,string>)[d.kind];
+    const plan = d && kind ? [kind, '预算档位 ' + d.band, d.deliverable, d.confidence == null ? '' : '置信度 ' + Math.round(d.confidence * 100) + '%',
+      d.approval ? '需审批' : ''].filter(Boolean).join(' · ') + ' · ' : '';
     const ackPart = event.ack ? `确认语：「${event.ack}」 · ` : '';
     const trace: ChatTraceItem = {
       id: 'trace_direct_route',
       kind: 'route',
-      label: skippedDirect ? `由 ${tierLabel} 处理` : `Direct 路由 → ${tierLabel}`,
+      label: d?.kind === 'clarify' ? 'Direct 信息澄清' : skippedDirect ? `由 ${tierLabel} 处理` : `Direct 路由 → ${tierLabel}`,
       status: 'done',
       ok: true,
-      detail: `${ackPart}${event.reason} · 路由 ${event.routeMs}ms · 模型调用 ${event.modelCalls} 次`,
+      detail: `${ackPart}${plan}${event.reason} · 路由 ${event.routeMs}ms · 模型调用 ${event.modelCalls} 次`,
       durationMs: event.routeMs,
     };
     return {

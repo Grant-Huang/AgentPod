@@ -1,3 +1,4 @@
+import { instructions, decode, tiers, missingQuestion, type Classification } from './decision.ts';
 import { documentOutput, writingPlan } from './documentPlan.ts';
 import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
 /**
@@ -5,13 +6,14 @@ import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
  *
  * 1) fastRoute：纯确定性规则，0 次模型调用。命中即得到 complete / native / pi。
  * 2) 未命中时由 Direct 的「单次模型调用」同时完成：能答则直接答（Complete），
- *    否则只输出一行 `@@ROUTE native|pi | 确认语`（见 parseDirectProtocol）。
+ *    返回结构化决策（见 parseDirectProtocol）。
  *    因此「普通问答」始终只有 1 次模型调用，不存在单独的路由模型调用。
  */
 import type { RouteTarget, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { MEMORY_SAVE_INTENT_RE, SOUL_UPDATE_INTENT_RE } from '../cognitionIntent.ts';
 
 export interface FastRouteContext {
+  hasHistory?: boolean;
   prompt: string;
   tables: TableProfile[];
   docs: UploadedDocumentContext[];
@@ -142,12 +144,18 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
   const text = prompt.trim();
   const hasContext = tables.length > 0 || docs.length > 0;
 
-  // 先判 Pi：复杂自主执行特征非常强才升级
-  for (const re of PI_STRONG) {
-    if (re.test(text)) return { target: 'pi', reason: '命中复杂自主执行特征（开发/构建测试/多步骤自主研究）', ruleId: 'complex' };
-  }
-
+  const question=missingQuestion(ctx);
+  if(question)return {target:'complete',ruleId:'clarify',reason:'缺少必要的业务对象或材料'};
   const output = documentOutput(text);
+  const signals=collectSignals(ctx);
+  if(signals.explore && !signals.reuse)
+    return {target:'pi',reason:'需要动态探索或执行验证',ruleId:'complex'};
+  if(signals.concept && !hasContext && !output && !ctx.customSkillHit && !ctx.dagHit && !checkDirectEscalation(text))
+    return {target:'complete',reason:'仅解释概念，无需执行操作',ruleId:'plain_text'};
+  if(signals.reuse && !output)
+    return {target:'native',reason:'复用已匹配的执行流程',ruleId:ctx.dagHit?'dag':'custom_skill'};
+  if(!output && /按.{0,10}(模板|标准|规则|流程).{0,32}(分类|分派|处置|生成|执行)|生成.{0,10}日报/.test(text))
+    return {target:'native',ruleId:'skill_workflow',reason:'固定口径或已知分支任务'};
   if (output) return { target: 'native', reason: '明确要求生成文件', ruleId: output === 'presentation' ? 'presentation' : 'document' };
   if (ctx.customSkillHit) return { target: 'native', reason: '命中自定义技能触发词', ruleId: 'custom_skill' };
   if (ctx.dagHit) return { target: 'native', reason: '命中 DAG 工作流', ruleId: 'dag' };
@@ -187,8 +195,18 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
   return null;
 }
 
-/** Direct 协议：模型要升级时只输出 `@@ROUTE native|pi | 确认语` 一行 */
+export function collectSignals(ctx: FastRouteContext) {
+ const text=ctx.prompt.trim();
+ const concept=/^(?:请)?(?:什么是|解释(?:一下)?(?:什么是)?|简述|介绍一下|讨论(?:一下)?如何)(运行测试|自动化测试|跨系统排查|良率|不良率|工单|库存|质量异常|设备报警|数据建模|深度研究|特征工程|MES|ERP|QMS)(的含义|的概念)?[？?。]?$/i.test(text);
+ const explore=!concept && PI_STRONG.some(re=>re.test(text));
+ const registered=!!(ctx.customSkillHit||ctx.dagHit);
+ const reuse=registered && /(?:按|使用|沿用|复用|调用).{0,18}(流程|模板|工作流|技能|DAG)/i.test(text)
+ && !/修复|重构|调试|反复|自主探索|修改代码/.test(text);
+ return {concept,explore,reuse,conflict:explore&&!reuse&&(registered||!!documentOutput(text))};
+}
+
 export interface DirectProtocolResult {
+  decision?: Classification;
   target: RouteTarget;
   /** target=complete 时为完整回答；否则为给用户的简短确认语 */
   text: string;
@@ -199,6 +217,12 @@ const MALFORMED_ROUTE_LINE = /^\s*@@ROUTE\b/i;
 
 export function parseDirectProtocol(raw: string): DirectProtocolResult {
   const out = (raw || '').trim();
+  if(!out || /^(?:[{[]|```(?:json)?\s*[{[])/i.test(out)){
+    const decision=decode(out.replace(/^```(?:json)?\s*|\s*```$/gi,''));
+    if(!decision)return {target:'native',text:''};
+    const target=decision.needs_approval?'native':tiers[decision.task_type];
+    return {target,text:decision.text,decision};
+  }
   const m = out.match(ROUTE_LINE);
   if (m) {
     const target = m[1].toLowerCase() as 'native' | 'pi';
@@ -212,18 +236,7 @@ export function parseDirectProtocol(raw: string): DirectProtocolResult {
   return { target: 'complete', text: out };
 }
 
-export const DIRECT_SYSTEM_PROMPT = `你是 AgentPod 的 C-Agent 入口（Direct 层），只负责极简快答与快速确认转交，用户始终面对同一个 C-Agent。
-请严格判断请求是否属于极简可直答范围：
-- 仅限以下非常简单的短请求可直接回答（使用简体中文，除非用户指定其他语言）：问候、简短普通问答、名词解释、短语翻译、短文摘要或短句润色（且输入不超过 ${DIRECT_MAX_PROMPT_CHARS} 字）。
-- 凡涉及「详细XXX」「分析XX」「评估/对比/方案/规划/设计/排查」等稍复杂的问题，或输入超过 ${DIRECT_MAX_PROMPT_CHARS} 字（即便是翻译、摘要），不要自己回答，只输出一行：
-  @@ROUTE native | <一句不超过30字的确认语，例如“我来处理，稍后给你完整结果。”>
-- 需要查询企业业务数据(MES/ERP/QMS，包括具体产线、班次、工序、工单、产能、人手的问题)、联网搜索、读取已上传的表格/文档、日程任务、生成报告文件、数据统计，
-  以及用户要求你「记住 / 长期保存」某个事实、口径或偏好，或要求调整你自己的身份、定位、协作原则（你自己无法保存，必须交给 native，否则只是口头答应）与图表 → 不要自己回答，只输出一行：
-  @@ROUTE native | <一句不超过30字的确认语，例如“我来汇总今天的质量异常。”>
-- 只有确实需要写代码并运行测试、复杂多步骤自主研究、反复执行-检查-修正 → 只输出一行：
-  @@ROUTE pi | <一句确认语>
-涉及修改生产参数、取消订单、控制设备等真实世界操作的请求，一律输出 @@ROUTE native（执行前需人工审批）。
-拿不准能否简短答好时，一律转交 @@ROUTE native。不要仅因为请求提到数据、文档或工具就选择 pi。输出 @@ROUTE 时不要附加任何其他内容。`;
+export const DIRECT_SYSTEM_PROMPT = instructions;
 
 /** 确定性的确认语（0 次模型调用）。快速确认不等于执行授权。 */
 export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApproval: boolean, riskReason?: string,

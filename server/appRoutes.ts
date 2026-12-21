@@ -92,6 +92,7 @@ import {
   updateExistingSkill,
   updateExistingTool,
 } from './skills.ts';
+import { tokenBuckets } from '../src/shared/tokenUsage.ts';
 import { SSE_HEARTBEAT_MS } from '../src/shared/taskRecovery.ts';
 import {
   DEFAULT_GATEWAY_SETTINGS,
@@ -1126,6 +1127,11 @@ export function registerApiRoutes(app: express.Router): void {
             timeoutMinutes: Number.isFinite(Number(rawPi.timeoutMinutes)) ? Math.max(1, Math.min(120, Math.round(Number(rawPi.timeoutMinutes)))) : 30,
             maxRetries: Number.isFinite(Number(rawPi.maxRetries)) ? Math.max(0, Math.min(5, Math.round(Number(rawPi.maxRetries)))) : 2,
             compactionEnabled: rawPi.compactionEnabled !== false,
+            maxCost: Number.isFinite(rawPi.maxCost) && rawPi.maxCost > 0 ? rawPi.maxCost : undefined,
+            prices: rawPi.prices && typeof rawPi.prices === 'object'
+              ? Object.fromEntries(tokenBuckets.filter(k => Number.isFinite(rawPi.prices[k]) && rawPi.prices[k] >= 0)
+                  .map(k => [k, rawPi.prices[k]]))
+              : undefined,
             systemPrompt: typeof rawPi.systemPrompt === 'string' ? rawPi.systemPrompt.slice(0, 4000) : '',
           }
         : undefined;
@@ -1161,7 +1167,12 @@ export function registerApiRoutes(app: express.Router): void {
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
     res.setHeader('Cache-Control', 'no-cache, no-transform');
     res.setHeader('Connection', 'keep-alive');
+    res.setHeader('X-Accel-Buffering', 'no');
     res.flushHeaders?.();
+    // A/B streams stay attached during long provider calls with no visible text.
+    const heartbeat = setInterval(() => {
+      if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
+    }, SSE_HEARTBEAT_MS);
 
     const emit = (event: StreamEvent) => {
       res.write(`data: ${JSON.stringify(event)}\n\n`);
@@ -1169,7 +1180,7 @@ export function registerApiRoutes(app: express.Router): void {
 
     // 客户端断开只停止转发，后台任务继续运行（不会因用户离开会话而中断）
     const clientAbort = new AbortController();
-    res.on('close', () => clientAbort.abort());
+    res.on('close', () => { clearInterval(heartbeat); clientAbort.abort(); });
 
     // A/B 对照：前端给同一轮的两侧传同一个 compareRunId，两侧对同一工具的相同请求只真正执行一次
     const compareRunId = typeof req.body?.compareRunId === 'string' ? req.body.compareRunId : undefined;
@@ -1206,6 +1217,7 @@ export function registerApiRoutes(app: express.Router): void {
       const message = err instanceof Error ? err.message : '流式会话执行出错';
       emit({ type: 'error', message });
     } finally {
+      clearInterval(heartbeat);
       res.end();
     }
   });

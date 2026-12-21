@@ -3,6 +3,7 @@
  * 只使用轻量上下文（最近 4 轮压缩历史 + Soul/Taste 稳定头，不含全量记忆与组织知识）。
  */
 import type { GatewaySettings, StreamEvent, TableProfile, TokenUsage, UploadedDocumentContext } from '../../src/shared/types.ts';
+import { limitMs } from '../../src/shared/executionLimits.ts';
 import { buildDirectHeader } from '../cognition.ts';
 import { type GatewayTurnMessage, invokeGatewayModel } from '../gateway.ts';
 import { DIRECT_SYSTEM_PROMPT, parseDirectProtocol } from './router.ts';
@@ -52,6 +53,8 @@ export async function runDirect(params: {
   tables: TableProfile[];
   docs: UploadedDocumentContext[];
   allowRoute: boolean;
+  capabilities?: string;
+  conflict?: boolean;
   emit: (ev: StreamEvent) => void;
   startedAt: number;
   signal?: AbortSignal;
@@ -67,12 +70,13 @@ export async function runDirect(params: {
     tables.length + docs.length > 0
       ? `当前会话已载入：${tables.length} 张数据表（${tables.map((t) => t.tableName).slice(0, 5).join('、') || '无'}）、${docs.length} 份文档（${docs.map((d) => d.fileName).slice(0, 5).join('、') || '无'}）。\n` +
         // 这里只给了名称：模型若不知道自己看不到内容，就会凭名称编造数据和结论
-        '注意：你在这里只能看到上述名称，看不到这些表/文档的任何内容，也没有查询工具。凡是涉及表/文档内容、数据统计或分析的问题，只输出 @@ROUTE native | 确认语，绝不要自己编造数据、数字或结论。'
+        '注意：你在这里只能看到上述名称，看不到这些表/文档的任何内容，也没有查询工具。凡是涉及表/文档内容、数据统计或分析的问题，选择 fixed 或 workflow，绝不要自己编造数据、数字或结论。'
       : '';
-  const systemInstruction = [allowRoute ? DIRECT_SYSTEM_PROMPT : PLAIN_SYSTEM_PROMPT, ctxLine, header, summarySection]
+  const systemInstruction = [allowRoute ? DIRECT_SYSTEM_PROMPT : PLAIN_SYSTEM_PROMPT, ctxLine, allowRoute && params.capabilities, header, summarySection]
     .filter(Boolean)
     .join('\n\n');
 
+  const deadline=allowRoute ? AbortSignal.timeout(limitMs('route',settings.timeouts)) : undefined;
   const resp = await invokeGatewayModel({
     endpoint: settings.lightweight,
     timeouts: settings.timeouts,
@@ -80,10 +84,18 @@ export async function runDirect(params: {
     systemInstruction,
     messages: [...compactHistory(history), { role: 'user', text: prompt }],
     allowTools: false,
-    signal: params.signal,
+    maxOutputTokens: allowRoute ? 1200 : 2048,
+    signal: deadline && params.signal ? AbortSignal.any([deadline,params.signal]) : deadline ?? params.signal,
+    jsonMode: allowRoute,
   });
 
-  const parsed = allowRoute ? parseDirectProtocol(resp.text) : { target: 'complete' as const, text: (resp.text || '').trim() };
+  let parsed: DirectProtocolResult = allowRoute ? parseDirectProtocol(resp.text) : { target: 'complete' as const, text: (resp.text || '').trim() };
+  // 复合任务不得由看不到附件或工具的 Direct 越权答复。
+  if(parsed.decision?.task_type==='explore' && parsed.decision.confidence<.6 && !parsed.decision.needs_approval)
+    parsed={...parsed,target:'native',text:''};
+  if(params.conflict && !parsed.decision)parsed={target:'native',text:''};
+  if(params.conflict && parsed.target==='complete' && parsed.decision?.task_type!=='clarify')
+    parsed={target:'native',text:''};
   let firstOutputMs: number | undefined;
   if (parsed.target === 'complete' && parsed.text) {
     firstOutputMs = Date.now() - startedAt;

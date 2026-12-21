@@ -1,5 +1,45 @@
 # Direct-first / Agent-on-demand 执行架构（实现说明：第一阶段 + Pi 接入）
 
+## 长文交付故障恢复
+
+Native 大纲仍限制 1400 个输出 Token。达到上限但结构完整时接受校验后的结果，大纲不完整时根据材料标题、任务类型与行号分布生成两至三章本地计划。正文仍需模型生成并通过校验，截断导致正文不完整时保留之前的章节。固定大纲可能遗漏原文中的小主题。
+
+Pi 对超过 14000 字符的普通附件转 HTML 或 Markdown 任务，最多用三轮模型调用取材。三轮、准备预算或工具预留先触发者结束取材，之后工具集只保留 write 和 edit。程序不保证模型一定使用工具。遇到临时网络错误且配置仍有重试余量时，最多追加一次同沙盒的写作恢复，关闭后续 SDK 重试。取消、预算中止、鉴权失败均不触发该恢复。
+
+聊天接口与任务订阅均每 15 秒发送 SSE 注释心跳。每轮结束传递累计用量快照，断流时仍可查看最后一次已知用量。心跳无法修复上游网络中断，也无法推断未返回的用量。
+
+## 第四版路由决策
+
+`auto` 与 `direct_plus` 复用确定性规则。先识别信息缺口、概念解释、执行动作、已有流程及交付要求。缺少关键对象或附件且没有可用历史时可直接澄清。明确要求复用已命中流程时优先走 Native，涉及代码修复和迭代验证时保留 Pi。文件交付与显式流程同时命中时，Native 检查文件工具是否可用，不能交付的流程让位于文件工作流。
+
+`direct_plus` 对短请求中自主执行与文件或已注册流程竞争的情况额外调用一次轻量模型。风险操作优先按程序审批，长输入避免再次复制。模型可追加审批，不能取消程序审批。规则仍属启发式，未覆盖的写操作需要执行工具自行校验权限。
+
+`decision.ts` 定义结构化字段 task_type、text、reason、confidence、budget_class、needs_approval。服务端映射执行层，模型无权指定工作流 ID 或任意预算。clarify 和 answer 在 Direct 结束，fixed 和 workflow 交 Native，explore 交 Pi。置信度低于 0.6 的模型探索建议回到 Native。解析失败的 JSON 交 Native，保留旧版文本与交接行兼容。置信度是模型自评。
+
+XS、S 分别表示澄清、简答的参考档，Direct 单轮限制模型输出。M、L、XL 的执行预算分别为 30000、80000、150000 Token，均受原配置上限约束。大型 Pi 任务和强制 Pi 沿用已配置上限。最近 500 条日志中最多取 50 条同规则、同执行层、同档记录。至少 10 条中，若 30% 成功任务用到档位的 85%，或 20% 在该水位发生预算失败，M 档预留提高至 L 档。该统计只影响预算。实际费用仅对有四类价格与用量的 Pi 任务统计，切勿混合币种解读。
+
+### 离线 A/B 验证
+
+在含基线提交的仓库运行 `npx --no-install tsx scripts/direct-ab.ts`，对比 4119db1 与当前规则。标签为预期的程序决策，model 代表交给模型裁决。误升级按预期较低档却选择 Native 或 Pi 计，未命中规则单列。下表为本轮开发回放。
+
+| 测试集 | A 基线 | B 首测 | B 修正后 |
+|---|---:|---:|---:|
+| 34 条定向回归 | 19 | 34 | 34 |
+| 16 条补充表达 | 9 | 12 | 16 |
+
+共 7 条写操作，程序漏审批从 7 降至 0。修正用过同一批标签，结果仅衡量回归覆盖率。真实模型的语义准确率和费用需另测。旧版与新版都保留四类 Token 的 A/B 评测功能。
+
+补充验证使用回环 OpenAI 兼容服务，每次固定回答“已收到。”，从 handleUserMessage 进入，两版本均用 auto 与 direct_plus 分别执行以下八条。新旧版本各 16 次请求，旧版共发出 20 次模型调用，新版 10 次。排除写操作两项，新旧分别为 14 和 10 次，HTTP 请求体分别合计 89754 和 49496 字节。这些字节包括工具定义和提示词，不能按比例换算费用。
+
+- 你好
+- 分析一下昨天的问题
+- 请把附件概括一下
+- 解释一下工单
+- 帮我汇总今天的质量异常
+- 修改系统配置
+- 生成报告并发送给客户
+- 统计关闭订单数
+
 ## 交接提示、长文与用量
 
 Direct 用 `buildAck` 根据审批状态、目标执行器、附件、表格、交付格式与写作计划组合引导语，无需额外模型调用。审批优先。仅 Native 命中分章计划时预告大纲与分章，Pi 自行安排步骤。未识别时引用请求摘要。
@@ -17,10 +57,10 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 用户消息 → handleUserMessage (server/exec/orchestrator.ts)
    ├─ assessRisk            写操作风险（确认≠授权）
    ├─ fastRoute             确定性规则，0 次模型调用
-   │     ├─ complete → Direct 单次模型调用直接回答，结束（不创建 Task）
+   │     ├─ complete → Direct 澄清或单次模型调用直接回答，结束（不创建 Task）
    │     ├─ native   → 模板确认语(0 调用) + 后台 Native Task
    │     └─ pi       → 确认语 + 后台 Pi Task（Pi 未接入时降级为 Native，并如实告知）
-   └─ 未命中 → Direct 单次调用「判断+回答」：能答则答；否则只输出 `@@ROUTE native|pi | 确认语`
+   └─ 未命中或增强模式命中竞争意图 → Direct 单次返回 JSON 决策、回答或确认语
 ```
 
 **保存记忆 / 调整宪章的请求（issue #179）**：「请记住…」「以后按…」「把你的身份调整为…」这类请求，`fastRoute` 用 `server/cognitionIntent.ts` 的严格档规则直接判 native，Direct 提示词里也写明要交给 native。原因：Direct 没有工具面，落到它只会回一句「好的，我记住了」却什么都没保存。规则只匹配明确的持久化 / 调整意图，不拦「什么是毛利率口径」「怎么记住英语单词」这类普通问答；进了 Native 之后，`propose_soul_update` 在通用问答里常驻（它只生成待审批提案），`save_memory` 仍按措辞门控（它直接写记忆，不常驻以免小模型乱存）。规则按措辞模式匹配，不是语义理解，没覆盖的说法仍会漏。
@@ -32,7 +72,7 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 | 文件 | 职责 |
 | :-- | :-- |
 | `orchestrator.ts` | `handleUserMessage`：串联风险判定、路由、Direct 回复与后台 Task 创建 |
-| `router.ts` | `fastRoute` 规则路由、Direct 协议解析（`@@ROUTE`）、确认语模板 |
+| `router.ts` | `fastRoute` 规则路由、Direct 协议解析（JSON，兼容旧交接行）、确认语模板 |
 | `direct.ts` | L1 Direct：单次调用、不加载工具、轻量上下文（最近 4 轮压缩历史 + Soul/Taste 稳定头，稳定头限 600 个字符，由 `buildDirectHeader` 按行、按手写/内置优先取，不在句子中间切开） |
 | `runner.ts` | `AgentRunner` 统一抽象接口、执行事件与预算结构定义 |
 | `runners.ts` | `NativeRunner`（复用现有 `runHarnessSession`）实现与向 Pi 升级衔接 |
@@ -121,7 +161,7 @@ Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底�
 - **输入挂载**（`piInputs.ts`）：启动时把会话内的上传文档（提取文本 + PDF 原件）、Excel 启用工作表（CSV + `_workbook_schema.md`）和历史讨论记录（`_conversation_history.md`）安全写入工作目录 `inputs/`（路径穿越清洗、单文件/单表设上限），并在 prompt 附带索引与近期讨论摘要；产物回收自动跳过 `inputs/`。
 - **产物回收**（`workspaceArtifacts.ts`）：任务结束前把工作目录里的产出文件登记为 Artifact（`format: 'file'`，仅下载；最多 20 个、单个 ≤5MB、合计 ≤20MB；不跟随符号链接，跳过隐藏目录/node_modules/inputs）。html/svg 按 `text/plain`、未知类型按 octet-stream 提供，不会在本站源下执行。
 - **预算与中断**：`ctx.signal` → `session.abort()`；Pi 工具步数超过 `budget.maxSteps` 即中止并标记 `failed`；Token 由 TaskManager 统一计量。设置页「模型与密钥 → Agent」可配置 `settings.pi`（`maxSteps / maxTokens / timeoutMinutes / maxRetries / compactionEnabled / systemPrompt`；思考深度统一在「模型选择与调度」随 Agent 模型配置），服务端会做安全范围裁剪；`GET /api/gateway/providers` 同时返回只读的 `piStatus`（SDK 可用性、沙箱模式、宿主机 bash 开关与 Docker 镜像/网络）。
-- **会话模式（路由策略）与对照实验**：`settings.routingStrategy`（在「设置 → 模型与密钥 → 路由」配置，与路由报表同页）预置 3 种模式：`auto`（三阶段自动，默认）、`direct_plus`（Direct 输出确认语后按情况转 Native / Pi）、`pi`（直接交由 Pi 处理全部问题）；加载边界 `normalizeRoutingStrategy` 自动兼容历史旧值（`direct_then_pi`→`direct_plus`、`pi_only`→`pi`、`direct_only`→`auto`）。在 `auto` 与 `direct_plus` 下，Direct 仅允许回答问候、简短普通问答、名词解释、短语翻译、短文摘要等极简短请求；涉及「详细/分析/方案」等稍复杂问题或输入超过 1000 字（`DIRECT_MAX_PROMPT_CHARS`）时，一律带结构化交接摘要（`buildHandoffSummary`，写入 `ChatInput.handoff`，同时供 Native / Pi 与重试使用）升级；确认语在任务完成后会从回复正文清理，但保留在 `direct_route` 轨迹中。对照实验新增 `routing` 变量，允许同时调整两侧模型（不刚性锁死，仅非阻塞提示并标记不可单变量归因），实测表展示实际路径、首字延迟、总耗时、Token、工具步数与产出文件数。
+- **会话模式（路由策略）与对照实验**：`settings.routingStrategy`（在「设置 → 模型与密钥 → 路由」配置，与路由报表同页）预置 3 种模式：`auto`（三阶段自动，默认）、`direct_plus`（Direct 输出确认语后按情况转 Native / Pi）、`pi`（直接交由 Pi 处理全部问题）；加载边界 `normalizeRoutingStrategy` 自动兼容历史旧值（`direct_then_pi`→`direct_plus`、`pi_only`→`pi`、`direct_only`→`auto`）。在 `auto` 与 `direct_plus` 下，Direct 仅允许回答问候、简短普通问答、名词解释、短语翻译、短文摘要等极简短请求；涉及「详细/分析/方案」等稍复杂问题或输入超过 1000 字（`DIRECT_MAX_PROMPT_CHARS`）时，除必要澄清外带结构化交接摘要（`buildHandoffSummary`，写入 `ChatInput.handoff`，同时供 Native / Pi 与重试使用）升级；确认语在任务完成后会从回复正文清理，但保留在 `direct_route` 轨迹中。对照实验新增 `routing` 变量，允许同时调整两侧模型（不刚性锁死，仅非阻塞提示并标记不可单变量归因），实测表展示实际路径、首字延迟、总耗时、Token、工具步数与产出文件数。
 - **多轮上下文滚动摘要**（`contextCompaction.ts`）：前端发送 `summarizedCount` 之后的未压缩消息与旧摘要 `rollingSummary`；仅当窗口外溢出消息 ≥ 4 条且估算 ≥ 1500 Token 时触发一次轻量模型增量压缩（固定五段 ≤ 600 字，失败兜底沿用旧摘要，隔离模式跳过），经 `context_summary` 事件回存会话，并统一透传给 Direct、Native 与 Pi（写入 `inputs/_conversation_history.md` 顶部并附在 prompt 摘要段）。
 - **降级**：SDK 未安装或 `AGENTPOD_PI_ENABLED=0` 时 `isAvailable()=false`，路由到 Pi 的请求自动降级为 Native 并告知。
 - **Sandbox 接入点**：`SandboxProvider` 接口（默认 `TempDirSandbox`，无隔离；可选 `DockerSandbox`）。接入 Compute Fabric / OpenSandbox 时实现该接口（提供 `cwd` + `bashOperations`）即可。

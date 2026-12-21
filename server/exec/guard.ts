@@ -32,6 +32,7 @@ const DOWNTIME_NOUN_CUES = [
 ].join('|');
 
 const RULES: { verbs: string; objects: string; reason: string }[] = [
+  {verbs:'写入|更新|删除|覆盖|修改|更改|变更|调整|下发', objects:'生产数据|生产库|生产数据库|系统配置|设备配置|生产配置|配置文件',reason:'涉及生产数据或配置写入'},
   {
     verbs: '修改|调整|变更|更改|设置|下发|写入|覆盖',
     objects: '生产参数|工艺参数|设备参数|配方|工单参数|排程|产线参数|良率阈值',
@@ -57,6 +58,7 @@ const RULES: { verbs: string; objects: string; reason: string }[] = [
 ];
 
 const WRITE_PATTERNS: { re: RegExp; reason: string }[] = [
+  {re:/(发送|发给|发到|推送|通知|转发|群发|发一封).{0,32}(客户|供应商|外部|邮件|短信|消息|群|微信|钉钉|飞书)|(?:邮件|消息|短信|报告|报表|通知|日报).{0,24}(?:发给|发送给|发到|转发给)|(?:给|向).{1,20}发(?:送)?(?:邮件|消息|短信)|(?:修改|更改|更新|调整|变更)配置/,reason:'外发消息或修改配置需审批'},
   ...RULES.flatMap((r) => [
     { re: new RegExp(`(${r.verbs}).{0,12}(${r.objects})`, 'i'), reason: r.reason },
     { re: new RegExp(`(${r.objects}).{0,12}(${r.verbs})`, 'i'), reason: r.reason },

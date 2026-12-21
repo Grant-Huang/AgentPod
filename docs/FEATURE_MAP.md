@@ -1,5 +1,9 @@
 # AgentPod 功能地图（Feature Map）
 
+**长文故障恢复**　见 `server/exec/chapterWriter.ts`、`server/exec/piRunner.ts`、`server/appRoutes.ts`。大纲截断及网络故障用例见 `tests/long-delivery.test.ts`，断流计量见 `tests/chat-stream-reducer.test.ts`。
+
+**路由决策与对照**　`server/exec/decision.ts` 定义协议与预算。`tests/direct-decision.test.ts` 和 `tests/exec.test.ts` 验证规则与执行链路。`scripts/direct-ab.ts` 回放新旧规则。详见[路由架构](DIRECT_FIRST_ARCHITECTURE.md)。
+
 **长文写作与用量对比**　见 `server/exec/chapterWriter.ts`、`server/exec/piContext.ts`、`src/shared/tokenUsage.ts` 和 `src/components/compare/ExperimentCard.tsx`。回归测试见 `tests/token-consumption.test.ts` 和 `tests/long-delivery.test.ts`。
 
 **长文档交付**　[路由、预算与断点](DIRECT_FIRST_ARCHITECTURE.md) 涉及 `server/exec/documentPlan.ts`、`server/harness.ts`、`server/exec/piRunner.ts`、`server/exec/tasks.ts` 和 `src/shared/executionLimits.ts`。测试见 `tests/long-delivery.test.ts`、`tests/chat-stream-reducer.test.ts`。Native 与 Pi 使用本地模拟模型，未做真实供应商验收。

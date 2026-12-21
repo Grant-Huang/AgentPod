@@ -357,7 +357,9 @@ describe('端到端（Direct → Complete / Native）', () => {
   });
 
   it('未命中规则：Direct 判定 native → 先确认再后台执行，Direct 本身仅 1 次调用', async () => {
-    reply = (body) => (JSON.stringify(body).includes('@@ROUTE') ? '@@ROUTE native | 我来整理一下。' : '整理完成。');
+    reply = (body) => (JSON.stringify(body).includes('task_type') ? JSON.stringify({
+      task_type:'fixed', confidence:.91, budget_class:'M', needs_approval:false, reason:'明确处理步骤', text:'我来整理一下。',
+    }) : '整理完成。');
     const { events, taskManager } = await run('帮我弄一下那个东西吧');
     const created = events.find((e) => e.type === 'task_created') as any;
     assert.ok(created, '应创建任务');
@@ -405,6 +407,45 @@ describe('端到端（Direct → Complete / Native）', () => {
     assert.match(dr.reason, /尚未接入/);
     const created = events.find((e) => e.type === 'task_created') as TaskCreated;
     assert.equal(taskManager.get(created.task.taskId)!.tier, 'native');
+  });
+
+  it('缺少资料时零调用澄清，语义缺项只问一次且不启动后台任务', async () => {
+    const deterministic = await run('总结这份附件');
+    assert.equal(calls,0);
+    assert.equal(deterministic.events.find(e=>e.type==='direct_route')?.decision?.kind,'clarify');
+    const text='请说明要核对哪批物料？';
+    reply=()=>JSON.stringify({task_type:'clarify', text, confidence:.9, needs_approval:false, budget_class:'XS',reason:'缺少批次'});
+    const {events}=await run('帮我核对一下那批吧');
+    assert.equal(calls,1);
+    assert.equal(events.some(e=>e.type==='task_created'),false);
+    assert.equal(events.find(e=>e.type==='direct_route')?.decision?.confidence,.5);
+    assert.equal(events.filter(e=>e.type==='text_delta').map(e=>e.delta).join(''),text);
+  });
+
+  it('direct_plus 对冲突作一次语义裁决，auto 保留确定性路径',async()=>{
+    const prompt='修改代码并生成 HTML 报告';
+    reply=body=>JSON.stringify(body).includes('task_type')?JSON.stringify({
+      task_type:'workflow', text:'我会整理文件', confidence:.9, needs_approval:false, budget_class:'M', reason:'已有流程',
+    }):'完成。';
+    for(const routingStrategy of ['auto','direct_plus']){
+      const {events}=await run(prompt,{settings:{...settings,routingStrategy}});
+      const dr=events.find(e=>e.type==='direct_route')!;
+      assert.equal(dr.modelCalls,routingStrategy==='auto'?0:1);
+      assert.equal(dr.target,routingStrategy==='auto'?'pi':'native');
+      assert.equal(dr.decision?.deliverable,'html');
+    }
+  });
+
+  it('模型只能追加审批，程序识别的写入无需调用模型',async()=>{
+    reply=()=>JSON.stringify({task_type:'answer',text:'不应直接返回',confidence:.99,needs_approval:true,budget_class:'S',reason:'外部副作用'});
+    for(const prompt of ['帮我办一下吧','发送邮件给客户']){
+      const {events,taskManager}=await run(prompt);
+      assert.equal(calls,prompt.includes('邮件')?0:1);
+      const task=events.find(e=>e.type==='task_created')!.task;
+      assert.equal(task.state,'awaiting_approval');
+      assert.equal(events.some(e=>e.type==='text_delta'&&e.delta.includes('不应直接返回')),false);
+      taskManager.cancel(task.taskId);
+    }
   });
 
   it('路由日志可统计', async () => {

@@ -100,7 +100,7 @@ export function getRouteStats() {
     byTarget[k].avgModelCalls = Number((sums[k].c / n).toFixed(2));
     byTarget[k].avgFirstOutputMs = sums[k].fn ? Math.round(sums[k].f / sums[k].fn) : 0;
   });
-  const complete = recent.filter((e) => e.target === 'complete');
+  const complete = recent.filter((e) => e.target === 'complete' && e.ruleId !== 'clarify');
   return {
     total: recent.length,
     byTarget,

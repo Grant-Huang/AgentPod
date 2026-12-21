@@ -87,10 +87,10 @@ describe('Direct 提示：明确告知看不到表 / 文档内容', () => {
     return captured;
   }
 
-  it('载入了表格/文档：提示里写明只有名称、看不到内容，涉及数据必须输出 @@ROUTE native，禁止编造', async () => {
+  it('载入了表格/文档：提示里写明只有名称、看不到内容，涉及数据必须输出 fixed 或 workflow，禁止编造', async () => {
     const sys = await systemPromptFor(tables, docs);
     assert.match(sys, /看不到/);
-    assert.match(sys, /@@ROUTE native/);
+    assert.match(sys, /fixed 或 workflow/);
     assert.match(sys, /绝不要.{0,6}编造/);
   });
 

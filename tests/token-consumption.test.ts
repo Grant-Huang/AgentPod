@@ -92,6 +92,7 @@ it('Pi 的费用限制与总 Token 独立，失败任务保留 Direct 和 Pi 的
   await m.follow(task.taskId, { emit: (e) => events.push(e.event) });
   assert.match(task.error || '', /费用预算耗尽/);
   assert.equal(task.tokens, 1100);
+  assert.equal(task.runs[0].piCost, estimatedCost(usage, prices));
   assert.deepEqual(events.filter((e) => e.type === 'task_update').at(-1)?.usage, sumUsage(usage, usage));
 });
 

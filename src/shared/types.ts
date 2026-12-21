@@ -47,7 +47,7 @@ export type RoutingStrategy = 'auto' | 'direct_plus' | 'pi';
 /** 路由策略的展示名 */
 export const ROUTING_STRATEGY_LABEL: Record<RoutingStrategy, string> = {
   auto: 'auto（三阶段：Direct → Native → Pi）',
-  direct_plus: 'direct_plus（Direct 确认后转 Native / Pi）',
+  direct_plus: 'direct_plus（Direct 确认与复合意图判断）',
   pi: 'pi（直接交由 Pi 处理全部问题）',
 };
 
@@ -729,6 +729,7 @@ export interface ExecutionBudget {
 
 /** 一次 Agent Run（同一 Task 可因升级/重试产生多次 Run，各有独立 Run ID） */
 export interface AgentRunRecord {
+  piCost?: number;
   usage?: TokenUsage;
   runId: string;
   tier: ExecutionTier;
@@ -783,6 +784,8 @@ export interface TaskRecord {
 
 /** 路由日志：记录每条消息的路由结果与耗时，用于验收指标 */
 export interface RouteLogEntry {
+  piCost?: number;
+  decision?: {kind:string; band:string; ceiling?:number; samples:number; successRate?:number; confidence?:number; deliverable?:string; approval:boolean};
   ruleVersion?: string;
   ruleId?: RoutingRuleId;
   initialRuleId?: RoutingRuleId;
@@ -845,6 +848,7 @@ export type StreamEvent =
     }
   | {
       type: 'direct_route';
+      decision?: RouteLogEntry['decision'];
       target: RouteTarget;
       source: RouteSource;
       reason: string;
@@ -897,6 +901,8 @@ export type StreamEvent =
     }
   | {
       type: 'step_done';
+      cumulativeUsage?: TokenUsage;
+      deliveryStage?: 'prepare' | 'write' | 'finish';
       ok?: boolean;
       traceId: string;
       detail?: string;

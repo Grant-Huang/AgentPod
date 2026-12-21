@@ -78,7 +78,9 @@ function summarize(entries: RouteLogEntry[], ruleVersion = '', ruleId = '', exec
     return [key, { count: values.length, p50: values[Math.ceil(values.length * .50) - 1] ?? null,
       p95: values[Math.ceil(values.length * .95) - 1] ?? null }];
   })) as RouteReportGroup['latency'];
-  return { ruleVersion, ruleId, executionPath, count: entries.length, terminal, failed, timedOut, cancelled, latency };
+  const costs = entries.flatMap(e => numeric(e.piCost) ?? []);
+  return { piCost: costs.length ? costs.reduce((a,b)=>a+b,0) : undefined, pricedRuns: costs.length,
+    clarifications: entries.filter(e=>e.ruleId==='clarify').length, ruleVersion, ruleId, executionPath, count: entries.length, terminal, failed, timedOut, cancelled, latency };
 }
 
 export function buildRouteReport(entries: RouteLogEntry[], filter: ReportFilters, offset: number, limit = 50): RoutingReport {

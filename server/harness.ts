@@ -370,6 +370,21 @@ async function routeWithSmallModel(params: {
 }): Promise<SmallModelRoutingResult> {
   const { endpoint, prompt, tables, docs, skills, historyCount, signal, skipDag = false } = params;
 
+  // Explicit workflow + file request: the registered workflow must support delivery.
+  if (documentOutput(prompt) && /(?:按|使用|沿用|复用|调用).{0,18}(流程|模板|工作流|技能|DAG)/i.test(prompt)) {
+    const dag = skipDag ? null : matchDagForPrompt(prompt, tables, docs);
+    if (dag?.nodes.some(n => n.tools?.includes('create_artifact') &&
+        (n === dag.nodes.at(-1) || n.role === 'reviewer' || n.role === 'synthesizer'))) {
+      return {workflow:'custom_skill', matchedSkillIds:[], reason:'使用支持文件交付的工作流 '+dag.name};
+    }
+    const skill = skills.find(s => !s.builtIn && s.tools.includes('create_artifact') &&
+      s.triggers.some(t => t && prompt.toLowerCase().includes(t.toLowerCase())));
+    if (skill) {
+      const delivery = deliveryRoute(prompt)!;
+      return {...delivery, matchedSkillIds:[...delivery.matchedSkillIds,skill.id], reason:delivery.reason+' · 复用 '+skill.name};
+    }
+  }
+
   const fastHit = shouldBypassSmallModelRouter(prompt, tables, docs, skills, historyCount, skipDag);
   if (fastHit) {
     return fastHit;
@@ -1370,7 +1385,7 @@ export async function runHarnessSession(params: {
   });
 
   const plan = writingPlan(prompt, docs, tables.length, settings.maxSteps);
-  if (plan && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
+  if (plan && !matchedSkills.some(s => !s.builtIn) && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
       !isWriteBlockedInCompare('create_artifact')) {
     const steps = await writeChapters({
       plan, prompt, docs, settings, emit, signal, draft: checkpoint?.draft, save: params.saveDraft,
