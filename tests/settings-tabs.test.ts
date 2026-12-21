@@ -18,6 +18,8 @@ describe('设置弹窗分组标签路由', () => {
     const cases: Array<[SettingsModalTab, ResolvedSettingsRoute]> = [
       ['models', { group: 'models', section: 'gateway' }],
       ['gateway', { group: 'models', section: 'gateway' }],
+      ['routing', { group: 'models', section: 'routing' }],
+      ['agent', { group: 'models', section: 'agent' }],
       ['keys', { group: 'models', section: 'keys' }],
       ['capabilities', { group: 'capabilities', section: 'skills' }],
       ['skills', { group: 'capabilities', section: 'skills' }],

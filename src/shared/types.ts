@@ -89,6 +89,8 @@ export interface PiRuntimeStatus {
 export interface GatewaySettings {
   lightweight: ModelEndpointConfig;
   escalation: ModelEndpointConfig;
+  /** Agent（Pi）执行模型；留空时默认沿用 escalation（复杂任务模型） */
+  agent?: ModelEndpointConfig;
   maxSteps: number;
   sqlErrorThreshold: number;
   autoEscalate: boolean;

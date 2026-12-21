@@ -202,4 +202,26 @@ describe('PiRunner（真实 SDK + 假模型端点）', { skip: !sdkInstalled && 
     await m.follow(task.taskId, { emit: () => {} });
     assert.equal(m.get(task.taskId)!.state, 'failed');
   });
+
+  it('独立配置 settings.agent 时优先使用 Agent 模型而非 escalation', async () => {
+    requests = [];
+    script = [() => ({ text: 'ok' })];
+    const m = new TaskManager({ file: null, getRunner: () => new PiRunner() });
+    const { task } = m.create({
+      conversationId: 'pi', messageId: 'agent-model', prompt: 'ping', tier: 'pi',
+      input: {
+        docIds: [],
+        prompt: 'ping',
+        history: [],
+        settings: {
+          ...DEFAULT_GATEWAY_SETTINGS,
+          escalation: { provider: 'local', modelId: 'esc-model', baseUrl },
+          agent: { provider: 'local', modelId: 'agent-dedicated-model', baseUrl },
+        },
+      },
+    });
+    await m.follow(task.taskId, { emit: () => {} });
+    assert.equal(m.get(task.taskId)!.state, 'completed');
+    assert.equal(requests[0]?.model, 'agent-dedicated-model');
+  });
 });

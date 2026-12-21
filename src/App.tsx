@@ -281,6 +281,13 @@ function loadInitialSettings(): GatewaySettings {
         ...DEFAULT_GATEWAY_SETTINGS.escalation,
         ...(parsed.escalation || {}),
       },
+      agent:
+        parsed.agent && parsed.agent.modelId?.trim()
+          ? {
+              ...DEFAULT_GATEWAY_SETTINGS.escalation,
+              ...parsed.agent,
+            }
+          : undefined,
       routingStrategy: normalizeRoutingStrategy(parsed.routingStrategy),
       pi: {
         ...DEFAULT_PI_CONFIG,

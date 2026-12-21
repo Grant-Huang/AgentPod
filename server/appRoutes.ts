@@ -1129,11 +1129,20 @@ export function registerApiRoutes(app: express.Router): void {
             systemPrompt: typeof rawPi.systemPrompt === 'string' ? rawPi.systemPrompt.slice(0, 4000) : '',
           }
         : undefined;
+    const rawAgent = req.body?.settings?.agent;
+    const agent =
+      rawAgent && typeof rawAgent === 'object' && typeof rawAgent.modelId === 'string' && rawAgent.modelId.trim()
+        ? {
+            ...DEFAULT_GATEWAY_SETTINGS.escalation,
+            ...rawAgent,
+          }
+        : undefined;
     const settings: GatewaySettings = {
       ...DEFAULT_GATEWAY_SETTINGS,
       ...(req.body?.settings || {}),
       routingStrategy,
       pi,
+      agent,
       lightweight: {
         ...DEFAULT_GATEWAY_SETTINGS.lightweight,
         ...(req.body?.settings?.lightweight || {}),

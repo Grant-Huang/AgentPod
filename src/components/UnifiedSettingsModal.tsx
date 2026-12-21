@@ -6,6 +6,7 @@ import {
   BarChart3,
   Blocks,
   BookOpen,
+  Bot,
   Brain,
   Check,
   CheckCircle2,
@@ -333,6 +334,7 @@ export function TierEditor({
   onJumpToKeys,
   onQuickSaveKey,
   hideThinking = false,
+  headerAction,
 }: {
   title: string;
   subtitle: string;
@@ -345,6 +347,8 @@ export function TierEditor({
   onQuickSaveKey?: (keyId: RuntimeKeyId, rawKey: string) => Promise<boolean>;
   /** 对照实验里"换模型"时思考强度沿用全局，不在这里改，隐藏以免误导 */
   hideThinking?: boolean;
+  /** 可选：卡片右上角辅助操作（如「恢复跟随复杂任务模型」） */
+  headerAction?: React.ReactNode;
 }) {
   const [inlineKeyOpen, setInlineKeyOpen] = useState(false);
   const [inlineKeyValue, setInlineKeyValue] = useState('');
@@ -415,25 +419,28 @@ export function TierEditor({
           <p className="text-xs text-slate-500 mt-0.5">{subtitle}</p>
         </div>
 
-        {selectedProvider && (
-          <div className="flex items-center gap-1.5 text-xs shrink-0 whitespace-nowrap">
-            {selectedProvider.configured ? (
-              <>
-                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
-                <span className="text-emerald-700 font-medium">
-                  {selectedProvider.provider === 'local' ? '本地端点模式' : '密钥已就绪'}
-                </span>
-              </>
-            ) : (
-              <>
-                <ShieldAlert className="w-3.5 h-3.5 text-amber-600" strokeWidth={1.5} />
-                <span className="text-amber-700 font-medium">
-                  需配置 {selectedProvider.envVarName}
-                </span>
-              </>
-            )}
-          </div>
-        )}
+        <div className="flex items-center gap-3 shrink-0 whitespace-nowrap">
+          {headerAction}
+          {selectedProvider && (
+            <div className="flex items-center gap-1.5 text-xs">
+              {selectedProvider.configured ? (
+                <>
+                  <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
+                  <span className="text-emerald-700 font-medium">
+                    {selectedProvider.provider === 'local' ? '本地端点模式' : '密钥已就绪'}
+                  </span>
+                </>
+              ) : (
+                <>
+                  <ShieldAlert className="w-3.5 h-3.5 text-amber-600" strokeWidth={1.5} />
+                  <span className="text-amber-700 font-medium">
+                    需配置 {selectedProvider.envVarName}
+                  </span>
+                </>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
@@ -666,7 +673,6 @@ export function UnifiedSettingsModal({
 
   // Collapsible advanced sections (collapsed by default to reduce visual clutter)
   const [showAdvancedGateway, setShowAdvancedGateway] = useState(false);
-  const [showPiSettings, setShowPiSettings] = useState(false);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
 
   // Runtime key drafts (never prefilled with plaintext secrets)
@@ -1184,7 +1190,11 @@ export function UnifiedSettingsModal({
 
   const footerHint =
     activeGroup === 'models'
-      ? '模型选择、调度参数与密钥配置均即时保存生效。'
+      ? modelsSubTab === 'routing'
+        ? '默认路由策略即时保存生效；路由报表按 UTC 日期统计。'
+        : modelsSubTab === 'agent'
+          ? 'Agent 运行参数即时保存生效；运行环境安全边界由服务端环境变量控制。'
+          : '模型选择、调度参数与密钥配置均即时保存生效。'
       : activeGroup === 'capabilities'
         ? surface === 'assets'
           ? '技能与工作流修改均即时保存；也可转入新会话让助手共创。'
@@ -1192,6 +1202,15 @@ export function UnifiedSettingsModal({
         : activeGroup === 'knowledge'
           ? '业务记忆、输出规范与词典修改即时生效；准则修改提案需手动审批。'
           : '外部世界连接按业务域绑定，开关与策略调整即时生效。';
+
+  const subTabClass = (active: boolean) =>
+    `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+      active ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'
+    }`;
+
+  const showSecondaryNav =
+    !(surface === 'assets' && (showAnalyses || showKnowledge)) &&
+    (activeGroup === 'models' || activeGroup === 'capabilities' || activeGroup === 'knowledge');
 
   const page = presentation === 'page';
 
@@ -1222,9 +1241,9 @@ export function UnifiedSettingsModal({
               <h2 id="unified-settings-title" className="text-base font-semibold text-slate-900">
                 {surface === 'assets' ? '资产与能力' : '工作台系统设置'}
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">
-                {surface === 'assets' ? '可做的分析 · 业务连接 · 技能 · 工作流' : '模型与密钥 · 记忆与词典 · 高级与权限'}
-              </p>
+              {surface === 'assets' && (
+                <p className="text-xs text-slate-500 mt-0.5">可做的分析 · 业务连接 · 技能 · 工作流</p>
+              )}
             </div>
             <button
               type="button"
@@ -1365,37 +1384,27 @@ export function UnifiedSettingsModal({
           </div>
         </div>
 
-        {/* Body */}
-        <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {surface === 'assets' && showAnalyses && onStartAnalysis && (
-            <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} />
-          )}
-          {surface === 'assets' && showKnowledge && <KnowledgePanel />}
-          <div className={surface === 'assets' && (showAnalyses || showKnowledge) ? 'hidden' : 'contents'}>
-          {/* Secondary segmented nav */}
-          {activeGroup === 'models' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
-              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70">
+        {/* Fixed Secondary segmented nav (stays visible while body scrolls) */}
+        {showSecondaryNav && (
+          <div className="shrink-0 bg-slate-50 px-5 py-2.5 border-b border-slate-200 overflow-x-auto">
+            {activeGroup === 'models' && (
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label="模型与密钥子项">
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={modelsSubTab === 'gateway'}
                   onClick={() => setModelsSubTab('gateway')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    modelsSubTab === 'gateway'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={subTabClass(modelsSubTab === 'gateway')}
                 >
                   <Cpu className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
                   <span>模型选择与调度</span>
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={modelsSubTab === 'keys'}
                   onClick={() => setModelsSubTab('keys')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    modelsSubTab === 'keys'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={subTabClass(modelsSubTab === 'keys')}
                 >
                   <KeyRound className="w-3.5 h-3.5 text-amber-600" strokeWidth={1.5} />
                   <span>服务商与搜索密钥</span>
@@ -1403,77 +1412,83 @@ export function UnifiedSettingsModal({
                     {configuredKeyCount}/{keys.length}
                   </span>
                 </button>
-                <button type="button" onClick={() => setModelsSubTab('routing')}
-                  className={`px-3 py-1.5 rounded-md text-xs font-medium ${modelsSubTab === 'routing' ? 'bg-white text-slate-900 shadow-2xs' : 'text-slate-600 hover:text-slate-900'}`}>
-                  路由报表
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={modelsSubTab === 'routing'}
+                  onClick={() => setModelsSubTab('routing')}
+                  data-testid="settings-tab-routing"
+                  className={subTabClass(modelsSubTab === 'routing')}
+                >
+                  <GitBranch className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                  <span>路由</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={modelsSubTab === 'agent'}
+                  onClick={() => setModelsSubTab('agent')}
+                  data-testid="settings-tab-agent"
+                  className={subTabClass(modelsSubTab === 'agent')}
+                >
+                  <Bot className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
+                  <span>Agent</span>
                 </button>
               </div>
-            </div>
-          )}
+            )}
 
-          {activeGroup === 'capabilities' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
-              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70">
+            {activeGroup === 'capabilities' && (
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label={surface === 'assets' ? '技能与工作流子项' : '高级与权限子项'}>
                 {surface === 'assets' && (
-                <button
-                  type="button"
-                  onClick={() => setCapabilitiesSubTab('skills')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    capabilitiesSubTab === 'skills'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Blocks className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
-                  <span>技能</span>
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{skills.length}</span>
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={capabilitiesSubTab === 'skills'}
+                    onClick={() => setCapabilitiesSubTab('skills')}
+                    className={subTabClass(capabilitiesSubTab === 'skills')}
+                  >
+                    <Blocks className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
+                    <span>技能</span>
+                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">{skills.length}</span>
+                  </button>
                 )}
                 {surface === 'assets' && (
-                <button
-                  type="button"
-                  onClick={() => setCapabilitiesSubTab('dag')}
-                  data-testid="asset-tab-workflows"
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    capabilitiesSubTab === 'dag'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <Workflow className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
-                  <span>工作流</span>
-                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{dags.length}</span>
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={capabilitiesSubTab === 'dag'}
+                    onClick={() => setCapabilitiesSubTab('dag')}
+                    data-testid="asset-tab-workflows"
+                    className={subTabClass(capabilitiesSubTab === 'dag')}
+                  >
+                    <Workflow className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                    <span>工作流</span>
+                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">{dags.length}</span>
+                  </button>
                 )}
                 {surface === 'settings' && (
-                <button
-                  type="button"
-                  onClick={() => setCapabilitiesSubTab('advanced')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    capabilitiesSubTab === 'advanced'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
-                  <span>高级与权限</span>
-                </button>
+                  <button
+                    type="button"
+                    role="tab"
+                    aria-selected={capabilitiesSubTab === 'advanced'}
+                    onClick={() => setCapabilitiesSubTab('advanced')}
+                    className={subTabClass(capabilitiesSubTab === 'advanced')}
+                  >
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
+                    <span>高级与权限</span>
+                  </button>
                 )}
               </div>
-            </div>
-          )}
+            )}
 
-          {activeGroup === 'knowledge' && (
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-1 border-b border-slate-200">
-              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70">
+            {activeGroup === 'knowledge' && (
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label="记忆与词典子项">
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={knowledgeSubTab === 'memory'}
                   onClick={() => setKnowledgeSubTab('memory')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    knowledgeSubTab === 'memory'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={subTabClass(knowledgeSubTab === 'memory')}
                 >
                   <Brain className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
                   <span>业务记忆</span>
@@ -1481,12 +1496,10 @@ export function UnifiedSettingsModal({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={knowledgeSubTab === 'soul'}
                   onClick={() => setKnowledgeSubTab('soul')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    knowledgeSubTab === 'soul'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={subTabClass(knowledgeSubTab === 'soul')}
                 >
                   <Shield className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
                   <span>人设与准则</span>
@@ -1498,12 +1511,10 @@ export function UnifiedSettingsModal({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={knowledgeSubTab === 'taste'}
                   onClick={() => setKnowledgeSubTab('taste')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    knowledgeSubTab === 'taste'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={subTabClass(knowledgeSubTab === 'taste')}
                 >
                   <Compass className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
                   <span>输出品味</span>
@@ -1511,19 +1522,26 @@ export function UnifiedSettingsModal({
                 </button>
                 <button
                   type="button"
+                  role="tab"
+                  aria-selected={knowledgeSubTab === 'glossary'}
                   onClick={() => setKnowledgeSubTab('glossary')}
-                  className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
-                    knowledgeSubTab === 'glossary'
-                      ? 'bg-white text-slate-900 shadow-2xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
+                  className={subTabClass(knowledgeSubTab === 'glossary')}
                 >
                   <BookOpen className="w-3.5 h-3.5 text-slate-700" strokeWidth={1.5} />
                   <span>会议词典</span>
                 </button>
               </div>
-            </div>
+            )}
+          </div>
+        )}
+
+        {/* Body */}
+        <div className="flex-1 overflow-y-auto p-5 space-y-4">
+          {surface === 'assets' && showAnalyses && onStartAnalysis && (
+            <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} />
           )}
+          {surface === 'assets' && showKnowledge && <KnowledgePanel />}
+          <div className={surface === 'assets' && (showAnalyses || showKnowledge) ? 'hidden' : 'contents'}>
 
           {activeGroup === 'knowledge' && knowledgeSubTab !== 'glossary' && (
             <CognitionSettingsPanel
@@ -1568,6 +1586,35 @@ export function UnifiedSettingsModal({
                 onJumpToKeys={() => setModelsSubTab('keys')}
               />
 
+              <div data-testid="agent-model-editor">
+                <TierEditor
+                  title="三、Agent 执行模型（Pi Agent）"
+                  subtitle={
+                    draft.agent?.modelId?.trim()
+                      ? '已为 Pi Agent 独立指定模型，修改后下次调用立即生效。'
+                      : `当前默认跟随「复杂任务模型」（${draft.escalation.modelId}）；调整任一字段即可独立指定。`
+                  }
+                  tierKind="large"
+                  value={draft.agent?.modelId?.trim() ? draft.agent : draft.escalation}
+                  providers={providers}
+                  onChange={(agent) => applyGatewaySettings((d) => ({ ...d, agent }))}
+                  onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
+                  onJumpToKeys={() => setModelsSubTab('keys')}
+                  headerAction={
+                    draft.agent?.modelId?.trim() ? (
+                      <button
+                        type="button"
+                        onClick={() => applyGatewaySettings((d) => ({ ...d, agent: undefined }))}
+                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                      >
+                        <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+                        <span>跟随复杂任务模型</span>
+                      </button>
+                    ) : undefined
+                  }
+                />
+              </div>
+
               {/* 高级调度与熔断参数（默认折叠） */}
               <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
                 <button
@@ -1576,8 +1623,8 @@ export function UnifiedSettingsModal({
                   className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900">高级调度与熔断参数</div>
-                    <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                    <div className="text-sm font-semibold text-slate-900">高级调度与熔断参数</div>
+                    <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
                       自动熔断升级：{draft.autoEscalate ? '已开启' : '已关闭'} · 轻量上限 {draft.maxSteps} 步 · SQL 报错阈值 {draft.sqlErrorThreshold} 次
                     </div>
                   </div>
@@ -1593,7 +1640,7 @@ export function UnifiedSettingsModal({
                     <div className="flex items-center justify-between gap-4">
                       <div>
                         <div className="text-xs font-medium text-slate-800">步数熔断与升级交接策略</div>
-                        <p className="text-[11px] text-slate-500 mt-0.5">
+                        <p className="text-xs text-slate-500 mt-0.5">
                           用确定性计数器拦截轻量模型死循环，达到阈值后交接给复杂任务模型继续完成
                         </p>
                       </div>
@@ -1650,192 +1697,228 @@ export function UnifiedSettingsModal({
                   </div>
                 )}
               </div>
-
-              {/* 路由策略与 Pi Agent 关键参数（默认折叠） */}
-              <div className="rounded-lg border border-slate-200 bg-white overflow-hidden" data-testid="pi-settings-card">
-                <button
-                  type="button"
-                  onClick={() => setShowPiSettings((v) => !v)}
-                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
-                >
-                  <div className="min-w-0">
-                    <div className="text-xs font-semibold text-slate-900">三、默认路由策略与 Pi Agent 参数</div>
-                    <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
-                      策略：{ROUTING_STRATEGY_LABEL[normalizeRoutingStrategy(draft.routingStrategy)]} · Pi{' '}
-                      {piStatus?.available ? '可用' : piStatus?.disabledByEnv ? '已禁用' : piStatus ? '未安装 SDK' : '状态未知'} · 沙箱{' '}
-                      {piStatus?.sandboxMode === 'docker' ? 'Docker' : '临时目录'} · 步数上限 {(draft.pi ?? DEFAULT_PI_CONFIG).maxSteps}
-                    </div>
-                  </div>
-                  {showPiSettings ? (
-                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.5} />
-                  ) : (
-                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.5} />
-                  )}
-                </button>
-
-                {showPiSettings && (() => {
-                  const piCfg: PiConfig = { ...DEFAULT_PI_CONFIG, ...(draft.pi || {}) };
-                  const updatePi = (patch: Partial<PiConfig>) =>
-                    applyGatewaySettings((d) => ({ ...d, pi: { ...DEFAULT_PI_CONFIG, ...(d.pi || {}), ...patch } }));
-                  return (
-                    <div className="border-t border-slate-100 p-4 space-y-4">
-                      {/* 默认路由策略 */}
-                      <div className="space-y-1.5">
-                        <label className="block text-xs font-medium text-slate-800">默认会话模式（路由策略）</label>
-                        <select
-                          value={normalizeRoutingStrategy(draft.routingStrategy)}
-                          onChange={(e) =>
-                            applyGatewaySettings((d) => ({ ...d, routingStrategy: e.target.value as RoutingStrategy }))
-                          }
-                          data-testid="routing-strategy-select"
-                          className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
-                        >
-                          {(Object.keys(ROUTING_STRATEGY_LABEL) as RoutingStrategy[]).map((s) => (
-                            <option key={s} value={s}>
-                              {ROUTING_STRATEGY_LABEL[s]}
-                            </option>
-                          ))}
-                        </select>
-                        <p className="text-[11px] text-slate-500">
-                          auto 与 direct_plus 下，Direct 仅处理问候、普通问答、名词解释、短语翻译、短文摘要等极简短请求；涉及「详细/分析/方案」等稍复杂问题或输入超过 1000 字时均会带上下文转交 Native / Pi（确认语保留在执行轨迹中）。
-                        </p>
-                      </div>
-
-                      {/* 服务端只读运行环境 */}
-                      <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-slate-700 space-y-1">
-                        <div className="font-semibold text-slate-800">服务端 Pi 运行环境（只读，由环境变量控制以保障安全）</div>
-                        <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
-                          <span>
-                            SDK 状态：
-                            <strong className={piStatus?.available ? 'text-emerald-700' : 'text-amber-700'}>
-                              {piStatus?.available
-                                ? '可用'
-                                : piStatus?.disabledByEnv
-                                  ? '已禁用（AGENTPOD_PI_ENABLED=0）'
-                                  : piStatus
-                                    ? '未安装 @earendil-works/pi-coding-agent'
-                                    : '未获取'}
-                            </strong>
-                          </span>
-                          <span>
-                            沙箱模式：<strong>{piStatus?.sandboxMode === 'docker' ? `Docker（${piStatus.dockerImage}，网络 ${piStatus.dockerNetwork}）` : '宿主临时目录（无容器隔离）'}</strong>
-                          </span>
-                          <span>
-                            宿主机 bash：<strong className={piStatus?.enableHostBash ? 'text-amber-700' : 'text-slate-700'}>{piStatus?.enableHostBash ? '已开启（注意安全）' : '已关闭'}</strong>
-                          </span>
-                        </div>
-                      </div>
-
-                      {/* Pi 关键运行参数 */}
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                        <label className="space-y-1 text-xs">
-                          <span className="font-medium text-slate-700">思考强度（Thinking Level）</span>
-                          <select
-                            value={piCfg.thinkingLevel}
-                            onChange={(e) => updatePi({ thinkingLevel: e.target.value as PiThinkingOverride })}
-                            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
-                          >
-                            <option value="auto">跟随重推理档模型声明</option>
-                            <option value="off">关闭（off）</option>
-                            <option value="low">低（low）</option>
-                            <option value="medium">中（medium）</option>
-                            <option value="high">高（high）</option>
-                          </select>
-                          <span className="block text-[11px] text-slate-500">
-                            注意：当前非 Gemini 的 OpenAI 兼容模型声明为 reasoning:false，该项主要对 Gemini 生效。
-                          </span>
-                        </label>
-
-                        <label className="space-y-1 text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="font-medium text-slate-700">工具步数上限</span>
-                            <span className="font-mono tabular-nums font-semibold text-slate-900">{piCfg.maxSteps} 步</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={5}
-                            max={100}
-                            step={5}
-                            value={piCfg.maxSteps}
-                            onChange={(e) => updatePi({ maxSteps: Number(e.target.value) })}
-                            className="w-full accent-blue-600"
-                          />
-                        </label>
-
-                        <label className="space-y-1 text-xs">
-                          <span className="font-medium text-slate-700">Token 预算上限</span>
-                          <input
-                            type="number"
-                            min={10000}
-                            max={5000000}
-                            step={10000}
-                            value={piCfg.maxTokens}
-                            onChange={(e) => updatePi({ maxTokens: Math.max(10000, Math.min(5000000, Number(e.target.value) || 500000)) })}
-                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 tabular-nums"
-                          />
-                        </label>
-
-                        <label className="space-y-1 text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="font-medium text-slate-700">总超时上限</span>
-                            <span className="font-mono tabular-nums font-semibold text-slate-900">{piCfg.timeoutMinutes} 分钟</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={1}
-                            max={120}
-                            step={1}
-                            value={piCfg.timeoutMinutes}
-                            onChange={(e) => updatePi({ timeoutMinutes: Number(e.target.value) })}
-                            className="w-full accent-blue-600"
-                          />
-                        </label>
-
-                        <label className="space-y-1 text-xs">
-                          <div className="flex items-center justify-between">
-                            <span className="font-medium text-slate-700">网关错误重试次数</span>
-                            <span className="font-mono tabular-nums font-semibold text-slate-900">{piCfg.maxRetries} 次</span>
-                          </div>
-                          <input
-                            type="range"
-                            min={0}
-                            max={5}
-                            step={1}
-                            value={piCfg.maxRetries}
-                            onChange={(e) => updatePi({ maxRetries: Number(e.target.value) })}
-                            className="w-full accent-blue-600"
-                          />
-                        </label>
-
-                        <label className="flex items-center gap-2 text-xs text-slate-800 cursor-pointer pt-4">
-                          <input
-                            type="checkbox"
-                            checked={piCfg.compactionEnabled}
-                            onChange={(e) => updatePi({ compactionEnabled: e.target.checked })}
-                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
-                          />
-                          <span>启用上下文自动压缩（compaction）</span>
-                        </label>
-                      </div>
-
-                      <label className="block space-y-1 text-xs">
-                        <span className="font-medium text-slate-700">Pi 系统提示词覆盖（可选，留空使用默认）</span>
-                        <textarea
-                          rows={3}
-                          value={piCfg.systemPrompt ?? ''}
-                          onChange={(e) => updatePi({ systemPrompt: e.target.value })}
-                          placeholder="留空时使用内置规则：仅在工作目录内读写、先规划再分步执行并验证、中文汇报。"
-                          className="w-full resize-y rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
-                        />
-                      </label>
-                    </div>
-                  );
-                })()}
-              </div>
             </div>
           )}
 
-          {activeGroup === 'models' && modelsSubTab === 'routing' && <RoutingReportPanel />}
+          {activeGroup === 'models' && modelsSubTab === 'routing' && (
+            <div className="space-y-4">
+              <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3" data-testid="routing-settings-card">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-900">默认会话路由策略</h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      决定新对话默认采用哪种执行链路，修改后立即生效。
+                    </p>
+                  </div>
+                  <span className="text-xs font-medium text-slate-600 bg-slate-100 px-2.5 py-1 rounded-md whitespace-nowrap">
+                    当前：{ROUTING_STRATEGY_LABEL[normalizeRoutingStrategy(draft.routingStrategy)]}
+                  </span>
+                </div>
+                <div className="space-y-1.5">
+                  <select
+                    value={normalizeRoutingStrategy(draft.routingStrategy)}
+                    onChange={(e) =>
+                      applyGatewaySettings((d) => ({ ...d, routingStrategy: e.target.value as RoutingStrategy }))
+                    }
+                    data-testid="routing-strategy-select"
+                    className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                  >
+                    {(Object.keys(ROUTING_STRATEGY_LABEL) as RoutingStrategy[]).map((s) => (
+                      <option key={s} value={s}>
+                        {ROUTING_STRATEGY_LABEL[s]}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="text-xs text-slate-500 leading-relaxed">
+                    auto 与 direct_plus 下，Direct 仅处理问候、普通问答、名词解释、短语翻译、短文摘要等极简短请求；涉及「详细/分析/方案」等稍复杂问题或输入超过 1000 字时均会带上下文转交 Native / Pi（确认语保留在执行轨迹中）。
+                  </p>
+                </div>
+              </div>
+
+              <RoutingReportPanel />
+            </div>
+          )}
+
+          {activeGroup === 'models' && modelsSubTab === 'agent' && (() => {
+            const piCfg: PiConfig = { ...DEFAULT_PI_CONFIG, ...(draft.pi || {}) };
+            const activeAgentEndpoint = draft.agent?.modelId?.trim() ? draft.agent : draft.escalation;
+            const updatePi = (patch: Partial<PiConfig>) =>
+              applyGatewaySettings((d) => ({ ...d, pi: { ...DEFAULT_PI_CONFIG, ...(d.pi || {}), ...patch } }));
+            return (
+              <div className="space-y-4">
+                <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
+                  <div className="flex flex-wrap items-start justify-between gap-2">
+                    <div>
+                      <h4 className="text-sm font-semibold text-slate-900">运行环境与当前模型</h4>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        服务端安全边界由环境变量控制，此处展示只读状态。
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setModelsSubTab('gateway')}
+                      className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline whitespace-nowrap"
+                    >
+                      <span>修改 Agent 模型</span>
+                      <ArrowUpRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs tabular-nums">
+                    <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-0.5">
+                      <div className="text-slate-500">当前使用模型</div>
+                      <div className="font-mono font-semibold text-slate-900 break-all">
+                        {activeAgentEndpoint.provider} / {activeAgentEndpoint.modelId}
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {draft.agent?.modelId?.trim() ? '已独立指定 Agent 模型' : '默认跟随复杂任务模型'}
+                      </div>
+                    </div>
+
+                    <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 space-y-1">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500">SDK 状态</span>
+                        <span className={`font-semibold ${piStatus?.available ? 'text-emerald-700' : 'text-amber-700'}`}>
+                          {piStatus?.available
+                            ? '可用'
+                            : piStatus?.disabledByEnv
+                              ? '已禁用（AGENTPOD_PI_ENABLED=0）'
+                              : piStatus
+                                ? '未安装 Pi SDK'
+                                : '未获取'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500">沙箱模式</span>
+                        <span className="font-medium text-slate-800">
+                          {piStatus?.sandboxMode === 'docker' ? `Docker（${piStatus.dockerImage}）` : '宿主临时目录'}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-slate-500">宿主机 bash</span>
+                        <span className={`font-medium ${piStatus?.enableHostBash ? 'text-amber-700' : 'text-slate-700'}`}>
+                          {piStatus?.enableHostBash ? '已开启（注意安全）' : '已关闭'}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4" data-testid="pi-settings-card">
+                  <div>
+                    <h4 className="text-sm font-semibold text-slate-900">Pi Agent 运行参数</h4>
+                    <p className="text-xs text-slate-500 mt-0.5">
+                      控制 Agent 的思考强度、执行预算、超时与系统提示词覆盖，修改后即时生效。
+                    </p>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <label className="space-y-1 text-xs">
+                      <span className="font-medium text-slate-700">思考强度（Thinking Level）</span>
+                      <select
+                        value={piCfg.thinkingLevel}
+                        onChange={(e) => updatePi({ thinkingLevel: e.target.value as PiThinkingOverride })}
+                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                      >
+                        <option value="auto">跟随模型声明</option>
+                        <option value="off">关闭（off）</option>
+                        <option value="low">低（low）</option>
+                        <option value="medium">中（medium）</option>
+                        <option value="high">高（high）</option>
+                      </select>
+                      <span className="block text-[11px] text-slate-500">
+                        注意：当前非 Gemini 的 OpenAI 兼容模型声明为 reasoning:false，该项主要对 Gemini 生效。
+                      </span>
+                    </label>
+
+                    <label className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-slate-700">工具步数上限</span>
+                        <span className="font-mono tabular-nums font-semibold text-slate-900">{piCfg.maxSteps} 步</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={5}
+                        max={100}
+                        step={5}
+                        value={piCfg.maxSteps}
+                        onChange={(e) => updatePi({ maxSteps: Number(e.target.value) })}
+                        className="w-full accent-blue-600 mt-2"
+                      />
+                    </label>
+
+                    <label className="space-y-1 text-xs">
+                      <span className="font-medium text-slate-700">Token 预算上限</span>
+                      <input
+                        type="number"
+                        min={10000}
+                        max={5000000}
+                        step={10000}
+                        value={piCfg.maxTokens}
+                        onChange={(e) =>
+                          updatePi({ maxTokens: Math.max(10000, Math.min(5000000, Number(e.target.value) || 500000)) })
+                        }
+                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 tabular-nums focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                      />
+                    </label>
+
+                    <label className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-slate-700">总超时上限</span>
+                        <span className="font-mono tabular-nums font-semibold text-slate-900">{piCfg.timeoutMinutes} 分钟</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={120}
+                        step={1}
+                        value={piCfg.timeoutMinutes}
+                        onChange={(e) => updatePi({ timeoutMinutes: Number(e.target.value) })}
+                        className="w-full accent-blue-600 mt-2"
+                      />
+                    </label>
+
+                    <label className="space-y-1 text-xs">
+                      <div className="flex items-center justify-between">
+                        <span className="font-medium text-slate-700">网关错误重试次数</span>
+                        <span className="font-mono tabular-nums font-semibold text-slate-900">{piCfg.maxRetries} 次</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={5}
+                        step={1}
+                        value={piCfg.maxRetries}
+                        onChange={(e) => updatePi({ maxRetries: Number(e.target.value) })}
+                        className="w-full accent-blue-600 mt-2"
+                      />
+                    </label>
+
+                    <label className="flex items-center gap-2 text-xs text-slate-800 cursor-pointer pt-5">
+                      <input
+                        type="checkbox"
+                        checked={piCfg.compactionEnabled}
+                        onChange={(e) => updatePi({ compactionEnabled: e.target.checked })}
+                        className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                      />
+                      <span>启用上下文自动压缩（compaction）</span>
+                    </label>
+                  </div>
+
+                  <label className="block space-y-1.5 text-xs">
+                    <span className="font-medium text-slate-700">Pi 系统提示词覆盖（可选，留空使用默认）</span>
+                    <textarea
+                      rows={4}
+                      value={piCfg.systemPrompt ?? ''}
+                      onChange={(e) => updatePi({ systemPrompt: e.target.value })}
+                      placeholder="留空时使用内置规则：仅在工作目录内读写、先规划再分步执行并验证、中文汇报。"
+                      className="w-full resize-y rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+                    />
+                  </label>
+                </div>
+              </div>
+            );
+          })()}
 
           {activeGroup === 'models' && modelsSubTab === 'keys' && (
             <div className="space-y-4">

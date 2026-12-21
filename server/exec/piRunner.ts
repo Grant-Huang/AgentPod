@@ -128,7 +128,7 @@ export class PiRunner implements AgentRunner {
 
   async run(ctx: RunnerContext): Promise<RunnerResult> {
     const { task, input, emit, signal } = ctx;
-    const endpoint = input.settings.escalation;
+    const endpoint = input.settings.agent?.modelId?.trim() ? input.settings.agent : input.settings.escalation;
     const sdk = await this.sdk();
     throwIfAborted(signal);
 
