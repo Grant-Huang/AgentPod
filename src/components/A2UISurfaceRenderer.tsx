@@ -82,9 +82,25 @@ import {
   type SpcAnalysis,
   type StateTimelineAnalysis,
 } from '../shared/a2uiCharts';
+import {
+  A2UI_AXIS_LINE,
+  A2UI_AXIS_TICK,
+  A2UI_FONTS,
+  A2UI_GRID_PROPS,
+  A2UI_LEGEND_STYLE,
+  A2UI_MONO_AXIS_TICK,
+  A2UI_SERIES_COLORS,
+  A2UI_STATUS_COLORS,
+  A2UI_SURFACE,
+  A2UI_TOOLTIP_ITEM_STYLE,
+  A2UI_TOOLTIP_LABEL_STYLE,
+  A2UI_TOOLTIP_STYLE,
+  a2uiRefLabel,
+  a2uiRightAxisTick,
+} from '../shared/a2uiTheme';
 import { MermaidBlock } from './MermaidBlock';
 
-const SERIES_COLORS = ['#2563EB', '#0EA5E9', '#16A34A', '#D97706', '#6366F1', '#DC2626'];
+const SERIES_COLORS = A2UI_SERIES_COLORS;
 
 export interface ActiveLinkFilter {
   field: string;
@@ -285,7 +301,7 @@ function HorizontalBarList({
                   className="h-full rounded-full transition-all duration-300"
                   style={{
                     width: `${widthPct}%`,
-                    backgroundColor: isSelected ? '#2563EB' : color,
+                    backgroundColor: isSelected ? A2UI_SERIES_COLORS[0] : color,
                   }}
                 />
               </div>
@@ -650,10 +666,10 @@ function GaugeBulletView({
           >
             {item.label}
           </text>
-          <text x={cx - r} y={cy + 16} textAnchor="middle" className="fill-slate-400 font-mono" style={{ fontSize: '10px' }}>
+          <text x={cx - r} y={cy + 16} textAnchor="middle" className="fill-slate-600 font-mono" style={{ fontSize: '11px' }}>
             {item.min}
           </text>
-          <text x={cx + r} y={cy + 16} textAnchor="middle" className="fill-slate-400 font-mono" style={{ fontSize: '10px' }}>
+          <text x={cx + r} y={cy + 16} textAnchor="middle" className="fill-slate-600 font-mono" style={{ fontSize: '11px' }}>
             {item.max}
           </text>
         </svg>
@@ -779,7 +795,7 @@ function DumbbellChartView({
           const leftPct = Math.min(row.beforePct, row.afterPct);
           const widthPct = Math.max(0.8, Math.abs(row.afterPct - row.beforePct));
           const trackColor =
-            row.delta < 0 ? '#0D9488' : row.delta > 0 ? '#2563EB' : '#94A3B8';
+            row.delta < 0 ? A2UI_SERIES_COLORS[1] : row.delta > 0 ? A2UI_SERIES_COLORS[0] : '#94A3B8';
 
           return (
             <div
@@ -1121,10 +1137,10 @@ function GanttChartView({
   const groupColors = new Map<string, string>();
   let colorIdx = 0;
   const resolveBarColor = (group?: string) => {
-    if (!group) return '#2563EB';
-    if (/(停机|故障|报警|异常|delay|stop|error)/i.test(group)) return '#DC2626';
-    if (/(换型|调试|预警|等待|setup|warn)/i.test(group)) return '#D97706';
-    if (/(运行|正常|完成|run|done|ok)/i.test(group)) return '#16A34A';
+    if (!group) return A2UI_SERIES_COLORS[0];
+    if (/(停机|故障|报警|异常|delay|stop|error)/i.test(group)) return A2UI_STATUS_COLORS.danger.mark;
+    if (/(换型|调试|预警|等待|setup|warn)/i.test(group)) return A2UI_STATUS_COLORS.warning.mark;
+    if (/(运行|正常|完成|run|done|ok)/i.test(group)) return A2UI_STATUS_COLORS.positive.mark;
     const cached = groupColors.get(group);
     if (cached) return cached;
     const assigned = SERIES_COLORS[colorIdx % SERIES_COLORS.length];
@@ -1898,12 +1914,12 @@ function ChartCard({
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-100">
         <div className="min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <h4 className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+            <h4 className="font-display text-xs sm:text-sm font-semibold text-slate-900 truncate">
               {component.title}
             </h4>
             {preset && (
-              <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 font-mono text-[10px] shrink-0">
-                {preset}
+              <span className="text-[11px] text-slate-500 font-mono shrink-0">
+                · {preset}
               </span>
             )}
           </div>
@@ -2176,34 +2192,31 @@ function ChartCard({
                   data={prodAttainment.points}
                   margin={{ top: 8, right: 12, left: 0, bottom: 2 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey="bucket"
                     interval={0}
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={52}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={A2UI_TOOLTIP_STYLE}
+                    labelStyle={A2UI_TOOLTIP_LABEL_STYLE}
+                    itemStyle={A2UI_TOOLTIP_ITEM_STYLE}
                   />
-                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Legend wrapperStyle={A2UI_LEGEND_STYLE} />
                   <Bar
                     dataKey="actual"
                     name={`当期实际 (${prodAttainment.unit || '数量'})`}
-                    fill="#93C5FD"
+                    fill="#BFDBFE"
                     radius={[4, 4, 0, 0]}
                     maxBarSize={32}
                   />
@@ -2211,17 +2224,17 @@ function ChartCard({
                     type="monotone"
                     dataKey="cumActual"
                     name="累计实际 (截断至最新观测)"
-                    stroke="#2563EB"
+                    stroke={A2UI_SERIES_COLORS[0]}
                     strokeWidth={2.4}
                     connectNulls={false}
-                    dot={{ r: 3.5, fill: '#2563EB' }}
+                    dot={{ r: 3.5, fill: A2UI_SERIES_COLORS[0] }}
                     activeDot={{ r: 5.5 }}
                   />
                   <Line
                     type="monotone"
                     dataKey="cumPlan"
                     name="累计计划"
-                    stroke="#64748B"
+                    stroke={A2UI_STATUS_COLORS.neutral.mark}
                     strokeWidth={1.8}
                     strokeDasharray="5 3"
                     dot={false}
@@ -2232,31 +2245,28 @@ function ChartCard({
                   data={resourceLoad.chartData}
                   margin={{ top: 8, right: 12, left: 0, bottom: 2 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey={component.xKey}
                     interval={0}
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
                     domain={[0, resourceLoad.yMax]}
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={52}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={A2UI_TOOLTIP_STYLE}
+                    labelStyle={A2UI_TOOLTIP_LABEL_STYLE}
+                    itemStyle={A2UI_TOOLTIP_ITEM_STYLE}
                   />
-                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Legend wrapperStyle={A2UI_LEGEND_STYLE} />
                   {resourceLoad.loadSeries.map((s, idx) => (
                     <Bar
                       key={s.dataKey}
@@ -2271,11 +2281,11 @@ function ChartCard({
                     type="monotone"
                     dataKey="__capacity"
                     name={`可用产能 (${resourceLoad.unit})`}
-                    stroke="#DC2626"
+                    stroke={A2UI_STATUS_COLORS.danger.mark}
                     strokeWidth={2}
                     strokeDasharray="5 3"
                     connectNulls={false}
-                    dot={{ r: 3.5, fill: '#DC2626' }}
+                    dot={{ r: 3.5, fill: A2UI_STATUS_COLORS.danger.mark }}
                   />
                 </ComposedChart>
               ) : treemapAnalysis && primarySeries ? (
@@ -2336,6 +2346,7 @@ function ChartCard({
                             fill="#FFFFFF"
                             fontSize={11}
                             fontWeight={600}
+                            fontFamily={A2UI_FONTS.sans}
                           >
                             {String(name).slice(0, Math.max(3, Math.floor((width - 10) / 11)))}
                           </text>
@@ -2345,8 +2356,8 @@ function ChartCard({
                             x={x + 6}
                             y={y + 32}
                             fill="#F8FAFC"
-                            fontSize={10}
-                            fontFamily="monospace"
+                            fontSize={11}
+                            fontFamily={A2UI_FONTS.mono}
                           >
                             {Number(value).toLocaleString('zh-CN', { maximumFractionDigits: 1 })}
                             {component.thresholds?.unit || ''}
@@ -2366,8 +2377,8 @@ function ChartCard({
                         sharePct?: number;
                       };
                       return (
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
-                          <div className="font-semibold text-slate-900">
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.08)] text-xs space-y-1">
+                          <div className="font-display font-semibold text-slate-900">
                             {node.group ? `${node.group} / ` : ''}
                             {node.name}
                           </div>
@@ -2386,13 +2397,13 @@ function ChartCard({
                   data={component.data}
                   margin={{ top: 10, right: 12, left: 0, bottom: 2 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey={component.xKey}
                     interval={0}
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
@@ -2403,32 +2414,27 @@ function ChartCard({
                           ? Math.max(maxVal, Math.ceil(yamazumiAnalysis.taktTime * 1.12))
                           : maxVal,
                     ]}
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={48}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={A2UI_TOOLTIP_STYLE}
+                    labelStyle={A2UI_TOOLTIP_LABEL_STYLE}
+                    itemStyle={A2UI_TOOLTIP_ITEM_STYLE}
                   />
-                  {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
+                  {component.series.length > 1 && <Legend wrapperStyle={A2UI_LEGEND_STYLE} />}
                   {yamazumiAnalysis.taktTime !== undefined && (
                     <ReferenceLine
                       y={yamazumiAnalysis.taktTime}
-                      stroke="#DC2626"
+                      stroke={A2UI_STATUS_COLORS.danger.mark}
                       strokeDasharray="5 4"
                       strokeWidth={1.8}
-                      label={{
-                        value: `Takt ${yamazumiAnalysis.taktTime}${component.thresholds?.unit || ''}`,
-                        position: 'insideTopRight',
-                        fill: '#DC2626',
-                        fontSize: 10,
-                      }}
+                      label={a2uiRefLabel(
+                        `Takt ${yamazumiAnalysis.taktTime}${component.thresholds?.unit || ''}`,
+                        A2UI_STATUS_COLORS.danger.text
+                      )}
                     />
                   )}
                   {component.series.map((s, idx) => {
@@ -2469,18 +2475,18 @@ function ChartCard({
                   barCategoryGap={2}
                   margin={{ top: 10, right: 12, left: 0, bottom: 2 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey="label"
                     interval={0}
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 10, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_MONO_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
                     allowDecimals={false}
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={44}
@@ -2494,8 +2500,8 @@ function ChartCard({
                           ? ((pt.count / histogramAnalysis.sampleCount) * 100).toFixed(1)
                           : '0.0';
                       return (
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
-                          <div className="font-semibold text-slate-900">区间: {pt.label}</div>
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.08)] text-xs space-y-1">
+                          <div className="font-display font-semibold text-slate-900">区间: {pt.label}</div>
                           <div className="font-mono tabular-nums text-blue-700">
                             频数: {pt.count} ({pct}%)
                           </div>
@@ -2509,40 +2515,37 @@ function ChartCard({
                   {histogramAnalysis.lslBinLabel && (
                     <ReferenceLine
                       x={histogramAnalysis.lslBinLabel}
-                      stroke="#DC2626"
+                      stroke={A2UI_STATUS_COLORS.danger.mark}
                       strokeDasharray="4 4"
-                      label={{
-                        value: `LSL ${histogramAnalysis.lsl}`,
-                        position: 'insideTopLeft',
-                        fill: '#DC2626',
-                        fontSize: 10,
-                      }}
+                      label={a2uiRefLabel(
+                        `LSL ${histogramAnalysis.lsl}`,
+                        A2UI_STATUS_COLORS.danger.text,
+                        'insideTopLeft'
+                      )}
                     />
                   )}
                   {histogramAnalysis.targetBinLabel && (
                     <ReferenceLine
                       x={histogramAnalysis.targetBinLabel}
-                      stroke="#16A34A"
+                      stroke={A2UI_STATUS_COLORS.positive.mark}
                       strokeDasharray="3 3"
-                      label={{
-                        value: `目标 ${histogramAnalysis.target}`,
-                        position: 'top',
-                        fill: '#15803D',
-                        fontSize: 10,
-                      }}
+                      label={a2uiRefLabel(
+                        `目标 ${histogramAnalysis.target}`,
+                        A2UI_STATUS_COLORS.positive.text,
+                        'top'
+                      )}
                     />
                   )}
                   {histogramAnalysis.uslBinLabel && (
                     <ReferenceLine
                       x={histogramAnalysis.uslBinLabel}
-                      stroke="#DC2626"
+                      stroke={A2UI_STATUS_COLORS.danger.mark}
                       strokeDasharray="4 4"
-                      label={{
-                        value: `USL ${histogramAnalysis.usl}`,
-                        position: 'insideTopRight',
-                        fill: '#DC2626',
-                        fontSize: 10,
-                      }}
+                      label={a2uiRefLabel(
+                        `USL ${histogramAnalysis.usl}`,
+                        A2UI_STATUS_COLORS.danger.text,
+                        'insideTopRight'
+                      )}
                     />
                   )}
                   <Bar
@@ -2561,20 +2564,20 @@ function ChartCard({
                 </BarChart>
               ) : quadrantAnalysis && primarySeries ? (
                 <ScatterChart margin={{ top: 12, right: 16, left: 4, bottom: 10 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                  <CartesianGrid strokeDasharray="3 3" stroke={A2UI_SURFACE.grid} />
                   <XAxis
                     type="number"
                     dataKey="x"
                     name={component.xKey}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_MONO_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
                     type="number"
                     dataKey="y"
                     name={primarySeries.name}
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={54}
@@ -2582,25 +2585,23 @@ function ChartCard({
                   <ZAxis range={[76, 76]} />
                   <ReferenceLine
                     x={quadrantAnalysis.xMid}
-                    stroke="#64748B"
+                    stroke={A2UI_STATUS_COLORS.neutral.mark}
                     strokeDasharray="4 4"
-                    label={{
-                      value: `X=${quadrantAnalysis.xMid}`,
-                      position: 'insideTopRight',
-                      fill: '#475569',
-                      fontSize: 10,
-                    }}
+                    label={a2uiRefLabel(
+                      `X=${quadrantAnalysis.xMid}`,
+                      A2UI_STATUS_COLORS.neutral.text,
+                      'insideTopRight'
+                    )}
                   />
                   <ReferenceLine
                     y={quadrantAnalysis.yMid}
-                    stroke="#64748B"
+                    stroke={A2UI_STATUS_COLORS.neutral.mark}
                     strokeDasharray="4 4"
-                    label={{
-                      value: `Y=${quadrantAnalysis.yMid}`,
-                      position: 'insideTopLeft',
-                      fill: '#475569',
-                      fontSize: 10,
-                    }}
+                    label={a2uiRefLabel(
+                      `Y=${quadrantAnalysis.yMid}`,
+                      A2UI_STATUS_COLORS.neutral.text,
+                      'insideTopLeft'
+                    )}
                   />
                   <Tooltip
                     cursor={{ strokeDasharray: '3 3' }}
@@ -2608,8 +2609,8 @@ function ChartCard({
                       if (!active || !payload || payload.length === 0) return null;
                       const pt = payload[0].payload as (typeof quadrantAnalysis.points)[number];
                       return (
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
-                          <div className="font-semibold text-slate-900">{pt.label}</div>
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.08)] text-xs space-y-1">
+                          <div className="font-display font-semibold text-slate-900">{pt.label}</div>
                           <div className="text-[11px] text-slate-500">{pt.quadrantName}</div>
                           <div className="text-slate-600 font-mono tabular-nums">
                             {component.xKey}: {pt.x}
@@ -2641,12 +2642,12 @@ function ChartCard({
                     {quadrantAnalysis.points.map((pt, rIdx) => {
                       const qColor =
                         pt.quadrant === 'q1'
-                          ? '#2563EB'
+                          ? A2UI_SERIES_COLORS[0]
                           : pt.quadrant === 'q2'
-                            ? '#D97706'
+                            ? A2UI_STATUS_COLORS.warning.mark
                             : pt.quadrant === 'q3'
-                              ? '#64748B'
-                              : '#16A34A';
+                              ? A2UI_STATUS_COLORS.neutral.mark
+                              : A2UI_STATUS_COLORS.positive.mark;
                       return (
                         <Cell
                           key={`quad_cell_${rIdx}`}
@@ -2662,18 +2663,18 @@ function ChartCard({
                   data={paretoData}
                   margin={{ top: 8, right: 12, left: 0, bottom: 2 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey="label"
                     interval={0}
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
                     yAxisId="left"
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={48}
@@ -2683,7 +2684,7 @@ function ChartCard({
                     orientation="right"
                     domain={[0, 100]}
                     tickFormatter={(v) => `${v}%`}
-                    tick={{ fontSize: 11, fill: '#D97706' }}
+                    tick={a2uiRightAxisTick(A2UI_STATUS_COLORS.warning.text)}
                     axisLine={false}
                     tickLine={false}
                     width={42}
@@ -2693,8 +2694,8 @@ function ChartCard({
                       if (!active || !payload || payload.length === 0) return null;
                       const pt = payload[0].payload as (typeof paretoData)[number];
                       return (
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
-                          <div className="font-semibold text-slate-900">{pt.label}</div>
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.08)] text-xs space-y-1">
+                          <div className="font-display font-semibold text-slate-900">{pt.label}</div>
                           <div className="text-blue-700 font-mono tabular-nums">
                             {primarySeries.name}: {pt.value.toLocaleString('zh-CN', { maximumFractionDigits: 2 })} ({pt.sharePct}%)
                           </div>
@@ -2708,9 +2709,9 @@ function ChartCard({
                   <ReferenceLine
                     yAxisId="right"
                     y={80}
-                    stroke="#DC2626"
+                    stroke={A2UI_STATUS_COLORS.danger.mark}
                     strokeDasharray="4 4"
-                    label={{ value: '80%', position: 'insideTopRight', fill: '#DC2626', fontSize: 10 }}
+                    label={a2uiRefLabel('80%', A2UI_STATUS_COLORS.danger.text, 'insideTopRight')}
                   />
                   <Bar
                     yAxisId="left"
@@ -2742,9 +2743,9 @@ function ChartCard({
                     type="monotone"
                     dataKey="cumPct"
                     name="累计占比 %"
-                    stroke="#D97706"
+                    stroke={A2UI_STATUS_COLORS.warning.mark}
                     strokeWidth={2.2}
-                    dot={{ r: 3.5, fill: '#D97706' }}
+                    dot={{ r: 3.5, fill: A2UI_STATUS_COLORS.warning.mark }}
                     activeDot={{ r: 5.5 }}
                   />
                 </ComposedChart>
@@ -2753,29 +2754,29 @@ function ChartCard({
                   data={waterfallData.rows}
                   margin={{ top: 8, right: 12, left: 0, bottom: 2 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey="label"
                     interval={0}
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={50}
                   />
-                  <ReferenceLine y={0} stroke="#CBD5E1" />
+                  <ReferenceLine y={0} stroke={A2UI_SURFACE.axisLine} />
                   <Tooltip
                     content={({ active, payload }) => {
                       if (!active || !payload || payload.length === 0) return null;
                       const pt = payload[0].payload as (typeof waterfallData.rows)[number];
                       return (
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
-                          <div className="font-semibold text-slate-900">{pt.label}</div>
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.08)] text-xs space-y-1">
+                          <div className="font-display font-semibold text-slate-900">{pt.label}</div>
                           <div className="font-mono tabular-nums text-slate-700">
                             {pt.kind === 'start'
                               ? `初始基数: ${pt.delta.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}`
@@ -2810,12 +2811,12 @@ function ChartCard({
                     {waterfallData.rows.map((pt, rIdx) => {
                       const color =
                         pt.kind === 'start'
-                          ? '#2563EB'
+                          ? A2UI_SERIES_COLORS[0]
                           : pt.kind === 'total'
                             ? '#0F172A'
                             : pt.kind === 'positive'
-                              ? '#16A34A'
-                              : '#DC2626';
+                              ? A2UI_STATUS_COLORS.positive.mark
+                              : A2UI_STATUS_COLORS.danger.mark;
                       return (
                         <Cell
                           key={`wf_cell_${rIdx}`}
@@ -2841,13 +2842,13 @@ function ChartCard({
                       : undefined
                   }
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey="label"
                     interval="preserveStartEnd"
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
@@ -2865,7 +2866,7 @@ function ChartCard({
                           : Math.max(Math.abs(spcAnalysis.ucl - spcAnalysis.lcl) / 6, 1)) *
                           0.4,
                     ]}
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={52}
@@ -2873,34 +2874,46 @@ function ChartCard({
                   <ReferenceArea
                     y1={spcAnalysis.lcl}
                     y2={spcAnalysis.ucl}
-                    fill="#EFF6FF"
-                    fillOpacity={0.55}
+                    fill={A2UI_SURFACE.areaHighlight}
+                    fillOpacity={0.65}
                   />
                   <ReferenceLine
                     y={spcAnalysis.ucl}
-                    stroke="#DC2626"
+                    stroke={A2UI_STATUS_COLORS.danger.mark}
                     strokeDasharray="4 4"
-                    label={{ value: `UCL ${spcAnalysis.ucl}`, position: 'insideTopRight', fill: '#DC2626', fontSize: 10 }}
+                    label={a2uiRefLabel(
+                      `UCL ${spcAnalysis.ucl}`,
+                      A2UI_STATUS_COLORS.danger.text,
+                      'insideTopRight'
+                    )}
                   />
                   <ReferenceLine
                     y={spcAnalysis.cl}
-                    stroke="#16A34A"
+                    stroke={A2UI_STATUS_COLORS.positive.mark}
                     strokeDasharray="3 3"
-                    label={{ value: `CL ${spcAnalysis.cl}`, position: 'insideTopLeft', fill: '#15803D', fontSize: 10 }}
+                    label={a2uiRefLabel(
+                      `CL ${spcAnalysis.cl}`,
+                      A2UI_STATUS_COLORS.positive.text,
+                      'insideTopLeft'
+                    )}
                   />
                   <ReferenceLine
                     y={spcAnalysis.lcl}
-                    stroke="#DC2626"
+                    stroke={A2UI_STATUS_COLORS.danger.mark}
                     strokeDasharray="4 4"
-                    label={{ value: `LCL ${spcAnalysis.lcl}`, position: 'insideBottomRight', fill: '#DC2626', fontSize: 10 }}
+                    label={a2uiRefLabel(
+                      `LCL ${spcAnalysis.lcl}`,
+                      A2UI_STATUS_COLORS.danger.text,
+                      'insideBottomRight'
+                    )}
                   />
                   <Tooltip
                     content={({ active, payload }) => {
                       if (!active || !payload || payload.length === 0) return null;
                       const pt = payload[0].payload as (typeof spcAnalysis.points)[number];
                       return (
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
-                          <div className="font-semibold text-slate-900">{pt.label}</div>
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.08)] text-xs space-y-1">
+                          <div className="font-display font-semibold text-slate-900">{pt.label}</div>
                           <div className="font-mono tabular-nums text-blue-700">
                             {primarySeries.name}: {pt.value.toLocaleString('zh-CN', { maximumFractionDigits: 3 })}
                           </div>
@@ -2918,7 +2931,7 @@ function ChartCard({
                     type="linear"
                     dataKey="value"
                     name={primarySeries.name}
-                    stroke="#2563EB"
+                    stroke={A2UI_SERIES_COLORS[0]}
                     strokeWidth={2}
                     connectNulls={false}
                     dot={(dotProps: { cx?: number; cy?: number; index?: number; payload?: unknown }) => {
@@ -2928,7 +2941,11 @@ function ChartCard({
                       if (typeof cx !== 'number' || typeof cy !== 'number' || !pt) {
                         return <g key={`spc_empty_${dotProps.index ?? 0}`} />;
                       }
-                      const fill = pt.outOfControl ? '#DC2626' : pt.runRule7 ? '#D97706' : '#2563EB';
+                      const fill = pt.outOfControl
+                        ? A2UI_STATUS_COLORS.danger.mark
+                        : pt.runRule7
+                          ? A2UI_STATUS_COLORS.warning.mark
+                          : A2UI_SERIES_COLORS[0];
                       const r = pt.outOfControl || pt.runRule7 ? 5 : 3.5;
                       return (
                         <circle
@@ -2951,18 +2968,18 @@ function ChartCard({
                   data={component.data}
                   margin={{ top: 6, right: useDualAxis ? 8 : 10, left: 0, bottom: 2 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey={linkDimension}
                     interval={0}
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
                     yAxisId="left"
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={48}
@@ -2971,21 +2988,18 @@ function ChartCard({
                     <YAxis
                       yAxisId="right"
                       orientation="right"
-                      tick={{ fontSize: 11, fill: '#0EA5E9' }}
+                      tick={a2uiRightAxisTick(getSeriesColor(1, component.series[1]?.color))}
                       axisLine={false}
                       tickLine={false}
                       width={44}
                     />
                   )}
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={A2UI_TOOLTIP_STYLE}
+                    labelStyle={A2UI_TOOLTIP_LABEL_STYLE}
+                    itemStyle={A2UI_TOOLTIP_ITEM_STYLE}
                   />
-                  {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
+                  {component.series.length > 1 && <Legend wrapperStyle={A2UI_LEGEND_STYLE} />}
                   {component.series.map((s, idx) => {
                     const color = getSeriesColor(idx, s.color);
                     if (idx === 0) {
@@ -3039,18 +3053,18 @@ function ChartCard({
                   data={component.data}
                   margin={{ top: 6, right: useDualAxis ? 8 : 10, left: 0, bottom: 2 }}
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey={linkDimension}
                     interval={0}
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
                     yAxisId="left"
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={48}
@@ -3059,21 +3073,18 @@ function ChartCard({
                     <YAxis
                       yAxisId="right"
                       orientation="right"
-                      tick={{ fontSize: 11, fill: '#0EA5E9' }}
+                      tick={a2uiRightAxisTick(getSeriesColor(1, component.series[1]?.color))}
                       axisLine={false}
                       tickLine={false}
                       width={44}
                     />
                   )}
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={A2UI_TOOLTIP_STYLE}
+                    labelStyle={A2UI_TOOLTIP_LABEL_STYLE}
+                    itemStyle={A2UI_TOOLTIP_ITEM_STYLE}
                   />
-                  {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
+                  {component.series.length > 1 && <Legend wrapperStyle={A2UI_LEGEND_STYLE} />}
                   {component.series.map((s, idx) => {
                     const color = getSeriesColor(idx, s.color);
                     return (
@@ -3110,18 +3121,15 @@ function ChartCard({
                 </BarChart>
               ) : chartType === 'radar' ? (
                 <RadarChart data={component.data} cx="50%" cy="50%" outerRadius="72%">
-                  <PolarGrid stroke="#E2E8F0" />
-                  <PolarAngleAxis dataKey={linkDimension} tick={{ fontSize: 11, fill: '#475569' }} />
-                  <PolarRadiusAxis tick={{ fontSize: 10, fill: '#94A3B8' }} />
+                  <PolarGrid stroke={A2UI_SURFACE.grid} />
+                  <PolarAngleAxis dataKey={linkDimension} tick={A2UI_AXIS_TICK} />
+                  <PolarRadiusAxis tick={{ ...A2UI_MONO_AXIS_TICK, fill: A2UI_STATUS_COLORS.neutral.mark }} />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={A2UI_TOOLTIP_STYLE}
+                    labelStyle={A2UI_TOOLTIP_LABEL_STYLE}
+                    itemStyle={A2UI_TOOLTIP_ITEM_STYLE}
                   />
-                  {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
+                  {component.series.length > 1 && <Legend wrapperStyle={A2UI_LEGEND_STYLE} />}
                   {component.series.map((s, idx) => {
                     const color = getSeriesColor(idx, s.color);
                     return (
@@ -3151,30 +3159,27 @@ function ChartCard({
                       : undefined
                   }
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey={linkDimension}
                     interval={0}
                     tickFormatter={formatShortTick}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={50}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={A2UI_TOOLTIP_STYLE}
+                    labelStyle={A2UI_TOOLTIP_LABEL_STYLE}
+                    itemStyle={A2UI_TOOLTIP_ITEM_STYLE}
                   />
-                  {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
+                  {component.series.length > 1 && <Legend wrapperStyle={A2UI_LEGEND_STYLE} />}
                   {component.series.map((s, idx) => (
                     <Line
                       key={s.dataKey}
@@ -3204,28 +3209,25 @@ function ChartCard({
                       : undefined
                   }
                 >
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
+                  <CartesianGrid {...A2UI_GRID_PROPS} />
                   <XAxis
                     dataKey={linkDimension}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={50}
                   />
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={A2UI_TOOLTIP_STYLE}
+                    labelStyle={A2UI_TOOLTIP_LABEL_STYLE}
+                    itemStyle={A2UI_TOOLTIP_ITEM_STYLE}
                   />
-                  {component.series.length > 1 && <Legend wrapperStyle={{ fontSize: '11px' }} />}
+                  {component.series.length > 1 && <Legend wrapperStyle={A2UI_LEGEND_STYLE} />}
                   {component.series.map((s, idx) => {
                     const color = s.color || SERIES_COLORS[idx % SERIES_COLORS.length];
                     return (
@@ -3245,20 +3247,20 @@ function ChartCard({
                 </AreaChart>
               ) : chartType === 'scatter' && primarySeries ? (
                 <ScatterChart margin={{ top: 10, right: 16, left: 4, bottom: 10 }}>
-                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" />
+                  <CartesianGrid strokeDasharray="3 3" stroke={A2UI_SURFACE.grid} />
                   <XAxis
                     type="number"
                     dataKey={component.xKey}
                     name={component.xKey}
-                    tick={{ fontSize: 11, fill: '#475569' }}
-                    axisLine={{ stroke: '#E2E8F0' }}
+                    tick={A2UI_MONO_AXIS_TICK}
+                    axisLine={A2UI_AXIS_LINE}
                     tickLine={false}
                   />
                   <YAxis
                     type="number"
                     dataKey={primarySeries.dataKey}
                     name={primarySeries.name}
-                    tick={{ fontSize: 11, fill: '#475569' }}
+                    tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
                     width={54}
@@ -3271,9 +3273,9 @@ function ChartCard({
                       const pt = payload[0].payload as Record<string, unknown>;
                       const labelVal = component.labelKey ? pt[component.labelKey] : undefined;
                       return (
-                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-sm text-xs space-y-1">
+                        <div className="rounded-lg border border-slate-200 bg-white px-3 py-2 shadow-[0_8px_20px_-4px_rgba(15,23,42,0.08)] text-xs space-y-1">
                           {labelVal !== undefined && (
-                            <div className="font-semibold text-slate-900">{String(labelVal)}</div>
+                            <div className="font-display font-semibold text-slate-900">{String(labelVal)}</div>
                           )}
                           <div className="text-slate-600 font-mono tabular-nums">
                             {component.xKey}: {String(pt[component.xKey] ?? '-')}
@@ -3311,14 +3313,11 @@ function ChartCard({
               ) : (
                 <PieChart>
                   <Tooltip
-                    contentStyle={{
-                      backgroundColor: '#FFFFFF',
-                      borderColor: '#E2E8F0',
-                      borderRadius: '8px',
-                      fontSize: '12px',
-                    }}
+                    contentStyle={A2UI_TOOLTIP_STYLE}
+                    labelStyle={A2UI_TOOLTIP_LABEL_STYLE}
+                    itemStyle={A2UI_TOOLTIP_ITEM_STYLE}
                   />
-                  <Legend wrapperStyle={{ fontSize: '11px' }} />
+                  <Legend wrapperStyle={A2UI_LEGEND_STYLE} />
                   <Pie
                     data={component.data}
                     dataKey={component.series[0]?.dataKey}
@@ -3454,7 +3453,7 @@ function DataTableCard({
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
       <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-100">
         <div className="flex items-center gap-2 min-w-0">
-          <h4 className="text-xs sm:text-sm font-semibold text-slate-900 truncate">
+          <h4 className="font-display text-xs sm:text-sm font-semibold text-slate-900 truncate">
             {component.title}
           </h4>
           <span className="text-xs text-slate-500 tabular-nums shrink-0">
@@ -3605,9 +3604,9 @@ function MetricGridCard({ component }: { component: Extract<A2UIComponent, { kin
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
       {(component.title || activeFilter) && (
         <div className="px-4 py-2 border-b border-slate-100 flex items-center justify-between gap-2 text-xs">
-          <span className="font-semibold text-slate-700">{component.title || '关键指标'}</span>
+          <span className="font-display font-semibold text-slate-800">{component.title || '关键指标'}</span>
           {activeFilter && (
-            <span className="text-blue-600 font-medium truncate">
+            <span className="text-blue-700 font-medium truncate">
               联动焦点: {activeFilter.value}
             </span>
           )}
@@ -3617,12 +3616,12 @@ function MetricGridCard({ component }: { component: Extract<A2UIComponent, { kin
         {component.items.map((item, idx) => {
           const sparkColor =
             item.tone === 'positive'
-              ? '#16A34A'
+              ? A2UI_STATUS_COLORS.positive.mark
               : item.tone === 'negative'
-                ? '#DC2626'
+                ? A2UI_STATUS_COLORS.danger.mark
                 : item.tone === 'warning'
-                  ? '#D97706'
-                  : '#2563EB';
+                  ? A2UI_STATUS_COLORS.warning.mark
+                  : A2UI_SERIES_COLORS[0];
           const sparkData =
             item.sparkline && item.sparkline.length >= 2
               ? item.sparkline.map((v, sIdx) => ({ idx: sIdx, v }))
@@ -3689,18 +3688,18 @@ function formatInsightMarkdown(raw: string): string {
 function InsightCard({ component }: { component: Extract<A2UIComponent, { kind: 'insight' }> }) {
   const toneMap = {
     info: {
-      border: 'border-slate-200 bg-slate-50/70',
-      icon: <Info className="w-4 h-4 text-blue-600 shrink-0 mt-0.5" />,
+      border: 'border-slate-200 bg-slate-50/80',
+      icon: <Info className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />,
       label: '分析洞察',
     },
     positive: {
-      border: 'border-emerald-200 bg-emerald-50/40',
-      icon: <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />,
+      border: 'border-emerald-200 bg-emerald-50/50',
+      icon: <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />,
       label: '正向亮点',
     },
     warning: {
       border: 'border-amber-200 bg-amber-50/50',
-      icon: <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />,
+      icon: <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />,
       label: '风险提示',
     },
   }[component.tone || 'info'];
@@ -3711,7 +3710,7 @@ function InsightCard({ component }: { component: Extract<A2UIComponent, { kind: 
         {toneMap.icon}
         <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span className="font-semibold text-slate-900">{component.title}</span>
+            <span className="font-display font-semibold text-slate-900">{component.title}</span>
             <span aria-hidden="true">·</span>
             <span>{toneMap.label}</span>
           </div>
@@ -3748,12 +3747,12 @@ function CompositeBlockCard({
 }) {
   const linkingEnabled = Boolean(component.linked || component.linkField);
   return (
-    <div className="rounded-xl border border-slate-200 bg-slate-50/60 p-3.5 space-y-3 my-3">
+    <div className="rounded-lg border border-slate-200 bg-slate-50/60 p-3.5 space-y-3 my-3">
       <div className="flex flex-wrap items-center justify-between gap-2 px-1">
         <div className="flex items-center gap-2 min-w-0">
-          <Layers className="w-4 h-4 text-blue-600 shrink-0" />
+          <Layers className="w-4 h-4 text-blue-700 shrink-0" />
           <div className="min-w-0">
-            <h4 className="text-sm font-semibold text-slate-900 truncate">{component.title}</h4>
+            <h4 className="font-display text-sm font-semibold text-slate-900 truncate">{component.title}</h4>
             {component.subtitle && (
               <p className="text-xs text-slate-500 truncate">{component.subtitle}</p>
             )}
