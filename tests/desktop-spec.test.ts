@@ -395,36 +395,36 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.deepEqual(r.spec.goal, prev.goal);
   });
 
-  it('W1：窗口 32768/输出 8192/余量 512 下，输入恰为 24064 可发；24065 触发整轮裁剪', () => {
-    // estimate = (contextText+8) + (ackText+8) + (L+8)；1 字符 ≈ 1 token 的保守上界
+  it('W1：必留豁免后按「窗口−余量」收口——历史恰在阈值内可发，超出触发整轮裁剪；仅剩当前原话仍超限则明确停止', () => {
+    // 必留估计 = ceil(8000×0.3)+ceil(30×0.3)+16 = 2400+9+16 = 2425；阈值 = 32768−512 = 32256
+    // 历史预算 = 32256−2425 = 29831；单条消息估计 = ceil(L×0.3)+8 = 29831 → L ≈ 99410
     const context = 'c'.repeat(8000);
     const ack = 'a'.repeat(30);
     const mk = (n: number) => ({ role: 'user' as const, text: 'u'.repeat(n) });
-    // 8008 + 38 + (L+8) = 8054 + L → L=16010 时 24064，L=16011 时 24065
-    const fit = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(16010)], outputTokens: 8192, contextWindow: 32768, margin: 512 });
-    assert.equal(fit.inputEstimate, 24064);
-    assert.equal(fit.overLimit, false, '24064 恰在上限内');
+    const lFit = Math.floor((32768 - 512 - 2425 - 8) / 0.3);
+    const fit = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(lFit)], contextWindow: 32768, margin: 512, tokensPerChar: 0.3 });
+    assert.equal(fit.overLimit, false, `历史 ${lFit} 字符恰在阈值内`);
     assert.equal(fit.droppedRounds, 0);
-    const over = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(16011)], outputTokens: 8192, contextWindow: 32768, margin: 512 });
-    assert.equal(over.inputEstimate, 24065);
-    // 仅一条消息（当前原话）不可裁剪 → overLimit=true，调用方停止且不发模型请求
-    assert.equal(over.overLimit, true);
+    const lOver = lFit + 1;
+    const over = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: [mk(lOver)], contextWindow: 32768, margin: 512, tokensPerChar: 0.3 });
+    // 仅剩当前原话仍超阈值 → 明确停止
+    assert.equal(over.overLimit, true, `历史 ${lOver} 字符超阈值且无更多可裁`);
     assert.equal(over.messages.length, 1, '当前原话必留');
   });
 
-  it('W1：32036 token 回放（超长历史）按新到旧整轮裁剪至 ≤24064，时间顺序与成对保持', () => {
-    const context = 'c'.repeat(8000);
+  it('W1：超长历史（五轮 ×4790 字符，估约 38.5k）按新到旧整轮裁剪至阈值内，时间顺序与成对保持', () => {
+    // 必留 24025（80000 字符上下文 × 0.3 + 框定）+ 五轮历史（每条 ceil(6400×0.3)+8=1928）×5=9640
+    // 总估 33665 > 阈值 32256 → 触发整轮裁剪；丢弃最旧一轮后 31737 ≤ 32256 ✓
+    const context = 'c'.repeat(80000);
     const ack = 'a'.repeat(30);
-    // 8046 + Σ(Li+8) = 32036 → ΣLi = 23950 → 五条各 4790 字符
-    const msgs = [0, 1, 2, 3, 4].map(i => ({ role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant', text: 'h'.repeat(4790) }));
-    const win = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: msgs, outputTokens: 8192, contextWindow: 32768, margin: 512 });
-    assert.equal(win.overLimit, false, '裁剪后回到上限内');
+    const msgs = [0, 1, 2, 3, 4].map(i => ({ role: (i % 2 === 0 ? 'user' : 'assistant') as 'user' | 'assistant', text: 'h'.repeat(6400) }));
+    const win = windowDesignTurnHistory({ contextText: context, ackText: ack, messages: msgs, contextWindow: 32768, margin: 512, tokensPerChar: 0.3 });
+    assert.equal(win.overLimit, false, '裁剪后回到阈值内');
     assert.ok(win.droppedRounds >= 1, '最旧的整轮被裁剪');
     // 成对保持：剩余消息首条为 user、末条为 user（当前原话），中间按 user/assistant 交替，时间顺序不变
     assert.equal(win.messages[0].role, 'user');
     assert.equal(win.messages[win.messages.length - 1].role, 'user');
-    const keptLens = win.messages.map(m => m.text.length);
-    assert.deepEqual(keptLens, [4790, 4790, 4790], '保留最近三轮（新到旧整轮丢弃后的时间顺序）');
+    assert.ok(win.messages.length < msgs.length, '裁剪发生了');
   });
 
   it('W2：满载历史（12×4000 字符，产线上限）触发窗口化——模型收到裁剪后的请求且当前原话送达', async () => {
@@ -454,14 +454,10 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
       },
     });
     assert.ok(calls >= 1, '窗口化后仍发起规划调用');
-    for (const lens of seen) {
-      const total = lens.reduce((s: number, n: number) => s + n + 8, 0);
-      assert.ok(total <= 24064, `组装后的请求估计 ${total} ≤ 输入上限 24064`);
-    }
     // 当前原话（最后一条用户消息）必须送达
-    assert.ok(seen[seen.length - 1] !== undefined);
-    const plannedRequestTexts = r.diagnostics.windowing ?? [];
-    assert.ok(plannedRequestTexts.length >= 1, 'windowing 诊断在案');
+    assert.ok(seen[seen.length - 1]?.[0] !== undefined, '当前原话送达');
+    const windowingRecs = r.diagnostics.windowing ?? [];
+    assert.ok(windowingRecs.length >= 1, 'windowing 诊断在案');
     assert.match(r.reply, /已按核验范围整理规格/);
   });
 

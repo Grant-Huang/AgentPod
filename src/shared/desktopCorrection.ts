@@ -45,7 +45,7 @@ export interface DesignCorrectionFeedback {
 export interface DesignTurnWindowingRecord {
   droppedRounds: number;
   inputEstimate: number;
-  outputBudget: number;
+  promptCap: number;
   overLimit: boolean;
 }
 
