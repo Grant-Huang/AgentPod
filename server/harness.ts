@@ -216,6 +216,14 @@ function deterministicFallbackRoute(
   };
 }
 
+// 设备清单是会话分析结果。明确的文件交付与技能仍沿用原有路由。
+function wantsDeviceList(prompt: string): boolean {
+  return /设备/.test(prompt) && /列表|清单|表格|明细/.test(prompt) &&
+    /桌面|看板/.test(prompt) &&
+    !/导出|下载|文件|附件|报告|网页|文档|新闻|搜索|技能|工作流|订阅|事件|历史|班次|试算|HTML|PDF|PPT|Word|Excel|CSV|Markdown|SVG|DAG/i.test(prompt) &&
+    !documentOutput(prompt);
+}
+
 /** 规则直达路由（命中则不调小模型）。导出仅为单测。 */
 export function shouldBypassSmallModelRouter(
   prompt: string,
@@ -1307,17 +1315,18 @@ export async function runHarnessSession(params: {
     status: `正在路由（${activeEndpoint.modelId}）`,
   });
 
-  const routeDecision = await routeWithSmallModel({
-    timeouts: settings.timeouts,
-    endpoint: activeEndpoint,
-    prompt,
-    tables,
-    docs,
-    skills: enabledSkills,
-    historyCount: history.length,
-    skipDag,
-    signal,
-  });
+  const deviceList = enterpriseAssets !== 'none' && !workbookId && !docs.length && !params.checkpoint &&
+    (settings.maxSteps || 4) >= 4 &&
+    wantsDeviceList(prompt) && hasConfiguredWorlds() &&
+    !shouldBypassSmallModelRouter(prompt, tables, docs, enabledSkills, history.length, skipDag);
+  const routeDecision: SmallModelRoutingResult = deviceList
+    ? { workflow: 'general_qa', matchedSkillIds: [], reason: '设备清单先只读查询，生成可加入桌面的表格' }
+    : await routeWithSmallModel({
+        timeouts: settings.timeouts,
+        endpoint: activeEndpoint,
+        prompt, tables, docs, skills: enabledSkills,
+        historyCount: history.length, skipDag, signal,
+      });
   recordUsage(activeEndpoint, 'lightweight', routeDecision.usage);
 
   const matchedSkills = enabledSkills.filter((s) =>
@@ -1473,6 +1482,7 @@ export async function runHarnessSession(params: {
   const calendarStops = new Set<string>();
   // 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次）
   let worldToolCalled = false;
+  let deviceStage: 'list' | 'describe' | 'read' | 'present' = 'list';
   let planNudged = false;
 
   const tryEscalate = (
@@ -1570,6 +1580,14 @@ export async function runHarnessSession(params: {
 
     const phase = longDelivery ? deliveryPhase(totalUsage.totalTokens, params.tokenLimit ?? 80000) : 'prepare';
     const stepTools = enabledTools.filter((t) => {
+      // 每步只声明下一步能用的工具，避免在发现来源时重复发送文件、报表等大段 schema。
+      if (deviceList) {
+        if (t === 'world_list') return deviceStage === 'list';
+        if (t === 'world_describe') return deviceStage !== 'list';
+        if (t === 'world_observe' || t === 'world_query' || t === 'record_gap') return deviceStage === 'read' || deviceStage === 'present';
+        if (t === 'emit_report_ui') return deviceStage === 'present' && !emittedSurface;
+        return false;
+      }
       if (phase !== 'prepare' && t !== 'create_artifact') return false;
       if (t === 'emit_report_ui') {
         if (emittedSurface) return false;
@@ -1599,7 +1617,7 @@ export async function runHarnessSession(params: {
       cognitiveStableHeader: cognitiveBlocks.stableHeader,
       cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
       rollingSummary: enterpriseAssets === 'none' ? undefined : params.rollingSummary,
-    }) + (phase === 'prepare' ? '' : phase === 'write' ? '\n资料准备预算已用完，现在调用 create_artifact 生成文件，标明资料缺口。' : '\n立即生成精简完整文件并结束。\n' + documentBrief(docs, 2000))
+    }) + (deviceList ? '\n当前只做设备明细。先列出来源，再确认可用操作，然后只读查询。已有结果就用 emit_report_ui 输出 table，说明来源、时间和覆盖范围。缺失字段标明未提供，无数据则说明原因，不编造。用户可选「加入工作桌面」，不要声称已创建或启用桌面。' : '') + (phase === 'prepare' ? '' : phase === 'write' ? '\n资料准备预算已用完，现在调用 create_artifact 生成文件，标明资料缺口。' : '\n立即生成精简完整文件并结束。\n' + documentBrief(docs, 2000))
       + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
       + (fixedBrand ? `\n本次工具使用 deck.cover、deck.body（恰好 ${fixedBrand} 个正文页）和 deck.closing，按原稿顺序填写，无需 layout。每页只使用该页的资料。每行最多三个区块，流程超过五步则分两行。用 cards 承载案例，用 flow 表达节点和关系，用 banner 写一句话。已有来源的指标与客户标志会自动放入同页。` : '');
 
@@ -1733,6 +1751,11 @@ export async function runHarnessSession(params: {
 
     for (const call of modelResp.toolCalls) {
       throwIfAborted(signal);
+      if (deviceList && !stepTools.includes(call.name as SkillToolId)) {
+        conversation.push({ role: 'tool', toolCallId: call.id, toolName: call.name,
+          toolResult: { ok: false, error: '当前步骤不支持此工具，请按本轮可用工具读取数据。' } });
+        continue;
+      }
       if (phase !== 'prepare' && call.name !== 'create_artifact') {
         conversation.push({ role: 'tool', toolCallId: call.id, toolName: call.name,
           toolResult: { ok: false, error: '资料准备预算已用完，请生成文件。' } });
@@ -2511,6 +2534,15 @@ export async function runHarnessSession(params: {
         const worldRes = await runWorldTool(toolName, call.args, { refs: worldRefs, snapshots: worldSnapshots, timeSlices: worldTimeSlices, calendarStops });
         gapEvidence.observe(toolName, call.args, worldRes);
         const worldOk = worldRes.ok === true;
+        if (deviceList && worldOk) {
+          if (toolName === 'world_list') deviceStage = 'describe';
+          if (toolName === 'world_describe' && deviceStage === 'describe') deviceStage = 'read';
+          if (toolName === 'world_observe' && Array.isArray(worldRes.objects) && worldRes.objects.length) {
+            deviceStage = 'present';
+          }
+          if (toolName === 'world_query' && worldRes.data && typeof worldRes.data === 'object' &&
+              Object.keys(worldRes.data).length) deviceStage = 'present';
+        }
         emit({
           type: 'tool_result',
           step: stepCount,
