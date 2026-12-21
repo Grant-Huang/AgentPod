@@ -401,7 +401,9 @@ const PLAN_LIMITS = { items: 8, chars: 200 } as const;
 
 // 专用设计 Agent 只通过服务端执行受限的能力发现和只读试查，绝不开放通用写工具。
 const DESKTOP_MODEL_POLICY = {
-  designTurn: { tier: 'escalation', maxOutputTokens: 8192, truncationRetryMaxOutputTokens: 16384 },
+  // AP-293-W1：设计轮按模型上下文预算组装请求。窗口为本地升级档实测值（-c 32768），
+  // 未知容量不得假设更大。输入上限 = 窗口 − 输出预算 − 余量。
+  designTurn: { tier: 'escalation', maxOutputTokens: 8192, truncationRetryMaxOutputTokens: 16384, contextWindow: 32768, margin: 512 },
   preview: { tier: 'escalation', maxOutputTokens: 16384 },
 } as const;
 
@@ -693,6 +695,47 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
   }
 }`;
 
+/** 设计轮请求的保守 token 上界估计：按字符数 1:1 计（中文与 JSON 均只会低估成本不会高估风险），另加每条消息 8 tokens 的角色框定余量。 */
+export function estimateDesignRequestTokens(parts: Array<string>): number {
+  return parts.reduce((sum, text) => sum + text.length + 8, 0);
+}
+
+export interface WindowedDesignHistory {
+  messages: DesignTurnMessage[];
+  droppedRounds: number;
+  inputEstimate: number;
+  overLimit: boolean;
+}
+
+/**
+ * AP-293-W1：按输出预算与上下文窗口裁剪请求副本（不改动存储历史）。
+ * 必留：上下文块（系统约束、卡片、词典、当前规格与版本、已确认范围与排除项、未决问题、同版本有效反馈、来源权限）
+ * 与最后一条用户原话。历史按新到旧整轮（用户+助手成对）补齐，时间顺序保持，不拆成对消息。
+ * 放不下时返回 overLimit=true，由调用方停止并提示，不发模型请求。
+ */
+export function windowDesignTurnHistory(opts: {
+  contextText: string;
+  ackText: string;
+  messages: DesignTurnMessage[];
+  outputTokens: number;
+  contextWindow: number;
+  margin: number;
+}): WindowedDesignHistory {
+  const inputCap = Math.max(0, opts.contextWindow - opts.outputTokens - opts.margin);
+  const estimate = (msgs: DesignTurnMessage[]): number =>
+    estimateDesignRequestTokens([opts.contextText, opts.ackText, ...msgs.map(m => m.text)]);
+  let kept = [...opts.messages];
+  let droppedRounds = 0;
+  while (estimate(kept) > inputCap && kept.length > 1) {
+    // 从最旧的一端整轮丢弃（用户+助手成对），时间顺序自动保持
+    const pair = kept.length >= 2 ? 2 : 1;
+    kept = kept.slice(pair);
+    droppedRounds += 1;
+  }
+  const inputEstimate = estimate(kept);
+  return { messages: kept, droppedRounds, inputEstimate, overLimit: inputEstimate > inputCap };
+}
+
 export interface DesignTurnMessage {
   role: 'user' | 'assistant';
   text: string;
@@ -732,7 +775,7 @@ function planningDetails(readiness: SpecReadiness) {
 export interface DesignTurnResult {
   diagnostics: DesignTurnDiagnostics & {
     feedbackApplied: boolean;
-    candidate: 'first' | 'same' | 'different' | 'invalid' | 'empty' | 'truncated';
+    candidate: 'first' | 'same' | 'different' | 'invalid' | 'empty' | 'truncated' | 'over_limit';
     retried: boolean;
     fallbackRetried: boolean;
     normalizedChanged: boolean;
@@ -808,6 +851,16 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const policy = DESKTOP_MODEL_POLICY.designTurn;
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const usageBreakdown: ModelTokenRecord[] = [];
+  const windowingDiagnostics: Array<{ droppedRounds: number; inputEstimate: number; outputBudget: number; overLimit: boolean }> = [];
+  // 超限早退的完整诊断基座：无模型调用、无候选、无复核，规格与修订号保持原值
+  const baseEarlyDiag = (over: { candidate: 'over_limit' | 'truncated' | 'invalid'; parseFallback: boolean; truncated: boolean; retried: boolean; fallbackRetried: boolean }) => ({
+    feedbackApplied: false, retried: over.retried, fallbackRetried: over.fallbackRetried,
+    normalizedChanged: false, revisionChanged: false, auditGaps: 0, candidate: over.candidate, specRevision: prevRevision,
+    instructionDelivered: true, candidateChanged: null, parseFallback: over.parseFallback, truncated: over.truncated,
+    normalizationLoss: [] as string[], planningNotes: [] as string[], deterministicBlocks: [] as string[], reviewAddedGaps: [] as string[],
+    previousShape: specShape(prevSpec), candidateShape: null, returnedShape: specShape(prevSpec), readbackDiff: false,
+    windowing: windowingDiagnostics,
+  });
   /** 一次调用的结果：value 为整理成功的规格与回复；truncated 表示模型输出被长度上限截断（与"模型不可用"区分开）；
    *  fallbackKind 记录无有效规格的原因（parse=不是有效 JSON / empty=规整后为空规格），用于重试决策与可区分文案（#293） */
   interface TurnAttempt {
@@ -828,10 +881,12 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       return [];
     }
   };
+  const ackText = '好的，我已读完能力卡片与当前规格。请说需求。';
   const run = async (
     endpoint: ModelEndpointConfig,
     tier: 'escalation',
     maxOutputTokens: number = policy.maxOutputTokens,
+    activeMessages: DesignTurnMessage[] = messages,
   ): Promise<TurnAttempt> => {
     const response = await callModel({
       endpoint: designEndpoint(endpoint),
@@ -839,8 +894,8 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       systemInstruction: TURN_SYSTEM_INSTRUCTION,
       messages: [
         { role: 'user', text: contextBlock },
-        { role: 'assistant', text: '好的，我已读完能力卡片与当前规格。请说需求。' },
-        ...messages,
+        { role: 'assistant', text: ackText },
+        ...activeMessages,
       ],
       allowTools: false,
       jsonMode: true,
@@ -879,13 +934,47 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     return { value: { spec, candidate: feedbackDigest(plan), reply: typeof parsed.reply === 'string' ? parsed.reply.trim().slice(0, 600) : '', raw: plan } };
   };
 
-  let attempt = await run(params.endpoint, policy.tier);
+  // AP-293-W1：按「窗口 − 输出预算 − 余量」组装请求副本（存储历史不动）。
+  // 必要信息放不下时不发模型请求，保留原规格与草稿。
+  const planWindow = (outputTokens: number) => windowDesignTurnHistory({
+    contextText: contextBlock, ackText, messages,
+    outputTokens, contextWindow: policy.contextWindow, margin: policy.margin,
+  });
+  const firstWindow = planWindow(policy.maxOutputTokens);
+  windowingDiagnostics.push({ droppedRounds: firstWindow.droppedRounds, inputEstimate: firstWindow.inputEstimate, outputBudget: policy.maxOutputTokens, overLimit: firstWindow.overLimit });
+  if (firstWindow.overLimit) {
+    logDesktopDesignFailure('design-turn', params.endpoint, new Error('设计请求超出模型上下文预算'), {
+      finishReason: undefined, textLength: firstWindow.inputEstimate, topKeys: ['windowing'],
+    });
+    return {
+      reply: '本轮内容过长，请缩小本次修改范围。',
+      spec: prevSpec,
+      specRevision: prevRevision,
+      readiness: { state: 'blocked', blockers: ['本轮内容过长，请缩小本次修改范围'], dataGaps: prevSpec.dataGaps },
+      diagnostics: { ...baseEarlyDiag({ candidate: 'over_limit', parseFallback: false, truncated: false, retried: false, fallbackRetried: false }) },
+      usage, usageBreakdown,
+    };
+  }
+  let attempt = await run(params.endpoint, policy.tier, policy.maxOutputTokens, firstWindow.messages);
   let truncated = Boolean(attempt.truncated);
   // 被截断：同一端点放宽预算再试一次（模型本身可用，只是输出放不下）
   const retried = !attempt.value && !!attempt.truncated;
   if (retried) {
     params.signal?.throwIfAborted();
-    attempt = await run(params.endpoint, policy.tier, policy.truncationRetryMaxOutputTokens);
+    // AP-293-W1：放宽预算前重算输入上限（窗口 − 16384 − 余量），必要信息放不下则不重放
+    const widenWindow = planWindow(policy.truncationRetryMaxOutputTokens);
+    windowingDiagnostics.push({ droppedRounds: widenWindow.droppedRounds, inputEstimate: widenWindow.inputEstimate, outputBudget: policy.truncationRetryMaxOutputTokens, overLimit: widenWindow.overLimit });
+    if (widenWindow.overLimit) {
+      return {
+        reply: '这次没能整理出可用的规格：模型输出被长度上限截断，已保留原规格。请精简对话或把需求分几次说，再试一次。',
+        spec: prevSpec,
+        specRevision: prevRevision,
+        readiness: { state: 'blocked', blockers: ['本轮内容过长，请缩小本次修改范围'], dataGaps: prevSpec.dataGaps },
+        diagnostics: { ...baseEarlyDiag({ candidate: 'truncated', parseFallback: false, truncated: true, retried: true, fallbackRetried: false }) },
+        usage, usageBreakdown,
+      };
+    }
+    attempt = await run(params.endpoint, policy.tier, policy.truncationRetryMaxOutputTokens, widenWindow.messages);
     truncated = truncated || Boolean(attempt.truncated);
   }
   // 解析失败或空规格（非截断）：同预算重试一次。长对话下模型偶发只回纯文本/JSON 不完整，
@@ -895,7 +984,19 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   let fallbackRetried = false;
   if (!attempt.value && !attempt.truncated && !retried) {
     params.signal?.throwIfAborted();
-    attempt = await run(params.endpoint, policy.tier);
+    const retryWindow = planWindow(policy.maxOutputTokens);
+    windowingDiagnostics.push({ droppedRounds: retryWindow.droppedRounds, inputEstimate: retryWindow.inputEstimate, outputBudget: policy.maxOutputTokens, overLimit: retryWindow.overLimit });
+    if (retryWindow.overLimit) {
+      return {
+        reply: '本轮内容过长，请缩小本次修改范围。',
+        spec: prevSpec,
+        specRevision: prevRevision,
+        readiness: { state: 'blocked', blockers: ['本轮内容过长，请缩小本次修改范围'], dataGaps: prevSpec.dataGaps },
+        diagnostics: { ...baseEarlyDiag({ candidate: 'invalid', parseFallback: true, truncated: false, retried: false, fallbackRetried: true }) },
+        usage, usageBreakdown,
+      };
+    }
+    attempt = await run(params.endpoint, policy.tier, policy.maxOutputTokens, retryWindow.messages);
     fallbackRetried = true;
     truncated = truncated || Boolean(attempt.truncated);
   }
@@ -988,6 +1089,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   return {
     diagnostics: {
       feedbackApplied: !!feedback, retried, fallbackRetried, normalizedChanged, revisionChanged: changed, auditGaps,
+      windowing: windowingDiagnostics,
       candidate: !result ? (truncated ? 'truncated' : attempt.fallbackKind === 'empty' ? 'empty' : 'invalid') :
         !feedback?.candidate ? 'first' : result.candidate === feedback.candidate ? 'same' : 'different',
       specRevision,
