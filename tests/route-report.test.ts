@@ -1,3 +1,4 @@
+import { ROUTING_RULE_VERSION } from '../src/shared/routingReport.ts';
 import assert from 'node:assert/strict';
 import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
@@ -181,7 +182,7 @@ test('固定五场景两轮 HTTP 回放，按报表汇总追到终态并核对�
   }
   const report = await get('/api/routing/report');
   assert.deepEqual([report.total, report.summary.failed, report.summary.timedOut], [10, 2, 2]);
-  const subset = await get('/api/routing/report?ruleVersion=2&executionPath=native&ruleId=svg&errorCode=TIMEOUT');
+  const subset = await get('/api/routing/report?ruleVersion=' + ROUTING_RULE_VERSION + '&executionPath=native&ruleId=svg&errorCode=TIMEOUT');
   assert.equal(subset.total, 2);
   assert.equal(subset.groups[0].latency.totalMs.count, 2);
   const hit = await get(`/api/routing/log?traceId=${subset.entries[0].traceId}`);

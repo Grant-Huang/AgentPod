@@ -1,3 +1,4 @@
+import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { errorOutcome, recordStage, traceStage } from './observability.ts';
 import fs from 'fs';
 import path from 'path';
@@ -1384,11 +1385,12 @@ function envMs(name: string, fallback: number): number {
 }
 
 /** 请求发出后等第一个数据块的上限（毫秒）：思考型模型可能先默默想一阵，所以比块间空闲宽松；0 表示不限 */
-const modelFirstByteMs = (): number => envMs('AGENTPOD_MODEL_FIRST_BYTE_MS', 120_000);
+const modelFirstByteMs = (values?: TimeoutSettings): number => envMs('AGENTPOD_MODEL_FIRST_BYTE_MS', limitMs('first', values));
 /** 之后两个数据块之间的空闲上限（毫秒）；0 表示不限 */
-const modelIdleMs = (): number => envMs('AGENTPOD_MODEL_IDLE_MS', 60_000);
+const modelIdleMs = (values?: TimeoutSettings): number => envMs('AGENTPOD_MODEL_IDLE_MS', limitMs('idle', values));
 
 interface GatewayInvokeParams {
+  timeouts?: TimeoutSettings;
   endpoint: ModelEndpointConfig;
   tier: 'lightweight' | 'escalation';
   systemInstruction: string;
@@ -1602,7 +1604,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     firstChunk = false;
     requestNumber++;
     recordStage('model.request', sentAt, 'ok', { attempt: requestNumber });
-    guard.arm(modelFirstByteMs(), 'first_byte');
+    guard.arm(modelFirstByteMs(params.timeouts), 'first_byte');
     if (params.progress) {
       // 每次发出请求都重新开始记（429 重试、关闭流式重试都算新的一次）
       Object.assign(params.progress, {
@@ -1640,7 +1642,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
             recordStage('model.first_chunk', sentAt, 'ok', { attempt: requestNumber });
             firstChunk = true;
           }
-          guard.arm(modelIdleMs(), 'idle');
+          guard.arm(modelIdleMs(params.timeouts), 'idle');
         }, params.progress);
         recordStage('model.response', sentAt, 'ok', { attempt: requestNumber, status: res.status });
       }

@@ -108,7 +108,7 @@ export function materializePiInputs(cwd: string, input: ChatInput): PiMaterializ
   // ── 1) 上传的文档（docIds） ──
   const docIds = Array.isArray(input.docIds) ? input.docIds.filter(Boolean) : [];
   if (docIds.length > 0) {
-    const docs = getDocumentContexts(docIds);
+    const docs = input.checkpoint?.docs ?? getDocumentContexts(docIds);
     const foundIds = new Set(docs.map((d) => d.docId));
     for (const id of docIds) {
       if (!foundIds.has(id)) missing.push(`文档 ${id}（服务端内存中已不存在，可能服务已重启或未重新上传）`);

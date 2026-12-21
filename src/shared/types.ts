@@ -87,6 +87,7 @@ export interface PiRuntimeStatus {
 }
 
 export interface GatewaySettings {
+  timeouts?: import('./executionLimits.ts').TimeoutSettings;
   lightweight: ModelEndpointConfig;
   escalation: ModelEndpointConfig;
   /** Agent（Pi）执行模型；留空时默认沿用 escalation（复杂任务模型） */
@@ -880,6 +881,7 @@ export type StreamEvent =
     }
   | {
       type: 'step_done';
+      ok?: boolean;
       traceId: string;
       detail?: string;
       usage?: TokenUsage;

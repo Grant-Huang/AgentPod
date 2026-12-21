@@ -1,3 +1,4 @@
+import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { currentTraceId, traceStage } from './observability.ts';
 import type {
   A2UIComponent,
@@ -49,7 +50,8 @@ import { getDocumentContexts } from './docParser.ts';
 import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { TaskAbortedError, throwIfAborted } from './exec/abort.ts';
 import { createStreamProgress, describeStreamProgress } from './modelStream.ts';
-import { isPresentationRequest, isSvgDesignRequest } from './exec/router.ts';
+import { deliveryPhase, documentBrief, documentOutput } from './exec/documentPlan.ts';
+import { isSvgDesignRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
 import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE, WORLD_PROMPT_RE } from './world/planAnswer.ts';
@@ -84,6 +86,15 @@ interface SmallModelRoutingResult {
   usage?: TokenUsage;
 }
 
+function deliveryRoute(prompt: string): SmallModelRoutingResult | undefined {
+  const output = documentOutput(prompt);
+  if (output) return {
+    workflow: 'artifact_creation',
+    matchedSkillIds: [output === 'word' || output === 'presentation' ? 'artifact-office-docs' : 'artifact-md-html'],
+    reason: '明确要求交付文件 ' + output,
+  };
+}
+
 function deterministicFallbackRoute(
   prompt: string,
   tables: TableProfile[],
@@ -93,6 +104,8 @@ function deterministicFallbackRoute(
   /** A/B 对照：跳过 DAG 匹配，让路由回到常规工作流 */
   skipDag = false
 ): SmallModelRoutingResult {
+  const delivery = deliveryRoute(prompt);
+  if (delivery) return delivery;
   const lower = prompt.toLowerCase();
 
   // Check custom or enabled skill trigger matches first
@@ -140,7 +153,7 @@ function deterministicFallbackRoute(
     };
   }
 
-  if (!isPresentationRequest(prompt) && /(总结.*历史|历史会话|总结.*刚才|对话总结|会议纪要|复盘.*对话)/i.test(prompt) && historyCount > 0) {
+  if (/(总结.*历史|历史会话|总结.*刚才|对话总结|会议纪要|复盘.*对话)/i.test(prompt) && historyCount > 0) {
     return {
       workflow: 'session_summary',
       matchedSkillIds: ['session-summarizer'],
@@ -148,23 +161,8 @@ function deterministicFallbackRoute(
     };
   }
 
-  if (
-    isPresentationRequest(prompt) || /(创建|生成|制作|导出|写一个|做一份).*(md|markdown|html|网页|单页|ppt|pptx|幻灯片|word|docx)/i.test(
-      lower
-    )
-  ) {
-    const isOffice = /(ppt|pptx|幻灯片|演示文稿|word|docx)/i.test(lower);
-    return {
-      workflow: 'artifact_creation',
-      matchedSkillIds: [isOffice ? 'artifact-office-docs' : 'artifact-md-html'],
-      reason: isOffice
-        ? '识别到 Office 文件创建意图，将调用排版工具生成可下载 DOCX/PPTX'
-        : '识别到文档/网页生成意图，将调用产物工坊生成可预览下载文件',
-    };
-  }
-
   // 信息图 / 流程图 / 海报 / 图标：生成经服务端校验的 SVG 产物（要生成 md / html / ppt / word 的上面已先接走）
-  if (isSvgDesignRequest(prompt)) {
+  if (tables.length === 0 && isSvgDesignRequest(prompt)) {
     return {
       workflow: 'artifact_creation',
       matchedSkillIds: ['artifact-svg-design'],
@@ -172,7 +170,7 @@ function deterministicFallbackRoute(
     };
   }
 
-  if (/(新闻|最新|今天|近期|热搜|联网|搜索|实时动态|news)/i.test(lower)) {
+  if (/(最新新闻(?!稿)|今日新闻(?!稿)|热搜|联网搜索|搜一下.*新闻(?!稿)|查一下.*新闻(?!稿))/i.test(lower) || (!docs.length && !tables.length && /(新闻(?!稿)|热搜|联网|搜索|实时动态|news)/i.test(lower))) {
     return {
       workflow: 'news_search',
       matchedSkillIds: ['news-web-search'],
@@ -225,6 +223,8 @@ export function shouldBypassSmallModelRouter(
   historyCount: number,
   skipDag = false
 ): SmallModelRoutingResult | null {
+  const delivery = deliveryRoute(prompt);
+  if (delivery) return delivery;
   const lower = prompt.toLowerCase();
 
   // 1. Custom skill trigger match
@@ -274,21 +274,6 @@ export function shouldBypassSmallModelRouter(
     };
   }
 
-  // 3. Explicit PPTX requests may also use the workbook as a data source.
-  if (
-    isPresentationRequest(prompt) ||
-    (tables.length === 0 && /(创建|生成|制作|导出|写一个|做一份).*(md|markdown|html|网页|单页|ppt|pptx|幻灯片|word|docx)/i.test(
-      lower
-    ))
-  ) {
-    const isOffice = /(ppt|pptx|幻灯片|演示文稿|word|docx)/i.test(lower);
-    return {
-      workflow: 'artifact_creation',
-      matchedSkillIds: [isOffice ? 'artifact-office-docs' : 'artifact-md-html'],
-      reason: isOffice ? '直达 Office 排版生成工作流' : '直达文档与网页生成工作流',
-    };
-  }
-
   // 4. 信息图 / 流程图 / 海报 / 图标（没有载入表格时；有表格的多半是按数据出图，交给图表组件）
   if (tables.length === 0 && isSvgDesignRequest(prompt)) {
     return {
@@ -298,8 +283,13 @@ export function shouldBypassSmallModelRouter(
     };
   }
 
+  if (docs.length && !tables.length && /(?:解释|分析|总结|整理|提取|概括|说明)/.test(prompt)
+    && /(?:附件|文档|这份|不要生成|无需生成)/.test(prompt)
+    && !/(?:联网|搜索|生成|导出|创建|制作|安装|历史会话|工作流|技能)/.test(prompt.replace(/(?:不要|无需)生成/g, ''))) {
+    return { workflow: 'document_qa', matchedSkillIds: ['doc-context-reader'], reason: '明确询问已载入文档内容' };
+  }
   // 4. Explicit live news search
-  if (/(最新新闻|今日新闻|热搜|联网搜索|搜一下.*新闻|查一下.*新闻)/i.test(lower)) {
+  if (/(最新新闻(?!稿)|今日新闻(?!稿)|热搜|联网搜索|搜一下.*新闻(?!稿)|查一下.*新闻(?!稿))/i.test(lower)) {
     return {
       workflow: 'news_search',
       matchedSkillIds: ['news-web-search'],
@@ -364,6 +354,7 @@ export function shouldBypassSmallModelRouter(
 }
 
 async function routeWithSmallModel(params: {
+  timeouts?: TimeoutSettings;
   endpoint: ModelEndpointConfig;
   prompt: string;
   tables: TableProfile[];
@@ -391,6 +382,7 @@ async function routeWithSmallModel(params: {
     )
     .join('\n');
 
+  const deadline = AbortSignal.timeout(limitMs('route', params.timeouts));
   const routerSystem = `小模型前置路由器：根据输入与上下文输出工作流和 Skill。
 上下文: 表=${tables.length}(${tables.map((t) => t.tableName).join(',') || '无'}), 文档=${docs.length}(${docs.map((d) => d.fileName).join(',') || '无'}), 历史=${historyCount}
 可用Skill:
@@ -408,7 +400,8 @@ workflow枚举: excel_sql_analysis | document_qa | news_search | artifact_creati
       jsonMode: true,
       // 路由只输出一小段 JSON：设上限（给推理 token 留余量），超限时由 fallback 路由兜底
       maxOutputTokens: 1024,
-      signal,
+      timeouts: params.timeouts,
+      signal: signal ? AbortSignal.any([deadline, signal]) : deadline,
     });
 
     const rawText = (resp.text || '').trim();
@@ -437,14 +430,16 @@ workflow枚举: excel_sql_analysis | document_qa | news_search | artifact_creati
       workflow = docs.length > 0 ? 'document_qa' : fallback.workflow;
     }
 
-    const enabledIds = new Set(skills.map((s) => s.id));
+    // A workflow change must not carry the previous workflow's skills or tools with it.
+    const enabledIds = new Set(skills.filter(s => s.workflow === workflow).map(s => s.id));
     const matchedSkillIds = Array.isArray(parsed.matchedSkillIds)
       ? parsed.matchedSkillIds.map(String).filter((id) => enabledIds.has(id))
-      : fallback.matchedSkillIds;
+      : [];
 
     return {
       workflow,
-      matchedSkillIds: matchedSkillIds.length > 0 ? matchedSkillIds : fallback.matchedSkillIds,
+      matchedSkillIds: matchedSkillIds.length > 0 ? matchedSkillIds
+        : workflow === fallback.workflow ? fallback.matchedSkillIds : [],
       reason:
         typeof parsed.reason === 'string' && parsed.reason.trim()
           ? parsed.reason.trim()
@@ -454,7 +449,8 @@ workflow枚举: excel_sql_analysis | document_qa | news_search | artifact_creati
   } catch {
     // 取消不是路由失败：不能悄悄退回规则路由继续往下跑
     throwIfAborted(signal);
-    return fallback;
+    if (deadline.aborted) return { ...fallback, reason: '小模型路由超时，采用规则。' + fallback.reason };
+    return { ...fallback, reason: '小模型路由异常，采用规则。' + fallback.reason };
   }
 }
 
@@ -619,6 +615,9 @@ export function buildDocumentsPrompt(
       .join('\n\n---\n\n');
   }
 
+  if (workflow === 'artifact_creation' && totalChars > 14000 && !docs.some(d => /^#{1,6}\s/m.test(d.fullText))) {
+    return '按行号分区摘录，未载入部分不可推断。\n' + documentBrief(docs, 7500);
+  }
   let budget = wantsFullOverview ? 14_000 : 7_500;
   const keywords = extractQueryKeywords(queryText);
 
@@ -645,6 +644,7 @@ export function buildDocumentsPrompt(
         let score = idx === 0 ? 2.5 : 0; // Always bias intro chunk slightly
         // 均匀取样的加分要压过标题加分（0.6），保证覆盖不被"标题多的段"挤掉
         if (evenSet.has(idx)) score += 2;
+        if (wantsEvenCoverage && (idx === 0 || idx === chunks.length - 1)) score += 1000;
         for (const kw of keywords) {
           if (lower.includes(kw)) {
             score += kw.length >= 3 ? 3 : 1.5;
@@ -1215,6 +1215,9 @@ function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
 }
 
 export async function runHarnessSession(params: {
+  tokenLimit?: number;
+  checkpoint?: import('./exec/runner.ts').ChatInput['checkpoint'];
+  saveDraft?: (content: string) => void;
   workbookId?: string;
   docIds?: string[];
   prompt: string;
@@ -1240,7 +1243,8 @@ export async function runHarnessSession(params: {
   const session = workbookId ? getWorkbookSession(workbookId) : null;
   const disabledSet = new Set(contextConfig?.disabledTables || []);
   const tables = (session?.tables || []).filter((t) => !disabledSet.has(t.tableName));
-  const docs = getDocumentContexts(docIds);
+  const checkpoint = enterpriseAssets === 'none' ? undefined : params.checkpoint;
+  const docs = checkpoint?.docs ?? getDocumentContexts(docIds);
   const enabledSkills = enterpriseAssets === 'none' ? [] : getEnabledSkills();
   const skipDag = enterpriseAssets === 'none' || settings.disableDag === true;
 
@@ -1291,6 +1295,7 @@ export async function runHarnessSession(params: {
   });
 
   const routeDecision = await routeWithSmallModel({
+    timeouts: settings.timeouts,
     endpoint: activeEndpoint,
     prompt,
     tables,
@@ -1326,8 +1331,9 @@ export async function runHarnessSession(params: {
     prompt,
     enterpriseAssets,
   );
+  const output = documentOutput(prompt);
   let pptxRequest: PptxRequest | undefined;
-  if (routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact')) {
+  if (routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') && (!output || output === 'presentation')) {
     try {
       pptxRequest = await preparePptxRequest(prompt, docs);
     } catch (error) {
@@ -1366,7 +1372,7 @@ export async function runHarnessSession(params: {
   });
 
   // Execute multi-stage DAG state machine directly if matched（A/B 对照关闭 DAG 时跳过）
-  const matchedDag = skipDag ? null : matchDagForPrompt(prompt, tables, docs);
+  const matchedDag = skipDag || routeDecision.workflow !== 'custom_skill' ? null : matchDagForPrompt(prompt, tables, docs);
   if (matchedDag) {
     await executeDagWorkflow({
       dag: matchedDag,
@@ -1398,6 +1404,8 @@ export async function runHarnessSession(params: {
   const historyWindow = Math.max(2, Math.min(30, contextConfig?.historyWindow || 6));
   const recentHistory = history.slice(-historyWindow);
   const conversation: GatewayTurnMessage[] = [
+    ...(checkpoint?.draft || checkpoint?.notes ? [{ role: 'user' as const,
+      text: '上次未完成的资料，仅供续写，请重新交付完整文件。\n' + (checkpoint.notes ?? '') + '\n' + (checkpoint.draft ?? '').slice(-6000) }] : []),
     ...recentHistory.map((h, idx) => ({
       role: h.role,
       text: compressHistoryTurn(h.content, idx, recentHistory.length),
@@ -1498,6 +1506,8 @@ export async function runHarnessSession(params: {
     }
   };
 
+  const longDelivery = routeDecision.workflow === 'artifact_creation'
+    && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000;
   while (stepCount < maxSteps + (escalated ? 3 : 0)) {
     throwIfAborted(signal);
     stepCount++;
@@ -1528,7 +1538,9 @@ export async function runHarnessSession(params: {
           ].join('\n')
         : undefined;
 
+    const phase = longDelivery ? deliveryPhase(totalUsage.totalTokens, params.tokenLimit ?? 80000) : 'prepare';
     const stepTools = enabledTools.filter((t) => {
+      if (phase !== 'prepare' && t !== 'create_artifact') return false;
       if (t === 'emit_report_ui') {
         if (emittedSurface) return false;
         if (routeDecision.workflow === 'excel_sql_analysis' && tables.length > 0 && lastSqlRows.length === 0 && stepCount === 1) {
@@ -1540,7 +1552,7 @@ export async function runHarnessSession(params: {
 
     const systemInstruction = buildHarnessSystemPrompt({
       tables,
-      docs: pptxRequest?.docs ?? docs,
+      docs: pptxRequest?.docs ?? (phase === 'finish' ? [] : docs),
       queryText: prompt,
       workflow: routeDecision.workflow,
       matchedSkills: promptSkills,
@@ -1557,7 +1569,8 @@ export async function runHarnessSession(params: {
       cognitiveStableHeader: cognitiveBlocks.stableHeader,
       cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
       rollingSummary: enterpriseAssets === 'none' ? undefined : params.rollingSummary,
-    }) + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
+    }) + (phase === 'prepare' ? '' : phase === 'write' ? '\n资料准备预算已用完，现在调用 create_artifact 生成文件，标明资料缺口。' : '\n立即生成精简完整文件并结束。\n' + documentBrief(docs, 2000))
+      + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
       + (fixedBrand ? `\n本次工具使用 deck.cover、deck.body（恰好 ${fixedBrand} 个正文页）和 deck.closing，按原稿顺序填写，无需 layout。每页只使用该页的资料。每行最多三个区块，流程超过五步则分两行。用 cards 承载案例，用 flow 表达节点和关系，用 banner 写一句话。已有来源的指标与客户标志会自动放入同页。` : '');
 
     const modelT0 = Date.now();
@@ -1566,6 +1579,7 @@ export async function runHarnessSession(params: {
     const callProgress = createStreamProgress();
     try {
       modelResp = await invokeGatewayModel({
+        timeouts: settings.timeouts,
         endpoint: activeEndpoint,
         tier: activeTier,
         systemInstruction,
@@ -1599,7 +1613,7 @@ export async function runHarnessSession(params: {
           emit({
             type: 'step_done',
             traceId: stepTraceId,
-            detail: `模型调用被总超时中止：${progressText}`,
+            ok: false, detail: `模型调用被总超时中止：${progressText}`,
             durationMs: Date.now() - modelT0,
           });
           throw new TaskAbortedError('timeout', `${signal.reason.message}；${progressText}`);
@@ -1610,7 +1624,7 @@ export async function runHarnessSession(params: {
       emit({
         type: 'step_done',
         traceId: stepTraceId,
-        detail: `执行异常: ${msg}`,
+        ok: false, detail: `执行异常: ${msg}`,
         durationMs: Date.now() - modelT0,
       });
       if (
@@ -1689,6 +1703,11 @@ export async function runHarnessSession(params: {
 
     for (const call of modelResp.toolCalls) {
       throwIfAborted(signal);
+      if (phase !== 'prepare' && call.name !== 'create_artifact') {
+        conversation.push({ role: 'tool', toolCallId: call.id, toolName: call.name,
+          toolResult: { ok: false, error: '资料准备预算已用完，请生成文件。' } });
+        continue;
+      }
       // 对照实验里的写入类操作一律不执行（白名单、默认拒绝）：记下"本想做什么"，告诉模型已禁用并继续
       if (isWriteBlockedInCompare(call.name)) {
         const blockedTraceId = `trace_blocked_${stepCount}_${Date.now()}_${Math.random()}`;
@@ -1904,9 +1923,11 @@ export async function runHarnessSession(params: {
         });
 
         try {
+          if (typeof call.args.content === 'string') params.saveDraft?.(call.args.content);
           // 参数被截断或不是合法 JSON 时直接报错让模型重试，不能拿空参数去生成一份空白文件
           const svgs = await traceStage('artifact.arguments', () => {
             if (call.argsError) throw new Error(call.argsError);
+            if (output === 'html' && format !== 'html') throw new Error('请按要求使用 html 格式生成文件');
             return parseInlineSvgsArg(call.args.svgs);
           }, { format });
           const artifact = await traceStage('artifact.create', () => createArtifactFile({
@@ -2594,6 +2615,7 @@ export async function runHarnessSession(params: {
     }
 
     if (fixedBrand && emittedPptx) break;
+    if (longDelivery && emittedArtifact && output === 'html') break;
 
     // If emit_report_ui succeeded in this step (and no SQL failed), conclude directly without wasting another full-context LLM turn
     if (emittedSurface && modelResp.toolCalls.some((c) => c.name === 'emit_report_ui') && sqlErrorCount === 0) {
@@ -2625,6 +2647,8 @@ export async function runHarnessSession(params: {
         : '已完成数据查询与可视化分析，请查看上方交互图表。';
     } else if (emittedArtifact) {
       finalAnswerText = '已完成文件生成，请点击上方卡片预览或下载。';
+    } else if (longDelivery) {
+      finalAnswerText = '未生成可下载文件。';
     } else {
       const synthTraceId = `trace_synth_${Date.now()}`;
       const synthT0 = Date.now();
@@ -2639,6 +2663,7 @@ export async function runHarnessSession(params: {
       });
       try {
         const synthResp = await invokeGatewayModel({
+          timeouts: settings.timeouts,
           endpoint: activeEndpoint,
           tier: activeTier,
           systemInstruction: buildHarnessSystemPrompt({
@@ -2676,7 +2701,7 @@ export async function runHarnessSession(params: {
         emit({
           type: 'step_done',
           traceId: synthTraceId,
-          detail: '使用默认总结收口',
+          ok: false, detail: '使用默认总结收口',
           durationMs: Date.now() - synthT0,
         });
         finalAnswerText = '已完成任务处理，请查看上方生成结果。';

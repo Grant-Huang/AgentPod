@@ -36,6 +36,13 @@ export function toCompletedTraceLabel(label: string, ok = true): string {
   return `${clean}${suffix}`;
 }
 
+function resultLabel(label: string, ok: boolean, detail = '') {
+  const text = toCompletedTraceLabel(label, ok);
+  if (ok) return text;
+  const reason = /超时/.test(detail) ? '超时' : /预算耗尽/.test(detail) ? '预算耗尽' : /已取消/.test(detail) ? '已取消' : '失败';
+  return text.replace(/已完成|失败/, reason);
+}
+
 /** 将仍停留在 running 状态的轨迹收口为已完成或失败，防止任务结束或中断后计时器继续空转 */
 export function closeRunningTraces(
   traces: ChatTraceItem[] | undefined,
@@ -49,7 +56,7 @@ export function closeRunningTraces(
     t.status === 'running'
       ? {
           ...t,
-          label: toCompletedTraceLabel(t.label, ok),
+          label: resultLabel(t.label, ok, failureDetail),
           status: ok ? ('done' as const) : ('error' as const),
           ok,
           detail: !ok && failureDetail ? t.detail || failureDetail : t.detail,
@@ -122,15 +129,16 @@ function reduceMessageCore(
     };
   }
   if (event.type === 'step_done') {
+    const ok = event.ok !== false;
     return {
       ...m,
       traces: (m.traces || []).map((t) =>
         t.id === event.traceId
           ? {
               ...t,
-              label: toCompletedTraceLabel(t.label, true),
-              status: 'done' as const,
-              ok: true,
+              label: resultLabel(t.label, ok, event.detail),
+              status: ok ? 'done' as const : 'error' as const,
+              ok,
               detail: event.detail || t.detail,
               durationMs: event.durationMs,
               tokens: event.usage?.totalTokens ?? t.tokens,
@@ -507,7 +515,7 @@ function reduceMessageCore(
       liveStatus: terminal ? undefined : event.state === 'queued' || event.state === 'running' ? m.liveStatus || '后台任务执行中' : m.liveStatus,
       error:
         event.state === 'failed'
-          ? m.error || event.detail
+          ? event.detail?.includes('重试可继续') ? event.detail : m.error || event.detail
           : event.state === 'queued' || event.state === 'running' || event.state === 'completed' || event.state === 'cancelled'
             ? undefined
             : m.error,
