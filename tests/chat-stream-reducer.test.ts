@@ -150,6 +150,21 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
     assert.match(msg.traces?.[0]?.detail || '', /确认语：「我来处理：「分析方案」/);
   });
 
+  it('pi 模式跳过 Direct 时轨迹不再显示 Direct 路由，保留确认语', () => {
+    const msg = reduceMessageWithStreamEvent(baseMessage(), {
+      type: 'direct_route',
+      target: 'pi',
+      source: 'heuristic',
+      reason: '按配置直接交由 Pi Agent 处理（跳过 Direct 与 Native）',
+      routeMs: 5,
+      modelCalls: 0,
+      executionPath: ['pi'],
+      ack: '收到，我在后台处理。',
+    });
+    assert.equal(msg.traces?.[0]?.label, '由 Pi Agent 处理');
+    assert.match(msg.traces?.[0]?.detail || '', /确认语：「收到，我在后台处理。」/);
+  });
+
   it('重试复用同 traceId 的 step 时清空上一轮的失败详情与旧计时', () => {
     const failedMsg = baseMessage({
       isStreaming: false,

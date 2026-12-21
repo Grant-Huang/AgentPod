@@ -52,7 +52,6 @@ import {
   type ModelEndpointConfig,
   type PiConfig,
   type PiRuntimeStatus,
-  type PiThinkingOverride,
   type ProviderId,
   type ProviderStatus,
   type RoutingStrategy,
@@ -1808,29 +1807,11 @@ export function UnifiedSettingsModal({
                   <div>
                     <h4 className="text-sm font-semibold text-slate-900">Pi Agent 运行参数</h4>
                     <p className="text-xs text-slate-500 mt-0.5">
-                      控制 Agent 的思考强度、执行预算、超时与系统提示词覆盖，修改后即时生效。
+                      控制 Agent 的执行预算、超时、重试与系统提示词覆盖，修改后即时生效。思考深度请在「模型选择与调度」中随模型配置。
                     </p>
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                    <label className="space-y-1 text-xs">
-                      <span className="font-medium text-slate-700">思考强度（Thinking Level）</span>
-                      <select
-                        value={piCfg.thinkingLevel}
-                        onChange={(e) => updatePi({ thinkingLevel: e.target.value as PiThinkingOverride })}
-                        className="w-full rounded-md border border-slate-300 bg-white px-3 py-2 text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
-                      >
-                        <option value="auto">跟随模型声明</option>
-                        <option value="off">关闭（off）</option>
-                        <option value="low">低（low）</option>
-                        <option value="medium">中（medium）</option>
-                        <option value="high">高（high）</option>
-                      </select>
-                      <span className="block text-[11px] text-slate-500">
-                        注意：当前非 Gemini 的 OpenAI 兼容模型声明为 reasoning:false，该项主要对 Gemini 生效。
-                      </span>
-                    </label>
-
                     <label className="space-y-1 text-xs">
                       <div className="flex items-center justify-between">
                         <span className="font-medium text-slate-700">工具步数上限</span>

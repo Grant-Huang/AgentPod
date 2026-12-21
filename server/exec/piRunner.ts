@@ -112,11 +112,7 @@ export class PiRunner implements AgentRunner {
   }
 
   /** 把统一等级映射到 Pi 的 off/low/medium/high（max 并入 high） */
-  private piThinkingLevel(
-    endpoint: ModelEndpointConfig,
-    override?: 'auto' | 'off' | 'low' | 'medium' | 'high'
-  ): 'off' | 'low' | 'medium' | 'high' {
-    if (override && override !== 'auto') return override;
+  private piThinkingLevel(endpoint: ModelEndpointConfig): 'off' | 'low' | 'medium' | 'high' {
     const r = resolveThinking(endpoint, 'escalation');
     if (!r.known || !r.applied) return this.thinkingLevel;
     return r.applied === 'max' ? 'high' : r.applied;
@@ -189,9 +185,9 @@ export class PiRunner implements AgentRunner {
         cwd: sandbox.cwd,
         agentDir,
         model,
-        // 升级档的思考强度（来自模型能力声明）优先；未收录的模型沿用构造参数。
+        // 思考强度统一跟随当前选用的 Agent 模型配置（未收录的模型沿用构造参数）
         // 注意：Pi 对 OpenAI 兼容自定义模型当前声明为 reasoning:false，此设置主要对 Gemini(google provider) 生效
-        thinkingLevel: this.piThinkingLevel(endpoint, piCfg?.thinkingLevel),
+        thinkingLevel: this.piThinkingLevel(endpoint),
         modelRuntime,
         resourceLoader,
         tools,

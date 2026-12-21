@@ -439,11 +439,13 @@ function reduceMessageCore(
   if (event.type === 'direct_route') {
     const tierLabel =
       event.target === 'complete' ? 'Direct 直接回答' : event.target === 'native' ? 'Native Agent' : 'Pi Agent';
+    const skippedDirect =
+      Array.isArray(event.executionPath) && event.executionPath.length > 0 && !event.executionPath.includes('direct');
     const ackPart = event.ack ? `确认语：「${event.ack}」 · ` : '';
     const trace: ChatTraceItem = {
       id: 'trace_direct_route',
       kind: 'route',
-      label: `Direct 路由 → ${tierLabel}`,
+      label: skippedDirect ? `由 ${tierLabel} 处理` : `Direct 路由 → ${tierLabel}`,
       status: 'done',
       ok: true,
       detail: `${ackPart}${event.reason} · 路由 ${event.routeMs}ms · 模型调用 ${event.modelCalls} 次`,
