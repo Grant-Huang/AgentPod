@@ -75,6 +75,7 @@ export async function runDirect(params: {
 
   const resp = await invokeGatewayModel({
     endpoint: settings.lightweight,
+    timeouts: settings.timeouts,
     tier: 'lightweight',
     systemInstruction,
     messages: [...compactHistory(history), { role: 'user', text: prompt }],

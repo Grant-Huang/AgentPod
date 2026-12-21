@@ -11,6 +11,9 @@ import type {
 
 /** 一次用户消息对应的执行输入（持久化以支持重试/恢复） */
 export interface ChatInput {
+  /** Private task persistence only. */
+  checkpoint?: { docs: import('../../src/shared/types.ts').UploadedDocumentContext[]; draft?: string; notes?: string };
+  attemptStartTokens?: number;
   workbookId?: string;
   docIds: string[];
   prompt: string;
@@ -34,6 +37,7 @@ export interface RunnerContext {
   signal: AbortSignal;
   /** 从上一层升级而来时的交接摘要 */
   handoff?: string;
+  saveDraft?: (content: string) => void;
 }
 
 export type RunnerResult =

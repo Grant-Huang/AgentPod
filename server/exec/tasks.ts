@@ -1,3 +1,6 @@
+import { getDocumentContexts } from '../docParser.ts';
+import { documentOutput, deliveryPhase } from './documentPlan.ts';
+import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
 /**
@@ -62,12 +65,12 @@ export interface TaskManagerOptions {
 }
 
 /** 生成文档 / 页面产物任务的总超时（毫秒）；只在路由命中产物生成时才替换默认的 3 分钟 */
-function artifactTimeoutMs(): number {
+function artifactTimeoutMs(values?: TimeoutSettings): number {
   const v = Number(process.env.AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS);
-  return Number.isFinite(v) && v > 0 ? v : 8 * 60_000;
+  return Number.isFinite(v) && v > 0 ? v : limitMs('artifact', values);
 }
 
-export function defaultBudget(tier: ExecutionTier, maxSteps: number, pi?: PiConfig): ExecutionBudget {
+export function defaultBudget(tier: ExecutionTier, maxSteps: number, pi?: PiConfig, values?: TimeoutSettings): ExecutionBudget {
   const envInt = (k: string, d: number) => {
     const v = Number(process.env[k]);
     return Number.isFinite(v) && v > 0 ? v : d;
@@ -90,7 +93,7 @@ export function defaultBudget(tier: ExecutionTier, maxSteps: number, pi?: PiConf
     : {
         maxSteps: Math.max(1, Math.min(8, maxSteps || 4)),
         maxTokens: envInt('AGENTPOD_NATIVE_MAX_TOKENS', 80_000),
-        timeoutMs: envInt('AGENTPOD_NATIVE_TIMEOUT_MS', 3 * 60_000),
+        timeoutMs: envInt('AGENTPOD_NATIVE_TIMEOUT_MS', limitMs('native', values)),
       };
 }
 
@@ -170,7 +173,7 @@ export class TaskManager {
 
     const now = new Date().toISOString();
     const budget: ExecutionBudget = {
-      ...defaultBudget(p.tier, p.input.settings?.maxSteps, p.input.settings?.pi),
+      ...defaultBudget(p.tier, p.input.settings?.maxSteps, p.input.settings?.pi, p.input.settings?.timeouts),
       ...(p.budget || {}),
     };
     const brief = p.prompt.replace(/\s+/g, ' ').trim();
@@ -196,7 +199,12 @@ export class TaskManager {
       approval: p.approvalReason ? { reason: p.approvalReason } : undefined,
     };
     this.tasks.set(task.taskId, task);
-    this.inputs.set(task.taskId, p.input);
+    const input = { ...p.input };
+    if (input.enterpriseAssets !== 'none' && input.docIds?.length && documentOutput(input.prompt)) {
+      const docs = getDocumentContexts(input.docIds);
+      if (docs.reduce((n, d) => n + d.fullText.length, 0) > 14000) input.checkpoint = { docs };
+    }
+    this.inputs.set(task.taskId, input);
     this.events.set(task.taskId, []);
     this.idem.set(key, task.taskId);
     this.audit(task, 'direct', 'task_created', `tier=${p.tier}`);
@@ -248,12 +256,14 @@ export class TaskManager {
     const task = this.must(taskId);
     if (!['failed', 'cancelled'].includes(task.state)) throw new Error(`仅失败或已取消的任务可重试（当前: ${task.state}）`);
     if (!this.inputs.has(taskId)) throw new Error('缺少原始输入，无法重试');
+    const input = this.inputs.get(taskId)!;
+    input.attemptStartTokens = task.tokens;
     task.error = undefined;
     task.interrupted = false;
     this.audit(task, 'user', 'retry');
     task.routeRetries = (task.routeRetries ?? 0) + 1;
     task.routeQueuedAt = new Date().toISOString();
-    this.setState(task, 'queued', '已重新排队');
+    this.setState(task, 'queued', input.checkpoint ? '已从长文档断点重新排队' : '已重新排队');
     this.enqueue(taskId);
     return task;
   }
@@ -343,7 +353,13 @@ export class TaskManager {
     }
     this.setState(task, 'running', '开始执行');
 
-    let handoff: string | undefined = input.handoff;
+    const checkpoint = input.checkpoint;
+    const saveDraft = (content: string) => {
+      if (!checkpoint || !content || content.length > 512000 || isTerminalState(task.state)) return;
+      checkpoint.draft = content;
+      this.schedulePersist();
+    };
+    let handoff = [input.handoff, checkpoint?.notes].filter(Boolean).join('\n') || undefined;
     // 最多允许一次 Native→Pi 升级，避免来回升级
     for (let attempt = 0; attempt < 2; attempt++) {
       const runner = this.getRunner(task.tier);
@@ -383,7 +399,7 @@ export class TaskManager {
         // 路由确定是“生成文档/页面产物”后，只对这一类放宽总超时：长输出是慢但健康的，
         // 真正卡死的请求由模型调用层的“无响应超时”单独、更早地中止，不靠总超时兜底。
         if (ev.type === 'route' && ev.intent === 'artifact_creation' && task.tier === 'native') {
-          const extended = artifactTimeoutMs();
+          const extended = artifactTimeoutMs(input.settings?.timeouts);
           if (extended > task.budget.timeoutMs) {
             task.budget.timeoutMs = extended;
             armTimeout(extended);
@@ -394,7 +410,7 @@ export class TaskManager {
 
       try {
         const result = await traceStage('task.run', () =>
-          runner.run({ task, runId: run.runId, input, emit, signal: ctrl.signal, handoff }),
+          runner.run({ task, runId: run.runId, input, emit, signal: ctrl.signal, handoff, saveDraft }),
         { tier: run.tier, runId: run.runId, taskId: task.taskId }, (response) => {
           if (ctrl.signal.aborted) return errorOutcome(ctrl.signal.reason);
           if (response.outcome === 'upgrade') return { outcome: 'ok', code: 'UPGRADE' };
@@ -404,6 +420,7 @@ export class TaskManager {
           return { outcome: code === 'TIMEOUT' ? 'timeout' : 'error', code };
         });
         if (isTerminalState(task.state)) return; // 已被取消
+        if (ctrl.signal.aborted) throw ctrl.signal.reason;
         if (result.outcome === 'upgrade') {
           run.state = 'cancelled';
           run.endedAt = new Date().toISOString();
@@ -413,7 +430,7 @@ export class TaskManager {
           handoff = [handoff, result.handoff].filter(Boolean).join('\n\n') || undefined;
           task.tier = result.to;
           // 升级后用 Pi 的预算（保留用户配置的 Pi 参数）
-          task.budget = defaultBudget(result.to, input.settings?.maxSteps, input.settings?.pi);
+          task.budget = defaultBudget(result.to, input.settings?.maxSteps, input.settings?.pi, input.settings?.timeouts);
           this.pushUpdate(task, `升级到 ${result.to.toUpperCase()}：${result.reason}`);
           continue;
         }
@@ -468,6 +485,20 @@ export class TaskManager {
       task.tokens += usage.totalTokens;
     }
 
+    const input = this.inputs.get(task.taskId)!;
+    const used = task.tokens - (input.attemptStartTokens ?? 0);
+    if (input.checkpoint && ev.type === 'text_delta') {
+      input.checkpoint.notes = ((input.checkpoint.notes || '') + ev.delta).slice(-3000);
+    }
+    if (ev.type === 'step_done' && usage) {
+      if (input.checkpoint) this.schedulePersist();
+      const phase = input.checkpoint ? { prepare: '准备', write: '写作', finish: '收尾' }[deliveryPhase(used, task.budget.maxTokens)] : '';
+      const breakdown = ev.traceId.startsWith('pi_model_') ? '' : '输入 ' + usage.promptTokens + ' · 输出 ' + usage.completionTokens;
+      const over = used > task.budget.maxTokens;
+      ev = { ...ev, ok: over ? false : ev.ok,
+        detail: [ev.detail, breakdown, phase, over ? 'Token 预算耗尽' : '', '本次累计 ' + used + '/' + task.budget.maxTokens]
+          .filter(Boolean).join(' · ') };
+    }
     if (task.routeMetrics) {
       if (ev.type === 'route') {
         task.routeIntent = ev.intent;
@@ -484,9 +515,9 @@ export class TaskManager {
     this.collectPart(task, ev);
     this.pushEvent(task, ev);
 
-    if (task.tokens > task.budget.maxTokens && !ctrl.signal.aborted) {
+    if (used > task.budget.maxTokens && !ctrl.signal.aborted) {
       ctrl.abort(
-        new TaskAbortedError('budget', `Token 预算耗尽（${task.tokens}/${task.budget.maxTokens}）`)
+        new TaskAbortedError('budget', `Token 预算耗尽（${used}/${task.budget.maxTokens}）`)
       );
     }
   }
@@ -524,6 +555,14 @@ export class TaskManager {
       console.warn(
         `[tasks] task=${task.taskId} tier=${task.tier} state=failed elapsedMs=${elapsedMs} tokens=${task.tokens} :: ${detail || '未知原因'}`
       );
+    }
+    const input = this.inputs.get(task.taskId);
+    if (input?.checkpoint) {
+      if (state === 'completed') delete input.checkpoint;
+      else if (state === 'failed') {
+        detail = (detail || '任务失败') + (input.checkpoint.draft ? '。部分草稿已保存，重试可继续' : '。已保存材料断点，重试可继续');
+        task.error = detail;
+      }
     }
     this.closeOpenRun(task, state, detail);
     this.setState(task, state, detail);
@@ -603,7 +642,7 @@ export class TaskManager {
           events: (this.events.get(task.taskId) || []).slice(-MAX_EVENTS_PER_TASK),
         }));
       const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, entries }), 'utf8');
+      fs.writeFileSync(tmp, JSON.stringify({ version: 1, entries }), { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tmp, this.file); // 原子替换，避免崩溃时留下半截文件
     } catch (err) {
       console.warn('[tasks] 持久化失败:', err instanceof Error ? err.message : err);

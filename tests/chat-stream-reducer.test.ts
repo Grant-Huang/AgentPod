@@ -75,7 +75,7 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
     assert.equal(msg.content, '');
     assert.equal(msg.traces?.[0]?.status, 'error');
     assert.equal(msg.traces?.[0]?.ok, false);
-    assert.equal(msg.traces?.[0]?.label, '编排并生成文档产物失败（MiniMax-M3）');
+    assert.equal(msg.traces?.[0]?.label, '编排并生成文档产物超时（MiniMax-M3）');
     assert.equal(msg.traces?.[0]?.detail, '执行超时（>180s）');
     assert.ok(typeof msg.traces?.[0]?.durationMs === 'number');
   });
@@ -172,7 +172,7 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
         {
           id: 'step_1',
           kind: 'model',
-          label: '编排并生成文档产物失败（MiniMax-M3）',
+          label: '编排并生成文档产物超时（MiniMax-M3）',
           status: 'error',
           ok: false,
           detail: '执行超时（>180s）',
@@ -200,4 +200,18 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
     assert.equal(retried.traces?.[0]?.tokens, undefined);
     assert.ok((retried.traces?.[0]?.startedAt ?? 0) > 1000);
   });
+});
+
+it('Pi 工具错误、总超时和预算耗尽不显示已完成', () => {
+  for (const detail of ['工具 edit 返回错误 · 未找到文本', '模型调用被总超时中止', 'Token 预算耗尽']) {
+    const message = reduceMessageWithStreamEvent(baseMessage(), {
+      type: 'step', step: 1, maxSteps: 3, status: '正在执行工具', traceId: 'x',
+    });
+    const end = reduceMessageWithStreamEvent(message, {
+      type: 'step_done', traceId: 'x', ok: false, durationMs: 12, detail,
+    });
+    assert.equal(end.traces?.[0].status, 'error');
+    assert.doesNotMatch(end.traces![0].label, /已完成/);
+    assert.equal(end.traces?.[0].detail, detail);
+  }
 });

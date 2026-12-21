@@ -1,3 +1,4 @@
+import { documentOutput } from './documentPlan.ts';
 import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
 /**
  * Direct-first 路由：两段式。
@@ -45,7 +46,7 @@ const NATIVE_HINTS: { re: RegExp; reason: string; ruleId: RoutingRuleId }[] = [
   { re: /(mes|erp|qms|wms|scm|crm)\b|质量异常|不良率|良率|工单|报工|设备.{0,4}(状态|数据|报警)|库存|采购/i, reason: '业务系统数据查询', ruleId: 'world_query' },
   { re: /(联网|搜索|搜一下|检索|最新|新闻|热搜|今天.{0,6}(发生|新闻))/, reason: '需要联网检索', ruleId: 'web_search' },
   { re: /(日程|会议|待办|提醒|预约|排期|日历)/, reason: '日程/任务管理', ruleId: 'agenda' },
-  { re: /(生成|创建|制作|导出|写一份|做一份).{0,20}(报告|报表|文档|ppt|pptx|幻灯片|word|docx|html|网页|markdown|md)/i, reason: '文档/报告生成', ruleId: 'document' },
+  { re: /(生成|创建|制作|导出|写一份|做一份).{0,20}(报告|报表|文档)/i, reason: '文档/报告生成', ruleId: 'document' },
   { re: /(汇总|统计|聚合|排名|占比|趋势|对比分析|可视化|图表|看板|仪表盘|同比|环比)/, reason: '数据汇总/可视化', ruleId: 'analysis' },
   { re: /(skills\.sh|导入.{0,6}(技能|skill)|安装.{0,6}(技能|skill)|(创建|修改|设计|更新).{0,16}(dag|状态机|工作流))/i, reason: '技能/DAG 工程', ruleId: 'skill_workflow' },
   { re: /(总结|复盘).{0,6}(历史|会话|对话)/, reason: '历史会话总结', ruleId: 'history' },
@@ -115,7 +116,7 @@ export function checkDirectEscalation(prompt: string): { ruleId: RoutingRuleId; 
 }
 
 export function isPresentationRequest(prompt: string): boolean {
-  return /(?:生成|创建|制作|导出|做一?份|做个|转成|转换成|写一份|另存为|输出).{0,36}(?:\bpptx?\b|幻灯片|演示文稿)/i.test(prompt);
+  return documentOutput(prompt) === 'presentation';
 }
 
 /**
@@ -127,7 +128,8 @@ export function isPresentationRequest(prompt: string): boolean {
  */
 export function isSvgDesignRequest(prompt: string): boolean {
   if (/mermaid/i.test(prompt)) return false;
-  if (/\bsvg\b/i.test(prompt)) return true;
+  if (/(?:不要|无需|怎么|如何|解释|什么是).{0,15}(?:svg|流程图|信息图)/i.test(prompt)) return false;
+  if (/(画|绘制|设计|生成|制作|输出|创建|导出).{0,24}\bsvg\b/i.test(prompt)) return true;
   return (
     new RegExp(`(?:画|绘制|设计|生成|制作|做|创建|输出|来|出).{0,16}(?:${SVG_OBJECTS})`, 'i').test(prompt) ||
     new RegExp(`(?:${SVG_OBJECTS}).{0,8}(?:设计|绘制|制作|生成)`, 'i').test(prompt)
@@ -145,9 +147,10 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
     if (re.test(text)) return { target: 'pi', reason: '命中复杂自主执行特征（开发/构建测试/多步骤自主研究）', ruleId: 'complex' };
   }
 
+  const output = documentOutput(text);
+  if (output) return { target: 'native', reason: '明确要求生成文件', ruleId: output === 'presentation' ? 'presentation' : 'document' };
   if (ctx.customSkillHit) return { target: 'native', reason: '命中自定义技能触发词', ruleId: 'custom_skill' };
   if (ctx.dagHit) return { target: 'native', reason: '命中 DAG 工作流', ruleId: 'dag' };
-  if (isPresentationRequest(text)) return { target: 'native', reason: '生成演示文稿文件', ruleId: 'presentation' };
   // 信息图 / 流程图 / 海报 / 图标：要调 create_artifact 生成 SVG 产物；Direct 没有工具面，只会把源码贴进对话
   if (isSvgDesignRequest(text)) return { target: 'native', reason: '矢量图设计（SVG 产物）', ruleId: 'svg' };
 

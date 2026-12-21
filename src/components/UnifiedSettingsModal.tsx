@@ -1,3 +1,4 @@
+import { executionLimits, type LimitKey } from '../shared/executionLimits.ts';
 import { RoutingReportPanel } from './RoutingReportPanel';
 import { useEffect, useRef, useState } from 'react';
 import {
@@ -1653,6 +1654,26 @@ export function UnifiedSettingsModal({
                         <span>启用自动熔断升级</span>
                       </label>
                     </div>
+
+                    <details className="text-xs text-slate-700">
+                      <summary className="cursor-pointer font-medium">高级超时设置（秒）</summary>
+                      <p className="my-2">对新任务生效。留空使用默认值，部署环境变量优先。文件生成仅延长普通任务时限。网关等待不适用于 Pi SDK。</p>
+                      <div className="grid grid-cols-2 gap-3">
+                        {(Object.keys(executionLimits) as LimitKey[]).map((key) => {
+                          const item = executionLimits[key];
+                          return <label key={key}>{item.label}（1–{item.max}）
+                            <input type="number" min={1} max={item.max} step={1}
+                              className="block mt-1 w-full border rounded px-2 py-1 invalid:border-red-500"
+                              placeholder={String(item.seconds)} value={draft.timeouts?.[key] ?? ''}
+                              onChange={(e) => {
+                                const value = e.target.valueAsNumber;
+                                applyGatewaySettings(d => ({ ...d, timeouts: { ...d.timeouts,
+                                  [key]: Number.isFinite(value) ? Math.min(item.max, Math.max(1, Math.round(value))) : undefined } }));
+                              }} />
+                          </label>;
+                        })}
+                      </div>
+                    </details>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 pt-1">
                       <div>
