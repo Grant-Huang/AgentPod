@@ -46,6 +46,7 @@ import {
 } from './meeting/glossary.ts';
 import { preprocessTranscript } from './meeting/preprocess.ts';
 import { conversations, handleUserMessage, taskManager } from './exec/orchestrator.ts';
+import { getPiRuntimeStatus } from './exec/piRunner.ts';
 import { getRouteLog, getRouteStats, markRouteAdopted, ROUTE_LOG_LIMIT } from './exec/routelog.ts';
 import { buildRouteReport, exportRouteReport, parseRouteReportFilters } from './exec/routeReport.ts';
 import {
@@ -139,6 +140,7 @@ export function registerApiRoutes(app: express.Router): void {
       providers: getProviderStatuses(),
       keys: getKeyStatuses(),
       defaults: DEFAULT_GATEWAY_SETTINGS,
+      piStatus: getPiRuntimeStatus(),
     });
   });
 
@@ -1100,9 +1102,28 @@ export function registerApiRoutes(app: express.Router): void {
     const history = Array.isArray(req.body?.history) ? req.body.history : [];
     const enterpriseAssets = readEnterpriseAssetScope(req.body?.enterpriseAssets);
     const contextConfig = req.body?.contextConfig;
+    const rawStrategy = req.body?.settings?.routingStrategy;
+    const validStrategies = new Set(['auto', 'direct_only', 'direct_then_pi', 'pi_only']);
+    const routingStrategy = validStrategies.has(rawStrategy) ? rawStrategy : undefined;
+    const rawPi = req.body?.settings?.pi;
+    const validThinking = new Set(['auto', 'off', 'low', 'medium', 'high']);
+    const pi =
+      rawPi && typeof rawPi === 'object'
+        ? {
+            thinkingLevel: validThinking.has(rawPi.thinkingLevel) ? rawPi.thinkingLevel : 'auto',
+            maxSteps: Number.isFinite(Number(rawPi.maxSteps)) ? Math.max(1, Math.min(100, Math.round(Number(rawPi.maxSteps)))) : 50,
+            maxTokens: Number.isFinite(Number(rawPi.maxTokens)) ? Math.max(10_000, Math.min(5_000_000, Math.round(Number(rawPi.maxTokens)))) : 500_000,
+            timeoutMinutes: Number.isFinite(Number(rawPi.timeoutMinutes)) ? Math.max(1, Math.min(120, Math.round(Number(rawPi.timeoutMinutes)))) : 30,
+            maxRetries: Number.isFinite(Number(rawPi.maxRetries)) ? Math.max(0, Math.min(5, Math.round(Number(rawPi.maxRetries)))) : 2,
+            compactionEnabled: rawPi.compactionEnabled !== false,
+            systemPrompt: typeof rawPi.systemPrompt === 'string' ? rawPi.systemPrompt.slice(0, 4000) : '',
+          }
+        : undefined;
     const settings: GatewaySettings = {
       ...DEFAULT_GATEWAY_SETTINGS,
       ...(req.body?.settings || {}),
+      routingStrategy,
+      pi,
       lightweight: {
         ...DEFAULT_GATEWAY_SETTINGS.lightweight,
         ...(req.body?.settings?.lightweight || {}),

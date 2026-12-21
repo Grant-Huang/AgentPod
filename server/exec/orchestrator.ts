@@ -16,6 +16,7 @@ import type {
   GatewaySettings,
   RouteSource,
   RouteTarget,
+  RoutingStrategy,
   SessionContextConfig,
   StreamEvent,
   TaskRecord,
@@ -114,17 +115,37 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
 
     // ── 路由 ──
     const risk = assessRisk(prompt);
+    const strategy: RoutingStrategy = p.settings.routingStrategy ?? 'auto';
     let routed: { target: RouteTarget; reason: string; source: RouteSource; ruleId: RoutingRuleId } | null = null;
     const worldsConfigured = !isolated && hasConfiguredWorlds();
     const routeContext = { documents: docs.length > 0, tables: tables.length > 0, worlds: worldsConfigured,
       customSkill: customSkillHit, dag: dagHit, comparison: p.comparison === true };
     const directMetrics = emptyRouteMetrics();
-    const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit, worldsConfigured });
-    const initialDecision = { initialRuleId: fast?.ruleId, initialTarget: fast?.target };
-    if (fast) routed = { ...fast, source: 'heuristic' };
-    // 写操作风险：即便规则判为 complete，也不允许绕过审批；至少升到 native 并走审批
-    if (risk.level === 'write' && (!routed || routed.target === 'complete')) {
-      routed = { target: 'native', reason: risk.reason || '写操作需走执行与审批', source: 'heuristic', ruleId: 'write_guard' };
+    let initialDecision: { initialRuleId?: RoutingRuleId; initialTarget?: RouteTarget } = {};
+
+    if (strategy === 'direct_only') {
+      routed = { target: 'complete', reason: '按配置仅使用单次模型直答（不启动 Agent）', source: 'heuristic', ruleId: 'plain_text' };
+      initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
+    } else if (strategy === 'pi_only') {
+      routed = { target: 'pi', reason: '按配置直接交由 Pi Agent 执行（跳过 Direct 与 Native）', source: 'heuristic', ruleId: 'complex' };
+      initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
+    } else if (strategy === 'direct_then_pi') {
+      const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit, worldsConfigured });
+      initialDecision = { initialRuleId: fast?.ruleId, initialTarget: fast?.target };
+      if (fast?.target === 'pi') {
+        routed = { ...fast, source: 'heuristic' };
+      } else if (risk.level === 'write') {
+        routed = { target: 'pi', reason: `${risk.reason || '写操作需走执行与审批'}（两段式：跳过 Native 直接交由 Pi）`, source: 'heuristic', ruleId: 'write_guard' };
+      }
+      // 未直接命中 pi 时留空，交由 Direct 单次调用判断：complete 直答，否则跳过 Native 直接升 Pi
+    } else {
+      const fast = fastRoute({ prompt, tables, docs, customSkillHit, dagHit, worldsConfigured });
+      initialDecision = { initialRuleId: fast?.ruleId, initialTarget: fast?.target };
+      if (fast) routed = { ...fast, source: 'heuristic' };
+      // 写操作风险：即便规则判为 complete，也不允许绕过审批；至少升到 native 并走审批
+      if (risk.level === 'write' && (!routed || routed.target === 'complete')) {
+        routed = { target: 'native', reason: risk.reason || '写操作需走执行与审批', source: 'heuristic', ruleId: 'write_guard' };
+      }
     }
 
     let directUsage: TokenUsage | undefined;
@@ -136,8 +157,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     sendState(conversations.responding(conversationId));
 
     if (!routed || routed.target === 'complete') {
-      // Direct 单次模型调用：规则已判 complete 只回答；未命中则「判断 + 回答」
+      // Direct 单次模型调用：规则已判 complete（或 direct_only）只回答；未命中则「判断 + 回答」
       directAttempted = true;
+      const allowRoute = !routed && strategy !== 'direct_only';
       let d;
       try {
         d = await collectRouteMetrics(directMetrics, () => runDirect({
@@ -146,7 +168,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
           settings: p.settings,
           tables,
           docs,
-          allowRoute: !routed,
+          allowRoute,
           emit,
           startedAt: t0,
           signal: p.clientSignal,
@@ -154,10 +176,12 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       } catch {
         // 用户已点“停止”（SSE 已断开）：不降级、不创建任务，直接结束
         if (p.clientSignal?.aborted) return;
-        // Direct 失败（网关异常）→ 降级交给 Native，让其按原有熔断逻辑处理
+        if (strategy === 'direct_only') throw new Error('Direct 单次模型调用失败');
+        // Direct 失败（网关异常）→ 降级交给 Native 或 Pi（direct_then_pi 跳过 Native）
+        const fallbackTarget: 'native' | 'pi' = strategy === 'direct_then_pi' ? 'pi' : 'native';
         routed = {
-          target: 'native',
-          reason: 'Direct 调用失败，降级 Native',
+          target: fallbackTarget,
+          reason: fallbackTarget === 'pi' ? 'Direct 调用失败，直接转交 Pi' : 'Direct 调用失败，降级 Native',
           source: 'fallback',
           ruleId: 'direct_failure',
         };
@@ -167,11 +191,20 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
         modelCalls += d.modelCalls;
         directUsage = d.usage;
         firstOutputMs = d.firstOutputMs;
-        if (d.target === 'complete') {
+        if (d.target === 'complete' || strategy === 'direct_only') {
           const routeMs = Date.now() - t0;
           const reason = routed?.reason || 'Direct 单次调用判定可直接回答';
           const source: RouteSource = routed ? 'heuristic' : 'direct_model';
-          emit({ type: 'direct_route', target: 'complete', source, reason, routeMs, modelCalls });
+          emit({
+            type: 'direct_route',
+            target: 'complete',
+            source,
+            reason,
+            routeMs,
+            modelCalls,
+            firstOutputMs,
+            executionPath: ['direct'],
+          });
           emit(doneEvent(p.settings, directUsage));
           logRoute({
             at: new Date(t0).toISOString(), traceId, conversationId, messageId, target: 'complete', source, reason,
@@ -182,9 +215,10 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
           });
           return; // Complete：不启动任何 Agent
         }
+        const nextTarget: 'native' | 'pi' = strategy === 'direct_then_pi' ? 'pi' : d.target;
         routed = {
-          target: d.target,
-          reason: 'Direct 单次调用判定需要执行 Agent',
+          target: nextTarget,
+          reason: strategy === 'direct_then_pi' ? 'Direct 判定需要 Agent（两段式：跳过 Native 直接交由 Pi）' : 'Direct 单次调用判定需要执行 Agent',
           source: 'direct_model',
           ruleId: 'direct_model',
         };
@@ -203,12 +237,22 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     if (target === 'pi' && !getPiRunner().isAvailable()) {
       tier = 'native';
       inputSettings = degradeSettingsForNative(p.settings);
-      degradeNote = 'Pi Agent 尚未接入，已降级为 Native Agent（强模型 + 满额步数）执行';
+      degradeNote = 'Pi Agent 尚未接入或已被禁用，已降级为 Native Agent（强模型 + 满额步数）执行';
     }
 
     const routeMs = Date.now() - t0;
     const reason = degradeNote ? `${routed!.reason}；${degradeNote}` : routed!.reason;
-    emit({ type: 'direct_route', target, source: routed!.source, reason, routeMs, modelCalls });
+    const plannedPath: Array<'direct' | ExecutionTier> = [...(directAttempted ? ['direct' as const] : []), tier];
+    emit({
+      type: 'direct_route',
+      target,
+      source: routed!.source,
+      reason,
+      routeMs,
+      modelCalls,
+      executionPath: plannedPath,
+      degraded: degradeNote || undefined,
+    });
 
     const needApproval = risk.level === 'write';
     ack = needApproval || !ack ? buildAck(target, prompt, needApproval, risk.reason) : `${ack}（后台执行中，你可以继续提问）`;

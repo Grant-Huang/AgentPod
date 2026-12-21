@@ -96,6 +96,7 @@ import {
 import type { DesktopDesignSpec } from './shared/desktopSpec';
 import {
   DEFAULT_GATEWAY_SETTINGS,
+  DEFAULT_PI_CONFIG,
   type AbJudgeReport,
   type RunInfo,
   type ChatAttachmentChip,
@@ -113,6 +114,7 @@ import {
   type GlobalUsageStats,
   type KeyConnectionStatus,
   type ModelTokenRecord,
+  type PiRuntimeStatus,
   type ProviderStatus,
   type SessionContextConfig,
   type SkillDefinition,
@@ -277,6 +279,10 @@ function loadInitialSettings(): GatewaySettings {
       escalation: {
         ...DEFAULT_GATEWAY_SETTINGS.escalation,
         ...(parsed.escalation || {}),
+      },
+      pi: {
+        ...DEFAULT_PI_CONFIG,
+        ...(parsed.pi || {}),
       },
     };
   } catch {
@@ -1029,6 +1035,7 @@ export default function App() {
 
   const [providers, setProviders] = useState<ProviderStatus[]>([]);
   const [keyStatuses, setKeyStatuses] = useState<KeyConnectionStatus[]>([]);
+  const [piStatus, setPiStatus] = useState<PiRuntimeStatus | null>(null);
   const [settings, setSettings] = useState<GatewaySettings>(loadInitialSettings);
   const [settingsModalOpen, setSettingsModalOpen] = useState(false);
   const [assetCenterOpen, setAssetCenterOpen] = useState(false);
@@ -1493,6 +1500,9 @@ export default function App() {
         }
         if (Array.isArray(data.keys)) {
           setKeyStatuses(data.keys);
+        }
+        if (data.piStatus && typeof data.piStatus === 'object') {
+          setPiStatus(data.piStatus as PiRuntimeStatus);
         }
       })
       .catch(() => {});
@@ -2621,10 +2631,17 @@ export default function App() {
             if (event.type === 'text_delta') replyText += event.delta;
             if (event.type === 'done' && event.usage) recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
             const elapsed = Math.round(performance.now() - t0);
-            updateSide(side, (m) => ({
-              msg: reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition),
-              durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
-            }));
+            const isFirstVisibleDelta = event.type === 'text_delta' && event.delta.trim().length > 0;
+            updateSide(side, (m) => {
+              const reduced = reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition);
+              return {
+                msg:
+                  isFirstVisibleDelta && reduced.firstOutputMs === undefined
+                    ? { ...reduced, firstOutputMs: elapsed }
+                    : reduced,
+                durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
+              };
+            });
           }
         }
         const finalElapsed = Math.round(performance.now() - t0);
@@ -4128,6 +4145,7 @@ export default function App() {
                     onChange={setActiveDraft}
                     settings={settings}
                     providers={providers}
+                    piStatus={piStatus}
                     onJumpToKeys={() => openUnifiedSettings('keys')}
                     disabled={isStreaming}
                   />
@@ -4387,6 +4405,7 @@ export default function App() {
                     onChange={setActiveDraft}
                     settings={settings}
                     providers={providers}
+                    piStatus={piStatus}
                     onJumpToKeys={() => openUnifiedSettings('keys')}
                     disabled={isStreaming}
                   />
@@ -4705,6 +4724,7 @@ export default function App() {
         settings={settings}
         providers={providers}
         keys={keyStatuses}
+        piStatus={piStatus}
         dags={dags}
         conflictPolicy={conflictPolicy}
         skills={skills}
@@ -4742,6 +4762,7 @@ export default function App() {
         settings={settings}
         providers={providers}
         keys={keyStatuses}
+        piStatus={piStatus}
         dags={dags}
         conflictPolicy={conflictPolicy}
         skills={skills}

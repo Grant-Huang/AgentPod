@@ -17,6 +17,7 @@ import type {
   ExecutionBudget,
   ExecutionState,
   ExecutionTier,
+  PiConfig,
   StreamEvent,
   TaskAuditEntry,
   TaskRecord,
@@ -66,16 +67,25 @@ function artifactTimeoutMs(): number {
   return Number.isFinite(v) && v > 0 ? v : 8 * 60_000;
 }
 
-export function defaultBudget(tier: ExecutionTier, maxSteps: number): ExecutionBudget {
+export function defaultBudget(tier: ExecutionTier, maxSteps: number, pi?: PiConfig): ExecutionBudget {
   const envInt = (k: string, d: number) => {
     const v = Number(process.env[k]);
     return Number.isFinite(v) && v > 0 ? v : d;
   };
+  const clamp = (val: number | undefined, min: number, max: number, fallback: number) => {
+    if (typeof val !== 'number' || !Number.isFinite(val)) return fallback;
+    return Math.max(min, Math.min(max, Math.round(val)));
+  };
   return tier === 'pi'
     ? {
-        maxSteps: 50,
-        maxTokens: envInt('AGENTPOD_PI_MAX_TOKENS', 500_000),
-        timeoutMs: envInt('AGENTPOD_PI_TIMEOUT_MS', 30 * 60_000),
+        maxSteps: clamp(pi?.maxSteps, 1, 100, 50),
+        maxTokens: clamp(pi?.maxTokens, 10_000, 5_000_000, envInt('AGENTPOD_PI_MAX_TOKENS', 500_000)),
+        timeoutMs: clamp(
+          typeof pi?.timeoutMinutes === 'number' ? pi.timeoutMinutes * 60_000 : undefined,
+          60_000,
+          120 * 60_000,
+          envInt('AGENTPOD_PI_TIMEOUT_MS', 30 * 60_000)
+        ),
       }
     : {
         maxSteps: Math.max(1, Math.min(8, maxSteps || 4)),
@@ -160,7 +170,7 @@ export class TaskManager {
 
     const now = new Date().toISOString();
     const budget: ExecutionBudget = {
-      ...defaultBudget(p.tier, p.input.settings?.maxSteps),
+      ...defaultBudget(p.tier, p.input.settings?.maxSteps, p.input.settings?.pi),
       ...(p.budget || {}),
     };
     const brief = p.prompt.replace(/\s+/g, ' ').trim();

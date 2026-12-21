@@ -448,14 +448,23 @@ function reduceMessageCore(
       detail: `${event.reason} · 路由 ${event.routeMs}ms · 模型调用 ${event.modelCalls} 次`,
       durationMs: event.routeMs,
     };
-    return { ...m, traces: [trace, ...(m.traces || []).filter((t) => t.id !== trace.id)] };
+    return {
+      ...m,
+      firstOutputMs: m.firstOutputMs ?? event.firstOutputMs,
+      executionPath: event.executionPath?.length ? event.executionPath : m.executionPath,
+      routingDegraded: event.degraded ?? m.routingDegraded,
+      traces: [trace, ...(m.traces || []).filter((t) => t.id !== trace.id)],
+    };
   }
   if (event.type === 'task_created') {
+    const prevPath = m.executionPath || [];
+    const nextPath = prevPath.includes(event.task.tier) ? prevPath : [...prevPath, event.task.tier];
     return {
       ...m,
       taskId: event.task.taskId,
       taskState: event.task.state,
       taskTier: event.task.tier,
+      executionPath: nextPath,
       liveStatus: event.task.state === 'awaiting_approval' ? '等待审批' : '后台任务执行中',
     };
   }

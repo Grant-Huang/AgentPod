@@ -41,14 +41,14 @@ function fmtMetric(row: MetricRow, v?: number): string {
 
 /** 实测对比表：只列有数据的行；"更省"只在差距明显时标出 */
 function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
+  const mA = useMemo(() => computeSideMetrics(experiment.responseA, experiment.durationMsA), [experiment.responseA, experiment.durationMsA]);
+  const mB = useMemo(() => computeSideMetrics(experiment.responseB, experiment.durationMsB), [experiment.responseB, experiment.durationMsB]);
   const rows = useMemo(
     () =>
-      compareMetrics(
-        computeSideMetrics(experiment.responseA, experiment.durationMsA),
-        computeSideMetrics(experiment.responseB, experiment.durationMsB)
-      // 两侧都没有数据、或两侧都是 0 的计数行没有信息量，不展示；耗时与 Token 始终展示
-      ).filter((r) => ['duration', 'totalTokens'].includes(r.id) ? r.a !== undefined || r.b !== undefined : (r.a ?? 0) !== 0 || (r.b ?? 0) !== 0),
-    [experiment]
+      compareMetrics(mA, mB
+      // 两侧都没有数据、或两侧都是 0 的计数行没有信息量，不展示；首字/总耗时/Token/工具步数始终展示
+      ).filter((r) => ['firstOutput', 'duration', 'totalTokens', 'toolSteps'].includes(r.id) ? r.a !== undefined || r.b !== undefined : (r.a ?? 0) !== 0 || (r.b ?? 0) !== 0),
+    [mA, mB]
   );
   const notes = [...new Set(rows.map((r) => r.note).filter(Boolean))] as string[];
   return (
@@ -64,6 +64,15 @@ function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
           </tr>
         </thead>
         <tbody className="tabular-nums">
+          {(mA.executionPath || mB.executionPath) && (
+            <tr className="border-t border-slate-100 bg-slate-50/40">
+              <td className="px-3 py-1.5 text-slate-800 whitespace-nowrap">实际路径</td>
+              <td className="px-3 py-1.5 text-right font-mono text-[11px] text-slate-700">{mA.executionPath || '—'}</td>
+              <td className="px-3 py-1.5 text-right font-mono text-[11px] text-slate-700">{mB.executionPath || '—'}</td>
+              <td className="px-3 py-1.5 text-right text-slate-400">—</td>
+              <td className="px-3 py-1.5 text-slate-400" />
+            </tr>
+          )}
           {rows.map((r) => (
             <tr key={r.id} className="border-t border-slate-100">
               <td className="px-3 py-1.5 text-slate-800 whitespace-nowrap">{r.label}</td>
@@ -76,8 +85,10 @@ function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
         </tbody>
       </table>
       <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-500 space-y-0.5">
-        <div>耗时是前端从发出请求到收到结束事件的实测时间（含网络，串行时不含等待另一侧的时间）；Token 来自接口返回的真实用量；差距达到 20% 才标「更省」。</div>
+        <div>首字延迟与总耗时是前端实测时间（含网络，串行时不含等待另一侧的时间）；Token 来自接口返回的真实用量；差距达到 20% 才标「更省」。</div>
         <div data-testid="run-info">运行方式：{describeRunInfo(experiment.run)}。</div>
+        {mA.routingDegraded && <div className="text-amber-700">⚠ 组合 A 降级：{mA.routingDegraded}</div>}
+        {mB.routingDegraded && <div className="text-amber-700">⚠ 组合 B 降级：{mB.routingDegraded}</div>}
         {(experiment.run?.mode ?? 'parallel') === 'parallel' && (
           <div className="text-amber-700">⚠ 两侧同时运行，耗时会互相影响（本地模型排队、云端限流），耗时对比仅供参考；要比快慢请用串行运行。</div>
         )}
@@ -251,8 +262,26 @@ export function ExperimentCard({
               组合 {isA ? 'A' : 'B'}
             </span>
             <span className="font-mono text-xs text-slate-700 truncate">{msg.activeModel || sideSettings.lightweight.modelId}</span>
+            {msg.executionPath && msg.executionPath.length > 0 && (
+              <span className="rounded bg-slate-200/70 px-1.5 py-0.5 font-mono text-[10px] text-slate-700 shrink-0">
+                {msg.executionPath.join('→')}
+              </span>
+            )}
+            {msg.routingDegraded && (
+              <span
+                className="rounded bg-amber-100 border border-amber-200 px-1.5 py-0.5 text-[10px] text-amber-800 shrink-0"
+                title={msg.routingDegraded}
+              >
+                已降级
+              </span>
+            )}
           </div>
           <div className="flex items-center gap-2.5 text-[11px] text-slate-500 shrink-0 tabular-nums">
+            {msg.firstOutputMs !== undefined && (
+              <span className="font-mono text-slate-400" title="首字延迟">
+                首字 {(msg.firstOutputMs / 1000).toFixed(2)}s
+              </span>
+            )}
             {durationMs !== undefined && (
               <span className="inline-flex items-center gap-1 font-mono">
                 <Clock className="w-3 h-3 text-slate-400" strokeWidth={1.5} />

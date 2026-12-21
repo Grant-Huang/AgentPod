@@ -28,6 +28,10 @@ describe('computeSideMetrics', () => {
   it('统计调用次数、失败次数、用量、复用步骤；缺数据不编造', () => {
     const m = computeSideMetrics(
       msg({
+        firstOutputMs: 420,
+        executionPath: ['direct', 'pi'],
+        routingDegraded: 'Pi 未安装',
+        artifacts: [{ artifactId: 'a1' } as never],
         usage: { promptTokens: 700, completionTokens: 300, totalTokens: 1000 },
         escalated: true,
         sources: [{ index: 1, title: 't', url: 'u' } as never],
@@ -43,6 +47,11 @@ describe('computeSideMetrics', () => {
       3200
     );
     assert.equal(m.durationMs, 3200);
+    assert.equal(m.firstOutputMs, 420);
+    assert.equal(m.executionPath, 'direct → pi');
+    assert.equal(m.routingDegraded, 'Pi 未安装');
+    assert.equal(m.artifactsCount, 1);
+    assert.equal(m.toolSteps, 4);
     assert.equal(m.totalTokens, 1000);
     assert.equal(m.modelCalls, 2, '路由（有 Token）与生成各算一次');
     assert.equal(m.sqlCalls, 2);

@@ -7,11 +7,20 @@
  */
 import { useState } from 'react';
 import { AlertTriangle, Info } from 'lucide-react';
-import type { CompareVariantValue, GatewaySettings, ProviderStatus, ThinkingSetting } from '../../shared/types';
+import {
+  ROUTING_STRATEGY_LABEL,
+  type CompareVariantValue,
+  type GatewaySettings,
+  type PiRuntimeStatus,
+  type ProviderStatus,
+  type RoutingStrategy,
+  type ThinkingSetting,
+} from '../../shared/types';
 import {
   describeExperiment,
   draftToSpec,
   EXPERIMENT_VARIABLES,
+  experimentWarnings,
   DEFAULT_RUN_OPTIONS,
   makeDraft,
   validateExperiment,
@@ -85,6 +94,7 @@ function RadioRow({
 function VariantEditor({
   side,
   value,
+  baseSettings,
   onChange,
   providers,
   onJumpToKeys,
@@ -92,6 +102,7 @@ function VariantEditor({
 }: {
   side: 'a' | 'b';
   value: CompareVariantValue;
+  baseSettings: GatewaySettings;
   onChange: (next: CompareVariantValue) => void;
   providers: ProviderStatus[];
   onJumpToKeys: () => void;
@@ -162,6 +173,68 @@ function VariantEditor({
           <RadioRow name={name} disabled={disabled} checked={value.disableDag} onChange={() => onChange({ ...value, disableDag: true })} label="不走 DAG" hint="回到常规工作流" />
         </div>
       );
+    case 'routing': {
+      const hasOverride = Boolean(value.lightweight || value.escalation);
+      return (
+        <div className="space-y-2.5">
+          <div className="space-y-2">
+            {(
+              [
+                { id: 'auto', hint: '先规则/Direct，再按需升 Native / Pi' },
+                { id: 'direct_then_pi', hint: 'Direct 能答则直答，否则跳过 Native 直进 Pi' },
+                { id: 'pi_only', hint: '跳过 Direct/Native 直进 Pi（工具面不设限）' },
+                { id: 'direct_only', hint: '仅单次模型直答，不启动 Agent' },
+              ] as Array<{ id: RoutingStrategy; hint: string }>
+            ).map((opt) => (
+              <RadioRow
+                key={opt.id}
+                name={name}
+                disabled={disabled}
+                checked={value.strategy === opt.id}
+                onChange={() => onChange({ ...value, strategy: opt.id })}
+                label={ROUTING_STRATEGY_LABEL[opt.id]}
+                hint={opt.hint}
+              />
+            ))}
+          </div>
+          <details className="rounded-md border border-slate-200 bg-slate-50/70 px-2.5 py-2 text-xs" open={hasOverride}>
+            <summary className="cursor-pointer select-none font-medium text-slate-700">
+              单独指定本侧模型（可选，不锁死）
+            </summary>
+            <div className="mt-2.5 space-y-2.5">
+              <TierEditor
+                title="轻量档模型"
+                subtitle="Direct / Native 常规步使用"
+                tierKind="small"
+                value={value.lightweight ?? baseSettings.lightweight}
+                providers={providers}
+                onJumpToKeys={onJumpToKeys}
+                onChange={(next) => onChange({ ...value, lightweight: next })}
+              />
+              <TierEditor
+                title="重推理档模型"
+                subtitle="Pi / 升级接管使用"
+                tierKind="large"
+                value={value.escalation ?? baseSettings.escalation}
+                providers={providers}
+                onJumpToKeys={onJumpToKeys}
+                onChange={(next) => onChange({ ...value, escalation: next })}
+              />
+              {hasOverride && (
+                <button
+                  type="button"
+                  disabled={disabled}
+                  onClick={() => onChange({ variable: 'routing', strategy: value.strategy })}
+                  className="text-[11px] text-slate-500 hover:text-slate-800 underline"
+                >
+                  恢复沿用全局模型
+                </button>
+              )}
+            </div>
+          </details>
+        </div>
+      );
+    }
     case 'prompt':
       return (
         <div className="space-y-1.5">
@@ -180,6 +253,19 @@ function VariantEditor({
         <div className="space-y-3">
           <TierEditor title="轻量档模型" subtitle="含思考强度" tierKind="small" value={value.settings.lightweight} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(next) => onChange({ ...value, settings: { ...value.settings, lightweight: next } })} />
           <TierEditor title="重推理档模型" subtitle="含思考强度" tierKind="large" value={value.settings.escalation} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(next) => onChange({ ...value, settings: { ...value.settings, escalation: next } })} />
+          <label className="block space-y-1 text-xs">
+            <span className="text-slate-700 font-medium">路由策略</span>
+            <select
+              disabled={disabled}
+              value={value.settings.routingStrategy ?? 'auto'}
+              onChange={(e) => onChange({ ...value, settings: { ...value.settings, routingStrategy: e.target.value as RoutingStrategy } })}
+              className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
+            >
+              {(Object.keys(ROUTING_STRATEGY_LABEL) as RoutingStrategy[]).map((s) => (
+                <option key={s} value={s}>{ROUTING_STRATEGY_LABEL[s]}</option>
+              ))}
+            </select>
+          </label>
           <label className="flex items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" disabled={disabled} checked={Boolean(value.settings.disableSkillInstructions)} onChange={(e) => onChange({ ...value, settings: { ...value.settings, disableSkillInstructions: e.target.checked || undefined } })} />
             不注入技能指令
@@ -206,6 +292,7 @@ export function ExperimentSetup({
   onChange,
   settings,
   providers,
+  piStatus,
   onJumpToKeys,
   disabled,
   drawer,
@@ -215,6 +302,8 @@ export function ExperimentSetup({
   /** 当前全局设置：A、B 的默认值与"保持不变的部分"都取自它 */
   settings: GatewaySettings;
   providers: ProviderStatus[];
+  /** 服务端 Pi 运行环境只读状态（用于提示降级风险） */
+  piStatus?: PiRuntimeStatus | null;
   onJumpToKeys: () => void;
   disabled?: boolean;
   /** 作为输入框上方的轻量「调整 A/B 变量」折叠区渲染 */
@@ -224,6 +313,7 @@ export function ExperimentSetup({
   const [tipsCollapsed, setTipsCollapsed] = useState(loadTipsCollapsed);
   const spec = draftToSpec(draft, settings);
   const check = validateExperiment(spec);
+  const warnings = experimentWarnings(spec, piStatus?.available);
 
   const setTips = (collapsed: boolean) => {
     setTipsCollapsed(collapsed);
@@ -293,12 +383,18 @@ export function ExperimentSetup({
         <div className="text-xs font-semibold text-slate-700">② A、B 各取什么值？（初始都是全局设置，两侧都可以改）</div>
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
           <SideShell side="a">
-            <VariantEditor side="a" value={draft.a} disabled={disabled} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(a) => onChange({ ...draft, a })} />
+            <VariantEditor side="a" value={draft.a} baseSettings={settings} disabled={disabled} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(a) => onChange({ ...draft, a })} />
           </SideShell>
           <SideShell side="b">
-            <VariantEditor side="b" value={draft.b} disabled={disabled} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(b) => onChange({ ...draft, b })} />
+            <VariantEditor side="b" value={draft.b} baseSettings={settings} disabled={disabled} providers={providers} onJumpToKeys={onJumpToKeys} onChange={(b) => onChange({ ...draft, b })} />
           </SideShell>
         </div>
+        {warnings.map((w) => (
+          <div key={w} className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-900" role="note">
+            <AlertTriangle className="w-3.5 h-3.5 mt-0.5 shrink-0" strokeWidth={1.5} />
+            <span>{w}</span>
+          </div>
+        ))}
       </div>
 
       {/* 运行方式：同时/串行、工具结果是否共用。两项默认都关（同时运行、共用） */}

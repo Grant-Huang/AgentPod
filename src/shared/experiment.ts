@@ -17,20 +17,22 @@ import type {
   CompareExperiment,
   JudgeExperimentInput,
   ModelEndpointConfig,
+  RoutingStrategy,
   ThinkingSetting,
   TokenUsage,
 } from './types.ts';
-import { COMPARE_VARIABLE_LABEL } from './types.ts';
+import { COMPARE_VARIABLE_LABEL, ROUTING_STRATEGY_LABEL } from './types.ts';
 import { isSameModelEndpoint } from './judge.ts';
 
 /** 两侧可能出现差异的方面 */
-export type DiffArea = 'model' | 'thinking' | 'skill' | 'dag' | 'prompt' | 'other';
+export type DiffArea = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'other';
 
 const AREA_LABEL: Record<DiffArea, string> = {
   model: '模型',
   thinking: '思考强度',
   skill: '技能指令',
   dag: 'DAG',
+  routing: '路由策略',
   prompt: '提示词追加',
   other: '其他设置',
 };
@@ -81,6 +83,16 @@ export function resolveSide(
       };
     case 'dag':
       return { settings: v.disableDag ? { ...base, disableDag: true } : base, promptAddition: '' };
+    case 'routing':
+      return {
+        settings: {
+          ...base,
+          routingStrategy: v.strategy,
+          lightweight: v.lightweight ?? base.lightweight,
+          escalation: v.escalation ?? base.escalation,
+        },
+        promptAddition: '',
+      };
     case 'prompt':
       return { settings: base, promptAddition: v.addition };
     case 'whole':
@@ -103,6 +115,7 @@ export function diffAreas(
   if (thinkingOf(A.lightweight) !== thinkingOf(B.lightweight) || thinkingOf(A.escalation) !== thinkingOf(B.escalation)) out.push('thinking');
   if (Boolean(A.disableSkillInstructions) !== Boolean(B.disableSkillInstructions)) out.push('skill');
   if (Boolean(A.disableDag) !== Boolean(B.disableDag)) out.push('dag');
+  if ((A.routingStrategy ?? 'auto') !== (B.routingStrategy ?? 'auto')) out.push('routing');
   if (a.promptAddition.trim() !== b.promptAddition.trim()) out.push('prompt');
   if (A.maxSteps !== B.maxSteps || A.sqlErrorThreshold !== B.sqlErrorThreshold || A.autoEscalate !== B.autoEscalate) out.push('other');
   return out;
@@ -127,15 +140,51 @@ export function validateExperiment(spec: CompareExperimentSpec): { ok: true } | 
     });
     if (bad) return { ok: false, error: '请为 A、B 两侧都选好模型。' };
   }
+  if (variable === 'routing') {
+    const bad = (['a', 'b'] as const).some((side) => {
+      const v = spec[side];
+      if (v.variable !== 'routing') return true;
+      if (v.lightweight && !endpointOk(v.lightweight)) return true;
+      if (v.escalation && !endpointOk(v.escalation)) return true;
+      return false;
+    });
+    if (bad) return { ok: false, error: '请确保已覆盖的模型信息完整。' };
+  }
   const diff = diffAreas(resolveSide(spec, 'a'), resolveSide(spec, 'b'));
   if (diff.length === 0) return { ok: false, error: '两侧没有差异，无法形成对比。' };
   if (variable !== 'whole') {
-    const outside = diff.filter((d) => d !== (variable as DiffArea));
+    // 路由策略对比允许同时调整模型（与另一侧不同时弹非阻塞提示，不刚性锁死）
+    const allowed = variable === 'routing' ? new Set<DiffArea>(['routing', 'model', 'thinking']) : new Set<DiffArea>([variable as DiffArea]);
+    const outside = diff.filter((d) => !allowed.has(d));
     if (outside.length > 0) {
       return { ok: false, error: `两侧在「${COMPARE_VARIABLE_LABEL[variable]}」之外还存在差异：${outside.map((d) => AREA_LABEL[d]).join('、')}。` };
     }
   }
   return { ok: true };
+}
+
+/** 非阻塞提示：模型未锁死、工具面差异、Pi 不可用降级提醒 */
+export function experimentWarnings(spec: CompareExperimentSpec, piAvailable?: boolean): string[] {
+  const warnings: string[] = [];
+  const aRes = resolveSide(spec, 'a');
+  const bRes = resolveSide(spec, 'b');
+  const stratA: RoutingStrategy = aRes.settings.routingStrategy ?? 'auto';
+  const stratB: RoutingStrategy = bRes.settings.routingStrategy ?? 'auto';
+  const usesPi = (s: RoutingStrategy) => s === 'pi_only' || s === 'direct_then_pi';
+
+  if (spec.a.variable === 'routing') {
+    const diff = diffAreas(aRes, bRes);
+    if (diff.includes('model') || diff.includes('thinking')) {
+      warnings.push('提示：两侧的模型或思考强度不同，结果差异会同时包含路由与模型因素，无法严格单变量归因，但仍可自由对比。');
+    }
+    if ((usesPi(stratA) && !usesPi(stratB)) || (usesPi(stratB) && !usesPi(stratA))) {
+      warnings.push('提示：Pi 侧默认使用重推理档（escalation）且拥有独立文件工具面，不含 SQL / 外部世界（mom-mcp）工具；直答侧默认使用轻量档（lightweight）。对比时请留意耗时、Token 与实际执行路径。');
+    }
+  }
+  if (piAvailable === false && (usesPi(stratA) || usesPi(stratB))) {
+    warnings.push('当前服务端 Pi SDK 未安装或已被 AGENTPOD_PI_ENABLED=0 禁用：运行涉及 Pi 的策略时将自动降级为 Native，对比结果会标注降级信息。');
+  }
+  return warnings;
 }
 
 const clip = (s: string, n: number) => (s.length > n ? `${s.slice(0, n)}…` : s);
@@ -154,6 +203,15 @@ export function describeVariantValue(v: CompareVariantValue, opts: { anonymize?:
       return v.disableSkillInstructions ? '不注入技能指令' : '默认（注入命中技能的指令）';
     case 'dag':
       return v.disableDag ? '不走 DAG' : '默认（可走 DAG）';
+    case 'routing': {
+      const baseText = ROUTING_STRATEGY_LABEL[v.strategy];
+      if (opts.anonymize || (!v.lightweight && !v.escalation)) return baseText;
+      const parts = [
+        v.lightweight ? `轻量 ${modelText(v.lightweight)}` : '',
+        v.escalation ? `重推理 ${modelText(v.escalation)}` : '',
+      ].filter(Boolean);
+      return `${baseText}（${parts.join(' · ')}）`;
+    }
     case 'prompt':
       return v.addition.trim() ? `追加「${clip(v.addition.trim().replace(/\s+/g, ' '), 40)}」` : '无追加';
     case 'whole':
@@ -175,7 +233,8 @@ export function describeExperiment(spec: CompareExperimentSpec): string {
 /** 生成交给评审的结构化实验定义（已匿名化模型型号） */
 export function toJudgeExperiment(spec: CompareExperimentSpec): JudgeExperimentInput {
   const variable: CompareVariable = spec.a.variable;
-  const attributable = variable !== 'whole';
+  const diff = diffAreas(resolveSide(spec, 'a'), resolveSide(spec, 'b'));
+  const attributable = variable !== 'whole' && !(variable === 'routing' && diff.length > 1);
   const input: JudgeExperimentInput = {
     variable,
     a: describeVariantValue(spec.a, { anonymize: true }),
@@ -183,7 +242,7 @@ export function toJudgeExperiment(spec: CompareExperimentSpec): JudgeExperimentI
     attributable,
   };
   if (!attributable) {
-    input.areas = diffAreas(resolveSide(spec, 'a'), resolveSide(spec, 'b')).map((d) => AREA_LABEL[d]);
+    input.areas = diff.map((d) => AREA_LABEL[d]);
   }
   return input;
 }
@@ -193,6 +252,7 @@ export function toJudgeExperiment(spec: CompareExperimentSpec): JudgeExperimentI
 /** 初始界面里"要对比什么"单选项：每项一句话说明它回答什么问题 */
 export const EXPERIMENT_VARIABLES: ReadonlyArray<{ id: CompareVariable; label: string; question: string }> = [
   { id: 'model', label: '模型', question: '换一个模型，回答质量、速度和成本有什么变化？' },
+  { id: 'routing', label: '路由策略', question: '三阶段自动、Direct→Pi、只用 Pi 或仅直答，首字延迟、总耗时和效果差多少？' },
   { id: 'thinking', label: '思考强度', question: '思考更久，质量提升值不值得多花的时间和 Token？' },
   { id: 'skill', label: '技能', question: '注入技能指令，到底有没有让结果更好？' },
   { id: 'dag', label: 'DAG', question: '走固定的 DAG 流程，比常规工作流更稳、更准吗？' },
@@ -230,6 +290,8 @@ export function defaultVariantValue(variable: CompareVariable, base: GatewaySett
       return { variable, disableSkillInstructions: false };
     case 'dag':
       return { variable, disableDag: false };
+    case 'routing':
+      return { variable, strategy: base.routingStrategy ?? 'auto' };
     case 'prompt':
       return { variable, addition: '' };
     case 'whole':
@@ -296,10 +358,15 @@ function stableJson(v: unknown): string {
   return JSON.stringify(v);
 }
 
-/** 两份设置是否等价（技能/DAG 开关缺省与 false 视为相同，键顺序无关），用来判断采用时需不需要会话级覆盖 */
+/** 两份设置是否等价（技能/DAG 开关与默认路由缺省均归一化，键顺序无关），用来判断采用时需不需要会话级覆盖 */
 export function sameSettings(a: GatewaySettings, b: GatewaySettings): boolean {
   const norm = (s: GatewaySettings) =>
-    stableJson({ ...s, disableSkillInstructions: s.disableSkillInstructions === true, disableDag: s.disableDag === true });
+    stableJson({
+      ...s,
+      routingStrategy: s.routingStrategy ?? 'auto',
+      disableSkillInstructions: s.disableSkillInstructions === true,
+      disableDag: s.disableDag === true,
+    });
   return norm(a) === norm(b);
 }
 

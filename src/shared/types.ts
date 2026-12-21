@@ -28,12 +28,68 @@ export interface ModelEndpointConfig {
   thinking?: ThinkingSetting;
 }
 
+/** 整体执行路由策略 */
+export type RoutingStrategy = 'auto' | 'direct_only' | 'direct_then_pi' | 'pi_only';
+
+/** 路由策略的展示名 */
+export const ROUTING_STRATEGY_LABEL: Record<RoutingStrategy, string> = {
+  auto: '三阶段自动（Direct → Native → Pi）',
+  direct_then_pi: '两段式（Direct → Pi，跳过 Native）',
+  pi_only: '只用 Pi（跳过 Direct 与 Native）',
+  direct_only: '仅直答（单次模型调用）',
+};
+
+/** Pi 思考强度覆盖：auto 表示沿用升级档模型能力声明 */
+export type PiThinkingOverride = 'auto' | 'off' | 'low' | 'medium' | 'high';
+
+/** Pi Agent 可在配置页面调整的关键参数 */
+export interface PiConfig {
+  /** 思考强度：auto=按升级档模型能力声明，其余显式覆盖（主要对 Gemini 生效） */
+  thinkingLevel: PiThinkingOverride;
+  /** 工具调用步数上限（1–100，默认 50） */
+  maxSteps: number;
+  /** Token 预算上限（默认 500000） */
+  maxTokens: number;
+  /** 总超时时间（分钟，默认 30） */
+  timeoutMinutes: number;
+  /** 网关错误自动重试次数（0–5，默认 2） */
+  maxRetries: number;
+  /** 是否启用上下文自动压缩（默认 true） */
+  compactionEnabled: boolean;
+  /** 可选系统提示词覆盖（留空则使用默认提示词） */
+  systemPrompt?: string;
+}
+
+export const DEFAULT_PI_CONFIG: PiConfig = {
+  thinkingLevel: 'auto',
+  maxSteps: 50,
+  maxTokens: 500_000,
+  timeoutMinutes: 30,
+  maxRetries: 2,
+  compactionEnabled: true,
+  systemPrompt: '',
+};
+
+/** 服务端返回的 Pi 运行环境只读状态（安全边界由服务端环境变量控制） */
+export interface PiRuntimeStatus {
+  available: boolean;
+  disabledByEnv: boolean;
+  sandboxMode: 'docker' | 'tempdir';
+  enableHostBash: boolean;
+  dockerImage: string;
+  dockerNetwork: 'none' | 'bridge';
+}
+
 export interface GatewaySettings {
   lightweight: ModelEndpointConfig;
   escalation: ModelEndpointConfig;
   maxSteps: number;
   sqlErrorThreshold: number;
   autoEscalate: boolean;
+  /** 默认执行路由策略（缺省 'auto' = 三阶段自动路由） */
+  routingStrategy?: RoutingStrategy;
+  /** Pi Agent 关键参数配置（缺省按 DEFAULT_PI_CONFIG / 环境变量） */
+  pi?: PiConfig;
   /**
    * A/B 对照开关（仅用于对比会话的组合 B，默认都不开）：
    * - disableSkillInstructions：不把命中技能的"指令文本"注入系统提示。路由与工具集保持不变，
@@ -770,6 +826,9 @@ export type StreamEvent =
       reason: string;
       routeMs: number;
       modelCalls: number;
+      firstOutputMs?: number;
+      executionPath?: Array<'direct' | ExecutionTier>;
+      degraded?: string;
     }
   | {
       type: 'conversation_state';
@@ -990,6 +1049,12 @@ export interface ChatMessage {
   /** 已收到的最后一个任务事件序号：页面刷新后据此续传任务流，避免把已保存的内容再追加一遍 */
   taskSeq?: number;
   approvalReason?: string;
+  /** 首个可见输出耗时（ms，从发出请求起算） */
+  firstOutputMs?: number;
+  /** 实际执行路径（如 ['direct','native'] 或 ['pi']） */
+  executionPath?: Array<'direct' | ExecutionTier>;
+  /** 路由降级说明（如 Pi 不可用时降级 Native） */
+  routingDegraded?: string;
 }
 
 /**
@@ -998,11 +1063,12 @@ export interface ChatMessage {
  *  - thinking：模型相同，两侧各自选思考强度；
  *  - skill：两侧各自选"默认 / 不注入技能指令"；
  *  - dag：两侧各自选"走 / 不走 DAG"；
+ *  - routing：整体路由策略（三阶段自动 / Direct→Pi / 只用 Pi / 仅直答），可选单独覆盖本侧模型（不锁死，不同时提示）；
  *  - prompt：共享主体 + 两侧各自的追加内容（评审时再选按优劣还是按视角评）；
  *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素。
  *  视角差异属于 prompt 变量，评审口径（按优劣还是按视角）在评审时选。
  */
-export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'prompt' | 'whole';
+export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'whole';
 
 /** 变量的展示名（界面、实验摘要、评审说明共用，保证各处叫法一致）；Record 保证新增变量时编译期提醒补全 */
 export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
@@ -1010,6 +1076,7 @@ export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
   thinking: '思考强度',
   skill: '技能',
   dag: 'DAG',
+  routing: '路由策略',
   prompt: '提示词',
   whole: '整体配置',
 };
@@ -1020,6 +1087,13 @@ export type CompareVariantValue =
   | { variable: 'thinking'; lightweight: ThinkingSetting; escalation: ThinkingSetting }
   | { variable: 'skill'; disableSkillInstructions: boolean }
   | { variable: 'dag'; disableDag: boolean }
+  | {
+      variable: 'routing';
+      strategy: RoutingStrategy;
+      /** 可选：该侧单独覆盖模型（不刚性锁死；与另一侧不同时仅提示） */
+      lightweight?: ModelEndpointConfig;
+      escalation?: ModelEndpointConfig;
+    }
   | { variable: 'prompt'; addition: string }
   | { variable: 'whole'; settings: GatewaySettings; addition: string };
 

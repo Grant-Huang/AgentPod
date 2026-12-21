@@ -15,6 +15,8 @@ import { COST_GAP_PCT } from './advice.ts';
 /** 一侧的实测值；缺数据的项为 undefined，不编造 */
 export interface SideMetrics {
   durationMs?: number;
+  /** 首个可见输出耗时（ms） */
+  firstOutputMs?: number;
   promptTokens?: number;
   completionTokens?: number;
   totalTokens?: number;
@@ -26,6 +28,14 @@ export interface SideMetrics {
   /** 联网检索次数 / 其中失败次数 */
   searchCalls: number;
   searchErrors: number;
+  /** 工具步数（SQL / 检索 / 外部世界 / 产物 / 技能 / DAG / Pi 工具等） */
+  toolSteps: number;
+  /** 产出文件数量 */
+  artifactsCount: number;
+  /** 实际执行路径（如 direct → pi） */
+  executionPath?: string;
+  /** 路由降级说明 */
+  routingDegraded?: string;
   /** 全部步骤数（含路由、技能命中等日志项） */
   steps: number;
   escalated: boolean;
@@ -44,13 +54,21 @@ export function blockedWritesOf(msg: ChatMessage | undefined): string[] {
   return (msg?.traces ?? []).map((t) => t.blockedWrite).filter((s): s is string => Boolean(s));
 }
 
+const TOOL_KINDS = new Set(['sql', 'search', 'world', 'artifact', 'skill', 'dag', 'memory', 'soul', 'gap']);
+
 /** 从一条助手消息（加上前端实测的耗时）算出该侧的实测值 */
 export function computeSideMetrics(msg: ChatMessage, durationMs?: number): SideMetrics {
   const traces: ChatTraceItem[] = msg.traces ?? [];
   const failed = (t: ChatTraceItem) => t.ok === false || t.status === 'error';
   const usage: TokenUsage | undefined = msg.usage;
+  const toolSteps = traces.filter(
+    (t) =>
+      TOOL_KINDS.has(t.kind) ||
+      (t.kind === 'model' && (t.id.startsWith('trace_pi_') || (t.label ?? '').startsWith('Pi 工具 ')))
+  ).length;
   return {
     durationMs,
+    firstOutputMs: msg.firstOutputMs,
     promptTokens: usage?.promptTokens,
     completionTokens: usage?.completionTokens,
     totalTokens: usage?.totalTokens,
@@ -61,6 +79,10 @@ export function computeSideMetrics(msg: ChatMessage, durationMs?: number): SideM
     sqlErrors: traces.filter((t) => t.kind === 'sql' && !t.blockedWrite && failed(t)).length,
     searchCalls: traces.filter((t) => t.kind === 'search').length,
     searchErrors: traces.filter((t) => t.kind === 'search' && failed(t)).length,
+    toolSteps,
+    artifactsCount: msg.artifacts?.length ?? 0,
+    executionPath: msg.executionPath?.length ? msg.executionPath.join(' → ') : undefined,
+    routingDegraded: msg.routingDegraded,
     steps: traces.length,
     escalated: Boolean(msg.escalated),
     outputChars: (msg.content ?? '').length,
@@ -118,10 +140,13 @@ export function compareMetrics(a: SideMetrics, b: SideMetrics): MetricRow[] {
     return { id, label, unit, a: va, b: vb, deltaPct, better, note };
   };
   return [
-    row('duration', '耗时', 'ms', a.durationMs, b.durationMs, true, sharedNote),
+    row('firstOutput', '首字延迟', 'ms', a.firstOutputMs, b.firstOutputMs, true),
+    row('duration', '总耗时', 'ms', a.durationMs, b.durationMs, true, sharedNote),
     row('totalTokens', '总 Token', 'tok', a.totalTokens, b.totalTokens, true, sharedNote),
     row('promptTokens', '输入 Token', 'tok', a.promptTokens, b.promptTokens, true),
     row('completionTokens', '输出 Token', 'tok', a.completionTokens, b.completionTokens, true),
+    row('toolSteps', '工具步数', '步', a.toolSteps, b.toolSteps, true),
+    row('artifactsCount', '产出文件', '个', a.artifactsCount, b.artifactsCount, false),
     row('modelCalls', '模型调用', '次', a.modelCalls, b.modelCalls, true),
     row('sqlCalls', 'SQL 查询', '次', a.sqlCalls, b.sqlCalls, false),
     row('sqlErrors', 'SQL 失败', '次', a.sqlErrors, b.sqlErrors, true),

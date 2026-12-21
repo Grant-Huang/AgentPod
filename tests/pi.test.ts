@@ -8,8 +8,8 @@ import http from 'node:http';
 import { after, before, describe, it } from 'node:test';
 import type { StreamEvent } from '../src/shared/types.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
-import { buildModelConfig, PiRunner } from '../server/exec/piRunner.ts';
-import { TaskManager } from '../server/exec/tasks.ts';
+import { buildModelConfig, getPiRuntimeStatus, PiRunner } from '../server/exec/piRunner.ts';
+import { defaultBudget, TaskManager } from '../server/exec/tasks.ts';
 
 const sdkInstalled = (() => {
   try {
@@ -31,6 +31,29 @@ describe('buildModelConfig', () => {
     assert.equal(c.piProvider, 'agentpod');
     assert.equal(p.baseUrl, 'http://127.0.0.1:1/v1');
     assert.equal(p.api, 'openai-completions');
+  });
+});
+
+describe('Pi 运行环境状态与预算覆盖', () => {
+  it('getPiRuntimeStatus 返回结构完整的只读状态', () => {
+    const s = getPiRuntimeStatus();
+    assert.equal(typeof s.available, 'boolean');
+    assert.ok(s.sandboxMode === 'docker' || s.sandboxMode === 'tempdir');
+    assert.ok(s.dockerNetwork === 'none' || s.dockerNetwork === 'bridge');
+    assert.equal(typeof s.enableHostBash, 'boolean');
+  });
+  it('defaultBudget 支持用户配置覆盖并执行安全边界裁剪', () => {
+    const b = defaultBudget('pi', 4, {
+      thinkingLevel: 'low',
+      maxSteps: 999,
+      maxTokens: 100,
+      timeoutMinutes: 200,
+      maxRetries: 2,
+      compactionEnabled: true,
+    });
+    assert.equal(b.maxSteps, 100);
+    assert.equal(b.maxTokens, 10_000);
+    assert.equal(b.timeoutMs, 120 * 60_000);
   });
 });
 

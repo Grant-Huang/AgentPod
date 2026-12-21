@@ -19,7 +19,7 @@ import { recordStage } from '../observability.ts';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import type { ModelEndpointConfig, TokenUsage } from '../../src/shared/types.ts';
+import type { ModelEndpointConfig, PiRuntimeStatus, TokenUsage } from '../../src/shared/types.ts';
 import { PROVIDER_CATALOG, resolveEndpointApiKey, resolveEndpointBaseUrl, resolveKeyValue } from '../gateway.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { confinementExtension } from './confine.ts';
@@ -111,7 +111,11 @@ export class PiRunner implements AgentRunner {
   }
 
   /** 把统一等级映射到 Pi 的 off/low/medium/high（max 并入 high） */
-  private piThinkingLevel(endpoint: ModelEndpointConfig): 'off' | 'low' | 'medium' | 'high' {
+  private piThinkingLevel(
+    endpoint: ModelEndpointConfig,
+    override?: 'auto' | 'off' | 'low' | 'medium' | 'high'
+  ): 'off' | 'low' | 'medium' | 'high' {
+    if (override && override !== 'auto') return override;
     const r = resolveThinking(endpoint, 'escalation');
     if (!r.known || !r.applied) return this.thinkingLevel;
     return r.applied === 'max' ? 'high' : r.applied;
@@ -146,9 +150,11 @@ export class PiRunner implements AgentRunner {
       if (!model) throw new Error(`Pi 找不到模型 ${piProvider}/${endpoint.modelId}`);
 
       // ── 不加载任何外部资源；仅注入「工作目录约束」内联扩展 ──
+      const piCfg = input.settings.pi;
+      const maxRetries = Math.max(0, Math.min(5, Math.round(piCfg?.maxRetries ?? 2)));
       const settingsManager = sdk.SettingsManager.inMemory({
-        compaction: { enabled: true },
-        retry: { enabled: true, maxRetries: 2 },
+        compaction: { enabled: piCfg?.compactionEnabled ?? true },
+        retry: { enabled: maxRetries > 0, maxRetries },
       });
       const resourceLoader = new sdk.DefaultResourceLoader({
         cwd: sandbox.cwd,
@@ -159,7 +165,7 @@ export class PiRunner implements AgentRunner {
         noPromptTemplates: true,
         noThemes: true,
         noContextFiles: true,
-        systemPrompt: SYSTEM_PROMPT,
+        systemPrompt: piCfg?.systemPrompt?.trim() || SYSTEM_PROMPT,
         extensionFactories: [confinementExtension(sandbox.cwd) as any],
       });
       await resourceLoader.reload();
@@ -182,7 +188,7 @@ export class PiRunner implements AgentRunner {
         model,
         // 升级档的思考强度（来自模型能力声明）优先；未收录的模型沿用构造参数。
         // 注意：Pi 对 OpenAI 兼容自定义模型当前声明为 reasoning:false，此设置主要对 Gemini(google provider) 生效
-        thinkingLevel: this.piThinkingLevel(endpoint),
+        thinkingLevel: this.piThinkingLevel(endpoint, piCfg?.thinkingLevel),
         modelRuntime,
         resourceLoader,
         tools,
@@ -309,6 +315,28 @@ export class PiRunner implements AgentRunner {
       await sandbox.dispose();
     }
   }
+}
+
+/** 读取服务端 Pi 运行环境只读状态（供配置页面展示） */
+export function getPiRuntimeStatus(): PiRuntimeStatus {
+  const disabledByEnv = process.env.AGENTPOD_PI_ENABLED === '0';
+  let sdkPresent = false;
+  if (!disabledByEnv) {
+    try {
+      import.meta.resolve(PI_PACKAGE);
+      sdkPresent = true;
+    } catch {
+      sdkPresent = false;
+    }
+  }
+  return {
+    available: !disabledByEnv && sdkPresent,
+    disabledByEnv,
+    sandboxMode: process.env.AGENTPOD_PI_SANDBOX === 'docker' ? 'docker' : 'tempdir',
+    enableHostBash: process.env.AGENTPOD_PI_ENABLE_BASH === '1',
+    dockerImage: process.env.AGENTPOD_PI_SANDBOX_IMAGE || 'python:3.12-slim',
+    dockerNetwork: process.env.AGENTPOD_PI_SANDBOX_NETWORK === 'bridge' ? 'bridge' : 'none',
+  };
 }
 
 /** 将 AgentPod 网关端点映射为 Pi 的 provider/models.json 与运行时 API key */

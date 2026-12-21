@@ -39,6 +39,8 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_GATEWAY_SETTINGS,
+  DEFAULT_PI_CONFIG,
+  ROUTING_STRATEGY_LABEL,
   type CognitionSnapshotView,
   type ConflictPolicy,
   type DagNodeSpec,
@@ -46,8 +48,12 @@ import {
   type GatewaySettings,
   type KeyConnectionStatus,
   type ModelEndpointConfig,
+  type PiConfig,
+  type PiRuntimeStatus,
+  type PiThinkingOverride,
   type ProviderId,
   type ProviderStatus,
+  type RoutingStrategy,
   type RuntimeKeyId,
   type ThinkingEffort,
   type SkillDefinition,
@@ -127,6 +133,8 @@ interface UnifiedSettingsModalProps {
   settings: GatewaySettings;
   providers: ProviderStatus[];
   keys: KeyConnectionStatus[];
+  /** 服务端返回的 Pi 运行环境只读状态 */
+  piStatus?: PiRuntimeStatus | null;
   dags: DagWorkflowDefinition[];
   conflictPolicy: ConflictPolicy;
   cognition: CognitionSnapshotView;
@@ -598,6 +606,7 @@ export function UnifiedSettingsModal({
   settings,
   providers,
   keys,
+  piStatus,
   dags,
   conflictPolicy,
   cognition,
@@ -654,6 +663,7 @@ export function UnifiedSettingsModal({
 
   // Collapsible advanced sections (collapsed by default to reduce visual clutter)
   const [showAdvancedGateway, setShowAdvancedGateway] = useState(false);
+  const [showPiSettings, setShowPiSettings] = useState(false);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
 
   // Runtime key drafts (never prefilled with plaintext secrets)
@@ -1636,6 +1646,188 @@ export function UnifiedSettingsModal({
                     </div>
                   </div>
                 )}
+              </div>
+
+              {/* 路由策略与 Pi Agent 关键参数（默认折叠） */}
+              <div className="rounded-lg border border-slate-200 bg-white overflow-hidden" data-testid="pi-settings-card">
+                <button
+                  type="button"
+                  onClick={() => setShowPiSettings((v) => !v)}
+                  className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
+                >
+                  <div className="min-w-0">
+                    <div className="text-xs font-semibold text-slate-900">三、默认路由策略与 Pi Agent 参数</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 tabular-nums">
+                      策略：{ROUTING_STRATEGY_LABEL[draft.routingStrategy ?? 'auto']} · Pi{' '}
+                      {piStatus?.available ? '可用' : piStatus?.disabledByEnv ? '已禁用' : piStatus ? '未安装 SDK' : '状态未知'} · 沙箱{' '}
+                      {piStatus?.sandboxMode === 'docker' ? 'Docker' : '临时目录'} · 步数上限 {(draft.pi ?? DEFAULT_PI_CONFIG).maxSteps}
+                    </div>
+                  </div>
+                  {showPiSettings ? (
+                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.5} />
+                  ) : (
+                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" strokeWidth={1.5} />
+                  )}
+                </button>
+
+                {showPiSettings && (() => {
+                  const piCfg: PiConfig = { ...DEFAULT_PI_CONFIG, ...(draft.pi || {}) };
+                  const updatePi = (patch: Partial<PiConfig>) =>
+                    applyGatewaySettings((d) => ({ ...d, pi: { ...DEFAULT_PI_CONFIG, ...(d.pi || {}), ...patch } }));
+                  return (
+                    <div className="border-t border-slate-100 p-4 space-y-4">
+                      {/* 默认路由策略 */}
+                      <div className="space-y-1.5">
+                        <label className="block text-xs font-medium text-slate-800">默认执行路由策略</label>
+                        <select
+                          value={draft.routingStrategy ?? 'auto'}
+                          onChange={(e) =>
+                            applyGatewaySettings((d) => ({ ...d, routingStrategy: e.target.value as RoutingStrategy }))
+                          }
+                          data-testid="routing-strategy-select"
+                          className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                        >
+                          {(Object.keys(ROUTING_STRATEGY_LABEL) as RoutingStrategy[]).map((s) => (
+                            <option key={s} value={s}>
+                              {ROUTING_STRATEGY_LABEL[s]}
+                            </option>
+                          ))}
+                        </select>
+                        <p className="text-[11px] text-slate-500">
+                          普通对话默认建议保持「三阶段自动」；在对照实验页可临时为 A/B 两侧分别选择不同策略对比效果。
+                        </p>
+                      </div>
+
+                      {/* 服务端只读运行环境 */}
+                      <div className="rounded-md border border-slate-200 bg-slate-50 px-3 py-2.5 text-[11px] text-slate-700 space-y-1">
+                        <div className="font-semibold text-slate-800">服务端 Pi 运行环境（只读，由环境变量控制以保障安全）</div>
+                        <div className="flex flex-wrap gap-x-4 gap-y-1 tabular-nums">
+                          <span>
+                            SDK 状态：
+                            <strong className={piStatus?.available ? 'text-emerald-700' : 'text-amber-700'}>
+                              {piStatus?.available
+                                ? '可用'
+                                : piStatus?.disabledByEnv
+                                  ? '已禁用（AGENTPOD_PI_ENABLED=0）'
+                                  : piStatus
+                                    ? '未安装 @earendil-works/pi-coding-agent'
+                                    : '未获取'}
+                            </strong>
+                          </span>
+                          <span>
+                            沙箱模式：<strong>{piStatus?.sandboxMode === 'docker' ? `Docker（${piStatus.dockerImage}，网络 ${piStatus.dockerNetwork}）` : '宿主临时目录（无容器隔离）'}</strong>
+                          </span>
+                          <span>
+                            宿主机 bash：<strong className={piStatus?.enableHostBash ? 'text-amber-700' : 'text-slate-700'}>{piStatus?.enableHostBash ? '已开启（注意安全）' : '已关闭'}</strong>
+                          </span>
+                        </div>
+                      </div>
+
+                      {/* Pi 关键运行参数 */}
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        <label className="space-y-1 text-xs">
+                          <span className="font-medium text-slate-700">思考强度（Thinking Level）</span>
+                          <select
+                            value={piCfg.thinkingLevel}
+                            onChange={(e) => updatePi({ thinkingLevel: e.target.value as PiThinkingOverride })}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2 py-1.5 text-xs text-slate-900"
+                          >
+                            <option value="auto">跟随重推理档模型声明</option>
+                            <option value="off">关闭（off）</option>
+                            <option value="low">低（low）</option>
+                            <option value="medium">中（medium）</option>
+                            <option value="high">高（high）</option>
+                          </select>
+                          <span className="block text-[11px] text-slate-500">
+                            注意：当前非 Gemini 的 OpenAI 兼容模型声明为 reasoning:false，该项主要对 Gemini 生效。
+                          </span>
+                        </label>
+
+                        <label className="space-y-1 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium text-slate-700">工具步数上限</span>
+                            <span className="font-mono tabular-nums font-semibold text-slate-900">{piCfg.maxSteps} 步</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={5}
+                            max={100}
+                            step={5}
+                            value={piCfg.maxSteps}
+                            onChange={(e) => updatePi({ maxSteps: Number(e.target.value) })}
+                            className="w-full accent-blue-600"
+                          />
+                        </label>
+
+                        <label className="space-y-1 text-xs">
+                          <span className="font-medium text-slate-700">Token 预算上限</span>
+                          <input
+                            type="number"
+                            min={10000}
+                            max={5000000}
+                            step={10000}
+                            value={piCfg.maxTokens}
+                            onChange={(e) => updatePi({ maxTokens: Math.max(10000, Math.min(5000000, Number(e.target.value) || 500000)) })}
+                            className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-900 tabular-nums"
+                          />
+                        </label>
+
+                        <label className="space-y-1 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium text-slate-700">总超时上限</span>
+                            <span className="font-mono tabular-nums font-semibold text-slate-900">{piCfg.timeoutMinutes} 分钟</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1}
+                            max={120}
+                            step={1}
+                            value={piCfg.timeoutMinutes}
+                            onChange={(e) => updatePi({ timeoutMinutes: Number(e.target.value) })}
+                            className="w-full accent-blue-600"
+                          />
+                        </label>
+
+                        <label className="space-y-1 text-xs">
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium text-slate-700">网关错误重试次数</span>
+                            <span className="font-mono tabular-nums font-semibold text-slate-900">{piCfg.maxRetries} 次</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={0}
+                            max={5}
+                            step={1}
+                            value={piCfg.maxRetries}
+                            onChange={(e) => updatePi({ maxRetries: Number(e.target.value) })}
+                            className="w-full accent-blue-600"
+                          />
+                        </label>
+
+                        <label className="flex items-center gap-2 text-xs text-slate-800 cursor-pointer pt-4">
+                          <input
+                            type="checkbox"
+                            checked={piCfg.compactionEnabled}
+                            onChange={(e) => updatePi({ compactionEnabled: e.target.checked })}
+                            className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                          />
+                          <span>启用上下文自动压缩（compaction）</span>
+                        </label>
+                      </div>
+
+                      <label className="block space-y-1 text-xs">
+                        <span className="font-medium text-slate-700">Pi 系统提示词覆盖（可选，留空使用默认）</span>
+                        <textarea
+                          rows={3}
+                          value={piCfg.systemPrompt ?? ''}
+                          onChange={(e) => updatePi({ systemPrompt: e.target.value })}
+                          placeholder="留空时使用内置规则：仅在工作目录内读写、先规划再分步执行并验证、中文汇报。"
+                          className="w-full resize-y rounded-md border border-slate-300 bg-white px-2.5 py-2 text-xs text-slate-900"
+                        />
+                      </label>
+                    </div>
+                  );
+                })()}
               </div>
             </div>
           )}

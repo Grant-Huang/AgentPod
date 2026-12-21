@@ -11,6 +11,7 @@ import {
   defaultVariantValue,
   draftToSpec,
   EXPERIMENT_VARIABLES,
+  experimentWarnings,
   makeDraft,
   describeExperiment,
   diffAreas,
@@ -198,7 +199,21 @@ describe('配置草稿（界面用）', () => {
   });
 
   it('变量选项覆盖全部对照变量', () => {
-    assert.deepEqual(EXPERIMENT_VARIABLES.map((v) => v.id), ['model', 'thinking', 'skill', 'dag', 'prompt', 'whole']);
+    assert.deepEqual(EXPERIMENT_VARIABLES.map((v) => v.id), ['model', 'routing', 'thinking', 'skill', 'dag', 'prompt', 'whole']);
+  });
+
+  it('路由策略对比：允许同时换模型（不阻断），但给出提示且标为不可单变量归因', () => {
+    const s = spec(
+      { variable: 'routing', strategy: 'auto' },
+      { variable: 'routing', strategy: 'pi_only', escalation: ep('other-big') }
+    );
+    assert.deepEqual(validateExperiment(s), { ok: true });
+    assert.equal(toJudgeExperiment(s).attributable, false);
+    const warnings = experimentWarnings(s, false);
+    assert.ok(warnings.some((w) => /模型或思考强度不同/.test(w)));
+    assert.ok(warnings.some((w) => /降级为 Native/.test(w)));
+    const pure = spec({ variable: 'routing', strategy: 'auto' }, { variable: 'routing', strategy: 'direct_then_pi' });
+    assert.equal(toJudgeExperiment(pure).attributable, true);
   });
 
   it('评测材料：以实际使用的模型为准，开关来自该侧设置', () => {
