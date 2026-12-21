@@ -1,0 +1,19 @@
+At 06:40 on 7 April, Mira opened the pilot record TR-601. The northern workshop had reported three rejected crates, yet the loading log showed only two. She paused the transfer and asked the warehouse to preserve both versions. No material was released.
+
+The first discrepancy came from a handheld scanner. It had stored the barcode during an outage and uploaded the record after the next shift began. Sorting by receipt time placed the same crate in two shifts. The team agreed to retain both timestamps and count distinct crate identifiers.
+
+Inspection records require a different rule. A rejected part can reappear after rework, with a new inspection number but the original serial number. Counting accepted inspections makes first-pass yield look higher. The team froze the first valid result for every serial number before calculating the ratio.
+
+An operator asked whether a blank pressure reading meant zero. The instrument had been disconnected for maintenance. The blank therefore meant unknown, not zero. The shift lead requested an additional column for the reason a value was missing.
+
+At station QC-08 the reference block measured 24.98 mm. A repeat measurement was taken with a second gauge, but the room temperature had changed. The engineer refused to infer a tooling defect from this pair alone. A controlled comparison would be needed.
+
+By Wednesday the purchasing team had located the replacement seals. Delivery was possible within 48 hours provided the order was confirmed before noon. This was a conditional estimate, not a confirmed arrival date. The planner kept the original due date in the customer report.
+
+The afternoon trial changed one setting at a time. The team recorded the lot, operator and fixture for each observation. The trial was too small to justify a permanent process change, so the old settings were restored before the next batch.
+
+An audit found that two labels shared a print template but referred to different revisions. A matching description did not prove that the products were interchangeable. The engineers added a revision check to the handover list and retained photographs of both labels.
+
+The review panel asked for an independent assessment. Each reviewer received the original measurements without the authors’ recommendations. Only after recording a decision could the reviewer see the proposed explanation. Disagreement was documented rather than averaged away.
+
+On Friday, Mira closed the investigation under reference END-907. The crates must remain on hold until both the quality lead and the warehouse supervisor sign the release. A successful retest alone does not authorize shipment.

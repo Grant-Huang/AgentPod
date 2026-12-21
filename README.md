@@ -1,5 +1,7 @@
 # AgentPod · 多模态智能体工作台 (SheetFlow A2UI)
 
+[普通会话集成测试要求与部署 Agent 操作步骤](docs/CHAT_DEPLOYMENT_TESTS.md) · [84 例机器预期](datasets/chat/cases.json) · [模拟附件](datasets/chat/files/)
+
 长文讲稿在大纲截断时可使用本地分章计划。Pi 处理普通长附件转 HTML 或 Markdown 时最多取材三轮，A/B 评测按轮显示累计 Token。
 
 Direct 支持缺项澄清、固定任务、工作流与自主探索分流。direct_plus 对部分复合请求额外判断。详见[路由决策与 A/B 回放](docs/DIRECT_FIRST_ARCHITECTURE.md)。

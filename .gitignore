@@ -32,3 +32,6 @@ deploy.sh
 deploy-local.patch
 .agentpod_component_drafts.json*
 .agentpod_watch.json*
+
+# Deployment chat evaluation results (local)
+/chat-eval-*.json
