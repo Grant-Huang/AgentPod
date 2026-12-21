@@ -1,3 +1,4 @@
+import { sumUsage } from '../../src/shared/tokenUsage.ts';
 /**
  * M1 · Node 2：分片事实与信号抽取（每片独立，可并发）。
  *
@@ -49,11 +50,7 @@ export function withBatchReasoning(
 /** 两次调用的用量相加（重试时把第一次也算进去，Token 统计才如实） */
 function addUsage(a?: TokenUsage, b?: TokenUsage): TokenUsage | undefined {
   if (!a || !b) return a ?? b;
-  return {
-    promptTokens: a.promptTokens + b.promptTokens,
-    completionTokens: a.completionTokens + b.completionTokens,
-    totalTokens: a.totalTokens + b.totalTokens,
-  };
+  return sumUsage(a,b);
 }
 
 /** 比较引文时忽略的字符：空白与常见中英文标点 */

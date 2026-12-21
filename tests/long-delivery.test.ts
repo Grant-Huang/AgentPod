@@ -1,3 +1,5 @@
+import { getStoredArtifact } from '../server/artifacts.ts';
+import { buildAck } from '../server/exec/router.ts';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { it } from 'node:test';
@@ -58,8 +60,10 @@ it('交付格式优先于材料、历史、表格与图示，排除否定和概�
   assert.equal(deliveryPhase(90, 100), 'finish');
 });
 
-for (const tier of ['native', 'pi'] as const)
-  it(tier + ' 4400 行讨论交付 HTML', async (t) => {
+for (const mode of ['native', 'single', 'pi', 'resume'] as const)
+  it(mode + ' 4400 行讨论交付 HTML', async (t) => {
+    const tier = mode === 'pi' ? 'pi' : 'native';
+    const chaptered = mode === 'native' || mode === 'resume';
     const doc = createManualDocumentContext(
       title,
       Array.from({ length: 4400 }, (_, i) =>
@@ -74,6 +78,34 @@ for (const tier of ['native', 'pi'] as const)
       const n = requests.push(body);
       const tokens = tier === 'pi' && n <= 3 ? 94000 : tier === 'native' && n === 1 ? 45000 : 30;
       const usage = { prompt_tokens: tokens - 10, completion_tokens: 10, total_tokens: tokens };
+      if (chaptered) {
+        const data =
+          n === 1
+            ? {
+                title: '评审讨论',
+                outline: [
+                  { heading: '偏见', line: 1 },
+                  { heading: '资产', line: 4400 },
+                ],
+              }
+            : mode === 'resume' && n === 3
+              ? {}
+              : {
+                  paragraphs: ['第' + n + '次独立正文<script>'],
+                  flow: ['提出', '验证'],
+                  takeaway: '结论' + n,
+                };
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            choices: [
+              { message: { role: 'assistant', content: JSON.stringify(data) }, finish_reason: 'stop' },
+            ],
+            usage: { ...usage, prompt_tokens_details: { cached_tokens: 5, cache_write_tokens: 2 } },
+          }),
+        );
+        return;
+      }
       const tool =
         tier === 'native'
           ? n <= 2
@@ -82,7 +114,13 @@ for (const tier of ['native', 'pi'] as const)
           : n <= 3
             ? ['read', { path: 'inputs/' + title + '.md', offset: 1 + (n - 1) * 800, limit: 800 }]
             : n === 4
-              ? ['write', { path: '讲稿.html', content }]
+              ? [
+                  'write',
+                  {
+                    path: '讲稿.html',
+                    content: content.replace('</body>', '超长正文'.repeat(1000) + '</body>'),
+                  },
+                ]
               : n === 5
                 ? ['edit', { path: '缺失.html', oldText: 'a', newText: 'b' }]
                 : undefined;
@@ -123,7 +161,12 @@ for (const tier of ['native', 'pi'] as const)
       modelId: 'scripted',
       baseUrl: 'http://127.0.0.1:' + (server.address() as any).port + '/v1',
     };
-    const settings = { ...DEFAULT_GATEWAY_SETTINGS, lightweight: endpoint, agent: endpoint, escalation: endpoint };
+    const settings = {
+      ...DEFAULT_GATEWAY_SETTINGS,
+      lightweight: endpoint,
+      agent: endpoint,
+      escalation: endpoint,
+    };
     const manager = new TaskManager({
       file: null,
       getRunner: () => (tier === 'native' ? new NativeRunner() : new PiRunner()),
@@ -134,9 +177,21 @@ for (const tier of ['native', 'pi'] as const)
       messageId: 'doc',
       tier,
       prompt,
-      input: { prompt, settings, docIds: [doc.docId], history: [] },
+      input: {
+        prompt: mode === 'single' ? prompt + '，一次生成' : prompt,
+        settings,
+        docIds: [doc.docId],
+        history: [],
+      },
     });
     await manager.follow(task.taskId, { emit: (e) => events.push(e.event) });
+    if (mode === 'resume') {
+      assert.equal(task.state, 'failed');
+      assert.match(task.error || '', /正文为空/);
+      const afterSeq = task.lastEventSeq;
+      manager.retry(task.taskId);
+      await manager.follow(task.taskId, { afterSeq, emit: (e) => events.push(e.event) });
+    }
     assert.equal(task.state, 'completed', task.error);
     assert.ok(events.some((e) => e.type === 'route' && e.intent === 'artifact_creation'));
     assert.deepEqual(
@@ -146,7 +201,22 @@ for (const tier of ['native', 'pi'] as const)
     const first = JSON.stringify(requests[0].messages);
     assert.match(first, /评审偏见/);
     assert.ok(first.includes('知识资产终章'), '尾部材料未覆盖');
-    if (tier === 'native') {
+    if (chaptered) {
+      assert.equal(requests.length, mode === 'resume' ? 4 : 3);
+      const artifact = events.find((e) => e.type === 'artifact');
+      assert.ok(artifact?.type === 'artifact');
+      const raw = getStoredArtifact(artifact.artifact.artifactId)!.buffer.toString();
+      assert.match(raw, /第2次独立正文/);
+      assert.match(raw, /&lt;script&gt;/);
+      assert.match(raw, /<ol>/);
+      assert.ok(!JSON.stringify(requests.at(-1).messages).includes('第2次独立正文'));
+      const last = events.filter((e) => e.type === 'task_update').at(-1);
+      assert.equal(last?.usage?.cacheReadTokens, requests.length * 5);
+      assert.equal(last?.usage?.cacheWriteTokens, requests.length * 2);
+      assert.equal(last?.usage?.totalTokens, task.tokens);
+      assert.equal(last?.usage?.completionTokens, 10 * requests.length);
+    }
+    if (mode === 'single') {
       assert.equal(requests.length, 2);
       assert.deepEqual(
         requests[1].tools.map((t: any) => t.function.name),
@@ -155,8 +225,21 @@ for (const tier of ['native', 'pi'] as const)
     }
     if (tier === 'pi') {
       assert.equal(requests.length, 6);
-      assert.ok(events.some(e => e.type === 'step_done' && e.ok === false && e.detail?.includes('工具 edit 返回错误 · ')));
-      assert.ok(events.some(e => e.type === 'step_done' && e.detail?.includes('缓存读取') && e.detail.includes('本次累计')));
+      const usage = events.find((e) => e.type === 'done')?.usage;
+      assert.equal(usage?.totalTokens, task.tokens);
+      assert.equal(usage?.completionTokens, 60);
+      assert.ok(!JSON.stringify(requests[4].messages).includes('超长正文'.repeat(10)));
+      assert.ok(!requests[0].tools.some((t: any) => ['bash', 'ls', 'find'].includes(t.function.name)));
+      assert.ok(
+        events.some(
+          (e) => e.type === 'step_done' && e.ok === false && e.detail?.includes('工具 edit 返回错误 · '),
+        ),
+      );
+      assert.ok(
+        events.some(
+          (e) => e.type === 'step_done' && e.detail?.includes('缓存读取') && e.detail.includes('本次累计'),
+        ),
+      );
       assert.ok(task.tokens > 275000);
       assert.ok(JSON.stringify(requests[3].messages).includes('准备预算已用完'));
       const results = JSON.stringify(requests[3].messages.filter((m: any) => m.role === 'tool'));
@@ -225,8 +308,14 @@ it('高级设置使用秒，越界值回退，预算总量不变', async () => {
   assert.equal(limitMs('idle', { idle: 900000 }), 60000);
   assert.equal(limitMs('first', { first: NaN }), 120000);
   assert.equal(defaultBudget('native', 4, undefined, { native: 90 }).timeoutMs, 90000);
-  assert.equal(defaultBudget('pi', 4, { timeoutMinutes: 5 } as import('../src/shared/types.ts').PiConfig).timeoutMs, 300000);
-  assert.equal(defaultBudget('pi', 4, { timeoutMinutes: 5 } as import('../src/shared/types.ts').PiConfig).maxTokens, 500000);
+  assert.equal(
+    defaultBudget('pi', 4, { timeoutMinutes: 5 } as import('../src/shared/types.ts').PiConfig).timeoutMs,
+    300000,
+  );
+  assert.equal(
+    defaultBudget('pi', 4, { timeoutMinutes: 5 } as import('../src/shared/types.ts').PiConfig).maxTokens,
+    500000,
+  );
 });
 
 it('小模型路由超时后沿用规则，执行请求仍能完成', { timeout: 10000 }, async (t) => {
@@ -273,4 +362,12 @@ it('小模型路由超时后沿用规则，执行请求仍能完成', { timeout:
   );
   assert.ok(events.some((e) => e.type === 'done'));
   assert.equal(calls, 2);
+});
+
+it('Direct 的引导语和执行计划共用分章条件，审批优先', () => {
+  const ctx = { docs: [{ fullText: 'x'.repeat(16000) } as never], tables: 0 };
+  assert.match(buildAck('native', prompt, false, undefined, ctx), /讲稿大纲.*分章.*图示.*HTML/);
+  assert.doesNotMatch(buildAck('pi', prompt, false, undefined, ctx), /分章/);
+  assert.doesNotMatch(buildAck('native', prompt, false, undefined, { ...ctx, maxSteps: 2 }), /分章/);
+  assert.match(buildAck('native', prompt, true, undefined, ctx), /审批/);
 });

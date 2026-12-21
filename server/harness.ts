@@ -1,3 +1,5 @@
+import { writeChapters } from './exec/chapterWriter.ts';
+import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { currentTraceId, traceStage } from './observability.ts';
 import type {
@@ -50,7 +52,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { TaskAbortedError, throwIfAborted } from './exec/abort.ts';
 import { createStreamProgress, describeStreamProgress } from './modelStream.ts';
-import { deliveryPhase, documentBrief, documentOutput } from './exec/documentPlan.ts';
+import { deliveryPhase, documentBrief, documentOutput, writingPlan } from './exec/documentPlan.ts';
 import { isSvgDesignRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
@@ -1256,9 +1258,7 @@ export async function runHarnessSession(params: {
     usage?: TokenUsage
   ) => {
     if (!usage) return;
-    totalUsage.promptTokens += usage.promptTokens || 0;
-    totalUsage.completionTokens += usage.completionTokens || 0;
-    totalUsage.totalTokens += usage.totalTokens || 0;
+    Object.assign(totalUsage, sumUsage(totalUsage, usage));
     const key = `${endpoint.provider}:${endpoint.modelId}:${tier}`;
     const existing = breakdownMap.get(key) || {
       provider: endpoint.provider,
@@ -1269,9 +1269,7 @@ export async function runHarnessSession(params: {
       totalTokens: 0,
       calls: 0,
     };
-    existing.promptTokens += usage.promptTokens || 0;
-    existing.completionTokens += usage.completionTokens || 0;
-    existing.totalTokens += usage.totalTokens || 0;
+    Object.assign(existing, sumUsage(existing, usage));
     existing.calls += 1;
     breakdownMap.set(key, existing);
   };
@@ -1370,6 +1368,23 @@ export async function runHarnessSession(params: {
     soulTokensEst: cognitiveBlocks.stats.soulTokensEst,
     tasteRulesCount: cognitiveBlocks.stats.tasteRulesCount,
   });
+
+  const plan = writingPlan(prompt, docs, tables.length, settings.maxSteps);
+  if (plan && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
+      !isWriteBlockedInCompare('create_artifact')) {
+    const steps = await writeChapters({
+      plan, prompt, docs, settings, emit, signal, draft: checkpoint?.draft, save: params.saveDraft,
+      context: [cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
+        enterpriseAssets === 'none' ? '' : params.rollingSummary,
+        ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
+      remaining: () => (params.tokenLimit ?? 80000) - totalUsage.totalTokens,
+      record: u => recordUsage(activeEndpoint, activeTier, u),
+    });
+    emit({type:'done', totalSteps:steps, sqlExecutions:0, escalated:false, activeProvider:activeEndpoint.provider,
+      activeModel:activeEndpoint.modelId, usage:totalUsage.totalTokens ? totalUsage : undefined,
+      usageBreakdown:Array.from(breakdownMap.values())});
+    return;
+  }
 
   // Execute multi-stage DAG state machine directly if matched（A/B 对照关闭 DAG 时跳过）
   const matchedDag = skipDag || routeDecision.workflow !== 'custom_skill' ? null : matchDagForPrompt(prompt, tables, docs);

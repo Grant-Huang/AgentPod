@@ -1,3 +1,4 @@
+import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { traceStage } from './observability.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import fs from 'fs';
@@ -1146,9 +1147,7 @@ export async function executeDagWorkflow(params: {
     usage?: TokenUsage
   ) => {
     if (!usage) return;
-    totalUsage.promptTokens += usage.promptTokens || 0;
-    totalUsage.completionTokens += usage.completionTokens || 0;
-    totalUsage.totalTokens += usage.totalTokens || 0;
+    Object.assign(totalUsage, sumUsage(totalUsage, usage));
     const key = `${endpoint.provider}:${endpoint.modelId}:${tier}`;
     const existing = breakdownMap.get(key) || {
       provider: endpoint.provider,
@@ -1159,9 +1158,7 @@ export async function executeDagWorkflow(params: {
       totalTokens: 0,
       calls: 0,
     };
-    existing.promptTokens += usage.promptTokens || 0;
-    existing.completionTokens += usage.completionTokens || 0;
-    existing.totalTokens += usage.totalTokens || 0;
+    Object.assign(existing, sumUsage(existing, usage));
     existing.calls += 1;
     breakdownMap.set(key, existing);
   };

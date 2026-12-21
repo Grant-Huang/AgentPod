@@ -1,3 +1,5 @@
+import { documentContext } from './piContext.ts';
+import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { deliveryPhase, documentBrief, documentOutput } from './documentPlan.ts';
 import { recordStage } from '../observability.ts';
@@ -172,30 +174,9 @@ export class PiRunner implements AgentRunner {
         source += '\n断点草稿在 .inputs/draft.txt。请在根目录续写成完整文件。草稿结尾如下\n' + checkpoint.draft.slice(-1800);
       }
       const phase = () => deliveryPhase(task.tokens - (input.attemptStartTokens ?? 0), task.budget.maxTokens);
-      const documentExtension = (pi: any) => {
-        pi.on('tool_call', (ev: any) => {
-          if (phase() !== 'prepare' && !['write', 'edit'].includes(ev.toolName)) {
-            return { block: true, reason: '准备预算已用完。请立即写入成果并说明资料缺口。' };
-          }
-        });
-        pi.on('context', ({ messages }: any) => {
-          let remaining = phase() === 'finish' ? 1200 : 6000;
-          const compact = [...messages].reverse().map(m => {
-            if (m.role !== 'toolResult' || !['read', 'grep', 'find', 'ls'].includes(m.toolName)) return m;
-            const original = m.content.map((c: any) => c.text || '').join('\n');
-            const excerpt = original.slice(0, remaining);
-            remaining -= excerpt.length;
-            const note = excerpt.length < original.length ? '（较早资料已压缩，请使用摘录）' : '';
-            return { ...m, content: [{type: 'text', text: excerpt + note}] };
-          }).reverse();
-          const last = compact.at(-1);
-          if (phase() !== 'prepare' && last?.role === 'toolResult') {
-            const text = phase() === 'finish' ? '立即收尾并结束。' : '现在写入文件，不再搜集资料。';
-            compact[compact.length - 1] = { ...last, content: [...last.content, {type: 'text', text}] };
-          }
-          return { messages: compact };
-        });
-      };
+      const fileTask = docs.length > 0 && (output === 'html' || output === 'markdown') && !input.workbookId &&
+        !/(编程|代码|运行|测试|脚本|python|bash|安装|构建)/i.test(input.prompt);
+      const documentExtension = documentContext(() => longDelivery ? phase() : 'prepare', docs.length > 0);
       const resourceLoader = new sdk.DefaultResourceLoader({
         cwd: sandbox.cwd,
         agentDir,
@@ -206,19 +187,19 @@ export class PiRunner implements AgentRunner {
         noThemes: true,
         noContextFiles: true,
         systemPrompt: piCfg?.systemPrompt?.trim() || SYSTEM_PROMPT,
-        extensionFactories: [confinementExtension(sandbox.cwd) as any, ...(longDelivery ? [documentExtension] : [])],
+        extensionFactories: [confinementExtension(sandbox.cwd) as any, documentExtension],
       });
       await resourceLoader.reload();
 
       // 工具集：文件类工具 + （沙箱 bash | 显式开启的宿主 bash）
-      const tools = ['read', 'grep', 'find', 'ls', 'edit', 'write'];
+      const tools = fileTask ? ['read','grep','edit','write'] : ['read', 'grep', 'find', 'ls', 'edit', 'write'];
       const customTools: any[] = [];
       let bashMode: 'sandbox' | 'host' | 'off' = 'off';
-      if (sandbox.bashOperations) {
+      if (!fileTask && sandbox.bashOperations) {
         bashMode = 'sandbox';
         customTools.push(sdk.createBashToolDefinition(sandbox.cwd, { operations: sandbox.bashOperations }));
         tools.push('bash');
-      } else if (this.enableBash) {
+      } else if (!fileTask && this.enableBash) {
         bashMode = 'host';
         tools.push('bash');
       }
@@ -259,6 +240,7 @@ export class PiRunner implements AgentRunner {
         durationMs: 0,
       });
 
+      let aggregate: TokenUsage | undefined;
       let round = 0;
       let modelTrace = '';
       let modelStartedAt: number | undefined;
@@ -317,14 +299,18 @@ export class PiRunner implements AgentRunner {
             // 每条 assistant 消息的用量记入任务 Token 计量（TaskManager 据此执行 Token 预算）
             const u = ev.message.usage;
             const usage: TokenUsage = {
+              newInputTokens: u.input,
+              cacheReadTokens: u.cacheRead,
+              cacheWriteTokens: u.cacheWrite,
               promptTokens: (u.input || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0),
               completionTokens: u.output || 0,
               totalTokens: u.totalTokens || (u.input || 0) + (u.output || 0) + (u.cacheRead || 0) + (u.cacheWrite || 0),
             };
+            if (usage.totalTokens) aggregate = sumUsage(aggregate, usage);
             const failed = ['error','aborted'].includes(ev.message.stopReason);
             emit({ type: 'step_done', traceId: modelTrace, ok: !failed, usage,
-              detail: (failed ? '模型调用失败 · ' : '') + '输入 ' + usage.promptTokens + ' · 输出 ' + usage.completionTokens
-                + ' · 缓存读取 ' + (u.cacheRead || 0) + ' · 缓存写入 ' + (u.cacheWrite || 0),
+              detail: (failed ? '模型调用失败 · ' : '') + '新增输入 ' + (usage.newInputTokens ?? '—') + ' · 输出 ' + usage.completionTokens
+                + ' · 缓存读取 ' + (u.cacheRead ?? '—') + ' · 缓存写入 ' + (u.cacheWrite ?? '—'),
               durationMs: modelStartedAt === undefined ? 0 : performance.now() - modelStartedAt });
             modelStartedAt = undefined;
           }
@@ -383,6 +369,8 @@ export class PiRunner implements AgentRunner {
       }
       emit({
         type: 'done',
+        usage: aggregate,
+        usageBreakdown: aggregate ? [{...aggregate, provider:endpoint.provider, modelId:endpoint.modelId, tier:'escalation', calls:round}] : undefined,
         totalSteps: step,
         sqlExecutions: 0,
         escalated: true,

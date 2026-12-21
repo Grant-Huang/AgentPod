@@ -1,3 +1,4 @@
+import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import { emptyRouteMetrics, ROUTING_RULE_VERSION, type RoutingRuleId } from '../../src/shared/routingReport.ts';
 import { randomUUID } from 'node:crypto';
 import { collectRouteMetrics, currentTraceId, withTrace } from '../observability.ts';
@@ -102,7 +103,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const existing = taskManager.findByMessage(conversationId, messageId);
     if (existing) {
       emit({ type: 'task_created', task: existing, detached: p.detach });
-      emit(doneEvent(p.settings));
+      emit(doneEvent(p.settings, undefined, 0));
       if (!p.detach) await follow(existing.taskId, p);
       return;
     }
@@ -162,8 +163,8 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       }
     }
 
-    let directUsage: TokenUsage | undefined;
-    let modelCalls = 0;
+    let directUsage: TokenUsage | undefined = compacted.usage;
+    let modelCalls = compacted.usage ? 1 : 0;
     // direct_plus 始终在路径中体现 Direct 确认前台层
     let directAttempted = strategy === 'direct_plus';
     let firstOutputMs: number | undefined;
@@ -208,7 +209,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
         }
         if (d) {
           modelCalls += d.modelCalls;
-          directUsage = d.usage;
+          if (d.usage) directUsage = sumUsage(directUsage, d.usage);
           firstOutputMs = d.firstOutputMs;
           if (d.target === 'complete') {
             const routeMs = Date.now() - t0;
@@ -224,7 +225,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
               firstOutputMs,
               executionPath: ['direct'],
             });
-            emit(doneEvent(p.settings, directUsage));
+            emit(doneEvent(p.settings, directUsage, modelCalls));
             logRoute({
               at: new Date(t0).toISOString(), traceId, conversationId, messageId, target: 'complete', source, reason,
               executionPath: ['direct'], outcome: 'completed', endedAt: new Date().toISOString(),
@@ -262,7 +263,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     }
 
     const needApproval = risk.level === 'write';
-    ack = needApproval || !ack ? buildAck(target, prompt, needApproval, risk.reason) : `${ack}（后台执行中，你可以继续提问）`;
+    ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps}) : `${ack}（后台执行中，你可以继续提问）`;
 
     const routeMs = Date.now() - t0;
     const reason = degradeNote ? `${routed!.reason}；${degradeNote}` : routed!.reason;
@@ -297,6 +298,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     });
 
     const input: ChatInput = {
+      directUsage,
       workbookId: isolated ? undefined : p.workbookId,
       docIds,
       prompt,
@@ -336,7 +338,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     if (task.state === 'awaiting_approval') {
       emit({ type: 'approval_required', taskId: task.taskId, reason: task.approval?.reason || '需要审批' });
     }
-    emit(doneEvent(p.settings, directUsage));
+    emit(doneEvent(p.settings, directUsage, modelCalls));
 
     if (!detached) await follow(task.taskId, p);
   } finally {
@@ -389,7 +391,7 @@ for (const entry of getRouteLog(ROUTE_LOG_LIMIT)) {
   else patchRoute(entry.taskId, { outcome: 'failed', resultCode: 'INTERRUPTED', endedAt: new Date().toISOString() });
 }
 
-function doneEvent(settings: GatewaySettings, usage?: TokenUsage): StreamEvent {
+function doneEvent(settings: GatewaySettings, usage: TokenUsage | undefined, calls: number): StreamEvent {
   return {
     type: 'done',
     totalSteps: 0,
@@ -404,10 +406,8 @@ function doneEvent(settings: GatewaySettings, usage?: TokenUsage): StreamEvent {
             provider: settings.lightweight.provider,
             modelId: settings.lightweight.modelId,
             tier: 'lightweight',
-            promptTokens: usage.promptTokens,
-            completionTokens: usage.completionTokens,
-            totalTokens: usage.totalTokens,
-            calls: 1,
+            ...usage,
+            calls,
           },
         ]
       : undefined,

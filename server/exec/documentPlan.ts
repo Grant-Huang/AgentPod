@@ -79,3 +79,30 @@ export function documentBrief(docs: UploadedDocumentContext[], limit: number) {
     .join('\n\n')
     .slice(0, limit);
 }
+
+export function writingPlan(prompt: string, docs: UploadedDocumentContext[], tables: number, maxSteps = 4) {
+  const output = documentOutput(prompt);
+  if (
+    !output ||
+    output === 'presentation' ||
+    tables ||
+    maxSteps < 3 ||
+    /一次生成|不要分章|无需分章|单次生成|交互应用|计算器|仪表盘|联网|搜索|逐字|原样转换/.test(prompt)
+  )
+    return;
+  if (!Number.isFinite(maxSteps)) return;
+  const explicit = /分章|分节|逐章|先.*大纲.*再|长文|白皮书|深度报告|\d{4,}字/.test(prompt);
+  const substantial =
+    docs.reduce((n, d) => n + d.fullText.length, 0) > 14000 &&
+    /讲稿|讲座|演讲|报告|培训|综述|文章|教材|手册|论文|分享材料/.test(prompt);
+  if (!explicit && !substantial) return;
+  const format = output === 'word' ? 'docx' : output;
+  const maxChapters = Math.min(7, Math.floor(maxSteps) - 1);
+  const words = Number(prompt.match(/(\d{3,5})\s*字/)?.[1]) || 2400;
+  return {
+    format,
+    maxChapters,
+    words,
+    visual: /图文|配图|图示|流程图|插图|可视化|图表/.test(prompt),
+  } as const;
+}
