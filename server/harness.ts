@@ -1407,6 +1407,8 @@ export async function runHarnessSession(params: {
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
         ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
       feedback: params.feedback,
+      // 用户改过的内置技能在分章路径同样生效
+      rules: promptSkills.filter(s => s.overriddenBuiltIn).map(s => s.instructions).join('\n\n'),
       remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - totalUsage.totalTokens,
       record: u => recordUsage(activeEndpoint, activeTier, u),
     });

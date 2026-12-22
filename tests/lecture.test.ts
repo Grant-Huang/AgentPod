@@ -139,7 +139,8 @@ it('篇幅分档：普通报告 6000 字、深入或详细报告 28000 字，写
   assert.deepEqual(pick('写一份详细报告，html格式'), [28000, 3000, 10, 12]);
   assert.deepEqual(pick('写一份8000字的报告，html格式'), [8000, 3000, 3, 5]);
   assert.deepEqual(pick('写一份5万字的报告，html格式'), [28000, 3000, 10, 12]);
-  assert.deepEqual(chapterBudget(plan('写一份深入分析报告，html格式')), { maxTokens: 236000, timeoutMs: 2160000 });
+  // 16000 字符的资料要分 2 段通读，预算和超时随之增加
+  assert.deepEqual(chapterBudget(plan('写一份深入分析报告，html格式')), { maxTokens: 254000, timeoutMs: 2280000 });
   // 大纲不可用时的本地计划也要给足章节，且章名不重复
   assert.ok(writingPlan('写一份深度报告，html格式', [], 0));
 });

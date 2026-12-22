@@ -86,10 +86,21 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
           ).join('\n'),
     );
     const requests: any[] = [];
+    const reads: any[] = [];
     const server = createServer(async (req, res) => {
       let raw = '';
       for await (const c of req) raw += c;
       const body = JSON.parse(raw);
+      // Native 长资料先分段通读：单独记录，不占用下面按序号编排的脚本
+      if (tier === 'native' && JSON.stringify(body.messages).includes('通读下面这一段原文')) {
+        reads.push(body);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: '{"cards":[]}' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30, prompt_tokens_details: { cached_tokens: 5, cache_write_tokens: 2 } },
+        }));
+        return;
+      }
       const index = requests.push(body);
       if (mode === 'network' && index === 4) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -280,7 +291,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
     const first = JSON.stringify(requests[0].messages);
     assert.match(first, /评审偏见/);
     if (lecturePath) assert.match(first, /START-013.*MID-482.*END-776/);
-    else assert.ok(first.includes('知识资产终章'), '尾部材料未覆盖');
+    else assert.ok(JSON.stringify(reads.length ? reads : first).includes('知识资产终章'), '尾部材料未覆盖');
     if (chaptered) {
       if (!lecturePath) assert.equal(requests.length, mode === 'resume' ? 5 : 3);
       const artifact = events.find((e) => e.type === 'artifact');
@@ -303,12 +314,14 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       assert.match(raw, /<ol class="flow">/);
       assert.ok(!JSON.stringify(requests.at(-1).messages).includes('第2次独立正文'));
       const last = events.filter((e) => e.type === 'task_update').at(-1);
-      assert.equal(last?.usage?.cacheReadTokens, requests.length * 5);
-      assert.equal(last?.usage?.cacheWriteTokens, requests.length * 2);
+      // 通读请求同样计入任务用量
+      const calls = requests.length + reads.length;
+      assert.equal(last?.usage?.cacheReadTokens, calls * 5);
+      assert.equal(last?.usage?.cacheWriteTokens, calls * 2);
       assert.equal(last?.usage?.totalTokens, task.tokens);
-      assert.equal(last?.usage?.completionTokens, 10 * requests.length + (mode === 'truncated' ? 1390 : 0));
+      assert.equal(last?.usage?.completionTokens, 10 * calls + (mode === 'truncated' ? 1390 : 0));
       if (mode === 'truncated') {
-        assert.equal(task.tokens, 6224);
+        assert.equal(task.tokens, 6224 + reads.length * 30);
         assert.ok(events.some((e) => e.type === 'step_done' && e.detail?.includes('已使用本地分章计划')));
       }
     }

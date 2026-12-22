@@ -5,7 +5,7 @@
 
 **对照实验断流恢复与模型连接报错**　`src/shared/compareRecovery.ts`、`server/gateway.ts` 的 `connectionError`。回归见 `tests/compare-recovery.test.ts`。已用假模型服务加真实浏览器掐断连接验证，真实部署网络待验收。
 
-**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
+**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。长附件先分段通读提取要点再写大纲，交付前复查引文、清单数量和提问轮次覆盖（`server/exec/sourceFidelity.ts`，测试 `tests/source-fidelity.test.ts`）。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
 
 **普通会话部署验证**　[测试要求、模拟附件与机器预期](CHAT_DEPLOYMENT_TESTS.md) · [回归检查](../tests/chat-dataset.test.ts)。真实部署待验收。
 
