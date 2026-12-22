@@ -107,6 +107,16 @@ flowchart LR
 ### 3.1 解耦模型 ID，仅绑定能力档位
 
 早期实现常见误区是在检索摘要、生成技能或子工作流里硬编码某个模型名称，导致切换厂商后行为分裂。AgentPod 将系统配置抽象为两个逻辑端点（`src/shared/types.ts`）：
+**模型位：设置位置与应用位置**（设置均在「设置 → 模型 → 模型选择与调度」）
+
+| 设置项 | 字段 | 应用位置 | 未指定时 |
+| :--- | :--- | :--- | :--- |
+| 一、日常默认模型 | `lightweight` | 意图路由、Direct、会话压缩与标题、联网摘要、记忆提炼、会议抽取、工作流轻量节点 | 必填 |
+| 二、Native 执行模型 | `native` | Native 工具循环起步与分章写作（`server/harness.ts`、`server/exec/chapterWriter.ts`） | `lightweight` |
+| 三、复杂任务模型 | `escalation` | Native 熔断升级、桌面设计、会议归并与成稿、工作流强模型节点、Pi 缺席时的 Native 兜底 | 必填 |
+| 四、Agent 执行模型 | `agent` | Pi 任务（`server/exec/piRunner.ts`） | `escalation` |
+| 五、评审模型 | `judge` | A/B 评审（单个实验内可临时覆盖） | `escalation` |
+
 - `settings.native`（可选）：**Native 执行模型** —— Native 工具循环的起步模型与分章写作；缺省沿用 `lightweight`，档位仍记为 `lightweight`（思考默认关闭，可在设置里单独调整）。意图路由、Direct、联网摘要与 DAG 节点不使用它；熔断后仍升级到 `escalation`，升级模型不可用时回退到它。A/B 对照以模型或思考强度为变量时忽略它。
 - `settings.lightweight`：**轻量快速档** —— 用于路由分类、会话标题总结、Tavily 搜索结果摘要、普通问答、SQL 探索、DAG 编译、`Planner` / `SectionWriter` / `Researcher` / `Synthesizer`。
 - `settings.escalation`：**强推理升级档** —— 用于 Pi Agent 任务、熔断接管、技能自主设计试跑、`Verifier`（事实交叉核验/红军批判）、`Reviewer`（统稿去重与终审）。
@@ -135,7 +145,7 @@ flowchart LR
 ### 3.3 密钥分离与本地安全边界
 
 - **`GEMINI_API_KEY` / `CUSTOM_LLM_API_KEY` 只读边界**：严格从服务端环境变量读取（AI Studio 平台在 **Settings > Secrets** 注入），前端不提供任何输入或修改表单，防止密钥泄露。
-- **外部与检索密钥热配置**：`TAVILY_API_KEY`、`GROQ_API_KEY`、`NVIDIA_API_KEY`、`ZHIPU_API_KEY`（智谱 Coding Plan）、`DEEPSEEK_API_KEY`、`MINIMAX_API_KEY`（MiniMax 大陆版）支持环境变量与设置面板双源读取（写入 `.agentpod_runtime_keys.json`），「模型网关」页签内直接嵌入跳转到「密钥与连接」页签的入口。
+- **外部与检索密钥热配置**：`TAVILY_API_KEY`、`GROQ_API_KEY`、`NVIDIA_API_KEY`、`ZHIPU_API_KEY`（智谱 Coding Plan）、`DEEPSEEK_API_KEY`、`MINIMAX_API_KEY`（MiniMax 大陆版）支持环境变量与设置面板双源读取（写入 `.agentpod_runtime_keys.json`），「设置 → 模型 → 模型选择与调度」内直接嵌入跳转到「密钥与连接」页签的入口。
 
 ### 3.3.1 OpenAI 兼容端点的适配约定
 
@@ -191,7 +201,7 @@ flowchart LR
 - **技能与工作流元工具**：`install_skill`、`import_skills_sh`、`update_skill`、`create_dag`、`update_dag`
 - **认知与记忆**：`save_memory`、`propose_soul_update`
 
-所有工具均可在「设置 > 工具中心」动态开关启用状态，或在线修改**显示名称、功能描述、参数摘要与测试提示词**，覆盖结果持久化至 `.agentpod_custom_tools.json`；内置工具随时支持一键还原默认值。
+所有工具均可在「设置 → 路由与执行 → 权限」动态开关启用状态，或在线修改**显示名称、功能描述、参数摘要与测试提示词**，覆盖结果持久化至 `.agentpod_custom_tools.json`；内置工具随时支持一键还原默认值。
 
 ### 5.2 Skills 规约层（内置强化 + 生态导入 + 对话微调）
 - **重点强化的内置技能**：

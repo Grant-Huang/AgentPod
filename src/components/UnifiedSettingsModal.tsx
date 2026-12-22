@@ -685,7 +685,7 @@ export function UnifiedSettingsModal({
     else if (route.group === 'knowledge') setKnowledgeSubTab(route.section as KnowledgeSubTab);
   };
 
-  // Collapsible advanced sections & optional model editors (collapsed when following escalation)
+  // Collapsible advanced sections & optional model editors (collapsed while following their default slot)
   const [showAdvancedGateway, setShowAdvancedGateway] = useState(false);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
   const [showNativeModelEditor, setShowNativeModelEditor] = useState(Boolean(settings.native?.modelId?.trim()));
@@ -1606,7 +1606,7 @@ export function UnifiedSettingsModal({
             <div className="space-y-4">
               <TierEditor
                 title="一、日常默认模型（快速响应）"
-                subtitle="优先承担意图路由、联网摘要、常规表格与文档问答（默认关闭深度思考）。"
+                subtitle="用于意图路由、Direct 简答、联网摘要、会话压缩与标题；Native 模型未单独指定时也用它（默认关闭深度思考）。"
                 tierKind="small"
                 value={draft.lightweight}
                 providers={providers}
@@ -1615,22 +1615,11 @@ export function UnifiedSettingsModal({
                 onJumpToKeys={() => setModelsSubTab('keys')}
               />
 
-              <TierEditor
-                title="二、复杂任务模型（深度推理）"
-                subtitle="当常规模型多次报错或遇到复杂分析、桌面生成任务时自动接管（默认开启 High 思考）。"
-                tierKind="large"
-                value={draft.escalation}
-                providers={providers}
-                onChange={(escalation) => applyGatewaySettings((d) => ({ ...d, escalation }))}
-                onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
-                onJumpToKeys={() => setModelsSubTab('keys')}
-              />
-
               <div data-testid="native-model-editor">
                 {!isNativeCustom && !showNativeModelEditor ? (
                   <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <span className="text-sm font-semibold text-slate-900">三、Native 执行模型</span>
+                      <span className="text-sm font-semibold text-slate-900">二、Native 执行模型</span>
                       <span className="text-xs text-slate-500">跟随日常默认模型</span>
                       <span className="text-slate-300">·</span>
                       <span className="font-mono text-xs text-slate-700 truncate">
@@ -1649,7 +1638,7 @@ export function UnifiedSettingsModal({
                   </div>
                 ) : (
                   <TierEditor
-                    title="三、Native 执行模型"
+                    title="二、Native 执行模型"
                     subtitle={
                       isNativeCustom
                         ? '常规工具调用与分章写作使用此模型；可按需开启 Low / Medium 思考。'
@@ -1687,6 +1676,17 @@ export function UnifiedSettingsModal({
                   />
                 )}
               </div>
+
+              <TierEditor
+                title="三、复杂任务模型（深度推理）"
+                subtitle="用于 Native 熔断升级、桌面设计、会议归并与成稿、工作流强模型节点；Agent 与评审模型未指定时跟随（默认开启 High 思考）。"
+                tierKind="large"
+                value={draft.escalation}
+                providers={providers}
+                onChange={(escalation) => applyGatewaySettings((d) => ({ ...d, escalation }))}
+                onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
+                onJumpToKeys={() => setModelsSubTab('keys')}
+              />
 
               <div data-testid="agent-model-editor">
                 {!isAgentCustom && !showAgentModelEditor ? (

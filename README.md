@@ -31,12 +31,12 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 1. 双层模型路由与熔断升级网关 (`server/gateway.ts`)
 - **双档分级**：所有执行与工具仅声明 `lightweight` 或 `escalation` 档位，严禁在业务代码或 DAG 节点中硬编码具体模型 ID。
-- **可选的 Native 执行模型**：「模型网关」页签可为 Native 单独指定模型与思考强度（`settings.native`），用于 Native 的工具调用起步与分章写作；不指定时沿用轻量档。意图路由、Direct、联网摘要和 DAG 节点不受影响，熔断后仍升级到强推理档。
+- **可选的 Native 执行模型**：「设置 → 模型 → 模型选择与调度」可为 Native 单独指定模型与思考强度（`settings.native`），用于 Native 的工具调用起步与分章写作；不指定时沿用轻量档。各模型位的设置项与应用位置对照见 [架构文档 §3](docs/DESIGN_ARCHITECTURE.md#3-双层模型网关thinking-分级与-ab-对比沙盒)。意图路由、Direct、联网摘要和 DAG 节点不受影响，熔断后仍升级到强推理档。
 - **Thinking 强度分离**：轻量小模型固定配置 `minimal/low` thinking 以换取低延迟与低 Token 消耗；强推理升级档启用 `high` thinking 处理复杂逻辑、红蓝批判与统稿。
 - **确定性熔断升级**：当 `run_sql` 连续报错达到 `sqlErrorThreshold`、单轮工具步数耗尽 `maxSteps` 或小模型端点异常时，自动将上下文摘要与错误轨迹平滑交接给强推理层兜底。
 - **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、**智谱 GLM（Coding Plan）、DeepSeek、MiniMax（大陆版）**、本地模型（Ollama / vLLM / LM Studio）及自定义端点。MiniMax 轻量预设以 MiniMax-M3.1-Flash 为默认值，重推理预设以 MiniMax-M4 开头。
 - **Thinking 强度可配置**：统一等级 off/low/medium/high/max，轻量档默认关闭、重推理档默认 high；各模型的实际请求参数由 `server/model-capabilities.json` 声明（可用 `.agentpod_model_overrides.json` 覆盖），不支持的等级自动就近降级，未收录的模型不下发任何思考参数；智谱 GLM 使用 Coding Plan 预设，轻量档为 `glm-5.3-flash`、强推理档为 `glm-5.4`（未用真实套餐密钥实测）。
-- **本地模型分档地址**：轻量档与升级档可指向不同端口（`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL`，未设置时回退 `LOCAL_LLM_BASE_URL`，再回退内置默认：轻量 `8201` / 重推理 `8200`）；**全局默认模型是内置 Gemini**：轻量档 `gemini-3.5-flash-lite`、重推理档 `gemini-4-hydrogen`；本地 Qwen 需手动选择：轻量档默认 `qwen3.8-9b`（默认端口 8201，切换为 `qwen4-35b-a3b` 时使用 8200）、重推理档仅预设 `qwen4-35b-a3b`；浏览器里已保存过设置的用户沿用原设置，可在「模型网关」页签点击恢复默认。
+- **本地模型分档地址**：轻量档与升级档可指向不同端口（`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL`，未设置时回退 `LOCAL_LLM_BASE_URL`，再回退内置默认：轻量 `8201` / 重推理 `8200`）；**全局默认模型是内置 Gemini**：轻量档 `gemini-3.5-flash-lite`、重推理档 `gemini-4-hydrogen`；本地 Qwen 需手动选择：轻量档默认 `qwen3.8-9b`（默认端口 8201，切换为 `qwen4-35b-a3b` 时使用 8200）、重推理档仅预设 `qwen4-35b-a3b`；浏览器里已保存过设置的用户沿用原设置，可在「设置 → 模型 → 模型选择与调度」点击恢复默认。
 - **OpenAI 兼容端点兼容性处理**：发送工具定义前将 Gemini 风格的大写 schema `type`（如 `OBJECT`）规范化为标准小写；本地 provider 仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization`；MiniMax 的 `<think>` 推理内容被分离/剥离。
 
 ### 2. 多工作表 Excel→SQLite 分析与 A2UI 联动看板 (`server/excelToSql.ts`)
@@ -93,7 +93,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **Pi Agent**：接入官方 Pi SDK（`@earendil-works/pi-coding-agent`，可选依赖，Node ≥ 22.19）。每任务独立临时工作目录 + 路径约束；可选 Docker 沙箱执行 bash/Python（`AGENTPOD_PI_SANDBOX=docker`）；任务产出文件自动登记为可下载产物。SDK 不可用时自动降级为 Native 并如实告知。
 - Native 步数预算耗尽时可携带交接摘要升级到 Pi（用过 SQL 或外部世界工具的运行除外，由强模型继续收口）；写类操作（改生产参数、取消订单、控制设备）进入 **待审批** 状态，批准前不执行。
 - Conversation 与 Execution 状态分离，后台任务异步运行、可取消/重试/审批、断线可按序号回放，结果回流原会话；后台任务和结构化路由记录分别落盘，重启后可查询。详见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](docs/DIRECT_FIRST_ARCHITECTURE.md)。
-- 在「设置 → 模型与密钥 → 路由报表」可按 UTC 日期、规则、执行路径和错误类型筛选，查看 P50/P95 及样本数，点追踪编号查看单次记录，或下载当前筛选范围的脱敏 JSON。
+- 在「设置 → 路由与执行 → 路由」可按 UTC 日期、规则、执行路径和错误类型筛选，查看 P50/P95 及样本数，点追踪编号查看单次记录，或下载当前筛选范围的脱敏 JSON。
 
 ---
 
@@ -122,7 +122,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **词典回写**：纪要里的存疑词/新术语（ASR 谐音、新系统/术语）会写入词典「待确认区」（只增不改；已知词与别名跳过；带出处会议与原话）。待确认条目**不参与标注**，所以模型认错词也不会污染下一次任务。
 - **演进状态**：通用 DAG 脚本与并发 map 节点能力已于下述 **M3** 落地；会议纪要流水线仍保留 `server/meeting/pipeline.ts` 专用实现。
 
-### 12. 会议词典管理界面 · M2 (`设置 → 会议词典`)
+### 12. 会议词典管理界面 · M2 (`设置 → 记忆与词典 → 会议词典`)
 - **两个区**：「待确认」与「已确认」，按词表（全局 / 每个客户一份）切换，支持搜索与按类别筛选。
 - **确认是唯一的晋升入口**：疑似 ASR 谐音必须填写标准写法才能确认，存疑词自动变成该标准写法的别名；标准写法已存在时合并到同一条，不产生重复。
 - **冲突校验**（服务端）：全局与客户词表同时生效，同一别名不能指向两个标准写法；新增、编辑、确认、迁移都会校验，冲突时拒绝并说明对象。每个条目还会提示：别名过短不参与标注、没有别名、与别的条目冲突。
@@ -235,16 +235,16 @@ npm run start    # 生产模式运行 server.ts
 | 变量名 | 用途 | 配置位置 |
 | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Google Gemini 内置网关密钥 | 仅服务端环境变量（AI Studio 中在项目 **Settings > Secrets** 配置），不在前端 UI 展示或编辑 |
-| `TAVILY_API_KEY` | `web_search` 实时联网搜索密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
-| `GROQ_API_KEY` | Groq Cloud 模型网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
-| `NVIDIA_API_KEY` | NVIDIA NIM 模型网关密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
-| `ZHIPU_API_KEY` | 智谱 Coding Plan 套餐专用 Key；预设 Base URL 为 `https://open.bigmodel.cn/api/coding/paas/v4` | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
-| `DEEPSEEK_API_KEY` | DeepSeek（`api.deepseek.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
-| `MINIMAX_API_KEY` | MiniMax 大陆版（`api.minimaxi.com`）密钥 | 环境变量 或 应用内「**设置 > 密钥与连接**」 |
+| `TAVILY_API_KEY` | `web_search` 实时联网搜索密钥 | 环境变量 或 应用内「**设置 → 模型 → 服务商与密钥**」 |
+| `GROQ_API_KEY` | Groq Cloud 模型网关密钥 | 环境变量 或 应用内「**设置 → 模型 → 服务商与密钥**」 |
+| `NVIDIA_API_KEY` | NVIDIA NIM 模型网关密钥 | 环境变量 或 应用内「**设置 → 模型 → 服务商与密钥**」 |
+| `ZHIPU_API_KEY` | 智谱 Coding Plan 套餐专用 Key；预设 Base URL 为 `https://open.bigmodel.cn/api/coding/paas/v4` | 环境变量 或 应用内「**设置 → 模型 → 服务商与密钥**」 |
+| `DEEPSEEK_API_KEY` | DeepSeek（`api.deepseek.com`）密钥 | 环境变量 或 应用内「**设置 → 模型 → 服务商与密钥**」 |
+| `MINIMAX_API_KEY` | MiniMax 大陆版（`api.minimaxi.com`）密钥 | 环境变量 或 应用内「**设置 → 模型 → 服务商与密钥**」 |
 | `CUSTOM_LLM_API_KEY` | 自定义 OpenAI 兼容端点 Bearer Token | 仅服务端环境变量 |
-| `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` | 本地**轻量档**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8201/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
-| `LOCAL_LLM_ESCALATION_BASE_URL` | 本地**升级档（重推理）**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8200/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
-| `LOCAL_LLM_BASE_URL` | 本地推理的通用默认地址（默认 `http://localhost:11434/v1`） | 环境变量 或「模型网关」页签自定义 Base URL |
+| `LOCAL_LLM_LIGHTWEIGHT_BASE_URL` | 本地**轻量档**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8201/v1`） | 环境变量 或「设置 → 模型 → 模型选择与调度」自定义 Base URL |
+| `LOCAL_LLM_ESCALATION_BASE_URL` | 本地**升级档（重推理）**推理地址（未设置时回退 `LOCAL_LLM_BASE_URL`，再回退 `http://localhost:8200/v1`） | 环境变量 或「设置 → 模型 → 模型选择与调度」自定义 Base URL |
+| `LOCAL_LLM_BASE_URL` | 本地推理的通用默认地址（默认 `http://localhost:11434/v1`） | 环境变量 或「设置 → 模型 → 模型选择与调度」自定义 Base URL |
 | `AGENTPOD_EPICHUST_ASSET_DIR` | EpicHust 品牌 PPTX 的标志和首尾页标语目录，可选 | 部署环境变量，文件名见 [PPTX 配置](docs/EDITORIAL_DECK.md) |
 | `LOCAL_LLM_API_KEY` | 仅严格模式的本地服务（如要求 Bearer 的 vLLM）；不设则不发送 Authorization | 环境变量 |
 | `PORT` | 服务监听端口（默认 `3000`） | 环境变量 |
@@ -275,9 +275,9 @@ npm run start    # 生产模式运行 server.ts
 | `AGENTPOD_RUNTIME_KEYS_FILE` | 应用内保存的密钥文件路径（默认 `.agentpod_runtime_keys.json`，主要用于测试隔离） | 环境变量 |
 | `TAVILY_BASE_URL` | 覆盖 Tavily 接口地址（默认 `https://api.tavily.com`，走代理或测试时使用） | 环境变量 |
 
-> **说明**：`GEMINI_API_KEY` 与 `CUSTOM_LLM_API_KEY` 已从「密钥与连接」页签移除，仅从服务端环境变量读取；此前在界面保存过的自定义端点 Key 不再生效，请改用环境变量。
+> **说明**：`GEMINI_API_KEY` 与 `CUSTOM_LLM_API_KEY` 已从「服务商与密钥」页签移除，仅从服务端环境变量读取；此前在界面保存过的自定义端点 Key 不再生效，请改用环境变量。
 
-> **提示**：在「设置 > 模型网关」页签中，每个模型档位卡片旁均提供直达「密钥与连接」页签的快捷跳转按钮。
+> **提示**：在「设置 → 模型 → 模型选择与调度」中，每个模型档位卡片旁均提供直达「服务商与密钥」页签的快捷跳转按钮。
 
 ---
 
@@ -339,7 +339,7 @@ npm run start    # 生产模式运行 server.ts
 │       ├── ScenarioCard.tsx             # A2UI scenario 试算组件（会话报告）：参数草案 / 重算 / 恢复基线 / 证据；结果区复用指标卡、图表、表格、提示组件
 │       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD/SVG 模态预览
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
-│       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型与密钥 / 记忆与词典 / 高级与权限）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
+│       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型 / 路由与执行 / 记忆与词典）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
 │       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析列表：按业务域搜索，默认只展示已验证可用项
 │       ├── WorkflowTemplatePanel.tsx    # 资产中心的可审核工作流：提取候选、试跑、发布、派生和运行
 │       ├── CognitionSettingsPanel.tsx   # 业务记忆 / 人设与准则 / 输出品味管理面板

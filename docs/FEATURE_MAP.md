@@ -194,7 +194,7 @@
 | F-DSK-31 | 按追踪编号串查桌面加载、画布、桥接与世界请求，记录失败和各阶段耗时 | `server/observability.ts`、`server/desktopRoutes.ts`、`src/components/DesktopCanvas.tsx` | `tests/observability.test.ts` | A（统一追踪及异常分类）；部署日志留存由运行环境控制 |
 | F-DSK-32 | **必需业务区块与预览证据**（#255，宪章第 16 条）：规格声明每个必需区块的来源、操作、实参、字段路径、类型与派生指标规则；范围核对按真实回包逐块校验并指出区块与路径；页面只放 `data-ap-block` 占位，宿主运行时读取、映射、计算并渲染（0 / false 合法，空明细、全空值、仅元数据、类型错误、读取失败均不通过）；预览里宿主用服务端回包自己算一遍并与页面自报比对；`verify-preview` 重读真实数据复核后签发绑定候选内容、映射、范围与结构签名的证据，`solidify-round` 新建与覆盖都校验。运行态自然转空显示业务空状态，请求失败另行提示 | `src/shared/desktopBlockCore.js`、`src/shared/desktopBlocks.ts`、`src/shared/desktopBlockRuntime.ts`、`src/shared/desktopTypes.ts`、`src/shared/desktopSpec.ts`、`server/desktopDataCheck.ts`、`server/desktopEvidence.ts`、`server/desktopRoutes.ts`、`server/desktopDesigner.ts`、`src/components/DesktopCanvas.tsx`、`src/components/DesktopDesignPreviewPanel.tsx` | `tests/desktop-blocks.test.ts`、`tests/desktop-blocks-browser.test.ts` | A + B（假世界服务 + 真实 Chromium 沙箱 iframe 跑区块运行时；宿主核验判定为共享纯函数，**React 画布本身没有在浏览器里端到端跑过**）。**未用真实模型与真实 MOM-MCP 验证**：模型是否按提示词写规格 `blocks`、放占位，见 T-UI-07 与 #254。**区块运行时的“已渲染”是页面同 window 内的自报**，只能被宿主比对与服务端复核，不能防恶意页面 |
 
-路由策略设置与质量报表见「设置 → 模型与密钥 → 路由」。`tests/route-report.test.ts` 使用固定五场景做生产 HTTP 链路回放，覆盖筛选、分位数、单次追踪和脱敏导出。外部世界和模型为测试端点。
+路由策略设置与质量报表见「设置 → 路由与执行 → 路由」。`tests/route-report.test.ts` 使用固定五场景做生产 HTTP 链路回放，覆盖筛选、分位数、单次追踪和脱敏导出。外部世界和模型为测试端点。
 
 ## 12. 自动测试覆盖不到的功能（汇总）
 

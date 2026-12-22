@@ -411,7 +411,7 @@ const DESKTOP_MODEL_POLICY = {
 function designEndpoint(endpoint: ModelEndpointConfig): ModelEndpointConfig {
   const selected = { ...endpoint, thinking: endpoint.thinking === 'max' ? 'max' as const : 'high' as const };
   const { applied } = resolveThinking(selected, 'escalation');
-  if (applied !== 'high' && applied !== 'max') throw new Error('请在模型网关配置支持高推理的重推理模型，再继续设计。');
+  if (applied !== 'high' && applied !== 'max') throw new Error('请在「设置 → 模型 → 模型选择与调度」配置支持高推理的重推理模型，再继续设计。');
   return selected;
 }
 
@@ -1188,7 +1188,7 @@ export async function designDesktopWithLLM(params: DesignDesktopParams): Promise
   });
   const overviews = await params.reg.overview();
   const allWorlds = projectDesktopWorldOptions(overviews, () => 0);
-  // 数据源范围不再由设计者逐次勾选：使用全部可用世界，范围在「设置 → 外部世界」里按操作收窄（服务端强制）
+  // 数据源范围不再由设计者逐次勾选：使用全部可用世界，范围在「资产与能力 → 接入管理」里按操作收窄（服务端强制）
   const availableWorlds = allWorlds.filter((w) => !w.unavailable);
   const totalWorldOps = availableWorlds.reduce((acc, w) => acc + w.operations.length, 0);
   emit({
