@@ -61,6 +61,7 @@ import {
   updateExistingDag,
 } from './dagEngine.ts';
 import {
+  CognitionFileError,
   decideSoulProposal,
   deleteMemoryEntry,
   deleteTasteRule,
@@ -821,6 +822,15 @@ export function registerApiRoutes(app: express.Router): void {
       const message = err instanceof Error ? err.message : 'A/B 品味提炼失败';
       res.status(400).json({ error: message });
     }
+  });
+
+  // 没有自带 try 的认知路由在数据文件读不出来时落到这里，返回固定提示而不是默认错误页
+  app.use('/api/cognition', (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!(err instanceof CognitionFileError)) {
+      next(err);
+      return;
+    }
+    res.status(409).json({ error: err.message });
   });
 
   // 会议纪要 M0：转写预处理（解析发言 → 切片 → 按已确认词典标注），不调用模型

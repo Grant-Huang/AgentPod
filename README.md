@@ -382,7 +382,7 @@ npm run start    # 生产模式运行 server.ts
 - `.agentpod_site_calendar.json`：维护者站点班次（固定偏移、生产日起点、班次起止）。缺这个文件、没有匹配、匹配到多份或配置无效时停止班次判断，不按浏览器时区推算。可用 `AGENTPOD_SITE_CALENDAR_FILE` 指定路径
 - `.agentpod_knowledge.json`：规范条款、访谈任务和纠错记录。可用 `AGENTPOD_KNOWLEDGE_FILE` 指定路径。会话纠错默认不落盘，确认后仅将必要片段转为有编号的访谈，审核规则另行创建
 - `.agentpod_workflow_templates.json`：可审核工作流模板和运行记录。可用 `AGENTPOD_WORKFLOW_FILE` 指定路径。当班核查默认使用本机假源样例
-- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据
+- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据。文件存在但读不出来（损坏、结构不对、无读权限）时，认知写入全部拒绝、原文件保持不动；对话照常使用默认准则，设置页「记忆与认知」显示原因。修复或移走文件后无需重启
 - `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）
 - `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥
 - `.agentpod_auth.json`：未显式配置 `AGENTPOD_SESSION_SECRET` 时自动生成的会话签名密钥（权限 0600）
@@ -412,7 +412,7 @@ npm run start    # 生产模式运行 server.ts
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`POST /api/world/:worldId/test`、`GET /api/world/call-metrics`、`GET /api/world/shift-window`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
 - **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`（明细可用 `?traceId=...` 查询）、`GET /api/routing/report`、`GET /api/routing/export`、`POST /api/routing/feedback`
-- **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」）、`POST/PATCH/DELETE /api/cognition/memories*`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST/PATCH/DELETE /api/cognition/taste*`、`POST /api/meeting/preprocess`、`GET/POST/PATCH/DELETE /api/meeting/glossary/*`
+- **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」；数据文件读不出来时多带 `loadError`，写接口报错）、`POST/PATCH/DELETE /api/cognition/memories*`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST/PATCH/DELETE /api/cognition/taste*`、`POST /api/meeting/preprocess`、`GET/POST/PATCH/DELETE /api/meeting/glossary/*`
 - **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET/POST/PUT/PATCH/DELETE /api/skills*`、`GET/PUT/PATCH/DELETE /api/tools*`
 
 ---

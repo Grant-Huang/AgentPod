@@ -103,6 +103,7 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-COG-01 | 分层记忆、Soul 提案审批、Taste 规则 | `server/cognition.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/compare-guard.test.ts`（对照运行里的写入拦截）；其余无专门测试 | — |
+| F-COG-06 | 认知数据文件读不出来时拒绝写入，不用默认值覆盖原文件；写入改为临时文件加原子替换 | `server/cognition.ts`（`CognitionFileError`、`loadSnapshotForWrite`）、`server/appRoutes.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/cognition-storage.test.ts` | A；另用损坏文件起真实服务，核对过接口错误响应与设置页提示条（本机，未在部署环境验证） |
 | F-COG-02 | 回答完成后后台识别值得记的内容（`found` / `nothing_to_save` / `parse_failed`，坏输出自动重试一次），识别阶段不写库；有候选才显示大脑图标，悬停看内容，点击保存 | `server/cognition.ts`（`detectMemoryCandidatesWithLLM`、`saveMemoryCandidates`）、`src/components/useReplyMemory.ts`、`src/components/ReplyActions.tsx` | `tests/cognition-fixes.test.ts` | A；只用假模型端点验证，未用真实轻量模型验证识别准确度 |
 | F-COG-03 | 「请记住… / 以后按… / 调整你的身份」由路由层确定性升到 Native；`propose_soul_update` 常驻通用问答（只出待审批提案），`save_memory` 按措辞门控；两层共用同一套意图规则 | `server/cognitionIntent.ts`、`server/exec/router.ts`、`server/harness.ts` | `tests/cognition-fixes.test.ts` | A；规则按措辞模式匹配，不是语义理解，没覆盖的说法仍会漏；未在真实模型上验证 |
 | F-COG-04 | A/B 蒸馏 taste 规则不复读已有规范：提示词带上已启用规范，落库前相似度去重（阈值 0.3），近乎重复或模型判断没有新偏好时不新增 | `server/cognition.ts`（`distillTasteFromCompareWithLLM`、`findSimilarTasteRule`）、`src/App.tsx` | `tests/cognition-fixes.test.ts` | A；阈值依据内置规则实测，未在真实蒸馏输出上调过 |
