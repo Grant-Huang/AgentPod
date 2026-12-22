@@ -104,6 +104,35 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean }) {
   };
 }
 
+/**
+ * 分章写作的粗略预估，只用于确认语，不参与预算控制（封顶值见 chapterBudget）。
+ * 系数取自本地实测的量级：每次请求固定开销约 1500 token，附件节选约 0.7 token/字符（大纲至多取 7500 字符，
+ * 每章至多 4500），正文约 1.3 token/字；生成速度按 40～150 token/秒。不含修复重试。
+ */
+export function estimateWriting(
+  plan: { words: number; minChapters: number; maxChapters: number },
+  docChars: number,
+) {
+  const perRequest = (excerpt: number) => 1500 + Math.min(excerpt, docChars) * 0.7;
+  const chapters = (plan.minChapters + plan.maxChapters) / 2;
+  const output = plan.words * 1.3 + 500;
+  const tokens = perRequest(7500) + chapters * perRequest(4500) + output;
+  const wan = (n: number) => (n / 10_000).toFixed(1);
+  const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));
+  const range = (a: string | number, b: string | number) => (a === b ? String(a) : a + '～' + b);
+  return (
+    '预计 ' +
+    range(plan.minChapters, plan.maxChapters) +
+    ' 章、约 ' +
+    plan.words +
+    ' 字，Token 约 ' +
+    range(wan(tokens * 0.8), wan(tokens * 1.3)) +
+    ' 万，耗时约 ' +
+    range(minutes(150), minutes(40)) +
+    ' 分钟（粗略估算，随模型快慢和重试浮动）'
+  );
+}
+
 export function writingPlan(prompt: string, docs: UploadedDocumentContext[], tables: number, maxSteps = 4) {
   const output = documentOutput(prompt);
   if (
