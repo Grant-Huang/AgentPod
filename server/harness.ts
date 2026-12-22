@@ -53,7 +53,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { TaskAbortedError, throwIfAborted } from './exec/abort.ts';
 import { createStreamProgress, describeStreamProgress } from './modelStream.ts';
-import { deliveryPhase, documentBrief, documentOutput, writingPlan } from './exec/documentPlan.ts';
+import { deliveryPhase, chapterBudget, documentBrief, documentOutput, writingPlan } from './exec/documentPlan.ts';
 import { isSvgDesignRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
@@ -1402,7 +1402,7 @@ export async function runHarnessSession(params: {
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
         ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
       feedback: params.feedback,
-      remaining: () => (params.tokenLimit ?? 80000) - totalUsage.totalTokens,
+      remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - totalUsage.totalTokens,
       record: u => recordUsage(activeEndpoint, activeTier, u),
     });
     emit({type:'done', totalSteps:steps, sqlExecutions:0, escalated:false, activeProvider:activeEndpoint.provider,

@@ -4,8 +4,9 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { modelObject, diagnostic } from '../server/exec/modelOutput.ts';
-import { markdownChapter, writeChapters } from '../server/exec/chapterWriter.ts';
+import { markdownChapter, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
 import { createServer } from 'node:http';
+import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
 import { lectureTools } from '../server/exec/lectureTools.ts';
 import { budgetFeedback } from '../server/exec/feedback.ts';
 
@@ -48,8 +49,24 @@ it('图示行的常见写法都能识别，不足两步时原文保留', () => {
     flow: [],
   });
 });
+it('多条图示行：能接上的合并，接不上的保留为不带前缀的正文', () => {
+  const parsed = markdownChapter('正文\n图示：甲 → 乙\n图示：乙 → 丙\n图示：丁 → 戊') as { paragraphs: string[]; flow: string[] };
+  assert.deepEqual(parsed.flow, ['甲', '乙', '丙']);
+  assert.deepEqual(parsed.paragraphs, ['正文', '丁 → 戊']);
+});
+it('表格、列表、引用和小标题渲染为标签，正文里的 HTML 保持转义', () => {
+  const html = renderBlock('#### 小节\n| 属性 | 含义 |\n|---|---|\n| **名** | <img> |\n3. 甲\n4. 乙\n- 丙\n> 引用');
+  assert.equal(
+    html,
+    '<h4>小节</h4><table><tr><th>属性</th><th>含义</th></tr><tr><td><strong>名</strong></td><td>&lt;img&gt;</td></tr></table>' +
+      '<ol start="3"><li>甲</li><li>乙</li></ol><ul><li>丙</li></ul><blockquote>引用</blockquote>',
+  );
+});
 // 假模型服务：按顺序返回预置回复，用来验证缺图示时的修复与降级
-async function runChapters(replies: { content: string; finish?: string }[]) {
+async function runChapters(
+  replies: { content: string; finish?: string }[],
+  size = { words: 2000, minChapters: 2, maxChapters: 3 },
+) {
   const requests: any[] = [];
   const server = createServer((req, res) => {
     let raw = '';
@@ -75,7 +92,7 @@ async function runChapters(replies: { content: string; finish?: string }[]) {
   };
   try {
     await writeChapters({
-      plan: { format: 'html', maxChapters: 3, words: 2400, visual: true },
+      plan: { format: 'html', ...size, chapterWords: 1000, deep: false, visual: true },
       prompt: '图文讲稿',
       docs: [],
       settings: { lightweight: endpoint } as never,
@@ -103,13 +120,37 @@ it('缺图示时修复一次，仍缺则保留正文并说明；修复被截断�
   assert.equal(run.requests.length, 5);
   assert.ok(run.events.some((e) => e.type === 'artifact'));
   assert.match(run.text, /第 1、2 章未能生成图示/);
-  assert.match(run.events.find((e) => e.ok === false).detail, /输出上限 5800，图示字样无/);
+  assert.match(run.events.find((e) => e.ok === false).detail, /输出上限 5000，图示字样无/);
 });
 it('首版和修复版都不可用时仍然失败', async () => {
   await assert.rejects(
     runChapters([outlineReply, { content: '截断', finish: 'length' }, { content: '截断', finish: 'length' }]),
     /截断/,
   );
+});
+it('篇幅分档：普通报告 6000 字、深入或详细报告 28000 字，写明字数时以提问为准', () => {
+  const plan = (prompt: string) => writingPlan(prompt, [{ fullText: 'x'.repeat(16000) } as never], 0)!;
+  const pick = (prompt: string) => {
+    const { words, chapterWords, minChapters, maxChapters } = plan(prompt);
+    return [words, chapterWords, minChapters, maxChapters];
+  };
+  assert.deepEqual(pick('整理一份报告，html格式'), [6000, 1000, 6, 8]);
+  assert.deepEqual(pick('写一份深入分析报告，html格式'), [28000, 3000, 10, 12]);
+  assert.deepEqual(pick('写一份详细报告，html格式'), [28000, 3000, 10, 12]);
+  assert.deepEqual(pick('写一份8000字的报告，html格式'), [8000, 3000, 3, 5]);
+  assert.deepEqual(pick('写一份5万字的报告，html格式'), [28000, 3000, 10, 12]);
+  assert.deepEqual(chapterBudget(plan('写一份深入分析报告，html格式')), { maxTokens: 236000, timeoutMs: 2160000 });
+  // 大纲不可用时的本地计划也要给足章节，且章名不重复
+  assert.ok(writingPlan('写一份深度报告，html格式', [], 0));
+});
+it('大纲章节数不足时改用本地计划，按篇幅补足且章名不重复', async () => {
+  const chapter = (i: number) => ({ content: '第' + i + '章正文\n\n图示：甲 → 乙' });
+  const run = await runChapters(
+    [outlineReply, ...Array.from({ length: 6 }, (_, i) => chapter(i))],
+    { words: 6000, minChapters: 6, maxChapters: 8 },
+  );
+  assert.equal(run.requests.length, 7);
+  assert.match(run.text, /共 6 章/);
 });
 it('预算提示扣除上次尝试，动态响应进度和超时', () => {
   const ctx = {

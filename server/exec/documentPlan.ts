@@ -80,6 +80,30 @@ export function documentBrief(docs: UploadedDocumentContext[], limit: number) {
     .slice(0, limit);
 }
 
+// 篇幅分档：普通报告全文 6000 字、每章至多 1000 字；深入分析或详细报告全文 28000 字、每章至多 3000 字
+const LENGTH = {
+  normal: { words: 6000, chapterWords: 1000 },
+  deep: { words: 28_000, chapterWords: 3000 },
+};
+function writingLength(prompt: string) {
+  // 提问里写明的字数优先，支持“8000字”和“2.8万字”两种写法
+  const wan = prompt.match(/(\d+(?:\.\d+)?)\s*万字/)?.[1];
+  const asked = wan ? Math.round(Number(wan) * 10_000) : Number(prompt.match(/(\d{3,5})\s*字/)?.[1]) || 0;
+  const deep = /深入|深度|详细|详尽|白皮书/.test(prompt) || asked > LENGTH.normal.words;
+  const tier = deep ? LENGTH.deep : LENGTH.normal;
+  const words = Math.min(asked || tier.words, LENGTH.deep.words);
+  const minChapters = Math.max(2, Math.ceil(words / tier.chapterWords));
+  return { words, chapterWords: tier.chapterWords, minChapters, maxChapters: minChapters + 2, deep };
+}
+
+/** 分章写作自己的预算：章节越多，需要的 Token 和时间越多。部署方用环境变量设的上限仍然优先 */
+export function chapterBudget(plan: { maxChapters: number; deep: boolean }) {
+  return {
+    maxTokens: 20_000 + plan.maxChapters * 18_000,
+    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000),
+  };
+}
+
 export function writingPlan(prompt: string, docs: UploadedDocumentContext[], tables: number, maxSteps = 4) {
   const output = documentOutput(prompt);
   if (
@@ -91,18 +115,15 @@ export function writingPlan(prompt: string, docs: UploadedDocumentContext[], tab
   )
     return;
   if (!Number.isFinite(maxSteps)) return;
-  const explicit = /分章|分节|逐章|先.*大纲.*再|长文|白皮书|深度报告|\d{4,}字/.test(prompt);
+  const explicit = /分章|分节|逐章|先.*大纲.*再|长文|白皮书|深度(?:报告|分析)|深入分析|详细的?报告|万字|\d{4,}字/.test(prompt);
   const substantial =
     docs.reduce((n, d) => n + d.fullText.length, 0) > 14000 &&
     /讲稿|讲座|演讲|报告|培训|综述|文章|教材|手册|论文|分享材料/.test(prompt);
   if (!explicit && !substantial) return;
   const format = output === 'word' ? 'docx' : output;
-  const maxChapters = Math.min(7, Math.floor(maxSteps) - 1);
-  const words = Number(prompt.match(/(\d{3,5})\s*字/)?.[1]) || 2400;
   return {
     format,
-    maxChapters,
-    words,
+    ...writingLength(prompt),
     visual: /图文|配图|图示|流程图|插图|可视化|图表/.test(prompt),
   } as const;
 }

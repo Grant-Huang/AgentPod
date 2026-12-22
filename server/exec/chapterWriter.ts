@@ -48,22 +48,31 @@ const steps = (s: string) =>
 /** 从正文里取出图示步骤。步骤可以写在同一行（箭头分隔），也可以在下面分行列出；不足两步时原文保留 */
 function takeDiagram(text: string) {
   const lines = text.split('\n');
-  for (let i = 0; i < lines.length; i++) {
+  const rest: string[] = [];
+  const flow: string[] = [];
+  for (let i = 0; i < lines.length; ) {
     const found = DIAGRAM_LINE.exec(lines[i]);
-    if (!found) continue;
-    let flow = steps(found[1]);
+    if (!found) {
+      rest.push(lines[i++]);
+      continue;
+    }
+    let items = steps(found[1]);
     let end = i + 1;
     if (!found[1].trim()) {
       while (end < lines.length && !lines[end].trim()) end++;
-      if (end < lines.length && !LIST_ITEM.test(lines[end])) flow = steps(lines[end++]);
+      if (end < lines.length && !LIST_ITEM.test(lines[end])) items = steps(lines[end++]);
       else
         while (end < lines.length && LIST_ITEM.test(lines[end]))
-          flow.push(...steps(lines[end++].replace(LIST_ITEM, '')));
+          items.push(...steps(lines[end++].replace(LIST_ITEM, '')));
     }
-    if (flow.length >= 2)
-      return { rest: [...lines.slice(0, i), '', ...lines.slice(end)].join('\n'), flow };
+    if (items.length < 2) rest.push(...lines.slice(i, end));
+    else if (!flow.length) flow.push(...items);
+    else if (flow.at(-1) === items[0]) flow.push(...items.slice(1));
+    else rest.push('', items.join(' → '));
+    rest.push('');
+    i = end;
   }
-  return { rest: text, flow: [] as string[] };
+  return flow.length ? { rest: rest.join('\n'), flow } : { rest: text, flow };
 }
 function outline(data: any, plan: Plan): Draft {
   const title = text(data.title);
@@ -77,12 +86,12 @@ function outline(data: any, plan: Plan): Draft {
     : [];
   if (
     !title ||
-    items.length < 2 ||
+    items.length < plan.minChapters ||
     items.length > plan.maxChapters ||
     items.some((c) => !c.heading) ||
     new Set(items.map((c) => c.heading)).size !== items.length
   )
-    throw Error('大纲缺少标题、章节重复或章节数超出预算');
+    throw Error('大纲缺少标题、章节重复或章节数不符合篇幅要求');
   return { title, outline: items, sections: [] };
 }
 // Never publish a partial chapter. The outline alone can be reconstructed without another call.
@@ -91,20 +100,25 @@ function localOutline(plan: Plan, docs: UploadedDocumentContext[], prompt: strin
   const headings = lecture
     ? ['开场与核心问题', '关键观点与案例', '实践建议与讨论']
     : ['背景与问题', '分析与依据', '结论与建议'];
-  if (plan.maxChapters === 2) headings.splice(0, 2, '核心问题与分析');
   const source = docs[0]?.fileName
     .replace(/\.[^.]+$/, '')
     .replace(/^ChatGPT-/, '')
     .replace(/-\d{8}-\d{4}$/, '');
   const topic = text(source || prompt, 70);
   const title = topic + (lecture ? ' · 分享讲稿' : '');
-  const outline = headings.map((heading, i) => {
-    const fraction = (i + 0.5) / headings.length;
+  // 章节数按篇幅要求展开：同一主题分成几章时编号区分，各章取原文的不同位置
+  const count = plan.minChapters;
+  const groups = count === 2 ? ['核心问题与分析', headings[2]] : headings;
+  const picked = Array.from({ length: count }, (_, i) => Math.floor((i * groups.length) / count));
+  const outline = picked.map((group, i) => {
+    const part = picked.slice(0, i + 1).filter((x) => x === group).length;
+    const heading = groups[group] + (picked.filter((x) => x === group).length > 1 ? '（' + part + '）' : '');
+    const fraction = (i + 0.5) / count;
     const pos = fraction * docs.length;
     const index = Math.floor(pos);
     const lines = docs[index]?.fullText.split('\n') ?? [];
     const line = Math.floor((pos - index) * lines.length) + 1;
-    return { heading, focus: heading + '，围绕' + topic, doc: index + 1, line };
+    return { heading, focus: heading + '，围绕' + topic + '，不重复其他章节', doc: index + 1, line };
   });
   return { title, outline, sections: [] };
 }
@@ -125,6 +139,67 @@ function evidence(docs: UploadedDocumentContext[], c: Chapter, i: number, count:
   return doc.fileName + '（原文节选）\n' + doc.fullText.slice(start, start + limit);
 }
 const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
+// 只处理模型常写的几种块：小标题、表格、列表、引用；其余按段落。先转义再加标签，正文里的 HTML 不会生效
+const inline = (s: string) =>
+  escape(s)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/`([^`]+)`/g, '<code>$1</code>');
+const cells = (line: string) =>
+  line
+    .trim()
+    .replace(/^\||\|$/g, '')
+    .split('|')
+    .map((c) => c.trim());
+const TABLE_RULE = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+const BULLET = /^\s*[-*+]\s+/;
+const NUMBER = /^\s*(\d+)[.)、]\s*/;
+export function renderBlock(block: string) {
+  const lines = block.split('\n');
+  const out: string[] = [];
+  let text: string[] = [];
+  const flush = () => {
+    if (text.length) out.push('<p>' + inline(text.join('\n')) + '</p>');
+    text = [];
+  };
+  const take = (i: number, test: RegExp) => {
+    let end = i;
+    while (end < lines.length && test.test(lines[end])) end++;
+    return lines.slice(i, end);
+  };
+  for (let i = 0; i < lines.length; ) {
+    const heading = /^(#{3,6})\s+(.+)$/.exec(lines[i]);
+    let used = 1;
+    if (heading) {
+      flush();
+      const tag = heading[1].length === 3 ? 'h3' : 'h4';
+      out.push('<' + tag + '>' + inline(heading[2]) + '</' + tag + '>');
+    } else if (/^\s*\|/.test(lines[i]) && TABLE_RULE.test(lines[i + 1] ?? '')) {
+      flush();
+      const rows = take(i, /^\s*\|/);
+      used = rows.length;
+      const row = (line: string, tag: string) =>
+        '<tr>' + cells(line).map((c) => '<' + tag + '>' + inline(c) + '</' + tag + '>').join('') + '</tr>';
+      out.push('<table>' + row(rows[0], 'th') + rows.slice(2).map((r) => row(r, 'td')).join('') + '</table>');
+    } else if (BULLET.test(lines[i]) || NUMBER.test(lines[i])) {
+      flush();
+      const marker = BULLET.test(lines[i]) ? BULLET : NUMBER;
+      const items = take(i, marker);
+      used = items.length;
+      // 列表被小标题或说明打断后，编号从原文的数字接着排
+      const start = marker === NUMBER ? ' start="' + NUMBER.exec(items[0])![1] + '"' : '';
+      const tag = marker === NUMBER ? 'ol' : 'ul';
+      out.push('<' + tag + start + '>' + items.map((x) => '<li>' + inline(x.replace(marker, '')) + '</li>').join('') + '</' + tag + '>');
+    } else if (/^\s*>/.test(lines[i])) {
+      flush();
+      const quote = take(i, /^\s*>/);
+      used = quote.length;
+      out.push('<blockquote>' + inline(quote.map((x) => x.replace(/^\s*>\s?/, '')).join('\n')) + '</blockquote>');
+    } else text.push(lines[i]);
+    i += used;
+  }
+  flush();
+  return out.join('');
+}
 export function renderChapters(d: Draft, plan: Plan) {
   const seen = new Set<string>();
   const html = plan.format === 'html';
@@ -140,7 +215,7 @@ export function renderChapters(d: Draft, plan: Plan) {
       const { flow, takeaway } = section;
       if (!html) return ['## ' + heading, ...ps, flow.join(' → '), takeaway].filter(Boolean).join('\n\n');
       const diagram =
-        flow.length > 1 ? '<ol>' + flow.map((x) => '<li>' + escape(x) + '</li>').join('') + '</ol>' : '';
+        flow.length > 1 ? '<ol class="flow">' + flow.map((x) => '<li>' + escape(x) + '</li>').join('') + '</ol>' : '';
       return (
         '<section id="s' +
         i +
@@ -149,13 +224,7 @@ export function renderChapters(d: Draft, plan: Plan) {
         ' · ' +
         escape(heading) +
         '</h2>' +
-        ps
-          .map((x) =>
-            /^### [^\n]+$/.test(x)
-              ? '<h3>' + escape(x.slice(4)) + '</h3>'
-              : '<p>' + escape(x).replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>') + '</p>',
-          )
-          .join('') +
+        ps.map(renderBlock).join('') +
         diagram +
         (takeaway ? '<aside>' + escape(takeaway) + '</aside>' : '') +
         '<a href="#top">返回目录 ↑</a></section>'
@@ -170,7 +239,7 @@ export function renderChapters(d: Draft, plan: Plan) {
   return (
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
     title +
-    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,ol{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}@media print{section{break-before:page}section a{display:none}}</style><body id="top"><h1>' +
+    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,.flow{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.flow li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}.flow li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}@media print{section{break-before:page}section a{display:none}}</style><body id="top"><h1>' +
     title +
     '</h1><nav>' +
     nav +
@@ -320,13 +389,17 @@ export async function writeChapters(p: {
   if (!draft) {
     draft = await ask(
       '规划创作大纲',
-      '返回单个 JSON 对象。只列大纲，不写正文、讲词、说明或图示。标题不超过40字，每章目标不超过30字。规划 2 到 ' +
+      '返回单个 JSON 对象。只列大纲，不写正文、讲词、说明或图示。标题不超过40字，每章目标不超过30字。规划 ' +
+        plan.minChapters +
+        ' 到 ' +
         plan.maxChapters +
         ' 章，全文约 ' +
         plan.words +
+        ' 字，每章不超过 ' +
+        plan.chapterWords +
         ' 字。每章标出相关资料编号 doc 和中心行号 line。结构 {"title":"标题","outline":[{"heading":"章名","focus":"本章目标","doc":1,"line":1}]}。\n' +
         documentBrief(docs, 7500),
-      1400,
+      2500,
       (o) => outline(o, plan),
       () => localOutline(plan, docs, prompt),
     );
@@ -336,8 +409,13 @@ export async function writeChapters(p: {
   const headings = draft.outline.map((c) => c.heading).join(' / ');
   for (let i = draft.sections.length; i < n; i++) {
     const c = draft.outline[i];
-    const written = draft.sections.reduce((a, s) => a + s.paragraphs.join('').length, 0);
-    const target = Math.max(120, Math.ceil((plan.words - written) / (n - i)));
+    // 只数正文字符，不把 Markdown 符号和空白算进已写字数
+    const written = draft.sections.reduce((a, s) => a + s.paragraphs.join('').replace(/[\s#*|>`-]/g, '').length, 0);
+    // 前面写超了也保证后面各章至少有均分值的四分之三，结尾章节不至于只剩一两百字
+    const target = Math.min(
+      plan.chapterWords,
+      Math.max(120, Math.ceil((plan.words / n) * 0.75), Math.ceil((plan.words - written) / (n - i))),
+    );
     const allowance = Math.floor(p.remaining() / (n - i));
     const excerpt = evidence(docs, c, i, n, Math.min(4500, Math.floor(allowance * 0.4)));
     // 正文合格、只缺图示的版本：修复仍不成功时用它交付，不让整个任务失败
@@ -356,8 +434,10 @@ export async function writeChapters(p: {
         c.focus +
         '，约 ' +
         target +
-        ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾用单独一行 > 结论：关键结论。不要输出 JSON。' +
-        (plan.visual ? '单独一行写“图示：环节一 → 环节二”，至少两项。' : '') +
+        ' 字，不超过 ' +
+        plan.chapterWords +
+        ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句。不要输出 JSON。' +
+        (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。' : '') +
         '\n' +
         excerpt,
       // 按目标字数留足余量（含小标题、结论和末尾图示行），避免末尾内容被截掉；实际按用量计费
