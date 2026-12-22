@@ -315,7 +315,7 @@ npm run start    # 生产模式运行 server.ts
 │   └── svgSanitize.ts         # SVG 解析、白名单净化与重新生成（产物 svg 格式的安全闸门）
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / knowledgeRules / workflowTemplates 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / knowledgeRules / workflowTemplates 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 主工作区、单/对比/设计会话调度、SSE 事件解析与流式状态机
 │   └── components/
@@ -333,7 +333,8 @@ npm run start    # 生产模式运行 server.ts
 │       ├── DesktopArchiveModal.tsx      # 个人历史桌面归档库（查看/捞回/删除）
 │       ├── DesktopRemoveModal.tsx       # 桌面移除二选一弹窗（归档 / 彻底删除）
 │       ├── ExecutionTraceAccordion.tsx  # 通用可折叠执行过程（普通会话轨迹与桌面构建步骤）
-│       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 26 种制造/精益/通用可视化图表渲染（含帕累托/瀑布/SPC/热力/仪表/山积/直方图/哑铃/箱线/四象限/甘特/矩形树/龙卷风/VSM/安灯/桑基）
+│       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 26 种制造/精益/通用可视化图表渲染（含帕累托/瀑布/SPC/热力/仪表/山积/直方图/哑铃/箱线/四象限/甘特/矩形树/龙卷风/VSM/安灯/桑基，支持 CSV 与 PNG 导出）
+│       ├── a2uiChartPng.ts              # A2UI SVG 图表 2x 白底 PNG 导出（含标题、副标题与元信息脚注）
 │       ├── ScenarioCard.tsx             # A2UI scenario 试算组件（会话报告）：参数草案 / 重算 / 恢复基线 / 证据；结果区复用指标卡、图表、表格、提示组件
 │       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD/SVG 模态预览
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置

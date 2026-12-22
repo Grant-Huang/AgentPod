@@ -228,7 +228,9 @@ export function ExperimentCard({
   const sideA = useMemo(() => resolveSide(spec, 'a'), [spec]);
   const sideB = useMemo(() => resolveSide(spec, 'b'), [spec]);
 
-  const [judge, setJudge] = useState<ModelEndpointConfig>(settings.escalation);
+  const [judge, setJudge] = useState<ModelEndpointConfig>(
+    settings.judge?.modelId?.trim() ? settings.judge : settings.escalation
+  );
   const [swapCheck, setSwapCheck] = useState(true);
   const [mode, setMode] = useState<'quality' | 'perspective'>('quality');
   const [showSettings, setShowSettings] = useState(false);

@@ -1,0 +1,95 @@
+import type { GatewaySettings, SessionContextConfig, StreamEvent } from '../src/shared/types.ts';
+import { hasConfiguredWorlds, ReferenceLedger, runWorldTool, type WorldToolName } from './world/index.ts';
+
+type Input = {
+  prompt: string;
+  contextConfig?: SessionContextConfig;
+  emit: (event: StreamEvent) => void;
+  settings: GatewaySettings;
+  enterpriseAssets?: 'auto' | 'none';
+  workbookId?: string;
+  docIds?: string[];
+};
+
+function field(row: Record<string, unknown>, keys: string[]) {
+  for (const key of keys) {
+    const value = row[key];
+    if (typeof value === 'string' && value.trim()) return value;
+    if (typeof value === 'number' && Number.isFinite(value)) return String(value);
+  }
+  return '未提供';
+}
+
+// Only an unfiltered device list. Never reinterpret a filtered query as an all-device read.
+export async function desktopDeviceList(input: Input): Promise<boolean> {
+  const { prompt, contextConfig, emit, settings } = input;
+  const ids = contextConfig?.desktopWorldIds;
+  if (!Array.isArray(ids) || input.workbookId || input.docIds?.length ||
+      !/设备.{0,8}(列表|清单|表格|明细)/.test(prompt) ||
+      /解释|为何|为什么|如何|怎么|不要查|不要读|不要生成|不需要|示例数据|模拟数据示例|技能|工作流|导出|下载|历史|文件|报表|趋势|排序|筛选|统计|停机|故障|删除|修改|更新|仅显示|只看|只列|按产线|运行中|[A-Za-z0-9一二三四五六七八九十]号?线/.test(prompt)) return false;
+
+  emit({ type: 'route', intent: 'general_qa', tier: 'lightweight', provider: settings.lightweight.provider,
+    modelId: '只读查询', reason: '桌面设备列表 · 直接读取绑定来源，不调用模型' });
+  let step = 0;
+  function finish(delta: string) {
+    emit({ type: 'text_delta', delta });
+    emit({ type: 'done', totalSteps: step, sqlExecutions: 0, escalated: false,
+      activeProvider: settings.lightweight.provider, activeModel: '只读查询' });
+    return true;
+  }
+  if (input.enterpriseAssets === 'none') return finish('本轮未启用企业数据，请检查会话的数据访问设置。');
+  if (!hasConfiguredWorlds() || !ids.length) {
+    return finish('当前桌面没有已连接的数据源。请联系管理员接入并绑定只读设备服务（MCP），再重试。');
+  }
+  if (ids.length !== 1 || typeof ids[0] !== 'string') return finish('请在桌面中明确唯一的设备来源后重试，避免混用不同来源。');
+  const world_id = ids[0];
+  const refs = new ReferenceLedger();
+  async function read(tool: WorldToolName, args: Record<string, unknown>, purpose: string) {
+    const traceId = 'device_' + (++step);
+    emit({ type: 'tool_call', step, tool, traceId, purpose });
+    const start = Date.now();
+    const result = await runWorldTool(tool, { world_id, ...args }, { refs });
+    const ok = result.ok === true;
+    emit({ type: 'tool_result', step, tool, traceId, ok, durationMs: Date.now() - start,
+      detail: ok ? purpose + '成功' : undefined, error: ok ? undefined : String(result.code || '读取失败') });
+    return result;
+  }
+  function failed(code: unknown) {
+    return finish(code === 'ACCESS_DENIED' || code === 'NOT_VISIBLE'
+      ? '当前来源不可见或无读取权限。请核对绑定和只读权限后重试。'
+      : '设备服务暂时不可用，无法确认设备数量。请检查 MCP 连接后重试。');
+  }
+  const card = await read('world_describe', {}, '核对设备读取能力');
+  if (!card.ok) return failed(card.code);
+  const ops = Array.isArray(card.operations) ? card.operations.filter(o => o.status === 'enabled') : [];
+  const query = ops.find(o => o.kind === 'query' && o.id === 'mes.equipment.list');
+  const observe = ops.find(o => o.kind === 'observe' && o.mode === 'list' && ['device','equipment'].includes(o.object_type));
+  if (!query && !observe) return finish('绑定来源未提供可用的设备清单工具。请管理员检查设备列表能力与只读权限。');
+  const result = query
+    ? await read('world_query', { operation: query.id, arguments_json: '{}' }, '读取设备清单')
+    : await read('world_observe', { object_type: observe.object_type, limit: 50 }, '读取设备列表');
+  if (!result.ok) return failed(result.code);
+  const records = query ? (result.data as Record<string, unknown> | undefined)?.equipment : result.objects;
+  if (!Array.isArray(records) || records.some(r => !r || typeof r !== 'object' || (!query && !r.state)))
+    return finish('设备服务未返回可识别的清单，请检查接口字段。');
+  if (!records.length) return finish(result.truncated ? '设备清单被截断，无法确认数量。' : '本次查询返回 0 条设备记录，请核对来源和范围。');
+  const rows = records.map(r => {
+    const state = query ? r : r.state;
+    return {
+      设备编号: field(query ? state : r, query ? ['equipment_id', 'id'] : ['id']),
+      设备名称: field(state, ['equipment_name', 'device_name', 'name', 'label']),
+      当前状态: field(state, ['current_status', 'status', 'current_state', 'state']),
+      所属产线: field(state, ['production_line_name', 'line_name', 'production_line', 'line', 'line_id']),
+    };
+  });
+  const columns = ['设备名称', '当前状态', '所属产线'];
+  if (rows.some(r => r.设备名称 === '未提供')) columns.unshift('设备编号');
+  const observed = records[0].observed_at;
+  const time = result.as_of || (observed && records.every(r => r.observed_at === observed) ? observed : undefined);
+  emit({ type: 'a2ui_surface', surface: { surfaceId: 'devices_' + Date.now(), components: [
+    { id: 'devices', kind: 'table', title: '设备列表', columns, rows },
+  ] } });
+  return finish('来源：' + (result.source || world_id) + '。本次读取 ' + rows.length + ' 条' +
+    (result.truncated ? '（结果已截断）' : '') + '。' + (time ? '数据时间：' + time + '。' : '来源未提供数据时间。') +
+    (result.maturity ? '该来源尚未通过验证。' : '') + '缺失字段标为“未提供”。可选择「加入工作桌面」保存到草稿。');
+}

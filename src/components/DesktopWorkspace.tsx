@@ -77,6 +77,7 @@ interface DesktopWorkspaceProps {
   ) => void;
   onClearTabRefresh: (tabKey: string) => void;
   onStartDesignSession: (targetDesktop?: OperationsDesktop, request?: string) => void;
+  onDraftChanged?: () => void;
   onLayoutRequest?: (command: import('../shared/desktopIntent').LayoutCommand) => string;
   onUpdateDesignConfig: (sessionId: string, next: DesktopDesignConfig) => void;
   /** 设计会话提交一条发言（规格对话，不生成页面） */
@@ -136,6 +137,7 @@ export function DesktopWorkspace({
   onOpenDesktopTab,
   onClearTabRefresh,
   onStartDesignSession,
+  onDraftChanged,
   onLayoutRequest,
   onUpdateDesignConfig,
   onSubmitDesignMessage,
@@ -727,6 +729,7 @@ export function DesktopWorkspace({
 
               {!sourceInspectOpen && (
                 <DesktopFloatingChat
+                  onDraftChanged={onDraftChanged}
                   onLayoutRequest={onLayoutRequest}
                   desktop={activeDesktop}
                   containerRef={canvasContainerRef}

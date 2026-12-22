@@ -11,7 +11,7 @@
 
 export function createA2UIStatsEngine() {
   var METHOD_VERSION = 'a2ui-stats-v2.0';
-  var CHART_COLORS = ['#2563EB', '#0EA5E9', '#16A34A', '#D97706', '#6366F1', '#DC2626'];
+  var CHART_COLORS = ['#1D4ED8', '#0F766E', '#D97706', '#4F46E5', '#0284C7', '#7C3AED', '#BE123C', '#475569'];
 
   var CORE_CHART_TYPES = [
     'bar',
@@ -2600,7 +2600,7 @@ export function createA2UIStatsEngine() {
     if (/(运行|正常|加工|生产|run|running|ok|active)/i.test(s)) {
       return { category: 'running', label: s, color: '#16A34A', priority: 1 };
     }
-    return { category: 'running', label: s, color: '#2563EB', priority: 1 };
+    return { category: 'running', label: s, color: '#1D4ED8', priority: 1 };
   }
 
   function buildStateTimeline(data, xKey, labelKey, series, thresholds, meta) {

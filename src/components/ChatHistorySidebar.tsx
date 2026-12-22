@@ -783,7 +783,7 @@ export function ChatHistorySidebar({
         <button
           type="button"
           onClick={onOpenSettings}
-          title="工作台系统设置（模型 · 记忆 · 高级与权限）"
+          title="工作台系统设置（模型 · 路由与执行 · 记忆与词典）"
           aria-label="设置"
           className="w-8 h-8 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 flex items-center justify-center transition-colors shrink-0"
         >

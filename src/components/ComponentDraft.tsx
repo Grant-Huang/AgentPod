@@ -56,11 +56,13 @@ export function CollectComponents({
   workbookId,
   desktops,
   messageId,
+  onDraftChanged,
 }: {
   messages: ChatMessage[];
   sessionId: string;
   workbookId?: string;
-  desktops: DesktopSummary[];
+  desktops: Pick<DesktopSummary, "id" | "name" | "activeVersionId" | "archived">[];
+  onDraftChanged?: () => void;
   messageId: string;
 }) {
   const [open, setOpen] = useState(false);
@@ -75,7 +77,7 @@ export function CollectComponents({
       </button>
     );
   return (
-    <Picker {...{ messages, sessionId, workbookId, desktops, messageId }} close={() => setOpen(false)} />
+    <Picker {...{ messages, sessionId, workbookId, desktops, messageId, onDraftChanged }} close={() => setOpen(false)} />
   );
 }
 
@@ -85,6 +87,7 @@ function Picker({
   workbookId,
   desktops,
   messageId,
+  onDraftChanged,
   close,
 }: Parameters<typeof CollectComponents>[0] & { close: () => void }) {
   const targets = desktops.filter((d) => d.activeVersionId && !d.archived);
@@ -122,6 +125,7 @@ function Picker({
           window: windowLabel,
         })),
     });
+    if (updated) onDraftChanged?.();
     if (updated)
       setAdded(
         updated.items.filter((item) => !draft?.items.some((i) => i.id === item.id)).map((item) => item.id),
@@ -200,7 +204,7 @@ function Picker({
               disabled={busy}
               className="ml-2 text-blue-700"
               onClick={async () => {
-                if (await change({ remove: added })) setAdded(undefined);
+                if (await change({ remove: added })) { setAdded(undefined); onDraftChanged?.(); }
               }}
             >
               撤销

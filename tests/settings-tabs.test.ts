@@ -12,21 +12,22 @@ import {
 } from '../src/shared/settingsTabs.ts';
 
 describe('设置弹窗分组标签路由', () => {
-  it('默认打开模型与密钥（gateway）且 4 个分组、扁平子视图与历史深链都能无损路由', () => {
+  it('默认打开模型（gateway）且 5 个分组、扁平子视图与历史深链都能无损路由', () => {
     assert.deepEqual(resolveSettingsRoute(undefined), { group: 'models', section: 'gateway' });
 
     const cases: Array<[SettingsModalTab, ResolvedSettingsRoute]> = [
       ['models', { group: 'models', section: 'gateway' }],
       ['gateway', { group: 'models', section: 'gateway' }],
-      ['routing', { group: 'models', section: 'routing' }],
-      ['agent', { group: 'models', section: 'agent' }],
       ['keys', { group: 'models', section: 'keys' }],
+      ['agent', { group: 'models', section: 'agent' }],
+      ['execution', { group: 'execution', section: 'routing' }],
+      ['routing', { group: 'execution', section: 'routing' }],
+      ['advanced', { group: 'execution', section: 'advanced' }],
+      ['tools', { group: 'execution', section: 'advanced' }],
+      ['global', { group: 'execution', section: 'advanced' }],
       ['capabilities', { group: 'capabilities', section: 'skills' }],
       ['skills', { group: 'capabilities', section: 'skills' }],
       ['dag', { group: 'capabilities', section: 'dag' }],
-      ['advanced', { group: 'capabilities', section: 'advanced' }],
-      ['tools', { group: 'capabilities', section: 'advanced' }],
-      ['global', { group: 'capabilities', section: 'advanced' }],
       ['knowledge', { group: 'knowledge', section: 'memory' }],
       ['cognition', { group: 'knowledge', section: 'memory' }],
       ['memory', { group: 'knowledge', section: 'memory' }],
@@ -41,17 +42,20 @@ describe('设置弹窗分组标签路由', () => {
     }
 
     const uniqueGroups = new Set(cases.map(([, r]) => r.group));
-    assert.deepEqual([...uniqueGroups], ['models', 'capabilities', 'knowledge', 'world']);
+    assert.deepEqual([...uniqueGroups], ['models', 'execution', 'capabilities', 'knowledge', 'world']);
   });
 
-  it('业务连接、技能和工作流旧链接进入资产中心，模型与高级权限仍留在设置', () => {
+  it('业务连接、技能和工作流旧链接进入资产中心，模型、路由与权限仍留在设置', () => {
     assert.equal(resolveSettingsSurface('world'), 'assets');
     assert.equal(resolveSettingsSurface('skills'), 'assets');
     assert.equal(resolveSettingsSurface('dag'), 'assets');
     assert.equal(resolveSettingsSurface('capabilities'), 'assets');
     assert.equal(resolveSettingsSurface('gateway'), 'settings');
+    assert.equal(resolveSettingsSurface('execution'), 'settings');
+    assert.equal(resolveSettingsSurface('routing'), 'settings');
     assert.equal(resolveSettingsSurface('advanced'), 'settings');
     assert.equal(resolveSettingsSurface('tools'), 'settings');
+    assert.equal(resolveSettingsSurface('global'), 'settings');
     assert.equal(resolveSettingsSurface('cognition'), 'settings');
     assert.equal(readLegacySettingsTab('?settings=skills', ''), 'skills');
     assert.equal(readLegacySettingsTab('', '#settings=world'), 'world');

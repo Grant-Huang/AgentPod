@@ -15,6 +15,7 @@
 import { createA2UIStatsEngine } from './a2uiStatsCore.js';
 import { createShiftCapacityEngine } from './scenarioShiftCapacityCore.js';
 import { createShiftCapacityViews } from './scenarioShiftCapacityViews.js';
+import { A2UI_FONTS, A2UI_SERIES_COLORS } from './a2uiTheme.ts';
 
 const EMBEDDED_STATS_FACTORY = createA2UIStatsEngine
   .toString()
@@ -23,6 +24,8 @@ const EMBEDDED_STATS_FACTORY = createA2UIStatsEngine
 /** 班次产能内核与展示构造器：同样经 toString() 原样注入沙箱，与会话报告同一份计算、同一个模型版本 */
 const EMBEDDED_SCENARIO_ENGINE = createShiftCapacityEngine.toString().replace(/<\/script/gi, '<\\/script');
 const EMBEDDED_SCENARIO_VIEWS = createShiftCapacityViews.toString().replace(/<\/script/gi, '<\\/script');
+const EMBEDDED_PALETTE_JSON = JSON.stringify(A2UI_SERIES_COLORS);
+const EMBEDDED_FONTS_JSON = JSON.stringify(A2UI_FONTS);
 
 export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
   '(function(){\n' +
@@ -30,8 +33,9 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
   '  var __stats = (' + EMBEDDED_STATS_FACTORY + ')();\n' +
   '  var __cap = (' + EMBEDDED_SCENARIO_ENGINE + ')();\n' +
   '  var __scv = (' + EMBEDDED_SCENARIO_VIEWS + ')();\n' +
+  '  var PALETTE = ' + EMBEDDED_PALETTE_JSON + ';\n' +
+  '  var FONTS = ' + EMBEDDED_FONTS_JSON + ';\n' +
   String.raw`
-  var PALETTE = ['#2563EB', '#0EA5E9', '#10B981', '#F59E0B', '#EF4444', '#8B5CF6', '#EC4899', '#14B8A6'];
 
   function esc(v) {
     return String(v == null ? '' : v)
@@ -76,44 +80,45 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     var st = document.createElement('style');
     st.id = 'ap-desktop-widgets-style';
     st.textContent = [
-      '.apw-card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;overflow:hidden;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;color:#0f172a;}',
-      '.apw-hdr{padding:10px 14px;border-bottom:1px solid #f1f5f9;display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
-      '.apw-title{font-size:13px;font-weight:600;color:#0f172a;margin:0;}',
+      '.apw-card{background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;font-family:' + FONTS.sans + ';color:#0f172a;}',
+      '.apw-hdr{padding:10px 16px;border-bottom:1px solid #f1f5f9;display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
+      '.apw-title{font-family:' + FONTS.display + ';font-size:13.5px;font-weight:600;color:#0f172a;margin:0;letter-spacing:-0.01em;}',
       '.apw-sub{font-size:11px;color:#64748b;margin:2px 0 0 0;}',
-      '.apw-tag{font-size:10px;padding:1px 6px;border-radius:4px;background:#f1f5f9;color:#475569;font-family:ui-monospace,monospace;}',
-      '.apw-bar-info{padding:6px 14px;background:#f8fafc;border-bottom:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;font-size:11px;color:#475569;font-variant-numeric:tabular-nums;}',
-      '.apw-meta-bar{padding:5px 14px;background:#f8fafc;border-top:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:10px;font-size:10.5px;color:#64748b;}',
-      '.apw-warn-banner{padding:6px 14px;background:#fffbeb;border-bottom:1px solid #fde68a;color:#92400e;font-size:11px;line-height:1.45;}',
-      '.apw-body{padding:12px 14px;}',
-      '.apw-svg{width:100%;height:auto;display:block;overflow:visible;}',
-      '.apw-legend{display:flex;flex-wrap:wrap;gap:10px;margin-top:8px;font-size:11px;color:#475569;}',
-      '.apw-leg-item{display:inline-flex;align-items:center;gap:5px;}',
+      '.apw-tag{font-size:11px;color:#64748b;font-family:' + FONTS.mono + ';white-space:nowrap;}',
+      '.apw-bar-info{padding:6px 16px;background:#f8fafc;border-bottom:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;font-size:11px;color:#475569;font-family:' + FONTS.mono + ';font-variant-numeric:tabular-nums;}',
+      '.apw-meta-bar{padding:6px 16px;background:#f8fafc;border-top:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:#64748b;}',
+      '.apw-warn-banner{padding:6px 16px;background:#fffbeb;border-bottom:1px solid #fde68a;color:#92400e;font-size:11px;line-height:1.5;}',
+      '.apw-body{padding:14px 16px;}',
+      '.apw-svg{width:100%;height:auto;display:block;overflow:visible;font-family:' + FONTS.sans + ';font-variant-numeric:tabular-nums;}',
+      '.apw-svg text{font-variant-numeric:tabular-nums;}',
+      '.apw-legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;font-size:11px;color:#334155;}',
+      '.apw-leg-item{display:inline-flex;align-items:center;gap:6px;}',
       '.apw-leg-dot{width:8px;height:8px;border-radius:2px;display:inline-block;}',
       '.apw-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;}',
-      '.apw-kpi-item{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:10px 12px;}',
-      '.apw-kpi-lbl{font-size:11px;color:#64748b;margin-bottom:4px;}',
-      '.apw-kpi-val{font-size:20px;font-weight:700;color:#0f172a;font-variant-numeric:tabular-nums;line-height:1.2;}',
-      '.apw-kpi-delta{font-size:11px;margin-top:4px;font-variant-numeric:tabular-nums;}',
-      '.apw-tone-positive{color:#059669;}.apw-tone-warning{color:#d97706;}.apw-tone-negative{color:#dc2626;}.apw-tone-neutral{color:#64748b;}',
+      '.apw-kpi-item{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;}',
+      '.apw-kpi-lbl{font-size:11.5px;color:#64748b;margin-bottom:4px;}',
+      '.apw-kpi-val{font-family:' + FONTS.mono + ';font-size:20px;font-weight:600;color:#0f172a;font-variant-numeric:tabular-nums;line-height:1.25;}',
+      '.apw-kpi-delta{font-size:11px;margin-top:4px;font-weight:500;font-variant-numeric:tabular-nums;}',
+      '.apw-tone-positive{color:#15803d;}.apw-tone-warning{color:#b45309;}.apw-tone-negative{color:#b91c1c;}.apw-tone-neutral{color:#64748b;}',
       '.apw-tbl-wrap{overflow-x:auto;}',
       '.apw-tbl{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;}',
-      '.apw-tbl th{text-align:left;padding:7px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-weight:600;color:#475569;white-space:nowrap;}',
-      '.apw-tbl td{padding:7px 10px;border-bottom:1px solid #f1f5f9;color:#1e293b;}',
+      '.apw-tbl th{text-align:left;padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-weight:600;color:#334155;white-space:nowrap;}',
+      '.apw-tbl td{padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#1e293b;}',
       '.apw-tbl tr:last-child td{border-bottom:none;}',
-      '.apw-insight{border-radius:10px;padding:12px 14px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;font-size:12.5px;line-height:1.6;}',
-      '.apw-insight.positive{border-color:#a7f3d0;background:#ecfdf5;color:#065f46;}',
+      '.apw-insight{border-radius:8px;padding:12px 14px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;font-size:12px;line-height:1.6;}',
+      '.apw-insight.positive{border-color:#bbf7d0;background:#f0fdf4;color:#14532d;}',
       '.apw-insight.warning{border-color:#fde68a;background:#fffbeb;color:#92400e;}',
-      '.apw-insight-ttl{font-weight:600;margin-bottom:4px;font-size:13px;}',
+      '.apw-insight-ttl{font-family:' + FONTS.display + ';font-weight:600;margin-bottom:4px;font-size:13px;}',
       '.apw-comp-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;}',
       '.apw-span-full{grid-column:span 12 / span 12;}.apw-span-half{grid-column:span 6 / span 6;}.apw-span-wide{grid-column:span 7 / span 7;}.apw-span-narrow{grid-column:span 5 / span 5;}',
       '@media (max-width:760px){.apw-span-half,.apw-span-wide,.apw-span-narrow{grid-column:span 12 / span 12;}}',
       '.apw-andon-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:8px;}',
-      '.apw-andon-tile{border-radius:8px;padding:9px 10px;border:1px solid #e2e8f0;}',
-      '.apw-andon-good{background:#ecfdf5;border-color:#a7f3d0;color:#065f46;}',
+      '.apw-andon-tile{border-radius:8px;padding:10px 12px;border:1px solid #e2e8f0;}',
+      '.apw-andon-good{background:#f0fdf4;border-color:#bbf7d0;color:#14532d;}',
       '.apw-andon-warn{background:#fffbeb;border-color:#fde68a;color:#92400e;}',
       '.apw-andon-critical{background:#fef2f2;border-color:#fecaca;color:#991b1b;}',
       '.apw-andon-idle{background:#f8fafc;border-color:#e2e8f0;color:#475569;}',
-      '.apw-empty{padding:24px;text-align:center;color:#94a3b8;font-size:12px;}'
+      '.apw-empty{padding:24px;text-align:center;color:#64748b;font-size:12px;}'
     ].join('');
     (document.head || document.documentElement).appendChild(st);
   }
@@ -178,12 +183,12 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var y = pad.t + plotH - frac * plotH;
       var val = yMin + frac * (yMax - yMin);
       out.push('<line x1="' + pad.l + '" y1="' + y.toFixed(1) + '" x2="' + (W - pad.r) + '" y2="' + y.toFixed(1) + '" stroke="#e2e8f0" stroke-dasharray="3 3"/>');
-      out.push('<text x="' + (pad.l - 6) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end" font-size="10" fill="#64748b">' + esc(fmtNum(val, 1) + (i === ticks && unit ? unit : '')) + '</text>');
+      out.push('<text x="' + (pad.l - 6) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end" font-size="11" fill="#64748b">' + esc(fmtNum(val, 1) + (i === ticks && unit ? unit : '')) + '</text>');
     }
     var step = Math.max(1, Math.ceil(xLabels.length / 10));
     for (var j = 0; j < xLabels.length; j += step) {
       var x = pad.l + (j + 0.5) * (plotW / Math.max(1, xLabels.length));
-      out.push('<text x="' + x.toFixed(1) + '" y="' + (H - pad.b + 14) + '" text-anchor="middle" font-size="10" fill="#475569">' + esc(truncText(xLabels[j], 10)) + '</text>');
+      out.push('<text x="' + x.toFixed(1) + '" y="' + (H - pad.b + 14) + '" text-anchor="middle" font-size="11" fill="#475569">' + esc(truncText(xLabels[j], 10)) + '</text>');
     }
     return out.join('');
   }
@@ -297,13 +302,13 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         actLinePts.push((pad.l + (i + 0.5) * slotP).toFixed(1) + ',' + mapYP(pt.cumActual).toFixed(1));
       });
       if (actLinePts.length) {
-        partsP.push('<polyline fill="none" stroke="#2563EB" stroke-width="2.4" points="' + actLinePts.join(' ') + '"/>');
+        partsP.push('<polyline fill="none" stroke="#1D4ED8" stroke-width="2.4" points="' + actLinePts.join(' ') + '"/>');
       }
       pa.points.forEach(function(pt, i) {
         if (pt.cumActual === null) return;
         var cxA = pad.l + (i + 0.5) * slotP;
         var cyA = mapYP(pt.cumActual);
-        partsP.push('<circle cx="' + cxA.toFixed(1) + '" cy="' + cyA.toFixed(1) + '" r="3.8" fill="#2563EB" stroke="#fff" stroke-width="1"><title>' + esc(pt.bucket + ' 累计实际 ' + fmtNum(pt.cumActual) + unitP + ' vs 累计计划 ' + fmtNum(pt.cumPlan) + unitP) + '</title></circle>');
+        partsP.push('<circle cx="' + cxA.toFixed(1) + '" cy="' + cyA.toFixed(1) + '" r="3.8" fill="#1D4ED8" stroke="#fff" stroke-width="1"><title>' + esc(pt.bucket + ' 累计实际 ' + fmtNum(pt.cumActual) + unitP + ' vs 累计计划 ' + fmtNum(pt.cumPlan) + unitP) + '</title></circle>');
       });
 
       var varStr = pa.variance !== null ? ((pa.variance >= 0 ? '+' : '') + fmtNum(pa.variance) + unitP) : '-';
@@ -312,7 +317,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         '<span>累计偏差 ' + esc(varStr) + ' · 达成率 ' + esc(attStr) + '</span>';
       var legP = legendHtml([
         { name: '当期实际 (柱, 左轴 ' + (unitP || '数量') + ')', color: '#93C5FD' },
-        { name: '累计实际 (实线, 左轴, 截断至最新观测)', color: '#2563EB' },
+        { name: '累计实际 (实线, 左轴, 截断至最新观测)', color: '#1D4ED8' },
         { name: '累计计划 (虚线, 左轴)', color: '#64748B' }
       ]);
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + partsP.join('') + '</svg>', info: infoP, legend: legP, notes: pa.notes };
@@ -338,7 +343,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
           var v = Math.max(0, toFinite(bk.chartRow[s.dataKey]) || 0);
           var bh = (v / yMaxR) * plotH;
           sy -= bh;
-          var col = bk.overload > 0 && si === rl.loadSeries.length - 1 ? '#EF4444' : (s.color || PALETTE[si % PALETTE.length]);
+          var col = bk.overload > 0 && si === rl.loadSeries.length - 1 ? '#DC2626' : (s.color || PALETTE[si % PALETTE.length]);
           partsR.push('<rect x="' + bx.toFixed(1) + '" y="' + sy.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + esc(col) + '"><title>' + esc(bk.label + ' · ' + s.name + ': ' + fmtNum(v) + unitR + (bk.overload > 0 ? ' (超载 ' + fmtNum(bk.overload) + unitR + ')' : '')) + '</title></rect>');
         });
       });
@@ -363,7 +368,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
 
       var utilStr = rl.overallUtilizationPct !== null ? (fmtNum(rl.overallUtilizationPct, 1) + '%') : '不可用';
       var infoR = '<span>总负荷 ' + fmtNum(rl.totalLoad) + unitR + ' / 产能 ' + fmtNum(rl.totalCapacity) + unitR + ' · 利用率 ' + esc(utilStr) + '</span>' +
-        (rl.totalOverload > 0 ? '<span style="color:#dc2626;font-weight:600">超载 ' + fmtNum(rl.totalOverload) + unitR + ' (' + rl.overloadedBuckets + ' 时段)</span>' : '<span style="color:#059669">无超载</span>');
+        (rl.totalOverload > 0 ? '<span style="color:#dc2626;font-weight:600">超载 ' + fmtNum(rl.totalOverload) + unitR + ' (' + rl.overloadedBuckets + ' 时段)</span>' : '<span style="color:#15803D">无超载</span>');
       var legR = legendHtml(rl.loadSeries.concat([{ name: '可用产能 (' + unitR + ', 同左轴)', color: '#DC2626' }]));
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + partsR.join('') + '</svg>', info: infoR, legend: legR, notes: rl.notes };
     }
@@ -379,8 +384,8 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         var gx = 120 + (tk / 4) * (W - 140);
         partsT.push('<line x1="' + gx.toFixed(1) + '" y1="10" x2="' + gx.toFixed(1) + '" y2="' + (svgHT - 22) + '" stroke="#e2e8f0" stroke-dasharray="3 3"/>');
       }
-      partsT.push('<text x="120" y="' + (svgHT - 6) + '" font-size="10" fill="#64748b">' + esc(st.windowStartDisplay) + '</text>');
-      partsT.push('<text x="' + (W - 20) + '" y="' + (svgHT - 6) + '" text-anchor="end" font-size="10" fill="#64748b">' + esc(st.windowEndDisplay) + '</text>');
+      partsT.push('<text x="120" y="' + (svgHT - 6) + '" font-size="11" fill="#64748b">' + esc(st.windowStartDisplay) + '</text>');
+      partsT.push('<text x="' + (W - 20) + '" y="' + (svgHT - 6) + '" text-anchor="end" font-size="11" fill="#64748b">' + esc(st.windowEndDisplay) + '</text>');
 
       st.tracks.forEach(function(tr, idx) {
         var y = 14 + idx * 32;
@@ -396,7 +401,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       if (st.asOfPct !== undefined) {
         var ax = 120 + (st.asOfPct / 100) * (W - 140);
         partsT.push('<line x1="' + ax.toFixed(1) + '" y1="8" x2="' + ax.toFixed(1) + '" y2="' + (svgHT - 20) + '" stroke="#0f172a" stroke-dasharray="4 3" stroke-width="1.5"/>');
-        partsT.push('<text x="' + (ax + 4).toFixed(1) + '" y="16" font-size="9.5" fill="#0f172a">as_of ' + esc(st.asOfDisplay || '') + '</text>');
+        partsT.push('<text x="' + (ax + 4).toFixed(1) + '" y="16" font-size="11" fill="#0f172a">as_of ' + esc(st.asOfDisplay || '') + '</text>');
       }
 
       var infoT = '<span>时间窗 ' + esc(st.windowStartDisplay) + ' ~ ' + esc(st.windowEndDisplay) + '</span><span>' + st.tracks.length + ' 台设备轨道</span>';
@@ -439,7 +444,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
           var tip = rl + ' × ' + cl + ': ' + (val !== null ? 'r=' + val : '不可用(' + stVal + ')') + (nVal !== null ? ', n=' + nVal + ', Pearson' : '');
           tbl += '<td title="' + esc(tip) + '" style="' + corrStyle(val) + 'text-align:center;font-weight:600">' +
             (val !== null ? esc(fmtNum(val, 2)) : '不可用') +
-            (nVal !== null ? '<div style="font-size:9.5px;opacity:0.78;font-weight:400">n=' + nVal + '</div>' : '') +
+            (nVal !== null ? '<div style="font-size:11px;opacity:0.82;font-weight:400">n=' + nVal + '</div>' : '') +
             '</td>';
         });
         tbl += '</tr>';
@@ -529,7 +534,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         var ag2 = -Math.PI / 2 + (2 * Math.PI * k2) / nDim;
         var lx = cxR + (rad + 16) * Math.cos(ag2), ly = cyR + (rad + 14) * Math.sin(ag2);
         rings.push('<line x1="' + cxR + '" y1="' + cyR + '" x2="' + (cxR + rad * Math.cos(ag2)).toFixed(1) + '" y2="' + (cyR + rad * Math.sin(ag2)).toFixed(1) + '" stroke="#e2e8f0"/>');
-        rings.push('<text x="' + lx.toFixed(1) + '" y="' + (ly + 3).toFixed(1) + '" text-anchor="middle" font-size="10" fill="#475569">' + esc(truncText(rows[k2] ? rows[k2][xKey] : '', 10)) + '</text>');
+        rings.push('<text x="' + lx.toFixed(1) + '" y="' + (ly + 3).toFixed(1) + '" text-anchor="middle" font-size="11" fill="#475569">' + esc(truncText(rows[k2] ? rows[k2][xKey] : '', 10)) + '</text>');
       }
       series.forEach(function(s) {
         var pts2 = [];
@@ -565,10 +570,10 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         var gy = pad.t + plotH - (gi / 4) * plotH;
         var yv = yr.min + (gi / 4) * (yr.max - yr.min);
         g.push('<line x1="' + pad.l + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pad.r) + '" y2="' + gy.toFixed(1) + '" stroke="#e2e8f0" stroke-dasharray="3 3"/>');
-        g.push('<text x="' + (pad.l - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="10" fill="#64748b">' + esc(fmtNum(yv, 1)) + '</text>');
+        g.push('<text x="' + (pad.l - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="11" fill="#64748b">' + esc(fmtNum(yv, 1)) + '</text>');
         var gx = pad.l + (gi / 4) * plotW;
         var xv = xr.min + (gi / 4) * (xr.max - xr.min);
-        g.push('<text x="' + gx.toFixed(1) + '" y="' + (H - pad.b + 14) + '" text-anchor="middle" font-size="10" fill="#64748b">' + esc(fmtNum(xv, 1)) + '</text>');
+        g.push('<text x="' + gx.toFixed(1) + '" y="' + (H - pad.b + 14) + '" text-anchor="middle" font-size="11" fill="#64748b">' + esc(fmtNum(xv, 1)) + '</text>');
       }
       if (qa) {
         var qx = pad.l + ((qa.xMid - xr.min) / Math.max(1e-6, xr.max - xr.min)) * plotW;
@@ -579,7 +584,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       ptsQ.forEach(function(p) {
         var cxP = pad.l + ((p.x - xr.min) / Math.max(1e-6, xr.max - xr.min)) * plotW;
         var cyP = pad.t + plotH - ((p.y - yr.min) / Math.max(1e-6, yr.max - yr.min)) * plotH;
-        var col = qa ? (p.quadrant === 'q1' ? '#2563EB' : p.quadrant === 'q2' ? '#D97706' : p.quadrant === 'q3' ? '#64748B' : '#16A34A') : sx.color;
+        var col = qa ? (p.quadrant === 'q1' ? '#1D4ED8' : p.quadrant === 'q2' ? '#D97706' : p.quadrant === 'q3' ? '#64748B' : '#16A34A') : sx.color;
         g.push('<circle cx="' + cxP.toFixed(1) + '" cy="' + cyP.toFixed(1) + '" r="5" fill="' + col + '" fill-opacity="0.85" stroke="#fff" stroke-width="1"><title>' + esc(p.name + ' (' + fmtNum(p.x) + ', ' + fmtNum(p.y) + ')') + '</title></circle>');
       });
       return {
@@ -672,15 +677,15 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var parts = [svgGridAxes(W, H, pad, pRows.map(function(x) { return x.label; }), 0, maxV * 1.1, unit)];
       var y80 = pad.t + plotH * 0.2;
       parts.push('<line x1="' + pad.l + '" y1="' + y80.toFixed(1) + '" x2="' + (W - pad.r) + '" y2="' + y80.toFixed(1) + '" stroke="#dc2626" stroke-dasharray="4 3"/>');
-      parts.push('<text x="' + (W - pad.r + 4) + '" y="' + (y80 + 3).toFixed(1) + '" font-size="10" fill="#dc2626">80%</text>');
+      parts.push('<text x="' + (W - pad.r + 4) + '" y="' + (y80 + 3).toFixed(1) + '" font-size="11" fill="#dc2626">80%</text>');
       var slot = plotW / Math.max(1, pRows.length), linePts = [];
       pRows.forEach(function(it, i) {
         var bw = Math.min(34, slot * 0.62), bx = pad.l + i * slot + (slot - bw) / 2;
         var bh = (it.value / (maxV * 1.1)) * plotH, by = pad.t + plotH - bh;
-        parts.push('<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="' + (it.cumPct <= 80.5 ? '#2563EB' : '#94A3B8') + '"><title>' + esc(it.label + ': ' + fmtNum(it.value) + unit + ' (累计 ' + fmtNum(it.cumPct, 1) + '%)') + '</title></rect>');
+        parts.push('<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="' + (it.cumPct <= 80.5 ? '#1D4ED8' : '#94A3B8') + '"><title>' + esc(it.label + ': ' + fmtNum(it.value) + unit + ' (累计 ' + fmtNum(it.cumPct, 1) + '%)') + '</title></rect>');
         linePts.push((pad.l + (i + 0.5) * slot).toFixed(1) + ',' + (pad.t + plotH - (it.cumPct / 100) * plotH).toFixed(1));
       });
-      parts.push('<polyline fill="none" stroke="#F59E0B" stroke-width="2" points="' + linePts.join(' ') + '"/>');
+      parts.push('<polyline fill="none" stroke="#D97706" stroke-width="2" points="' + linePts.join(' ') + '"/>');
       var top80 = pRows.filter(function(x) { return x.cumPct <= 80.5; }).length || 1;
       return {
         svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + parts.join('') + '</svg>',
@@ -700,7 +705,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         var bw = Math.min(36, slotW * 0.62), bx = pad.l + i * slotW + (slotW - bw) / 2;
         var yTop = pad.t + plotH - (((w.base + w.magnitude) - yrW.min) / spanW) * plotH;
         var bh = Math.max(2, (w.magnitude / spanW) * plotH);
-        var fill = w.kind === 'start' ? '#2563EB' : w.kind === 'total' ? '#0f172a' : w.kind === 'positive' ? '#10B981' : '#EF4444';
+        var fill = w.kind === 'start' ? '#1D4ED8' : w.kind === 'total' ? '#0f172a' : w.kind === 'positive' ? '#16A34A' : '#DC2626';
         partsW.push('<rect x="' + bx.toFixed(1) + '" y="' + yTop.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="' + fill + '"><title>' + esc(w.label + ': ' + fmtNum(w.delta) + unit) + '</title></rect>');
       });
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + partsW.join('') + '</svg>', info: '<span>净结果 ' + fmtNum(wf.netTotal) + unit + '</span>' };
@@ -721,14 +726,14 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       [[spc.ucl, '#dc2626', 'UCL ' + fmtNum(spc.ucl)], [spc.cl, '#16a34a', 'CL ' + fmtNum(spc.cl)], [spc.lcl, '#dc2626', 'LCL ' + fmtNum(spc.lcl)]].forEach(function(ref) {
         var ry = mapY(ref[0]);
         partsS.push('<line x1="' + pad.l + '" y1="' + ry.toFixed(1) + '" x2="' + (W - pad.r) + '" y2="' + ry.toFixed(1) + '" stroke="' + ref[1] + '" stroke-dasharray="4 3"/>');
-        partsS.push('<text x="' + (W - pad.r + 3) + '" y="' + (ry + 3).toFixed(1) + '" font-size="9" fill="' + ref[1] + '">' + esc(ref[2]) + '</text>');
+        partsS.push('<text x="' + (W - pad.r + 3) + '" y="' + (ry + 3).toFixed(1) + '" font-size="11" fill="' + ref[1] + '">' + esc(ref[2]) + '</text>');
       });
       var ptsS = [], slotS = plotW / Math.max(1, spc.points.length);
       spc.points.forEach(function(pt, i) { ptsS.push((pad.l + (i + 0.5) * slotS).toFixed(1) + ',' + mapY(pt.value).toFixed(1)); });
-      partsS.push('<polyline fill="none" stroke="#2563EB" stroke-width="1.8" points="' + ptsS.join(' ') + '"/>');
+      partsS.push('<polyline fill="none" stroke="#1D4ED8" stroke-width="1.8" points="' + ptsS.join(' ') + '"/>');
       spc.points.forEach(function(pt, i) {
         var xy = ptsS[i].split(',');
-        var dotCol = pt.outOfControl ? '#dc2626' : (pt.runRule7 ? '#d97706' : '#2563EB');
+        var dotCol = pt.outOfControl ? '#dc2626' : (pt.runRule7 ? '#d97706' : '#1D4ED8');
         var dotR = (pt.outOfControl || pt.runRule7) ? 4.5 : 3;
         var tip = pt.label + ': ' + fmtNum(pt.value, 3) + unit + (pt.outOfControl ? ' [超限]' : '') + (pt.runRule7 ? ' [连续7点同侧偏移]' : '');
         partsS.push('<circle cx="' + xy[0] + '" cy="' + xy[1] + '" r="' + dotR + '" fill="' + dotCol + '"><title>' + esc(tip) + '</title></circle>');
@@ -771,7 +776,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         var gi = gItems[0];
         var endA = Math.PI + (gi.pct / 100) * Math.PI, rG = 78, cxG = 160, cyG = 115;
         var ex = cxG + rG * Math.cos(endA), ey = cyG + rG * Math.sin(endA);
-        var colorG = gi.status === 'good' ? '#10B981' : gi.status === 'warn' ? '#F59E0B' : '#EF4444';
+        var colorG = gi.status === 'good' ? '#16A34A' : gi.status === 'warn' ? '#D97706' : '#DC2626';
         var svgG = '<svg class="apw-svg" viewBox="0 0 320 140">' +
           '<path d="M ' + (cxG - rG) + ' ' + cyG + ' A ' + rG + ' ' + rG + ' 0 0 1 ' + (cxG + rG) + ' ' + cyG + '" fill="none" stroke="#e2e8f0" stroke-width="14" stroke-linecap="round"/>' +
           '<path d="M ' + (cxG - rG) + ' ' + cyG + ' A ' + rG + ' ' + rG + ' 0 0 1 ' + ex.toFixed(1) + ' ' + ey.toFixed(1) + '" fill="none" stroke="' + colorG + '" stroke-width="14" stroke-linecap="round"/>' +
@@ -780,7 +785,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         return { svg: svgG };
       }
       var rowsHtml = gItems.map(function(it) {
-        var col = it.status === 'good' ? '#10B981' : it.status === 'warn' ? '#F59E0B' : '#EF4444';
+        var col = it.status === 'good' ? '#16A34A' : it.status === 'warn' ? '#D97706' : '#DC2626';
         return '<div style="margin-bottom:8px"><div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px"><span>' + esc(it.label) + '</span><strong>' + esc(fmtNum(it.value) + (it.unit || '')) + '</strong></div><div style="height:10px;background:#f1f5f9;border-radius:5px;position:relative;overflow:hidden"><div style="height:100%;width:' + it.pct + '%;background:' + col + ';border-radius:5px"></div></div></div>';
       }).join('');
       return { html: rowsHtml };
@@ -803,7 +808,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       if (takt !== undefined) {
         var ty = pad.t + plotH - (takt / yMaxY) * plotH;
         partsY.push('<line x1="' + pad.l + '" y1="' + ty.toFixed(1) + '" x2="' + (W - pad.r) + '" y2="' + ty.toFixed(1) + '" stroke="#dc2626" stroke-dasharray="5 3" stroke-width="1.5"/>');
-        partsY.push('<text x="' + (W - pad.r + 3) + '" y="' + (ty + 3).toFixed(1) + '" font-size="10" fill="#dc2626">Takt ' + fmtNum(takt) + '</text>');
+        partsY.push('<text x="' + (W - pad.r + 3) + '" y="' + (ty + 3).toFixed(1) + '" font-size="11" fill="#dc2626">Takt ' + fmtNum(takt) + '</text>');
       }
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + partsY.join('') + '</svg>', legend: legendHtml(series), info: '<span>线平衡率 LOB ' + fmtNum(yam.lineBalanceRate, 1) + '%</span><span>瓶颈工位 ' + esc(yam.bottleneckStation) + ' (' + fmtNum(yam.bottleneckValue) + unit + ')</span>' };
     }
@@ -822,7 +827,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var slotH = plotW / Math.max(1, hist.bins.length);
       hist.bins.forEach(function(b, i) {
         var bw = Math.min(48, slotH * 0.86), bx = pad.l + i * slotH + (slotH - bw) / 2, bh = (b.count / (maxC * 1.15)) * plotH;
-        partsH.push('<rect x="' + bx.toFixed(1) + '" y="' + (pad.t + plotH - bh).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + (b.outOfSpec ? '#DC2626' : '#2563EB') + '" fill-opacity="0.85"><title>' + esc(b.label + ': ' + b.count + (b.outOfSpec ? ' [超规格限]' : '')) + '</title></rect>');
+        partsH.push('<rect x="' + bx.toFixed(1) + '" y="' + (pad.t + plotH - bh).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + (b.outOfSpec ? '#DC2626' : '#1D4ED8') + '" fill-opacity="0.85"><title>' + esc(b.label + ': ' + b.count + (b.outOfSpec ? ' [超规格限]' : '')) + '</title></rect>');
       });
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + partsH.join('') + '</svg>', info: infoH, notes: hist.notes };
     }
@@ -839,8 +844,8 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         elemsD.push('<text x="122" y="' + (y + 4) + '" text-anchor="end" font-size="11" fill="#334155">' + esc(truncText(d.label, 14)) + '</text>');
         elemsD.push('<line x1="' + x1.toFixed(1) + '" y1="' + y + '" x2="' + x2.toFixed(1) + '" y2="' + y + '" stroke="#94a3b8" stroke-width="2.5"/>');
         elemsD.push('<circle cx="' + x1.toFixed(1) + '" cy="' + y + '" r="5" fill="#94A3B8"><title>' + esc(db.beforeName + ': ' + fmtNum(d.before) + unit) + '</title></circle>');
-        elemsD.push('<circle cx="' + x2.toFixed(1) + '" cy="' + y + '" r="5.5" fill="#2563EB"><title>' + esc(db.afterName + ': ' + fmtNum(d.after) + unit) + '</title></circle>');
-        elemsD.push('<text x="' + (Math.max(x1, x2) + 9).toFixed(1) + '" y="' + (y + 4) + '" font-size="10.5" fill="#475569">' + esc(fmtNum(d.delta) + unit) + '</text>');
+        elemsD.push('<circle cx="' + x2.toFixed(1) + '" cy="' + y + '" r="5.5" fill="#1D4ED8"><title>' + esc(db.afterName + ': ' + fmtNum(d.after) + unit) + '</title></circle>');
+        elemsD.push('<text x="' + (Math.max(x1, x2) + 9).toFixed(1) + '" y="' + (y + 4) + '" font-size="11" fill="#475569">' + esc(fmtNum(d.delta) + unit) + '</text>');
       });
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + svgHD + '">' + elemsD.join('') + '</svg>' };
     }
@@ -855,7 +860,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       bx.groups.forEach(function(st, i) {
         var cx = pad.l + (i + 0.5) * slotB, bw = Math.min(28, slotB * 0.5);
         partsB.push('<line x1="' + cx.toFixed(1) + '" y1="' + mapYB(st.whiskerHigh).toFixed(1) + '" x2="' + cx.toFixed(1) + '" y2="' + mapYB(st.whiskerLow).toFixed(1) + '" stroke="#64748b" stroke-width="1.5"/>');
-        partsB.push('<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + mapYB(st.q3).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(2, mapYB(st.q1) - mapYB(st.q3)).toFixed(1) + '" fill="#dbeafe" stroke="#2563EB" stroke-width="1.5"><title>' + esc(st.label + ' 中位=' + fmtNum(st.median) + ' IQR=[' + fmtNum(st.q1) + ',' + fmtNum(st.q3) + ']') + '</title></rect>');
+        partsB.push('<rect x="' + (cx - bw / 2).toFixed(1) + '" y="' + mapYB(st.q3).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + Math.max(2, mapYB(st.q1) - mapYB(st.q3)).toFixed(1) + '" fill="#dbeafe" stroke="#1D4ED8" stroke-width="1.5"><title>' + esc(st.label + ' 中位=' + fmtNum(st.median) + ' IQR=[' + fmtNum(st.q1) + ',' + fmtNum(st.q3) + ']') + '</title></rect>');
         partsB.push('<line x1="' + (cx - bw / 2).toFixed(1) + '" y1="' + mapYB(st.median).toFixed(1) + '" x2="' + (cx + bw / 2).toFixed(1) + '" y2="' + mapYB(st.median).toFixed(1) + '" stroke="#1e3a8a" stroke-width="2"/>');
         (st.outliers || []).forEach(function(ov) {
           partsB.push('<circle cx="' + cx.toFixed(1) + '" cy="' + mapYB(ov).toFixed(1) + '" r="3.5" fill="#DC2626" stroke="#fff" stroke-width="1"><title>' + esc(st.label + ' 离群点: ' + fmtNum(ov) + unit) + '</title></circle>');
@@ -872,12 +877,12 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         var gx = 135 + (tk / 4) * (W - 155);
         partsG.push('<line x1="' + gx.toFixed(1) + '" y1="10" x2="' + gx.toFixed(1) + '" y2="' + (svgHG - 20) + '" stroke="#e2e8f0" stroke-dasharray="3 3"/>');
       }
-      partsG.push('<text x="135" y="' + (svgHG - 6) + '" font-size="10" fill="#64748b">' + esc(gb.minDisplay) + '</text>');
-      partsG.push('<text x="' + (W - 20) + '" y="' + (svgHG - 6) + '" text-anchor="end" font-size="10" fill="#64748b">' + esc(gb.maxDisplay) + '</text>');
+      partsG.push('<text x="135" y="' + (svgHG - 6) + '" font-size="11" fill="#64748b">' + esc(gb.minDisplay) + '</text>');
+      partsG.push('<text x="' + (W - 20) + '" y="' + (svgHG - 6) + '" text-anchor="end" font-size="11" fill="#64748b">' + esc(gb.maxDisplay) + '</text>');
       gb.bars.forEach(function(b, i) {
         var y = 12 + i * 28, bx = 135 + (b.startPct / 100) * (W - 155), bw = Math.max(4, (b.widthPct / 100) * (W - 155));
         var stText = b.group || '';
-        var col = /停机|故障|异常|超时|延误|stop|error|down/.test(stText) ? '#EF4444' : /换型|调试|预警|等待|setup|warn/.test(stText) ? '#F59E0B' : /运行|正常|完成|run|ok/.test(stText) ? '#10B981' : '#2563EB';
+        var col = /停机|故障|异常|超时|延误|stop|error|down/.test(stText) ? '#DC2626' : /换型|调试|预警|等待|setup|warn/.test(stText) ? '#D97706' : /运行|正常|完成|run|ok/.test(stText) ? '#16A34A' : '#1D4ED8';
         partsG.push('<text x="128" y="' + (y + 13) + '" text-anchor="end" font-size="11" fill="#334155">' + esc(truncText(b.label, 14)) + '</text>');
         partsG.push('<rect x="' + bx.toFixed(1) + '" y="' + y + '" width="' + bw.toFixed(1) + '" height="18" rx="4" fill="' + col + '"><title>' + esc(b.label + (b.group ? ' [' + b.group + ']' : '') + ': ' + b.startDisplay + ' ~ ' + b.endDisplay + ' (' + b.durationDisplay + ')') + '</title></rect>');
       });
@@ -915,8 +920,8 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         var y = 12 + i * 28;
         var lx = 140 + (r.leftPct / 100) * plotT, lw = (r.leftWidthPct / 100) * plotT, rw = (r.rightWidthPct / 100) * plotT;
         partsT.push('<text x="130" y="' + (y + 13) + '" text-anchor="end" font-size="11" fill="#334155">' + esc(truncText(r.label, 15)) + '</text>');
-        if (lw > 0) partsT.push('<rect x="' + lx.toFixed(1) + '" y="' + y + '" width="' + lw.toFixed(1) + '" height="18" rx="3" fill="#EF4444"><title>' + esc(r.label + ' ' + fmtNum(r.low) + unit) + '</title></rect>');
-        if (rw > 0) partsT.push('<rect x="' + midX.toFixed(1) + '" y="' + y + '" width="' + rw.toFixed(1) + '" height="18" rx="3" fill="#2563EB"><title>' + esc(r.label + ' ' + fmtNum(r.high) + unit) + '</title></rect>');
+        if (lw > 0) partsT.push('<rect x="' + lx.toFixed(1) + '" y="' + y + '" width="' + lw.toFixed(1) + '" height="18" rx="3" fill="#DC2626"><title>' + esc(r.label + ' ' + fmtNum(r.low) + unit) + '</title></rect>');
+        if (rw > 0) partsT.push('<rect x="' + midX.toFixed(1) + '" y="' + y + '" width="' + rw.toFixed(1) + '" height="18" rx="3" fill="#1D4ED8"><title>' + esc(r.label + ' ' + fmtNum(r.high) + unit) + '</title></rect>');
       });
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + svgHT + '">' + partsT.join('') + '</svg>', info: '<span>基准线 ' + fmtNum(tn.baseline) + unit + '</span>' };
     }
@@ -927,9 +932,9 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       vsm.steps.forEach(function(st, i) {
         cards += '<div style="flex:1 1 115px;border:1px solid #cbd5e1;border-radius:8px;padding:8px 10px;background:#f8fafc">' +
           '<div style="font-size:12px;font-weight:600;color:#0f172a;margin-bottom:4px">' + esc(st.label) + '</div>' +
-          '<div style="font-size:11px;color:#059669">VA: <strong>' + fmtNum(st.va) + vsm.unit + '</strong></div>' +
+          '<div style="font-size:11px;color:#15803D">VA: <strong>' + fmtNum(st.va) + vsm.unit + '</strong></div>' +
           '<div style="font-size:11px;color:#d97706">NVA: <strong>' + fmtNum(st.nva) + vsm.unit + '</strong></div>' +
-          (st.wip !== undefined ? '<div style="font-size:10.5px;color:#64748b;margin-top:2px">WIP: ' + fmtNum(st.wip) + '</div>' : '') +
+          (st.wip !== undefined ? '<div style="font-size:11px;color:#475569;margin-top:2px">WIP: ' + fmtNum(st.wip) + '</div>' : '') +
           '</div>' + (i < vsm.steps.length - 1 ? '<div style="display:flex;align-items:center;color:#94a3b8;font-weight:700">→</div>' : '');
       });
       cards += '</div>';
@@ -939,7 +944,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     if (t === 'andon') {
       var an = __stats.buildAndonTiles(rows, xKey, cfg.labelKey, series, th);
       var tilesHtml = an.tiles.map(function(tl) {
-        return '<div class="apw-andon-tile apw-andon-' + esc(tl.status) + '"><div style="font-size:12px;font-weight:600">' + esc(tl.label) + '</div><div style="font-size:17px;font-weight:700;margin:2px 0">' + esc(fmtNum(tl.value) + (tl.unit || '')) + '</div><div style="font-size:10.5px;opacity:0.9">' + esc(tl.statusText) + '</div></div>';
+        return '<div class="apw-andon-tile apw-andon-' + esc(tl.status) + '"><div style="font-size:12px;font-weight:600">' + esc(tl.label) + '</div><div style="font-size:17px;font-weight:700;margin:2px 0">' + esc(fmtNum(tl.value) + (tl.unit || '')) + '</div><div style="font-size:11px;opacity:0.9">' + esc(tl.statusText) + '</div></div>';
       }).join('');
       return { html: '<div class="apw-andon-grid">' + tilesHtml + '</div>', info: '<span>正常 ' + an.counts.good + ' · 预警 ' + an.counts.warn + ' · 停机 ' + an.counts.critical + '</span>' };
     }
@@ -1183,7 +1188,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         if (Array.isArray(m.sparkline) && m.sparkline.length > 1) {
           var mn = Math.min.apply(null, m.sparkline), mx = Math.max.apply(null, m.sparkline), sp = Math.max(1e-6, mx - mn);
           var pts = m.sparkline.map(function(v, i) { return (i * (80 / (m.sparkline.length - 1))).toFixed(1) + ',' + (22 - ((v - mn) / sp) * 18).toFixed(1); }).join(' ');
-          spark = '<svg width="80" height="24" viewBox="0 0 80 24" style="margin-top:6px"><polyline fill="none" stroke="#2563EB" stroke-width="1.6" points="' + pts + '"/></svg>';
+          spark = '<svg width="80" height="24" viewBox="0 0 80 24" style="margin-top:6px"><polyline fill="none" stroke="#1D4ED8" stroke-width="1.6" points="' + pts + '"/></svg>';
         }
         // 每张指标卡单独可引用（标签就是卡片名）；继承组件声明的数据来源操作
         var refAttrs = ' data-apw-ref="' + esc(String(m.label == null ? '' : m.label).slice(0, 60)) + '"' + (typeof comp.bindingId === 'string' && comp.bindingId ? ' data-apw-binding="' + esc(comp.bindingId.slice(0, 120)) + '"' : '');

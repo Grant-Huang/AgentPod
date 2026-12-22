@@ -77,6 +77,7 @@ import { WorkflowTemplatePanel } from './WorkflowTemplatePanel';
 import {
   resolveSettingsRoute,
   type CapabilitiesSubTab,
+  type ExecutionSubTab,
   type KnowledgeSubTab,
   type ModelsSubTab,
   type SettingsGroupTab,
@@ -645,6 +646,9 @@ export function UnifiedSettingsModal({
   const [modelsSubTab, setModelsSubTab] = useState<ModelsSubTab>(
     initialRoute.group === 'models' ? (initialRoute.section as ModelsSubTab) : 'gateway'
   );
+  const [executionSubTab, setExecutionSubTab] = useState<ExecutionSubTab>(
+    initialRoute.group === 'execution' ? (initialRoute.section as ExecutionSubTab) : 'routing'
+  );
   const [capabilitiesSubTab, setCapabilitiesSubTab] = useState<CapabilitiesSubTab>(
     initialRoute.group === 'capabilities' ? (initialRoute.section as CapabilitiesSubTab) : 'skills'
   );
@@ -671,18 +675,21 @@ export function UnifiedSettingsModal({
       return;
     }
     if (route.group === 'capabilities' || route.group === 'world') {
-      setActiveGroup('capabilities');
-      setCapabilitiesSubTab('advanced');
+      setActiveGroup('execution');
+      setExecutionSubTab('advanced');
       return;
     }
     setActiveGroup(route.group);
     if (route.group === 'models') setModelsSubTab(route.section as ModelsSubTab);
+    else if (route.group === 'execution') setExecutionSubTab(route.section as ExecutionSubTab);
     else if (route.group === 'knowledge') setKnowledgeSubTab(route.section as KnowledgeSubTab);
   };
 
-  // Collapsible advanced sections (collapsed by default to reduce visual clutter)
+  // Collapsible advanced sections & optional model editors (collapsed when following escalation)
   const [showAdvancedGateway, setShowAdvancedGateway] = useState(false);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
+  const [showAgentModelEditor, setShowAgentModelEditor] = useState(Boolean(settings.agent?.modelId?.trim()));
+  const [showJudgeModelEditor, setShowJudgeModelEditor] = useState(Boolean(settings.judge?.modelId?.trim()));
 
   // Runtime key drafts (never prefilled with plaintext secrets)
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
@@ -1199,18 +1206,18 @@ export function UnifiedSettingsModal({
 
   const footerHint =
     activeGroup === 'models'
-      ? modelsSubTab === 'routing'
-        ? '默认路由策略即时保存生效；路由报表按 UTC 日期统计。'
-        : modelsSubTab === 'agent'
-          ? 'Agent 运行参数即时保存生效；运行环境安全边界由服务端环境变量控制。'
-          : '模型选择、调度参数与密钥配置均即时保存生效。'
-      : activeGroup === 'capabilities'
-        ? surface === 'assets'
-          ? '技能与工作流修改均即时保存；也可转入新会话让助手共创。'
+      ? modelsSubTab === 'agent'
+        ? 'Agent 运行参数即时保存生效；运行环境安全边界由服务端环境变量控制。'
+        : '模型选择、调度参数与密钥配置均即时保存生效。'
+      : activeGroup === 'execution'
+        ? executionSubTab === 'routing'
+          ? '默认路由策略即时保存生效；路由报表按 UTC 日期统计。'
           : '冲突策略与底层工具权限修改均即时保存。'
-        : activeGroup === 'knowledge'
-          ? '业务记忆、输出规范与词典修改即时生效；准则修改提案需手动审批。'
-          : '外部世界连接按业务域绑定，开关与策略调整即时生效。';
+        : activeGroup === 'capabilities'
+          ? '技能与工作流修改均即时保存；也可转入新会话让助手共创。'
+          : activeGroup === 'knowledge'
+            ? '业务记忆、输出规范与词典修改即时生效；准则修改提案需手动审批。'
+            : '外部世界连接按业务域绑定，开关与策略调整即时生效。';
 
   const subTabClass = (active: boolean) =>
     `inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
@@ -1219,7 +1226,7 @@ export function UnifiedSettingsModal({
 
   const showSecondaryNav =
     !(surface === 'assets' && (showAnalyses || showKnowledge)) &&
-    (activeGroup === 'models' || activeGroup === 'capabilities' || activeGroup === 'knowledge');
+    (activeGroup === 'models' || activeGroup === 'execution' || activeGroup === 'capabilities' || activeGroup === 'knowledge');
 
   const page = presentation === 'page';
 
@@ -1298,13 +1305,29 @@ export function UnifiedSettingsModal({
               }`}
             >
               <Cpu className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>模型与密钥</span>
-              <span className="text-[11px] text-slate-400 tabular-nums">
-                ({configuredKeyCount}/{keys.length})
-              </span>
+              <span>模型</span>
             </button>
             )}
 
+            {surface === 'settings' && (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={activeGroup === 'execution'}
+              onClick={() => setActiveGroup('execution')}
+              data-testid="settings-tab-execution"
+              className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
+                activeGroup === 'execution'
+                  ? 'border-blue-600 text-blue-700'
+                  : 'border-transparent text-slate-600 hover:text-slate-900'
+              }`}
+            >
+              <GitBranch className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>路由与执行</span>
+            </button>
+            )}
+
+            {surface === 'assets' && (
             <button
               type="button"
               role="tab"
@@ -1313,7 +1336,6 @@ export function UnifiedSettingsModal({
                 setShowAnalyses(false);
                 setShowKnowledge(false);
                 setActiveGroup('capabilities');
-                if (surface === 'settings') setCapabilitiesSubTab('advanced');
               }}
               data-testid="settings-tab-capabilities"
               className={`inline-flex items-center gap-1.5 px-3.5 py-2.5 text-xs font-medium border-b-2 transition-colors whitespace-nowrap shrink-0 ${
@@ -1323,13 +1345,12 @@ export function UnifiedSettingsModal({
               }`}
             >
               <Blocks className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>{surface === 'assets' ? '技能与工作流' : '高级与权限'}</span>
-              {surface === 'assets' && (
-                <span className="text-[11px] text-slate-400 tabular-nums">
-                  ({skills.length + dags.length})
-                </span>
-              )}
+              <span>技能与工作流</span>
+              <span className="text-[11px] text-slate-400 tabular-nums">
+                ({skills.length + dags.length})
+              </span>
             </button>
+            )}
 
             {surface === 'settings' && (
             <button
@@ -1397,7 +1418,7 @@ export function UnifiedSettingsModal({
         {showSecondaryNav && (
           <div className="shrink-0 bg-slate-50 px-5 py-2.5 border-b border-slate-200 overflow-x-auto">
             {activeGroup === 'models' && (
-              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label="模型与密钥子项">
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label="模型子项">
                 <button
                   type="button"
                   role="tab"
@@ -1416,21 +1437,10 @@ export function UnifiedSettingsModal({
                   className={subTabClass(modelsSubTab === 'keys')}
                 >
                   <KeyRound className="w-3.5 h-3.5 text-amber-600" strokeWidth={1.5} />
-                  <span>服务商与搜索密钥</span>
+                  <span>服务商与密钥</span>
                   <span className="font-mono text-[11px] text-slate-400 tabular-nums">
                     {configuredKeyCount}/{keys.length}
                   </span>
-                </button>
-                <button
-                  type="button"
-                  role="tab"
-                  aria-selected={modelsSubTab === 'routing'}
-                  onClick={() => setModelsSubTab('routing')}
-                  data-testid="settings-tab-routing"
-                  className={subTabClass(modelsSubTab === 'routing')}
-                >
-                  <GitBranch className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
-                  <span>路由</span>
                 </button>
                 <button
                   type="button"
@@ -1446,47 +1456,58 @@ export function UnifiedSettingsModal({
               </div>
             )}
 
-            {activeGroup === 'capabilities' && (
-              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label={surface === 'assets' ? '技能与工作流子项' : '高级与权限子项'}>
-                {surface === 'assets' && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={capabilitiesSubTab === 'skills'}
-                    onClick={() => setCapabilitiesSubTab('skills')}
-                    className={subTabClass(capabilitiesSubTab === 'skills')}
-                  >
-                    <Blocks className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
-                    <span>技能</span>
-                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">{skills.length}</span>
-                  </button>
-                )}
-                {surface === 'assets' && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={capabilitiesSubTab === 'dag'}
-                    onClick={() => setCapabilitiesSubTab('dag')}
-                    data-testid="asset-tab-workflows"
-                    className={subTabClass(capabilitiesSubTab === 'dag')}
-                  >
-                    <Workflow className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
-                    <span>工作流</span>
-                    <span className="font-mono text-[11px] text-slate-400 tabular-nums">{dags.length}</span>
-                  </button>
-                )}
-                {surface === 'settings' && (
-                  <button
-                    type="button"
-                    role="tab"
-                    aria-selected={capabilitiesSubTab === 'advanced'}
-                    onClick={() => setCapabilitiesSubTab('advanced')}
-                    className={subTabClass(capabilitiesSubTab === 'advanced')}
-                  >
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
-                    <span>高级与权限</span>
-                  </button>
-                )}
+            {activeGroup === 'execution' && (
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label="路由与执行子项">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={executionSubTab === 'routing'}
+                  onClick={() => setExecutionSubTab('routing')}
+                  data-testid="settings-tab-routing"
+                  className={subTabClass(executionSubTab === 'routing')}
+                >
+                  <GitBranch className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                  <span>路由</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={executionSubTab === 'advanced'}
+                  onClick={() => setExecutionSubTab('advanced')}
+                  data-testid="settings-tab-permissions"
+                  className={subTabClass(executionSubTab === 'advanced')}
+                >
+                  <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" strokeWidth={1.5} />
+                  <span>权限</span>
+                </button>
+              </div>
+            )}
+
+            {surface === 'assets' && activeGroup === 'capabilities' && (
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label="技能与工作流子项">
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={capabilitiesSubTab === 'skills'}
+                  onClick={() => setCapabilitiesSubTab('skills')}
+                  className={subTabClass(capabilitiesSubTab === 'skills')}
+                >
+                  <Blocks className="w-3.5 h-3.5 text-blue-600" strokeWidth={1.5} />
+                  <span>技能</span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{skills.length}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={capabilitiesSubTab === 'dag'}
+                  onClick={() => setCapabilitiesSubTab('dag')}
+                  data-testid="asset-tab-workflows"
+                  className={subTabClass(capabilitiesSubTab === 'dag')}
+                >
+                  <Workflow className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />
+                  <span>工作流</span>
+                  <span className="font-mono text-[11px] text-slate-400 tabular-nums">{dags.length}</span>
+                </button>
               </div>
             )}
 
@@ -1570,8 +1591,15 @@ export function UnifiedSettingsModal({
             <WorldSettingsPanel onFeedback={setFeedback} gatewaySettings={settings} isActive={!showAnalyses && activeGroup === 'world'} />
           </div>
 
-          {/* 1. 模型与密钥 */}
-          {activeGroup === 'models' && modelsSubTab === 'gateway' && (
+          {/* 1. 模型 */}
+          {activeGroup === 'models' && modelsSubTab === 'gateway' && (() => {
+            const isAgentCustom = Boolean(draft.agent?.modelId?.trim());
+            const isJudgeCustom = Boolean(draft.judge?.modelId?.trim());
+            const effectiveAgent = isAgentCustom && draft.agent ? draft.agent : draft.escalation;
+            const effectiveJudge = isJudgeCustom && draft.judge ? draft.judge : draft.escalation;
+            const formatThinking = (ep: ModelEndpointConfig) =>
+              ep.thinking && ep.thinking !== 'default' ? THINKING_LABELS[ep.thinking] : '默认';
+            return (
             <div className="space-y-4">
               <TierEditor
                 title="一、日常默认模型（快速响应）"
@@ -1596,32 +1624,127 @@ export function UnifiedSettingsModal({
               />
 
               <div data-testid="agent-model-editor">
-                <TierEditor
-                  title="三、Agent 执行模型（Pi Agent）"
-                  subtitle={
-                    draft.agent?.modelId?.trim()
-                      ? '已为 Pi Agent 独立指定模型，修改后下次调用立即生效。'
-                      : `当前默认跟随「复杂任务模型」（${draft.escalation.modelId}）；调整任一字段即可独立指定。`
-                  }
-                  tierKind="large"
-                  value={draft.agent?.modelId?.trim() ? draft.agent : draft.escalation}
-                  providers={providers}
-                  onChange={(agent) => applyGatewaySettings((d) => ({ ...d, agent }))}
-                  onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
-                  onJumpToKeys={() => setModelsSubTab('keys')}
-                  headerAction={
-                    draft.agent?.modelId?.trim() ? (
-                      <button
-                        type="button"
-                        onClick={() => applyGatewaySettings((d) => ({ ...d, agent: undefined }))}
-                        className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
-                      >
-                        <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
-                        <span>跟随复杂任务模型</span>
-                      </button>
-                    ) : undefined
-                  }
-                />
+                {!isAgentCustom && !showAgentModelEditor ? (
+                  <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className="text-sm font-semibold text-slate-900">三、Agent 执行模型</span>
+                      <span className="text-xs text-slate-500">跟随复杂任务模型</span>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-mono text-xs text-slate-700 truncate">
+                        {effectiveAgent.provider} / {effectiveAgent.modelId}
+                      </span>
+                      <span className="text-xs text-slate-500">思考：{formatThinking(effectiveAgent)}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowAgentModelEditor(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <span>独立指定</span>
+                      <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </button>
+                  </div>
+                ) : (
+                  <TierEditor
+                    title="三、Agent 执行模型"
+                    subtitle={
+                      isAgentCustom
+                        ? '已为 Agent 独立指定模型，修改后下次调用立即生效。'
+                        : `当前默认跟随「复杂任务模型」（${draft.escalation.modelId}）；调整任一字段即可独立指定。`
+                    }
+                    tierKind="large"
+                    value={effectiveAgent}
+                    providers={providers}
+                    onChange={(agent) => applyGatewaySettings((d) => ({ ...d, agent }))}
+                    onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
+                    onJumpToKeys={() => setModelsSubTab('keys')}
+                    headerAction={
+                      isAgentCustom ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            applyGatewaySettings((d) => ({ ...d, agent: undefined }));
+                            setShowAgentModelEditor(false);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+                          <span>跟随复杂任务模型</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowAgentModelEditor(false)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                        >
+                          <span>收起</span>
+                        </button>
+                      )
+                    }
+                  />
+                )}
+              </div>
+
+              <div data-testid="judge-model-editor">
+                {!isJudgeCustom && !showJudgeModelEditor ? (
+                  <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className="text-sm font-semibold text-slate-900">四、评审模型（可选）</span>
+                      <span className="text-xs text-slate-500">跟随复杂任务模型</span>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-mono text-xs text-slate-700 truncate">
+                        {effectiveJudge.provider} / {effectiveJudge.modelId}
+                      </span>
+                      <span className="text-xs text-slate-500">思考：{formatThinking(effectiveJudge)}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowJudgeModelEditor(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <span>独立指定</span>
+                      <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </button>
+                  </div>
+                ) : (
+                  <TierEditor
+                    title="四、评审模型（可选）"
+                    subtitle={
+                      isJudgeCustom
+                        ? '已指定全局默认 A/B 评审模型；单个对比实验内仍可临时覆盖。'
+                        : `默认跟随「复杂任务模型」（${draft.escalation.modelId}）；单个对比实验内仍可临时覆盖。`
+                    }
+                    tierKind="large"
+                    value={effectiveJudge}
+                    providers={providers}
+                    onChange={(judge) => applyGatewaySettings((d) => ({ ...d, judge }))}
+                    onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
+                    onJumpToKeys={() => setModelsSubTab('keys')}
+                    headerAction={
+                      isJudgeCustom ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            applyGatewaySettings((d) => ({ ...d, judge: undefined }));
+                            setShowJudgeModelEditor(false);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+                          <span>跟随复杂任务模型</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowJudgeModelEditor(false)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                        >
+                          <span>收起</span>
+                        </button>
+                      )
+                    }
+                  />
+                )}
               </div>
 
               {/* 高级调度与熔断参数（默认折叠） */}
@@ -1632,7 +1755,7 @@ export function UnifiedSettingsModal({
                   className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-slate-50 transition-colors"
                 >
                   <div className="min-w-0">
-                    <div className="text-sm font-semibold text-slate-900">高级调度与熔断参数</div>
+                    <div className="text-sm font-semibold text-slate-900">高级调度与熔断参数（仅 Native / 网关任务）</div>
                     <div className="text-xs text-slate-500 mt-0.5 tabular-nums">
                       自动熔断升级：{draft.autoEscalate ? '已开启' : '已关闭'} · 轻量上限 {draft.maxSteps} 步 · SQL 报错阈值 {draft.sqlErrorThreshold} 次
                     </div>
@@ -1665,8 +1788,8 @@ export function UnifiedSettingsModal({
                     </div>
 
                     <details className="text-xs text-slate-700">
-                      <summary className="cursor-pointer font-medium">高级超时设置（秒）</summary>
-                      <p className="my-2">对新任务生效。留空使用默认值，部署环境变量优先。文件生成仅延长普通任务时限。网关等待不适用于 Pi SDK。</p>
+                      <summary className="cursor-pointer font-medium">高级超时设置（秒 · 仅 Native / 网关任务）</summary>
+                      <p className="my-2">对新任务生效。留空使用默认值，部署环境变量优先。仅适用于 Native / 网关任务，不适用于 Pi SDK。</p>
                       <div className="grid grid-cols-2 gap-3">
                         {(Object.keys(executionLimits) as LimitKey[]).map((key) => {
                           const item = executionLimits[key];
@@ -1727,9 +1850,11 @@ export function UnifiedSettingsModal({
                 )}
               </div>
             </div>
-          )}
+            );
+          })()}
 
-          {activeGroup === 'models' && modelsSubTab === 'routing' && (
+          {/* 2. 路由与执行 - 路由 */}
+          {activeGroup === 'execution' && executionSubTab === 'routing' && (
             <div className="space-y-4">
               <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3" data-testid="routing-settings-card">
                 <div className="flex flex-wrap items-start justify-between gap-2">
@@ -1785,7 +1910,10 @@ export function UnifiedSettingsModal({
                     </div>
                     <button
                       type="button"
-                      onClick={() => setModelsSubTab('gateway')}
+                      onClick={() => {
+                        setModelsSubTab('gateway');
+                        setShowAgentModelEditor(true);
+                      }}
                       className="inline-flex items-center gap-1 text-xs font-medium text-blue-600 hover:underline whitespace-nowrap"
                     >
                       <span>修改 Agent 模型</span>
@@ -1835,7 +1963,7 @@ export function UnifiedSettingsModal({
 
                 <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-4" data-testid="pi-settings-card">
                   <div>
-                    <h4 className="text-sm font-semibold text-slate-900">Pi Agent 运行参数</h4>
+                    <h4 className="text-sm font-semibold text-slate-900">Agent 运行参数</h4>
                     <p className="text-xs text-slate-500 mt-0.5">
                       控制 Agent 的执行预算、超时、重试与系统提示词覆盖，修改后即时生效。思考深度请在「模型选择与调度」中随模型配置。
                     </p>
@@ -1859,7 +1987,7 @@ export function UnifiedSettingsModal({
                     </label>
 
                     <details className="col-span-full text-xs">
-                      <summary className="cursor-pointer font-medium">Pi 费用预算与缓存单价（可选）</summary>
+                      <summary className="cursor-pointer font-medium">费用预算与缓存单价（可选 · 更换模型后请核对单价）</summary>
                       <p className="my-2 text-slate-500">按当前 Agent 模型每百万 Token 的同币种价格填写。四项单价齐全才估算，达到上限后停止下一轮。切换模型请核对单价。Token 硬上限始终生效。</p>
                       <div className="grid grid-cols-2 sm:grid-cols-5 gap-2">
                         {([...tokenBuckets, 'maxCost'] as const).map((key,i) => (
@@ -1935,7 +2063,7 @@ export function UnifiedSettingsModal({
                   </div>
 
                   <label className="block space-y-1.5 text-xs">
-                    <span className="font-medium text-slate-700">Pi 系统提示词覆盖（可选，留空使用默认）</span>
+                    <span className="font-medium text-slate-700">系统提示词覆盖（可选，留空使用默认）</span>
                     <textarea
                       rows={4}
                       value={piCfg.systemPrompt ?? ''}
@@ -1989,6 +2117,44 @@ export function UnifiedSettingsModal({
                         </button>
                       )}
                     </div>
+
+                    {cat === 'search' && webSearchTool && (
+                      <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
+                        <div className="flex items-start gap-3 min-w-0 flex-1">
+                          <div className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0 text-slate-700">
+                            <Globe className="w-4 h-4" strokeWidth={1.5} />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-sm font-semibold text-slate-900">实时联网检索</span>
+                              <span className="text-slate-300">·</span>
+                              <span
+                                className={`text-xs font-medium ${
+                                  tavilyConfigured ? 'text-emerald-700' : 'text-amber-700'
+                                }`}
+                              >
+                                {tavilyConfigured ? 'Tavily Key 已就绪' : '请在下方配置 Tavily Key'}
+                              </span>
+                            </div>
+                            <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
+                              允许助手在回答新闻、行业资料或实时数据时检索公开网页并附带引用链接。
+                            </p>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={busyKey === `tool_${webSearchTool.id}`}
+                          onClick={() => handleToggleTool(webSearchTool)}
+                          className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap ${
+                            webSearchTool.enabled
+                              ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
+                              : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
+                          }`}
+                        >
+                          {webSearchTool.enabled ? '已启用' : '已停用'}
+                        </button>
+                      </div>
+                    )}
 
                     {items.map((item) => {
                       const valDraft = keyDrafts[item.keyId] || '';
@@ -2963,8 +3129,8 @@ export function UnifiedSettingsModal({
             </div>
           )}
 
-          {/* 2. 技能与工作流 - 高级与权限 */}
-          {activeGroup === 'capabilities' && capabilitiesSubTab === 'advanced' && (
+          {/* 2. 路由与执行 - 权限 */}
+          {activeGroup === 'execution' && executionSubTab === 'advanced' && (
             <div className="space-y-4">
               {/* 1) 防重复与冲突策略 */}
               <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
@@ -3020,48 +3186,7 @@ export function UnifiedSettingsModal({
                 </div>
               </div>
 
-              {/* 2) 面向用户的联网能力开关 */}
-              {webSearchTool && (
-                <div className="rounded-lg border border-slate-200 bg-white p-4 flex flex-wrap items-center justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0 flex-1">
-                    <div className="w-8 h-8 rounded-lg border border-slate-200 bg-slate-50 flex items-center justify-center shrink-0 text-slate-700">
-                      <Globe className="w-4 h-4" strokeWidth={1.5} />
-                    </div>
-                    <div className="min-w-0">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-slate-900">实时联网检索</span>
-                        <span className="text-slate-300">·</span>
-                        <button
-                          type="button"
-                          onClick={() => navigateTo('keys')}
-                          className={`text-xs font-medium hover:underline ${
-                            tavilyConfigured ? 'text-emerald-700' : 'text-amber-700'
-                          }`}
-                        >
-                          {tavilyConfigured ? 'Tavily Key 已就绪' : '未配置 Tavily Key → 前往配置'}
-                        </button>
-                      </div>
-                      <p className="text-xs text-slate-500 mt-0.5 leading-relaxed">
-                        允许助手在回答新闻、行业资料或实时数据时检索公开网页并附带引用链接。
-                      </p>
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={busyKey === `tool_${webSearchTool.id}`}
-                    onClick={() => handleToggleTool(webSearchTool)}
-                    className={`px-3 py-1.5 rounded-md text-xs font-medium border transition-colors whitespace-nowrap ${
-                      webSearchTool.enabled
-                        ? 'border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100'
-                        : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
-                    }`}
-                  >
-                    {webSearchTool.enabled ? '已启用' : '已停用'}
-                  </button>
-                </div>
-              )}
-
-              {/* 3) 折叠的底层系统工具权限（排障/高级定制用） */}
+              {/* 2) 折叠的底层系统工具权限（排障/高级定制用） */}
               <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
                 <button
                   type="button"
@@ -3086,7 +3211,7 @@ export function UnifiedSettingsModal({
                 {showAdvancedTools && (
                   <div className="border-t border-slate-200 p-4 space-y-3 bg-slate-50/50">
                     <div className="rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-[11px] text-amber-900 leading-relaxed">
-                      <strong>注意：</strong>底层工具是模型执行数据分析、图表渲染、文档生成的核心接口，禁用后对应能力会失效。若需管理 ERP / MES / QMS 等外部业务系统的查询与操作权限，建议前往「外部世界」按业务系统开关。
+                      <strong>注意：</strong>底层工具是模型执行数据分析、图表渲染、文档生成的核心接口，禁用后对应能力会失效。若需管理 ERP / MES / QMS 等外部业务系统的查询与操作权限，建议前往「资产与能力 → 接入管理」按业务系统开关。
                     </div>
 
                     <div className="grid grid-cols-1 gap-2.5">

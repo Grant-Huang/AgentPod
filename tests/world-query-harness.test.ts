@@ -101,6 +101,90 @@ describe('world_query 在主循环里的接线', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
+  it('桌面专属会话未连接来源，跳过模型且不生成设备表', async () => {
+    const reg = getWorldRegistry();
+    const original = reg.activeSize;
+    const ep = await scriptedModel([]);
+    const events: StreamEvent[] = [];
+    try {
+      reg.activeSize = () => 0;
+      await runHarnessSession({
+        prompt: '新增一个设备列表', history: [],
+        contextConfig: { desktopWorldIds: ['factory'], customInstructions: '【当前制造运营工作桌面上下文】', historyWindow: 6, tableNotes: {}, disabledTables: [] },
+        settings: {
+          lightweight: { provider: 'local', modelId: 'light-m', baseUrl: ep.url },
+          escalation: { provider: 'local', modelId: 'heavy-m', baseUrl: ep.url },
+          maxSteps: 4, sqlErrorThreshold: 2, autoEscalate: false,
+        },
+        emit: e => events.push(e),
+      });
+      assert.equal(ep.bodies.length, 0);
+      assert.equal(events.some(e => e.type === 'a2ui_surface'), false);
+      assert.match(events.map(e => e.type === 'text_delta' ? e.delta : '').join(''), /只读设备服务/);
+    } finally { reg.activeSize = original; ep.close(); }
+  });
+
+  it('桌面首问经真实入口只读调用 mes.equipment.list，保留缺失字段和轨迹', async () => {
+    const { handleUserMessage } = await import('../server/exec/orchestrator.ts');
+    const { decodeDescribe } = await import('../server/world/wire.ts');
+    const { reduceMessageWithStreamEvent } = await import('../src/shared/chatStreamReducer.ts');
+    const ep = await scriptedModel([]);
+    const events: StreamEvent[] = [];
+    const calls: string[] = [];
+    const caps = decodeDescribe({ ok: true, protocol_version: 1, capabilities: {
+      access_mode: 'read_only', object_types: [], event_kinds: [], snapshot_consistency: 'per_source', actions: [],
+      card_version: '1.2', card_revision: 'r1', domain: { id: 'lab', label: '测试' },
+      source: { system: 'source', label: 'MES', version: '1', mapping_version: '1' },
+      identifiers: [], operations: [{ id: 'mes.equipment.list', label: '设备清单', capability: 'equipment',
+        kind: 'query', status: 'enabled', tool: 't', parameters: [] }],
+    } });
+    getWorldRegistry().register({ worldId: 'factory', domain: 'lab', label: '设备', backend: {
+      async capabilities() { return caps; },
+      async observe() { throw Error('unexpected'); },
+      async query({ operation }) {
+        calls.push(operation);
+        return { operation, truncated: false, data: { equipment: [
+          { equipment_id: 'E1', name: '机床', status: '运行', line: 'L1' },
+          { equipment_id: 'E2', work_center_id: '工位2' },
+        ] } };
+      },
+      async close() {},
+    } });
+    try {
+      const input = {
+        conversationId: 'desktop-c2', messageId: 'm1', detach: true,
+        prompt: '帮我创建一个设备监控桌面，只需要一个设备列表，展示设备名称、当前状态和所属产线。使用真实数据，不要模拟数据。',
+        history: [], contextConfig: { desktopWorldIds: ['factory'], customInstructions: '【当前会话上下文规则】', historyWindow: 6, tableNotes: {}, disabledTables: [] },
+        settings: {
+          lightweight: { provider: 'local' as const, modelId: 'light-m', baseUrl: ep.url },
+          escalation: { provider: 'local' as const, modelId: 'heavy-m', baseUrl: ep.url },
+          maxSteps: 4, sqlErrorThreshold: 2, autoEscalate: false,
+        },
+        emit: (e: StreamEvent) => events.push(e),
+      };
+      await handleUserMessage(input);
+      assert.deepEqual(calls, ['mes.equipment.list'], JSON.stringify(events));
+      const message = events.reduce<import('../src/shared/types.ts').ChatMessage>(
+        (m,e) => reduceMessageWithStreamEvent(m,e), { id: 'answer', role: 'assistant', content: '', createdAt: new Date().toISOString() });
+      const table = message.surfaces?.[0].components[0];
+      assert.ok(table?.kind === 'table');
+      assert.deepEqual(table.rows[0], { 设备编号: 'E1', 设备名称: '机床', 当前状态: '运行', 所属产线: 'L1' });
+      assert.equal(table.rows[1].所属产线, '未提供');
+      const { DraftStore } = await import('../server/componentDraft.ts');
+      const store = new DraftStore(path.join(dir, 'c2.json'));
+      const draft = store.change('desktop', 'v1', 0, [
+        { component: table, messageId: message.id, sessionId: 'desktop-c2', object: '', grain: '', window: '' },
+      ])!;
+      assert.deepEqual(draft.items[0].snapshot, table);
+      assert.equal(store.change('desktop', 'v1', draft.revision, undefined, [draft.items[0].id])?.items.length, 0);
+      assert.deepEqual(message.traces?.map(t => t.kind), ['route','world','world']);
+      events.length = 0;
+      await handleUserMessage({ ...input, messageId: 'm2', contextConfig: { ...input.contextConfig, desktopWorldIds: [] } });
+      assert.equal(events.some(e => e.type === 'a2ui_surface' || e.type === 'tool_call'), false);
+      assert.equal(ep.bodies.length, 0);
+    } finally { ep.close(); resetWorldRegistryForTests(); }
+  });
+
   it('设备监控桌面请求走只读查询和可收集组件，不携带文件生成工具', async () => {
     const prompt = '帮我创建一个设备监控桌面，只需要一个设备列表，展示设备名称、当前状态和所属产线。使用真实数据，不要模拟数据。';
     const row = { name: 'fixture-1', status: 'idle', line: 'L1' };
