@@ -145,7 +145,7 @@ flowchart LR
 ### 3.3 密钥分离与本地安全边界
 
 - **`GEMINI_API_KEY` / `CUSTOM_LLM_API_KEY` 只读边界**：严格从服务端环境变量读取（AI Studio 平台在 **Settings > Secrets** 注入），前端不提供任何输入或修改表单，防止密钥泄露。
-- **外部与检索密钥热配置**：`TAVILY_API_KEY`、`GROQ_API_KEY`、`NVIDIA_API_KEY`、`ZHIPU_API_KEY`（智谱 Coding Plan）、`DEEPSEEK_API_KEY`、`MINIMAX_API_KEY`（MiniMax 大陆版）支持环境变量与设置面板双源读取（写入 `.agentpod_runtime_keys.json`），「设置 → 模型 → 模型选择与调度」内直接嵌入跳转到「密钥与连接」页签的入口。
+- **外部与检索密钥热配置**：`TAVILY_API_KEY`、`GROQ_API_KEY`、`NVIDIA_API_KEY`、`ZHIPU_API_KEY`（智谱 Coding Plan）、`DEEPSEEK_API_KEY`、`MINIMAX_API_KEY`（MiniMax 大陆版）支持环境变量与设置面板双源读取（写入 `.agentpod_runtime_keys.json`），「设置 → 模型 → 模型选择与调度」内直接嵌入跳转到「服务商与密钥」页签的入口。
 
 ### 3.3.1 OpenAI 兼容端点的适配约定
 
