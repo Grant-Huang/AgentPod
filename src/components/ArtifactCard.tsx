@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -9,6 +9,8 @@ import {
   FileCode2,
   FileImage,
   FileText,
+  Maximize2,
+  Minimize2,
   Presentation,
 } from 'lucide-react';
 import type { GeneratedArtifact } from '../shared/types';
@@ -68,6 +70,38 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
   const [previewOpen, setPreviewOpen] = useState(artifact.format === 'html' || artifact.format === 'svg');
   const [showHtmlSource, setShowHtmlSource] = useState(false);
   const [pngError, setPngError] = useState<string | null>(null);
+  const [fullscreen, setFullscreen] = useState(false);
+  const rootRef = useRef<HTMLDivElement | null>(null);
+
+  // 全屏优先用浏览器全屏接口：卡片可能在带 transform 的浮动对话框里，单靠 fixed 覆盖层会被裁在框内。
+  // 接口不可用（如 iPhone）时只靠下面的 fixed 样式。两种方式都不重建 iframe，页面里的操作状态保留。
+  const toggleFullscreen = () => {
+    if (fullscreen) {
+      if (document.fullscreenElement === rootRef.current) void document.exitFullscreen();
+      setFullscreen(false);
+      return;
+    }
+    setFullscreen(true);
+    setPreviewOpen(true);
+    void rootRef.current?.requestFullscreen?.().catch(() => undefined);
+  };
+
+  useEffect(() => {
+    if (!fullscreen) return;
+    // 浏览器全屏下按 Esc（焦点在 iframe 内也有效）由浏览器退出，这里跟着复位
+    const onChange = () => {
+      if (!document.fullscreenElement) setFullscreen(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setFullscreen(false);
+    };
+    document.addEventListener('fullscreenchange', onChange);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('fullscreenchange', onChange);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [fullscreen]);
 
   const Icon =
     artifact.format === 'pptx'
@@ -84,8 +118,15 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
       : `${artifact.sizeBytes} B`;
 
   return (
-    <div className="my-2.5 rounded-lg border border-slate-200 bg-white overflow-hidden">
-      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-slate-50/60">
+    <div
+      ref={rootRef}
+      className={
+        fullscreen
+          ? 'fixed inset-0 z-50 flex flex-col bg-white overflow-hidden'
+          : 'my-2.5 rounded-lg border border-slate-200 bg-white overflow-hidden'
+      }
+    >
+      <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-slate-50/60">
         <div className="flex items-center gap-3 min-w-0">
           <div className="w-8 h-8 rounded-md border border-slate-200 bg-white flex items-center justify-center shrink-0">
             <Icon className="w-4 h-4 text-blue-600" strokeWidth={1.5} />
@@ -106,6 +147,18 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
 
         <div className="flex items-center gap-2 shrink-0">
           {artifact.previewContent && (
+            <button
+              type="button"
+              onClick={toggleFullscreen}
+              title={fullscreen ? '退出全屏（Esc）' : '全屏查看'}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+            >
+              {fullscreen ? <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.5} />}
+              <span>{fullscreen ? '退出全屏' : '全屏'}</span>
+            </button>
+          )}
+
+          {artifact.previewContent && !fullscreen && (
             <button
               type="button"
               onClick={() => setPreviewOpen((v) => !v)}
@@ -164,17 +217,17 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
       )}
 
       {previewOpen && artifact.previewContent && (
-        <div className="border-t border-slate-200 bg-white">
+        <div className={`border-t border-slate-200 bg-white ${fullscreen ? 'flex-1 min-h-0 overflow-auto' : ''}`}>
           {artifact.format === 'svg' && !showHtmlSource ? (
             <div className="p-3 bg-white flex justify-center">
               <img
                 alt={artifact.title}
                 src={svgDataUrl(artifact.previewContent)}
-                className="block max-w-full max-h-[520px] w-auto h-auto"
+                className={`block max-w-full w-auto h-auto ${fullscreen ? '' : 'max-h-[520px]'}`}
               />
             </div>
           ) : artifact.format === 'svg' && showHtmlSource ? (
-            <pre className="p-4 max-h-[340px] overflow-auto bg-slate-50 font-mono text-xs text-slate-800">
+            <pre className={`p-4 overflow-auto bg-slate-50 font-mono text-xs text-slate-800 ${fullscreen ? '' : 'max-h-[340px]'}`}>
               {artifact.previewContent}
             </pre>
           ) : artifact.format === 'html' && !showHtmlSource ? (
@@ -182,14 +235,14 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
               title={artifact.title}
               srcDoc={artifact.previewContent}
               sandbox="allow-scripts"
-              className="w-full h-[380px] bg-white block"
+              className={`w-full bg-white block ${fullscreen ? 'h-full' : 'h-[380px]'}`}
             />
           ) : artifact.format === 'html' && showHtmlSource ? (
-            <pre className="p-4 max-h-[340px] overflow-auto bg-slate-50 font-mono text-xs text-slate-800">
+            <pre className={`p-4 overflow-auto bg-slate-50 font-mono text-xs text-slate-800 ${fullscreen ? '' : 'max-h-[340px]'}`}>
               {artifact.previewContent}
             </pre>
           ) : (
-            <div className="p-4 sm:p-5 max-h-[420px] overflow-y-auto text-[13px] text-slate-800 leading-relaxed space-y-2.5">
+            <div className={`p-4 sm:p-5 text-[13px] text-slate-800 leading-relaxed space-y-2.5 ${fullscreen ? 'max-w-[900px] mx-auto' : 'max-h-[420px] overflow-y-auto'}`}>
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={{

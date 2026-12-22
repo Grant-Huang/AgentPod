@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { DESKTOP_CATEGORY_LABELS, type OperationsDesktop } from '../shared/desktopTypes';
-import type { ChatSession } from '../shared/types';
+import type { ChatSession, ChatMessage } from '../shared/types';
 import { isSubmitEnter } from '../shared/ime';
 import { QUOTE_MAX_CHARS, type DesktopQuote } from '../shared/desktopQuote';
 import { A2UIRichMessageBody } from './A2UISurfaceRenderer';
@@ -46,6 +46,8 @@ interface DesktopFloatingChatProps {
   quote?: DesktopQuote | null;
   onClearQuote?: () => void;
   onStopDesktopChat: (session: ChatSession) => void;
+  /** 重试失败的后台任务（长文档从服务端断点继续） */
+  onRetryDesktopTask: (session: ChatSession, message: ChatMessage) => void;
   onUploadDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDocument: (sessionId: string, docId: string) => void;
   onStartDesignSession: (desktop: OperationsDesktop, request?: string) => void;
@@ -105,6 +107,7 @@ export function DesktopFloatingChat({
   quote,
   onClearQuote,
   onStopDesktopChat,
+  onRetryDesktopTask,
   onUploadDocuments,
   onRemoveDocument,
   onStartDesignSession,
@@ -695,6 +698,12 @@ export function DesktopFloatingChat({
                     {m.error && <div className="text-xs text-red-600">{m.error}
                       {/Token 预算耗尽/.test(m.error) && <p>本轮累计用量已达上限。请展开路由与工具核对读取进度，再限定一条产线或一个组件重试。</p>}
                     </div>}
+                    {m.taskId && m.taskState === 'failed' && activeDesktopSession && (
+                      <button type="button" onClick={() => onRetryDesktopTask(activeDesktopSession, m)}
+                        className="text-xs text-blue-700 font-medium hover:underline">
+                        重试
+                      </button>
+                    )}
                     {m.artifacts?.map((a) => (
                       <ArtifactCard key={a.artifactId} artifact={a} />
                     ))}

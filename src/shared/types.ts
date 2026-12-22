@@ -1221,6 +1221,8 @@ export interface CompareExperiment {
   advice?: CompareAdvice;
   /** 已把某一侧"采用并继续"：记下是哪一侧、新会话的 id，卡片据此显示"已采用"并可跳转 */
   adopted?: { side: 'a' | 'b'; sessionId: string };
+  /** 失败后重试过的一侧：其耗时只含最后一次，Token 含失败的那次，实测对比里要说明 */
+  retried?: Array<'a' | 'b'>;
 }
 
 /** 一个普通会话是从哪个对照实验的哪一侧"采用并继续"来的（只用于来源提示，不参与运行） */

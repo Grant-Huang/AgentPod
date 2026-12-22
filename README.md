@@ -337,7 +337,7 @@ npm run start    # 生产模式运行 server.ts
 │       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 26 种制造/精益/通用可视化图表渲染（含帕累托/瀑布/SPC/热力/仪表/山积/直方图/哑铃/箱线/四象限/甘特/矩形树/龙卷风/VSM/安灯/桑基，支持 CSV 与 PNG 导出）
 │       ├── a2uiChartPng.ts              # A2UI SVG 图表 2x 白底 PNG 导出（含标题、副标题与元信息脚注）
 │       ├── ScenarioCard.tsx             # A2UI scenario 试算组件（会话报告）：参数草案 / 重算 / 恢复基线 / 证据；结果区复用指标卡、图表、表格、提示组件
-│       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD/SVG 模态预览
+│       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD/SVG 内嵌预览与全屏
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
 │       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型 / 路由与执行 / 记忆与词典）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
 │       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析列表：按业务域搜索，默认只展示已验证可用项
