@@ -93,55 +93,104 @@ function createDefaultSnapshot(): CognitionSnapshot {
   };
 }
 
-function loadSnapshot(): CognitionSnapshot {
-  if (cognitionCache) return cognitionCache;
-  try {
-    if (fs.existsSync(COGNITION_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(COGNITION_FILE, 'utf8')) as Partial<CognitionSnapshot>;
-      const base = createDefaultSnapshot();
-      cognitionCache = {
-        memories: Array.isArray(parsed.memories) ? parsed.memories : [],
-        soul:
-          parsed.soul && typeof parsed.soul.identity === 'string'
-            ? {
-                identity: parsed.soul.identity,
-                principles: Array.isArray(parsed.soul.principles)
-                  ? parsed.soul.principles.map(String)
-                  : base.soul.principles,
-                boundaries: Array.isArray(parsed.soul.boundaries)
-                  ? parsed.soul.boundaries.map(String)
-                  : base.soul.boundaries,
-                updatedAt: parsed.soul.updatedAt || base.soul.updatedAt,
-              }
-            : base.soul,
-        proposals: Array.isArray(parsed.proposals) ? parsed.proposals : [],
-        tasteRules:
-          Array.isArray(parsed.tasteRules) && parsed.tasteRules.length > 0
-            ? parsed.tasteRules
-            : base.tasteRules,
-        feedbackHistory: Array.isArray(parsed.feedbackHistory) ? parsed.feedbackHistory : [],
-      };
-      return cognitionCache;
-    }
-  } catch {
-    // Ignore corrupt local file
+/** 认知数据文件存在但读不出来。提示语会返回给界面和模型，所以不带路径和底层错误。 */
+export class CognitionFileError extends Error {
+  constructor() {
+    super('认知数据文件无法读取，已停止写入。请修复或移走 .agentpod_cognition.json 后重试。');
+    this.name = 'CognitionFileError';
   }
-  cognitionCache = createDefaultSnapshot();
+}
+
+/** 解析文件内容。结构不对就抛错：按默认值补齐会在下次保存时抹掉原数据。缺字段仍用默认值。 */
+function parseSnapshot(raw: string): CognitionSnapshot {
+  const isObject = (v: unknown): boolean => typeof v === 'object' && v !== null && !Array.isArray(v);
+  const parsed = JSON.parse(raw) as Partial<CognitionSnapshot>;
+  if (!isObject(parsed)) throw new CognitionFileError();
+
+  const base = createDefaultSnapshot();
+  const list = <T>(value: T[] | undefined, fallback: T[]): T[] => {
+    if (value === undefined) return fallback;
+    if (!Array.isArray(value) || !value.every(isObject)) throw new CognitionFileError();
+    return value;
+  };
+
+  const soul = parsed.soul;
+  if (soul !== undefined && typeof soul?.identity !== 'string') throw new CognitionFileError();
+  const tasteRules = list(parsed.tasteRules, base.tasteRules);
+
+  return {
+    memories: list(parsed.memories, []),
+    soul: soul
+      ? {
+          identity: soul.identity,
+          principles: Array.isArray(soul.principles) ? soul.principles.map(String) : base.soul.principles,
+          boundaries: Array.isArray(soul.boundaries) ? soul.boundaries.map(String) : base.soul.boundaries,
+          updatedAt: soul.updatedAt || base.soul.updatedAt,
+        }
+      : base.soul,
+    proposals: list(parsed.proposals, []),
+    tasteRules: tasteRules.length > 0 ? tasteRules : base.tasteRules,
+    feedbackHistory: list(parsed.feedbackHistory, []),
+  };
+}
+
+/**
+ * 写入前用：文件读不出来时抛 CognitionFileError，调用方因此走不到 saveSnapshot。
+ * 失败结果不进缓存，文件修好后下一次调用即可恢复。
+ */
+function loadSnapshotForWrite(): CognitionSnapshot {
+  if (cognitionCache) return cognitionCache;
+  let raw: string;
+  try {
+    raw = fs.readFileSync(COGNITION_FILE, 'utf8');
+  } catch (err) {
+    // 只有「文件不存在」才是首次使用；权限等其他读错误不能当成空数据
+    if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new CognitionFileError();
+    cognitionCache = createDefaultSnapshot();
+    return cognitionCache;
+  }
+  try {
+    cognitionCache = parseSnapshot(raw);
+  } catch {
+    throw new CognitionFileError();
+  }
   return cognitionCache;
+}
+
+/** 只读用（拼提示词、设置页展示）：文件读不出来时退回默认值，对话照常进行。 */
+function loadSnapshot(): CognitionSnapshot {
+  try {
+    return loadSnapshotForWrite();
+  } catch (err) {
+    if (!(err instanceof CognitionFileError)) throw err;
+    return createDefaultSnapshot();
+  }
 }
 
 function saveSnapshot(next: CognitionSnapshot) {
   cognitionCache = next;
   try {
-    fs.writeFileSync(COGNITION_FILE, JSON.stringify(next, null, 2), 'utf8');
+    // 先写临时文件再原子替换，避免进程中途退出时留下半截文件
+    const tmp = `${COGNITION_FILE}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
+    fs.renameSync(tmp, COGNITION_FILE);
   } catch {
-    // Best-effort persistence
+    console.warn('[cognition] 保存认知数据失败');
   }
 }
 
 export function getCognitionSnapshot(): CognitionSnapshotView {
-  const s = loadSnapshot();
+  let s: CognitionSnapshot;
+  let loadError: string | undefined;
+  try {
+    s = loadSnapshotForWrite();
+  } catch (err) {
+    if (!(err instanceof CognitionFileError)) throw err;
+    s = createDefaultSnapshot();
+    loadError = err.message;
+  }
   return {
+    ...(loadError ? { loadError } : {}),
     memories: [...s.memories],
     soul: { ...s.soul, principles: [...s.soul.principles], boundaries: [...s.soul.boundaries] },
     proposals: [...s.proposals],
@@ -215,7 +264,7 @@ export function upsertMemoryEntry(input: {
   action: 'created' | 'updated' | 'disputed';
   conflictTarget?: MemoryEntry;
 } {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const cleanKey = input.key.trim().slice(0, 60) || '通用记忆';
   const cleanContent = input.content.trim().slice(0, 480);
   if (!cleanContent) {
@@ -296,7 +345,7 @@ export function upsertMemoryEntry(input: {
 }
 
 export function resolveMemoryConflict(keepId: string): CognitionSnapshot {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const target = snap.memories.find((m) => m.id === keepId);
   if (!target) {
     throw new Error('未找到指定的冲突记忆条目。');
@@ -336,7 +385,7 @@ export function updateMemoryStatusOrContent(
   id: string,
   patch: { key?: string; content?: string; category?: MemoryCategory; status?: MemoryStatus }
 ): MemoryEntry | null {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const target = snap.memories.find((m) => m.id === id);
   if (!target) return null;
   if (typeof patch.key === 'string' && patch.key.trim()) target.key = patch.key.trim();
@@ -357,7 +406,7 @@ export function updateMemoryStatusOrContent(
 }
 
 export function deleteMemoryEntry(id: string): boolean {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const before = snap.memories.length;
   snap.memories = snap.memories.filter((m) => m.id !== id);
   if (snap.memories.length === before) return false;
@@ -370,7 +419,7 @@ export function updateSoulCharter(patch: {
   principles?: string[];
   boundaries?: string[];
 }): SoulCharter {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   snap.soul = {
     identity:
       typeof patch.identity === 'string' && patch.identity.trim()
@@ -393,7 +442,7 @@ export function proposeSoulUpdate(input: {
   rationale: string;
   patch: SoulProposal['patch'];
 }): SoulProposal {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const proposal: SoulProposal = {
     id: `soul_prop_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     title: input.title.trim() || 'Soul 宪章微调建议',
@@ -416,7 +465,7 @@ export function decideSoulProposal(
   proposalId: string,
   decision: 'approved' | 'rejected'
 ): CognitionSnapshot {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const prop = snap.proposals.find((p) => p.id === proposalId);
   if (!prop) throw new Error('未找到对应的 Soul 变更提案。');
   prop.status = decision;
@@ -464,7 +513,7 @@ export function upsertTasteRule(input: {
   source?: 'built_in' | 'manual' | 'ab_compare';
   weight?: number;
 }): TasteRule {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const cleanRule = input.rule.trim();
   if (!cleanRule) throw new Error('品味规范内容不能为空。');
   const norm = normalizeEntityName(cleanRule);
@@ -508,7 +557,7 @@ export function toggleOrUpdateTasteRule(
   id: string,
   patch: { enabled?: boolean; rule?: string; dimension?: TasteDimension; antiPatterns?: string[] }
 ): TasteRule | null {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const target = snap.tasteRules.find((r) => r.id === id);
   if (!target) return null;
   if (typeof patch.enabled === 'boolean') target.enabled = patch.enabled;
@@ -523,7 +572,7 @@ export function toggleOrUpdateTasteRule(
 }
 
 export function deleteTasteRule(id: string): boolean {
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const before = snap.tasteRules.length;
   snap.tasteRules = snap.tasteRules.filter((r) => r.id !== id || r.source === 'built_in');
   if (snap.tasteRules.length === before) return false;
@@ -810,6 +859,7 @@ export async function extractMemoryCandidatesWithLLM(params: {
   outcome: MemoryExtractOutcome;
   usage?: TokenUsage;
 }> {
+  loadSnapshotForWrite(); // 写不进去就不调用模型
   const sys = `你是 AgentPod 记忆提炼器（Memory Extractor）。
 请从这段对话中提取值得长期跨会话复用的「结构化事实、业务指标口径或用户明确偏好」（0-3 条）。
 忽略一次性的闲聊或临时提问，只提取高价值持久信息。
@@ -934,7 +984,7 @@ export async function distillTasteFromCompareWithLLM(params: {
   usage?: TokenUsage;
 }> {
   // 已启用的规范（含内置）：既交给模型「不要复述」，落库前也用它兜底去重
-  const activeRules = loadSnapshot().tasteRules.filter((r) => r.enabled);
+  const activeRules = loadSnapshotForWrite().tasteRules.filter((r) => r.enabled);
   const existingBlock =
     activeRules.length > 0
       ? `\n\n已有规范（不要复述或改写这些，只提炼本次对比里**新出现**的偏好；若本次对比没有新的偏好，rule 返回空字符串）：\n${activeRules
@@ -1023,7 +1073,7 @@ ${params.loserExcerpt.slice(0, 1000)}`,
       });
 
   // 用户这次的 A/B 选择本身仍记入历史；只有真的产生了规则才关联规则 id
-  const snap = loadSnapshot();
+  const snap = loadSnapshotForWrite();
   const feedback: TasteFeedbackRecord = {
     id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     winner: params.winner,

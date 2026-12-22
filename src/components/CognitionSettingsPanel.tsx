@@ -307,6 +307,12 @@ export function CognitionSettingsPanel({
 
   return (
     <div className="space-y-4">
+      {/* 数据文件读不出来时说明原因，避免用户把默认值当成记忆被清空 */}
+      {snapshot.loadError && (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+          {snapshot.loadError}
+        </div>
+      )}
       {/* 1. 业务记忆 */}
       {section === 'memory' && (
         <div className="space-y-4">

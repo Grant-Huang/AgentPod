@@ -539,6 +539,8 @@ export interface CognitionSnapshot {
  */
 export interface CognitionSnapshotView extends CognitionSnapshot {
   headerTasteRuleIds: string[];
+  /** 认知数据文件读不出来时的说明；此时其余字段是默认值，所有写入都会被拒绝 */
+  loadError?: string;
 }
 
 export type DagNodeRole =
