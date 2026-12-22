@@ -137,7 +137,10 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
       executionPath: ['direct', 'native'],
       ack: '我来处理：「分析方案」。后台执行中，你可以继续提问，完成后结果会回到本会话。',
     });
-    assert.match(msg.traces?.[0]?.detail || '', /确认语：「我来处理：「分析方案」/);
+    // 第一行是确认语原文（不加标题和引号），第二行是路由说明
+    const [ackLine, routeLine] = (msg.traces?.[0]?.detail || '').split('\n');
+    assert.equal(ackLine, '我来处理：「分析方案」。后台执行中，你可以继续提问，完成后结果会回到本会话。');
+    assert.equal(routeLine, '分派依据：涉及详细/分析/方案等较复杂要求 · 分派用时 2 毫秒，未调用模型');
     msg = reduceMessageWithStreamEvent(msg, { type: 'text_delta', delta: '正式结果正文。' });
     msg = reduceMessageWithStreamEvent(msg, {
       type: 'task_update',
@@ -147,7 +150,7 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
       tokens: 100,
     });
     assert.equal(msg.content, '正式结果正文。');
-    assert.match(msg.traces?.[0]?.detail || '', /确认语：「我来处理：「分析方案」/);
+    assert.match(msg.traces?.[0]?.detail || '', /^我来处理：「分析方案」/);
   });
 
   it('pi 模式跳过 Direct 时轨迹不再显示 Direct 路由，保留确认语', () => {
@@ -162,7 +165,23 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
       ack: '收到，我在后台处理。',
     });
     assert.equal(msg.traces?.[0]?.label, '由 Pi Agent 处理');
-    assert.match(msg.traces?.[0]?.detail || '', /确认语：「收到，我在后台处理。」/);
+    assert.match(msg.traces?.[0]?.detail || '', /^收到，我在后台处理。\n/);
+  });
+
+  it('direct_route 的决策字段写成带名称的中文说明', () => {
+    const msg = reduceMessageWithStreamEvent(baseMessage(), {
+      type: 'direct_route',
+      target: 'native',
+      source: 'heuristic',
+      reason: '明确要求生成文件',
+      routeMs: 22,
+      modelCalls: 0,
+      decision: { kind: 'workflow', band: 'L', ceiling: 420000, samples: 0, deliverable: 'html', approval: false },
+    });
+    assert.equal(
+      msg.traces?.[0]?.detail,
+      '处理方式：工作流（分多个步骤完成） · 任务规模：大（L 档，Token 上限 420,000） · 交付物：HTML 文件 · 分派依据：明确要求生成文件 · 分派用时 22 毫秒，未调用模型'
+    );
   });
 
   it('重试复用同 traceId 的 step 时清空上一轮的失败详情与旧计时', () => {
