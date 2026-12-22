@@ -49,9 +49,10 @@ after(() => {
 
 describe('#178 记忆提炼：失败与「没什么可记」要能区分', () => {
   const run = async (reply: string) => {
-    const f = await fakeModel([reply]);
+    // parse_failed 会自动重试一次，假模型两次都给同样的回复
+    const f = await fakeModel([reply, reply]);
     try {
-      return await cognition.extractMemoryCandidatesWithLLM({ userPrompt: '问', assistantReply: '答', endpoint: f.endpoint });
+      return await cognition.detectMemoryCandidatesWithLLM({ userPrompt: '问', assistantReply: '答', endpoint: f.endpoint });
     } finally {
       f.close();
     }
@@ -61,7 +62,7 @@ describe('#178 记忆提炼：失败与「没什么可记」要能区分', () =>
     for (const reply of ['', '好的，我觉得没有什么要记的。', '{"memories": [ {"key": "a"', '{"memories": "none"}', '{"other": 1}']) {
       const r = await run(reply);
       assert.equal(r.outcome, 'parse_failed', JSON.stringify(reply));
-      assert.deepEqual(r.results, []);
+      assert.deepEqual(r.candidates, []);
     }
   });
 
@@ -73,14 +74,36 @@ describe('#178 记忆提炼：失败与「没什么可记」要能区分', () =>
   it('合法的空数组：nothing_to_save（模型判断没有值得记的）', async () => {
     const r = await run('{"memories":[]}');
     assert.equal(r.outcome, 'nothing_to_save');
-    assert.deepEqual(r.results, []);
+    assert.deepEqual(r.candidates, []);
   });
 
-  it('有效条目：saved 并落库；被代码围栏包着的 JSON 也能解析', async () => {
-    const r = await run('```json\n{"memories":[{"key":"财年起始月","content":"财年从 4 月开始","category":"fact","scope":"global"}]}\n```');
-    assert.equal(r.outcome, 'saved');
-    assert.equal(r.results.length, 1);
-    assert.equal(r.results[0].action, 'created');
+  it('有效条目：found 但不落库，保存后才写入；之后同样内容不再提示', async () => {
+    const reply = '```json\n{"memories":[{"key":"财年起始月","content":"财年从 4 月开始","category":"fact","scope":"global"}]}\n```';
+    const before = cognition.getCognitionSnapshot().memories.length;
+    const r = await run(reply);
+    assert.equal(r.outcome, 'found');
+    assert.equal(cognition.getCognitionSnapshot().memories.length, before, '识别阶段不写库');
+
+    const saved = cognition.saveMemoryCandidates(r.candidates);
+    assert.equal(saved[0].action, 'created');
+    assert.equal(saved[0].entry.source, 'chat_extract');
+
+    assert.equal((await run(reply)).outcome, 'nothing_to_save');
+  });
+
+  it('第一次坏输出、重试成功：按成功返回', async () => {
+    const f = await fakeModel(['', '{"memories":[{"key":"汇报单位","content":"金额按万元汇报","category":"preference"}]}']);
+    try {
+      const r = await cognition.detectMemoryCandidatesWithLLM({ userPrompt: '问', assistantReply: '答', endpoint: f.endpoint });
+      assert.equal(r.outcome, 'found');
+    } finally {
+      f.close();
+    }
+  });
+
+  it('保存接口拒绝空内容', () => {
+    assert.throws(() => cognition.saveMemoryCandidates([]));
+    assert.throws(() => cognition.saveMemoryCandidates('x'));
   });
 });
 

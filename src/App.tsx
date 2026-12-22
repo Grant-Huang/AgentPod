@@ -10,13 +10,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CornerDownLeft,
   ExternalLink,
   FileSpreadsheet,
   FileText,
   Globe,
   Layers,
-  Lightbulb,
   Loader2,
   PenLine,
   Pencil,
@@ -34,6 +32,8 @@ import { historySessions, wantsDesktop } from './shared/desktopHistory';
 import { LayoutPreview } from './components/LayoutPreview';
 import { CollectComponents, DraftList, useComponentDraft } from './components/ComponentDraft';
 import { A2UIRichMessageBody } from './components/A2UISurfaceRenderer';
+import { ReplyActions } from './components/ReplyActions';
+import { useReplyMemory } from './components/useReplyMemory';
 import { ArtifactCard } from './components/ArtifactCard';
 import { ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { SidebarResizer } from './components/SidebarResizer';
@@ -483,140 +483,30 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
   );
 }
 
-function SuggestionDropdownButton({
-  suggestions,
-  disabled,
-  onSelect,
-}: {
-  suggestions: string[];
-  disabled: boolean;
-  onSelect: (suggestion: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
-  if (suggestions.length === 0) return null;
-
-  return (
-    <div ref={wrapRef} className="relative inline-block">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-        title="查看推荐追问建议"
-        aria-label="推荐追问建议"
-        aria-expanded={open}
-        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs transition-colors disabled:opacity-50 ${
-          open
-            ? 'border-blue-300 bg-blue-50/70 text-blue-700'
-            : 'border-slate-200 bg-white text-slate-500 hover:text-slate-900 hover:bg-slate-50'
-        }`}
-      >
-        <Lightbulb className="w-3.5 h-3.5" strokeWidth={1.5} />
-        <ChevronDown
-          className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`}
-          strokeWidth={1.5}
-        />
-      </button>
-
-      {open && (
-        <div className="absolute left-0 bottom-full mb-1.5 z-30 w-[min(380px,82vw)] rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 space-y-1">
-          <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
-            推荐下一步追问
-          </div>
-          {suggestions.map((sug, idx) => (
-            <button
-              key={idx}
-              type="button"
-              disabled={disabled}
-              onClick={() => {
-                setOpen(false);
-                onSelect(sug);
-              }}
-              className="w-full group flex items-start justify-between gap-2.5 text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/70 text-xs text-slate-700 hover:text-slate-900 transition-colors"
-            >
-              <span className="leading-relaxed">{sug}</span>
-              <CornerDownLeft
-                className="w-3.5 h-3.5 text-slate-300 group-hover:text-blue-600 shrink-0 mt-0.5"
-                strokeWidth={1.5}
-              />
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function AssistantMessageView({
   message,
   fontSize,
   isStreaming,
   fallbackModelId,
-  previousUserPrompt,
   onDrillDown,
   onOpenSkillsSettings,
   onOpenDagSettings,
   onOpenCognitionSettings,
-  onExtractMemory,
+  onSaveMemory,
   onTaskAction,
 }: {
   message: ChatMessage;
   fontSize: ChatFontSize;
   isStreaming: boolean;
   fallbackModelId: string;
-  previousUserPrompt?: string;
   onTaskAction?: (message: ChatMessage, action: 'cancel' | 'approve' | 'reject' | 'retry') => void;
   onDrillDown: (prompt: string) => void;
   onOpenSkillsSettings: () => void;
   onOpenDagSettings: () => void;
   onOpenCognitionSettings: () => void;
-  onExtractMemory?: (
-    userPrompt: string,
-    assistantReply: string
-  ) => Promise<{ createdCount: number; disputedCount: number; skippedCount: number; message: string }>;
+  /** 保存本条回答识别出的记忆；对照实验里不提供 */
+  onSaveMemory?: (message: ChatMessage) => Promise<void>;
 }) {
-  const [extractingMemory, setExtractingMemory] = useState(false);
-  const [extractResultText, setExtractResultText] = useState<string | null>(null);
-
-  const handleExtractClick = async () => {
-    if (!onExtractMemory || !previousUserPrompt || !message.content || extractingMemory) return;
-    setExtractingMemory(true);
-    setExtractResultText(null);
-    try {
-      const res = await onExtractMemory(previousUserPrompt, message.content);
-      setExtractResultText(res.message);
-    } catch (err) {
-      setExtractResultText(err instanceof Error ? err.message : '提炼记忆失败');
-    } finally {
-      setExtractingMemory(false);
-    }
-  };
-
-  const canExtract =
-    !message.isStreaming &&
-    Boolean(message.content.trim()) &&
-    Boolean(previousUserPrompt?.trim()) &&
-    Boolean(onExtractMemory);
-
   return (
     <div>
       <TraceAccordion message={message} />
@@ -840,42 +730,15 @@ function AssistantMessageView({
         </div>
       )}
 
-      {!message.isStreaming &&
-        ((message.suggestions && message.suggestions.length > 0) || canExtract) && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {message.suggestions && message.suggestions.length > 0 && (
-              <SuggestionDropdownButton
-                suggestions={message.suggestions}
-                disabled={isStreaming}
-                onSelect={onDrillDown}
-              />
-            )}
-            {canExtract && (
-              <button
-                type="button"
-                disabled={extractingMemory || isStreaming}
-                onClick={handleExtractClick}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-teal-300 hover:text-teal-700 hover:bg-teal-50/40 transition-colors disabled:opacity-50"
-              >
-                {extractingMemory ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600" strokeWidth={1.5} />
-                ) : (
-                  <Brain className="w-3.5 h-3.5 text-teal-600" strokeWidth={1.5} />
-                )}
-                <span>{extractingMemory ? '正在提炼...' : '提炼记忆'}</span>
-              </button>
-            )}
-            {extractResultText && (
-              <button
-                type="button"
-                onClick={onOpenCognitionSettings}
-                className="text-xs text-teal-700 hover:underline"
-              >
-                {extractResultText}
-              </button>
-            )}
-          </div>
-        )}
+      {!message.isStreaming && (
+        <ReplyActions
+          message={message}
+          disabled={isStreaming}
+          onSelectSuggestion={onDrillDown}
+          onSaveMemory={onSaveMemory}
+          onOpenMemoryCenter={onOpenCognitionSettings}
+        />
+      )}
     </div>
   );
 }
@@ -1442,54 +1305,12 @@ export default function App() {
     setSettingsModalOpen(true);
   }, []);
 
-  const handleExtractMemoryFromTurn = useCallback(
-    async (userPrompt: string, assistantReply: string) => {
-      const res = await fetch('/api/cognition/memories/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userPrompt,
-          assistantReply,
-          workbookName: workbook?.fileName,
-          settings,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '记忆提炼失败');
-      }
-      if (data.snapshot && Array.isArray(data.snapshot.memories)) {
-        setCognition(data.snapshot as CognitionSnapshotView);
-      } else {
-        await refreshCognition();
-      }
-      const results = Array.isArray(data.results)
-        ? (data.results as Array<{ action: 'created' | 'updated' | 'disputed' }>)
-        : [];
-      const createdCount = results.filter((r) => r.action === 'created').length;
-      const updatedCount = results.filter((r) => r.action === 'updated').length;
-      const disputedCount = results.filter((r) => r.action === 'disputed').length;
-      const parts: string[] = [];
-      if (createdCount > 0) parts.push(`已沉淀 ${createdCount} 条`);
-      if (updatedCount > 0) parts.push(`已合并去重 ${updatedCount} 条`);
-      if (disputedCount > 0) parts.push(`${disputedCount} 条冲突待裁决`);
-      if (parts.length === 0) {
-        // 轻量模型偶发空 / 坏输出：这是提炼失败，不是「没什么可记」，要提示重试
-        parts.push(
-          data.outcome === 'parse_failed'
-            ? '提炼失败：模型输出无法解析，请重试'
-            : '暂无需要长期保存的新事实'
-        );
-      }
-      return {
-        createdCount,
-        disputedCount,
-        skippedCount: updatedCount,
-        message: `${parts.join(' · ')}（查看中心）`,
-      };
-    },
-    [workbook?.fileName, settings, refreshCognition]
-  );
+  const saveMemoryFromMessage = useReplyMemory({
+    sessions,
+    setSessions,
+    settings,
+    onSnapshot: setCognition,
+  });
 
   const handleChangeConflictPolicy = useCallback(async (policy: ConflictPolicy) => {
     setConflictPolicy(policy);
@@ -4456,7 +4277,8 @@ export default function App() {
         <div
           ref={scrollContainerRef}
           className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6"
-          style={{ paddingBottom: `${composerSpacerHeight}px` }}
+          // scrollPaddingBottom：scrollIntoView 要把底部浮动输入框占的高度算作不可见
+          style={{ paddingBottom: `${composerSpacerHeight}px`, scrollPaddingBottom: `${composerSpacerHeight}px` }}
         >
           <div
             className={`mx-auto space-y-6 ${
@@ -4648,13 +4470,7 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              messages.map((msg, msgIdx) => {
-                const previousUserPrompt =
-                  msg.role === 'assistant'
-                    ? [...messages.slice(0, msgIdx)]
-                        .reverse()
-                        .find((prev) => prev.role === 'user')?.content
-                    : undefined;
+              messages.map((msg) => {
                 return (
                   <div key={msg.id} className="space-y-2">
                     {msg.role === 'user' ? (
@@ -4694,12 +4510,11 @@ export default function App() {
                           fontSize={chatFontSize}
                           isStreaming={isStreaming}
                           fallbackModelId={settings.lightweight.modelId}
-                          previousUserPrompt={previousUserPrompt}
                           onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
                           onOpenSkillsSettings={() => openUnifiedSettings('skills')}
                           onOpenDagSettings={() => openUnifiedSettings('dag')}
                           onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
-                          onExtractMemory={handleExtractMemoryFromTurn}
+                          onSaveMemory={saveMemoryFromMessage}
                           onTaskAction={(m, action) => handleTaskAction(activeSession.id, m, action)}
                         />
                         {!msg.isStreaming && msg.surfaces?.some(s=>s.components.length) && <CollectComponents messages={messages} sessionId={activeSession.id} messageId={msg.id} workbookId={activeSession.workbook?.workbookId} desktops={desktops}/>}
