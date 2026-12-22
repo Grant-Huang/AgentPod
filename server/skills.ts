@@ -18,6 +18,7 @@ import {
 } from './governance.ts';
 import { buildMinutesSkillInstructions } from './meeting/template.ts';
 import { MERMAID_SYNTAX_RULES } from './mermaidRules.ts';
+import { SOURCE_FIDELITY_RULES } from './exec/sourceFidelity.ts';
 
 const CUSTOM_SKILLS_FILE = path.resolve(process.cwd(), '.sheetflow_custom_skills.json');
 const CUSTOM_TOOLS_FILE = path.resolve(process.cwd(), '.agentpod_custom_tools.json');
@@ -115,6 +116,7 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
       '   - 流程、组织架构、知识脉络类问题：内嵌 ```mermaid 流程图或思维导图。' + MERMAID_SYNTAX_RULES,
       '   - 文档内提取出定量指标、预算拆分、阶段占比或时间线里程碑时：直接内嵌 ```kpi、```chart（如 bar/pie/funnel/line）或 ```insight 代码块（或调用 emit_report_ui）把枯燥数字变成清晰图表，重要综合结论使用全宽 insight。',
       '6. 若用户明确希望归档、分享或沉淀这份精读/对比报告，可同步调用 create_artifact 导出高质量 .md 或 .docx。',
+      SOURCE_FIDELITY_RULES,
     ].join('\n'),
     tools: ['create_artifact', 'emit_report_ui'],
     builtIn: true,
@@ -163,6 +165,7 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
       '   - 页面里需要静态的信息图、流程图、示意图时，不要在 content 里手写 <svg>：在对应位置写占位符 `<!--svg:图的id-->`，并把每张图的完整 <svg viewBox="0 0 宽 高">…</svg> 放进 svgs 参数（[{id, content}]，最多 12 张，id 以字母开头）。服务端会逐张校验并内联，id 自动加前缀；每个占位符只能出现一次；出错时会指出是哪一张图。需要被页面脚本操作的交互图表仍可在 content 里直接写。画图的方法见「信息图与流程图设计（SVG）」技能。',
       '4. 基于上传文档生成时：若文档标题行写着「按相关性提取 x/y 段」，说明你只看到了部分正文。章节结构以「文档大纲」为准；只展开标注〔已载入〕或〔部分载入〕的章节，〔正文未载入〕的章节只保留标题并如实写明「正文未载入」，严禁编造其中的数据、结论或引文。',
       '5. 调用 create_artifact 完成后，正文中仅用 3-4 条精炼要点概括结构亮点与交互功能，并提示在上方产物卡片直接预览或下载。',
+      SOURCE_FIDELITY_RULES,
     ].join('\n'),
     tools: ['create_artifact'],
     builtIn: true,

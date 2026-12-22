@@ -77,6 +77,7 @@ import {
   settledPatch,
   type TaskProbe,
 } from './shared/taskRecovery';
+import { recoverCompareTask } from './shared/compareRecovery';
 import {
   getDesktopTabKey,
   type DesktopDesignConfig,
@@ -2576,6 +2577,92 @@ export default function App() {
     );
   };
 
+  /** 一侧事件流的接收状态：断流恢复据此知道任务标识、状态和任务开始前的消息 */
+  type SideTracker = {
+    /** 任务事件只出现在 Direct 阶段的 done 之后，preTask 只累积 done（含）之前的事件 */
+    preTask: ChatMessage;
+    replyText: string;
+    directDone: boolean;
+    taskDoneSeen: boolean;
+    taskStartMs: number;
+    taskId?: string;
+    taskState?: string;
+  };
+  const newSideTracker = (preTask: ChatMessage): SideTracker => ({
+    preTask,
+    replyText: '',
+    directDone: false,
+    taskDoneSeen: false,
+    taskStartMs: 0,
+  });
+
+  /** 把一个事件应用到一侧消息（首次接收与断线回放共用） */
+  const applySideEvent = (sessionId: string, expId: string, side: 'a' | 'b', t0: number, event: StreamEvent) => {
+    const elapsed = Math.round(performance.now() - t0);
+    const isFirstVisibleDelta = event.type === 'text_delta' && event.delta.trim().length > 0;
+    updateExperimentSide(sessionId, expId, side, (m) => {
+      const reduced = reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition);
+      return {
+        msg:
+          isFirstVisibleDelta && reduced.firstOutputMs === undefined
+            ? { ...reduced, firstOutputMs: elapsed }
+            : reduced,
+        durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
+      };
+    });
+  };
+
+  /** 浏览器到服务端的流断了，但任务仍在服务端执行：订阅任务事件流补齐这一侧的结果 */
+  const recoverExperimentSide = async (
+    sessionId: string,
+    expId: string,
+    side: 'a' | 'b',
+    t0: number,
+    signal: AbortSignal,
+    track: SideTracker
+  ) => {
+    const id = track.taskId!;
+    updateExperimentSide(sessionId, expId, side, (m) => ({ msg: { ...m, isStreaming: true, liveStatus: RECONNECTING_STATUS } }));
+    const result = await recoverCompareTask({
+      probe: () => probeTask(id),
+      open: async (after) => {
+        const res = await fetch(`/api/tasks/${id}/stream?after=${after}`, { signal });
+        if (!res.ok || !res.body) throw new Error(`任务订阅失败 (${res.status})`);
+        return res.body.getReader();
+      },
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      reset: () => {
+        track.replyText = '';
+        updateExperimentSide(sessionId, expId, side, (m) => ({
+          msg: { ...track.preTask, isStreaming: true, liveStatus: RECONNECTED_STATUS, firstOutputMs: m.firstOutputMs, routeTraceId: m.routeTraceId },
+        }));
+      },
+      onEvent: (event) => {
+        if (event.type === 'text_delta') track.replyText += event.delta;
+        // 原连接已记过任务用量时不重复记
+        if (event.type === 'done' && event.usage && !track.taskDoneSeen) {
+          recordUsageIntoStats(sessionId, event.usage, event.usageBreakdown);
+        }
+        applySideEvent(sessionId, expId, side, t0, event);
+      },
+    });
+    updateExperimentSide(sessionId, expId, side, (m) => {
+      if (result.kind === 'missing') return { msg: { ...m, ...lostTaskPatch(m) } };
+      if (result.kind === 'unreachable') return { msg: { ...m, ...interruptedPatch(m) } };
+      const { task, truncated } = result;
+      // 早期事件被裁掉时，正文以任务记录里归并好的输出为准
+      const text = task.outputs.map((p) => (p.kind === 'text' ? p.text : '')).join('');
+      const base = truncated && text ? { ...m, content: text } : m;
+      return {
+        msg: { ...base, ...settledPatch(base, task) },
+        // 耗时按服务端任务起止计算，不把断线重连的等待算进去
+        durationMs: task.createdAt && task.updatedAt
+          ? Math.min(Math.round(performance.now() - t0), track.taskStartMs + Date.parse(task.updatedAt) - Date.parse(task.createdAt))
+          : undefined,
+      };
+    });
+  };
+
   /** 读完一侧的事件流（聊天流或任务续传流），边读边写回实验卡；返回回答正文 */
   const consumeSideStream = async (
     res: Response,
@@ -2583,7 +2670,8 @@ export default function App() {
     expId: string,
     side: 'a' | 'b',
     t0: number,
-    createdTaskIds: string[]
+    createdTaskIds: string[],
+    track: SideTracker
   ): Promise<string> => {
     if (!res.ok || !res.body) {
       const errData = await res.json().catch(() => ({}));
@@ -2591,12 +2679,12 @@ export default function App() {
     }
     const routeTraceId = res.headers.get('x-trace-id');
     if (routeTraceId) updateExperimentSide(sessionId, expId, side, (m) => ({ msg: { ...m, routeTraceId } }));
-    let replyText = '';
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     while (true) {
-      const { done, value } = await reader.read();
+      // 服务端有心跳：长时间收不到任何字节就是连接已死
+      const { done, value } = await readWithIdleTimeout(reader, SSE_IDLE_LIMIT_MS);
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const frames = buffer.split('\n\n');
@@ -2610,24 +2698,24 @@ export default function App() {
         } catch {
           continue;
         }
-        if (event.type === 'task_created') createdTaskIds.push(event.task.taskId);
-        if (event.type === 'text_delta') replyText += event.delta;
-        if (event.type === 'done' && event.usage) recordUsageIntoStats(sessionId, event.usage, event.usageBreakdown);
-        const elapsed = Math.round(performance.now() - t0);
-        const isFirstVisibleDelta = event.type === 'text_delta' && event.delta.trim().length > 0;
-        updateExperimentSide(sessionId, expId, side, (m) => {
-          const reduced = reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition);
-          return {
-            msg:
-              isFirstVisibleDelta && reduced.firstOutputMs === undefined
-                ? { ...reduced, firstOutputMs: elapsed }
-                : reduced,
-            durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
-          };
-        });
+        if (event.type === 'task_created') {
+          createdTaskIds.push(event.task.taskId);
+          track.taskId = event.task.taskId;
+          track.taskState = event.task.state;
+          track.taskStartMs = Math.round(performance.now() - t0);
+        }
+        if (event.type === 'task_update') track.taskState = event.state;
+        if (event.type === 'text_delta') track.replyText += event.delta;
+        if (event.type === 'done' && event.usage) {
+          recordUsageIntoStats(sessionId, event.usage, event.usageBreakdown);
+          if (track.directDone) track.taskDoneSeen = true;
+        }
+        if (!track.directDone) track.preTask = reduceMessageWithStreamEvent(track.preTask, event, () => {}, () => {}, () => {});
+        if (event.type === 'done') track.directDone = true;
+        applySideEvent(sessionId, expId, side, t0, event);
       }
     }
-    return replyText;
+    return track.replyText;
   };
 
   /** 流结束、被用户停止或出错时给一侧收口 */
@@ -2669,7 +2757,7 @@ export default function App() {
     ]
       .filter(Boolean)
       .join('\n\n');
-    let replyText = '';
+    const track = newSideTracker(side === 'a' ? experiment.responseA : experiment.responseB);
     // 串行时轮到这一侧才开始计时：耗时不含等待另一侧的时间
     updateExperimentSide(session.id, experiment.id, side, (m) => ({ msg: { ...m, liveStatus: undefined } }));
     const t0 = performance.now();
@@ -2694,12 +2782,21 @@ export default function App() {
           shareToolResults: experiment.run?.shareToolResults,
         }),
       });
-      replyText = await consumeSideStream(res, session.id, experiment.id, side, t0, createdTaskIds);
+      await consumeSideStream(res, session.id, experiment.id, side, t0, createdTaskIds, track);
+      // 连接被正常关闭但任务还没结束（中间代理提前收尾），同样要补齐
+      if (!signal.aborted && track.taskId && (track.taskState === 'queued' || track.taskState === 'running')) {
+        await recoverExperimentSide(session.id, experiment.id, side, t0, signal, track);
+      }
       settleExperimentSide(session.id, experiment.id, side, t0, signal);
     } catch (err) {
-      settleExperimentSide(session.id, experiment.id, side, t0, signal, err);
+      if (track.taskId && !signal.aborted) {
+        await recoverExperimentSide(session.id, experiment.id, side, t0, signal, track);
+        settleExperimentSide(session.id, experiment.id, side, t0, signal);
+      } else {
+        settleExperimentSide(session.id, experiment.id, side, t0, signal, err);
+      }
     }
-    return replyText;
+    return track.replyText;
   };
 
   /**
@@ -2774,7 +2871,7 @@ export default function App() {
         await runExperimentSide(session, exp, side, controller.signal, createdTaskIds);
       } else {
         const res = await fetch(`/api/tasks/${prev.taskId}/stream?after=${after}`, { signal: controller.signal });
-        await consumeSideStream(res, sessionId, expId, side, t0, createdTaskIds);
+        await consumeSideStream(res, sessionId, expId, side, t0, createdTaskIds, newSideTracker(cleared));
         settleExperimentSide(sessionId, expId, side, t0, controller.signal);
       }
     } catch (err) {

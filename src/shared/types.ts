@@ -553,7 +553,13 @@ export type DagNodeRole =
   /** 服务端注册的脚本节点：不调用模型，由白名单里的确定性代码执行（见 server/dagScripts.ts） */
   | 'script'
   /** 并发 map 节点：对前置脚本节点产出的条目逐条调用模型，有限并发，结果按原顺序汇总 */
-  | 'map';
+  | 'map'
+  /** 以下五种组成“原文写作”流水线（server/exec/sourceDag.ts）：节点只配置模型、思考、审核与附加要求 */
+  | 'source_gist'
+  | 'source_cards'
+  | 'source_relations'
+  | 'source_outline'
+  | 'source_sections';
 
 export interface DagNodeSpec {
   id: string;
@@ -573,6 +579,10 @@ export interface DagNodeSpec {
   mapOver?: string;
   /** role='map'：并发数，默认 3，范围 1～6 */
   concurrency?: number;
+  /** 本节点的思考强度；缺省沿用模型位的设置与档位默认值 */
+  thinking?: ThinkingSetting;
+  /** 节点产出后审核，不通过按意见返工一次。仅 source_outline 与 source_sections 支持 */
+  review?: { tier: 'lightweight' | 'escalation'; thinking?: ThinkingSetting };
 }
 
 /** 运行参数的一个可选值；keywords 命中提问就选它，没命中走默认值 */

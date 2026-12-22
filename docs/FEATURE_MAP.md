@@ -3,11 +3,15 @@
 **MOM 联合读取**　分页失效、价值流阶段数组和可省略阶段字段见 [World 协议](WORLD_PROTOCOL.md)，回归见 `tests/world-mom.test.ts`。
 **实验评测契约**　[设计与实施](AB_EVALUATION.md) · `src/shared/evaluation.ts`、`src/components/compare/EvaluationPlan.tsx`、`server/evaluation.ts`、`server/judge.ts`，模拟回归 `tests/evaluation.test.ts`，真实模型待校准。
 
-**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
+**对照实验断流恢复与模型连接报错**　`src/shared/compareRecovery.ts`、`server/gateway.ts` 的 `connectionError`。回归见 `tests/compare-recovery.test.ts`。已用假模型服务加真实浏览器掐断连接验证，真实部署网络待验收。
+
+**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。长附件先分段通读提取要点再写大纲，交付前复查引文、清单数量和提问轮次覆盖（`server/exec/sourceFidelity.ts`，测试 `tests/source-fidelity.test.ts`）。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
 
 **普通会话部署验证**　[测试要求、模拟附件与机器预期](CHAT_DEPLOYMENT_TESTS.md) · [回归检查](../tests/chat-dataset.test.ts)。真实部署待验收。
 
 **长文故障恢复**　见 `server/exec/chapterWriter.ts`、`server/exec/piRunner.ts`、`server/appRoutes.ts`。大纲截断及网络故障用例见 `tests/long-delivery.test.ts`，断流计量见 `tests/chat-stream-reducer.test.ts`。
+
+**原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
 
 **路由决策与对照**　`server/exec/decision.ts` 定义协议与预算。`tests/direct-decision.test.ts` 和 `tests/exec.test.ts` 验证规则与执行链路。`scripts/direct-ab.ts` 回放新旧规则。详见[路由架构](DIRECT_FIRST_ARCHITECTURE.md)。
 

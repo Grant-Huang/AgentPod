@@ -1,6 +1,7 @@
 import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { chapterBudget, documentOutput, deliveryPhase, writingPlan } from './documentPlan.ts';
+import { matchSourceWriting } from './sourceDag.ts';
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
@@ -407,7 +408,11 @@ export class TaskManager {
           let extended = artifactTimeoutMs(input.settings?.timeouts);
           // 分章长文按章节数再放宽；环境变量或设置页里显式给过超时的，以显式值为准
           if (!process.env.AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS && !input.settings?.timeouts?.artifact) {
-            const plan = writingPlan(input.prompt, input.checkpoint?.docs ?? [], input.workbookId ? 1 : 0, input.settings.maxSteps);
+            const docs = input.checkpoint?.docs ?? [];
+            const tables = input.workbookId ? 1 : 0;
+            const plan = matchSourceWriting({ prompt: input.prompt, docs, tables, maxSteps: input.settings.maxSteps,
+              disabled: input.enterpriseAssets === 'none' || input.settings.disableDag })?.plan
+              ?? writingPlan(input.prompt, docs, tables, input.settings.maxSteps);
             if (plan) extended = Math.max(extended, chapterBudget(plan).timeoutMs);
           }
           if (extended > task.budget.timeoutMs) {

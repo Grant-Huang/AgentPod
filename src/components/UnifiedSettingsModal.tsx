@@ -61,6 +61,7 @@ import {
   type RoutingStrategy,
   type RuntimeKeyId,
   type ThinkingEffort,
+  type ThinkingSetting,
   type SkillDefinition,
   type SkillTemplate,
   type SkillTestResult,
@@ -197,6 +198,27 @@ interface ThinkingInfo {
 }
 
 const THINKING_ORDER: ThinkingEffort[] = ['off', 'low', 'medium', 'high', 'max'];
+
+/** DAG 节点的思考强度下拉框；“默认”表示沿用模型位的设置 */
+function DagThinkingSelect({ label, value, onChange }: {
+  label: string;
+  value?: ThinkingSetting;
+  onChange: (value: ThinkingSetting | undefined) => void;
+}) {
+  return (
+    <select
+      aria-label={label}
+      value={value ?? ''}
+      onChange={(e) => onChange((e.target.value || undefined) as ThinkingSetting | undefined)}
+      className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
+    >
+      <option value="">{label}：默认</option>
+      {THINKING_ORDER.map((level) => (
+        <option key={level} value={level}>{label}：{THINKING_LABELS[level]}</option>
+      ))}
+    </select>
+  );
+}
 
 /** 思考强度拖动条：支持等级与说明来自服务端 model-capabilities.json 对当前模型的声明 */
 function ThinkingSelect({
@@ -2973,19 +2995,22 @@ export function UnifiedSettingsModal({
                               <span>{isEditing ? '取消' : '调整'}</span>
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={() =>
-                                handoff(
-                                  `试运行 · ${dag.name.slice(0, 14)}`,
-                                  `请使用「${dag.name}」工作流（${dag.id}）帮我撰写一份主题为《AgentPod 轻量路由器与工作流实践》的深度报告${dag.defaultWordBudget ? `，总字数控制在 ${dag.defaultWordBudget.min}~${dag.defaultWordBudget.max} 字` : ''}。`
-                                )
-                              }
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
-                            >
-                              <Play className="w-3 h-3" strokeWidth={1.5} />
-                              <span>试运行</span>
-                            </button>
+                            {/* 原文写作类工作流靠附件触发，不带附件的试运行跑不到它 */}
+                            {!dag.nodes.some((n) => n.role.startsWith('source_')) && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  handoff(
+                                    `试运行 · ${dag.name.slice(0, 14)}`,
+                                    `请使用「${dag.name}」工作流（${dag.id}）帮我撰写一份主题为《AgentPod 轻量路由器与工作流实践》的深度报告${dag.defaultWordBudget ? `，总字数控制在 ${dag.defaultWordBudget.min}~${dag.defaultWordBudget.max} 字` : ''}。`
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 whitespace-nowrap"
+                              >
+                                <Play className="w-3 h-3" strokeWidth={1.5} />
+                                <span>试运行</span>
+                              </button>
+                            )}
 
                             <button
                               type="button"
@@ -3158,6 +3183,52 @@ export function UnifiedSettingsModal({
                                     <option value="lightweight">快速模型</option>
                                     <option value="escalation">强推理模型</option>
                                   </select>
+                                  {/* 思考强度与审核只对原文写作节点生效 */}
+                                  {node.role.startsWith('source_') && (
+                                    <DagThinkingSelect
+                                      label="思考"
+                                      value={node.thinking}
+                                      onChange={(thinking) =>
+                                        setDagEditNodes((prev) =>
+                                          prev.map((x, i) => (i === nIdx ? { ...x, thinking } : x))
+                                        )
+                                      }
+                                    />
+                                  )}
+                                  {(node.role === 'source_outline' || node.role === 'source_sections') && (
+                                    <>
+                                      <select
+                                        aria-label="审核模型"
+                                        value={node.review?.tier ?? ''}
+                                        onChange={(e) => {
+                                          const tier = e.target.value as '' | 'lightweight' | 'escalation';
+                                          setDagEditNodes((prev) =>
+                                            prev.map((x, i) =>
+                                              i === nIdx ? { ...x, review: tier ? { ...x.review, tier } : undefined } : x
+                                            )
+                                          );
+                                        }}
+                                        className="rounded border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800"
+                                      >
+                                        <option value="">不审核</option>
+                                        <option value="lightweight">快速模型审核</option>
+                                        <option value="escalation">强推理模型审核</option>
+                                      </select>
+                                      {node.review && (
+                                        <DagThinkingSelect
+                                          label="审核思考"
+                                          value={node.review.thinking}
+                                          onChange={(thinking) =>
+                                            setDagEditNodes((prev) =>
+                                              prev.map((x, i) =>
+                                                i === nIdx && x.review ? { ...x, review: { ...x.review, thinking } } : x
+                                              )
+                                            )
+                                          }
+                                        />
+                                      )}
+                                    </>
+                                  )}
                                 </div>
                                 <textarea
                                   rows={2}
