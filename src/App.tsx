@@ -77,6 +77,7 @@ import {
   settledPatch,
   type TaskProbe,
 } from './shared/taskRecovery';
+import { recoverCompareTask } from './shared/compareRecovery';
 import {
   getDesktopTabKey,
   type DesktopDesignConfig,
@@ -2656,6 +2657,70 @@ export default function App() {
       updateSide(side, (m) => ({ msg: { ...m, liveStatus: undefined } }));
       const t0 = performance.now();
       let replyText = '';
+      // 断流恢复用：任务事件只出现在 Direct 阶段的 done 之后，preTask 只累积 done（含）之前的事件
+      let preTask = side === 'a' ? experiment.responseA : experiment.responseB;
+      let directDone = false;
+      let taskDoneSeen = false;
+      let taskId: string | undefined;
+      let taskState: string | undefined;
+      let taskStartMs = 0;
+      /** 把一个事件应用到本侧消息（首次接收与断线回放共用） */
+      const applyEvent = (event: StreamEvent) => {
+        if (event.type === 'text_delta') replyText += event.delta;
+        const elapsed = Math.round(performance.now() - t0);
+        const isFirstVisibleDelta = event.type === 'text_delta' && event.delta.trim().length > 0;
+        updateSide(side, (m) => {
+          const reduced = reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition);
+          return {
+            msg:
+              isFirstVisibleDelta && reduced.firstOutputMs === undefined
+                ? { ...reduced, firstOutputMs: elapsed }
+                : reduced,
+            durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
+          };
+        });
+      };
+      /** 浏览器到服务端的流断了，但任务仍在服务端执行：订阅任务事件流补齐本侧结果 */
+      const recover = async (id: string) => {
+        updateSide(side, (m) => ({ msg: { ...m, isStreaming: true, liveStatus: RECONNECTING_STATUS } }));
+        const result = await recoverCompareTask({
+          probe: () => probeTask(id),
+          open: async (after) => {
+            const res = await fetch(`/api/tasks/${id}/stream?after=${after}`, { signal: controller.signal });
+            if (!res.ok || !res.body) throw new Error(`任务订阅失败 (${res.status})`);
+            return res.body.getReader();
+          },
+          sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+          reset: () => {
+            replyText = '';
+            updateSide(side, (m) => ({
+              msg: { ...preTask, isStreaming: true, liveStatus: RECONNECTED_STATUS, firstOutputMs: m.firstOutputMs, routeTraceId: m.routeTraceId },
+            }));
+          },
+          onEvent: (event) => {
+            // 原连接已记过任务用量时不重复记
+            if (event.type === 'done' && event.usage && !taskDoneSeen) {
+              recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
+            }
+            applyEvent(event);
+          },
+        });
+        updateSide(side, (m) => {
+          if (result.kind === 'missing') return { msg: { ...m, ...lostTaskPatch(m) } };
+          if (result.kind === 'unreachable') return { msg: { ...m, ...interruptedPatch(m) } };
+          const { task, truncated } = result;
+          // 早期事件被裁掉时，正文以任务记录里归并好的输出为准
+          const text = task.outputs.map((p) => (p.kind === 'text' ? p.text : '')).join('');
+          const base = truncated && text ? { ...m, content: text } : m;
+          return {
+            msg: { ...base, ...settledPatch(base, task) },
+            // 耗时按服务端任务起止计算，不把断线重连的等待算进去
+            durationMs: task.createdAt && task.updatedAt
+              ? Math.min(Math.round(performance.now() - t0), taskStartMs + Date.parse(task.updatedAt) - Date.parse(task.createdAt))
+              : undefined,
+          };
+        });
+      };
       try {
         const res = await fetch('/api/chat/stream', {
           method: 'POST',
@@ -2686,7 +2751,8 @@ export default function App() {
         const decoder = new TextDecoder('utf-8');
         let buffer = '';
         while (true) {
-          const { done, value } = await reader.read();
+          // 服务端有心跳：长时间收不到任何字节就是连接已死
+          const { done, value } = await readWithIdleTimeout(reader, SSE_IDLE_LIMIT_MS);
           if (done) break;
           buffer += decoder.decode(value, { stream: true });
           const frames = buffer.split('\n\n');
@@ -2700,23 +2766,24 @@ export default function App() {
             } catch {
               continue;
             }
-            if (event.type === 'task_created') createdTaskIds.push(event.task.taskId);
-            if (event.type === 'text_delta') replyText += event.delta;
-            if (event.type === 'done' && event.usage) recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
-            const elapsed = Math.round(performance.now() - t0);
-            const isFirstVisibleDelta = event.type === 'text_delta' && event.delta.trim().length > 0;
-            updateSide(side, (m) => {
-              const reduced = reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition);
-              return {
-                msg:
-                  isFirstVisibleDelta && reduced.firstOutputMs === undefined
-                    ? { ...reduced, firstOutputMs: elapsed }
-                    : reduced,
-                durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
-              };
-            });
+            if (event.type === 'task_created') {
+              createdTaskIds.push(event.task.taskId);
+              taskId = event.task.taskId;
+              taskState = event.task.state;
+              taskStartMs = Math.round(performance.now() - t0);
+            }
+            if (event.type === 'task_update') taskState = event.state;
+            if (event.type === 'done' && event.usage) {
+              recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
+              if (directDone) taskDoneSeen = true;
+            }
+            if (!directDone) preTask = reduceMessageWithStreamEvent(preTask, event, () => {}, () => {}, () => {});
+            if (event.type === 'done') directDone = true;
+            applyEvent(event);
           }
         }
+        // 连接被正常关闭但任务还没结束（中间代理提前收尾），同样要补齐
+        if (taskId && (taskState === 'queued' || taskState === 'running')) await recover(taskId);
         const finalElapsed = Math.round(performance.now() - t0);
         updateSide(side, (m, e) => ({
           msg: {
@@ -2728,6 +2795,10 @@ export default function App() {
           durationMs: (side === 'a' ? e.durationMsA : e.durationMsB) ?? finalElapsed,
         }));
       } catch (err) {
+        if (taskId && !controller.signal.aborted) {
+          await recover(taskId);
+          return replyText;
+        }
         const msg = err instanceof Error ? err.message : '流式处理中断';
         updateSide(side, (m) => ({
           msg: {

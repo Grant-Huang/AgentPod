@@ -1642,9 +1642,12 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     } catch (err) {
       // 用户取消 / 任务总超时 / 无响应看门狗触发的中止是预期情况，不当作连接故障记日志
       if (!reqSignal.aborted) {
+        // Node 只给一句 "fetch failed"，真正原因在 cause 里
+        const cause = (err as { cause?: { code?: string; message?: string } })?.cause;
         console.warn(
-          `[gateway] ${endpoint.provider}/${endpoint.modelId} fetch failed: ${err instanceof Error ? err.message : String(err)}`
+          `[gateway] ${endpoint.provider}/${endpoint.modelId} fetch failed: ${cause?.message || (err instanceof Error ? err.message : String(err))}`
         );
+        throw connectionError(meta.label, err);
       }
       throw err;
     }
@@ -1771,6 +1774,23 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     finishReason: finalData.choices?.[0]?.finish_reason || undefined,
     reasoningTokens: finalData.usage?.completion_tokens_details?.reasoning_tokens,
   };
+}
+
+/**
+ * 把连接层故障写成能定位的提示。只带错误码，不带地址、端口和原始报错；
+ * 保留 "fetch failed" 字样，方便按原文检索日志。
+ */
+export function connectionError(label: string, err: unknown): Error {
+  const code = (err as { cause?: { code?: string } })?.cause?.code;
+  const hint: Record<string, string> = {
+    ECONNREFUSED: '目标地址没有服务在监听',
+    ENOTFOUND: '域名解析失败',
+    ECONNRESET: '连接被对方重置',
+    ETIMEDOUT: '连接超时',
+    UND_ERR_CONNECT_TIMEOUT: '连接超时',
+  };
+  const reason = code ? `${code}${hint[code] ? `，${hint[code]}` : ''}` : '原因未知';
+  return new Error(`${label}：连不上模型服务（fetch failed：${reason}）。请确认服务已启动，并检查该模型的 Base URL。`, { cause: err });
 }
 
 export async function summarizeSessionTitle(params: {
