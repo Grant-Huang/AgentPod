@@ -1,5 +1,5 @@
 import { instructions, decode, tiers, missingQuestion, type Classification } from './decision.ts';
-import { documentOutput, writingPlan } from './documentPlan.ts';
+import { documentOutput, estimateWriting, writingPlan } from './documentPlan.ts';
 import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
 /**
  * Direct-first 路由：两段式。
@@ -262,7 +262,8 @@ export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApprov
   else if (docs.length) action = '提取相关段落，整理结论和依据';
   else if (isSvgDesignRequest(prompt)) action = '梳理图示结构并生成 SVG 文件';
   else action = '处理「' + shortPrompt + '」';
-  return '我会' + source + action + '。（后台执行中，你可以继续提问）';
+  const estimate = plan ? '。' + estimateWriting(plan, docs.reduce((n, d) => n + (d.fullText?.length ?? 0), 0)) : '';
+  return '我会' + source + action + estimate + '。（后台执行中，你可以继续提问）';
 }
 
 /** 构造上游路由到 Native / Pi 的确定性交接摘要（确保升级时上下文显式传递） */

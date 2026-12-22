@@ -1,4 +1,4 @@
-import { chapterBudget, writingPlan } from './documentPlan.ts';
+import { chapterBudget, estimateWriting, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import { emptyRouteMetrics, ROUTING_RULE_VERSION, type RoutingRuleId } from '../../src/shared/routingReport.ts';
@@ -288,7 +288,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const writing = tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined;
     if (writing && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = chapterBudget(writing).maxTokens;
     if(degradeNote||conflict)ack=undefined;
-    ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps}) : `${ack}（后台执行中，你可以继续提问）`;
+    ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps})
+      // 模型给出的确认语同样带上分章预估
+      : `${ack}${writing ? '（' + estimateWriting(writing, docs.reduce((n, d) => n + d.fullText.length, 0)) + '）' : ''}（后台执行中，你可以继续提问）`;
 
     const routeMs = Date.now() - t0;
     const reason = degradeNote ? `${routed!.reason}；${degradeNote}` : routed!.reason;

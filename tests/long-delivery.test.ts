@@ -494,4 +494,11 @@ it('Direct 的引导语和执行计划共用分章条件，审批优先', () => 
   assert.doesNotMatch(buildAck('pi', prompt + '，一次生成', false, undefined, ctx), /分章/);
   assert.doesNotMatch(buildAck('native', prompt, false, undefined, { ...ctx, maxSteps: 2 }), /分章/);
   assert.match(buildAck('native', prompt, true, undefined, ctx), /审批/);
+  // 分章任务带预估；审批和单次生成不带
+  assert.match(
+    buildAck('native', prompt, false, undefined, ctx),
+    /预计 6～8 章、约 6000 字，Token 约 [\d.]+～[\d.]+ 万，耗时约 \d+(～\d+)? 分钟/,
+  );
+  assert.doesNotMatch(buildAck('native', prompt, true, undefined, ctx), /预计/);
+  assert.doesNotMatch(buildAck('native', prompt + '，一次生成', false, undefined, ctx), /预计/);
 });
