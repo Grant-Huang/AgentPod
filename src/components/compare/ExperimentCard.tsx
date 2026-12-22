@@ -8,7 +8,7 @@ import type {Planning} from '../../shared/evaluation';
  * 这样评审进行中即使切换会话，结果也能回写到对应的实验卡。
  */
 import { useEffect,useMemo, useState, type ReactNode } from 'react';
-import { AlertCircle, AlertTriangle, Clock, Gavel, Loader2, Minimize2, Columns2, Lightbulb } from 'lucide-react';
+import { AlertCircle, AlertTriangle, Clock, Gavel, Loader2, Minimize2, Columns2, Lightbulb, RotateCcw } from 'lucide-react';
 import type {
   ChatMessage,
   CompareAdvice,
@@ -89,6 +89,9 @@ function MetricsTable({ experiment }: { experiment: CompareExperiment }) {
       <div className="border-t border-slate-100 px-3 py-2 text-[11px] text-slate-500 space-y-0.5">
         <div>首字延迟与总耗时是前端实测时间（含网络，串行时不含等待另一侧的时间）；Token 按接口或 SDK 上报统计，— 表示未提供完整数据。Pi SDK 可能把未返回的缓存项记为 0。新增输入扣除已报告的缓存，命中和写入不单独判优。差距达到 20% 才标「更省」。</div>
         <div data-testid="run-info">运行方式：{describeRunInfo(experiment.run)}。</div>
+        {experiment.retried?.map((side) => (
+          <div key={side} className="text-amber-700">⚠ 组合 {side.toUpperCase()} 重试过：耗时只含最后一次，Token 含失败的那次。</div>
+        ))}
         {mA.routingDegraded && <div className="text-amber-700">⚠ 组合 A 降级：{mA.routingDegraded}</div>}
         {mB.routingDegraded && <div className="text-amber-700">⚠ 组合 B 降级：{mB.routingDegraded}</div>}
         {(experiment.run?.mode ?? 'parallel') === 'parallel' && (
@@ -198,6 +201,8 @@ export function ExperimentCard({
   onJudge,
   onPlanEdit,onReplan,onStopPlan,
   onCancelJudge,
+  onRetrySide,
+  busy,
   onReuse,
   onAdopt,
   onJumpToKeys,
@@ -216,6 +221,10 @@ export function ExperimentCard({
   onReplan?:()=>void;
   onStopPlan?:()=>void;
   onCancelJudge: () => void;
+  /** 重试失败的一侧 */
+  onRetrySide?: (side: 'a' | 'b') => void;
+  /** 本会话有实验正在运行：此时不能再发起重试 */
+  busy?: boolean;
   /** 把本实验的变量与取值复制到当前实验草稿，聚焦输入框换个问题再来一次 */
   onReuse: () => void;
   /** 采用某一侧并继续：新建一个普通会话，带上问题与这一侧的回答、设置 */
@@ -225,6 +234,8 @@ export function ExperimentCard({
   const { spec, responseA, responseB } = experiment;
   const variable = spec.a.variable;
   const finished = !responseA.isStreaming && !responseB.isStreaming;
+  // 任一侧被终止，结果就不完整：不做评审（含固定模板的自动评测）
+  const stopped = Boolean(responseA.stopped || responseB.stopped);
   const sideA = useMemo(() => resolveSide(spec, 'a'), [spec]);
   const sideB = useMemo(() => resolveSide(spec, 'b'), [spec]);
 
@@ -260,8 +271,8 @@ export function ExperimentCard({
 
   const start = () => onJudge({ endpoint: judge, swapCheck: perspective ? false : swapCheck, mode });
   useEffect(()=>{
-    if(finished&&!judging&&!experiment.judge&&!judgeError&&plan?.preferences.mode==='template'&&plan.preferences.template&&plan.preferences.automatic&&enabled&&!invalid&&!duplicateWith.length&&!perspective)start();
-  },[finished,judging,experiment.judge,judgeError,plan,enabled,invalid,duplicateWith.length,perspective]);
+    if(finished&&!stopped&&!judging&&!experiment.judge&&!judgeError&&plan?.preferences.mode==='template'&&plan.preferences.template&&plan.preferences.automatic&&enabled&&!invalid&&!duplicateWith.length&&!perspective)start();
+  },[finished,stopped,judging,experiment.judge,judgeError,plan,enabled,invalid,duplicateWith.length,perspective]);
 
 
   const renderColumn = (side: 'a' | 'b', msg: ChatMessage, durationMs: number | undefined, sideSettings: GatewaySettings) => {
@@ -308,11 +319,11 @@ export function ExperimentCard({
             <button
               type="button"
               onClick={() => onAdopt(side)}
-              disabled={!finished || Boolean(msg.error) || (!msg.content.trim() && (msg.surfaces?.length ?? 0) === 0)}
+              disabled={!finished || Boolean(msg.error) || Boolean(msg.stopped) || (!msg.content.trim() && (msg.surfaces?.length ?? 0) === 0)}
               title={
                 !finished
                   ? '两侧都跑完后才能采用'
-                  : msg.error || (!msg.content.trim() && (msg.surfaces?.length ?? 0) === 0)
+                  : msg.error || msg.stopped || (!msg.content.trim() && (msg.surfaces?.length ?? 0) === 0)
                     ? '这一侧没有可继续的回答'
                     : `以组合 ${isA ? 'A' : 'B'} 的回答和设置新建一个普通会话继续聊；本实验保留，另一侧丢弃`
               }
@@ -333,6 +344,18 @@ export function ExperimentCard({
         </div>
         <div className="p-4 min-w-0">
           {renderMessage ? renderMessage(msg, sideSettings.lightweight.modelId) : renderDefaultExperimentMessage(msg, sideSettings.lightweight.modelId)}
+          {msg.error && !msg.isStreaming && !msg.stopped && onRetrySide && (
+            <button
+              type="button"
+              disabled={busy}
+              onClick={() => onRetrySide(side)}
+              title={busy ? '等当前运行结束后再重试' : '只重跑这一侧；长文档从已保存的断点继续'}
+              className="mt-3 inline-flex items-center gap-1.5 rounded-md border border-slate-300 bg-white px-2.5 py-1 text-xs font-medium text-slate-800 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+            >
+              <RotateCcw className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>重试组合 {side.toUpperCase()}</span>
+            </button>
+          )}
         </div>
       </div>
     );
@@ -396,7 +419,16 @@ export function ExperimentCard({
             {showMetrics && <MetricsTable experiment={experiment} />}
           </div>
 
-          {enabled&&<>
+          {stopped && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-2.5 text-xs text-slate-700 flex flex-wrap items-center gap-3">
+              <span>本次对比已终止，结果不完整，不做评审。</span>
+              <button type="button" onClick={onReuse} className="rounded-md border border-slate-300 bg-white px-2.5 py-1 font-medium text-slate-800 hover:bg-slate-50">
+                基于此再来一次
+              </button>
+            </div>
+          )}
+
+          {enabled&&!stopped&&<>
           <div className="rounded-xl border border-violet-200 bg-violet-50/30 p-4 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div className="flex items-center gap-2 text-sm font-semibold text-slate-900">

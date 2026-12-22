@@ -99,6 +99,9 @@ export function DesktopDesignSessionView({
   const [hasNewPreview, setHasNewPreview] = useState(false);
   const [wide, setWide] = useState(true);
   const rootRef = useRef<HTMLDivElement | null>(null);
+  // 上一次测得的宽窄（null=还没测过）与当前是否有预览面板，供两栏收成单栏时判断
+  const wasWideRef = useRef<boolean | null>(null);
+  const hasPanelRef = useRef(false);
   // 世界清单只用来在首屏只读地说明"将使用哪些世界"；null 表示还在加载或获取失败（此时不显示这一行，不猜）
   const [worlds, setWorlds] = useState<DesktopWorldOption[] | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -113,7 +116,16 @@ export function DesktopDesignSessionView({
   useLayoutEffect(() => {
     const el = rootRef.current;
     if (!el) return;
-    const measure = () => setWide(el.getBoundingClientRect().width >= WIDE_MIN_WIDTH);
+    const measure = () => {
+      const next = el.getBoundingClientRect().width >= WIDE_MIN_WIDTH;
+      // 两栏收成单栏时停在“预览”，否则刚才看着的预览会凭空消失；正在输入框里打字则留在“对话”。
+      // 与 setWide 放在同一批更新里，预览面板不会被卸载再重建（全屏状态与页面内交互得以保留）。
+      if (wasWideRef.current && !next && hasPanelRef.current) {
+        setNarrowTab(composerRef.current?.contains(document.activeElement) ? 'chat' : 'preview');
+      }
+      wasWideRef.current = next;
+      setWide(next);
+    };
     measure();
     const ro = new ResizeObserver(measure);
     ro.observe(el);
@@ -177,6 +189,7 @@ export function DesktopDesignSessionView({
     if (latestPreviewId) setHasNewPreview(true);
   }, [latestPreviewId]);
   const hasPanel = rounds.length > 0;
+  hasPanelRef.current = hasPanel;
   const showChat = !hasPanel || wide || narrowTab === 'chat';
   const showPanel = hasPanel && (wide || narrowTab === 'preview');
 

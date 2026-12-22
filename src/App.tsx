@@ -2544,6 +2544,244 @@ export default function App() {
     }finally{planRequests.current.delete(exp.id)}
   };
 
+  /** 更新实验卡的一侧；按“会话 id + 实验 id”定位，切换会话后结果仍回到原卡片 */
+  const updateExperimentSide = (
+    sessionId: string,
+    expId: string,
+    side: 'a' | 'b',
+    updater: (msg: ChatMessage, exp: CompareExperiment) => { msg: ChatMessage; durationMs?: number }
+  ) => {
+    setSessions((prev) =>
+      prev.map((s) => {
+        if (s.id !== sessionId) return s;
+        return {
+          ...s,
+          updatedAt: new Date().toISOString(),
+          compareExperiments: (s.compareExperiments || []).map((e) => {
+            if (e.id !== expId) return e;
+            const res = updater(side === 'a' ? e.responseA : e.responseB, e);
+            return side === 'a'
+              ? { ...e, responseA: res.msg, durationMsA: res.durationMs ?? e.durationMsA }
+              : { ...e, responseB: res.msg, durationMsB: res.durationMs ?? e.durationMsB };
+          }),
+        };
+      })
+    );
+  };
+
+  /** 读完一侧的事件流（聊天流或任务续传流），边读边写回实验卡；返回回答正文 */
+  const consumeSideStream = async (
+    res: Response,
+    sessionId: string,
+    expId: string,
+    side: 'a' | 'b',
+    t0: number,
+    createdTaskIds: string[]
+  ): Promise<string> => {
+    if (!res.ok || !res.body) {
+      const errData = await res.json().catch(() => ({}));
+      throw new Error(errData.error || `请求失败 (${res.status})`);
+    }
+    const routeTraceId = res.headers.get('x-trace-id');
+    if (routeTraceId) updateExperimentSide(sessionId, expId, side, (m) => ({ msg: { ...m, routeTraceId } }));
+    let replyText = '';
+    const reader = res.body.getReader();
+    const decoder = new TextDecoder('utf-8');
+    let buffer = '';
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      const frames = buffer.split('\n\n');
+      buffer = frames.pop() || '';
+      for (const frame of frames) {
+        const line = frame.split('\n').find((l) => l.startsWith('data: '));
+        if (!line) continue;
+        let event: StreamEvent;
+        try {
+          event = JSON.parse(line.slice(6)) as StreamEvent;
+        } catch {
+          continue;
+        }
+        if (event.type === 'task_created') createdTaskIds.push(event.task.taskId);
+        if (event.type === 'text_delta') replyText += event.delta;
+        if (event.type === 'done' && event.usage) recordUsageIntoStats(sessionId, event.usage, event.usageBreakdown);
+        const elapsed = Math.round(performance.now() - t0);
+        const isFirstVisibleDelta = event.type === 'text_delta' && event.delta.trim().length > 0;
+        updateExperimentSide(sessionId, expId, side, (m) => {
+          const reduced = reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition);
+          return {
+            msg:
+              isFirstVisibleDelta && reduced.firstOutputMs === undefined
+                ? { ...reduced, firstOutputMs: elapsed }
+                : reduced,
+            durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
+          };
+        });
+      }
+    }
+    return replyText;
+  };
+
+  /** 流结束、被用户停止或出错时给一侧收口 */
+  const settleExperimentSide = (sessionId: string, expId: string, side: 'a' | 'b', t0: number, signal: AbortSignal, err?: unknown) => {
+    const elapsed = Math.round(performance.now() - t0);
+    updateExperimentSide(sessionId, expId, side, (m, e) => {
+      const known = side === 'a' ? e.durationMsA : e.durationMsB;
+      // 停止优先于错误：中止请求抛出的异常不是这一侧的失败
+      const stopped = signal.aborted && m.taskState !== 'completed' && m.taskState !== 'failed';
+      const error = stopped ? undefined : err ? (err instanceof Error ? err.message : '流式处理中断') : m.error;
+      return {
+        msg: {
+          ...m,
+          isStreaming: false,
+          liveStatus: undefined,
+          error,
+          stopped: stopped || m.stopped,
+          taskState: stopped && m.taskId ? 'cancelled' : m.taskState,
+          traces: closeRunningTraces(m.traces, !error && !stopped, stopped ? '已终止' : error),
+        },
+        durationMs: err || stopped ? elapsed : (known ?? elapsed),
+      };
+    });
+  };
+
+  /** 发起一侧的回答请求（首次运行，或没有后台任务可续传时的重跑） */
+  const runExperimentSide = async (
+    session: ChatSession,
+    experiment: CompareExperiment,
+    side: 'a' | 'b',
+    signal: AbortSignal,
+    createdTaskIds: string[]
+  ): Promise<string> => {
+    const resolved = resolveSide(experiment.spec, side);
+    const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
+    const combinedInstructions = [
+      userMemoryNote.trim() ? `【个人全局记忆】\n${userMemoryNote.trim()}` : '',
+      sessCtx.customInstructions.trim() ? `【当前会话上下文规则】\n${sessCtx.customInstructions.trim()}` : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    let replyText = '';
+    // 串行时轮到这一侧才开始计时：耗时不含等待另一侧的时间
+    updateExperimentSide(session.id, experiment.id, side, (m) => ({ msg: { ...m, liveStatus: undefined } }));
+    const t0 = performance.now();
+    try {
+      signal.throwIfAborted();
+      const res = await fetch('/api/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        signal,
+        body: JSON.stringify({
+          workbookId: session.workbook?.workbookId,
+          docIds: session.documents.map((d) => d.docId),
+          // 该侧实际收到的提示 = 共享提示 + 该侧追加内容（追加为空则与共享提示相同）
+          prompt: composePrompt(experiment.userMessage.content, resolved.promptAddition),
+          history: [],
+          settings: resolved.settings,
+          contextConfig: { ...sessCtx, customInstructions: combinedInstructions },
+          enterpriseAssets,
+          // 同一个实验的 A、B 共用运行标识：服务端据此让两侧复用同一次工具结果，差异只来自变量本身；
+          // 同时它也是"这是对照运行"的标记（写入拦截靠它），所以关闭共用时只关共用、不去掉它
+          compareRunId: experiment.id,
+          shareToolResults: experiment.run?.shareToolResults,
+        }),
+      });
+      replyText = await consumeSideStream(res, session.id, experiment.id, side, t0, createdTaskIds);
+      settleExperimentSide(session.id, experiment.id, side, t0, signal);
+    } catch (err) {
+      settleExperimentSide(session.id, experiment.id, side, t0, signal, err);
+    }
+    return replyText;
+  };
+
+  /**
+   * 重试实验里失败的一侧。有后台任务时走任务重试（长文档从服务端断点继续），任务若其实还在跑
+   * 或已经跑完，只重新订阅；没有任务、或服务端已无记录时，按原配置重新发起这一侧。
+   */
+  const retryExperimentSide = async (sessionId: string, expId: string, side: 'a' | 'b') => {
+    const session = sessions.find((s) => s.id === sessionId);
+    const exp = session?.compareExperiments?.find((e) => e.id === expId);
+    // 同一会话里一次只跑一件事，避免两个流同时改同一张卡
+    if (!session || !exp || (abortControllersRef.current.get(sessionId)?.size ?? 0) > 0) return;
+    judgeAbortRef.current.get(expId)?.abort();
+    const controller = new AbortController();
+    beginStream(sessionId, controller);
+    const prev = side === 'a' ? exp.responseA : exp.responseB;
+    const cleared: ChatMessage = {
+      ...prev,
+      content: '',
+      surfaces: [],
+      artifacts: [],
+      sources: [],
+      suggestions: [],
+      usage: undefined,
+      firstOutputMs: undefined,
+      error: undefined,
+      stopped: false,
+      isStreaming: true,
+      liveStatus: '正在重试',
+    };
+    // 输出变了，旧的评审与建议不再对应当前结果：评审移入历史
+    updateSession(sessionId, (s) => ({
+      ...s,
+      compareExperiments: (s.compareExperiments || []).map((e) =>
+        e.id !== expId
+          ? e
+          : {
+              ...e,
+              ...(side === 'a' ? { responseA: cleared, durationMsA: undefined } : { responseB: cleared, durationMsB: undefined }),
+              pastReviews: e.judge ? [...(e.pastReviews ?? []), e.judge] : e.pastReviews,
+              judge: undefined,
+              advice: undefined,
+              retried: [...new Set([...(e.retried ?? []), side])],
+            }
+      ),
+    }));
+    const createdTaskIds: string[] = prev.taskId ? [prev.taskId] : [];
+    const t0 = performance.now();
+    try {
+      let after: number | undefined;
+      if (prev.taskId) {
+        const probe = await fetch(`/api/tasks/${prev.taskId}`, { signal: controller.signal });
+        if (probe.ok) {
+          let { task } = (await probe.json()) as { task: TaskRecord };
+          after = 0;
+          if (task.state === 'failed') {
+            const res = await fetch(`/api/tasks/${prev.taskId}/retry`, { method: 'POST' });
+            const data = await res.json().catch(() => ({}));
+            if (!res.ok) throw new Error(data.error || `重试失败 (${res.status})`);
+            task = (data as { task: TaskRecord }).task;
+            // 只接收这次重试的事件，不回放上一次失败的过程
+            after = Math.max(0, task.lastEventSeq - 1);
+          }
+        } else if (probe.status !== 404) {
+          throw new Error(`读取任务状态失败 (${probe.status})`);
+        }
+      }
+      if (after === undefined) {
+        // 重新发起：旧任务标识不能带到新的回答上
+        updateExperimentSide(sessionId, expId, side, (m) => ({
+          msg: { ...m, taskId: undefined, taskState: undefined, taskTier: undefined, taskDetail: undefined, executionPath: undefined, routingDegraded: undefined, traces: [] },
+        }));
+        await runExperimentSide(session, exp, side, controller.signal, createdTaskIds);
+      } else {
+        const res = await fetch(`/api/tasks/${prev.taskId}/stream?after=${after}`, { signal: controller.signal });
+        await consumeSideStream(res, sessionId, expId, side, t0, createdTaskIds);
+        settleExperimentSide(sessionId, expId, side, t0, controller.signal);
+      }
+    } catch (err) {
+      settleExperimentSide(sessionId, expId, side, t0, controller.signal, err);
+    } finally {
+      if (controller.signal.aborted) {
+        for (const id of createdTaskIds) {
+          void fetch(`/api/tasks/${id}/cancel`, { method: 'POST' }).catch(() => undefined);
+        }
+      }
+      endStream(sessionId, controller);
+    }
+  };
+
   const sendExperimentToSession = async (session: ChatSession, draft: ExperimentDraft, promptText: string) => {
     const trimmed = promptText.trim();
     if (!trimmed || isStreaming) return;
@@ -2605,136 +2843,16 @@ export default function App() {
       responseB: { ...makePlaceholder('b', sideB.settings.lightweight.modelId), liveStatus: waitingSide === 'b' ? '等待另一侧先跑完（串行运行）' : undefined },
     };
 
-    const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
-    const combinedInstructions = [
-      userMemoryNote.trim() ? `【个人全局记忆】\n${userMemoryNote.trim()}` : '',
-      sessCtx.customInstructions.trim() ? `【当前会话上下文规则】\n${sessCtx.customInstructions.trim()}` : '',
-    ]
-      .filter(Boolean)
-      .join('\n\n');
-    const effectiveContextConfig: SessionContextConfig = { ...sessCtx, customInstructions: combinedInstructions };
-
     const targetSessionId = session.id;
     updateSession(targetSessionId, (s) => ({ ...s, compareExperiments: [...(s.compareExperiments || []), experiment] }));
 
     if(experiment.planning?.status==='pending')void requestPlanning(targetSessionId,experiment);
 
-    // 实验进行中不可停止（两侧都要有完整结果才有对比意义）；控制器仅用于内部清理
+    // 停止按钮会中止这个控制器（见 handleStopStreaming）
     const controller = new AbortController();
     beginStream(targetSessionId, controller);
     const createdTaskIds: string[] = [];
-
-    const updateSide = (side: 'a' | 'b', updater: (msg: ChatMessage, exp: CompareExperiment) => { msg: ChatMessage; durationMs?: number }) => {
-      setSessions((prev) =>
-        prev.map((s) => {
-          if (s.id !== targetSessionId) return s;
-          return {
-            ...s,
-            updatedAt: new Date().toISOString(),
-            compareExperiments: (s.compareExperiments || []).map((e) => {
-              if (e.id !== expId) return e;
-              const res = updater(side === 'a' ? e.responseA : e.responseB, e);
-              return side === 'a'
-                ? { ...e, responseA: res.msg, durationMsA: res.durationMs ?? e.durationMsA }
-                : { ...e, responseB: res.msg, durationMsB: res.durationMs ?? e.durationMsB };
-            }),
-          };
-        })
-      );
-    };
-
-    const runSide = async (side: 'a' | 'b'): Promise<string> => {
-      const resolved = side === 'a' ? sideA : sideB;
-      // 串行时轮到这一侧才开始计时：耗时不含等待另一侧的时间
-      updateSide(side, (m) => ({ msg: { ...m, liveStatus: undefined } }));
-      const t0 = performance.now();
-      let replyText = '';
-      try {
-        const res = await fetch('/api/chat/stream', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          signal: controller.signal,
-          body: JSON.stringify({
-            workbookId: session.workbook?.workbookId,
-            docIds: session.documents.map((d) => d.docId),
-            // 该侧实际收到的提示 = 共享提示 + 该侧追加内容（追加为空则与共享提示相同）
-            prompt: composePrompt(trimmed, resolved.promptAddition),
-            history: [],
-            settings: resolved.settings,
-            contextConfig: effectiveContextConfig,
-            enterpriseAssets,
-            // 同一个实验的 A、B 共用运行标识：服务端据此让两侧复用同一次工具结果，差异只来自变量本身；
-            // 同时它也是"这是对照运行"的标记（写入拦截靠它），所以关闭共用时只关共用、不去掉它
-            compareRunId: expId,
-            shareToolResults: run.shareToolResults,
-          }),
-        });
-        if (!res.ok || !res.body) {
-          const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error || `请求失败 (${res.status})`);
-        }
-        const routeTraceId = res.headers.get('x-trace-id');
-        if (routeTraceId) updateSide(side, (m) => ({ msg: { ...m, routeTraceId } }));
-        const reader = res.body.getReader();
-        const decoder = new TextDecoder('utf-8');
-        let buffer = '';
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          buffer += decoder.decode(value, { stream: true });
-          const frames = buffer.split('\n\n');
-          buffer = frames.pop() || '';
-          for (const frame of frames) {
-            const line = frame.split('\n').find((l) => l.startsWith('data: '));
-            if (!line) continue;
-            let event: StreamEvent;
-            try {
-              event = JSON.parse(line.slice(6)) as StreamEvent;
-            } catch {
-              continue;
-            }
-            if (event.type === 'task_created') createdTaskIds.push(event.task.taskId);
-            if (event.type === 'text_delta') replyText += event.delta;
-            if (event.type === 'done' && event.usage) recordUsageIntoStats(targetSessionId, event.usage, event.usageBreakdown);
-            const elapsed = Math.round(performance.now() - t0);
-            const isFirstVisibleDelta = event.type === 'text_delta' && event.delta.trim().length > 0;
-            updateSide(side, (m) => {
-              const reduced = reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition);
-              return {
-                msg:
-                  isFirstVisibleDelta && reduced.firstOutputMs === undefined
-                    ? { ...reduced, firstOutputMs: elapsed }
-                    : reduced,
-                durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
-              };
-            });
-          }
-        }
-        const finalElapsed = Math.round(performance.now() - t0);
-        updateSide(side, (m, e) => ({
-          msg: {
-            ...m,
-            isStreaming: false,
-            liveStatus: undefined,
-            traces: closeRunningTraces(m.traces, !m.error),
-          },
-          durationMs: (side === 'a' ? e.durationMsA : e.durationMsB) ?? finalElapsed,
-        }));
-      } catch (err) {
-        const msg = err instanceof Error ? err.message : '流式处理中断';
-        updateSide(side, (m) => ({
-          msg: {
-            ...m,
-            isStreaming: false,
-            liveStatus: undefined,
-            error: msg,
-            traces: closeRunningTraces(m.traces, false, msg),
-          },
-          durationMs: Math.round(performance.now() - t0),
-        }));
-      }
-      return replyText;
-    };
+    const runSide = (side: 'a' | 'b') => runExperimentSide(session, experiment, side, controller.signal, createdTaskIds);
 
     try {
       let replyA = '';
@@ -2765,7 +2883,7 @@ export default function App() {
   const runExperimentJudge = async (sessionId: string, expId: string, opts: JudgeRunOptions) => {
     const session = sessions.find((s) => s.id === sessionId);
     const exp = session?.compareExperiments?.find((e) => e.id === expId);
-    if (!session || !exp || judgeAbortRef.current.has(expId)||exp.responseA.isStreaming||exp.responseB.isStreaming) return;
+    if (!session || !exp || judgeAbortRef.current.has(expId)||exp.responseA.isStreaming||exp.responseB.isStreaming||exp.responseA.stopped||exp.responseB.stopped) return;
     const planning=exp.planning;
     if(planning && planning.status!=='ready')return;
     const contract=planning&&opts.mode==='quality'?validateContract(planning.draft):undefined;
@@ -2844,9 +2962,22 @@ export default function App() {
     }
   };
 
-  /** 终止当前会话正在进行的前台回复（及其已创建的任务）。对比会话不可停止。 */
+  /** 终止当前会话正在进行的前台回复（及其已创建的任务）；对比会话则终止两侧与评测方案规划 */
   const handleStopStreaming = () => {
-    if (!activeSession || activeSession.mode === 'compare') return;
+    if (!activeSession) return;
+    if (activeSession.mode === 'compare') {
+      for (const c of abortControllersRef.current.get(activeSession.id) ?? []) c.abort();
+      for (const exp of activeSession.compareExperiments ?? []) {
+        if (!exp.responseA.isStreaming && !exp.responseB.isStreaming) continue;
+        planRequests.current.get(exp.id)?.abort();
+        for (const m of [exp.responseA, exp.responseB]) {
+          if (isTaskPending(m) && m.taskId) {
+            void fetch(`/api/tasks/${m.taskId}/cancel`, { method: 'POST' }).catch(() => undefined);
+          }
+        }
+      }
+      return;
+    }
     // 用户主动终止：此刻已排队的消息保留但标记为暂停，不自动发送（避免刚终止又被它们启动新任务）；
     // 终止之后新排的消息不受影响，照常自动发送
     const stoppedId = activeSession.id;
@@ -4063,6 +4194,7 @@ export default function App() {
           onCreateDesktopSession={(desk) => createDesktopSessionFor(desk)}
           onSendDesktopChat={handleSendDesktopChat}
           onStopDesktopChat={handleStopDesktopChat}
+          onRetryDesktopTask={(session, message) => void handleTaskAction(session.id, message, 'retry')}
           onUploadDesktopDocuments={(sid, files) => handleUploadFiles(files, sid)}
           onRemoveDesktopDocument={(sid, docId) =>
             updateSession(sid, (s) => ({
@@ -4245,6 +4377,8 @@ export default function App() {
                     onReplan={()=>activeSession&&void requestPlanning(activeSession.id,exp)}
                     onStopPlan={()=>planRequests.current.get(exp.id)?.abort()}
                     onCancelJudge={() => judgeAbortRef.current.get(exp.id)?.abort()}
+                    busy={isStreaming}
+                    onRetrySide={(side) => activeSession && void retryExperimentSide(activeSession.id, exp.id, side)}
                     onAdopt={(side) => activeSession && handleAdoptSide(activeSession, exp.id, side)}
                     onReuse={() => {
                       setActiveDraft({
@@ -4695,15 +4829,15 @@ export default function App() {
                 )}
 
                 {isStreaming && isCompareSession ? (
-                  // 对比期间：不能停止，也不能发送新消息，只显示进行中
+                  // 对比进行中：不能发新消息，但可以终止两侧
                   <button
                     type="button"
-                    disabled
-                    aria-label="对比进行中"
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-blue-600 text-white text-xs font-medium opacity-40 cursor-not-allowed shrink-0 whitespace-nowrap"
+                    onClick={handleStopStreaming}
+                    aria-label="终止对比"
+                    title="终止对比（两侧都停止，已停止的实验不能续跑）"
+                    className="inline-flex items-center justify-center w-9 h-9 rounded-xl bg-slate-800 text-white hover:bg-slate-900 transition-colors shrink-0"
                   >
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
-                    <span className="hidden sm:inline">对比中</span>
+                    <Square className="w-3.5 h-3.5 fill-current" strokeWidth={1.5} />
                   </button>
                 ) : isBusy && !input.trim() ? (
                   // 执行中（前台回复或后台任务）且输入框为空：方块图标，点击终止，终止后不可重启

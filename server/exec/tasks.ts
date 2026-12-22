@@ -4,6 +4,7 @@ import { chapterBudget, documentOutput, deliveryPhase, writingPlan } from './doc
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
+import { currentSharedScope, runInSharedScope } from '../sharedResults.ts';
 /**
  * TaskManager：Execution 层。
  *
@@ -200,7 +201,7 @@ export class TaskManager {
       approval: p.approvalReason ? { reason: p.approvalReason } : undefined,
     };
     this.tasks.set(task.taskId, task);
-    const input = { ...p.input };
+    const input = { ...p.input, compare: currentSharedScope() };
     if (input.enterpriseAssets !== 'none' && documentOutput(input.prompt)) {
       const docs = getDocumentContexts(input.docIds ?? []);
       if (docs.reduce((n, d) => n + d.fullText.length, 0) > 14000 ||
@@ -336,7 +337,8 @@ export class TaskManager {
       if (!task || task.state !== 'queued') continue;
       this.running++;
       if (task.traceId) task.routeMetrics ??= emptyRouteMetrics();
-      (task.traceId ? withTrace(task.traceId, () => this.execute(task), task.routeMetrics) : this.execute(task))
+      runInSharedScope(this.inputs.get(id)?.compare, () =>
+        task.traceId ? withTrace(task.traceId, () => this.execute(task), task.routeMetrics) : this.execute(task))
         .catch((err) => {
           // execute 自身已处理所有预期错误；这里只兜底，避免未处理的 rejection
           this.finalize(task, 'failed', err instanceof Error ? err.message : String(err));

@@ -158,3 +158,17 @@ describe('主循环：对照运行里的写入拦截', () => {
     assert.equal(events.some((e) => e.type === 'tool_result' && (e as any).blockedWrite), false);
   });
 });
+
+describe('后台任务的对照作用域', () => {
+  it('按保存的作用域恢复拦截；作用域为空时退出外层对照，不误拦普通任务', async () => {
+    const { currentSharedScope, runInSharedScope } = await import('../server/sharedResults.ts');
+    const scope = withSharedRun('run-task', () => currentSharedScope(), { share: false });
+    assert.deepEqual(scope, { runId: 'run-task', share: false });
+    // 重试接口在对照请求之外调用：仍须按任务自己的作用域拦截写入
+    assert.equal(runInSharedScope(scope, () => guard.isWriteBlockedInCompare('save_memory')), true);
+    // 普通任务被对照任务收尾时拉起：不能继承对方的作用域
+    withSharedRun('other', () => {
+      assert.equal(runInSharedScope(undefined, () => guard.isWriteBlockedInCompare('save_memory')), false);
+    });
+  });
+});

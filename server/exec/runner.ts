@@ -15,6 +15,8 @@ export interface ChatInput {
   /** Private task persistence only. */
   checkpoint?: { docs: import('../../src/shared/types.ts').UploadedDocumentContext[]; draft?: string; notes?: string };
   attemptStartTokens?: number;
+  /** 所属的 A/B 对照轮次；排队、重试、重启后执行时据此恢复写入拦截（见 sharedResults.ts） */
+  compare?: import('../sharedResults.ts').RunScope;
   workbookId?: string;
   docIds: string[];
   prompt: string;
