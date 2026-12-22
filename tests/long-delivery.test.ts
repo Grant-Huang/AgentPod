@@ -66,8 +66,9 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
     const lecturePath = mode === 'piCut' || mode === 'piResume';
     const tier = lecturePath || mode === 'pi' || mode === 'network' ? 'pi' : 'native';
     const chaptered = lecturePath || mode === 'native' || mode === 'resume' || mode === 'truncated';
+    // Native 分章用例只看断点与截断恢复，提问写明约 2000 字，让两章的假大纲满足篇幅要求
     const taskPrompt =
-      mode === 'piResume'
+      (mode === 'piResume'
         ? JSON.parse(readFileSync('datasets/chat/cases.json', 'utf8')).cases.find(
             (c: { id: string }) => c.id === 'pi-lecture',
           ).turns[0].prompt
@@ -75,7 +76,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
           ? '根据附件生成 HTML 网页，图文并茂'
           : mode === 'single'
             ? prompt + '，一次生成'
-            : prompt;
+            : prompt) + (tier === 'native' && chaptered ? '，约2000字' : '');
     const doc = createManualDocumentContext(
       title,
       lecturePath
@@ -281,7 +282,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
     if (lecturePath) assert.match(first, /START-013.*MID-482.*END-776/);
     else assert.ok(first.includes('知识资产终章'), '尾部材料未覆盖');
     if (chaptered) {
-      if (!lecturePath) assert.equal(requests.length, mode === 'resume' ? 5 : mode === 'truncated' ? 4 : 3);
+      if (!lecturePath) assert.equal(requests.length, mode === 'resume' ? 5 : 3);
       const artifact = events.find((e) => e.type === 'artifact');
       assert.ok(artifact?.type === 'artifact');
       const raw = getStoredArtifact(artifact.artifact.artifactId)!.buffer.toString();
@@ -299,7 +300,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       }
       assert.match(raw, /第2次独立正文/);
       assert.match(raw, /&lt;script&gt;/);
-      assert.match(raw, /<ol>/);
+      assert.match(raw, /<ol class="flow">/);
       assert.ok(!JSON.stringify(requests.at(-1).messages).includes('第2次独立正文'));
       const last = events.filter((e) => e.type === 'task_update').at(-1);
       assert.equal(last?.usage?.cacheReadTokens, requests.length * 5);
@@ -307,7 +308,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       assert.equal(last?.usage?.totalTokens, task.tokens);
       assert.equal(last?.usage?.completionTokens, 10 * requests.length + (mode === 'truncated' ? 1390 : 0));
       if (mode === 'truncated') {
-        assert.equal(task.tokens, 6254);
+        assert.equal(task.tokens, 6224);
         assert.ok(events.some((e) => e.type === 'step_done' && e.detail?.includes('已使用本地分章计划')));
       }
     }

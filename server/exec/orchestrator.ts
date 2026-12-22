@@ -1,3 +1,4 @@
+import { chapterBudget, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import { emptyRouteMetrics, ROUTING_RULE_VERSION, type RoutingRuleId } from '../../src/shared/routingReport.ts';
@@ -283,6 +284,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     decision.approval=needApproval;
     const configured=defaultBudget(tier,inputSettings.maxSteps,inputSettings.pi,inputSettings.timeouts);
     decision.ceiling=Math.min(configured.maxTokens,strategy==='pi'?configured.maxTokens:decision.ceiling??configured.maxTokens);
+    // 分章长文按章节数放宽 Token 上限；部署方显式设了环境变量时以环境变量为准
+    const writing = tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined;
+    if (writing && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = chapterBudget(writing).maxTokens;
     if(degradeNote||conflict)ack=undefined;
     ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps}) : `${ack}（后台执行中，你可以继续提问）`;
 

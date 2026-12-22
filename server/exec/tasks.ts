@@ -1,6 +1,6 @@
 import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
-import { documentOutput, deliveryPhase, writingPlan } from './documentPlan.ts';
+import { chapterBudget, documentOutput, deliveryPhase, writingPlan } from './documentPlan.ts';
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
@@ -402,7 +402,12 @@ export class TaskManager {
         // 路由确定是“生成文档/页面产物”后，只对这一类放宽总超时：长输出是慢但健康的，
         // 真正卡死的请求由模型调用层的“无响应超时”单独、更早地中止，不靠总超时兜底。
         if (ev.type === 'route' && ev.intent === 'artifact_creation' && task.tier === 'native') {
-          const extended = artifactTimeoutMs(input.settings?.timeouts);
+          let extended = artifactTimeoutMs(input.settings?.timeouts);
+          // 分章长文按章节数再放宽；环境变量或设置页里显式给过超时的，以显式值为准
+          if (!process.env.AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS && !input.settings?.timeouts?.artifact) {
+            const plan = writingPlan(input.prompt, input.checkpoint?.docs ?? [], input.workbookId ? 1 : 0, input.settings.maxSteps);
+            if (plan) extended = Math.max(extended, chapterBudget(plan).timeoutMs);
+          }
           if (extended > task.budget.timeoutMs) {
             task.budget.timeoutMs = extended;
             armTimeout(extended);
