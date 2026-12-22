@@ -524,6 +524,16 @@ export interface TasteFeedbackRecord {
   createdAt: string;
 }
 
+/** 从一轮对话里识别出、尚未写入的记忆候选：界面先展示给用户，点击后原样保存 */
+export interface MemoryCandidate {
+  key: string;
+  content: string;
+  category: MemoryCategory;
+  scope: MemoryScope;
+  /** scope 为 workbook 时固定识别当时的工作簿名，避免用户切换工作簿后记错归属 */
+  scopeRef?: string;
+}
+
 export interface CognitionSnapshot {
   memories: MemoryEntry[];
   soul: SoulCharter;
@@ -1087,6 +1097,10 @@ export interface ChatMessage {
   installedSkills?: SkillDefinition[];
   savedDags?: DagWorkflowDefinition[];
   savedMemories?: MemoryEntry[];
+  /** 本条回答里值得长期记的内容（未保存）；非空时回答下方出现大脑图标 */
+  memoryCandidates?: MemoryCandidate[];
+  /** 用户点击保存后的结果提示 */
+  memorySaveNote?: string;
   soulProposals?: SoulProposal[];
   cognitiveSummary?: {
     memoryCount: number;

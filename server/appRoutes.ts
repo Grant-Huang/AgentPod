@@ -66,7 +66,8 @@ import {
   deleteMemoryEntry,
   deleteTasteRule,
   distillTasteFromCompareWithLLM,
-  extractMemoryCandidatesWithLLM,
+  detectMemoryCandidatesWithLLM,
+  saveMemoryCandidates,
   getCognitionSnapshot,
   resolveMemoryConflict,
   toggleOrUpdateTasteRule,
@@ -656,7 +657,7 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
-  app.post('/api/cognition/memories/extract', async (req, res) => {
+  app.post('/api/cognition/memories/detect', async (req, res) => {
     try {
       const userPrompt = String(req.body?.userPrompt || '').trim();
       const assistantReply = String(req.body?.assistantReply || '').trim();
@@ -664,18 +665,24 @@ export function registerApiRoutes(app: express.Router): void {
         typeof req.body?.workbookName === 'string' ? req.body.workbookName : undefined;
       const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
       if (!userPrompt || !assistantReply) {
-        res.status(400).json({ error: '缺少对话内容，无法提炼记忆。' });
+        res.status(400).json({ error: '缺少对话内容，无法识别记忆。' });
         return;
       }
-      const out = await extractMemoryCandidatesWithLLM({
-        userPrompt,
-        assistantReply,
-        workbookName,
-        endpoint,
-      });
-      res.json({ ...out, snapshot: getCognitionSnapshot() });
+      res.json(
+        await detectMemoryCandidatesWithLLM({ userPrompt, assistantReply, workbookName, endpoint })
+      );
     } catch (err) {
-      const message = err instanceof Error ? err.message : '记忆提炼失败';
+      const message = err instanceof Error ? err.message : '记忆识别失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/cognition/memories/commit', (req, res) => {
+    try {
+      const results = saveMemoryCandidates(req.body?.candidates);
+      res.json({ results, snapshot: getCognitionSnapshot() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '记忆保存失败';
       res.status(400).json({ error: message });
     }
   });

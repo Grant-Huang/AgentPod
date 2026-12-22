@@ -32,6 +32,7 @@ const writers: Array<[string, () => unknown]> = [
   ['upsertTasteRule', () => cognition.upsertTasteRule({ dimension: 'writing', rule: '新规范' })],
   ['toggleOrUpdateTasteRule', () => cognition.toggleOrUpdateTasteRule('x', {})],
   ['deleteTasteRule', () => cognition.deleteTasteRule('x')],
+  ['saveMemoryCandidates', () => cognition.saveMemoryCandidates([{ key: 'k', content: 'c' }])],
 ];
 
 // 用例按顺序执行：成功读取一次后内容会进缓存，所以坏文件的情况要放在前面
@@ -53,6 +54,19 @@ describe('认知数据文件读不出来时不覆盖原文件', () => {
       assert.equal(fs.readFileSync(FILE, 'utf8'), raw);
     });
   }
+
+  it('记忆识别在调用模型前就报错', async () => {
+    fs.writeFileSync(FILE, '{oops');
+    // endpoint 指向不可用地址：若真的发起了调用，抛出的就不是 CognitionFileError
+    await assert.rejects(
+      cognition.detectMemoryCandidatesWithLLM({
+        userPrompt: 'q',
+        assistantReply: 'a',
+        endpoint: { provider: 'custom', modelId: 'fake', baseUrl: 'http://127.0.0.1:9/v1' },
+      }),
+      cognition.CognitionFileError
+    );
+  });
 
   it('读取仍可用（退回默认值），并在快照里带上原因', () => {
     fs.writeFileSync(FILE, '{oops');

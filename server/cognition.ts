@@ -3,6 +3,7 @@ import path from 'path';
 import type {
   CognitionSnapshot,
   CognitionSnapshotView,
+  MemoryCandidate,
   MemoryCategory,
   MemoryEntry,
   MemoryScope,
@@ -825,14 +826,13 @@ export function buildCognitivePromptBlocks(params: {
 }
 
 /**
- * 记忆提炼的结果类型，调用方据此决定提示什么：
- *  - saved：写入了至少一条；
+ * 记忆识别的结果类型：
+ *  - found：识别出至少一条值得记、且记忆库里还没有的内容；
  *  - nothing_to_save：模型给出了合法回答，判断这段对话没有值得长期记的；
  *  - parse_failed：模型输出为空、不是合法 JSON，或给出的条目全都缺字段。
- *    轻量小模型偶发空 / 坏输出是常态，这种情况必须和 nothing_to_save 分开，
- *    否则用户会误以为「没什么可记」，其实是提炼失败、值得重试。
+ *    轻量小模型偶发空 / 坏输出是常态，这种情况自动重试一次，仍失败则与 nothing_to_save 分开返回。
  */
-export type MemoryExtractOutcome = 'saved' | 'nothing_to_save' | 'parse_failed';
+export type MemoryDetectOutcome = 'found' | 'nothing_to_save' | 'parse_failed';
 
 /** 从模型文本里取出 `memories` 数组；取不到（空文本、没有 JSON、解析失败、不是数组）返回 null。 */
 function parseMemoryExtractJson(text: string): Array<{ key?: string; content?: string; category?: string; scope?: string }> | null {
@@ -846,20 +846,14 @@ function parseMemoryExtractJson(text: string): Array<{ key?: string; content?: s
   }
 }
 
-export async function extractMemoryCandidatesWithLLM(params: {
+/** 只识别、不写库。写入由用户点击后走 saveMemoryCandidates。 */
+export async function detectMemoryCandidatesWithLLM(params: {
   userPrompt: string;
   assistantReply: string;
   workbookName?: string;
   endpoint: ModelEndpointConfig;
-}): Promise<{
-  results: Array<{
-    entry: MemoryEntry;
-    action: 'created' | 'updated' | 'disputed';
-  }>;
-  outcome: MemoryExtractOutcome;
-  usage?: TokenUsage;
-}> {
-  loadSnapshotForWrite(); // 写不进去就不调用模型
+}): Promise<{ candidates: MemoryCandidate[]; outcome: MemoryDetectOutcome; usage?: TokenUsage }> {
+  loadSnapshotForWrite(); // 识别出来也存不进去时，不调用模型
   const sys = `你是 AgentPod 记忆提炼器（Memory Extractor）。
 请从这段对话中提取值得长期跨会话复用的「结构化事实、业务指标口径或用户明确偏好」（0-3 条）。
 忽略一次性的闲聊或临时提问，只提取高价值持久信息。
@@ -875,49 +869,79 @@ export async function extractMemoryCandidatesWithLLM(params: {
   ]
 }`;
 
-  const resp = await invokeGatewayModel({
-    endpoint: params.endpoint,
-    tier: 'lightweight',
-    systemInstruction: sys,
-    messages: [
-      {
-        role: 'user',
-        text: `${params.workbookName ? `当前工作簿：${params.workbookName}\n` : ''}用户提问：${params.userPrompt.slice(0, 1200)}\n\n助手回答摘要：${params.assistantReply.slice(0, 2200)}`,
-      },
-    ],
-    allowTools: false,
-    jsonMode: true,
-  });
+  let usage: TokenUsage | undefined;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const resp = await invokeGatewayModel({
+      endpoint: params.endpoint,
+      tier: 'lightweight',
+      systemInstruction: sys,
+      messages: [
+        {
+          role: 'user',
+          text: `${params.workbookName ? `当前工作簿：${params.workbookName}\n` : ''}用户提问：${params.userPrompt.slice(0, 1200)}\n\n助手回答摘要：${params.assistantReply.slice(0, 2200)}`,
+        },
+      ],
+      allowTools: false,
+      jsonMode: true,
+    });
+    usage = resp.usage;
 
-  const items = parseMemoryExtractJson(resp.text || '');
-  if (!items) {
-    return { results: [], outcome: 'parse_failed', usage: resp.usage };
+    const items = parseMemoryExtractJson(resp.text || '');
+    if (!items) continue;
+    // 合法的空数组 = 模型判断没有值得记的；有条目却全缺 key / content = 输出坏了
+    const usable = items.slice(0, 3).filter((item) => item && item.key && item.content);
+    if (items.length > 0 && usable.length === 0) continue;
+
+    // 记忆库里已有同样内容的不再提示
+    const known = new Set(
+      loadSnapshot()
+        .memories.filter((m) => m.status !== 'archived')
+        .map((m) => normalizeEntityName(m.content))
+    );
+    const candidates = usable
+      .map((item) => toMemoryCandidate(item, params.workbookName))
+      .filter((c) => !known.has(normalizeEntityName(c.content)));
+    return { candidates, outcome: candidates.length > 0 ? 'found' : 'nothing_to_save', usage };
   }
-  // 合法的空数组 = 模型判断没有值得记的；有条目却全缺 key / content = 输出坏了
-  const usable = items.slice(0, 3).filter((item) => item && item.key && item.content);
-  if (items.length > 0 && usable.length === 0) {
-    return { results: [], outcome: 'parse_failed', usage: resp.usage };
-  }
+  return { candidates: [], outcome: 'parse_failed', usage };
+}
 
-  const validCats = new Set<MemoryCategory>(['fact', 'metric_def', 'preference', 'episodic']);
-  const results: Array<{ entry: MemoryEntry; action: 'created' | 'updated' | 'disputed' }> = [];
+const MEMORY_CATEGORIES = new Set<MemoryCategory>(['fact', 'metric_def', 'preference', 'episodic']);
 
-  for (const item of usable) {
+/** 把模型或客户端给的条目归一成合法候选（模型输出与请求体都不可信） */
+function toMemoryCandidate(
+  item: { key?: unknown; content?: unknown; category?: unknown; scope?: unknown; scopeRef?: unknown },
+  workbookName?: string
+): MemoryCandidate {
+  const ref = typeof item.scopeRef === 'string' ? item.scopeRef : workbookName;
+  const scope: MemoryScope = item.scope === 'workbook' && ref ? 'workbook' : 'global';
+  return {
+    key: String(item.key).trim().slice(0, 60),
+    content: String(item.content).trim().slice(0, 480),
+    category: MEMORY_CATEGORIES.has(item.category as MemoryCategory)
+      ? (item.category as MemoryCategory)
+      : 'fact',
+    scope,
+    scopeRef: scope === 'workbook' ? ref : undefined,
+  };
+}
+
+/** 保存用户确认过的候选；写前去重与冲突标记仍由 upsertMemoryEntry 负责 */
+export function saveMemoryCandidates(
+  input: unknown
+): Array<{ entry: MemoryEntry; action: 'created' | 'updated' | 'disputed' }> {
+  const items = (Array.isArray(input) ? input : [])
+    .slice(0, 3)
+    .filter((item) => item && item.key && item.content);
+  if (items.length === 0) throw new Error('没有可保存的记忆内容。');
+  return items.map((item) => {
     const saved = upsertMemoryEntry({
-      key: String(item.key),
-      content: String(item.content),
-      category: validCats.has(item.category as MemoryCategory)
-        ? (item.category as MemoryCategory)
-        : 'fact',
-      scope: item.scope === 'workbook' && params.workbookName ? 'workbook' : 'global',
-      scopeRef: item.scope === 'workbook' ? params.workbookName : undefined,
+      ...toMemoryCandidate(item),
       source: 'chat_extract',
       confidence: 0.85,
     });
-    results.push({ entry: saved.entry, action: saved.action });
-  }
-
-  return { results, outcome: results.length > 0 ? 'saved' : 'nothing_to_save', usage: resp.usage };
+    return { entry: saved.entry, action: saved.action };
+  });
 }
 
 /**
