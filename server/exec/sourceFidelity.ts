@@ -65,14 +65,34 @@ const QUOTE = /“([^”\n]{1,300})”|「([^」\n]{1,300})」/g;
 /** 短于这个长度的引号多是术语或强调，不当引文核对 */
 const MIN_QUOTE = 12;
 
+/** 引文中间的省略号；省略处两侧分别核对 */
+const ELLIPSIS = /(?:…+|⋯+|\.{3,}|。{3,})/;
+/** 省略掉的部分最长多少字符（归一化后）；隔得更远的拼接不算同一段引文 */
+const MAX_OMITTED = 300;
+
+function quoted(source: string, parts: string[]) {
+  for (let from = source.indexOf(parts[0]); from >= 0; from = source.indexOf(parts[0], from + 1)) {
+    let end = from + parts[0].length;
+    const found = parts.slice(1).every((part) => {
+      const at = source.indexOf(part, end);
+      if (at < 0 || at - end > MAX_OMITTED) return false;
+      end = at + part.length;
+      return true;
+    });
+    if (found) return true;
+  }
+  return false;
+}
+
 export function unverifiedQuotes(output: string, docs: UploadedDocumentContext[]) {
   if (!docs.length) return [];
-  const source = docs.map((d) => normalizeQuote(d.fullText)).join('\n');
+  const sources = docs.map((d) => normalizeQuote(d.fullText));
   const missing = new Set<string>();
   for (const m of output.matchAll(QUOTE)) {
     const quote = (m[1] ?? m[2]).trim();
-    const key = normalizeQuote(quote);
-    if (key.length >= MIN_QUOTE && !source.includes(key)) missing.add(quote);
+    const parts = quote.split(ELLIPSIS).map(normalizeQuote).filter(Boolean);
+    // 按省略号两侧的总长度判断是否需要核对
+    if (parts.join('').length >= MIN_QUOTE && !sources.some((source) => quoted(source, parts))) missing.add(quote);
   }
   return [...missing];
 }

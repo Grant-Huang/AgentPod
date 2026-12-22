@@ -35,6 +35,10 @@ export type Stage = {
 export type Stages = { gist?: Stage; cards: Stage; relations?: Stage; storyline?: Stage; outline: Stage; sections: Stage };
 /** 整体通读一次能放下的最大字符数；超出或调用失败时改用要点清单归纳主线 */
 const GIST_CHARS = 100_000;
+/** 审核或返工连续失败这么多次，就认为不是偶然，停掉后面的同类步骤 */
+const MAX_AUDIT_FAILURES = 2;
+/** 通读连续失败这么多段就中止任务，不带着大片缺口继续写 */
+const MAX_READ_FAILURES = 3;
 const RELATION_TYPES = ['因果', '并列', '递进', '矛盾', '例外', '修正'];
 const text = (v: unknown, max = 160) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const strings = (v: unknown, max: number) =>
@@ -202,20 +206,35 @@ function reviewProblems(data: any) {
   if (!Array.isArray(data.problems)) throw Error('缺少 problems');
   return strings(data.problems, 160).slice(0, 8);
 }
-/** 要点所在行前后各两行的原文，供审核对照 */
+/** 要点前后各取这么多非空行；对话导出类资料的行很短，取少了看不出上下文 */
+const PASSAGE_LINES = 12;
+/** 要点所在位置的原文段落，供审核对照；额度在各要点间均分，避免前几条占满 */
 function passages(docs: UploadedDocumentContext[], cards: Card[], limit: number) {
   const seen = new Set<string>();
+  const share = Math.max(600, Math.floor(limit / Math.max(1, cards.length)));
   let out = '';
   for (const c of cards) {
     const lines = docs[c.doc - 1]?.fullText.split('\n') ?? [];
-    for (let n = Math.max(0, c.line - 3); n < Math.min(lines.length, c.line + 2); n++) {
-      const key = c.doc + ':' + n;
-      if (seen.has(key) || !lines[n].trim()) continue;
-      seen.add(key);
-      const row = 'L' + (n + 1) + ' ' + lines[n].slice(0, 400) + '\n';
-      if (out.length + row.length > limit) return out;
-      out += row;
+    const at = c.line - 1;
+    // 从要点行向两侧扩展，先拿最近的行
+    const picked = new Map<number, string>();
+    let used = 0;
+    let before = at - 1;
+    let after = at;
+    for (let taken = 0; taken < PASSAGE_LINES * 2 && used < share && (before >= 0 || after < lines.length); ) {
+      for (const n of [after++, before--]) {
+        if (n < 0 || n >= lines.length || !lines[n].trim() || seen.has(c.doc + ':' + n)) continue;
+        const row = 'L' + (n + 1) + ' ' + lines[n].slice(0, 400) + '\n';
+        if (used + row.length > share) { used = share; break; }
+        picked.set(n, row);
+        seen.add(c.doc + ':' + n);
+        used += row.length;
+        taken++;
+      }
     }
+    const block = [...picked].sort((x, y) => x[0] - y[0]).map((x) => x[1]).join('');
+    if (out.length + block.length > limit) break;
+    out += block;
   }
   return out;
 }
@@ -363,6 +382,9 @@ export async function writeChapters(p: {
   const plain: Stage = { endpoint: p.endpoint ?? settings.lightweight, tier: 'lightweight' };
   const stages: Stages = p.stages ?? { cards: plain, outline: plain, sections: plain };
   let step = 0;
+  // 本次运行里已经被思考占满过输出额度的模型：后面的调用直接降档，不再重复撞一次
+  const overthinking = new Set<string>();
+  const modelKey = (e: ModelEndpointConfig) => e.provider + ':' + e.modelId + ':' + (e.baseUrl ?? '');
   const ask = async <T>(
     stage: Stage,
     label: string,
@@ -373,7 +395,8 @@ export async function writeChapters(p: {
     retry = false,
   ): Promise<T> => {
     throwIfAborted(signal);
-    const { endpoint, tier } = stage;
+    const { tier } = stage;
+    const endpoint: ModelEndpointConfig = overthinking.has(modelKey(stage.endpoint)) ? { ...stage.endpoint, thinking: 'off' } : stage.endpoint;
     if (p.remaining() < 500) throw new TaskAbortedError('budget', '章节生成预算耗尽');
     if (!retry) step++;
     const traceId = 'chapter_' + Date.now() + '_' + step + (retry ? '_retry' : '');
@@ -397,7 +420,8 @@ export async function writeChapters(p: {
       (p.rules ? '用户技能的写作要求（与上文冲突时仍按上文的输出格式）：\n' + p.rules.slice(0, 3000) + '\n' : '') +
       p.context;
     const user = [prompt, request, p.feedback?.(label)].filter(Boolean).join('\n');
-    const wanted = Math.min(thought && thought !== 'off' ? cap + 4000 : cap, p.remaining());
+    const headroom = !thought || thought === 'off' ? 0 : thought === 'high' || thought === 'max' ? 12_000 : 8_000;
+    const wanted = Math.min(cap + headroom, p.remaining());
     // 知道窗口时，输出上限不超过窗口里剩下的部分
     const maxOutputTokens = window ? Math.max(256, Math.min(wanted, window - tokensOf(system.length + user.length) - 500)) : wanted;
     try {
@@ -415,6 +439,15 @@ export async function writeChapters(p: {
       usage = r.usage;
       p.record(usage, endpoint, tier);
       throwIfAborted(signal);
+      // 思考占满了输出额度、一个字没给出来：降到最低思考重试一次（不能关闭思考的模型会取最低档）
+      if (!r.text.trim() && r.finishReason === 'length' && thought && thought !== 'off' && endpoint.thinking !== 'off' && p.remaining() >= 500) {
+        emit({
+          type: 'step_done', traceId, usage, ok: false, durationMs: Date.now() - start,
+          detail: label + ' · 思考占满了输出额度（上限 ' + maxOutputTokens + '），降低思考重试',
+        });
+        overthinking.add(modelKey(endpoint));
+        return ask(stage, label + '（降低思考）', request, cap, validate, recover, retry);
+      }
       let value: T;
       let detail = label;
       try {
@@ -451,7 +484,11 @@ export async function writeChapters(p: {
             return ask(
               stage,
               label + '（修复）',
-              request + '\n上次问题 ' + reason + '。请精简重写本章，用纯 Markdown，不要输出 JSON。',
+              request + '\n上次问题 ' + reason + '。' +
+                // 引文、数量、图示这类问题只需改局部：带上原稿改，不让模型重写而丢内容
+                (r.finishReason !== 'length' && /引文|数量|图示/.test(String(error))
+                  ? '请在下面的上次稿件上只改这些问题，其余内容、小标题和篇幅保持不变，输出完整的本章纯 Markdown，不要输出 JSON。\n上次稿件\n' + r.text
+                  : '请精简重写本章，用纯 Markdown，不要输出 JSON。'),
               cap,
               validate,
               undefined,
@@ -466,8 +503,8 @@ export async function writeChapters(p: {
           (r.finishReason === 'length' ? ' · 输出被截断' : ' · 结构无效') +
           (label.startsWith('通读') ? '，本段未提取要点'
             : label.startsWith('审核') ? '，本次审核未完成'
-            : label === '建立逻辑关系' ? '，不使用逻辑关系'
-            : label === '补齐大纲覆盖' || label.startsWith('按审核意见') ? '，沿用原大纲'
+            : label.startsWith('建立逻辑关系') ? '，不使用逻辑关系'
+            : label.startsWith('补齐大纲覆盖') || label.startsWith('按审核意见') ? '，沿用原大纲'
             : '，已使用本地分章计划');
       }
       emit({
@@ -534,6 +571,19 @@ export async function writeChapters(p: {
     throwIfAborted(signal);
     return fallback;
   });
+  /** 审核与返工的熔断：连续失败说明是配置或模型的问题，逐章重试只会反复报错、白花 Token */
+  let auditFailures = 0;
+  let auditStopped = false;
+  const audited = (ok: boolean) => {
+    auditFailures = ok ? 0 : auditFailures + 1;
+    if (auditStopped || auditFailures < MAX_AUDIT_FAILURES) return;
+    auditStopped = true;
+    const note = '审核连续失败 ' + auditFailures + ' 次，已停止后续审核与返工（请检查强推理模型与思考设置），其余内容未经审核';
+    state.reviewed.push(note);
+    const traceId = 'audit_stop_' + Date.now();
+    emit({ type: 'step', step, maxSteps: plan.maxChapters + 1, phase: 'model', traceId, status: '停止后续审核' });
+    emit({ type: 'step_done', traceId, ok: false, durationMs: 0, detail: note });
+  };
   const gistShape = '返回单个 JSON 对象 {"gist":"整体思想、主线、背景与核心矛盾，不超过600字"}。';
   const parseGist = (o: any) => {
     const gist = text(o.gist, 2000);
@@ -559,6 +609,7 @@ export async function writeChapters(p: {
     save();
   }
   if (!draft) {
+    let readStreak = 0;
     for (let i = state.readDone; i < read.length; i++) {
       const block = read[i];
       const found: Omit<Card, 'id'>[] | null = await ask(
@@ -576,6 +627,14 @@ export async function writeChapters(p: {
       if (!found) state.failedBlocks++;
       for (const c of found ?? []) state.cards.push({ ...c, id: state.cards.length + 1 });
       state.readDone = i + 1;
+      readStreak = found ? 0 : readStreak + 1;
+      if (readStreak >= MAX_READ_FAILURES) {
+        // 断点退回到这串失败之前，换好模型后重试会重读这几段
+        state.readDone = i + 1 - readStreak;
+        state.failedBlocks -= readStreak;
+        save();
+        throw Error('通读连续 ' + readStreak + ' 段失败，已停止。请检查所用模型后重试，已读部分会保留');
+      }
       save();
     }
     if (stages.gist && !state.gist && state.cards.length) {
@@ -668,6 +727,7 @@ export async function writeChapters(p: {
         reviewProblems,
         () => null as string[] | null,
       ), null);
+      audited(problems !== null);
       if (problems === null) state.reviewed.push('大纲审核未完成');
       else if (problems.length) {
         const first = draft;
@@ -772,6 +832,7 @@ export async function writeChapters(p: {
     const sectionScale = scale(await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier));
     // 审核②：逐章对照原段落；章节已写完并存档后再审，中断续跑时按记录跳过
     for (let i = 0; i < n; i++) {
+      if (auditStopped) break;
       if (state.reviewed.includes('s' + i)) continue;
       const own = state.cards.filter((card) => draft!.outline[i].cards.includes(card.id));
       const problems = await optional(ask(
@@ -784,17 +845,19 @@ export async function writeChapters(p: {
         reviewProblems,
         () => null as string[] | null,
       ), null);
+      if (problems === null || !problems.length) audited(problems !== null);
       if (problems === null) state.reviewed.push('第 ' + (i + 1) + ' 章审核未完成');
       else if (problems.length) {
         const first = draft.sections[i];
         draft.sections[i] = await optional(writeSection(i, problems.join('；')), first);
+        audited(draft.sections[i] !== first);
         state.reviewed.push('第 ' + (i + 1) + ' 章' + (draft.sections[i] === first ? '重写失败，保留原文：' + problems.join('；').slice(0, 200) : '按审核意见重写一次（未复审）'));
       }
       state.reviewed.push('s' + i);
       save();
     }
     // 全篇衔接：只看目录和各章结论，点名有问题的章节重写
-    if (!state.coherenceDone && n > 1) {
+    if (!state.coherenceDone && n > 1 && !auditStopped) {
       const issues = await optional(ask(
         sectionReviewer,
         '审核全篇衔接',
