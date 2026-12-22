@@ -107,6 +107,7 @@ flowchart LR
 ### 3.1 解耦模型 ID，仅绑定能力档位
 
 早期实现常见误区是在检索摘要、生成技能或子工作流里硬编码某个模型名称，导致切换厂商后行为分裂。AgentPod 将系统配置抽象为两个逻辑端点（`src/shared/types.ts`）：
+- `settings.native`（可选）：**Native 执行模型** —— Native 工具循环的起步模型与分章写作；缺省沿用 `lightweight`，档位仍记为 `lightweight`（思考默认关闭，可在设置里单独调整）。意图路由、Direct、联网摘要与 DAG 节点不使用它；熔断后仍升级到 `escalation`，升级模型不可用时回退到它。A/B 对照以模型或思考强度为变量时忽略它。
 - `settings.lightweight`：**轻量快速档** —— 用于路由分类、会话标题总结、Tavily 搜索结果摘要、普通问答、SQL 探索、DAG 编译、`Planner` / `SectionWriter` / `Researcher` / `Synthesizer`。
 - `settings.escalation`：**强推理升级档** —— 用于 Pi Agent 任务、熔断接管、技能自主设计试跑、`Verifier`（事实交叉核验/红军批判）、`Reviewer`（统稿去重与终审）。
 

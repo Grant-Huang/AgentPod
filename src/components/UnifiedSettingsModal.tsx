@@ -688,6 +688,7 @@ export function UnifiedSettingsModal({
   // Collapsible advanced sections & optional model editors (collapsed when following escalation)
   const [showAdvancedGateway, setShowAdvancedGateway] = useState(false);
   const [showAdvancedTools, setShowAdvancedTools] = useState(false);
+  const [showNativeModelEditor, setShowNativeModelEditor] = useState(Boolean(settings.native?.modelId?.trim()));
   const [showAgentModelEditor, setShowAgentModelEditor] = useState(Boolean(settings.agent?.modelId?.trim()));
   const [showJudgeModelEditor, setShowJudgeModelEditor] = useState(Boolean(settings.judge?.modelId?.trim()));
 
@@ -1593,6 +1594,8 @@ export function UnifiedSettingsModal({
 
           {/* 1. 模型 */}
           {activeGroup === 'models' && modelsSubTab === 'gateway' && (() => {
+            const isNativeCustom = Boolean(draft.native?.modelId?.trim());
+            const effectiveNative = isNativeCustom && draft.native ? draft.native : draft.lightweight;
             const isAgentCustom = Boolean(draft.agent?.modelId?.trim());
             const isJudgeCustom = Boolean(draft.judge?.modelId?.trim());
             const effectiveAgent = isAgentCustom && draft.agent ? draft.agent : draft.escalation;
@@ -1623,11 +1626,73 @@ export function UnifiedSettingsModal({
                 onJumpToKeys={() => setModelsSubTab('keys')}
               />
 
+              <div data-testid="native-model-editor">
+                {!isNativeCustom && !showNativeModelEditor ? (
+                  <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className="text-sm font-semibold text-slate-900">三、Native 执行模型</span>
+                      <span className="text-xs text-slate-500">跟随日常默认模型</span>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-mono text-xs text-slate-700 truncate">
+                        {effectiveNative.provider} / {effectiveNative.modelId}
+                      </span>
+                      <span className="text-xs text-slate-500">思考：{formatThinking(effectiveNative)}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowNativeModelEditor(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <span>独立指定</span>
+                      <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </button>
+                  </div>
+                ) : (
+                  <TierEditor
+                    title="三、Native 执行模型"
+                    subtitle={
+                      isNativeCustom
+                        ? '常规工具调用与分章写作使用此模型；可按需开启 Low / Medium 思考。'
+                        : `当前默认跟随「日常默认模型」（${draft.lightweight.modelId}）；调整任一字段即可独立指定。`
+                    }
+                    tierKind="small"
+                    value={effectiveNative}
+                    providers={providers}
+                    onChange={(native) => applyGatewaySettings((d) => ({ ...d, native }))}
+                    onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
+                    onJumpToKeys={() => setModelsSubTab('keys')}
+                    headerAction={
+                      isNativeCustom ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            applyGatewaySettings((d) => ({ ...d, native: undefined }));
+                            setShowNativeModelEditor(false);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+                          <span>跟随日常默认模型</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowNativeModelEditor(false)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                        >
+                          <span>收起</span>
+                        </button>
+                      )
+                    }
+                  />
+                )}
+              </div>
+
               <div data-testid="agent-model-editor">
                 {!isAgentCustom && !showAgentModelEditor ? (
                   <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <span className="text-sm font-semibold text-slate-900">三、Agent 执行模型</span>
+                      <span className="text-sm font-semibold text-slate-900">四、Agent 执行模型</span>
                       <span className="text-xs text-slate-500">跟随复杂任务模型</span>
                       <span className="text-slate-300">·</span>
                       <span className="font-mono text-xs text-slate-700 truncate">
@@ -1646,7 +1711,7 @@ export function UnifiedSettingsModal({
                   </div>
                 ) : (
                   <TierEditor
-                    title="三、Agent 执行模型"
+                    title="四、Agent 执行模型"
                     subtitle={
                       isAgentCustom
                         ? '已为 Agent 独立指定模型，修改后下次调用立即生效。'
@@ -1689,7 +1754,7 @@ export function UnifiedSettingsModal({
                 {!isJudgeCustom && !showJudgeModelEditor ? (
                   <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
                     <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
-                      <span className="text-sm font-semibold text-slate-900">四、评审模型（可选）</span>
+                      <span className="text-sm font-semibold text-slate-900">五、评审模型（可选）</span>
                       <span className="text-xs text-slate-500">跟随复杂任务模型</span>
                       <span className="text-slate-300">·</span>
                       <span className="font-mono text-xs text-slate-700 truncate">
@@ -1708,7 +1773,7 @@ export function UnifiedSettingsModal({
                   </div>
                 ) : (
                   <TierEditor
-                    title="四、评审模型（可选）"
+                    title="五、评审模型（可选）"
                     subtitle={
                       isJudgeCustom
                         ? '已指定全局默认 A/B 评审模型；单个对比实验内仍可临时覆盖。'

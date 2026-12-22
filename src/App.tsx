@@ -282,6 +282,13 @@ function loadInitialSettings(): GatewaySettings {
         ...DEFAULT_GATEWAY_SETTINGS.escalation,
         ...(parsed.escalation || {}),
       },
+      native:
+        parsed.native && parsed.native.modelId?.trim()
+          ? {
+              ...DEFAULT_GATEWAY_SETTINGS.lightweight,
+              ...parsed.native,
+            }
+          : undefined,
       agent:
         parsed.agent && parsed.agent.modelId?.trim()
           ? {

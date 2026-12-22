@@ -105,6 +105,8 @@ export interface GatewaySettings {
   timeouts?: import('./executionLimits.ts').TimeoutSettings;
   lightweight: ModelEndpointConfig;
   escalation: ModelEndpointConfig;
+  /** Native 执行模型（起步模型与分章写作）；留空时沿用 lightweight。熔断后仍升级到 escalation */
+  native?: ModelEndpointConfig;
   /** Agent（Pi）执行模型；留空时默认沿用 escalation（复杂任务模型） */
   agent?: ModelEndpointConfig;
   /** 全局默认评审模型（A/B 评审）；留空时默认沿用 escalation（复杂任务模型） */

@@ -31,6 +31,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 1. 双层模型路由与熔断升级网关 (`server/gateway.ts`)
 - **双档分级**：所有执行与工具仅声明 `lightweight` 或 `escalation` 档位，严禁在业务代码或 DAG 节点中硬编码具体模型 ID。
+- **可选的 Native 执行模型**：「模型网关」页签可为 Native 单独指定模型与思考强度（`settings.native`），用于 Native 的工具调用起步与分章写作；不指定时沿用轻量档。意图路由、Direct、联网摘要和 DAG 节点不受影响，熔断后仍升级到强推理档。
 - **Thinking 强度分离**：轻量小模型固定配置 `minimal/low` thinking 以换取低延迟与低 Token 消耗；强推理升级档启用 `high` thinking 处理复杂逻辑、红蓝批判与统稿。
 - **确定性熔断升级**：当 `run_sql` 连续报错达到 `sqlErrorThreshold`、单轮工具步数耗尽 `maxSteps` 或小模型端点异常时，自动将上下文摘要与错误轨迹平滑交接给强推理层兜底。
 - **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、**智谱 GLM（Coding Plan）、DeepSeek、MiniMax（大陆版）**、本地模型（Ollama / vLLM / LM Studio）及自定义端点。MiniMax 轻量预设以 MiniMax-M3.1-Flash 为默认值，重推理预设以 MiniMax-M4 开头。
