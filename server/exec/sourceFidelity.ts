@@ -23,7 +23,8 @@ export const MAX_READ_BLOCKS = 24;
 export type ReadBlock = { doc: number; start: number; end: number; text: string };
 
 /** 按行把资料切成不超过 READ_BLOCK_CHARS 的段，行号从 1 开始 */
-export function readBlocks(docs: UploadedDocumentContext[]): ReadBlock[] {
+/** blockChars 可以按模型窗口调小；缺省 READ_BLOCK_CHARS */
+export function readBlocks(docs: UploadedDocumentContext[], blockChars = READ_BLOCK_CHARS): ReadBlock[] {
   const blocks: ReadBlock[] = [];
   docs.forEach((d, i) => {
     let lines: string[] = [];
@@ -37,9 +38,9 @@ export function readBlocks(docs: UploadedDocumentContext[]): ReadBlock[] {
     };
     d.fullText.split('\n').forEach((line, n) => {
       // 单行超长时切成几段分别读，不丢内容（同一行号会出现在多段里）
-      for (let at = 0; at === 0 || at < line.length; at += READ_BLOCK_CHARS) {
-        const part = line.slice(at, at + READ_BLOCK_CHARS);
-        if (size + part.length > READ_BLOCK_CHARS && lines.length) {
+      for (let at = 0; at === 0 || at < line.length; at += blockChars) {
+        const part = line.slice(at, at + blockChars);
+        if (size + part.length > blockChars && lines.length) {
           flush(n);
           // 切在行中间时，下一段仍从这一行开始
           if (at) start = n + 1;

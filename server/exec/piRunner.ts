@@ -519,7 +519,7 @@ export function buildModelConfig(endpoint: ModelEndpointConfig): {
           name: `AgentPod · ${meta.label}`,
           baseUrl,
           api: 'openai-completions',
-          models: [{ id: endpoint.modelId, name: endpoint.modelId, reasoning: false, contextWindow: 128000, maxTokens: 16384 }],
+          models: [{ id: endpoint.modelId, name: endpoint.modelId, reasoning: false, contextWindow: endpoint.contextWindow || 128000, maxTokens: 16384 }],
           compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsUsageInStreaming: false },
         },
       },

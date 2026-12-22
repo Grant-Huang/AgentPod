@@ -7,6 +7,8 @@ export interface StepRuntime {
   thinking: ThinkingEffort | 'auto';
   /** 一个步骤里调用了多次模型：用量是合计值，不能当作单次上下文显示 */
   aggregate?: boolean;
+  /** 模型的上下文窗口，已知时与实际输入一起显示 */
+  window?: number;
 }
 
 const THINKING_TEXT: Record<StepRuntime['thinking'], string> = {
@@ -15,6 +17,9 @@ const THINKING_TEXT: Record<StepRuntime['thinking'], string> = {
 
 /** contextTokens 是这次调用实际输入的 Token 数（不是模型的窗口大小）；调用结束前未知则省略 */
 export function formatStepRuntime(runtime: StepRuntime, modelId?: string, contextTokens?: number) {
-  const context = contextTokens && !runtime.aggregate ? '上下文' + (contextTokens >= 1000 ? (contextTokens / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : contextTokens) : '';
+  const short = (n: number) => (n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n));
+  const context = contextTokens && !runtime.aggregate
+    ? '上下文' + short(contextTokens) + (runtime.window ? '/' + short(runtime.window) : '')
+    : '';
   return '(' + [runtime.agent, modelId, THINKING_TEXT[runtime.thinking], context].filter(Boolean).join(', ') + ')';
 }

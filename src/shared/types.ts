@@ -26,6 +26,8 @@ export interface ModelEndpointConfig {
   label?: string;
   /** 思考强度；缺省等同 'default' */
   thinking?: ThinkingSetting;
+  /** 模型的上下文窗口（Token）。不填时本地服务尝试自动读取，仍读不到按固定分量处理 */
+  contextWindow?: number;
 }
 
 // 轻量档可复用重推理服务的地址，执行档位与思考设置保持不变。
@@ -559,6 +561,7 @@ export type DagNodeRole =
   | 'source_gist'
   | 'source_cards'
   | 'source_relations'
+  | 'source_storyline'
   | 'source_outline'
   | 'source_sections';
 

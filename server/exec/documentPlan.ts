@@ -141,7 +141,9 @@ export function estimateWriting(
   );
 }
 
-export function writingPlan(prompt: string, docs: UploadedDocumentContext[], tables: number, maxSteps = 4) {
+export function writingPlan(request: string, docs: UploadedDocumentContext[], tables: number, maxSteps = 4) {
+  // 换主线时追加的文字只影响写什么，不影响是不是分章写作任务
+  const prompt = request.split('\n换主线：')[0];
   const output = documentOutput(prompt);
   if (
     !output ||

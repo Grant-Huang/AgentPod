@@ -82,7 +82,12 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
         promptTemplate: '没有原文依据的关系不要写。',
       },
       {
-        id: 'outline', name: '规划大纲', role: 'source_outline', tier: 'lightweight', thinking: 'low', dependsOn: ['relations'],
+        id: 'storyline', name: '讲述主线', role: 'source_storyline', tier: 'lightweight', thinking: 'low', dependsOn: ['relations'],
+        description: '按提问和通读结果推断受众、中心论点和贯穿案例，并给两个备选，交付后可换。',
+        promptTemplate: '中心论点要回答听众为什么要听，不要复述资料目录。',
+      },
+      {
+        id: 'outline', name: '规划大纲', role: 'source_outline', tier: 'lightweight', thinking: 'low', dependsOn: ['storyline'],
         description: '重新组织论证顺序，生成大纲后对照原文审核。',
         promptTemplate: '每章回答一个明确的问题，并承接上一章。',
         review: { tier: 'escalation', thinking: 'high' },
@@ -527,6 +532,7 @@ function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
     'source_gist',
     'source_cards',
     'source_relations',
+    'source_storyline',
     'source_outline',
     'source_sections',
   ]);

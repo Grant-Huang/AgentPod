@@ -51,6 +51,8 @@ it('长资料先通读提取要点，漏掉的提问轮次补进大纲，假引�
     return body.includes('只写第 1 章') ? '他说“这是一句原文里完全不存在的引文内容”。' : '第二章正文。';
   };
   const server = createServer((req, res) => {
+    // 上下文窗口探测（GET /models）：假服务不提供
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
