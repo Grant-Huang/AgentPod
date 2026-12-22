@@ -3,11 +3,15 @@
 **MOM 联合读取**　分页失效、价值流阶段数组和可省略阶段字段见 [World 协议](WORLD_PROTOCOL.md)，回归见 `tests/world-mom.test.ts`。
 **实验评测契约**　[设计与实施](AB_EVALUATION.md) · `src/shared/evaluation.ts`、`src/components/compare/EvaluationPlan.tsx`、`server/evaluation.ts`、`server/judge.ts`，模拟回归 `tests/evaluation.test.ts`，真实模型待校准。
 
-**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
+**对照实验断流恢复与模型连接报错**　`src/shared/compareRecovery.ts`、`server/gateway.ts` 的 `connectionError`。回归见 `tests/compare-recovery.test.ts`。已用假模型服务加真实浏览器掐断连接验证，真实部署网络待验收。
+
+**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。长附件先分段通读提取要点再写大纲，交付前复查引文、清单数量和提问轮次覆盖（`server/exec/sourceFidelity.ts`，测试 `tests/source-fidelity.test.ts`）。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
 
 **普通会话部署验证**　[测试要求、模拟附件与机器预期](CHAT_DEPLOYMENT_TESTS.md) · [回归检查](../tests/chat-dataset.test.ts)。真实部署待验收。
 
 **长文故障恢复**　见 `server/exec/chapterWriter.ts`、`server/exec/piRunner.ts`、`server/appRoutes.ts`。大纲截断及网络故障用例见 `tests/long-delivery.test.ts`，断流计量见 `tests/chat-stream-reducer.test.ts`。
+
+**原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
 
 **路由决策与对照**　`server/exec/decision.ts` 定义协议与预算。`tests/direct-decision.test.ts` 和 `tests/exec.test.ts` 验证规则与执行链路。`scripts/direct-ab.ts` 回放新旧规则。详见[路由架构](DIRECT_FIRST_ARCHITECTURE.md)。
 
@@ -99,7 +103,7 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-COG-01 | 分层记忆、Soul 提案审批、Taste 规则 | `server/cognition.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/compare-guard.test.ts`（对照运行里的写入拦截）；其余无专门测试 | — |
-| F-COG-02 | 会话记忆提炼结果三态：`saved` / `nothing_to_save` / `parse_failed`，模型空输出或坏 JSON 不再冒充「没什么可记」，界面提示重试 | `server/cognition.ts`（`extractMemoryCandidatesWithLLM`）、`src/App.tsx` | `tests/cognition-fixes.test.ts` | A；只用假模型端点验证，未用真实轻量模型复现过 #178 的偶发空输出 |
+| F-COG-02 | 回答完成后后台识别值得记的内容（`found` / `nothing_to_save` / `parse_failed`，坏输出自动重试一次），识别阶段不写库；有候选才显示大脑图标，悬停看内容，点击保存 | `server/cognition.ts`（`detectMemoryCandidatesWithLLM`、`saveMemoryCandidates`）、`src/components/useReplyMemory.ts`、`src/components/ReplyActions.tsx` | `tests/cognition-fixes.test.ts` | A；只用假模型端点验证，未用真实轻量模型验证识别准确度 |
 | F-COG-03 | 「请记住… / 以后按… / 调整你的身份」由路由层确定性升到 Native；`propose_soul_update` 常驻通用问答（只出待审批提案），`save_memory` 按措辞门控；两层共用同一套意图规则 | `server/cognitionIntent.ts`、`server/exec/router.ts`、`server/harness.ts` | `tests/cognition-fixes.test.ts` | A；规则按措辞模式匹配，不是语义理解，没覆盖的说法仍会漏；未在真实模型上验证 |
 | F-COG-04 | A/B 蒸馏 taste 规则不复读已有规范：提示词带上已启用规范，落库前相似度去重（阈值 0.3），近乎重复或模型判断没有新偏好时不新增 | `server/cognition.ts`（`distillTasteFromCompareWithLLM`、`findSimilarTasteRule`）、`src/App.tsx` | `tests/cognition-fixes.test.ts` | A；阈值依据内置规则实测，未在真实蒸馏输出上调过 |
 | F-COG-05 | 稳定提示头选 Taste 规范不被自动提炼的同类规则挤占：超过 8 条时手写 / 内置优先，同一维度最多 3 条，其余按权重补满，保持原顺序；终审质检仍用全部规范；选择结果经快照字段 `headerTasteRuleIds` 可见，设置页标「未进提示头」；Direct 路径用 `buildDirectHeader(600)` 按行、按同一优先级取，不再从句子中间截断 | `server/cognition.ts`（`selectHeaderTasteRules`、`rankTasteRulesForHeader`、`buildDirectHeader`、`buildCognitivePromptBlocks`、`getCognitionSnapshot`）、`server/exec/direct.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/taste-header.test.ts` | A；设置页摘要与标记已在真实页面里看过（本机种子数据）；优先级与“每维度 3 条”是设计取舍，未在真实模型输出上验证效果；Direct 缺不缺规范对输出质量的影响同样未用真实模型测过，部署上 Soul 被改长时 Direct 可能一条规范都放不下（部署 agent 未回报 Soul 长度）；部署环境上的真实规则表待部署 agent 复测（#180） |

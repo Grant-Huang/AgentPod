@@ -8,7 +8,7 @@
 
 Direct 支持缺项澄清、固定任务、工作流与自主探索分流。direct_plus 对部分复合请求额外判断。详见[路由决策与 A/B 回放](docs/DIRECT_FIRST_ARCHITECTURE.md)。
 
-A/B 评测可分别比较新增输入、缓存命中、缓存写入和模型输出。长附件生成讲稿时，Native 可先列大纲再分章写作，Pi 会缩短历史工具参数。Agent 设置中可填写 Pi 四类单价与单次费用上限。
+A/B 评测可分别比较新增输入、缓存命中、缓存写入和模型输出。长附件生成讲稿时，Native 先分段通读提取要点、再列大纲分章写作，交付前复查引文与数量（通读会增加模型调用次数和耗时），Pi 会缩短历史工具参数。Agent 设置中可填写 Pi 四类单价与单次费用上限。
 
 模型设置中的「高级调度与熔断参数」可配置任务和网关超时，按秒保存到当前浏览器。已有环境变量优先。详见[执行架构与长文档断点](docs/DIRECT_FIRST_ARCHITECTURE.md)。
 
@@ -68,6 +68,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
 - 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：支持从模型、思考强度、技能指令、DAG、系统提示词、完整组合或会议视角中选择对比维度，为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
 - Thinking 策略直接复用系统规范，输出区通过 `ExperimentCard.tsx`（内置复用统一 `A2UIRichMessageBody` 内联图表/看板渲染器，与主对话及桌面浮窗保持一致）支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本，并可通过 `AdoptedBanner.tsx` 记录采纳结果。
+- **断流续传**：某一侧与服务端的连接中断时，任务仍在服务端执行，页面改订阅任务事件补齐结果（`src/shared/compareRecovery.ts`，细节见[终止与并行](docs/DIRECT_FIRST_ARCHITECTURE.md#终止与并行前端--服务端)）。
 - **评测模型分析**（`server/judge.ts`、`src/components/compare/ExperimentCard.tsx`、`src/components/JudgeReportView.tsx`）：[设计与实施计划](docs/AB_EVALUATION.md)。默认并行推荐，双方完成后确认再评分；支持模板、暂缓、调整权重和换位复评。模板存放在浏览器 agentpod-evaluation-templates-v1，草稿和历史报告随实验保存。
   - **核实幻觉**：先做不依赖模型的机检（输出里的具体数字能否在 SQL/检索来源里找到出处；已载入数据却没取数就报数字会被标红），再由评测模型逐条核实关键断言（有证据 / 无出处 / 与日志相悖 / 无法核实）。
   - **旧实验的固定结构化指标**（`src/shared/judge.ts`，权重合计 100）：事实与数据可信度 35、过程证据支撑 25（两项合计 60）、完整度与洞察深度 15、任务契合度 10、结构与可读性 8、过程效率 7。总分与胜负由服务端按权重重算；无证据作答的一侧不会被判单独胜出。机检按“完整数字”核对输出中的数字是否出现在过程日志里（不会把 25 误认为出现在 2025 中）。**评测只针对被点击的那一轮**，不会把前几轮的输出与日志当作证据。
@@ -76,11 +77,12 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - 评测时两侧身份匿名，不含模型名。核实只对照过程日志里的内部证据，不联网查证外部事实。报告独立于 Taste，只有你点「填入偏好」才会预填下方的偏好选择。
 
 ### 7. 可执行 DAG 状态机与预算控制 (`server/dagEngine.ts`)
-- 内置 4 套开箱即用 DAG 工作流，支持在系统设置「工作流 DAG」页签或直接在对话中通过 `create_dag` / `update_dag` 工具创建、修改与持久化：
+- 内置的 DAG 工作流开箱即用（另有会议纪要、长文档精读两套专用流程，见下文），支持在系统设置「工作流 DAG」页签或直接在对话中通过 `create_dag` / `update_dag` 工具创建、修改与持久化：
   1. **先规划大纲与字数区间 · 分步写作状态机**：`Planner 规划大纲与字数区间 → SectionWriter 分节生成 → BudgetTracker 确定性统计中英混合有效字数并动态重算后续节配额 → Reviewer 强模型统稿去重与收口`
   2. **多源联网调研与交叉核验工作流**：`Planner → Researcher (Tavily) → Verifier (强模型核验冲突) → Synthesizer`
   3. **多表指标诊断与数据故事流水线**：`Planner → Researcher (SQL) → BudgetTracker (完备性校验) → Reviewer`
   4. **方案起草 → 红蓝对抗批判 → 终审修订 DAG**：`Planner → SectionWriter → Verifier (红军挑刺) → Reviewer (蓝军加固)`
+  5. **原文写作（通读·审核）**：`全文通读 → 分段要点 → 逻辑关系 → 大纲（审核）→ 分章（审核）`。附件超过 1.4 万字符且要求交付讲稿、报告时自动匹配，每个节点可单独设模型档位、思考强度和是否审核。详见 [原文写作 DAG](docs/DIRECT_FIRST_ARCHITECTURE.md#原文写作-dag通读与两道审核)。
 
 ### 8. 技能中心、工具定制与防重治理 (`server/skills.ts`, `server/governance.ts`)
 - **Tool 与 Skill 持久化定制**：所有内置与自定义 Tools、Skills 及 DAG 均可在设置中心或对话中修改更新，并持久化到本地 JSON 覆盖层（内置项支持一键还原默认）。支持从 `skills.sh` 解析导入开源技能，以及由强模型自主编写并试跑测试用例。
@@ -151,7 +153,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员 `WorldPolicy` 策略收窄、每会话 `ReferenceLedger` 约束、`emit_report_ui` 可视化报告，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。只读调用共享重试预算，连接测试分开显示连通、工具验证和能力可用；`GET /api/world/call-metrics` 返回脱敏的首次/最终成功率、拒绝、空集、超时、P95 和样本量。每个业务域同一时刻只绑定一个外部来源（没有“对照源”这种例外），多个连接可以配在清单里、已连接的才算绑定，部署阶段用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [`docs/WORLD_ADAPTER.md`](docs/WORLD_ADAPTER.md) §9.1。
 
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
-- **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或会话抽取（`POST /api/cognition/memories/extract`）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。会话抽取接口返回 `outcome`：`saved` / `nothing_to_save`（模型判断没什么可记）/ `parse_failed`（模型输出为空或无法解析，界面提示「提炼失败，请重试」，不再冒充「没什么可记」）。「请记住…」「以后按…」这类请求由路由层确定性升到 Native，避免 Direct 只口头答应却没保存。
+- **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或对话中识别后一键保存（`POST /api/cognition/memories/detect` 只识别不写库，`POST /api/cognition/memories/commit` 保存用户确认的内容）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。每条回答完成后，界面用轻量模型在后台判断这一轮有没有值得长期记的内容（每轮多一次轻量模型调用）：有才在回答下方显示大脑图标，悬停可看要记的内容，点击保存。识别接口返回 `outcome`：`found` / `nothing_to_save` / `parse_failed`（模型输出为空或无法解析，服务端自动重试一次）。「请记住…」「以后按…」这类请求由路由层确定性升到 Native，避免 Direct 只口头答应却没保存。
 - **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与词典 > 人设与准则」人工批准后生效。
 - **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，支持从 A/B 对比偏好自动提炼规则（提示词带上已启用规范、要求只提炼新偏好；落库前再与已启用规范做字符二元组相似度去重，近乎复述的不新增，接口返回 `skipped`），并注入 DAG 终审节点与 G-UI 桌面设计器质检闭环。稳定提示头最多带 8 条 Taste 规范，超过时手写 / 内置规范优先于 A/B 自动提炼的，同一维度最多 3 条，剩余名额再按权重补满（避免自动提炼的同类规则把内置规范挤出头部）；终审质检仍用全部已启用规范；设置页「输出品味」会标出哪些已生效的规范没进头部。
 
@@ -342,6 +344,8 @@ npm run start    # 生产模式运行 server.ts
 │       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型 / 路由与执行 / 记忆与词典）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
 │       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析列表：按业务域搜索，默认只展示已验证可用项
 │       ├── WorkflowTemplatePanel.tsx    # 资产中心的可审核工作流：提取候选、试跑、发布、派生和运行
+│       ├── ReplyActions.tsx             # 回答下方的大脑（记忆）与灯泡（推荐追问）
+│       ├── useReplyMemory.ts            # 回答完成后识别记忆与保存
 │       ├── CognitionSettingsPanel.tsx   # 业务记忆 / 人设与准则 / 输出品味管理面板
 │       ├── GlossaryPanel.tsx            # 会议转写词典与客户词表管理面板
 │       ├── WorldSettingsPanel.tsx       # 外部世界与业务域管理面板（统一探测接入、按域组织、折叠能力开关与高级诊断）

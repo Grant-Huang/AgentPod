@@ -10,13 +10,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CornerDownLeft,
   ExternalLink,
   FileSpreadsheet,
   FileText,
   Globe,
   Layers,
-  Lightbulb,
   Loader2,
   PenLine,
   Pencil,
@@ -34,6 +32,8 @@ import { historySessions, wantsDesktop } from './shared/desktopHistory';
 import { LayoutPreview } from './components/LayoutPreview';
 import { CollectComponents, DraftList, useComponentDraft } from './components/ComponentDraft';
 import { A2UIRichMessageBody } from './components/A2UISurfaceRenderer';
+import { ReplyActions } from './components/ReplyActions';
+import { useReplyMemory } from './components/useReplyMemory';
 import { ArtifactCard } from './components/ArtifactCard';
 import { ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { SidebarResizer } from './components/SidebarResizer';
@@ -77,6 +77,7 @@ import {
   settledPatch,
   type TaskProbe,
 } from './shared/taskRecovery';
+import { recoverCompareTask } from './shared/compareRecovery';
 import {
   getDesktopTabKey,
   type DesktopDesignConfig,
@@ -482,140 +483,30 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
   );
 }
 
-function SuggestionDropdownButton({
-  suggestions,
-  disabled,
-  onSelect,
-}: {
-  suggestions: string[];
-  disabled: boolean;
-  onSelect: (suggestion: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
-  if (suggestions.length === 0) return null;
-
-  return (
-    <div ref={wrapRef} className="relative inline-block">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-        title="查看推荐追问建议"
-        aria-label="推荐追问建议"
-        aria-expanded={open}
-        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs transition-colors disabled:opacity-50 ${
-          open
-            ? 'border-blue-300 bg-blue-50/70 text-blue-700'
-            : 'border-slate-200 bg-white text-slate-500 hover:text-slate-900 hover:bg-slate-50'
-        }`}
-      >
-        <Lightbulb className="w-3.5 h-3.5" strokeWidth={1.5} />
-        <ChevronDown
-          className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`}
-          strokeWidth={1.5}
-        />
-      </button>
-
-      {open && (
-        <div className="absolute left-0 bottom-full mb-1.5 z-30 w-[min(380px,82vw)] rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 space-y-1">
-          <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
-            推荐下一步追问
-          </div>
-          {suggestions.map((sug, idx) => (
-            <button
-              key={idx}
-              type="button"
-              disabled={disabled}
-              onClick={() => {
-                setOpen(false);
-                onSelect(sug);
-              }}
-              className="w-full group flex items-start justify-between gap-2.5 text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/70 text-xs text-slate-700 hover:text-slate-900 transition-colors"
-            >
-              <span className="leading-relaxed">{sug}</span>
-              <CornerDownLeft
-                className="w-3.5 h-3.5 text-slate-300 group-hover:text-blue-600 shrink-0 mt-0.5"
-                strokeWidth={1.5}
-              />
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function AssistantMessageView({
   message,
   fontSize,
   isStreaming,
   fallbackModelId,
-  previousUserPrompt,
   onDrillDown,
   onOpenSkillsSettings,
   onOpenDagSettings,
   onOpenCognitionSettings,
-  onExtractMemory,
+  onSaveMemory,
   onTaskAction,
 }: {
   message: ChatMessage;
   fontSize: ChatFontSize;
   isStreaming: boolean;
   fallbackModelId: string;
-  previousUserPrompt?: string;
   onTaskAction?: (message: ChatMessage, action: 'cancel' | 'approve' | 'reject' | 'retry') => void;
   onDrillDown: (prompt: string) => void;
   onOpenSkillsSettings: () => void;
   onOpenDagSettings: () => void;
   onOpenCognitionSettings: () => void;
-  onExtractMemory?: (
-    userPrompt: string,
-    assistantReply: string
-  ) => Promise<{ createdCount: number; disputedCount: number; skippedCount: number; message: string }>;
+  /** 保存本条回答识别出的记忆；对照实验里不提供 */
+  onSaveMemory?: (message: ChatMessage) => Promise<void>;
 }) {
-  const [extractingMemory, setExtractingMemory] = useState(false);
-  const [extractResultText, setExtractResultText] = useState<string | null>(null);
-
-  const handleExtractClick = async () => {
-    if (!onExtractMemory || !previousUserPrompt || !message.content || extractingMemory) return;
-    setExtractingMemory(true);
-    setExtractResultText(null);
-    try {
-      const res = await onExtractMemory(previousUserPrompt, message.content);
-      setExtractResultText(res.message);
-    } catch (err) {
-      setExtractResultText(err instanceof Error ? err.message : '提炼记忆失败');
-    } finally {
-      setExtractingMemory(false);
-    }
-  };
-
-  const canExtract =
-    !message.isStreaming &&
-    Boolean(message.content.trim()) &&
-    Boolean(previousUserPrompt?.trim()) &&
-    Boolean(onExtractMemory);
-
   return (
     <div>
       <TraceAccordion message={message} />
@@ -839,42 +730,15 @@ function AssistantMessageView({
         </div>
       )}
 
-      {!message.isStreaming &&
-        ((message.suggestions && message.suggestions.length > 0) || canExtract) && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {message.suggestions && message.suggestions.length > 0 && (
-              <SuggestionDropdownButton
-                suggestions={message.suggestions}
-                disabled={isStreaming}
-                onSelect={onDrillDown}
-              />
-            )}
-            {canExtract && (
-              <button
-                type="button"
-                disabled={extractingMemory || isStreaming}
-                onClick={handleExtractClick}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-teal-300 hover:text-teal-700 hover:bg-teal-50/40 transition-colors disabled:opacity-50"
-              >
-                {extractingMemory ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600" strokeWidth={1.5} />
-                ) : (
-                  <Brain className="w-3.5 h-3.5 text-teal-600" strokeWidth={1.5} />
-                )}
-                <span>{extractingMemory ? '正在提炼...' : '提炼记忆'}</span>
-              </button>
-            )}
-            {extractResultText && (
-              <button
-                type="button"
-                onClick={onOpenCognitionSettings}
-                className="text-xs text-teal-700 hover:underline"
-              >
-                {extractResultText}
-              </button>
-            )}
-          </div>
-        )}
+      {!message.isStreaming && (
+        <ReplyActions
+          message={message}
+          disabled={isStreaming}
+          onSelectSuggestion={onDrillDown}
+          onSaveMemory={onSaveMemory}
+          onOpenMemoryCenter={onOpenCognitionSettings}
+        />
+      )}
     </div>
   );
 }
@@ -1441,54 +1305,12 @@ export default function App() {
     setSettingsModalOpen(true);
   }, []);
 
-  const handleExtractMemoryFromTurn = useCallback(
-    async (userPrompt: string, assistantReply: string) => {
-      const res = await fetch('/api/cognition/memories/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userPrompt,
-          assistantReply,
-          workbookName: workbook?.fileName,
-          settings,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '记忆提炼失败');
-      }
-      if (data.snapshot && Array.isArray(data.snapshot.memories)) {
-        setCognition(data.snapshot as CognitionSnapshotView);
-      } else {
-        await refreshCognition();
-      }
-      const results = Array.isArray(data.results)
-        ? (data.results as Array<{ action: 'created' | 'updated' | 'disputed' }>)
-        : [];
-      const createdCount = results.filter((r) => r.action === 'created').length;
-      const updatedCount = results.filter((r) => r.action === 'updated').length;
-      const disputedCount = results.filter((r) => r.action === 'disputed').length;
-      const parts: string[] = [];
-      if (createdCount > 0) parts.push(`已沉淀 ${createdCount} 条`);
-      if (updatedCount > 0) parts.push(`已合并去重 ${updatedCount} 条`);
-      if (disputedCount > 0) parts.push(`${disputedCount} 条冲突待裁决`);
-      if (parts.length === 0) {
-        // 轻量模型偶发空 / 坏输出：这是提炼失败，不是「没什么可记」，要提示重试
-        parts.push(
-          data.outcome === 'parse_failed'
-            ? '提炼失败：模型输出无法解析，请重试'
-            : '暂无需要长期保存的新事实'
-        );
-      }
-      return {
-        createdCount,
-        disputedCount,
-        skippedCount: updatedCount,
-        message: `${parts.join(' · ')}（查看中心）`,
-      };
-    },
-    [workbook?.fileName, settings, refreshCognition]
-  );
+  const saveMemoryFromMessage = useReplyMemory({
+    sessions,
+    setSessions,
+    settings,
+    onSnapshot: setCognition,
+  });
 
   const handleChangeConflictPolicy = useCallback(async (policy: ConflictPolicy) => {
     setConflictPolicy(policy);
@@ -2576,6 +2398,92 @@ export default function App() {
     );
   };
 
+  /** 一侧事件流的接收状态：断流恢复据此知道任务标识、状态和任务开始前的消息 */
+  type SideTracker = {
+    /** 任务事件只出现在 Direct 阶段的 done 之后，preTask 只累积 done（含）之前的事件 */
+    preTask: ChatMessage;
+    replyText: string;
+    directDone: boolean;
+    taskDoneSeen: boolean;
+    taskStartMs: number;
+    taskId?: string;
+    taskState?: string;
+  };
+  const newSideTracker = (preTask: ChatMessage): SideTracker => ({
+    preTask,
+    replyText: '',
+    directDone: false,
+    taskDoneSeen: false,
+    taskStartMs: 0,
+  });
+
+  /** 把一个事件应用到一侧消息（首次接收与断线回放共用） */
+  const applySideEvent = (sessionId: string, expId: string, side: 'a' | 'b', t0: number, event: StreamEvent) => {
+    const elapsed = Math.round(performance.now() - t0);
+    const isFirstVisibleDelta = event.type === 'text_delta' && event.delta.trim().length > 0;
+    updateExperimentSide(sessionId, expId, side, (m) => {
+      const reduced = reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition);
+      return {
+        msg:
+          isFirstVisibleDelta && reduced.firstOutputMs === undefined
+            ? { ...reduced, firstOutputMs: elapsed }
+            : reduced,
+        durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
+      };
+    });
+  };
+
+  /** 浏览器到服务端的流断了，但任务仍在服务端执行：订阅任务事件流补齐这一侧的结果 */
+  const recoverExperimentSide = async (
+    sessionId: string,
+    expId: string,
+    side: 'a' | 'b',
+    t0: number,
+    signal: AbortSignal,
+    track: SideTracker
+  ) => {
+    const id = track.taskId!;
+    updateExperimentSide(sessionId, expId, side, (m) => ({ msg: { ...m, isStreaming: true, liveStatus: RECONNECTING_STATUS } }));
+    const result = await recoverCompareTask({
+      probe: () => probeTask(id),
+      open: async (after) => {
+        const res = await fetch(`/api/tasks/${id}/stream?after=${after}`, { signal });
+        if (!res.ok || !res.body) throw new Error(`任务订阅失败 (${res.status})`);
+        return res.body.getReader();
+      },
+      sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+      reset: () => {
+        track.replyText = '';
+        updateExperimentSide(sessionId, expId, side, (m) => ({
+          msg: { ...track.preTask, isStreaming: true, liveStatus: RECONNECTED_STATUS, firstOutputMs: m.firstOutputMs, routeTraceId: m.routeTraceId },
+        }));
+      },
+      onEvent: (event) => {
+        if (event.type === 'text_delta') track.replyText += event.delta;
+        // 原连接已记过任务用量时不重复记
+        if (event.type === 'done' && event.usage && !track.taskDoneSeen) {
+          recordUsageIntoStats(sessionId, event.usage, event.usageBreakdown);
+        }
+        applySideEvent(sessionId, expId, side, t0, event);
+      },
+    });
+    updateExperimentSide(sessionId, expId, side, (m) => {
+      if (result.kind === 'missing') return { msg: { ...m, ...lostTaskPatch(m) } };
+      if (result.kind === 'unreachable') return { msg: { ...m, ...interruptedPatch(m) } };
+      const { task, truncated } = result;
+      // 早期事件被裁掉时，正文以任务记录里归并好的输出为准
+      const text = task.outputs.map((p) => (p.kind === 'text' ? p.text : '')).join('');
+      const base = truncated && text ? { ...m, content: text } : m;
+      return {
+        msg: { ...base, ...settledPatch(base, task) },
+        // 耗时按服务端任务起止计算，不把断线重连的等待算进去
+        durationMs: task.createdAt && task.updatedAt
+          ? Math.min(Math.round(performance.now() - t0), track.taskStartMs + Date.parse(task.updatedAt) - Date.parse(task.createdAt))
+          : undefined,
+      };
+    });
+  };
+
   /** 读完一侧的事件流（聊天流或任务续传流），边读边写回实验卡；返回回答正文 */
   const consumeSideStream = async (
     res: Response,
@@ -2583,7 +2491,8 @@ export default function App() {
     expId: string,
     side: 'a' | 'b',
     t0: number,
-    createdTaskIds: string[]
+    createdTaskIds: string[],
+    track: SideTracker
   ): Promise<string> => {
     if (!res.ok || !res.body) {
       const errData = await res.json().catch(() => ({}));
@@ -2591,12 +2500,12 @@ export default function App() {
     }
     const routeTraceId = res.headers.get('x-trace-id');
     if (routeTraceId) updateExperimentSide(sessionId, expId, side, (m) => ({ msg: { ...m, routeTraceId } }));
-    let replyText = '';
     const reader = res.body.getReader();
     const decoder = new TextDecoder('utf-8');
     let buffer = '';
     while (true) {
-      const { done, value } = await reader.read();
+      // 服务端有心跳：长时间收不到任何字节就是连接已死
+      const { done, value } = await readWithIdleTimeout(reader, SSE_IDLE_LIMIT_MS);
       if (done) break;
       buffer += decoder.decode(value, { stream: true });
       const frames = buffer.split('\n\n');
@@ -2610,24 +2519,24 @@ export default function App() {
         } catch {
           continue;
         }
-        if (event.type === 'task_created') createdTaskIds.push(event.task.taskId);
-        if (event.type === 'text_delta') replyText += event.delta;
-        if (event.type === 'done' && event.usage) recordUsageIntoStats(sessionId, event.usage, event.usageBreakdown);
-        const elapsed = Math.round(performance.now() - t0);
-        const isFirstVisibleDelta = event.type === 'text_delta' && event.delta.trim().length > 0;
-        updateExperimentSide(sessionId, expId, side, (m) => {
-          const reduced = reduceMessageWithStreamEvent(m, event, refreshSkills, refreshDags, refreshCognition);
-          return {
-            msg:
-              isFirstVisibleDelta && reduced.firstOutputMs === undefined
-                ? { ...reduced, firstOutputMs: elapsed }
-                : reduced,
-            durationMs: event.type === 'done' || event.type === 'error' ? elapsed : undefined,
-          };
-        });
+        if (event.type === 'task_created') {
+          createdTaskIds.push(event.task.taskId);
+          track.taskId = event.task.taskId;
+          track.taskState = event.task.state;
+          track.taskStartMs = Math.round(performance.now() - t0);
+        }
+        if (event.type === 'task_update') track.taskState = event.state;
+        if (event.type === 'text_delta') track.replyText += event.delta;
+        if (event.type === 'done' && event.usage) {
+          recordUsageIntoStats(sessionId, event.usage, event.usageBreakdown);
+          if (track.directDone) track.taskDoneSeen = true;
+        }
+        if (!track.directDone) track.preTask = reduceMessageWithStreamEvent(track.preTask, event, () => {}, () => {}, () => {});
+        if (event.type === 'done') track.directDone = true;
+        applySideEvent(sessionId, expId, side, t0, event);
       }
     }
-    return replyText;
+    return track.replyText;
   };
 
   /** 流结束、被用户停止或出错时给一侧收口 */
@@ -2669,7 +2578,7 @@ export default function App() {
     ]
       .filter(Boolean)
       .join('\n\n');
-    let replyText = '';
+    const track = newSideTracker(side === 'a' ? experiment.responseA : experiment.responseB);
     // 串行时轮到这一侧才开始计时：耗时不含等待另一侧的时间
     updateExperimentSide(session.id, experiment.id, side, (m) => ({ msg: { ...m, liveStatus: undefined } }));
     const t0 = performance.now();
@@ -2694,12 +2603,21 @@ export default function App() {
           shareToolResults: experiment.run?.shareToolResults,
         }),
       });
-      replyText = await consumeSideStream(res, session.id, experiment.id, side, t0, createdTaskIds);
+      await consumeSideStream(res, session.id, experiment.id, side, t0, createdTaskIds, track);
+      // 连接被正常关闭但任务还没结束（中间代理提前收尾），同样要补齐
+      if (!signal.aborted && track.taskId && (track.taskState === 'queued' || track.taskState === 'running')) {
+        await recoverExperimentSide(session.id, experiment.id, side, t0, signal, track);
+      }
       settleExperimentSide(session.id, experiment.id, side, t0, signal);
     } catch (err) {
-      settleExperimentSide(session.id, experiment.id, side, t0, signal, err);
+      if (track.taskId && !signal.aborted) {
+        await recoverExperimentSide(session.id, experiment.id, side, t0, signal, track);
+        settleExperimentSide(session.id, experiment.id, side, t0, signal);
+      } else {
+        settleExperimentSide(session.id, experiment.id, side, t0, signal, err);
+      }
     }
-    return replyText;
+    return track.replyText;
   };
 
   /**
@@ -2774,7 +2692,7 @@ export default function App() {
         await runExperimentSide(session, exp, side, controller.signal, createdTaskIds);
       } else {
         const res = await fetch(`/api/tasks/${prev.taskId}/stream?after=${after}`, { signal: controller.signal });
-        await consumeSideStream(res, sessionId, expId, side, t0, createdTaskIds);
+        await consumeSideStream(res, sessionId, expId, side, t0, createdTaskIds, newSideTracker(cleared));
         settleExperimentSide(sessionId, expId, side, t0, controller.signal);
       }
     } catch (err) {
@@ -4359,7 +4277,8 @@ export default function App() {
         <div
           ref={scrollContainerRef}
           className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6"
-          style={{ paddingBottom: `${composerSpacerHeight}px` }}
+          // scrollPaddingBottom：scrollIntoView 要把底部浮动输入框占的高度算作不可见
+          style={{ paddingBottom: `${composerSpacerHeight}px`, scrollPaddingBottom: `${composerSpacerHeight}px` }}
         >
           <div
             className={`mx-auto space-y-6 ${
@@ -4551,13 +4470,7 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              messages.map((msg, msgIdx) => {
-                const previousUserPrompt =
-                  msg.role === 'assistant'
-                    ? [...messages.slice(0, msgIdx)]
-                        .reverse()
-                        .find((prev) => prev.role === 'user')?.content
-                    : undefined;
+              messages.map((msg) => {
                 return (
                   <div key={msg.id} className="space-y-2">
                     {msg.role === 'user' ? (
@@ -4597,12 +4510,11 @@ export default function App() {
                           fontSize={chatFontSize}
                           isStreaming={isStreaming}
                           fallbackModelId={settings.lightweight.modelId}
-                          previousUserPrompt={previousUserPrompt}
                           onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
                           onOpenSkillsSettings={() => openUnifiedSettings('skills')}
                           onOpenDagSettings={() => openUnifiedSettings('dag')}
                           onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
-                          onExtractMemory={handleExtractMemoryFromTurn}
+                          onSaveMemory={saveMemoryFromMessage}
                           onTaskAction={(m, action) => handleTaskAction(activeSession.id, m, action)}
                         />
                         {!msg.isStreaming && msg.surfaces?.some(s=>s.components.length) && <CollectComponents messages={messages} sessionId={activeSession.id} messageId={msg.id} workbookId={activeSession.workbook?.workbookId} desktops={desktops}/>}

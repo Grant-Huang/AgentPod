@@ -1,0 +1,157 @@
+/**
+ * 基于附件写作时的“忠于原文”：写作规则、原文分段，以及交付前的确定性检查。
+ * 检查只覆盖能机械判定的问题（引文、数量、提问轮次）；意思是否写反，代码查不出来。
+ */
+import type { UploadedDocumentContext } from '../../src/shared/types.ts';
+
+/** 技能指令与各写作路径共用的一份规则 */
+export const SOURCE_FIDELITY_RULES = [
+  '基于附件写作时：',
+  '1. 动笔前读完全文；没读完就在文首写明读了哪些部分。',
+  '2. 引号「」“”内的话必须是原文原句；做不到就改成转述，不加引号。',
+  '3. 保留限定词和例外（可能、未必、不能直接解释为……）。',
+  '4. 同一问题前后说法不同时，以后面的为准，并说明变化。',
+  '5. 写了“N 种”就列全 N 项；节选时写明“共 N 种，此处列 M 种”。',
+  '6. 用户在原文中追问过的问题，每个都要有对应章节。',
+  '7. 自己归纳的建议标明“本文建议”，不要当成原文结论。',
+].join('\n');
+
+/** 通读时每段的字符数与最多段数：超出部分不读，并在交付说明里写明 */
+export const READ_BLOCK_CHARS = 8000;
+export const MAX_READ_BLOCKS = 24;
+
+export type ReadBlock = { doc: number; start: number; end: number; text: string };
+
+/** 按行把资料切成不超过 READ_BLOCK_CHARS 的段，行号从 1 开始 */
+export function readBlocks(docs: UploadedDocumentContext[]): ReadBlock[] {
+  const blocks: ReadBlock[] = [];
+  docs.forEach((d, i) => {
+    let lines: string[] = [];
+    let size = 0;
+    let start = 1;
+    const flush = (end: number) => {
+      if (lines.join('').trim()) blocks.push({ doc: i + 1, start, end, text: lines.join('\n') });
+      lines = [];
+      size = 0;
+      start = end + 1;
+    };
+    d.fullText.split('\n').forEach((line, n) => {
+      // 单行超长时切成几段分别读，不丢内容（同一行号会出现在多段里）
+      for (let at = 0; at === 0 || at < line.length; at += READ_BLOCK_CHARS) {
+        const part = line.slice(at, at + READ_BLOCK_CHARS);
+        if (size + part.length > READ_BLOCK_CHARS && lines.length) {
+          flush(n);
+          // 切在行中间时，下一段仍从这一行开始
+          if (at) start = n + 1;
+        }
+        lines.push(part);
+        size += part.length + 1;
+      }
+    });
+    flush(d.fullText.split('\n').length);
+  });
+  return blocks;
+}
+
+/** 比较引文时忽略空白、Markdown 记号、HTML 实体和中英标点差异 */
+export const normalizeQuote = (s: string) =>
+  s
+    .replace(/&(?:lt|gt|amp|quot|nbsp|#39);/g, '')
+    .replace(/[\s*_`#>|“”‘’「」『』"'，,。.；;：:！!？?、（）()…—-]/g, '')
+    .toLowerCase();
+
+const QUOTE = /“([^”\n]{1,300})”|「([^」\n]{1,300})」/g;
+/** 短于这个长度的引号多是术语或强调，不当引文核对 */
+const MIN_QUOTE = 12;
+
+export function unverifiedQuotes(output: string, docs: UploadedDocumentContext[]) {
+  if (!docs.length) return [];
+  const source = docs.map((d) => normalizeQuote(d.fullText)).join('\n');
+  const missing = new Set<string>();
+  for (const m of output.matchAll(QUOTE)) {
+    const quote = (m[1] ?? m[2]).trim();
+    const key = normalizeQuote(quote);
+    if (key.length >= MIN_QUOTE && !source.includes(key)) missing.add(quote);
+  }
+  return [...missing];
+}
+
+const DIGITS = '一二三四五六七八九';
+function toNumber(s: string) {
+  if (/^\d+$/.test(s)) return Number(s);
+  const [head, tail] = s.split('十');
+  const digit = (c: string) => (c === '两' ? 2 : DIGITS.indexOf(c) + 1);
+  if (tail === undefined) return digit(head);
+  return (head ? digit(head) : 1) * 10 + (tail ? digit(tail) : 0);
+}
+// 只认明显在“预告清单”的说法，避免把“第一年有三个方向”之类的叙述当成承诺
+const PROMISE = /(?:以下|下面|如下|分为|分成|包括|归纳为|共有|共)[^。\n]{0,12}?(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])\s*(?:大类|种|类|层|项|步|条|个)|(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?)\s*(?:种|类|大类)/;
+const ITEM = /^\s*(?:[-*+]|\d+[.、)])\s+/;
+
+/** 预告了 N 项、紧接着的清单或表格却不是 N 项。“节选”写法（此处列 M 种）不算 */
+export function countMismatches(markdown: string) {
+  const lines = markdown.split('\n');
+  const found: string[] = [];
+  lines.forEach((line, i) => {
+    if (ITEM.test(line) || line.trim().startsWith('|') || /此处|节选|仅列|部分/.test(line)) return;
+    const m = PROMISE.exec(line);
+    if (!m) return;
+    let j = i + 1;
+    while (j < lines.length && !lines[j].trim()) j++;
+    const table = lines[j]?.trim().startsWith('|') ?? false;
+    let items = 0;
+    for (; j < lines.length; j++) {
+      const row = lines[j];
+      if (table) {
+        if (!row.trim().startsWith('|')) break;
+        items++;
+      } else if (ITEM.test(row) && !/^\s{2,}/.test(row)) items++;
+      else if (row.trim() && !/^\s{2,}/.test(row)) break;
+    }
+    if (table) items -= 2; // 表头与分隔行
+    const promised = toNumber(m[1] ?? m[2]);
+    if (items >= 2 && items !== promised) found.push('“' + line.trim().slice(0, 40) + '”实际列了 ' + items + ' 项');
+  });
+  return found;
+}
+
+/** 对话导出类资料里的每一轮提问（ChatGPT Exporter 的 “## Prompt:” 段） */
+export function promptRounds(docs: UploadedDocumentContext[]) {
+  return docs.flatMap((d, i) => {
+    const lines = d.fullText.split('\n');
+    const starts = lines.flatMap((l, n) => (/^## Prompt:\s*$/.test(l) ? [n + 1] : []));
+    return starts.map((start, k) => ({
+      doc: i + 1,
+      start,
+      end: (starts[k + 1] ?? lines.length + 1) - 1,
+      question: lines.slice(start, start + 4).find((l) => l.trim())?.trim().slice(0, 60) ?? '',
+    }));
+  });
+}
+
+/** 把网页成品转成接近 Markdown 的纯文本，便于用同一套规则检查 */
+export function htmlToText(html: string) {
+  return html
+    .replace(/<!--[\s\S]*?-->|<(script|style|head|template|svg)\b[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<li\b[^>]*>/gi, '\n- ')
+    // 第一行之后补一行分隔线，和 Markdown 表格的行数口径一致
+    .replace(/<table\b[^>]*>([\s\S]*?)<\/table>/gi, (_, body: string) =>
+      '\n' + body.split(/<\/tr>/i).filter((r) => /<t[dh]\b/i.test(r))
+        .map((r, i) => '| ' + r.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim() + (i ? '' : '\n|---|')).join('\n') + '\n')
+    .replace(/<\/(p|h[1-6]|div|section|ul|ol|blockquote|aside)>|<br\s*\/?>/gi, '\n\n')
+    .replace(/<[^>]*>/g, '');
+}
+
+/** 把检查结果写成给模型或用户看的一段话；没有问题时为空串 */
+export function fidelityReport(content: string, docs: UploadedDocumentContext[]) {
+  if (!docs.length) return '';
+  const output = /<(html|body)\b/i.test(content) ? htmlToText(content) : content;
+  const quotes = unverifiedQuotes(output, docs);
+  const counts = countMismatches(output);
+  return [
+    quotes.length ? '原文中找不到这些引文：' + quotes.slice(0, 5).map((q) => '“' + q.slice(0, 40) + '”').join('、') : '',
+    counts.length ? '数量不一致：' + counts.slice(0, 5).join('；') : '',
+  ]
+    .filter(Boolean)
+    .join('。');
+}

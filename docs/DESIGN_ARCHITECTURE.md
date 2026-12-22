@@ -207,7 +207,10 @@ flowchart LR
 - **重点强化的内置技能**：
   - *多格式文档深度解析与交叉问答*：覆盖 TXT / Markdown / DOCX / PDF / JSON（另支持 PPTX、CSV、HTML）。**按格式给出定位规则**——PDF 用 `第N页`，DOCX / Markdown 用标题，TXT 摘录原文短句，JSON 用 JSONPath（如 `$.orders[2].amount`），且只能引用解析文本里真实存在的锚点、不得编造页码行号；注入的是片段或已截断时必须限定结论范围，JSON 统计类结论只在整份已注入时给确定数字；输出 `[一致]/[差异]/[待补充]` 对比矩阵（比较前先统一单位与口径），并主动结合 `mermaid` / `chart` / `insight` 丰富呈现；
   - *Markdown 与交互式 HTML 生成器*：要求 `.md` 包含元信息、对比表与检查清单，内容涉及流程/架构时才配 Mermaid 图（不强求）；要求 `.html` 零外部死链、含真实可点交互控件驱动动态图表与导出按钮，严禁 `TODO` 占位符。
+  - 上面两项共用一组“忠于原文”规则（`server/exec/sourceFidelity.ts` 的 `SOURCE_FIDELITY_RULES`）：引文须为原句、保留限定词、以后文修正为准、清单列全、自己的建议单独标明。
 - **动态扩展与就地演化**：支持一键安装模板、解析 `skills.sh` 链接并编译为本地规约、在设置中用强模型生成并立即跑测试 Prompt，以及在普通对话里直接通过 `install_skill` / `update_skill` 创建和改写任意技能。
+
+原文写作类工作流（节点角色 `source_*`）是另一类：节点只配置模型档位、思考强度、审核与附加要求，执行在分章写作器里，按附件长度和交付意图匹配，见 [原文写作 DAG](DIRECT_FIRST_ARCHITECTURE.md#原文写作-dag通读与两道审核)。
 
 ### 5.3 DAG 状态机引擎（以长文预算写作为例）
 
@@ -291,8 +294,8 @@ Taste 与系统核心能力咬合运转：
 
 ### 7.4 落地现状与后续深化
 
-1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteProfile` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与认知」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及显式触发的会话记忆抽取（`POST /api/cognition/memories/extract`）；
-2. **后续深化方向**：对话结束自动异步提取候选记忆、更大规模记忆的语义向量召回与多用户作用域隔离。
+1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteProfile` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与认知」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及回答完成后的记忆识别与用户确认保存（`POST /api/cognition/memories/detect`、`POST /api/cognition/memories/commit`）；
+2. **后续深化方向**：更大规模记忆的语义向量召回与多用户作用域隔离。
 
 ---
 

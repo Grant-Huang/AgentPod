@@ -524,6 +524,16 @@ export interface TasteFeedbackRecord {
   createdAt: string;
 }
 
+/** 从一轮对话里识别出、尚未写入的记忆候选：界面先展示给用户，点击后原样保存 */
+export interface MemoryCandidate {
+  key: string;
+  content: string;
+  category: MemoryCategory;
+  scope: MemoryScope;
+  /** scope 为 workbook 时固定识别当时的工作簿名，避免用户切换工作簿后记错归属 */
+  scopeRef?: string;
+}
+
 export interface CognitionSnapshot {
   memories: MemoryEntry[];
   soul: SoulCharter;
@@ -553,7 +563,13 @@ export type DagNodeRole =
   /** 服务端注册的脚本节点：不调用模型，由白名单里的确定性代码执行（见 server/dagScripts.ts） */
   | 'script'
   /** 并发 map 节点：对前置脚本节点产出的条目逐条调用模型，有限并发，结果按原顺序汇总 */
-  | 'map';
+  | 'map'
+  /** 以下五种组成“原文写作”流水线（server/exec/sourceDag.ts）：节点只配置模型、思考、审核与附加要求 */
+  | 'source_gist'
+  | 'source_cards'
+  | 'source_relations'
+  | 'source_outline'
+  | 'source_sections';
 
 export interface DagNodeSpec {
   id: string;
@@ -573,6 +589,10 @@ export interface DagNodeSpec {
   mapOver?: string;
   /** role='map'：并发数，默认 3，范围 1～6 */
   concurrency?: number;
+  /** 本节点的思考强度；缺省沿用模型位的设置与档位默认值 */
+  thinking?: ThinkingSetting;
+  /** 节点产出后审核，不通过按意见返工一次。仅 source_outline 与 source_sections 支持 */
+  review?: { tier: 'lightweight' | 'escalation'; thinking?: ThinkingSetting };
 }
 
 /** 运行参数的一个可选值；keywords 命中提问就选它，没命中走默认值 */
@@ -1075,6 +1095,10 @@ export interface ChatMessage {
   installedSkills?: SkillDefinition[];
   savedDags?: DagWorkflowDefinition[];
   savedMemories?: MemoryEntry[];
+  /** 本条回答里值得长期记的内容（未保存）；非空时回答下方出现大脑图标 */
+  memoryCandidates?: MemoryCandidate[];
+  /** 用户点击保存后的结果提示 */
+  memorySaveNote?: string;
   soulProposals?: SoulProposal[];
   cognitiveSummary?: {
     memoryCount: number;
