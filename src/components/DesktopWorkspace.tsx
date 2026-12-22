@@ -28,7 +28,7 @@ import {
   type OperationsDesktop,
 } from '../shared/desktopTypes';
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
-import type { ChatSession } from '../shared/types';
+import type { ChatSession, ChatMessage } from '../shared/types';
 import { DesktopCanvas } from './DesktopCanvas';
 import { describeMaturity } from '../shared/desktopEvidenceView';
 import { describeDesktopReconcile, formatCanvasContext, formatReadEvidenceExport, type DesktopReadRecord } from '../shared/desktopReadLog';
@@ -105,6 +105,7 @@ interface DesktopWorkspaceProps {
     canvasContext?: string,
   ) => Promise<void>;
   onStopDesktopChat: (session: ChatSession) => void;
+  onRetryDesktopTask: (session: ChatSession, message: ChatMessage) => void;
   onUploadDesktopDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDesktopDocument: (sessionId: string, docId: string) => void;
 }
@@ -152,6 +153,7 @@ export function DesktopWorkspace({
   onCreateDesktopSession,
   onSendDesktopChat,
   onStopDesktopChat,
+  onRetryDesktopTask,
   onUploadDesktopDocuments,
   onRemoveDesktopDocument,
 }: DesktopWorkspaceProps) {
@@ -761,6 +763,7 @@ export function DesktopWorkspace({
                     await onSendDesktopChat(d, s, prompt, context);
                   }}
                   onStopDesktopChat={onStopDesktopChat}
+                  onRetryDesktopTask={onRetryDesktopTask}
                   onUploadDocuments={onUploadDesktopDocuments}
                   onRemoveDocument={onRemoveDesktopDocument}
                   onStartDesignSession={onStartDesignSession}

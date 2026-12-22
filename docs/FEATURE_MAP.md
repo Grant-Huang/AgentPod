@@ -85,7 +85,7 @@
 
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
-| F-AB-01 | A/B 单变量对照、采纳、指标、分享（`ExperimentCard` 默认直连统一内联图表/看板渲染器 `A2UIRichMessageBody`） | `src/components/compare/`、`src/components/A2UISurfaceRenderer.tsx`、`server/compareGuard.ts`、`src/shared/experiment.ts`、`src/shared/metrics.ts` | `tests/compare-experiment.test.ts`、`tests/compare-render.test.ts`、`tests/compare-guard.test.ts`、`tests/compare-adopt.test.ts`、`tests/compare-metrics.test.ts`、`tests/compare-runmode.test.ts`、`tests/compare-share.test.ts`、`tests/compare-advice.test.ts` | A |
+| F-AB-01 | A/B 单变量对照、终止、单侧重试、采纳、指标、分享（`ExperimentCard` 默认直连统一内联图表/看板渲染器 `A2UIRichMessageBody`） | `src/components/compare/`、`src/components/A2UISurfaceRenderer.tsx`、`server/compareGuard.ts`、`src/shared/experiment.ts`、`src/shared/metrics.ts` | `tests/compare-experiment.test.ts`、`tests/compare-render.test.ts`、`tests/compare-guard.test.ts`、`tests/compare-adopt.test.ts`、`tests/compare-metrics.test.ts`、`tests/compare-runmode.test.ts`、`tests/compare-share.test.ts`、`tests/compare-advice.test.ts` | A |
 | F-AB-02 | 评测模型分析：机检幻觉、结构化指标、换位复评 | `server/judge.ts`、`src/shared/judge.ts` | `tests/ab-judge.test.ts`、`tests/ab-judge-swap.test.ts`、`tests/ab-judge-experiment.test.ts`、`tests/ab-judge-perspective.test.ts`、`tests/ab-judge-route.test.ts`、`tests/ab-switches.test.ts` | A；真实评测模型 C |
 
 ## 7. 会议纪要
@@ -170,7 +170,7 @@
 | F-DSK-04 | 对话先行：「可生成」卡片是唯一生成入口，文字「生成吧」不触发；输入框只有一个发送按钮 | `src/components/DesktopDesignOfferCard.tsx`、`src/shared/desktopConversation.ts` | `tests/desktop-conversation.test.ts`（卡片状态判定，含规格变化后卡片过期） | A；B（模型为脚本化） |
 | F-DSK-05 | 候选用版本号标识，固化时沿用候选编号 | `src/components/DesktopDesignRoundCard.tsx`、`src/shared/desktopTypes.ts` | `tests/desktops.test.ts` | A |
 | F-DSK-06 | 右侧桌面预览面板，支持全屏（页内覆盖层，iframe 不重挂载） | `src/components/DesktopDesignPreviewPanel.tsx` | — | B；非 Chromium、真实生成页面 C |
-| F-DSK-07 | 窄屏「对话 \| 预览」分段切换 | `src/components/DesktopDesignPreviewPanel.tsx`、`src/components/DesktopDesignSessionView.tsx` | — | B（仅 Chromium） |
+| F-DSK-07 | 窄屏「对话 \| 预览」分段切换；两栏收成单栏时停在预览（输入框有焦点时留在对话） | `src/components/DesktopDesignPreviewPanel.tsx`、`src/components/DesktopDesignSessionView.tsx` | — | B（仅 Chromium） |
 | F-DSK-08 | 输入法组合输入时 Enter 不误发送 | `src/shared/ime.ts` | `tests/ime.test.ts` | A；真实中文输入法 C |
 | F-DSK-09 | 固化：审查权限差异，同一桌面 ID 原地换新激活版，旧版可归档 | `server/desktops.ts`、`src/components/DesktopSolidifyModal.tsx`、`src/components/DesktopArchiveModal.tsx` | `tests/desktops.test.ts` | A |
 | F-DSK-10 | 运行态只读激活版；`/:id/invoke` 不信任请求体里的模式 | `server/desktopRoutes.ts` | `tests/desktops.test.ts` | A |

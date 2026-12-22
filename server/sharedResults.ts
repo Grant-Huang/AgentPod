@@ -17,7 +17,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import crypto from 'node:crypto';
 
-interface RunScope {
+export interface RunScope {
   runId: string;
   /**
    * false = 本轮不共用工具结果：两侧各自真实执行。
@@ -54,6 +54,22 @@ function prune(now: number): void {
 export function withSharedRun<T>(runId: string | undefined, fn: () => T, opts: { share?: boolean } = {}): T {
   const id = (runId || '').trim().slice(0, 120);
   return id ? scopeStorage.run({ runId: id, share: opts.share !== false }, fn) : fn();
+}
+
+/** 取当前对照作用域的快照（非对照请求为 undefined），供后台任务随输入一起保存 */
+export function currentSharedScope(): RunScope | undefined {
+  const scope = scopeStorage.getStore();
+  return scope ? { ...scope } : undefined;
+}
+
+/**
+ * 按保存下来的作用域执行后台任务；scope 为空时**显式退出**外层作用域。
+ * 为什么需要：AsyncLocalStorage 会沿着调用链传递。任务排队时由别的任务收尾后拉起、或由
+ * “重试”接口重新拉起时，继承到的是调用方的作用域而不是任务自己的：对照任务可能丢掉写入拦截，
+ * 普通任务也可能被误拦。
+ */
+export function runInSharedScope<T>(scope: RunScope | undefined, fn: () => T): T {
+  return scope ? scopeStorage.run(scope, fn) : scopeStorage.exit(fn);
 }
 
 /** 当前是否处在对照运行中 */
