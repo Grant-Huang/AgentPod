@@ -1,3 +1,5 @@
+import { CollectComponents } from './ComponentDraft';
+import { ExecutionTraceAccordion } from './ExecutionTraceAccordion';
 import { desktopIntent, type LayoutCommand } from '../shared/desktopIntent';
 import { CorrectionAction } from './CorrectionAction';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
@@ -47,6 +49,7 @@ interface DesktopFloatingChatProps {
   onUploadDocuments: (sessionId: string, files: File[]) => Promise<void>;
   onRemoveDocument: (sessionId: string, docId: string) => void;
   onStartDesignSession: (desktop: OperationsDesktop, request?: string) => void;
+  onDraftChanged?: () => void;
   onLayoutRequest?: (command: LayoutCommand) => string;
 }
 
@@ -105,6 +108,7 @@ export function DesktopFloatingChat({
   onUploadDocuments,
   onRemoveDocument,
   onStartDesignSession,
+  onDraftChanged,
   onLayoutRequest,
 }: DesktopFloatingChatProps) {
   const [composerInput, setComposerInput] = useState('');
@@ -654,7 +658,19 @@ export function DesktopFloatingChat({
                   </div>
                 ) : (
                   <div className="space-y-2 text-[13px] text-slate-800">
-                    {m.liveStatus && (
+                    <ExecutionTraceAccordion
+                      traces={m.traces ?? []}
+                      isStreaming={m.isStreaming}
+                      liveStatus={m.liveStatus}
+                      activeModel={m.activeModel}
+                      matchedSkills={m.matchedSkills}
+                      usage={m.usage}
+                      escalated={m.escalated}
+                      cognitiveSummary={m.cognitiveSummary}
+                      defaultOpen={false}
+                      autoCollapseOnDone={false}
+                    />
+                    {!m.traces?.length && m.liveStatus && (
                       <div className="flex items-center gap-1.5 text-[11px] text-blue-600">
                         <Loader2 className="w-3 h-3 animate-spin" />
                         <span>{m.liveStatus}</span>
@@ -669,8 +685,16 @@ export function DesktopFloatingChat({
                         onDrillDown={(p) => void sendPrompt(p)}
                       />
                     )}
-      {m.content && !m.isStreaming && <CorrectionAction />}
-                    {m.error && <div className="text-xs text-red-600">{m.error}</div>}
+                    {activeDesktopSession && desktop.activeVersionId && !desktop.archived && !m.error &&
+                      !m.isStreaming && m.surfaces?.some(s => s.components.length) && (
+                        <CollectComponents messages={sessionMessages} sessionId={activeDesktopSession.id}
+                          messageId={m.id} workbookId={attachedWorkbook?.workbookId}
+                          desktops={[desktop]} onDraftChanged={onDraftChanged} />
+                      )}
+                    {m.content && !m.isStreaming && <CorrectionAction />}
+                    {m.error && <div className="text-xs text-red-600">{m.error}
+                      {/Token 预算耗尽/.test(m.error) && <p>本轮累计用量已达上限。请展开路由与工具核对读取进度，再限定一条产线或一个组件重试。</p>}
+                    </div>}
                     {m.artifacts?.map((a) => (
                       <ArtifactCard key={a.artifactId} artifact={a} />
                     ))}
@@ -806,7 +830,7 @@ export function DesktopFloatingChat({
               void handleSubmit();
             }
           }}
-          placeholder={quote ? '针对引用的内容提问…' : '围绕当前桌面提问或发起分析…'}
+          placeholder={quote ? '针对引用的内容提问…' : '询问当前数据、生成表格，或输入“放大组件名”…'}
           className="w-full bg-transparent text-[13px] leading-relaxed text-slate-900 placeholder:text-slate-400 focus:outline-none resize-none"
         />
 

@@ -1,3 +1,4 @@
+import { desktopDeviceList } from '../desktopDeviceList.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import { emptyRouteMetrics, ROUTING_RULE_VERSION, type RoutingRuleId } from '../../src/shared/routingReport.ts';
 import { randomUUID } from 'node:crypto';
@@ -108,6 +109,8 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       if (!p.detach) await follow(existing.taskId, p);
       return;
     }
+
+    if (await desktopDeviceList(p)) return;
 
     // ── 多轮上下文滚动摘要（仅在窗口外溢出消息达到水位时触发一次轻量压缩） ──
     const compacted = await compactConversationHistory({

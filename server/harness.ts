@@ -1,3 +1,4 @@
+import { desktopDeviceList } from './desktopDeviceList.ts';
 import { modelObject } from './exec/modelOutput.ts';
 import { writeChapters } from './exec/chapterWriter.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
@@ -1273,6 +1274,7 @@ export async function runHarnessSession(params: {
   const enabledSkills = enterpriseAssets === 'none' ? [] : getEnabledSkills();
   const skipDag = enterpriseAssets === 'none' || settings.disableDag === true;
 
+  if (!checkpoint && await desktopDeviceList(params)) return;
   const totalUsage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   const breakdownMap = new Map<string, ModelTokenRecord>();
   const recordUsage = (
