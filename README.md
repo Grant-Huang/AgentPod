@@ -369,6 +369,7 @@ npm run start    # 生产模式运行 server.ts
     ├── A2UI_CHARTS_GUIDE.md               # 26 类 A2UI 制造运营与精益分析图表、5 类分析预设与统一统计口径指南
     ├── A2UI_SCENARIO_GUIDE.md             # A2UI scenario 组件：班次产能与人员配置试算（shift_capacity）的数据契约与计算规则
     ├── SCENARIO_SNAPSHOT_CONTRACT.md      # 试算快照契约：快照是事实不是模型的产物；会话与桌面两条输入通道、世界一侧的要求
+    ├── SHIFT_ATTAINMENT_SCENARIO.md       # 场景设计草案（尚未实现）：班次达成偏差分析
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
 
@@ -430,6 +431,7 @@ npm run start    # 生产模式运行 server.ts
 - **[`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md)**：外部数据源或接口缺失时的缺口账本设计。
 - **[`docs/FEATURE_MAP.md`](docs/FEATURE_MAP.md)**：功能地图。每个功能对应的代码、自动测试与验证等级（A 自动测试 / B 实测 / C 未验证），以及没有专门测试的模块。
 - **[`docs/MOM_MCP_GAP.md`](docs/MOM_MCP_GAP.md)**：MOM-MCP 对接缺口（时点快照，含基线提交、实测结果、双方各自的缺口）。
+- **[`docs/SHIFT_ATTAINMENT_SCENARIO.md`](docs/SHIFT_ATTAINMENT_SCENARIO.md)**：生产运行分析首个场景“班次达成偏差”的**设计草案，尚未实现**：固定读取步骤、服务端门禁、结论分类与来源侧风险。
 - **[`docs/DEPLOYMENT_TEST_CHECKLIST.md`](docs/DEPLOYMENT_TEST_CHECKLIST.md)**：**部署 / 验收 Agent 必读**。开发环境里无法验证、需要真实模型、真实 MOM-MCP、Cloudflare 或真实浏览器的待测试项。
 
 ### 3. 执行引擎、总体演化与访问安全
