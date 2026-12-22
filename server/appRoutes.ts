@@ -1156,12 +1156,21 @@ export function registerApiRoutes(app: express.Router): void {
             ...rawAgent,
           }
         : undefined;
+    const rawJudge = req.body?.settings?.judge;
+    const judge =
+      rawJudge && typeof rawJudge === 'object' && typeof rawJudge.modelId === 'string' && rawJudge.modelId.trim()
+        ? {
+            ...DEFAULT_GATEWAY_SETTINGS.escalation,
+            ...rawJudge,
+          }
+        : undefined;
     const settings: GatewaySettings = {
       ...DEFAULT_GATEWAY_SETTINGS,
       ...(req.body?.settings || {}),
       routingStrategy,
       pi,
       agent,
+      judge,
       lightweight: {
         ...DEFAULT_GATEWAY_SETTINGS.lightweight,
         ...(req.body?.settings?.lightweight || {}),

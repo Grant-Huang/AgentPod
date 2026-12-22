@@ -1,22 +1,24 @@
 /**
- * 设置弹窗的 4 组一级页签与扁平二级子视图映射（前后端/测试共用纯逻辑，不依赖 DOM 或 Node 模块）。
+ * 设置弹窗的一级分组与扁平二级子视图映射（前后端/测试共用纯逻辑，不依赖 DOM 或 Node 模块）。
  *
- * 消除原本的三层嵌套导航，每组一级页签内最多一层二级切换：
- *  1. models       模型与密钥（模型选择与调度 + API 密钥管理）
- *  2. capabilities 技能与工作流（技能 + 工作流 + 高级与权限[冲突策略 & 底层工具权限]）
+ * 每组一级页签内最多一层二级切换：
+ *  1. models       模型（模型选择与调度 + 服务商与密钥 + Agent）
+ *  2. execution    路由与执行（路由 + 权限）
  *  3. knowledge    记忆与词典（业务记忆 + 人设与准则 + 输出品味 + 会议词典）
- *  4. world        外部世界（World Client 连接、域管理、能力开关与数据缺口）
+ *  4. capabilities 技能与工作流（资产中心：技能 + 工作流）
+ *  5. world        外部世界（资产中心：World Client 连接、域管理、能力开关与数据缺口）
  *
- * 同时兼容全部历史深链参数（gateway / keys / skills / tools / dag / global / cognition / glossary / world）。
+ * 同时兼容全部历史深链参数（gateway / keys / routing / agent / skills / tools / dag / global / advanced / cognition / glossary / world）。
  */
 
-export type SettingsGroupTab = 'models' | 'capabilities' | 'knowledge' | 'world';
+export type SettingsGroupTab = 'models' | 'execution' | 'capabilities' | 'knowledge' | 'world';
 
-export type ModelsSubTab = 'gateway' | 'keys' | 'routing' | 'agent';
-export type CapabilitiesSubTab = 'skills' | 'dag' | 'advanced';
+export type ModelsSubTab = 'gateway' | 'keys' | 'agent';
+export type ExecutionSubTab = 'routing' | 'advanced';
+export type CapabilitiesSubTab = 'skills' | 'dag';
 export type KnowledgeSubTab = 'memory' | 'soul' | 'taste' | 'glossary';
 
-export type SettingsSubSection = ModelsSubTab | CapabilitiesSubTab | KnowledgeSubTab | 'world';
+export type SettingsSubSection = ModelsSubTab | ExecutionSubTab | CapabilitiesSubTab | KnowledgeSubTab | 'world';
 
 export type SettingsModalTab =
   | SettingsGroupTab
@@ -40,11 +42,12 @@ export interface ResolvedSettingsRoute {
   section: SettingsSubSection;
 }
 
-/** 业务连接、技能和工作流进入资产中心；模型、记忆和高级权限留在设置。 */
+/** 业务连接、技能和工作流进入资产中心；模型、路由与执行、记忆留在设置。 */
 export type SettingsSurface = 'settings' | 'assets';
 
 const SETTINGS_MODAL_TABS: readonly SettingsModalTab[] = [
   'models',
+  'execution',
   'capabilities',
   'knowledge',
   'world',
@@ -70,8 +73,7 @@ export function isSettingsModalTab(value: string): value is SettingsModalTab {
 
 export function resolveSettingsSurface(tab: SettingsModalTab = 'gateway'): SettingsSurface {
   const route = resolveSettingsRoute(tab);
-  if (route.group === 'world') return 'assets';
-  if (route.group === 'capabilities' && route.section !== 'advanced') return 'assets';
+  if (route.group === 'world' || route.group === 'capabilities') return 'assets';
   return 'settings';
 }
 
@@ -92,21 +94,22 @@ export function resolveSettingsRoute(tab: SettingsModalTab = 'gateway'): Resolve
     case 'models':
     case 'gateway':
       return { group: 'models', section: 'gateway' };
-    case 'routing':
-      return { group: 'models', section: 'routing' };
-    case 'agent':
-      return { group: 'models', section: 'agent' };
     case 'keys':
       return { group: 'models', section: 'keys' };
+    case 'agent':
+      return { group: 'models', section: 'agent' };
+    case 'execution':
+    case 'routing':
+      return { group: 'execution', section: 'routing' };
+    case 'tools':
+    case 'global':
+    case 'advanced':
+      return { group: 'execution', section: 'advanced' };
     case 'capabilities':
     case 'skills':
       return { group: 'capabilities', section: 'skills' };
     case 'dag':
       return { group: 'capabilities', section: 'dag' };
-    case 'tools':
-    case 'global':
-    case 'advanced':
-      return { group: 'capabilities', section: 'advanced' };
     case 'knowledge':
     case 'cognition':
     case 'memory':
