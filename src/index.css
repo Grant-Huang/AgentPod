@@ -41,6 +41,20 @@
   animation: headerToastIn 160ms ease-out;
 }
 
+/* 推荐追问从左向右拉开 */
+@keyframes suggestionStripIn {
+  from {
+    clip-path: inset(0 100% 0 0);
+  }
+  to {
+    clip-path: inset(0 0 0 0);
+  }
+}
+
+.suggestion-strip-enter {
+  animation: suggestionStripIn 220ms ease-out;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after {
     animation-duration: 0.01ms !important;
