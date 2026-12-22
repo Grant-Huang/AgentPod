@@ -150,6 +150,8 @@ export interface GlobalUsageStats {
 }
 
 export interface SessionContextConfig {
+  /** Per-turn desktop source selection. Server access policy still applies. */
+  desktopWorldIds?: string[];
   customInstructions: string;
   disabledTables: string[];
   tableNotes: Record<string, string>;

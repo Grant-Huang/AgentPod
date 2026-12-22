@@ -3709,6 +3709,7 @@ export default function App() {
     const curVer = desktop.versions.find((v) => v.id === desktop.activeVersionId) ?? null;
     const desktopCtxText = [
       `【当前制造运营工作桌面上下文】`,
+      '解释当前画面时优先引用画布已有结果并说明范围和时间。询问最新数据时重新只读查询。新增组件只生成候选，不改变运行版。缺少工具、来源或字段时明确缺口和下一步，不用模拟值补齐。',
       `桌面名称：${desktop.name}（分类：${desktop.category}）`,
       curVer ? `当前版本：v${curVer.versionNumber}（已固化运行态）` : '',
       curVer?.manifest.worldIds.length ? `绑定世界：${curVer.manifest.worldIds.join('、')}` : '',
@@ -3724,6 +3725,7 @@ export default function App() {
       ...session,
       contextConfig: {
         ...prevCtx,
+        desktopWorldIds: curVer?.manifest.worldIds ?? [],
         // 桌面元数据 + 画布最近读取的数据（后者没有时省略）；用户自己的自定义指令排在最后
         customInstructions: [desktopCtxText, canvasContext, prevCtx.customInstructions.trim()].filter(Boolean).join('\n\n'),
       },
@@ -3973,6 +3975,7 @@ export default function App() {
               prev.map((t) => (getDesktopTabKey(t) === tabKey ? { ...t, needsRefresh: false } : t))
             )
           }
+          onDraftChanged={() => void draftState.reload()}
           onLayoutRequest={command=>{
             const draft=draftState.draft;
             if (!draft || draft.stale || draft.base!==desktopDetails[draft.target]?.activeVersionId) return '请重新核对目标桌面及草稿版本';
