@@ -1,5 +1,5 @@
 import { ScenarioCard, type ScenarioViews } from './ScenarioCard';
-import React, { createContext, useContext, useState } from 'react';
+import React, { createContext, useContext, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -36,11 +36,13 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   BarChart2,
+  Check,
   CheckCircle2,
   Code2,
   CornerDownLeft,
   Download,
   Filter,
+  ImageDown,
   Info,
   Layers,
   X,
@@ -98,9 +100,28 @@ import {
   a2uiRefLabel,
   a2uiRightAxisTick,
 } from '../shared/a2uiTheme';
+import {
+  buildChartMetaSummary,
+  formatAxisNumber,
+  formatShortAxisLabel,
+  getAdaptiveTickMaxLen,
+  sanitizeExportFilename,
+} from '../shared/a2uiFormat';
+import { exportChartSvgToPng } from './a2uiChartPng';
 import { MermaidBlock } from './MermaidBlock';
 
 const SERIES_COLORS = A2UI_SERIES_COLORS;
+const HTML_ONLY_CHART_TYPES = new Set([
+  'horizontal_bar',
+  'funnel',
+  'heatmap',
+  'dumbbell',
+  'boxplot',
+  'gantt',
+  'tornado',
+  'vsm',
+  'andon',
+]);
 
 export interface ActiveLinkFilter {
   field: string;
@@ -211,7 +232,7 @@ function exportCsv(filename: string, columns: string[], rows: Record<string, unk
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `${filename.replace(/[^\p{L}\p{N}_-]/gu, '_')}.csv`;
+  a.download = sanitizeExportFilename(filename, 'csv');
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -481,7 +502,7 @@ function HeatmapMatrixView({
           <div className="inline-flex items-center gap-1.5 font-mono tabular-nums">
             <span>-1 负相关(蓝)</span>
             <span className="inline-flex h-2 w-16 rounded-full overflow-hidden border border-slate-200">
-              <span className="flex-1 bg-blue-600" />
+              <span className="flex-1 bg-blue-700" />
               <span className="flex-1 bg-white" />
               <span className="flex-1 bg-red-600" />
             </span>
@@ -566,7 +587,7 @@ function HeatmapMatrixView({
                               : val.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
                           </span>
                           {corrMatrix && nVal !== null && (
-                            <span className="text-[9px] opacity-75 font-normal">n={nVal}</span>
+                            <span className="text-[11px] opacity-80 font-normal">n={nVal}</span>
                           )}
                         </button>
                       </td>
@@ -779,7 +800,7 @@ function DumbbellChartView({
             {beforeName}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-blue-600 inline-block" />
+            <span className="w-2.5 h-2.5 rounded-full bg-blue-700 inline-block" />
             {afterName}
           </span>
         </div>
@@ -836,7 +857,7 @@ function DumbbellChartView({
                   title={`${beforeName}: ${row.before}${unit || ''}`}
                 />
                 <div
-                  className="absolute w-3.5 h-3.5 rounded-full bg-blue-600 ring-2 ring-white shadow-2xs"
+                  className="absolute w-3.5 h-3.5 rounded-full bg-blue-700 ring-2 ring-white shadow-2xs"
                   style={{ left: `calc(${row.afterPct}% - 7px)` }}
                   title={`${afterName}: ${row.after}${unit || ''}`}
                 />
@@ -853,12 +874,12 @@ function DumbbellChartView({
                 </span>
                 {row.deltaPct !== null && (
                   <span
-                    className={`px-1 py-0.5 rounded text-[10px] font-medium ${
+                    className={`px-1 py-0.5 rounded text-[11px] font-medium ${
                       row.delta < 0
                         ? 'bg-teal-50 text-teal-700'
                         : row.delta > 0
                           ? 'bg-blue-50 text-blue-700'
-                          : 'bg-slate-100 text-slate-500'
+                          : 'bg-slate-100 text-slate-600'
                     }`}
                   >
                     {row.delta > 0 ? '+' : ''}
@@ -953,7 +974,7 @@ function BoxplotChartView({
               <div className="w-24 sm:w-28 shrink-0 flex items-center justify-between gap-1">
                 <span className="text-xs font-medium text-slate-700 truncate">{g.label}</span>
                 {g.count > 1 && (
-                  <span className="text-[10px] font-mono text-slate-400 shrink-0">n={g.count}</span>
+                  <span className="text-[11px] font-mono text-slate-500 shrink-0">n={g.count}</span>
                 )}
               </div>
 
@@ -1075,7 +1096,7 @@ function GanttChartView({
               >
                 <div className="w-24 sm:w-32 shrink-0 flex items-center justify-between gap-1.5 min-w-0">
                   <span className="text-xs font-semibold text-slate-800 truncate">{track.equipment}</span>
-                  <span className="text-[10px] font-mono text-slate-400 shrink-0">
+                  <span className="text-[11px] font-mono text-slate-500 shrink-0">
                     {track.runningSharePct}%
                   </span>
                 </div>
@@ -1103,7 +1124,7 @@ function GanttChartView({
                   ))}
                 </div>
 
-                <div className="w-28 sm:w-36 shrink-0 text-right font-mono tabular-nums text-[10.5px] text-slate-500 truncate">
+                <div className="w-28 sm:w-36 shrink-0 text-right font-mono tabular-nums text-[11px] text-slate-600 truncate">
                   {track.segments.map((s) => s.state).join(' → ')}
                 </div>
               </div>
@@ -1195,8 +1216,8 @@ function GanttChartView({
               <div className="w-28 sm:w-36 shrink-0 flex items-center justify-between gap-1.5 min-w-0">
                 <span className="text-xs font-medium text-slate-800 truncate">{bar.label}</span>
                 {bar.group && (
-                  <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 text-[10px] shrink-0 max-w-[64px] truncate">
-                    {bar.group}
+                  <span className="text-slate-500 text-[11px] shrink-0 max-w-[72px] truncate">
+                    · {bar.group}
                   </span>
                 )}
               </div>
@@ -1263,7 +1284,7 @@ function TornadoChartView({
             {analysis.lowName}
           </span>
           <span className="inline-flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-xs bg-blue-600 inline-block" />
+            <span className="w-2.5 h-2.5 rounded-xs bg-blue-700 inline-block" />
             {analysis.highName}
           </span>
         </div>
@@ -1313,7 +1334,7 @@ function TornadoChartView({
                 )}
                 {row.rightWidthPct > 0 && (
                   <div
-                    className="absolute h-3.5 rounded-r-xs bg-blue-600/90"
+                    className="absolute h-3.5 rounded-r-xs bg-blue-700/90"
                     style={{ left: `${analysis.baselinePct}%`, width: `${row.rightWidthPct}%` }}
                   />
                 )}
@@ -1413,12 +1434,12 @@ function VsmChartView({
                       <span className="text-xs font-semibold text-slate-900 truncate" title={step.label}>
                         {step.label}
                       </span>
-                      <span className="text-[10px] font-mono text-slate-500 shrink-0">
+                      <span className="text-[11px] font-mono text-slate-600 shrink-0">
                         {step.pcePct}%
                       </span>
                     </div>
                     {step.owner && (
-                      <div className="text-[10px] text-slate-400 truncate mt-0.5">{step.owner}</div>
+                      <div className="text-[11px] text-slate-500 truncate mt-0.5">{step.owner}</div>
                     )}
                   </div>
 
@@ -1446,7 +1467,7 @@ function VsmChartView({
                 {idx < analysis.steps.length - 1 && (
                   <div className="flex flex-col items-center justify-center shrink-0 px-0.5 text-slate-400">
                     {step.wip !== undefined && (
-                      <span className="text-[10px] font-mono text-amber-700 bg-amber-50 border border-amber-200 rounded px-1 py-0.5 mb-1 whitespace-nowrap">
+                      <span className="text-[11px] font-mono text-amber-800 bg-amber-50 border border-amber-200 rounded px-1.5 py-0.5 mb-1 whitespace-nowrap">
                         △ {step.wip}
                       </span>
                     )}
@@ -1555,7 +1576,7 @@ function AndonBoardView({
                 <span className="text-xs font-semibold text-slate-900 truncate" title={tile.label}>
                   {tile.label}
                 </span>
-                <span className={`px-1.5 py-0.5 rounded text-[10px] font-medium shrink-0 ${st.badge}`}>
+                <span className={`px-1.5 py-0.5 rounded text-[11px] font-medium shrink-0 ${st.badge}`}>
                   {tile.statusText}
                 </span>
               </div>
@@ -1754,9 +1775,19 @@ function ChartCard({
   linkingEnabled?: boolean;
 }) {
   const [showSql, setShowSql] = useState(false);
+  const [exportState, setExportState] = useState<'idle' | 'csv' | 'png' | 'png_error'>('idle');
+  const chartBodyRef = useRef<HTMLDivElement | null>(null);
   const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
   const chartType = component.chartType;
   const canLink = Boolean(linkingEnabled || component.linked);
+  const canExportPng = !HTML_ONLY_CHART_TYPES.has(chartType);
+
+  const flashExportState = (next: 'csv' | 'png' | 'png_error') => {
+    setExportState(next);
+    window.setTimeout(() => {
+      setExportState((cur) => (cur === next ? 'idle' : cur));
+    }, 1800);
+  };
 
   const columns = [
     ...(component.labelKey ? [component.labelKey] : []),
@@ -1803,10 +1834,8 @@ function ChartCard({
     Math.max(seriesMaxes[0], seriesMaxes[1]) / Math.min(seriesMaxes[0], seriesMaxes[1]) >= 8;
   const useDualAxis = (chartType === 'combo' || autoDualAxis) && component.preset !== 'production_attainment';
 
-  const formatShortTick = (val: unknown) => {
-    const s = String(val ?? '');
-    return s.length > 8 ? `${s.slice(0, 7)}…` : s;
-  };
+  const tickMaxLen = getAdaptiveTickMaxLen(component.data.length);
+  const formatShortTick = (val: unknown) => formatShortAxisLabel(val, tickMaxLen);
 
   const preset = component.preset;
   const unknownPresetWarning =
@@ -1944,13 +1973,62 @@ function ChartCard({
             </button>
           )}
 
+          {canExportPng && (
+            <button
+              type="button"
+              onClick={async () => {
+                if (!chartBodyRef.current) return;
+                const metaText = buildChartMetaSummary(component.meta, component.thresholds?.unit);
+                const ok = await exportChartSvgToPng(chartBodyRef.current, {
+                  title: component.title,
+                  subtitle: component.subtitle,
+                  metaText: metaText || undefined,
+                });
+                flashExportState(ok ? 'png' : 'png_error');
+              }}
+              title={
+                exportState === 'png'
+                  ? '已导出 PNG'
+                  : exportState === 'png_error'
+                    ? '当前视图不支持导出 PNG'
+                    : '导出 PNG 图片'
+              }
+              aria-label={exportState === 'png' ? '已导出 PNG' : '导出 PNG 图片'}
+              className={`p-1.5 rounded-md border transition-colors ${
+                exportState === 'png'
+                  ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                  : exportState === 'png_error'
+                    ? 'border-red-200 bg-red-50 text-red-700'
+                    : 'border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50'
+              }`}
+            >
+              {exportState === 'png' ? (
+                <Check className="w-3.5 h-3.5" />
+              ) : (
+                <ImageDown className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+
           <button
             type="button"
-            onClick={() => exportCsv(component.title, columns, component.data)}
-            title="导出 CSV"
-            className="p-1.5 rounded-md border border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50 transition-colors"
+            onClick={() => {
+              exportCsv(component.title, columns, component.data);
+              flashExportState('csv');
+            }}
+            title={exportState === 'csv' ? '已导出 CSV' : '导出 CSV'}
+            aria-label={exportState === 'csv' ? '已导出 CSV' : '导出 CSV'}
+            className={`p-1.5 rounded-md border transition-colors ${
+              exportState === 'csv'
+                ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                : 'border-slate-200 text-slate-500 hover:text-slate-900 hover:bg-slate-50'
+            }`}
           >
-            <Download className="w-3.5 h-3.5" />
+            {exportState === 'csv' ? (
+              <Check className="w-3.5 h-3.5" />
+            ) : (
+              <Download className="w-3.5 h-3.5" />
+            )}
           </button>
         </div>
       </div>
@@ -2055,7 +2133,7 @@ function ChartCard({
       {waterfallData && (
         <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-600">
           <div className="flex items-center gap-3">
-            <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-blue-600 inline-block" />起点</span>
+            <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-blue-700 inline-block" />起点</span>
             <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-emerald-600 inline-block" />正向</span>
             <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-red-600 inline-block" />损耗</span>
             <span className="inline-flex items-center gap-1"><i className="w-2 h-2 rounded-xs bg-slate-900 inline-block" />净结果</span>
@@ -2141,7 +2219,7 @@ function ChartCard({
         </div>
       )}
 
-      <div className="p-4 w-full flex-1">
+      <div ref={chartBodyRef} className="p-4 w-full flex-1">
         {chartType === 'horizontal_bar' && primarySeries ? (
           <HorizontalBarList
             data={component.data}
@@ -2202,10 +2280,11 @@ function ChartCard({
                     tickLine={false}
                   />
                   <YAxis
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={52}
+                    width={58}
                   />
                   <Tooltip
                     contentStyle={A2UI_TOOLTIP_STYLE}
@@ -2256,10 +2335,11 @@ function ChartCard({
                   />
                   <YAxis
                     domain={[0, resourceLoad.yMax]}
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={52}
+                    width={58}
                   />
                   <Tooltip
                     contentStyle={A2UI_TOOLTIP_STYLE}
@@ -2414,10 +2494,11 @@ function ChartCard({
                           ? Math.max(maxVal, Math.ceil(yamazumiAnalysis.taktTime * 1.12))
                           : maxVal,
                     ]}
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={48}
+                    width={56}
                   />
                   <Tooltip
                     contentStyle={A2UI_TOOLTIP_STYLE}
@@ -2486,10 +2567,11 @@ function ChartCard({
                   />
                   <YAxis
                     allowDecimals={false}
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={44}
+                    width={50}
                   />
                   <Tooltip
                     content={({ active, payload }) => {
@@ -2577,10 +2659,11 @@ function ChartCard({
                     type="number"
                     dataKey="y"
                     name={primarySeries.name}
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={54}
+                    width={58}
                   />
                   <ZAxis range={[76, 76]} />
                   <ReferenceLine
@@ -2674,10 +2757,11 @@ function ChartCard({
                   />
                   <YAxis
                     yAxisId="left"
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={48}
+                    width={56}
                   />
                   <YAxis
                     yAxisId="right"
@@ -2764,10 +2848,11 @@ function ChartCard({
                     tickLine={false}
                   />
                   <YAxis
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={50}
+                    width={56}
                   />
                   <ReferenceLine y={0} stroke={A2UI_SURFACE.axisLine} />
                   <Tooltip
@@ -2866,10 +2951,11 @@ function ChartCard({
                           : Math.max(Math.abs(spcAnalysis.ucl - spcAnalysis.lcl) / 6, 1)) *
                           0.4,
                     ]}
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={52}
+                    width={58}
                   />
                   <ReferenceArea
                     y1={spcAnalysis.lcl}
@@ -2979,19 +3065,21 @@ function ChartCard({
                   />
                   <YAxis
                     yAxisId="left"
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={48}
+                    width={56}
                   />
                   {component.series.length > 1 && (
                     <YAxis
                       yAxisId="right"
                       orientation="right"
+                      tickFormatter={formatAxisNumber}
                       tick={a2uiRightAxisTick(getSeriesColor(1, component.series[1]?.color))}
                       axisLine={false}
                       tickLine={false}
-                      width={44}
+                      width={52}
                     />
                   )}
                   <Tooltip
@@ -3064,19 +3152,21 @@ function ChartCard({
                   />
                   <YAxis
                     yAxisId="left"
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={48}
+                    width={56}
                   />
                   {useDualAxis && chartType === 'bar' && (
                     <YAxis
                       yAxisId="right"
                       orientation="right"
+                      tickFormatter={formatAxisNumber}
                       tick={a2uiRightAxisTick(getSeriesColor(1, component.series[1]?.color))}
                       axisLine={false}
                       tickLine={false}
-                      width={44}
+                      width={52}
                     />
                   )}
                   <Tooltip
@@ -3169,10 +3259,11 @@ function ChartCard({
                     tickLine={false}
                   />
                   <YAxis
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={50}
+                    width={56}
                   />
                   <Tooltip
                     contentStyle={A2UI_TOOLTIP_STYLE}
@@ -3217,10 +3308,11 @@ function ChartCard({
                     tickLine={false}
                   />
                   <YAxis
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={50}
+                    width={56}
                   />
                   <Tooltip
                     contentStyle={A2UI_TOOLTIP_STYLE}
@@ -3260,10 +3352,11 @@ function ChartCard({
                     type="number"
                     dataKey={primarySeries.dataKey}
                     name={primarySeries.name}
+                    tickFormatter={formatAxisNumber}
                     tick={A2UI_MONO_AXIS_TICK}
                     axisLine={false}
                     tickLine={false}
-                    width={54}
+                    width={58}
                   />
                   <ZAxis range={[70, 70]} />
                   <Tooltip
@@ -3361,7 +3454,7 @@ function ChartCard({
         component.meta?.timezone ||
         component.meta?.totalRows !== undefined ||
         extraMetaNotes.length > 0) && (
-        <div className="px-4 py-1.5 bg-slate-50/50 border-t border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-1 text-[10.5px] text-slate-500">
+        <div className="px-4 py-1.5 bg-slate-50/50 border-t border-slate-100 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-slate-500">
           {component.meta?.source && <span>来源: {component.meta.source}</span>}
           {(component.meta?.unit || component.thresholds?.unit) && (
             <span>单位: {component.meta?.unit || component.thresholds?.unit}</span>
