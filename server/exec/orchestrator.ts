@@ -28,6 +28,7 @@ import {
 } from '../../src/shared/types.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
+import { matchSourceWriting } from './sourceDag.ts';
 import { getWorkbookSession } from '../excelToSql.ts';
 import { historyForEnterpriseScope } from '../../src/shared/analysisCatalog.ts';
 import { getEnabledSkills } from '../skills.ts';
@@ -286,10 +287,12 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const configured=defaultBudget(tier,inputSettings.maxSteps,inputSettings.pi,inputSettings.timeouts);
     decision.ceiling=Math.min(configured.maxTokens,strategy==='pi'?configured.maxTokens:decision.ceiling??configured.maxTokens);
     // 分章长文按章节数放宽 Token 上限；部署方显式设了环境变量时以环境变量为准
-    const writing = tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined;
+    const source = tier === 'native' ? matchSourceWriting({ prompt, docs, tables: tables.length, maxSteps: inputSettings.maxSteps,
+      disabled: isolated || inputSettings.disableDag }) : undefined;
+    const writing = source?.plan ?? (tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined);
     if (writing && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = chapterBudget(writing).maxTokens;
     if(degradeNote||conflict)ack=undefined;
-    ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps})
+    ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps, sourceWriting: Boolean(source)})
       // 模型给出的确认语同样带上分章预估
       : `${ack}${writing ? '（' + estimateWriting(writing, docs.reduce((n, d) => n + d.fullText.length, 0)) + '）' : ''}（后台执行中，你可以继续提问）`;
 

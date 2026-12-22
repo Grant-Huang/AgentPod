@@ -6,6 +6,7 @@ import path from 'path';
 import type {
   DagParamSpec,
   DagNodeSpec,
+  ThinkingSetting,
   DagWorkflowDefinition,
   GatewaySettings,
   GroundSource,
@@ -54,6 +55,45 @@ export const LONG_DOC_DIGEST_DAG_ID = 'dag-long-doc-digest';
 export const LONG_DOC_MIN_CHARS = 12_000;
 
 export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
+  {
+    // 执行器在 server/exec/sourceDag.ts 与 chapterWriter.ts；按附件长度和交付意图匹配，不靠触发词
+    id: 'dag-source-writing',
+    name: '原文写作（通读·审核）',
+    description: '长附件写讲稿、报告：全文通读抓主线，分段提取要点，建立逻辑关系，规划大纲并审核，分章撰写并审核。',
+    triggers: [],
+    builtIn: true,
+    enabled: true,
+    updatedAt: '2026-12-22T00:00:00.000Z',
+    nodes: [
+      {
+        id: 'gist', name: '全文通读', role: 'source_gist', tier: 'lightweight', thinking: 'off', dependsOn: [],
+        description: '整体读一遍，识别整体思想、主线、背景和核心矛盾。',
+        promptTemplate: '注意区分提问者与回答者的观点。',
+      },
+      {
+        id: 'cards', name: '分段提取要点', role: 'source_cards', tier: 'lightweight', thinking: 'off', dependsOn: ['gist'],
+        description: '分段提取观点、论据、限定条件和原文引文。',
+        promptTemplate: '保留可能、未必、不能直接解释为等限定词。',
+      },
+      {
+        id: 'relations', name: '建立逻辑关系', role: 'source_relations', tier: 'lightweight', thinking: 'low', dependsOn: ['cards'],
+        description: '识别因果、并列、递进、矛盾、例外和后文对前文的修正。',
+        promptTemplate: '没有原文依据的关系不要写。',
+      },
+      {
+        id: 'outline', name: '规划大纲', role: 'source_outline', tier: 'lightweight', thinking: 'low', dependsOn: ['relations'],
+        description: '重新组织论证顺序，生成大纲后对照原文审核。',
+        promptTemplate: '每章回答一个明确的问题，并承接上一章。',
+        review: { tier: 'escalation', thinking: 'high' },
+      },
+      {
+        id: 'sections', name: '分章撰写', role: 'source_sections', tier: 'lightweight', thinking: 'off', dependsOn: ['outline'],
+        description: '按大纲带着原文段落分章撰写，逐章审核并检查全篇衔接。',
+        promptTemplate: '自己归纳的建议要说明是本文建议。',
+        review: { tier: 'escalation', thinking: 'high' },
+      },
+    ],
+  },
   {
     id: LONG_DOC_DIGEST_DAG_ID,
     name: '长文档分段精读 · 分段摘要与汇总',
@@ -462,6 +502,12 @@ function makeSlugId(raw: string, prefix = 'dag'): string {
   return cleaned || `${prefix}-${Date.now()}`;
 }
 
+const thinkingSetting = (value: unknown): ThinkingSetting | undefined =>
+  ['default', 'off', 'low', 'medium', 'high', 'max'].includes(value as string) ? (value as ThinkingSetting) : undefined;
+
+/** 原文写作类 DAG 由分章写作路径执行（server/exec/sourceDag.ts），旧的 DAG 执行器不接手 */
+const isSourceWritingDag = (dag: DagWorkflowDefinition) => dag.nodes.some((n) => n.role.startsWith('source_'));
+
 function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
   if (!Array.isArray(rawNodes) || rawNodes.length === 0) {
     return defaultFallbackNodes();
@@ -477,6 +523,11 @@ function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
     'artifact_exporter',
     'script',
     'map',
+    'source_gist',
+    'source_cards',
+    'source_relations',
+    'source_outline',
+    'source_sections',
   ]);
   const validTools = new Set<SkillToolId>(['run_sql', 'emit_report_ui', 'web_search', 'create_artifact']);
 
@@ -501,6 +552,10 @@ function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
         : undefined,
     mapOver: typeof n.mapOver === 'string' && n.mapOver.trim() ? n.mapOver.trim() : undefined,
     concurrency: Number.isFinite(Number(n.concurrency)) ? Math.max(1, Math.min(6, Math.round(Number(n.concurrency)))) : undefined,
+    thinking: thinkingSetting(n.thinking),
+    review: n.review && typeof n.review === 'object' && (n.role === 'source_outline' || n.role === 'source_sections')
+      ? { tier: n.review.tier === 'lightweight' ? 'lightweight' : 'escalation', thinking: thinkingSetting(n.review.thinking) }
+      : undefined,
   }));
   validateScriptAndMapNodes(nodes);
   return nodes;
@@ -939,7 +994,7 @@ export function matchDagForPrompt(
     return null;
   }
 
-  const enabled = getEnabledDags();
+  const enabled = getEnabledDags().filter((d) => !isSourceWritingDag(d));
   const lower = prompt.toLowerCase();
 
   // 1. Explicit DAG id or name reference

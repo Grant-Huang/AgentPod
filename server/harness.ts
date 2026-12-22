@@ -1,6 +1,7 @@
 import { desktopDeviceList } from './desktopDeviceList.ts';
 import { modelObject } from './exec/modelOutput.ts';
 import { writeChapters } from './exec/chapterWriter.ts';
+import { matchSourceWriting, stagesFromDag } from './exec/sourceDag.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { currentTraceId, traceStage } from './observability.ts';
@@ -1398,11 +1399,14 @@ export async function runHarnessSession(params: {
     tasteRulesCount: cognitiveBlocks.stats.tasteRulesCount,
   });
 
-  const plan = writingPlan(prompt, docs, tables.length, settings.maxSteps);
+  // 长附件 + 交付讲稿/报告：按原文写作 DAG 的节点配置分步执行；未匹配则用普通分章写作
+  const source = matchSourceWriting({ prompt, docs, tables: tables.length, maxSteps: settings.maxSteps, disabled: skipDag });
+  const plan = source?.plan ?? writingPlan(prompt, docs, tables.length, settings.maxSteps);
   if (plan && !matchedSkills.some(s => !s.builtIn) && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
       !isWriteBlockedInCompare('create_artifact')) {
     const steps = await writeChapters({
-      plan, prompt, docs, settings, endpoint: baseEndpoint, emit, signal, draft: checkpoint?.draft, save: params.saveDraft,
+      plan, prompt, docs, settings, endpoint: baseEndpoint, emit, signal,
+      stages: source && stagesFromDag(source.dag, settings, baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
       context: [cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
         ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
@@ -1410,7 +1414,7 @@ export async function runHarnessSession(params: {
       // 用户改过的内置技能在分章路径同样生效
       rules: promptSkills.filter(s => s.overriddenBuiltIn).map(s => s.instructions).join('\n\n'),
       remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - totalUsage.totalTokens,
-      record: u => recordUsage(activeEndpoint, activeTier, u),
+      record: (u, endpoint, tier) => recordUsage(endpoint, tier, u),
     });
     emit({type:'done', totalSteps:steps, sqlExecutions:0, escalated:false, activeProvider:activeEndpoint.provider,
       activeModel:activeEndpoint.modelId, usage:totalUsage.totalTokens ? totalUsage : undefined,

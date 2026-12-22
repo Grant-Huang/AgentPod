@@ -77,11 +77,12 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - 评测时两侧身份匿名，不含模型名。核实只对照过程日志里的内部证据，不联网查证外部事实。报告独立于 Taste，只有你点「填入偏好」才会预填下方的偏好选择。
 
 ### 7. 可执行 DAG 状态机与预算控制 (`server/dagEngine.ts`)
-- 内置 4 套开箱即用 DAG 工作流，支持在系统设置「工作流 DAG」页签或直接在对话中通过 `create_dag` / `update_dag` 工具创建、修改与持久化：
+- 内置的 DAG 工作流开箱即用（另有会议纪要、长文档精读两套专用流程，见下文），支持在系统设置「工作流 DAG」页签或直接在对话中通过 `create_dag` / `update_dag` 工具创建、修改与持久化：
   1. **先规划大纲与字数区间 · 分步写作状态机**：`Planner 规划大纲与字数区间 → SectionWriter 分节生成 → BudgetTracker 确定性统计中英混合有效字数并动态重算后续节配额 → Reviewer 强模型统稿去重与收口`
   2. **多源联网调研与交叉核验工作流**：`Planner → Researcher (Tavily) → Verifier (强模型核验冲突) → Synthesizer`
   3. **多表指标诊断与数据故事流水线**：`Planner → Researcher (SQL) → BudgetTracker (完备性校验) → Reviewer`
   4. **方案起草 → 红蓝对抗批判 → 终审修订 DAG**：`Planner → SectionWriter → Verifier (红军挑刺) → Reviewer (蓝军加固)`
+  5. **原文写作（通读·审核）**：`全文通读 → 分段要点 → 逻辑关系 → 大纲（审核）→ 分章（审核）`。附件超过 1.4 万字符且要求交付讲稿、报告时自动匹配，每个节点可单独设模型档位、思考强度和是否审核。详见 [原文写作 DAG](docs/DIRECT_FIRST_ARCHITECTURE.md#原文写作-dag通读与两道审核)。
 
 ### 8. 技能中心、工具定制与防重治理 (`server/skills.ts`, `server/governance.ts`)
 - **Tool 与 Skill 持久化定制**：所有内置与自定义 Tools、Skills 及 DAG 均可在设置中心或对话中修改更新，并持久化到本地 JSON 覆盖层（内置项支持一键还原默认）。支持从 `skills.sh` 解析导入开源技能，以及由强模型自主编写并试跑测试用例。

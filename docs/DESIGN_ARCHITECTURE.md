@@ -210,6 +210,8 @@ flowchart LR
   - 上面两项共用一组“忠于原文”规则（`server/exec/sourceFidelity.ts` 的 `SOURCE_FIDELITY_RULES`）：引文须为原句、保留限定词、以后文修正为准、清单列全、自己的建议单独标明。
 - **动态扩展与就地演化**：支持一键安装模板、解析 `skills.sh` 链接并编译为本地规约、在设置中用强模型生成并立即跑测试 Prompt，以及在普通对话里直接通过 `install_skill` / `update_skill` 创建和改写任意技能。
 
+原文写作类工作流（节点角色 `source_*`）是另一类：节点只配置模型档位、思考强度、审核与附加要求，执行在分章写作器里，按附件长度和交付意图匹配，见 [原文写作 DAG](DIRECT_FIRST_ARCHITECTURE.md#原文写作-dag通读与两道审核)。
+
 ### 5.3 DAG 状态机引擎（以长文预算写作为例）
 
 当复杂任务不能靠单轮 Prompt 一次写透（如长篇报告字数失控、前后章节车轱辘话重复、多源调研未交叉核验）时，交由 `server/dagEngine.ts` 执行显式有向无环图状态机。

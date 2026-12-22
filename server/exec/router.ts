@@ -240,7 +240,7 @@ export const DIRECT_SYSTEM_PROMPT = instructions;
 
 /** 确定性的确认语（0 次模型调用）。快速确认不等于执行授权。 */
 export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApproval: boolean, riskReason?: string,
-  context?: {docs: import('../../src/shared/types.ts').UploadedDocumentContext[]; tables:number; maxSteps?:number}): string {
+  context?: {docs: import('../../src/shared/types.ts').UploadedDocumentContext[]; tables:number; maxSteps?:number; sourceWriting?: boolean}): string {
   const brief = prompt.replace(/\s+/g, ' ').trim();
   const shortPrompt = brief.length > 28 ? `${brief.slice(0, 28)}…` : brief;
   if (awaitingApproval) {
@@ -248,7 +248,8 @@ export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApprov
   }
   const docs = context?.docs ?? [];
   const output = documentOutput(prompt);
-  const plan = target === 'native' && writingPlan(prompt, docs, context?.tables ?? 0, context?.maxSteps);
+  const base = target === 'native' ? writingPlan(prompt, docs, context?.tables ?? 0, context?.maxSteps) : undefined;
+  const plan = base && (context?.sourceWriting ? { ...base, audit: docs.reduce((n, d) => n + d.fullText.length, 0) } : base);
   const source = docs.length > 1 ? '对照' + docs.length + '份附件' : docs.length ? '根据附件' : context?.tables ? '结合已载入的表格' : '';
   const subject = /讲稿|讲座|演讲/.test(prompt) ? '讲稿' : /报告/.test(prompt) ? '报告' : /白皮书/.test(prompt) ? '白皮书' : '文档';
   const format = output && {html:'HTML', markdown:'Markdown', word:'Word', presentation:'PPTX'}[output];

@@ -256,6 +256,8 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       lightweight: endpoint,
       agent: endpoint,
       escalation: endpoint,
+      // 这组用例看普通分章写作的断点与截断恢复；原文写作 DAG 在 source-dag.test.ts
+      disableDag: true,
     };
     const manager = new TaskManager({
       file: null,
