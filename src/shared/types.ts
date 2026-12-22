@@ -1,3 +1,4 @@
+import type { StepRuntime } from './stepRuntime.ts';
 import type { RouteMetrics, RouteTransition, RoutingRuleId } from './routingReport.ts';
 import type { ScenarioComponent } from './scenarioShiftCapacity.ts';
 import type { DesktopDesignConfig, DesktopDesignRound, DesktopDesignTurn } from './desktopTypes';
@@ -856,6 +857,7 @@ export type StreamEvent =
       tier: 'lightweight' | 'escalation';
       provider: ProviderId;
       modelId: string;
+      runtime?: StepRuntime;
       reason: string;
       matchedSkills?: string[];
       matchedBuiltinSkills?: string[];
@@ -914,6 +916,7 @@ export type StreamEvent =
       traceId?: string;
       phase?: 'route' | 'model' | 'synth';
       modelId?: string;
+      runtime?: StepRuntime;
     }
   | {
       type: 'step_done';
@@ -1044,6 +1047,9 @@ export interface ChatTraceItem {
   /** 开始执行的时间戳（ms），用于“进行中”显示动态耗时 */
   startedAt?: number;
   modelId?: string;
+  /** 模型步骤的运行摘要；contextTokens 在调用结束后由用量回填 */
+  runtime?: StepRuntime;
+  contextTokens?: number;
   detail?: string;
   sql?: string;
   ok?: boolean;

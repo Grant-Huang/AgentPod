@@ -13,6 +13,8 @@
 
 **原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
 
+**执行记录运行摘要**　每个模型步骤显示“(执行器, 模型, 思考深度, 上下文)”，格式在 `src/shared/stepRuntime.ts`，展示在 `src/components/ExecutionTraceAccordion.tsx`。上下文是该次调用的实际输入 Token，不是模型窗口大小；一步内多次调用的合计不显示。测试见 `tests/step-runtime.test.ts`。
+
 **路由决策与对照**　`server/exec/decision.ts` 定义协议与预算。`tests/direct-decision.test.ts` 和 `tests/exec.test.ts` 验证规则与执行链路。`scripts/direct-ab.ts` 回放新旧规则。详见[路由架构](DIRECT_FIRST_ARCHITECTURE.md)。
 
 **长文写作与用量对比**　见 `server/exec/chapterWriter.ts`、`server/exec/piContext.ts`、`src/shared/tokenUsage.ts` 和 `src/components/compare/ExperimentCard.tsx`。回归测试见 `tests/token-consumption.test.ts` 和 `tests/long-delivery.test.ts`。

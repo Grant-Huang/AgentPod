@@ -116,6 +116,7 @@ function reduceMessageCore(
       label: event.status,
       status: 'running',
       modelId: event.modelId,
+      runtime: event.runtime,
     };
     const nextTraces =
       idx >= 0
@@ -143,6 +144,7 @@ function reduceMessageCore(
               detail: event.detail || t.detail,
               durationMs: event.durationMs,
               tokens: event.usage?.totalTokens ?? t.tokens,
+              contextTokens: event.usage?.promptTokens || t.contextTokens,
             }
           : t
       ),
@@ -166,6 +168,8 @@ function reduceMessageCore(
       status: 'done',
       ok: true,
       modelId: event.modelId,
+      runtime: event.runtime,
+      contextTokens: event.usage?.promptTokens,
       detail: routeDetail,
       durationMs: event.durationMs,
       tokens: event.usage?.totalTokens,

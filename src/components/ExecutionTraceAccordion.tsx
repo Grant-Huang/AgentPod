@@ -19,6 +19,7 @@ import {
   Workflow,
   Wrench,
 } from 'lucide-react';
+import { formatStepRuntime } from '../shared/stepRuntime';
 import type { ChatMessage, ChatTraceItem, TokenUsage } from '../shared/types';
 
 export interface ExecutionTraceAccordionProps {
@@ -194,6 +195,7 @@ export function ExecutionTraceAccordion({
           {traces.map((t) => {
             const isItemRunning = t.status === 'running' && isStreaming;
             const metaParts = [
+              t.runtime ? formatStepRuntime(t.runtime, t.modelId, t.contextTokens) : null,
               t.tokens !== undefined && t.tokens > 0
                 ? `消耗 ${t.tokens.toLocaleString('zh-CN')} tokens`
                 : null,
