@@ -2999,6 +2999,22 @@ export default function App() {
     );
   }, [activeRuntimeDesktopId, activeDesktopSessionMap, activeDesktopSessions]);
 
+  const activeDesignSessionObj = activeDesignSessionId
+    ? sessions.find((s) => s.id === activeDesignSessionId) ?? null
+    : null;
+  const headerTargetSession =
+    sidebarMode === 'desktop'
+      ? (activeDesignSessionObj ?? activeDesktopSession ?? activeSession)
+      : activeSession;
+  const headerWorkbook = headerTargetSession?.workbook ?? null;
+  const headerDocuments = headerTargetSession?.documents ?? [];
+  const headerContextConfig = headerTargetSession?.contextConfig ?? DEFAULT_CONTEXT_CONFIG;
+  const headerContextCount =
+    (headerWorkbook ? headerWorkbook.tables.length - (headerContextConfig.disabledTables?.length || 0) : 0) +
+    headerDocuments.length +
+    (headerContextConfig.customInstructions?.trim() ? 1 : 0);
+  const headerTokenCount = headerTargetSession?.tokenUsage?.totalTokens ?? 0;
+
   const handleOpenDesktopTab = useCallback(
     (
       desktopId: string,
@@ -3935,7 +3951,49 @@ export default function App() {
           onRetryDesktopList={() => {
             void refreshDesktops();
           }}
-          onReturnToSessions={() => setSidebarMode('sessions')}
+          headerActions={
+            <>
+              {(headerTokenCount > 0 || sidebarMode === 'desktop') && (
+                <button
+                  type="button"
+                  onClick={() => setUserModalOpen(true)}
+                  title="查看 Token 用量统计"
+                  className="hidden sm:inline-flex items-center gap-1 text-[11px] font-mono text-slate-400 hover:text-slate-700 tabular-nums transition-colors whitespace-nowrap shrink-0"
+                >
+                  <span>{headerTokenCount.toLocaleString('zh-CN')} tok</span>
+                </button>
+              )}
+
+              <button
+                type="button"
+                onClick={() => openAssetCenter('world', 'analyses')}
+                data-testid="open-asset-center"
+                title="资产与能力"
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
+              >
+                <Blocks className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span>资产与能力</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setContextDrawerOpen(true)}
+                title="查看并编辑当前会话上下文"
+                aria-label="编辑当前会话上下文"
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  headerContextCount > 0
+                    ? 'border-blue-200 bg-blue-50/70 text-blue-700 hover:bg-blue-100/70'
+                    : 'border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" strokeWidth={1.5} />
+                <span className="hidden sm:inline">上下文</span>
+                {headerContextCount > 0 && (
+                  <span className="font-mono text-[11px] tabular-nums">{headerContextCount}</span>
+                )}
+              </button>
+            </>
+          }
           historyOff={historyOff}
           onHistoryOff={off=>{setHistoryOff(off);try{localStorage.setItem('desktop-history-off',off?'1':'0')}catch{setBannerError('偏好仅本次有效')}}}
           onDesktopSuggestion={(suggestion) => {
@@ -4754,21 +4812,21 @@ export default function App() {
       {/* Editable Context Drawer opened from top-right of chat header */}
       <ContextDrawer
         open={contextDrawerOpen}
-        workbook={workbook}
-        documents={documents}
-        contextConfig={contextConfig}
-        rollingSummary={activeSession?.rollingSummary}
-        summarizedCount={activeSession?.summarizedCount}
+        workbook={headerWorkbook}
+        documents={headerDocuments}
+        contextConfig={headerContextConfig}
+        rollingSummary={headerTargetSession?.rollingSummary}
+        summarizedCount={headerTargetSession?.summarizedCount}
         onClose={() => setContextDrawerOpen(false)}
         onUpdateContextConfig={(next) => {
-          if (!activeSession) return;
-          updateSession(activeSession.id, (s) => ({ ...s, contextConfig: next }), false);
+          if (!headerTargetSession) return;
+          updateSession(headerTargetSession.id, (s) => ({ ...s, contextConfig: next }), false);
         }}
         onUpdateRollingSummary={(summary) => {
-          if (!activeSession) return;
+          if (!headerTargetSession) return;
           const clean = summary.trim();
           updateSession(
-            activeSession.id,
+            headerTargetSession.id,
             (s) => ({
               ...s,
               rollingSummary: clean || undefined,
@@ -4778,26 +4836,26 @@ export default function App() {
           );
         }}
         onClearWorkbook={() => {
-          if (!activeSession) return;
-          updateSession(activeSession.id, (s) => ({ ...s, workbook: null }));
+          if (!headerTargetSession) return;
+          updateSession(headerTargetSession.id, (s) => ({ ...s, workbook: null }));
         }}
         onRemoveDocument={(docId) => {
-          if (!activeSession) return;
-          updateSession(activeSession.id, (s) => ({
+          if (!headerTargetSession) return;
+          updateSession(headerTargetSession.id, (s) => ({
             ...s,
             documents: s.documents.filter((d) => d.docId !== docId),
           }));
         }}
         onUpdateDocumentSummary={(updated) => {
-          if (!activeSession) return;
-          updateSession(activeSession.id, (s) => ({
+          if (!headerTargetSession) return;
+          updateSession(headerTargetSession.id, (s) => ({
             ...s,
             documents: s.documents.map((d) => (d.docId === updated.docId ? updated : d)),
           }));
         }}
         onAddManualDocument={(created) => {
-          if (!activeSession) return;
-          updateSession(activeSession.id, (s) => ({
+          if (!headerTargetSession) return;
+          updateSession(headerTargetSession.id, (s) => ({
             ...s,
             documents: [...s.documents, created],
           }));

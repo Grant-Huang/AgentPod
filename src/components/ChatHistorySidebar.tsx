@@ -760,22 +760,72 @@ export function ChatHistorySidebar({
       )}
 
       {/* Bottom-Left Footer: User Profile Icon + Settings Icon Only */}
+      {(() => {
+        const TOKEN_QUOTA = 10_000_000;
+        const safeTokens = Math.max(0, totalGlobalTokens);
+        const ratio = Math.min(1, safeTokens / TOKEN_QUOTA);
+        const pct = (safeTokens / TOKEN_QUOTA) * 100;
+        const pctText = pct === 0 ? '0%' : pct < 0.1 ? '<0.1%' : pct >= 100 ? `${Math.round(pct)}%` : `${pct.toFixed(pct < 10 ? 1 : 0)}%`;
+        const compactTokens =
+          safeTokens >= 1_000_000
+            ? `${(safeTokens / 1_000_000).toFixed(2).replace(/\.?0+$/, '')}M`
+            : safeTokens >= 1_000
+              ? `${(safeTokens / 1_000).toFixed(safeTokens < 10_000 ? 1 : 0).replace(/\.0$/, '')}k`
+              : String(safeTokens);
+        const radius = 5.5;
+        const circumference = 2 * Math.PI * radius;
+        const dashOffset = circumference * (1 - ratio);
+        const ringColor = ratio >= 1 ? '#dc2626' : ratio >= 0.8 ? '#d97706' : '#2563eb';
+        return (
       <div className="h-12 shrink-0 px-3 border-t border-slate-200 bg-white flex items-center justify-between gap-2">
         <button
           type="button"
           onClick={onOpenUserModal}
-          title="个人工作台 · Token 用量与界面偏好"
+          title={`AgentNexus桌面版 · Token 用量 ${safeTokens.toLocaleString('zh-CN')} / ${TOKEN_QUOTA.toLocaleString('zh-CN')}（${pctText}）`}
           className="flex items-center gap-2 min-w-0 px-1.5 py-1 rounded-md hover:bg-slate-100 transition-colors text-left"
         >
           <div className="w-7 h-7 rounded-full border border-slate-200 bg-slate-50 flex items-center justify-center text-slate-700 shrink-0">
             <User className="w-3.5 h-3.5" strokeWidth={1.5} />
           </div>
           <div className="min-w-0">
-            <div className="text-xs font-medium text-slate-900 truncate">个人工作台</div>
-            <div className="text-[10px] text-slate-400 tabular-nums truncate">
-              {totalGlobalTokens > 0
-                ? `${totalGlobalTokens.toLocaleString('zh-CN')} tokens`
-                : '用量 · 字号 · 账号'}
+            <div className="text-xs font-medium text-slate-900 truncate">AgentNexus桌面版</div>
+            <div
+              className="flex items-center gap-1.5 text-[10px] text-slate-500 tabular-nums truncate mt-0.5"
+              role="progressbar"
+              aria-label="全局 Token 用量进度"
+              aria-valuenow={Math.round(safeTokens)}
+              aria-valuemin={0}
+              aria-valuemax={TOKEN_QUOTA}
+            >
+              <svg
+                width="14"
+                height="14"
+                viewBox="0 0 14 14"
+                className="shrink-0 -rotate-90"
+                aria-hidden="true"
+                data-testid="sidebar-token-ring"
+              >
+                <circle
+                  cx="7"
+                  cy="7"
+                  r={radius}
+                  fill="none"
+                  stroke="#e2e8f0"
+                  strokeWidth="2"
+                />
+                <circle
+                  cx="7"
+                  cy="7"
+                  r={radius}
+                  fill="none"
+                  stroke={ringColor}
+                  strokeWidth="2"
+                  strokeLinecap="round"
+                  strokeDasharray={circumference}
+                  strokeDashoffset={dashOffset}
+                />
+              </svg>
+              <span className="truncate">{pctText} · {compactTokens} / 10M</span>
             </div>
           </div>
         </button>
@@ -790,6 +840,8 @@ export function ChatHistorySidebar({
           <Settings className="w-4 h-4" strokeWidth={1.5} />
         </button>
       </div>
+        );
+      })()}
 
       {/* ⋯ 菜单：挂在 body 上用 fixed 定位，避免被列表的 overflow 裁切 */}
       {menu &&

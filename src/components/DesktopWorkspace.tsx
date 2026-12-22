@@ -54,7 +54,8 @@ interface DesktopWorkspaceProps {
   /** 无运行桌面时的唯一建议；有桌面时仍用于关闭最后一个标签后的恢复 */
   entryDecision: DesktopEntryDecision;
   onRetryDesktopList: () => void;
-  onReturnToSessions: () => void;
+  /** 顶部第一排右侧操作区（与普通会话一致：Token 数、资产与能力、上下文） */
+  headerActions?: ReactNode;
   historyOff?:boolean;
   onHistoryOff?:(off:boolean)=>void;
   onDesktopSuggestion: (suggestion: 'layout' | 'preview' | 'organize' | 'assets' | 'start_chat') => void;
@@ -121,7 +122,7 @@ export function DesktopWorkspace({
   desktopListStatus,
   entryDecision,
   onRetryDesktopList,
-  onReturnToSessions,
+  headerActions,
   historyOff, onHistoryOff,
   onDesktopSuggestion,
   sessions,
@@ -306,14 +307,6 @@ export function DesktopWorkspace({
               {collapsedSidebarPeek}
             </div>
           )}
-          <button
-            type="button"
-            onClick={() => onReturnToSessions()}
-            data-testid="desktop-return-sessions"
-            className="inline-flex items-center gap-1 h-8 px-2 rounded-md text-xs text-slate-600 hover:text-slate-900 hover:bg-white shrink-0"
-          >
-            ‹ 会话
-          </button>
 
           {openTabs.map((tab) => {
             const tabKey = getDesktopTabKey(tab);
@@ -361,18 +354,10 @@ export function DesktopWorkspace({
           })}
 
         </div>
-        {/* 固定在标签栏最右侧（不随标签横向滚动）；设计会话有自己的预览全屏，这里不显示 */}
-        {activeTab && activeTab.kind !== 'design' && activeDesktop && (
-          <button
-            type="button"
-            onClick={() => onFullscreenChange(true)}
-            title="全屏（隐藏侧栏和标签栏）"
-            aria-label="全屏显示桌面"
-            data-testid="desktop-enter-fullscreen"
-            className="w-7 h-7 shrink-0 rounded-md text-slate-600 hover:text-slate-900 hover:bg-white inline-flex items-center justify-center"
-          >
-            <Maximize2 className="w-4 h-4" strokeWidth={1.5} />
-          </button>
+        {headerActions && (
+          <div className="flex items-center gap-2 shrink-0">
+            {headerActions}
+          </div>
         )}
       </div>
       )}
@@ -603,6 +588,18 @@ export function DesktopWorkspace({
                   <span className="font-mono text-[11px] tabular-nums">{desktopSessions.length}</span>
                 )}
               </button>
+              {!hideTabBar && (
+                <button
+                  type="button"
+                  onClick={() => onFullscreenChange(true)}
+                  title="全屏（隐藏侧栏和标签栏）"
+                  aria-label="全屏显示桌面"
+                  data-testid="desktop-enter-fullscreen"
+                  className="w-7 h-7 shrink-0 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50 inline-flex items-center justify-center"
+                >
+                  <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.5} />
+                </button>
+              )}
             </div>
           </div>
 
