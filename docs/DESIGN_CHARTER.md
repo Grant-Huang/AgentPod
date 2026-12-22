@@ -126,7 +126,7 @@
 
 - **规则**：常规路由、问答、查询拼装先用轻量模型；只有出现确定性失败（例如连续报错、步数超限）或进入高价值收口阶段，才升级到强推理模型；升级过程对用户可见。
 - **为什么**：轻量模型延迟低、成本低；强模型留给真正需要的环节。
-- **现状**：`server/harness.ts` 里有轻量与升级两档，升级由设置控制，并向前端发出升级事件。比例之类的数字不写进宪章，因为没有出处。
+- **现状**：`server/harness.ts` 里有轻量与升级两档（Native 可另配起步模型 `settings.native`，缺省沿用轻量档），升级由设置控制，并向前端发出升级事件。比例之类的数字不写进宪章，因为没有出处。
 - **详见**：[`DESIGN_ARCHITECTURE.md`](DESIGN_ARCHITECTURE.md) §1、[`DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md)。
 
 ---

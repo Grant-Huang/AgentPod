@@ -46,6 +46,8 @@ XS、S 分别表示澄清、简答的参考档，Direct 单轮限制模型输出
 
 Direct 用 `buildAck` 根据审批状态、目标执行器、附件、表格、交付格式与写作计划组合引导语，无需额外模型调用。审批优先。Native 命中分章计划时预告大纲与分章，并给出预计章数、字数、Token 和耗时区间（`estimateWriting`，按附件字数和篇幅档位用固定系数计算，不调用模型，不含修复重试，不参与预算控制）。未识别时引用请求摘要。
 
+Native 的起步模型与分章写作使用 `settings.native`（未配置时为轻量档）；Pi 未接入而降级时，Native 改用升级档。
+
 Native 对 HTML、Markdown、Word 交付复用 `writingPlan`。明确分章或长文要求，或附件超过 14000 字符并命中讲稿、报告等任务时，可进入独立写作流程。需要可用的产物工具及至少三步。单次生成、联网、带表格等任务保留原流程。每章携带有限原文和前文摘要，成功后更新断点，最后本地合并。采样可能遗漏细节。
 
 篇幅分两档（`server/exec/documentPlan.ts`）：
@@ -169,14 +171,14 @@ Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底�
 接入官方 Pi SDK [`@earendil-works/pi-coding-agent`](https://pi.dev/docs/latest/sdk)（可选依赖，需 Node ≥ 22.19）。`PiRunner` 实现 `AgentRunner`，其余模块无需改动。
 
 - **复用 Pi 的 Agent Loop**：`createAgentSession()` + `session.prompt()`，订阅 `message_update / tool_execution_* / message_end` 映射为 AgentPod 的 `text_delta / step / step_done`，与 Direct、Native 共用同一套渲染与 Token 计量。
-- **模型**：Pi 任务优先使用独立的 `settings.agent`（在「设置 → 模型与密钥 → 模型选择与调度」配置），未指定时默认跟随 `settings.escalation` 档。Gemini → Pi 内置 `google` provider；Groq/NVIDIA/本地/自定义 → 注入 OpenAI 兼容 provider（`models.json` 写入每任务独立的临时目录，凭据只用 `setRuntimeApiKey` 放内存）。
+- **模型**：Pi 任务优先使用独立的 `settings.agent`（在「设置 → 模型 → 模型选择与调度」配置），未指定时默认跟随 `settings.escalation` 档。Gemini → Pi 内置 `google` provider；Groq/NVIDIA/本地/自定义 → 注入 OpenAI 兼容 provider（`models.json` 写入每任务独立的临时目录，凭据只用 `setRuntimeApiKey` 放内存）。
 - **最小权限**：每任务独立临时工作目录；`DefaultResourceLoader` 关闭 extension/skill/prompt/theme/上下文文件发现；内存会话不写 session 文件；不暴露 AgentPod 业务工具与密钥。
 - **路径约束**（`confine.ts`）：通过 Pi 的 `tool_call` 钩子，在执行前阻断 `read/write/edit/ls/find/grep` 中解析后落在工作目录之外的路径（`..`、绝对路径、`~`、符号链接逃逸）。
 - **Docker 沙箱**（`dockerSandbox.ts`，`AGENTPOD_PI_SANDBOX=docker` 启用）：bash/Python 经 `docker exec` 在一次性容器内执行；`--network none`（默认，`AGENTPOD_PI_SANDBOX_NETWORK=bridge` 可放开）、`--cap-drop ALL`、`no-new-privileges`、内存/CPU/pids 限制、宿主 uid 运行、仅挂载任务工作目录；任务结束 `docker rm -f` 并清理目录。沙箱提供 bash 时自动启用 bash 工具；无沙箱时默认**不开 bash**（`AGENTPOD_PI_ENABLE_BASH=1` 会在宿主执行，不安全）。镜像默认 `python:3.12-slim`（`AGENTPOD_PI_SANDBOX_IMAGE`）。
 - **输入挂载**（`piInputs.ts`）：启动时把会话内的上传文档（提取文本 + PDF 原件）、Excel 启用工作表（CSV + `_workbook_schema.md`）和历史讨论记录（`_conversation_history.md`）安全写入工作目录 `inputs/`（路径穿越清洗、单文件/单表设上限），并在 prompt 附带索引与近期讨论摘要；产物回收自动跳过 `inputs/`。
 - **产物回收**（`workspaceArtifacts.ts`）：任务结束前把工作目录里的产出文件登记为 Artifact（`format: 'file'`，仅下载；最多 20 个、单个 ≤5MB、合计 ≤20MB；不跟随符号链接，跳过隐藏目录/node_modules/inputs）。html/svg 按 `text/plain`、未知类型按 octet-stream 提供，不会在本站源下执行。
-- **预算与中断**：`ctx.signal` → `session.abort()`；Pi 工具步数超过 `budget.maxSteps` 即中止并标记 `failed`；Token 由 TaskManager 统一计量。设置页「模型与密钥 → Agent」可配置 `settings.pi`（`maxSteps / maxTokens / timeoutMinutes / maxRetries / compactionEnabled / systemPrompt`；思考深度统一在「模型选择与调度」随 Agent 模型配置），服务端会做安全范围裁剪；`GET /api/gateway/providers` 同时返回只读的 `piStatus`（SDK 可用性、沙箱模式、宿主机 bash 开关与 Docker 镜像/网络）。
-- **会话模式（路由策略）与对照实验**：`settings.routingStrategy`（在「设置 → 模型与密钥 → 路由」配置，与路由报表同页）预置 3 种模式：`auto`（三阶段自动，默认）、`direct_plus`（Direct 输出确认语后按情况转 Native / Pi）、`pi`（直接交由 Pi 处理全部问题）；加载边界 `normalizeRoutingStrategy` 自动兼容历史旧值（`direct_then_pi`→`direct_plus`、`pi_only`→`pi`、`direct_only`→`auto`）。在 `auto` 与 `direct_plus` 下，Direct 仅允许回答问候、简短普通问答、名词解释、短语翻译、短文摘要等极简短请求；涉及「详细/分析/方案」等稍复杂问题或输入超过 1000 字（`DIRECT_MAX_PROMPT_CHARS`）时，除必要澄清外带结构化交接摘要（`buildHandoffSummary`，写入 `ChatInput.handoff`，同时供 Native / Pi 与重试使用）升级；确认语在任务完成后会从回复正文清理，但保留在 `direct_route` 轨迹中。对照实验新增 `routing` 变量，允许同时调整两侧模型（不刚性锁死，仅非阻塞提示并标记不可单变量归因），实测表展示实际路径、首字延迟、总耗时、Token、工具步数与产出文件数。
+- **预算与中断**：`ctx.signal` → `session.abort()`；Pi 工具步数超过 `budget.maxSteps` 即中止并标记 `failed`；Token 由 TaskManager 统一计量。设置页「模型 → Agent」可配置 `settings.pi`（`maxSteps / maxTokens / timeoutMinutes / maxRetries / compactionEnabled / systemPrompt`；思考深度统一在「模型选择与调度」随 Agent 模型配置），服务端会做安全范围裁剪；`GET /api/gateway/providers` 同时返回只读的 `piStatus`（SDK 可用性、沙箱模式、宿主机 bash 开关与 Docker 镜像/网络）。
+- **会话模式（路由策略）与对照实验**：`settings.routingStrategy`（在「设置 → 路由与执行 → 路由」配置，与路由报表同页）预置 3 种模式：`auto`（三阶段自动，默认）、`direct_plus`（Direct 输出确认语后按情况转 Native / Pi）、`pi`（直接交由 Pi 处理全部问题）；加载边界 `normalizeRoutingStrategy` 自动兼容历史旧值（`direct_then_pi`→`direct_plus`、`pi_only`→`pi`、`direct_only`→`auto`）。在 `auto` 与 `direct_plus` 下，Direct 仅允许回答问候、简短普通问答、名词解释、短语翻译、短文摘要等极简短请求；涉及「详细/分析/方案」等稍复杂问题或输入超过 1000 字（`DIRECT_MAX_PROMPT_CHARS`）时，除必要澄清外带结构化交接摘要（`buildHandoffSummary`，写入 `ChatInput.handoff`，同时供 Native / Pi 与重试使用）升级；确认语在任务完成后会从回复正文清理，但保留在 `direct_route` 轨迹中。对照实验新增 `routing` 变量，允许同时调整两侧模型（不刚性锁死，仅非阻塞提示并标记不可单变量归因），实测表展示实际路径、首字延迟、总耗时、Token、工具步数与产出文件数。
 - **多轮上下文滚动摘要**（`contextCompaction.ts`）：前端发送 `summarizedCount` 之后的未压缩消息与旧摘要 `rollingSummary`；仅当窗口外溢出消息 ≥ 4 条且估算 ≥ 1500 Token 时触发一次轻量模型增量压缩（固定五段 ≤ 600 字，失败兜底沿用旧摘要，隔离模式跳过），经 `context_summary` 事件回存会话，并统一透传给 Direct、Native 与 Pi（写入 `inputs/_conversation_history.md` 顶部并附在 prompt 摘要段）。
 - **降级**：SDK 未安装或 `AGENTPOD_PI_ENABLED=0` 时 `isAvailable()=false`，路由到 Pi 的请求自动降级为 Native 并告知。
 - **Sandbox 接入点**：`SandboxProvider` 接口（默认 `TempDirSandbox`，无隔离；可选 `DockerSandbox`）。接入 Compute Fabric / OpenSandbox 时实现该接口（提供 `cwd` + `bashOperations`）即可。
@@ -210,7 +212,7 @@ Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底�
 
 Direct 仍保留开发、构建测试等强 Pi 信号。其余请求由 `server/exec/documentPlan.ts` 识别肯定的文件交付要求。Direct 和 Native 的直达、兜底以及 Pi 共用该判断。明确的 HTML、Markdown、Word、演示文稿交付优先于附件、历史总结、普通技能触发词和 DAG 名称。仅当工作流为 custom_skill 时执行匹配的 DAG。不同工作流之间不继承不匹配的技能。概念问答、否定指令和来源格式要分别测试。
 
-模型设置 → 高级调度与熔断参数 → 高级超时设置。浏览器按秒保存，随新请求发送。已有部署环境变量（毫秒）优先，页面空值和非法值使用 `src/shared/executionLimits.ts` 中的默认值。修改设置不改变已排队任务的配置。
+设置 → 模型 → 模型选择与调度 → 高级调度与熔断参数 → 高级超时设置。浏览器按秒保存，随新请求发送。已有部署环境变量（毫秒）优先，页面空值和非法值使用 `src/shared/executionLimits.ts` 中的默认值。修改设置不改变已排队任务的配置。
 
 | 环节 | 默认秒数 | 页面允许秒数 |
 | --- | ---: | ---: |

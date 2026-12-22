@@ -282,6 +282,13 @@ function loadInitialSettings(): GatewaySettings {
         ...DEFAULT_GATEWAY_SETTINGS.escalation,
         ...(parsed.escalation || {}),
       },
+      native:
+        parsed.native && parsed.native.modelId?.trim()
+          ? {
+              ...DEFAULT_GATEWAY_SETTINGS.lightweight,
+              ...parsed.native,
+            }
+          : undefined,
       agent:
         parsed.agent && parsed.agent.modelId?.trim()
           ? {
@@ -450,7 +457,7 @@ function GapChip({ message }: { message: ChatMessage }) {
               </span>
             </div>
           ))}
-          <div className="text-slate-400">已记在本机，可在 设置 → 外部世界 → 缺口 查看、导出。不会自动发给任何人。</div>
+          <div className="text-slate-400">已记在本机，可在 资产与能力 → 接入管理 → 数据缺口 查看、导出。不会自动发给任何人。</div>
         </div>
       )}
     </div>

@@ -4,7 +4,7 @@ import { invokeGatewayModel } from '../gateway.ts';
 import { documentBrief, type writingPlan } from './documentPlan.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import type {
-  GatewaySettings,
+  GatewaySettings, ModelEndpointConfig,
   StreamEvent,
   TokenUsage,
   UploadedDocumentContext,
@@ -254,6 +254,8 @@ export async function writeChapters(p: {
   prompt: string;
   docs: UploadedDocumentContext[];
   settings: GatewaySettings;
+  /** 写作所用模型（Native 执行模型）；缺省用轻量档 */
+  endpoint?: ModelEndpointConfig;
   context: string;
   emit: (ev: StreamEvent) => void;
   signal?: AbortSignal;
@@ -264,7 +266,7 @@ export async function writeChapters(p: {
   feedback?: (progress?: string) => string;
 }) {
   const { plan, prompt, docs, settings, emit, signal } = p;
-  const endpoint = settings.lightweight;
+  const endpoint = p.endpoint ?? settings.lightweight;
   let step = 0;
   const ask = async <T>(
     label: string,

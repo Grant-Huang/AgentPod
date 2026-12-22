@@ -1300,7 +1300,10 @@ export async function runHarnessSession(params: {
   };
 
   let activeTier: 'lightweight' | 'escalation' = 'lightweight';
-  let activeEndpoint: ModelEndpointConfig = settings.lightweight;
+  // Native 起步模型：单独配置了 native 就用它，否则沿用轻量档。
+  // 档位仍记为 lightweight（思考默认关闭、本地地址按轻量档解析，35B 例外见 localAddressTier）。
+  const baseEndpoint: ModelEndpointConfig = settings.native?.modelId?.trim() ? settings.native : settings.lightweight;
+  let activeEndpoint: ModelEndpointConfig = baseEndpoint;
   let escalated = false;
   // 升级后的强模型本身不可用（如已下线 → 404）时，最多回退到轻量端点重试一次
   let fellBackToLightweight = false;
@@ -1313,8 +1316,8 @@ export async function runHarnessSession(params: {
     maxSteps: Math.max(1, Math.min(8, settings.maxSteps || 4)),
     traceId: 'trace_route',
     phase: 'route',
-    modelId: activeEndpoint.modelId,
-    status: `正在路由（${activeEndpoint.modelId}）`,
+    modelId: settings.lightweight.modelId,
+    status: `正在路由（${settings.lightweight.modelId}）`,
   });
 
   const deviceList = enterpriseAssets !== 'none' && !workbookId && !docs.length && !params.checkpoint &&
@@ -1325,11 +1328,11 @@ export async function runHarnessSession(params: {
     ? { workflow: 'general_qa', matchedSkillIds: [], reason: '设备清单先只读查询，生成可加入桌面的表格' }
     : await routeWithSmallModel({
         timeouts: settings.timeouts,
-        endpoint: activeEndpoint,
+        endpoint: settings.lightweight,
         prompt, tables, docs, skills: enabledSkills,
         historyCount: history.length, skipDag, signal,
       });
-  recordUsage(activeEndpoint, 'lightweight', routeDecision.usage);
+  recordUsage(settings.lightweight, 'lightweight', routeDecision.usage);
 
   const matchedSkills = enabledSkills.filter((s) =>
     routeDecision.matchedSkillIds.includes(s.id)
@@ -1399,7 +1402,7 @@ export async function runHarnessSession(params: {
   if (plan && !matchedSkills.some(s => !s.builtIn) && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
       !isWriteBlockedInCompare('create_artifact')) {
     const steps = await writeChapters({
-      plan, prompt, docs, settings, emit, signal, draft: checkpoint?.draft, save: params.saveDraft,
+      plan, prompt, docs, settings, endpoint: baseEndpoint, emit, signal, draft: checkpoint?.draft, save: params.saveDraft,
       context: [cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
         ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
@@ -1697,7 +1700,7 @@ export async function runHarnessSession(params: {
         fellBackToLightweight = true;
         const failed = activeEndpoint;
         activeTier = 'lightweight';
-        activeEndpoint = settings.lightweight;
+        activeEndpoint = baseEndpoint;
         emit({
           type: 'escalation',
           fromProvider: failed.provider,
@@ -1706,7 +1709,7 @@ export async function runHarnessSession(params: {
           toModel: activeEndpoint.modelId,
           reason: 'provider_error',
           errorCount: sqlErrorCount,
-          handoffSummary: `升级模型 ${failed.modelId} 不可用（${err.status}），已回退到轻量模型继续完成回答；请在设置中检查升级模型。`,
+          handoffSummary: `升级模型 ${failed.modelId} 不可用（${err.status}），已回退到起步模型继续完成回答；请在设置中检查升级模型。`,
         });
         continue;
       }
@@ -1854,7 +1857,7 @@ export async function runHarnessSession(params: {
         if (!sqlRes.ok && sqlErrorCount >= sqlErrorThreshold) {
           tryEscalate(
             'sql_error_threshold',
-            `轻量模型 SQL 连续/累计失败 ${sqlErrorCount} 次，触发熔断升级`
+            `起步模型 SQL 连续/累计失败 ${sqlErrorCount} 次，触发熔断升级`
           );
         }
       } else if (call.name === 'web_search') {
@@ -2697,7 +2700,7 @@ export async function runHarnessSession(params: {
     if (!escalated && stepCount >= maxSteps) {
       tryEscalate(
         'step_budget_exceeded',
-        `推理步数达到轻量模型上限 (${maxSteps} 步)，交接强模型收口`
+        `推理步数达到起步模型上限 (${maxSteps} 步)，交接强模型收口`
       );
     }
   }

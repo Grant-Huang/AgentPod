@@ -107,6 +107,17 @@ flowchart LR
 ### 3.1 解耦模型 ID，仅绑定能力档位
 
 早期实现常见误区是在检索摘要、生成技能或子工作流里硬编码某个模型名称，导致切换厂商后行为分裂。AgentPod 将系统配置抽象为两个逻辑端点（`src/shared/types.ts`）：
+**模型位：设置位置与应用位置**（设置均在「设置 → 模型 → 模型选择与调度」）
+
+| 设置项 | 字段 | 应用位置 | 未指定时 |
+| :--- | :--- | :--- | :--- |
+| 一、日常默认模型 | `lightweight` | 意图路由、Direct、会话压缩与标题、联网摘要、记忆提炼、会议抽取、工作流轻量节点 | 必填 |
+| 二、Native 执行模型 | `native` | Native 工具循环起步与分章写作（`server/harness.ts`、`server/exec/chapterWriter.ts`） | `lightweight` |
+| 三、复杂任务模型 | `escalation` | Native 熔断升级、桌面设计、会议归并与成稿、工作流强模型节点、Pi 缺席时的 Native 兜底 | 必填 |
+| 四、Agent 执行模型 | `agent` | Pi 任务（`server/exec/piRunner.ts`） | `escalation` |
+| 五、评审模型 | `judge` | A/B 评审（单个实验内可临时覆盖） | `escalation` |
+
+- `settings.native`（可选）：**Native 执行模型** —— Native 工具循环的起步模型与分章写作；缺省沿用 `lightweight`，档位仍记为 `lightweight`（思考默认关闭，可在设置里单独调整）。意图路由、Direct、联网摘要与 DAG 节点不使用它；熔断后仍升级到 `escalation`，升级模型不可用时回退到它。A/B 对照以模型或思考强度为变量时忽略它。
 - `settings.lightweight`：**轻量快速档** —— 用于路由分类、会话标题总结、Tavily 搜索结果摘要、普通问答、SQL 探索、DAG 编译、`Planner` / `SectionWriter` / `Researcher` / `Synthesizer`。
 - `settings.escalation`：**强推理升级档** —— 用于 Pi Agent 任务、熔断接管、技能自主设计试跑、`Verifier`（事实交叉核验/红军批判）、`Reviewer`（统稿去重与终审）。
 
@@ -134,13 +145,13 @@ flowchart LR
 ### 3.3 密钥分离与本地安全边界
 
 - **`GEMINI_API_KEY` / `CUSTOM_LLM_API_KEY` 只读边界**：严格从服务端环境变量读取（AI Studio 平台在 **Settings > Secrets** 注入），前端不提供任何输入或修改表单，防止密钥泄露。
-- **外部与检索密钥热配置**：`TAVILY_API_KEY`、`GROQ_API_KEY`、`NVIDIA_API_KEY`、`ZHIPU_API_KEY`（智谱 Coding Plan）、`DEEPSEEK_API_KEY`、`MINIMAX_API_KEY`（MiniMax 大陆版）支持环境变量与设置面板双源读取（写入 `.agentpod_runtime_keys.json`），「模型网关」页签内直接嵌入跳转到「密钥与连接」页签的入口。
+- **外部与检索密钥热配置**：`TAVILY_API_KEY`、`GROQ_API_KEY`、`NVIDIA_API_KEY`、`ZHIPU_API_KEY`（智谱 Coding Plan）、`DEEPSEEK_API_KEY`、`MINIMAX_API_KEY`（MiniMax 大陆版）支持环境变量与设置面板双源读取（写入 `.agentpod_runtime_keys.json`），「设置 → 模型 → 模型选择与调度」内直接嵌入跳转到「服务商与密钥」页签的入口。
 
 ### 3.3.1 OpenAI 兼容端点的适配约定
 
 - **Schema 规范化**：Gemini 的 `Type` 枚举是大写（`OBJECT`），Gemini 自己接受，但 llama.cpp / vLLM / Ollama 按标准 JSON Schema 校验会拒绝整个 `tools[]`。发送前由 `normalizeSchemaForOpenAi()` 深拷贝并把字符串型 `type` 转小写（属性名为 `type` 的字段、枚举值与描述不受影响）。
 - **本地 provider 凭据**：Base URL 不再被当作 API Key；仅在设置 `LOCAL_LLM_API_KEY` 时才发送 `Authorization: Bearer`。
-- **本地模型分档地址**：`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL` → `LOCAL_LLM_BASE_URL` → 内置分档默认（轻量 `http://localhost:8201/v1`、重推理 `http://localhost:8200/v1`；未指定档位时为 `http://localhost:11434/v1`），设置中显式填写的地址优先。全局默认模型（`DEFAULT_GATEWAY_SETTINGS`）即本地 `qwen3.8-9b`（轻量，切换为 `qwen4-35b-a3b` 时默认使用重推理服务地址，保留自定义地址）与 `qwen4-35b-a3b`（本地重推理档唯一预设），默认配置不写 `baseUrl`，由服务端按档位解析。
+- **本地模型分档地址**：`LOCAL_LLM_LIGHTWEIGHT_BASE_URL` / `LOCAL_LLM_ESCALATION_BASE_URL` → `LOCAL_LLM_BASE_URL` → 内置分档默认（轻量 `http://localhost:8201/v1`、重推理 `http://localhost:8200/v1`；未指定档位时为 `http://localhost:11434/v1`），设置中显式填写的地址优先。全局默认模型（`DEFAULT_GATEWAY_SETTINGS`）是内置 Gemini：轻量 `gemini-3.5-flash-lite`、重推理 `gemini-4-hydrogen`，默认配置不写 `baseUrl`。手动选择本地服务商时，轻量档默认 `qwen3.8-9b`（切换为 `qwen4-35b-a3b` 时默认使用重推理服务地址，保留自定义地址），重推理档唯一预设为 `qwen4-35b-a3b`，地址由服务端按档位解析。
 - **大陆服务商**：智谱 GLM（预设使用 `https://open.bigmodel.cn/api/coding/paas/v4` 和套餐专用 API Key；套餐仅限官方支持的工具与产品环境使用，AgentPod 不在其清单内，见[套餐适用工具](https://docs.bigmodel.cn/cn/coding-plan/tool/others.md)）、DeepSeek（`api.deepseek.com`）、MiniMax（`api.minimaxi.com/v1`，注意为 minimaxi）。MiniMax 请求带 `reasoning_split` 并兜底剥离 `<think>` 块。预置模型名需对照各家控制台核对，未用真实密钥验证。
 - **浏览器模块边界**：`src/shared/types.ts` 同时被前端打包，**不得出现 `process.env`**（会导致前端白屏）；环境变量覆盖只放在服务端 `gateway.ts`，并有回归测试扫描 `src/`。
 
@@ -190,7 +201,7 @@ flowchart LR
 - **技能与工作流元工具**：`install_skill`、`import_skills_sh`、`update_skill`、`create_dag`、`update_dag`
 - **认知与记忆**：`save_memory`、`propose_soul_update`
 
-所有工具均可在「设置 > 工具中心」动态开关启用状态，或在线修改**显示名称、功能描述、参数摘要与测试提示词**，覆盖结果持久化至 `.agentpod_custom_tools.json`；内置工具随时支持一键还原默认值。
+所有工具均可在「设置 → 路由与执行 → 权限」动态开关启用状态，或在线修改**显示名称、功能描述、参数摘要与测试提示词**，覆盖结果持久化至 `.agentpod_custom_tools.json`；内置工具随时支持一键还原默认值。
 
 ### 5.2 Skills 规约层（内置强化 + 生态导入 + 对话微调）
 - **重点强化的内置技能**：

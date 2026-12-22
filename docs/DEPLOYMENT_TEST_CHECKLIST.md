@@ -230,7 +230,7 @@ T-XXX-NN  结果: 通过 | 失败 | 未测 | 部分通过
      ```json
      {"worlds":[{"id":"mom_mes","label":"MOM-MCP 制造运营","type":"mcp-world","url":"https://<实际域名>/mcp","tokenEnv":"MOM_MCP_TOKEN"}]}
      ```
-  4. 带着 `MOM_MCP_TOKEN` 环境变量启动 AgentPod，进入「设置 → 外部世界」，确认世界出现，然后按 T-WLD-02 做入口基线。
+  4. 带着 `MOM_MCP_TOKEN` 环境变量启动 AgentPod，进入「资产与能力 → 接入管理」，确认世界出现，然后按 T-WLD-02 做入口基线。
 - **预期**：设置页显示来源名与操作列表；T-WLD-02 通过。
 - **特别注意（接入端口）**：MOM-MCP 的 `web` 子命令（工作台，默认 4173）**不带 MCP**，`/MCP`、`/mcp` 在那个端口上返回 404。AgentPod 必须连接 MCP 监听端口（端口以部署指南为准，经 HTTPS 代理时是 `https://<域名>/mcp`）或 stdio 通道，**不要把 AgentPod 指到工作台端口**（如 4173 或 8081）。这是 MOM-MCP 的设计：工作台是本机受信任操作者的控制界面，MCP 监听器是带令牌的独立服务。指错端口时，连接测试会显示"MCP 服务返回 HTTP 404（该地址可能不是 MCP 监听端口，请检查端口与路径）"。
 

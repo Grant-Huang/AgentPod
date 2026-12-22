@@ -55,7 +55,8 @@ export const conversations = new ConversationRegistry(taskManager);
 
 /** Direct 判定 Pi 但 Pi 未接入：用强模型 + 满额步数的 Native 兜底，并如实告知用户 */
 function degradeSettingsForNative(settings: GatewaySettings): GatewaySettings {
-  return { ...settings, lightweight: settings.escalation, maxSteps: 8 };
+  // native 也要覆盖，否则用户单独配置的 Native 模型会顶掉这里的强模型兜底
+  return { ...settings, lightweight: settings.escalation, native: settings.escalation, maxSteps: 8 };
 }
 
 export interface HandleMessageParams {

@@ -62,6 +62,7 @@ export function resolveSide(
       return {
         settings: {
           ...base,
+          native: undefined, // 对照变量是两档模型，单独的 Native 模型会盖掉它
           lightweight: { ...v.lightweight, thinking: base.lightweight.thinking },
           escalation: { ...v.escalation, thinking: base.escalation.thinking },
         },
@@ -71,6 +72,7 @@ export function resolveSide(
       return {
         settings: {
           ...base,
+          native: undefined, // 同上：否则思考强度的差异对 Native 不生效
           lightweight: { ...base.lightweight, thinking: v.lightweight },
           escalation: { ...base.escalation, thinking: v.escalation },
         },

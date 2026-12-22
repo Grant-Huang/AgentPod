@@ -165,7 +165,7 @@ export interface DesktopSummary {
 
 /**
  * 设计会话配置：只剩"改哪个已有桌面"和"下一轮基于哪一轮"两项，都是会话状态而非用户要填的表单。
- * 业务分类、桌面名称由模型生成；数据源默认使用所有已启用的世界（范围在「设置 → 外部世界」里收窄）；
+ * 业务分类、桌面名称由模型生成；数据源默认使用所有已启用的世界（范围在「资产与能力 → 接入管理」里收窄）；
  * 设计模型统一使用全局重推理档。旧会话里残留的 name/category/worldIds/endpoint 字段不再被读取。
  */
 export interface DesktopDesignConfig {

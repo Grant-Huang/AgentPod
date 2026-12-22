@@ -53,7 +53,7 @@
 
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
-| F-GW-01 | 已移除的服务商提示重新选择。轻量档本地默认端口随模型切换（9B 用 8201，35B 用 8200）。轻量预设（本地 Qwen3.8-9B、Qwen4-35B-A3B，MiniMax M3.1-Flash），重推理档本地仅提供 `qwen4-35b-a3b`，智谱默认 `glm-5.4`、可选 `glm-5.3-flash`。双档（lightweight / escalation）路由，业务代码不写死模型 ID，确定性熔断升级 | `server/gateway.ts`、`server/harness.ts` | `tests/gateway.test.ts` | A（含智谱 Coding Plan 默认端点与双档预设）；各服务商真实调用 C（未用真实密钥逐家实测） |
+| F-GW-01 | 已移除的服务商提示重新选择。轻量档本地默认端口随模型切换（9B 用 8201，35B 用 8200）。轻量预设（本地 Qwen3.8-9B、Qwen4-35B-A3B，MiniMax M3.1-Flash），重推理档本地仅提供 `qwen4-35b-a3b`，智谱默认 `glm-5.4`、可选 `glm-5.3-flash`。双档（lightweight / escalation）路由，业务代码不写死模型 ID，确定性熔断升级。可选的 `settings.native` 单独指定 Native 起步模型（回归 `tests/native-model-slot.test.ts`，仅假模型端点验证） | `server/gateway.ts`、`server/harness.ts` | `tests/gateway.test.ts` | A（含智谱 Coding Plan 默认端点与双档预设）；各服务商真实调用 C（未用真实密钥逐家实测） |
 | F-GW-02 | 思考强度统一等级与按模型下发参数 | `server/thinking.ts`、`server/model-capabilities.json` | `tests/thinking.test.ts`、`tests/deepseek-reasoning.test.ts`、`tests/groq-thinking.test.ts`、`tests/nvidia-thinking.test.ts`、`tests/zhipu-minimax-thinking.test.ts` | A；真实服务商未实测 C（含智谱 Coding Plan 的 GLM-5.3-Flash / GLM-5.4 预设） |
 | F-GW-03 | 模型调用流式请求与“无响应”看门狗：兼容 OpenAI 协议的服务商流式读取，首字 / 块间空闲两层上限，到点以固定文案按 504 中止；服务端忽略 `stream` 或不认 `stream_options` 时自动降级；断流整体丢弃；截断的工具参数带 `argsError`，生成文件时报错而不是产出空文件；路由命中产物生成的任务才放宽总超时；主循环的模型调用被总超时中止时，失败原因追加“最后一次模型调用的进度”（区分卡死与太慢） | `server/modelStream.ts`、`server/gateway.ts`、`server/exec/tasks.ts`、`server/harness.ts` | `tests/model-stream.test.ts`、`tests/harness-abort.test.ts` | A（流解析、看门狗、对回环假服务的降级与卡死中止、任务超时放宽）；C（真实服务商是否按标准分块返回工具参数、MiniMax 等的首字耗时与合适的上限取值，均未实测） |
 
@@ -194,7 +194,7 @@
 | F-DSK-31 | 按追踪编号串查桌面加载、画布、桥接与世界请求，记录失败和各阶段耗时 | `server/observability.ts`、`server/desktopRoutes.ts`、`src/components/DesktopCanvas.tsx` | `tests/observability.test.ts` | A（统一追踪及异常分类）；部署日志留存由运行环境控制 |
 | F-DSK-32 | **必需业务区块与预览证据**（#255，宪章第 16 条）：规格声明每个必需区块的来源、操作、实参、字段路径、类型与派生指标规则；范围核对按真实回包逐块校验并指出区块与路径；页面只放 `data-ap-block` 占位，宿主运行时读取、映射、计算并渲染（0 / false 合法，空明细、全空值、仅元数据、类型错误、读取失败均不通过）；预览里宿主用服务端回包自己算一遍并与页面自报比对；`verify-preview` 重读真实数据复核后签发绑定候选内容、映射、范围与结构签名的证据，`solidify-round` 新建与覆盖都校验。运行态自然转空显示业务空状态，请求失败另行提示 | `src/shared/desktopBlockCore.js`、`src/shared/desktopBlocks.ts`、`src/shared/desktopBlockRuntime.ts`、`src/shared/desktopTypes.ts`、`src/shared/desktopSpec.ts`、`server/desktopDataCheck.ts`、`server/desktopEvidence.ts`、`server/desktopRoutes.ts`、`server/desktopDesigner.ts`、`src/components/DesktopCanvas.tsx`、`src/components/DesktopDesignPreviewPanel.tsx` | `tests/desktop-blocks.test.ts`、`tests/desktop-blocks-browser.test.ts` | A + B（假世界服务 + 真实 Chromium 沙箱 iframe 跑区块运行时；宿主核验判定为共享纯函数，**React 画布本身没有在浏览器里端到端跑过**）。**未用真实模型与真实 MOM-MCP 验证**：模型是否按提示词写规格 `blocks`、放占位，见 T-UI-07 与 #254。**区块运行时的“已渲染”是页面同 window 内的自报**，只能被宿主比对与服务端复核，不能防恶意页面 |
 
-路由策略设置与质量报表见「设置 → 模型与密钥 → 路由」。`tests/route-report.test.ts` 使用固定五场景做生产 HTTP 链路回放，覆盖筛选、分位数、单次追踪和脱敏导出。外部世界和模型为测试端点。
+路由策略设置与质量报表见「设置 → 路由与执行 → 路由」。`tests/route-report.test.ts` 使用固定五场景做生产 HTTP 链路回放，覆盖筛选、分位数、单次追踪和脱敏导出。外部世界和模型为测试端点。
 
 ## 12. 自动测试覆盖不到的功能（汇总）
 

@@ -1148,6 +1148,14 @@ export function registerApiRoutes(app: express.Router): void {
             systemPrompt: typeof rawPi.systemPrompt === 'string' ? rawPi.systemPrompt.slice(0, 4000) : '',
           }
         : undefined;
+    const rawNative = req.body?.settings?.native;
+    const native =
+      rawNative && typeof rawNative === 'object' && typeof rawNative.modelId === 'string' && rawNative.modelId.trim()
+        ? {
+            ...DEFAULT_GATEWAY_SETTINGS.lightweight,
+            ...rawNative,
+          }
+        : undefined;
     const rawAgent = req.body?.settings?.agent;
     const agent =
       rawAgent && typeof rawAgent === 'object' && typeof rawAgent.modelId === 'string' && rawAgent.modelId.trim()
@@ -1169,6 +1177,7 @@ export function registerApiRoutes(app: express.Router): void {
       ...(req.body?.settings || {}),
       routingStrategy,
       pi,
+      native,
       agent,
       judge,
       lightweight: {

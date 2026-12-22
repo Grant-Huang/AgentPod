@@ -130,14 +130,14 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
       label: 'Groq Cloud API Key',
       category: 'llm',
       editableInUi: true,
-      hint: '在模型网关选择 Groq Cloud 时使用；也可配置在服务端环境变量 GROQ_API_KEY。',
+      hint: '在「设置 → 模型 → 模型选择与调度」选择 Groq Cloud 时使用；也可配置在服务端环境变量 GROQ_API_KEY。',
     },
     {
       keyId: 'NVIDIA_API_KEY',
       label: 'NVIDIA NIM API Key',
       category: 'llm',
       editableInUi: true,
-      hint: '在模型网关选择 NVIDIA NIM 时使用；也可配置在服务端环境变量 NVIDIA_API_KEY。',
+      hint: '在「设置 → 模型 → 模型选择与调度」选择 NVIDIA NIM 时使用；也可配置在服务端环境变量 NVIDIA_API_KEY。',
     },
     {
       keyId: 'ZHIPU_API_KEY',
@@ -151,14 +151,14 @@ export function getKeyStatuses(): KeyConnectionStatus[] {
       label: 'DeepSeek API Key',
       category: 'llm',
       editableInUi: true,
-      hint: '在模型网关选择 DeepSeek 时使用（platform.deepseek.com 获取）；也可配置服务端环境变量 DEEPSEEK_API_KEY。',
+      hint: '在「设置 → 模型 → 模型选择与调度」选择 DeepSeek 时使用（platform.deepseek.com 获取）；也可配置服务端环境变量 DEEPSEEK_API_KEY。',
     },
     {
       keyId: 'MINIMAX_API_KEY',
       label: 'MiniMax（大陆版）API Key',
       category: 'llm',
       editableInUi: true,
-      hint: '在模型网关选择「MiniMax（大陆版）」时使用（platform.minimaxi.com 获取）；也可配置服务端环境变量 MINIMAX_API_KEY。',
+      hint: '在「设置 → 模型 → 模型选择与调度」选择「MiniMax（大陆版）」时使用（platform.minimaxi.com 获取）；也可配置服务端环境变量 MINIMAX_API_KEY。',
     },
   ];
 
@@ -407,7 +407,7 @@ async function callTavily(
       }
       const errText = await res.text().catch(() => '');
       if (res.status === 401) {
-        throw new Error('Tavily 拒绝了密钥（401）：请在「设置 → 密钥与连接」检查 TAVILY_API_KEY 是否正确。');
+        throw new Error('Tavily 拒绝了密钥（401）：请在「设置 → 模型 → 服务商与密钥」检查 TAVILY_API_KEY 是否正确。');
       }
       if (res.status === 432 || res.status === 433) {
         throw new Error(`Tavily 额度已用尽或超出套餐限制（${res.status}）：请检查账户用量。`);
@@ -450,7 +450,7 @@ export async function runTavilyWebSearch(
   const tavilyKey = resolveKeyValue('TAVILY_API_KEY').value;
   if (!tavilyKey) {
     throw new Error(
-      '尚未配置 Tavily API Key，请在「工作台系统设置 → 密钥与连接」中填写 TAVILY_API_KEY 后重试。'
+      '尚未配置 Tavily API Key，请在「设置 → 模型 → 服务商与密钥」中填写 TAVILY_API_KEY 后重试。'
     );
   }
 
@@ -1549,7 +1549,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
 
   if (meta.requiresKey && !apiKey) {
     throw new Error(
-      `${meta.label} 需要配置密钥 ${meta.envVarName}（请前往「工作台系统设置 → 密钥与连接」填写，或切回内置 Gemini）。`
+      `${meta.label} 需要配置密钥 ${meta.envVarName}（请前往「设置 → 模型 → 服务商与密钥」填写，或切回内置 Gemini）。`
     );
   }
 
