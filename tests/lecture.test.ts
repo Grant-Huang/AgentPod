@@ -69,16 +69,22 @@ it('表格、列表、引用和小标题渲染为标签，正文里的 HTML 保�
 async function runChapters(
   replies: { content: string; finish?: string }[],
   size = { words: 2000, minChapters: 2, maxChapters: 3 },
+  figures: string[] = [],
+  extra: { format?: string; draft?: string; save?: (s: string) => void } = {},
 ) {
   const requests: any[] = [];
+  const drawings: any[] = [];
   const server = createServer((req, res) => {
     // 上下文窗口探测（GET /models）：假服务不提供
     if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
-      requests.push(JSON.parse(raw));
-      const reply = replies[requests.length - 1];
+      const request = JSON.parse(raw);
+      // 图示请求单独应答，不占用正文的预置回复；缺省让模型回答“不画”
+      const drawing = JSON.stringify(request.messages).includes('画一张关系图');
+      (drawing ? drawings : requests).push(request);
+      const reply = drawing ? { content: figures[drawings.length - 1] ?? '{"skip":true}', finish: 'stop' } : replies[requests.length - 1];
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -97,7 +103,9 @@ async function runChapters(
   };
   try {
     await writeChapters({
-      plan: { format: 'html', ...size, chapterWords: 1000, deep: false, visual: true },
+      plan: { format: (extra.format ?? 'html') as 'html', ...size, chapterWords: 1000, deep: false, visual: true },
+      draft: extra.draft,
+      save: extra.save,
       prompt: '图文讲稿',
       docs: [],
       settings: { lightweight: endpoint } as never,
@@ -109,7 +117,7 @@ async function runChapters(
   } finally {
     server.close();
   }
-  return { requests, events, text: events.find((e) => e.type === 'text_delta')?.delta as string };
+  return { requests, drawings, events, html: events.find((e) => e.type === 'artifact')?.artifact.previewContent as string, text: events.find((e) => e.type === 'text_delta')?.delta as string };
 }
 const outlineReply = {
   content: JSON.stringify({ title: '测试', outline: [{ heading: '甲' }, { heading: '乙' }] }),
@@ -126,6 +134,41 @@ it('缺图示时修复一次，仍缺则保留正文并说明；修复被截断�
   assert.ok(run.events.some((e) => e.type === 'artifact'));
   assert.match(run.text, /第 1、2 章未能生成图示/);
   assert.match(run.events.find((e) => e.ok === false).detail, /输出上限 5000，图示字样无/);
+});
+const chapterReplies = [outlineReply, { content: '甲章正文，占 35%\n\n图示：甲一 → 甲二' }, { content: '乙章正文\n\n图示：乙一 → 乙二' }];
+const figure = (title: string, detail = '') => JSON.stringify({
+  title, zones: [{ id: 'z', title: '分区', nodes: [{ id: 'a', title: '起点', detail }, { id: 'b', title: '终点' }] }],
+  edges: [{ from: 'a', to: 'b', label: '推动' }, { from: 'b', to: 'a', label: '回流', kind: 'feedback' }],
+});
+it('关系图：正文定稿后逐章绘制并自动排版进 HTML，同页多图 id 不串', async () => {
+  const run = await runChapters(chapterReplies, undefined, [figure('甲图', '占 35%'), figure('乙图')]);
+  assert.equal(run.drawings.length, 2);
+  assert.match(JSON.stringify(run.drawings[0].messages), /甲章正文/);
+  assert.equal(run.html.match(/<figure class="diagram"><svg/g)?.length, 2);
+  assert.ok(run.html.includes('id="fig1-arrow-main"') && run.html.includes('url(#fig2-arrow-feedback)'));
+  assert.ok(!run.html.includes('<ol class="flow">'));
+  assert.doesNotMatch(run.text, /步骤图示|未能生成图示/);
+});
+it('关系图不合格时带原因修复一次；仍不合格退回步骤图示并说明；模型说不画时不算失败', async () => {
+  const run = await runChapters(chapterReplies, undefined, [figure('甲图', '占 80%'), figure('甲图'), '{"zones":[]}', '不是 JSON']);
+  assert.equal(run.drawings.length, 4);
+  assert.match(JSON.stringify(run.drawings[1].messages), /正文中找不到：80%/);
+  assert.equal(run.html.match(/<figure class="diagram">/g)?.length, 1);
+  assert.ok(run.html.includes('<li>乙一</li>'));
+  assert.match(run.text, /第 2 章未能画出关系图，改用步骤图示/);
+  const skipped = await runChapters(chapterReplies);
+  assert.equal(skipped.drawings.length, 2);
+  assert.ok(skipped.html.includes('<li>甲一</li>'));
+  assert.doesNotMatch(skipped.text, /步骤图示/);
+});
+it('Markdown 成品内嵌 diagram 代码块；Word 不请求关系图；断点里画好的图不重画', async () => {
+  let saved = '';
+  const md = await runChapters(chapterReplies, undefined, [figure('甲图'), figure('乙图')], { format: 'markdown', save: (s) => { saved = s; } });
+  assert.equal(md.html.match(/```diagram\n\{"title":"[甲乙]图"/g)?.length, 2);
+  assert.equal((await runChapters(chapterReplies, undefined, [], { format: 'docx' })).drawings.length, 0);
+  const resumed = await runChapters([], undefined, [], { draft: saved });
+  assert.equal(resumed.requests.length + resumed.drawings.length, 0);
+  assert.equal(resumed.html.match(/<figure class="diagram">/g)?.length, 2);
 });
 it('首版和修复版都不可用时仍然失败', async () => {
   await assert.rejects(

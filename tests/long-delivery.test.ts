@@ -103,6 +103,16 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
         }));
         return;
       }
+      // 章节关系图同样单独应答：这里只看正文交付，回答“不画”
+      if (tier === 'native' && JSON.stringify(body.messages).includes('画一张关系图')) {
+        reads.push(body);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: '{"skip":true}' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30, prompt_tokens_details: { cached_tokens: 5, cache_write_tokens: 2 } },
+        }));
+        return;
+      }
       const index = requests.push(body);
       if (mode === 'network' && index === 4) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
