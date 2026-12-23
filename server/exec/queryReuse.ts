@@ -20,6 +20,8 @@ export type QueryRecord =
   | { kind: 'sql'; at: number; workbookId: string; sql: string; purpose: string }
   | { kind: 'world'; at: number; tool: 'world_query' | 'world_observe'; args: Record<string, unknown>; result: Record<string, unknown> };
 
+export type WorldQueryRecord = Extract<QueryRecord, { kind: 'world' }>;
+
 export const SEARCH_REUSE_MS = 30 * 60_000;
 export const WORLD_REUSE_MS = 10 * 60_000;
 const MAX_RECORDS = 20;
@@ -29,6 +31,12 @@ const SQL_ROWS = 30;
 
 /** 追问明确要求新数据时不沿用搜索与世界结果（只看追问部分，原问题里的“最新”不算） */
 const WANTS_FRESH = /刷新|最新|实时|重新.{0,6}(?:查|搜|检索|读|拉取|获取)|再(?:查|搜|检索|读)/;
+
+/** 追问里是否要求重新取数；没有追问时为 false */
+export function wantsFresh(prompt: string): boolean {
+  const mark = prompt.lastIndexOf(FOLLOW_UP_MARK);
+  return mark >= 0 && WANTS_FRESH.test(prompt.slice(mark + FOLLOW_UP_MARK.length));
+}
 
 const identity = (r: QueryRecord): string =>
   r.kind === 'search' ? `search:${r.query}` : r.kind === 'sql' ? `sql:${r.sql}` : `${r.tool}:${JSON.stringify(r.args)}`;
@@ -48,14 +56,14 @@ export function recordQuery(log: QueryRecord[] | undefined, record: QueryRecord)
 }
 
 /** 世界读取结果能否留给追问：依附于当次分析账本的结果（试算快照）不留，随“现在”变化的字段去掉 */
-export function worldRecord(tool: string, args: Record<string, unknown>, result: Record<string, unknown>): QueryRecord | undefined {
+export function worldRecord(tool: string, args: Record<string, unknown>, result: Record<string, unknown>): WorldQueryRecord | undefined {
   if ((tool !== 'world_query' && tool !== 'world_observe') || result.ok !== true || 'snapshot_registered' in result) return;
   const { relative_window: _window, reconcile: _reconcile, ...kept } = result;
   return { kind: 'world', at: Date.now(), tool, args, result: kept };
 }
 
 /** 重查一次：世界仍可用、该操作仍开放、来源没换过。无法证明是同一来源时一律不沿用 */
-async function worldStillValid(r: Extract<QueryRecord, { kind: 'world' }>): Promise<boolean> {
+export async function worldStillValid(r: WorldQueryRecord): Promise<boolean> {
   try {
     const { caps, operations } = await getWorldRegistry().visibleOperations(String(r.args.world_id ?? ''));
     if (!caps.card?.source.instance) return false;
@@ -91,8 +99,7 @@ export async function prepareReuse(
   const now = opts.now ?? Date.now();
   const out: PreparedQueries = { block: '', sources: [], usedWorld: false, records: [], counts: { search: 0, sql: 0, world: 0 } };
   if (!records?.length) return out;
-  const mark = opts.prompt.lastIndexOf(FOLLOW_UP_MARK);
-  const fresh = mark >= 0 && WANTS_FRESH.test(opts.prompt.slice(mark + FOLLOW_UP_MARK.length));
+  const fresh = wantsFresh(opts.prompt);
   const disabled = [...(opts.disabledTables ?? [])];
   const parts: string[] = [];
   let size = 0;

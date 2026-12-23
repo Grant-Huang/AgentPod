@@ -7,6 +7,9 @@ import type {
   UploadedDocumentSummary,
 } from '../src/shared/types.ts';
 
+import { loadAttachment, loadAttachmentJson, removeAttachment, saveAttachment } from './attachmentStore.ts';
+
+/** 内存缓存；内容同时存盘（attachmentStore.ts），不在内存时从磁盘读回 */
 const documentStore = new Map<string, UploadedDocumentContext>();
 const pdfBuffers = new Map<string, Buffer>();
 const MAX_PDF_BYTES = 64 * 1024 * 1024;
@@ -18,7 +21,32 @@ function forgetPdf(docId: string) {
 }
 
 export function getDocumentPdf(docId: string): Buffer | undefined {
-  return pdfBuffers.get(docId);
+  return pdfBuffers.get(docId) ?? loadAttachment(docId, 'pdf');
+}
+
+/** 放进内存缓存，超出份数时移出最旧的（磁盘上仍保留） */
+function cacheDocument(doc: UploadedDocumentContext) {
+  if (!documentStore.has(doc.docId) && documentStore.size >= MAX_STORED_DOCS) {
+    const oldestKey = documentStore.keys().next().value;
+    if (oldestKey) {
+      documentStore.delete(oldestKey);
+      forgetPdf(oldestKey);
+    }
+  }
+  documentStore.set(doc.docId, doc);
+}
+
+function storeDocument(doc: UploadedDocumentContext) {
+  cacheDocument(doc);
+  saveAttachment(doc.docId, 'doc.json', JSON.stringify(doc));
+}
+
+function findDocument(docId: string): UploadedDocumentContext | undefined {
+  const cached = documentStore.get(docId);
+  if (cached) return cached;
+  const saved = loadAttachmentJson<UploadedDocumentContext>(docId, 'doc.json');
+  if (saved) cacheDocument(saved);
+  return saved;
 }
 
 const MAX_STORED_DOCS = 60;
@@ -282,15 +310,9 @@ export async function ingestDocumentBuffer(
     uploadedAt: new Date().toISOString(),
   };
 
-  if (documentStore.size >= MAX_STORED_DOCS) {
-    const oldestKey = documentStore.keys().next().value;
-    if (oldestKey) {
-      documentStore.delete(oldestKey);
-      forgetPdf(oldestKey);
-    }
-  }
-  documentStore.set(docId, docCtx);
+  storeDocument(docCtx);
   if (fileType === 'pdf' && buffer.length <= MAX_PDF_BYTES) {
+    saveAttachment(docId, 'pdf', buffer);
     while (storedPdfBytes + buffer.length > MAX_PDF_BYTES) {
       const oldest = pdfBuffers.keys().next().value;
       if (!oldest) break;
@@ -315,14 +337,19 @@ export async function ingestDocumentBuffer(
 export function getDocumentContexts(docIds: string[]): UploadedDocumentContext[] {
   const list: UploadedDocumentContext[] = [];
   for (const id of docIds) {
-    const doc = documentStore.get(id);
+    const doc = findDocument(id);
     if (doc) list.push(doc);
   }
   return list;
 }
 
+/** 找出服务端已找不到内容的附件（超出磁盘上限被清理、文件损坏，或关闭落盘后重启），调用方据此要求重新上传 */
+export function missingDocumentIds(docIds: string[]): string[] {
+  return docIds.filter((id) => !findDocument(id));
+}
+
 export function getDocumentSummary(docId: string): UploadedDocumentSummary | null {
-  const doc = documentStore.get(docId);
+  const doc = findDocument(docId);
   if (!doc) return null;
   return {
     docId: doc.docId,
@@ -337,7 +364,7 @@ export function getDocumentSummary(docId: string): UploadedDocumentSummary | nul
 }
 
 export function getDocumentDetail(docId: string): UploadedDocumentContext | null {
-  return documentStore.get(docId) || null;
+  return findDocument(docId) || null;
 }
 
 export function updateDocumentContent(
@@ -345,9 +372,11 @@ export function updateDocumentContent(
   nextText: string,
   nextFileName?: string
 ): UploadedDocumentSummary | null {
-  const doc = documentStore.get(docId);
+  const doc = findDocument(docId);
   if (!doc) return null;
+  // 正文改过后，PDF 原件与内容不再一致
   forgetPdf(docId);
+  removeAttachment(docId, 'pdf');
   const trimmed = nextText.trim();
   const fullText =
     trimmed.length > MAX_DOC_TEXT_CHARS
@@ -361,7 +390,7 @@ export function updateDocumentContent(
   if (nextFileName && nextFileName.trim()) {
     doc.fileName = path.basename(nextFileName.trim());
   }
-  documentStore.set(docId, doc);
+  storeDocument(doc);
   return getDocumentSummary(docId);
 }
 
@@ -392,14 +421,7 @@ export function createManualDocumentContext(
     uploadedAt: new Date().toISOString(),
   };
 
-  if (documentStore.size >= MAX_STORED_DOCS) {
-    const oldestKey = documentStore.keys().next().value;
-    if (oldestKey) {
-      documentStore.delete(oldestKey);
-      forgetPdf(oldestKey);
-    }
-  }
-  documentStore.set(docId, docCtx);
+  storeDocument(docCtx);
   return getDocumentSummary(docId)!;
 }
 

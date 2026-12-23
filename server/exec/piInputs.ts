@@ -111,7 +111,7 @@ export function materializePiInputs(cwd: string, input: ChatInput): PiMaterializ
     const docs = input.checkpoint?.docs ?? getDocumentContexts(docIds);
     const foundIds = new Set(docs.map((d) => d.docId));
     for (const id of docIds) {
-      if (!foundIds.has(id)) missing.push(`文档 ${id}（服务端内存中已不存在，可能服务已重启或未重新上传）`);
+      if (!foundIds.has(id)) missing.push(`文档 ${id}（服务端已找不到，需要重新上传）`);
     }
     for (const doc of docs) {
       const safeName = sanitizeBaseName(doc.fileName, `doc_${doc.docId.slice(-6)}.txt`);
@@ -139,7 +139,7 @@ export function materializePiInputs(cwd: string, input: ChatInput): PiMaterializ
   if (input.workbookId) {
     const wb = getWorkbookSession(input.workbookId);
     if (!wb) {
-      missing.push(`工作簿 ${input.workbookId}（服务端内存中已不存在，可能服务已重启或未重新上传）`);
+      missing.push(`工作簿 ${input.workbookId}（服务端已找不到，需要重新上传）`);
     } else {
       const disabled = new Set(input.contextConfig?.disabledTables || []);
       const enabledTables = wb.tables.filter((t) => !disabled.has(t.tableName));

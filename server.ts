@@ -159,7 +159,17 @@ async function startServer() {
     );
   });
 
-  apiRoutesPromise = import('./server/appRoutes.ts').then(({ registerApiRoutes }) => {
+  apiRoutesPromise = import('./server/appRoutes.ts').then(async ({ registerApiRoutes }) => {
+    const [{ initAttachmentStore }, { prepareWorkbookEngine }] = await Promise.all([
+      import('./server/attachmentStore.ts'),
+      import('./server/excelToSql.ts'),
+    ]);
+    const dir = process.env.AGENTPOD_ATTACHMENTS_DIR ?? '.agentpod_attachments';
+    initAttachmentStore(dir && path.resolve(process.cwd(), dir));
+    // 引擎加载失败只影响恢复旧工作簿，不能拖垮整个 API
+    await prepareWorkbookEngine().catch((err) => {
+      console.warn('[attachments] SQLite 引擎预加载失败，重启前上传的工作簿暂不可用：' + (err instanceof Error ? err.message : String(err)));
+    });
     registerApiRoutes(apiRouter);
   });
   apiRoutesPromise.catch((err) => {

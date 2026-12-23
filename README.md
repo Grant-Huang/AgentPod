@@ -85,7 +85,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   2. **多源联网调研与交叉核验工作流**：`Planner → Researcher (Tavily) → Verifier (强模型核验冲突) → Synthesizer`
   3. **多表指标诊断与数据故事流水线**：`Planner → Researcher (SQL) → BudgetTracker (完备性校验) → Reviewer`
   4. **方案起草 → 红蓝对抗批判 → 终审修订 DAG**：`Planner → SectionWriter → Verifier (红军挑刺) → Reviewer (蓝军加固)`
-  5. **原文写作（通读·审核）**：`全文通读 → 分段要点 → 逻辑关系 → 大纲（审核）→ 分章（审核）`。附件超过 1.4 万字符且要求交付讲稿、报告时自动匹配，每个节点可单独设模型档位、思考强度和是否审核。写稿前自动推断讲述主线，交付后可发送“换主线：……”重写；模型设置里可填上下文窗口。详见 [原文写作 DAG](docs/DIRECT_FIRST_ARCHITECTURE.md#原文写作-dag通读与两道审核)。 大纲写明每章结论、承接和独占论据，成稿后倒推核对，返工变差则退回旧稿，最后缝合章间过渡并删去重复和空话；字数可在约定上下浮动，差距大时在交付说明里写明原因。
+  5. **原文写作（通读·审核）**：`全文通读 → 分段要点 → 逻辑关系 → 大纲（审核）→ 分章（审核）`。附件超过 1.4 万字符，或要求从网上、业务系统（MCP）、知识库取材，或载入表格并要求长文、深度报告时自动匹配（来源可混用，先取材再写作，成稿标注引用并在文末列出来源），每个节点可单独设模型档位、思考强度和是否审核。写稿前自动推断讲述主线，交付后可发送“换主线：……”重写；模型设置里可填上下文窗口。详见 [原文写作 DAG](docs/DIRECT_FIRST_ARCHITECTURE.md#原文写作-dag通读与两道审核)。 大纲写明每章结论、承接和独占论据，成稿后倒推核对，返工变差则退回旧稿，最后缝合章间过渡并删去重复和空话；字数可在约定上下浮动，差距大时在交付说明里写明原因。
 
 ### 8. 技能中心、工具定制与防重治理 (`server/skills.ts`, `server/governance.ts`)
 - **Tool 与 Skill 持久化定制**：所有内置与自定义 Tools、Skills 及 DAG 均可在设置中心或对话中修改更新，并持久化到本地 JSON 覆盖层（内置项支持一键还原默认）。支持从 `skills.sh` 解析导入开源技能，以及由强模型自主编写并试跑测试用例。
@@ -266,6 +266,7 @@ npm run start    # 生产模式运行 server.ts
 | `AGENTPOD_PI_SANDBOX` | 设为 `docker` 启用 Docker 沙箱（`AGENTPOD_PI_SANDBOX_IMAGE` / `AGENTPOD_PI_SANDBOX_NETWORK` 可调镜像与网络） | 环境变量 |
 | `AGENTPOD_PI_ENABLE_BASH` | 设为 `1` 在**宿主**启用 Pi bash（无沙箱时不安全，默认关闭） | 环境变量 |
 | `AGENTPOD_TASKS_FILE` | 任务持久化文件路径（空字符串表示不持久化） | 环境变量 |
+| `AGENTPOD_ATTACHMENTS_DIR` | 上传附件的存储目录（默认 `.agentpod_attachments`；设空字符串则只保留在内存，重启后失效） | 环境变量 |
 | `AGENTPOD_DESKTOPS_FILE` | 工作桌面持久化文件路径（默认 `.agentpod_desktops.json`） | 环境变量 |
 | `AGENTPOD_WORLDS_FILE` | 外部世界清单文件路径（未设时自动探测当前目录、`config/`、应用根目录及 `/data` 下的 `.agentpod_worlds.json`） | 环境变量 |
 | `AGENTPOD_WORLD_TOKENS_FILE` | 外部世界远端访问令牌文件路径（默认同配置目录下的 `.agentpod_world_tokens.json`，权限 `0600`） | 环境变量 |
@@ -320,6 +321,7 @@ npm run start    # 生产模式运行 server.ts
 │   ├── attainmentNarration.ts # 班次达成的会话叙述：模型复述，服务端核对证据编号与数字
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
+│   ├── attachmentStore.ts     # 会话附件落盘：文档、PDF 原件与工作簿，重启后可恢复
 │   ├── artifacts.ts           # MD / 交互式 HTML / SVG / DOCX / PPTX 生成与内存下载缓存
 │   ├── svgRules.ts            # 概念图选图与画法规则（注入技能与系统提示）
 │   └── svgSanitize.ts         # SVG 的服务端处理：嵌入 HTML、净化 data URI、检查 Markdown 代码块
@@ -346,6 +348,7 @@ npm run start    # 生产模式运行 server.ts
 │       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 26 种制造/精益/通用可视化图表渲染（含帕累托/瀑布/SPC/热力/仪表/山积/直方图/哑铃/箱线/四象限/甘特/矩形树/龙卷风/VSM/安灯/桑基，支持 CSV 与 PNG 导出）
 │       ├── a2uiChartPng.ts              # A2UI SVG 图表 2x 白底 PNG 导出（含标题、副标题与元信息脚注）
 │       ├── ScenarioCard.tsx             # A2UI scenario 试算组件（会话报告）：参数草案 / 重算 / 恢复基线 / 证据；结果区复用指标卡、图表、表格、提示组件
+│       ├── SessionAttachments.tsx       # 输入框附件区：未发送的胶囊、“会话附件 N”与失效提示
 │       ├── ArtifactCard.tsx             # 产物卡片、会话右侧栏预览、新窗口打开与全屏
 │       ├── ArtifactHtmlFrame.tsx        # HTML 产物沙箱预览框（页内链接滚动，外部链接新标签页打开）
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
@@ -402,6 +405,7 @@ npm run start    # 生产模式运行 server.ts
 - `.agentpod_custom_tools.json`：内置工具的启用状态、名称/描述/测试提示覆盖层
 - `.agentpod_model_overrides.json`：（可选）模型 thinking 能力声明的本地覆盖
 - `.agentpod_routes.json` 保存保留期内的路由决策和执行终态，支持按 `traceId` 查询。
+- `.agentpod_attachments/`：上传的文档正文、PDF 原件和工作簿数据（目录 0700、文件 0600，未加密），服务重启后继续可用。总量超过 1 GB 时清理最久未用的。在会话里移除附件不会删除这里的文件，要彻底删除请停服务后清理该目录。可用 `AGENTPOD_ATTACHMENTS_DIR` 改位置
 - `.agentpod_tasks.json`：Direct-first 后台任务记录（重启后未完成任务标记为中断，可重试）
 
 ---
@@ -420,7 +424,7 @@ npm run start    # 生产模式运行 server.ts
 - **世界操作定义**：`GET /api/desktops/worlds` 提供卡片参数约束，输出字段摘要最多 12 项，截断时给出 `fieldCount`。可用 `GET /api/desktops/worlds/:worldId/operations/:operationId` 取回已启用操作的完整定义。预览和运行态的单对象读取都要求非空字符串 `object_id` 或 `id`。
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`PUT /api/world/:worldId/single-line`（`{line}` 确认 / `{line:null}` 撤销，受部署锁约束）、`POST /api/world/:worldId/test`、`GET /api/world/call-metrics`、`GET /api/world/shift-window`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
-- **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
+- **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/status`（传 `docIds`、`workbookId`，返回服务端已失效的 `missing`；`/api/chat/stream` 遇到失效附件返回 409）、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
 - **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`（明细可用 `?traceId=...` 查询）、`GET /api/routing/report`、`GET /api/routing/export`、`POST /api/routing/feedback`
 - **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」；数据文件读不出来时多带 `loadError`，写接口报错）、`POST/PATCH/DELETE /api/cognition/memories*`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST/PATCH/DELETE /api/cognition/taste*`、`POST /api/meeting/preprocess`、`GET/POST/PATCH/DELETE /api/meeting/glossary/*`
 - **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET/POST/PUT/PATCH/DELETE /api/skills*`、`GET/PUT/PATCH/DELETE /api/tools*`

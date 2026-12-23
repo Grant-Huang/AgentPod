@@ -5,6 +5,8 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import { mergeFollowUp, supersedeRunningTurns } from '../src/shared/followUpMerge.ts';
 import { describePrevious, reusableDraft } from '../server/exec/reuse.ts';
+import { buildAck } from '../server/exec/router.ts';
+import { stripProvisionalTaskAck } from '../src/shared/chatStreamReducer.ts';
 import { documentOutput } from '../server/exec/documentPlan.ts';
 import type { ChatMessage, TaskRecord, UploadedDocumentContext } from '../src/shared/types.ts';
 
@@ -36,6 +38,14 @@ describe('追问合并', () => {
     assert.equal(old.taskState, 'cancelled');
     assert.equal(old.isStreaming, false);
     assert.equal(old.stopped, true);
+    assert.equal(old.superseded, true);
+  });
+  it('确认语不把原问题截断后再念一遍', () => {
+    const base = [msg({ role: 'user', content: '说说两种排产方式各自的优点和缺点以及适用的工厂类型' }), running[1]];
+    const ack = buildAck('native', mergeFollowUp(base, '只看小批量'), false);
+    assert.match(ack, /^我会结合你的补充重新处理/);
+    // 仍是临时确认语，正文产出后能被清掉
+    assert.equal(stripProvisionalTaskAck(ack + '\n\n正文'), '正文');
   });
 });
 
@@ -63,7 +73,7 @@ describe('复用旧任务产出', () => {
     sections: [{ paragraphs: ['正文'], flow: [], takeaway: '结论' }], reviewed: ['s0', '大纲审核未完成'],
   });
   it('附件相同：保留通读要点，去掉大纲让新任务重新规划', () => {
-    const next = JSON.parse(reusableDraft({ docs, draft }, docs)!.slice('chapters-v1\n'.length));
+    const next = JSON.parse(reusableDraft({ docs, draft }, { docs })!.slice('chapters-v1\n'.length));
     assert.equal(next.gist, '主线');
     assert.equal(next.readDone, 1);
     assert.equal(next.outline, undefined);
@@ -71,6 +81,6 @@ describe('复用旧任务产出', () => {
     assert.deepEqual(next.previous.reviewed, [0]);
   });
   it('附件变了就不复用', () => {
-    assert.equal(reusableDraft({ docs, draft }, [{ fullText: '另一份' }] as UploadedDocumentContext[]), undefined);
+    assert.equal(reusableDraft({ docs, draft }, { docs: [{ fullText: '另一份' }] as UploadedDocumentContext[] }), undefined);
   });
 });

@@ -30,6 +30,7 @@ import {
 import { HistoryPicker } from './components/HistoryPicker';
 import { historySessions, wantsDesktop } from './shared/desktopHistory';
 import { LayoutPreview } from './components/LayoutPreview';
+import { SessionAttachments, type SessionAttachment } from './components/SessionAttachments';
 import { CollectComponents, DraftList, useComponentDraft } from './components/ComponentDraft';
 import { A2UIRichMessageBody } from './components/A2UISurfaceRenderer';
 import { ReplyActions } from './components/ReplyActions';
@@ -515,6 +516,13 @@ function AssistantMessageView({
 }) {
   return (
     <div>
+      {/* 对中途补充的回应：像正常回复一样先说一句，不写进正文，也不进入发给模型的历史 */}
+      {message.followUp && (
+        <p role="status" className={`mb-3 leading-relaxed text-slate-900 ${CHAT_FONT_SCALE[fontSize].body}`}>
+          好的，这一点我会一起考虑，原来的要求不变。刚才那版先停下，我重新整理一版，能用的内容会沿用。
+        </p>
+      )}
+
       <TraceAccordion message={message} />
 
       {message.escalated && (
@@ -731,7 +739,11 @@ function AssistantMessageView({
       )}
 
       {message.stopped && (
-        <div className="mt-3 text-[11px] text-slate-500">已停止生成（已生成的内容予以保留）</div>
+        <div className="mt-3 text-[11px] text-slate-500">
+          {message.superseded
+            ? '这一版先停在这里，下面结合你的补充继续（已生成的内容保留）'
+            : '已停止生成（已生成的内容予以保留）'}
+        </div>
       )}
 
       {message.error && (
@@ -989,6 +1001,8 @@ export default function App() {
   const pendingDesktopEntryRef = useRef(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
+  /** 发送前核对附件期间挡住重复点击 */
+  const sendCheckRef = useRef(false);
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
   const composerWrapperRef = useRef<HTMLDivElement>(null);
@@ -1038,6 +1052,61 @@ export default function App() {
   const workbook = activeSession?.workbook || null;
   const documents = activeSession?.documents || [];
   const contextConfig = activeSession?.contextConfig || DEFAULT_CONTEXT_CONFIG;
+
+  // 服务端已找不到的附件（文档或工作簿）。会话存在浏览器里，两边可能不一致
+  const [missingIds, setMissingIds] = useState<ReadonlySet<string>>(new Set());
+  const checkAttachments = useCallback(async (docIds: string[], workbookId?: string): Promise<string[]> => {
+    if (!docIds.length && !workbookId) return [];
+    try {
+      const res = await fetch('/api/document/status', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ docIds, workbookId }),
+      });
+      if (!res.ok) return [];
+      const { missing } = (await res.json()) as { missing: string[] };
+      setMissingIds((prev) => new Set([...[...prev].filter((id) => !docIds.includes(id) && id !== workbookId), ...missing]));
+      return missing;
+    } catch {
+      // 查不到状态时放行，发送接口还会再核对一次
+      return [];
+    }
+  }, []);
+  const docIdKey = documents.map((d) => d.docId).join(',');
+  useEffect(() => {
+    void checkAttachments(docIdKey ? docIdKey.split(',') : [], workbook?.workbookId);
+  }, [docIdKey, workbook?.workbookId, checkAttachments]);
+  /** 重新上传同名文件时，替换掉已失效的那份 */
+  const withoutStaleCopy = (docs: UploadedDocumentSummary[], fileName: string) =>
+    docs.filter((d) => !(missingIds.has(d.docId) && d.fileName === fileName));
+  /** 发送前核对附件；有失效的就提示并返回 false，输入内容和进行中的任务都不动 */
+  const attachmentsReady = async (session: ChatSession): Promise<boolean> => {
+    if (enterpriseAssets === 'none') return true;
+    const missing = await checkAttachments(session.documents.map((d) => d.docId), session.workbook?.workbookId);
+    if (!missing.length) return true;
+    const names = [
+      ...(session.workbook && missing.includes(session.workbook.workbookId) ? [session.workbook.fileName] : []),
+      ...session.documents.filter((d) => missing.includes(d.docId)).map((d) => d.fileName),
+    ].map((name) => `「${name}」`);
+    setBannerError(`附件${names.join('、')}在服务端已失效，请重新上传或移除后再发送。`);
+    return false;
+  };
+  const sessionAttachments = useMemo<SessionAttachment[]>(() => {
+    if (!activeSession) return [];
+    const sentIds = new Set(
+      [...activeSession.messages, ...(activeSession.compareExperiments ?? []).map((e) => e.userMessage)]
+        .flatMap((m) => m.attachments?.map((a) => a.id) ?? [])
+    );
+    return [
+      ...(activeSession.workbook
+        ? [{ id: activeSession.workbook.workbookId, name: activeSession.workbook.fileName, detail: `${activeSession.workbook.tables.length} 表`, kind: 'excel' as const, sent: sentIds.has(activeSession.workbook.workbookId), missing: missingIds.has(activeSession.workbook.workbookId) }]
+        : []),
+      ...activeSession.documents.map((d) => ({
+        id: d.docId, name: d.fileName, detail: d.fileType.toUpperCase(), kind: 'document' as const,
+        sent: sentIds.has(d.docId), missing: missingIds.has(d.docId),
+      })),
+    ];
+  }, [activeSession, missingIds]);
 
   const topRecommendedSuggestion = useMemo(() => {
     // 对照实验之间互相独立，上一个实验的"追问建议"对下一个实验没有意义
@@ -1762,7 +1831,7 @@ export default function App() {
             };
             updateSession(targetSessionId, (s) => ({
               ...s,
-              documents: [...s.documents, docSummary],
+              documents: [...withoutStaleCopy(s.documents, docSummary.fileName), docSummary],
               messages: [...s.messages, docMsg],
             }));
           }
@@ -1797,7 +1866,7 @@ export default function App() {
           };
           updateSession(targetSessionId, (s) => ({
             ...s,
-            documents: [...s.documents, docSummary],
+            documents: [...withoutStaleCopy(s.documents, docSummary.fileName), docSummary],
             messages: [...s.messages, docMsg],
           }));
         }
@@ -2128,6 +2197,7 @@ export default function App() {
       ...(session.workbook
         ? [
             {
+              id: session.workbook.workbookId,
               name: session.workbook.fileName,
               kind: 'excel' as const,
               detail: `${session.workbook.tables.length} 表`,
@@ -2135,6 +2205,7 @@ export default function App() {
           ]
         : []),
       ...session.documents.map((d) => ({
+        id: d.docId,
         name: d.fileName,
         kind: 'document' as const,
         detail: `${d.charCount} 字`,
@@ -2163,6 +2234,9 @@ export default function App() {
       installedSkills: [],
       suggestions: [],
       isStreaming: true,
+      // 补充要求一发出就在会话里给出响应，不等服务端路由
+      followUp: followUp ? true : undefined,
+      liveStatus: followUp ? '正在结合你的补充重新整理' : undefined,
     };
 
     const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
@@ -2766,9 +2840,9 @@ export default function App() {
 
     const activeAttachments: ChatAttachmentChip[] = [
       ...(session.workbook
-        ? [{ name: session.workbook.fileName, kind: 'excel' as const, detail: `${session.workbook.tables.length} 表` }]
+        ? [{ id: session.workbook.workbookId, name: session.workbook.fileName, kind: 'excel' as const, detail: `${session.workbook.tables.length} 表` }]
         : []),
-      ...session.documents.map((d) => ({ name: d.fileName, kind: 'document' as const, detail: `${d.charCount} 字` })),
+      ...session.documents.map((d) => ({ id: d.docId, name: d.fileName, kind: 'document' as const, detail: `${d.charCount} 字` })),
     ];
 
     if(draft.evaluation?.mode==='template'&&!draft.evaluation.template){setBannerError('请先选择评测模板');return}
@@ -2986,15 +3060,17 @@ export default function App() {
   const sendQueuedNow = async (item: QueuedMessage) => {
     const session = activeSession;
     if (!session) return;
-    if (!session.messages.some(isTurnRunning)) {
-      removeQueuedMessage(session.id, item.id);
-      void sendMessageToSession(session, item.text);
-      return;
-    }
     if (dispatchLockRef.current.has(session.id)) return;
-    // 取消请求返回前挡住自动派发和重复点击
+    // 核对附件、取消旧任务期间挡住自动派发和重复点击
     dispatchLockRef.current.add(session.id);
     try {
+      // 先核对附件再停旧任务，避免停了之后新任务又缺附件
+      if (!(await attachmentsReady(session))) return;
+      if (!session.messages.some(isTurnRunning)) {
+        removeQueuedMessage(session.id, item.id);
+        void sendMessageToSession(session, item.text);
+        return;
+      }
       const taskIds = session.messages.flatMap((m) => (isTurnRunning(m) && m.taskId ? [m.taskId] : []));
       for (const id of taskIds) {
         const res = await fetch(`/api/tasks/${id}/cancel`, { method: 'POST' });
@@ -3039,6 +3115,16 @@ export default function App() {
       return;
     }
     if (isStreaming && activeSession.mode === 'compare') return;
+    // 排队的消息等到真正发出时再核对附件
+    if ((!isBusy || overridePrompt) && (activeSession.documents.length || activeSession.workbook)) {
+      if (sendCheckRef.current) return;
+      sendCheckRef.current = true;
+      try {
+        if (!(await attachmentsReady(activeSession))) return;
+      } finally {
+        sendCheckRef.current = false;
+      }
+    }
     if (activeSession.mode === 'compare') {
       // 实验的配置不完整、或两侧没有差异时不运行，把原因告诉用户
       if (!activeDraftCheck.ok) {
@@ -4675,58 +4761,19 @@ export default function App() {
               </div>
             )}
             <div className="rounded-2xl border border-slate-200/95 bg-white/95 backdrop-blur-md shadow-[0_10px_32px_rgba(15,23,42,0.08)] px-3 py-2.5 focus-within:border-blue-600 focus-within:ring-2 focus-within:ring-blue-500/15 transition-shadow">
-              {(workbook || documents.length > 0) && (
-                <div className="flex flex-wrap items-center gap-2 pb-2 mb-1.5 border-b border-slate-100">
-                  {workbook && (
-                    <div className="inline-flex items-center gap-1.5 rounded-md border border-blue-200 bg-blue-50/60 px-2.5 py-1 text-xs text-blue-900 max-w-[260px]">
-                      <FileSpreadsheet
-                        className="w-3.5 h-3.5 text-blue-600 shrink-0"
-                        strokeWidth={1.5}
-                      />
-                      <span className="truncate font-medium">{workbook.fileName}</span>
-                      <span className="text-[11px] text-blue-700/70 shrink-0">
-                        {workbook.tables.length} 表
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          activeSession &&
-                          updateSession(activeSession.id, (s) => ({ ...s, workbook: null }))
-                        }
-                        className="text-blue-600 hover:text-blue-900 shrink-0"
-                        aria-label="移除工作簿"
-                      >
-                        <X className="w-3 h-3" strokeWidth={1.5} />
-                      </button>
-                    </div>
-                  )}
-                  {documents.map((doc) => (
-                    <div
-                      key={doc.docId}
-                      className="inline-flex items-center gap-1.5 rounded-md border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-800 max-w-[240px]"
-                    >
-                      <FileText className="w-3.5 h-3.5 text-slate-500 shrink-0" strokeWidth={1.5} />
-                      <span className="truncate font-medium">{doc.fileName}</span>
-                      <span className="text-[11px] text-slate-400 shrink-0">
-                        {doc.fileType.toUpperCase()}
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          activeSession &&
-                          updateSession(activeSession.id, (s) => ({
-                            ...s,
-                            documents: s.documents.filter((d) => d.docId !== doc.docId),
-                          }))
-                        }
-                        className="text-slate-400 hover:text-slate-800 shrink-0"
-                        aria-label={`移除 ${doc.fileName}`}
-                      >
-                        <X className="w-3 h-3" strokeWidth={1.5} />
-                      </button>
-                    </div>
-                  ))}
-                </div>
+              {activeSession && (
+                <SessionAttachments
+                  sessionId={activeSession.id}
+                  items={sessionAttachments}
+                  onRemove={(id) =>
+                    updateSession(activeSession.id, (s) => ({
+                      ...s,
+                      workbook: s.workbook?.workbookId === id ? null : s.workbook,
+                      documents: s.documents.filter((d) => d.docId !== id),
+                    }))
+                  }
+                  onReupload={() => fileInputRef.current?.click()}
+                />
               )}
 
               <div className="flex items-center justify-end px-1">

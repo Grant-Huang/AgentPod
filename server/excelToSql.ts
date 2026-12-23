@@ -2,18 +2,28 @@ import ExcelJS from 'exceljs';
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
 import path from 'path';
 import crypto from 'crypto';
+import { loadAttachment, loadAttachmentJson, saveAttachment } from './attachmentStore.ts';
 import type { ColumnProfile, TableProfile, WorkbookSummary } from '../src/shared/types.ts';
 
 let sqlPromise: Promise<SqlJsStatic> | null = null;
+/** 加载完成的引擎，供同步地从磁盘恢复工作簿 */
+let sqlEngine: SqlJsStatic | null = null;
 
 async function getSqlEngine(): Promise<SqlJsStatic> {
   if (!sqlPromise) {
     sqlPromise = initSqlJs({
       locateFile: (file: string) =>
-        path.join(process.cwd(), 'node_modules/sql.js/dist', file),
+        // 按代码位置找依赖：启动目录不一定是项目根目录
+        path.join(import.meta.dirname, '../node_modules/sql.js/dist', file),
     });
   }
-  return sqlPromise;
+  sqlEngine = await sqlPromise;
+  return sqlEngine;
+}
+
+/** 服务启动时预先加载，之后 getWorkbookSession 才能把已存盘的工作簿读回来 */
+export async function prepareWorkbookEngine(): Promise<void> {
+  await getSqlEngine();
 }
 
 export interface WorkbookSession {
@@ -28,7 +38,24 @@ export interface WorkbookSession {
 const workbookStore = new Map<string, WorkbookSession>();
 
 export function getWorkbookSession(workbookId: string): WorkbookSession | undefined {
-  return workbookStore.get(workbookId);
+  const cached = workbookStore.get(workbookId);
+  if (cached || !sqlEngine) return cached;
+  // 不在内存：服务重启过，从磁盘恢复
+  const meta = loadAttachmentJson<Omit<WorkbookSession, 'db'>>(workbookId, 'wb.json');
+  const bytes = meta && loadAttachment(workbookId, 'sqlite');
+  if (!meta || !bytes) return;
+  const db = new sqlEngine.Database(bytes);
+  try {
+    // 打开损坏的文件不会立刻报错，读一次表清单才能发现
+    db.exec('SELECT count(*) FROM sqlite_master');
+  } catch {
+    db.close();
+    console.warn('[attachments] 工作簿数据损坏，已忽略：' + workbookId);
+    return;
+  }
+  const session: WorkbookSession = { ...meta, db };
+  workbookStore.set(workbookId, session);
+  return session;
 }
 
 function sanitizeIdentifier(raw: string, fallbackPrefix: string, index: number, used: Set<string>): string {
@@ -278,6 +305,9 @@ export async function ingestWorkbookBuffer(
     tables,
     initialSuggestions,
   });
+  // 先写数据再写说明：说明文件存在就表示数据已写完
+  saveAttachment(workbookId, 'sqlite', db.export());
+  saveAttachment(workbookId, 'wb.json', JSON.stringify({ workbookId, fileName, createdAt, tables, initialSuggestions }));
 
   return {
     workbookId,
@@ -302,7 +332,7 @@ const FORBIDDEN_SQL_PATTERN =
 
 export function executeReadOnlySql(workbookId: string, rawSql: string): SqlExecutionResult {
   const start = Date.now();
-  const session = workbookStore.get(workbookId);
+  const session = getWorkbookSession(workbookId);
   if (!session) {
     return {
       ok: false,

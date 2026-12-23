@@ -40,7 +40,8 @@ export interface EvaluateResult {
   clause: string | null;
 }
 
-function activeAt(rule: KnowledgeRule, at: string): boolean {
+/** 已审核，且在给定时间有效 */
+export function activeAt(rule: KnowledgeRule, at: string): boolean {
   if (rule.status !== 'approved') return false;
   if (at < rule.effectiveFrom) return false;
   if (rule.effectiveTo && at >= rule.effectiveTo) return false;
