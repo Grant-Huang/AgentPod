@@ -13,7 +13,9 @@ import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
 import { fastRoute, isSvgDesignRequest } from '../server/exec/router.ts';
 import { shouldBypassSmallModelRouter } from '../server/harness.ts';
 import { listAllSkills } from '../server/skills.ts';
-import { estimateTextWidth, inlineSvgsIntoHtml, parseInlineSvgsArg, sanitizeSvg, SvgRejectedError } from '../server/svgSanitize.ts';
+import { CONCEPT_FIGURE_RULES } from '../server/svgRules.ts';
+import { checkMarkdownSvgs, inlineSvgsIntoHtml, parseInlineSvgsArg } from '../server/svgSanitize.ts';
+import { estimateTextWidth, sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
 /** 一个像样的最小流程图：胶囊 + 矩形 + 箭头 + 居中文字 */
 const FLOW = `<?xml version="1.0" encoding="UTF-8"?>
@@ -129,7 +131,7 @@ describe('sanitizeSvg：语法与结构错误给出可改的原因', () => {
   it('缺 viewBox / viewBox 不合法 / 画布过大', () => {
     assert.ok(reject('<svg width="100" height="100"/>').includes('viewBox'));
     assert.ok(reject('<svg viewBox="0 0 0 0"/>').includes('viewBox'));
-    assert.ok(reject('<svg viewBox="0 0 99999 100"/>').includes('100 到 5000'));
+    assert.ok(reject('<svg viewBox="0 0 99999 100"/>').includes('16 到 5000'));
   });
 
   it('标签不匹配、前面有说明文字、没有根元素、根不是 svg、重复 id', () => {
@@ -358,5 +360,35 @@ describe('parseInlineSvgsArg 与 createArtifactFile(html + svgs)', () => {
     );
     const plain = await createArtifactFile({ format: 'html', title: '页', content: html });
     assert.equal(plain.previewContent, html);
+  });
+});
+
+describe('小图与 Markdown 里的 ```svg 代码块', () => {
+  it('时序条、小图标这类小画布通过；过小的仍拒绝', () => {
+    assert.equal(sanitizeSvg('<svg viewBox="0 0 140 58"><rect x="4" y="8" width="79" height="16" rx="4"/></svg>').height, 58);
+    assert.equal(sanitizeSvg('<svg viewBox="0 0 24 24"><path d="M4 12h16"/></svg>').width, 24);
+    assert.ok(reject('<svg viewBox="0 0 8 8"/>').includes('16 到 5000'));
+  });
+
+  it('画得出来的不报警告；画不出来的指明第几个；其他语言的代码块不检查', () => {
+    const good = '```svg\n<svg viewBox="0 0 200 100"><rect width="9" height="9"/></svg>\n```';
+    const bad = '```svg\n<svg viewBox="0 0 200 100"><script>1</script></svg>\n```';
+    assert.deepEqual(checkMarkdownSvgs(`# 标题\n\n${good}\n\n\`\`\`xml\n<svg/>\n\`\`\``), []);
+    const warnings = checkMarkdownSvgs(`${good}\n\n正文\n\n${bad}\n`);
+    assert.ok(warnings.length > 0 && warnings.every((w) => w.startsWith('第 2 个图示代码块（svg）：')), warnings.join('\n'));
+  });
+
+  it('markdown 产物：svg 代码块有问题时带警告返回，正文原样保留', async () => {
+    const content = '# 文\n\n```svg\n<svg viewBox="0 0 200 100"><image href="http://x/a.png"/></svg>\n```';
+    const a = await createArtifactFile({ format: 'markdown', title: '文', content });
+    assert.equal(a.previewContent, content);
+    assert.ok(a.warnings?.length);
+    assert.equal((await createArtifactFile({ format: 'markdown', title: '文', content: '# 无图' })).warnings, undefined);
+  });
+
+  it('会产出 SVG 的两个内置技能都带概念图画法', () => {
+    for (const id of ['artifact-svg-design', 'artifact-md-html']) {
+      assert.ok(listAllSkills().find((s) => s.id === id)?.instructions.includes(CONCEPT_FIGURE_RULES), id);
+    }
   });
 });

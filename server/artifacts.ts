@@ -15,7 +15,9 @@ import {
 } from 'docx';
 import { buildEditorialDeck, type EditorialSlideInput } from './editorialDeck.ts';
 import { parsePptxInput, type PptxRequest } from './pptxRequest.ts';
-import { inlineSvgsIntoHtml, sanitizeDataUriSvgs, sanitizeSvg, type InlineSvgInput } from './svgSanitize.ts';
+import { diagramToSvg } from '../src/shared/diagramLayout.ts';
+import { sanitizeSvg } from '../src/shared/svgSanitize.ts';
+import { checkMarkdownSvgs, inlineSvgsIntoHtml, sanitizeDataUriSvgs, type InlineSvgInput } from './svgSanitize.ts';
 import type { GeneratedArtifact } from '../src/shared/types.ts';
 
 interface StoredArtifact {
@@ -227,6 +229,8 @@ export async function createArtifactFile(params: {
   content?: string;
   /** 仅 html：用占位符 <!--svg:id--> 放进页面的 SVG，服务端校验后内联 */
   svgs?: InlineSvgInput[];
+  /** 仅 svg：分区、节点和关系，由服务端自动排版；给了就忽略 content */
+  diagram?: unknown;
   sectionsJson?: string;
   slidesJson?: unknown;
   pptxRequest?: PptxRequest;
@@ -239,7 +243,7 @@ export async function createArtifactFile(params: {
   let mimeType: string;
   let finalFileName: string;
   let previewContent: string;
-  /** svg 与带内联图的 html：净化时发现的布局 / 属性问题，随结果返回给模型，不拒绝 */
+  /** svg、带内联图的 html、含图示代码块的 markdown：净化时发现的布局 / 属性问题，随结果返回给模型，不拒绝 */
   let warnings: string[] | undefined;
 
   if (params.format === 'markdown') {
@@ -247,6 +251,9 @@ export async function createArtifactFile(params: {
     mimeType = 'text/markdown; charset=utf-8';
     previewContent = content || `# ${params.title}\n`;
     buffer = Buffer.from(previewContent, 'utf8');
+    // 预览会把 ```svg / ```diagram 代码块画成图：画不出来的提前告诉模型，但不改写正文
+    const svgWarnings = checkMarkdownSvgs(previewContent);
+    if (svgWarnings.length > 0) warnings = svgWarnings;
   } else if (params.format === 'html') {
     finalFileName = `${baseName}.html`;
     mimeType = 'text/html; charset=utf-8';
@@ -271,7 +278,7 @@ export async function createArtifactFile(params: {
   } else if (params.format === 'svg') {
     // 不是“检查一下”：解析后按白名单重建再序列化，产物里只可能有白名单内的元素和属性。
     // 不合格抛 SvgRejectedError，原因由调用方原样退给模型让它改了重试。
-    const cleaned = await traceStage('artifact.svg.validate', () => sanitizeSvg(content), { inputChars: content.length });
+    const cleaned = await traceStage('artifact.svg.validate', () => sanitizeSvg(params.diagram ? diagramToSvg(params.diagram) : content), { inputChars: content.length });
     finalFileName = `${baseName}.svg`;
     mimeType = 'image/svg+xml; charset=utf-8';
     previewContent = cleaned.svg;

@@ -69,16 +69,22 @@ it('表格、列表、引用和小标题渲染为标签，正文里的 HTML 保�
 async function runChapters(
   replies: { content: string; finish?: string }[],
   size = { words: 2000, minChapters: 2, maxChapters: 3 },
+  figures: string[] = [],
+  extra: { format?: string; draft?: string; save?: (s: string) => void } = {},
 ) {
   const requests: any[] = [];
+  const drawings: any[] = [];
   const server = createServer((req, res) => {
     // 上下文窗口探测（GET /models）：假服务不提供
     if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
     let raw = '';
     req.on('data', (c) => (raw += c));
     req.on('end', () => {
-      requests.push(JSON.parse(raw));
-      const reply = replies[requests.length - 1];
+      const request = JSON.parse(raw);
+      // 图示请求单独应答，不占用正文的预置回复；缺省让模型回答“不画”
+      const drawing = JSON.stringify(request.messages).includes('画一张关系图');
+      (drawing ? drawings : requests).push(request);
+      const reply = drawing ? { content: figures[drawings.length - 1] ?? '{"skip":true}', finish: 'stop' } : replies[requests.length - 1];
       res.writeHead(200, { 'content-type': 'application/json' });
       res.end(
         JSON.stringify({
@@ -97,7 +103,9 @@ async function runChapters(
   };
   try {
     await writeChapters({
-      plan: { format: 'html', ...size, chapterWords: 1000, deep: false, visual: true },
+      plan: { format: (extra.format ?? 'html') as 'html', ...size, chapterWords: 1000, deep: false, visual: true },
+      draft: extra.draft,
+      save: extra.save,
       prompt: '图文讲稿',
       docs: [],
       settings: { lightweight: endpoint } as never,
@@ -109,7 +117,7 @@ async function runChapters(
   } finally {
     server.close();
   }
-  return { requests, events, text: events.find((e) => e.type === 'text_delta')?.delta as string };
+  return { requests, drawings, events, html: events.find((e) => e.type === 'artifact')?.artifact.previewContent as string, text: events.find((e) => e.type === 'text_delta')?.delta as string };
 }
 const outlineReply = {
   content: JSON.stringify({ title: '测试', outline: [{ heading: '甲' }, { heading: '乙' }] }),
@@ -126,6 +134,41 @@ it('缺图示时修复一次，仍缺则保留正文并说明；修复被截断�
   assert.ok(run.events.some((e) => e.type === 'artifact'));
   assert.match(run.text, /第 1、2 章未能生成图示/);
   assert.match(run.events.find((e) => e.ok === false).detail, /输出上限 5000，图示字样无/);
+});
+const chapterReplies = [outlineReply, { content: '甲章正文，占 35%\n\n图示：甲一 → 甲二' }, { content: '乙章正文\n\n图示：乙一 → 乙二' }];
+const figure = (title: string, detail = '') => JSON.stringify({
+  title, zones: [{ id: 'z', title: '分区', nodes: [{ id: 'a', title: '起点', detail }, { id: 'b', title: '终点' }] }],
+  edges: [{ from: 'a', to: 'b', label: '推动' }, { from: 'b', to: 'a', label: '回流', kind: 'feedback' }],
+});
+it('关系图：正文定稿后逐章绘制并自动排版进 HTML，同页多图 id 不串', async () => {
+  const run = await runChapters(chapterReplies, undefined, [figure('甲图', '占 35%'), figure('乙图')]);
+  assert.equal(run.drawings.length, 2);
+  assert.match(JSON.stringify(run.drawings[0].messages), /甲章正文/);
+  assert.equal(run.html.match(/<figure class="diagram"><svg/g)?.length, 2);
+  assert.ok(run.html.includes('id="fig1-arrow-main"') && run.html.includes('url(#fig2-arrow-feedback)'));
+  assert.ok(!run.html.includes('<ol class="flow">'));
+  assert.doesNotMatch(run.text, /步骤图示|未能生成图示/);
+});
+it('关系图不合格时带原因修复一次；仍不合格退回步骤图示并说明；模型说不画时不算失败', async () => {
+  const run = await runChapters(chapterReplies, undefined, [figure('甲图', '占 80%'), figure('甲图'), '{"zones":[]}', '不是 JSON']);
+  assert.equal(run.drawings.length, 4);
+  assert.match(JSON.stringify(run.drawings[1].messages), /正文中找不到：80%/);
+  assert.equal(run.html.match(/<figure class="diagram">/g)?.length, 1);
+  assert.ok(run.html.includes('<li>乙一</li>'));
+  assert.match(run.text, /第 2 章未能画出关系图，改用步骤图示/);
+  const skipped = await runChapters(chapterReplies);
+  assert.equal(skipped.drawings.length, 2);
+  assert.ok(skipped.html.includes('<li>甲一</li>'));
+  assert.doesNotMatch(skipped.text, /步骤图示/);
+});
+it('Markdown 成品内嵌 diagram 代码块；Word 不请求关系图；断点里画好的图不重画', async () => {
+  let saved = '';
+  const md = await runChapters(chapterReplies, undefined, [figure('甲图'), figure('乙图')], { format: 'markdown', save: (s) => { saved = s; } });
+  assert.equal(md.html.match(/```diagram\n\{"title":"[甲乙]图"/g)?.length, 2);
+  assert.equal((await runChapters(chapterReplies, undefined, [], { format: 'docx' })).drawings.length, 0);
+  const resumed = await runChapters([], undefined, [], { draft: saved });
+  assert.equal(resumed.requests.length + resumed.drawings.length, 0);
+  assert.equal(resumed.html.match(/<figure class="diagram">/g)?.length, 2);
 });
 it('首版和修复版都不可用时仍然失败', async () => {
   await assert.rejects(
@@ -172,6 +215,53 @@ it('预算提示扣除上次尝试，动态响应进度和超时', () => {
   assert.match(status(), /40\/100，剩余 60.*优先检查和交付|40\/100，剩余 60.*收尾/);
   ctx.task.tokens = 198;
   assert.match(status('3 章'), /98\/100，剩余 2.*3 章.*收尾/);
+});
+it('Pi 讲稿的关系图：写作时只存规格，交付时排版；占位、越界、编造数字与坏图', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lecture-fig-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const kit = lectureTools(dir, true);
+  assert.ok(!lectureTools(dir, false).tools.some((x) => x.name === 'figure_append'));
+  const call = (name: string, args: object) => kit.tools.find((x) => x.name === name)!.execute('id', args as never);
+  const file = join(dir, 'x.html');
+  const draw = (title: string, detail = '', heading?: string) => call('figure_append', { path: 'x.html', heading, diagram: JSON.parse(figure(title, detail)) });
+  await call('file_append', { path: 'x.html', content: '<html><head></head><body><p>' + '正文'.repeat(100) + '占 35%</p>' });
+  await draw('甲<图>', '占 35%');
+  const stored = readFileSync(file, 'utf8');
+  assert.ok(stored.includes('<pre class="auto-diagram">') && !stored.includes('<svg'));
+  // 编造的数字当场退回，文件不变
+  await assert.rejects(draw('乙图', '占 80%'), /80%/);
+  assert.equal(readFileSync(file, 'utf8'), stored);
+  await call('file_append', { path: 'x.html', content: '<div><h2>二 <b>章</b></h2><h3>小节</h3><ul><li>甲</li></ul></div><div><h2>三</h2><p>尾</p></div></body></html>' });
+  await draw('$&图', '', '二章');
+  // 文件已结束又没指明章节、标题写错：列出现有标题
+  await assert.rejects(draw('丙图'), /heading.*二 章.*三/);
+  await assert.rejects(draw('丙图', '', '四'), /找不到章节标题/);
+  assert.deepEqual([...kit.validate('x.html'), ...kit.figureIssues('x.html')], []);
+  symlinkSync('x.html', join(dir, 'link.html'));
+  await assert.rejects(call('figure_append', { path: 'link.html', diagram: {} }));
+  await assert.rejects(call('figure_append', { path: '../x.html', diagram: {} }));
+  // 模型手写的坏图：验收报出，交付时去掉
+  writeFileSync(file, readFileSync(file, 'utf8').replace('<p>尾', '<pre class="auto-diagram">{坏</pre><p>尾'));
+  assert.equal(kit.figureIssues('x.html').length, 1);
+  assert.deepEqual(kit.renderFigures('x.html'), ['有 1 张关系图不合格，已去掉']);
+  const html = readFileSync(file, 'utf8');
+  assert.equal(html.match(/<figure class="auto-diagram"><svg/g)?.length, 2);
+  assert.ok(html.includes('fig1-arrow-main') && html.includes('fig2-arrow-main') && html.includes('甲&lt;图&gt;') && html.includes('$&amp;图'));
+  assert.ok(!html.includes('<pre class="auto-diagram">') && html.endsWith('</svg></figure></div><div><h2>三</h2><p>尾</p></div></body></html>'));
+  assert.ok(html.indexOf('.auto-diagram{') < html.indexOf('</head>'));
+});
+it('空白占位图片不算图示：要求改画，仍没有就去掉并说明', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lecture-img-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const kit = lectureTools(dir, true);
+  const page = (img: string) => writeFileSync(join(dir, 'x.html'), '<html><body><p>' + '正文'.repeat(100) + '</p>' + img + '</body></html>');
+  page('<img src="data:image/png;base64,iVBORw0KGgo=" alt="时间轴">');
+  assert.deepEqual(kit.validate('x.html'), ['缺少图示']);
+  assert.match(kit.figureIssues('x.html').join(), /还没有关系图.*1 张占位/);
+  assert.deepEqual(kit.renderFigures('x.html'), ['有 1 张图片是空白占位或打不开，已去掉', '这份讲稿没有画出关系图']);
+  assert.ok(!readFileSync(join(dir, 'x.html'), 'utf8').includes('<img'));
+  page('<img src="data:image/png;base64,' + 'A'.repeat(1200) + '">');
+  assert.deepEqual(kit.validate('x.html'), []);
 });
 it('追加与验收只处理根目录普通文件，拒绝越界、软链接和脚本错误', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'lecture-'));

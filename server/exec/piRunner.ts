@@ -1,5 +1,5 @@
 import { budgetFeedback } from './feedback.ts';
-import { lectureTools, outlineTool } from './lectureTools.ts';
+import { lectureTools, outlineTool, withoutFigures } from './lectureTools.ts';
 import { documentContext } from './piContext.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
@@ -191,13 +191,18 @@ export class PiRunner implements AgentRunner {
       let recovering = false;
       let retries = 0;
       const lecture = Boolean(bounded && lectureHint);
-      const delivery = lecture ? lectureTools(sandbox.cwd, /图文|配图|图示|流程图|插图|可视化|图表/.test(input.prompt)) : undefined;
+      const visual = /图文|配图|图示|流程图|插图|可视化|图表/.test(input.prompt);
+      const delivery = lecture ? lectureTools(sandbox.cwd, visual) : undefined;
       const feedback = budgetFeedback(ctx);
       let unchanged = 0;
       let failures = 0;
       let saved = 0;
       if (bounded) source += '\n自主规划。可用 document_outline 查看标题和行号、grep 定位、read 按行核查。尽早保存，长文建议分段写入，交付前验证。';
       if (lecture) source += '可用 file_append 逐章追加至同一根目录 HTML，artifact_validate 校验。';
+      // 复杂图由代码排版，模型手写坐标容易重叠、错连
+      if (lecture && visual) source += '\n图示用 figure_append：先写好正文，再逐章用 heading 指明章节加图；没有合适关系的章节可以不画，全篇至少一张。' +
+        '图画读者只看文字难以看清的关系（分流与汇合、层级依赖、前后对照、反馈回路），title 用一句话写出本章判断；2–4 个分区、共 5–12 个节点，节点标题不超过 10 字、detail 不超过 20 字，关键关系写不超过 8 字的 label，kind 的 feedback 只用于结果回到前面的环节。' +
+        '图里的内容和数字都要来自已写好的正文。不要自己手写架构图、流程图的 SVG 坐标。';
       const documentExtension = documentContext(() => longDelivery ? phase() : 'prepare', docs.length > 0,
         () => feedback('工具 ' + step + '/' + maxSteps + '，写入成功 ' + saved + ' 次' +
           (failures >= 2 ? '，连续失败，请改变方法' : unchanged >= 4 ? '，多轮未写入，建议先保存进展' : '')));
@@ -288,7 +293,7 @@ export class PiRunner implements AgentRunner {
             const traceId = `trace_pi_${step}_${ev.toolCallId}`;
             const file = ev.args?.path;
             openSteps.set(ev.toolCallId, { traceId, at: performance.now(),
-              file: checkpoint && ['write', 'edit', 'file_append'].includes(ev.toolName) && typeof file === 'string'
+              file: checkpoint && ['write', 'edit', 'file_append', 'figure_append'].includes(ev.toolName) && typeof file === 'string'
                 && /^[^./\\][^/\\]*\.(?:html?|md|txt|svg)$/i.test(file) ? file : undefined });
             emit({ type: 'step', step, maxSteps, traceId, phase: 'model', modelId: endpoint.modelId, status: toolSummary(ev.toolName, ev.args) });
             if (step > maxSteps && !exceeded) {
@@ -299,7 +304,7 @@ export class PiRunner implements AgentRunner {
             const open = openSteps.get(ev.toolCallId);
             if (open) {
               failures = ev.isError ? failures + 1 : 0;
-              if (!ev.isError && ['write','edit','file_append'].includes(ev.toolName)) {
+              if (!ev.isError && ['write','edit','file_append','figure_append'].includes(ev.toolName)) {
                 saved++;
                 unchanged = 0;
               } else unchanged++;
@@ -400,11 +405,11 @@ export class PiRunner implements AgentRunner {
             const issues = names.length ? names.flatMap(name => delivery.validate(name).map(x => name + ' ' + x)) : ['未生成 HTML'];
             if (last?.role === 'assistant' && last.stopReason === 'length') issues.push('输出被截断');
             // 引文、数量问题只要求修一次；修不掉不判失败，在交付说明里写明
-            const soft = attempt ? [] : names.map(name => fidelityReport(fs.readFileSync(path.join(sandbox.cwd, name), 'utf8'), docs)).filter(Boolean);
+            const soft = attempt ? [] : names.flatMap(name => [...delivery.figureIssues(name), fidelityReport(withoutFigures(fs.readFileSync(path.join(sandbox.cwd, name), 'utf8')), docs)]).filter(Boolean);
             if (!issues.length && (!soft.length || step >= maxSteps || exceeded)) break;
             if (attempt || step >= maxSteps || exceeded) throw Error('讲稿验收失败：' + issues.join('，'));
             issues.push(...soft);
-            await session.prompt('验收未通过：' + issues.join('，') + '。请检查现有文件，分段补全后重新验证，不重复已写内容。');
+            await session.prompt('验收未通过：' + issues.join('，') + '。请检查现有文件，分段补全后重新验证，不重复已写内容。' + (visual ? '缺图时直接用 figure_append，heading 填页面里已有的章节标题。' : ''));
           }
         }
       } finally {
@@ -424,6 +429,11 @@ export class PiRunner implements AgentRunner {
       if (lecture && last?.stopReason === 'stop') {
         const summary = last.content.filter((c:any) => c.type === 'text').map((c:any) => c.text).join('');
         if (summary && summary.length < 2000 && !/<html/i.test(summary)) emit({type:'text_delta',delta:summary});
+      }
+      // 关系图排版成 SVG；仍不合格的去掉，没画成也如实说明（模型的总结可能声称已画图）
+      if (delivery) {
+        const notes = fs.readdirSync(sandbox.cwd).filter(n => /\.html?$/i.test(n)).flatMap(name => delivery.renderFigures(name));
+        if (notes.length) emit({ type: 'text_delta', delta: '\n\n图示说明：' + [...new Set(notes)].join('；') + '。' });
       }
       // 回收工作目录产出为 Artifact（任务结束后工作目录会被清理）
       const collected = collectWorkspaceArtifacts(sandbox.cwd);

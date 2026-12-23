@@ -14,6 +14,7 @@ import {
 import { applyCuts, applySeams, numberHints, seams, termHints } from './polish.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
+import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigure, type ChapterFigure } from './chapterFigure.ts';
 import {
   MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
   promptRounds, readBlocks, READ_BLOCK_CHARS, unquoteUnverified,
@@ -30,8 +31,11 @@ type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks' | 'asked'
 type Chapter = ChapterContract & { heading: string; focus: string; doc: number; line: number; cards: number[]; keep?: number };
 /** 通读时从原文提取的要点：引文经代码核对确实出现在该段里 */
 type Card = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string };
-/** unquoted：原文里找不到、已去掉引号改为转述的内容 */
-type Body = { paragraphs: string[]; flow: string[]; takeaway: string; unquoted?: string[] };
+/**
+ * unquoted：原文里找不到、已去掉引号改为转述的内容。
+ * figure：本章关系图；null 表示已试过但不画，缺省表示还没画。没有图时用 flow 的步骤图示
+ */
+type Body = { paragraphs: string[]; flow: string[]; takeaway: string; unquoted?: string[]; figure?: ChapterFigure };
 /** 追问合并重做时的上一版：大纲、已写完的章节、其中已审核过的章节下标 */
 type Previous = { outline: Chapter[]; sections: Body[]; reviewed?: number[] };
 type Draft = OutlineContract & { title: string; outline: Chapter[]; sections: Body[]; cards: Card[] };
@@ -220,7 +224,11 @@ function sectionDigest(section: Body, limit: number) {
 function body(data: any): Body {
   const paragraphs = strings(data.paragraphs, 12000);
   if (!paragraphs.length) throw Error('本章正文为空');
-  return { paragraphs, flow: strings(data.flow, 60).slice(0, 12), takeaway: text(data.takeaway, 800), unquoted: strings(data.unquoted, 300) };
+  return {
+    paragraphs, flow: strings(data.flow, 60).slice(0, 12), takeaway: text(data.takeaway, 800), unquoted: strings(data.unquoted, 300),
+    // 只有断点里才有：画好时已校验过
+    ...(data.figure !== undefined ? { figure: data.figure as ChapterFigure } : {}),
+  };
 }
 /** 假引文由代码直接去掉引号，不为此让模型重写整章 */
 function unquote(b: Body, docs: UploadedDocumentContext[]): Body {
@@ -456,10 +464,12 @@ export function renderChapters(d: Draft, plan: Plan) {
         return true;
       });
       if (!ps.length) throw Error('章节正文完全重复，请重试');
-      const { flow, takeaway } = section;
-      if (!html) return ['## ' + heading, ...ps, flow.join(' → '), takeaway].filter(Boolean).join('\n\n');
-      const diagram =
-        flow.length > 1 ? '<ol class="flow">' + flow.map((x) => '<li>' + escape(x) + '</li>').join('') + '</ol>' : '';
+      const { flow, takeaway, figure } = section;
+      // Word 不能内嵌这种图，始终用步骤文字
+      if (!html) return ['## ' + heading, ...ps, figure && plan.format === 'markdown' ? figureMarkdown(figure) : flow.join(' → '), takeaway].filter(Boolean).join('\n\n');
+      const diagram = figure
+        ? figureHtml(figure, i + 1)
+        : flow.length > 1 ? '<ol class="flow">' + flow.map((x) => '<li>' + escape(x) + '</li>').join('') + '</ol>' : '';
       return (
         '<section id="s' +
         i +
@@ -483,7 +493,7 @@ export function renderChapters(d: Draft, plan: Plan) {
   return (
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
     title +
-    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,.flow{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.flow li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}.flow li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}pre{background:#eef4f3;padding:1em;overflow-x:auto;font-size:.8em;line-height:1.5}@media print{section{break-before:page}section a{display:none}}</style><body id="top"><h1>' +
+    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,.flow{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.diagram{width:min(1160px,94vw);margin:1.5em 0 1.5em 50%;transform:translateX(-50%);overflow-x:auto}.diagram svg{min-width:680px;margin:auto}.flow li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}.flow li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}pre{background:#eef4f3;padding:1em;overflow-x:auto;font-size:.8em;line-height:1.5}@media print{.diagram{width:100%;margin:1em 0;transform:none}.diagram svg{min-width:0}section{break-before:page}section a{display:none}}</style><body id="top"><h1>' +
     title +
     '</h1><nav>' +
     nav +
@@ -646,6 +656,7 @@ export async function writeChapters(p: {
             : label.startsWith('审核') ? '，本次审核未完成'
             : label.startsWith('倒推') ? '，改用各段开头核对'
             : label.startsWith('复审') ? '，采用修改稿但未复审'
+            : label.startsWith('绘制') ? '，未得到可用的图'
             : label.startsWith('缝合') ? '，保留原有过渡'
             : label.startsWith('精简') ? '，不做精简'
             : label.startsWith('建立逻辑关系') ? '，不使用逻辑关系'
@@ -1231,6 +1242,35 @@ export async function writeChapters(p: {
       save();
     }
   }
+  // —— 图示：正文全部定稿后逐章画，返工过的章节也用最终内容。失败时保留步骤图示，不影响交付 ——
+  if (plan.visual && plan.format !== 'docx') {
+    let broken = 0;
+    for (let i = 0; i < n && broken < MAX_AUDIT_FAILURES; i++) {
+      const section = draft.sections[i];
+      if (section.figure !== undefined) continue;
+      const chapter = section.paragraphs.join('\n\n') + (section.takeaway ? '\n结论：' + section.takeaway : '');
+      let error = '';
+      let figure: ChapterFigure | undefined;
+      for (let attempt = 0; attempt < 2 && figure === undefined; attempt++) {
+        // 剩余额度不够时直接用步骤图示，不为画图耗尽预算
+        if (p.remaining() < tokensOf(chapter.length) + FIGURE_TOKENS + 1500) break;
+        figure = await optional(ask(
+          stages.sections,
+          '绘制第 ' + (i + 1) + ' 章图示' + (attempt ? '（修复）' : ''),
+          figureRequest(i + 1, draft.outline[i].heading, chapter, section.flow, error),
+          FIGURE_TOKENS,
+          (o): ChapterFigure | undefined => parseChapterFigure(o, chapter),
+          (reason) => { error = reason; return undefined; },
+        ), undefined);
+        // 没有校验意见说明是调用本身失败，重试同样的请求没有意义
+        if (figure === undefined && !error) break;
+      }
+      // 连续几章都不成，多半是模型不擅长，后面的章节不再白花 Token
+      broken = figure === undefined ? broken + 1 : 0;
+      if (figure !== undefined) section.figure = figure;
+      save();
+    }
+  }
   throwIfAborted(signal);
   const traceId = 'assemble_' + Date.now();
   const start = Date.now();
@@ -1255,7 +1295,10 @@ export async function writeChapters(p: {
     const story = state.storyline;
     // 从草稿统计，断点续写的章节也算在内
     const missing = plan.visual
-      ? draft.sections.flatMap((s, i) => (s.flow.length < 2 ? [i + 1] : []))
+      ? draft.sections.flatMap((s, i) => (!s.figure && s.flow.length < 2 ? [i + 1] : []))
+      : [];
+    const simple = plan.visual && plan.format !== 'docx'
+      ? draft.sections.flatMap((s, i) => (s.figure === undefined && s.flow.length > 1 ? [i + 1] : []))
       : [];
     // 交付前复查全文；能机械判定的问题照实写出来
     const report = fidelityReport(draft.sections.map((s) => [...s.paragraphs, s.takeaway].join('\n\n')).join('\n\n'), docs);
@@ -1280,6 +1323,7 @@ export async function writeChapters(p: {
         lengthNote(plan, draft, draft.sections.map((s) => s.paragraphs.join('\n\n'))) +
         (checks.length ? '交付检查发现：' + checks.join('。') + '。请对照原文核对。' : '') +
         (missing.length ? '第 ' + missing.join('、') + ' 章未能生成图示，仅有正文。' : '') +
+        (simple.length ? '第 ' + simple.join('、') + ' 章未能画出关系图，改用步骤图示。' : '') +
         (story ? '\n\n本次按：受众「' + story.audience + '」，主线「' + story.thesis + '」。' +
           (story.alternatives.length ? '想换可以回复“换主线：……”，备选：' + story.alternatives.map((a) => a.label + '（' + a.thesis + '）').join('；') + '。' : '') : ''),
     });

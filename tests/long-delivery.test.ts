@@ -103,6 +103,16 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
         }));
         return;
       }
+      // 章节关系图同样单独应答：这里只看正文交付，回答“不画”
+      if (tier === 'native' && JSON.stringify(body.messages).includes('画一张关系图')) {
+        reads.push(body);
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({
+          choices: [{ message: { role: 'assistant', content: '{"skip":true}' }, finish_reason: 'stop' }],
+          usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30, prompt_tokens_details: { cached_tokens: 5, cache_write_tokens: 2 } },
+        }));
+        return;
+      }
       const index = requests.push(body);
       if (mode === 'network' && index === 4) {
         res.writeHead(200, { 'Content-Type': 'text/event-stream' });
@@ -386,6 +396,61 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       assert.ok(results.includes('较早资料已压缩') && results.length < 7500, results.slice(0, 250));
     }
   });
+
+it('Pi 讲稿：figure_append 的关系图在交付文件里排版成 SVG，历史参数压缩', async (t) => {
+  const diagram = {
+    title: '评审需要外部视角',
+    zones: [{ id: 'z', title: '评审', nodes: [
+      { id: 'a', title: '生成', detail: '同一模型产出内容并自我检查' }, { id: 'b', title: '评审', detail: '换用不同来源的模型复核' },
+      { id: 'c', title: '修订', detail: '按评审意见逐条修改' }, { id: 'd', title: '归档', detail: '把结论存成知识资产' },
+      { id: 'e', title: '复用', detail: '下一次评审直接引用已经验证过的结论' }, { id: 'f', title: '质疑', detail: '发现新证据时重新打开旧结论' },
+    ] }],
+    edges: [{ from: 'a', to: 'b', label: '提交' }, { from: 'b', to: 'c', label: '意见' }, { from: 'c', to: 'a', label: '重做', kind: 'feedback' }, { from: 'c', to: 'd', label: '定稿' }, { from: 'd', to: 'e' }, { from: 'f', to: 'd' }],
+  };
+  const script: [string, object][] = [
+    ['file_append', { path: 'talk.html', content: '<html><head></head><body><h1>讲稿</h1><p>' + '评审案例'.repeat(60) + '</p>' }],
+    ['figure_append', { path: 'talk.html', diagram }],
+    ['file_append', { path: 'talk.html', content: '<p>收尾</p></body></html>' }],
+  ];
+  const requests: any[] = [];
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+    let raw = '';
+    for await (const c of req) raw += c;
+    const n = requests.push(JSON.parse(raw));
+    const step = script[n - 1];
+    const delta = step
+      ? { role: 'assistant', tool_calls: [{ index: 0, id: 'call_' + n, type: 'function', function: { name: step[0], arguments: JSON.stringify(step[1]) } }] }
+      : { role: 'assistant', content: '完成' };
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta }] }) + '\n\n');
+    res.write('data: ' + JSON.stringify({ choices: [{ index: 0, delta: {}, finish_reason: step ? 'tool_calls' : 'stop' }], usage: { prompt_tokens: 20, completion_tokens: 10, total_tokens: 30 } }) + '\n\n');
+    res.end('data: [DONE]\n\n');
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const endpoint = { provider: 'local' as const, modelId: 'scripted', baseUrl: 'http://127.0.0.1:' + (server.address() as any).port + '/v1' };
+  const doc = createManualDocumentContext(title, '评审案例材料\n'.repeat(3000));
+  const taskPrompt = '根据附件生成一份团队分享讲稿，图文并茂，交付 HTML 文件';
+  const manager = new TaskManager({ file: null, getRunner: () => new PiRunner() });
+  const events: StreamEvent[] = [];
+  const { task } = manager.create({
+    conversationId: 'fig', messageId: 'fig', tier: 'pi', prompt: taskPrompt,
+    input: { prompt: taskPrompt, settings: { ...DEFAULT_GATEWAY_SETTINGS, lightweight: endpoint, agent: endpoint, escalation: endpoint }, docIds: [doc.docId], history: [] },
+  });
+  await manager.follow(task.taskId, { emit: (e) => events.push(e.event) });
+  assert.equal(task.state, 'completed', task.error);
+  assert.equal(requests.length, 4);
+  assert.match(JSON.stringify(requests[0].messages), /图示用 figure_append/);
+  assert.equal(requests[0].tools.find((x: any) => x.function.name === 'figure_append').function.parameters.properties.diagram.type, 'object');
+  // 下一轮请求里不再带整份规格
+  assert.ok(!JSON.stringify(requests[3].messages).includes('按评审意见逐条修改'));
+  const artifact = events.find((e) => e.type === 'artifact');
+  assert.ok(artifact?.type === 'artifact');
+  const html = getStoredArtifact(artifact.artifact.artifactId)!.buffer.toString();
+  assert.equal(html.match(/<figure class="auto-diagram"><svg/g)?.length, 1);
+  assert.ok(html.includes('按评审意见逐条修改') && !html.includes('<pre'));
+});
 
 it('重启后重试恢复材料与草稿，独立计算尝试预算，完成后删除断点', async (t) => {
   const fs = await import('node:fs');

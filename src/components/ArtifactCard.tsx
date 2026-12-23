@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { isValidElement, useEffect, useRef, useState, type ReactNode } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import {
@@ -19,6 +19,8 @@ import {
 import { artifactWindowHtml } from '../shared/artifactPreview';
 import type { GeneratedArtifact } from '../shared/types';
 import { ArtifactHtmlFrame } from './ArtifactHtmlFrame';
+import { SvgBlock } from './SvgBlock';
+import { svgDataUrl } from './svgDataUrl';
 
 const FORMAT_LABELS: Record<GeneratedArtifact['format'], string> = {
   markdown: 'Markdown 文档 (.md)',
@@ -29,9 +31,13 @@ const FORMAT_LABELS: Record<GeneratedArtifact['format'], string> = {
   file: '任务产出文件',
 };
 
-/** SVG 的数据地址：用 <img> 渲染，浏览器不会执行 SVG 里的脚本，也不会加载外部资源 */
-function svgDataUrl(svg: string): string {
-  return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
+/** Markdown 的 <pre> 里若是 ```svg 或 ```diagram 代码块，取出语言和源码；不是则返回 null */
+function figureFence(children: ReactNode): { lang: 'svg' | 'diagram'; code: string } | null {
+  const child = Array.isArray(children) ? children[0] : children;
+  if (!isValidElement<{ className?: string; children?: ReactNode }>(child)) return null;
+  const lang = /(?:^|\s)language-(svg|diagram)(?:\s|$)/i.exec(child.props.className ?? '')?.[1].toLowerCase();
+  if (lang !== 'svg' && lang !== 'diagram') return null;
+  return { lang, code: String(child.props.children ?? '').replace(/\n$/, '') };
 }
 
 /**
@@ -373,11 +379,15 @@ export function ArtifactCard({
                       {children}
                     </td>
                   ),
-                  pre: ({ children }) => (
-                    <pre className="p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-800 overflow-x-auto my-2">
-                      {children}
-                    </pre>
-                  ),
+                  pre: ({ children }) => {
+                    const figure = figureFence(children);
+                    if (figure) return <SvgBlock code={figure.code} lang={figure.lang} />;
+                    return (
+                      <pre className="p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-800 overflow-x-auto my-2">
+                        {children}
+                      </pre>
+                    );
+                  },
                   code: ({ children }) => (
                     <code className="px-1 py-0.5 rounded bg-slate-100 font-mono text-xs text-slate-800">
                       {children}

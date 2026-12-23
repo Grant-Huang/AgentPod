@@ -18,6 +18,7 @@ import {
 } from './governance.ts';
 import { buildMinutesSkillInstructions } from './meeting/template.ts';
 import { MERMAID_SYNTAX_RULES } from './mermaidRules.ts';
+import { CONCEPT_FIGURE_RULES } from './svgRules.ts';
 import { SOURCE_FIDELITY_RULES } from './exec/sourceFidelity.ts';
 
 const CUSTOM_SKILLS_FILE = path.resolve(process.cwd(), '.sheetflow_custom_skills.json');
@@ -158,11 +159,14 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
       '   - 采用专业排版骨架：文档标题与元信息栏（日期/版本/适用范围）-> `> 核心摘要` 引用块 -> 递进式 `##` / `###` 章节 -> 至少 1 张结构化 Markdown 对比/参数表 -> 内容涉及流程或架构时再内嵌 ```mermaid 流程图或架构图（不适合画图就不画，不要硬凑） -> 可执行 `- [ ]` 行动检查清单。',
       '   - 内容必须结合上下文事实或具体工程/业务示例展开，禁止只写空洞提纲。',
       '   - 内嵌 Mermaid 图时：' + MERMAID_SYNTAX_RULES,
+      '   - 四象限、三方关系、反馈闭环这类 Mermaid 画不好的概念图，可内嵌 ```diagram 代码块（内容是第 3 条所说 diagram 的 JSON，自动排版）或 ```svg 代码块（完整 <svg viewBox="0 0 宽 高">）；本平台预览会显示成图，其他 Markdown 阅读器可能只显示源码。',
       '3. 生成交互式 HTML (.html) 应用的高品质规范：',
       '   - 输出完整自包含单文件 HTML5（零外部失效依赖，内置精细现代 CSS 变量与响应式栅格布局 + `@media print` 打印适配），视觉遵循克制、高辨识度浅色/编辑级工作台风格，禁止卡通 Emoji。',
       '   - 必须提供真实可用、立即可点的交互功能：按主题配备参数滑块/实时输入框/多维筛选器/标签页切换或可排序明细表，驱动关键 KPI 数值与动态 SVG/Canvas 图表实时联动重绘。',
       '   - 提供实用的「一键复制结果」或「导出 CSV / JSON」辅助按钮；严禁出现 `TODO`、`示例占位` 或无效死按钮。',
-      '   - 页面里需要静态的信息图、流程图、示意图时，不要在 content 里手写 <svg>：在对应位置写占位符 `<!--svg:图的id-->`，并把每张图的完整 <svg viewBox="0 0 宽 高">…</svg> 放进 svgs 参数（[{id, content}]，最多 12 张，id 以字母开头）。服务端会逐张校验并内联，id 自动加前缀；每个占位符只能出现一次；出错时会指出是哪一张图。需要被页面脚本操作的交互图表仍可在 content 里直接写。画图的方法见「信息图与流程图设计（SVG）」技能。',
+      '   - 讲稿、文章、报告、说明页这类以阅读为主的页面：动笔前先挑出 2–5 个最值得画的核心关系，各配一张概念图，放在对应段落旁边并加一句图注；计算器、看板这类工具页不强求。',
+      '   - 页面里需要静态的信息图、流程图、示意图时，不要在 content 里手写 <svg>：在对应位置写占位符 `<!--svg:图的id-->`，并把每张图放进 svgs 参数（最多 12 张，id 以字母开头）：框和连线组成的图写 {id, diagram}，其他图写 {id, content}，content 是完整的 <svg viewBox="0 0 宽 高">…</svg>。服务端会逐张校验并内联，id 自动加前缀；每个占位符只能出现一次；出错时会指出是哪一张图。需要被页面脚本操作的交互图表仍可在 content 里直接写。手写 SVG 时画布宽取 960–1200，正文字号不小于 16；文字自行拆成多行 <tspan>；只用基本图形、path、text、渐变和 marker，不用 <style>、<image>、<foreignObject>、<filter>。',
+      '   - ' + CONCEPT_FIGURE_RULES,
       '4. 基于上传文档生成时：若文档标题行写着「按相关性提取 x/y 段」，说明你只看到了部分正文。章节结构以「文档大纲」为准；只展开标注〔已载入〕或〔部分载入〕的章节，〔正文未载入〕的章节只保留标题并如实写明「正文未载入」，严禁编造其中的数据、结论或引文。',
       '5. 调用 create_artifact 完成后，正文中仅用 3-4 条精炼要点概括结构亮点与交互功能，并提示在上方产物卡片直接预览或下载。',
       SOURCE_FIDELITY_RULES,
@@ -181,13 +185,14 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
     workflow: 'artifact_creation',
     triggers: ['svg', '信息图', '流程图', '示意图', '架构图', '海报', '图标', 'logo', '插图', '矢量图', '泳道图', '拓扑图'],
     instructions: [
-      '1. 必须调用 create_artifact（format 为 "svg"，title 写图名，content 放一份完整的 <svg …>…</svg>），严禁把源码贴在对话里。需求不清时，只问一个最关键的问题再画。',
+      '1. 必须调用 create_artifact（format 为 "svg"，title 写图名；框和连线组成的图把分区、节点、关系放进 diagram，其他图在 content 放一份完整的 <svg …>…</svg>），严禁把源码贴在对话里。主题和要点已给出时直接画，细节自行合理补全；只有连主题都不清楚时，才问一个最关键的问题。',
       '2. 画布：根元素必须写 viewBox。流程图常用 1200×800（横向）或 800×1100（纵向），信息图常用 800×1200（竖版）或 1200×675（横版）。四周留白不少于 4%。不要写 width / height。',
       '3. 文字：SVG 不会自动换行，必须自己拆成多行（每行一个带 x 的 <tspan>）。中文每个字约占一个字号的宽度，英文和数字约 0.55 倍；框里的文字宽度必须小于框宽减两侧内边距。字号：标题 28–36，正文 16–20，注释不小于 12。字体写系统字体栈：font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif"。居中的文字用 text-anchor="middle" 并把 x 放在框中心。',
-      '4. 流程图：开始 / 结束用圆角胶囊，步骤用圆角矩形，判断用菱形（<polygon>）；节点按等间距网格排列，连线横平竖直、尽量不交叉，分支在线上标「是 / 否」；泳道用整行浅色背景矩形加左侧标题。箭头在 <defs> 里定义：<marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 Z" fill="#475569"/></marker>，连线写 marker-end="url(#arrow)"。',
+      '4. 手写流程图（只在 diagram 表达不了时，例如需要判断菱形或泳道）：开始 / 结束用圆角胶囊，步骤用圆角矩形，判断用菱形（<polygon>）；节点按等间距网格排列，连线横平竖直、尽量不交叉，分支在线上标「是 / 否」；泳道用整行浅色背景矩形加左侧标题。箭头在 <defs> 里定义：<marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 Z" fill="#475569"/></marker>，连线写 marker-end="url(#arrow)"。',
+      '   ' + CONCEPT_FIGURE_RULES,
       '5. 信息图：一个主标题加一句副标题；3–6 个信息块，每块一个大号数字或关键词配一句简短说明；块与块对齐到同一网格，留白均匀。图标只能用基本图形和 <path> 组合，不能引用外部图片。',
-      '6. 配色：主色不超过 2 个，加中性灰；浅色底（#ffffff 或 #f8fafc），正文 #0f172a / #475569，主色 #2563eb，强调色 #f59e0b；文字与底色对比要清晰。不要卡通 Emoji。',
-      '7. 数字只能用用户给的或已查到的，不得编造。需要按数据画柱状、折线、饼图等统计图时，改用 emit_report_ui 的图表组件，不要手画统计图；SVG 只负责示意和版式。',
+      '6. 配色：主色不超过 2 个，加中性灰；分区多的概念图可用到 4 个色相，每个色相固定代表一类含义，用浅底加同色描边；浅色底（#ffffff 或 #f8fafc），正文 #0f172a / #475569，主色 #2563eb，强调色 #f59e0b；文字与底色对比要清晰。不要卡通 Emoji。',
+      '7. 数字只能用用户给的或已查到的，不得编造。需要按数据画柱状、折线、饼图等统计图时，改用 emit_report_ui 的图表组件，不要手画统计图；SVG 只负责示意和版式（标明「示意」的趋势曲线可以画）。',
       '8. 只能使用：<svg> <g> <defs> <title> <desc> <rect> <circle> <ellipse> <line> <polyline> <polygon> <path> <text> <tspan> <linearGradient> <radialGradient> <stop> <clipPath> <marker> <use>（<use> 只能指向同一张图里的 #id）。样式直接写成元素属性（fill、stroke、font-size…），不要用 <style>。禁止 <script>、<image>、<foreignObject>、<filter>、<a>、动画和任何外部地址。',
       '9. 工具返回错误时，按列出的问题逐条修改后重新调用，不要整体重写；返回 warnings 时，修正后用相同标题再生成一次。最多修正 2 次，仍有警告就如实告诉用户哪里可能还要调整。',
       '10. 生成完成后，正文只用 2–3 句说明版式思路和用户可以让你改的地方（文字、颜色、层级、布局）；提示在上方产物卡片里预览、导出 PNG 或下载 SVG。用户要修改时，在上一版基础上调整后重新生成。',
@@ -323,7 +328,7 @@ const BUILT_IN_TOOLS: Omit<ToolDefinition, 'enabled'>[] = [
     name: '多格式文档与网页工坊',
     category: '产物生成',
     description: '生成真实可预览、可下载的 Markdown (.md)、自包含交互 HTML (.html)、校验后的矢量图 SVG (.svg)、Word (.docx) 与 PowerPoint (.pptx)。',
-    parametersSummary: 'format: markdown|html|svg|docx|pptx, title, content/sectionsJson/slidesJson；html 可带 svgs（占位符 <!--svg:id--> 对应的 SVG 列表）',
+    parametersSummary: 'format: markdown|html|svg|docx|pptx, title, content/sectionsJson/slidesJson；svg 可用 diagram（分区、节点、关系，自动排版）；html 可带 svgs（占位符 <!--svg:id--> 对应的图，SVG 源码或 diagram）',
     builtIn: true,
     testPromptHint: '使用 create_artifact 生成一份结构清晰的 Markdown 格式项目上线检查清单。',
   },

@@ -109,14 +109,16 @@ function writingLength(prompt: string) {
 }
 
 /** 分章写作自己的预算：章节越多，需要的 Token 和时间越多。部署方用环境变量设的上限仍然优先 */
-export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number }) {
+export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number; visual?: boolean }) {
   const blocks = plan.blocks ?? 0;
   // audit 为附件字符数：原文写作 DAG 另有全文通读、关系、两道审核和按意见重写
   const audit = plan.audit ? { tokens: Math.round(plan.audit * 0.7) + 170_000 + plan.maxChapters * 42_000, ms: 1_200_000 + plan.maxChapters * 240_000 } : { tokens: 0, ms: 0 };
+  // 每章另画一张关系图：带本章正文输入，最多修复一次
+  const figures = plan.visual ? plan.maxChapters : 0;
   return {
     // 通读每段约 8000 字符输入加要点输出
-    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens,
-    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms,
+    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens + figures * 8_000,
+    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms + figures * 45_000,
   };
 }
 
@@ -126,7 +128,7 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
  * 每章至多 4500；分段通读过的资料每章至多 9000），正文约 1.3 token/字；生成速度按 40～150 token/秒。不含修复重试。
  */
 export function estimateWriting(
-  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number },
+  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean },
   docChars: number,
 ) {
   const perRequest = (excerpt: number) => 1500 + Math.min(excerpt, docChars) * 0.7;
@@ -134,8 +136,8 @@ export function estimateWriting(
   const blocks = plan.blocks ?? 0;
   // 原文写作 DAG：全文通读、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
   const audit = plan.audit ? plan.audit * 0.7 + 55_000 + plan.words * 2.5 + chapters * 3000 + chapters * perRequest(9000) : 0;
-  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 17_000 + chapters * 600 : 0);
-  const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output;
+  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 17_000 + chapters * 600 : 0) + (plan.visual ? chapters * 900 : 0);
+  const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0);
   const wan = (n: number) => (n / 10_000).toFixed(1);
   const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));
   const range = (a: string | number, b: string | number) => (a === b ? String(a) : a + '～' + b);

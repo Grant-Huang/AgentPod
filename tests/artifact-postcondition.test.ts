@@ -11,7 +11,8 @@ import { scrubDeadArtifactLinks } from '../server/artifactLinks.ts';
 import { createArtifactFile } from '../server/artifacts.ts';
 import { ARTIFACT_MISSING_MESSAGE, TaskManager } from '../server/exec/tasks.ts';
 import type { AgentRunner, RunnerContext, RunnerResult } from '../server/exec/runner.ts';
-import { sanitizeDataUriSvgs, SvgRejectedError } from '../server/svgSanitize.ts';
+import { sanitizeDataUriSvgs } from '../server/svgSanitize.ts';
+import { SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 const waitFor = async (cond: () => boolean, ms = 3000) => {

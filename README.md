@@ -61,8 +61,10 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - 支持调用 `create_artifact` 在服务端真实打包生成并预览/下载五类产物：
   - **Markdown (`.md`)**：自动排版元信息、对比表格、内容适合时配 Mermaid 流程/架构图（提示词内置语法规则）与检查清单。
   - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，生成后在会话右侧栏自动打开预览（宽屏），可在新窗口打开；页内目录链接与外部链接均可点击。
-  - **HTML 里的静态图**：`create_artifact` 的 html 格式可带 `svgs` 参数，页面里用占位符 `<!--svg:图的id-->` 指定位置；服务端逐张校验后**内联**（同一页多张图的 id 自动加前缀，互不串用），整体输出完整页面。只处理占位符，页面里手写、需要脚本操作的 `<svg>` 原样保留。
-  - **矢量图 (`.svg`)**：信息图、流程图、架构图等。模型给出 SVG 源码，服务端（`server/svgSanitize.ts`）解析后只保留白名单元素与属性并**重新生成**，脚本、事件属性、外部引用、内嵌网页一律拒绝，不合格时把具体原因退回让模型重试；预览用 `<img>` 显示（不执行脚本、不加载外部资源），可切换查看源码、下载 `.svg` 或在浏览器里导出 PNG。内置技能 `artifact-svg-design` 写明画布、分行、配色和流程图画法。含数据的图表仍走 `emit_report_ui`，不手画。
+  - **HTML 里的静态图**：`create_artifact` 的 html 格式可带 `svgs` 参数，页面里用占位符 `<!--svg:图的id-->` 指定位置；服务端逐张校验后**内联**（同一页多张图的 id 自动加前缀，互不串用），整体输出完整页面。只处理占位符，页面里手写、需要脚本操作的 `<svg>` 原样保留。讲稿、文章、说明页会先挑 2–5 个核心关系，再按关系选图型（四象限、三方关系、时序、分层架构、反馈闭环等，规则见 `server/svgRules.ts`）。
+  - **关系图自动排版**：框和连线组成的图（架构、流程、分层、闭环），模型只给分区、节点和关系（`diagram`），坐标、走线、标签位置和图例由 `src/shared/diagramLayout.ts` 计算，保证框不重叠、线不穿框。svg 格式、html 的 `svgs`、正文 ` ```diagram ` 代码块三处都能用。
+  - **正文里的 ` ```svg ` 代码块**：聊天回答和 Markdown 预览会把它画成图（先按同一份白名单重建，再用 `<img>` 显示，可切换查看源码）；不合格时显示原因和源码。Markdown 产物里画不出来的块会作为警告退给模型；其他 Markdown 阅读器可能只显示源码。
+  - **矢量图 (`.svg`)**：信息图、流程图、架构图等。模型给出 SVG 源码，服务端（`src/shared/svgSanitize.ts`）解析后只保留白名单元素与属性并**重新生成**，脚本、事件属性、外部引用、内嵌网页一律拒绝，不合格时把具体原因退回让模型重试；预览用 `<img>` 显示（不执行脚本、不加载外部资源），可切换查看源码、下载 `.svg` 或在浏览器里导出 PNG。内置技能 `artifact-svg-design` 写明画布、分行、配色和流程图画法。含数据的图表仍走 `emit_report_ui`，不手画。
   - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，可校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
 
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
@@ -317,10 +319,11 @@ npm run start    # 生产模式运行 server.ts
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
 │   ├── artifacts.ts           # MD / 交互式 HTML / SVG / DOCX / PPTX 生成与内存下载缓存
-│   └── svgSanitize.ts         # SVG 解析、白名单净化与重新生成（产物 svg 格式的安全闸门）
+│   ├── svgRules.ts            # 概念图选图与画法规则（注入技能与系统提示）
+│   └── svgSanitize.ts         # SVG 的服务端处理：嵌入 HTML、净化 data URI、检查 Markdown 代码块
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / artifactPreview / knowledgeRules / workflowTemplates 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / knowledgeRules / workflowTemplates 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 主工作区、单/对比/设计会话调度、SSE 事件解析与流式状态机
 │   └── components/
@@ -356,6 +359,7 @@ npm run start    # 生产模式运行 server.ts
 │       ├── ChatHistorySidebar.tsx       # 会话与工作桌面双模导航、置顶/归档与 Token 统计；空清单不显示新建桌面
 │       ├── HeaderToast.tsx              # 页眉悬浮 Toast（设置与各工作区/弹窗错误信息统一展示）
 │       ├── UserProfileModal.tsx         # 个人空间与登录/同步状态弹窗
+│       ├── SvgBlock.tsx                 # ```svg / ```diagram 代码块渲染（净化后用 <img> 显示；不合格时显示原因和源码）
 │       ├── MermaidBlock.tsx             # Mermaid 图表实时渲染（语法错误时回退为原文并提示“图表语法有误”）
 │       └── mermaidConfig.ts             # Mermaid 初始化配置（关闭自带错误图，避免错误图残留在页面）
 └── docs/

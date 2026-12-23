@@ -1,0 +1,682 @@
+/**
+ * 关系图自动排版：输入分区、节点和关系，输出一份 SVG 源码。
+ *
+ * 为什么需要：让模型自己写坐标，复杂图几乎必有框重叠、线穿框、标签被盖住的问题，
+ * 收紧提示词也压不住。这里让模型只说“有什么、谁连谁”，位置和走线全部由代码计算。
+ *
+ * 不重叠靠结构保证，而不是画完再检查：
+ *  - 分区从上到下排成横带（beside 的与上一个并排），节点在分区里按行列对齐；
+ *  - 行与行之间是“通道”，横线只能走在通道的车道上，车道之间留足标签高度；
+ *  - 跨行的竖线只能走“走廊”：避开沿途所有节点和分区标题的空档，或图的外侧；
+ *  - 同一通道里的竖线互相错开，标签放在没有别的线经过的位置，放不下就改成编号加图下说明。
+ *
+ * 前后端共用，不能引用 Node 内置模块。输出仍要经过 svgSanitize.ts，不因为是自己生成的就跳过。
+ */
+import { estimateTextWidth, SvgRejectedError } from './svgSanitize.ts';
+
+export type DiagramEdgeKind = 'main' | 'optional' | 'feedback' | 'support';
+
+interface NodeSpec { id: string; title: string; detail: string }
+interface ZoneSpec { id: string; title: string; beside: boolean; nodes: NodeSpec[] }
+interface EdgeSpec { from: string; to: string; label: string; kind: DiagramEdgeKind }
+export interface DiagramSpec { title: string; subtitle: string; zones: ZoneSpec[]; edges: EdgeSpec[] }
+
+// ─────────────────────────── 尺寸与配色 ───────────────────────────
+
+const NODE_W = 184;
+const NODE_PAD_X = 12;
+const NODE_MIN_H = 56;
+const MAX_COLS = 4;
+const MIN_GAP_X = 44;
+const MAX_GAP_X = 124;
+const ZONE_PAD = 18;
+const ZONE_GAP = 44;
+/** 分区标题列宽，刚好放下 5 个汉字 */
+const TITLE_COL = 80;
+const TITLE_GAP = 14;
+const LANE_H = 28;
+/** 同一通道里两条竖线的最小间距 */
+const LINE_GAP = 14;
+const LABEL_H = 20;
+const FONT = 'PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif';
+
+const LIMITS = { zones: 8, besides: 4, nodes: 30, edges: 45, nodeTitle: 24, detail: 48, zoneTitle: 16, label: 16, title: 40, subtitle: 60 };
+
+const PALETTE = [
+  { fill: '#eff6ff', stroke: '#3b82f6', text: '#1e40af' },
+  { fill: '#fff7ed', stroke: '#ea580c', text: '#9a3412' },
+  { fill: '#f5f3ff', stroke: '#8b5cf6', text: '#5b21b6' },
+  { fill: '#f0fdfa', stroke: '#0d9488', text: '#115e59' },
+];
+
+const KINDS: Record<DiagramEdgeKind, { name: string; color: string; width: number; dash: string }> = {
+  main: { name: '主路径', color: '#475569', width: 2, dash: '' },
+  optional: { name: '可选路径', color: '#94a3b8', width: 1.5, dash: '6 4' },
+  feedback: { name: '反馈', color: '#c2410c', width: 1.8, dash: '7 4' },
+  support: { name: '支撑', color: '#0f766e', width: 1.5, dash: '2 4' },
+};
+
+// ─────────────────────────── 输入校验 ───────────────────────────
+
+function str(v: unknown): string {
+  return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : typeof v === 'number' ? String(v) : '';
+}
+
+function obj(v: unknown): Record<string, unknown> {
+  return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
+}
+
+/** 归一化并校验；所有问题一次列全，让模型一轮改完。接受对象或 JSON 字符串 */
+export function parseDiagramSpec(raw: unknown, label = ''): DiagramSpec {
+  const errors: string[] = [];
+  let data: unknown = raw;
+  if (typeof raw === 'string') {
+    try { data = JSON.parse(raw); } catch { throw reject([`${label}diagram 不是合法的 JSON`]); }
+  }
+  const root = obj(data);
+  const limit = (text: string, max: number, where: string): string => {
+    if (Array.from(text).length > max) errors.push(`${where}「${text.slice(0, 12)}…」超过 ${max} 个字，请缩短`);
+    return text;
+  };
+  const ids = new Set<string>();
+  const takeId = (v: unknown, where: string): string => {
+    const id = str(v);
+    if (!id) errors.push(`${where} 缺少 id`);
+    else if (ids.has(id)) errors.push(`id「${id}」重复（分区和节点的 id 不能相同）`);
+    ids.add(id);
+    return id;
+  };
+
+  const rawZones = Array.isArray(root.zones) ? root.zones : [];
+  if (rawZones.length === 0) errors.push('zones 为空：至少要有一个分区，每个分区写 id、title 和 nodes');
+  if (rawZones.length > LIMITS.zones) errors.push(`分区最多 ${LIMITS.zones} 个`);
+  const zones = rawZones.slice(0, LIMITS.zones).map((z, i): ZoneSpec => {
+    const o = obj(z);
+    const where = `第 ${i + 1} 个分区`;
+    const nodes = Array.isArray(o.nodes) ? o.nodes : [];
+    if (nodes.length === 0) errors.push(`${where} 没有节点`);
+    return {
+      id: takeId(o.id, where),
+      title: limit(str(o.title), LIMITS.zoneTitle, `${where}的标题`),
+      beside: i > 0 && (o.beside === true || o.beside === 'true'),
+      nodes: nodes.map((n, j) => {
+        const p = obj(n);
+        const at = `${where}第 ${j + 1} 个节点`;
+        const title = limit(str(p.title), LIMITS.nodeTitle, `${at}的标题`);
+        if (!title) errors.push(`${at} 缺少 title`);
+        return { id: takeId(p.id, at), title, detail: limit(str(p.detail), LIMITS.detail, `${at}的说明`) };
+      }),
+    };
+  });
+  if (zones.reduce((n, z) => n + z.nodes.length, 0) > LIMITS.nodes) errors.push(`节点最多 ${LIMITS.nodes} 个，请合并或拆成两张图`);
+  let run = 0;
+  for (const z of zones) {
+    run = z.beside ? run + 1 : 1;
+    if (run === LIMITS.besides + 1) errors.push(`并排的分区最多 ${LIMITS.besides} 个`);
+  }
+
+  const zoneOf = new Map<string, string>();
+  for (const z of zones) for (const n of z.nodes) zoneOf.set(n.id, z.id);
+  const rawEdges = Array.isArray(root.edges) ? root.edges : [];
+  if (rawEdges.length > LIMITS.edges) errors.push(`关系最多 ${LIMITS.edges} 条；多个节点共用的关系可以直接连到分区 id`);
+  const seen = new Set<string>();
+  const edges: EdgeSpec[] = [];
+  rawEdges.slice(0, LIMITS.edges).forEach((e, i) => {
+    const o = obj(e);
+    const from = str(o.from);
+    const to = str(o.to);
+    const where = `第 ${i + 1} 条关系（${from || '?'} → ${to || '?'}）`;
+    const missing = [from, to].filter((id) => !id || !ids.has(id));
+    if (missing.length > 0) { errors.push(`${where}引用了不存在的 id：${missing.map((x) => x || '空').join('、')}`); return; }
+    if (from === to) { errors.push(`${where}起点和终点相同`); return; }
+    if (zoneOf.get(from) === to || zoneOf.get(to) === from) { errors.push(`${where}连接了分区和它自己的节点`); return; }
+    const kind = (Object.keys(KINDS) as DiagramEdgeKind[]).find((k) => k === str(o.kind)) ?? 'main';
+    const text = limit(str(o.label), LIMITS.label, `${where}的文字`);
+    // 完全相同的关系只画一次
+    const key = JSON.stringify([from, to, kind, text]);
+    if (seen.has(key)) return;
+    seen.add(key);
+    edges.push({ from, to, label: text, kind });
+  });
+
+  // 有图例时，和线型名称一样的文字（如支撑线上写“支撑”）是重复信息，去掉后还能成束
+  if (new Set(edges.map((e) => e.kind)).size > 1) {
+    for (const e of edges) if (e.label === KINDS[e.kind].name) e.label = '';
+  }
+
+  const spec: DiagramSpec = {
+    title: limit(str(root.title), LIMITS.title, '图名'),
+    subtitle: limit(str(root.subtitle), LIMITS.subtitle, '副标题'),
+    zones,
+    edges,
+  };
+  if (errors.length > 0) throw reject(errors.slice(0, 12).map((e) => label + e));
+  return spec;
+}
+
+function reject(errors: string[]): SvgRejectedError {
+  return new SvgRejectedError(`关系图未通过校验，请按下面的提示修改后重新调用：\n${errors.map((e, i) => `${i + 1}. ${e}`).join('\n')}`, errors);
+}
+
+// ─────────────────────────── 文字换行 ───────────────────────────
+
+/** 估算宽度留 6% 余量，抵消不同设备字体的差异 */
+const textWidth = (text: string, size: number): number => estimateTextWidth(text, size) * 1.06;
+
+/** 按宽度折行：英文单词和数字尽量不拆，标点不放行首 */
+function wrap(text: string, size: number, width: number): string[] {
+  const tokens = text.match(/[A-Za-z0-9_.%+\-/]+|\s+|[^\sA-Za-z0-9_.%+\-/]/g) ?? [];
+  const lines: string[] = [];
+  let line = '';
+  for (const token of tokens) {
+    // 单个词就超宽时按字符拆
+    const parts = textWidth(token, size) > width ? Array.from(token) : [token];
+    for (const part of parts) {
+      const hanging = /^[，。、；：！？）」》,.;:!?)]$/.test(part);
+      if (line && textWidth(line + part, size) > width && !hanging) {
+        lines.push(line.trim());
+        line = part.trimStart();
+      } else line += part;
+    }
+  }
+  if (line.trim()) lines.push(line.trim());
+  return lines;
+}
+
+// ─────────────────────────── 排版 ───────────────────────────
+
+/** 节点或分区在排版里的统一表示；y 在车道数确定后才填 */
+interface Box { id: string; x0: number; x1: number; rowTop: number; rowBot: number; y0: number; y1: number; zone: number; isZone: boolean }
+interface PlacedNode extends Box { spec: NodeSpec; titleLines: string[]; detailLines: string[] }
+interface PlacedZone extends Box { spec: ZoneSpec; titleLines: string[]; band: number }
+
+/** 通道里的一段竖线：从上方（top）或下方（bot）接到车道；box 为空表示接的是走廊 */
+interface Stub { x: number; side: 'top' | 'bot'; box: Box | null }
+/** 一条或一束共用车道的线 */
+interface Net { channel: number; stubs: Stub[]; edges: number[]; lane: number; x0: number; x1: number; needsLane: boolean }
+interface Route { nets: Array<{ net: Net; from: Stub; to: Stub }>; direct?: { x0: number; x1: number; y: number; row: number } }
+interface Label { edge: number; text: string; x: number; y: number; w: number }
+
+const center = (b: { x0: number; x1: number }): number => (b.x0 + b.x1) / 2;
+const clamp = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+const labelWidth = (text: string): number => textWidth(text, 13) + 14;
+
+/** 把分区分成横带，算出每个分区的列数和每条横带的行数 */
+function planBands(zones: ZoneSpec[]): Array<{ zones: number[]; rows: number; cols: number[] }> {
+  const bands: number[][] = [];
+  zones.forEach((z, i) => { if (z.beside && bands.length > 0) bands[bands.length - 1].push(i); else bands.push([i]); });
+  return bands.map((members) => {
+    let rows = 1;
+    const colsAt = (r: number): number[] => members.map((i) => Math.ceil(zones[i].nodes.length / r));
+    while (colsAt(rows).reduce((a, b) => a + b, 0) > Math.max(MAX_COLS, members.length)) rows++;
+    return { zones: members, rows, cols: colsAt(rows) };
+  });
+}
+
+/** 排版并输出 SVG 源码（未净化）；调用方应接着走 sanitizeSvg */
+export function layoutDiagram(spec: DiagramSpec): string {
+  const bands = planBands(spec.zones);
+
+  // —— 行内相邻节点之间的线：短标签直接放在间隙里，间隙按最长的那个加宽 ——
+  const cell = new Map<string, { zone: number; row: number; col: number }>();
+  bands.forEach((band) => band.zones.forEach((zi, k) => spec.zones[zi].nodes.forEach((n, j) =>
+    cell.set(n.id, { zone: zi, row: Math.floor(j / band.cols[k]), col: j % band.cols[k] }))));
+  const directPairs = new Set<string>();
+  const isDirect = (e: EdgeSpec): boolean => {
+    const a = cell.get(e.from);
+    const b = cell.get(e.to);
+    if (!a || !b || a.zone !== b.zone || a.row !== b.row || Math.abs(a.col - b.col) !== 1) return false;
+    if (e.label && labelWidth(e.label) + 40 > MAX_GAP_X) return false;
+    // 同一间隙只放一条，其余改走通道，避免叠在一起
+    const key = [e.from, e.to].sort().join('\n');
+    if (directPairs.has(key)) return false;
+    directPairs.add(key);
+    return true;
+  };
+  const direct = spec.edges.map(isDirect);
+  const gapX = spec.edges.reduce((g, e, i) => (direct[i] && e.label ? Math.max(g, labelWidth(e.label) + 40) : g), MIN_GAP_X);
+
+  // —— 横向位置 ——
+  const zoneWidth = (cols: number): number => ZONE_PAD * 2 + TITLE_COL + TITLE_GAP + cols * NODE_W + (cols - 1) * gapX;
+  const bandWidths = bands.map((b) => b.cols.reduce((w, c) => w + zoneWidth(c), 0) + (b.zones.length - 1) * ZONE_GAP);
+  const width = Math.max(...bandWidths);
+  const nodes: PlacedNode[] = [];
+  const zones: PlacedZone[] = [];
+  const rowHeights: number[] = [];
+  /** 该行上方的通道是否在两条横带之间（否则在分区内部） */
+  const outerChannel = new Set<number>();
+  let row = 0;
+  bands.forEach((band, bi) => {
+    outerChannel.add(row);
+    const extra = (width - bandWidths[bi]) / band.zones.length;
+    let x = 0;
+    for (let r = 0; r < band.rows; r++) rowHeights.push(NODE_MIN_H);
+    band.zones.forEach((zi, k) => {
+      const z = spec.zones[zi];
+      const w = zoneWidth(band.cols[k]) + extra;
+      const titleLines = wrap(z.title, 15, TITLE_COL);
+      rowHeights[row] = Math.max(rowHeights[row], titleLines.length * 20);
+      zones.push({ id: z.id, spec: z, titleLines, band: bi, x0: x, x1: x + w, rowTop: row, rowBot: row + band.rows - 1, y0: 0, y1: 0, zone: zi, isZone: true });
+      const contentX = x + ZONE_PAD + TITLE_COL + TITLE_GAP;
+      const contentW = w - ZONE_PAD * 2 - TITLE_COL - TITLE_GAP;
+      z.nodes.forEach((n, j) => {
+        const c = cell.get(n.id) as { row: number; col: number };
+        // 最后一行不满时居中
+        const inRow = Math.min(band.cols[k], z.nodes.length - c.row * band.cols[k]);
+        const rowW = inRow * NODE_W + (inRow - 1) * gapX;
+        const nx = contentX + (contentW - rowW) / 2 + (j % band.cols[k]) * (NODE_W + gapX);
+        const inner = NODE_W - NODE_PAD_X * 2;
+        const title = wrap(n.title, 16, inner);
+        const detail = n.detail ? wrap(n.detail, 13, inner) : [];
+        const h = title.length * 21 + (detail.length > 0 ? 4 + detail.length * 18 : 0) + 20;
+        rowHeights[row + c.row] = Math.max(rowHeights[row + c.row], h);
+        nodes.push({ id: n.id, spec: n, titleLines: title, detailLines: detail, x0: nx, x1: nx + NODE_W, rowTop: row + c.row, rowBot: row + c.row, y0: 0, y1: 0, zone: zi, isZone: false });
+      });
+      x += w + ZONE_GAP;
+    });
+    row += band.rows;
+  });
+  const rowCount = row;
+  outerChannel.add(rowCount);
+  const boxes = new Map<string, Box>([...zones, ...nodes].map((b) => [b.id, b]));
+
+  // —— 每条线走哪几个通道。通道 k 在第 k 行上方，通道 rowCount 在最后一行下方 ——
+  interface Plan { edge: number; a: Box; b: Box; c1: number; c2: number; s1: 'top' | 'bot'; s2: 'top' | 'bot' }
+  const routes: Route[] = spec.edges.map(() => ({ nets: [] }));
+  const plans: Plan[] = [];
+  spec.edges.forEach((e, i) => {
+    const a = boxes.get(e.from) as Box;
+    const b = boxes.get(e.to) as Box;
+    if (direct[i]) {
+      const right = a.x0 < b.x0;
+      routes[i].direct = { x0: right ? a.x1 : a.x0, x1: right ? b.x0 : b.x1, y: 0, row: a.rowTop };
+      return;
+    }
+    // 在下方：从底部出、从顶部进；在上方：反过来；同一行：都走下方通道
+    if (a.rowBot < b.rowTop) plans.push({ edge: i, a, b, c1: a.rowBot + 1, c2: b.rowTop, s1: 'top', s2: 'bot' });
+    else if (a.rowTop > b.rowBot) plans.push({ edge: i, a, b, c1: a.rowTop, c2: b.rowBot + 1, s1: 'bot', s2: 'top' });
+    else plans.push({ edge: i, a, b, c1: a.rowBot + 1, c2: b.rowBot + 1, s1: 'top', s2: 'top' });
+  });
+
+  // —— 成束：没有文字、只过一个通道、同类型的线，共起点或共终点时合用一条干线 ——
+  const bundles: Plan[][] = [];
+  const pool = plans.filter((p) => p.c1 === p.c2 && !spec.edges[p.edge].label);
+  const bundled = new Set<Plan>();
+  const bundleBy = (key: (p: Plan) => string, list: Plan[]): void => {
+    const groups = new Map<string, Plan[]>();
+    for (const p of list) { const k = key(p); groups.set(k, [...(groups.get(k) ?? []), p]); }
+    for (const g of groups.values()) if (g.length > 1) { bundles.push(g); g.forEach((p) => bundled.add(p)); }
+  };
+  const kindOf = (p: Plan): DiagramEdgeKind => spec.edges[p.edge].kind;
+  bundleBy((p) => `${p.a.id}\n${kindOf(p)}\n${p.c1}\n${p.s1}\n${p.s2}`, pool);
+  // 虚线汇入同一终点时各条的虚实相位不同，叠起来像实线，所以只对实线做汇入成束
+  bundleBy((p) => `${p.b.id}\n${p.c1}\n${p.s1}\n${p.s2}`, pool.filter((p) => !bundled.has(p) && !KINDS[kindOf(p)].dash));
+  for (const p of plans) if (!bundled.has(p)) bundles.push([p]);
+
+  // —— 端口：先收集每个框每一侧有哪些线，再按对端位置从左到右摊开 ——
+  interface Port { box: Box; channel: number; side: 'top' | 'bot'; toward: number; stub: Stub }
+  const ports: Port[] = [];
+  const usedX: number[][] = Array.from({ length: rowCount + 1 }, () => []);
+  const free = (channel: number, x: number): boolean => usedX[channel].every((u) => Math.abs(u - x) >= LINE_GAP - 0.01);
+  const nets: Net[] = [];
+  const corridors: Array<{ plan: Plan; first: Net; second: Net; s1: Stub; s2: Stub }> = [];
+  const addNet = (channel: number, stubs: Stub[], edges: number[]): Net => {
+    const net: Net = { channel, stubs, edges, lane: 0, x0: 0, x1: 0, needsLane: true };
+    nets.push(net);
+    return net;
+  };
+  for (const g of bundles) {
+    const made = new Map<string, Stub>();
+    const port = (box: Box, channel: number, side: 'top' | 'bot', toward: number): Stub => {
+      const known = made.get(box.id + side);
+      if (known) return known;
+      const stub: Stub = { x: 0, side, box };
+      made.set(box.id + side, stub);
+      ports.push({ box, channel, side, toward, stub });
+      return stub;
+    };
+    if (g[0].c1 === g[0].c2) {
+      const mid = (list: Box[]): number => list.reduce((s, b) => s + center(b), 0) / list.length;
+      const ends = g.map((p) => ({
+        p,
+        from: port(p.a, p.c1, p.s1, mid(g.filter((q) => q.a === p.a).map((q) => q.b))),
+        to: port(p.b, p.c2, p.s2, mid(g.filter((q) => q.b === p.b).map((q) => q.a))),
+      }));
+      const net = addNet(g[0].c1, [...made.values()], g.map((p) => p.edge));
+      for (const { p, from, to } of ends) routes[p.edge].nets.push({ net, from, to });
+    } else {
+      const p = g[0];
+      const from = port(p.a, p.c1, p.s1, center(p.b));
+      const to = port(p.b, p.c2, p.s2, center(p.a));
+      // 走廊端：往下走时从第一个通道的下方离开，进第二个通道的上方
+      const down = p.c1 < p.c2;
+      const s1: Stub = { x: 0, side: down ? 'bot' : 'top', box: null };
+      const s2: Stub = { x: 0, side: down ? 'top' : 'bot', box: null };
+      const first = addNet(p.c1, [from, s1], [p.edge]);
+      const second = addNet(p.c2, [s2, to], [p.edge]);
+      routes[p.edge].nets.push({ net: first, from, to: s1 }, { net: second, from: s2, to });
+      corridors.push({ plan: p, first, second, s1, s2 });
+    }
+  }
+
+  const sides = new Map<string, Port[]>();
+  for (const p of ports) { const k = `${p.box.id}\n${p.side}`; sides.set(k, [...(sides.get(k) ?? []), p]); }
+  const range = (b: Box): [number, number] => [b.x0 + 18, b.x1 - 18];
+  const desired = new Map<Stub, number>();
+  for (const list of sides.values()) {
+    list.sort((p, q) => p.toward - q.toward);
+    list.forEach((p, i) => {
+      const [lo, hi] = range(p.box);
+      desired.set(p.stub, p.box.isZone ? clamp(p.toward, lo, hi) : lo + ((hi - lo) * (i + 1)) / (list.length + 1));
+    });
+  }
+  const place = (stub: Stub, channel: number, want: number, lo: number, hi: number): void => {
+    for (let d = 0; d <= hi - lo; d += 2) {
+      for (const x of d === 0 ? [want] : [want - d, want + d]) {
+        if (x < lo || x > hi || !free(channel, x)) continue;
+        stub.x = x;
+        usedX[channel].push(x);
+        return;
+      }
+    }
+    // 一侧线太多、排不出规定间距时退而求其次，取离已有线最远的位置
+    let best = want;
+    let far = -1;
+    for (let x = lo; x <= hi; x += 1) {
+      const d = Math.min(...usedX[channel].map((u) => Math.abs(u - x)));
+      if (d > far) { far = d; best = x; }
+    }
+    stub.x = best;
+    usedX[channel].push(best);
+  };
+  // 上下对齐的一对一连线优先取同一个 x，画成一条直线
+  const done = new Set<Stub>();
+  for (const net of nets) {
+    const [s, t] = net.stubs;
+    if (net.stubs.length !== 2 || !s.box || !t.box || s.side === t.side) continue;
+    const lo = Math.max(range(s.box)[0], range(t.box)[0]);
+    const hi = Math.min(range(s.box)[1], range(t.box)[1]);
+    if (lo > hi) continue;
+    const anchor = s.box.isZone ? t : s;
+    const want = clamp(desired.get(anchor) as number, lo, hi);
+    const x = [0, 14, -14, 28, -28, 42, -42].map((d) => want + d).find((v) => v >= lo && v <= hi && free(net.channel, v));
+    if (x === undefined) continue;
+    s.x = x;
+    t.x = x;
+    usedX[net.channel].push(x);
+    done.add(s);
+    done.add(t);
+  }
+  for (const p of ports) {
+    if (done.has(p.stub)) continue;
+    const [lo, hi] = range(p.box);
+    place(p.stub, p.channel, desired.get(p.stub) as number, lo, hi);
+  }
+
+  // —— 走廊：在沿途各行的空档里找竖线位置，找不到或是往回的反馈就走外侧 ——
+  const blockers = (r: number): Array<[number, number]> => [
+    ...nodes.filter((n) => n.rowTop === r).map((n): [number, number] => [n.x0 - 12, n.x1 + 12]),
+    ...zones.filter((z) => r >= z.rowTop && r <= z.rowBot).flatMap((z): Array<[number, number]> => [
+      [z.x0 - 8, z.x0 + (z.rowTop === r ? ZONE_PAD + TITLE_COL + 6 : 8)],
+      [z.x1 - 8, z.x1 + 8],
+    ]),
+    ...routes.flatMap((rt, i): Array<[number, number]> =>
+      rt.direct && rt.direct.row === r && spec.edges[i].label
+        ? [[Math.min(rt.direct.x0, rt.direct.x1), Math.max(rt.direct.x0, rt.direct.x1)]] : []),
+  ];
+  for (const { plan, s1, s2 } of corridors) {
+    const lo = Math.min(plan.c1, plan.c2);
+    const hi = Math.max(plan.c1, plan.c2);
+    const blocked: Array<[number, number]> = [];
+    for (let r = lo; r < hi; r++) blocked.push(...blockers(r));
+    const from = routes[plan.edge].nets[0].from.x;
+    const to = routes[plan.edge].nets[1].to.x;
+    // 往回走的反馈绕外侧，一眼能看出是回路；其余走最近的空档
+    const outer = spec.edges[plan.edge].kind === 'feedback' && plan.c1 > plan.c2;
+    let best = 0;
+    let bestCost = Infinity;
+    const channels = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);
+    for (let x = -40 * LINE_GAP; x <= width + 40 * LINE_GAP; x += LINE_GAP / 2) {
+      const outside = x < -20 || x > width + 20;
+      if (outer && !outside) continue;
+      if (!outside && blocked.some(([p, q]) => x > p && x < q)) continue;
+      if (outside && x > -20 - LINE_GAP / 2 && x < 0) continue;
+      if (!channels.every((c) => free(c, x))) continue;
+      const cost = Math.abs(x - from) + Math.abs(x - to) + (outside && !outer ? 60 : 0);
+      if (cost < bestCost) { best = x; bestCost = cost; }
+    }
+    s1.x = best;
+    s2.x = best;
+    for (const c of channels) usedX[c].push(best);
+  }
+
+  // —— 车道：互不相交的横段可以共用一条，再交换车道顺序减少交叉 ——
+  const laneCount: number[] = Array.from({ length: rowCount + 1 }, () => 0);
+  for (let c = 0; c <= rowCount; c++) {
+    const here = nets.filter((n) => n.channel === c);
+    for (const n of here) {
+      const xs = n.stubs.map((s) => s.x);
+      n.x0 = Math.min(...xs);
+      n.x1 = Math.max(...xs);
+      const text = n.edges.length === 1 ? spec.edges[n.edges[0]].label : '';
+      n.needsLane = n.x1 - n.x0 > 0.5 || Boolean(text);
+      const want = text ? labelWidth(text) + 20 : 0;
+      if (n.x1 - n.x0 < want) { const m = (n.x0 + n.x1) / 2; n.x0 = m - want / 2; n.x1 = m + want / 2; }
+    }
+    const active = here.filter((n) => n.needsLane).sort((a, b) => a.x1 - a.x0 - (b.x1 - b.x0) || a.x0 - b.x0);
+    const lanes: Net[][] = [];
+    for (const n of active) {
+      let k = lanes.findIndex((lane) => lane.every((o) => n.x0 > o.x1 + 16 || n.x1 < o.x0 - 16));
+      if (k < 0) { lanes.push([]); k = lanes.length - 1; }
+      lanes[k].push(n);
+    }
+    // 竖线从上方下来时会穿过更靠上的车道，从下方上来则相反
+    const crossings = (): number => {
+      let sum = 0;
+      lanes.forEach((lane, i) => lane.forEach((n) => n.stubs.forEach((s) => lanes.forEach((other, j) => {
+        if (s.side === 'top' ? j < i : j > i) sum += other.filter((o) => s.x > o.x0 && s.x < o.x1).length;
+      }))));
+      return sum;
+    };
+    let score = crossings();
+    for (let pass = 0, improved = true; improved && pass < 6; pass++) {
+      improved = false;
+      for (let i = 0; i < lanes.length; i++) for (let j = i + 1; j < lanes.length; j++) {
+        [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
+        const next = crossings();
+        if (next < score) { score = next; improved = true; } else [lanes[i], lanes[j]] = [lanes[j], lanes[i]];
+      }
+    }
+    lanes.forEach((lane, i) => lane.forEach((n) => { n.lane = i; }));
+    laneCount[c] = lanes.length;
+  }
+
+  // —— 纵向位置 ——
+  const titleLines = spec.title ? wrap(spec.title, 24, width) : [];
+  const subtitleLines = spec.subtitle ? wrap(spec.subtitle, 15, width) : [];
+  let y = titleLines.length * 32 + subtitleLines.length * 22 + (titleLines.length + subtitleLines.length > 0 ? 16 : 0);
+  const laneTop: number[] = [];
+  const rowY: number[] = [];
+  for (let c = 0; c <= rowCount; c++) {
+    const lanes = laneCount[c];
+    const edgeBand = c === 0 || c === rowCount;
+    if (outerChannel.has(c)) {
+      if (c > 0) y += ZONE_PAD;
+      const h = edgeBand ? (lanes > 0 ? lanes * LANE_H + 12 : 0) : Math.max(36, lanes * LANE_H + 16);
+      laneTop[c] = y + (h - lanes * LANE_H) / 2;
+      y += h;
+      if (c < rowCount) y += ZONE_PAD;
+    } else {
+      const h = Math.max(32, lanes * LANE_H + 16);
+      laneTop[c] = y + (h - lanes * LANE_H) / 2;
+      y += h;
+    }
+    if (c < rowCount) { rowY[c] = y; y += rowHeights[c]; }
+  }
+  for (const n of nodes) { n.y0 = rowY[n.rowTop]; n.y1 = n.y0 + rowHeights[n.rowTop]; }
+  for (const z of zones) { z.y0 = rowY[z.rowTop] - ZONE_PAD; z.y1 = rowY[z.rowBot] + rowHeights[z.rowBot] + ZONE_PAD; }
+  const laneY = (n: Net): number => laneTop[n.channel] + (n.lane + 0.5) * LANE_H;
+  for (const r of routes) if (r.direct) r.direct.y = rowY[r.direct.row] + rowHeights[r.direct.row] / 2;
+
+  // —— 标签：沿横段找没有别的竖线和标签的位置；找不到就改用编号 ——
+  const labels: Label[] = [];
+  const notes: string[] = [];
+  const hits = (edge: number, net: Net, x: number, w: number): number => {
+    const ly = laneY(net);
+    const lo = x - w / 2 - 5;
+    const hi = x + w / 2 + 5;
+    let bad = 0;
+    for (const o of nets) {
+      if (o === net || o.channel !== net.channel) continue;
+      const oy = o.needsLane ? laneY(o) : null;
+      for (const s of o.stubs) {
+        const crosses = oy === null || (s.side === 'top' ? oy >= ly : oy <= ly);
+        if (crosses && s.x > lo && s.x < hi) bad += 1;
+      }
+      if (oy !== null && Math.abs(oy - ly) < 1 && o.x1 > lo && o.x0 < hi) bad += 1;
+    }
+    // 只是路过这个通道的走廊
+    for (const k of corridors) {
+      const c0 = Math.min(k.plan.c1, k.plan.c2);
+      const c1 = Math.max(k.plan.c1, k.plan.c2);
+      if (net.channel > c0 && net.channel < c1 && k.plan.edge !== edge && k.s1.x > lo && k.s1.x < hi) bad += 1;
+    }
+    for (const l of labels) if (Math.abs(l.y - ly) < LABEL_H && Math.abs(l.x - x) < (l.w + w) / 2 + 6) bad += 1;
+    return bad;
+  };
+  const tryLabel = (edge: number, w: number): { x: number; y: number; bad: number } => {
+    let best = { x: 0, y: 0, bad: Infinity };
+    let bestCost = Infinity;
+    for (const { net, from, to } of routes[edge].nets) {
+      const lo = Math.min(from.x, to.x);
+      const hi = Math.max(from.x, to.x);
+      const mid = (lo + hi) / 2;
+      // 横段够长时标签不盖住拐角；不够长就以中点为准
+      const reach = Math.max(0, (hi - lo) / 2 - w / 2 - 10);
+      for (let d = 0; d <= reach; d += 6) for (const x of d === 0 ? [mid] : [mid - d, mid + d]) {
+        const bad = hits(edge, net, x, w);
+        const cost = bad * 1000 + d + (hi - lo < w + 20 ? 100 : 0);
+        if (cost < bestCost) { bestCost = cost; best = { x, y: laneY(net), bad }; }
+      }
+    }
+    return best;
+  };
+  spec.edges.forEach((e, i) => {
+    if (!e.label) return;
+    const d = routes[i].direct;
+    if (d) { labels.push({ edge: i, text: e.label, x: (d.x0 + d.x1) / 2, y: d.y, w: labelWidth(e.label) }); return; }
+    const w = labelWidth(e.label);
+    const spot = tryLabel(i, w);
+    if (spot.bad === 0) { labels.push({ edge: i, text: e.label, x: spot.x, y: spot.y, w }); return; }
+    const number = String(notes.length + 1);
+    const badge = tryLabel(i, LABEL_H);
+    notes.push(`${number}  ${e.label}`);
+    labels.push({ edge: i, text: number, x: badge.x, y: badge.y, w: LABEL_H });
+  });
+
+  // ─────────────────────────── 输出 ───────────────────────────
+
+  const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const f = (v: number): string => String(Math.round(v * 10) / 10);
+  const text = (x: number, ty: number, s: string, size: number, fill: string, extra = ''): string =>
+    `<text x="${f(x)}" y="${f(ty)}" font-size="${size}" fill="${fill}"${extra}>${esc(s)}</text>`;
+  const middle = ' text-anchor="middle"';
+  const bold = ' font-weight="600"';
+  const out: string[] = [];
+
+  let ty = 0;
+  for (const l of titleLines) { ty += 26; out.push(text(width / 2, ty, l, 24, '#0f172a', middle + bold)); ty += 6; }
+  for (const l of subtitleLines) { ty += 18; out.push(text(width / 2, ty, l, 15, '#475569', middle)); ty += 4; }
+
+  for (const z of zones) {
+    const c = PALETTE[z.zone % PALETTE.length];
+    out.push(`<rect x="${f(z.x0)}" y="${f(z.y0)}" width="${f(z.x1 - z.x0)}" height="${f(z.y1 - z.y0)}" rx="12" fill="${c.fill}" stroke="${c.stroke}" stroke-opacity="0.45"/>`);
+  }
+
+  // 线：转角用小圆弧
+  const path = (pts: Array<[number, number]>): string => {
+    const p = pts.filter((q, i) => i === 0 || Math.abs(q[0] - pts[i - 1][0]) > 0.3 || Math.abs(q[1] - pts[i - 1][1]) > 0.3);
+    let d = `M${f(p[0][0])} ${f(p[0][1])}`;
+    for (let i = 1; i < p.length; i++) {
+      const [x, py] = p[i];
+      const next = p[i + 1];
+      const before = Math.hypot(x - p[i - 1][0], py - p[i - 1][1]);
+      const after = next ? Math.hypot(next[0] - x, next[1] - py) : 0;
+      const r = next ? Math.min(7, before / 2, after / 2) : 0;
+      if (!next || r < 0.5) { d += `L${f(x)} ${f(py)}`; continue; }
+      const ax = x - ((x - p[i - 1][0]) / before) * r;
+      const ay = py - ((py - p[i - 1][1]) / before) * r;
+      d += `L${f(ax)} ${f(ay)}Q${f(x)} ${f(py)} ${f(x + ((next[0] - x) / after) * r)} ${f(py + ((next[1] - py) / after) * r)}`;
+    }
+    return d;
+  };
+  const attach = (s: Stub): number => (s.side === 'top' ? (s.box as Box).y1 : (s.box as Box).y0);
+  spec.edges.forEach((e, i) => {
+    const k = KINDS[e.kind];
+    const r = routes[i];
+    const pts: Array<[number, number]> = [];
+    if (r.direct) pts.push([r.direct.x0, r.direct.y], [r.direct.x1, r.direct.y]);
+    else r.nets.forEach(({ net, from, to }) => {
+      const ly = laneY(net);
+      if (from.box) pts.push([from.x, attach(from)]);
+      if (net.needsLane) pts.push([from.x, ly], [to.x, ly]);
+      if (to.box) pts.push([to.x, attach(to)]);
+    });
+    out.push(`<path d="${path(pts)}" fill="none" stroke="${k.color}" stroke-width="${k.width}"${k.dash ? ` stroke-dasharray="${k.dash}"` : ''} marker-end="url(#arrow-${e.kind})"/>`);
+  });
+
+  for (const z of zones) {
+    const c = PALETTE[z.zone % PALETTE.length];
+    const cy = rowY[z.rowTop] + rowHeights[z.rowTop] / 2 - (z.titleLines.length * 20) / 2;
+    z.titleLines.forEach((l, i) => out.push(text(z.x0 + ZONE_PAD, cy + i * 20 + 15, l, 15, c.text, bold)));
+  }
+  for (const n of nodes) {
+    const c = PALETTE[n.zone % PALETTE.length];
+    out.push(`<rect x="${f(n.x0)}" y="${f(n.y0)}" width="${NODE_W}" height="${f(n.y1 - n.y0)}" rx="8" fill="#ffffff" stroke="${c.stroke}" stroke-width="1.5"/>`);
+    const h = n.titleLines.length * 21 + (n.detailLines.length > 0 ? 4 + n.detailLines.length * 18 : 0);
+    let ny = (n.y0 + n.y1) / 2 - h / 2;
+    for (const l of n.titleLines) { out.push(text(center(n), ny + 16, l, 16, '#0f172a', middle + bold)); ny += 21; }
+    ny += 4;
+    for (const l of n.detailLines) { out.push(text(center(n), ny + 13, l, 13, '#475569', middle)); ny += 18; }
+  }
+  for (const l of labels) {
+    const k = KINDS[spec.edges[l.edge].kind];
+    out.push(`<rect x="${f(l.x - l.w / 2)}" y="${f(l.y - LABEL_H / 2)}" width="${f(l.w)}" height="${LABEL_H}" rx="10" fill="#ffffff" stroke="${k.color}" stroke-opacity="0.5"/>`);
+    out.push(text(l.x, l.y + 4.5, l.text, 13, k.color === '#94a3b8' ? '#475569' : k.color, middle));
+  }
+
+  // 图下：编号说明，然后是图例（只列用到的线型，且多于一种时才列）
+  let bottom = y + 8;
+  const noteCols = Math.max(1, Math.floor(width / 260));
+  for (let i = 0; i < notes.length; i += noteCols) {
+    bottom += 24;
+    notes.slice(i, i + noteCols).forEach((n, k) => out.push(text((width / noteCols) * k + 4, bottom, n, 13, '#475569')));
+  }
+  const kinds = (Object.keys(KINDS) as DiagramEdgeKind[]).filter((k) => spec.edges.some((e) => e.kind === k));
+  if (kinds.length > 1) {
+    const legendCols = Math.max(1, Math.floor(width / 140));
+    kinds.forEach((kind, i) => {
+      if (i % legendCols === 0) bottom += i === 0 ? 28 : 24;
+      const k = KINDS[kind];
+      const x = (i % legendCols) * 140 + 4;
+      out.push(`<path d="M${x} ${f(bottom - 5)}L${x + 40} ${f(bottom - 5)}" fill="none" stroke="${k.color}" stroke-width="${k.width}"${k.dash ? ` stroke-dasharray="${k.dash}"` : ''} marker-end="url(#arrow-${kind})"/>`);
+      out.push(text(x + 50, bottom, k.name, 13, '#475569'));
+    });
+  }
+
+  const xs = [0, width, ...nets.flatMap((n) => n.stubs.map((s) => s.x)), ...labels.flatMap((l) => [l.x - l.w / 2, l.x + l.w / 2])];
+  const pad = 28;
+  const left = Math.floor(Math.min(...xs) - pad);
+  const w = Math.ceil(Math.max(...xs) + pad) - left;
+  const h = Math.ceil(bottom + pad * 2);
+  const markers = kinds.map((k) =>
+    `<marker id="arrow-${k}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${KINDS[k].color}"/></marker>`).join('');
+  return `<svg viewBox="${left} ${-pad} ${w} ${h}" font-family="${FONT}">` +
+    (spec.title ? `<title>${esc(spec.title)}</title>` : '') + (markers ? `<defs>${markers}</defs>` : '') +
+    `<rect x="${left}" y="${-pad}" width="${w}" height="${h}" fill="#ffffff"/>${out.join('')}</svg>`;
+}
+
+/** 从模型给的 JSON 直接得到 SVG 源码；不合格抛 SvgRejectedError */
+export function diagramToSvg(raw: unknown, label = ''): string {
+  return layoutDiagram(parseDiagramSpec(raw, label));
+}

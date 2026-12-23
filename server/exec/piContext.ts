@@ -23,7 +23,7 @@ export function documentContext(
   }
   return (pi: any) => {
     pi.on('tool_call', (ev: any) => {
-      if (['file_append', 'write', 'edit', 'bash'].includes(ev.toolName)) ranges.clear();
+      if (['file_append', 'figure_append', 'write', 'edit', 'bash'].includes(ev.toolName)) ranges.clear();
       if (ev.toolName !== 'read') return;
       const r = range(ev.input);
       if (r && [...ranges.values()].some((a) => a.path === r.path && a.first <= r.first && a.last >= r.last))
@@ -46,7 +46,7 @@ export function documentContext(
             return {
               ...m,
               content: m.content.map((c: any) => {
-                if (c.type !== 'toolCall' || !['file_append', 'write', 'edit'].includes(c.name)) return c;
+                if (c.type !== 'toolCall' || !['file_append', 'figure_append', 'write', 'edit'].includes(c.name)) return c;
                 const size = JSON.stringify(c.arguments || {}).length;
                 if (size <= 512) return c;
                 return {
