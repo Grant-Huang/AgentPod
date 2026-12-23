@@ -78,7 +78,7 @@ AGENTPOD_PASSWORD_HASH='scrypt$16384$8$1$...'
 1. **`cloudflared` 与 AgentPod 在同一台机器上**：`AGENTPOD_HOST` 保持默认 `127.0.0.1` 即可，端口不暴露给局域网。
 2. **`cloudflared` 在 Docker 里或在别的机器上**：容器里的 `localhost` 指向容器自己。此时需要设置 `AGENTPOD_HOST` 为可达地址（如 `0.0.0.0`）——**这种情况必须配置登录，否则服务拒绝启动**。
 3. **必须设置**：`AGENTPOD_COOKIE_SECURE=1`（对外一律是 HTTPS）和 `AGENTPOD_TRUST_PROXY`（如 `loopback`，按实际代理地址调整）。**Cloudflare 传递哪些头、`req.ip` 最终取到什么，我没有验证过**，请部署后实测：从外部登录失败 5 次，确认限速只锁住自己的来源，而不是所有人。
-4. **流式响应超时（未验证，需要实测）**：聊天流和任务流每 15 秒发一次注释心跳（`server/appRoutes.ts`），**桌面生成流（`POST /api/desktops/design-preview`）没有心跳**。Cloudflare 代理有读取超时（文档给出 125 秒，超时返回 524，见[连接限制](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)；该页的不同版本写的是 120 或 125 秒）。我没有查清「正在持续输出的 SSE 流」是否也受它限制。桌面生成中途长时间没有数据时可能被切断，需要实测（T-NET-03）。
+4. **流式响应超时（未验证，需要实测）**：聊天流、任务流（`server/appRoutes.ts`）和桌面生成流（`POST /api/desktops/design-preview`，`server/desktopRoutes.ts`）每 15 秒发一次注释心跳。Cloudflare 代理有读取超时（文档给出 125 秒，超时返回 524，见[连接限制](https://developers.cloudflare.com/fundamentals/reference/connection-limits/)；该页的不同版本写的是 120 或 125 秒）。我没有查清「正在持续输出的 SSE 流」是否也受它限制。心跳能否穿过隧道、避免切断，需要实测（T-NET-03）。规格对话（`POST /api/desktops/design-turn`）不是流式，没有心跳，单轮过久仍可能超时。
 5. **可以叠加 Cloudflare Access**（Zero Trust）作为外层，这样 AgentPod 自带登录是第二道门。若 AgentPod 将来要认 Access 身份，应校验 `Cf-Access-Jwt-Assertion` 里的令牌（见[校验 JWT](https://developers.cloudflare.com/cloudflare-one/access-controls/applications/http-apps/authorization-cookie/validating-json/)）。
 6. 静态页面（前端代码）是公开的，不含密钥；受保护的是 `/api`。
 
