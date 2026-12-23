@@ -101,6 +101,7 @@ import {
 import type { DesktopDesignSpec } from './shared/desktopSpec';
 import {
   DEFAULT_GATEWAY_SETTINGS,
+  desktopDesignEndpoint,
   DEFAULT_PI_CONFIG,
   normalizeRoutingStrategy,
   type AbJudgeReport,
@@ -298,6 +299,14 @@ function loadInitialSettings(): GatewaySettings {
           ? {
               ...DEFAULT_GATEWAY_SETTINGS.escalation,
               ...parsed.agent,
+            }
+          : undefined,
+      // 桌面设计模型：没有填模型名视为未指定，跟随复杂任务模型
+      desktop:
+        parsed.desktop && parsed.desktop.modelId?.trim()
+          ? {
+              ...DEFAULT_GATEWAY_SETTINGS.escalation,
+              ...parsed.desktop,
             }
           : undefined,
       routingStrategy: normalizeRoutingStrategy(parsed.routingStrategy),
@@ -3501,8 +3510,8 @@ export default function App() {
     if ((sess.desktopDesignRounds ?? []).some((r) => r.status === 'streaming')) return;
     const prompt = spec.goal;
     const config: DesktopDesignConfig = sess.desktopDesignConfig ?? {};
-    // 设计模型统一用全局重推理档，不再在设计会话里单独选
-    const endpoint = settings.escalation;
+    // 设计模型取全局设置（桌面设计模型，未指定时跟随复杂任务模型），不在设计会话里单独选
+    const endpoint = desktopDesignEndpoint(settings);
     const existingRounds = sess.desktopDesignRounds ?? [];
 
     let baseVersion: { name: string; description?: string; html: string; manifest: OperationsDesktop['versions'][number]['manifest'] } | undefined;
@@ -3810,7 +3819,7 @@ export default function App() {
       desktopDesignTurns: [...(s.desktopDesignTurns ?? []), userTurn],
     }));
 
-    const endpoint = settings.escalation;
+    const endpoint = desktopDesignEndpoint(settings);
     try {
       const res = await fetch('/api/desktops/design-turn', {
         method: 'POST',

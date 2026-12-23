@@ -412,7 +412,7 @@ const DESKTOP_MODEL_POLICY = {
 function designEndpoint(endpoint: ModelEndpointConfig): ModelEndpointConfig {
   const selected = { ...endpoint, thinking: endpoint.thinking === 'max' ? 'max' as const : 'high' as const };
   const { applied } = resolveThinking(selected, 'escalation');
-  if (applied !== 'high' && applied !== 'max') throw new Error('请在「设置 → 模型 → 模型选择与调度」配置支持高推理的重推理模型，再继续设计。');
+  if (applied !== 'high' && applied !== 'max') throw new Error('请在「设置 → 模型 → 模型选择与调度」为「桌面设计模型」（未单独指定时为「复杂任务模型」）配置支持高推理的模型，再继续设计。');
   return selected;
 }
 
