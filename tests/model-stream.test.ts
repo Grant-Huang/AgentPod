@@ -339,7 +339,8 @@ describe('invokeGatewayModel：流式与无响应超时（回环假服务）', (
 describe('产物生成任务才放宽总超时', () => {
   class Runner implements AgentRunner {
     readonly tier = 'native' as const;
-    constructor(private fn: (ctx: RunnerContext) => Promise<RunnerResult | void>) {}
+    private fn: (ctx: RunnerContext) => Promise<RunnerResult | void>;
+    constructor(fn: (ctx: RunnerContext) => Promise<RunnerResult | void>) { this.fn = fn; }
     isAvailable() { return true; }
     async run(ctx: RunnerContext): Promise<RunnerResult> { return (await this.fn(ctx)) ?? { outcome: 'completed' }; }
   }

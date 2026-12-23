@@ -100,7 +100,7 @@
 | :-- | :-- | :-- | :-- | :-- |
 | F-SK-01 | 技能 / 工具持久化定制，内置项可还原 | `server/skills.ts` | `tests/doc-skill.test.ts`（仅文档技能部分） | — |
 | F-SK-02 | 防重与冲突治理（ID、规范化名称、触发词重叠） | `server/governance.ts` | 无专门测试 | — |
-| F-DAG-01 | DAG 状态机与预算控制，内置 4 套工作流 | `server/dagEngine.ts` | `tests/dag-sources.test.ts`（仅覆盖研究员多次检索的来源编号） | 状态机与预算本身无专门测试 → — |
+| F-DAG-01 | DAG 状态机与预算控制，内置 7 套工作流 | `server/dagEngine.ts` | `tests/dag-sources.test.ts`（仅覆盖研究员多次检索的来源编号） | 状态机与预算本身无专门测试 → — |
 | F-DAG-02 | 脚本节点 / 并发 map 节点 / 运行参数 | `server/dagScripts.ts` | `tests/dag-map-script.test.ts` | A |
 | F-DAG-03 | **可审核工作流**（#268）：从 SOP、成功任务和已确认专家条件生成候选，保留步骤来源和人工节点，剔除密钥、工单常量和临时结果。交班简报与延期分析共享当班核查步骤，换工单后重新查询且输出隔离。派生发布后旧模板仍固定原依赖版本；依赖停用后阻断，不隐式升级。缺参数、循环、超预算、人工步骤和写入请求安全退出，轨迹脱敏。桌面刷新不触发写入。当班查询使用本机假源样例 | `src/shared/workflowTemplates.ts`、`server/workflowTemplates.ts`、`src/components/WorkflowTemplatePanel.tsx` | `tests/workflow-templates.test.ts` | A；B（本机 Chromium：资产中心提取候选、交班简报按工单运行、人工步骤暂停、依赖停用后阻断。当班查询为假源） |
 
@@ -137,7 +137,7 @@
 | F-AUTH-01 | 单用户登录门：签名 Cookie、7 天有效期、`/api` 整体守卫，失败默认关门 | `server/auth.ts` | `tests/auth.test.ts` | A |
 | F-AUTH-02 | 防暴力破解（递增延迟与锁定）、非回环监听或代理模式无登录拒绝启动、本机直连检查 | `server/auth.ts`、`server.ts` | `tests/auth.test.ts` | A；经 Cloudflare 的真实来源地址 C |
 | F-AUTH-03 | 经反向代理 / Tunnel 的 `Secure` Cookie、`trust proxy`、`CF-Connecting-IP` | `server/auth.ts` | — | **C**（见清单 T-NET 系列） |
-| F-AUTH-04 | 长连接（SSE）经 Cloudflare 不被超时切断 | `server/appRoutes.ts`、`server/desktopRoutes.ts` | — | **C**：服务端没有心跳（T-NET-03） |
+| F-AUTH-04 | 长连接（SSE）经 Cloudflare 不被超时切断 | `server/appRoutes.ts`、`server/desktopRoutes.ts` | `tests/desktop-spec.test.ts`（仅桌面生成流的心跳） | **C**：三条流都有 15 秒心跳，经 Cloudflare 未实测；规格对话不是流式，没有心跳（T-NET-03） |
 | F-AUTH-05 | 员工身份与按员工授权、按员工隔离连接与缓存 | — | — | **尚未实现** |
 
 ## 10. 外部世界（World Protocol）
@@ -186,11 +186,11 @@
 | F-UI-02a | **班次达成偏差**：来源声明 `shift_attainment@1` 并通过验证才可用，不依赖本机班历。须给齐产线、班次、开班日期。翻完订单页，同窗读设备损失与质量良率（缺了照常出结论并记缺口），时间窗裁到已提交分钟，截面不一致整组重读一次。来源无法按产线归属时合格量标为运行级，不给达成率；待检量一律标为运行级；`-0.0` 归一。每条结论带证据编号 。资产中心「可做的分析」里填范围直接运行，展示事实（含本线 / 整个运行标记）、线索、说明、缺口和证据编号。「写入会话」由轻量模型复述，服务端核对证据编号和数字，不过就按报告原样列出。来源无法按产线归属时可做单产线确认（策略文件，受部署锁约束，绑定产线名与来源指纹，换源失效） | `server/shiftAttainment.ts`、`server/analysisCatalog.ts`、`src/shared/analysisCatalog.ts`、`src/shared/shiftAttainment.ts`、`src/components/ShiftAttainmentRunner.tsx`、`src/components/AnalysisCatalogPanel.tsx`、`server/attainmentNarration.ts`、`server/world/policy.ts`、`server/world/registry.ts`、`server/world/routes.ts` | `tests/shift-attainment.test.ts`、`tests/attainment-narration.test.ts` | A（假世界子进程；模型用桩函数）；B（本机 Chromium 接假世界：[界面](evidence/shift-attainment.png)、[写入会话（模板分支）](evidence/shift-attainment-chat.png)、[单产线确认](evidence/shift-attainment-single-line.png)）；真实 MOM-MCP 与真实模型未联调 |
 | F-UI-03 | **知识与规则**（#267）：条款保存版本、生效区间、适用对象和审批状态。事件按发生时间选版本，实时按当前版本重验。阈值相等、超限、单位不一致和冲突分别处理。会话和浮窗选段纠错默认不入库；勾选提交后进入中心，可共用任务、批量标注，确认时须写明单位、阈值和边界。只有 SOP、没有现场数据时只起草清单 | `src/shared/knowledgeRules.ts`、`server/knowledgeStore.ts`、`src/components/KnowledgePanel.tsx`、`src/components/CorrectionAction.tsx` | `tests/knowledge-rules.test.ts` | A |
 | F-UI-02 | **可做的分析**（#263）：中心默认列出分析定义。班次产能只在来源声明 `shift_capacity_snapshot@1` 且连接验证通过后标为可用；缺站点班次时为部分可用，并区分缺文件、无匹配、多重匹配和无效配置。只安装技能或只有文档时不可用。同一分析只出现一次。开始分析只写入空草稿；缺班历时草稿写明仅可读快照，班次判断不可用，按钮为「读取快照」。缺产线与缺班历分开拒绝。同一轮里班次快照在班历缺口下只向来源读取一次。`enterpriseAssets: none` 时会话不调用世界工具，Direct 和 Native 都隔离历史与文档。限定范围按卡片传入产线、班次、开班日期并复核返回值。使用最新连接验证，换源或策略变更后要求复验。缺基线不推断产能 | `src/shared/analysisCatalog.ts`、`server/analysisCatalog.ts`、`src/components/AnalysisCatalogPanel.tsx`、`src/App.tsx`、`server/harness.ts` | `tests/analysis-catalog.test.ts` | A；[假源界面](evidence/analysis-catalog.png)。本地 MOM-MCP 3f115f62 隔离仿真验证范围、证据和缺基线降级，真实部署仍待验证 |
-| F-UI-03 | 会话收集桌面快照（#264），按目标和基础版本隔离，版本冲突拒绝覆盖，撤权试算保留占位 | `server/componentDraft.ts`、`src/components/ComponentDraft.tsx`、`src/shared/componentDraft.ts` | `tests/component-draft.test.ts` | A；[隔离会话界面](evidence/component-draft.png) |
-| F-UI-03 | 本机网格预览（#265），增量填空、锁定位置、显式重排、撤销重做 | `src/shared/componentLayout.ts`、`src/components/LayoutPreview.tsx` | `tests/component-layout.test.ts` | A；[离线预览](evidence/layout-preview.png) |
-| F-UI-03 | 浮窗意图、候选版本冲突与重复提交（#266） | `src/shared/desktopIntent.ts`、`server/desktopRoutes.ts`、`server/desktops.ts` | `tests/desktop-intent.test.ts`、`tests/desktops.test.ts`、`tests/desktop-blocks.test.ts` | A；[隔离界面](evidence/floating-layout.png) |
-| F-UI-03 | 站内只读检查（#270） | `server/watch.ts`、`src/components/WatchPanel.tsx`、`src/shared/watch.ts` | `tests/watch.test.ts` | A；[模拟发现与追问](evidence/watch.png) |
-| F-UI-03 | 依据本机摘要提供唯一整理入口（#269） | `src/shared/desktopHistory.ts`、`src/components/HistoryPicker.tsx` | `tests/desktop-history.test.ts` | A；[选择与来源](evidence/history-picker.png) |
+| F-UI-04 | 会话收集桌面快照（#264），按目标和基础版本隔离，版本冲突拒绝覆盖，撤权试算保留占位 | `server/componentDraft.ts`、`src/components/ComponentDraft.tsx`、`src/shared/componentDraft.ts` | `tests/component-draft.test.ts` | A；[隔离会话界面](evidence/component-draft.png) |
+| F-UI-05 | 本机网格预览（#265），增量填空、锁定位置、显式重排、撤销重做 | `src/shared/componentLayout.ts`、`src/components/LayoutPreview.tsx` | `tests/component-layout.test.ts` | A；[离线预览](evidence/layout-preview.png) |
+| F-UI-06 | 浮窗意图、候选版本冲突与重复提交（#266） | `src/shared/desktopIntent.ts`、`server/desktopRoutes.ts`、`server/desktops.ts` | `tests/desktop-intent.test.ts`、`tests/desktops.test.ts`、`tests/desktop-blocks.test.ts` | A；[隔离界面](evidence/floating-layout.png) |
+| F-UI-08 | 站内只读检查（#270） | `server/watch.ts`、`src/components/WatchPanel.tsx`、`src/shared/watch.ts` | `tests/watch.test.ts` | A；[模拟发现与追问](evidence/watch.png) |
+| F-UI-07 | 依据本机摘要提供唯一整理入口（#269） | `src/shared/desktopHistory.ts`、`src/components/HistoryPicker.tsx` | `tests/desktop-history.test.ts` | A；[选择与来源](evidence/history-picker.png) |
 | F-DSK-02 | 创建桌面首屏只有一个输入框，不选模型、分类、数据源 | `src/components/DesktopDesignIntro.tsx`、`src/components/DesktopDesignSessionView.tsx` | 无专门测试 | B |
 | F-DSK-03 | #254 服务端固定复核项目，必要条件阻断，范围外建议须确认（模型桩测试）。桌面设计 Agent 读取能力卡、逐项试读、复核字段、用户确认。必需缺口或关键问题阻止生成。规划疑点经独立复核后须显式确认范围（#258），生成及固化时重验。#293 传递与版本绑定的区块纠错摘要；反馈有效时不重复试读，缺失或过期时才按当前规格补读一次，并区分接口试读成功和区块失败。现场待验 | `src/shared/desktopSpec.ts`、`src/shared/desktopData.ts`、`src/shared/desktopCorrection.ts`、`server/desktopAudit.ts`、`server/desktopDataCheck.ts`、`server/desktopDesigner.ts`、`server/desktopRoutes.ts`、`src/components/DesktopDesignOfferCard.tsx` | `tests/desktop-spec.test.ts`、`tests/desktop-data-check.test.ts`、`tests/desktop-conversation.test.ts`、`tests/desktop-correction-feedback.test.ts` | A |
 | F-DSK-04 | 对话先行：「可生成」卡片是唯一生成入口，文字「生成吧」不触发；输入框只有一个发送按钮 | `src/components/DesktopDesignOfferCard.tsx`、`src/shared/desktopConversation.ts` | `tests/desktop-conversation.test.ts`（卡片状态判定，含规格变化后卡片过期） | A；B（模型为脚本化） |

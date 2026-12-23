@@ -666,18 +666,20 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
   const registry = makeRegistry();
   let modelOutput = '';
   let modelCalls = 0;
+  let modelDelayMs = 0;
   before(async () => {
     const app = express();
-    app.post('/test-model/chat/completions', express.json(), (req, res) => {
+    app.post('/test-model/chat/completions', express.json(), async (req, res) => {
       const prompt = req.body.messages.at(-1).content;
       const audit = typeof prompt === 'string' && prompt.startsWith('{"targets":');
       modelCalls++;
+      if (modelDelayMs) await new Promise((r) => setTimeout(r, modelDelayMs));
       res.json({
         choices: [{ message: { content: audit ? JSON.stringify(verifiedTargets(prompt)) : modelOutput }, finish_reason: 'stop' }],
         usage: { prompt_tokens: 40, completion_tokens: 60, total_tokens: 100 },
       });
     });
-    app.use('/api/desktops', desktopRouter({ store: new DesktopStore(null), registry }));
+    app.use('/api/desktops', desktopRouter({ store: new DesktopStore(null), registry, heartbeatMs: 20 }));
     server = await new Promise((resolve) => {
       const s = app.listen(0, '127.0.0.1', () => resolve(s));
     });
@@ -722,6 +724,23 @@ describe('路由：POST /design-turn 与 /design-preview 的规格门禁', () =>
     assert.ok(done?.type === 'done');
     assert.equal(done.candidate.html, expected);
     assert.equal(modelCalls, 2);
+  });
+
+  it('/design-preview：模型迟迟不回应时流里仍有心跳，结束后停止且不影响结果', async (t) => {
+    const candidate = await reviewed(registry, spec());
+    modelOutput = pageJson();
+    modelDelayMs = 300;
+    t.after(() => { modelDelayMs = 0; });
+    const res = await fetch(baseUrl + '/api/desktops/design-preview', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Accept: 'text/event-stream' },
+      body: JSON.stringify({ spec: candidate, endpoint: endpoint() }),
+    });
+    assert.equal(res.headers.get('x-accel-buffering'), 'no');
+    const frames = (await res.text()).split('\n\n').filter(Boolean);
+    assert.ok(frames.filter((f) => f === ': ping').length >= 3, `心跳过少：${frames.length} 帧`);
+    // 心跳只是注释帧：最后一帧仍是完整结果
+    assert.equal(JSON.parse(frames.at(-1)!.slice(5)).type, 'done');
   });
 
   it('/design-preview：结构错误保留失败响应，日志可按阶段、用量和结束原因定位', async (t) => {
