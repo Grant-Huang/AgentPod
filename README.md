@@ -312,6 +312,7 @@ npm run start    # 生产模式运行 server.ts
 │   ├── workflowTemplates.ts   # 可审核工作流候选、固定依赖版本与安全退出
 │   ├── governance.ts          # 工作区防重策略、名称规范化、触发词碰撞检测算法
 │   ├── skills.ts              # 内置/自定义 Skills 与 Tools 管理、skills.sh 导入与试跑测试
+│   ├── shiftAttainment.ts     # 班次达成偏差分析：按契约名读取、门禁与事实/线索/缺口分类
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
 │   ├── artifacts.ts           # MD / 交互式 HTML / SVG / DOCX / PPTX 生成与内存下载缓存
@@ -373,7 +374,7 @@ npm run start    # 生产模式运行 server.ts
     ├── A2UI_CHARTS_GUIDE.md               # 26 类 A2UI 制造运营与精益分析图表、5 类分析预设与统一统计口径指南
     ├── A2UI_SCENARIO_GUIDE.md             # A2UI scenario 组件：班次产能与人员配置试算（shift_capacity）的数据契约与计算规则
     ├── SCENARIO_SNAPSHOT_CONTRACT.md      # 试算快照契约：快照是事实不是模型的产物；会话与桌面两条输入通道、世界一侧的要求
-    ├── SHIFT_ATTAINMENT_SCENARIO.md       # 场景设计草案（尚未实现）：班次达成偏差分析
+    ├── SHIFT_ATTAINMENT_SCENARIO.md       # 场景设计：班次达成偏差分析（服务端已实现）
     └── AUTH.md                            # 单用户登录门与公网暴露安全规范
 ```
 
@@ -404,7 +405,7 @@ npm run start    # 生产模式运行 server.ts
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/plan`（隔离规划）、`POST /api/ab/judge`（确认后评分）
 - **知识与规则**：`GET /api/knowledge` 读取条款、访谈和纠错；`POST /api/knowledge/evaluate` 按事件时间或当前时间判定；`POST /api/knowledge/corrections` 默认不把会话纠错写入知识库，`persist` 为真时进入待审核并可挂到已有访谈；`POST /api/knowledge/corrections/annotate` 批量标注；`POST /api/knowledge/corrections/:id/confirm` 须带单位、阈值和边界后才生成候选规则
 - **可审核工作流**：`GET /api/workflows` 读取模板和运行记录；`POST /api/workflows/extract` 从 SOP、成功任务或已确认专家条件生成候选并返回相似流程；`POST /api/workflows/:id/:version/trial|publish|derive|disable`；`POST /api/workflows/:id/:version/run` 按产线、班次和工单运行。`mode: "desktop_refresh"` 只返回未写入。当班查询使用本机假源样例，真实 MOM 部署未接入
-- **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。缺班历、无匹配、多重匹配或配置无效时，目录标为部分可用，快照仍可按已给范围读取，班次判断停止；缺少产线时先要求补产线。同一轮不重复查询同一班次快照。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具
+- **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。缺班历、无匹配、多重匹配或配置无效时，目录标为部分可用，快照仍可按已给范围读取，班次判断停止；缺少产线时先要求补产线。同一轮不重复查询同一班次快照。班次达成偏差（`shift-attainment`）须给齐产线、班次、开班日期，返回 `facts`、`clues`、`gaps`、`notes` 和 `evidence`，见 [场景设计](docs/SHIFT_ATTAINMENT_SCENARIO.md)。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具
 - **桌面复核（#254）** 按当前规格逐项核验。必要数据不足时阻止生成。额外维度等建议需要用户明确知晓，仅按核验范围生成。更新后请重新核对旧确认卡。详见 [桌面设计](docs/OPERATIONS_DESKTOP_DESIGN.md)。
 - **设计纠错（#293）**：调用 `POST /api/desktops/design-turn` 时可原样带回上轮 `readiness.planningFeedback`。服务端核对规格、修订号及可见能力后才采用该摘要。反馈有效时不再重复试读。反馈缺失、过期或服务重启后，服务端才按当前规格补读一次，并把接口、区块路径和失败原因交给规划器。字段摘要最多 24 项。`diagnostics` 区分候选变化、截断重试、解析回退、规范化、规划备注和复核新增缺口。客户端自报的 `readiness` 不能放行。生成和固化仍独立校验。
 - **制造工作桌面（G-UI）**：设计会话全程使用重推理档的高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
@@ -435,7 +436,7 @@ npm run start    # 生产模式运行 server.ts
 - **[`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md)**：外部数据源或接口缺失时的缺口账本设计。
 - **[`docs/FEATURE_MAP.md`](docs/FEATURE_MAP.md)**：功能地图。每个功能对应的代码、自动测试与验证等级（A 自动测试 / B 实测 / C 未验证），以及没有专门测试的模块。
 - **[`docs/MOM_MCP_GAP.md`](docs/MOM_MCP_GAP.md)**：MOM-MCP 对接缺口（时点快照，含基线提交、实测结果、双方各自的缺口）。
-- **[`docs/SHIFT_ATTAINMENT_SCENARIO.md`](docs/SHIFT_ATTAINMENT_SCENARIO.md)**：生产运行分析首个场景“班次达成偏差”的**设计草案，尚未实现**：固定读取步骤、服务端门禁、结论分类与来源侧风险。
+- **[`docs/SHIFT_ATTAINMENT_SCENARIO.md`](docs/SHIFT_ATTAINMENT_SCENARIO.md)**：生产运行分析首个场景“班次达成偏差”（服务端已实现，只用假世界验证）：固定读取步骤、服务端门禁、结论分类与来源侧风险。
 - **[`docs/DEPLOYMENT_TEST_CHECKLIST.md`](docs/DEPLOYMENT_TEST_CHECKLIST.md)**：**部署 / 验收 Agent 必读**。开发环境里无法验证、需要真实模型、真实 MOM-MCP、Cloudflare 或真实浏览器的待测试项。
 
 ### 3. 执行引擎、总体演化与访问安全
