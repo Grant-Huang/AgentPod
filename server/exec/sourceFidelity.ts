@@ -122,7 +122,7 @@ export function unquoteUnverified(output: string, docs: UploadedDocumentContext[
 }
 
 const DIGITS = '一二三四五六七八九';
-function toNumber(s: string) {
+export function toNumber(s: string) {
   if (/^\d+$/.test(s)) return Number(s);
   const [head, tail] = s.split('十');
   const digit = (c: string) => (c === '两' ? 2 : DIGITS.indexOf(c) + 1);

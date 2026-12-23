@@ -112,7 +112,7 @@ function writingLength(prompt: string) {
 export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number }) {
   const blocks = plan.blocks ?? 0;
   // audit 为附件字符数：原文写作 DAG 另有全文通读、关系、两道审核和按意见重写
-  const audit = plan.audit ? { tokens: Math.round(plan.audit * 0.7) + 120_000 + plan.maxChapters * 30_000, ms: 900_000 + plan.maxChapters * 180_000 } : { tokens: 0, ms: 0 };
+  const audit = plan.audit ? { tokens: Math.round(plan.audit * 0.7) + 170_000 + plan.maxChapters * 42_000, ms: 1_200_000 + plan.maxChapters * 240_000 } : { tokens: 0, ms: 0 };
   return {
     // 通读每段约 8000 字符输入加要点输出
     maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens,
@@ -133,8 +133,8 @@ export function estimateWriting(
   const chapters = (plan.minChapters + plan.maxChapters) / 2;
   const blocks = plan.blocks ?? 0;
   // 原文写作 DAG：全文通读、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
-  const audit = plan.audit ? plan.audit * 0.7 + 50_000 + plan.words + chapters * perRequest(9000) : 0;
-  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 12_000 + chapters * 600 : 0);
+  const audit = plan.audit ? plan.audit * 0.7 + 55_000 + plan.words * 2.5 + chapters * 3000 + chapters * perRequest(9000) : 0;
+  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 17_000 + chapters * 600 : 0);
   const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output;
   const wan = (n: number) => (n / 10_000).toFixed(1);
   const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));

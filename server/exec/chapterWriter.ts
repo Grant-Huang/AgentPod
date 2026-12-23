@@ -11,6 +11,8 @@ import {
   assignOnce, chainText, chapterContractText, CONTRACT_REQUEST, contractProblems, fitWords, lengthNote, lengthRequest,
   parseChapterContract, parseContract, parseReverse, STRUCTURE_RULES, type ChapterContract, type OutlineContract,
 } from './outlineContract.ts';
+import { applyCuts, applySeams, numberHints, seams, termHints } from './polish.ts';
+import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import {
   MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
@@ -643,6 +645,9 @@ export async function writeChapters(p: {
           (label.startsWith('通读') ? '，本段未提取要点'
             : label.startsWith('审核') ? '，本次审核未完成'
             : label.startsWith('倒推') ? '，改用各段开头核对'
+            : label.startsWith('复审') ? '，采用修改稿但未复审'
+            : label.startsWith('缝合') ? '，保留原有过渡'
+            : label.startsWith('精简') ? '，不做精简'
             : label.startsWith('建立逻辑关系') ? '，不使用逻辑关系'
             : label.startsWith('补齐大纲覆盖') || label.startsWith('按审核意见') ? '，沿用原大纲'
             : !state.cards.length ? '，已使用本地分章计划'
@@ -686,6 +691,8 @@ export async function writeChapters(p: {
     storyline: saved.storyline as Storyline | undefined,
     reviewed: (saved.reviewed ?? []) as string[],
     coherenceDone: Boolean(saved.coherenceDone),
+    stitched: Boolean(saved.stitched),
+    trimmed: Boolean(saved.trimmed),
     previous: saved.previous as Previous | undefined,
   };
   const old = state.previous;
@@ -1061,6 +1068,32 @@ export async function writeChapters(p: {
   }
   if (sectionReviewer) {
     const sectionScale = scale(await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier));
+    /** 按意见修改第 i 章并复审：变差就退回，返回写进交付说明的结果 */
+    const reworkSection = async (i: number, problems: string[]) => {
+      const first = draft!.sections[i];
+      const next = await optional(writeSection(i, problems.join('；')), first);
+      audited(next !== first);
+      if (next === first) return '重写失败，保留原文：' + problems.join('；').slice(0, 200);
+      const show = (b: Body) => b.paragraphs.join('\n\n') + '\n结论：' + b.takeaway;
+      const { points, fixes } = material(i);
+      const verdict = auditStopped ? null : await optional(ask(
+        sectionReviewer,
+        '复审第 ' + (i + 1) + ' 章',
+        '返回单个 JSON 对象 {"better":true,"remaining":["仍未解决的问题"]}。比较同一章的修改前和修改后：指出的问题解决了多少，有没有新出现的编造、写反、丢掉的限定词或被误删的重要内容。' +
+          '修改后总体更差时 better 为 false。问题里引用文字用「」。\n要解决的问题：' + problems.join('；') + '\n' + points + fixes +
+          '修改前\n' + show(first) + '\n\n修改后\n' + show(next),
+        1200,
+        (o) => {
+          if (typeof o.better !== 'boolean') throw Error('缺少 better');
+          return { better: o.better as boolean, remaining: strings(o.remaining, 160).slice(0, 3) };
+        },
+        () => null as { better: boolean; remaining: string[] } | null,
+      ), null);
+      if (!auditStopped) audited(verdict !== null);
+      if (verdict && !verdict.better) return '修改后变差，已退回原稿，未解决：' + problems.join('；').slice(0, 200);
+      draft!.sections[i] = next;
+      return '重写一次' + (!verdict ? '（未复审）' : verdict.remaining.length ? '，复审仍有：' + verdict.remaining.join('；') : '，复审通过');
+    };
     // 审核②：逐章对照原段落；章节已写完并存档后再审，中断续跑时按记录跳过
     for (let i = 0; i < n; i++) {
       if (auditStopped) break;
@@ -1086,10 +1119,7 @@ export async function writeChapters(p: {
       if (problems === null || !problems.length) audited(problems !== null);
       if (problems === null) state.reviewed.push('第 ' + (i + 1) + ' 章审核未完成');
       else if (problems.length) {
-        const first = draft.sections[i];
-        draft.sections[i] = await optional(writeSection(i, problems.join('；')), first);
-        audited(draft.sections[i] !== first);
-        state.reviewed.push('第 ' + (i + 1) + ' 章' + (draft.sections[i] === first ? '重写失败，保留原文：' + problems.join('；').slice(0, 200) : '按审核意见重写一次（未复审）'));
+        state.reviewed.push('第 ' + (i + 1) + ' 章按审核意见' + (await reworkSection(i, problems)));
       }
       state.reviewed.push('s' + i);
       save();
@@ -1097,6 +1127,7 @@ export async function writeChapters(p: {
     // 全篇衔接：先只看成稿倒推每章实际讲了什么，再与大纲契约核对，点名有问题的章节重写
     if (!state.coherenceDone && n > 1 && !auditStopped) {
       const full = draft.sections.map((s, i) => '第' + (i + 1) + '章 ' + current.outline[i].heading + '\n' + s.paragraphs.join('\n') + '\n结论：' + s.takeaway).join('\n\n');
+      const hints = [...termHints(draft.terms, draft.sections), ...numberHints(draft.sections)];
       const auditWindow = await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier);
       const fits = auditWindow ? tokensOf(full.length) + 6000 <= auditWindow : full.length <= GIST_CHARS;
       const actual = fits && draft.outline.some((c) => c.claim)
@@ -1115,8 +1146,9 @@ export async function writeChapters(p: {
         '审核全篇衔接',
         '返回单个 JSON 对象 {"problems":["第N章：问题"]}，没有问题返回空数组。检查章节之间的重复、脱节、前后矛盾，以及没介绍就引用的案例。两章讲了同样的内容时，只点名应当删减的那一章，并写明删哪部分。' +
           (actual ? '再对照计划：实际结论偏离计划、没有承接上一章、悬念没有回应、讲了别章的论据，都要报。' + STRUCTURE_RULES + '涉及全篇顺序或取舍、改一章解决不了的，写成“全篇：问题”。' : '') + '\n' +
+          (hints.length ? '代码查到以下线索，确属用错或前后矛盾才报：' + hints.join('；') + '\n' : '') +
           (state.storyline ? storylineText(state.storyline) : '') +
-          (actual && draft.hooks?.length ? '前后呼应 ' + draft.hooks.map((h) => '第' + h.raise + '章提出、第' + h.close + '章回应：' + h.text).join('；') + '\n' : '') +
+          (actual && draft.hooks?.length ? '逐条核对前后呼应，没回应的报在该回应的那一章：' + draft.hooks.map((h) => '第' + h.raise + '章提出、第' + h.close + '章回应：' + h.text).join('；') + '\n' : '') +
           draft.outline.map((c, i) => '第' + (i + 1) + '章 ' + c.heading +
             (actual
               ? '｜计划结论：' + (c.claim ?? c.focus) + '｜计划承接：' + (c.because ?? '无') + '｜' + actual[i]
@@ -1135,12 +1167,67 @@ export async function writeChapters(p: {
       const skipped = [...byChapter.keys()].slice(limit).map((x) => x + 1);
       if (skipped.length) state.reviewed.push('第 ' + skipped.join('、') + ' 章还有衔接问题，未修改');
       for (const [index, found] of [...byChapter].slice(0, limit)) {
-        const first = draft.sections[index];
-        draft.sections[index] = await optional(writeSection(index, found.join('；')), first);
-        state.reviewed.push('第 ' + (index + 1) + (draft.sections[index] === first ? ' 章衔接问题重写失败' : ' 章因衔接问题重写一次'));
+        state.reviewed.push('第 ' + (index + 1) + ' 章因衔接问题' + (await reworkSection(index, found)));
       }
       if (issues === null) state.reviewed.push('全篇衔接审核未完成');
       state.coherenceDone = true;
+      save();
+    }
+    // 结构定稿后才修文字：先缝合章间过渡，再删重复和空话。沿用的旧章保持原文
+    const contracted = n > 1 && draft.outline.some((c) => c.claim);
+    const locked = (i: number) => current.outline[i].keep !== undefined && Boolean(old?.sections[current.outline[i].keep!]);
+    const copy = () => draft!.sections.map((s) => ({ ...s, paragraphs: [...s.paragraphs] }));
+    if (contracted && !state.stitched) {
+      const joints = seams(draft.sections, locked);
+      const edited = joints.length ? await optional(ask(
+        stages.sections,
+        '缝合章间过渡',
+        '返回单个 JSON 对象 {"seams":[{"n":2,"ending":"上一章末段改写稿","opening":"本章首段改写稿"}]}。下面是相邻两章的接缝，只改过渡：上一章末段引出问题，本章首段接住它并说明为什么接着讲这个。' +
+          '保留原有的事实、数字和限定，不加新内容，不写“上一章我们讲了”这类套话；已经顺畅的留空。引用文字用「」，不要用英文双引号。\n' +
+          joints.map((j) => '接缝 n=' + j.n + '（第' + (j.n - 1) + '章到第' + j.n + '章）\n计划承接：' + (current.outline[j.n - 1].because ?? '无') +
+            '\n上一章结论：' + j.takeaway + '\n上一章末段：' + (j.ending || '（不可改）') + '\n本章首段：' + (j.opening || '（不可改）')).join('\n\n'),
+        Math.min(8192, 800 + joints.reduce((sum, j) => sum + j.ending.length + j.opening.length, 0) * 2),
+        (o) => {
+          const next = copy();
+          const changed = applySeams(o, next, joints);
+          return { changed, sections: next.map((s) => unquote(s, docs)) };
+        },
+        () => null as { changed: number; sections: Body[] } | null,
+      ), null) : null;
+      if (edited?.changed) {
+        draft.sections = edited.sections.map((s, i) => ({ ...s, unquoted: [...new Set([...(draft!.sections[i].unquoted ?? []), ...(s.unquoted ?? [])])] }));
+        state.reviewed.push('缝合了 ' + edited.changed + ' 处章间过渡');
+      }
+      state.stitched = true;
+      save();
+    }
+    if (contracted && !state.trimmed && !auditStopped) {
+      const full = draft.sections.map((s, i) => '第' + (i + 1) + '章\n' + s.paragraphs.join('\n')).join('\n\n');
+      const total = countEffectiveWords(full);
+      // 不能为了精简把全文压到约定下限以下
+      const allowance = Math.min(total * 0.1, total - plan.words * (plan.wordRange?.[0] ?? 0.75));
+      const trimWindow = await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier);
+      const fits = trimWindow ? tokensOf(full.length) + 6000 <= trimWindow : full.length <= GIST_CHARS;
+      if (fits && allowance > 0) {
+        const cut = await optional(ask(
+          sectionReviewer,
+          '精简重复与空话',
+          '返回单个 JSON 对象 {"cuts":[{"n":1,"text":"要删的原句"}]}。只删不改：从全文挑出删掉也不损失信息的整句，包括前面章节已经讲过的重复、空泛的过渡和口号。' +
+            'text 逐字复制一整句，含句末标点。带限定、例外、依据、数字或案例推进的句子不要删，没有就返回空数组，最多 40 句。\n' + full,
+          4000,
+          (o) => {
+            if (!Array.isArray(o.cuts)) throw Error('缺少 cuts');
+            const next = copy();
+            return { ...applyCuts(o, next, allowance, locked), sections: next };
+          },
+          () => null as { sentences: number; words: number; sections: Body[] } | null,
+        ), null);
+        if (cut?.sentences) {
+          draft.sections = cut.sections;
+          state.reviewed.push('删去 ' + cut.sentences + ' 句重复或空话，约 ' + cut.words + ' 字');
+        }
+      }
+      state.trimmed = true;
       save();
     }
   }
