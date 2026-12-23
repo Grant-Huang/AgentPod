@@ -28,7 +28,16 @@ export interface DesktopSpecQuestion {
   decisive: boolean;
 }
 
+export interface DesignDecision {
+  kind: 'exclude' | 'restore' | 'instruction';
+  target: string;
+  text: string;
+  revision: number;
+}
+
 export interface DesktopDesignSpec {
+  /** 本设计内用户明确的约束，服务端从用户发言规整，随规格签名。 */
+  decisions?: DesignDecision[];
   /** 目标与使用场景：谁看、做什么决策 */
   goal: string;
   /** 页面区块 */

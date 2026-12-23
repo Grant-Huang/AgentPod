@@ -3710,7 +3710,9 @@ export default function App() {
         readiness: data.readiness,
         specRevision: typeof data.specRevision === 'number' ? data.specRevision : 0,
       };
-      updateSession(sessionId, (s) => ({
+      // A late planning response must not overwrite a newer design or a reset session.
+      updateSession(sessionId, (s) => s.desktopDesignTurns?.at(-1)?.id !== userTurn.id ||
+        s.desktopDesignSpecRevision !== sess.desktopDesignSpecRevision ? s : ({
         ...s,
         desktopDesignTurns: [...(s.desktopDesignTurns ?? []), assistantTurn],
         desktopDesignSpec: assistantTurn.spec,
