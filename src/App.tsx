@@ -1129,7 +1129,7 @@ export default function App() {
   const seenArtifactsRef = useRef<{ sessionId: string; ids: Set<string> } | null>(null);
   useEffect(() => {
     const seen = seenArtifactsRef.current;
-    const fresh = seen?.sessionId === activeSessionId ? sessionArtifacts.filter((a) => !seen.ids.has(a.artifactId)) : [];
+    const fresh = seen?.sessionId === activeSessionId ? sessionArtifacts.filter((a) => !a.companion && !seen.ids.has(a.artifactId)) : [];
     seenArtifactsRef.current = { sessionId: activeSessionId, ids: new Set(sessionArtifacts.map((a) => a.artifactId)) };
     // 窄屏的右侧栏会盖住整个对话，不自动弹出
     if (fresh.length > 0 && window.matchMedia('(min-width: 1024px)').matches) {

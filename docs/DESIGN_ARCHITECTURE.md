@@ -67,7 +67,7 @@ flowchart LR
         Doc["docParser.ts<br/>多格式解析 & 片段检索"]
         World["world/<br/>World Protocol + GapLedger"]
         Tavily["Tavily Search<br/>+ 轻量模型摘要"]
-        Art["artifacts.ts<br/>MD / HTML / DOCX / PPTX"]
+        Art["artifacts.ts<br/>MD / HTML / DOCX / PPTX / XLSX"]
     end
 
     Client <-->|SSE 流 / REST| API

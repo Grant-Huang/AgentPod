@@ -71,6 +71,26 @@ export function dataLines(value: unknown, name = '数据'): string[] {
   return [name + '：' + cell(value)];
 }
 
+type DataTables = NonNullable<NonNullable<UploadedDocumentContext['data']>['tables']>;
+const MAX_TABLE_ROWS = 500;
+const plain = (v: unknown) => (typeof v === 'number' && Number.isFinite(v) ? v : v === null || v === undefined ? null : typeof v === 'object' ? JSON.stringify(v) : String(v));
+/** 记录数组转成表，供导出 Excel；数值保持数值类型，不换算 */
+function toTable(name: string, rows: Record<string, unknown>[], cut = ''): DataTables[number] {
+  const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
+  const over = rows.length > MAX_TABLE_ROWS ? '只导出前 ' + MAX_TABLE_ROWS + ' 行' : '';
+  const why = [cut, over].filter(Boolean).join('；');
+  return { name, columns, rows: rows.slice(0, MAX_TABLE_ROWS).map((r) => columns.map((k) => plain(r[k]))), ...(why ? { cut: why } : {}) };
+}
+const isRecord = (v: unknown): v is Record<string, unknown> => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+/** 从任意结构里找出记录数组；单个对象按“字段、值”两列 */
+export function dataTables(value: unknown, name: string, cut = ''): DataTables {
+  if (Array.isArray(value)) return value.length && value.every(isRecord) ? [toTable(name, value, cut)] : [];
+  if (!isRecord(value)) return [];
+  const nested = Object.entries(value).flatMap(([k, v]) => (v && typeof v === 'object' ? dataTables(v, name + ' ' + k, cut) : []));
+  const own = Object.entries(value).filter(([, v]) => !v || typeof v !== 'object').map(([k, v]) => ({ 字段: k, 值: v }));
+  return [...(own.length ? [toTable(name, own, cut)] : []), ...nested];
+}
+
 /** 按整行截断，并写明截断，避免后文把部分当全部 */
 function fit(head: string[], body: string[], limit: number): string {
   let size = head.join('\n').length + 40;
@@ -83,10 +103,10 @@ function fit(head: string[], body: string[], limit: number): string {
   return [...head, ...(cut ? ['注意：内容过长，只保留前 ' + kept.length + ' 行，另有 ' + cut + ' 行未列出，不能当作全部'] : []), ...kept].join('\n');
 }
 
-function material(kind: NonNullable<UploadedDocumentContext['data']>['kind'], n: number, title: string, about: string, text: string): UploadedDocumentContext {
+function material(kind: NonNullable<UploadedDocumentContext['data']>['kind'], n: number, title: string, about: string, text: string, tables?: DataTables): UploadedDocumentContext {
   return {
     docId: kind + '_' + n, fileName: title.replace(/\s+/g, ' ').slice(0, 120), fileType: 'txt', sizeBytes: Buffer.byteLength(text),
-    charCount: text.length, excerpt: text.slice(0, 200), fullText: text, uploadedAt: new Date().toISOString(), data: { kind, about },
+    charCount: text.length, excerpt: text.slice(0, 200), fullText: text, uploadedAt: new Date().toISOString(), data: { kind, about, ...(tables?.length ? { tables } : {}) },
   };
 }
 
@@ -157,7 +177,8 @@ export async function gatherSql(c: DataContext): Promise<SourceResult> {
         // 沙箱给没写 LIMIT 的语句自动加 200 行上限，所以达到上限时不能说成总数
         '返回行数：' + res.rowCount + (res.rowCount >= 200 ? '（可能受查询行数上限限制，不能当作总数）' : '') + (more ? '，下面只列前 ' + SQL_ROWS + ' 行' : ''),
       ], res.rows.length ? dataLines(res.rows.slice(0, SQL_ROWS), '结果') : ['结果：没有符合条件的记录'], Math.floor(chars / items));
-      docs.push(material('sql', docs.length + 1, '表格查询：' + q.purpose, ['工作簿「' + book + '」', 'SQL 查询', '查询于 ' + new Date().toISOString(), more && '只取前 ' + SQL_ROWS + ' 行'].filter(Boolean).join(' · '), text));
+      docs.push(material('sql', docs.length + 1, '表格查询：' + q.purpose, ['工作簿「' + book + '」', 'SQL 查询', '查询于 ' + new Date().toISOString(), more && '只取前 ' + SQL_ROWS + ' 行'].filter(Boolean).join(' · '), text,
+        [toTable(q.purpose, res.rows, res.rowCount >= 200 ? '可能受查询行数上限限制' : '')].filter((t) => t.columns.length)));
     }
     if (!failed.length || docs.length >= items) break;
     request += '\n\n下面这些语句执行失败，只返回修正后的语句：\n' + failed.join('\n\n').slice(0, 6000);
@@ -210,7 +231,8 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
     ...(fields ? ['字段说明：' + fields] : []),
   ], dataLines(r.data ?? r.objects), Math.floor(MATERIAL_CAPS.world.chars / MATERIAL_CAPS.world.items));
   const about = [source, what, time.business, time.site, time.received, scope === '范围未声明' ? scope : '范围：' + scope, r.truncated && '已截断', r.maturity_note && '未经来源侧验收'].filter(Boolean).join(' · ');
-  return material('world', n, '业务系统：' + what, about, text);
+  const cut = [r.truncated && '结果已截断', r.page_limit && '本页最多 ' + r.page_limit + ' 条'].filter(Boolean).join('；');
+  return material('world', n, '业务系统：' + what, about, text, dataTables(r.data ?? r.objects, what, cut));
 }
 
 export async function gatherWorld(c: DataContext): Promise<SourceResult> {

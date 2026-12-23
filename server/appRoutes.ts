@@ -991,7 +991,7 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
-  // Download generated artifacts (.md, .html, .docx, .pptx)
+  // Download generated artifacts (.md, .html, .svg, .docx, .pptx, .xlsx)
   app.get('/api/artifacts/:id/download', (req, res) => {
     const artifactId = String(req.params.id || '');
     const stored = getStoredArtifact(artifactId);

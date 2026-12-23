@@ -3,46 +3,87 @@ import type { DeliveryIntent } from '../../src/shared/types.ts';
 import { MAX_READ_BLOCKS, readBlocks } from './sourceFidelity.ts';
 
 const NEGATED_LEAD = /(?:不需要|不要|无需|不必|不用|禁止|如何|怎么|为什么|解释|能否介绍)[^，,]*$/;
-/** 整句（或逗号后的尾段）只写了格式：“html格式”“格式：html”“输出格式为 Word” */
-const BARE_FORMAT = /(?:^|[，,])\s*(?:(?:输出|交付|文件)?格式\s*[:：为是]?|用|以|按)?\s*(html?|md|markdown|pptx?|word|docx|网页|幻灯片|演示文稿)\s*(?:格式|文件|文档)?\s*$/i;
+export type OutputFormat = 'presentation' | 'word' | 'html' | 'markdown' | 'xlsx';
+const FORMAT = '(?:html?|markdown|md|pptx?|word|docx|excel|xlsx|网页|单页|幻灯片|演示文稿|电子表格)';
+/** 两个格式之间只隔着这些字时，算是并列要求：“html、word 和 PPT”“html 文件，再加一份 Excel” */
+const JOINED = '\\s*(?:格式|版本?|文件|文档)?\\s*(?:、|，|,|\\+|/|&|和|与|及|以及|跟|外?加|还有)\\s*(?:再|另外?|同时|并|外)*(?:附|配|加|出|给|要)?(?:上|带)?\\s*(?:[一1]?[份个版])?\\s*';
+/** 整句（或逗号后的尾段）只写了格式：“html格式”“格式：html”“输出格式为 Word”“html 和 Word 各一份” */
+const BARE_FORMAT = new RegExp(
+  '(?:^|[，,])\\s*(?:(?:输出|交付|文件)?格式\\s*[:：为是]?|用|以|按)?\\s*(' + FORMAT + '(?:' + JOINED + FORMAT + ')*)\\s*(?:两种|三种|多种)?(?:格式|文件|文档)?\\s*(?:各?[一1]份|都要)?\\s*$', 'i');
+/** 在已有交付要求之外再加一种：“再配一份 PPT”“附一份 Excel 数据表” */
+const EXTRA_FORMAT = new RegExp(
+  '(?:附(?!件|录)|配|另|再|外加|加上|同时|并|也)(?:(?!章|节|段|根据|读|查|用|从|参考|对照|讲|介绍|分析)[^，,。；]){0,8}?(' + FORMAT + '(?:' + JOINED + FORMAT + ')*)', 'i');
 /** 能与单独写出的格式搭配成交付要求的动作；比正文里的动作词宽，因为格式已单独点明 */
 const WRITING_ACTION = /整理|总结|梳理|提炼|汇总|归纳|改写|写|做|生成|创建|制作|输出|导出|交付|编写|改编|转换/;
+/** Excel 多半是输入。“excel 里的数据”“分析 excel 的报告”都不算要交付 */
+const XLSX_INPUT = /^\s*(?:里|中|的|内|数据(?!表)|内容)/;
 
-// Only positive output clauses count. An input extension or a format mentioned in a question is not an output.
-export function documentOutput(prompt: string) {
+const kindOf = (format: string): OutputFormat =>
+  /ppt|幻灯片|演示文稿/i.test(format) ? 'presentation'
+    : /word|docx/i.test(format) ? 'word'
+    : /excel|xlsx|电子表格/i.test(format) ? 'xlsx'
+    : /md|markdown/i.test(format) ? 'markdown' : 'html';
+
+/** 取一段文字里最后提到的格式，以及与它并列的格式；没有并列关系时只认最后一个 */
+function lastFormats(text: string): OutputFormat[] {
+  const all = [...text.matchAll(new RegExp('(?<![.\\w])' + FORMAT + '(?!\\w)', 'gi'))]
+    .filter((m) => kindOf(m[0]) !== 'xlsx' || !XLSX_INPUT.test(text.slice(m.index + m[0].length)));
+  const kinds: OutputFormat[] = [];
+  const gap = new RegExp('^' + JOINED + '$', 'i');
+  for (let i = all.length - 1; i >= 0; i--) {
+    if (i < all.length - 1 && !gap.test(text.slice(all[i].index + all[i][0].length, all[i + 1].index))) break;
+    kinds.unshift(kindOf(all[i][0]));
+  }
+  return [...new Set(kinds)];
+}
+
+/**
+ * 提问里要交付的全部格式，按提到的顺序。只看肯定的交付说法，输入文件的扩展名、问句里提到的格式都不算。
+ * 默认后说的取代先说的；同一句并列，或写了“再、另、附、同时”才算多份。
+ * Excel 只作为文稿之外的配套：单要一个 Excel 时返回空，仍走原流程。
+ */
+export function documentOutputs(prompt: string): OutputFormat[] {
   const clean = prompt
     .replace(/^附件[:：].*$/gm, '')
-    .replace(/[a-z0-9_-]+\.(md|html?|docx?|pptx?)\b/gi, ' 附件 ')
+    .replace(/[a-z0-9_-]+\.(md|html?|docx?|pptx?|xlsx?)\b/gi, ' 附件 ')
     // 字数夹在交付动作和格式之间时先去掉，否则后面的“html格式”接不上前面的动作
     .replace(/[，,][^，,。！？；\n]{0,8}?\d[\d.]*\s*(?:[-~～—到至]+\s*[\d.]+\s*)?万?\s*字[^，,。！？；\n]{0,4}(?=[，,])/g, '');
-  let result: 'presentation' | 'word' | 'html' | 'markdown' | undefined;
-  const kindOf = (format: string) =>
-    /ppt|幻灯片|演示文稿/i.test(format)
-      ? 'presentation' as const
-      : /word|docx/i.test(format)
-        ? 'word' as const
-        : /md|markdown/i.test(format)
-          ? 'markdown' as const
-          : 'html' as const;
+  let result: OutputFormat[] = [];
+  const add = (kinds: OutputFormat[]) => { result = [...new Set([...result, ...kinds])]; };
   // 前面的句子已经提出肯定的写作要求时，后面单独成句的格式算作它的交付格式
   let requested = false;
-  for (const clause of clean.split(/[。！？；\n]|[，,](?!\s*(?:格式|html|markdown|word|ppt|docx))/i)) {
+  for (const clause of clean.split(/[。！？；\n]|[，,](?!\s*(?:格式|html|markdown|word|ppt|docx|excel|xlsx))/i)) {
+    // 多份里明确去掉一份：“不要 PPT 了”
+    const dropped = new RegExp('(?:不要|不用|不需要|去掉|取消)\\s*(' + FORMAT + ')', 'i').exec(clause);
+    if (dropped && result.length > 1) result = result.filter((k) => k !== kindOf(dropped[1]));
     const writing = WRITING_ACTION.exec(clause);
     if (writing && !NEGATED_LEAD.test(clause.slice(0, writing.index))) requested = true;
+    const accept = (kinds: OutputFormat[], more: boolean) => {
+      if (!kinds.length) return;
+      const swap = /[改换]/.test(clause);
+      // 只提到 Excel 的句子是在文稿之外加一份，不取代文稿
+      if (more || (!swap && (kinds.every((k) => k === 'xlsx') || result.every((k) => k === 'xlsx')))) add(kinds);
+      else result = kinds;
+    };
+    const extra = EXTRA_FORMAT.exec(clause);
+    const more = Boolean(extra && requested && !NEGATED_LEAD.test(clause.slice(0, extra.index)) &&
+      !XLSX_INPUT.test(clause.slice(extra.index + extra[0].length)));
     const bare = BARE_FORMAT.exec(clause);
     if (bare && requested && !NEGATED_LEAD.test(clause.slice(0, bare.index))) {
-      result = kindOf(bare[1]);
+      accept(lastFormats(bare[1]), more);
       continue;
     }
     const action =
-      /(?:生成|创建|制作|交付(?=\s*(?:HTML?|Markdown|PPTX?|Word|DOCX)\b)|导出|做一?份|做个|做一个|写一[个份篇]|另存为|输出|转(?:换)?[成为]|[改换][成为]|整理(?:成|为|一[个份篇])?|改编成|撰写|编写)/i.exec(
+      /(?:生成|创建|制作|交付(?=\s*(?:HTML?|Markdown|PPTX?|Word|DOCX)\b)|导出|做一?份|做个|做一个|做成(?!了)|写一[个份篇]|另存为|输出|转(?:换)?[成为]|[改换][成为]|整理(?:成|为|一[个份篇])?|改编成|撰写|编写)/i.exec(
         clause,
       );
     if (
       !action ||
       NEGATED_LEAD.test(clause.slice(0, action.index))
-    )
+    ) {
+      if (more) add(lastFormats(extra![1]));
       continue;
+    }
     const target = clause.slice(action.index).split(/(?:不要|无需|不用|不需要|而非)/)[0];
     if (
       /^(整理|生成|制作|创建).{0,12}(?:html|md|markdown|word|pptx?|docx|网页)\s*(?:文件|文档)?(?:里|中|的内容|标签|语法)/i.test(
@@ -50,18 +91,31 @@ export function documentOutput(prompt: string) {
       )
     )
       continue;
-    const formats = [
-      ...target.matchAll(/\b(?:html?|md|markdown|pptx?|word|docx)\b|网页|单页|幻灯片|演示文稿/gi),
-    ];
-    const format =
-      formats.at(-1)?.[0] ??
-      clause
-        .slice(0, action.index)
-        .match(/(?:用|以|按)\s*(html|markdown|word|pptx?|docx)\s*(?:格式)?\s*$/i)?.[1];
-    if (format) result = kindOf(format);
+    let kinds = lastFormats(target);
+    // “整理 Excel 数据”“写一份比较 Excel 与 WPS 的报告”：单独出现的 Excel 要紧跟交付动作才算
+    if (kinds.length === 1 && kinds[0] === 'xlsx' && !more &&
+      !/^(?:生成|创建|制作|导出|输出|另存为|做|转|整理[成为])[^，,。；]{0,8}?(?:excel|xlsx|电子表格)/i.test(target)) kinds = [];
+    if (!kinds.length) {
+      const lead = clause.slice(0, action.index).match(/(?:用|以|按)\s*(html|markdown|word|pptx?|docx)\s*(?:格式)?\s*$/i)?.[1];
+      if (lead) kinds = [kindOf(lead)];
+    }
+    accept(kinds, more);
   }
-  return result ?? (asksSourcedReport(clean) ? 'markdown' as const : undefined);
+  if (result.some((k) => k !== 'xlsx')) return result;
+  // 点名来源取材后写成稿，但没说文稿格式：按 Markdown 交付
+  return asksSourcedReport(clean) ? ['markdown', ...result] : [];
 }
+
+/** 主格式：对话里先交付、右侧自动打开的那一份；有文稿格式时不选演示文稿 */
+export function documentOutput(prompt: string): Exclude<OutputFormat, 'xlsx'> | undefined {
+  const all = documentOutputs(prompt).filter((k) => k !== 'xlsx');
+  return all.find((k) => k !== 'presentation') ?? all[0];
+}
+
+/** 文件里用的格式名 */
+export type FileFormat = 'html' | 'markdown' | 'docx' | 'pptx' | 'xlsx';
+export const FILE_FORMAT: Record<OutputFormat, FileFormat> = { html: 'html', markdown: 'markdown', word: 'docx', presentation: 'pptx', xlsx: 'xlsx' };
+export const FORMAT_NAME: Record<FileFormat, string> = { html: 'HTML', markdown: 'Markdown', docx: 'Word', pptx: 'PPT', xlsx: 'Excel' };
 
 export type MaterialKind = 'web' | 'sql' | 'world' | 'knowledge';
 /** 各来源取材的上限：最多几份、合计多少字符；开写前不知道能取到多少，预算和预估按上限算 */
@@ -115,12 +169,13 @@ export function wantedSources(prompt: string): MaterialKind[] {
 }
 
 const REPORT = '报告|综述|白皮书|文章|讲稿|论文|长文';
-/** 点名来源取材后写成稿，但没说文件格式：按 Markdown 交付 */
-const asksSourcedReport = (prompt: string) =>
-  wantedSources(prompt).length > 0 && prompt.split(/[，,。；！？\n]/).some((clause) => {
+/** 要求写出一篇成稿；“把报告转成 Word”是转换，不算 */
+const asksReport = (prompt: string) =>
+  prompt.split(/[，,。；！？\n]/).some((clause) => {
     const m = new RegExp('(?:写|撰写|编写|生成|形成|做|整理|输出|完成|汇总)[^，,。；\\n]{0,24}(?:' + REPORT + ')').exec(clause);
     return Boolean(m) && !NEGATED_LEAD.test(clause.slice(0, m!.index)) && !/(?:先不|不)$/.test(clause.slice(0, m!.index));
   });
+const asksSourcedReport = (prompt: string) => wantedSources(prompt).length > 0 && asksReport(prompt);
 
 export function deliveryPhase(used: number, limit: number) {
   return used * 100 >= limit * 90 ? 'finish' : used * 100 >= limit * 55 ? 'write' : 'prepare';
@@ -233,16 +288,18 @@ function writingLength(prompt: string) {
 }
 
 /** 分章写作自己的预算：章节越多，需要的 Token 和时间越多。部署方用环境变量设的上限仍然优先 */
-export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number; visual?: boolean }) {
+export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number; visual?: boolean; slides?: boolean }) {
   const blocks = plan.blocks ?? 0;
   // audit 为附件字符数：原文写作 DAG 另有全文通读、关系、两道审核和按意见重写
   const audit = plan.audit ? { tokens: Math.round(plan.audit * 0.7) + 170_000 + plan.maxChapters * 42_000, ms: 1_200_000 + plan.maxChapters * 240_000 } : { tokens: 0, ms: 0 };
   // 每章另画一张关系图：带本章正文输入，最多修复一次
   const figures = plan.visual ? plan.maxChapters : 0;
+  // 每章提炼一次演示页面
+  const slides = plan.slides ? plan.maxChapters : 0;
   return {
     // 通读每段约 8000 字符输入加要点输出
-    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens + figures * 8_000,
-    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms + figures * 45_000,
+    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens + figures * 8_000 + slides * 6_000,
+    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms + figures * 45_000 + slides * 30_000,
   };
 }
 
@@ -252,7 +309,7 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
  * 每章至多 4500；分段通读过的资料每章至多 9000），正文约 1.3 token/字；生成速度按 40～150 token/秒。不含修复重试。
  */
 export function estimateWriting(
-  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean; gather?: readonly MaterialKind[] },
+  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean; slides?: boolean; gather?: readonly MaterialKind[] },
   uploadedChars: number,
 ) {
   const docChars = uploadedChars + materialChars(plan.gather);
@@ -261,8 +318,8 @@ export function estimateWriting(
   const blocks = plan.blocks ?? 0;
   // 原文写作 DAG：全文通读、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
   const audit = plan.audit ? plan.audit * 0.7 + 55_000 + plan.words * 2.5 + chapters * 3000 + chapters * perRequest(9000) : 0;
-  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 17_000 + chapters * 600 : 0) + (plan.visual ? chapters * 900 : 0);
-  const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0);
+  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 17_000 + chapters * 600 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
+  const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
   const wan = (n: number) => (n / 10_000).toFixed(1);
   const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));
   const range = (a: string | number, b: string | number) => (a === b ? String(a) : a + '～' + b);
@@ -289,9 +346,11 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
   // 换主线时追加的文字只影响写什么，不影响是不是分章写作任务
   const prompt = request.split('\n换主线：')[0];
   const output = documentOutput(prompt);
+  const formats = documentOutputs(prompt);
   if (
     !output ||
-    output === 'presentation' ||
+    // 单独一份演示文稿默认走原流程；点名来源取材写报告的才先定稿再分页。指定页数、品牌或原稿页的仍按原流程逐页控制
+    (output === 'presentation' && (!asksSourcedReport(prompt) || /页|品牌|brand|epichust|商业风/i.test(prompt))) ||
     // 看板和数据图表由原流程按查询结果绘制，分章写作只画关系图
     (tables && /看板|图表|柱状图|折线图|饼图|趋势图|帕累托/.test(prompt)) ||
     maxSteps < 3 ||
@@ -308,11 +367,16 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
   const asked = askedLength(prompt).asked;
   // 只载入了表格、又没有要求长文或深度的普通报告，仍走更快的原流程
   const researched = named.length > 0 && new RegExp(REPORT).test(prompt) && (!asked || asked >= 1500);
-  if (!explicit && !substantial && !researched) return;
+  // 一篇报告要多种格式：先写出一份定稿再分别输出，否则各格式内容会对不上
+  const several = formats.length > 1 && asksReport(prompt) && (!asked || asked >= 1500);
+  if (!explicit && !substantial && !researched && !several) return;
   const gather = (['web', 'sql', 'world', 'knowledge'] as const).filter((k) => (k === 'sql' ? tables > 0 : named.includes(k)));
-  const format = output === 'word' ? 'docx' : output;
+  const format = FILE_FORMAT[output];
+  const extras = formats.filter((k) => k !== output).map((k) => FILE_FORMAT[k]);
   return {
     format,
+    ...(extras.length ? { extras } : {}),
+    ...(formats.includes('presentation') ? { slides: true } : {}),
     ...writingLength(prompt),
     visual: wantsFigures(prompt),
     // 长资料在写大纲前要通读的段数
