@@ -1,6 +1,6 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { FIGURE_NAMES, type FigureSpec } from '../../src/shared/figureLayout.ts';
+import type { FigureSpec } from '../../src/shared/figureLayout.ts';
 import { DIAGRAM_SCHEMA, normalizeSchemaForOpenAi } from '../gateway.ts';
 import { checkPageScripts } from '../pageScriptCheck.ts';
 import { figureSvg, parseChapterFigure } from './chapterFigure.ts';
@@ -19,23 +19,6 @@ const FIGURE_CSS =
   '<style>.auto-diagram{margin:1.5em 0;overflow-x:auto}.auto-diagram svg{margin:auto}' +
   '@media print{.auto-diagram svg{min-width:0!important}}</style>';
 
-/** 各图型共用一个参数对象，按 type 填对应字段；具体要求由 parseFigureSpec 校验 */
-const items = (properties: Record<string, unknown>) => ({ type: 'array', items: { type: 'object', properties } });
-const TEXT = { type: 'string' };
-const TEXTS = { type: 'array', items: TEXT };
-const FIGURE_SCHEMA = {
-  type: 'object',
-  description: 'Auto-laid-out figure. Pick type by content structure and fill only the fields of that type; never coordinates.',
-  properties: {
-    type: { type: 'string', enum: Object.keys(FIGURE_NAMES) },
-    ...DIAGRAM_SCHEMA.properties,
-    stages: items({ title: TEXT, time: TEXT, points: TEXTS, gate: TEXT }),
-    columns: TEXTS, rows: items({ title: TEXT, cells: TEXTS }), highlight: TEXT,
-    checks: items({ title: TEXT, detail: TEXT, fail: TEXT }), result: TEXT,
-    steps: items({ title: TEXT, detail: TEXT }), center: TEXT,
-  },
-  required: ['title'],
-};
 const packFigure = (spec: FigureSpec) =>
   '<pre class="auto-diagram">' + JSON.stringify(spec).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</pre>';
 const unpackFigure = (raw: string) =>
@@ -214,7 +197,7 @@ export function lectureTools(root: string, visual: boolean) {
       '给 HTML 讲稿加一张图：按内容选图型（type），只填内容，不写坐标，交付时自动排版。填 heading（页面里已有的章节标题）指明章节，填 after（要跟随的那一段里原样抄 8 字以上）让图紧跟那一段；不填 after 放到那一章末尾，都不填则接在尚未写完的文件末尾。',
     parameters: normalizeSchemaForOpenAi({
       type: 'object',
-      properties: { path: { type: 'string' }, heading: { type: 'string' }, after: { type: 'string' }, diagram: FIGURE_SCHEMA },
+      properties: { path: { type: 'string' }, heading: { type: 'string' }, after: { type: 'string' }, diagram: DIAGRAM_SCHEMA },
       required: ['path', 'diagram'],
     }),
     async execute(_: string, args: { path: string; heading?: string; after?: string; diagram: unknown }) {

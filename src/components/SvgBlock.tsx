@@ -14,7 +14,7 @@ function isCompleteJson(code: string): boolean {
 
 /**
  * 渲染聊天正文和 Markdown 预览里的 ```svg 和 ```diagram 代码块。
- * diagram 的内容是分区、节点、关系的 JSON，先自动排版成 SVG，再走同一套净化。
+ * diagram 的内容是图型（type）和对应字段的 JSON，先自动排版成 SVG，再走同一套净化。
  * 两道保险：先按白名单重建，再用 <img> 显示，不把源码插进页面。
  * 画不出来时显示原因和源码，内容不丢。
  */
