@@ -247,6 +247,23 @@ export function worldRouter(): express.Router {
     }
   });
 
+  /**
+   * 单产线确认：部署方声明当前来源的运行里只有这一条产线，班次达成据此把运行级合格量当作本线。
+   * 改的是对数据的解读，加部署锁；line 为 null 时撤销。
+   */
+  r.put('/:worldId/single-line', requireUnlocked, async (req, res) => {
+    const line = req.body?.line;
+    if (line !== null && (typeof line !== 'string' || !line.trim() || line.length > 128)) {
+      return void res.status(400).json({ error: 'line 须为产线名或 null' });
+    }
+    try {
+      await getWorldRegistry().setSingleLine(req.params.worldId, line === null ? null : line.trim());
+      res.json({ ok: true });
+    } catch (e) {
+      res.status(e instanceof WorldError && e.code === 'ACCESS_DENIED' ? 404 : 400).json(errBody(e));
+    }
+  });
+
   /** 确认「我知道来源变了」：当前来源成为新基线。 */
   r.post('/:worldId/acknowledge-source', async (req, res) => {
     try {

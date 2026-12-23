@@ -19,6 +19,10 @@ export interface AnalysisDefinition {
   inputs: string[];
   outputs: string[];
   entry: { kind: 'query'; produces: string };
+  /** 可选的补充读取契约：缺了照常运行，并在结果里说明缺哪一项 */
+  supplements?: string[];
+  /** 是否依赖维护者配置的站点班历；来源自己给出班次起止的分析不依赖 */
+  needsSiteCalendar: boolean;
   dependsOn: string[];
   evidence: string[];
   refresh: string;
@@ -68,9 +72,27 @@ export const SHIFT_CAPACITY_ANALYSIS: AnalysisDefinition = {
   dependsOn: ['班次产能快照查询'],
   evidence: ['来源', '业务时间', '工序明细'],
   refresh: '每次运行重新读取快照，不沿用上次数字',
+  needsSiteCalendar: true,
 };
 
-export const BUILTIN_ANALYSES: AnalysisDefinition[] = [SHIFT_CAPACITY_ANALYSIS];
+/** 班次达成偏差（docs/SHIFT_ATTAINMENT_SCENARIO.md）。班次起止由来源给出，不依赖本机班历。 */
+export const SHIFT_ATTAINMENT_ANALYSIS: AnalysisDefinition = {
+  id: 'shift-attainment',
+  version: 1,
+  title: '班次达成偏差',
+  question: '本班产量为什么没达标？',
+  domain: 'mes',
+  inputs: ['产线', '班次', '开班日期'],
+  outputs: ['计划与合格', '同时间窗的设备与质量线索', '缺口'],
+  entry: { kind: 'query', produces: 'shift_attainment@1' },
+  supplements: ['equipment_losses@1', 'quality_yield@1'],
+  dependsOn: ['班次达成查询'],
+  evidence: ['来源', '已提交分钟', '证据编号'],
+  refresh: '每次运行重新读取，不沿用上次数字',
+  needsSiteCalendar: false,
+};
+
+export const BUILTIN_ANALYSES: AnalysisDefinition[] = [SHIFT_CAPACITY_ANALYSIS, SHIFT_ATTAINMENT_ANALYSIS];
 
 const STATUS_LABEL: Record<AnalysisStatus, string> = {
   available: '可用',
@@ -159,7 +181,7 @@ function evaluateOne(definition: AnalysisDefinition, facts: AnalysisCatalogFacts
   if (ready.verification === 'failed') {
     return { ...located, status: 'unavailable', reason: '连接验证未通过，不能宣称这项分析可用' };
   }
-  if (!ready.calendarConfigured) {
+  if (definition.needsSiteCalendar && !ready.calendarConfigured) {
     const reason = ready.calendarGap?.trim() || '可以读取产能快照，但站点班次尚未配置，班次判断不可用';
     return {
       ...located,

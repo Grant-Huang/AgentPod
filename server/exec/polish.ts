@@ -1,0 +1,112 @@
+/**
+ * 成稿后的收尾：用词与数量线索、接缝缝合、去水。
+ * 模型只提建议，能不能改由这里的代码把关：缝合只动章首章尾各一段，去水只删不加。
+ */
+import { countEffectiveWords } from '../dagEngine.ts';
+import type { OutlineContract } from './outlineContract.ts';
+import { toNumber } from './sourceFidelity.ts';
+
+type Section = { paragraphs: string[]; takeaway: string };
+const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+/** 普通叙述段：不是小标题、列表、表格、引用或代码块 */
+const plain = (p: string | undefined): p is string => Boolean(p) && !/^\s*(?:#|>|\||[-*+]\s|\d+[.)、]|`{2,}|~{3,})/.test(p!) && !p!.includes('\n|');
+const whole = (s: Section) => [...s.paragraphs, s.takeaway].join('\n');
+
+/** 出现了约定不用的旧称。可能是有意介绍演变，所以只作为线索交给审核判断 */
+export function termHints(terms: OutlineContract['terms'], sections: Section[]) {
+  return (terms ?? []).flatMap(({ use, avoid }) =>
+    avoid.split(/[、，,；;/]/).map((x) => x.replace(/[「」“”"]/g, '').trim()).filter((x) => x.length > 1 && !use.includes(x)).flatMap((old) => {
+      const at = sections.flatMap((s, i) => (whole(s).replaceAll(use, '').includes(old) ? [i + 1] : []));
+      return at.length ? ['第 ' + at.join('、') + ' 章出现「' + old + '」，约定用「' + use + '」'] : [];
+    })).slice(0, 8);
+}
+
+/** 同一事物在不同章的数量不同，例如“十二类痕迹”与“十类痕迹” */
+export function numberHints(sections: Section[]) {
+  const seen = new Map<string, Map<number, number[]>>();
+  sections.forEach((s, i) => {
+    for (const m of whole(s).matchAll(/(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])\s*(?:大类|种|类|层|项)([\u4e00-\u9fa5]{2})/g)) {
+      const counts = seen.get(m[2]) ?? new Map<number, number[]>();
+      const n = toNumber(m[1]);
+      counts.set(n, [...new Set([...(counts.get(n) ?? []), i + 1])]);
+      seen.set(m[2], counts);
+    }
+  });
+  return [...seen].filter(([, counts]) => counts.size > 1 && new Set([...counts.values()].flat()).size > 1)
+    .map(([noun, counts]) => '「' + noun + '」的数量：' + [...counts].map(([n, at]) => '第 ' + at.join('、') + ' 章写 ' + n).join('，')).slice(0, 8);
+}
+
+/** 相邻两章的接缝；沿用旧稿的章节和不是叙述段的首尾不动 */
+export function seams(sections: Section[], locked: (i: number) => boolean) {
+  return sections.slice(1).flatMap((s, k) => {
+    const i = k + 1;
+    const before = sections[k];
+    const ending = !locked(k) && before.paragraphs.length > 1 && plain(before.paragraphs.at(-1)) ? before.paragraphs.at(-1)! : '';
+    const opening = !locked(i) && plain(s.paragraphs[0]) ? s.paragraphs[0] : '';
+    return ending || opening ? [{ n: i + 1, ending, opening, takeaway: before.takeaway }] : [];
+  });
+}
+
+const numbers = (s: string) => new Set(s.match(/\d+(?:\.\d+)?/g) ?? []);
+/** 限定和转折的说法：缝合不能弄丢，去水不能删 */
+const HEDGE = /可能|未必|不一定|不等于|不能|不应|除非|例外|假设|推断|待验证|不代表|但|然而|前提|仅|通常|往往|或许|本文建议/;
+
+/** 采用合格的接缝改写，返回改了几处。篇幅突变、冒出新数字、丢了限定词的不采用 */
+export function applySeams(data: any, sections: Section[], found: ReturnType<typeof seams>) {
+  const list = Array.isArray(data?.seams) ? data.seams : [];
+  let changed = 0;
+  const accept = (next: string, old: string, context: string) =>
+    Boolean(old && next) && next !== old && plain(next) && !/\n\s*\n/.test(next) &&
+    next.length >= old.length * 0.6 && next.length <= old.length * 1.5 + 80 &&
+    [...numbers(next)].every((n) => numbers(context).has(n)) && (!HEDGE.test(old) || HEDGE.test(next));
+  for (const seam of found) {
+    const x = list.find((s: any) => Number(s?.n) === seam.n);
+    if (!x) continue;
+    const context = seam.ending + seam.opening + seam.takeaway + seam.n + (seam.n - 1);
+    const ending = text(x.ending, 2000);
+    const opening = text(x.opening, 2000);
+    if (accept(ending, seam.ending, context)) {
+      const p = sections[seam.n - 2].paragraphs;
+      p[p.length - 1] = ending;
+      changed++;
+    }
+    if (accept(opening, seam.opening, context)) {
+      sections[seam.n - 1].paragraphs[0] = opening;
+      changed++;
+    }
+  }
+  return changed;
+}
+
+/**
+ * 按模型点名的原句删除，返回删了几句、多少字。
+ * 只删叙述段里完整的一句；首段、末段、带限定的、引出下文的、被下一句承接的都不删；每章至多删 15%。
+ */
+export function applyCuts(data: any, sections: Section[], allowance: number, locked: (i: number) => boolean) {
+  const result = { sentences: 0, words: 0 };
+  const left = sections.map((s) => countEffectiveWords(s.paragraphs.join('\n')) * 0.15);
+  for (const cut of Array.isArray(data?.cuts) ? data.cuts.slice(0, 60) : []) {
+    const i = Number(cut?.n) - 1;
+    const sentence = text(cut?.text, 400);
+    const section = sections[i];
+    if (!section || locked(i) || sentence.length < 6 || !/[。！？]$/.test(sentence) || HEDGE.test(sentence)) continue;
+    if ((sentence.match(/\*\*/g) ?? []).length % 2) continue;
+    const words = countEffectiveWords(sentence);
+    if (words > left[i] || result.words + words > allowance) continue;
+    const at = section.paragraphs.findIndex((p, k) => k > 0 && k < section.paragraphs.length - 1 && plain(p) && p.includes(sentence));
+    if (at < 0) continue;
+    const p = section.paragraphs[at];
+    const start = p.indexOf(sentence);
+    const before = p.slice(0, start);
+    const after = p.slice(start + sentence.length);
+    if (before.trim() && !/[。！？\n]\s*$/.test(before)) continue;
+    if (/^\s*(?:这|因此|所以|它|其|也就是|换句话|换言之|于是|同时|此外)/.test(after || section.paragraphs[at + 1])) continue;
+    const rest = (before + after).trim();
+    if (rest) section.paragraphs[at] = rest;
+    else section.paragraphs.splice(at, 1);
+    left[i] -= words;
+    result.sentences++;
+    result.words += words;
+  }
+  return result;
+}
