@@ -75,7 +75,7 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
     assert.equal(msg.content, '');
     assert.equal(msg.traces?.[0]?.status, 'error');
     assert.equal(msg.traces?.[0]?.ok, false);
-    assert.equal(msg.traces?.[0]?.label, '编排并生成文档产物超时（MiniMax-M3）');
+    assert.equal(msg.traces?.[0]?.label, '编排并生成文档产物（MiniMax-M3） · 超时');
     assert.equal(msg.traces?.[0]?.detail, '执行超时（>180s）');
     assert.ok(typeof msg.traces?.[0]?.durationMs === 'number');
   });
@@ -107,7 +107,7 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
     assert.equal(msg.isStreaming, false);
     assert.equal(msg.content, '已完成 HTML 报告生成。');
     assert.equal(msg.traces?.[0]?.status, 'done');
-    assert.equal(msg.traces?.[0]?.label, '编排并生成文档产物已完成（MiniMax-M3）');
+    assert.equal(msg.traces?.[0]?.label, '编排并生成文档产物（MiniMax-M3）');
   });
 
   it('stripProvisionalTaskAck 与 closeRunningTraces 保留真实部分输出并在加载旧消息时不伪造耗时', () => {
@@ -122,7 +122,7 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
     );
     assert.equal(closed?.[0]?.status, 'error');
     assert.equal(closed?.[0]?.durationMs, undefined);
-    assert.equal(closed?.[0]?.label, '推理失败（MiniMax-M3）');
+    assert.equal(closed?.[0]?.label, '推理（MiniMax-M3） · 失败');
   });
 
   it('direct_route 携带 ack 时保留在路由轨迹中，即使正文确认语被清理也不丢失', () => {
@@ -191,7 +191,7 @@ describe('chatStreamReducer：任务终态与过程轨迹对齐', () => {
         {
           id: 'step_1',
           kind: 'model',
-          label: '编排并生成文档产物超时（MiniMax-M3）',
+          label: '编排并生成文档产物（MiniMax-M3） · 超时',
           status: 'error',
           ok: false,
           detail: '执行超时（>180s）',
@@ -243,4 +243,20 @@ it('评测断流前的最后一轮保留累计用量，重复帧不会重复计�
   const replay = reduceMessageWithStreamEvent(first, step);
   const end = reduceMessageWithStreamEvent(replay, {type:'error', message:'network error'});
   assert.deepEqual(end.usage,cumulativeUsage);
+});
+
+it('步骤名带章节标题时，成功不拼“已完成”，未成功的结果只写在末尾', () => {
+  // 名称中含冒号，且标题本身可能以“失败”结尾
+  for (const label of ['按审核意见修改大纲', '撰写第 1 章 · 从嘴慢脑快说起：一个被误诊的个人问题', '撰写第 2 章 · 为什么会失败']) {
+    const running = reduceMessageWithStreamEvent(baseMessage(), {
+      type: 'step', step: 1, maxSteps: 3, status: label, traceId: 'c',
+    });
+    const done = { type: 'step_done' as const, traceId: 'c', durationMs: 12 };
+    assert.equal(reduceMessageWithStreamEvent(running, done).traces?.[0].label, label);
+    const failed = { ...done, ok: false, detail: '模型调用超时' };
+    const once = reduceMessageWithStreamEvent(running, failed);
+    assert.equal(once.traces?.[0].label, `${label} · 超时`);
+    // 断线重连会重放同一帧，结果不能重复附加
+    assert.equal(reduceMessageWithStreamEvent(once, failed).traces?.[0].label, `${label} · 超时`);
+  }
 });
