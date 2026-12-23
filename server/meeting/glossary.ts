@@ -6,8 +6,8 @@
  *    人工确认晋升之前，错误的 ASR 猜测不会影响下一次任务。
  *  - 标注而非替换：命中的原词保留，只在其后追加 ⟦原词→标准词⟧，原文可由 stripAnnotations 精确还原。
  */
-import fs from 'fs';
 import path from 'path';
+import { isPlainObject, readJsonFile, writeJsonFile } from '../jsonFile.ts';
 import type {
   GlossaryEntry,
   GlossaryHit,
@@ -25,27 +25,42 @@ function emptyStore(): GlossaryStoreData {
   return { global: { entries: [] }, customers: {} };
 }
 
+/** 一份词表：每条都要有标准写法和别名列表。读不懂的条目不能悄悄丢弃，否则下次保存就永久没了 */
+const isScope = (v: unknown): boolean =>
+  isPlainObject(v) &&
+  Array.isArray(v.entries) &&
+  v.entries.every((e) => isPlainObject(e) && typeof e.id === 'string' && typeof e.term === 'string' && Array.isArray(e.aliases));
+
+const isStore = (raw: unknown): raw is Partial<GlossaryStoreData> =>
+  isPlainObject(raw) &&
+  (raw.global === undefined || isScope(raw.global)) &&
+  (raw.customers === undefined || (isPlainObject(raw.customers) && Object.values(raw.customers).every(isScope)));
+
+/** 管理界面和所有修改操作用：文件损坏时抛错，让人看到原因，也不会覆盖原件 */
+export function readGlossaryStore(): GlossaryStoreData {
+  const raw = readJsonFile(storeFile(), '会议词典', isStore);
+  const store = { ...emptyStore(), ...raw };
+  for (const [id, c] of Object.entries(store.customers)) c.name = String(c.name || id);
+  return store;
+}
+
+let warnedCorruptStore = false;
+
+/** 只用于预处理：文件损坏时按空词典处理，不让整份纪要失败 */
 export function loadGlossaryStore(): GlossaryStoreData {
   try {
-    const file = storeFile();
-    if (!fs.existsSync(file)) return emptyStore();
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<GlossaryStoreData>;
-    const store = emptyStore();
-    if (Array.isArray(parsed.global?.entries)) store.global.entries = parsed.global!.entries;
-    if (parsed.customers && typeof parsed.customers === 'object') {
-      for (const [id, c] of Object.entries(parsed.customers)) {
-        if (c && Array.isArray(c.entries)) store.customers[id] = { name: String(c.name || id), entries: c.entries };
-      }
+    return readGlossaryStore();
+  } catch (e) {
+    if (!warnedCorruptStore) {
+      warnedCorruptStore = true;
+      console.warn(`[glossary] ${e instanceof Error ? e.message : '词典读取失败'}；修复前会议转写不做词典标注`);
     }
-    return store;
-  } catch {
-    // 词典文件损坏时按空词典处理，不让预处理整体失败
     return emptyStore();
   }
 }
 
-export function saveGlossaryStore(store: GlossaryStoreData): void {
-  fs.writeFileSync(storeFile(), JSON.stringify(store, null, 2), 'utf8');
+function saveGlossaryStore(store: GlossaryStoreData): void {
+  writeJsonFile(storeFile(), '会议词典', store);
 }
 
 /** 预处理实际使用的条目：全局 + 指定客户，且只含已确认的 */
@@ -69,7 +84,7 @@ export function upsertGlossaryEntry(input: {
 }): GlossaryEntry {
   const term = input.term.trim();
   if (!term) throw new Error('词典条目的标准写法不能为空。');
-  const store = loadGlossaryStore();
+  const store = readGlossaryStore();
   let scope = store.global;
   if (input.customerId) {
     store.customers[input.customerId] ||= { name: input.customerName || input.customerId, entries: [] };
@@ -292,7 +307,7 @@ export interface GlossaryEntryPatch {
 }
 
 export function updateGlossaryEntry(id: string, patch: GlossaryEntryPatch): GlossaryEntry {
-  const store = loadGlossaryStore();
+  const store = readGlossaryStore();
   const loc = locate(store, id);
   if (!loc) throw new Error('词条不存在或已被删除。');
   const { entry, scope, list } = loc;
@@ -313,7 +328,7 @@ export function updateGlossaryEntry(id: string, patch: GlossaryEntryPatch): Glos
 }
 
 export function deleteGlossaryEntry(id: string): void {
-  const store = loadGlossaryStore();
+  const store = readGlossaryStore();
   const loc = locate(store, id);
   if (!loc) throw new Error('词条不存在或已被删除。');
   loc.list.splice(loc.list.indexOf(loc.entry), 1);
@@ -327,7 +342,7 @@ export function deleteGlossaryEntry(id: string): void {
  *  - 晋升前做冲突校验，冲突则拒绝。
  */
 export function confirmGlossaryEntry(id: string, patch: GlossaryEntryPatch = {}): GlossaryEntry {
-  const store = loadGlossaryStore();
+  const store = readGlossaryStore();
   const loc = locate(store, id);
   if (!loc) throw new Error('词条不存在或已被删除。');
   const { entry, scope, list } = loc;
@@ -368,7 +383,7 @@ export function confirmGlossaryEntry(id: string, patch: GlossaryEntryPatch = {})
 
 /** 把词条挪到另一个词表（全局 ↔ 客户 / 客户 ↔ 客户）。目标已有同名词条则合并别名。 */
 export function moveGlossaryEntry(id: string, to: ScopeRef): GlossaryEntry {
-  const store = loadGlossaryStore();
+  const store = readGlossaryStore();
   const loc = locate(store, id);
   if (!loc) throw new Error('词条不存在或已被删除。');
   if (loc.scope === to) return loc.entry;
@@ -395,7 +410,7 @@ export function moveGlossaryEntry(id: string, to: ScopeRef): GlossaryEntry {
 export function createCustomer(name: string): { id: string; name: string } {
   const n = name.trim();
   if (!n) throw new Error('客户名称不能为空。');
-  const store = loadGlossaryStore();
+  const store = readGlossaryStore();
   if (Object.values(store.customers).some((c) => norm(c.name) === norm(n))) throw new Error(`客户「${n}」已存在。`);
   const id = `c_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`;
   store.customers[id] = { name: n, entries: [] };
@@ -406,7 +421,7 @@ export function createCustomer(name: string): { id: string; name: string } {
 export function renameCustomer(id: string, name: string): { id: string; name: string } {
   const n = name.trim();
   if (!n) throw new Error('客户名称不能为空。');
-  const store = loadGlossaryStore();
+  const store = readGlossaryStore();
   if (!store.customers[id]) throw new Error('客户词表不存在。');
   if (Object.entries(store.customers).some(([cid, c]) => cid !== id && norm(c.name) === norm(n))) throw new Error(`客户「${n}」已存在。`);
   store.customers[id].name = n;
@@ -416,7 +431,7 @@ export function renameCustomer(id: string, name: string): { id: string; name: st
 
 /** 删除客户词表；词表里还有词条时必须 force，避免误删一整份积累 */
 export function deleteCustomer(id: string, force = false): { removedEntries: number } {
-  const store = loadGlossaryStore();
+  const store = readGlossaryStore();
   const c = store.customers[id];
   if (!c) throw new Error('客户词表不存在。');
   if (c.entries.length > 0 && !force) {
@@ -451,7 +466,7 @@ export function addPendingSuspects(params: {
   meeting?: string;
   customerId?: string;
 }): { added: number; skipped: number } {
-  const store = loadGlossaryStore();
+  const store = readGlossaryStore();
   const scope: ScopeRef = params.customerId && store.customers[params.customerId] ? params.customerId : null;
   const target = entriesOf(store, scope);
   const known = new Set<string>();

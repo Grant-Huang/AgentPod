@@ -85,6 +85,25 @@ describe('状态文件保护', () => {
     assert.equal(dags.listAllDags()[0].enabled, false);
   });
 
+  it('工作区偏好损坏：重名改为拦截而不是覆盖，写入被拒且原件不变；修好后恢复', async () => {
+    // 前面的用例已让偏好进入缓存：加载全新实例，模拟重启后才发现文件损坏
+    const url = '../server/governance.ts?restart';
+    const governance = (await import(url)) as typeof import('../server/governance.ts');
+    const PREFS = '.agentpod_workspace_prefs.json';
+    for (const bad of ['{"conflictPolicy":', '{"conflictPolicy":"other"}', '{"conflictPolicy":"block","meetingLens":"x"}']) {
+      fs.writeFileSync(PREFS, bad);
+      assert.equal(governance.getWorkspaceGovernancePrefs().conflictPolicy, 'block');
+      assert.throws(() => governance.updateWorkspaceGovernancePrefs({ conflictPolicy: 'replace' }), /工作区偏好文件/);
+      assert.equal(fs.readFileSync(PREFS, 'utf8'), bad);
+    }
+    fs.writeFileSync(PREFS, '{"conflictPolicy":"create_copy"}');
+    assert.deepEqual(governance.getWorkspaceGovernancePrefs(), { conflictPolicy: 'create_copy', meetingLens: 'both' });
+    blockWrites(PREFS, () =>
+      assert.throws(() => governance.updateWorkspaceGovernancePrefs({ conflictPolicy: 'replace' }), /工作区偏好保存失败/));
+    assert.equal(governance.getWorkspaceGovernancePrefs().conflictPolicy, 'create_copy');
+    fs.rmSync(PREFS);
+  });
+
   it('密钥文件：权限 0600，旧文件读取时收紧；损坏不覆盖，写入失败报错', () => {
     const file = path.join(dir, 'keys.json');
     process.env.AGENTPOD_RUNTIME_KEYS_FILE = file;

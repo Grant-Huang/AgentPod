@@ -103,7 +103,7 @@
 | F-DAG-01 | DAG 状态机与预算控制，内置 4 套工作流 | `server/dagEngine.ts` | `tests/dag-sources.test.ts`（仅覆盖研究员多次检索的来源编号） | 状态机与预算本身无专门测试 → — |
 | F-DAG-02 | 脚本节点 / 并发 map 节点 / 运行参数 | `server/dagScripts.ts` | `tests/dag-map-script.test.ts` | A |
 | F-DAG-03 | **可审核工作流**（#268）：从 SOP、成功任务和已确认专家条件生成候选，保留步骤来源和人工节点，剔除密钥、工单常量和临时结果。交班简报与延期分析共享当班核查步骤，换工单后重新查询且输出隔离。派生发布后旧模板仍固定原依赖版本；依赖停用后阻断，不隐式升级。缺参数、循环、超预算、人工步骤和写入请求安全退出，轨迹脱敏。桌面刷新不触发写入。当班查询使用本机假源样例 | `src/shared/workflowTemplates.ts`、`server/workflowTemplates.ts`、`src/components/WorkflowTemplatePanel.tsx` | `tests/workflow-templates.test.ts` | A；B（本机 Chromium：资产中心提取候选、交班简报按工单运行、人工步骤暂停、依赖停用后阻断。当班查询为假源） |
-| F-DAG-04 | 技能、工具设置、DAG、应用内密钥的状态文件：损坏时拒绝写入并保留原件，修好后无需重启；写入失败报错且内存不变；权限 0600。工具设置损坏时所有工具按关闭处理 | `server/jsonFile.ts`、`server/skills.ts`、`server/dagEngine.ts`、`server/gateway.ts` | `tests/state-files.test.ts` | A |
+| F-DAG-04 | 技能、工具设置、DAG、应用内密钥、会议词典、数据缺口、工作区偏好的状态文件：损坏时拒绝写入并保留原件，修好后无需重启；写入失败报错且内存不变；权限 0600。工具设置损坏时所有工具按关闭处理，工作区偏好损坏时重名一律拦截 | `server/jsonFile.ts`、`server/skills.ts`、`server/dagEngine.ts`、`server/gateway.ts`、`server/meeting/glossary.ts`、`server/world/gaps.ts`、`server/governance.ts` | `tests/state-files.test.ts`、`tests/meeting-preprocess.test.ts`、`tests/world-gaps.test.ts` | A |
 
 ## 6. 对照实验与评测
 

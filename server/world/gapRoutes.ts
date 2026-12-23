@@ -6,6 +6,7 @@
  *  - 导出只返回文本，不对外发送，也不改状态；要标记"已交付"必须另外显式 PATCH。
  */
 import express from 'express';
+import { JsonFileError } from '../jsonFile.ts';
 import { exportMarkdown, getGapLedger, type GapStatus } from './gaps.ts';
 
 const STATUSES: readonly GapStatus[] = ['open', 'exported', 'dismissed'];
@@ -39,6 +40,12 @@ export function gapsRouter(): express.Router {
     const g = getGapLedger().setStatus(req.params.id, status);
     if (!g) return res.status(404).json({ error: '没有这条缺口' });
     res.json({ gap: g });
+  });
+
+  // 本机文件读写失败：给出固定短语的原因，其他异常不带细节
+  r.use((e: unknown, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
+    const known = e instanceof JsonFileError;
+    res.status(known ? 503 : 400).json({ error: known ? e.message : '请求失败' });
   });
 
   return r;

@@ -1,5 +1,5 @@
-import fs from 'fs';
 import path from 'path';
+import { isPlainObject, readJsonFile, writeJsonFile } from './jsonFile.ts';
 import type { ConflictPolicy, MeetingLensPref, WorkspaceGovernancePrefs } from '../src/shared/types.ts';
 
 const PREFS_FILE = path.resolve(process.cwd(), '.agentpod_workspace_prefs.json');
@@ -13,49 +13,49 @@ const MEETING_LENSES: MeetingLensPref[] = ['presales', 'arch', 'both'];
 
 let prefsCache: WorkspaceGovernancePrefs | null = null;
 
-export function getWorkspaceGovernancePrefs(): WorkspaceGovernancePrefs {
-  if (prefsCache) return prefsCache;
-  try {
-    if (fs.existsSync(PREFS_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(PREFS_FILE, 'utf8')) as Partial<WorkspaceGovernancePrefs>;
-      if (
-        parsed?.conflictPolicy === 'replace' ||
-        parsed?.conflictPolicy === 'block' ||
-        parsed?.conflictPolicy === 'create_copy'
-      ) {
-        // meetingLens 是后加的字段：旧文件里没有时回落到默认值，不让旧配置整体失效
-        const lens = MEETING_LENSES.find((l) => l === parsed.meetingLens) ?? DEFAULT_PREFS.meetingLens;
-        prefsCache = { conflictPolicy: parsed.conflictPolicy, meetingLens: lens };
-        return prefsCache;
-      }
-    }
-  } catch {
-    // Ignore corrupt file
-  }
-  prefsCache = { ...DEFAULT_PREFS };
+const CONFLICT_POLICIES: readonly unknown[] = ['replace', 'block', 'create_copy'] satisfies ConflictPolicy[];
+
+const isPrefs = (raw: unknown): raw is Pick<WorkspaceGovernancePrefs, 'conflictPolicy'> & Partial<WorkspaceGovernancePrefs> =>
+  isPlainObject(raw) &&
+  CONFLICT_POLICIES.includes(raw.conflictPolicy) &&
+  (raw.meetingLens === undefined || (MEETING_LENSES as unknown[]).includes(raw.meetingLens));
+
+/** 文件损坏时抛错；只缓存成功的结果，修好文件后无需重启 */
+function readPrefs(): WorkspaceGovernancePrefs {
+  prefsCache ??= { ...DEFAULT_PREFS, ...readJsonFile(PREFS_FILE, '工作区偏好', isPrefs) };
   return prefsCache;
+}
+
+let warnedCorruptPrefs = false;
+
+export function getWorkspaceGovernancePrefs(): WorkspaceGovernancePrefs {
+  try {
+    return readPrefs();
+  } catch (e) {
+    if (!warnedCorruptPrefs) {
+      warnedCorruptPrefs = true;
+      console.warn(`[governance] ${e instanceof Error ? e.message : '偏好读取失败'}；修复前重名的技能和工作流一律拦截`);
+    }
+    // 无从得知原来选的策略：用不会覆盖任何已有条目的“拦截”，而不是默认的“替换”
+    return { ...DEFAULT_PREFS, conflictPolicy: 'block' };
+  }
 }
 
 export function updateWorkspaceGovernancePrefs(patch: {
   conflictPolicy?: ConflictPolicy;
   meetingLens?: MeetingLensPref;
 }): WorkspaceGovernancePrefs {
-  const current = getWorkspaceGovernancePrefs();
+  const current = readPrefs(); // 损坏时抛错，不覆盖原件
   const next: WorkspaceGovernancePrefs = {
     conflictPolicy:
-      patch.conflictPolicy &&
-      ['replace', 'block', 'create_copy'].includes(patch.conflictPolicy)
+      patch.conflictPolicy && CONFLICT_POLICIES.includes(patch.conflictPolicy)
         ? patch.conflictPolicy
         : current.conflictPolicy,
     meetingLens:
       patch.meetingLens && MEETING_LENSES.includes(patch.meetingLens) ? patch.meetingLens : current.meetingLens,
   };
-  prefsCache = next;
-  try {
-    fs.writeFileSync(PREFS_FILE, JSON.stringify(next, null, 2), 'utf8');
-  } catch {
-    // Best-effort persistence
-  }
+  writeJsonFile(PREFS_FILE, '工作区偏好', next);
+  prefsCache = next; // 落盘成功才更新内存
   return next;
 }
 

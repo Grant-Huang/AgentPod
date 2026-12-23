@@ -399,14 +399,14 @@ npm run start    # 生产模式运行 server.ts
 - `.agentpod_knowledge.json`：规范条款、访谈任务和纠错记录。可用 `AGENTPOD_KNOWLEDGE_FILE` 指定路径。会话纠错默认不落盘，确认后仅将必要片段转为有编号的访谈，审核规则另行创建
 - `.agentpod_workflow_templates.json`：可审核工作流模板和运行记录。可用 `AGENTPOD_WORKFLOW_FILE` 指定路径。当班核查默认使用本机假源样例
 - `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据。文件存在但读不出来（损坏、结构不对、无读权限）时，认知写入全部拒绝、原文件保持不动；对话照常使用默认准则，设置页「记忆与认知」显示原因。修复或移走文件后无需重启
-- `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）
+- `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）。损坏时会议转写不做标注，设置页显示原因
 - `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥（明文，权限 0600）
 - `.agentpod_auth.json`：未显式配置 `AGENTPOD_SESSION_SECRET` 时自动生成的会话签名密钥（权限 0600）
-- `.agentpod_workspace_prefs.json`：工作区防重策略与会议默认视角等全局偏好（默认 `conflictPolicy: "replace"`）
+- `.agentpod_workspace_prefs.json`：工作区防重策略与会议默认视角等全局偏好（默认 `conflictPolicy: "replace"`）。损坏时重名的技能和工作流一律拦截，避免覆盖已有条目
 - `.agentpod_dags.json`：自定义 DAG 与对内置 DAG 的覆盖/启用状态
 - `.sheetflow_custom_skills.json`：自定义技能、`skills.sh` 导入技能与内置技能启用/覆盖状态
 - `.agentpod_custom_tools.json`：内置工具的启用状态、名称/描述/测试提示覆盖层
-  - 上面四个文件（密钥、DAG、技能、工具）损坏时拒绝写入并保留原件，修好后无需重启。修复前：技能与 DAG 只用内置的，密钥视为未配置，工具**全部按关闭处理**（无从得知管理员关过哪些）
+  - 密钥、DAG、技能、工具设置、会议词典、工作区偏好和数据缺口（`.agentpod_gaps.json`）文件损坏时都拒绝写入并保留原件，修好后无需重启。修复前：技能与 DAG 只用内置的，密钥视为未配置，工具**全部按关闭处理**（无从得知管理员关过哪些）
 - `.agentpod_model_overrides.json`：（可选）模型 thinking 能力声明的本地覆盖
 - `.agentpod_routes.json` 保存保留期内的路由决策和执行终态，支持按 `traceId` 查询。
 - `.agentpod_attachments/`：上传的文档正文、PDF 原件、工作簿数据和已交付的定稿（`*.final.json`，不含用到业务系统数据的）（目录 0700、文件 0600，未加密），服务重启后继续可用。总量超过 1 GB 时清理最久未用的。在会话里移除附件不会删除这里的文件，要彻底删除请停服务后清理该目录。可用 `AGENTPOD_ATTACHMENTS_DIR` 改位置

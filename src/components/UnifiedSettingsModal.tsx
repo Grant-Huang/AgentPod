@@ -3402,7 +3402,12 @@ export function UnifiedSettingsModal({
                     <button
                       key={opt.id}
                       type="button"
-                      onClick={() => onChangeConflictPolicy(opt.id)}
+                      onClick={() => {
+                        setFeedback(null);
+                        onChangeConflictPolicy(opt.id).catch((err) =>
+                          setFeedback({ type: 'err', text: err instanceof Error ? err.message : '保存冲突策略失败' }),
+                        );
+                      }}
                       className={`text-left rounded-lg border p-3 transition-colors ${
                         conflictPolicy === opt.id
                           ? 'border-blue-600 bg-blue-50/60'

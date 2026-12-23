@@ -42,8 +42,8 @@ import {
   deleteCustomer,
   deleteGlossaryEntry,
   lintGlossary,
-  loadGlossaryStore,
   moveGlossaryEntry,
+  readGlossaryStore,
   renameCustomer,
   updateGlossaryEntry,
   upsertGlossaryEntry,
@@ -866,12 +866,7 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
-  // 会议词典：列出（含待确认区；warnings 为每个条目的提示/冲突说明）与增删改、确认、迁移、客户词表
-  app.get('/api/meeting/glossary', (_req, res) => {
-    const glossary = loadGlossaryStore();
-    res.json({ glossary, warnings: lintGlossary(glossary) });
-  });
-
+  // 会议词典：增删改、确认、迁移、客户词表
   app.post('/api/meeting/glossary/entries', (req, res) => {
     try {
       const b = req.body || {};
@@ -911,6 +906,11 @@ export function registerApiRoutes(app: express.Router): void {
       }
     };
 
+  // 列出全部词条（含待确认区；warnings 为每个条目的提示/冲突说明）。文件损坏时报错，不显示成空词典
+  app.get('/api/meeting/glossary', glossaryRoute(() => {
+    const glossary = readGlossaryStore();
+    return { glossary, warnings: lintGlossary(glossary) };
+  }));
   app.patch('/api/meeting/glossary/entries/:id', glossaryRoute((req) => ({ entry: updateGlossaryEntry(String(req.params.id), glossaryPatch(req.body)) })));
   app.delete('/api/meeting/glossary/entries/:id', glossaryRoute((req) => { deleteGlossaryEntry(String(req.params.id)); return { ok: true }; }));
   // 待确认 → 已确认：唯一的晋升入口；疑似 ASR 谐音必须在 body.term 里给出标准写法

@@ -173,9 +173,25 @@ describe('GapLedger 账本规则', () => {
       assert.equal(back.list()[0].owner, 'local');
       assert.equal(back.list()[0].visibility, 'owner');
       if (process.platform !== 'win32') assert.equal(fs.statSync(f).mode & 0o777, 0o600);
-      // 损坏的文件按空处理，不抛异常
-      fs.writeFileSync(f, '{坏的');
-      assert.equal(new GapLedger(f).list().length, 0);
+      // 损坏：启动不受影响，但读写都报错且原件不变；修好后同一个账本直接恢复
+      const good = fs.readFileSync(f, 'utf8');
+      for (const bad of ['{坏的', '{"records":[{"id":"缺字段"}]}']) {
+        fs.writeFileSync(f, bad);
+        const broken = new GapLedger(f);
+        assert.throws(() => broken.list(), /数据缺口文件/);
+        assert.throws(() => broken.record(sub({ need: '新的缺口内容' }), ctx('a4', e)), /数据缺口文件/);
+        assert.equal(fs.readFileSync(f, 'utf8'), bad);
+        fs.writeFileSync(f, good);
+        assert.equal(broken.list().length, 2);
+      }
+      // 保存失败：报错并撤回内存（目标换成非空目录，改名必然失败）
+      const l2 = new GapLedger(f);
+      const before = JSON.stringify(l2.list());
+      fs.rmSync(f);
+      fs.mkdirSync(path.join(f, 'x'), { recursive: true });
+      assert.throws(() => l2.record(sub({ need: '存不下的缺口' }), ctx('a5', e)), /数据缺口保存失败/);
+      assert.throws(() => l2.setStatus(l2.list()[0].id, 'dismissed'), /数据缺口保存失败/);
+      assert.equal(JSON.stringify(l2.list()), before);
     } finally {
       fs.rmSync(dir, { recursive: true, force: true });
     }

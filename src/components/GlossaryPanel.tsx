@@ -161,6 +161,8 @@ export function GlossaryPanel({ onFeedback }: GlossaryPanelProps) {
   };
 
   if (loading) return <div className="text-xs text-slate-500 py-8 text-center">加载词典中…</div>;
+  // 读取失败时不显示空词表，免得被误认为词条都没了
+  if (!store) return <div className="text-xs text-slate-500 py-8 text-center">词典暂时无法读取，原因见提示。</div>;
 
   return (
     <div className="space-y-3">
