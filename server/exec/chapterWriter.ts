@@ -578,6 +578,8 @@ export async function writeChapters(p: {
   docs: UploadedDocumentContext[];
   /** 取材阶段的问题，写进交付说明 */
   sourceNotes?: string[];
+  /** draft 已是定稿，只按 plan 里的格式导出，不改正文也不再审核 */
+  exportOnly?: boolean;
   settings: GatewaySettings;
   /** 写作所用模型（Native 执行模型）；缺省用轻量档 */
   endpoint?: ModelEndpointConfig;
@@ -789,7 +791,7 @@ export async function writeChapters(p: {
     draft.sections = saved.sections.map(body);
     draft.cards = state.cards;
   }
-  const save = () => p.save?.('chapters-v1\n' + JSON.stringify({ ...state, ...draft, cards: state.cards }));
+  const save = () => p.save?.('chapters-v1\n' + JSON.stringify({ ...state, ...draft, cards: state.cards, plan }));
   const extra = (stage: Stage) => (stage.instruction ? '附加要求：' + stage.instruction.slice(0, 600) + '\n' : '');
   const totalChars = docs.reduce((n, d) => n + d.fullText.length, 0);
   // 长资料先分段通读再规划，避免只凭抽样节选断章取义；窗口小时分段跟着调小
@@ -1195,7 +1197,7 @@ export async function writeChapters(p: {
     }
   };
   // 先补足再审核，扩写的内容同样要过审
-  if (!state.reviewed.some((x) => /^s\d+$/.test(x)))
+  if (!p.exportOnly && !state.reviewed.some((x) => /^s\d+$/.test(x)))
     await topUp(async (i, reason, to) => {
       const first = current.sections[i];
       const before = wordsOf(i);
@@ -1495,6 +1497,10 @@ export async function writeChapters(p: {
         throwIfAborted(signal);
         outputNotes.push(FORMAT_NAME[format] + ' 没有生成成功，其他格式不受影响');
       }
+    }
+    if (p.exportOnly) {
+      emit({ type: 'text_delta', delta: '已用《' + draft.title + '》的定稿生成 ' + [FORMAT_NAME[plan.format], ...made].join('、') + ' 版，正文没有改动。' + outputNotes.map((x) => x + '。').join('') });
+      return step;
     }
     const story = state.storyline;
     // 从草稿统计，断点续写的章节也算在内

@@ -17,6 +17,12 @@ export interface ChatInput {
     /** 取得的写作素材；重试和追问重做时沿用。含业务系统数据时不写进任务文件 */
     materials?: import('./materials.ts').Materials };
   attemptStartTokens?: number;
+  /** 本任务留下或沿用的定稿（见 finalDraft.ts） */
+  finalId?: string;
+  /** 只用 checkpoint 里的定稿导出这些格式，不改正文 */
+  exportAs?: import('./documentPlan.ts').FileFormat[];
+  /** 定稿对应的原提问；导出任务自己的提问只有“再给我一份 PPT” */
+  finalPrompt?: string;
   /** 所属的 A/B 对照轮次；排队、重试、重启后执行时据此恢复写入拦截（见 sharedResults.ts） */
   compare?: import('../sharedResults.ts').RunScope;
   workbookId?: string;

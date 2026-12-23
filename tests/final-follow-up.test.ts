@@ -1,0 +1,165 @@
+/**
+ * 后续追问沿用定稿：识别规则，以及经真实入口 handleUserMessage 走完“写作 → 换格式 → 改内容 → 提问”。
+ * 模型是本地假服务，工作簿是真实 sql.js；不验证真实模型改稿的质量。
+ */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import { createServer, type Server } from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import { after, before, beforeEach, it } from 'node:test';
+import type { ModelEndpointConfig, StreamEvent } from '../src/shared/types.ts';
+
+const origCwd = process.cwd();
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'finalfollow-'));
+process.chdir(dir);
+fs.symlinkSync(path.join(origCwd, 'node_modules'), path.join(dir, 'node_modules'));
+process.env.AGENTPOD_TASKS_FILE = '';
+
+const { asksRevision, continuesFinal, exportFormats, loadFinal, refersToFinal, saveFinal } = await import('../server/exec/finalDraft.ts');
+const { initAttachmentStore } = await import('../server/attachmentStore.ts');
+const { handleUserMessage, taskManager } = await import('../server/exec/orchestrator.ts');
+const { getStoredArtifact } = await import('../server/artifacts.ts');
+const { createSampleWorkbook } = await import('../server/excelToSql.ts');
+const { DEFAULT_GATEWAY_SETTINGS } = await import('../src/shared/types.ts');
+
+const book = await createSampleWorkbook('ecommerce');
+const table = book.tables[0].tableName;
+const FIRST = '根据表格写一份深度报告，约2000字，html格式';
+let llm: Server;
+let endpoint: ModelEndpointConfig;
+let asked: string[] = [];
+before(async () => {
+  llm = createServer(async (req, res) => {
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+    let raw = '';
+    for await (const c of req) raw += c;
+    const messages = JSON.parse(raw).messages as { content: string }[];
+    const text = messages.at(-1)!.content ?? '';
+    asked.push(messages.map((m) => m.content).join('\n'));
+    const chapter = (heading: string, extra = '') => '{"heading":"' + heading + '","focus":"f","claim":"c' + heading + '","because":"b","doc":1,"line":1,"cards":[1]' + extra + '}';
+    const content =
+      text.includes('{"queries":[{"purpose"') ? JSON.stringify({ queries: [{ purpose: '各区域订单', sql: 'SELECT region AS 区域, COUNT(*) AS 订单数 FROM "' + table + '" GROUP BY region' }] })
+      : text.includes('压缩成演示页') ? '{"pages":[{"title":"要点","points":["现状有数"]}]}'
+      : text.includes('"alternatives"') ? '{"audience":"管理层","purpose":"决策","thesis":"主线","thread":"","alternatives":[]}'
+      : text.includes('通读以上全文') ? '{"gist":"主线"}'
+      : text.includes('通读下面这一段原文') ? JSON.stringify({ cards: [{ claim: '来源说明', quote: text.split('\n').find((l) => l.startsWith('来源：'))?.slice(0, 40) ?? '', caveat: '' }] })
+      : text.includes('找出要点之间的关系') ? '{"relations":[]}'
+      : text.includes('{"problems"') ? '{"problems":[]}'
+      : text.includes('{"seams"') ? '{"seams":[]}'
+      : text.includes('{"cuts"') ? '{"cuts":[]}'
+      : text.includes('这一章实际得出的结论') ? '{"chapters":[]}'
+      : text.includes('只列大纲') ? '{"title":"订单报告","outline":[' + (text.includes('加一章案例')
+        ? [chapter('现状', ',"reuse":1'), chapter('要求', ',"reuse":2'), chapter('案例')] : [chapter('现状'), chapter('要求')]).join(',') + ']}'
+      : /只写第 \d 章/.test(text) ? (text.includes('只写第 1 章') ? '初稿现状正文' : text.includes('只写第 2 章') ? '初稿要求正文' : '新增案例正文') + '[资料1]。\n\n> 结论：如此[资料1]。'
+      : '普通回答';
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content }, finish_reason: 'stop' }], usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
+  });
+  const port = await new Promise<number>((r) => llm.listen(0, '127.0.0.1', () => r((llm.address() as { port: number }).port)));
+  endpoint = { provider: 'local', modelId: 'm', baseUrl: 'http://127.0.0.1:' + port + '/v1' };
+});
+after(() => {
+  llm.closeAllConnections();
+  llm.close();
+  initAttachmentStore('');
+  process.chdir(origCwd);
+  fs.rmSync(dir, { recursive: true, force: true });
+});
+beforeEach(() => { asked = []; });
+
+/** 一个会话：依次发消息，历史按真实客户端的样子累积 */
+function chat() {
+  const conversationId = 'c' + Math.random();
+  const history: { role: 'user' | 'assistant'; content: string }[] = [];
+  let n = 0;
+  return async (prompt: string, over: { enterpriseAssets?: 'none' } = {}) => {
+    const events: StreamEvent[] = [];
+    asked = [];
+    await handleUserMessage({ conversationId, messageId: 'm' + n++, prompt, history: [...history], workbookId: book.workbookId, docIds: [], detach: false,
+      settings: { ...DEFAULT_GATEWAY_SETTINGS, lightweight: endpoint, escalation: endpoint, native: undefined }, emit: (e) => events.push(e), ...over });
+    const said = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
+    history.push({ role: 'user', content: prompt }, { role: 'assistant', content: said || '（文件）' });
+    const files = events.flatMap((e) => (e.type === 'artifact' ? [e.artifact] : []));
+    return { events, said, files, calls: asked, text: (i = 0) => getStoredArtifact(files[i].artifactId)!.buffer.toString('utf8') };
+  };
+}
+
+it('识别：只换格式、改内容、接着做、提到文稿；另有话题或在询问的不算', () => {
+  const exports: [string, string][] = [
+    ['再给我一份 PPT', 'pptx'], ['把刚才的报告导出成 Word 和 Excel', 'docx,xlsx'], ['能转成 markdown 吗？', 'markdown'], ['也来一份word版，谢谢', 'docx'], ['换成 PPT', 'pptx'],
+    ['再做一份10页的PPT', ''], ['PPT 和 Word 有什么区别', ''], ['不要 PPT', ''], ['把表格导出成 Excel', ''], ['把附件转成 word', ''], ['再写一份储能行业的报告，html格式', ''],
+  ];
+  for (const [prompt, want] of exports) assert.equal(exportFormats(prompt).join(','), want, prompt);
+  for (const yes of ['加一章案例', '第二章太长，精简一下第二章', '把结论改短一点']) assert.ok(asksRevision(yes), yes);
+  for (const no of ['第二章讲了什么', '第二章需要修改吗', '这份报告怎么修改', '把第二章扩写到2000字', '各区域销售额']) assert.ok(!asksRevision(no), no);
+  assert.ok(continuesFinal('再做一份10页的PPT'));
+  assert.ok(!continuesFinal('再做一份关于储能的PPT'));
+  assert.ok(refersToFinal('第二章讲了什么') && !refersToFinal('各区域销售额是多少'));
+});
+
+it('换格式直接用定稿：不重新取材和写作，可以连续换，隔了别的提问要点明', async () => {
+  const send = chat();
+  const first = await send(FIRST);
+  assert.match(first.text(), /初稿现状正文/);
+  const ppt = await send('再给我一份 PPT 和 Excel');
+  assert.deepEqual(ppt.files.map((f) => [f.format, f.title]), [['pptx', '订单报告'], ['xlsx', '订单报告']]);
+  assert.match(ppt.said, /我会用刚才《订单报告》的定稿生成 PPT、Excel 版[\s\S]*正文没有改动/);
+  // 只为演示页调用模型，没有路由、取材、写作和审核
+  assert.ok(ppt.calls.length === 2 && ppt.calls.every((c) => c.includes('压缩成演示页')), String(ppt.calls.length));
+  const md = await send('再来一份 markdown');
+  assert.match(md.text(), /初稿现状正文\[1\][\s\S]*初稿要求正文[\s\S]*## 参考来源/);
+  assert.equal(md.calls.length, 0);
+  await send('各区域有多少订单');
+  assert.equal((await send('导出 word')).files.some((f) => f.title === '订单报告'), false);
+  assert.equal((await send('把刚才的报告导出 word')).files[0]?.format, 'docx');
+});
+
+it('改内容时没动到的章节原样沿用，之后换格式用改过的版本', async () => {
+  const send = chat();
+  await send(FIRST);
+  const next = await send('加一章案例');
+  assert.match(next.text(), /初稿现状正文[\s\S]*初稿要求正文[\s\S]*新增案例正文/);
+  assert.match(next.said, /第 1、2 章沿用上一版原文/);
+  assert.ok(!next.calls.some((c) => /只写第 [12] 章/.test(c)), '旧章节不重写');
+  assert.ok(!next.calls.some((c) => c.includes('{"queries":[{"purpose"')), '不重新取数');
+  assert.match((await send('再给我一份 markdown')).text(), /新增案例正文/);
+});
+
+it('问到文稿内容时带上定稿全文；换主线接回原提问；不使用企业资产时不沿用', async () => {
+  const send = chat();
+  await send(FIRST);
+  assert.ok((await send('第二章讲了什么')).calls.some((c) => c.includes('初稿要求正文')));
+  await send('再给我一份 markdown');
+  const isolated = await send('再给我一份 PPT', { enterpriseAssets: 'none' });
+  assert.equal(isolated.files.some((f) => f.title === '订单报告'), false);
+  await send('把刚才的报告导出 markdown');
+  assert.equal((await send('换主线：面向一线')).files[0]?.format, 'html');
+});
+
+it('定稿存盘后重启可用；含业务系统数据的不存盘，失效时说明', async () => {
+  initAttachmentStore(path.join(dir, 'store'));
+  const draft = 'chapters-v1\n' + JSON.stringify({ title: 'T', plan: {}, outline: [{ heading: 'a' }], sections: [{ paragraphs: ['x'], takeaway: '' }] });
+  const input = (kind?: 'world') => ({ prompt: 'p', checkpoint: { docs: [], draft, ...(kind ? { materials: { docs: [{ data: { kind, about: '' } }] } } : {}) } }) as never;
+  const kept = saveFinal(input())!;
+  const secret = saveFinal(input('world'))!;
+  const files = fs.readdirSync(path.join(dir, 'store'));
+  assert.ok(files.includes(kept + '.final.json') && !files.includes(secret + '.final.json'));
+  assert.equal(saveFinal({ prompt: 'p', checkpoint: { docs: [], draft: draft.replace('"sections":[{', '"sections":[{},{') } } as never), undefined);
+  // 挤出内存缓存，相当于重启
+  for (let i = 0; i < 20; i++) saveFinal(input('world'));
+  assert.equal(loadFinal(kept)?.title, 'T');
+  assert.equal(loadFinal(secret), undefined);
+
+  const send = chat();
+  await send(FIRST);
+  const original = taskManager.latestFinal.bind(taskManager);
+  taskManager.latestFinal = (id) => { const x = original(id); return x && { ...x, final: undefined }; };
+  try {
+    const gone = await send('再给我一份 PPT');
+    assert.equal(gone.files.length, 0);
+    assert.match(gone.said, /定稿已经失效/);
+  } finally {
+    taskManager.latestFinal = original;
+  }
+});

@@ -1,5 +1,5 @@
 import type { QueryRecord } from './queryReuse.ts';
-import { chapterBudget, estimateWriting, writingPlan } from './documentPlan.ts';
+import { chapterBudget, estimateWriting, FORMAT_NAME, type FileFormat, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
@@ -28,10 +28,14 @@ import {
   type TaskRecord,
   type TokenUsage,
 } from '../../src/shared/types.ts';
-import { getDocumentContexts } from '../docParser.ts';
+import { createManualDocumentContext, getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
 import { matchSourceWriting } from './sourceDag.ts';
 import { expandStorylineRequest } from './storyline.ts';
+import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
+import { asksRevision, continuesFinal, exportFormats, finalText, refersToFinal, type FinalDraft } from './finalDraft.ts';
+import { reusableDraft } from './reuse.ts';
+import { reusableMaterials } from './materials.ts';
 import { getWorkbookSession } from '../excelToSql.ts';
 import { historyForEnterpriseScope } from '../../src/shared/analysisCatalog.ts';
 import { getEnabledSkills } from '../skills.ts';
@@ -97,14 +101,73 @@ export function handleUserMessage(p: HandleMessageParams): Promise<void> {
   return withTrace(id, () => executeMessage(p, id));
 }
 
+/** 每章最多提炼一次演示页、补画一次图 */
+const exportBudget = (chapters: number, formats: FileFormat[]) => {
+  const slides = formats.includes('pptx') ? chapters : 0;
+  const figures = formats.some((f) => f === 'html' || f === 'markdown') ? chapters : 0;
+  return { maxTokens: 20_000 + slides * 6_000 + figures * 12_000, timeoutMs: 120_000 + slides * 30_000 + figures * 60_000 };
+};
+
+interface FinalFollowUp {
+  prompt: string;
+  final?: FinalDraft;
+  /** 只换格式 */
+  exportAs?: FileFormat[];
+  /** 要换格式，但定稿已经找不到 */
+  expired?: boolean;
+  /** 把定稿全文作为资料带上时的文档编号 */
+  docId?: string;
+  /** 写进任务输入的内容 */
+  input?: Pick<ChatInput, 'checkpoint' | 'exportAs' | 'finalId' | 'finalPrompt'>;
+}
+
+/** 判断这次提问要不要沿用本会话上一份定稿，以及怎么用；不沿用时原样处理 */
+function followFinal(p: HandleMessageParams): FinalFollowUp {
+  const plain = { prompt: expandStorylineRequest(p.prompt, p.history) };
+  // 不用企业资产、对照实验、Pi 模式和进行中的追问合并都不沿用；重复提交按原任务处理
+  if (p.enterpriseAssets === 'none' || p.comparison || p.supersedes?.length || normalizeRoutingStrategy(p.settings.routingStrategy) === 'pi' ||
+      taskManager.findByMessage(p.conversationId, p.messageId)) return plain;
+  const latest = taskManager.latestFinal(p.conversationId);
+  if (!latest) return plain;
+  const { id, final } = latest;
+  const switched = expandStorylineRequest(p.prompt, p.history, final?.prompt);
+  if (switched !== p.prompt) return { prompt: switched };
+  // 交付之后又上传了附件，说的多半是新附件
+  if (final && (p.docIds ?? []).some((x) => !final.checkpoint.docs.some((d) => d.docId === x)) && !/刚才|定稿/.test(p.prompt)) return plain;
+  // 中间隔了别的提问时，必须点明是哪份文稿
+  const before = p.history.filter((h) => h.role === 'user' && h.content.trim() !== p.prompt.trim()).at(-1)?.content.trim();
+  const named = refersToFinal(p.prompt) || /报告|讲稿|文稿|文章/.test(p.prompt);
+  const next = Boolean(before && latest.prompt.trim().endsWith(before.replace(/^换主线\s*[:：]\s*/, '')));
+  const formats = named || next ? exportFormats(p.prompt) : [];
+  if (formats.length && !final) return { ...plain, expired: true };
+  if (!final) return plain;
+  if (formats.length) return {
+    ...plain, final, exportAs: formats, input: { checkpoint: { ...final.checkpoint }, exportAs: formats, finalId: id, finalPrompt: final.prompt },
+  };
+  const { docs, materials } = final.checkpoint;
+  if ((next || refersToFinal(p.prompt)) && asksRevision(p.prompt)) {
+    const merged = final.prompt + '\n' + FOLLOW_UP_MARK + p.prompt;
+    const same = JSON.stringify(docs.map((d) => d.docId)) === JSON.stringify(p.docIds ?? []);
+    if (same && writingPlan(merged, docs, p.workbookId ? 1 : 0, p.settings.maxSteps)) {
+      // 定稿已经交付，素材不按时间作废；要求“再搜、最新”时才重新取材
+      const kept = { docs, materials: reusableMaterials(materials, merged, 0) };
+      return { prompt: merged, final, input: { checkpoint: { ...kept, draft: reusableDraft(final.checkpoint, kept) } } };
+    }
+  }
+  if (refersToFinal(p.prompt) || (next && continuesFinal(p.prompt)))
+    return { ...plain, final, docId: createManualDocumentContext(final.title + '（定稿）', finalText(final)).docId, input: { finalId: id } };
+  return plain;
+}
+
 async function executeMessage(p: HandleMessageParams, traceId: string): Promise<void> {
   const t0 = Date.now();
   const { conversationId, messageId, emit } = p;
   // “换主线：……”接回上一次写作提问，路由和预算才能按写作任务处理
-  const prompt = expandStorylineRequest(p.prompt, p.history);
   const isolated = p.enterpriseAssets === 'none';
+  const onFinal = followFinal(p);
+  const prompt = onFinal.prompt;
   const rawHistory = historyForEnterpriseScope(p.history, isolated ? 'none' : 'auto');
-  const docIds = isolated ? [] : p.docIds || [];
+  const docIds = isolated ? [] : [...(p.docIds || []), ...(onFinal.docId ? [onFinal.docId] : [])];
 
   const sendState = (state: ReturnType<ConversationRegistry['beginTurn']>) =>
     emit({ type: 'conversation_state', conversationId, state });
@@ -121,6 +184,11 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       return;
     }
 
+    if (onFinal.expired) {
+      emit({ type: 'text_delta', delta: '上一份定稿已经失效，没法直接换格式。含业务系统数据的定稿不存盘，服务重启后就没有了。请重新发送原来的写作要求，并写上需要的格式。' });
+      emit(doneEvent(p.settings, undefined, 0));
+      return;
+    }
     if (await desktopDeviceList(p)) return;
 
     // ── 追问合并重做：停掉旧任务（已结束的无操作），收集可复用的产出 ──
@@ -186,6 +254,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
 
     if (strategy === 'pi') {
       routed = { target: 'pi', reason: '按配置直接交由 Pi Agent 处理（跳过 Direct 与 Native）', source: 'heuristic', ruleId: 'complex' };
+      initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
+    } else if (onFinal.exportAs) {
+      routed = { target: 'native', reason: '沿用上一份定稿，只换格式', source: 'heuristic', ruleId: 'document' };
       initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
     } else {
       // auto 与 direct_plus 共用同一套收窄后的确定性路由：
@@ -317,7 +388,11 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       disabled: isolated || inputSettings.disableDag }) : undefined;
     const writing = source?.plan ?? (tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined);
     if (writing && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = chapterBudget(writing).maxTokens;
+    const exporting = onFinal.exportAs && onFinal.final ? exportBudget(onFinal.final.chapters, onFinal.exportAs) : undefined;
+    if (exporting && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = exporting.maxTokens;
     if(degradeNote||conflict)ack=undefined;
+    if (exporting && !needApproval) ack = '我会用刚才《' + onFinal.final!.title + '》的定稿生成 ' + onFinal.exportAs!.map((f) => FORMAT_NAME[f]).join('、') + ' 版，正文不改。（后台执行中，你可以继续提问）';
+    else
     ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps, sourceWriting: Boolean(source)})
       // 模型给出的确认语同样带上分章预估
       : `${ack}${writing ? '（' + estimateWriting(writing, docs.reduce((n, d) => n + d.fullText.length, 0)) + '）' : ''}（后台执行中，你可以继续提问）`;
@@ -366,6 +441,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       handoff: [handoff + "\n任务类型 "+decision.kind+"，交付格式 "+(decision.deliverable??"按用户要求")+"，Token 上限 "+decision.ceiling, previous].filter(Boolean).join('\n\n'),
       previous: previous || undefined,
       rollingSummary,
+      ...onFinal.input,
     };
     const { task } = taskManager.create({
       conversationId,
@@ -376,7 +452,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       input,
       reuse,
       reusedQueries,
-      budget:{maxTokens:decision.ceiling},
+      budget:{maxTokens:decision.ceiling, ...(exporting ? { timeoutMs: Math.max(configured.timeoutMs, exporting.timeoutMs) } : {})},
       approvalReason: needApproval ? risk.reason || '真实世界写操作' : undefined,
     });
     if (degradeNote) taskManager.get(task.taskId)?.audit.push({ at: new Date().toISOString(), actor: 'direct', action: 'pi_unavailable_degraded', detail: degradeNote });

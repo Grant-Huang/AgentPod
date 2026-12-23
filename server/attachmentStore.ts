@@ -1,5 +1,5 @@
 /**
- * 会话附件的磁盘存储：文档解析结果、PDF 原件、工作簿数据库都按“附件 ID + 后缀”存成文件，服务重启后可继续使用。
+ * 会话附件的磁盘存储：文档解析结果、PDF 原件、工作簿数据库和已交付的定稿都按“附件 ID + 后缀”存成文件，服务重启后可继续使用。
  *
  * - 由 server.ts 启动时调用 initAttachmentStore 开启；未开启时（单元测试、显式关闭）全部操作为空操作。
  * - 目录权限 0700、文件 0600；先写临时文件再改名，避免中途崩溃留下半份内容。
@@ -10,7 +10,7 @@ import path from 'node:path';
 
 const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
 const DEFAULT_MAX_BYTES = 1024 * 1024 * 1024;
-type Ext = 'doc.json' | 'pdf' | 'wb.json' | 'sqlite';
+type Ext = 'doc.json' | 'pdf' | 'wb.json' | 'sqlite' | 'final.json';
 
 let root = '';
 let maxBytes = DEFAULT_MAX_BYTES;
