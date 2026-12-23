@@ -2007,6 +2007,7 @@ export async function runHarnessSession(params: {
             fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
             content: typeof call.args.content === 'string' ? call.args.content : undefined,
             svgs,
+            diagram: call.args.diagram,
             sectionsJson:
               typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
             slidesJson: pptxToolInput(call.args),

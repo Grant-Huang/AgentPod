@@ -2,11 +2,13 @@
  * SVG 的服务端处理：嵌入 HTML、净化 HTML 里的 data URI、检查 Markdown 里的 ```svg 代码块。
  * 解析和白名单重建在 src/shared/svgSanitize.ts，前端渲染 ```svg 代码块也用那一份。
  */
+import { diagramToSvg } from '../src/shared/diagramLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
 // ─────────────────────────── 把若干张 SVG 嵌进 HTML ───────────────────────────
 
-export interface InlineSvgInput { id: string; content: string }
+/** 一张图：content 是 SVG 源码；给了 diagram（分区、节点、关系）时由服务端排版，忽略 content */
+export interface InlineSvgInput { id: string; content: string; diagram?: unknown }
 
 const MAX_INLINE_SVGS = 12;
 const PLACEHOLDER_RE = /<!--\s*svg:([A-Za-z][\w-]*)\s*-->/g;
@@ -27,7 +29,7 @@ export function inlineSvgsIntoHtml(html: string, svgs: InlineSvgInput[]): { html
     const id = String(item?.id ?? '');
     if (!/^[A-Za-z][\w-]{0,31}$/.test(id)) { problems.push(`第 ${i + 1} 张图的 id「${id}」不合法（字母开头，只含字母、数字、下划线、连字符，最长 32 位）`); return; }
     if (byId.has(id)) { problems.push(`svgs 里 id「${id}」重复`); return; }
-    byId.set(id, { id, content: String(item?.content ?? '') });
+    byId.set(id, { id, content: String(item?.content ?? ''), diagram: item?.diagram });
   });
 
   // 占位符：每个必须有对应的图，且只能出现一次（同一张图内联两次会让 id 重复）
@@ -46,7 +48,9 @@ export function inlineSvgsIntoHtml(html: string, svgs: InlineSvgInput[]): { html
     if (!seen.has(id)) continue;
     order++;
     try {
-      const r = sanitizeSvg(item.content, { idPrefix: `${id}-`, label: `第 ${order} 张图（id=${id}）：` });
+      const label = `第 ${order} 张图（id=${id}）：`;
+      const source = item.diagram ? diagramToSvg(item.diagram, label) : item.content;
+      const r = sanitizeSvg(source, { idPrefix: `${id}-`, label });
       rendered.set(id, r.svg);
       warnings.push(...r.warnings);
     } catch (err) {
@@ -72,7 +76,7 @@ export function parseInlineSvgsArg(raw: unknown): InlineSvgInput[] | undefined {
   if (!Array.isArray(v) || v.length === 0) return undefined;
   return v.map((x) => {
     const o = (x && typeof x === 'object' ? x : {}) as Record<string, unknown>;
-    return { id: String(o.id ?? ''), content: String(o.content ?? '') };
+    return { id: String(o.id ?? ''), content: String(o.content ?? ''), ...(o.diagram ? { diagram: o.diagram } : {}) };
   });
 }
 
@@ -145,13 +149,13 @@ export function sanitizeDataUriSvgs(html: string): { html: string; warnings: str
   return { html: out, warnings };
 }
 
-// ─────────────────────────── Markdown 里的 ```svg 代码块 ───────────────────────────
+// ─────────────────────────── Markdown 里的 ```svg / ```diagram 代码块 ───────────────────────────
 
-/** 行首的 ```svg 围栏（允许缩进），到对应的结束围栏为止 */
-const MARKDOWN_SVG_RE = /^[ \t]*```svg[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gim;
+/** 行首的 ```svg 或 ```diagram 围栏（允许缩进），到对应的结束围栏为止 */
+const MARKDOWN_SVG_RE = /^[ \t]*```(svg|diagram)[^\n]*\n([\s\S]*?)^[ \t]*```[ \t]*$/gim;
 
 /**
- * 检查 Markdown 里的 ```svg 代码块，返回给模型的警告。
+ * 检查 Markdown 里的 ```svg 和 ```diagram 代码块，返回给模型的警告。
  * 不改写也不拒绝：文档可能就是在讲解 SVG 片段；画不出来的块在预览里会显示源码。
  */
 export function checkMarkdownSvgs(markdown: string): string[] {
@@ -159,9 +163,11 @@ export function checkMarkdownSvgs(markdown: string): string[] {
   let order = 0;
   for (const match of markdown.matchAll(MARKDOWN_SVG_RE)) {
     order += 1;
-    const label = `第 ${order} 个 svg 代码块：`;
+    const lang = match[1].toLowerCase();
+    const label = `第 ${order} 个图示代码块（${lang}）：`;
     try {
-      warnings.push(...sanitizeSvg(match[1], { label }).warnings);
+      const source = lang === 'diagram' ? diagramToSvg(match[2], label) : match[2];
+      warnings.push(...sanitizeSvg(source, { label }).warnings);
     } catch (err) {
       if (!(err instanceof SvgRejectedError)) throw err;
       const reasons = err.errors.length > 0 ? err.errors : [label + err.message];

@@ -1817,6 +1817,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
             fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
             content: typeof call.args.content === 'string' ? call.args.content : allPriorText,
             svgs,
+            diagram: call.args.diagram,
             sectionsJson: typeof call.args.sectionsJson === 'string' ? call.args.sectionsJson : undefined,
             slidesJson: pptxToolInput(call.args),
           }), { format });

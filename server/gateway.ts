@@ -873,10 +873,31 @@ function fixedBrandPptxTool(bodyCount: number): FunctionDeclaration {
   };
 }
 
+/** 关系图：模型只给分区、节点和关系，坐标由 src/shared/diagramLayout.ts 计算 */
+const DIAGRAM_SCHEMA = {
+  type: Type.OBJECT,
+  description: 'Auto-laid-out relation diagram: give zones, nodes and edges only, never coordinates.',
+  properties: {
+    title: { type: Type.STRING }, subtitle: { type: Type.STRING },
+    zones: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: {
+      id: { type: Type.STRING }, title: { type: Type.STRING },
+      beside: { type: Type.BOOLEAN, description: 'true = side by side with the previous zone; otherwise stacked below it.' },
+      nodes: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: {
+        id: { type: Type.STRING }, title: { type: Type.STRING }, detail: { type: Type.STRING },
+      }, required: ['id', 'title'] } },
+    }, required: ['id', 'title', 'nodes'] } },
+    edges: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: {
+      from: { type: Type.STRING, description: 'Node id, or zone id for the whole zone.' }, to: { type: Type.STRING },
+      label: { type: Type.STRING }, kind: { type: Type.STRING, description: 'main | optional | feedback | support' },
+    }, required: ['from', 'to'] } },
+  },
+  required: ['title', 'zones', 'edges'],
+};
+
 export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
   name: 'create_artifact',
   description:
-    'Create a downloadable artifact. For pptx prefer the deck object; use slidesJson for other PPTX features. For docx use sectionsJson or content; for markdown/html use content. For svg put one complete <svg viewBox="0 0 W H"> document in content: it is validated and rebuilt server-side, so only basic shapes, path, text/tspan, gradients, clipPath, marker, g/defs/use are kept; script, style, image, foreignObject, filter and external URLs are rejected. If the tool returns an error, fix exactly what it lists and call again; if it returns warnings, fix them and call again with the same title. For an html page that needs static infographics or flow diagrams, do not hand-write <svg> in content: put a placeholder <!--svg:ID--> where each figure goes and pass svgs [{id, content}], each content a complete <svg viewBox> document validated exactly like the svg format and inlined server-side (ids are prefixed automatically; each placeholder may appear once). Errors name the failing figure by id. Hand-written <svg> that scripts must manipulate (interactive charts) stays in content as before.',
+    'Create a downloadable artifact. For pptx prefer the deck object; use slidesJson for other PPTX features. For docx use sectionsJson or content; for markdown/html use content. For format svg, pass diagram for any figure made of boxes and connections (architecture, flow, layers, loops): the server computes the layout. For other figures (quadrants, timing bars, curves, posters) put one complete <svg viewBox="0 0 W H"> document in content: it is validated and rebuilt server-side, so only basic shapes, path, text/tspan, gradients, clipPath, marker, g/defs/use are kept; script, style, image, foreignObject, filter and external URLs are rejected. If the tool returns an error, fix exactly what it lists and call again; if it returns warnings, fix them and call again with the same title. For an html page that needs static infographics or flow diagrams, do not hand-write <svg> in content: put a placeholder <!--svg:ID--> where each figure goes and pass svgs [{id, diagram}] or [{id, content}], each content a complete <svg viewBox> document validated exactly like the svg format and inlined server-side (ids are prefixed automatically; each placeholder may appear once). Errors name the failing figure by id. Hand-written <svg> that scripts must manipulate (interactive charts) stays in content as before.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -898,16 +919,18 @@ export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
       },
       svgs: {
         type: Type.ARRAY,
-        description: "Only for format 'html': figures placed at <!--svg:ID--> placeholders in content. Each item is {id, content}; content is one complete <svg viewBox=\"0 0 W H\"> document.",
+        description: "Only for format 'html': figures placed at <!--svg:ID--> placeholders in content. Each item is {id, diagram} (preferred for boxes and connections) or {id, content} with one complete <svg viewBox=\"0 0 W H\"> document.",
         items: {
           type: Type.OBJECT,
           properties: {
             id: { type: Type.STRING, description: 'Letters, digits, _ or -, starting with a letter, up to 32 chars; unique within the call.' },
-            content: { type: Type.STRING, description: 'A complete <svg viewBox=...> document.' },
+            content: { type: Type.STRING, description: 'A complete <svg viewBox=...> document; omit when diagram is given.' },
+            diagram: DIAGRAM_SCHEMA,
           },
-          required: ['id', 'content'],
+          required: ['id'],
         },
       },
+      diagram: { ...DIAGRAM_SCHEMA, description: "Only for format 'svg': auto-laid-out relation diagram; give zones, nodes and edges, never coordinates." },
       sectionsJson: {
         type: Type.STRING,
         description:

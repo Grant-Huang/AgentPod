@@ -375,7 +375,7 @@ describe('小图与 Markdown 里的 ```svg 代码块', () => {
     const bad = '```svg\n<svg viewBox="0 0 200 100"><script>1</script></svg>\n```';
     assert.deepEqual(checkMarkdownSvgs(`# 标题\n\n${good}\n\n\`\`\`xml\n<svg/>\n\`\`\``), []);
     const warnings = checkMarkdownSvgs(`${good}\n\n正文\n\n${bad}\n`);
-    assert.ok(warnings.length > 0 && warnings.every((w) => w.startsWith('第 2 个 svg 代码块：')), warnings.join('\n'));
+    assert.ok(warnings.length > 0 && warnings.every((w) => w.startsWith('第 2 个图示代码块（svg）：')), warnings.join('\n'));
   });
 
   it('markdown 产物：svg 代码块有问题时带警告返回，正文原样保留', async () => {

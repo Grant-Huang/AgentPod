@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react';
+import { diagramToSvg } from '../shared/diagramLayout';
 import { sanitizeSvg, SvgRejectedError, type SvgSanitizeResult } from '../shared/svgSanitize';
 import { svgDataUrl } from './svgDataUrl';
 
@@ -7,23 +8,28 @@ function displayWidth(width: number): number {
   return width >= 640 ? width : Math.min(640, Math.round(width * 1.6));
 }
 
+function isCompleteJson(code: string): boolean {
+  try { JSON.parse(code); return true; } catch { return false; }
+}
+
 /**
- * 渲染聊天正文和 Markdown 预览里的 ```svg 代码块。
+ * 渲染聊天正文和 Markdown 预览里的 ```svg 和 ```diagram 代码块。
+ * diagram 的内容是分区、节点、关系的 JSON，先自动排版成 SVG，再走同一套净化。
  * 两道保险：先按白名单重建，再用 <img> 显示，不把源码插进页面。
  * 画不出来时显示原因和源码，内容不丢。
  */
-export function SvgBlock({ code, isStreaming = false }: { code: string; isStreaming?: boolean }) {
+export function SvgBlock({ code, lang = 'svg', isStreaming = false }: { code: string; lang?: 'svg' | 'diagram'; isStreaming?: boolean }) {
   const [showSource, setShowSource] = useState(false);
-  // 流式输出时要等到结束标签出现再解析，避免把没写完的图当成错误
-  const pending = isStreaming && !/<\/svg>\s*$/i.test(code);
+  // 流式输出时要等内容写完整再解析，避免把没写完的图当成错误
+  const pending = isStreaming && !(lang === 'svg' ? /<\/svg>\s*$/i.test(code) : isCompleteJson(code));
   const { figure, error } = useMemo((): { figure?: SvgSanitizeResult; error?: string } => {
     if (pending) return {};
     try {
-      return { figure: sanitizeSvg(code) };
+      return { figure: sanitizeSvg(lang === 'diagram' ? diagramToSvg(code) : code) };
     } catch (err) {
       return { error: err instanceof SvgRejectedError ? err.errors[0] ?? err.message : '无法解析' };
     }
-  }, [code, pending]);
+  }, [code, lang, pending]);
 
   if (pending) {
     return (

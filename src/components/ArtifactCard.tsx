@@ -31,12 +31,13 @@ const FORMAT_LABELS: Record<GeneratedArtifact['format'], string> = {
   file: '任务产出文件',
 };
 
-/** Markdown 的 <pre> 里若是 ```svg 代码块，取出源码；不是则返回 null */
-function svgFenceSource(children: ReactNode): string | null {
+/** Markdown 的 <pre> 里若是 ```svg 或 ```diagram 代码块，取出语言和源码；不是则返回 null */
+function figureFence(children: ReactNode): { lang: 'svg' | 'diagram'; code: string } | null {
   const child = Array.isArray(children) ? children[0] : children;
   if (!isValidElement<{ className?: string; children?: ReactNode }>(child)) return null;
-  if (!/(?:^|\s)language-svg(?:\s|$)/i.test(child.props.className ?? '')) return null;
-  return String(child.props.children ?? '').replace(/\n$/, '');
+  const lang = /(?:^|\s)language-(svg|diagram)(?:\s|$)/i.exec(child.props.className ?? '')?.[1].toLowerCase();
+  if (lang !== 'svg' && lang !== 'diagram') return null;
+  return { lang, code: String(child.props.children ?? '').replace(/\n$/, '') };
 }
 
 /**
@@ -379,8 +380,8 @@ export function ArtifactCard({
                     </td>
                   ),
                   pre: ({ children }) => {
-                    const svgSource = svgFenceSource(children);
-                    if (svgSource !== null) return <SvgBlock code={svgSource} />;
+                    const figure = figureFence(children);
+                    if (figure) return <SvgBlock code={figure.code} lang={figure.lang} />;
                     return (
                       <pre className="p-3 rounded-lg border border-slate-200 bg-slate-50 font-mono text-xs text-slate-800 overflow-x-auto my-2">
                         {children}
