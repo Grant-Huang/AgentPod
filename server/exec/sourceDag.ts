@@ -6,7 +6,7 @@
  */
 import type { DagNodeSpec, DagWorkflowDefinition, GatewaySettings, ModelEndpointConfig, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { getEnabledDags } from '../dagEngine.ts';
-import { writingPlan } from './documentPlan.ts';
+import { WEB_MATERIAL_CHARS, writingPlan } from './documentPlan.ts';
 import type { Stage, Stages } from './chapterWriter.ts';
 
 export const SOURCE_WRITING_DAG_ID = 'dag-source-writing';
@@ -16,8 +16,8 @@ export const SOURCE_WRITING_MIN_CHARS = 14_000;
 const docsLength = (docs: UploadedDocumentContext[]) => docs.reduce((n, d) => n + d.fullText.length, 0);
 
 /**
- * 按“附件长度 + 交付意图”匹配。提问里点名了某个原文写作 DAG 时不要求长度。
- * 返回的 plan 带 audit（附件字符数），供预算和耗时预估把通读与审核算进去。
+ * 按“附件长度或联网取材 + 交付意图”匹配。提问里点名了某个原文写作 DAG 时不要求长度。
+ * 返回的 plan 带 audit（素材字符数，联网素材按上限估），供预算和耗时预估把通读与审核算进去。
  */
 export function matchSourceWriting(p: {
   prompt: string;
@@ -27,19 +27,21 @@ export function matchSourceWriting(p: {
   /** 设置里关了 DAG，或本次不允许使用企业资产 */
   disabled?: boolean;
 }) {
-  if (p.disabled || !p.docs.length) return;
+  if (p.disabled) return;
   const plan = writingPlan(p.prompt, p.docs, p.tables, p.maxSteps);
-  if (!plan) return;
+  // 审核看写作任务，不看素材来源：有附件或要联网取材都可以
+  if (!plan || (!p.docs.length && !plan.web)) return;
   const lower = p.prompt.toLowerCase();
   const candidates = getEnabledDags().filter((d) => d.nodes.some((n) => n.role === 'source_sections'));
   const named = candidates.find((d) => lower.includes(d.id.toLowerCase()) || lower.includes(d.name.toLowerCase()));
-  const long = docsLength(p.docs) > SOURCE_WRITING_MIN_CHARS;
+  const chars = docsLength(p.docs) + (plan.web ? WEB_MATERIAL_CHARS : 0);
+  const long = plan.web || chars > SOURCE_WRITING_MIN_CHARS;
   const dag = named ?? (long
     // 自建的（通常是改了模型或思考强度的副本）按触发词优先，否则用内置的
     ? candidates.find((d) => !d.builtIn && d.triggers.some((t) => t.length >= 2 && lower.includes(t.toLowerCase())))
       ?? candidates.find((d) => d.id === SOURCE_WRITING_DAG_ID)
     : undefined);
-  return dag ? { dag, plan: { ...plan, audit: docsLength(p.docs) } } : undefined;
+  return dag ? { dag, plan: { ...plan, audit: chars } } : undefined;
 }
 
 /** 把节点配置换成写作器的分步设置：轻量档用 Native 模型位，强推理档用强模型位 */

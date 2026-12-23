@@ -3,6 +3,7 @@
  * 这里只放可由代码判定的部分，论证是否成立由审核模型按同一套标准判断。
  */
 import { countEffectiveWords } from '../dagEngine.ts';
+import { stripCitations } from './citations.ts';
 import { toNumber } from './sourceFidelity.ts';
 
 export type ChapterContract = {
@@ -79,7 +80,7 @@ export function pieceCounts(plan: Length, outline: { heading: string }[], sectio
   return (pieceGroups(plan.pieces, outline) ?? []).map((chapters, i) => ({
     label: plan.pieces!.name + (i + 1),
     chapters,
-    words: chapters.reduce((n, c) => n + countEffectiveWords(sections[c].paragraphs.join('\n\n')), 0),
+    words: chapters.reduce((n, c) => n + countEffectiveWords(stripCitations(sections[c].paragraphs.join('\n\n'))), 0),
   }));
 }
 

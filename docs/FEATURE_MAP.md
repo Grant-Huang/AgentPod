@@ -15,6 +15,8 @@
 
 **长文故障恢复**　见 `server/exec/chapterWriter.ts`、`server/exec/piRunner.ts`、`server/appRoutes.ts`。大纲契约、倒推核对与字数说明见 `server/exec/outlineContract.ts`，缝合与精简的把关规则见 `server/exec/polish.ts`，取段与审核用例见 `tests/source-dag.test.ts`。大纲截断及网络故障用例见 `tests/long-delivery.test.ts`，断流计量见 `tests/chat-stream-reducer.test.ts`。
 
+**联网取材写报告**　取材见 `server/exec/webMaterials.ts`，引用标注与来源列表见 `server/exec/citations.ts`，识别规则在 `server/exec/documentPlan.ts` 的 `wantsWebSources`；写作和两道审核复用原文写作 DAG。测试见 `tests/web-materials.test.ts`，模型和 Tavily 都是假服务。另用 Groq 上的 gpt-oss-20b 写作、gpt-oss-120b 审核实跑过一篇 4 章报告（素材为维基百科条目的节选），流程走完并交付，但小模型仍有误读和过度推论，审核能指出、返工未必能改好。未用真实 Tavily 密钥验证。
+
 **原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
 
 **写作请求顺序对照**　`server/exec/chapterWriter.ts` 与 `src/shared/experiment.ts`（变量 `prompt_order`），两侧共用通读与大纲见 `server/sharedResults.ts`，测试见 `tests/source-dag.test.ts`、`tests/compare-experiment.test.ts`，只用假模型服务验证过。

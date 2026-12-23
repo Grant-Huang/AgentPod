@@ -155,7 +155,7 @@ it('追问重做：复用通读要点，标记沿用的章节原文照搬', asyn
   await run(undefined, (s) => (first = s), () => {});
   const before = calls.length;
   const events: StreamEvent[] = [];
-  await run(reusableDraft({ docs: [long], draft: first }, [long]), () => {}, (e) => events.push(e));
+  await run(reusableDraft({ docs: [long], draft: first }, { docs: [long] }), () => {}, (e) => events.push(e));
   const again = calls.slice(before).map((c) => c.text);
   // 通读不重做；大纲请求里列出旧章节；第 1 章沿用，只写第 2 章
   assert.ok(!again.some((c) => c.includes('通读下面这一段原文')));
