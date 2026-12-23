@@ -3,6 +3,7 @@
  * 这里只放可由代码判定的部分，论证是否成立由审核模型按同一套标准判断。
  */
 import { countEffectiveWords } from '../dagEngine.ts';
+import { toNumber } from './sourceFidelity.ts';
 
 export type ChapterContract = {
   /** 本章得出的结论句 */
@@ -27,7 +28,9 @@ export type OutlineContract = {
 };
 type Item = ChapterContract & { heading: string; focus: string; cards: number[]; keep?: number };
 type Outline = OutlineContract & { outline: Item[] };
-type Length = { words: number; chapterWords: number; asked?: number; wordRange?: readonly [number, number] };
+/** 用户按篇给的要求：几篇、叫什么、每篇多少字 */
+export type Pieces = { count: number; name: string; words: number; chapters: number };
+type Length = { words: number; chapterWords: number; asked?: number; wordRange?: readonly [number, number]; pieces?: Pieces };
 
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
@@ -53,17 +56,56 @@ export function parseContract(data: any): OutlineContract {
   };
 }
 
+/** 按章名前缀（“讲座一：”）把章节归到各篇，返回每篇的章节下标；有章节认不出或有篇缺章时返回 undefined */
+export function pieceGroups(pieces: Pieces | undefined, outline: { heading: string }[]): number[][] | undefined {
+  if (!pieces) return;
+  const name = pieces.name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const no = '\\s*(\\d+|[一二两三四五六七八九十]+)\\s*';
+  const prefix = new RegExp('^(?:' + name + no + '|第' + no + '[个场篇]?' + name + ')');
+  const groups: number[][] = Array.from({ length: pieces.count }, () => []);
+  for (const [i, { heading }] of outline.entries()) {
+    const m = prefix.exec(heading);
+    const group = m && groups[toNumber(m[1] ?? m[2]) - 1];
+    if (!group) return;
+    group.push(i);
+  }
+  return groups.every((g) => g.length) ? groups : undefined;
+}
+/** 每篇至少要写到的字数：“不少于”时等于约定字数，“约”时允许向下浮动 */
+export const pieceFloor = (plan: Length) => Math.round((plan.pieces?.words ?? 0) * (plan.wordRange?.[0] ?? 0.75));
+
+/** 各篇正文的实际字数；没有按篇要求或章节归不到篇时为空 */
+export function pieceCounts(plan: Length, outline: { heading: string }[], sections: { paragraphs: string[] }[]) {
+  return (pieceGroups(plan.pieces, outline) ?? []).map((chapters, i) => ({
+    label: plan.pieces!.name + (i + 1),
+    chapters,
+    words: chapters.reduce((n, c) => n + countEffectiveWords(sections[c].paragraphs.join('\n\n')), 0),
+  }));
+}
+
 /** 把各章规划字数折算进允许的浮动范围；有章节没给字数时整体不用，沿用平均分配 */
 export function fitWords<T extends Item>(items: T[], plan: Length): T[] {
   if (items.some((c) => !c.words)) return items.map(({ words: _words, ...c }) => c as unknown as T);
   const [low, high] = plan.wordRange ?? [0.75, 1.25];
+  const groups = pieceGroups(plan.pieces, items);
+  if (groups) {
+    // 按篇给字数时逐篇折算：只看全文总量，会一篇写很多、另一篇不够。下限留 10% 余量，给精简和返工用
+    const { words } = plan.pieces!;
+    const out = [...items];
+    for (const chapters of groups) {
+      const sum = chapters.reduce((n, i) => n + items[i].words!, 0);
+      const total = Math.max(words * low * 1.1, Math.min(words * high, sum));
+      for (const i of chapters) out[i] = { ...items[i], words: Math.min(plan.chapterWords, Math.max(120, Math.round((items[i].words! * total) / sum))) };
+    }
+    return out;
+  }
   const sum = items.reduce((n, c) => n + c.words!, 0);
   const total = Math.max(plan.words * low, Math.min(plan.words * high, sum));
   return items.map((c) => ({ ...c, words: Math.min(plan.chapterWords, Math.max(120, Math.round((c.words! * total) / sum))) }));
 }
 
 /** 不用模型就能看出的结构问题 */
-export function contractProblems(d: Outline): string[] {
+export function contractProblems(d: Outline, pieces?: Pieces): string[] {
   const at = (test: (c: Item, i: number) => boolean) => d.outline.flatMap((c, i) => (c.keep === undefined && test(c, i) ? [i + 1] : []));
   const noClaim = at((c) => !c.claim);
   const noLink = at((c, i) => i > 0 && !c.because);
@@ -72,6 +114,8 @@ export function contractProblems(d: Outline): string[] {
   const repeated = [...owners].filter(([id, chapters]) => chapters.length > 1 && !d.shared?.includes(id));
   const loose = (d.hooks ?? []).filter((h) => h.close > d.outline.length);
   return [
+    pieces && !pieceGroups(pieces, d.outline)
+      ? '全文要分成 ' + pieces.count + ' 个' + pieces.name + '，每章章名都要以“' + pieces.name + '一：”这样的前缀开头，且每个' + pieces.name + '都有章节' : '',
     loose.length ? '前后呼应指向了不存在的章节：' + loose.map((h) => h.text).join('、') : '',
     noClaim.length ? '第 ' + noClaim.join('、') + ' 章缺少结论句 claim' : '',
     noLink.length ? '第 ' + noLink.join('、') + ' 章没有写明为什么接在上一章之后（because）' : '',
