@@ -11,6 +11,9 @@ import { createManualDocumentContext, getDocumentContexts } from '../server/docP
 import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
+import { unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
+import { expandStorylineRequest } from '../server/exec/storyline.ts';
+import { resolveContextWindow } from '../server/modelContext.ts';
 import { NativeRunner } from '../server/exec/runners.ts';
 import { TaskManager } from '../server/exec/tasks.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
@@ -44,20 +47,23 @@ it('节点配置决定每一步用哪个模型和思考强度', () => {
   assert.equal(stages.cards.endpoint.thinking, 'off');
   assert.equal(stages.outline.endpoint.thinking, 'low');
   assert.equal(stages.outline.review?.endpoint.modelId, DEFAULT_GATEWAY_SETTINGS.escalation.modelId);
-  assert.equal(stages.sections.review?.endpoint.thinking, 'high');
+  assert.equal(stages.sections.review?.endpoint.thinking, 'low');
 });
 
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
 async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '') {
   const calls: { model: string; text: string }[] = [];
   const server = createServer(async (req, res) => {
+    // 窗口探测请求：这个假服务不提供窗口信息
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
     let raw = '';
     for await (const c of req) raw += c;
     const body = JSON.parse(raw);
     const text = body.messages.at(-1).content as string;
     calls.push({ model: body.model, text });
     const reply =
-      text.includes('通读以上全文') ? '{"gist":"评审需要独立证据"}'
+      text.includes('"alternatives"') ? '{"audience":"研发团队","purpose":"建立共识","thesis":"评审要靠独立证据","thread":"评审案例","alternatives":[{"label":"面向业务","thesis":"先讲落地步骤"}]}'
+      : text.includes('通读以上全文') ? '{"gist":"评审需要独立证据"}'
       : text.includes('通读下面这一段原文')
         ? JSON.stringify({ cards: [{ claim: '要用独立证据', quote: '所以要用独立证据来校验结论', caveat: '' }] })
       : text.includes('找出要点之间的关系') ? '{"relations":[{"type":"因果","from":1,"to":2,"note":"同源导致偏好一致"},{"type":"因果","from":1,"to":99,"note":"无出处"}]}'
@@ -93,7 +99,7 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
     record: (_u, e) => used.push(e.modelId), remaining: () => 1_000_000,
   });
   const steps = events.flatMap((e) => (e.type === 'step' ? [e.status ?? ''] : []));
-  const order = ['全文通读', '通读资料 1/', '建立逻辑关系', '规划创作大纲', '审核大纲', '撰写第 1 章', '撰写第 2 章', '审核第 1 章', '按审核意见重写第 1 章', '审核第 2 章', '审核全篇衔接'];
+  const order = ['全文通读', '通读资料 1/', '建立逻辑关系', '确定讲述主线', '规划创作大纲', '审核大纲', '撰写第 1 章', '撰写第 2 章', '审核第 1 章', '按审核意见重写第 1 章', '审核第 2 章', '审核全篇衔接'];
   let at = -1;
   for (const name of order) {
     const next = steps.findIndex((s, i) => i > at && s.startsWith(name));
@@ -162,4 +168,171 @@ it('从任务入口命中原文写作 DAG 并交付文件', async (t) => {
   assert.ok(events.some((e) => e.type === 'artifact'));
   assert.ok(calls.some((c) => c.model === 'strong' && c.text.includes('对照原文检查大纲')));
   assert.ok(task.budget.timeoutMs >= chapterBudget(matchSourceWriting({ prompt, docs: [long], tables: 0 })!.plan).timeoutMs);
+});
+
+it('换主线接回原提问，复用通读结果只重写大纲和正文', async (t) => {
+  const { calls, endpoint } = await fakeModel(t);
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint('strong') };
+  const run = async (text: string) => {
+    const match = matchSourceWriting({ prompt: text, docs: [long], tables: 0 })!;
+    assert.ok(match, text);
+    const events: StreamEvent[] = [];
+    await writeChapters({
+      plan: match.plan, prompt: text, docs: [long], settings,
+      stages: stagesFromDag(match.dag, settings, endpoint('light')),
+      context: '', emit: (e) => events.push(e), record: () => {}, remaining: () => 1_000_000,
+    });
+    return events;
+  };
+  const first = await run(prompt);
+  assert.ok(first.some((e) => e.type === 'suggestions' && e.items[0].startsWith('换主线：面向业务')));
+  assert.match(first.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), /本次按：受众「研发团队」/);
+  const history = [{ role: 'user', content: prompt }, { role: 'assistant', content: '已生成' }];
+  const switched = expandStorylineRequest('换主线：面向业务，不需要联网搜索', history);
+  assert.equal(switched, prompt + '\n换主线：面向业务，不需要联网搜索');
+  // 连续换两次仍接回最初的提问
+  assert.equal(expandStorylineRequest('换主线：面向管理层', [...history, { role: 'user', content: '换主线：面向业务' }]), prompt + '\n换主线：面向管理层');
+  assert.equal(expandStorylineRequest('换主线：x', []), '换主线：x');
+  const before = calls.length;
+  await run(switched);
+  const again = calls.slice(before).map((c) => c.text);
+  assert.ok(!again.some((c) => c.includes('通读下面这一段原文') || c.includes('通读以上全文') || c.includes('找出要点之间的关系')), '不应重新通读');
+  assert.ok(again.some((c) => c.includes('用户要求换主线，以此为准：面向业务')));
+});
+
+it('上下文窗口：手动优先，本地服务自动读取，窗口小时不尝试全文通读', async (t) => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [{ id: 'light', max_model_len: 8192 }] }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const baseUrl = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1';
+  assert.equal(await resolveContextWindow({ provider: 'local', modelId: 'light', baseUrl }, 'lightweight'), 8192);
+  assert.equal(await resolveContextWindow({ provider: 'local', modelId: 'light', baseUrl, contextWindow: 32000 }, 'lightweight'), 32000);
+  assert.equal(await resolveContextWindow({ provider: 'local', modelId: 'other', baseUrl }, 'lightweight'), undefined);
+
+  const fake = await fakeModel(t);
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: fake.endpoint('strong') };
+  const match = matchSourceWriting({ prompt, docs: [long], tables: 0 })!;
+  const events: StreamEvent[] = [];
+  await writeChapters({
+    plan: match.plan, prompt: prompt + '（小窗口）', docs: [long], settings,
+    stages: stagesFromDag(match.dag, settings, { ...fake.endpoint('light'), contextWindow: 8192 }),
+    context: '', emit: (e) => events.push(e), record: () => {}, remaining: () => 1_000_000,
+  });
+  const steps = events.flatMap((e) => (e.type === 'step' ? [e.status] : []));
+  assert.ok(!steps.includes('全文通读') && steps.includes('归纳全文主线'), steps.join(' '));
+  // 分段按窗口调小：段数多于默认的按 8000 字符分段
+  assert.ok(Number(/通读资料 1\/(\d+)/.exec(steps.join(' '))![1]) > Math.ceil(long.fullText.length / 8000));
+});
+
+it('审核回复被思考占满时降低思考重试；数量问题的修复带上原稿', async (t) => {
+  const calls: { model: string; text: string; max: number }[] = [];
+  let audits = 0;
+  let chapters = 0;
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+    let raw = '';
+    for await (const c of req) raw += c;
+    const body = JSON.parse(raw);
+    const text = body.messages.at(-1).content as string;
+    calls.push({ model: body.model, text, max: body.max_tokens ?? body.max_completion_tokens });
+    let finish = 'stop';
+    let reply: string;
+    if (text.includes('对照原文检查这一章') && ++audits === 1) { reply = ''; finish = 'length'; }
+    else if (text.includes('"problems"')) reply = '{"problems":[]}';
+    else if (text.includes('只列大纲')) reply = '{"title":"评审","outline":[{"heading":"问题","focus":"提出问题","doc":1,"line":400,"cards":[]},{"heading":"办法","focus":"给出办法","doc":1,"line":500,"cards":[]}]}';
+    else if (text.includes('撰写') || text.includes('直接写 Markdown'))
+      reply = (++chapters === 1 ? '分为三层：\n\n- 甲\n- 乙' : '第' + chapters + '段正文。') + '\n\n> 结论：需要独立证据。';
+    else reply = '{"cards":[]}';
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: finish }],
+      usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const baseUrl = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1';
+  // 用不能关闭思考的模型名，验证降到最低档
+  const strong: ModelEndpointConfig = { provider: 'zhipu', modelId: 'glm-5.3', baseUrl };
+  process.env.ZHIPU_API_KEY = 'test';
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: strong };
+  const match = matchSourceWriting({ prompt, docs: [long], tables: 0 })!;
+  const events: StreamEvent[] = [];
+  await writeChapters({
+    plan: match.plan, prompt, docs: [long], settings,
+    stages: stagesFromDag(match.dag, settings, { provider: 'local', modelId: 'light', baseUrl }),
+    context: '', emit: (e) => events.push(e), record: () => {}, remaining: () => 1_000_000,
+  });
+  const audit = calls.filter((c) => c.text.includes('对照原文检查这一章'));
+  assert.ok(audit[0].max >= 10_000, '开思考时应放大输出上限：' + audit[0].max);
+  assert.ok(events.some((e) => e.type === 'step' && e.status === '审核第 1 章（降低思考）'));
+  // 撞过一次之后，同一模型后面的审核不再重复撞
+  assert.equal(events.filter((e) => e.type === 'step' && e.status?.includes('降低思考')).length, 1);
+  const repair = calls.find((c) => c.text.includes('上次稿件'))!;
+  assert.match(repair.text, /上次稿件\n分为三层：\n\n- 甲\n- 乙/);
+  assert.doesNotMatch(repair.text, /请精简重写/);
+});
+
+it('带省略号的引文按两侧分别核对', () => {
+  const source = [doc('引文', '整体设计非常优秀，架构清晰，充分体现了良好的工程实践。不过还有一些小的优化空间。')];
+  assert.deepEqual(unverifiedQuotes('评语常是「整体设计非常优秀……不过还有一些小的优化空间」。', source), []);
+  assert.equal(unverifiedQuotes('评语是「整体设计非常糟糕……不过还有一些小的优化空间」。', source).length, 1);
+  assert.equal(unverifiedQuotes('评语是「不过还有一些小的优化空间……整体设计非常优秀」。', source).length, 1, '顺序颠倒');
+});
+
+it('审核连续失败后停掉后续审核，照常交付', async (t) => {
+  let audits = 0;
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+    let raw = '';
+    for await (const c of req) raw += c;
+    const text = JSON.parse(raw).messages.at(-1).content as string;
+    let reply = '第几段正文' + raw.length + '。\n\n> 结论：需要独立证据。';
+    if (text.includes('"problems"')) { audits++; reply = '不是 JSON'; }
+    else if (text.includes('通读下面这一段原文')) reply = '{"cards":[]}';
+    else if (text.includes('只列大纲'))
+      reply = JSON.stringify({ title: '评审', outline: Array.from({ length: 8 }, (_, i) => ({ heading: '章' + i, focus: '回答' + i, doc: 1, line: i * 100 + 1, cards: [] })) });
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const endpoint: ModelEndpointConfig = { provider: 'local', modelId: 'm', baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' };
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint };
+  const ask = prompt + '，分章写 8 章';
+  const match = matchSourceWriting({ prompt: ask, docs: [long], tables: 0 })!;
+  const events: StreamEvent[] = [];
+  await writeChapters({
+    plan: match.plan, prompt: ask, docs: [long], settings, stages: stagesFromDag(match.dag, settings, endpoint),
+    context: '', emit: (e) => events.push(e), record: () => {}, remaining: () => 1_000_000,
+  });
+  assert.equal(audits, 2, '大纲审核和第 1 章审核失败后不再尝试');
+  assert.ok(events.some((e) => e.type === 'artifact'));
+  assert.match(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), /已停止后续审核与返工/);
+});
+
+it('通读连续失败时中止任务，不带着缺口继续写', async (t) => {
+  const server = createServer((req, res) => {
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+    req.resume();
+    req.on('end', () => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: '不是 JSON' }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } }));
+    });
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const endpoint: ModelEndpointConfig = { provider: 'local', modelId: 'broken', baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' };
+  const match = matchSourceWriting({ prompt, docs: [long], tables: 0 })!;
+  let checkpoint = '';
+  await assert.rejects(writeChapters({
+    plan: match.plan, prompt: prompt + '（坏模型）', docs: [long], settings: DEFAULT_GATEWAY_SETTINGS,
+    stages: stagesFromDag(match.dag, DEFAULT_GATEWAY_SETTINGS, endpoint),
+    context: '', emit: () => {}, save: (s) => (checkpoint = s), record: () => {}, remaining: () => 1_000_000,
+  }), /通读连续 3 段失败/);
+  // 断点停在失败之前，换模型重试时这几段会重读
+  assert.match(checkpoint, /"readDone":0/);
 });

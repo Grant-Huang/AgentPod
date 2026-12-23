@@ -29,6 +29,7 @@ import {
 import { getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
 import { matchSourceWriting } from './sourceDag.ts';
+import { expandStorylineRequest } from './storyline.ts';
 import { getWorkbookSession } from '../excelToSql.ts';
 import { historyForEnterpriseScope } from '../../src/shared/analysisCatalog.ts';
 import { getEnabledSkills } from '../skills.ts';
@@ -95,7 +96,9 @@ export function handleUserMessage(p: HandleMessageParams): Promise<void> {
 
 async function executeMessage(p: HandleMessageParams, traceId: string): Promise<void> {
   const t0 = Date.now();
-  const { conversationId, messageId, prompt, emit } = p;
+  const { conversationId, messageId, emit } = p;
+  // “换主线：……”接回上一次写作提问，路由和预算才能按写作任务处理
+  const prompt = expandStorylineRequest(p.prompt, p.history);
   const isolated = p.enterpriseAssets === 'none';
   const rawHistory = historyForEnterpriseScope(p.history, isolated ? 'none' : 'auto');
   const docIds = isolated ? [] : p.docIds || [];

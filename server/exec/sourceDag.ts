@@ -65,6 +65,7 @@ export function stagesFromDag(dag: DagWorkflowDefinition, settings: GatewaySetti
     gist: stage('source_gist'),
     cards: stage('source_cards') ?? fallback,
     relations: stage('source_relations'),
+    storyline: stage('source_storyline'),
     outline: stage('source_outline') ?? fallback,
     sections,
   };

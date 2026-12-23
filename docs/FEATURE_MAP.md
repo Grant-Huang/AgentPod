@@ -7,13 +7,17 @@
 
 **追问合并重做**　`src/shared/followUpMerge.ts`、`server/exec/reuse.ts`、`server/exec/chapterWriter.ts` 的章节沿用。回归见 `tests/follow-up-merge.test.ts`、`tests/source-dag.test.ts`。已用假模型服务加真实浏览器走通（停旧任务、不重读附件、沿用两章、改交付格式），真实模型对“哪些章节可沿用”的判断待验收。
 
-**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。长附件先分段通读提取要点再写大纲，交付前复查引文、清单数量和提问轮次覆盖（`server/exec/sourceFidelity.ts`，测试 `tests/source-fidelity.test.ts`）。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
+**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。长附件先分段通读提取要点再写大纲，原文里找不到的引文由代码去掉引号改为转述并写明，交付前复查清单数量和提问轮次覆盖（`server/exec/sourceFidelity.ts`，测试 `tests/source-fidelity.test.ts`）。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
 
 **普通会话部署验证**　[测试要求、模拟附件与机器预期](CHAT_DEPLOYMENT_TESTS.md) · [回归检查](../tests/chat-dataset.test.ts)。真实部署待验收。
 
 **长文故障恢复**　见 `server/exec/chapterWriter.ts`、`server/exec/piRunner.ts`、`server/appRoutes.ts`。大纲截断及网络故障用例见 `tests/long-delivery.test.ts`，断流计量见 `tests/chat-stream-reducer.test.ts`。
 
 **原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
+
+**讲述主线与换主线**　`server/exec/storyline.ts`（推断结果、换主线请求接回原提问、分析复用）。**模型上下文窗口**　`server/modelContext.ts`，设置项在 `src/components/UnifiedSettingsModal.tsx`。两者测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
+
+**执行记录运行摘要**　每个模型步骤显示“(执行器, 模型, 思考深度, 上下文)”，格式在 `src/shared/stepRuntime.ts`，展示在 `src/components/ExecutionTraceAccordion.tsx`。上下文是该次调用的实际输入 Token，不是模型窗口大小；一步内多次调用的合计不显示。测试见 `tests/step-runtime.test.ts`。
 
 **路由决策与对照**　`server/exec/decision.ts` 定义协议与预算。`tests/direct-decision.test.ts` 和 `tests/exec.test.ts` 验证规则与执行链路。`scripts/direct-ab.ts` 回放新旧规则。详见[路由架构](DIRECT_FIRST_ARCHITECTURE.md)。
 

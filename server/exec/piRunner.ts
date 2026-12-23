@@ -267,6 +267,9 @@ export class PiRunner implements AgentRunner {
         durationMs: 0,
       });
 
+      // Pi 把 OpenAI 兼容模型声明为不支持推理，思考档位只对 Gemini 生效
+      const piLevel = this.piThinkingLevel(endpoint);
+      const piRuntime = { agent: 'pi' as const, thinking: endpoint.provider === 'gemini' ? piLevel : 'auto' as const };
       let aggregate: TokenUsage | undefined;
       let round = 0;
       let modelTrace = '';
@@ -278,7 +281,7 @@ export class PiRunner implements AgentRunner {
             modelStartedAt = performance.now();
             modelTrace = 'pi_model_' + ctx.runId + '_' + (++round);
             emit({ type: 'step', traceId: modelTrace, phase: 'model', step: round, maxSteps,
-              modelId: endpoint.modelId, status: 'Pi 模型第 ' + round + ' 轮' + (recovering ? '（网络恢复）' : '') });
+              modelId: endpoint.modelId, runtime: piRuntime, status: 'Pi 模型第 ' + round + ' 轮' + (recovering ? '（网络恢复）' : '') });
           } else if (!lecture && ev.type === 'message_update' && ev.assistantMessageEvent?.type === 'text_delta') {
             emit({ type: 'text_delta', delta: ev.assistantMessageEvent.delta });
           } else if (ev.type === 'tool_execution_start') {
@@ -516,7 +519,7 @@ export function buildModelConfig(endpoint: ModelEndpointConfig): {
           name: `AgentPod · ${meta.label}`,
           baseUrl,
           api: 'openai-completions',
-          models: [{ id: endpoint.modelId, name: endpoint.modelId, reasoning: false, contextWindow: 128000, maxTokens: 16384 }],
+          models: [{ id: endpoint.modelId, name: endpoint.modelId, reasoning: false, contextWindow: endpoint.contextWindow || 128000, maxTokens: 16384 }],
           compat: { supportsDeveloperRole: false, supportsReasoningEffort: false, supportsUsageInStreaming: false },
         },
       },

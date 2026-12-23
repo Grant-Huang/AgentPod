@@ -3,6 +3,7 @@ import { modelObject } from './exec/modelOutput.ts';
 import { writeChapters } from './exec/chapterWriter.ts';
 import { matchSourceWriting, stagesFromDag } from './exec/sourceDag.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
+import { stepThinking } from './thinking.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { currentTraceId, traceStage } from './observability.ts';
 import type {
@@ -1320,6 +1321,7 @@ export async function runHarnessSession(params: {
     traceId: 'trace_route',
     phase: 'route',
     modelId: settings.lightweight.modelId,
+    runtime: { agent: 'native', thinking: stepThinking(settings.lightweight, 'lightweight') },
     status: `正在路由（${settings.lightweight.modelId}）`,
   });
 
@@ -1574,6 +1576,7 @@ export async function runHarnessSession(params: {
       traceId: stepTraceId,
       phase: 'model',
       modelId: activeEndpoint.modelId,
+      runtime: { agent: 'native', thinking: stepThinking(activeEndpoint, activeTier) },
       status: `${actionText}（${activeEndpoint.modelId}）`,
     });
 
@@ -2735,6 +2738,7 @@ export async function runHarnessSession(params: {
         traceId: synthTraceId,
         phase: 'synth',
         modelId: activeEndpoint.modelId,
+        runtime: { agent: 'native', thinking: stepThinking(activeEndpoint, activeTier) },
         status: `正在汇总结果并生成回答（${activeEndpoint.modelId}）`,
       });
       try {

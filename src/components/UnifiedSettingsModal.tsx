@@ -535,6 +535,20 @@ export function TierEditor({
             onChange={onChange}
           />
         )}
+
+        <div>
+          <label className="block text-xs font-medium text-slate-700 mb-1">
+            上下文窗口（Token，可不填）
+          </label>
+          <input
+            type="number"
+            min={0}
+            value={value.contextWindow ?? ''}
+            onChange={(e) => onChange({ ...value, contextWindow: Number(e.target.value) > 0 ? Math.floor(Number(e.target.value)) : undefined })}
+            placeholder="本地服务会尝试自动读取"
+            className="w-full px-3 py-2 text-xs font-mono rounded-md border border-slate-300 bg-white text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/20 focus:border-blue-600"
+          />
+        </div>
       </div>
 
       {suggestedModels.length > 0 && (

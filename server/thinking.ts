@@ -183,6 +183,12 @@ export function resolveThinking(endpoint: ModelEndpointConfig, tier: Tier): Thin
   };
 }
 
+/** 执行记录用：这次调用实际下发的思考档位；没有下发参数时为 'auto' */
+export function stepThinking(endpoint: ModelEndpointConfig, tier: Tier): ThinkingEffort | 'auto' {
+  const r = resolveThinking(endpoint, tier);
+  return r.willSend && r.applied ? r.applied : 'auto';
+}
+
 /** 把补丁深度合并进请求体（对象递归合并，其余覆盖） */
 export function deepMerge(target: Record<string, any>, patch: Record<string, any>): Record<string, any> {
   for (const [k, v] of Object.entries(patch)) {

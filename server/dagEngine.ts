@@ -1,3 +1,4 @@
+import { stepThinking } from './thinking.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { traceStage } from './observability.ts';
 import { throwIfAborted } from './exec/abort.ts';
@@ -81,16 +82,21 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
         promptTemplate: '没有原文依据的关系不要写。',
       },
       {
-        id: 'outline', name: '规划大纲', role: 'source_outline', tier: 'lightweight', thinking: 'low', dependsOn: ['relations'],
+        id: 'storyline', name: '讲述主线', role: 'source_storyline', tier: 'lightweight', thinking: 'low', dependsOn: ['relations'],
+        description: '按提问和通读结果推断受众、中心论点和贯穿案例，并给两个备选，交付后可换。',
+        promptTemplate: '中心论点要回答听众为什么要听，不要复述资料目录。',
+      },
+      {
+        id: 'outline', name: '规划大纲', role: 'source_outline', tier: 'lightweight', thinking: 'low', dependsOn: ['storyline'],
         description: '重新组织论证顺序，生成大纲后对照原文审核。',
         promptTemplate: '每章回答一个明确的问题，并承接上一章。',
-        review: { tier: 'escalation', thinking: 'high' },
+        review: { tier: 'escalation', thinking: 'low' },
       },
       {
         id: 'sections', name: '分章撰写', role: 'source_sections', tier: 'lightweight', thinking: 'off', dependsOn: ['outline'],
         description: '按大纲带着原文段落分章撰写，逐章审核并检查全篇衔接。',
         promptTemplate: '自己归纳的建议要说明是本文建议。',
-        review: { tier: 'escalation', thinking: 'high' },
+        review: { tier: 'escalation', thinking: 'low' },
       },
     ],
   },
@@ -526,6 +532,7 @@ function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
     'source_gist',
     'source_cards',
     'source_relations',
+    'source_storyline',
     'source_outline',
     'source_sections',
   ]);
@@ -1310,6 +1317,7 @@ export async function executeDagWorkflow(params: {
         traceId,
         phase: 'model',
         modelId: endpoint.modelId,
+        runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier) },
         status: `正在执行 DAG · ${node.name}（${endpoint.modelId}，${items.length} 个条目，并发 ${concurrency}）`,
       });
       if (items.length === 0) {
@@ -1376,6 +1384,7 @@ export async function executeDagWorkflow(params: {
         traceId,
         phase: 'model',
         modelId: endpoint.modelId,
+        runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier) },
         status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
       });
 
@@ -1488,6 +1497,7 @@ ${dag.defaultWordBudget ? `总体字数预算区间：${totalBudget.min} ~ ${tot
           traceId,
           phase: 'model',
           modelId: endpoint.modelId,
+          runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier) },
           status: `正在执行 DAG · ${node.name} [${i + 1}/${outlineSections.length}: ${sec.title}]（${endpoint.modelId}）`,
         });
 
@@ -1597,6 +1607,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
         traceId,
         phase: 'model',
         modelId: endpoint.modelId,
+        runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier), aggregate: true },
         status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
       });
 
@@ -1734,6 +1745,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
       traceId,
       phase: isFinalNode ? 'synth' : 'model',
       modelId: endpoint.modelId,
+      runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier) },
       status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
     });
 

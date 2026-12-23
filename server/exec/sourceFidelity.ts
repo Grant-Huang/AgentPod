@@ -23,7 +23,8 @@ export const MAX_READ_BLOCKS = 24;
 export type ReadBlock = { doc: number; start: number; end: number; text: string };
 
 /** 按行把资料切成不超过 READ_BLOCK_CHARS 的段，行号从 1 开始 */
-export function readBlocks(docs: UploadedDocumentContext[]): ReadBlock[] {
+/** blockChars 可以按模型窗口调小；缺省 READ_BLOCK_CHARS */
+export function readBlocks(docs: UploadedDocumentContext[], blockChars = READ_BLOCK_CHARS): ReadBlock[] {
   const blocks: ReadBlock[] = [];
   docs.forEach((d, i) => {
     let lines: string[] = [];
@@ -37,9 +38,9 @@ export function readBlocks(docs: UploadedDocumentContext[]): ReadBlock[] {
     };
     d.fullText.split('\n').forEach((line, n) => {
       // 单行超长时切成几段分别读，不丢内容（同一行号会出现在多段里）
-      for (let at = 0; at === 0 || at < line.length; at += READ_BLOCK_CHARS) {
-        const part = line.slice(at, at + READ_BLOCK_CHARS);
-        if (size + part.length > READ_BLOCK_CHARS && lines.length) {
+      for (let at = 0; at === 0 || at < line.length; at += blockChars) {
+        const part = line.slice(at, at + blockChars);
+        if (size + part.length > blockChars && lines.length) {
           flush(n);
           // 切在行中间时，下一段仍从这一行开始
           if (at) start = n + 1;
@@ -64,16 +65,60 @@ const QUOTE = /“([^”\n]{1,300})”|「([^」\n]{1,300})」/g;
 /** 短于这个长度的引号多是术语或强调，不当引文核对 */
 const MIN_QUOTE = 12;
 
+/** 引文中间的省略号；省略处两侧分别核对 */
+const ELLIPSIS = /(?:…+|⋯+|\.{3,}|。{3,})/;
+/** 省略掉的部分最长多少字符（归一化后）；隔得更远的拼接不算同一段引文 */
+const MAX_OMITTED = 300;
+
+function quoted(source: string, parts: string[]) {
+  for (let from = source.indexOf(parts[0]); from >= 0; from = source.indexOf(parts[0], from + 1)) {
+    let end = from + parts[0].length;
+    const found = parts.slice(1).every((part) => {
+      const at = source.indexOf(part, end);
+      if (at < 0 || at - end > MAX_OMITTED) return false;
+      end = at + part.length;
+      return true;
+    });
+    if (found) return true;
+  }
+  return false;
+}
+
+/** 判断一段引号内容是否在原文里找不到；短引号视作术语，不算 */
+function quoteChecker(docs: UploadedDocumentContext[]) {
+  const sources = docs.map((d) => normalizeQuote(d.fullText));
+  return (quote: string) => {
+    const parts = quote.split(ELLIPSIS).map(normalizeQuote).filter(Boolean);
+    // 按省略号两侧的总长度判断是否需要核对
+    return parts.join('').length >= MIN_QUOTE && !sources.some((source) => quoted(source, parts));
+  };
+}
+
 export function unverifiedQuotes(output: string, docs: UploadedDocumentContext[]) {
   if (!docs.length) return [];
-  const source = docs.map((d) => normalizeQuote(d.fullText)).join('\n');
-  const missing = new Set<string>();
-  for (const m of output.matchAll(QUOTE)) {
-    const quote = (m[1] ?? m[2]).trim();
-    const key = normalizeQuote(quote);
-    if (key.length >= MIN_QUOTE && !source.includes(key)) missing.add(quote);
-  }
-  return [...missing];
+  const missing = quoteChecker(docs);
+  const quotes = [...output.matchAll(QUOTE)].map((m) => (m[1] ?? m[2]).trim());
+  return [...new Set(quotes.filter(missing))];
+}
+
+/**
+ * 去掉“假引文”的引号，文字原样保留，按转述处理；能在原文找到的引文和短术语不动。
+ * 返回处理后的文字和被去掉引号的内容，后者要写进交付说明。
+ */
+export function unquoteUnverified(output: string, docs: UploadedDocumentContext[]) {
+  const removed: string[] = [];
+  if (!docs.length) return { text: output, removed };
+  const missing = quoteChecker(docs);
+  const strip = (s: string): string =>
+    s.replace(QUOTE, (whole, a?: string, b?: string) => {
+      const inner = a ?? b ?? '';
+      if (!missing(inner.trim())) return whole;
+      removed.push(inner.trim());
+      // 外层引号去掉后，里面嵌套的另一种引号也要核对
+      return strip(inner);
+    });
+  const text = strip(output);
+  return { text, removed };
 }
 
 const DIGITS = '一二三四五六七八九';

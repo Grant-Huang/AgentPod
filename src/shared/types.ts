@@ -1,3 +1,4 @@
+import type { StepRuntime } from './stepRuntime.ts';
 import type { RouteMetrics, RouteTransition, RoutingRuleId } from './routingReport.ts';
 import type { ScenarioComponent } from './scenarioShiftCapacity.ts';
 import type { DesktopDesignConfig, DesktopDesignRound, DesktopDesignTurn } from './desktopTypes';
@@ -25,6 +26,8 @@ export interface ModelEndpointConfig {
   label?: string;
   /** 思考强度；缺省等同 'default' */
   thinking?: ThinkingSetting;
+  /** 模型的上下文窗口（Token）。不填时本地服务尝试自动读取，仍读不到按固定分量处理 */
+  contextWindow?: number;
 }
 
 // 轻量档可复用重推理服务的地址，执行档位与思考设置保持不变。
@@ -570,6 +573,7 @@ export type DagNodeRole =
   | 'source_gist'
   | 'source_cards'
   | 'source_relations'
+  | 'source_storyline'
   | 'source_outline'
   | 'source_sections';
 
@@ -868,6 +872,7 @@ export type StreamEvent =
       tier: 'lightweight' | 'escalation';
       provider: ProviderId;
       modelId: string;
+      runtime?: StepRuntime;
       reason: string;
       matchedSkills?: string[];
       matchedBuiltinSkills?: string[];
@@ -926,6 +931,7 @@ export type StreamEvent =
       traceId?: string;
       phase?: 'route' | 'model' | 'synth';
       modelId?: string;
+      runtime?: StepRuntime;
     }
   | {
       type: 'step_done';
@@ -1056,6 +1062,9 @@ export interface ChatTraceItem {
   /** 开始执行的时间戳（ms），用于“进行中”显示动态耗时 */
   startedAt?: number;
   modelId?: string;
+  /** 模型步骤的运行摘要；contextTokens 在调用结束后由用量回填 */
+  runtime?: StepRuntime;
+  contextTokens?: number;
   detail?: string;
   sql?: string;
   ok?: boolean;

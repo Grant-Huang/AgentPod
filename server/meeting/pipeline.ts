@@ -1,3 +1,4 @@
+import { stepThinking } from '../thinking.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 /**
  * 会议纪要流水线（M1）：预处理 → 分片抽取 → 归并 → 视角渲染。
@@ -84,7 +85,8 @@ export async function runMeetingMinutes(params: {
   let step = 0;
   // 对照运行多一个“共用事实库”的步骤
   const maxSteps = currentSharedRunId() ? 5 : 4;
-  const beginStep = (name: string, endpoint?: ModelEndpointConfig, phase: 'model' | 'synth' = 'model') => {
+  const beginStep = (name: string, endpoint?: ModelEndpointConfig, phase: 'model' | 'synth' = 'model',
+    tier: 'lightweight' | 'escalation' = 'escalation', aggregate = false) => {
     step++;
     const traceId = `meeting_${step}_${Date.now()}`;
     emit({
@@ -94,6 +96,7 @@ export async function runMeetingMinutes(params: {
       traceId,
       phase,
       modelId: endpoint?.modelId,
+      runtime: endpoint && { agent: 'native', thinking: stepThinking(endpoint, tier), aggregate },
       status: `正在执行 会议纪要 · ${name}${endpoint ? `（${endpoint.modelId}）` : ''}`,
     });
     return { traceId, t0: Date.now() };
@@ -170,7 +173,8 @@ export async function runMeetingMinutes(params: {
     const notes: string[] = [];
     // 2) 分片抽取（轻量模型，并发）
     const extractEndpoint = settings[MEETING_EXTRACT_POLICY.tier];
-    const s2 = beginStep(`分片事实与信号抽取（${chunks.length} 片）`, extractEndpoint);
+    const s2 = beginStep(`分片事实与信号抽取（${chunks.length} 片）`, extractEndpoint,
+      'model', MEETING_EXTRACT_POLICY.tier, chunks.length > 1);
     const results = await runPool(
       chunks,
       Math.max(1, Math.min(6, Math.round(params.extractConcurrency ?? EXTRACT_CONCURRENCY))),

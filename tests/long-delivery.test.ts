@@ -88,6 +88,8 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
     const requests: any[] = [];
     const reads: any[] = [];
     const server = createServer(async (req, res) => {
+      // 上下文窗口探测（GET /models）：假服务不提供
+      if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
       let raw = '';
       for await (const c of req) raw += c;
       const body = JSON.parse(raw);
@@ -461,6 +463,8 @@ it('小模型路由超时后沿用规则，执行请求仍能完成', { timeout:
   const doc = createManualDocumentContext('路由回退测试', '重要的第三段');
   let calls = 0;
   const server = createServer(async (req, res) => {
+    // 上下文窗口探测（GET /models）：假服务不提供
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
     for await (const _ of req) {
       /* drain */
     }

@@ -2139,7 +2139,8 @@ export default function App() {
       .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content.trim()))
       .map((m) => ({
         role: m.role as 'user' | 'assistant',
-        content: m.content,
+        // 追问合并过的一轮，带上当时实际处理的完整提问，“换主线”才能接回原要求
+        content: m.mergedPrompt ?? m.content,
       }));
     const rawSummarizedCount =
       typeof session.summarizedCount === 'number' && session.summarizedCount > 0
