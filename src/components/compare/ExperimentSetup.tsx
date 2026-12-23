@@ -175,6 +175,13 @@ function VariantEditor({
           <RadioRow name={name} disabled={disabled} checked={value.disableDag} onChange={() => onChange({ ...value, disableDag: true })} label="不走 DAG" hint="回到常规工作流" />
         </div>
       );
+    case 'prompt_order':
+      return (
+        <div className="space-y-2">
+          <RadioRow name={name} disabled={disabled} checked={value.order === 'task_first'} onChange={() => onChange({ ...value, order: 'task_first' })} label="任务说明在前" hint="现有顺序：主线、任务和格式，最后是本章原文" />
+          <RadioRow name={name} disabled={disabled} checked={value.order === 'shared_first'} onChange={() => onChange({ ...value, order: 'shared_first' })} label="共用材料在前" hint="主线、目录、前章要点、本章原文，最后是任务和格式" />
+        </div>
+      );
     case 'routing': {
       const hasOverride = Boolean(value.lightweight || value.escalation);
       return (
@@ -432,7 +439,7 @@ export function ExperimentSetup({
           />
           <span>
             <span className="font-medium">关闭工具结果共用</span>
-            <span className="block text-slate-500">默认两侧相同输入的联网检索等步骤只执行一次并共用，保证两侧看到同样的证据。</span>
+            <span className="block text-slate-500">默认两侧相同输入的联网检索、长文写作的通读与大纲等步骤只执行一次并共用，保证两侧看到同样的证据。</span>
           </span>
         </label>
         {!run.shareToolResults && (

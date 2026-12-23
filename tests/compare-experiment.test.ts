@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import type { CompareExperimentSpec, GatewaySettings, ModelEndpointConfig } from '../src/shared/types.ts';
+import { DEFAULT_GATEWAY_SETTINGS, type CompareExperimentSpec, type GatewaySettings, type ModelEndpointConfig } from '../src/shared/types.ts';
 import {
   buildSideInput,
   composePrompt,
@@ -16,6 +16,7 @@ import {
   describeExperiment,
   diffAreas,
   resolveSide,
+  sameSettings,
   stripCompareFlags,
   toJudgeExperiment,
   validateExperiment,
@@ -175,6 +176,8 @@ describe('描述与拼接', () => {
 describe('配置草稿（界面用）', () => {
   it('每个变量的初始草稿 A=B=全局设置：此时没有差异，不可运行；改动其中一侧后才可运行', () => {
     for (const { id } of EXPERIMENT_VARIABLES) {
+      // 只有两种取值，选中即预填一新一旧，另有用例覆盖
+      if (id === 'prompt_order') continue;
       const draft = makeDraft(id, base);
       const r = validateExperiment(draftToSpec(draft, base));
       assert.equal(r.ok, false, `${id} 初始应为"没有差异"`);
@@ -199,7 +202,7 @@ describe('配置草稿（界面用）', () => {
   });
 
   it('变量选项覆盖全部对照变量', () => {
-    assert.deepEqual(EXPERIMENT_VARIABLES.map((v) => v.id), ['model', 'routing', 'thinking', 'skill', 'dag', 'prompt', 'whole']);
+    assert.deepEqual(EXPERIMENT_VARIABLES.map((v) => v.id), ['model', 'routing', 'thinking', 'skill', 'dag', 'prompt', 'prompt_order', 'whole']);
   });
 
   it('路由策略对比：允许同时换模型（不阻断），但给出提示且标为不可单变量归因', () => {
@@ -228,4 +231,17 @@ describe('配置草稿（界面用）', () => {
     assert.equal(input.skillInstructionsDisabled, false);
     assert.equal(input.durationMs, 1200);
   });
+});
+
+it('写作请求顺序：选中即一新一旧，只差这一项，开关不会残留到共同设置', () => {
+  const draft = makeDraft('prompt_order', DEFAULT_GATEWAY_SETTINGS);
+  const s = draftToSpec(draft, { ...DEFAULT_GATEWAY_SETTINGS, writingPromptOrder: 'shared_first' });
+  assert.deepEqual(validateExperiment(s), { ok: true });
+  assert.equal(s.base.writingPromptOrder, undefined);
+  assert.equal(resolveSide(s, 'a').settings.writingPromptOrder, 'task_first');
+  assert.equal(resolveSide(s, 'b').settings.writingPromptOrder, 'shared_first');
+  assert.deepEqual(diffAreas(resolveSide(s, 'a'), resolveSide(s, 'b')), ['prompt_order']);
+  // 采用旧顺序的一侧等同于全局设置，不产生会话级覆盖
+  assert.equal(sameSettings(resolveSide(s, 'a').settings, DEFAULT_GATEWAY_SETTINGS), true);
+  assert.match(experimentWarnings(s).join(''), /撰写第 1 章/);
 });

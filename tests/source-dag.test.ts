@@ -9,11 +9,13 @@ import { it } from 'node:test';
 import { matchDagForPrompt, getEnabledDags } from '../server/dagEngine.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
-import { writeChapters } from '../server/exec/chapterWriter.ts';
+import { markdownChapter, passages, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
 import { unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
+import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
+import { withSharedRun, _resetSharedResultsForTest } from '../server/sharedResults.ts';
 import { NativeRunner } from '../server/exec/runners.ts';
 import { TaskManager } from '../server/exec/tasks.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
@@ -51,8 +53,8 @@ it('节点配置决定每一步用哪个模型和思考强度', () => {
 });
 
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
-async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '') {
-  const calls: { model: string; text: string }[] = [];
+async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}') {
+  const calls: { model: string; text: string; system: string }[] = [];
   const server = createServer(async (req, res) => {
     // 窗口探测请求：这个假服务不提供窗口信息
     if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
@@ -60,7 +62,7 @@ async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExt
     for await (const c of req) raw += c;
     const body = JSON.parse(raw);
     const text = body.messages.at(-1).content as string;
-    calls.push({ model: body.model, text });
+    calls.push({ model: body.model, text, system: String(body.messages[0].content) });
     const reply =
       text.includes('"alternatives"') ? '{"audience":"研发团队","purpose":"建立共识","thesis":"评审要靠独立证据","thread":"评审案例","alternatives":[{"label":"面向业务","thesis":"先讲落地步骤"}]}'
       : text.includes('通读以上全文') ? '{"gist":"评审需要独立证据"}'
@@ -69,8 +71,10 @@ async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExt
       : text.includes('找出要点之间的关系') ? '{"relations":[{"type":"因果","from":1,"to":2,"note":"同源导致偏好一致"},{"type":"因果","from":1,"to":99,"note":"无出处"}]}'
       : text.includes('对照原文检查大纲') ? '{"problems":[]}'
       : text.includes('对照原文检查这一章') ? (calls.filter((c) => c.text.includes('对照原文检查这一章')).length === 1 ? '{"problems":["丢了限定词"]}' : '{"problems":[]}')
-      : text.includes('检查章节之间的重复') ? '{"problems":[]}'
-      : text.includes('只列大纲') ? '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题","doc":1,"line":1,"cards":[1]' + (text.includes('旧章 1') ? firstChapterExtra : '') + '},{"heading":"办法","focus":"给出办法","doc":1,"line":500,"cards":[2]}]}'
+      : text.includes('这一章实际得出的结论') ? '{"chapters":[{"n":1,"claim":"评审会偏袒","from":"无","points":["偏好"]},{"n":2,"claim":"换个模型就行","from":"无","points":["换模型"]}]}'
+      : text.includes('检查章节之间的重复') ? coherence
+      : text.includes('只列大纲') && plans.length ? plans.shift()!
+      : text.includes('只列大纲') ? '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题","claim":"同源评审不可信","doc":1,"line":1,"cards":[1]' + (text.includes('旧章 1') ? firstChapterExtra : '') + '},{"heading":"办法","focus":"给出办法","claim":"要靠独立证据","because":"同源评审不可信","doc":1,"line":500,"cards":[2]}]}'
       : '这一章说明第' + calls.length + '步得到的内容。\n\n> 结论：需要独立证据。';
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
@@ -99,7 +103,7 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
     record: (_u, e) => used.push(e.modelId), remaining: () => 1_000_000,
   });
   const steps = events.flatMap((e) => (e.type === 'step' ? [e.status ?? ''] : []));
-  const order = ['全文通读', '通读资料 1/', '建立逻辑关系', '确定讲述主线', '规划创作大纲', '审核大纲', '撰写第 1 章', '撰写第 2 章', '审核第 1 章', '按审核意见重写第 1 章', '审核第 2 章', '审核全篇衔接'];
+  const order = ['全文通读', '通读资料 1/', '建立逻辑关系', '确定讲述主线', '规划创作大纲', '审核大纲', '撰写第 1 章', '撰写第 2 章', '审核第 1 章', '按审核意见重写第 1 章', '审核第 2 章', '倒推成稿大纲', '审核全篇衔接'];
   let at = -1;
   for (const name of order) {
     const next = steps.findIndex((s, i) => i > at && s.startsWith(name));
@@ -107,7 +111,7 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
     at = next;
   }
   // 审核走强模型，其余走轻量模型
-  for (const c of calls) assert.equal(c.model, /"problems"/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
+  for (const c of calls) assert.equal(c.model, /"problems"|这一章实际得出的结论/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
   assert.equal(used.length, calls.length);
   // 大纲请求带上主线和有出处的关系，无出处的关系丢弃
   const outlineCall = calls.find((c) => c.text.includes('只列大纲'))!.text;
@@ -374,10 +378,231 @@ it('审核意见夹着未转义引号也能用；衔接修改保留前一轮的�
     context: '', emit: (e) => events.push(e), save: (s) => (checkpoint = s), record: () => {}, remaining: () => 1_000_000,
   });
   assert.ok(calls.some((c) => c.includes('审核发现以下问题：把"可能"写成了"必然"；漏了例外')));
+  // 大纲没有契约时不倒推，按各段开头核对
+  assert.ok(calls.some((c) => c.includes('检查章节之间的重复') && c.includes('｜各段开头：第1章修正稿')));
   // 衔接修改基于已修正的稿件，而不是从头重写
   assert.ok(calls.some((c) => c.includes('脱节') && c.includes('当前稿件\n第1章修正稿')));
   const draft = JSON.parse(checkpoint.slice('chapters-v1\n'.length));
   assert.deepEqual(draft.outline.map((c: { heading: string }) => c.heading), ['问题', '办法']);
   assert.equal(draft.sections[0].takeaway, conclusion);
   assert.doesNotMatch(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), /审核未完成/);
+});
+
+it('请求顺序对照：内容相同只换位置，两侧带不同运行标记', async (t) => {
+  const run = async (order?: 'task_first' | 'shared_first') => {
+    const { calls, endpoint } = await fakeModel(t);
+    const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint('strong'), writingPromptOrder: order };
+    const match = matchSourceWriting({ prompt, docs: [long], tables: 0 })!;
+    await writeChapters({
+      plan: match.plan, prompt, docs: [long], settings, stages: stagesFromDag(match.dag, settings, endpoint('light')),
+      context: '', emit: () => {}, record: () => {}, remaining: () => 1_000_000,
+    });
+    return calls;
+  };
+  const plain = await run();
+  const old = await run('task_first');
+  const shared = await run('shared_first');
+  assert.doesNotMatch(plain[0].system, /运行标记/);
+  assert.match(old[0].system, /^运行标记/);
+  assert.notEqual(old[0].system, shared[0].system);
+  assert.equal(new Set(shared.map((c) => c.system)).size, 1, '同一次运行内标记不变，否则自己也命中不了');
+  const writes = (list: typeof plain) => list.filter((c) => c.text.includes('直接写 Markdown'));
+  const sorted = (s: string) => s.split('\n').filter(Boolean).sort().join('\n');
+  assert.equal(sorted(writes(shared)[0].text), sorted(writes(old)[0].text));
+  assert.ok(writes(old)[0].text.indexOf('只写第') < writes(old)[0].text.indexOf('原文段落'));
+  assert.ok(writes(shared)[0].text.indexOf('只写第') > writes(shared)[0].text.indexOf('原文段落'));
+  // 返工第 1 章：到本章原文为止与首次撰写完全相同，可以整段复用
+  const rework = writes(shared).find((c) => c.text.includes('当前稿件'))!;
+  const head = writes(shared)[0].text.split('\n只写第')[0].trimEnd();
+  assert.ok(rework.text.startsWith(head));
+  const review = shared.find((c) => c.text.includes('对照原文检查这一章'))!.text;
+  assert.ok(review.indexOf('原文段落') < review.indexOf('章节正文') && review.indexOf('章节正文') < review.indexOf('返回单个 JSON'));
+});
+
+const goodPlan = '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题","claim":"同源评审不可信","doc":1,"line":1,"cards":["[1]"]},{"heading":"办法","focus":"给出办法","claim":"要靠独立证据","because":"同源评审不可信","doc":1,"line":500,"cards":["2"]}]}';
+const barePlan = '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题"},{"heading":"办法","focus":"给出办法"}]}';
+const runOnce = (fake: Awaited<ReturnType<typeof fakeModel>>, extra: Partial<Parameters<typeof writeChapters>[0]> = {}) => {
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: fake.endpoint('strong'), ...extra.settings };
+  const match = matchSourceWriting({ prompt, docs: [long], tables: 0 })!;
+  return writeChapters({
+    plan: match.plan, prompt, docs: [long], stages: stagesFromDag(match.dag, settings, fake.endpoint('light')),
+    context: '', emit: () => {}, record: () => {}, remaining: () => 1_000_000, ...extra, settings,
+  });
+};
+
+it('大纲没挂要点时带着原因重试一次，字符串编号也能识别', async (t) => {
+  const fake = await fakeModel(t, '', [barePlan, goodPlan]);
+  const events: StreamEvent[] = [];
+  await runOnce(fake, { emit: (e) => events.push(e) });
+  const plans = fake.calls.filter((c) => c.text.includes('只列大纲'));
+  assert.equal(plans.length, 2);
+  assert.match(plans[1].text, /上次输出不可用：第 1、2 章没有用 cards 列出有效的要点编号/);
+  // 章节请求拿到的是挂上的要点，不是按行号截的节选
+  assert.match(fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text, /本章要点与原文引文/);
+  assert.ok(events.some((e) => e.type === 'step_done' && /将重试一次/.test(e.detail ?? '')));
+});
+
+it('大纲两次都不可用时停止写作，通读结果留在断点里', async (t) => {
+  const fake = await fakeModel(t, '', [barePlan, '{"title":']);
+  let checkpoint = '';
+  await assert.rejects(runOnce(fake, { save: (s) => (checkpoint = s) }), /大纲连续两次不可用/);
+  assert.ok(!fake.calls.some((c) => c.text.includes('只写第')));
+  const before = fake.calls.length;
+  await runOnce(fake, { draft: checkpoint });
+  assert.ok(!fake.calls.slice(before).some((c) => c.text.includes('通读下面这一段原文')), '重试不应重新通读');
+});
+
+it('对照两侧共用通读与大纲，只有写作阶段各自执行', async (t) => {
+  t.after(_resetSharedResultsForTest);
+  const front = (calls: { text: string }[]) => calls.filter((c) => /通读|只列大纲|找出要点之间的关系|"alternatives"|检查大纲/.test(c.text)).length;
+  const compare = async (share: boolean, serial: boolean) => {
+    _resetSharedResultsForTest();
+    const fake = await fakeModel(t);
+    const events: StreamEvent[][] = [[], []];
+    const side = (i: number) => withSharedRun('run-front', () => runOnce(fake, {
+      emit: (e) => events[i].push(e),
+      settings: { ...DEFAULT_GATEWAY_SETTINGS, escalation: fake.endpoint('strong'), writingPromptOrder: i ? 'shared_first' : 'task_first' },
+    }), { share });
+    if (serial) { await side(0); await side(1); } else await Promise.all([side(0), side(1)]);
+    return { calls: fake.calls, events };
+  };
+  const separate = await compare(false, true);
+  for (const serial of [true, false]) {
+    const { calls, events } = await compare(true, serial);
+    assert.equal(front(calls) * 2, front(separate.calls), serial ? '串行' : '并行');
+    // 两侧都写了两章
+    assert.equal(calls.filter((c) => c.text.includes('只写第 2 章')).length, 2);
+    assert.ok(events[1].some((e) => e.type === 'step_done' && /复用对照另一侧的通读与大纲（约 \d+ Token/.test(e.detail ?? '')));
+    assert.ok(!events[0].some((e) => e.type === 'step_done' && /复用对照另一侧/.test(e.detail ?? '')));
+  }
+});
+
+it('等待对照另一侧时可以单独终止，不影响另一侧', async (t) => {
+  t.after(_resetSharedResultsForTest);
+  _resetSharedResultsForTest();
+  const fake = await fakeModel(t);
+  const stop = new AbortController();
+  const lead = withSharedRun('run-stop', () => runOnce(fake));
+  const wait = withSharedRun('run-stop', () => runOnce(fake, { signal: stop.signal }));
+  stop.abort();
+  await assert.rejects(wait);
+  await lead;
+});
+
+it('从任务入口发起对照时，两侧同样共用通读与大纲', async (t) => {
+  t.after(_resetSharedResultsForTest);
+  _resetSharedResultsForTest();
+  const { calls, endpoint } = await fakeModel(t);
+  const manager = new TaskManager({ file: null, getRunner: () => new NativeRunner() });
+  for (const order of ['task_first', 'shared_first'] as const) {
+    const settings = { ...DEFAULT_GATEWAY_SETTINGS, lightweight: endpoint('light'), escalation: endpoint('strong'), writingPromptOrder: order };
+    const { task } = withSharedRun('run-task', () => manager.create({
+      conversationId: 'cmp_' + order, messageId: order, tier: 'native', prompt,
+      input: { prompt, settings, docIds: [long.docId], history: [] },
+    }));
+    await manager.follow(task.taskId, { emit: () => {} });
+    assert.equal(task.state, 'completed', task.error);
+  }
+  assert.equal(calls.filter((c) => c.text.includes('只列大纲')).length, 1);
+  assert.equal(calls.filter((c) => c.text.includes('只写第 1 章') && !c.text.includes('审核发现')).length, 2);
+});
+
+it('取原文段落时表格和清单给全，放不下就标明', () => {
+  const rows = Array.from({ length: 14 }, (_, i) => '| 偏差' + (i + 1) + ' | 典型表现' + '说明'.repeat(20) + ' |');
+  const list = Array.from({ length: 8 }, (_, i) => '- 维度' + (i + 1) + '\n');
+  const source = [{ fullText: ['共有这些问题', '', '| 名称 | 表现 |', '|---|---|', ...rows, '', '调度维度', '', ...list, '结尾'].join('\n') }] as Parameters<typeof passages>[0];
+  const full = passages(source, [{ doc: 1, line: 1 }], 1200);
+  for (let i = 1; i <= 14; i++) assert.ok(full.includes('偏差' + i + ' '), '缺少偏差' + i);
+  assert.ok(!full.includes('未给全'));
+  const items = passages(source, [{ doc: 1, line: 20 }], 700);
+  for (let i = 1; i <= 8; i++) assert.ok(items.includes('维度' + i), '缺少维度' + i);
+  assert.match(passages(source, [{ doc: 1, line: 1 }], 600), /未给全，不要据此写总数/);
+});
+
+it('代码块原样显示，流程图不丢步骤', () => {
+  const chapter = markdownChapter('开头\n\n``text\nA\n\n  └─ <B>\n``\n\n结尾\n\n图示：一 → 二 → 三 → 四 → 五 → 六 → 七');
+  assert.equal(chapter.paragraphs.length, 3);
+  assert.equal(renderBlock(chapter.paragraphs[1]), '<pre>A\n\n  └─ &lt;B&gt;</pre>');
+  assert.equal(chapter.flow.length, 7);
+  // 章末的代码块保留收尾围栏；没有收尾的围栏按普通文字处理
+  assert.equal(renderBlock(markdownChapter('正文\n\n```yaml\na: 1\n```').paragraphs[1]), '<pre>a: 1</pre>');
+  assert.ok(!renderBlock('```yaml\na: 1').includes('<pre>'));
+});
+
+it('修正关系和本章要点同时交给写作与审核，衔接审核看得到各段', async (t) => {
+  const fake = await fakeModel(t);
+  // 第 2 章的要点修正了第 1 章的要点
+  const draft = 'chapters-v1\n' + JSON.stringify({
+    gist: '主线', readDone: 99, relations: ['[2](L500) 修正 [1](L1) 换了分层'],
+    cards: [
+      { id: 1, doc: 1, line: 1, claim: '早期分层', quote: '所以要用独立证据来校验结论', caveat: '' },
+      { id: 2, doc: 1, line: 500, claim: '最终分层', quote: '所以要用独立证据来校验结论', caveat: '' },
+    ],
+  });
+  await runOnce(fake, { draft });
+  const write = fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text;
+  const review = fake.calls.find((c) => c.text.includes('对照原文检查这一章'))!.text;
+  for (const text of [write, review]) {
+    assert.match(text, /以 L500「最终分层」为准，取代 L1「早期分层」/);
+    assert.match(text, /本章要点与原文引文\n- L1 早期分层/);
+    // 修正方不属于本章，也要给出它的原文
+    assert.match(text, /\nL500 第500行/);
+  }
+  assert.match(review, /遗漏：要点/);
+  assert.match(fake.calls.find((c) => c.text.includes('检查章节之间的重复'))!.text, /实际结论：评审会偏袒｜承接：无｜讲到：偏好/);
+});
+
+it('大纲契约：重复论据由代码归一章，缺结论和承接会报出来', () => {
+  const chapter = (heading: string, cards: number[], extra = {}) => ({ heading, focus: '', cards, claim: '结论' + heading, because: '承接', ...extra });
+  const d = { shared: [9], outline: [chapter('一', [1, 2, 9]), chapter('二', [2, 3, 9]), chapter('三', [3], { claim: '', because: '' })] };
+  const problems = contractProblems(d).join('。');
+  assert.match(problems, /第 3 章缺少结论句/);
+  assert.match(problems, /第 3 章没有写明为什么接在上一章之后/);
+  assert.match(problems, /\[2\] 在第 1、2 章；\[3\] 在第 2、3 章/);
+  assert.doesNotMatch(problems, /\[9\]/);
+  // 贯穿案例可以多章用；第 3 章只剩一条，归它而不归先出现的第 2 章
+  assert.deepEqual(assignOnce(d).outline.map((c) => c.cards), [[1, 2, 9], [9], [3]]);
+  // 沿用的旧章已写完，要点归它
+  const kept = assignOnce({ outline: [chapter('一', [1, 2]), chapter('旧', [2], { keep: 0 })] });
+  assert.deepEqual(kept.outline.map((c) => c.cards), [[1], [2]]);
+  const text = chapterContractText({ hooks: [{ text: '谁来发现', raise: 1, close: 3 }], outline: d.outline }, 2);
+  assert.match(text, /要回应第 1 章提出的：谁来发现/);
+});
+
+it('字数按约定上下浮动，差距大时说明原因', () => {
+  const plan = (p: string) => writingPlan('根据附件写一份报告，html格式，' + p, [long], 0)!;
+  assert.deepEqual(plan('约20000字').wordRange, [0.75, 1.25]);
+  assert.deepEqual(plan('不超过20000字').wordRange, [0.75, 1]);
+  assert.deepEqual(plan('8000字以内').wordRange, [0.75, 1]);
+  assert.deepEqual(plan('至少8000字').wordRange, [1, 1.25]);
+  assert.deepEqual(plan('8000～10000字').wordRange, [0.8, 1]);
+  // 字数写在格式前面也要认得出交付格式
+  for (const amount of ['约20000字', '2万字左右', '不超过8000字', '8000～10000字'])
+    assert.equal(writingPlan('根据附件整理一篇讲稿，' + amount + '，html格式', [long], 0)?.format, 'html', amount);
+  const size = { words: 1000, chapterWords: 1000, asked: 1000 };
+  const item = (words?: number) => ({ heading: '', focus: '', cards: [], words });
+  assert.deepEqual(fitWords([item(900), item(900)], size).map((c) => c.words), [625, 625], '超出范围的折回上限');
+  assert.deepEqual(fitWords([item(900), item()], size).map((c) => c.words), [undefined, undefined]);
+  const d = { lengthReason: '论据较多', outline: [item(625), item(625)] };
+  assert.match(lengthNote(size, d, ['字'.repeat(500), '字'.repeat(520)]), /^全文约 1020 字，约定 1000 字。$/);
+  const longer = lengthNote(size, d, ['字'.repeat(625), '字'.repeat(900)]);
+  assert.match(longer, /多了 53%。原因：规划时调整为约 1250 字，理由是：论据较多；实际写作比规划长，主要是第 2 章（规划 625、实写 900）/);
+  // 约定超过单次上限时要说明，不能悄悄缩短
+  assert.match(lengthNote({ words: 28000, chapterWords: 3000, asked: 50000 }, { outline: [item()] }, ['字'.repeat(27000)]), /少了 46%。原因：单次写作上限为 28000 字/);
+});
+
+it('倒推成稿大纲后按契约核对，偏离的章节重写，全篇问题写进交付说明', async (t) => {
+  const fake = await fakeModel(t, '', [], '{"problems":["第2章：实际结论偏离计划","全篇：两章可以对调"]}');
+  const events: StreamEvent[] = [];
+  await runOnce(fake, { emit: (e) => events.push(e) });
+  const reverse = fake.calls.find((c) => c.text.includes('这一章实际得出的结论'))!;
+  assert.equal(reverse.model, 'strong');
+  assert.doesNotMatch(reverse.text, /要靠独立证据/, '倒推时不能看到计划，否则会照着计划填');
+  const check = fake.calls.find((c) => c.text.includes('检查章节之间的重复'))!.text;
+  assert.match(check, /计划结论：要靠独立证据｜计划承接：同源评审不可信｜实际结论：换个模型就行/);
+  assert.ok(fake.calls.some((c) => c.text.includes('只写第 2 章') && c.text.includes('实际结论偏离计划')));
+  assert.match(fake.calls.find((c) => c.text.includes('只写第 2 章'))!.text, /本章必须论证出：要靠独立证据/);
+  const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
+  assert.match(delta, /全篇结构问题（未自动修改）：两章可以对调/);
+  assert.match(delta, /全文约 \d+ 字，约定 2000 字，少了 \d+%。原因：/);
 });
