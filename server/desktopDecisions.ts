@@ -6,7 +6,7 @@ const directive = /别放|别加|不放|不要放|不要加|去除|删掉|屏蔽
 // Only explicit user commands change a named exclusion. Keep ambiguous corrections verbatim.
 function parse(text: string, revision: number): DesignDecision {
   // Preserve the original utterance even when the object comes before the verb.
-  const suffix = text.trim().match(/^([\p{L}\p{N}_-]+?)\s*(?:这个指标|这个组件|指标|组件)?(?:先)?(?:别放|别加|不要放|不要加|不放)了?[。！!]?$/u);
+  const suffix = text.trim().match(/^([\p{L}\p{N}_-]+?)\s*(?:这个指标|这个组件|指标|组件)?\s*(?:先)?(?:别放|别加|不要放|不要加|不放)了?[。！!]?$/u);
   if (suffix) return { kind: 'exclude', target: key(suffix[1]), text, revision };
   const m = text.trim().match(/^(?:请)?(先别放|先不放|别放|别加|不要放|不要加|去除|删掉|屏蔽|隐藏|不用|不看|不展示|不保留|去掉|移除|删除|剔除|排除|不要显示|不再显示|不要|恢复|重新加入|加回)\s*[「“"]?([\p{L}\p{N}_-]+?)[」”"]?\s*(?:指标|组件)?(?:[，,]\s*以后不要再加回来)?[。！!]?$/u);
   if (!m) return { kind: 'instruction', target: '', text, revision };
@@ -49,7 +49,7 @@ export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignD
   for (const prose of [spec.goal, ...(spec.assumptions ?? [])]) {
     if (typeof prose !== 'string') continue;
     for (const clause of key(prose).split(/[，,。；;！!？?\n]/)) {
-      const negative = clause.trim().match(/^(?:已|已明确|本次|本轮)?(?:不再展示|不展示|不再显示|不显示|不包含|不含|不保留|排除|移除|去掉|删除|隐藏)\s*[「“"]?([\p{L}\p{N}_-]+?)[」”"]?\s*(?:指标|组件)?$/u);
+      const negative = clause.trim().match(/^(?:用户(?:要求|决定|明确要求)|根据用户要求|按用户要求)?\s*(?:已明确|已|本次|本轮)?\s*(?:先别放|别放|不要放|不再展示|不展示|不再显示|不显示|不包含|不含|不保留|排除|移除|去掉|删除|隐藏)\s*[「“"]?([\p{L}\p{N}_-]+?)[」”"]?\s*(?:指标|组件)?$/u);
       if (!negative || !decisions.some(d => d.kind === 'exclude' && d.target === negative[1])) values.push(clause);
     }
   }
@@ -67,4 +67,19 @@ export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignD
       return label === d.target || label.replace(/^(?:展示|显示|添加|增加|恢复|加入)/, '') === d.target;
     }));
   });
+}
+
+// Only a standalone removal of an existing item may override a stale model echo.
+// Never prune an unrelated edit or treat an old decision as a new command.
+export function applyExplicitRemoval(prev: DesktopDesignSpec, text: string, revision: number) {
+  const decision = parse(text, revision);
+  if (decision.kind !== 'exclude') return;
+  const keep = (label: string) => key(label).replace(/\s*(指标|组件|趋势图|图表|卡片|卡)$/, '') !== decision.target &&
+    key(label) !== decision.target;
+  const metrics = prev.metrics.filter(keep);
+  const sections = prev.sections.filter(keep);
+  const blocks = prev.blocks.filter(b => keep(b.label));
+  if (metrics.length === prev.metrics.length && sections.length === prev.sections.length &&
+      blocks.length === prev.blocks.length) return;
+  return { ...prev, metrics, sections, blocks };
 }

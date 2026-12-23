@@ -249,3 +249,6 @@
 `scripts/issue-handoff-watch.mjs` 在 Issue handoff 定时及手动运行时汇总已合并 PR 的同仓引用、原单记录、#259 独立永久链接和部署复核项。用 `node --test scripts/issue-handoff.test.mjs` 验证引用过滤、单评论幂等更新与回链隔离。此表不改变任务状态。
 
 **#306 D2**　设备查询识别与截断复查见 server/desktopDeviceList.ts，否定说明与拒绝后决定保留见 server/desktopDecisions.ts、server/desktopDesigner.ts。回归见 tests/world-query-harness.test.ts、tests/desktop-spec.test.ts。
+
+### #306 D3 隔离回归
+设备列表由 server/desktopDeviceList.ts、server/desktopEquipment.ts 校验运行标识与分页水位，见 tests/desktop-equipment.test.ts、tests/world-query-harness.test.ts。server/desktopDecisions.ts、server/desktopDesigner.ts 对明确移除且候选仍含目标的情况从旧规格按名称移除，再执行完整守卫与核验，见 tests/desktop-spec.test.ts。现场待验。

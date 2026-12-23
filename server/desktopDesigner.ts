@@ -1,4 +1,4 @@
-import { decisionsForTurn, reintroducesExcluded } from './desktopDecisions.ts';
+import { applyExplicitRemoval, decisionsForTurn, reintroducesExcluded } from './desktopDecisions.ts';
 /**
  * 制造运营工作桌面 · G-UI 设计与重设计引擎（`server/desktopDesigner.ts`）。
  *
@@ -859,7 +859,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   }
   const decisions = decisionsForTurn(prevSpec.decisions, params.messages, prevRevision);
   const contextBlock = [
-    ...(decisions.length ? ['用户决定 decisions 必须遵守，exclude 不得重新添加，restore 表示用户撤销排除。不得自行改写决定。'] : []),
+    ...(decisions.length ? ['用户决定 decisions 必须遵守，exclude 表示立即删除对应指标、组件、区块及专属绑定，保留其他项目，不得原样返回或重新添加，restore 表示用户撤销排除。不得自行改写决定。'] : []),
     ...(feedback ? ['## 上轮试读反馈（仅供纠错）\n' + feedback.details] : []),
     `## 可用 World 能力卡片\n${worldContextText}`,
     `## L1 制造术语词典（已确认）\n${formatGlossaryForPrompt()}`,
@@ -1023,6 +1023,14 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   }
   const result = attempt.value;
   const confirmed = decisions.filter(d => d.kind !== 'instruction');
+  if (result && reintroducesExcluded(result.spec, decisions)) {
+    const last = params.messages.at(-1);
+    const removal = last?.role === 'user' && applyExplicitRemoval(prevSpec, last.text, prevRevision);
+    if (removal && !reintroducesExcluded(removal, decisions)) {
+      result.spec = removal;
+      result.reply = '已按要求移除对应项目，保留其他内容。';
+    }
+  }
   if (result && reintroducesExcluded(result.spec, decisions)) {
     const reason = '本轮结果包含已排除的项目，未修改原规格。需要重新加入时，请明确说“恢复”及项目名称。';
     return {
