@@ -10,37 +10,19 @@ export const INTENT_LABELS: Record<IntentKind, string> = {
   custom_skill: '自定义技能工作流',
 };
 
-export function toCompletedTraceLabel(label: string, ok = true): string {
-  const suffix = ok ? '已完成' : '失败';
-  let clean = label.trim();
-  if (!clean) return ok ? '执行已完成' : '执行失败';
-  if (
-    clean.endsWith('已完成') ||
-    clean.includes('已完成（') ||
-    clean.includes('已完成：') ||
-    clean.endsWith('失败') ||
-    clean.includes('失败（') ||
-    clean.includes('失败：')
-  ) {
-    return clean;
-  }
-  clean = clean.replace(/^正在/, '');
-  const modelParenMatch = clean.match(/^(.*?)(（[^）]+）)$/);
-  if (modelParenMatch) {
-    return `${modelParenMatch[1].trim()}${suffix}${modelParenMatch[2]}`;
-  }
-  const colonIdx = clean.indexOf('：');
-  if (colonIdx > 0 && colonIdx < 24) {
-    return `${clean.slice(0, colonIdx)}${suffix}${clean.slice(colonIdx)}`;
-  }
-  return `${clean}${suffix}`;
-}
+/** 步骤未成功时附在名称末尾的结果，用于识别已附加过的情况（重复帧不会叠加） */
+const FAILURE_SUFFIX_RE = / · (?:失败|超时|预算耗尽|已取消)$/;
 
-function resultLabel(label: string, ok: boolean, detail = '') {
-  const text = toCompletedTraceLabel(label, ok);
-  if (ok) return text;
+/**
+ * 步骤结束后的显示名称。
+ * 成功：只去掉“正在”，保留原名称；是否完成由图标和耗时表示，不拼“已完成”。
+ * 未成功：在末尾用“ · ”隔开写明结果，不插进名称中间（名称里可能带章节标题和冒号）。
+ */
+export function finishedTraceLabel(label: string, ok = true, detail = ''): string {
+  const name = label.trim().replace(/^正在/, '').replace(FAILURE_SUFFIX_RE, '') || '执行';
+  if (ok) return name;
   const reason = /超时/.test(detail) ? '超时' : /预算耗尽/.test(detail) ? '预算耗尽' : /已取消/.test(detail) ? '已取消' : '失败';
-  return text.replace(/已完成|失败/, reason);
+  return `${name} · ${reason}`;
 }
 
 /** 将仍停留在 running 状态的轨迹收口为已完成或失败，防止任务结束或中断后计时器继续空转 */
@@ -56,7 +38,7 @@ export function closeRunningTraces(
     t.status === 'running'
       ? {
           ...t,
-          label: resultLabel(t.label, ok, failureDetail),
+          label: finishedTraceLabel(t.label, ok, failureDetail),
           status: ok ? ('done' as const) : ('error' as const),
           ok,
           detail: !ok && failureDetail ? t.detail || failureDetail : t.detail,
@@ -179,7 +161,7 @@ function reduceMessageCore(
         t.id === event.traceId
           ? {
               ...t,
-              label: resultLabel(t.label, ok, event.detail),
+              label: finishedTraceLabel(t.label, ok, event.detail),
               status: ok ? 'done' as const : 'error' as const,
               ok,
               detail: event.detail || t.detail,
@@ -206,7 +188,7 @@ function reduceMessageCore(
     const routeTrace: ChatTraceItem = {
       id: 'trace_route',
       kind: 'route',
-      label: `路由已完成（${event.modelId}）`,
+      label: `路由（${event.modelId}）`,
       status: 'done',
       ok: true,
       // 括号摘要写实际做路由的模型（开始事件里带的）；没有调用模型时不写
@@ -266,7 +248,7 @@ function reduceMessageCore(
     const traceId = event.traceId || `tr_${kind}_${Date.now()}_${Math.random()}`;
     const rawLabel = event.purpose || `正在执行 ${event.tool}`;
     const isSyncUiEmit = event.tool === 'emit_report_ui';
-    const label = isSyncUiEmit ? toCompletedTraceLabel(rawLabel, true) : rawLabel;
+    const label = isSyncUiEmit ? finishedTraceLabel(rawLabel, true) : rawLabel;
 
     return {
       ...m,
@@ -316,15 +298,15 @@ function reduceMessageCore(
     const fallbackLabel =
       event.tool === 'web_search'
         ? event.ok
-          ? '联网检索已完成'
+          ? '联网检索'
           : `检索失败: ${event.error || ''}`
         : event.tool === 'create_artifact'
           ? event.ok
-            ? '生成可下载文件已完成'
+            ? '生成可下载文件'
             : `文件生成失败: ${event.error || ''}`
           : event.tool === 'import_skills_sh'
             ? event.ok
-              ? 'skills.sh 导入已完成'
+              ? 'skills.sh 导入'
               : `导入失败: ${event.error || ''}`
             : event.tool === 'update_skill'
               ? event.ok
@@ -332,26 +314,26 @@ function reduceMessageCore(
                 : `调整失败: ${event.error || ''}`
               : event.tool === 'install_skill'
                 ? event.ok
-                  ? '自主创建 Skill 已完成'
+                  ? '自主创建 Skill'
                   : `Skill 创建失败: ${event.error || ''}`
                 : event.tool === 'create_dag'
                   ? event.ok
-                    ? '创建 DAG 工作流已完成'
+                    ? '创建 DAG 工作流'
                     : `DAG 创建失败: ${event.error || ''}`
                   : event.tool === 'update_dag'
                     ? event.ok
-                      ? '更新 DAG 工作流已完成'
+                      ? '更新 DAG 工作流'
                       : `DAG 更新失败: ${event.error || ''}`
                     : event.tool === 'save_memory'
                       ? event.ok
-                        ? '写入长期记忆已完成'
+                        ? '写入长期记忆'
                         : `记忆写入失败: ${event.error || ''}`
                       : event.tool === 'propose_soul_update'
                         ? event.ok
-                          ? '提交 Soul 宪章提案已完成'
+                          ? '提交 Soul 宪章提案'
                           : `提案提交失败: ${event.error || ''}`
                         : event.ok
-                          ? 'SQL 查询已完成'
+                          ? 'SQL 查询'
                           : `SQL 执行失败: ${event.error || ''}`;
 
     const existing = m.traces || [];
@@ -362,7 +344,7 @@ function reduceMessageCore(
         ...prev,
         label: event.blockedWrite
           ? `对照实验已拦截：${event.blockedWrite}`
-          : toCompletedTraceLabel(prev.label, event.ok),
+          : finishedTraceLabel(prev.label, event.ok),
         blockedWrite: event.blockedWrite ?? prev.blockedWrite,
         gap: event.gap ?? prev.gap,
         status: event.ok ? 'done' : 'error',
@@ -403,7 +385,7 @@ function reduceMessageCore(
     const trace: ChatTraceItem = {
       id: `tr_esc_${Date.now()}`,
       kind: 'escalation',
-      label: `升级强模型接管已完成（${event.toModel}）`,
+      label: `升级强模型接管（${event.toModel}）`,
       status: 'done',
       ok: true,
       modelId: event.toModel,
