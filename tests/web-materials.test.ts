@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http';
 import { after, before, beforeEach, it } from 'node:test';
 import { citationIndex, normalizeCitations, referencesHtml, referencesMarkdown } from '../server/exec/citations.ts';
 import { documentOutput, wantsWebSources, WEB_MATERIAL_CHARS, writingPlan } from '../server/exec/documentPlan.ts';
+import { normalizeQuote } from '../server/exec/sourceFidelity.ts';
 import { renderChapters } from '../server/exec/chapterWriter.ts';
 import { reusableDraft } from '../server/exec/reuse.ts';
 import { buildAck } from '../server/exec/router.ts';
@@ -204,8 +205,13 @@ it('追问重做：沿用未过期的素材；要求新资料或再搜时重新�
   assert.equal(reusableDraft({ docs: [], web, draft }, { docs: [] }), undefined);
 });
 
+it('连字符写法不同仍能对上原句', () => {
+  assert.equal(normalizeQuote('solid\u2011state – 2020—2024'), normalizeQuote('solid-state - 2020-2024'));
+});
+
 it('引用写法统一，来源列表转义', () => {
   assert.equal(normalizeCitations('甲（资料1，3）乙【资料 2】丙[资料9]丁[2]', 3), '甲[资料1][资料3]乙[资料2]丙丁[2]');
+  assert.equal(normalizeCitations('正如资料 2所述，收集资料3份，见资料8', 3), '正如[资料2]所述，收集资料3份，见资料8');
   assert.equal(cleanPage('![a](b)\n* [首页](/)\n正文 [链接](x)\n\n\n\n尾'), '正文 [链接](x)\n\n尾');
   const doc = { fileName: '<b>[标题]', uploadedAt: '2026-12-23T00:00:00Z', web: { url: 'https://a.com/x_(y)?q="1"', domain: 'a.com' } } as UploadedDocumentContext;
   assert.doesNotMatch(referencesHtml([doc]), /<b>|q="1"/);

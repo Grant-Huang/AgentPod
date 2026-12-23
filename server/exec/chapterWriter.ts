@@ -795,11 +795,12 @@ export async function writeChapters(p: {
         '通读资料 ' + (i + 1) + '/' + read.length,
         '返回单个 JSON 对象。通读下面这一段原文，提取最多 12 条要点，包括用户提出的问题、主张、限定条件、反例和对前文的修正。' +
           extra(stages.cards) +
-          (state.gist ? '全文主线：' + state.gist + '\n' : '') +
+          // 小模型会把主线当原文抄成要点，核对不上后整段作废，所以写明用途
+          (state.gist ? '全文主线（只帮助理解，不是原文，不要从这里提取要点或引文）：' + state.gist + '\n' : '') +
           '结构 {"cards":[{"claim":"要点","quote":"从本段原样复制的一句话，不超过60字","caveat":"限定或例外，没有则空"}]}。\n' +
-          // 外文网页的引文一翻译就核对不上，整段要点都会被丢弃
+          // 外文引文翻译后核对不上，会被丢弃
           (citing ? 'quote 保持原文的语言，外文不要翻译；claim 用中文写。\n' : '') +
-          docLabel(docs, block.doc - 1) + ' 第 ' + block.start + '-' + block.end + ' 行\n' + block.text,
+          '以下是本段原文，要点和引文只能来自这里。\n' + docLabel(docs, block.doc - 1) + ' 第 ' + block.start + '-' + block.end + ' 行\n' + block.text,
         1800,
         (o) => blockCards(o, block),
         () => null,

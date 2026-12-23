@@ -11,14 +11,17 @@ const MARK = /\[资料(\d+)\]/g;
 export const needsCitations = (docs: UploadedDocumentContext[]) => docs.some((d) => d.web);
 
 export const CITATION_RULES =
-  '来自资料的事实、数字和观点，在句末标注 [资料N]，N 只能用给出的资料编号，多个写成 [资料1][资料3]。' +
+  '来自资料的事实、数字和观点，在句末标注 [资料N]，N 只能用给出的资料编号，多个写成 [资料1][资料3]，不要写“资料N指出”。' +
   '不同资料说法冲突时并列写明各自说法和编号；只有一份资料支持的重要结论，写明仅见于该资料；有发布时间的数据写明时间。' +
   '资料里没有的不写。不要自己列参考文献，成稿时会自动生成。\n';
 
 /** 统一各种写法，去掉不存在的编号 */
 export function normalizeCitations(text: string, count: number): string {
-  return text.replace(GROUP, (group) =>
-    [...new Set((group.match(/\d+/g) ?? []).map(Number))].filter((n) => n >= 1 && n <= count).map((n) => '[资料' + n + ']').join(''));
+  return text
+    .replace(GROUP, (group) =>
+      [...new Set((group.match(/\d+/g) ?? []).map(Number))].filter((n) => n >= 1 && n <= count).map((n) => '[资料' + n + ']').join(''))
+    // 正文里直接写的“资料4指出”也换成标注，否则与成稿重排后的编号对不上；“资料3份”是数量，不动
+    .replace(/(?<!\[)资料\s*(\d{1,2})(?![\d\]]|\s*[份条页个种篇])/g, (whole, n) => (Number(n) >= 1 && Number(n) <= count ? '[资料' + Number(n) + ']' : whole));
 }
 
 export const hasCitation = (text: string) => /\[资料\d+\]/.test(text);
