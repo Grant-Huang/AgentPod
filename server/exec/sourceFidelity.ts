@@ -84,17 +84,41 @@ function quoted(source: string, parts: string[]) {
   return false;
 }
 
-export function unverifiedQuotes(output: string, docs: UploadedDocumentContext[]) {
-  if (!docs.length) return [];
+/** 判断一段引号内容是否在原文里找不到；短引号视作术语，不算 */
+function quoteChecker(docs: UploadedDocumentContext[]) {
   const sources = docs.map((d) => normalizeQuote(d.fullText));
-  const missing = new Set<string>();
-  for (const m of output.matchAll(QUOTE)) {
-    const quote = (m[1] ?? m[2]).trim();
+  return (quote: string) => {
     const parts = quote.split(ELLIPSIS).map(normalizeQuote).filter(Boolean);
     // 按省略号两侧的总长度判断是否需要核对
-    if (parts.join('').length >= MIN_QUOTE && !sources.some((source) => quoted(source, parts))) missing.add(quote);
-  }
-  return [...missing];
+    return parts.join('').length >= MIN_QUOTE && !sources.some((source) => quoted(source, parts));
+  };
+}
+
+export function unverifiedQuotes(output: string, docs: UploadedDocumentContext[]) {
+  if (!docs.length) return [];
+  const missing = quoteChecker(docs);
+  const quotes = [...output.matchAll(QUOTE)].map((m) => (m[1] ?? m[2]).trim());
+  return [...new Set(quotes.filter(missing))];
+}
+
+/**
+ * 去掉“假引文”的引号，文字原样保留，按转述处理；能在原文找到的引文和短术语不动。
+ * 返回处理后的文字和被去掉引号的内容，后者要写进交付说明。
+ */
+export function unquoteUnverified(output: string, docs: UploadedDocumentContext[]) {
+  const removed: string[] = [];
+  if (!docs.length) return { text: output, removed };
+  const missing = quoteChecker(docs);
+  const strip = (s: string): string =>
+    s.replace(QUOTE, (whole, a?: string, b?: string) => {
+      const inner = a ?? b ?? '';
+      if (!missing(inner.trim())) return whole;
+      removed.push(inner.trim());
+      // 外层引号去掉后，里面嵌套的另一种引号也要核对
+      return strip(inner);
+    });
+  const text = strip(output);
+  return { text, removed };
 }
 
 const DIGITS = '一二三四五六七八九';

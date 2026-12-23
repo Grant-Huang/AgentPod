@@ -3,7 +3,7 @@ import { it } from 'node:test';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import {
-  countMismatches, fidelityReport, promptRounds, readBlocks, unverifiedQuotes, READ_BLOCK_CHARS,
+  countMismatches, fidelityReport, promptRounds, readBlocks, unquoteUnverified, unverifiedQuotes, READ_BLOCK_CHARS,
 } from '../server/exec/sourceFidelity.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
 
@@ -15,6 +15,19 @@ it('引文核对忽略标点与加粗差异，找不到的才报告', () => {
   assert.deepEqual(unverifiedQuotes('原文说“跳过检查代表专家判定没有任何必要”', docs), ['跳过检查代表专家判定没有任何必要']);
   // 短引号视作术语
   assert.deepEqual(unverifiedQuotes('所谓“伪经验”', docs), []);
+});
+it('假引文去掉引号，真引文、短术语不动，嵌套引号一并核对', () => {
+  const docs = [doc('缺失行为只有在系统了解预期行为时，才具有分析价值。')];
+  const real = '原文说“缺失行为只有在系统了解预期行为时”，这叫“伪经验”。';
+  assert.deepEqual(unquoteUnverified(real, docs), { text: real, removed: [] });
+  assert.deepEqual(unquoteUnverified('目标是「让评审更可信、更少放行错误」。', docs), {
+    text: '目标是让评审更可信、更少放行错误。', removed: ['让评审更可信、更少放行错误'],
+  });
+  const nested = unquoteUnverified('他说“我们要问「换了模型到底有没有用、多大用」才行”。', docs);
+  assert.equal(nested.text, '他说我们要问换了模型到底有没有用、多大用才行。');
+  assert.equal(nested.removed.length, 2);
+  // 没有附件时无从核对，保持原样
+  assert.equal(unquoteUnverified('“这是一句没有附件可以核对的话”', []).text, '“这是一句没有附件可以核对的话”');
 });
 it('预告数量与清单不一致时报告，节选写法放行', () => {
   assert.equal(countMismatches('## 12 种蛛丝马迹\n\n| 类型 | 例 |\n|---|---|\n| 甲 | 1 |\n| 乙 | 2 |').length, 1);
@@ -30,7 +43,7 @@ it('按行分段并识别对话导出的提问轮次', () => {
   assert.equal(blocks.at(-1)!.end, 6);
 });
 
-it('长资料先通读提取要点，漏掉的提问轮次补进大纲，假引文要求改写', async () => {
+it('长资料先通读提取要点，漏掉的提问轮次补进大纲，假引文去掉引号不重写', async () => {
   const source = ['## Prompt:', '怎样评审同源成果', '需要独立建立验收标准才行。', '填充'.repeat(4000),
     '## Prompt:', '如何发现隐性知识', '应当记录业务状态的变化再判断价值。'].join('\n');
   const requests: string[] = [];
@@ -47,7 +60,6 @@ it('长资料先通读提取要点，漏掉的提问轮次补进大纲，假引�
     if (body.includes('原大纲漏掉了这些提问'))
       return JSON.stringify({ title: '测试', outline: [{ heading: '评审', cards: [1] }, { heading: '发现', cards: [2] }] });
     if (body.includes('只列大纲')) return JSON.stringify({ title: '测试', outline: [{ heading: '评审', cards: [1] }, { heading: '其他', cards: [] }] });
-    if (body.includes('这些引文在原文中找不到')) return '改为转述的正文。';
     return body.includes('只写第 1 章') ? '他说“这是一句原文里完全不存在的引文内容”。' : '第二章正文。';
   };
   const server = createServer((req, res) => {
@@ -84,8 +96,12 @@ it('长资料先通读提取要点，漏掉的提问轮次补进大纲，假引�
   // 原文里没有的引文不会进入要点
   assert.deepEqual(draft.cards.map((c: any) => c.claim), ['独立验收标准', '记录状态变化']);
   assert.deepEqual(draft.outline.map((c: any) => c.heading), ['评审', '发现']);
-  assert.ok(requests.some((r) => r.includes('这些引文在原文中找不到')));
+  // 假引文只去引号：每章只写一次，正文保留，交付说明写明
+  assert.equal(requests.filter((r) => /只写第 \d+ 章/.test(r)).length, 2);
+  assert.equal(events.filter((e) => e.ok === false).length, 0);
+  assert.deepEqual(draft.sections[0].paragraphs, ['他说这是一句原文里完全不存在的引文内容。']);
   const text = events.find((e) => e.type === 'text_delta').delta;
   assert.match(text, /已分段通读附件/);
-  assert.doesNotMatch(text, /交付检查发现/);
+  assert.match(text, /1 处引号内容不是原文原句，已去掉引号按转述处理：第 1 章「这是一句原文里完全不存在的引文内容」/);
+  assert.doesNotMatch(text, /原文中找不到这些引文/);
 });

@@ -8,7 +8,7 @@ import { documentBrief, type writingPlan } from './documentPlan.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import {
   MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
-  promptRounds, readBlocks, READ_BLOCK_CHARS, unverifiedQuotes,
+  promptRounds, readBlocks, READ_BLOCK_CHARS, unquoteUnverified,
 } from './sourceFidelity.ts';
 import type {
   GatewaySettings, ModelEndpointConfig,
@@ -22,7 +22,8 @@ type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks'>;
 type Chapter = { heading: string; focus: string; doc: number; line: number; cards: number[]; keep?: number };
 /** 通读时从原文提取的要点：引文经代码核对确实出现在该段里 */
 type Card = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string };
-type Body = { paragraphs: string[]; flow: string[]; takeaway: string };
+/** unquoted：原文里找不到、已去掉引号改为转述的内容 */
+type Body = { paragraphs: string[]; flow: string[]; takeaway: string; unquoted?: string[] };
 /** 追问合并重做时的上一版：大纲、已写完的章节、其中已审核过的章节下标 */
 type Previous = { outline: Chapter[]; sections: Body[]; reviewed?: number[] };
 type Draft = { title: string; outline: Chapter[]; sections: Body[]; cards: Card[] };
@@ -157,7 +158,18 @@ function localOutline(plan: Plan, docs: UploadedDocumentContext[], prompt: strin
 function body(data: any): Body {
   const paragraphs = strings(data.paragraphs, 12000);
   if (!paragraphs.length) throw Error('本章正文为空');
-  return { paragraphs, flow: strings(data.flow, 60).slice(0, 6), takeaway: text(data.takeaway, 240) };
+  return { paragraphs, flow: strings(data.flow, 60).slice(0, 6), takeaway: text(data.takeaway, 240), unquoted: strings(data.unquoted, 300) };
+}
+/** 假引文由代码直接去掉引号，不为此让模型重写整章 */
+function unquote(b: Body, docs: UploadedDocumentContext[]): Body {
+  const paragraphs = b.paragraphs.map((x) => unquoteUnverified(x, docs));
+  const takeaway = unquoteUnverified(b.takeaway, docs);
+  return {
+    ...b,
+    paragraphs: paragraphs.map((x) => x.text),
+    takeaway: takeaway.text,
+    unquoted: [...new Set([...paragraphs.flatMap((x) => x.removed), ...takeaway.removed])],
+  };
 }
 function evidence(docs: UploadedDocumentContext[], c: Chapter, i: number, count: number, limit: number) {
   if (!docs.length) return '';
@@ -489,8 +501,8 @@ export async function writeChapters(p: {
               stage,
               label + '（修复）',
               request + '\n上次问题 ' + reason + '。' +
-                // 引文、数量、图示这类问题只需改局部：带上原稿改，不让模型重写而丢内容
-                (r.finishReason !== 'length' && /引文|数量|图示/.test(String(error))
+                // 数量、图示这类问题只需改局部：带上原稿改，不让模型重写而丢内容
+                (r.finishReason !== 'length' && /数量|图示/.test(String(error))
                   ? '请在下面的上次稿件上只改这些问题，其余内容、小标题和篇幅保持不变，输出完整的本章纯 Markdown，不要输出 JSON。\n上次稿件\n' + r.text
                   : '请精简重写本章，用纯 Markdown，不要输出 JSON。'),
               cap,
@@ -778,7 +790,7 @@ export async function writeChapters(p: {
     const at = own[0] ? { ...c, doc: own[0].doc, line: own[0].line } : c;
     const sectionWindow = await resolveContextWindow(stages.sections.endpoint, stages.sections.tier);
     const excerpt = notes + evidence(docs, at, i, n, Math.floor(Math.min(4500, allowance * 0.4) * scale(sectionWindow)));
-    // 正文合格、只缺图示或有引文/数量问题的版本：修复仍不成功时用它交付，不让整个任务失败
+    // 正文合格、只缺图示或有数量问题的版本：修复仍不成功时用它交付，不让整个任务失败
     let imperfect: Body | undefined;
     const writing = ask(
       stages.sections,
@@ -808,15 +820,13 @@ export async function writeChapters(p: {
       // 按目标字数留足余量（含小标题、结论和末尾图示行），避免末尾内容被截掉；实际按用量计费
       Math.min(8192, Math.max(800, Math.min(target * 4 + 1000, Math.floor(allowance * 0.55)))),
       (o) => {
-        const b = body(o);
+        const b = unquote(body(o), docs);
         if (b.paragraphs.every((x) => others.some((s) => s.paragraphs.includes(x))))
           throw Error('本章正文重复');
         const prose = b.paragraphs.join('\n\n');
-        const quotes = unverifiedQuotes(prose, docs);
         const counts = countMismatches(prose);
         const problem =
           plan.visual && b.flow.length < 2 ? '本章缺少图示要点'
-          : quotes.length ? '这些引文在原文中找不到，请改为转述：' + quotes.slice(0, 3).join('；')
           : counts.length ? '数量与清单不一致：' + counts.slice(0, 3).join('；')
           : '';
         if (problem && !imperfect) {
@@ -928,8 +938,13 @@ export async function writeChapters(p: {
     const report = fidelityReport(draft.sections.map((s) => [...s.paragraphs, s.takeaway].join('\n\n')).join('\n\n'), docs);
     const uncovered = uncoveredRounds(draft, docs);
     const reused = draft.outline.flatMap((x, i) => (x.keep !== undefined && old?.sections[x.keep] ? [i + 1] : []));
+    const unquoted = draft.sections.flatMap((s, i) => (s.unquoted ?? []).map((quote) => ({ chapter: i + 1, quote })));
     const checks = [
       report,
+      unquoted.length
+        ? unquoted.length + ' 处引号内容不是原文原句，已去掉引号按转述处理：' +
+          unquoted.slice(0, 5).map((x) => '第 ' + x.chapter + ' 章「' + x.quote.slice(0, 40) + '」').join('、') + (unquoted.length > 5 ? '等' : '')
+        : '',
       uncovered.length ? '这些提问没有章节覆盖：' + uncovered.map((r) => '「' + r.question + '」').join('、') : '',
       blocks.length > read.length ? '资料过长，只通读了前 ' + read.length + '/' + blocks.length + ' 段' : '',
       state.failedBlocks ? state.failedBlocks + ' 段未能提取要点' : '',

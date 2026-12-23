@@ -227,7 +227,7 @@ it('上下文窗口：手动优先，本地服务自动读取，窗口小时不�
   assert.ok(Number(/通读资料 1\/(\d+)/.exec(steps.join(' '))![1]) > Math.ceil(long.fullText.length / 8000));
 });
 
-it('审核回复被思考占满时降低思考重试；引文重写带上原稿', async (t) => {
+it('审核回复被思考占满时降低思考重试；数量问题的修复带上原稿', async (t) => {
   const calls: { model: string; text: string; max: number }[] = [];
   let audits = 0;
   let chapters = 0;
@@ -244,7 +244,7 @@ it('审核回复被思考占满时降低思考重试；引文重写带上原稿'
     else if (text.includes('"problems"')) reply = '{"problems":[]}';
     else if (text.includes('只列大纲')) reply = '{"title":"评审","outline":[{"heading":"问题","focus":"提出问题","doc":1,"line":400,"cards":[]},{"heading":"办法","focus":"给出办法","doc":1,"line":500,"cards":[]}]}';
     else if (text.includes('撰写') || text.includes('直接写 Markdown'))
-      reply = (++chapters === 1 ? '原文说「这句话在资料里根本找不到任何依据」。' : '第' + chapters + '段正文。') + '\n\n> 结论：需要独立证据。';
+      reply = (++chapters === 1 ? '分为三层：\n\n- 甲\n- 乙' : '第' + chapters + '段正文。') + '\n\n> 结论：需要独立证据。';
     else reply = '{"cards":[]}';
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: finish }],
@@ -270,7 +270,7 @@ it('审核回复被思考占满时降低思考重试；引文重写带上原稿'
   // 撞过一次之后，同一模型后面的审核不再重复撞
   assert.equal(events.filter((e) => e.type === 'step' && e.status?.includes('降低思考')).length, 1);
   const repair = calls.find((c) => c.text.includes('上次稿件'))!;
-  assert.match(repair.text, /上次稿件\n原文说「这句话在资料里根本找不到任何依据」/);
+  assert.match(repair.text, /上次稿件\n分为三层：\n\n- 甲\n- 乙/);
   assert.doesNotMatch(repair.text, /请精简重写/);
 });
 
