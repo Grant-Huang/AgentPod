@@ -1,14 +1,14 @@
 import type { DesktopDesignSpec, DesignDecision } from '../src/shared/desktopSpec.ts';
 
 const key = (s: string) => s.normalize('NFKC').trim().toLowerCase();
-const directive = /别放|别加|不放|不要放|不要加|去除|删掉|屏蔽|隐藏|不用|不看|不展示|不保留|剔去|不再|去掉|移除|删除|取消|剔除|排除|不要|不含|别再|不需要|不显示|禁止|只保留|仅保留|修正|改成|改为|换成|改回|确认|恢复|加回|重新加入|exclude|remove|never|don't|instead/i;
+const directive = /就算了|拿掉|不考虑|别放|别加|不放|不要放|不要加|去除|删掉|屏蔽|隐藏|不用|不看|不展示|不保留|剔去|不再|去掉|移除|删除|取消|剔除|排除|不要|不含|别再|不需要|不显示|禁止|只保留|仅保留|修正|改成|改为|换成|改回|确认|恢复|加回|重新加入|exclude|remove|never|don't|instead/i;
 
 // Only explicit user commands change a named exclusion. Keep ambiguous corrections verbatim.
 function parse(text: string, revision: number): DesignDecision {
   // Preserve the original utterance even when the object comes before the verb.
-  const suffix = text.trim().match(/^([\p{L}\p{N}_-]+?)\s*(?:这个指标|这个组件|指标|组件)?\s*(?:先)?(?:别放|别加|不要放|不要加|不放)了?[。！!]?$/u);
+  const suffix = text.trim().match(/^([\p{L}\p{N}_-]+?)\s*(?:这个指标|这个组件|指标|组件|那块)?\s*(?:先)?(?:别放|别加|不要放|不要加|不放|就算|拿掉)了?[。！!]?$/u);
   if (suffix) return { kind: 'exclude', target: key(suffix[1]), text, revision };
-  const m = text.trim().match(/^(?:请)?(先别放|先不放|别放|别加|不要放|不要加|去除|删掉|屏蔽|隐藏|不用|不看|不展示|不保留|去掉|移除|删除|剔除|排除|不要显示|不再显示|不要|恢复|重新加入|加回)\s*[「“"]?([\p{L}\p{N}_-]+?)[」”"]?\s*(?:指标|组件)?(?:[，,]\s*以后不要再加回来)?[。！!]?$/u);
+  const m = text.trim().match(/^(?:请)?(先不考虑|先别放|先不放|别放|别加|不要放|不要加|去除|删掉|屏蔽|隐藏|不用|不看|不展示|不保留|去掉|移除|删除|剔除|排除|不要显示|不再显示|不要|恢复|重新加入|加回)\s*[「“"]?([\p{L}\p{N}_-]+?)[」”"]?\s*(?:指标|组件)?(?:[，,]\s*以后不要再加回来)?[。！!]?$/u);
   if (!m) return { kind: 'instruction', target: '', text, revision };
   return { kind: /^(恢复|重新加入|加回)$/.test(m[1]) ? 'restore' : 'exclude',
     target: key(m[2]), text, revision };
@@ -50,7 +50,9 @@ export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignD
     if (typeof prose !== 'string') continue;
     for (const clause of key(prose).split(/[，,。；;！!？?\n]/)) {
       const negative = clause.trim().match(/^(?:用户(?:要求|决定|明确要求)|根据用户要求|按用户要求)?\s*(?:已明确|已|本次|本轮)?\s*(?:先别放|别放|不要放|不再展示|不展示|不再显示|不显示|不包含|不含|不保留|排除|移除|去掉|删除|隐藏)\s*[「“"]?([\p{L}\p{N}_-]+?)[」”"]?\s*(?:指标|组件)?$/u);
-      if (!negative || !decisions.some(d => d.kind === 'exclude' && d.target === negative[1])) values.push(clause);
+      const passive = clause.trim().match(/^[「“"]?([\p{L}\p{N}_-]+?)[」”"]?\s*(?:指标|组件)?\s*已(?:按用户(?:决定|要求))?(?:移除|排除|删除|去掉)$/u);
+      const target = negative?.[1] ?? passive?.[1];
+      if (!target || !decisions.some(d => d.kind === 'exclude' && d.target === target)) values.push(clause);
     }
   }
   return decisions.some(d => {

@@ -723,6 +723,7 @@ export interface WindowedDesignHistory {
  */
 export async function windowDesignTurnHistory(opts: {
   contextText: string;
+  contextForHistory?: (history: DesignTurnMessage[]) => string;
   ackText: string;
   messages: DesignTurnMessage[];
   outputTokens: number;
@@ -739,7 +740,7 @@ export async function windowDesignTurnHistory(opts: {
     const count = await measure?.([...kept]);
     if (count === undefined) measure = undefined;
     const inputEstimate = count ?? estimateDesignRequestTokens([
-      ...(opts.systemText ? [opts.systemText] : []), opts.contextText, opts.ackText, ...kept.map(m => m.text),
+      ...(opts.systemText ? [opts.systemText] : []), opts.contextForHistory?.(kept) ?? opts.contextText, opts.ackText, ...kept.map(m => m.text),
     ]);
     const overLimit = inputEstimate > inputCap;
     if (!overLimit || kept.length <= 1) {
@@ -830,9 +831,9 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const prevSpec = normalizeSpec(params.spec, allWorlds);
 
   // 只取最近若干条、限制单条长度：对话再长也不会把这一步变成重调用
-  const messages = params.messages
-    .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim())
-    .slice(-TURN_MAX_MESSAGES)
+  const original = params.messages
+    .filter((m) => (m.role === 'user' || m.role === 'assistant') && typeof m.text === 'string' && m.text.trim());
+  const messages = original.slice(-TURN_MAX_MESSAGES)
     .map((m, i, all) => ({ role: m.role, text: i === all.length - 1 ? m.text : m.text.trim().slice(0, TURN_MAX_MESSAGE_CHARS) }));
   if (messages[0]?.role === 'assistant') messages.shift();
   if (messages.length === 0 || messages[messages.length - 1].role !== 'user') {
@@ -902,8 +903,18 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     }
   };
   const ackText = '好的，我已读完能力卡片与当前规格。请说需求。';
+  // A keyword miss is not proof that a turn contains no user decision.
+  // Preserve discarded user text verbatim, including turns before the 12-message cap.
+  const pinnedText = new Set(decisions.map(d => d.text));
+  const contextForHistory = (active: DesignTurnMessage[]) => {
+    const start = original.length - active.length;
+    const omitted = original.flatMap((m, i) => m.role === 'user' && !pinnedText.has(m.text) &&
+      (i < start || active[i - start]?.text !== m.text) ? [m.text] : []);
+    return omitted.length ? contextBlock + '\n## 早先用户原话（按时间顺序，后续明确修正优先）\n' +
+      JSON.stringify(omitted) : contextBlock;
+  };
   const assemble = (active: DesignTurnMessage[]): DesignTurnMessage[] => [
-    { role: 'user', text: contextBlock }, { role: 'assistant', text: ackText }, ...active,
+    { role: 'user', text: contextForHistory(active) }, { role: 'assistant', text: ackText }, ...active,
   ];
   const run = async (
     endpoint: ModelEndpointConfig,
@@ -956,7 +967,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   // AP-293-W1：按「窗口 − 输出预算 − 余量」组装请求副本（存储历史不动）。
   // 必要信息放不下时不发模型请求，保留原规格与草稿。
   const planWindow = (outputTokens: number) => windowDesignTurnHistory({
-    contextText: contextBlock, ackText, messages, systemText: TURN_SYSTEM_INSTRUCTION,
+    contextText: contextBlock, contextForHistory, ackText, messages, systemText: TURN_SYSTEM_INSTRUCTION,
     measure: params.invokeModel || params.endpoint.provider !== 'local' ? undefined :
       active => countLocalDesignTokens(designEndpoint(params.endpoint), TURN_SYSTEM_INSTRUCTION, assemble(active), params.signal),
     outputTokens, contextWindow: policy.contextWindow, margin: policy.margin,
