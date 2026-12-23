@@ -478,8 +478,8 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
       usage={message.usage}
       escalated={message.escalated}
       cognitiveSummary={message.cognitiveSummary}
-      collapsedLabel="查看路由与工具"
-      expandedLabel="收起过程"
+      startedAt={message.runStartedAt ?? Date.parse(message.createdAt)}
+      durationMs={message.durationMs}
     />
   );
 }
@@ -2063,6 +2063,8 @@ export default function App() {
                               }
                             : {}),
                           isStreaming: true,
+                          durationMs: undefined,
+                          runStartedAt: Date.now(),
                           error: undefined,
                           stopped: false,
                           taskState: data.task?.state ?? 'queued',
@@ -2289,6 +2291,8 @@ export default function App() {
         ...m,
         isStreaming: false,
         liveStatus: undefined,
+        // 服务端给出的耗时优先；出错等没有给出时按本机计时
+        durationMs: m.durationMs ?? Date.now() - Date.parse(m.createdAt),
         traces: closeRunningTraces(m.traces, !m.error),
       }));
       maybeAutoSummarizeTitle(session, trimmed, finalReplyText);
@@ -2301,6 +2305,7 @@ export default function App() {
           isStreaming: false,
           liveStatus: undefined,
           stopped: true,
+          durationMs: m.durationMs ?? Date.now() - Date.parse(m.createdAt),
           traces: closeRunningTraces(m.traces, false, '已停止'),
         }));
         if (createdTaskId) {
@@ -2339,6 +2344,7 @@ export default function App() {
           isStreaming: false,
           liveStatus: undefined,
           error: msg,
+          durationMs: m.durationMs ?? Date.now() - Date.parse(m.createdAt),
           traces: closeRunningTraces(m.traces, false, msg),
         }));
       }

@@ -68,6 +68,11 @@ export function closeRunningTraces(
   );
 }
 
+/** 后台任务的总耗时 = Direct 分派用时 + 任务执行用时 */
+export function taskDurationMs(m: Pick<ChatMessage, 'traces'>, executionMs: number): number {
+  return executionMs + (m.traces?.find((t) => t.id === 'trace_direct_route')?.durationMs ?? 0);
+}
+
 const PROVISIONAL_ACK_RE =
   /^(?:我来处理：「[^」\n]*」。后台执行中，你可以继续提问，完成后结果会回到本会话。|收到，这是一个需要多步骤自主执行的任务，我在后台处理：「[^」\n]*」。你可以继续提问，完成后结果会回到本会话。|[^\n]*（后台执行中，你可以继续提问）)(?:\r?\n)*/;
 
@@ -180,7 +185,7 @@ function reduceMessageCore(
               detail: event.detail || t.detail,
               durationMs: event.durationMs,
               tokens: event.usage?.totalTokens ?? t.tokens,
-              contextTokens: event.usage?.promptTokens || t.contextTokens,
+              usage: event.usage ?? t.usage,
             }
           : t
       ),
@@ -203,9 +208,10 @@ function reduceMessageCore(
       label: `路由已完成（${event.modelId}）`,
       status: 'done',
       ok: true,
-      modelId: event.modelId,
-      runtime: event.runtime,
-      contextTokens: event.usage?.promptTokens,
+      // 括号摘要写实际做路由的模型（开始事件里带的）；没有调用模型时不写
+      modelId: event.usage ? existing[idx]?.modelId : event.modelId,
+      runtime: event.usage ? existing[idx]?.runtime : undefined,
+      usage: event.usage,
       detail: routeDetail,
       durationMs: event.durationMs,
       tokens: event.usage?.totalTokens,
@@ -556,6 +562,7 @@ function reduceMessageCore(
       taskTier: event.tier,
       taskDetail: event.detail,
       usage: event.usage ?? m.usage,
+      durationMs: event.durationMs === undefined ? m.durationMs : taskDurationMs(m, event.durationMs),
       isStreaming: terminal || event.state === 'awaiting_approval' ? false : true,
       liveStatus: terminal ? undefined : event.state === 'queued' || event.state === 'running' ? m.liveStatus || '后台任务执行中' : m.liveStatus,
       error:
@@ -587,6 +594,7 @@ function reduceMessageCore(
       activeProvider: event.activeProvider,
       activeModel: event.activeModel,
       usage: event.usage ?? m.usage,
+      durationMs: taskPending ? m.durationMs : event.durationMs ?? m.durationMs,
       traces: taskPending ? m.traces : closeRunningTraces(m.traces, true),
     };
   }

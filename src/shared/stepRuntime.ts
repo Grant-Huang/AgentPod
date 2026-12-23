@@ -1,13 +1,14 @@
-/** 执行记录里每个模型步骤的运行摘要：(执行器, 模型, 思考深度, 上下文) */
-import type { ThinkingEffort } from './types.ts';
+/** 执行记录里每个模型步骤的运行摘要：(执行器, 模型, 思考深度, 上下文窗口, Token 分解)，以及共用的 Token / 耗时格式 */
+import type { AgentRunRecord, ThinkingEffort, TokenUsage } from './types.ts';
+
+/** 开发测试阶段在每个步骤后显示括号里的运行摘要；正式交付时改为 false，总 Token 与耗时不受影响 */
+export const SHOW_STEP_RUNTIME: boolean = true;
 
 export interface StepRuntime {
   agent: 'native' | 'pi';
   /** 实际下发的思考档位；'auto' 表示没有下发参数，由模型自己决定 */
   thinking: ThinkingEffort | 'auto';
-  /** 一个步骤里调用了多次模型：用量是合计值，不能当作单次上下文显示 */
-  aggregate?: boolean;
-  /** 模型的上下文窗口，已知时与实际输入一起显示 */
+  /** 模型的上下文窗口大小（ctx）；没有配置也探测不到时省略 */
   window?: number;
 }
 
@@ -15,11 +16,37 @@ const THINKING_TEXT: Record<StepRuntime['thinking'], string> = {
   off: '无思考', low: '思考低', medium: '思考中', high: '思考高', max: '思考最高', auto: '思考默认',
 };
 
-/** contextTokens 是这次调用实际输入的 Token 数（不是模型的窗口大小）；调用结束前未知则省略 */
-export function formatStepRuntime(runtime: StepRuntime, modelId?: string, contextTokens?: number) {
-  const short = (n: number) => (n >= 1000 ? (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k' : String(n));
-  const context = contextTokens && !runtime.aggregate
-    ? '上下文' + short(contextTokens) + (runtime.window ? '/' + short(runtime.window) : '')
-    : '';
-  return '(' + [runtime.agent, modelId, THINKING_TEXT[runtime.thinking], context].filter(Boolean).join(', ') + ')';
+/** 统一以 k 为单位，保留一位小数；不足 0.1k 的非零值写成 <0.1k，避免看起来像 0 */
+export function formatTokensK(n: number) {
+  if (n > 0 && n < 50) return '<0.1k';
+  return (n / 1000).toFixed(1).replace(/\.0$/, '') + 'k';
+}
+
+/** 输入含缓存命中部分；服务商没有返回缓存计数时写“—”，不当作 0 */
+export function formatTokenBreakdown(usage: TokenUsage) {
+  const hit = usage.cacheReadTokens;
+  return `输入${formatTokensK(usage.promptTokens)}/输出${formatTokensK(usage.completionTokens)}/缓存命中${hit === undefined ? '—' : formatTokensK(hit)}`;
+}
+
+export function formatElapsed(ms: number) {
+  const sec = Math.max(0, ms) / 1000;
+  return sec < 60
+    ? `${(Math.floor(sec * 10) / 10).toFixed(1)}s`
+    : `${Math.floor(sec / 60)}m ${String(Math.floor(sec % 60)).padStart(2, '0')}s`;
+}
+
+/** 任务的执行耗时：各次运行之和，不含排队、等待审批和两次重试之间的空闲 */
+export function runsDurationMs(runs: Pick<AgentRunRecord, 'startedAt' | 'endedAt'>[]) {
+  return runs.reduce((sum, run) =>
+    sum + (run.endedAt ? Math.max(0, Date.parse(run.endedAt) - Date.parse(run.startedAt)) : 0), 0);
+}
+
+export function formatStepRuntime(runtime: StepRuntime, modelId?: string, usage?: TokenUsage) {
+  return '(' + [
+    runtime.agent,
+    modelId,
+    THINKING_TEXT[runtime.thinking],
+    '上下文' + (runtime.window ? formatTokensK(runtime.window) : '未知'),
+    usage && formatTokenBreakdown(usage),
+  ].filter(Boolean).join(', ') + ')';
 }

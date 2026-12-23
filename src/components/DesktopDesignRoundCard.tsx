@@ -152,8 +152,8 @@ export function DesktopDesignRoundCard({
             showStepCount={true}
             defaultOpen={round.status === 'streaming'}
             autoCollapseOnDone={round.status !== 'error'}
-            collapsedLabel="查看构建过程"
-            expandedLabel="收起过程"
+            startedAt={fallbackStartedAt || undefined}
+            durationMs={round.durationMs}
             className="mb-3"
           />
         </div>

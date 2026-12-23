@@ -1,4 +1,5 @@
-import { closeRunningTraces, stripProvisionalTaskAck } from './chatStreamReducer.ts';
+import { closeRunningTraces, stripProvisionalTaskAck, taskDurationMs } from './chatStreamReducer.ts';
+import { runsDurationMs } from './stepRuntime.ts';
 import type { ChatMessage, TaskRecord } from './types.ts';
 
 /**
@@ -71,7 +72,7 @@ export async function convergeTask(
 /** 任务已落定（完成、失败、取消、待审批等）时，把消息收口到真实状态 */
 export function settledPatch(
   msg: ChatMessage,
-  task: Pick<TaskRecord, 'state' | 'error'>
+  task: Pick<TaskRecord, 'state' | 'error'> & Partial<Pick<TaskRecord, 'runs'>>
 ): Partial<ChatMessage> {
   const ok = task.state === 'completed';
   const stripped = stripProvisionalTaskAck(msg.content);
@@ -84,6 +85,7 @@ export function settledPatch(
     liveStatus: undefined,
     taskState: task.state,
     taskDetail: task.error,
+    durationMs: task.runs?.length ? taskDurationMs(msg, runsDurationMs(task.runs)) : msg.durationMs,
     error: task.state === 'failed' ? msg.error || task.error : undefined,
     traces: closeRunningTraces(msg.traces, ok, task.error, false),
   };

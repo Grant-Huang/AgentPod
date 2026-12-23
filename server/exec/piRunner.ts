@@ -269,7 +269,9 @@ export class PiRunner implements AgentRunner {
 
       // Pi 把 OpenAI 兼容模型声明为不支持推理，思考档位只对 Gemini 生效
       const piLevel = this.piThinkingLevel(endpoint);
-      const piRuntime = { agent: 'pi' as const, thinking: endpoint.provider === 'gemini' ? piLevel : 'auto' as const };
+      const piRuntime = { agent: 'pi' as const, thinking: endpoint.provider === 'gemini' ? piLevel : 'auto' as const,
+        // Pi 实际使用的窗口：Gemini 取内置模型表，其他服务取设置值（没填时按 128k）
+        window: model.contextWindow };
       let aggregate: TokenUsage | undefined;
       let round = 0;
       let modelTrace = '';

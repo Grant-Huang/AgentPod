@@ -1,5 +1,7 @@
 import { chapterBudget, estimateWriting, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
+import { warmContextWindows } from '../modelContext.ts';
+import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import { emptyRouteMetrics, ROUTING_RULE_VERSION, type RoutingRuleId } from '../../src/shared/routingReport.ts';
 import { randomUUID } from 'node:crypto';
@@ -96,6 +98,7 @@ export function handleUserMessage(p: HandleMessageParams): Promise<void> {
 
 async function executeMessage(p: HandleMessageParams, traceId: string): Promise<void> {
   const t0 = Date.now();
+  warmContextWindows(p.settings);
   const { conversationId, messageId, emit } = p;
   // “换主线：……”接回上一次写作提问，路由和预算才能按写作任务处理
   const prompt = expandStorylineRequest(p.prompt, p.history);
@@ -263,7 +266,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
               firstOutputMs,
               executionPath: ['direct'],
             });
-            emit(doneEvent(p.settings, directUsage, modelCalls));
+            emit({ ...doneEvent(p.settings, directUsage, modelCalls), durationMs: Date.now() - t0 });
             logRoute({
               at: new Date(t0).toISOString(), traceId, conversationId, messageId, target: 'complete', source, reason,
               executionPath: ['direct'], outcome: 'completed', endedAt: new Date().toISOString(),
@@ -418,8 +421,7 @@ function updateTaskRoute(task: TaskRecord): void {
   for (const key of Object.keys(metrics) as Array<keyof typeof metrics>) {
     metrics[key] = (entry.directMetrics?.[key] ?? 0) + (task.routeMetrics?.[key] ?? 0);
   }
-  const executionMs = task.runs.reduce((sum, run) =>
-    sum + (run.endedAt ? Math.max(0, Date.parse(run.endedAt) - Date.parse(run.startedAt)) : 0), 0);
+  const executionMs = runsDurationMs(task.runs);
   const piRuns = task.runs.filter(run => run.tier === 'pi');
   patchRoute(task.taskId, {
     piCost: piRuns.length && piRuns.every(run => run.piCost != null)
@@ -447,7 +449,7 @@ for (const entry of getRouteLog(ROUTE_LOG_LIMIT)) {
   else patchRoute(entry.taskId, { outcome: 'failed', resultCode: 'INTERRUPTED', endedAt: new Date().toISOString() });
 }
 
-function doneEvent(settings: GatewaySettings, usage: TokenUsage | undefined, calls: number): StreamEvent {
+function doneEvent(settings: GatewaySettings, usage: TokenUsage | undefined, calls: number): Extract<StreamEvent, { type: 'done' }> {
   return {
     type: 'done',
     totalSteps: 0,

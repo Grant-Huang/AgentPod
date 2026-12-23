@@ -872,7 +872,6 @@ export type StreamEvent =
       tier: 'lightweight' | 'escalation';
       provider: ProviderId;
       modelId: string;
-      runtime?: StepRuntime;
       reason: string;
       matchedSkills?: string[];
       matchedBuiltinSkills?: string[];
@@ -917,6 +916,8 @@ export type StreamEvent =
       tier: ExecutionTier;
       detail?: string;
       tokens?: number;
+      /** 终态时给出任务执行耗时（各次运行之和，不含排队与等待审批） */
+      durationMs?: number;
     }
   | {
       type: 'approval_required';
@@ -1036,6 +1037,8 @@ export type StreamEvent =
       activeModel: string;
       usage?: TokenUsage;
       usageBreakdown?: ModelTokenRecord[];
+      /** Direct 直接回答的总耗时；后台任务的总耗时以终态 task_update 为准 */
+      durationMs?: number;
     }
   | {
       type: 'error';
@@ -1062,9 +1065,9 @@ export interface ChatTraceItem {
   /** 开始执行的时间戳（ms），用于“进行中”显示动态耗时 */
   startedAt?: number;
   modelId?: string;
-  /** 模型步骤的运行摘要；contextTokens 在调用结束后由用量回填 */
+  /** 模型步骤的运行摘要；usage 在调用结束后回填 */
   runtime?: StepRuntime;
-  contextTokens?: number;
+  usage?: TokenUsage;
   detail?: string;
   sql?: string;
   ok?: boolean;
@@ -1123,6 +1126,10 @@ export interface ChatMessage {
   isStreaming?: boolean;
   error?: string;
   usage?: TokenUsage;
+  /** 总耗时（ms）：回复结束后写入 */
+  durationMs?: number;
+  /** 重试或审批通过后重新开始计时的时间戳（ms）；没有时从 createdAt 起算 */
+  runStartedAt?: number;
   /** Direct-first：本条回复关联的后台任务（Execution 与 Conversation 解耦） */
   taskId?: string;
   taskState?: ExecutionState;

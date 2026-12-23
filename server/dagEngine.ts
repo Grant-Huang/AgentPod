@@ -1,4 +1,4 @@
-import { stepThinking } from './thinking.ts';
+import { nativeRuntime } from './modelContext.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { traceStage } from './observability.ts';
 import { throwIfAborted } from './exec/abort.ts';
@@ -1317,7 +1317,7 @@ export async function executeDagWorkflow(params: {
         traceId,
         phase: 'model',
         modelId: endpoint.modelId,
-        runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier) },
+        runtime: nativeRuntime(endpoint, node.tier),
         status: `正在执行 DAG · ${node.name}（${endpoint.modelId}，${items.length} 个条目，并发 ${concurrency}）`,
       });
       if (items.length === 0) {
@@ -1384,7 +1384,7 @@ export async function executeDagWorkflow(params: {
         traceId,
         phase: 'model',
         modelId: endpoint.modelId,
-        runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier) },
+        runtime: nativeRuntime(endpoint, node.tier),
         status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
       });
 
@@ -1497,7 +1497,7 @@ ${dag.defaultWordBudget ? `总体字数预算区间：${totalBudget.min} ~ ${tot
           traceId,
           phase: 'model',
           modelId: endpoint.modelId,
-          runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier) },
+          runtime: nativeRuntime(endpoint, node.tier),
           status: `正在执行 DAG · ${node.name} [${i + 1}/${outlineSections.length}: ${sec.title}]（${endpoint.modelId}）`,
         });
 
@@ -1607,7 +1607,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
         traceId,
         phase: 'model',
         modelId: endpoint.modelId,
-        runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier), aggregate: true },
+        runtime: nativeRuntime(endpoint, node.tier),
         status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
       });
 
@@ -1745,7 +1745,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
       traceId,
       phase: isFinalNode ? 'synth' : 'model',
       modelId: endpoint.modelId,
-      runtime: { agent: 'native', thinking: stepThinking(endpoint, node.tier) },
+      runtime: nativeRuntime(endpoint, node.tier),
       status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
     });
 

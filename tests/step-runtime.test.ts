@@ -1,28 +1,90 @@
-/** 执行记录的运行摘要：格式、上下文回填，以及原文写作步骤带出的执行器与思考档位 */
+/** 执行记录的运行摘要：格式、用量回填、总耗时，以及原文写作步骤带出的执行器与思考档位 */
 import assert from 'node:assert/strict';
+import http from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { it } from 'node:test';
 import { reduceMessageWithStreamEvent } from '../src/shared/chatStreamReducer.ts';
-import { formatStepRuntime } from '../src/shared/stepRuntime.ts';
+import { formatElapsed, formatStepRuntime, formatTokenBreakdown, runsDurationMs } from '../src/shared/stepRuntime.ts';
+import { settledPatch } from '../src/shared/taskRecovery.ts';
+import { nativeRuntime, resolveContextWindow } from '../server/modelContext.ts';
 import { stepThinking } from '../server/thinking.ts';
-import type { ChatMessage, StreamEvent } from '../src/shared/types.ts';
+import type { AgentRunRecord, ChatMessage, StreamEvent } from '../src/shared/types.ts';
 
-it('摘要按执行器、模型、思考、上下文排列；未知项省略', () => {
-  assert.equal(formatStepRuntime({ agent: 'pi', thinking: 'off' }, 'glm-5.3-flash', 32_000), '(pi, glm-5.3-flash, 无思考, 上下文32k)');
-  assert.equal(formatStepRuntime({ agent: 'native', thinking: 'auto' }, 'm', 850), '(native, m, 思考默认, 上下文850)');
-  assert.equal(formatStepRuntime({ agent: 'native', thinking: 'high' }, 'm'), '(native, m, 思考高)');
-  // 一步里多次调用时，合计用量不当作上下文
-  assert.equal(formatStepRuntime({ agent: 'native', thinking: 'low', aggregate: true }, 'm', 9000), '(native, m, 思考低)');
+it('摘要按执行器、模型、思考、上下文窗口、Token 分解排列', () => {
+  assert.equal(formatStepRuntime({ agent: 'pi', thinking: 'off', window: 128_000 }, 'glm-5.3-flash'), '(pi, glm-5.3-flash, 无思考, 上下文128k)');
+  // 窗口没有配置也探测不到时写明未知，不拿实际输入充当
+  assert.equal(
+    formatStepRuntime({ agent: 'native', thinking: 'low' }, 'm', { promptTokens: 39_377, completionTokens: 424, totalTokens: 39_801, cacheReadTokens: 12_000 }),
+    '(native, m, 思考低, 上下文未知, 输入39.4k/输出0.4k/缓存命中12k)');
 });
 
-it('步骤结束后用本次输入 Token 回填上下文', () => {
+it('缓存命中：没有返回写“—”，返回 0 写 0k；很小的非零值不显示成 0', () => {
+  const usage = { promptTokens: 1000, completionTokens: 20, totalTokens: 1020 };
+  assert.equal(formatTokenBreakdown(usage), '输入1k/输出<0.1k/缓存命中—');
+  assert.equal(formatTokenBreakdown({ ...usage, cacheReadTokens: 0 }), '输入1k/输出<0.1k/缓存命中0k');
+});
+
+it('耗时以秒显示，满一分钟带分钟', () => {
+  assert.equal(formatElapsed(6046), '6.0s');
+  assert.equal(formatElapsed(59_990), '59.9s');
+  assert.equal(formatElapsed(65_000), '1m 05s');
+});
+
+it('步骤结束后回填本次用量；路由步骤保留实际做路由的模型', () => {
   let message = { id: 'm', role: 'assistant', content: '' } as ChatMessage;
   const apply = (event: StreamEvent) => { message = reduceMessageWithStreamEvent(message, event); };
-  apply({ type: 'step', step: 1, maxSteps: 2, status: '全文通读', traceId: 't', phase: 'model', modelId: 'm', runtime: { agent: 'native', thinking: 'off' } });
-  apply({ type: 'step_done', traceId: 't', durationMs: 1, usage: { promptTokens: 39_377, completionTokens: 424, totalTokens: 39_801 } });
-  const trace = message.traces![0];
-  assert.equal(formatStepRuntime(trace.runtime!, trace.modelId, trace.contextTokens), '(native, m, 无思考, 上下文39.4k)');
+  const usage = { promptTokens: 39_377, completionTokens: 424, totalTokens: 39_801 };
+  apply({ type: 'step', step: 1, maxSteps: 2, status: '全文通读', traceId: 't', phase: 'model', modelId: 'm', runtime: { agent: 'native', thinking: 'off', window: 65_536 } });
+  apply({ type: 'step_done', traceId: 't', durationMs: 1, usage });
+  assert.deepEqual(message.traces![0].usage, usage);
+  apply({ type: 'step', step: 0, maxSteps: 2, status: '正在路由', traceId: 'trace_route', phase: 'route', modelId: 'light', runtime: { agent: 'native', thinking: 'off' } });
+  apply({ type: 'route', intent: 'general_qa', tier: 'escalation', provider: 'custom', modelId: 'strong', reason: '', usage, durationMs: 5 });
+  const route = message.traces!.find((t) => t.id === 'trace_route')!;
+  assert.equal(route.modelId, 'light');
+  assert.equal(route.runtime?.agent, 'native');
+});
+
+it('总耗时 = Direct 分派用时 + 任务各次运行之和；断流后核对任务得到同样结果', () => {
+  const runs = [
+    { startedAt: '2026-01-01T00:00:00.000Z', endedAt: '2026-01-01T00:00:02.000Z' },
+    // 两次运行之间空闲一小时，不计入
+    { startedAt: '2026-01-01T01:00:00.000Z', endedAt: '2026-01-01T01:00:03.000Z' },
+  ];
+  assert.equal(runsDurationMs(runs), 5000);
+  let message = { id: 'm', role: 'assistant', content: '', traces: [{ id: 'trace_direct_route', kind: 'route', label: 'r', durationMs: 700 }] } as unknown as ChatMessage;
+  const settled = settledPatch(message, { state: 'completed', runs: runs as AgentRunRecord[] });
+  message = reduceMessageWithStreamEvent(message, { type: 'task_update', taskId: 'k', state: 'completed', tier: 'native', durationMs: 5000 });
+  assert.equal(message.durationMs, 5700);
+  assert.equal(settled.durationMs, 5700);
+});
+
+it('Direct 直接回答用 done 事件的总耗时；后台任务未结束时不提前写入', () => {
+  const done = { type: 'done', totalSteps: 0, sqlExecutions: 0, escalated: false, activeProvider: 'custom', activeModel: 'm', durationMs: 900 } as StreamEvent;
+  const base = { id: 'm', role: 'assistant', content: 'ok' } as ChatMessage;
+  assert.equal(reduceMessageWithStreamEvent(base, done).durationMs, 900);
+  assert.equal(reduceMessageWithStreamEvent({ ...base, taskId: 'k', taskState: 'running' }, done).durationMs, undefined);
 });
 
 it('未收录的模型记为思考默认', () => {
   assert.equal(stepThinking({ provider: 'custom', modelId: 'unknown-model' }, 'lightweight'), 'auto');
+});
+
+it('步骤摘要的窗口只读设置值与已有探测结果，自己不发请求', async () => {
+  let hits = 0;
+  const server = http.createServer((_req, res) => {
+    hits++;
+    res.end(JSON.stringify({ data: [{ id: 'light', max_model_len: 8192 }] }));
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  try {
+    const endpoint = { provider: 'local' as const, modelId: 'light', baseUrl: `http://127.0.0.1:${(server.address() as AddressInfo).port}/v1` };
+    assert.equal(nativeRuntime(endpoint, 'lightweight').window, undefined);
+    assert.equal(nativeRuntime({ ...endpoint, contextWindow: 32_000 }, 'lightweight').window, 32_000);
+    assert.equal(hits, 0);
+    await resolveContextWindow(endpoint, 'lightweight');
+    assert.equal(nativeRuntime(endpoint, 'lightweight').window, 8192);
+    assert.equal(hits, 1);
+  } finally {
+    server.close();
+  }
 });
