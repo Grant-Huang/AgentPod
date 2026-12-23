@@ -9,7 +9,7 @@ import { it } from 'node:test';
 import { matchDagForPrompt, getEnabledDags } from '../server/dagEngine.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
-import { writeChapters } from '../server/exec/chapterWriter.ts';
+import { markdownChapter, passages, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
 import { unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
@@ -501,4 +501,49 @@ it('从任务入口发起对照时，两侧同样共用通读与大纲', async (
   }
   assert.equal(calls.filter((c) => c.text.includes('只列大纲')).length, 1);
   assert.equal(calls.filter((c) => c.text.includes('只写第 1 章') && !c.text.includes('审核发现')).length, 2);
+});
+
+it('取原文段落时表格和清单给全，放不下就标明', () => {
+  const rows = Array.from({ length: 14 }, (_, i) => '| 偏差' + (i + 1) + ' | 典型表现' + '说明'.repeat(20) + ' |');
+  const list = Array.from({ length: 8 }, (_, i) => '- 维度' + (i + 1) + '\n');
+  const source = [{ fullText: ['共有这些问题', '', '| 名称 | 表现 |', '|---|---|', ...rows, '', '调度维度', '', ...list, '结尾'].join('\n') }] as Parameters<typeof passages>[0];
+  const full = passages(source, [{ doc: 1, line: 1 }], 1200);
+  for (let i = 1; i <= 14; i++) assert.ok(full.includes('偏差' + i + ' '), '缺少偏差' + i);
+  assert.ok(!full.includes('未给全'));
+  const items = passages(source, [{ doc: 1, line: 20 }], 700);
+  for (let i = 1; i <= 8; i++) assert.ok(items.includes('维度' + i), '缺少维度' + i);
+  assert.match(passages(source, [{ doc: 1, line: 1 }], 600), /未给全，不要据此写总数/);
+});
+
+it('代码块原样显示，流程图不丢步骤', () => {
+  const chapter = markdownChapter('开头\n\n``text\nA\n\n  └─ <B>\n``\n\n结尾\n\n图示：一 → 二 → 三 → 四 → 五 → 六 → 七');
+  assert.equal(chapter.paragraphs.length, 3);
+  assert.equal(renderBlock(chapter.paragraphs[1]), '<pre>A\n\n  └─ &lt;B&gt;</pre>');
+  assert.equal(chapter.flow.length, 7);
+  // 章末的代码块保留收尾围栏；没有收尾的围栏按普通文字处理
+  assert.equal(renderBlock(markdownChapter('正文\n\n```yaml\na: 1\n```').paragraphs[1]), '<pre>a: 1</pre>');
+  assert.ok(!renderBlock('```yaml\na: 1').includes('<pre>'));
+});
+
+it('修正关系和本章要点同时交给写作与审核，衔接审核看得到各段', async (t) => {
+  const fake = await fakeModel(t);
+  // 第 2 章的要点修正了第 1 章的要点
+  const draft = 'chapters-v1\n' + JSON.stringify({
+    gist: '主线', readDone: 99, relations: ['[2](L500) 修正 [1](L1) 换了分层'],
+    cards: [
+      { id: 1, doc: 1, line: 1, claim: '早期分层', quote: '所以要用独立证据来校验结论', caveat: '' },
+      { id: 2, doc: 1, line: 500, claim: '最终分层', quote: '所以要用独立证据来校验结论', caveat: '' },
+    ],
+  });
+  await runOnce(fake, { draft });
+  const write = fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text;
+  const review = fake.calls.find((c) => c.text.includes('对照原文检查这一章'))!.text;
+  for (const text of [write, review]) {
+    assert.match(text, /以 L500「最终分层」为准，取代 L1「早期分层」/);
+    assert.match(text, /本章要点与原文引文\n- L1 早期分层/);
+    // 修正方不属于本章，也要给出它的原文
+    assert.match(text, /\nL500 第500行/);
+  }
+  assert.match(review, /遗漏：要点/);
+  assert.match(fake.calls.find((c) => c.text.includes('检查章节之间的重复'))!.text, /各段开头：这一章说明第\d+步/);
 });

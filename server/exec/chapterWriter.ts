@@ -49,23 +49,50 @@ const text = (v: unknown, max = 160) => (typeof v === 'string' ? v.trim().slice(
 const strings = (v: unknown, max: number) =>
   Array.isArray(v) ? v.map((x) => text(x, max)).filter(Boolean) : [];
 export function markdownChapter(raw: string) {
-  const text = raw
-    .trim()
-    .replace(/^```(?:md|markdown|json)?\s*/i, '')
-    .replace(/```$/, '')
-    .trim();
+  // 只在整章被包进围栏时去壳；章末自带的代码块要留住收尾的围栏
+  const wrapped = /^```(?:md|markdown|json)?[ \t]*\n([\s\S]*?)\n?```$/i.exec(raw.trim());
+  const text = (wrapped ? wrapped[1] : raw.trim().replace(/^```(?:md|markdown|json)\s*/i, '')).trim();
   if (/^\{|^\[\s*\{|\{\s*"paragraphs"/.test(text)) return modelObject(text);
   if (/<(?:html|script|body)\b/i.test(text)) throw Error('正文不应包含网页代码');
   const { rest, flow } = takeDiagram(text);
   const paragraphs: string[] = [];
   let takeaway = '';
-  for (const part of rest.split(/\n\s*\n|\n(?=>)/)) {
+  for (const part of splitParts(rest)) {
     const line = part.trim();
     if (/^>\s*(?:关键)?结论[：:]/.test(line))
       takeaway = line.replace(/^>\s*(?:关键)?结论[：:]/, '').trim();
     else if (line && !/^#{1,2} [^\n]+$/.test(line)) paragraphs.push(line);
   }
   return { paragraphs, takeaway, flow };
+}
+// 模型偶尔少写一个反引号，两个也认
+const FENCE = /^\s*(`{2,}|~{3,})\s*[\w-]*\s*$/;
+/** 从第 i 行的围栏起，返回代码块结束后的行号；不是围栏或没有收尾时返回 i */
+function fenceEnd(lines: string[], i: number) {
+  if (!FENCE.test(lines[i])) return i;
+  const close = lines.findIndex((l, n) => n > i && /^\s*(`{2,}|~{3,})\s*$/.test(l));
+  return close < 0 ? i : close + 1;
+}
+/** 按空行和引用切段；代码块里的空行不切 */
+function splitParts(text: string) {
+  const lines = text.split('\n');
+  const parts: string[] = [];
+  let plain: string[] = [];
+  const flush = () => {
+    parts.push(...plain.join('\n').split(/\n\s*\n|\n(?=>)/));
+    plain = [];
+  };
+  for (let i = 0; i < lines.length; ) {
+    const end = fenceEnd(lines, i);
+    if (end === i) plain.push(lines[i++]);
+    else {
+      flush();
+      parts.push(lines.slice(i, end).join('\n'));
+      i = end;
+    }
+  }
+  flush();
+  return parts;
 }
 // 模型常给“图示”行套上引用、列表、标题、加粗或方括号，都按同一行处理
 const DIAGRAM_LINE = /^\s*(?:(?:>|[-*+]|#{1,6}|\d+[.、)])\s*)*(?:\*\*|__|【)?\s*图示(?:要点)?\s*(?:\*\*|__|】)?\s*[：:]\s*(?:\*\*|__)?\s*(.*)$/;
@@ -177,10 +204,16 @@ function localOutline(plan: Plan, docs: UploadedDocumentContext[], prompt: strin
   return { title, outline, sections: [], cards: [] };
 }
 
+/** 衔接审核用的章节梗概：小标题整行保留，每段取开头一截，看得出各章分别讲了什么 */
+function sectionDigest(section: Body, limit: number) {
+  const parts = section.paragraphs.map((x) => (/^#{3,6} /.test(x) ? x.split('\n')[0].replace(/^#+ /, '【') + '】' : x.replace(/\s+/g, ' ')));
+  const each = Math.max(24, Math.floor(limit / Math.max(1, parts.length)));
+  return parts.map((x) => x.slice(0, each)).join(' / ').slice(0, limit);
+}
 function body(data: any): Body {
   const paragraphs = strings(data.paragraphs, 12000);
   if (!paragraphs.length) throw Error('本章正文为空');
-  return { paragraphs, flow: strings(data.flow, 60).slice(0, 6), takeaway: text(data.takeaway, 800), unquoted: strings(data.unquoted, 300) };
+  return { paragraphs, flow: strings(data.flow, 60).slice(0, 12), takeaway: text(data.takeaway, 800), unquoted: strings(data.unquoted, 300) };
 }
 /** 假引文由代码直接去掉引号，不为此让模型重写整章 */
 function unquote(b: Body, docs: UploadedDocumentContext[]): Body {
@@ -259,35 +292,74 @@ function reviewObject(raw: string) {
 }
 /** 要点前后各取这么多非空行；对话导出类资料的行很短，取少了看不出上下文 */
 const PASSAGE_LINES = 12;
-/** 要点所在位置的原文段落，供审核对照；额度在各要点间均分，避免前几条占满 */
-function passages(docs: UploadedDocumentContext[], cards: Card[], limit: number) {
-  const seen = new Set<string>();
+/** 第 n 行所在的整张表格或整份清单的行号范围；不在其中时返回空 */
+function wholeBlock(lines: string[], n: number): [number, number] | undefined {
+  const table = /^\s*\|/.test(lines[n]);
+  const item = (l: string | undefined) => l !== undefined && (table ? /^\s*\|/.test(l) : BULLET.test(l) || NUMBER.test(l));
+  if (!item(lines[n])) return undefined;
+  // 清单各项之间允许隔空行
+  const next = (from: number, step: 1 | -1) => {
+    let at = from + step;
+    if (!table) while (lines[at] !== undefined && !lines[at].trim()) at += step;
+    return item(lines[at]) ? at : from;
+  };
+  let start = n;
+  let end = n;
+  for (let at = next(start, -1); at !== start; at = next(start, -1)) start = at;
+  for (let at = next(end, 1); at !== end; at = next(end, 1)) end = at;
+  return end > start ? [start, end] : undefined;
+}
+/**
+ * 要点所在位置的原文段落，写作与审核用同一份；额度在各要点间均分，避免前几条占满。
+ * 取到的表格和清单补成整块（可超出额度四成），否则“共 14 种”会被看成 10 种；放不下时标明未给全。
+ */
+export function passages(docs: UploadedDocumentContext[], cards: Pick<Card, 'doc' | 'line'>[], limit: number) {
   const share = Math.max(600, Math.floor(limit / Math.max(1, cards.length)));
-  let out = '';
+  const picked = docs.map(() => new Map<number, string>());
+  let total = 0;
+  const rowOf = (lines: string[], n: number) => 'L' + (n + 1) + ' ' + lines[n].slice(0, 400) + '\n';
   for (const c of cards) {
-    const lines = docs[c.doc - 1]?.fullText.split('\n') ?? [];
+    const rows = picked[c.doc - 1];
+    if (!rows) continue;
+    const lines = docs[c.doc - 1].fullText.split('\n');
     const at = c.line - 1;
     // 从要点行向两侧扩展，先拿最近的行
-    const picked = new Map<number, string>();
     let used = 0;
     let before = at - 1;
     let after = at;
     for (let taken = 0; taken < PASSAGE_LINES * 2 && used < share && (before >= 0 || after < lines.length); ) {
       for (const n of [after++, before--]) {
-        if (n < 0 || n >= lines.length || !lines[n].trim() || seen.has(c.doc + ':' + n)) continue;
-        const row = 'L' + (n + 1) + ' ' + lines[n].slice(0, 400) + '\n';
-        if (used + row.length > share) { used = share; break; }
-        picked.set(n, row);
-        seen.add(c.doc + ':' + n);
+        if (n < 0 || n >= lines.length || !lines[n].trim() || rows.has(n)) continue;
+        const row = rowOf(lines, n);
+        if (used + row.length > share || total + row.length > limit) { used = share; break; }
+        rows.set(n, row);
         used += row.length;
+        total += row.length;
         taken++;
       }
     }
-    const block = [...picked].sort((x, y) => x[0] - y[0]).map((x) => x[1]).join('');
-    if (out.length + block.length > limit) break;
-    out += block;
   }
-  return out;
+  docs.forEach((d, i) => {
+    const lines = d.fullText.split('\n');
+    const rows = picked[i];
+    const done = new Set<number>();
+    for (const n of [...rows.keys()]) {
+      const block = wholeBlock(lines, n);
+      if (!block || done.has(block[0])) continue;
+      done.add(block[0]);
+      const all = Array.from({ length: block[1] - block[0] + 1 }, (_, k) => block[0] + k).filter((k) => lines[k].trim());
+      const missing = all.filter((k) => !rows.has(k)).map((k) => [k, rowOf(lines, k)] as const);
+      const cost = missing.reduce((sum, [, row]) => sum + row.length, 0);
+      if (total + cost <= limit * 1.4) {
+        for (const [k, row] of missing) rows.set(k, row);
+        total += cost;
+      } else {
+        const last = Math.max(...all.filter((k) => rows.has(k)));
+        rows.set(last, rows.get(last) + '（以上清单未给全，不要据此写总数）\n');
+      }
+    }
+  });
+  return picked.map((rows) => [...rows].sort((x, y) => x[0] - y[0]).map((x) => x[1]).join('')).join('');
 }
 /** 原文里哪些轮提问没有任何一章使用其要点 */
 function uncoveredRounds(draft: Draft, docs: UploadedDocumentContext[]) {
@@ -328,8 +400,13 @@ export function renderBlock(block: string) {
   };
   for (let i = 0; i < lines.length; ) {
     const heading = /^(#{3,6})\s+(.+)$/.exec(lines[i]);
+    const fence = fenceEnd(lines, i);
     let used = 1;
-    if (heading) {
+    if (fence > i) {
+      flush();
+      used = fence - i;
+      out.push('<pre>' + escape(lines.slice(i + 1, fence - 1).join('\n')) + '</pre>');
+    } else if (heading) {
       flush();
       const tag = heading[1].length === 3 ? 'h3' : 'h4';
       out.push('<' + tag + '>' + inline(heading[2]) + '</' + tag + '>');
@@ -399,7 +476,7 @@ export function renderChapters(d: Draft, plan: Plan) {
   return (
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
     title +
-    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,.flow{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.flow li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}.flow li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}@media print{section{break-before:page}section a{display:none}}</style><body id="top"><h1>' +
+    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,.flow{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.flow li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}.flow li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}pre{background:#eef4f3;padding:1em;overflow-x:auto;font-size:.8em;line-height:1.5}@media print{section{break-before:page}section a{display:none}}</style><body id="top"><h1>' +
     title +
     '</h1><nav>' +
     nav +
@@ -859,6 +936,26 @@ export async function writeChapters(p: {
   const n = draft.outline.length;
   const headings = draft.outline.map((c) => c.heading).join(' / ');
   const current = draft;
+  /** 本章要点、涉及的“后文修正前文”，以及取原文段落用的要点（含修正方，保证看得到最终说法） */
+  const material = (i: number) => {
+    const own = state.cards.filter((card) => current.outline[i].cards.includes(card.id));
+    const byId = new Map(state.cards.map((card) => [card.id, card]));
+    const fixes = (state.relations ?? []).flatMap((r) => {
+      const m = /^\[(\d+)\]\(L\d+\) 修正 \[(\d+)\]/.exec(r);
+      const newer = m && byId.get(Number(m[1]));
+      const older = m && byId.get(Number(m[2]));
+      return newer && older && (own.includes(newer) || own.includes(older)) ? [{ newer, older }] : [];
+    }).slice(0, 8);
+    const points = own.slice(0, 20).map((card) => '- L' + card.line + ' ' + card.claim + (card.caveat ? '（限定：' + card.caveat + '）' : '') + ' 原文「' + card.quote + '」').join('\n');
+    return {
+      sources: [...new Set([...fixes.map((f) => f.newer), ...own])],
+      points: points && '本章要点与原文引文\n' + points + '\n',
+      fixes: fixes.length
+        ? '后文修正了前文，一律以后文为准，不要再当作现行说法\n' +
+          fixes.map(({ newer, older }) => '- 以 L' + newer.line + '「' + newer.claim + '」为准，取代 L' + older.line + '「' + older.claim + '」').join('\n') + '\n'
+        : '',
+    };
+  };
   const writeSection = async (i: number, feedback = ''): Promise<Body> => {
     const draft = current;
     const c = draft.outline[i];
@@ -876,19 +973,12 @@ export async function writeChapters(p: {
       ? [...now.paragraphs, now.takeaway && '> 结论：' + now.takeaway, now.flow.length > 1 ? '图示：' + now.flow.join(' → ') : ''].filter(Boolean).join('\n\n')
       : '';
     const allowance = Math.floor(p.remaining() / Math.max(1, n - i));
-    const own = draft.cards.filter((card) => c.cards.includes(card.id));
-    const notes = own.length
-      ? '本章要点与原文引文\n' +
-        own.slice(0, 20).map((card) => '- L' + card.line + ' ' + card.claim + (card.caveat ? '（限定：' + card.caveat + '）' : '') + ' 原文「' + card.quote + '」').join('\n') +
-        '\n'
-      : '';
-    // 原文节选以本章第一张卡片所在位置为中心
-    const at = own[0] ? { ...c, doc: own[0].doc, line: own[0].line } : c;
+    const { sources, points, fixes } = material(i);
     const sectionWindow = await resolveContextWindow(stages.sections.endpoint, stages.sections.tier);
-    const excerpt = notes + (own.length
+    const excerpt = points + fixes + (sources.length
       // 要点常分散在全文各处，各取一段；与审核看到的原文范围一致
-      ? '原文段落\n' + passages(docs, own, Math.floor(Math.min(9000, allowance * 0.4) * scale(sectionWindow)))
-      : evidence(docs, at, i, n, Math.floor(Math.min(4500, allowance * 0.4) * scale(sectionWindow))));
+      ? '原文段落\n' + passages(docs, sources, Math.floor(Math.min(9000, allowance * 0.4) * scale(sectionWindow)))
+      : evidence(docs, c, i, n, Math.floor(Math.min(4500, allowance * 0.4) * scale(sectionWindow))));
     // 正文合格、只缺图示或有数量问题的版本：修复仍不成功时用它交付，不让整个任务失败
     let imperfect: Body | undefined;
     // 两种顺序的内容完全一样，只换位置
@@ -899,7 +989,7 @@ export async function writeChapters(p: {
       (i + 1 < n ? '下一章将回答：' + draft.outline[i + 1].focus + '，不要抢答\n' : '');
     const before = '前章要点 ' + (draft.sections[i - 1]?.takeaway || '无') + '\n';
     const rework = feedback
-      ? '审核发现以下问题：' + feedback + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上逐条改正，其余内容、小标题和篇幅保持不变，输出完整的本章；正文里不要提到审核或修改。\n当前稿件\n' + manuscript + '\n\n'
+      ? '审核发现以下问题：' + feedback + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上逐条改正，其余内容和小标题保持不变；只有补写“遗漏”时才增加必要的篇幅。输出完整的本章；正文里不要提到审核或修改。\n当前稿件\n' + manuscript + '\n\n'
       : '';
     const task =
       '只写第 ' + (i + 1) + ' 章 ' + c.heading + '，' + c.focus + (now ? '，' : '，约 ' + target + ' 字，') +
@@ -960,13 +1050,16 @@ export async function writeChapters(p: {
     for (let i = 0; i < n; i++) {
       if (auditStopped) break;
       if (state.reviewed.includes('s' + i)) continue;
-      const own = state.cards.filter((card) => draft!.outline[i].cards.includes(card.id));
+      const { sources, points, fixes } = material(i);
       const rule =
         '返回单个 JSON 对象 {"problems":["问题"]}，没有问题返回空数组。对照原文检查这一章：意思写反、丢了限定词、原文没有的说法、过度推论。' +
-          (sharedFirst ? '上面' : '下面') + '只给了部分原文，段落里没出现不等于原文没有；只报与段落冲突，或明显编造的数字、引语和结论。问题里引用文字用「」，不要用英文双引号。\n';
+          (sharedFirst ? '上面' : '下面') + '只给了部分原文，段落里没出现不等于原文没有；只报与段落冲突，或明显编造的数字、引语、事件和结论。种类和条数与原文清单对不上也要报。' +
+          (fixes ? '仍把已被修正的旧说法当作现行说法也要报。' : '') +
+          (points ? '再逐条核对“本章要点”：正文完全没讲到，或只提了数量没说内容的，写成“遗漏：要点”，最多列最重要的 3 条。' : '') +
+          '问题里引用文字用「」，不要用英文双引号。\n';
       const chapter = '章节正文\n' + draft.sections[i].paragraphs.join('\n\n') + '\n结论：' + draft.sections[i].takeaway + '\n';
-      const source = '原文段落\n' +
-        (own.length ? passages(docs, own, Math.floor(9000 * sectionScale)) : evidence(docs, draft.outline[i], i, n, Math.floor(6000 * sectionScale)));
+      const source = points + fixes + '原文段落\n' +
+        (sources.length ? passages(docs, sources, Math.floor(9000 * sectionScale)) : evidence(docs, draft.outline[i], i, n, Math.floor(6000 * sectionScale)));
       const problems = await optional(ask(
         sectionReviewer,
         '审核第 ' + (i + 1) + ' 章',
@@ -986,13 +1079,13 @@ export async function writeChapters(p: {
       state.reviewed.push('s' + i);
       save();
     }
-    // 全篇衔接：只看目录和各章结论，点名有问题的章节重写
+    // 全篇衔接：看目录、各段开头和结论，点名有问题的章节重写
     if (!state.coherenceDone && n > 1 && !auditStopped) {
       const issues = await optional(ask(
         sectionReviewer,
         '审核全篇衔接',
-        '返回单个 JSON 对象 {"problems":["第N章：问题"]}，没有问题返回空数组。检查章节之间的重复、脱节和前后矛盾。\n' +
-          draft.outline.map((c, i) => '第' + (i + 1) + '章 ' + c.heading + '｜开头：' + (draft!.sections[i].paragraphs[0] ?? '').slice(0, 150) + '｜结论：' + draft!.sections[i].takeaway).join('\n'),
+        '返回单个 JSON 对象 {"problems":["第N章：问题"]}，没有问题返回空数组。检查章节之间的重复、脱节、前后矛盾，以及没介绍就引用的案例。两章讲了同样的内容时，只点名应当删减的那一章，并写明删哪部分。\n' +
+          draft.outline.map((c, i) => '第' + (i + 1) + '章 ' + c.heading + '｜各段开头：' + sectionDigest(draft!.sections[i], Math.floor(900 * sectionScale)) + '｜结论：' + draft!.sections[i].takeaway).join('\n'),
         1500,
         reviewProblems,
         () => null as string[] | null,
