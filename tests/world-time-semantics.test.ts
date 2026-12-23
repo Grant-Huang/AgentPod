@@ -18,6 +18,7 @@ import {
   describeTimeColumns,
   formatInstantWithSampleOffset,
   readCoverageComplete,
+  runProgressLabel,
   resolveWorldRelativeWindow,
   sliceFromTimeRead,
   timeContextToWire,
@@ -390,4 +391,17 @@ describe('相对日期与跨源对账（#246）', () => {
     assert.equal(slice.coverageComplete, true);
     assert.equal(slice.consistencyToken, 'opaque-run:8:2:20');
   });
+});
+
+it('运行进度使用同一次提交，缺目标或历史页不补零', () => {
+  const raw = { kind: 'run', watermark: { kind: 'run_commit' }, committed_minute: 5, target_minute: 20 };
+  const ctx = parseTimeContext(raw)!;
+  assert.equal(timeContextToWire(ctx).target_minute, 20);
+  assert.equal(runProgressLabel(ctx), '目标 20 分钟 · 已提交 5 分钟 · 积压 15 分钟');
+  assert.match(runProgressLabel({ ...ctx, committedMinute: 20 })!, /积压 0 分钟/);
+  assert.equal(runProgressLabel({ ...ctx, targetMinute: undefined }), null);
+  assert.equal(runProgressLabel({ ...ctx, latestCommit: { committed_minute: 21 } }), null);
+  assert.equal(runProgressLabel({ ...ctx, kind: 'snapshot' }), null);
+  assert.equal(runProgressLabel({ ...ctx, watermark: { kind: 'run_lower_bound' } }), null);
+  assert.throws(() => parseTimeContext({ ...raw, target_minute: -1 }), WorldError);
 });
