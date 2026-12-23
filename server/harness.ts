@@ -71,6 +71,7 @@ import { prepareReuse, recordQuery, reuseSummary, worldRecord, type QueryRecord 
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import { MERMAID_SYNTAX_BRIEF } from './mermaidRules.ts';
 import { SVG_INLINE_BRIEF } from './svgRules.ts';
+import { LONE_FIGURE_REASON, onlyFigures, toFigureComponent } from '../src/shared/a2uiFigure.ts';
 import {
   GatewayHttpError,
   type GatewayTurnMessage,
@@ -764,7 +765,7 @@ function buildHarnessSystemPrompt(params: {
 
   const excelSection =
     tables.length > 0
-      ? `## Excel SQLite 表\n${buildSchemaPrompt(tables, contextConfig?.tableNotes)}\n\n## 图表与看板规范\n- 先用 \`run_sql\` 核实数字，**尽量用 1～2 条 SQL（或同轮并行多个 \`run_sql\`）一次取齐所需维度数据，避免多轮零碎查表**。\n- 26种专业图表按需选用：\n  * 通用基础(10)：\`horizontal_bar\`(横向排名)、\`bar\`(分组)、\`stacked_bar\`(堆叠构成)、\`combo\`(柱折双轴：总量+均值/比率)、\`line\`/\`area\`(趋势)、\`pie\`(占比<=7项)、\`scatter\`(相关)、\`radar\`(多维画像)、\`funnel\`(转化漏斗)。\n  * 制造运营一档(5)：\`pareto\`(80/20停机/缺陷帕累托)、\`waterfall\`(OEE损耗瀑布拆解)、\`spc_control\`(SPC控制图：CL/UCL/LCL及连续7点偏移)、\`heatmap\`(二维热力矩阵：xKey×labelKey或宽表多列)、\`gauge\`(单值仪表盘/多行子弹图，可传thresholds.target)。\n  * 精益分析一档(5)：\`yamazumi\`(山积图/产线平衡：工位堆叠作业时间+Takt线thresholds.target+LOB)、\`histogram\`(过程能力直方图：原始观测值分箱或已分箱频数，thresholds.lcl/ucl/target算Cp/Cpk)、\`dumbbell\`(改善前后哑铃图：series[0]前 vs series[1]后或thresholds.target)、\`boxplot\`(波动箱线图：min/q1/median/q3/max五数列或xKey分组原始明细)、\`quadrant\`(四象限散点：thresholds.xTarget/yTarget或均值线)。\n  * 制造&精益二档(6)：\`gantt\`(排程/设备时间轴：xKey=任务/机台,labelKey=产线/状态,series=[start,end或duration]支持数字或HH:mm/ISO时间,可选thresholds.target参考线)、\`treemap\`(层级矩形树图：xKey=叶节点,labelKey=父级分组,series[0]=面积值)、\`tornado\`(敏感性/正反偏差龙卷风图：series=[低/负,高/正]围绕thresholds.target按波动降序)、\`vsm\`(精益价值流：xKey=工序,series=[va,nva,可选wip]自动算LT与PCE%)、\`andon\`(产线/机台安灯状态墙：xKey=机台,labelKey=状态文本,series=[核心指标,可选副指标],thresholds.target)、\`sankey\`(流向桑基图：xKey=源节点,labelKey=目标节点,series[0]=流量)。\n- 简单问题输出单个 \`\`\`chart 块或单组件 \`emit_report_ui\`；复杂多维用 \`\`\`composite 或 \`emit_report_ui\` 多组件(metric_grid+chart+table+insight)。并排用 \`half\`(6+6) 或 \`wide\`+\`narrow\`(7+5)，**\`insight\` 必须 \`"layout":"full"\` 跨整行**（可用 \`childrenJson\` 传 composite 子组件或直接平铺到 \`components\`）。`
+      ? `## Excel SQLite 表\n${buildSchemaPrompt(tables, contextConfig?.tableNotes)}\n\n## 图表与看板规范\n- 先用 \`run_sql\` 核实数字，**尽量用 1～2 条 SQL（或同轮并行多个 \`run_sql\`）一次取齐所需维度数据，避免多轮零碎查表**。\n- 26种专业图表按需选用：\n  * 通用基础(10)：\`horizontal_bar\`(横向排名)、\`bar\`(分组)、\`stacked_bar\`(堆叠构成)、\`combo\`(柱折双轴：总量+均值/比率)、\`line\`/\`area\`(趋势)、\`pie\`(占比<=7项)、\`scatter\`(相关)、\`radar\`(多维画像)、\`funnel\`(转化漏斗)。\n  * 制造运营一档(5)：\`pareto\`(80/20停机/缺陷帕累托)、\`waterfall\`(OEE损耗瀑布拆解)、\`spc_control\`(SPC控制图：CL/UCL/LCL及连续7点偏移)、\`heatmap\`(二维热力矩阵：xKey×labelKey或宽表多列)、\`gauge\`(单值仪表盘/多行子弹图，可传thresholds.target)。\n  * 精益分析一档(5)：\`yamazumi\`(山积图/产线平衡：工位堆叠作业时间+Takt线thresholds.target+LOB)、\`histogram\`(过程能力直方图：原始观测值分箱或已分箱频数，thresholds.lcl/ucl/target算Cp/Cpk)、\`dumbbell\`(改善前后哑铃图：series[0]前 vs series[1]后或thresholds.target)、\`boxplot\`(波动箱线图：min/q1/median/q3/max五数列或xKey分组原始明细)、\`quadrant\`(四象限散点：thresholds.xTarget/yTarget或均值线)。\n  * 制造&精益二档(6)：\`gantt\`(排程/设备时间轴：xKey=任务/机台,labelKey=产线/状态,series=[start,end或duration]支持数字或HH:mm/ISO时间,可选thresholds.target参考线)、\`treemap\`(层级矩形树图：xKey=叶节点,labelKey=父级分组,series[0]=面积值)、\`tornado\`(敏感性/正反偏差龙卷风图：series=[低/负,高/正]围绕thresholds.target按波动降序)、\`vsm\`(精益价值流：xKey=工序,series=[va,nva,可选wip]自动算LT与PCE%)、\`andon\`(产线/机台安灯状态墙：xKey=机台,labelKey=状态文本,series=[核心指标,可选副指标],thresholds.target)、\`sankey\`(流向桑基图：xKey=源节点,labelKey=目标节点,series[0]=流量)。\n- 简单问题输出单个 \`\`\`chart 块或单组件 \`emit_report_ui\`；复杂多维用 \`\`\`composite 或 \`emit_report_ui\` 多组件(metric_grid+chart+table+insight)。并排用 \`half\`(6+6) 或 \`wide\`+\`narrow\`(7+5)，**\`insight\` 必须 \`"layout":"full"\` 跨整行**（可用 \`childrenJson\` 传 composite 子组件或直接平铺到 \`components\`）。\n- 用户既要数据又要流程、阶段、排查步骤等机制时，在同一个 composite 里加一个 \`{"kind":"figure","figure":{…}}\`，figure 的内容与下文 \`\`\`diagram 的 JSON 相同；只要流程不要数据时直接写 \`\`\`diagram；只要数据时不加。`
       : '';
 
   const docsSection =
@@ -900,7 +901,9 @@ export function normalizeA2UIComponents(
    * scenario 组件的引用解析：snapshotId 只认本次分析里世界返回并由服务端保存的快照。
    * rejections 收集被拒绝的原因（固定短句），由调用方原样回给模型，让它知道为什么没出组件。
    */
-  scenarioCtx?: { resolveSnapshot?: SnapshotResolver; rejections?: string[] }
+  scenarioCtx?: { resolveSnapshot?: SnapshotResolver; rejections?: string[] },
+  /** 正在处理组合面板的子组件 */
+  nested = false
 ): A2UIComponent[] {
   const MAX_ANALYSIS_ROWS = 5000;
   const PRESERVED_META_COLS = [
@@ -1172,6 +1175,8 @@ export function normalizeA2UIComponents(
           : 'info') as 'info' | 'positive' | 'warning',
         layout,
       });
+    } else if (kind === 'figure' || kind === 'diagram') {
+      valid.push(toFigureComponent(item, id));
     } else if (kind === 'scenario') {
       // 试算组件：快照只认服务端账本里的引用，模型直接写的快照/基线一律拒绝；
       // 业务校验和计算由确定性内核在渲染端执行，输入错误会如实展示在组件里
@@ -1193,9 +1198,13 @@ export function normalizeA2UIComponents(
           lastSqlRows,
           lastSqlColumns,
           lastSqlQuery,
-          scenarioCtx
+          scenarioCtx,
+          true
         );
-        if (children.length > 0) {
+        if (onlyFigures(children)) {
+          // 面板里只有图示：提到上一层，和旁边的数据组件并列
+          valid.push(...children);
+        } else if (children.length > 0) {
           const rawLayout = String(item.layout || 'bento');
           const layout = (['bento', 'split_2', 'master_detail'].includes(rawLayout)
             ? rawLayout
@@ -1215,7 +1224,16 @@ export function normalizeA2UIComponents(
     }
   });
 
+  if (!nested && onlyFigures(valid)) {
+    scenarioCtx?.rejections?.push(LONE_FIGURE_REASON);
+    return [];
+  }
   return valid;
+}
+
+/** 正文里已经有图或表的代码块：此时不再自动补查询结果的图表和明细 */
+export function hasInlineVisual(text: string): boolean {
+  return /```(?:chart|kpi|metrics|a2ui|mermaid|svg|diagram|table|insight|composite|dashboard)\b/i.test(text);
 }
 
 function buildFallbackSuggestions(
@@ -2884,12 +2902,7 @@ export async function runHarnessSession(params: {
     }
   }
 
-  const hasInlineMarkdownVisual =
-    /```(?:chart|kpi|metrics|a2ui|mermaid|table|insight|composite|dashboard)\b/i.test(
-      finalAnswerText
-    );
-
-  if (!emittedSurface && !hasInlineMarkdownVisual && lastSqlRows.length > 0) {
+  if (!emittedSurface && !hasInlineVisual(finalAnswerText) && lastSqlRows.length > 0) {
     const firstRow = lastSqlRows[0];
     const textCol = lastSqlColumns.find((c) => typeof firstRow[c] === 'string');
     const numCols = lastSqlColumns.filter((c) => typeof firstRow[c] === 'number');

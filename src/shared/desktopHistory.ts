@@ -65,6 +65,7 @@ export function historyCards(sources: ChatSession[], now = Date.now()) {
           if (
             component.kind === "scenario" ||
             component.kind === "composite" ||
+            component.kind === "figure" ||
             ("sqlRef" in component && component.sqlRef) ||
             (component.kind === "chart" && component.meta?.source)
           )

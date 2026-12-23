@@ -1,0 +1,72 @@
+/** 组合看板里的图示组件：归一化、只有图示时退回、画不出来时的提示、渲染，以及不进入工作桌面 */
+import assert from 'node:assert/strict';
+import { mkdtempSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
+import { it } from 'node:test';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { A2UIComponent } from '../src/shared/types.ts';
+
+const cwd = process.cwd();
+process.chdir(mkdtempSync(path.join(tmpdir(), 'a2ui-figure-')));
+const { hasInlineVisual, normalizeA2UIComponents } = await import('../server/harness.ts');
+const { DraftStore } = await import('../server/componentDraft.ts');
+const { A2UISurfaceRenderer, InlineVisualCodeBlock } = await import('../src/components/A2UISurfaceRenderer.tsx');
+process.chdir(cwd);
+
+const cycle = { type: 'cycle', title: 'PDCA', steps: [{ title: '计划' }, { title: '执行' }, { title: '检查' }] };
+const kpi = { id: 'k', kind: 'metric_grid', items: [{ label: '良率', value: '98%' }] };
+const figure = { id: 'f', kind: 'figure', figure: cycle };
+const board = (children: unknown[]) => ({ id: 'b', kind: 'composite', title: '停机分析', childrenJson: JSON.stringify(children) });
+function normalize(components: unknown[]) {
+  const rejections: string[] = [];
+  return { out: normalizeA2UIComponents(components, [], [], undefined, { rejections }), rejections };
+}
+const render = (components: A2UIComponent[]) => renderToStaticMarkup(React.createElement(A2UISurfaceRenderer, { surface: { surfaceId: 's', components } }));
+
+it('与数据搭配的图示能进看板并画出来，固定标注为示意', () => {
+  const { out, rejections } = normalize([board([kpi, figure])]);
+  assert.deepEqual(rejections, []);
+  assert.deepEqual((out[0] as any).children.map((c: A2UIComponent) => c.kind), ['metric_grid', 'figure']);
+  const html = render(out);
+  assert.match(html, /data-testid="svg-block"/);
+  assert.match(html, /示意图：由模型归纳/);
+});
+
+it('只有图示的看板退回，并告诉模型改写 diagram；面板里只有图示但旁边有数据时保留', () => {
+  for (const components of [[figure], [board([figure])]]) {
+    const { out, rejections } = normalize(components);
+    assert.deepEqual(out, []);
+    assert.match(rejections[0], /```diagram/);
+  }
+  const { out, rejections } = normalize([kpi, board([figure])]);
+  assert.deepEqual(out.map((c) => c.kind), ['metric_grid', 'figure']);
+  assert.deepEqual(rejections, []);
+});
+
+it('写法有出入也能认；超长截断；画不出来时换成提示卡，其他组件照常', () => {
+  const flat = { id: 'x', kind: 'diagram', ...cycle };
+  const long = { id: 'y', kind: 'figure', title: '外层标题', figure: { ...cycle, title: '', steps: cycle.steps.map((s) => ({ ...s, detail: '说明'.repeat(60) })) } };
+  const { out } = normalize([kpi, flat, long, { id: 'z', kind: 'figure', figure: { type: 'mindmap', title: '坏图' } }]);
+  assert.deepEqual(out.map((c) => c.kind), ['metric_grid', 'figure', 'figure', 'insight']);
+  assert.equal((out[2] as any).title, '外层标题');
+  assert.match((out[3] as any).summary, /没有画出来：.*mindmap/);
+});
+
+it('正文里的 composite 代码块同样支持', () => {
+  const html = renderToStaticMarkup(React.createElement(InlineVisualCodeBlock, { lang: 'composite', code: JSON.stringify({ title: '看板', children: [kpi, figure] }) }));
+  assert.match(html, /data-testid="a2ui-figure"/);
+});
+
+it('收集到工作桌面时去掉图示，数据组件保留', () => {
+  const store = new DraftStore(path.join(mkdtempSync(path.join(tmpdir(), 'draft-')), 'd.json'));
+  const component = normalize([board([kpi, figure])]).out[0];
+  const draft = store.change('d', null, 0, [{ component, sessionId: 's', messageId: 'm', object: '', window: '', grain: '' }]);
+  assert.deepEqual((draft!.items[0].snapshot as any).children.map((c: A2UIComponent) => c.kind), ['metric_grid']);
+});
+
+it('正文已画了 diagram 或 svg 时，不再自动补查询结果的图表', () => {
+  for (const lang of ['diagram', 'svg', 'chart']) assert.ok(hasInlineVisual('说明\n```' + lang + '\n{}\n```'), lang);
+  assert.ok(!hasInlineVisual('只有文字\n```sql\nselect 1\n```'));
+});

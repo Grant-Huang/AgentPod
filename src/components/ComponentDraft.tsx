@@ -101,7 +101,7 @@ function Picker({
           key: JSON.stringify([m.id, s.surfaceId, i]),
           messageId: m.id,
           component,
-        })),
+        })).filter((o) => o.component.kind !== 'figure'), // 图示不进工作桌面
       ),
     );
   const [selected, setSelected] = useState(() =>
