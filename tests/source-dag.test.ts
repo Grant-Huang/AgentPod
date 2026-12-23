@@ -482,6 +482,17 @@ it('对照两侧共用通读与大纲，只有写作阶段各自执行', async (
   }
 });
 
+it('两侧的用时和已用 Token 不同，仍共用通读与大纲', async (t) => {
+  t.after(_resetSharedResultsForTest);
+  _resetSharedResultsForTest();
+  const fake = await fakeModel(t);
+  // 进度提示每一侧都不同：它只是运行状态，不是写作输入
+  for (const seconds of [0, 1]) {
+    await withSharedRun('run-progress', () => runOnce(fake, { feedback: () => `已用 ${seconds} 秒，已用 Token ${seconds * 100}` }));
+  }
+  assert.equal(fake.calls.filter((c) => c.text.includes('只列大纲')).length, 1);
+});
+
 it('等待对照另一侧时可以单独终止，不影响另一侧', async (t) => {
   t.after(_resetSharedResultsForTest);
   _resetSharedResultsForTest();
