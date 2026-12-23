@@ -60,7 +60,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 5. 多格式产物工坊 (`server/artifacts.ts`)
 - 支持调用 `create_artifact` 在服务端真实打包生成并预览/下载五类产物：
   - **Markdown (`.md`)**：自动排版元信息、对比表格、内容适合时配 Mermaid 流程/架构图（提示词内置语法规则）与检查清单。
-  - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，支持弹窗实时预览。
+  - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，生成后在会话右侧栏自动打开预览（宽屏），可在新窗口打开；页内目录链接与外部链接均可点击。
   - **HTML 里的静态图**：`create_artifact` 的 html 格式可带 `svgs` 参数，页面里用占位符 `<!--svg:图的id-->` 指定位置；服务端逐张校验后**内联**（同一页多张图的 id 自动加前缀，互不串用），整体输出完整页面。只处理占位符，页面里手写、需要脚本操作的 `<svg>` 原样保留。
   - **矢量图 (`.svg`)**：信息图、流程图、架构图等。模型给出 SVG 源码，服务端（`server/svgSanitize.ts`）解析后只保留白名单元素与属性并**重新生成**，脚本、事件属性、外部引用、内嵌网页一律拒绝，不合格时把具体原因退回让模型重试；预览用 `<img>` 显示（不执行脚本、不加载外部资源），可切换查看源码、下载 `.svg` 或在浏览器里导出 PNG。内置技能 `artifact-svg-design` 写明画布、分行、配色和流程图画法。含数据的图表仍走 `emit_report_ui`，不手画。
   - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，可校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
@@ -318,7 +318,7 @@ npm run start    # 生产模式运行 server.ts
 │   └── svgSanitize.ts         # SVG 解析、白名单净化与重新生成（产物 svg 格式的安全闸门）
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / knowledgeRules / workflowTemplates 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / artifactPreview / knowledgeRules / workflowTemplates 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 主工作区、单/对比/设计会话调度、SSE 事件解析与流式状态机
 │   └── components/
@@ -339,7 +339,8 @@ npm run start    # 生产模式运行 server.ts
 │       ├── A2UISurfaceRenderer.tsx      # 12 列 Bento 网格与 26 种制造/精益/通用可视化图表渲染（含帕累托/瀑布/SPC/热力/仪表/山积/直方图/哑铃/箱线/四象限/甘特/矩形树/龙卷风/VSM/安灯/桑基，支持 CSV 与 PNG 导出）
 │       ├── a2uiChartPng.ts              # A2UI SVG 图表 2x 白底 PNG 导出（含标题、副标题与元信息脚注）
 │       ├── ScenarioCard.tsx             # A2UI scenario 试算组件（会话报告）：参数草案 / 重算 / 恢复基线 / 证据；结果区复用指标卡、图表、表格、提示组件
-│       ├── ArtifactCard.tsx             # 产物卡片与 HTML/MD/SVG 内嵌预览与全屏
+│       ├── ArtifactCard.tsx             # 产物卡片、会话右侧栏预览、新窗口打开与全屏
+│       ├── ArtifactHtmlFrame.tsx        # HTML 产物沙箱预览框（页内链接滚动，外部链接新标签页打开）
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
 │       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型 / 路由与执行 / 记忆与词典）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
 │       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析列表：按业务域搜索，默认只展示已验证可用项

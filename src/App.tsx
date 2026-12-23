@@ -495,6 +495,8 @@ function AssistantMessageView({
   onOpenCognitionSettings,
   onSaveMemory,
   onTaskAction,
+  onOpenArtifact,
+  openArtifactId,
 }: {
   message: ChatMessage;
   fontSize: ChatFontSize;
@@ -507,6 +509,9 @@ function AssistantMessageView({
   onOpenCognitionSettings: () => void;
   /** 保存本条回答识别出的记忆；对照实验里不提供 */
   onSaveMemory?: (message: ChatMessage) => Promise<void>;
+  /** 在右侧栏打开产物（对照会话不提供，仍在卡片内预览）；openArtifactId 是右侧栏正在显示的那份 */
+  onOpenArtifact?: (artifactId: string) => void;
+  openArtifactId?: string;
 }) {
   return (
     <div>
@@ -682,7 +687,12 @@ function AssistantMessageView({
       {message.artifacts && message.artifacts.length > 0 && (
         <div className="mt-3 space-y-2">
           {message.artifacts.map((art) => (
-            <ArtifactCard key={art.artifactId} artifact={art} />
+            <ArtifactCard
+              key={art.artifactId}
+              artifact={art}
+              onOpenPanel={onOpenArtifact && (() => onOpenArtifact(art.artifactId))}
+              panelActive={openArtifactId === art.artifactId}
+            />
           ))}
         </div>
       )}
@@ -879,6 +889,8 @@ export default function App() {
     }
   }, [sidebarOpen, sidebarWidth]);
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
+  /** 右侧栏正在显示的产物；只在当前会话里能找到它时才显示 */
+  const [openArtifactId, setOpenArtifactId] = useState<string | undefined>();
   const [editingHeaderTitle, setEditingHeaderTitle] = useState(false);
   const [headerTitleDraft, setHeaderTitleDraft] = useState('');
 
@@ -1038,6 +1050,23 @@ export default function App() {
     }
     return '';
   }, [isCompareSession, messages]);
+
+  const sessionArtifacts = useMemo(
+    () => (isCompareSession ? [] : messages.flatMap((m) => m.artifacts ?? []).filter((a) => a.previewContent)),
+    [isCompareSession, messages],
+  );
+  const openArtifact = sessionArtifacts.find((a) => a.artifactId === openArtifactId);
+  // 当前会话里新生成的产物自动在右侧打开；切换会话或刷新页面时已有的产物不算新的
+  const seenArtifactsRef = useRef<{ sessionId: string; ids: Set<string> } | null>(null);
+  useEffect(() => {
+    const seen = seenArtifactsRef.current;
+    const fresh = seen?.sessionId === activeSessionId ? sessionArtifacts.filter((a) => !seen.ids.has(a.artifactId)) : [];
+    seenArtifactsRef.current = { sessionId: activeSessionId, ids: new Set(sessionArtifacts.map((a) => a.artifactId)) };
+    // 窄屏的右侧栏会盖住整个对话，不自动弹出
+    if (fresh.length > 0 && window.matchMedia('(min-width: 1024px)').matches) {
+      setOpenArtifactId(fresh[fresh.length - 1].artifactId);
+    }
+  }, [activeSessionId, sessionArtifacts]);
 
   useEffect(() => {
     try {
@@ -4173,6 +4202,7 @@ export default function App() {
           }
         />
       ) : (
+      <>
       <main className="flex-1 flex flex-col min-w-0 bg-white relative overflow-hidden">
         {/* Session Title Header Bar (h-12 aligned identically with Left Sidebar Top Row) */}
         <div className="relative h-12 shrink-0 px-4 border-b border-slate-200 bg-white flex items-center justify-between gap-4">
@@ -4554,6 +4584,8 @@ export default function App() {
                           fontSize={chatFontSize}
                           isStreaming={isStreaming}
                           fallbackModelId={settings.lightweight.modelId}
+                          onOpenArtifact={setOpenArtifactId}
+                          openArtifactId={openArtifact?.artifactId}
                           onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
                           onOpenSkillsSettings={() => openUnifiedSettings('skills')}
                           onOpenDagSettings={() => openUnifiedSettings('dag')}
@@ -4889,6 +4921,16 @@ export default function App() {
           </div>
         </div>
       </main>
+      {/* 产物右侧栏：窄屏改为覆盖显示 */}
+      {openArtifact && (
+        <aside
+          aria-label="产物预览"
+          className="fixed inset-0 z-40 bg-white lg:static lg:z-auto lg:w-[46%] lg:max-w-[960px] lg:shrink-0 lg:border-l lg:border-slate-200"
+        >
+          <ArtifactCard key={openArtifact.artifactId} artifact={openArtifact} onClose={() => setOpenArtifactId(undefined)} />
+        </aside>
+      )}
+      </>
       )}
 
       {/* Drag & Drop Overlay */}

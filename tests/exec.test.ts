@@ -318,8 +318,6 @@ describe('端到端（Direct → Complete / Native）', () => {
 
   before(async () => {
     server = http.createServer((req, res) => {
-      // 上下文窗口探测（GET /models）：假服务不提供
-      if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
       let raw = '';
       req.on('data', (c) => (raw += c));
       req.on('end', () => {

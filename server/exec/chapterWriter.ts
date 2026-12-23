@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { diagnostic, modelObject } from './modelOutput.ts';
-import { resolveThinking } from '../thinking.ts';
-import { nativeRuntime, resolveContextWindow } from '../modelContext.ts';
+import { nativeRuntime, resolveThinking } from '../thinking.ts';
+import { resolveContextWindow } from '../modelContext.ts';
 import { parseStoryline, recallAnalysis, rememberAnalysis, requestedStoryline, storylineText, type Storyline } from './storyline.ts';
 import { createArtifactFile } from '../artifacts.ts';
 import { invokeGatewayModel } from '../gateway.ts';
@@ -515,7 +515,6 @@ export async function writeChapters(p: {
               traceId,
               usage,
               ok: false,
-              deliveryStage: 'write',
               durationMs: Date.now() - start,
               detail: reason,
             });
@@ -549,7 +548,6 @@ export async function writeChapters(p: {
         type: 'step_done',
         traceId,
         usage,
-        deliveryStage: recover ? 'prepare' : 'write',
         durationMs: Date.now() - start,
         detail,
       });
