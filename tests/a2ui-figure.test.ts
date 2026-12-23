@@ -70,3 +70,21 @@ it('正文已画了 diagram 或 svg 时，不再自动补查询结果的图表',
   for (const lang of ['diagram', 'svg', 'chart']) assert.ok(hasInlineVisual('说明\n```' + lang + '\n{}\n```'), lang);
   assert.ok(!hasInlineVisual('只有文字\n```sql\nselect 1\n```'));
 });
+
+// 取自一次真实模型输出：键名带冒号和空格，同一张图写了两遍
+it('键名多了冒号或空格时仍认得，重复的图只留有标题的那张', () => {
+  const rows = [{ region: '华东', revenue: 210270.2 }, { region: '华南', revenue: 150128 }];
+  const rounded = JSON.stringify([{ region: '华东', revenue: 210270 }, { region: '华南', revenue: 150128 }]);
+  const run = (components: unknown[]) => normalizeA2UIComponents(components, rows, ['region', 'revenue']) as any[];
+  const messy = { 'chartType:': 'bar', id: 'a', kind: 'chart', 'title : ': '地区销售额对比', 'xKey:': 'region' };
+  const copy = { 'chartType:': 'bar', id: 'a', kind: 'chart', dataJson: rounded };
+  for (const list of [[messy, copy], [copy, messy]]) {
+    const out = run(list);
+    assert.deepEqual(out.map((c) => c.title), ['地区销售额对比']);
+    assert.equal(out[0].xKey, 'region');
+  }
+  // 数值不同的不是重复；各有标题的也都保留
+  const other = { ...copy, dataJson: JSON.stringify([{ region: '华东', revenue: 5 }, { region: '华南', revenue: 9 }]) };
+  assert.equal(run([messy, other]).length, 2);
+  assert.equal(run([messy, { ...copy, title: '另一张' }]).length, 2);
+});
