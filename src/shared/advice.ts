@@ -124,7 +124,7 @@ export function buildAdvice(input: {
     const second = run.order?.[1];
     const reused = second ? metrics[second].sharedSteps : 0;
     if (reused > 0) {
-      warnings.push(`串行运行里后跑的 ${second!.toUpperCase()} 侧复用了先跑一侧的 ${reused} 个步骤结果，它的耗时与 Token 偏低；要比真实成本请同时关闭工具结果共用。`);
+      warnings.push(`串行运行里后跑的 ${second!.toUpperCase()} 侧复用了先跑一侧的 ${reused} 个步骤结果，它的耗时与 Token 偏低；${variable === 'prompt_order' ? '请只比较撰写、审核和返工步骤，不要比总量' : '要比真实成本请同时关闭工具结果共用'}。`);
     }
   }
 
@@ -133,7 +133,7 @@ export function buildAdvice(input: {
     const shared = metrics.a.sharedSteps + metrics.b.sharedSteps;
     // 串行且知道先后顺序时，上面已经点名说明了哪一侧偏低，这里不再重复泛泛地说
     if (shared > 0 && !(run.mode === 'serial' && run.order)) {
-      warnings.push(`有 ${shared} 个步骤复用了对照另一侧的结果，复用方的耗时与 Token 不含这些步骤，成本对比偏乐观。`);
+      warnings.push(`有 ${shared} 个步骤复用了对照另一侧的结果，复用方的耗时与 Token 不含这些步骤，成本对比偏乐观${variable === 'prompt_order' ? '；请只比较撰写、审核和返工步骤' : ''}。`);
     }
     for (const side of ['a', 'b'] as const) {
       const m = metrics[side];

@@ -4,7 +4,7 @@
 
 [普通会话集成测试要求与部署 Agent 操作步骤](docs/CHAT_DEPLOYMENT_TESTS.md) · [96 例机器预期](datasets/chat/cases.json) · [测试附件](datasets/chat/files/)
 
-长文讲稿在大纲截断时可使用本地分章计划。Pi 支持长附件标题索引、讲稿分段追加和交付检查，A/B 评测按轮显示累计 Token。
+短材料的长文讲稿在大纲截断时可使用本地分章计划；已通读长附件的，大纲不可用时重试一次，仍失败则停止并保留通读结果。Pi 支持长附件标题索引、讲稿分段追加和交付检查，A/B 评测按轮显示累计 Token。
 
 Direct 支持缺项澄清、固定任务、工作流与自主探索分流。direct_plus 对部分复合请求额外判断。详见[路由决策与 A/B 回放](docs/DIRECT_FIRST_ARCHITECTURE.md)。
 

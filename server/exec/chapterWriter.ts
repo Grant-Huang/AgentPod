@@ -5,6 +5,7 @@ import { resolveContextWindow } from '../modelContext.ts';
 import { parseStoryline, recallAnalysis, rememberAnalysis, requestedStoryline, storylineText, type Storyline } from './storyline.ts';
 import { createArtifactFile } from '../artifacts.ts';
 import { invokeGatewayModel } from '../gateway.ts';
+import { sharedMemo, sharedPending, stableKey } from '../sharedResults.ts';
 import { documentBrief, type writingPlan } from './documentPlan.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import {
@@ -109,6 +110,21 @@ function takeDiagram(text: string) {
 }
 /** 成品会自动编章号，去掉模型写在章名里的“第一章”，避免重复 */
 const plainHeading = (s: string) => s.replace(/^第\s*[\d一二三四五六七八九十]+\s*章\s*[：:、.·—-]*\s*/, '') || s;
+/** 模型常把要点编号写成 "12"、"[12]"；取出数字，只保留真实存在的编号 */
+const cardIds = (value: unknown): number[] =>
+  Array.isArray(value)
+    ? [...new Set(value.map((x) => (typeof x === 'string' ? Number(/\d+/.exec(x)?.[0]) : x)).filter(Number.isInteger) as number[])]
+    : [];
+/** 大纲必须挂上通读要点：没有要点的章节只能拿到某个行号附近的原文，写出来会跑偏。开场或结尾最多允许一章不挂 */
+function requireCards(draft: Draft, cards: Card[]): Draft {
+  if (!cards.length) return draft;
+  const known = new Set(cards.map((c) => c.id));
+  const items = draft.outline.map((c) => ({ ...c, cards: c.cards.filter((id) => known.has(id)) }));
+  const bare = items.flatMap((c, i) => (c.cards.length || c.keep !== undefined ? [] : [i + 1]));
+  if (bare.length > 1 || bare.length === items.length)
+    throw Error('第 ' + bare.join('、') + ' 章没有用 cards 列出有效的要点编号');
+  return { ...draft, outline: items, cards };
+}
 function outline(data: any, plan: Plan): Draft {
   const title = text(data.title);
   const items: Chapter[] = Array.isArray(data.outline)
@@ -117,7 +133,7 @@ function outline(data: any, plan: Plan): Draft {
         focus: text(c?.focus, 240),
         doc: Number.isInteger(c?.doc) ? c.doc : 1,
         line: Number.isInteger(c?.line) ? c.line : 0,
-        cards: Array.isArray(c?.cards) ? c.cards.filter(Number.isInteger) : [],
+        cards: cardIds(c?.cards),
         // 模型用 reuse（从 1 起）指定沿用旧章节；断点里存的是 keep（从 0 起）
         ...(Number.isInteger(c?.keep) ? { keep: c.keep } : Number.isInteger(c?.reuse) ? { keep: c.reuse - 1 } : {}),
       }))
@@ -422,6 +438,7 @@ export async function writeChapters(p: {
   const runMark = settings.writingPromptOrder ? '运行标记 ' + randomUUID() + '（与写作内容无关）\n' : '';
   // 本次运行里已经被思考占满过输出额度的模型：后面的调用直接降档，不再重复撞一次
   const overthinking = new Set<string>();
+  let spent = 0;
   const modelKey = (e: ModelEndpointConfig) => e.provider + ':' + e.modelId + ':' + (e.baseUrl ?? '');
   const ask = async <T>(
     stage: Stage,
@@ -429,7 +446,7 @@ export async function writeChapters(p: {
     request: string,
     cap: number,
     validate: (o: any) => T,
-    recover?: () => T,
+    recover?: (reason: string) => T,
     retry = false,
   ): Promise<T> => {
     throwIfAborted(signal);
@@ -476,6 +493,7 @@ export async function writeChapters(p: {
       });
       usage = r.usage;
       p.record(usage, endpoint, tier);
+      spent += usage?.totalTokens ?? 0;
       throwIfAborted(signal);
       // 思考占满了输出额度、一个字没给出来：降到最低思考重试一次（不能关闭思考的模型会取最低档）
       if (!r.text.trim() && r.finishReason === 'length' && thought && thought !== 'off' && endpoint.thinking !== 'off' && p.remaining() >= 500) {
@@ -534,7 +552,9 @@ export async function writeChapters(p: {
           }
           throw Error(reason);
         }
-        value = recover();
+        const reason = error instanceof Error ? error.message : String(error);
+        value = recover(reason);
+        detail += ' · ' + reason;
         detail += ' · ' + diagnostic(r.text, r.finishReason);
         detail +=
           (r.finishReason === 'length' ? ' · 输出被截断' : ' · 结构无效') +
@@ -542,7 +562,8 @@ export async function writeChapters(p: {
             : label.startsWith('审核') ? '，本次审核未完成'
             : label.startsWith('建立逻辑关系') ? '，不使用逻辑关系'
             : label.startsWith('补齐大纲覆盖') || label.startsWith('按审核意见') ? '，沿用原大纲'
-            : '，已使用本地分章计划');
+            : !state.cards.length ? '，已使用本地分章计划'
+            : label.includes('重试') ? '，停止写作' : '，将重试一次');
       }
       emit({
         type: 'step_done',
@@ -628,25 +649,26 @@ export async function writeChapters(p: {
     if (!gist) throw Error('缺少 gist');
     return gist;
   };
-  if (!draft && stages.gist && !state.gist && gistFits) {
-    // 全文放在最前面，同一模型后续带全文的请求才可能复用前缀缓存
-    state.gist = await ask(
-      stages.gist,
-      '全文通读',
-      '以下是全文。\n' + docs.map((d, i) => '资料 ' + (i + 1) + ' ' + d.fileName + '\n' + d.fullText).join('\n\n') +
-        '\n通读以上全文。' + extra(stages.gist) + gistShape,
-      1500,
-      parseGist,
-      () => '',
-    ).catch((error) => {
-      // 常见原因是超出模型上下文窗口：稍后改用要点归纳主线
-      throwIfAborted(signal);
-      if (error instanceof TaskAbortedError) throw error;
-      return '';
-    });
-    save();
-  }
-  if (!draft) {
+  /** 前段：通读、要点、关系、主线、大纲与大纲审核 */
+  const prepare = async (): Promise<Draft> => {
+    if (stages.gist && !state.gist && gistFits) {
+      // 全文放在最前面，同一模型后续带全文的请求才可能复用前缀缓存
+      state.gist = await ask(
+        stages.gist,
+        '全文通读',
+        '以下是全文。\n' + docs.map((d, i) => '资料 ' + (i + 1) + ' ' + d.fileName + '\n' + d.fullText).join('\n\n') +
+          '\n通读以上全文。' + extra(stages.gist) + gistShape,
+        1500,
+        parseGist,
+        () => '',
+      ).catch((error) => {
+        // 常见原因是超出模型上下文窗口：稍后改用要点归纳主线
+        throwIfAborted(signal);
+        if (error instanceof TaskAbortedError) throw error;
+        return '';
+      });
+      save();
+    }
     let readStreak = 0;
     for (let i = state.readDone; i < read.length; i++) {
       const block = read[i];
@@ -718,9 +740,7 @@ export async function writeChapters(p: {
       ? '\n这是按追问重新规划。下面是上一版已写完的章节。不受追问影响、可以原文照搬的章节，在对应大纲项加 "reuse": 旧章编号；需要改动或新增的章节不要加。\n' +
         old.sections.map((s, i) => '旧章 ' + (i + 1) + ' ' + (old.outline[i]?.heading ?? '') + '｜结论：' + s.takeaway).join('\n') + '\n'
       : '';
-    draft = await ask(
-      stages.outline,
-      '规划创作大纲',
+    const planRequest =
       '返回单个 JSON 对象。只列大纲，不写正文、讲词、说明或图示。标题不超过40字，每章目标不超过30字。规划 ' +
         plan.minChapters +
         ' 到 ' +
@@ -737,12 +757,21 @@ export async function writeChapters(p: {
             '。结构 {"title":"标题","outline":[{"heading":"章名，不带序号","focus":"本章目标","doc":1,"line":1,"cards":[1,2]}]}。\n' +
             cardList(cards)
           : '结构 {"title":"标题","outline":[{"heading":"章名","focus":"本章目标","doc":1,"line":1}]}。\n' +
-            documentBrief(docs, 7500)),
-      2500,
-      (o) => outline(o, plan),
-      () => localOutline(plan, docs, prompt),
-    );
-    draft.cards = cards;
+            documentBrief(docs, 7500));
+    let unusable = '';
+    const planOutline = (label: string, request: string) =>
+      ask<Draft | undefined>(stages.outline, label, request, 2500, (o) => requireCards(outline(o, plan), cards), (reason) => {
+        unusable = reason;
+        // 没有通读要点时（短材料）仍可用本地分章计划；有要点却没挂上，写出来就会脱离原文
+        return cards.length ? undefined : localOutline(plan, docs, prompt);
+      });
+    draft =
+      (await planOutline('规划创作大纲', planRequest)) ??
+      (await planOutline('规划创作大纲（重试）', planRequest + '\n上次输出不可用：' + unusable + '。请重新输出完整的 JSON 对象，字符串里引用文字用「」，不要用英文双引号。'));
+    if (!draft) {
+      save();
+      throw Error('大纲连续两次不可用（' + unusable + '），已停止写作，避免各章脱离原文。通读结果已保存，请重试或更换大纲所用模型');
+    }
     const revise = async (label: string, reason: string) => {
       const first: Draft = draft!;
       return ask(
@@ -751,7 +780,7 @@ export async function writeChapters(p: {
         '返回单个 JSON 对象，结构与原大纲相同。' + reason + '\n原大纲 ' +
           JSON.stringify({ title: first.title, outline: first.outline.map(({ keep, ...x }) => (keep === undefined ? x : { ...x, reuse: keep + 1 })) }) + '\n' + overview + '要点清单\n' + cardList(cards),
         2500,
-        (o) => ({ ...outline(o, plan), cards }),
+        (o) => requireCards(outline(o, plan), cards),
         () => first,
       );
     };
@@ -782,6 +811,48 @@ export async function writeChapters(p: {
     if (missed.length) {
       draft = await revise('补齐大纲覆盖', '原大纲漏掉了这些提问，请补进章节：' +
         missed.map((r) => '第 ' + r.start + '-' + r.end + ' 行「' + r.question + '」').join('；'));
+    }
+    return draft;
+  };
+  if (!draft) {
+    // 对照实验里前段配置与输入都相同时，两侧共用同一份大纲，差异才只来自写作阶段
+    const key = stableKey({
+      prompt, plan, context: p.context, rules: p.rules, previous: old, feedback: p.feedback?.('规划创作大纲'),
+      docs: docs.map((d) => [d.fileName, d.fullText]),
+      stages: { ...stages, sections: undefined },
+    });
+    const traceId = 'front_' + Date.now();
+    throwIfAborted(signal);
+    const waiting = sharedPending('chapter-front', key);
+    const start = Date.now();
+    if (waiting) emit({ type: 'step', step, maxSteps: plan.maxChapters + 1, phase: 'model', traceId, status: '等待对照另一侧的通读与大纲' });
+    // 等待另一侧时也要能随时终止
+    let stop: () => void = () => {};
+    const stopped = new Promise<never>((_, reject) => {
+      stop = () => reject(signal?.reason ?? new Error('已终止'));
+      signal?.addEventListener('abort', stop, { once: true });
+    });
+    const front = sharedMemo('chapter-front', key, async () => {
+      const ready = await prepare();
+      const { previous: _previous, ...progress } = state;
+      return structuredClone({ ready, progress, tokens: spent });
+    });
+    try {
+      const { value, shared } = await Promise.race([front, stopped]);
+      const { ready, progress, tokens } = structuredClone(value);
+      if (shared) Object.assign(state, progress);
+      draft = ready;
+      if (waiting) emit({
+        type: 'step_done', traceId, ok: true, durationMs: Date.now() - start,
+        detail: shared ? '复用对照另一侧的通读与大纲（约 ' + tokens + ' Token，不计入本侧）' : '另一侧未完成，本侧已自行通读并规划大纲',
+      });
+    } catch (error) {
+      front.catch(() => {});
+      throwIfAborted(signal);
+      if (waiting) emit({ type: 'step_done', traceId, ok: false, durationMs: Date.now() - start, detail: String(error) });
+      throw error;
+    } finally {
+      signal?.removeEventListener('abort', stop);
     }
     save();
   }

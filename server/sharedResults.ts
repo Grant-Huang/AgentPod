@@ -135,6 +135,12 @@ export async function sharedMemo<T>(
   }
 }
 
+/** 相同 (namespace, key) 是否已由对照另一侧开始执行：调用 sharedMemo 前用来提示“正在等待” */
+export function sharedPending(namespace: string, key: string): boolean {
+  const scope = scopeStorage.getStore();
+  return Boolean(scope?.share && runs.get(scope.runId)?.entries.has(`${namespace}:${key}`));
+}
+
 /** 仅测试用：清空所有对照运行的缓存 */
 export function _resetSharedResultsForTest(): void {
   runs.clear();

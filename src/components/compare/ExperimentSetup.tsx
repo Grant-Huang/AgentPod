@@ -439,7 +439,7 @@ export function ExperimentSetup({
           />
           <span>
             <span className="font-medium">关闭工具结果共用</span>
-            <span className="block text-slate-500">默认两侧相同输入的联网检索等步骤只执行一次并共用，保证两侧看到同样的证据。</span>
+            <span className="block text-slate-500">默认两侧相同输入的联网检索、长文写作的通读与大纲等步骤只执行一次并共用，保证两侧看到同样的证据。</span>
           </span>
         </label>
         {!run.shareToolResults && (

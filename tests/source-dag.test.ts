@@ -14,6 +14,7 @@ import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../ser
 import { unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
+import { withSharedRun, _resetSharedResultsForTest } from '../server/sharedResults.ts';
 import { NativeRunner } from '../server/exec/runners.ts';
 import { TaskManager } from '../server/exec/tasks.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
@@ -51,7 +52,7 @@ it('节点配置决定每一步用哪个模型和思考强度', () => {
 });
 
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
-async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '') {
+async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = []) {
   const calls: { model: string; text: string; system: string }[] = [];
   const server = createServer(async (req, res) => {
     // 窗口探测请求：这个假服务不提供窗口信息
@@ -70,6 +71,7 @@ async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExt
       : text.includes('对照原文检查大纲') ? '{"problems":[]}'
       : text.includes('对照原文检查这一章') ? (calls.filter((c) => c.text.includes('对照原文检查这一章')).length === 1 ? '{"problems":["丢了限定词"]}' : '{"problems":[]}')
       : text.includes('检查章节之间的重复') ? '{"problems":[]}'
+      : text.includes('只列大纲') && plans.length ? plans.shift()!
       : text.includes('只列大纲') ? '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题","doc":1,"line":1,"cards":[1]' + (text.includes('旧章 1') ? firstChapterExtra : '') + '},{"heading":"办法","focus":"给出办法","doc":1,"line":500,"cards":[2]}]}'
       : '这一章说明第' + calls.length + '步得到的内容。\n\n> 结论：需要独立证据。';
     res.writeHead(200, { 'Content-Type': 'application/json' });
@@ -411,4 +413,92 @@ it('请求顺序对照：内容相同只换位置，两侧带不同运行标记'
   assert.ok(rework.text.startsWith(head));
   const review = shared.find((c) => c.text.includes('对照原文检查这一章'))!.text;
   assert.ok(review.indexOf('原文段落') < review.indexOf('章节正文') && review.indexOf('章节正文') < review.indexOf('返回单个 JSON'));
+});
+
+const goodPlan = '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题","doc":1,"line":1,"cards":["[1]"]},{"heading":"办法","focus":"给出办法","doc":1,"line":500,"cards":["2"]}]}';
+const barePlan = '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题"},{"heading":"办法","focus":"给出办法"}]}';
+const runOnce = (fake: Awaited<ReturnType<typeof fakeModel>>, extra: Partial<Parameters<typeof writeChapters>[0]> = {}) => {
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: fake.endpoint('strong'), ...extra.settings };
+  const match = matchSourceWriting({ prompt, docs: [long], tables: 0 })!;
+  return writeChapters({
+    plan: match.plan, prompt, docs: [long], stages: stagesFromDag(match.dag, settings, fake.endpoint('light')),
+    context: '', emit: () => {}, record: () => {}, remaining: () => 1_000_000, ...extra, settings,
+  });
+};
+
+it('大纲没挂要点时带着原因重试一次，字符串编号也能识别', async (t) => {
+  const fake = await fakeModel(t, '', [barePlan, goodPlan]);
+  const events: StreamEvent[] = [];
+  await runOnce(fake, { emit: (e) => events.push(e) });
+  const plans = fake.calls.filter((c) => c.text.includes('只列大纲'));
+  assert.equal(plans.length, 2);
+  assert.match(plans[1].text, /上次输出不可用：第 1、2 章没有用 cards 列出有效的要点编号/);
+  // 章节请求拿到的是挂上的要点，不是按行号截的节选
+  assert.match(fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text, /本章要点与原文引文/);
+  assert.ok(events.some((e) => e.type === 'step_done' && /将重试一次/.test(e.detail ?? '')));
+});
+
+it('大纲两次都不可用时停止写作，通读结果留在断点里', async (t) => {
+  const fake = await fakeModel(t, '', [barePlan, '{"title":']);
+  let checkpoint = '';
+  await assert.rejects(runOnce(fake, { save: (s) => (checkpoint = s) }), /大纲连续两次不可用/);
+  assert.ok(!fake.calls.some((c) => c.text.includes('只写第')));
+  const before = fake.calls.length;
+  await runOnce(fake, { draft: checkpoint });
+  assert.ok(!fake.calls.slice(before).some((c) => c.text.includes('通读下面这一段原文')), '重试不应重新通读');
+});
+
+it('对照两侧共用通读与大纲，只有写作阶段各自执行', async (t) => {
+  t.after(_resetSharedResultsForTest);
+  const front = (calls: { text: string }[]) => calls.filter((c) => /通读|只列大纲|找出要点之间的关系|"alternatives"|检查大纲/.test(c.text)).length;
+  const compare = async (share: boolean, serial: boolean) => {
+    _resetSharedResultsForTest();
+    const fake = await fakeModel(t);
+    const events: StreamEvent[][] = [[], []];
+    const side = (i: number) => withSharedRun('run-front', () => runOnce(fake, {
+      emit: (e) => events[i].push(e),
+      settings: { ...DEFAULT_GATEWAY_SETTINGS, escalation: fake.endpoint('strong'), writingPromptOrder: i ? 'shared_first' : 'task_first' },
+    }), { share });
+    if (serial) { await side(0); await side(1); } else await Promise.all([side(0), side(1)]);
+    return { calls: fake.calls, events };
+  };
+  const separate = await compare(false, true);
+  for (const serial of [true, false]) {
+    const { calls, events } = await compare(true, serial);
+    assert.equal(front(calls) * 2, front(separate.calls), serial ? '串行' : '并行');
+    // 两侧都写了两章
+    assert.equal(calls.filter((c) => c.text.includes('只写第 2 章')).length, 2);
+    assert.ok(events[1].some((e) => e.type === 'step_done' && /复用对照另一侧的通读与大纲（约 \d+ Token/.test(e.detail ?? '')));
+    assert.ok(!events[0].some((e) => e.type === 'step_done' && /复用对照另一侧/.test(e.detail ?? '')));
+  }
+});
+
+it('等待对照另一侧时可以单独终止，不影响另一侧', async (t) => {
+  t.after(_resetSharedResultsForTest);
+  _resetSharedResultsForTest();
+  const fake = await fakeModel(t);
+  const stop = new AbortController();
+  const lead = withSharedRun('run-stop', () => runOnce(fake));
+  const wait = withSharedRun('run-stop', () => runOnce(fake, { signal: stop.signal }));
+  stop.abort();
+  await assert.rejects(wait);
+  await lead;
+});
+
+it('从任务入口发起对照时，两侧同样共用通读与大纲', async (t) => {
+  t.after(_resetSharedResultsForTest);
+  _resetSharedResultsForTest();
+  const { calls, endpoint } = await fakeModel(t);
+  const manager = new TaskManager({ file: null, getRunner: () => new NativeRunner() });
+  for (const order of ['task_first', 'shared_first'] as const) {
+    const settings = { ...DEFAULT_GATEWAY_SETTINGS, lightweight: endpoint('light'), escalation: endpoint('strong'), writingPromptOrder: order };
+    const { task } = withSharedRun('run-task', () => manager.create({
+      conversationId: 'cmp_' + order, messageId: order, tier: 'native', prompt,
+      input: { prompt, settings, docIds: [long.docId], history: [] },
+    }));
+    await manager.follow(task.taskId, { emit: () => {} });
+    assert.equal(task.state, 'completed', task.error);
+  }
+  assert.equal(calls.filter((c) => c.text.includes('只列大纲')).length, 1);
+  assert.equal(calls.filter((c) => c.text.includes('只写第 1 章') && !c.text.includes('审核发现')).length, 2);
 });
