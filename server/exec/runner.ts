@@ -26,6 +26,8 @@ export interface ChatInput {
   enterpriseAssets?: 'auto' | 'none';
   /** 上游路由（Direct / Native）传递给执行层的交接摘要 */
   handoff?: string;
+  /** 追问合并重做时，被取代任务的产出摘要（见 reuse.ts） */
+  previous?: string;
   /** 早期对话的滚动结构化摘要（与近期 history 搭配使用） */
   rollingSummary?: string;
 }

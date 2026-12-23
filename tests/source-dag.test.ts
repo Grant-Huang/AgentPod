@@ -2,6 +2,7 @@
  * 原文写作 DAG：匹配条件、节点配置到模型调用的映射，以及一次完整执行的步骤顺序。
  * 模型用本地假服务代替，不验证写作质量。
  */
+import { reusableDraft } from '../server/exec/reuse.ts';
 import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { it } from 'node:test';
@@ -47,7 +48,7 @@ it('节点配置决定每一步用哪个模型和思考强度', () => {
 });
 
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
-async function fakeModel(t: { after: (fn: () => void) => void }) {
+async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '') {
   const calls: { model: string; text: string }[] = [];
   const server = createServer(async (req, res) => {
     let raw = '';
@@ -63,7 +64,7 @@ async function fakeModel(t: { after: (fn: () => void) => void }) {
       : text.includes('对照原文检查大纲') ? '{"problems":[]}'
       : text.includes('对照原文检查这一章') ? (calls.filter((c) => c.text.includes('对照原文检查这一章')).length === 1 ? '{"problems":["丢了限定词"]}' : '{"problems":[]}')
       : text.includes('检查章节之间的重复') ? '{"problems":[]}'
-      : text.includes('只列大纲') ? '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题","doc":1,"line":1,"cards":[1]},{"heading":"办法","focus":"给出办法","doc":1,"line":500,"cards":[2]}]}'
+      : text.includes('只列大纲') ? '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题","doc":1,"line":1,"cards":[1]' + (text.includes('旧章 1') ? firstChapterExtra : '') + '},{"heading":"办法","focus":"给出办法","doc":1,"line":500,"cards":[2]}]}'
       : '这一章说明第' + calls.length + '步得到的内容。\n\n> 结论：需要独立证据。';
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({
@@ -119,6 +120,32 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
     context: '', emit: () => {}, draft: checkpoint, record: () => {}, remaining: () => 1_000_000,
   });
   assert.equal(calls.length, before);
+});
+
+it('追问重做：复用通读要点，标记沿用的章节原文照搬', async (t) => {
+  const { calls, endpoint } = await fakeModel(t, ',"reuse":1');
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint('strong') };
+  const match = matchSourceWriting({ prompt, docs: [long], tables: 0 })!;
+  const run = (draft: string | undefined, save: (s: string) => void, emit: (e: StreamEvent) => void) =>
+    writeChapters({
+      plan: match.plan, prompt, docs: [long], settings,
+      stages: stagesFromDag(match.dag, settings, endpoint('light')),
+      context: '', emit, save, draft, record: () => {}, remaining: () => 1_000_000,
+    });
+  let first = '';
+  await run(undefined, (s) => (first = s), () => {});
+  const before = calls.length;
+  const events: StreamEvent[] = [];
+  await run(reusableDraft({ docs: [long], draft: first }, [long]), () => {}, (e) => events.push(e));
+  const again = calls.slice(before).map((c) => c.text);
+  // 通读不重做；大纲请求里列出旧章节；第 1 章沿用，只写第 2 章
+  assert.ok(!again.some((c) => c.includes('通读下面这一段原文')));
+  assert.ok(again.some((c) => c.includes('只列大纲') && c.includes('旧章 1 问题')));
+  const steps = events.flatMap((e) => (e.type === 'step' ? [e.status ?? ''] : []));
+  assert.ok(!steps.some((s) => s.startsWith('撰写第 1 章')), steps.join('\n'));
+  assert.ok(steps.some((s) => s.startsWith('撰写第 2 章')));
+  const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
+  assert.match(delta, /第 1 章沿用上一版原文/);
 });
 
 it('从任务入口命中原文写作 DAG 并交付文件', async (t) => {

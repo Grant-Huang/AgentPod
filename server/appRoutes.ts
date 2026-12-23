@@ -1256,6 +1256,9 @@ export function registerApiRoutes(app: express.Router): void {
             contextConfig,
             enterpriseAssets,
             detach: req.body?.detach === true,
+            supersedes: Array.isArray(req.body?.supersedes)
+              ? req.body.supersedes.filter((id: unknown) => typeof id === 'string').slice(0, 5)
+              : undefined,
             emit,
             clientSignal: clientAbort.signal,
           });

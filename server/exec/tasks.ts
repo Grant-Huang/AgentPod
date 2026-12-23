@@ -1,3 +1,4 @@
+import { describePrevious, reusableDraft } from './reuse.ts';
 import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { chapterBudget, documentOutput, deliveryPhase, writingPlan } from './documentPlan.ts';
@@ -51,6 +52,8 @@ const newId = (prefix: string) =>
 export interface CreateTaskParams {
   traceId?: string;
   conversationId: string;
+  /** 被本任务取代的旧任务断点（追问合并重做时传入） */
+  reuse?: ChatInput['checkpoint'];
   messageId: string;
   prompt: string;
   tier: ExecutionTier;
@@ -144,6 +147,17 @@ export class TaskManager {
     return this.tasks.get(taskId);
   }
 
+  /** 被追问取代的旧任务能交给新任务的资料 */
+  reuseMaterial(taskId: string): { previous: string; checkpoint?: ChatInput['checkpoint'] } {
+    const task = this.must(taskId);
+    const input = this.inputs.get(taskId);
+    return {
+      // 旧任务还没产出就又被追问时，沿用它自己收到的上一版资料
+      previous: describePrevious(task, this.getEvents(taskId)) || input?.previous || '',
+      checkpoint: input?.checkpoint,
+    };
+  }
+
   list(filter?: { conversationId?: string; activeOnly?: boolean }): TaskRecord[] {
     return [...this.tasks.values()]
       .filter((t) => !filter?.conversationId || t.conversationId === filter.conversationId)
@@ -208,6 +222,11 @@ export class TaskManager {
       if (docs.reduce((n, d) => n + d.fullText.length, 0) > 14000 ||
           (p.tier === 'native' && writingPlan(input.prompt, docs, input.workbookId ? 1 : 0, input.settings.maxSteps)))
         input.checkpoint = { docs };
+    }
+    // 追问合并重做：新任务仍是分章写作时，带上旧任务的通读要点与章节
+    if (input.checkpoint && p.reuse && p.tier === 'native') {
+      const draft = reusableDraft(p.reuse, input.checkpoint.docs);
+      if (draft) input.checkpoint.draft = draft;
     }
     this.inputs.set(task.taskId, input);
     this.events.set(task.taskId, []);

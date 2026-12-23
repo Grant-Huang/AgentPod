@@ -400,7 +400,7 @@ npm run start    # 生产模式运行 server.ts
 
 - **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
   - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
-- **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach`；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/plan`（隔离规划）、`POST /api/ab/judge`（确认后评分）
+- **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach` / `supersedes`（追问合并重做要取代的任务 ID）；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/plan`（隔离规划）、`POST /api/ab/judge`（确认后评分）
 - **知识与规则**：`GET /api/knowledge` 读取条款、访谈和纠错；`POST /api/knowledge/evaluate` 按事件时间或当前时间判定；`POST /api/knowledge/corrections` 默认不把会话纠错写入知识库，`persist` 为真时进入待审核并可挂到已有访谈；`POST /api/knowledge/corrections/annotate` 批量标注；`POST /api/knowledge/corrections/:id/confirm` 须带单位、阈值和边界后才生成候选规则
 - **可审核工作流**：`GET /api/workflows` 读取模板和运行记录；`POST /api/workflows/extract` 从 SOP、成功任务或已确认专家条件生成候选并返回相似流程；`POST /api/workflows/:id/:version/trial|publish|derive|disable`；`POST /api/workflows/:id/:version/run` 按产线、班次和工单运行。`mode: "desktop_refresh"` 只返回未写入。当班查询使用本机假源样例，真实 MOM 部署未接入
 - **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。缺班历、无匹配、多重匹配或配置无效时，目录标为部分可用，快照仍可按已给范围读取，班次判断停止；缺少产线时先要求补产线。同一轮不重复查询同一班次快照。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具

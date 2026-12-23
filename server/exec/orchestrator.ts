@@ -79,6 +79,8 @@ export interface HandleMessageParams {
    * false：本次 SSE 保持到任务结束（A/B 对比等需要完整结果的调用方）。
    */
   detach: boolean;
+  /** 本条消息是追问，需取代这些仍在执行的任务并复用其产出 */
+  supersedes?: string[];
   emit: (ev: StreamEvent) => void;
   /** 客户端断开信号：只停止转发，绝不取消任务 */
   clientSignal?: AbortSignal;
@@ -114,6 +116,20 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     }
 
     if (await desktopDeviceList(p)) return;
+
+    // ── 追问合并重做：停掉旧任务（已结束的无操作），收集可复用的产出 ──
+    let previous = '';
+    let reuse: ChatInput['checkpoint'];
+    for (const id of p.supersedes ?? []) {
+      // 只认本会话的任务
+      if (taskManager.get(id)?.conversationId !== conversationId) continue;
+      taskManager.cancel(id);
+      const material = taskManager.reuseMaterial(id);
+      previous = [previous, material.previous].filter(Boolean).join('\n\n');
+      // 有多个旧任务时取章节断点最多的那个
+      if ((material.checkpoint?.draft?.length ?? 0) > (reuse?.draft?.length ?? 0)) reuse = material.checkpoint;
+    }
+    if (isolated) { previous = ''; reuse = undefined; }
 
     // ── 多轮上下文滚动摘要（仅在窗口外溢出消息达到水位时触发一次轻量压缩） ──
     const compacted = await compactConversationHistory({
@@ -337,7 +353,8 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       settings: inputSettings,
       contextConfig: p.contextConfig,
       enterpriseAssets: p.enterpriseAssets === 'none' ? 'none' : 'auto',
-      handoff: handoff + "\n任务类型 "+decision.kind+"，交付格式 "+(decision.deliverable??"按用户要求")+"，Token 上限 "+decision.ceiling,
+      handoff: [handoff + "\n任务类型 "+decision.kind+"，交付格式 "+(decision.deliverable??"按用户要求")+"，Token 上限 "+decision.ceiling, previous].filter(Boolean).join('\n\n'),
+      previous: previous || undefined,
       rollingSummary,
     };
     const { task } = taskManager.create({
@@ -347,6 +364,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       prompt,
       tier,
       input,
+      reuse,
       budget:{maxTokens:decision.ceiling},
       approvalReason: needApproval ? risk.reason || '真实世界写操作' : undefined,
     });

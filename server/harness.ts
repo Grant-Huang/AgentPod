@@ -1244,6 +1244,8 @@ export async function runHarnessSession(params: {
   tokenLimit?: number;
   feedback?: (progress?: string) => string;
   checkpoint?: import('./exec/runner.ts').ChatInput['checkpoint'];
+  /** 追问合并重做时旧任务的产出摘要 */
+  previous?: string;
   saveDraft?: (content: string) => void;
   workbookId?: string;
   docIds?: string[];
@@ -1407,7 +1409,7 @@ export async function runHarnessSession(params: {
     const steps = await writeChapters({
       plan, prompt, docs, settings, endpoint: baseEndpoint, emit, signal,
       stages: source && stagesFromDag(source.dag, settings, baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
-      context: [cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
+      context: [params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
         ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
       feedback: params.feedback,
