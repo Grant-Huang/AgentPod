@@ -2797,17 +2797,20 @@ export async function runHarnessSession(params: {
           usage: synthResp.usage,
           durationMs: Date.now() - synthT0,
         });
-        finalAnswerText = synthResp.text || '已完成任务处理，请查看上方输出结果与生成卡片。';
-      } catch {
-        // 取消时不要用"默认总结"悄悄收口
+        // 走到这里说明上方没有图表或文件：空总结就是没有回答，不能用“请查看上方”的句子冒充完成
+        if (!synthResp.text?.trim()) throw new Error('模型没有给出最终回答');
+        finalAnswerText = synthResp.text;
+      } catch (error) {
+        // 取消按取消处理；其他失败（限流、超时、空回答）如实让任务失败，用户可以重试
         throwIfAborted(signal);
+        const reason = error instanceof Error ? error.message : String(error);
         emit({
           type: 'step_done',
           traceId: synthTraceId,
-          ok: false, detail: '使用默认总结收口',
+          ok: false, detail: `最终回答生成失败：${reason}`,
           durationMs: Date.now() - synthT0,
         });
-        finalAnswerText = '已完成任务处理，请查看上方生成结果。';
+        throw new Error(`前面的步骤已完成，但最终回答生成失败：${reason}`);
       }
     }
   }
