@@ -23,6 +23,8 @@
 
 **一份定稿输出多种格式**　格式识别见 `server/exec/documentPlan.ts` 的 `documentOutputs`，分页与 Excel 见 `server/exec/outputs.ts`，交付顺序见 `server/exec/chapterWriter.ts`。测试见 `tests/multi-output.test.ts`：假模型，真实打开 docx、pptx、xlsx 核对内容。版面用 LibreOffice 渲染样稿看过，未在 Microsoft Office 里打开过。用 Groq 真实模型试跑过一次，写到第 2 章时模型服务超时中止，没有走到多格式输出，真实模型的效果尚未验证。
 
+**后续追问沿用定稿**　识别与保存见 `server/exec/finalDraft.ts`，接入见 `server/exec/orchestrator.ts` 的 `followFinal`。测试见 `tests/final-follow-up.test.ts`：假模型，经 `handleUserMessage` 走完写作、换格式、改内容和提问；真实模型改稿时保留多少旧章节未验证。
+
 **原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
 
 **写作请求顺序对照**　`server/exec/chapterWriter.ts` 与 `src/shared/experiment.ts`（变量 `prompt_order`），两侧共用通读与大纲见 `server/sharedResults.ts`，测试见 `tests/source-dag.test.ts`、`tests/compare-experiment.test.ts`，只用假模型服务验证过。

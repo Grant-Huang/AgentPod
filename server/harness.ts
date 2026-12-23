@@ -57,7 +57,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { TaskAbortedError, throwIfAborted } from './exec/abort.ts';
 import { createStreamProgress, describeStreamProgress } from './modelStream.ts';
-import { deliveryPhase, chapterBudget, documentBrief, documentOutput, documentOutputs, FILE_FORMAT, wantsWebSources, writingPlan } from './exec/documentPlan.ts';
+import { deliveryPhase, chapterBudget, documentBrief, documentOutput, documentOutputs, FILE_FORMAT, type FileFormat, wantsWebSources, writingPlan } from './exec/documentPlan.ts';
 import { isSvgDesignRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
@@ -1253,6 +1253,8 @@ export async function runHarnessSession(params: {
   /** 追问合并重做时旧任务的产出摘要 */
   previous?: string;
   saveDraft?: (content: string) => void;
+  /** 只用 checkpoint 里的定稿导出这些格式 */
+  exportAs?: FileFormat[];
   /** 旧任务留下的查询记录 / 本次成功查询的记录处（见 exec/queryReuse.ts） */
   reusedQueries?: QueryRecord[];
   queryLog?: QueryRecord[];
@@ -1319,6 +1321,26 @@ export async function runHarnessSession(params: {
   let escalated = false;
   // 升级后的强模型本身不可用（如已下线 → 404）时，最多回退到轻量端点重试一次
   let fellBackToLightweight = false;
+
+  const finish = (steps: number) => emit({type:'done', totalSteps:steps, sqlExecutions:0, escalated:false, activeProvider:activeEndpoint.provider,
+    activeModel:activeEndpoint.modelId, usage:totalUsage.totalTokens ? totalUsage : undefined, usageBreakdown:Array.from(breakdownMap.values())});
+
+  // 沿用定稿导出：不需要路由和取材，也不改正文
+  if (params.exportAs?.length) {
+    // 含业务系统数据的定稿不落盘，重启后重试会走到这里
+    if (!checkpoint?.draft) throw new Error('上一份定稿已失效，请重新发送原来的写作要求');
+    const [format, ...extras] = params.exportAs;
+    const plan = { ...JSON.parse(checkpoint.draft.slice(checkpoint.draft.indexOf('\n') + 1)).plan, format, extras };
+    emit({ type: 'route', intent: 'artifact_creation', tier: activeTier, provider: activeEndpoint.provider, modelId: activeEndpoint.modelId,
+      reason: '沿用上一份定稿，只换格式', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
+    finish(await writeChapters({
+      plan, prompt, docs: [...docs, ...(checkpoint.materials?.docs ?? [])], settings, endpoint: baseEndpoint, emit, signal, exportOnly: true,
+      draft: checkpoint.draft, save: params.saveDraft, context: '',
+      remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - totalUsage.totalTokens,
+      record: (u, endpoint, tier) => recordUsage(endpoint, tier, u),
+    }));
+    return;
+  }
 
   // Step 0: Intent & skill routing
   const routeT0 = Date.now();
@@ -1448,9 +1470,7 @@ export async function runHarnessSession(params: {
       remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - totalUsage.totalTokens,
       record: (u, endpoint, tier) => recordUsage(endpoint, tier, u),
     });
-    emit({type:'done', totalSteps:steps, sqlExecutions:0, escalated:false, activeProvider:activeEndpoint.provider,
-      activeModel:activeEndpoint.modelId, usage:totalUsage.totalTokens ? totalUsage : undefined,
-      usageBreakdown:Array.from(breakdownMap.values())});
+    finish(steps);
     return;
   }
 
