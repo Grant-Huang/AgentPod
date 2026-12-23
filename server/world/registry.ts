@@ -314,7 +314,7 @@ export class WorldRegistry {
           label: w.label,
           status: 'disconnected',
           ...(did ? { domain: { id: did, label: worldDomainLabel(did), from: 'config' as const } } : {}),
-          reason: DISCONNECTED_REASON,
+          reason: this.policy?.problem() ?? DISCONNECTED_REASON,
           operations: [],
         });
         continue;

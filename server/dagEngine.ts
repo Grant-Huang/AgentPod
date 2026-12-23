@@ -3,8 +3,8 @@ import { nativeRuntime } from './thinking.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { traceStage } from './observability.ts';
 import { throwIfAborted } from './exec/abort.ts';
-import fs from 'fs';
 import path from 'path';
+import { isPlainObject, readJsonFile, writeJsonFile } from './jsonFile.ts';
 import type {
   DagParamSpec,
   DagNodeSpec,
@@ -436,38 +436,45 @@ export function defaultFallbackNodes(): DagNodeSpec[] {
 
 let storeCache: DagStorePayload | null = null;
 
-function loadDagStore(): DagStorePayload {
+function readDagStore(): DagStorePayload {
   if (storeCache) return storeCache;
-  try {
-    if (fs.existsSync(CUSTOM_DAGS_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(CUSTOM_DAGS_FILE, 'utf8')) as Partial<DagStorePayload>;
-      storeCache = {
-        entries: Array.isArray(parsed?.entries)
-          ? parsed.entries.filter(
-              (d): d is DagWorkflowDefinition =>
-                Boolean(d && typeof d === 'object' && d.id && d.name && Array.isArray(d.nodes))
-            )
-          : [],
-        disabledBuiltInIds: Array.isArray(parsed?.disabledBuiltInIds)
-          ? parsed.disabledBuiltInIds.map(String)
-          : [],
-      };
-      return storeCache;
-    }
-  } catch {
-    // Ignore corrupt file
-  }
-  storeCache = { entries: [], disabledBuiltInIds: [] };
+  const isStore = (raw: unknown): raw is { entries?: unknown[]; disabledBuiltInIds?: unknown[] } =>
+    isPlainObject(raw) &&
+    (raw.entries === undefined || Array.isArray(raw.entries)) &&
+    (raw.disabledBuiltInIds === undefined || Array.isArray(raw.disabledBuiltInIds));
+  const raw = readJsonFile(CUSTOM_DAGS_FILE, 'DAG 工作流', isStore);
+  storeCache = {
+    entries: (raw?.entries ?? []).filter(
+      (d): d is DagWorkflowDefinition => isPlainObject(d) && Boolean(d.id && d.name) && Array.isArray(d.nodes),
+    ),
+    disabledBuiltInIds: (raw?.disabledBuiltInIds ?? []).map(String),
+  };
   return storeCache;
 }
 
-function saveDagStore(payload: DagStorePayload) {
-  storeCache = payload;
+let warnedCorruptStore = false;
+
+/** 只用于读取：文件损坏时先只用内置 DAG，不影响对话；不缓存，修好文件后无需重启 */
+function loadDagStore(): Readonly<DagStorePayload> {
   try {
-    fs.writeFileSync(CUSTOM_DAGS_FILE, JSON.stringify(payload, null, 2), 'utf8');
-  } catch {
-    // Best-effort persistence
+    return readDagStore();
+  } catch (e) {
+    if (!warnedCorruptStore) {
+      warnedCorruptStore = true;
+      console.warn(`[dag] ${e instanceof Error ? e.message : '状态文件读取失败'}；修复前只使用内置 DAG`);
+    }
+    return { entries: [], disabledBuiltInIds: [] };
   }
+}
+
+/** 用于修改：返回副本（保存失败时内存不变）；文件损坏时抛错，不会覆盖原件 */
+function editDagStore(): DagStorePayload {
+  return structuredClone(readDagStore());
+}
+
+function saveDagStore(payload: DagStorePayload) {
+  writeJsonFile(CUSTOM_DAGS_FILE, 'DAG 工作流', payload);
+  storeCache = payload; // 落盘成功才更新内存
 }
 
 export function listAllDags(): DagWorkflowDefinition[] {
@@ -656,7 +663,7 @@ export function saveDagWithGovernance(
   governanceAction: 'created' | 'replaced' | 'copied';
   conflictMatchedName?: string;
 } {
-  const store = loadDagStore();
+  const store = editDagStore();
   const allDags = listAllDags();
   const policy = overridePolicy || getWorkspaceGovernancePrefs().conflictPolicy;
 
@@ -785,7 +792,7 @@ export function updateExistingDag(
     updatedAt: new Date().toISOString(),
   };
 
-  const store = loadDagStore();
+  const store = editDagStore();
   const storedEntry: DagWorkflowDefinition = {
     ...updated,
     builtIn: false,
@@ -815,7 +822,7 @@ export function toggleDagEnabled(dagId: string, enabled: boolean): DagWorkflowDe
   const target = all.find((d) => d.id === dagId);
   if (!target) return null;
 
-  const store = loadDagStore();
+  const store = editDagStore();
   const nextEntries = [...store.entries];
   const idx = nextEntries.findIndex((e) => e.id === dagId);
   if (idx >= 0) {
@@ -834,7 +841,7 @@ export function toggleDagEnabled(dagId: string, enabled: boolean): DagWorkflowDe
 }
 
 export function deleteCustomDag(dagId: string): boolean {
-  const store = loadDagStore();
+  const store = editDagStore();
   const nextEntries = store.entries.filter((e) => e.id !== dagId);
   const nextDisabled = store.disabledBuiltInIds.filter((id) => id !== dagId);
   if (
@@ -852,7 +859,7 @@ export function dedupeCustomDags(): {
   keptCount: number;
   mergedNames: string[];
 } {
-  const store = loadDagStore();
+  const store = editDagStore();
   const builtInIds = new Set(BUILT_IN_DAGS.map((b) => b.id));
   const kept: DagWorkflowDefinition[] = [];
   const mergedNames: string[] = [];

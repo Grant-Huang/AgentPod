@@ -652,6 +652,12 @@ export function TierEditor({
   );
 }
 
+/** 取服务端给出的失败原因（如“状态文件损坏”）；回包不是 JSON 时用备用文案 */
+async function serverError(res: Response, fallback: string): Promise<string> {
+  const data = (await res.json().catch(() => null)) as { error?: unknown } | null;
+  return typeof data?.error === 'string' && data.error ? data.error : fallback;
+}
+
 export function UnifiedSettingsModal({
   open,
   initialTab = 'gateway',
@@ -868,7 +874,7 @@ export function UnifiedSettingsModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !skill.enabled }),
       });
-      if (!res.ok) throw new Error('更新技能状态失败');
+      if (!res.ok) throw new Error(await serverError(res, '更新技能状态失败'));
       await onRefreshSkills();
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : '操作失败' });
@@ -884,7 +890,7 @@ export function UnifiedSettingsModal({
       const res = await fetch(`/api/skills/${encodeURIComponent(skill.id)}`, {
         method: 'DELETE',
       });
-      if (!res.ok) throw new Error('操作失败');
+      if (!res.ok) throw new Error(await serverError(res, '操作失败'));
       await onRefreshSkills();
       setFeedback({
         type: 'ok',
@@ -984,7 +990,7 @@ export function UnifiedSettingsModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !tool.enabled }),
       });
-      if (!res.ok) throw new Error('工具状态更新失败');
+      if (!res.ok) throw new Error(await serverError(res, '工具状态更新失败'));
       await onRefreshTools();
     } catch (err) {
       setFeedback({ type: 'err', text: err instanceof Error ? err.message : '工具状态更新失败' });
@@ -1034,7 +1040,7 @@ export function UnifiedSettingsModal({
       const res = await fetch(`/api/tools/${encodeURIComponent(tool.id)}`, {
         method: 'DELETE',
       });
-      if (!res.ok) throw new Error('恢复工具默认配置失败');
+      if (!res.ok) throw new Error(await serverError(res, '恢复工具默认配置失败'));
       await onRefreshTools();
       if (editingToolId === tool.id) setEditingToolId(null);
       setFeedback({ type: 'ok', text: `已将工具「${tool.id}」恢复为默认说明。` });
@@ -1101,7 +1107,10 @@ export function UnifiedSettingsModal({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled: !dag.enabled }),
       });
-      if (res.ok) await onRefreshDags();
+      if (!res.ok) throw new Error(await serverError(res, '更新工作流状态失败'));
+      await onRefreshDags();
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '更新工作流状态失败' });
     } finally {
       setBusyKey(null);
     }
@@ -1112,7 +1121,7 @@ export function UnifiedSettingsModal({
     setFeedback(null);
     try {
       const res = await fetch(`/api/dags/${encodeURIComponent(dag.id)}`, { method: 'DELETE' });
-      if (!res.ok) throw new Error('操作失败');
+      if (!res.ok) throw new Error(await serverError(res, '操作失败'));
       await onRefreshDags();
       setFeedback({
         type: 'ok',
@@ -1161,6 +1170,7 @@ export function UnifiedSettingsModal({
     setFeedback(null);
     try {
       const res = await fetch('/api/dags/dedupe', { method: 'POST' });
+      if (!res.ok) throw new Error(await serverError(res, '去重失败'));
       const data = await res.json();
       await onRefreshDags();
       setFeedback({
@@ -1170,6 +1180,8 @@ export function UnifiedSettingsModal({
             ? `已去重合并 ${data.removedCount} 个重复工作流：${(data.mergedNames || []).join('；')}`
             : '当前所有工作流无重复冲突。',
       });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '去重失败' });
     } finally {
       setBusyKey(null);
     }
@@ -1180,6 +1192,7 @@ export function UnifiedSettingsModal({
     setFeedback(null);
     try {
       const res = await fetch('/api/skills/dedupe', { method: 'POST' });
+      if (!res.ok) throw new Error(await serverError(res, '去重失败'));
       const data = await res.json();
       await onRefreshSkills();
       setFeedback({
@@ -1189,6 +1202,8 @@ export function UnifiedSettingsModal({
             ? `已去重合并 ${data.removedCount} 个重复技能：${(data.mergedNames || []).join('；')}`
             : '当前技能中心无重复或高度重叠技能。',
       });
+    } catch (err) {
+      setFeedback({ type: 'err', text: err instanceof Error ? err.message : '去重失败' });
     } finally {
       setBusyKey(null);
     }

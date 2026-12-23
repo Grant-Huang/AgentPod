@@ -24,12 +24,14 @@ import { listLogicalCalls, summarizeCallMetrics } from './callBudget.ts';
 import { discoverExternalMcp, probeExternalSystem } from './discovery.ts';
 import { publicFailureReason, WorldError } from './errors.ts';
 import { checkWorldUrl } from './httpCaller.ts';
+import { JsonFileError } from '../jsonFile.ts';
 import { WORLD_LOCKED_MESSAGE, worldBindingLocked } from './lock.ts';
 import { runWorldTool } from './tools.ts';
 import { analysisClockNow, lookupCalendarForWorld } from './siteCalendar.ts';
 import { relativeWindowToWire, resolveWorldRelativeWindow } from '../../src/shared/worldTime.ts';
 
-const errBody = (e: unknown) => ({ error: e instanceof WorldError ? e.message : '请求失败' });
+/** 只透出文案由我们写死的错误；其他异常不带细节 */
+const errBody = (e: unknown) => ({ error: e instanceof WorldError || e instanceof JsonFileError ? e.message : '请求失败' });
 
 const TOKEN_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 

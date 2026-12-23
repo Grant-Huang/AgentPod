@@ -4,6 +4,7 @@ import { FIGURE_NAMES } from '../src/shared/figureLayout.ts';
 import { errorOutcome, recordStage, traceStage } from './observability.ts';
 import fs from 'fs';
 import path from 'path';
+import { isPlainObject, readJsonFile, writeJsonFile } from './jsonFile.ts';
 import {
   type Content,
   type FunctionDeclaration,
@@ -52,22 +53,25 @@ const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
   'MINIMAX_API_KEY',
 ];
 
-function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
+/** 读取应用内保存的密钥；文件损坏时抛错 */
+function readRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
+  const file = runtimeKeysFile();
+  const keys = readJsonFile(file, '密钥', isPlainObject) ?? {};
   try {
-    const file = runtimeKeysFile();
-    if (!fs.existsSync(file)) return {};
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
+    // 收紧旧文件的权限：早先写入时没有限制，同机其他用户可读
+    if (fs.statSync(file).mode & 0o077) fs.chmodSync(file, 0o600);
   } catch {
-    return {};
+    // 文件不存在，或文件系统不支持权限位：不影响读取
   }
+  return keys;
 }
 
-function saveRuntimeKeys(keys: Partial<Record<RuntimeKeyId, string>>) {
+/** 只用于取值：文件损坏等同于没配置密钥，调用会得到“缺少密钥”的提示 */
+function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
   try {
-    fs.writeFileSync(runtimeKeysFile(), JSON.stringify(keys, null, 2), 'utf8');
+    return readRuntimeKeys();
   } catch {
-    // Ignore fs errors in read-only env
+    return {};
   }
 }
 
@@ -80,7 +84,8 @@ export function resolveKeyValue(keyId: RuntimeKeyId | 'GEMINI_API_KEY'): {
     return { value: envVal, source: 'env' };
   }
   if (keyId !== 'GEMINI_API_KEY') {
-    const stored = (loadRuntimeKeys()[keyId] || '').trim();
+    const raw = loadRuntimeKeys()[keyId];
+    const stored = typeof raw === 'string' ? raw.trim() : '';
     if (stored) {
       return { value: stored, source: 'settings' };
     }
@@ -97,7 +102,7 @@ function maskKeyValue(val: string): string | undefined {
 export function updateRuntimeKeys(
   patch: Partial<Record<RuntimeKeyId, string>>
 ): Partial<Record<RuntimeKeyId, string>> {
-  const current = loadRuntimeKeys();
+  const current = readRuntimeKeys(); // 损坏时抛错，不覆盖原件
   for (const keyId of RUNTIME_KEY_IDS) {
     if (typeof patch[keyId] === 'string') {
       const cleaned = patch[keyId]!.trim();
@@ -108,7 +113,7 @@ export function updateRuntimeKeys(
       }
     }
   }
-  saveRuntimeKeys(current);
+  writeJsonFile(runtimeKeysFile(), '密钥', current);
   return current;
 }
 
