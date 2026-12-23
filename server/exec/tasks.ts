@@ -2,7 +2,7 @@ import { describePrevious, reusableDraft } from './reuse.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
-import { chapterBudget, documentOutput, deliveryPhase, writingPlan } from './documentPlan.ts';
+import { chapterBudget, documentOutput, writingPlan } from './documentPlan.ts';
 import { matchSourceWriting } from './sourceDag.ts';
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
@@ -530,8 +530,6 @@ export class TaskManager {
     }
     if (ev.type === 'step_done' && usage) {
       if (input.checkpoint) this.schedulePersist();
-      const phase = input.checkpoint ? { prepare: '准备', write: '写作', finish: '收尾' }[ev.deliveryStage ?? deliveryPhase(used, task.budget.maxTokens)] : '';
-      const breakdown = ev.traceId.startsWith('pi_model_') ? '' : '输入 ' + usage.promptTokens + ' · 输出 ' + usage.completionTokens;
       const pi = run.tier === 'pi' ? input.settings.pi : undefined;
       const cost = run.usage && estimatedCost(run.usage, pi?.prices);
       const cap = pi?.maxCost;
@@ -539,8 +537,8 @@ export class TaskManager {
       if (overCost && !ctrl.signal.aborted) ctrl.abort(new TaskAbortedError('budget', 'Pi 预估费用预算耗尽（' + cost.toFixed(6) + '/' + cap + '）'));
       const over = used > task.budget.maxTokens || overCost;
       ev = { ...ev, cumulativeUsage: this.taskUsage(task), ok: over ? false : ev.ok,
-        detail: [ev.detail, breakdown, phase, cost === undefined ? '' : '预估费用 ' + cost.toFixed(6), overCost ? '费用预算耗尽' : over ? 'Token 预算耗尽' : '', '本次累计 ' + used + '/' + task.budget.maxTokens]
-          .filter(Boolean).join(' · ') };
+        budget: { used, limit: task.budget.maxTokens, cost },
+        detail: [ev.detail, overCost ? '费用预算耗尽' : over ? 'Token 预算耗尽' : ''].filter(Boolean).join(' · ') };
     }
     if (task.routeMetrics) {
       if (ev.type === 'route') {

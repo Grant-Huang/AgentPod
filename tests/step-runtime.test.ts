@@ -4,18 +4,24 @@ import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { it } from 'node:test';
 import { reduceMessageWithStreamEvent } from '../src/shared/chatStreamReducer.ts';
-import { formatElapsed, formatStepRuntime, formatTokenBreakdown, runsDurationMs } from '../src/shared/stepRuntime.ts';
+import { formatElapsed, formatStepRuntime, formatStepUsage, formatTokenBreakdown, runsDurationMs } from '../src/shared/stepRuntime.ts';
 import { settledPatch } from '../src/shared/taskRecovery.ts';
 import { nativeRuntime, resolveContextWindow } from '../server/modelContext.ts';
 import { stepThinking } from '../server/thinking.ts';
 import type { AgentRunRecord, ChatMessage, StreamEvent } from '../src/shared/types.ts';
 
-it('摘要按执行器、模型、思考、上下文窗口、Token 分解排列', () => {
-  assert.equal(formatStepRuntime({ agent: 'pi', thinking: 'off', window: 128_000 }, 'glm-5.3-flash'), '(pi, glm-5.3-flash, 无思考, 上下文128k)');
+it('摘要按执行器、模型、思考、上下文窗口排列', () => {
+  assert.equal(formatStepRuntime({ agent: 'pi', thinking: 'off', window: 128_000 }, 'glm-5.3-flash'), '(pi, glm-5.3-flash, 无思考, ctx128k)');
   // 窗口没有配置也探测不到时写明未知，不拿实际输入充当
   assert.equal(
-    formatStepRuntime({ agent: 'native', thinking: 'low' }, 'm', { promptTokens: 39_377, completionTokens: 424, totalTokens: 39_801, cacheReadTokens: 12_000 }),
-    '(native, m, 思考低, 上下文未知, 输入39.4k/输出0.4k/缓存命中12k)');
+    formatStepRuntime({ agent: 'native', thinking: 'low' }, 'm'),
+    '(native, m, 思考低, ctx未知)');
+});
+
+it('用量括号：输入、命中、输出、任务累计；未知项写“—”或省略', () => {
+  const usage = { promptTokens: 7421, completionTokens: 1549, totalTokens: 8970 };
+  assert.equal(formatStepUsage({ ...usage, cacheReadTokens: 5120 }, { used: 351_998, limit: 676_067 }), '（输入 7421 命中 5120 · 输出 1549 · 累计 351998/676067）');
+  assert.equal(formatStepUsage(usage), '（输入 7421 命中 — · 输出 1549）');
 });
 
 it('缓存命中：没有返回写“—”，返回 0 写 0k；很小的非零值不显示成 0', () => {
@@ -35,8 +41,9 @@ it('步骤结束后回填本次用量；路由步骤保留实际做路由的模�
   const apply = (event: StreamEvent) => { message = reduceMessageWithStreamEvent(message, event); };
   const usage = { promptTokens: 39_377, completionTokens: 424, totalTokens: 39_801 };
   apply({ type: 'step', step: 1, maxSteps: 2, status: '全文通读', traceId: 't', phase: 'model', modelId: 'm', runtime: { agent: 'native', thinking: 'off', window: 65_536 } });
-  apply({ type: 'step_done', traceId: 't', durationMs: 1, usage });
+  apply({ type: 'step_done', traceId: 't', durationMs: 1, usage, budget: { used: 50_000, limit: 80_000 } });
   assert.deepEqual(message.traces![0].usage, usage);
+  assert.deepEqual(message.traces![0].budget, { used: 50_000, limit: 80_000 });
   apply({ type: 'step', step: 0, maxSteps: 2, status: '正在路由', traceId: 'trace_route', phase: 'route', modelId: 'light', runtime: { agent: 'native', thinking: 'off' } });
   apply({ type: 'route', intent: 'general_qa', tier: 'escalation', provider: 'custom', modelId: 'strong', reason: '', usage, durationMs: 5 });
   const route = message.traces!.find((t) => t.id === 'trace_route')!;

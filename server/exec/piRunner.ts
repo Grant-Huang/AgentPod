@@ -188,7 +188,6 @@ export class PiRunner implements AgentRunner {
       const fileTask = docs.length > 0 && (output === 'html' || output === 'markdown') && !input.workbookId &&
         !/(编程|代码|运行|测试|脚本|python|bash|安装|构建)/i.test(input.prompt);
       const bounded = Boolean(longDelivery && fileTask);
-      let writing = false;
       let recovering = false;
       let retries = 0;
       const lecture = Boolean(bounded && lectureHint);
@@ -288,7 +287,6 @@ export class PiRunner implements AgentRunner {
             emit({ type: 'text_delta', delta: ev.assistantMessageEvent.delta });
           } else if (ev.type === 'tool_execution_start') {
             step++;
-            if (['write','edit','file_append'].includes(ev.toolName)) writing = true;
             const traceId = `trace_pi_${step}_${ev.toolCallId}`;
             const file = ev.args?.path;
             openSteps.set(ev.toolCallId, { traceId, at: performance.now(),
@@ -348,9 +346,7 @@ export class PiRunner implements AgentRunner {
             };
             if (usage.totalTokens) aggregate = sumUsage(aggregate, usage);
             emit({ type: 'step_done', traceId: modelTrace, ok: !failed, usage,
-              deliveryStage: writing && phase() !== 'finish' ? 'write' : undefined,
-              detail: (ev.message.stopReason === 'length' ? '输出达到上限，响应被截断 · ' : failed ? '模型调用失败 · ' : '') + (recovering ? '网络中断，保留上下文恢复写作 · ' : '') + '新增输入 ' + (usage.newInputTokens ?? '—') + ' · 输出 ' + usage.completionTokens
-                + ' · 缓存读取 ' + (u.cacheRead ?? '—') + ' · 缓存写入 ' + (u.cacheWrite ?? '—'),
+              detail: (ev.message.stopReason === 'length' ? '输出达到上限，响应被截断' : failed ? '模型调用失败' : '') + (recovering ? (failed ? ' · ' : '') + '网络中断，保留上下文恢复写作' : ''),
               durationMs: modelStartedAt === undefined ? 0 : Math.round(performance.now() - modelStartedAt) });
             modelStartedAt = undefined;
             recovering = false;
@@ -392,7 +388,6 @@ export class PiRunner implements AgentRunner {
           // No tool replay: continue the same sandbox once, only for transient transport failures.
           if (!bounded || exceeded || retries >= maxRetries || step >= maxSteps ||
               !/network[ _]error|ECONNRESET|ETIMEDOUT|fetch failed|socket hang up|connection reset/i.test(String(error))) throw error;
-          writing = true;
           recovering = true;
           settingsManager.setRetryEnabled(false);
           await session.prompt('网络中断。根据已有摘录立即写入要求的文件，保留已有成果，不重复查询。');

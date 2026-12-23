@@ -1,4 +1,4 @@
-import type { StepRuntime } from './stepRuntime.ts';
+import type { StepBudget, StepRuntime } from './stepRuntime.ts';
 import type { RouteMetrics, RouteTransition, RoutingRuleId } from './routingReport.ts';
 import type { ScenarioComponent } from './scenarioShiftCapacity.ts';
 import type { DesktopDesignConfig, DesktopDesignRound, DesktopDesignTurn } from './desktopTypes';
@@ -937,7 +937,8 @@ export type StreamEvent =
   | {
       type: 'step_done';
       cumulativeUsage?: TokenUsage;
-      deliveryStage?: 'prepare' | 'write' | 'finish';
+      /** 本次任务的累计用量与上限（整个任务所有模型调用之和，不是模型的上下文窗口） */
+      budget?: StepBudget;
       ok?: boolean;
       traceId: string;
       detail?: string;
@@ -1068,6 +1069,8 @@ export interface ChatTraceItem {
   /** 模型步骤的运行摘要；usage 在调用结束后回填 */
   runtime?: StepRuntime;
   usage?: TokenUsage;
+  /** 该步骤结束时任务的累计用量与上限 */
+  budget?: StepBudget;
   detail?: string;
   sql?: string;
   ok?: boolean;

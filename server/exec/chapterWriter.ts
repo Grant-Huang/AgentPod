@@ -511,7 +511,6 @@ export async function writeChapters(p: {
               traceId,
               usage,
               ok: false,
-              deliveryStage: 'write',
               durationMs: Date.now() - start,
               detail: reason,
             });
@@ -545,7 +544,6 @@ export async function writeChapters(p: {
         type: 'step_done',
         traceId,
         usage,
-        deliveryStage: recover ? 'prepare' : 'write',
         durationMs: Date.now() - start,
         detail,
       });

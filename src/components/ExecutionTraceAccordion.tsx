@@ -19,7 +19,7 @@ import {
   Workflow,
   Wrench,
 } from 'lucide-react';
-import { SHOW_STEP_RUNTIME, formatElapsed, formatStepRuntime, formatTokenBreakdown, formatTokensK } from '../shared/stepRuntime';
+import { SHOW_STEP_RUNTIME, formatElapsed, formatStepRuntime, formatStepUsage, formatTokenBreakdown, formatTokensK } from '../shared/stepRuntime';
 import type { ChatMessage, ChatTraceItem, TokenUsage } from '../shared/types';
 
 export interface ExecutionTraceAccordionProps {
@@ -192,13 +192,14 @@ export function ExecutionTraceAccordion({
           {traces.map((t) => {
             const isItemRunning = t.status === 'running' && isStreaming;
             const metaParts = [
-              SHOW_STEP_RUNTIME && t.runtime ? formatStepRuntime(t.runtime, t.modelId, t.usage) : null,
+              SHOW_STEP_RUNTIME && t.runtime ? formatStepRuntime(t.runtime, t.modelId) : null,
               t.tokens !== undefined && t.tokens > 0
-                ? `消耗 ${t.tokens.toLocaleString('zh-CN')} tokens`
+                ? `${t.tokens.toLocaleString('zh-CN')} tokens`
                 : null,
               t.rowCount !== undefined ? `${t.rowCount} 行` : null,
               t.durationMs !== undefined ? `${t.durationMs}ms` : null,
             ].filter(Boolean);
+            const detail = (t.detail ?? '') + (SHOW_STEP_RUNTIME && t.usage ? formatStepUsage(t.usage, t.budget) : '');
 
             return (
               <div key={t.id} className="text-xs space-y-1">
@@ -276,9 +277,9 @@ export function ExecutionTraceAccordion({
                     )
                   )}
                 </div>
-                {t.detail && (
+                {detail && (
                   <p className={`text-[11px] pl-5 whitespace-pre-line ${t.status === 'error' ? 'text-red-600' : 'text-slate-500'}`}>
-                    {t.detail}
+                    {detail}
                   </p>
                 )}
                 {t.sql && (
