@@ -25,7 +25,7 @@ import { COMPARE_VARIABLE_LABEL, normalizeRoutingStrategy, ROUTING_STRATEGY_LABE
 import { isSameModelEndpoint } from './judge.ts';
 
 /** 两侧可能出现差异的方面 */
-export type DiffArea = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'other';
+export type DiffArea = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'other';
 
 const AREA_LABEL: Record<DiffArea, string> = {
   model: '模型',
@@ -34,12 +34,13 @@ const AREA_LABEL: Record<DiffArea, string> = {
   dag: 'DAG',
   routing: '路由策略',
   prompt: '提示词追加',
+  prompt_order: '写作请求顺序',
   other: '其他设置',
 };
 
-/** 去掉对照开关字段：base 是"共同设置"，不应自带开关，开关只由 skill / dag 变量决定 */
+/** 去掉对照开关字段：base 是"共同设置"，不应自带开关，开关只由 skill / dag / prompt_order 变量决定 */
 export function stripCompareFlags(s: GatewaySettings): GatewaySettings {
-  const { disableSkillInstructions: _s, disableDag: _d, ...rest } = s;
+  const { disableSkillInstructions: _s, disableDag: _d, writingPromptOrder: _o, ...rest } = s;
   return rest as GatewaySettings;
 }
 
@@ -97,6 +98,9 @@ export function resolveSide(
       };
     case 'prompt':
       return { settings: base, promptAddition: v.addition };
+    case 'prompt_order':
+      // 两侧都显式写入：写作器据此给每次运行加独立标记，避免两侧互相借用缓存
+      return { settings: { ...base, writingPromptOrder: v.order }, promptAddition: '' };
     case 'whole':
       // 整体配置：设置整体替换，同样规整掉开关之外的无关字段不做处理，开关按其自身取值保留
       return { settings: v.settings, promptAddition: v.addition };
@@ -119,6 +123,7 @@ export function diffAreas(
   if (Boolean(A.disableDag) !== Boolean(B.disableDag)) out.push('dag');
   if (normalizeRoutingStrategy(A.routingStrategy) !== normalizeRoutingStrategy(B.routingStrategy)) out.push('routing');
   if (a.promptAddition.trim() !== b.promptAddition.trim()) out.push('prompt');
+  if ((A.writingPromptOrder ?? 'task_first') !== (B.writingPromptOrder ?? 'task_first')) out.push('prompt_order');
   if (A.maxSteps !== B.maxSteps || A.sqlErrorThreshold !== B.sqlErrorThreshold || A.autoEscalate !== B.autoEscalate) out.push('other');
   return out;
 }
@@ -183,6 +188,10 @@ export function experimentWarnings(spec: CompareExperimentSpec, piAvailable?: bo
       warnings.push('提示：Pi 侧默认使用重推理档（escalation）且拥有独立文件工具面，不含 SQL / 外部世界（mom-mcp）工具；直答侧默认使用轻量档（lightweight）。对比时请留意耗时、Token 与实际执行路径。');
     }
   }
+  if (spec.a.variable === 'prompt_order') {
+    warnings.push('只对分章写作生效：需要带长附件（超过 1.4 万字符）并要求交付讲稿或报告。过程里没有“撰写第 1 章”，说明没有走到，这轮不算数。');
+    if (stratA === 'pi') warnings.push('当前路由策略是只用 Pi，不会进入分章写作，两侧不会有差别。请先在设置里改为三阶段自动。');
+  }
   if (piAvailable === false && (usesPi(stratA) || usesPi(stratB))) {
     warnings.push('当前服务端 Pi SDK 未安装或已被 AGENTPOD_PI_ENABLED=0 禁用：运行涉及 Pi 的策略时将自动降级为 Native，对比结果会标注降级信息。');
   }
@@ -216,6 +225,8 @@ export function describeVariantValue(v: CompareVariantValue, opts: { anonymize?:
     }
     case 'prompt':
       return v.addition.trim() ? `追加「${clip(v.addition.trim().replace(/\s+/g, ' '), 40)}」` : '无追加';
+    case 'prompt_order':
+      return v.order === 'shared_first' ? '共用材料在前' : '任务说明在前（现有顺序）';
     case 'whole':
       return v.addition.trim() ? `整体配置 + 追加「${clip(v.addition.trim().replace(/\s+/g, ' '), 40)}」` : '整体配置';
   }
@@ -259,6 +270,7 @@ export const EXPERIMENT_VARIABLES: ReadonlyArray<{ id: CompareVariable; label: s
   { id: 'skill', label: '技能', question: '注入技能指令，到底有没有让结果更好？' },
   { id: 'dag', label: 'DAG', question: '走固定的 DAG 流程，比常规工作流更稳、更准吗？' },
   { id: 'prompt', label: '提示词', question: '给某一侧在提示末尾追加内容（视角、语气、要求），结果有何不同？' },
+  { id: 'prompt_order', label: '写作请求顺序', question: '长附件写讲稿、报告时，把各章共用的材料放在请求前面，缓存命中和成稿有何变化？' },
   { id: 'whole', label: '整体配置', question: '多处设置一起换（无法归因，仅用于整体选型）' },
 ];
 
@@ -297,13 +309,17 @@ export function defaultVariantValue(variable: CompareVariable, base: GatewaySett
       return { variable, strategy: normalizeRoutingStrategy(base.routingStrategy) };
     case 'prompt':
       return { variable, addition: '' };
+    case 'prompt_order':
+      return { variable, order: 'task_first' };
     case 'whole':
       return { variable, settings: stripCompareFlags(base), addition: '' };
   }
 }
 
 export function makeDraft(variable: CompareVariable, base: GatewaySettings, run?: RunOptions): ExperimentDraft {
-  return { variable, a: defaultVariantValue(variable, base), b: defaultVariantValue(variable, base), ...(run ? { run } : {}) };
+  // 请求顺序只有两种取值，直接给出一新一旧，选中即可运行
+  const b: CompareVariantValue = variable === 'prompt_order' ? { variable, order: 'shared_first' } : defaultVariantValue(variable, base);
+  return { variable, a: defaultVariantValue(variable, base), b, ...(run ? { run } : {}) };
 }
 
 /** 草稿 + 当前全局设置 = 可运行的实验配置（base 取运行时的全局设置，作为这次实验的快照） */
@@ -370,6 +386,7 @@ export function sameSettings(a: GatewaySettings, b: GatewaySettings): boolean {
       routingStrategy: normalizeRoutingStrategy(s.routingStrategy),
       disableSkillInstructions: s.disableSkillInstructions === true,
       disableDag: s.disableDag === true,
+      writingPromptOrder: s.writingPromptOrder ?? 'task_first',
     });
   return norm(a) === norm(b);
 }

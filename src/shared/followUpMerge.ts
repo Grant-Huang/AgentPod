@@ -5,6 +5,9 @@
 import { closeRunningTraces, stripProvisionalTaskAck } from './chatStreamReducer.ts';
 import type { ChatMessage } from './types.ts';
 
+/** 合并提问里追问部分的开头；服务端据此区分原问题和追问 */
+export const FOLLOW_UP_MARK = '补充要求（与前面冲突时以此为准）：';
+
 /** 这一轮回复是否还在进行（前台判定中，或后台任务排队 / 执行中） */
 export function isTurnRunning(m: ChatMessage): boolean {
   return Boolean(m.role === 'assistant' && m.isStreaming && (!m.taskState || m.taskState === 'queued' || m.taskState === 'running'));
@@ -18,7 +21,7 @@ export function mergeFollowUp(messages: ChatMessage[], followUp: string): string
     return user ? [user.mergedPrompt ?? user.content] : [];
   });
   if (!bases.length) return followUp;
-  return [...new Set(bases), '补充要求（与前面冲突时以此为准）：' + followUp].join('\n');
+  return [...new Set(bases), FOLLOW_UP_MARK + followUp].join('\n');
 }
 
 /** 把进行中的回复收口为“已停止”，保留已产出的内容 */

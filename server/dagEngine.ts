@@ -1,3 +1,4 @@
+import { recordQuery, type PreparedQueries, type QueryRecord } from './exec/queryReuse.ts';
 import { nativeRuntime } from './thinking.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { traceStage } from './observability.ts';
@@ -1187,6 +1188,9 @@ export async function executeDagWorkflow(params: {
   emit: (ev: StreamEvent) => void;
   /** 取消/超时/预算信号：在每个节点与每个分节开始前检查 */
   signal?: AbortSignal;
+  /** 追问合并重做：沿用旧任务的查询结果；本次成功的查询记到 queryLog */
+  reused?: PreparedQueries;
+  queryLog?: QueryRecord[];
 }) {
   const { dag, prompt, workbookId, workbookName, tables, docs, history, settings, contextConfig, emit, signal } = params;
 
@@ -1251,7 +1255,7 @@ export async function executeDagWorkflow(params: {
 
   let outlineSections: OutlineSectionPlan[] = [];
   const nodeOutputs = new Map<string, string>();
-  const collectedSources: GroundSource[] = [];
+  const collectedSources: GroundSource[] = [...(params.reused?.sources ?? [])];
   let sqlExecutions = 0;
   let stepIndex = 0;
   const estMaxSteps = Math.max(orderedNodes.length + 2, 6);
@@ -1618,7 +1622,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
       const convMessages = [
         {
           role: 'user' as const,
-          text: `${sharedContext ? `${sharedContext}\n\n` : ''}上游规划：\n${upstreamText}\n\n用户请求：${prompt}`,
+          text: `${sharedContext ? `${sharedContext}\n\n` : ''}${params.reused?.block ? `${params.reused.block}\n\n` : ''}上游规划：\n${upstreamText}\n\n用户请求：${prompt}`,
         },
       ];
 
@@ -1660,6 +1664,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
               knownSources: collectedSources,
             });
             recordUsage(settings.lightweight, 'lightweight', searchRes.usage);
+            recordQuery(params.queryLog, { kind: 'search', at: Date.now(), query: q, summary: searchRes.summary, sources: searchRes.sources });
             for (const src of searchRes.sources) {
               // 按规范化 URL 去重，与 rankResults 的编号逻辑一致（避免带跟踪参数的同一篇重复入列）
               if (!collectedSources.some((s) => normalizeUrl(s.url) === normalizeUrl(src.url))) collectedSources.push(src);
@@ -1684,6 +1689,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
             sqlExecutions++;
             const sql = String(call.args.sql || '');
             const sqlRes = executeReadOnlySql(workbookId, sql);
+            if (sqlRes.ok) recordQuery(params.queryLog, { kind: 'sql', at: Date.now(), workbookId, sql, purpose: node.name });
             (convMessages as unknown[]).push({
               role: 'tool',
               toolCallId: call.id,

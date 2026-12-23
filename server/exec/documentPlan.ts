@@ -5,7 +5,9 @@ import { MAX_READ_BLOCKS, readBlocks } from './sourceFidelity.ts';
 export function documentOutput(prompt: string) {
   const clean = prompt
     .replace(/^附件[:：].*$/gm, '')
-    .replace(/[a-z0-9_-]+\.(md|html?|docx?|pptx?)\b/gi, ' 附件 ');
+    .replace(/[a-z0-9_-]+\.(md|html?|docx?|pptx?)\b/gi, ' 附件 ')
+    // 字数夹在交付动作和格式之间时先去掉，否则后面的“html格式”接不上前面的动作
+    .replace(/[，,][^，,。！？；\n]{0,8}?\d[\d.]*\s*(?:[-~～—到至]+\s*[\d.]+\s*)?万?\s*字[^，,。！？；\n]{0,4}(?=[，,])/g, '');
   let result: 'presentation' | 'word' | 'html' | 'markdown' | undefined;
   for (const clause of clean.split(/[。！？；\n]|[，,](?!\s*(?:格式|html|markdown|word|ppt|docx))/i)) {
     const action =
@@ -94,14 +96,23 @@ function writingLength(prompt: string) {
   const tier = deep ? LENGTH.deep : LENGTH.normal;
   const words = Math.min(asked || tier.words, LENGTH.deep.words);
   const minChapters = Math.max(2, Math.ceil(words / tier.chapterWords));
-  return { words, chapterWords: tier.chapterWords, minChapters, maxChapters: minChapters + 2, deep };
+  // 字数允许上下浮动；提问里写了上限、下限或严格要求时按它收紧
+  const amount = '[\\d.]+\\s*万?\\s*字';
+  const near = (before: string, after: string) => new RegExp('(?:' + before + ')[^，。；\\n]{0,4}' + amount + '|' + amount + '\\s*(?:' + after + ')').test(prompt);
+  const span = prompt.match(/(\d{3,5})\s*字?\s*[-~～—到至]+\s*(\d{3,5})\s*字/);
+  const wordRange: readonly [number, number] = span && Number(span[1]) < Number(span[2]) ? [Number(span[1]) / Number(span[2]), 1]
+    : near('严格|正好|刚好|恰好', '整') ? [0.95, 1.05]
+    : near('不超过|不多于|最多|控制在|少于|上限', '以内|之内|以下') ? [0.75, 1]
+    : near('不少于|不低于|至少|超过', '以上') ? [1, 1.25]
+    : [0.75, 1.25];
+  return { words, chapterWords: tier.chapterWords, minChapters, maxChapters: minChapters + 2, deep, asked: asked || undefined, wordRange };
 }
 
 /** 分章写作自己的预算：章节越多，需要的 Token 和时间越多。部署方用环境变量设的上限仍然优先 */
 export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number }) {
   const blocks = plan.blocks ?? 0;
   // audit 为附件字符数：原文写作 DAG 另有全文通读、关系、两道审核和按意见重写
-  const audit = plan.audit ? { tokens: Math.round(plan.audit * 0.7) + 80_000 + plan.maxChapters * 30_000, ms: 900_000 + plan.maxChapters * 180_000 } : { tokens: 0, ms: 0 };
+  const audit = plan.audit ? { tokens: Math.round(plan.audit * 0.7) + 120_000 + plan.maxChapters * 30_000, ms: 900_000 + plan.maxChapters * 180_000 } : { tokens: 0, ms: 0 };
   return {
     // 通读每段约 8000 字符输入加要点输出
     maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens,
@@ -122,8 +133,8 @@ export function estimateWriting(
   const chapters = (plan.minChapters + plan.maxChapters) / 2;
   const blocks = plan.blocks ?? 0;
   // 原文写作 DAG：全文通读、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
-  const audit = plan.audit ? plan.audit * 0.7 + 40_000 + chapters * perRequest(9000) : 0;
-  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 8000 + chapters * 600 : 0);
+  const audit = plan.audit ? plan.audit * 0.7 + 50_000 + plan.words + chapters * perRequest(9000) : 0;
+  const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 12_000 + chapters * 600 : 0);
   const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output;
   const wan = (n: number) => (n / 10_000).toFixed(1);
   const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));

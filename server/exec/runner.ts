@@ -43,6 +43,10 @@ export interface RunnerContext {
   /** 从上一层升级而来时的交接摘要 */
   handoff?: string;
   saveDraft?: (content: string) => void;
+  /** 旧任务留下的查询记录（追问合并重做，见 queryReuse.ts） */
+  reusedQueries?: import('./queryReuse.ts').QueryRecord[];
+  /** 本任务成功的查询记到这里，供之后的追问复用；只在内存 */
+  queryLog?: import('./queryReuse.ts').QueryRecord[];
 }
 
 export type RunnerResult =
