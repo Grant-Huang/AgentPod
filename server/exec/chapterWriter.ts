@@ -1,6 +1,6 @@
 import { diagnostic, modelObject } from './modelOutput.ts';
-import { resolveThinking } from '../thinking.ts';
-import { nativeRuntime, resolveContextWindow } from '../modelContext.ts';
+import { nativeRuntime, resolveThinking } from '../thinking.ts';
+import { resolveContextWindow } from '../modelContext.ts';
 import { parseStoryline, recallAnalysis, rememberAnalysis, requestedStoryline, storylineText, type Storyline } from './storyline.ts';
 import { createArtifactFile } from '../artifacts.ts';
 import { invokeGatewayModel } from '../gateway.ts';

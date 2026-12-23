@@ -1,4 +1,4 @@
-/** 执行记录里每个模型步骤的运行摘要：(执行器, 模型, 思考深度, 上下文窗口)、Token 分解，以及共用的 Token / 耗时格式 */
+/** 执行记录里每个模型步骤的运行摘要：(执行器, 模型, 思考深度)、Token 分解，以及共用的 Token / 耗时格式 */
 import type { AgentRunRecord, ThinkingEffort, TokenUsage } from './types.ts';
 
 /** 开发测试阶段显示步骤里两处括号：运行摘要和 Token 分解；正式交付时改为 false，总 Token 与耗时不受影响 */
@@ -8,8 +8,6 @@ export interface StepRuntime {
   agent: 'native' | 'pi';
   /** 实际下发的思考档位；'auto' 表示没有下发参数，由模型自己决定 */
   thinking: ThinkingEffort | 'auto';
-  /** 模型的上下文窗口大小（ctx）；没有配置也探测不到时省略 */
-  window?: number;
 }
 
 /** 任务累计用量与上限；cost 为 Pi 按配置单价估算的费用 */
@@ -53,7 +51,6 @@ export function formatStepRuntime(runtime: StepRuntime, modelId?: string) {
     runtime.agent,
     modelId,
     THINKING_TEXT[runtime.thinking],
-    'ctx' + (runtime.window ? formatTokensK(runtime.window) : '未知'),
   ].filter(Boolean).join(', ') + ')';
 }
 
@@ -62,7 +59,7 @@ export function formatStepUsage(usage: TokenUsage, budget?: StepBudget) {
   return '（' + [
     `输入 ${usage.promptTokens} 命中 ${usage.cacheReadTokens ?? '—'}`,
     `输出 ${usage.completionTokens}`,
-    budget && `累计 ${budget.used}/${budget.limit}`,
+    budget && `累计 ${((budget.used / budget.limit) * 100).toFixed(1)}%/预算 ${formatTokensK(budget.limit)}`,
     budget?.cost !== undefined && `预估费用 ${budget.cost.toFixed(6)}`,
   ].filter(Boolean).join(' · ') + '）';
 }

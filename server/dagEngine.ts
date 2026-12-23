@@ -1,4 +1,4 @@
-import { nativeRuntime } from './modelContext.ts';
+import { nativeRuntime } from './thinking.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { traceStage } from './observability.ts';
 import { throwIfAborted } from './exec/abort.ts';
