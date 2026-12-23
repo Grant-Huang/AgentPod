@@ -1,0 +1,69 @@
+/**
+ * 素材引用：写作时用 [资料N] 标注，成稿时换成 [k] 并在文末列出来源。
+ * 用“资料”二字，是为了不与要点编号 [n]、Markdown 链接混淆。编号是否有效由代码核对。
+ */
+import type { UploadedDocumentContext } from '../../src/shared/types.ts';
+
+const GROUP = /[ \t]*[[【（(]\s*资料\s*\d+(?:\s*(?:[、,，;；]|和|与)\s*(?:资料\s*)?\d+)*\s*[\]】）)]/g;
+const MARK = /\[资料(\d+)\]/g;
+
+/** 是否需要标注引用：有网页素材时才要求，只有附件时保持原来的写法 */
+export const needsCitations = (docs: UploadedDocumentContext[]) => docs.some((d) => d.web);
+
+export const CITATION_RULES =
+  '来自资料的事实、数字和观点，在句末标注 [资料N]，N 只能用给出的资料编号，多个写成 [资料1][资料3]。' +
+  '不同资料说法冲突时并列写明各自说法和编号；只有一份资料支持的重要结论，写明仅见于该资料；有发布时间的数据写明时间。' +
+  '资料里没有的不写。不要自己列参考文献，成稿时会自动生成。\n';
+
+/** 统一各种写法，去掉不存在的编号 */
+export function normalizeCitations(text: string, count: number): string {
+  return text.replace(GROUP, (group) =>
+    [...new Set((group.match(/\d+/g) ?? []).map(Number))].filter((n) => n >= 1 && n <= count).map((n) => '[资料' + n + ']').join(''));
+}
+
+export const hasCitation = (text: string) => /\[资料\d+\]/.test(text);
+export const stripCitations = (text: string) => text.replace(MARK, '');
+
+/** 资料的称呼：网页带站点和发布时间，便于判断可信度和时效 */
+export function docLabel(docs: UploadedDocumentContext[], i: number): string {
+  const d = docs[i];
+  const about = d.web ? [d.web.domain, d.web.publishedDate ? '发布 ' + d.web.publishedDate : '发布时间未知'].filter(Boolean).join('，') : '';
+  return '资料 ' + (i + 1) + ' ' + d.fileName + (about ? '（网页，' + about + '）' : '');
+}
+
+/** 按首次出现的顺序重新编号；renumber 之后用 list 取文末来源 */
+export function citationIndex(docs: UploadedDocumentContext[]) {
+  const order: number[] = [];
+  return {
+    renumber: (text: string, show: (k: number) => string) =>
+      text.replace(MARK, (_, raw) => {
+        const n = Number(raw);
+        if (!docs[n - 1]) return '';
+        if (!order.includes(n)) order.push(n);
+        return show(order.indexOf(n) + 1);
+      }),
+    list: () => order.map((n) => docs[n - 1]),
+  };
+}
+
+const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
+const about = (d: UploadedDocumentContext) => d.web
+  ? [d.web.domain, d.web.publishedDate ? '发布 ' + d.web.publishedDate : '发布时间未知', '获取 ' + d.uploadedAt.slice(0, 10)].filter(Boolean).join(' · ')
+  : '上传的附件';
+
+export function referencesHtml(cited: UploadedDocumentContext[]): string {
+  if (!cited.length) return '';
+  return '<section id="refs"><h2>参考来源</h2><ol>' + cited.map((d, i) =>
+    '<li id="ref-' + (i + 1) + '">' +
+    (d.web ? '<a href="' + escape(d.web.url) + '" target="_blank" rel="noopener noreferrer">' + escape(d.fileName) + '</a>' : escape(d.fileName)) +
+    ' · ' + escape(about(d)) + '</li>').join('') + '</ol></section>';
+}
+
+export function referencesMarkdown(cited: UploadedDocumentContext[]): string {
+  if (!cited.length) return '';
+  return '\n\n## 参考来源\n\n' + cited.map((d, i) => {
+    const title = d.fileName.replace(/[[\]]/g, ' ').trim();
+    // 网址里的括号会提前结束 Markdown 链接
+    return (i + 1) + '. ' + (d.web ? '[' + title + '](' + d.web.url.replace(/\(/g, '%28').replace(/\)/g, '%29') + ')' : title) + ' · ' + about(d);
+  }).join('\n');
+}

@@ -242,6 +242,8 @@ export interface UploadedDocumentContext {
   excerpt: string;
   fullText: string;
   uploadedAt: string;
+  /** 联网取得的素材才有；此时 uploadedAt 为获取时间 */
+  web?: { url: string; domain?: string; publishedDate?: string };
 }
 
 export interface UploadedDocumentSummary {

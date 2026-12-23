@@ -363,6 +363,8 @@ export function isTavilyConfigured(): boolean {
 export interface TavilySearchResult {
   summary: string;
   sources: GroundSource[];
+  /** 仅 options.fullText 时有：各来源的网页正文 */
+  pages?: { source: GroundSource; content: string }[];
   usage?: TokenUsage;
   meta: {
     topic: SearchTopic;
@@ -463,7 +465,9 @@ export async function runTavilyWebSearch(
     // 多取一些再按相关度去重/截断，减少重复来源占位
     max_results: Math.min(maxResults + 4, 20),
     include_answer: false,
-    include_raw_content: false,
+    include_raw_content: options.fullText ? 'markdown' : false,
+    // 取材写作要标明时效；通用主题默认不返回发布日期
+    ...(options.fullText ? { include_published_date: true } : {}),
     ...(options.includeDomains?.length ? { include_domains: options.includeDomains } : {}),
     ...(options.excludeDomains?.length ? { exclude_domains: options.excludeDomains } : {}),
   };
@@ -505,7 +509,10 @@ export async function runTavilyWebSearch(
   // 新闻对话链路可跳过独立摘要：带 [n] 编号、站点、发布时间和链接的原始片段直接交给回答步骤，
   // 由它一次完成筛选、摘要与引用（少一次模型调用；引用/冲突/单一来源等规则由新闻技能指令约束）
   if (options.summarize === false) {
-    return { summary: snippetBlocks.join('\n\n'), sources: ranked.map((r) => r.source), meta };
+    return {
+      summary: snippetBlocks.join('\n\n'), sources: ranked.map((r) => r.source), meta,
+      ...(options.fullText ? { pages: ranked.map(({ source, content }) => ({ source, content })) } : {}),
+    };
   }
 
   // 用系统配置的轻量模型做带编号的溯源摘要（不硬编码模型）
