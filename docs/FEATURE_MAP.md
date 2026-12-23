@@ -133,7 +133,7 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-AUTH-01 | 单用户登录门：签名 Cookie、7 天有效期、`/api` 整体守卫，失败默认关门 | `server/auth.ts` | `tests/auth.test.ts` | A |
-| F-AUTH-02 | 防暴力破解（递增延迟与锁定）、非回环监听无登录拒绝启动 | `server/auth.ts`、`server.ts` | `tests/auth.test.ts` | A；经 Cloudflare 的真实来源地址 C |
+| F-AUTH-02 | 防暴力破解（递增延迟与锁定）、非回环监听或代理模式无登录拒绝启动、本机直连检查 | `server/auth.ts`、`server.ts` | `tests/auth.test.ts` | A；经 Cloudflare 的真实来源地址 C |
 | F-AUTH-03 | 经反向代理 / Tunnel 的 `Secure` Cookie、`trust proxy`、`CF-Connecting-IP` | `server/auth.ts` | — | **C**（见清单 T-NET 系列） |
 | F-AUTH-04 | 长连接（SSE）经 Cloudflare 不被超时切断 | `server/appRoutes.ts`、`server/desktopRoutes.ts` | — | **C**：服务端没有心跳（T-NET-03） |
 | F-AUTH-05 | 员工身份与按员工授权、按员工隔离连接与缓存 | — | — | **尚未实现** |
