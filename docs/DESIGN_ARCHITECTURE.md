@@ -123,9 +123,9 @@ flowchart LR
 
 ### 3.2 显式 Thinking 策略（Gemini 原生与跨厂商一致语义）
 
-在 `server/gateway.ts` 中，调用 `@google/genai` 时根据 `tier` 严格设定思考等级（并在不支持 `minimal` 的模型上自动降级兜底）：
-- `tier === 'lightweight'` → `ThinkingLevel.MINIMAL`（降级回退 `LOW`），压低思考冗余 Token 与首字延迟；
-- `tier === 'escalation'` → `ThinkingLevel.HIGH`，充分释放复杂推理与长文全局审查深度。
+默认等级按档位取，用户可在设置里改；实际请求参数由 3.2.1 的能力表解析（`server/thinking.ts`）。以 Gemini 为例：
+- 轻量档默认 `off`：支持的模型发 `MINIMAL`，不支持的发最低档 `LOW`，压低思考冗余 Token 与首字延迟；
+- 重推理档默认 `high`：发 `HIGH`，充分释放复杂推理与长文全局审查深度。
 
 ### 3.2.1 Thinking 强度的声明式配置
 
@@ -159,7 +159,7 @@ flowchart LR
 
 - **问题**：调整轻量/强模型配对时，单次切换全局设置难以客观对比不同组合在**推理质量、响应耗时、Markdown/A2UI 排版美感与数据准确性**上的差异。
 - **实现**：
-  - 新建对比会话时在页首直接呈现单变量对照配置区（`src/components/compare/ExperimentSetup.tsx`，配合 `ExperimentCard.tsx` 与 `AdoptedBanner.tsx`），支持单选对比变量（模型 / 思考强度 / 技能指令 / DAG / 系统提示词 / 完整组合 / 会议视角），并为组合 A 与组合 B 独立设定取值；
+  - 新建对比会话时在页首直接呈现单变量对照配置区（`src/components/compare/ExperimentSetup.tsx`，配合 `ExperimentCard.tsx` 与 `AdoptedBanner.tsx`），支持单选对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 整体配置），并为组合 A 与组合 B 独立设定取值；
   - 共用底部单输入框，前端并发向 `/api/chat/stream` 发起 A/B 两路 SSE 请求；对比期间由 `compareGuard.ts` 限制只读执行；
   - 实验卡支持等宽双栏，或折叠一侧、聚焦另一侧精读，并记录各自的耗时与 Token 消耗明细；实验卡内联「评测」步骤，调用评测模型对输出与过程日志核验打分。
 
@@ -229,7 +229,10 @@ flowchart LR
 
 - **为什么 `BudgetTracker` 必须是确定性代码而非 LLM？**
   大模型无法精确统计中英混排字数。`countEffectiveWords` 剔除 Markdown 标记与代码块外壳后精确计数汉字与英文/数字 Token，并在第 `i` 节完成后**按剩余章节原权重等比例重算第 `i+1 .. N` 节的 `minWords` / `maxWords`**，确保整篇最终稳定收敛在用户目标字数区间内。
-- **其余三套内置 DAG**：
+- **内置 7 套工作流**，除上面这套外还有：
+  - `dag-source-writing`：原文写作（通读与审核），由分章写作器执行，见 [原文写作 DAG](DIRECT_FIRST_ARCHITECTURE.md#原文写作-dag通读与两道审核)。
+  - `dag-long-doc-digest`：长文档按段切分 → 并发提取要点 → 强模型汇总。
+  - `dag-meeting-minutes`：会议转写预处理 → 分片抽取 → 归并 → 按视角渲染。
   - `dag-deep-research-brief`：Planner → Tavily Researcher → 强模型 Verifier 交叉核验冲突 → Synthesizer 输出带出处简报。
   - `dag-data-story-pipeline`：Planner 规划指标树 → SQL Researcher → BudgetTracker 数据完备性校核 → 强模型 Reviewer 提炼经营洞察。
   - `dag-proposal-critic-loop`：Planner → SectionWriter 初稿 → 强模型 Verifier 红军挑刺 → 强模型 Reviewer 蓝军吸收批评输出加固终版。
@@ -287,7 +290,7 @@ flowchart LR
 
 ### 7.2 Soul 宪章：稳定、短小、提案式变更
 
-- Agent 绝不静默篡改自身 Soul；若在长期协作中发现某条行为准需要调整，仅能通过 `propose_soul_update` 生成一条 `SoulProposal` 待用户在「设置 > 记忆与认知」点击批准。
+- Agent 绝不静默篡改自身 Soul；若在长期协作中发现某条行为准需要调整，仅能通过 `propose_soul_update` 生成一条 `SoulProposal` 待用户在「设置 > 记忆与词典」点击批准。
 - 将不变的 Soul 与活跃 Taste 摘要前置在系统提示词头部（`buildCognitivePromptBlocks`），可最大化复用前缀缓存并降低多轮对话单 Token 成本。头部最多带 8 条 Taste 规范（`selectHeaderTasteRules`）：不超过 8 条时全带；超过时手写 / 内置规范排在 A/B 自动提炼的前面，同一维度最多 3 条，剩余名额再按权重补满，并保持原列表顺序（新规则在列表最前，若只“取前 8 条”，同类自动提炼规则会把较早的内置规范挤出头部）。终审质检 `tasteGateChecklist` 不受此限，仍用全部已启用规范。选择结果通过快照的只读字段 `headerTasteRuleIds` 对外可见（与头部用同一个选择函数，不单独存盘），设置页据此标出「未进提示头」的规范。Direct 路径另有一个 600 个字符的预算（`server/exec/direct.ts` 调 `buildDirectHeader`）：Soul 几行整行放入，再按与完整头部同一个优先级（`rankTasteRulesForHeader`：手写 / 内置在前）逐条放规范，**按行取、放不下就停，不在句子中间切开，也不跳过去塞更短的自动提炼规则**；一条规范都放不下时不放 Taste 标题。默认 Soul 约 355 个字符，所以 600 预算下 Direct 通常只带 1 条规范，这是有意的省成本取舍，`headerTasteRuleIds` 不反映 Direct 带了哪几条。
 
 ### 7.3 Taste 飞轮：把“说不清的好看”变成可执行契约
@@ -298,7 +301,7 @@ Taste 与系统核心能力咬合运转：
 
 ### 7.4 落地现状与后续深化
 
-1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteProfile` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与认知」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及回答完成后的记忆识别与用户确认保存（`POST /api/cognition/memories/detect`、`POST /api/cognition/memories/commit`）；
+1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteRule` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与词典」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及回答完成后的记忆识别与用户确认保存（`POST /api/cognition/memories/detect`、`POST /api/cognition/memories/commit`）；
 2. **后续深化方向**：更大规模记忆的语义向量召回与多用户作用域隔离。
 
 ---
@@ -320,7 +323,7 @@ Taste 与系统核心能力咬合运转：
 ### 8.2 路由
 
 1. `fastRoute`：确定性规则，**0 次模型调用**。
-2. 规则未命中：Direct 单次调用同时「判断 + 回答」；能答则答，否则只输出 `@@ROUTE native|pi | 确认语`。
+2. 规则未命中：Direct 单次调用同时「判断 + 回答」；能答则答，否则输出 JSON 决策（任务类型、确认语、理由、置信度等，见 `server/exec/decision.ts`），由服务端映射到执行层。解析器另外兼容旧的 `@@ROUTE` 文本行。
 3. 路由原则：简单问题优先直接回答；确定性工具 + 有限步骤优先 Native；仅涉及数据/文档/工具**不会**自动升级到 Pi；Pi 仅用于明确的开发、构建测试或多步骤自主研究。
 4. 路由结果不永久锁定：Native 步数预算耗尽且 Pi 可用时，携带交接摘要升级到新的 Pi Run（同一 Task，最多一次）。
 5. 快速确认不等于执行授权：命中写类操作（改生产参数、取消订单、控制设备）的任务进入 `awaiting_approval`，批准前不执行。

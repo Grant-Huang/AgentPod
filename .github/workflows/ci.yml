@@ -10,9 +10,15 @@ permissions:
 
 jobs:
   verify:
-    name: Lint, test, and build
+    name: Lint, test, and build (Node ${{ matrix.node }})
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    strategy:
+      # 一个版本失败时，另一个版本仍跑完，方便判断是不是版本差异
+      fail-fast: false
+      matrix:
+        # 22 是项目约定的运行版本，24 用来提前发现升级问题
+        node: ['22', '24']
     steps:
       - name: Check out code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -22,7 +28,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: '24'
+          node-version: ${{ matrix.node }}
           package-manager-cache: false
 
       - name: Set up Bun
@@ -41,3 +47,7 @@ jobs:
 
       - name: Build
         run: npm run build
+
+      # tsx 会转译 TS，测试通过不代表 node 能直接运行，所以真实启动一次
+      - name: Start with plain node
+        run: npm run check:start
