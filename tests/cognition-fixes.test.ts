@@ -139,12 +139,16 @@ describe('#179 「记住 / 调整身份」类请求：路由与工具门控', ()
     assert.match(router.DIRECT_SYSTEM_PROMPT, /身份、定位、协作原则/);
   });
 
-  it('工具门控：通用问答常驻 propose_soul_update（只出待审批提案），save_memory 仍按措辞', () => {
+  it('工具门控：propose_soul_update 与 save_memory 都按措辞提供，不常驻', () => {
     const tools = (wf: any, prompt: string) => selectToolsForWorkflow(wf, [], false, prompt);
     // 例 2：换个说法调整身份，不含「宪章」二字也拿得到工具
     assert.ok(tools('general_qa', '以后你的定位是质量工程顾问').includes('propose_soul_update'));
-    assert.ok(tools('general_qa', '你好').includes('propose_soul_update'), '通用问答常驻');
-    assert.ok(!tools('general_qa', '配图解释 PDCA').includes('propose_soul_update'), '要求配图时不带，避免凑数');
+    // 严格档没覆盖的说法，宽松档也要能带上工具
+    for (const s of ['从现在起你是我的质量顾问', '你以后别用感叹号', '今后请你先给结论再解释', '你来扮演设备主管', '你的风格太啰嗦了，改简洁点'])
+      assert.ok(tools('general_qa', s).includes('propose_soul_update'), s);
+    // 普通提问不带：它常是唯一的工具，模型会拿它凑数
+    for (const s of ['你好', '配图解释 PDCA', '什么是节拍时间', 'ERP 在工厂里扮演什么角色', '以后你们公司还招人吗'])
+      assert.ok(!tools('general_qa', s).includes('propose_soul_update'), s);
     assert.ok(!tools('general_qa', '你好').includes('save_memory'), 'save_memory 直接写记忆，不常驻');
     assert.ok(tools('general_qa', '以后按万元为单位汇报').includes('save_memory'));
     // 非通用问答工作流：不常驻，按措辞带上
