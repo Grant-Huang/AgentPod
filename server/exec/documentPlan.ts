@@ -112,7 +112,7 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
 /**
  * 分章写作的粗略预估，只用于确认语，不参与预算控制（封顶值见 chapterBudget）。
  * 系数取自本地实测的量级：每次请求固定开销约 1500 token，附件节选约 0.7 token/字符（大纲至多取 7500 字符，
- * 每章至多 4500），正文约 1.3 token/字；生成速度按 40～150 token/秒。不含修复重试。
+ * 每章至多 4500；分段通读过的资料每章至多 9000），正文约 1.3 token/字；生成速度按 40～150 token/秒。不含修复重试。
  */
 export function estimateWriting(
   plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number },
@@ -124,7 +124,7 @@ export function estimateWriting(
   // 原文写作 DAG：全文通读、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
   const audit = plan.audit ? plan.audit * 0.7 + 40_000 + chapters * perRequest(9000) : 0;
   const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 8000 + chapters * 600 : 0);
-  const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(4500) + audit + output;
+  const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output;
   const wan = (n: number) => (n / 10_000).toFixed(1);
   const minutes = (speed: number) => Math.max(1, Math.round(output / speed / 60));
   const range = (a: string | number, b: string | number) => (a === b ? String(a) : a + '～' + b);

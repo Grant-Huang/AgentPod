@@ -116,6 +116,10 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
   assert.doesNotMatch(outlineCall, /\[99\]/);
   const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
   assert.match(delta, /第 1 章按审核意见重写一次/);
+  // 返工带上当前稿件，按意见局部修改，不凭空重写
+  const written = calls.find((c) => c.text.includes('只写第 1 章'))!;
+  const rework = calls.find((c) => c.text.includes('审核发现以下问题：丢了限定词'))!;
+  assert.match(rework.text, new RegExp('当前稿件\\n这一章说明第' + (calls.indexOf(written) + 1) + '步得到的内容'));
   assert.match(checkpoint, /"coherenceDone":true/);
 
   // 续跑：已完成的步骤不重复调用
@@ -335,4 +339,45 @@ it('通读连续失败时中止任务，不带着缺口继续写', async (t) => 
   }), /通读连续 3 段失败/);
   // 断点停在失败之前，换模型重试时这几段会重读
   assert.match(checkpoint, /"readDone":0/);
+});
+
+it('审核意见夹着未转义引号也能用；衔接修改保留前一轮的改动；章号不重复、结论不截断', async (t) => {
+  const calls: string[] = [];
+  const conclusion = '结论很长'.repeat(80) + '到此为止。';
+  const server = createServer(async (req, res) => {
+    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
+    let raw = '';
+    for await (const c of req) raw += c;
+    const text = JSON.parse(raw).messages.at(-1).content as string;
+    calls.push(text);
+    const chapter = /只写第 (\d+) 章/.exec(text)?.[1];
+    const reply =
+      text.includes('对照原文检查这一章') ? (text.includes('第1章初稿') ? '{"problems":["把"可能"写成了"必然"", "漏了例外"]}' : '{"problems":[]}')
+      : text.includes('检查章节之间的重复') ? '{"problems":[{"chapter":"第1章","issue":"与第2章脱节"}]}'
+      : text.includes('"problems"') ? '{"problems":[]}'
+      : text.includes('只列大纲') ? '{"title":"评审","outline":[{"heading":"第一章 问题","focus":"提出问题","doc":1,"line":1,"cards":[]},{"heading":"第二章：办法","focus":"给出办法","doc":1,"line":500,"cards":[]}]}'
+      : chapter ? '第' + chapter + '章' + (text.includes('脱节') ? '衔接稿' : text.includes('漏了例外') ? '修正稿' : '初稿') + '。\n\n> 结论：' + conclusion
+      : '{"cards":[]}';
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ choices: [{ message: { role: 'assistant', content: reply }, finish_reason: 'stop' }],
+      usage: { prompt_tokens: 10, completion_tokens: 10, total_tokens: 20 } }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const endpoint: ModelEndpointConfig = { provider: 'local', modelId: 'm', baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' };
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint };
+  const match = matchSourceWriting({ prompt, docs: [long], tables: 0 })!;
+  const events: StreamEvent[] = [];
+  let checkpoint = '';
+  await writeChapters({
+    plan: match.plan, prompt: prompt + '（引号）', docs: [long], settings, stages: stagesFromDag(match.dag, settings, endpoint),
+    context: '', emit: (e) => events.push(e), save: (s) => (checkpoint = s), record: () => {}, remaining: () => 1_000_000,
+  });
+  assert.ok(calls.some((c) => c.includes('审核发现以下问题：把"可能"写成了"必然"；漏了例外')));
+  // 衔接修改基于已修正的稿件，而不是从头重写
+  assert.ok(calls.some((c) => c.includes('脱节') && c.includes('当前稿件\n第1章修正稿')));
+  const draft = JSON.parse(checkpoint.slice('chapters-v1\n'.length));
+  assert.deepEqual(draft.outline.map((c: { heading: string }) => c.heading), ['问题', '办法']);
+  assert.equal(draft.sections[0].takeaway, conclusion);
+  assert.doesNotMatch(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), /审核未完成/);
 });

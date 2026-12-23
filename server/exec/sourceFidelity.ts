@@ -131,6 +131,8 @@ function toNumber(s: string) {
 }
 // 只认明显在“预告清单”的说法，避免把“第一年有三个方向”之类的叙述当成承诺
 const PROMISE = /(?:以下|下面|如下|分为|分成|包括|归纳为|共有|共)[^。\n]{0,12}?(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])\s*(?:大类|种|类|层|项|步|条|个)|(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?)\s*(?:种|类|大类)/;
+// 一行里可能同时出现几个数量（“把二十种资产归纳为：……三种”），用来判断清单对应的是不是其中另一个
+const COUNT = /(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])\s*(?:大类|种|类|层|项|步|条|个)/g;
 const ITEM = /^\s*(?:[-*+]|\d+[.、)])\s+/;
 
 /** 预告了 N 项、紧接着的清单或表格却不是 N 项。“节选”写法（此处列 M 种）不算 */
@@ -154,8 +156,8 @@ export function countMismatches(markdown: string) {
       else if (row.trim() && !/^\s{2,}/.test(row)) break;
     }
     if (table) items -= 2; // 表头与分隔行
-    const promised = toNumber(m[1] ?? m[2]);
-    if (items >= 2 && items !== promised) found.push('“' + line.trim().slice(0, 40) + '”实际列了 ' + items + ' 项');
+    const promised = [toNumber(m[1] ?? m[2]), ...[...line.matchAll(COUNT)].map((x) => toNumber(x[1]))];
+    if (items >= 2 && !promised.includes(items)) found.push('“' + line.trim().slice(0, 40) + '”实际列了 ' + items + ' 项');
   });
   return found;
 }

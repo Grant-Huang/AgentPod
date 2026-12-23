@@ -32,6 +32,8 @@ it('假引文去掉引号，真引文、短术语不动，嵌套引号一并核�
 it('预告数量与清单不一致时报告，节选写法放行', () => {
   assert.equal(countMismatches('## 12 种蛛丝马迹\n\n| 类型 | 例 |\n|---|---|\n| 甲 | 1 |\n| 乙 | 2 |').length, 1);
   assert.deepEqual(countMismatches('分为三层：\n\n1. 甲\n2. 乙\n3. 丙'), []);
+  // 同一行提到两个数量时，清单对上其中一个就行
+  assert.deepEqual(countMismatches('把二十种资产向上归纳，应该管理三种不同的资产：\n\n- 甲\n- 乙\n- 丙'), []);
   assert.deepEqual(countMismatches('共 12 种，此处列 2 种：\n- 甲\n- 乙'), []);
   assert.match(fidelityReport('<html><body><p>分为五层</p><ul><li>甲</li><li>乙</li></ul></body></html>', [doc('x')]), /实际列了 2 项/);
 });
