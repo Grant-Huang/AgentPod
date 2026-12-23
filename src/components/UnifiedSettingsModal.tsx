@@ -42,6 +42,7 @@ import {
 } from 'lucide-react';
 import {
   DEFAULT_GATEWAY_SETTINGS,
+  desktopDesignEndpoint,
   DEFAULT_PI_CONFIG,
   normalizeRoutingStrategy,
   ROUTING_STRATEGY_LABEL,
@@ -730,6 +731,7 @@ export function UnifiedSettingsModal({
   const [showNativeModelEditor, setShowNativeModelEditor] = useState(Boolean(settings.native?.modelId?.trim()));
   const [showAgentModelEditor, setShowAgentModelEditor] = useState(Boolean(settings.agent?.modelId?.trim()));
   const [showJudgeModelEditor, setShowJudgeModelEditor] = useState(Boolean(settings.judge?.modelId?.trim()));
+  const [showDesktopModelEditor, setShowDesktopModelEditor] = useState(Boolean(settings.desktop?.modelId?.trim()));
 
   // Runtime key drafts (never prefilled with plaintext secrets)
   const [keyDrafts, setKeyDrafts] = useState<Record<string, string>>({});
@@ -1637,8 +1639,10 @@ export function UnifiedSettingsModal({
             const effectiveNative = isNativeCustom && draft.native ? draft.native : draft.lightweight;
             const isAgentCustom = Boolean(draft.agent?.modelId?.trim());
             const isJudgeCustom = Boolean(draft.judge?.modelId?.trim());
+            const isDesktopCustom = Boolean(draft.desktop?.modelId?.trim());
             const effectiveAgent = isAgentCustom && draft.agent ? draft.agent : draft.escalation;
             const effectiveJudge = isJudgeCustom && draft.judge ? draft.judge : draft.escalation;
+            const effectiveDesktop = desktopDesignEndpoint(draft);
             const formatThinking = (ep: ModelEndpointConfig) =>
               ep.thinking && ep.thinking !== 'default' ? THINKING_LABELS[ep.thinking] : '默认';
             return (
@@ -1718,7 +1722,7 @@ export function UnifiedSettingsModal({
 
               <TierEditor
                 title="三、复杂任务模型（深度推理）"
-                subtitle="用于 Native 熔断升级、桌面设计、会议归并与成稿、工作流强模型节点；Agent 与评审模型未指定时跟随（默认开启 High 思考）。"
+                subtitle="用于 Native 熔断升级、会议归并与成稿、工作流强模型节点；Agent、评审与桌面设计模型未指定时跟随（默认开启 High 思考）。"
                 tierKind="large"
                 value={draft.escalation}
                 providers={providers}
@@ -1841,6 +1845,69 @@ export function UnifiedSettingsModal({
                         <button
                           type="button"
                           onClick={() => setShowJudgeModelEditor(false)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                        >
+                          <span>收起</span>
+                        </button>
+                      )
+                    }
+                  />
+                )}
+              </div>
+
+              {/* 桌面设计模型：服务端 designEndpoint() 强制 high / max，这里按实际执行值显示思考强度 */}
+              <div data-testid="desktop-model-editor">
+                {!isDesktopCustom && !showDesktopModelEditor ? (
+                  <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0 flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                      <span className="text-sm font-semibold text-slate-900">六、桌面设计模型（可选）</span>
+                      <span className="text-xs text-slate-500">跟随复杂任务模型</span>
+                      <span className="text-slate-300">·</span>
+                      <span className="font-mono text-xs text-slate-700 truncate">
+                        {effectiveDesktop.provider} / {effectiveDesktop.modelId}
+                      </span>
+                      <span className="text-xs text-slate-500">思考：{effectiveDesktop.thinking === 'max' ? THINKING_LABELS.max : THINKING_LABELS.high}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setShowDesktopModelEditor(true)}
+                      className="inline-flex items-center gap-1 px-2.5 py-1 rounded-md border border-slate-200 bg-slate-50 text-xs font-medium text-slate-700 hover:bg-slate-100 whitespace-nowrap shrink-0"
+                    >
+                      <span>独立指定</span>
+                      <ChevronRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+                    </button>
+                  </div>
+                ) : (
+                  <TierEditor
+                    title="六、桌面设计模型（可选）"
+                    subtitle={
+                      isDesktopCustom
+                        ? '已为桌面设计独立指定模型，下一轮设计生效。思考强度最低按 High 执行，需选择支持高推理的模型。'
+                        : `默认跟随「复杂任务模型」（${draft.escalation.modelId}）；调整任一字段即可独立指定。思考强度最低按 High 执行。`
+                    }
+                    tierKind="large"
+                    value={effectiveDesktop}
+                    providers={providers}
+                    onChange={(desktop) => applyGatewaySettings((d) => ({ ...d, desktop }))}
+                    onQuickSaveKey={(keyId, rawVal) => saveKeyValue(keyId, rawVal, false)}
+                    onJumpToKeys={() => setModelsSubTab('keys')}
+                    headerAction={
+                      isDesktopCustom ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            applyGatewaySettings((d) => ({ ...d, desktop: undefined }));
+                            setShowDesktopModelEditor(false);
+                          }}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
+                        >
+                          <RotateCcw className="w-3 h-3" strokeWidth={1.5} />
+                          <span>跟随复杂任务模型</span>
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setShowDesktopModelEditor(false)}
                           className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-slate-50 text-[11px] font-medium text-slate-600 hover:text-slate-900 hover:bg-slate-100 transition-colors"
                         >
                           <span>收起</span>

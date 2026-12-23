@@ -114,6 +114,8 @@ export interface GatewaySettings {
   agent?: ModelEndpointConfig;
   /** 全局默认评审模型（A/B 评审）；留空时默认沿用 escalation（复杂任务模型） */
   judge?: ModelEndpointConfig;
+  /** 桌面设计模型（设计对话、字段复核、页面生成）；留空时默认沿用 escalation（复杂任务模型） */
+  desktop?: ModelEndpointConfig;
   maxSteps: number;
   sqlErrorThreshold: number;
   autoEscalate: boolean;
@@ -1405,6 +1407,11 @@ export const DEFAULT_GATEWAY_SETTINGS: GatewaySettings = {
   sqlErrorThreshold: 2,
   autoEscalate: true,
 };
+
+/** 桌面设计实际使用的端点：单独指定了 desktop 就用它，否则跟随复杂任务模型 */
+export function desktopDesignEndpoint(settings: GatewaySettings): ModelEndpointConfig {
+  return settings.desktop?.modelId?.trim() ? settings.desktop : settings.escalation;
+}
 
 // ───────────────────────── A/B 评审模型（LLM Judge） ─────────────────────────
 
