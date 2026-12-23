@@ -69,10 +69,13 @@ export function markdownChapter(raw: string) {
 const DIAGRAM_LINE = /^\s*(?:(?:>|[-*+]|#{1,6}|\d+[.、)])\s*)*(?:\*\*|__|【)?\s*图示(?:要点)?\s*(?:\*\*|__|】)?\s*[：:]\s*(?:\*\*|__)?\s*(.*)$/;
 const LIST_ITEM = /^\s*(?:>\s*)?(?:[-*+]|\d+[.、)])\s+/;
 const ARROW = /\s*(?:[-—=]+>|[→⇒⟶⟹➔➜])\s*/;
+// 括号里的箭头是步骤自身的说明（“五层成熟度（L1 → L5）”），不在那里拆开；先换成占位符，拆完还原
+const HELD_ARROW = '\uE000';
 const steps = (s: string) =>
   s
+    .replace(/（[^（）]*）|\([^()]*\)/g, (x) => x.split(ARROW).join(HELD_ARROW))
     .split(ARROW)
-    .map((x) => x.replace(/\*\*|__|`/g, '').trim())
+    .map((x) => x.replaceAll(HELD_ARROW, ' → ').replace(/\*\*|__|`/g, '').trim())
     .filter(Boolean);
 /** 从正文里取出图示步骤。步骤可以写在同一行（箭头分隔），也可以在下面分行列出；不足两步时原文保留 */
 function takeDiagram(text: string) {
@@ -103,11 +106,13 @@ function takeDiagram(text: string) {
   }
   return flow.length ? { rest: rest.join('\n'), flow } : { rest: text, flow };
 }
+/** 成品会自动编章号，去掉模型写在章名里的“第一章”，避免重复 */
+const plainHeading = (s: string) => s.replace(/^第\s*[\d一二三四五六七八九十]+\s*章\s*[：:、.·—-]*\s*/, '') || s;
 function outline(data: any, plan: Plan): Draft {
   const title = text(data.title);
   const items: Chapter[] = Array.isArray(data.outline)
     ? data.outline.map((c: any) => ({
-        heading: text(c?.heading, 80),
+        heading: plainHeading(text(c?.heading, 80)),
         focus: text(c?.focus, 240),
         doc: Number.isInteger(c?.doc) ? c.doc : 1,
         line: Number.isInteger(c?.line) ? c.line : 0,
@@ -158,7 +163,7 @@ function localOutline(plan: Plan, docs: UploadedDocumentContext[], prompt: strin
 function body(data: any): Body {
   const paragraphs = strings(data.paragraphs, 12000);
   if (!paragraphs.length) throw Error('本章正文为空');
-  return { paragraphs, flow: strings(data.flow, 60).slice(0, 6), takeaway: text(data.takeaway, 240), unquoted: strings(data.unquoted, 300) };
+  return { paragraphs, flow: strings(data.flow, 60).slice(0, 6), takeaway: text(data.takeaway, 800), unquoted: strings(data.unquoted, 300) };
 }
 /** 假引文由代码直接去掉引号，不为此让模型重写整章 */
 function unquote(b: Body, docs: UploadedDocumentContext[]): Body {
@@ -220,7 +225,20 @@ function relationLines(data: any, cards: Card[]) {
 }
 function reviewProblems(data: any) {
   if (!Array.isArray(data.problems)) throw Error('缺少 problems');
-  return strings(data.problems, 160).slice(0, 8);
+  // 有的模型把每条意见写成对象，取其中的文字；直接忽略会被当成“没有问题”
+  const items = data.problems.map((x: unknown) =>
+    x && typeof x === 'object' ? Object.values(x).filter((v) => typeof v === 'string').join('：') : x);
+  return strings(items, 160).slice(0, 8);
+}
+/** 审核意见常引用原文，字符串里夹着没转义的双引号会让 JSON 失效；首尾完整时按条目边界取出 */
+function reviewObject(raw: string) {
+  try {
+    return modelObject(raw);
+  } catch (error) {
+    const list = /\{\s*"problems"\s*:\s*\[\s*"([\s\S]*)"\s*,?\s*\]\s*\}\s*(?:```)?\s*$/.exec(raw);
+    if (!list) throw error;
+    return { problems: list[1].split(/"\s*,\s*"/) };
+  }
 }
 /** 要点前后各取这么多非空行；对话导出类资料的行很短，取少了看不出上下文 */
 const PASSAGE_LINES = 12;
@@ -468,7 +486,7 @@ export async function writeChapters(p: {
       let detail = label;
       try {
         if (!recover && r.finishReason === 'length') throw Error('章节正文被截断');
-        value = validate(recover ? modelObject(r.text) : markdownChapter(r.text));
+        value = validate(recover ? (label.startsWith('审核') ? reviewObject : modelObject)(r.text) : markdownChapter(r.text));
         if (r.finishReason === 'length') detail += ' · 达到输出上限，已校验完整结构';
       } catch (error) {
         if (!recover || !['length', 'stop', 'end_turn', undefined].includes(r.finishReason)) {
@@ -714,7 +732,7 @@ export async function writeChapters(p: {
         (cards.length
           ? '下面是通读全文得到的要点清单。重新组织论证顺序，不要照原文顺序压缩，每章用 cards 列出本章要用的要点编号' +
             (promptRounds(docs).length ? '，原文每一轮提问都要有章节使用其要点' : '') +
-            '。结构 {"title":"标题","outline":[{"heading":"章名","focus":"本章目标","doc":1,"line":1,"cards":[1,2]}]}。\n' +
+            '。结构 {"title":"标题","outline":[{"heading":"章名，不带序号","focus":"本章目标","doc":1,"line":1,"cards":[1,2]}]}。\n' +
             cardList(cards)
           : '结构 {"title":"标题","outline":[{"heading":"章名","focus":"本章目标","doc":1,"line":1}]}。\n' +
             documentBrief(docs, 7500)),
@@ -779,6 +797,11 @@ export async function writeChapters(p: {
       plan.chapterWords,
       Math.max(120, Math.ceil((plan.words / n) * 0.75), Math.ceil((plan.words - written) / Math.max(1, n - i))),
     );
+    // 按审核意见修改时带上当前稿件：否则模型看不到要改的句子，还会冲掉前一轮已改好的内容
+    const now = feedback ? draft.sections[i] : undefined;
+    const manuscript = now
+      ? [...now.paragraphs, now.takeaway && '> 结论：' + now.takeaway, now.flow.length > 1 ? '图示：' + now.flow.join(' → ') : ''].filter(Boolean).join('\n\n')
+      : '';
     const allowance = Math.floor(p.remaining() / Math.max(1, n - i));
     const own = draft.cards.filter((card) => c.cards.includes(card.id));
     const notes = own.length
@@ -789,7 +812,10 @@ export async function writeChapters(p: {
     // 原文节选以本章第一张卡片所在位置为中心
     const at = own[0] ? { ...c, doc: own[0].doc, line: own[0].line } : c;
     const sectionWindow = await resolveContextWindow(stages.sections.endpoint, stages.sections.tier);
-    const excerpt = notes + evidence(docs, at, i, n, Math.floor(Math.min(4500, allowance * 0.4) * scale(sectionWindow)));
+    const excerpt = notes + (own.length
+      // 要点常分散在全文各处，各取一段；与审核看到的原文范围一致
+      ? '原文段落\n' + passages(docs, own, Math.floor(Math.min(9000, allowance * 0.4) * scale(sectionWindow)))
+      : evidence(docs, at, i, n, Math.floor(Math.min(4500, allowance * 0.4) * scale(sectionWindow))));
     // 正文合格、只缺图示或有数量问题的版本：修复仍不成功时用它交付，不让整个任务失败
     let imperfect: Body | undefined;
     const writing = ask(
@@ -802,18 +828,18 @@ export async function writeChapters(p: {
         headings +
         '\n前章要点 ' +
         (draft.sections[i - 1]?.takeaway || '无') +
-        (feedback ? '\n审核发现以下问题，重写时逐条改正：' + feedback : '') +
+        (feedback ? '\n审核发现以下问题：' + feedback + '\n在下面的当前稿件上逐条改正，其余内容、小标题和篇幅保持不变，输出完整的本章；正文里不要提到审核或修改。\n当前稿件\n' + manuscript + '\n' : '') +
         '\n只写第 ' +
         (i + 1) +
         ' 章 ' +
         c.heading +
         '，' +
         c.focus +
-        '，约 ' +
-        target +
-        ' 字，不超过 ' +
+        (now ? '，' : '，约 ' + target + ' 字，') +
+        '不超过 ' +
         plan.chapterWords +
-        ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句。不要输出 JSON。' +
+        ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句，不超过 120 字。不要输出 JSON。' +
+        '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”这类写作过程的话，没有依据的内容不写；直接讲观点，不必反复写“原文指出”。' +
         (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。' : '') +
         '\n' +
         excerpt,
@@ -821,6 +847,8 @@ export async function writeChapters(p: {
       Math.min(8192, Math.max(800, Math.min(target * 4 + 1000, Math.floor(allowance * 0.55)))),
       (o) => {
         const b = unquote(body(o), docs);
+        // 当前稿件里已去掉引号的内容，修改后仍要在交付说明里写明
+        if (now?.unquoted?.length) b.unquoted = [...new Set([...now.unquoted, ...(b.unquoted ?? [])])];
         if (b.paragraphs.every((x) => others.some((s) => s.paragraphs.includes(x))))
           throw Error('本章正文重复');
         const prose = b.paragraphs.join('\n\n');
@@ -864,7 +892,8 @@ export async function writeChapters(p: {
       const problems = await optional(ask(
         sectionReviewer,
         '审核第 ' + (i + 1) + ' 章',
-        '返回单个 JSON 对象 {"problems":["问题"]}，没有问题返回空数组。对照原文检查这一章：意思写反、丢了限定词、原文没有的说法、过度推论。\n章节正文\n' +
+        '返回单个 JSON 对象 {"problems":["问题"]}，没有问题返回空数组。对照原文检查这一章：意思写反、丢了限定词、原文没有的说法、过度推论。' +
+          '下面只给了部分原文，段落里没出现不等于原文没有；只报与段落冲突，或明显编造的数字、引语和结论。问题里引用文字用「」，不要用英文双引号。\n章节正文\n' +
           draft.sections[i].paragraphs.join('\n\n') + '\n结论：' + draft.sections[i].takeaway + '\n原文段落\n' +
           (own.length ? passages(docs, own, Math.floor(9000 * sectionScale)) : evidence(docs, draft.outline[i], i, n, Math.floor(6000 * sectionScale))),
         2000,

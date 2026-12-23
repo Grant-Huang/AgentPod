@@ -49,6 +49,9 @@ it('图示行的常见写法都能识别，不足两步时原文保留', () => {
     flow: [],
   });
 });
+it('图示步骤括号里的箭头不拆开', () => {
+  assert.deepEqual(markdownChapter('正文\n图示：现场分歧 → 四层经验（感知→辨析→权衡） → 取舍').flow, ['现场分歧', '四层经验（感知 → 辨析 → 权衡）', '取舍']);
+});
 it('多条图示行：能接上的合并，接不上的保留为不带前缀的正文', () => {
   const parsed = markdownChapter('正文\n图示：甲 → 乙\n图示：乙 → 丙\n图示：丁 → 戊') as { paragraphs: string[]; flow: string[] };
   assert.deepEqual(parsed.flow, ['甲', '乙', '丙']);
