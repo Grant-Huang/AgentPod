@@ -58,7 +58,7 @@ import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest
 import { TaskAbortedError, throwIfAborted } from './exec/abort.ts';
 import { createStreamProgress, describeStreamProgress } from './modelStream.ts';
 import { deliveryPhase, chapterBudget, documentBrief, documentOutput, documentOutputs, FILE_FORMAT, type FileFormat, wantsWebSources, writingPlan } from './exec/documentPlan.ts';
-import { isSvgDesignRequest, wantsInlineFigure } from './exec/router.ts';
+import { isSvgDesignRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
 import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE, WORLD_PROMPT_RE } from './world/planAnswer.ts';
@@ -873,10 +873,9 @@ export function selectToolsForWorkflow(
   if (MEMORY_TOOL_HINT_RE.test(prompt)) {
     toolSet.add('save_memory');
   }
-  // propose_soul_update 只生成「待审批」的提案、永远不直接改宪章，常驻通用问答的代价和风险都低；
-  // 这样用户换一种说法调整身份时，模型也拿得到工具。其他工作流仍按措辞门控。
-  // 例外：要求回答配图时它往往是唯一的工具，实测模型会拿它凑数，提交没人要求的提案，所以不带。
-  if ((workflow === 'general_qa' && !wantsInlineFigure(prompt)) || SOUL_TOOL_HINT_RE.test(prompt)) {
+  // propose_soul_update 也按措辞门控：常驻时它往往是普通问答里唯一的工具，
+  // 实测模型会拿它凑数，提交没人要求的提案。漏掉的说法补到 SOUL_TOOL_HINT_RE。
+  if (SOUL_TOOL_HINT_RE.test(prompt)) {
     toolSet.add('propose_soul_update');
   }
 

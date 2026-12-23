@@ -51,6 +51,14 @@ export const MEMORY_TOOL_HINT_RE = new RegExp(
   'i',
 );
 export const SOUL_TOOL_HINT_RE = new RegExp(
-  `${SOUL_UPDATE_INTENT_RE.source}|${String.raw`soul|灵魂|宪章|协作原则|行为边界|提案.*原则|你的(?:身份|定位|人设|角色设定)`}`,
+  [
+    SOUL_UPDATE_INTENT_RE.source,
+    String.raw`soul|灵魂|宪章|协作原则|行为边界|提案.*原则|你的(?:身份|定位|人设|角色|原则|准则|边界|风格)`,
+    // 对今后的你提要求：「从现在起你是…」「你以后别…」「你今后要先给结论」
+    String.raw`(?:以后|今后|往后|从现在起|从现在开始|从今往后)[，,\s]*(?:请|都)?你(?!们)`,
+    String.raw`你(?:以后|今后|往后|从现在起|从现在开始)`,
+    // 「你来扮演…」；不含“ERP 扮演什么角色”
+    String.raw`你(?:来|要|需要|可以)?(?:扮演|充当)`,
+  ].join('|'),
   'i',
 );
