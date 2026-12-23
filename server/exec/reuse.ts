@@ -1,8 +1,8 @@
 /**
- * 追问合并重做时复用旧任务的产出（两层）：
+ * 追问合并重做时复用旧任务的产出：
  *  1) 任意任务：正文、生成的文件、引用来源、已执行的写操作，整理成一段“上一版产出”交给新任务。
  *  2) 分章长文：把旧断点里的通读要点带过去，旧大纲与已写章节交给新大纲决定哪些原样沿用。
- * 查询结果（搜索 / SQL / 外部世界）没有单独保存，这里不复用。
+ * 查询结果（搜索 / SQL / 外部世界）的复用见 queryReuse.ts。
  */
 import type { TaskRecord, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { getStoredArtifact } from '../artifacts.ts';

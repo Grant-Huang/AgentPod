@@ -1,3 +1,4 @@
+import type { QueryRecord } from './queryReuse.ts';
 import { chapterBudget, estimateWriting, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
@@ -124,16 +125,20 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     // ── 追问合并重做：停掉旧任务（已结束的无操作），收集可复用的产出 ──
     let previous = '';
     let reuse: ChatInput['checkpoint'];
+    let reusedQueries: QueryRecord[] = [];
     for (const id of p.supersedes ?? []) {
       // 只认本会话的任务
       if (taskManager.get(id)?.conversationId !== conversationId) continue;
       taskManager.cancel(id);
       const material = taskManager.reuseMaterial(id);
+      // 搜索来源按任务各自编号，多个旧任务只沿用第一个有搜索的，避免 [n] 串号
+      const numbered = reusedQueries.some((q) => q.kind === 'search');
+      reusedQueries = [...reusedQueries, ...material.queries.filter((q) => !numbered || q.kind !== 'search')];
       previous = [previous, material.previous].filter(Boolean).join('\n\n');
       // 有多个旧任务时取章节断点最多的那个
       if ((material.checkpoint?.draft?.length ?? 0) > (reuse?.draft?.length ?? 0)) reuse = material.checkpoint;
     }
-    if (isolated) { previous = ''; reuse = undefined; }
+    if (isolated) { previous = ''; reuse = undefined; reusedQueries = []; }
 
     // ── 多轮上下文滚动摘要（仅在窗口外溢出消息达到水位时触发一次轻量压缩） ──
     const compacted = await compactConversationHistory({
@@ -369,6 +374,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       tier,
       input,
       reuse,
+      reusedQueries,
       budget:{maxTokens:decision.ceiling},
       approvalReason: needApproval ? risk.reason || '真实世界写操作' : undefined,
     });
