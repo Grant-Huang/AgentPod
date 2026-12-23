@@ -1005,10 +1005,10 @@ describe('#306 W2 设计决定', () => {
   const exclusion = user('去掉 OEE 指标，以后不要再加回来');
   const last = user('把状态卡换成趋势图');
   const params = { endpoint: ENDPOINT, reg: makeRegistry(), spec: spec(), specRevision: 4 };
-  it('W2a 首轮被裁后首次与重试都保留排除，回读后仍有效', async () => {
+  for (const phrase of [exclusion.text, '别放 OEE', 'OEE 这个指标先别放了']) it('W2a 首轮裁剪、重试与回读 ' + phrase, async () => {
     let calls = 0;
     const result = await runDesignTurn({ ...params,
-      messages: [exclusion, answer, user('补'.repeat(3000)), answer, last],
+      messages: [user(phrase), answer, user('补'.repeat(3000)), answer, last],
       invokeModel: async req => {
         const context = req.messages[0].text ?? '';
         if (context.includes('当前规格')) {
@@ -1023,12 +1023,17 @@ describe('#306 W2 设计决定', () => {
     assert.equal(calls, 2);
     assert.ok(result.diagnostics.windowing![0].droppedRounds > 0);
     assert.deepEqual(result.spec.sections, ['趋势图']);
+    assert.equal(result.spec.decisions?.[0].target, "oee");
     assert.match(JSON.stringify(normalizeSpec(JSON.parse(JSON.stringify(result.spec)), WORLDS)), /OEE/);
   });
 
   it('W2 否定说明与真实组件分开判断', async () => {
     const { decisionsForTurn, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
     const d = decisionsForTurn([], [exclusion], 4);
+    const production = decisionsForTurn([], [user('去掉产量指标')], 4);
+    assert.equal(reintroducesExcluded(spec({ metrics: ['日产量达成率'] }), production), false);
+    assert.equal(reintroducesExcluded(spec({ metrics: ['产量卡片'] }), production), true);
+    assert.equal(reintroducesExcluded(spec({ metrics: ['设备OEE趋势图'] }), d), true);
     for (const goal of ['不展示 OEE', '展示产量，不包含 OEE 指标。', '已移除 OEE']) {
       assert.equal(reintroducesExcluded(spec({ goal, metrics: [] }), d), false);
       assert.equal(reintroducesExcluded(spec({ goal, metrics: ['OEE'] }), d), true);
