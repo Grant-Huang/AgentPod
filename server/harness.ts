@@ -58,7 +58,7 @@ import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest
 import { TaskAbortedError, throwIfAborted } from './exec/abort.ts';
 import { createStreamProgress, describeStreamProgress } from './modelStream.ts';
 import { deliveryPhase, chapterBudget, documentBrief, documentOutput, documentOutputs, FILE_FORMAT, wantsWebSources, writingPlan } from './exec/documentPlan.ts';
-import { isSvgDesignRequest } from './exec/router.ts';
+import { isSvgDesignRequest, wantsInlineFigure } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
 import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE, WORLD_PROMPT_RE } from './world/planAnswer.ts';
@@ -708,7 +708,26 @@ export function buildDocumentsPrompt(
     .join('\n\n---\n\n');
 }
 
+/** 各工具的使用时机。只列本次请求真正提供的工具：提到却没提供，模型会照着调用，有的服务商会因此拒绝整次请求。 */
+const TOOL_HINTS: [SkillToolId[], string][] = [
+  [['web_search'], '查新闻先调 `web_search`（检索词写明具体年月）'],
+  [['create_artifact'], '生成 MD/HTML/DOCX/PPTX 或图片文件调 `create_artifact`'],
+  [['install_skill', 'import_skills_sh', 'update_skill'], '技能导入/创建/修改调对应工具'],
+  [['create_dag', 'update_dag'], '创建或修改多阶段工作流调 `create_dag` / `update_dag`'],
+  [['save_memory'], '沉淀长期业务口径或偏好调 `save_memory`'],
+  [['propose_soul_update'], '只有用户要求调整协作原则或边界时才调 `propose_soul_update`'],
+];
+
+function toolRule(tools: SkillToolId[]): string {
+  if (!tools.length) return '这一步没有可用工具：直接作答，不要调用任何工具。';
+  const hints = TOOL_HINTS.filter(([names]) => names.some((n) => tools.includes(n))).map(([, text]) => text);
+  // 不罗列工具名：只剩一个不相关的工具时，写出来等于暗示模型去用它
+  return `只调用本次请求提供的工具，用不上就直接作答。${hints.length ? `${hints.join('；')}。` : ''}`;
+}
+
 function buildHarnessSystemPrompt(params: {
+  /** 本次请求实际提供给模型的工具 */
+  tools: SkillToolId[];
   tables: TableProfile[];
   docs: UploadedDocumentContext[];
   queryText: string;
@@ -722,6 +741,7 @@ function buildHarnessSystemPrompt(params: {
   rollingSummary?: string;
 }): string {
   const {
+    tools,
     tables,
     docs,
     queryText,
@@ -740,7 +760,7 @@ function buildHarnessSystemPrompt(params: {
       ? matchedSkills
           .map((s) => `### Skill: ${s.name}\n${s.instructions}`)
           .join('\n\n')
-      : '通用协同模式：直接准确作答；按需调用工具（联网新闻 web_search / 文件产物 create_artifact）。';
+      : '通用协同模式：直接准确作答。';
 
   const excelSection =
     tables.length > 0
@@ -772,7 +792,7 @@ ${docsSection}${registryHint}
 ## 当前时间
 ${describeToday()}
 ## 输出规范
-1. 查新闻先调 \`web_search\`（检索词写明具体年月）；生成 MD/HTML/DOCX/PPTX 调 \`create_artifact\`；技能导入/创建/修改调对应工具；创建或修改多阶段工作流调 \`create_dag\` / \`update_dag\`；沉淀长期业务口径或偏好调 \`save_memory\`；建议调整协作原则或边界调 \`propose_soul_update\`。
+1. ${toolRule(tools)}
 2. 文档深度解析、外部世界(MES/APS/工单)与运营数据洞察可结合 \`\`\`mermaid、\`\`\`kpi、\`\`\`chart（支持 26 种制造/精益/通用图型：如 \`pareto\` / \`waterfall\` / \`spc_control\` / \`heatmap\` / \`gauge\` / \`yamazumi\` / \`histogram\` / \`dumbbell\` / \`boxplot\` / \`quadrant\` / \`gantt\` / \`treemap\` / \`tornado\` / \`vsm\` / \`andon\` / \`sankey\`）、\`\`\`composite、\`\`\`insight 内嵌块或 \`emit_report_ui\` 增强可读性，所有结论与数字须来自真实工具结果或原文并标注出处。内嵌 mermaid 时：${MERMAID_SYNTAX_BRIEF}${SVG_INLINE_BRIEF}
 3. 调用 \`emit_report_ui\` 时把结论放入 \`insight\` 组件即可，无需再大段重复正文。
 4. 外部系统数据（工单、设备、事件等）只能通过 \`world_list\` / \`world_describe\` / \`world_observe\` / \`world_poll\` / \`world_query\` 读取（均为只读；只读刷新不得推进仿真）：先 \`world_list\` 取世界 ID，需要了解有什么数据、字段含义、缺什么时用 \`world_describe\`（注意 capabilities.binding.time_basis），不得编造对象 ID、字段或游标；事件按 id 去重；来源不可用就如实告知，不要用记忆或猜测代替。引用外部数据时说明来源（工具结果里的 source）；卡片里标为 not_connected 的数据就是没接入，直接告诉用户缺什么，不要拿别的数据替代；不同世界的记录只有「标识符类型相同且值完全相等」才算同一个业务实体，不得按名称相近来关联；null 表示缺证据，不等于 0。\`world_query\` 用于卡片里 kind 为 query 的命名查询：参数按卡片声明传入，带 from_operation 的是「引用型参数」，值必须原样取自那个操作的返回，不得编造，也不得把用户给的工单号当引用；有 time_context 时分列业务截止（business_as_of）、采集时间（captured_at）、本机接收（received_at）和站点投影（site_time），只有证据完整的业务水位适用于业务新鲜度；仅有 as_of 时写「来源时间，口径未声明」，不得用墙钟年龄判断仿真业务过期，快照不得说成实时；按 scope 说明公开范围、时间窗和执行方式，未公开值不推断；未验证限制、缺失、截断或分页须披露，局部证据不得说成全厂。问「今天/上一班/最近 24 小时」时：新闻等现实问题用上方「当前时间」；世界问题以工具结果里的 relative_window 为准，站点日期取来源投影，缺锚只答分钟，当前班次和上一班以 relative_window 为准，unavailable 时说明原因，不得按浏览器时区推算，最近 24 小时按 1440 分钟，不得用服务端日期冒充仿真日。同一次分析读到两个世界后，以工具结果里的 reconcile 为准：status 不是 comparable 就说明不可精确对账，不得推断一致或超期。回包顶层或 data 里带 time_base，或卡片字段的 meaning / unit 写明了时间基（例如「按运行虚拟分钟计」「墙钟」「UTC」）时，回答在引用这些数字的地方必须原样写出这个时间基：不要把虚拟分钟换算成日期或时刻，不要用本机或浏览器时区规则重算来源给出的站点时刻，换算不了就如实给出原值和单位，用户追问实际日期时说明数据只有运行内的时间、没有日历日期，不得编造；maturity 不是 verified 的查询要说明数据未经验证；错误码 NOT_VISIBLE 表示「不存在或无权查看」（服务端刻意不区分），不要猜是哪种、不要换着编号反复试，也不要当成数据缺口。
@@ -854,7 +874,8 @@ export function selectToolsForWorkflow(
   }
   // propose_soul_update 只生成「待审批」的提案、永远不直接改宪章，常驻通用问答的代价和风险都低；
   // 这样用户换一种说法调整身份时，模型也拿得到工具。其他工作流仍按措辞门控。
-  if (workflow === 'general_qa' || SOUL_TOOL_HINT_RE.test(prompt)) {
+  // 例外：要求回答配图时它往往是唯一的工具，实测模型会拿它凑数，提交没人要求的提案，所以不带。
+  if ((workflow === 'general_qa' && !wantsInlineFigure(prompt)) || SOUL_TOOL_HINT_RE.test(prompt)) {
     toolSet.add('propose_soul_update');
   }
 
@@ -1659,6 +1680,7 @@ export async function runHarnessSession(params: {
     });
 
     const systemInstruction = buildHarnessSystemPrompt({
+      tools: stepTools,
       tables,
       docs: pptxRequest?.docs ?? (phase === 'finish' ? [] : docs),
       queryText: prompt,
@@ -2796,6 +2818,7 @@ export async function runHarnessSession(params: {
           endpoint: activeEndpoint,
           tier: activeTier,
           systemInstruction: buildHarnessSystemPrompt({
+            tools: [],
             tables,
             docs,
             queryText: prompt,
