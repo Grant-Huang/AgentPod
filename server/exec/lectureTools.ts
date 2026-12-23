@@ -1,10 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { layoutDiagram, type DiagramSpec } from '../../src/shared/diagramLayout.ts';
-import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
+import { FIGURE_NAMES, type FigureSpec } from '../../src/shared/figureLayout.ts';
 import { DIAGRAM_SCHEMA, normalizeSchemaForOpenAi } from '../gateway.ts';
 import { checkPageScripts } from '../pageScriptCheck.ts';
-import { parseChapterFigure } from './chapterFigure.ts';
+import { figureSvg, parseChapterFigure } from './chapterFigure.ts';
 import { htmlToText } from './sourceFidelity.ts';
 
 /**
@@ -17,10 +16,27 @@ const MAX_FILE_BYTES = 512_000;
 const MAX_RENDERED_BYTES = 4_000_000;
 /** 窄屏下保持文字可读，改为横向滚动；打印时缩到页宽 */
 const FIGURE_CSS =
-  '<style>.auto-diagram{margin:1.5em 0;overflow-x:auto}.auto-diagram svg{min-width:680px;margin:auto}' +
-  '@media print{.auto-diagram svg{min-width:0}}</style>';
+  '<style>.auto-diagram{margin:1.5em 0;overflow-x:auto}.auto-diagram svg{margin:auto}' +
+  '@media print{.auto-diagram svg{min-width:0!important}}</style>';
 
-const packFigure = (spec: DiagramSpec) =>
+/** 各图型共用一个参数对象，按 type 填对应字段；具体要求由 parseFigureSpec 校验 */
+const items = (properties: Record<string, unknown>) => ({ type: 'array', items: { type: 'object', properties } });
+const TEXT = { type: 'string' };
+const TEXTS = { type: 'array', items: TEXT };
+const FIGURE_SCHEMA = {
+  type: 'object',
+  description: 'Auto-laid-out figure. Pick type by content structure and fill only the fields of that type; never coordinates.',
+  properties: {
+    type: { type: 'string', enum: Object.keys(FIGURE_NAMES) },
+    ...DIAGRAM_SCHEMA.properties,
+    stages: items({ title: TEXT, time: TEXT, points: TEXTS, gate: TEXT }),
+    columns: TEXTS, rows: items({ title: TEXT, cells: TEXTS }), highlight: TEXT,
+    checks: items({ title: TEXT, detail: TEXT, fail: TEXT }), result: TEXT,
+    steps: items({ title: TEXT, detail: TEXT }), center: TEXT,
+  },
+  required: ['title'],
+};
+const packFigure = (spec: FigureSpec) =>
   '<pre class="auto-diagram">' + JSON.stringify(spec).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</pre>';
 const unpackFigure = (raw: string) =>
   JSON.parse(raw.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
@@ -136,7 +152,7 @@ export function lectureTools(root: string, visual: boolean) {
         try {
           const spec = parseChapterFigure(unpackFigure(raw), page);
           if (!spec) throw Error('空图');
-          return '<figure class="auto-diagram">' + sanitizeSvg(layoutDiagram(spec), { idPrefix: 'fig' + ++n + '-' }).svg + '</figure>';
+          return '<figure class="auto-diagram">' + figureSvg(spec, 'fig' + ++n + '-') + '</figure>';
         } catch {
           dropped++;
           return '';
@@ -160,10 +176,10 @@ export function lectureTools(root: string, visual: boolean) {
     name: 'figure_append',
     label: 'figure_append',
     description:
-      '给 HTML 讲稿加一张关系图：只给分区、节点和关系，不写坐标，交付时自动排版。填 heading（页面里已有的章节标题）放到那一章末尾；不填则接在尚未写完的文件末尾。',
+      '给 HTML 讲稿加一张图：按内容选图型（type），只填内容，不写坐标，交付时自动排版。填 heading（页面里已有的章节标题）放到那一章末尾；不填则接在尚未写完的文件末尾。',
     parameters: normalizeSchemaForOpenAi({
       type: 'object',
-      properties: { path: { type: 'string' }, heading: { type: 'string' }, diagram: DIAGRAM_SCHEMA },
+      properties: { path: { type: 'string' }, heading: { type: 'string' }, diagram: FIGURE_SCHEMA },
       required: ['path', 'diagram'],
     }),
     async execute(_: string, args: { path: string; heading?: string; diagram: unknown }) {
@@ -172,7 +188,7 @@ export function lectureTools(root: string, visual: boolean) {
         const spec = parseChapterFigure(args.diagram, htmlToText(withoutFigures(html)));
         if (!spec) throw Error('缺少图的内容');
         // 先完整排一次版，有问题当场退回给模型改
-        sanitizeSvg(layoutDiagram(spec));
+        figureSvg(spec, '');
         return placeFigure(html, packFigure(spec), args.heading);
       });
       return { content: [{ type: 'text', text: '已加入关系图，交付时自动排版' }], details: {} };

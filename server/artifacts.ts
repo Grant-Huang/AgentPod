@@ -15,7 +15,7 @@ import {
 } from 'docx';
 import { buildEditorialDeck, type EditorialSlideInput } from './editorialDeck.ts';
 import { parsePptxInput, type PptxRequest } from './pptxRequest.ts';
-import { diagramToSvg } from '../src/shared/diagramLayout.ts';
+import { figureToSvg } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../src/shared/svgSanitize.ts';
 import { checkMarkdownSvgs, inlineSvgsIntoHtml, sanitizeDataUriSvgs, type InlineSvgInput } from './svgSanitize.ts';
 import type { GeneratedArtifact } from '../src/shared/types.ts';
@@ -278,7 +278,7 @@ export async function createArtifactFile(params: {
   } else if (params.format === 'svg') {
     // 不是“检查一下”：解析后按白名单重建再序列化，产物里只可能有白名单内的元素和属性。
     // 不合格抛 SvgRejectedError，原因由调用方原样退给模型让它改了重试。
-    const cleaned = await traceStage('artifact.svg.validate', () => sanitizeSvg(params.diagram ? diagramToSvg(params.diagram) : content), { inputChars: content.length });
+    const cleaned = await traceStage('artifact.svg.validate', () => sanitizeSvg(params.diagram ? figureToSvg(params.diagram) : content), { inputChars: content.length });
     finalFileName = `${baseName}.svg`;
     mimeType = 'image/svg+xml; charset=utf-8';
     previewContent = cleaned.svg;

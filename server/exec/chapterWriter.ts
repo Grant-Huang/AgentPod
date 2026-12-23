@@ -14,7 +14,7 @@ import {
 import { applyCuts, applySeams, numberHints, seams, termHints } from './polish.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
-import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigure, type ChapterFigure } from './chapterFigure.ts';
+import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigure, repeatedFigure, type ChapterFigure, type DrawnFigure } from './chapterFigure.ts';
 import {
   MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
   promptRounds, readBlocks, READ_BLOCK_CHARS, unquoteUnverified,
@@ -33,7 +33,7 @@ type Chapter = ChapterContract & { heading: string; focus: string; doc: number; 
 type Card = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string };
 /**
  * unquoted：原文里找不到、已去掉引号改为转述的内容。
- * figure：本章关系图；null 表示已试过但不画，缺省表示还没画。没有图时用 flow 的步骤图示
+ * figure：本章的图；null 表示已试过但不画，缺省表示还没画。没有图时用 flow 的步骤图示
  */
 type Body = { paragraphs: string[]; flow: string[]; takeaway: string; unquoted?: string[]; figure?: ChapterFigure };
 /** 追问合并重做时的上一版：大纲、已写完的章节、其中已审核过的章节下标 */
@@ -493,7 +493,7 @@ export function renderChapters(d: Draft, plan: Plan) {
   return (
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
     title +
-    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,.flow{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.diagram{width:min(1160px,94vw);margin:1.5em 0 1.5em 50%;transform:translateX(-50%);overflow-x:auto}.diagram svg{min-width:680px;margin:auto}.flow li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}.flow li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}pre{background:#eef4f3;padding:1em;overflow-x:auto;font-size:.8em;line-height:1.5}@media print{.diagram{width:100%;margin:1em 0;transform:none}.diagram svg{min-width:0}section{break-before:page}section a{display:none}}</style><body id="top"><h1>' +
+    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,.flow{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.diagram{width:min(1160px,94vw);margin:1.5em 0 1.5em 50%;transform:translateX(-50%);overflow-x:auto}.diagram svg{margin:auto}.flow li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}.flow li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}pre{background:#eef4f3;padding:1em;overflow-x:auto;font-size:.8em;line-height:1.5}@media print{.diagram{width:100%;margin:1em 0;transform:none}.diagram svg{min-width:0!important}section{break-before:page}section a{display:none}}</style><body id="top"><h1>' +
     title +
     '</h1><nav>' +
     nav +
@@ -1257,20 +1257,30 @@ export async function writeChapters(p: {
       const chapter = section.paragraphs.join('\n\n') + (section.takeaway ? '\n结论：' + section.takeaway : '');
       let error = '';
       let figure: ChapterFigure | undefined;
+      // 合格但图型连续重复的图：请模型重选一次，重选不成仍用它
+      let spare: ChapterFigure | undefined;
+      const drawn = draft.sections.slice(0, i).flatMap((s, k): DrawnFigure[] => (s.figure ? [{ chapter: k + 1, spec: s.figure }] : []));
       for (let attempt = 0; attempt < 2 && figure === undefined; attempt++) {
         // 剩余额度不够时直接用步骤图示，不为画图耗尽预算
         if (p.remaining() < tokensOf(chapter.length) + FIGURE_TOKENS + 1500) break;
         figure = await optional(ask(
           stages.sections,
-          '绘制第 ' + (i + 1) + ' 章图示' + (attempt ? '（修复）' : ''),
-          figureRequest(i + 1, draft.outline[i].heading, chapter, section.flow, error),
+          '绘制第 ' + (i + 1) + ' 章图示' + (attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
+          figureRequest(i + 1, draft.outline[i].heading, chapter, section.flow, drawn, error),
           FIGURE_TOKENS,
           (o): ChapterFigure | undefined => parseChapterFigure(o, chapter),
           (reason) => { error = reason; return undefined; },
         ), undefined);
+        const repeated = figure && attempt === 0 ? repeatedFigure(figure, drawn) : '';
+        if (repeated) {
+          spare = figure;
+          figure = undefined;
+          error = repeated;
+        }
         // 没有校验意见说明是调用本身失败，重试同样的请求没有意义
         if (figure === undefined && !error) break;
       }
+      if (spare && !figure) figure = spare;
       // 连续几章都不成，多半是模型不擅长，后面的章节不再白花 Token
       broken = figure === undefined ? broken + 1 : 0;
       if (figure !== undefined) section.figure = figure;

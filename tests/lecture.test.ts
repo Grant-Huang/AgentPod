@@ -82,7 +82,7 @@ async function runChapters(
     req.on('end', () => {
       const request = JSON.parse(raw);
       // 图示请求单独应答，不占用正文的预置回复；缺省让模型回答“不画”
-      const drawing = JSON.stringify(request.messages).includes('画一张关系图');
+      const drawing = JSON.stringify(request.messages).includes('画一张图，只返回');
       (drawing ? drawings : requests).push(request);
       const reply = drawing ? { content: figures[drawings.length - 1] ?? '{"skip":true}', finish: 'stop' } : replies[requests.length - 1];
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -160,6 +160,24 @@ it('关系图不合格时带原因修复一次；仍不合格退回步骤图示�
   assert.equal(skipped.drawings.length, 2);
   assert.ok(skipped.html.includes('<li>甲一</li>'));
   assert.doesNotMatch(skipped.text, /步骤图示/);
+});
+it('连续第三章同一种图型：请模型重选一次；换了就用新图，坚持不换则沿用原图，不算失败', async () => {
+  const replies = [
+    { content: JSON.stringify({ title: '测试', outline: [{ heading: '甲' }, { heading: '乙' }, { heading: '丙' }] }) },
+    ...['甲', '乙', '丙'].map((x) => ({ content: x + '章正文\n\n图示：' + x + '一 → ' + x + '二' })),
+  ];
+  const size = { words: 3000, minChapters: 3, maxChapters: 3 };
+  const checks = JSON.stringify({ type: 'checks', title: '丙章过关', checks: [{ title: '查来源', fail: '退回' }, { title: '查数字', fail: '复核' }], result: '入库' });
+  const three = [figure('甲图'), figure('乙图'), figure('丙图')];
+  const changed = await runChapters(replies, size, [...three, checks]);
+  assert.equal(changed.drawings.length, 4);
+  assert.match(JSON.stringify(changed.drawings[3].messages), /连续三张都是关系图/);
+  assert.ok(changed.html.includes('丙章过关') && !changed.html.includes('丙图'));
+  for (const last of ['{"skip":true}', '不是 JSON']) {
+    const kept = await runChapters(replies, size, [...three, last]);
+    assert.ok(kept.html.includes('丙图'));
+    assert.doesNotMatch(kept.text, /步骤图示/);
+  }
 });
 it('Markdown 成品内嵌 diagram 代码块；Word 不请求关系图；断点里画好的图不重画', async () => {
   let saved = '';

@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react';
-import { diagramToSvg } from '../shared/diagramLayout';
+import { figureToSvg } from '../shared/figureLayout';
 import { sanitizeSvg, SvgRejectedError, type SvgSanitizeResult } from '../shared/svgSanitize';
 import { svgDataUrl } from './svgDataUrl';
 
@@ -25,7 +25,7 @@ export function SvgBlock({ code, lang = 'svg', isStreaming = false }: { code: st
   const { figure, error } = useMemo((): { figure?: SvgSanitizeResult; error?: string } => {
     if (pending) return {};
     try {
-      return { figure: sanitizeSvg(lang === 'diagram' ? diagramToSvg(code) : code) };
+      return { figure: sanitizeSvg(lang === 'diagram' ? figureToSvg(code) : code) };
     } catch (err) {
       return { error: err instanceof SvgRejectedError ? err.errors[0] ?? err.message : '无法解析' };
     }
