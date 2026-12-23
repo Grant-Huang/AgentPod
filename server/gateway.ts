@@ -630,7 +630,7 @@ export const RUN_SQL_DECLARATION: FunctionDeclaration = {
 export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
   name: 'emit_report_ui',
   description:
-    'Emit inline A2UI charts/tables/metrics/insights/composite and 2 follow-up suggestions. Pass chart rows via dataJson JSON string.',
+    'Emit inline A2UI charts/tables/metrics/insights/composite and 2 follow-up suggestions. Pass chart rows via dataJson JSON string. When data and a process/stages/checks need to be read together, add one figure child to a composite.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -761,7 +761,11 @@ export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
             tone: { type: Type.STRING },
             linkField: { type: Type.STRING },
             linked: { type: Type.BOOLEAN },
-            childrenJson: { type: Type.STRING },
+            childrenJson: {
+              type: Type.STRING,
+              description:
+                'composite only: JSON array of child components. Besides the kinds above, a child may be {"kind":"figure","figure":{"type":"relation|timeline|compare|checks|cycle",...}} using the same JSON as a ```diagram block. A figure must sit beside data components; for a figure alone write a ```diagram block in the answer instead.',
+            },
           },
           required: ['id', 'kind'],
         },

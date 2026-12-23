@@ -12,7 +12,7 @@
  * 新图型以中性灰为底，颜色只表示含义：蓝＝主线或重点，琥珀＝条件，红＝不通过，绿＝通过。
  * 前后端共用，不能引用 Node 内置模块。输出仍要经过 svgSanitize.ts。
  */
-import { FONT, layoutDiagram, obj, parseDiagramSpec, str, textWidth, wrap, type DiagramSpec } from './diagramLayout.ts';
+import { clip, FONT, layoutDiagram, obj, parseDiagramSpec, str, textWidth, wrap, type DiagramSpec } from './diagramLayout.ts';
 import { SvgRejectedError } from './svgSanitize.ts';
 
 interface Heading { title: string; subtitle: string }
@@ -51,8 +51,8 @@ export function figureTexts(spec: FigureSpec): string[] {
 /** 说明类文字的硬上限。会自动换行，放得比提示里的建议长度宽：聊天里没有重试机会，略长不该整张画不出来 */
 const PROSE = 60;
 
-/** 归一化并校验；所有问题一次列全，让模型一轮改完。接受对象或 JSON 字符串 */
-export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
+/** 归一化并校验；所有问题一次列全，让模型一轮改完。接受对象或 JSON 字符串；trim 见 parseDiagramSpec */
+export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureSpec {
   let data: unknown = raw;
   if (typeof raw === 'string') {
     try { data = JSON.parse(raw); } catch { throw reject([`${label}diagram 不是合法的 JSON`]); }
@@ -60,12 +60,12 @@ export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
   const root = obj(data);
   // 模型偶尔漏写 type：各图型的主字段互不相同，可以据此判断
   const type = str(root.type) || (Object.keys(MAIN_FIELD) as FigureType[]).find((t) => Array.isArray(root[MAIN_FIELD[t]])) || 'relation';
-  if (type === 'relation') return parseDiagramSpec(data, label);
+  if (type === 'relation') return parseDiagramSpec(data, label, trim);
 
   const errors: string[] = [];
   /** 取一段文字并检查字数；required 时不能为空 */
   const take = (v: unknown, max: number, where: string, required = false): string => {
-    const text = str(v);
+    const text = trim ? clip(str(v), max) : str(v);
     if (required && !text) errors.push(`${where}不能为空`);
     if (Array.from(text).length > max) errors.push(`${where}「${text.slice(0, 12)}…」超过 ${max} 个字，请缩短`);
     return text;
@@ -95,7 +95,7 @@ export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
     };
   } else if (type === 'compare') {
     const columns = list(root.columns, 2, 4, 'columns（比较对象）').map((c, i) => take(c, 16, `第 ${i + 1} 列的名称`, true));
-    const highlight = str(root.highlight);
+    const highlight = trim ? clip(str(root.highlight), 16) : str(root.highlight);
     // 重点列按列名指定，不用序号，避免从 0 还是从 1 数的歧义
     if (highlight && !columns.includes(highlight)) errors.push(`highlight「${highlight.slice(0, 16)}」不是 columns 里的名称`);
     spec = {
@@ -367,6 +367,6 @@ export function layoutFigure(spec: FigureSpec): string {
 }
 
 /** 从模型给的 JSON 直接得到 SVG 源码；不合格抛 SvgRejectedError */
-export function figureToSvg(raw: unknown, label = ''): string {
-  return layoutFigure(parseFigureSpec(raw, label));
+export function figureToSvg(raw: unknown, label = '', trim = false): string {
+  return layoutFigure(parseFigureSpec(raw, label, trim));
 }

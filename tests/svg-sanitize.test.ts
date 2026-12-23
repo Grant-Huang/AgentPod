@@ -10,7 +10,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
-import { fastRoute, isSvgDesignRequest } from '../server/exec/router.ts';
+import { fastRoute, isSvgDesignRequest, wantsInlineFigure } from '../server/exec/router.ts';
 import { shouldBypassSmallModelRouter } from '../server/harness.ts';
 import { listAllSkills } from '../server/skills.ts';
 import { CONCEPT_FIGURE_RULES } from '../server/svgRules.ts';
@@ -225,6 +225,13 @@ describe('路由：信息图 / 流程图走 SVG 技能', () => {
     for (const p of ['用 mermaid 画一个流程图', '什么是流程图', '流程图和甘特图有什么区别', '帮我总结一下会议纪要']) {
       assert.equal(isSvgDesignRequest(p), false, p);
     }
+  });
+
+  it('要求回答配图：规则直接升到 Native；说了不要图、只是谈到图的不算', () => {
+    for (const p of ['配图解释 PDCA 为什么能持续改进。', '解释一下看板拉动，配一张图', '画图说明三班倒怎么交接', '图解五个为什么', '用图说明牛鞭效应'])
+      assert.equal(fastRoute({ prompt: p, tables: [], docs: [] })?.target, 'native', p);
+    for (const p of ['解释 PDCA，不用配图', '什么是流程图', '解释 PDCA 为什么能持续改进'])
+      assert.equal(wantsInlineFigure(p), false, p);
   });
 
   it('fastRoute：直接升到 Native（Direct 没有工具面，只会把源码贴进对话）', () => {

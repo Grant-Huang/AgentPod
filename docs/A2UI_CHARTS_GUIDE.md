@@ -254,4 +254,9 @@
    - `vsm`、`sankey`、`gantt`、`heatmap`（含 `energy_flow` / `state_timeline` / `correlation_matrix`）宽度需求较高，优先使用 `"layout": "full"`；
    - `pareto`、`waterfall`、`spc_control`、`yamazumi`、`histogram`、`dumbbell`、`boxplot`、`quadrant`、`treemap`、`tornado`、`andon`（含 `production_attainment` / `resource_load`）可按需使用 `"full"` 或 `"half"`（6+6）/ `"wide"+"narrow"`（7+5）；
    - `insight` 必须设为 `"layout": "full"` 跨整行；多图共享核心维度时开启 `"linked": true`。
+7. **图示组件 `figure`**：同时要讲数据和机制（流程、阶段、排查步骤）时，在 `composite` 的 `childrenJson` 里放 `{"kind":"figure","figure":{…}}`，`figure` 与 ` ```diagram ` 代码块是同一份 JSON，由 `src/shared/figureLayout.ts` 排版。
+   - 必须和图表、表格、指标或洞察搭配；只有图示的看板会被退回，并提示改写 ` ```diagram `。
+   - 固定占整行，标注“示意图：由模型归纳，不是测量数据”，不参与联动筛选。
+   - 文字超长时截断；内容无效时换成一张说明原因的提示卡，不影响其他组件。
+   - 不进入工作桌面：收集组合面板时会去掉其中的图示。
 

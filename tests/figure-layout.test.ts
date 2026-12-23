@@ -131,3 +131,13 @@ describe('多图型排版', () => {
     assert.throws(() => parse([{ after: 1, diagram: {} }], true), /第 1 张图/);
   });
 });
+
+it('聊天显示：文字超长时截断并照常画出；默认仍报错，让模型缩短', () => {
+  const words = '说明'.repeat(60);
+  const checks = { type: 'checks', title: '检查', checks: [{ title: '一', detail: words, fail: '退回' }, { title: '二', detail: '', fail: '停线' }], result: '放行' };
+  const relation = { type: 'relation', title: '关系', zones: [{ id: 'z', title: '区', nodes: [{ id: 'a', title: '甲', detail: words }, { id: 'b', title: '乙' }] }], edges: [{ from: 'a', to: 'b' }] };
+  for (const spec of [checks, relation]) {
+    assert.throws(() => figureToSvg(spec), /请缩短/);
+    assert.match(figureToSvg(spec, '', true), /…/);
+  }
+});
