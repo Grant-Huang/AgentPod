@@ -1116,6 +1116,8 @@ export interface ChatTraceItem {
 }
 
 export interface ChatAttachmentChip {
+  /** 工作簿或文档 ID，用来判断会话附件是否已随消息发出过 */
+  id: string;
   name: string;
   kind: 'excel' | 'document';
   detail?: string;
@@ -1131,8 +1133,8 @@ export interface ChatMessage {
   stopped?: boolean;
   /** 追问合并重做时实际发给服务端的提问（原问题 + 追问）；界面仍显示 content */
   mergedPrompt?: string;
-  /** 本条回复是对任务中途补充要求的响应；内容为补充原文，界面据此显示“已收到补充要求” */
-  followUp?: string;
+  /** 本条回复接着处理任务中途的补充要求，开头先用一句话回应 */
+  followUp?: boolean;
   /** 因用户补充要求而停止，由后面一条回复接替（区别于用户主动终止） */
   superseded?: boolean;
   attachments?: ChatAttachmentChip[];

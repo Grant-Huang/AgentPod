@@ -8,12 +8,6 @@ import type { ChatMessage } from './types.ts';
 /** 合并提问里追问部分的开头；服务端据此区分原问题和追问 */
 export const FOLLOW_UP_MARK = '补充要求（与前面冲突时以此为准）：';
 
-/** 取出合并提问里最近一次追问的原文；不是合并提问时返回 undefined */
-export function latestFollowUp(prompt: string): string | undefined {
-  const at = prompt.lastIndexOf(FOLLOW_UP_MARK);
-  return at < 0 ? undefined : prompt.slice(at + FOLLOW_UP_MARK.length).trim();
-}
-
 /** 这一轮回复是否还在进行（前台判定中，或后台任务排队 / 执行中） */
 export function isTurnRunning(m: ChatMessage): boolean {
   return Boolean(m.role === 'assistant' && m.isStreaming && (!m.taskState || m.taskState === 'queued' || m.taskState === 'running'));

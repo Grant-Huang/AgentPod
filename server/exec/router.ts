@@ -1,6 +1,6 @@
 import { instructions, decode, tiers, missingQuestion, type Classification } from './decision.ts';
 import { documentOutput, estimateWriting, writingPlan } from './documentPlan.ts';
-import { latestFollowUp } from '../../src/shared/followUpMerge.ts';
+import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
 /**
  * Direct-first 路由：两段式。
@@ -263,13 +263,9 @@ export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApprov
   else if (/风险|隐患|可行性/.test(prompt)) action = '梳理关键假设和风险，按影响列出应对建议';
   else if (docs.length) action = '提取相关段落，整理结论和依据';
   else if (isSvgDesignRequest(prompt)) action = '梳理图示结构并生成 SVG 文件';
-  else {
-    // 追问合并后的提问以原问题开头，直接截断只会重复原问题；这里改为引用补充的内容
-    const followUp = latestFollowUp(prompt)?.replace(/\s+/g, ' ');
-    action = followUp
-      ? '按补充要求「' + (followUp.length > 28 ? followUp.slice(0, 28) + '…' : followUp) + '」重新处理'
-      : '处理「' + shortPrompt + '」';
-  }
+  // 追问合并后的提问以原问题开头，截断引用只会重复原问题
+  else if (prompt.includes(FOLLOW_UP_MARK)) action = '结合你的补充重新处理';
+  else action = '处理「' + shortPrompt + '」';
   const estimate = plan ? '。' + estimateWriting(plan, docs.reduce((n, d) => n + (d.fullText?.length ?? 0), 0)) : '';
   return '我会' + source + action + estimate + '。（后台执行中，你可以继续提问）';
 }

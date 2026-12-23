@@ -321,6 +321,11 @@ export function getDocumentContexts(docIds: string[]): UploadedDocumentContext[]
   return list;
 }
 
+/** 找出内容已不在服务端内存里的附件（服务重启或超出保留份数），调用方据此要求重新上传 */
+export function missingDocumentIds(docIds: string[]): string[] {
+  return docIds.filter((id) => !documentStore.has(id));
+}
+
 export function getDocumentSummary(docId: string): UploadedDocumentSummary | null {
   const doc = documentStore.get(docId);
   if (!doc) return null;
