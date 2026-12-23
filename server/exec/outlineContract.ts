@@ -70,7 +70,9 @@ export function contractProblems(d: Outline): string[] {
   const owners = new Map<number, number[]>();
   d.outline.forEach((c, i) => c.cards.forEach((id) => owners.set(id, [...(owners.get(id) ?? []), i + 1])));
   const repeated = [...owners].filter(([id, chapters]) => chapters.length > 1 && !d.shared?.includes(id));
+  const loose = (d.hooks ?? []).filter((h) => h.close > d.outline.length);
   return [
+    loose.length ? '前后呼应指向了不存在的章节：' + loose.map((h) => h.text).join('、') : '',
     noClaim.length ? '第 ' + noClaim.join('、') + ' 章缺少结论句 claim' : '',
     noLink.length ? '第 ' + noLink.join('、') + ' 章没有写明为什么接在上一章之后（because）' : '',
     repeated.length ? '这些要点分给了多章，每条只能归一章：' + repeated.slice(0, 8).map(([id, c]) => '[' + id + '] 在第 ' + c.join('、') + ' 章').join('；') : '',
