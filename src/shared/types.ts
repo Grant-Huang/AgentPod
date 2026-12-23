@@ -245,7 +245,11 @@ export interface UploadedDocumentContext {
   /** 联网取得的素材才有；此时 uploadedAt 为获取时间 */
   web?: { url: string; domain?: string; publishedDate?: string };
   /** 从工作簿、业务系统或知识库取得的素材才有；about 是文末来源列表里的出处说明 */
-  data?: { kind: 'sql' | 'world' | 'knowledge'; about: string };
+  data?: {
+    kind: 'sql' | 'world' | 'knowledge'; about: string;
+    /** 原始行列，只用于导出 Excel；cut 说明没有给全的原因 */
+    tables?: { name: string; columns: string[]; rows: (string | number | null)[][]; cut?: string }[];
+  };
 }
 
 export interface UploadedDocumentSummary {
@@ -698,13 +702,15 @@ export interface GeneratedArtifact {
   traceId?: string;
   artifactId: string;
   /** file = Pi/沙箱产出的任意文件，仅提供下载（不做 HTML 渲染）*/
-  format: 'markdown' | 'html' | 'svg' | 'docx' | 'pptx' | 'file';
+  format: 'markdown' | 'html' | 'svg' | 'docx' | 'pptx' | 'xlsx' | 'file';
   title: string;
   fileName: string;
   sizeBytes: number;
   previewContent?: string;
   downloadUrl: string;
   createdAt: string;
+  /** 同一份定稿的其他格式：不抢占右侧已打开的主文件 */
+  companion?: true;
   /** 仅 svg：净化时发现的布局 / 属性问题（不拒绝，随工具结果回给模型） */
   warnings?: string[];
 }

@@ -3,10 +3,11 @@ import { diagnostic, modelObject } from './modelOutput.ts';
 import { nativeRuntime, resolveThinking } from '../thinking.ts';
 import { resolveContextWindow } from '../modelContext.ts';
 import { parseStoryline, recallAnalysis, rememberAnalysis, requestedStoryline, storylineText, type Storyline } from './storyline.ts';
-import { createArtifactFile } from '../artifacts.ts';
+import { createArtifactFile, registerWorkbook } from '../artifacts.ts';
 import { invokeGatewayModel } from '../gateway.ts';
 import { sharedMemo, sharedPending, stableKey } from '../sharedResults.ts';
-import { documentBrief, type writingPlan } from './documentPlan.ts';
+import { documentBrief, FORMAT_NAME, type FileFormat, type writingPlan } from './documentPlan.ts';
+import { buildSlides, buildWorkbook, citedDocs, parseSlidePages, SLIDE_TOKENS, slideRequest, type SlidePage } from './outputs.ts';
 import {
   assignOnce, chainText, chapterContractText, CONTRACT_REQUEST, contractProblems, fitWords, lengthNote, pieceCounts, pieceFloor, lengthRequest,
   parseChapterContract, parseContract, parseReverse, STRUCTURE_RULES, type ChapterContract, type OutlineContract,
@@ -23,7 +24,7 @@ import {
   CITATION_RULES, DATA_RULES, citationIndex, docLabel, hasCitation, needsCitations, normalizeCitations, referencesHtml, referencesMarkdown, stripCitations,
 } from './citations.ts';
 import type {
-  GatewaySettings, ModelEndpointConfig,
+  GatewaySettings, GeneratedArtifact, ModelEndpointConfig,
   StreamEvent,
   TokenUsage,
   UploadedDocumentContext,
@@ -36,9 +37,10 @@ type Chapter = ChapterContract & { heading: string; focus: string; doc: number; 
 type Card = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string };
 /**
  * unquoted：原文里找不到、已去掉引号改为转述的内容。
+ * slides：由定稿压缩出的演示页；缺省时用正文原句。
  * figures：本章的图及位置；空数组表示已试过但不画，缺省表示还没画。没有图时用 flow 的步骤图示
  */
-type Body = { paragraphs: string[]; flow: string[]; takeaway: string; unquoted?: string[]; figures?: PlacedFigure[] };
+type Body = { paragraphs: string[]; flow: string[]; takeaway: string; unquoted?: string[]; figures?: PlacedFigure[]; slides?: SlidePage[] };
 /** 追问合并重做时的上一版：大纲、已写完的章节、其中已审核过的章节下标 */
 type Previous = { outline: Chapter[]; sections: Body[]; reviewed?: number[] };
 type Draft = OutlineContract & { title: string; outline: Chapter[]; sections: Body[]; cards: Card[] };
@@ -269,6 +271,7 @@ function body(data: any): Body {
     paragraphs, flow: strings(data.flow, 60).slice(0, 12), takeaway: text(data.takeaway, 800), unquoted: strings(data.unquoted, 300),
     // 只有断点里才有：画好时已校验过
     ...(Array.isArray(data.figures) ? { figures: data.figures as PlacedFigure[] } : {}),
+    ...(data.slides ? { slides: data.slides as SlidePage[] } : {}),
   };
 }
 /** 假引文由代码直接去掉引号，不为此让模型重写整章 */
@@ -495,12 +498,13 @@ export function renderBlock(block: string) {
   flush();
   return out.join('');
 }
-export function renderChapters(d: Draft, plan: Plan, docs: UploadedDocumentContext[] = []) {
+/** html、Markdown、Word 共用的正文；format 之外的内容完全相同 */
+export function renderChapters(d: Draft, format: FileFormat, docs: UploadedDocumentContext[] = []) {
   const cites = citationIndex(docs);
   const mark = (s: string) => cites.renumber(s, (k) => '[' + k + ']');
   const link = (s: string) => cites.renumber(s, (k) => '<a class="cite" href="#ref-' + k + '">[' + k + ']</a>');
   const seen = new Set<string>();
-  const html = plan.format === 'html';
+  const html = format === 'html';
   const parts = d.outline
     .map(({ heading }, i) => {
       const section = d.sections[i];
@@ -528,8 +532,8 @@ export function renderChapters(d: Draft, plan: Plan, docs: UploadedDocumentConte
       };
       // Word 不能内嵌这种图，始终用步骤文字
       if (!html) {
-        const body = plan.format === 'markdown' ? interleave(mark, (x) => figureMarkdown(x.spec)) : ps.map((x) => mark(x.text));
-        return ['## ' + heading, ...body, figures.length && plan.format === 'markdown' ? '' : flow.map(stripCitations).join(' → '), mark(takeaway)].filter(Boolean).join('\n\n');
+        const body = format === 'markdown' ? interleave(mark, (x) => figureMarkdown(x.spec)) : ps.map((x) => mark(x.text));
+        return ['## ' + heading, ...body, figures.length && format === 'markdown' ? '' : flow.map(stripCitations).join(' → '), mark(takeaway)].filter(Boolean).join('\n\n');
       }
       const steps = !figures.length && flow.length > 1
         ? '<ol class="flow">' + flow.map((x) => '<li>' + escape(stripCitations(x)) + '</li>').join('') + '</ol>' : '';
@@ -727,6 +731,7 @@ export async function writeChapters(p: {
             : label.startsWith('审核') ? '，本次审核未完成'
             : label.startsWith('倒推') ? '，改用各段开头核对'
             : label.startsWith('复审') ? '，采用修改稿但未复审'
+            : label.startsWith('提炼') ? '，改用正文原句'
             : label.startsWith('绘制') ? '，未得到可用的图'
             : label.startsWith('缝合') ? '，保留原有过渡'
             : label.startsWith('精简') ? '，不做精简'
@@ -1375,8 +1380,11 @@ export async function writeChapters(p: {
         state.reviewed.push('第 ' + (i + 1) + ' 章因篇幅不足' + (wordsOf(i) > before ? outcome : '扩写，未成功，保留原稿'));
       });
   }
+  const formats: FileFormat[] = [plan.format, ...(plan.extras ?? [])];
+  // Word 和演示文稿放不了这种图，用步骤文字；只要有一种格式能放就画
+  const canDraw = Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
   // —— 图示：正文全部定稿后逐章画，返工过的章节也用最终内容。失败时保留步骤图示，不影响交付 ——
-  if (plan.visual && plan.format !== 'docx') {
+  if (canDraw) {
     let broken = 0;
     for (let i = 0; i < n && broken < MAX_AUDIT_FAILURES; i++) {
       const section = draft.sections[i];
@@ -1417,15 +1425,47 @@ export async function writeChapters(p: {
     }
   }
   throwIfAborted(signal);
+  /** 演示页由定稿压缩而来；放在主文件交付之后，超时或失败都不影响已交付的文稿 */
+  const distill = async () => {
+    let failures = 0;
+    for (let i = 0; i < n && failures < MAX_AUDIT_FAILURES; i++) {
+      const section = current.sections[i];
+      if (section.slides) continue;
+      const chapter = stripCitations(section.paragraphs.join('\n\n') + (section.takeaway ? '\n结论：' + section.takeaway : ''));
+      if (p.remaining() < tokensOf(chapter.length) + SLIDE_TOKENS + 1500) break;
+      const pages = await optional(ask(
+        stages.sections, '提炼第 ' + (i + 1) + ' 章演示页', slideRequest(i + 1, current.outline[i].heading, chapter), SLIDE_TOKENS,
+        (o): SlidePage[] | undefined => parseSlidePages(o, chapter), () => undefined,
+      ), undefined);
+      failures = pages ? 0 : failures + 1;
+      if (pages) section.slides = pages;
+      save();
+    }
+  };
+  const outputNotes: string[] = [];
+  /** 同一份定稿转成一种格式 */
+  const produce = async (format: FileFormat) => {
+    const sources = citing ? docs : [];
+    if (format === 'xlsx') {
+      const { buffer, preview, tables } = await buildWorkbook(current, docs, citedDocs(current, sources));
+      if (!tables) outputNotes.push('没有取得结构化数据，Excel 里只有要点、结论和来源');
+      return registerWorkbook({ title: current.title, buffer, preview });
+    }
+    if (format === 'pptx') {
+      await distill();
+      const { slides, notes, plain } = buildSlides(current, sources, state.storyline?.thesis);
+      outputNotes.push(...notes);
+      if (plain.length) outputNotes.push('PPT 第 ' + plain.join('、') + ' 章没能提炼要点，直接用了正文原句');
+      if (/\d\s*页|品牌|brand|epichust/i.test(prompt)) outputNotes.push('PPT 由定稿自动分页，共约 ' + slides.length + ' 页，没有按指定的页数或品牌版式制作；需要的话可单独要一份 PPT');
+      return createArtifactFile({ format, title: current.title, slidesJson: { slides } });
+    }
+    return createArtifactFile({ format, title: current.title, content: renderChapters(current, format, sources) });
+  };
   const traceId = 'assemble_' + Date.now();
   const start = Date.now();
   emit({ type: 'tool_call', traceId, step, tool: 'create_artifact', purpose: '检查章节、去重并组装文件' });
   try {
-    const artifact = await createArtifactFile({
-      format: plan.format,
-      title: draft.title,
-      content: renderChapters(draft, plan, citing ? docs : []),
-    });
+    const artifact = await produce(plan.format);
     throwIfAborted(signal);
     emit({ type: 'artifact', artifact });
     emit({
@@ -1437,12 +1477,31 @@ export async function writeChapters(p: {
       durationMs: Date.now() - start,
       detail: artifact.fileName,
     });
+    // 其余格式各自独立：一种失败不影响别的
+    const made: string[] = [];
+    for (const format of plan.extras ?? []) {
+      throwIfAborted(signal);
+      const extraId = 'output_' + format + '_' + Date.now();
+      const began = Date.now();
+      emit({ type: 'tool_call', traceId: extraId, step, tool: 'create_artifact', purpose: '用同一份定稿生成 ' + FORMAT_NAME[format] });
+      try {
+        const extra: GeneratedArtifact = { ...await produce(format), companion: true };
+        throwIfAborted(signal);
+        emit({ type: 'artifact', artifact: extra });
+        made.push(FORMAT_NAME[format]);
+        emit({ type: 'tool_result', traceId: extraId, step, tool: 'create_artifact', ok: true, durationMs: Date.now() - began, detail: extra.fileName });
+      } catch (error) {
+        emit({ type: 'tool_result', traceId: extraId, step, tool: 'create_artifact', ok: false, durationMs: Date.now() - began, error: String(error) });
+        throwIfAborted(signal);
+        outputNotes.push(FORMAT_NAME[format] + ' 没有生成成功，其他格式不受影响');
+      }
+    }
     const story = state.storyline;
     // 从草稿统计，断点续写的章节也算在内
     const missing = plan.visual
       ? draft.sections.flatMap((s, i) => (!s.figures?.length && s.flow.length < 2 ? [i + 1] : []))
       : [];
-    const simple = plan.visual && plan.format !== 'docx'
+    const simple = canDraw
       ? draft.sections.flatMap((s, i) => (!s.figures && s.flow.length > 1 ? [i + 1] : []))
       : [];
     // 交付前复查全文；能机械判定的问题照实写出来
@@ -1478,7 +1537,7 @@ export async function writeChapters(p: {
     emit({
       type: 'text_delta',
       delta:
-        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' : '') + (citing ? '依据 ' + counts.join('、').replace(/、(?=[^、]*$)/, '和 ') + '整理，引用来源列在文末。' : draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
+        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (made.length ? '同一份定稿另有 ' + made.join('、') + ' 版。' : '') + outputNotes.map((x) => x + '。').join('') + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' : '') + (citing ? '依据 ' + counts.join('、').replace(/、(?=[^、]*$)/, '和 ') + '整理，引用来源列在文末。' : draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
         lengthNote(plan, draft, draft.sections.map((s) => stripCitations(s.paragraphs.join('\n\n')))) +
         (written.length ? written.map((x) => x.label + '约 ' + x.words + ' 字').join('、') + '。' : '') +
         (checks.length ? '交付检查发现：' + checks.join('。') + '。请对照原文核对。' : '') +

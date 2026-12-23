@@ -9,6 +9,7 @@ import {
   EyeOff,
   FileCode2,
   FileImage,
+  FileSpreadsheet,
   FileText,
   Maximize2,
   Minimize2,
@@ -28,6 +29,7 @@ const FORMAT_LABELS: Record<GeneratedArtifact['format'], string> = {
   svg: '矢量图 (.svg)',
   docx: 'Word 文档 (.docx)',
   pptx: 'PowerPoint 演示文稿 (.pptx)',
+  xlsx: 'Excel 工作簿 (.xlsx)',
   file: '任务产出文件',
 };
 
@@ -156,7 +158,9 @@ export function ArtifactCard({
         ? FileCode2
         : artifact.format === 'svg'
           ? FileImage
-          : FileText;
+          : artifact.format === 'xlsx'
+            ? FileSpreadsheet
+            : FileText;
 
   const sizeLabel =
     artifact.sizeBytes >= 1024

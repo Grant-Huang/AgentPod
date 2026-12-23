@@ -1,5 +1,5 @@
 import { instructions, decode, tiers, missingQuestion, type Classification } from './decision.ts';
-import { documentOutput, estimateWriting, MATERIAL_LABEL, materialChars, wantsWebSources, writingPlan } from './documentPlan.ts';
+import { documentOutput, estimateWriting, FORMAT_NAME, MATERIAL_LABEL, materialChars, wantsWebSources, writingPlan } from './documentPlan.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
 /**
@@ -255,7 +255,7 @@ export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApprov
   const subject = /讲稿|讲座|演讲/.test(prompt) ? '讲稿' : /报告/.test(prompt) ? '报告' : /白皮书/.test(prompt) ? '白皮书' : '文档';
   const format = output && {html:'HTML', markdown:'Markdown', word:'Word', presentation:'PPTX'}[output];
   let action: string;
-  if (plan) action = (plan.gather ? '从' + plan.gather.map((k) => (k === 'web' ? '网上' : MATERIAL_LABEL[k])).join('、') + '搜集资料，' : '') + '梳理' + subject + '大纲，分章撰写，再合并为' + (plan.visual ? '带图示的 ' : ' ') + format + ' 文件';
+  if (plan) action = (plan.gather ? '从' + plan.gather.map((k) => (k === 'web' ? '网上' : MATERIAL_LABEL[k])).join('、') + '搜集资料，' : '') + '梳理' + subject + '大纲，分章撰写，再合并为' + (plan.visual ? '带图示的 ' : ' ') + format + ' 文件' + (plan.extras ? '，并用同一份定稿生成 ' + plan.extras.map((f) => FORMAT_NAME[f]).join('、') + ' 版' : '');
   else if (format) action = (wantsWebSources(prompt) ? '联网查找资料，' : '') + '整理内容并生成 ' + format + ' ' + (output === 'presentation' ? '演示文稿' : subject);
   else if (target === 'pi' && /修复|代码|测试|调试/.test(prompt)) action = '检查相关代码，定位问题并验证修改';
   else if (/联网|搜索|今日新闻/.test(prompt)) action = '查找相关资料，整理要点并标明来源';

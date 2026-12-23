@@ -19,6 +19,8 @@
 
 **表格、业务系统、知识库取材写报告**　合并与沿用见 `server/exec/materials.ts`，三类来源见 `server/exec/dataMaterials.ts`，识别见 `server/exec/documentPlan.ts` 的 `wantedSources`。测试见 `tests/data-materials.test.ts`：真实 sql.js 工作簿和 stdio 假世界服务，模型与 Tavily 是假服务。另用 Groq 上的 gpt-oss-20b 实跑过一次取材（示例工作簿、假世界服务），6 条 SQL 和两步引用查询均成功；这次没有实跑后面的写作和审核。真实 MOM-MCP 待联调。
 
+**一份定稿输出多种格式**　格式识别见 `server/exec/documentPlan.ts` 的 `documentOutputs`，分页与 Excel 见 `server/exec/outputs.ts`，交付顺序见 `server/exec/chapterWriter.ts`。测试见 `tests/multi-output.test.ts`：假模型，真实打开 docx、pptx、xlsx 核对内容。版面用 LibreOffice 渲染样稿看过，未在 Microsoft Office 里打开过。用 Groq 真实模型试跑过一次，写到第 2 章时模型服务超时中止，没有走到多格式输出，真实模型的效果尚未验证。
+
 **原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
 
 **写作请求顺序对照**　`server/exec/chapterWriter.ts` 与 `src/shared/experiment.ts`（变量 `prompt_order`），两侧共用通读与大纲见 `server/sharedResults.ts`，测试见 `tests/source-dag.test.ts`、`tests/compare-experiment.test.ts`，只用假模型服务验证过。

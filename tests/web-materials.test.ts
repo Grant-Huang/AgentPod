@@ -221,6 +221,6 @@ it('引用写法统一，来源列表转义', () => {
   assert.equal(cites.renumber('a[资料1]b[资料7]', (k) => '[' + k + ']'), 'a[1]b');
   const md = renderChapters(
     { title: 'T', cards: [], outline: [{ heading: 'H', focus: '', doc: 1, line: 1, cards: [] }], sections: [{ paragraphs: ['正文[资料1]'], flow: [], takeaway: '' }] } as never,
-    { format: 'markdown' } as never, [doc]);
+    'markdown', [doc]);
   assert.match(md, /正文\[1\][\s\S]*## 参考来源\n\n1\. /);
 });

@@ -28,9 +28,19 @@ interface StoredArtifact {
 
 const artifactStore = new Map<string, StoredArtifact>();
 const MAX_ARTIFACTS = 80;
+/** 存入产物；满了先去掉最早的一份 */
+function store(item: StoredArtifact) {
+  if (artifactStore.size >= MAX_ARTIFACTS) {
+    const oldest = artifactStore.keys().next().value;
+    if (oldest) artifactStore.delete(oldest);
+  }
+  artifactStore.set(item.meta.artifactId, item);
+}
 
 interface DocxSectionInput {
   heading?: string;
+  /** 1 为章标题，2 为小标题 */
+  level?: 1 | 2;
   paragraphs?: string[];
   bullets?: string[];
   table?: {
@@ -42,7 +52,7 @@ interface DocxSectionInput {
 function sanitizeFileBase(name: string): string {
   return (
     name
-      .replace(/\.(md|markdown|html|htm|svg|docx|pptx)$/i, '')
+      .replace(/\.(md|markdown|html|htm|svg|docx|pptx|xlsx)$/i, '')
       .replace(/[^\p{L}\p{N}_\- ]/gu, '_')
       .trim()
       .replace(/\s+/g, '_')
@@ -86,6 +96,34 @@ function markdownToDocxSections(md: string): DocxSectionInput[] {
   }
   pushCurrent();
   return sections.length > 0 ? sections : [{ paragraphs: [md] }];
+}
+
+/** 转 Word 用：段落、列表、表格各成一段，保持原文先后次序 */
+function markdownToDocxBlocks(md: string): DocxSectionInput[] {
+  const lines = md.split(/\r?\n/);
+  const out: DocxSectionInput[] = [];
+  const plain = (s: string) => s.replace(/\*\*|`/g, '').replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, '$1（$2）').trim();
+  const cells = (line: string) => line.trim().replace(/^\||\|$/g, '').split('|').map(plain);
+  let fenced = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    if (/^(`{3,}|~{3,})/.test(line)) { fenced = !fenced; continue; }
+    if (!line) continue;
+    if (fenced) { out.push({ paragraphs: [lines[i]] }); continue; }
+    const heading = /^(#{1,6})\s+(.+)$/.exec(line);
+    const bullet = /^[-*+]\s+(.+)$/.exec(line);
+    if (heading) out.push({ heading: plain(heading[2]), level: heading[1].length > 2 ? 2 : 1 });
+    else if (line.includes('|') && /^\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?$/.test(lines[i + 1]?.trim() ?? '') && lines[i + 1].includes('|')) {
+      const headers = cells(line);
+      const rows: string[][] = [];
+      for (i += 2; i < lines.length && lines[i].includes('|') && lines[i].trim(); i++) rows.push(cells(lines[i]));
+      i--;
+      out.push({ table: { headers, rows } });
+    } else if (bullet) out.push({ bullets: [plain(bullet[1])] });
+    // 编号列表保留原文的数字，与正文引用编号对得上
+    else out.push({ paragraphs: [plain(line.replace(/^>\s?/, ''))] });
+  }
+  return out;
 }
 
 function markdownToSlides(title: string, md: string): EditorialSlideInput[] {
@@ -138,11 +176,11 @@ async function buildDocxBuffer(
       children.push(
         new Paragraph({
           text: sec.heading,
-          heading: HeadingLevel.HEADING_1,
+          heading: sec.level === 2 ? HeadingLevel.HEADING_2 : HeadingLevel.HEADING_1,
           spacing: { before: 240, after: 120 },
         })
       );
-      previewLines.push(`\n## ${sec.heading}`);
+      previewLines.push(`\n${sec.level === 2 ? '###' : '##'} ${sec.heading}`);
     }
     for (const p of sec.paragraphs || []) {
       children.push(
@@ -297,7 +335,10 @@ export async function createArtifactFile(params: {
       }
     }
     if (sections.length === 0) {
-      sections = markdownToDocxSections(content || params.title);
+      sections = markdownToDocxBlocks(content || params.title);
+      // 正文开头重复的总标题去掉，文档标题已经写过
+      if (sections[0]?.heading === params.title) sections.shift();
+      if (sections.length === 0) sections = [{ paragraphs: [params.title] }];
     }
     const built = await buildDocxBuffer(params.title, sections);
     buffer = built.buffer;
@@ -324,11 +365,7 @@ export async function createArtifactFile(params: {
     ...(warnings ? { warnings } : {}),
   };
 
-  if (artifactStore.size >= MAX_ARTIFACTS) {
-    const oldest = artifactStore.keys().next().value;
-    if (oldest) artifactStore.delete(oldest);
-  }
-  await traceStage('artifact.register', () => artifactStore.set(artifactId, { meta, buffer, mimeType }), { artifactId, format: params.format, bytes: buffer.length });
+  await traceStage('artifact.register', () => store({ meta, buffer, mimeType }), { artifactId, format: params.format, bytes: buffer.length });
 
   return meta;
 }
@@ -340,6 +377,17 @@ const FILE_MIME: Record<string, string> = {
   '.jpg': 'image/jpeg', '.svg': 'text/plain; charset=utf-8', '.pdf': 'application/pdf', '.xlsx':
     'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
 };
+
+/** 登记由定稿导出的 Excel（内容见 server/exec/outputs.ts） */
+export function registerWorkbook(params: { title: string; buffer: Buffer; preview: string }): GeneratedArtifact {
+  const artifactId = crypto.randomUUID();
+  const meta: GeneratedArtifact = {
+    artifactId, traceId: currentTraceId(), format: 'xlsx', title: params.title, fileName: sanitizeFileBase(params.title) + '.xlsx',
+    sizeBytes: params.buffer.length, previewContent: params.preview, downloadUrl: `/api/artifacts/${artifactId}/download`, createdAt: new Date().toISOString(),
+  };
+  store({ meta, buffer: params.buffer, mimeType: FILE_MIME['.xlsx'] });
+  return meta;
+}
 
 /**
  * 登记任意产出文件（Pi / 沙箱工作目录回收）。仅提供下载：html/svg 一律按 text/plain 提供，
@@ -360,11 +408,7 @@ export function registerFileArtifact(params: { fileName: string; buffer: Buffer;
     downloadUrl: `/api/artifacts/${artifactId}/download`,
     createdAt: new Date().toISOString(),
   };
-  if (artifactStore.size >= MAX_ARTIFACTS) {
-    const oldest = artifactStore.keys().next().value;
-    if (oldest) artifactStore.delete(oldest);
-  }
-  artifactStore.set(artifactId, { meta, buffer: params.buffer, mimeType });
+  store({ meta, buffer: params.buffer, mimeType });
   return meta;
 }
 

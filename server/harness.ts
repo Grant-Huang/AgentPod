@@ -57,7 +57,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { TaskAbortedError, throwIfAborted } from './exec/abort.ts';
 import { createStreamProgress, describeStreamProgress } from './modelStream.ts';
-import { deliveryPhase, chapterBudget, documentBrief, documentOutput, wantsWebSources, writingPlan } from './exec/documentPlan.ts';
+import { deliveryPhase, chapterBudget, documentBrief, documentOutput, documentOutputs, FILE_FORMAT, wantsWebSources, writingPlan } from './exec/documentPlan.ts';
 import { isSvgDesignRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
@@ -1372,6 +1372,7 @@ export async function runHarnessSession(params: {
     enterpriseAssets,
   );
   const output = documentOutput(prompt);
+  const outputs = documentOutputs(prompt);
   let pptxRequest: PptxRequest | undefined;
   if (routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') && (!output || output === 'presentation')) {
     try {
@@ -1677,6 +1678,7 @@ export async function runHarnessSession(params: {
       cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
       rollingSummary: enterpriseAssets === 'none' ? undefined : params.rollingSummary,
     }) + (deviceList ? '\n当前只做设备明细。先列出来源，再确认可用操作，然后只读查询。已有结果就用 emit_report_ui 输出 table，说明来源、时间和覆盖范围。缺失字段标明未提供，无数据则说明原因，不编造。用户可选「加入工作桌面」，不要声称已创建或启用桌面。' : '') + (phase === 'prepare' ? '' : phase === 'write' ? '\n资料准备预算已用完，现在调用 create_artifact 生成文件，标明资料缺口。' : '\n立即生成精简完整文件并结束。\n' + documentBrief(docs, 2000))
+      + (outputs.length > 1 ? `\n用户要多种格式：${outputs.filter((k) => k !== 'xlsx').map((k) => FILE_FORMAT[k]).join('、')}。每种各调用一次 create_artifact，内容保持一致。${outputs.includes('xlsx') ? '这个流程不能生成 Excel 文件，请在回复里如实说明。' : ''}` : '')
       + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
       + (fixedBrand ? `\n本次工具使用 deck.cover、deck.body（恰好 ${fixedBrand} 个正文页）和 deck.closing，按原稿顺序填写，无需 layout。每页只使用该页的资料。每行最多三个区块，流程超过五步则分两行。用 cards 承载案例，用 flow 表达节点和关系，用 banner 写一句话。已有来源的指标与客户标志会自动放入同页。` : '');
 
@@ -2041,7 +2043,7 @@ export async function runHarnessSession(params: {
           // 参数被截断或不是合法 JSON 时直接报错让模型重试，不能拿空参数去生成一份空白文件
           const svgs = await traceStage('artifact.arguments', () => {
             if (call.argsError) throw new Error(call.argsError);
-            if (output === 'html' && format !== 'html') throw new Error('请按要求使用 html 格式生成文件');
+            if (output === 'html' && format !== 'html' && outputs.length < 2) throw new Error('请按要求使用 html 格式生成文件');
             return parseInlineSvgsArg(call.args.svgs);
           }, { format });
           const artifact = await traceStage('artifact.create', () => createArtifactFile({
@@ -2741,7 +2743,7 @@ export async function runHarnessSession(params: {
     }
 
     if (fixedBrand && emittedPptx) break;
-    if (longDelivery && emittedArtifact && output === 'html') break;
+    if (longDelivery && emittedArtifact && output === 'html' && outputs.length < 2) break;
 
     // If emit_report_ui succeeded in this step (and no SQL failed), conclude directly without wasting another full-context LLM turn
     if (emittedSurface && modelResp.toolCalls.some((c) => c.name === 'emit_report_ui') && sqlErrorCount === 0) {
