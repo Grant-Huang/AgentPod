@@ -124,11 +124,14 @@ describe('world_query 在主循环里的接线', () => {
     } finally { reg.activeSize = original; ep.close(); }
   });
 
-  it('C2 同源概览与区间分页关联，保留编号、真实名称与缺口，草稿重开可撤销，零模型', async () => {
+  for (const mode of ['canonical', 'external', 'long', 'disabled']) it(mode + ' C2 同源概览与区间分页关联，保留编号、真实名称与缺口，草稿重开可撤销，零模型', async () => {
     const { handleUserMessage } = await import('../server/exec/orchestrator.ts');
     const { decodeDescribe } = await import('../server/world/wire.ts');
     const { reduceMessageWithStreamEvent } = await import('../src/shared/chatStreamReducer.ts');
-    const { overviewId, intervalsId } = await import('../server/desktopEquipment.ts');
+    const [overviewId, intervalsId] = mode === 'external'
+      ? ['read_equipment_overview', 'read_equipment_state_intervals']
+      : ['mes.equipment.read_overview', 'mes.equipment.read_state_intervals'];
+    const padding = mode === 'long' ? Array.from({ length: 90 }, (_, i) => 'extra.' + i) : [];
     const ep = await scriptedModel([]);
     const events: StreamEvent[] = [];
     const calls: string[] = [];
@@ -136,8 +139,10 @@ describe('world_query 在主循环里的接线', () => {
       access_mode: 'read_only', object_types: [], event_kinds: [], snapshot_consistency: 'per_source', actions: [],
       card_version: '1.2', card_revision: 'r1', domain: { id: 'lab', label: '测试' },
       source: { system: 'source', label: 'MES', version: '1', mapping_version: '1' },
-      identifiers: [], operations: [overviewId, intervalsId].map(id => ({
-        id, label: id, capability: 'equipment', kind: 'query', status: 'enabled', tool: id,
+      identifiers: [], operations: [...padding, overviewId, intervalsId].map(id => ({
+        id, label: id, capability: 'equipment', kind: 'query',
+        status: mode === 'disabled' && id === intervalsId ? 'not_connected' : 'enabled',
+        tool: id === overviewId ? 'read_equipment_overview' : id === intervalsId ? 'read_equipment_state_intervals' : id,
         parameters: [{ name: 'from_minute', type: 'integer', required: true },
           { name: 'limit', type: 'integer' }, { name: 'cursor', type: 'string' }],
       })),
@@ -173,6 +178,12 @@ describe('world_query 在主循环里的接线', () => {
         },
         emit: (e: StreamEvent) => events.push(e),
       });
+      if (mode === 'disabled') {
+        assert.deepEqual(calls, []);
+        assert.equal(ep.bodies.length, 0);
+        assert.ok(!events.some(e => e.type === 'a2ui_surface'));
+        return;
+      }
       assert.deepEqual(calls, [overviewId, overviewId, intervalsId, intervalsId], JSON.stringify(events));
       const message = events.reduce<import('../src/shared/types.ts').ChatMessage>(
         (m,e) => reduceMessageWithStreamEvent(m,e), { id: 'answer', role: 'assistant', content: '', createdAt: new Date().toISOString() });
@@ -182,10 +193,10 @@ describe('world_query 在主循环里的接线', () => {
         { 设备编号: 'E1', 设备名称: '未提供', 当前状态: 'idle', 所属产线: 'L1' },
         { 设备编号: 'E2', 设备名称: '钻床', 当前状态: '未提供', 所属产线: '未提供' },
       ]);
-      assert.deepEqual(message.traces?.map(t => t.kind), ['route','world','world','world','world','world']);
+      assert.deepEqual(message.traces?.map(t => t.kind), ['route', ...Array(mode === 'long' ? 7 : 5).fill('world')]);
       assert.equal(ep.bodies.length, 0);
       const { DraftStore } = await import('../server/componentDraft.ts');
-      const file = path.join(dir, 'joined.json');
+      const file = path.join(dir, mode + '-joined.json');
       const draft = new DraftStore(file).change('desktop', 'v1', 0, [
         { component: table, messageId: message.id, sessionId: 'join-c2', object: '', grain: '', window: '' },
       ])!;

@@ -65,14 +65,33 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
   const ops = Array.isArray(card.operations) ? card.operations.filter(o => o.status === 'enabled') : [];
   const query = ops.find(o => o.kind === 'query' && o.id === 'mes.equipment.list');
   const observe = ops.find(o => o.kind === 'observe' && o.mode === 'list' && ['device','equipment'].includes(o.object_type));
-  const canJoin = [overviewId, intervalsId].every(id => ops.some(o => o.kind === 'query' && o.id === id));
-  if (canJoin && !query && !observe) {
+  // world_describe may truncate a large capability card. Resolve missing IDs
+  // against the same permission-filtered registry, never call a guessed tool.
+  async function enabled(id: string) {
+    if (ops.some(o => o.kind === 'query' && o.id === id)) return true;
+    if (!card.truncated) return false;
+    const detail = await read('world_describe', { operation_id: id }, '核对设备查询权限');
+    if (!detail.ok) throw new Error('describe');
+    return Array.isArray(detail.operations) && detail.operations.some(o =>
+      o.id === id && o.kind === 'query' && o.status === 'enabled');
+  }
+  async function resolvePair() {
+    for (const [overview, intervals] of [
+      [overviewId, intervalsId], ['read_equipment_overview', 'read_equipment_state_intervals'],
+    ]) {
+      if (await enabled(overview) && await enabled(intervals)) return { overview, intervals };
+    }
+  }
+  if (!query && !observe) {
+    const pair = await resolvePair().catch(() => null);
+    if (pair === null) return finish('无法核对设备查询权限，请检查来源后重试。');
+    if (!pair) return finish('绑定来源未提供完整的设备清单或总览与状态区间查询，请核对只读权限。');
     const snapshot = await readEquipmentSnapshot((operation, args, purpose) =>
-      read('world_query', { operation, arguments_json: JSON.stringify(args) }, purpose));
+      read('world_query', { operation: operation === overviewId ? pair.overview : pair.intervals,
+        arguments_json: JSON.stringify(args) }, purpose));
     if ('error' in snapshot) return finish(snapshot.error);
     return render(snapshot.rows, true, snapshot.source || world_id, '运行第 ' + snapshot.minute + ' 分钟', false, snapshot.unverified);
   }
-  if (!query && !observe) return finish('绑定来源未提供可用的设备清单工具。请管理员检查设备列表能力与只读权限。');
   const result = query
     ? await read('world_query', { operation: query.id, arguments_json: '{}' }, '读取设备清单')
     : await read('world_observe', { object_type: observe.object_type, limit: 50 }, '读取设备列表');

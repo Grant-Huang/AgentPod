@@ -1026,6 +1026,16 @@ describe('#306 W2 设计决定', () => {
     assert.match(JSON.stringify(normalizeSpec(JSON.parse(JSON.stringify(result.spec)), WORLDS)), /OEE/);
   });
 
+  it('W2 否定说明与真实组件分开判断', async () => {
+    const { decisionsForTurn, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const d = decisionsForTurn([], [exclusion], 4);
+    for (const goal of ['不展示 OEE', '展示产量，不包含 OEE 指标。', '已移除 OEE']) {
+      assert.equal(reintroducesExcluded(spec({ goal, metrics: [] }), d), false);
+      assert.equal(reintroducesExcluded(spec({ goal, metrics: ['OEE'] }), d), true);
+    }
+    assert.equal(reintroducesExcluded(spec({ goal: '不展示 OEE，但添加 OEE 卡片' }), d), true);
+  });
+
   it('W2b 模型不能自行恢复，只有用户改口可解除，重复提交不升版', async () => {
     const next = (text: string, prev = params.spec, revision = 4, metrics = ['完工率']) =>
       runDesignTurn({ ...params, messages: [user(text)], spec: prev, specRevision: revision,
@@ -1035,6 +1045,11 @@ describe('#306 W2 设计决定', () => {
             ? { spec: { ...spec({ metrics }), decisions: [] } }
             : verifiedTargets(context)), toolCalls: [] };
         } });
+    const refused = await next(exclusion.text, params.spec, 4, ['OEE']);
+    assert.equal(refused.specRevision, 4);
+    assert.equal(refused.spec.decisions?.[0].target, 'oee');
+    const reopened = normalizeSpec(JSON.parse(JSON.stringify(refused.spec)), WORLDS);
+    assert.equal((await next('继续', reopened, 4, ['OEE'])).readiness.state, 'blocked');
     const first = await next(exclusion.text);
     const repeated = await next(exclusion.text, first.spec, first.specRevision);
     assert.equal(repeated.specRevision, first.specRevision);

@@ -41,6 +41,14 @@ export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignD
     if (typeof value === 'string') values.push(key(value));
     else if (value && typeof value === 'object') Object.values(value).forEach(collect);
   }
-  collect([spec.sections, spec.metrics, spec.blocks, spec.bindings, spec.goal, spec.assumptions]);
+  collect([spec.sections, spec.metrics, spec.blocks, spec.bindings]);
+  // Only exempt explicit negative clauses in prose. Actual data fields always take precedence.
+  for (const prose of [spec.goal, ...(spec.assumptions ?? [])]) {
+    if (typeof prose !== 'string') continue;
+    for (const clause of key(prose).split(/[，,。；;！!？?\n]/)) {
+      const negative = clause.trim().match(/^(?:已|已明确|本次|本轮)?(?:不再展示|不展示|不再显示|不显示|不包含|不含|不保留|排除|移除|去掉|删除|隐藏)\s*[「“"]?([\p{L}\p{N}_-]+?)[」”"]?\s*(?:指标|组件)?$/u);
+      if (!negative || !decisions.some(d => d.kind === 'exclude' && d.target === negative[1])) values.push(clause);
+    }
+  }
   return decisions.some(d => d.kind === 'exclude' && values.some(value => value.includes(d.target)));
 }
