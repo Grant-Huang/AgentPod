@@ -27,7 +27,7 @@ import type {
 } from '../../src/shared/types.ts';
 
 // blocks 只用于预算估计，这里按实际资料自行分段
-type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks' | 'asked' | 'wordRange'> & { asked?: number; wordRange?: readonly [number, number] };
+type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks' | 'asked' | 'wordRange' | 'pieces'> & { pieces?: NonNullable<ReturnType<typeof writingPlan>>['pieces']; asked?: number; wordRange?: readonly [number, number] };
 type Chapter = ChapterContract & { heading: string; focus: string; doc: number; line: number; cards: number[]; keep?: number };
 /** 通读时从原文提取的要点：引文经代码核对确实出现在该段里 */
 type Card = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string };
@@ -850,7 +850,13 @@ export async function writeChapters(p: {
         plan.words +
         ' 字，每章不超过 ' +
         plan.chapterWords +
-        ' 字。每章标出相关资料编号 doc 和中心行号 line。' + extra(stages.outline) + reuseHint + overview +
+        ' 字。' +
+        // 按篇给字数时，大纲要按篇分组，否则模型会把几篇写成一篇
+        (plan.pieces
+          ? '全文由 ' + plan.pieces.count + ' 个' + plan.pieces.name + '依次组成，每个约 ' + plan.pieces.words + ' 字、至少 ' + plan.pieces.chapters +
+            ' 章，同一个' + plan.pieces.name + '的章节连续排列，章名以“' + plan.pieces.name + '一：”这样的前缀开头，篇幅相近。'
+          : '') +
+        '每章标出相关资料编号 doc 和中心行号 line。' + extra(stages.outline) + reuseHint + overview +
         (state.storyline ? '章节按中心论点的论证需要安排，不按资料先后；每章的 focus 写成这一章要回答的问题，同一要点只分给一章。' : '') +
         (cards.length
           ? '下面是通读全文得到的要点清单。重新组织论证顺序，不要照原文顺序压缩，每章用 cards 列出本章要用的要点编号' +

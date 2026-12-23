@@ -21,7 +21,7 @@
 
 **执行记录运行摘要**　标题行右侧显示总 Token（输入/输出/缓存命中，单位 k）与总耗时，进行中动态更新。总耗时 = Direct 分派用时 + 任务各次运行之和，不含排队与等待审批；由服务端随 `done` / 终态 `task_update` 的 `durationMs` 给出，出错或手动停止时按本机计时。步骤成功后只显示步骤名，不附加“已完成”；未成功时在末尾以“ · 失败 / 超时 / 预算耗尽 / 已取消”标明。每个模型步骤显示“(执行器, 模型, 思考深度) · Token · 耗时”，说明行后附“（输入 命中 · 输出 · 预算 814.2k 已用 7.8%）”，已用是整个任务累计用量占预算的百分比，预算以 k 为单位；预算是整个任务所有模型调用的 Token 上限（超出即中止），不是模型窗口；两处括号仅供开发测试，用 `src/shared/stepRuntime.ts` 的 `SHOW_STEP_RUNTIME` 关闭。输入含缓存命中，服务商没返回缓存计数写“—”。展示在 `src/components/ExecutionTraceAccordion.tsx`，测试见 `tests/step-runtime.test.ts`。
 
-**路由决策与对照**　`server/exec/decision.ts` 定义协议与预算。`tests/direct-decision.test.ts` 和 `tests/exec.test.ts` 验证规则与执行链路。`scripts/direct-ab.ts` 回放新旧规则。详见[路由架构](DIRECT_FIRST_ARCHITECTURE.md)。
+**路由决策与对照**　`server/exec/decision.ts` 定义协议与预算。`tests/direct-decision.test.ts` 和 `tests/exec.test.ts` 验证规则与执行链路。`scripts/direct-ab.ts` 回放新旧规则。交付需求的小模型填表（旁路、默认关闭）见 `server/exec/deliveryIntent.ts`，题库 `datasets/routing/cases.json`，对比脚本 `scripts/delivery-eval.ts`，测试 `tests/delivery-intent.test.ts`；在 Groq 的 gpt-oss-20b 和 qwen3.8-27b 上实测过，其他模型未测。详见[路由架构](DIRECT_FIRST_ARCHITECTURE.md)。
 
 **长文写作与用量对比**　见 `server/exec/chapterWriter.ts`、`server/exec/piContext.ts`、`src/shared/tokenUsage.ts` 和 `src/components/compare/ExperimentCard.tsx`。回归测试见 `tests/token-consumption.test.ts` 和 `tests/long-delivery.test.ts`。
 

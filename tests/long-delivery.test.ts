@@ -6,7 +6,7 @@ import { createServer } from 'node:http';
 import { it } from 'node:test';
 import { createManualDocumentContext } from '../server/docParser.ts';
 import { shouldBypassSmallModelRouter } from '../server/harness.ts';
-import { documentOutput, deliveryPhase } from '../server/exec/documentPlan.ts';
+import { chapterBudget, documentOutput, deliveryPhase, writingPlan } from '../server/exec/documentPlan.ts';
 import { fastRoute } from '../server/exec/router.ts';
 import { PiRunner } from '../server/exec/piRunner.ts';
 import { NativeRunner } from '../server/exec/runners.ts';
@@ -59,6 +59,60 @@ it('交付格式优先于材料、历史、表格与图示，排除否定和概�
   assert.equal(deliveryPhase(54, 100), 'prepare');
   assert.equal(deliveryPhase(55, 100), 'write');
   assert.equal(deliveryPhase(90, 100), 'finish');
+});
+
+// 典型失败案例，提问取自评测清单（用户原话）：曾被当成附件问答，180 秒超时、0 字正文
+const splitLectures: string = JSON.parse(readFileSync('datasets/chat/cases.json', 'utf8')).cases.find(
+  (c: { id: string }) => c.id === 'nexus-lectures-split',
+).turns[0].prompt;
+const longDoc = { fileName: '讨论.md', fullText: '一段讨论内容。\n'.repeat(4000) } as never;
+it('典型案例：格式单独成句的四讲座长文走分章写作，不当成附件问答', () => {
+  assert.equal(documentOutput(splitLectures), 'html');
+  assert.equal(fastRoute({ prompt: splitLectures, tables: [], docs: [longDoc] })?.ruleId, 'document');
+  assert.equal(shouldBypassSmallModelRouter(splitLectures, [], [longDoc], [], 0)?.workflow, 'artifact_creation');
+  const plan = writingPlan(splitLectures, [longDoc], 0)!;
+  assert.equal(plan.words, 20000, '每个讲座 5000 字，共 4 个');
+  assert.deepEqual(plan.wordRange, [1, 1.25], '“不少于”是下限');
+  assert.equal(plan.visual, true, '“svg图”算配图要求');
+  assert.deepEqual(plan.pieces, { count: 4, name: '讲座', words: 5000, chapters: 2 });
+  assert.equal(plan.minChapters, 8);
+  assert.ok(chapterBudget(plan).timeoutMs > 180_000);
+  assert.match(buildAck('native', splitLectures, false, undefined, { docs: [longDoc], tables: 0 }), /分章撰写.*HTML/);
+});
+it('单独成句的格式：前面有肯定的写作要求才算交付', () => {
+  for (const [text, want] of [
+    ['整理附件要点。html格式', 'html'],
+    ['总结附件，需要配图，html格式', 'html'],
+    ['写一篇文章。\n格式：Word', 'word'],
+    ['梳理成分享材料。输出格式为markdown。', 'markdown'],
+    ['整理附件要点。源文件是html格式', undefined],
+    ['如何整理附件？html格式', undefined],
+    ['不要整理附件。html格式', undefined],
+    ['整理附件要点。不要html格式', undefined],
+    ['这是什么文件？html格式', undefined],
+  ] as const)
+    assert.equal(documentOutput(text), want, text);
+});
+it('篇幅按单篇给出时乘以篇数，写了总字数的以总字数为准', () => {
+  const plan = (text: string) => writingPlan('根据附件' + text + '，html格式', [longDoc], 0)!;
+  const words = (text: string) => plan(text).words;
+  assert.equal(words('整理四个讲座，每个讲座5000字'), 20000);
+  assert.equal(words('整理3篇文章，每篇不超过2000字'), 6000);
+  assert.equal(words('对照2份报告，整理3个讲座，每个讲座2000字'), 6000);
+  assert.equal(words('整理4个讲座，每个讲座1万字'), 28000, '受单次上限约束');
+  assert.equal(words('整理4个讲座，每个讲座约2000字，全文10000字'), 10000);
+  assert.equal(words('整理一个讲座，2个小时，每个部分1000字'), 1000, '时长不是篇数');
+  assert.equal(words('整理讲座，约8000字'), 8000);
+  assert.equal(plan('写报告，共5章，每章2000字').pieces, undefined, '按章计数不再分篇');
+  assert.equal(plan('写报告，共5章，每章2000字').minChapters, 5);
+});
+it('“不少于”按下限、“少于”按上限；否定的配图要求不算', () => {
+  const plan = (text: string) => writingPlan('根据附件写一份报告，html格式，' + text, [longDoc], 0)!;
+  for (const text of ['不少于8000字', '不得少于8000字', '不低于8000字', '不能低于8000字'])
+    assert.deepEqual(plan(text).wordRange, [1, 1.25], text);
+  for (const text of ['少于8000字', '不超过8000字']) assert.deepEqual(plan(text).wordRange, [0.75, 1], text);
+  for (const text of ['需要有svg图', '带 SVG', '每章配图']) assert.equal(plan(text).visual, true, text);
+  for (const text of ['不需要配图', '不要svg图', '主题是svg技术演进']) assert.equal(plan(text).visual, false, text);
 });
 
 for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 'piCut', 'piResume'] as const)

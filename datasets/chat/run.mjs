@@ -60,7 +60,7 @@ async function run(c) {
       const response = await request('/api/chat/stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: AbortSignal.timeout(600000),
+        signal: AbortSignal.timeout(c.timeoutMs ?? 600000),
         body: JSON.stringify({
           ...ctx,
           ...s,

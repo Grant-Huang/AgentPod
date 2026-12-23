@@ -39,7 +39,8 @@ import { hasConfiguredWorlds } from '../world/config.ts';
 import { ConversationRegistry } from './conversations.ts';
 import { runDirect } from './direct.ts';
 import { assessRisk } from './guard.ts';
-import { getRouteLog, logRoute, patchRoute, ROUTE_LOG_LIMIT } from './routelog.ts';
+import { startDeliveryShadow } from './deliveryIntent.ts';
+import { attachDeliveryShadow, getRouteLog, logRoute, patchRoute, ROUTE_LOG_LIMIT } from './routelog.ts';
 import { missingQuestion, planBudget, type Classification } from "./decision.ts";
 import { collectSignals, buildAck, buildHandoffSummary, checkDirectEscalation, fastRoute } from './router.ts';
 import { compactConversationHistory } from './contextCompaction.ts';
@@ -389,6 +390,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       directMetrics, directTokens: directUsage?.totalTokens || 0, metrics: directMetrics,
       reason, routeMs, firstOutputMs, modelCalls, tokens: directUsage?.totalTokens || 0,
     });
+
+    // 旁路填表：只记录与规则的差异，不等待、不影响本次执行
+    startDeliveryShadow({ prompt, settings: p.settings, record: (shadow) => attachDeliveryShadow(traceId, messageId, shadow) });
 
     if (['completed', 'failed', 'cancelled'].includes(task.state)) updateTaskRoute(task);
 

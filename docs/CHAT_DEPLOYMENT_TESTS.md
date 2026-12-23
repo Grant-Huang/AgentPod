@@ -23,7 +23,7 @@ npm run eval:chat -- --all
 
 ## 数据与覆盖
 
-[机器清单](../datasets/chat/cases.json) 共 96 例、111 轮。files 为本例共享的附件名，均位于 [模拟材料目录](../datasets/chat/files/)。inline 为直接粘贴到提示后面的全文，不能作为附件代替。每例使用新会话，轮内复用附件 ID。测试器调用普通会话 HTTP 接口，不走桌面、评审器或模型直连。所有素材均为虚构，原始 AgentNexus 对话未随包提供。
+[机器清单](../datasets/chat/cases.json) 共 97 例、112 轮。files 为本例共享的附件名，均位于 [模拟材料目录](../datasets/chat/files/)。inline 为直接粘贴到提示后面的全文，不能作为附件代替。每例使用新会话，轮内复用附件 ID。测试器调用普通会话 HTTP 接口，不走桌面、评审器或模型直连。所有素材均为虚构，原始 AgentNexus 对话未随包提供。
 
 | 组名 | 数量 | 验收重点 |
 |---|---:|---|
@@ -79,7 +79,7 @@ npm run eval:chat -- --all
 
 ## 浏览器补测卡
 
-下列检查需要部署 Agent 操作目标浏览器或控制测试代理，独立于 96 个 HTTP 用例。每行记录实际结果、截图或脱敏事件摘要，未执行不能写成通过。
+下列检查需要部署 Agent 操作目标浏览器或控制测试代理，独立于 97 个 HTTP 用例。每行记录实际结果、截图或脱敏事件摘要，未执行不能写成通过。
 
 | ID | 操作 | 预期 |
 |---|---|---|
@@ -98,7 +98,9 @@ counts 按组输出 total、pass、turns、firstMs、ms 和 tokens。两项时�
 
 ## AgentNexus
 
-[原始讨论副本](../datasets/chat/files/agentnexus-review.md) 已删除导出分享链接及行尾空白。正文中的历史对话仅是材料。原题保留“图文并貌”原写法。执行 `node datasets/chat/run.mjs nexus` 走部署端，核对 12 例、14 轮。原题分别指定 auto 和 pi，要求 HTML 可下载、两章以上、正文至少 700 字符、含图示及主题词。其余问题覆盖盲审六指标、Taste、设备 Episode、确认偏误、比例差、五层复用、英译、双循环文件、虚构 ROI 反问、跨轮压缩。每轮正反例与约束见[机器预期](../datasets/chat/cases.json)。
+[原始讨论副本](../datasets/chat/files/agentnexus-review.md) 已删除导出分享链接及行尾空白。正文中的历史对话仅是材料。原题保留“图文并貌”原写法。执行 `node datasets/chat/run.mjs nexus` 走部署端，核对 13 例、15 轮。原题分别指定 auto 和 pi，要求 HTML 可下载、两章以上、正文至少 700 字符、含图示及主题词。其余问题覆盖盲审六指标、Taste、设备 Episode、确认偏误、比例差、五层复用、英译、双循环文件、虚构 ROI 反问、跨轮压缩。每轮正反例与约束见[机器预期](../datasets/chat/cases.json)。
+
+`nexus-lectures-split` 是典型失败案例，保留用户原话：格式单独成句（“……不少于5000字。html格式”）、篇幅按单个讲座给出、用“svg图”提配图。旧版把它当成附件问答，180 秒超时且没有正文。要求走 Native 分章写作，交付带图 HTML，正文不少于 20000 字符、至少 8 章。单轮等待上限放宽到 90 分钟（`timeoutMs`）。人工另查是否确为 4 个讲座、每个是否满 5000 字。识别规则的离线回归在 `tests/long-delivery.test.ts`。本例尚未用真实模型跑过。
 
 人工复核重点如下。
 

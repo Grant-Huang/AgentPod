@@ -823,7 +823,31 @@ export interface TaskRecord {
 }
 
 /** 路由日志：记录每条消息的路由结果与耗时，用于验收指标 */
+/** 用户对交付物的要求。小模型填表与现有规则都产出这一结构；没写明的一律为 null */
+export interface DeliveryIntent {
+  deliver: boolean;
+  /** other：要文件，但不是前四种 */
+  format: 'html' | 'markdown' | 'word' | 'presentation' | 'other' | null;
+  pieces: number | null;
+  wordsPerPiece: number | null;
+  totalWords: number | null;
+  bound: 'min' | 'max' | 'about' | 'range' | null;
+  figures: boolean;
+}
+
+/** 小模型填表的旁路记录：只供对照，不影响路由。不含提问原文 */
+export interface DeliveryShadow {
+  rules: DeliveryIntent;
+  model?: DeliveryIntent;
+  /** 两者不一致的字段；model 缺失时为空 */
+  diff: string[];
+  ms: number;
+  tokens: number;
+  error?: 'timeout' | 'invalid' | 'call_failed';
+}
+
 export interface RouteLogEntry {
+  deliveryShadow?: DeliveryShadow;
   piCost?: number;
   decision?: {kind:string; band:string; ceiling?:number; samples:number; successRate?:number; confidence?:number; deliverable?:string; approval:boolean};
   ruleVersion?: string;

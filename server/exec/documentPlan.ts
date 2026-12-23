@@ -1,5 +1,12 @@
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
+import type { DeliveryIntent } from '../../src/shared/types.ts';
 import { MAX_READ_BLOCKS, readBlocks } from './sourceFidelity.ts';
+
+const NEGATED_LEAD = /(?:不需要|不要|无需|不必|不用|禁止|如何|怎么|为什么|解释|能否介绍)[^，,]*$/;
+/** 整句（或逗号后的尾段）只写了格式：“html格式”“格式：html”“输出格式为 Word” */
+const BARE_FORMAT = /(?:^|[，,])\s*(?:(?:输出|交付|文件)?格式\s*[:：为是]?|用|以|按)?\s*(html?|md|markdown|pptx?|word|docx|网页|幻灯片|演示文稿)\s*(?:格式|文件|文档)?\s*$/i;
+/** 能与单独写出的格式搭配成交付要求的动作；比正文里的动作词宽，因为格式已单独点明 */
+const WRITING_ACTION = /整理|总结|梳理|提炼|汇总|归纳|改写|写|做|生成|创建|制作|输出|导出|交付|编写|改编|转换/;
 
 // Only positive output clauses count. An input extension or a format mentioned in a question is not an output.
 export function documentOutput(prompt: string) {
@@ -9,16 +16,31 @@ export function documentOutput(prompt: string) {
     // 字数夹在交付动作和格式之间时先去掉，否则后面的“html格式”接不上前面的动作
     .replace(/[，,][^，,。！？；\n]{0,8}?\d[\d.]*\s*(?:[-~～—到至]+\s*[\d.]+\s*)?万?\s*字[^，,。！？；\n]{0,4}(?=[，,])/g, '');
   let result: 'presentation' | 'word' | 'html' | 'markdown' | undefined;
+  const kindOf = (format: string) =>
+    /ppt|幻灯片|演示文稿/i.test(format)
+      ? 'presentation' as const
+      : /word|docx/i.test(format)
+        ? 'word' as const
+        : /md|markdown/i.test(format)
+          ? 'markdown' as const
+          : 'html' as const;
+  // 前面的句子已经提出肯定的写作要求时，后面单独成句的格式算作它的交付格式
+  let requested = false;
   for (const clause of clean.split(/[。！？；\n]|[，,](?!\s*(?:格式|html|markdown|word|ppt|docx))/i)) {
+    const writing = WRITING_ACTION.exec(clause);
+    if (writing && !NEGATED_LEAD.test(clause.slice(0, writing.index))) requested = true;
+    const bare = BARE_FORMAT.exec(clause);
+    if (bare && requested && !NEGATED_LEAD.test(clause.slice(0, bare.index))) {
+      result = kindOf(bare[1]);
+      continue;
+    }
     const action =
       /(?:生成|创建|制作|交付(?=\s*(?:HTML?|Markdown|PPTX?|Word|DOCX)\b)|导出|做一?份|做个|做一个|写一[个份篇]|另存为|输出|转(?:换)?[成为]|[改换][成为]|整理(?:成|为|一[个份篇])?|改编成|撰写|编写)/i.exec(
         clause,
       );
     if (
       !action ||
-      /(?:不需要|不要|无需|不必|不用|禁止|如何|怎么|为什么|解释|能否介绍)[^，,]*$/.test(
-        clause.slice(0, action.index),
-      )
+      NEGATED_LEAD.test(clause.slice(0, action.index))
     )
       continue;
     const target = clause.slice(action.index).split(/(?:不要|无需|不用|不需要|而非)/)[0];
@@ -36,14 +58,7 @@ export function documentOutput(prompt: string) {
       clause
         .slice(0, action.index)
         .match(/(?:用|以|按)\s*(html|markdown|word|pptx?|docx)\s*(?:格式)?\s*$/i)?.[1];
-    if (format)
-      result = /ppt|幻灯片|演示文稿/i.test(format)
-        ? 'presentation'
-        : /word|docx/i.test(format)
-          ? 'word'
-          : /md|markdown/i.test(format)
-            ? 'markdown'
-            : 'html';
+    if (format) result = kindOf(format);
   }
   return result;
 }
@@ -88,24 +103,74 @@ const LENGTH = {
   normal: { words: 6000, chapterWords: 1000 },
   deep: { words: 28_000, chapterWords: 3000 },
 };
-function writingLength(prompt: string) {
+const NUMBER = '(?<![第\\d.])(?:\\d{1,2}|[一二两三四五六七八九十])';
+const PIECES = '讲座|讲稿|演讲|分享|报告|文章|课程|专题|章节|部分|主题|章|节|讲|篇|场';
+const toNumber = (s: string) => Number(s) || (s === '两' ? 2 : '一二三四五六七八九十'.indexOf(s) + 1);
+
+const AMOUNT = '(?:\\d{3,5}\\s*字?\\s*[-~～—到至]+\\s*)?([\\d.]+)\\s*(万?)\\s*字';
+
+/** 写明的全文总字数，优先于单篇字数 */
+function totalLength(prompt: string) {
+  const m = prompt.match(new RegExp('(?:全文|全部|总共|共计|合计|一共|总字数|总计)[^，。；\\n\\d]{0,8}?' + AMOUNT));
+  return m ? Math.round(Number(m[1]) * (m[2] ? 10_000 : 1)) : 0;
+}
+
+/** “4个讲座，每个5000字”：篇幅按单篇给出时，返回篇数、单篇字数和称呼 */
+function perPieceLength(prompt: string) {
+  const per = prompt.match(new RegExp('每\\s*一?\\s*(?:个|份|次|套|堂|期)?\\s*(' + PIECES + ')?[^，。；\\n\\d]{0,12}?' + AMOUNT));
+  if (!per) return;
+  const words = Math.round(Number(per[2]) * (per[3] ? 10_000 : 1));
+  const counts = [...prompt.matchAll(new RegExp(
+    '(' + NUMBER + ')\\s*(?:(?:个|份|次|套|堂|期)(?!小时|月|人|星期)[^，。；\\n\\d]{0,6}?(' + PIECES + ')|(章节|章|节|讲|篇|场|部分))', 'g'))]
+    .map((m) => ({ count: toNumber(m[1]), name: m[2] ?? m[3] }));
+  const hit = counts.find((c) => c.name === per[1]) ?? (per[1] ? undefined : counts[0]);
+  return hit && words && hit.count > 1 ? { count: hit.count, words, name: hit.name } : undefined;
+}
+
+/** 提问里写明的篇幅：总字数、按篇字数和上下限。没写字数时 asked 为 0 */
+function askedLength(prompt: string) {
+  const total = totalLength(prompt);
+  const piece = total ? undefined : perPieceLength(prompt);
   // 提问里写明的字数优先，支持“8000字”和“2.8万字”两种写法
   const wan = prompt.match(/(\d+(?:\.\d+)?)\s*万字/)?.[1];
-  const asked = wan ? Math.round(Number(wan) * 10_000) : Number(prompt.match(/(\d{3,5})\s*字/)?.[1]) || 0;
-  const deep = /深入|深度|详细|详尽|白皮书/.test(prompt) || asked > LENGTH.normal.words;
-  const tier = deep ? LENGTH.deep : LENGTH.normal;
-  const words = Math.min(asked || tier.words, LENGTH.deep.words);
-  const minChapters = Math.max(2, Math.ceil(words / tier.chapterWords));
+  const asked = total ? total : piece ? piece.count * piece.words : wan ? Math.round(Number(wan) * 10_000) : Number(prompt.match(/(\d{3,5})\s*字/)?.[1]) || 0;
   // 字数允许上下浮动；提问里写了上限、下限或严格要求时按它收紧
   const amount = '[\\d.]+\\s*万?\\s*字';
   const near = (before: string, after: string) => new RegExp('(?:' + before + ')[^，。；\\n]{0,4}' + amount + '|' + amount + '\\s*(?:' + after + ')').test(prompt);
   const span = prompt.match(/(\d{3,5})\s*字?\s*[-~～—到至]+\s*(\d{3,5})\s*字/);
-  const wordRange: readonly [number, number] = span && Number(span[1]) < Number(span[2]) ? [Number(span[1]) / Number(span[2]), 1]
-    : near('严格|正好|刚好|恰好', '整') ? [0.95, 1.05]
-    : near('不超过|不多于|最多|控制在|少于|上限', '以内|之内|以下') ? [0.75, 1]
-    : near('不少于|不低于|至少|超过', '以上') ? [1, 1.25]
-    : [0.75, 1.25];
-  return { words, chapterWords: tier.chapterWords, minChapters, maxChapters: minChapters + 2, deep, asked: asked || undefined, wordRange };
+  const [bound, wordRange]: [NonNullable<DeliveryIntent['bound']>, readonly [number, number]] =
+    span && Number(span[1]) < Number(span[2]) ? ['range', [Number(span[1]) / Number(span[2]), 1]]
+    : near('严格|正好|刚好|恰好', '整') ? ['about', [0.95, 1.05]]
+    : near('不超过|不多于|最多|控制在|(?<!不|不得|不能|不可|不应|不要)少于|上限', '以内|之内|以下') ? ['max', [0.75, 1]]
+    : near('不(?:得|能|可|应|要)?(?:少于|低于)|至少|超过', '以上') ? ['min', [1, 1.25]]
+    : ['about', [0.75, 1.25]];
+  return { piece, asked, bound, wordRange };
+}
+
+/** 现有规则对交付需求的理解，字段与小模型填表一致，便于逐项对照（deliveryIntent.ts） */
+export function deliveryRules(prompt: string): DeliveryIntent {
+  const format = documentOutput(prompt);
+  if (!format) return { deliver: false, format: null, pieces: null, wordsPerPiece: null, totalWords: null, bound: null, figures: false };
+  const { piece, asked, bound } = askedLength(prompt);
+  return {
+    deliver: true, format, pieces: piece?.count ?? null, wordsPerPiece: piece?.words ?? null,
+    totalWords: piece ? null : asked || null, bound: asked ? bound : null, figures: wantsFigures(prompt),
+  };
+}
+
+function writingLength(prompt: string) {
+  const { piece, asked, wordRange } = askedLength(prompt);
+  const deep = /深入|深度|详细|详尽|白皮书/.test(prompt) || asked > LENGTH.normal.words;
+  const tier = deep ? LENGTH.deep : LENGTH.normal;
+  const words = Math.min(asked || tier.words, LENGTH.deep.words);
+  // 分成几篇时按篇取整，每篇的章数相同；本身就按章、节计数的不再细分
+  const minChapters = Math.max(2, piece
+    ? piece.count * Math.ceil(words / piece.count / tier.chapterWords)
+    : Math.ceil(words / tier.chapterWords));
+  const pieces = piece && !/^(?:章节|章|节)$/.test(piece.name)
+    ? { count: piece.count, name: piece.name, words: Math.round(words / piece.count), chapters: minChapters / piece.count }
+    : undefined;
+  return { words, chapterWords: tier.chapterWords, minChapters, maxChapters: minChapters + 2, deep, asked: asked || undefined, wordRange, pieces };
 }
 
 /** 分章写作自己的预算：章节越多，需要的 Token 和时间越多。部署方用环境变量设的上限仍然优先 */
@@ -154,6 +219,12 @@ export function estimateWriting(
   );
 }
 
+/** 是否要求配图；“不需要配图”不算，文件名或议题里的 svg 也不算 */
+function wantsFigures(prompt: string) {
+  const wanted = prompt.replace(/(?:不需要|不要|无需|不用|不必)[^，。；\n]{0,6}?(?:图文|配图|图示|流程图|插图|可视化|图表|svg\s*图?)/gi, '');
+  return /图文|配图|图示|流程图|插图|可视化|图表|svg\s*(?:图|插|矢量|示意)|(?:需要|带|含|有|加|配|用|画|插入)[^，。；\n]{0,6}svg/i.test(wanted);
+}
+
 export function writingPlan(request: string, docs: UploadedDocumentContext[], tables: number, maxSteps = 4) {
   // 换主线时追加的文字只影响写什么，不影响是不是分章写作任务
   const prompt = request.split('\n换主线：')[0];
@@ -176,7 +247,7 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
   return {
     format,
     ...writingLength(prompt),
-    visual: /图文|配图|图示|流程图|插图|可视化|图表/.test(prompt),
+    visual: wantsFigures(prompt),
     // 长资料在写大纲前要通读的段数
     blocks: docs.reduce((n, d) => n + d.fullText.length, 0) > 7500 ? Math.min(MAX_READ_BLOCKS, readBlocks(docs).length) : 0,
   } as const;

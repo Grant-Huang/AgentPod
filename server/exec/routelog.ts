@@ -4,7 +4,7 @@
  */
 import fs from 'node:fs';
 import path from 'node:path';
-import type { RouteLogEntry, RouteTarget } from '../../src/shared/types.ts';
+import type { DeliveryShadow, RouteLogEntry, RouteTarget } from '../../src/shared/types.ts';
 
 export const ROUTE_LOG_LIMIT = 5000;
 const routeDays = Number(process.env.AGENTPOD_ROUTE_LOG_DAYS) || 30;
@@ -56,6 +56,15 @@ export function patchRoute(taskId: string, patch: Partial<RouteLogEntry>): void 
   if (patch.endedAt) print('route.result', entry);
 }
 
+/** 旁路填表晚于路由记录完成，按 traceId 补记；记录已过期时忽略 */
+export function attachDeliveryShadow(traceId: string, messageId: string, shadow: DeliveryShadow): void {
+  const entry = entries.slice().reverse().find((e) => e.traceId === traceId && e.messageId === messageId);
+  if (!entry) return;
+  entry.deliveryShadow = shadow;
+  persist();
+  print('route.delivery_shadow', entry);
+}
+
 export function getRouteLog(limit = 100, traceId?: string): RouteLogEntry[] {
   const now = Date.now();
   const selected = entries.filter((entry) => retained(entry, now) && (!traceId || entry.traceId === traceId));
@@ -101,9 +110,13 @@ export function getRouteStats() {
     byTarget[k].avgFirstOutputMs = sums[k].fn ? Math.round(sums[k].f / sums[k].fn) : 0;
   });
   const complete = recent.filter((e) => e.target === 'complete' && e.ruleId !== 'clarify');
+  const shadows = recent.flatMap((e) => e.deliveryShadow ?? []);
+  const compared = shadows.filter((s) => s.model);
   return {
     total: recent.length,
     byTarget,
+    // 小模型填表与现有规则的对照（AGENTPOD_DELIVERY_SHADOW=1 时才有数据）
+    deliveryShadow: { total: shadows.length, failed: shadows.length - compared.length, agreed: compared.filter((s) => !s.diff.length).length },
     // 验收：普通问答（complete）应恰好 1 次模型调用，且从不启动 Pi
     completeSingleCallRate: complete.length
       ? Number((complete.filter((e) => e.modelCalls === 1).length / complete.length).toFixed(3))
