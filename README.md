@@ -67,7 +67,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - **正文里的 ` ```svg ` 代码块**：聊天回答和 Markdown 预览会把它画成图（先按同一份白名单重建，再用 `<img>` 显示，可切换查看源码）；不合格时显示原因和源码。Markdown 产物里画不出来的块会作为警告退给模型；其他 Markdown 阅读器可能只显示源码。
   - **矢量图 (`.svg`)**：信息图、流程图、架构图等。模型给出 SVG 源码，服务端（`src/shared/svgSanitize.ts`）解析后只保留白名单元素与属性并**重新生成**，脚本、事件属性、外部引用、内嵌网页一律拒绝，不合格时把具体原因退回让模型重试；预览用 `<img>` 显示（不执行脚本、不加载外部资源），可切换查看源码、下载 `.svg` 或在浏览器里导出 PNG。内置技能 `artifact-svg-design` 写明画布、分行、配色和流程图画法。含数据的图表仍走 `emit_report_ui`，不手画。
   - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，可校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
-  - **一份定稿输出多种格式**：写报告时可以一次要多种，例如“输出 HTML、Word、PPT 和 Excel”。文稿先评审定稿再分别输出（`server/exec/outputs.ts`）；Excel (`.xlsx`) 只作为文稿的配套，单独要 Excel 时仍走原流程。规则见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#一份定稿输出多种格式)。
+  - **一份定稿输出多种格式**：写报告时可以一次要多种，例如“输出 HTML、Word、PPT 和 Excel”。文稿先评审定稿再分别输出（`server/exec/outputs.ts`）；Excel (`.xlsx`) 只作为文稿的配套，没有文稿时单独要 Excel 仍走原流程。交付后再说“再给我一份 PPT”或“加一章案例”，会沿用刚才的定稿。规则见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#一份定稿输出多种格式)。
 
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
 - 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：支持从模型、思考强度、技能指令、DAG、系统提示词、写作请求顺序、完整组合或会议视角中选择对比维度，为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
@@ -213,7 +213,7 @@ npm run dev
 
 访问 `http://localhost:3000` 即可打开工作台。
 
-> **监听与登录**：服务默认只监听本机（`127.0.0.1`），本机开发不需要登录。要对外访问（容器、局域网、Cloudflare Tunnel 等），必须先配置登录——监听非本机地址却没配登录时，服务会拒绝启动。运行 `npm run auth:hash` 生成凭据，详见 [docs/AUTH.md](docs/AUTH.md)。
+> **监听与登录**：服务默认只监听本机（`127.0.0.1`），仅本机直连可免登录。声明代理信任或启用安全 Cookie 时必须配齐登录凭据。要对外访问（容器、局域网、Cloudflare Tunnel 等），必须先配置登录——监听非本机地址却没配登录时，服务会拒绝启动。运行 `npm run auth:hash` 生成凭据，详见 [docs/AUTH.md](docs/AUTH.md)。
 
 > **外部世界清单**：接入 MOM-MCP 等外部系统要在部署机上准备 `.agentpod_worlds.json`（本地运行文件，不入库，`deploy.sh.example` 不会创建它）。放在哪里、手写还是在设置页接入、令牌怎么放、部署阶段怎么用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [部署者：创建和维护世界清单](docs/WORLD_ADAPTER.md)（§9.1a）。
 
@@ -406,7 +406,7 @@ npm run start    # 生产模式运行 server.ts
 - `.agentpod_custom_tools.json`：内置工具的启用状态、名称/描述/测试提示覆盖层
 - `.agentpod_model_overrides.json`：（可选）模型 thinking 能力声明的本地覆盖
 - `.agentpod_routes.json` 保存保留期内的路由决策和执行终态，支持按 `traceId` 查询。
-- `.agentpod_attachments/`：上传的文档正文、PDF 原件和工作簿数据（目录 0700、文件 0600，未加密），服务重启后继续可用。总量超过 1 GB 时清理最久未用的。在会话里移除附件不会删除这里的文件，要彻底删除请停服务后清理该目录。可用 `AGENTPOD_ATTACHMENTS_DIR` 改位置
+- `.agentpod_attachments/`：上传的文档正文、PDF 原件、工作簿数据和已交付的定稿（`*.final.json`，不含用到业务系统数据的）（目录 0700、文件 0600，未加密），服务重启后继续可用。总量超过 1 GB 时清理最久未用的。在会话里移除附件不会删除这里的文件，要彻底删除请停服务后清理该目录。可用 `AGENTPOD_ATTACHMENTS_DIR` 改位置
 - `.agentpod_tasks.json`：Direct-first 后台任务记录（重启后未完成任务标记为中断，可重试）
 
 ---

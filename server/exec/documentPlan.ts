@@ -37,6 +37,13 @@ function lastFormats(text: string): OutputFormat[] {
   return [...new Set(kinds)];
 }
 
+/** 文字里出现的全部格式，以及去掉格式名后剩下的文字 */
+export function formatsIn(text: string): { kinds: OutputFormat[]; rest: string } {
+  const kinds: OutputFormat[] = [];
+  const rest = text.replace(new RegExp('(?<![.\\w])' + FORMAT + '(?!\\w)', 'gi'), (m) => { kinds.push(kindOf(m)); return ''; });
+  return { kinds: [...new Set(kinds)], rest };
+}
+
 /**
  * 提问里要交付的全部格式，按提到的顺序。只看肯定的交付说法，输入文件的扩展名、问句里提到的格式都不算。
  * 默认后说的取代先说的；同一句并列，或写了“再、另、附、同时”才算多份。

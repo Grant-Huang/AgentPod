@@ -56,8 +56,10 @@ export function requestedStoryline(prompt: string) {
  * “换主线：……”单独看不出要交付什么，接回历史里最近一次写作提问后再路由。
  * 找不到原提问时原样返回，按普通提问处理。
  */
-export function expandStorylineRequest(prompt: string, history: { role: string; content: string }[]) {
+export function expandStorylineRequest(prompt: string, history: { role: string; content: string }[], delivered?: string) {
   if (!SWITCH.test(prompt)) return prompt;
+  // 中间说过“再给我一份 PPT”之类的话时，以定稿对应的提问为准
+  if (delivered) return delivered.split(APPENDED)[0] + APPENDED + prompt.replace(SWITCH, '').trim();
   const original = [...history].reverse().find((h) => h.role === 'user' && !SWITCH.test(h.content) && h.content.trim() !== prompt.trim());
   return original ? original.content.split(APPENDED)[0] + APPENDED + prompt.replace(SWITCH, '').trim() : prompt;
 }

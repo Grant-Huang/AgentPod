@@ -5,6 +5,7 @@ import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { chapterBudget, documentOutput, writingPlan } from './documentPlan.ts';
 import { matchSourceWriting } from './sourceDag.ts';
+import { loadFinal, saveFinal, type FinalDraft } from './finalDraft.ts';
 import { reusableMaterials } from './materials.ts';
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
@@ -193,6 +194,13 @@ export class TaskManager {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
+  /** 本会话最近一份交付的文件所依据的定稿；最近交付的不是分章文稿时返回空。final 为空表示已失效 */
+  latestFinal(conversationId: string): { id: string; prompt: string; final?: FinalDraft } | undefined {
+    const last = this.list({ conversationId }).find((t) => t.outputs.some((o) => o.kind === 'data' && o.name === 'artifact'));
+    const id = last && this.inputs.get(last.taskId)?.finalId;
+    return id ? { id, prompt: last.prompt, final: loadFinal(id) } : undefined;
+  }
+
   findByMessage(conversationId: string, messageId: string): TaskRecord | undefined {
     const id = this.idem.get(`${conversationId}:${messageId}`);
     return id ? this.tasks.get(id) : undefined;
@@ -245,7 +253,8 @@ export class TaskManager {
     };
     this.tasks.set(task.taskId, task);
     const input = { ...p.input, compare: currentSharedScope() };
-    if (input.enterpriseAssets !== 'none' && documentOutput(input.prompt)) {
+    // 沿用定稿的任务自带断点
+    if (!input.checkpoint && input.enterpriseAssets !== 'none' && documentOutput(input.prompt)) {
       const docs = getDocumentContexts(input.docIds ?? []);
       if (docs.reduce((n, d) => n + d.fullText.length, 0) > 14000 ||
           (p.tier === 'native' && writingPlan(input.prompt, docs, input.workbookId ? 1 : 0, input.settings.maxSteps)))
@@ -629,7 +638,11 @@ export class TaskManager {
     }
     const input = this.inputs.get(task.taskId);
     if (input?.checkpoint) {
-      if (state === 'completed') delete input.checkpoint;
+      if (state === 'completed') {
+        // 导出任务更新原来那份（补上了演示页等），写作任务留下新的一份
+        input.finalId = saveFinal(input, input.exportAs ? input.finalId : undefined) ?? input.finalId;
+        delete input.checkpoint;
+      }
       else if (state === 'failed') {
         detail = (detail || '任务失败') + (input.checkpoint.draft ? '。部分草稿已保存，重试可继续' : '。已保存材料断点，重试可继续');
         task.error = detail;
