@@ -178,12 +178,12 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
   const blocks = plan.blocks ?? 0;
   // audit 为附件字符数：原文写作 DAG 另有全文通读、关系、两道审核和按意见重写
   const audit = plan.audit ? { tokens: Math.round(plan.audit * 0.7) + 170_000 + plan.maxChapters * 42_000, ms: 1_200_000 + plan.maxChapters * 240_000 } : { tokens: 0, ms: 0 };
-  // 每章另画一张关系图：带本章正文输入，最多修复一次
+  // 每章另配图（至多两张，一次请求）：带本章正文输入，最多重试一次
   const figures = plan.visual ? plan.maxChapters : 0;
   return {
     // 通读每段约 8000 字符输入加要点输出
-    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens + figures * 8_000,
-    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms + figures * 45_000,
+    maxTokens: 20_000 + plan.maxChapters * 18_000 + blocks * 9_000 + audit.tokens + figures * 12_000,
+    timeoutMs: plan.maxChapters * (plan.deep ? 180_000 : 90_000) + blocks * 60_000 + audit.ms + figures * 60_000,
   };
 }
 

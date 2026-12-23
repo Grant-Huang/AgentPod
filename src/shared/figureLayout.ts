@@ -27,6 +27,9 @@ export const FIGURE_NAMES: Record<FigureType, string> = {
   relation: '关系图', timeline: '时间线', compare: '对照表', checks: '逐项检查', cycle: '循环图',
 };
 
+/** 各图型的主字段 */
+export const MAIN_FIELD: Record<FigureType, string> = { relation: 'zones', timeline: 'stages', compare: 'rows', checks: 'checks', cycle: 'steps' };
+
 export const figureType = (spec: FigureSpec): FigureType => ('type' in spec ? spec.type : 'relation');
 
 /** 图里所有要显示的文字；用来核对数字是否出自正文，不含 id 等内部字段 */
@@ -52,7 +55,8 @@ export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
     try { data = JSON.parse(raw); } catch { throw reject([`${label}diagram 不是合法的 JSON`]); }
   }
   const root = obj(data);
-  const type = str(root.type) || 'relation';
+  // 模型偶尔漏写 type：各图型的主字段互不相同，可以据此判断
+  const type = str(root.type) || (Object.keys(MAIN_FIELD) as FigureType[]).find((t) => Array.isArray(root[MAIN_FIELD[t]])) || 'relation';
   if (type === 'relation') return parseDiagramSpec(data, label);
 
   const errors: string[] = [];
@@ -82,7 +86,7 @@ export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
           title: take(o.title, 16, at + ' title', true),
           time: take(o.time, 16, at + ' time'),
           points: (o.points === undefined ? [] : list(o.points, 0, 4, at + ' points')).map((p) => take(p, 30, at + '要点')).filter(Boolean),
-          gate: take(o.gate, 30, at + ' gate'),
+          gate: take(o.gate, 40, at + ' gate'),
         };
       }),
     };

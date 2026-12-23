@@ -1,22 +1,24 @@
 /**
- * 分章长文的章节图示：章节定稿后，让模型按本章正文选图型、填内容，
+ * 分章长文的章节图示：章节定稿后，让模型按本章正文决定画几张、放在哪一段后面，并选图型、填内容，
  * 位置和走线由 src/shared/figureLayout.ts 计算。
  *
  * 单独成一步而不是写在正文里：正文的输出额度和修复逻辑不受影响，图画不出来也只退回步骤图示。
  */
-import { FIGURE_NAMES, figureTexts, figureType, layoutFigure, parseFigureSpec, type FigureSpec } from '../../src/shared/figureLayout.ts';
+import { FIGURE_NAMES, figureTexts, figureType, layoutFigure, MAIN_FIELD, parseFigureSpec, type FigureSpec } from '../../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
 
-/** 每章图示的输出上限；12 个节点、15 条关系的 JSON 约 1200 token，留一倍余量 */
-export const FIGURE_TOKENS = 2600;
+/** 每章最多几张图 */
+export const MAX_FIGURES = 2;
+/** 每章图示的输出上限；一张 12 个节点、15 条关系的图约 1200 token，按两张留余量 */
+export const FIGURE_TOKENS = 4200;
 
-/** null 表示模型判断本章没有适合画的内容 */
-export type ChapterFigure = FigureSpec | null;
+/** 一张图及其位置：放在本章第 after 段之后（从 1 数）；0 表示放在正文之前作导读 */
+export interface PlacedFigure { after: number; spec: FigureSpec }
 
 /** 选图型和填内容的规则；分章写作与 Pi 讲稿共用 */
 export const FIGURE_GUIDE =
   '先判断本章最值得画的内容是什么结构，再选对应的图型，不要把什么都画成方框连线：\n' +
-  '- timeline：按日期、周期或项目阶段推进；只是操作步骤、排查步骤的不算。{"type":"timeline","title":"","subtitle":"","stages":[{"title":"","time":"","points":[""],"gate":"进入下一阶段的条件，没有就留空"}]}，2–6 个阶段，每个最多 4 条要点\n' +
+  '- timeline：按日期、周期或项目阶段推进；只是操作步骤、排查步骤的不算。{"type":"timeline","title":"","subtitle":"","stages":[{"title":"","time":"","points":[""],"gate":"进入下一阶段的条件，没有就留空"}]}，2–6 个阶段，每个最多 4 条要点，gate 不超过 25 字\n' +
   '- compare：同一组维度下比较 2–4 个对象、做法或前后状态。{"type":"compare","title":"","subtitle":"","columns":["",""],"rows":[{"title":"维度","cells":["",""]}],"highlight":"要突出的列名，可留空"}，2–7 行；columns 只写比较对象，不含“维度”这一列，每行 cells 的个数等于 columns 的个数\n' +
   '- checks：依次过关的检查、排查或拦截，每一关都有不通过的去向；title 写检查什么，detail 写通过的标准，fail 写不通过时怎么处理，不要写成缺陷描述。{"type":"checks","title":"","subtitle":"","checks":[{"title":"","detail":"","fail":"不通过怎么办"}],"result":"全部通过后的结果"}，2–6 项\n' +
   '- cycle：最后一步的结果确实回到第一步、反复进行。{"type":"cycle","title":"","subtitle":"","steps":[{"title":"","detail":""}],"center":"循环的作用"}，3–6 步\n' +
@@ -27,33 +29,95 @@ export const FIGURE_GUIDE =
 /** 前面各章已经画好的图：避免连续使用同一种图型、重复同一个内容 */
 export type DrawnFigure = { chapter: number; spec: FigureSpec };
 
-export function figureRequest(n: number, heading: string, chapter: string, steps: string[], drawn: DrawnFigure[] = [], error = ''): string {
+export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = ''): string {
   return (
-    '为第 ' + n + ' 章「' + heading + '」画一张图，只返回单个 JSON 对象，不写坐标。\n' + FIGURE_GUIDE + '\n' +
+    '为第 ' + n + ' 章「' + heading + '」配图，只返回单个 JSON 对象，不写坐标：{"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
+    '先通读本章，找出读者只看文字难以看清的地方，在那里配图，全章 0–' + MAX_FIGURES + ' 张。多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。' +
+    'after 是正文里方括号中的段落编号，图会紧跟在那一段后面：选图所解释的内容刚讲完的那一段，不要一律放到章末；概括全章的图可以写 0，放在正文之前作导读。每张图只画它附近那部分内容。\n' +
+    FIGURE_GUIDE + '\n' +
     (drawn.length
       ? '前面各章已经画过：' + drawn.map((d) => '第 ' + d.chapter + ' 章 ' + figureType(d.spec) + '「' + d.spec.title + '」').join('；') +
         '。不要重复同样的内容；几种图型都合适时，选近几章没用过的，但不要为了变化而硬套不合适的图型。\n'
       : '') +
-    '只用本章正文里的内容和数字，不补充新事实，也不要把段落逐条装进图里。文字已经足够清楚、画图不会更好懂时返回 {"skip":true}。\n' +
-    (error ? '上次的图有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
+    '只用本章正文里的内容和数字，不补充新事实，也不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。文字已经足够清楚、画图不会更好懂时返回 {"figures":[]}。\n' +
+    (error ? '上次的结果有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
     (steps.length > 1 ? '本章关键环节：' + steps.join(' → ') + '\n' : '') +
-    '本章正文\n' + chapter
+    '本章正文\n' + paragraphs.map((x, i) => '[' + (i + 1) + '] ' + x).join('\n\n') + (takeaway ? '\n\n结论：' + takeaway : '')
   );
 }
 
-/** 前两章和这一章都是同一种图型时，返回请模型重选的理由；否则为空 */
-export function repeatedFigure(spec: FigureSpec, drawn: DrawnFigure[]): string {
-  const type = figureType(spec);
-  const recent = drawn.slice(-2);
-  if (recent.length < 2 || recent.some((d) => figureType(d.spec) !== type)) return '';
-  return '连续三张都是' + FIGURE_NAMES[type] + '（' + type + '）。请重新判断本章内容的结构，有更合适的图型就换；确认上次的最合适时返回 {"skip":true}，会沿用上次的图。';
+/** 接着前面的图看，出现连续三张同一种图型时，返回请模型重选的理由；否则为空 */
+export function repeatedFigure(figures: PlacedFigure[], drawn: DrawnFigure[]): string {
+  const types = [...drawn.slice(-2), ...figures].map((d) => figureType(d.spec));
+  const type = types.find((t, i) => i >= 2 && t === types[i - 1] && t === types[i - 2]);
+  if (!type) return '';
+  return '连续三张都是' + FIGURE_NAMES[type] + '（' + type + '）。请重新判断内容的结构，有更合适的图型就换；确认上次的最合适时返回 {"figures":[]}，会沿用上次的图。';
+}
+
+const LIST_ITEM = /^\s*(?:[-*+]|\d+[.、)])\s/;
+/** 只有小标题、没有正文的段落；整段加粗的一行也当小标题 */
+const bareHeading = (x: string) => /^(?:#{3,6} [^\n]+|\*\*[^*\n]{1,40}\*\*)$/.test(x.trim());
+
+/** 图不能隔开小标题与正文、引出语与它引出的内容，也不能插在列表中间；遇到时顺延到后面最近的合适位置 */
+export function settleAfter(after: number, paragraphs: string[]): number {
+  let at = after;
+  while (at > 0 && at < paragraphs.length) {
+    const here = paragraphs[at - 1];
+    const last = here.trim().split('\n').at(-1)!;
+    // 总标题或引出语后面紧接下一级小标题：两者之间正适合放总览图
+    if (bareHeading(paragraphs[at])) break;
+    if (!bareHeading(last) && !/[：:]\**$/.test(last) && !(LIST_ITEM.test(last) && LIST_ITEM.test(paragraphs[at]))) break;
+    at++;
+  }
+  return at;
+}
+
+/** 取出一项里的图：模型偶尔不写 diagram、把字段直接放在外层，或者多包一层图型名 */
+function diagramOf(item: any): unknown {
+  const inner = item?.diagram ?? item;
+  for (const type of Object.keys(MAIN_FIELD)) {
+    const wrapped = inner?.[type];
+    if (wrapped && typeof wrapped === 'object' && !Array.isArray(wrapped)) return { type, ...wrapped };
+  }
+  return inner;
+}
+
+/**
+ * 校验一章的配图。有问题时抛错，让模型带着原因改一次；
+ * final 为真（已经改过一次）时尽量保住能用的图：位置不对的放到章末，不合格或多出来的去掉。
+ */
+export function parseChapterFigures(data: any, paragraphs: string[], takeaway: string, final = false): PlacedFigure[] {
+  if (data?.skip === true) return [];
+  // 模型偶尔省掉外层，直接给一张图：没有位置信息，放到章末
+  const items: any[] = Array.isArray(data?.figures) ? data.figures : [{ after: paragraphs.length, diagram: data }];
+  const chapter = paragraphs.join('\n\n') + '\n' + takeaway;
+  const errors: string[] = [];
+  const placed: PlacedFigure[] = [];
+  if (items.length > MAX_FIGURES) errors.push('一章最多 ' + MAX_FIGURES + ' 张图，现在是 ' + items.length + ' 张');
+  items.slice(0, MAX_FIGURES).forEach((item, i) => {
+    const label = '第 ' + (i + 1) + ' 张图：';
+    try {
+      const spec = parseChapterFigure(diagramOf(item), chapter);
+      const wanted = typeof item.after === 'string' && item.after.trim() ? Number(item.after) : item.after;
+      const valid = Number.isInteger(wanted) && wanted >= 0 && wanted <= paragraphs.length;
+      if (!valid) errors.push(label + 'after 应为 0–' + paragraphs.length + ' 的段落编号');
+      const after = settleAfter(valid ? wanted : paragraphs.length, paragraphs);
+      // 两张图之间至少要有一段正文，小标题不算
+      const crowded = placed.some((x) => paragraphs.slice(Math.min(x.after, after), Math.max(x.after, after)).every(bareHeading));
+      if (crowded) errors.push(label + '和另一张图挨在一起，请放到不同的内容后面，或只留一张');
+      else placed.push({ after, spec });
+    } catch (e) {
+      errors.push(label + (e instanceof Error ? e.message : String(e)));
+    }
+  });
+  if (errors.length && !(final && placed.length)) throw Error(errors.join('\n'));
+  return placed.sort((a, b) => a.after - b.after);
 }
 
 const NUMBER = /\d+(?:[.,]\d+)*%?/g;
 
 /** 校验模型给的图；图里出现正文没有的数字时拒绝，不让图带进编造的数据 */
-export function parseChapterFigure(data: unknown, chapter: string): ChapterFigure {
-  if (data && typeof data === 'object' && (data as { skip?: unknown }).skip === true) return null;
+export function parseChapterFigure(data: unknown, chapter: string): FigureSpec {
   const spec = parseFigureSpec(data);
   const words = figureTexts(spec);
   const known = new Set(chapter.match(NUMBER) ?? []);
@@ -72,9 +136,9 @@ export function figureSvg(spec: FigureSpec, idPrefix: string): string {
   return sanitizeSvg(layoutFigure(spec), { idPrefix }).svg.replace(/max-width:(\d+)px;/, (rule, w) => rule + 'min-width:' + Math.min(680, Number(w)) + 'px;');
 }
 
-/** HTML 成品里的图 */
-export function figureHtml(spec: FigureSpec, chapter: number): string {
-  return '<figure class="diagram">' + figureSvg(spec, 'fig' + chapter + '-') + '</figure>';
+/** HTML 成品里的图；id 在同一页面里不能重复 */
+export function figureHtml(spec: FigureSpec, id: string): string {
+  return '<figure class="diagram">' + figureSvg(spec, 'fig' + id + '-') + '</figure>';
 }
 
 /** Markdown 成品里的图：本平台预览会自动排版显示 */

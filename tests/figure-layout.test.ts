@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { repeatedFigure, figureHtml, figureRequest, parseChapterFigure } from '../server/exec/chapterFigure.ts';
+import { figureHtml, figureRequest, parseChapterFigure, parseChapterFigures, repeatedFigure, settleAfter } from '../server/exec/chapterFigure.ts';
 import { figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
@@ -52,9 +52,9 @@ describe('多图型排版', () => {
 
   it('内联到页面时：宽图最小 680px，窄图不被放大', () => {
     const narrow = parseFigureSpec({ title: '', zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: '甲' }] }], edges: [] });
-    const [, max, min] = figureHtml(narrow, 1).match(/max-width:(\d+)px;min-width:(\d+)px/)!;
+    const [, max, min] = figureHtml(narrow, '1').match(/max-width:(\d+)px;min-width:(\d+)px/)!;
     assert.ok(Number(max) < 680 && min === max);
-    assert.match(figureHtml(parseFigureSpec({ type: 'cycle', title: '', ...makers.cycle.make(3, false) }), 1), /max-width:1016px;min-width:680px/);
+    assert.match(figureHtml(parseFigureSpec({ type: 'cycle', title: '', ...makers.cycle.make(3, false) }), '1'), /max-width:1016px;min-width:680px/);
   });
 
   it('各图型里的数字都要出自正文', () => {
@@ -66,9 +66,36 @@ describe('多图型排版', () => {
   it('请求里带上前面各章的图型和图名；连续第三张同图型才要求重选', () => {
     const spec = parseFigureSpec({ type: 'cycle', title: '闭环', ...makers.cycle.make(3, false) });
     const other = parseFigureSpec({ type: 'checks', title: '过关', ...makers.checks.make(2, false) });
-    assert.match(figureRequest(2, '标题', '正文', [], [{ chapter: 1, spec }]), /已经画过：第 1 章 cycle「闭环」/);
-    assert.equal(repeatedFigure(spec, [{ chapter: 1, spec }]), '');
-    assert.equal(repeatedFigure(spec, [{ chapter: 1, spec }, { chapter: 2, spec: other }]), '');
-    assert.match(repeatedFigure(spec, [{ chapter: 1, spec }, { chapter: 2, spec }]), /连续三张都是循环图/);
+    assert.match(figureRequest(2, '标题', ['正文'], '', [], [{ chapter: 1, spec }]), /已经画过：第 1 章 cycle「闭环」/);
+    assert.equal(repeatedFigure([{ after: 1, spec }], [{ chapter: 1, spec }]), '');
+    assert.equal(repeatedFigure([{ after: 1, spec }], [{ chapter: 1, spec }, { chapter: 2, spec: other }]), '');
+    assert.match(repeatedFigure([{ after: 1, spec }], [{ chapter: 1, spec }, { chapter: 2, spec }]), /连续三张都是循环图/);
+    // 同一章的两张图也算在内
+    assert.match(repeatedFigure([{ after: 1, spec }, { after: 3, spec }], [{ chapter: 1, spec }]), /连续三张/);
+  });
+
+  it('图的位置：不隔开小标题、引出语和列表', () => {
+    const ps = ['开头', '### 小节', '分三步：', '1. 甲', '2. 乙', '收尾', '#### 末节\n正文'];
+    assert.deepEqual([0, 1, 2, 3, 4, 5, 6, 7].map((n) => settleAfter(n, ps)), [0, 1, 5, 5, 5, 5, 6, 7]);
+    assert.deepEqual([1, 2, 3].map((n) => settleAfter(n, ['分两段：', '### 总览', '**阶段一**', '正文'])), [1, 2, 4]);
+  });
+
+  it('一章多图：位置不对、挨在一起、超过两张先退回；改过一次后保住能用的', () => {
+    const ps = ['甲段', '### 小节', '乙段', '丙段'];
+    const diagram = { type: 'cycle', title: '闭环', ...makers.cycle.make(3, false) };
+    const parse = (figures: unknown[], final = false) => parseChapterFigures({ figures }, ps, '', final).map((x) => x.after);
+    assert.deepEqual(parse([{ after: 3, diagram }, { after: '0', diagram }]), [0, 3]);
+    assert.deepEqual(parse([]), []);
+    // 漏写 type、字段放在外层、多包一层图型名，都认
+    const { type, ...bare } = diagram;
+    assert.deepEqual(parse([{ after: 1, diagram: bare }, { after: 3, ...diagram }]), [1, 3]);
+    assert.deepEqual(parse([{ after: 1, diagram: { [type]: bare } }]), [1]);
+    assert.throws(() => parse([{ after: 9, diagram }]), /第 1 张图：after 应为 0–4/);
+    assert.throws(() => parse([{ diagram }]), /after 应为/);
+    assert.throws(() => parse([{ after: 3, diagram }, { after: 2, diagram }]), /挨在一起/);
+    assert.throws(() => parse([1, 2, 3].map(() => ({ after: 1, diagram }))), /最多 2 张/);
+    assert.deepEqual(parse([{ after: 9, diagram }], true), [4]);
+    assert.deepEqual(parse([{ after: 1, diagram }, { after: 3, diagram: { type: 'pie' } }], true), [1]);
+    assert.throws(() => parse([{ after: 1, diagram: {} }], true), /第 1 张图/);
   });
 });

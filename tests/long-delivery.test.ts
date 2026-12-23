@@ -158,7 +158,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
         return;
       }
       // 章节关系图同样单独应答：这里只看正文交付，回答“不画”
-      if (tier === 'native' && JSON.stringify(body.messages).includes('画一张图，只返回')) {
+      if (tier === 'native' && JSON.stringify(body.messages).includes('配图，只返回')) {
         reads.push(body);
         res.writeHead(200, { 'Content-Type': 'application/json' });
         res.end(JSON.stringify({

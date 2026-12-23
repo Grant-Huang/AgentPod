@@ -257,7 +257,7 @@ flowchart LR
 - **12 列 Bento 排版纪律**：并排双图使用 `half + half`（6+6）或 `wide + narrow`（7+5）；`insight` 结论卡强制 `full`（跨整行），防止出现孤立半行留白。
 - **全量表与零捏造原则**：图表中的每个数值必须来自 `run_sql` 返回行或已解析文档明确原文。
 - **SVG 产物（信息图 / 流程图）**：`create_artifact` 的 `svg` 格式。安全底线在确定性代码（`src/shared/svgSanitize.ts`，前后端共用）：解析 → 白名单 → 重新生成，而不是“检查后原样放行”；硬错误（脚本、事件属性、外部引用、结构不合法等）退回给模型重试，版面问题（文字超出画布、引用了不存在的 `#id`）只给警告。预览用 `<img>` 数据地址显示，浏览器在这种方式下不执行脚本、不加载外部资源；设计方法由内置技能 `artifact-svg-design` 承载。第一版不支持滤镜、图案、蒙版、内嵌图片，也不做流式预览（工具参数不是增量下发的），产物仍在服务端内存里，重启后下载会提示过期。
-- **正文里的 ` ```svg ` 代码块**：聊天回答与 Markdown 产物预览由 `src/components/SvgBlock.tsx` 渲染：流式未写完时占位，写完后走同一个 `sanitizeSvg`，再用 `<img>` 显示；不合格显示原因和源码。Markdown 产物生成时由 `checkMarkdownSvgs` 检查，只给警告，不改写正文。Direct 层输出额度小，不引导画图；分章长文在每章定稿后另画一张图，见 `server/exec/chapterFigure.ts`。
+- **正文里的 ` ```svg ` 代码块**：聊天回答与 Markdown 产物预览由 `src/components/SvgBlock.tsx` 渲染：流式未写完时占位，写完后走同一个 `sanitizeSvg`，再用 `<img>` 显示；不合格显示原因和源码。Markdown 产物生成时由 `checkMarkdownSvgs` 检查，只给警告，不改写正文。Direct 层输出额度小，不引导画图；分章长文在正文定稿后逐章配图并插入对应段落之后，见 `server/exec/chapterFigure.ts`。
 - **关系图自动排版**：`src/shared/diagramLayout.ts` 接收 `{title, subtitle, zones, edges}`（上限 8 个分区、30 个节点、45 条关系），输出 SVG 后仍走 `sanitizeSvg`。做法：分区排成横带，节点按行列对齐；横线只走行间通道里的车道，跨行竖线只走避开节点和分区标题的空档或图外侧；无文字且同起点或同终点的线合成一束；标签找不到空位时改为编号，说明放在图下。输入有误时把全部问题一次退给模型。四象限、三角、时序条、曲线不在此列，仍由模型手写 SVG。
 - **多图型排版**：`src/shared/figureLayout.ts` 是 `diagram` 规格的统一入口，按 `type` 分派：`relation`（缺省，即上一条）、`timeline`（2–6 个阶段，可带过关条件）、`compare`（2–4 个对象 × 2–7 个维度）、`checks`（2–6 项依次通过的检查及不通过的去向）、`cycle`（3–6 个首尾相接的环节）。后四种以中性灰为底，颜色只表示含义：蓝＝主线或重点，琥珀＝条件，红＝不通过，绿＝通过。目前只有章节图（分章写作、Pi 讲稿）的提示会引导模型选图型；`create_artifact` 的参数说明和聊天提示仍只介绍关系图。
 - **概念图规则**：`server/svgRules.ts`，完整版进入两个产物技能，精简版进入 Native 系统提示。画布边长允许 16–5000。
