@@ -1,0 +1,369 @@
+/**
+ * 图示的统一入口与非关系图图型的排版。
+ *
+ * 为什么需要：只有“分区框 + 连线”一种图型时，时间推进、方案对照、逐项检查都会被画成同一张框线图。
+ * 这里按内容结构提供多种图型，模型只选图型、填内容，坐标仍全部由代码计算：
+ *  - relation：分区、节点和连线，排版在 diagramLayout.ts；type 缺省时就是它
+ *  - timeline：按先后推进的阶段，可带进入下一阶段的条件
+ *  - compare ：同一组维度下比较几个对象
+ *  - checks  ：依次通过的检查，每一关有各自的不通过去向
+ *  - cycle   ：首尾相接、反复进行的环节
+ *
+ * 新图型以中性灰为底，颜色只表示含义：蓝＝主线或重点，琥珀＝条件，红＝不通过，绿＝通过。
+ * 前后端共用，不能引用 Node 内置模块。输出仍要经过 svgSanitize.ts。
+ */
+import { FONT, layoutDiagram, obj, parseDiagramSpec, str, textWidth, wrap, type DiagramSpec } from './diagramLayout.ts';
+import { SvgRejectedError } from './svgSanitize.ts';
+
+interface Heading { title: string; subtitle: string }
+export interface TimelineSpec extends Heading { type: 'timeline'; stages: Array<{ title: string; time: string; points: string[]; gate: string }> }
+export interface CompareSpec extends Heading { type: 'compare'; columns: string[]; rows: Array<{ title: string; cells: string[] }>; highlight: string }
+export interface ChecksSpec extends Heading { type: 'checks'; checks: Array<{ title: string; detail: string; fail: string }>; result: string }
+export interface CycleSpec extends Heading { type: 'cycle'; steps: Array<{ title: string; detail: string }>; center: string }
+export type FigureSpec = DiagramSpec | TimelineSpec | CompareSpec | ChecksSpec | CycleSpec;
+export type FigureType = 'relation' | 'timeline' | 'compare' | 'checks' | 'cycle';
+
+export const FIGURE_NAMES: Record<FigureType, string> = {
+  relation: '关系图', timeline: '时间线', compare: '对照表', checks: '逐项检查', cycle: '循环图',
+};
+
+/** 各图型的主字段 */
+export const MAIN_FIELD: Record<FigureType, string> = { relation: 'zones', timeline: 'stages', compare: 'rows', checks: 'checks', cycle: 'steps' };
+
+export const figureType = (spec: FigureSpec): FigureType => ('type' in spec ? spec.type : 'relation');
+
+/** 图里所有要显示的文字；用来核对数字是否出自正文，不含 id 等内部字段 */
+export function figureTexts(spec: FigureSpec): string[] {
+  const head = [spec.title, spec.subtitle];
+  if (!('type' in spec)) {
+    return [...head, ...spec.edges.map((e) => e.label), ...spec.zones.flatMap((z) => [z.title, ...z.nodes.flatMap((n) => [n.title, n.detail])])];
+  }
+  switch (spec.type) {
+    case 'timeline': return [...head, ...spec.stages.flatMap((s) => [s.title, s.time, ...s.points, s.gate])];
+    case 'compare': return [...head, ...spec.columns, ...spec.rows.flatMap((r) => [r.title, ...r.cells])];
+    case 'checks': return [...head, ...spec.checks.flatMap((c) => [c.title, c.detail, c.fail]), spec.result];
+    case 'cycle': return [...head, ...spec.steps.flatMap((s) => [s.title, s.detail]), spec.center];
+  }
+}
+
+// ─────────────────────────── 输入校验 ───────────────────────────
+
+/** 归一化并校验；所有问题一次列全，让模型一轮改完。接受对象或 JSON 字符串 */
+export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
+  let data: unknown = raw;
+  if (typeof raw === 'string') {
+    try { data = JSON.parse(raw); } catch { throw reject([`${label}diagram 不是合法的 JSON`]); }
+  }
+  const root = obj(data);
+  // 模型偶尔漏写 type：各图型的主字段互不相同，可以据此判断
+  const type = str(root.type) || (Object.keys(MAIN_FIELD) as FigureType[]).find((t) => Array.isArray(root[MAIN_FIELD[t]])) || 'relation';
+  if (type === 'relation') return parseDiagramSpec(data, label);
+
+  const errors: string[] = [];
+  /** 取一段文字并检查字数；required 时不能为空 */
+  const take = (v: unknown, max: number, where: string, required = false): string => {
+    const text = str(v);
+    if (required && !text) errors.push(`${where}不能为空`);
+    if (Array.from(text).length > max) errors.push(`${where}「${text.slice(0, 12)}…」超过 ${max} 个字，请缩短`);
+    return text;
+  };
+  /** 取一个数组并检查个数；超出的部分不再逐项检查 */
+  const list = (v: unknown, min: number, max: number, where: string): unknown[] => {
+    const items = Array.isArray(v) ? v : [];
+    if (items.length < min || items.length > max) errors.push(`${where}要有 ${min}–${max} 个，现在是 ${items.length} 个`);
+    return items.slice(0, max);
+  };
+  const head = { title: take(root.title, 40, '图名'), subtitle: take(root.subtitle, 60, '副标题') };
+
+  let spec: FigureSpec;
+  if (type === 'timeline') {
+    spec = {
+      type, ...head,
+      stages: list(root.stages, 2, 6, 'stages（阶段）').map((s, i) => {
+        const o = obj(s);
+        const at = `第 ${i + 1} 个阶段的`;
+        return {
+          title: take(o.title, 16, at + ' title', true),
+          time: take(o.time, 16, at + ' time'),
+          points: (o.points === undefined ? [] : list(o.points, 0, 4, at + ' points')).map((p) => take(p, 30, at + '要点')).filter(Boolean),
+          gate: take(o.gate, 40, at + ' gate'),
+        };
+      }),
+    };
+  } else if (type === 'compare') {
+    const columns = list(root.columns, 2, 4, 'columns（比较对象）').map((c, i) => take(c, 16, `第 ${i + 1} 列的名称`, true));
+    const highlight = str(root.highlight);
+    // 重点列按列名指定，不用序号，避免从 0 还是从 1 数的歧义
+    if (highlight && !columns.includes(highlight)) errors.push(`highlight「${highlight.slice(0, 16)}」不是 columns 里的名称`);
+    spec = {
+      type, ...head, columns, highlight,
+      rows: list(root.rows, 2, 7, 'rows（比较维度）').map((r, i) => {
+        const o = obj(r);
+        const cells = (Array.isArray(o.cells) ? o.cells : []).map((c) => take(c, 40, `第 ${i + 1} 行的单元格`));
+        if (cells.length !== columns.length) errors.push(`第 ${i + 1} 行有 ${cells.length} 个单元格，应与 columns 一样是 ${columns.length} 个`);
+        return { title: take(o.title, 12, `第 ${i + 1} 行的 title`, true), cells };
+      }),
+    };
+  } else if (type === 'checks') {
+    spec = {
+      type, ...head,
+      checks: list(root.checks, 2, 6, 'checks（检查项）').map((c, i) => {
+        const o = obj(c);
+        const at = `第 ${i + 1} 项检查的`;
+        return { title: take(o.title, 20, at + ' title', true), detail: take(o.detail, 36, at + ' detail'), fail: take(o.fail, 36, at + ' fail（不通过的去向）', true) };
+      }),
+      result: take(root.result, 36, 'result（全部通过后的结果）', true),
+    };
+  } else if (type === 'cycle') {
+    spec = {
+      type, ...head,
+      steps: list(root.steps, 3, 6, 'steps（环节）').map((s, i) => {
+        const o = obj(s);
+        return { title: take(o.title, 14, `第 ${i + 1} 个环节的 title`, true), detail: take(o.detail, 30, `第 ${i + 1} 个环节的 detail`) };
+      }),
+      center: take(root.center, 24, 'center'),
+    };
+  } else {
+    throw reject([`${label}不支持的图型「${type.slice(0, 20)}」，可用：${Object.keys(FIGURE_NAMES).join('、')}`]);
+  }
+  if (errors.length > 0) throw reject(errors.slice(0, 12).map((e) => label + e));
+  return spec;
+}
+
+function reject(errors: string[]): SvgRejectedError {
+  return new SvgRejectedError(`图示未通过校验，请按下面的提示修改后重新调用：\n${errors.map((e, i) => `${i + 1}. ${e}`).join('\n')}`, errors);
+}
+
+// ─────────────────────────── 绘图零件 ───────────────────────────
+
+const WIDTH = 960;
+const PAD = 28;
+const INK = '#0f172a';
+const MUTED = '#475569';
+const LINE = '#cbd5e1';
+const SOFT = '#f8fafc';
+const MAIN = { fill: '#eff6ff', stroke: '#2563eb', text: '#1e40af' };
+const GATE = { fill: '#fffbeb', stroke: '#d97706', text: '#92400e' };
+const FAIL = { fill: '#fef2f2', stroke: '#dc2626', text: '#991b1b' };
+const PASS = { fill: '#f0fdf4', stroke: '#16a34a', text: '#166534' };
+
+const esc = (s: string): string => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+const f = (v: number): string => String(Math.round(v * 10) / 10);
+const lineHeight = (size: number): number => Math.round(size * 1.4);
+
+interface TextStyle { size: number; fill: string; bold?: boolean; middle?: boolean }
+
+/** 从 top 往下逐行写字，返回写完后的纵坐标 */
+function write(out: string[], lines: string[], x: number, top: number, s: TextStyle): number {
+  const lh = lineHeight(s.size);
+  lines.forEach((l, i) => out.push(
+    `<text x="${f(x)}" y="${f(top + i * lh + s.size)}" font-size="${s.size}" fill="${s.fill}"${s.middle ? ' text-anchor="middle"' : ''}${s.bold ? ' font-weight="600"' : ''}>${esc(l)}</text>`));
+  return top + lines.length * lh;
+}
+const heightOf = (lines: string[], size: number): number => lines.length * lineHeight(size);
+const box = (x: number, y: number, w: number, h: number, fill: string, stroke: string, rx = 8): string =>
+  `<rect x="${f(x)}" y="${f(y)}" width="${f(w)}" height="${f(h)}" rx="${rx}" fill="${fill}" stroke="${stroke}" stroke-width="1.5"/>`;
+const arrow = (d: string, color: string, id: string): string =>
+  `<path d="${d}" fill="none" stroke="${color}" stroke-width="2" marker-end="url(#${id})"/>`;
+const marker = (id: string, color: string): string =>
+  `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker>`;
+
+/** 标题和主体内容合成一份 SVG；draw 从给定纵坐标开始画，返回底边 */
+function frame(spec: Heading, draw: (out: string[], top: number) => number): string {
+  const out: string[] = [];
+  let y = write(out, wrap(spec.title, 24, WIDTH), WIDTH / 2, 0, { size: 24, fill: INK, bold: true, middle: true });
+  if (spec.subtitle) y = write(out, wrap(spec.subtitle, 15, WIDTH), WIDTH / 2, y + 2, { size: 15, fill: MUTED, middle: true });
+  const bottom = draw(out, y > 0 ? y + 22 : 0);
+  const size = `width="${WIDTH + PAD * 2}" height="${Math.ceil(bottom + PAD * 2)}"`;
+  return `<svg viewBox="${-PAD} ${-PAD} ${WIDTH + PAD * 2} ${Math.ceil(bottom + PAD * 2)}" font-family="${FONT}">` +
+    (spec.title ? `<title>${esc(spec.title)}</title>` : '') +
+    `<defs>${marker('arrow-main', MAIN.stroke)}${marker('arrow-fail', FAIL.stroke)}</defs>` +
+    `<rect x="${-PAD}" y="${-PAD}" ${size} fill="#ffffff"/>${out.join('')}</svg>`;
+}
+
+// ─────────────────────────── 各图型 ───────────────────────────
+
+/** 时间线：一条横轴串起各阶段，阶段之间的菱形表示进入下一阶段的条件 */
+function layoutTimeline(spec: TimelineSpec): string {
+  return frame(spec, (out, top) => {
+    const n = spec.stages.length;
+    const gap = 24;
+    const w = (WIDTH - gap * (n - 1)) / n;
+    const inner = w - 24;
+    const cols = spec.stages.map((s) => ({
+      time: wrap(s.time, 14, w),
+      title: wrap(s.title, 17, inner),
+      points: s.points.map((p) => wrap(p, 14, inner - 14)),
+      gate: s.gate ? wrap(s.gate, 13, inner) : [],
+    }));
+    const timeH = Math.max(...cols.map((c) => heightOf(c.time, 14)));
+    const axis = top + timeH + 18;
+    const cardTop = axis + 26;
+    const bodyH = Math.max(...cols.map((c) => heightOf(c.title, 17) + c.points.reduce((h, p) => h + 6 + heightOf(p, 14), 0))) + 28;
+    const gateH = Math.max(...cols.map((c) => (c.gate.length ? heightOf(c.gate, 13) + 18 + 20 : 0)));
+
+    out.push(arrow(`M0 ${f(axis)}L${WIDTH} ${f(axis)}`, MAIN.stroke, 'arrow-main'));
+    cols.forEach((c, i) => {
+      const x = i * (w + gap);
+      const mid = x + w / 2;
+      write(out, c.time, mid, top + timeH - heightOf(c.time, 14), { size: 14, fill: MAIN.text, bold: true, middle: true });
+      out.push(`<circle cx="${f(mid)}" cy="${f(axis)}" r="11" fill="${MAIN.stroke}"/>`);
+      write(out, [String(i + 1)], mid, axis - 8.5, { size: 13, fill: '#ffffff', bold: true, middle: true });
+      out.push(box(x, cardTop, w, bodyH, SOFT, LINE));
+      let y = write(out, c.title, x + 12, cardTop + 12, { size: 17, fill: INK, bold: true });
+      for (const p of c.points) {
+        out.push(`<circle cx="${f(x + 16)}" cy="${f(y + 14)}" r="2.5" fill="${MUTED}"/>`);
+        y = write(out, p, x + 26, y + 6, { size: 14, fill: MUTED });
+      }
+      if (c.gate.length) {
+        const gy = cardTop + bodyH + 10;
+        out.push(box(x, gy, w, gateH - 10, GATE.fill, GATE.stroke));
+        const ty = write(out, ['过关条件'], x + 12, gy + 5, { size: 12, fill: GATE.text, bold: true });
+        write(out, c.gate, x + 12, ty, { size: 13, fill: GATE.text });
+        // 菱形落在本阶段与下一阶段之间；最后一个阶段没有下一段，不画
+        if (i < n - 1) {
+          const d = x + w + gap / 2;
+          out.push(`<path d="M${f(d)} ${f(axis - 9)}L${f(d + 9)} ${f(axis)}L${f(d)} ${f(axis + 9)}L${f(d - 9)} ${f(axis)}z" fill="${GATE.fill}" stroke="${GATE.stroke}" stroke-width="2"/>`);
+        }
+      }
+    });
+    return cardTop + bodyH + gateH;
+  });
+}
+
+/** 对照表：行是维度、列是对象，重点列用蓝色 */
+function layoutCompare(spec: CompareSpec): string {
+  return frame(spec, (out, top) => {
+    const first = 140;
+    const w = (WIDTH - first) / spec.columns.length;
+    const heads = spec.columns.map((c) => wrap(c, 16, w - 28));
+    const headH = Math.max(...heads.map((h) => heightOf(h, 16))) + 22;
+    const rows = spec.rows.map((r) => {
+      const title = wrap(r.title, 15, first - 20);
+      const cells = r.cells.map((c) => wrap(c, 14, w - 28));
+      return { title, cells, h: Math.max(heightOf(title, 15), ...cells.map((c) => heightOf(c, 14))) + 22 };
+    });
+    const bottom = top + headH + rows.reduce((h, r) => h + r.h, 0);
+    out.push(`<rect x="0" y="${f(top)}" width="${WIDTH}" height="${f(headH)}" fill="#f1f5f9"/>`);
+    spec.columns.forEach((c, i) => {
+      if (c === spec.highlight) out.push(box(first + i * w, top, w, bottom - top, MAIN.fill, MAIN.stroke));
+    });
+    heads.forEach((h, i) => write(out, h, first + i * w + w / 2, top + (headH - heightOf(h, 16)) / 2,
+      { size: 16, fill: spec.columns[i] === spec.highlight ? MAIN.text : INK, bold: true, middle: true }));
+    let y = top + headH;
+    rows.forEach((r) => {
+      out.push(`<path d="M0 ${f(y)}L${WIDTH} ${f(y)}" fill="none" stroke="${LINE}" stroke-width="1"/>`);
+      write(out, r.title, 4, y + (r.h - heightOf(r.title, 15)) / 2, { size: 15, fill: MUTED, bold: true });
+      r.cells.forEach((c, i) => write(out, c, first + i * w + 14, y + (r.h - heightOf(c, 14)) / 2, { size: 14, fill: INK }));
+      y += r.h;
+    });
+    return bottom;
+  });
+}
+
+/** 逐项检查：左列自上而下依次通过，每一关不通过时向右离开 */
+function layoutChecks(spec: ChecksSpec): string {
+  return frame(spec, (out, top) => {
+    const left = 460;
+    const right = 340;
+    const rx = WIDTH - right;
+    const mid = left / 2;
+    const gap = 38;
+    let y = top;
+    spec.checks.forEach((c, i) => {
+      const title = wrap(c.title, 16, left - 72);
+      const detail = c.detail ? wrap(c.detail, 13, left - 72) : [];
+      const fail = wrap(c.fail, 14, right - 28);
+      const textH = heightOf(title, 16) + heightOf(detail, 13);
+      const h = Math.max(textH, heightOf(fail, 14)) + 24;
+      const cy = y + h / 2;
+      out.push(box(0, y, left, h, SOFT, LINE));
+      out.push(`<circle cx="28" cy="${f(cy)}" r="13" fill="${MAIN.stroke}"/>`);
+      write(out, [String(i + 1)], 28, cy - 9.5, { size: 14, fill: '#ffffff', bold: true, middle: true });
+      const ty = write(out, title, 56, cy - textH / 2, { size: 16, fill: INK, bold: true });
+      write(out, detail, 56, ty, { size: 13, fill: MUTED });
+      out.push(arrow(`M${left} ${f(cy)}L${rx - 2} ${f(cy)}`, FAIL.stroke, 'arrow-fail'));
+      write(out, ['不通过'], (left + rx) / 2 - 4, cy - 22, { size: 13, fill: FAIL.text, middle: true });
+      out.push(box(rx, y, right, h, FAIL.fill, FAIL.stroke));
+      write(out, fail, rx + 14, cy - heightOf(fail, 14) / 2, { size: 14, fill: FAIL.text });
+      out.push(arrow(`M${mid} ${f(y + h)}L${mid} ${f(y + h + gap - 2)}`, MAIN.stroke, 'arrow-main'));
+      write(out, ['通过'], mid + 12, y + h + gap / 2 - 10, { size: 13, fill: MAIN.text });
+      y += h + gap;
+    });
+    const result = wrap(spec.result, 16, left - 32);
+    const h = heightOf(result, 16) + 24;
+    out.push(box(0, y, left, h, PASS.fill, PASS.stroke));
+    write(out, result, mid, y + 12, { size: 16, fill: PASS.text, bold: true, middle: true });
+    return y + h;
+  });
+}
+
+/** 循环图：环节沿椭圆顺时针排列，箭头走椭圆弧，中间写循环的作用 */
+function layoutCycle(spec: CycleSpec): string {
+  return frame(spec, (out, top) => {
+    const w = 208;
+    const n = spec.steps.length;
+    const items = spec.steps.map((s) => {
+      const title = wrap(s.title, 16, w - 52);
+      const detail = s.detail ? wrap(s.detail, 13, w - 24) : [];
+      return { title, detail, h: heightOf(title, 16) + (detail.length ? 4 + heightOf(detail, 13) : 0) + 22 };
+    });
+    const maxH = Math.max(...items.map((i) => i.h));
+    const a = 350;
+    // 上下相邻的两个框最近时纵向相距 b，留出箭头的长度
+    const b = Math.max(165, maxH + 64);
+    const cx = WIDTH / 2;
+    const cy = top + maxH / 2 + b;
+    const point = (t: number): [number, number] => [cx + a * Math.cos(t), cy + b * Math.sin(t)];
+    const angle = (i: number): number => -Math.PI / 2 + (i * 2 * Math.PI) / n;
+    const inside = (i: number, [x, y]: [number, number], margin: number): boolean => {
+      const [bx, by] = point(angle(i));
+      return Math.abs(x - bx) < w / 2 + margin && Math.abs(y - by) < items[i].h / 2 + margin;
+    };
+    let bottom = 0;
+    items.forEach((_, i) => {
+      // 只保留两个框之间露在外面的那段弧
+      const next = (i + 1) % n;
+      const pts: Array<[number, number]> = [];
+      for (let k = 0; k <= 120; k++) {
+        const p = point(angle(i) + ((2 * Math.PI) / n) * (k / 120));
+        if (!inside(i, p, 2) && !inside(next, p, 5)) pts.push(p);
+      }
+      out.push(arrow(pts.map(([x, y], k) => (k ? 'L' : 'M') + f(x) + ' ' + f(y)).join(''), MAIN.stroke, 'arrow-main'));
+    });
+    items.forEach((s, i) => {
+      const [x, y] = point(angle(i));
+      const y0 = y - s.h / 2;
+      bottom = Math.max(bottom, y0 + s.h);
+      out.push(box(x - w / 2, y0, w, s.h, SOFT, LINE));
+      // 序号跟在标题前面，标题居中时一起居中
+      const titleW = Math.max(...s.title.map((l) => textWidth(l, 16)));
+      const start = x - (titleW + 28) / 2;
+      out.push(`<circle cx="${f(start + 10)}" cy="${f(y0 + 11 + heightOf(s.title, 16) / 2)}" r="10" fill="${MAIN.stroke}"/>`);
+      write(out, [String(i + 1)], start + 10, y0 + 2 + heightOf(s.title, 16) / 2, { size: 12, fill: '#ffffff', bold: true, middle: true });
+      const ty = write(out, s.title, start + 28, y0 + 11, { size: 16, fill: INK, bold: true });
+      write(out, s.detail, x, ty + 4, { size: 13, fill: MUTED, middle: true });
+    });
+    if (spec.center) {
+      const lines = wrap(spec.center, 18, 200);
+      write(out, lines, cx, cy - heightOf(lines, 18) / 2, { size: 18, fill: MAIN.text, bold: true, middle: true });
+    }
+    return bottom;
+  });
+}
+
+/** 排版并输出 SVG 源码（未净化）；调用方应接着走 sanitizeSvg */
+export function layoutFigure(spec: FigureSpec): string {
+  if (!('type' in spec)) return layoutDiagram(spec);
+  switch (spec.type) {
+    case 'timeline': return layoutTimeline(spec);
+    case 'compare': return layoutCompare(spec);
+    case 'checks': return layoutChecks(spec);
+    case 'cycle': return layoutCycle(spec);
+  }
+}
+
+/** 从模型给的 JSON 直接得到 SVG 源码；不合格抛 SvgRejectedError */
+export function figureToSvg(raw: unknown, label = ''): string {
+  return layoutFigure(parseFigureSpec(raw, label));
+}

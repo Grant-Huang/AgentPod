@@ -10,6 +10,7 @@
  *  - 跨行的竖线只能走“走廊”：避开沿途所有节点和分区标题的空档，或图的外侧；
  *  - 同一通道里的竖线互相错开，标签放在没有别的线经过的位置，放不下就改成编号加图下说明。
  *
+ * 其他图型（时间线、对照表等）和统一入口见 figureLayout.ts。
  * 前后端共用，不能引用 Node 内置模块。输出仍要经过 svgSanitize.ts，不因为是自己生成的就跳过。
  */
 import { estimateTextWidth, SvgRejectedError } from './svgSanitize.ts';
@@ -38,7 +39,7 @@ const LANE_H = 28;
 /** 同一通道里两条竖线的最小间距 */
 const LINE_GAP = 14;
 const LABEL_H = 20;
-const FONT = 'PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif';
+export const FONT = 'PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif';
 
 const LIMITS = { zones: 8, besides: 4, nodes: 30, edges: 45, nodeTitle: 24, detail: 48, zoneTitle: 16, label: 16, title: 40, subtitle: 60 };
 
@@ -58,11 +59,11 @@ const KINDS: Record<DiagramEdgeKind, { name: string; color: string; width: numbe
 
 // ─────────────────────────── 输入校验 ───────────────────────────
 
-function str(v: unknown): string {
+export function str(v: unknown): string {
   return typeof v === 'string' ? v.replace(/\s+/g, ' ').trim() : typeof v === 'number' ? String(v) : '';
 }
 
-function obj(v: unknown): Record<string, unknown> {
+export function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
@@ -161,10 +162,10 @@ function reject(errors: string[]): SvgRejectedError {
 // ─────────────────────────── 文字换行 ───────────────────────────
 
 /** 估算宽度留 6% 余量，抵消不同设备字体的差异 */
-const textWidth = (text: string, size: number): number => estimateTextWidth(text, size) * 1.06;
+export const textWidth = (text: string, size: number): number => estimateTextWidth(text, size) * 1.06;
 
 /** 按宽度折行：英文单词和数字尽量不拆，标点不放行首 */
-function wrap(text: string, size: number, width: number): string[] {
+export function wrap(text: string, size: number, width: number): string[] {
   const tokens = text.match(/[A-Za-z0-9_.%+\-/]+|\s+|[^\sA-Za-z0-9_.%+\-/]/g) ?? [];
   const lines: string[] = [];
   let line = '';
@@ -674,9 +675,4 @@ export function layoutDiagram(spec: DiagramSpec): string {
   return `<svg viewBox="${left} ${-pad} ${w} ${h}" font-family="${FONT}">` +
     (spec.title ? `<title>${esc(spec.title)}</title>` : '') + (markers ? `<defs>${markers}</defs>` : '') +
     `<rect x="${left}" y="${-pad}" width="${w}" height="${h}" fill="#ffffff"/>${out.join('')}</svg>`;
-}
-
-/** 从模型给的 JSON 直接得到 SVG 源码；不合格抛 SvgRejectedError */
-export function diagramToSvg(raw: unknown, label = ''): string {
-  return layoutDiagram(parseDiagramSpec(raw, label));
 }

@@ -1,5 +1,6 @@
 import { budgetFeedback } from './feedback.ts';
 import { lectureTools, outlineTool, withoutFigures } from './lectureTools.ts';
+import { FIGURE_GUIDE } from './chapterFigure.ts';
 import { documentContext } from './piContext.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
@@ -200,8 +201,8 @@ export class PiRunner implements AgentRunner {
       if (bounded) source += '\n自主规划。可用 document_outline 查看标题和行号、grep 定位、read 按行核查。尽早保存，长文建议分段写入，交付前验证。';
       if (lecture) source += '可用 file_append 逐章追加至同一根目录 HTML，artifact_validate 校验。';
       // 复杂图由代码排版，模型手写坐标容易重叠、错连
-      if (lecture && visual) source += '\n图示用 figure_append：先写好正文，再逐章用 heading 指明章节加图；没有合适关系的章节可以不画，全篇至少一张。' +
-        '图画读者只看文字难以看清的关系（分流与汇合、层级依赖、前后对照、反馈回路），title 用一句话写出本章判断；2–4 个分区、共 5–12 个节点，节点标题不超过 10 字、detail 不超过 20 字，关键关系写不超过 8 字的 label，kind 的 feedback 只用于结果回到前面的环节。' +
+      if (lecture && visual) source += '\n图示用 figure_append：先写好正文，再逐章加图：heading 指明章节，after 抄一小段原文，图会紧跟在那一段后面，放在它所解释的内容刚讲完的地方，不要一律放到章末。每章 0–2 张，不需要的章节不画，全篇至少一张。' +
+        '各章按内容选图型，几种都合适时不要连续使用同一种。' + FIGURE_GUIDE + '\n' +
         '图里的内容和数字都要来自已写好的正文。不要自己手写架构图、流程图的 SVG 坐标。';
       const documentExtension = documentContext(() => longDelivery ? phase() : 'prepare', docs.length > 0,
         () => feedback('工具 ' + step + '/' + maxSteps + '，写入成功 ' + saved + ' 次' +

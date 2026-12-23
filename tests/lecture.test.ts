@@ -84,7 +84,7 @@ async function runChapters(
     req.on('end', () => {
       const request = JSON.parse(raw);
       // 图示请求单独应答，不占用正文的预置回复；缺省让模型回答“不画”
-      const drawing = JSON.stringify(request.messages).includes('画一张关系图');
+      const drawing = JSON.stringify(request.messages).includes('配图，只返回');
       (drawing ? drawings : requests).push(request);
       const reply = drawing ? { content: figures[drawings.length - 1] ?? '{"skip":true}', finish: 'stop' } : replies[requests.length - 1];
       res.writeHead(200, { 'content-type': 'application/json' });
@@ -162,6 +162,37 @@ it('关系图不合格时带原因修复一次；仍不合格退回步骤图示�
   assert.equal(skipped.drawings.length, 2);
   assert.ok(skipped.html.includes('<li>甲一</li>'));
   assert.doesNotMatch(skipped.text, /步骤图示/);
+});
+it('图插在模型指定的段落后面，一章可有两张；重复段落去掉后位置不错位；Markdown 同样穿插', async () => {
+  const replies = [outlineReply, { content: '甲一段\n\n甲二段\n\n甲三段\n\n图示：甲一 → 甲二' }, { content: '甲一段\n\n乙二段\n\n乙三段\n\n图示：乙一 → 乙二' }];
+  const at = (after: number, title: string) => ({ after, diagram: JSON.parse(figure(title)) });
+  const figures = [JSON.stringify({ figures: [at(2, '甲中图'), at(0, '甲导读')] }), JSON.stringify({ figures: [at(2, '乙中图')] })];
+  const order = (text: string, marks: string[]) => assert.deepEqual([...marks].sort((a, b) => text.indexOf(a) - text.indexOf(b)), marks);
+  const marks = ['甲导读', '甲一段', '甲二段', '甲中图', '甲三段', '乙二段', '乙中图', '乙三段'];
+  const run = await runChapters(replies, undefined, figures);
+  order(run.html, marks);
+  assert.match(JSON.stringify(run.drawings[0].messages), /\[2\] 甲二段/);
+  assert.ok(run.html.includes('id="fig1-arrow-main"') && run.html.includes('id="fig1-2-arrow-main"'));
+  assert.ok(!run.html.includes('class="flow">'));
+  order((await runChapters(replies, undefined, figures, { format: 'markdown' })).html, marks);
+});
+it('连续第三章同一种图型：请模型重选一次；换了就用新图，坚持不换则沿用原图，不算失败', async () => {
+  const replies = [
+    { content: JSON.stringify({ title: '测试', outline: [{ heading: '甲' }, { heading: '乙' }, { heading: '丙' }] }) },
+    ...['甲', '乙', '丙'].map((x) => ({ content: x + '章正文\n\n图示：' + x + '一 → ' + x + '二' })),
+  ];
+  const size = { words: 3000, minChapters: 3, maxChapters: 3 };
+  const checks = JSON.stringify({ type: 'checks', title: '丙章过关', checks: [{ title: '查来源', fail: '退回' }, { title: '查数字', fail: '复核' }], result: '入库' });
+  const three = [figure('甲图'), figure('乙图'), figure('丙图')];
+  const changed = await runChapters(replies, size, [...three, checks]);
+  assert.equal(changed.drawings.length, 4);
+  assert.match(JSON.stringify(changed.drawings[3].messages), /连续三张都是关系图/);
+  assert.ok(changed.html.includes('丙章过关') && !changed.html.includes('丙图'));
+  for (const last of ['{"skip":true}', '不是 JSON']) {
+    const kept = await runChapters(replies, size, [...three, last]);
+    assert.ok(kept.html.includes('丙图'));
+    assert.doesNotMatch(kept.text, /步骤图示/);
+  }
 });
 it('Markdown 成品内嵌 diagram 代码块；Word 不请求关系图；断点里画好的图不重画', async () => {
   let saved = '';
@@ -249,6 +280,17 @@ it('Pi 讲稿的关系图：写作时只存规格，交付时排版；占位、�
   symlinkSync('x.html', join(dir, 'link.html'));
   await assert.rejects(call('figure_append', { path: 'link.html', diagram: {} }));
   await assert.rejects(call('figure_append', { path: '../x.html', diagram: {} }));
+  // after：紧跟所引的那一段；引出语与列表不拆开；找不到、已有图时退回
+  const before = readFileSync(file, 'utf8');
+  const place = (after: string, heading?: string) => call('figure_append', { path: 'x.html', heading, after, diagram: JSON.parse(figure('文中图')) });
+  writeFileSync(file, '<h2>一</h2><p>先看<b>三步</b>：</p><ul><li>甲<ul><li>子项</li></ul></li><li>乙</li></ul><p>随后</p><h2>二</h2><p>随后</p></body>');
+  await place('先看三步', '一');
+  assert.match(readFileSync(file, 'utf8'), /<li>乙<\/li><\/ul><pre class="auto-diagram">[^<]*<\/pre><p>随后<\/p><h2>二/);
+  await assert.rejects(place('子项', '一'), /已经有一张图/);
+  await assert.rejects(place('文中图'), /找不到 after/);
+  await place('随后', '二');
+  assert.match(readFileSync(file, 'utf8'), /<h2>二<\/h2><p>随后<\/p><pre/);
+  writeFileSync(file, before);
   // 模型手写的坏图：验收报出，交付时去掉
   writeFileSync(file, readFileSync(file, 'utf8').replace('<p>尾', '<pre class="auto-diagram">{坏</pre><p>尾'));
   assert.equal(kit.figureIssues('x.html').length, 1);

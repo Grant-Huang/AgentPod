@@ -1,10 +1,9 @@
 import fs from 'node:fs';
 import path from 'node:path';
-import { layoutDiagram, type DiagramSpec } from '../../src/shared/diagramLayout.ts';
-import { sanitizeSvg } from '../../src/shared/svgSanitize.ts';
+import { FIGURE_NAMES, type FigureSpec } from '../../src/shared/figureLayout.ts';
 import { DIAGRAM_SCHEMA, normalizeSchemaForOpenAi } from '../gateway.ts';
 import { checkPageScripts } from '../pageScriptCheck.ts';
-import { parseChapterFigure } from './chapterFigure.ts';
+import { figureSvg, parseChapterFigure } from './chapterFigure.ts';
 import { htmlToText } from './sourceFidelity.ts';
 
 /**
@@ -17,37 +16,90 @@ const MAX_FILE_BYTES = 512_000;
 const MAX_RENDERED_BYTES = 4_000_000;
 /** 窄屏下保持文字可读，改为横向滚动；打印时缩到页宽 */
 const FIGURE_CSS =
-  '<style>.auto-diagram{margin:1.5em 0;overflow-x:auto}.auto-diagram svg{min-width:680px;margin:auto}' +
-  '@media print{.auto-diagram svg{min-width:0}}</style>';
+  '<style>.auto-diagram{margin:1.5em 0;overflow-x:auto}.auto-diagram svg{margin:auto}' +
+  '@media print{.auto-diagram svg{min-width:0!important}}</style>';
 
-const packFigure = (spec: DiagramSpec) =>
+/** 各图型共用一个参数对象，按 type 填对应字段；具体要求由 parseFigureSpec 校验 */
+const items = (properties: Record<string, unknown>) => ({ type: 'array', items: { type: 'object', properties } });
+const TEXT = { type: 'string' };
+const TEXTS = { type: 'array', items: TEXT };
+const FIGURE_SCHEMA = {
+  type: 'object',
+  description: 'Auto-laid-out figure. Pick type by content structure and fill only the fields of that type; never coordinates.',
+  properties: {
+    type: { type: 'string', enum: Object.keys(FIGURE_NAMES) },
+    ...DIAGRAM_SCHEMA.properties,
+    stages: items({ title: TEXT, time: TEXT, points: TEXTS, gate: TEXT }),
+    columns: TEXTS, rows: items({ title: TEXT, cells: TEXTS }), highlight: TEXT,
+    checks: items({ title: TEXT, detail: TEXT, fail: TEXT }), result: TEXT,
+    steps: items({ title: TEXT, detail: TEXT }), center: TEXT,
+  },
+  required: ['title'],
+};
+const packFigure = (spec: FigureSpec) =>
   '<pre class="auto-diagram">' + JSON.stringify(spec).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;') + '</pre>';
 const unpackFigure = (raw: string) =>
   JSON.parse(raw.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&amp;/g, '&'));
 /** 去掉图的规格：核对引文、数量和正文字数时，JSON 不能算作正文 */
 export const withoutFigures = (html: string) => html.replace(FIGURE, '');
 
-/** 把图放进页面：给了章节标题就放到那一章最后一个内容块之后，否则接在尚未结束的文件末尾 */
-function placeFigure(html: string, block: string, heading = ''): string {
+/** 一段 HTML 里最外层的内容块；嵌套在列表、引用、表格里的不单独列出 */
+function outerBlocks(html: string): { start: number; end: number }[] {
+  const blocks: { start: number; end: number }[] = [];
+  const open: string[] = [];
+  let start = 0;
+  for (const m of html.matchAll(/<(\/?)(p|ul|ol|table|blockquote|pre|figure)\b[^>]*>/gi)) {
+    const tag = m[2].toLowerCase();
+    if (!m[1]) {
+      // <p> 可以省略结束标签，后一个块开始时它就结束了
+      if (open.at(-1) === 'p') open.pop();
+      if (!open.length) start = m.index;
+      open.push(tag);
+    } else if (open.includes(tag)) {
+      open.length = open.lastIndexOf(tag);
+      if (!open.length) blocks.push({ start, end: m.index + m[0].length });
+    }
+  }
+  return blocks;
+}
+
+/**
+ * 把图放进页面：给了章节标题就放进那一章，否则放进整页。
+ * after 是所跟段落里的一小段原文，图紧跟在那一段后面；不填则放在那一章最后一个内容块之后，两者都没给时接在尚未结束的文件末尾。
+ */
+function placeFigure(html: string, block: string, heading = '', after = ''): string {
   const plain = (x: string) => htmlToText(x).replace(/\s+/g, '');
   const heads = [...html.matchAll(/<h([1-6])\b[^>]*>([\s\S]*?)<\/h\1>/gi)];
-  if (!heading.trim()) {
+  let start = 0;
+  let chapter = html;
+  if (heading.trim()) {
+    const wanted = plain(heading);
+    const at = heads.findIndex((h) => plain(h[2]) === wanted);
+    const found = at >= 0 ? at : heads.findIndex((h) => plain(h[2]).includes(wanted));
+    if (found < 0) throw Error('找不到章节标题「' + heading.slice(0, 40) + '」，现有：' + heads.map((h) => htmlToText(h[2]).trim()).slice(0, 12).join('；'));
+    start = heads[found].index + heads[found][0].length;
+    // 本章到下一个同级或更高级标题为止；分节标签先结束的以它为准
+    const next = heads.slice(found + 1).find((h) => h[1] <= heads[found][1]);
+    const rest = html.slice(start, next?.index);
+    chapter = rest.slice(0, /<\/(?:section|article|main|body)>/i.exec(rest)?.index);
+  } else if (!after.trim()) {
     if (!/<\/body>/i.test(html)) return html + block;
     throw Error('文件已经结束，请用 heading 指明放到哪一章：' + heads.map((h) => htmlToText(h[2]).trim()).slice(0, 12).join('；'));
   }
-  const wanted = plain(heading);
-  const at = heads.findIndex((h) => plain(h[2]) === wanted);
-  const found = at >= 0 ? at : heads.findIndex((h) => plain(h[2]).includes(wanted));
-  if (found < 0) throw Error('找不到章节标题「' + heading.slice(0, 40) + '」，现有：' + heads.map((h) => htmlToText(h[2]).trim()).slice(0, 12).join('；'));
-  const start = heads[found].index + heads[found][0].length;
-  // 本章到下一个同级或更高级标题为止；分节标签先结束的以它为准
-  const next = heads.slice(found + 1).find((h) => h[1] <= heads[found][1]);
-  const rest = html.slice(start, next?.index);
-  const chapter = rest.slice(0, /<\/(?:section|article|main|body)>/i.exec(rest)?.index);
+  const insert = (end: number) => html.slice(0, start + end) + block + html.slice(start + end);
+  if (after.trim()) {
+    const blocks = outerBlocks(chapter);
+    const isFigure = (b?: { start: number; end: number }) => !!b && chapter.startsWith('<pre class="auto-diagram">', b.start);
+    let at = blocks.findIndex((b) => !isFigure(b) && plain(chapter.slice(b.start, b.end)).includes(plain(after)));
+    if (at < 0) throw Error('找不到 after 里的原文「' + after.slice(0, 40) + '」，请从要跟随的那一段里原样抄一小段，不要跨段');
+    // 引出语（以冒号结尾）和它引出的内容不拆开
+    while (at + 1 < blocks.length && !isFigure(blocks[at + 1]) && /[：:]$/.test(plain(chapter.slice(blocks[at].start, blocks[at].end)))) at++;
+    if (isFigure(blocks[at + 1])) throw Error('这一段后面已经有一张图，请放到别处');
+    return insert(blocks[at].end);
+  }
   // 下一章可能包在自己的 div 里，所以贴着本章最后一个内容块放，不贴着下一个标题放
   const last = [...chapter.matchAll(/<\/(?:p|ul|ol|table|blockquote|pre|figure)>/gi)].at(-1);
-  const end = start + (last ? last.index + last[0].length : 0);
-  return html.slice(0, end) + block + html.slice(end);
+  return insert(last ? last.index + last[0].length : 0);
 }
 
 /** 画了实际图形的 SVG */
@@ -118,8 +170,8 @@ export function lectureTools(root: string, visual: boolean) {
       ...(hollow ? ['有 ' + hollow + ' 张占位或打不开的图片，请删掉，改用 figure_append'] : []),
       ...[...html.matchAll(FIGURE)].flatMap((m, i) => {
       try {
-        if (parseChapterFigure(unpackFigure(m[1]), page)) return [];
-        return ['第 ' + (i + 1) + ' 张关系图是空的'];
+        parseChapterFigure(unpackFigure(m[1]), page);
+        return [];
       } catch (e) {
         return ['第 ' + (i + 1) + ' 张关系图：' + (e instanceof Error ? e.message : String(e)).slice(0, 300)];
       }
@@ -135,8 +187,7 @@ export function lectureTools(root: string, visual: boolean) {
       const body = html.replace(FIGURE, (_, raw: string) => {
         try {
           const spec = parseChapterFigure(unpackFigure(raw), page);
-          if (!spec) throw Error('空图');
-          return '<figure class="auto-diagram">' + sanitizeSvg(layoutDiagram(spec), { idPrefix: 'fig' + ++n + '-' }).svg + '</figure>';
+          return '<figure class="auto-diagram">' + figureSvg(spec, 'fig' + ++n + '-') + '</figure>';
         } catch {
           dropped++;
           return '';
@@ -160,20 +211,19 @@ export function lectureTools(root: string, visual: boolean) {
     name: 'figure_append',
     label: 'figure_append',
     description:
-      '给 HTML 讲稿加一张关系图：只给分区、节点和关系，不写坐标，交付时自动排版。填 heading（页面里已有的章节标题）放到那一章末尾；不填则接在尚未写完的文件末尾。',
+      '给 HTML 讲稿加一张图：按内容选图型（type），只填内容，不写坐标，交付时自动排版。填 heading（页面里已有的章节标题）指明章节，填 after（要跟随的那一段里原样抄 8 字以上）让图紧跟那一段；不填 after 放到那一章末尾，都不填则接在尚未写完的文件末尾。',
     parameters: normalizeSchemaForOpenAi({
       type: 'object',
-      properties: { path: { type: 'string' }, heading: { type: 'string' }, diagram: DIAGRAM_SCHEMA },
+      properties: { path: { type: 'string' }, heading: { type: 'string' }, after: { type: 'string' }, diagram: FIGURE_SCHEMA },
       required: ['path', 'diagram'],
     }),
-    async execute(_: string, args: { path: string; heading?: string; diagram: unknown }) {
+    async execute(_: string, args: { path: string; heading?: string; after?: string; diagram: unknown }) {
       access(args.path, undefined, (html) => {
         // 图里的数字要在已写好的正文里出现过，所以必须先写正文再画图
         const spec = parseChapterFigure(args.diagram, htmlToText(withoutFigures(html)));
-        if (!spec) throw Error('缺少图的内容');
         // 先完整排一次版，有问题当场退回给模型改
-        sanitizeSvg(layoutDiagram(spec));
-        return placeFigure(html, packFigure(spec), args.heading);
+        figureSvg(spec, '');
+        return placeFigure(html, packFigure(spec), args.heading, args.after);
       });
       return { content: [{ type: 'text', text: '已加入关系图，交付时自动排版' }], details: {} };
     },

@@ -2,7 +2,7 @@
  * SVG 的服务端处理：嵌入 HTML、净化 HTML 里的 data URI、检查 Markdown 里的 ```svg 代码块。
  * 解析和白名单重建在 src/shared/svgSanitize.ts，前端渲染 ```svg 代码块也用那一份。
  */
-import { diagramToSvg } from '../src/shared/diagramLayout.ts';
+import { figureToSvg } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
 // ─────────────────────────── 把若干张 SVG 嵌进 HTML ───────────────────────────
@@ -49,7 +49,7 @@ export function inlineSvgsIntoHtml(html: string, svgs: InlineSvgInput[]): { html
     order++;
     try {
       const label = `第 ${order} 张图（id=${id}）：`;
-      const source = item.diagram ? diagramToSvg(item.diagram, label) : item.content;
+      const source = item.diagram ? figureToSvg(item.diagram, label) : item.content;
       const r = sanitizeSvg(source, { idPrefix: `${id}-`, label });
       rendered.set(id, r.svg);
       warnings.push(...r.warnings);
@@ -166,7 +166,7 @@ export function checkMarkdownSvgs(markdown: string): string[] {
     const lang = match[1].toLowerCase();
     const label = `第 ${order} 个图示代码块（${lang}）：`;
     try {
-      const source = lang === 'diagram' ? diagramToSvg(match[2], label) : match[2];
+      const source = lang === 'diagram' ? figureToSvg(match[2], label) : match[2];
       warnings.push(...sanitizeSvg(source, { label }).warnings);
     } catch (err) {
       if (!(err instanceof SvgRejectedError)) throw err;
