@@ -2,7 +2,7 @@
 
 [AgentNexus 原始讨论与四组讲稿评测](docs/CHAT_DEPLOYMENT_TESTS.md#agentnexus)。Native 使用 JSON 大纲和 Markdown 正文，Pi 自主选择取材与写入顺序。两者都能看到已用和剩余时间、Token。
 
-[普通会话集成测试要求与部署 Agent 操作步骤](docs/CHAT_DEPLOYMENT_TESTS.md) · [96 例机器预期](datasets/chat/cases.json) · [测试附件](datasets/chat/files/)
+[普通会话集成测试要求与部署 Agent 操作步骤](docs/CHAT_DEPLOYMENT_TESTS.md) · [97 例机器预期](datasets/chat/cases.json) · [测试附件](datasets/chat/files/)
 
 短材料的长文讲稿在大纲截断时可使用本地分章计划；已通读长附件的，大纲不可用时重试一次，仍失败则停止并保留通读结果。Pi 支持长附件标题索引、讲稿分段追加和交付检查，A/B 评测按轮显示累计 Token。
 

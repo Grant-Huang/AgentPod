@@ -192,6 +192,13 @@ it('篇幅分档：普通报告 6000 字、深入或详细报告 28000 字，写
   // 大纲不可用时的本地计划也要给足章节，且章名不重复
   assert.ok(writingPlan('写一份深度报告，html格式', [], 0));
 });
+it('按篇给字数时，大纲请求要求按篇分组', async () => {
+  const replies = [outlineReply, { content: '甲章正文\n图示：一 → 二' }, { content: '乙章正文\n图示：三 → 四' }];
+  const size = { words: 2000, minChapters: 2, maxChapters: 3 };
+  const outline = async (extra: object) => JSON.stringify((await runChapters(replies, { ...size, ...extra })).requests[0].messages);
+  assert.match(await outline({ pieces: { count: 2, name: '讲座', words: 1000, chapters: 1 } }), /全文由 2 个讲座依次组成，每个约 1000 字/);
+  assert.doesNotMatch(await outline({}), /依次组成/);
+});
 it('大纲章节数不足时改用本地计划，按篇幅补足且章名不重复', async () => {
   const chapter = (i: number) => ({ content: '第' + i + '章正文\n\n图示：甲 → 乙' });
   const run = await runChapters(

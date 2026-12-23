@@ -7,9 +7,9 @@ import { grade, extract } from '../datasets/chat/grade.mjs';
 const files = (name: string) => readFileSync('datasets/chat/files/' + name);
 const { cases } = JSON.parse(readFileSync('datasets/chat/cases.json', 'utf8'));
 it('部署普通会话矩阵完整，包含全部输入格式、长文与并行日程', async () => {
-  assert.equal(cases.length, 96);
+  assert.equal(cases.length, 97);
   assert.equal(new Set(cases.map((c: any) => c.id)).size, cases.length);
-  assert.equal(cases.flatMap((c: any) => c.turns).length, 111);
+  assert.equal(cases.flatMap((c: any) => c.turns).length, 112);
   const names = new Set<string>();
   for (const c of cases) {
     for (const f of c.files) names.add(f);

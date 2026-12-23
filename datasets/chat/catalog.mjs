@@ -330,6 +330,18 @@ for (const route of ['native', 'pi']) {
     { strategy: route === 'pi' ? 'pi' : 'auto' },
   );
 }
+// 典型失败案例：格式单独成句、篇幅按单篇给出、“不少于”、用“svg图”提配图。
+// 曾被当成附件问答，180 秒超时失败；保留用户原话，不要改写成更容易识别的说法。
+one(
+  'nexus-lectures-split',
+  'nexus',
+  '帮我根据这个附件中的对话内容，整理4个讲座的内容，注意不是口语化的讲稿，而是讲座的分享内容干货。需要有svg图。每个讲座内容文字不少于5000字。html格式',
+  ['评审', '同源|同根|同族', '知识|认知', 'AgentNexus'],
+  { route: 'native', artifact: 'html', visual: true, min: 20000, sections: 8, noSearch: true },
+  review,
+  // 长文按章放宽到一小时以上，执行器默认的 10 分钟不够
+  { timeoutMs: 5_400_000 },
+);
 const qa = { noSearch: true, noArtifact: true };
 one(
   'nexus-blind',
