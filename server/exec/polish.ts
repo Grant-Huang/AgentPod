@@ -80,9 +80,10 @@ export function applySeams(data: any, sections: Section[], found: ReturnType<typ
 
 /**
  * 按模型点名的原句删除，返回删了几句、多少字。
+ * groups 是按篇要求字数时各篇的章节和还能删的字数，避免把某一篇删到下限以下。
  * 只删叙述段里完整的一句；首段、末段、带限定的、引出下文的、被下一句承接的都不删；每章至多删 15%。
  */
-export function applyCuts(data: any, sections: Section[], allowance: number, locked: (i: number) => boolean) {
+export function applyCuts(data: any, sections: Section[], allowance: number, locked: (i: number) => boolean, groups: { chapters: number[]; spare: number }[] = []) {
   const result = { sentences: 0, words: 0 };
   const left = sections.map((s) => countEffectiveWords(s.paragraphs.join('\n')) * 0.15);
   for (const cut of Array.isArray(data?.cuts) ? data.cuts.slice(0, 60) : []) {
@@ -92,7 +93,8 @@ export function applyCuts(data: any, sections: Section[], allowance: number, loc
     if (!section || locked(i) || sentence.length < 6 || !/[。！？]$/.test(sentence) || HEDGE.test(sentence)) continue;
     if ((sentence.match(/\*\*/g) ?? []).length % 2) continue;
     const words = countEffectiveWords(sentence);
-    if (words > left[i] || result.words + words > allowance) continue;
+    const group = groups.find((g) => g.chapters.includes(i));
+    if (words > left[i] || result.words + words > allowance || (group && words > group.spare)) continue;
     const at = section.paragraphs.findIndex((p, k) => k > 0 && k < section.paragraphs.length - 1 && plain(p) && p.includes(sentence));
     if (at < 0) continue;
     const p = section.paragraphs[at];
@@ -105,6 +107,7 @@ export function applyCuts(data: any, sections: Section[], allowance: number, loc
     if (rest) section.paragraphs[at] = rest;
     else section.paragraphs.splice(at, 1);
     left[i] -= words;
+    if (group) group.spare -= words;
     result.sentences++;
     result.words += words;
   }

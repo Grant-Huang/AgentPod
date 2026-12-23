@@ -4,11 +4,13 @@ import { mkdtempSync, rmSync, symlinkSync, writeFileSync, readFileSync } from 'n
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { modelObject, diagnostic } from '../server/exec/modelOutput.ts';
-import { markdownChapter, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
+import { dropDrawings, markdownChapter, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
 import { createServer } from 'node:http';
 import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
 import { lectureTools } from '../server/exec/lectureTools.ts';
 import { budgetFeedback } from '../server/exec/feedback.ts';
+import { contractProblems, fitWords, pieceGroups } from '../server/exec/outlineContract.ts';
+import { applyCuts } from '../server/exec/polish.ts';
 
 it('单对象容错不拼接多段数据，诊断不泄露正文', () => {
   const raw = '{"paragraphs":["' + '评'.repeat(1274) + '"]}';
@@ -284,4 +286,63 @@ it('追加与验收只处理根目录普通文件，拒绝越界、软链接和�
   assert.ok(validate('x.html').includes('缺少图示'));
   await append('x.html', '<ol><li>资料</li><li>验证</li></ol><script>let =;</script></body></html>');
   assert.deepEqual(validate('x.html'), ['脚本语法错误']);
+});
+it('正文里模型自带的 SVG 源码去掉，前后文字与行内代码、代码示例保留', () => {
+  const svg = '<svg viewBox="0 0 9 9"\n  width="100%">\n<text x="1">图内文字</text>\n\n<rect/>\n</svg>';
+  assert.deepEqual(markdownChapter('前文\n\n' + svg + '\n\n后文\n图示：甲 → 乙').paragraphs, ['前文', '后文']);
+  assert.equal(dropDrawings('前文\n<figure class="x">\n' + svg + '\n<figcaption>图一</figcaption>\n</figure>\n后文'), '前文\n\n后文');
+  assert.equal(dropDrawings('见图：<svg width="1"><rect/></svg>接着说'), '见图：\n\n接着说');
+  // 没有收尾时只去掉标签行，不吞掉后面的正文
+  assert.equal(dropDrawings('前文\n<svg width="1">\n<rect/>\n后文'), '前文\n\n后文');
+  const inline = '用 `<svg>` 与 `<svg viewBox="0 0 1 1">` 标签画图，以 `</svg>` 收尾';
+  assert.equal(dropDrawings(inline), inline);
+  const fenced = '前文\n\n```svg\n' + svg + '\n```\n\n后文';
+  assert.equal(dropDrawings(fenced), fenced, '没要求配图时，代码块是示例');
+  assert.deepEqual(markdownChapter(fenced, true).paragraphs, ['前文', '后文']);
+});
+it('要求配图时：提示词禁止正文写 SVG，成品里没有源码，字数也不计入', async () => {
+  const leak = '<svg viewBox="0 0 1 1"><text>' + '图'.repeat(500) + '</text></svg>';
+  const run = await runChapters([outlineReply, { content: '甲章正文\n\n' + leak + '\n\n图示：甲一 → 甲二' }, { content: JSON.stringify({ paragraphs: ['乙章正文', leak], flow: ['乙一', '乙二'], takeaway: '' }) }]);
+  assert.match(JSON.stringify(run.requests[1].messages), /不要写 SVG/);
+  assert.doesNotMatch(run.html, /&lt;svg|图图/);
+  assert.match(run.text, /全文约 8 字/);
+});
+const twoLectures = { count: 2, name: '讲座', words: 1000, chapters: 1 };
+it('按章名前缀归篇；认不出或缺篇时不硬分，并要求修改大纲', () => {
+  const h = (...xs: string[]) => xs.map((heading) => ({ heading, focus: '', cards: [], claim: 'x', because: 'x' }));
+  assert.deepEqual(pieceGroups(twoLectures, h('讲座一：甲', '讲座 1：乙', '第二讲座：丙')), [[0, 1], [2]]);
+  assert.equal(pieceGroups(twoLectures, h('讲座一：甲', '总结')), undefined);
+  assert.equal(pieceGroups(twoLectures, h('讲座一：甲', '讲座三：乙')), undefined);
+  assert.equal(pieceGroups(twoLectures, h('讲座一：甲', '讲座一：乙')), undefined);
+  assert.match(contractProblems({ outline: h('讲座一：甲', '总结') }, twoLectures).join(), /讲座一：/);
+  assert.deepEqual(contractProblems({ outline: h('讲座一：甲', '讲座二：乙') }, twoLectures), []);
+});
+it('规划字数逐篇折算：一篇写得多不能抵另一篇的不足', () => {
+  const item = (heading: string, words: number) => ({ heading, focus: '', cards: [], words });
+  const plan = { words: 10000, chapterWords: 3000, wordRange: [1, 1.25] as const, pieces: { count: 2, name: '讲座', words: 5000, chapters: 2 } };
+  const out = fitWords([item('讲座一：甲', 1500), item('讲座一：乙', 1500), item('讲座二：丙', 4000), item('讲座二：丁', 4000)], plan);
+  assert.deepEqual(out.map((x) => x.words), [2750, 2750, 3000, 3000]);
+});
+it('精简不会把某一篇删到下限以下', () => {
+  const s = '这是一句完全重复的空话可以删掉。';
+  const make = () => [1, 2].map(() => ({ paragraphs: ['首段。', s + '字'.repeat(300) + '。', '末段。'], takeaway: '' }));
+  const data = { cuts: [{ n: 1, text: s }, { n: 2, text: s }] };
+  assert.equal(applyCuts(data, make(), 1000, () => false).sentences, 2);
+  const sections = make();
+  assert.equal(applyCuts(data, sections, 1000, () => false, [{ chapters: [0], spare: 5 }, { chapters: [1], spare: 100 }]).sentences, 1);
+  assert.ok(sections[0].paragraphs[1].includes(s));
+});
+it('某一篇不足时只扩写那一篇；扩写没变长就保留原稿并如实说明', async () => {
+  const lectures = { content: JSON.stringify({ title: '测试', outline: [{ heading: '讲座一：甲' }, { heading: '讲座二：乙' }] }) };
+  const chapter = (c: string, n: number) => ({ content: c.repeat(n) + '\n\n图示：一 → 二' });
+  const size = { words: 2000, minChapters: 2, maxChapters: 3, wordRange: [1, 1.25] as const, pieces: twoLectures };
+  const ok = await runChapters([lectures, chapter('甲', 600), chapter('乙', 1200), chapter('丙', 1100)], size);
+  assert.equal(ok.requests.length, 4);
+  assert.match(JSON.stringify(ok.requests[3].messages), /讲座1正文目前约 600 字，要求不少于 1000 字.*扩写到约 1050 字/);
+  assert.ok(ok.html.includes('丙丙') && !ok.html.includes('甲甲') && ok.html.includes('乙乙'));
+  assert.match(ok.text, /讲座1约 1100 字、讲座2约 1200 字/);
+  assert.doesNotMatch(ok.text, /低于要求/);
+  const bad = await runChapters([lectures, chapter('甲', 600), chapter('乙', 1200), chapter('丙', 300)], size);
+  assert.ok(bad.html.includes('甲甲'));
+  assert.match(bad.text, /讲座1正文约 600 字，低于要求的 1000 字/);
 });

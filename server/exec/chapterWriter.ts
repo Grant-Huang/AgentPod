@@ -8,7 +8,7 @@ import { invokeGatewayModel } from '../gateway.ts';
 import { sharedMemo, sharedPending, stableKey } from '../sharedResults.ts';
 import { documentBrief, type writingPlan } from './documentPlan.ts';
 import {
-  assignOnce, chainText, chapterContractText, CONTRACT_REQUEST, contractProblems, fitWords, lengthNote, lengthRequest,
+  assignOnce, chainText, chapterContractText, CONTRACT_REQUEST, contractProblems, fitWords, lengthNote, pieceCounts, pieceFloor, lengthRequest,
   parseChapterContract, parseContract, parseReverse, STRUCTURE_RULES, type ChapterContract, type OutlineContract,
 } from './outlineContract.ts';
 import { applyCuts, applySeams, numberHints, seams, termHints } from './polish.ts';
@@ -61,11 +61,49 @@ const RELATION_TYPES = ['因果', '并列', '递进', '矛盾', '例外', '修�
 const text = (v: unknown, max = 160) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 const strings = (v: unknown, max: number) =>
   Array.isArray(v) ? v.map((x) => text(x, max)).filter(Boolean) : [];
-export function markdownChapter(raw: string) {
+const WRAPPER = '(?:figure|div|p|center)';
+/**
+ * 去掉模型自己画的 SVG：正文按文字转义显示，留着就是一大段源码，还会算进字数。章内的图由系统另行绘制。
+ * 行内代码里提到的标签不动；fenced 为真时连代码块里的 SVG 一起去掉
+ */
+export function dropDrawings(text: string, fenced = false) {
+  const lines = text.split('\n');
+  const rest: string[] = [];
+  for (let i = 0; i < lines.length; ) {
+    const end = fenceEnd(lines, i);
+    if (end > i) {
+      const drawing = /^\s*[`~]+\s*svg\s*$/i.test(lines[i]) || /^\s*<svg\b/i.test(lines[i + 1]);
+      if (!fenced || !drawing) rest.push(...lines.slice(i, end));
+      i = end;
+      continue;
+    }
+    const at = lines[i].search(/<svg(?:\s|$)|^\s*<svg>/i);
+    // 前面的反引号成单，说明标签写在行内代码里
+    if (at < 0 || (lines[i].slice(0, at).match(/`/g) ?? []).length % 2) {
+      rest.push(lines[i++]);
+      continue;
+    }
+    // 图外面单独成行的容器标签一起去掉
+    while (rest.length && new RegExp('^\\s*<' + WRAPPER + '\\b[^>]*>\\s*$', 'i').test(rest.at(-1)!)) rest.pop();
+    const before = lines[i].slice(0, at).replace(new RegExp('<' + WRAPPER + '\\b[^>]*>', 'gi'), '').trim();
+    let close = lines.findIndex((l, n) => n >= i && /<\/svg\s*>/i.test(l));
+    let after = '';
+    if (close >= 0) after = lines[close].replace(/^.*<\/svg\s*>/i, '');
+    // 没有收尾：只去掉紧接着的标签行，后面的正文留着
+    else for (close = i; /^\s*(?:<|$)/.test(lines[close + 1] ?? '正文'); ) close++;
+    const tail = new RegExp('<figcaption\\b[^>]*>.*?</figcaption>|</' + WRAPPER + '>', 'gi');
+    i = close + 1;
+    while (i < lines.length && lines[i].trim() && !lines[i].replace(tail, '').trim()) i++;
+    rest.push(before, '', after.replace(tail, '').trim());
+  }
+  return rest.length === lines.length ? text : rest.join('\n').replace(/\n{3,}/g, '\n\n').trim();
+}
+export function markdownChapter(raw: string, noDrawings = false) {
   // 只在整章被包进围栏时去壳；章末自带的代码块要留住收尾的围栏
   const wrapped = /^```(?:md|markdown|json)?[ \t]*\n([\s\S]*?)\n?```$/i.exec(raw.trim());
-  const text = (wrapped ? wrapped[1] : raw.trim().replace(/^```(?:md|markdown|json)\s*/i, '')).trim();
-  if (/^\{|^\[\s*\{|\{\s*"paragraphs"/.test(text)) return modelObject(text);
+  const whole = (wrapped ? wrapped[1] : raw.trim().replace(/^```(?:md|markdown|json)\s*/i, '')).trim();
+  if (/^\{|^\[\s*\{|\{\s*"paragraphs"/.test(whole)) return modelObject(whole);
+  const text = dropDrawings(whole, noDrawings);
   if (/<(?:html|script|body)\b/i.test(text)) throw Error('正文不应包含网页代码');
   const { rest, flow } = takeDiagram(text);
   const paragraphs: string[] = [];
@@ -225,7 +263,7 @@ function sectionDigest(section: Body, limit: number) {
   return parts.map((x) => x.slice(0, each)).join(' / ').slice(0, limit);
 }
 function body(data: any): Body {
-  const paragraphs = strings(data.paragraphs, 12000);
+  const paragraphs = strings(data.paragraphs, 12000).map((x) => dropDrawings(x)).filter(Boolean);
   if (!paragraphs.length) throw Error('本章正文为空');
   return {
     paragraphs, flow: strings(data.flow, 60).slice(0, 12), takeaway: text(data.takeaway, 800), unquoted: strings(data.unquoted, 300),
@@ -616,7 +654,7 @@ export async function writeChapters(p: {
       let detail = label;
       try {
         if (!recover && r.finishReason === 'length') throw Error('章节正文被截断');
-        value = validate(recover ? (label.startsWith('审核') ? reviewObject : modelObject)(r.text) : markdownChapter(r.text));
+        value = validate(recover ? (label.startsWith('审核') ? reviewObject : modelObject)(r.text) : markdownChapter(r.text, plan.visual && !/svg/i.test(label)));
         if (r.finishReason === 'length') detail += ' · 达到输出上限，已校验完整结构';
       } catch (error) {
         if (!recover || !['length', 'stop', 'end_turn', undefined].includes(r.finishReason)) {
@@ -918,7 +956,7 @@ export async function writeChapters(p: {
     // 审核①：对照主线、关系和原段落检查大纲，不通过改一次
     const reviewer = stages.outline.review;
     // 代码能判定的结构问题与审核意见合在一起改，只多改一次
-    const structure = cards.length ? contractProblems(draft) : [];
+    const structure = cards.length ? contractProblems(draft, plan.pieces) : [];
     let opinions: string[] = [];
     if (reviewer && cards.length) {
       const used = cards.filter((c) => draft!.outline.some((o) => o.cards.includes(c.id)));
@@ -1018,7 +1056,8 @@ export async function writeChapters(p: {
   const cite = (b: Body): Body => citing
     ? { ...b, paragraphs: b.paragraphs.map((x) => normalizeCitations(x, docs.length)).filter((x) => x.trim()), takeaway: normalizeCitations(b.takeaway, docs.length) }
     : b;
-  const writeSection = async (i: number, feedback = ''): Promise<Body> => {
+  /** expandTo：篇幅不足时把现有稿件扩写到这个字数 */
+  const writeSection = async (i: number, feedback = '', expandTo = 0): Promise<Body> => {
     const draft = current;
     const c = draft.outline[i];
     // 只数正文字符，不把 Markdown 符号和空白算进已写字数
@@ -1051,24 +1090,27 @@ export async function writeChapters(p: {
       (i + 1 < n ? '下一章将回答：' + draft.outline[i + 1].focus + '，不要抢答\n' : '');
     const before = '前章要点 ' + (draft.sections[i - 1]?.takeaway || '无') + '\n';
     const rework = feedback
-      ? '审核发现以下问题：' + feedback + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上逐条改正，其余内容和小标题保持不变；只有补写“遗漏”时才增加必要的篇幅。输出完整的本章；正文里不要提到审核或修改。\n当前稿件\n' + manuscript + '\n\n'
+      ? (expandTo
+          ? feedback + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上扩写，原有内容和小标题保留；展开本章要点与原文段落里还没讲透的论据、机制、例子和限定，不编造，不重复已讲过的话，不用空话凑字数。'
+          : '审核发现以下问题：' + feedback + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上逐条改正，其余内容和小标题保持不变；只有补写“遗漏”时才增加必要的篇幅。') +
+        '输出完整的本章；正文里不要提到审核或修改。\n当前稿件\n' + manuscript + '\n\n'
       : '';
     const task =
-      '只写第 ' + (i + 1) + ' 章 ' + c.heading + '，' + c.focus + (now ? '，' : '，约 ' + target + ' 字，') +
-      '不超过 ' + plan.chapterWords +
+      '只写第 ' + (i + 1) + ' 章 ' + c.heading + '，' + c.focus + (expandTo ? '，扩写到约 ' + expandTo + ' 字，' : now ? '，' : '，约 ' + target + ' 字，') +
+      '不超过 ' + Math.max(plan.chapterWords, Math.round(expandTo * 1.2)) +
       ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句，不超过 120 字。不要输出 JSON。' +
       '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”这类写作过程的话，没有依据的内容不写；直接讲观点，不必反复写“原文指出”。' +
-      (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。' : '') +
+      (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。用户要的图由系统据此另行绘制，正文里不要写 SVG、HTML 或 Mermaid 代码，也不要写“如下图所示”。' : '') +
       '\n' + chapterContractText(draft, i);
     const writing = ask(
       stages.sections,
-      (feedback ? '按审核意见重写第 ' : '撰写第 ') + (i + 1) + ' 章 · ' + c.heading,
+      (expandTo ? '扩写第 ' : feedback ? '按审核意见重写第 ' : '撰写第 ') + (i + 1) + ' 章 · ' + c.heading,
       sharedFirst
         // 各章相同的在最前；同一章返工时，到本章原文为止都与上次相同
         ? shared + toc + neighbours + before + excerpt.trimEnd() + '\n\n' + rework + task
         : shared + neighbours + toc + before + rework + task + excerpt,
       // 按目标字数留足余量（含小标题、结论和末尾图示行），避免末尾内容被截掉；实际按用量计费
-      Math.min(8192, Math.max(800, Math.min(target * 4 + 1000, Math.floor(allowance * 0.55)))),
+      Math.min(8192, Math.max(800, Math.min(Math.max(target, expandTo) * 4 + 1000, Math.floor(allowance * 0.55)))),
       (o) => {
         const b = unquote(cite(body(o)), docs);
         // 当前稿件里已去掉引号的内容，修改后仍要在交付说明里写明
@@ -1108,12 +1150,39 @@ export async function writeChapters(p: {
     } else draft.sections.push(await writeSection(i));
     save();
   }
+  const wordsOf = (i: number) => countEffectiveWords(stripCitations(current.sections[i].paragraphs.join('\n\n')));
+  /**
+   * 按篇要求字数时逐篇核对，不足的扩写其中最短的章节；沿用的旧章不动。
+   * 每篇的每章最多扩写一次，仍不够就在交付说明里写明
+   */
+  const topUp = async (expand: (i: number, reason: string, to: number) => Promise<void>) => {
+    const floor = pieceFloor(plan);
+    for (const { label, chapters } of pieceCounts(plan, current.outline, current.sections)) {
+      const open = chapters.filter((i) => current.outline[i].keep === undefined).sort((a, b) => wordsOf(a) - wordsOf(b));
+      for (const i of open) {
+        const have = chapters.reduce((sum, c) => sum + wordsOf(c), 0);
+        if (have >= floor) break;
+        // 多写 5%，抵消模型常见的少写；单章一次最多扩到两倍，避免注水
+        const to = Math.min(wordsOf(i) * 2, wordsOf(i) + Math.ceil(floor * 1.05 - have));
+        await expand(i, label + '正文目前约 ' + have + ' 字，要求不少于 ' + floor + ' 字；本章现有约 ' + wordsOf(i) + ' 字，需要扩写', to);
+        save();
+      }
+    }
+  };
+  // 先补足再审核，扩写的内容同样要过审
+  if (!state.reviewed.some((x) => /^s\d+$/.test(x)))
+    await topUp(async (i, reason, to) => {
+      const first = current.sections[i];
+      const before = wordsOf(i);
+      current.sections[i] = await optional(writeSection(i, reason, to), first);
+      if (wordsOf(i) <= before) current.sections[i] = first;
+    });
   if (sectionReviewer) {
     const sectionScale = scale(await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier));
     /** 按意见修改第 i 章并复审：变差就退回，返回写进交付说明的结果 */
-    const reworkSection = async (i: number, problems: string[]) => {
+    const reworkSection = async (i: number, problems: string[], expandTo = 0) => {
       const first = draft!.sections[i];
-      const next = await optional(writeSection(i, problems.join('；')), first);
+      const next = await optional(writeSection(i, problems.join('；'), expandTo), first);
       audited(next !== first);
       if (next === first) return '重写失败，保留原文：' + problems.join('；').slice(0, 200);
       const show = (b: Body) => b.paragraphs.join('\n\n') + '\n结论：' + b.takeaway;
@@ -1250,6 +1319,7 @@ export async function writeChapters(p: {
       const total = countEffectiveWords(full);
       // 不能为了精简把全文压到约定下限以下
       const allowance = Math.min(total * 0.1, total - plan.words * (plan.wordRange?.[0] ?? 0.75));
+      const spare = pieceCounts(plan, draft.outline, draft.sections).map((x) => ({ chapters: x.chapters, spare: x.words - pieceFloor(plan) }));
       const trimWindow = await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier);
       const fits = trimWindow ? tokensOf(full.length) + 6000 <= trimWindow : full.length <= GIST_CHARS;
       if (fits && allowance > 0) {
@@ -1262,7 +1332,7 @@ export async function writeChapters(p: {
           (o) => {
             if (!Array.isArray(o.cuts)) throw Error('缺少 cuts');
             const next = copy();
-            return { ...applyCuts(o, next, allowance, locked), sections: next };
+            return { ...applyCuts(o, next, allowance, locked, spare), sections: next };
           },
           () => null as { sentences: number; words: number; sections: Body[] } | null,
         ), null);
@@ -1274,6 +1344,15 @@ export async function writeChapters(p: {
       state.trimmed = true;
       save();
     }
+    // 返工和缝合可能又把某一篇写短：定稿前再核对一次，扩写后照样复审，变差或没变长就退回
+    if (!auditStopped)
+      await topUp(async (i, reason, to) => {
+        const first = current.sections[i];
+        const before = wordsOf(i);
+        const outcome = await reworkSection(i, [reason], to);
+        if (wordsOf(i) < before) current.sections[i] = first;
+        state.reviewed.push('第 ' + (i + 1) + ' 章因篇幅不足' + (wordsOf(i) > before ? outcome : '扩写，未成功，保留原稿'));
+      });
   }
   // —— 图示：正文全部定稿后逐章画，返工过的章节也用最终内容。失败时保留步骤图示，不影响交付 ——
   if (plan.visual && plan.format !== 'docx') {
@@ -1338,10 +1417,14 @@ export async function writeChapters(p: {
     const uncovered = uncoveredRounds(draft, docs);
     const reused = draft.outline.flatMap((x, i) => (x.keep !== undefined && old?.sections[x.keep] ? [i + 1] : []));
     const unquoted = draft.sections.flatMap((s, i) => (s.unquoted ?? []).map((quote) => ({ chapter: i + 1, quote })));
+    const written = pieceCounts(plan, draft.outline, draft.sections);
+    const short = written.filter((x) => x.words < pieceFloor(plan));
     const uncited = draft.sections.flatMap((s, i) => (draft!.outline[i].cards.length && !s.paragraphs.some(hasCitation) ? [i + 1] : []));
     const webCount = docs.filter((d) => d.web).length;
     const checks = [
       report,
+      short.length ? short.map((x) => x.label + '正文约 ' + x.words + ' 字').join('、') + '，低于要求的 ' + pieceFloor(plan) + ' 字' : '',
+      plan.pieces && !written.length ? '章名没有按' + plan.pieces.name + '分组，无法核对每个' + plan.pieces.name + '的字数' : '',
       unquoted.length
         ? unquoted.length + ' 处引号内容不是原文原句，已去掉引号按转述处理：' +
           unquoted.slice(0, 5).map((x) => '第 ' + x.chapter + ' 章「' + x.quote.slice(0, 40) + '」').join('、') + (unquoted.length > 5 ? '等' : '')
@@ -1358,6 +1441,7 @@ export async function writeChapters(p: {
       delta:
         '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' : '') + (webCount ? '依据 ' + webCount + ' 份网页素材' + (docs.length > webCount ? '和 ' + (docs.length - webCount) + ' 份附件' : '') + '整理，引用来源列在文末。' : draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
         lengthNote(plan, draft, draft.sections.map((s) => stripCitations(s.paragraphs.join('\n\n')))) +
+        (written.length ? written.map((x) => x.label + '约 ' + x.words + ' 字').join('、') + '。' : '') +
         (checks.length ? '交付检查发现：' + checks.join('。') + '。请对照原文核对。' : '') +
         (missing.length ? '第 ' + missing.join('、') + ' 章未能生成图示，仅有正文。' : '') +
         (simple.length ? '第 ' + simple.join('、') + ' 章未能画出关系图，改用步骤图示。' : '') +
