@@ -139,6 +139,11 @@ export function parseDiagramSpec(raw: unknown, label = ''): DiagramSpec {
     edges.push({ from, to, label: text, kind });
   });
 
+  // 有图例时，和线型名称一样的文字（如支撑线上写“支撑”）是重复信息，去掉后还能成束
+  if (new Set(edges.map((e) => e.kind)).size > 1) {
+    for (const e of edges) if (e.label === KINDS[e.kind].name) e.label = '';
+  }
+
   const spec: DiagramSpec = {
     title: limit(str(root.title), LIMITS.title, '图名'),
     subtitle: limit(str(root.subtitle), LIMITS.subtitle, '副标题'),
@@ -408,7 +413,7 @@ export function layoutDiagram(spec: DiagramSpec): string {
     place(p.stub, p.channel, desired.get(p.stub) as number, lo, hi);
   }
 
-  // —— 走廊：在沿途各行的空档里找竖线位置，找不到或是反馈就走外侧 ——
+  // —— 走廊：在沿途各行的空档里找竖线位置，找不到或是往回的反馈就走外侧 ——
   const blockers = (r: number): Array<[number, number]> => [
     ...nodes.filter((n) => n.rowTop === r).map((n): [number, number] => [n.x0 - 12, n.x1 + 12]),
     ...zones.filter((z) => r >= z.rowTop && r <= z.rowBot).flatMap((z): Array<[number, number]> => [
@@ -426,7 +431,8 @@ export function layoutDiagram(spec: DiagramSpec): string {
     for (let r = lo; r < hi; r++) blocked.push(...blockers(r));
     const from = routes[plan.edge].nets[0].from.x;
     const to = routes[plan.edge].nets[1].to.x;
-    const outer = spec.edges[plan.edge].kind === 'feedback' || plan.c1 > plan.c2;
+    // 往回走的反馈绕外侧，一眼能看出是回路；其余走最近的空档
+    const outer = spec.edges[plan.edge].kind === 'feedback' && plan.c1 > plan.c2;
     let best = 0;
     let bestCost = Infinity;
     const channels = Array.from({ length: hi - lo + 1 }, (_, k) => lo + k);

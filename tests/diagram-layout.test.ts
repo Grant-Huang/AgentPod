@@ -81,7 +81,7 @@ const spec = {
   ],
   edges: [
     { from: 'a', to: 'b' }, { from: 'a', to: 'c' }, { from: 'b', to: 'd' }, { from: 'c', to: 'e', label: '结论' },
-    { from: 'out', to: 'in', label: '反馈', kind: 'feedback' },
+    { from: 'out', to: 'in', label: '回流', kind: 'feedback' },
   ],
 };
 
@@ -102,7 +102,7 @@ describe('排版不变量', () => {
     assert.ok(zones[0].y < zones[1].y && zones[2].y < zones[3].y);
     // 5 条关系，另有主路径与反馈两条图例
     assert.equal(lines.length, 7);
-    assert.ok(svg.includes('写作 &amp; 调用') && svg.includes('>反馈<'));
+    assert.ok(svg.includes('写作 &amp; 调用') && svg.includes('>回流<'));
   });
 });
 

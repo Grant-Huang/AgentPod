@@ -925,7 +925,8 @@ export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
           properties: {
             id: { type: Type.STRING, description: 'Letters, digits, _ or -, starting with a letter, up to 32 chars; unique within the call.' },
             content: { type: Type.STRING, description: 'A complete <svg viewBox=...> document; omit when diagram is given.' },
-            diagram: DIAGRAM_SCHEMA,
+            // 结构与顶层 diagram 相同，不重复展开，少占每轮的工具定义 token
+            diagram: { type: Type.OBJECT, description: 'Same shape as the top-level diagram parameter: {title, subtitle, zones, edges}.' },
           },
           required: ['id'],
         },
