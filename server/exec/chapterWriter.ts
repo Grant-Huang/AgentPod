@@ -17,10 +17,12 @@ import type {
 
 // blocks 只用于预算估计，这里按实际资料自行分段
 type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks'>;
-type Chapter = { heading: string; focus: string; doc: number; line: number; cards: number[] };
+type Chapter = { heading: string; focus: string; doc: number; line: number; cards: number[]; keep?: number };
 /** 通读时从原文提取的要点：引文经代码核对确实出现在该段里 */
 type Card = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string };
 type Body = { paragraphs: string[]; flow: string[]; takeaway: string };
+/** 追问合并重做时的上一版：大纲、已写完的章节、其中已审核过的章节下标 */
+type Previous = { outline: Chapter[]; sections: Body[]; reviewed?: number[] };
 type Draft = { title: string; outline: Chapter[]; sections: Body[]; cards: Card[] };
 /** 一个写作步骤用哪个模型、附加什么要求、是否审核 */
 export type Stage = {
@@ -103,6 +105,8 @@ function outline(data: any, plan: Plan): Draft {
         doc: Number.isInteger(c?.doc) ? c.doc : 1,
         line: Number.isInteger(c?.line) ? c.line : 0,
         cards: Array.isArray(c?.cards) ? c.cards.filter(Number.isInteger) : [],
+        // 模型用 reuse（从 1 起）指定沿用旧章节；断点里存的是 keep（从 0 起）
+        ...(Number.isInteger(c?.keep) ? { keep: c.keep } : Number.isInteger(c?.reuse) ? { keep: c.reuse - 1 } : {}),
       }))
     : [];
   if (
@@ -495,7 +499,9 @@ export async function writeChapters(p: {
     relations: saved.relations as string[] | undefined,
     reviewed: (saved.reviewed ?? []) as string[],
     coherenceDone: Boolean(saved.coherenceDone),
+    previous: saved.previous as Previous | undefined,
   };
+  const old = state.previous;
   let draft: Draft | undefined;
   if (saved.outline) {
     draft = outline(saved, plan);
@@ -578,6 +584,10 @@ export async function writeChapters(p: {
       (state.gist ? '全文主线：' + state.gist + '\n' : '') +
       (state.relations?.length ? '要点间的逻辑关系（“修正”表示以后者为准）\n' + state.relations.join('\n').slice(0, 4000) + '\n' : '');
     const cards = state.cards;
+    const reuseHint = old
+      ? '\n这是按追问重新规划。下面是上一版已写完的章节。不受追问影响、可以原文照搬的章节，在对应大纲项加 "reuse": 旧章编号；需要改动或新增的章节不要加。\n' +
+        old.sections.map((s, i) => '旧章 ' + (i + 1) + ' ' + (old.outline[i]?.heading ?? '') + '｜结论：' + s.takeaway).join('\n') + '\n'
+      : '';
     draft = await ask(
       stages.outline,
       '规划创作大纲',
@@ -589,7 +599,7 @@ export async function writeChapters(p: {
         plan.words +
         ' 字，每章不超过 ' +
         plan.chapterWords +
-        ' 字。每章标出相关资料编号 doc 和中心行号 line。' + extra(stages.outline) + overview +
+        ' 字。每章标出相关资料编号 doc 和中心行号 line。' + extra(stages.outline) + reuseHint + overview +
         (cards.length
           ? '下面是通读全文得到的要点清单。重新组织论证顺序，不要照原文顺序压缩，每章用 cards 列出本章要用的要点编号' +
             (promptRounds(docs).length ? '，原文每一轮提问都要有章节使用其要点' : '') +
@@ -608,7 +618,7 @@ export async function writeChapters(p: {
         stages.outline,
         label,
         '返回单个 JSON 对象，结构与原大纲相同。' + reason + '\n原大纲 ' +
-          JSON.stringify({ title: first.title, outline: first.outline }) + '\n' + overview + '要点清单\n' + cardList(cards),
+          JSON.stringify({ title: first.title, outline: first.outline.map(({ keep, ...x }) => (keep === undefined ? x : { ...x, reuse: keep + 1 })) }) + '\n' + overview + '要点清单\n' + cardList(cards),
         2500,
         (o) => ({ ...outline(o, plan), cards }),
         () => first,
@@ -722,7 +732,13 @@ export async function writeChapters(p: {
   };
   const sectionReviewer = stages.sections.review;
   for (let i = draft.sections.length; i < n; i++) {
-    draft.sections.push(await writeSection(i));
+    const keep = draft.outline[i].keep;
+    const kept = keep === undefined ? undefined : old?.sections[keep];
+    if (kept) {
+      draft.sections.push({ ...kept });
+      // 上一版审核过的章节不再重审
+      if (old!.reviewed?.includes(keep!)) state.reviewed.push('s' + i);
+    } else draft.sections.push(await writeSection(i));
     save();
   }
   if (sectionReviewer) {
@@ -803,6 +819,7 @@ export async function writeChapters(p: {
     // 交付前复查全文；能机械判定的问题照实写出来
     const report = fidelityReport(draft.sections.map((s) => [...s.paragraphs, s.takeaway].join('\n\n')).join('\n\n'), docs);
     const uncovered = uncoveredRounds(draft, docs);
+    const reused = draft.outline.flatMap((x, i) => (x.keep !== undefined && old?.sections[x.keep] ? [i + 1] : []));
     const checks = [
       report,
       uncovered.length ? '这些提问没有章节覆盖：' + uncovered.map((r) => '「' + r.question + '」').join('、') : '',
@@ -813,7 +830,7 @@ export async function writeChapters(p: {
     emit({
       type: 'text_delta',
       delta:
-        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
+        '已生成《' + draft.title + '》，共 ' + n + ' 章。' + (reused.length ? '第 ' + reused.join('、') + ' 章沿用上一版原文。' : '') + (draft.cards.length ? '已分段通读附件后整理。' : docs.length ? '内容依据附件整理。' : '') +
         (checks.length ? '交付检查发现：' + checks.join('。') + '。请对照原文核对。' : '') +
         (missing.length ? '第 ' + missing.join('、') + ' 章未能生成图示，仅有正文。' : ''),
     });

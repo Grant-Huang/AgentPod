@@ -109,6 +109,7 @@ export class NativeRunner implements AgentRunner {
         feedback: ctx.task.budget ? budgetFeedback(ctx) : undefined,
         tokenLimit: ctx.task.budget ? ctx.task.budget.maxTokens - ctx.task.tokens + (ctx.input.attemptStartTokens ?? 0) : undefined,
         checkpoint: ctx.input.checkpoint,
+        previous: ctx.input.previous,
         saveDraft: ctx.saveDraft,
         prompt: ctx.input.prompt,
         history: ctx.input.history,

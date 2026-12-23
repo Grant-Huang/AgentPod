@@ -65,6 +65,7 @@ import {
   reduceMessageWithStreamEvent,
   stripProvisionalTaskAck,
 } from './shared/chatStreamReducer';
+import { isTurnRunning, mergeFollowUp, supersedeRunningTurns } from './shared/followUpMerge';
 import {
   MAX_RESUBSCRIBE,
   RECONNECTED_STATUS,
@@ -2081,7 +2082,11 @@ export default function App() {
     }
   };
 
-  const sendMessageToSession = async (session: ChatSession, promptText: string) => {
+  const sendMessageToSession = async (
+    session: ChatSession,
+    promptText: string,
+    followUp?: { mergedPrompt: string; supersedes: string[] }
+  ) => {
     const trimmed = promptText.trim();
     // 回复进行中仍可发送“补充”消息（作为并行的新一轮），因此不在此处拦截
     if (!trimmed) return;
@@ -2109,6 +2114,7 @@ export default function App() {
       id: `u_${Date.now()}`,
       role: 'user',
       content: trimmed,
+      mergedPrompt: followUp?.mergedPrompt,
       createdAt: new Date().toISOString(),
       attachments: activeAttachments.length > 0 ? activeAttachments : undefined,
     };
@@ -2196,7 +2202,8 @@ export default function App() {
         body: JSON.stringify({
           workbookId: session.workbook?.workbookId,
           docIds: session.documents.map((d) => d.docId),
-          prompt: trimmed,
+          prompt: followUp?.mergedPrompt ?? trimmed,
+          supersedes: followUp?.supersedes,
           history: historyPayload,
           rollingSummary: effectiveRollingSummary,
           summarizedCount: safeSummarizedCount,
@@ -2936,11 +2943,39 @@ export default function App() {
     });
   };
 
-  /** 点击胶囊：不再等待，作为并行的新一轮立即发送（不打断正在运行的任务） */
-  const sendQueuedNow = (item: QueuedMessage) => {
-    if (!activeSession) return;
-    removeQueuedMessage(activeSession.id, item.id);
-    void sendMessageToSession(activeSession, item.text);
+  /**
+   * 点击胶囊：会话空闲时直接发送；任务进行中则停掉旧任务，把原问题与追问合并后重新处理，
+   * 服务端复用旧任务已经产出的内容。
+   */
+  const sendQueuedNow = async (item: QueuedMessage) => {
+    const session = activeSession;
+    if (!session) return;
+    if (!session.messages.some(isTurnRunning)) {
+      removeQueuedMessage(session.id, item.id);
+      void sendMessageToSession(session, item.text);
+      return;
+    }
+    if (dispatchLockRef.current.has(session.id)) return;
+    // 取消请求返回前挡住自动派发和重复点击
+    dispatchLockRef.current.add(session.id);
+    try {
+      const taskIds = session.messages.flatMap((m) => (isTurnRunning(m) && m.taskId ? [m.taskId] : []));
+      for (const id of taskIds) {
+        const res = await fetch(`/api/tasks/${id}/cancel`, { method: 'POST' });
+        // 404 = 服务端已无此任务；其它失败说明旧任务可能还在跑，保留胶囊让用户重试
+        if (!res.ok && res.status !== 404) throw new Error(`停止旧任务失败 (${res.status})`);
+      }
+      for (const c of abortControllersRef.current.get(session.id) ?? []) c.abort();
+      const mergedPrompt = mergeFollowUp(session.messages, item.text);
+      const messages = supersedeRunningTurns(session.messages);
+      updateSession(session.id, (s) => ({ ...s, messages: supersedeRunningTurns(s.messages) }));
+      removeQueuedMessage(session.id, item.id);
+      void sendMessageToSession({ ...session, messages }, item.text, { mergedPrompt, supersedes: taskIds });
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : '停止旧任务失败');
+    } finally {
+      dispatchLockRef.current.delete(session.id);
+    }
   };
 
   // 自动派发：会话空闲（回复与后台任务都结束）且未被用户终止时，按序发出队首消息
@@ -4534,7 +4569,7 @@ export default function App() {
           className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 sm:px-6 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4 bg-gradient-to-t from-white via-white/95 to-transparent"
         >
           <div className="mx-auto max-w-[900px] pointer-events-auto">
-            {/* 待发队列：每条一个 1–2 行的消息胶囊；点击胶囊立即发送（并行，不打断当前任务），右侧 × 移出队列 */}
+            {/* 待发队列：每条一个 1–2 行的消息胶囊；任务进行中点击胶囊会停掉旧任务、合并追问后重做，右侧 × 移出队列 */}
             {activeSession && !isCompareSession && (sendQueue[activeSession.id]?.length ?? 0) > 0 && (
               <div className="mb-2 flex max-h-28 flex-col gap-1.5 overflow-y-auto" aria-label="排队中的消息">
                 {sendQueue[activeSession.id].map((item) => (
@@ -4544,8 +4579,8 @@ export default function App() {
                   >
                     <button
                       type="button"
-                      onClick={() => sendQueuedNow(item)}
-                      title={item.held ? '已因终止而暂停，点击发送' : '点击立即发送（不打断当前任务）'}
+                      onClick={() => void sendQueuedNow(item)}
+                      title={item.held ? '已因终止而暂停，点击发送' : isBusy ? '点击：停止当前任务，合并这条追问后重新处理' : '点击立即发送'}
                       className="flex min-w-0 flex-1 items-start gap-2 text-left hover:text-blue-700"
                     >
                       <span

@@ -1082,6 +1082,8 @@ export interface ChatMessage {
   createdAt: string;
   /** 用户中途点了“停止” */
   stopped?: boolean;
+  /** 追问合并重做时实际发给服务端的提问（原问题 + 追问）；界面仍显示 content */
+  mergedPrompt?: string;
   attachments?: ChatAttachmentChip[];
   intent?: IntentKind;
   matchedSkills?: string[];

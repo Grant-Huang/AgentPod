@@ -1,6 +1,6 @@
 import type { RouteLogEntry } from './types.ts';
 
-export const ROUTING_RULE_VERSION = '4';
+export const ROUTING_RULE_VERSION = '5';
 export const ROUTING_RULES = {
   clarify: '补充必要信息',
   complex: '复杂自主任务', custom_skill: '自定义技能', dag: '工作流',
