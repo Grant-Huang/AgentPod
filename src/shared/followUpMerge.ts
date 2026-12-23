@@ -34,6 +34,7 @@ export function supersedeRunningTurns(messages: ChatMessage[]): ChatMessage[] {
           isStreaming: false,
           liveStatus: undefined,
           stopped: true,
+          superseded: true,
           taskState: m.taskId ? 'cancelled' : m.taskState,
           traces: closeRunningTraces(m.traces, false, '已并入追问，重新处理'),
         }
