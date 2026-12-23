@@ -12,6 +12,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { StepRuntime } from '../src/shared/stepRuntime.ts';
 import type { ModelEndpointConfig, ThinkingEffort, ThinkingSetting } from '../src/shared/types.ts';
 
 export type Tier = 'lightweight' | 'escalation';
@@ -187,6 +188,11 @@ export function resolveThinking(endpoint: ModelEndpointConfig, tier: Tier): Thin
 export function stepThinking(endpoint: ModelEndpointConfig, tier: Tier): ThinkingEffort | 'auto' {
   const r = resolveThinking(endpoint, tier);
   return r.willSend && r.applied ? r.applied : 'auto';
+}
+
+/** Native 模型步骤的运行摘要 */
+export function nativeRuntime(endpoint: ModelEndpointConfig, tier: Tier): StepRuntime {
+  return { agent: 'native', thinking: stepThinking(endpoint, tier) };
 }
 
 /** 把补丁深度合并进请求体（对象递归合并，其余覆盖） */

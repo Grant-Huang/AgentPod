@@ -3,7 +3,7 @@ import { modelObject } from './exec/modelOutput.ts';
 import { writeChapters } from './exec/chapterWriter.ts';
 import { matchSourceWriting, stagesFromDag } from './exec/sourceDag.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
-import { nativeRuntime } from './modelContext.ts';
+import { nativeRuntime } from './thinking.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { currentTraceId, traceStage } from './observability.ts';
 import type {

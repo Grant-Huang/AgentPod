@@ -1,4 +1,4 @@
-import { nativeRuntime } from '../modelContext.ts';
+import { nativeRuntime } from '../thinking.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 /**
  * 会议纪要流水线（M1）：预处理 → 分片抽取 → 归并 → 视角渲染。

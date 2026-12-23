@@ -53,8 +53,6 @@ test('固定五场景两轮 HTTP 回放，按报表汇总追到终态并核对�
   let app: ChildProcess | undefined;
   let logs = '';
   const fakeModel = createServer(async (req, res) => {
-    // 上下文窗口探测（GET /models）：假服务不提供
-    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
     let text = '';
     for await (const chunk of req) text += chunk;
     const { messages } = JSON.parse(text);

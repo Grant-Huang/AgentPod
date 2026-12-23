@@ -14,8 +14,6 @@ const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 async function slowServer(delayMs: number, content: string) {
   const state = { requests: 0, closedEarly: 0 };
   const srv = http.createServer((req, res) => {
-    // 上下文窗口探测（GET /models）：假服务不提供
-    if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
     state.requests++;
     req.resume();
     const timer = setTimeout(() => {

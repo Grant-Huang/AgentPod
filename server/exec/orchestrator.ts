@@ -1,6 +1,5 @@
 import { chapterBudget, estimateWriting, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
-import { warmContextWindows } from '../modelContext.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
 import { emptyRouteMetrics, ROUTING_RULE_VERSION, type RoutingRuleId } from '../../src/shared/routingReport.ts';
@@ -98,7 +97,6 @@ export function handleUserMessage(p: HandleMessageParams): Promise<void> {
 
 async function executeMessage(p: HandleMessageParams, traceId: string): Promise<void> {
   const t0 = Date.now();
-  warmContextWindows(p.settings);
   const { conversationId, messageId, emit } = p;
   // “换主线：……”接回上一次写作提问，路由和预算才能按写作任务处理
   const prompt = expandStorylineRequest(p.prompt, p.history);
