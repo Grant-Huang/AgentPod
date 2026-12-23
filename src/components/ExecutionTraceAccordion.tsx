@@ -19,7 +19,7 @@ import {
   Workflow,
   Wrench,
 } from 'lucide-react';
-import { formatStepRuntime } from '../shared/stepRuntime';
+import { SHOW_STEP_RUNTIME, formatElapsed, formatStepRuntime, formatTokenBreakdown, formatTokensK } from '../shared/stepRuntime';
 import type { ChatMessage, ChatTraceItem, TokenUsage } from '../shared/types';
 
 export interface ExecutionTraceAccordionProps {
@@ -38,8 +38,10 @@ export interface ExecutionTraceAccordionProps {
   defaultOpen?: boolean;
   /** 当流式进行中自动展开且流式结束时自动收起（用户手动切换后尊重用户操作） */
   autoCollapseOnDone?: boolean;
-  collapsedLabel?: string;
-  expandedLabel?: string;
+  /** 开始时间戳（ms）：进行中据此显示动态总耗时 */
+  startedAt?: number;
+  /** 结束后的总耗时（ms） */
+  durationMs?: number;
   className?: string;
 }
 
@@ -50,14 +52,7 @@ export function ElapsedTime({ startedAt }: { startedAt?: number }) {
     const timer = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(timer);
   }, []);
-  const sec = Math.max(0, now - (startedAt ?? now)) / 1000;
-  return (
-    <>
-      {sec < 60
-        ? `${sec.toFixed(1)}s`
-        : `${Math.floor(sec / 60)}m ${String(Math.floor(sec % 60)).padStart(2, '0')}s`}
-    </>
-  );
+  return <>{formatElapsed(now - (startedAt ?? now))}</>;
 }
 
 export function ExecutionTraceAccordion({
@@ -73,8 +68,8 @@ export function ExecutionTraceAccordion({
   showStepCount = false,
   defaultOpen = false,
   autoCollapseOnDone = false,
-  collapsedLabel = '查看路由与工具',
-  expandedLabel = '收起过程',
+  startedAt,
+  durationMs,
   className = 'mb-3',
 }: ExecutionTraceAccordionProps) {
   const [open, setOpen] = useState<boolean>(defaultOpen);
@@ -97,6 +92,8 @@ export function ExecutionTraceAccordion({
   const sqlCount = traces.filter((t) => t.kind === 'sql').length;
   const searchCount = traces.filter((t) => t.kind === 'search').length;
   const artifactCount = traces.filter((t) => t.kind === 'artifact').length;
+  const showUsage = usage !== undefined && usage.totalTokens > 0;
+  const showElapsed = isStreaming ? startedAt !== undefined : durationMs !== undefined;
   const doneCount = traces.filter((t) => t.status === 'done').length;
 
   return (
@@ -107,9 +104,10 @@ export function ExecutionTraceAccordion({
           userToggledRef.current = true;
           setOpen((v) => !v);
         }}
-        className="w-full flex items-center justify-between gap-3 px-3.5 py-2 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100/60 transition-colors"
+        aria-expanded={open}
+        className="w-full flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 px-3.5 py-2 text-xs text-slate-600 hover:text-slate-900 hover:bg-slate-100/60 transition-colors"
       >
-        <div className="flex items-center gap-2 min-w-0 truncate">
+        <div className="flex items-center gap-2 min-w-0 max-w-full truncate">
           {open ? (
             <ChevronDown className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
           ) : (
@@ -160,14 +158,6 @@ export function ExecutionTraceAccordion({
               <span className="tabular-nums shrink-0">{artifactCount} 份产物</span>
             </>
           )}
-          {!isStreaming && usage && usage.totalTokens > 0 && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="tabular-nums shrink-0 text-slate-600 font-medium">
-                消耗 {usage.totalTokens.toLocaleString('zh-CN')} tokens
-              </span>
-            </>
-          )}
           {escalated && (
             <>
               <span aria-hidden="true">·</span>
@@ -175,9 +165,16 @@ export function ExecutionTraceAccordion({
             </>
           )}
         </div>
-        <span className="text-[11px] text-slate-400 shrink-0">
-          {open ? expandedLabel : collapsedLabel}
-        </span>
+        {(showUsage || showElapsed) && (
+          <span
+            className="text-[11px] text-slate-500 tabular-nums"
+            title="输入包含缓存命中的部分；“—”表示模型服务没有返回缓存计数"
+          >
+            {showUsage && `${formatTokensK(usage.totalTokens)} tokens（${formatTokenBreakdown(usage)}）`}
+            {showUsage && showElapsed && ' · '}
+            {showElapsed && (isStreaming ? <ElapsedTime startedAt={startedAt} /> : formatElapsed(durationMs ?? 0))}
+          </span>
+        )}
       </button>
 
       {open && (
@@ -195,7 +192,7 @@ export function ExecutionTraceAccordion({
           {traces.map((t) => {
             const isItemRunning = t.status === 'running' && isStreaming;
             const metaParts = [
-              t.runtime ? formatStepRuntime(t.runtime, t.modelId, t.contextTokens) : null,
+              SHOW_STEP_RUNTIME && t.runtime ? formatStepRuntime(t.runtime, t.modelId, t.usage) : null,
               t.tokens !== undefined && t.tokens > 0
                 ? `消耗 ${t.tokens.toLocaleString('zh-CN')} tokens`
                 : null,
@@ -205,8 +202,8 @@ export function ExecutionTraceAccordion({
 
             return (
               <div key={t.id} className="text-xs space-y-1">
-                <div className="flex items-center justify-between gap-2 text-slate-700">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="flex flex-wrap items-center justify-between gap-x-2 text-slate-700">
+                  <div className="flex items-center gap-2 min-w-0 max-w-full">
                     {isItemRunning ? (
                       <Loader2
                         className="w-3.5 h-3.5 animate-spin text-blue-600 shrink-0"
@@ -273,7 +270,7 @@ export function ExecutionTraceAccordion({
                     </span>
                   ) : (
                     metaParts.length > 0 && (
-                      <span className="font-mono text-[11px] text-slate-400 tabular-nums shrink-0">
+                      <span className="font-mono text-[11px] text-slate-400 tabular-nums min-w-0 break-words">
                         {metaParts.join(' · ')}
                       </span>
                     )

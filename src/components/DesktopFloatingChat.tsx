@@ -670,6 +670,8 @@ export function DesktopFloatingChat({
                       usage={m.usage}
                       escalated={m.escalated}
                       cognitiveSummary={m.cognitiveSummary}
+                      startedAt={m.runStartedAt ?? Date.parse(m.createdAt)}
+                      durationMs={m.durationMs}
                       defaultOpen={false}
                       autoCollapseOnDone={false}
                     />

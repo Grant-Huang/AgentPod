@@ -1,6 +1,6 @@
 import { diagnostic, modelObject } from './modelOutput.ts';
-import { resolveThinking, stepThinking } from '../thinking.ts';
-import { resolveContextWindow } from '../modelContext.ts';
+import { resolveThinking } from '../thinking.ts';
+import { nativeRuntime, resolveContextWindow } from '../modelContext.ts';
 import { parseStoryline, recallAnalysis, rememberAnalysis, requestedStoryline, storylineText, type Storyline } from './storyline.ts';
 import { createArtifactFile } from '../artifacts.ts';
 import { invokeGatewayModel } from '../gateway.ts';
@@ -423,7 +423,7 @@ export async function writeChapters(p: {
       maxSteps: plan.maxChapters + 1,
       phase: 'model',
       modelId: endpoint.modelId,
-      runtime: { agent: 'native', thinking: stepThinking(endpoint, tier), window: await resolveContextWindow(endpoint, tier) },
+      runtime: nativeRuntime(endpoint, tier),
       traceId,
       status: label,
     });

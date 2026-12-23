@@ -1,4 +1,5 @@
 import { describePrevious, reusableDraft } from './reuse.ts';
+import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { chapterBudget, documentOutput, deliveryPhase, writingPlan } from './documentPlan.ts';
@@ -639,6 +640,7 @@ export class TaskManager {
       tier: task.tier,
       detail,
       tokens: task.tokens,
+      durationMs: isTerminalState(task.state) ? runsDurationMs(task.runs) : undefined,
     });
   }
 
