@@ -59,7 +59,7 @@ export function formatStepUsage(usage: TokenUsage, budget?: StepBudget) {
   return '（' + [
     `输入 ${usage.promptTokens} 命中 ${usage.cacheReadTokens ?? '—'}`,
     `输出 ${usage.completionTokens}`,
-    budget && `累计 ${((budget.used / budget.limit) * 100).toFixed(1)}%/预算 ${formatTokensK(budget.limit)}`,
+    budget && `预算 ${formatTokensK(budget.limit)} 已用 ${((budget.used / budget.limit) * 100).toFixed(1)}%`,
     budget?.cost !== undefined && `预估费用 ${budget.cost.toFixed(6)}`,
   ].filter(Boolean).join(' · ') + '）';
 }

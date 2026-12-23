@@ -16,7 +16,7 @@ it('摘要按执行器、模型、思考排列', () => {
 
 it('用量括号：输入、命中、输出、任务累计；未知项写“—”或省略', () => {
   const usage = { promptTokens: 7421, completionTokens: 1549, totalTokens: 8970 };
-  assert.equal(formatStepUsage({ ...usage, cacheReadTokens: 5120 }, { used: 351_998, limit: 676_067 }), '（输入 7421 命中 5120 · 输出 1549 · 累计 52.1%/预算 676.1k）');
+  assert.equal(formatStepUsage({ ...usage, cacheReadTokens: 5120 }, { used: 351_998, limit: 676_067 }), '（输入 7421 命中 5120 · 输出 1549 · 预算 676.1k 已用 52.1%）');
   assert.equal(formatStepUsage(usage), '（输入 7421 命中 — · 输出 1549）');
 });
 
