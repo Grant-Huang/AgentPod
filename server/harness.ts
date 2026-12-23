@@ -66,6 +66,7 @@ import { SnapshotLedger } from './world/snapshotLedger.ts';
 import { historyForEnterpriseScope } from '../src/shared/analysisCatalog.ts';
 import { TimeSliceLedger } from './world/timeSliceLedger.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
+import { prepareReuse, recordQuery, reuseSummary, worldRecord, type QueryRecord } from './exec/queryReuse.ts';
 import { executeReadOnlySql, getWorkbookSession } from './excelToSql.ts';
 import { MERMAID_SYNTAX_BRIEF } from './mermaidRules.ts';
 import {
@@ -1248,6 +1249,9 @@ export async function runHarnessSession(params: {
   /** 追问合并重做时旧任务的产出摘要 */
   previous?: string;
   saveDraft?: (content: string) => void;
+  /** 旧任务留下的查询记录 / 本次成功查询的记录处（见 exec/queryReuse.ts） */
+  reusedQueries?: QueryRecord[];
+  queryLog?: QueryRecord[];
   workbookId?: string;
   docIds?: string[];
   prompt: string;
@@ -1426,6 +1430,18 @@ export async function runHarnessSession(params: {
     return;
   }
 
+  // 追问合并重做：沿用旧任务查到的数据（隔离模式不带；设备清单有自己的取数步骤，不带世界数据）
+  const reused = await prepareReuse(enterpriseAssets === 'none' ? undefined : params.reusedQueries, {
+    prompt, workbookId, disabledTables: disabledSet, world: !deviceList && hasConfiguredWorlds(),
+  });
+  for (const r of reused.records) recordQuery(params.queryLog, r);
+  if (reused.block) {
+    const traceId = `trace_reuse_${Date.now()}`;
+    emit({ type: 'step', step: 0, maxSteps: 0, phase: 'route', traceId, status: '正在沿用上一版的查询结果' });
+    emit({ type: 'step_done', traceId, ok: true, durationMs: 0, detail: reuseSummary(reused.counts) });
+    if (reused.sources.length) emit({ type: 'sources', items: reused.sources });
+  }
+
   // Execute multi-stage DAG state machine directly if matched（A/B 对照关闭 DAG 时跳过）
   const matchedDag = skipDag || routeDecision.workflow !== 'custom_skill' ? null : matchDagForPrompt(prompt, tables, docs);
   if (matchedDag) {
@@ -1441,6 +1457,8 @@ export async function runHarnessSession(params: {
       contextConfig,
       emit,
       signal,
+      reused,
+      queryLog: params.queryLog,
     });
     return;
   }
@@ -1461,6 +1479,7 @@ export async function runHarnessSession(params: {
   const conversation: GatewayTurnMessage[] = [
     ...(checkpoint?.draft || checkpoint?.notes ? [{ role: 'user' as const,
       text: '上次未完成的资料，仅供续写，请重新交付完整文件。\n' + (checkpoint.notes ?? '') + '\n' + (checkpoint.draft ?? '').slice(-6000) }] : []),
+    ...(reused.block ? [{ role: 'user' as const, text: reused.block }] : []),
     ...recentHistory.map((h, idx) => ({
       role: h.role,
       text: compressHistoryTurn(h.content, idx, recentHistory.length),
@@ -1484,10 +1503,10 @@ export async function runHarnessSession(params: {
   let finalAnswerText = '';
 
   const failedSqlLog: string[] = [];
-  let lastSqlRows: Record<string, string | number | null>[] = [];
-  let lastSqlColumns: string[] = [];
-  let lastSqlQuery: string | undefined;
-  const collectedSources: GroundSource[] = [];
+  let lastSqlRows: Record<string, string | number | null>[] = reused.sql?.rows ?? [];
+  let lastSqlColumns: string[] = reused.sql?.columns ?? [];
+  let lastSqlQuery: string | undefined = reused.sql?.query;
+  const collectedSources: GroundSource[] = [...reused.sources];
   // 本轮分析里的世界调用证据：record_gap 要拿它核对"是不是真的查过、真的读不到"
   const gapEvidence = new GapEvidenceCollector();
   // world_query 的引用记录：只在这一次分析内有效（不持久化）；引用型参数只认本次分析里真正返回过的值
@@ -1497,7 +1516,7 @@ export async function runHarnessSession(params: {
   const worldTimeSlices = new TimeSliceLedger();
   const calendarStops = new Set<string>();
   // 本次分析里是否真的调用过世界工具；以及是否已对"只写计划不执行"重提示过（最多一次）
-  let worldToolCalled = false;
+  let worldToolCalled = reused.usedWorld;
   let deviceStage: 'list' | 'describe' | 'read' | 'present' = 'list';
   let planNudged = false;
 
@@ -1827,6 +1846,7 @@ export async function runHarnessSession(params: {
           lastSqlRows = sqlRes.rows;
           lastSqlColumns = sqlRes.columns;
           lastSqlQuery = sql;
+          recordQuery(params.queryLog, { kind: 'sql', at: Date.now(), workbookId, sql, purpose });
         } else {
           sqlErrorCount++;
           failedSqlLog.push(`SQL: ${sql} -> Error: ${sqlRes.error}`);
@@ -1902,6 +1922,7 @@ export async function runHarnessSession(params: {
 
         try {
           const searchRes = await runSharedTavilyWebSearch(query, summaryEndpoint, searchOptions);
+          recordQuery(params.queryLog, { kind: 'search', at: Date.now(), query, summary: searchRes.summary, sources: searchRes.sources });
           recordUsage(summaryEndpoint, 'lightweight', searchRes.usage);
           for (const src of searchRes.sources) {
             // 按规范化 URL 去重，与 rankResults 的编号逻辑保持一致
@@ -2550,6 +2571,8 @@ export async function runHarnessSession(params: {
         worldToolCalled = true;
         const worldRes = await runWorldTool(toolName, call.args, { refs: worldRefs, snapshots: worldSnapshots, timeSlices: worldTimeSlices, calendarStops });
         gapEvidence.observe(toolName, call.args, worldRes);
+        const reusable = worldRecord(toolName, call.args, worldRes);
+        if (reusable) recordQuery(params.queryLog, reusable);
         const worldOk = worldRes.ok === true;
         if (deviceList && worldOk) {
           if (toolName === 'world_list') deviceStage = 'describe';

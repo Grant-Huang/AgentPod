@@ -7,6 +7,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { afterEach, describe, it } from 'node:test';
 import type { DagWorkflowDefinition, GroundSource, StreamEvent } from '../src/shared/types.ts';
+import { prepareReuse, type QueryRecord } from '../server/exec/queryReuse.ts';
 import { executeDagWorkflow } from '../server/dagEngine.ts';
 
 const toolCall = (id: string, query: string) => ({
@@ -84,6 +85,33 @@ describe('DAG 研究员：多次检索的来源编号', () => {
     }) as typeof fetch;
     return bodies;
   }
+
+  it('追问重做：沿用旧任务的检索，新来源接着编号，并继续记录', async () => {
+    const light = await scripted([
+      toolCall('c1', '补充检索'),
+      { choices: [{ message: { content: '摘要' } }] },
+      { choices: [{ message: { content: '证据整理完毕' } }] },
+    ]);
+    mockTavily();
+    const events: StreamEvent[] = [];
+    const queryLog: QueryRecord[] = [];
+    const old: QueryRecord = { kind: 'search', at: Date.now(), query: '旧检索', summary: '旧摘要 [1]', sources: [{ title: '旧', url: 'https://old.example/1', index: 1 }] };
+    try {
+      const prompt = '深度调研开源大模型';
+      const endpoint = { provider: 'local' as const, modelId: 'm', baseUrl: light.url };
+      await executeDagWorkflow({
+        dag: DAG, prompt, tables: [], docs: [], history: [],
+        settings: { lightweight: endpoint, escalation: endpoint, maxSteps: 4, sqlErrorThreshold: 2, autoEscalate: false },
+        emit: (e) => events.push(e), reused: await prepareReuse([old], { prompt, world: false }), queryLog,
+      });
+      assert.match(JSON.stringify(light.bodies[0].messages), /旧摘要 \[1\]/);
+      const last = (events.filter((e: any) => e.type === 'sources').at(-1) as any).items as GroundSource[];
+      assert.deepEqual(last.map((x) => x.index), [1, 2, 3, 4]);
+      assert.equal(queryLog.length, 1);
+    } finally {
+      light.close();
+    }
+  });
 
   it('第二次检索沿用已出现来源的编号，新来源顺延，最终列表编号唯一', async () => {
     // DAG 路径每次检索后仍会跑一次"轻量摘要"模型调用，所以脚本是：

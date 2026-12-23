@@ -86,7 +86,8 @@ export class NativeRunner implements AgentRunner {
     let upgradeReason: string | null = null;
     let handoff = ctx.handoff;
     // 本次运行是否已调用过业务数据工具（见 BUSINESS_DATA_TOOLS）
-    let usedBusinessTool = false;
+    // 接过来的 SQL / 世界数据同样只有 Native 能用，视为已用过
+    let usedBusinessTool = Boolean(ctx.reusedQueries?.some((q) => q.kind !== 'search'));
 
     const emit = (ev: StreamEvent) => {
       ctx.emit(ev);
@@ -111,6 +112,8 @@ export class NativeRunner implements AgentRunner {
         checkpoint: ctx.input.checkpoint,
         previous: ctx.input.previous,
         saveDraft: ctx.saveDraft,
+        reusedQueries: ctx.reusedQueries,
+        queryLog: ctx.queryLog,
         prompt: ctx.input.prompt,
         history: ctx.input.history,
         settings: ctx.input.settings,

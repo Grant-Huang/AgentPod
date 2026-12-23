@@ -1,3 +1,4 @@
+import { SEARCH_REUSE_MS, type QueryRecord } from './queryReuse.ts';
 import { describePrevious, reusableDraft } from './reuse.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
@@ -55,6 +56,8 @@ export interface CreateTaskParams {
   conversationId: string;
   /** 被本任务取代的旧任务断点（追问合并重做时传入） */
   reuse?: ChatInput['checkpoint'];
+  /** 被取代的旧任务留下的查询记录 */
+  reusedQueries?: QueryRecord[];
   messageId: string;
   prompt: string;
   tier: ExecutionTier;
@@ -124,6 +127,9 @@ export function taskFailureCode(detail?: string): string {
 export class TaskManager {
   private tasks = new Map<string, TaskRecord>();
   private inputs = new Map<string, ChatInput>();
+  /** 各任务查到的数据与从旧任务接过来的数据：只在内存，不落盘（见 queryReuse.ts） */
+  private readonly queries = new Map<string, QueryRecord[]>();
+  private readonly reusedQueries = new Map<string, QueryRecord[]>();
   private events = new Map<string, SeqEvent[]>();
   private listeners = new Map<string, Set<(e: SeqEvent) => void>>();
   private controllers = new Map<string, AbortController>();
@@ -148,14 +154,28 @@ export class TaskManager {
     return this.tasks.get(taskId);
   }
 
+  /** 本次运行的查询记录；顺带清掉早已过期的旧记录，避免内存一直增长 */
+  private openQueryLog(taskId: string): QueryRecord[] {
+    for (const map of [this.queries, this.reusedQueries])
+      for (const id of map.keys()) {
+        const task = this.tasks.get(id);
+        if (!task || (isTerminalState(task.state) && Date.now() - Date.parse(task.updatedAt) > SEARCH_REUSE_MS)) map.delete(id);
+      }
+    const log: QueryRecord[] = [];
+    this.queries.set(taskId, log);
+    return log;
+  }
+
   /** 被追问取代的旧任务能交给新任务的资料 */
-  reuseMaterial(taskId: string): { previous: string; checkpoint?: ChatInput['checkpoint'] } {
+  reuseMaterial(taskId: string): { previous: string; checkpoint?: ChatInput['checkpoint']; queries: QueryRecord[] } {
     const task = this.must(taskId);
     const input = this.inputs.get(taskId);
     return {
       // 旧任务还没产出就又被追问时，沿用它自己收到的上一版资料
       previous: describePrevious(task, this.getEvents(taskId)) || input?.previous || '',
       checkpoint: input?.checkpoint,
+      // 旧任务还没开始执行就又被追问时，把它收到的记录原样传下去
+      queries: (this.queries.get(taskId)?.length ? this.queries.get(taskId) : this.reusedQueries.get(taskId)) ?? [],
     };
   }
 
@@ -230,6 +250,7 @@ export class TaskManager {
       if (draft) input.checkpoint.draft = draft;
     }
     this.inputs.set(task.taskId, input);
+    if (p.reusedQueries?.length) this.reusedQueries.set(task.taskId, p.reusedQueries);
     this.events.set(task.taskId, []);
     this.idem.set(key, task.taskId);
     this.audit(task, 'direct', 'task_created', `tier=${p.tier}`);
@@ -445,7 +466,8 @@ export class TaskManager {
 
       try {
         const result = await traceStage('task.run', () =>
-          runner.run({ task, runId: run.runId, input, emit, signal: ctrl.signal, handoff, saveDraft }),
+          runner.run({ task, runId: run.runId, input, emit, signal: ctrl.signal, handoff, saveDraft,
+            reusedQueries: this.reusedQueries.get(task.taskId), queryLog: this.openQueryLog(task.taskId) }),
         { tier: run.tier, runId: run.runId, taskId: task.taskId }, (response) => {
           if (ctrl.signal.aborted) return errorOutcome(ctrl.signal.reason);
           if (response.outcome === 'upgrade') return { outcome: 'ok', code: 'UPGRADE' };

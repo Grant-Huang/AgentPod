@@ -5,7 +5,7 @@
 
 **对照实验断流恢复与模型连接报错**　`src/shared/compareRecovery.ts`、`server/gateway.ts` 的 `connectionError`。回归见 `tests/compare-recovery.test.ts`。已用假模型服务加真实浏览器掐断连接验证，真实部署网络待验收。
 
-**追问合并重做**　`src/shared/followUpMerge.ts`、`server/exec/reuse.ts`、`server/exec/chapterWriter.ts` 的章节沿用。回归见 `tests/follow-up-merge.test.ts`、`tests/source-dag.test.ts`。已用假模型服务加真实浏览器走通（停旧任务、不重读附件、沿用两章、改交付格式），真实模型对“哪些章节可沿用”的判断待验收。
+**追问合并重做**　`src/shared/followUpMerge.ts`、`server/exec/reuse.ts`、`server/exec/chapterWriter.ts` 的章节沿用、`server/exec/queryReuse.ts` 的查询结果沿用。回归见 `tests/follow-up-merge.test.ts`、`tests/query-reuse.test.ts`、`tests/dag-sources.test.ts`、`tests/source-dag.test.ts`。已用假模型服务加真实浏览器走通（停旧任务、不重读附件、沿用两章、改交付格式），真实模型对“哪些章节可沿用”的判断待验收。查询结果沿用只用假模型、假搜索和 stdio 假世界验证，真实 MOM-MCP 与真实搜索待验收。
 
 **长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。长附件先分段通读提取要点再写大纲，原文里找不到的引文由代码去掉引号改为转述并写明，交付前复查清单数量和提问轮次覆盖（`server/exec/sourceFidelity.ts`，测试 `tests/source-fidelity.test.ts`）。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
 
