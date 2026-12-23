@@ -427,13 +427,13 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.deepEqual(keptLens, [4790, 4790, 4790], '保留最近三轮（新到旧整轮丢弃后的时间顺序）');
   });
 
-  it('W2：满载历史（12×4000 字符，产线上限）触发窗口化——模型收到裁剪后的请求且当前原话送达', async () => {
+  for (const size of [2200, 3900]) it('W2：历史用户原话保真，放不下则不推理 ' + size, async () => {
     const prev = spec();
     let calls = 0;
     const seen: Array<number[]> = [];
     const history = Array.from({ length: 11 }, (_, i) => (
       i % 2 === 0
-        ? { role: 'user' as const, text: `历史第 ${i + 1} 轮的需求说明，` + 'u'.repeat(3900) }
+        ? { role: 'user' as const, text: `历史第 ${i + 1} 轮的需求说明，` + 'u'.repeat(size) }
         : { role: 'assistant' as const, text: `历史第 ${i + 1} 轮的整理答复，` + 'a'.repeat(3900) }
     ));
     const r = await runDesignTurn({
@@ -446,6 +446,8 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
         calls += 1;
         if (calls === 1) {
           // 规划调用：记录窗口化后送达的轮次体量，返回有效规格
+          const delivered = req.messages.map(m => m.text).join('\n');
+          for (const m of history) if (m.role === 'user') assert.ok(delivered.includes(m.text));
           seen.push(req.messages.slice(2).map(m => (m.text ?? '').length));
           return { text: JSON.stringify({ reply: '已按核验范围整理规格。', spec: spec() }), toolCalls: [], usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 } };
         }
@@ -453,6 +455,12 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
         return { text: JSON.stringify(verifiedTargets(req.messages[0].text ?? '')), toolCalls: [], usage: { promptTokens: 10, completionTokens: 5, totalTokens: 15 } };
       },
     });
+    if (size === 3900) {
+      assert.equal(calls, 0);
+      assert.equal(r.diagnostics.candidate, 'over_limit');
+      assert.equal(r.specRevision, 4);
+      return;
+    }
     assert.ok(calls >= 1, '窗口化后仍发起规划调用');
     for (const lens of seen) {
       const total = lens.reduce((s: number, n: number) => s + n + 8, 0);
@@ -1027,6 +1035,23 @@ describe('#306 W2 设计决定', () => {
     assert.match(JSON.stringify(normalizeSpec(JSON.parse(JSON.stringify(result.spec)), WORLDS)), /OEE/);
   });
 
+  for (const phrase of ['OEE 就算了', '先不考虑 OEE', 'OEE 那块拿掉', '设备效率那一栏咱们暂时搁置吧']) {
+    it('裁剪前未识别的原话首次与重试均保留 ' + phrase, async () => {
+      let calls = 0;
+      const r = await runDesignTurn({ ...params, messages: [user(phrase), answer, user('继续'), answer, last],
+        invokeModel: async req => {
+          const ctx = req.messages[0].text ?? '';
+          if (!ctx.includes('当前规格')) return { text: JSON.stringify(verifiedTargets(ctx)), toolCalls: [] };
+          assert.ok(req.messages.some(m => m.text?.includes(phrase)));
+          if (++calls === 1) return { text: '{}', toolCalls: [] };
+          return { text: JSON.stringify({ spec: spec() }), toolCalls: [] };
+        } });
+      assert.equal(calls, 2);
+      assert.ok(r.diagnostics.windowing![0].droppedRounds > 0);
+      if (phrase.includes('OEE')) assert.equal(r.spec.decisions?.[0].target, 'oee');
+    });
+  }
+
   it('W2 否定说明与真实组件分开判断', async () => {
     const { decisionsForTurn, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
     const d = decisionsForTurn([], [exclusion], 4);
@@ -1034,10 +1059,12 @@ describe('#306 W2 设计决定', () => {
     assert.equal(reintroducesExcluded(spec({ metrics: ['日产量达成率'] }), production), false);
     assert.equal(reintroducesExcluded(spec({ metrics: ['产量卡片'] }), production), true);
     assert.equal(reintroducesExcluded(spec({ metrics: ['设备OEE趋势图'] }), d), true);
-    for (const goal of ['用户要求别放 OEE', '用户要求去掉OEE', '用户要求去掉OEE，增加产量趋势图', '不展示 OEE', '展示产量，不包含 OEE 指标。', '已移除 OEE']) {
+    for (const goal of ['按用户要求不再展示 OEE 指标', '用户要求别放 OEE', '用户要求去掉OEE', '用户要求去掉OEE，增加产量趋势图', '不展示 OEE', '展示产量，不包含 OEE 指标。', '已移除 OEE']) {
       assert.equal(reintroducesExcluded(spec({ goal, metrics: [] }), d), false);
       assert.equal(reintroducesExcluded(spec({ goal, metrics: ['OEE'] }), d), true);
     }
+    assert.equal(reintroducesExcluded(spec({ assumptions: ['OEE 已按用户决定移除'] }), d), false);
+    assert.equal(reintroducesExcluded(spec({ assumptions: ['OEE 已按用户决定移除'], sections: ['OEE 趋势'] }), d), true);
     assert.equal(reintroducesExcluded(spec({ goal: '不展示 OEE，但添加 OEE 卡片' }), d), true);
   });
 
