@@ -247,3 +247,5 @@
 
 ### 工程验收巡检
 `scripts/issue-handoff-watch.mjs` 在 Issue handoff 定时及手动运行时汇总已合并 PR 的同仓引用、原单记录、#259 独立永久链接和部署复核项。用 `node --test scripts/issue-handoff.test.mjs` 验证引用过滤、单评论幂等更新与回链隔离。此表不改变任务状态。
+
+**#306 D2**　设备查询识别与截断复查见 server/desktopDeviceList.ts，否定说明与拒绝后决定保留见 server/desktopDecisions.ts、server/desktopDesigner.ts。回归见 tests/world-query-harness.test.ts、tests/desktop-spec.test.ts。

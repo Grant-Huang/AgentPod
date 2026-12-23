@@ -1022,17 +1022,17 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     truncated = truncated || Boolean(attempt.truncated);
   }
   const result = attempt.value;
+  const confirmed = decisions.filter(d => d.kind !== 'instruction');
   if (result && reintroducesExcluded(result.spec, decisions)) {
     const reason = '本轮结果包含已排除的项目，未修改原规格。需要重新加入时，请明确说“恢复”及项目名称。';
     return {
-      reply: reason, spec: prevSpec, specRevision: prevRevision,
+      reply: reason, spec: { ...prevSpec, decisions: confirmed }, specRevision: prevRevision,
       readiness: { state: 'blocked', blockers: [reason], dataGaps: prevSpec.dataGaps },
       diagnostics: baseEarlyDiag({ candidate: 'invalid', parseFallback: false, truncated, retried, fallbackRetried }),
       usage, usageBreakdown,
     };
   }
   // Ambiguous history remains in the mandatory prompt, never a confirmed spec edit.
-  const confirmed = decisions.filter(d => d.kind !== 'instruction');
   if (result && confirmed.length) result.spec.decisions = confirmed;
   const spec = result?.spec ?? prevSpec;
   let reply = result
