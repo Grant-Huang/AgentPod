@@ -15,7 +15,8 @@ import {
 } from 'docx';
 import { buildEditorialDeck, type EditorialSlideInput } from './editorialDeck.ts';
 import { parsePptxInput, type PptxRequest } from './pptxRequest.ts';
-import { inlineSvgsIntoHtml, sanitizeDataUriSvgs, sanitizeSvg, type InlineSvgInput } from './svgSanitize.ts';
+import { sanitizeSvg } from '../src/shared/svgSanitize.ts';
+import { checkMarkdownSvgs, inlineSvgsIntoHtml, sanitizeDataUriSvgs, type InlineSvgInput } from './svgSanitize.ts';
 import type { GeneratedArtifact } from '../src/shared/types.ts';
 
 interface StoredArtifact {
@@ -239,7 +240,7 @@ export async function createArtifactFile(params: {
   let mimeType: string;
   let finalFileName: string;
   let previewContent: string;
-  /** svg 与带内联图的 html：净化时发现的布局 / 属性问题，随结果返回给模型，不拒绝 */
+  /** svg、带内联图的 html、含 svg 代码块的 markdown：净化时发现的布局 / 属性问题，随结果返回给模型，不拒绝 */
   let warnings: string[] | undefined;
 
   if (params.format === 'markdown') {
@@ -247,6 +248,9 @@ export async function createArtifactFile(params: {
     mimeType = 'text/markdown; charset=utf-8';
     previewContent = content || `# ${params.title}\n`;
     buffer = Buffer.from(previewContent, 'utf8');
+    // 预览会把 ```svg 代码块画成图：画不出来的提前告诉模型，但不改写正文
+    const svgWarnings = checkMarkdownSvgs(previewContent);
+    if (svgWarnings.length > 0) warnings = svgWarnings;
   } else if (params.format === 'html') {
     finalFileName = `${baseName}.html`;
     mimeType = 'text/html; charset=utf-8';

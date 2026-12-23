@@ -109,6 +109,7 @@ import {
 } from '../shared/a2uiFormat';
 import { exportChartSvgToPng } from './a2uiChartPng';
 import { MermaidBlock } from './MermaidBlock';
+import { SvgBlock } from './SvgBlock';
 
 const SERIES_COLORS = A2UI_SERIES_COLORS;
 const HTML_ONLY_CHART_TYPES = new Set([
@@ -4286,6 +4287,9 @@ export function InlineVisualCodeBlock({
   if (normalizedLang === 'mermaid') {
     return <MermaidBlock code={code} isStreaming={isStreaming} />;
   }
+  if (normalizedLang === 'svg') {
+    return <SvgBlock code={code} isStreaming={isStreaming} />;
+  }
 
   const parsed = tryParseVisualJson(code);
   if (parsed === null) {
@@ -4336,6 +4340,7 @@ export const INLINE_VISUAL_LANGS = new Set([
   'table',
   'insight',
   'mermaid',
+  'svg',
   'composite',
   'dashboard',
   'json',
@@ -4381,7 +4386,7 @@ const COMPACT_MESSAGE_FONT_SCALE: A2UIMessageFontScale = {
  * 统一的消息富文本 + A2UI 图表渲染器：
  *  - 自动挂载 SurfaceLinkProvider（跨图联动筛选与下钻追问）
  *  - 渲染 `surfaces`（支持 `[[comp_id]]` 锚点插排与未锚定卡片前置）
- *  - 渲染内联 ```chart / ```kpi / ```composite / ```insight / ```table / ```mermaid 代码块
+ *  - 渲染内联 ```chart / ```kpi / ```composite / ```insight / ```table / ```mermaid / ```svg 代码块
  */
 export function A2UIRichMessageBody({
   content,
