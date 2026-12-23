@@ -9,7 +9,7 @@
 
 **会话附件**　未发出的显示胶囊，发出后收成“会话附件 N”，失效的标红并在发送前拦下；内容存盘，服务重启后仍可用（`server/attachmentStore.ts`）。`src/components/SessionAttachments.tsx`、`server/docParser.ts` 的 `missingDocumentIds`、`POST /api/document/status`。回归见 `tests/attachment-status.test.ts`、`tests/attachment-store.test.ts`；界面用假模型加真实浏览器走通。
 
-**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`，章节关系图见 `server/exec/chapterFigure.ts`（`tests/lecture.test.ts`；另用 Groq 上的 gpt-oss-120b 实写过一篇 3 章讲稿，3 张图一次通过，桌面与 390px 宽度下页面无横向溢出；带审核的原文写作 DAG 未用真实模型跑过图示）。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`（含关系图工具 `figure_append`；用 gpt-oss-120b 经 Pi 实写过 2 章短稿，画出 1 张）。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。长附件先分段通读提取要点再写大纲，原文里找不到的引文由代码去掉引号改为转述并写明，交付前复查清单数量和提问轮次覆盖（`server/exec/sourceFidelity.ts`，测试 `tests/source-fidelity.test.ts`）。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
+**长附件 HTML 讲稿**　Native 解析与分章见 `server/exec/modelOutput.ts`、`server/exec/chapterWriter.ts`，章节图见 `server/exec/chapterFigure.ts`、`src/shared/figureLayout.ts`（五种图型，每章 0–2 张、插在对应段落之后；`tests/lecture.test.ts`、`tests/figure-layout.test.ts`；用 gpt-oss-120b 对一篇 8 章讲座的定稿正文单独重画过章节图，未走完整写作流程，Pi 选图型未用真实模型试过；另用 Groq 上的 gpt-oss-120b 实写过一篇 3 章讲稿，3 张图一次通过，桌面与 390px 宽度下页面无横向溢出；带审核的原文写作 DAG 未用真实模型跑过图示）。Pi 自主读写与校验见 `server/exec/piRunner.ts`、`server/exec/lectureTools.ts`（含画图工具 `figure_append`；用 gpt-oss-120b 经 Pi 实写过 2 章短稿，画出 1 张）。普通报告默认 6000 字（每章至多 1000 字），深入或详细报告默认 28000 字（每章至多 3000 字）。缺图示时修复一次后降级为仅正文并注明章节，不让整个任务失败。长附件先分段通读提取要点再写大纲，原文里找不到的引文由代码去掉引号改为转述并写明，交付前复查清单数量和提问轮次覆盖（`server/exec/sourceFidelity.ts`，测试 `tests/source-fidelity.test.ts`）。预算反馈见 `server/exec/feedback.ts`。回归见 `tests/lecture.test.ts`、`tests/long-delivery.test.ts` 和 [四组对照](CHAT_DEPLOYMENT_TESTS.md#agentnexus)。模拟响应已验证，真实模型待验收。
 
 **普通会话部署验证**　[测试要求、模拟附件与机器预期](CHAT_DEPLOYMENT_TESTS.md) · [回归检查](../tests/chat-dataset.test.ts)。真实部署待验收。
 
@@ -19,7 +19,7 @@
 
 **表格、业务系统、知识库取材写报告**　合并与沿用见 `server/exec/materials.ts`，三类来源见 `server/exec/dataMaterials.ts`，识别见 `server/exec/documentPlan.ts` 的 `wantedSources`。测试见 `tests/data-materials.test.ts`：真实 sql.js 工作簿和 stdio 假世界服务，模型与 Tavily 是假服务。另用 Groq 上的 gpt-oss-20b 实跑过一次取材（示例工作簿、假世界服务），6 条 SQL 和两步引用查询均成功；这次没有实跑后面的写作和审核。真实 MOM-MCP 待联调。
 
-**一份定稿输出多种格式**　格式识别见 `server/exec/documentPlan.ts` 的 `documentOutputs`，分页与 Excel 见 `server/exec/outputs.ts`，交付顺序见 `server/exec/chapterWriter.ts`。测试见 `tests/multi-output.test.ts`：假模型，真实打开 docx、pptx、xlsx 核对内容。版面用 LibreOffice 渲染样稿看过，未在 Microsoft Office 里打开过。尚无真实模型跑完整流程的结果。
+**一份定稿输出多种格式**　格式识别见 `server/exec/documentPlan.ts` 的 `documentOutputs`，分页与 Excel 见 `server/exec/outputs.ts`，交付顺序见 `server/exec/chapterWriter.ts`。测试见 `tests/multi-output.test.ts`：假模型，真实打开 docx、pptx、xlsx 核对内容。版面用 LibreOffice 渲染样稿看过，未在 Microsoft Office 里打开过。用 Groq 真实模型试跑过一次，写到第 2 章时模型服务超时中止，没有走到多格式输出，真实模型的效果尚未验证。
 
 **原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
 

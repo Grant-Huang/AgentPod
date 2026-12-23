@@ -15,7 +15,7 @@ import {
 import { applyCuts, applySeams, numberHints, seams, termHints } from './polish.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
-import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigure, type ChapterFigure } from './chapterFigure.ts';
+import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure } from './chapterFigure.ts';
 import {
   MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
   promptRounds, readBlocks, READ_BLOCK_CHARS, unquoteUnverified,
@@ -38,9 +38,9 @@ type Card = { id: number; doc: number; line: number; claim: string; quote: strin
 /**
  * unquoted：原文里找不到、已去掉引号改为转述的内容。
  * slides：由定稿压缩出的演示页；缺省时用正文原句。
- * figure：本章关系图；null 表示已试过但不画，缺省表示还没画。没有图时用 flow 的步骤图示
+ * figures：本章的图及位置；空数组表示已试过但不画，缺省表示还没画。没有图时用 flow 的步骤图示
  */
-type Body = { paragraphs: string[]; flow: string[]; takeaway: string; unquoted?: string[]; figure?: ChapterFigure; slides?: SlidePage[] };
+type Body = { paragraphs: string[]; flow: string[]; takeaway: string; unquoted?: string[]; figures?: PlacedFigure[]; slides?: SlidePage[] };
 /** 追问合并重做时的上一版：大纲、已写完的章节、其中已审核过的章节下标 */
 type Previous = { outline: Chapter[]; sections: Body[]; reviewed?: number[] };
 type Draft = OutlineContract & { title: string; outline: Chapter[]; sections: Body[]; cards: Card[] };
@@ -270,7 +270,7 @@ function body(data: any): Body {
   return {
     paragraphs, flow: strings(data.flow, 60).slice(0, 12), takeaway: text(data.takeaway, 800), unquoted: strings(data.unquoted, 300),
     // 只有断点里才有：画好时已校验过
-    ...(data.figure !== undefined ? { figure: data.figure as ChapterFigure } : {}),
+    ...(Array.isArray(data.figures) ? { figures: data.figures as PlacedFigure[] } : {}),
     ...(data.slides ? { slides: data.slides as SlidePage[] } : {}),
   };
 }
@@ -508,18 +508,35 @@ export function renderChapters(d: Draft, format: FileFormat, docs: UploadedDocum
   const parts = d.outline
     .map(({ heading }, i) => {
       const section = d.sections[i];
-      const ps = section.paragraphs.filter((p) => {
-        if (seen.has(p)) return false;
-        seen.add(p);
-        return true;
+      // 重复段落去掉，但保留原来的段号，图的位置才对得上
+      const ps = section.paragraphs.flatMap((text, k) => {
+        if (seen.has(text)) return [];
+        seen.add(text);
+        return [{ text, at: k + 1 }];
       });
       if (!ps.length) throw Error('章节正文完全重复，请重试');
-      const { flow, takeaway, figure } = section;
+      const { flow, takeaway, figures = [] } = section;
+      /** 正文与图按位置穿插；图所跟的段落被去重时，落在它原来的位置 */
+      const interleave = (block: (text: string) => string, draw: (figure: PlacedFigure, k: number) => string) => {
+        const out: string[] = [];
+        let next = 0;
+        const drawBefore = (at: number) => {
+          while (next < figures.length && figures[next].after < at) out.push(draw(figures[next], next++));
+        };
+        for (const p of ps) {
+          drawBefore(p.at);
+          out.push(block(p.text));
+        }
+        drawBefore(Infinity);
+        return out;
+      };
       // Word 不能内嵌这种图，始终用步骤文字
-      if (!html) return ['## ' + heading, ...ps, figure && format === 'markdown' ? figureMarkdown(figure) : flow.map(stripCitations).join(' → '), takeaway].filter(Boolean).map((x) => mark(x as string)).join('\n\n');
-      const diagram = figure
-        ? figureHtml(figure, i + 1)
-        : flow.length > 1 ? '<ol class="flow">' + flow.map((x) => '<li>' + escape(stripCitations(x)) + '</li>').join('') + '</ol>' : '';
+      if (!html) {
+        const body = format === 'markdown' ? interleave(mark, (x) => figureMarkdown(x.spec)) : ps.map((x) => mark(x.text));
+        return ['## ' + heading, ...body, figures.length && format === 'markdown' ? '' : flow.map(stripCitations).join(' → '), mark(takeaway)].filter(Boolean).join('\n\n');
+      }
+      const steps = !figures.length && flow.length > 1
+        ? '<ol class="flow">' + flow.map((x) => '<li>' + escape(stripCitations(x)) + '</li>').join('') + '</ol>' : '';
       return (
         '<section id="s' +
         i +
@@ -528,8 +545,8 @@ export function renderChapters(d: Draft, format: FileFormat, docs: UploadedDocum
         ' · ' +
         escape(heading) +
         '</h2>' +
-        link(ps.map(renderBlock).join('')) +
-        diagram +
+        interleave((x) => link(renderBlock(x)), (x, k) => figureHtml(x.spec, i + 1 + (k ? '-' + (k + 1) : ''))).join('') +
+        steps +
         (takeaway ? '<aside>' + link(escape(takeaway)) + '</aside>' : '') +
         '<a href="#top">返回目录 ↑</a></section>'
       );
@@ -543,7 +560,7 @@ export function renderChapters(d: Draft, format: FileFormat, docs: UploadedDocum
   return (
     '<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>' +
     title +
-    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,.flow{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.diagram{width:min(1160px,94vw);margin:1.5em 0 1.5em 50%;transform:translateX(-50%);overflow-x:auto}.diagram svg{min-width:680px;margin:auto}.flow li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}.flow li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}pre{background:#eef4f3;padding:1em;overflow-x:auto;font-size:.8em;line-height:1.5}@media print{.diagram{width:100%;margin:1em 0;transform:none}.diagram svg{min-width:0}section{break-before:page}section>a{display:none}}</style><body id="top"><h1>' +
+    '</title><style>body{font:18px/1.85 system-ui;color:#163348;background:#f8faf9;margin:auto;max-width:48em;padding:5vw}h1,h2{line-height:1.35}h1{font-size:clamp(2em,5vw,3.5em)}nav,.flow{display:flex;gap:1em;flex-wrap:wrap;padding:0}a{color:#096962}section{padding:2em 0;border-bottom:1px solid #b2d2cf}table{border-collapse:collapse;width:100%;margin:1em 0}th,td{border:1px solid #b2d2cf;padding:.4em .7em;text-align:left;vertical-align:top}th{background:#dcf2ec}blockquote{margin:1em 0;padding:0 1em;border-left:4px solid #b2d2cf}.diagram{width:min(1160px,94vw);margin:1.5em 0 1.5em 50%;transform:translateX(-50%);overflow-x:auto}.diagram svg{margin:auto}.flow li{list-style:none;background:#123c52;color:white;padding:.6em 1em;border-radius:.5em;position:relative}.flow li+li:before{content:"→";position:absolute;left:-1em;color:#096962}aside{background:#dcf2ec;padding:1em;border-left:4px solid #096962;margin:1em 0}p{white-space:pre-wrap}pre{background:#eef4f3;padding:1em;overflow-x:auto;font-size:.8em;line-height:1.5}@media print{.diagram{width:100%;margin:1em 0;transform:none}.diagram svg{min-width:0!important}section{break-before:page}section>a{display:none}}</style><body id="top"><h1>' +
     title +
     '</h1><nav>' +
     nav +
@@ -1365,33 +1382,45 @@ export async function writeChapters(p: {
   }
   const formats: FileFormat[] = [plan.format, ...(plan.extras ?? [])];
   // Word 和演示文稿放不了这种图，用步骤文字；只要有一种格式能放就画
-  const drawn = Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
+  const canDraw = Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
   // —— 图示：正文全部定稿后逐章画，返工过的章节也用最终内容。失败时保留步骤图示，不影响交付 ——
-  if (drawn) {
+  if (canDraw) {
     let broken = 0;
     for (let i = 0; i < n && broken < MAX_AUDIT_FAILURES; i++) {
       const section = draft.sections[i];
-      if (section.figure !== undefined) continue;
-      const chapter = stripCitations(section.paragraphs.join('\n\n') + (section.takeaway ? '\n结论：' + section.takeaway : ''));
+      if (section.figures) continue;
+      // 引用标记不进图；段数不变，图的位置仍对得上
+      const texts = section.paragraphs.map(stripCitations);
+      const takeaway = stripCitations(section.takeaway);
       let error = '';
-      let figure: ChapterFigure | undefined;
-      for (let attempt = 0; attempt < 2 && figure === undefined; attempt++) {
+      let figures: PlacedFigure[] | undefined;
+      // 合格但图型连续重复的图：请模型重选一次，重选不成仍用它
+      let spare: PlacedFigure[] | undefined;
+      const drawn = draft.sections.slice(0, i).flatMap((s, k): DrawnFigure[] => (s.figures ?? []).map((x) => ({ chapter: k + 1, spec: x.spec })));
+      for (let attempt = 0; attempt < 2 && !figures; attempt++) {
         // 剩余额度不够时直接用步骤图示，不为画图耗尽预算
-        if (p.remaining() < tokensOf(chapter.length) + FIGURE_TOKENS + 1500) break;
-        figure = await optional(ask(
+        if (p.remaining() < tokensOf(texts.join('').length) + FIGURE_TOKENS + 1500) break;
+        figures = await optional(ask(
           stages.sections,
-          '绘制第 ' + (i + 1) + ' 章图示' + (attempt ? '（修复）' : ''),
-          figureRequest(i + 1, draft.outline[i].heading, chapter, section.flow.map(stripCitations), error),
+          '绘制第 ' + (i + 1) + ' 章图示' + (attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
+          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.flow.map(stripCitations), drawn, error),
           FIGURE_TOKENS,
-          (o): ChapterFigure | undefined => parseChapterFigure(o, chapter),
+          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0),
           (reason) => { error = reason; return undefined; },
         ), undefined);
+        const repeated = figures && attempt === 0 ? repeatedFigure(figures, drawn) : '';
+        if (repeated) {
+          spare = figures;
+          figures = undefined;
+          error = repeated;
+        }
         // 没有校验意见说明是调用本身失败，重试同样的请求没有意义
-        if (figure === undefined && !error) break;
+        if (!figures && !error) break;
       }
+      if (spare && !figures?.length) figures = spare;
       // 连续几章都不成，多半是模型不擅长，后面的章节不再白花 Token
-      broken = figure === undefined ? broken + 1 : 0;
-      if (figure !== undefined) section.figure = figure;
+      broken = !figures ? broken + 1 : 0;
+      if (figures) section.figures = figures;
       save();
     }
   }
@@ -1470,10 +1499,10 @@ export async function writeChapters(p: {
     const story = state.storyline;
     // 从草稿统计，断点续写的章节也算在内
     const missing = plan.visual
-      ? draft.sections.flatMap((s, i) => (!s.figure && s.flow.length < 2 ? [i + 1] : []))
+      ? draft.sections.flatMap((s, i) => (!s.figures?.length && s.flow.length < 2 ? [i + 1] : []))
       : [];
-    const simple = drawn
-      ? draft.sections.flatMap((s, i) => (s.figure === undefined && s.flow.length > 1 ? [i + 1] : []))
+    const simple = canDraw
+      ? draft.sections.flatMap((s, i) => (!s.figures && s.flow.length > 1 ? [i + 1] : []))
       : [];
     // 交付前复查全文；能机械判定的问题照实写出来
     const report = fidelityReport(draft.sections.map((s) => [...s.paragraphs, s.takeaway].join('\n\n')).join('\n\n'), docs);

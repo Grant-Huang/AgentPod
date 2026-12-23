@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createArtifactFile } from '../server/artifacts.ts';
 import { checkMarkdownSvgs, parseInlineSvgsArg } from '../server/svgSanitize.ts';
-import { diagramToSvg } from '../src/shared/diagramLayout.ts';
+import { figureToSvg } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
 interface Rect { x: number; y: number; w: number; h: number }
@@ -88,15 +88,15 @@ const spec = {
 describe('排版不变量', () => {
   it('300 张随机图：框不重叠、线不穿框、标签不互相盖住，且都能通过净化、没有版面警告', () => {
     for (let seed = 1; seed <= 300; seed++) {
-      const svg = diagramToSvg(randomSpec(seed));
+      const svg = figureToSvg(randomSpec(seed));
       check(svg, `种子 ${seed}`);
       assert.deepEqual(sanitizeSvg(svg).warnings, [], `种子 ${seed}`);
     }
   });
 
   it('同样的输入得到同样的输出；并排的分区在同一高度，其余往下排', () => {
-    const svg = diagramToSvg(spec);
-    assert.equal(diagramToSvg(JSON.stringify(spec)), svg);
+    const svg = figureToSvg(spec);
+    assert.equal(figureToSvg(JSON.stringify(spec)), svg);
     const { zones, lines } = geometry(svg);
     assert.equal(zones[1].y, zones[2].y);
     assert.ok(zones[0].y < zones[1].y && zones[2].y < zones[3].y);
@@ -112,17 +112,17 @@ describe('输入校验', () => {
       zones: [{ id: 'z', title: '区', nodes: [{ id: 'a', title: '甲' }, { id: 'a', title: '乙' }, { id: 'c' }] }],
       edges: [{ from: 'a', to: 'ghost' }, { from: 'c', to: 'c' }, { from: 'c', to: 'z' }],
     };
-    assert.throws(() => diagramToSvg(bad), (err: unknown) => {
+    assert.throws(() => figureToSvg(bad), (err: unknown) => {
       assert.ok(err instanceof SvgRejectedError);
       for (const part of ['重复', '缺少 title', 'ghost', '起点和终点相同', '自己的节点']) assert.ok(err.message.includes(part), part);
       return true;
     });
-    assert.throws(() => diagramToSvg('{'), /合法的 JSON/);
-    assert.throws(() => diagramToSvg({}), /zones 为空/);
+    assert.throws(() => figureToSvg('{'), /合法的 JSON/);
+    assert.throws(() => figureToSvg({}), /zones 为空/);
   });
 
   it('文字里的标签会被转义，不会变成元素', () => {
-    const svg = diagramToSvg({ title: '<script>', zones: [{ id: 'z', title: '区', nodes: [{ id: 'a', title: '<b>"x"' }] }], edges: [] });
+    const svg = figureToSvg({ title: '<script>', zones: [{ id: 'z', title: '区', nodes: [{ id: 'a', title: '<b>"x"' }] }], edges: [] });
     assert.ok(!svg.includes('<script') && !svg.includes('<b>'));
     sanitizeSvg(svg);
   });

@@ -158,6 +158,17 @@ it('Excel：数值保持数值，公式样的文字不执行，编号不丢前�
   assert.match(String(none.getWorksheet('说明')!.getCell('A2').value), /没有取得结构化数据/);
 });
 
+it('关系图画进 Markdown 的对应位置，Word 用步骤文字，正文相同', async () => {
+  const { renderChapters } = await import('../server/exec/chapterWriter.ts');
+  const spec = { title: '图', subtitle: '', zones: [{ id: 'a', title: '区', beside: false, nodes: [{ id: 'n1', title: '甲', detail: '' }, { id: 'n2', title: '乙', detail: '' }] }], edges: [{ from: 'n1', to: 'n2', label: '', kind: 'main' }] };
+  const d = draft(['前段', '后段'], { figures: [{ after: 1, spec }] }) as never;
+  const md = renderChapters(d, 'markdown');
+  const word = renderChapters(d, 'docx');
+  assert.match(md, /前段[\s\S]*```diagram[\s\S]*后段/);
+  assert.doesNotMatch(word, /```diagram/);
+  assert.match(word, /前段\n\n后段\n\n取数 → 核对/);
+});
+
 it('Word 保留表格和先后次序，不再把表格写成竖线文字', async () => {
   const a = await createArtifactFile({ format: 'docx', title: '题', content: '# 题\n\n## 一\n\n前文\n\n' + TABLE + '\n\n后文\n\n### 小节\n\n- 点' });
   const xml = await (await JSZip.loadAsync(getStoredArtifact(a.artifactId)!.buffer)).file('word/document.xml')!.async('string');
