@@ -61,11 +61,13 @@ import {
   updateExistingDag,
 } from './dagEngine.ts';
 import {
+  CognitionFileError,
   decideSoulProposal,
   deleteMemoryEntry,
   deleteTasteRule,
   distillTasteFromCompareWithLLM,
-  extractMemoryCandidatesWithLLM,
+  detectMemoryCandidatesWithLLM,
+  saveMemoryCandidates,
   getCognitionSnapshot,
   resolveMemoryConflict,
   toggleOrUpdateTasteRule,
@@ -655,7 +657,7 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
-  app.post('/api/cognition/memories/extract', async (req, res) => {
+  app.post('/api/cognition/memories/detect', async (req, res) => {
     try {
       const userPrompt = String(req.body?.userPrompt || '').trim();
       const assistantReply = String(req.body?.assistantReply || '').trim();
@@ -663,18 +665,24 @@ export function registerApiRoutes(app: express.Router): void {
         typeof req.body?.workbookName === 'string' ? req.body.workbookName : undefined;
       const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
       if (!userPrompt || !assistantReply) {
-        res.status(400).json({ error: '缺少对话内容，无法提炼记忆。' });
+        res.status(400).json({ error: '缺少对话内容，无法识别记忆。' });
         return;
       }
-      const out = await extractMemoryCandidatesWithLLM({
-        userPrompt,
-        assistantReply,
-        workbookName,
-        endpoint,
-      });
-      res.json({ ...out, snapshot: getCognitionSnapshot() });
+      res.json(
+        await detectMemoryCandidatesWithLLM({ userPrompt, assistantReply, workbookName, endpoint })
+      );
     } catch (err) {
-      const message = err instanceof Error ? err.message : '记忆提炼失败';
+      const message = err instanceof Error ? err.message : '记忆识别失败';
+      res.status(400).json({ error: message });
+    }
+  });
+
+  app.post('/api/cognition/memories/commit', (req, res) => {
+    try {
+      const results = saveMemoryCandidates(req.body?.candidates);
+      res.json({ results, snapshot: getCognitionSnapshot() });
+    } catch (err) {
+      const message = err instanceof Error ? err.message : '记忆保存失败';
       res.status(400).json({ error: message });
     }
   });
@@ -814,6 +822,15 @@ export function registerApiRoutes(app: express.Router): void {
       const message = err instanceof Error ? err.message : 'A/B 品味提炼失败';
       res.status(400).json({ error: message });
     }
+  });
+
+  // 没有自带 try 的认知路由在数据文件读不出来时落到这里，返回固定提示而不是默认错误页
+  app.use('/api/cognition', (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!(err instanceof CognitionFileError)) {
+      next(err);
+      return;
+    }
+    res.status(409).json({ error: err.message });
   });
 
   // 会议纪要 M0：转写预处理（解析发言 → 切片 → 按已确认词典标注），不调用模型
@@ -1239,6 +1256,9 @@ export function registerApiRoutes(app: express.Router): void {
             contextConfig,
             enterpriseAssets,
             detach: req.body?.detach === true,
+            supersedes: Array.isArray(req.body?.supersedes)
+              ? req.body.supersedes.filter((id: unknown) => typeof id === 'string').slice(0, 5)
+              : undefined,
             emit,
             clientSignal: clientAbort.signal,
           });

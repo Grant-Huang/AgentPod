@@ -294,8 +294,8 @@ Taste 与系统核心能力咬合运转：
 
 ### 7.4 落地现状与后续深化
 
-1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteProfile` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与认知」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及显式触发的会话记忆抽取（`POST /api/cognition/memories/extract`）；
-2. **后续深化方向**：对话结束自动异步提取候选记忆、更大规模记忆的语义向量召回与多用户作用域隔离。
+1. **已落地能力**：`MemoryEntry` / `SoulCharter` / `TasteProfile` 持久化与 `/api/cognition/*` CRUD、设置页「记忆与认知」编辑与提案审批、对话内置 `save_memory` / `propose_soul_update` 工具、A/B 对比提炼 Taste、DAG 与 G-UI 注入 `tasteGateChecklist`，以及回答完成后的记忆识别与用户确认保存（`POST /api/cognition/memories/detect`、`POST /api/cognition/memories/commit`）；
+2. **后续深化方向**：更大规模记忆的语义向量召回与多用户作用域隔离。
 
 ---
 

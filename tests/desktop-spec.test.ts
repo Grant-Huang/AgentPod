@@ -998,3 +998,65 @@ describe('#293 v1.1 完整模板与必留输入', () => {
     }
   });
 });
+
+describe('#306 W2 设计决定', () => {
+  const user = (text: string) => ({ role: 'user' as const, text });
+  const answer = { role: 'assistant' as const, text: '答'.repeat(3900) };
+  const exclusion = user('去掉 OEE 指标，以后不要再加回来');
+  const last = user('把状态卡换成趋势图');
+  const params = { endpoint: ENDPOINT, reg: makeRegistry(), spec: spec(), specRevision: 4 };
+  it('W2a 首轮被裁后首次与重试都保留排除，回读后仍有效', async () => {
+    let calls = 0;
+    const result = await runDesignTurn({ ...params,
+      messages: [exclusion, answer, user('补'.repeat(3000)), answer, last],
+      invokeModel: async req => {
+        const context = req.messages[0].text ?? '';
+        if (context.includes('当前规格')) {
+          assert.match(context, /OEE/);
+          assert.equal(req.messages.at(-1)?.text, last.text);
+          if (++calls === 1) return { text: '{}', toolCalls: [] };
+          return { text: JSON.stringify({ spec: spec({ sections: ['趋势图'] }) }), toolCalls: [] };
+        }
+        return { text: JSON.stringify(verifiedTargets(context)), toolCalls: [] };
+      },
+    });
+    assert.equal(calls, 2);
+    assert.ok(result.diagnostics.windowing![0].droppedRounds > 0);
+    assert.deepEqual(result.spec.sections, ['趋势图']);
+    assert.match(JSON.stringify(normalizeSpec(JSON.parse(JSON.stringify(result.spec)), WORLDS)), /OEE/);
+  });
+
+  it('W2b 模型不能自行恢复，只有用户改口可解除，重复提交不升版', async () => {
+    const next = (text: string, prev = params.spec, revision = 4, metrics = ['完工率']) =>
+      runDesignTurn({ ...params, messages: [user(text)], spec: prev, specRevision: revision,
+        invokeModel: async req => {
+          const context = req.messages[0].text ?? '';
+          return { text: JSON.stringify(context.includes('当前规格')
+            ? { spec: { ...spec({ metrics }), decisions: [] } }
+            : verifiedTargets(context)), toolCalls: [] };
+        } });
+    const first = await next(exclusion.text);
+    const repeated = await next(exclusion.text, first.spec, first.specRevision);
+    assert.equal(repeated.specRevision, first.specRevision);
+    assert.equal(repeated.spec.decisions?.length, 1);
+    const rejected = await next('继续', first.spec, first.specRevision, ['OEE']);
+    assert.equal(rejected.readiness.state, 'blocked');
+    assert.deepEqual(rejected.spec, first.spec);
+    assert.equal(rejected.specRevision, first.specRevision);
+    const restored = await next('恢复 OEE', first.spec, first.specRevision, ['OEE']);
+    assert.deepEqual(restored.spec.metrics, ['OEE']);
+    assert.equal(restored.spec.decisions?.[0].kind, 'restore');
+  });
+
+  it('W2c 旧规格的模糊决定在 12 条之外且超预算时不得静默遗忘', async () => {
+    let calls = 0;
+    const result = await runDesignTurn({ ...params,
+      messages: [user('不要再显示之前提到的' + '项'.repeat(10000)), answer,
+        ...Array.from({ length: 6 }, () => [user('继续'), answer]).flat(), last],
+      invokeModel: async () => { calls++; return { text: '{}', toolCalls: [] }; },
+    });
+    assert.equal(calls, 0);
+    assert.equal(result.specRevision, 4);
+    assert.equal(result.readiness.state, 'blocked');
+  });
+});

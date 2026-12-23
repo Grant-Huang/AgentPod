@@ -10,13 +10,11 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
-  CornerDownLeft,
   ExternalLink,
   FileSpreadsheet,
   FileText,
   Globe,
   Layers,
-  Lightbulb,
   Loader2,
   PenLine,
   Pencil,
@@ -34,6 +32,8 @@ import { historySessions, wantsDesktop } from './shared/desktopHistory';
 import { LayoutPreview } from './components/LayoutPreview';
 import { CollectComponents, DraftList, useComponentDraft } from './components/ComponentDraft';
 import { A2UIRichMessageBody } from './components/A2UISurfaceRenderer';
+import { ReplyActions } from './components/ReplyActions';
+import { useReplyMemory } from './components/useReplyMemory';
 import { ArtifactCard } from './components/ArtifactCard';
 import { ChatHistorySidebar } from './components/ChatHistorySidebar';
 import { SidebarResizer } from './components/SidebarResizer';
@@ -65,6 +65,7 @@ import {
   reduceMessageWithStreamEvent,
   stripProvisionalTaskAck,
 } from './shared/chatStreamReducer';
+import { isTurnRunning, mergeFollowUp, supersedeRunningTurns } from './shared/followUpMerge';
 import {
   MAX_RESUBSCRIBE,
   RECONNECTED_STATUS,
@@ -483,140 +484,30 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
   );
 }
 
-function SuggestionDropdownButton({
-  suggestions,
-  disabled,
-  onSelect,
-}: {
-  suggestions: string[];
-  disabled: boolean;
-  onSelect: (suggestion: string) => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const wrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!open) return;
-    const onDocClick = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) {
-        setOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false);
-    };
-    document.addEventListener('mousedown', onDocClick);
-    document.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('mousedown', onDocClick);
-      document.removeEventListener('keydown', onKey);
-    };
-  }, [open]);
-
-  if (suggestions.length === 0) return null;
-
-  return (
-    <div ref={wrapRef} className="relative inline-block">
-      <button
-        type="button"
-        disabled={disabled}
-        onClick={() => setOpen((v) => !v)}
-        title="查看推荐追问建议"
-        aria-label="推荐追问建议"
-        aria-expanded={open}
-        className={`inline-flex items-center gap-1 px-2 py-1 rounded-md border text-xs transition-colors disabled:opacity-50 ${
-          open
-            ? 'border-blue-300 bg-blue-50/70 text-blue-700'
-            : 'border-slate-200 bg-white text-slate-500 hover:text-slate-900 hover:bg-slate-50'
-        }`}
-      >
-        <Lightbulb className="w-3.5 h-3.5" strokeWidth={1.5} />
-        <ChevronDown
-          className={`w-3 h-3 transition-transform ${open ? 'rotate-180' : ''}`}
-          strokeWidth={1.5}
-        />
-      </button>
-
-      {open && (
-        <div className="absolute left-0 bottom-full mb-1.5 z-30 w-[min(380px,82vw)] rounded-xl border border-slate-200 bg-white shadow-lg p-1.5 space-y-1">
-          <div className="px-2.5 py-1 text-[11px] font-medium text-slate-400">
-            推荐下一步追问
-          </div>
-          {suggestions.map((sug, idx) => (
-            <button
-              key={idx}
-              type="button"
-              disabled={disabled}
-              onClick={() => {
-                setOpen(false);
-                onSelect(sug);
-              }}
-              className="w-full group flex items-start justify-between gap-2.5 text-left px-2.5 py-2 rounded-lg hover:bg-blue-50/70 text-xs text-slate-700 hover:text-slate-900 transition-colors"
-            >
-              <span className="leading-relaxed">{sug}</span>
-              <CornerDownLeft
-                className="w-3.5 h-3.5 text-slate-300 group-hover:text-blue-600 shrink-0 mt-0.5"
-                strokeWidth={1.5}
-              />
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 function AssistantMessageView({
   message,
   fontSize,
   isStreaming,
   fallbackModelId,
-  previousUserPrompt,
   onDrillDown,
   onOpenSkillsSettings,
   onOpenDagSettings,
   onOpenCognitionSettings,
-  onExtractMemory,
+  onSaveMemory,
   onTaskAction,
 }: {
   message: ChatMessage;
   fontSize: ChatFontSize;
   isStreaming: boolean;
   fallbackModelId: string;
-  previousUserPrompt?: string;
   onTaskAction?: (message: ChatMessage, action: 'cancel' | 'approve' | 'reject' | 'retry') => void;
   onDrillDown: (prompt: string) => void;
   onOpenSkillsSettings: () => void;
   onOpenDagSettings: () => void;
   onOpenCognitionSettings: () => void;
-  onExtractMemory?: (
-    userPrompt: string,
-    assistantReply: string
-  ) => Promise<{ createdCount: number; disputedCount: number; skippedCount: number; message: string }>;
+  /** 保存本条回答识别出的记忆；对照实验里不提供 */
+  onSaveMemory?: (message: ChatMessage) => Promise<void>;
 }) {
-  const [extractingMemory, setExtractingMemory] = useState(false);
-  const [extractResultText, setExtractResultText] = useState<string | null>(null);
-
-  const handleExtractClick = async () => {
-    if (!onExtractMemory || !previousUserPrompt || !message.content || extractingMemory) return;
-    setExtractingMemory(true);
-    setExtractResultText(null);
-    try {
-      const res = await onExtractMemory(previousUserPrompt, message.content);
-      setExtractResultText(res.message);
-    } catch (err) {
-      setExtractResultText(err instanceof Error ? err.message : '提炼记忆失败');
-    } finally {
-      setExtractingMemory(false);
-    }
-  };
-
-  const canExtract =
-    !message.isStreaming &&
-    Boolean(message.content.trim()) &&
-    Boolean(previousUserPrompt?.trim()) &&
-    Boolean(onExtractMemory);
-
   return (
     <div>
       <TraceAccordion message={message} />
@@ -840,42 +731,15 @@ function AssistantMessageView({
         </div>
       )}
 
-      {!message.isStreaming &&
-        ((message.suggestions && message.suggestions.length > 0) || canExtract) && (
-          <div className="mt-3 flex flex-wrap items-center gap-2">
-            {message.suggestions && message.suggestions.length > 0 && (
-              <SuggestionDropdownButton
-                suggestions={message.suggestions}
-                disabled={isStreaming}
-                onSelect={onDrillDown}
-              />
-            )}
-            {canExtract && (
-              <button
-                type="button"
-                disabled={extractingMemory || isStreaming}
-                onClick={handleExtractClick}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:border-teal-300 hover:text-teal-700 hover:bg-teal-50/40 transition-colors disabled:opacity-50"
-              >
-                {extractingMemory ? (
-                  <Loader2 className="w-3.5 h-3.5 animate-spin text-teal-600" strokeWidth={1.5} />
-                ) : (
-                  <Brain className="w-3.5 h-3.5 text-teal-600" strokeWidth={1.5} />
-                )}
-                <span>{extractingMemory ? '正在提炼...' : '提炼记忆'}</span>
-              </button>
-            )}
-            {extractResultText && (
-              <button
-                type="button"
-                onClick={onOpenCognitionSettings}
-                className="text-xs text-teal-700 hover:underline"
-              >
-                {extractResultText}
-              </button>
-            )}
-          </div>
-        )}
+      {!message.isStreaming && (
+        <ReplyActions
+          message={message}
+          disabled={isStreaming}
+          onSelectSuggestion={onDrillDown}
+          onSaveMemory={onSaveMemory}
+          onOpenMemoryCenter={onOpenCognitionSettings}
+        />
+      )}
     </div>
   );
 }
@@ -1442,54 +1306,12 @@ export default function App() {
     setSettingsModalOpen(true);
   }, []);
 
-  const handleExtractMemoryFromTurn = useCallback(
-    async (userPrompt: string, assistantReply: string) => {
-      const res = await fetch('/api/cognition/memories/extract', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          userPrompt,
-          assistantReply,
-          workbookName: workbook?.fileName,
-          settings,
-        }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        throw new Error(data.error || '记忆提炼失败');
-      }
-      if (data.snapshot && Array.isArray(data.snapshot.memories)) {
-        setCognition(data.snapshot as CognitionSnapshotView);
-      } else {
-        await refreshCognition();
-      }
-      const results = Array.isArray(data.results)
-        ? (data.results as Array<{ action: 'created' | 'updated' | 'disputed' }>)
-        : [];
-      const createdCount = results.filter((r) => r.action === 'created').length;
-      const updatedCount = results.filter((r) => r.action === 'updated').length;
-      const disputedCount = results.filter((r) => r.action === 'disputed').length;
-      const parts: string[] = [];
-      if (createdCount > 0) parts.push(`已沉淀 ${createdCount} 条`);
-      if (updatedCount > 0) parts.push(`已合并去重 ${updatedCount} 条`);
-      if (disputedCount > 0) parts.push(`${disputedCount} 条冲突待裁决`);
-      if (parts.length === 0) {
-        // 轻量模型偶发空 / 坏输出：这是提炼失败，不是「没什么可记」，要提示重试
-        parts.push(
-          data.outcome === 'parse_failed'
-            ? '提炼失败：模型输出无法解析，请重试'
-            : '暂无需要长期保存的新事实'
-        );
-      }
-      return {
-        createdCount,
-        disputedCount,
-        skippedCount: updatedCount,
-        message: `${parts.join(' · ')}（查看中心）`,
-      };
-    },
-    [workbook?.fileName, settings, refreshCognition]
-  );
+  const saveMemoryFromMessage = useReplyMemory({
+    sessions,
+    setSessions,
+    settings,
+    onSnapshot: setCognition,
+  });
 
   const handleChangeConflictPolicy = useCallback(async (policy: ConflictPolicy) => {
     setConflictPolicy(policy);
@@ -2260,7 +2082,11 @@ export default function App() {
     }
   };
 
-  const sendMessageToSession = async (session: ChatSession, promptText: string) => {
+  const sendMessageToSession = async (
+    session: ChatSession,
+    promptText: string,
+    followUp?: { mergedPrompt: string; supersedes: string[] }
+  ) => {
     const trimmed = promptText.trim();
     // 回复进行中仍可发送“补充”消息（作为并行的新一轮），因此不在此处拦截
     if (!trimmed) return;
@@ -2288,6 +2114,7 @@ export default function App() {
       id: `u_${Date.now()}`,
       role: 'user',
       content: trimmed,
+      mergedPrompt: followUp?.mergedPrompt,
       createdAt: new Date().toISOString(),
       attachments: activeAttachments.length > 0 ? activeAttachments : undefined,
     };
@@ -2312,7 +2139,8 @@ export default function App() {
       .filter((m) => m.role === 'user' || (m.role === 'assistant' && m.content.trim()))
       .map((m) => ({
         role: m.role as 'user' | 'assistant',
-        content: m.content,
+        // 追问合并过的一轮，带上当时实际处理的完整提问，“换主线”才能接回原要求
+        content: m.mergedPrompt ?? m.content,
       }));
     const rawSummarizedCount =
       typeof session.summarizedCount === 'number' && session.summarizedCount > 0
@@ -2375,7 +2203,8 @@ export default function App() {
         body: JSON.stringify({
           workbookId: session.workbook?.workbookId,
           docIds: session.documents.map((d) => d.docId),
-          prompt: trimmed,
+          prompt: followUp?.mergedPrompt ?? trimmed,
+          supersedes: followUp?.supersedes,
           history: historyPayload,
           rollingSummary: effectiveRollingSummary,
           summarizedCount: safeSummarizedCount,
@@ -3115,11 +2944,39 @@ export default function App() {
     });
   };
 
-  /** 点击胶囊：不再等待，作为并行的新一轮立即发送（不打断正在运行的任务） */
-  const sendQueuedNow = (item: QueuedMessage) => {
-    if (!activeSession) return;
-    removeQueuedMessage(activeSession.id, item.id);
-    void sendMessageToSession(activeSession, item.text);
+  /**
+   * 点击胶囊：会话空闲时直接发送；任务进行中则停掉旧任务，把原问题与追问合并后重新处理，
+   * 服务端复用旧任务已经产出的内容。
+   */
+  const sendQueuedNow = async (item: QueuedMessage) => {
+    const session = activeSession;
+    if (!session) return;
+    if (!session.messages.some(isTurnRunning)) {
+      removeQueuedMessage(session.id, item.id);
+      void sendMessageToSession(session, item.text);
+      return;
+    }
+    if (dispatchLockRef.current.has(session.id)) return;
+    // 取消请求返回前挡住自动派发和重复点击
+    dispatchLockRef.current.add(session.id);
+    try {
+      const taskIds = session.messages.flatMap((m) => (isTurnRunning(m) && m.taskId ? [m.taskId] : []));
+      for (const id of taskIds) {
+        const res = await fetch(`/api/tasks/${id}/cancel`, { method: 'POST' });
+        // 404 = 服务端已无此任务；其它失败说明旧任务可能还在跑，保留胶囊让用户重试
+        if (!res.ok && res.status !== 404) throw new Error(`停止旧任务失败 (${res.status})`);
+      }
+      for (const c of abortControllersRef.current.get(session.id) ?? []) c.abort();
+      const mergedPrompt = mergeFollowUp(session.messages, item.text);
+      const messages = supersedeRunningTurns(session.messages);
+      updateSession(session.id, (s) => ({ ...s, messages: supersedeRunningTurns(s.messages) }));
+      removeQueuedMessage(session.id, item.id);
+      void sendMessageToSession({ ...session, messages }, item.text, { mergedPrompt, supersedes: taskIds });
+    } catch (err) {
+      setBannerError(err instanceof Error ? err.message : '停止旧任务失败');
+    } finally {
+      dispatchLockRef.current.delete(session.id);
+    }
   };
 
   // 自动派发：会话空闲（回复与后台任务都结束）且未被用户终止时，按序发出队首消息
@@ -3854,7 +3711,9 @@ export default function App() {
         readiness: data.readiness,
         specRevision: typeof data.specRevision === 'number' ? data.specRevision : 0,
       };
-      updateSession(sessionId, (s) => ({
+      // A late planning response must not overwrite a newer design or a reset session.
+      updateSession(sessionId, (s) => s.desktopDesignTurns?.at(-1)?.id !== userTurn.id ||
+        s.desktopDesignSpecRevision !== sess.desktopDesignSpecRevision ? s : ({
         ...s,
         desktopDesignTurns: [...(s.desktopDesignTurns ?? []), assistantTurn],
         desktopDesignSpec: assistantTurn.spec,
@@ -4456,7 +4315,8 @@ export default function App() {
         <div
           ref={scrollContainerRef}
           className="flex-1 overflow-y-auto px-4 sm:px-6 pt-6"
-          style={{ paddingBottom: `${composerSpacerHeight}px` }}
+          // scrollPaddingBottom：scrollIntoView 要把底部浮动输入框占的高度算作不可见
+          style={{ paddingBottom: `${composerSpacerHeight}px`, scrollPaddingBottom: `${composerSpacerHeight}px` }}
         >
           <div
             className={`mx-auto space-y-6 ${
@@ -4648,13 +4508,7 @@ export default function App() {
                 </div>
               </div>
             ) : (
-              messages.map((msg, msgIdx) => {
-                const previousUserPrompt =
-                  msg.role === 'assistant'
-                    ? [...messages.slice(0, msgIdx)]
-                        .reverse()
-                        .find((prev) => prev.role === 'user')?.content
-                    : undefined;
+              messages.map((msg) => {
                 return (
                   <div key={msg.id} className="space-y-2">
                     {msg.role === 'user' ? (
@@ -4694,12 +4548,11 @@ export default function App() {
                           fontSize={chatFontSize}
                           isStreaming={isStreaming}
                           fallbackModelId={settings.lightweight.modelId}
-                          previousUserPrompt={previousUserPrompt}
                           onDrillDown={(drillPrompt) => handleSendMessage(drillPrompt)}
                           onOpenSkillsSettings={() => openUnifiedSettings('skills')}
                           onOpenDagSettings={() => openUnifiedSettings('dag')}
                           onOpenCognitionSettings={() => openUnifiedSettings('cognition')}
-                          onExtractMemory={handleExtractMemoryFromTurn}
+                          onSaveMemory={saveMemoryFromMessage}
                           onTaskAction={(m, action) => handleTaskAction(activeSession.id, m, action)}
                         />
                         {!msg.isStreaming && msg.surfaces?.some(s=>s.components.length) && <CollectComponents messages={messages} sessionId={activeSession.id} messageId={msg.id} workbookId={activeSession.workbook?.workbookId} desktops={desktops}/>}
@@ -4719,7 +4572,7 @@ export default function App() {
           className="pointer-events-none absolute inset-x-0 bottom-0 z-20 px-3 sm:px-6 pt-5 pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:pb-4 bg-gradient-to-t from-white via-white/95 to-transparent"
         >
           <div className="mx-auto max-w-[900px] pointer-events-auto">
-            {/* 待发队列：每条一个 1–2 行的消息胶囊；点击胶囊立即发送（并行，不打断当前任务），右侧 × 移出队列 */}
+            {/* 待发队列：每条一个 1–2 行的消息胶囊；任务进行中点击胶囊会停掉旧任务、合并追问后重做，右侧 × 移出队列 */}
             {activeSession && !isCompareSession && (sendQueue[activeSession.id]?.length ?? 0) > 0 && (
               <div className="mb-2 flex max-h-28 flex-col gap-1.5 overflow-y-auto" aria-label="排队中的消息">
                 {sendQueue[activeSession.id].map((item) => (
@@ -4729,8 +4582,8 @@ export default function App() {
                   >
                     <button
                       type="button"
-                      onClick={() => sendQueuedNow(item)}
-                      title={item.held ? '已因终止而暂停，点击发送' : '点击立即发送（不打断当前任务）'}
+                      onClick={() => void sendQueuedNow(item)}
+                      title={item.held ? '已因终止而暂停，点击发送' : isBusy ? '点击：停止当前任务，合并这条追问后重新处理' : '点击立即发送'}
                       className="flex min-w-0 flex-1 items-start gap-2 text-left hover:text-blue-700"
                     >
                       <span

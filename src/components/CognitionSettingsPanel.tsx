@@ -307,6 +307,12 @@ export function CognitionSettingsPanel({
 
   return (
     <div className="space-y-4">
+      {/* 数据文件读不出来时说明原因，避免用户把默认值当成记忆被清空 */}
+      {snapshot.loadError && (
+        <div role="alert" className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+          {snapshot.loadError}
+        </div>
+      )}
       {/* 1. 业务记忆 */}
       {section === 'memory' && (
         <div className="space-y-4">
@@ -320,7 +326,7 @@ export function CognitionSettingsPanel({
                   </InlineTip>
                 </h4>
                 <p className="text-xs text-slate-500 mt-0.5">
-                  记录公司业务口径、常用规则与协作约定；也可在对话中直接让助手记住，或点击回答底部的「提炼记忆」。
+                  记录公司业务口径、常用规则与协作约定；也可在对话中直接让助手记住，或点击回答下方出现的大脑图标。
                 </p>
               </div>
               <button
@@ -417,7 +423,7 @@ export function CognitionSettingsPanel({
 
           {filteredMemories.length === 0 ? (
             <div className="rounded-lg border border-slate-200 bg-white p-8 text-center text-xs text-slate-500">
-              当前筛选下暂无记忆条目。可以在上方添加，或在对话中点击「提炼记忆」。
+              当前筛选下暂无记忆条目。可以在上方添加，或在对话中点击回答下方的大脑图标。
             </div>
           ) : (
             <div className="space-y-2.5">

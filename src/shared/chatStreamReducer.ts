@@ -77,6 +77,42 @@ export function stripProvisionalTaskAck(content: string): string {
   return content.replace(PROVISIONAL_ACK_RE, '');
 }
 
+type DirectRouteEvent = Extract<StreamEvent, { type: 'direct_route' }>;
+
+/** 任务类型、预算档位、交付格式的中文说明（键与 server/exec/decision.ts 的取值一致） */
+const DECISION_KIND_LABELS: Record<string, string> = {
+  clarify: '先向你确认信息',
+  answer: '直接回答',
+  fixed: '固定任务（按既定步骤完成）',
+  workflow: '工作流（分多个步骤完成）',
+  explore: '自主探索（边执行边决定下一步）',
+};
+const BUDGET_BAND_LABELS: Record<string, string> = { XS: '极小', S: '小', M: '中', L: '大', XL: '特大' };
+const DELIVERABLE_LABELS: Record<string, string> = {
+  html: 'HTML 文件',
+  markdown: 'Markdown 文件',
+  word: 'Word 文档',
+  presentation: 'PPTX 演示文稿',
+};
+
+/** 把路由决策写成一行可读的说明：每一项都带名称，避免只罗列内部代号 */
+function describeDirectRoute(event: DirectRouteEvent): string {
+  const d = event.decision;
+  const parts: string[] = [];
+  if (d && DECISION_KIND_LABELS[d.kind]) {
+    parts.push('处理方式：' + DECISION_KIND_LABELS[d.kind]);
+    const ceiling = d.ceiling ? `，Token 上限 ${d.ceiling.toLocaleString('zh-CN')}` : '';
+    parts.push(`任务规模：${BUDGET_BAND_LABELS[d.band] ?? d.band}（${d.band} 档${ceiling}）`);
+    if (d.deliverable) parts.push('交付物：' + (DELIVERABLE_LABELS[d.deliverable] ?? d.deliverable));
+    if (d.confidence != null) parts.push(`模型判断把握：${Math.round(d.confidence * 100)}%`);
+    if (d.approval) parts.push('需要你审批后才执行');
+  }
+  parts.push('分派依据：' + event.reason);
+  const calls = event.modelCalls ? `调用模型 ${event.modelCalls} 次` : '未调用模型';
+  parts.push(`分派用时 ${event.routeMs} 毫秒，${calls}`);
+  return parts.join(' · ');
+}
+
 /** 给新出现的“进行中”轨迹打开始时间戳（事件到达即开始），供动态耗时使用 */
 export function reduceMessageWithStreamEvent(
   m: ChatMessage,
@@ -455,17 +491,16 @@ function reduceMessageCore(
     const skippedDirect =
       Array.isArray(event.executionPath) && event.executionPath.length > 0 && !event.executionPath.includes('direct');
     const d = event.decision;
-    const kind = d && ({clarify:'信息澄清', answer:'直接回答', fixed:'固定任务', workflow:'工作流', explore:'自主探索'} as Record<string,string>)[d.kind];
-    const plan = d && kind ? [kind, '预算档位 ' + d.band, d.deliverable, d.confidence == null ? '' : '置信度 ' + Math.round(d.confidence * 100) + '%',
-      d.approval ? '需审批' : ''].filter(Boolean).join(' · ') + ' · ' : '';
-    const ackPart = event.ack ? `确认语：「${event.ack}」 · ` : '';
+    // 轨迹详情分两行：第一行只放确认语原文，第二行说明路由决策（轨迹组件按换行显示）
+    const ackLine = event.ack?.replace(/\s+/g, ' ').trim();
+    const detail = [ackLine, describeDirectRoute(event)].filter(Boolean).join('\n');
     const trace: ChatTraceItem = {
       id: 'trace_direct_route',
       kind: 'route',
       label: d?.kind === 'clarify' ? 'Direct 信息澄清' : skippedDirect ? `由 ${tierLabel} 处理` : `Direct 路由 → ${tierLabel}`,
       status: 'done',
       ok: true,
-      detail: `${ackPart}${plan}${event.reason} · 路由 ${event.routeMs}ms · 模型调用 ${event.modelCalls} 次`,
+      detail,
       durationMs: event.routeMs,
     };
     return {
