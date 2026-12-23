@@ -7,13 +7,19 @@ import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 const GROUP = /[ \t]*[[【（(]\s*资料\s*\d+(?:\s*(?:[、,，;；]|和|与)\s*(?:资料\s*)?\d+)*\s*[\]】）)]/g;
 const MARK = /\[资料(\d+)\]/g;
 
-/** 是否需要标注引用：有网页素材时才要求，只有附件时保持原来的写法 */
-export const needsCitations = (docs: UploadedDocumentContext[]) => docs.some((d) => d.web);
+/** 是否需要标注引用：有取材得来的素材时才要求，只有附件时保持原来的写法 */
+export const needsCitations = (docs: UploadedDocumentContext[]) => docs.some((d) => d.web || d.data);
 
 export const CITATION_RULES =
   '来自资料的事实、数字和观点，在句末标注 [资料N]，N 只能用给出的资料编号，多个写成 [资料1][资料3]，不要写“资料N指出”。' +
   '不同资料说法冲突时并列写明各自说法和编号；只有一份资料支持的重要结论，写明仅见于该资料；有发布时间的数据写明时间。' +
   '资料里没有的不写。不要自己列参考文献，成稿时会自动生成。\n';
+
+/** 有企业内部数据时追加：范围和时间按素材写明的来，不外推 */
+export const DATA_RULES =
+  '表格、业务系统和知识库的素材：数字照抄，不自行换算单位和时区；写明数据的时间和范围，素材没写的说明未提供；' +
+  '范围未声明、结果截断或只返回部分时，不得说成全部、全厂或总数；标明未经验收的要照实说明；先前读取的不得说成实时；' +
+  '空值不等于 0；只有条款没有现场数据时，不下合规结论。\n';
 
 /** 统一各种写法，去掉不存在的编号 */
 export function normalizeCitations(text: string, count: number): string {
@@ -31,6 +37,8 @@ export const stripCitations = (text: string) => text.replace(MARK, '');
 export function docLabel(docs: UploadedDocumentContext[], i: number): string {
   const d = docs[i];
   const about = d.web ? [d.web.domain, d.web.publishedDate ? '发布 ' + d.web.publishedDate : '发布时间未知'].filter(Boolean).join('，') : '';
+  // 企业内部素材的时间和范围写在正文开头几行；节选可能带不到，所以称呼里也带上
+  if (d.data) return '资料 ' + (i + 1) + ' ' + d.fileName + '（' + d.data.about + '）';
   return '资料 ' + (i + 1) + ' ' + d.fileName + (about ? '（网页，' + about + '）' : '');
 }
 
@@ -52,7 +60,7 @@ export function citationIndex(docs: UploadedDocumentContext[]) {
 const escape = (s: string) => s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;').replaceAll('"', '&quot;');
 const about = (d: UploadedDocumentContext) => d.web
   ? [d.web.domain, d.web.publishedDate ? '发布 ' + d.web.publishedDate : '发布时间未知', '获取 ' + d.uploadedAt.slice(0, 10)].filter(Boolean).join(' · ')
-  : '上传的附件';
+  : d.data?.about ?? '上传的附件';
 
 export function referencesHtml(cited: UploadedDocumentContext[]): string {
   if (!cited.length) return '';

@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { createServer, type Server } from 'node:http';
 import { after, before, beforeEach, it } from 'node:test';
 import { citationIndex, normalizeCitations, referencesHtml, referencesMarkdown } from '../server/exec/citations.ts';
-import { documentOutput, wantsWebSources, WEB_MATERIAL_CHARS, writingPlan } from '../server/exec/documentPlan.ts';
+import { documentOutput, wantsWebSources, MATERIAL_CAPS, writingPlan } from '../server/exec/documentPlan.ts';
 import { normalizeQuote } from '../server/exec/sourceFidelity.ts';
 import { renderChapters } from '../server/exec/chapterWriter.ts';
 import { reusableDraft } from '../server/exec/reuse.ts';
@@ -14,7 +14,8 @@ import { buildAck } from '../server/exec/router.ts';
 import { NativeRunner } from '../server/exec/runners.ts';
 import { matchSourceWriting, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
 import { TaskManager } from '../server/exec/tasks.ts';
-import { cleanPage, reusableWeb } from '../server/exec/webMaterials.ts';
+import { cleanPage } from '../server/exec/webMaterials.ts';
+import { reusableMaterials } from '../server/exec/materials.ts';
 import { createManualDocumentContext } from '../server/docParser.ts';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { selectToolsForWorkflow } from '../server/harness.ts';
@@ -117,12 +118,12 @@ it('没写格式的联网报告按 Markdown 交付；只问问题的不算', () 
 it('没有附件的联网报告也进入带两道审核的流程，很短的不进', () => {
   const match = matchSourceWriting({ prompt, docs: [], tables: 0 });
   assert.equal(match?.dag.id, SOURCE_WRITING_DAG_ID);
-  assert.equal(match?.plan.audit, WEB_MATERIAL_CHARS);
+  assert.equal(match?.plan.audit, MATERIAL_CAPS.web.chars);
   assert.equal(writingPlan('联网搜索固态电池，写一份500字报告，html格式', [], 0), undefined);
   // 不走分章写作时仍要有搜索工具
   assert.ok(selectToolsForWorkflow('artifact_creation', [], false, '联网搜索固态电池，写一份500字报告，html格式').includes('web_search'));
   assert.ok(!selectToolsForWorkflow('artifact_creation', [], false, '写一份报告，html格式').includes('web_search'));
-  assert.match(buildAck('native', prompt, false, undefined, { docs: [], tables: 0, sourceWriting: true }), /联网搜集资料，梳理报告大纲/);
+  assert.match(buildAck('native', prompt, false, undefined, { docs: [], tables: 0, sourceWriting: true }), /从网上搜集资料，梳理报告大纲/);
 });
 
 it('从任务入口：取材 → 大纲审核 → 分章审核 → 带来源的成稿', async () => {
@@ -193,16 +194,16 @@ it('换主线沿用上次的素材，不重新搜索', async () => {
 
 it('追问重做：沿用未过期的素材；要求新资料或再搜时重新取材', () => {
   const page = { docId: 'web_1', fullText: 'a', uploadedAt: new Date().toISOString(), web: { url: 'https://a.com' } } as UploadedDocumentContext;
-  const web = { docs: [page], notes: [] };
+  const web = { docs: [page], notes: [], kinds: ['web' as const], scope: '', reads: [] };
   const ask = (s: string) => prompt + '\n' + FOLLOW_UP_MARK + s;
-  assert.equal(reusableWeb(web, ask('听众是工程师')), web);
-  assert.equal(reusableWeb(web, ask('再搜一下国外的')), undefined);
-  assert.equal(reusableWeb(web, ask('联网搜索补充成本数据')), undefined);
-  assert.equal(reusableWeb(web, ask('听众是工程师'), Date.now() + 3_600_000), undefined);
+  assert.equal(reusableMaterials(web, ask('听众是工程师')), web);
+  assert.equal(reusableMaterials(web, ask('再搜一下国外的')), undefined);
+  assert.equal(reusableMaterials(web, ask('联网搜索补充成本数据')), undefined);
+  assert.equal(reusableMaterials(web, ask('听众是工程师'), Date.now() + 3_600_000), undefined);
   // 素材变了，旧要点不能沿用
   const draft = 'chapters-v1\n{"cards":[]}';
-  assert.ok(reusableDraft({ docs: [], web, draft }, { docs: [], web }));
-  assert.equal(reusableDraft({ docs: [], web, draft }, { docs: [] }), undefined);
+  assert.ok(reusableDraft({ docs: [], materials: web, draft }, { docs: [], materials: web }));
+  assert.equal(reusableDraft({ docs: [], materials: web, draft }, { docs: [] }), undefined);
 });
 
 it('连字符写法不同仍能对上原句', () => {

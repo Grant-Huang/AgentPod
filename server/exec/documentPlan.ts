@@ -60,12 +60,19 @@ export function documentOutput(prompt: string) {
         .match(/(?:用|以|按)\s*(html|markdown|word|pptx?|docx)\s*(?:格式)?\s*$/i)?.[1];
     if (format) result = kindOf(format);
   }
-  return result ?? (asksWebReport(clean) ? 'markdown' as const : undefined);
+  return result ?? (asksSourcedReport(clean) ? 'markdown' as const : undefined);
 }
 
-/** 联网取材的上限：最多几份网页、合计多少字符；预算和预估按上限算 */
-export const MAX_WEB_MATERIALS = 12;
-export const WEB_MATERIAL_CHARS = 48_000;
+export type MaterialKind = 'web' | 'sql' | 'world' | 'knowledge';
+/** 各来源取材的上限：最多几份、合计多少字符；开写前不知道能取到多少，预算和预估按上限算 */
+export const MATERIAL_CAPS: Record<MaterialKind, { items: number; chars: number }> = {
+  web: { items: 12, chars: 48_000 },
+  sql: { items: 6, chars: 18_000 },
+  world: { items: 6, chars: 24_000 },
+  knowledge: { items: 1, chars: 8_000 },
+};
+export const MATERIAL_LABEL: Record<MaterialKind, string> = { web: '联网', sql: '表格', world: '业务系统', knowledge: '知识库' };
+export const materialChars = (kinds: readonly MaterialKind[] = []) => kinds.reduce((n, k) => n + MATERIAL_CAPS[k].chars, 0);
 
 const SEARCH_VERB = '搜|查|检索|收集|搜集|找|获取|调研|了解|核实|取材|研究';
 const WEB_SOURCE = new RegExp(
@@ -75,18 +82,42 @@ const WEB_SOURCE = new RegExp(
   '|网搜|(?:搜索|检索|搜集|搜一下)(?!引擎|功能|算法|框|服务|系统|技术|优化)[^，,。；\\n]{0,24}(?:资料|材料|素材|信息|文献|来源|报道|数据|案例|新闻)' +
   '|(?:^|[，,。；\\n])\\s*(?:请|帮我|请帮我|先)*(?:联网|搜索|检索)(?!引擎|功能|算法|框|服务|系统|技术|优化)', 'g');
 
-/** 是否要求从网上取材。“不要联网搜索”和“搜索引擎”这类主题词不算 */
-export function wantsWebSources(prompt: string): boolean {
-  return [...prompt.matchAll(WEB_SOURCE)].some((m) => {
+// 主题词后面跟着“选型、建设”等，说的是题目本身，不是取材来源
+const TOPIC = '(?!\\s*(?:选型|市场|行业|厂商|建设|实施|方案|架构|概念|原理|趋势|发展|产品|项目|平台|集成|治理|技术))';
+const SYSTEM = '(?:MES|MOM|ERP|WMS|QMS|MCP|业务系统|外部系统|生产系统|制造执行系统?|现场系统|外部世界)' + TOPIC;
+const KNOWLEDGE = '(?:知识库|规则库|已审核的?(?:条款|规范|规则))' + TOPIC;
+const EVIDENCE = '[^，,。；\\n]{0,16}?(?:数据(?!治理|集成|架构|标准)|记录|信息(?!化)|资料|材料|素材|取证|取数|查|读|获取|调取|拉取|检索|搜集|收集)';
+const FETCH = '(?:查|读取|获取|调取|拉取|检索|搜索|搜集|收集)[^，,。；\\n]{0,8}?';
+const WORLD_SOURCE = new RegExp(FETCH + SYSTEM + '|' + SYSTEM + EVIDENCE, 'gi');
+const KNOWLEDGE_SOURCE = new RegExp(
+  '(?:' + FETCH + '|(?:根据|结合|参考|参照|引用|依据|基于|对照)[^，,。；\\n]{0,8}?)' + KNOWLEDGE + '|' + KNOWLEDGE + EVIDENCE, 'gi');
+const INTERNAL = new RegExp(SYSTEM + '|' + KNOWLEDGE, 'i');
+
+/** 提问里有没有肯定地要求某个来源；“不要……”不算 */
+const affirmed = (prompt: string, source: RegExp, accept: (rest: string) => boolean = () => true) =>
+  [...prompt.matchAll(source)].some((m) => {
     const lead = prompt.slice(0, m.index).split(/[，,。；！？\n]/).at(-1) ?? '';
-    return !/(?:(?:不需要|不要|无需|不必|不用|禁止|(?<![分特区个级])别)[^，,]{0,4}|不(?:再|能|可|应|去|在)?)$/.test(lead);
+    const rest = prompt.slice(m.index).split(/[，,。；！？\n]/)[0] || m[0];
+    return accept(rest) && !/(?:(?:不需要|不要|无需|不必|不用|禁止|(?<![分特区个级])别)[^，,]{0,4}|不(?:再|能|可|应|去|在)?)$/.test(lead);
   });
+
+/** 是否要求从网上取材。“搜索引擎”这类主题词不算；“检索知识库”是内部来源，不能因此把提问发到网上 */
+export const wantsWebSources = (prompt: string): boolean =>
+  affirmed(prompt, WEB_SOURCE, (rest) => /网/.test(rest) || !INTERNAL.test(rest));
+
+/** 提问里点名的来源，可以同时有几种；已载入的表格不需要点名，由 writingPlan 加上 */
+export function wantedSources(prompt: string): MaterialKind[] {
+  return [
+    ...(wantsWebSources(prompt) ? ['web' as const] : []),
+    ...(affirmed(prompt, WORLD_SOURCE) ? ['world' as const] : []),
+    ...(affirmed(prompt, KNOWLEDGE_SOURCE) ? ['knowledge' as const] : []),
+  ];
 }
 
 const REPORT = '报告|综述|白皮书|文章|讲稿|论文|长文';
-/** 联网取材后写成稿，但没说文件格式：按 Markdown 交付 */
-const asksWebReport = (prompt: string) =>
-  wantsWebSources(prompt) && prompt.split(/[，,。；！？\n]/).some((clause) => {
+/** 点名来源取材后写成稿，但没说文件格式：按 Markdown 交付 */
+const asksSourcedReport = (prompt: string) =>
+  wantedSources(prompt).length > 0 && prompt.split(/[，,。；！？\n]/).some((clause) => {
     const m = new RegExp('(?:写|撰写|编写|生成|形成|做|整理|输出|完成|汇总)[^，,。；\\n]{0,24}(?:' + REPORT + ')').exec(clause);
     return Boolean(m) && !NEGATED_LEAD.test(clause.slice(0, m!.index)) && !/(?:先不|不)$/.test(clause.slice(0, m!.index));
   });
@@ -221,10 +252,10 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
  * 每章至多 4500；分段通读过的资料每章至多 9000），正文约 1.3 token/字；生成速度按 40～150 token/秒。不含修复重试。
  */
 export function estimateWriting(
-  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean; web?: boolean },
+  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean; gather?: readonly MaterialKind[] },
   uploadedChars: number,
 ) {
-  const docChars = uploadedChars + (plan.web ? WEB_MATERIAL_CHARS : 0);
+  const docChars = uploadedChars + materialChars(plan.gather);
   const perRequest = (excerpt: number) => 1500 + Math.min(excerpt, docChars) * 0.7;
   const chapters = (plan.minChapters + plan.maxChapters) / 2;
   const blocks = plan.blocks ?? 0;
@@ -261,7 +292,8 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
   if (
     !output ||
     output === 'presentation' ||
-    tables ||
+    // 看板和数据图表由原流程按查询结果绘制，分章写作只画关系图
+    (tables && /看板|图表|柱状图|折线图|饼图|趋势图|帕累托/.test(prompt)) ||
     maxSteps < 3 ||
     /一次生成|不要分章|无需分章|单次生成|交互应用|计算器|仪表盘|逐字|原样转换/.test(prompt)
   )
@@ -271,20 +303,22 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
   const substantial =
     docs.reduce((n, d) => n + d.fullText.length, 0) > 14000 &&
     /讲稿|讲座|演讲|报告|培训|综述|文章|教材|手册|论文|分享材料/.test(prompt);
-  // 联网取材写报告同样是正式成稿；明确要求很短的（不足 1500 字）按普通任务处理
-  const web = wantsWebSources(prompt);
+  // 点名来源取材写报告同样是正式成稿；明确要求很短的（不足 1500 字）按普通任务处理
+  const named = wantedSources(prompt);
   const asked = askedLength(prompt).asked;
-  const researched = web && new RegExp(REPORT).test(prompt) && (!asked || asked >= 1500);
+  // 只载入了表格、又没有要求长文或深度的普通报告，仍走更快的原流程
+  const researched = named.length > 0 && new RegExp(REPORT).test(prompt) && (!asked || asked >= 1500);
   if (!explicit && !substantial && !researched) return;
+  const gather = (['web', 'sql', 'world', 'knowledge'] as const).filter((k) => (k === 'sql' ? tables > 0 : named.includes(k)));
   const format = output === 'word' ? 'docx' : output;
   return {
     format,
     ...writingLength(prompt),
     visual: wantsFigures(prompt),
     // 长资料在写大纲前要通读的段数
-    // 联网任务开写前还不知道有多少素材，按上限估
-    blocks: web ? Math.min(MAX_READ_BLOCKS, readBlocks(docs).length + MAX_WEB_MATERIALS)
+    // 需要取材的任务开写前还不知道有多少素材，按上限估
+    blocks: gather.length ? Math.min(MAX_READ_BLOCKS, readBlocks(docs).length + gather.reduce((n, k) => n + MATERIAL_CAPS[k].items, 0))
       : docs.reduce((n, d) => n + d.fullText.length, 0) > 7500 ? Math.min(MAX_READ_BLOCKS, readBlocks(docs).length) : 0,
-    ...(web ? { web } : {}),
+    ...(gather.length ? { gather } : {}),
   } as const;
 }

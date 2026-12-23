@@ -64,8 +64,8 @@ export function reusableDraft(
   next: NonNullable<ChatInput['checkpoint']>,
 ): string | undefined {
   if (!old?.draft?.startsWith(CHAPTERS)) return;
-  // 网页素材也算资料：重新搜过就不能沿用旧要点
-  const all = (c: NonNullable<ChatInput['checkpoint']>): UploadedDocumentContext[] => [...c.docs, ...(c.web?.docs ?? [])];
+  // 取得的素材也算资料：重新取过就不能沿用旧要点
+  const all = (c: NonNullable<ChatInput['checkpoint']>): UploadedDocumentContext[] => [...c.docs, ...(c.materials?.docs ?? [])];
   const before = all(old);
   const docs = all(next);
   if (before.length !== docs.length || before.some((d, i) => d.fullText !== docs[i].fullText)) return;
