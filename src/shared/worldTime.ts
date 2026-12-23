@@ -86,6 +86,7 @@ export interface WorldTimeContext {
   timelineVersion?: string;
   /** 已提交虚拟分钟（run_virtual_minute） */
   committedMinute?: number;
+  targetMinute?: number;
   /** 业务截止（业务水位），适合业务新鲜度判断 */
   businessAsOf?: string;
   /** 来源采集墙钟（适配器读到数据的真实时刻） */
@@ -147,13 +148,14 @@ export function readTimeContext(raw: unknown, reject: (field: string) => never):
   const base = readMetadata({
     version: raw.version, kind: raw.kind, legacyAsOf: get('legacy_as_of', 'legacyAsOf'),
     timelineVersion: get('timeline_version', 'timelineVersion'),
+    targetMinute: get('target_minute', 'targetMinute'),
     committedMinute: get('committed_minute', 'committedMinute'),
     businessAsOf: get('business_as_of', 'businessAsOf'),
     capturedAt: get('captured_at', 'capturedAt'),
     sourceObservedAt: get('source_observed_at', 'sourceObservedAt'),
   }, {
     version: 'position', kind: 'text', legacyAsOf: 'text', timelineVersion: 'text',
-    committedMinute: 'position', businessAsOf: 'instant', capturedAt: 'instant', sourceObservedAt: 'instant',
+    targetMinute: 'position', committedMinute: 'position', businessAsOf: 'instant', capturedAt: 'instant', sourceObservedAt: 'instant',
   }, reject, 'time_context') ?? {};
   const out: WorldTimeContext = { ...base };
   if (raw.coverage != null) {
@@ -237,6 +239,7 @@ export function timeContextToWire(ctx: WorldTimeContext): Record<string, unknown
     ...(ctx.watermark ? { watermark: ctx.watermark } : {}),
     ...(ctx.latestCommit ? { latest_commit: ctx.latestCommit } : {}),
     ...(ctx.timelineVersion ? { timeline_version: ctx.timelineVersion } : {}),
+    ...(ctx.targetMinute !== undefined ? { target_minute: ctx.targetMinute } : {}),
     ...(ctx.committedMinute !== undefined ? { committed_minute: ctx.committedMinute } : {}),
     ...(ctx.businessAsOf ? { business_as_of: ctx.businessAsOf } : {}),
     ...(ctx.capturedAt ? { captured_at: ctx.capturedAt } : {}),
@@ -583,4 +586,12 @@ export function relativeWindowToWire(window: WorldRelativeWindow): Record<string
     ...(window.timeBaseNote ? { time_base_note: window.timeBaseNote } : {}),
     ...(window.dataCutoffNote ? { data_cutoff_note: window.dataCutoffNote } : {}),
   };
+}
+
+/** Use one server snapshot only. Never substitute a local clock or an older page. */
+export function runProgressLabel(ctx?: WorldTimeContext | null): string | null {
+  if (ctx?.kind !== 'run' || ctx.latestCommit || ctx.watermark?.kind !== 'run_commit') return null;
+  const { targetMinute, committedMinute } = ctx;
+  if (targetMinute === undefined || committedMinute === undefined) return null;
+  return `目标 ${targetMinute} 分钟 · 已提交 ${committedMinute} 分钟 · 积压 ${Math.max(0, targetMinute - committedMinute)} 分钟`;
 }

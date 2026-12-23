@@ -47,6 +47,7 @@ Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `ru
 | `business_as_of` | 业务截止。只有结合完整业务水位时可据此判断新鲜度 |
 | `captured_at` | 来源采集墙钟（适配器读到数据的真实时刻） |
 | `committed_minute` | 已提交虚拟分钟（`run_virtual_minute`） |
+| `target_minute` | 可选调度目标分钟。运行桌面仅对同次 `run_commit` 显示目标、已提交与积压（目标减已提交，下限 0）。历史分页、旧来源和未知目标不显示进度，业务截止仍取来源已提交时间。 |
 | `timeline_version` | 不透明时间线版本。变化后使已知旧游标和引用失效 |
 | `watermark`、`latest_commit` | 类型化水位和旧页可选的最新提交位置。下界或局部水位不代表完整覆盖 |
 | `anchor` | MOM-MCP 给出的 IANA 区域、规则及班历版本和起点。站点投影使用带偏移的 `business_as_of` 原值 |

@@ -1,4 +1,4 @@
-import { describeTimeColumns } from '../shared/worldTime.ts';
+import { describeTimeColumns, runProgressLabel } from '../shared/worldTime.ts';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
@@ -230,6 +230,7 @@ export function DesktopWorkspace({
     ? activeDesktop.versions.find((v) => v.id === activeDesktop.activeVersionId) ?? null
     : null;
   const liveStatus = activeDesktop ? statusByDesktop[activeDesktop.id] : undefined;
+  const progressLabel = runProgressLabel(liveStatus?.timeContext);
   const [shiftLine, setShiftLine] = useState('');
   const boundWorldId = activeVersion?.manifest.worldIds[0];
   useEffect(() => {
@@ -462,6 +463,11 @@ export function DesktopWorkspace({
               {activeTab?.params && Object.keys(activeTab.params).length > 0 && (
                 <span className="px-2 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 font-mono text-[11px]">
                   联动入参: {Object.entries(activeTab.params).map(([k, v]) => `${k}=${v}`).join(', ')}
+                </span>
+              )}
+              {progressLabel && (
+                <span className="rounded bg-sky-50 px-2 py-0.5 font-medium text-sky-900 tabular-nums">
+                  {progressLabel}
                 </span>
               )}
               <span className="text-slate-500 truncate">
