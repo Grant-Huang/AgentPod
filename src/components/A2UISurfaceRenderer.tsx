@@ -110,6 +110,7 @@ import {
 import { exportChartSvgToPng } from './a2uiChartPng';
 import { MermaidBlock } from './MermaidBlock';
 import { SvgBlock } from './SvgBlock';
+import { toFigureComponent } from '../shared/a2uiFigure';
 
 const SERIES_COLORS = A2UI_SERIES_COLORS;
 const HTML_ONLY_CHART_TYPES = new Set([
@@ -3834,6 +3835,16 @@ function InsightCard({ component }: { component: Extract<A2UIComponent, { kind: 
   );
 }
 
+/** 图示：与聊天里的 ```diagram 同一套排版和净化；固定标注“示意”，避免被当成数据 */
+function FigureCard({ component }: { component: Extract<A2UIComponent, { kind: 'figure' }> }) {
+  return (
+    <div data-testid="a2ui-figure">
+      <SvgBlock code={JSON.stringify(component.figure)} lang="diagram" />
+      <p className="-mt-1 px-1 text-[11px] text-slate-500">示意图：由模型归纳，不是测量数据</p>
+    </div>
+  );
+}
+
 function CompositeBlockCard({
   component,
 }: {
@@ -3966,6 +3977,7 @@ export function A2UIComponentGroup({
               <DataTableCard component={comp} linkingEnabled={groupLinked} />
             )}
             {comp.kind === 'insight' && <InsightCard component={comp} />}
+            {comp.kind === 'figure' && <FigureCard component={comp} />}
             {comp.kind === 'composite' && <CompositeBlockCard component={comp} />}
             {comp.kind === 'scenario' && <ScenarioCard component={comp} views={SCENARIO_VIEWS} />}
           </div>
@@ -4051,6 +4063,8 @@ function normalizeInlineComponent(
       children,
     };
   }
+
+  if (inferredKind === 'figure' || inferredKind === 'diagram') return toFigureComponent(raw, `md_figure_${idx}`);
 
   if (inferredKind === 'metric_grid' && Array.isArray(raw.items)) {
     const items = raw.items

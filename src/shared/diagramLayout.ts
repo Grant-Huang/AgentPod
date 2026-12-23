@@ -67,8 +67,17 @@ export function obj(v: unknown): Record<string, unknown> {
   return v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {};
 }
 
-/** 归一化并校验；所有问题一次列全，让模型一轮改完。接受对象或 JSON 字符串 */
-export function parseDiagramSpec(raw: unknown, label = ''): DiagramSpec {
+/** 超出字数时截断并加省略号，总长不超过 max */
+export function clip(text: string, max: number): string {
+  const chars = Array.from(text);
+  return chars.length > max ? `${chars.slice(0, max - 1).join('')}…` : text;
+}
+
+/**
+ * 归一化并校验；所有问题一次列全，让模型一轮改完。接受对象或 JSON 字符串。
+ * trim：超长文字截断而不是报错，用于没有机会让模型重写的地方（聊天里显示）。
+ */
+export function parseDiagramSpec(raw: unknown, label = '', trim = false): DiagramSpec {
   const errors: string[] = [];
   let data: unknown = raw;
   if (typeof raw === 'string') {
@@ -76,6 +85,7 @@ export function parseDiagramSpec(raw: unknown, label = ''): DiagramSpec {
   }
   const root = obj(data);
   const limit = (text: string, max: number, where: string): string => {
+    if (trim) return clip(text, max);
     if (Array.from(text).length > max) errors.push(`${where}「${text.slice(0, 12)}…」超过 ${max} 个字，请缩短`);
     return text;
   };

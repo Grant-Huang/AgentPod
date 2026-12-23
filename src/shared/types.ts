@@ -431,6 +431,13 @@ export type A2UIComponent =
       linked?: boolean;
       children: A2UIComponent[];
     }
+  /** 概念图示：内容格式与 ```diagram 代码块相同，只在看板里与数据组件搭配 */
+  | {
+      id: string;
+      kind: 'figure';
+      title: string;
+      figure: import('./figureLayout.ts').FigureSpec;
+    }
   /** 结构化试算组件（issue #104）：只携带输入，结果由渲染端用同一确定性内核现算 */
   | ScenarioComponent;
 

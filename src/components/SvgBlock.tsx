@@ -25,7 +25,8 @@ export function SvgBlock({ code, lang = 'svg', isStreaming = false }: { code: st
   const { figure, error } = useMemo((): { figure?: SvgSanitizeResult; error?: string } => {
     if (pending) return {};
     try {
-      return { figure: sanitizeSvg(lang === 'diagram' ? figureToSvg(code) : code) };
+      // 这里没有机会让模型重写：文字超长就截断显示，完整内容可在“查看源码”里看到
+      return { figure: sanitizeSvg(lang === 'diagram' ? figureToSvg(code, '', true) : code) };
     } catch (err) {
       return { error: err instanceof SvgRejectedError ? err.errors[0] ?? err.message : '无法解析' };
     }

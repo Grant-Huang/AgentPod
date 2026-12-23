@@ -144,6 +144,7 @@ describe('#179 「记住 / 调整身份」类请求：路由与工具门控', ()
     // 例 2：换个说法调整身份，不含「宪章」二字也拿得到工具
     assert.ok(tools('general_qa', '以后你的定位是质量工程顾问').includes('propose_soul_update'));
     assert.ok(tools('general_qa', '你好').includes('propose_soul_update'), '通用问答常驻');
+    assert.ok(!tools('general_qa', '配图解释 PDCA').includes('propose_soul_update'), '要求配图时不带，避免凑数');
     assert.ok(!tools('general_qa', '你好').includes('save_memory'), 'save_memory 直接写记忆，不常驻');
     assert.ok(tools('general_qa', '以后按万元为单位汇报').includes('save_memory'));
     // 非通用问答工作流：不常驻，按措辞带上

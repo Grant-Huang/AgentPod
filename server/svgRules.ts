@@ -19,8 +19,8 @@ export const CONCEPT_FIGURE_RULES =
 
 /** 精简版：放进每轮都带的通用系统提示，控制 Token。 */
 export const SVG_INLINE_BRIEF =
-  '解释概念时，若关系用文字难讲清，可在讲到它的那一段后面内嵌一张图。用 ```diagram 代码块，只写 JSON、不写坐标，按内容选一种 type：' +
-  '没有具体日期的阶段推进、路线图 {"type":"timeline","title":"","stages":[{"title":"","time":"","points":[""],"gate":"过关条件，可空"}]}；' +
-  '依次过关的检查或排查 {"type":"checks","title":"","checks":[{"title":"查什么","detail":"","fail":"不通过怎么处理"}],"result":""}；' +
+  '解释概念时，若关系用文字难讲清，可在讲到它的那一段后面内嵌一张图。用 ```diagram 代码块，只写 JSON、不写坐标，type 只能是下面四种（mindmap、flowchart 是 mermaid 的，不能写进 diagram；下面几类内容优先用 diagram，不用 mermaid）：' +
+  '没有具体日期的阶段推进、路线图 {"type":"timeline","title":"","stages":[{"title":"","time":"","points":[""],"gate":"满足什么才进入下一阶段，可空"}]}；' +
+  '依次过关的检查或排查，要写每关不通过怎么办的都用它，不用 timeline {"type":"checks","title":"","checks":[{"title":"查什么","detail":"","fail":"不通过怎么处理"}],"result":""}；' +
   '3–6 步反复进行 {"type":"cycle","title":"","steps":[{"title":"","detail":""}],"center":""}；' +
-  '分流汇合、层级、架构 {"type":"relation","title":"","zones":[{"id":"a","title":"","beside":false,"nodes":[{"id":"n1","title":"","detail":""}]}],"edges":[{"from":"n1","to":"n2","label":"","kind":"main|optional|feedback|support"}]}，分区从上到下排，beside 表示与上一个并排。标题不超过 12 字，说明不超过 30 字。普通对比直接用 Markdown 表格。四象限、三方关系等用 ```svg 代码块（完整 <svg viewBox="0 0 宽 高">，宽约 800，字号不小于 14，只用基本图形、path 和 text）。示意曲线标「示意」；用户要图片文件时改调 `create_artifact`。';
+  '分流汇合、层级、架构 {"type":"relation","title":"","zones":[{"id":"a","title":"","beside":false,"nodes":[{"id":"n1","title":"","detail":""}]}],"edges":[{"from":"n1","to":"n2","label":"","kind":"main|optional|feedback|support"}]}，分区从上到下排，beside 表示与上一个并排。标题不超过 12 字，说明不超过 30 字。普通对比直接用 Markdown 表格。四象限、三方关系等用 ```svg 代码块（完整 <svg viewBox="0 0 宽 高">，宽约 800，字号不小于 14，只用基本图形、path 和 text）。示意曲线标「示意」。';
