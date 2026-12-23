@@ -100,6 +100,15 @@ const PURE_TEXT_WITH_CONTEXT = [
 /** 提问里明显指向已载入的表格/文档内容：即便是翻译/润色类也必须看得到内容，不能交给 Direct */
 const REFERS_TO_LOADED_DATA = /(这份|这个|该|上传|表格|文档|文件|工作簿|数据|报告|sheet|表里|文中|文里|表头|字段)/i;
 
+/**
+ * 要求回答里带图（“配图说明”“画图解释”“图解”）。Direct 不带画图说明，交给它只会得到纯文字。
+ * 要单独的图片文件由 isSvgDesignRequest 判断；说了不要图的不算。
+ */
+export function wantsInlineFigure(prompt: string): boolean {
+  if (/(不要|不用|无需|不需要|别|不必)[^，。；,;]{0,6}(配图|附图|画图|图解|图示)/.test(prompt)) return false;
+  return /配(一|几|两|个|张|上|些)*图(?!书)|附图|图解|画(一|几|两|个|张|幅)*图|用(一|张|幅)*图(示)?(来)?(说明|解释|表示|展示|讲)/.test(prompt);
+}
+
 /** 判断是否因超长或稍复杂特征而不允许 Direct 自行回答（0 次模型调用） */
 export function checkDirectEscalation(prompt: string): { ruleId: RoutingRuleId; reason: string } | null {
   const text = prompt.trim();
@@ -108,6 +117,9 @@ export function checkDirectEscalation(prompt: string): { ruleId: RoutingRuleId; 
       ruleId: 'long_input',
       reason: `输入超过 ${DIRECT_MAX_PROMPT_CHARS} 字（当前 ${text.length} 字），升级由 Agent 处理`,
     };
+  }
+  if (wantsInlineFigure(text)) {
+    return { ruleId: 'figure', reason: '要求回答配图，由 Native 执行' };
   }
   if (COMPLEX_OR_DETAILED_RE.test(text)) {
     return {

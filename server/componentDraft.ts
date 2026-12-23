@@ -18,7 +18,10 @@ function text(v: unknown, optional = false) {
 
 // Saved surfaces are inert snapshots. Never grant a query or SQL capability from message data.
 function collect(input: CollectedSnapshot): DraftItem {
-  const c = input.component;
+  // 工作桌面只放数据组件，沙箱也不渲染图示：收集组合面板时去掉其中的图示
+  const c = input.component?.kind === 'composite' && Array.isArray(input.component.children)
+    ? { ...input.component, children: input.component.children.filter((child) => child.kind !== 'figure') }
+    : input.component;
   if (
     !['chart', 'table', 'insight', 'metric_grid', 'scenario', 'composite'].includes(c?.kind) ||
     Buffer.byteLength(JSON.stringify(c)) > 400000
