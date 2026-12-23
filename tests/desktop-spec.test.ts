@@ -1034,12 +1034,27 @@ describe('#306 W2 设计决定', () => {
     assert.equal(reintroducesExcluded(spec({ metrics: ['日产量达成率'] }), production), false);
     assert.equal(reintroducesExcluded(spec({ metrics: ['产量卡片'] }), production), true);
     assert.equal(reintroducesExcluded(spec({ metrics: ['设备OEE趋势图'] }), d), true);
-    for (const goal of ['不展示 OEE', '展示产量，不包含 OEE 指标。', '已移除 OEE']) {
+    for (const goal of ['用户要求别放 OEE', '用户要求去掉OEE', '用户要求去掉OEE，增加产量趋势图', '不展示 OEE', '展示产量，不包含 OEE 指标。', '已移除 OEE']) {
       assert.equal(reintroducesExcluded(spec({ goal, metrics: [] }), d), false);
       assert.equal(reintroducesExcluded(spec({ goal, metrics: ['OEE'] }), d), true);
     }
     assert.equal(reintroducesExcluded(spec({ goal: '不展示 OEE，但添加 OEE 卡片' }), d), true);
   });
+
+  for (const phrase of ['别放 OEE', 'OEE 这个指标先别放了', '产量这个指标别放了']) {
+    it('口语排除实际移除且保留其他指标 ' + phrase, async () => {
+      const target = phrase.includes('OEE') ? 'OEE' : '产量';
+      const prev = spec({ metrics: [target, '日产量达成率'] });
+      const turn = await runDesignTurn({ ...params, spec: prev, messages: [user(phrase)],
+        invokeModel: async req => {
+          const ctx = req.messages[0].text ?? '';
+          return { text: JSON.stringify(ctx.includes('当前规格') ? { spec: prev } : verifiedTargets(ctx)), toolCalls: [] };
+        } });
+      assert.deepEqual(turn.spec.metrics, ['日产量达成率']);
+      assert.deepEqual(turn.spec.blocks, prev.blocks);
+      assert.equal(turn.specRevision, 5);
+    });
+  }
 
   it('W2b 模型不能自行恢复，只有用户改口可解除，重复提交不升版', async () => {
     const next = (text: string, prev = params.spec, revision = 4, metrics = ['完工率']) =>

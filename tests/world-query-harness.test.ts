@@ -124,7 +124,7 @@ describe('world_query 在主循环里的接线', () => {
     } finally { reg.activeSize = original; ep.close(); }
   });
 
-  for (const mode of ['canonical', 'external', 'long', 'disabled']) it(mode + ' C2 同源概览与区间分页关联，保留编号、真实名称与缺口，草稿重开可撤销，零模型', async () => {
+  for (const mode of ['canonical', 'external', 'long', 'disabled', 'bound', 'missing', 'conflict']) it(mode + ' C2 同源概览与区间分页关联，保留编号、真实名称与缺口，草稿重开可撤销，零模型', async () => {
     const { handleUserMessage } = await import('../server/exec/orchestrator.ts');
     const { decodeDescribe } = await import('../server/world/wire.ts');
     const { reduceMessageWithStreamEvent } = await import('../src/shared/chatStreamReducer.ts');
@@ -143,7 +143,10 @@ describe('world_query 在主循环里的接线', () => {
         id, label: id, capability: 'equipment', kind: 'query',
         status: mode === 'disabled' && id === intervalsId ? 'not_connected' : 'enabled',
         tool: id === overviewId ? 'read_equipment_overview' : id === intervalsId ? 'read_equipment_state_intervals' : id,
-        parameters: [{ name: 'from_minute', type: 'integer', required: true },
+        parameters: [...(['bound','missing','conflict'].includes(mode) ? [{
+          name: 'run_id', type: 'string', required: true,
+          ...(mode === 'missing' ? {} : { enum: [mode === 'conflict' && id === intervalsId ? 'other' : 'r'] }),
+        }] : []), { name: 'from_minute', type: 'integer', required: true },
           { name: 'limit', type: 'integer' }, { name: 'cursor', type: 'string' }],
       })),
     } });
@@ -153,6 +156,7 @@ describe('world_query 在主循环里的接线', () => {
       async query({ operation, arguments: args }) {
         calls.push(operation);
         const overview = operation === overviewId;
+        assert.equal(args.run_id, mode === 'bound' ? 'r' : undefined);
         assert.equal(args.from_minute, overview ? 0 : 59);
         const items = overview
           ? args.cursor ? [{ equipment_id: 'E2', equipment_name: '钻床', work_center_id: 'WC' }]
@@ -178,7 +182,8 @@ describe('world_query 在主循环里的接线', () => {
         },
         emit: (e: StreamEvent) => events.push(e),
       });
-      if (mode === 'disabled') {
+      if (mode === 'disabled' || mode === 'missing' || mode === 'conflict') {
+        if (mode !== 'disabled') assert.match(JSON.stringify(events), /run_id/);
         assert.deepEqual(calls, []);
         assert.equal(ep.bodies.length, 0);
         assert.ok(!events.some(e => e.type === 'a2ui_surface'));

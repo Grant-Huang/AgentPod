@@ -13,7 +13,30 @@ class ReadFailure extends Error {}
 const mismatch = '设备数据的运行或时间水位不一致，未合并。请在来源稳定后重试。';
 const incomplete = '设备明细不完整，无法核对当前状态。请检查来源的分页和返回字段。';
 
-export async function readEquipmentSnapshot(query: Query): Promise<Snapshot | { error: string }> {
+type RunParameter = { required?: boolean; enum?: unknown[]; from_operation?: string };
+type RunScope = { id?: string; overview: boolean; intervals: boolean };
+
+export function equipmentRunScope(args: string[], overview?: RunParameter, intervals?: RunParameter): RunScope | null {
+  const params = [overview, intervals].filter((p): p is RunParameter => !!p);
+  const scope = { overview: !!overview, intervals: !!intervals };
+  if (!params.length) return scope;
+  const candidates: unknown[] = [];
+  for (const [i, arg] of args.entries()) {
+    if (arg === '--world-run') candidates.push(args[i + 1]);
+    if (arg.startsWith('--world-run=')) candidates.push(arg.slice('--world-run='.length));
+  }
+  for (const param of params) {
+    if (param.from_operation) return null;
+    if (param.enum?.length === 1) candidates.push(param.enum[0]);
+  }
+  if (!candidates.length && !params.some(p => p.required)) return scope;
+  const id = candidates[0];
+  if (!text(id) || id.startsWith('-') || id.trim() !== id || candidates.some(v => v !== id) ||
+      params.some(p => p.enum && !p.enum.includes(id))) return null;
+  return { ...scope, id };
+}
+
+export async function readEquipmentSnapshot(query: Query, scope?: RunScope): Promise<Snapshot | { error: string }> {
   let stamp: string | undefined;
   let minute = 0;
   let source = '';
@@ -26,6 +49,7 @@ export async function readEquipmentSnapshot(query: Query): Promise<Snapshot | { 
     // Bound both the number of reads and the table size. Never publish a partial page.
     for (let page = 0; page < 20; page++) {
       const result = await query(operation, {
+        ...(scope?.id && (operation === overviewId ? scope.overview : scope.intervals) ? { run_id: scope.id } : {}),
         from_minute: from, limit: operation === overviewId ? 5 : 50, ...(cursor ? { cursor } : {}),
       }, purpose);
       if (!result.ok) throw new ReadFailure(
@@ -37,6 +61,7 @@ export async function readEquipmentSnapshot(query: Query): Promise<Snapshot | { 
           !text(data.run_id) || !integer(data.committed_minute) || !integer(data.event_cursor) ||
           data.from_minute !== from || data.to_minute !== data.committed_minute + 1 ||
           (data.time_base !== undefined && data.time_base !== 'run_virtual_minute')) throw new ReadFailure(incomplete);
+      if (scope?.id && data.run_id !== scope.id) throw new ReadFailure(mismatch);
       const ctx = object(result.time_context) ? result.time_context : undefined;
       const coverage = object(ctx?.coverage) ? ctx.coverage : undefined;
       if (result.source_changed || (ctx && (ctx.committed_minute !== data.committed_minute ||

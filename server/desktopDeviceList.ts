@@ -1,6 +1,7 @@
-import { overviewId, intervalsId, readEquipmentSnapshot } from './desktopEquipment.ts';
+import { getWorldConfigEntry } from './world/config.ts';
+import { equipmentRunScope, overviewId, intervalsId, readEquipmentSnapshot } from './desktopEquipment.ts';
 import type { GatewaySettings, SessionContextConfig, StreamEvent } from '../src/shared/types.ts';
-import { hasConfiguredWorlds, ReferenceLedger, runWorldTool, type WorldToolName } from './world/index.ts';
+import { getWorldRegistry, hasConfiguredWorlds, ReferenceLedger, runWorldTool, type WorldToolName } from './world/index.ts';
 
 type Input = {
   prompt: string;
@@ -44,12 +45,13 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
   }
   if (ids.length !== 1 || typeof ids[0] !== 'string') return finish('请在桌面中明确唯一的设备来源后重试，避免混用不同来源。');
   const world_id = ids[0];
+  const registry = getWorldRegistry();
   const refs = new ReferenceLedger();
   async function read(tool: WorldToolName, args: Record<string, unknown>, purpose: string) {
     const traceId = 'device_' + (++step);
     emit({ type: 'tool_call', step, tool, traceId, purpose });
     const start = Date.now();
-    const result = await runWorldTool(tool, { world_id, ...args }, { refs });
+    const result = registry !== getWorldRegistry() ? { ok: false, code: 'SOURCE_CHANGED' } : await runWorldTool(tool, { world_id, ...args }, { refs });
     const ok = result.ok === true;
     emit({ type: 'tool_result', step, tool, traceId, ok, durationMs: Date.now() - start,
       detail: ok ? purpose + '成功' : undefined, error: ok ? undefined : String(result.code || '读取失败') });
@@ -68,27 +70,37 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
   // world_describe may truncate a large capability card. Resolve missing IDs
   // against the same permission-filtered registry, never call a guessed tool.
   async function enabled(id: string) {
-    if (ops.some(o => o.kind === 'query' && o.id === id)) return true;
+    const known = ops.find(o => o.kind === 'query' && o.id === id);
+    if (known) return known;
     if (!card.truncated) return false;
     const detail = await read('world_describe', { operation_id: id }, '核对设备查询权限');
     if (!detail.ok) throw new Error('describe');
-    return Array.isArray(detail.operations) && detail.operations.some(o =>
+    return Array.isArray(detail.operations) && detail.operations.find(o =>
       o.id === id && o.kind === 'query' && o.status === 'enabled');
   }
   async function resolvePair() {
     for (const [overview, intervals] of [
       [overviewId, intervalsId], ['read_equipment_overview', 'read_equipment_state_intervals'],
     ]) {
-      if (await enabled(overview) && await enabled(intervals)) return { overview, intervals };
+      const first = await enabled(overview);
+      const second = first && await enabled(intervals);
+      if (second) {
+        const entry = getWorldConfigEntry(world_id);
+        const run = (op: { parameters?: Array<{ name: string; required?: boolean; enum?: unknown[] }> }) =>
+          op.parameters?.find(p => p.name === 'run_id');
+        const scope = equipmentRunScope(entry && 'args' in entry ? entry.args : [], run(first), run(second));
+        return { overview, intervals, scope };
+      }
     }
   }
   if (!query && !observe) {
     const pair = await resolvePair().catch(() => null);
     if (pair === null) return finish('无法核对设备查询权限，请检查来源后重试。');
     if (!pair) return finish('绑定来源未提供完整的设备清单或总览与状态区间查询，请核对只读权限。');
+    if (!pair.scope) return finish('无法确认唯一可信的运行标识 run_id，请管理员核对绑定与两项查询的来源契约。');
     const snapshot = await readEquipmentSnapshot((operation, args, purpose) =>
       read('world_query', { operation: operation === overviewId ? pair.overview : pair.intervals,
-        arguments_json: JSON.stringify(args) }, purpose));
+        arguments_json: JSON.stringify(args) }, purpose), pair.scope);
     if ('error' in snapshot) return finish(snapshot.error);
     return render(snapshot.rows, true, snapshot.source || world_id, '运行第 ' + snapshot.minute + ' 分钟', false, snapshot.unverified);
   }

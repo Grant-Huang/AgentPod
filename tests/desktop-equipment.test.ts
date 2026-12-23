@@ -57,3 +57,22 @@ describe('C2 同一来源设备快照', () => {
     assert.equal(result.rows[0].equipment_name, undefined);
   });
 });
+
+it('C2 uses only a single bound run, rejects conflicts and mismatched replies', async () => {
+  const { equipmentRunScope } = await import('../server/desktopEquipment.ts');
+  const required = { required: true };
+  const scope = equipmentRunScope(['mes-world', '--world-run', 'r'], required, required);
+  assert.deepEqual(scope, { id: 'r', overview: true, intervals: true });
+  assert.equal(equipmentRunScope(['--world-run=r'], required, { enum: ['other'] }), null);
+  assert.equal(equipmentRunScope(['--world-run', '--db'], required, required), null);
+  assert.equal(equipmentRunScope([], required, required), null);
+  assert.equal(equipmentRunScope(['--world-run=r'], { from_operation: 'other' }, required), null);
+  let calls = 0;
+  const result = await readEquipmentSnapshot(async (_, args) => {
+    calls++;
+    assert.equal(args.run_id, 'r');
+    return page([device], { from_minute: 0, run_id: 'other' });
+  }, scope!);
+  assert.equal(calls, 1);
+  assert.ok('error' in result);
+});
