@@ -15,6 +15,7 @@ import {
 import {
   createSampleWorkbook,
   executeReadOnlySql,
+  getWorkbookSession,
   ingestWorkbookBuffer,
 } from './excelToSql.ts';
 import {
@@ -225,7 +226,8 @@ export function registerApiRoutes(app: express.Router): void {
   // 附件是否仍可用：界面据此标红失效附件，并在发送前拦下
   app.post('/api/document/status', (req, res) => {
     const ids = Array.isArray(req.body?.docIds) ? req.body.docIds.map(String).slice(0, 200) : [];
-    res.json({ missing: missingDocumentIds(ids) });
+    const workbookId = typeof req.body?.workbookId === 'string' ? req.body.workbookId : '';
+    res.json({ missing: [...missingDocumentIds(ids), ...(workbookId && !getWorkbookSession(workbookId) ? [workbookId] : [])] });
   });
 
   // Document inspection, inline editing, and manual snippet creation for Context Editor
@@ -1219,11 +1221,12 @@ export function registerApiRoutes(app: express.Router): void {
       return;
     }
     // 附件内容丢失时必须停下：继续执行会让模型凭文件名和记忆编写内容，也不会进入通读与审核流程
-    const missingDocs = enterpriseAssets === 'none' ? [] : missingDocumentIds(docIds);
-    if (missingDocs.length) {
+    const missing = enterpriseAssets === 'none' ? []
+      : [...missingDocumentIds(docIds), ...(workbookId && !getWorkbookSession(workbookId) ? [workbookId] : [])];
+    if (missing.length) {
       res.status(409).json({
-        error: `本会话有 ${missingDocs.length} 份附件在服务端已失效（通常是服务重启过），请重新上传或移除后再发送。`,
-        missingDocIds: missingDocs,
+        error: `本会话有 ${missing.length} 份附件在服务端已失效，请重新上传或移除后再发送。`,
+        missingIds: missing,
       });
       return;
     }

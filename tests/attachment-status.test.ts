@@ -47,8 +47,8 @@ describe('附件失效核对', () => {
   it('发送时缺附件返回 409，不进入执行', async () => {
     const res = await post('/api/chat/stream', { prompt: '根据附件写讲稿，html格式', docIds: ['gone'] });
     assert.equal(res.status, 409);
-    const body = (await res.json()) as { error: string; missingDocIds: string[] };
-    assert.deepEqual(body.missingDocIds, ['gone']);
+    const body = (await res.json()) as { error: string; missingIds: string[] };
+    assert.deepEqual(body.missingIds, ['gone']);
     assert.match(body.error, /重新上传/);
   });
 
