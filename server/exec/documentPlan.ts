@@ -5,7 +5,9 @@ import { MAX_READ_BLOCKS, readBlocks } from './sourceFidelity.ts';
 export function documentOutput(prompt: string) {
   const clean = prompt
     .replace(/^附件[:：].*$/gm, '')
-    .replace(/[a-z0-9_-]+\.(md|html?|docx?|pptx?)\b/gi, ' 附件 ');
+    .replace(/[a-z0-9_-]+\.(md|html?|docx?|pptx?)\b/gi, ' 附件 ')
+    // 字数夹在交付动作和格式之间时先去掉，否则后面的“html格式”接不上前面的动作
+    .replace(/[，,][^，,。！？；\n]{0,8}?\d[\d.]*\s*(?:[-~～—到至]+\s*[\d.]+\s*)?万?\s*字[^，,。！？；\n]{0,4}(?=[，,])/g, '');
   let result: 'presentation' | 'word' | 'html' | 'markdown' | undefined;
   for (const clause of clean.split(/[。！？；\n]|[，,](?!\s*(?:格式|html|markdown|word|ppt|docx))/i)) {
     const action =

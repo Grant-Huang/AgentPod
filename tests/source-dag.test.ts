@@ -576,6 +576,9 @@ it('字数按约定上下浮动，差距大时说明原因', () => {
   assert.deepEqual(plan('8000字以内').wordRange, [0.75, 1]);
   assert.deepEqual(plan('至少8000字').wordRange, [1, 1.25]);
   assert.deepEqual(plan('8000～10000字').wordRange, [0.8, 1]);
+  // 字数写在格式前面也要认得出交付格式
+  for (const amount of ['约20000字', '2万字左右', '不超过8000字', '8000～10000字'])
+    assert.equal(writingPlan('根据附件整理一篇讲稿，' + amount + '，html格式', [long], 0)?.format, 'html', amount);
   const size = { words: 1000, chapterWords: 1000, asked: 1000 };
   const item = (words?: number) => ({ heading: '', focus: '', cards: [], words });
   assert.deepEqual(fitWords([item(900), item(900)], size).map((c) => c.words), [625, 625], '超出范围的折回上限');
