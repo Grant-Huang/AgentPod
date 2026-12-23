@@ -11,6 +11,8 @@
 
 **普通会话部署验证**　[测试要求、模拟附件与机器预期](CHAT_DEPLOYMENT_TESTS.md) · [回归检查](../tests/chat-dataset.test.ts)。真实部署待验收。
 
+**意图分类数据集**　[说明、标签定义与许可](../datasets/intent/README.md) · `datasets/intent/cases.jsonl`、`datasets/intent/score.mjs`，回归见 `tests/intent-dataset.test.ts`。仅供评测，未接入运行时路由。
+
 **长文故障恢复**　见 `server/exec/chapterWriter.ts`、`server/exec/piRunner.ts`、`server/appRoutes.ts`。大纲契约、倒推核对与字数说明见 `server/exec/outlineContract.ts`，缝合与精简的把关规则见 `server/exec/polish.ts`，取段与审核用例见 `tests/source-dag.test.ts`。大纲截断及网络故障用例见 `tests/long-delivery.test.ts`，断流计量见 `tests/chat-stream-reducer.test.ts`。
 
 **原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。

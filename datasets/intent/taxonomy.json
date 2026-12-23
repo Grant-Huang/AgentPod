@@ -1,0 +1,28 @@
+{
+  "version": 1,
+  "priority": [
+    "异常上报优先：同一句里既报故障或质量异常、又提别的要求时，主意图取上报。",
+    "写操作或交付物优先于为它服务的查询：'查一下，超了就发消息'的主意图是发消息，查询记入次要意图。",
+    "并列的写操作或交付物取先说的那个，其余记入次要意图。"
+  ],
+  "intents": [
+    {"id":"metric_query","label":"指标与统计值查询","effect":"read","definition":"要一个或几个数：数量、比率、均值、时长、OEE、不良率等","boundary":"要排名、对比、走势归 compare_rank；要库存数量归 inventory_query"},
+    {"id":"record_query","label":"单据与对象状态查询","effect":"read","definition":"查具体单据、设备、批次、人员的状态、属性、明细或清单，含追溯","boundary":"只问已记录的原因代码属于本类；要求推断原因归 root_cause"},
+    {"id":"inventory_query","label":"库存与备件查询","effect":"read","definition":"问有没有货、还剩多少、放在哪、某个库位里放着什么、够不够用","boundary":"要求领、送、买归 material_request"},
+    {"id":"compare_rank","label":"对比、排名与趋势","effect":"read","definition":"比较多个对象或时段，找最高最低、前几名，看走势变化","boundary":"问为什么变化归 root_cause；指定画图或出报表归 report_generate"},
+    {"id":"root_cause","label":"原因诊断","effect":"read","definition":"要求解释或推断异常、差异的原因","boundary":"问标准处理方法归 knowledge_lookup；只陈述故障归 fault_report"},
+    {"id":"knowledge_lookup","label":"查标准、SOP 与概念","effect":"read","definition":"问操作步骤、标准值、制度、代码含义、指标口径","boundary":"问某台设备此刻的实际状态归 record_query"},
+    {"id":"fault_report","label":"设备报修与安灯","effect":"write","definition":"陈述设备设施的故障、损坏、缺失，或直接叫维修；不带疑问也算","boundary":"产品或物料不合格归 quality_report；已有维修单要派人归 dispatch_change"},
+    {"id":"quality_report","label":"质量异常上报","effect":"write","definition":"登记不良、报废、来料不合格、客诉，或要求隔离冻结","boundary":"对已提交的处置表态同意或驳回归 approval"},
+    {"id":"dispatch_change","label":"派工与单据变更","effect":"write","definition":"新建、派发、改派、接单、报工、暂停、取消、改状态，调配人员","boundary":"改的是时间或先后顺序归 schedule_change"},
+    {"id":"schedule_change","label":"计划与日程调整","effect":"write","definition":"安排或改动生产计划、保养时间、班次、会议的时间与顺序，含约人见面","boundary":"只问改了会怎样归 simulate"},
+    {"id":"material_request","label":"叫料、领料与请购","effect":"write","definition":"要求送料、领用、退库、调拨、借工具、采购","boundary":"只问有没有归 inventory_query"},
+    {"id":"approval","label":"审批决定","effect":"write","definition":"对申请、放行、变更表示同意、驳回或暂不签","boundary":"问审批流程归 knowledge_lookup；查谁还没批归 record_query"},
+    {"id":"notify","label":"通知与催办","effect":"write","definition":"立即给人发消息、转发、回复、催促、升级、联系","boundary":"等将来条件发生才提醒归 monitor_rule；约人见面或开会归 schedule_change"},
+    {"id":"report_generate","label":"图表与文档生成","effect":"artifact","definition":"要一个可交付的图、表、报告、看板、纪要、导出文件","boundary":"只要结论不指定产物形式，按查询或分析归类"},
+    {"id":"monitor_rule","label":"监控与定时规则","effect":"write","definition":"设置、修改、取消提醒规则或定时推送：等将来某个条件发生时才触发，只触发一次也算","boundary":"只判断一次当前情况就执行的，按最终动作归类"},
+    {"id":"simulate","label":"试算与预测","effect":"read","definition":"问假设条件下或未来会怎样：产能、交期、成本、风险","boundary":"只看过去和现在归 metric_query 或 compare_rank"},
+    {"id":"out_of_scope","label":"闲聊与非业务","effect":"none","definition":"寒暄、情绪、生活和与工厂运营无关的问题","boundary":"与业务有关但说不清的归 ambiguous"},
+    {"id":"ambiguous","label":"信息不足，需追问","effect":"none","definition":"离开上文无法判断想做什么","boundary":"意图清楚只是缺单号等参数，仍归原意图，并在 missing 里写明"}
+  ]
+}
