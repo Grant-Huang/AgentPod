@@ -16,6 +16,9 @@ import { isToolIsolated, worldVerification } from './world/callBudget.ts';
 import { WorldError } from './world/errors.ts';
 import { getWorldRegistry } from './world/config.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
+import { narrateReport, recallReport, rememberReport } from './attainmentNarration.ts';
+import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
+import type { AttainmentReport } from '../src/shared/shiftAttainment.ts';
 import { runShiftAttainment } from './shiftAttainment.ts';
 
 export async function loadAnalysisFacts(documentCount = 0): Promise<AnalysisCatalogFacts> {
@@ -162,12 +165,27 @@ export function analysisRouter(): express.Router {
     try {
       if (req.body?.enterpriseAssets === 'none') throw new WorldError('ACCESS_DENIED', '本轮不使用企业资产');
       const { line, shift, local_date } = req.body ?? {};
-      res.json(await runAnalysis(req.params.id, { line, shift, local_date }));
+      const result = await runAnalysis(req.params.id, { line, shift, local_date });
+      // 班次达成报告留一份在内存里，会话叙述只凭编号取用，客户端无法改动报告内容
+      if (req.params.id === SHIFT_ATTAINMENT_ANALYSIS.id) {
+        res.json({ ...result, reportId: rememberReport(result as unknown as AttainmentReport) });
+        return;
+      }
+      res.json(result);
     } catch (error) {
       const code = error instanceof WorldError ? error.code : '';
       const status = code === 'ACCESS_DENIED' ? 403 : code === 'INVALID_ARGUMENT' ? 400 : 502;
       res.status(status).json({ error: error instanceof Error ? error.message : '分析运行失败' });
     }
+  });
+  router.post('/shift-attainment/narrate', async (req, res) => {
+    const report = recallReport(String(req.body?.reportId ?? ''));
+    if (!report) {
+      res.status(404).json({ error: '报告已过期，请重新读取后再写入会话' });
+      return;
+    }
+    const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
+    res.json(await narrateReport(report, endpoint));
   });
   return router;
 }

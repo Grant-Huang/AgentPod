@@ -49,6 +49,8 @@ export interface AttainmentReport {
   evidence: EvidenceRef[];
   /** 来源名称（含公开实例别名），由服务端按能力卡片填写 */
   source?: string | null;
+  /** 服务端留存的报告编号，“写入会话”凭它取报告，不回传报告内容 */
+  reportId?: string;
 }
 
 /** 事实取值的展示：达成率按百分比，其余原样加单位；空值写“无数据”，不写 0 */

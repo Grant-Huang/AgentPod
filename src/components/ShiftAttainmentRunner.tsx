@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import type { GatewaySettings } from '../shared/types';
 import {
   COVERAGE_LABEL,
   formatFactValue,
@@ -12,7 +13,15 @@ import {
  * 班次达成偏差：填范围 → 服务端读取 → 展示事实、线索、缺口和证据。
  * 数值全部来自服务端报告，这里不重算；空值写“无数据”，不当 0。
  */
-export function ShiftAttainmentRunner() {
+export function ShiftAttainmentRunner({
+  settings,
+  onPostToChat,
+}: {
+  /** 当前模型设置，叙述用轻量档 */
+  settings?: GatewaySettings;
+  /** 把叙述写成当前会话里的一条助手消息 */
+  onPostToChat?: (markdown: string) => void;
+}) {
   const [scope, setScope] = useState<Partial<AttainmentScope>>({});
   const [report, setReport] = useState<AttainmentReport | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,6 +80,51 @@ export function ShiftAttainmentRunner() {
       </div>
       {error && <p className="text-xs text-red-600" data-testid="attainment-error">{error}</p>}
       {report && <AttainmentReportView report={report} />}
+      {report?.reportId && onPostToChat && (
+        <PostToChat reportId={report.reportId} settings={settings} onPostToChat={onPostToChat} />
+      )}
+    </div>
+  );
+}
+
+/** 请服务端叙述并校验后写入会话；校验不过时服务端改用模板文字，这里如实提示 */
+function PostToChat({ reportId, settings, onPostToChat }: {
+  reportId: string;
+  settings?: GatewaySettings;
+  onPostToChat: (markdown: string) => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const post = async () => {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch('/api/analyses/shift-attainment/narrate', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reportId, settings }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || '写入会话失败');
+      onPostToChat(String(body.markdown));
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '写入会话失败');
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        disabled={busy}
+        onClick={post}
+        data-testid="attainment-post"
+        className="rounded-md border border-slate-300 px-3 py-1.5 text-xs text-slate-800 disabled:opacity-40"
+      >
+        {busy ? '正在整理叙述' : '写入会话'}
+      </button>
+      <span className="text-[11px] text-slate-500">模型只复述报告；引用和数字由服务端核对，不通过就按报告原样列出</span>
+      {error && <span className="text-xs text-red-600">{error}</span>}
     </div>
   );
 }

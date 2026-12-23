@@ -4953,6 +4953,19 @@ export default function App() {
           else setInput(next.text);
           closeAssetCenter();
         }}
+        onPostAnalysisToChat={(markdown) => {
+          // 服务端已核对过的分析叙述，作为助手消息进入当前会话，后续追问可以接着用
+          updateSession(activeSessionId, (s) => ({
+            ...s,
+            messages: [...s.messages, {
+              id: `analysis_${Date.now()}`,
+              role: 'assistant',
+              createdAt: new Date().toISOString(),
+              content: markdown,
+            }],
+          }));
+          closeAssetCenter();
+        }}
       />
 
       {/* Unified Settings Modal (Gateway · Keys · Tools · Cognition) */}
