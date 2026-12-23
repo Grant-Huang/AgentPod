@@ -4,7 +4,7 @@
  */
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { DEFAULT_GATEWAY_SETTINGS, type CompareExperimentSpec, type GatewaySettings, type ModelEndpointConfig } from '../src/shared/types.ts';
+import { DEFAULT_GATEWAY_SETTINGS, normalizeRoutingStrategy, type CompareExperimentSpec, type GatewaySettings, type ModelEndpointConfig } from '../src/shared/types.ts';
 import {
   buildSideInput,
   composePrompt,
@@ -21,6 +21,11 @@ import {
   toJudgeExperiment,
   validateExperiment,
 } from '../src/shared/experiment.ts';
+
+it('路由策略：三种现行值原样保留，其余（含已废弃的旧值）按 auto 处理', () => {
+  for (const v of ['auto', 'direct_plus', 'pi']) assert.equal(normalizeRoutingStrategy(v), v);
+  for (const v of [undefined, null, '', 'direct_then_pi', 'pi_only', 'direct_only']) assert.equal(normalizeRoutingStrategy(v), 'auto');
+});
 
 const ep = (modelId: string, thinking?: ModelEndpointConfig['thinking']): ModelEndpointConfig => ({
   provider: 'local',
