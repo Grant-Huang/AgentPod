@@ -133,12 +133,17 @@ export function composeReport(input: {
   missing: string[];
   window: { fromMinute: number; toMinute: number } | null;
   sameCut: boolean;
+  /** 仍有效的单产线确认（来源指纹已由 registry 比对） */
+  singleLine?: { line: string; at: string };
 }): Omit<AttainmentReport, 'analysisId' | 'version'> {
   const { scope, attainment, losses, quality, window } = input;
   const d = attainment.data;
   const ev = attainment.evidence.id;
   const sourceGaps = Array.isArray(d.gaps) ? d.gaps.filter((g): g is string => typeof g === 'string') : [];
-  const runLevel = sourceGaps.includes(LINE_ALIAS_GAP);
+  const lineAttributionMissing = sourceGaps.includes(LINE_ALIAS_GAP);
+  // 确认的产线必须就是本次查询的产线；确认 LINE-A 不能让 LINE-B 的读数变成本线
+  const confirmed = lineAttributionMissing && input.singleLine?.line === scope.line;
+  const runLevel = lineAttributionMissing && !confirmed;
   const committed = num(d.committed_minute);
   const to = num(d.to_minute);
   // G2：已提交分钟早于班次结束，差额不作最终结论（班次结束分钟是半开区间的右端）
@@ -153,7 +158,7 @@ export function composeReport(input: {
     { key: 'plan_quantity', label: '计划量', value: plan, coverage: 'line', evidence: ev },
     {
       key: 'qualified_quantity',
-      label: runLevel ? '合格量（整个运行，来源无法按产线归属）' : '合格量',
+      label: runLevel ? '合格量（整个运行，来源无法按产线归属）' : confirmed ? '合格量（按部署方确认的单产线）' : '合格量',
       value: qualified,
       coverage: runLevel ? 'run' : 'line',
       evidence: ev,
@@ -168,6 +173,7 @@ export function composeReport(input: {
     if (gap !== null) facts.push({ key: 'gap_quantity', label: shiftEnded === false ? '差额（班次未结束）' : '差额', value: gap, coverage: 'line', evidence: ev });
   }
   if (runLevel) notes.push('来源无法把工单归到产线，合格量是整个运行的数值，因此不给本线达成率和差额。');
+  if (confirmed) notes.push(`来源无法把工单归到产线；部署方于 ${input.singleLine!.at} 确认运行里只有 ${scope.line}，合格量和达成率按本线计算。待检量和设备、质量线索仍是运行级。`);
   if (plan === 0) notes.push('计划量为 0，不计算达成率。');
   if (shiftEnded === false) notes.push('班次尚未结束，数值截至已提交分钟，不是本班最终结果。');
   if (attainment.evidence.truncated) notes.push('订单明细没有全部读到，只覆盖部分。');
@@ -219,6 +225,8 @@ export function composeReport(input: {
 
   return {
     scope,
+    lineAttributionMissing,
+    singleLine: input.singleLine ? { ...input.singleLine, applied: confirmed } : null,
     shiftEnded,
     window,
     facts,
@@ -243,6 +251,7 @@ export async function runShiftAttainment(params: {
   if (!op) throw new WorldError('ACCESS_DENIED', '来源没有声明班次达成查询');
   const lossesOp = operationFor(card, LOSSES_CONTRACT);
   const qualityOp = operationFor(card, QUALITY_CONTRACT);
+  const singleLine = await registry.singleLine(worldId);
   const missing: string[] = [];
   if (!lossesOp) missing.push('未接入设备损失读取');
   if (!qualityOp) missing.push('未接入质量良率读取');
@@ -272,8 +281,8 @@ export async function runShiftAttainment(params: {
     const quality = await optional(qualityOp, QUALITY_CONTRACT, '质量良率');
     const cuts = [attainment, losses, quality].filter((r): r is Read => r !== null).map((r) => r.evidence.committedMinute);
     const sameCut = cuts.every((c) => c === cuts[0]);
-    last = composeReport({ scope, attainment, losses, quality, missing: extra, window, sameCut });
+    last = composeReport({ scope, attainment, losses, quality, missing: extra, window, sameCut, singleLine });
     if (sameCut) break;
   }
-  return { analysisId: params.analysisId, version: params.version, ...last! };
+  return { analysisId: params.analysisId, version: params.version, worldId, ...last! };
 }

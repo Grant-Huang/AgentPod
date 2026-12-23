@@ -80,6 +80,26 @@ describe('班次达成：门禁与结论分类', () => {
     assert.ok(r.notes.some((n) => /整个运行/.test(n)));
   });
 
+  it('单产线确认：确认的产线与查询一致才按本线计算；待检量仍是运行级', () => {
+    const at = '2026-12-23T00:00:00.000Z';
+    const ok = report(attainmentData({ gaps: ['work_order_line_alias'] }), { singleLine: { line: 'LINE-A', at } });
+    assert.equal(fact(ok, 'qualified_quantity')?.coverage, 'line');
+    assert.match(fact(ok, 'qualified_quantity')?.label ?? '', /部署方确认/);
+    assert.equal(fact(ok, 'attainment_rate')?.value, 0.8);
+    assert.equal(fact(ok, 'pending_inspection_quantity')?.coverage, 'run');
+    assert.deepEqual(ok.singleLine, { line: 'LINE-A', at, applied: true });
+    assert.ok(ok.notes.some((n) => n.includes(at)));
+
+    const other = report(attainmentData({ gaps: ['work_order_line_alias'] }), { singleLine: { line: 'LINE-B', at } });
+    assert.equal(fact(other, 'attainment_rate'), undefined);
+    assert.equal(other.singleLine?.applied, false);
+
+    // 来源本身能按产线归属时，确认与否不影响结果
+    const clean = report(attainmentData(), { singleLine: { line: 'LINE-A', at } });
+    assert.equal(clean.lineAttributionMissing, false);
+    assert.equal(clean.singleLine?.applied, false);
+  });
+
   it('A5 班次进行中：差额标“班次未结束”，并说明不是最终结果', () => {
     const r = report(attainmentData({ committed_minute: 100 }));
     assert.equal(r.shiftEnded, false);
@@ -135,6 +155,7 @@ describe('班次达成：假世界集成', () => {
     resetWorldRegistryForTests();
     resetCallBudgetForTests();
     fs.rmSync(path.join(dir, '.agentpod_worlds.json'), { force: true });
+    fs.rmSync(path.join(dir, '.agentpod_world_policy.json'), { force: true });
   });
   after(() => {
     process.chdir(origCwd);
@@ -218,6 +239,35 @@ describe('班次达成：假世界集成', () => {
     await assert.rejects(runAnalysis('shift-attainment', { line: 'LINE-A', shift: 'SHIFT-0' }), /缺少开班日期/);
     assert.equal(queries, 0);
     await assert.rejects(runAnalysis('shift-attainment', { ...SCOPE, line: 'LINE-B' }), /限定范围/);
+  });
+
+  it('单产线确认落盘并绑定来源：确认后按本线算，换实例后失效，撤销后恢复', async () => {
+    const aliased = { ATTAINMENT_JSON: JSON.stringify(attainmentData({ orders, gaps: ['work_order_line_alias'] })) };
+    writeWorld(aliased);
+    await ready();
+    let r = await runAnalysis('shift-attainment', SCOPE) as unknown as ReturnType<typeof report>;
+    assert.equal(fact(r, 'attainment_rate'), undefined);
+    assert.equal(r.lineAttributionMissing, true);
+
+    await getWorldRegistry().setSingleLine('mes', 'LINE-A');
+    r = await runAnalysis('shift-attainment', SCOPE) as unknown as ReturnType<typeof report>;
+    assert.equal(r.singleLine?.applied, true);
+    assert.equal(fact(r, 'attainment_rate')?.value, 0.8);
+    const saved = JSON.parse(fs.readFileSync(path.join(dir, '.agentpod_world_policy.json'), 'utf8'));
+    assert.equal(saved.singleLine.mes.line, 'LINE-A');
+    assert.equal(saved.singleLine.mes.fingerprint.instance, 'plant-a');
+
+    // 换到另一个实例：同一个世界编号，来源指纹变了，确认不再生效
+    await getWorldRegistry().close().catch(() => {});
+    resetWorldRegistryForTests();
+    writeWorld({ ...aliased, INSTANCE: 'plant-b' });
+    await ready();
+    r = await runAnalysis('shift-attainment', SCOPE) as unknown as ReturnType<typeof report>;
+    assert.equal(r.singleLine, null);
+    assert.equal(fact(r, 'attainment_rate'), undefined);
+
+    await getWorldRegistry().setSingleLine('mes', null);
+    assert.equal(JSON.parse(fs.readFileSync(path.join(dir, '.agentpod_world_policy.json'), 'utf8')).singleLine.mes, undefined);
   });
 });
 

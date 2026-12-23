@@ -49,6 +49,12 @@ export interface AttainmentReport {
   evidence: EvidenceRef[];
   /** 来源名称（含公开实例别名），由服务端按能力卡片填写 */
   source?: string | null;
+  /** 来源世界编号，单产线确认要用 */
+  worldId?: string;
+  /** 部署方的单产线确认；applied 表示这次确实据此把合格量当作本线 */
+  singleLine?: { line: string; at: string; applied: boolean } | null;
+  /** 来源无法把工单归到产线（回包缺口含 work_order_line_alias） */
+  lineAttributionMissing?: boolean;
   /** 服务端留存的报告编号，“写入会话”凭它取报告，不回传报告内容 */
   reportId?: string;
 }

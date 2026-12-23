@@ -9,6 +9,9 @@
  *  - baseline：上一次确认过的来源（系统 / 实例 / 版本 / 映射版本 / 卡片 revision）。
  *    来源与基线不一致时，registry 会报"来源变了"，直到用户确认（acknowledge）。
  *
+ *  - singleLine：部署方确认“这个来源的运行里只有一条产线”（见 docs/SHIFT_ATTAINMENT_SCENARIO.md §7）。
+ *    它不放开任何操作，只影响班次达成如何解读合格量；记录绑定确认时的来源指纹，换源即失效。
+ *
  * 写操作不在这里开：v1.1 里 kind=write 的操作在批准流程做出来之前一律不可调用，与本文件无关。
  */
 import fs from 'fs';
@@ -38,6 +41,13 @@ export interface DisconnectRecord {
   at: string;
 }
 
+/** 单产线确认：确认时的产线名、来源指纹和时间 */
+export interface SingleLineRecord {
+  line: string;
+  fingerprint: SourceFingerprint;
+  at: string;
+}
+
 /** Registry 只依赖这个只读视图，便于测试时换成内存实现。 */
 export interface WorldPolicyView {
   /** 被关掉的操作 ID */
@@ -54,6 +64,10 @@ export interface WorldPolicyView {
   disconnected(worldId: string): DisconnectRecord | undefined;
   /** 一次更新多个世界的连接状态（record = 断开，null = 重新连接）。只落盘一次，切换权威来源时不会留下半个状态。 */
   setConnections(patch: Record<string, DisconnectRecord | null>): void;
+  /** 单产线确认记录；没有返回 undefined（是否仍有效由 registry 比对来源指纹） */
+  singleLine(worldId: string): SingleLineRecord | undefined;
+  /** 记下或撤销单产线确认（null = 撤销） */
+  setSingleLine(worldId: string, record: SingleLineRecord | null): void;
 }
 
 interface PolicyFile {
@@ -62,6 +76,7 @@ interface PolicyFile {
   baseline: Record<string, SourceFingerprint>;
   /** 旧文件没有这个字段：读取时补成空，不需要迁移 */
   disconnected: Record<string, DisconnectRecord>;
+  singleLine: Record<string, SingleLineRecord>;
 }
 
 const isFp = (v: any): v is SourceFingerprint =>
@@ -69,7 +84,7 @@ const isFp = (v: any): v is SourceFingerprint =>
 
 /** 文件持久化的策略。文件损坏时不崩溃：按"没有任何收窄"处理会拓宽权限吗？不会——没有收窄就是世界原样，所以安全。 */
 export class FileWorldPolicy implements WorldPolicyView {
-  private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {}, disconnected: {} };
+  private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {}, disconnected: {}, singleLine: {} };
   private readonly file: string | null;
   private staged = false;
 
@@ -95,6 +110,12 @@ export class FileWorldPolicy implements WorldPolicyView {
         for (const [w, rec] of Object.entries(raw.disconnected ?? {})) {
           const r = rec as Record<string, unknown> | null;
           if (r && typeof r.at === 'string') this.data.disconnected[w] = { at: r.at, ...(typeof r.domain === 'string' ? { domain: r.domain } : {}) };
+        }
+        for (const [w, rec] of Object.entries(raw.singleLine ?? {})) {
+          const r = rec as Record<string, unknown> | null;
+          if (r && typeof r.line === 'string' && typeof r.at === 'string' && isFp(r.fingerprint)) {
+            this.data.singleLine[w] = { line: r.line, at: r.at, fingerprint: r.fingerprint };
+          }
         }
       } catch (e) {
         if (staged) throw new Error('策略文件读取失败');
@@ -136,6 +157,24 @@ export class FileWorldPolicy implements WorldPolicyView {
         if (old) this.data.disconnected[id] = old;
         else delete this.data.disconnected[id];
       }
+      throw e;
+    }
+  }
+
+  singleLine(worldId: string): SingleLineRecord | undefined {
+    return this.data.singleLine[worldId];
+  }
+
+  setSingleLine(worldId: string, record: SingleLineRecord | null): void {
+    const before = this.data.singleLine[worldId];
+    if (record) this.data.singleLine[worldId] = record;
+    else delete this.data.singleLine[worldId];
+    try {
+      this.save();
+    } catch (e) {
+      // 落盘失败：撤回内存改动，避免界面显示已确认而文件里没有
+      if (before) this.data.singleLine[worldId] = before;
+      else delete this.data.singleLine[worldId];
       throw e;
     }
   }

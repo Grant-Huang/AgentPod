@@ -358,6 +358,33 @@ export class WorldRegistry {
     return { caps, operations: operationsOf(caps).filter((o) => !off?.has(o.id)) };
   }
 
+  /**
+   * 单产线确认（docs/SHIFT_ATTAINMENT_SCENARIO.md §7）：绑定当前卡片的来源指纹，
+   * 来源系统、实例、版本、映射版本或卡片 revision 任何一项变了，确认就不再生效。
+   */
+  async setSingleLine(worldId: string, line: string | null): Promise<void> {
+    if (!this.policy) throw new WorldError('UNSUPPORTED_CAPABILITY', '未配置策略存储');
+    const caps = await this.capabilities(worldId);
+    if (line === null) return this.policy.setSingleLine(worldId, null);
+    if (!caps.card) throw new WorldError('UNSUPPORTED_CAPABILITY', '来源没有能力卡片，无法绑定确认');
+    this.policy.setSingleLine(worldId, {
+      line,
+      fingerprint: fingerprintOf(caps.card.source, caps.card.cardRevision),
+      at: new Date().toISOString(),
+    });
+  }
+
+  /** 仍然有效的单产线确认；没有确认或来源已变时返回 undefined */
+  async singleLine(worldId: string): Promise<{ line: string; at: string } | undefined> {
+    const record = this.policy?.singleLine(worldId);
+    if (!record) return undefined;
+    const card = (await this.capabilities(worldId)).card;
+    if (!card) return undefined;
+    const now = fingerprintOf(card.source, card.cardRevision);
+    const same = (Object.keys(now) as (keyof SourceFingerprint)[]).every((key) => now[key] === record.fingerprint[key]);
+    return same ? { line: record.line, at: record.at } : undefined;
+  }
+
   /** 世界的能力卡片：v1.1 详细卡片，没有时返回 undefined（调用方用 deriveBasicOperations 兜底）。 */
   async card(worldId: string): Promise<WorldCard | undefined> {
     return (await this.capabilities(worldId)).card;

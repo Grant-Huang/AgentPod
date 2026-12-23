@@ -29,6 +29,10 @@ export function ShiftAttainmentRunner({
 
   const run = async () => {
     if (!scopeComplete(scope) || running) return;
+    await runWith(scope);
+  };
+
+  const runWith = async (scope: AttainmentScope) => {
     setRunning(true);
     setError(null);
     setReport(null);
@@ -80,9 +84,64 @@ export function ShiftAttainmentRunner({
       </div>
       {error && <p className="text-xs text-red-600" data-testid="attainment-error">{error}</p>}
       {report && <AttainmentReportView report={report} />}
+      {report && <SingleLineControl report={report} onChanged={() => runWith(report.scope)} />}
       {report?.reportId && onPostToChat && (
         <PostToChat reportId={report.reportId} settings={settings} onPostToChat={onPostToChat} />
       )}
+    </div>
+  );
+}
+
+/**
+ * 单产线确认：来源无法把工单归到产线时，部署方可声明“这个来源的运行里只有这条产线”。
+ * 确认绑定当前来源，换源即失效；部署锁定时服务端拒绝修改。改完重新读取，数值仍以服务端为准。
+ */
+function SingleLineControl({ report, onChanged }: { report: AttainmentReport; onChanged: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  if (!report.worldId || !report.lineAttributionMissing) return null;
+  const applied = report.singleLine?.applied === true;
+  const save = async (line: string | null) => {
+    setBusy(true);
+    setError(null);
+    try {
+      const response = await fetch(`/api/world/${encodeURIComponent(report.worldId!)}/single-line`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ line }),
+      });
+      const body = await response.json();
+      if (!response.ok) throw new Error(body.error || '保存失败');
+      onChanged();
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : '保存失败');
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="space-y-1 rounded-md border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900" data-testid="single-line-control">
+      {applied ? (
+        <p>
+          已按部署方确认计算：这个来源的运行里只有 {report.singleLine!.line}（{report.singleLine!.at}）。
+        </p>
+      ) : (
+        <p>
+          来源无法把工单归到产线，合格量是整个运行的数值。如果这个来源的运行里只有 {report.scope.line} 一条产线，
+          可以确认后按本线计算达成率。确认绑定当前来源，换源后失效。
+          {report.singleLine && ` 当前确认的是 ${report.singleLine.line}，与本次产线不同，没有采用。`}
+        </p>
+      )}
+      <button
+        type="button"
+        disabled={busy}
+        onClick={() => save(applied ? null : report.scope.line)}
+        data-testid={applied ? 'single-line-revoke' : 'single-line-confirm'}
+        className="rounded-md border border-amber-300 bg-white px-3 py-1 text-xs disabled:opacity-40"
+      >
+        {applied ? '撤销确认' : `确认运行里只有 ${report.scope.line}`}
+      </button>
+      {error && <p className="text-red-600" data-testid="single-line-error">{error}</p>}
     </div>
   );
 }
