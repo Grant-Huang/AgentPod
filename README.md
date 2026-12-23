@@ -66,7 +66,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，可校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
 
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
-- 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：支持从模型、思考强度、技能指令、DAG、系统提示词、完整组合或会议视角中选择对比维度，为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
+- 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：支持从模型、思考强度、技能指令、DAG、系统提示词、写作请求顺序、完整组合或会议视角中选择对比维度，为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
 - Thinking 策略直接复用系统规范，输出区通过 `ExperimentCard.tsx`（内置复用统一 `A2UIRichMessageBody` 内联图表/看板渲染器，与主对话及桌面浮窗保持一致）支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本，并可通过 `AdoptedBanner.tsx` 记录采纳结果。
 - **断流续传**：某一侧与服务端的连接中断时，任务仍在服务端执行，页面改订阅任务事件补齐结果（`src/shared/compareRecovery.ts`，细节见[终止与并行](docs/DIRECT_FIRST_ARCHITECTURE.md#终止与并行前端--服务端)）。
 - **评测模型分析**（`server/judge.ts`、`src/components/compare/ExperimentCard.tsx`、`src/components/JudgeReportView.tsx`）：[设计与实施计划](docs/AB_EVALUATION.md)。默认并行推荐，双方完成后确认再评分；支持模板、暂缓、调整权重和换位复评。模板存放在浏览器 agentpod-evaluation-templates-v1，草稿和历史报告随实验保存。

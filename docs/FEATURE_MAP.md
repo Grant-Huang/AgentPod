@@ -15,6 +15,8 @@
 
 **原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
 
+**写作请求顺序对照**　`server/exec/chapterWriter.ts` 与 `src/shared/experiment.ts`（变量 `prompt_order`），测试见 `tests/source-dag.test.ts`、`tests/compare-experiment.test.ts`，只用假模型服务验证过。
+
 **讲述主线与换主线**　`server/exec/storyline.ts`（推断结果、换主线请求接回原提问、分析复用）。**模型上下文窗口**　`server/modelContext.ts`，设置项在 `src/components/UnifiedSettingsModal.tsx`。两者测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
 
 **执行记录运行摘要**　标题行右侧显示总 Token（输入/输出/缓存命中，单位 k）与总耗时，进行中动态更新。总耗时 = Direct 分派用时 + 任务各次运行之和，不含排队与等待审批；由服务端随 `done` / 终态 `task_update` 的 `durationMs` 给出，出错或手动停止时按本机计时。每个模型步骤显示“(执行器, 模型, 思考深度, 上下文窗口, 输入/输出/缓存命中) · 消耗 · 耗时”；括号仅供开发测试，用 `src/shared/stepRuntime.ts` 的 `SHOW_STEP_RUNTIME` 关闭。上下文是模型窗口大小（设置值或探测值，Pi 取其实际配置），读不到写“未知”；输入含缓存命中，服务商没返回缓存计数写“—”。展示在 `src/components/ExecutionTraceAccordion.tsx`，测试见 `tests/step-runtime.test.ts`。

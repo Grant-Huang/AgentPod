@@ -52,7 +52,7 @@ it('节点配置决定每一步用哪个模型和思考强度', () => {
 
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
 async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '') {
-  const calls: { model: string; text: string }[] = [];
+  const calls: { model: string; text: string; system: string }[] = [];
   const server = createServer(async (req, res) => {
     // 窗口探测请求：这个假服务不提供窗口信息
     if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
@@ -60,7 +60,7 @@ async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExt
     for await (const c of req) raw += c;
     const body = JSON.parse(raw);
     const text = body.messages.at(-1).content as string;
-    calls.push({ model: body.model, text });
+    calls.push({ model: body.model, text, system: String(body.messages[0].content) });
     const reply =
       text.includes('"alternatives"') ? '{"audience":"研发团队","purpose":"建立共识","thesis":"评审要靠独立证据","thread":"评审案例","alternatives":[{"label":"面向业务","thesis":"先讲落地步骤"}]}'
       : text.includes('通读以上全文') ? '{"gist":"评审需要独立证据"}'
@@ -380,4 +380,35 @@ it('审核意见夹着未转义引号也能用；衔接修改保留前一轮的�
   assert.deepEqual(draft.outline.map((c: { heading: string }) => c.heading), ['问题', '办法']);
   assert.equal(draft.sections[0].takeaway, conclusion);
   assert.doesNotMatch(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), /审核未完成/);
+});
+
+it('请求顺序对照：内容相同只换位置，两侧带不同运行标记', async (t) => {
+  const run = async (order?: 'task_first' | 'shared_first') => {
+    const { calls, endpoint } = await fakeModel(t);
+    const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint('strong'), writingPromptOrder: order };
+    const match = matchSourceWriting({ prompt, docs: [long], tables: 0 })!;
+    await writeChapters({
+      plan: match.plan, prompt, docs: [long], settings, stages: stagesFromDag(match.dag, settings, endpoint('light')),
+      context: '', emit: () => {}, record: () => {}, remaining: () => 1_000_000,
+    });
+    return calls;
+  };
+  const plain = await run();
+  const old = await run('task_first');
+  const shared = await run('shared_first');
+  assert.doesNotMatch(plain[0].system, /运行标记/);
+  assert.match(old[0].system, /^运行标记/);
+  assert.notEqual(old[0].system, shared[0].system);
+  assert.equal(new Set(shared.map((c) => c.system)).size, 1, '同一次运行内标记不变，否则自己也命中不了');
+  const writes = (list: typeof plain) => list.filter((c) => c.text.includes('直接写 Markdown'));
+  const sorted = (s: string) => s.split('\n').filter(Boolean).sort().join('\n');
+  assert.equal(sorted(writes(shared)[0].text), sorted(writes(old)[0].text));
+  assert.ok(writes(old)[0].text.indexOf('只写第') < writes(old)[0].text.indexOf('原文段落'));
+  assert.ok(writes(shared)[0].text.indexOf('只写第') > writes(shared)[0].text.indexOf('原文段落'));
+  // 返工第 1 章：到本章原文为止与首次撰写完全相同，可以整段复用
+  const rework = writes(shared).find((c) => c.text.includes('当前稿件'))!;
+  const head = writes(shared)[0].text.split('\n只写第')[0].trimEnd();
+  assert.ok(rework.text.startsWith(head));
+  const review = shared.find((c) => c.text.includes('对照原文检查这一章'))!.text;
+  assert.ok(review.indexOf('原文段落') < review.indexOf('章节正文') && review.indexOf('章节正文') < review.indexOf('返回单个 JSON'));
 });

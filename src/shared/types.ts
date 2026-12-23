@@ -129,7 +129,15 @@ export interface GatewaySettings {
    */
   disableSkillInstructions?: boolean;
   disableDag?: boolean;
+  /**
+   * 分章写作与逐章审核的请求顺序（对照开关，缺省 task_first）：
+   * - task_first：任务说明在前，原文在后；
+   * - shared_first：各章共用的主线与目录在前，任务与格式放最后，便于服务端复用前缀缓存。
+   */
+  writingPromptOrder?: WritingPromptOrder;
 }
+
+export type WritingPromptOrder = 'task_first' | 'shared_first';
 
 export interface TokenUsage {
   newInputTokens?: number;
@@ -1154,10 +1162,11 @@ export interface ChatMessage {
  *  - dag：两侧各自选"走 / 不走 DAG"；
  *  - routing：整体路由策略（三阶段自动 / Direct→Pi / 只用 Pi / 仅直答），可选单独覆盖本侧模型（不锁死，不同时提示）；
  *  - prompt：共享主体 + 两侧各自的追加内容（评审时再选按优劣还是按视角评）；
+ *  - prompt_order：长文分章写作与逐章审核里，共用材料和任务说明谁在前（比缓存命中）；
  *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素。
  *  视角差异属于 prompt 变量，评审口径（按优劣还是按视角）在评审时选。
  */
-export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'whole';
+export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'whole';
 
 /** 变量的展示名（界面、实验摘要、评审说明共用，保证各处叫法一致）；Record 保证新增变量时编译期提醒补全 */
 export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
@@ -1167,6 +1176,7 @@ export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
   dag: 'DAG',
   routing: '路由策略',
   prompt: '提示词',
+  prompt_order: '写作请求顺序',
   whole: '整体配置',
 };
 
@@ -1184,6 +1194,7 @@ export type CompareVariantValue =
       escalation?: ModelEndpointConfig;
     }
   | { variable: 'prompt'; addition: string }
+  | { variable: 'prompt_order'; order: WritingPromptOrder }
   | { variable: 'whole'; settings: GatewaySettings; addition: string };
 
 /**
