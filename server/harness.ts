@@ -891,6 +891,44 @@ export function selectToolsForWorkflow(
   return Array.from(toolSet).filter((t) => globallyEnabled.has(t));
 }
 
+/** 模型偶尔把键名写成 "title : " 或 "xKey:"：去掉末尾的冒号和空格，否则标题、横轴会丢。已有正确键名时不覆盖 */
+function cleanComponentKeys(raw: Record<string, unknown>): Record<string, unknown> {
+  const item: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const name = key.replace(/[\s:：]+$/, '');
+    if (name && (name === key || !(name in raw))) item[name] = value;
+  }
+  return item;
+}
+
+/** 模型没给标题时图表用的默认标题 */
+const DEFAULT_CHART_TITLE = '数据分布与趋势图';
+
+/** 去掉重复的图：图型、横轴、系列和数值（取 4 位有效数字，容忍模型抄数时取整）都相同，且至少一张没有自己的标题时，只留有标题（或先出现）的那张 */
+function dropDuplicateCharts(components: A2UIComponent[]): A2UIComponent[] {
+  const kept: A2UIComponent[] = [];
+  const seen = new Map<string, number>();
+  for (const c of components) {
+    if (c.kind !== 'chart') {
+      kept.push(c);
+      continue;
+    }
+    const cell = (v: unknown) => (typeof v === 'number' ? v.toPrecision(4) : v);
+    const keys = [c.xKey, ...c.series.map((s) => s.dataKey)];
+    const key = JSON.stringify([c.chartType, keys, c.data.map((d) => keys.map((k) => cell(d[k])))]);
+    const at = seen.get(key);
+    const earlier = at === undefined ? undefined : kept[at];
+    if (at !== undefined && c.title === DEFAULT_CHART_TITLE) continue;
+    if (at !== undefined && earlier?.title === DEFAULT_CHART_TITLE) {
+      kept[at] = c;
+      continue;
+    }
+    if (at === undefined) seen.set(key, kept.length);
+    kept.push(c);
+  }
+  return kept;
+}
+
 export function normalizeA2UIComponents(
   rawComponents: unknown[],
   lastSqlRows: Record<string, string | number | null>[],
@@ -920,7 +958,7 @@ export function normalizeA2UIComponents(
 
   rawComponents.forEach((raw, idx) => {
     if (!raw || typeof raw !== 'object') return;
-    const item = raw as Record<string, unknown>;
+    const item = cleanComponentKeys(raw as Record<string, unknown>);
     const id = typeof item.id === 'string' && item.id ? item.id : `comp_${idx + 1}`;
     const kind = String(item.kind || '');
 
@@ -1106,7 +1144,7 @@ export function normalizeA2UIComponents(
       valid.push({
         id,
         kind: 'chart',
-        title: typeof item.title === 'string' && item.title ? item.title : '数据分布与趋势图',
+        title: typeof item.title === 'string' && item.title ? item.title : DEFAULT_CHART_TITLE,
         subtitle: typeof item.subtitle === 'string' ? item.subtitle : undefined,
         chartType,
         ...(resolved.preset ? { preset: resolved.preset } : {}),
@@ -1227,7 +1265,7 @@ export function normalizeA2UIComponents(
     scenarioCtx?.rejections?.push(LONE_FIGURE_REASON);
     return [];
   }
-  return valid;
+  return dropDuplicateCharts(valid);
 }
 
 /** 正文里已经有图或表的代码块：此时不再自动补查询结果的图表和明细 */
