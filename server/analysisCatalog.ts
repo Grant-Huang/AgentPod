@@ -5,6 +5,7 @@
 import express from 'express';
 import {
   buildAnalysisCatalog,
+  SHIFT_ATTAINMENT_ANALYSIS,
   type AnalysisCatalogFacts,
   type AnalysisCatalogItem,
 } from '../src/shared/analysisCatalog.ts';
@@ -15,6 +16,10 @@ import { isToolIsolated, worldVerification } from './world/callBudget.ts';
 import { WorldError } from './world/errors.ts';
 import { getWorldRegistry } from './world/config.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
+import { narrateReport, recallReport, rememberReport } from './attainmentNarration.ts';
+import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
+import type { AttainmentReport } from '../src/shared/shiftAttainment.ts';
+import { runShiftAttainment } from './shiftAttainment.ts';
 
 export async function loadAnalysisFacts(documentCount = 0): Promise<AnalysisCatalogFacts> {
   const registry = getWorldRegistry();
@@ -77,6 +82,21 @@ export async function runAnalysis(id: string, scope: { line?: string; shift?: st
   const operation = card?.operations.find((op) => op.id === item.operationId && op.produces === item.entry.produces);
   if (!operation || getWorldRegistry() !== registry || worldVerification(item.worldId, registry.verificationKey(item.worldId)) !== 'passed') {
     throw new WorldError('ACCESS_DENIED', '来源已变更，请重新验证');
+  }
+  if (item.id === SHIFT_ATTAINMENT_ANALYSIS.id) {
+    // 三项都必填：来源按产线、班次、开班日期定位登记的班次计划，缺一项就问用户，不猜
+    const fields = { line: '产线', shift: '班次', local_date: '开班日期' } as const;
+    for (const [name, label] of Object.entries(fields)) {
+      const value = scope[name as keyof typeof fields];
+      if (typeof value !== 'string' || !value.trim()) throw new WorldError('INVALID_ARGUMENT', `缺少${label}，请先确认`);
+    }
+    return { ...await runShiftAttainment({
+      registry,
+      worldId: item.worldId,
+      scope: { line: scope.line!.trim(), shift: scope.shift!.trim(), local_date: scope.local_date!.trim() },
+      analysisId: item.id,
+      version: item.version,
+    }), source: card?.source.instance ? `${card.source.label}（${card.source.instance}）` : card?.source.label ?? null };
   }
   const calendar = lookupCalendarForWorld(item.worldId);
   const required = new Set((operation.parameters ?? []).filter((parameter) => parameter.required).map((parameter) => parameter.name));
@@ -145,12 +165,27 @@ export function analysisRouter(): express.Router {
     try {
       if (req.body?.enterpriseAssets === 'none') throw new WorldError('ACCESS_DENIED', '本轮不使用企业资产');
       const { line, shift, local_date } = req.body ?? {};
-      res.json(await runAnalysis(req.params.id, { line, shift, local_date }));
+      const result = await runAnalysis(req.params.id, { line, shift, local_date });
+      // 班次达成报告留一份在内存里，会话叙述只凭编号取用，客户端无法改动报告内容
+      if (req.params.id === SHIFT_ATTAINMENT_ANALYSIS.id) {
+        res.json({ ...result, reportId: rememberReport(result as unknown as AttainmentReport) });
+        return;
+      }
+      res.json(result);
     } catch (error) {
       const code = error instanceof WorldError ? error.code : '';
       const status = code === 'ACCESS_DENIED' ? 403 : code === 'INVALID_ARGUMENT' ? 400 : 502;
       res.status(status).json({ error: error instanceof Error ? error.message : '分析运行失败' });
     }
+  });
+  router.post('/shift-attainment/narrate', async (req, res) => {
+    const report = recallReport(String(req.body?.reportId ?? ''));
+    if (!report) {
+      res.status(404).json({ error: '报告已过期，请重新读取后再写入会话' });
+      return;
+    }
+    const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
+    res.json(await narrateReport(report, endpoint));
   });
   return router;
 }

@@ -135,6 +135,8 @@ interface UnifiedSettingsModalProps {
   /** 资产中心首次打开的页面。旧链接仍按 initialTab 进入技能、工作流或接入管理。 */
   initialAssetSection?: 'analyses' | 'manage';
   onStartAnalysis?: (draft: string) => void;
+  /** 分析结论写成当前会话里的一条助手消息 */
+  onPostAnalysisToChat?: (markdown: string) => void;
   /** page 为可返回的全页中心；modal 为设置弹窗 */
   presentation?: 'modal' | 'page';
   settings: GatewaySettings;
@@ -656,6 +658,7 @@ export function UnifiedSettingsModal({
   surface = 'settings',
   initialAssetSection = 'analyses',
   onStartAnalysis,
+  onPostAnalysisToChat,
   presentation = 'modal',
   settings,
   providers,
@@ -1605,7 +1608,7 @@ export function UnifiedSettingsModal({
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
           {surface === 'assets' && showAnalyses && onStartAnalysis && (
-            <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} />
+            <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} onPostToChat={onPostAnalysisToChat} settings={settings} />
           )}
           {surface === 'assets' && showKnowledge && <KnowledgePanel />}
           <div className={surface === 'assets' && (showAnalyses || showKnowledge) ? 'hidden' : 'contents'}>

@@ -5,8 +5,19 @@ import {
   type AnalysisCatalogItem,
   type AnalysisStatus,
 } from '../shared/analysisCatalog';
+import { ShiftAttainmentRunner } from './ShiftAttainmentRunner';
+import type { GatewaySettings } from '../shared/types';
 
-export function AnalysisCatalogPanel({ onStartAnalysis }: { onStartAnalysis: (draft: string) => void }) {
+export function AnalysisCatalogPanel({
+  onStartAnalysis,
+  onPostToChat,
+  settings,
+}: {
+  onStartAnalysis: (draft: string) => void;
+  /** 班次达成的叙述写入当前会话 */
+  onPostToChat?: (markdown: string) => void;
+  settings?: GatewaySettings;
+}) {
   const [items, setItems] = useState<AnalysisCatalogItem[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [text, setText] = useState('');
@@ -48,7 +59,11 @@ export function AnalysisCatalogPanel({ onStartAnalysis }: { onStartAnalysis: (dr
         </div>
         <span className="shrink-0 text-[11px] font-medium text-slate-600">{analysisStatusLabel(item.status as AnalysisStatus)}</span>
       </div>
-      {(item.status === 'available' || item.status === 'partial') && (
+      {/* 班次达成由服务端直接读取并给出结构化结论，不经过会话草稿 */}
+      {item.id === 'shift-attainment' && item.status === 'available' && (
+        <ShiftAttainmentRunner settings={settings} onPostToChat={onPostToChat} />
+      )}
+      {item.id !== 'shift-attainment' && (item.status === 'available' || item.status === 'partial') && (
         <button
           type="button"
           className="mt-3 rounded-md bg-slate-900 px-3 py-1.5 text-xs font-medium text-white"

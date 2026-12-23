@@ -87,6 +87,37 @@ const queryOps = (domain) => [
         status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
       }]
     : []),
+  // ATTAINMENT=on（需要 CARD=on QUERY=on）：班次达成及同窗设备损失、质量良率三项读取（docs/SHIFT_ATTAINMENT_SCENARIO.md）。
+  // 数据取自 ATTAINMENT_JSON / LOSSES_JSON / QUALITY_JSON；LOSSES=off、QUALITY=off 可分别去掉补充读取
+  ...(process.env.ATTAINMENT === 'on'
+    ? [
+        {
+          id: `${domain}.production.attainment`, label: '读班次达成', capability: 'production', kind: 'query',
+          tool: 'read_shift_attainment', produces: 'shift_attainment@1',
+          parameters: [
+            ...['line', 'shift', 'local_date'].map((name) => ({ name, type: 'string', required: true })),
+            { name: 'limit', type: 'integer', min_value: 1, max_value: 50 },
+            { name: 'offset', type: 'integer', min_value: 0, max_value: 10000 },
+          ],
+          fields: [{ name: 'plan_quantity', type: 'number', meaning: '计划量' }],
+          status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+        },
+        ...(process.env.LOSSES === 'off' ? [] : [{
+          id: `${domain}.equipment.losses`, label: '读设备损失', capability: 'equipment', kind: 'query',
+          tool: 'read_equipment_losses', produces: 'equipment_losses@1',
+          parameters: ['from_minute', 'to_minute'].map((name) => ({ name, type: 'integer', min_value: 0, max_value: 1000000 })),
+          fields: [{ name: 'items', type: 'array', meaning: '设备' }],
+          status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+        }]),
+        ...(process.env.QUALITY === 'off' ? [] : [{
+          id: `${domain}.quality.yield`, label: '读质量良率', capability: 'quality', kind: 'query',
+          tool: 'read_quality_yield', produces: 'quality_yield@1',
+          parameters: ['from_minute', 'to_minute'].map((name) => ({ name, type: 'integer', min_value: 0, max_value: 1000000 })),
+          fields: [{ name: 'inspected_quantity', type: 'integer', meaning: '受检件数' }],
+          status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+        }]),
+      ]
+    : []),
   // 来源没有这项能力：没有 tool，world.query 必须拒绝
   { id: `${domain}.work_order.read_cost`, label: '读工单成本', capability: 'work_order', kind: 'query', parameters: [], status: 'not_connected', reason: 'not_in_source' },
 ].filter((o) => !(BREAK === 'query_only_required' && o.id.endsWith('.read_summary')));
@@ -249,6 +280,22 @@ function query(a) {
       for (const k of Object.keys(args)) if (!op.parameters.some((p) => p.name === k)) return err('INVALID_ARGUMENT');
     }
   }
+  if (op.id.endsWith('.production.attainment')) {
+    const base = JSON.parse(process.env.ATTAINMENT_JSON ?? '{}');
+    const all = base.orders ?? [];
+    const offset = args.offset ?? 0;
+    const limit = args.limit ?? 20;
+    const page = all.slice(offset, offset + limit);
+    const next = offset + page.length < all.length ? offset + page.length : undefined;
+    return reply({ ...base, orders: page, ...(next === undefined ? {} : { next_offset: next }) });
+  }
+  if (op.id.endsWith('.equipment.losses')) {
+    if (args.to_minute > Number(process.env.COMMITTED_MINUTE ?? 20) + 1) return err('INVALID_ARGUMENT');
+    return reply({ ...JSON.parse(process.env.LOSSES_JSON ?? '{"items":[]}'), committed_minute: Number(process.env.LOSSES_COMMITTED ?? process.env.COMMITTED_MINUTE ?? 20) });
+  }
+  if (op.id.endsWith('.quality.yield')) {
+    return reply({ ...JSON.parse(process.env.QUALITY_JSON ?? '{}'), committed_minute: Number(process.env.COMMITTED_MINUTE ?? 20) });
+  }
   if (op.id.endsWith('.shift_capacity.snapshot')) return reply(JSON.parse(process.env.SNAPSHOT_JSON ?? '{}'));
   if (op.id.endsWith('.find')) {
     return ORDERS.some((o) => o.id === args.order_number) ? reply({ reference: `ref-${args.order_number}` }) : err('NOT_VISIBLE');
@@ -263,7 +310,7 @@ function query(a) {
 // 工具清单：[名字, 是否带 readOnlyHint]。query 世界还要提供 world.query 和各 query 操作声明的普通工具（双入口）
 const TOOLS = [
   ['world.describe', undefined], ['world.observe', undefined], ['world.subscribe', undefined],
-  ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ...(SNAPSHOT === 'on' ? [['read_shift_capacity_snapshot', true]] : []), ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
+  ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ...(SNAPSHOT === 'on' ? [['read_shift_capacity_snapshot', true]] : []), ...(process.env.ATTAINMENT === 'on' ? [['read_shift_attainment', true], ...(process.env.LOSSES === 'off' ? [] : [['read_equipment_losses', true]]), ...(process.env.QUALITY === 'off' ? [] : [['read_quality_yield', true]])] : []), ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
   ...(BREAK === 'query_extra_tool' ? [['drop_everything', true]] : []),
   ...(BREAK === 'expose_write' ? [['world.execute', undefined]] : []),
 ].filter(([n]) => !(BREAK === 'query_no_tool' && n === 'find_work_order'));

@@ -433,7 +433,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 
 - **断开**（`PUT /api/world/:worldId/connection`，body `{"connected": false}`）：该世界不再被探测，不进 `world_list`，`world_observe` 等调用与“不存在”同一种报错（`ACCESS_DENIED`），其业务域声明立刻撤销，同域的另一个世界马上恢复为权威来源；子进程类后端会被关闭，重新连接时再按懒连接拉起。已经发出去的调用由后端自己收尾。断开后，全部世界都断开等于没有配置世界：模型工具面不再出现 world 工具。
 - **新增、改绑、重新启用**：`POST /api/world/connect` 和 `PUT /api/world/:worldId/connection`（`connected: true`）使用实际候选地址和凭据握手，检查业务域、`world.describe`、`world.observe`、事件档的 `world.subscribe` 和有查询操作时的 `world.query`。同 ID 改绑或独占域替换返回 409，包含 `needsReplace`、`domain`、`conflictWorlds`、`confirmation`。设置页列出旧来源和绑定桌面，用户同意后原请求附上 `confirmation` 重发，PUT 还需 `replace: true`。候选或文件发生变化须重新确认。单服务进程内先在隔离注册表试切换，再逐文件原子替换，写入失败回滚；不提供跨进程事务或断电恢复。部署锁仍返回 403。
-- **只存在策略文件里**：停用/断开记录与操作禁用写在 `.agentpod_world_policy.json`（可通过 `AGENTPOD_WORLD_POLICY_FILE` 指定，否则跟随 `AGENTPOD_WORLDS_FILE` 或探测目录）；`.agentpod_worlds.json` 和令牌文件不动，所以随时可以连回去，重启后状态保持。旧的策略文件没有这个字段，按“全部连接”读取。落盘失败时内存状态回滚并报错，不会界面与文件不一致。
+- **只存在策略文件里**：停用/断开记录与操作禁用写在 `.agentpod_world_policy.json`（可通过 `AGENTPOD_WORLD_POLICY_FILE` 指定，否则跟随 `AGENTPOD_WORLDS_FILE` 或探测目录）；`.agentpod_worlds.json` 和令牌文件不动，所以随时可以连回去，重启后状态保持。旧的策略文件没有这个字段，按“全部连接”读取。同一文件还记班次达成的单产线确认（`singleLine`，见 [场景设计](SHIFT_ATTAINMENT_SCENARIO.md) §6）：它不放开任何操作，只决定来源无法按产线归属时合格量能否当作本线；记录带确认时的来源指纹，来源系统、实例、版本、映射版本或卡片 revision 变了就不再生效。落盘失败时内存状态回滚并报错，不会界面与文件不一致。
 - **注意（与已有的操作禁用相同的特性）**：策略文件损坏时加载按“没有收窄”处理，即断开记录会丢失，世界会重新连接。需要把策略文件当作受保护文件备份。
 - **展示**：设置页只保留「业务系统与域」和「数据缺口」2 个子页签；主视图按业务域归组展示当前在线权威来源与同域已停用的备用来源（一键切换或启用），单世界的能力开关与模型可见内容调试视图收进卡片展开抽屉，不再平铺 5 个顶层子页签。固化的桌面里若绑定了被停用世界，确认面板会列出受影响桌面。
 - **范围**：只做“切换”（同域只留一个在线）。“同时使用多个同类系统”（比如按工厂分流）和“从清单里移除世界”都没有做。

@@ -40,8 +40,8 @@ describe('分析目录判定', () => {
         operations: [],
       }],
     });
-    assert.equal(skillOnly.length, 1);
-    assert.equal(skillOnly[0]?.status, 'unavailable');
+    assert.equal(skillOnly.length, 2);
+    assert.equal(skillOnly.every((item) => item.status === 'unavailable'), true);
     assert.match(skillOnly[0]?.reason ?? '', /技能只提供方法/);
 
     const documentsOnly = buildAnalysisCatalog({ skillInstalled: false, documentCount: 2, worlds: [] });
@@ -77,8 +77,10 @@ describe('分析目录判定', () => {
       }],
     };
     const ready = buildAnalysisCatalog(readyFacts);
-    assert.equal(ready.length, 1);
+    assert.equal(ready.length, 2);
     assert.equal(ready[0]?.status, 'available');
+    // 达成分析的查询没有声明，不能因为班次产能可用就跟着可用
+    assert.equal(ready.find((item) => item.id === 'shift-attainment')?.status, 'unavailable');
     assert.equal(filterAnalysisCatalog(ready, { status: 'available', domain: 'mes', text: '班次' }).length, 1);
     assert.equal(buildAnalysisCatalog(readyFacts).filter((item) => item.id === 'shift-capacity').length, 1);
   });
