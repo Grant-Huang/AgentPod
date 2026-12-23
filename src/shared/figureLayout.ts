@@ -48,6 +48,9 @@ export function figureTexts(spec: FigureSpec): string[] {
 
 // ─────────────────────────── 输入校验 ───────────────────────────
 
+/** 说明类文字的硬上限。会自动换行，放得比提示里的建议长度宽：聊天里没有重试机会，略长不该整张画不出来 */
+const PROSE = 60;
+
 /** 归一化并校验；所有问题一次列全，让模型一轮改完。接受对象或 JSON 字符串 */
 export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
   let data: unknown = raw;
@@ -85,8 +88,8 @@ export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
         return {
           title: take(o.title, 16, at + ' title', true),
           time: take(o.time, 16, at + ' time'),
-          points: (o.points === undefined ? [] : list(o.points, 0, 4, at + ' points')).map((p) => take(p, 30, at + '要点')).filter(Boolean),
-          gate: take(o.gate, 40, at + ' gate'),
+          points: (o.points === undefined ? [] : list(o.points, 0, 4, at + ' points')).map((p) => take(p, PROSE, at + '要点')).filter(Boolean),
+          gate: take(o.gate, PROSE, at + ' gate'),
         };
       }),
     };
@@ -99,7 +102,7 @@ export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
       type, ...head, columns, highlight,
       rows: list(root.rows, 2, 7, 'rows（比较维度）').map((r, i) => {
         const o = obj(r);
-        const cells = (Array.isArray(o.cells) ? o.cells : []).map((c) => take(c, 40, `第 ${i + 1} 行的单元格`));
+        const cells = (Array.isArray(o.cells) ? o.cells : []).map((c) => take(c, PROSE, `第 ${i + 1} 行的单元格`));
         if (cells.length !== columns.length) errors.push(`第 ${i + 1} 行有 ${cells.length} 个单元格，应与 columns 一样是 ${columns.length} 个`);
         return { title: take(o.title, 12, `第 ${i + 1} 行的 title`, true), cells };
       }),
@@ -110,16 +113,16 @@ export function parseFigureSpec(raw: unknown, label = ''): FigureSpec {
       checks: list(root.checks, 2, 6, 'checks（检查项）').map((c, i) => {
         const o = obj(c);
         const at = `第 ${i + 1} 项检查的`;
-        return { title: take(o.title, 20, at + ' title', true), detail: take(o.detail, 36, at + ' detail'), fail: take(o.fail, 36, at + ' fail（不通过的去向）', true) };
+        return { title: take(o.title, 20, at + ' title', true), detail: take(o.detail, PROSE, at + ' detail'), fail: take(o.fail, PROSE, at + ' fail（不通过的去向）', true) };
       }),
-      result: take(root.result, 36, 'result（全部通过后的结果）', true),
+      result: take(root.result, PROSE, 'result（全部通过后的结果）', true),
     };
   } else if (type === 'cycle') {
     spec = {
       type, ...head,
       steps: list(root.steps, 3, 6, 'steps（环节）').map((s, i) => {
         const o = obj(s);
-        return { title: take(o.title, 14, `第 ${i + 1} 个环节的 title`, true), detail: take(o.detail, 30, `第 ${i + 1} 个环节的 detail`) };
+        return { title: take(o.title, 14, `第 ${i + 1} 个环节的 title`, true), detail: take(o.detail, PROSE, `第 ${i + 1} 个环节的 detail`) };
       }),
       center: take(root.center, 24, 'center'),
     };

@@ -1,5 +1,6 @@
 import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
+import { FIGURE_NAMES } from '../src/shared/figureLayout.ts';
 import { errorOutcome, recordStage, traceStage } from './observability.ts';
 import fs from 'fs';
 import path from 'path';
@@ -10,6 +11,7 @@ import {
   type Part,
   ThinkingLevel,
   Type,
+  type Schema,
 } from '@google/genai';
 import { localAddressTier } from '../src/shared/types.ts';
 import type {
@@ -880,12 +882,31 @@ function fixedBrandPptxTool(bodyCount: number): FunctionDeclaration {
   };
 }
 
-/** 关系图：模型只给分区、节点和关系，坐标由 src/shared/diagramLayout.ts 计算 */
+const FIGURE_TEXT = { type: Type.STRING };
+const FIGURE_TEXTS = { type: Type.ARRAY, items: FIGURE_TEXT };
+const figureItems = (names: string[], extra: Record<string, Schema> = {}) => ({
+  type: Type.ARRAY,
+  items: { type: Type.OBJECT, properties: { ...Object.fromEntries(names.map((n) => [n, FIGURE_TEXT])), ...extra } },
+});
+/**
+ * 自动排版的图：模型按内容选图型、只填内容，坐标由 src/shared/figureLayout.ts 计算。
+ * 各图型共用一个参数对象，按 type 填对应字段；必填项和数量由 parseFigureSpec 校验，
+ * 不写进 required：有的服务商会因此直接拒绝整次调用，模型看不到该改什么。
+ */
 export const DIAGRAM_SCHEMA = {
   type: Type.OBJECT,
-  description: 'Auto-laid-out relation diagram: give zones, nodes and edges only, never coordinates.',
+  description: 'Auto-laid-out figure. Pick type by content structure and fill only the fields of that type; never coordinates.',
   properties: {
-    title: { type: Type.STRING }, subtitle: { type: Type.STRING },
+    type: {
+      type: Type.STRING, enum: Object.keys(FIGURE_NAMES),
+      description: 'timeline = staged progress (stages); compare = objects over the same dimensions (columns, rows, highlight); checks = pass/fail gates in order (checks, result); cycle = steps that repeat (steps, center); relation = branching, layers, architecture (zones, edges).',
+    },
+    title: FIGURE_TEXT, subtitle: FIGURE_TEXT,
+    stages: figureItems(['title', 'time', 'gate'], { points: FIGURE_TEXTS }),
+    columns: FIGURE_TEXTS, rows: figureItems(['title'], { cells: FIGURE_TEXTS }),
+    highlight: { type: Type.STRING, description: 'compare only: the column name to emphasise; may be empty.' },
+    checks: figureItems(['title', 'detail', 'fail']), result: FIGURE_TEXT,
+    steps: figureItems(['title', 'detail']), center: FIGURE_TEXT,
     zones: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: {
       id: { type: Type.STRING }, title: { type: Type.STRING },
       beside: { type: Type.BOOLEAN, description: 'true = side by side with the previous zone; otherwise stacked below it.' },
@@ -898,13 +919,12 @@ export const DIAGRAM_SCHEMA = {
       label: { type: Type.STRING }, kind: { type: Type.STRING, description: 'main | optional | feedback | support' },
     }, required: ['from', 'to'] } },
   },
-  required: ['title', 'zones', 'edges'],
 };
 
 export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
   name: 'create_artifact',
   description:
-    'Create a downloadable artifact. For pptx prefer the deck object; use slidesJson for other PPTX features. For docx use sectionsJson or content; for markdown/html use content. For format svg, pass diagram for any figure made of boxes and connections (architecture, flow, layers, loops): the server computes the layout. For other figures (quadrants, timing bars, curves, posters) put one complete <svg viewBox="0 0 W H"> document in content: it is validated and rebuilt server-side, so only basic shapes, path, text/tspan, gradients, clipPath, marker, g/defs/use are kept; script, style, image, foreignObject, filter and external URLs are rejected. If the tool returns an error, fix exactly what it lists and call again; if it returns warnings, fix them and call again with the same title. For an html page that needs static infographics or flow diagrams, do not hand-write <svg> in content: put a placeholder <!--svg:ID--> where each figure goes and pass svgs [{id, diagram}] or [{id, content}], each content a complete <svg viewBox> document validated exactly like the svg format and inlined server-side (ids are prefixed automatically; each placeholder may appear once). Errors name the failing figure by id. Hand-written <svg> that scripts must manipulate (interactive charts) stays in content as before.',
+    'Create a downloadable artifact. For pptx prefer the deck object; use slidesJson for other PPTX features. For docx use sectionsJson or content; for markdown/html use content. For format svg, pass diagram for staged roadmaps, comparisons, pass/fail checks, cycles, and any figure made of boxes and connections (architecture, flow, layers): pick its type by content and the server computes the layout. For other figures (quadrants, timing bars, curves, posters) put one complete <svg viewBox="0 0 W H"> document in content: it is validated and rebuilt server-side, so only basic shapes, path, text/tspan, gradients, clipPath, marker, g/defs/use are kept; script, style, image, foreignObject, filter and external URLs are rejected. If the tool returns an error, fix exactly what it lists and call again; if it returns warnings, fix them and call again with the same title. For an html page that needs static infographics or flow diagrams, do not hand-write <svg> in content: put a placeholder <!--svg:ID--> where each figure goes and pass svgs [{id, diagram}] or [{id, content}], each content a complete <svg viewBox> document validated exactly like the svg format and inlined server-side (ids are prefixed automatically; each placeholder may appear once). Errors name the failing figure by id. Hand-written <svg> that scripts must manipulate (interactive charts) stays in content as before.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -926,19 +946,19 @@ export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
       },
       svgs: {
         type: Type.ARRAY,
-        description: "Only for format 'html': figures placed at <!--svg:ID--> placeholders in content. Each item is {id, diagram} (preferred for boxes and connections) or {id, content} with one complete <svg viewBox=\"0 0 W H\"> document.",
+        description: "Only for format 'html': figures placed at <!--svg:ID--> placeholders in content. Each item is {id, diagram} (preferred for every type diagram supports) or {id, content} with one complete <svg viewBox=\"0 0 W H\"> document.",
         items: {
           type: Type.OBJECT,
           properties: {
             id: { type: Type.STRING, description: 'Letters, digits, _ or -, starting with a letter, up to 32 chars; unique within the call.' },
             content: { type: Type.STRING, description: 'A complete <svg viewBox=...> document; omit when diagram is given.' },
             // 结构与顶层 diagram 相同，不重复展开，少占每轮的工具定义 token
-            diagram: { type: Type.OBJECT, description: 'Same shape as the top-level diagram parameter: {title, subtitle, zones, edges}.' },
+            diagram: { type: Type.OBJECT, description: 'Same shape as the top-level diagram parameter: {type, title, subtitle, ...fields of that type}.' },
           },
           required: ['id'],
         },
       },
-      diagram: { ...DIAGRAM_SCHEMA, description: "Only for format 'svg': auto-laid-out relation diagram; give zones, nodes and edges, never coordinates." },
+      diagram: { ...DIAGRAM_SCHEMA, description: "Only for format 'svg': auto-laid-out figure. Pick type by content and put type, title and that type's fields inside this object (never at the top level); no coordinates." },
       sectionsJson: {
         type: Type.STRING,
         description:

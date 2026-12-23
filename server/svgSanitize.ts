@@ -7,7 +7,7 @@ import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
 // ─────────────────────────── 把若干张 SVG 嵌进 HTML ───────────────────────────
 
-/** 一张图：content 是 SVG 源码；给了 diagram（分区、节点、关系）时由服务端排版，忽略 content */
+/** 一张图：content 是 SVG 源码；给了 diagram（图型和内容）时由服务端排版，忽略 content */
 export interface InlineSvgInput { id: string; content: string; diagram?: unknown }
 
 const MAX_INLINE_SVGS = 12;

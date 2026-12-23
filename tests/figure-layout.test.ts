@@ -4,17 +4,21 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { figureHtml, figureRequest, parseChapterFigure, parseChapterFigures, repeatedFigure, settleAfter } from '../server/exec/chapterFigure.ts';
-import { figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
+import { DIAGRAM_SCHEMA } from '../server/gateway.ts';
+import { SVG_INLINE_BRIEF } from '../server/svgRules.ts';
+import { checkMarkdownSvgs } from '../server/svgSanitize.ts';
+import { createArtifactFile } from '../server/artifacts.ts';
+import { FIGURE_NAMES, figureToSvg, figureType, parseFigureSpec } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
-const long = (n: number) => '把每次评审得到的结论沉淀为可以复用的规则并且持续校验它是否仍然有效直到下一次更新为止'.slice(0, n);
+const long = (n: number) => '把每次评审得到的结论沉淀为可以复用的规则并且持续校验它是否仍然有效直到下一次更新为止'.repeat(2).slice(0, n);
 const times = <T>(n: number, make: (i: number) => T): T[] => Array.from({ length: n }, (_, i) => make(i));
 /** 每种图型按给定数量生成；full 时所有文字写到上限 */
 const makers: Record<string, { min: number; max: number; make: (n: number, full: boolean) => Record<string, unknown> }> = {
-  timeline: { min: 2, max: 6, make: (n, full) => ({ stages: times(n, (i) => ({ title: full ? long(16) : '阶段', time: full ? long(16) : '', points: full ? times(4, () => long(30)) : [], gate: full || i === 0 ? long(30) : '' })) }) },
-  compare: { min: 2, max: 7, make: (n, full) => ({ columns: full ? times(4, (i) => i + long(15)) : ['甲', '乙'], rows: times(n, () => ({ title: full ? long(12) : '维度', cells: times(full ? 4 : 2, () => (full ? long(40) : '值')) })), highlight: full ? '' : '乙' }) },
-  checks: { min: 2, max: 6, make: (n, full) => ({ checks: times(n, () => ({ title: long(full ? 20 : 4), detail: full ? long(36) : '', fail: long(full ? 36 : 4) })), result: long(full ? 36 : 4) }) },
-  cycle: { min: 3, max: 6, make: (n, full) => ({ steps: times(n, () => ({ title: long(full ? 14 : 4), detail: full ? long(30) : '' })), center: full ? long(24) : '' }) },
+  timeline: { min: 2, max: 6, make: (n, full) => ({ stages: times(n, (i) => ({ title: full ? long(16) : '阶段', time: full ? long(16) : '', points: full ? times(4, () => long(60)) : [], gate: full || i === 0 ? long(60) : '' })) }) },
+  compare: { min: 2, max: 7, make: (n, full) => ({ columns: full ? times(4, (i) => i + long(15)) : ['甲', '乙'], rows: times(n, () => ({ title: full ? long(12) : '维度', cells: times(full ? 4 : 2, () => (full ? long(60) : '值')) })), highlight: full ? '' : '乙' }) },
+  checks: { min: 2, max: 6, make: (n, full) => ({ checks: times(n, () => ({ title: long(full ? 20 : 4), detail: full ? long(60) : '', fail: long(full ? 60 : 4) })), result: long(full ? 60 : 4) }) },
+  cycle: { min: 3, max: 6, make: (n, full) => ({ steps: times(n, () => ({ title: long(full ? 14 : 4), detail: full ? long(60) : '' })), center: full ? long(24) : '' }) },
 };
 const errorsOf = (raw: unknown): string => {
   try { parseFigureSpec(raw); } catch (e) { assert.ok(e instanceof SvgRejectedError); return e.errors.join('\n'); }
@@ -55,6 +59,34 @@ describe('多图型排版', () => {
     const [, max, min] = figureHtml(narrow, '1').match(/max-width:(\d+)px;min-width:(\d+)px/)!;
     assert.ok(Number(max) < 680 && min === max);
     assert.match(figureHtml(parseFigureSpec({ type: 'cycle', title: '', ...makers.cycle.make(3, false) }), '1'), /max-width:1016px;min-width:680px/);
+  });
+
+  it('聊天与产物：参数覆盖每种图型的全部字段；提示里的 JSON 示例结构可用；代码块和 svg 产物都能画', async () => {
+    const props = DIAGRAM_SCHEMA.properties as Record<string, any>;
+    assert.deepEqual(props.type.enum, Object.keys(FIGURE_NAMES));
+    for (const [type, m] of Object.entries(makers)) {
+      const spec = { type, title: '图名', ...m.make(3, true) };
+      for (const [key, value] of Object.entries(spec)) {
+        assert.ok(props[key], `${type}.${key}`);
+        const first = Array.isArray(value) ? value[0] : null;
+        if (first && typeof first === 'object') for (const k of Object.keys(first)) assert.ok(props[key].items.properties[k], `${type}.${key}.${k}`);
+      }
+      assert.deepEqual(checkMarkdownSvgs('```diagram\n' + JSON.stringify(spec) + '\n```'), []);
+      assert.match((await createArtifactFile({ format: 'svg', title: '图', diagram: spec })).previewContent!, /^<svg/);
+    }
+    const untitled = await createArtifactFile({ format: 'svg', title: '产物标题', diagram: { type: 'cycle', ...makers.cycle.make(3, false) } });
+    assert.ok(untitled.previewContent!.includes('产物标题'));
+    // 提示里的示例：补上文字和数量后应能通过校验，防止字段名与代码脱节
+    const examples = [...SVG_INLINE_BRIEF.matchAll(/\{"type":"(\w+)".*?\}(?=；|，分区)/g)];
+    assert.deepEqual(examples.map((x) => x[1]), ['timeline', 'checks', 'cycle', 'relation']);
+    for (const [json, type] of examples) {
+      const example = JSON.parse(json);
+      const main = { timeline: 'stages', checks: 'checks', cycle: 'steps' }[type];
+      if (main) example[main] = times(3, () => ({ ...example[main][0], title: '项' }));
+      else { example.zones[0].nodes[0].title = '甲'; example.zones[0].nodes.push({ id: 'n2', title: '乙' }); }
+      if (type === 'checks') example.result = '通过';
+      assert.equal(figureType(parseFigureSpec(example)), type);
+    }
   });
 
   it('各图型里的数字都要出自正文', () => {
