@@ -4,6 +4,7 @@ import remarkGfm from 'remark-gfm';
 import {
   Code2,
   Download,
+  ExternalLink,
   Eye,
   EyeOff,
   FileCode2,
@@ -11,9 +12,13 @@ import {
   FileText,
   Maximize2,
   Minimize2,
+  PanelRight,
   Presentation,
+  X,
 } from 'lucide-react';
+import { artifactWindowHtml } from '../shared/artifactPreview';
 import type { GeneratedArtifact } from '../shared/types';
+import { ArtifactHtmlFrame } from './ArtifactHtmlFrame';
 
 const FORMAT_LABELS: Record<GeneratedArtifact['format'], string> = {
   markdown: 'Markdown 文档 (.md)',
@@ -66,8 +71,40 @@ function exportSvgAsPng(svg: string, fileBase: string): Promise<void> {
   });
 }
 
-export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
-  const [previewOpen, setPreviewOpen] = useState(artifact.format === 'html' || artifact.format === 'svg');
+/** 在新窗口打开网页或矢量图。必须在点击事件里同步调用，否则会被浏览器当作弹窗拦截 */
+function openInNewWindow(artifact: GeneratedArtifact): boolean {
+  const content = artifact.previewContent ?? '';
+  const html =
+    artifact.format === 'svg' ? `<body style="margin:0"><img alt="" src="${svgDataUrl(content)}" style="max-width:100%">` : content;
+  const win = window.open('', '_blank');
+  if (!win) return false;
+  win.document.write(artifactWindowHtml(artifact.title, html));
+  win.document.close();
+  return true;
+}
+
+/**
+ * 产物卡片，三种用法：
+ *  - 默认：卡片内展开预览（浮动对话框、对照实验）
+ *  - 传 onOpenPanel：对话流里只留一行，预览交给右侧栏
+ *  - 传 onClose：作为右侧栏本体，占满高度
+ */
+export function ArtifactCard({
+  artifact,
+  onOpenPanel,
+  panelActive = false,
+  onClose,
+}: {
+  artifact: GeneratedArtifact;
+  onOpenPanel?: () => void;
+  /** 右侧栏正在显示这份产物 */
+  panelActive?: boolean;
+  onClose?: () => void;
+}) {
+  const [previewOpen, setPreviewOpen] = useState(
+    Boolean(onClose) || (!onOpenPanel && (artifact.format === 'html' || artifact.format === 'svg')),
+  );
+  const [windowBlocked, setWindowBlocked] = useState(false);
   const [showHtmlSource, setShowHtmlSource] = useState(false);
   const [pngError, setPngError] = useState<string | null>(null);
   const [fullscreen, setFullscreen] = useState(false);
@@ -103,6 +140,9 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
     };
   }, [fullscreen]);
 
+  // 全屏和右侧栏都让预览占满剩余高度
+  const fill = fullscreen || Boolean(onClose);
+
   const Icon =
     artifact.format === 'pptx'
       ? Presentation
@@ -123,7 +163,9 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
       className={
         fullscreen
           ? 'fixed inset-0 z-50 flex flex-col bg-white overflow-hidden'
-          : 'my-2.5 rounded-lg border border-slate-200 bg-white overflow-hidden'
+          : onClose
+            ? 'h-full min-h-0 flex flex-col bg-white overflow-hidden'
+            : 'my-2.5 rounded-lg border border-slate-200 bg-white overflow-hidden'
       }
     >
       <div className="shrink-0 flex flex-wrap items-center justify-between gap-3 px-4 py-3 bg-slate-50/60">
@@ -146,19 +188,46 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
         </div>
 
         <div className="flex items-center gap-2 shrink-0">
-          {artifact.previewContent && (
+          {artifact.previewContent && onOpenPanel && (
+            <button
+              type="button"
+              onClick={onOpenPanel}
+              aria-pressed={panelActive}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                panelActive ? 'border-blue-200 bg-blue-50 text-blue-700' : 'border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+              }`}
+            >
+              <PanelRight className="w-3.5 h-3.5" strokeWidth={1.5} />
+              <span>{panelActive ? '正在右侧显示' : '在右侧查看'}</span>
+            </button>
+          )}
+
+          {artifact.previewContent && !onOpenPanel && (artifact.format === 'html' || artifact.format === 'svg') && (
+            <button
+              type="button"
+              onClick={() => setWindowBlocked(!openInNewWindow(artifact))}
+              title="在新窗口打开"
+              aria-label="在新窗口打开"
+              className="inline-flex items-center px-2 py-1.5 rounded-md border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 transition-colors shrink-0"
+            >
+              <ExternalLink className="w-3.5 h-3.5" strokeWidth={1.5} />
+            </button>
+          )}
+
+          {artifact.previewContent && !onOpenPanel && (
             <button
               type="button"
               onClick={toggleFullscreen}
               title={fullscreen ? '退出全屏（Esc）' : '全屏查看'}
+              aria-label={fullscreen ? '退出全屏' : '全屏查看'}
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-slate-700 hover:bg-slate-50 transition-colors whitespace-nowrap shrink-0"
             >
               {fullscreen ? <Minimize2 className="w-3.5 h-3.5" strokeWidth={1.5} /> : <Maximize2 className="w-3.5 h-3.5" strokeWidth={1.5} />}
-              <span>{fullscreen ? '退出全屏' : '全屏'}</span>
+              {!onClose && <span>{fullscreen ? '退出全屏' : '全屏'}</span>}
             </button>
           )}
 
-          {artifact.previewContent && !fullscreen && (
+          {artifact.previewContent && !fill && !onOpenPanel && (
             <button
               type="button"
               onClick={() => setPreviewOpen((v) => !v)}
@@ -184,7 +253,7 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
             </button>
           )}
 
-          {artifact.format === 'svg' && artifact.previewContent && (
+          {artifact.format === 'svg' && artifact.previewContent && !onOpenPanel && (
             <button
               type="button"
               onClick={() => {
@@ -197,52 +266,69 @@ export function ArtifactCard({ artifact }: { artifact: GeneratedArtifact }) {
               title="导出 2 倍清晰度的 PNG 图片（在浏览器本地生成）"
             >
               <FileImage className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>导出 PNG</span>
+              {!onClose && <span>导出 PNG</span>}
             </button>
           )}
 
           <a
             href={artifact.downloadUrl}
             download={artifact.fileName}
+            title="下载"
+            aria-label="下载"
             className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-md bg-slate-900 text-white text-xs font-medium hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
           >
             <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
-            <span>下载</span>
+            {!onClose && <span>下载</span>}
           </a>
+
+          {onClose && !fullscreen && (
+            <button
+              type="button"
+              onClick={onClose}
+              title="关闭右侧栏"
+              aria-label="关闭右侧栏"
+              className="p-1.5 rounded-md text-slate-500 hover:text-slate-900 hover:bg-slate-100 transition-colors shrink-0"
+            >
+              <X className="w-4 h-4" strokeWidth={1.5} />
+            </button>
+          )}
         </div>
       </div>
+
+      {windowBlocked && (
+        <div className="px-4 py-1.5 text-xs text-amber-800 bg-amber-50 border-t border-amber-100">浏览器拦截了新窗口，请允许本站弹出窗口后重试。</div>
+      )}
 
       {pngError && (
         <div className="px-4 py-1.5 text-xs text-red-700 bg-red-50 border-t border-red-100">PNG 导出失败：{pngError}</div>
       )}
 
       {previewOpen && artifact.previewContent && (
-        <div className={`border-t border-slate-200 bg-white ${fullscreen ? 'flex-1 min-h-0 overflow-auto' : ''}`}>
+        <div className={`border-t border-slate-200 bg-white ${fill ? 'flex-1 min-h-0 overflow-auto' : ''}`}>
           {artifact.format === 'svg' && !showHtmlSource ? (
             <div className="p-3 bg-white flex justify-center">
               <img
                 alt={artifact.title}
                 src={svgDataUrl(artifact.previewContent)}
-                className={`block max-w-full w-auto h-auto ${fullscreen ? '' : 'max-h-[520px]'}`}
+                className={`block max-w-full w-auto h-auto ${fill ? '' : 'max-h-[520px]'}`}
               />
             </div>
           ) : artifact.format === 'svg' && showHtmlSource ? (
-            <pre className={`p-4 overflow-auto bg-slate-50 font-mono text-xs text-slate-800 ${fullscreen ? '' : 'max-h-[340px]'}`}>
+            <pre className={`p-4 overflow-auto bg-slate-50 font-mono text-xs text-slate-800 ${fill ? '' : 'max-h-[340px]'}`}>
               {artifact.previewContent}
             </pre>
           ) : artifact.format === 'html' && !showHtmlSource ? (
-            <iframe
+            <ArtifactHtmlFrame
               title={artifact.title}
-              srcDoc={artifact.previewContent}
-              sandbox="allow-scripts"
-              className={`w-full bg-white block ${fullscreen ? 'h-full' : 'h-[380px]'}`}
+              html={artifact.previewContent}
+              className={`w-full bg-white block ${fill ? 'h-full' : 'h-[380px]'}`}
             />
           ) : artifact.format === 'html' && showHtmlSource ? (
-            <pre className={`p-4 overflow-auto bg-slate-50 font-mono text-xs text-slate-800 ${fullscreen ? '' : 'max-h-[340px]'}`}>
+            <pre className={`p-4 overflow-auto bg-slate-50 font-mono text-xs text-slate-800 ${fill ? '' : 'max-h-[340px]'}`}>
               {artifact.previewContent}
             </pre>
           ) : (
-            <div className={`p-4 sm:p-5 text-[13px] text-slate-800 leading-relaxed space-y-2.5 ${fullscreen ? 'max-w-[900px] mx-auto' : 'max-h-[420px] overflow-y-auto'}`}>
+            <div className={`p-4 sm:p-5 text-[13px] text-slate-800 leading-relaxed space-y-2.5 ${fill ? 'max-w-[900px] mx-auto' : 'max-h-[420px] overflow-y-auto'}`}>
               <ReactMarkdown
                 remarkPlugins={[remarkGfm]}
                 components={{
