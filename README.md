@@ -2,7 +2,7 @@
 
 [AgentNexus 原始讨论与四组讲稿评测](docs/CHAT_DEPLOYMENT_TESTS.md#agentnexus)。Native 使用 JSON 大纲和 Markdown 正文，Pi 自主选择取材与写入顺序。两者都能看到已用和剩余时间、Token。
 
-[普通会话集成测试要求与部署 Agent 操作步骤](docs/CHAT_DEPLOYMENT_TESTS.md) · [97 例机器预期](datasets/chat/cases.json) · [测试附件](datasets/chat/files/)
+[普通会话集成测试要求与部署 Agent 操作步骤](docs/CHAT_DEPLOYMENT_TESTS.md) · [97 例机器预期](datasets/chat/cases.json) · [测试附件](datasets/chat/files/) · [路由与交付需求题库](datasets/routing/cases.json)
 
 短材料的长文讲稿在大纲截断时可使用本地分章计划；已通读长附件的，大纲不可用时重试一次，仍失败则停止并保留通读结果。Pi 支持长附件标题索引、讲稿分段追加和交付检查，A/B 评测按轮显示累计 Token。
 
@@ -259,6 +259,7 @@ npm run start    # 生产模式运行 server.ts
 | `AGENTPOD_MODEL_FIRST_BYTE_MS` / `AGENTPOD_MODEL_IDLE_MS` | 模型“无响应”判定：请求发出后等第一个数据块的上限（默认 120000）/ 之后两个数据块之间的空闲上限（默认 60000）；设为 `0` 不限 | 环境变量 |
 | `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` | Pi 任务 Token / 超时预算 | 环境变量 |
 | `AGENTPOD_ROUTE_LOG_DAYS` | 路由记录保留天数，默认 30 天，范围 1 至 90 天，最多 5,000 条 | 环境变量 |
+| `AGENTPOD_DELIVERY_SHADOW` | 设为 `1` 时，每个转交后台的请求多调一次轻量模型读取交付需求，只与现有规则对照并写入路由记录，不影响执行；默认关闭 | 环境变量 |
 | `AGENTPOD_ROUTE_LOG_FILE` | 路由记录路径，默认 `.agentpod_routes.json`；设空字符串关闭落盘 | 环境变量 |
 | `AGENTPOD_PI_ENABLED` | 设为 `0` 禁用 Pi（路由到 Pi 的请求降级为 Native） | 环境变量 |
 | `AGENTPOD_PI_SANDBOX` | 设为 `docker` 启用 Docker 沙箱（`AGENTPOD_PI_SANDBOX_IMAGE` / `AGENTPOD_PI_SANDBOX_NETWORK` 可调镜像与网络） | 环境变量 |

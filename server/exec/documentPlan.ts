@@ -1,4 +1,5 @@
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
+import type { DeliveryIntent } from '../../src/shared/types.ts';
 import { MAX_READ_BLOCKS, readBlocks } from './sourceFidelity.ts';
 
 const NEGATED_LEAD = /(?:不需要|不要|无需|不必|不用|禁止|如何|怎么|为什么|解释|能否介绍)[^，,]*$/;
@@ -126,12 +127,39 @@ function perPieceLength(prompt: string) {
   return hit && words && hit.count > 1 ? { count: hit.count, words, name: hit.name } : undefined;
 }
 
-function writingLength(prompt: string) {
+/** 提问里写明的篇幅：总字数、按篇字数和上下限。没写字数时 asked 为 0 */
+function askedLength(prompt: string) {
   const total = totalLength(prompt);
   const piece = total ? undefined : perPieceLength(prompt);
   // 提问里写明的字数优先，支持“8000字”和“2.8万字”两种写法
   const wan = prompt.match(/(\d+(?:\.\d+)?)\s*万字/)?.[1];
   const asked = total ? total : piece ? piece.count * piece.words : wan ? Math.round(Number(wan) * 10_000) : Number(prompt.match(/(\d{3,5})\s*字/)?.[1]) || 0;
+  // 字数允许上下浮动；提问里写了上限、下限或严格要求时按它收紧
+  const amount = '[\\d.]+\\s*万?\\s*字';
+  const near = (before: string, after: string) => new RegExp('(?:' + before + ')[^，。；\\n]{0,4}' + amount + '|' + amount + '\\s*(?:' + after + ')').test(prompt);
+  const span = prompt.match(/(\d{3,5})\s*字?\s*[-~～—到至]+\s*(\d{3,5})\s*字/);
+  const [bound, wordRange]: [NonNullable<DeliveryIntent['bound']>, readonly [number, number]] =
+    span && Number(span[1]) < Number(span[2]) ? ['range', [Number(span[1]) / Number(span[2]), 1]]
+    : near('严格|正好|刚好|恰好', '整') ? ['about', [0.95, 1.05]]
+    : near('不超过|不多于|最多|控制在|(?<!不|不得|不能|不可|不应|不要)少于|上限', '以内|之内|以下') ? ['max', [0.75, 1]]
+    : near('不(?:得|能|可|应|要)?(?:少于|低于)|至少|超过', '以上') ? ['min', [1, 1.25]]
+    : ['about', [0.75, 1.25]];
+  return { piece, asked, bound, wordRange };
+}
+
+/** 现有规则对交付需求的理解，字段与小模型填表一致，便于逐项对照（deliveryIntent.ts） */
+export function deliveryRules(prompt: string): DeliveryIntent {
+  const format = documentOutput(prompt);
+  if (!format) return { deliver: false, format: null, pieces: null, wordsPerPiece: null, totalWords: null, bound: null, figures: false };
+  const { piece, asked, bound } = askedLength(prompt);
+  return {
+    deliver: true, format, pieces: piece?.count ?? null, wordsPerPiece: piece?.words ?? null,
+    totalWords: piece ? null : asked || null, bound: asked ? bound : null, figures: wantsFigures(prompt),
+  };
+}
+
+function writingLength(prompt: string) {
+  const { piece, asked, wordRange } = askedLength(prompt);
   const deep = /深入|深度|详细|详尽|白皮书/.test(prompt) || asked > LENGTH.normal.words;
   const tier = deep ? LENGTH.deep : LENGTH.normal;
   const words = Math.min(asked || tier.words, LENGTH.deep.words);
@@ -142,15 +170,6 @@ function writingLength(prompt: string) {
   const pieces = piece && !/^(?:章节|章|节)$/.test(piece.name)
     ? { count: piece.count, name: piece.name, words: Math.round(words / piece.count), chapters: minChapters / piece.count }
     : undefined;
-  // 字数允许上下浮动；提问里写了上限、下限或严格要求时按它收紧
-  const amount = '[\\d.]+\\s*万?\\s*字';
-  const near = (before: string, after: string) => new RegExp('(?:' + before + ')[^，。；\\n]{0,4}' + amount + '|' + amount + '\\s*(?:' + after + ')').test(prompt);
-  const span = prompt.match(/(\d{3,5})\s*字?\s*[-~～—到至]+\s*(\d{3,5})\s*字/);
-  const wordRange: readonly [number, number] = span && Number(span[1]) < Number(span[2]) ? [Number(span[1]) / Number(span[2]), 1]
-    : near('严格|正好|刚好|恰好', '整') ? [0.95, 1.05]
-    : near('不超过|不多于|最多|控制在|(?<!不|不得|不能|不可|不应|不要)少于|上限', '以内|之内|以下') ? [0.75, 1]
-    : near('不(?:得|能|可|应|要)?(?:少于|低于)|至少|超过', '以上') ? [1, 1.25]
-    : [0.75, 1.25];
   return { words, chapterWords: tier.chapterWords, minChapters, maxChapters: minChapters + 2, deep, asked: asked || undefined, wordRange, pieces };
 }
 

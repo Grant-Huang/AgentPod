@@ -42,6 +42,29 @@ XS、S 分别表示澄清、简答的参考档，Direct 单轮限制模型输出
 - 生成报告并发送给客户
 - 统计关闭订单数
 
+题目已移到 `datasets/routing/cases.json`（`regression` 34 条、`paraphrase` 16 条），`tests/delivery-intent.test.ts` 随 `npm test` 检查它们不回退。
+
+### 交付需求：现有规则与小模型填表
+
+同一题库另有 `dev` 63 条、`holdout` 35 条，标注是否要文件、格式、篇数、单篇字数、全文字数、上下限和配图，并含不该生成文件的反例。`dev` 可用来改规则和提示词。`holdout` 只用来报分，看过具体错题并据此修改后，就要换一批新题。
+
+`server/exec/deliveryIntent.ts` 让小模型把需求填成固定字段，服务端严格校验，总字数由代码计算。目前只作旁路对照：设 `AGENTPOD_DELIVERY_SHADOW=1` 后，每个转交 Native 或 Pi 的请求多一次轻量档调用，结果与规则的差异写进路由记录的 `deliveryShadow`，不存提问原文，不影响路由、预算和写作。`GET /api/routing/stats` 的 `deliveryShadow` 给出总数、失败数和一致数。
+
+```bash
+npx --no-install tsx scripts/delivery-eval.ts --suite holdout
+npx --no-install tsx scripts/delivery-eval.ts --suite holdout --provider groq --model openai/gpt-oss-20b --thinking low --pace 7500
+```
+
+第一条只测规则。第二条每题请求一次真实模型，会消耗额度。以下为 2026-12-23 在 Groq 上对 `holdout` 各跑一次的结果：
+
+| 方案 | 全部字段正确 | 认出要文件 | 误判为要文件 | 字数 | 耗时 P50 / P95 |
+|---|---:|---:|---:|---:|---:|
+| 现有规则 | 15/35 | 5/23 | 0/12 | 2/17 | 不调用模型 |
+| gpt-oss-20b（思考低） | 33/35 | 23/23 | 0/12 | 15/17 | 182 / 313 毫秒 |
+| qwen3.8-27b（思考关） | 33/35 | 21/23 | 0/12 | 17/17 | 307 / 490 毫秒 |
+
+样本小且只跑一次。`holdout` 的说法由 qwen3.8-27b 按给定需求改写，人工核对标注，它自己的成绩可能偏高。其他轻量模型（含智谱、本地 Qwen）未测。
+
 ## 交接提示、长文与用量
 
 Direct 用 `buildAck` 根据审批状态、目标执行器、附件、表格、交付格式与写作计划组合引导语，无需额外模型调用。审批优先。Native 命中分章计划时预告大纲与分章，并给出预计章数、字数、Token 和耗时区间（`estimateWriting`，按附件字数和篇幅档位用固定系数计算，不调用模型，不含修复重试，不参与预算控制）。未识别时引用请求摘要。
@@ -134,6 +157,7 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 | `conversations.ts` | Conversation 状态（`receiving/responding/waiting/continuing`），与 Execution 状态独立 |
 | `guard.ts` | 写操作风险判定与 Action 校验（企业权限/审批系统的接入点） |
 | `routelog.ts` | 路由日志与统计（`/api/routing/stats`） |
+| `deliveryIntent.ts` | 小模型填写交付需求表，与 `documentPlan.ts` 的规则逐项对照；只记录，不参与路由 |
 | `abort.ts` | 协作式中止（取消/超时/预算/升级），harness 与 DAG 在每轮/每节点/每次工具调用前检查 |
 
 ## 状态模型
