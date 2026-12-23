@@ -161,6 +161,7 @@
 
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
+| F-DSK-C2 | 专属会话按设备编号关联同一只读来源的设备总览与当前区间，拒绝跨水位拼接，名称缺失保留编号。 | `server/desktopDeviceList.ts`、`server/desktopEquipment.ts` | `tests/desktop-equipment.test.ts`、`tests/world-query-harness.test.ts` | 隔离回包与草稿读写，现场待验 |
 | F-DSK-01 | 侧栏「会话 \| 工作桌面」切换。进入桌面先读清单：加载中不给建议，失败只提示重试；有桌面时按上次运行、置顶、清单首项恢复；空清单只给一个建议，不自动新建设计会话，也不显示重复的新建按钮。运行桌面默认保留左侧栏原有开合与宽度，只占右栏；标签栏最右侧图标进入完整全屏（隐藏侧栏和标签栏，iframe 不重挂载），右上角浮动图标或 `Esc` 退出。运行态收起重新设计和源码到「更多」，浮动会话仍可拖动、展开、最小化 | `src/shared/desktopEntry.ts`、`src/components/ChatHistorySidebar.tsx`、`src/App.tsx`、`src/components/DesktopWorkspace.tsx`、`src/shared/sidebarLayout.ts` | `tests/desktop-entry.test.ts`、`tests/sidebar-layout.test.ts` | A；B（本机 Chromium：延迟、失败重试、空清单、归档计数、带附件草稿往返资产中心、桌面与手机宽度打开已有桌面） |
 | F-UI-01 | 会话右上角「资产与能力」打开全页中心，迁入业务连接、技能和工作流。`?settings=` / `#settings=` 以及应用内旧跳转：world、skills、dag 进中心对应页，模型、密钥、记忆和高级权限仍开设置。打开中心不丢输入、附件、滚动和侧栏偏好 | `src/App.tsx`、`src/components/UnifiedSettingsModal.tsx`、`src/shared/settingsTabs.ts`、`src/components/WorldSettingsPanel.tsx` | `tests/settings-tabs.test.ts` | A；B（本机 Chromium：右上角进入全页中心、`?settings=skills` 旧链接、返回后草稿和附件仍在） |
 | F-UI-03 | **知识与规则**（#267）：条款保存版本、生效区间、适用对象和审批状态。事件按发生时间选版本，实时按当前版本重验。阈值相等、超限、单位不一致和冲突分别处理。会话和浮窗选段纠错默认不入库；勾选提交后进入中心，可共用任务、批量标注，确认时须写明单位、阈值和边界。只有 SOP、没有现场数据时只起草清单 | `src/shared/knowledgeRules.ts`、`server/knowledgeStore.ts`、`src/components/KnowledgePanel.tsx`、`src/components/CorrectionAction.tsx` | `tests/knowledge-rules.test.ts` | A |

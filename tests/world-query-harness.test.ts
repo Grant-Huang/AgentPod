@@ -124,6 +124,76 @@ describe('world_query 在主循环里的接线', () => {
     } finally { reg.activeSize = original; ep.close(); }
   });
 
+  it('C2 同源概览与区间分页关联，保留编号、真实名称与缺口，草稿重开可撤销，零模型', async () => {
+    const { handleUserMessage } = await import('../server/exec/orchestrator.ts');
+    const { decodeDescribe } = await import('../server/world/wire.ts');
+    const { reduceMessageWithStreamEvent } = await import('../src/shared/chatStreamReducer.ts');
+    const { overviewId, intervalsId } = await import('../server/desktopEquipment.ts');
+    const ep = await scriptedModel([]);
+    const events: StreamEvent[] = [];
+    const calls: string[] = [];
+    const caps = decodeDescribe({ ok: true, protocol_version: 1, capabilities: {
+      access_mode: 'read_only', object_types: [], event_kinds: [], snapshot_consistency: 'per_source', actions: [],
+      card_version: '1.2', card_revision: 'r1', domain: { id: 'lab', label: '测试' },
+      source: { system: 'source', label: 'MES', version: '1', mapping_version: '1' },
+      identifiers: [], operations: [overviewId, intervalsId].map(id => ({
+        id, label: id, capability: 'equipment', kind: 'query', status: 'enabled', tool: id,
+        parameters: [{ name: 'from_minute', type: 'integer', required: true },
+          { name: 'limit', type: 'integer' }, { name: 'cursor', type: 'string' }],
+      })),
+    } });
+    getWorldRegistry().register({ worldId: 'factory', domain: 'lab', label: '设备', backend: {
+      async capabilities() { return caps; },
+      async observe() { throw Error('unexpected'); },
+      async query({ operation, arguments: args }) {
+        calls.push(operation);
+        const overview = operation === overviewId;
+        assert.equal(args.from_minute, overview ? 0 : 59);
+        const items = overview
+          ? args.cursor ? [{ equipment_id: 'E2', equipment_name: '钻床', work_center_id: 'WC' }]
+            : [{ equipment_id: 'E1', equipment_type: '车床', line_id: 'L1' }]
+          : args.cursor ? [{ equipment_id: 'E1', start_minute: 60, end_minute: null, ongoing: true, state: 'idle' }]
+            : [{ equipment_id: 'E2', start_minute: 10, end_minute: 60, ongoing: false, state: 'running' }];
+        return { operation, truncated: false, timeContext: { kind: 'run', timelineVersion: 'v1',
+          committedMinute: 60, coverage: { consistency_token: 'v1:7:1:60' } },
+          data: { ok: true, run_id: 'r', committed_minute: 60, event_cursor: 7, time_base: 'run_virtual_minute',
+            from_minute: args.from_minute, to_minute: 61, items, next_cursor: args.cursor ? null : 'next' } };
+      },
+      async close() {},
+    } });
+    try {
+      await handleUserMessage({
+        conversationId: 'join-c2', messageId: 'm1', detach: true, history: [],
+        prompt: '帮我创建一个设备监控桌面，只需要一个设备列表，展示设备名称、当前状态和所属产线。使用真实数据，不要模拟数据。',
+        contextConfig: { desktopWorldIds: ['factory'], customInstructions: '', historyWindow: 6, tableNotes: {}, disabledTables: [] },
+        settings: {
+          lightweight: { provider: 'local', modelId: 'light-m', baseUrl: ep.url },
+          escalation: { provider: 'local', modelId: 'heavy-m', baseUrl: ep.url },
+          maxSteps: 4, sqlErrorThreshold: 2, autoEscalate: false,
+        },
+        emit: (e: StreamEvent) => events.push(e),
+      });
+      assert.deepEqual(calls, [overviewId, overviewId, intervalsId, intervalsId], JSON.stringify(events));
+      const message = events.reduce<import('../src/shared/types.ts').ChatMessage>(
+        (m,e) => reduceMessageWithStreamEvent(m,e), { id: 'answer', role: 'assistant', content: '', createdAt: new Date().toISOString() });
+      const table = message.surfaces?.[0].components[0];
+      assert.ok(table?.kind === 'table', JSON.stringify(events));
+      assert.deepEqual(table.rows, [
+        { 设备编号: 'E1', 设备名称: '未提供', 当前状态: 'idle', 所属产线: 'L1' },
+        { 设备编号: 'E2', 设备名称: '钻床', 当前状态: '未提供', 所属产线: '未提供' },
+      ]);
+      assert.deepEqual(message.traces?.map(t => t.kind), ['route','world','world','world','world','world']);
+      assert.equal(ep.bodies.length, 0);
+      const { DraftStore } = await import('../server/componentDraft.ts');
+      const file = path.join(dir, 'joined.json');
+      const draft = new DraftStore(file).change('desktop', 'v1', 0, [
+        { component: table, messageId: message.id, sessionId: 'join-c2', object: '', grain: '', window: '' },
+      ])!;
+      assert.deepEqual(draft.items[0].snapshot, table);
+      assert.equal(new DraftStore(file).change('desktop', 'v1', draft.revision, undefined, [draft.items[0].id])?.items.length, 0);
+    } finally { ep.close(); resetWorldRegistryForTests(); }
+  });
+
   it('桌面首问经真实入口只读调用 mes.equipment.list，保留缺失字段和轨迹', async () => {
     const { handleUserMessage } = await import('../server/exec/orchestrator.ts');
     const { decodeDescribe } = await import('../server/world/wire.ts');

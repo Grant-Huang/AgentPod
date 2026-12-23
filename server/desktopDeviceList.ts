@@ -1,3 +1,4 @@
+import { overviewId, intervalsId, readEquipmentSnapshot } from './desktopEquipment.ts';
 import type { GatewaySettings, SessionContextConfig, StreamEvent } from '../src/shared/types.ts';
 import { hasConfiguredWorlds, ReferenceLedger, runWorldTool, type WorldToolName } from './world/index.ts';
 
@@ -64,6 +65,13 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
   const ops = Array.isArray(card.operations) ? card.operations.filter(o => o.status === 'enabled') : [];
   const query = ops.find(o => o.kind === 'query' && o.id === 'mes.equipment.list');
   const observe = ops.find(o => o.kind === 'observe' && o.mode === 'list' && ['device','equipment'].includes(o.object_type));
+  const canJoin = [overviewId, intervalsId].every(id => ops.some(o => o.kind === 'query' && o.id === id));
+  if (canJoin && !query && !observe) {
+    const snapshot = await readEquipmentSnapshot((operation, args, purpose) =>
+      read('world_query', { operation, arguments_json: JSON.stringify(args) }, purpose));
+    if ('error' in snapshot) return finish(snapshot.error);
+    return render(snapshot.rows, true, snapshot.source || world_id, '运行第 ' + snapshot.minute + ' 分钟', false, snapshot.unverified);
+  }
   if (!query && !observe) return finish('绑定来源未提供可用的设备清单工具。请管理员检查设备列表能力与只读权限。');
   const result = query
     ? await read('world_query', { operation: query.id, arguments_json: '{}' }, '读取设备清单')
@@ -72,24 +80,28 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
   const records = query ? (result.data as Record<string, unknown> | undefined)?.equipment : result.objects;
   if (!Array.isArray(records) || records.some(r => !r || typeof r !== 'object' || (!query && !r.state)))
     return finish('设备服务未返回可识别的清单，请检查接口字段。');
-  if (!records.length) return finish(result.truncated ? '设备清单被截断，无法确认数量。' : '本次查询返回 0 条设备记录，请核对来源和范围。');
-  const rows = records.map(r => {
-    const state = query ? r : r.state;
-    return {
-      设备编号: field(query ? state : r, query ? ['equipment_id', 'id'] : ['id']),
-      设备名称: field(state, ['equipment_name', 'device_name', 'name', 'label']),
-      当前状态: field(state, ['current_status', 'status', 'current_state', 'state']),
-      所属产线: field(state, ['production_line_name', 'line_name', 'production_line', 'line', 'line_id']),
-    };
-  });
-  const columns = ['设备名称', '当前状态', '所属产线'];
-  if (rows.some(r => r.设备名称 === '未提供')) columns.unshift('设备编号');
-  const observed = records[0].observed_at;
+  const observed = records[0]?.observed_at;
   const time = result.as_of || (observed && records.every(r => r.observed_at === observed) ? observed : undefined);
-  emit({ type: 'a2ui_surface', surface: { surfaceId: 'devices_' + Date.now(), components: [
-    { id: 'devices', kind: 'table', title: '设备列表', columns, rows },
-  ] } });
-  return finish('来源：' + (result.source || world_id) + '。本次读取 ' + rows.length + ' 条' +
-    (result.truncated ? '（结果已截断）' : '') + '。' + (time ? '数据时间：' + time + '。' : '来源未提供数据时间。') +
-    (result.maturity ? '该来源尚未通过验证。' : '') + '缺失字段标为“未提供”。可选择「加入工作桌面」保存到草稿。');
+  return render(records, !!query, String(result.source || world_id), time, !!result.truncated, !!result.maturity);
+
+  function render(records: Record<string, unknown>[], direct: boolean, source: string, time: unknown, truncated: boolean, unverified: boolean) {
+    if (!records.length) return finish(truncated ? '设备清单被截断，无法确认数量。' : '本次查询返回 0 条设备记录，请核对来源和范围。');
+    const rows = records.map(r => {
+      const state = direct ? r : r.state as Record<string, unknown>;
+      return {
+        设备编号: field(direct ? state : r, direct ? ['equipment_id', 'id'] : ['id']),
+        设备名称: field(state, ['equipment_name', 'device_name', 'name', 'label']),
+        当前状态: field(state, ['current_status', 'status', 'current_state', 'state']),
+        所属产线: field(state, ['production_line_name', 'line_name', 'production_line', 'line', 'line_id']),
+      };
+    });
+    const columns = ['设备名称', '当前状态', '所属产线'];
+    if (rows.some(r => r.设备名称 === '未提供')) columns.unshift('设备编号');
+    emit({ type: 'a2ui_surface', surface: { surfaceId: 'devices_' + Date.now(), components: [
+      { id: 'devices', kind: 'table', title: '设备列表', columns, rows },
+    ] } });
+    return finish('来源：' + source + '。本次读取 ' + rows.length + ' 条' +
+      (truncated ? '（结果已截断）' : '') + '。' + (time ? '数据时间：' + time + '。' : '来源未提供数据时间。') +
+      (unverified ? '该来源尚未通过验证。' : '') + '缺失字段标为“未提供”。可选择「加入工作桌面」保存到草稿。');
+  }
 }
