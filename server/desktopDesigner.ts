@@ -1031,7 +1031,9 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       usage, usageBreakdown,
     };
   }
-  if (result && decisions.length) result.spec.decisions = decisions;
+  // Ambiguous history remains in the mandatory prompt, never a confirmed spec edit.
+  const confirmed = decisions.filter(d => d.kind !== 'instruction');
+  if (result && confirmed.length) result.spec.decisions = confirmed;
   const spec = result?.spec ?? prevSpec;
   let reply = result
     ? result.reply || '已整理设计规格，请核对目标、数据缺口和待确认事项。'
