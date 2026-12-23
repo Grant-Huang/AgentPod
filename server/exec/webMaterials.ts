@@ -5,41 +5,18 @@
  * 网页正文由 Tavily 随搜索结果返回，本机不直接访问搜到的网址，避免被引到内网地址。
  */
 import type { GatewaySettings, GroundSource, ModelEndpointConfig, StreamEvent, TokenUsage, UploadedDocumentContext } from '../../src/shared/types.ts';
-import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import { invokeGatewayModel, runSharedTavilyWebSearch } from '../gateway.ts';
 import { localDateInfo } from '../clock.ts';
 import { inferSearchOptions, normalizeUrl } from '../search.ts';
 import { throwIfAborted } from './abort.ts';
-import { MAX_WEB_MATERIALS, wantsWebSources, WEB_MATERIAL_CHARS } from './documentPlan.ts';
+import type { SourceResult } from './dataMaterials.ts';
+import { MATERIAL_CAPS } from './documentPlan.ts';
 import { modelObject } from './modelOutput.ts';
-import { wantsFresh } from './queryReuse.ts';
-import { requestedStoryline } from './storyline.ts';
 
+const { items: MAX_WEB_MATERIALS, chars: WEB_MATERIAL_CHARS } = MATERIAL_CAPS.web;
 const MAX_QUERIES = 5;
 /** 单个网页最多取这么多字符，避免一篇长文占满全部篇幅 */
 const PAGE_CHARS = 6000;
-/** 追问重做时，超过这个时间的网页素材重新搜索 */
-const REUSE_MS = 30 * 60_000;
-
-export interface WebMaterials {
-  docs: UploadedDocumentContext[];
-  /** 写进交付说明的取材问题，例如某个检索失败 */
-  notes: string[];
-}
-
-/** “换主线”只改写法，复用上次的素材；只放内存，服务重启后会重新搜索 */
-const recent = new Map<string, WebMaterials>();
-const MAX_RECENT = 8;
-const recentKey = (prompt: string, docs: UploadedDocumentContext[]) =>
-  JSON.stringify([prompt.split('\n换主线：')[0], docs.map((d) => d.docId)]);
-
-/** 追问合并重做能否沿用旧任务的网页素材：没有要求新资料，并且素材不太旧 */
-export function reusableWeb(old: WebMaterials | undefined, prompt: string, now = Date.now()): WebMaterials | undefined {
-  if (!old?.docs.length || wantsFresh(prompt)) return;
-  const mark = prompt.lastIndexOf(FOLLOW_UP_MARK);
-  if (mark >= 0 && wantsWebSources(prompt.slice(mark + FOLLOW_UP_MARK.length))) return;
-  return old.docs.every((d) => now - Date.parse(d.uploadedAt) < REUSE_MS) ? old : undefined;
-}
 
 /** 去掉网页正文里的图片和只有链接的导航行，减少无用内容 */
 export function cleanPage(raw: string): string {
@@ -64,17 +41,8 @@ export async function gatherWebMaterials(p: {
   emit: (ev: StreamEvent) => void;
   signal?: AbortSignal;
   record: (usage: TokenUsage | undefined, endpoint: ModelEndpointConfig, tier: 'lightweight') => void;
-}): Promise<WebMaterials> {
-  const { docs, emit, signal, settings } = p;
-  const prompt = p.prompt.split('\n换主线：')[0];
-  const key = recentKey(p.prompt, docs);
-  if (requestedStoryline(p.prompt)) {
-    const found = recent.get(key);
-    if (found) {
-      emit({ type: 'sources', items: sourcesOf(found.docs, docs.length) });
-      return structuredClone(found);
-    }
-  }
+}): Promise<SourceResult> {
+  const { prompt, docs, emit, signal, settings } = p;
 
   // —— 规划检索词 ——
   throwIfAborted(signal);
@@ -155,22 +123,13 @@ export async function gatherWebMaterials(p: {
     }
   }
 
-  const failure = errors.length ? errors[0] : '没有找到可用的网页';
-  if (!web.length && !docs.length)
-    throw Error('联网取材失败，没有材料可写，已停止，避免凭空编写。原因：' + failure);
-  const notes = !web.length ? ['联网取材失败，本文只依据附件：' + failure]
-    : [
-        errors.length ? errors.length + '/' + queries.length + ' 个检索方向失败：' + failure : '',
-        web.length < 3 ? '只找到 ' + web.length + ' 份网页素材，依据偏少' : '',
-      ].filter(Boolean);
+  const failure = errors[0] ?? '没有找到可用的网页';
   if (web.length) emit({ type: 'sources', items: sourcesOf(web, docs.length) });
-  const result = { docs: web, notes };
-  if (web.length) {
-    recent.delete(key);
-    recent.set(key, structuredClone(result));
-    if (recent.size > MAX_RECENT) recent.delete(recent.keys().next().value!);
-  }
-  return result;
+  const problems = !web.length ? [failure] : [
+    errors.length ? errors.length + '/' + queries.length + ' 个检索方向失败：' + failure : '',
+    web.length < 3 ? '只找到 ' + web.length + ' 份网页素材，依据偏少' : '',
+  ].filter(Boolean);
+  return { docs: web, problems };
 }
 
 /** 对话里的来源列表；编号接在附件之后，与写作时的“资料 N”一致 */

@@ -244,6 +244,8 @@ export interface UploadedDocumentContext {
   uploadedAt: string;
   /** 联网取得的素材才有；此时 uploadedAt 为获取时间 */
   web?: { url: string; domain?: string; publishedDate?: string };
+  /** 从工作簿、业务系统或知识库取得的素材才有；about 是文末来源列表里的出处说明 */
+  data?: { kind: 'sql' | 'world' | 'knowledge'; about: string };
 }
 
 export interface UploadedDocumentSummary {

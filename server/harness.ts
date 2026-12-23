@@ -1,7 +1,7 @@
 import { desktopDeviceList } from './desktopDeviceList.ts';
 import { modelObject } from './exec/modelOutput.ts';
 import { writeChapters } from './exec/chapterWriter.ts';
-import { gatherWebMaterials, sourcesOf } from './exec/webMaterials.ts';
+import { announce, gatherMaterials, stillValid, type MaterialContext } from './exec/materials.ts';
 import { matchSourceWriting, stagesFromDag } from './exec/sourceDag.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { nativeRuntime } from './thinking.ts';
@@ -1416,17 +1416,27 @@ export async function runHarnessSession(params: {
   const plan = source?.plan ?? writingPlan(prompt, docs, tables.length, settings.maxSteps);
   if (plan && !matchedSkills.some(s => !s.builtIn) && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
       !isWriteBlockedInCompare('create_artifact')) {
-    // 先取材、再写作：网页素材与附件合成同一份资料清单，写作器不区分来源
-    let web = checkpoint?.web;
-    if (plan.web && web?.docs.length) emit({ type: 'sources', items: sourcesOf(web.docs, docs.length) });
-    else if (plan.web) {
-      web = await gatherWebMaterials({ prompt, docs, settings, endpoint: settings.lightweight, emit, signal,
-        record: (u, endpoint, tier) => recordUsage(endpoint, tier, u) });
-      // 存进断点：重试和追问重做不必重新搜索；失败的取材不存，重试时再搜
-      if (checkpoint && web.docs.length) checkpoint.web = web;
+    // 先取材、再写作：各来源的素材与附件合成同一份资料清单，写作器不区分来源
+    const sourcing: MaterialContext | undefined = plan.gather && {
+      kinds: plan.gather, isolated: enterpriseAssets === 'none', prompt, docs, settings, endpoint: settings.lightweight, toolEndpoint: baseEndpoint,
+      workbookId, workbookName: session?.fileName, tables, disabledTables: [...disabledSet], schema: buildSchemaPrompt(tables, contextConfig?.tableNotes),
+      worldIds: contextConfig?.desktopWorldIds, emit, signal, queryLog: params.queryLog,
+      record: (u, endpoint, tier) => recordUsage(endpoint, tier, u),
+    };
+    let materials = sourcing && checkpoint?.materials;
+    if (sourcing && materials?.docs.length && await stillValid(materials, sourcing)) announce(materials, sourcing);
+    else if (sourcing) {
+      const outdated = materials;
+      materials = await gatherMaterials(sourcing);
+      if (checkpoint) {
+        // 素材换了，据旧素材提取的要点和章节就不能续用
+        if (outdated || materials.docs.length) checkpoint.draft = undefined;
+        // 存进断点：重试和追问重做不必重新取材；失败的取材不存，重试时再取
+        checkpoint.materials = materials.docs.length ? materials : undefined;
+      }
     }
     const steps = await writeChapters({
-      plan, prompt, docs: [...docs, ...(plan.web ? web?.docs ?? [] : [])], sourceNotes: plan.web ? web?.notes : undefined, settings, endpoint: baseEndpoint, emit, signal,
+      plan, prompt, docs: [...docs, ...(materials?.docs ?? [])], sourceNotes: materials?.notes, settings, endpoint: baseEndpoint, emit, signal,
       stages: source && stagesFromDag(source.dag, settings, baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
       context: [params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,

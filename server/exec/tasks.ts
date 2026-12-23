@@ -5,7 +5,7 @@ import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { chapterBudget, documentOutput, writingPlan } from './documentPlan.ts';
 import { matchSourceWriting } from './sourceDag.ts';
-import { reusableWeb } from './webMaterials.ts';
+import { reusableMaterials } from './materials.ts';
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
@@ -123,6 +123,12 @@ export function taskFailureCode(detail?: string): string {
   if (/执行超时|没有(?:开始)?返回(?:新)?内容/.test(detail ?? '')) return 'TIMEOUT';
   if (/预算耗尽/.test(detail ?? '')) return 'BUDGET_EXCEEDED';
   return 'FAILED';
+}
+
+/** 业务系统数据不额外落盘：素材和据此提取的断点不写进任务文件，重启后重试会重新取证 */
+function persistable(input: ChatInput): ChatInput {
+  if (!input.checkpoint?.materials?.docs.some((d) => d.data?.kind === 'world')) return input;
+  return { ...input, checkpoint: { docs: input.checkpoint.docs } };
 }
 
 export class TaskManager {
@@ -247,7 +253,7 @@ export class TaskManager {
     }
     // 追问合并重做：新任务仍是分章写作时，带上旧任务的通读要点与章节
     if (input.checkpoint && p.reuse && p.tier === 'native') {
-      input.checkpoint.web = reusableWeb(p.reuse.web, input.prompt);
+      input.checkpoint.materials = reusableMaterials(p.reuse.materials, input.prompt);
       const draft = reusableDraft(p.reuse, input.checkpoint);
       if (draft) input.checkpoint.draft = draft;
     }
@@ -711,7 +717,7 @@ export class TaskManager {
         .slice(0, MAX_PERSISTED_TASKS)
         .map((task) => ({
           task,
-          input: this.inputs.get(task.taskId)!,
+          input: persistable(this.inputs.get(task.taskId)!),
           events: (this.events.get(task.taskId) || []).slice(-MAX_EVENTS_PER_TASK),
         }));
       const tmp = `${this.file}.tmp`;

@@ -20,6 +20,8 @@ export type QueryRecord =
   | { kind: 'sql'; at: number; workbookId: string; sql: string; purpose: string }
   | { kind: 'world'; at: number; tool: 'world_query' | 'world_observe'; args: Record<string, unknown>; result: Record<string, unknown> };
 
+export type WorldQueryRecord = Extract<QueryRecord, { kind: 'world' }>;
+
 export const SEARCH_REUSE_MS = 30 * 60_000;
 export const WORLD_REUSE_MS = 10 * 60_000;
 const MAX_RECORDS = 20;
@@ -54,14 +56,14 @@ export function recordQuery(log: QueryRecord[] | undefined, record: QueryRecord)
 }
 
 /** 世界读取结果能否留给追问：依附于当次分析账本的结果（试算快照）不留，随“现在”变化的字段去掉 */
-export function worldRecord(tool: string, args: Record<string, unknown>, result: Record<string, unknown>): QueryRecord | undefined {
+export function worldRecord(tool: string, args: Record<string, unknown>, result: Record<string, unknown>): WorldQueryRecord | undefined {
   if ((tool !== 'world_query' && tool !== 'world_observe') || result.ok !== true || 'snapshot_registered' in result) return;
   const { relative_window: _window, reconcile: _reconcile, ...kept } = result;
   return { kind: 'world', at: Date.now(), tool, args, result: kept };
 }
 
 /** 重查一次：世界仍可用、该操作仍开放、来源没换过。无法证明是同一来源时一律不沿用 */
-async function worldStillValid(r: Extract<QueryRecord, { kind: 'world' }>): Promise<boolean> {
+export async function worldStillValid(r: WorldQueryRecord): Promise<boolean> {
   try {
     const { caps, operations } = await getWorldRegistry().visibleOperations(String(r.args.world_id ?? ''));
     if (!caps.card?.source.instance) return false;

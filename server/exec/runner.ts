@@ -14,8 +14,8 @@ export interface ChatInput {
   directUsage?: import('../../src/shared/types.ts').TokenUsage;
   /** Private task persistence only. */
   checkpoint?: { docs: import('../../src/shared/types.ts').UploadedDocumentContext[]; draft?: string; notes?: string;
-    /** 联网取得的写作素材；重试和追问重做时沿用，不重新搜索 */
-    web?: import('./webMaterials.ts').WebMaterials };
+    /** 取得的写作素材；重试和追问重做时沿用。含业务系统数据时不写进任务文件 */
+    materials?: import('./materials.ts').Materials };
   attemptStartTokens?: number;
   /** 所属的 A/B 对照轮次；排队、重试、重启后执行时据此恢复写入拦截（见 sharedResults.ts） */
   compare?: import('../sharedResults.ts').RunScope;
