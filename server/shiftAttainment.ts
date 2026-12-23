@@ -12,6 +12,13 @@ import type { CardOperation, WorldCard } from './world/types.ts';
 import type { WorldRegistry } from './world/registry.ts';
 import { WorldError } from './world/errors.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
+import type {
+  AttainmentClue,
+  AttainmentFact,
+  AttainmentReport,
+  AttainmentScope,
+  EvidenceRef,
+} from '../src/shared/shiftAttainment.ts';
 
 export const ATTAINMENT_CONTRACT = 'shift_attainment@1';
 export const LOSSES_CONTRACT = 'equipment_losses@1';
@@ -27,50 +34,7 @@ const MAX_DEVICE_CLUES = 5;
 /** 回包缺口里表示“工单没有产线归属”的代码：出现时合格量是运行级数值 */
 const LINE_ALIAS_GAP = 'work_order_line_alias';
 
-export interface AttainmentScope {
-  line: string;
-  shift: string;
-  local_date: string;
-}
-
-export interface EvidenceRef {
-  id: string;
-  contract: string;
-  operation: string;
-  committedMinute: number | null;
-  truncated: boolean;
-  pages: number;
-}
-
-export interface AttainmentFact {
-  key: string;
-  label: string;
-  value: number | string | null;
-  unit?: string;
-  /** line：本线数值；run：整个运行的数值（来源无法按产线归属） */
-  coverage: 'line' | 'run' | 'shift';
-  evidence: string;
-}
-
-export interface AttainmentClue {
-  kind: 'equipment' | 'quality';
-  subject: string;
-  text: string;
-  evidence: string;
-}
-
-export interface AttainmentReport {
-  analysisId: string;
-  version: number;
-  scope: AttainmentScope;
-  shiftEnded: boolean | null;
-  window: { fromMinute: number; toMinute: number } | null;
-  facts: AttainmentFact[];
-  clues: AttainmentClue[];
-  gaps: string[];
-  notes: string[];
-  evidence: EvidenceRef[];
-}
+export type { AttainmentScope, EvidenceRef, AttainmentFact, AttainmentClue, AttainmentReport };
 
 type Data = Record<string, unknown>;
 

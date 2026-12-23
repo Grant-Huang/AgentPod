@@ -220,3 +220,18 @@ describe('班次达成：假世界集成', () => {
     await assert.rejects(runAnalysis('shift-attainment', { ...SCOPE, line: 'LINE-B' }), /限定范围/);
   });
 });
+
+describe('班次达成：界面展示辅助', () => {
+  it('达成率按百分比，空值写“无数据”而不是 0，时间窗按运行分钟原样展示', async () => {
+    const { formatFactValue, formatWindow, scopeComplete } = await import('../src/shared/shiftAttainment.ts');
+    assert.equal(formatFactValue({ key: 'attainment_rate', value: 0.8 }), '80%');
+    assert.equal(formatFactValue({ key: 'attainment_rate', value: 0.8125 }), '81.3%');
+    assert.equal(formatFactValue({ key: 'plan_quantity', value: null }), '无数据');
+    assert.equal(formatFactValue({ key: 'qualified_quantity', value: 0 }), '0');
+    assert.equal(formatFactValue({ key: 'overdue_open', value: 2, unit: '张' }), '2 张');
+    assert.equal(formatWindow({ fromMinute: 0, toMinute: 101 }), '运行分钟 0–101（左闭右开）');
+    assert.match(formatWindow(null), /尚未开始/);
+    assert.equal(scopeComplete({ line: 'L', shift: 'S', local_date: ' ' }), false);
+    assert.equal(scopeComplete(SCOPE), true);
+  });
+});
