@@ -5,7 +5,7 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import type { ViteDevServer } from 'vite';
-import { createAuth, loadSessionSecret, resolveAuthMode } from './server/auth.ts';
+import { createAuth, loadSessionSecret, requireDirectLocal, resolveAuthMode } from './server/auth.ts';
 import { DESKTOP_HOST_FRAME_SRC_POLICY } from './src/shared/desktopTypes.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from './src/shared/types.ts';
 
@@ -51,6 +51,7 @@ async function startServer() {
   if (process.env.AGENTPOD_TRUST_PROXY?.trim()) {
     app.set('trust proxy', process.env.AGENTPOD_TRUST_PROXY.trim());
   }
+  if (!authMode.config) app.use(requireDirectLocal);
   const auth = createAuth({
     config: authMode.config,
     secret: authMode.config ? loadSessionSecret(process.env) : '',

@@ -64,12 +64,14 @@ describe('凭据读取与启动规则', () => {
     assert.equal(resolveListenHost({}), '127.0.0.1');
     assert.equal(resolveListenHost({ AGENTPOD_HOST: ' 0.0.0.0 ' }), '0.0.0.0');
     for (const h of ['127.0.0.1', 'localhost', '::1', '127.1.2.3']) assert.equal(isLoopbackHost(h), true, h);
-    for (const h of ['0.0.0.0', '::', '192.168.1.5', '10.0.0.2']) assert.equal(isLoopbackHost(h), false, h);
+    for (const h of ['0.0.0.0', '::', '192.168.1.5', '10.0.0.2', '127.example.invalid', '127.400.0.1']) assert.equal(isLoopbackHost(h), false, h);
   });
 
   it('默认关门：没配凭据 + 非本机地址 → 拒绝启动；其余组合放行', () => {
     assert.throws(() => resolveAuthMode({ AGENTPOD_HOST: '0.0.0.0' }), /没有配置登录/);
     assert.throws(() => resolveAuthMode({ AGENTPOD_HOST: '192.168.1.5' }), /AGENTPOD_USER/);
+    assert.throws(() => resolveAuthMode({ AGENTPOD_TRUST_PROXY: 'loopback' }), /没有配置登录/);
+    assert.throws(() => resolveAuthMode({ AGENTPOD_COOKIE_SECURE: '1' }), /没有配置登录/);
     assert.deepEqual(resolveAuthMode({}), { host: '127.0.0.1', config: null });
     const withAuth = { AGENTPOD_HOST: '0.0.0.0', AGENTPOD_USER: 'admin', AGENTPOD_PASSWORD_HASH: HASH };
     assert.deepEqual(resolveAuthMode(withAuth), { host: '0.0.0.0', config: CONFIG });
@@ -354,11 +356,13 @@ describe('真实 server.ts 进程', () => {
     const port = await freePort();
     const { child, out } = startServer(dir, {
       PORT: String(port), AGENTPOD_HOST: '127.0.0.1', AGENTPOD_USER: 'admin', AGENTPOD_PASSWORD_HASH: HASH,
+      AGENTPOD_TRUST_PROXY: 'loopback',
     });
     children.push(child);
     const base = `http://127.0.0.1:${port}`;
     await waitFor(async () => (await fetch(`${base}/api/health`)).ok);
     assert.match(out(), /登录已启用/);
+    assert.equal((await fetch(base + '/api/skills', { headers: { 'X-Forwarded-Proto': 'https' } })).status, 401);
     const plainHealth = await fetch(`${base}/api/health`);
     assert.deepEqual(await plainHealth.json(), { ok: true });
     const healthWithTiers = await fetch(`${base}/api/health?tiers=1`);
@@ -395,7 +399,7 @@ describe('真实 server.ts 进程', () => {
         escalation: defaults.escalation.provider === 'local',
       },
     });
-    const authed = await fetch(`${base}/api/skills`, { headers: { Cookie: c.pair } });
+    const authed = await fetch(`${base}/api/skills`, { headers: { Cookie: c.pair, 'X-Forwarded-Proto': 'https' } });
     assert.equal(authed.status, 200, '登录后真实接口可用');
 
     const authFile = path.join(dir, '.agentpod_auth.json');
@@ -411,5 +415,24 @@ describe('真实 server.ts 进程', () => {
     await waitFor(async () => (await fetch(`${base}/api/health`)).ok);
     assert.equal((await fetch(`${base}/api/skills`)).status, 200);
     assert.match(out(), /登录未启用/);
+    assert.equal((await fetch(base + '/api/skills', { headers: { Origin: base } })).status, 200);
+    for (const [name, value] of Object.entries({
+      Forwarded: 'proto=https', 'X-Forwarded-For': '192.0.2.1', 'X-Forwarded-Proto': 'https',
+      'CF-Connecting-IP': '192.0.2.2', 'CF-Ray': 'test', Via: '1.1 test',
+      Origin: 'https://shared.invalid', 'Sec-Fetch-Site': 'cross-site',
+    })) {
+      const res = await fetch(base + '/api/skills', { headers: { [name]: value } });
+      assert.equal(res.status, 403, name);
+      assert.equal(res.headers.get('cache-control'), 'no-store');
+    }
+    for (const host of ['shared.invalid', '127.example.invalid', 'localhost:1']) {
+      const status = await new Promise<number | undefined>((resolve, reject) => {
+        http.get(base + '/', { headers: { Host: host } }, res => {
+          res.resume();
+          resolve(res.statusCode);
+        }).on('error', reject);
+      });
+      assert.equal(status, 403, host);
+    }
   });
 });

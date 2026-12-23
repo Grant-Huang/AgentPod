@@ -11,6 +11,7 @@
  *
  * 这是一道很薄的门：登录后可改模型密钥、装技能、跑沙箱代码，所以密码请用 `npm run auth:hash` 生成的长随机串。
  */
+import { isIPv4 } from 'node:net';
 import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
@@ -102,8 +103,28 @@ export function resolveListenHost(env: NodeJS.ProcessEnv): string {
 
 export function isLoopbackHost(host: string): boolean {
   const h = host.trim().toLowerCase();
-  return h === 'localhost' || h === '::1' || h === '[::1]' || h === '127.0.0.1' || h.startsWith('127.');
+  return h === 'localhost' || h === '::1' || h === '[::1]' || (isIPv4(h) && h.startsWith('127.'));
 }
+
+/** Anonymous mode is for direct local HTTP only. A local peer alone can be a tunnel. */
+export const requireDirectLocal: express.RequestHandler = (req, res, next) => {
+  const peer = req.socket.remoteAddress?.replace(/^::ffff:/i, '') ?? '';
+  const host = req.headers.host?.toLowerCase() ?? '';
+  const authority = /^(localhost|127(?:[.]\d{1,3}){3}|\[::1\])(?::(\d{1,5}))?$/.exec(host);
+  const forwarded = Object.keys(req.headers).some(name =>
+    name === 'forwarded' || name.startsWith('x-forwarded-') || name === 'via' ||
+    name === 'x-real-ip' || name === 'cf-connecting-ip' || name === 'cf-ray');
+  const origin = req.headers.origin;
+  const site = req.headers['sec-fetch-site'];
+  if (!isLoopbackHost(peer) || !authority || !isLoopbackHost(authority[1]) ||
+      Number(authority[2] ?? 80) !== req.socket.localPort || forwarded ||
+      (origin !== undefined && origin !== 'http://' + host) ||
+      (site !== undefined && site !== 'same-origin' && site !== 'none')) {
+    res.set('Cache-Control', 'no-store').status(403).json({ error: '仅允许本机直连，共享访问请先配置登录。' });
+    return;
+  }
+  next();
+};
 
 export interface AuthMode {
   host: string;
@@ -119,6 +140,9 @@ export interface AuthMode {
 export function resolveAuthMode(env: NodeJS.ProcessEnv): AuthMode {
   const host = resolveListenHost(env);
   const config = loadAuthConfig(env);
+  if (!config && (env.AGENTPOD_TRUST_PROXY?.trim() || env.AGENTPOD_COOKIE_SECURE === '1')) {
+    throw new Error('已配置代理或安全 Cookie，但没有配置登录。请设置 AGENTPOD_USER 与 AGENTPOD_PASSWORD_HASH。');
+  }
   if (!config && !isLoopbackHost(host)) {
     throw new Error(
       `服务将监听在 ${host}（非本机地址），但没有配置登录。请设置 AGENTPOD_USER 与 AGENTPOD_PASSWORD_HASH（运行 \`npm run auth:hash\` 生成），` +
