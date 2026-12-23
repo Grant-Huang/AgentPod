@@ -3,8 +3,10 @@
  */
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeFollowUp, supersedeRunningTurns } from '../src/shared/followUpMerge.ts';
+import { latestFollowUp, mergeFollowUp, supersedeRunningTurns } from '../src/shared/followUpMerge.ts';
 import { describePrevious, reusableDraft } from '../server/exec/reuse.ts';
+import { buildAck } from '../server/exec/router.ts';
+import { stripProvisionalTaskAck } from '../src/shared/chatStreamReducer.ts';
 import { documentOutput } from '../server/exec/documentPlan.ts';
 import type { ChatMessage, TaskRecord, UploadedDocumentContext } from '../src/shared/types.ts';
 
@@ -36,6 +38,18 @@ describe('追问合并', () => {
     assert.equal(old.taskState, 'cancelled');
     assert.equal(old.isStreaming, false);
     assert.equal(old.stopped, true);
+    assert.equal(old.superseded, true);
+  });
+  it('确认语引用最近一次补充，而不是重复原问题', () => {
+    const base = [msg({ role: 'user', content: '说说两种排产方式各自的优点和缺点以及适用的工厂类型' }), running[1]];
+    const first = mergeFollowUp(base, '只看小批量');
+    const again = mergeFollowUp([msg({ role: 'user', content: '只看小批量', mergedPrompt: first }), running[1]], '再加\n一个例子');
+    assert.equal(latestFollowUp(again), '再加\n一个例子');
+    assert.equal(latestFollowUp('普通提问'), undefined);
+    const ack = buildAck('native', again, false);
+    assert.match(ack, /按补充要求「再加 一个例子」重新处理/);
+    // 仍是临时确认语，正文产出后能被清掉
+    assert.equal(stripProvisionalTaskAck(ack + '\n\n正文'), '正文');
   });
 });
 

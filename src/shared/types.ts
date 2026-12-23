@@ -1131,6 +1131,10 @@ export interface ChatMessage {
   stopped?: boolean;
   /** 追问合并重做时实际发给服务端的提问（原问题 + 追问）；界面仍显示 content */
   mergedPrompt?: string;
+  /** 本条回复是对任务中途补充要求的响应；内容为补充原文，界面据此显示“已收到补充要求” */
+  followUp?: string;
+  /** 因用户补充要求而停止，由后面一条回复接替（区别于用户主动终止） */
+  superseded?: boolean;
   attachments?: ChatAttachmentChip[];
   intent?: IntentKind;
   matchedSkills?: string[];

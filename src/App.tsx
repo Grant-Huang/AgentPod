@@ -515,6 +515,20 @@ function AssistantMessageView({
 }) {
   return (
     <div>
+      {/* 对中途补充的响应：不属于正文，任务结束后仍保留，也不会进入发给模型的历史 */}
+      {message.followUp && (
+        <div
+          role="status"
+          className="mb-3 flex items-start gap-2 rounded-lg border border-blue-200 bg-blue-50/70 px-3.5 py-2.5 text-xs leading-relaxed text-blue-900"
+        >
+          <Check className="mt-0.5 h-4 w-4 shrink-0 text-blue-600" strokeWidth={1.5} />
+          <div className="min-w-0">
+            <div className="line-clamp-2 break-words">已收到补充要求：「{message.followUp}」</div>
+            <div className="text-blue-700">上一轮已停止，本条回复结合原要求与补充要求重新处理。</div>
+          </div>
+        </div>
+      )}
+
       <TraceAccordion message={message} />
 
       {message.escalated && (
@@ -731,7 +745,11 @@ function AssistantMessageView({
       )}
 
       {message.stopped && (
-        <div className="mt-3 text-[11px] text-slate-500">已停止生成（已生成的内容予以保留）</div>
+        <div className="mt-3 text-[11px] text-slate-500">
+          {message.superseded
+            ? '已收到补充要求，本轮停止，由下方新回复接着处理（已生成的内容予以保留）'
+            : '已停止生成（已生成的内容予以保留）'}
+        </div>
       )}
 
       {message.error && (
@@ -2163,6 +2181,9 @@ export default function App() {
       installedSkills: [],
       suggestions: [],
       isStreaming: true,
+      // 补充要求一发出就在会话里给出响应，不等服务端路由
+      followUp: followUp ? trimmed : undefined,
+      liveStatus: followUp ? '正在结合补充要求重新处理' : undefined,
     };
 
     const sessCtx = session.contextConfig || DEFAULT_CONTEXT_CONFIG;
