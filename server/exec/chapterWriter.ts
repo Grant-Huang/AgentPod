@@ -190,10 +190,15 @@ function takeDiagram(text: string) {
 }
 /** 成品会自动编章号，去掉模型写在章名里的“第一章”，避免重复 */
 const plainHeading = (s: string) => s.replace(/^第\s*[\d一二三四五六七八九十]+\s*章\s*[：:、.·—-]*\s*/, '') || s;
-/** 模型常把要点编号写成 "12"、"[12]"；取出数字，只保留真实存在的编号 */
+/** 模型常把编号写成 "1"、"[12]"，行号写成 "1-12"：取第一个数字；没有数字时返回空 */
+const numberIn = (x: unknown): number | undefined => {
+  const n = typeof x === 'string' ? Number(/\d+/.exec(x)?.[0]) : x;
+  return Number.isInteger(n) ? (n as number) : undefined;
+};
+/** 要点编号列表，去掉取不出数字的 */
 const cardIds = (value: unknown): number[] =>
   Array.isArray(value)
-    ? [...new Set(value.map((x) => (typeof x === 'string' ? Number(/\d+/.exec(x)?.[0]) : x)).filter(Number.isInteger) as number[])]
+    ? [...new Set(value.map(numberIn).filter((n) => n !== undefined))]
     : [];
 /** 大纲必须挂上通读要点：没有要点的章节只能拿到某个行号附近的原文，写出来会跑偏。开场或结尾最多允许一章不挂 */
 function requireCards(draft: Draft, cards: Card[]): Draft {
@@ -206,18 +211,22 @@ function requireCards(draft: Draft, cards: Card[]): Draft {
   return { ...draft, outline: items, cards };
 }
 function outline(data: any, plan: Plan): Draft {
-  const title = text(data.title);
+  // 只让模型列大纲时，它会把标题也写成“某某报告大纲”
+  const title = text(data.title).replace(/(\S{2,})大纲$/, '$1');
   const items: Chapter[] = Array.isArray(data.outline)
-    ? data.outline.map((c: any) => ({
+    ? data.outline.map((c: any) => {
+      const reuse = numberIn(c?.reuse);
+      return {
         heading: plainHeading(text(c?.heading, 80)),
         focus: text(c?.focus, 240),
-        doc: Number.isInteger(c?.doc) ? c.doc : 1,
-        line: Number.isInteger(c?.line) ? c.line : 0,
+        doc: numberIn(c?.doc) ?? 1,
+        line: numberIn(c?.line) ?? 0,
         cards: cardIds(c?.cards),
         ...parseChapterContract(c),
         // 模型用 reuse（从 1 起）指定沿用旧章节；断点里存的是 keep（从 0 起）
-        ...(Number.isInteger(c?.keep) ? { keep: c.keep } : Number.isInteger(c?.reuse) ? { keep: c.reuse - 1 } : {}),
-      }))
+        ...(Number.isInteger(c?.keep) ? { keep: c.keep } : reuse ? { keep: reuse - 1 } : {}),
+      };
+    })
     : [];
   if (
     !title ||
