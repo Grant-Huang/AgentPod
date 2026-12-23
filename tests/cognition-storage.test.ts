@@ -89,6 +89,26 @@ describe('认知数据文件读不出来时不覆盖原文件', () => {
       ['客单价口径', '财年']
     );
     assert.equal(cognition.getCognitionSnapshot().loadError, undefined);
-    assert.equal(fs.existsSync(`${FILE}.tmp`), false);
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => f.endsWith('.tmp')), []);
+  });
+
+  it('保存失败：报错，内存里的数据不变，恢复后可再次保存', () => {
+    const before = JSON.stringify(cognition.getCognitionSnapshot());
+    const memId = cognition.getCognitionSnapshot().memories[0].id;
+    const tasteId = cognition.getCognitionSnapshot().tasteRules[0].id;
+    // 目标换成非空目录，改名必然失败（root 也一样）
+    fs.renameSync(FILE, `${FILE}.keep`);
+    fs.mkdirSync(path.join(FILE, 'x'), { recursive: true });
+    for (const call of [
+      () => cognition.upsertMemoryEntry({ key: '新主题', content: '新内容' }),
+      () => cognition.updateMemoryStatusOrContent(memId, { content: '改掉' }),
+      () => cognition.deleteMemoryEntry(memId),
+      () => cognition.updateSoulCharter({ identity: '改掉' }),
+      () => cognition.toggleOrUpdateTasteRule(tasteId, { enabled: false }),
+    ]) assert.throws(call, /认知数据保存失败/);
+    assert.equal(JSON.stringify(cognition.getCognitionSnapshot()), before);
+    fs.rmSync(FILE, { recursive: true });
+    fs.renameSync(`${FILE}.keep`, FILE);
+    assert.equal(cognition.deleteMemoryEntry(memId), true);
   });
 });

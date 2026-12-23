@@ -178,7 +178,10 @@ export function CognitionSettingsPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ status }),
       });
-      if (res.ok) await onRefreshCognition();
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || '记忆状态保存失败');
+      await onRefreshCognition();
+    } catch (err) {
+      onFeedback({ type: 'err', text: err instanceof Error ? err.message : '记忆状态保存失败' });
     } finally {
       setBusyKey(null);
     }
@@ -190,7 +193,10 @@ export function CognitionSettingsPanel({
       const res = await fetch(`/api/cognition/memories/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
-      if (res.ok) await onRefreshCognition();
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || '删除记忆失败');
+      await onRefreshCognition();
+    } catch (err) {
+      onFeedback({ type: 'err', text: err instanceof Error ? err.message : '删除记忆失败' });
     } finally {
       setBusyKey(null);
     }
@@ -287,7 +293,10 @@ export function CognitionSettingsPanel({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ enabled }),
       });
-      if (res.ok) await onRefreshCognition();
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || '输出规则保存失败');
+      await onRefreshCognition();
+    } catch (err) {
+      onFeedback({ type: 'err', text: err instanceof Error ? err.message : '输出规则保存失败' });
     } finally {
       setBusyKey(null);
     }
@@ -299,7 +308,10 @@ export function CognitionSettingsPanel({
       const res = await fetch(`/api/cognition/taste/${encodeURIComponent(id)}`, {
         method: 'DELETE',
       });
-      if (res.ok) await onRefreshCognition();
+      if (!res.ok) throw new Error((await res.json().catch(() => null))?.error || '删除输出规则失败');
+      await onRefreshCognition();
+    } catch (err) {
+      onFeedback({ type: 'err', text: err instanceof Error ? err.message : '删除输出规则失败' });
     } finally {
       setBusyKey(null);
     }

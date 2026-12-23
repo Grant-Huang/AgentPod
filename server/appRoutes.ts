@@ -63,7 +63,6 @@ import {
   updateExistingDag,
 } from './dagEngine.ts';
 import {
-  CognitionFileError,
   decideSoulProposal,
   deleteMemoryEntry,
   deleteTasteRule,
@@ -78,6 +77,7 @@ import {
   upsertMemoryEntry,
   upsertTasteRule,
 } from './cognition.ts';
+import { JsonFileError } from './jsonFile.ts';
 import {
   getWorkspaceGovernancePrefs,
   updateWorkspaceGovernancePrefs,
@@ -833,9 +833,9 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
-  // 没有自带 try 的认知路由在数据文件读不出来时落到这里，返回固定提示而不是默认错误页
+  // 没有自带 try 的认知路由在数据文件读不出来或保存失败时落到这里，返回固定提示而不是默认错误页
   app.use('/api/cognition', (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (!(err instanceof CognitionFileError)) {
+    if (!(err instanceof JsonFileError)) {
       next(err);
       return;
     }
@@ -1032,13 +1032,15 @@ export function registerApiRoutes(app: express.Router): void {
   app.get('/api/tasks', (req, res) => {
     const conversationId = req.query.conversationId ? String(req.query.conversationId) : undefined;
     const activeOnly = req.query.active === '1';
-    res.json({ tasks: taskManager.list({ conversationId, activeOnly }) });
+    const tasks = taskManager.list({ conversationId, activeOnly });
+    // 任务记录读不出来或存不下时带上原因，免得把“历史丢了”误认为“没有任务”
+    res.json({ tasks, ...(taskManager.storageError ? { storageError: taskManager.storageError } : {}) });
   });
 
   app.get('/api/tasks/:id', (req, res) => {
     const task = taskManager.get(req.params.id);
     if (!task) {
-      res.status(404).json({ error: '任务不存在' });
+      res.status(404).json({ error: taskManager.storageError ?? '任务不存在' });
       return;
     }
     res.json({ task });
@@ -1048,7 +1050,7 @@ export function registerApiRoutes(app: express.Router): void {
   app.get('/api/tasks/:id/stream', async (req, res) => {
     const task = taskManager.get(req.params.id);
     if (!task) {
-      res.status(404).json({ error: '任务不存在' });
+      res.status(404).json({ error: taskManager.storageError ?? '任务不存在' });
       return;
     }
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');

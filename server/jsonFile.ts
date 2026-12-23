@@ -24,11 +24,11 @@ export function readJsonFile<T>(file: string, label: string, isValid: (raw: unkn
   throw new JsonFileError(`${label}文件格式无效，已停止写入并保留原文件，请修复或从备份恢复后重试`);
 }
 
-/** 原子写入，权限 0600；失败抛 JsonFileError，原文件保持不变。 */
-export function writeJsonFile(file: string, label: string, data: unknown): void {
+/** 原子写入，权限 0600；失败抛 JsonFileError，原文件保持不变。indent=0 为紧凑格式，用于频繁保存的大文件。 */
+export function writeJsonFile(file: string, label: string, data: unknown, indent = 2): void {
   const tmp = `${file}.${randomBytes(6).toString('hex')}.tmp`;
   try {
-    fs.writeFileSync(tmp, JSON.stringify(data, null, 2), { mode: 0o600, flag: 'wx' });
+    fs.writeFileSync(tmp, JSON.stringify(data, null, indent), { mode: 0o600, flag: 'wx' });
     fs.renameSync(tmp, file);
   } catch (e) {
     fs.rmSync(tmp, { force: true });
