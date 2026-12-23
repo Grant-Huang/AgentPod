@@ -58,7 +58,7 @@ import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest
 import { TaskAbortedError, throwIfAborted } from './exec/abort.ts';
 import { createStreamProgress, describeStreamProgress } from './modelStream.ts';
 import { deliveryPhase, chapterBudget, documentBrief, documentOutput, documentOutputs, FILE_FORMAT, type FileFormat, wantsWebSources, writingPlan } from './exec/documentPlan.ts';
-import { isSvgDesignRequest, wantsInlineFigure } from './exec/router.ts';
+import { isSvgDesignRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
 import { looksLikeSkippedWorldTools, PLAN_ANSWER_NOTICE, PLAN_ANSWER_NUDGE, WORLD_PROMPT_RE } from './world/planAnswer.ts';
@@ -873,10 +873,9 @@ export function selectToolsForWorkflow(
   if (MEMORY_TOOL_HINT_RE.test(prompt)) {
     toolSet.add('save_memory');
   }
-  // propose_soul_update 只生成「待审批」的提案、永远不直接改宪章，常驻通用问答的代价和风险都低；
-  // 这样用户换一种说法调整身份时，模型也拿得到工具。其他工作流仍按措辞门控。
-  // 例外：要求回答配图时它往往是唯一的工具，实测模型会拿它凑数，提交没人要求的提案，所以不带。
-  if ((workflow === 'general_qa' && !wantsInlineFigure(prompt)) || SOUL_TOOL_HINT_RE.test(prompt)) {
+  // propose_soul_update 也按措辞门控：常驻时它往往是普通问答里唯一的工具，
+  // 实测模型会拿它凑数，提交没人要求的提案。漏掉的说法补到 SOUL_TOOL_HINT_RE。
+  if (SOUL_TOOL_HINT_RE.test(prompt)) {
     toolSet.add('propose_soul_update');
   }
 
@@ -890,6 +889,44 @@ export function selectToolsForWorkflow(
   }
   const globallyEnabled = getEnabledToolIds();
   return Array.from(toolSet).filter((t) => globallyEnabled.has(t));
+}
+
+/** 模型偶尔把键名写成 "title : " 或 "xKey:"：去掉末尾的冒号和空格，否则标题、横轴会丢。已有正确键名时不覆盖 */
+function cleanComponentKeys(raw: Record<string, unknown>): Record<string, unknown> {
+  const item: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(raw)) {
+    const name = key.replace(/[\s:：]+$/, '');
+    if (name && (name === key || !(name in raw))) item[name] = value;
+  }
+  return item;
+}
+
+/** 模型没给标题时图表用的默认标题 */
+const DEFAULT_CHART_TITLE = '数据分布与趋势图';
+
+/** 去掉重复的图：图型、横轴、系列和数值（取 4 位有效数字，容忍模型抄数时取整）都相同，且至少一张没有自己的标题时，只留有标题（或先出现）的那张 */
+function dropDuplicateCharts(components: A2UIComponent[]): A2UIComponent[] {
+  const kept: A2UIComponent[] = [];
+  const seen = new Map<string, number>();
+  for (const c of components) {
+    if (c.kind !== 'chart') {
+      kept.push(c);
+      continue;
+    }
+    const cell = (v: unknown) => (typeof v === 'number' ? v.toPrecision(4) : v);
+    const keys = [c.xKey, ...c.series.map((s) => s.dataKey)];
+    const key = JSON.stringify([c.chartType, keys, c.data.map((d) => keys.map((k) => cell(d[k])))]);
+    const at = seen.get(key);
+    const earlier = at === undefined ? undefined : kept[at];
+    if (at !== undefined && c.title === DEFAULT_CHART_TITLE) continue;
+    if (at !== undefined && earlier?.title === DEFAULT_CHART_TITLE) {
+      kept[at] = c;
+      continue;
+    }
+    if (at === undefined) seen.set(key, kept.length);
+    kept.push(c);
+  }
+  return kept;
 }
 
 export function normalizeA2UIComponents(
@@ -921,7 +958,7 @@ export function normalizeA2UIComponents(
 
   rawComponents.forEach((raw, idx) => {
     if (!raw || typeof raw !== 'object') return;
-    const item = raw as Record<string, unknown>;
+    const item = cleanComponentKeys(raw as Record<string, unknown>);
     const id = typeof item.id === 'string' && item.id ? item.id : `comp_${idx + 1}`;
     const kind = String(item.kind || '');
 
@@ -1107,7 +1144,7 @@ export function normalizeA2UIComponents(
       valid.push({
         id,
         kind: 'chart',
-        title: typeof item.title === 'string' && item.title ? item.title : '数据分布与趋势图',
+        title: typeof item.title === 'string' && item.title ? item.title : DEFAULT_CHART_TITLE,
         subtitle: typeof item.subtitle === 'string' ? item.subtitle : undefined,
         chartType,
         ...(resolved.preset ? { preset: resolved.preset } : {}),
@@ -1228,7 +1265,7 @@ export function normalizeA2UIComponents(
     scenarioCtx?.rejections?.push(LONE_FIGURE_REASON);
     return [];
   }
-  return valid;
+  return dropDuplicateCharts(valid);
 }
 
 /** 正文里已经有图或表的代码块：此时不再自动补查询结果的图表和明细 */

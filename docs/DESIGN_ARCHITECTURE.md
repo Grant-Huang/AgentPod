@@ -113,9 +113,10 @@ flowchart LR
 | :--- | :--- | :--- | :--- |
 | 一、日常默认模型 | `lightweight` | 意图路由、Direct、会话压缩与标题、联网摘要、记忆提炼、会议抽取、工作流轻量节点 | 必填 |
 | 二、Native 执行模型 | `native` | Native 工具循环起步与分章写作（`server/harness.ts`、`server/exec/chapterWriter.ts`） | `lightweight` |
-| 三、复杂任务模型 | `escalation` | Native 熔断升级、桌面设计、会议归并与成稿、工作流强模型节点、Pi 缺席时的 Native 兜底 | 必填 |
+| 三、复杂任务模型 | `escalation` | Native 熔断升级、会议归并与成稿、工作流强模型节点、Pi 缺席时的 Native 兜底 | 必填 |
 | 四、Agent 执行模型 | `agent` | Pi 任务（`server/exec/piRunner.ts`） | `escalation` |
 | 五、评审模型 | `judge` | A/B 评审（单个实验内可临时覆盖） | `escalation` |
+| 六、桌面设计模型 | `desktop` | 工作桌面的设计对话、字段复核与页面生成（`server/desktopDesigner.ts`），思考强度最低 high；已固化桌面里的会话不使用它 | `escalation` |
 
 - `settings.native`（可选）：**Native 执行模型** —— Native 工具循环的起步模型与分章写作；缺省沿用 `lightweight`，档位仍记为 `lightweight`（思考默认关闭，可在设置里单独调整）。意图路由、Direct、联网摘要与 DAG 节点不使用它；熔断后仍升级到 `escalation`，升级模型不可用时回退到它。A/B 对照以模型或思考强度为变量时忽略它。
 - `settings.lightweight`：**轻量快速档** —— 用于路由分类、会话标题总结、Tavily 搜索结果摘要、普通问答、SQL 探索、DAG 编译、`Planner` / `SectionWriter` / `Researcher` / `Synthesizer`。
