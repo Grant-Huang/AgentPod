@@ -36,10 +36,12 @@ import {
 import { fingerprintOf, type DisconnectRecord, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
 import { parseCapabilities, parseObserveResult, parseQueryResult, parseSubscribeResult } from './validate.ts';
 import { recordReferences, validateQueryArguments, type ReferenceLedger } from './queryGuard.ts';
-import { MAX_READ_ROWS, noteOrCheckQueryFields, runReadWithBudget } from './callBudget.ts';
+import { clearWorldIsolation, MAX_READ_ROWS, noteOrCheckQueryFields, runReadWithBudget } from './callBudget.ts';
 
 /** 能力声明缓存时长：避免每次读取都多一次后端往返。 */
 const CAPABILITY_TTL_MS = 60_000;
+/** 握手失败的世界隔多久在后台重新探测一次（只影响其他世界的调用；直接读它仍会当场重连） */
+const PROBE_RETRY_MS = 10_000;
 const MAX_PAGE = 1000;
 /** 一次 query 结果的大小上限（JSON 字符数）；超出按 INVALID_SOURCE_RESPONSE 拒收，不静默截断 */
 export const QUERY_RESULT_MAX_CHARS = 262_144;
@@ -189,6 +191,8 @@ export class WorldRegistry {
   private readonly worlds = new Map<string, WorldRegistration>();
   private readonly capCache = new Map<string, { at: number; caps: WorldCapabilities }>();
   private readonly pendingCapabilities = new Map<string, Promise<WorldCapabilities>>();
+  /** 最近一次握手失败的世界：其他世界的调用直接沿用这个结果，不再陪着等超时 */
+  private readonly probeFailures = new Map<string, { at: number; error: Error }>();
   /** 业务域 → 声明它的世界集合；大于 1 即冲突 */
   private readonly domainClaims = new Map<string, Set<string>>();
   /** 配置声明的业务域与卡片不一致的世界 → 给运维看的说明；这样的世界被拒绝使用 */
@@ -224,18 +228,30 @@ export class WorldRegistry {
     return Boolean(this.policy?.disconnected(worldId));
   }
 
-  /** 列出已注册世界及其接入程度；某个世界取能力失败时如实标记不可用，不影响其他世界。 */
-  /** 先把所有世界的能力都取一遍：业务域冲突要在任何一个世界被使用之前就暴露出来。 */
-  private async probeAll(): Promise<Map<string, WorldCapabilities | Error>> {
+  /**
+   * 先把所有世界的能力都取一遍：业务域冲突要在任何一个世界被使用之前就暴露出来。
+   * 各世界并行探测，总耗时取决于最慢的一个，而不是逐个相加。
+   * @param target 只为读这一个世界而探测时传入：其他世界若刚握手失败，沿用失败结果并在后台重试，
+   *   不让坏世界拖慢健康世界。它恢复后，后台探测会登记业务域声明，冲突检查随之生效。
+   *   不传（列表、总览、切换来源）则全部当场探测，保证看到的是最新状态。
+   */
+  private async probeAll(target?: string): Promise<Map<string, WorldCapabilities | Error>> {
     const fetched = new Map<string, WorldCapabilities | Error>();
-    for (const w of this.worlds.values()) {
-      if (this.isDisconnected(w.worldId)) continue; // 断开的世界不探测：不握手、不登记业务域声明
+    await Promise.all([...this.worlds.values()].map(async (w) => {
+      if (this.isDisconnected(w.worldId)) return; // 断开的世界不探测：不握手、不登记业务域声明
+      const failure = target !== undefined && w.worldId !== target ? this.probeFailures.get(w.worldId) : undefined;
+      if (failure) {
+        // 后台重试的失败由 fetchCapabilities 记录，这里不需要再处理
+        if (Date.now() - failure.at >= PROBE_RETRY_MS) void this.readCapabilities(w).catch(() => {});
+        fetched.set(w.worldId, failure.error);
+        return;
+      }
       try {
         fetched.set(w.worldId, await this.readCapabilities(w));
       } catch (e) {
         fetched.set(w.worldId, e instanceof Error ? e : new Error(String(e)));
       }
-    }
+    }));
     return fetched;
   }
 
@@ -251,6 +267,7 @@ export class WorldRegistry {
     return request;
   }
 
+  /** 列出已注册世界及其接入程度；某个世界取能力失败时如实标记不可用，不影响其他世界。 */
   async list(): Promise<Array<WorldSummary | WorldUnavailable>> {
     const fetched = await this.probeAll();
     const out: Array<WorldSummary | WorldUnavailable> = [];
@@ -392,7 +409,7 @@ export class WorldRegistry {
 
   async capabilities(worldId: string): Promise<WorldCapabilities> {
     this.get(worldId); // 未注册或已断开：统一拒绝
-    const authorities = await this.probeAll();
+    const authorities = await this.probeAll(worldId);
     this.assertNoDomainConflict(worldId);
     const caps = authorities.get(worldId)!;
     if (caps instanceof Error) throw caps;
@@ -406,6 +423,9 @@ export class WorldRegistry {
     this.timelineVersions.delete(worldId);
     this.capCache.delete(worldId);
     this.pendingCapabilities.delete(worldId);
+    this.probeFailures.delete(worldId);
+    // 刷新、重连、换源都是管理员的明确动作，之前的暂停不再沿用
+    clearWorldIsolation(worldId);
     for (const set of this.domainClaims.values()) set.delete(worldId);
     this.domainMismatch.delete(worldId);
     this.changes.delete(worldId);
@@ -423,7 +443,9 @@ export class WorldRegistry {
       this.timelineVersions.delete(w.worldId);
       for (const set of this.domainClaims.values()) set.delete(w.worldId);
       this.domainMismatch.delete(w.worldId);
-      throw toWorldError(e, w.worldId);
+      const error = toWorldError(e, w.worldId);
+      this.probeFailures.set(w.worldId, { at: Date.now(), error });
+      throw error;
     }
     if (session !== this.sessions.get(w.worldId)) throw new WorldError('ACCESS_DENIED', '来源已刷新，请重新读取');
     return this.recordCapabilities(w, caps);
@@ -444,6 +466,7 @@ export class WorldRegistry {
       }
     }
     this.capCache.set(w.worldId, { at: Date.now(), caps });
+    this.probeFailures.delete(w.worldId);
     // 先撤掉该世界旧的声明再登记新的（域可能随卡片更新而变）
     for (const set of this.domainClaims.values()) set.delete(w.worldId);
     this.domainMismatch.delete(w.worldId);
@@ -487,7 +510,8 @@ export class WorldRegistry {
   /** 该世界所在的、被多个世界声明的业务域（没有冲突返回 null）。 */
   private domainConflict(worldId: string): { domain: string; worlds: string[] } | null {
     for (const [domain, set] of this.domainClaims) {
-      if (set.has(worldId) && set.size > 1) return { domain, worlds: [...set] };
+      // 并行探测的完成顺序不固定，按注册顺序列出，提示文字才稳定
+      if (set.has(worldId) && set.size > 1) return { domain, worlds: [...this.worlds.keys()].filter((id) => set.has(id)) };
     }
     return null;
   }
@@ -777,12 +801,14 @@ export class WorldRegistry {
   async close(): Promise<void> {
     const backends = [...this.worlds.values()];
     // 先撤销旧注册表，避免等待连接关闭时的握手把旧基线写回新策略。
+    for (const id of this.worlds.keys()) clearWorldIsolation(id); // 整体重载等同于全部刷新
     this.worlds.clear();
     this.sessions.clear();
     this.verificationKeys.clear();
     this.timelineVersions.clear();
     this.capCache.clear();
     this.pendingCapabilities.clear();
+    this.probeFailures.clear();
     this.domainClaims.clear();
     this.domainMismatch.clear();
     this.changes.clear();

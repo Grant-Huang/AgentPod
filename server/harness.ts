@@ -1886,7 +1886,7 @@ export async function runHarnessSession(params: {
           purpose,
         });
 
-        const sqlRes = executeReadOnlySql(workbookId, sql);
+        const sqlRes = await executeReadOnlySql(workbookId, sql);
         if (sqlRes.ok) {
           lastSqlRows = sqlRes.rows;
           lastSqlColumns = sqlRes.columns;

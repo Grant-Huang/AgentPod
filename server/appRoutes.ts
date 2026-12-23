@@ -313,14 +313,14 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
-  app.post('/api/sql/query', (req, res) => {
+  app.post('/api/sql/query', async (req, res) => {
     const workbookId = String(req.body?.workbookId || '');
     const sql = String(req.body?.sql || '');
     if (!workbookId || !sql) {
       res.status(400).json({ ok: false, error: '缺少 workbookId 或 sql 参数。' });
       return;
     }
-    const result = executeReadOnlySql(workbookId, sql);
+    const result = await executeReadOnlySql(workbookId, sql);
     res.json(result);
   });
 

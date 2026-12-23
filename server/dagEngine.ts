@@ -1688,7 +1688,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
           } else if (call.name === 'run_sql' && workbookId) {
             sqlExecutions++;
             const sql = String(call.args.sql || '');
-            const sqlRes = executeReadOnlySql(workbookId, sql);
+            const sqlRes = await executeReadOnlySql(workbookId, sql);
             if (sqlRes.ok) recordQuery(params.queryLog, { kind: 'sql', at: Date.now(), workbookId, sql, purpose: node.name });
             (convMessages as unknown[]).push({
               role: 'tool',
