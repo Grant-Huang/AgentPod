@@ -355,7 +355,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       assert.ok(task.tokens < 60000);
       assert.ok(
         events.some(
-          (e) => e.type === 'step_done' && e.deliveryStage === 'write' && !e.detail?.includes('准备'),
+          (e) => e.type === 'step_done' && (e.usage?.totalTokens ?? 0) > 0 && (e.budget?.used ?? 0) > 0 && e.budget?.limit === task.budget.maxTokens,
         ),
       );
       assert.ok(
@@ -377,7 +377,7 @@ for (const mode of ['native', 'single', 'pi', 'resume', 'truncated', 'network', 
       );
       assert.ok(
         events.some(
-          (e) => e.type === 'step_done' && e.detail?.includes('缓存读取') && e.detail.includes('本次累计'),
+          (e) => e.type === 'step_done' && e.usage?.cacheReadTokens !== undefined && (e.budget?.limit ?? 0) > 0,
         ),
       );
       assert.ok(task.tokens > 275000);

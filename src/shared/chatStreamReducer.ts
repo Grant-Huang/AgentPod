@@ -186,6 +186,7 @@ function reduceMessageCore(
               durationMs: event.durationMs,
               tokens: event.usage?.totalTokens ?? t.tokens,
               usage: event.usage ?? t.usage,
+              budget: event.budget ?? t.budget,
             }
           : t
       ),

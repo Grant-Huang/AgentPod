@@ -22,7 +22,7 @@
 
 - **规则**：模型生成的桌面页面放在 `sandbox="allow-scripts"` 的内嵌框架里，**不授予同源权限**；内容安全策略由宿主注入，封堵数据外发；页面只能通过宿主提供的桥接调用世界，不能自己请求后端接口。
 - **为什么**：页面是模型写的，一旦有缺陷或被恶意构造，同源权限会让它读到主站会话、越权调用接口。沙箱本身不限制网络，所以不能只靠提示词里的“不要外链”。
-- **现状**：两处内嵌框架都只有 `allow-scripts`（`src/components/DesktopCanvas.tsx`、`src/components/ArtifactCard.tsx`），全仓没有 `allow-same-origin`；内容安全策略在 `src/shared/desktopTypes.ts` 里注入。
+- **现状**：内嵌框架都只有 `allow-scripts`（`src/components/DesktopCanvas.tsx`、`src/components/ArtifactHtmlFrame.tsx`，以及 `src/shared/artifactPreview.ts` 的新窗口外壳），全仓没有 `allow-same-origin`；内容安全策略在 `src/shared/desktopTypes.ts` 里注入。
 - **详见**：[`DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md) 原则 2 与反模式 6。
 - **拟变更（尚未实施）**：负责人已决定去掉模型自由写页面的做法，改为声明式布局清单，届时本条改写，见 [`DESKTOP_LAYOUT_SPEC.md`](DESKTOP_LAYOUT_SPEC.md)。上面的“现状”在实施前仍然成立。
 
