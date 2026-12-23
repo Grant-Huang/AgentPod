@@ -106,6 +106,8 @@
 
 位置在 MOM-MCP 的 `src/shift_attainment.rs`（`order_facts`、`compose`、`capacity_from_snapshot`）。
 
+**来源端修复（2026-12-23）**：第 1、2、4 条已由 [MOM-MCP#547](https://github.com/Grant-Huang/MOM-MCP/pull/547) 修复并合并（`2d6ff83`），见 [Grant-Huang/MOM-MCP#546](https://github.com/Grant-Huang/MOM-MCP/issues/546)。新版在 `scope` 里声明 `order_line_basis: last_line_mapped_operation`（合格量按末道有产线的工序归线）和 `pending_window_basis: assembly_completion`（待检只算窗口内装配完成的）。这是对方的隔离复测结果，我没有复跑；共享入口尚未部署。部署并核实入口前，AgentPod 保留下面的限制，不按新口径放开。
+
 ### 复现条件与结果（2026-12-22，MOM-MCP `333b300`，本地测试，未提交到任何仓库）
 
 在其现有测试 `p25_68_shift_attainment_counts_finished_pending_inspection` 上改：
