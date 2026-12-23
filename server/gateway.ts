@@ -874,7 +874,7 @@ function fixedBrandPptxTool(bodyCount: number): FunctionDeclaration {
 }
 
 /** 关系图：模型只给分区、节点和关系，坐标由 src/shared/diagramLayout.ts 计算 */
-const DIAGRAM_SCHEMA = {
+export const DIAGRAM_SCHEMA = {
   type: Type.OBJECT,
   description: 'Auto-laid-out relation diagram: give zones, nodes and edges only, never coordinates.',
   properties: {

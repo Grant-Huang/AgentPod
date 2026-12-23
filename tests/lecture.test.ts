@@ -216,6 +216,53 @@ it('预算提示扣除上次尝试，动态响应进度和超时', () => {
   ctx.task.tokens = 198;
   assert.match(status('3 章'), /98\/100，剩余 2.*3 章.*收尾/);
 });
+it('Pi 讲稿的关系图：写作时只存规格，交付时排版；占位、越界、编造数字与坏图', async (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lecture-fig-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const kit = lectureTools(dir, true);
+  assert.ok(!lectureTools(dir, false).tools.some((x) => x.name === 'figure_append'));
+  const call = (name: string, args: object) => kit.tools.find((x) => x.name === name)!.execute('id', args as never);
+  const file = join(dir, 'x.html');
+  const draw = (title: string, detail = '', heading?: string) => call('figure_append', { path: 'x.html', heading, diagram: JSON.parse(figure(title, detail)) });
+  await call('file_append', { path: 'x.html', content: '<html><head></head><body><p>' + '正文'.repeat(100) + '占 35%</p>' });
+  await draw('甲<图>', '占 35%');
+  const stored = readFileSync(file, 'utf8');
+  assert.ok(stored.includes('<pre class="auto-diagram">') && !stored.includes('<svg'));
+  // 编造的数字当场退回，文件不变
+  await assert.rejects(draw('乙图', '占 80%'), /80%/);
+  assert.equal(readFileSync(file, 'utf8'), stored);
+  await call('file_append', { path: 'x.html', content: '<div><h2>二 <b>章</b></h2><h3>小节</h3><ul><li>甲</li></ul></div><div><h2>三</h2><p>尾</p></div></body></html>' });
+  await draw('$&图', '', '二章');
+  // 文件已结束又没指明章节、标题写错：列出现有标题
+  await assert.rejects(draw('丙图'), /heading.*二 章.*三/);
+  await assert.rejects(draw('丙图', '', '四'), /找不到章节标题/);
+  assert.deepEqual([...kit.validate('x.html'), ...kit.figureIssues('x.html')], []);
+  symlinkSync('x.html', join(dir, 'link.html'));
+  await assert.rejects(call('figure_append', { path: 'link.html', diagram: {} }));
+  await assert.rejects(call('figure_append', { path: '../x.html', diagram: {} }));
+  // 模型手写的坏图：验收报出，交付时去掉
+  writeFileSync(file, readFileSync(file, 'utf8').replace('<p>尾', '<pre class="auto-diagram">{坏</pre><p>尾'));
+  assert.equal(kit.figureIssues('x.html').length, 1);
+  assert.deepEqual(kit.renderFigures('x.html'), ['有 1 张关系图不合格，已去掉']);
+  const html = readFileSync(file, 'utf8');
+  assert.equal(html.match(/<figure class="auto-diagram"><svg/g)?.length, 2);
+  assert.ok(html.includes('fig1-arrow-main') && html.includes('fig2-arrow-main') && html.includes('甲&lt;图&gt;') && html.includes('$&amp;图'));
+  assert.ok(!html.includes('<pre class="auto-diagram">') && html.endsWith('</svg></figure></div><div><h2>三</h2><p>尾</p></div></body></html>'));
+  assert.ok(html.indexOf('.auto-diagram{') < html.indexOf('</head>'));
+});
+it('空白占位图片不算图示：要求改画，仍没有就去掉并说明', (t) => {
+  const dir = mkdtempSync(join(tmpdir(), 'lecture-img-'));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const kit = lectureTools(dir, true);
+  const page = (img: string) => writeFileSync(join(dir, 'x.html'), '<html><body><p>' + '正文'.repeat(100) + '</p>' + img + '</body></html>');
+  page('<img src="data:image/png;base64,iVBORw0KGgo=" alt="时间轴">');
+  assert.deepEqual(kit.validate('x.html'), ['缺少图示']);
+  assert.match(kit.figureIssues('x.html').join(), /还没有关系图.*1 张占位/);
+  assert.deepEqual(kit.renderFigures('x.html'), ['有 1 张图片是空白占位或打不开，已去掉', '这份讲稿没有画出关系图']);
+  assert.ok(!readFileSync(join(dir, 'x.html'), 'utf8').includes('<img'));
+  page('<img src="data:image/png;base64,' + 'A'.repeat(1200) + '">');
+  assert.deepEqual(kit.validate('x.html'), []);
+});
 it('追加与验收只处理根目录普通文件，拒绝越界、软链接和脚本错误', async (t) => {
   const dir = mkdtempSync(join(tmpdir(), 'lecture-'));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
