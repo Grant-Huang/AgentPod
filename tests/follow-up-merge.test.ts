@@ -73,7 +73,7 @@ describe('复用旧任务产出', () => {
     sections: [{ paragraphs: ['正文'], flow: [], takeaway: '结论' }], reviewed: ['s0', '大纲审核未完成'],
   });
   it('附件相同：保留通读要点，去掉大纲让新任务重新规划', () => {
-    const next = JSON.parse(reusableDraft({ docs, draft }, docs)!.slice('chapters-v1\n'.length));
+    const next = JSON.parse(reusableDraft({ docs, draft }, { docs })!.slice('chapters-v1\n'.length));
     assert.equal(next.gist, '主线');
     assert.equal(next.readDone, 1);
     assert.equal(next.outline, undefined);
@@ -81,6 +81,6 @@ describe('复用旧任务产出', () => {
     assert.deepEqual(next.previous.reviewed, [0]);
   });
   it('附件变了就不复用', () => {
-    assert.equal(reusableDraft({ docs, draft }, [{ fullText: '另一份' }] as UploadedDocumentContext[]), undefined);
+    assert.equal(reusableDraft({ docs, draft }, { docs: [{ fullText: '另一份' }] as UploadedDocumentContext[] }), undefined);
   });
 });

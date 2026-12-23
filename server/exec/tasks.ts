@@ -5,6 +5,7 @@ import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { chapterBudget, documentOutput, writingPlan } from './documentPlan.ts';
 import { matchSourceWriting } from './sourceDag.ts';
+import { reusableWeb } from './webMaterials.ts';
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
@@ -246,7 +247,8 @@ export class TaskManager {
     }
     // 追问合并重做：新任务仍是分章写作时，带上旧任务的通读要点与章节
     if (input.checkpoint && p.reuse && p.tier === 'native') {
-      const draft = reusableDraft(p.reuse, input.checkpoint.docs);
+      input.checkpoint.web = reusableWeb(p.reuse.web, input.prompt);
+      const draft = reusableDraft(p.reuse, input.checkpoint);
       if (draft) input.checkpoint.draft = draft;
     }
     this.inputs.set(task.taskId, input);

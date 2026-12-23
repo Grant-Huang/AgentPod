@@ -1,6 +1,7 @@
 import { desktopDeviceList } from './desktopDeviceList.ts';
 import { modelObject } from './exec/modelOutput.ts';
 import { writeChapters } from './exec/chapterWriter.ts';
+import { gatherWebMaterials, sourcesOf } from './exec/webMaterials.ts';
 import { matchSourceWriting, stagesFromDag } from './exec/sourceDag.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
 import { nativeRuntime } from './thinking.ts';
@@ -56,7 +57,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { fixedBrandBodyCount, pptxRequestHint, pptxToolInput, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { TaskAbortedError, throwIfAborted } from './exec/abort.ts';
 import { createStreamProgress, describeStreamProgress } from './modelStream.ts';
-import { deliveryPhase, chapterBudget, documentBrief, documentOutput, writingPlan } from './exec/documentPlan.ts';
+import { deliveryPhase, chapterBudget, documentBrief, documentOutput, wantsWebSources, writingPlan } from './exec/documentPlan.ts';
 import { isSvgDesignRequest } from './exec/router.ts';
 import { COMPARE_BLOCK_NOTICE, isWriteBlockedInCompare, summarizeBlockedWrite } from './compareGuard.ts';
 import { describeToday } from './clock.ts';
@@ -801,6 +802,8 @@ export function selectToolsForWorkflow(
     toolSet.add('web_search');
   } else if (workflow === 'artifact_creation') {
     toolSet.add('create_artifact');
+    // 不走分章写作的联网交付（短文、演示文稿等）也要能搜索
+    if (wantsWebSources(prompt)) toolSet.add('web_search');
     if (hasWorkbook) toolSet.add('run_sql');
   } else if (workflow === 'session_summary') {
     toolSet.add('create_artifact');
@@ -1413,8 +1416,17 @@ export async function runHarnessSession(params: {
   const plan = source?.plan ?? writingPlan(prompt, docs, tables.length, settings.maxSteps);
   if (plan && !matchedSkills.some(s => !s.builtIn) && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
       !isWriteBlockedInCompare('create_artifact')) {
+    // 先取材、再写作：网页素材与附件合成同一份资料清单，写作器不区分来源
+    let web = checkpoint?.web;
+    if (plan.web && web?.docs.length) emit({ type: 'sources', items: sourcesOf(web.docs, docs.length) });
+    else if (plan.web) {
+      web = await gatherWebMaterials({ prompt, docs, settings, endpoint: settings.lightweight, emit, signal,
+        record: (u, endpoint, tier) => recordUsage(endpoint, tier, u) });
+      // 存进断点：重试和追问重做不必重新搜索；失败的取材不存，重试时再搜
+      if (checkpoint && web.docs.length) checkpoint.web = web;
+    }
     const steps = await writeChapters({
-      plan, prompt, docs, settings, endpoint: baseEndpoint, emit, signal,
+      plan, prompt, docs: [...docs, ...(plan.web ? web?.docs ?? [] : [])], sourceNotes: plan.web ? web?.notes : undefined, settings, endpoint: baseEndpoint, emit, signal,
       stages: source && stagesFromDag(source.dag, settings, baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
       context: [params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,

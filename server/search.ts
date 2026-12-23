@@ -24,6 +24,8 @@ export interface WebSearchOptions {
    * 直接返回带编号的原始片段，由回答步骤一次完成筛选、摘要与引用。
    */
   summarize?: boolean;
+  /** 同时取回网页正文（Tavily include_raw_content），供写作取材；结果放在 pages */
+  fullText?: boolean;
 }
 
 const TOPICS: SearchTopic[] = ['general', 'news', 'finance'];
@@ -124,6 +126,8 @@ export interface RawTavilyResult {
   title?: string;
   url?: string;
   content?: string;
+  /** 网页正文，仅 include_raw_content 时返回，可能为 null */
+  raw_content?: string | null;
   score?: number;
   published_date?: string | null;
 }
@@ -131,6 +135,8 @@ export interface RawTavilyResult {
 export interface RankedResult {
   source: GroundSource;
   snippet: string;
+  /** 网页正文；没有取到时退回摘要片段 */
+  content: string;
 }
 
 /**
@@ -177,7 +183,8 @@ export function rankResults(
       ...(r.published_date ? { publishedDate: String(r.published_date) } : {}),
       ...(typeof r.score === 'number' ? { score: Math.round(r.score * 100) / 100 } : {}),
     };
-    return { source, snippet: (r.content || '').trim().slice(0, 700) };
+    const content = (r.content || '').trim();
+    return { source, snippet: content.slice(0, 700), content: (r.raw_content || '').trim() || content };
   });
   return { ranked, duplicates };
 }

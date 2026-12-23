@@ -1,5 +1,5 @@
 import { instructions, decode, tiers, missingQuestion, type Classification } from './decision.ts';
-import { documentOutput, estimateWriting, writingPlan } from './documentPlan.ts';
+import { documentOutput, estimateWriting, wantsWebSources, WEB_MATERIAL_CHARS, writingPlan } from './documentPlan.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
 /**
@@ -250,13 +250,13 @@ export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApprov
   const docs = context?.docs ?? [];
   const output = documentOutput(prompt);
   const base = target === 'native' ? writingPlan(prompt, docs, context?.tables ?? 0, context?.maxSteps) : undefined;
-  const plan = base && (context?.sourceWriting ? { ...base, audit: docs.reduce((n, d) => n + d.fullText.length, 0) } : base);
+  const plan = base && (context?.sourceWriting ? { ...base, audit: docs.reduce((n, d) => n + d.fullText.length, 0) + (base.web ? WEB_MATERIAL_CHARS : 0) } : base);
   const source = docs.length > 1 ? '对照' + docs.length + '份附件' : docs.length ? '根据附件' : context?.tables ? '结合已载入的表格' : '';
   const subject = /讲稿|讲座|演讲/.test(prompt) ? '讲稿' : /报告/.test(prompt) ? '报告' : /白皮书/.test(prompt) ? '白皮书' : '文档';
   const format = output && {html:'HTML', markdown:'Markdown', word:'Word', presentation:'PPTX'}[output];
   let action: string;
-  if (plan) action = '梳理' + subject + '大纲，分章撰写，再合并为' + (plan.visual ? '带图示的 ' : ' ') + format + ' 文件';
-  else if (format) action = '整理内容并生成 ' + format + ' ' + (output === 'presentation' ? '演示文稿' : subject);
+  if (plan) action = (plan.web ? '联网搜集资料，' : '') + '梳理' + subject + '大纲，分章撰写，再合并为' + (plan.visual ? '带图示的 ' : ' ') + format + ' 文件';
+  else if (format) action = (wantsWebSources(prompt) ? '联网查找资料，' : '') + '整理内容并生成 ' + format + ' ' + (output === 'presentation' ? '演示文稿' : subject);
   else if (target === 'pi' && /修复|代码|测试|调试/.test(prompt)) action = '检查相关代码，定位问题并验证修改';
   else if (/联网|搜索|今日新闻/.test(prompt)) action = '查找相关资料，整理要点并标明来源';
   else if (context?.tables) action = '核对数据口径，计算并汇总结果';

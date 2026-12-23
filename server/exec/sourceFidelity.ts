@@ -55,10 +55,11 @@ export function readBlocks(docs: UploadedDocumentContext[], blockChars = READ_BL
 }
 
 /** 比较引文时忽略空白、Markdown 记号、HTML 实体和中英标点差异 */
+// \u2010-\u2015 是各种连字符和破折号：模型常把普通连字符写成不换行连字符
 export const normalizeQuote = (s: string) =>
   s
     .replace(/&(?:lt|gt|amp|quot|nbsp|#39);/g, '')
-    .replace(/[\s*_`#>|“”‘’「」『』"'，,。.；;：:！!？?、（）()…—-]/g, '')
+    .replace(/[\s*_`#>|“”‘’「」『』"'，,。.；;：:！!？?、（）()…\u2010-\u2015-]/g, '')
     .toLowerCase();
 
 const QUOTE = /“([^”\n]{1,300})”|「([^」\n]{1,300})」/g;

@@ -60,8 +60,36 @@ export function documentOutput(prompt: string) {
         .match(/(?:用|以|按)\s*(html|markdown|word|pptx?|docx)\s*(?:格式)?\s*$/i)?.[1];
     if (format) result = kindOf(format);
   }
-  return result;
+  return result ?? (asksWebReport(clean) ? 'markdown' as const : undefined);
 }
+
+/** 联网取材的上限：最多几份网页、合计多少字符；预算和预估按上限算 */
+export const MAX_WEB_MATERIALS = 12;
+export const WEB_MATERIAL_CHARS = 48_000;
+
+const SEARCH_VERB = '搜|查|检索|收集|搜集|找|获取|调研|了解|核实|取材|研究';
+const WEB_SOURCE = new RegExp(
+  '(?:联网|上网)[^，,。；\\n]{0,4}(?:' + SEARCH_VERB + ')' +
+  '|(?:网上|网络上|互联网上|全网)[^，,。；\\n]{0,8}(?:' + SEARCH_VERB + '|资料|材料|素材|信息)' +
+  '|(?:' + SEARCH_VERB + ')[^，,。；\\n]{0,6}(?:网上|网络上|互联网上)' +
+  '|网搜|(?:搜索|检索|搜集|搜一下)(?!引擎|功能|算法|框|服务|系统|技术|优化)[^，,。；\\n]{0,24}(?:资料|材料|素材|信息|文献|来源|报道|数据|案例|新闻)' +
+  '|(?:^|[，,。；\\n])\\s*(?:请|帮我|请帮我|先)*(?:联网|搜索|检索)(?!引擎|功能|算法|框|服务|系统|技术|优化)', 'g');
+
+/** 是否要求从网上取材。“不要联网搜索”和“搜索引擎”这类主题词不算 */
+export function wantsWebSources(prompt: string): boolean {
+  return [...prompt.matchAll(WEB_SOURCE)].some((m) => {
+    const lead = prompt.slice(0, m.index).split(/[，,。；！？\n]/).at(-1) ?? '';
+    return !/(?:(?:不需要|不要|无需|不必|不用|禁止|(?<![分特区个级])别)[^，,]{0,4}|不(?:再|能|可|应|去|在)?)$/.test(lead);
+  });
+}
+
+const REPORT = '报告|综述|白皮书|文章|讲稿|论文|长文';
+/** 联网取材后写成稿，但没说文件格式：按 Markdown 交付 */
+const asksWebReport = (prompt: string) =>
+  wantsWebSources(prompt) && prompt.split(/[，,。；！？\n]/).some((clause) => {
+    const m = new RegExp('(?:写|撰写|编写|生成|形成|做|整理|输出|完成|汇总)[^，,。；\\n]{0,24}(?:' + REPORT + ')').exec(clause);
+    return Boolean(m) && !NEGATED_LEAD.test(clause.slice(0, m!.index)) && !/(?:先不|不)$/.test(clause.slice(0, m!.index));
+  });
 
 export function deliveryPhase(used: number, limit: number) {
   return used * 100 >= limit * 90 ? 'finish' : used * 100 >= limit * 55 ? 'write' : 'prepare';
@@ -193,9 +221,10 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
  * 每章至多 4500；分段通读过的资料每章至多 9000），正文约 1.3 token/字；生成速度按 40～150 token/秒。不含修复重试。
  */
 export function estimateWriting(
-  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean },
-  docChars: number,
+  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean; web?: boolean },
+  uploadedChars: number,
 ) {
+  const docChars = uploadedChars + (plan.web ? WEB_MATERIAL_CHARS : 0);
   const perRequest = (excerpt: number) => 1500 + Math.min(excerpt, docChars) * 0.7;
   const chapters = (plan.minChapters + plan.maxChapters) / 2;
   const blocks = plan.blocks ?? 0;
@@ -234,7 +263,7 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
     output === 'presentation' ||
     tables ||
     maxSteps < 3 ||
-    /一次生成|不要分章|无需分章|单次生成|交互应用|计算器|仪表盘|联网|搜索|逐字|原样转换/.test(prompt)
+    /一次生成|不要分章|无需分章|单次生成|交互应用|计算器|仪表盘|逐字|原样转换/.test(prompt)
   )
     return;
   if (!Number.isFinite(maxSteps)) return;
@@ -242,13 +271,20 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
   const substantial =
     docs.reduce((n, d) => n + d.fullText.length, 0) > 14000 &&
     /讲稿|讲座|演讲|报告|培训|综述|文章|教材|手册|论文|分享材料/.test(prompt);
-  if (!explicit && !substantial) return;
+  // 联网取材写报告同样是正式成稿；明确要求很短的（不足 1500 字）按普通任务处理
+  const web = wantsWebSources(prompt);
+  const asked = askedLength(prompt).asked;
+  const researched = web && new RegExp(REPORT).test(prompt) && (!asked || asked >= 1500);
+  if (!explicit && !substantial && !researched) return;
   const format = output === 'word' ? 'docx' : output;
   return {
     format,
     ...writingLength(prompt),
     visual: wantsFigures(prompt),
     // 长资料在写大纲前要通读的段数
-    blocks: docs.reduce((n, d) => n + d.fullText.length, 0) > 7500 ? Math.min(MAX_READ_BLOCKS, readBlocks(docs).length) : 0,
+    // 联网任务开写前还不知道有多少素材，按上限估
+    blocks: web ? Math.min(MAX_READ_BLOCKS, readBlocks(docs).length + MAX_WEB_MATERIALS)
+      : docs.reduce((n, d) => n + d.fullText.length, 0) > 7500 ? Math.min(MAX_READ_BLOCKS, readBlocks(docs).length) : 0,
+    ...(web ? { web } : {}),
   } as const;
 }
