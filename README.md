@@ -165,7 +165,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ```mermaid
 flowchart TB
-    UI["React 19 工作台 UI<br/>单会话 / A-B 对比会话 / Context 抽屉 / 统一设置中心 / 任务状态条"] -->|SSE / REST| API["Express 服务端 (server.ts, PORT 默认 3000)"]
+    UI["React 19 工作台 UI<br/>单会话 / A-B 对比会话 / Context 抽屉 / 统一设置中心 / 任务审批与重试"] -->|SSE / REST| API["Express 服务端 (server.ts, PORT 默认 3000)"]
 
     API --> Direct["Direct 入口 (server/exec/orchestrator.ts)<br/>规则路由 · 单次调用 · 风险判定"]
     Direct -->|Complete| Reply["直接回答并结束"]

@@ -13,7 +13,7 @@ import {
   Workflow,
 } from 'lucide-react';
 import { useState } from 'react';
-import { CHAT_FONT_SCALE, TASK_STATE_LABELS } from '../app/chatView';
+import { CHAT_FONT_SCALE } from '../app/chatView';
 import { INTENT_LABELS } from '../shared/chatStreamReducer';
 import type { ChatFontSize, ChatMessage, GapTraceInfo } from '../shared/types';
 import { A2UIRichMessageBody } from './A2UISurfaceRenderer';
@@ -222,11 +222,11 @@ export function AssistantMessageView({
         </div>
       )}
 
-      {message.taskId && message.taskState && onTaskAction && (
+      {/* 只有等待审批和失败需要用户处理，才单独占一行；执行中、已完成等状态看上面的执行记录 */}
+      {message.taskId && onTaskAction && (message.taskState === 'awaiting_approval' || message.taskState === 'failed') && (
         <div className="mb-3 flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 px-3.5 py-2 text-xs text-slate-600">
           <span className="truncate">
-            后台任务 · {message.taskTier ? message.taskTier.toUpperCase() : 'NATIVE'} ·{' '}
-            {TASK_STATE_LABELS[message.taskState]}
+            {message.taskState === 'awaiting_approval' ? '等待审批' : '执行失败'}
             {message.taskState === 'awaiting_approval' && message.approvalReason
               ? `（${message.approvalReason}）`
               : ''}

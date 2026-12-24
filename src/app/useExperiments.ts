@@ -441,7 +441,7 @@ export function useExperiments(deps: ExperimentsDeps) {
       if (after === undefined) {
         // 重新发起：旧任务标识不能带到新的回答上
         updateExperimentSide(sessionId, expId, side, (m) => ({
-          msg: { ...m, taskId: undefined, taskState: undefined, taskTier: undefined, taskDetail: undefined, executionPath: undefined, routingDegraded: undefined, traces: [] },
+          msg: { ...m, taskId: undefined, taskState: undefined, taskDetail: undefined, executionPath: undefined, routingDegraded: undefined, traces: [] },
         }));
         await runExperimentSide(session, exp, side, controller.signal, createdTaskIds);
       } else {

@@ -1,5 +1,5 @@
 /** 会话界面共用的显示常量与小工具。 */
-import type { ChatFontSize, ChatMessage, ExecutionState, WorkbookSummary } from '../shared/types';
+import type { ChatFontSize, ChatMessage, WorkbookSummary } from '../shared/types';
 
 export const CHAT_FONT_SCALE: Record<
   ChatFontSize,
@@ -55,16 +55,6 @@ export interface QueuedMessage {
   /** 用户点“终止”时已在队列里的消息：不再自动发送，只能点胶囊发送或移出队列 */
   held?: boolean;
 }
-
-export const TASK_STATE_LABELS: Record<ExecutionState, string> = {
-  not_required: '无需执行',
-  queued: '排队中',
-  running: '执行中',
-  awaiting_approval: '等待审批',
-  completed: '已完成',
-  failed: '失败',
-  cancelled: '已取消',
-};
 
 export function buildWorkbookIntroMessage(wb: WorkbookSummary): ChatMessage {
   const totalRows = wb.tables.reduce((acc, t) => acc + t.rowCount, 0);
