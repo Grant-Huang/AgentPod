@@ -13,7 +13,7 @@ import { LONE_FIGURE_REASON, onlyFigures, toFigureComponent } from '../../src/sh
 import { columnsToRows, rowsToObjects } from '../../src/shared/chartRows.ts';
 import { parseScenarioComponent, type SnapshotResolver } from '../../src/shared/scenarioShiftCapacity.ts';
 import type { A2UIComponent } from '../../src/shared/types.ts';
-import { cleanComponentKeys } from '../boardCheck.ts';
+import { cleanComponentKeys, readChildren } from '../boardCheck.ts';
 
 const CHART_PALETTE = ['#2563EB', '#0EA5E9', '#16A34A', '#D97706', '#6366F1', '#DC2626'];
 
@@ -347,15 +347,8 @@ export function normalizeA2UIComponents(
       if (parsed.ok) valid.push(parsed.component);
       else scenarioCtx?.rejections?.push(parsed.reason);
     } else if (kind === 'composite') {
-      let rawChildren: unknown = Array.isArray(item.children) ? item.children : undefined;
-      if (!Array.isArray(rawChildren) && typeof item.childrenJson === 'string') {
-        try {
-          rawChildren = JSON.parse(item.childrenJson);
-        } catch {
-          rawChildren = [];
-        }
-      }
-      if (Array.isArray(rawChildren)) {
+      const rawChildren = readChildren(item);
+      if (rawChildren) {
         const children = normalizeA2UIComponents(
           rawChildren,
           lastSqlRows,

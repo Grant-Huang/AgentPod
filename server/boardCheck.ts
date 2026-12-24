@@ -33,6 +33,7 @@ const isChartName = (name: unknown) => {
  * 模型常见的小笔误：
  *  - 键名写成 "title : " 或 "xKey:"：去掉末尾的冒号和空格，否则标题、横轴会丢。已有正确键名时不覆盖
  *  - 图型写进了 kind，例如 {"kind":"horizontal_bar"}：当作图表
+ *  - 漏写 kind，但有 figure 内容：当作图示
  */
 export function cleanComponentKeys(raw: Raw): Raw {
   const item: Raw = {};
@@ -44,10 +45,27 @@ export function cleanComponentKeys(raw: Raw): Raw {
     item.chartType ??= item.kind;
     item.kind = 'chart';
   }
+  if (!item.kind && isObject(item.figure)) item.kind = 'figure';
   return item;
 }
 
 const isObject = (v: unknown): v is Raw => Boolean(v && typeof v === 'object' && !Array.isArray(v));
+
+/**
+ * 取出组合面板的子组件：children 或 childrenJson，数组和 JSON 文本都接受；解析不了返回 undefined。
+ * 数组里单独冒出的 `kind": "figure` 是键值写散了，内容在相邻的对象里，去掉即可。
+ */
+export function readChildren(item: Raw): unknown[] | undefined {
+  let list: unknown = item.children ?? item.childrenJson;
+  if (typeof list === 'string') {
+    try {
+      list = JSON.parse(list);
+    } catch {
+      return undefined;
+    }
+  }
+  return Array.isArray(list) ? list.filter((c) => !(typeof c === 'string' && /^\s*kind\\?"?\s*:/.test(c))) : undefined;
+}
 
 /** 键名混进了标点，或去掉冒号空格后什么都不剩 */
 const brokenKeys = (raw: Raw) => Object.keys(raw).filter((k) => BROKEN_KEY.test(k) || !k.replace(/[\s:：]+$/, ''));
@@ -74,14 +92,8 @@ export function findBrokenComponents(components: unknown[], sqlColumns: string[]
       ? [`${where} 的键名混入了 JSON 标点：${bad.slice(0, 3).map((k) => JSON.stringify(k.slice(0, 30))).join('、')}`]
       : [];
 
-    let children = item.children;
-    if (!Array.isArray(children) && typeof item.childrenJson === 'string') {
-      try {
-        children = JSON.parse(item.childrenJson);
-      } catch {
-        reasons.push(`${where} 的 childrenJson 不是合法 JSON`);
-      }
-    }
-    return Array.isArray(children) ? [...reasons, ...findBrokenComponents(children, sqlColumns, `${where}.children`)] : reasons;
+    const children = readChildren(item);
+    if (!children && typeof item.childrenJson === 'string') reasons.push(`${where} 的 childrenJson 不是合法 JSON`);
+    return children ? [...reasons, ...findBrokenComponents(children, sqlColumns, `${where}.children`)] : reasons;
   });
 }

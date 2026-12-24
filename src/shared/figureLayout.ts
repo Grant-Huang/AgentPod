@@ -6,7 +6,7 @@
  *  - relation：分区、节点和连线，排版在 diagramLayout.ts；type 缺省时就是它
  *  - timeline：按先后推进的阶段，可带进入下一阶段的条件
  *  - compare ：同一组维度下比较几个对象
- *  - checks  ：依次通过的检查，每一关有各自的不通过去向
+ *  - checks  ：依次通过的检查，各关写不通过的去向，个别可留空
  *  - cycle   ：首尾相接、反复进行的环节
  *
  * 新图型以中性灰为底，颜色只表示含义：蓝＝主线或重点，琥珀＝条件，红＝不通过，绿＝通过。
@@ -51,13 +51,19 @@ export function figureTexts(spec: FigureSpec): string[] {
 /** 说明类文字的硬上限。会自动换行，放得比提示里的建议长度宽：聊天里没有重试机会，略长不该整张画不出来 */
 const PROSE = 60;
 
+/** 模型偶尔用图型名多包一层：{"checks":{"checks":[…],"result":"…"},"title":"…"}。拆开并补上 type */
+function unwrapType(root: Record<string, unknown>): Record<string, unknown> {
+  const type = (Object.keys(MAIN_FIELD) as FigureType[]).find((t) => Array.isArray(obj(root[t])[MAIN_FIELD[t]]));
+  return type ? { ...root, ...obj(root[type]), type } : root;
+}
+
 /** 归一化并校验；所有问题一次列全，让模型一轮改完。接受对象或 JSON 字符串；trim 见 parseDiagramSpec */
 export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureSpec {
   let data: unknown = raw;
   if (typeof raw === 'string') {
     try { data = JSON.parse(raw); } catch { throw reject([`${label}diagram 不是合法的 JSON`]); }
   }
-  const root = obj(data);
+  const root = unwrapType(obj(data));
   // 模型偶尔漏写 type：各图型的主字段互不相同，可以据此判断
   const type = str(root.type) || (Object.keys(MAIN_FIELD) as FigureType[]).find((t) => Array.isArray(root[MAIN_FIELD[t]])) || 'relation';
   if (type === 'relation') return parseDiagramSpec(data, label, trim);
@@ -113,10 +119,12 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
       checks: list(root.checks, 2, 6, 'checks（检查项）').map((c, i) => {
         const o = obj(c);
         const at = `第 ${i + 1} 项检查的`;
-        return { title: take(o.title, 20, at + ' title', true), detail: take(o.detail, PROSE, at + ' detail'), fail: take(o.fail, PROSE, at + ' fail（不通过的去向）', true) };
+        return { title: take(o.title, 20, at + ' title', true), detail: take(o.detail, PROSE, at + ' detail'), fail: take(o.fail, PROSE, at + ' fail（不通过的去向）') };
       }),
       result: take(root.result, PROSE, 'result（全部通过后的结果）', true),
     };
+    // 个别步骤本来就没有“不通过”的情形，可以留空；一项都没有就不是检查，应换图型
+    if (spec.checks.every((c) => !c.fail)) errors.push('checks 至少要有一项写 fail（不通过的去向）；没有的话改用 timeline');
   } else if (type === 'cycle') {
     spec = {
       type, ...head,
@@ -276,7 +284,7 @@ function layoutChecks(spec: ChecksSpec): string {
     spec.checks.forEach((c, i) => {
       const title = wrap(c.title, 16, left - 72);
       const detail = c.detail ? wrap(c.detail, 13, left - 72) : [];
-      const fail = wrap(c.fail, 14, right - 28);
+      const fail = c.fail ? wrap(c.fail, 14, right - 28) : [];
       const textH = heightOf(title, 16) + heightOf(detail, 13);
       const h = Math.max(textH, heightOf(fail, 14)) + 24;
       const cy = y + h / 2;
@@ -285,12 +293,14 @@ function layoutChecks(spec: ChecksSpec): string {
       write(out, [String(i + 1)], 28, cy - 9.5, { size: 14, fill: '#ffffff', bold: true, middle: true });
       const ty = write(out, title, 56, cy - textH / 2, { size: 16, fill: INK, bold: true });
       write(out, detail, 56, ty, { size: 13, fill: MUTED });
-      out.push(arrow(`M${left} ${f(cy)}L${rx - 2} ${f(cy)}`, FAIL.stroke, 'arrow-fail'));
-      write(out, ['不通过'], (left + rx) / 2 - 4, cy - 22, { size: 13, fill: FAIL.text, middle: true });
-      out.push(box(rx, y, right, h, FAIL.fill, FAIL.stroke));
-      write(out, fail, rx + 14, cy - heightOf(fail, 14) / 2, { size: 14, fill: FAIL.text });
+      if (c.fail) {
+        out.push(arrow(`M${left} ${f(cy)}L${rx - 2} ${f(cy)}`, FAIL.stroke, 'arrow-fail'));
+        write(out, ['不通过'], (left + rx) / 2 - 4, cy - 22, { size: 13, fill: FAIL.text, middle: true });
+        out.push(box(rx, y, right, h, FAIL.fill, FAIL.stroke));
+        write(out, fail, rx + 14, cy - heightOf(fail, 14) / 2, { size: 14, fill: FAIL.text });
+      }
       out.push(arrow(`M${mid} ${f(y + h)}L${mid} ${f(y + h + gap - 2)}`, MAIN.stroke, 'arrow-main'));
-      write(out, ['通过'], mid + 12, y + h + gap / 2 - 10, { size: 13, fill: MAIN.text });
+      if (c.fail) write(out, ['通过'], mid + 12, y + h + gap / 2 - 10, { size: 13, fill: MAIN.text });
       y += h + gap;
     });
     const result = wrap(spec.result, 16, left - 32);

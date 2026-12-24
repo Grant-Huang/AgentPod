@@ -141,3 +141,10 @@ it('聊天显示：文字超长时截断并照常画出；默认仍报错，让�
     assert.match(figureToSvg(spec, '', true), /…/);
   }
 });
+
+it('逐项检查：个别步骤可以不写不通过去向，全都不写时拒绝', () => {
+  const spec = (fails: string[]) => ({ type: 'checks', title: '退货', checks: fails.map((fail, i) => ({ title: `第${i}步`, fail })), result: '归档' });
+  const svg = figureToSvg(parseFigureSpec(spec(['驳回', ''])));
+  assert.equal(svg.match(/不通过/g)?.length, 1);
+  assert.throws(() => parseFigureSpec(spec(['', ''])), /./);
+});

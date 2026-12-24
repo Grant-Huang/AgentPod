@@ -188,6 +188,13 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'demand', label: '逐笔需求与预计结存', read: 'inventory_operations@1', type: 'list', path: 'data.demand_buckets',
         columns: { item_id: '物料', minute: '需求分钟', available_before: '需求前可用', uncovered_demand: '未预留的需求', projected_available: '预计结存' } },
     ] },
+  { id: 'replenish-point', group: '库存', label: '该不该补货了', goal: '仓库主管判断现在要给哪几项物料下单',
+    reads: { 'inventory_operations@1': {} },
+    blocks: [
+      // 只有来源登记了提前期和服务水平才算得出；未登记时来源返回空，这条建议不会展示
+      { id: 'levels', label: '各物料安全库存与再订货点', read: 'inventory_operations@1', type: 'list', path: 'data.stock_policy.items',
+        columns: { item_id: '物料', available: '可用', safety_stock: '安全库存', reorder_point: '再订货点', days_of_cover: '可用天数', below_reorder_point: '已到补货点', daily_demand: '日均需求', service_level: '服务水平' } },
+    ] },
   { id: 'stock-accuracy', group: '库存', label: '账实差在哪里', goal: '仓库主管判断先复盘哪些物料和库位',
     reads: { 'mes.warehouse.read_inventory_window': {}, 'mes.warehouse.read_inventory_cycle_count': {} },
     blocks: [
@@ -202,6 +209,20 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'losses', label: '各设备可用率损失', read: 'equipment_losses@1', type: 'list', path: 'data.items',
         columns: { equipment_id: '设备', availability_loss_minutes: '可用率损失分钟', 'losses.fault_minutes': '故障', 'losses.repair_minutes': '维修', 'losses.changeover_minutes': '换型', 'losses.speed_loss_minutes': '速度损失', oee: 'OEE' },
         chart: { kind: 'pareto', label: 'equipment_id', value: 'availability_loss_minutes', unit: '分钟' } },
+    ] },
+  { id: 'measured-oee', group: '设备', label: '已监控设备的 OEE', goal: '设备主管判断该先抓可用率、性能还是质量',
+    reads: { 'equipment_losses@1': {} },
+    blocks: [
+      // 只覆盖证据完整的设备，所以计入台数与总台数是必需区块，不能只展示 OEE
+      num('oee', 'OEE（仅计入设备）', 'equipment_losses@1', 'data.measured.oee'),
+      num('availability', '可用率', 'equipment_losses@1', 'data.measured.availability'),
+      num('performance', '性能率', 'equipment_losses@1', 'data.measured.performance'),
+      num('quality', '首检合格率', 'equipment_losses@1', 'data.measured.quality'),
+      num('covered', '计入设备数', 'equipment_losses@1', 'data.measured.equipment_count'),
+      num('total', '设备总数', 'equipment_losses@1', 'data.measured.total_equipment_count'),
+      // 不用未计入清单作区块：全部设备都计入时它是空的，空列表会被判为没有数据
+      { id: 'devices', label: '逐台三因子（空白为缺依据、未计入）', read: 'equipment_losses@1', type: 'list', path: 'data.items',
+        columns: { equipment_id: '设备', oee: 'OEE', 'availability.value': '可用率', 'performance.value': '性能率', 'quality.value': '首检合格率' } },
     ] },
   { id: 'energy', group: '设备', label: '能耗高在哪里', goal: '设备工程师判断先查哪台设备的能耗',
     reads: { 'energy_efficiency@1': {} },
