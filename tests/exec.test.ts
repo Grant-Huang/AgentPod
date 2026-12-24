@@ -90,11 +90,15 @@ describe('guard：确认≠授权', () => {
 /** 可控的假 Runner */
 class FakeRunner implements AgentRunner {
   runs = 0;
-  constructor(
-    readonly tier: 'native' | 'pi',
-    private fn: (ctx: RunnerContext) => Promise<RunnerResult | void>,
-    private available = true
-  ) {}
+  // Node 直接运行 TS 时不支持构造器参数属性，所以显式声明字段
+  readonly tier: 'native' | 'pi';
+  private fn: (ctx: RunnerContext) => Promise<RunnerResult | void>;
+  private available: boolean;
+  constructor(tier: 'native' | 'pi', fn: (ctx: RunnerContext) => Promise<RunnerResult | void>, available = true) {
+    this.tier = tier;
+    this.fn = fn;
+    this.available = available;
+  }
   isAvailable() { return this.available; }
   async run(ctx: RunnerContext): Promise<RunnerResult> {
     this.runs++;

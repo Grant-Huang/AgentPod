@@ -32,7 +32,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 1. 双层模型路由与熔断升级网关 (`server/gateway.ts`)
 - **双档分级**：所有执行与工具仅声明 `lightweight` 或 `escalation` 档位，严禁在业务代码或 DAG 节点中硬编码具体模型 ID。
 - **可选的 Native 执行模型**：「设置 → 模型 → 模型选择与调度」可为 Native 单独指定模型与思考强度（`settings.native`），用于 Native 的工具调用起步与分章写作；不指定时沿用轻量档。各模型位的设置项与应用位置对照见 [架构文档 §3](docs/DESIGN_ARCHITECTURE.md#3-双层模型网关thinking-分级与-ab-对比沙盒)。意图路由、Direct、联网摘要和 DAG 节点不受影响，熔断后仍升级到强推理档。
-- **Thinking 强度分离**：轻量小模型固定配置 `minimal/low` thinking 以换取低延迟与低 Token 消耗；强推理升级档启用 `high` thinking 处理复杂逻辑、红蓝批判与统稿。
+- **Thinking 强度分离**：轻量档默认关闭思考（不能关闭的模型取最低档）以换取低延迟与低 Token 消耗；强推理升级档默认 `high`，处理复杂逻辑、红蓝批判与统稿。
 - **确定性熔断升级**：当 `run_sql` 连续报错达到 `sqlErrorThreshold`、单轮工具步数耗尽 `maxSteps` 或小模型端点异常时，自动将上下文摘要与错误轨迹平滑交接给强推理层兜底。
 - **多厂商统一适配**：原生支持 Google Gemini（`@google/genai`），并通过 OpenAI 兼容协议无缝切换 Groq、NVIDIA NIM、**智谱 GLM（Coding Plan）、DeepSeek、MiniMax（大陆版）**、本地模型（Ollama / vLLM / LM Studio）及自定义端点。MiniMax 轻量预设以 MiniMax-M3.1-Flash 为默认值，重推理预设以 MiniMax-M4 开头。
 - **Thinking 强度可配置**：统一等级 off/low/medium/high/max，轻量档默认关闭、重推理档默认 high；各模型的实际请求参数由 `server/model-capabilities.json` 声明（可用 `.agentpod_model_overrides.json` 覆盖），不支持的等级自动就近降级，未收录的模型不下发任何思考参数；智谱 GLM 使用 Coding Plan 预设，轻量档为 `glm-5.3-flash`、强推理档为 `glm-5.4`（未用真实套餐密钥实测）。
@@ -70,7 +70,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - **一份定稿输出多种格式**：写报告时可以一次要多种，例如“输出 HTML、Word、PPT 和 Excel”。文稿先评审定稿再分别输出（`server/exec/outputs.ts`）；Excel (`.xlsx`) 只作为文稿的配套，没有文稿时单独要 Excel 仍走原流程。交付后再说“再给我一份 PPT”或“加一章案例”，会沿用刚才的定稿。规则见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#一份定稿输出多种格式)。
 
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
-- 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：支持从模型、思考强度、技能指令、DAG、系统提示词、写作请求顺序、完整组合或会议视角中选择对比维度，为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
+- 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：每次选一个对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 整体配置），为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
 - Thinking 策略直接复用系统规范，输出区通过 `ExperimentCard.tsx`（内置复用统一 `A2UIRichMessageBody` 内联图表/看板渲染器，与主对话及桌面浮窗保持一致）支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本，并可通过 `AdoptedBanner.tsx` 记录采纳结果。
 - **断流续传**：某一侧与服务端的连接中断时，任务仍在服务端执行，页面改订阅任务事件补齐结果（`src/shared/compareRecovery.ts`，细节见[终止与并行](docs/DIRECT_FIRST_ARCHITECTURE.md#终止与并行前端--服务端)）。
 - **评测模型分析**（`server/judge.ts`、`src/components/compare/ExperimentCard.tsx`、`src/components/JudgeReportView.tsx`）：[设计与实施计划](docs/AB_EVALUATION.md)。默认并行推荐，双方完成后确认再评分；支持模板、暂缓、调整权重和换位复评。模板存放在浏览器 agentpod-evaluation-templates-v1，草稿和历史报告随实验保存。
@@ -154,7 +154,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **只读看板刷新**：沙箱 SDK 的 `createReadRefresh` 统一处理页内按钮与宿主刷新。读取失败时保留已显示的 KPI、趋势和表格，在独立提示栏显示错误或限流等待时间，并恢复刷新按钮。未填写的可选筛选省略，设备 OEE 缺失时显示「缺失」。
 - **接入职责与权限**：当前只支持可信单用户，操作开关全局生效，[员工级授权](docs/AUTH.md)尚未实现。AgentPod 是 World Client / World Registry，普通 MCP 仅供只读诊断。厂商映射、来源授权、运行绑定和 DES 控制归 MOM-MCP 等外部 World Adapter / World Service。实时桌面按当前授权读取并展示公开范围、时间窗及截断限制。历史试算保留原快照、指纹与证据版本，不跟随换源。
 - **世界接入与时钟**：基础卡片须在配置中声明业务域（如 `"domain": "mes"`），缺域仅供诊断。接入和重新启用会验证实际凭据、工具与能力卡片。同 ID 改绑或替换独占域来源时，先核对原来源和受影响桌面，再按 [切换规则](docs/WORLD_ADAPTER.md) 确认。模型和桌面保留来源声明的 `time_base`，分列业务截止、真实采集和本机接收。世界工具回包附带服务端解析的 `relative_window`；同一次分析读到第二个世界后附带 `reconcile`。桌面可导出读取证据，时间列沿用来源投影。MOM-MCP 回包保留类型化水位、窗口端点、一致性令牌、历史原观测以及冻结站点规则。 [World 时间契约](docs/WORLD_PROTOCOL.md)
-- **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员 `WorldPolicy` 策略收窄、每会话 `ReferenceLedger` 约束、`emit_report_ui` 可视化报告，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。只读调用共享重试预算，连接测试分开显示连通、工具验证和能力可用；`GET /api/world/call-metrics` 返回脱敏的首次/最终成功率、拒绝、空集、超时、P95 和样本量。每个业务域同一时刻只绑定一个外部来源（没有“对照源”这种例外），多个连接可以配在清单里、已连接的才算绑定，部署阶段用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [`docs/WORLD_ADAPTER.md`](docs/WORLD_ADAPTER.md) §9.1。
+- **World Protocol 与缺口账本**：通过统一 MCP 协议（stdio / Streamable HTTP）接入 MES/QMS 等外部世界，支持 `describe / observe / query / subscribe` 能力卡片、管理员策略收窄（`server/world/policy.ts`）、每会话 `ReferenceLedger` 约束、`emit_report_ui` 可视化报告，以及 [`docs/WORLD_GAP_LEDGER.md`](docs/WORLD_GAP_LEDGER.md) 记录外部世界数据缺口。只读调用共享重试预算，连接测试分开显示连通、工具验证和能力可用；`GET /api/world/call-metrics` 返回脱敏的首次/最终成功率、拒绝、空集、超时、P95 和样本量。每个业务域同一时刻只绑定一个外部来源（没有“对照源”这种例外），多个连接可以配在清单里、已连接的才算绑定，部署阶段用 `AGENTPOD_WORLD_LOCK=1` 锁住切换，见 [`docs/WORLD_ADAPTER.md`](docs/WORLD_ADAPTER.md) §9.1。
 
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
 - **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或对话中识别后一键保存（`POST /api/cognition/memories/detect` 只识别不写库，`POST /api/cognition/memories/commit` 保存用户确认的内容）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。每条回答完成后，界面用轻量模型在后台判断这一轮有没有值得长期记的内容（每轮多一次轻量模型调用）：有才在回答下方显示大脑图标，悬停可看要记的内容，点击保存。识别接口返回 `outcome`：`found` / `nothing_to_save` / `parse_failed`（模型输出为空或无法解析，服务端自动重试一次）。「请记住…」「以后按…」这类请求由路由层确定性升到 Native，避免 Direct 只口头答应却没保存。
@@ -219,7 +219,7 @@ npm run dev
 
 ### 构建与校验命令
 
-[GitHub Actions CI](.github/workflows/ci.yml) 在 PR 创建或更新时以及推送到 `main` 时运行。CI 使用 Node.js 24，通过 `bun install --frozen-lockfile` 安装锁定依赖，再运行 `npm run lint`、`npm test` 和 `npm run build`。
+[GitHub Actions CI](.github/workflows/ci.yml) 在 PR 创建或更新时以及推送到 `main` 时运行。CI 分别在 Node.js 22 和 24 上通过 `bun install --frozen-lockfile` 安装锁定依赖，再运行 `npm run lint`、`npm test`、`npm run build` 和 `npm run check:start`（用 `node server.ts` 真实启动并请求健康检查）。
 
 ```bash
 npm run lint     # TypeScript 类型与未用符号检查 (tsc --noEmit)
@@ -227,6 +227,7 @@ npm test         # 路由/任务/World/G-UI/评测及文档一致性测试 (tsx 
 npm run auth:hash # 生成登录凭据（见 docs/AUTH.md）
 npm run build    # 前端 Vite 生产打包 (dist/)
 npm run start    # 生产模式运行 server.ts
+npm run check:start # 用 node 直接启动服务并请求 /api/health，确认能启动后自动退出
 ```
 
 本地部署循环可用 `scripts/deploy-monitor.mjs` 记录停摆并检查模型网关档位。接入方式见[部署验收清单](docs/DEPLOYMENT_TEST_CHECKLIST.md#本地部署循环监控)。
@@ -254,6 +255,13 @@ npm run start    # 生产模式运行 server.ts
 | `AGENTPOD_EPICHUST_ASSET_DIR` | EpicHust 品牌 PPTX 的标志和首尾页标语目录，可选 | 部署环境变量，文件名见 [PPTX 配置](docs/EDITORIAL_DECK.md) |
 | `LOCAL_LLM_API_KEY` | 仅严格模式的本地服务（如要求 Bearer 的 vLLM）；不设则不发送 Authorization | 环境变量 |
 | `PORT` | 服务监听端口（默认 `3000`） | 环境变量 |
+| `NGINX_PORT` / `DEFAULT_APP_PORT` | 托管平台用：`PORT` 与 `NGINX_PORT` 相同时忽略 `PORT`，改用 `DEFAULT_APP_PORT`（未设则 `3000`）。自行部署不用设置 | 环境变量 |
+| `DISABLE_HMR` | 设为 `true` 关闭开发模式的热更新，启动检查时使用 | 环境变量 |
+| `AGENTPOD_USER` / `AGENTPOD_PASSWORD_HASH` | 登录凭据，必须同时设置，用 `npm run auth:hash` 生成；对外访问前必配，见 [AUTH](docs/AUTH.md) | 环境变量 |
+| `AGENTPOD_HOST` | 监听地址（默认 `127.0.0.1`）；非本机地址且没配登录时拒绝启动 | 环境变量 |
+| `AGENTPOD_SESSION_SECRET` | 可选，会话签名密钥（至少 32 字符）；不设则自动生成并保存 | 环境变量 |
+| `AGENTPOD_TRUST_PROXY` / `AGENTPOD_COOKIE_SECURE` | 位于反向代理或隧道之后时设置：受信任的代理范围 / 设为 `1` 强制 Cookie 加 `Secure`。两者都要求先配登录 | 环境变量 |
+| `AGENTPOD_TIMEZONE` | 注入提示词的当前日期所用时区（IANA 名称，默认服务器本地时区） | 环境变量 |
 | `AGENTPOD_DIRECT_FIRST` | 设为 `0` 回退到原单体 harness（默认启用 Direct-first） | 环境变量 |
 | `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒；分章长文按章数自动放宽，显式设置后以设置值为准） | 环境变量 |
 | `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS` | 路由命中“生成文档 / 页面产物”的 Native 任务的总超时（默认 8 分钟）；其他任务仍用上一行的预算 | 环境变量 |
@@ -305,8 +313,26 @@ npm run start    # 生产模式运行 server.ts
 │   ├── compareGuard.ts        # A/B 对比会话只读写入拦截护栏
 │   ├── mermaidRules.ts        # Mermaid 语法规则（注入技能/DAG/通用提示词，约束模型只写 flowchart/sequenceDiagram/mindmap）
 │   ├── concurrency.ts         # 有限并发执行辅助
+│   ├── analysisCatalog.ts     # 可做的分析：目录、可用状态与只读运行
+│   ├── knowledgeStore.ts      # 规范、访谈和纠错的本机存储与接口
+│   ├── watch.ts               # 站内只读检查的订阅与接口
+│   ├── clock.ts               # 服务端当前日期与时区
+│   ├── search.ts              # 联网检索的参数推断、去重与排序
+│   ├── modelStream.ts         # 模型流式读取与无响应看门狗
+│   ├── modelContext.ts        # 模型上下文窗口
+│   ├── observability.ts       # 追踪编号与阶段日志
+│   ├── sharedResults.ts       # A/B 对照两侧共用工具结果与前段产出
+│   ├── evaluation.ts          # 对比评测的方案规划与检查
 │   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁桥接调用
 │   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整
+│   ├── componentDraft.ts      # 会话组件收集草稿的存储与接口
+│   ├── desktopAudit.ts        # 桌面规格复核项目与缺口代码
+│   ├── desktopDataCheck.ts    # 桌面规格试读核验与范围凭证
+│   ├── desktopDecisions.ts    # 设计会话里明确排除与恢复的决定
+│   ├── desktopDeviceList.ts   # 桌面专属会话的设备清单
+│   ├── desktopEquipment.ts    # 设备总览与状态区间的只读快照
+│   ├── desktopEvidence.ts     # 固化前预览证据的签发与校验
+│   ├── desktopThrottle.ts     # 桌面读调用的服务端频率限制
 │   ├── pageScriptCheck.ts     # 桌面页面内联脚本语法检查（只解析不执行，固化前闸门）
 │   ├── desktopRoutes.ts       # /api/desktops/* 设计预览、固化、归档与运行期调用路由
 │   ├── world/                 # World Protocol 客户端、Registry、策略收窄、部署锁（lock.ts）、Query 护栏、GapLedger、试算快照账本（snapshotLedger.ts）与分析内时间截面对账（timeSliceLedger.ts）
@@ -326,6 +352,11 @@ npm run start    # 生产模式运行 server.ts
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
 │   ├── attachmentStore.ts     # 会话附件落盘：文档、PDF 原件与工作簿，重启后可恢复
 │   ├── artifacts.ts           # MD / 交互式 HTML / SVG / DOCX / PPTX 生成、XLSX 登记与内存下载缓存
+│   ├── artifactLinks.ts       # 回复正文里下载链接的真实性校验
+│   ├── editorialDeck.ts       # PPTX 版式生成
+│   ├── editorialImages.ts     # PPTX 图片与 SVG 备用图处理
+│   ├── pptxRequest.ts         # PPTX 页数、品牌与原稿页要求识别
+│   ├── pptxPdfSources.ts      # 从选定 PDF 页提取指标与 Logo
 │   ├── svgRules.ts            # 概念图选图与画法规则（注入技能与系统提示）
 │   └── svgSanitize.ts         # SVG 的服务端处理：嵌入 HTML、净化 data URI、检查 Markdown 代码块
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
@@ -334,9 +365,13 @@ npm run start    # 生产模式运行 server.ts
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 主工作区、单/对比/设计会话调度、SSE 事件解析与流式状态机
 │   └── components/
-│       ├── compare/           # A/B 实验对照（ExperimentSetup / ExperimentCard / AdoptedBanner）
+│       ├── compare/           # A/B 实验对照（ExperimentSetup / ExperimentCard / EvaluationPlan / AdoptedBanner）
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
 │       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
+│       ├── DesktopCanvas.tsx            # 桌面沙箱画布、宿主桥接与区块核验
+│       ├── ComponentDraft.tsx           # 把会话组件收集到桌面草稿
+│       ├── LayoutPreview.tsx            # 已收集组件的本机网格预览
+│       ├── HistoryPicker.tsx            # 从本机会话记录挑选组件
 │       ├── DesktopFloatingChat.tsx      # 工作桌面浮动、可收起、可拖拽移动专属会话框（复用 A2UIRichMessageBody）
 │       ├── DesktopDesignSessionView.tsx # G-UI 对话先行的设计会话视图（左对话 + 右桌面预览；窄屏「对话 | 预览」分段；单一发送按钮）
 │       ├── DesktopDesignPlanBlock.tsx   # 版本卡片里「本版依据的需求」块（由规格转成的设计计划）
@@ -357,6 +392,10 @@ npm run start    # 生产模式运行 server.ts
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
 │       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型 / 路由与执行 / 记忆与词典）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
 │       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析列表：按业务域搜索，默认只展示已验证可用项
+│       ├── KnowledgePanel.tsx           # 资产中心的知识与规则
+│       ├── CorrectionAction.tsx         # 选段纠错入口
+│       ├── WatchPanel.tsx               # 首页的站内只读检查
+│       ├── RoutingReportPanel.tsx       # 设置页的路由报表
 │       ├── WorkflowTemplatePanel.tsx    # 资产中心的可审核工作流：提取候选、试跑、发布、派生和运行
 │       ├── ReplyActions.tsx             # 回答下方的大脑（记忆）与灯泡（推荐追问）
 │       ├── useReplyMemory.ts            # 回答完成后识别记忆与保存
@@ -365,6 +404,9 @@ npm run start    # 生产模式运行 server.ts
 │       ├── WorldSettingsPanel.tsx       # 外部世界与业务域管理面板（统一探测接入、按域组织、折叠能力开关与高级诊断）
 │       ├── GapLedgerPanel.tsx           # 外部世界数据缺口账本与导出面板
 │       ├── ChatHistorySidebar.tsx       # 会话与工作桌面双模导航、置顶/归档与 Token 统计；空清单不显示新建桌面
+│       ├── CollapsedSidebarPeek.tsx     # 侧栏收起后的悬停预览
+│       ├── SidebarResizer.tsx           # 侧栏宽度拖动
+│       ├── SessionIcons.tsx             # 会话图标组
 │       ├── HeaderToast.tsx              # 页眉悬浮 Toast（设置与各工作区/弹窗错误信息统一展示）
 │       ├── UserProfileModal.tsx         # 个人空间与登录/同步状态弹窗
 │       ├── SvgBlock.tsx                 # ```svg / ```diagram 代码块渲染（净化后用 <img> 显示；不合格时显示原因和源码）
@@ -385,6 +427,12 @@ npm run start    # 生产模式运行 server.ts
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
+    ├── DESKTOP_LAYOUT_SPEC.md             # 声明式桌面设计草案（尚未实现）
+    ├── FRONTEND_UPGRADE.md                # v1.1 前端升级设计提案
+    ├── FRONTEND_UPGRADE_PLAN.md           # v1.1 开发与验收计划
+    ├── AB_EVALUATION.md                   # 对比评测契约
+    ├── CHAT_DEPLOYMENT_TESTS.md           # 普通会话集成测试要求
+    ├── EDITORIAL_DECK.md                  # PPTX 生成格式与 PDF 依赖
     ├── A2UI_CHARTS_GUIDE.md               # 26 类 A2UI 制造运营与精益分析图表、5 类分析预设与统一统计口径指南
     ├── A2UI_SCENARIO_GUIDE.md             # A2UI scenario 组件：班次产能与人员配置试算（shift_capacity）的数据契约与计算规则
     ├── SCENARIO_SNAPSHOT_CONTRACT.md      # 试算快照契约：快照是事实不是模型的产物；会话与桌面两条输入通道、世界一侧的要求
@@ -398,7 +446,7 @@ npm run start    # 生产模式运行 server.ts
 - `.agentpod_site_calendar.json`：维护者站点班次（固定偏移、生产日起点、班次起止）。缺这个文件、没有匹配、匹配到多份或配置无效时停止班次判断，不按浏览器时区推算。可用 `AGENTPOD_SITE_CALENDAR_FILE` 指定路径
 - `.agentpod_knowledge.json`：规范条款、访谈任务和纠错记录。可用 `AGENTPOD_KNOWLEDGE_FILE` 指定路径。会话纠错默认不落盘，确认后仅将必要片段转为有编号的访谈，审核规则另行创建
 - `.agentpod_workflow_templates.json`：可审核工作流模板和运行记录。可用 `AGENTPOD_WORKFLOW_FILE` 指定路径。当班核查默认使用本机假源样例
-- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据。文件存在但读不出来（损坏、结构不对、无读权限）时，认知写入全部拒绝、原文件保持不动；对话照常使用默认准则，设置页「记忆与认知」显示原因。修复或移走文件后无需重启。保存失败时报错，内存里的数据不变
+- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据。文件存在但读不出来（损坏、结构不对、无读权限）时，认知写入全部拒绝、原文件保持不动；对话照常使用默认准则，设置页「记忆与词典」显示原因。修复或移走文件后无需重启。保存失败时报错，内存里的数据不变
 - `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）。损坏时会议转写不做标注，设置页显示原因
 - `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥（明文，权限 0600）
 - `.agentpod_auth.json`：未显式配置 `AGENTPOD_SESSION_SECRET` 时自动生成的会话签名密钥（权限 0600）
@@ -419,19 +467,20 @@ npm run start    # 生产模式运行 server.ts
 - **认证与健康检查**：`GET /api/health`、`GET /api/auth/me`、`POST /api/auth/login`、`POST /api/auth/logout`
   - 部署监控可用 `GET /api/health?tiers=1` 查询两档默认是否为 `local`，响应只额外返回 `localDefaults.lightweight` 和 `localDefaults.escalation` 两个布尔值。
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach` / `supersedes`（追问合并重做要取代的任务 ID）；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/plan`（隔离规划）、`POST /api/ab/judge`（确认后评分）
-- **知识与规则**：`GET /api/knowledge` 读取条款、访谈和纠错；`POST /api/knowledge/evaluate` 按事件时间或当前时间判定；`POST /api/knowledge/corrections` 默认不把会话纠错写入知识库，`persist` 为真时进入待审核并可挂到已有访谈；`POST /api/knowledge/corrections/annotate` 批量标注；`POST /api/knowledge/corrections/:id/confirm` 须带单位、阈值和边界后才生成候选规则
+- **知识与规则**：`GET /api/knowledge` 读取条款、访谈和纠错；`POST /api/knowledge/evaluate` 按事件时间或当前时间判定；`POST /api/knowledge/corrections` 默认不把会话纠错写入知识库，`persist` 为真时进入待审核并可挂到已有访谈；`POST /api/knowledge/corrections/annotate` 批量标注；`POST /api/knowledge/corrections/:id/withdraw` 撤回；`POST /api/knowledge/interviews`、`POST /api/knowledge/interviews/:id` 新建和更新访谈任务；`POST /api/knowledge/rules` 新建候选规则；`POST /api/knowledge/rules/:id/:version/:action` 批准（`approve`）或撤回（`withdraw`）；`POST /api/knowledge/checklist` 从 SOP 文本提取核查清单；`POST /api/knowledge/corrections/:id/confirm` 须带单位、阈值和边界后才生成候选规则
 - **可审核工作流**：`GET /api/workflows` 读取模板和运行记录；`POST /api/workflows/extract` 从 SOP、成功任务或已确认专家条件生成候选并返回相似流程；`POST /api/workflows/:id/:version/trial|publish|derive|disable`；`POST /api/workflows/:id/:version/run` 按产线、班次和工单运行。`mode: "desktop_refresh"` 只返回未写入。当班查询使用本机假源样例，真实 MOM 部署未接入
 - **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。缺班历、无匹配、多重匹配或配置无效时，目录标为部分可用，快照仍可按已给范围读取，班次判断停止；缺少产线时先要求补产线。同一轮不重复查询同一班次快照。班次达成偏差（`shift-attainment`）须给齐产线、班次、开班日期，返回 `facts`、`clues`、`gaps`、`notes` 和 `evidence`，返回里的 `reportId` 可交给 `POST /api/analyses/shift-attainment/narrate`（`{reportId, settings}`），得到核对过的会话叙述 `markdown`；报告只留在进程内存，过期返回 404。见 [场景设计](docs/SHIFT_ATTAINMENT_SCENARIO.md)。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具
+- **站内只读检查（#270）**：`GET /api/watch` 读取当前订阅，`POST /api/watch` 按 `action` 启动、检查或停用；请求带当前订阅 `id`，不一致返回 409。规则见[站内只读检查](#站内只读检查270)
 - **桌面复核（#254）** 按当前规格逐项核验。必要数据不足时阻止生成。额外维度等建议需要用户明确知晓，仅按核验范围生成。更新后请重新核对旧确认卡。详见 [桌面设计](docs/OPERATIONS_DESKTOP_DESIGN.md)。
 - **设计纠错（#293）**：调用 `POST /api/desktops/design-turn` 时可原样带回上轮 `readiness.planningFeedback`。服务端核对规格、修订号及可见能力后才采用该摘要。反馈有效时不再重复试读。反馈缺失、过期或服务重启后，服务端才按当前规格补读一次，并把接口、区块路径和失败原因交给规划器。字段摘要最多 24 项。`diagnostics` 区分候选变化、截断重试、解析回退、规范化、规划备注和复核新增缺口。客户端自报的 `readiness` 不能放行。生成和固化仍独立校验。
-- **制造工作桌面（G-UI）**：设计会话使用「设置 → 模型 → 模型选择与调度」里的桌面设计模型（`settings.desktop`，未指定时跟随复杂任务模型），全程保持高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`DELETE /api/desktops/:id`
+- **制造工作桌面（G-UI）**：设计会话使用「设置 → 模型 → 模型选择与调度」里的桌面设计模型（`settings.desktop`，未指定时跟随复杂任务模型），全程保持高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`GET/PATCH/DELETE /api/desktops/:id`、`POST /api/desktops/telemetry`（宿主上报的固定事件与耗时）、`GET/POST /api/desktops/component-draft`（组件草稿，见[收集会话组件](#收集会话组件)）
 - **世界操作定义**：`GET /api/desktops/worlds` 提供卡片参数约束，输出字段摘要最多 12 项，截断时给出 `fieldCount`。可用 `GET /api/desktops/worlds/:worldId/operations/:operationId` 取回已启用操作的完整定义。预览和运行态的单对象读取都要求非空字符串 `object_id` 或 `id`。
   - 规格和预览会转义模型 JSON 字符串内的裸控制字符，保留解码后的换行、制表符等原值。失败时服务端记录路由、模型以及已返回的结束原因和 Token 用量。
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`PUT /api/world/:worldId/single-line`（`{line}` 确认 / `{line:null}` 撤销，受部署锁约束）、`POST /api/world/:worldId/test`、`GET /api/world/call-metrics`、`GET /api/world/shift-window`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/status`（传 `docIds`、`workbookId`，返回服务端已失效的 `missing`；`/api/chat/stream` 遇到失效附件返回 409）、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
 - **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`（明细可用 `?traceId=...` 查询）、`GET /api/routing/report`、`GET /api/routing/export`、`POST /api/routing/feedback`
-- **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」；数据文件读不出来时多带 `loadError`，写接口报错）、`POST/PATCH/DELETE /api/cognition/memories*`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST/PATCH/DELETE /api/cognition/taste*`、`POST /api/meeting/preprocess`、`GET/POST/PATCH/DELETE /api/meeting/glossary/*`
-- **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET/POST/PUT/PATCH/DELETE /api/skills*`、`GET/PUT/PATCH/DELETE /api/tools*`
+- **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」；数据文件读不出来时多带 `loadError`，写接口报错）、`POST /api/cognition/memories`、`PATCH/DELETE /api/cognition/memories/:id`、`POST /api/cognition/memories/:id/resolve`、`POST /api/cognition/memories/detect|commit`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST /api/cognition/taste`、`PATCH/DELETE /api/cognition/taste/:id`、`POST /api/cognition/taste/from-compare`、`POST /api/meeting/preprocess`、`GET /api/meeting/glossary`、`POST /api/meeting/glossary/entries`、`PATCH/DELETE /api/meeting/glossary/entries/:id`、`POST /api/meeting/glossary/entries/:id/confirm|move`、`POST /api/meeting/glossary/customers`、`PATCH/DELETE /api/meeting/glossary/customers/:id`
+- **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET /api/skills`、`PUT/PATCH/DELETE /api/skills/:id`、`POST /api/skills/install|import-sh|create-and-test|dedupe`、`GET /api/tools`、`PUT/PATCH/DELETE /api/tools/:id`
 
 ---
 

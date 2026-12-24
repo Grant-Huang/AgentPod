@@ -19,7 +19,7 @@
 ## 2. 运行时与语言硬约束
 
 - **Node 22 原生 Strip-Types 兼容（`npm start` 直接执行 `node server.ts`）**：
-  - 服务端代码（`server.ts`、`server/`、`src/shared/`）**严禁使用** TypeScript 构造器参数属性（如 `constructor(private readonly x: T)`）、`enum` 复杂特性或 `namespace`；请改用显式类字段。
+  - 服务端代码（`server.ts`、`server/`、`src/shared/`）**严禁使用** TypeScript 构造器参数属性（如 `constructor(private readonly x: T)`）、`enum` 复杂特性或 `namespace`；请改用显式类字段。`tsconfig.json` 已开启 `erasableSyntaxOnly`，`npm run lint` 会拦下这些写法。
   - 仅作类型使用的导入**必须**加 `type` 修饰符（`import type { ... }` 或 `import { type Foo, bar }`）。
 - **前后端共享边界（`src/shared/`）**：
   - `src/shared/*.ts` 会同时被 Vite 前端打包与 Node 服务端加载，**绝不能出现 `process.env` 或 Node 内置模块引用**。
@@ -54,19 +54,23 @@
    - `npm run lint`（`tsc --noEmit`，含未用符号检查）
    - `npm test`（含 `tests/doc-sync.test.ts` 文档与 `.gitignore` 自动校验）。**部署与验收的测试门槛只认这条**：它用 Node 自带测试运行器（`tsx --test`），CI 也跑这条；Bun 只负责装依赖。不要用 `bun test` 判断通过与否：它在同一进程里跑所有文件、`fetch` 的错误形状也和 Node 不同，会得到大量与产品无关的失败（实测同一份代码 `npm test` 全过、`bun test` 约 32 例失败）
    - `npm run build`（生产前端打包检查）
-   - 若修改了 `server.ts` / `server/`：确认 `PORT=3123 DISABLE_HMR=true timeout 4s node server.ts` 可无语法错误启动。
+   - 若修改了 `server.ts` / `server/`：运行 `npm run check:start`，它用 `node server.ts` 真实启动并请求 `/api/health`。CI 在 Node 22 和 24 上都会跑。
 
 ---
 
 ## 5. 改动与文档的对应关系
 
-`tests/doc-sync.test.ts` 只能机械校验链接、路径、内置工具清单和 `.gitignore`；下面这些内容它**查不到**，改代码时需要自己同步。
+`tests/doc-sync.test.ts` 机械校验链接、路径、内置工具、`.gitignore`，并双向核对环境变量表、README“核心 API 速览”、README 项目目录、内置工作流和对照变量：代码里新增、改名或删除时，文档没跟上就会失败。接口要逐条写方法和路径，不用通配符。
+
+它**查不到**语义：两份文档对同一件事说法相反、“未实现”已经实现、默认值或行为描述过期，都要自己找。改行为前后，用功能名、旧值和“未实现 / 没有 / 目前”等词在 `README.md` 和 `docs/` 里搜一遍，**所有**旧说法一起改，不要只在一处补新段落；搜过哪些词写进 PR。
+
+下表是仍需人工同步的内容。
 
 | 改动 | 要同步的位置 |
 | :--- | :--- |
 | 思考参数（`server/thinking.ts`、`server/model-capabilities.json`） | `docs/DESIGN_ARCHITECTURE.md` §3.2 / §3.2.1；`README.md` 的“Thinking 强度可配置”一条 |
 | 服务商或模型预设（`server/gateway.ts` 的 `PROVIDER_CATALOG`） | `README.md` 与 `docs/DESIGN_ARCHITECTURE.md` 中提到的本地 Qwen 描述（文档不逐个列出其他预设）；`tests/gateway.test.ts` 里对预设的断言 |
-| 环境变量（新增、改名、改默认值） | `README.md` 的“密钥与环境变量配置”表（必改，`doc-sync` 会检查表里的变量在代码里读得到）；`.env.example` 只收录常用项，按需补 |
+| 环境变量（新增、改名、改默认值） | `README.md` 的“密钥与环境变量配置”表（必改，`doc-sync` 双向检查；默认值要人工核对）；`.env.example` 只收录常用项，按需补 |
 | 任务、终止、排队、路由行为（`server/exec/`、`src/App.tsx` 的发送区） | `docs/DIRECT_FIRST_ARCHITECTURE.md` 的“终止与并行”“API”等对应小节 |
 | REST API | `README.md` 的“核心 API 速览”；执行相关的还有 `docs/DIRECT_FIRST_ARCHITECTURE.md` 的 API 表 |
 

@@ -1017,9 +1017,10 @@ export async function writeChapters(p: {
     return cards.length ? assignOnce(draft) : draft;
   };
   if (!draft) {
-    // 对照实验里前段配置与输入都相同时，两侧共用同一份大纲，差异才只来自写作阶段
+    // 对照实验里前段配置与输入都相同时，两侧共用同一份大纲，差异才只来自写作阶段。
+    // 进度提示（p.feedback：已用秒数和 Token）不进键：两侧几乎总不相同，放进来就会各做一遍
     const key = stableKey({
-      prompt, plan, context: p.context, rules: p.rules, previous: old, feedback: p.feedback?.('规划创作大纲'),
+      prompt, plan, context: p.context, rules: p.rules, previous: old,
       docs: docs.map((d) => [d.fileName, d.fullText]),
       stages: { ...stages, sections: undefined },
     });

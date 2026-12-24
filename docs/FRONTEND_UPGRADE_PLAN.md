@@ -11,17 +11,19 @@
 
 ## 任务清单
 
-- [ ] [#260](https://github.com/Grant-Huang/AgentPod/issues/260) P0 保留双态导航，独立资产中心与专注桌面入口（可以启动）
-- [ ] [#261](https://github.com/Grant-Huang/AgentPod/issues/261) P0 验证工具接入并控制调用失败与重试（可以启动）
-- [ ] [#262](https://github.com/Grant-Huang/AgentPod/issues/262) P0 汇合站点时间与班次规则，补齐跨端回归（可以启动）
-- [ ] [#263](https://github.com/Grant-Huang/AgentPod/issues/263) P0 发布可做的分析列表并带入会话（依赖 [#260](https://github.com/Grant-Huang/AgentPod/issues/260)、[#261](https://github.com/Grant-Huang/AgentPod/issues/261)、[#262](https://github.com/Grant-Huang/AgentPod/issues/262)）
-- [ ] [#264](https://github.com/Grant-Huang/AgentPod/issues/264) P1 从洞察组件积累可恢复的桌面草稿（依赖 [#260](https://github.com/Grant-Huang/AgentPod/issues/260)、[#263](https://github.com/Grant-Huang/AgentPod/issues/263)）
-- [ ] [#265](https://github.com/Grant-Huang/AgentPod/issues/265) P1 实现无需模型的快速自动布局与预览（依赖 [#264](https://github.com/Grant-Huang/AgentPod/issues/264)）
-- [ ] [#266](https://github.com/Grant-Huang/AgentPod/issues/266) P1 浮动会话调整布局，隔离预览并确认启用（依赖 [#264](https://github.com/Grant-Huang/AgentPod/issues/264)、[#265](https://github.com/Grant-Huang/AgentPod/issues/265)）
-- [ ] [#267](https://github.com/Grant-Huang/AgentPod/issues/267) P2 从文档和专家访谈沉淀可审核的知识与规则（依赖 [#263](https://github.com/Grant-Huang/AgentPod/issues/263)）
-- [ ] [#268](https://github.com/Grant-Huang/AgentPod/issues/268) P2 从文档与实际工作提取可复用工作流（依赖 [#263](https://github.com/Grant-Huang/AgentPod/issues/263)、[#267](https://github.com/Grant-Huang/AgentPod/issues/267)）
-- [ ] [#269](https://github.com/Grant-Huang/AgentPod/issues/269) P2 依据历史积累生成唯一桌面建议（依赖 [#264](https://github.com/Grant-Huang/AgentPod/issues/264)、[#266](https://github.com/Grant-Huang/AgentPod/issues/266)）
-- [ ] [#270](https://github.com/Grant-Huang/AgentPod/issues/270) P3 主动发现、订阅和异常去重（依赖 [#261](https://github.com/Grant-Huang/AgentPod/issues/261)、[#262](https://github.com/Grant-Huang/AgentPod/issues/262)、[#263](https://github.com/Grant-Huang/AgentPod/issues/263)、[#267](https://github.com/Grant-Huang/AgentPod/issues/267)、[#268](https://github.com/Grant-Huang/AgentPod/issues/268)）
+> 截至 2026-12-23，#260–#270 已关闭，原单各有「已验收」交接评论，这里据此勾选；#271 仍未关闭。下文各节的验收小项没有逐条回填，以原单交接评论为准。
+
+- [x] [#260](https://github.com/Grant-Huang/AgentPod/issues/260) P0 保留双态导航，独立资产中心与专注桌面入口（可以启动）
+- [x] [#261](https://github.com/Grant-Huang/AgentPod/issues/261) P0 验证工具接入并控制调用失败与重试（可以启动）
+- [x] [#262](https://github.com/Grant-Huang/AgentPod/issues/262) P0 汇合站点时间与班次规则，补齐跨端回归（可以启动）
+- [x] [#263](https://github.com/Grant-Huang/AgentPod/issues/263) P0 发布可做的分析列表并带入会话（依赖 [#260](https://github.com/Grant-Huang/AgentPod/issues/260)、[#261](https://github.com/Grant-Huang/AgentPod/issues/261)、[#262](https://github.com/Grant-Huang/AgentPod/issues/262)）
+- [x] [#264](https://github.com/Grant-Huang/AgentPod/issues/264) P1 从洞察组件积累可恢复的桌面草稿（依赖 [#260](https://github.com/Grant-Huang/AgentPod/issues/260)、[#263](https://github.com/Grant-Huang/AgentPod/issues/263)）
+- [x] [#265](https://github.com/Grant-Huang/AgentPod/issues/265) P1 实现无需模型的快速自动布局与预览（依赖 [#264](https://github.com/Grant-Huang/AgentPod/issues/264)）
+- [x] [#266](https://github.com/Grant-Huang/AgentPod/issues/266) P1 浮动会话调整布局，隔离预览并确认启用（依赖 [#264](https://github.com/Grant-Huang/AgentPod/issues/264)、[#265](https://github.com/Grant-Huang/AgentPod/issues/265)）
+- [x] [#267](https://github.com/Grant-Huang/AgentPod/issues/267) P2 从文档和专家访谈沉淀可审核的知识与规则（依赖 [#263](https://github.com/Grant-Huang/AgentPod/issues/263)）
+- [x] [#268](https://github.com/Grant-Huang/AgentPod/issues/268) P2 从文档与实际工作提取可复用工作流（依赖 [#263](https://github.com/Grant-Huang/AgentPod/issues/263)、[#267](https://github.com/Grant-Huang/AgentPod/issues/267)）
+- [x] [#269](https://github.com/Grant-Huang/AgentPod/issues/269) P2 依据历史积累生成唯一桌面建议（依赖 [#264](https://github.com/Grant-Huang/AgentPod/issues/264)、[#266](https://github.com/Grant-Huang/AgentPod/issues/266)）
+- [x] [#270](https://github.com/Grant-Huang/AgentPod/issues/270) P3 主动发现、订阅和异常去重（依赖 [#261](https://github.com/Grant-Huang/AgentPod/issues/261)、[#262](https://github.com/Grant-Huang/AgentPod/issues/262)、[#263](https://github.com/Grant-Huang/AgentPod/issues/263)、[#267](https://github.com/Grant-Huang/AgentPod/issues/267)、[#268](https://github.com/Grant-Huang/AgentPod/issues/268)）
 - [ ] [#271](https://github.com/Grant-Huang/AgentPod/issues/271) 验收 全链路部署验证、兼容性和分批上线（依赖 [#260](https://github.com/Grant-Huang/AgentPod/issues/260)、[#261](https://github.com/Grant-Huang/AgentPod/issues/261)、[#262](https://github.com/Grant-Huang/AgentPod/issues/262)、[#263](https://github.com/Grant-Huang/AgentPod/issues/263)、[#264](https://github.com/Grant-Huang/AgentPod/issues/264)、[#265](https://github.com/Grant-Huang/AgentPod/issues/265)、[#266](https://github.com/Grant-Huang/AgentPod/issues/266)、[#267](https://github.com/Grant-Huang/AgentPod/issues/267)、[#268](https://github.com/Grant-Huang/AgentPod/issues/268)、[#269](https://github.com/Grant-Huang/AgentPod/issues/269)、[#270](https://github.com/Grant-Huang/AgentPod/issues/270)）
 
 ## 1. P0 保留双态导航，独立资产中心与专注桌面入口 · [#260](https://github.com/Grant-Huang/AgentPod/issues/260)
