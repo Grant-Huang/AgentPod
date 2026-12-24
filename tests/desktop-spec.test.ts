@@ -27,7 +27,6 @@ import {
   assertSpecReady,
   designDesktopWithLLM,
   normalizeSpec,
-  previewRetryBudget,
   runDesignTurn,
 } from '../server/desktopDesigner.ts';
 import { DesktopStore } from '../server/desktops.ts';
@@ -179,7 +178,7 @@ describe('normalizeSpec：客户端/模型给的规格不可信，服务端重�
 
 // ───────────────────────────── 假世界与假模型 ─────────────────────────────
 
-const makeRegistry = () => {
+const makeRegistry = (extraIds: string[] = []) => {
   const reg = new WorldRegistry();
   const backend: WorldBackend = {
     async capabilities() {
@@ -197,6 +196,7 @@ const makeRegistry = () => {
           identifiers: [],
           operations: [
             { id: 'wo_list', label: '工单列表', capability: 'production', kind: 'observe', objectType: 'work_order', mode: 'list', status: 'enabled', maturity: 'verified' },
+            ...extraIds.map((id) => ({ id, label: id, capability: 'production', kind: 'query' as const, status: 'enabled' as const, maturity: 'verified' as const, parameters: [] })),
           ],
         },
       };
@@ -619,7 +619,7 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
     let detail = '';
     const designed = await designDesktopWithLLM({
       prompt: '做工单看板',
-      endpoint: { ...ENDPOINT, thinking: 'high', contextWindow: 65536 },
+      endpoint: { ...ENDPOINT, thinking: 'high', contextWindow: 131072 },
       reg: makeRegistry(),
       spec: spec(),
       onProgress: (item) => { if (item.id === 'desktop_step_model' && item.status === 'done') detail = item.detail ?? ''; },
@@ -640,11 +640,21 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
     assert.match(detail, /第 2 次：输出 3 \/ 上限 32,768 Token，其中思考 未返回$/);
   });
 
-  it('重试额度受上下文窗口限制：放不下就少放宽，最少保持原额度；窗口未知按 32768', () => {
-    assert.equal(previewRetryBudget(8000, 131072), 32768);
-    assert.equal(previewRetryBudget(8000, 32768), 32768 - 8000 - 512);
-    assert.equal(previewRetryBudget(8000), 32768 - 8000 - 512);
-    assert.equal(previewRetryBudget(20000, 32768), 16384);
+  it('放宽判断用首次调用的实际输入量，不被偏大的字节估算挡住', async () => {
+    // 窗口刚好放得下 100 输入 + 32768 输出 + 512 余量；少 1 就放不下。按字节估算两种都放不下
+    for (const [contextWindow, retryBudget] of [[33380, 32768], [33379, 16384]] as const) {
+      const budgets: unknown[] = [];
+      await designDesktopWithLLM({
+        prompt: '做工单看板', endpoint: { ...ENDPOINT, contextWindow }, reg: makeRegistry(), spec: spec(),
+        invokeModel: async (req) => {
+          budgets.push(req.maxOutputTokens);
+          return budgets.length === 1
+            ? { text: '{"html":', finishReason: 'length', usage: { promptTokens: 100, completionTokens: 16384, totalTokens: 16484 }, toolCalls: [] }
+            : { text: pageJson(), finishReason: 'stop', toolCalls: [] };
+        },
+      });
+      assert.deepEqual(budgets, [16384, retryBudget]);
+    }
   });
 
   it('模型不接受放宽后的额度（400）时退回原额度重试；其他错误照常抛出', async () => {
@@ -653,7 +663,7 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
       let attempts: unknown[] = [];
       const done = designDesktopWithLLM({
         prompt: '做工单看板',
-        endpoint: { ...ENDPOINT, contextWindow: 65536 },
+        endpoint: { ...ENDPOINT, contextWindow: 131072 },
         reg: makeRegistry(),
         spec: spec(),
         onModelUsage: (_usage, _calls, _reason, tries) => { attempts = tries ?? []; },
@@ -673,6 +683,22 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
     const failed = await run(500);
     assert.ok(failed.error instanceof GatewayHttpError);
     assert.deepEqual(failed.budgets, [16384, 32768]);
+  });
+
+  it('页面截断重试：已知窗口放得下才放宽到 32768，放不下或窗口未知沿用 16384', async () => {
+    for (const [contextWindow, retryBudget] of [[128_000, 32768], [36_000, 16384], [undefined, 16384]] as const) {
+      const budgets: unknown[] = [];
+      await designDesktopWithLLM({
+        prompt: '做工单看板', endpoint: { ...ENDPOINT, contextWindow }, reg: makeRegistry(), spec: spec(),
+        invokeModel: async (req) => {
+          budgets.push(req.maxOutputTokens);
+          return budgets.length === 1
+            ? { text: '{"html":', finishReason: 'length', toolCalls: [] }
+            : { text: pageJson(), finishReason: 'stop', toolCalls: [] };
+        },
+      });
+      assert.deepEqual(budgets, [16384, retryBudget]);
+    }
   });
 
   it('就绪的规格：只调用一次模型（不再自动出思路），规格就是设计思路，先于页面推给界面', async () => {
@@ -1056,6 +1082,27 @@ describe('#293 v1.1 完整模板与必留输入', () => {
     }
   });
 
+  it('配置了模型上下文窗口就按它算预算，未配置仍按 32768 兜底并提示可填写', async () => {
+    // 一句放不进兜底窗口的原话（24064 上限），用来区分两种窗口
+    const messages = [{ role: 'user' as const, text: '看板'.repeat(5000) }];
+    let calls = 0;
+    const ask = (contextWindow?: number) => runDesignTurn({
+      endpoint: { ...ENDPOINT, contextWindow }, messages, reg: makeRegistry(), specRevision: 2,
+      invokeModel: async () => { calls++; return { text: JSON.stringify({ reply: '请确认', spec: {} }), toolCalls: [] }; },
+    });
+    const fallback = await ask();
+    assert.equal(fallback.diagnostics.candidate, 'over_limit');
+    assert.match(fallback.reply, /32,768.*上下文窗口/);
+    assert.equal(calls, 0, '超限不发模型请求');
+    const wide = await ask(128_000);
+    assert.equal(wide.diagnostics.windowing?.[0].overLimit, false);
+    assert.ok(calls > 0);
+    // 更小的窗口同样生效，不会被兜底值放大
+    calls = 0;
+    assert.equal((await ask(16_000)).diagnostics.candidate, 'over_limit');
+    assert.equal(calls, 0);
+  });
+
   it('重试放宽输出后上限 15872，孤立回复不能带走末句', async () => {
     const last = { role: 'user' as const, text: '原话'.repeat(2200) };
     for (const n of [15872, 15873]) {
@@ -1128,7 +1175,80 @@ describe('#306 W2 设计决定', () => {
     }
     assert.equal(reintroducesExcluded(spec({ assumptions: ['OEE 已按用户决定移除'] }), d), false);
     assert.equal(reintroducesExcluded(spec({ assumptions: ['OEE 已按用户决定移除'], sections: ['OEE 趋势'] }), d), true);
-    assert.equal(reintroducesExcluded(spec({ goal: '不展示 OEE，但添加 OEE 卡片' }), d), true);
+    // D3 方案 A：说明文字怎么写都不参与判定，真实组件才算回添
+    assert.equal(reintroducesExcluded(spec({ goal: '不展示 OEE，但添加 OEE 卡片' }), d), false);
+    for (const over of [
+      { goal: '设备看板（用户已要求去掉 OEE）' }, { goal: '设备看板，OEE 不在本次范围内' }, { goal: '展示 OEE 趋势' },
+      { assumptions: ['已按要求去掉 OEE'] }, { assumptions: ['用户不需要 OEE'] },
+    ]) {
+      assert.equal(reintroducesExcluded(spec(over), d), false, JSON.stringify(over));
+      assert.equal(reintroducesExcluded(spec({ ...over, sections: ['OEE 趋势'] }), d), true, JSON.stringify(over));
+    }
+  });
+
+  const oeeBinding = { worldId: 'mes', operationId: 'wo_detail', label: '设备 OEE 总览', reason: '读设备' };
+  const [orderBlock] = spec().blocks;
+  const oeeBlock = { ...orderBlock, id: 'b2', label: 'OEE 趋势', operationId: 'wo_detail' };
+  const exclude = [{ kind: 'exclude' as const, target: 'oee', text: exclusion.text, revision: 4 }];
+
+  it('方案 A 接口：专属的删除，共享的保留，但不能再取被排除字段', async () => {
+    const { applyExplicitRemoval, dropOrphanedBindings, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const bindings = [...spec().bindings, oeeBinding];
+    // 只剩接口没有区块：清掉孤立接口后不算回添
+    const orphan = spec({ bindings });
+    assert.equal(reintroducesExcluded(orphan, exclude), true);
+    assert.deepEqual(dropOrphanedBindings(orphan, exclude).bindings, spec().bindings);
+    // 同一接口还为“设备状态”供数：保留，不拦截
+    const shared = spec({ bindings, blocks: [orderBlock, { ...oeeBlock, label: '设备状态' }] });
+    assert.deepEqual(dropOrphanedBindings(shared, exclude), shared);
+    assert.equal(reintroducesExcluded(shared, exclude), false);
+    // 共享接口里的被排除字段：列、路径、计算和实参都算回添
+    for (const over of [
+      { columns: [{ key: 'oee' }] }, { columns: [{ key: 'oeeRate', label: '效率' }] }, { path: 'data.oee.items' },
+      { derived: { agg: 'avg' as const, field: 'oee_rate' } }, { arguments: { metric: 'oee' } },
+    ]) assert.equal(reintroducesExcluded(spec({ bindings, blocks: [orderBlock, { ...oeeBlock, label: '设备状态', ...over }] }), exclude), true, JSON.stringify(over));
+    // 用户明确移除：删专属接口和保留表格里的列，其余不变
+    const prev = spec({ metrics: ['OEE', '完工率'], bindings,
+      blocks: [{ ...orderBlock, columns: [{ key: 'status' }, { key: 'oee' }] }, { ...oeeBlock, label: 'OEE' }] });
+    const next = applyExplicitRemoval(prev, '去掉 OEE', 4)!;
+    assert.deepEqual([next.metrics, next.bindings], [['完工率'], spec().bindings]);
+    assert.deepEqual(next.blocks, [{ ...orderBlock, columns: [{ key: 'status' }] }]);
+  });
+
+  it('方案 A 整轮：说明里提到已排除项照常通过，留下的孤立接口被清掉', async () => {
+    const turn = await runDesignTurn({ ...params, reg: makeRegistry(['oee_overview']), messages: [exclusion],
+      invokeModel: async req => {
+        const ctx = req.messages[0].text ?? '';
+        if (ctx.includes('当前规格')) return { text: JSON.stringify({ spec: spec({
+          goal: '设备看板（用户已要求去掉 OEE）', bindings: [...spec().bindings, { ...oeeBinding, operationId: 'oee_overview' }] }) }), toolCalls: [] };
+        assert.deepEqual(JSON.parse(ctx).excluded, ['oee']);
+        return { text: JSON.stringify(verifiedTargets(ctx)), toolCalls: [] };
+      } });
+    assert.equal(turn.readiness.state, 'ready', JSON.stringify(turn.readiness.blockers));
+    assert.deepEqual(turn.spec.bindings.map(b => b.operationId), ['wo_list']);
+    assert.equal(turn.spec.decisions?.[0].target, 'oee');
+  });
+
+  it('方案 A 生成：决定写进提示，说明冲突时以决定为准；提交前再拦一次回添', async () => {
+    const { formatDecisionsForPrompt } = await import('../server/desktopDesigner.ts');
+    const { excludedInPage } = await import('../server/desktopDecisions.ts');
+    const { assertCandidateMatchesBlocks, PreviewEvidenceError } = await import('../server/desktopEvidence.ts');
+    assert.match(formatDecisionsForPrompt(exclude), /以本节为准[^]*- oee/);
+    assert.equal(formatDecisionsForPrompt([{ ...exclude[0], kind: 'restore' }]), '');
+    const page = (script: string, body = '') => '<div data-ap-block="orders"></div>' + body + '<script>' + script + '</script>';
+    const approved = spec({ decisions: exclude });
+    // 说明文字可以提到，组件和字段不行
+    const clean = page("sdk.renderChart(el, { title: '产量趋势', xKey: 'day' })", '<p>已按要求不含 OEE</p>');
+    assert.deepEqual(excludedInPage(clean, exclude), []);
+    assertCandidateMatchesBlocks(clean, { blocks: approved.blocks }, approved);
+    for (const bad of [
+      page("sdk.renderChart(el, { title: 'OEE 趋势' })"), page("series: [{ dataKey: 'oee', name: '效率' }]"),
+      page('cell.textContent = row.oeeRate;'), page('', '<div data-apw-ref="设备 OEE"></div>'),
+    ]) assert.throws(() => assertCandidateMatchesBlocks(bad, { blocks: approved.blocks }, approved),
+      (e: unknown) => e instanceof PreviewEvidenceError && e.code === 'EXCLUDED_CONTENT', bad);
+    // 重开或改写规格后带回排除项：生成、核验、固化共用的入口拒绝
+    await assert.rejects(assertSpecReady(spec({ metrics: ['OEE'], decisions: exclude }), makeRegistry()),
+      (e: unknown) => e instanceof SpecNotReadyError && e.readiness.blockers.some(b => /已排除/.test(b)));
   });
 
   for (const phrase of ['别放 OEE', 'OEE 这个指标先别放了', '产量这个指标别放了']) {

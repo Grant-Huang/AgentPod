@@ -247,6 +247,36 @@ describe('来源变化', () => {
     await r.close();
   });
 
+  it('带时间线的来源：重连或重启后同一时间线可续读，时间线变了或缺失才作废', async () => {
+    const w = await world({ fn: withSource({ instance: 'A' }) });
+    let timeline: string | undefined = 'run-a';
+    const stamp = () => (timeline ? { timeContext: { timelineVersion: timeline } } : {});
+    const backend: WorldBackend = {
+      ...w.backend,
+      observe: async (request) => ({ ...await w.backend.observe(request), ...stamp() }),
+      subscribe: async (request) => ({ ...await w.backend.subscribe!(request), ...stamp() }),
+    };
+    const request = { selection: { type: 'work_order' } };
+    const first = fresh(new FileWorldPolicy(null), backend);
+    const { cursor } = await first.observe('w', request);
+    const page = await first.subscribe('w', { cursor: cursor!, limit: 1 });
+    // 重启后第一次调用就是续读：不必先 observe，也不丢中间的事件
+    const restarted = fresh(new FileWorldPolicy(null), backend);
+    const next = await restarted.subscribe('w', { cursor: page.nextCursor, limit: 1 });
+    assert.notDeepEqual(next.events.map((e) => e.id), page.events.map((e) => e.id));
+    await restarted.subscribe('w', { cursor: next.nextCursor });
+    for (const changed of ['run-b', undefined]) {
+      timeline = changed;
+      await assert.rejects(fresh(new FileWorldPolicy(null), backend).subscribe('w', { cursor: page.nextCursor }), code('CURSOR_EXPIRED'));
+    }
+    // 来源实例换了：不碰后端就拒绝
+    timeline = 'run-a';
+    w.patch.fn = withSource({ instance: 'B' });
+    const count = w.calls.subscribe;
+    await assert.rejects(fresh(new FileWorldPolicy(null), backend).subscribe('w', { cursor: page.nextCursor }), code('CURSOR_EXPIRED'));
+    assert.equal(w.calls.subscribe, count);
+  });
+
   it('只有 card_revision 变了：提示，不作废游标', async () => {
     const w = await world({ fn: withSource({ instance: 'A' }) });
     const policy = new FileWorldPolicy(null);
