@@ -799,7 +799,7 @@ it('全文核对：查实的先改，复查仍在的从成稿删掉；归属问�
   assert.doesNotMatch(checks[1].text, /\n第1章 结论/, '复查只看改过的章节');
   assert.doesNotMatch(run.draft.sections[1].paragraphs.join(''), /一个小时/);
   assert.match(run.draft.sections[2].paragraphs.join(''), /一个小时/);
-  assert.match(run.delta, /查出 2 处问题，修改了第 2、3 章并复查；改后仍站不住、已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」；没有解决，使用前请核对：第 3 章发言归属没有依据/);
+  assert.match(run.delta, /查出 2 处问题，修改了第 2、3 章并复查；改后仍站不住、已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」（问题在于：两个多小时）；没有解决，使用前请核对：第 3 章发言归属没有依据/);
 });
 
 it('全文核对没完成时如实说明，不影响交付', async (t) => {
