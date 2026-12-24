@@ -52,7 +52,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         const first = await query(args);
         // 与运行态同一套续页，否则试读只看首页，会误拒需要全部记录的图
         const listKey = pagedListKey(spec.blocks, b.worldId, op.id, b.arguments);
-        const r = listKey ? await readRemainingPages(first, args, listKey, query) : first;
+        const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, op.parameters) : first;
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
         results.set(JSON.stringify([b.worldId, op.id]), r.data);
         roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data }));

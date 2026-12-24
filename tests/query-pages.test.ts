@@ -3,10 +3,14 @@ import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import type { DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
+import { once } from 'node:events';
+import type { AddressInfo } from 'node:net';
+import express from 'express';
+import { desktopRouter } from '../server/desktopRoutes.ts';
 import { invokeManifestOperation } from '../server/desktops.ts';
 import { resetDesktopThrottleForTests } from '../server/desktopThrottle.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
-import { MAX_PAGES, pagedListKey, readRemainingPages } from '../server/queryPages.ts';
+import { MAX_PAGES, pageAnchors, pagedListKey, readRemainingPages } from '../server/queryPages.ts';
 
 const page = (items: number[], next: string | null, minute = 9) =>
   ({ data: { committed_minute: minute, items, next_cursor: next } as Record<string, unknown>, readSession: 's' });
@@ -97,6 +101,19 @@ it('经真实调用链：声明了列表区块的读取返回全部记录，其�
   assert.deepEqual([all.items, all.next_cursor], [[{ equipment_id: 'M1' }, { equipment_id: 'M2' }], null]);
   assert.deepEqual(seen, [{ limit: 1 }, { limit: 1, cursor: 'p2' }]);
   assert.equal((await call({ limit: 2 })).next_cursor, 'p2');
+
+  // 预览接口同样要读完：预览只画首页，用户看到的就和固化后的不一样
+  resetDesktopThrottleForTests();
+  const app = express().use(express.json()).use('/api/desktops', desktopRouter({ registry: reg }));
+  const server = app.listen(0, '127.0.0.1');
+  try {
+    await once(server, 'listening');
+    const res = await fetch(`http://127.0.0.1:${(server.address() as AddressInfo).port}/api/desktops/preview-invoke`, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ manifest, bindingId: 's', params: { limit: 1 }, runSessionId: 'p' }),
+    });
+    const body = await res.json() as { data: Record<string, unknown> };
+    assert.deepEqual([body.data.items, body.data.next_cursor], [[{ equipment_id: 'M1' }, { equipment_id: 'M2' }], null]);
+  } finally { server.close(); }
 });
 
 it('游标翻的是另一张列表时不重复拼接，本列表按已读完处理', async () => {
@@ -104,4 +121,18 @@ it('游标翻的是另一张列表时不重复拼接，本列表按已读完处�
   const r = await readRemainingPages(page([1, 2], 'a'), {}, 'items', src.read);
   assert.deepEqual(r.data.items, [1, 2]);
   assert.equal(r.data.next_cursor, undefined);
+});
+
+it('按偏移续页时回传来源声明的水位锚点，用户自己给的锚点不覆盖', async () => {
+  const parameters = ['view', 'offset', 'at_business_cursor', 'at_committed_minute'].map((name) => ({ name }));
+  const first = { data: { committed_minute: 9, business_cursor: 4, items: [1], next_offset: 1 } as Record<string, unknown>, readSession: 's' };
+  const calls: unknown[] = [];
+  const r = await readRemainingPages(first, { view: 'all' }, 'items', async (a) => {
+    calls.push(a);
+    return { data: { committed_minute: 9, business_cursor: 4, items: [2], next_offset: null }, readSession: 's' };
+  }, Date.now, parameters);
+  assert.deepEqual(r.data.items, [1, 2]);
+  assert.deepEqual(calls, [{ view: 'all', offset: 1, at_business_cursor: 4, at_committed_minute: 9 }]);
+  assert.deepEqual(pageAnchors(first, { at_business_cursor: 3 }, parameters), { at_committed_minute: 9 });
+  assert.deepEqual(pageAnchors(first, {}, undefined), {});
 });

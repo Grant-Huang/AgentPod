@@ -225,7 +225,8 @@ export async function verifyAndNormalizeManifest(
         if (match.kind === 'resolved') {
           found = byShape(match.id);
           operationId = match.id;
-          warnings.push(`绑定「${declaredOperationId}」不是卡片里的完整操作 ID，已对应到世界「${worldId}」的「${match.id}」（页面里用的绑定 ID 不变）。`);
+          // 只是多写了世界前缀时，换算没有歧义，也不需要用户处理，不提示
+          if (match.id !== unprefixed) warnings.push(`绑定「${declaredOperationId}」不是卡片里的完整操作 ID，已对应到世界「${worldId}」的「${match.id}」（页面里用的绑定 ID 不变）。`);
           explained = true;
         } else if (match.kind === 'ambiguous') {
           warnings.push(`绑定「${declaredOperationId}」在世界「${worldId}」的卡片里对应多个操作（${match.candidates.join('、')}），无法自动确定；运行时会被拒绝，请指定完整的操作 ID。`);

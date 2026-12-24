@@ -40,6 +40,7 @@ import {
   withAffectedWorlds,
 } from './desktops.ts';
 import { matchesDesktopScope } from './desktopDataCheck.ts';
+import { normalizeBlocks } from '../src/shared/desktopBlocks.ts';
 import { assertCandidateMatchesBlocks, checkPreviewEvidence, issuePreviewEvidence, PreviewEvidenceError } from './desktopEvidence.ts';
 import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
 import { SSE_HEARTBEAT_MS } from '../src/shared/taskRecovery.ts';
@@ -348,6 +349,13 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     }
     try {
       const { manifest } = await verifyAndNormalizeManifest(req.body.manifest, reg());
+      // 规整后的 Manifest 不带区块声明；补上才能和固化后一样读完后续页，否则预览只画首页
+      // 实参只用来认出“这次读取属于哪个列表区块”，不会替换或放宽本次调用的参数
+      const declared = Array.isArray(req.body.manifest.blocks) ? req.body.manifest.blocks : [];
+      manifest.blocks = normalizeBlocks(declared).blocks.map((b) => {
+        const args = declared.find((d: { id?: unknown } | null) => d?.id === b.id)?.arguments;
+        return args && typeof args === 'object' && !Array.isArray(args) ? { ...b, arguments: args } : b;
+      });
       const { status, body } = await invokeManifestOperation(
         manifest,
         reg(),
