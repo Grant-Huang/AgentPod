@@ -1,5 +1,6 @@
 import type { WorldTimeContext } from './worldTime.ts';
 import type { ReadEvidence } from './worldEvidence.ts';
+import type { EvidenceEntry } from './desktopEvidenceView.ts';
 /**
  * 制造运营工作桌面（Operations Desktop）共享类型与纯逻辑函数。
  * 前后端共用，不依赖 Node fs 或 DOM。
@@ -333,7 +334,7 @@ export interface DesktopTimeBasis {
   timeBase: string;
 }
 
-/** 桌面顶部状态条的实时状态：由宿主根据页面实际读到的结果累积，设计预览和运行态共用。 */
+/** 桌面顶部副顶栏的实时状态：由宿主根据页面实际读到的结果累积，设计预览和运行态共用。 */
 /** 宿主对一个必需区块的核验：期望由宿主用服务端回包自己算出，页面自报只用来比对（#255） */
 export interface DesktopBlockCheck {
   ok: boolean;
@@ -353,6 +354,8 @@ export interface DesktopLiveStatus {
   receivedAt?: string;
   /** 本桌面读到的各来源的时间基；按来源分别记，混用两个来源时不互相覆盖 */
   timeBases?: DesktopTimeBasis[];
+  /** 各操作最近一次读取的范围与截断说明，由宿主累积；整体替换 */
+  evidence?: EvidenceEntry[];
   /** 本桌面读到的各操作的成熟度（操作名 → 服务端原值），由宿主累积；整体替换，不做增量合并 */
   readMaturity?: Record<string, string>;
 }
@@ -380,7 +383,7 @@ export function extractTimeBasis(result: {
   if (nested !== undefined && (typeof nested !== 'string' || nested.trim() !== String(raw).trim())) return null;
   if (typeof raw !== 'string') return null;
   const timeBase = raw.trim();
-  // 控制字符与过长的值不进状态条；这是来自外部世界的文本，只放行短而干净的
+  // 控制字符与过长的值不进副顶栏；这是来自外部世界的文本，只放行短而干净的
   if (!timeBase || timeBase.length > 64 || /[\u0000-\u001f\u007f]/.test(timeBase)) return null;
   const source = typeof result.source === 'string' ? result.source.trim().slice(0, 80) : '';
   return { source, timeBase, ...(typeof result.worldId === 'string' ? { worldId: result.worldId } : {}) };
@@ -394,7 +397,7 @@ export function mergeTimeBases(prev: DesktopTimeBasis[], next: DesktopTimeBasis)
   return prev.map((e, j) => (j === i ? next : e));
 }
 
-/** 状态条上的时间基文字，例如「时间基 制造运营（分析场景）：运行虚拟分钟」；没有声明时返回空串。 */
+/** 副顶栏上的时间基文字，例如「时间基 制造运营（分析场景）：运行虚拟分钟」；没有声明时返回空串。 */
 export function formatTimeBases(list: DesktopTimeBasis[] | undefined): string {
   if (!list || list.length === 0) return '';
   const parts = list.map((e) => {
@@ -404,6 +407,12 @@ export function formatTimeBases(list: DesktopTimeBasis[] | undefined): string {
     return source ? `${source}：${label}` : label;
   });
   return `时间基 ${parts.join('；')}`;
+}
+
+/** 顶栏标签用的短文字：所有来源时间基相同时省去来源名；不同时必须写明来源，避免张冠李戴。 */
+export function shortTimeBases(list: DesktopTimeBasis[] | undefined): string {
+  if (!list?.length || new Set(list.map((e) => e.timeBase)).size > 1) return formatTimeBases(list);
+  return formatTimeBases([{ source: '', timeBase: list[0].timeBase }]);
 }
 
 export interface DesktopWorldOption {

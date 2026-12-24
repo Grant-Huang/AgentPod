@@ -5,7 +5,7 @@ import { parseTimeContextWire } from '../shared/worldTime.ts';
 import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from '../shared/desktopTelemetry';
 import { describeEvidence } from '../shared/worldEvidence';
 import { appendReadRecord, buildReadRecord, type DesktopReadRecord } from '../shared/desktopReadLog';
-import { groupEvidenceLines, normalizeMaturity, type EvidenceEntry } from '../shared/desktopEvidenceView';
+import { normalizeMaturity, type EvidenceEntry } from '../shared/desktopEvidenceView';
 import { sanitizeControls, sanitizeQuote, type DesktopControlValue, type DesktopQuote } from '../shared/desktopQuote';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
@@ -83,8 +83,8 @@ export function DesktopCanvas({
   const runSessionIdRef = useRef<string>(`run_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`);
 
   const [generation, setGeneration] = useState(0);
-  // 证据条的原料：按操作名记最新一次读取的来源与限制说明；展示时由 groupEvidenceLines 合并相同内容
-  const [evidence, setEvidence] = useState<Record<string, EvidenceEntry>>({});
+  // 按操作名记最新一次读取的来源与限制说明；回传给外壳，在顶栏「数据范围」里显示
+  const evidenceRef = useRef<Record<string, EvidenceEntry>>({});
   // 各操作的成熟度（服务端原值）；整体回传给外壳，由顶栏统一显示一个说明清楚的标签
   const maturityRef = useRef<Record<string, string>>({});
   const [notice, setNotice] = useState('');
@@ -126,21 +126,21 @@ export function DesktopCanvas({
     [desktop.id, targetVersion?.id, viewMode, generation],
   );
 
-  // 换桌面、换版本或切模式时，之前版本读到的时间基不再适用：清空，并让状态条也清掉
+  // 换桌面、换版本或切模式时，之前版本读到的时间基不再适用：清空，并让副顶栏也清掉
   useEffect(() => {
     sessions.current.clear();
     successful.current.clear();
     previewReads.current.clear();
     hostBlocks.current.clear();
     blockReports.current.clear();
-    setEvidence({});
+    evidenceRef.current = {};
     maturityRef.current = {};
     timeBasesRef.current = [];
     readLogRef.current = [];
     onReadLogChangeRef.current?.([]);
     onControlsChangeRef.current?.([]);
     setSelectionAsk(null);
-    onStatusUpdateRef.current({ source: undefined, asOf: undefined, timeContext: undefined, receivedAt: undefined, previewReads: [], timeBases: [], readMaturity: {} });
+    onStatusUpdateRef.current({ source: undefined, asOf: undefined, timeContext: undefined, receivedAt: undefined, previewReads: [], evidence: [], timeBases: [], readMaturity: {} });
     onStatusUpdateRef.current({ blockChecks: {} });
   }, [bridgeToken]);
 
@@ -364,8 +364,10 @@ export function DesktopCanvas({
             sessions.current.set(data.worldId, data.readSession);
             successful.current.add(bindingId);
             if (data.sourceChanged) setNotice('当前来源与确认基线不同。实时桌面使用当前来源，历史证据保持不变。');
-            const entry: EvidenceEntry = { bindingId, source: String(data.source ?? data.worldId), evidence: describeEvidence(data) };
-            setEvidence((previous) => ({ ...previous, [bindingId]: entry }));
+            const entry: EvidenceEntry = { bindingId, source: String(data.source ?? data.worldId), evidence: describeEvidence(data),
+              truncated: data.truncated === true, scoped: Boolean(data.scope?.limits.length) };
+            evidenceRef.current = { ...evidenceRef.current, [bindingId]: entry };
+            onStatusUpdate({ evidence: Object.values(evidenceRef.current) });
             // 成熟度取服务端返回的值；缺失或不认识按"未验证"，不猜成已验证
             const maturity = normalizeMaturity(data.maturity);
             if (maturityRef.current[bindingId] !== maturity) {
@@ -395,7 +397,7 @@ export function DesktopCanvas({
               receivedAt: data.received_at,
             });
           }
-          // 来源在读取结果里声明了时间基（如 run_virtual_minute）：由外壳在状态条固定显示，
+          // 来源在读取结果里声明了时间基（如 run_virtual_minute）：由外壳在副顶栏固定显示，
           // 不依赖模型生成的页面有没有写出来。只认服务端返回的结果，页面伪造不了。
           const basis = extractTimeBasis(data);
           if (basis) {
@@ -490,11 +492,6 @@ export function DesktopCanvas({
   return (
     <div ref={wrapperRef} className="relative w-full h-full flex flex-col">
       {notice && <div role="status" className="px-3 py-1 text-xs bg-amber-50 text-amber-900">{notice}</div>}
-      {Object.keys(evidence).length > 0 && (
-        <div className="shrink-0 max-h-20 overflow-auto bg-slate-50 px-3 py-1 text-[11px] text-slate-700" data-testid="desktop-evidence">
-          {groupEvidenceLines(Object.values(evidence)).map((line) => <div key={line}>{line}</div>)}
-        </div>
-      )}
       {diagnostic?.traceId === canvasTraceId && (
         <div role="status" className="px-3 py-1 text-xs bg-amber-50 text-amber-900">
           {diagnostic.message}（追踪编号：{canvasTraceId}）

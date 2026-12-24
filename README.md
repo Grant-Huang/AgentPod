@@ -382,6 +382,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
 │       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
 │       ├── DesktopCanvas.tsx            # 桌面沙箱画布、宿主桥接与区块核验
+│       ├── DesktopEvidenceTags.tsx      # 桌面副顶栏的成熟度、时间基与数据范围（运行态与设计预览共用）
 │       ├── ComponentDraft.tsx           # 把会话组件收集到桌面草稿
 │       ├── LayoutPreview.tsx            # 已收集组件的本机网格预览
 │       ├── HistoryPicker.tsx            # 从本机会话记录挑选组件

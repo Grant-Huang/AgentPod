@@ -3,7 +3,7 @@
  *
  * 要解决的问题：同一份来源、观测时间、时间基、范围声明，在顶栏、证据条和页面自己画的标题 chips 里各出现一遍；
  * 成熟度只露出原始英文值（"数据未验证 (unknown)"），用户不知道指什么、该怎么办。
- * 做法：证据条里内容相同的操作合并成一行、只有一个来源时不再重复来源名（顶栏已有）；
+ * 做法：范围说明收进顶栏「数据范围」弹层，内容相同的操作合并成一行、只有一个来源时不再重复来源名；
  * 成熟度由宿主在顶栏统一显示一个说明清楚的标签。事实仍只取服务端返回的结果，页面不参与。
  * 本文件不得使用 Node 环境变量或 Node 内置模块（会被 Vite 前端打包）。
  */
@@ -14,14 +14,29 @@ export interface EvidenceEntry {
   source: string;
   /** 范围/时间窗/截断/分页等限制的一句话（worldEvidence.describeEvidence） */
   evidence: string;
+  /** 本次结果被截断 */
+  truncated: boolean;
+  /** 来源给出了范围声明 */
+  scoped: boolean;
 }
 
 /**
- * 证据条的行：证据文字相同的操作合并为一行，行首列出这些操作名。
+ * 顶栏「数据范围」按钮的文字：影响判断的情况直接写出来，不用点开才知道。
+ * 截断最重要，其次是来源没有声明范围；都没有时只写「数据范围」。还没有读取时返回 null。
+ */
+export function summarizeEvidence(entries: EvidenceEntry[] | undefined): { label: string; warn: boolean } | null {
+  if (!entries?.length) return null;
+  if (entries.some((e) => e.truncated)) return { label: '数据范围：结果已截断', warn: true };
+  if (entries.some((e) => !e.scoped)) return { label: '数据范围：未声明', warn: false };
+  return { label: '数据范围', warn: false };
+}
+
+/**
+ * 范围说明的行：证据文字相同的操作合并为一行，行首列出这些操作名。
  * 只有一个来源时不写来源名（顶栏已经显示）；有多个来源时才在行首注明来源，避免张冠李戴。
  * 顺序按首次出现，输出稳定。
  */
-export function groupEvidenceLines(entries: EvidenceEntry[]): string[] {
+export function groupEvidenceLines(entries: ReadonlyArray<Pick<EvidenceEntry, 'bindingId' | 'source' | 'evidence'>>): string[] {
   if (entries.length === 0) return [];
   const multiSource = new Set(entries.map((e) => e.source)).size > 1;
   const groups = new Map<string, { source: string; evidence: string; bindings: string[] }>();
