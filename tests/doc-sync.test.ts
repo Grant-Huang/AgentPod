@@ -3,7 +3,7 @@
  *  1. README.md 与 docs/*.md 的相对 Markdown 链接无断链；
  *  2. 文档中反引号标注的仓库代码/文档路径均真实存在；
  *  3. DESIGN_ARCHITECTURE.md 所列内置工具与 src/shared/types.ts 中的 SkillToolId 一致；
- *  4. 已下线的旧组件/旧算法名（CompareConfigModal / DesktopCreateModal / pruneDesktopVersions）未回流到文档；
+ *  4. 已下线的旧组件、旧算法名和旧路由值未回流到文档；
  *  5. 服务端声明的本地运行时持久化文件（.agentpod_*.json / .sheetflow_*.json）均已纳入 .gitignore；
  *  6. 部署验收清单里每个测试项（### T-xxx-nn）都在 1.1 结果汇总表里有一行，且优先级一致；
  *  7. 双向核对：环境变量、REST 接口、源码文件与文档目录、内置工作流、对照变量，代码里有的文档也必须有；
@@ -187,7 +187,7 @@ describe('文档与代码一致性护栏 (doc-sync)', () => {
   });
 
   it('已下线旧标识不会回流到文档正文中', () => {
-    const retiredTerms = ['CompareConfigModal', 'DesktopCreateModal', 'pruneDesktopVersions'];
+    const retiredTerms = ['CompareConfigModal', 'DesktopCreateModal', 'pruneDesktopVersions', 'direct_then_pi', 'direct_only', '仅直答'];
     const hits: string[] = [];
 
     for (const rel of docFiles) {

@@ -54,11 +54,9 @@ export const ROUTING_STRATEGY_LABEL: Record<RoutingStrategy, string> = {
   pi: 'pi（直接交由 Pi 处理全部问题）',
 };
 
-/** 归一化路由策略（加载边界兼容旧值） */
+/** 校验路由策略：设置来自浏览器存储或请求体，缺失或不认识的值一律按默认的 auto 处理 */
 export function normalizeRoutingStrategy(raw: unknown): RoutingStrategy {
-  if (raw === 'direct_plus' || raw === 'direct_then_pi') return 'direct_plus';
-  if (raw === 'pi' || raw === 'pi_only') return 'pi';
-  return 'auto';
+  return raw === 'direct_plus' || raw === 'pi' ? raw : 'auto';
 }
 
 /** Pi 思考强度覆盖：auto 表示沿用升级档模型能力声明 */
@@ -1212,7 +1210,7 @@ export interface ChatMessage {
  *  - thinking：模型相同，两侧各自选思考强度；
  *  - skill：两侧各自选"默认 / 不注入技能指令"；
  *  - dag：两侧各自选"走 / 不走 DAG"；
- *  - routing：整体路由策略（三阶段自动 / Direct→Pi / 只用 Pi / 仅直答），可选单独覆盖本侧模型（不锁死，不同时提示）；
+ *  - routing：整体路由策略（三阶段自动 / Direct 确认后转交 / 直接交给 Pi），可选单独覆盖本侧模型（不锁死，不同时提示）；
  *  - prompt：共享主体 + 两侧各自的追加内容（评审时再选按优劣还是按视角评）；
  *  - prompt_order：长文分章写作与逐章审核里，共用材料和任务说明谁在前（比缓存命中）；
  *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素。
