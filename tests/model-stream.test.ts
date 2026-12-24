@@ -75,21 +75,6 @@ describe('readChatCompletionStream', () => {
     await assert.rejects(readChatCompletionStream(sseResponse(sse({ error: { message: '额度不足' } }))), /额度不足/);
   });
 
-  it('收到 [DONE] 就返回：代理或隧道之后一直不关连接也不再等', async () => {
-    let cancelled = false;
-    const body = new ReadableStream<Uint8Array>({
-      start(c) {
-        c.enqueue(new TextEncoder().encode(sse({ choices: [{ delta: { content: '答完' }, finish_reason: 'stop' }] }, 'data: [DONE]\n\n')));
-        // 故意不 close
-      },
-      cancel() { cancelled = true; },
-    });
-    const res = new Response(body, { status: 200, headers: { 'content-type': 'text/event-stream' } });
-    const out = await Promise.race([readChatCompletionStream(res), sleep(2000).then(() => null)]);
-    assert.equal(out?.choices[0].message.content, '答完');
-    assert.equal(cancelled, true, '应主动释放还没关的连接');
-  });
-
   it('只有 [DONE]、没有 finish_reason 也算正常结束（个别服务商如此）', async () => {
     const out = await readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: 'x' } }] }, 'data: [DONE]\n\n')));
     assert.equal(out.choices[0].message.content, 'x');

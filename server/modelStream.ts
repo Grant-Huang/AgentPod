@@ -202,8 +202,7 @@ export async function readChatCompletionStream(
     if (choice.finish_reason) finishReason = choice.finish_reason;
   };
 
-  // [DONE] 就是协议规定的结尾：有的代理或隧道在它之后迟迟不关连接，继续等会被看门狗误判为无响应
-  while (!sawDone) {
+  for (;;) {
     const { done, value } = await reader.read();
     if (done) break;
     const text = decoder.decode(value, { stream: true });
@@ -222,7 +221,6 @@ export async function readChatCompletionStream(
       buf = buf.slice(nl + 1);
     }
   }
-  if (sawDone) void reader.cancel().catch(() => {}); // 释放还没关的连接，不等它完成
   buf += decoder.decode();
   if (buf.trim()) handleLine(buf);
 
