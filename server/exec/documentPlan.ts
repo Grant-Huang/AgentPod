@@ -219,11 +219,47 @@ export function documentBrief(docs: UploadedDocumentContext[], limit: number) {
     .slice(0, limit);
 }
 
-// 篇幅分档：普通报告全文 6000 字、每章至多 1000 字；深入分析或详细报告全文 28000 字、每章至多 3000 字
+// 篇幅分档：普通 6000 字、每章至多 1000 字；深入或详细档没写字数时按资料长度估算，写明字数的以 28000 字封顶
 const LENGTH = {
   normal: { words: 6000, chapterWords: 1000 },
   deep: { words: 28_000, chapterWords: 3000 },
 };
+/**
+ * 深入档没写字数时怎样按资料长度估：成稿约为资料字符数的 ratio 倍，折到 min 与 max 之间。
+ * 比例是经验值：报告要提炼，讲稿要展开。估出来的只是起点，读完资料后大纲还会按要点数量在允许范围内调整。
+ */
+const SIZING = {
+  report: { ratio: 0.22, min: 6000, max: 12_000, chapterWords: 2000 },
+  progressive: { ratio: 0.6, min: 6000, max: LENGTH.deep.words, chapterWords: LENGTH.deep.chapterWords },
+};
+
+/** report：结论先行，各章并列回答；progressive：层层递进，每章承接上一章 */
+export type Structure = keyof typeof SIZING;
+/** 文章结构：提问写明的优先，其次讲稿类用递进、报告类用结论先行，其余沿用递进 */
+export function structureOf(prompt: string): Structure {
+  if (/结论先行|总分总?(?:结构|式|的)|金字塔/.test(prompt)) return 'report';
+  if (/层层(?:递进|深入|推进)|递进(?:式|结构)|讲稿|讲座|演讲|播客|口播|课程|教材|故事/.test(prompt)) return 'progressive';
+  return /报告|白皮书|方案|纪要|综述|评估|复盘/.test(prompt) ? 'report' : 'progressive';
+}
+
+const TOPIC_VERB = /(?:分析|包括|包含|涵盖|梳理|说明|介绍|回答|讲清|写清|列出|覆盖|总结|归纳|提炼)(?:一下|清楚|出)?/g;
+/**
+ * 提问里点名要写的几件事，例如“分析核心目标、重点需求、反感点以及要注意的地方”。
+ * 只认动作后面用顿号并列的一串；说的是材料、格式、字数，或并列项只是“报告”的定语时不算。
+ */
+export function askedTopics(prompt: string): string[] {
+  for (const clause of prompt.split(/[，,。；;！？\n]/)) {
+    const verb = [...clause.matchAll(TOPIC_VERB)].filter((m) => clause.indexOf('、', m.index) > 0).at(-1);
+    if (!verb) continue;
+    const list = clause.slice(verb.index + verb[0].length);
+    if (/附件|文件|资料|文档|表格|格式|版本|\d\s*字|报告|讲稿|html|word|ppt|excel|markdown/i.test(list)) continue;
+    const items = list.split(/、|以及|及其|和(?!谐|平)|与/).map((x) => x.replace(/^[：:\s]+|(?:等等?|方面|内容)+$/g, '').trim()).filter(Boolean);
+    // 第一项常带着共同的定语（“这个项目客户的核心目标”），只留最后一个“的”之后的部分
+    items[0] = items[0]?.replace(/^.*的(?=[^的]{2,}$)/, '') ?? '';
+    if (items.length >= 2 && items.length <= 8 && items.every((x) => x.length >= 2 && x.length <= 24)) return items;
+  }
+  return [];
+}
 const NUMBER = '(?<![第\\d.])(?:\\d{1,2}|[一二两三四五六七八九十])';
 const PIECES = '讲座|讲稿|演讲|分享|报告|文章|课程|专题|章节|部分|主题|章|节|讲|篇|场';
 const toNumber = (s: string) => Number(s) || (s === '两' ? 2 : '一二三四五六七八九十'.indexOf(s) + 1);
@@ -279,11 +315,19 @@ export function deliveryRules(prompt: string): DeliveryIntent {
   };
 }
 
-function writingLength(prompt: string) {
+/** sourceChars：附件字符数，加上待取材料的上限；0 表示没有可估的资料 */
+function writingLength(prompt: string, sourceChars: number) {
   const { piece, asked, wordRange } = askedLength(prompt);
   const deep = /深入|深度|详细|详尽|白皮书/.test(prompt) || asked > LENGTH.normal.words;
-  const tier = deep ? LENGTH.deep : LENGTH.normal;
-  const words = Math.min(asked || tier.words, LENGTH.deep.words);
+  // 按篇交付的（四个讲座）各篇自成一体，不套“第一章写全文结论”
+  const structure: Structure = piece && !/^(?:章节|章|节)$/.test(piece.name) ? 'progressive' : structureOf(prompt);
+  const topics = askedTopics(prompt);
+  const sizing = deep && !asked ? SIZING[structure] : undefined;
+  const sized = sizing && (sourceChars
+    ? Math.max(sizing.min, Math.min(sizing.max, Math.round((sourceChars * sizing.ratio) / 500) * 500))
+    : sizing.max);
+  const tier = sizing ?? (deep ? LENGTH.deep : LENGTH.normal);
+  const words = Math.min(asked || (sized ?? LENGTH.normal.words), LENGTH.deep.words);
   // 分成几篇时按篇取整，每篇的章数相同；本身就按章、节计数的不再细分
   const minChapters = Math.max(2, piece
     ? piece.count * Math.ceil(words / piece.count / tier.chapterWords)
@@ -291,14 +335,21 @@ function writingLength(prompt: string) {
   const pieces = piece && !/^(?:章节|章|节)$/.test(piece.name)
     ? { count: piece.count, name: piece.name, words: Math.round(words / piece.count), chapters: minChapters / piece.count }
     : undefined;
-  return { words, chapterWords: tier.chapterWords, minChapters, maxChapters: minChapters + 2, deep, asked: asked || undefined, wordRange, pieces };
+  return {
+    words, chapterWords: tier.chapterWords, minChapters,
+    // 点名的每件事要有一章，外加开头的结论和结尾的行动
+    maxChapters: Math.max(minChapters + 2, topics.length ? topics.length + 2 : 0),
+    deep, asked: asked || undefined, wordRange, pieces, structure,
+    ...(topics.length ? { topics } : {}),
+    ...(sized && sourceChars ? { sized: true } : {}),
+  };
 }
 
 /** 分章写作自己的预算：章节越多，需要的 Token 和时间越多。部署方用环境变量设的上限仍然优先 */
 export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number; visual?: boolean; slides?: boolean }) {
   const blocks = plan.blocks ?? 0;
-  // audit 为附件字符数：原文写作 DAG 另有全文通读、关系、两道审核和按意见重写
-  const audit = plan.audit ? { tokens: Math.round(plan.audit * 0.7) + 170_000 + plan.maxChapters * 42_000, ms: 1_200_000 + plan.maxChapters * 240_000 } : { tokens: 0, ms: 0 };
+  // audit 为附件字符数：原文写作 DAG 另有全文通读、两次全文核对（各带一遍全文）、关系、两道审核和按意见重写
+  const audit = plan.audit ? { tokens: Math.round(plan.audit * 2.1) + 210_000 + plan.maxChapters * 42_000, ms: 1_200_000 + plan.maxChapters * 240_000 } : { tokens: 0, ms: 0 };
   // 每章另配图（至多两张，一次请求）：带本章正文输入，最多重试一次
   const figures = plan.visual ? plan.maxChapters : 0;
   // 每章提炼一次演示页面
@@ -316,15 +367,15 @@ export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks
  * 每章至多 4500；分段通读过的资料每章至多 9000），正文约 1.3 token/字；生成速度按 40～150 token/秒。不含修复重试。
  */
 export function estimateWriting(
-  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean; slides?: boolean; gather?: readonly MaterialKind[] },
+  plan: { words: number; minChapters: number; maxChapters: number; blocks?: number; audit?: number; visual?: boolean; slides?: boolean; sized?: boolean; gather?: readonly MaterialKind[] },
   uploadedChars: number,
 ) {
   const docChars = uploadedChars + materialChars(plan.gather);
   const perRequest = (excerpt: number) => 1500 + Math.min(excerpt, docChars) * 0.7;
   const chapters = (plan.minChapters + plan.maxChapters) / 2;
   const blocks = plan.blocks ?? 0;
-  // 原文写作 DAG：全文通读、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
-  const audit = plan.audit ? plan.audit * 0.7 + 55_000 + plan.words * 2.5 + chapters * 3000 + chapters * perRequest(9000) : 0;
+  // 原文写作 DAG：全文通读、全文核对、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
+  const audit = plan.audit ? plan.audit * 1.4 + 58_000 + plan.words * 3.3 + chapters * 3000 + chapters * perRequest(9000) : 0;
   const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 17_000 + chapters * 600 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
   const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
   const wan = (n: number) => (n / 10_000).toFixed(1);
@@ -335,7 +386,7 @@ export function estimateWriting(
     range(plan.minChapters, plan.maxChapters) +
     ' 章、约 ' +
     plan.words +
-    ' 字，Token 约 ' +
+    ' 字' + (plan.sized ? '（按资料长度估算）' : '') + '，Token 约 ' +
     range(wan(tokens * 0.8), wan(tokens * 1.3)) +
     ' 万，耗时约 ' +
     range(minutes(150), minutes(40)) +
@@ -391,7 +442,7 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
     format,
     ...(extras.length ? { extras } : {}),
     ...(formats.includes('presentation') ? { slides: true } : {}),
-    ...writingLength(prompt),
+    ...writingLength(prompt, docs.reduce((n, d) => n + d.fullText.length, 0) + materialChars(gather)),
     visual: wantsFigures(prompt),
     // 长资料在写大纲前要通读的段数
     // 需要取材的任务开写前还不知道有多少素材，按上限估

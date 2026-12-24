@@ -64,7 +64,8 @@ function decodeXmlEntities(text: string): string {
 }
 
 function extractXmlTextRuns(xml: string, tagName: string): string[] {
-  const regex = new RegExp(`<${tagName}[^>]*>([\\s\\S]*?)<\\/${tagName}>`, 'g');
+  // 标签名后面必须是空白或“>”：否则 w:t 会把 w:top、w:tab、w:tbl 当成文字开头，把整段 XML 读进正文；自闭合标签没有内容，跳过
+  const regex = new RegExp(`<${tagName}(?:\\s[^>]*)?(?<!/)>([\\s\\S]*?)<\\/${tagName}>`, 'g');
   const out: string[] = [];
   let match: RegExpExecArray | null;
   while ((match = regex.exec(xml)) !== null) {

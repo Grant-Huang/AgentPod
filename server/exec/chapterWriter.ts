@@ -6,13 +6,14 @@ import { parseStoryline, recallAnalysis, rememberAnalysis, requestedStoryline, s
 import { createArtifactFile, registerWorkbook } from '../artifacts.ts';
 import { invokeGatewayModel } from '../gateway.ts';
 import { sharedMemo, sharedPending, stableKey } from '../sharedResults.ts';
-import { documentBrief, FORMAT_NAME, type FileFormat, type writingPlan } from './documentPlan.ts';
+import { documentBrief, FORMAT_NAME, type FileFormat, type Structure, type writingPlan } from './documentPlan.ts';
 import { buildSlides, buildWorkbook, citedDocs, parseSlidePages, SLIDE_TOKENS, slideRequest, type SlidePage } from './outputs.ts';
 import {
-  assignOnce, chainText, chapterContractText, CONTRACT_REQUEST, contractProblems, fitWords, lengthNote, pieceCounts, pieceFloor, lengthRequest,
-  parseChapterContract, parseContract, parseReverse, STRUCTURE_RULES, type ChapterContract, type OutlineContract,
+  assignOnce, chainText, chapterContractText, contractRequest, contractProblems, fitWords, lengthNote, missingTopics, pieceCounts, pieceFloor, lengthRequest,
+  parseChapterContract, parseContract, parseReverse, structureRules, type ChapterContract, type OutlineContract,
 } from './outlineContract.ts';
-import { applyCuts, applySeams, numberHints, seams, termHints } from './polish.ts';
+import { applyCuts, applySeams, dropClaims, numberHints, seams, termHints } from './polish.ts';
+import { factNote, factProblem, factRequest, mustRemove, parseFacts, type Doubt, type FactResult } from './factCheck.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure } from './chapterFigure.ts';
@@ -31,7 +32,7 @@ import type {
 } from '../../src/shared/types.ts';
 
 // blocks 只用于预算估计，这里按实际资料自行分段
-type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks' | 'asked' | 'wordRange' | 'pieces'> & { pieces?: NonNullable<ReturnType<typeof writingPlan>>['pieces']; asked?: number; wordRange?: readonly [number, number] };
+type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks' | 'asked' | 'wordRange' | 'pieces' | 'structure'> & { structure?: Structure; pieces?: NonNullable<ReturnType<typeof writingPlan>>['pieces']; asked?: number; wordRange?: readonly [number, number] };
 type Chapter = ChapterContract & { heading: string; focus: string; doc: number; line: number; cards: number[]; keep?: number };
 /** 通读时从原文提取的要点：引文经代码核对确实出现在该段里 */
 type Card = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string };
@@ -236,7 +237,12 @@ function outline(data: any, plan: Plan): Draft {
     new Set(items.map((c) => c.heading)).size !== items.length
   )
     throw Error('大纲缺少标题、章节重复或章节数不符合篇幅要求');
-  return { title, ...parseContract(data), outline: fitWords(items, plan), sections: [], cards: [] };
+  // 结构和点名事项由提问决定，不采用模型写的
+  const report = plan.structure === 'report';
+  return {
+    title, ...parseContract(data), ...(report ? { structure: 'report' as const, hooks: [] } : {}), ...(plan.topics ? { topics: plan.topics } : {}),
+    outline: fitWords(items, plan).map((c) => (report ? { ...c, handoff: undefined, thread: undefined } : c)), sections: [], cards: [],
+  };
 }
 // Never publish a partial chapter. The outline alone can be reconstructed without another call.
 function localOutline(plan: Plan, docs: UploadedDocumentContext[], prompt: string): Draft {
@@ -721,7 +727,7 @@ export async function writeChapters(p: {
               label + '（修复）',
               request + '\n上次问题 ' + reason + '。' +
                 // 数量、图示这类问题只需改局部：带上原稿改，不让模型重写而丢内容
-                (r.finishReason !== 'length' && /数量|图示/.test(String(error))
+                (r.finishReason !== 'length' && /数量|图示|行号/.test(String(error))
                   ? '请在下面的上次稿件上只改这些问题，其余内容、小标题和篇幅保持不变，输出完整的本章纯 Markdown，不要输出 JSON。\n上次稿件\n' + r.text
                   : '请精简重写本章，用纯 Markdown，不要输出 JSON。'),
               cap,
@@ -791,6 +797,10 @@ export async function writeChapters(p: {
     coherenceDone: Boolean(saved.coherenceDone),
     stitched: Boolean(saved.stitched),
     trimmed: Boolean(saved.trimmed),
+    /** 逐章审核后还没解决的疑点，留给全文核对裁定 */
+    doubts: (saved.doubts ?? []) as Doubt[],
+    factsDone: Boolean(saved.factsDone),
+    summarized: Boolean(saved.summarized),
     previous: saved.previous as Previous | undefined,
   };
   const old = state.previous;
@@ -844,6 +854,8 @@ export async function writeChapters(p: {
     if (!gist) throw Error('缺少 gist');
     return gist;
   };
+  /** 报告不设贯穿案例，否则正文会反复“回到贯穿案例” */
+  const story = (s: Storyline) => storylineText(plan.structure === 'report' ? { ...s, thread: '' } : s);
   /** 前段：通读、要点、关系、主线、大纲与大纲审核 */
   const prepare = async (): Promise<Draft> => {
     // 只有一段时，提取要点就是通读全文，不再另读一遍
@@ -922,7 +934,7 @@ export async function writeChapters(p: {
         '确定讲述主线',
         '返回单个 JSON 对象 {"audience":"受众","purpose":"讲完要达到什么","thesis":"一句中心论点","thread":"贯穿全文的案例，没有则空",' +
           '"alternatives":[{"label":"十字以内的名称","thesis":"另一种中心论点"}]}。alternatives 给两个方向明显不同的备选。' +
-          '受众和目的以提问里说的为准，没说的按资料推断。' + extra(stages.storyline) +
+          '受众和目的以提问里说的为准，没说的按资料推断。中心论点里自己归纳的提法，不要说成是客户或某人提出的。' + extra(stages.storyline) +
           (wanted ? '用户要求换主线，以此为准：' + wanted + '\n' : '') +
           (state.gist ? '全文主线：' + state.gist + '\n' : '') + cardList(cards, 8000),
         1200,
@@ -932,7 +944,7 @@ export async function writeChapters(p: {
       save();
     }
     const overview =
-      (state.storyline ? storylineText(state.storyline) : wanted ? '用户要求的主线：' + wanted + '\n' : '') +
+      (state.storyline ? story(state.storyline) : wanted ? '用户要求的主线：' + wanted + '\n' : '') +
       (state.gist ? '全文主线：' + state.gist + '\n' : '') +
       (state.relations?.length ? '要点间的逻辑关系（“修正”表示以后者为准）\n' + state.relations.join('\n').slice(0, 4000) + '\n' : '');
     const reuseHint = old
@@ -956,11 +968,15 @@ export async function writeChapters(p: {
           : '') +
         '每章标出相关资料编号 doc 和中心行号 line。' + extra(stages.outline) + reuseHint + overview +
         (state.storyline ? '章节按中心论点的论证需要安排，不按资料先后；每章的 focus 写成这一章要回答的问题，同一要点只分给一章。' : '') +
+        (plan.topics
+          ? '提问点名要写这些事：' + plan.topics.map((x, k) => (k + 1) + ' ' + x).join('；') + '。每件事都要有一章直接回答，章名要让人一眼看出，并在该章用 answers 写上编号' +
+            (plan.structure === 'report' ? '；第一章只是概括，不算回答' : '') + '。'
+          : '') +
         (cards.length
           ? '下面是通读全文得到的要点清单。重新组织论证顺序，不要照原文顺序压缩，每章用 cards 列出本章要用的要点编号' +
             (promptRounds(docs).length ? '，原文每一轮提问都要有章节使用其要点' : '') +
-            '。' + CONTRACT_REQUEST + lengthRequest(plan) +
-            '结构 {"title":"标题","terms":[],"hooks":[],"shared":[],"lengthReason":"","outline":[{"heading":"章名，不带序号","focus":"本章要回答的问题","claim":"","because":"","avoid":"","handoff":"","thread":"","words":' + Math.round(plan.words / plan.minChapters) + ',"doc":1,"line":1,"cards":[1,2]}]}。\n' +
+            '。' + contractRequest(plan.structure) + lengthRequest(plan, cards.length) +
+            '结构 {"title":"标题","terms":[],"hooks":[],"shared":[],"lengthReason":"","outline":[{"heading":"章名，不带序号","focus":"本章要回答的问题","claim":"","because":"","avoid":"","handoff":"","thread":"",' + (plan.topics ? '"answers":[1],' : '') + '"words":' + Math.round(plan.words / plan.minChapters) + ',"doc":1,"line":1,"cards":[1,2]}]}。\n' +
             cardList(cards)
           : '结构 {"title":"标题","outline":[{"heading":"章名","focus":"本章目标","doc":1,"line":1}]}。\n' +
             documentBrief(docs, 7500));
@@ -980,18 +996,18 @@ export async function writeChapters(p: {
     }
     const revise = async (label: string, reason: string) => {
       const first: Draft = draft!;
-      return ask(
-        stages.outline,
-        label,
-        '返回单个 JSON 对象，结构与原大纲相同。' + reason + '\n原大纲 ' +
+      const request = '返回单个 JSON 对象，结构与原大纲相同。' + reason + '\n原大纲 ' +
           JSON.stringify({
             title: first.title, terms: first.terms, hooks: first.hooks, shared: first.shared, lengthReason: first.lengthReason,
             outline: first.outline.map(({ keep, ...x }) => (keep === undefined ? x : { ...x, reuse: keep + 1 })),
-          }) + '\n' + CONTRACT_REQUEST + lengthRequest(plan) + '\n' + overview + '要点清单\n' + cardList(cards),
-        5000,
-        (o) => requireCards(outline(o, plan), cards),
-        () => first,
-      );
+          }) + '\n' + contractRequest(plan.structure) + lengthRequest(plan, cards.length) + '\n' + overview + '要点清单\n' + cardList(cards);
+      let why = '';
+      const attempt = (name: string, text: string) => ask<Draft | undefined>(
+        stages.outline, name, text, 5000, (o) => requireCards(outline(o, plan), cards), (x) => { why = x; return undefined; });
+      // 输出不可用时带着原因重试一次：直接沿用原大纲，等于审核意见全部作废
+      return (await attempt(label, request)) ??
+        (await attempt(label + '（重试）', request + '\n上次输出不可用：' + why + '。请只输出一个完整的 JSON 对象，前后不要有别的文字，字符串里引用文字用「」，不要用英文双引号。')) ??
+        first;
     };
     // 审核①：对照主线、关系和原段落检查大纲，不通过改一次
     const reviewer = stages.outline.review;
@@ -1005,7 +1021,8 @@ export async function writeChapters(p: {
       const problems = await optional(ask(
         reviewer,
         '审核大纲',
-        '返回单个 JSON 对象 {"problems":["问题"]}，没有问题返回空数组。对照原文检查大纲：漏掉的重要观点、原文没有的关系、过度推论、没有按后文修正。' + STRUCTURE_RULES + '\n' +
+        '返回单个 JSON 对象 {"problems":["问题"]}，没有问题返回空数组。对照原文检查大纲：漏掉的重要观点、原文没有的关系、过度推论、没有按后文修正。把两段原文说成矛盾或因果的，核对说的是不是同一件事。' + structureRules(plan.structure) +
+          (plan.topics ? '提问点名要写：' + plan.topics.join('、') + '。没有章节直接回答的要报。' : '') + '\n' +
           overview + '大纲 ' + JSON.stringify({ terms: draft.terms, hooks: draft.hooks, outline: draft.outline }) + '\n未被任何章节使用的要点\n' +
           cardList(cards.filter((c) => !used.includes(c)), 4000) + (whole ? '\n资料全文。大纲里的案例、公司动向和结论在全文里找不到依据的都要报\n' + whole : '\n章节引用的原段落\n' + passages(docs, used, limit)),
         2000,
@@ -1128,7 +1145,7 @@ export async function writeChapters(p: {
     // 正文合格、只缺图示或有数量问题的版本：修复仍不成功时用它交付，不让整个任务失败
     let imperfect: Body | undefined;
     // 两种顺序的内容完全一样，只换位置
-    const shared = (state.storyline ? storylineText(state.storyline) : state.gist ? '全文主线：' + state.gist + '\n' : '') + extra(stages.sections);
+    const shared = (state.storyline ? story(state.storyline) : state.gist ? '全文主线：' + state.gist + '\n' : '') + extra(stages.sections);
     const toc = chainText(draft);
     const neighbours =
       (i > 0 ? '上一章已回答：' + draft.outline[i - 1].focus + '\n' : '') +
@@ -1144,7 +1161,7 @@ export async function writeChapters(p: {
       '只写第 ' + (i + 1) + ' 章 ' + c.heading + '，' + c.focus + (expandTo ? '，扩写到约 ' + expandTo + ' 字，' : now ? '，' : '，约 ' + target + ' 字，') +
       '不超过 ' + Math.max(plan.chapterWords, Math.round(expandTo * 1.2)) +
       ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句，不超过 120 字。不要输出 JSON。' +
-      '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”这类写作过程的话，没有依据的内容不写；' +
+      '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”这类写作过程的话，也不要出现 L123 这类行号和“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
       (docs.length ? '资料里没有的具体数字、日期、事件和案例一律不写，依据不够就写短，不凑字数；' : '') + '直接讲观点，不必反复写“原文指出”。' +
       (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。用户要的图由系统据此另行绘制，正文里不要写 SVG、HTML 或 Mermaid 代码，也不要写“如下图所示”。' : '') +
       '\n' + chapterContractText(draft, i);
@@ -1165,10 +1182,13 @@ export async function writeChapters(p: {
           throw Error('本章正文重复');
         const prose = b.paragraphs.join('\n\n');
         const counts = countMismatches(prose);
+        // 给模型看的原文带行号，读者看不懂；原文里本来就有的编号除外
+        const marks = docs.length ? (prose.match(/(?<![A-Za-z0-9])L\d{2,}(?![A-Za-z0-9])/g) ?? []).filter((x) => !docs.some((d) => d.fullText.includes(x))) : [];
         const problem =
           plan.visual && b.flow.length < 2 ? '本章缺少图示要点'
           // 没挂要点的开场或结尾章可以不标
           : citing && c.cards.length && !hasCitation(prose) ? '本章没有用 [资料N] 标注来源'
+          : marks.length ? '正文出现了内部行号 ' + [...new Set(marks)].slice(0, 5).join('、')
           : counts.length ? '数量与清单不一致：' + counts.slice(0, 3).join('；')
           : '';
         if (problem && !imperfect) {
@@ -1227,10 +1247,14 @@ export async function writeChapters(p: {
     const sectionScale = scale(await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier));
     /** 按意见修改第 i 章并复审：变差就退回，返回写进交付说明的结果 */
     const reworkSection = async (i: number, problems: string[], expandTo = 0) => {
+      const doubt = (texts: string[]) => state.doubts.push(...texts.map((text) => ({ chapter: i, text })));
       const first = draft!.sections[i];
       const next = await optional(writeSection(i, problems.join('；'), expandTo), first);
       audited(next !== first);
-      if (next === first) return '重写失败，保留原文：' + problems.join('；').slice(0, 200);
+      if (next === first) {
+        doubt(problems);
+        return '重写失败，保留原文：' + problems.join('；').slice(0, 200);
+      }
       const show = (b: Body) => b.paragraphs.join('\n\n') + '\n结论：' + b.takeaway;
       const { points, fixes } = material(i);
       const verdict = auditStopped ? null : await optional(ask(
@@ -1247,9 +1271,13 @@ export async function writeChapters(p: {
         () => null as { better: boolean; remaining: string[] } | null,
       ), null);
       if (!auditStopped) audited(verdict !== null);
-      if (verdict && !verdict.better) return '修改后变差，已退回原稿，未解决：' + problems.join('；').slice(0, 200);
+      if (verdict && !verdict.better) {
+        doubt(problems);
+        return '修改后变差，已退回原稿，未解决：' + problems.join('；').slice(0, 200);
+      }
       draft!.sections[i] = next;
-      return '重写一次' + (!verdict ? '（未复审）' : verdict.remaining.length ? '，复审仍有：' + verdict.remaining.join('；') : '，复审通过');
+      if (verdict) doubt(verdict.remaining);
+      return '重写一次' + (!verdict ? '（未复审）' : verdict.remaining.length ? '，复审仍有 ' + verdict.remaining.length + ' 处疑点' : '，复审通过');
     };
     // 审核②：逐章对照原段落；章节已写完并存档后再审，中断续跑时按记录跳过
     for (let i = 0; i < n; i++) {
@@ -1319,9 +1347,9 @@ export async function writeChapters(p: {
         sectionReviewer,
         '审核全篇衔接',
         '返回单个 JSON 对象 {"problems":["第N章：问题"]}，没有问题返回空数组。检查章节之间的重复、脱节、前后矛盾，以及没介绍就引用的案例。两章讲了同样的内容时，只点名应当删减的那一章，并写明删哪部分。' +
-          (actual ? '再对照计划：实际结论偏离计划、没有承接上一章、悬念没有回应、讲了别章的论据，都要报。' + STRUCTURE_RULES + '涉及全篇顺序或取舍、改一章解决不了的，写成“全篇：问题”。' : '') + '\n' +
+          (actual ? '再对照计划：实际结论偏离计划、' + (plan.structure === 'report' ? '' : '没有承接上一章、悬念没有回应、') + '讲了别章的论据，都要报。' + structureRules(plan.structure) + '涉及全篇顺序或取舍、改一章解决不了的，写成“全篇：问题”。' : '') + '\n' +
           (hints.length ? '代码查到以下线索，确属用错或前后矛盾才报：' + hints.join('；') + '\n' : '') +
-          (state.storyline ? storylineText(state.storyline) : '') +
+          (state.storyline ? story(state.storyline) : '') +
           (actual && draft.hooks?.length ? '逐条核对前后呼应，没回应的报在该回应的那一章：' + draft.hooks.map((h) => '第' + h.raise + '章提出、第' + h.close + '章回应：' + h.text).join('；') + '\n' : '') +
           draft.outline.map((c, i) => '第' + (i + 1) + '章 ' + c.heading +
             (actual
@@ -1334,7 +1362,9 @@ export async function writeChapters(p: {
       const byChapter = new Map<number, string[]>();
       for (const issue of issues ?? []) {
         const index = Number(/第\s*(\d+)\s*章/.exec(issue)?.[1]) - 1;
-        if (/^\s*全篇/.test(issue)) state.reviewed.push('全篇结构问题（未自动修改）：' + issue.replace(/^\s*全篇\s*[：:]?\s*/, ''));
+        // “全篇：第 11 章重复了前文”改一章就能解决，不当成改不了的问题
+        const fixable = index >= 0 && index < n && /重复|复述|压缩|删/.test(issue);
+        if (/^\s*全篇/.test(issue) && !fixable) state.reviewed.push('全篇结构问题（未自动修改）：' + issue.replace(/^\s*全篇\s*[：:]?\s*/, ''));
         else if (index >= 0 && index < n) byChapter.set(index, [...(byChapter.get(index) ?? []), issue]);
       }
       const limit = Math.max(3, Math.ceil(n / 2));
@@ -1347,11 +1377,66 @@ export async function writeChapters(p: {
       state.coherenceDone = true;
       save();
     }
+    const locked = (i: number) => current.outline[i].keep !== undefined && Boolean(old?.sections[current.outline[i].keep!]);
+    // 全文核对：带着资料全文查关键论断、发言归属和各章不一致。查实的先改，改后再查一遍，仍站不住的从成稿里删掉
+    if (!state.factsDone && docs.length && !auditStopped) {
+      const source = docs.map((d, i) => docLabel(docs, i) + '\n' + d.fullText).join('\n\n');
+      const size = source.length + draft.sections.reduce((sum, s) => sum + s.paragraphs.join('').length, 0);
+      const factWindow = await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier);
+      const fits = factWindow ? tokensOf(size) + 10_000 <= factWindow : size <= GIST_CHARS;
+      const check = async (label: string, chapters: number[], doubts: Doubt[]) => {
+        const found = await optional(ask(
+          sectionReviewer, label, factRequest(source, current, current.sections, chapters, doubts), 6000,
+          (o) => parseFacts(o, current.sections, docs, doubts.length), () => null as FactResult | null,
+        ), null);
+        audited(found !== null);
+        return found;
+      };
+      if (!fits) state.reviewed.push('资料过长，审核模型一次读不下，没有做全文核对');
+      else {
+        const doubts = state.doubts.slice(0, 40);
+        const first = await check('全文核对', draft.outline.map((_, i) => i), doubts);
+        if (!first) state.reviewed.push('全文核对未完成，关键论断没有对照全文复查');
+        else {
+          const chapters = [...new Set(first.issues.map((x) => x.chapter))];
+          const open = chapters.filter((i) => !locked(i));
+          // 在全文里找到依据的疑点不再列入交付说明；模型没有裁定的照旧保留
+          state.doubts = [...state.doubts.filter((_, k) => !first.cleared.includes(k + 1)), ...first.unproven];
+          for (const i of open) if (!auditStopped) await reworkSection(i, first.issues.filter((x) => x.chapter === i).map(factProblem));
+          const pending = state.doubts.filter((x) => open.includes(x.chapter)).slice(0, 40);
+          const again = open.length && !auditStopped ? await check('全文核对（复查修改）', open, pending) : null;
+          // 复查没做成时，只处理原句还留在稿件里的
+          const left = again?.issues ?? first.issues.filter((x) => open.includes(x.chapter) &&
+            normalizeQuote([...current.sections[x.chapter].paragraphs, current.sections[x.chapter].takeaway].join('\n')).includes(normalizeQuote(x.text)));
+          state.doubts = [
+            ...state.doubts.filter((x) => !again?.cleared.includes(pending.indexOf(x) + 1)),
+            ...(again?.unproven ?? []).filter((x) => !state.doubts.some((y) => y.chapter === x.chapter && y.text === x.text)),
+          ];
+          const removed = left.filter((x) => mustRemove(x) && !locked(x.chapter) && dropClaims(current.sections[x.chapter], [x.text]) > 0);
+          const stuck = [...first.issues.filter((x) => locked(x.chapter)), ...left.filter((x) => !removed.includes(x))];
+          state.reviewed.push('全文核对查出 ' + first.issues.length + ' 处问题' +
+            (open.length ? '，修改了第 ' + open.map((i) => i + 1).join('、') + ' 章' + (again ? '并复查' : '（未能复查）') : '') +
+            (removed.length ? '；改后仍站不住、已从成稿删掉：' + removed.map(factNote).join('、') : '') +
+            (stuck.length ? '；没有解决，使用前请核对：' + stuck.map(factNote).join('、') : '') +
+            (first.cleared.length ? '；逐章审核的疑点中有 ' + first.cleared.length + ' 处在全文里找到了依据，已排除' : ''));
+        }
+      }
+      state.factsDone = true;
+      save();
+    }
+    // 报告第一章最先写，却要概括全文：等其余各章定稿后再据实更新
+    if (draft.structure === 'report' && n > 2 && draft.outline[0].claim && !state.summarized && !auditStopped) {
+      if (!locked(0))
+        state.reviewed.push('第 1 章按定稿更新结论：' + (await reworkSection(0, ['本章是全文的一页结论，要与其余各章的定稿一致。下面是定稿结论，不一致的以它为准，缺了的补上：' +
+          draft.sections.slice(1).map((s, i) => '第' + (i + 2) + '章 ' + current.outline[i + 1].heading + '：' + s.takeaway).join('；')])));
+      state.summarized = true;
+      save();
+    }
     // 结构定稿后才修文字：先缝合章间过渡，再删重复和空话。沿用的旧章保持原文
     const contracted = n > 1 && draft.outline.some((c) => c.claim);
-    const locked = (i: number) => current.outline[i].keep !== undefined && Boolean(old?.sections[current.outline[i].keep!]);
     const copy = () => draft!.sections.map((s) => ({ ...s, paragraphs: [...s.paragraphs] }));
-    if (contracted && !state.stitched) {
+    // 报告各章并列，不需要过渡
+    if (contracted && draft.structure !== 'report' && !state.stitched) {
       const joints = seams(draft.sections, locked);
       const edited = joints.length ? await optional(ask(
         stages.sections,
@@ -1378,8 +1463,8 @@ export async function writeChapters(p: {
     if (contracted && !state.trimmed && !auditStopped) {
       const full = draft.sections.map((s, i) => '第' + (i + 1) + '章\n' + s.paragraphs.join('\n')).join('\n\n');
       const total = countEffectiveWords(full);
-      // 不能为了精简把全文压到约定下限以下
-      const allowance = Math.min(total * 0.1, total - plan.words * (plan.wordRange?.[0] ?? 0.75));
+      // 用户写明字数时，不能为了精简压到约定下限以下；没写字数时重复就该删，不拿默认篇幅当下限
+      const allowance = Math.min(total * 0.1, plan.asked ? total - plan.words * (plan.wordRange?.[0] ?? 0.75) : Infinity);
       const spare = pieceCounts(plan, draft.outline, draft.sections).map((x) => ({ chapters: x.chapters, spare: x.words - pieceFloor(plan) }));
       const trimWindow = await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier);
       const fits = trimWindow ? tokensOf(full.length) + 6000 <= trimWindow : full.length <= GIST_CHARS;
@@ -1573,7 +1658,9 @@ export async function writeChapters(p: {
       uncovered.length ? '这些提问没有章节覆盖：' + uncovered.map((r) => '「' + r.question + '」').join('、') : '',
       blocks.length > read.length ? '资料过长，只通读了前 ' + read.length + '/' + blocks.length + ' 段' : '',
       state.failedBlocks ? state.failedBlocks + ' 段未能提取要点' : '',
+      missingTopics(draft).length && draft.cards.length ? '提问点名的这些事没有单独成章：' + missingTopics(draft).join('、') : '',
       ...state.reviewed.filter((note) => !/^s\d+$/.test(note)),
+      state.doubts.length ? '审核留下的疑点，未能确认：' + state.doubts.slice(0, 8).map((x) => '第 ' + (x.chapter + 1) + ' 章' + x.text).join('；') + (state.doubts.length > 8 ? '等 ' + state.doubts.length + ' 处' : '') : '',
     ].filter(Boolean);
     emit({
       type: 'text_delta',

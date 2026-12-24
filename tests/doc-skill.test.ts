@@ -201,3 +201,12 @@ describe('片段注入附带完整章节大纲，并均匀覆盖全文（避免�
     assert.match(artifactSkill.instructions, /严禁编造/);
   });
 });
+
+it('docx：段落边框、制表位等 w:t 开头的标签不会被当成正文，空文字标签跳过', async () => {
+  const zip = new JSZip();
+  zip.file('word/document.xml',
+    '<w:document xmlns:w="x"><w:body><w:p><w:pPr><w:pBdr><w:top w:val="none" w:sz="0"/><w:left w:val="none"/></w:pBdr><w:tabs><w:tab w:val="left"/></w:tabs></w:pPr>' +
+    '<w:r><w:t/></w:r><w:r><w:tab/><w:t xml:space="preserve">会议记录</w:t></w:r><w:r><w:t>第一段</w:t></w:r></w:p></w:body></w:document>');
+  const doc = await ingest(Buffer.from(await zip.generateAsync({ type: 'nodebuffer' })), 'border.docx');
+  assert.equal(doc.fullText.trim(), '会议记录第一段');
+});
