@@ -49,6 +49,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { countLocalDesignTokens, GatewayHttpError, invokeGatewayModel } from './gateway.ts';
 import { auditProtocol, classifyAudit, reviewTargets } from './desktopAudit.ts';
 import { matchesDesktopScope, reviewDesktopScope } from './desktopDataCheck.ts';
+import { resolveContextWindow } from './modelContext.ts';
 import { resolveThinking } from './thinking.ts';
 import { getEffectiveEntries } from './meeting/glossary.ts';
 import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
@@ -403,9 +404,10 @@ const PLAN_LIMITS = { items: 8, chars: 200 } as const;
 
 // 专用设计 Agent 只通过服务端执行受限的能力发现和只读试查，绝不开放通用写工具。
 const DESKTOP_MODEL_POLICY = {
-  // AP-293-W1：设计轮按模型上下文预算组装请求。窗口为本地升级档实测值（-c 32768），
-  // 未知容量不得假设更大。输入上限 = 窗口 − 输出预算 − 余量。
-  designTurn: { tier: 'escalation', maxOutputTokens: 8192, truncationRetryMaxOutputTokens: 16384, contextWindow: 32768, margin: 512 },
+  // AP-293-W1：设计轮按模型上下文预算组装请求。窗口优先取设置里填写的（或本地服务报告的）值；
+  // 读不到时用这里的默认值（本地升级档实测 -c 32768），未知容量不得假设更大。
+  // 输入上限 = 窗口 − 输出预算 − 余量。
+  designTurn: { tier: 'escalation', maxOutputTokens: 8192, truncationRetryMaxOutputTokens: 16384, defaultContextWindow: 32768, margin: 512 },
   preview: { tier: 'escalation', maxOutputTokens: 16384 },
 } as const;
 
@@ -535,7 +537,7 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
     '首次读取使用确认的参数：' + JSON.stringify(plan.bindings),
     blocks?.length
       ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，位置和样式由你决定；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。其余内容（布局、筛选、联动、说明）由你自由设计。\n' +
-        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg : ''}）`).join('\n')
+        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}）`).join('\n')
       : '',
     list('假设', plan.assumptions),
   ]
@@ -683,7 +685,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
 - 提问最多 3 个。真正无法默认、不答就做不对的，标 decisive=true；其余标 false（用户不答就按常规做法处理）。
 - 需求里确实存在分歧（例如"按产线看"还是"按班次看"）时，用 options 给 2–3 个文字方案，每个方案在 detail 里写优缺点，以及所需数据在卡片里是否具备。没有真实分歧就不要凑方案。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。operationId 必须逐字照抄卡片里的完整 ID（包括域前缀，如 mes.analysis.read_work_order_flow），不得省略前缀或自行缩写。需求里卡片没有对应数据或操作的部分，写进 dataGaps，不要假装有。
-- **必需业务区块 blocks**：每个要给用户看的业务数据区块（明细表、KPI）都要声明 id（字母开头的英文标识）、label、来源 worldId+operationId、type（list/number/string/boolean）和回包字段路径 path。命名查询的路径以 data. 开头（如 data.items），Observe 以 objects 开头；字段路径只以卡片 fields[].name 为准，不猜别名。list 要给 columns（相对每行的字段子路径）；需要汇总指标时用 derived：{ agg: count|sum|avg|min|max|ratio, field, denominator（ratio 用）, unit, window, grain }，宿主会按它做受控计算并保留依据，不要在页面里自己算数。区块为空时默认不允许固化；只有用户明确同意「这个区块可以为空」时才写 allowEmpty:{confirmed:true, reason}。
+- **必需业务区块 blocks**：每个要给用户看的业务数据区块（明细表、KPI）都要声明 id（字母开头的英文标识）、label、来源 worldId+operationId、type（list/number/string/boolean）和回包字段路径 path。命名查询的路径以 data. 开头（如 data.items），Observe 以 objects 开头；字段路径只以卡片 fields[].name 为准，不猜别名。list 要给 columns（相对每行的字段子路径）；需要汇总指标时用 derived：{ agg: count|sum|avg|min|max|ratio, field, denominator（ratio 用）, unit, window, grain }，宿主会按它做受控计算并保留依据，不要在页面里自己算数。同一 list 可以同时写 columns 和 derived，统计值与明细表都会显示；用户只要明细时不要加 derived。区块为空时默认不允许固化；只有用户明确同意「这个区块可以为空」时才写 allowEmpty:{confirmed:true, reason}。
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
 - 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
@@ -966,11 +968,16 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
 
   // AP-293-W1：按「窗口 − 输出预算 − 余量」组装请求副本（存储历史不动）。
   // 必要信息放不下时不发模型请求，保留原规格与草稿。
+  const knownWindow = await resolveContextWindow(params.endpoint, policy.tier);
+  const contextWindow = knownWindow ?? policy.defaultContextWindow;
+  // 窗口未知时，超限往往是默认值偏小而不是需求太大：告诉用户去哪里填，避免反复缩小需求也无效
+  const overLimitText = (sent: string) => '当前规格与必需资料超出模型预算（按 ' + contextWindow.toLocaleString('zh-CN') + ' Token 窗口计算），' + sent + '已保留原规格，' +
+    (knownWindow ? '请缩小本次修改范围' : '请在「设置 → 模型 → 模型选择与调度」为设计所用的模型填写实际的上下文窗口，或缩小本次修改范围');
   const planWindow = (outputTokens: number) => windowDesignTurnHistory({
     contextText: contextBlock, contextForHistory, ackText, messages, systemText: TURN_SYSTEM_INSTRUCTION,
     measure: params.invokeModel || params.endpoint.provider !== 'local' ? undefined :
       active => countLocalDesignTokens(designEndpoint(params.endpoint), TURN_SYSTEM_INSTRUCTION, assemble(active), params.signal),
-    outputTokens, contextWindow: policy.contextWindow, margin: policy.margin,
+    outputTokens, contextWindow, margin: policy.margin,
   });
   const firstWindow = await planWindow(policy.maxOutputTokens);
   windowingDiagnostics.push({ counting: firstWindow.counting, droppedRounds: firstWindow.droppedRounds, inputEstimate: firstWindow.inputEstimate, outputBudget: policy.maxOutputTokens, overLimit: firstWindow.overLimit });
@@ -979,10 +986,10 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       finishReason: undefined, textLength: firstWindow.inputEstimate, topKeys: ['windowing'],
     });
     return {
-      reply: '当前规格与必需资料超出模型预算，本轮未发送，已保留原规格，请缩小本次修改范围。',
+      reply: overLimitText('本轮未发送，') + '。',
       spec: prevSpec,
       specRevision: prevRevision,
-      readiness: { state: 'blocked', blockers: ['当前规格与必需资料超出模型预算，已保留原规格，请缩小本次修改范围'], dataGaps: prevSpec.dataGaps },
+      readiness: { state: 'blocked', blockers: [overLimitText('')], dataGaps: prevSpec.dataGaps },
       diagnostics: { ...baseEarlyDiag({ candidate: 'over_limit', parseFallback: false, truncated: false, retried: false, fallbackRetried: false }) },
       usage, usageBreakdown,
     };
@@ -1001,7 +1008,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
         reply: '这次没能整理出可用的规格：模型输出被长度上限截断，已保留原规格。请精简对话或把需求分几次说，再试一次。',
         spec: prevSpec,
         specRevision: prevRevision,
-        readiness: { state: 'blocked', blockers: ['当前规格与必需资料超出模型预算，已保留原规格，请缩小本次修改范围'], dataGaps: prevSpec.dataGaps },
+        readiness: { state: 'blocked', blockers: [overLimitText('')], dataGaps: prevSpec.dataGaps },
         diagnostics: { ...baseEarlyDiag({ candidate: 'truncated', parseFallback: false, truncated: true, retried: false, fallbackRetried: false }) },
         usage, usageBreakdown,
       };
@@ -1020,10 +1027,10 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     windowingDiagnostics.push({ counting: retryWindow.counting, droppedRounds: retryWindow.droppedRounds, inputEstimate: retryWindow.inputEstimate, outputBudget: policy.maxOutputTokens, overLimit: retryWindow.overLimit });
     if (retryWindow.overLimit) {
       return {
-        reply: '当前规格与必需资料超出模型预算，已保留原规格，请缩小本次修改范围。',
+        reply: overLimitText('') + '。',
         spec: prevSpec,
         specRevision: prevRevision,
-        readiness: { state: 'blocked', blockers: ['当前规格与必需资料超出模型预算，已保留原规格，请缩小本次修改范围'], dataGaps: prevSpec.dataGaps },
+        readiness: { state: 'blocked', blockers: [overLimitText('')], dataGaps: prevSpec.dataGaps },
         diagnostics: { ...baseEarlyDiag({ candidate: 'invalid', parseFallback: true, truncated: false, retried: false, fallbackRetried: false }) },
         usage, usageBreakdown,
       };
@@ -1091,6 +1098,10 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     try { audit = extractJsonObject(review.text ?? ''); } catch { /* 缺失结论时不签发范围凭证 */ }
     const decision = classifyAudit(audit, targets);
     if (review.finishReason === 'length' || !decision) {
+      // 复核结论不合格式会挡住生成：记下形状（不记内容），便于区分截断与格式问题
+      logDesktopDesignFailure('design-turn', params.endpoint, new Error('字段复核结论无效'), {
+        usage: review.usage, finishReason: review.finishReason, textLength: (review.text || '').length, topKeys: Object.keys(audit).slice(0, 8),
+      });
       // An incomplete review cannot clear a previously unresolved gap merely
       // because the planner repeated it as a note.
       for (const note of spec.scopeNotes ?? []) {
