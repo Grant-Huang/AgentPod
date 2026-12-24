@@ -333,6 +333,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── desktopEquipment.ts    # 设备总览与状态区间的只读快照
 │   ├── desktopEvidence.ts     # 固化前预览证据的签发与校验
 │   ├── desktopThrottle.ts     # 桌面读调用的服务端频率限制
+│   ├── queryPages.ts          # 列表区块按游标读完后续页（同一水位、有上限）
 │   ├── pageScriptCheck.ts     # 桌面页面内联脚本语法检查（只解析不执行，固化前闸门）
 │   ├── desktopRoutes.ts       # /api/desktops/* 设计预览、固化、归档与运行期调用路由
 │   ├── world/                 # World Protocol 客户端、Registry、策略收窄、部署锁（lock.ts）、Query 护栏、GapLedger、试算快照账本（snapshotLedger.ts）与分析内时间截面对账（timeSliceLedger.ts）
