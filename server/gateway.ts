@@ -628,157 +628,102 @@ export const RUN_SQL_DECLARATION: FunctionDeclaration = {
   },
 };
 
-export const EMIT_REPORT_UI_DECLARATION: FunctionDeclaration = {
-  name: 'emit_report_ui',
-  description:
-    'Emit inline A2UI charts/tables/metrics/insights/composite and 2 follow-up suggestions. Pass chart rows via dataJson JSON string. When data and a process/stages/checks need to be read together, add one figure child to a composite.',
-  parameters: {
-    type: Type.OBJECT,
-    properties: {
-      components: {
-        type: Type.ARRAY,
-        items: {
-          type: Type.OBJECT,
-          properties: {
-            id: { type: Type.STRING },
-            kind: {
-              type: Type.STRING,
-              description: 'metric_grid | chart | table | insight | composite | scenario',
-            },
-            title: { type: Type.STRING },
-            subtitle: { type: Type.STRING },
-            scenarioType: {
-              type: Type.STRING,
-              description:
-                "Only for kind='scenario': registered calculator, currently 'shift_capacity' (shift steady-state capacity and headcount what-if for a single product, serial processes, fixed shifts). The facts (snapshot and the current allocation used as baseline) are NEVER written by you: first call world_query on an operation whose result contains a snapshot_id, then pass only that snapshotId here. Computation is done deterministically by the runtime; read-only, never writes MES.",
-            },
-            snapshotId: {
-              type: Type.STRING,
-              description:
-                "scenario only: the snapshot_id returned by a world_query in THIS analysis (e.g. snap_1). Inline snapshot or baseline data is rejected. If the snapshot reports no current allocation, no scenario can be built — tell the user what is missing instead.",
-            },
-            scenarioJson: {
-              type: Type.STRING,
-              description:
-                "scenario only: optional JSON string of the what-if CHANGES only, e.g. {\"processes\":{\"asm\":{\"headcount\":2}},\"demandQuantity\":150}. Allowed per-process fields: headcount, enabledDevices, overtimeMinutes. Process ids must come from the snapshot summary. Omit to just show the baseline.",
-            },
-            chartType: {
-              type: Type.STRING,
-              description:
-                'bar | horizontal_bar | stacked_bar | combo | line | area | pie | scatter | radar | funnel | pareto | waterfall | spc_control | heatmap | gauge | yamazumi | histogram | dumbbell | boxplot | quadrant | gantt | treemap | tornado | vsm | andon | sankey (also accepts semantic preset names)',
-            },
-            preset: {
-              type: Type.STRING,
-              description:
-                'Optional manufacturing preset: energy_flow | production_attainment | resource_load | state_timeline | correlation_matrix',
-            },
-            layout: {
-              type: Type.STRING,
-              description: 'full | half | wide | narrow (or bento/split_2 for composite)',
-            },
-            xKey: {
-              type: Type.STRING,
-              description:
-                'Category/time/station/task field (for sankey/energy_flow: source node; for quadrant/scatter: numeric X field; for vsm: step name in flow order).',
-            },
-            labelKey: {
-              type: Type.STRING,
-              description:
-                'Optional dimension/group/status/target field (for heatmap: row dimension; for treemap: parent group; for gantt/state_timeline: status/line; for andon: status text; for sankey/energy_flow: target node).',
-            },
-            series: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  dataKey: { type: Type.STRING },
-                  name: { type: Type.STRING },
-                  color: { type: Type.STRING },
-                },
-                required: ['dataKey', 'name'],
-              },
-            },
-            thresholds: {
-              type: Type.OBJECT,
-              description:
-                'Optional thresholds: lsl/usl (histogram specification limits), ucl/lcl (SPC control limits), target/xTarget/yTarget/min/max/unit.',
-              properties: {
-                target: { type: Type.NUMBER },
-                xTarget: { type: Type.NUMBER },
-                yTarget: { type: Type.NUMBER },
-                lsl: { type: Type.NUMBER },
-                usl: { type: Type.NUMBER },
-                ucl: { type: Type.NUMBER },
-                lcl: { type: Type.NUMBER },
-                min: { type: Type.NUMBER },
-                max: { type: Type.NUMBER },
-                unit: { type: Type.STRING },
-              },
-            },
-            meta: {
-              type: Type.OBJECT,
-              description:
-                'Optional statistical & preset context: source, unit, coverage, asOf, timezone, timeRange, energyType, energyBasis, conversionBasis, totalInput, planVersion, actualBasis, capacityBasis, capacityKey, targetKey, basisKey, correlationMethod, missingStrategy, windowStart, windowEnd.',
-              properties: {
-                source: { type: Type.STRING },
-                unit: { type: Type.STRING },
-                coverage: { type: Type.STRING },
-                asOf: { type: Type.STRING },
-                timezone: { type: Type.STRING },
-                timeRange: { type: Type.STRING },
-                energyType: { type: Type.STRING },
-                energyBasis: { type: Type.STRING },
-                conversionBasis: { type: Type.STRING },
-                totalInput: { type: Type.NUMBER },
-                planVersion: { type: Type.STRING },
-                actualBasis: { type: Type.STRING },
-                capacityBasis: { type: Type.STRING },
-                capacityKey: { type: Type.STRING },
-                targetKey: { type: Type.STRING },
-                basisKey: { type: Type.STRING },
-                correlationMethod: { type: Type.STRING },
-                missingStrategy: { type: Type.STRING },
-                windowStart: { type: Type.STRING },
-                windowEnd: { type: Type.STRING },
-              },
-            },
-            dataJson: { type: Type.STRING },
-            rowsJson: { type: Type.STRING },
-            items: {
-              type: Type.ARRAY,
-              items: {
-                type: Type.OBJECT,
-                properties: {
-                  label: { type: Type.STRING },
-                  value: { type: Type.STRING },
-                  delta: { type: Type.STRING },
-                  tone: { type: Type.STRING },
-                },
-                required: ['label', 'value'],
-              },
-            },
-            columns: { type: Type.ARRAY, items: { type: Type.STRING } },
-            summary: { type: Type.STRING },
-            tone: { type: Type.STRING },
-            linkField: { type: Type.STRING },
-            linked: { type: Type.BOOLEAN },
-            childrenJson: {
-              type: Type.STRING,
-              description:
-                'composite only: JSON array of child components. Besides the kinds above, a child may be {"kind":"figure","figure":{"type":"relation|timeline|compare|checks|cycle",...}} using the same JSON as a ```diagram block. A figure must sit beside data components; for a figure alone write a ```diagram block in the answer instead.',
-            },
-          },
-          required: ['id', 'kind'],
-        },
-      },
-      suggestions: {
-        type: Type.ARRAY,
-        items: { type: Type.STRING },
-      },
-    },
-    required: ['components', 'suggestions'],
+/** 试算组件的字段：只有接入外部系统、能查到快照时才声明 */
+const SCENARIO_FIELDS = {
+  scenarioType: {
+    type: Type.STRING,
+    description:
+      "Only for kind='scenario': registered calculator, currently 'shift_capacity' (shift steady-state capacity and headcount what-if for a single product, serial processes, fixed shifts). The facts (snapshot and the current allocation used as baseline) are NEVER written by you: first call world_query on an operation whose result contains a snapshot_id, then pass only that snapshotId here. Computation is done deterministically by the runtime; read-only, never writes MES.",
+  },
+  snapshotId: {
+    type: Type.STRING,
+    description:
+      "scenario only: the snapshot_id returned by a world_query in THIS analysis (e.g. snap_1). Inline snapshot or baseline data is rejected. If the snapshot reports no current allocation, no scenario can be built — tell the user what is missing instead.",
+  },
+  scenarioJson: {
+    type: Type.STRING,
+    description:
+      "scenario only: optional JSON string of the what-if CHANGES only, e.g. {\"processes\":{\"asm\":{\"headcount\":2}},\"demandQuantity\":150}. Allowed per-process fields: headcount, enabledDevices, overtimeMinutes. Process ids must come from the snapshot summary. Omit to just show the baseline.",
   },
 };
+
+/**
+ * 看板工具的参数。字段越多、嵌套越深，小模型越容易写坏，所以只声明常用字段：
+ * 少用的阈值和口径收进 optionsJson；图表和表格的数据共用 dataJson，省略时用最近一次查询的结果。
+ */
+export function reportUiDeclaration(withScenario: boolean): FunctionDeclaration {
+  return {
+    name: 'emit_report_ui',
+    description:
+      'Show charts, tables, metrics and insights as one inline board, plus 2 follow-up suggestions. When data and a process/stages/checks need to be read together, add one figure child to a composite.',
+    parameters: {
+      type: Type.OBJECT,
+      properties: {
+        components: {
+          type: Type.ARRAY,
+          items: {
+            type: Type.OBJECT,
+            properties: {
+              id: { type: Type.STRING },
+              kind: {
+                type: Type.STRING,
+                description: `metric_grid | chart | table | insight | composite${withScenario ? ' | scenario' : ''}`,
+              },
+              title: { type: Type.STRING },
+              layout: { type: Type.STRING, description: 'full | half | wide | narrow (composite: bento | split_2)' },
+              chartType: {
+                type: Type.STRING,
+                description:
+                  'chart only: bar | horizontal_bar | stacked_bar | combo | line | area | pie | scatter | radar | funnel | pareto | waterfall | spc_control | heatmap | gauge | yamazumi | histogram | dumbbell | boxplot | quadrant | gantt | treemap | tornado | vsm | andon | sankey, or a preset: energy_flow | production_attainment | resource_load | state_timeline | correlation_matrix',
+              },
+              xKey: { type: Type.STRING, description: 'chart: category/time field (sankey: source node; scatter/quadrant: numeric X)' },
+              labelKey: { type: Type.STRING, description: 'chart, optional: group/status field (heatmap: row; sankey: target node)' },
+              series: {
+                type: Type.ARRAY,
+                items: {
+                  type: Type.OBJECT,
+                  properties: { dataKey: { type: Type.STRING }, name: { type: Type.STRING } },
+                  required: ['dataKey', 'name'],
+                },
+              },
+              dataJson: {
+                type: Type.STRING,
+                description: 'chart/table: JSON array of row objects. Omit it to use the rows of the last run_sql.',
+              },
+              columns: { type: Type.ARRAY, items: { type: Type.STRING }, description: 'table: columns to show' },
+              items: {
+                type: Type.ARRAY,
+                description: 'metric_grid only',
+                items: {
+                  type: Type.OBJECT,
+                  properties: { label: { type: Type.STRING }, value: { type: Type.STRING }, delta: { type: Type.STRING } },
+                  required: ['label', 'value'],
+                },
+              },
+              summary: { type: Type.STRING, description: 'insight only' },
+              optionsJson: {
+                type: Type.STRING,
+                description:
+                  'chart, optional: JSON object {"thresholds":{…},"meta":{…}}. thresholds: target, xTarget, yTarget, lsl, usl, ucl, lcl, min, max, unit. meta: source, unit, coverage, asOf, timezone, timeRange, energyType, energyBasis, conversionBasis, totalInput, planVersion, actualBasis, capacityBasis, capacityKey, targetKey, basisKey, correlationMethod, missingStrategy, windowStart, windowEnd.',
+              },
+              linkField: { type: Type.STRING, description: 'composite, optional: field that filters all children' },
+              childrenJson: {
+                type: Type.STRING,
+                description:
+                  'composite only: JSON array of child components. Besides the kinds above, a child may be {"kind":"figure","figure":{"type":"relation|timeline|compare|checks|cycle",...}} using the same JSON as a ```diagram block. A figure must sit beside data components; for a figure alone write a ```diagram block in the answer instead.',
+              },
+              ...(withScenario ? SCENARIO_FIELDS : {}),
+            },
+            // id 可省略，归一化时补：严格校验的服务商会因为漏写它而拒绝整个看板
+            required: ['kind'],
+          },
+        },
+        suggestions: { type: Type.ARRAY, items: { type: Type.STRING } },
+      },
+      required: ['components', 'suggestions'],
+    },
+  };
+}
 
 export const WEB_SEARCH_DECLARATION: FunctionDeclaration = {
   name: 'web_search',
@@ -1173,7 +1118,7 @@ export const PROPOSE_SOUL_UPDATE_DECLARATION: FunctionDeclaration = {
 
 const DECLARATION_BY_TOOL: Record<SkillToolId, FunctionDeclaration> = {
   run_sql: RUN_SQL_DECLARATION,
-  emit_report_ui: EMIT_REPORT_UI_DECLARATION,
+  emit_report_ui: reportUiDeclaration(false),
   web_search: WEB_SEARCH_DECLARATION,
   create_artifact: CREATE_ARTIFACT_DECLARATION,
   install_skill: INSTALL_SKILL_DECLARATION,
@@ -1378,12 +1323,15 @@ export class GatewayHttpError extends Error {
   readonly retryAfterMs?: number;
   /** 例如 model_not_found */
   readonly code?: string;
-  constructor(message: string, init: { status: number; retryAfterMs?: number; code?: string }) {
+  /** 服务商因参数不合格拒绝了哪个工具的调用（Groq 的 tool_use_failed） */
+  readonly rejectedTool?: string;
+  constructor(message: string, init: { status: number; retryAfterMs?: number; code?: string; rejectedTool?: string }) {
     super(message);
     this.name = 'GatewayHttpError';
     this.status = init.status;
     this.retryAfterMs = init.retryAfterMs;
     this.code = init.code;
+    this.rejectedTool = init.rejectedTool;
   }
   /** 模型 ID 不存在/无权限（如已下线的模型）：换同一端点重试没有意义。 */
   get isModelUnavailable(): boolean {
@@ -1392,6 +1340,13 @@ export class GatewayHttpError extends Error {
   get isRateLimited(): boolean {
     return this.status === 429;
   }
+}
+
+/** 从错误正文里认出被拒绝的工具。正文本身不外传，只留工具名 */
+export function rejectedToolName(errText: string, tools: string[]): string | undefined {
+  if (!/tool_use_failed|tool call validation failed/i.test(errText)) return undefined;
+  // 正文形如 for tool X、<function=X>、"name": "X"（引号可能带转义）
+  return tools.find((t) => new RegExp(`(?:for tool |<function=|name\\\\*"\\s*:\\s*\\\\*")${t}\\b`).test(errText));
 }
 
 /**
@@ -1514,7 +1469,9 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
   const fixedBrand = enabledTools.includes('create_artifact') ? params.fixedBrandBodyCount : undefined;
   const declarations = fixedBrand
     ? [fixedBrandPptxTool(fixedBrand)]
-    : enabledTools.map(tool => DECLARATION_BY_TOOL[tool]).filter(Boolean);
+    : enabledTools
+        .map(tool => tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
+        .filter(Boolean);
 
   if (endpoint.provider === 'gemini') {
     const ai = getGeminiClient();
@@ -1771,7 +1728,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     const hint = retryAfterMs !== undefined ? ` [建议 ${(retryAfterMs / 1000).toFixed(1)}s 后重试]` : '';
     throw new GatewayHttpError(
       `${meta.label} 返回错误（${res.status}）：${upstreamHint(res.status, errText)}${hint}`,
-      { status: res.status, retryAfterMs, code }
+      { status: res.status, retryAfterMs, code, rejectedTool: rejectedToolName(errText, enabledTools) }
     );
   }
 

@@ -45,7 +45,7 @@ export function needsBoardStep(ctx: HarnessContext, run: HarnessRun): boolean {
     run.lastSqlRows.length > 0 &&
     !run.emittedSurface &&
     !run.emittedArtifact &&
-    run.brokenBoards < 2
+    !run.boardFailed
   );
 }
 
@@ -57,13 +57,13 @@ function stepToolsFor(ctx: HarnessContext, run: HarnessRun, phase: StepPlan['pha
       if (t === 'world_list') return run.deviceStage === 'list';
       if (t === 'world_describe') return run.deviceStage !== 'list';
       if (t === 'world_observe' || t === 'world_query' || t === 'record_gap') return run.deviceStage === 'read' || run.deviceStage === 'present';
-      if (t === 'emit_report_ui') return run.deviceStage === 'present' && !run.emittedSurface && run.brokenBoards < 2;
+      if (t === 'emit_report_ui') return run.deviceStage === 'present' && !run.emittedSurface && !run.boardFailed;
       return false;
     }
     if (phase !== 'prepare' && t !== 'create_artifact') return false;
     if (run.boardStep) return t === 'emit_report_ui';
     if (t === 'emit_report_ui') {
-      if (run.emittedSurface || run.brokenBoards > 1) return false;
+      if (run.emittedSurface || run.boardFailed) return false;
       if (routeDecision.workflow === 'excel_sql_analysis' && tables.length > 0 && run.lastSqlRows.length === 0 && run.stepCount === 1) {
         return false;
       }

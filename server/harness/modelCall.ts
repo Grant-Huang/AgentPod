@@ -1,4 +1,5 @@
 /** 主循环里的一次模型调用：记用量、报进度，失败时决定升级、回退还是结束。 */
+import { BOARD_IN_TEXT } from '../boardCheck.ts';
 import { TaskAbortedError, throwIfAborted } from '../exec/abort.ts';
 import { GatewayHttpError, PROVIDER_CATALOG, invokeGatewayModel } from '../gateway.ts';
 import { createStreamProgress, describeStreamProgress } from '../modelStream.ts';
@@ -6,7 +7,7 @@ import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
 import type { StepPlan } from './step.ts';
 
-/** 'retry'：已换模型，再走一步；'failed'：已发出错误事件，本次运行到此为止 */
+/** 'retry'：已换模型或改了写法，再走一步；'failed'：已发出错误事件，本次运行到此为止 */
 export type ModelCallResult = Awaited<ReturnType<typeof invokeGatewayModel>> | 'retry' | 'failed';
 
 /** 调用一次模型。取消时抛 TaskAbortedError，其余失败在这里处理完 */
@@ -71,6 +72,12 @@ export async function callStepModel(
       ok: false, detail: `执行异常: ${msg}`,
       durationMs: Date.now() - modelT0,
     });
+    // 服务商因看板参数不合格拒绝了调用：数据已经查到，改在正文里写看板，不让整轮失败
+    if (!run.boardFailed && run.lastSqlRows.length > 0 && err instanceof GatewayHttpError && err.rejectedTool === 'emit_report_ui') {
+      run.boardFailed = true;
+      run.conversation.push({ role: 'user', text: `看板参数没有通过服务商校验，没有显示。${BOARD_IN_TEXT}` });
+      return 'retry';
+    }
     if (
       run.tryEscalate(
         'provider_error',

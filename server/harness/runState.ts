@@ -52,8 +52,8 @@ export class HarnessRun {
 
   // ── 已经交付的东西 ──
   emittedSurface = false;
-  /** 看板参数写坏被退回的次数：第一次让模型重写，第二次起不再提供看板，改用文字和表格 */
-  brokenBoards = 0;
+  /** 看板参数写坏过：这轮不再提供看板工具，改在正文里写组合看板 */
+  boardFailed = false;
   /** 步数用完、数据已查到、看板还没出：多走一步只出看板。它代替最后单独写总结的那次调用，不增加调用次数 */
   boardStep = false;
   emittedArtifact = false;

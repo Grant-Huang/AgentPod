@@ -10,7 +10,7 @@ import {
   type SpcAnalysis,
 } from '../../src/shared/a2uiCharts.ts';
 import { LONE_FIGURE_REASON, onlyFigures, toFigureComponent } from '../../src/shared/a2uiFigure.ts';
-import { columnsToRows } from '../../src/shared/chartRows.ts';
+import { columnsToRows, rowsToObjects } from '../../src/shared/chartRows.ts';
 import { parseScenarioComponent, type SnapshotResolver } from '../../src/shared/scenarioShiftCapacity.ts';
 import type { A2UIComponent } from '../../src/shared/types.ts';
 import { cleanComponentKeys } from '../boardCheck.ts';
@@ -43,6 +43,16 @@ function dropDuplicateCharts(components: A2UIComponent[]): A2UIComponent[] {
     kept.push(c);
   }
   return kept;
+}
+
+/** 图表的少用选项（阈值、口径）收在一段 JSON 文本里；写坏时忽略，不影响出图 */
+function readOptions(raw: unknown): Record<string, unknown> {
+  try {
+    const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 export function normalizeA2UIComponents(
@@ -105,8 +115,9 @@ export function normalizeA2UIComponents(
       item = columnsToRows(item);
       const resolved = resolveA2UIChartSpec(item);
       const chartType = resolved.chartType;
-      const thresholds = parseA2UIChartThresholds(item.thresholds);
-      const parsedMeta = parseA2UIChartMeta(item.meta) ?? {};
+      const options = readOptions(item.optionsJson);
+      const thresholds = parseA2UIChartThresholds(item.thresholds ?? options.thresholds);
+      const parsedMeta = parseA2UIChartMeta(item.meta ?? options.meta) ?? {};
       if (resolved.preset) parsedMeta.preset = resolved.preset;
       if (resolved.presetStatus === 'unknown_preset') parsedMeta.presetStatus = 'unknown_preset';
 
@@ -277,18 +288,16 @@ export function normalizeA2UIComponents(
         linked: item.linked === true,
       });
     } else if (kind === 'table') {
-      let rawRows: unknown = Array.isArray(item.rows)
-        ? item.rows
-        : Array.isArray(item.rowsJson)
-          ? item.rowsJson
-          : undefined;
-      if (!Array.isArray(rawRows) && typeof item.rowsJson === 'string') {
+      // 约定写在 dataJson；也接受模型写成 rowsJson、rows 或 data
+      let rawRows: unknown = item.rows ?? item.rowsJson ?? item.dataJson ?? item.data;
+      if (typeof rawRows === 'string') {
         try {
-          rawRows = JSON.parse(item.rowsJson);
+          rawRows = JSON.parse(rawRows);
         } catch {
           rawRows = [];
         }
       }
+      rawRows = rowsToObjects(rawRows, item.columns);
       let rows = Array.isArray(rawRows)
         ? rawRows.filter((r): r is Record<string, string | number | null> => Boolean(r && typeof r === 'object'))
         : [];

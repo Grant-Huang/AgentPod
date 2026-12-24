@@ -1,9 +1,11 @@
-/** 看板参数写坏时：不显示，让模型重写一次；再写坏就改用文字和表格。坏参数取自真实模型输出 */
+/** 看板参数写坏时：不显示，改在正文里写组合看板。坏参数取自真实模型输出 */
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { it } from 'node:test';
 import type { StreamEvent } from '../src/shared/types.ts';
 import { findBrokenComponents } from '../server/boardCheck.ts';
+import { rejectedToolName, reportUiDeclaration } from '../server/gateway.ts';
+import { normalizeA2UIComponents } from '../server/harness/a2ui.ts';
 import { createSampleWorkbook } from '../server/excelToSql.ts';
 import { runHarnessSession } from '../server/harness.ts';
 
@@ -33,7 +35,7 @@ it('正常参数和仍能画对的图不退回', () => {
 });
 
 /** 假模型：先查数，再依次给出 boards 里的看板参数，用完后回答文字 */
-async function run(boards: unknown[][], { queries = 1, maxSteps = 6 } = {}) {
+async function run(boards: unknown[][], { queries = 1, maxSteps = 6, rejectAt = 0 } = {}) {
   const book = await createSampleWorkbook('ecommerce');
   const requests: { tools: string[]; text: string }[] = [];
   const calls = [...Array.from({ length: queries }, () => ({ name: 'run_sql', args: { sql: 'SELECT region, SUM(quantity) AS qty FROM orders GROUP BY region' } })), ...boards.map((components) => ({ name: 'emit_report_ui', args: { components } }))];
@@ -49,6 +51,11 @@ async function run(boards: unknown[][], { queries = 1, maxSteps = 6 } = {}) {
         return;
       }
       requests.push({ tools: (j.tools ?? []).map((t: any) => t.function.name), text: JSON.stringify(j.messages) });
+      if (requests.length === rejectAt) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ error: { message: 'Tool call validation failed: parameters for tool emit_report_ui did not match schema', code: 'tool_use_failed' } }));
+        return;
+      }
       const call = calls[requests.length - 1];
       const delta = call
         ? { tool_calls: [{ index: 0, id: `c${requests.length}`, type: 'function', function: { name: call.name, arguments: JSON.stringify(call.args) } }] }
@@ -77,19 +84,11 @@ async function run(boards: unknown[][], { queries = 1, maxSteps = 6 } = {}) {
   return { requests, surfaces, rejected };
 }
 
-it('写坏一次：退回并说明原因，重写后正常显示', async () => {
-  const { requests, surfaces, rejected } = await run([shifted, good]);
+it('写坏后不再提供看板工具，改在正文里写组合看板；没写时只附查询明细、不自动画图', async () => {
+  const { requests, surfaces, rejected } = await run([shifted]);
   assert.equal(rejected, 1);
-  assert.match(requests[2].text, /看板参数写坏了/);
-  assert.ok(requests[2].tools.includes('emit_report_ui'));
-  assert.deepEqual(surfaces.map((c) => c.map((x) => x.kind)), [['metric_grid']]);
-});
-
-it('连续写坏两次：不再提供看板，用文字回答，只附查询明细、不自动画图', async () => {
-  const { requests, surfaces, rejected } = await run([empty, shifted]);
-  assert.equal(rejected, 2);
-  assert.ok(!requests[3].tools.includes('emit_report_ui'));
-  assert.match(requests[3].text, /Markdown 表格/);
+  assert.match(requests[2].text, /看板参数写坏了[\s\S]*composite/);
+  assert.ok(!requests[2].tools.includes('emit_report_ui'));
   assert.deepEqual(surfaces.map((c) => c.map((x) => x.kind)), [['table']]);
 });
 
@@ -101,10 +100,51 @@ it('查询占满步数：最后一次调用只提供看板，不再单独写总�
   assert.deepEqual(surfaces.map((c) => c.map((x) => x.kind)), [['metric_grid']]);
 });
 
-it('最后一步的看板写坏：不无限重试，改用文字总结', async () => {
+it('最后一步的看板写坏：改用文字总结', async () => {
   const { requests, surfaces, rejected } = await run([empty], { queries: 2, maxSteps: 2 });
   assert.equal(requests.length, 4);
   assert.deepEqual(requests[3].tools, []);
   assert.equal(rejected, 1);
   assert.deepEqual(surfaces.map((c) => c.map((x) => x.kind)), [['table']]);
+});
+
+it('工具参数：试算字段只在能查外部系统时声明，少用选项收进 optionsJson', () => {
+  const fields = (withScenario: boolean) => Object.keys((reportUiDeclaration(withScenario).parameters as any).properties.components.items.properties);
+  assert.ok(!fields(false).includes('snapshotId'));
+  assert.ok(fields(true).includes('snapshotId'));
+  const rows = [{ region: '华北', qty: 14 }];
+  const [chart] = normalizeA2UIComponents([{ id: 'c', kind: 'chart', chartType: 'gauge', xKey: 'region', optionsJson: '{"thresholds":{"target":9},"meta":{"unit":"台"}}' }], rows, ['region', 'qty']) as any[];
+  assert.equal(chart.thresholds.target, 9);
+  assert.equal(chart.meta.unit, '台');
+  // 选项写坏不影响出图；表格数据写在 dataJson，行写成数组也能对上列名
+  assert.equal(normalizeA2UIComponents([{ id: 'c', kind: 'chart', optionsJson: '{坏' }], rows, ['region', 'qty']).length, 1);
+  const [table] = normalizeA2UIComponents([{ id: 't', kind: 'table', columns: ['地区', '数量'], dataJson: '[["华东",3]]' }], rows, ['region', 'qty']) as any[];
+  assert.deepEqual(table.rows, [{ 地区: '华东', 数量: 3 }]);
+});
+
+it('服务商拒绝看板参数：任务不失败，改在正文里写', async () => {
+  for (const maxSteps of [6, 1]) {
+    const { requests, surfaces } = await run([], { maxSteps, rejectAt: 2 });
+    assert.equal(requests.length, 3);
+    assert.match(requests[2].text, /没有通过服务商校验[\s\S]*composite/);
+    assert.ok(!requests[2].tools.includes('emit_report_ui'));
+    assert.deepEqual(surfaces.map((c) => c.map((x) => x.kind)), [['table']]);
+  }
+});
+
+it('图型误写进 kind 时按图表处理', () => {
+  const rows = [{ region: '华北', qty: 14 }];
+  const [c] = normalizeA2UIComponents([{ kind: 'bar', chartType: 'bar', xKey: 'region' }], rows, ['region', 'qty']) as any[];
+  assert.deepEqual([c.kind, c.chartType], ['chart', 'bar']);
+  const [h, t] = normalizeA2UIComponents([{ kind: 'horizontal_bar', xKey: 'region' }, { kind: 'table' }], rows, ['region', 'qty']) as any[];
+  assert.deepEqual([h.kind, h.chartType, t.kind], ['chart', 'horizontal_bar', 'table']);
+});
+
+it('认出服务商拒绝的是哪个工具', () => {
+  const tools = ['run_sql', 'emit_report_ui'];
+  // 前两条的格式取自 Groq 的真实返回
+  assert.equal(rejectedToolName('{"code":"tool_use_failed","failed_generation":"<tool_call>\\n<function=emit_report_ui>"}', tools), 'emit_report_ui');
+  assert.equal(rejectedToolName(JSON.stringify({ error: { code: 'tool_use_failed', failed_generation: '{"name": "emit_report_ui", "arguments": {' } }), tools), 'emit_report_ui');
+  assert.equal(rejectedToolName('{"code":"tool_use_failed","message":"parameters for tool run_sql did not match schema"}', tools), 'run_sql');
+  assert.equal(rejectedToolName('{"code":"rate_limit_exceeded"}', tools), undefined);
 });

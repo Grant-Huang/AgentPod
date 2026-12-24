@@ -134,7 +134,7 @@ function emitFallbackSurface(ctx: HarnessContext, run: HarnessRun): void {
 
   const rawFallback: Record<string, unknown>[] = [];
   // 看板写坏后改用文字回答时，不替模型猜图该怎么画，只附查询明细
-  if (run.brokenBoards === 0 && textCol && numCols.length > 0 && run.lastSqlRows.length >= 2 && run.lastSqlRows.length <= 20) {
+  if (!run.boardFailed && textCol && numCols.length > 0 && run.lastSqlRows.length >= 2 && run.lastSqlRows.length <= 20) {
     rawFallback.push({
       id: 'auto_chart_1',
       kind: 'chart',

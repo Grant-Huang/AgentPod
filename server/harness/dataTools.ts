@@ -1,6 +1,6 @@
 /** 读数据与出看板的工具调用。它们会改变运行状态（查询结果、世界证据、看板），所以直接操作 HarnessRun。 */
 import type { A2UIComponent, A2UISurface } from '../../src/shared/types.ts';
-import { findBrokenComponents } from '../boardCheck.ts';
+import { BOARD_IN_TEXT, findBrokenComponents } from '../boardCheck.ts';
 import { executeReadOnlySql } from '../excelToSql.ts';
 import { recordQuery, worldRecord } from '../exec/queryReuse.ts';
 import { runWorldTool, worldReadDetail, type WorldToolName } from '../world/index.ts';
@@ -158,7 +158,7 @@ export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call
   const rawComponents = Array.isArray(call.args.components) ? call.args.components : [];
   const broken = findBrokenComponents(rawComponents, run.lastSqlColumns);
   if (broken.length > 0) {
-    run.brokenBoards++;
+    run.boardFailed = true;
     const error = `看板参数写坏了，没有显示。${broken.slice(0, 4).join('；')}。`;
     emit({ type: 'tool_result', step: run.stepCount, tool: 'emit_report_ui', ok: false, error, durationMs: 0 });
     run.conversation.push({
@@ -168,9 +168,7 @@ export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call
       toolResult: {
         ok: false,
         error,
-        next: run.brokenBoards > 1
-          ? '不要再调用 emit_report_ui。直接用文字和 Markdown 表格回答用户的全部问题，数字只用已查到的结果。'
-          : '重新调用一次 emit_report_ui，写全所有组件；键名只写字段名本身，组件尽量少、文字尽量短。',
+        next: BOARD_IN_TEXT,
       },
     });
     return;
