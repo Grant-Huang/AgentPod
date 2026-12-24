@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import express from 'express';
-import { desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { describeBlockChart, desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import { reviewDesktopScope } from '../server/desktopDataCheck.ts';
 import { formatPlanForPrompt, listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
@@ -170,6 +170,13 @@ describe('宿主绘制的图表', () => {
     assert.match(bad.problems.join(), /state、start、end.*图表类型必须是/);
     assert.match(run(chart({ kind: 'pareto', label: 'c' }), [{ c: 'x' }], { next_cursor: 'k' }).chart!.notes.join(), /未读取的记录.*1 行/);
   });
+  it('规格规整保留图表声明；生成提示与确认说明写明字段和异常状态', () => {
+    const { blocks } = normalizeBlocks([{ ...tl, chart: { ...tl.chart, unit: '分钟', extra: 'x' } }]);
+    assert.deepEqual(blocks[0].chart, { kind: 'timeline', label: 'eq', state: 'st', start: 's', end: 'e', alert: ['down'], unit: '分钟' });
+    assert.equal(describeBlockChart(blocks[0].chart!), '状态时间轴（eq、st、s、e）；异常状态 down');
+    const prompt = formatPlanForPrompt({ understanding: '', layout: [], metrics: [], bindings: [], assumptions: [] } as never, blocks);
+    assert.match(prompt, /宿主绘制状态时间轴.*异常状态 down/);
+  });
   it('图与明细并存：任何一部分不合格都不通过；签名不含数值', () => {
     const both = { ...tl, columns: [{ key: 'eq' }] };
     const a = run(both, [{ eq: 'A', st: 'x', s: 0, e: 1 }]);
@@ -249,6 +256,14 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     const r = await fetch(baseUrl + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: r.status, body: (await r.json()) as any };
   };
+  it('命名查询的路径漏写 data. 时由服务端补全；字段本身不存在仍被拦下', async () => {
+    const worlds = await listDesktopWorldOptions(reg);
+    const spec = (path: string) => normalizeSpec(rawSpec([{ id: 'wip', label: '工单', worldId: 'mes', operationId: OP, type: 'list', path, columns: ['order_no'] }]), worlds);
+    assert.equal(spec('items').blocks[0].path, 'data.items');
+    assert.equal(spec('data.items').blocks[0].path, 'data.items');
+    assert.equal((await reviewDesktopScope(spec('ghost'), worlds, reg)).state, 'blocked');
+  });
+
   /** 用户“确认范围”：服务端试读后给出范围凭证；读错路径时没有凭证（返回 blockers） */
   async function confirm(blocks: unknown[]) {
     const worlds = await listDesktopWorldOptions(reg);
