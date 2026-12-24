@@ -1116,6 +1116,12 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     try { audit = extractJsonObject(review.text ?? ''); } catch { /* 缺失结论时不签发范围凭证 */ }
     const decision = classifyAudit(audit, targets);
     if (review.finishReason === 'length' || !decision) {
+      // 只记形态不记原文：否则现场只看得到“字段复核未完成”，分不清是截断、非 JSON 还是判定项数不符
+      logDesktopDesignFailure('design-turn', params.endpoint, new Error(
+        `字段复核结果不合协议（应有 ${targets.length} 项判定，实得 ${Array.isArray(audit.verdicts) ? audit.verdicts.length : '无'}）`), {
+        usage: review.usage, modelCalls: 1, finishReason: review.finishReason,
+        textLength: (review.text ?? '').length, topKeys: Object.keys(audit).slice(0, 8),
+      });
       // An incomplete review cannot clear a previously unresolved gap merely
       // because the planner repeated it as a note.
       for (const note of spec.scopeNotes ?? []) {
