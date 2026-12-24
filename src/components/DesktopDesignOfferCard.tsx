@@ -7,6 +7,7 @@ import {
   type OfferView,
   type SpecOptionSelections,
 } from '../shared/desktopConversation';
+import { describeBlockChart } from '../shared/desktopBlocks';
 import { shrinkOptionsFor } from '../shared/desktopCorrection';
 import type { DesktopDesignSpec, DesktopSpecQuestion, SpecReadiness } from '../shared/desktopSpec';
 
@@ -150,9 +151,11 @@ export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, on
       })}
       {readiness.blocks?.length ? (
         <ul className="list-disc pl-5">
-          {readiness.blocks.map((block) => (
-            <li key={block.id}>{block.id} · {block.label} · {block.ok ? '区块可用' : (block.reason || '区块未通过')}</li>
-          ))}
+          {readiness.blocks.map((block) => {
+            // 图表用哪些字段、哪些状态算异常，须在确认前让用户看到
+            const chart = spec.blocks.find((b) => b.id === block.id)?.chart;
+            return <li key={block.id}>{block.id} · {block.label}{chart ? ' · ' + describeBlockChart(chart) : ''} · {block.ok ? '区块可用' : (block.reason || '区块未通过')}</li>;
+          })}
         </ul>
       ) : null}
     </div>

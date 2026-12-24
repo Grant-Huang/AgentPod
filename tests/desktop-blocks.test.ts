@@ -8,9 +8,9 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import express from 'express';
-import { desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { describeBlockChart, desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import { reviewDesktopScope } from '../server/desktopDataCheck.ts';
-import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
+import { formatPlanForPrompt, listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import { checkPreviewEvidence, issuePreviewEvidence, PREVIEW_EVIDENCE_TTL_MS, PreviewEvidenceError } from '../server/desktopEvidence.ts';
 import { DesktopStore } from '../server/desktops.ts';
@@ -169,6 +169,13 @@ describe('宿主绘制的图表', () => {
     assert.equal(bad.blocks.length, 0);
     assert.match(bad.problems.join(), /state、start、end.*图表类型必须是/);
     assert.match(run(chart({ kind: 'pareto', label: 'c' }), [{ c: 'x' }], { next_cursor: 'k' }).chart!.notes.join(), /未读取的记录.*1 行/);
+  });
+  it('规格规整保留图表声明；生成提示与确认说明写明字段和异常状态', () => {
+    const { blocks } = normalizeBlocks([{ ...tl, chart: { ...tl.chart, unit: '分钟', extra: 'x' } }]);
+    assert.deepEqual(blocks[0].chart, { kind: 'timeline', label: 'eq', state: 'st', start: 's', end: 'e', alert: ['down'], unit: '分钟' });
+    assert.equal(describeBlockChart(blocks[0].chart!), '状态时间轴（eq、st、s、e）；异常状态 down');
+    const prompt = formatPlanForPrompt({ understanding: '', layout: [], metrics: [], bindings: [], assumptions: [] } as never, blocks);
+    assert.match(prompt, /宿主绘制状态时间轴.*异常状态 down/);
   });
   it('图与明细并存：任何一部分不合格都不通过；签名不含数值', () => {
     const both = { ...tl, columns: [{ key: 'eq' }] };

@@ -31,7 +31,7 @@ import {
   type SpecReadiness,
 } from '../src/shared/desktopSpec.ts';
 import type { ChatTraceItem, ModelEndpointConfig, ModelTokenRecord, TokenUsage } from '../src/shared/types.ts';
-import { missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { describeBlockChart, missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import {
   buildDesignFeedback,
   formatDesignFeedback,
@@ -537,7 +537,7 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
     '首次读取使用确认的参数：' + JSON.stringify(plan.bindings),
     blocks?.length
       ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，位置和样式由你决定；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。其余内容（布局、筛选、联动、说明）由你自由设计。\n' +
-        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}）`).join('\n')
+        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}${b.chart ? '，宿主绘制' + describeBlockChart(b.chart) + '，请给整行宽度，页面不要重复画同一张图' : ''}）`).join('\n')
       : '',
     list('假设', plan.assumptions),
   ]
@@ -686,6 +686,13 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
 - 需求里确实存在分歧（例如"按产线看"还是"按班次看"）时，用 options 给 2–3 个文字方案，每个方案在 detail 里写优缺点，以及所需数据在卡片里是否具备。没有真实分歧就不要凑方案。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。operationId 必须逐字照抄卡片里的完整 ID（包括域前缀，如 mes.analysis.read_work_order_flow），不得省略前缀或自行缩写。需求里卡片没有对应数据或操作的部分，写进 dataGaps，不要假装有。
 - **必需业务区块 blocks**：每个要给用户看的业务数据区块（明细表、KPI）都要声明 id（字母开头的英文标识）、label、来源 worldId+operationId、type（list/number/string/boolean）和回包字段路径 path。命名查询的路径以 data. 开头（如 data.items），Observe 以 objects 开头；字段路径只以卡片 fields[].name 为准，不猜别名。list 要给 columns（相对每行的字段子路径）；需要汇总指标时用 derived：{ agg: count|sum|avg|min|max|ratio, field, denominator（ratio 用）, unit, window, grain }，宿主会按它做受控计算并保留依据，不要在页面里自己算数。同一 list 可以同时写 columns 和 derived，统计值与明细表都会显示；用户只要明细时不要加 derived。区块为空时默认不允许固化；只有用户明确同意「这个区块可以为空」时才写 allowEmpty:{confirmed:true, reason}。
+- **先想清楚谁在用、要做什么决定，再选展示方式**：区块按“先看异常 → 再看原因或趋势 → 最后是明细”排列，不要默认全用表格。list 区块可声明 chart，由宿主绘制并核验，字段都是相对每行的子路径：
+  - 状态随时间变化：{ kind:"timeline", label:对象, state:状态, start:开始, end:结束, alert:[...], unit }
+  - 各对象当前状态：{ kind:"andon", label:对象, state:状态, order:时间字段（同一对象有多条记录时必填）, alert:[...] }。接口分页返回、读不全时不要用
+  - 找主要原因或排序比较：{ kind:"pareto", label:类别, value:求和字段（省略则按行数）, unit }
+  - 数值随时间变化：{ kind:"trend", label:时间字段, series:[{ key, label }], unit }。横轴必须是时间，不能是工单号或设备号
+  - alert 写视为异常的状态原值，只用卡片字段说明里列出的值或用户说过的值；拿不准就作为一个 decisive=false 的问题问用户，不要猜。unit 只在卡片写明单位时填。
+  - 需要逐条核对时，在同一区块加 columns，图下面会显示明细；用户明确只要表格时不加 chart。
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
 - 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
