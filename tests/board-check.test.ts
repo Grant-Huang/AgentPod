@@ -148,3 +148,15 @@ it('认出服务商拒绝的是哪个工具', () => {
   assert.equal(rejectedToolName('{"code":"tool_use_failed","message":"parameters for tool run_sql did not match schema"}', tools), 'run_sql');
   assert.equal(rejectedToolName('{"code":"rate_limit_exceeded"}', tools), undefined);
 });
+
+it('GLM 的两种真实写法能还原：childrenJson 直接写成数组、图示多包一层且漏写 kind', () => {
+  const figure = { title: '退货处理五步', checks: { checks: [{ title: '核对资格', detail: '', fail: '转人工审核' }, { title: '退款结算', detail: '' }], result: '归档' } };
+  const board = [
+    { kind: 'chart', chartType: 'bar', xKey: 'region' },
+    { kind: 'composite', title: '退货处理流程', childrenJson: [{ figure }, 'kind": "figure'] },
+  ];
+  assert.deepEqual(findBrokenComponents(board, ['region', 'qty']), []);
+  const out = normalizeA2UIComponents(board, [{ region: '华北', qty: 14 }], ['region', 'qty']) as any[];
+  assert.deepEqual(out.map((c) => c.kind), ['chart', 'figure']);
+  assert.equal(out[1].figure.type, 'checks');
+});
