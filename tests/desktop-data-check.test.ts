@@ -158,6 +158,17 @@ it('#254 必要口径缺失不得用可选疑点覆盖，混合结果只回传�
   }
 });
 
+it('复核备注写成 {代码: 说明} 时按代码处理，不作废整份结论；说明文字不采信', async () => {
+  const verdicts = ['ok', 'ok', 'ok'];
+  const turn = await scopedReview({ verdicts, notes: [{ extra_metric: '任意说明' }] });
+  assert.equal(turn.readiness.state, 'ready');
+  assert.deepEqual(turn.spec.scopeNotes, ['仅展示已核验指标，不推算范围外指标。']);
+  // 未知代码、阻断码或多键对象仍拒签
+  for (const note of [{ denominator: 'x' }, { extra_metric: 'x', coverage: 'y' }, {}, ['extra_metric']]) {
+    assert.equal((await scopedReview({ verdicts, notes: [note] })).readiness.state, 'blocked');
+  }
+});
+
 it('#254 缺项、范围外条目、未知类别及混合协议均拒签', async () => {
   const verdicts = ['ok', 'ok', 'ok'];
   for (const audit of [

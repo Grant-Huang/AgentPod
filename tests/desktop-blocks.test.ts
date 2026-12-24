@@ -80,6 +80,17 @@ describe('区块核验内核', () => {
     assert.equal(desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'count' } }), root(data)).value, 3);
   });
 
+  it('同一区块既有统计又有展示列：两者都给出，缺列照样判为不合格', () => {
+    const data = { items: [{ no: 'WO-1', status: 'released' }, { no: 'WO-2', status: 'blocked' }] };
+    const both = desktopBlockEngine.evaluateBlock(list('data.items', ['no', 'status'], { derived: { agg: 'count' } }), root(data));
+    assert.equal(both.value, 2);
+    assert.deepEqual(both.shown, data.items);
+    assert.deepEqual(both.visible, ['2', 'WO-1', 'released'], '宿主核验同时比对统计值和明细');
+    assert.equal(both.signature, 'ok|derived|count|ok|list|no,status');
+    const bad = desktopBlockEngine.evaluateBlock(list('data.items', ['ghost'], { derived: { agg: 'count' } }), root(data));
+    assert.equal(bad.ok, false, '声明的列不存在时不能因为行数算得出就放行');
+  });
+
   it('结构签名不含数值：数据变化但结构不变，签名不变', () => {
     const a = desktopBlockEngine.evaluateBlock(list('data.items', ['a']), root({ items: [{ a: 1 }] }));
     const b = desktopBlockEngine.evaluateBlock(list('data.items', ['a']), root({ items: [{ a: 99 }, { a: 100 }] }));

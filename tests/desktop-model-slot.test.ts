@@ -42,6 +42,25 @@ describe('桌面设计模型位', () => {
     assert.equal(used.thinking, 'high');
   });
 
+  it('按设置里的上下文窗口计算预算；没填时用保守默认值，并提示去哪里填', async () => {
+    let calls = 0;
+    const turn = (contextWindow?: number) => runDesignTurn({
+      // 约 3 万字节的一句话：放不进默认的 32768 窗口，放得进 131072
+      messages: [{ role: 'user', text: '看板'.repeat(5000) }],
+      endpoint: { provider: 'zhipu', modelId: 'glm-5.4', contextWindow },
+      reg: new WorldRegistry(),
+      invokeModel: async () => { calls++; return { text: JSON.stringify({ reply: '好', spec: { goal: '看板' } }), toolCalls: [] }; },
+    });
+    const unknown = await turn();
+    assert.equal(calls, 0, '放不下时不发模型请求');
+    assert.match(unknown.reply, /32,768.*填写实际的上下文窗口/);
+    const small = await turn(16384);
+    assert.equal(calls, 0);
+    assert.doesNotMatch(small.reply, /填写实际的上下文窗口/, '已填写窗口时只建议缩小范围');
+    await turn(131072);
+    assert.ok(calls > 0, '填写更大的窗口后正常调用');
+  });
+
   it('已配置的 max 保留', async () => {
     assert.equal((await usedEndpoint({ ...base, desktop: { ...desktop, thinking: 'max' } })).thinking, 'max');
   });
