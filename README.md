@@ -262,7 +262,6 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SESSION_SECRET` | 可选，会话签名密钥（至少 32 字符）；不设则自动生成并保存 | 环境变量 |
 | `AGENTPOD_TRUST_PROXY` / `AGENTPOD_COOKIE_SECURE` | 位于反向代理或隧道之后时设置：受信任的代理范围 / 设为 `1` 强制 Cookie 加 `Secure`。两者都要求先配登录 | 环境变量 |
 | `AGENTPOD_TIMEZONE` | 注入提示词的当前日期所用时区（IANA 名称，默认服务器本地时区） | 环境变量 |
-| `AGENTPOD_DIRECT_FIRST` | 设为 `0` 回退到原单体 harness（默认启用 Direct-first） | 环境变量 |
 | `AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` | Native 任务 Token / 超时预算（默认总超时 180 秒；分章长文按章数自动放宽，显式设置后以设置值为准） | 环境变量 |
 | `AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS` | 路由命中“生成文档 / 页面产物”的 Native 任务的总超时（默认 8 分钟）；其他任务仍用上一行的预算 | 环境变量 |
 | `AGENTPOD_MODEL_STREAM` | 兼容 OpenAI 协议的服务商是否用流式请求，设为 `0` 关闭（回到一次性请求）；默认开启 | 环境变量 |

@@ -88,7 +88,7 @@ flowchart LR
 
 ### 2.2 单轮请求流转路径
 
-> **入口变化**：自 Direct-first 引入后，所有消息先经过 Direct 入口（见第 8 章）：简单问答在此单次模型调用后结束；需要工具的请求作为后台 **Native Task** 进入下述流程（`AGENTPOD_DIRECT_FIRST=0` 可回退为直接进入）；复杂自主任务进入 **Pi Task**。以下步骤描述的是 Native 层内部的流转。
+> **入口变化**：自 Direct-first 引入后，所有消息先经过 Direct 入口（见第 8 章）：简单问答在此单次模型调用后结束；需要工具的请求作为后台 **Native Task** 进入下述流程；复杂自主任务进入 **Pi Task**。以下步骤描述的是 Native 层内部的流转。
 
 1. **快捷旁路（Fast-Path Zero-Cost Router）**：`shouldBypassSmallModelRouter` 优先用零成本正则与活跃资源状态拦截高确定性请求：
    - 自定义 Skill 触发词直达

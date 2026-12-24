@@ -112,7 +112,7 @@ test('固定五场景两轮 HTTP 回放，按报表汇总追到终态并核对�
     cwd: dir,
     env: {
       ...process.env, NODE_ENV: 'production', PORT: String(port), AGENTPOD_HOST: '127.0.0.1',
-      AGENTPOD_USER: '', AGENTPOD_PASSWORD_HASH: '', AGENTPOD_DIRECT_FIRST: '1', AGENTPOD_PI_ENABLED: '0',
+      AGENTPOD_USER: '', AGENTPOD_PASSWORD_HASH: '', AGENTPOD_PI_ENABLED: '0',
       AGENTPOD_TASKS_FILE: path.join(dir, 'tasks.json'), AGENTPOD_ROUTE_LOG_FILE: routeFile,
       AGENTPOD_WORLDS_FILE: worlds, AGENTPOD_MODEL_FIRST_BYTE_MS: '2000', AGENTPOD_MODEL_IDLE_MS: '150',
       LOCAL_LLM_LIGHTWEIGHT_BASE_URL: modelBase, LOCAL_LLM_ESCALATION_BASE_URL: modelBase,

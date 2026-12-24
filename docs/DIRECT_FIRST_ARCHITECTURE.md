@@ -230,7 +230,7 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 | `GET /api/routing/report` · `/api/routing/export` | 按条件筛选的报表 / 脱敏导出 |
 | `POST /api/routing/feedback` | 按追踪编号标记 A/B 采纳结果 |
 
-环境变量：`AGENTPOD_DIRECT_FIRST=0` 回退到原单体 harness；`AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` / `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` 调整预算。
+环境变量：`AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` / `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` 调整预算。
 
 **总超时与“无响应”超时是两层**：
 
