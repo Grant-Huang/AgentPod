@@ -188,7 +188,7 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
   const [solidifyError, setSolidifyError] = useState<string | null>(null);
 
   // 构造给 DesktopCanvas 和 DesktopSolidifyModal 使用的版本与虚拟桌面对象
-  const bundle = useMemo<{ desktop: OperationsDesktop; version: DesktopVersion; tabState: DesktopTabState }>(() => {
+  const bundle = useMemo<{ desktop: OperationsDesktop; canvasDesktop: OperationsDesktop; version: DesktopVersion; tabState: DesktopTabState }>(() => {
     const previewVersionNumber =
       round.versionNumber ??
       (targetDesktop ? Math.max(0, ...targetDesktop.versions.map((v) => v.versionNumber)) + 1 : 1);
@@ -216,8 +216,15 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
           createdAt: round.createdAt,
           updatedAt: round.createdAt,
         };
-    return { desktop, version, tabState: { desktopId: desktop.id, kind: 'desktop' } };
+    // 预览画布的 ID 只跟轮次走：固化后目标桌面从无到有，若跟着变，预览页会整页重载并重读相同数据，
+    // 被相同调用间隔拒绝，刚固化就显示“读取失败”
+    const canvasDesktop = { ...desktop, id: `design_preview_${round.id}` };
+    return { desktop, canvasDesktop, version, tabState: { desktopId: canvasDesktop.id, kind: 'desktop' } };
   }, [candidate, targetDesktop, round.id, round.prompt, round.createdAt, round.versionNumber, vLabel]);
+
+  // 画布 ID 不再是目标桌面的 ID，跳转匹配须在这里排除目标桌面自己
+  const targetId = targetDesktop?.id;
+  const otherDesktops = useMemo(() => allDesktops.filter((d) => d.id !== targetId), [allDesktops, targetId]);
 
   const unverified = candidate.manifest.operations.filter(op =>
     op.access === 'read' && op.mode !== 'subscribe' && !liveStatus.previewReads?.includes(op.id));
@@ -426,11 +433,11 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
           {/* 画布占满面板剩余高度（不再是固定 480px）；全屏时就是整个视口 */}
           <div className="flex-1 min-h-[320px] bg-slate-50">
             <DesktopCanvas
-              desktop={bundle.desktop}
+              desktop={bundle.canvasDesktop}
               tabState={bundle.tabState}
               version={bundle.version}
               previewManifest={candidate.manifest}
-              allDesktops={allDesktops}
+              allDesktops={otherDesktops}
               refreshSeq={refreshSeq}
               onStatusUpdate={(st) => setLiveStatus((prev) => ({ ...prev, ...st }))}
               onRuntimeError={(msg) => setRuntimeErrors((prev) => [...prev.slice(-19), msg])}
