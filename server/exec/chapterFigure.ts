@@ -98,7 +98,9 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
     const label = '第 ' + (i + 1) + ' 张图：';
     try {
       const spec = parseChapterFigure(diagramOf(item), chapter);
-      const wanted = typeof item.after === 'string' && item.after.trim() ? Number(item.after) : item.after;
+      // 段落在提示里写作 [10]，模型常照抄成 "[10]"
+      const digits = typeof item.after === 'string' ? /^\s*\[?\s*(\d+)\s*\]?\s*$/.exec(item.after)?.[1] : undefined;
+      const wanted = digits === undefined ? item.after : Number(digits);
       const valid = Number.isInteger(wanted) && wanted >= 0 && wanted <= paragraphs.length;
       if (!valid) errors.push(label + 'after 应为 0–' + paragraphs.length + ' 的段落编号');
       const after = settleAfter(valid ? wanted : paragraphs.length, paragraphs);

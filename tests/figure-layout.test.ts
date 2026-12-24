@@ -123,6 +123,9 @@ describe('多图型排版', () => {
     assert.deepEqual(parse([{ after: 1, diagram: bare }, { after: 3, ...diagram }]), [1, 3]);
     assert.deepEqual(parse([{ after: 1, diagram: { [type]: bare } }]), [1]);
     assert.throws(() => parse([{ after: 9, diagram }]), /第 1 张图：after 应为 0–4/);
+    // 段号照抄了提示里的方括号
+    assert.deepEqual(parse([{ after: '[2]', diagram }]), parse([{ after: 2, diagram }]));
+    assert.throws(() => parse([{ after: '第2段', diagram }]), /after 应为/);
     assert.throws(() => parse([{ diagram }]), /after 应为/);
     assert.throws(() => parse([{ after: 3, diagram }, { after: 2, diagram }]), /挨在一起/);
     assert.throws(() => parse([1, 2, 3].map(() => ({ after: 1, diagram }))), /最多 2 张/);
