@@ -632,6 +632,22 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
     assert.equal(designed.modelCalls, 2);
   });
 
+  it('页面截断重试：已知窗口放得下才放宽到 32768，放不下或窗口未知沿用 16384', async () => {
+    for (const [contextWindow, retryBudget] of [[128_000, 32768], [36_000, 16384], [undefined, 16384]] as const) {
+      const budgets: unknown[] = [];
+      await designDesktopWithLLM({
+        prompt: '做工单看板', endpoint: { ...ENDPOINT, contextWindow }, reg: makeRegistry(), spec: spec(),
+        invokeModel: async (req) => {
+          budgets.push(req.maxOutputTokens);
+          return budgets.length === 1
+            ? { text: '{"html":', finishReason: 'length', toolCalls: [] }
+            : { text: pageJson(), finishReason: 'stop', toolCalls: [] };
+        },
+      });
+      assert.deepEqual(budgets, [16384, retryBudget]);
+    }
+  });
+
   it('就绪的规格：只调用一次模型（不再自动出思路），规格就是设计思路，先于页面推给界面', async () => {
     const reg = makeRegistry();
     const calls: string[] = [];

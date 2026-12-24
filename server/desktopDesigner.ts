@@ -408,7 +408,8 @@ const DESKTOP_MODEL_POLICY = {
   // AP-293-W1：设计轮按模型上下文预算组装请求。contextWindow 是兜底值，取自本地升级档实测（-c 32768）：
   // 设置里填了窗口、或服务自报了窗口时以那个为准（见 resolveContextWindow），未知容量不得假设更大。输入上限 = 窗口 − 输出预算 − 余量。
   designTurn: { tier: 'escalation', maxOutputTokens: 8192, truncationRetryMaxOutputTokens: 16384, contextWindow: 32768, margin: 512 },
-  preview: { tier: 'escalation', maxOutputTokens: 16384 },
+  // 高推理的思考内容也占输出额度，整页代码常因此截断。重试放宽额度，但只在已知窗口放得下时才放宽。
+  preview: { tier: 'escalation', maxOutputTokens: 16384, truncationRetryMaxOutputTokens: 32768, margin: 512 },
 } as const;
 
 function designEndpoint(endpoint: ModelEndpointConfig): ModelEndpointConfig {
@@ -1457,7 +1458,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   const endpoint = designEndpoint(params.endpoint);
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   let modelCalls = 0;
-  const generate = async (ep: ModelEndpointConfig, input: string) => {
+  const generate = async (ep: ModelEndpointConfig, input: string, maxOutputTokens: number = policy.maxOutputTokens) => {
     const response = await callModel({
       endpoint: ep,
       tier: policy.tier,
@@ -1465,7 +1466,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
       messages: [{ role: 'user', text: input }],
       allowTools: false,
       jsonMode: true,
-      maxOutputTokens: policy.maxOutputTokens,
+      maxOutputTokens,
       signal: params.signal,
     });
     modelCalls++;
@@ -1479,8 +1480,12 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     resp = await generate(endpoint, userPrompt);
     if (resp.finishReason === 'length') {
       params.signal?.throwIfAborted();
-      resp = await generate(endpoint,
-        `${userPrompt}\n\n上次输出到达上限。请使用紧凑 HTML/CSS/JS，保留必要的交互、来源和全部确认的读取，确保在预算内关闭所有标签并输出完整 JSON。`);
+      const retryPrompt = `${userPrompt}\n\n上次输出到达上限。请使用紧凑 HTML/CSS/JS，保留必要的交互、来源和全部确认的读取，确保在预算内关闭所有标签并输出完整 JSON。`;
+      // 窗口未知（没填也读不到）时不假设更大，沿用原额度
+      const window = await resolveContextWindow(params.endpoint, policy.tier);
+      const widened = policy.truncationRetryMaxOutputTokens;
+      const fits = window !== undefined && estimateDesignRequestTokens([systemInstruction, retryPrompt]) + widened + policy.margin <= window;
+      resp = await generate(endpoint, retryPrompt, fits ? widened : policy.maxOutputTokens);
       if (resp.finishReason === 'length') throw new Error('桌面页面两次生成均达到输出上限，请缩小页面范围或更换生成模型。');
     }
   } catch (err) {
