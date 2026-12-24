@@ -11,7 +11,7 @@ import { createManualDocumentContext, getDocumentContexts } from '../server/docP
 import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
 import { markdownChapter, passages, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
-import { unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
+import { unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
 import { applyCuts, applySeams, numberHints, seams, termHints } from '../server/exec/polish.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
@@ -27,13 +27,16 @@ const doc = (title: string, text: string) => getDocumentContexts([createManualDo
 const long = doc('讨论记录', lines.join('\n'));
 const short = doc('短材料', lines.slice(0, 50).join('\n'));
 
-it('按附件长度和交付意图匹配', () => {
+it('有附件并要求成稿就匹配，不论附件长短', () => {
   const match = matchSourceWriting({ prompt, docs: [long], tables: 0 });
   assert.equal(match?.dag.id, SOURCE_WRITING_DAG_ID);
   assert.equal(match?.plan.audit, long.fullText.length);
   // 预算要把通读和两道审核算进去
   assert.ok(chapterBudget(match!.plan).maxTokens > chapterBudget(writingPlan(prompt, [long], 0)!).maxTokens);
-  assert.equal(matchSourceWriting({ prompt, docs: [short], tables: 0 }), undefined, '附件太短');
+  const small = matchSourceWriting({ prompt, docs: [short], tables: 0 });
+  assert.equal(small?.dag.id, SOURCE_WRITING_DAG_ID, '短附件也审核');
+  assert.equal(small?.plan.blocks, 1, '短附件也要提取要点');
+  assert.equal(matchSourceWriting({ prompt: '根据附件写一份报告，html格式', docs: [short], tables: 0 }), undefined, '没要求长文或深度的短报告走原流程');
   assert.equal(matchSourceWriting({ prompt: '这份附件讲了什么', docs: [long], tables: 0 }), undefined, '没有交付意图');
   assert.equal(matchSourceWriting({ prompt: prompt + '，不要分章', docs: [long], tables: 0 }), undefined);
   assert.equal(matchSourceWriting({ prompt, docs: [long], tables: 0, disabled: true }), undefined);
@@ -421,7 +424,7 @@ it('请求顺序对照：内容相同只换位置，两侧带不同运行标记'
   const head = writes(shared)[0].text.split('\n只写第')[0].trimEnd();
   assert.ok(rework.text.startsWith(head));
   const review = shared.find((c) => c.text.includes('对照原文检查这一章'))!.text;
-  assert.ok(review.indexOf('原文段落') < review.indexOf('章节正文') && review.indexOf('章节正文') < review.indexOf('返回单个 JSON'));
+  assert.ok(review.indexOf('原文段落') < review.indexOf('待审章节') && review.indexOf('待审章节') < review.indexOf('返回单个 JSON'));
 });
 
 const goodPlan = '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题","claim":"同源评审不可信","doc":1,"line":1,"cards":["[1]"]},{"heading":"办法","focus":"给出办法","claim":"要靠独立证据","because":"同源评审不可信","doc":1,"line":500,"cards":["2"]}]}';
@@ -692,4 +695,32 @@ it('整条流程里先缝合再精简，结果写进成稿和交付说明', asyn
   const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
   assert.match(delta, /缝合了 1 处章间过渡/);
   assert.match(delta, /删去 1 句重复或空话/);
+});
+
+it('找出资料里没有的数字，换算、序号、型号和提问里的数字不算', () => {
+  const source = doc('数字', '2024 年营收 1,234.56 million，占比 0.305；产量 125000 件，单价 80 元。');
+  const flagged = (text: string) => unsourcedNumbers(text, [source], '约 3000 字').length;
+  for (const fine of ['2024 年', '营收 1234.6', '营收 12.3 亿', '占比 30.5%', '产量 12.5 万件', '分 3 步', '12. 小标题', 'Li10GeP2S12 与 LTO-20', '3000 字', '见[资料12]', '10⁻³'])
+    assert.equal(flagged(fine), 0, fine);
+  for (const bad of ['成本 150 USD/kWh', '投资 1–2 亿元', '良率 85%', '2028 年量产', '区间 30-45%']) assert.ok(flagged(bad) > 0, bad);
+  assert.equal(unsourcedNumbers('2028 年', []).length, 0, '没有资料时不核对');
+});
+
+it('短附件：要点提取、两道审核都执行，审核看到资料全文和找不到出处的数字，交付时写明', async (t) => {
+  const { endpoint, calls } = await fakeModel(t, '', [], undefined, undefined, { body: '良率为 87%。', seams: '{"seams":[]}', cuts: '{"cuts":[]}' });
+  const match = matchSourceWriting({ prompt, docs: [short], tables: 0 })!;
+  const settings = { ...DEFAULT_GATEWAY_SETTINGS, lightweight: endpoint('light'), escalation: endpoint('strong') };
+  let said = '';
+  await writeChapters({ plan: match.plan, prompt, docs: [short], settings, context: '', stages: stagesFromDag(match.dag, settings, endpoint('light')),
+    emit: (e) => { if (e.type === 'text_delta') said += e.delta; }, record: () => {}, remaining: () => 1e6 });
+  const asked = (part: string) => calls.filter((c) => c.text.includes(part));
+  assert.equal(asked('通读下面这一段原文').length, 1);
+  assert.equal(asked('通读以上全文').length, 0, '只有一段时不重复通读');
+  assert.match(asked('对照原文检查大纲')[0].text, /资料全文/);
+  assert.match(asked('对照原文检查这一章')[0].text, /是资料全文：/);
+  // 审核模型对第 2 章没提意见，代码查到的数字照样要求修改
+  assert.match(asked('审核发现以下问题')[1].text, /只写第 2 章[\s\S]*这些数字在资料里找不到[\s\S]*87%|这些数字在资料里找不到[\s\S]*87%[\s\S]*只写第 2 章/);
+  assert.match(said, /部分数字在附件里找不到出处[\s\S]*仍有 1 处数字没有出处/);
+  assert.doesNotMatch(said, /复审通过/, '数字还在就不说通过');
+  assert.match(said, /处数字在资料里没有找到[\s\S]*87%/);
 });

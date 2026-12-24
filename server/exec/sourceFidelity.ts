@@ -122,6 +122,37 @@ export function unquoteUnverified(output: string, docs: UploadedDocumentContext[
   return { text, removed };
 }
 
+const SUPERSCRIPT = '⁰¹²³⁴⁵⁶⁷⁸⁹';
+/** 文字里的阿拉伯数字；unit 是紧跟的“万、亿、%”。上标、化学式和型号里的数字不算 */
+const NUMBER = new RegExp('(?<![\\w.₀-₉' + SUPERSCRIPT + ']|[A-Za-z]-)(\\d{1,3}(?:,\\d{3})+(?:\\.\\d+)?|\\d+(?:\\.\\d+)?)(?![\\d₀-₉⁻⁺' + SUPERSCRIPT + '])\\s*([万亿%％])?', 'g');
+/** 资料里的数除以这些数后（四舍五入）与成稿相同，就算对得上；带“万、亿”时兼顾英文的 million、billion */
+const SCALES: Record<string, number[]> = { '': [1], '%': [1, 0.01], 万: [1, 1e4, 0.01], 亿: [1, 1e8, 100, 0.1] };
+
+/**
+ * 成稿里有、资料全文和提问里都找不到的数字，连同前后文字返回。
+ * 只能说明“资料里没有这个数”，可能是模型推算的，也可能是编的，所以交给写作模型改或在交付时提示，代码不自动删改。
+ * 不带单位的个位数多是序号或计数，不核对。
+ */
+export function unsourcedNumbers(output: string, docs: UploadedDocumentContext[], prompt = ''): string[] {
+  if (!docs.length) return [];
+  const known = [...docs.map((d) => d.fullText), ...docs.map((d) => d.fileName), prompt].flatMap((t) =>
+    (t.match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g) ?? []).map((x) => Number(x.replace(/,/g, ''))));
+  const exact = new Set(known);
+  const found = new Map<string, string>();
+  const text = output.replace(/\[资料[^\]]*\]/g, '').replace(/^\s*(?:#+\s*)?\d+[.、)]\s*/gm, '');
+  for (const m of text.matchAll(NUMBER)) {
+    const raw = m[1].replace(/,/g, '');
+    const n = Number(raw);
+    if ((n < 10 && !m[2] && !raw.includes('.')) || exact.has(n) || found.has(m[0].trim())) continue;
+    const digits = raw.split('.')[1]?.length ?? 0;
+    if (known.some((k) => SCALES[(m[2] ?? '').replace('％', '%')].some((s) => (k / s).toFixed(digits) === n.toFixed(digits)))) continue;
+    // 从所在分句的开头截起，太长时取最近的 24 字
+    const before = text.slice(Math.max(0, m.index - 24), m.index).split(/[，。；：、\n]/).at(-1)!;
+    found.set(m[0].trim(), (before + text.slice(m.index, m.index + m[0].length + 10).split(/[，。；\n]/)[0]).replace(/[\s*]+/g, ' ').trim());
+  }
+  return [...found.values()];
+}
+
 const DIGITS = '一二三四五六七八九';
 export function toNumber(s: string) {
   if (/^\d+$/.test(s)) return Number(s);
