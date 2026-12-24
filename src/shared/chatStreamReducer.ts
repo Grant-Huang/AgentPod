@@ -507,7 +507,6 @@ function reduceMessageCore(
       ...m,
       taskId: event.task.taskId,
       taskState: event.task.state,
-      taskTier: event.task.tier,
       executionPath: nextPath,
       liveStatus: event.task.state === 'awaiting_approval' ? '等待审批' : '后台任务执行中',
     };
@@ -542,7 +541,6 @@ function reduceMessageCore(
       content: nextContent,
       taskId: event.taskId,
       taskState: event.state,
-      taskTier: event.tier,
       taskDetail: event.detail,
       usage: event.usage ?? m.usage,
       durationMs: event.durationMs === undefined ? m.durationMs : taskDurationMs(m, event.durationMs),
