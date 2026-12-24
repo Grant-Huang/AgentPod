@@ -27,7 +27,7 @@ import {
   assertSpecReady,
   designDesktopWithLLM,
   normalizeSpec,
-  runDesignTurn,
+  closeJsonTail, runDesignTurn,
 } from '../server/desktopDesigner.ts';
 import { DesktopStore } from '../server/desktops.ts';
 import type { WorldBackend } from '../server/world/backend.ts';
@@ -475,7 +475,7 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
     assert.match(r.reply, /已按核验范围整理规格/);
   });
 
-  it('规划输出不是有效 JSON（非截断）：同预算重试一次后成功', async () => {
+  it('规划输出不是有效 JSON（非截断）：重试一次后成功；复核结论不合格式时重问一次', async () => {
     let calls = 0;
     const r = await runDesignTurn({
       messages: [{ role: 'user', text: '做工单看板' }],
@@ -488,15 +488,17 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
         return { text: JSON.stringify({ reply: '已整理', spec: spec() }), toolCalls: [], finishReason: 'stop', usage: { promptTokens: 5, completionTokens: 6, totalTokens: 11 } };
       },
     });
-    assert.equal(calls, 3, '2 次规划（重试成功）+ 1 次复核');
+    assert.equal(calls, 4, '2 次规划（重试成功）+ 2 次复核（桩返回的不是复核结论，重问一次后仍不放行）');
+    assert.equal(r.readiness.state, 'blocked');
     assert.equal(r.reply, '已整理');
     assert.equal(r.specRevision, 2);
     assert.equal(r.diagnostics.candidate, 'first');
   });
 
-  it('不是截断的失败（模型返回垃圾）：同预算重试一次但不放宽预算；两轮都失败时文案区分「不是有效规格 JSON」', async () => {
+  it('不是截断的失败（模型返回垃圾）：只重试一次，窗口放得下时放宽额度并说明错在格式；两轮都失败时文案区分「不是有效规格 JSON」', async () => {
     let calls = 0;
     const budgets: Array<number | undefined> = [];
+    const notes: boolean[] = [];
     const r = await runDesignTurn({
       messages: [{ role: 'user', text: 'x' }],
       specRevision: 2,
@@ -505,11 +507,13 @@ describe('runDesignTurn：规格阶段的一轮对话', () => {
       invokeModel: async (req) => {
         calls += 1;
         budgets.push(req.maxOutputTokens);
+        notes.push(/上一次输出不是有效的规格 JSON/.test(req.systemInstruction ?? ''));
         return { text: '这不是 JSON', finishReason: 'stop', toolCalls: [] };
       },
     });
-    assert.equal(calls, 2, '垃圾输出同预算重试一次');
-    assert.deepEqual(budgets, [8192, 8192], '没有被截断就不放宽预算');
+    assert.equal(calls, 2, '垃圾输出只重试一次');
+    assert.deepEqual(budgets, [8192, 16384]);
+    assert.deepEqual(notes, [false, true]);
     assert.match(r.reply, /不是有效的规格 JSON/);
     assert.doesNotMatch(r.reply, /截断/);
     assert.doesNotMatch(r.reply, /检查重推理模型配置/, '模型能返回 JSON 形态，不能误导成配置问题');
@@ -1303,5 +1307,25 @@ describe('#306 W2 设计决定', () => {
     assert.equal(calls, 0);
     assert.equal(result.specRevision, 4);
     assert.equal(result.readiness.state, 'blocked');
+  });
+});
+
+describe('closeJsonTail：只补漏写的结尾括号', () => {
+  it('停在完整值之后才补，字符串里的括号不算', () => {
+    assert.equal(closeJsonTail('{"a":["x{"]'), '{"a":["x{"]}');
+    assert.equal(closeJsonTail('{"a":[{"b":"\\""}'), '{"a":[{"b":"\\""}]}');
+  });
+  it('内容没写完或括号错位时不补', () => {
+    for (const text of ['{"a":"未写完', '{"a":1,', '{"a":', '{"a":[1}', '{"a":1}']) assert.equal(closeJsonTail(text), null, text);
+  });
+  it('正常结束的规格漏写结尾括号可用；被截断的不当作完整规格', async () => {
+    const text = JSON.stringify({ reply: '已整理', spec: spec() }).slice(0, -1);
+    for (const finishReason of ['stop', 'length']) {
+      let calls = 0;
+      const r = await runDesignTurn({ messages: [{ role: 'user', text: '做工单看板' }], specRevision: 1, endpoint: ENDPOINT, reg: makeRegistry(),
+        invokeModel: async () => { calls += 1; return { text, toolCalls: [], finishReason }; } });
+      assert.equal(r.specRevision, finishReason === 'stop' ? 2 : 1);
+      if (finishReason === 'length') assert.equal(calls, 2);
+    }
   });
 });

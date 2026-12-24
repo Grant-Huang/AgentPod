@@ -83,11 +83,26 @@ it('#258：规划疑点不污染独立字段复核，真实缺口、缺分母或
       assert.match(req.messages[0].text!, /data.qty/);
       return { text: JSON.stringify(audit), toolCalls: [], finishReason: audit.truncated ? 'length' : 'stop' };
     } });
-    assert.equal(calls, 2);
+    // 结论不合格式时重问一次；截断不重问
+    assert.equal(calls, audit.gaps[0] === null ? 3 : 2);
     assert.equal(result.readiness.state, 'blocked');
     assert.equal(result.readiness.scope, undefined);
     assert.ok(result.readiness.blockers.some(b => /缺分母|复核未完成/.test(b)));
   }
+});
+
+it('复核结论首次不合格式，重问后合格才放行；重问带格式提醒，核对内容不变', async () => {
+  const seen: Array<{ system: string; body: string }> = [];
+  const result = await runDesignTurn({ endpoint, messages, reg: exampleRegistry(), invokeModel: async req => {
+    seen.push({ system: req.systemInstruction ?? '', body: req.messages[0].text ?? '' });
+    if (seen.length === 1) return { text: JSON.stringify({ spec: proposal }), toolCalls: [] };
+    return { text: JSON.stringify(seen.length === 2 ? { verdicts: ['可以'] } : { verdicts: ['ok', 'ok', 'ok'], notes: [] }), toolCalls: [] };
+  } });
+  assert.equal(result.readiness.state, 'ready');
+  assert.equal(seen.length, 3);
+  assert.equal(seen[1].body, seen[2].body);
+  assert.match(seen[2].system, /不符合上述格式/);
+  assert.doesNotMatch(seen[1].system, /不符合上述格式/);
 });
 
 it('#258：即使规划称已移除，仍引用的失效绑定、错误字段或关键问题不能降级为提示', async () => {
