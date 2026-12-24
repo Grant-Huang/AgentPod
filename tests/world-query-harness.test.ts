@@ -129,7 +129,7 @@ describe('world_query 在主循环里的接线', () => {
     const { decodeDescribe } = await import('../server/world/wire.ts');
     const { reduceMessageWithStreamEvent } = await import('../src/shared/chatStreamReducer.ts');
     const [overviewId, intervalsId] = mode === 'external'
-      ? ['read_equipment_overview', 'read_equipment_state_intervals']
+      ? ['plant_b.device_summary', 'plant_b.device_states'] // 契约相同、编号完全不同的来源
       : ['mes.equipment.read_overview', 'mes.equipment.read_state_intervals'];
     const padding = mode === 'long' ? Array.from({ length: 90 }, (_, i) => 'extra.' + i) : [];
     const ep = await scriptedModel([]);
@@ -141,6 +141,7 @@ describe('world_query 在主循环里的接线', () => {
       source: { system: 'source', label: 'MES', version: '1', mapping_version: '1' },
       identifiers: [], operations: [...padding, overviewId, intervalsId].map(id => ({
         id, label: id, capability: 'equipment', kind: 'query',
+        ...(id === overviewId ? { produces: 'equipment_overview@1' } : id === intervalsId ? { produces: 'equipment_state_intervals@1' } : {}),
         status: mode === 'disabled' && id === intervalsId ? 'not_connected' : 'enabled',
         tool: id === overviewId ? 'read_equipment_overview' : id === intervalsId ? 'read_equipment_state_intervals' : id,
         parameters: [...(['bound','missing','conflict'].includes(mode) ? [{
@@ -210,7 +211,41 @@ describe('world_query 在主循环里的接线', () => {
     } finally { ep.close(); resetWorldRegistryForTests(); }
   });
 
-  it('桌面首问经真实入口只读调用 mes.equipment.list，保留缺失字段和轨迹', async () => {
+  for (const broken of [false, true]) it((broken ? '状态区间读不完整时退回设备清单，状态留空' : '同时有清单与总览时优先给出当前状态') + '（按契约匹配）', async () => {
+    const { desktopDeviceList } = await import('../server/desktopDeviceList.ts');
+    const { decodeDescribe } = await import('../server/world/wire.ts');
+    const events: StreamEvent[] = [];
+    const op = (id: string, produces: string) => ({ id, label: id, capability: 'equipment', kind: 'query',
+      status: 'enabled', tool: id, produces, parameters: [{ name: 'from_minute', type: 'integer' },
+        { name: 'limit', type: 'integer' }, { name: 'cursor', type: 'string' }] });
+    const caps = decodeDescribe({ ok: true, protocol_version: 1, capabilities: {
+      access_mode: 'read_only', object_types: [], event_kinds: [], snapshot_consistency: 'per_source', actions: [],
+      card_version: '1.2', card_revision: 'r1', domain: { id: 'lab', label: '测试' },
+      source: { system: 'source', label: 'MES', version: '1', mapping_version: '1' }, identifiers: [],
+      operations: [op('b.devices', 'equipment_list@1'), op('b.summary', 'equipment_overview@1'), op('b.states', 'equipment_state_intervals@1')],
+    } });
+    getWorldRegistry().register({ worldId: 'factory', domain: 'lab', label: '设备', backend: {
+      async capabilities() { return caps; },
+      async observe() { throw Error('unexpected'); },
+      async query({ operation, arguments: args }) {
+        if (operation === 'b.devices') return { operation, truncated: false, data: { equipment: [{ equipment_id: 'E1' }] } };
+        const items = operation === 'b.summary' ? [{ equipment_id: 'E1' }]
+          : [{ equipment_id: 'E1', start_minute: 5, end_minute: null, ongoing: true, state: 'running' }];
+        return { operation, truncated: broken && operation === 'b.states', data: { ok: true, run_id: 'r', committed_minute: 60,
+          event_cursor: 7, from_minute: args.from_minute ?? 0, to_minute: 61, items, next_cursor: null } };
+      },
+      async close() {},
+    } });
+    try {
+      await desktopDeviceList({ prompt: '生成设备列表', contextConfig: { desktopWorldIds: ['factory'] } as never,
+        settings: { lightweight: { provider: 'local', modelId: 'm' } } as never, emit: e => events.push(e) });
+      const table = events.flatMap(e => e.type === 'a2ui_surface' ? e.surface.components : [])[0] as { rows: Record<string, string>[] };
+      assert.equal(table?.rows.length, 1, JSON.stringify(events));
+      assert.equal(table.rows[0].当前状态, broken ? '未提供' : 'running');
+    } finally { resetWorldRegistryForTests(); }
+  });
+
+  it('桌面首问经真实入口按契约只读调用设备清单，保留缺失字段和轨迹', async () => {
     const { handleUserMessage } = await import('../server/exec/orchestrator.ts');
     const { decodeDescribe } = await import('../server/world/wire.ts');
     const { reduceMessageWithStreamEvent } = await import('../src/shared/chatStreamReducer.ts');
@@ -221,8 +256,8 @@ describe('world_query 在主循环里的接线', () => {
       access_mode: 'read_only', object_types: [], event_kinds: [], snapshot_consistency: 'per_source', actions: [],
       card_version: '1.2', card_revision: 'r1', domain: { id: 'lab', label: '测试' },
       source: { system: 'source', label: 'MES', version: '1', mapping_version: '1' },
-      identifiers: [], operations: [{ id: 'mes.equipment.list', label: '设备清单', capability: 'equipment',
-        kind: 'query', status: 'enabled', tool: 't', parameters: [] }],
+      identifiers: [], operations: [{ id: 'plant_b.devices', label: '设备清单', capability: 'equipment',
+        kind: 'query', produces: 'equipment_list@1', status: 'enabled', tool: 't', parameters: [] }],
     } });
     getWorldRegistry().register({ worldId: 'factory', domain: 'lab', label: '设备', backend: {
       async capabilities() { return caps; },
@@ -249,7 +284,7 @@ describe('world_query 在主循环里的接线', () => {
         emit: (e: StreamEvent) => events.push(e),
       };
       await handleUserMessage(input);
-      assert.deepEqual(calls, ['mes.equipment.list'], JSON.stringify(events));
+      assert.deepEqual(calls, ['plant_b.devices'], JSON.stringify(events));
       const message = events.reduce<import('../src/shared/types.ts').ChatMessage>(
         (m,e) => reduceMessageWithStreamEvent(m,e), { id: 'answer', role: 'assistant', content: '', createdAt: new Date().toISOString() });
       const table = message.surfaces?.[0].components[0];

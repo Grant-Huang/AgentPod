@@ -1,5 +1,4 @@
-import { getWorldConfigEntry } from './world/config.ts';
-import { equipmentRunScope, overviewId, intervalsId, readEquipmentSnapshot } from './desktopEquipment.ts';
+import { EQUIPMENT_INTERVALS, EQUIPMENT_LIST, EQUIPMENT_OVERVIEW, equipmentRunScope, readEquipmentSnapshot } from './desktopEquipment.ts';
 import type { GatewaySettings, SessionContextConfig, StreamEvent } from '../src/shared/types.ts';
 import { getWorldRegistry, hasConfiguredWorlds, ReferenceLedger, runWorldTool, type WorldToolName } from './world/index.ts';
 
@@ -65,11 +64,13 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
   const card = await read('world_describe', {}, '核对设备读取能力');
   if (!card.ok) return failed(card.code);
   const ops = Array.isArray(card.operations) ? card.operations.filter(o => o.status === 'enabled') : [];
-  const query = ops.find(o => o.kind === 'query' && o.id === 'mes.equipment.list');
   const observe = ops.find(o => o.kind === 'observe' && o.mode === 'list' && ['device','equipment'].includes(o.object_type));
-  // world_describe may truncate a large capability card. Resolve missing IDs
-  // against the same permission-filtered registry, never call a guessed tool.
-  async function enabled(id: string) {
+  // 按契约从来源卡片找到操作，再经 world_describe 核对它对本会话可用。
+  // 大卡片会被截断，截断时按编号单独复查；不调用猜测出来的操作。
+  async function enabled(contract: string) {
+    const id = (await registry.capabilities(world_id)).card?.operations
+      .find(o => o.kind === 'query' && o.produces === contract)?.id;
+    if (!id) return false;
     const known = ops.find(o => o.kind === 'query' && o.id === id);
     if (known) return known;
     if (!card.truncated) return false;
@@ -79,30 +80,36 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
       o.id === id && o.kind === 'query' && o.status === 'enabled');
   }
   async function resolvePair() {
-    for (const [overview, intervals] of [
-      [overviewId, intervalsId], ['read_equipment_overview', 'read_equipment_state_intervals'],
-    ]) {
-      const first = await enabled(overview);
-      const second = first && await enabled(intervals);
-      if (second) {
-        const entry = getWorldConfigEntry(world_id);
-        const run = (op: { parameters?: Array<{ name: string; required?: boolean; enum?: unknown[] }> }) =>
-          op.parameters?.find(p => p.name === 'run_id');
-        const scope = equipmentRunScope(entry && 'args' in entry ? entry.args : [], run(first), run(second));
-        return { overview, intervals, scope };
-      }
-    }
+    const first = await enabled(EQUIPMENT_OVERVIEW);
+    const second = first && await enabled(EQUIPMENT_INTERVALS);
+    if (!second) return;
+    const run = (op: { parameters?: Array<{ name: string; required?: boolean; enum?: unknown[] }> }) =>
+      op.parameters?.find(p => p.name === 'run_id');
+    const from = first.parameters?.find((p: { name: string; required?: boolean }) => p.name === 'from_minute')?.required ? 0 : undefined;
+    return { overview: first.id, intervals: second.id, from, scope: equipmentRunScope(run(first), run(second)) };
   }
-  if (!query && !observe) {
-    const pair = await resolvePair().catch(() => null);
-    if (pair === null) return finish('无法核对设备查询权限，请检查来源后重试。');
-    if (!pair) return finish('绑定来源未提供完整的设备清单或总览与状态区间查询，请核对只读权限。');
-    if (!pair.scope) return finish('无法确认唯一可信的运行标识 run_id，请管理员核对绑定与两项查询的来源契约。');
-    const snapshot = await readEquipmentSnapshot((operation, args, purpose) =>
-      read('world_query', { operation: operation === overviewId ? pair.overview : pair.intervals,
-        arguments_json: JSON.stringify(args) }, purpose), pair.scope);
-    if ('error' in snapshot) return finish(snapshot.error);
-    return render(snapshot.rows, true, snapshot.source || world_id, '运行第 ' + snapshot.minute + ' 分钟', false, snapshot.unverified);
+  // 总览加状态区间能给出当前状态，优先使用；读不完整时退回清单，状态如实留空
+  let query: { id: string } | false;
+  let pair: Awaited<ReturnType<typeof resolvePair>>;
+  try {
+    query = await enabled(EQUIPMENT_LIST);
+    pair = await resolvePair();
+  } catch {
+    return finish('无法核对设备查询权限，请检查来源后重试。');
+  }
+  const fallback = query || observe;
+  if (pair?.scope) {
+    const { overview, intervals, from, scope } = pair;
+    const snapshot = await readEquipmentSnapshot((contract, args, purpose) =>
+      read('world_query', { operation: contract === EQUIPMENT_OVERVIEW ? overview : intervals,
+        arguments_json: JSON.stringify(args) }, purpose), scope, from);
+    if (!('error' in snapshot))
+      return render(snapshot.rows, true, snapshot.source || world_id, '运行第 ' + snapshot.minute + ' 分钟', false, snapshot.unverified);
+    if (!fallback) return finish(snapshot.error);
+  } else if (!fallback) {
+    return finish(pair
+      ? '无法确认唯一可信的运行标识 run_id，请管理员核对绑定与两项查询的来源契约。'
+      : '绑定来源未提供完整的设备清单或总览与状态区间查询，请核对只读权限。');
   }
   const result = query
     ? await read('world_query', { operation: query.id, arguments_json: '{}' }, '读取设备清单')

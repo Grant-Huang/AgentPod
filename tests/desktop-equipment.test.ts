@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { overviewId, readEquipmentSnapshot } from '../server/desktopEquipment.ts';
+import { EQUIPMENT_OVERVIEW, readEquipmentSnapshot } from '../server/desktopEquipment.ts';
 
 const device = { equipment_id: 'M1', line_id: 'L1', equipment_type: 'CNC' };
 const active = { equipment_id: 'M1', start_minute: 4, end_minute: null, ongoing: true, state: 'running' };
@@ -10,7 +10,7 @@ function page(items: unknown[], patch: Record<string, unknown> = {}) {
 }
 const first = page([device], { from_minute: 0 });
 const join = (second: Record<string, unknown>) =>
-  readEquipmentSnapshot(async op => op === overviewId ? first : second);
+  readEquipmentSnapshot(async op => op === EQUIPMENT_OVERVIEW ? first : second);
 
 describe('C2 同一来源设备快照', () => {
   for (const [name, invalid] of Object.entries({
@@ -34,12 +34,26 @@ describe('C2 同一来源设备快照', () => {
   it('时间线或一致性标记不同不能关联', async () => {
     for (const [timeline, token] of [['b', 'same'], ['a', 'other']]) {
       const result = await readEquipmentSnapshot(async op => ({
-        ...(op === overviewId ? first : page([active])),
-        time_context: { timeline_version: op === overviewId ? 'a' : timeline, committed_minute: 6,
-          coverage: { consistency_token: op === overviewId ? 'same' : token } },
+        ...(op === EQUIPMENT_OVERVIEW ? first : page([active])),
+        time_context: { timeline_version: op === EQUIPMENT_OVERVIEW ? 'a' : timeline, committed_minute: 6,
+          coverage: { consistency_token: op === EQUIPMENT_OVERVIEW ? 'same' : token } },
       }));
       assert.ok('error' in result);
     }
+  });
+
+  it('起点默认交给来源决定，翻页参数不变且窗口必须一致', async () => {
+    const sent: unknown[] = [];
+    const read = (drift: number) => readEquipmentSnapshot(async (op, args) => {
+      if (op !== EQUIPMENT_OVERVIEW) return page([active]);
+      sent.push(args.from_minute);
+      return args.cursor ? page([{ equipment_id: 'M2' }], { from_minute: 3 + drift })
+        : page([device], { from_minute: 3, next_cursor: 'n' });
+    });
+    const ok = await read(0);
+    assert.ok('rows' in ok && ok.rows.length === 2, JSON.stringify(ok));
+    assert.deepEqual(sent, [undefined, undefined]);
+    assert.ok('error' in await read(1));
   });
 
   it('重复设备编号不能覆盖', async () => {
@@ -60,13 +74,14 @@ describe('C2 同一来源设备快照', () => {
 
 it('C2 uses only a single bound run, rejects conflicts and mismatched replies', async () => {
   const { equipmentRunScope } = await import('../server/desktopEquipment.ts');
-  const required = { required: true };
-  const scope = equipmentRunScope(['mes-world', '--world-run', 'r'], required, required);
+  const only = { required: true, enum: ['r'] };
+  const scope = equipmentRunScope(only, only);
   assert.deepEqual(scope, { id: 'r', overview: true, intervals: true });
-  assert.equal(equipmentRunScope(['--world-run=r'], required, { enum: ['other'] }), null);
-  assert.equal(equipmentRunScope(['--world-run', '--db'], required, required), null);
-  assert.equal(equipmentRunScope([], required, required), null);
-  assert.equal(equipmentRunScope(['--world-run=r'], { from_operation: 'other' }, required), null);
+  assert.deepEqual(equipmentRunScope(undefined, undefined), { overview: false, intervals: false });
+  assert.equal(equipmentRunScope(only, { enum: ['other'] }), null);
+  assert.equal(equipmentRunScope({ required: true }, { required: true }), null);
+  assert.equal(equipmentRunScope({ required: true, enum: ['r', 's'] }, { required: true }), null);
+  assert.equal(equipmentRunScope({ from_operation: 'other' }, only), null);
   let calls = 0;
   const result = await readEquipmentSnapshot(async (_, args) => {
     calls++;
