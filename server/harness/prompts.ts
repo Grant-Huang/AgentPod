@@ -154,7 +154,9 @@ function buildDocumentOutline(chunks: string[], pickedIdx: Set<number>): string 
 export function buildDocumentsPrompt(
   docs: UploadedDocumentContext[],
   queryText: string,
-  workflow: IntentKind
+  workflow: IntentKind,
+  /** 模型放得下的原文字符数；比默认摘录多时按它给，放得下全文就给全文 */
+  room = 0
 ): string {
   if (docs.length === 0) return '';
 
@@ -166,7 +168,7 @@ export function buildDocumentsPrompt(
   // 而不是按关键词相关性挑选，否则成品会只围绕少数章节，其余部分靠臆测补全。
   const wantsEvenCoverage = wantsFullOverview || workflow === 'artifact_creation';
 
-  if (totalChars <= 4500) {
+  if (totalChars <= Math.max(4500, workflow === 'document_qa' ? room : 0)) {
     return docs
       .map(
         (d) =>
@@ -178,7 +180,7 @@ export function buildDocumentsPrompt(
   if (workflow === 'artifact_creation' && totalChars > 14000 && !docs.some(d => /^#{1,6}\s/m.test(d.fullText))) {
     return '按行号分区摘录，未载入部分不可推断。\n' + documentBrief(docs, 7500);
   }
-  let budget = wantsFullOverview ? 14_000 : 7_500;
+  let budget = Math.max(wantsFullOverview ? 14_000 : 7_500, workflow === 'document_qa' ? room : 0);
   const keywords = extractQueryKeywords(queryText);
 
   return docs
@@ -206,8 +208,10 @@ export function buildDocumentsPrompt(
         if (evenSet.has(idx)) score += 2;
         if (wantsEvenCoverage && (idx === 0 || idx === chunks.length - 1)) score += 1000;
         for (const kw of keywords) {
-          if (lower.includes(kw)) {
-            score += kw.length >= 3 ? 3 : 1.5;
+          // 纯数字按整数匹配，不认时间戳（2:07:30）和更长的数里的片段，否则会议记录每段都“命中”
+          if (/^\d+$/.test(kw) ? new RegExp('(?<![\\d:.])' + kw + '(?![\\d:])').test(lower) : lower.includes(kw)) {
+            // 用户点名的数字最能定位段落，权重高于“什么、没有”这类常见词
+            score += /^\d+$/.test(kw) ? 6 : kw.length >= 3 ? 3 : 1.5;
           }
         }
         if (/^#{1,4}\s+/m.test(text)) score += 0.6;
@@ -215,6 +219,15 @@ export function buildDocumentsPrompt(
       });
 
       scored.sort((a, b) => b.score - a.score || a.idx - b.idx);
+      if (workflow === 'document_qa' && !wantsEvenCoverage) {
+        // 最相关的两段带上前后各一段：会议记录里答复常常只有半句，离开前面的问题就会被误读
+        const byIdx = new Map(scored.map((x) => [x.idx, x]));
+        const order = [
+          ...scored.slice(0, 2).flatMap((x) => [x, byIdx.get(x.idx - 1), byIdx.get(x.idx + 1)]).filter((x) => x !== undefined),
+          ...scored,
+        ];
+        scored.splice(0, scored.length, ...new Set(order));
+      }
 
       const picked: { idx: number; text: string }[] = [];
       let used = 0;
@@ -255,7 +268,18 @@ function toolRule(tools: SkillToolId[]): string {
   return `只调用本次请求提供的工具，用不上就直接作答。${hints.length ? `${hints.join('；')}。` : ''}`;
 }
 
+/** 依据文档回答时的核实规则：放在文档旁边，没有命中文档技能时也生效 */
+const DOCUMENT_ANSWER_RULES = [
+  '依据文档回答时：',
+  '- 问数字、口径或结论时，先找出文档里谈到它的每一处，按先后列出“提议、确认、最后说法”；简短的答复（如“就按 A、B 吧”）对照它前面的问题理解。以最后确认的为准，不要漏掉后面的改口。',
+  '- 用户质疑之前的结果时，先对照文档判断谁对。原来是对的就直说，不要顺着质疑编造出错的原因。',
+  '- 助手之前的回答不是依据，与文档不符时以文档为准，并说明之前哪里答错了。',
+  '- 解释当时怎么生成、怎么审核的，只能依据对话或附带的审核记录；没有记录就说不清楚，不要猜。',
+].join('\n');
+
 export function buildHarnessSystemPrompt(params: {
+  /** 文档问答可用的原文字符数，见 buildDocumentsPrompt */
+  docBudget?: number;
   /** 本次请求实际提供给模型的工具 */
   tools: SkillToolId[];
   tables: TableProfile[];
@@ -299,7 +323,7 @@ export function buildHarnessSystemPrompt(params: {
 
   const docsSection =
     docs.length > 0
-      ? `## 上下文文档（按需片段）\n${buildDocumentsPrompt(docs, queryText, workflow)}`
+      ? `## 上下文文档（按需片段）\n${DOCUMENT_ANSWER_RULES}\n\n${buildDocumentsPrompt(docs, queryText, workflow, params.docBudget)}`
       : '';
 
   const customInstrSection = contextConfig?.customInstructions?.trim()

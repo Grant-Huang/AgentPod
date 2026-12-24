@@ -1,4 +1,5 @@
 /** 每一步开始前的安排：处于哪个阶段、给模型哪些工具、系统提示词写什么。 */
+import { resolveContextWindow } from '../modelContext.ts';
 import type { IntentKind, SkillToolId } from '../../src/shared/types.ts';
 import { listAllDags } from '../dagEngine.ts';
 import { FILE_FORMAT, deliveryPhase, documentBrief } from '../exec/documentPlan.ts';
@@ -72,8 +73,17 @@ function stepToolsFor(ctx: HarnessContext, run: HarnessRun, phase: StepPlan['pha
   });
 }
 
+/** 文档问答时可给的原文字符数：窗口和剩余预算放得下就给更多原文。每一步都会重发，所以按剩余额度的一部分计算，步数多了自动收回到摘录 */
+async function documentBudget({ routeDecision, docs, params }: HarnessContext, run: HarnessRun): Promise<number | undefined> {
+  if (routeDecision.workflow !== 'document_qa') return undefined;
+  const docWindow = docs.length ? await resolveContextWindow(run.activeEndpoint, run.activeTier) : undefined;
+  // 云端模型读不到窗口时按大窗口处理；本地服务读不到时窗口可能很小，仍用默认摘录
+  const known = docWindow ?? (['local', 'custom'].includes(run.activeEndpoint.provider) ? 0 : 128_000);
+  return Math.floor(Math.min(known - 12_000, ((params.tokenLimit ?? 80_000) - run.totalUsage.totalTokens) * 0.45) / 0.7);
+}
+
 /** 安排下一步 */
-export function planStep(ctx: HarnessContext, run: HarnessRun): StepPlan {
+export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<StepPlan> {
   const { prompt, contextConfig, enterpriseAssets, tables, docs, enabledSkills, promptSkills, routeDecision, outputs, pptxRequest, fixedBrand, cognitiveBlocks, deviceList, longDelivery, params } = ctx;
   const allSkillsSummary =
     routeDecision.workflow === 'custom_skill'
@@ -94,6 +104,7 @@ export function planStep(ctx: HarnessContext, run: HarnessRun): StepPlan {
   const stepTools = stepToolsFor(ctx, run, phase);
 
   const systemInstruction = buildHarnessSystemPrompt({
+    docBudget: await documentBudget(ctx, run),
     tools: stepTools,
     tables,
     docs: pptxRequest?.docs ?? (phase === 'finish' ? [] : docs),

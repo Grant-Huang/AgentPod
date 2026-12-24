@@ -25,6 +25,8 @@ export interface HarnessParams {
   saveDraft?: (content: string) => void;
   /** 只用 checkpoint 里的定稿导出这些格式 */
   exportAs?: FileFormat[];
+  /** 导出前先在定稿上做局部修改 */
+  editFinal?: { confirmed: boolean };
   /** 旧任务留下的查询记录 / 本次成功查询的记录处（见 exec/queryReuse.ts） */
   reusedQueries?: QueryRecord[];
   queryLog?: QueryRecord[];

@@ -63,7 +63,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       status: `${actionText}（${run.activeEndpoint.modelId}）`,
     });
 
-    const step = planStep(ctx, run);
+    const step = await planStep(ctx, run);
     const modelResp = await callStepModel(ctx, run, step, stepTraceId);
     if (modelResp === 'retry') continue;
     if (modelResp === 'failed') return false;
@@ -153,7 +153,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
 
   const run = new HarnessRun(settings, emit);
   if (params.exportAs?.length) {
-    await exportFinalDraft({ params, prompt, settings, emit, signal, docs }, run, checkpoint, params.exportAs);
+    await exportFinalDraft({ params, prompt, settings, emit, signal, docs }, run, { history, checkpoint, exportAs: params.exportAs });
     return;
   }
 

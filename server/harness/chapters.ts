@@ -3,6 +3,7 @@ import { isWriteBlockedInCompare } from '../compareGuard.ts';
 import type { SkillDefinition } from '../../src/shared/types.ts';
 import { writeChapters } from '../exec/chapterWriter.ts';
 import { chapterBudget, writingPlan, type FileFormat } from '../exec/documentPlan.ts';
+import { editFinal } from '../exec/finalEdit.ts';
 import { announce, gatherMaterials, stillValid, type MaterialContext } from '../exec/materials.ts';
 import { matchSourceWriting, stagesFromDag } from '../exec/sourceDag.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
@@ -18,25 +19,45 @@ export interface ChapterInput {
   disabledSet: Set<string>;
 }
 
-/** 沿用定稿换格式导出：不需要路由和取材，也不改正文 */
+/** 沿用定稿导出：不需要路由和取材。默认只换格式；带 editFinal 时先在定稿上做局部修改 */
 export async function exportFinalDraft(
   { params, prompt, settings, emit, signal, docs }: Pick<HarnessContext, 'params' | 'prompt' | 'settings' | 'emit' | 'signal' | 'docs'>,
   run: HarnessRun,
-  checkpoint: HarnessParams['checkpoint'],
-  exportAs: FileFormat[],
+  { history, checkpoint, exportAs }: Pick<ChapterInput, 'history' | 'checkpoint'> & { exportAs: FileFormat[] },
 ): Promise<void> {
   // 含业务系统数据的定稿不落盘，重启后重试会走到这里
   if (!checkpoint?.draft) throw new Error('上一份定稿已失效，请重新发送原来的写作要求');
   const [format, ...extras] = exportAs;
-  const plan = { ...JSON.parse(checkpoint.draft.slice(checkpoint.draft.indexOf('\n') + 1)).plan, format, extras };
+  const sourceDocs = [...docs, ...(checkpoint.materials?.docs ?? [])];
+  let draft = checkpoint.draft;
+  let editNote: string | undefined;
+  if (params.editFinal) {
+    const edited = await editFinal({ prompt, history, draft, docs: sourceDocs, confirmed: params.editFinal.confirmed, settings, endpoint: run.baseEndpoint,
+      emit, signal, record: (u, endpoint, tier) => run.recordUsage(endpoint, tier, u) });
+    if (edited.kind === 'held') {
+      // 没有改动就不出文件，按普通回答结束
+      emit({ type: 'route', intent: 'document_qa', tier: run.activeTier, provider: run.activeEndpoint.provider, modelId: run.activeEndpoint.modelId,
+        reason: '核实后没有修改定稿', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
+      emit({ type: 'text_delta', delta: edited.message });
+      if (edited.suggestion) emit({ type: 'suggestions', items: [edited.suggestion] });
+      run.emitDone(1);
+      return;
+    }
+    ({ draft, note: editNote } = edited);
+  }
+  const plan = { ...JSON.parse(draft.slice(draft.indexOf('\n') + 1)).plan, format, extras };
   emit({ type: 'route', intent: 'artifact_creation', tier: run.activeTier, provider: run.activeEndpoint.provider, modelId: run.activeEndpoint.modelId,
-    reason: '沿用上一份定稿，只换格式', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
-  run.emitDone(await writeChapters({
-    plan, prompt, docs: [...docs, ...(checkpoint.materials?.docs ?? [])], settings, endpoint: run.baseEndpoint, emit, signal, exportOnly: true,
-    draft: checkpoint.draft, save: params.saveDraft, context: '',
+    reason: editNote ? '在上一份定稿上局部修改' : '沿用上一份定稿，只换格式', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
+  // 改过的定稿等文件出来之后才写回断点：中途失败重试时，仍从没改过的定稿开始
+  let latest = draft;
+  const steps = await writeChapters({
+    plan, prompt, docs: sourceDocs, settings, endpoint: run.baseEndpoint, emit, signal, exportOnly: true, editNote,
+    draft, save: editNote ? (s) => { latest = s; } : params.saveDraft, context: '',
     remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - run.totalUsage.totalTokens,
     record: (u, endpoint, tier) => run.recordUsage(endpoint, tier, u),
-  }));
+  });
+  if (editNote) params.saveDraft?.(latest);
+  run.emitDone(steps);
 }
 
 /** 适合分章写作就执行并返回 true；不适合返回 false，由主循环处理 */

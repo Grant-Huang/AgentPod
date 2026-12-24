@@ -24,6 +24,7 @@ import {
   logDesktopDesignFailure,
   runDesignTurn,
   verifyAndNormalizeManifest,
+  type PreviewAttempt,
 } from './desktopDesigner.ts';
 import {
   DesktopStore,
@@ -201,6 +202,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
     let modelUsage: TokenUsage | undefined;
     let modelCalls = 0;
     let finishReason: string | undefined;
+    let attempts: PreviewAttempt[] | undefined;
     try {
       const designed = await designDesktopWithLLM({
         prompt,
@@ -211,10 +213,11 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         signal: ac.signal,
         reg: reg(),
         spec: rawSpec,
-        onModelUsage: (usage, calls, reason) => {
+        onModelUsage: (usage, calls, reason, tries) => {
           modelUsage = usage;
           modelCalls = calls;
           finishReason = reason;
+          attempts = tries;
         },
         onProgress: wantsStream ? (item) => sendSse({ type: 'trace', item }) : undefined,
         onPlan: wantsStream ? (plan) => sendSse({ type: 'plan', plan }) : undefined,
@@ -247,7 +250,7 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
         return;
       }
       logDesktopDesignFailure('design-preview', endpoint, e, {
-        usage: modelUsage, modelCalls, finishReason, durationMs: Date.now() - t0,
+        usage: modelUsage, modelCalls, finishReason, attempts, durationMs: Date.now() - t0,
       });
       if (wantsStream) {
         sendSse({
