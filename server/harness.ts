@@ -39,6 +39,7 @@ import { parseScenarioComponent, type SnapshotResolver } from '../src/shared/sce
 import { createArtifactFile, getStoredArtifact } from './artifacts.ts';
 import { scrubDeadArtifactLinks } from './artifactLinks.ts';
 import { parseInlineSvgsArg } from './svgSanitize.ts';
+import { columnsToRows } from '../src/shared/chartRows.ts';
 import { cleanComponentKeys, findBrokenComponents } from './boardCheck.ts';
 import { MEMORY_TOOL_HINT_RE, SOUL_TOOL_HINT_RE } from './cognitionIntent.ts';
 import {
@@ -949,7 +950,7 @@ export function normalizeA2UIComponents(
 
   rawComponents.forEach((raw, idx) => {
     if (!raw || typeof raw !== 'object') return;
-    const item = cleanComponentKeys(raw as Record<string, unknown>);
+    let item = cleanComponentKeys(raw as Record<string, unknown>);
     const id = typeof item.id === 'string' && item.id ? item.id : `comp_${idx + 1}`;
     const kind = String(item.kind || '');
 
@@ -977,6 +978,7 @@ export function normalizeA2UIComponents(
         });
       }
     } else if (kind === 'chart') {
+      item = columnsToRows(item);
       const resolved = resolveA2UIChartSpec(item);
       const chartType = resolved.chartType;
       const thresholds = parseA2UIChartThresholds(item.thresholds);
@@ -1696,7 +1698,17 @@ export async function runHarnessSession(params: {
 
   const longDelivery = routeDecision.workflow === 'artifact_creation'
     && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000;
-  while (stepCount < maxSteps + (escalated ? 3 : 0)) {
+  /** 步数用完、数据已查到、看板还没出：多走一步只出看板。它代替最后单独写总结的那次调用，不增加调用次数 */
+  let boardStep = false;
+  const needsBoardStep = () =>
+    !boardStep &&
+    routeDecision.workflow === 'excel_sql_analysis' &&
+    enabledTools.includes('emit_report_ui') &&
+    lastSqlRows.length > 0 &&
+    !emittedSurface &&
+    !emittedArtifact &&
+    brokenBoards < 2;
+  while (stepCount < maxSteps + (escalated ? 3 : 0) || (boardStep = needsBoardStep())) {
     throwIfAborted(signal);
     stepCount++;
     const stepTraceId = `trace_model_${stepCount}_${Date.now()}`;
@@ -1738,6 +1750,7 @@ export async function runHarnessSession(params: {
         return false;
       }
       if (phase !== 'prepare' && t !== 'create_artifact') return false;
+      if (boardStep) return t === 'emit_report_ui';
       if (t === 'emit_report_ui') {
         if (emittedSurface || brokenBoards > 1) return false;
         if (routeDecision.workflow === 'excel_sql_analysis' && tables.length > 0 && lastSqlRows.length === 0 && stepCount === 1) {
@@ -1769,6 +1782,7 @@ export async function runHarnessSession(params: {
       rollingSummary: enterpriseAssets === 'none' ? undefined : params.rollingSummary,
     }) + (deviceList ? '\n当前只做设备明细。先列出来源，再确认可用操作，然后只读查询。已有结果就用 emit_report_ui 输出 table，说明来源、时间和覆盖范围。缺失字段标明未提供，无数据则说明原因，不编造。用户可选「加入工作桌面」，不要声称已创建或启用桌面。' : '') + (phase === 'prepare' ? '' : phase === 'write' ? '\n资料准备预算已用完，现在调用 create_artifact 生成文件，标明资料缺口。' : '\n立即生成精简完整文件并结束。\n' + documentBrief(docs, 2000))
       + (outputs.length > 1 ? `\n用户要多种格式：${outputs.filter((k) => k !== 'xlsx').map((k) => FILE_FORMAT[k]).join('、')}。每种各调用一次 create_artifact，内容保持一致。${outputs.includes('xlsx') ? '这个流程不能生成 Excel 文件，请在回复里如实说明。' : ''}` : '')
+      + (boardStep ? '\n查询步数已用完。现在用 emit_report_ui 一次写全看板，或直接用文字回答；数字只用上面已查到的结果，没查到的写明“未查到”。' : '')
       + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
       + (fixedBrand ? `\n本次工具使用 deck.cover、deck.body（恰好 ${fixedBrand} 个正文页）和 deck.closing，按原稿顺序填写，无需 layout。每页只使用该页的资料。每行最多三个区块，流程超过五步则分两行。用 cards 承载案例，用 flow 表达节点和关系，用 banner 写一句话。已有来源的指标与客户标志会自动放入同页。` : '');
 
@@ -1956,7 +1970,7 @@ export async function runHarnessSession(params: {
           purpose,
         });
 
-        const sqlRes = executeReadOnlySql(workbookId, sql);
+        const sqlRes = await executeReadOnlySql(workbookId, sql);
         if (sqlRes.ok) {
           lastSqlRows = sqlRes.rows;
           lastSqlColumns = sqlRes.columns;

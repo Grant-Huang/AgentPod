@@ -36,10 +36,12 @@ import {
 import { fingerprintOf, type DisconnectRecord, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
 import { parseCapabilities, parseObserveResult, parseQueryResult, parseSubscribeResult } from './validate.ts';
 import { recordReferences, validateQueryArguments, type ReferenceLedger } from './queryGuard.ts';
-import { MAX_READ_ROWS, noteOrCheckQueryFields, runReadWithBudget } from './callBudget.ts';
+import { clearWorldIsolation, MAX_READ_ROWS, noteOrCheckQueryFields, runReadWithBudget } from './callBudget.ts';
 
 /** 能力声明缓存时长：避免每次读取都多一次后端往返。 */
 const CAPABILITY_TTL_MS = 60_000;
+/** 握手失败的世界隔多久在后台重新探测一次（只影响其他世界的调用；直接读它仍会当场重连） */
+const PROBE_RETRY_MS = 10_000;
 const MAX_PAGE = 1000;
 /** 一次 query 结果的大小上限（JSON 字符数）；超出按 INVALID_SOURCE_RESPONSE 拒收，不静默截断 */
 export const QUERY_RESULT_MAX_CHARS = 262_144;
@@ -145,6 +147,14 @@ function declarationError(w: WorldRegistration, caps: WorldCapabilities): string
   if (id && w.domain && id !== w.domain) return `配置声明的业务域「${w.domain}」与世界卡片声明的「${id}」不一致，请改正配置中的 domain`;
 }
 
+/**
+ * 真正调用外部世界之前的关口，由调用方按需提供（桌面用它做跨页面限频与共用）。
+ * 权限、参数校验在它之前，引用登记和来源核对在它之后，所以共用结果不会绕过任何检查。
+ */
+export type SourceReadGate = <T>(source: { worldId: string; operation: string; key: string }, call: () => Promise<T>) => Promise<T>;
+
+const directRead: SourceReadGate = (_source, call) => call();
+
 export class WorldRegistry {
   // 缺少实例时，不能把重启/重新握手前的游标当成当前来源的游标。
   private readonly sessions = new Map<string, string>();
@@ -200,7 +210,9 @@ export class WorldRegistry {
   private readonly worlds = new Map<string, WorldRegistration>();
   private readonly capCache = new Map<string, { at: number; caps: WorldCapabilities }>();
   private readonly pendingCapabilities = new Map<string, Promise<WorldCapabilities>>();
-  /** 业务域 → 声明它的世界集合；大于 1 即冲突 */
+  /** 最近一次握手失败的世界：其他世界的调用直接沿用这个结果，不再陪着等超时 */
+  private readonly probeFailures = new Map<string, { at: number; error: Error }>();
+  /** 业务域 → 占用它的已连接世界；大于 1 即冲突。离线的世界仍然占用，只有断开才释放（设计宪章第 7 条） */
   private readonly domainClaims = new Map<string, Set<string>>();
   /** 配置声明的业务域与卡片不一致的世界 → 给运维看的说明；这样的世界被拒绝使用 */
   private readonly domainMismatch = new Map<string, string>();
@@ -216,6 +228,20 @@ export class WorldRegistry {
     if (!reg.worldId) throw new WorldError('INVALID_ARGUMENT', 'worldId 不能为空');
     if (this.worlds.has(reg.worldId)) throw new WorldError('INVALID_ARGUMENT', `世界「${reg.worldId}」已注册`);
     this.worlds.set(reg.worldId, reg);
+    this.holdDomain(reg);
+  }
+
+  /** 还没读到卡片时，按配置或上次的卡片占住业务域：来源离线也不让同域的另一个自动顶上。 */
+  private holdDomain(w: WorldRegistration): void {
+    const id = w.domain ?? this.policy?.knownDomain(w.worldId);
+    if (id && !this.isDisconnected(w.worldId)) this.claimDomain(w.worldId, id);
+  }
+
+  private claimDomain(worldId: string, id: string): void {
+    if (!domainIsExclusive(id)) return;
+    const set = this.domainClaims.get(id) ?? new Set<string>();
+    set.add(worldId);
+    this.domainClaims.set(id, set);
   }
 
   /** 已注册世界数量（含已断开的） */
@@ -235,18 +261,30 @@ export class WorldRegistry {
     return Boolean(this.policy?.disconnected(worldId));
   }
 
-  /** 列出已注册世界及其接入程度；某个世界取能力失败时如实标记不可用，不影响其他世界。 */
-  /** 先把所有世界的能力都取一遍：业务域冲突要在任何一个世界被使用之前就暴露出来。 */
-  private async probeAll(): Promise<Map<string, WorldCapabilities | Error>> {
+  /**
+   * 先把所有世界的能力都取一遍：业务域冲突要在任何一个世界被使用之前就暴露出来。
+   * 各世界并行探测，总耗时取决于最慢的一个，而不是逐个相加。
+   * @param target 只为读这一个世界而探测时传入：其他世界若刚握手失败，沿用失败结果并在后台重试，
+   *   不让坏世界拖慢健康世界。离线的世界仍占着业务域，所以冲突检查不受影响。
+   *   不传（列表、总览、切换来源）则全部当场探测，保证看到的是最新状态。
+   */
+  private async probeAll(target?: string): Promise<Map<string, WorldCapabilities | Error>> {
     const fetched = new Map<string, WorldCapabilities | Error>();
-    for (const w of this.worlds.values()) {
-      if (this.isDisconnected(w.worldId)) continue; // 断开的世界不探测：不握手、不登记业务域声明
+    await Promise.all([...this.worlds.values()].map(async (w) => {
+      if (this.isDisconnected(w.worldId)) return; // 断开的世界不探测：不握手、不登记业务域声明
+      const failure = target !== undefined && w.worldId !== target ? this.probeFailures.get(w.worldId) : undefined;
+      if (failure) {
+        // 后台重试的失败由 fetchCapabilities 记录，这里不需要再处理
+        if (Date.now() - failure.at >= PROBE_RETRY_MS) void this.readCapabilities(w).catch(() => {});
+        fetched.set(w.worldId, failure.error);
+        return;
+      }
       try {
         fetched.set(w.worldId, await this.readCapabilities(w));
       } catch (e) {
         fetched.set(w.worldId, e instanceof Error ? e : new Error(String(e)));
       }
-    }
+    }));
     return fetched;
   }
 
@@ -262,6 +300,7 @@ export class WorldRegistry {
     return request;
   }
 
+  /** 列出已注册世界及其接入程度；某个世界取能力失败时如实标记不可用，不影响其他世界。 */
   async list(): Promise<Array<WorldSummary | WorldUnavailable>> {
     const fetched = await this.probeAll();
     const out: Array<WorldSummary | WorldUnavailable> = [];
@@ -308,7 +347,7 @@ export class WorldRegistry {
           label: w.label,
           status: 'disconnected',
           ...(did ? { domain: { id: did, label: worldDomainLabel(did), from: 'config' as const } } : {}),
-          reason: DISCONNECTED_REASON,
+          reason: this.policy?.problem() ?? DISCONNECTED_REASON,
           operations: [],
         });
         continue;
@@ -327,7 +366,7 @@ export class WorldRegistry {
           ...domainInfo,
           ...(conflict ? { conflictWorlds: conflict.worlds } : {}),
           // 冲突有专门的说明；其余不可用只给固定短语（publicFailureReason 的白名单），让联调时不必靠猜
-          reason: mismatch ?? (conflict ? this.conflictMessage(conflict) : publicFailureReason(r as Error)),
+          reason: [r instanceof Error ? publicFailureReason(r) : '', mismatch ?? (conflict ? this.conflictMessage(conflict) : '')].filter(Boolean).join('；'),
           operations: [],
         });
         continue;
@@ -403,7 +442,7 @@ export class WorldRegistry {
 
   async capabilities(worldId: string): Promise<WorldCapabilities> {
     this.get(worldId); // 未注册或已断开：统一拒绝
-    const authorities = await this.probeAll();
+    const authorities = await this.probeAll(worldId);
     this.assertNoDomainConflict(worldId);
     const caps = authorities.get(worldId)!;
     if (caps instanceof Error) throw caps;
@@ -417,9 +456,14 @@ export class WorldRegistry {
     this.timelineVersions.delete(worldId);
     this.capCache.delete(worldId);
     this.pendingCapabilities.delete(worldId);
+    this.probeFailures.delete(worldId);
+    // 刷新、重连、换源都是管理员的明确动作，之前的暂停不再沿用
+    clearWorldIsolation(worldId);
     for (const set of this.domainClaims.values()) set.delete(worldId);
     this.domainMismatch.delete(worldId);
     this.changes.delete(worldId);
+    const w = this.worlds.get(worldId);
+    if (w) this.holdDomain(w); // 刷新后重新占住；已断开的不占
   }
 
   /** 取能力并登记权威业务域。业务调用在探测完所有权威世界后检查冲突。 */
@@ -432,9 +476,10 @@ export class WorldRegistry {
       if (session !== this.sessions.get(w.worldId)) throw toWorldError(e, w.worldId);
       this.sessions.delete(w.worldId);
       this.timelineVersions.delete(w.worldId);
-      for (const set of this.domainClaims.values()) set.delete(w.worldId);
-      this.domainMismatch.delete(w.worldId);
-      throw toWorldError(e, w.worldId);
+      // 业务域声明保留：离线不等于让出，换源必须由管理员断开或切换
+      const error = toWorldError(e, w.worldId);
+      this.probeFailures.set(w.worldId, { at: Date.now(), error });
+      throw error;
     }
     if (session !== this.sessions.get(w.worldId)) throw new WorldError('ACCESS_DENIED', '来源已刷新，请重新读取');
     return this.recordCapabilities(w, caps);
@@ -455,6 +500,7 @@ export class WorldRegistry {
       }
     }
     this.capCache.set(w.worldId, { at: Date.now(), caps });
+    this.probeFailures.delete(w.worldId);
     // 先撤掉该世界旧的声明再登记新的（域可能随卡片更新而变）
     for (const set of this.domainClaims.values()) set.delete(w.worldId);
     this.domainMismatch.delete(w.worldId);
@@ -464,11 +510,8 @@ export class WorldRegistry {
     } else {
       // 有卡片以卡片为准；基础卡片没有业务域，用配置里的声明
       const id = caps.card?.domain.id ?? w.domain;
-      if (id && domainIsExclusive(id)) {
-        const set = this.domainClaims.get(id) ?? new Set<string>();
-        set.add(w.worldId);
-        this.domainClaims.set(id, set);
-      }
+      if (id) this.claimDomain(w.worldId, id);
+      if (caps.card) this.policy?.rememberDomain(w.worldId, caps.card.domain.id);
     }
     this.trackSource(w.worldId, caps);
     return caps;
@@ -498,13 +541,16 @@ export class WorldRegistry {
   /** 该世界所在的、被多个世界声明的业务域（没有冲突返回 null）。 */
   private domainConflict(worldId: string): { domain: string; worlds: string[] } | null {
     for (const [domain, set] of this.domainClaims) {
-      if (set.has(worldId) && set.size > 1) return { domain, worlds: [...set] };
+      // 并行探测的完成顺序不固定，按注册顺序列出，提示文字才稳定
+      if (set.has(worldId) && set.size > 1) return { domain, worlds: [...this.worlds.keys()].filter((id) => set.has(id)) };
     }
     return null;
   }
 
   private conflictMessage(c: { domain: string; worlds: string[] }): string {
-    return `业务域「${c.domain}」被多个世界声明（${c.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先下线多余的世界`;
+    const offline = c.worlds.filter((id) => this.probeFailures.has(id));
+    return `业务域「${c.domain}」被多个世界声明（${c.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先在设置页断开多余的世界` +
+      (offline.length ? `。其中 ${offline.join('、')} 当前离线，不会自动换用其他来源` : '');
   }
 
   private assertNoDomainConflict(worldId: string): void {
@@ -527,7 +573,10 @@ export class WorldRegistry {
   /** 世界的业务域：卡片的优先，没有卡片用配置里的声明；都没有返回 undefined。 */
   private domainOf(w: WorldRegistration, caps?: WorldCapabilities): { id: string; label: string; from: 'card' | 'config' } | undefined {
     if (caps?.card) return { id: caps.card.domain.id, label: caps.card.domain.label, from: 'card' };
-    return w.domain ? { id: w.domain, label: worldDomainLabel(w.domain), from: 'config' } : undefined;
+    if (w.domain) return { id: w.domain, label: worldDomainLabel(w.domain), from: 'config' };
+    // 离线读不到卡片时沿用上次的；连上了却没有卡片，说明它现在没有声明业务域
+    const known = caps ? undefined : this.policy?.knownDomain(w.worldId);
+    return known ? { id: known, label: worldDomainLabel(known), from: 'card' } : undefined;
   }
 
   /**
@@ -547,7 +596,7 @@ export class WorldRegistry {
     return null;
   }
 
-  async observe(worldId: string, req: ObserveRequest): Promise<ObserveResult & ReadEvidence> {
+  async observe(worldId: string, req: ObserveRequest, through: SourceReadGate = directRead): Promise<ObserveResult & ReadEvidence> {
     const w = this.get(worldId);
     if (!req?.selection?.type) throw new WorldError('INVALID_ARGUMENT', 'selection.type 必填');
     if (req.limit !== undefined && !(Number.isInteger(req.limit) && req.limit >= 1 && req.limit <= MAX_PAGE)) {
@@ -572,7 +621,8 @@ export class WorldRegistry {
       const session = this.session(worldId);
       const operation = operationsOf(caps).find(matches)?.id ?? `${req.selection.type}:${mode}`;
       const rowLimit = req.limit ?? MAX_READ_ROWS;
-      const r = await traceStage('world.source.observe', () => runReadWithBudget({
+      const key = JSON.stringify([worldId, session, caps.card?.cardRevision, operation, req]);
+      const r = await through({ worldId, operation, key }, () => traceStage('world.source.observe', () => runReadWithBudget({
         worldId,
         operation,
         version: caps.card?.cardRevision ?? 'unknown',
@@ -582,7 +632,7 @@ export class WorldRegistry {
           return parsed;
         },
         isEmpty: (value) => value.objects.length === 0,
-      }));
+      })));
       this.assertCurrent(worldId, caps, session);
       this.trackTimeline(worldId, r.timeContext?.timelineVersion);
       // 把后端游标包成绑定了世界和来源纪元的对外游标
@@ -596,7 +646,7 @@ export class WorldRegistry {
     }
   }
 
-  async subscribe(worldId: string, req: SubscribeRequest): Promise<SubscribeResult & ReadEvidence> {
+  async subscribe(worldId: string, req: SubscribeRequest, through: SourceReadGate = directRead): Promise<SubscribeResult & ReadEvidence> {
     const w = this.get(worldId);
     if (!req?.cursor) throw new WorldError('INVALID_ARGUMENT', 'cursor 必填');
     if (req.limit !== undefined && !(Number.isInteger(req.limit) && req.limit >= 1 && req.limit <= MAX_PAGE)) {
@@ -618,7 +668,8 @@ export class WorldRegistry {
       const session = this.session(worldId);
       const operation = operationsOf(caps).find((o) => o.kind === 'subscribe')?.id ?? 'subscribe';
       const rowLimit = req.limit ?? MAX_READ_ROWS;
-      const r = await traceStage('world.source.subscribe', () => runReadWithBudget({
+      const key = JSON.stringify([worldId, session, caps.card?.cardRevision, operation, req]);
+      const r = await through({ worldId, operation, key }, () => traceStage('world.source.subscribe', () => runReadWithBudget({
         worldId,
         operation,
         version: caps.card?.cardRevision ?? 'unknown',
@@ -628,7 +679,7 @@ export class WorldRegistry {
           return parsed;
         },
         isEmpty: (value) => value.events.length === 0,
-      }));
+      })));
       this.assertCurrent(worldId, caps, session);
       const timelineChanged = this.trackTimeline(worldId, r.timeContext?.timelineVersion);
       if (timelineChanged || (resumedTimeline !== undefined && r.timeContext?.timelineVersion !== resumedTimeline)) {
@@ -652,7 +703,7 @@ export class WorldRegistry {
    * refs 是**会话级**的引用记录（调用方每个对话/运行一份）：引用型参数只认这里登记过的值。
    * 来源系统换了（来源纪元变化）旧引用自动失效。
    */
-  async query(worldId: string, req: QueryRequest, ctx: { refs: ReferenceLedger }): Promise<QueryResult & ReadEvidence> {
+  async query(worldId: string, req: QueryRequest, ctx: { refs: ReferenceLedger; through?: SourceReadGate }): Promise<QueryResult & ReadEvidence> {
     const w = this.get(worldId);
     if (!req || typeof req.operation !== 'string' || !req.operation) throw new WorldError('INVALID_ARGUMENT', 'operation 必填');
     const caps = await this.capabilities(worldId);
@@ -669,7 +720,8 @@ export class WorldRegistry {
     const args = validateQueryArguments(op, req.arguments ?? {}, refCtx);
     try {
       const session = this.session(worldId);
-      const r = await traceStage('world.source.query', () => runReadWithBudget({
+      const key = JSON.stringify([worldId, session, card.cardRevision, op.id, args]);
+      const r = await (ctx.through ?? directRead)({ worldId, operation: op.id, key }, () => traceStage('world.source.query', () => runReadWithBudget({
         worldId,
         operation: op.id,
         version: card.cardRevision,
@@ -679,7 +731,7 @@ export class WorldRegistry {
         },
         validate: (value) => noteOrCheckQueryFields(worldId, op.id, card.cardRevision, op.fields ?? [], value.data),
         isEmpty: (value) => Array.isArray(value.data.items) && value.data.items.length === 0,
-      }));
+      })));
       this.assertCurrent(worldId, caps, session);
       // 快照/周期类结果必须带观测时间：否则模型会把旧数据说成实时
       if ((op.freshness?.mode === 'snapshot' || op.freshness?.mode === 'periodic') && !r.asOf) {
@@ -792,12 +844,14 @@ export class WorldRegistry {
   async close(): Promise<void> {
     const backends = [...this.worlds.values()];
     // 先撤销旧注册表，避免等待连接关闭时的握手把旧基线写回新策略。
+    for (const id of this.worlds.keys()) clearWorldIsolation(id); // 整体重载等同于全部刷新
     this.worlds.clear();
     this.sessions.clear();
     this.verificationKeys.clear();
     this.timelineVersions.clear();
     this.capCache.clear();
     this.pendingCapabilities.clear();
+    this.probeFailures.clear();
     this.domainClaims.clear();
     this.domainMismatch.clear();
     this.changes.clear();

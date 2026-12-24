@@ -34,7 +34,7 @@ describe('同一业务域多个世界：总览与设计会话口径一致', () =
         assert.match(option.reason ?? '', /业务域「mes」/);
         assert.match(option.reason ?? '', /world-a/);
         assert.match(option.reason ?? '', /world-b/);
-        assert.match(option.reason ?? '', /下线多余的世界/);
+        assert.match(option.reason ?? '', /断开多余的世界/);
       }
     } finally {
       await reg.close();

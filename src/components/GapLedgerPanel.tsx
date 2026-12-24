@@ -55,12 +55,16 @@ export function GapLedgerPanel({ onFeedback }: { onFeedback: (fb: { type: 'ok' |
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
   const [exported, setExported] = useState<{ count: number; markdown: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   const load = useCallback(async () => {
     try {
       const r = await call<{ gaps: Gap[] }>('GET', filter === 'all' ? '/api/gaps' : `/api/gaps?status=${filter}`);
       setGaps(r.gaps);
+      setFailed(false);
     } catch (e) {
+      setGaps(null); // 不留着上一个筛选的旧列表
+      setFailed(true);
       onFeedback({ type: 'err', text: e instanceof Error ? e.message : '读取缺口失败' });
     }
   }, [filter, onFeedback]);
@@ -172,7 +176,8 @@ export function GapLedgerPanel({ onFeedback }: { onFeedback: (fb: { type: 'ok' |
         </div>
       )}
 
-      {!gaps && (
+      {!gaps && failed && <div className="text-xs text-slate-500">缺口暂时无法读取，原因见提示。</div>}
+      {!gaps && !failed && (
         <div className="text-xs text-slate-400 flex items-center gap-1">
           <Loader2 className="w-3.5 h-3.5 animate-spin" strokeWidth={1.5} />
           正在读取…

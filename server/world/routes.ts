@@ -9,13 +9,11 @@
  *  - 部署锁（AGENTPOD_WORLD_LOCK=1，见 lock.ts）：连接 / 断开 / 切换、新增世界、写令牌这几个入口在服务端直接 403。
  */
 import express from 'express';
-import { DEFAULT_MOM_MCP_TOKEN_ENV } from '../../src/shared/worldDomains.ts';
 import {
   getWorldConfigMeta,
   getWorldRegistry,
   reloadWorldRegistry,
   bindWorld,
-  resolveWorldToken,
   worldConfigError,
   type HttpWorldEntry,
 } from './config.ts';
@@ -24,12 +22,14 @@ import { listLogicalCalls, summarizeCallMetrics } from './callBudget.ts';
 import { discoverExternalMcp, probeExternalSystem } from './discovery.ts';
 import { publicFailureReason, WorldError } from './errors.ts';
 import { checkWorldUrl } from './httpCaller.ts';
+import { JsonFileError } from '../jsonFile.ts';
 import { WORLD_LOCKED_MESSAGE, worldBindingLocked } from './lock.ts';
 import { runWorldTool } from './tools.ts';
 import { analysisClockNow, lookupCalendarForWorld } from './siteCalendar.ts';
 import { relativeWindowToWire, resolveWorldRelativeWindow } from '../../src/shared/worldTime.ts';
 
-const errBody = (e: unknown) => ({ error: e instanceof WorldError ? e.message : '请求失败' });
+/** 只透出文案由我们写死的错误；其他异常不带细节 */
+const errBody = (e: unknown) => ({ error: e instanceof WorldError || e instanceof JsonFileError ? e.message : '请求失败' });
 
 const TOKEN_ENV_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
 
@@ -51,7 +51,6 @@ export function worldRouter(): express.Router {
         configError: worldConfigError(),
         configFile: getWorldConfigMeta(),
         bindingLocked: worldBindingLocked(),
-        defaultTokenConfigured: Boolean(resolveWorldToken(DEFAULT_MOM_MCP_TOKEN_ENV)),
       });
     } catch {
       res.status(500).json({ error: '读取世界总览失败' });
@@ -67,7 +66,6 @@ export function worldRouter(): express.Router {
         configError: worldConfigError(),
         configFile: getWorldConfigMeta(),
         bindingLocked: worldBindingLocked(),
-        defaultTokenConfigured: Boolean(resolveWorldToken(DEFAULT_MOM_MCP_TOKEN_ENV)),
         refreshedAt: new Date().toISOString(),
       });
     } catch {

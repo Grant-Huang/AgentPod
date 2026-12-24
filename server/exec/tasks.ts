@@ -20,8 +20,8 @@ import { currentSharedScope, runInSharedScope } from '../sharedResults.ts';
  * - 并发上限 + 排队；预算（步数/Token/时间）；取消、重试、审批、升级；
  * - 幂等（conversationId + messageId）；审计日志；JSON 持久化与重启后状态恢复。
  */
-import fs from 'fs';
 import path from 'path';
+import { isPlainObject, readJsonFile, writeJsonFile } from '../jsonFile.ts';
 import type {
   AgentOutputPart,
   AgentRunRecord,
@@ -115,6 +115,19 @@ interface PersistedEntry {
   events: SeqEvent[];
 }
 
+/** 有一条读不懂就按损坏处理：悄悄丢掉它，下次保存就永久没了 */
+const isTaskFile = (raw: unknown): raw is { entries: PersistedEntry[] } =>
+  isPlainObject(raw) &&
+  Array.isArray(raw.entries) &&
+  raw.entries.every((e) => {
+    if (!isPlainObject(e) || !isPlainObject(e.task) || !isPlainObject(e.input) || !Array.isArray(e.events)) return false;
+    const t = e.task;
+    return (
+      ['taskId', 'conversationId', 'messageId', 'state', 'createdAt', 'updatedAt'].every((k) => typeof t[k] === 'string') &&
+      [t.runs, t.outputs, t.audit].every(Array.isArray)
+    );
+  });
+
 /** 任务路由为生成文件、却没有任何文件产出时的失败原因（会展示给用户） */
 export const ARTIFACT_MISSING_MESSAGE =
   '本次要求生成文件，但模型没有真正产出文件（未成功调用 create_artifact）。回复正文里的代码块、排版说明或下载链接都不是可下载的产物。请重试，或换用能力更强的模型。';
@@ -147,6 +160,9 @@ export class TaskManager {
   private stateListeners = new Set<(t: TaskRecord) => void>();
   private persistTimer: NodeJS.Timeout | null = null;
   private readonly file: string | null;
+  private loaded = false;
+  /** 任务记录读不出来或存不下的原因；正常时为 null */
+  storageError: string | null = null;
   private readonly maxConcurrent: number;
   private readonly getRunner: (tier: ExecutionTier) => AgentRunner;
 
@@ -159,6 +175,7 @@ export class TaskManager {
 
   // ───────────────────────── 查询 ─────────────────────────
   get(taskId: string): TaskRecord | undefined {
+    if (!this.tasks.has(taskId)) this.load();
     return this.tasks.get(taskId);
   }
 
@@ -188,6 +205,7 @@ export class TaskManager {
   }
 
   list(filter?: { conversationId?: string; activeOnly?: boolean }): TaskRecord[] {
+    this.load();
     return [...this.tasks.values()]
       .filter((t) => !filter?.conversationId || t.conversationId === filter.conversationId)
       .filter((t) => !filter?.activeOnly || isActiveState(t.state))
@@ -724,48 +742,65 @@ export class TaskManager {
 
   persistNow() {
     if (this.persistTimer) { clearTimeout(this.persistTimer); this.persistTimer = null; }
-    if (!this.file) return;
+    this.load(); // 记录文件还是坏的就不保存，任务照常在内存里运行
+    if (!this.file || !this.loaded) return;
+    const entries: PersistedEntry[] = this.list()
+      .slice(0, MAX_PERSISTED_TASKS)
+      .map((task) => ({
+        task,
+        input: persistable(this.inputs.get(task.taskId)!),
+        events: (this.events.get(task.taskId) || []).slice(-MAX_EVENTS_PER_TASK),
+      }));
     try {
-      const entries: PersistedEntry[] = this.list()
-        .slice(0, MAX_PERSISTED_TASKS)
-        .map((task) => ({
-          task,
-          input: persistable(this.inputs.get(task.taskId)!),
-          events: (this.events.get(task.taskId) || []).slice(-MAX_EVENTS_PER_TASK),
-        }));
-      const tmp = `${this.file}.tmp`;
-      fs.writeFileSync(tmp, JSON.stringify({ version: 1, entries }), { encoding: 'utf8', mode: 0o600 });
-      fs.renameSync(tmp, this.file); // 原子替换，避免崩溃时留下半截文件
+      writeJsonFile(this.file, '任务记录', { version: 1, entries }, 0);
+      this.storageError = null;
     } catch (err) {
-      console.warn('[tasks] 持久化失败:', err instanceof Error ? err.message : err);
+      this.reportStorageError(err); // 任务已经在跑，不能撤回；下次状态变化时会再存一次
     }
   }
 
+  /** 记下原因供接口返回；同一原因只写一次日志 */
+  private reportStorageError(err: unknown) {
+    const message = err instanceof Error ? err.message : '任务记录读写失败';
+    if (message !== this.storageError) console.warn(`[tasks] ${message}；任务照常执行，但重启后会丢失`);
+    this.storageError = message;
+  }
+
+  /**
+   * 读入历史任务，只在成功后标记完成。文件损坏时不当成“没有历史”，也不覆盖原件；
+   * 之后每次查询和保存都会重试，修好文件后无需重启，期间新建的任务会一并保留。
+   */
   private load() {
-    if (!this.file || !fs.existsSync(this.file)) return;
+    if (this.loaded) return;
+    let entries: PersistedEntry[] = [];
     try {
-      const data = JSON.parse(fs.readFileSync(this.file, 'utf8')) as { entries?: PersistedEntry[] };
-      let recoveredAny = false;
-      for (const { task, input, events } of data.entries || []) {
-        this.tasks.set(task.taskId, task);
-        this.inputs.set(task.taskId, input);
-        this.events.set(task.taskId, events || []);
-        this.idem.set(`${task.conversationId}:${task.messageId}`, task.taskId);
-        // 重启时没有存活的 Runner：queued/running 的任务只能标记为被中断，由用户决定重试
-        if (task.state === 'queued' || task.state === 'running') {
-          recoveredAny = true;
-          task.interrupted = true;
-          this.closeOpenRun(task, 'failed', '服务重启导致中断');
-          task.error = '服务重启导致任务中断，可点击重试';
-          this.audit(task, 'system', 'interrupted_by_restart');
-          task.state = 'failed';
-          task.updatedAt = new Date().toISOString();
-          this.pushUpdate(task, task.error);
-        }
-      }
-      if (recoveredAny) this.schedulePersist();
+      if (this.file) entries = readJsonFile(this.file, '任务记录', isTaskFile)?.entries ?? [];
     } catch (err) {
-      console.warn('[tasks] 读取持久化文件失败，已忽略:', err instanceof Error ? err.message : err);
+      this.reportStorageError(err);
+      return;
     }
+    this.loaded = true;
+    this.storageError = null;
+    let recoveredAny = false;
+    for (const { task, input, events } of entries) {
+      this.tasks.set(task.taskId, task);
+      this.inputs.set(task.taskId, input);
+      this.events.set(task.taskId, events);
+      // 文件损坏期间同一条消息可能已重新执行：以新任务为准
+      const key = `${task.conversationId}:${task.messageId}`;
+      if (!this.idem.has(key)) this.idem.set(key, task.taskId);
+      // 重启时没有存活的 Runner：queued/running 的任务只能标记为被中断，由用户决定重试
+      if (task.state === 'queued' || task.state === 'running') {
+        recoveredAny = true;
+        task.interrupted = true;
+        this.closeOpenRun(task, 'failed', '服务重启导致中断');
+        task.error = '服务重启导致任务中断，可点击重试';
+        this.audit(task, 'system', 'interrupted_by_restart');
+        task.state = 'failed';
+        task.updatedAt = new Date().toISOString();
+        this.pushUpdate(task, task.error);
+      }
+    }
+    if (recoveredAny) this.schedulePersist();
   }
 }

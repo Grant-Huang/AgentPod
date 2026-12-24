@@ -1,5 +1,5 @@
 /**
- * 只读世界调用的共享预算：总时限、最多两次重试、鉴权失败立即停止、连续失败隔离。
+ * 只读世界调用的共享预算：总时限、最多两次重试、鉴权失败立即停止、连续失败隔离（冷却后自动试探恢复）。
  * 记录按逻辑请求计，文案脱敏，不含令牌、地址或原始回包。
  */
 import { randomUUID } from 'node:crypto';
@@ -9,6 +9,8 @@ export const MAX_READ_RETRIES = 2;
 export const READ_DEADLINE_MS = 30_000;
 export const MAX_READ_ROWS = 1000;
 export const ISOLATE_AFTER_FAILURES = 3;
+/** 隔离后的冷却时长；期满放行一次试探，成功即恢复，失败则重新冷却 */
+export const ISOLATE_COOLDOWN_MS = 30_000;
 const MAX_LOG = 500;
 
 /** 建议门槛。真实部署基线建立前只作对照，不作为上线阻断。 */
@@ -51,7 +53,8 @@ export interface CallMetrics {
 
 const log: LogicalCallRecord[] = [];
 const consecutive = new Map<string, number>();
-const isolated = new Set<string>();
+/** 被隔离的读取 → 何时允许下一次试探（毫秒时间戳） */
+const isolated = new Map<string, number>();
 const accessFirst = new Map<string, boolean>();
 const accessLatest = new Map<string, { key: string; ok: boolean }>();
 const observedFields = new Map<string, string[]>();
@@ -85,12 +88,13 @@ export function isRetryableFailure(kind: FailureKind): boolean {
   return kind === 'timeout' || kind === 'rate_limit' || kind === 'unavailable';
 }
 
+/** 是否正处于暂停中。冷却期满即返回 false，让目录、草稿和巡检也能参与试探，不会一直停用。 */
 export function isToolIsolated(worldId: string, operation: string): boolean {
-  return isolated.has(keyOf(worldId, operation));
+  return (isolated.get(keyOf(worldId, operation)) ?? 0) > Date.now();
 }
 
 export function clearWorldIsolation(worldId: string): void {
-  for (const key of [...isolated]) {
+  for (const key of [...isolated.keys()]) {
     if (key.startsWith(`${worldId}\0`)) isolated.delete(key);
   }
   for (const key of [...consecutive.keys()]) {
@@ -151,7 +155,7 @@ function noteFailure(worldId: string, operation: string, kind: FailureKind): voi
   const key = keyOf(worldId, operation);
   const next = (consecutive.get(key) ?? 0) + 1;
   consecutive.set(key, next);
-  if (next >= ISOLATE_AFTER_FAILURES) isolated.add(key);
+  if (next >= ISOLATE_AFTER_FAILURES) isolated.set(key, Date.now() + ISOLATE_COOLDOWN_MS);
 }
 
 function noteSuccess(worldId: string, operation: string): void {
@@ -172,8 +176,18 @@ export async function runReadWithBudget<T>(input: {
   deadlineMs?: number;
   retryDelayMs?: number;
 }): Promise<T> {
-  if (isToolIsolated(input.worldId, input.operation)) {
-    throw new WorldError('ACCESS_DENIED', '这项读取连续失败，已暂停。请先重新验证后再试');
+  const isolatedKey = keyOf(input.worldId, input.operation);
+  const retryAt = isolated.get(isolatedKey);
+  // 冷却期满后的第一次调用是试探：只试一次、不重试，免得来源还没恢复又被连续打三次
+  const probing = retryAt !== undefined;
+  if (probing) {
+    const waitMs = retryAt - Date.now();
+    if (waitMs > 0) {
+      // 这是来源暂时读不到，不是权限变化：不能用 ACCESS_DENIED，否则桌面会清掉已显示的数据
+      throw new WorldError('WORLD_UNAVAILABLE', `这项读取连续失败，已暂停，约 ${Math.ceil(waitMs / 1000)} 秒后可自动重试`);
+    }
+    // 先占住名额，试探期间的其他并发调用仍按暂停处理
+    isolated.set(isolatedKey, Date.now() + (input.deadlineMs ?? READ_DEADLINE_MS));
   }
   const traceId = randomUUID();
   const started = Date.now();
@@ -222,7 +236,7 @@ export async function runReadWithBudget<T>(input: {
       const kind = classifyWorldFailure(error);
       if (attempts === 1) firstOutcome = kind;
       const delay = input.retryDelayMs ?? 20;
-      const canRetry = isRetryableFailure(kind) && attempts <= MAX_READ_RETRIES && Date.now() + delay < deadline;
+      const canRetry = !probing && isRetryableFailure(kind) && attempts <= MAX_READ_RETRIES && Date.now() + delay < deadline;
       if (!canRetry) {
         noteFailure(input.worldId, input.operation, kind);
         remember({
@@ -275,41 +289,6 @@ function readPath(data: Record<string, unknown>, name: string): { found: boolean
   return { found: true, value: cursor };
 }
 
-/** 查询结果按卡片字段核对。合法空数组不要求行内字段；声明了单位且回包带了单位时才比对。 */
-export function assertQuerySample(
-  fields: Array<{ name: string; unit?: string; nullable?: boolean }>,
-  data: Record<string, unknown>,
-): { empty: boolean } {
-  const rows = Array.isArray(data.items) ? data.items : null;
-  const required = fields.filter((field) => field.nullable !== true);
-  const present = (record: Record<string, unknown>, name: string) => readPath(record, name).found;
-  const inspected = inspectReadSample({
-    expectedFields: rows && rows.length === 0 ? [] : required.map((field) => field.name),
-    fields: rows && rows.length === 0 ? [] : required.filter((field) => present(data, field.name)).map((field) => field.name),
-    rows: rows ?? [data],
-    paginated: Object.hasOwn(data, 'next_cursor'),
-    cursor: typeof data.next_cursor === 'string' || data.next_cursor === null ? data.next_cursor : undefined,
-  });
-  const problems = [...inspected.problems];
-  if (rows && rows.length > 0) {
-    for (const field of required) {
-      for (const row of rows) {
-        if (!row || typeof row !== 'object' || Array.isArray(row) || !present(row as Record<string, unknown>, field.name)) {
-          problems.push(`缺少字段 ${field.name}`);
-          break;
-        }
-      }
-    }
-  }
-  for (const field of fields) {
-    if (!field.unit) continue;
-    const echoed = readPath(data, `${field.name}_unit`);
-    if (echoed.found && echoed.value !== field.unit) problems.push('单位与声明不一致');
-  }
-  if (problems.length > 0) throw new WorldError('INVALID_SOURCE_RESPONSE', problems[0] ?? '查询结果与卡片不一致');
-  return { empty: inspected.empty };
-}
-
 /**
  * 卡片字段是输出说明，不一定每次都出现。第一次非空成功记下当时实际出现的声明字段；
  * 之后同一工具版本若丢掉这些字段，按结构变化拒绝。合法空集不改基线。
@@ -318,16 +297,16 @@ export function noteOrCheckQueryFields(
   worldId: string,
   operation: string,
   version: string,
-  fields: Array<{ name: string; nullable?: boolean; nullMeans?: string }>,
+  fields: Array<{ name: string; nullable?: boolean }>,
   data: Record<string, unknown>,
 ): void {
   if (Array.isArray(data.items) && data.items.length > MAX_READ_ROWS) {
     throw new WorldError('INVALID_SOURCE_RESPONSE', '读取结果超过本次行数上限');
   }
   if (Array.isArray(data.items) && data.items.length === 0) return;
-  // MOM 声明“键省略”的阶段统计随窗口变化。仅允许 null 的字段仍须保持结构稳定。
+  // 声明可空的字段，省略键与返回 null 同义（都表示没有数据），不算结构变化；其余字段须保持稳定。
   const present = fields
-    .filter((field) => !(field.nullable === true && typeof field.nullMeans === 'string' && field.nullMeans.endsWith('，键省略')))
+    .filter((field) => field.nullable !== true)
     .filter((field) => readPath(data, field.name).found)
     .map((field) => field.name);
   const key = `${worldId}\0${operation}\0${version}`;
@@ -336,9 +315,9 @@ export function noteOrCheckQueryFields(
     observedFields.set(key, present);
     return;
   }
-  // 声明可空的父对象返回 null 时，子字段自然不存在，这是“没有数据”，不是结构变化
+  // 声明可空的父对象为 null 或省略时，子字段自然不存在，这是“没有数据”，不是结构变化
   const parentIsNull = (name: string) => fields.some((f) =>
-    f.nullable === true && name.startsWith(`${f.name}.`) && readPath(data, f.name).value === null);
+    f.nullable === true && name.startsWith(`${f.name}.`) && (readPath(data, f.name).value ?? null) === null);
   const missing = previous.filter((name) => !readPath(data, name).found && !parentIsNull(name));
   if (missing.length > 0) throw new WorldError('INVALID_SOURCE_RESPONSE', `缺少字段 ${missing[0]}`);
 }

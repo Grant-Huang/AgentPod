@@ -111,6 +111,7 @@ import { exportChartSvgToPng } from './a2uiChartPng';
 import { MermaidBlock } from './MermaidBlock';
 import { SvgBlock } from './SvgBlock';
 import { toFigureComponent } from '../shared/a2uiFigure';
+import { columnsToRows } from '../shared/chartRows';
 
 const SERIES_COLORS = A2UI_SERIES_COLORS;
 const HTML_ONLY_CHART_TYPES = new Set([
@@ -4015,6 +4016,17 @@ function tryParseVisualJson(code: string): unknown | null {
   }
 }
 
+/** 和其他组件放在一起的图表画不出来时，换成提示卡，不悄悄丢掉；单独一张图则由调用方显示源码 */
+function normalizeInlineGroup(list: Record<string, unknown>[], lang: string): A2UIComponent[] {
+  return list.flatMap((raw, idx): A2UIComponent[] => {
+    const component = normalizeInlineComponent(raw, idx, lang);
+    if (component) return [component];
+    if (raw.kind !== 'chart' || list.length < 2) return [];
+    const title = typeof raw.title === 'string' && raw.title ? raw.title : '图表';
+    return [{ id: `md_failed_${idx}`, kind: 'insight', title, summary: '这张图表没有画出来：数据格式无法识别', tone: 'warning', layout: 'full' }];
+  });
+}
+
 function normalizeInlineComponent(
   raw: Record<string, unknown>,
   idx: number,
@@ -4043,10 +4055,10 @@ function normalizeInlineComponent(
                 : 'unknown';
 
   if (inferredKind === 'composite' && Array.isArray(raw.children)) {
-    const children = raw.children
-      .filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object'))
-      .map((c, cIdx) => normalizeInlineComponent(c, cIdx, 'a2ui'))
-      .filter((c): c is A2UIComponent => Boolean(c));
+    const children = normalizeInlineGroup(
+      raw.children.filter((c): c is Record<string, unknown> => Boolean(c && typeof c === 'object')),
+      'a2ui'
+    );
     if (children.length === 0) return null;
     const rawLayout = String(raw.layout || 'bento');
     const layout = (['bento', 'split_2', 'master_detail'].includes(rawLayout)
@@ -4134,6 +4146,7 @@ function normalizeInlineComponent(
   }
 
   if (inferredKind === 'chart') {
+    raw = columnsToRows(raw);
     let rawData: unknown = Array.isArray(raw.data)
       ? raw.data
       : Array.isArray(raw.dataJson)
@@ -4329,10 +4342,10 @@ export function InlineVisualCodeBlock({
       ? ((parsed as Record<string, unknown>).components as unknown[])
       : [parsed];
 
-  const components = list
-    .filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'))
-    .map((x, idx) => normalizeInlineComponent(x, idx, normalizedLang))
-    .filter((x): x is A2UIComponent => Boolean(x));
+  const components = normalizeInlineGroup(
+    list.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object')),
+    normalizedLang
+  );
 
   if (components.length === 0) {
     return (

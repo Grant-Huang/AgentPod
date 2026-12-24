@@ -67,7 +67,11 @@ describe('readChatCompletionStream', () => {
     );
   });
 
-  it('流里出现 error 块：报错并带上原因', async () => {
+  it('流里出现 error 块：只给归类后的提示，不转发原文', async () => {
+    await assert.rejects(
+      readChatCompletionStream(sseResponse(sse({ error: { message: 'org-secret at http://10.0.0.8' } }))),
+      (e: Error) => /输出过程中返回错误/.test(e.message) && !/org-secret|10\.0\.0\.8/.test(e.message),
+    );
     await assert.rejects(readChatCompletionStream(sseResponse(sse({ error: { message: '额度不足' } }))), /额度不足/);
   });
 

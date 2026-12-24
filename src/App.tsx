@@ -1421,21 +1421,16 @@ export default function App() {
     onSnapshot: setCognition,
   });
 
+  /** 保存冲突策略；失败时抛错，由设置页提示原因，界面保持原来的选择 */
   const handleChangeConflictPolicy = useCallback(async (policy: ConflictPolicy) => {
-    setConflictPolicy(policy);
-    try {
-      const res = await fetch('/api/workspace/prefs', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ conflictPolicy: policy }),
-      });
-      const data = await res.json();
-      if (res.ok && data.prefs?.conflictPolicy) {
-        setConflictPolicy(data.prefs.conflictPolicy);
-      }
-    } catch {
-      // Ignore
-    }
+    const res = await fetch('/api/workspace/prefs', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ conflictPolicy: policy }),
+    });
+    const data = await res.json().catch(() => null);
+    if (!res.ok || !data?.prefs?.conflictPolicy) throw new Error(data?.error || '保存冲突策略失败');
+    setConflictPolicy(data.prefs.conflictPolicy);
   }, []);
 
   useEffect(() => {

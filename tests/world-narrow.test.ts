@@ -121,12 +121,45 @@ describe('策略文件', () => {
     assert.deepEqual(fs.readdirSync(dir), ['p.json']);
   });
 
-  it('文件损坏：不崩溃，按"没有收窄"处理（世界原样，不会拓宽权限）', () => {
+  it('文件损坏：所有世界停用、不碰后端、拒绝写入并保留原件；修好后恢复', async () => {
+    for (const bad of ['{ not json', '[]', '{"disabledOps":{"w":"op1"}}', '{"disconnected":[]}']) {
+      const file = path.join(tmp(), 'p.json');
+      fs.writeFileSync(file, bad);
+      const p = new FileWorldPolicy(file);
+      assert.match(p.problem()!, /世界策略文件/);
+      assert.equal(p.problem()!.includes(file), false, '说明里不带路径');
+      const w = await world();
+      const reg = track(new WorldRegistry(p));
+      reg.register({ worldId: 'w', label: 'W', backend: w.backend });
+      await assert.rejects(reg.observe('w', { selection: { type: 'work_order' } }), code('ACCESS_DENIED'));
+      assert.equal(reg.activeSize(), 0);
+      const [item] = await reg.overview();
+      assert.equal(item.status, 'disconnected');
+      assert.match(item.reason!, /世界策略文件/);
+      assert.throws(() => p.setOpEnabled('w', 'op1', true), /世界策略文件/);
+      assert.throws(() => p.setConnections({ w: null }), /世界策略文件/);
+      assert.throws(() => new FileWorldPolicy(file, true), /世界策略文件/, '切换来源时也不能用空策略替换原件');
+      assert.equal(fs.readFileSync(file, 'utf8'), bad);
+
+      fs.writeFileSync(file, '{"version":1,"disabledOps":{"w":["op1"]}}');
+      const fixed = new FileWorldPolicy(file);
+      assert.equal(fixed.problem(), null);
+      assert.deepEqual([...fixed.disabledOps('w')], ['op1']);
+    }
+  });
+
+  it('落盘失败：操作开关报错并撤回；自动登记基线不影响读取', () => {
     const dir = tmp();
-    const file = path.join(dir, 'p.json');
-    fs.writeFileSync(file, '{ not json');
-    const p = new FileWorldPolicy(file);
-    assert.equal(p.disabledOps('w').size, 0);
+    const p = new FileWorldPolicy(path.join(dir, 'p.json'));
+    p.setOpEnabled('w', 'op1', false);
+    fs.rmSync(dir, { recursive: true });
+    assert.throws(() => p.setOpEnabled('w', 'op1', true), /保存失败/);
+    assert.deepEqual([...p.disabledOps('w')], ['op1']);
+    const fp = { system: 's', instance: 'i', version: '1', mappingVersion: '1', revision: '1' };
+    p.setBaselineIfAbsent('w', fp);
+    assert.deepEqual(p.baseline('w'), fp);
+    assert.throws(() => p.acknowledge('w', { ...fp, version: '2' }), /保存失败/);
+    assert.deepEqual(p.baseline('w'), fp);
   });
 
   it('文件里的非法项被忽略', () => {

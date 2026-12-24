@@ -35,6 +35,7 @@
  *    **下一次独立调用**才会重新拉起；同一次调用内不自动重试。
  */
 import { createHmac, randomBytes } from 'node:crypto';
+import { restrictToOwner } from '../jsonFile.ts';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -242,6 +243,7 @@ function loadStoredWorldTokens(): Record<string, string> {
   try {
     const file = TOKEN_FILE();
     if (!fs.existsSync(file)) return {};
+    restrictToOwner(file);
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: Record<string, string> = {};
@@ -358,7 +360,8 @@ let reloading: Promise<WorldRegistry> | null = null;
 
 function buildWorldRegistryFromDisk(): { reg: WorldRegistry; entries: WorldConfigEntry[]; error: string | null; meta: WorldConfigMeta } {
   const meta = resolveWorldConfigFile();
-  const next = new WorldRegistry(new FileWorldPolicy(policyFilePath(meta)));
+  const policy = new FileWorldPolicy(policyFilePath(meta));
+  const next = new WorldRegistry(policy);
   let entries: WorldConfigEntry[] = [];
   let error: string | null = null;
   try {
@@ -372,7 +375,8 @@ function buildWorldRegistryFromDisk(): { reg: WorldRegistry; entries: WorldConfi
     error = err instanceof Error ? err.message : String(err);
     console.warn(`[world] 世界清单加载失败：${error}`);
   }
-  return { reg: next, entries, error, meta };
+  // 策略文件损坏时所有世界都停用，原因要在设置页看得到
+  return { reg: next, entries, error: error ?? policy.problem(), meta };
 }
 
 /** 读取配置并建立注册表；配置文件不存在返回空注册表；配置有误时返回空注册表并记录原因（不拖垮服务）。 */

@@ -311,6 +311,50 @@ describe('TaskManager', () => {
     await waitFor(() => m2.get(task.taskId)!.state === 'completed');
     fs.rmSync(file, { force: true });
   });
+
+  it('任务记录损坏：新任务照常执行、原件不变；修好后不重启即合并历史；保存失败有原因', async () => {
+    const fs = await import('node:fs');
+    const os = await import('node:os');
+    const path = await import('node:path');
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'tasks-file-'));
+    const file = path.join(dir, 'tasks.json');
+    const runner = () => new FakeRunner('native', async () => {});
+    try {
+      const m1 = mgr(runner(), undefined, { file });
+      const { task: old } = mk(m1, 'old');
+      await waitFor(() => m1.get(old.taskId)!.state === 'completed');
+      m1.persistNow();
+      const good = fs.readFileSync(file, 'utf8');
+      // 截断；以及只有一条读不懂（不能悄悄丢掉它）
+      const partial = JSON.parse(good);
+      partial.entries.push({ task: { taskId: 'x' } });
+      for (const bad of [good.slice(0, -20), JSON.stringify(partial)]) {
+        fs.writeFileSync(file, bad);
+        const m2 = mgr(runner(), undefined, { file });
+        const { task: fresh } = mk(m2, 'fresh');
+        await waitFor(() => m2.get(fresh.taskId)!.state === 'completed');
+        m2.persistNow();
+        assert.equal(fs.readFileSync(file, 'utf8'), bad);
+        assert.match(m2.storageError ?? '', /任务记录文件/);
+        fs.writeFileSync(file, good);
+        assert.ok(m2.get(old.taskId), '修好后不重启即可读到历史');
+        assert.equal(m2.storageError, null);
+        m2.persistNow();
+        const saved = JSON.parse(fs.readFileSync(file, 'utf8')).entries.map((e: any) => e.task.taskId);
+        assert.deepEqual(saved.sort(), [old.taskId, fresh.taskId].sort());
+        // 保存失败：目标换成非空目录
+        fs.rmSync(file);
+        fs.mkdirSync(path.join(file, 'x'), { recursive: true });
+        m2.persistNow();
+        assert.match(m2.storageError ?? '', /任务记录保存失败/);
+        fs.rmSync(file, { recursive: true });
+        m2.persistNow();
+        assert.equal(m2.storageError, null);
+      }
+    } finally {
+      fs.rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 // ───────────────────────── 端到端：假 OpenAI 兼容服务 ─────────────────────────

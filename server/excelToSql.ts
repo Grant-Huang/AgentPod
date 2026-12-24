@@ -2,7 +2,9 @@ import ExcelJS from 'exceljs';
 import initSqlJs, { type Database, type SqlJsStatic } from 'sql.js';
 import path from 'path';
 import crypto from 'crypto';
+import { Worker } from 'node:worker_threads';
 import { loadAttachment, loadAttachmentJson, saveAttachment } from './attachmentStore.ts';
+import type { SqlWorkerRequest, SqlWorkerResponse } from './sqlWorker.ts';
 import type { ColumnProfile, TableProfile, WorkbookSummary } from '../src/shared/types.ts';
 
 let sqlPromise: Promise<SqlJsStatic> | null = null;
@@ -327,101 +329,131 @@ export interface SqlExecutionResult {
   error?: string;
 }
 
+/** 没写最外层 LIMIT 时最多返回的行数 */
+const DEFAULT_MAX_ROWS = 200;
+/** 写了最外层 LIMIT 时的硬上限，与图表能用的最大行数（harness 的 MAX_ANALYSIS_ROWS）一致 */
+const HARD_MAX_ROWS = 5000;
+/** 单条查询的执行时限；超时会终止查询线程 */
+const SQL_TIMEOUT_MS = 10_000;
+/** 查询线程里最多同时保留几个工作簿的副本 */
+const MAX_WORKER_WORKBOOKS = 4;
+
+/** REPLACE 只拦写入语句 REPLACE INTO；REPLACE() 是只读的字符串函数 */
 const FORBIDDEN_SQL_PATTERN =
-  /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE|TRUNCATE|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX)\b/i;
+  /\b(INSERT|UPDATE|DELETE|DROP|ALTER|CREATE|REPLACE\s+INTO|TRUNCATE|ATTACH|DETACH|PRAGMA|VACUUM|REINDEX)\b/i;
 
-export function executeReadOnlySql(workbookId: string, rawSql: string): SqlExecutionResult {
-  const start = Date.now();
-  const session = getWorkbookSession(workbookId);
-  if (!session) {
-    return {
-      ok: false,
-      columns: [],
-      rows: [],
-      rowCount: 0,
-      durationMs: Date.now() - start,
-      error: '当前会话工作簿不存在或已过期，请重新上传或载入示例数据集。',
-    };
+/**
+ * 把字符串、带引号的标识符和注释替换成等长空格，供关键字检查使用：
+ * 否则 'last update'、'a;b' 这类数据内容会被误判成写入语句或多条语句。
+ */
+function maskSqlLiterals(sql: string): string {
+  return sql.replace(
+    /'[^']*(?:'|$)|"[^"]*(?:"|$)|`[^`]*(?:`|$)|\[[^\]]*(?:\]|$)|--[^\n]*|\/\*[\s\S]*?(?:\*\/|$)/g,
+    (m) => ' '.repeat(m.length),
+  );
+}
+
+/** 最外层（不在任何括号里）是否写了 LIMIT；子查询里的 LIMIT 管不住最终行数。入参须是屏蔽过的语句。 */
+function hasOuterLimit(masked: string): boolean {
+  let depth = 0;
+  for (const token of masked.match(/[()]|\bLIMIT\b/gi) ?? []) {
+    if (token === '(') depth += 1;
+    else if (token === ')') depth -= 1;
+    else if (depth === 0) return true;
   }
+  return false;
+}
 
-  const cleaned = rawSql
-    .trim()
-    .replace(/;+\s*$/, '');
+let sqlWorker: Worker | null = null;
+/** 当前查询线程里已有的工作簿，按最近使用排序（最久未用的在前） */
+let workerWorkbooks: string[] = [];
+/** 查询依次执行：一条没结束前，下一条在这里排队，时限从真正开始执行时算起 */
+let sqlQueue: Promise<unknown> = Promise.resolve();
 
-  if (!cleaned) {
-    return {
-      ok: false,
-      columns: [],
-      rows: [],
-      rowCount: 0,
-      durationMs: Date.now() - start,
-      error: 'SQL 语句为空。',
-    };
-  }
+function dropSqlWorker(): void {
+  const old = sqlWorker;
+  sqlWorker = null;
+  workerWorkbooks = [];
+  old?.removeAllListeners();
+  // 移除监听后，终止过程中的报错不能变成未捕获异常
+  old?.on('error', () => {});
+  void old?.terminate();
+}
 
-  if (cleaned.includes(';')) {
-    return {
-      ok: false,
-      columns: [],
-      rows: [],
-      rowCount: 0,
-      durationMs: Date.now() - start,
-      error: '只允许单条只读 SELECT / WITH 查询语句。',
-    };
-  }
+/** 在查询线程里执行一条语句；超时或线程崩溃时丢弃该线程，下一条查询会用新线程。 */
+function runInWorker(session: WorkbookSession, sql: string, maxRows: number, timeoutMs: number): Promise<SqlWorkerResponse> {
+  return new Promise((resolve) => {
+    // execArgv 置空：不继承 tsx 等加载参数，由 Node 22 直接执行 .ts
+    const worker = (sqlWorker ??= new Worker(new URL('./sqlWorker.ts', import.meta.url), { execArgv: [] }));
+    const known = workerWorkbooks.includes(session.workbookId);
+    workerWorkbooks = [...workerWorkbooks.filter((id) => id !== session.workbookId), session.workbookId];
+    const evict = workerWorkbooks.splice(0, Math.max(0, workerWorkbooks.length - MAX_WORKER_WORKBOOKS));
 
-  if (!/^(SELECT|WITH)\b/i.test(cleaned) || FORBIDDEN_SQL_PATTERN.test(cleaned)) {
-    return {
-      ok: false,
-      columns: [],
-      rows: [],
-      rowCount: 0,
-      durationMs: Date.now() - start,
-      error: '安全策略拦截：沙箱仅允许执行只读 SELECT 或 WITH 查询。',
-    };
-  }
-
-  const boundedSql = /\bLIMIT\b/i.test(cleaned) ? cleaned : `${cleaned} LIMIT 200`;
-
-  try {
-    const stmt = session.db.prepare(boundedSql);
-    const columns = stmt.getColumnNames();
-    const rows: Record<string, string | number | null>[] = [];
-
-    while (stmt.step()) {
-      const obj = stmt.getAsObject();
-      const row: Record<string, string | number | null> = {};
-      for (const col of columns) {
-        const val = obj[col];
-        if (val === undefined || val === null) {
-          row[col] = null;
-        } else if (typeof val === 'number' || typeof val === 'string') {
-          row[col] = val;
-        } else {
-          row[col] = String(val);
-        }
+    const finish = (res: SqlWorkerResponse, healthy: boolean) => {
+      clearTimeout(timer);
+      if (healthy) {
+        worker.removeAllListeners();
+        // 空闲时线程崩溃也要丢弃，否则下一条查询会等一个已经不在的线程
+        worker.on('error', () => { if (sqlWorker === worker) dropSqlWorker(); });
+        worker.unref(); // 空闲线程不阻止进程退出
+      } else {
+        dropSqlWorker();
       }
-      rows.push(row);
-    }
-    stmt.free();
+      resolve(res);
+    };
+    const timer = setTimeout(
+      () => finish({ ok: false, error: `查询超过 ${timeoutMs / 1000} 秒仍未完成，已中止。请缩小范围或简化语句（检查递归是否有终止条件）。` }, false),
+      timeoutMs,
+    );
+    worker.removeAllListeners();
+    worker.ref();
+    worker.on('message', (res: SqlWorkerResponse) => finish(res, true));
+    worker.on('error', () => finish({ ok: false, error: '查询线程异常退出，请简化语句后重试。' }, false));
+    worker.on('exit', () => finish({ ok: false, error: '查询线程异常退出，请简化语句后重试。' }, false));
+    const request: SqlWorkerRequest = {
+      workbookId: session.workbookId,
+      ...(known ? {} : { bytes: session.db.export() }),
+      evict,
+      sql,
+      maxRows,
+    };
+    worker.postMessage(request);
+  });
+}
 
-    return {
-      ok: true,
-      columns,
-      rows,
-      rowCount: rows.length,
-      durationMs: Date.now() - start,
-    };
-  } catch (err) {
-    const message = err instanceof Error ? err.message : String(err);
-    return {
-      ok: false,
-      columns: [],
-      rows: [],
-      rowCount: 0,
-      durationMs: Date.now() - start,
-      error: message,
-    };
+/**
+ * 执行一条只读查询。校验在主线程完成，执行放在独立线程，慢查询不会卡住服务。
+ * @param timeoutMs 执行时限，只有测试需要改
+ */
+export async function executeReadOnlySql(
+  workbookId: string,
+  rawSql: string,
+  timeoutMs = SQL_TIMEOUT_MS,
+): Promise<SqlExecutionResult> {
+  const start = Date.now();
+  const fail = (error: string): SqlExecutionResult => ({
+    ok: false, columns: [], rows: [], rowCount: 0, durationMs: Date.now() - start, error,
+  });
+  const session = getWorkbookSession(workbookId);
+  if (!session) return fail('当前会话工作簿不存在或已过期，请重新上传或载入示例数据集。');
+
+  // 末尾的分号允许保留，其余位置出现分号即视为多条语句
+  const masked = maskSqlLiterals(rawSql).trim().replace(/[;\s]+$/, '');
+  if (!masked) return fail('SQL 语句为空。');
+  if (masked.includes(';')) return fail('只允许单条只读 SELECT / WITH 查询语句。');
+  if (!/^(SELECT|WITH)\b/i.test(masked) || FORBIDDEN_SQL_PATTERN.test(masked)) {
+    return fail('安全策略拦截：沙箱仅允许执行只读 SELECT 或 WITH 查询。');
+  }
+
+  const maxRows = hasOuterLimit(masked) ? HARD_MAX_ROWS : DEFAULT_MAX_ROWS;
+  const task = sqlQueue.then(() => runInWorker(session, rawSql, maxRows, timeoutMs));
+  sqlQueue = task.catch(() => {}); // 一条失败不影响后面排队的
+  try {
+    const res = await task;
+    if (!res.ok) return fail(res.error);
+    return { ok: true, columns: res.columns, rows: res.rows, rowCount: res.rows.length, durationMs: Date.now() - start };
+  } catch {
+    return fail('查询线程启动失败，请稍后重试。');
   }
 }
 

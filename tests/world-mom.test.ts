@@ -30,7 +30,7 @@ test('价值流接受有界字符串列表，拒绝嵌套、混合与超限参�
   }
 });
 
-test('阶段键可依声明省略，普通可空字段及必需字段继续检查', () => {
+test('声明可空的键可以省略，必需字段继续检查', () => {
   const fields = [
     { name: 'waiting.rework', nullable: true, nullMeans: '当前窗口没有此阶段记录，键省略' },
     { name: 'metric', nullable: true, nullMeans: '缺少证据' }, { name: 'wip' },
@@ -38,11 +38,11 @@ test('阶段键可依声明省略，普通可空字段及必需字段继续检�
   const read = (data: Record<string, unknown>) => noteOrCheckQueryFields('mes', 'lean', 'v1', fields, data);
   read({ waiting: { rework: 9 }, metric: 2, wip: 1 });
   read({ waiting: {}, metric: null, wip: 2 });
-  assert.throws(() => read({ waiting: {}, wip: 2 }), /缺少字段 metric/);
+  read({ waiting: {}, wip: 2 }); // 不依赖说明文字里的措辞
   assert.throws(() => read({ waiting: {}, metric: null }), /缺少字段 wip/);
 });
 
-test('可空父对象返回 null 时子字段不算丢失，父对象存在却缺子字段仍拒绝', () => {
+test('可空父对象为 null 或省略时子字段不算丢失，父对象存在却缺子字段仍拒绝', () => {
   const fields = [
     { name: 'postings', nullable: true, nullMeans: '过滤时不返回全局计数' }, { name: 'postings.posted' },
     { name: 'total' }, { name: 'total.count' },
@@ -51,7 +51,7 @@ test('可空父对象返回 null 时子字段不算丢失，父对象存在却�
   read({ postings: { posted: 0 }, total: { count: 1 } });
   read({ postings: null, total: { count: 1 } });
   assert.throws(() => read({ postings: {}, total: { count: 1 } }), /缺少字段 postings\.posted/);
-  assert.throws(() => read({ total: { count: 1 } }), /缺少字段 postings/);
+  read({ total: { count: 1 } }); // 可空父对象省略键与 null 同义
   // 未声明可空的父对象变成 null 仍是结构变化
   assert.throws(() => read({ postings: null, total: null }), /缺少字段 total\.count/);
 });

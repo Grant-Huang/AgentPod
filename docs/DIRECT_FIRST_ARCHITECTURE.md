@@ -202,7 +202,7 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 | `confine.ts` | Pi 工具路径约束，阻断落在任务工作目录之外的文件读写与符号链接逃逸 |
 | `dockerSandbox.ts` | `DockerSandbox`：`AGENTPOD_PI_SANDBOX=docker` 时在一次性无网络容器内运行 bash/Python |
 | `workspaceArtifacts.ts` | 收集 Pi 工作目录产出并登记为受限下载产物 |
-| `tasks.ts` | `TaskManager`：Task/Run ID、并发与排队、预算、取消/重试/审批、幂等、审计、持久化与重启恢复、SSE 回放 |
+| `tasks.ts` | `TaskManager`：Task/Run ID、并发与排队、预算、取消/重试/审批、幂等、审计、持久化与重启恢复（记录文件损坏时保留原件、新任务只在内存运行，修好后自动合并）、SSE 回放 |
 | `conversations.ts` | Conversation 状态（`receiving/responding/waiting/continuing`），与 Execution 状态独立 |
 | `guard.ts` | 写操作风险判定与 Action 校验（企业权限/审批系统的接入点） |
 | `routelog.ts` | 路由日志与统计（`/api/routing/stats`） |
@@ -222,7 +222,7 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 | `POST /api/ab/plan` | 独立生成推荐契约，不接收参评结果，取消不影响两侧。 |
 | `POST /api/ab/judge` | 按确认快照评审，兼容旧固定量表。[设计](AB_EVALUATION.md) |
 | `POST /api/chat/stream` | `enterpriseAssets: "none"` 在路由前隔离历史、文档和工作簿，并在 Native 排除技能、DAG、记忆与世界工具。新增可选字段 `conversationId`、`messageId`（幂等）、`detach`、`supersedes`（追问合并重做要取代的任务 ID，只认本会话的任务）。`detach:true`：Direct 确认后结束 SSE，任务后台继续；缺省：SSE 保持到任务结束（A/B 对比沿用） |
-| `GET /api/tasks[?conversationId=&active=1]` / `GET /api/tasks/:id` | 任务列表/详情（含 Run、审计、预算、输出部件） |
+| `GET /api/tasks[?conversationId=&active=1]` / `GET /api/tasks/:id` | 任务列表/详情（含 Run、审计、预算、输出部件）；记录文件读不出来或存不下时，列表附带 `storageError` |
 | `GET /api/tasks/:id/stream?after=<seq>` | 订阅任务事件；先回放再实时；断线用最后的 `id` 重连 |
 | `POST /api/tasks/:id/cancel` · `/retry` · `/approval {approved}` | 取消 / 重试 / 审批 |
 | `GET /api/conversations/:id` | 会话状态与进行中的任务 |
@@ -281,6 +281,9 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 
 Native 默认：最大步数取 `settings.maxSteps`(≤8)、Token 80k、超时 3 分钟；Pi：50 步、500k Token、30 分钟。
 超时/Token 超限经 `AbortSignal` 协作式中止并标记 `failed`；取消立即进入 `cancelled`，迟到事件被丢弃。
+
+**步数用完时先出看板**：表格分析已查到数据、看板还没出、也没有升级到强模型时，Native 多走一步，只提供 `emit_report_ui`，
+模型出看板或直接用文字回答。它代替最后单独写总结的那次调用；这一步仍没有结果时，再按“最终总结”处理。
 
 ## Native → Pi 升级
 

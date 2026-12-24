@@ -12,10 +12,14 @@
  *  - singleLine：部署方确认“这个来源的运行里只有一条产线”（见 docs/SHIFT_ATTAINMENT_SCENARIO.md §7）。
  *    它不放开任何操作，只影响班次达成如何解读合格量；记录绑定确认时的来源指纹，换源即失效。
  *
+ *  - domains：每个世界最近一次在卡片里声明的业务域。来源离线时读不到卡片，靠它知道这个业务域仍被占用，
+ *    同域的另一个来源不会因此自动顶上（设计宪章第 7 条）；重启后同样有效。
+ *
  * 写操作不在这里开：v1.1 里 kind=write 的操作在批准流程做出来之前一律不可调用，与本文件无关。
  */
 import fs from 'fs';
 import path from 'path';
+import { isPlainObject, JsonFileError, readJsonFile, writeJsonFile } from '../jsonFile.ts';
 import type { CardSource } from './types.ts';
 
 /** 来源指纹：只含用于"是否变了"的比较项，不含任何连接信息。 */
@@ -50,12 +54,18 @@ export interface SingleLineRecord {
 
 /** Registry 只依赖这个只读视图，便于测试时换成内存实现。 */
 export interface WorldPolicyView {
+  /** 策略文件损坏时的说明（此时所有世界按已断开处理）；正常返回 null */
+  problem(): string | null;
   /** 被关掉的操作 ID */
   disabledOps(worldId: string): ReadonlySet<string>;
   /** 已确认的来源基线；没有返回 undefined */
   baseline(worldId: string): SourceFingerprint | undefined;
   /** 第一次见到某世界时登记基线（已有则不覆盖） */
   setBaselineIfAbsent(worldId: string, fp: SourceFingerprint): void;
+  /** 最近一次在卡片里声明的业务域；从没连上过返回 undefined */
+  knownDomain(worldId: string): string | undefined;
+  /** 记下卡片声明的业务域（没有变化时不写盘） */
+  rememberDomain(worldId: string, domain: string): void;
   /** 用户确认来源变化：把当前来源记为新基线 */
   acknowledge(worldId: string, fp: SourceFingerprint): void;
   /** 关闭或重新打开某项操作（"打开"只是撤销自己之前的关闭，不能打开世界没提供的操作） */
@@ -77,16 +87,32 @@ interface PolicyFile {
   /** 旧文件没有这个字段：读取时补成空，不需要迁移 */
   disconnected: Record<string, DisconnectRecord>;
   singleLine: Record<string, SingleLineRecord>;
+  domains: Record<string, string>;
 }
 
 const isFp = (v: any): v is SourceFingerprint =>
   v && ['system', 'instance', 'version', 'mappingVersion', 'revision'].every((k) => typeof v[k] === 'string');
 
-/** 文件持久化的策略。文件损坏时不崩溃：按"没有任何收窄"处理会拓宽权限吗？不会——没有收窄就是世界原样，所以安全。 */
+/** 需要是「名字 → 值」对象的字段；缺省视为空 */
+const SECTIONS = ['disabledOps', 'baseline', 'disconnected', 'singleLine', 'domains'] as const;
+
+/** 整体结构是否可信。操作禁用列表读不懂时也算损坏：忽略它等于把关掉的操作重新打开。 */
+const isPolicyShape = (raw: unknown): raw is Record<string, any> =>
+  isPlainObject(raw) &&
+  SECTIONS.every((k) => raw[k] === undefined || isPlainObject(raw[k])) &&
+  Object.values(raw.disabledOps ?? {}).every(Array.isArray);
+
+/**
+ * 文件持久化的策略。
+ * 文件损坏时无从得知管理员关过什么、断开过谁，因此**所有世界按已断开处理**，并拒绝写入以保留原件；
+ * 修好文件后在设置页刷新即可恢复。
+ */
 export class FileWorldPolicy implements WorldPolicyView {
-  private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {}, disconnected: {}, singleLine: {} };
+  private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {}, disconnected: {}, singleLine: {}, domains: {} };
   private readonly file: string | null;
   private staged = false;
+  /** 文件损坏的说明；null 表示正常 */
+  private broken: string | null = null;
 
   /** 候选注册表只能在内存中修改策略。提交后才允许后续操作写盘。 */
   stagedContent(): string {
@@ -100,13 +126,14 @@ export class FileWorldPolicy implements WorldPolicyView {
   constructor(file: string | null, staged = false) {
     this.staged = staged;
     this.file = file;
-    if (file && fs.existsSync(file)) {
+    if (file) {
       try {
-        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
+        const raw = readJsonFile(file, '世界策略', isPolicyShape) ?? {};
         for (const [w, ops] of Object.entries(raw.disabledOps ?? {})) {
           if (Array.isArray(ops)) this.data.disabledOps[w] = ops.filter((x) => typeof x === 'string');
         }
         for (const [w, fp] of Object.entries(raw.baseline ?? {})) if (isFp(fp)) this.data.baseline[w] = fp;
+        for (const [w, d] of Object.entries(raw.domains ?? {})) if (typeof d === 'string') this.data.domains[w] = d;
         for (const [w, rec] of Object.entries(raw.disconnected ?? {})) {
           const r = rec as Record<string, unknown> | null;
           if (r && typeof r.at === 'string') this.data.disconnected[w] = { at: r.at, ...(typeof r.domain === 'string' ? { domain: r.domain } : {}) };
@@ -118,10 +145,15 @@ export class FileWorldPolicy implements WorldPolicyView {
           }
         }
       } catch (e) {
-        if (staged) throw new Error('策略文件读取失败');
-        console.warn(`[world] 策略文件读取失败，按"无收窄"处理：${e instanceof Error ? e.message : e}`);
+        if (staged) throw e; // 候选策略会整体替换文件，损坏时不能继续
+        this.broken = e instanceof Error ? e.message : '世界策略文件读取失败';
+        console.warn(`[world] ${this.broken}；修复前所有世界按已断开处理`);
       }
     }
+  }
+
+  problem(): string | null {
+    return this.broken;
   }
 
   disabledOps(worldId: string): ReadonlySet<string> {
@@ -130,15 +162,24 @@ export class FileWorldPolicy implements WorldPolicyView {
 
   /** 关闭或重新打开某项操作（只能在世界提供的范围内收窄；"打开"只是撤销自己之前的关闭）。 */
   setOpEnabled(worldId: string, opId: string, enabled: boolean): void {
-    const cur = new Set(this.data.disabledOps[worldId] ?? []);
+    const before = this.data.disabledOps[worldId];
+    const cur = new Set(before ?? []);
     if (enabled) cur.delete(opId);
     else cur.add(opId);
     if (cur.size) this.data.disabledOps[worldId] = [...cur].sort();
     else delete this.data.disabledOps[worldId];
-    this.save();
+    try {
+      this.save();
+    } catch (e) {
+      // 落盘失败：撤回内存里的改动，避免界面与重启后的状态不一致
+      if (before) this.data.disabledOps[worldId] = before;
+      else delete this.data.disabledOps[worldId];
+      throw e;
+    }
   }
 
   disconnected(worldId: string): DisconnectRecord | undefined {
+    if (this.broken) return { at: '' };
     return this.data.disconnected[worldId];
   }
 
@@ -186,21 +227,46 @@ export class FileWorldPolicy implements WorldPolicyView {
   setBaselineIfAbsent(worldId: string, fp: SourceFingerprint): void {
     if (this.data.baseline[worldId]) return;
     this.data.baseline[worldId] = fp;
-    this.save();
+    try {
+      this.save();
+    } catch (e) {
+      // 这是读取时的自动登记，不是用户操作：写不了盘不应让只读访问失败，本进程内仍按此基线比对
+      console.warn(`[world] 来源基线未能保存：${e instanceof Error ? e.message : '未知原因'}`);
+    }
+  }
+
+  knownDomain(worldId: string): string | undefined {
+    return this.data.domains[worldId];
+  }
+
+  rememberDomain(worldId: string, domain: string): void {
+    if (this.data.domains[worldId] === domain) return;
+    this.data.domains[worldId] = domain;
+    try {
+      this.save();
+    } catch (e) {
+      // 与来源基线相同：读取时的自动登记，写不了盘不应让只读访问失败
+      console.warn(`[world] 业务域记录未能保存：${e instanceof Error ? e.message : '未知原因'}`);
+    }
   }
 
   /** 用户确认"我知道来源变了"：把当前来源记为新基线。 */
   acknowledge(worldId: string, fp: SourceFingerprint): void {
+    const before = this.data.baseline[worldId];
     this.data.baseline[worldId] = fp;
-    this.save();
+    try {
+      this.save();
+    } catch (e) {
+      if (before) this.data.baseline[worldId] = before;
+      else delete this.data.baseline[worldId];
+      throw e;
+    }
   }
 
   private save(): void {
     if (this.staged || !this.file) return;
-    // 先写临时文件再改名，避免中途失败留下半个文件
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    if (this.broken) throw new JsonFileError(this.broken); // 不能用内存里的空策略覆盖原件
+    writeJsonFile(this.file, '世界策略', this.data);
   }
 }
 

@@ -126,7 +126,7 @@ export async function prepareReuse(
   for (const r of records) {
     if (r.kind === 'sql') {
       if (!opts.workbookId || r.workbookId !== opts.workbookId || disabled.some((t) => r.sql.includes(t))) continue;
-      const res = executeReadOnlySql(opts.workbookId, r.sql);
+      const res = await executeReadOnlySql(opts.workbookId, r.sql);
       if (!res.ok) continue;
       const added = add(r, `SQL（${r.purpose}，已在当前工作簿上重新执行）\n${r.sql}\n` +
         JSON.stringify({ rowCount: res.rowCount, columns: res.columns, rows: res.rows.slice(0, SQL_ROWS) }));

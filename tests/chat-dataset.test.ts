@@ -46,25 +46,25 @@ it('部署普通会话矩阵完整，包含全部输入格式、长文与并行�
 });
 it('真实 Excel 解析和 SQL 重算五轮黄金值', async () => {
   const { workbookId: id } = await ingestWorkbookBuffer(files('april.xlsx'), 'april.xlsx');
-  const row = (sql: string) => executeReadOnlySql(id, sql).rows[0];
-  const calc = (where: string) =>
+  const row = async (sql: string) => (await executeReadOnlySql(id, sql)).rows[0];
+  const calc = async (where: string) =>
     Object.values(
-      row(
+      await row(
         'select count(*) n,sum(input) m,sum(first_pass) k,round(100.0*sum(first_pass)/sum(input),2) pct from Production ' +
           where,
       ),
     );
   const b = "where line='B'",
     night = b + " and shift='N' and day>='2026-04-16'";
-  assert.deepEqual(calc(''), [360, 50400, 48870, 96.96]);
-  assert.deepEqual(calc(b), [120, 16800, 16110, 95.89]);
-  assert.deepEqual(calc(night), [30, 4365, 4050, 92.78]);
+  assert.deepEqual(await calc(''), [360, 50400, 48870, 96.96]);
+  assert.deepEqual(await calc(b), [120, 16800, 16110, 95.89]);
+  assert.deepEqual(await calc(night), [30, 4365, 4050, 92.78]);
   assert.equal(
-    row('select sum(minutes) m from Stops where batch in (select batch from Production ' + night + ')').m,
+    (await row('select sum(minutes) m from Stops where batch in (select batch from Production ' + night + ')')).m,
     332,
   );
   assert.deepEqual(
-    Object.values(row('select count(*) n,count(*)-count(minutes) missing,sum(minutes) m from Stops')),
+    Object.values(await row('select count(*) n,count(*)-count(minutes) missing,sum(minutes) m from Stops')),
     [192, 15, 2869],
   );
 });
