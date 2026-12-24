@@ -61,6 +61,11 @@ export function createDesktopBlockEngine() {
     return String(v);
   }
 
+  /** 明细单元格：整数和文字保持原值，小数收到 2 位（小于 1 的 4 位），避免露出 1229.031746031746 */
+  function cellValue(v) {
+    return typeof v === 'number' && !Number.isInteger(v) ? Number(v.toFixed(Math.abs(v) >= 1 ? 2 : 4)) : v;
+  }
+
   /** 路径与声明是否合法（不看数据）：规格规整时调用 */
   function checkShape(block) {
     var problems = [];
@@ -107,7 +112,7 @@ export function createDesktopBlockEngine() {
       var o = {};
       cols.forEach(function (c) {
         var x = pick(r, c.key);
-        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? x.value : null;
+        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? cellValue(x.value) : null;
       });
       return o;
     });
@@ -117,7 +122,7 @@ export function createDesktopBlockEngine() {
     return {
       ok: true, state: 'ok', rows: rows.length, shown: shown,
       columns: cols.map(function (c) { return { key: c.key, label: c.label || c.key }; }),
-      // 表格按原值显示，可见文本也用原值，宿主才能和渲染结果逐字比对
+      // 可见文本与表格用同一份值（shown），宿主才能和渲染结果逐字比对
       visible: cols.map(function (c) { return first[c.key]; }).filter(function (x) { return x !== null; }).map(String),
       signature: 'ok|list|' + cols.map(function (c) { return c.key; }).join(','),
     };
@@ -318,7 +323,6 @@ export function createDesktopBlockEngine() {
     }
     if (!order.length) return fail('all_null', '字段「' + c.value + '」没有有效数值');
     var total = order.reduce(function (s, k) { return s + sums[k]; }, 0);
-    if (total === 0) return fail('zero_denominator', '各类合计为 0，无法计算占比');
     var items = order.map(function (k) { return { label: k === '' ? '未给出' : k.slice(2), value: sums[k] }; })
       .sort(function (a, b) { return b.value - a.value; });
     var notes = [c.value ? '按「' + titleOf(c.value) + '」合计' : '按行数统计'];
@@ -327,12 +331,14 @@ export function createDesktopBlockEngine() {
       items = items.slice(0, MAX_BARS - 1).concat([{ label: '其余 ' + tail.length + ' 类', value: tail.reduce(function (s, t) { return s + t.value; }, 0) }]);
     }
     if (skipped) notes.push('缺少数值的 ' + skipped + ' 行未计入');
+    // 来源明确给出的 0 是真实结果（如没有缺料），照实画；只有占比没有意义
+    if (total === 0) notes.push('各类都是 0，不计算占比');
     var max = Math.max.apply(null, items.map(function (t) { return t.value; }));
     var run = 0;
     items = items.map(function (t) {
       run += t.value;
-      var cum = run / total;
-      return { label: t.label, h: t.value / max, cum: cum, text: fmtScalar(t.value) + (c.unit ? ' ' + c.unit : ''), cumText: (cum * 100).toFixed(1) + '%' };
+      var cum = total === 0 ? null : run / total;
+      return { label: t.label, h: total === 0 ? 0 : t.value / max, cum: cum, text: fmtScalar(t.value) + (c.unit ? ' ' + c.unit : ''), cumText: cum === null ? '—' : (cum * 100).toFixed(1) + '%' };
     });
     var head = '合计 ' + fmtScalar(total) + (c.unit ? ' ' + c.unit : '');
     return { ok: true, notes: notes, model: { items: items, total: head },

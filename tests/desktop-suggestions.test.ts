@@ -14,7 +14,7 @@ const world = (worldId: string, operations: DesktopWorldOperation[], over: Parti
 const ids = (worlds: DesktopWorldOption[]) => matchDesktopTopics(worlds).matches.map((m) => `${m.topic.id}:${m.world.worldId}`);
 
 /** 假来源：按操作编号和参数给业务数据，并记录调用 */
-async function source(operation: Record<string, unknown>, answer: (args: Record<string, unknown>) => Record<string, unknown> | undefined) {
+async function source(operation: Record<string, unknown> | Array<Record<string, unknown>>, answer: (args: Record<string, unknown>, id: string) => Record<string, unknown> | undefined) {
   const calls: Array<Record<string, unknown>> = [];
   const reg = new WorldRegistry();
   reg.register({ worldId: 'mes', label: 'MES', backend: {
@@ -22,12 +22,12 @@ async function source(operation: Record<string, unknown>, answer: (args: Record<
       return { accessMode: 'read_only', objectTypes: ['work_order'], eventKinds: [], snapshotConsistency: 'consistent', actions: [],
         card: { cardVersion: '1.2', cardRevision: 'rev1', domain: { id: 'mes', label: '制造' }, identifiers: [],
           source: { system: 'test', label: 'MES', instance: 'line-01', version: '1', mappingVersion: '1' },
-          operations: [{ label: '读取', capability: 'production', kind: 'query', status: 'enabled', parameters: [], ...operation } as never] } };
+          operations: [operation].flat().map((o) => ({ label: '读取', capability: 'production', kind: 'query', status: 'enabled', parameters: [], ...o })) as never } };
     },
     async observe() { throw new Error('unexpected'); },
     async query(req) {
       calls.push(req.arguments as Record<string, unknown>);
-      const data = answer(req.arguments as Record<string, unknown>);
+      const data = answer(req.arguments as Record<string, unknown>, req.operation);
       if (!data) throw new Error('读取失败');
       return { operation: req.operation, truncated: false, data };
     },
@@ -112,6 +112,25 @@ it('必填信息：来源有候选值就用真实值试读；没有就标为待�
   const [gap] = (await verifiedSuggestions(none.reg, none.worlds, normalizeSpec)).ready;
   assert.equal(gap.status, 'needs_input');
   assert.equal(none.calls.length, 0);
+});
+
+it('班次达成：来源能列出班次时，示例取最近一条真实班次并试读通过', async () => {
+  const text = (name: string) => ({ name, type: 'string', required: true });
+  const plans = [
+    { line: 'LINE-B', shift: 'B-NIGHT', local_date: '2026-12-23' }, { line: 'LINE-A', shift: 'A-DAY', local_date: '2026-12-22' },
+  ];
+  const s = await source([
+    { id: 'attainment', produces: 'shift_attainment@1', parameters: [text('line'), text('shift'), text('local_date')] },
+    { id: 'plans', produces: 'shift_plans@1' },
+  ], (args, id) => id === 'plans' ? { items: plans } : {
+    attainment_rate: 0.8, gap_quantity: 20,
+    buckets: [{ start_minute: 0, end_minute: 60, qualified_quantity: 8, available_minutes: 60 }], echo: args.line,
+  });
+  const gap = (await verifiedSuggestions(s.reg, s.worlds, normalizeSpec)).ready.find((r) => r.id === 'shift-gap:mes')!;
+  assert.equal(gap.status, 'verified');
+  // 三项示例来自同一条班次，照填就能算出结果
+  assert.deepEqual(gap.required?.map((i) => i.example), ['LINE-B', 'B-NIGHT', '2026-12-23']);
+  assert.ok(s.calls.some((c) => c.line === 'LINE-B' && c.shift === 'B-NIGHT' && c.local_date === '2026-12-23'));
 });
 
 it('点开建议：用户给的值直接进读取参数，界面和生成拿到的是同一份已核验规格', async () => {
