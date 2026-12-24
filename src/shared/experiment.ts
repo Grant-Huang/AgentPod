@@ -265,7 +265,7 @@ export function toJudgeExperiment(spec: CompareExperimentSpec): JudgeExperimentI
 /** 初始界面里"要对比什么"单选项：每项一句话说明它回答什么问题 */
 export const EXPERIMENT_VARIABLES: ReadonlyArray<{ id: CompareVariable; label: string; question: string }> = [
   { id: 'model', label: '模型', question: '换一个模型，回答质量、速度和成本有什么变化？' },
-  { id: 'routing', label: '路由策略', question: '三阶段自动、Direct→Pi、只用 Pi 或仅直答，首字延迟、总耗时和效果差多少？' },
+  { id: 'routing', label: '路由策略', question: '三阶段自动、Direct 确认后转交或直接交给 Pi，首字延迟、总耗时和效果差多少？' },
   { id: 'thinking', label: '思考强度', question: '思考更久，质量提升值不值得多花的时间和 Token？' },
   { id: 'skill', label: '技能', question: '注入技能指令，到底有没有让结果更好？' },
   { id: 'dag', label: 'DAG', question: '走固定的 DAG 流程，比常规工作流更稳、更准吗？' },

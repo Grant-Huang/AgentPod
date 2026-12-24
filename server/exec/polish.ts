@@ -4,7 +4,7 @@
  */
 import { countEffectiveWords } from '../dagEngine.ts';
 import type { OutlineContract } from './outlineContract.ts';
-import { toNumber } from './sourceFidelity.ts';
+import { normalizeQuote, toNumber } from './sourceFidelity.ts';
 
 type Section = { paragraphs: string[]; takeaway: string };
 const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
@@ -76,6 +76,54 @@ export function applySeams(data: any, sections: Section[], found: ReturnType<typ
     }
   }
   return changed;
+}
+
+/**
+ * 删掉核对后仍站不住的说法，返回删了几处。叙述段按整句删，列表和表格按整行删；
+ * 小标题、表头不删，删空了的小标题一并去掉。删完没有正文时放弃，返回 0。
+ */
+export function dropClaims(section: Section, claims: string[]): number {
+  const keys = claims.map(normalizeQuote).filter((x) => x.length >= 6);
+  const hit = (s: string) => {
+    const own = normalizeQuote(s);
+    // 模型抄来的可能是半句，也可能连着几句
+    return own.length >= 6 && keys.some((k) => own.includes(k) || k.includes(own));
+  };
+  const heading = (l: string) => /^\s*#{1,6}\s/.test(l);
+  let removed = 0;
+  const paragraphs = section.paragraphs.flatMap((p) => {
+    const lines = p.split('\n');
+    const kept = lines.flatMap((line, i) => {
+      if (!line.trim() || heading(line)) return [line];
+      if (/^\s*\|/.test(line)) {
+        const head = /^\s*\|[\s:|-]+\|?\s*$/.test(line) || /^\s*\|[\s:|-]+\|?\s*$/.test(lines[i + 1] ?? '');
+        if (head || !hit(line)) return [line];
+        removed++;
+        return [];
+      }
+      if (/^\s*(?:[-*+]|\d+[.、)])\s/.test(line)) {
+        if (!hit(line)) return [line];
+        removed++;
+        return [];
+      }
+      // 句号后面的引号、括号归前一句
+      const parts = line.match(/[^。！？!?]+(?:[。！？!?]+[”’」』）)]*|$)/g) ?? [line];
+      const rest = parts.filter((s) => !hit(s));
+      if (rest.length === parts.length) return [line];
+      removed += parts.length - rest.length;
+      const next = rest.join('').trim();
+      // 粗体标记被拆开时整行去掉粗体，避免露出星号
+      return next ? [(next.match(/\*\*/g) ?? []).length % 2 ? next.replaceAll('**', '') : next] : [];
+    });
+    return kept.some((l) => l.trim()) ? [kept.join('\n')] : [];
+  });
+  const bare = (p: string) => p.split('\n').every((l) => !l.trim() || heading(l));
+  const body = paragraphs.filter((p, i) => !bare(p) || (paragraphs[i + 1] !== undefined && !bare(paragraphs[i + 1])));
+  const drop = hit(section.takeaway);
+  if ((!removed && !drop) || !body.some((p) => !bare(p))) return 0;
+  section.paragraphs = body;
+  if (drop) section.takeaway = '';
+  return removed + (drop ? 1 : 0);
 }
 
 /**
