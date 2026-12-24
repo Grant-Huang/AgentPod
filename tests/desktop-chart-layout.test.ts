@@ -154,4 +154,31 @@ describe('桌面图表布局 · 真实浏览器', () => {
       assert.ok(Math.abs(m.gap) < 1, `表头应固定在顶部，实际偏移 ${m.gap}`);
     } finally { await page.close(); }
   }));
+
+  it('排版类：宽屏按 8:4 并排且等高，窄屏逐行堆叠，指标在手机宽度下仍两两并排', guard(async () => {
+    const chart = (id: string) => `S.renderChart('#${id}',${LINE});`;
+    const { page, errors } = await open(
+      '<div id="f" style="width:1200px"><div class="ap-row"><div class="ap-stat" id="s1">1</div><div class="ap-stat" id="s2">2</div></div>' +
+      '<div class="ap-row"><div class="ap-w8" id="t"></div><div class="ap-w4" id="p"></div></div><div class="ap-row"><div id="d">明细</div></div></div>', chart('t') + chart('p'));
+    const at = async (w: number) => {
+      await page.evaluate((x: number) => { document.getElementById('f')!.style.width = x + 'px'; }, w);
+      await settle(page);
+      return page.evaluate(() => Object.fromEntries(['s1', 's2', 't', 'p', 'd', 'f'].map((id) => {
+        const r = document.getElementById(id)!.getBoundingClientRect();
+        return [id, { x: r.left, y: Math.round(r.top), w: r.width, h: Math.round(r.height) }];
+      })));
+    };
+    try {
+      const wide = await at(1200);
+      assert.equal(wide.t.y, wide.p.y);
+      assert.equal(wide.t.h, wide.p.h, '同一行等高');
+      assert.ok(Math.abs(wide.t.w / wide.p.w - 2) < 0.02, JSON.stringify(wide));
+      assert.equal(wide.d.w, 1200, '不写宽度类即占整行');
+      const phone = await at(366);
+      assert.equal(phone.s1.y, phone.s2.y, '指标仍并排');
+      assert.ok(phone.p.y > phone.t.y, '图逐行堆叠');
+      for (const id of ['t', 'p', 'd']) assert.equal(phone[id].w, 366, id + ' 占满且不溢出');
+      assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+  }));
 });

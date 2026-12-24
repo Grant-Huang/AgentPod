@@ -83,6 +83,13 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     st.id = 'ap-desktop-widgets-style';
     st.textContent = [
       '.apw-card{background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;box-sizing:border-box;min-height:100%;font-family:' + FONTS.sans + ';color:#0f172a;}',
+      // 页面排版用的行与宽度（12 份制）。用弹性换行而不是媒体查询：放不下就换行，剩余宽度自动填满
+      '.ap-row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px;}',
+      '.ap-row>*{box-sizing:border-box;min-width:min(100%,260px);flex:12 1 100%;}',
+      '.ap-row>.ap-stat{min-width:min(100%,150px);flex:1 1 0;}',
+      '.ap-row>.ap-w4{flex:4 1 0;}',
+      '.ap-row>.ap-w6{min-width:min(100%,320px);flex:6 1 0;}',
+      '.ap-row>.ap-w8{min-width:min(100%,440px);flex:8 1 0;}',
       '.apw-hdr{padding:6px 10px;border-bottom:1px solid #f1f5f9;display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
       '.apw-title{font-family:' + FONTS.display + ';font-size:13.5px;font-weight:600;color:#0f172a;margin:0;letter-spacing:-0.01em;}',
       '.apw-sub{font-size:11px;color:#64748b;margin:1px 0 0 0;}',
@@ -1383,6 +1390,8 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     return false;
   }
 
+  // 排版类在页面脚本运行前就要可用，不能等到第一次渲染组件
+  ensureStyles();
   // 供紧随其后注入的必需区块运行时取用；它在页面脚本之前取走并删除，不属于页面 SDK
   window.AgentPodDesktop.__cardKit = { mountCard: mountCard, textW: textW, fitText: fitText, palette: PALETTE };
   window.AgentPodDesktop.widgetsVersion = '1.1';

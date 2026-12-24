@@ -33,7 +33,7 @@ import {
   type SpecReadiness,
 } from '../src/shared/desktopSpec.ts';
 import type { ChatTraceItem, ModelEndpointConfig, ModelTokenRecord, TokenUsage } from '../src/shared/types.ts';
-import { describeBlockChart, missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { describeBlockChart, layoutBlocks, missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import {
   buildDesignFeedback,
   formatDesignFeedback,
@@ -564,11 +564,13 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
       : '',
     '首次读取使用确认的参数：' + JSON.stringify(plan.bindings),
     blocks?.length
-      ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，位置和样式由你决定；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。其余内容（布局、筛选、联动、说明）由你自由设计。\n' +
-        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}${b.chart ? '，宿主绘制' + describeBlockChart(b.chart) + '，请给整行宽度，页面不要重复画同一张图' : ''}）`).join('\n')
+      ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，按下面的排布骨架摆放；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。筛选、联动、说明由你设计。\n' +
+        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}${b.chart ? '，宿主绘制' + describeBlockChart(b.chart) + '，页面不要重复画同一张图' : ''}）`).join('\n') +
+        '\n\n排布骨架（分行与宽度已按区块类型算好，直接照抄；规格或用户对位置、大小另有要求时以要求为准；修改既有桌面而用户没提布局时，保留原来的排布）：\n' +
+        layoutBlocks(blocks).map((row) => `<div class="ap-row">${row.map((b) => `<div class="${b.width}" data-ap-block="${b.id}"></div>`).join('')}</div>`).join('\n')
       : '',
     blocks?.length && pageReads.length === 0
-      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写标题、区块说明、排版样式和上面的占位元素，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。'
+      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写页头标题、必要的区块说明和上面的排布骨架，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。'
       : '',
     list('假设', plan.assumptions),
   ]
@@ -1424,6 +1426,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。
 - 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（仅使用 \`invoke()\` 返回的真实数据），确保 26 种图表与 5 类制造分析预设的统计口径（Pareto 80%、SPC 样本标准差与7点规则、LOB%、Cp/Cpk、VSM PCE%、未平衡量等）与主对话完全一致。
 - 用户可以把桌面上的某个块"引用"到专属会话里提问（鼠标移上去出现「问问这个」）。\`renderChart\` / \`renderWidget\` 渲染的组件会自动带上可引用标记（用它的 \`title\`，指标卡用卡片标签）；组件可选传 \`bindingId\`（它的数据来自哪个已绑定操作，逐字照抄 operationId），宿主会用服务端读取记录核对，核对不了会如实告知会话，所以不要乱填。自己手写的关键区块（如自绘的表格、自定义卡片）请加 \`data-apw-ref="块的名称"\`，数据来自某个操作时再加 \`data-apw-binding="operationId"\`。筛选控件（input / select / textarea）请写清楚可见标签（\`<label>\` 或 \`aria-label\`），页面会把它们的当前值报给会话；不想上报的控件加 \`data-apw-private\`，密码框不会上报。
+- **版面**：外壳已内置排版类，不要自己写网格 CSS。每行一个 \`<div class="ap-row">\`，直接子元素用宽度类：单个指标 \`ap-stat\`（每行最多 4 个），分类图、帕累托、占比图 \`ap-w4\`，趋势图和时间轴 \`ap-w8\`，两张同等重要的图各 \`ap-w6\`，明细表和安灯墙不写宽度类即占整行。一行合计 12 份；同一行自动等高，窄屏自动换行。自上而下：页头一行（标题加筛选、刷新）→ 指标 → 异常与主图 → 原因 → 明细表。页面四周留白 10–12px，铺满宽度，不设 max-width；不要大横幅、整屏标题区或只起装饰作用的卡片。组件自带卡片和标题，外面不要再套卡片或重复写标题；不写章节编号、阅读步骤、要领卡这类说明文字，也不向使用者提“宿主”、操作 ID 或字段路径；图高用默认值，不传 \`height\`。
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！Manifest 里的 operationId 必须逐字照抄卡片里的完整 ID（包括域前缀），不得省略前缀或自行缩写。
 - 只为已启用且未被管理员关闭的操作提供控件。按卡片的 enum 生成下拉选项，发送原值并保留原类型；数值框使用 minValue / maxValue，文本框使用 maxLength。单对象读取先收集对象 ID，引用参数先查询卡片声明的来源操作，订阅先获取有效游标。前置条件未满足时解释下一步，不发送空参或伪造值。
