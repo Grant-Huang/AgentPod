@@ -8,7 +8,7 @@
  *   { id, label, worldId, operationId, type: 'list'|'number'|'string'|'boolean', path,
  *     columns?: [{ key, label? }],          // list：每行里要展示的字段子路径
  *     derived?: { agg, field?, denominator?, unit?, window?, grain?, zeroDenominator? },  // 可与 columns 并存：统计值和明细表都显示
- *     chart?: { kind: 'timeline'|'andon'|'pareto'|'trend', label, ... },   // list：由宿主绘制的图，字段见 checkChart；可与统计、明细并存
+ *     chart?: { kind: 'timeline'|'andon'|'pareto'|'trend'|'vsm', label, ... },   // list：由宿主绘制的图，字段见 checkChart；可与统计、明细并存
  *     allowEmpty?: { confirmed: true, reason } }  // 用户明确确认的可选空状态
  *
  * 路径以回包根为起点：命名查询是 `data.xxx`；Observe 是 `objects.xxx`（objects 为各对象的 state 数组）。
@@ -31,8 +31,9 @@ export function createDesktopBlockEngine() {
   var MAX_LANES = 30;
   var MAX_TILES = 60;
   var MAX_BARS = 15;
+  var MAX_STEPS = 24;
   // 每种图必须声明的字段；都是相对每一行的子路径
-  var CHART_FIELDS = { timeline: ['label', 'state', 'start', 'end'], andon: ['label', 'state'], pareto: ['label'], trend: ['label'] };
+  var CHART_FIELDS = { timeline: ['label', 'state', 'start', 'end'], andon: ['label', 'state'], pareto: ['label'], trend: ['label'], vsm: ['label', 'process', 'wait'] };
 
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function isBlank(v) { return v == null || (typeof v === 'string' && v.trim() === ''); }
@@ -94,7 +95,9 @@ export function createDesktopBlockEngine() {
     if (!need) return ['图表类型必须是 ' + Object.keys(CHART_FIELDS).join('、')];
     var missing = need.filter(function (k) { return !c[k]; });
     if (c.kind === 'trend' && (!Array.isArray(c.series) || !c.series.length)) missing.push('series');
-    return missing.length ? ['图表「' + c.kind + '」缺少字段声明 ' + missing.join('、')] : [];
+    if (missing.length) return ['图表「' + c.kind + '」缺少字段声明 ' + missing.join('、')];
+    // 节拍是整条价值流的一个值，不在明细行里，所以写从回包根开始的路径
+    return c.kind === 'vsm' && c.takt && !/^data(\.[A-Za-z_][\w-]*)+$/.test(c.takt) ? ['价值流图的 takt 要写回包路径，如 data.takt_minutes'] : [];
   }
 
   function fail(state, reason) {
@@ -200,10 +203,11 @@ export function createDesktopBlockEngine() {
     var keys = CHART_FIELDS[c.kind].map(function (k) { return c[k]; });
     if (c.kind === 'andon' && c.order) keys.push(c.order);
     if (c.kind === 'pareto' && c.value) keys.push(c.value);
+    if (c.kind === 'vsm') ['wip', 'count', 'order'].forEach(function (k) { if (c[k]) keys.push(c[k]); });
     if (c.kind === 'trend') keys = keys.concat(c.series.map(function (s) { return s.key; }));
     var absent = keys.filter(function (k) { return !rows.some(function (r) { return pick(r, k).found; }); });
     if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在');
-    var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend }[c.kind];
+    var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend, vsm: vsm }[c.kind];
     var out = draw(c, rows, root, titleOf);
     if (!out.ok) return out;
     var notes = out.notes;
@@ -213,7 +217,7 @@ export function createDesktopBlockEngine() {
     return {
       ok: true, state: 'ok', rows: rows.length,
       chart: Object.assign({ kind: c.kind, unit: c.unit || '', notes: notes }, out.model),
-      visible: out.visible.slice(0, 8), signature: 'ok|chart|' + c.kind + '|' + keys.join(','),
+      visible: out.visible.slice(0, 8), signature: 'ok|chart|' + c.kind + '|' + keys.concat(c.kind === 'vsm' && c.takt ? [c.takt] : []).join(','),
     };
   }
 
@@ -409,6 +413,69 @@ export function createDesktopBlockEngine() {
     var axis = [pts[0].x, pts[pts.length - 1].x];
     return { ok: true, notes: notes, model: { series: series, axis: axis, range: [fmtScalar(min), fmtScalar(max)] },
       visible: axis.concat(series.slice(0, 4).map(function (s) { return s.text; })) };
+  }
+
+  /**
+   * 价值流图：每行一道工序，按流经顺序画工序框、在制三角和时间阶梯。
+   * 来源没给的一律写“未提供”，不当作 0；加工占比只在每道工序都有数时才算，也不叫增值占比（增值要由用户界定）。
+   */
+  function vsm(c, rows, root) {
+    // 缺一道工序，流向和合计就都不对
+    if (root && root.partial) return fail('type_error', '来源还有未读取的工序，无法画出完整的价值流');
+    var unit = c.unit ? ' ' + c.unit : '';
+    var NONE = '未提供';
+    var steps = [];
+    for (var i = 0; i < rows.length; i++) {
+      var label = textAt(rows[i], c.label);
+      if (label === null) return fail('all_null', '第 ' + (i + 1) + ' 行没有工序名称，无法画出完整的价值流');
+      var at = c.order ? pick(rows[i], c.order).value : i;
+      if (!isNum(at)) return fail('type_error', '工序「' + label + '」的顺序不是数值');
+      var v = {};
+      ['process', 'wait', 'wip', 'count'].forEach(function (k) {
+        var x = c[k] ? pick(rows[i], c[k]).value : null;
+        v[k] = isNum(x) ? x : null;
+      });
+      if ([v.process, v.wait, v.wip, v.count].some(function (x) { return x !== null && x < 0; })) return fail('type_error', '工序「' + label + '」的时间或数量不能为负');
+      steps.push({ label: label, at: at, v: v });
+    }
+    if (c.order) {
+      steps.sort(function (a, b) { return a.at - b.at; });
+      for (var j = 1; j < steps.length; j++) if (steps[j].at === steps[j - 1].at) return fail('type_error', '工序「' + steps[j - 1].label + '」和「' + steps[j].label + '」顺序相同，无法确定流向');
+    }
+    var have = function (k) { return steps.filter(function (s) { return s.v[k] !== null; }); };
+    var sum = function (k) { return have(k).reduce(function (t, s) { return t + s.v[k]; }, 0); };
+    if (!have('process').length && !have('wait').length) return fail('all_null', '各工序的加工和等待时间都为空');
+    var show = function (x, u) { return x === null ? NONE : fmtScalar(x) + u; };
+
+    var notes = [];
+    var gaps = steps.filter(function (s) { return s.v.process === null || s.v.wait === null; }).length;
+    if (gaps) notes.push(gaps + ' 道工序缺少加工或等待时间，合计只含已有部分，不计算占比');
+    var idle = steps.filter(function (s) { return s.v.process === 0; }).map(function (s) { return s.label; });
+    if (idle.length) notes.push(idle.join('、') + ' 的加工时间为 0，来源没有记录到加工');
+    var counts = have('count').map(function (s) { return s.v.count; });
+    if (counts.some(function (n) { return n !== counts[0]; })) notes.push('各工序经过的数量不同，合计是逐工序相加，不等于实际周期');
+    if (!c.order) notes.push('工序按来源返回的顺序排列');
+    if (steps.length > MAX_STEPS) notes.push('只画出前 ' + MAX_STEPS + ' 道工序，共 ' + steps.length + ' 道，合计包含全部');
+    notes.push('图中不含工序换型和搬运时间');
+
+    var process = sum('process');
+    var total = process + sum('wait');
+    var summary = ['合计 ' + fmtScalar(total) + unit, '加工 ' + fmtScalar(process) + unit + (gaps || total === 0 ? '' : '（' + (process / total * 100).toFixed(1) + '%）'), '等待 ' + fmtScalar(sum('wait')) + unit];
+    var longest = have('wait').reduce(function (m, s) { return s.v.wait > (m ? m.v.wait : 0) ? s : m; }, null);
+    if (longest) summary.push('等待最长 ' + longest.label);
+    var takt = null;
+    if (c.takt) {
+      var hit = pick(root, c.takt);
+      if (!hit.found) return fail('missing_path', '节拍路径「' + c.takt + '」在回包里不存在');
+      if (hit.value !== null && !isNum(hit.value)) return fail('type_error', '节拍「' + c.takt + '」不是数值');
+      takt = hit.value;
+    }
+    var model = steps.slice(0, MAX_STEPS).map(function (s) {
+      return { label: s.label, longest: s === longest, process: show(s.v.process, unit), wait: show(s.v.wait, unit), wip: show(s.v.wip, ''), count: show(s.v.count, '') };
+    });
+    var taktText = '节拍 ' + show(takt, unit);
+    return { ok: true, notes: notes, model: { steps: model, summary: summary, takt: taktText },
+      visible: summary.concat([taktText, model[0].label, model[0].process, model[0].wait]) };
   }
 
   /** 统计值：按声明对明细行做受控计算 */

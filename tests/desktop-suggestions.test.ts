@@ -40,8 +40,8 @@ const VSM = { id: 'vsm', produces: 'lean_value_stream@1', parameters: [
   { name: 'demand_quantity', type: 'integer' }, { name: 'net_available_minutes', type: 'integer' }, { name: 'value_add_stages', type: 'array' },
 ] };
 const stream = (args: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
-  bottleneck: { work_center: 'WC-A' }, processing_minutes: 90, queue_minutes: 30,
-  steps: [{ sequence: 1, work_center: 'WC-A', processing_minutes_per_order: 9, waiting_minutes_per_order: 3, wip_order_count: 1 }],
+  bottleneck: { work_center: 'WC-A' }, processing_minutes: 90, queue_minutes: 30, rework_minutes: 0,
+  steps: [{ sequence: 1, work_center: 'WC-A', processing_minutes_per_order: 9, waiting_minutes_per_order: 3, wip_order_count: 1, order_count: 10 }],
   takt_minutes: args.demand_quantity ? Number(args.net_available_minutes) / Number(args.demand_quantity) : null,
   value_add_ratio: args.value_add_stages ? 0.75 : null, ...over,
 });
