@@ -1,5 +1,5 @@
 /** A/B 对照实验：评测方案规划、两侧并行执行与断线恢复、重试、评审。 */
-import React, { useRef } from 'react';
+import React, { useRef, useState } from 'react';
 import type { JudgeRunOptions } from '../components/compare/ExperimentCard';
 import { DEFAULT_CONTEXT_CONFIG } from '../components/ContextDrawer';
 import { buildAdvice } from '../shared/advice';
@@ -58,14 +58,11 @@ interface ExperimentsDeps {
   enterpriseAssets: EnterpriseAssetScope;
   sessions: ChatSession[];
   abortControllersRef: React.RefObject<Map<string, Set<AbortController>>>;
-  judgeAbortRef: React.RefObject<Map<string, AbortController>>;
   beginStream: (sessionId: string, controller: AbortController) => void;
   endStream: (sessionId: string, controller: AbortController) => void;
   isStreaming: boolean;
   setBannerError: (text: string | null) => void;
   requestSessionTitle: (sessionId: string, userPrompt: string, assistantReply: string) => Promise<void>;
-  setJudgingIds: React.Dispatch<React.SetStateAction<Set<string>>>;
-  setJudgeErrors: React.Dispatch<React.SetStateAction<Record<string, string>>>;
 }
 
 /** 对照实验的执行与评审 */
@@ -83,15 +80,17 @@ export function useExperiments(deps: ExperimentsDeps) {
     enterpriseAssets,
     sessions,
     abortControllersRef,
-    judgeAbortRef,
     beginStream,
     endStream,
     isStreaming,
     setBannerError,
     requestSessionTitle,
-    setJudgingIds,
-    setJudgeErrors,
   } = deps;
+
+  /** 正在评审的实验卡 id（评审进行中即使切换会话，结果也会回写到对应实验卡） */
+  const [judgingIds, setJudgingIds] = useState<Set<string>>(() => new Set());
+  const [judgeErrors, setJudgeErrors] = useState<Record<string, string>>({});
+  const judgeAbortRef = useRef<Map<string, AbortController>>(new Map());
 
   /**
    * 运行一轮对照实验：把共享提示发给 A、B 两侧（各自 = 共享提示 + 该侧追加内容），
@@ -643,6 +642,9 @@ export function useExperiments(deps: ExperimentsDeps) {
   };
 
   return {
+    judgingIds,
+    judgeErrors,
+    judgeAbortRef,
     planRequests,
     sendExperimentToSession,
     runExperimentJudge,

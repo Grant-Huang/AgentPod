@@ -10,7 +10,6 @@ import { createEmptySession } from './appStorage';
 interface SessionActionsDeps {
   setSessions: React.Dispatch<React.SetStateAction<ChatSession[]>>;
   setActiveSessionId: React.Dispatch<React.SetStateAction<string>>;
-  setEditingHeaderTitle: React.Dispatch<React.SetStateAction<boolean>>;
   setBannerError: (text: string | null) => void;
   settings: GatewaySettings;
   updateSession: (sessionId: string, updater: (prev: ChatSession) => ChatSession, touchTimestamp?: boolean) => void;
@@ -25,7 +24,6 @@ export function useSessionActions(deps: SessionActionsDeps) {
   const {
     setSessions,
     setActiveSessionId,
-    setEditingHeaderTitle,
     setBannerError,
     settings,
     updateSession,
@@ -39,7 +37,6 @@ export function useSessionActions(deps: SessionActionsDeps) {
     const newSess = createEmptySession(title);
     setSessions((prev) => [newSess, ...prev]);
     setActiveSessionId(newSess.id);
-    setEditingHeaderTitle(false);
     setBannerError(null);
     return newSess;
   };
@@ -53,7 +50,6 @@ export function useSessionActions(deps: SessionActionsDeps) {
     };
     setSessions((prev) => [compareSess, ...prev]);
     setActiveSessionId(compareSess.id);
-    setEditingHeaderTitle(false);
     setBannerError(null);
   };
 
@@ -109,7 +105,6 @@ export function useSessionActions(deps: SessionActionsDeps) {
     );
     setSessions((prev) => [newSess, ...prev]);
     setActiveSessionId(newSess.id);
-    setEditingHeaderTitle(false);
     setBannerError(null);
   };
 

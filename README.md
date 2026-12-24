@@ -365,10 +365,17 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 ├── src/
 │   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / chartRows / knowledgeRules / workflowTemplates 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
-│   ├── App.tsx                # 主工作区：页面状态、布局与各部分的组装
-│   ├── app/                   # 从 App 拆出的逻辑：useSendMessage（发送与事件流）/ useTaskTracking（任务订阅与恢复）/ useExperiments（对照实验）/ useDesktopTabs、useDesktopDesign（桌面标签与设计会话）/ useSessionActions / useFileUpload / appStorage（本地存储）/ chatView（显示常量）
+│   ├── App.tsx                # 组合层：创建各份状态、接好依赖，分给侧栏、会话区、工作桌面和弹窗
+│   ├── app/                   # 页面状态与逻辑，每份数据只有一个持有者
+│   │                          #   状态：useSessionStore（会话、草稿、前台流）/ useCatalog（服务商、技能、工作流、工具、认知）/ usePreferences / useUsageStats / useDesktopStore（桌面清单与标签）/ useSettingsSurfaces / useExperimentDraft / useOpenArtifact / useConversationViewport / appStorage（本地存储）
+│   │                          #   会话：useComposer（发送与终止）/ useSendQueue / useSendMessage（发送与事件流）/ useTaskTracking（任务订阅与恢复）/ useExperiments（对照实验）/ useAttachments / useFileUpload / useSessionActions / useSessionTitles / useSampleSession / useShiftLine / chatView（显示常量）
+│   │                          #   桌面：useActiveDesktop / useDesktopEntry / useDesktopTabs / useDesktopDesign / desktopChat
 │   └── components/
 │       ├── compare/           # A/B 实验对照（ExperimentSetup / ExperimentCard / EvaluationPlan / AdoptedBanner）
+│       ├── session/           # 会话工作区（SessionWorkspace / SessionTitle / HeaderActions / MessageList / WelcomePanel / ExperimentList / Composer / SendQueueChips / SessionContextDrawer）
+│       ├── DesktopPane.tsx    # 把桌面数据与操作接到 DesktopWorkspace；含草稿与布局预览浮层
+│       ├── SettingsSurfaces.tsx # 资产中心与设置弹窗的接线
+│       ├── FileDropZone.tsx   # 整页拖放上传
 │       ├── AssistantMessageView.tsx # 一条助手消息：思考轨迹、正文、看板、来源与产物
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
 │       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
