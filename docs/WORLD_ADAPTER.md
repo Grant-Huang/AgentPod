@@ -361,7 +361,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 **切换**（开发阶段在设置页做；部署后被锁）
 
 - 断开：立刻生效，世界从模型视野里消失，同业务域的另一个世界马上恢复可用。
-- 连接：同业务域已有别的已连接来源时，服务端返回 409，界面确认“是否切换”；确认后切换来源。换来源后，来源系统或实例变了会让旧游标作废（`CURSOR_EXPIRED`），设置页提示“来源变化”等你确认；已固化桌面里绑定了旧世界操作的面板，按上文“已固化桌面受影响时的表现”处理（运行态仍返回 403，桌面列表带“受影响的世界”提示）。这一整套换来源时的表现没有在真实部署上验证过。
+- 连接：同业务域已有别的已连接来源时，服务端返回 409，界面确认“是否切换”；确认后切换来源。换来源后，来源系统或实例变了会让旧游标作废（`CURSOR_EXPIRED`），设置页提示“来源变化”等你确认。仅重连或重启、来源身份没变时，旧游标可继续读，但要用回包的 `timeline_version` 核对，不符或缺失仍按作废处理；已固化桌面里绑定了旧世界操作的面板，按上文“已固化桌面受影响时的表现”处理（运行态仍返回 403，桌面列表带“受影响的世界”提示）。这一整套换来源时的表现没有在真实部署上验证过。
 - 测试多个外部系统的办法：① 用独立的测试实例，`AGENTPOD_WORLDS_FILE` 指向它自己的世界清单（桌面文件、端口也各自独立），不碰生产配置；② 同一实例里把备选来源都配上，用上面的断开 / 连接逐个切换。**不要在生产清单里直接再加一个同业务域的已连接世界**，那会让两个都被拒绝，包括正在用的那个。
 
 **部署锁 `AGENTPOD_WORLD_LOCK=1`**
@@ -489,11 +489,14 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 | WA-09 | stdio 子进程端到端：Observe → Subscribe 续读、分页、空页游标不回退 | 已有测试（假世界服务，`tests/world-protocol.test.ts`、`tests/world-tools.test.ts`） |
 | WA-09a | 子进程退出 / 请求超时 → `WORLD_UNAVAILABLE` 且之后立即失败；不继承环境变量；错误文案不含 stderr | 已有测试 |
 | WA-09b | 协议客户端只调用 `world.describe` / `world.observe` / `world.subscribe` 三个只读工具；服务端工具面不含写入类工具（一致性检查 C09） | 已有测试 |
-| WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、一致性检查、读工单、**经 Registry 原样连续订阅**：≥3 个有事件的页且空页可续读、跨世界游标 `ACCESS_DENIED`、越界游标、未知运行拒绝启动） | 已验证：对 MOM-MCP `46e592c`（本地 `cargo build` 构建）通过；`tests/world-protocol-real.test.ts`，设置 `MOM_MCP_BIN` 才运行。Registry 层的来源纪元换绑拒绝（`CURSOR_EXPIRED`）只有假服务端测试（`tests/world-card.test.ts`、`tests/world-narrow.test.ts`）覆盖，真实二进制上未测 |
+| WA-09c | 真实 MOM-MCP 二进制端到端（建运行、推进、一致性检查、读工单、**经 Registry 原样连续订阅**：≥3 个有事件的页且空页可续读、跨世界游标 `ACCESS_DENIED`、越界游标、未知运行拒绝启动） | 已验证：对 MOM-MCP `46e592c`（本地 `cargo build` 构建）通过；`tests/world-protocol-real.test.ts`，设置 `MOM_MCP_BIN` 才运行。Registry 层的来源纪元换绑拒绝（`CURSOR_EXPIRED`）只有假服务端测试（`tests/world-card.test.ts`、`tests/world-narrow.test.ts`）覆盖，真实二进制上见 WA-09d |
+| WA-09d | 真实 `world-adapter --binding` 标准绑定：缺令牌 / 错令牌 / 非法来源、直查与桥接逐项一致、设备列表无需 `run_id`、分页、五轮续订、重连后同一时间线可续读、换源后旧游标拒绝 | 隔离环境已验证：对 MOM-MCP `6244f6a` 本地构建与仓库自带五域样本，8 项通过；`tests/world-adapter-real.test.ts`，设置 `MOM_MCP_ADAPTER_BIN` 与 `MOM_MCP_ADAPTER_FIXTURE` 才运行。样本没有非零过账；HTTPS 与现场未验 |
 | WA-14 | HTTP 传输：握手与请求头、JSON / SSE 两种响应、有会话服务（带会话标识、关闭发 `DELETE`）、协议版本协商；一致性检查原样跑在 HTTP 上；连接失败给出安全的原因提示 | 已有测试（`tests/world-http.test.ts`，对真实 HTTP 服务器转发到假世界服务；`tests/world-http-errors.test.ts`，原因分类与不泄漏）。域名解析与证书两类原因只用模拟错误验证，未在真实网络验证 |
 | WA-14a | 令牌不外泄：错误文案不含令牌与地址；不跟随重定向；非法令牌字符拒绝；`url` 规则；配置里不许写 `token` | 已有测试，含突变检查 |
 | WA-14b | 真实 MOM-MCP `/MCP` 端点：握手、发现工具、两步读取、`NOT_VISIBLE`、错误令牌、`/MCP` 与 `/mcp` | 已验证；`tests/world-http-real.test.ts`（设置 `MOM_MCP_HTTP_BIN` 才运行）。**该端点目前没有 `world.*`，一致性检查在 C01 失败是当前预期** |
 | WA-10 | 写入全链：未批准不可执行、同键幂等、超时进入 `unknown` 并可回查 | 第二阶段 |
+
+必填字符串参数只有空白时，AgentPod 在本地返回 `INVALID_ARGUMENT`，不发给来源。
 
 测试：`npx tsx --test tests/world*.test.ts`；真机：`MOM_MCP_BIN=/path/to/mom-mcp npx tsx --test tests/world-protocol-real.test.ts`；HTTP 真机见 WA-14b。
 
