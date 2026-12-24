@@ -399,3 +399,26 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     assert.throws(() => checkPreviewEvidence(token, { html: PAGE, spec, manifest, readiness, now: 1_000 + PREVIEW_EVIDENCE_TTL_MS + 1 }), PreviewEvidenceError);
   });
 });
+
+describe('页面生成提示：读取归属不自相矛盾', () => {
+  const bind = (operationId: string, args: Record<string, unknown> = {}) => ({ worldId: 'mes', operationId, label: operationId, reason: '', arguments: args });
+  const prompt = (bindings: unknown[], blocks: unknown[]) =>
+    formatPlanForPrompt({ understanding: '', layout: [], metrics: [], bindings, gaps: [], assumptions: [] } as never, blocks as never);
+  const covered = { id: 'a', label: 'A', worldId: 'mes', operationId: 'read_a', type: 'list', path: 'data.items', arguments: { from: 0, to: 9 } };
+
+  it('读取全部由区块覆盖：不再要求页面调用，并限定页面只写布局', () => {
+    const text = prompt([bind('read_a', { to: 9, from: 0 })], [covered]);
+    assert.doesNotMatch(text, /页面实际调用/);
+    assert.match(text, /读取全部由必需区块完成/);
+    assert.match(text, /本页的工作范围/);
+  });
+  it('部分覆盖或参数不同：只点名仍需页面调用的操作', () => {
+    const text = prompt([bind('read_a', { from: 0, to: 9 }), bind('read_b')], [covered]);
+    assert.match(text, /页面只调用这些读取：mes\.read_b，/);
+    assert.doesNotMatch(text, /本页的工作范围/);
+    assert.match(prompt([bind('read_a', { from: 5 })], [covered]), /页面只调用这些读取：mes\.read_a，/);
+  });
+  it('没有必需区块：仍要求页面调用读取', () => {
+    assert.match(prompt([bind('read_a')], []), /页面实际调用对应读取/);
+  });
+});

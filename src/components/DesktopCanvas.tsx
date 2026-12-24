@@ -1,4 +1,5 @@
 import { BLOCK_LIMITS, desktopBlockEngine, judgeBlockCheck } from '../shared/desktopBlocks';
+import { DesktopReadShare, readShareKey } from '../shared/desktopReadShare';
 import { previewHasData } from '../shared/desktopData';
 import { parseTimeContextWire } from '../shared/worldTime.ts';
 import { DESKTOP_TRACE_HEADER, newDesktopTraceId, reportDesktopStage } from '../shared/desktopTelemetry';
@@ -89,6 +90,8 @@ export function DesktopCanvas({
   const [notice, setNotice] = useState('');
   const sessions = useRef(new Map<string, string>());
   const successful = useRef(new Set<string>());
+  /** 区块与页面脚本同时读同一接口时只发一次请求 */
+  const readShare = useRef(new DesktopReadShare<DesktopInvokeResult>());
 
   const targetVersion = version;
 
@@ -306,13 +309,21 @@ export function DesktopCanvas({
             });
             return (await res.json()) as DesktopInvokeResult;
           };
-          let data = await post();
-          // 服务端对相同调用有最短间隔。等待很短（如连点两次“刷新”）时由宿主静默等待并重试一次，
-          // 页面不会收到错误；等待较长（页面在高频轮询）则把 RATE_LIMITED 原样交给页面，由它自己退避。
-          if (data.code === 'RATE_LIMITED' && typeof data.retry_after_sec === 'number' && data.retry_after_sec <= 6) {
-            await new Promise((r) => setTimeout(r, data.retry_after_sec! * 1000 + 50));
-            data = await post();
-          }
+          const request = async () => {
+            let data = await post();
+            // 服务端对相同调用有最短间隔。等待很短（如连点两次“刷新”）时由宿主静默等待并重试一次，
+            // 页面不会收到错误；等待较长（页面在高频轮询）则把 RATE_LIMITED 原样交给页面，由它自己退避。
+            if (data.code === 'RATE_LIMITED' && typeof data.retry_after_sec === 'number' && data.retry_after_sec <= 6) {
+              await new Promise((r) => setTimeout(r, data.retry_after_sec! * 1000 + 50));
+              data = await post();
+            }
+            return data;
+          };
+          const declared = (previewManifest ?? targetVersion?.manifest)?.operations.find(o => o.id === bindingId || o.operationId === bindingId);
+          // 写操作（含 Dry-run）每次都要单独核对参数，不共用
+          const data = declared && declared.access !== 'write' && declared.mode !== 'write'
+            ? await readShare.current.read(readShareKey(payload.runSessionId, bindingId, payload.params), request)
+            : await request();
           // 来源变更时丢弃旧页面内的记录、游标和引用，由新页面重新发起读取。
           if (ev.source !== iframeRef.current?.contentWindow || payload.runSessionId !== runSessionIdRef.current) return;
           const old = data.worldId && sessions.current.get(data.worldId);

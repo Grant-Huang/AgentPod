@@ -62,3 +62,9 @@ export function columnsToRows(chart: Raw): Raw {
     series: names.map((name) => ({ dataKey: name, name })),
   };
 }
+
+/** 表格的行写成数组时（[["华东", 3]]），按列名对应成对象；对象行原样保留 */
+export function rowsToObjects(rows: unknown, columns: unknown): unknown {
+  if (!Array.isArray(rows) || !Array.isArray(columns)) return rows;
+  return rows.map((row) => (Array.isArray(row) ? Object.fromEntries(columns.map((c, i) => [String(c), row[i] ?? null])) : row));
+}
