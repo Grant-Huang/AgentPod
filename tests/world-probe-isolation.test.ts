@@ -3,6 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import { afterEach, describe, it, mock } from 'node:test';
+import { FileWorldPolicy } from '../server/world/policy.ts';
 import { WorldError, WorldRegistry, type WorldBackend, type WorldCapabilities } from '../server/world/index.ts';
 
 const CAPS: WorldCapabilities = { accessMode: 'read_only', objectTypes: ['work_order'], eventKinds: [], snapshotConsistency: 'consistent', actions: [] };
@@ -77,21 +78,43 @@ describe('世界探测互不拖累', () => {
     await reg.close();
   });
 
-  it('同业务域的坏世界恢复后，后台探测会重新触发冲突拒绝', async () => {
-    mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
-    const reg = new WorldRegistry();
+  it('同业务域的来源离线：另一个不会自动顶上，恢复后仍冲突；断开离线的那个才启用', async () => {
+    const reg = new WorldRegistry(new FileWorldPolicy(null));
     const a = fake();
     const b = fake();
     a.state.handshake = down;
     reg.register({ worldId: 'a', label: 'a', domain: 'mes', backend: a.backend });
     reg.register({ worldId: 'b', label: 'b', domain: 'mes', backend: b.backend });
     const read = () => reg.observe('b', { selection: { type: 'work_order' } });
+    const rejected = (e: unknown) => e instanceof WorldError && e.code === 'ACCESS_DENIED' && /a、b.*a 当前离线，不会自动换用/.test(e.message);
+    await assert.rejects(read(), rejected);
+    await reg.refresh();
+    await assert.rejects(read(), rejected, '刷新不会让离线来源让出业务域');
+    const [offline] = await reg.overview();
+    assert.equal(offline.status, 'conflict');
+    assert.match(offline.reason ?? '', /超时；业务域/, '离线原因与冲突说明都要给');
+
+    await reg.disconnect('a');
     await read();
-    a.state.handshake = async () => CAPS;
-    mock.timers.tick(10_000);
-    await read().catch(() => {}); // 触发后台探测；握手很快时，这一次就可能已按冲突拒绝
-    await flush();
-    await assert.rejects(read(), (e: unknown) => e instanceof WorldError && e.code === 'ACCESS_DENIED' && e.message.includes('a、b'));
     await reg.close();
+  });
+
+  it('业务域只写在卡片里：重启后来源离线，仍按上次的卡片占住业务域', async () => {
+    const policy = new FileWorldPolicy(null);
+    const card = { ...CAPS, card: { cardVersion: '1.1', cardRevision: '1', domain: { id: 'mes', label: 'MES' }, source: { system: 's', label: 's', version: '1', mappingVersion: '1' }, identifiers: [], operations: [] } } as unknown as WorldCapabilities;
+    const before = new WorldRegistry(policy);
+    const a = fake();
+    a.state.handshake = async () => card;
+    before.register({ worldId: 'a', label: 'a', backend: a.backend });
+    await before.overview();
+    await before.close();
+    assert.equal(policy.knownDomain('a'), 'mes');
+
+    const after = new WorldRegistry(policy); // 同一份策略，相当于重启
+    a.state.handshake = down;
+    after.register({ worldId: 'a', label: 'a', backend: a.backend });
+    after.register({ worldId: 'b', label: 'b', domain: 'mes', backend: fake().backend });
+    assert.deepEqual((await after.overview()).map((w) => [w.status, w.domain?.id]), [['conflict', 'mes'], ['conflict', 'mes']]);
+    await after.close();
   });
 });

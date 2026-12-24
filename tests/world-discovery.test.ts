@@ -451,14 +451,11 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
     assert.equal((await post('/api/world/mcp/discover', { url: 'http://example.com/mcp' })).status, 400);
   });
 
-  it('探测鉴权提示：区分环境变量未设置、未填令牌 401 与令牌错误 401，overview 只返回布尔状态', async () => {
+  it('探测鉴权提示：区分环境变量未设置、未填令牌 401 与令牌错误 401', async () => {
     const prevMom = process.env.MOM_MCP_TOKEN;
     delete process.env.MOM_MCP_TOKEN;
     const world = await startSingleWorldServer();
     try {
-      const ovFalse = await fetch(`${apiUrl}/api/world/overview`).then((r) => r.json() as any);
-      assert.equal(ovFalse.defaultTokenConfigured, false);
-
       // 1) 传了未配置的 tokenEnv 且未填 token：直接提示环境变量未设置，且不回显变量名
       const unsetEnvRes = await post('/api/world/probe', { url: `${world.baseUrl}/mcp`, tokenEnv: 'MOM_MCP_TOKEN' });
       assert.equal(unsetEnvRes.status, 502);
@@ -475,13 +472,6 @@ describe('/api/world 自动发现、路径定位与方案 A 测试', () => {
       assert.equal(badTokRes.status, 502);
       assert.match(badTokRes.body.error, /HTTP 401/);
       assert.match(badTokRes.body.error, /拒绝了访问凭据/);
-
-      // 4) 配好 MOM_MCP_TOKEN 后 overview 返回 true 且不泄漏变量名或值
-      process.env.MOM_MCP_TOKEN = TOKEN;
-      const ovTrue = await fetch(`${apiUrl}/api/world/overview`).then((r) => r.json() as any);
-      assert.equal(ovTrue.defaultTokenConfigured, true);
-      const serialized = JSON.stringify(ovTrue);
-      assert.ok(!serialized.includes('MOM_MCP_TOKEN') && !serialized.includes(TOKEN));
     } finally {
       if (prevMom === undefined) delete process.env.MOM_MCP_TOKEN;
       else process.env.MOM_MCP_TOKEN = prevMom;

@@ -257,12 +257,12 @@ describe('/api/world 设置页接口', () => {
     assert.ok(typeof broken.body.configError === 'string' && broken.body.configError.length > 0);
   });
 
-  it('刷新单个适配器：清缓存重连；不存在的世界返回 404；冲突对端下线后恢复可用', async () => {
+  it('刷新单个适配器：清缓存重连；不存在的世界返回 404；冲突对端离线不自动顶上，断开后才恢复', async () => {
     writeCfg([{ id: 'a', env: { DOMAIN: 'mes' } }, { id: 'b', env: { DOMAIN: 'mes', SYSTEM: 'odoo', SYSTEM_LABEL: 'Odoo' } }]);
     const conflicted = await get('/api/world/overview');
     assert.deepEqual(conflicted.body.worlds.map((w: any) => w.status), ['conflict', 'conflict']);
 
-    // 把 b 改成不可启动进程后刷新：b 不可用时不应阻塞 a 恢复为 ok
+    // 把 b 改成不可启动进程后刷新：b 离线仍占着业务域，a 不自动顶上（宪章第 7 条）
     fs.writeFileSync(
       path.join(dir, '.agentpod_worlds.json'),
       JSON.stringify({
@@ -274,8 +274,8 @@ describe('/api/world 设置页接口', () => {
     );
     const afterBDown = await send('POST', '/api/world/refresh');
     assert.equal(afterBDown.status, 200);
-    assert.equal(afterBDown.body.worlds.find((w: any) => w.worldId === 'a')?.status, 'ok');
-    assert.equal(afterBDown.body.worlds.find((w: any) => w.worldId === 'b')?.status, 'unavailable');
+    assert.deepEqual(afterBDown.body.worlds.map((w: any) => w.status), ['conflict', 'conflict']);
+    assert.equal((await send('PUT', '/api/world/b/connection', { connected: false })).status, 200);
 
     const one = await send('POST', '/api/world/a/refresh');
     assert.equal(one.status, 200);

@@ -289,41 +289,6 @@ function readPath(data: Record<string, unknown>, name: string): { found: boolean
   return { found: true, value: cursor };
 }
 
-/** 查询结果按卡片字段核对。合法空数组不要求行内字段；声明了单位且回包带了单位时才比对。 */
-export function assertQuerySample(
-  fields: Array<{ name: string; unit?: string; nullable?: boolean }>,
-  data: Record<string, unknown>,
-): { empty: boolean } {
-  const rows = Array.isArray(data.items) ? data.items : null;
-  const required = fields.filter((field) => field.nullable !== true);
-  const present = (record: Record<string, unknown>, name: string) => readPath(record, name).found;
-  const inspected = inspectReadSample({
-    expectedFields: rows && rows.length === 0 ? [] : required.map((field) => field.name),
-    fields: rows && rows.length === 0 ? [] : required.filter((field) => present(data, field.name)).map((field) => field.name),
-    rows: rows ?? [data],
-    paginated: Object.hasOwn(data, 'next_cursor'),
-    cursor: typeof data.next_cursor === 'string' || data.next_cursor === null ? data.next_cursor : undefined,
-  });
-  const problems = [...inspected.problems];
-  if (rows && rows.length > 0) {
-    for (const field of required) {
-      for (const row of rows) {
-        if (!row || typeof row !== 'object' || Array.isArray(row) || !present(row as Record<string, unknown>, field.name)) {
-          problems.push(`缺少字段 ${field.name}`);
-          break;
-        }
-      }
-    }
-  }
-  for (const field of fields) {
-    if (!field.unit) continue;
-    const echoed = readPath(data, `${field.name}_unit`);
-    if (echoed.found && echoed.value !== field.unit) problems.push('单位与声明不一致');
-  }
-  if (problems.length > 0) throw new WorldError('INVALID_SOURCE_RESPONSE', problems[0] ?? '查询结果与卡片不一致');
-  return { empty: inspected.empty };
-}
-
 /**
  * 卡片字段是输出说明，不一定每次都出现。第一次非空成功记下当时实际出现的声明字段；
  * 之后同一工具版本若丢掉这些字段，按结构变化拒绝。合法空集不改基线。
@@ -332,16 +297,16 @@ export function noteOrCheckQueryFields(
   worldId: string,
   operation: string,
   version: string,
-  fields: Array<{ name: string; nullable?: boolean; nullMeans?: string }>,
+  fields: Array<{ name: string; nullable?: boolean }>,
   data: Record<string, unknown>,
 ): void {
   if (Array.isArray(data.items) && data.items.length > MAX_READ_ROWS) {
     throw new WorldError('INVALID_SOURCE_RESPONSE', '读取结果超过本次行数上限');
   }
   if (Array.isArray(data.items) && data.items.length === 0) return;
-  // MOM 声明“键省略”的阶段统计随窗口变化。仅允许 null 的字段仍须保持结构稳定。
+  // 声明可空的字段，省略键与返回 null 同义（都表示没有数据），不算结构变化；其余字段须保持稳定。
   const present = fields
-    .filter((field) => !(field.nullable === true && typeof field.nullMeans === 'string' && field.nullMeans.endsWith('，键省略')))
+    .filter((field) => field.nullable !== true)
     .filter((field) => readPath(data, field.name).found)
     .map((field) => field.name);
   const key = `${worldId}\0${operation}\0${version}`;

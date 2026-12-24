@@ -135,7 +135,7 @@ describe('WorldRegistry', () => {
       backend: broken,
     });
     reg.register({
-      domain: 'mes',
+      domain: 'erp',
       worldId: 'ok',
       label: 'Ok',
       backend: good.backend,

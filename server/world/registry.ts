@@ -201,7 +201,7 @@ export class WorldRegistry {
   private readonly pendingCapabilities = new Map<string, Promise<WorldCapabilities>>();
   /** 最近一次握手失败的世界：其他世界的调用直接沿用这个结果，不再陪着等超时 */
   private readonly probeFailures = new Map<string, { at: number; error: Error }>();
-  /** 业务域 → 声明它的世界集合；大于 1 即冲突 */
+  /** 业务域 → 占用它的已连接世界；大于 1 即冲突。离线的世界仍然占用，只有断开才释放（设计宪章第 7 条） */
   private readonly domainClaims = new Map<string, Set<string>>();
   /** 配置声明的业务域与卡片不一致的世界 → 给运维看的说明；这样的世界被拒绝使用 */
   private readonly domainMismatch = new Map<string, string>();
@@ -217,6 +217,20 @@ export class WorldRegistry {
     if (!reg.worldId) throw new WorldError('INVALID_ARGUMENT', 'worldId 不能为空');
     if (this.worlds.has(reg.worldId)) throw new WorldError('INVALID_ARGUMENT', `世界「${reg.worldId}」已注册`);
     this.worlds.set(reg.worldId, reg);
+    this.holdDomain(reg);
+  }
+
+  /** 还没读到卡片时，按配置或上次的卡片占住业务域：来源离线也不让同域的另一个自动顶上。 */
+  private holdDomain(w: WorldRegistration): void {
+    const id = w.domain ?? this.policy?.knownDomain(w.worldId);
+    if (id && !this.isDisconnected(w.worldId)) this.claimDomain(w.worldId, id);
+  }
+
+  private claimDomain(worldId: string, id: string): void {
+    if (!domainIsExclusive(id)) return;
+    const set = this.domainClaims.get(id) ?? new Set<string>();
+    set.add(worldId);
+    this.domainClaims.set(id, set);
   }
 
   /** 已注册世界数量（含已断开的） */
@@ -240,7 +254,7 @@ export class WorldRegistry {
    * 先把所有世界的能力都取一遍：业务域冲突要在任何一个世界被使用之前就暴露出来。
    * 各世界并行探测，总耗时取决于最慢的一个，而不是逐个相加。
    * @param target 只为读这一个世界而探测时传入：其他世界若刚握手失败，沿用失败结果并在后台重试，
-   *   不让坏世界拖慢健康世界。它恢复后，后台探测会登记业务域声明，冲突检查随之生效。
+   *   不让坏世界拖慢健康世界。离线的世界仍占着业务域，所以冲突检查不受影响。
    *   不传（列表、总览、切换来源）则全部当场探测，保证看到的是最新状态。
    */
   private async probeAll(target?: string): Promise<Map<string, WorldCapabilities | Error>> {
@@ -341,7 +355,7 @@ export class WorldRegistry {
           ...domainInfo,
           ...(conflict ? { conflictWorlds: conflict.worlds } : {}),
           // 冲突有专门的说明；其余不可用只给固定短语（publicFailureReason 的白名单），让联调时不必靠猜
-          reason: mismatch ?? (conflict ? this.conflictMessage(conflict) : publicFailureReason(r as Error)),
+          reason: [r instanceof Error ? publicFailureReason(r) : '', mismatch ?? (conflict ? this.conflictMessage(conflict) : '')].filter(Boolean).join('；'),
           operations: [],
         });
         continue;
@@ -437,6 +451,8 @@ export class WorldRegistry {
     for (const set of this.domainClaims.values()) set.delete(worldId);
     this.domainMismatch.delete(worldId);
     this.changes.delete(worldId);
+    const w = this.worlds.get(worldId);
+    if (w) this.holdDomain(w); // 刷新后重新占住；已断开的不占
   }
 
   /** 取能力并登记权威业务域。业务调用在探测完所有权威世界后检查冲突。 */
@@ -449,8 +465,7 @@ export class WorldRegistry {
       if (session !== this.sessions.get(w.worldId)) throw toWorldError(e, w.worldId);
       this.sessions.delete(w.worldId);
       this.timelineVersions.delete(w.worldId);
-      for (const set of this.domainClaims.values()) set.delete(w.worldId);
-      this.domainMismatch.delete(w.worldId);
+      // 业务域声明保留：离线不等于让出，换源必须由管理员断开或切换
       const error = toWorldError(e, w.worldId);
       this.probeFailures.set(w.worldId, { at: Date.now(), error });
       throw error;
@@ -484,11 +499,8 @@ export class WorldRegistry {
     } else {
       // 有卡片以卡片为准；基础卡片没有业务域，用配置里的声明
       const id = caps.card?.domain.id ?? w.domain;
-      if (id && domainIsExclusive(id)) {
-        const set = this.domainClaims.get(id) ?? new Set<string>();
-        set.add(w.worldId);
-        this.domainClaims.set(id, set);
-      }
+      if (id) this.claimDomain(w.worldId, id);
+      if (caps.card) this.policy?.rememberDomain(w.worldId, caps.card.domain.id);
     }
     this.trackSource(w.worldId, caps);
     return caps;
@@ -525,7 +537,9 @@ export class WorldRegistry {
   }
 
   private conflictMessage(c: { domain: string; worlds: string[] }): string {
-    return `业务域「${c.domain}」被多个世界声明（${c.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先下线多余的世界`;
+    const offline = c.worlds.filter((id) => this.probeFailures.has(id));
+    return `业务域「${c.domain}」被多个世界声明（${c.worlds.join('、')}），已全部拒绝使用：每个业务域只能有一个权威来源，请先在设置页断开多余的世界` +
+      (offline.length ? `。其中 ${offline.join('、')} 当前离线，不会自动换用其他来源` : '');
   }
 
   private assertNoDomainConflict(worldId: string): void {
@@ -548,7 +562,10 @@ export class WorldRegistry {
   /** 世界的业务域：卡片的优先，没有卡片用配置里的声明；都没有返回 undefined。 */
   private domainOf(w: WorldRegistration, caps?: WorldCapabilities): { id: string; label: string; from: 'card' | 'config' } | undefined {
     if (caps?.card) return { id: caps.card.domain.id, label: caps.card.domain.label, from: 'card' };
-    return w.domain ? { id: w.domain, label: worldDomainLabel(w.domain), from: 'config' } : undefined;
+    if (w.domain) return { id: w.domain, label: worldDomainLabel(w.domain), from: 'config' };
+    // 离线读不到卡片时沿用上次的；连上了却没有卡片，说明它现在没有声明业务域
+    const known = caps ? undefined : this.policy?.knownDomain(w.worldId);
+    return known ? { id: known, label: worldDomainLabel(known), from: 'card' } : undefined;
   }
 
   /**

@@ -12,6 +12,9 @@
  *  - singleLine：部署方确认“这个来源的运行里只有一条产线”（见 docs/SHIFT_ATTAINMENT_SCENARIO.md §7）。
  *    它不放开任何操作，只影响班次达成如何解读合格量；记录绑定确认时的来源指纹，换源即失效。
  *
+ *  - domains：每个世界最近一次在卡片里声明的业务域。来源离线时读不到卡片，靠它知道这个业务域仍被占用，
+ *    同域的另一个来源不会因此自动顶上（设计宪章第 7 条）；重启后同样有效。
+ *
  * 写操作不在这里开：v1.1 里 kind=write 的操作在批准流程做出来之前一律不可调用，与本文件无关。
  */
 import fs from 'fs';
@@ -59,6 +62,10 @@ export interface WorldPolicyView {
   baseline(worldId: string): SourceFingerprint | undefined;
   /** 第一次见到某世界时登记基线（已有则不覆盖） */
   setBaselineIfAbsent(worldId: string, fp: SourceFingerprint): void;
+  /** 最近一次在卡片里声明的业务域；从没连上过返回 undefined */
+  knownDomain(worldId: string): string | undefined;
+  /** 记下卡片声明的业务域（没有变化时不写盘） */
+  rememberDomain(worldId: string, domain: string): void;
   /** 用户确认来源变化：把当前来源记为新基线 */
   acknowledge(worldId: string, fp: SourceFingerprint): void;
   /** 关闭或重新打开某项操作（"打开"只是撤销自己之前的关闭，不能打开世界没提供的操作） */
@@ -80,13 +87,14 @@ interface PolicyFile {
   /** 旧文件没有这个字段：读取时补成空，不需要迁移 */
   disconnected: Record<string, DisconnectRecord>;
   singleLine: Record<string, SingleLineRecord>;
+  domains: Record<string, string>;
 }
 
 const isFp = (v: any): v is SourceFingerprint =>
   v && ['system', 'instance', 'version', 'mappingVersion', 'revision'].every((k) => typeof v[k] === 'string');
 
 /** 需要是「名字 → 值」对象的字段；缺省视为空 */
-const SECTIONS = ['disabledOps', 'baseline', 'disconnected', 'singleLine'] as const;
+const SECTIONS = ['disabledOps', 'baseline', 'disconnected', 'singleLine', 'domains'] as const;
 
 /** 整体结构是否可信。操作禁用列表读不懂时也算损坏：忽略它等于把关掉的操作重新打开。 */
 const isPolicyShape = (raw: unknown): raw is Record<string, any> =>
@@ -100,7 +108,7 @@ const isPolicyShape = (raw: unknown): raw is Record<string, any> =>
  * 修好文件后在设置页刷新即可恢复。
  */
 export class FileWorldPolicy implements WorldPolicyView {
-  private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {}, disconnected: {}, singleLine: {} };
+  private data: PolicyFile = { version: 1, disabledOps: {}, baseline: {}, disconnected: {}, singleLine: {}, domains: {} };
   private readonly file: string | null;
   private staged = false;
   /** 文件损坏的说明；null 表示正常 */
@@ -125,6 +133,7 @@ export class FileWorldPolicy implements WorldPolicyView {
           if (Array.isArray(ops)) this.data.disabledOps[w] = ops.filter((x) => typeof x === 'string');
         }
         for (const [w, fp] of Object.entries(raw.baseline ?? {})) if (isFp(fp)) this.data.baseline[w] = fp;
+        for (const [w, d] of Object.entries(raw.domains ?? {})) if (typeof d === 'string') this.data.domains[w] = d;
         for (const [w, rec] of Object.entries(raw.disconnected ?? {})) {
           const r = rec as Record<string, unknown> | null;
           if (r && typeof r.at === 'string') this.data.disconnected[w] = { at: r.at, ...(typeof r.domain === 'string' ? { domain: r.domain } : {}) };
@@ -223,6 +232,21 @@ export class FileWorldPolicy implements WorldPolicyView {
     } catch (e) {
       // 这是读取时的自动登记，不是用户操作：写不了盘不应让只读访问失败，本进程内仍按此基线比对
       console.warn(`[world] 来源基线未能保存：${e instanceof Error ? e.message : '未知原因'}`);
+    }
+  }
+
+  knownDomain(worldId: string): string | undefined {
+    return this.data.domains[worldId];
+  }
+
+  rememberDomain(worldId: string, domain: string): void {
+    if (this.data.domains[worldId] === domain) return;
+    this.data.domains[worldId] = domain;
+    try {
+      this.save();
+    } catch (e) {
+      // 与来源基线相同：读取时的自动登记，写不了盘不应让只读访问失败
+      console.warn(`[world] 业务域记录未能保存：${e instanceof Error ? e.message : '未知原因'}`);
     }
   }
 

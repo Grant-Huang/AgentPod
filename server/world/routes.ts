@@ -9,13 +9,11 @@
  *  - 部署锁（AGENTPOD_WORLD_LOCK=1，见 lock.ts）：连接 / 断开 / 切换、新增世界、写令牌这几个入口在服务端直接 403。
  */
 import express from 'express';
-import { DEFAULT_MOM_MCP_TOKEN_ENV } from '../../src/shared/worldDomains.ts';
 import {
   getWorldConfigMeta,
   getWorldRegistry,
   reloadWorldRegistry,
   bindWorld,
-  resolveWorldToken,
   worldConfigError,
   type HttpWorldEntry,
 } from './config.ts';
@@ -53,7 +51,6 @@ export function worldRouter(): express.Router {
         configError: worldConfigError(),
         configFile: getWorldConfigMeta(),
         bindingLocked: worldBindingLocked(),
-        defaultTokenConfigured: Boolean(resolveWorldToken(DEFAULT_MOM_MCP_TOKEN_ENV)),
       });
     } catch {
       res.status(500).json({ error: '读取世界总览失败' });
@@ -69,7 +66,6 @@ export function worldRouter(): express.Router {
         configError: worldConfigError(),
         configFile: getWorldConfigMeta(),
         bindingLocked: worldBindingLocked(),
-        defaultTokenConfigured: Boolean(resolveWorldToken(DEFAULT_MOM_MCP_TOKEN_ENV)),
         refreshedAt: new Date().toISOString(),
       });
     } catch {

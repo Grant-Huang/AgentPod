@@ -269,7 +269,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 **当前状态与没验证到的部分**：
 
 - **班次产能**：MOM-MCP 已把它接进 `mes-world`（[#408](https://github.com/Grant-Huang/MOM-MCP/issues/408)）：有已登记的班次产能计划时 `mes.production.read_shift_capacity_snapshot` 才启用，没登记就是 `not_connected`。依赖它的班次产能试算卡原则上可以走 `mes-world` 了，**我没有在 `mes-world` 上验证过**。
-- **公网入口**：AgentPod 设置页预填的公网地址（`DEFAULT_MOM_MCP_URL`，`src/shared/worldDomains.ts`）由哪个入口在服务取决于部署，本仓库不核对。部署侧回报（[#183](https://github.com/Grant-Huang/AgentPod/issues/183)）该域名现在是 `mes-world` 的 HTTP 形态，绑定的是复测运行。
+- **公网入口**：公网地址 `https://mom-mcp.inkpath.cc/mcp` 由哪个入口在服务取决于部署，本仓库不核对，设置页也不预填它。部署侧回报（[#183](https://github.com/Grant-Huang/AgentPod/issues/183)）该域名现在是 `mes-world` 的 HTTP 形态，绑定的是复测运行。
 
 ## 9. 与 AgentPod 的衔接
 
@@ -338,6 +338,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 | 情况 | AgentPod 的判定 | 怎么处理 |
 | :-- | :-- | :-- |
 | 两个已连接的世界声明同一业务域（卡片的 `domain.id` 或配置的 `domain`） | 两个世界**一律拒绝使用**：设置页总览标“业务域冲突”，设计会话里同样不可用，说明里点名业务域和冲突的世界；业务调用返回 `ACCESS_DENIED`，不碰后端 | 同一业务域同一时刻只绑定一个外部来源。多配的来源在设置页断开作备用，需要时切换（见下）；不存在“只读对照源”这种例外 |
+| 同域两个来源都已连接，其中一个**离线** | 离线的仍占着业务域，另一个**不会自动顶上**，照样拒绝；说明里点名哪个离线 | 等它恢复，或在设置页断开离线的那个（或切换）。离线来源的业务域取自配置的 `domain`，没写就用上次读到的卡片（记在策略文件 `domains`）；从没连上过又没写 `domain` 的无从判断，建议都写上 |
 | 业务域不同 | 正常并存，互不影响 | 同一个外部系统、甚至同一个 MOM-MCP 运行，只要业务域不同都可以 |
 | 两个世界绑定了**同一个运行 ID** | **AgentPod 不检查**。AgentPod 配置里没有 `runId`，运行由 MOM-MCP 的启动参数绑定，AgentPod 看不到它。是否冲突只取决于这两个世界声明的业务域 | 同一运行被两个世界以不同入口（例如快照与分析场景）接入时，如果两者声明了同一业务域就会冲突；部署时先决定谁是权威来源 |
 | 基础卡片、没写 `domain` | 仅可诊断，业务调用返回 `ACCESS_DENIED` | 补齐 `domain` 后刷新或重新探测接入 |
@@ -347,7 +348,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 - **已固化桌面受影响时的表现**：世界因业务域冲突（或服务不可用、已不在配置中）被拒绝后，**已经固化的桌面**里绑定了该世界的数据面板，运行态调用仍返回 HTTP 403（`ACCESS_DENIED`）——拦截行为不变。但桌面列表接口 `GET /api/desktops` 的摘要会带 `affectedWorlds`（世界名与固定说明），桌面顶部显示提示条（F-DSK-21，issue #121）。读世界总览最多等 3 秒，超时或失败就不标注，不影响桌面列表。替换来源前，设置页会列出绑定旧来源的桌面。
 - **配置文件自动探测与网页端统一接入 / 探测**：
   - 支持环境变量 `AGENTPOD_WORLDS_FILE` 指定路径；未设置时按当前目录、`config/`、上级目录、应用根目录、`/data`、`/srv/agentpod` 顺序自动探测 `.agentpod_worlds.json`，设置页「外部世界」顶部直接展示当前定位到的文件路径与来源。
-  - 设置页顶部提供统一的「接入 / 探测外部系统」入口（默认预填 MOM-MCP 公网入口地址 `https://mom-mcp.inkpath.cc/mcp`（具体是否对外提供取决于部署），仅当服务端已配置 `MOM_MCP_TOKEN`（`overview` 返回 `defaultTokenConfigured: true`）时才自动预填变量名，否则提示直接在「访问令牌」粘贴或配置环境变量；调用 `POST /api/world/probe`，同时保留 `POST /api/world/mcp/discover`）：
+  - 设置页顶部提供统一的「接入 / 探测外部系统」入口（不预填任何具体系统的地址或令牌变量名；令牌可直接粘贴，或填写存放它的环境变量名；调用 `POST /api/world/probe`，同时保留 `POST /api/world/mcp/discover`）：
     - 若目标地址识别为 **MOM-MCP / World Protocol**，系统通过 `world.describe` 读取这个入口的世界卡片（一个入口对应一个世界，没有“多世界目录”约定），核对业务域后写入定位到的 `.agentpod_worlds.json`（只保存 HTTPS / 本机回环 URL 与按需填写或生成的 `tokenEnv`，无令牌服务不强写占位 `tokenEnv`；可选令牌存放在同目录 `.agentpod_world_tokens.json`，权限 `0600`）并热刷新（`POST /api/world/connect`，请求体是单个 `world` 对象）。
     - 若目标地址为**通用第三方 MCP（方案 A）**，服务端仅执行只读自省（`tools/list`、`resources/list`、`prompts/list`），结合确定性读写风险分类由 Agent 生成能力范围、推断业务域与协议差距评估报告（支持一键复制 Markdown 报告），不触发业务调用也不写入世界配置。
 - **改完配置或适配器升级后可热刷新（无需重启 AgentPod 服务）**：设置页顶部「刷新状态」（`POST /api/world/refresh`）会重新定位并读取 `.agentpod_worlds.json`、安全关闭旧连接并重建注册表；每张世界卡片上的「刷新」（`POST /api/world/:worldId/refresh`）会清空该世界能力缓存并重新读取最新能力清单。首次未调用刷新时，`getWorldRegistry` 仍按 60 秒 TTL 缓存能力卡片。
@@ -376,7 +377,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 
 **验证到什么程度**
 
-- **自动测试**（`tests/world-routes.test.ts`、`tests/world-tools.test.ts`、`tests/world-domain-declare.test.ts`、`tests/world-connection.test.ts`、`tests/world-discovery.test.ts`）：同域冲突、断开后同域另一个恢复、部署锁拦截上述入口且不改策略文件、锁不影响收窄类入口、只认 `1`、统一探测识别与策略路径跟随 `AGENTPOD_WORLDS_FILE`。
+- **自动测试**（`tests/world-routes.test.ts`、`tests/world-tools.test.ts`、`tests/world-domain-declare.test.ts`、`tests/world-connection.test.ts`、`tests/world-discovery.test.ts`）：同域冲突、断开后同域另一个恢复、离线不自动顶上、部署锁拦截上述入口且不改策略文件、锁不影响收窄类入口、只认 `1`、统一探测识别与策略路径跟随 `AGENTPOD_WORLDS_FILE`。
 - **真实 MOM-MCP 进程**（`tests/world-domain-real.test.ts`，需设置 `MOM_MCP_HTTP_BIN` 与 `MOM_MCP_HTTP_SNAPSHOT`，否则跳过）：两个真实进程的卡片都声明 `mes`，同时连接时双双被拒绝；只连一个时正常读到数据。两个世界是同一个二进制、同一份快照，不是部署里的两个不同来源。
 - **没有验证到**：设置页在锁定状态下的界面表现（没有在浏览器里核对）；部署环境里锁是否生效（部署验收清单 T-WLD-01）。
 
@@ -426,7 +427,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 - **懒连接**：服务启动时不拉起任何子进程，第一次用到才启动。`mcp-world` 的能力来自 `world.describe`，所以 `world_list` 会拉起该服务；起不来的世界在清单里标记不可用。
 - 并发的首次调用共用同一次启动。
 - 通道失效（子进程退出 / 超时）：**当次尝试**返回 `WORLD_UNAVAILABLE`，旧连接被丢弃；**下一次尝试**才重新拉起。传输层同一次尝试内不自动重试。Registry 对只读 `observe` / `query` / `subscribe` 使用共享预算：总时限 30 秒、行数上限 1000、鉴权失败不重试、限流和短暂不可用最多再试两次。连续三次来源故障后暂停该工具，暂停期间返回 `WORLD_UNAVAILABLE`；30 秒后自动放行一次试探（不重试），成功即恢复，失败重新计时。连接测试通过、刷新或重连该世界可立即解除。业务错误（如游标过期）不影响连接，也不重试。
-- **坏世界不拖慢其他世界**：各世界并行握手。首次探测要等全部世界有结果（业务域冲突必须先查清）；某个世界握手失败后，读其他世界时直接沿用这个失败结果，每 10 秒最多在后台重试一次。它恢复后由后台探测登记业务域，因此同域冲突最迟在恢复后的下一次后台探测完成时生效。直接读这个世界、`world_list` 和设置页总览仍会当场重连。
+- **坏世界不拖慢其他世界**：各世界并行握手。首次探测要等全部世界有结果；某个世界握手失败后，读其他世界时直接沿用这个失败结果，每 10 秒最多在后台重试一次。离线期间它仍占着自己的业务域，同域冲突检查不受影响（§9.1）。直接读这个世界、`world_list` 和设置页总览仍会当场重连。
 
 ### 9.2a 断开、连接与切换（同业务域的多个系统）
 
