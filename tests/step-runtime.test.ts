@@ -2,10 +2,10 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { reduceMessageWithStreamEvent } from '../src/shared/chatStreamReducer.ts';
-import { formatElapsed, formatStepRuntime, formatStepUsage, formatTokenBreakdown, runsDurationMs } from '../src/shared/stepRuntime.ts';
+import { formatElapsed, formatStepRuntime, formatStepUsage, formatTitleActor, formatTokenBreakdown, runsDurationMs } from '../src/shared/stepRuntime.ts';
 import { settledPatch } from '../src/shared/taskRecovery.ts';
 import { stepThinking } from '../server/thinking.ts';
-import type { AgentRunRecord, ChatMessage, StreamEvent } from '../src/shared/types.ts';
+import type { AgentRunRecord, ChatMessage, ChatTraceItem, StreamEvent } from '../src/shared/types.ts';
 
 it('摘要按执行器、模型、思考排列', () => {
   assert.equal(formatStepRuntime({ agent: 'pi', thinking: 'off' }, 'glm-5.3-flash'), '(pi, glm-5.3-flash, 无思考)');
@@ -14,10 +14,26 @@ it('摘要按执行器、模型、思考排列', () => {
     '(native, m, 思考低)');
 });
 
-it('用量括号：输入、命中、输出、任务累计；未知项写“—”或省略', () => {
+it('用量括号：输入、缓存命中、输出、任务累计；未知项写“—”或省略', () => {
   const usage = { promptTokens: 7421, completionTokens: 1549, totalTokens: 8970 };
-  assert.equal(formatStepUsage({ ...usage, cacheReadTokens: 5120 }, { used: 351_998, limit: 676_067 }), '（输入 7421 命中 5120 · 输出 1549 · 预算 676.1k 已用 52.1%）');
-  assert.equal(formatStepUsage(usage), '（输入 7421 命中 — · 输出 1549）');
+  assert.equal(formatStepUsage({ ...usage, cacheReadTokens: 5120 }, { used: 351_998, limit: 676_067 }), '（输入 7421 缓存命中 5120 · 输出 1549 · 预算 676.1k 已用 52.1%）');
+  assert.equal(formatStepUsage(usage), '（输入 7421 缓存命中 — · 输出 1549）');
+});
+
+it('折叠标题的括号：当前模型，Pi 加执行器名，不重复也不误标', () => {
+  const step = (item: Partial<ChatTraceItem>): ChatTraceItem => ({ id: 'x', kind: 'model', label: '审核大纲', status: 'running', ...item });
+  const native = { agent: 'native', thinking: 'off' } as const;
+  const pi = { agent: 'pi', thinking: 'off' } as const;
+  // 以标题对应的步骤为准，不用旧的 activeModel
+  assert.equal(formatTitleActor('审核大纲', [step({ modelId: 'strong', runtime: native })], 'light'), '(strong)');
+  // Pi 的工具步骤不带 runtime，沿用前面步骤的执行器
+  assert.equal(formatTitleActor('读取文件', [step({ status: 'done', modelId: 'm', runtime: pi }), step({ label: '读取文件', modelId: 'm' })]), '(pi, m)');
+  // 不调用模型的步骤不沿用上一步的模型；工具步骤显示发起它的模型
+  assert.equal(formatTitleActor('停止后续审核', [step({ label: '停止后续审核' })], 'm'), '');
+  assert.equal(formatTitleActor('查询订单', [step({ kind: 'sql', label: '查询订单' })], 'm'), '(m)');
+  // 标题里已有模型名时不重复；结束后用整条回复的模型
+  assert.equal(formatTitleActor('正在路由（m）', [step({ kind: 'route', label: '正在路由（m）', modelId: 'm' })], 'm'), '');
+  assert.equal(formatTitleActor('通用问答', [step({ status: 'done', modelId: 'a' })], 'm'), '(m)');
 });
 
 it('缓存命中：没有返回写“—”，返回 0 写 0k；很小的非零值不显示成 0', () => {

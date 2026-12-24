@@ -2,7 +2,7 @@
 import type { DagNodeSpec, MemoryCategory, ModelEndpointConfig, SkillToolId } from '../../src/shared/types.ts';
 import { proposeSoulUpdate, upsertMemoryEntry } from '../cognition.ts';
 import { compileDagWithLLM, saveDagWithGovernance, updateExistingDag } from '../dagEngine.ts';
-import { getWorkbookSession } from '../excelToSql.ts';
+import type { getWorkbookSession } from '../excelToSql.ts';
 import { importSkillFromSkillsSh, installCustomSkill, updateExistingSkill } from '../skills.ts';
 import type { ToolCallContext } from './toolContext.ts';
 

@@ -7,7 +7,6 @@ import path from 'node:path';
 import { after, afterEach, before, beforeEach, describe, it } from 'node:test';
 import express from 'express';
 import {
-  DESKTOP_DESIGN_PRESETS,
   computeManifestDiff,
   describeWorldsLine,
   estimateRoundDuration,
@@ -199,17 +198,13 @@ describe('制造运营工作桌面 · 纯逻辑单元测试', () => {
     });
   });
 
-  it('getDesktopTabKey & DESKTOP_DESIGN_PRESETS：正确区分运行桌面与设计会话标签键', () => {
+  it('getDesktopTabKey：正确区分运行桌面与设计会话标签键', () => {
     assert.equal(getDesktopTabKey({ desktopId: 'desk_1' }), 'desk_1');
     assert.equal(getDesktopTabKey({ desktopId: '', kind: 'design', designSessionId: 's_9' }), 'design:s_9');
     assert.equal(
       getDesktopTabKey({ tabId: 'custom_key', desktopId: 'desk_1', kind: 'design', designSessionId: 's_9' }),
       'custom_key',
     );
-    assert.ok(DESKTOP_DESIGN_PRESETS.length >= 3);
-    for (const p of DESKTOP_DESIGN_PRESETS) {
-      assert.ok(p.id && p.label && p.prompt.trim().length > 10);
-    }
   });
 
   it('describeWorldsLine：只读说明将使用哪些世界；没有可用世界时引导连接数据', () => {

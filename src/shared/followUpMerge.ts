@@ -1,6 +1,6 @@
 /**
  * 任务进行中的追问：停掉旧任务，把原问题和追问合并后重新处理。
- * 这里只放纯函数；取消请求与发送在 App.tsx。
+ * 这里只放纯函数；取消请求与发送在 app/useSendQueue.ts。
  */
 import { closeRunningTraces, stripProvisionalTaskAck } from './chatStreamReducer.ts';
 import type { ChatMessage } from './types.ts';

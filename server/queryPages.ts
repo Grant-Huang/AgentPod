@@ -1,0 +1,83 @@
+/**
+ * 必需区块的续页读取。
+ *
+ * 来源的命名查询默认一页只给几十行。图表区块只画第一页时，设备状态时间轴只剩前几台设备，
+ * 安灯墙则因“还有未读取的记录”被拒。这里由宿主按来源给的游标把后续页读完，再交给同一套核验。
+ *
+ * 诚实性约束：
+ *  - 各页必须来自同一来源会话、同一业务水位；中途变化就停在已读部分，保留游标，页面继续标注“未读完”；
+ *  - 页数、行数、时长都有上限，触顶同样保留游标，不把部分结果说成全部；
+ *  - 只续读，不改筛选条件，也不改每页行数（游标可能与它们绑定）。
+ */
+import type { DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
+
+export const MAX_PAGES = 20;
+export const MAX_ROWS = 1000;
+/** 续页总时长。桌面桥接 30 秒超时，留出首页读取和渲染的余量。 */
+export const PAGE_BUDGET_MS = 15_000;
+
+type Args = Record<string, string | number | boolean | string[]>;
+interface Page {
+  data: Record<string, unknown>;
+  truncated?: boolean;
+  readSession?: string;
+  sourceFingerprint?: unknown;
+}
+
+/** 本次读取对应的列表区块所在数组名（`data.<名>`）；不是区块读取、或各区块读不同数组时返回 undefined。 */
+export function pagedListKey(blocks: DesktopRequiredBlock[] | undefined, worldId: string, operationId: string, args: unknown): string | undefined {
+  const sorted = (v: unknown) => JSON.stringify(Object.entries((v ?? {}) as object).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)));
+  const keys = new Set((blocks ?? [])
+    .filter((b) => b.type === 'list' && b.worldId === worldId && b.operationId === operationId && sorted(b.arguments) === sorted(args))
+    .map((b) => /^data\.([A-Za-z0-9_]+)$/.exec(b.path)?.[1]));
+  const [only] = keys;
+  return keys.size === 1 ? only : undefined;
+}
+
+export const manifestListKey = (m: DesktopManifest, worldId: string, operationId: string, args: unknown) =>
+  pagedListKey(m.blocks, worldId, operationId, args);
+
+/** 同一水位的判据：来源会话、公开指纹，以及来源自己给出的运行与提交位置。 */
+const watermark = (p: Page) =>
+  JSON.stringify([p.readSession, p.sourceFingerprint, p.data.run_id, p.data.committed_minute, p.data.event_cursor]);
+
+export async function readRemainingPages<T extends Page>(
+  first: T,
+  args: Args,
+  listKey: string,
+  read: (args: Args) => Promise<T>,
+  now: () => number = Date.now,
+): Promise<T> {
+  const head = first.data[listKey];
+  if (first.truncated || !Array.isArray(head) || args.cursor !== undefined || args.offset !== undefined) return first;
+  const deadline = now() + PAGE_BUDGET_MS;
+  const stamp = watermark(first);
+  const seen = new Set<unknown>();
+  let rows: unknown[] = head;
+  let at: Page['data'] = first.data;
+  for (let page = 1; page < MAX_PAGES && rows.length < MAX_ROWS && now() < deadline; page += 1) {
+    const cursor = at.next_cursor;
+    const offset = at.next_offset;
+    const next: Args | undefined = typeof cursor === 'string' && cursor ? { cursor }
+      : typeof offset === 'number' && Number.isFinite(offset) ? { offset } : undefined;
+    const token = next && JSON.stringify(next);
+    if (!next || seen.has(token)) break;
+    seen.add(token);
+    let more: T;
+    // 续页失败（限流、来源断开、时间线变更）不抹掉已读到的部分，由保留的游标标明没读完
+    try { more = await read({ ...args, ...next }); } catch { break; }
+    const list = more.data[listKey];
+    if (more.truncated || watermark(more) !== stamp || !Array.isArray(list)) break;
+    rows = rows.concat(list);
+    at = more.data;
+  }
+  if (at === first.data) return first;
+  const data = { ...first.data, [listKey]: rows };
+  // 游标以最后读到的一页为准：读完即无游标，没读完则原样保留
+  for (const k of ['next_cursor', 'next_offset', 'truncated']) {
+    if (k in at) data[k] = at[k];
+    else delete data[k];
+  }
+  return { ...first, data };
+}
