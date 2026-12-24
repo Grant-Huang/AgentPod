@@ -1,3 +1,4 @@
+import { formatSuggestionsForPrompt, suggestDesktopTopics } from '../src/shared/desktopSuggestions.ts';
 import { applyExplicitRemoval, decisionsForTurn, dropOrphanedBindings, excludedInPage, reintroducesExcluded } from './desktopDecisions.ts';
 /**
  * 制造运营工作桌面 · G-UI 设计与重设计引擎（`server/desktopDesigner.ts`）。
@@ -744,6 +745,8 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
   - alert 写视为异常的状态原值，只用卡片字段说明里列出的值或用户说过的值；拿不准就作为一个 decisive=false 的问题问用户，不要猜。unit 只在卡片写明单位时填。
   - 需要逐条核对时，在同一区块加 columns，图下面会显示明细；用户明确只要表格时不加 chart。
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
+- 用户问“能分析什么”“推荐一个桌面”或还没有明确目标时：按「按已接入能力可做的分析」分方向列出可做的问题，说明各自帮谁做什么决定，并推荐一个先做；同时说明接入了不等于有数据，要以试读为准。清单之外的分析只在卡片确有对应读取时才提。此时 reply 可到 400 字。
+- 清单里带“如果用户能提供…还能…”的分析：在 reply 里挑最有价值的 1～2 条，用“如果你能提供 X，我还能 Y”的说法引导。标明对话里给出即可的，作为 decisive=false 的问题问用户，拿到后填进对应参数，时间窗口须与读取一致；用户没给就不填，也不按常规值代填。标明需先登记到来源系统的，说明补齐后才能做，不要让用户以为口头给出就会进入系统数据；用户仍给出的，只记入 assumptions 并写明“用户提供，未经系统核验”，不得与系统指标混算。
 - reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
 - 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
 - 返回严格 JSON 对象（不要额外解释）：
@@ -922,6 +925,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     ...(decisions.length ? ['用户决定 decisions 必须遵守，exclude 表示立即删除对应指标、组件、区块及专属绑定，保留其他项目，不得原样返回或重新添加，restore 表示用户撤销排除。不得自行改写决定。goal 和 assumptions 与决定冲突时以决定为准。'] : []),
     ...(feedback ? ['## 上轮试读反馈（仅供纠错）\n' + feedback.details] : []),
     `## 可用 World 能力卡片\n${worldContextText}`,
+    formatSuggestionsForPrompt(suggestDesktopTopics(allWorlds)),
     `## L1 制造术语词典（已确认）\n${formatGlossaryForPrompt()}`,
     `## 当前规格（修订 ${prevRevision}）\n${JSON.stringify({ ...prevSpec, decisions: decisions.length ? decisions : undefined })}`,
     feedbackBlock,
