@@ -325,6 +325,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── evaluation.ts          # 对比评测的方案规划与检查
 │   ├── desktops.ts            # 工作桌面存储（单激活版+个人归档库）、三重门禁桥接调用
 │   ├── desktopDesigner.ts     # G-UI 桌面设计器与 WorldCard Manifest 校验规整
+│   ├── boardCheck.ts          # 看板参数检查：键名写坏时退回模型重写
 │   ├── componentDraft.ts      # 会话组件收集草稿的存储与接口
 │   ├── desktopAudit.ts        # 桌面规格复核项目与缺口代码
 │   ├── desktopDataCheck.ts    # 桌面规格试读核验与范围凭证
