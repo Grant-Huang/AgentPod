@@ -19,7 +19,7 @@ const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'docskill-'));
 process.chdir(tmp);
 const { listAllSkills } = await import('../server/skills.ts');
 const { ingestDocumentBuffer, getDocumentContexts } = await import('../server/docParser.ts');
-const { buildDocumentsPrompt } = await import('../server/harness.ts');
+const { buildDocumentsPrompt } = await import('../server/harness/prompts.ts');
 after(() => {
   process.chdir(origCwd);
   fs.rmSync(tmp, { recursive: true, force: true });

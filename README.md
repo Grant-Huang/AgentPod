@@ -338,7 +338,8 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── world/                 # World Protocol 客户端、Registry、策略收窄、部署锁（lock.ts）、Query 护栏、GapLedger、试算快照账本（snapshotLedger.ts）与分析内时间截面对账（timeSliceLedger.ts）
 │   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等
 │   ├── meeting/               # 会议转写 M0 预处理、客户隔离词典、M1 抽取/归并/多视角渲染流水线
-│   ├── harness.ts             # 意图路由、多轮 Tool Loop、失败熔断升级、DAG/Skill 编排入口
+│   ├── harness.ts             # Native 主循环：多轮 Tool Loop、失败熔断升级、DAG/Skill 编排入口
+│   ├── harness/               # 主循环用到的各部分：route（意图路由）/ prompts（提示词拼装）/ toolSelection（选工具）/ assetTools、contentTools（工具执行）/ a2ui（看板组件归一化）
 │   ├── dagEngine.ts           # DAG 状态机引擎、BudgetTracker 预算重算、LLM 编译与防重持久化
 │   ├── dagScripts.ts          # M3 确定性 DAG 脚本节点注册白名单
 │   ├── workflowTemplates.ts   # 可审核工作流候选、固定依赖版本与安全退出

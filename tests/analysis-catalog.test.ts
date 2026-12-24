@@ -16,7 +16,7 @@ import {
   historyForEnterpriseScope,
 } from '../src/shared/analysisCatalog.ts';
 import { analysisRouter, listAnalyses, runAnalysis } from '../server/analysisCatalog.ts';
-import { selectToolsForWorkflow } from '../server/harness.ts';
+import { selectToolsForWorkflow } from '../server/harness/toolSelection.ts';
 import { recordAccessVerification, resetCallBudgetForTests } from '../server/world/callBudget.ts';
 import { getWorldRegistry } from '../server/world/index.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';

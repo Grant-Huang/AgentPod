@@ -4,7 +4,7 @@
  * 为什么单独一个模块：这两类请求要在**两层**被识别，两层必须用同一套规则，否则会漂移——
  *  1. 路由层（server/exec/router.ts）：Direct 是单次调用、没有工具面。如果这类请求落到 Direct，
  *     它会回一句「好的，我记住了」，但什么都没保存——比答不上更糟。所以必须确定性地升到 Native。
- *  2. 工具门控（server/harness.ts）：Native 里决定要不要把 save_memory / propose_soul_update 的声明带上。
+ *  2. 工具门控（server/harness/toolSelection.ts）：Native 里决定要不要把 save_memory / propose_soul_update 的声明带上。
  *
  * 两档严格度：
  *  - *_INTENT_RE（严格）：只在用户明确要「持久化 / 调整自身」时命中。路由用——命中就升到更贵的 Native，

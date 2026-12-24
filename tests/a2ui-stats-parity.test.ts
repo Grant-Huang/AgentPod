@@ -28,7 +28,7 @@ import {
 } from '../src/shared/a2uiCharts.ts';
 import { wrapDesktopHtmlWithBridge } from '../src/shared/desktopTypes.ts';
 import { A2UIRichMessageBody } from '../src/components/A2UISurfaceRenderer.tsx';
-import { normalizeA2UIComponents } from '../server/harness.ts';
+import { normalizeA2UIComponents } from '../server/harness/a2ui.ts';
 
 interface MockEl {
   nodeType: number;
