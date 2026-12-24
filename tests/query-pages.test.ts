@@ -98,3 +98,10 @@ it('经真实调用链：声明了列表区块的读取返回全部记录，其�
   assert.deepEqual(seen, [{ limit: 1 }, { limit: 1, cursor: 'p2' }]);
   assert.equal((await call({ limit: 2 })).next_cursor, 'p2');
 });
+
+it('游标翻的是另一张列表时不重复拼接，本列表按已读完处理', async () => {
+  const src = pages({ a: page([1, 2], 'b') });
+  const r = await readRemainingPages(page([1, 2], 'a'), {}, 'items', src.read);
+  assert.deepEqual(r.data.items, [1, 2]);
+  assert.equal(r.data.next_cursor, undefined);
+});

@@ -328,6 +328,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── componentDraft.ts      # 会话组件收集草稿的存储与接口
 │   ├── desktopAudit.ts        # 桌面规格复核项目与缺口代码
 │   ├── desktopDataCheck.ts    # 桌面规格试读核验与范围凭证
+│   ├── desktopSuggestions.ts  # 分析建议：按配方组规格并用真实数据核验
 │   ├── desktopDecisions.ts    # 设计会话里明确排除与恢复的决定
 │   ├── desktopDeviceList.ts   # 桌面专属会话的设备清单
 │   ├── desktopEquipment.ts    # 设备总览与状态区间的只读快照
@@ -387,7 +388,8 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── DesktopFloatingChat.tsx      # 工作桌面浮动、可收起、可拖拽移动专属会话框（复用 A2UIRichMessageBody）
 │       ├── DesktopDesignSessionView.tsx # G-UI 对话先行的设计会话视图（左对话 + 右桌面预览；窄屏「对话 | 预览」分段；单一发送按钮）
 │       ├── DesktopDesignPlanBlock.tsx   # 版本卡片里「本版依据的需求」块（由规格转成的设计计划）
-│       ├── DesktopDesignIntro.tsx       # G-UI 设计会话首屏（按已接入能力列出可分析的问题、只读的世界说明；无任何要填的配置）
+│       ├── DesktopDesignIntro.tsx       # G-UI 设计会话首屏（分析建议与只读的世界说明）
+│       ├── DesktopSuggestionPicker.tsx  # 已核验的分析建议与带示例的补充信息表单
 │       ├── DesktopDesignOfferCard.tsx   # 对话里的「可生成 / 还差什么」卡片（确认数据范围并生成，只有点它才触发生成）
 │       ├── DesktopDesignRoundCard.tsx   # 对话流里「一个版本」的小卡片（需求、构建过程、摘要与警告、在右侧预览 / 基于此版继续改）
 │       ├── DesktopDesignPreviewPanel.tsx # 设计会话右侧桌面预览面板（版本切换、实时沙箱预览、全屏、Manifest/HTML 源码、固化入口）
@@ -484,6 +486,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。缺班历、无匹配、多重匹配或配置无效时，目录标为部分可用，快照仍可按已给范围读取，班次判断停止；缺少产线时先要求补产线。同一轮不重复查询同一班次快照。班次达成偏差（`shift-attainment`）须给齐产线、班次、开班日期，返回 `facts`、`clues`、`gaps`、`notes` 和 `evidence`，返回里的 `reportId` 可交给 `POST /api/analyses/shift-attainment/narrate`（`{reportId, settings}`），得到核对过的会话叙述 `markdown`；报告只留在进程内存，过期返回 404。见 [场景设计](docs/SHIFT_ATTAINMENT_SCENARIO.md)。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具
 - **站内只读检查（#270）**：`GET /api/watch` 读取当前订阅，`POST /api/watch` 按 `action` 启动、检查或停用；请求带当前订阅 `id`，不一致返回 409。规则见[站内只读检查](#站内只读检查270)
 - **桌面复核（#254）** 按当前规格逐项核验。必要数据不足时阻止生成。额外维度等建议需要用户明确知晓，仅按核验范围生成。更新后请重新核对旧确认卡。详见 [桌面设计](docs/OPERATIONS_DESKTOP_DESIGN.md)。
+- **分析建议**：`GET /api/desktops/suggestions` 返回设计会话首屏的建议，每条都已用当前来源的真实数据按固化标准试读（短缓存）；`POST /api/desktops/suggestions/start` 点开一条建议，用户填的值直接作为读取参数，返回已核验规格，不调用模型。
 - **设计纠错（#293）**：调用 `POST /api/desktops/design-turn` 时可原样带回上轮 `readiness.planningFeedback`。服务端核对规格、修订号及可见能力后才采用该摘要。反馈有效时不再重复试读。反馈缺失、过期或服务重启后，服务端才按当前规格补读一次，并把接口、区块路径和失败原因交给规划器。字段摘要最多 24 项。`diagnostics` 区分候选变化、截断重试、解析回退、规范化、规划备注和复核新增缺口。客户端自报的 `readiness` 不能放行。生成和固化仍独立校验。
 - **制造工作桌面（G-UI）**：设计会话使用「设置 → 模型 → 模型选择与调度」里的桌面设计模型（`settings.desktop`，未指定时跟随复杂任务模型），全程保持高或更高思考强度，能力未知时提示配置，重试不降低。生成与固化均需携带经确认的规格及 spec.reviewId。接口包括 `GET /api/desktops`、`GET /api/desktops/archived`、`GET /api/desktops/worlds`、`POST /api/desktops/design-turn`、`POST /api/desktops/design-preview`、`POST /api/desktops/preview-invoke`、`POST /api/desktops/verify-preview`（服务端重读真实数据逐块核验必需业务区块，通过才签发绑定本次候选的预览证据）、`POST /api/desktops/solidify-round`（页面内联脚本有语法错误时返回 400 / `PAGE_SCRIPT_SYNTAX`，不固化；必须带 `previewEvidence`，缺失、过期、篡改、跨候选复用、区块读错字段或数据已失效均返回 409，不新建也不替换）、`POST /api/desktops/:id/invoke`、`POST /api/desktops/:id/archive|restore`、`GET/PATCH/DELETE /api/desktops/:id`、`POST /api/desktops/telemetry`（宿主上报的固定事件与耗时）、`GET/POST /api/desktops/component-draft`（组件草稿，见[收集会话组件](#收集会话组件)）
 - **世界操作定义**：`GET /api/desktops/worlds` 提供卡片参数约束，输出字段摘要最多 12 项，截断时给出 `fieldCount`。可用 `GET /api/desktops/worlds/:worldId/operations/:operationId` 取回已启用操作的完整定义。预览和运行态的单对象读取都要求非空字符串 `object_id` 或 `id`。

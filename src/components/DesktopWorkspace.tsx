@@ -1,4 +1,5 @@
 import { describeTimeColumns, runProgressLabel } from '../shared/worldTime.ts';
+import type { SuggestionPick } from './DesktopSuggestionPicker';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
@@ -82,7 +83,7 @@ interface DesktopWorkspaceProps {
   onLayoutRequest?: (command: import('../shared/desktopIntent').LayoutCommand) => string;
   onUpdateDesignConfig: (sessionId: string, next: DesktopDesignConfig) => void;
   /** 设计会话提交一条发言（规格对话，不生成页面） */
-  onSubmitDesignMessage: (sessionId: string, text: string) => void;
+  onSubmitDesignMessage: (sessionId: string, text: string, pick?: SuggestionPick) => void;
   /** 点「可生成」卡片：按规格生成一版 */
   onGenerateDesign: (sessionId: string, spec: DesktopDesignSpec) => void;
   /** 失败的版本按它自己的规格重新生成 */
@@ -390,7 +391,7 @@ export function DesktopWorkspace({
           isRunning={streamingSessionIds.includes(activeDesignSession.id)}
           onUpdateConfig={(next) => onUpdateDesignConfig(activeDesignSession.id, next)}
           turnPending={designTurnPendingIds.includes(activeDesignSession.id)}
-          onSubmitMessage={(text) => onSubmitDesignMessage(activeDesignSession.id, text)}
+          onSubmitMessage={(text, pick) => onSubmitDesignMessage(activeDesignSession.id, text, pick)}
           onGenerate={(spec) => onGenerateDesign(activeDesignSession.id, spec)}
           onRegenerate={(round) => onRegenerateDesignRound(activeDesignSession.id, round)}
           onAbortRound={() => onAbortDesignRound(activeDesignSession.id)}

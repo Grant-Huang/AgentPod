@@ -69,6 +69,12 @@ export async function readRemainingPages<T extends Page>(
     try { more = await read({ ...args, ...next }); } catch { break; }
     const list = more.data[listKey];
     if (more.truncated || watermark(more) !== stamp || !Array.isArray(list)) break;
+    // 续页与首页完全相同：游标翻的是回包里另一张列表，本列表首页就已完整。拼接会造出重复行。
+    if (page === 1 && JSON.stringify(list) === JSON.stringify(head)) {
+      const data = { ...first.data };
+      for (const k of ['next_cursor', 'next_offset', 'truncated']) delete data[k];
+      return { ...first, data };
+    }
     rows = rows.concat(list);
     at = more.data;
   }

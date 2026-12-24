@@ -1,178 +1,301 @@
 /**
  * 按“已接入的能力”给出工作桌面的分析建议。
  *
- * 能力只看世界卡片里已启用、且未被管理员关闭的读取操作；一个主题需要的操作必须来自同一个世界，
- * 不跨来源拼口径。这里只判断“能不能读”，不判断“有没有数据”：是否真有数据仍以设计时的只读试查为准。
+ * 每个主题自带一份规格配方：读哪个操作、取哪些字段、画什么图。服务端（server/desktopSuggestions.ts）
+ * 用真实数据按固化时的同一套区块核验逐条试读，通过的才展示给用户；点开后直接使用这份已核验的规格。
+ * 这样“能分析什么”由数据证明，不靠提示词承诺。
+ *
+ * 一个主题需要的操作必须来自同一个世界，不跨来源拼口径。
  * 本文件同时给前端和 Node 加载，不能引用环境变量或 Node 内置模块。
  */
+import type { DesktopBlockChart, DesktopBlockDerived, DesktopBlockType } from './desktopBlocks.ts';
 import type { DesktopWorldOperation, DesktopWorldOption } from './desktopTypes.ts';
 
 export const TOPIC_GROUPS = ['生产', '精益', '质量', '库存', '设备'] as const;
 export type TopicGroup = (typeof TOPIC_GROUPS)[number];
 
-interface DesktopTopic {
+export interface TopicBlock {
+  id: string;
+  label: string;
+  /** 来自哪项读取：与主题的 reads 键一致 */
+  read: string;
+  type: DesktopBlockType;
+  path: string;
+  /** 字段路径 → 列标题 */
+  columns?: Record<string, string>;
+  derived?: DesktopBlockDerived;
+  chart?: DesktopBlockChart;
+}
+
+/** 要用户给的信息：直接作为来源操作的参数，不经模型转述 */
+export interface TopicInput {
+  /** 来源操作的参数名 */
+  name: string;
+  label: string;
+  kind: 'number' | 'text' | 'list';
+  /** 告诉用户怎么填；有 optionsFrom 时会换成来源里的真实值 */
+  example: string;
+  /** 从同一来源读出可选值（字段路径经过数组时逐项展开），既当例子也当候选；read 可以不在主题的 reads 里 */
+  optionsFrom?: { read: string; path: string };
+}
+
+/** “如果你能提供 X，我还能 Y”：一组要同时给出的信息，以及给出后新增的区块 */
+export interface TopicUnlock {
+  id: string;
+  provide: string;
+  gain: string;
+  read: string;
+  inputs: TopicInput[];
+  blocks: TopicBlock[];
+}
+
+export interface DesktopTopic {
   id: string;
   group: TopicGroup;
   /** 给用户看的短标题：直接写要回答的问题 */
   label: string;
-  /** 填进输入框的需求：谁用、做什么决定、先看什么 */
-  prompt: string;
-  /** 必需的读取：产出契约（含 @ 版本）或操作编号 */
-  needs: string[];
-  /** 有则更好的补充读取 */
-  extras?: string[];
-  /** “如果你能提供 X，我还能 Y”：系统读不到、需要用户补充的材料 */
-  unlocks?: DesktopUnlock[];
+  /** 谁用、做什么决定 */
+  goal: string;
+  /** 必需的读取（产出契约或操作编号）及默认参数 */
+  reads: Record<string, Record<string, string | number>>;
+  blocks: TopicBlock[];
+  /** 不给就无法分析的信息，如班次、批次 */
+  required?: { read: string; inputs: TopicInput[] };
+  unlocks?: TopicUnlock[];
 }
 
-export interface DesktopUnlock {
-  /** 用户能拿得出来的具体材料 */
-  provide: string;
-  /** 补上之后能多回答什么 */
-  gain: string;
-  /**
-   * chat：数字或规则，直接在对话里告诉设计助手即可，会作为读取参数；
-   * source：需要先登记到来源系统（或由来源补接口），对话里给了也不能当成系统数据。
-   */
-  via: 'chat' | 'source';
-  /** via 为 chat 时，对应来源操作的参数名；卡片没有这些参数就不提这条 */
-  params?: string[];
-}
+const num = (id: string, label: string, read: string, path: string): TopicBlock => ({ id, label, read, type: 'number', path });
 
 export const DESKTOP_TOPICS: DesktopTopic[] = [
-  { id: 'shift-handover', group: '生产', label: '接班先处理什么',
-    prompt: '给接班班长用：3 分钟内看出先处理哪些设备和工单。先看设备状态时间轴，再看临近或超过交期的工单，明细放最后。',
-    needs: ['mes.equipment.read_state_intervals', 'mes.planning.read_orders'], extras: ['mes.quality.read_disposition_queue'] },
-  { id: 'late-orders', group: '生产', label: '哪些工单会迟交',
-    prompt: '给计划员用：找出已超期和快到期的未完工工单，决定先赶哪几张。按超期程度排序，并列出交期或优先级变更。',
-    needs: ['mes.planning.read_orders'], extras: ['mes.planning.read_overview', 'mes.planning.read_changes'] },
-  { id: 'shift-gap', group: '生产', label: '本班为什么没达标',
-    prompt: '给车间主任用：看本班合格产量和计划差多少，差在哪个时段，同时段有哪些设备与质量线索。产线、班次和日期请先问我。',
-    needs: ['shift_attainment@1'], extras: ['equipment_losses@1', 'quality_yield@1'] },
-  { id: 'output-trend', group: '生产', label: '产出在变好还是变差',
-    prompt: '给生产经理用：看近几天产出的变化趋势，判断是否需要介入。用趋势图，标明统计口径和时间窗。',
-    needs: ['mes.production.read_trend'] },
-  { id: 'flow-waiting', group: '精益', label: '时间都等在哪里',
-    prompt: '给精益工程师用：看工单在各阶段花的时间，找出等待最长的环节，决定先改善哪里。先看等待构成，再看具体工单。',
-    needs: ['mes.lean.read_overview'], extras: ['lean_value_stream@1', 'mes.lean.read_work_order_flow'] },
-  { id: 'value-stream', group: '精益', label: '价值流图（VSM）',
-    prompt: '给精益工程师用：画出当前价值流，按工作中心顺序对比加工与等待时间、在制工单数，找出最该改善的一段。先看瓶颈，再看各工序，明细放最后。',
-    needs: ['lean_value_stream@1'], extras: ['mes.lean.read_overview', 'mes.lean.read_work_order_flow'],
-    unlocks: [
-      { provide: '客户需求量和净可用工作时间（同一时间段）', gain: '算出客户节拍，看哪道工序跟不上', via: 'chat', params: ['net_available_minutes', 'demand_quantity'] },
-      { provide: '哪些阶段算增值（例如只算加工）', gain: '算出增值时间占比', via: 'chat', params: ['value_add_stages'] },
-      { provide: '换型作业观察记录（停机做的、可提前做的各多少分钟）', gain: '区分内外部换型，找出可提前准备的动作', via: 'source' },
-      { provide: '搬运路线和现场计时', gain: '把搬运从等待里分出来', via: 'source' },
-      { provide: '产品族清单（料号对应的共用工序）', gain: '按产品族分别画价值流，不把不同流程混在一起', via: 'source' },
-      { provide: '供应商到货和客户发货的频次与批量', gain: '把价值流延伸到供应商和客户两端', via: 'source' },
+  { id: 'shift-handover', group: '生产', label: '接班先处理什么', goal: '接班班长判断先看哪些设备、先处理哪些工单',
+    reads: { 'mes.equipment.read_state_intervals': { from_minute: 0 }, 'mes.planning.read_overview': {}, 'mes.planning.read_orders': { view: 'all' } },
+    blocks: [
+      num('overdue_open', '超期未完工单', 'mes.planning.read_overview', 'data.backlog.overdue_open'),
+      num('in_process', '在制工单', 'mes.planning.read_overview', 'data.backlog.work_in_process'),
+      { id: 'device_state', label: '设备状态时间轴', read: 'mes.equipment.read_state_intervals', type: 'list', path: 'data.items',
+        columns: { equipment_id: '设备', state: '状态', start_minute: '开始分钟', end_minute: '结束分钟' },
+        chart: { kind: 'timeline', label: 'equipment_id', state: 'state', start: 'start_minute', end: 'end_minute' } },
+      { id: 'orders', label: '工单交期明细', read: 'mes.planning.read_orders', type: 'list', path: 'data.items',
+        columns: { work_order: '工单', phase: '阶段', due_minute: '交期分钟', delay_minutes: '延误分钟', planned_quantity: '计划数量' } },
     ] },
-  { id: 'defect-focus', group: '质量', label: '不良集中在哪',
-    prompt: '给质量工程师用：看不良集中在哪些特性，决定先查哪一项。先看缺陷帕累托，再看各工序和设备的不良率。',
-    needs: ['quality_yield@1'], extras: ['mes.quality.read_disposition_queue'],
-    unlocks: [{ provide: '各类不良的返工与报废成本', gain: '按损失金额而不是件数排先后', via: 'source' }] },
-  { id: 'process-control', group: '质量', label: '过程是否受控',
-    prompt: '给质量工程师用：看关键尺寸是否受控、过程能力够不够，决定要不要停线调整。标明规格版本、样本量和统计窗口。',
-    needs: ['quality_spc@1', 'quality_measurements@1'] },
-  { id: 'lot-trace', group: '质量', label: '问题批次影响了谁',
-    prompt: '给质量主管用：从一个批次查上下游和受影响的工单，决定隔离范围。批次号请先问我，或给我可选的批次。',
-    needs: ['lot_genealogy@1'], extras: ['mes.quality.read_batch_impact'] },
-  { id: 'material-risk', group: '库存', label: '哪些料会断',
-    prompt: '给仓库主管用：看哪些物料会缺、影响哪些工单，决定先催哪几项。先看缺料风险，再看各物料可用量与周转。',
-    needs: ['inventory_operations@1'], extras: ['mes.warehouse.read_material_readiness'],
-    unlocks: [
-      { provide: '各物料的采购提前期和目标服务水平', gain: '给出安全库存和再订货点', via: 'source' },
-      { provide: '同一币种的物料单位成本', gain: '按金额做 ABC 分类和周转', via: 'source' },
+  { id: 'late-orders', group: '生产', label: '哪些工单会迟交', goal: '计划员判断先赶哪几张工单',
+    reads: { 'mes.planning.read_overview': {}, 'mes.planning.read_orders': { view: 'all' } },
+    blocks: [
+      num('overdue_open', '超期未完工单', 'mes.planning.read_overview', 'data.backlog.overdue_open'),
+      num('awaiting_release', '待下达工单', 'mes.planning.read_overview', 'data.backlog.awaiting_release'),
+      num('in_process', '在制工单', 'mes.planning.read_overview', 'data.backlog.work_in_process'),
+      { id: 'due_load', label: '各时段到期与超期', read: 'mes.planning.read_overview', type: 'list', path: 'data.buckets',
+        columns: { to_minute: '截至分钟', due: '到期工单', overdue_open: '超期未完' },
+        chart: { kind: 'trend', label: 'to_minute', series: [{ key: 'due', label: '到期工单' }, { key: 'overdue_open', label: '超期未完' }] } },
+      { id: 'orders', label: '工单交期结果', read: 'mes.planning.read_orders', type: 'list', path: 'data.items',
+        columns: { work_order: '工单', outcome: '交期结果', due_minute: '交期分钟', delay_minutes: '延误分钟', phase: '阶段' },
+        chart: { kind: 'pareto', label: 'outcome' } },
     ] },
-  { id: 'stock-accuracy', group: '库存', label: '账实差在哪里',
-    prompt: '给仓库主管用：看收发存是否平衡、盘点差异集中在哪些物料和库位，决定先复盘哪里。',
-    needs: ['mes.warehouse.read_inventory_window', 'mes.warehouse.read_inventory_cycle_count'] },
-  { id: 'downtime-loss', group: '设备', label: '停机损失在哪台设备',
-    prompt: '给设备主管用：看哪台设备损失时间最多、是故障还是换型，决定先保养哪台。先看损失排行，再看故障与恢复记录。',
-    needs: ['equipment_losses@1'], extras: ['mes.equipment.read_state_intervals'],
-    unlocks: [{ provide: '班组记录的停机原因', gain: '从“停了多久”追到“为什么停”', via: 'source' }] },
-  { id: 'energy', group: '设备', label: '能耗高在哪里',
-    prompt: '给设备工程师用：看各设备能耗、峰值负荷和单位良品能耗，决定先查哪台。设备和时间窗请先问我。',
-    needs: ['energy_efficiency@1'], extras: ['process_series@1'] },
+  { id: 'shift-gap', group: '生产', label: '这个班达标了吗', goal: '车间主任判断这个班差多少、差在哪个时段',
+    reads: { 'shift_attainment@1': {} },
+    required: { read: 'shift_attainment@1', inputs: [
+      { name: 'line', label: '产线编号', kind: 'text', example: 'LINE-A' },
+      { name: 'shift', label: '班次编号', kind: 'text', example: 'WA-VMC-A' },
+      { name: 'local_date', label: '开班日期', kind: 'text', example: '2026-01-15' },
+    ] },
+    blocks: [
+      num('attainment', '达成率', 'shift_attainment@1', 'data.attainment_rate'),
+      num('gap', '与计划差额', 'shift_attainment@1', 'data.gap_quantity'),
+      { id: 'hourly', label: '分时段合格产量', read: 'shift_attainment@1', type: 'list', path: 'data.buckets',
+        columns: { start_minute: '开始分钟', end_minute: '结束分钟', qualified_quantity: '合格数量', available_minutes: '可用分钟' },
+        chart: { kind: 'trend', label: 'end_minute', series: [{ key: 'qualified_quantity', label: '合格数量' }] } },
+    ] },
+  { id: 'output-trend', group: '生产', label: '产出在变好还是变差', goal: '生产经理判断产出趋势、是否需要介入',
+    reads: { 'mes.planning.read_overview': {} },
+    blocks: [
+      { id: 'completions', label: '各时段到单与合格完工', read: 'mes.planning.read_overview', type: 'list', path: 'data.buckets',
+        columns: { to_minute: '截至分钟', arrivals: '到达工单', qualified_completions: '合格完工', work_in_process: '在制工单' },
+        chart: { kind: 'trend', label: 'to_minute', series: [{ key: 'qualified_completions', label: '合格完工' }, { key: 'arrivals', label: '到达工单' }, { key: 'work_in_process', label: '在制工单' }] } },
+    ] },
+  { id: 'flow-waiting', group: '精益', label: '时间都等在哪里', goal: '精益工程师找出等待最长的环节，决定先改善哪里',
+    reads: { 'mes.lean.read_overview': {}, 'lean_value_stream@1': {} },
+    blocks: [
+      num('wait_equipment', '等设备分钟', 'mes.lean.read_overview', 'data.bottleneck.waiting_equipment_minutes'),
+      num('wait_material', '等物料分钟', 'mes.lean.read_overview', 'data.bottleneck.waiting_material_minutes'),
+      num('wait_quality', '等检验分钟', 'mes.lean.read_overview', 'data.bottleneck.waiting_quality_minutes'),
+      num('rework', '返工分钟', 'mes.lean.read_overview', 'data.bottleneck.rework_minutes'),
+      { id: 'step_wait', label: '各工作中心等待', read: 'lean_value_stream@1', type: 'list', path: 'data.steps',
+        columns: { work_center: '工作中心', waiting_minutes: '等待分钟', waiting_order_count: '等待过的工单', waiting_minutes_per_order: '单均等待分钟' },
+        chart: { kind: 'pareto', label: 'work_center', value: 'waiting_minutes', unit: '分钟' } },
+    ] },
+  { id: 'value-stream', group: '精益', label: '价值流图（VSM）', goal: '精益工程师按流经顺序对比加工与等待，找出最该改善的一段',
+    reads: { 'lean_value_stream@1': {} },
+    blocks: [
+      { id: 'bottleneck', label: '等待最长的工作中心', read: 'lean_value_stream@1', type: 'string', path: 'data.bottleneck.work_center' },
+      num('processing', '加工分钟合计', 'lean_value_stream@1', 'data.processing_minutes'),
+      num('queue', '等待分钟合计', 'lean_value_stream@1', 'data.queue_minutes'),
+      { id: 'steps', label: '价值流各工序（按流经顺序）', read: 'lean_value_stream@1', type: 'list', path: 'data.steps',
+        columns: { sequence: '顺序', work_center: '工作中心', processing_minutes_per_order: '单均加工分钟', waiting_minutes_per_order: '单均等待分钟', wip_order_count: '在制工单' },
+        chart: { kind: 'pareto', label: 'work_center', value: 'waiting_minutes_per_order', unit: '分钟' } },
+    ],
+    unlocks: [
+      { id: 'takt', provide: '同一时间段的客户需求量和净可用工作时间', gain: '算出客户节拍，对照各工序快慢', read: 'lean_value_stream@1',
+        inputs: [
+          { name: 'demand_quantity', label: '客户需求量（件）', kind: 'number', example: '400' },
+          { name: 'net_available_minutes', label: '净可用工作时间（分钟，已扣休息和计划停机）', kind: 'number', example: '900' },
+        ],
+        blocks: [num('takt', '客户节拍（分钟/件）', 'lean_value_stream@1', 'data.takt_minutes')] },
+      { id: 'value-add', provide: '哪些阶段算增值', gain: '算出增值时间占比', read: 'lean_value_stream@1',
+        inputs: [{ name: 'value_add_stages', label: '算作增值的阶段（processing 是加工，rework 是返工）', kind: 'list', example: 'processing' }],
+        blocks: [num('value_add', '增值时间占比', 'lean_value_stream@1', 'data.value_add_ratio')] },
+    ] },
+  { id: 'defect-focus', group: '质量', label: '不良集中在哪', goal: '质量工程师判断先攻哪类不良',
+    reads: { 'quality_yield@1': {} },
+    blocks: [
+      num('inspected', '检验数量', 'quality_yield@1', 'data.inspected_quantity'),
+      num('defective', '不良数量', 'quality_yield@1', 'data.defective_quantity'),
+      num('defective_rate', '不良率', 'quality_yield@1', 'data.defective_rate'),
+      { id: 'pareto', label: '缺陷帕累托', read: 'quality_yield@1', type: 'list', path: 'data.pareto',
+        columns: { defect_code: '缺陷特性', defect_count: '次数', share: '占比' }, chart: { kind: 'pareto', label: 'defect_code', value: 'defect_count', unit: '次' } },
+      { id: 'by_shift', label: '各班次不良', read: 'quality_yield@1', type: 'list', path: 'data.layers.shift',
+        columns: { key: '班次', inspected_quantity: '检验数量', defective_quantity: '不良数量' } },
+    ] },
+  { id: 'process-control', group: '质量', label: '过程是否受控', goal: '质量工程师判断过程是否受控、要不要停线调整',
+    reads: { 'quality_spc@1': {}, 'quality_measurements@1': {} },
+    blocks: [
+      { id: 'p_chart', label: '不良率控制图', read: 'quality_spc@1', type: 'list', path: 'data.attributes.p.points',
+        columns: { minute: '分钟', work_order: '工单', value: '不良率', ucl: '控制上限', beyond_limit: '超限' },
+        chart: { kind: 'trend', label: 'minute', series: [{ key: 'value', label: '不良率' }, { key: 'ucl', label: '控制上限' }] } },
+      { id: 'specs', label: '各特性规格与样本量', read: 'quality_measurements@1', type: 'list', path: 'data.specs',
+        columns: { characteristic: '特性', lower: '规格下限', upper: '规格上限', count: '样本量', unit: '单位' } },
+    ],
+    unlocks: [{ id: 'capability', provide: '要细看的尺寸特性', gain: '算出它的过程能力 Cpk 和 Ppk', read: 'quality_spc@1',
+      inputs: [{ name: 'characteristic', label: '尺寸特性', kind: 'text', example: 'width', optionsFrom: { read: 'quality_measurements@1', path: 'specs.characteristic' } }],
+      blocks: [num('cpk', 'Cpk', 'quality_spc@1', 'data.capability.cpk'), num('ppk', 'Ppk', 'quality_spc@1', 'data.capability.ppk')] }] },
+  { id: 'lot-trace', group: '质量', label: '问题批次影响了谁', goal: '质量主管从一个批次查上下游，决定隔离范围',
+    reads: { 'lot_genealogy@1': {} },
+    required: { read: 'lot_genealogy@1', inputs: [
+      { name: 'lot_id', label: '批次号', kind: 'text', example: '批次号', optionsFrom: { read: 'lot_genealogy@1', path: 'lots.lot_id' } },
+    ] },
+    blocks: [
+      { id: 'edges', label: '上下游记录', read: 'lot_genealogy@1', type: 'list', path: 'data.edges',
+        columns: { work_order: '工单', kind: '关系', status: '状态' } },
+      { id: 'lots', label: '关联批次', read: 'lot_genealogy@1', type: 'list', path: 'data.lots',
+        columns: { lot_id: '批次', quantity: '数量', impact: '影响判定', held: '已隔离', rejected: '不合格数量' } },
+    ] },
+  { id: 'material-risk', group: '库存', label: '哪些料会断', goal: '仓库主管判断先催哪几项物料',
+    reads: { 'inventory_operations@1': {} },
+    blocks: [
+      { id: 'materials', label: '物料可用与周转', read: 'inventory_operations@1', type: 'list', path: 'data.items',
+        columns: { item_id: '物料', location: '库位', available: '可用', closing: '期末', consumption: '期间消耗', average_inventory: '平均库存' } },
+      { id: 'demand', label: '未来需求与预计可用', read: 'inventory_operations@1', type: 'list', path: 'data.demand_buckets',
+        columns: { item_id: '物料', minute: '需求分钟', available_before: '需求前可用', projected_available: '预计可用', uncovered_demand: '未覆盖需求' } },
+    ] },
+  { id: 'stock-accuracy', group: '库存', label: '账实差在哪里', goal: '仓库主管判断先复盘哪些物料和库位',
+    reads: { 'mes.warehouse.read_inventory_window': {}, 'mes.warehouse.read_inventory_cycle_count': {} },
+    blocks: [
+      { id: 'counts', label: '盘点差异', read: 'mes.warehouse.read_inventory_cycle_count', type: 'list', path: 'data.items',
+        columns: { count_id: '盘点单', 'position.item_id': '物料', 'position.location': '库位', book: '账面', counted: '实盘', physical_variance: '差异' } },
+      { id: 'movements', label: '期间收发存', read: 'mes.warehouse.read_inventory_window', type: 'list', path: 'data.items',
+        columns: { 'position.item_id': '物料', 'position.location': '库位', 'window.opening': '期初', 'window.received': '收入', 'window.issued': '发出', 'window.closing': '期末' } },
+    ] },
+  { id: 'downtime-loss', group: '设备', label: '停机损失在哪台设备', goal: '设备主管判断先保养哪台设备',
+    reads: { 'equipment_losses@1': {} },
+    blocks: [
+      { id: 'losses', label: '各设备可用率损失', read: 'equipment_losses@1', type: 'list', path: 'data.items',
+        columns: { equipment_id: '设备', availability_loss_minutes: '可用率损失分钟', 'losses.fault_minutes': '故障', 'losses.repair_minutes': '维修', 'losses.changeover_minutes': '换型', 'losses.speed_loss_minutes': '速度损失', oee: 'OEE' },
+        chart: { kind: 'pareto', label: 'equipment_id', value: 'availability_loss_minutes', unit: '分钟' } },
+    ] },
+  { id: 'energy', group: '设备', label: '能耗高在哪里', goal: '设备工程师判断先查哪台设备的能耗',
+    reads: { 'energy_efficiency@1': { from_minute: 0 } },
+    required: { read: 'energy_efficiency@1', inputs: [
+      { name: 'to_minute', label: '从开始统计到第几分钟（一天是 1440）', kind: 'number', example: '1440',
+        optionsFrom: { read: 'mes.planning.read_overview', path: 'buckets.to_minute' } },
+    ] },
+    blocks: [
+      num('energy', '总用电（kWh）', 'energy_efficiency@1', 'data.energy_kwh'),
+      num('per_piece', '每件良品用电（kWh）', 'energy_efficiency@1', 'data.kwh_per_good_piece'),
+      { id: 'meters', label: '各电表用电', read: 'energy_efficiency@1', type: 'list', path: 'data.meters',
+        columns: { meter_id: '电表', consumed_kwh: '用电 kWh' }, chart: { kind: 'pareto', label: 'meter_id', value: 'consumed_kwh', unit: 'kWh' } },
+    ] },
 ];
 
+/** 一条已匹配到来源的建议；status 与 unlocks 由服务端试读后填写 */
 export interface DesktopSuggestion {
   id: string;
-  group: TopicGroup | '其他';
+  group: TopicGroup;
   label: string;
-  prompt: string;
+  goal: string;
   worldId: string;
   worldLabel: string;
-  operationIds: string[];
-  unlocks?: DesktopUnlock[];
+  /**
+   * verified：已用真实数据通过全部区块核验；
+   * needs_input：必须先由用户给出信息，来源又没有可读的候选值，所以还没试读；
+   * no_data：读取已接入，但现在核验不过，reason 写原因。
+   */
+  status: 'verified' | 'needs_input' | 'no_data';
+  reason?: string;
+  required?: SuggestionInput[];
+  /** 只列用示例值真实算出过结果的 */
+  unlocks?: Array<{ id: string; provide: string; gain: string; inputs: SuggestionInput[] }>;
+}
+
+export interface SuggestionInput {
+  name: string;
+  label: string;
+  kind: TopicInput['kind'];
+  example: string;
+  options?: string[];
 }
 
 export interface DesktopSuggestions {
-  /** 所需读取均已接入 */
   ready: DesktopSuggestion[];
   /** 已连接同一业务域的部分读取，但还缺一些 */
   missing: Array<{ id: string; group: TopicGroup; label: string; needs: string[] }>;
 }
 
-const readable = (op: DesktopWorldOperation) =>
-  op.status === 'enabled' && !op.disabledByPolicy && (op.kind === 'query' || op.kind === 'observe');
-const find = (ops: DesktopWorldOperation[], need: string) => ops.find((op) => op.id === need || op.produces === need);
-
-export function suggestDesktopTopics(worlds: DesktopWorldOption[]): DesktopSuggestions {
-  const sources = worlds.filter((w) => !w.unavailable)
-    .map((world) => ({ world, ops: world.operations.filter(readable) }));
-  const ready: DesktopSuggestion[] = [];
-  const missing: DesktopSuggestions['missing'] = [];
-  const recognized = new Set<string>();
-  for (const topic of DESKTOP_TOPICS) {
-    const matches = sources.map(({ world, ops }) => ({ world, ops, hits: topic.needs.map((n) => find(ops, n)) }));
-    for (const m of matches) if (m.hits.some(Boolean)) recognized.add(m.world.worldId);
-    const full = matches.filter((m) => m.hits.every(Boolean));
-    for (const m of full) {
-      // 参数型的补充，只有来源确实收这些参数才提，避免承诺算不出来的东西
-      const accepted = new Set(m.hits.flatMap((op) => op!.parameters?.map((p) => p.name) ?? []));
-      const unlocks = (topic.unlocks ?? []).filter((u) => u.via === 'source' || u.params?.every((p) => accepted.has(p)));
-      const extras = (topic.extras ?? []).flatMap((n) => find(m.ops, n) ?? []);
-      ready.push({
-        id: `${topic.id}:${m.world.worldId}`, group: topic.group, label: topic.label, prompt: topic.prompt,
-        worldId: m.world.worldId, worldLabel: m.world.label,
-        operationIds: [...m.hits, ...extras].map((op) => op!.id),
-        ...(unlocks.length ? { unlocks } : {}),
-      });
-    }
-    if (!full.length) {
-      // 取最接近的来源说明还缺什么；卡片里有标签就用标签，没有就写契约或操作编号
-      const best = matches.reduce<(typeof matches)[number] | undefined>(
-        (a, b) => (!a || b.hits.filter(Boolean).length > a.hits.filter(Boolean).length ? b : a), undefined);
-      missing.push({
-        id: topic.id, group: topic.group, label: topic.label,
-        needs: topic.needs.filter((_, i) => !best?.hits[i])
-          .map((n) => worlds.flatMap((w) => w.operations).find((op) => op.id === n || op.produces === n)?.label ?? n),
-      });
-    }
-  }
-  // 不认识的来源：不套用内置主题，只按它自己声明的读取给一条中性建议
-  for (const { world, ops } of sources) {
-    if (recognized.has(world.worldId) || !ops.length) continue;
-    const names = ops.slice(0, 4).map((op) => op.label).join('、');
-    ready.push({
-      id: `world:${world.worldId}`, group: '其他', label: `用「${world.label}」能看什么`,
-      prompt: `先试读「${world.label}」的${names}，告诉我哪些有数据、适合回答什么问题，再推荐一个桌面。`,
-      worldId: world.worldId, worldLabel: world.label, operationIds: ops.slice(0, 4).map((op) => op.id),
-    });
-  }
-  // 只有认得出的来源才提示“还缺什么”，否则一长串缺项与用户的系统无关
-  return { ready, missing: recognized.size ? missing : [] };
+export interface TopicMatch {
+  topic: DesktopTopic;
+  world: DesktopWorldOption;
+  /** reads 键 → 该来源的操作编号 */
+  operations: Record<string, string>;
 }
 
-/** 给设计模型的同一份建议：与界面一致，避免模型另编一套。 */
+export const readable = (op: DesktopWorldOperation) => op.status === 'enabled' && !op.disabledByPolicy && op.kind === 'query';
+export const findOperation = (ops: DesktopWorldOperation[], need: string) => ops.find((op) => op.id === need || op.produces === need);
+
+/** 只按卡片匹配，不读数据：哪些主题在哪个来源里读取齐全，哪些还缺 */
+export function matchDesktopTopics(worlds: DesktopWorldOption[]): { matches: TopicMatch[]; missing: DesktopSuggestions['missing'] } {
+  const sources = worlds.filter((w) => !w.unavailable).map((world) => ({ world, ops: world.operations.filter(readable) }));
+  const matches: TopicMatch[] = [];
+  const missing: DesktopSuggestions['missing'] = [];
+  let recognized = false;
+  for (const topic of DESKTOP_TOPICS) {
+    const needs = Object.keys(topic.reads);
+    const found = sources.map(({ world, ops }) => ({ world, hits: needs.map((n) => findOperation(ops, n)) }));
+    if (found.some((f) => f.hits.some(Boolean))) recognized = true;
+    const full = found.filter((f) => f.hits.every(Boolean));
+    for (const f of full) matches.push({ topic, world: f.world, operations: Object.fromEntries(needs.map((n, i) => [n, f.hits[i]!.id])) });
+    if (!full.length) {
+      // 取最接近的来源说明还缺什么；卡片里有标签就用标签，没有就写契约或操作编号
+      const best = found.reduce<(typeof found)[number] | undefined>(
+        (a, b) => (!a || b.hits.filter(Boolean).length > a.hits.filter(Boolean).length ? b : a), undefined);
+      missing.push({ id: topic.id, group: topic.group, label: topic.label,
+        needs: needs.filter((_, i) => !best?.hits[i])
+          .map((n) => worlds.flatMap((w) => w.operations).find((op) => op.id === n || op.produces === n)?.label ?? n) });
+    }
+  }
+  // 只有认得出的来源才提示“还缺什么”，否则一长串缺项与用户的系统无关
+  return { matches, missing: recognized ? missing : [] };
+}
+
+/** 给设计模型的同一份建议：与界面一致，避免模型另编一套或承诺做不到的事。 */
 export function formatSuggestionsForPrompt(s: DesktopSuggestions): string {
-  if (!s.ready.length) return '';
+  const usable = s.ready.filter((r) => r.status !== 'no_data');
+  if (!usable.length) return '';
+  const ask = (inputs: SuggestionInput[]) => inputs.map((i) => `${i.label}（参数 ${i.name}，例如 ${i.example}）`).join('、');
   return [
-    '## 按已接入能力可做的分析（由服务端匹配，“已接入”不等于有数据）',
-    ...s.ready.flatMap((r) => [
-      `- ${r.group}｜${r.label}：${r.worldId} · ${r.operationIds.join('、')}`,
-      ...(r.unlocks ?? []).map((u) => `  - 如果用户能提供${u.provide}，还能${u.gain}（${u.via === 'chat' ? `对话里给出即可，填入参数 ${u.params!.join('、')}` : '需先登记到来源系统，对话里给出不算系统数据'}）`),
+    '## 按已接入能力可做的分析（服务端已用真实数据核验）',
+    ...usable.flatMap((r) => [
+      `- ${r.group}｜${r.label}：${r.goal}${r.required ? `；要先问用户 ${ask(r.required)}` : ''}`,
+      ...(r.unlocks ?? []).map((u) => `  - 如果用户能提供${u.provide}，还能${u.gain}：${ask(u.inputs)}`),
     ]),
     ...(s.missing.length ? [`尚缺读取、暂不能做：${s.missing.map((m) => `${m.label}（缺 ${m.needs.join('、')}）`).join('；')}`] : []),
+    ...(s.ready.length > usable.length ? [`已接入但现在没有可用数据，不要承诺：${s.ready.filter((r) => r.status === 'no_data').map((r) => r.label).join('、')}`] : []),
   ].join('\n');
 }

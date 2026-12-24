@@ -133,7 +133,7 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
           return key ? [label ? { key, label } : { key }] : [];
         })
       : undefined;
-    const chart = normalizeChart(o.chart);
+    const chart = normalizeChart(o.chart, cols);
     const block: DesktopRequiredBlock = {
       id: text(o.id, 48),
       label: text(o.label) || text(o.id, 48),
@@ -168,9 +168,18 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
 }
 
 /** 图表声明只留认识的字段；类型不认识或缺字段由内核的 checkShape 报出，不在这里悄悄丢弃 */
-function normalizeChart(raw: unknown): DesktopBlockChart | undefined {
+function normalizeChart(raw: unknown, cols?: ReadonlyArray<{ key: string; label?: string }>): DesktopBlockChart | undefined {
   if (raw === undefined || raw === null) return undefined;
-  const c = (typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const c = { ...(typeof raw === 'object' ? raw : {}) } as Record<string, unknown>;
+  // 模型有时写列标题（“工作中心”）而不是字段名。只在它不是字段名、且恰好对上本区块唯一一列标题时换回字段名。
+  const keyOf = (v: unknown) => {
+    const name = text(v, 120);
+    if (!name || !cols || cols.some((col) => col.key === name)) return v;
+    const hits = cols.filter((col) => col.label === name);
+    return hits.length === 1 ? hits[0].key : v;
+  };
+  for (const k of ['label', 'state', 'start', 'end', 'order', 'value']) c[k] = keyOf(c[k]);
+  if (Array.isArray(c.series)) c.series = c.series.map((s) => (typeof s === 'string' ? keyOf(s) : s && typeof s === 'object' ? { ...s, key: keyOf((s as Record<string, unknown>).key) } : s));
   const out: DesktopBlockChart = { kind: c.kind as DesktopBlockChartKind, label: text(c.label, 120) };
   for (const k of ['state', 'start', 'end', 'order', 'value'] as const) if (text(c[k], 120)) out[k] = text(c[k], 120);
   if (Array.isArray(c.series)) {

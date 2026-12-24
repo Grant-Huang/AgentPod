@@ -1,72 +1,133 @@
-/** 设计会话的分析建议：只由已接入、已启用、未被关闭的读取推出。 */
+/** 设计会话的分析建议：只展示用真实回包通过区块核验的主题，算不出的不承诺。 */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { DESKTOP_TOPICS, formatSuggestionsForPrompt, suggestDesktopTopics } from '../src/shared/desktopSuggestions.ts';
+import { DESKTOP_TOPICS, formatSuggestionsForPrompt, matchDesktopTopics } from '../src/shared/desktopSuggestions.ts';
+import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
+import { parseInputs, startSuggestion, verifiedSuggestions } from '../server/desktopSuggestions.ts';
 import type { DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
+import { WorldRegistry } from '../server/world/registry.ts';
 
 const op = (id: string, over: Partial<DesktopWorldOperation> = {}): DesktopWorldOperation =>
   ({ id, label: id, capability: 'x', kind: 'query', status: 'enabled', ...over });
 const world = (worldId: string, operations: DesktopWorldOperation[], over: Partial<DesktopWorldOption> = {}): DesktopWorldOption =>
   ({ worldId, label: worldId.toUpperCase(), operations, ...over });
-const ids = (worlds: DesktopWorldOption[]) => suggestDesktopTopics(worlds).ready.map((r) => r.id);
+const ids = (worlds: DesktopWorldOption[]) => matchDesktopTopics(worlds).matches.map((m) => `${m.topic.id}:${m.world.worldId}`);
 
-it('按操作编号或产出契约匹配，并带上已接入的补充读取', () => {
-  const s = suggestDesktopTopics([world('mes', [
-    op('vendor.yield', { produces: 'quality_yield@1' }), op('mes.quality.read_disposition_queue'), op('mes.planning.read_orders'),
-  ])]);
-  assert.deepEqual(s.ready.map((r) => [r.id, r.operationIds]), [
-    ['late-orders:mes', ['mes.planning.read_orders']],
-    ['defect-focus:mes', ['vendor.yield', 'mes.quality.read_disposition_queue']],
-  ]);
-  const handover = s.missing.find((m) => m.id === 'shift-handover');
-  assert.deepEqual(handover?.needs, ['mes.equipment.read_state_intervals']);
+/** 假来源：按操作编号和参数给业务数据，并记录调用 */
+async function source(operation: Record<string, unknown>, answer: (args: Record<string, unknown>) => Record<string, unknown> | undefined) {
+  const calls: Array<Record<string, unknown>> = [];
+  const reg = new WorldRegistry();
+  reg.register({ worldId: 'mes', label: 'MES', backend: {
+    async capabilities() {
+      return { accessMode: 'read_only', objectTypes: ['work_order'], eventKinds: [], snapshotConsistency: 'consistent', actions: [],
+        card: { cardVersion: '1.2', cardRevision: 'rev1', domain: { id: 'mes', label: '制造' }, identifiers: [],
+          source: { system: 'test', label: 'MES', instance: 'line-01', version: '1', mappingVersion: '1' },
+          operations: [{ label: '读取', capability: 'production', kind: 'query', status: 'enabled', parameters: [], ...operation } as never] } };
+    },
+    async observe() { throw new Error('unexpected'); },
+    async query(req) {
+      calls.push(req.arguments as Record<string, unknown>);
+      const data = answer(req.arguments as Record<string, unknown>);
+      if (!data) throw new Error('读取失败');
+      return { operation: req.operation, truncated: false, data };
+    },
+    async close() {},
+  } });
+  return { reg, calls, worlds: await listDesktopWorldOptions(reg) };
+}
+
+const VSM = { id: 'vsm', produces: 'lean_value_stream@1', parameters: [
+  { name: 'demand_quantity', type: 'integer' }, { name: 'net_available_minutes', type: 'integer' }, { name: 'value_add_stages', type: 'array' },
+] };
+const stream = (args: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
+  bottleneck: { work_center: 'WC-A' }, processing_minutes: 90, queue_minutes: 30,
+  steps: [{ sequence: 1, work_center: 'WC-A', processing_minutes_per_order: 9, waiting_minutes_per_order: 3, wip_order_count: 1 }],
+  takt_minutes: args.demand_quantity ? Number(args.net_available_minutes) / Number(args.demand_quantity) : null,
+  value_add_ratio: args.value_add_stages ? 0.75 : null, ...over,
 });
 
-it('未接入、被关闭、写入操作和不可用来源都不算能力', () => {
-  const need = 'mes.planning.read_orders';
-  assert.deepEqual(ids([world('a', [op(need, { status: 'not_connected' })])]), []);
-  assert.deepEqual(ids([world('a', [op(need, { disabledByPolicy: true })])]), []);
-  assert.deepEqual(ids([world('a', [op(need, { kind: 'write' })])]), []);
-  assert.deepEqual(ids([world('a', [op(need)], { unavailable: true })]), []);
-  assert.deepEqual(suggestDesktopTopics([]), { ready: [], missing: [] });
+it('按操作编号或产出契约匹配；未接入、被关闭、写入和不可用来源都不算', () => {
+  assert.deepEqual(ids([world('mes', [op('vendor.yield', { produces: 'quality_yield@1' })])]), ['defect-focus:mes']);
+  const need = 'mes.planning.read_overview';
+  assert.deepEqual(ids([world('a', [op(need)])]), ['output-trend:a']);
+  for (const w of [world('a', [op(need, { status: 'not_connected' })]), world('a', [op(need, { disabledByPolicy: true })]),
+    world('a', [op(need, { kind: 'write' })]), world('a', [op(need)], { unavailable: true })]) assert.deepEqual(ids([w]), []);
 });
 
-it('所需读取分散在两个来源时不拼成一条建议', () => {
-  const s = suggestDesktopTopics([
-    world('a', [op('mes.warehouse.read_inventory_window')]),
-    world('b', [op('mes.warehouse.read_inventory_cycle_count')]),
-  ]);
-  assert.equal(s.ready.some((r) => r.id.startsWith('stock-accuracy')), false);
-  assert.ok(s.missing.some((m) => m.id === 'stock-accuracy'));
+it('读取分散在两个来源时不拼成一条，不认识的来源不列无关缺项', () => {
+  const split = matchDesktopTopics([world('a', [op('mes.warehouse.read_inventory_window')]), world('b', [op('mes.warehouse.read_inventory_cycle_count')])]);
+  assert.equal(split.matches.length, 0);
+  assert.ok(split.missing.some((m) => m.id === 'stock-accuracy'));
+  assert.deepEqual(matchDesktopTopics([world('crm', [op('lead_list')])]), { matches: [], missing: [] });
 });
 
-it('不认识的来源只给中性建议，不列与它无关的缺项', () => {
-  const s = suggestDesktopTopics([world('crm', [op('lead_list', { label: '线索列表' })])]);
-  assert.deepEqual(s.ready.map((r) => [r.group, r.operationIds]), [['其他', ['lead_list']]]);
-  assert.match(s.ready[0].prompt, /线索列表/);
-  assert.deepEqual(s.missing, []);
-});
-
-it('主题编号唯一；给模型的清单与界面同源，并写明接入不等于有数据', () => {
+it('主题自洽：编号唯一，区块和补充信息只引用已声明的读取，且每项输入都有示例', () => {
   assert.equal(new Set(DESKTOP_TOPICS.map((t) => t.id)).size, DESKTOP_TOPICS.length);
-  const text = formatSuggestionsForPrompt(suggestDesktopTopics([world('mes', [op('mes.planning.read_orders')])]));
-  assert.match(text, /哪些工单会迟交：mes · mes\.planning\.read_orders/);
-  assert.match(text, /不等于有数据/);
-  assert.equal(formatSuggestionsForPrompt({ ready: [], missing: [] }), '');
+  for (const t of DESKTOP_TOPICS) {
+    const reads = Object.keys(t.reads);
+    const blocks = [...t.blocks, ...(t.unlocks ?? []).flatMap((u) => u.blocks)];
+    assert.equal(new Set(blocks.map((b) => b.id)).size, blocks.length, t.id);
+    for (const b of blocks) assert.ok(reads.includes(b.read), `${t.id}.${b.id}`);
+    for (const r of reads) assert.ok(blocks.some((b) => b.read === r), `${t.id} 读了 ${r} 却没有用`);
+    for (const g of [t.required, ...(t.unlocks ?? [])]) {
+      if (!g) continue;
+      assert.ok(reads.includes(g.read));
+      for (const i of g.inputs) assert.ok(i.example.trim() && i.label.trim(), `${t.id}.${i.name}`);
+    }
+  }
 });
 
-it('VSM：能在对话里补的，只在来源收这些参数时才提；其余写明要先登记', () => {
-  const vsm = (params: string[]) => suggestDesktopTopics([world('mes', [
-    op('mes.lean.read_value_stream', { produces: 'lean_value_stream@1', parameters: params.map((name) => ({ name, type: 'number' })) }),
-  ])]).ready.find((r) => r.id === 'value-stream:mes')!;
-  const all = vsm(['net_available_minutes', 'demand_quantity', 'value_add_stages']);
-  assert.deepEqual(all.unlocks?.filter((u) => u.via === 'chat').map((u) => u.params), [
-    ['net_available_minutes', 'demand_quantity'], ['value_add_stages'],
-  ]);
-  // 只收需求量、不收可用时间时算不出节拍，不能承诺
-  assert.deepEqual(vsm(['demand_quantity']).unlocks?.filter((u) => u.via === 'chat'), []);
-  const text = formatSuggestionsForPrompt({ ready: [all], missing: [] });
-  assert.match(text, /如果用户能提供客户需求量.*填入参数 net_available_minutes、demand_quantity/);
-  assert.match(text, /产品族.*对话里给出不算系统数据/);
-  for (const t of DESKTOP_TOPICS) for (const u of t.unlocks ?? []) assert.equal(u.via === 'chat', !!u.params?.length, u.provide);
+it('只有通过真实试读的才算可分析；引导项用示例值真实算过才展示', async () => {
+  const s = await source(VSM, (args) => stream(args));
+  const { ready } = await verifiedSuggestions(s.reg, s.worlds, normalizeSpec);
+  assert.deepEqual(ready.map((r) => [r.id, r.status, r.unlocks?.map((u) => u.id)]), [['value-stream:mes', 'verified', ['takt', 'value-add']]]);
+  assert.ok(s.calls.some((c) => c.demand_quantity === 400 && c.net_available_minutes === 900));
+  // 短缓存：再次读取清单不重复试读
+  const before = s.calls.length;
+  await verifiedSuggestions(s.reg, s.worlds, normalizeSpec);
+  assert.equal(s.calls.length, before);
+
+  // 来源收了参数却算不出节拍：不能再说“如果你能提供…我还能算节拍”
+  const noTakt = await source(VSM, (args) => stream(args, { takt_minutes: null }));
+  assert.deepEqual((await verifiedSuggestions(noTakt.reg, noTakt.worlds, normalizeSpec)).ready[0].unlocks?.map((u) => u.id), ['value-add']);
+
+  // 明细为空或读取失败：列为现在做不了并给原因，也不进给模型的可做清单
+  for (const bad of [await source(VSM, (args) => stream(args, { steps: [] })), await source(VSM, () => undefined)]) {
+    const result = await verifiedSuggestions(bad.reg, bad.worlds, normalizeSpec);
+    assert.equal(result.ready[0].status, 'no_data');
+    assert.ok(result.ready[0].reason);
+    assert.equal(formatSuggestionsForPrompt(result), '');
+  }
+});
+
+it('必填信息：来源有候选值就用真实值试读；没有就标为待用户提供，不拿示例冒充', async () => {
+  const lots = { id: 'lots', produces: 'lot_genealogy@1', parameters: [{ name: 'lot_id', type: 'string' }] };
+  const s = await source(lots, () => ({ edges: [{ work_order: 'WO-1', kind: 'receipt', status: 'active' }], lots: [{ lot_id: 'LOT-7', quantity: '1', impact: 'potential', held: false, rejected: '0' }] }));
+  const [trace] = (await verifiedSuggestions(s.reg, s.worlds, normalizeSpec)).ready;
+  assert.equal(trace.status, 'verified');
+  assert.deepEqual([trace.required?.[0].example, trace.required?.[0].options], ['LOT-7', ['LOT-7']]);
+  assert.ok(s.calls.some((c) => c.lot_id === 'LOT-7'));
+
+  const none = await source({ id: 'shift', produces: 'shift_attainment@1' }, () => ({}));
+  const [gap] = (await verifiedSuggestions(none.reg, none.worlds, normalizeSpec)).ready;
+  assert.equal(gap.status, 'needs_input');
+  assert.equal(none.calls.length, 0);
+});
+
+it('点开建议：用户给的值直接进读取参数，界面和生成拿到的是同一份已核验规格', async () => {
+  const s = await source(VSM, (args) => stream(args));
+  const r = await startSuggestion(s.reg, s.worlds, normalizeSpec, { id: 'value-stream:mes', unlocks: ['takt'], inputs: { demand_quantity: '1,200', net_available_minutes: '900' } });
+  assert.equal(r.readiness.state, 'ready');
+  assert.equal(s.calls.at(-1)?.demand_quantity, 1200);
+  assert.ok(r.spec.blocks.some((b) => b.id === 'takt'));
+  assert.match(r.spec.assumptions.join(), /客户需求量（件） 1200/);
+  await assert.rejects(startSuggestion(s.reg, s.worlds, normalizeSpec, { id: 'value-stream:gone' }), /重新选择/);
+  await assert.rejects(startSuggestion(s.reg, s.worlds, normalizeSpec, { id: 'value-stream:mes', unlocks: ['takt'], inputs: {} }), /请填写客户需求量.*例如 400/);
+});
+
+it('填错时说清楚怎么填', () => {
+  const n = [{ name: 'q', label: '需求量', kind: 'number' as const, example: '400' }];
+  assert.throws(() => parseInputs(n, { q: '很多' }), /大于 0 的数字，例如 400/);
+  assert.throws(() => parseInputs(n, { q: '0' }), /大于 0/);
+  assert.deepEqual(parseInputs([{ name: 's', label: '阶段', kind: 'list', example: 'processing' }], { s: 'processing、rework' }), { s: ['processing', 'rework'] });
 });

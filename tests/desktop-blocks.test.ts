@@ -447,3 +447,15 @@ describe('区块排布：分行与宽度由服务端算好', () => {
     for (const b of blocks) assert.equal(text.split(`data-ap-block="${b.id}"`).length, 2);
   });
 });
+
+it('图表字段写成列标题时，只在能唯一对上时换回字段名', () => {
+  const make = (columns: Array<{ key: string; label: string }>, chart: object) => normalizeBlocks([
+    { id: 'b1', label: '工序', worldId: 'mes', operationId: 'op', type: 'list', path: 'data.steps', columns, chart },
+  ]).blocks[0]?.chart;
+  const cols = [{ key: 'work_center', label: '工作中心' }, { key: 'waiting_minutes', label: '等待分钟' }];
+  assert.deepEqual(make(cols, { kind: 'pareto', label: '工作中心', value: '等待分钟' }), { kind: 'pareto', label: 'work_center', value: 'waiting_minutes' });
+  // 两列同名时不猜
+  assert.equal(make([...cols, { key: 'center2', label: '工作中心' }], { kind: 'pareto', label: '工作中心', value: 'waiting_minutes' })?.label, '工作中心');
+  // 标题恰好等于另一列的字段名时，以字段名为准
+  assert.equal(make([{ key: 'name', label: 'code' }, { key: 'code', label: '编码' }], { kind: 'pareto', label: 'code', value: 'code' })?.label, 'code');
+});
