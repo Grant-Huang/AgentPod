@@ -39,6 +39,7 @@ import { parseScenarioComponent, type SnapshotResolver } from '../src/shared/sce
 import { createArtifactFile, getStoredArtifact } from './artifacts.ts';
 import { scrubDeadArtifactLinks } from './artifactLinks.ts';
 import { parseInlineSvgsArg } from './svgSanitize.ts';
+import { cleanComponentKeys, findBrokenComponents } from './boardCheck.ts';
 import { MEMORY_TOOL_HINT_RE, SOUL_TOOL_HINT_RE } from './cognitionIntent.ts';
 import {
   buildCognitivePromptBlocks,
@@ -891,16 +892,6 @@ export function selectToolsForWorkflow(
   return Array.from(toolSet).filter((t) => globallyEnabled.has(t));
 }
 
-/** 模型偶尔把键名写成 "title : " 或 "xKey:"：去掉末尾的冒号和空格，否则标题、横轴会丢。已有正确键名时不覆盖 */
-function cleanComponentKeys(raw: Record<string, unknown>): Record<string, unknown> {
-  const item: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(raw)) {
-    const name = key.replace(/[\s:：]+$/, '');
-    if (name && (name === key || !(name in raw))) item[name] = value;
-  }
-  return item;
-}
-
 /** 模型没给标题时图表用的默认标题 */
 const DEFAULT_CHART_TITLE = '数据分布与趋势图';
 
@@ -1614,6 +1605,8 @@ export async function runHarnessSession(params: {
   let sqlExecutions = 0;
   let stepCount = 0;
   let emittedSurface = false;
+  /** 看板参数写坏被退回的次数：第一次让模型重写，第二次起不再提供看板，改用文字和表格 */
+  let brokenBoards = 0;
   let emittedArtifact = false;
   let emittedPptx = false;
   let nudgedPptx = false;
@@ -1741,12 +1734,12 @@ export async function runHarnessSession(params: {
         if (t === 'world_list') return deviceStage === 'list';
         if (t === 'world_describe') return deviceStage !== 'list';
         if (t === 'world_observe' || t === 'world_query' || t === 'record_gap') return deviceStage === 'read' || deviceStage === 'present';
-        if (t === 'emit_report_ui') return deviceStage === 'present' && !emittedSurface;
+        if (t === 'emit_report_ui') return deviceStage === 'present' && !emittedSurface && brokenBoards < 2;
         return false;
       }
       if (phase !== 'prepare' && t !== 'create_artifact') return false;
       if (t === 'emit_report_ui') {
-        if (emittedSurface) return false;
+        if (emittedSurface || brokenBoards > 1) return false;
         if (routeDecision.workflow === 'excel_sql_analysis' && tables.length > 0 && lastSqlRows.length === 0 && stepCount === 1) {
           return false;
         }
@@ -2781,6 +2774,25 @@ export async function runHarnessSession(params: {
         });
 
         const rawComponents = Array.isArray(call.args.components) ? call.args.components : [];
+        const broken = findBrokenComponents(rawComponents, lastSqlColumns);
+        if (broken.length > 0) {
+          brokenBoards++;
+          const error = `看板参数写坏了，没有显示。${broken.slice(0, 4).join('；')}。`;
+          emit({ type: 'tool_result', step: stepCount, tool: 'emit_report_ui', ok: false, error, durationMs: 0 });
+          conversation.push({
+            role: 'tool',
+            toolCallId: call.id,
+            toolName: 'emit_report_ui',
+            toolResult: {
+              ok: false,
+              error,
+              next: brokenBoards > 1
+                ? '不要再调用 emit_report_ui。直接用文字和 Markdown 表格回答用户的全部问题，数字只用已查到的结果。'
+                : '重新调用一次 emit_report_ui，写全所有组件；键名只写字段名本身，组件尽量少、文字尽量短。',
+            },
+          });
+          continue;
+        }
         const scenarioRejections: string[] = [];
         const normalized = normalizeA2UIComponents(rawComponents, lastSqlRows, lastSqlColumns, lastSqlQuery, {
           rejections: scenarioRejections,
@@ -2945,7 +2957,8 @@ export async function runHarnessSession(params: {
     const numCols = lastSqlColumns.filter((c) => typeof firstRow[c] === 'number');
 
     const rawFallback: Record<string, unknown>[] = [];
-    if (textCol && numCols.length > 0 && lastSqlRows.length >= 2 && lastSqlRows.length <= 20) {
+    // 看板写坏后改用文字回答时，不替模型猜图该怎么画，只附查询明细
+    if (brokenBoards === 0 && textCol && numCols.length > 0 && lastSqlRows.length >= 2 && lastSqlRows.length <= 20) {
       rawFallback.push({
         id: 'auto_chart_1',
         kind: 'chart',
