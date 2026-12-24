@@ -98,6 +98,7 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
     return finish('无法核对设备查询权限，请检查来源后重试。');
   }
   const fallback = query || observe;
+  let stateGap = ''; // 状态没读出来的原因，随清单一起告诉用户
   if (pair?.scope) {
     const { overview, intervals, from, scope } = pair;
     const snapshot = await readEquipmentSnapshot((contract, args, purpose) =>
@@ -106,6 +107,7 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
     if (!('error' in snapshot))
       return render(snapshot.rows, true, snapshot.source || world_id, '运行第 ' + snapshot.minute + ' 分钟', false, snapshot.unverified);
     if (!fallback) return finish(snapshot.error);
+    stateGap = '当前状态未能读取：' + snapshot.error;
   } else if (!fallback) {
     return finish(pair
       ? '无法确认唯一可信的运行标识 run_id，请管理员核对绑定与两项查询的来源契约。'
@@ -140,6 +142,6 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
     ] } });
     return finish('来源：' + source + '。本次读取 ' + rows.length + ' 条' +
       (truncated ? '（结果已截断）' : '') + '。' + (time ? '数据时间：' + time + '。' : '来源未提供数据时间。') +
-      (unverified ? '该来源尚未通过验证。' : '') + '缺失字段标为“未提供”。可选择「加入工作桌面」保存到草稿。');
+      (unverified ? '该来源尚未通过验证。' : '') + stateGap + '缺失字段标为“未提供”。可选择「加入工作桌面」保存到草稿。');
   }
 }
