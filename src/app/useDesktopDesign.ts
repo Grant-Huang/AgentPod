@@ -1,5 +1,5 @@
 /** 桌面设计会话：规格对话、生成预览轮次、中止与固化。 */
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import { nextVersionNumber, turnsToModelMessages, versionLabel } from '../shared/desktopConversation';
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type {
@@ -36,9 +36,7 @@ interface DesktopDesignDeps {
   beginStream: (sessionId: string, controller: AbortController) => void;
   recordUsageIntoStats: (sessionId: string, usage?: TokenUsage, breakdown?: ModelTokenRecord[]) => void;
   endStream: (sessionId: string, controller: AbortController) => void;
-  designTurnPendingRef: React.RefObject<Set<string>>;
   setBannerError: (text: string | null) => void;
-  setDesignTurnPendingIds: React.Dispatch<React.SetStateAction<string[]>>;
   abortControllersRef: React.RefObject<Map<string, Set<AbortController>>>;
   handleDesktopMutated: (updated: OperationsDesktop, nextArchivedCount?: number) => void;
 }
@@ -58,12 +56,14 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
     beginStream,
     recordUsageIntoStats,
     endStream,
-    designTurnPendingRef,
     setBannerError,
-    setDesignTurnPendingIds,
     abortControllersRef,
     handleDesktopMutated,
   } = deps;
+
+  /** 规格对话（design-turn）进行中的设计会话：独立执行试读和字段复核，不占用 beginStream 的"生成中"状态 */
+  const designTurnPendingRef = useRef<Set<string>>(new Set());
+  const [designTurnPendingIds, setDesignTurnPendingIds] = useState<string[]>([]);
 
   const handleStartDesignSession = (targetDesktop?: OperationsDesktop, initialRequest?: string) => {
     const config: DesktopDesignConfig = targetDesktop
@@ -555,6 +555,7 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
   };
 
   return {
+    designTurnPendingIds,
     handleStartDesignSession,
     handleUpdateDesignConfig,
     handleSubmitDesignMessage,

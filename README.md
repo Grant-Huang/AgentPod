@@ -165,7 +165,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ```mermaid
 flowchart TB
-    UI["React 19 工作台 UI<br/>单会话 / A-B 对比会话 / Context 抽屉 / 统一设置中心 / 任务状态条"] -->|SSE / REST| API["Express 服务端 (server.ts, PORT 默认 3000)"]
+    UI["React 19 工作台 UI<br/>单会话 / A-B 对比会话 / Context 抽屉 / 统一设置中心 / 任务审批与重试"] -->|SSE / REST| API["Express 服务端 (server.ts, PORT 默认 3000)"]
 
     API --> Direct["Direct 入口 (server/exec/orchestrator.ts)<br/>规则路由 · 单次调用 · 风险判定"]
     Direct -->|Complete| Reply["直接回答并结束"]
@@ -333,13 +333,14 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── desktopEquipment.ts    # 设备总览与状态区间的只读快照
 │   ├── desktopEvidence.ts     # 固化前预览证据的签发与校验
 │   ├── desktopThrottle.ts     # 桌面读调用的服务端频率限制
+│   ├── queryPages.ts          # 列表区块按游标读完后续页（同一水位、有上限）
 │   ├── pageScriptCheck.ts     # 桌面页面内联脚本语法检查（只解析不执行，固化前闸门）
 │   ├── desktopRoutes.ts       # /api/desktops/* 设计预览、固化、归档与运行期调用路由
 │   ├── world/                 # World Protocol 客户端、Registry、策略收窄、部署锁（lock.ts）、Query 护栏、GapLedger、试算快照账本（snapshotLedger.ts）与分析内时间截面对账（timeSliceLedger.ts）
 │   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等
 │   ├── meeting/               # 会议转写 M0 预处理、客户隔离词典、M1 抽取/归并/多视角渲染流水线
-│   ├── harness.ts             # Native 主循环：多轮 Tool Loop、失败熔断升级、DAG/Skill 编排入口
-│   ├── harness/               # 主循环用到的各部分：route（意图路由）/ prompts（提示词拼装）/ toolSelection（选工具）/ assetTools、contentTools（工具执行）/ a2ui（看板组件归一化）
+│   ├── harness.ts             # Native 主流程：路由 → 分章写作 / DAG / 多轮工具循环 → 收尾
+│   ├── harness/               # 主流程的各部分：context（不变的输入）/ runState（运行状态、模型升级与用量）/ route（意图路由）/ step（每步的阶段、工具与提示词）/ prompts（提示词拼装）/ toolSelection（选工具）/ modelCall（模型调用与失败处理）/ toolDispatch（工具分发与写入拦截）/ dataTools、contentTools、assetTools（工具执行）/ a2ui（看板组件归一化）/ chapters（分章写作）/ finalAnswer（收尾）
 │   ├── dagEngine.ts           # DAG 状态机引擎、BudgetTracker 预算重算、LLM 编译与防重持久化
 │   ├── dagScripts.ts          # M3 确定性 DAG 脚本节点注册白名单
 │   ├── workflowTemplates.ts   # 可审核工作流候选、固定依赖版本与安全退出
@@ -365,10 +366,17 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 ├── src/
 │   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopSuggestions / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / chartRows / knowledgeRules / workflowTemplates 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
-│   ├── App.tsx                # 主工作区：页面状态、布局与各部分的组装
-│   ├── app/                   # 从 App 拆出的逻辑：useSendMessage（发送与事件流）/ useTaskTracking（任务订阅与恢复）/ useExperiments（对照实验）/ useDesktopTabs、useDesktopDesign（桌面标签与设计会话）/ useSessionActions / useFileUpload / appStorage（本地存储）/ chatView（显示常量）
+│   ├── App.tsx                # 组合层：创建各份状态、接好依赖，分给侧栏、会话区、工作桌面和弹窗
+│   ├── app/                   # 页面状态与逻辑，每份数据只有一个持有者
+│   │                          #   状态：useSessionStore（会话、草稿、前台流）/ useCatalog（服务商、技能、工作流、工具、认知）/ usePreferences / useUsageStats / useDesktopStore（桌面清单与标签）/ useSettingsSurfaces / useExperimentDraft / useOpenArtifact / useConversationViewport / appStorage（本地存储）
+│   │                          #   会话：useComposer（发送与终止）/ useSendQueue / useSendMessage（发送与事件流）/ useTaskTracking（任务订阅与恢复）/ useExperiments（对照实验）/ useAttachments / useFileUpload / useSessionActions / useSessionTitles / useSampleSession / useShiftLine / chatView（显示常量）
+│   │                          #   桌面：useActiveDesktop / useDesktopEntry / useDesktopTabs / useDesktopDesign / desktopChat
 │   └── components/
 │       ├── compare/           # A/B 实验对照（ExperimentSetup / ExperimentCard / EvaluationPlan / AdoptedBanner）
+│       ├── session/           # 会话工作区（SessionWorkspace / SessionTitle / HeaderActions / MessageList / WelcomePanel / ExperimentList / Composer / SendQueueChips / SessionContextDrawer）
+│       ├── DesktopPane.tsx    # 把桌面数据与操作接到 DesktopWorkspace；含草稿与布局预览浮层
+│       ├── SettingsSurfaces.tsx # 资产中心与设置弹窗的接线
+│       ├── FileDropZone.tsx   # 整页拖放上传
 │       ├── AssistantMessageView.tsx # 一条助手消息：思考轨迹、正文、看板、来源与产物
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
 │       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口

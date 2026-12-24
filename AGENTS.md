@@ -71,7 +71,7 @@
 | 思考参数（`server/thinking.ts`、`server/model-capabilities.json`） | `docs/DESIGN_ARCHITECTURE.md` §3.2 / §3.2.1；`README.md` 的“Thinking 强度可配置”一条 |
 | 服务商或模型预设（`server/gateway.ts` 的 `PROVIDER_CATALOG`） | `README.md` 与 `docs/DESIGN_ARCHITECTURE.md` 中提到的本地 Qwen 描述（文档不逐个列出其他预设）；`tests/gateway.test.ts` 里对预设的断言 |
 | 环境变量（新增、改名、改默认值） | `README.md` 的“密钥与环境变量配置”表（必改，`doc-sync` 双向检查；默认值要人工核对）；`.env.example` 只收录常用项，按需补 |
-| 任务、终止、排队、路由行为（`server/exec/`、`src/app/useSendMessage.ts`、`src/app/useTaskTracking.ts`、`src/App.tsx` 的发送区） | `docs/DIRECT_FIRST_ARCHITECTURE.md` 的“终止与并行”“API”等对应小节 |
+| 任务、终止、排队、路由行为（`server/exec/`、`src/app/useSendMessage.ts`、`src/app/useTaskTracking.ts`、`src/app/useComposer.ts`、`src/app/useSendQueue.ts`） | `docs/DIRECT_FIRST_ARCHITECTURE.md` 的“终止与并行”“API”等对应小节 |
 | REST API | `README.md` 的“核心 API 速览”；执行相关的还有 `docs/DIRECT_FIRST_ARCHITECTURE.md` 的 API 表 |
 
 写文档时：

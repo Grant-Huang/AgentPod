@@ -19,7 +19,7 @@ import {
   Workflow,
   Wrench,
 } from 'lucide-react';
-import { SHOW_STEP_RUNTIME, formatElapsed, formatStepRuntime, formatStepUsage, formatTokenBreakdown, formatTokensK } from '../shared/stepRuntime';
+import { SHOW_STEP_RUNTIME, formatElapsed, formatStepRuntime, formatStepUsage, formatTitleActor, formatTokenBreakdown, formatTokensK } from '../shared/stepRuntime';
 import type { ChatMessage, ChatTraceItem, TokenUsage } from '../shared/types';
 
 export interface ExecutionTraceAccordionProps {
@@ -94,6 +94,8 @@ export function ExecutionTraceAccordion({
   const artifactCount = traces.filter((t) => t.kind === 'artifact').length;
   const showUsage = usage !== undefined && usage.totalTokens > 0;
   const showElapsed = isStreaming ? startedAt !== undefined : durationMs !== undefined;
+  const heading = isStreaming && liveStatus ? liveStatus : title;
+  const actor = formatTitleActor(heading, traces, activeModel);
   const doneCount = traces.filter((t) => t.status === 'done').length;
 
   return (
@@ -114,21 +116,17 @@ export function ExecutionTraceAccordion({
             <ChevronRight className="w-3.5 h-3.5 text-slate-400 shrink-0" strokeWidth={1.5} />
           )}
           <span className="font-medium text-slate-800 truncate">
-            {isStreaming && liveStatus ? liveStatus : title}
+            {heading}
           </span>
+          {/* 当前用的模型或 agent，紧跟标题 */}
+          {actor && (
+            <span className="font-mono text-[11px] text-slate-600 truncate">{actor}</span>
+          )}
           {matchedSkills && matchedSkills.length > 0 && (
             <>
               <span aria-hidden="true">·</span>
               <span className="text-blue-700 font-medium truncate">
                 {matchedSkills.join(' / ')}
-              </span>
-            </>
-          )}
-          {!isStreaming && activeModel && (
-            <>
-              <span aria-hidden="true">·</span>
-              <span className="font-mono text-[11px] text-slate-600 truncate">
-                {activeModel}
               </span>
             </>
           )}

@@ -3,6 +3,7 @@ import { evaluateSpecReadiness, type DesktopDesignSpec, type SpecReadiness } fro
 import type { DesktopManifest, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
 import { businessFields } from '../src/shared/desktopData.ts';
 import { BLOCK_STATE_LABELS, desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
+import { pagedListKey, readRemainingPages } from './queryPages.ts';
 import { ReferenceLedger, pickStrings } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
@@ -47,7 +48,11 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
       scope.push([caps.card?.source, caps.card?.cardRevision, op]);
       let rows: Record<string, unknown>[];
       if (op.kind === 'query') {
-        const r = await reg.query(b.worldId, { operation: op.id, arguments: args }, { refs });
+        const query = (a: typeof args) => reg.query(b.worldId, { operation: op.id, arguments: a }, { refs });
+        const first = await query(args);
+        // 与运行态同一套续页，否则试读只看首页，会误拒需要全部记录的图
+        const listKey = pagedListKey(spec.blocks, b.worldId, op.id, b.arguments);
+        const r = listKey ? await readRemainingPages(first, args, listKey, query) : first;
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
         results.set(JSON.stringify([b.worldId, op.id]), r.data);
         roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data }));

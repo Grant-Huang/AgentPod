@@ -48,7 +48,8 @@ describe('isConfirmEnter（单行输入框的确认手势）', () => {
 describe('接线：所有"按 Enter 提交/确认"的文本输入都经过共用判断', () => {
   // 这些文件里不允许再出现手写的、没判断输入法的 `e.key === 'Enter'`（A2UI/侧栏拖拽条等按钮型控件不在此列）
   const files = [
-    'src/App.tsx',
+    'src/components/session/Composer.tsx',
+    'src/components/session/SessionTitle.tsx',
     'src/components/ChatHistorySidebar.tsx',
     'src/components/DesktopFloatingChat.tsx',
     'src/components/DesktopDesignSessionView.tsx',
