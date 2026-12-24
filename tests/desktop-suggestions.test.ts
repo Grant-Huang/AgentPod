@@ -133,6 +133,23 @@ it('班次达成：来源能列出班次时，示例取最近一条真实班次�
   assert.ok(s.calls.some((c) => c.line === 'LINE-B' && c.shift === 'B-NIGHT' && c.local_date === '2026-12-23'));
 });
 
+it('补货点与已监控 OEE：来源没有登记依据时不承诺；OEE 总是连同覆盖台数', async () => {
+  const levels = { item_id: 'M1', available: 90, safety_stock: 18, reorder_point: 58, days_of_cover: 5, below_reorder_point: false, daily_demand: 10, service_level: 0.95 };
+  const stock = (policy: unknown) => source({ id: 'stock', produces: 'inventory_operations@1' }, () => ({ stock_policy: policy }));
+  const find = async (s: Awaited<ReturnType<typeof source>>, id: string) =>
+    (await verifiedSuggestions(s.reg, s.worlds, normalizeSpec)).ready.find((r) => r.id === `${id}:mes`)!;
+  assert.equal((await find(await stock({ items: [levels] }), 'replenish-point')).status, 'verified');
+  assert.equal((await find(await stock(null), 'replenish-point')).status, 'no_data');
+
+  const device = (id: string, oee: number | null) => ({ equipment_id: id, oee, availability: { value: oee }, performance: { value: oee }, quality: { value: oee } });
+  const losses = (measured: unknown) => source({ id: 'losses', produces: 'equipment_losses@1' }, () => ({ measured, items: [device('A', 0.5), device('B', null)] }));
+  const measured = { oee: 0.4, availability: 0.6, performance: 0.8, quality: 0.9, equipment_count: 1, total_equipment_count: 2 };
+  assert.equal((await find(await losses(measured), 'measured-oee')).status, 'verified');
+  assert.equal((await find(await losses(undefined), 'measured-oee')).status, 'no_data');
+  const blocks = DESKTOP_TOPICS.find((t) => t.id === 'measured-oee')!.blocks.map((b) => b.path);
+  assert.ok(blocks.includes('data.measured.equipment_count') && blocks.includes('data.measured.total_equipment_count'));
+});
+
 it('点开建议：用户给的值直接进读取参数，界面和生成拿到的是同一份已核验规格', async () => {
   const s = await source(VSM, (args) => stream(args));
   const r = await startSuggestion(s.reg, s.worlds, normalizeSpec, { id: 'value-stream:mes', unlocks: ['takt'], inputs: { demand_quantity: '1,200', net_available_minutes: '900' } });
