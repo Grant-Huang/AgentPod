@@ -352,7 +352,7 @@ export function logDesktopDesignFailure(
   route: 'design-turn' | 'design-preview',
   endpoint: ModelEndpointConfig,
   error: unknown,
-  diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number; textLength?: number; topKeys?: string[] } = {},
+  diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number; textLength?: number; topKeys?: string[]; attempts?: PreviewAttempt[] } = {},
 ): void {
   const message = error instanceof GatewayHttpError
     ? `模型网关返回 HTTP ${error.status}`
@@ -413,6 +413,22 @@ const DESKTOP_MODEL_POLICY = {
   // 高推理的思考内容也占输出额度，整页代码常因此截断。重试放宽额度，但只在已知窗口放得下时才放宽。
   preview: { tier: 'escalation', maxOutputTokens: 16384, truncationRetryMaxOutputTokens: 32768, margin: 512 },
 } as const;
+
+/** 页面生成每次模型调用的用量，只含数字与结束原因，不含模型正文 */
+export interface PreviewAttempt {
+  maxOutputTokens: number;
+  finishReason?: string;
+  completionTokens?: number;
+  /** 思考占用的输出 Token；服务商没有返回时为空，不当作 0 */
+  reasoningTokens?: number;
+}
+
+/** 执行记录里的一行用量说明，用来看出额度花在思考还是正文 */
+function describePreviewAttempt(a: PreviewAttempt, index: number): string {
+  const n = (v?: number) => v === undefined ? '未返回' : v.toLocaleString('zh-CN');
+  return `第 ${index + 1} 次：输出 ${n(a.completionTokens)} / 上限 ${n(a.maxOutputTokens)} Token，其中思考 ${n(a.reasoningTokens)}` +
+    (a.finishReason === 'length' ? '，达到上限被截断' : '');
+}
 
 function designEndpoint(endpoint: ModelEndpointConfig): ModelEndpointConfig {
   const selected = { ...endpoint, thinking: endpoint.thinking === 'max' ? 'max' as const : 'high' as const };
@@ -1238,7 +1254,7 @@ export interface DesignDesktopParams {
   signal?: AbortSignal;
   reg: WorldRegistry;
   onProgress?: (item: ChatTraceItem) => void;
-  onModelUsage?: (usage: TokenUsage, modelCalls: number, finishReason?: string) => void;
+  onModelUsage?: (usage: TokenUsage, modelCalls: number, finishReason?: string, attempts?: PreviewAttempt[]) => void;
   /** 设计思路一出来就回调（先于页面生成），让界面立刻展示 */
   onPlan?: (plan: DesktopDesignPlan) => void;
   /**
@@ -1481,7 +1497,8 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   const endpoint = designEndpoint(params.endpoint);
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   let modelCalls = 0;
-  const generate = async (ep: ModelEndpointConfig, input: string, maxOutputTokens: number = policy.maxOutputTokens) => {
+  const attempts: PreviewAttempt[] = [];
+  const generate = async (ep: ModelEndpointConfig, input: string, maxOutputTokens: number) => {
     const response = await callModel({
       endpoint: ep,
       tier: policy.tier,
@@ -1494,21 +1511,41 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     });
     modelCalls++;
     addDesignUsage(usage, response.usage);
-    params.onModelUsage?.(usage, modelCalls, response.finishReason);
+    attempts.push({
+      maxOutputTokens,
+      finishReason: response.finishReason,
+      completionTokens: response.usage?.completionTokens,
+      reasoningTokens: response.reasoningTokens,
+    });
+    params.onModelUsage?.(usage, modelCalls, response.finishReason, attempts);
     return response;
   };
 
   let resp: Awaited<ReturnType<typeof invokeGatewayModel>>;
   try {
-    resp = await generate(endpoint, userPrompt);
+    resp = await generate(endpoint, userPrompt, policy.maxOutputTokens);
     if (resp.finishReason === 'length') {
       params.signal?.throwIfAborted();
       const retryPrompt = `${userPrompt}\n\n上次输出到达上限。请使用紧凑 HTML/CSS/JS，保留必要的交互、来源和全部确认的读取，确保在预算内关闭所有标签并输出完整 JSON。`;
       // 窗口未知（没填也读不到）时不假设更大，沿用原额度
       const window = await resolveContextWindow(params.endpoint, policy.tier);
       const widened = policy.truncationRetryMaxOutputTokens;
-      const fits = window !== undefined && estimateDesignRequestTokens([systemInstruction, retryPrompt]) + widened + policy.margin <= window;
-      resp = await generate(endpoint, retryPrompt, fits ? widened : policy.maxOutputTokens);
+      // 输入量优先用首次调用的实际计数；字节估算对中文偏大，会让本来放得下的窗口也不放宽
+      const inputTokens = resp.usage?.promptTokens || estimateDesignRequestTokens([systemInstruction, retryPrompt]);
+      const fits = window !== undefined && inputTokens + widened + policy.margin <= window;
+      const retryBudget = fits ? widened : policy.maxOutputTokens;
+      // 即使重试成功也留一条日志，便于事后判断额度花在哪里
+      console.warn('[desktops/design-preview] 首次输出达到上限，重试一次', {
+        provider: endpoint.provider, modelId: endpoint.modelId, retryBudget, attempts,
+      });
+      try {
+        resp = await generate(endpoint, retryPrompt, retryBudget);
+      } catch (err) {
+        // 有些模型的单次输出上限低于放宽后的额度，会直接回 400；退回原额度再试，不比放宽前更差
+        if (!(err instanceof GatewayHttpError && err.status === 400) || retryBudget === policy.maxOutputTokens) throw err;
+        params.signal?.throwIfAborted();
+        resp = await generate(endpoint, retryPrompt, policy.maxOutputTokens);
+      }
       if (resp.finishReason === 'length') throw new Error('桌面页面两次生成均达到输出上限，请缩小页面范围或更换生成模型。');
     }
   } catch (err) {
@@ -1520,7 +1557,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
       ok: false,
       durationMs: Date.now() - tModel,
       tokens: usage.totalTokens || undefined,
-      detail: err instanceof Error ? err.message : '模型调用失败',
+      detail: [err instanceof Error ? err.message : '模型调用失败', ...attempts.map(describePreviewAttempt)].join('\n'),
     });
     throw err;
   }
@@ -1533,7 +1570,10 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     ok: true,
     durationMs: Date.now() - tModel,
     tokens: usage.totalTokens || undefined,
-    detail: modelCalls > 1 ? '首次输出达到上限，已保持高推理强度重试一次。' : undefined,
+    detail: [
+      ...(modelCalls > 1 ? ['首次输出达到上限，已保持高推理强度重试一次。'] : []),
+      ...attempts.map(describePreviewAttempt),
+    ].join('\n'),
     modelId: params.endpoint.modelId,
   });
 
