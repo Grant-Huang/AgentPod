@@ -181,12 +181,13 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
   { id: 'material-risk', group: '库存', label: '哪些料会断', goal: '仓库主管判断先催哪几项物料',
     reads: { 'inventory_operations@1': {} },
     blocks: [
-      { id: 'shortage', label: '哪种物料缺口最大', read: 'inventory_operations@1', type: 'list', path: 'data.demand_buckets',
-        chart: { kind: 'pareto', label: 'item_id', value: 'uncovered_demand' } },
+      // 是否断料看预计结存：为负才是缺。uncovered_demand 只表示还没预留物料的需求，不是缺口
+      { id: 'projection', label: '已登记需求扣完后还剩多少（负数为断料）', read: 'inventory_operations@1', type: 'list', path: 'data.projections',
+        columns: { item_id: '物料', projected_available: '预计结存' } },
       { id: 'materials', label: '物料可用与周转', read: 'inventory_operations@1', type: 'list', path: 'data.items',
         columns: { item_id: '物料', location: '库位', available: '可用', closing: '期末', consumption: '期间消耗', average_inventory: '平均库存' } },
-      { id: 'demand', label: '未来需求与预计可用', read: 'inventory_operations@1', type: 'list', path: 'data.demand_buckets',
-        columns: { item_id: '物料', minute: '需求分钟', available_before: '需求前可用', projected_available: '预计可用', uncovered_demand: '未覆盖需求' } },
+      { id: 'demand', label: '逐笔需求与预计结存', read: 'inventory_operations@1', type: 'list', path: 'data.demand_buckets',
+        columns: { item_id: '物料', minute: '需求分钟', available_before: '需求前可用', uncovered_demand: '未预留的需求', projected_available: '预计结存' } },
     ] },
   { id: 'stock-accuracy', group: '库存', label: '账实差在哪里', goal: '仓库主管判断先复盘哪些物料和库位',
     reads: { 'mes.warehouse.read_inventory_window': {}, 'mes.warehouse.read_inventory_cycle_count': {} },
