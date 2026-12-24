@@ -13,7 +13,8 @@ import { markdownChapter, passages, renderBlock, writeChapters } from '../server
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
 import { unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
-import { applyCuts, applySeams, numberHints, seams, termHints } from '../server/exec/polish.ts';
+import { applyCuts, applySeams, dropClaims, numberHints, seams, termHints } from '../server/exec/polish.ts';
+import { parseFacts } from '../server/exec/factCheck.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
 import { withSharedRun, _resetSharedResultsForTest } from '../server/sharedResults.ts';
@@ -54,7 +55,7 @@ it('节点配置决定每一步用哪个模型和思考强度', () => {
 });
 
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
-async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"better":true,"remaining":[]}', polish?: { body: string; seams: string; cuts: string }) {
+async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"better":true,"remaining":[]}', polish?: { body: string; seams: string; cuts: string }, facts: string[] = []) {
   const calls: { model: string; text: string; system: string }[] = [];
   const server = createServer(async (req, res) => {
     // 窗口探测请求：这个假服务不提供窗口信息
@@ -73,11 +74,12 @@ async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExt
       : text.includes('对照原文检查大纲') ? '{"problems":[]}'
       : text.includes('对照原文检查这一章') ? (calls.filter((c) => c.text.includes('对照原文检查这一章')).length === 1 ? '{"problems":["丢了限定词"]}' : '{"problems":[]}')
       : text.includes('比较同一章的修改前和修改后') ? verdict
+      : text.includes('定稿核对') ? facts.shift() ?? '{"issues":[],"cleared":[]}'
       : text.includes('{"seams"') ? polish?.seams ?? '{"seams":[]}'
       : text.includes('{"cuts"') ? polish?.cuts ?? '{"cuts":[]}'
       : text.includes('这一章实际得出的结论') ? '{"chapters":[{"n":1,"claim":"评审会偏袒","from":"无","points":["偏好"]},{"n":2,"claim":"换个模型就行","from":"无","points":["换模型"]}]}'
       : text.includes('检查章节之间的重复') ? coherence
-      : text.includes('只列大纲') && plans.length ? plans.shift()!
+      : /只列大纲|\n原大纲 /.test(text) && plans.length ? plans.shift()!
       : text.includes('只列大纲') ? '{"title":"评审偏见","outline":[{"heading":"问题","focus":"提出问题","claim":"同源评审不可信","doc":1,"line":1,"cards":[1]' + (text.includes('旧章 1') ? firstChapterExtra : '') + '},{"heading":"办法","focus":"给出办法","claim":"要靠独立证据","because":"同源评审不可信","doc":1,"line":500,"cards":[2]}]}'
       : polish ? '本章是第' + (/只写第 (\d+) 章/.exec(text)?.[1] ?? '') + '章的内容。' + polish.body + '\n\n> 结论：需要独立证据。'
       : '这一章说明第' + calls.length + '步得到的内容。\n\n> 结论：需要独立证据。';
@@ -108,7 +110,7 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
     record: (_u, e) => used.push(e.modelId), remaining: () => 1_000_000,
   });
   const steps = events.flatMap((e) => (e.type === 'step' ? [e.status ?? ''] : []));
-  const order = ['全文通读', '通读资料 1/', '建立逻辑关系', '确定讲述主线', '规划创作大纲', '审核大纲', '撰写第 1 章', '撰写第 2 章', '审核第 1 章', '按审核意见重写第 1 章', '复审第 1 章', '审核第 2 章', '倒推成稿大纲', '审核全篇衔接', '缝合章间过渡'];
+  const order = ['全文通读', '通读资料 1/', '建立逻辑关系', '确定讲述主线', '规划创作大纲', '审核大纲', '撰写第 1 章', '撰写第 2 章', '审核第 1 章', '按审核意见重写第 1 章', '复审第 1 章', '审核第 2 章', '倒推成稿大纲', '审核全篇衔接', '全文核对', '缝合章间过渡'];
   let at = -1;
   for (const name of order) {
     const next = steps.findIndex((s, i) => i > at && s.startsWith(name));
@@ -116,7 +118,7 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
     at = next;
   }
   // 审核走强模型，其余走轻量模型
-  for (const c of calls) assert.equal(c.model, /"problems"|这一章实际得出的结论|比较同一章的修改前和修改后|\{"cuts"/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
+  for (const c of calls) assert.equal(c.model, /"problems"|这一章实际得出的结论|比较同一章的修改前和修改后|\{"cuts"|定稿核对/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
   assert.equal(used.length, calls.length);
   // 大纲请求带上主线和有出处的关系，无出处的关系丢弃
   const outlineCall = calls.find((c) => c.text.includes('只列大纲'))!.text;
@@ -703,4 +705,121 @@ it('整条流程里先缝合再精简，结果写进成稿和交付说明', asyn
   const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
   assert.match(delta, /缝合了 1 处章间过渡/);
   assert.match(delta, /删去 1 句重复或空话/);
+});
+
+const sample = [{ fullText: '老系统的追溯数据全量迁移到新系统。会议开了两个多小时。' }] as never;
+it('全文核对：稿件里没有的句子、资料里没有的证据都不采用', () => {
+  const sections = [sec('追溯数据不在迁移范围内。接口共四处。'), sec('接口共有五处要预留。')];
+  const issue = (x: object) => ({ chapter: 1, type: 'conflict', text: '追溯数据不在迁移范围内', evidence: '老系统的追溯数据全量迁移到新系统', fix: '', ...x });
+  const parse = (issues: object[], cleared: unknown[] = []) => parseFacts({ issues, cleared }, sections, sample, 2);
+  assert.equal(parse([issue({})]).issues[0].chapter, 0);
+  assert.equal(parse([issue({ text: '稿件里没有这句话' })]).issues.length, 0);
+  // 证据查不到的不据此改稿，留作疑点
+  const guess = parse([issue({ evidence: '资料里也没有这句话' })]);
+  assert.deepEqual([guess.issues.length, guess.unproven.length], [0, 1]);
+  assert.equal(parse([issue({ evidence: '先说了别的…老系统的追溯数据全量迁移到新系统。' })]).issues[0].evidence, '老系统的追溯数据全量迁移到新系统', '两句拼接时取能找到的那句');
+  assert.equal(parse([issue({ type: 'inconsistent' })]).issues[0].type, 'conflict', '类型以证据出处为准');
+  assert.equal(parse([issue({ type: 'unsupported' })]).issues.length, 1);
+  assert.equal(parseFacts({ issues: [issue({ type: 'unsupported', text: '会议开了两个多小时' })] }, [sec('会议开了两个多小时。')], sample, 0).issues.length, 0, '资料里就有原句，驳回');
+  assert.equal(parse([issue({ chapter: 9 }), issue({ type: 'style' })]).issues.length, 0);
+  assert.equal(parse([issue({ type: 'inconsistent', text: '接口共四', evidence: '接口共有五处要预留' })]).issues.length, 0, '太短的片段定位不准');
+  assert.equal(parse([issue({ type: 'inconsistent', chapter: 2, text: '接口共有五处要预留', evidence: '追溯数据不在迁移范围内' })]).issues.length, 1);
+  assert.deepEqual(parse([], [1, '2', 3, 1]).cleared, [1, 2], '只认真实存在的疑点编号');
+  assert.throws(() => parseFacts({}, sections, sample, 0), /issues/);
+});
+
+it('删掉站不住的说法：叙述删整句，表格删整行，空小标题一并去掉，不把整章删空', () => {
+  const s = sec('### 迁移', '追溯数据不在迁移范围内。', '### 接口', '接口要预留。**重点：会议只开了一个小时。**其余照旧。', '| 项 | 值 |\n|---|---|\n| 会议时长 | 一个小时整 |\n| 接口 | 四处 |');
+  assert.equal(dropClaims(s, ['追溯数据不在迁移范围内', '会议只开了一个小时', '会议时长 | 一个小时整']), 3);
+  assert.deepEqual(s.paragraphs, ['### 接口', '接口要预留。其余照旧。', '| 项 | 值 |\n|---|---|\n| 接口 | 四处 |']);
+  const only = sec('追溯数据不在迁移范围内。');
+  assert.equal(dropClaims(only, ['追溯数据不在迁移范围内']), 0);
+  assert.equal(only.paragraphs.length, 1);
+});
+
+/** 结论先行的四章报告；正文固定，便于核对问题的定位 */
+const reportPrompt = '根据附件写一份详细报告，分析目标、反感点，html格式';
+const reportOutline = (answers: number[][]) => JSON.stringify({ title: '报告', outline: ['结论', '目标', '反感点', '行动'].map((heading, i) => ({
+  heading, focus: heading, claim: heading + '成立', doc: 1, line: 1, cards: [i + 1], answers: answers[i], handoff: '悬念', thread: '案例' })) });
+const runReport = async (t: Parameters<typeof fakeModel>[0], plans: string[], facts: string[] = [], coherence?: string) => {
+  const fake = await fakeModel(t, '', plans, coherence, undefined, { body: '会议只开了一个小时。\n\n' + '逐项核对原文里的依据。'.repeat(20) + '第二段讲清依据。\n\n第三段收尾。', seams: '{"seams":[]}', cuts: '{"cuts":[{"n":2,"text":"第二段讲清依据。"}]}' }, facts);
+  const events: StreamEvent[] = [];
+  let checkpoint = '';
+  await runOnce(fake, { prompt: reportPrompt, plan: matchSourceWriting({ prompt: reportPrompt, docs: [long], tables: 0 })!.plan, emit: (e) => events.push(e), save: (s) => (checkpoint = s) });
+  return {
+    fake, delta: events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''),
+    steps: events.flatMap((e) => (e.type === 'step' ? [e.status ?? ''] : [])),
+    draft: JSON.parse(checkpoint.slice('chapters-v1\n'.length)),
+  };
+};
+const covered = reportOutline([[], [1], [2], []]);
+
+it('报告结论先行：不要承接和过渡，第一章按定稿更新；没写字数时短稿也精简', async (t) => {
+  const run = await runReport(t, [covered]);
+  const plan = run.fake.calls.find((c) => c.text.includes('只列大纲'))!.text;
+  assert.match(plan, /结论先行、分项展开、行动收尾/);
+  assert.match(plan, /提问点名要写这些事：1 目标；2 反感点/);
+  assert.match(plan, /共提取出 \d+ 条要点，建议全文约/);
+  assert.match(run.fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text, /这是一页结论/);
+  const second = run.fake.calls.find((c) => c.text.includes('只写第 2 章'))!.text;
+  assert.match(second, /本章直接回答提问点名的：目标\n/);
+  assert.doesNotMatch(second, /结尾引出|贯穿案例推进/);
+  assert.doesNotMatch(run.steps.join(), /缝合章间过渡/);
+  assert.ok(run.steps.indexOf('全文核对') < run.steps.findIndex((s) => s === '精简重复与空话'));
+  assert.ok(run.fake.calls.some((c) => c.text.includes('本章是全文的一页结论，要与其余各章的定稿一致')));
+  assert.match(run.delta, /第 1 章按定稿更新结论：重写一次，复审通过/);
+  assert.match(run.delta, /删去 1 句重复或空话/, '没写字数时，不拿默认篇幅挡住精简');
+  assert.doesNotMatch(run.delta, /没有单独成章/);
+});
+
+it('点名的事没有章节回答时改大纲；输出不可用重试一次，仍漏则写明', async (t) => {
+  const missing = reportOutline([[2], [1], [], []]);
+  // 第一次大纲漏了“反感点”（写在第一章不算）；修改时先给出多余的 JSON，重试后补上
+  const fixed = await runReport(t, [missing, covered + '{"x":1}', covered]);
+  assert.ok(fixed.steps.includes('按审核意见修改大纲（重试）'));
+  assert.ok(fixed.fake.calls.some((c) => c.text.includes('没有一章直接回答：反感点') && c.text.includes('上次输出不可用')));
+  assert.doesNotMatch(fixed.delta, /没有单独成章|沿用原大纲/);
+  const still = await runReport(t, [missing, missing]);
+  assert.match(still.delta, /提问点名的这些事没有单独成章：反感点/);
+});
+
+it('全文核对：查实的先改，复查仍在的从成稿删掉；归属问题只说明', async (t) => {
+  const issue = (chapter: number, type: string) => ({ chapter, type, text: '会议只开了一个小时', evidence: '', fix: '两个多小时' });
+  const run = await runReport(t, [covered], [
+    JSON.stringify({ issues: [issue(2, 'unsupported'), issue(3, 'speaker')], cleared: [] }),
+    JSON.stringify({ issues: [issue(2, 'unsupported'), issue(3, 'speaker')], cleared: [] }),
+  ]);
+  const checks = run.fake.calls.filter((c) => c.text.includes('定稿核对'));
+  assert.equal(checks.length, 2);
+  assert.equal(checks[0].model, 'strong');
+  assert.match(checks[0].text, /第900行/, '带着资料全文');
+  assert.doesNotMatch(checks[1].text, /\n第1章 结论/, '复查只看改过的章节');
+  assert.doesNotMatch(run.draft.sections[1].paragraphs.join(''), /一个小时/);
+  assert.match(run.draft.sections[2].paragraphs.join(''), /一个小时/);
+  assert.match(run.delta, /查出 2 处问题，修改了第 2、3 章并复查；改后仍站不住、已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」；没有解决，使用前请核对：第 3 章发言归属没有依据/);
+});
+
+it('全文核对没完成时如实说明，不影响交付', async (t) => {
+  const run = await runReport(t, [covered], ['不是 JSON']);
+  assert.match(run.delta, /全文核对未完成，关键论断没有对照全文复查/);
+});
+
+it('全篇意见指向某一章的重复时，直接改那一章', async (t) => {
+  const run = await runReport(t, [covered], [], '{"problems":["全篇：第3章大量复述前文，应压缩"]}');
+  assert.match(run.delta, /第 3 章因衔接问题重写一次/);
+  assert.doesNotMatch(run.delta, /全篇结构问题/);
+});
+
+it('逐章审核的疑点由全文裁定：有依据的排除，没裁定的写进交付说明', async (t) => {
+  const run = async (cleared: number[]) => {
+    const fake = await fakeModel(t, '', [], undefined, '{"better":true,"remaining":["热部署没有出处"]}', undefined, [JSON.stringify({ issues: [], cleared })]);
+    const events: StreamEvent[] = [];
+    await runOnce(fake, { emit: (e) => events.push(e) });
+    assert.match(fake.calls.find((c) => c.text.includes('定稿核对'))!.text, /\[1\] 第1章：热部署没有出处/);
+    return events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
+  };
+  const ok = await run([1]);
+  assert.match(ok, /有 1 处在全文里找到了依据，已排除/);
+  assert.doesNotMatch(ok, /热部署/);
+  assert.match(await run([]), /审核留下的疑点，未能确认：第 1 章热部署没有出处/);
 });

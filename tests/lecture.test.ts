@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { modelObject, diagnostic } from '../server/exec/modelOutput.ts';
 import { dropDrawings, markdownChapter, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
 import { createServer } from 'node:http';
-import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
+import { chapterBudget, writingPlan, askedTopics, estimateWriting, structureOf } from '../server/exec/documentPlan.ts';
 import { lectureTools } from '../server/exec/lectureTools.ts';
 import { budgetFeedback } from '../server/exec/feedback.ts';
 import { contractProblems, fitWords, pieceGroups } from '../server/exec/outlineContract.ts';
@@ -209,19 +209,25 @@ it('首版和修复版都不可用时仍然失败', async () => {
     /截断/,
   );
 });
-it('篇幅分档：普通报告 6000 字、深入或详细报告 28000 字，写明字数时以提问为准', () => {
-  const plan = (prompt: string) => writingPlan(prompt, [{ fullText: 'x'.repeat(16000) } as never], 0)!;
-  const pick = (prompt: string) => {
-    const { words, chapterWords, minChapters, maxChapters } = plan(prompt);
+it('篇幅分档：普通报告 6000 字，深入或详细档按资料长度估，写明字数时以提问为准', () => {
+  const plan = (prompt: string, chars = 16000) => writingPlan(prompt, [{ fullText: 'x'.repeat(chars) } as never], 0)!;
+  const pick = (prompt: string, chars?: number) => {
+    const { words, chapterWords, minChapters, maxChapters } = plan(prompt, chars);
     return [words, chapterWords, minChapters, maxChapters];
   };
   assert.deepEqual(pick('整理一份报告，html格式'), [6000, 1000, 6, 8]);
-  assert.deepEqual(pick('写一份深入分析报告，html格式'), [28000, 3000, 10, 12]);
-  assert.deepEqual(pick('写一份详细报告，html格式'), [28000, 3000, 10, 12]);
+  // 报告约为资料的两成多，折到 6000～12000 字；讲稿要展开，约六成
+  assert.deepEqual(pick('写一份深入分析报告，html格式'), [6000, 2000, 3, 5]);
+  assert.deepEqual(pick('写一份详细报告，html格式', 46000), [10000, 2000, 5, 7]);
+  assert.deepEqual(pick('写一份详细报告，html格式', 200000), [12000, 2000, 6, 8]);
+  assert.deepEqual(pick('整理一篇详细讲稿，html格式', 30000), [18000, 3000, 6, 8]);
+  assert.deepEqual(pick('整理一篇详细讲稿，html格式', 200000), [28000, 3000, 10, 12]);
+  assert.match(estimateWriting(plan('写一份详细报告，html格式', 46000), 46000), /约 10000 字（按资料长度估算）/);
+  assert.doesNotMatch(estimateWriting(plan('写一份8000字的报告，html格式'), 16000), /按资料长度/);
   assert.deepEqual(pick('写一份8000字的报告，html格式'), [8000, 3000, 3, 5]);
   assert.deepEqual(pick('写一份5万字的报告，html格式'), [28000, 3000, 10, 12]);
   // 16000 字符的资料要分 2 段通读，预算和超时随之增加
-  assert.deepEqual(chapterBudget(plan('写一份深入分析报告，html格式')), { maxTokens: 254000, timeoutMs: 2280000 });
+  assert.deepEqual(chapterBudget(plan('写一份深入分析报告，html格式')), { maxTokens: 128000, timeoutMs: 1020000 });
   // 大纲不可用时的本地计划也要给足章节，且章名不重复
   assert.ok(writingPlan('写一份深度报告，html格式', [], 0));
 });
@@ -387,4 +393,25 @@ it('某一篇不足时只扩写那一篇；扩写没变长就保留原稿并如�
   const bad = await runChapters([lectures, chapter('甲', 600), chapter('乙', 1200), chapter('丙', 300)], size);
   assert.ok(bad.html.includes('甲甲'));
   assert.match(bad.text, /讲座1正文约 600 字，低于要求的 1000 字/);
+});
+
+it('点名事项：只认动作后并列的一串，材料、格式和报告的定语不算', () => {
+  assert.deepEqual(
+    askedTopics('根据这个会议记录原文，从交付团队、ai团队和FDE团队的综合视角，写一份详细报告，详细分析这个项目客户的核心目标、重点需求、反感点以及项目要注意的地方，html格式，需要时配图。'),
+    ['核心目标', '重点需求', '反感点', '项目要注意的地方']);
+  assert.deepEqual(askedTopics('写一份报告，包括现状、问题和建议'), ['现状', '问题', '建议']);
+  for (const no of ['写一份详细报告，html格式', '分析附件、会议记录，写报告', '写一份分析甲公司、乙公司的报告', '包含html、word和PPT', '分析核心目标'])
+    assert.deepEqual(askedTopics(no), [], no);
+  // 章数要放得下点名的每件事，外加结论和行动
+  const plan = writingPlan('写一份详细报告，分析目标、需求、反感点、风险、进度，html格式', [{ fullText: 'x'.repeat(16000) } as never], 0)!;
+  assert.deepEqual([plan.topics?.length, plan.minChapters, plan.maxChapters], [5, 3, 7]);
+});
+it('文章结构：报告结论先行，讲稿递进，提问写明的优先', () => {
+  for (const [text, want] of [
+    ['写一份详细报告', 'report'], ['整理成讲稿', 'progressive'], ['把报告整理成讲稿', 'progressive'],
+    ['写一份报告，层层递进', 'progressive'], ['整理讲稿，用总分总结构', 'report'], ['写一篇文章', 'progressive'],
+  ] as const) assert.equal(structureOf(text), want, text);
+  const of = (text: string) => writingPlan(text, [{ fullText: 'x'.repeat(16000) } as never], 0)!.structure;
+  assert.equal(of('写报告，共5章，每章2000字，html格式'), 'report');
+  assert.equal(of('写3篇报告，每篇3000字，html格式'), 'progressive', '分篇交付时各篇自成一体');
 });
