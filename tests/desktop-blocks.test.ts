@@ -116,6 +116,69 @@ describe('区块声明规整与页面占位', () => {
   });
 });
 
+describe('宿主绘制的图表', () => {
+  const chart = (c: DesktopRequiredBlock['chart'], extra: Partial<DesktopRequiredBlock> = {}) => list('data.items', [], { columns: undefined, chart: c, ...extra });
+  const run = (b: DesktopRequiredBlock, items: unknown[], more: object = {}) => desktopBlockEngine.evaluateBlock(b, root({ items, ...more }));
+  const tl = chart({ kind: 'timeline', label: 'eq', state: 'st', start: 's', end: 'e', alert: ['down'] });
+
+  it('时间轴：异常时间最长的排最前，持续中画到已提交分钟，没给状态的单列', () => {
+    const r = run(tl, [
+      { eq: 'A', st: 'running', s: 0, e: 60 }, { eq: 'A', st: null, s: 60, e: 100 },
+      { eq: 'B', st: 'down', s: 20, e: null }, { eq: 'C', st: 'running', s: 5, e: 1 },
+    ], { committed_minute: 120 });
+    assert.equal(r.ok, true, r.reason);
+    assert.deepEqual(r.chart!.lanes.map((l: any) => l.label), ['B', 'A']);
+    assert.deepEqual(r.chart!.axis, ['0', '120']);
+    assert.deepEqual(r.chart!.legend.map((l: any) => [l.text, l.alert]), [['running 60', false], ['未给出状态 40', false], ['down 100', true]]);
+    assert.match(r.chart!.notes.join(), /1 行未画出.*异常状态：down/);
+  });
+  it('时间轴：时间文本按原文显示；数值与时间文本混用不画', () => {
+    const t = run(tl, [{ eq: 'A', st: 'x', s: '2026-03-08T08:00:00+08:00', e: '2026-03-08T09:30:00+08:00' }]);
+    assert.deepEqual(t.chart!.axis, ['2026-03-08T08:00:00+08:00', '2026-03-08T09:30:00+08:00']);
+    assert.equal(t.chart!.legend[0].text, 'x 90 分钟');
+    assert.equal(run(tl, [{ eq: 'A', st: 'x', s: 0, e: 1 }, { eq: 'A', st: 'x', s: '2026-03-08', e: null }]).state, 'type_error');
+  });
+  it('安灯墙：取最新一条，异常在前；多条记录没声明排序字段则拒绝', () => {
+    const rows = [{ eq: 'A', st: 'down', t: 1 }, { eq: 'A', st: 'ok', t: 9 }, { eq: 'B', st: 'down', t: 3 }, { eq: 'C', st: null, t: 2 }];
+    const r = run(chart({ kind: 'andon', label: 'eq', state: 'st', order: 't', alert: ['down'] }), rows);
+    assert.deepEqual(r.chart!.tiles.map((t: any) => t.label + t.text), ['Bdown', 'C未给出状态', 'Aok']);
+    assert.equal(r.chart!.summary, '异常 1 · 其他 1 · 未给出状态 1');
+    assert.match(run(chart({ kind: 'andon', label: 'eq', state: 'st' }), rows).reason ?? '', /order/);
+    // 还有下一页时，读到的最新一条未必是现状
+    assert.match(run(chart({ kind: 'andon', label: 'eq', state: 'st', order: 't' }), rows, { next_cursor: 'k' }).reason ?? '', /最新状态/);
+  });
+  it('帕累托：从大到小并给累计占比；合计为 0 或负数不画', () => {
+    const p = chart({ kind: 'pareto', label: 'c', value: 'q', unit: '件' });
+    const r = run(p, [{ c: 'x', q: 1 }, { c: 'y', q: 6 }, { c: 'x', q: 2 }, { c: null, q: 1 }, { c: 'z', q: null }]);
+    assert.deepEqual(r.chart!.items.map((t: any) => [t.label, t.text, t.cumText]), [['y', '6 件', '60.0%'], ['x', '3 件', '90.0%'], ['未给出', '1 件', '100.0%']]);
+    assert.equal(run(p, [{ c: 'x', q: 0 }]).state, 'zero_denominator');
+    assert.equal(run(p, [{ c: 'x', q: -1 }]).state, 'type_error');
+  });
+  it('趋势：按时间排序，缺值断开不补 0；同一横轴多条记录拒绝', () => {
+    const t = chart({ kind: 'trend', label: 'm', series: [{ key: 'q', label: '产量' }] });
+    const r = run(t, [{ m: 20, q: 5 }, { m: 0, q: 0 }, { m: 10, q: null }]);
+    assert.deepEqual(r.chart!.series[0].points.map((p: any) => p && [p.x, p.y]), [[0, 0], null, [1, 1]]);
+    assert.equal(r.chart!.series[0].text, '产量 最新 5');
+    assert.equal(run(t, [{ m: 0, q: 1 }, { m: 0, q: 2 }]).state, 'type_error');
+    assert.match(run(t, [{ m: 'WO-1', q: 1 }, { m: 'WO-2', q: 2 }]).reason ?? '', /必须是时间/);
+    assert.equal(run(t, [{ m: '2026-03-08 白班', q: 1 }, { m: '2026-03-08 夜班', q: 2 }]).ok, true);
+  });
+  it('字段不存在、声明不完整都指出具体字段；来源还有下一页时如实说明', () => {
+    assert.match(run(chart({ kind: 'pareto', label: 'ghost' }), [{ c: 1 }]).reason ?? '', /ghost/);
+    const bad = normalizeBlocks([{ ...tl, chart: { kind: 'timeline', label: 'eq' } }, { ...tl, id: 'p', chart: { kind: 'pie', label: 'eq' } }]);
+    assert.equal(bad.blocks.length, 0);
+    assert.match(bad.problems.join(), /state、start、end.*图表类型必须是/);
+    assert.match(run(chart({ kind: 'pareto', label: 'c' }), [{ c: 'x' }], { next_cursor: 'k' }).chart!.notes.join(), /未读取的记录.*1 行/);
+  });
+  it('图与明细并存：任何一部分不合格都不通过；签名不含数值', () => {
+    const both = { ...tl, columns: [{ key: 'eq' }] };
+    const a = run(both, [{ eq: 'A', st: 'x', s: 0, e: 1 }]);
+    assert.ok(a.chart && a.shown);
+    assert.equal(a.signature, run(both, [{ eq: 'Z', st: 'y', s: 5, e: 9 }]).signature);
+    assert.equal(run({ ...tl, columns: [{ key: 'ghost' }] }, [{ eq: 'A', st: 'x', s: 0, e: 1 }]).ok, false);
+  });
+});
+
 describe('宿主核验判定：页面自报不被采信', () => {
   const host = desktopBlockEngine.evaluateBlock(list('data.items', ['a']), root({ items: [{ a: 'X' }] }));
   it('宿主算出可显示、页面报告已渲染、签名与可见文本一致才通过', () => {

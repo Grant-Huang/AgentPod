@@ -79,7 +79,7 @@ export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignD
   if (hit([spec.sections, spec.metrics])) return true;
   // 区块看它显示什么（名称、字段路径、列、计算、实参），不看接口名：
   // 名称里带 OEE 的接口可以继续为其他区块提供数据。
-  if (spec.blocks.some(b => hit([b.id, b.label, b.path, b.columns, b.derived, b.arguments]))) return true;
+  if (spec.blocks.some(b => hit([b.id, b.label, b.path, b.columns, b.derived, b.chart, b.arguments]))) return true;
   return spec.bindings.some(b => hit(b.arguments) ||
     (namesTarget(b, targets) && !spec.blocks.some(block => sameSource(block, b))));
 }

@@ -8,6 +8,7 @@
  *   { id, label, worldId, operationId, type: 'list'|'number'|'string'|'boolean', path,
  *     columns?: [{ key, label? }],          // list：每行里要展示的字段子路径
  *     derived?: { agg, field?, denominator?, unit?, window?, grain?, zeroDenominator? },  // 可与 columns 并存：统计值和明细表都显示
+ *     chart?: { kind: 'timeline'|'andon'|'pareto'|'trend', label, ... },   // list：由宿主绘制的图，字段见 checkChart；可与统计、明细并存
  *     allowEmpty?: { confirmed: true, reason } }  // 用户明确确认的可选空状态
  *
  * 路径以回包根为起点：命名查询是 `data.xxx`；Observe 是 `objects.xxx`（objects 为各对象的 state 数组）。
@@ -27,6 +28,11 @@ export function createDesktopBlockEngine() {
   var METADATA = /^(?:ok|as_of|asOf|observed_at|time_base|time_context|clock|site_id|run_id|operation|protocol_version|truncated|.*_cursor|committed_minute|from_minute|to_minute|bucket_minutes|.*offset|limit|page|source|scope)$/;
   var AGGS = ['count', 'sum', 'avg', 'min', 'max', 'ratio'];
   var MAX_ROWS = 200;
+  var MAX_LANES = 30;
+  var MAX_TILES = 60;
+  var MAX_BARS = 15;
+  // 每种图必须声明的字段；都是相对每一行的子路径
+  var CHART_FIELDS = { timeline: ['label', 'state', 'start', 'end'], andon: ['label', 'state'], pareto: ['label'], trend: ['label'] };
 
   function isNum(v) { return typeof v === 'number' && isFinite(v); }
   function isBlank(v) { return v == null || (typeof v === 'string' && v.trim() === ''); }
@@ -67,13 +73,23 @@ export function createDesktopBlockEngine() {
         if (AGGS.indexOf(block.derived.agg) < 0) problems.push('派生指标聚合方式必须是 ' + AGGS.join('、'));
         else if (block.derived.agg !== 'count' && !block.derived.field) problems.push('派生指标需要声明输入字段');
         if (block.derived.agg === 'ratio' && !block.derived.denominator) problems.push('比率需要声明分母字段');
-      } else if (!Array.isArray(block.columns) || !block.columns.length) {
+      } else if (!block.chart && (!Array.isArray(block.columns) || !block.columns.length)) {
         problems.push('明细区块需要至少一个展示列');
       }
-    } else if (block.derived) {
-      problems.push('派生指标的区块类型必须是 list（对明细行聚合）');
+      if (block.chart) problems = problems.concat(checkChart(block.chart));
+    } else if (block.derived || block.chart) {
+      problems.push((block.derived ? '派生指标' : '图表') + '的区块类型必须是 list（对明细行' + (block.derived ? '聚合' : '绘制') + '）');
     }
     return problems;
+  }
+
+  /** 图表声明是否完整（不看数据） */
+  function checkChart(c) {
+    var need = c && Object.prototype.hasOwnProperty.call(CHART_FIELDS, c.kind) ? CHART_FIELDS[c.kind] : null;
+    if (!need) return ['图表类型必须是 ' + Object.keys(CHART_FIELDS).join('、')];
+    var missing = need.filter(function (k) { return !c[k]; });
+    if (c.kind === 'trend' && (!Array.isArray(c.series) || !c.series.length)) missing.push('series');
+    return missing.length ? ['图表「' + c.kind + '」缺少字段声明 ' + missing.join('、')] : [];
   }
 
   function fail(state, reason) {
@@ -140,17 +156,226 @@ export function createDesktopBlockEngine() {
     var rows = v.filter(function (r) { return r && typeof r === 'object' && !Array.isArray(r); });
     if (!rows.length) return fail('type_error', '路径「' + path + '」的元素不是对象');
 
-    if (block.derived) {
-      var stat = evaluateDerived(block, rows);
-      // 同一区块既有统计又有展示列：两者都要显示，任何一边不合格都不算通过
-      if (!stat.ok || !block.columns || !block.columns.length) return stat;
-      var table = evaluateTable(block, rows);
-      if (!table.ok) return table;
-      return Object.assign({}, stat, { shown: table.shown, columns: table.columns,
-        visible: stat.visible.concat(table.visible), signature: stat.signature + '|' + table.signature });
-    }
+    // 统计、图、明细可以同时声明：都要显示，任何一部分不合格都不算通过
+    var stat = block.derived ? evaluateDerived(block, rows) : null;
+    if (stat && !stat.ok) return stat;
+    var chart = block.chart ? evaluateChart(block.chart, rows, root) : null;
+    if (chart && !chart.ok) return chart;
+    var table = block.columns && block.columns.length ? evaluateTable(block, rows) : null;
+    if (table && !table.ok) return table;
+    var parts = [stat, chart, table].filter(Boolean);
+    return Object.assign({}, table, chart, stat, {
+      visible: parts.reduce(function (all, p) { return all.concat(p.visible); }, []),
+      signature: parts.map(function (p) { return p.signature; }).join('|'),
+    });
+  }
 
-    return evaluateTable(block, rows);
+  /** 时间位置：数值（运行分钟等）或带日期的时间文本。只用来定位，显示一律用来源原值，不换算时区 */
+  function timePos(v) {
+    if (isNum(v)) return { kind: 'n', at: v };
+    if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)) {
+      var t = Date.parse(v);
+      if (isFinite(t)) return { kind: 't', at: t };
+    }
+    return null;
+  }
+  function textAt(row, key) {
+    var x = pick(row, key);
+    return x.found && !isBlank(x.value) && typeof x.value !== 'object' ? String(x.value) : null;
+  }
+
+  /**
+   * 由宿主绘制的图。几何与统计都在这里算好，运行时只负责画，页面脚本不参与。
+   * 异常状态只认用户确认过的 alert，不按关键字猜；来源没给状态的单独标出，不当作正常。
+   * 返回的 chart 是绘图模型；visible 是图上必有的文字，供宿主与渲染结果比对。
+   */
+  function evaluateChart(c, rows, root) {
+    var keys = CHART_FIELDS[c.kind].map(function (k) { return c[k]; });
+    if (c.kind === 'andon' && c.order) keys.push(c.order);
+    if (c.kind === 'pareto' && c.value) keys.push(c.value);
+    if (c.kind === 'trend') keys = keys.concat(c.series.map(function (s) { return s.key; }));
+    var absent = keys.filter(function (k) { return !rows.some(function (r) { return pick(r, k).found; }); });
+    if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在');
+    var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend }[c.kind];
+    var out = draw(c, rows, root);
+    if (!out.ok) return out;
+    var notes = out.notes;
+    if (c.alert && c.alert.length) notes.push('异常状态：' + c.alert.join('、'));
+    else if (c.kind === 'timeline' || c.kind === 'andon') notes.push('未声明异常状态，颜色只区分状态');
+    if (root && root.partial) notes.push('来源还有未读取的记录，图中只统计本次返回的 ' + rows.length + ' 行');
+    return {
+      ok: true, state: 'ok', rows: rows.length,
+      chart: Object.assign({ kind: c.kind, unit: c.unit || '', notes: notes }, out.model),
+      visible: out.visible.slice(0, 8), signature: 'ok|chart|' + c.kind + '|' + keys.join(','),
+    };
+  }
+
+  function timeline(c, rows, root) {
+    var bars = [];
+    var kinds = {};
+    var skipped = 0;
+    rows.forEach(function (r) {
+      var label = textAt(r, c.label);
+      var sv = pick(r, c.start).value;
+      var ev = pick(r, c.end).value;
+      var s = timePos(sv);
+      var e = ev == null ? null : timePos(ev);
+      // 结束为空表示仍在持续；写了结束却无法识别或早于开始，都不能画
+      if (label === null || !s || (ev != null && (!e || e.kind !== s.kind || e.at < s.at))) { skipped++; return; }
+      kinds[s.kind] = true;
+      bars.push({ label: label, state: textAt(r, c.state), from: s.at, to: e ? e.at : null, fromText: String(sv), toText: e ? String(ev) : '持续中' });
+    });
+    if (!bars.length) return fail('type_error', '没有可绘制的时间区间，请核对开始和结束字段');
+    if (Object.keys(kinds).length > 1) return fail('type_error', '开始时间混用了数值和时间文本，无法放在同一条时间轴上');
+    var min = Math.min.apply(null, bars.map(function (b) { return b.from; }));
+    var max = Math.max.apply(null, bars.map(function (b) { return b.to === null ? b.from : b.to; }));
+    // 仍在持续的区间画到来源声明的已提交分钟；没有声明就画到图上最晚时刻
+    var mark = root && root.data && typeof root.data === 'object' ? root.data.committed_minute : undefined;
+    if (kinds.n && isNum(mark) && mark > max && bars.some(function (b) { return b.to === null; })) max = mark;
+    var span = max - min || 1;
+    var totals = {};
+    var lanes = [];
+    var byLabel = {};
+    bars.forEach(function (b) {
+      var to = b.to === null ? max : b.to;
+      var alert = isAlert(c, b.state);
+      var key = b.state === null ? '' : 's:' + b.state;
+      totals[key] = (totals[key] || 0) + (to - b.from);
+      var lane = byLabel['l:' + b.label];
+      if (!lane) { lane = byLabel['l:' + b.label] = { label: b.label, alertSpan: 0, bars: [] }; lanes.push(lane); }
+      if (alert) lane.alertSpan += to - b.from;
+      lane.bars.push({ state: b.state, alert: alert, x: (b.from - min) / span, w: (to - b.from) / span, fromText: b.fromText, toText: b.toText });
+    });
+    // 异常时间最长的排在最前，其余保持来源顺序
+    lanes = lanes.map(function (l, i) { return { l: l, i: i }; })
+      .sort(function (a, b) { return b.l.alertSpan - a.l.alertSpan || a.i - b.i; }).map(function (x) { return x.l; });
+    var notes = [];
+    if (lanes.length > MAX_LANES) notes.push('只显示前 ' + MAX_LANES + ' 个，共 ' + lanes.length + ' 个');
+    if (skipped) notes.push('缺少名称或时间的 ' + skipped + ' 行未画出');
+    var legend = Object.keys(totals).map(function (k) {
+      var state = k === '' ? null : k.slice(2);
+      // 时间文本的时长单位由这里给出（分钟）；数值时间沿用来源单位，不擅自解释
+      var amount = kinds.t ? totals[k] / 60000 : totals[k];
+      return { state: state, alert: isAlert(c, state), text: (state === null ? '未给出状态' : state) + ' ' + fmtScalar(amount) + (kinds.t ? ' 分钟' : c.unit ? ' ' + c.unit : '') };
+    });
+    var shown = lanes.slice(0, MAX_LANES);
+    var first = bars.find(function (b) { return b.from === min; });
+    var last = bars.find(function (b) { return b.to === max; });
+    var axis = [first.fromText, last ? last.toText : kinds.n ? String(max) : '最晚时刻'];
+    return { ok: true, notes: notes, model: { lanes: shown, legend: legend, axis: axis },
+      visible: axis.concat(shown.slice(0, 2).map(function (l) { return l.label; }), legend.slice(0, 4).map(function (l) { return l.text; })) };
+  }
+
+  function isAlert(c, state) { return state !== null && Array.isArray(c.alert) && c.alert.indexOf(state) >= 0; }
+
+  function andon(c, rows, root) {
+    // 只读到一部分时，本次最新的一条未必是真正的最新状态，不能当作现状展示
+    if (c.order && root && root.partial) return fail('type_error', '来源还有未读取的记录，无法确定每个对象的最新状态，请缩小读取范围');
+    var latest = {};
+    var order = [];
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var label = textAt(rows[i], c.label);
+      if (label === null) { skipped++; continue; }
+      var at = c.order ? timePos(pick(rows[i], c.order).value) : null;
+      if (c.order && !at) { skipped++; continue; }
+      var key = 'l:' + label;
+      var prev = latest[key];
+      if (prev && !c.order) return fail('type_error', '「' + label + '」有多条记录，需要声明 order 才能确定最新状态');
+      if (prev && at.kind !== prev.at.kind) return fail('type_error', '排序字段混用了数值和时间文本');
+      if (!prev) order.push(key);
+      if (!prev || at.at >= prev.at.at) latest[key] = { label: label, at: at, state: textAt(rows[i], c.state) };
+    }
+    if (!order.length) return fail('all_null', '没有可显示的对象，请核对名称和排序字段');
+    var tiles = order.map(function (k) { var t = latest[k]; return { label: t.label, state: t.state, text: t.state === null ? '未给出状态' : t.state, alert: isAlert(c, t.state) }; });
+    var bad = tiles.filter(function (t) { return t.alert; });
+    var unknown = tiles.filter(function (t) { return t.state === null; });
+    var rest = tiles.filter(function (t) { return !t.alert && t.state !== null; });
+    var summary = (c.alert && c.alert.length ? '异常 ' + bad.length + ' · 其他 ' : '有状态 ') + rest.length + ' · 未给出状态 ' + unknown.length;
+    // 先看异常，再看没有证据的，最后是其余
+    var sorted = bad.concat(unknown, rest);
+    var notes = [];
+    if (sorted.length > MAX_TILES) notes.push('只显示前 ' + MAX_TILES + ' 个，共 ' + sorted.length + ' 个');
+    if (skipped) notes.push('缺少名称或排序值的 ' + skipped + ' 行未计入');
+    return { ok: true, notes: notes, model: { tiles: sorted.slice(0, MAX_TILES), summary: summary },
+      visible: [summary].concat(sorted.slice(0, 2).reduce(function (a, t) { return a.concat([t.label, t.text]); }, [])) };
+  }
+
+  function pareto(c, rows) {
+    var sums = {};
+    var order = [];
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var v = c.value ? pick(rows[i], c.value).value : 1;
+      if (!isNum(v)) { skipped++; continue; }
+      if (v < 0) return fail('type_error', '帕累托图的数值不能为负');
+      var label = textAt(rows[i], c.label);
+      var key = label === null ? '' : 'l:' + label;
+      if (!Object.prototype.hasOwnProperty.call(sums, key)) { sums[key] = 0; order.push(key); }
+      sums[key] += v;
+    }
+    if (!order.length) return fail('all_null', '字段「' + c.value + '」没有有效数值');
+    var total = order.reduce(function (s, k) { return s + sums[k]; }, 0);
+    if (total === 0) return fail('zero_denominator', '各类合计为 0，无法计算占比');
+    var items = order.map(function (k) { return { label: k === '' ? '未给出' : k.slice(2), value: sums[k] }; })
+      .sort(function (a, b) { return b.value - a.value; });
+    var notes = [c.value ? '按「' + c.value + '」合计' : '按行数统计'];
+    if (items.length > MAX_BARS) {
+      var tail = items.slice(MAX_BARS - 1);
+      items = items.slice(0, MAX_BARS - 1).concat([{ label: '其余 ' + tail.length + ' 类', value: tail.reduce(function (s, t) { return s + t.value; }, 0) }]);
+    }
+    if (skipped) notes.push('缺少数值的 ' + skipped + ' 行未计入');
+    var max = Math.max.apply(null, items.map(function (t) { return t.value; }));
+    var run = 0;
+    items = items.map(function (t) {
+      run += t.value;
+      var cum = run / total;
+      return { label: t.label, h: t.value / max, cum: cum, text: fmtScalar(t.value) + (c.unit ? ' ' + c.unit : ''), cumText: (cum * 100).toFixed(1) + '%' };
+    });
+    var head = '合计 ' + fmtScalar(total) + (c.unit ? ' ' + c.unit : '');
+    return { ok: true, notes: notes, model: { items: items, total: head },
+      visible: [head].concat(items.slice(0, 2).reduce(function (a, t) { return a.concat([t.label, t.text, t.cumText]); }, [])) };
+  }
+
+  function trend(c, rows) {
+    var pts = [];
+    var seen = {};
+    var skipped = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var x = textAt(rows[i], c.label);
+      if (x === null) { skipped++; continue; }
+      if (seen['x:' + x]) return fail('type_error', '横轴「' + x + '」有多条记录，请先按对象筛选或改用其他图');
+      seen['x:' + x] = true;
+      var raw = pick(rows[i], c.label).value;
+      // 按对象或类别连线会造成并不存在的走势；“2026-03-08 白班”这类以日期开头的班次可以
+      if (!isNum(raw) && !/^\d{4}-\d{2}/.test(x)) return fail('type_error', '趋势图的横轴必须是时间，「' + x + '」不是；比较对象或类别请用帕累托图');
+      pts.push({ x: String(raw), pos: timePos(raw), v: c.series.map(function (s) { var y = pick(rows[i], s.key).value; return isNum(y) ? y : null; }) });
+    }
+    var empty = c.series.filter(function (s, k) { return !pts.some(function (p) { return p.v[k] !== null; }); });
+    if (empty.length) return fail('all_null', '字段「' + empty.map(function (s) { return s.key; }).join('、') + '」没有有效数值');
+    // 横轴全是同一种时间才重新排序并按时间间隔定位；否则保持来源顺序、等距排列
+    var timed = pts.every(function (p) { return p.pos && p.pos.kind === pts[0].pos.kind; });
+    if (timed) pts.sort(function (a, b) { return a.pos.at - b.pos.at; });
+    var lo = timed ? pts[0].pos.at : 0;
+    var hi = timed ? pts[pts.length - 1].pos.at : pts.length - 1;
+    var all = pts.reduce(function (a, p) { return a.concat(p.v.filter(function (y) { return y !== null; })); }, []);
+    // 纵轴包含 0，避免把小波动放大成大趋势
+    var min = Math.min.apply(null, all.concat([0]));
+    var max = Math.max.apply(null, all.concat([0]));
+    var span = max - min || 1;
+    var unit = c.unit ? ' ' + c.unit : '';
+    var series = c.series.map(function (s, k) {
+      var have = pts.filter(function (p) { return p.v[k] !== null; });
+      return { text: (s.label || s.key) + ' 最新 ' + fmtScalar(have[have.length - 1].v[k]) + unit,
+        points: pts.map(function (p, n) { return p.v[k] === null ? null : { x: hi === lo ? 0.5 : ((timed ? p.pos.at : n) - lo) / (hi - lo), y: (p.v[k] - min) / span, text: p.x + '：' + fmtScalar(p.v[k]) + unit }; }) };
+    });
+    var notes = [];
+    var gaps = pts.filter(function (p) { return p.v.some(function (y) { return y === null; }); }).length;
+    if (gaps) notes.push(gaps + ' 个点缺值，折线在该处断开');
+    if (skipped) notes.push('缺少横轴值的 ' + skipped + ' 行未画出');
+    var axis = [pts[0].x, pts[pts.length - 1].x];
+    return { ok: true, notes: notes, model: { series: series, axis: axis, range: [fmtScalar(min), fmtScalar(max)] },
+      visible: axis.concat(series.slice(0, 4).map(function (s) { return s.text; })) };
   }
 
   /** 统计值：按声明对明细行做受控计算 */
@@ -200,7 +425,10 @@ export function createDesktopBlockEngine() {
 
   /** 由读取结果构造求值根：命名查询取 data，Observe 取各对象的 state */
   function buildRoot(res) {
-    return { data: res && res.data, objects: res && Array.isArray(res.objects) ? res.objects.map(function (o) { return o && o.state; }) : [] };
+    var d = res && res.data && typeof res.data === 'object' ? res.data : {};
+    // 来源声明被截断或还有下一页：图表要如实说明只覆盖了一部分
+    var partial = !!(res && res.truncated === true) || d.truncated === true || d.next_cursor != null || d.next_offset != null;
+    return { partial: partial, data: res && res.data, objects: res && Array.isArray(res.objects) ? res.objects.map(function (o) { return o && o.state; }) : [] };
   }
 
   return { checkShape: checkShape, evaluateBlock: evaluateBlock, buildRoot: buildRoot };
