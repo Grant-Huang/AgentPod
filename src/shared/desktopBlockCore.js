@@ -234,11 +234,22 @@ export function createDesktopBlockEngine() {
     });
     if (!bars.length) return fail('type_error', '没有可绘制的时间区间，请核对开始和结束字段');
     if (Object.keys(kinds).length > 1) return fail('type_error', '开始时间混用了数值和时间文本，无法放在同一条时间轴上');
+    // 来源会给出与窗口相交的完整区间；窗口外的部分不计时长，否则图例会把窗口之前的时间也算进来
+    var win = kinds.n ? windowOf(c.start, root) : null;
+    var cut = false;
+    if (win) {
+      bars = bars.filter(function (b) { return b.from < win.to && (b.to === null || b.to > win.from || b.to === b.from && b.from >= win.from); });
+      if (!bars.length) return fail('type_error', '返回的时间区间都不在本次读取窗口内');
+      bars.forEach(function (b) {
+        if (b.from < win.from) { b.from = win.from; b.axisFrom = String(win.from); cut = true; }
+        if (b.to !== null && b.to > win.to) { b.to = win.to; b.axisTo = String(win.to); cut = true; }
+      });
+    }
     var min = Math.min.apply(null, bars.map(function (b) { return b.from; }));
     var max = Math.max.apply(null, bars.map(function (b) { return b.to === null ? b.from : b.to; }));
     // 仍在持续的区间画到来源声明的已提交分钟；没有声明就画到图上最晚时刻
     var mark = root && root.data && typeof root.data === 'object' ? root.data.committed_minute : undefined;
-    if (kinds.n && isNum(mark) && mark > max && bars.some(function (b) { return b.to === null; })) max = mark;
+    if (kinds.n && isNum(mark) && mark > max && bars.some(function (b) { return b.to === null; })) max = win ? Math.min(mark, win.to) : mark;
     var span = max - min || 1;
     var totals = {};
     var lanes = [];
@@ -259,6 +270,7 @@ export function createDesktopBlockEngine() {
     var notes = [];
     if (lanes.length > MAX_LANES) notes.push('只显示前 ' + MAX_LANES + ' 个，共 ' + lanes.length + ' 个');
     if (skipped) notes.push('缺少名称或时间的 ' + skipped + ' 行未画出');
+    if (cut) notes.push('只画出并统计本次读取窗口内的部分，窗口从 ' + win.from + ' 开始');
     var legend = Object.keys(totals).map(function (k) {
       var state = k === '' ? null : k.slice(2);
       // 时间文本的时长单位由这里给出（分钟）；数值时间沿用来源单位，不擅自解释
@@ -268,9 +280,22 @@ export function createDesktopBlockEngine() {
     var shown = lanes.slice(0, MAX_LANES);
     var first = bars.find(function (b) { return b.from === min; });
     var last = bars.find(function (b) { return b.to === max; });
-    var axis = [first.fromText, last ? last.toText : kinds.n ? String(max) : '最晚时刻'];
+    var axis = [first.axisFrom || first.fromText, last ? last.axisTo || last.toText : kinds.n ? String(max) : '最晚时刻'];
     return { ok: true, notes: notes, model: { lanes: shown, legend: legend, axis: axis },
       visible: axis.concat(shown.slice(0, 2).map(function (l) { return l.label; }), legend.slice(0, 4).map(function (l) { return l.text; })) };
+  }
+
+  /**
+   * 回包自报的读取窗口：开始列叫 start_<单位> 时，找同级的 from_<单位> 与 to_<单位>（例如 start_minute 对 from_minute）。
+   * 两个都是数值且先后有序才采用，否则不裁剪。
+   */
+  function windowOf(startKey, root) {
+    var hit = /(?:^|\.)start_(\w+)$/.exec(startKey);
+    var d = root && root.data;
+    if (!hit || !d || typeof d !== 'object') return null;
+    var from = d['from_' + hit[1]];
+    var to = d['to_' + hit[1]];
+    return isNum(from) && isNum(to) && from < to ? { from: from, to: to } : null;
   }
 
   function isAlert(c, state) { return state !== null && Array.isArray(c.alert) && c.alert.indexOf(state) >= 0; }

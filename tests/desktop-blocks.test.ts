@@ -132,6 +132,21 @@ describe('宿主绘制的图表', () => {
     assert.deepEqual(r.chart!.legend.map((l: any) => [l.text, l.alert]), [['running 60', false], ['未给出状态 40', false], ['down 100', true]]);
     assert.match(r.chart!.notes.join(), /1 行未画出.*异常状态：down/);
   });
+  it('时间轴：来源报了读取窗口时，窗口外的部分不画也不计时长', () => {
+    const b = chart({ kind: 'timeline', label: 'eq', state: 'st', start: 'start_minute', end: 'end_minute', alert: ['down'] });
+    const items = [
+      { eq: 'A', st: 'down', start_minute: 10, end_minute: 150 }, { eq: 'B', st: 'running', start_minute: 120, end_minute: null },
+      { eq: 'C', st: 'running', start_minute: 5, end_minute: 90 },
+    ];
+    const r = run(b, items, { from_minute: 100, to_minute: 201, committed_minute: 200 });
+    assert.deepEqual(r.chart!.axis, ['100', '200']);
+    assert.deepEqual(r.chart!.legend.map((l: any) => l.text), ['down 50', 'running 80']);
+    assert.deepEqual(r.chart!.lanes.map((l: any) => l.label), ['A', 'B']);
+    assert.match(r.chart!.notes.join(), /窗口内的部分，窗口从 100 开始/);
+    // 没报窗口时按原样画全部区间
+    assert.deepEqual(run(b, items, { committed_minute: 200 }).chart!.axis, ['5', '200']);
+    assert.match(run(b, [items[2]], { from_minute: 100, to_minute: 201 }).reason ?? '', /窗口内/);
+  });
   it('时间轴：时间文本按原文显示；数值与时间文本混用不画', () => {
     const t = run(tl, [{ eq: 'A', st: 'x', s: '2026-03-08T08:00:00+08:00', e: '2026-03-08T09:30:00+08:00' }]);
     assert.deepEqual(t.chart!.axis, ['2026-03-08T08:00:00+08:00', '2026-03-08T09:30:00+08:00']);
