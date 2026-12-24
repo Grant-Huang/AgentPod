@@ -93,7 +93,7 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.ok(r.invokes.some((i: { bindingId: string }) => i.bindingId === 'orders'));
   }));
 
-  it('四种图都由宿主画出并通过核验；名称里的标签按文字显示', guard(async () => {
+  it('五种图都由宿主画出并通过核验；名称里的标签按文字显示', guard(async () => {
     const items = [
       { eq: '<b>超长设备名称用于检查截断后仍可核验</b>', st: 'down', s: 0, e: 40, q: 3 }, { eq: 'B', st: null, s: 40, e: null, q: 1234.5 },
     ];
@@ -103,6 +103,7 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
       make('an', { kind: 'andon', label: 'eq', state: 'st', alert: ['down'] }),
       make('pa', { kind: 'pareto', label: 'eq', value: 'q', unit: '件' }),
       make('tr', { kind: 'trend', label: 's', series: [{ key: 'q', label: '产量' }] }),
+      make('vs', { kind: 'vsm', label: 'eq', process: 'q', wait: 's', takt: 'data.committed_minute' }),
       block({ id: 'mix', chart: { kind: 'pareto', label: 'st' }, derived: { agg: 'count' }, columns: [{ key: 'eq', label: '设备' }] }),
     ];
     const r = await run({ body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items, committed_minute: 60 } } });
@@ -122,6 +123,8 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
       make('an', { kind: 'andon', label: 'eq', state: 'st', alert: ['down'] }),
       make('pa', { kind: 'pareto', label: 'eq', value: 'q', unit: '件' }),
       make('tr', { kind: 'trend', label: 's', series: [{ key: 'q', label: '产量' }], unit: '件' }),
+      // 8 道工序，窄屏每行一道、宽屏每行多道
+      make('vs', { kind: 'vsm', label: 'eq', process: 'q', wait: 'q', wip: 'q', count: 'q', unit: '分钟' }),
     ];
     const r = await run({
       body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items } },
@@ -156,7 +159,7 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
           (window as any).reports = {};
           (document.getElementById('f') as HTMLIFrameElement).contentWindow!.postMessage({ __agentpodHost: true, token, type: 'block_probe' }, '*');
         }, TOKEN);
-        await page.waitForFunction(() => Object.keys((window as any).reports).length === 4);
+        await page.waitForFunction(() => Object.keys((window as any).reports).length === 5);
       },
     });
     for (const b of blocks) assert.equal(r.checks[b.id].ok, true, b.id + '：' + r.checks[b.id].reason);

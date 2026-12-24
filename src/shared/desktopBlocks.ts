@@ -20,23 +20,30 @@ export interface DesktopBlockDerived {
   grain?: string;
 }
 
-export type DesktopBlockChartKind = 'timeline' | 'andon' | 'pareto' | 'trend';
+export type DesktopBlockChartKind = 'timeline' | 'andon' | 'pareto' | 'trend' | 'vsm';
 
 /** 由宿主绘制的图。字段都是相对每一行的子路径；统计与几何由共享内核计算，页面脚本不参与 */
 export interface DesktopBlockChart {
   kind: DesktopBlockChartKind;
-  /** 时间轴的行 / 安灯的对象 / 帕累托的类别 / 趋势的横轴 */
+  /** 时间轴的行 / 安灯的对象 / 帕累托的类别 / 趋势的横轴 / 价值流的工序 */
   label: string;
   state?: string;
   start?: string;
   /** 结束为 null 表示仍在持续 */
   end?: string;
-  /** 安灯：同一对象有多条记录时，用它取最新一条 */
+  /** 安灯：同一对象有多条记录时，用它取最新一条；价值流：工序的流经顺序 */
   order?: string;
   /** 帕累托：求和字段；省略则按行数统计 */
   value?: string;
   /** 趋势：一条或多条折线 */
   series?: Array<{ key: string; label?: string }>;
+  /** 价值流：每道工序的加工时间、等待时间（必填），在制数、经过数量（可选） */
+  process?: string;
+  wait?: string;
+  wip?: string;
+  count?: string;
+  /** 价值流：客户节拍，从回包根开始的路径，如 data.takt_minutes */
+  takt?: string;
   /** 视为异常的状态原值，由用户确认；宿主不按关键字猜 */
   alert?: string[];
   unit?: string;
@@ -167,6 +174,9 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
   return { blocks, problems };
 }
 
+/** 除 label 外，相对每一行的单字段声明 */
+const CHART_KEYS = ['state', 'start', 'end', 'order', 'value', 'process', 'wait', 'wip', 'count'] as const;
+
 /** 图表声明只留认识的字段；类型不认识或缺字段由内核的 checkShape 报出，不在这里悄悄丢弃 */
 function normalizeChart(raw: unknown, cols?: ReadonlyArray<{ key: string; label?: string }>): DesktopBlockChart | undefined {
   if (raw === undefined || raw === null) return undefined;
@@ -178,10 +188,10 @@ function normalizeChart(raw: unknown, cols?: ReadonlyArray<{ key: string; label?
     const hits = cols.filter((col) => col.label === name);
     return hits.length === 1 ? hits[0].key : v;
   };
-  for (const k of ['label', 'state', 'start', 'end', 'order', 'value']) c[k] = keyOf(c[k]);
+  for (const k of ['label', ...CHART_KEYS]) c[k] = keyOf(c[k]);
   if (Array.isArray(c.series)) c.series = c.series.map((s) => (typeof s === 'string' ? keyOf(s) : s && typeof s === 'object' ? { ...s, key: keyOf((s as Record<string, unknown>).key) } : s));
   const out: DesktopBlockChart = { kind: c.kind as DesktopBlockChartKind, label: text(c.label, 120) };
-  for (const k of ['state', 'start', 'end', 'order', 'value'] as const) if (text(c[k], 120)) out[k] = text(c[k], 120);
+  for (const k of [...CHART_KEYS, 'takt'] as const) if (text(c[k], 120)) out[k] = text(c[k], 120);
   if (Array.isArray(c.series)) {
     out.series = c.series.slice(0, BLOCK_LIMITS.series).flatMap((s) => {
       const key = typeof s === 'string' ? text(s, 120) : text((s as Record<string, unknown> | null)?.key, 120);
@@ -197,11 +207,11 @@ function normalizeChart(raw: unknown, cols?: ReadonlyArray<{ key: string; label?
   return out;
 }
 
-const CHART_LABELS: Record<DesktopBlockChartKind, string> = { timeline: '状态时间轴', andon: '安灯墙', pareto: '帕累托图', trend: '趋势图' };
+const CHART_LABELS: Record<DesktopBlockChartKind, string> = { timeline: '状态时间轴', andon: '安灯墙', pareto: '帕累托图', trend: '趋势图', vsm: '价值流图' };
 
 /** 给用户确认用的一句话：画什么图、用哪些字段、哪些状态算异常 */
 export function describeBlockChart(chart: DesktopBlockChart): string {
-  const fields = [chart.label, chart.state, chart.start, chart.end, chart.order, chart.value, ...(chart.series ?? []).map((s) => s.key)].filter(Boolean);
+  const fields = [chart.label, ...CHART_KEYS.map((k) => chart[k]), ...(chart.series ?? []).map((s) => s.key), chart.takt].filter(Boolean);
   const alert = chart.alert?.length ? '；异常状态 ' + chart.alert.join('、')
     : chart.kind === 'timeline' || chart.kind === 'andon' ? '；未声明异常状态' : '';
   return CHART_LABELS[chart.kind] + '（' + fields.join('、') + '）' + alert;
@@ -214,14 +224,14 @@ export type DesktopBlockWidth = 'ap-stat' | 'ap-w4' | 'ap-w6' | 'ap-w8' | 'ap-w1
  * 按区块类型给出建议的分行与宽度：不改变已确认的先后顺序，每一行都填满。
  * - 只有一个数的指标单独成行，每行最多 4 个，多行时尽量均分；
  * - 趋势图、时间轴占 8 份，帕累托占 4 份，能凑成一行就并排；
- * - 安灯墙和带明细表的区块占整行，避免把旁边的矮卡片拉出大片空白。
+ * - 安灯墙、价值流图和带明细表的区块占整行，避免把旁边的矮卡片拉出大片空白。
  */
 export function layoutBlocks(
   blocks: ReadonlyArray<DesktopRequiredBlock>,
 ): Array<Array<{ id: string; width: DesktopBlockWidth }>> {
   const units = (b: DesktopRequiredBlock): number => {
     const hasTable = b.type === 'list' && (b.columns?.length || (!b.derived && !b.chart));
-    if (hasTable || b.chart?.kind === 'andon') return 12;
+    if (hasTable || b.chart?.kind === 'andon' || b.chart?.kind === 'vsm') return 12;
     if (b.chart) return b.chart.kind === 'pareto' ? 4 : 8;
     return 0; // 单个指标
   };

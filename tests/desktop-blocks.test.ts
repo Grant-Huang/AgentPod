@@ -182,6 +182,48 @@ describe('宿主绘制的图表', () => {
     assert.match(run(t, [{ m: 'WO-1', q: 1 }, { m: 'WO-2', q: 2 }]).reason ?? '', /必须是时间/);
     assert.equal(run(t, [{ m: '2026-03-08 白班', q: 1 }, { m: '2026-03-08 夜班', q: 2 }]).ok, true);
   });
+  describe('价值流图', () => {
+    const v = chart({ kind: 'vsm', label: 'wc', process: 'p', wait: 'w', wip: 'n', count: 'c', order: 's', takt: 'data.takt', unit: '分钟' });
+    const steps = [{ wc: 'QA', p: 0, w: 20, n: 1, c: 8, s: 3 }, { wc: 'MILL', p: 60, w: 5, n: null, c: 9, s: 1 }, { wc: 'ASM', p: 15, w: 0, n: 4, c: 9, s: 2 }];
+
+    it('按流经顺序排，合计由宿主算；没有的写未提供，记录为 0 的照实显示并说明', () => {
+      const r = run(v, steps, { takt: null });
+      assert.equal(r.ok, true, r.reason);
+      assert.deepEqual(r.chart!.steps.map((x: any) => [x.label, x.process, x.wait, x.wip, x.longest]),
+        [['MILL', '60 分钟', '5 分钟', '未提供', false], ['ASM', '15 分钟', '0 分钟', '4', false], ['QA', '0 分钟', '20 分钟', '1', true]]);
+      assert.deepEqual(r.chart!.summary, ['合计 100 分钟', '加工 75 分钟（75.0%）', '等待 25 分钟', '等待最长 QA']);
+      assert.equal(r.chart!.takt, '节拍 未提供');
+      assert.match(r.chart!.notes.join(), /QA 的加工时间为 0.*不等于实际周期.*不含工序换型和搬运/);
+      assert.equal(run(v, steps, { takt: 2.25 }).chart!.takt, '节拍 2.25 分钟');
+      // 数值变化不影响签名，声明变化要能看出来
+      assert.equal(r.signature, run(v, steps.slice(0, 2), { takt: 1 }).signature);
+      assert.notEqual(r.signature, run({ ...v, chart: { ...v.chart!, takt: undefined } }, steps).signature);
+    });
+    it('缺时间时不算占比；没有等待就不说谁最长', () => {
+      const r = run(v, [{ ...steps[0], p: null }, steps[1]], { takt: 1 });
+      assert.deepEqual(r.chart!.summary.slice(0, 2), ['合计 85 分钟', '加工 60 分钟']);
+      assert.equal(r.chart!.steps[1].process, '未提供');
+      assert.match(r.chart!.notes[0], /1 道工序缺少.*不计算占比/);
+      assert.equal(run(v, [{ ...steps[1], w: 0 }], { takt: 1 }).chart!.summary.length, 3);
+    });
+    it('流向或数据不可靠时拒绝，不画出误导的图', () => {
+      const why = (items: unknown[], more: object = { takt: 1 }) => { const r = run(v, items, more); assert.equal(r.ok, false); return r.reason ?? ''; };
+      assert.match(why(steps, { takt: 1, next_cursor: 'k' }), /未读取的工序/);
+      assert.match(why([steps[0], { ...steps[1], s: 3 }]), /顺序相同/);
+      assert.match(why([{ ...steps[0], s: null }, steps[1]]), /顺序不是数值/);
+      assert.match(why([{ ...steps[0], wc: null }, steps[1]]), /没有工序名称/);
+      assert.match(why([{ ...steps[0], w: -1 }]), /不能为负/);
+      assert.match(why([{ ...steps[0], p: null, w: null }]), /都为空/);
+      assert.match(why(steps, {}), /节拍路径/);
+      assert.match(why(steps, { takt: 'x' }), /不是数值/);
+    });
+    it('声明规整：字段齐全才收，节拍必须是回包路径；确认说明列出全部字段', () => {
+      const { blocks, problems } = normalizeBlocks([v, { ...v, id: 'b', chart: { ...v.chart, takt: 'takt_minutes' } }, { ...v, id: 'c', chart: { kind: 'vsm', label: 'wc' } }]);
+      assert.deepEqual(blocks.map((b) => b.chart), [v.chart]);
+      assert.match(problems.join(), /takt 要写回包路径.*process、wait/);
+      assert.equal(describeBlockChart(v.chart!), '价值流图（wc、s、p、w、n、c、data.takt）');
+    });
+  });
   it('字段不存在、声明不完整都指出具体字段；来源还有下一页时如实说明', () => {
     assert.match(run(chart({ kind: 'pareto', label: 'ghost' }), [{ c: 1 }]).reason ?? '', /ghost/);
     const bad = normalizeBlocks([{ ...tl, chart: { kind: 'timeline', label: 'eq' } }, { ...tl, id: 'p', chart: { kind: 'pie', label: 'eq' } }]);
@@ -449,8 +491,8 @@ describe('区块排布：分行与宽度由服务端算好', () => {
   const shape = (blocks: unknown[]) => layoutBlocks(blocks as never).map((row) => row.map((b) => b.id + ':' + b.width.slice(3)).join(' '));
 
   it('指标成行、主图与分类图并排、安灯和明细占整行，顺序不变', () => {
-    assert.deepEqual(shape([stat('a'), stat('b'), fig('t', 'trend'), fig('p', 'pareto'), fig('n', 'andon'), table('d')]),
-      ['a:stat b:stat', 't:w8 p:w4', 'n:w12', 'd:w12']);
+    assert.deepEqual(shape([stat('a'), stat('b'), fig('t', 'trend'), fig('p', 'pareto'), fig('n', 'andon'), fig('v', 'vsm'), table('d')]),
+      ['a:stat b:stat', 't:w8 p:w4', 'n:w12', 'v:w12', 'd:w12']);
   });
   it('每行都填满：指标均分，落单或成对的图平分', () => {
     assert.deepEqual(shape(['a', 'b', 'c', 'd', 'e'].map(stat)), ['a:stat b:stat c:stat', 'd:stat e:stat']);

@@ -170,18 +170,53 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
       '<div class="apw-legend">' + m.series.map(function (s, k) { return legendItem(COLORS[k % COLORS.length], s.text); }).join('') + '</div>';
   }
 
+  // 价值流图：一道工序一格（在制三角 → 工序框，下面是时间阶梯），放不下就换行。阶梯的宽度不代表时长
+  function drawVsm(block, m, W) {
+    var K = Math.max(1, Math.min(m.steps.length, Math.floor(W / 200))), CW = W / K, TOP = 62, RH = 152, out = '';
+    var LINE = '#94a3b8', INK = '#0f172a', BLUE = COLORS[0];
+    // 放不下的文字截短显示，完整文字放在 title 里
+    function fit(x, y, s, px, anchor, color) { return '<g><title>' + esc(s) + '</title>' + svgText(x.toFixed(1), y, kit.fitText(s, px), anchor, color) + '</g>'; }
+    function line(x1, y1, x2, y2, extra) { return '<line x1="' + x1.toFixed(1) + '" y1="' + y1 + '" x2="' + x2.toFixed(1) + '" y2="' + y2 + '" stroke="' + LINE + '"' + (extra || '') + '/>'; }
+    // 供应商、客户与信息流：来源没有的写“未提供”，不留空也不编造
+    var EW = Math.min(130, W * 0.36);
+    [[1, '供应商', '到货频次 未提供'], [W - EW - 1, '客户', m.takt]].forEach(function (e) {
+      out += '<rect x="' + e[0].toFixed(1) + '" y="1" width="' + EW.toFixed(1) + '" height="38" rx="3" fill="#f8fafc" stroke="' + LINE + '"/>' +
+        fit(e[0] + EW / 2, 16, e[1], EW - 8, 'middle', INK) + fit(e[0] + EW / 2, 31, e[2], EW - 8, 'middle');
+    });
+    out += line(EW + 6, 27, W - EW - 6, 27, ' stroke-dasharray="4 3"') + fit(W / 2, 21, '信息流 未提供', W - 2 * EW - 12, 'middle', '#64748b');
+    m.steps.forEach(function (s, i) {
+      var x = (i % K) * CW, y = TOP + Math.floor(i / K) * RH, A = CW * 0.42, bx = x + A, bw = CW - A - 10, mid = x + A / 2;
+      var tone = s.longest ? INK : '#64748b';
+      out += '<path d="M' + mid.toFixed(1) + ' ' + y + 'l17 30h-34z" fill="#f1f5f9" stroke="' + tone + '" stroke-width="' + (s.longest ? 2 : 1) + '"/>' + svgText(mid.toFixed(1), y + 25, 'I', 'middle', tone) +
+        fit(mid, y + 46, '在制 ' + s.wip, A - 6, 'middle');
+      // 流向：三角 → 工序框 → 下一格
+      out += line(mid + 20, y + 20, bx - 5, y + 20) + '<path d="M' + bx.toFixed(1) + ' ' + (y + 20) + 'l-6 -3.5v7z" fill="' + LINE + '"/>';
+      if (i < m.steps.length - 1) out += line(bx + bw, y + 20, x + CW, y + 20);
+      out += '<rect x="' + bx.toFixed(1) + '" y="' + (y - 4) + '" width="' + bw.toFixed(1) + '" height="60" rx="3" fill="#fff" stroke="' + BLUE + '"/>' +
+        '<rect x="' + bx.toFixed(1) + '" y="' + (y - 4) + '" width="' + bw.toFixed(1) + '" height="20" rx="3" fill="' + BLUE + '" fill-opacity="0.12"/>' +
+        fit(bx + bw / 2, y + 10, s.label, bw - 8, 'middle', INK) + fit(bx + 6, y + 31, '加工 ' + s.process, bw - 10) + fit(bx + 6, y + 47, '经过 ' + s.count, bw - 10);
+      // 时间阶梯：高处是等待，低处是加工
+      var hi = y + 88, lo = y + 108;
+      out += '<path d="M' + x.toFixed(1) + ' ' + lo + 'V' + hi + 'H' + bx.toFixed(1) + 'V' + lo + '" fill="none" stroke="' + tone + '" stroke-width="' + (s.longest ? 2.5 : 1.5) + '"/>' +
+        '<path d="M' + bx.toFixed(1) + ' ' + lo + 'H' + (x + CW).toFixed(1) + '" stroke="' + BLUE + '" stroke-width="1.5"/>' +
+        fit(mid, hi - 6, s.wait, A - 6, 'middle', INK) + fit(bx + (CW - A) / 2, lo + 15, s.process, CW - A - 8, 'middle', BLUE);
+    });
+    return svgBox(block, W, TOP + Math.ceil(m.steps.length / K) * RH - 22, out);
+  }
+
   function drawChart(block, el, m) {
     // 与内置组件一致的可引用标记，供“问问这个”使用
     // 页面在占位元素上自己写了引用名的不覆盖
     if (!el.getAttribute('data-apw-ref')) el.setAttribute('data-apw-ref', String(block.label).slice(0, 60));
     el.setAttribute('data-apw-binding', String(block.bindingId || '').slice(0, 120));
     var info = m.kind === 'andon' ? '<strong>' + esc(m.summary) + '</strong>'
-      : m.kind === 'pareto' ? '<strong>' + esc(m.total) + '</strong><span>右列为累计占比</span>' : '';
+      : m.kind === 'pareto' ? '<strong>' + esc(m.total) + '</strong><span>右列为累计占比</span>'
+      : m.kind === 'vsm' ? m.summary.map(function (s, i) { return i ? '<span>' + esc(s) + '</span>' : '<strong>' + esc(s) + '</strong>'; }).join('') : '';
     kit.mountCard(el, {
       title: block.label,
       info: info,
       draw: function (W) {
-        return m.kind === 'timeline' ? drawTimeline(block, m, W) : m.kind === 'andon' ? drawAndon(m) : m.kind === 'pareto' ? drawPareto(m) : drawTrend(block, m, W);
+        return m.kind === 'timeline' ? drawTimeline(block, m, W) : m.kind === 'andon' ? drawAndon(m) : m.kind === 'pareto' ? drawPareto(m) : m.kind === 'vsm' ? drawVsm(block, m, W) : drawTrend(block, m, W);
       },
       footer: m.notes.length ? '<div class="apw-meta-bar"><span>' + esc(m.notes.join('；')) + '</span></div>' : ''
     });
