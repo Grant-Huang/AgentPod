@@ -153,7 +153,7 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
   }
   function renderStat(block, el, r) {
     var unit = block.derived && block.derived.unit ? ' ' + block.derived.unit : '';
-    sdk.renderWidget(el, { kind: 'metric_grid', title: block.label, items: [{ label: block.label, value: r.visible[0] + unit }] });
+    sdk.renderWidget(el, { kind: 'metric_grid', items: [{ label: block.label, value: r.visible[0] + unit }] });
     if (r.caption) {
       var cap = document.createElement('div');
       cap.style.cssText = 'font:11px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:#64748b;margin-top:4px';

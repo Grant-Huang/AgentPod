@@ -593,7 +593,8 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
         blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}${b.chart ? '，宿主绘制' + describeBlockChart(b.chart) + '，请给整行宽度，页面不要重复画同一张图' : ''}）`).join('\n')
       : '',
     blocks?.length && pageReads.length === 0
-      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写标题、区块说明、排版样式和上面的占位元素，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。'
+      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写一个简短标题、排版样式和上面的占位元素，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。\n'
+        + '数据优先：标题下面立即是业务区块，单值区块并排放成一行紧凑指标，再放图，明细放最后；1366×768 的首屏里必须能看到全部单值和第一张图的开头。单值区块用 `display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))` 排成一行。宿主渲染的区块自带名称、边框和内边距，不要重复写标题，也不要再给占位元素套卡片、边框或内边距。不要写判读步骤、使用方法、行动建议一类的说明卡片，每个区块最多一句不超过 30 字的说明，没有必要就不写。页面文字只用业务名称，不出现英文字段名、操作编号，也不解释系统如何取数。'
       : '',
     list('假设', plan.assumptions),
   ]
@@ -773,6 +774,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - 用户问“能分析什么”“推荐一个桌面”或还没有明确目标时：按「按已接入能力可做的分析」分方向列出可做的问题，说明各自帮谁做什么决定，并推荐一个先做；同时说明接入了不等于有数据，要以试读为准。清单之外的分析只在卡片确有对应读取时才提。此时 reply 可到 400 字。
 - 只承诺清单里的分析。清单里带“如果用户能提供…还能…”的，在 reply 里挑最有价值的 1～2 条，用“如果你能提供 X，我还能 Y”引导，并作为 decisive=false 的问题问用户；拿到后填进清单标明的参数，时间窗口须与读取一致；用户没给就不填，也不按常规值代填。清单以外的材料（如安全库存、内外部换型、搬运时间、产品族、返工成本）来源目前算不出，用户问起时直接说明做不到和原因；用户口头给出的只记入 assumptions 并写明“用户提供，未经系统核验”，不得与系统指标混算。
+- 时间窗口参数可省略时就省略，由来源取最近一段，桌面才能随时间滚动；只有用户明确要看某一段固定时间才填，并写进 assumptions。
 - 没有 options 的问题必须给 example：一句用户能照着改的完整回答，编号、单位和日期格式都写出来。
 - reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
 - 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
