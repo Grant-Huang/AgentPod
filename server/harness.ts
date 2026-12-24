@@ -21,7 +21,7 @@ import type {
 } from '../src/shared/types.ts';
 import { getStoredArtifact } from './artifacts.ts';
 import { scrubDeadArtifactLinks } from './artifactLinks.ts';
-import { findBrokenComponents } from './boardCheck.ts';
+import { BOARD_IN_TEXT, findBrokenComponents } from './boardCheck.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { executeDagWorkflow, listAllDags, matchDagForPrompt } from './dagEngine.ts';
 import { getDocumentContexts } from './docParser.ts';
@@ -421,8 +421,8 @@ export async function runHarnessSession(params: {
   let sqlExecutions = 0;
   let stepCount = 0;
   let emittedSurface = false;
-  /** 看板参数写坏被退回的次数：第一次让模型重写，第二次起不再提供看板，改用文字和表格 */
-  let brokenBoards = 0;
+  /** 看板参数写坏过：这轮不再提供看板工具，改在正文里写组合看板 */
+  let boardFailed = false;
   let emittedArtifact = false;
   let emittedPptx = false;
   let nudgedPptx = false;
@@ -521,7 +521,7 @@ export async function runHarnessSession(params: {
     lastSqlRows.length > 0 &&
     !emittedSurface &&
     !emittedArtifact &&
-    brokenBoards < 2;
+    !boardFailed;
   while (stepCount < maxSteps + (escalated ? 3 : 0) || (boardStep = needsBoardStep())) {
     throwIfAborted(signal);
     stepCount++;
@@ -560,13 +560,13 @@ export async function runHarnessSession(params: {
         if (t === 'world_list') return deviceStage === 'list';
         if (t === 'world_describe') return deviceStage !== 'list';
         if (t === 'world_observe' || t === 'world_query' || t === 'record_gap') return deviceStage === 'read' || deviceStage === 'present';
-        if (t === 'emit_report_ui') return deviceStage === 'present' && !emittedSurface && brokenBoards < 2;
+        if (t === 'emit_report_ui') return deviceStage === 'present' && !emittedSurface && !boardFailed;
         return false;
       }
       if (phase !== 'prepare' && t !== 'create_artifact') return false;
       if (boardStep) return t === 'emit_report_ui';
       if (t === 'emit_report_ui') {
-        if (emittedSurface || brokenBoards > 1) return false;
+        if (emittedSurface || boardFailed) return false;
         if (routeDecision.workflow === 'excel_sql_analysis' && tables.length > 0 && lastSqlRows.length === 0 && stepCount === 1) {
           return false;
         }
@@ -654,6 +654,12 @@ export async function runHarnessSession(params: {
         ok: false, detail: `执行异常: ${msg}`,
         durationMs: Date.now() - modelT0,
       });
+      // 服务商因看板参数不合格拒绝了调用：数据已经查到，改在正文里写看板，不让整轮失败
+      if (!boardFailed && lastSqlRows.length > 0 && err instanceof GatewayHttpError && err.rejectedTool === 'emit_report_ui') {
+        boardFailed = true;
+        conversation.push({ role: 'user', text: `看板参数没有通过服务商校验，没有显示。${BOARD_IN_TEXT}` });
+        continue;
+      }
       if (
         tryEscalate(
           'provider_error',
@@ -931,7 +937,7 @@ export async function runHarnessSession(params: {
         const rawComponents = Array.isArray(call.args.components) ? call.args.components : [];
         const broken = findBrokenComponents(rawComponents, lastSqlColumns);
         if (broken.length > 0) {
-          brokenBoards++;
+          boardFailed = true;
           const error = `看板参数写坏了，没有显示。${broken.slice(0, 4).join('；')}。`;
           emit({ type: 'tool_result', step: stepCount, tool: 'emit_report_ui', ok: false, error, durationMs: 0 });
           conversation.push({
@@ -941,9 +947,7 @@ export async function runHarnessSession(params: {
             toolResult: {
               ok: false,
               error,
-              next: brokenBoards > 1
-                ? '不要再调用 emit_report_ui。直接用文字和 Markdown 表格回答用户的全部问题，数字只用已查到的结果。'
-                : '重新调用一次 emit_report_ui，写全所有组件；键名只写字段名本身，组件尽量少、文字尽量短。',
+              next: BOARD_IN_TEXT,
             },
           });
           continue;
@@ -1113,7 +1117,7 @@ export async function runHarnessSession(params: {
 
     const rawFallback: Record<string, unknown>[] = [];
     // 看板写坏后改用文字回答时，不替模型猜图该怎么画，只附查询明细
-    if (brokenBoards === 0 && textCol && numCols.length > 0 && lastSqlRows.length >= 2 && lastSqlRows.length <= 20) {
+    if (!boardFailed && textCol && numCols.length > 0 && lastSqlRows.length >= 2 && lastSqlRows.length <= 20) {
       rawFallback.push({
         id: 'auto_chart_1',
         kind: 'chart',

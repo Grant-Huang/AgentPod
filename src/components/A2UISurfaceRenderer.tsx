@@ -111,7 +111,7 @@ import { exportChartSvgToPng } from './a2uiChartPng';
 import { MermaidBlock } from './MermaidBlock';
 import { SvgBlock } from './SvgBlock';
 import { toFigureComponent } from '../shared/a2uiFigure';
-import { columnsToRows } from '../shared/chartRows';
+import { columnsToRows, rowsToObjects } from '../shared/chartRows';
 
 const SERIES_COLORS = A2UI_SERIES_COLORS;
 const HTML_ONLY_CHART_TYPES = new Set([
@@ -4110,6 +4110,7 @@ function normalizeInlineComponent(
     if (!Array.isArray(rawRows) && typeof raw.rowsJson === 'string') {
       rawRows = tryParseVisualJson(raw.rowsJson) ?? [];
     }
+    rawRows = rowsToObjects(rawRows, raw.columns);
     const rows = Array.isArray(rawRows)
       ? rawRows.filter(
           (r): r is Record<string, string | number | null> => Boolean(r && typeof r === 'object')
