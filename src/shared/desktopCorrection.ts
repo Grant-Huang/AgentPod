@@ -73,7 +73,8 @@ export function specShape(spec: DesktopDesignSpec): SpecShape {
     goal: spec.goal,
     metrics: [...spec.metrics],
     bindings: spec.bindings.map((b) => b.worldId + '/' + b.operationId),
-    blocks: spec.blocks.map((b) => ({ id: b.id, path: b.path, type: b.type })),
+    // 图表类型算作规格的一部分：只把表格改成图也是改动
+    blocks: spec.blocks.map((b) => ({ id: b.id, path: b.path, type: b.chart ? b.type + '/' + b.chart.kind : b.type })),
     dataGaps: [...spec.dataGaps],
   };
 }

@@ -91,6 +91,8 @@ export function validateQueryArguments(
     switch (p.type) {
       case 'string':
         if (typeof v !== 'string') refusal(`参数「${p.name}」必须是字符串`);
+        // 必填编号只有空白时没有意义，不发给来源（#193）；提示词不回显原值
+        if (p.required && !(v as string).trim()) refusal(`必填参数「${p.name}」不能为空`);
         if ((v as string).length > (p.maxLength ?? DEFAULT_QUERY_MAX_LENGTH)) refusal(`参数「${p.name}」过长`);
         break;
       case 'integer':

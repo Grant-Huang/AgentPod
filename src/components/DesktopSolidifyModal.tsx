@@ -1,5 +1,6 @@
 import { useState } from 'react';
 import { AlertTriangle, Archive, CheckCircle2, ShieldCheck, Trash2, X } from 'lucide-react';
+import { describeBlockChart } from '../shared/desktopBlocks';
 import {
   computeManifestDiff,
   type DesktopSolidifyOptions,
@@ -147,7 +148,7 @@ export function DesktopSolidifyModal({
                 <div key={index} className="mt-2 break-words">
                   <strong>{index ? '草稿' : '运行版'} · {version.manifest.worldIds.join('、') || '无来源'}</strong>
                   {version.manifest.blocks?.length ? version.manifest.blocks.map(block => (
-                    <p key={block.id}>{block.label} · {block.worldId} / {block.operationId} · {block.path} · {block.columns?.map(c=>c.key).join('、')}</p>
+                    <p key={block.id}>{block.label} · {block.worldId} / {block.operationId} · {block.path} · {[block.chart && describeBlockChart(block.chart), block.columns?.map(c=>c.key).join('、')].filter(Boolean).join(' · ')}</p>
                   )) : <p>无结构化字段映射</p>}
                 </div>
               ))}
