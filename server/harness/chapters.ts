@@ -1,0 +1,89 @@
+/** 分章写作路径：先取材、再逐章写作并导出文件，不进工具循环。 */
+import { isWriteBlockedInCompare } from '../compareGuard.ts';
+import type { SkillDefinition } from '../../src/shared/types.ts';
+import { writeChapters } from '../exec/chapterWriter.ts';
+import { chapterBudget, writingPlan, type FileFormat } from '../exec/documentPlan.ts';
+import { announce, gatherMaterials, stillValid, type MaterialContext } from '../exec/materials.ts';
+import { matchSourceWriting, stagesFromDag } from '../exec/sourceDag.ts';
+import type { HarnessContext, HarnessParams } from './context.ts';
+import { buildSchemaPrompt } from './prompts.ts';
+import type { HarnessRun } from './runState.ts';
+
+/** 分章写作在共用上下文之外还需要的输入 */
+export interface ChapterInput {
+  history: HarnessParams['history'];
+  checkpoint: HarnessParams['checkpoint'];
+  matchedSkills: SkillDefinition[];
+  skipDag: boolean;
+  disabledSet: Set<string>;
+}
+
+/** 沿用定稿换格式导出：不需要路由和取材，也不改正文 */
+export async function exportFinalDraft(
+  { params, prompt, settings, emit, signal, docs }: Pick<HarnessContext, 'params' | 'prompt' | 'settings' | 'emit' | 'signal' | 'docs'>,
+  run: HarnessRun,
+  checkpoint: HarnessParams['checkpoint'],
+  exportAs: FileFormat[],
+): Promise<void> {
+  // 含业务系统数据的定稿不落盘，重启后重试会走到这里
+  if (!checkpoint?.draft) throw new Error('上一份定稿已失效，请重新发送原来的写作要求');
+  const [format, ...extras] = exportAs;
+  const plan = { ...JSON.parse(checkpoint.draft.slice(checkpoint.draft.indexOf('\n') + 1)).plan, format, extras };
+  emit({ type: 'route', intent: 'artifact_creation', tier: run.activeTier, provider: run.activeEndpoint.provider, modelId: run.activeEndpoint.modelId,
+    reason: '沿用上一份定稿，只换格式', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
+  run.emitDone(await writeChapters({
+    plan, prompt, docs: [...docs, ...(checkpoint.materials?.docs ?? [])], settings, endpoint: run.baseEndpoint, emit, signal, exportOnly: true,
+    draft: checkpoint.draft, save: params.saveDraft, context: '',
+    remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - run.totalUsage.totalTokens,
+    record: (u, endpoint, tier) => run.recordUsage(endpoint, tier, u),
+  }));
+}
+
+/** 适合分章写作就执行并返回 true；不适合返回 false，由主循环处理 */
+export async function runChapterDelivery(
+  ctx: HarnessContext,
+  run: HarnessRun,
+  { history, checkpoint, matchedSkills, skipDag, disabledSet }: ChapterInput,
+): Promise<boolean> {
+  const { prompt, settings, contextConfig, emit, signal, enterpriseAssets, workbookId, session, tables, docs, promptSkills, routeDecision, enabledTools, cognitiveBlocks, params } = ctx;
+  // 有资料 + 交付讲稿/报告：按原文写作 DAG 的节点配置分步执行；未匹配则用普通分章写作
+  const source = matchSourceWriting({ prompt, docs, tables: tables.length, maxSteps: settings.maxSteps, disabled: skipDag });
+  const plan = source?.plan ?? writingPlan(prompt, docs, tables.length, settings.maxSteps);
+  if (plan && !matchedSkills.some(s => !s.builtIn) && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
+      !isWriteBlockedInCompare('create_artifact')) {
+    // 先取材、再写作：各来源的素材与附件合成同一份资料清单，写作器不区分来源
+    const sourcing: MaterialContext | undefined = plan.gather && {
+      kinds: plan.gather, isolated: enterpriseAssets === 'none', prompt, docs, settings, endpoint: settings.lightweight, toolEndpoint: run.baseEndpoint,
+      workbookId, workbookName: session?.fileName, tables, disabledTables: [...disabledSet], schema: buildSchemaPrompt(tables, contextConfig?.tableNotes),
+      worldIds: contextConfig?.desktopWorldIds, emit, signal, queryLog: params.queryLog,
+      record: (u, endpoint, tier) => run.recordUsage(endpoint, tier, u),
+    };
+    let materials = sourcing && checkpoint?.materials;
+    if (sourcing && materials?.docs.length && await stillValid(materials, sourcing)) announce(materials, sourcing);
+    else if (sourcing) {
+      const outdated = materials;
+      materials = await gatherMaterials(sourcing);
+      if (checkpoint) {
+        // 素材换了，据旧素材提取的要点和章节就不能续用
+        if (outdated || materials.docs.length) checkpoint.draft = undefined;
+        // 存进断点：重试和追问重做不必重新取材；失败的取材不存，重试时再取
+        checkpoint.materials = materials.docs.length ? materials : undefined;
+      }
+    }
+    const steps = await writeChapters({
+      plan, prompt, docs: [...docs, ...(materials?.docs ?? [])], sourceNotes: materials?.notes, settings, endpoint: run.baseEndpoint, emit, signal,
+      stages: source && stagesFromDag(source.dag, settings, run.baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
+      context: [params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
+        enterpriseAssets === 'none' ? '' : params.rollingSummary,
+        ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
+      feedback: params.feedback,
+      // 用户改过的内置技能在分章路径同样生效
+      rules: promptSkills.filter(s => s.overriddenBuiltIn).map(s => s.instructions).join('\n\n'),
+      remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - run.totalUsage.totalTokens,
+      record: (u, endpoint, tier) => run.recordUsage(endpoint, tier, u),
+    });
+    run.emitDone(steps);
+    return true;
+  }
+  return false;
+}

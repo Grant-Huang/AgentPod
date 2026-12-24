@@ -1,0 +1,233 @@
+/** 读数据与出看板的工具调用。它们会改变运行状态（查询结果、世界证据、看板），所以直接操作 HarnessRun。 */
+import type { A2UIComponent, A2UISurface } from '../../src/shared/types.ts';
+import { findBrokenComponents } from '../boardCheck.ts';
+import { executeReadOnlySql } from '../excelToSql.ts';
+import { recordQuery, worldRecord } from '../exec/queryReuse.ts';
+import { runWorldTool, worldReadDetail, type WorldToolName } from '../world/index.ts';
+import { normalizeA2UIComponents } from './a2ui.ts';
+import type { HarnessContext } from './context.ts';
+import type { HarnessRun } from './runState.ts';
+import type { ToolCall } from './toolContext.ts';
+
+/** 只读 SQL 查询；失败次数到阈值时升级模型 */
+export async function runSqlCall(ctx: HarnessContext, run: HarnessRun, call: ToolCall, workbookId: string): Promise<void> {
+  const { emit, sqlErrorThreshold, params } = ctx;
+  const sql = String(call.args.sql || '');
+  const purpose = String(call.args.purpose || '正在执行 SQL 查询');
+  const toolTraceId = `trace_sql_${run.stepCount}_${Date.now()}_${Math.random()}`;
+  run.sqlExecutions++;
+
+  emit({
+    type: 'tool_call',
+    step: run.stepCount,
+    traceId: toolTraceId,
+    tool: 'run_sql',
+    sql,
+    purpose,
+  });
+
+  const sqlRes = await executeReadOnlySql(workbookId, sql);
+  if (sqlRes.ok) {
+    run.lastSqlRows = sqlRes.rows;
+    run.lastSqlColumns = sqlRes.columns;
+    run.lastSqlQuery = sql;
+    recordQuery(params.queryLog, { kind: 'sql', at: Date.now(), workbookId, sql, purpose });
+  } else {
+    run.sqlErrorCount++;
+    run.failedSqlLog.push(`SQL: ${sql} -> Error: ${sqlRes.error}`);
+  }
+
+  emit({
+    type: 'tool_result',
+    step: run.stepCount,
+    traceId: toolTraceId,
+    tool: 'run_sql',
+    ok: sqlRes.ok,
+    sql,
+    rowCount: sqlRes.rowCount,
+    columns: sqlRes.columns,
+    previewRows: sqlRes.rows.slice(0, 5),
+    error: sqlRes.error,
+    durationMs: sqlRes.durationMs,
+  });
+
+  run.conversation.push({
+    role: 'tool',
+    toolCallId: call.id,
+    toolName: 'run_sql',
+    toolResult: sqlRes.ok
+      ? {
+          ok: true,
+          rowCount: sqlRes.rowCount,
+          shownRows: Math.min(30, sqlRes.rowCount),
+          columns: sqlRes.columns,
+          rows: sqlRes.rows.slice(0, 30),
+        }
+      : {
+          ok: false,
+          error: sqlRes.error,
+          hint: '请检查 SQLite 表名与列名，修正后重试。',
+        },
+  });
+
+  if (!sqlRes.ok && run.sqlErrorCount >= sqlErrorThreshold) {
+    run.tryEscalate(
+      'sql_error_threshold',
+      `起步模型 SQL 连续/累计失败 ${run.sqlErrorCount} 次，触发熔断升级`
+    );
+  }
+}
+
+/** 外部系统（世界）只读工具 */
+export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: ToolCall): Promise<void> {
+  const { emit, enterpriseAssets, deviceList, params } = ctx;
+  // 外部系统（世界）只读工具：失败只回传脱敏后的错误码与说明，不回退到别的数据
+  if (enterpriseAssets === 'none') {
+    const blocked = { ok: false, code: 'ACCESS_DENIED', error: '本轮已选择不使用企业资产，未向外部世界发请求' };
+    emit({ type: 'tool_result', step: run.stepCount, traceId: `trace_world_blocked_${run.stepCount}`, tool: call.name as WorldToolName, ok: false, error: blocked.error, durationMs: 0 });
+    run.conversation.push({ role: 'tool', toolCallId: call.id, toolName: call.name, toolResult: blocked });
+    return;
+  }
+  const toolName = call.name as WorldToolName;
+  const t0 = Date.now();
+  const toolTraceId = `trace_world_${run.stepCount}_${Date.now()}_${Math.random()}`;
+  const worldId = String(call.args.world_id || '');
+  emit({
+    type: 'tool_call',
+    step: run.stepCount,
+    traceId: toolTraceId,
+    tool: toolName,
+    purpose:
+      toolName === 'world_list'
+        ? '正在列出已连接的外部系统'
+        : toolName === 'world_describe'
+          ? `正在查看外部系统「${worldId}」的能力卡片`
+          : toolName === 'world_query'
+            ? `正在查询外部系统「${worldId}」：${String(call.args.operation ?? '').slice(0, 60)}`
+            : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
+  });
+  run.worldToolCalled = true;
+  const worldRes = await runWorldTool(toolName, call.args, { refs: run.worldRefs, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
+  run.gapEvidence.observe(toolName, call.args, worldRes);
+  const reusable = worldRecord(toolName, call.args, worldRes);
+  if (reusable) recordQuery(params.queryLog, reusable);
+  const worldOk = worldRes.ok === true;
+  if (deviceList && worldOk) {
+    if (toolName === 'world_list') run.deviceStage = 'describe';
+    if (toolName === 'world_describe' && run.deviceStage === 'describe') run.deviceStage = 'read';
+    if (toolName === 'world_observe' && Array.isArray(worldRes.objects) && worldRes.objects.length) {
+      run.deviceStage = 'present';
+    }
+    if (toolName === 'world_query' && worldRes.data && typeof worldRes.data === 'object' &&
+        Object.keys(worldRes.data).length) run.deviceStage = 'present';
+  }
+  emit({
+    type: 'tool_result',
+    step: run.stepCount,
+    traceId: toolTraceId,
+    tool: toolName,
+    ok: worldOk,
+    detail: worldOk
+      ? toolName === 'world_list'
+        ? `共 ${(worldRes.worlds as unknown[]).length} 个世界`
+        : toolName === 'world_describe'
+          ? `${worldRes.count} 项操作`
+          : worldReadDetail(toolName, worldRes)
+      : undefined,
+    error: worldOk ? undefined : `${worldRes.code}：${worldRes.error}`,
+    durationMs: Date.now() - t0,
+  });
+  run.conversation.push({
+    role: 'tool',
+    toolCallId: call.id,
+    toolName,
+    toolResult: worldRes,
+  });
+}
+
+/** 编排内嵌看板与追问建议 */
+export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call: ToolCall): Promise<void> {
+  const { emit } = ctx;
+  emit({
+    type: 'tool_call',
+    step: run.stepCount,
+    tool: 'emit_report_ui',
+    purpose: '正在编排内嵌可视化图表与追问建议',
+  });
+
+  const rawComponents = Array.isArray(call.args.components) ? call.args.components : [];
+  const broken = findBrokenComponents(rawComponents, run.lastSqlColumns);
+  if (broken.length > 0) {
+    run.brokenBoards++;
+    const error = `看板参数写坏了，没有显示。${broken.slice(0, 4).join('；')}。`;
+    emit({ type: 'tool_result', step: run.stepCount, tool: 'emit_report_ui', ok: false, error, durationMs: 0 });
+    run.conversation.push({
+      role: 'tool',
+      toolCallId: call.id,
+      toolName: 'emit_report_ui',
+      toolResult: {
+        ok: false,
+        error,
+        next: run.brokenBoards > 1
+          ? '不要再调用 emit_report_ui。直接用文字和 Markdown 表格回答用户的全部问题，数字只用已查到的结果。'
+          : '重新调用一次 emit_report_ui，写全所有组件；键名只写字段名本身，组件尽量少、文字尽量短。',
+      },
+    });
+    return;
+  }
+  const scenarioRejections: string[] = [];
+  const normalized = normalizeA2UIComponents(rawComponents, run.lastSqlRows, run.lastSqlColumns, run.lastSqlQuery, {
+    rejections: scenarioRejections,
+    resolveSnapshot: (snapshotId) => {
+      const entry = run.worldSnapshots.get(snapshotId);
+      if (!entry) return null;
+      return {
+        snapshot: entry.snapshot,
+        baseline: entry.baseline,
+        provenance: {
+          snapshotId: entry.id, worldId: entry.worldId, operation: entry.operation, source: entry.source, asOf: entry.asOf,
+          sourceFingerprint: entry.sourceFingerprint, scope: entry.scope, evidenceVersion: entry.evidenceVersion,
+          ...(entry.timeContext ? { timeContext: entry.timeContext } : {}),
+          ...(entry.receivedAt ? { receivedAt: entry.receivedAt } : {}),
+        },
+      };
+    },
+  });
+
+  if (normalized.length > 0) {
+    const surface: A2UISurface = {
+      surfaceId: `surface_${Date.now()}`,
+      components: normalized,
+    };
+    emit({ type: 'a2ui_surface', surface });
+    run.emittedSurface = true;
+
+    const collectInsights = (comps: A2UIComponent[]): string[] => {
+      const out: string[] = [];
+      for (const c of comps) {
+        if (c.kind === 'insight' && c.summary) out.push(c.summary);
+        if (c.kind === 'composite' && c.children) out.push(...collectInsights(c.children));
+      }
+      return out;
+    };
+    const insights = collectInsights(normalized);
+    if (insights.length > 0) {
+      run.emittedInsightSummary = insights.join('\n');
+    }
+  }
+
+  if (Array.isArray(call.args.suggestions)) {
+    run.emittedSuggestions = call.args.suggestions
+      .map((s) => String(s).trim())
+      .filter(Boolean)
+      .slice(0, 3);
+  }
+
+  run.conversation.push({
+    role: 'tool',
+    toolCallId: call.id,
+    toolName: 'emit_report_ui',
+    // 被拒绝的试算组件要如实告诉模型原因，否则它会以为已经出了
+    toolResult: { ok: true, renderedComponents: normalized.length, ...(scenarioRejections.length ? { rejected: scenarioRejections } : {}) },
+  });
+}

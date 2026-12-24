@@ -8,3 +8,6 @@ export interface ToolCallContext {
   emit: (ev: StreamEvent) => void;
   conversation: GatewayTurnMessage[];
 }
+
+/** 模型返回的一次工具调用 */
+export type ToolCall = ToolCallContext['call'];

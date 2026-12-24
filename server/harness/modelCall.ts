@@ -1,0 +1,109 @@
+/** 主循环里的一次模型调用：记用量、报进度，失败时决定升级、回退还是结束。 */
+import { TaskAbortedError, throwIfAborted } from '../exec/abort.ts';
+import { GatewayHttpError, PROVIDER_CATALOG, invokeGatewayModel } from '../gateway.ts';
+import { createStreamProgress, describeStreamProgress } from '../modelStream.ts';
+import type { HarnessContext } from './context.ts';
+import type { HarnessRun } from './runState.ts';
+import type { StepPlan } from './step.ts';
+
+/** 'retry'：已换模型，再走一步；'failed'：已发出错误事件，本次运行到此为止 */
+export type ModelCallResult = Awaited<ReturnType<typeof invokeGatewayModel>> | 'retry' | 'failed';
+
+/** 调用一次模型。取消时抛 TaskAbortedError，其余失败在这里处理完 */
+export async function callStepModel(
+  ctx: HarnessContext,
+  run: HarnessRun,
+  { stepTools, systemInstruction }: StepPlan,
+  stepTraceId: string,
+): Promise<ModelCallResult> {
+  const { settings, emit, signal, fixedBrand, params } = ctx;
+  const modelT0 = Date.now();
+  // 进度快照：调用被任务总超时中止时，用它说明当时是“没有任何数据”还是“一直有数据但太慢”
+  const callProgress = createStreamProgress();
+  try {
+    const modelResp = await invokeGatewayModel({
+      timeouts: settings.timeouts,
+      endpoint: run.activeEndpoint,
+      tier: run.activeTier,
+      systemInstruction: [systemInstruction,params.feedback?.('第 ' + run.stepCount + ' 步')].filter(Boolean).join('\n'),
+      messages: run.conversation,
+      allowTools: stepTools.length > 0,
+      enabledTools: stepTools,
+      fixedBrandBodyCount: fixedBrand,
+      // 透传取消信号：用户点"停止"时立即中止进行中的请求（含 429 的 Retry-After 等待）
+      signal,
+      progress: callProgress,
+    });
+    run.recordUsage(run.activeEndpoint, run.activeTier, modelResp.usage);
+    emit({
+      type: 'step_done',
+      traceId: stepTraceId,
+      detail:
+        modelResp.toolCalls.length > 0
+          ? `调度工具: ${modelResp.toolCalls.map((c) => c.name).join(', ')}`
+          : '已完成回答组织',
+      usage: modelResp.usage,
+      durationMs: Date.now() - modelT0,
+    });
+    return modelResp;
+  } catch (err) {
+    // 取消不是 provider 错误：必须先于升级/回退判断抛出，否则中止会被误当成故障触发熔断升级；
+    // 同时保留 signal.reason（如升级交接携带的 handoff）。
+    // 任务总超时中止时，把最后一次模型调用的进度写进失败原因：这类失败原本只剩一句“执行超时”，
+    // 分不出是请求卡死还是模型一直在慢速输出，而两者的处理方法完全不同。
+    if (signal?.aborted && signal.reason instanceof TaskAbortedError && signal.reason.reason === 'timeout') {
+      const progressText = describeStreamProgress(callProgress);
+      if (progressText) {
+        emit({
+          type: 'step_done',
+          traceId: stepTraceId,
+          ok: false, detail: `模型调用被总超时中止：${progressText}`,
+          durationMs: Date.now() - modelT0,
+        });
+        throw new TaskAbortedError('timeout', `${signal.reason.message}；${progressText}`);
+      }
+    }
+    throwIfAborted(signal);
+    const msg = err instanceof Error ? err.message : String(err);
+    emit({
+      type: 'step_done',
+      traceId: stepTraceId,
+      ok: false, detail: `执行异常: ${msg}`,
+      durationMs: Date.now() - modelT0,
+    });
+    if (
+      run.tryEscalate(
+        'provider_error',
+        `${PROVIDER_CATALOG[run.activeEndpoint.provider]?.label ?? '未知服务商'} 调用异常: ${msg}`
+      )
+    ) {
+      return 'retry';
+    }
+    // 已处于升级模型却仍失败（典型：升级模型已下线，404 model_not_found）：回退到轻量端点再试一次，
+    // 而不是让整轮对话直接报错。轻量端点若是 429 会在网关层按 Retry-After 原地等待重试。
+    if (
+      run.escalated &&
+      !run.fellBackToLightweight &&
+      err instanceof GatewayHttpError &&
+      (err.isModelUnavailable || err.isRateLimited)
+    ) {
+      run.fellBackToLightweight = true;
+      const failed = run.activeEndpoint;
+      run.activeTier = 'lightweight';
+      run.activeEndpoint = run.baseEndpoint;
+      emit({
+        type: 'escalation',
+        fromProvider: failed.provider,
+        fromModel: failed.modelId,
+        toProvider: run.activeEndpoint.provider,
+        toModel: run.activeEndpoint.modelId,
+        reason: 'provider_error',
+        errorCount: run.sqlErrorCount,
+        handoffSummary: `升级模型 ${failed.modelId} 不可用（${err.status}），已回退到起步模型继续完成回答；请在设置中检查升级模型。`,
+      });
+      return 'retry';
+    }
+    emit({ type: 'error', message: msg });
+    return 'failed';
+  }
+}
