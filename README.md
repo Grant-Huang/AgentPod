@@ -360,7 +360,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   └── svgSanitize.ts         # SVG 的服务端处理：嵌入 HTML、净化 data URI、检查 Markdown 代码块
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / knowledgeRules / workflowTemplates 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / chartRows / knowledgeRules / workflowTemplates 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 主工作区、单/对比/设计会话调度、SSE 事件解析与流式状态机
 │   └── components/
