@@ -20,6 +20,31 @@ export interface DesktopBlockDerived {
   grain?: string;
 }
 
+export type DesktopBlockChartKind = 'timeline' | 'andon' | 'pareto' | 'trend';
+
+/** 由宿主绘制的图。字段都是相对每一行的子路径；统计与几何由共享内核计算，页面脚本不参与 */
+export interface DesktopBlockChart {
+  kind: DesktopBlockChartKind;
+  /** 时间轴的行 / 安灯的对象 / 帕累托的类别 / 趋势的横轴 */
+  label: string;
+  state?: string;
+  start?: string;
+  /** 结束为 null 表示仍在持续 */
+  end?: string;
+  /** 安灯：同一对象有多条记录时，用它取最新一条 */
+  order?: string;
+  /** 帕累托：求和字段；省略则按行数统计 */
+  value?: string;
+  /** 趋势：一条或多条折线 */
+  series?: Array<{ key: string; label?: string }>;
+  /** 视为异常的状态原值，由用户确认；宿主不按关键字猜 */
+  alert?: string[];
+  unit?: string;
+}
+
+/** 绘图模型：内核算好的几何与文字，运行时照着画 */
+export type DesktopChartModel = { kind: DesktopBlockChartKind; unit: string; notes: string[] } & Record<string, any>;
+
 /** 用户确认的规格里的一个必需业务区块；页面和模型都不能改它 */
 export interface DesktopRequiredBlock {
   /** 区块 ID：页面里用 `<div data-ap-block="ID">` 占位，由宿主渲染 */
@@ -34,6 +59,7 @@ export interface DesktopRequiredBlock {
   arguments?: Record<string, string | number | boolean | string[]>;
   columns?: Array<{ key: string; label?: string }>;
   derived?: DesktopBlockDerived;
+  chart?: DesktopBlockChart;
   /** 仅经用户明确确认的可选区块允许空状态，须写明原因 */
   allowEmpty?: { confirmed: true; reason: string };
 }
@@ -49,6 +75,7 @@ export interface DesktopBlockResult {
   rows?: number;
   shown?: Array<Record<string, unknown>>;
   columns?: Array<{ key: string; label: string }>;
+  chart?: DesktopChartModel;
   visible: string[];
   caption?: string;
   allowedEmpty?: boolean;
@@ -64,7 +91,9 @@ interface BlockEngine {
 
 export const desktopBlockEngine = createDesktopBlockEngine() as BlockEngine;
 
-export const BLOCK_LIMITS = { blocks: 12, text: 80, columns: 12 } as const;
+export const BLOCK_LIMITS = { blocks: 12, text: 80, columns: 12, series: 4, alerts: 12,
+  /** 页面上报的可见文本条数上限：1 个统计值 + 图上最多 8 条 + 全部展示列 */
+  visible: 21 } as const;
 
 const text = (v: unknown, max: number = BLOCK_LIMITS.text): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
@@ -104,6 +133,7 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
           return key ? [label ? { key, label } : { key }] : [];
         })
       : undefined;
+    const chart = normalizeChart(o.chart);
     const block: DesktopRequiredBlock = {
       id: text(o.id, 48),
       label: text(o.label) || text(o.id, 48),
@@ -122,6 +152,7 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
           ...(text(d.grain) ? { grain: text(d.grain) } : {}),
         },
       } : {}),
+      ...(chart ? { chart } : {}),
       // 只有明确 confirmed 且写了原因才算数；其余一律视为必需
       ...(ae && ae.confirmed === true && text(ae.reason, 120) ? { allowEmpty: { confirmed: true as const, reason: text(ae.reason, 120) } } : {}),
     };
@@ -134,6 +165,37 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
     blocks.push(block);
   }
   return { blocks, problems };
+}
+
+/** 图表声明只留认识的字段；类型不认识或缺字段由内核的 checkShape 报出，不在这里悄悄丢弃 */
+function normalizeChart(raw: unknown): DesktopBlockChart | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  const c = (typeof raw === 'object' ? raw : {}) as Record<string, unknown>;
+  const out: DesktopBlockChart = { kind: c.kind as DesktopBlockChartKind, label: text(c.label, 120) };
+  for (const k of ['state', 'start', 'end', 'order', 'value'] as const) if (text(c[k], 120)) out[k] = text(c[k], 120);
+  if (Array.isArray(c.series)) {
+    out.series = c.series.slice(0, BLOCK_LIMITS.series).flatMap((s) => {
+      const key = typeof s === 'string' ? text(s, 120) : text((s as Record<string, unknown> | null)?.key, 120);
+      const label = typeof s === 'string' ? '' : text((s as Record<string, unknown> | null)?.label);
+      return key ? [label ? { key, label } : { key }] : [];
+    });
+  }
+  if (Array.isArray(c.alert)) {
+    const alert = [...new Set(c.alert.slice(0, BLOCK_LIMITS.alerts).map((a) => text(a)).filter(Boolean))];
+    if (alert.length) out.alert = alert;
+  }
+  if (text(c.unit, 24)) out.unit = text(c.unit, 24);
+  return out;
+}
+
+const CHART_LABELS: Record<DesktopBlockChartKind, string> = { timeline: '状态时间轴', andon: '安灯墙', pareto: '帕累托图', trend: '趋势图' };
+
+/** 给用户确认用的一句话：画什么图、用哪些字段、哪些状态算异常 */
+export function describeBlockChart(chart: DesktopBlockChart): string {
+  const fields = [chart.label, chart.state, chart.start, chart.end, chart.order, chart.value, ...(chart.series ?? []).map((s) => s.key)].filter(Boolean);
+  const alert = chart.alert?.length ? '；异常状态 ' + chart.alert.join('、')
+    : chart.kind === 'timeline' || chart.kind === 'andon' ? '；未声明异常状态' : '';
+  return CHART_LABELS[chart.kind] + '（' + fields.join('、') + '）' + alert;
 }
 
 /** 页面里是否为每个必需区块放了占位 `data-ap-block="ID"`；返回缺失的区块 */

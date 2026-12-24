@@ -49,11 +49,18 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
 
   function renderOk(block, el, r) {
     if (r.allowedEmpty) { note(el, 'empty', block.label, '用户已确认此区块可为空：' + r.reason); return; }
-    // 声明了统计：先画统计值；同时声明了展示列的，再在下面画明细表
+    // 依次画统计值、图、明细表；声明了哪几样就画哪几样
+    el.innerHTML = '';
     if (block.type !== 'list' || block.derived) renderStat(block, el, r);
+    if (r.chart) {
+      var box = document.createElement('div');
+      if (block.derived) box.style.marginTop = '8px';
+      el.appendChild(box);
+      drawChart(block, box, r.chart);
+    }
     if (r.shown) {
       var target = el;
-      if (block.derived) {
+      if (block.derived || r.chart) {
         target = document.createElement('div');
         target.style.marginTop = '8px';
         el.appendChild(target);
@@ -65,6 +72,84 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
       // 表格列 key 可能含点号，行对象按原 key 存放，渲染器按 key 取值
       sdk.renderWidget(target, { kind: 'table', title: block.label, columns: columns, rows: rows });
     }
+  }
+  // ── 图：几何与文字都来自内核算好的模型，这里只画，不再计算业务数 ──
+  var PALETTE = ['#2563eb', '#0d9488', '#7c3aed', '#64748b', '#0891b2', '#a16207'];
+  var RED = '#dc2626';
+  function colorOf(states, state, alert) {
+    if (alert) return RED;
+    if (state === null) return 'url(#ap-unknown)';
+    var i = states.indexOf(state);
+    return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
+  }
+  function svgText(x, y, s, anchor, color) {
+    return '<text x="' + x + '" y="' + y + '" font-size="11" text-anchor="' + (anchor || 'start') + '" fill="' + (color || '#475569') + '">' + esc(s) + '</text>';
+  }
+  // 名称过长时截短显示，完整文字放在 title 里（悬停可见，也供核验比对）
+  function short(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; }
+  function swatch(color, s) {
+    var bg = color.indexOf('url') === 0 ? 'repeating-linear-gradient(45deg,#cbd5e1 0 3px,#f1f5f9 3px 6px)' : color;
+    return '<span style="display:inline-flex;align-items:center;gap:5px;margin-right:12px"><i style="width:10px;height:10px;border-radius:2px;background:' + bg + '"></i>' + esc(s) + '</span>';
+  }
+  function drawChart(block, el, m) {
+    var W = Math.max(320, Math.min(1100, el.clientWidth - 30 || 640));
+    var body = '', head = '';
+    var svg = function (h, inner) {
+      return '<svg viewBox="0 0 ' + W + ' ' + h + '" width="100%" role="img" aria-label="' + esc(block.label).replace(/"/g, '&quot;') + '">' +
+        '<defs><pattern id="ap-unknown" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f1f5f9"/><rect width="3" height="6" fill="#cbd5e1"/></pattern></defs>' + inner + '</svg>';
+    };
+    if (m.kind === 'timeline') {
+      var states = m.legend.filter(function (l) { return l.state !== null && !l.alert; }).map(function (l) { return l.state; });
+      var L = Math.min(150, W * 0.28), PW = W - L - 8, out = '';
+      m.lanes.forEach(function (lane, i) {
+        var y = 6 + i * 26;
+        out += '<g><title>' + esc(lane.label) + '</title>' + svgText(L - 8, y + 13, short(lane.label, 20), 'end', '#0f172a') + '</g>' +
+          '<line x1="' + L + '" y1="' + (y + 21) + '" x2="' + (W - 8) + '" y2="' + (y + 21) + '" stroke="#f1f5f9"/>';
+        lane.bars.forEach(function (b) {
+          out += '<rect x="' + (L + b.x * PW).toFixed(1) + '" y="' + y + '" width="' + Math.max(1.5, b.w * PW).toFixed(1) + '" height="18" fill="' + colorOf(states, b.state, b.alert) + '"><title>' +
+            esc(lane.label + ' · ' + (b.state === null ? '未给出状态' : b.state) + ' · ' + b.fromText + ' → ' + b.toText) + '</title></rect>';
+        });
+      });
+      var H = m.lanes.length * 26 + 26;
+      body = svg(H, out + svgText(L, H - 5, m.axis[0]) + svgText(W - 8, H - 5, m.axis[1], 'end'));
+      head = m.legend.map(function (l) { return swatch(colorOf(states, l.state, l.alert), l.text); }).join('');
+    } else if (m.kind === 'andon') {
+      head = '<strong>' + esc(m.summary) + '</strong>';
+      body = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px">' + m.tiles.map(function (t) {
+        var tone = t.alert ? '#fef2f2;border:1px solid #fca5a5;color:#991b1b' : t.state === null ? '#f8fafc;border:1px dashed #94a3b8;color:#475569' : '#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a';
+        return '<div style="border-radius:8px;padding:9px 11px;overflow-wrap:anywhere;background:' + tone + '"><div style="font-weight:600">' + esc(t.label) + '</div><div>' + esc(t.text) + '</div></div>';
+      }).join('') + '</div>';
+    } else if (m.kind === 'pareto') {
+      head = '<strong>' + esc(m.total) + '</strong>';
+      // 横向条形：类别名能完整显示，累计占比直接写在右侧
+      body = m.items.map(function (t) {
+        return '<div style="display:grid;grid-template-columns:minmax(80px,28%) 1fr 64px;gap:8px;align-items:center;margin:4px 0"><span style="overflow-wrap:anywhere;text-align:right">' + esc(t.label) + '</span>' +
+          '<span style="display:flex;align-items:center;gap:6px"><i style="height:16px;border-radius:3px;background:#2563eb;width:' + (t.h * 75).toFixed(1) + '%"></i><span style="white-space:nowrap">' + esc(t.text) + '</span></span>' +
+          '<span style="color:#64748b;text-align:right" title="累计占比">' + esc(t.cumText) + '</span></div>';
+      }).join('') + '<div style="text-align:right;color:#64748b">右列为累计占比</div>';
+    } else {
+      var TL = 56, TW = W - TL - 14, TH = 170, lines = '';
+      lines += svgText(TL - 6, 16, m.range[1], 'end') + svgText(TL - 6, TH + 8, m.range[0], 'end') +
+        '<path d="M' + TL + ' 8V' + (TH + 8) + 'H' + (W - 14) + '" fill="none" stroke="#cbd5e1"/>';
+      m.series.forEach(function (s, k) {
+        var color = PALETTE[k % PALETTE.length], d = '', pen = false;
+        s.points.forEach(function (p) {
+          if (!p) { pen = false; return; }
+          var x = (TL + p.x * TW).toFixed(1), y = (8 + (1 - p.y) * TH).toFixed(1);
+          d += (pen ? 'L' : 'M') + x + ' ' + y; pen = true;
+          lines += '<circle cx="' + x + '" cy="' + y + '" r="2.5" fill="' + color + '"><title>' + esc(p.text) + '</title></circle>';
+        });
+        lines += '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2"/>';
+      });
+      body = svg(TH + 30, lines + svgText(TL, TH + 25, m.axis[0]) + svgText(W - 14, TH + 25, m.axis[1], 'end'));
+      head = m.series.map(function (s, k) { return swatch(PALETTE[k % PALETTE.length], s.text); }).join('');
+    }
+    // 与内置组件一致的可引用标记，供“问问这个”使用
+    el.setAttribute('data-apw-ref', String(block.label).slice(0, 60));
+    el.setAttribute('data-apw-binding', String(block.bindingId || '').slice(0, 120));
+    el.innerHTML = '<div style="border:1px solid #e2e8f0;border-radius:10px;background:#fff;color:#0f172a;padding:12px 14px;font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif">' +
+      '<div style="font-weight:600;font-size:13px">' + esc(block.label) + '</div><div style="margin:4px 0 8px">' + head + '</div>' + body +
+      (m.notes.length ? '<div style="margin-top:6px;color:#64748b">' + esc(m.notes.join('；')) + '</div>' : '') + '</div>';
   }
   function renderStat(block, el, r) {
     var unit = block.derived && block.derived.unit ? ' ' + block.derived.unit : '';

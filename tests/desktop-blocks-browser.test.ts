@@ -92,6 +92,33 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.ok(r.invokes.some((i: { bindingId: string }) => i.bindingId === 'orders'));
   }));
 
+  it('四种图都由宿主画出并通过核验；名称里的标签按文字显示', guard(async () => {
+    const items = [
+      { eq: '<b>超长设备名称用于检查截断后仍可核验</b>', st: 'down', s: 0, e: 40, q: 3 }, { eq: 'B', st: null, s: 40, e: null, q: 1234.5 },
+    ];
+    const make = (id: string, chart: DesktopRequiredBlock['chart']) => block({ id, columns: undefined, chart });
+    const blocks = [
+      make('tl', { kind: 'timeline', label: 'eq', state: 'st', start: 's', end: 'e', alert: ['down'] }),
+      make('an', { kind: 'andon', label: 'eq', state: 'st', alert: ['down'] }),
+      make('pa', { kind: 'pareto', label: 'eq', value: 'q', unit: '件' }),
+      make('tr', { kind: 'trend', label: 's', series: [{ key: 'q', label: '产量' }] }),
+      block({ id: 'mix', chart: { kind: 'pareto', label: 'st' }, derived: { agg: 'count' }, columns: [{ key: 'eq', label: '设备' }] }),
+    ];
+    const r = await run({ body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items, committed_minute: 60 } } });
+    for (const b of blocks) assert.equal(r.checks[b.id].ok, true, b.id + '：' + r.checks[b.id].reason);
+    assert.match(r.text, /异常 1 · 其他 0 · 未给出状态 1/);
+    assert.match(r.text, /<b>超长设备/);
+  }));
+
+  it('页面脚本改写图上文字：复核发现，核验不通过', guard(async () => {
+    const b = block({ columns: undefined, chart: { kind: 'andon', label: 'eq', state: 'st', alert: ['down'] } });
+    const r = await run({
+      body: '<div data-ap-block="wip"></div>', blocks: [b], reply: { ok: true, data: { items: [{ eq: 'A', st: 'down' }] } },
+      script: "setTimeout(function(){var e=document.querySelector('[data-ap-block]');e.innerHTML=e.innerHTML.replace('异常 1','异常 0')},600)",
+    });
+    assert.equal(r.checks.wip.ok, false);
+  }));
+
   it('缺少占位：报告缺失，核验不通过', guard(async () => {
     const r = await run({ blocks: [block()], reply: ITEMS, body: '<div>暂无数据</div>' });
     assert.equal(r.reports.wip.reason, 'missing_placeholder');

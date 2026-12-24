@@ -246,8 +246,8 @@ export function DesktopCanvas({
           blockReports.current.set(p.id, {
             rendered: p.rendered === true,
             signature: typeof p.signature === 'string' ? p.signature : undefined,
-            // 宿主会逐项比对全部可见值，上限须容纳所有展示列加一个统计值，否则多列表格必然误判为不一致
-            visible: Array.isArray(p.visible) ? p.visible.filter((x: unknown) => typeof x === 'string').slice(0, BLOCK_LIMITS.columns + 1) : [],
+            // 宿主会逐项比对全部可见值，上限须容纳统计值、图上文字和所有展示列，否则必然误判为不一致
+            visible: Array.isArray(p.visible) ? p.visible.filter((x: unknown) => typeof x === 'string').slice(0, BLOCK_LIMITS.visible) : [],
             state: typeof p.state === 'string' ? p.state : undefined,
             reason: typeof p.reason === 'string' ? p.reason : undefined,
           });
