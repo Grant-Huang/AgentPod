@@ -50,6 +50,7 @@ import { getDocumentContexts } from './docParser.ts';
 import { countLocalDesignTokens, GatewayHttpError, invokeGatewayModel } from './gateway.ts';
 import { auditProtocol, classifyAudit, reviewTargets } from './desktopAudit.ts';
 import { matchesDesktopScope, reviewDesktopScope } from './desktopDataCheck.ts';
+import { paramsFingerprint } from './desktopThrottle.ts';
 import { resolveContextWindow } from './modelContext.ts';
 import { resolveThinking } from './thinking.ts';
 import { getEffectiveEntries } from './meeting/glossary.ts';
@@ -528,8 +529,16 @@ function validateBindings(
 /** 把设计思路写进第二阶段的提示词：页面应按它实现 */
 export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyArray<DesktopRequiredBlock>): string {
   const list = (title: string, items: string[]) => (items.length > 0 ? `${title}：\n${items.map((i) => `- ${i}`).join('\n')}` : '');
+  // 区块已覆盖的读取由宿主完成。若仍要求“页面实际调用”，就与“页面不得自行读取”矛盾：
+  // 高推理模型会反复权衡，实测把 16384 的输出额度全部用在思考上，一字正文都没有
+  const paramsKey = (args: unknown) => paramsFingerprint((args ?? {}) as Record<string, unknown>);
+  const pageReads = plan.bindings.filter((b) => !blocks?.some((x) =>
+    x.worldId === b.worldId && x.operationId === b.operationId && paramsKey(x.arguments) === paramsKey((b as { arguments?: unknown }).arguments)));
+  const readRule = !blocks?.length ? '页面实际调用对应读取'
+    : pageReads.length > 0 ? `页面只调用这些读取：${pageReads.map((b) => `${b.worldId}.${b.operationId}`).join('、')}，其余已由必需区块读取，不要重复调用`
+    : '读取全部由必需区块完成，页面不再调用';
   return [
-    '## 已确定的设计思路（页面请按此实现，不要偏离）。Manifest 必须恰好包含所有确认的操作，页面实际调用对应读取，禁止示例、假数据或未接入区块。',
+    '## 已确定的设计思路（页面请按此实现，不要偏离）。Manifest 必须恰好包含所有确认的操作，' + readRule + '，禁止示例、假数据或未接入区块。',
     `理解：${plan.understanding}`,
     list('页面区块', plan.layout),
     list('指标与口径', plan.metrics),
@@ -540,6 +549,9 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
     blocks?.length
       ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，位置和样式由你决定；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。其余内容（布局、筛选、联动、说明）由你自由设计。\n' +
         blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}）`).join('\n')
+      : '',
+    blocks?.length && pageReads.length === 0
+      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写标题、区块说明、排版样式和上面的占位元素，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。'
       : '',
     list('假设', plan.assumptions),
   ]
