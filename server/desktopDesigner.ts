@@ -32,7 +32,7 @@ import {
   type SpecReadiness,
 } from '../src/shared/desktopSpec.ts';
 import type { ChatTraceItem, ModelEndpointConfig, ModelTokenRecord, TokenUsage } from '../src/shared/types.ts';
-import { missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { describeBlockChart, missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import {
   buildDesignFeedback,
   formatDesignFeedback,
@@ -352,7 +352,7 @@ export function logDesktopDesignFailure(
   route: 'design-turn' | 'design-preview',
   endpoint: ModelEndpointConfig,
   error: unknown,
-  diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number; textLength?: number; topKeys?: string[] } = {},
+  diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number; textLength?: number; topKeys?: string[]; attempts?: PreviewAttempt[] } = {},
 ): void {
   const message = error instanceof GatewayHttpError
     ? `模型网关返回 HTTP ${error.status}`
@@ -414,6 +414,22 @@ const DESKTOP_MODEL_POLICY = {
   preview: { tier: 'escalation', maxOutputTokens: 16384, truncationRetryMaxOutputTokens: 32768, margin: 512 },
 } as const;
 
+/** 页面生成每次模型调用的用量，只含数字与结束原因，不含模型正文 */
+export interface PreviewAttempt {
+  maxOutputTokens: number;
+  finishReason?: string;
+  completionTokens?: number;
+  /** 思考占用的输出 Token；服务商没有返回时为空，不当作 0 */
+  reasoningTokens?: number;
+}
+
+/** 执行记录里的一行用量说明，用来看出额度花在思考还是正文 */
+function describePreviewAttempt(a: PreviewAttempt, index: number): string {
+  const n = (v?: number) => v === undefined ? '未返回' : v.toLocaleString('zh-CN');
+  return `第 ${index + 1} 次：输出 ${n(a.completionTokens)} / 上限 ${n(a.maxOutputTokens)} Token，其中思考 ${n(a.reasoningTokens)}` +
+    (a.finishReason === 'length' ? '，达到上限被截断' : '');
+}
+
 function designEndpoint(endpoint: ModelEndpointConfig): ModelEndpointConfig {
   const selected = { ...endpoint, thinking: endpoint.thinking === 'max' ? 'max' as const : 'high' as const };
   const { applied } = resolveThinking(selected, 'escalation');
@@ -437,7 +453,7 @@ function clampList(v: unknown): string[] {
   return v.map(clampText).filter(Boolean).slice(0, PLAN_LIMITS.items);
 }
 
-type WorldsForCheck = Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string; status?: string; disabledByPolicy?: boolean }> }>;
+type WorldsForCheck = Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string; kind?: string; status?: string; disabledByPolicy?: boolean }> }>;
 
 interface DroppedBinding {
   /** 用来向用户指认这条被丢弃的绑定：优先是模型写的"为什么要用它"，没有就用操作名 */
@@ -548,7 +564,7 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
     '首次读取使用确认的参数：' + JSON.stringify(plan.bindings),
     blocks?.length
       ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，位置和样式由你决定；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。其余内容（布局、筛选、联动、说明）由你自由设计。\n' +
-        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}）`).join('\n')
+        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}${b.chart ? '，宿主绘制' + describeBlockChart(b.chart) + '，请给整行宽度，页面不要重复画同一张图' : ''}）`).join('\n')
       : '',
     blocks?.length && pageReads.length === 0
       ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写标题、区块说明、排版样式和上面的占位元素，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。'
@@ -649,7 +665,10 @@ export function normalizeSpec(raw: unknown, worlds: WorldsForCheck): DesktopDesi
       if (!dataGaps.includes(gap)) dataGaps.push(gap);
       continue;
     }
-    blocks.push({ ...b, operationId: target.operationId, ...(target.arguments && Object.keys(target.arguments).length ? { arguments: target.arguments } : {}) });
+    // 命名查询的业务数据都在 data 下；模型常按卡片字段名写成 items，这里补上前缀，是否真有该字段仍由试读核验
+    const isQuery = worlds.find((w) => w.worldId === b.worldId)?.operations.find((o) => o.id === target.operationId)?.kind === 'query';
+    const path = isQuery && !/^data(\.|$)/.test(b.path) ? 'data.' + b.path : b.path;
+    blocks.push({ ...b, path, operationId: target.operationId, ...(target.arguments && Object.keys(target.arguments).length ? { arguments: target.arguments } : {}) });
   }
 
   return {
@@ -717,6 +736,13 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
 - 需求里确实存在分歧（例如"按产线看"还是"按班次看"）时，用 options 给 2–3 个文字方案，每个方案在 detail 里写优缺点，以及所需数据在卡片里是否具备。没有真实分歧就不要凑方案。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造。operationId 必须逐字照抄卡片里的完整 ID（包括域前缀，如 mes.analysis.read_work_order_flow），不得省略前缀或自行缩写。需求里卡片没有对应数据或操作的部分，写进 dataGaps，不要假装有。
 - **必需业务区块 blocks**：每个要给用户看的业务数据区块（明细表、KPI）都要声明 id（字母开头的英文标识）、label、来源 worldId+operationId、type（list/number/string/boolean）和回包字段路径 path。命名查询的路径以 data. 开头（如 data.items），Observe 以 objects 开头；字段路径只以卡片 fields[].name 为准，不猜别名。list 要给 columns（相对每行的字段子路径）；需要汇总指标时用 derived：{ agg: count|sum|avg|min|max|ratio, field, denominator（ratio 用）, unit, window, grain }，宿主会按它做受控计算并保留依据，不要在页面里自己算数。同一 list 可以同时写 columns 和 derived，统计值与明细表都会显示；用户只要明细时不要加 derived。区块为空时默认不允许固化；只有用户明确同意「这个区块可以为空」时才写 allowEmpty:{confirmed:true, reason}。
+- **先想清楚谁在用、要做什么决定，再选展示方式**：区块按“先看异常 → 再看原因或趋势 → 最后是明细”排列，不要默认全用表格。list 区块可声明 chart，由宿主绘制并核验，字段都是相对每行的子路径：
+  - 状态随时间变化：{ kind:"timeline", label:对象, state:状态, start:开始, end:结束, alert:[...], unit }
+  - 各对象当前状态：{ kind:"andon", label:对象, state:状态, order:时间字段（同一对象有多条记录时必填）, alert:[...] }。接口分页返回、读不全时不要用
+  - 找主要原因或排序比较：{ kind:"pareto", label:类别, value:求和字段（省略则按行数）, unit }
+  - 数值随时间变化：{ kind:"trend", label:时间字段, series:[{ key, label }], unit }。横轴必须是时间，不能是工单号或设备号
+  - alert 写视为异常的状态原值，只用卡片字段说明里列出的值或用户说过的值；拿不准就作为一个 decisive=false 的问题问用户，不要猜。unit 只在卡片写明单位时填。
+  - 需要逐条核对时，在同一区块加 columns，图下面会显示明细；用户明确只要表格时不加 chart。
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
 - 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
@@ -1228,7 +1254,7 @@ export interface DesignDesktopParams {
   signal?: AbortSignal;
   reg: WorldRegistry;
   onProgress?: (item: ChatTraceItem) => void;
-  onModelUsage?: (usage: TokenUsage, modelCalls: number, finishReason?: string) => void;
+  onModelUsage?: (usage: TokenUsage, modelCalls: number, finishReason?: string, attempts?: PreviewAttempt[]) => void;
   /** 设计思路一出来就回调（先于页面生成），让界面立刻展示 */
   onPlan?: (plan: DesktopDesignPlan) => void;
   /**
@@ -1472,7 +1498,8 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   const endpoint = designEndpoint(params.endpoint);
   const usage: TokenUsage = { promptTokens: 0, completionTokens: 0, totalTokens: 0 };
   let modelCalls = 0;
-  const generate = async (ep: ModelEndpointConfig, input: string, maxOutputTokens: number = policy.maxOutputTokens) => {
+  const attempts: PreviewAttempt[] = [];
+  const generate = async (ep: ModelEndpointConfig, input: string, maxOutputTokens: number) => {
     const response = await callModel({
       endpoint: ep,
       tier: policy.tier,
@@ -1485,21 +1512,41 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     });
     modelCalls++;
     addDesignUsage(usage, response.usage);
-    params.onModelUsage?.(usage, modelCalls, response.finishReason);
+    attempts.push({
+      maxOutputTokens,
+      finishReason: response.finishReason,
+      completionTokens: response.usage?.completionTokens,
+      reasoningTokens: response.reasoningTokens,
+    });
+    params.onModelUsage?.(usage, modelCalls, response.finishReason, attempts);
     return response;
   };
 
   let resp: Awaited<ReturnType<typeof invokeGatewayModel>>;
   try {
-    resp = await generate(endpoint, userPrompt);
+    resp = await generate(endpoint, userPrompt, policy.maxOutputTokens);
     if (resp.finishReason === 'length') {
       params.signal?.throwIfAborted();
       const retryPrompt = `${userPrompt}\n\n上次输出到达上限。请使用紧凑 HTML/CSS/JS，保留必要的交互、来源和全部确认的读取，确保在预算内关闭所有标签并输出完整 JSON。`;
       // 窗口未知（没填也读不到）时不假设更大，沿用原额度
       const window = await resolveContextWindow(params.endpoint, policy.tier);
       const widened = policy.truncationRetryMaxOutputTokens;
-      const fits = window !== undefined && estimateDesignRequestTokens([systemInstruction, retryPrompt]) + widened + policy.margin <= window;
-      resp = await generate(endpoint, retryPrompt, fits ? widened : policy.maxOutputTokens);
+      // 输入量优先用首次调用的实际计数；字节估算对中文偏大，会让本来放得下的窗口也不放宽
+      const inputTokens = resp.usage?.promptTokens || estimateDesignRequestTokens([systemInstruction, retryPrompt]);
+      const fits = window !== undefined && inputTokens + widened + policy.margin <= window;
+      const retryBudget = fits ? widened : policy.maxOutputTokens;
+      // 即使重试成功也留一条日志，便于事后判断额度花在哪里
+      console.warn('[desktops/design-preview] 首次输出达到上限，重试一次', {
+        provider: endpoint.provider, modelId: endpoint.modelId, retryBudget, attempts,
+      });
+      try {
+        resp = await generate(endpoint, retryPrompt, retryBudget);
+      } catch (err) {
+        // 有些模型的单次输出上限低于放宽后的额度，会直接回 400；退回原额度再试，不比放宽前更差
+        if (!(err instanceof GatewayHttpError && err.status === 400) || retryBudget === policy.maxOutputTokens) throw err;
+        params.signal?.throwIfAborted();
+        resp = await generate(endpoint, retryPrompt, policy.maxOutputTokens);
+      }
       if (resp.finishReason === 'length') throw new Error('桌面页面两次生成均达到输出上限，请缩小页面范围或更换生成模型。');
     }
   } catch (err) {
@@ -1511,7 +1558,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
       ok: false,
       durationMs: Date.now() - tModel,
       tokens: usage.totalTokens || undefined,
-      detail: err instanceof Error ? err.message : '模型调用失败',
+      detail: [err instanceof Error ? err.message : '模型调用失败', ...attempts.map(describePreviewAttempt)].join('\n'),
     });
     throw err;
   }
@@ -1524,7 +1571,10 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
     ok: true,
     durationMs: Date.now() - tModel,
     tokens: usage.totalTokens || undefined,
-    detail: modelCalls > 1 ? '首次输出达到上限，已保持高推理强度重试一次。' : undefined,
+    detail: [
+      ...(modelCalls > 1 ? ['首次输出达到上限，已保持高推理强度重试一次。'] : []),
+      ...attempts.map(describePreviewAttempt),
+    ].join('\n'),
     modelId: params.endpoint.modelId,
   });
 

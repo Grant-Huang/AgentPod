@@ -595,6 +595,8 @@ export async function writeChapters(p: {
   sourceNotes?: string[];
   /** draft 已是定稿，只按 plan 里的格式导出，不改正文也不再审核 */
   exportOnly?: boolean;
+  /** 导出前改过定稿：交付时显示这份改动清单，并且不补画原来没有的图 */
+  editNote?: string;
   settings: GatewaySettings;
   /** 写作所用模型（Native 执行模型）；缺省用轻量档 */
   endpoint?: ModelEndpointConfig;
@@ -1502,7 +1504,7 @@ export async function writeChapters(p: {
   }
   const formats: FileFormat[] = [plan.format, ...(plan.extras ?? [])];
   // Word 和演示文稿放不了这种图，用步骤文字；只要有一种格式能放就画
-  const canDraw = Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
+  const canDraw = !p.editNote && Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
   // —— 图示：正文全部定稿后逐章画，返工过的章节也用最终内容。失败时保留步骤图示，不影响交付 ——
   if (canDraw) {
     let broken = 0;
@@ -1617,7 +1619,7 @@ export async function writeChapters(p: {
       }
     }
     if (p.exportOnly) {
-      emit({ type: 'text_delta', delta: '已用《' + draft.title + '》的定稿生成 ' + [FORMAT_NAME[plan.format], ...made].join('、') + ' 版，正文没有改动。' + outputNotes.map((x) => x + '。').join('') });
+      emit({ type: 'text_delta', delta: p.editNote ? p.editNote + outputNotes.map((x) => x + '。').join('') : '已用《' + draft.title + '》的定稿生成 ' + [FORMAT_NAME[plan.format], ...made].join('、') + ' 版，正文没有改动。' + outputNotes.map((x) => x + '。').join('') });
       return step;
     }
     const story = state.storyline;

@@ -657,8 +657,8 @@ export class TaskManager {
     const input = this.inputs.get(task.taskId);
     if (input?.checkpoint) {
       if (state === 'completed') {
-        // 导出任务更新原来那份（补上了演示页等），写作任务留下新的一份
-        input.finalId = saveFinal(input, input.exportAs ? input.finalId : undefined) ?? input.finalId;
+        // 导出任务更新原来那份（补上了演示页等），写作和局部修改留下新的一份
+        input.finalId = saveFinal(input, input.exportAs && !input.editFinal ? input.finalId : undefined) ?? input.finalId;
         delete input.checkpoint;
       }
       else if (state === 'failed') {

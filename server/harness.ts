@@ -20,6 +20,8 @@ import type {
   UploadedDocumentContext,
 } from '../src/shared/types.ts';
 import { getStoredArtifact } from './artifacts.ts';
+import { editFinal } from './exec/finalEdit.ts';
+import { resolveContextWindow } from './modelContext.ts';
 import { scrubDeadArtifactLinks } from './artifactLinks.ts';
 import { BOARD_IN_TEXT, findBrokenComponents } from './boardCheck.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
@@ -138,6 +140,8 @@ export async function runHarnessSession(params: {
   saveDraft?: (content: string) => void;
   /** 只用 checkpoint 里的定稿导出这些格式 */
   exportAs?: FileFormat[];
+  /** 导出前先在定稿上做局部修改 */
+  editFinal?: { confirmed: boolean };
   /** 旧任务留下的查询记录 / 本次成功查询的记录处（见 exec/queryReuse.ts） */
   reusedQueries?: QueryRecord[];
   queryLog?: QueryRecord[];
@@ -213,15 +217,36 @@ export async function runHarnessSession(params: {
     // 含业务系统数据的定稿不落盘，重启后重试会走到这里
     if (!checkpoint?.draft) throw new Error('上一份定稿已失效，请重新发送原来的写作要求');
     const [format, ...extras] = params.exportAs;
-    const plan = { ...JSON.parse(checkpoint.draft.slice(checkpoint.draft.indexOf('\n') + 1)).plan, format, extras };
+    const sourceDocs = [...docs, ...(checkpoint.materials?.docs ?? [])];
+    let draft = checkpoint.draft;
+    let editNote: string | undefined;
+    if (params.editFinal) {
+      const edited = await editFinal({ prompt, history, draft, docs: sourceDocs, confirmed: params.editFinal.confirmed, settings, endpoint: baseEndpoint,
+        emit, signal, record: (u, endpoint, tier) => recordUsage(endpoint, tier, u) });
+      if (edited.kind === 'held') {
+        // 没有改动就不出文件，按普通回答结束
+        emit({ type: 'route', intent: 'document_qa', tier: activeTier, provider: activeEndpoint.provider, modelId: activeEndpoint.modelId,
+          reason: '核实后没有修改定稿', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
+        emit({ type: 'text_delta', delta: edited.message });
+        if (edited.suggestion) emit({ type: 'suggestions', items: [edited.suggestion] });
+        finish(1);
+        return;
+      }
+      ({ draft, note: editNote } = edited);
+    }
+    const plan = { ...JSON.parse(draft.slice(draft.indexOf('\n') + 1)).plan, format, extras };
     emit({ type: 'route', intent: 'artifact_creation', tier: activeTier, provider: activeEndpoint.provider, modelId: activeEndpoint.modelId,
-      reason: '沿用上一份定稿，只换格式', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
-    finish(await writeChapters({
-      plan, prompt, docs: [...docs, ...(checkpoint.materials?.docs ?? [])], settings, endpoint: baseEndpoint, emit, signal, exportOnly: true,
-      draft: checkpoint.draft, save: params.saveDraft, context: '',
+      reason: editNote ? '在上一份定稿上局部修改' : '沿用上一份定稿，只换格式', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
+    // 改过的定稿等文件出来之后才写回断点：中途失败重试时，仍从没改过的定稿开始
+    let latest = draft;
+    const steps = await writeChapters({
+      plan, prompt, docs: sourceDocs, settings, endpoint: baseEndpoint, emit, signal, exportOnly: true, editNote,
+      draft, save: editNote ? (s) => { latest = s; } : params.saveDraft, context: '',
       remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - totalUsage.totalTokens,
       record: (u, endpoint, tier) => recordUsage(endpoint, tier, u),
-    }));
+    });
+    if (editNote) params.saveDraft?.(latest);
+    finish(steps);
     return;
   }
 
@@ -574,7 +599,16 @@ export async function runHarnessSession(params: {
       return true;
     });
 
+    // 文档问答：窗口和剩余预算放得下就给更多原文。每一步都会重发，所以按剩余额度的一部分计算，步数多了自动收回到摘录
+    const docWindow = routeDecision.workflow === 'document_qa' && docs.length
+      ? await resolveContextWindow(activeEndpoint, activeTier) : undefined;
+    // 云端模型读不到窗口时按大窗口处理；本地服务读不到时窗口可能很小，仍用默认摘录
+    const known = docWindow ?? (['local', 'custom'].includes(activeEndpoint.provider) ? 0 : 128_000);
+    const docBudget = routeDecision.workflow === 'document_qa'
+      ? Math.floor(Math.min(known - 12_000, ((params.tokenLimit ?? 80_000) - totalUsage.totalTokens) * 0.45) / 0.7) : undefined;
+
     const systemInstruction = buildHarnessSystemPrompt({
+      docBudget,
       tools: stepTools,
       tables,
       docs: pptxRequest?.docs ?? (phase === 'finish' ? [] : docs),

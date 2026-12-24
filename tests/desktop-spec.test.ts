@@ -20,6 +20,7 @@ import {
   specToPlan,
   type DesktopDesignSpec,
 } from '../src/shared/desktopSpec.ts';
+import { GatewayHttpError } from '../server/gateway.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import {
   SpecNotReadyError,
@@ -614,22 +615,74 @@ describe('生成门禁：规格没落实，生成入口不调用模型', () => {
   it('页面达到输出上限时保持高推理重试一次，并累加两次用量', async () => {
     const usage = { promptTokens: 7, completionTokens: 3, totalTokens: 10 };
     const thinking: unknown[] = [];
+    const budgets: unknown[] = [];
+    let detail = '';
     const designed = await designDesktopWithLLM({
       prompt: '做工单看板',
-      endpoint: { ...ENDPOINT, thinking: 'high' },
+      endpoint: { ...ENDPOINT, thinking: 'high', contextWindow: 131072 },
       reg: makeRegistry(),
       spec: spec(),
+      onProgress: (item) => { if (item.id === 'desktop_step_model' && item.status === 'done') detail = item.detail ?? ''; },
       invokeModel: async (req) => {
         thinking.push(req.endpoint.thinking);
-        assert.equal(req.maxOutputTokens, 16384);
-        if (thinking.length === 1) return { text: '{"html":', finishReason: 'length', usage, toolCalls: [] };
+        budgets.push(req.maxOutputTokens);
+        if (thinking.length === 1) return { text: '{"html":', finishReason: 'length', usage, reasoningTokens: 2, toolCalls: [] };
         assert.match(req.messages[0].text ?? '', /紧凑/);
         return { text: pageJson(), finishReason: 'stop', usage, toolCalls: [] };
       },
     });
     assert.deepEqual(thinking, ['high', 'high']);
+    assert.deepEqual(budgets, [16384, 32768], '截断后放宽输出额度');
     assert.equal(designed.usage?.totalTokens, 20);
     assert.equal(designed.modelCalls, 2);
+    // 每次调用的思考用量写进执行记录；服务商没返回时如实写“未返回”
+    assert.match(detail, /第 1 次：输出 3 \/ 上限 16,384 Token，其中思考 2，达到上限被截断/);
+    assert.match(detail, /第 2 次：输出 3 \/ 上限 32,768 Token，其中思考 未返回$/);
+  });
+
+  it('放宽判断用首次调用的实际输入量，不被偏大的字节估算挡住', async () => {
+    // 窗口刚好放得下 100 输入 + 32768 输出 + 512 余量；少 1 就放不下。按字节估算两种都放不下
+    for (const [contextWindow, retryBudget] of [[33380, 32768], [33379, 16384]] as const) {
+      const budgets: unknown[] = [];
+      await designDesktopWithLLM({
+        prompt: '做工单看板', endpoint: { ...ENDPOINT, contextWindow }, reg: makeRegistry(), spec: spec(),
+        invokeModel: async (req) => {
+          budgets.push(req.maxOutputTokens);
+          return budgets.length === 1
+            ? { text: '{"html":', finishReason: 'length', usage: { promptTokens: 100, completionTokens: 16384, totalTokens: 16484 }, toolCalls: [] }
+            : { text: pageJson(), finishReason: 'stop', toolCalls: [] };
+        },
+      });
+      assert.deepEqual(budgets, [16384, retryBudget]);
+    }
+  });
+
+  it('模型不接受放宽后的额度（400）时退回原额度重试；其他错误照常抛出', async () => {
+    const run = async (status: number) => {
+      const budgets: unknown[] = [];
+      let attempts: unknown[] = [];
+      const done = designDesktopWithLLM({
+        prompt: '做工单看板',
+        endpoint: { ...ENDPOINT, contextWindow: 131072 },
+        reg: makeRegistry(),
+        spec: spec(),
+        onModelUsage: (_usage, _calls, _reason, tries) => { attempts = tries ?? []; },
+        invokeModel: async (req) => {
+          budgets.push(req.maxOutputTokens);
+          if (budgets.length === 1) return { text: '{"html":', finishReason: 'length', toolCalls: [] };
+          if (budgets.length === 2) throw new GatewayHttpError('额度过大', { status });
+          return { text: pageJson(), finishReason: 'stop', toolCalls: [] };
+        },
+      });
+      return { error: await done.then(() => undefined, (e: unknown) => e), budgets, attempts };
+    };
+    const rejected = await run(400);
+    assert.equal(rejected.error, undefined);
+    assert.deepEqual(rejected.budgets, [16384, 32768, 16384]);
+    assert.equal(rejected.attempts.length, 2, '被拒绝的请求没有输出，不计入用量');
+    const failed = await run(500);
+    assert.ok(failed.error instanceof GatewayHttpError);
+    assert.deepEqual(failed.budgets, [16384, 32768]);
   });
 
   it('页面截断重试：已知窗口放得下才放宽到 32768，放不下或窗口未知沿用 16384', async () => {

@@ -21,6 +21,8 @@ export interface ChatInput {
   finalId?: string;
   /** 只用 checkpoint 里的定稿导出这些格式，不改正文 */
   exportAs?: import('./documentPlan.ts').FileFormat[];
+  /** 先按提问在定稿上做局部修改，再按 exportAs 导出；confirmed 表示用户看过资料后仍要求修改（见 finalEdit.ts） */
+  editFinal?: { confirmed: boolean };
   /** 定稿对应的原提问；导出任务自己的提问只有“再给我一份 PPT” */
   finalPrompt?: string;
   /** 所属的 A/B 对照轮次；排队、重试、重启后执行时据此恢复写入拦截（见 sharedResults.ts） */
