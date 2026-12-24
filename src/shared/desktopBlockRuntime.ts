@@ -49,22 +49,31 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
 
   function renderOk(block, el, r) {
     if (r.allowedEmpty) { note(el, 'empty', block.label, '用户已确认此区块可为空：' + r.reason); return; }
-    if (block.type === 'list' && !block.derived) {
+    // 声明了统计：先画统计值；同时声明了展示列的，再在下面画明细表
+    if (block.type !== 'list' || block.derived) renderStat(block, el, r);
+    if (r.shown) {
+      var target = el;
+      if (block.derived) {
+        target = document.createElement('div');
+        target.style.marginTop = '8px';
+        el.appendChild(target);
+      }
       var columns = r.columns.map(function (c) { return { key: c.key, label: c.label }; });
       var rows = r.shown.map(function (row) {
         var o = {}; Object.keys(row).forEach(function (k) { o[k] = row[k]; }); return o;
       });
       // 表格列 key 可能含点号，行对象按原 key 存放，渲染器按 key 取值
-      sdk.renderWidget(el, { kind: 'table', title: block.label, columns: columns, rows: rows });
-    } else {
-      var unit = block.derived && block.derived.unit ? ' ' + block.derived.unit : '';
-      sdk.renderWidget(el, { kind: 'metric_grid', title: block.label, items: [{ label: block.label, value: r.visible[0] + unit }] });
-      if (r.caption) {
-        var cap = document.createElement('div');
-        cap.style.cssText = 'font:11px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:#64748b;margin-top:4px';
-        cap.textContent = r.caption;
-        el.appendChild(cap);
-      }
+      sdk.renderWidget(target, { kind: 'table', title: block.label, columns: columns, rows: rows });
+    }
+  }
+  function renderStat(block, el, r) {
+    var unit = block.derived && block.derived.unit ? ' ' + block.derived.unit : '';
+    sdk.renderWidget(el, { kind: 'metric_grid', title: block.label, items: [{ label: block.label, value: r.visible[0] + unit }] });
+    if (r.caption) {
+      var cap = document.createElement('div');
+      cap.style.cssText = 'font:11px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:#64748b;margin-top:4px';
+      cap.textContent = r.caption;
+      el.appendChild(cap);
     }
   }
 
@@ -88,7 +97,6 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
       return;
     }
     renderOk(block, el, r);
-    // 上报首行全部非空列：宿主逐列比对，少报一列就会被判为不一致
     report(block, { rendered: true, state: r.state, signature: r.signature, visible: r.visible });
   }
 

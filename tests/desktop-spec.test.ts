@@ -1039,7 +1039,7 @@ describe('#293 v1.1 完整模板与必留输入', () => {
     });
     const fallback = await ask();
     assert.equal(fallback.diagnostics.candidate, 'over_limit');
-    assert.match(fallback.reply, /32768.*上下文窗口/);
+    assert.match(fallback.reply, /32,768.*上下文窗口/);
     assert.equal(calls, 0, '超限不发模型请求');
     const wide = await ask(128_000);
     assert.equal(wide.diagnostics.windowing?.[0].overLimit, false);
