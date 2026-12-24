@@ -61,10 +61,10 @@ function buildSpec(m: TopicMatch, extra: Array<{ read: string; args: Args }>, ad
   }, worlds);
 }
 
-/** 取嵌套数组里的编号或数值：`lots.lot_id` 表示逐项取 lots[].lot_id */
+/** 取嵌套数组里的编号：`lots.lot_id` 表示逐项取 lots[].lot_id */
 function collect(value: unknown, parts: string[]): string[] {
   if (Array.isArray(value)) return value.flatMap((v) => collect(v, parts));
-  if (!parts.length) return (typeof value === 'string' && value.trim()) || typeof value === 'number' ? [String(value)] : [];
+  if (!parts.length) return typeof value === 'string' && value.trim() ? [value] : [];
   return value && typeof value === 'object' ? collect((value as Record<string, unknown>)[parts[0]], parts.slice(1)) : [];
 }
 
@@ -73,9 +73,7 @@ async function describeInputs(reg: WorldRegistry, m: TopicMatch, inputs: TopicIn
     if (!optionsFrom) return { name, label, kind, example };
     const operation = findOperation(m.world.operations.filter(readable), optionsFrom.read)?.id;
     const r = operation ? await reg.query(m.world.worldId, { operation, arguments: { ...m.topic.reads[optionsFrom.read] } }, { refs: new ReferenceLedger() }).catch(() => undefined) : undefined;
-    const all = r && r.data.ok !== false ? [...new Set(collect(r.data, optionsFrom.path.split('.')))] : [];
-    // 时点取最近的作首选
-    const options = (kind === 'number' ? all.sort((a, b) => Number(b) - Number(a)) : all).slice(0, MAX_OPTIONS);
+    const options = r && r.data.ok !== false ? [...new Set(collect(r.data, optionsFrom.path.split('.')))].slice(0, MAX_OPTIONS) : [];
     return { name, label, kind, example: options[0] ?? example, ...(options.length ? { options } : {}) };
   }));
 }

@@ -200,7 +200,7 @@ describe('verifyAndNormalizeManifest：运行态用的 operationId 对得上卡�
     const { id, operationId } = manifest.operations[0];
     assert.equal(id, 'read_work_order_flow');
     assert.equal(operationId, FLOW);
-    assert.match(warnings[0], /已对应到世界「mom-mgr」/);
+    assert.deepEqual(warnings, [], '换算没有歧义，不打扰用户');
     const result = await invokeManifestOperation(manifest, reg, { bindingId: id, mode: 'runtime' });
     assert.equal(result.status, 200);
     assert.deepEqual(calls, [FLOW]);

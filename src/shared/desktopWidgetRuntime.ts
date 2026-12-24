@@ -84,6 +84,10 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     st.textContent = [
       '.apw-card{background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;box-sizing:border-box;min-height:100%;font-family:' + FONTS.sans + ';color:#0f172a;}',
       // 页面排版用的行与宽度（12 份制）。用弹性换行而不是媒体查询：放不下就换行，剩余宽度自动填满
+      // 页面留白由外层容器负责：让模型自己写时，容易只给标题留白而区块贴边（实测）
+      '.ap-page{padding:10px;box-sizing:border-box;}',
+      '.ap-page>.ap-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0 0 8px;}',
+      '.ap-head h1{margin:0;font-size:16px;line-height:1.4;font-weight:600;}',
       '.ap-row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px;}',
       '.ap-row>*{box-sizing:border-box;min-width:min(100%,260px);flex:12 1 100%;}',
       '.ap-row>.ap-stat{min-width:min(100%,150px);flex:1 1 0;}',

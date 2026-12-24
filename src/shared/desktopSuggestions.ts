@@ -56,7 +56,7 @@ export interface DesktopTopic {
   label: string;
   /** 谁用、做什么决定 */
   goal: string;
-  /** 必需的读取（产出契约或操作编号）及默认参数 */
+  /** 必需的读取（产出契约或操作编号）及默认参数。不写死时间窗口：由来源取最近一段，固化后才能随业务滚动 */
   reads: Record<string, Record<string, string | number>>;
   blocks: TopicBlock[];
   /** 不给就无法分析的信息，如班次、批次 */
@@ -68,13 +68,12 @@ const num = (id: string, label: string, read: string, path: string): TopicBlock 
 
 export const DESKTOP_TOPICS: DesktopTopic[] = [
   { id: 'shift-handover', group: '生产', label: '接班先处理什么', goal: '接班班长判断先看哪些设备、先处理哪些工单',
-    reads: { 'mes.equipment.read_state_intervals': { from_minute: 0 }, 'mes.planning.read_overview': {}, 'mes.planning.read_orders': { view: 'all' } },
+    reads: { 'mes.equipment.read_state_intervals': {}, 'mes.planning.read_overview': {}, 'mes.planning.read_orders': { view: 'all' } },
     blocks: [
       num('overdue_open', '超期未完工单', 'mes.planning.read_overview', 'data.backlog.overdue_open'),
       num('in_process', '在制工单', 'mes.planning.read_overview', 'data.backlog.work_in_process'),
       { id: 'device_state', label: '设备状态时间轴', read: 'mes.equipment.read_state_intervals', type: 'list', path: 'data.items',
-        columns: { equipment_id: '设备', state: '状态', start_minute: '开始分钟', end_minute: '结束分钟' },
-        chart: { kind: 'timeline', label: 'equipment_id', state: 'state', start: 'start_minute', end: 'end_minute' } },
+        chart: { kind: 'timeline', label: 'equipment_id', state: 'state', start: 'start_minute', end: 'end_minute', alert: ['fault', 'repair'] } },
       { id: 'orders', label: '工单交期明细', read: 'mes.planning.read_orders', type: 'list', path: 'data.items',
         columns: { work_order: '工单', phase: '阶段', due_minute: '交期分钟', delay_minutes: '延误分钟', planned_quantity: '计划数量' } },
     ] },
@@ -94,9 +93,9 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
   { id: 'shift-gap', group: '生产', label: '这个班达标了吗', goal: '车间主任判断这个班差多少、差在哪个时段',
     reads: { 'shift_attainment@1': {} },
     required: { read: 'shift_attainment@1', inputs: [
-      { name: 'line', label: '产线编号', kind: 'text', example: 'LINE-A' },
-      { name: 'shift', label: '班次编号', kind: 'text', example: 'WA-VMC-A' },
-      { name: 'local_date', label: '开班日期', kind: 'text', example: '2026-01-15' },
+      { name: 'line', label: '产线编号', kind: 'text', example: 'LINE-A', optionsFrom: { read: 'shift_plans@1', path: 'items.line' } },
+      { name: 'shift', label: '班次编号', kind: 'text', example: 'WA-VMC-A', optionsFrom: { read: 'shift_plans@1', path: 'items.shift' } },
+      { name: 'local_date', label: '开班日期', kind: 'text', example: '2026-01-15', optionsFrom: { read: 'shift_plans@1', path: 'items.local_date' } },
     ] },
     blocks: [
       num('attainment', '达成率', 'shift_attainment@1', 'data.attainment_rate'),
@@ -129,7 +128,7 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'bottleneck', label: '等待最长的工作中心', read: 'lean_value_stream@1', type: 'string', path: 'data.bottleneck.work_center' },
       num('processing', '加工分钟合计', 'lean_value_stream@1', 'data.processing_minutes'),
       num('queue', '等待分钟合计', 'lean_value_stream@1', 'data.queue_minutes'),
-      { id: 'steps', label: '价值流各工序（按流经顺序）', read: 'lean_value_stream@1', type: 'list', path: 'data.steps',
+      { id: 'steps', label: '各工序单均等待（明细按流经顺序）', read: 'lean_value_stream@1', type: 'list', path: 'data.steps',
         columns: { sequence: '顺序', work_center: '工作中心', processing_minutes_per_order: '单均加工分钟', waiting_minutes_per_order: '单均等待分钟', wip_order_count: '在制工单' },
         chart: { kind: 'pareto', label: 'work_center', value: 'waiting_minutes_per_order', unit: '分钟' } },
     ],
@@ -181,10 +180,13 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
   { id: 'material-risk', group: '库存', label: '哪些料会断', goal: '仓库主管判断先催哪几项物料',
     reads: { 'inventory_operations@1': {} },
     blocks: [
+      // 是否断料看预计结存：为负才是缺。uncovered_demand 只表示还没预留物料的需求，不是缺口
+      { id: 'projection', label: '已登记需求扣完后还剩多少（负数为断料）', read: 'inventory_operations@1', type: 'list', path: 'data.projections',
+        columns: { item_id: '物料', projected_available: '预计结存' } },
       { id: 'materials', label: '物料可用与周转', read: 'inventory_operations@1', type: 'list', path: 'data.items',
         columns: { item_id: '物料', location: '库位', available: '可用', closing: '期末', consumption: '期间消耗', average_inventory: '平均库存' } },
-      { id: 'demand', label: '未来需求与预计可用', read: 'inventory_operations@1', type: 'list', path: 'data.demand_buckets',
-        columns: { item_id: '物料', minute: '需求分钟', available_before: '需求前可用', projected_available: '预计可用', uncovered_demand: '未覆盖需求' } },
+      { id: 'demand', label: '逐笔需求与预计结存', read: 'inventory_operations@1', type: 'list', path: 'data.demand_buckets',
+        columns: { item_id: '物料', minute: '需求分钟', available_before: '需求前可用', uncovered_demand: '未预留的需求', projected_available: '预计结存' } },
     ] },
   { id: 'stock-accuracy', group: '库存', label: '账实差在哪里', goal: '仓库主管判断先复盘哪些物料和库位',
     reads: { 'mes.warehouse.read_inventory_window': {}, 'mes.warehouse.read_inventory_cycle_count': {} },
@@ -202,11 +204,7 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
         chart: { kind: 'pareto', label: 'equipment_id', value: 'availability_loss_minutes', unit: '分钟' } },
     ] },
   { id: 'energy', group: '设备', label: '能耗高在哪里', goal: '设备工程师判断先查哪台设备的能耗',
-    reads: { 'energy_efficiency@1': { from_minute: 0 } },
-    required: { read: 'energy_efficiency@1', inputs: [
-      { name: 'to_minute', label: '从开始统计到第几分钟（一天是 1440）', kind: 'number', example: '1440',
-        optionsFrom: { read: 'mes.planning.read_overview', path: 'buckets.to_minute' } },
-    ] },
+    reads: { 'energy_efficiency@1': {} },
     blocks: [
       num('energy', '总用电（kWh）', 'energy_efficiency@1', 'data.energy_kwh'),
       num('per_piece', '每件良品用电（kWh）', 'energy_efficiency@1', 'data.kwh_per_good_piece'),

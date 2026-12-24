@@ -132,6 +132,21 @@ describe('宿主绘制的图表', () => {
     assert.deepEqual(r.chart!.legend.map((l: any) => [l.text, l.alert]), [['running 60', false], ['未给出状态 40', false], ['down 100', true]]);
     assert.match(r.chart!.notes.join(), /1 行未画出.*异常状态：down/);
   });
+  it('时间轴：来源报了读取窗口时，窗口外的部分不画也不计时长', () => {
+    const b = chart({ kind: 'timeline', label: 'eq', state: 'st', start: 'start_minute', end: 'end_minute', alert: ['down'] });
+    const items = [
+      { eq: 'A', st: 'down', start_minute: 10, end_minute: 150 }, { eq: 'B', st: 'running', start_minute: 120, end_minute: null },
+      { eq: 'C', st: 'running', start_minute: 5, end_minute: 90 },
+    ];
+    const r = run(b, items, { from_minute: 100, to_minute: 201, committed_minute: 200 });
+    assert.deepEqual(r.chart!.axis, ['100', '200']);
+    assert.deepEqual(r.chart!.legend.map((l: any) => l.text), ['down 50', 'running 80']);
+    assert.deepEqual(r.chart!.lanes.map((l: any) => l.label), ['A', 'B']);
+    assert.match(r.chart!.notes.join(), /窗口内的部分，窗口从 100 开始/);
+    // 没报窗口时按原样画全部区间
+    assert.deepEqual(run(b, items, { committed_minute: 200 }).chart!.axis, ['5', '200']);
+    assert.match(run(b, [items[2]], { from_minute: 100, to_minute: 201 }).reason ?? '', /窗口内/);
+  });
   it('时间轴：时间文本按原文显示；数值与时间文本混用不画', () => {
     const t = run(tl, [{ eq: 'A', st: 'x', s: '2026-03-08T08:00:00+08:00', e: '2026-03-08T09:30:00+08:00' }]);
     assert.deepEqual(t.chart!.axis, ['2026-03-08T08:00:00+08:00', '2026-03-08T09:30:00+08:00']);
@@ -147,11 +162,15 @@ describe('宿主绘制的图表', () => {
     // 还有下一页时，读到的最新一条未必是现状
     assert.match(run(chart({ kind: 'andon', label: 'eq', state: 'st', order: 't' }), rows, { next_cursor: 'k' }).reason ?? '', /最新状态/);
   });
-  it('帕累托：从大到小并给累计占比；合计为 0 或负数不画', () => {
+  it('帕累托：从大到小并给累计占比；合计为 0 照实显示，负数不画', () => {
     const p = chart({ kind: 'pareto', label: 'c', value: 'q', unit: '件' });
     const r = run(p, [{ c: 'x', q: 1 }, { c: 'y', q: 6 }, { c: 'x', q: 2 }, { c: null, q: 1 }, { c: 'z', q: null }]);
     assert.deepEqual(r.chart!.items.map((t: any) => [t.label, t.text, t.cumText]), [['y', '6 件', '60.0%'], ['x', '3 件', '90.0%'], ['未给出', '1 件', '100.0%']]);
-    assert.equal(run(p, [{ c: 'x', q: 0 }]).state, 'zero_denominator');
+    // 没有缺料、没有停机都是真实结果：显示 0，占比留空，不报错
+    const zero = run(p, [{ c: 'x', q: 0 }]);
+    assert.equal(zero.ok, true);
+    assert.deepEqual(zero.chart!.items.map((t: any) => [t.label, t.text, t.cumText, t.h]), [['x', '0 件', '—', 0]]);
+    assert.match(zero.chart!.notes.join(''), /各类都是 0/);
     assert.equal(run(p, [{ c: 'x', q: -1 }]).state, 'type_error');
   });
   it('趋势：按时间排序，缺值断开不补 0；同一横轴多条记录拒绝', () => {
@@ -444,6 +463,7 @@ describe('区块排布：分行与宽度由服务端算好', () => {
     const blocks = [stat('a'), fig('t', 'trend'), fig('p', 'pareto')];
     const text = formatPlanForPrompt({ understanding: '', layout: [], metrics: [], bindings: [], assumptions: [] } as never, blocks as never);
     assert.match(text, /<div class="ap-row"><div class="ap-w8" data-ap-block="t"><\/div><div class="ap-w4" data-ap-block="p"><\/div><\/div>/);
+    assert.match(text, /<div class="ap-page">\n<div class="ap-head">[\s\S]*data-ap-block="p"><\/div><\/div>\n<\/div>/, '全部区块都在带留白的容器里');
     for (const b of blocks) assert.equal(text.split(`data-ap-block="${b.id}"`).length, 2);
   });
 });
@@ -458,4 +478,11 @@ it('图表字段写成列标题时，只在能唯一对上时换回字段名', (
   assert.equal(make([...cols, { key: 'center2', label: '工作中心' }], { kind: 'pareto', label: '工作中心', value: 'waiting_minutes' })?.label, '工作中心');
   // 标题恰好等于另一列的字段名时，以字段名为准
   assert.equal(make([{ key: 'name', label: 'code' }, { key: 'code', label: '编码' }], { kind: 'pareto', label: 'code', value: 'code' })?.label, 'code');
+});
+
+it('帕累托图注用列标题，不露出来源字段名', () => {
+  const r = desktopBlockEngine.evaluateBlock({ id: 'p', label: '缺陷', worldId: 'w', operationId: 'q', type: 'list', path: 'data.items',
+    columns: [{ key: 'code', label: '缺陷' }, { key: 'n', label: '次数' }], chart: { kind: 'pareto', label: 'code', value: 'n' } } as never,
+  desktopBlockEngine.buildRoot({ ok: true, data: { items: [{ code: 'a', n: 2 }] } }));
+  assert.match(JSON.stringify(r), /按「次数」合计/);
 });

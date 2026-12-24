@@ -225,7 +225,8 @@ export async function verifyAndNormalizeManifest(
         if (match.kind === 'resolved') {
           found = byShape(match.id);
           operationId = match.id;
-          warnings.push(`绑定「${declaredOperationId}」不是卡片里的完整操作 ID，已对应到世界「${worldId}」的「${match.id}」（页面里用的绑定 ID 不变）。`);
+          // 只是多写了世界前缀时，换算没有歧义，也不需要用户处理，不提示
+          if (match.id !== unprefixed) warnings.push(`绑定「${declaredOperationId}」不是卡片里的完整操作 ID，已对应到世界「${worldId}」的「${match.id}」（页面里用的绑定 ID 不变）。`);
           explained = true;
         } else if (match.kind === 'ambiguous') {
           warnings.push(`绑定「${declaredOperationId}」在世界「${worldId}」的卡片里对应多个操作（${match.candidates.join('、')}），无法自动确定；运行时会被拒绝，请指定完整的操作 ID。`);
@@ -592,10 +593,12 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
       ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，按下面的排布骨架摆放；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。筛选、联动、说明由你设计。\n' +
         blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}${b.chart ? '，宿主绘制' + describeBlockChart(b.chart) + '，页面不要重复画同一张图' : ''}）`).join('\n') +
         '\n\n排布骨架（分行与宽度已按区块类型算好，直接照抄；规格或用户对位置、大小另有要求时以要求为准；修改既有桌面而用户没提布局时，保留原来的排布）：\n' +
-        layoutBlocks(blocks).map((row) => `<div class="ap-row">${row.map((b) => `<div class="${b.width}" data-ap-block="${b.id}"></div>`).join('')}</div>`).join('\n')
+        '<div class="ap-page">\n<div class="ap-head"><h1>页面标题</h1></div>\n' +
+        layoutBlocks(blocks).map((row) => `<div class="ap-row">${row.map((b) => `<div class="${b.width}" data-ap-block="${b.id}"></div>`).join('')}</div>`).join('\n') + '\n</div>'
       : '',
     blocks?.length && pageReads.length === 0
-      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写页头标题、必要的区块说明和上面的排布骨架，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。'
+      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写一个简短标题和上面的排布骨架，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。\n'
+        + '数据优先：标题下面立即是业务区块，单值区块并排放成一行紧凑指标，再放图，明细放最后；1366×768 的首屏里必须能看到全部单值和第一张图的开头。排布骨架已满足这些要求，不要另写网格 CSS。宿主渲染的区块自带名称、边框和内边距，不要重复写标题，也不要再给占位元素套卡片、边框或内边距。不要写判读步骤、使用方法、行动建议一类的说明卡片，每个区块最多一句不超过 30 字的说明，没有必要就不写。页面文字只用业务名称，不出现英文字段名、操作编号，也不解释系统如何取数。'
       : '',
     list('假设', plan.assumptions),
   ]
@@ -775,6 +778,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - 用户问“能分析什么”“推荐一个桌面”或还没有明确目标时：按「按已接入能力可做的分析」分方向列出可做的问题，说明各自帮谁做什么决定，并推荐一个先做；同时说明接入了不等于有数据，要以试读为准。清单之外的分析只在卡片确有对应读取时才提。此时 reply 可到 400 字。
 - 只承诺清单里的分析。清单里带“如果用户能提供…还能…”的，在 reply 里挑最有价值的 1～2 条，用“如果你能提供 X，我还能 Y”引导，并作为 decisive=false 的问题问用户；拿到后填进清单标明的参数，时间窗口须与读取一致；用户没给就不填，也不按常规值代填。清单以外的材料（如安全库存、内外部换型、搬运时间、产品族、返工成本）来源目前算不出，用户问起时直接说明做不到和原因；用户口头给出的只记入 assumptions 并写明“用户提供，未经系统核验”，不得与系统指标混算。
+- 时间窗口参数可省略时就省略，由来源取最近一段，桌面才能随时间滚动；只有用户明确要看某一段固定时间才填，并写进 assumptions。
 - 没有 options 的问题必须给 example：一句用户能照着改的完整回答，编号、单位和日期格式都写出来。
 - reply 是对用户说的话：中文，150 字以内，说清楚"我理解成什么、还差什么"。不要重复整份规格。
 - 简短：每个字符串不超过 80 字，每个数组不超过 8 项。
@@ -1481,7 +1485,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。
 - 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（仅使用 \`invoke()\` 返回的真实数据），确保 26 种图表与 5 类制造分析预设的统计口径（Pareto 80%、SPC 样本标准差与7点规则、LOB%、Cp/Cpk、VSM PCE%、未平衡量等）与主对话完全一致。
 - 用户可以把桌面上的某个块"引用"到专属会话里提问（鼠标移上去出现「问问这个」）。\`renderChart\` / \`renderWidget\` 渲染的组件会自动带上可引用标记（用它的 \`title\`，指标卡用卡片标签）；组件可选传 \`bindingId\`（它的数据来自哪个已绑定操作，逐字照抄 operationId），宿主会用服务端读取记录核对，核对不了会如实告知会话，所以不要乱填。自己手写的关键区块（如自绘的表格、自定义卡片）请加 \`data-apw-ref="块的名称"\`，数据来自某个操作时再加 \`data-apw-binding="operationId"\`。筛选控件（input / select / textarea）请写清楚可见标签（\`<label>\` 或 \`aria-label\`），页面会把它们的当前值报给会话；不想上报的控件加 \`data-apw-private\`，密码框不会上报。
-- **版面**：外壳已内置排版类，不要自己写网格 CSS。每行一个 \`<div class="ap-row">\`，直接子元素用宽度类：单个指标 \`ap-stat\`（每行最多 4 个），分类图、帕累托、占比图 \`ap-w4\`，趋势图和时间轴 \`ap-w8\`，两张同等重要的图各 \`ap-w6\`，明细表和安灯墙不写宽度类即占整行。一行合计 12 份；同一行自动等高，窄屏自动换行。自上而下：页头一行（标题加筛选、刷新）→ 指标 → 异常与主图 → 原因 → 明细表。页面四周留白 10–12px，铺满宽度，不设 max-width；不要大横幅、整屏标题区或只起装饰作用的卡片。组件自带卡片和标题，外面不要再套卡片或重复写标题；不写章节编号、阅读步骤、要领卡这类说明文字，也不向使用者提“宿主”、操作 ID 或字段路径；图高用默认值，不传 \`height\`。
+- **版面**：外壳已内置排版类，不要自己写网格 CSS。全部内容放进一个 \`<div class="ap-page">\`（已带四周留白，body 不再加 padding）；页头用 \`<div class="ap-head"><h1>标题</h1>…筛选、刷新…</div>\`，只占一行，不写导语；下面每行一个 \`<div class="ap-row">\`，直接子元素用宽度类：单个指标 \`ap-stat\`（每行最多 4 个），分类图、帕累托、占比图 \`ap-w4\`，趋势图和时间轴 \`ap-w8\`，两张同等重要的图各 \`ap-w6\`，明细表和安灯墙不写宽度类即占整行。一行合计 12 份；同一行自动等高，窄屏自动换行。自上而下：页头一行（标题加筛选、刷新）→ 指标 → 异常与主图 → 原因 → 明细表。铺满宽度，不设 max-width；不要大横幅、整屏标题区或只起装饰作用的卡片。组件自带卡片和标题，外面不要再套卡片或重复写标题；不写章节编号、阅读步骤、口径说明、要领卡这类说明文字，也不向使用者提“宿主”、操作 ID 或字段路径；图高用默认值，不传 \`height\`。
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！Manifest 里的 operationId 必须逐字照抄卡片里的完整 ID（包括域前缀），不得省略前缀或自行缩写。
 - 只为已启用且未被管理员关闭的操作提供控件。按卡片的 enum 生成下拉选项，发送原值并保留原类型；数值框使用 minValue / maxValue，文本框使用 maxLength。单对象读取先收集对象 ID，引用参数先查询卡片声明的来源操作，订阅先获取有效游标。前置条件未满足时解释下一步，不发送空参或伪造值。

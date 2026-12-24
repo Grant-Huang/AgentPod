@@ -56,9 +56,14 @@ export function createDesktopBlockEngine() {
   }
 
   function fmtScalar(v) {
-    if (typeof v === 'number') return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 4 });
+    if (typeof v === 'number') return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(v) >= 1 ? 2 : 4 });
     if (typeof v === 'boolean') return v ? 'true' : 'false';
     return String(v);
+  }
+
+  /** 明细单元格：整数和文字保持原值，小数收到 2 位（小于 1 的 4 位），避免露出 1229.031746031746 */
+  function cellValue(v) {
+    return typeof v === 'number' && !Number.isInteger(v) ? Number(v.toFixed(Math.abs(v) >= 1 ? 2 : 4)) : v;
   }
 
   /** 路径与声明是否合法（不看数据）：规格规整时调用 */
@@ -107,7 +112,7 @@ export function createDesktopBlockEngine() {
       var o = {};
       cols.forEach(function (c) {
         var x = pick(r, c.key);
-        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? x.value : null;
+        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? cellValue(x.value) : null;
       });
       return o;
     });
@@ -117,7 +122,7 @@ export function createDesktopBlockEngine() {
     return {
       ok: true, state: 'ok', rows: rows.length, shown: shown,
       columns: cols.map(function (c) { return { key: c.key, label: c.label || c.key }; }),
-      // 表格按原值显示，可见文本也用原值，宿主才能和渲染结果逐字比对
+      // 可见文本与表格用同一份值（shown），宿主才能和渲染结果逐字比对
       visible: cols.map(function (c) { return first[c.key]; }).filter(function (x) { return x !== null; }).map(String),
       signature: 'ok|list|' + cols.map(function (c) { return c.key; }).join(','),
     };
@@ -159,7 +164,7 @@ export function createDesktopBlockEngine() {
     // 统计、图、明细可以同时声明：都要显示，任何一部分不合格都不算通过
     var stat = block.derived ? evaluateDerived(block, rows) : null;
     if (stat && !stat.ok) return stat;
-    var chart = block.chart ? evaluateChart(block.chart, rows, root) : null;
+    var chart = block.chart ? evaluateChart(block.chart, rows, root, block.columns) : null;
     if (chart && !chart.ok) return chart;
     var table = block.columns && block.columns.length ? evaluateTable(block, rows) : null;
     if (table && !table.ok) return table;
@@ -189,7 +194,9 @@ export function createDesktopBlockEngine() {
    * 异常状态只认用户确认过的 alert，不按关键字猜；来源没给状态的单独标出，不当作正常。
    * 返回的 chart 是绘图模型；visible 是图上必有的文字，供宿主与渲染结果比对。
    */
-  function evaluateChart(c, rows, root) {
+  function evaluateChart(c, rows, root, columns) {
+    // 给用户看的文字用列标题，没有对应列时才退回字段名
+    var titleOf = function (key) { var hit = (columns || []).filter(function (x) { return x.key === key; })[0]; return (hit && hit.label) || key; };
     var keys = CHART_FIELDS[c.kind].map(function (k) { return c[k]; });
     if (c.kind === 'andon' && c.order) keys.push(c.order);
     if (c.kind === 'pareto' && c.value) keys.push(c.value);
@@ -197,7 +204,7 @@ export function createDesktopBlockEngine() {
     var absent = keys.filter(function (k) { return !rows.some(function (r) { return pick(r, k).found; }); });
     if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在');
     var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend }[c.kind];
-    var out = draw(c, rows, root);
+    var out = draw(c, rows, root, titleOf);
     if (!out.ok) return out;
     var notes = out.notes;
     if (c.alert && c.alert.length) notes.push('异常状态：' + c.alert.join('、'));
@@ -227,11 +234,22 @@ export function createDesktopBlockEngine() {
     });
     if (!bars.length) return fail('type_error', '没有可绘制的时间区间，请核对开始和结束字段');
     if (Object.keys(kinds).length > 1) return fail('type_error', '开始时间混用了数值和时间文本，无法放在同一条时间轴上');
+    // 来源会给出与窗口相交的完整区间；窗口外的部分不计时长，否则图例会把窗口之前的时间也算进来
+    var win = kinds.n ? windowOf(c.start, root) : null;
+    var cut = false;
+    if (win) {
+      bars = bars.filter(function (b) { return b.from < win.to && (b.to === null || b.to > win.from || b.to === b.from && b.from >= win.from); });
+      if (!bars.length) return fail('type_error', '返回的时间区间都不在本次读取窗口内');
+      bars.forEach(function (b) {
+        if (b.from < win.from) { b.from = win.from; b.axisFrom = String(win.from); cut = true; }
+        if (b.to !== null && b.to > win.to) { b.to = win.to; b.axisTo = String(win.to); cut = true; }
+      });
+    }
     var min = Math.min.apply(null, bars.map(function (b) { return b.from; }));
     var max = Math.max.apply(null, bars.map(function (b) { return b.to === null ? b.from : b.to; }));
     // 仍在持续的区间画到来源声明的已提交分钟；没有声明就画到图上最晚时刻
     var mark = root && root.data && typeof root.data === 'object' ? root.data.committed_minute : undefined;
-    if (kinds.n && isNum(mark) && mark > max && bars.some(function (b) { return b.to === null; })) max = mark;
+    if (kinds.n && isNum(mark) && mark > max && bars.some(function (b) { return b.to === null; })) max = win ? Math.min(mark, win.to) : mark;
     var span = max - min || 1;
     var totals = {};
     var lanes = [];
@@ -252,6 +270,7 @@ export function createDesktopBlockEngine() {
     var notes = [];
     if (lanes.length > MAX_LANES) notes.push('只显示前 ' + MAX_LANES + ' 个，共 ' + lanes.length + ' 个');
     if (skipped) notes.push('缺少名称或时间的 ' + skipped + ' 行未画出');
+    if (cut) notes.push('只画出并统计本次读取窗口内的部分，窗口从 ' + win.from + ' 开始');
     var legend = Object.keys(totals).map(function (k) {
       var state = k === '' ? null : k.slice(2);
       // 时间文本的时长单位由这里给出（分钟）；数值时间沿用来源单位，不擅自解释
@@ -261,9 +280,22 @@ export function createDesktopBlockEngine() {
     var shown = lanes.slice(0, MAX_LANES);
     var first = bars.find(function (b) { return b.from === min; });
     var last = bars.find(function (b) { return b.to === max; });
-    var axis = [first.fromText, last ? last.toText : kinds.n ? String(max) : '最晚时刻'];
+    var axis = [first.axisFrom || first.fromText, last ? last.axisTo || last.toText : kinds.n ? String(max) : '最晚时刻'];
     return { ok: true, notes: notes, model: { lanes: shown, legend: legend, axis: axis },
       visible: axis.concat(shown.slice(0, 2).map(function (l) { return l.label; }), legend.slice(0, 4).map(function (l) { return l.text; })) };
+  }
+
+  /**
+   * 回包自报的读取窗口：开始列叫 start_<单位> 时，找同级的 from_<单位> 与 to_<单位>（例如 start_minute 对 from_minute）。
+   * 两个都是数值且先后有序才采用，否则不裁剪。
+   */
+  function windowOf(startKey, root) {
+    var hit = /(?:^|\.)start_(\w+)$/.exec(startKey);
+    var d = root && root.data;
+    if (!hit || !d || typeof d !== 'object') return null;
+    var from = d['from_' + hit[1]];
+    var to = d['to_' + hit[1]];
+    return isNum(from) && isNum(to) && from < to ? { from: from, to: to } : null;
   }
 
   function isAlert(c, state) { return state !== null && Array.isArray(c.alert) && c.alert.indexOf(state) >= 0; }
@@ -301,7 +333,7 @@ export function createDesktopBlockEngine() {
       visible: [summary].concat(sorted.slice(0, 2).reduce(function (a, t) { return a.concat([t.label, t.text]); }, [])) };
   }
 
-  function pareto(c, rows) {
+  function pareto(c, rows, root, titleOf) {
     var sums = {};
     var order = [];
     var skipped = 0;
@@ -316,21 +348,22 @@ export function createDesktopBlockEngine() {
     }
     if (!order.length) return fail('all_null', '字段「' + c.value + '」没有有效数值');
     var total = order.reduce(function (s, k) { return s + sums[k]; }, 0);
-    if (total === 0) return fail('zero_denominator', '各类合计为 0，无法计算占比');
     var items = order.map(function (k) { return { label: k === '' ? '未给出' : k.slice(2), value: sums[k] }; })
       .sort(function (a, b) { return b.value - a.value; });
-    var notes = [c.value ? '按「' + c.value + '」合计' : '按行数统计'];
+    var notes = [c.value ? '按「' + titleOf(c.value) + '」合计' : '按行数统计'];
     if (items.length > MAX_BARS) {
       var tail = items.slice(MAX_BARS - 1);
       items = items.slice(0, MAX_BARS - 1).concat([{ label: '其余 ' + tail.length + ' 类', value: tail.reduce(function (s, t) { return s + t.value; }, 0) }]);
     }
     if (skipped) notes.push('缺少数值的 ' + skipped + ' 行未计入');
+    // 来源明确给出的 0 是真实结果（如没有缺料），照实画；只有占比没有意义
+    if (total === 0) notes.push('各类都是 0，不计算占比');
     var max = Math.max.apply(null, items.map(function (t) { return t.value; }));
     var run = 0;
     items = items.map(function (t) {
       run += t.value;
-      var cum = run / total;
-      return { label: t.label, h: t.value / max, cum: cum, text: fmtScalar(t.value) + (c.unit ? ' ' + c.unit : ''), cumText: (cum * 100).toFixed(1) + '%' };
+      var cum = total === 0 ? null : run / total;
+      return { label: t.label, h: total === 0 ? 0 : t.value / max, cum: cum, text: fmtScalar(t.value) + (c.unit ? ' ' + c.unit : ''), cumText: cum === null ? '—' : (cum * 100).toFixed(1) + '%' };
     });
     var head = '合计 ' + fmtScalar(total) + (c.unit ? ' ' + c.unit : '');
     return { ok: true, notes: notes, model: { items: items, total: head },
