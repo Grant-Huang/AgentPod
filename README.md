@@ -363,7 +363,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   └── svgSanitize.ts         # SVG 的服务端处理：嵌入 HTML、净化 data URI、检查 Markdown 代码块
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
 ├── src/
-│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / chartRows / knowledgeRules / workflowTemplates 等）
+│   ├── shared/                # 前后端共享类型与纯逻辑（types / settingsTabs / desktopEntry / worldDomains / worldOpsView / a2uiTheme / a2uiFormat / a2uiStatsCore / scenarioShiftCapacityCore / scenarioShiftCapacityViews / scenarioShiftCapacity / a2uiCharts / desktopTypes / desktopWidgetRuntime / desktopSpec / desktopSuggestions / desktopConversation / desktopReadLog / desktopQuote / desktopEvidenceView / worldTime / ime / experiment / judge / advice / meeting / metrics / artifactPreview / svgSanitize / diagramLayout / figureLayout / chartRows / knowledgeRules / workflowTemplates 等）
 │   ├── auth/AuthGate.tsx      # 登录遮罩与鉴权状态门控
 │   ├── App.tsx                # 主工作区：页面状态、布局与各部分的组装
 │   ├── app/                   # 从 App 拆出的逻辑：useSendMessage（发送与事件流）/ useTaskTracking（任务订阅与恢复）/ useExperiments（对照实验）/ useDesktopTabs、useDesktopDesign（桌面标签与设计会话）/ useSessionActions / useFileUpload / appStorage（本地存储）/ chatView（显示常量）
@@ -379,7 +379,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── DesktopFloatingChat.tsx      # 工作桌面浮动、可收起、可拖拽移动专属会话框（复用 A2UIRichMessageBody）
 │       ├── DesktopDesignSessionView.tsx # G-UI 对话先行的设计会话视图（左对话 + 右桌面预览；窄屏「对话 | 预览」分段；单一发送按钮）
 │       ├── DesktopDesignPlanBlock.tsx   # 版本卡片里「本版依据的需求」块（由规格转成的设计计划）
-│       ├── DesktopDesignIntro.tsx       # G-UI 设计会话首屏（试试示例、根据可用数据推荐、只读的世界说明；无任何要填的配置）
+│       ├── DesktopDesignIntro.tsx       # G-UI 设计会话首屏（按已接入能力列出可分析的问题、只读的世界说明；无任何要填的配置）
 │       ├── DesktopDesignOfferCard.tsx   # 对话里的「可生成 / 还差什么」卡片（确认数据范围并生成，只有点它才触发生成）
 │       ├── DesktopDesignRoundCard.tsx   # 对话流里「一个版本」的小卡片（需求、构建过程、摘要与警告、在右侧预览 / 基于此版继续改）
 │       ├── DesktopDesignPreviewPanel.tsx # 设计会话右侧桌面预览面板（版本切换、实时沙箱预览、全屏、Manifest/HTML 源码、固化入口）
