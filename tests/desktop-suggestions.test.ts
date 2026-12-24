@@ -47,16 +47,18 @@ const stream = (args: Record<string, unknown>, over: Record<string, unknown> = {
   value_add_ratio: args.value_add_stages ? 0.75 : null, ...over,
 });
 
-it('按操作编号或产出契约匹配；未接入、被关闭、写入和不可用来源都不算', () => {
+it('只按产出契约匹配，不认某个系统的操作编号；未接入、被关闭、写入和不可用来源都不算', () => {
   assert.deepEqual(ids([world('mes', [op('vendor.yield', { produces: 'quality_yield@1' })])]), ['defect-focus:mes']);
-  const need = 'mes.planning.read_overview';
-  assert.deepEqual(ids([world('a', [op(need)])]), ['output-trend:a']);
-  for (const w of [world('a', [op(need, { status: 'not_connected' })]), world('a', [op(need, { disabledByPolicy: true })]),
-    world('a', [op(need, { kind: 'write' })]), world('a', [op(need)], { unavailable: true })]) assert.deepEqual(ids([w]), []);
+  const plan = (over: Partial<DesktopWorldOperation> = {}) => op('vendor.plan', { produces: 'planning_overview@1', ...over });
+  assert.deepEqual(ids([world('a', [plan()])]), ['output-trend:a']);
+  // 编号像、但来源没有声明契约：不猜
+  assert.deepEqual(ids([world('a', [op('mes.planning.read_overview')])]), []);
+  for (const w of [world('a', [plan({ status: 'not_connected' })]), world('a', [plan({ disabledByPolicy: true })]),
+    world('a', [plan({ kind: 'write' })]), world('a', [plan()], { unavailable: true })]) assert.deepEqual(ids([w]), []);
 });
 
 it('读取分散在两个来源时不拼成一条，不认识的来源不列无关缺项', () => {
-  const split = matchDesktopTopics([world('a', [op('mes.warehouse.read_inventory_window')]), world('b', [op('mes.warehouse.read_inventory_cycle_count')])]);
+  const split = matchDesktopTopics([world('a', [op('w', { produces: 'inventory_window@1' })]), world('b', [op('c', { produces: 'inventory_cycle_count@1' })])]);
   assert.equal(split.matches.length, 0);
   assert.ok(split.missing.some((m) => m.id === 'stock-accuracy'));
   assert.deepEqual(matchDesktopTopics([world('crm', [op('lead_list')])]), { matches: [], missing: [] });
@@ -66,6 +68,8 @@ it('主题自洽：编号唯一，区块和补充信息只引用已声明的读�
   assert.equal(new Set(DESKTOP_TOPICS.map((t) => t.id)).size, DESKTOP_TOPICS.length);
   for (const t of DESKTOP_TOPICS) {
     const reads = Object.keys(t.reads);
+    // 设计宪章第 11 条：主题只引用“名字@版本”的契约，不写具体系统的操作编号
+    for (const r of [...reads, ...[t.required, ...(t.unlocks ?? [])].flatMap((g) => g?.inputs.map((i) => i.optionsFrom?.read) ?? [])]) if (r) assert.match(r, /^[a-z0-9_]+@\d+$/, t.id);
     const blocks = [...t.blocks, ...(t.unlocks ?? []).flatMap((u) => u.blocks)];
     assert.equal(new Set(blocks.map((b) => b.id)).size, blocks.length, t.id);
     for (const b of blocks) assert.ok(reads.includes(b.read), `${t.id}.${b.id}`);

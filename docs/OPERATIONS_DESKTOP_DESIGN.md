@@ -273,7 +273,7 @@ window.AgentPodDesktop = {
 
 #### 4.0.2 按已接入能力给建议，且每条都先验证
 
-建议不靠提示词承诺。`src/shared/desktopSuggestions.ts` 的每个主题自带一份规格配方（读哪些操作、取哪些字段、画什么图），`server/desktopSuggestions.ts` 用当前连接的真实数据走与生成、固化相同的 `reviewDesktopScope`，按结果分四类：
+建议不靠提示词承诺。`src/shared/desktopSuggestions.ts` 的每个主题自带一份规格配方（读哪些产出契约、取哪些字段、画什么图；契约由来源卡片的 `produces` 声明，不写具体系统的操作编号），`server/desktopSuggestions.ts` 用当前连接的真实数据走与生成、固化相同的 `reviewDesktopScope`，按结果分四类：
 
 - **可以分析**：全部区块试读通过。点开后走 `POST /api/desktops/suggestions/start`，不调用模型，直接得到同一份规格并再试读一次，之后可继续在对话里修改。
 - **先问你几项**：班次、批次等必填信息用小表单收集，每项都有示例。来源里有候选值就用真实值试读并列出可选值；班次达成的候选来自 `shift_plans@1`（MOM-MCP `mes.production.list_shift_plans`），示例取最近开始的一个班次。来源没有这项读取时，标明示例只说明格式，填完再试读。
