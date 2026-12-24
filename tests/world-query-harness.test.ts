@@ -242,6 +242,8 @@ describe('world_query 在主循环里的接线', () => {
       const table = events.flatMap(e => e.type === 'a2ui_surface' ? e.surface.components : [])[0] as { rows: Record<string, string>[] };
       assert.equal(table?.rows.length, 1, JSON.stringify(events));
       assert.equal(table.rows[0].当前状态, broken ? '未提供' : 'running');
+      const said = events.map(e => e.type === 'text_delta' ? e.delta : '').join('');
+      assert.equal(said.includes('当前状态未能读取：'), broken, said);
     } finally { resetWorldRegistryForTests(); }
   });
 

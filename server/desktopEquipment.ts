@@ -13,6 +13,8 @@ const text = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
 
 class ReadFailure extends Error {}
 const mismatch = '设备数据的运行或时间水位不一致，未合并。请在来源稳定后重试。';
+// 换源后要先由用户确认，确认前不把新旧来源的状态拼在一起
+const changed = '来源已变化，尚未确认。请在「外部世界」设置中核对并点「我已知晓，确认」后重试。';
 const incomplete = '设备明细不完整，无法核对当前状态。请检查来源的分页和返回字段。';
 
 type RunParameter = { required?: boolean; enum?: unknown[]; from_operation?: string };
@@ -66,8 +68,9 @@ export async function readEquipmentSnapshot(query: Query, scope?: RunScope, over
       start = data.from_minute; // 来源选定的窗口，后续各页必须一致
       const ctx = object(result.time_context) ? result.time_context : undefined;
       const coverage = object(ctx?.coverage) ? ctx.coverage : undefined;
-      if (result.source_changed || (ctx && (ctx.committed_minute !== data.committed_minute ||
-          !text(ctx.timeline_version) || !text(coverage?.consistency_token) || ctx.latest_commit))) {
+      if (result.source_changed) throw new ReadFailure(changed);
+      if (ctx && (ctx.committed_minute !== data.committed_minute ||
+          !text(ctx.timeline_version) || !text(coverage?.consistency_token) || ctx.latest_commit)) {
         throw new ReadFailure(mismatch);
       }
       const current = JSON.stringify([result.source_fingerprint, data.run_id, data.committed_minute,
