@@ -141,7 +141,7 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
         ],
         blocks: [num('takt', '客户节拍（分钟/件）', 'lean_value_stream@1', 'data.takt_minutes')] },
       { id: 'value-add', provide: '哪些阶段算增值', gain: '算出增值时间占比', read: 'lean_value_stream@1',
-        inputs: [{ name: 'value_add_stages', label: '算作增值的阶段', kind: 'list', example: 'processing' }],
+        inputs: [{ name: 'value_add_stages', label: '算作增值的阶段（processing 是加工，rework 是返工）', kind: 'list', example: 'processing' }],
         blocks: [num('value_add', '增值时间占比', 'lean_value_stream@1', 'data.value_add_ratio')] },
     ] },
   { id: 'defect-focus', group: '质量', label: '不良集中在哪', goal: '质量工程师判断先攻哪类不良',

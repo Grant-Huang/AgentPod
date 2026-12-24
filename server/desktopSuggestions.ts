@@ -42,7 +42,8 @@ export function parseInputs(inputs: TopicInput[], values: Record<string, unknown
 function buildSpec(m: TopicMatch, extra: Array<{ read: string; args: Args }>, added: TopicBlock[], worlds: DesktopWorldOption[], normalize: Normalize): DesktopDesignSpec {
   const { topic, world, operations } = m;
   const blocks = [...added, ...topic.blocks];
-  const used = extra.flatMap((e) => Object.entries(e.args).map(([k, v]) => `${k} = ${Array.isArray(v) ? v.join('、') : v}`));
+  const labels = Object.fromEntries([topic.required, ...(topic.unlocks ?? [])].flatMap((g) => g?.inputs ?? []).map((i) => [i.name, i.label]));
+  const used = extra.flatMap((e) => Object.entries(e.args).map(([k, v]) => `${labels[k] ?? k} ${Array.isArray(v) ? v.join('、') : v}`));
   return normalize({
     goal: topic.goal,
     sections: blocks.map((b) => b.label),
@@ -148,7 +149,7 @@ export async function startSuggestion(reg: WorldRegistry, worlds: DesktopWorldOp
   const readiness = await reviewDesktopScope(spec, worlds, reg, signal);
   const names = spec.blocks.map((b) => b.label).join('、');
   const reply = readiness.state === 'ready'
-    ? `已用真实数据试读通过：${names}。可以直接生成，也可以告诉我要增减什么。`
+    ? `已用当前来源的数据试读通过：${names}。可以直接生成，也可以告诉我要增减什么。`
     : `这次没有通过试读：${readiness.blockers.slice(0, 3).join('；')}。请核对填写的内容，或换一个范围再试。`;
   return { reply, spec, readiness };
 }

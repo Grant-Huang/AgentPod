@@ -120,7 +120,7 @@ it('点开建议：用户给的值直接进读取参数，界面和生成拿到�
   assert.equal(r.readiness.state, 'ready');
   assert.equal(s.calls.at(-1)?.demand_quantity, 1200);
   assert.ok(r.spec.blocks.some((b) => b.id === 'takt'));
-  assert.match(r.spec.assumptions.join(), /demand_quantity = 1200/);
+  assert.match(r.spec.assumptions.join(), /客户需求量（件） 1200/);
   await assert.rejects(startSuggestion(s.reg, s.worlds, normalizeSpec, { id: 'value-stream:gone' }), /重新选择/);
   await assert.rejects(startSuggestion(s.reg, s.worlds, normalizeSpec, { id: 'value-stream:mes', unlocks: ['takt'], inputs: {} }), /请填写客户需求量.*例如 400/);
 });
