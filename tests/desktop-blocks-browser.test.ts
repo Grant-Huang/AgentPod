@@ -142,6 +142,20 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.equal(ratio.checks.r.ok, true);
   }));
 
+  it('统计 + 明细同时显示；超过 3 列的表格也能通过核验', guard(async () => {
+    const r = await run({
+      blocks: [block({
+        columns: ['a', 'b', 'c', 'd'].map((key) => ({ key })), derived: { agg: 'count', unit: '条' },
+      } as Partial<DesktopRequiredBlock>)],
+      reply: { ok: true, data: { items: [{ a: 'WO-1', b: 'released', c: 'L1', d: 'FQC' }, { a: 'WO-2', b: 'blocked', c: 'L2', d: 'IPQC' }] } },
+      body: '<div data-ap-block="wip"></div>',
+    });
+    assert.match(r.text, /2 条/);
+    assert.match(r.text, /WO-1[\s\S]*released[\s\S]*WO-2[\s\S]*blocked/);
+    assert.deepEqual(r.reports.wip.visible, ['2', 'WO-1', 'released', 'L1', 'FQC'], '全部可见值都要上报');
+    assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
+  }));
+
   it('数据改变后显示跟随变化（排除硬编码）', guard(async () => {
     const a = await run({ blocks: [block()], reply: ITEMS, body: '<div data-ap-block="wip"></div>' });
     const b = await run({ blocks: [block()], reply: { ok: true, data: { items: [{ order_no: 'ZZ-9' }] } }, body: '<div data-ap-block="wip"></div>' });

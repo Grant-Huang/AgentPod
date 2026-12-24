@@ -7,7 +7,7 @@
  * 区块声明（由用户确认的规格给出，页面和模型改不了）：
  *   { id, label, worldId, operationId, type: 'list'|'number'|'string'|'boolean', path,
  *     columns?: [{ key, label? }],          // list：每行里要展示的字段子路径
- *     derived?: { agg, field?, denominator?, unit?, window?, grain?, zeroDenominator? },
+ *     derived?: { agg, field?, denominator?, unit?, window?, grain?, zeroDenominator? },  // 可与 columns 并存：统计值和明细表都显示
  *     allowEmpty?: { confirmed: true, reason } }  // 用户明确确认的可选空状态
  *
  * 路径以回包根为起点：命名查询是 `data.xxx`；Observe 是 `objects.xxx`（objects 为各对象的 state 数组）。
@@ -80,6 +80,33 @@ export function createDesktopBlockEngine() {
     return { ok: false, state: state, reason: reason, visible: [], signature: state };
   }
 
+  /** 明细表：校验声明的列，并给出要展示的行。纯明细区块与「统计 + 明细」区块共用 */
+  function evaluateTable(block, rows) {
+    var cols = block.columns.map(function (c) { return typeof c === 'string' ? { key: c } : c; });
+    var present = cols.filter(function (c) { return rows.some(function (r) { return pick(r, c.key).found; }); });
+    if (!present.length) return fail('no_column', '声明的列 ' + cols.map(function (c) { return c.key; }).join('、') + ' 在回包里都不存在');
+    var missingCols = cols.filter(function (c) { return present.indexOf(c) < 0; }).map(function (c) { return c.key; });
+    if (missingCols.length) return fail('missing_path', '列「' + missingCols.join('、') + '」在回包里不存在');
+    var shown = rows.slice(0, MAX_ROWS).map(function (r) {
+      var o = {};
+      cols.forEach(function (c) {
+        var x = pick(r, c.key);
+        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? x.value : null;
+      });
+      return o;
+    });
+    var hasValue = shown.some(function (o) { return cols.some(function (c) { return o[c.key] !== null; }); });
+    if (!hasValue) return fail('all_null', '所有展示列的值都为空');
+    var first = shown.find(function (o) { return cols.some(function (c) { return o[c.key] !== null; }); });
+    return {
+      ok: true, state: 'ok', rows: rows.length, shown: shown,
+      columns: cols.map(function (c) { return { key: c.key, label: c.label || c.key }; }),
+      // 表格按原值显示，可见文本也用原值，宿主才能和渲染结果逐字比对
+      visible: cols.map(function (c) { return first[c.key]; }).filter(function (x) { return x !== null; }).map(String),
+      signature: 'ok|list|' + cols.map(function (c) { return c.key; }).join(','),
+    };
+  }
+
   /**
    * 对真实回包判定一个区块。root 为 { data, objects }。
    * 返回 { ok, state, reason, value?, rows?, columns?, visible[], signature, caption? }。
@@ -114,66 +141,55 @@ export function createDesktopBlockEngine() {
     if (!rows.length) return fail('type_error', '路径「' + path + '」的元素不是对象');
 
     if (block.derived) {
-      var d = block.derived;
-      if (d.agg === 'count') {
-        return { ok: true, state: 'ok', value: rows.length, rows: rows.length, visible: [fmtScalar(rows.length)],
-          caption: derivedCaption(block), signature: 'ok|derived|count' };
-      }
-      var nums = [];
-      var dens = [];
-      var excluded = 0;
-      for (var i = 0; i < rows.length; i++) {
-        var a = pick(rows[i], d.field);
-        var b = d.agg === 'ratio' ? pick(rows[i], d.denominator) : { found: true, value: 0 };
-        var av = a.found ? a.value : undefined;
-        var bv = b.found ? b.value : undefined;
-        if (!isNum(av) || (d.agg === 'ratio' && !isNum(bv))) { excluded++; continue; }
-        nums.push(av);
-        if (d.agg === 'ratio') dens.push(bv);
-      }
-      if (!nums.length) {
-        var seen = rows.some(function (r) { return pick(r, d.field).found; });
-        return fail(seen ? 'all_null' : 'missing_path', '输入字段「' + d.field + '」' + (seen ? '没有有效数值' : '在回包里不存在'));
-      }
-      var out;
-      var sum = nums.reduce(function (s, x) { return s + x; }, 0);
-      if (d.agg === 'sum') out = sum;
-      else if (d.agg === 'avg') out = sum / nums.length;
-      else if (d.agg === 'min') out = Math.min.apply(null, nums);
-      else if (d.agg === 'max') out = Math.max.apply(null, nums);
-      else {
-        var den = dens.reduce(function (s, x) { return s + x; }, 0);
-        if (den === 0) return fail('zero_denominator', '分母「' + d.denominator + '」合计为 0，比率无法计算');
-        out = sum / den;
-      }
-      if (!isNum(out)) return fail('type_error', '派生结果不是有限数值');
-      return { ok: true, state: 'ok', value: out, rows: rows.length, excluded: excluded, visible: [fmtScalar(out)],
-        caption: derivedCaption(block) + (excluded ? '；排除缺值行 ' + excluded : ''), signature: 'ok|derived|' + d.agg };
+      var stat = evaluateDerived(block, rows);
+      // 同一区块既有统计又有展示列：两者都要显示，任何一边不合格都不算通过
+      if (!stat.ok || !block.columns || !block.columns.length) return stat;
+      var table = evaluateTable(block, rows);
+      if (!table.ok) return table;
+      return Object.assign({}, stat, { shown: table.shown, columns: table.columns,
+        visible: stat.visible.concat(table.visible), signature: stat.signature + '|' + table.signature });
     }
 
-    var cols = block.columns.map(function (c) { return typeof c === 'string' ? { key: c } : c; });
-    var present = cols.filter(function (c) { return rows.some(function (r) { return pick(r, c.key).found; }); });
-    if (!present.length) return fail('no_column', '声明的列 ' + cols.map(function (c) { return c.key; }).join('、') + ' 在回包里都不存在');
-    var missingCols = cols.filter(function (c) { return present.indexOf(c) < 0; }).map(function (c) { return c.key; });
-    if (missingCols.length) return fail('missing_path', '列「' + missingCols.join('、') + '」在回包里不存在');
-    var shown = rows.slice(0, MAX_ROWS).map(function (r) {
-      var o = {};
-      cols.forEach(function (c) {
-        var x = pick(r, c.key);
-        o[c.key] = x.found && (isNum(x.value) || typeof x.value === 'boolean' || (typeof x.value === 'string' && x.value.trim())) ? x.value : null;
-      });
-      return o;
-    });
-    var hasValue = shown.some(function (o) { return cols.some(function (c) { return o[c.key] !== null; }); });
-    if (!hasValue) return fail('all_null', '所有展示列的值都为空');
-    var first = shown.find(function (o) { return cols.some(function (c) { return o[c.key] !== null; }); });
-    return {
-      ok: true, state: 'ok', rows: rows.length, shown: shown,
-      columns: cols.map(function (c) { return { key: c.key, label: c.label || c.key }; }),
-      // 表格按原值显示，可见文本也用原值，宿主才能和渲染结果逐字比对
-      visible: cols.map(function (c) { return first[c.key]; }).filter(function (x) { return x !== null; }).map(String),
-      signature: 'ok|list|' + cols.map(function (c) { return c.key; }).join(','),
-    };
+    return evaluateTable(block, rows);
+  }
+
+  /** 统计值：按声明对明细行做受控计算 */
+  function evaluateDerived(block, rows) {
+    var d = block.derived;
+    if (d.agg === 'count') {
+      return { ok: true, state: 'ok', value: rows.length, rows: rows.length, visible: [fmtScalar(rows.length)],
+        caption: derivedCaption(block), signature: 'ok|derived|count' };
+    }
+    var nums = [];
+    var dens = [];
+    var excluded = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var a = pick(rows[i], d.field);
+      var b = d.agg === 'ratio' ? pick(rows[i], d.denominator) : { found: true, value: 0 };
+      var av = a.found ? a.value : undefined;
+      var bv = b.found ? b.value : undefined;
+      if (!isNum(av) || (d.agg === 'ratio' && !isNum(bv))) { excluded++; continue; }
+      nums.push(av);
+      if (d.agg === 'ratio') dens.push(bv);
+    }
+    if (!nums.length) {
+      var seen = rows.some(function (r) { return pick(r, d.field).found; });
+      return fail(seen ? 'all_null' : 'missing_path', '输入字段「' + d.field + '」' + (seen ? '没有有效数值' : '在回包里不存在'));
+    }
+    var out;
+    var sum = nums.reduce(function (s, x) { return s + x; }, 0);
+    if (d.agg === 'sum') out = sum;
+    else if (d.agg === 'avg') out = sum / nums.length;
+    else if (d.agg === 'min') out = Math.min.apply(null, nums);
+    else if (d.agg === 'max') out = Math.max.apply(null, nums);
+    else {
+      var den = dens.reduce(function (s, x) { return s + x; }, 0);
+      if (den === 0) return fail('zero_denominator', '分母「' + d.denominator + '」合计为 0，比率无法计算');
+      out = sum / den;
+    }
+    if (!isNum(out)) return fail('type_error', '派生结果不是有限数值');
+    return { ok: true, state: 'ok', value: out, rows: rows.length, excluded: excluded, visible: [fmtScalar(out)],
+      caption: derivedCaption(block) + (excluded ? '；排除缺值行 ' + excluded : ''), signature: 'ok|derived|' + d.agg };
   }
 
   function derivedCaption(block) {
