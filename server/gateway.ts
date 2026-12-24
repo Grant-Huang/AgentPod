@@ -3,9 +3,8 @@ import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { FIGURE_NAMES } from '../src/shared/figureLayout.ts';
 import { errorOutcome, recordStage, traceStage } from './observability.ts';
-import fs from 'fs';
 import path from 'path';
-import { isPlainObject, readJsonFile, writeJsonFile } from './jsonFile.ts';
+import { isPlainObject, readJsonFile, restrictToOwner, writeJsonFile } from './jsonFile.ts';
 import {
   type Content,
   type FunctionDeclaration,
@@ -58,12 +57,7 @@ const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
 function readRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
   const file = runtimeKeysFile();
   const keys = readJsonFile(file, '密钥', isPlainObject) ?? {};
-  try {
-    // 收紧旧文件的权限：早先写入时没有限制，同机其他用户可读
-    if (fs.statSync(file).mode & 0o077) fs.chmodSync(file, 0o600);
-  } catch {
-    // 文件不存在，或文件系统不支持权限位：不影响读取
-  }
+  restrictToOwner(file);
   return keys;
 }
 

@@ -14,6 +14,7 @@ process.chdir(dir);
 const skills = await import('../server/skills.ts');
 const dags = await import('../server/dagEngine.ts');
 const gateway = await import('../server/gateway.ts');
+const worlds = await import('../server/world/config.ts');
 after(() => {
   process.chdir(root);
   fs.rmSync(dir, { recursive: true, force: true });
@@ -102,6 +103,22 @@ describe('状态文件保护', () => {
       assert.throws(() => governance.updateWorkspaceGovernancePrefs({ conflictPolicy: 'replace' }), /工作区偏好保存失败/));
     assert.equal(governance.getWorkspaceGovernancePrefs().conflictPolicy, 'create_copy');
     fs.rmSync(PREFS);
+  });
+
+  it('世界令牌文件：手工创建的文件读取时收紧为 0600；环境变量优先', () => {
+    const file = path.join(dir, 'tokens.json');
+    process.env.AGENTPOD_WORLD_TOKENS_FILE = file;
+    fs.writeFileSync(file, '{"STATE_TEST_TOKEN":"fake-file"}');
+    fs.chmodSync(file, 0o644);
+    try {
+      assert.equal(worlds.resolveWorldToken('STATE_TEST_TOKEN'), 'fake-file');
+      assert.equal(mode(file), 0o600);
+      process.env.STATE_TEST_TOKEN = 'fake-env';
+      assert.equal(worlds.resolveWorldToken('STATE_TEST_TOKEN'), 'fake-env');
+    } finally {
+      delete process.env.STATE_TEST_TOKEN;
+      delete process.env.AGENTPOD_WORLD_TOKENS_FILE;
+    }
   });
 
   it('密钥文件：权限 0600，旧文件读取时收紧；损坏不覆盖，写入失败报错', () => {

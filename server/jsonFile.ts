@@ -38,3 +38,12 @@ export function writeJsonFile(file: string, label: string, data: unknown, indent
 
 export const isPlainObject = (v: unknown): v is Record<string, unknown> =>
   Boolean(v) && typeof v === 'object' && !Array.isArray(v);
+
+/** 密钥类文件读取时收紧为仅本人可读：手工创建或早先写入的文件，同机其他用户可能读得到。 */
+export function restrictToOwner(file: string): void {
+  try {
+    if (fs.statSync(file).mode & 0o077) fs.chmodSync(file, 0o600);
+  } catch {
+    // 文件不存在，或文件系统不支持权限位：不影响读取
+  }
+}

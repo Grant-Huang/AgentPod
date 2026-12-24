@@ -33,11 +33,11 @@
 - **现状**：`server/desktopThrottle.ts`。具体数字是第一版的经验值，不是标准，所以不写在这里。
 - **详见**：[`DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md) 反模式 7。
 
-### 4. 密钥只走环境变量，不进配置、不进错误提示
+### 4. 密钥只放环境变量或仅本人可读的密钥文件，不进配置、不进错误提示
 
-- **规则**：令牌只通过环境变量传入；子进程只拿到显式声明的变量，不继承 AgentPod 的全部环境；对方服务返回的 `message` 一律不转发；界面上的错误提示用固定短语，不带地址、端口、主机名、环境变量名、命令参数和令牌。
-- **为什么**：这个服务可能通过隧道对外发布，错误提示和日志都可能被看到；令牌是唯一的凭据，泄漏一次就等于失守。
-- **现状**：子进程环境只有 `PATH`、`HOME` 加显式声明的变量（`server/world/stdioCaller.ts`）；回包 `message` 不转发（`server/world/wire.ts`）；远端通道的错误是固定短语（`server/world/httpCaller.ts`）；模型与搜索接口的报错按状态码归类成固定短语，原文脱敏后只写服务日志，未处理的请求异常同样处理（`server/publicErrors.ts`）。
+- **规则**：密钥和令牌只有两个来源：环境变量，或设置页写入的独立密钥文件（权限 `0600`，已 gitignore），两处都有时以环境变量为准；配置文件只写变量名，接口和界面只返回掩码或“是否已配置”，不返回原值；子进程只拿到显式声明的变量，不继承 AgentPod 的全部环境；对方服务返回的 `message` 一律不转发；界面上的错误提示用固定短语，不带地址、端口、主机名、环境变量名、命令参数和令牌。
+- **为什么**：这个服务可能通过隧道对外发布，错误提示和日志都可能被看到；令牌是唯一的凭据，泄漏一次就等于失守。允许在设置页保存，是为了不用登录服务器、重启服务就能换密钥；文件是明文，靠权限保护，所以能读到服务账号文件的人仍能读到它。
+- **现状**：模型与搜索密钥存 `.agentpod_runtime_keys.json`（`server/gateway.ts`），世界令牌存 `.agentpod_world_tokens.json`（`server/world/config.ts`），写入即 `0600`，读取时发现权限过宽会自动收紧；没有列在设置页里的密钥（如 `GEMINI_API_KEY`）只接受环境变量。子进程环境只有 `PATH`、`HOME` 加显式声明的变量（`server/world/stdioCaller.ts`）；回包 `message` 不转发（`server/world/wire.ts`）；远端通道的错误是固定短语（`server/world/httpCaller.ts`）；模型与搜索接口的报错按状态码归类成固定短语，原文脱敏后只写服务日志，未处理的请求异常同样处理（`server/publicErrors.ts`）。
 - **详见**：[`WORLD_ADAPTER.md`](WORLD_ADAPTER.md)、[`AUTH.md`](AUTH.md)。
 
 ### 5. 默认只监听本机，对外必须先配登录

@@ -35,6 +35,7 @@
  *    **下一次独立调用**才会重新拉起；同一次调用内不自动重试。
  */
 import { createHmac, randomBytes } from 'node:crypto';
+import { restrictToOwner } from '../jsonFile.ts';
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
@@ -242,6 +243,7 @@ function loadStoredWorldTokens(): Record<string, string> {
   try {
     const file = TOKEN_FILE();
     if (!fs.existsSync(file)) return {};
+    restrictToOwner(file);
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
     const out: Record<string, string> = {};
