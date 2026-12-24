@@ -154,7 +154,9 @@ describe('真实 MOM-MCP world-adapter 双端联调', { skip: BIN && FIXTURE ? f
 
   it('MOM-MCP#413 过滤后的日历过账是未知，不显示成 0', async () => {
     assert.equal(typeof (await viaAgentPod('mes.warehouse.read_overview', {})).data.calendar_postings, 'object');
-    for (const args of [{ item_id: 'FRAME' }, { location: 'FG' }, { item_id: 'FRAME', location: 'FG' }]) {
+    for (const args of [{ item_id: 'FRAME' }, { location: 'FG' }, { item_id: 'FRAME', location: 'FG' },
+      // 有库存行的物料：空集会跳过字段核对，必须用非空结果才能验到
+      { item_id: 'WA-RAW' }, { item_id: 'WA-RAW', location: 'RAW-01' }]) {
       const { data } = await viaAgentPod('mes.warehouse.read_overview', args);
       assert.ok('calendar_postings' in data && data.calendar_postings === null, JSON.stringify(args));
     }
