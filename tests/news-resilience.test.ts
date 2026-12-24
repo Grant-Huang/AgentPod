@@ -73,13 +73,14 @@ describe('OpenAI 兼容通道：429 / 404 / 输出上限', () => {
   });
 
   it('429 且等待过久：不原地等，立即抛出带建议等待时间的 GatewayHttpError', async () => {
-    const ep = await fakeEndpoint([{ status: 429, headers: { 'retry-after': '120' }, body: { error: { message: 'x'.repeat(500) } } }]);
+    const ep = await fakeEndpoint([{ status: 429, headers: { 'retry-after': '120' }, body: { error: { message: 'org-secret at http://10.0.0.8 ' + 'x'.repeat(500) } } }]);
     try {
       await assert.rejects(call({ provider: 'local', modelId: 'm', baseUrl: ep.baseUrl }), (e: any) => {
         assert.ok(e instanceof GatewayHttpError);
         assert.equal(e.isRateLimited, true);
         assert.equal(e.retryAfterMs, 120_000);
-        assert.match(e.message, /建议 120\.0s 后重试/); // 正文被截断后提示仍在
+        assert.match(e.message, /请求过于频繁.*建议 120\.0s 后重试/);
+        assert.doesNotMatch(e.message, /org-secret|10\.0\.0\.8|xxx/, '上游正文不得转发');
         return true;
       });
       assert.equal(ep.seen.length, 1);

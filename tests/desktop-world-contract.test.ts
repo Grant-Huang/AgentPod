@@ -163,6 +163,7 @@ it('单对象参数必填，预览及运行态均按指定 ID 读取，列表策
   for (const listEnabled of [true, false]) {
     await registry.setOperationEnabled('mes', LIST.id, listEnabled);
     for (const mode of ['preview', 'runtime'] as const) {
+      resetDesktopThrottleForTests(); // 各轮参数相同：不清空就会共用上一轮的结果，验证不到真实读取
       const invoke = (bindingId: string, params: Record<string, unknown>, trial: string) => {
         const req = { bindingId, params, mode, runSessionId: `${listEnabled}:${mode}:${trial}` };
         return mode === 'preview'

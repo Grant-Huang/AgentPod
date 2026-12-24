@@ -6,6 +6,7 @@ import fs from 'fs';
 import { fileURLToPath } from 'url';
 import type { ViteDevServer } from 'vite';
 import { createAuth, loadSessionSecret, requireDirectLocal, resolveAuthMode } from './server/auth.ts';
+import { publicErrorHandler } from './server/publicErrors.ts';
 import { DESKTOP_HOST_FRAME_SRC_POLICY } from './src/shared/desktopTypes.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from './src/shared/types.ts';
 
@@ -139,17 +140,7 @@ async function startServer() {
     }
   }
 
-  app.use(
-    (
-      err: unknown,
-      _req: express.Request,
-      res: express.Response,
-      _next: express.NextFunction
-    ) => {
-      const message = err instanceof Error ? err.message : '服务器处理请求时发生异常';
-      res.status(400).json({ error: message });
-    }
-  );
+  app.use(publicErrorHandler);
 
   const httpServer = app.listen(PORT, authMode.host, () => {
     console.log(`SheetFlow A2UI server listening on http://${authMode.host}:${PORT}`);

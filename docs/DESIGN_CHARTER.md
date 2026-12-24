@@ -28,7 +28,7 @@
 
 ### 3. 刷新频率由服务端强制，不靠页面自觉
 
-- **规则**：桌面对外部世界的读取，在服务端限制“相同调用的最短间隔”和“每个绑定每分钟的调用总数”，并限制页面声明的刷新间隔上限。
+- **规则**：桌面对外部世界的读取，在服务端限制“相同调用的最短间隔”和“每个绑定每分钟的调用总数”，并限制页面声明的刷新间隔上限。多个页面合计也受限：相同读取共用一次结果，同一来源的同一操作另有总量上限。
 - **为什么**：页面是模型写的，`setInterval` 高频轮询没法靠提示词杜绝；多个桌面同时打开，就是对生产库的无限轮询。
 - **现状**：`server/desktopThrottle.ts`。具体数字是第一版的经验值，不是标准，所以不写在这里。
 - **详见**：[`DESKTOP_ARCHITECTURE_PRINCIPLES.md`](DESKTOP_ARCHITECTURE_PRINCIPLES.md) 反模式 7。
@@ -37,7 +37,7 @@
 
 - **规则**：令牌只通过环境变量传入；子进程只拿到显式声明的变量，不继承 AgentPod 的全部环境；对方服务返回的 `message` 一律不转发；界面上的错误提示用固定短语，不带地址、端口、主机名、环境变量名、命令参数和令牌。
 - **为什么**：这个服务可能通过隧道对外发布，错误提示和日志都可能被看到；令牌是唯一的凭据，泄漏一次就等于失守。
-- **现状**：子进程环境只有 `PATH`、`HOME` 加显式声明的变量（`server/world/stdioCaller.ts`）；回包 `message` 不转发（`server/world/wire.ts`）；远端通道的错误是固定短语（`server/world/httpCaller.ts`）。
+- **现状**：子进程环境只有 `PATH`、`HOME` 加显式声明的变量（`server/world/stdioCaller.ts`）；回包 `message` 不转发（`server/world/wire.ts`）；远端通道的错误是固定短语（`server/world/httpCaller.ts`）；模型与搜索接口的报错按状态码归类成固定短语，原文脱敏后只写服务日志，未处理的请求异常同样处理（`server/publicErrors.ts`）。
 - **详见**：[`WORLD_ADAPTER.md`](WORLD_ADAPTER.md)、[`AUTH.md`](AUTH.md)。
 
 ### 5. 默认只监听本机，对外必须先配登录

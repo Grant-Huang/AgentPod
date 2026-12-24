@@ -1,3 +1,4 @@
+import { redactSecrets, upstreamHint } from './publicErrors.ts';
 import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { FIGURE_NAMES } from '../src/shared/figureLayout.ts';
@@ -421,7 +422,8 @@ async function callTavily(
       if (res.status === 432 || res.status === 433) {
         throw new Error(`Tavily 额度已用尽或超出套餐限制（${res.status}）：请检查账户用量。`);
       }
-      throw new Error(`Tavily 搜索接口返回错误 (${res.status}): ${errText.slice(0, 200)}`);
+      console.warn(`[tavily] HTTP ${res.status}: ${redactSecrets(errText, apiKey).slice(0, 180)}`);
+      throw new Error(`Tavily 搜索接口返回错误（${res.status}）：${upstreamHint(res.status, errText)}`);
     } finally {
       clearTimeout(timer);
     }
@@ -1566,7 +1568,11 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
           await new Promise((r) => setTimeout(r, 600));
           continue;
         }
-        throw err;
+        console.warn(`[gateway] gemini/${endpoint.modelId} ${redactSecrets(msg, resolveEndpointApiKey('gemini')).slice(0, 180)}`);
+        // SDK 的报错把上游正文原样放在 message 里，换成固定短语；没有状态码的是连接故障
+        const status = (err as { status?: unknown })?.status;
+        if (typeof status !== 'number') throw connectionError('Gemini', err);
+        throw new GatewayHttpError(`Gemini 返回错误（${status}）：${upstreamHint(status, msg)}`, { status });
       }
     }
     if (!response) {
@@ -1762,15 +1768,15 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
 
   if (!res.ok) {
     console.warn(
-      `[gateway] ${endpoint.provider}/${endpoint.modelId} HTTP ${res.status}: ${errText.slice(0, 180)}`
+      `[gateway] ${endpoint.provider}/${endpoint.modelId} HTTP ${res.status}: ${redactSecrets(errText, apiKey).slice(0, 180)}`
     );
     const retryAfterMs =
       res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after'), errText) : undefined;
     const code = extractErrorCode(errText);
-    // 错误正文只保留前 240 字符；建议等待时间单独追加，避免被截断丢失
+    // 错误正文不转发给用户（宪章第 4 条），只用来归类；建议等待时间由我们自己算出
     const hint = retryAfterMs !== undefined ? ` [建议 ${(retryAfterMs / 1000).toFixed(1)}s 后重试]` : '';
     throw new GatewayHttpError(
-      `${meta.label} 返回错误 (${res.status}): ${errText.slice(0, 240)}${hint}`,
+      `${meta.label} 返回错误（${res.status}）：${upstreamHint(res.status, errText)}${hint}`,
       { status: res.status, retryAfterMs, code }
     );
   }

@@ -346,6 +346,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── skills.ts              # 内置/自定义 Skills 与 Tools 管理、skills.sh 导入与试跑测试
 │   ├── shiftAttainment.ts     # 班次达成偏差分析：按契约名读取、门禁与事实/线索/缺口分类（界面见 src/components/ShiftAttainmentRunner.tsx）
 │   ├── attainmentNarration.ts # 班次达成的会话叙述：模型复述，服务端核对证据编号与数字
+│   ├── publicErrors.ts        # 给用户的错误提示：上游报错归类成固定短语，原文脱敏后只写日志
 │   ├── jsonFile.ts            # 状态文件安全读写：损坏不覆盖、原子写入、0600、写失败报错
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
 │   ├── sqlWorker.ts           # 只读 SQL 执行线程（超时可中止，不阻塞主线程）

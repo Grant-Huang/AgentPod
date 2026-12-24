@@ -136,6 +136,14 @@ function declarationError(w: WorldRegistration, caps: WorldCapabilities): string
   if (id && w.domain && id !== w.domain) return `配置声明的业务域「${w.domain}」与世界卡片声明的「${id}」不一致，请改正配置中的 domain`;
 }
 
+/**
+ * 真正调用外部世界之前的关口，由调用方按需提供（桌面用它做跨页面限频与共用）。
+ * 权限、参数校验在它之前，引用登记和来源核对在它之后，所以共用结果不会绕过任何检查。
+ */
+export type SourceReadGate = <T>(source: { worldId: string; operation: string; key: string }, call: () => Promise<T>) => Promise<T>;
+
+const directRead: SourceReadGate = (_source, call) => call();
+
 export class WorldRegistry {
   // 缺少实例时，不能把重启/重新握手前的游标当成当前来源的游标。
   private readonly sessions = new Map<string, string>();
@@ -560,7 +568,7 @@ export class WorldRegistry {
     return null;
   }
 
-  async observe(worldId: string, req: ObserveRequest): Promise<ObserveResult & ReadEvidence> {
+  async observe(worldId: string, req: ObserveRequest, through: SourceReadGate = directRead): Promise<ObserveResult & ReadEvidence> {
     const w = this.get(worldId);
     if (!req?.selection?.type) throw new WorldError('INVALID_ARGUMENT', 'selection.type 必填');
     if (req.limit !== undefined && !(Number.isInteger(req.limit) && req.limit >= 1 && req.limit <= MAX_PAGE)) {
@@ -585,7 +593,8 @@ export class WorldRegistry {
       const session = this.session(worldId);
       const operation = operationsOf(caps).find(matches)?.id ?? `${req.selection.type}:${mode}`;
       const rowLimit = req.limit ?? MAX_READ_ROWS;
-      const r = await traceStage('world.source.observe', () => runReadWithBudget({
+      const key = JSON.stringify([worldId, session, caps.card?.cardRevision, operation, req]);
+      const r = await through({ worldId, operation, key }, () => traceStage('world.source.observe', () => runReadWithBudget({
         worldId,
         operation,
         version: caps.card?.cardRevision ?? 'unknown',
@@ -595,7 +604,7 @@ export class WorldRegistry {
           return parsed;
         },
         isEmpty: (value) => value.objects.length === 0,
-      }));
+      })));
       this.assertCurrent(worldId, caps, session);
       this.trackTimeline(worldId, r.timeContext?.timelineVersion);
       // 把后端游标包成绑定了世界和来源纪元的对外游标
@@ -609,7 +618,7 @@ export class WorldRegistry {
     }
   }
 
-  async subscribe(worldId: string, req: SubscribeRequest): Promise<SubscribeResult & ReadEvidence> {
+  async subscribe(worldId: string, req: SubscribeRequest, through: SourceReadGate = directRead): Promise<SubscribeResult & ReadEvidence> {
     const w = this.get(worldId);
     if (!req?.cursor) throw new WorldError('INVALID_ARGUMENT', 'cursor 必填');
     if (req.limit !== undefined && !(Number.isInteger(req.limit) && req.limit >= 1 && req.limit <= MAX_PAGE)) {
@@ -628,7 +637,8 @@ export class WorldRegistry {
       const session = this.session(worldId);
       const operation = operationsOf(caps).find((o) => o.kind === 'subscribe')?.id ?? 'subscribe';
       const rowLimit = req.limit ?? MAX_READ_ROWS;
-      const r = await traceStage('world.source.subscribe', () => runReadWithBudget({
+      const key = JSON.stringify([worldId, session, caps.card?.cardRevision, operation, req]);
+      const r = await through({ worldId, operation, key }, () => traceStage('world.source.subscribe', () => runReadWithBudget({
         worldId,
         operation,
         version: caps.card?.cardRevision ?? 'unknown',
@@ -638,7 +648,7 @@ export class WorldRegistry {
           return parsed;
         },
         isEmpty: (value) => value.events.length === 0,
-      }));
+      })));
       this.assertCurrent(worldId, caps, session);
       if (this.trackTimeline(worldId, r.timeContext?.timelineVersion)) {
         throw new WorldError('CURSOR_EXPIRED', '时间线已变更，游标作废，请重新读取');
@@ -661,7 +671,7 @@ export class WorldRegistry {
    * refs 是**会话级**的引用记录（调用方每个对话/运行一份）：引用型参数只认这里登记过的值。
    * 来源系统换了（来源纪元变化）旧引用自动失效。
    */
-  async query(worldId: string, req: QueryRequest, ctx: { refs: ReferenceLedger }): Promise<QueryResult & ReadEvidence> {
+  async query(worldId: string, req: QueryRequest, ctx: { refs: ReferenceLedger; through?: SourceReadGate }): Promise<QueryResult & ReadEvidence> {
     const w = this.get(worldId);
     if (!req || typeof req.operation !== 'string' || !req.operation) throw new WorldError('INVALID_ARGUMENT', 'operation 必填');
     const caps = await this.capabilities(worldId);
@@ -678,7 +688,8 @@ export class WorldRegistry {
     const args = validateQueryArguments(op, req.arguments ?? {}, refCtx);
     try {
       const session = this.session(worldId);
-      const r = await traceStage('world.source.query', () => runReadWithBudget({
+      const key = JSON.stringify([worldId, session, card.cardRevision, op.id, args]);
+      const r = await (ctx.through ?? directRead)({ worldId, operation: op.id, key }, () => traceStage('world.source.query', () => runReadWithBudget({
         worldId,
         operation: op.id,
         version: card.cardRevision,
@@ -688,7 +699,7 @@ export class WorldRegistry {
         },
         validate: (value) => noteOrCheckQueryFields(worldId, op.id, card.cardRevision, op.fields ?? [], value.data),
         isEmpty: (value) => Array.isArray(value.data.items) && value.data.items.length === 0,
-      }));
+      })));
       this.assertCurrent(worldId, caps, session);
       // 快照/周期类结果必须带观测时间：否则模型会把旧数据说成实时
       if ((op.freshness?.mode === 'snapshot' || op.freshness?.mode === 'periodic') && !r.asOf) {
