@@ -341,6 +341,21 @@ export function closeJsonTail(text: string): string | null {
   return !inString && open.length && /["\]}]$/.test(text.trimEnd()) ? text.trimEnd() + open.reverse().join('') : null;
 }
 
+/**
+ * 有的模型（实测 gpt-oss-120b）会把整页 HTML 多转义一层：JSON 解码后仍是 `<html lang=\"zh\">\n…`，页面是坏的。
+ * 只在整页都被转义时还原一次：没有真实换行、每个双引号前都有反斜杠，且标签之间或属性上能看到转义痕迹。
+ * 正常页面的属性带未转义的双引号，不会命中，脚本里自带的 `\n`、`\"` 保持原样；解不开时也原样返回，交给后面的校验。
+ */
+export function unescapeWholeHtml(html: string): string {
+  if (/[\r\n]/.test(html) || /(?<!\\)"/.test(html)) return html;
+  if (!/^<!doctype html>\s*\\[rn]/i.test(html) && !/<[a-z][^<>"]*=\\"/i.test(html)) return html;
+  try {
+    return (JSON.parse(`"${html}"`) as string).trim();
+  } catch {
+    return html;
+  }
+}
+
 function extractJsonObject(text: string, finished = false): Record<string, unknown> {
   const trimmed = text.trim();
   // 裸 JSON 的 HTML 里也可能有 Markdown 围栏；只在外层有包装时拆围栏。
@@ -1657,7 +1672,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   let html: string;
   try {
     parsed = extractJsonObject(resp.text || '');
-    html = typeof parsed.html === 'string' ? parsed.html.trim() : '';
+    html = typeof parsed.html === 'string' ? unescapeWholeHtml(parsed.html.trim()) : '';
     if (!html || (!/<html/i.test(html) && !/<body/i.test(html) && !/<div/i.test(html))) {
       throw new Error('模型未生成有效的 HTML5 桌面代码');
     }

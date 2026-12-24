@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { canonicalBindingIds, checkBindingIds, emptySpec } from '../src/shared/desktopSpec.ts';
 import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
-import { designDesktopWithLLM, formatBindingIdsForPrompt } from '../server/desktopDesigner.ts';
+import { designDesktopWithLLM, unescapeWholeHtml, formatBindingIdsForPrompt } from '../server/desktopDesigner.ts';
 import type { WorldBackend } from '../server/world/backend.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 
@@ -145,5 +145,33 @@ describe('designDesktopWithLLM：标准 ID 进提示词，输出后只校验', (
     assert.ok(d.warnings.some((w) => /my_alias/.test(w) && /wo_list/.test(w)));
     assert.equal(d.manifest.operations[0].id, 'my_alias');
     assert.match(d.html, /invoke\('my_alias'\)/, '页面里的调用没有被改写，和 Manifest 保持一致');
+  });
+});
+
+describe('整页 HTML 被模型多转义一层', () => {
+  const page = `<!DOCTYPE html>\n<html lang="zh-CN">\n<body>\n<div data-ap-block="qty"></div>\n<script>var a = "x\\ny", b = 'say \\"hi\\"';</script>\n</body>\n</html>`;
+  const escaped = (s: string) => JSON.stringify(s).slice(1, -1);
+
+  it('生成流程里还原后占位可识别，不再报缺区块', async () => {
+    const design = async (html: string) => designDesktopWithLLM({
+      prompt: '做看板', endpoint: ENDPOINT, reg: makeRegistry(), spec: specWith(),
+      invokeModel: async () => ({ text: JSON.stringify({ ...JSON.parse(pageWith('wo_list')), html }), toolCalls: [] }),
+    });
+    const d = await design(escaped(page));
+    assert.equal(d.html, page);
+    assert.ok(!d.warnings.some((w) => /缺少必需区块/.test(w)), d.warnings.join());
+  });
+
+  it('只还原整页被转义的情况：正常页面、单行页面、只有局部转义的都原样保留', () => {
+    assert.equal(unescapeWholeHtml(escaped(page)), page);
+    assert.equal(unescapeWholeHtml(escaped(page.replace(/\n/g, ''))), page.replace(/\n/g, ''), '没有换行的页面也能还原');
+    for (const ok of [
+      page,
+      page.replace(/\n/g, ''),
+      `<html><body><script>var s = 'a\\nb \\"c\\"';</script></body></html>`,
+      `<html lang='zh'><body><p title='x'>1</p></body></html>`,
+    ]) assert.equal(unescapeWholeHtml(ok), ok);
+    const broken = `<div class=\\"a\\">\\q</div>`;
+    assert.equal(unescapeWholeHtml(broken), broken, '解不开时不改');
   });
 });
