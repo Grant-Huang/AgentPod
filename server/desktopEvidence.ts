@@ -1,4 +1,5 @@
 import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
+import { excludedInPage } from './desktopDecisions.ts';
 import { missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import type { DesktopDesignSpec, SpecReadiness } from '../src/shared/desktopSpec.ts';
 import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
@@ -55,7 +56,7 @@ const seal = (p: EvidencePayload): string => {
   return body + '.' + createHmac('sha256', key).update(body).digest('base64url');
 };
 
-/** 共同前置检查：区块占位、Manifest 区块与规格一致。失败抛带区块 ID 的明确错误。 */
+/** 共同前置检查：区块占位、Manifest 区块与规格一致，页面没有带回用户排除的内容。失败抛带区块 ID 的明确错误。 */
 export function assertCandidateMatchesBlocks(html: string, manifest: { blocks?: unknown }, spec: DesktopDesignSpec): void {
   if (JSON.stringify(manifest.blocks ?? []) !== JSON.stringify(spec.blocks)) {
     throw new PreviewEvidenceError('BLOCKS_CHANGED', '必需区块的映射与已确认的规格不一致，请重新生成并核对');
@@ -67,6 +68,11 @@ export function assertCandidateMatchesBlocks(html: string, manifest: { blocks?: 
       '页面缺少必需区块的占位：' + missing.map((b) => b.label + '（data-ap-block="' + b.id + '"）').join('、'),
       missing.map((b) => b.id),
     );
+  }
+  // 用户排除的内容不能经由页面代码绕过规格重新出现（#306 W2）
+  const readded = excludedInPage(html, spec.decisions);
+  if (readded.length) {
+    throw new PreviewEvidenceError('EXCLUDED_CONTENT', '页面仍包含已排除的内容：' + readded.join('、') + '。请让设计助手移除后重新核验');
   }
 }
 
