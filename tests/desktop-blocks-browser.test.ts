@@ -32,7 +32,7 @@ const block = (over: Partial<DesktopRequiredBlock> = {}): DesktopRequiredBlock =
 const MANIFEST_OPS = [{ id: 'orders', worldId: 'mes', operationId: 'op' }];
 
 /** 在浏览器里跑一页：返回 iframe 的可见文本与宿主收到的区块报告 */
-async function run(opts: { body: string; script?: string; blocks: DesktopRequiredBlock[]; reply: unknown; mode?: 'preview' | 'runtime'; waitMs?: number }) {
+async function run(opts: { body: string; script?: string; blocks: DesktopRequiredBlock[]; reply: unknown; mode?: 'preview' | 'runtime'; waitMs?: number; then?: (page: any, frame: any) => Promise<void> }) {
   assert.ok(browser, skipReason);
   const html = wrapDesktopHtmlWithBridge(
     `<!DOCTYPE html><html><body>${opts.body}<script>${opts.script ?? ''}</script></body></html>`,
@@ -59,6 +59,7 @@ async function run(opts: { body: string; script?: string; blocks: DesktopRequire
     }, { html, reply: opts.reply, token: TOKEN });
     await page.waitForTimeout(opts.waitMs ?? 2200);
     const frame = page.frames().find((f: any) => f !== page.mainFrame());
+    await opts.then?.(page, frame);
     const text: string = await frame.evaluate(() => document.body.innerText);
     const reports = await page.evaluate(() => (window as any).reports);
     const invokes = await page.evaluate(() => (window as any).invokes);
@@ -108,6 +109,68 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     for (const b of blocks) assert.equal(r.checks[b.id].ok, true, b.id + '：' + r.checks[b.id].reason);
     assert.match(r.text, /异常 1 · 其他 0 · 未给出状态 1/);
     assert.match(r.text, /<b>超长设备/);
+  }));
+
+  it('区块图随 iframe 宽度重画：字号不缩放、文字不出卡片也不互压，重画后仍通过核验', guard(async () => {
+    const at = (h: number) => `2026-12-24T${String(h).padStart(2, '0')}:00:00+08:00`;
+    const items = Array.from({ length: 8 }, (_, i) => ({
+      eq: i === 0 ? '一号车间立式加工中心超长设备名称' : 'VMC-0' + i, st: ['down', 'run', 'setup', null][i % 4], s: at(i), e: at(i + 1), q: 1234567 + i * 1000,
+    }));
+    const make = (id: string, chart: DesktopRequiredBlock['chart']) => block({ id, columns: undefined, chart });
+    const blocks = [
+      make('tl', { kind: 'timeline', label: 'eq', state: 'st', start: 's', end: 'e', alert: ['down'] }),
+      make('an', { kind: 'andon', label: 'eq', state: 'st', alert: ['down'] }),
+      make('pa', { kind: 'pareto', label: 'eq', value: 'q', unit: '件' }),
+      make('tr', { kind: 'trend', label: 's', series: [{ key: 'q', label: '产量' }], unit: '件' }),
+    ];
+    const r = await run({
+      body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items } },
+      then: async (page, frame) => {
+        for (const width of [340, 520, 1200]) {
+          await page.evaluate((w: number) => { document.getElementById('f')!.style.width = w + 'px'; }, width);
+          await frame.evaluate(() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok))));
+          const problems: string[] = await frame.evaluate(() => {
+            const out: string[] = [];
+            document.querySelectorAll('[data-ap-block]').forEach((el) => {
+              const id = el.getAttribute('data-ap-block');
+              const card = el.querySelector('.apw-card')!.getBoundingClientRect();
+              if (el.scrollWidth > el.clientWidth) out.push(id + ' 横向溢出');
+              const svg = el.querySelector('svg') as SVGSVGElement | null;
+              if (!svg) return;
+              const scale = svg.getBoundingClientRect().width / svg.viewBox.baseVal.width;
+              if (Math.abs(scale - 1) > 0.01) out.push(`${id} 缩放 ${scale.toFixed(2)}`);
+              const texts = [...svg.querySelectorAll('text')].map((t) => ({ s: t.textContent, r: t.getBoundingClientRect() }));
+              texts.forEach((a, i) => {
+                if (a.r.left < card.left || a.r.right > card.right || a.r.bottom > card.bottom) out.push(`${id} “${a.s}”出界`);
+                texts.slice(i + 1).forEach((b) => {
+                  if (Math.min(a.r.bottom, b.r.bottom) - Math.max(a.r.top, b.r.top) > 5 && a.r.left < b.r.right && b.r.left < a.r.right) out.push(`${id} “${a.s}”与“${b.s}”重叠`);
+                });
+              });
+            });
+            return out;
+          });
+          assert.deepEqual(problems, [], `iframe 宽 ${width}px`);
+        }
+        // 清空旧报告再触发复核：下面的核验只看重画之后的画面
+        await page.evaluate((token: string) => {
+          (window as any).reports = {};
+          (document.getElementById('f') as HTMLIFrameElement).contentWindow!.postMessage({ __agentpodHost: true, token, type: 'block_probe' }, '*');
+        }, TOKEN);
+        await page.waitForFunction(() => Object.keys((window as any).reports).length === 4);
+      },
+    });
+    for (const b of blocks) assert.equal(r.checks[b.id].ok, true, b.id + '：' + r.checks[b.id].reason);
+  }));
+
+  it('明细超过上限时写来源的真实行数；页面脚本拿不到宿主绘图工具', guard(async () => {
+    const items = Array.from({ length: 500 }, (_, i) => ({ order_no: 'WO-' + i }));
+    const r = await run({
+      blocks: [block()], reply: { ok: true, data: { items } }, body: '<div id="k"></div><div data-ap-block="wip"></div>',
+      script: "document.getElementById('k').textContent = '__cardKit' in window.AgentPodDesktop ? '可见' : '不可见';",
+    });
+    assert.match(r.text, /共 500 行，仅显示前 50 行/);
+    assert.match(r.text, /不可见/);
+    assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
   }));
 
   it('页面脚本改写图上文字：复核发现，核验不通过', guard(async () => {

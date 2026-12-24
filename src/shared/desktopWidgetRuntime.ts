@@ -112,6 +112,11 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       '.apw-tbl td{padding:4px 10px;border-bottom:1px solid #f1f5f9;color:#1e293b;}',
       '.apw-tbl th.apw-num,.apw-tbl td.apw-num{text-align:right;}',
       '.apw-tbl tr:last-child td{border-bottom:none;}',
+      '.apw-rank{display:grid;grid-template-columns:minmax(64px,28%) 1fr 48px;gap:8px;align-items:center;min-height:22px;font-size:12px;font-variant-numeric:tabular-nums;}',
+      '.apw-rank-lbl{text-align:right;color:#334155;overflow-wrap:anywhere;}',
+      '.apw-rank-bar{display:flex;align-items:center;gap:6px;min-width:0;}',
+      '.apw-rank-bar i{flex:none;height:14px;border-radius:3px;background:' + PALETTE[0] + ';}',
+      '.apw-rank-cum{text-align:right;color:#64748b;}',
       '.apw-insight{border-radius:8px;padding:8px 10px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;font-size:12px;line-height:1.6;}',
       '.apw-insight.positive{border-color:#bbf7d0;background:#f0fdf4;color:#14532d;}',
       '.apw-insight.warning{border-color:#fde68a;background:#fffbeb;color:#92400e;}',
@@ -124,6 +129,8 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       '.apw-andon-good{background:#f0fdf4;border-color:#bbf7d0;color:#14532d;}',
       '.apw-andon-warn{background:#fffbeb;border-color:#fde68a;color:#92400e;}',
       '.apw-andon-critical{background:#fef2f2;border-color:#fecaca;color:#991b1b;}',
+      '.apw-andon-info{background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;}',
+      '.apw-andon-unknown{background:#f8fafc;border:1px dashed #94a3b8;color:#475569;}',
       '.apw-andon-idle{background:#f8fafc;border-color:#e2e8f0;color:#475569;}',
       '.apw-empty{padding:24px;text-align:center;color:#64748b;font-size:12px;}'
     ].join('');
@@ -1103,11 +1110,33 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       }
       if (!(el.clientWidth > 0)) return;
       var w = chartWidth(el);
-      if (w === live.cfg.width) return;
-      live.cfg.width = w;
-      live.card.querySelector('.apw-body').innerHTML = chartBody(drawChart(live.cfg));
+      if (w === live.width) return;
+      live.width = w;
+      live.card.querySelector('.apw-body').innerHTML = live.draw(w);
     });
   }) : null;
+
+  // 内置图表与必需区块（desktopBlockRuntime.ts）共用的卡片：标题行、说明、绘图区、脚注。
+  // part 里 title / subtitle / unit / warning 是纯文字；info / footer 是已转义的 HTML；draw(宽度) 返回绘图区 HTML。
+  function mountCard(el, part) {
+    ensureStyles();
+    var w = chartWidth(el);
+    var body = part.draw(w);
+    // info 与 footer 可能由绘图结果决定，所以写成函数，在画完之后取
+    var info = typeof part.info === 'function' ? part.info() : part.info;
+    var footer = typeof part.footer === 'function' ? part.footer() : part.footer;
+    var hdr = (part.title || part.subtitle || part.unit)
+      ? '<div class="apw-hdr"><div>' + (part.title ? '<div class="apw-title">' + esc(part.title) + '</div>' : '') + (part.subtitle ? '<div class="apw-sub">' + esc(part.subtitle) + '</div>' : '') + '</div>' + (part.unit ? '<span class="apw-unit">单位: ' + esc(part.unit) + '</span>' : '') + '</div>'
+      : '';
+    el.innerHTML = '<div class="apw-card">' + hdr +
+      (part.warning ? '<div class="apw-warn-banner">' + esc(part.warning) + '</div>' : '') +
+      (info ? '<div class="apw-bar-info">' + info + '</div>' : '') +
+      '<div class="apw-body">' + body + '</div>' + (footer || '') + '</div>';
+    if (chartResize) {
+      liveCharts.set(el, { card: el.firstElementChild, width: w, draw: part.draw });
+      chartResize.observe(el);
+    }
+  }
 
   function renderChart(target, spec) {
     ensureStyles();
@@ -1119,19 +1148,13 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       el.innerHTML = '<div class="apw-card"><div class="apw-empty">暂无图表数据</div></div>';
       return false;
     }
-    cfg.width = chartWidth(el);
-    var out = drawChart(cfg);
-    var unit = cfg.meta.unit || cfg.thresholds.unit || '';
-    var hdr = (cfg.title || cfg.subtitle || unit)
-      ? '<div class="apw-hdr"><div>' + (cfg.title ? '<div class="apw-title">' + esc(cfg.title) + '</div>' : '') + (cfg.subtitle ? '<div class="apw-sub">' + esc(cfg.subtitle) + '</div>' : '') + '</div>' + (unit ? '<span class="apw-unit">单位: ' + esc(unit) + '</span>' : '') + '</div>'
-      : '';
-    var warnBanner = cfg.presetWarning ? '<div class="apw-warn-banner">' + esc(cfg.presetWarning) + '</div>' : '';
-    var info = out.info ? '<div class="apw-bar-info">' + out.info + '</div>' : '';
-    el.innerHTML = '<div class="apw-card">' + hdr + warnBanner + info + '<div class="apw-body">' + chartBody(out) + '</div>' + buildMetaFooter(cfg, out.notes) + '</div>';
-    if (chartResize) {
-      liveCharts.set(el, { card: el.firstElementChild, cfg: cfg });
-      chartResize.observe(el);
-    }
+    var out;
+    mountCard(el, {
+      title: cfg.title, subtitle: cfg.subtitle, unit: cfg.meta.unit || cfg.thresholds.unit || '', warning: cfg.presetWarning,
+      draw: function(w) { cfg.width = w; out = drawChart(cfg); return chartBody(out); },
+      info: function() { return out.info; },
+      footer: function() { return buildMetaFooter(cfg, out.notes); }
+    });
     return true;
   }
 
@@ -1330,10 +1353,12 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         c.cls = c.format === 'percent' || (vals.some(function(v) { return Number.isFinite(v); }) && !vals.some(function(v) { return typeof v === 'string' || typeof v === 'boolean'; })) ? ' class="apw-num"' : '';
       });
       var MAX_ROWS = 50;
+      // 调用方可能已经先截过一次（必需区块最多传 200 行），总数以它声明的为准
+      var total = Math.max(rows.length, toFinite(comp.totalRows) || 0);
       var tbl = '<div class="apw-card">' + (comp.title ? '<div class="apw-hdr"><div class="apw-title">' + esc(comp.title) + '</div></div>' : '') +
         '<div class="apw-tbl-wrap apw-tbl-scroll"' + (rows.length > 10 ? ' tabindex="0" role="region" aria-label="' + esc(comp.title || '明细表') + '"' : '') + '><table class="apw-tbl"><thead><tr>' + cols.map(function(c) { return '<th' + c.cls + '>' + esc(c.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
         rows.slice(0, MAX_ROWS).map(function(r) { return '<tr>' + cols.map(function(c) { return '<td' + c.cls + '>' + esc(tableCell(r, c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
-        '</tbody></table></div>' + (rows.length > MAX_ROWS ? '<div class="apw-tbl-note">共 ' + rows.length + ' 行，仅显示前 ' + MAX_ROWS + ' 行</div>' : '') + '</div>';
+        '</tbody></table></div>' + (total > Math.min(rows.length, MAX_ROWS) ? '<div class="apw-tbl-note">共 ' + total + ' 行，仅显示前 ' + Math.min(rows.length, MAX_ROWS) + ' 行</div>' : '') + '</div>';
       el.innerHTML = tbl;
       return true;
     }
@@ -1358,6 +1383,8 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     return false;
   }
 
+  // 供紧随其后注入的必需区块运行时取用；它在页面脚本之前取走并删除，不属于页面 SDK
+  window.AgentPodDesktop.__cardKit = { mountCard: mountCard, textW: textW, fitText: fitText, palette: PALETTE };
   window.AgentPodDesktop.widgetsVersion = '1.1';
   window.AgentPodDesktop.renderChart = renderChart;
   window.AgentPodDesktop.renderWidget = renderWidget;
