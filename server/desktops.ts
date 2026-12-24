@@ -615,8 +615,8 @@ export async function invokeManifestOperation(
       const first = await query(cleanArgs);
       // 列表区块要覆盖全部对象：由宿主把同一水位的后续页读完，读不完时保留游标
       const listKey = manifestListKey(manifest, binding.worldId, binding.operationId, rawParams);
-      const r = listKey ? await readRemainingPages(first, cleanArgs, listKey, query) : first;
       const op = card?.operations.find((o) => o.kind === 'query' && o.id === binding.operationId);
+      const r = listKey ? await readRemainingPages(first, cleanArgs, listKey, query, Date.now, op?.parameters) : first;
       return {
         status: 200,
         body: {

@@ -42,17 +42,30 @@ export const manifestListKey = (m: DesktopManifest, worldId: string, operationId
 const watermark = (p: Page) =>
   JSON.stringify([p.readSession, p.sourceFingerprint, p.data.run_id, p.data.committed_minute, p.data.event_cursor]);
 
+/**
+ * 按偏移续页时要回传的水位锚点。来源声明了 `at_<字段>` 参数、首页又给出同名字段时，续页原样带上，
+ * 例如 `business_cursor` → `at_business_cursor`。缺了锚点，来源会拒绝续页（INVALID_CURSOR）。
+ */
+export function pageAnchors(first: Page, args: Args, parameters: Array<{ name: string }> | undefined): Args {
+  return Object.fromEntries((parameters ?? []).flatMap(({ name }) => {
+    const value = name.startsWith('at_') && args[name] === undefined ? first.data[name.slice(3)] : undefined;
+    return typeof value === 'number' || (typeof value === 'string' && value) ? [[name, value]] : [];
+  }));
+}
+
 export async function readRemainingPages<T extends Page>(
   first: T,
   args: Args,
   listKey: string,
   read: (args: Args) => Promise<T>,
   now: () => number = Date.now,
+  parameters?: Array<{ name: string }>,
 ): Promise<T> {
   const head = first.data[listKey];
   if (first.truncated || !Array.isArray(head) || args.cursor !== undefined || args.offset !== undefined) return first;
   const deadline = now() + PAGE_BUDGET_MS;
   const stamp = watermark(first);
+  const anchors = pageAnchors(first, args, parameters);
   const seen = new Set<unknown>();
   let rows: unknown[] = head;
   let at: Page['data'] = first.data;
@@ -60,7 +73,7 @@ export async function readRemainingPages<T extends Page>(
     const cursor = at.next_cursor;
     const offset = at.next_offset;
     const next: Args | undefined = typeof cursor === 'string' && cursor ? { cursor }
-      : typeof offset === 'number' && Number.isFinite(offset) ? { offset } : undefined;
+      : typeof offset === 'number' && Number.isFinite(offset) ? { offset, ...anchors } : undefined;
     const token = next && JSON.stringify(next);
     if (!next || seen.has(token)) break;
     seen.add(token);
