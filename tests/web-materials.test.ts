@@ -18,7 +18,7 @@ import { cleanPage } from '../server/exec/webMaterials.ts';
 import { reusableMaterials } from '../server/exec/materials.ts';
 import { createManualDocumentContext } from '../server/docParser.ts';
 import { getStoredArtifact } from '../server/artifacts.ts';
-import { selectToolsForWorkflow } from '../server/harness.ts';
+import { selectToolsForWorkflow } from '../server/harness/toolSelection.ts';
 import { FOLLOW_UP_MARK } from '../src/shared/followUpMerge.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent, type UploadedDocumentContext } from '../src/shared/types.ts';
 

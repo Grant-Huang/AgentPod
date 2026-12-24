@@ -25,7 +25,6 @@ import {
   updateRuntimeKeys,
 } from './gateway.ts';
 import { resolveThinking } from './thinking.ts';
-import { runHarnessSession } from './harness.ts';
 import { worldRouter } from './world/routes.ts';
 import { gapsRouter } from './world/gapRoutes.ts';
 import { desktopRouter } from './desktopRoutes.ts';
@@ -1257,33 +1256,28 @@ export function registerApiRoutes(app: express.Router): void {
       // 默认共用；前端显式传 shareToolResults:false 时两侧各自真实执行（compareRunId 仍在，写入拦截照常生效）
       const shareToolResults = req.body?.shareToolResults !== false;
       await withSharedRun(compareRunId, async () => {
-        if (process.env.AGENTPOD_DIRECT_FIRST === '0') {
-          // 紧急回退开关：绕过 Direct-first，沿用原单体 harness
-          await runHarnessSession({ workbookId, docIds, prompt, history, rollingSummary, settings, contextConfig, emit, enterpriseAssets });
-        } else {
-          const conversationId = String(req.body?.conversationId || `conv_${Date.now().toString(36)}`);
-          const messageId = String(req.body?.messageId || `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
-          await handleUserMessage({
-            conversationId,
-            messageId,
-            comparison: Boolean(compareRunId),
-            prompt,
-            history,
-            rollingSummary,
-            summarizedCount,
-            settings,
-            workbookId,
-            docIds,
-            contextConfig,
-            enterpriseAssets,
-            detach: req.body?.detach === true,
-            supersedes: Array.isArray(req.body?.supersedes)
-              ? req.body.supersedes.filter((id: unknown) => typeof id === 'string').slice(0, 5)
-              : undefined,
-            emit,
-            clientSignal: clientAbort.signal,
-          });
-        }
+        const conversationId = String(req.body?.conversationId || `conv_${Date.now().toString(36)}`);
+        const messageId = String(req.body?.messageId || `msg_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`);
+        await handleUserMessage({
+          conversationId,
+          messageId,
+          comparison: Boolean(compareRunId),
+          prompt,
+          history,
+          rollingSummary,
+          summarizedCount,
+          settings,
+          workbookId,
+          docIds,
+          contextConfig,
+          enterpriseAssets,
+          detach: req.body?.detach === true,
+          supersedes: Array.isArray(req.body?.supersedes)
+            ? req.body.supersedes.filter((id: unknown) => typeof id === 'string').slice(0, 5)
+            : undefined,
+          emit,
+          clientSignal: clientAbort.signal,
+        });
       }, { share: shareToolResults });
     } catch (err) {
       const message = err instanceof Error ? err.message : '流式会话执行出错';

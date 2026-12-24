@@ -10,7 +10,7 @@ import type { A2UIComponent } from '../src/shared/types.ts';
 
 const cwd = process.cwd();
 process.chdir(mkdtempSync(path.join(tmpdir(), 'a2ui-figure-')));
-const { hasInlineVisual, normalizeA2UIComponents } = await import('../server/harness.ts');
+const { hasInlineVisual, normalizeA2UIComponents } = await import('../server/harness/a2ui.ts');
 const { DraftStore } = await import('../server/componentDraft.ts');
 const { A2UISurfaceRenderer, InlineVisualCodeBlock } = await import('../src/components/A2UISurfaceRenderer.tsx');
 process.chdir(cwd);

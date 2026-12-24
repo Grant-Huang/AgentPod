@@ -230,7 +230,7 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 | `GET /api/routing/report` · `/api/routing/export` | 按条件筛选的报表 / 脱敏导出 |
 | `POST /api/routing/feedback` | 按追踪编号标记 A/B 采纳结果 |
 
-环境变量：`AGENTPOD_DIRECT_FIRST=0` 回退到原单体 harness；`AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` / `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` 调整预算。
+环境变量：`AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` / `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` 调整预算。
 
 **总超时与“无响应”超时是两层**：
 
@@ -367,4 +367,4 @@ Direct 仍保留开发、构建测试等强 Pi 信号。其余请求由 `server/
 
 ### C2 桌面专属会话只读列表
 
-现有聊天请求的 contextConfig.desktopWorldIds 仅供当轮选择，不能授予权限。专属会话的简单设备表在幂等检查后、历史压缩前执行，回退 harness 共用同一处理函数。直接发送 route、实际发生的 tool_call / tool_result、可选 a2ui_surface、text_delta 和 done。不排后台任务，不调用模型，不占模型额度。无绑定时不自动选择其他来源。只读工具继续走注册表和策略检查。带附件或复杂分析交给常规路由。
+现有聊天请求的 contextConfig.desktopWorldIds 仅供当轮选择，不能授予权限。专属会话的简单设备表在幂等检查后、历史压缩前执行，Native 主循环开头也用同一处理函数兜底。直接发送 route、实际发生的 tool_call / tool_result、可选 a2ui_surface、text_delta 和 done。不排后台任务，不调用模型，不占模型额度。无绑定时不自动选择其他来源。只读工具继续走注册表和策略检查。带附件或复杂分析交给常规路由。

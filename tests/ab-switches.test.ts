@@ -8,7 +8,8 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { describe, it } from 'node:test';
 import type { AbJudgeSideInput, StreamEvent } from '../src/shared/types.ts';
-import { runHarnessSession, shouldBypassSmallModelRouter } from '../server/harness.ts';
+import { runHarnessSession } from '../server/harness.ts';
+import { shouldBypassSmallModelRouter } from '../server/harness/route.ts';
 import { describeExperimentInput, renderSideBlock, runEvidenceCheck } from '../server/judge.ts';
 
 /** 假模型端点：记录每次请求体，始终返回一段纯文本答案（不调用工具） */

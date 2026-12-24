@@ -11,7 +11,7 @@ import { describe, it } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { A2UISurfaceRenderer } from '../src/components/A2UISurfaceRenderer.tsx';
-import { normalizeA2UIComponents } from '../server/harness.ts';
+import { normalizeA2UIComponents } from '../server/harness/a2ui.ts';
 import { SnapshotLedger } from '../server/world/snapshotLedger.ts';
 import type { ScenarioComponent } from '../src/shared/scenarioShiftCapacity.ts';
 import { ADJUSTED, BASELINE, snapshot } from './fixtures/scenario-shift-capacity.ts';
