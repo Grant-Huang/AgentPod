@@ -37,7 +37,8 @@ before(async () => {
     const messages = JSON.parse(raw).messages as { content: string }[];
     const text = messages.at(-1)!.content ?? '';
     asked.push(messages.map((m) => m.content).join('\n'));
-    const chapter = (heading: string, extra = '') => '{"heading":"' + heading + '","focus":"f","claim":"c' + heading + '","because":"b","doc":1,"line":1,"cards":[1]' + extra + '}';
+    // 编号写成字符串、行号写成范围、标题带“大纲”，都是真实模型的写法
+    const chapter = (heading: string, extra = '') => '{"heading":"' + heading + '","focus":"f","claim":"c' + heading + '","because":"b","doc":1,"line":"1-12","cards":[1]' + extra + '}';
     const content =
       text.includes('{"queries":[{"purpose"') ? JSON.stringify({ queries: [{ purpose: '各区域订单', sql: 'SELECT region AS 区域, COUNT(*) AS 订单数 FROM "' + table + '" GROUP BY region' }] })
       : text.includes('压缩成演示页') ? '{"pages":[{"title":"要点","points":["现状有数"]}]}'
@@ -49,8 +50,8 @@ before(async () => {
       : text.includes('{"seams"') ? '{"seams":[]}'
       : text.includes('{"cuts"') ? '{"cuts":[]}'
       : text.includes('这一章实际得出的结论') ? '{"chapters":[]}'
-      : text.includes('只列大纲') ? '{"title":"订单报告","outline":[' + (text.includes('加一章案例')
-        ? [chapter('现状', ',"reuse":1'), chapter('要求', ',"reuse":2'), chapter('案例')] : [chapter('现状'), chapter('要求')]).join(',') + ']}'
+      : text.includes('只列大纲') ? '{"title":"订单报告大纲","outline":[' + (text.includes('加一章案例')
+        ? [chapter('现状', ',"reuse":"1"'), chapter('要求', ',"reuse":"2"'), chapter('案例')] : [chapter('现状'), chapter('要求')]).join(',') + ']}'
       : /只写第 \d 章/.test(text) ? (text.includes('只写第 1 章') ? '初稿现状正文' : text.includes('只写第 2 章') ? '初稿要求正文' : '新增案例正文') + '[资料1]。\n\n> 结论：如此[资料1]。'
       : '普通回答';
     res.writeHead(200, { 'Content-Type': 'application/json' });

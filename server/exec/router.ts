@@ -1,5 +1,5 @@
 import { instructions, decode, tiers, missingQuestion, type Classification } from './decision.ts';
-import { documentOutput, estimateWriting, FORMAT_NAME, MATERIAL_LABEL, materialChars, wantsWebSources, writingPlan } from './documentPlan.ts';
+import { auditedPlan, documentOutput, estimateWriting, FORMAT_NAME, MATERIAL_LABEL, wantsWebSources, writingPlan } from './documentPlan.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
 /**
@@ -262,7 +262,7 @@ export function buildAck(target: 'native' | 'pi', prompt: string, awaitingApprov
   const docs = context?.docs ?? [];
   const output = documentOutput(prompt);
   const base = target === 'native' ? writingPlan(prompt, docs, context?.tables ?? 0, context?.maxSteps) : undefined;
-  const plan = base && (context?.sourceWriting ? { ...base, audit: docs.reduce((n, d) => n + d.fullText.length, 0) + materialChars(base.gather) } : base);
+  const plan = base && (context?.sourceWriting ? auditedPlan(base, docs) : base);
   const source = docs.length > 1 ? '对照' + docs.length + '份附件' : docs.length ? '根据附件' : context?.tables ? '结合已载入的表格' : '';
   const subject = /讲稿|讲座|演讲/.test(prompt) ? '讲稿' : /报告/.test(prompt) ? '报告' : /白皮书/.test(prompt) ? '白皮书' : '文档';
   const format = output && {html:'HTML', markdown:'Markdown', word:'Word', presentation:'PPTX'}[output];

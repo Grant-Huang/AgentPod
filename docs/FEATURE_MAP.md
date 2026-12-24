@@ -23,9 +23,9 @@
 
 **一份定稿输出多种格式**　格式识别见 `server/exec/documentPlan.ts` 的 `documentOutputs`，分页与 Excel 见 `server/exec/outputs.ts`，交付顺序见 `server/exec/chapterWriter.ts`。测试见 `tests/multi-output.test.ts`：假模型，真实打开 docx、pptx、xlsx 核对内容。版面用 LibreOffice 渲染样稿看过，未在 Microsoft Office 里打开过。用 Groq 真实模型试跑过一次，写到第 2 章时模型服务超时中止，没有走到多格式输出，真实模型的效果尚未验证。
 
-**后续追问沿用定稿**　识别与保存见 `server/exec/finalDraft.ts`，接入见 `server/exec/orchestrator.ts` 的 `followFinal`。测试见 `tests/final-follow-up.test.ts`：假模型，经 `handleUserMessage` 走完写作、换格式、改内容和提问；真实模型改稿时保留多少旧章节未验证。
+**后续追问沿用定稿**　识别与保存见 `server/exec/finalDraft.ts`，接入见 `server/exec/orchestrator.ts` 的 `followFinal`。测试见 `tests/final-follow-up.test.ts`：假模型，经 `handleUserMessage` 走完写作、换格式、改内容和提问；用 Groq 真实模型（gpt-oss-120b 与 20b）按 7000 字符附件试跑过写报告、转 PPT、转 Word、加一章案例，每步单独起进程：旧章节原样沿用，定稿重启后可用。当时短附件没有评审，正文出现了附件里没有的数字，现已改为同样评审。
 
-**原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。结论先行与递进两种结构、点名事项见 `server/exec/documentPlan.ts` 和 `server/exec/outlineContract.ts`，定稿前的全文核对见 `server/exec/factCheck.ts`。测试见 `tests/source-dag.test.ts`、`tests/lecture.test.ts`，完整流程只用假模型服务验证过；全文核对的单次请求用 Groq 上的 qwen3.8-27b 和 gpt-oss-120b 试过虚构材料。
+**原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。结论先行与递进两种结构、点名事项见 `server/exec/documentPlan.ts` 和 `server/exec/outlineContract.ts`，定稿前的全文核对见 `server/exec/factCheck.ts`。测试见 `tests/source-dag.test.ts`、`tests/lecture.test.ts`，完整流程只用假模型服务验证过；全文核对的单次请求用 Groq 上的 qwen3.8-27b 和 gpt-oss-120b 试过虚构材料。数字出处核对用 Groq 真实模型单独审过两章已知有编造的稿子：qwen3.8-27b 审核并改稿后，编造的数字删除；gpt-oss-20b 审核时把稿件当成资料，编造保留，因此改为由代码直接列入修改意见；gpt-oss-120b 按代码意见改稿后仍留下两处以上，系统会如实写明。短附件从通读到交付的完整流程尚未用真实模型跑过。
 
 **写作请求顺序对照**　`server/exec/chapterWriter.ts` 与 `src/shared/experiment.ts`（变量 `prompt_order`），两侧共用通读与大纲见 `server/sharedResults.ts`，测试见 `tests/source-dag.test.ts`、`tests/compare-experiment.test.ts`，只用假模型服务验证过。
 

@@ -189,7 +189,7 @@ export function experimentWarnings(spec: CompareExperimentSpec, piAvailable?: bo
     }
   }
   if (spec.a.variable === 'prompt_order') {
-    warnings.push('只对分章写作生效：需要带长附件（超过 1.4 万字符）并要求交付讲稿或报告。过程里没有“撰写第 1 章”，说明没有走到，这轮不算数。');
+    warnings.push('只对分章写作生效：需要要求交付长文、深度报告，或带超过 1.4 万字符的附件并要求交付讲稿、报告。过程里没有“撰写第 1 章”，说明没有走到，这轮不算数。');
     if (stratA === 'pi') warnings.push('当前路由策略是只用 Pi，不会进入分章写作，两侧不会有差别。请先在设置里改为三阶段自动。');
   }
   if (piAvailable === false && (usesPi(stratA) || usesPi(stratB))) {
