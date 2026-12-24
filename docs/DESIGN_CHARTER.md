@@ -84,7 +84,7 @@
 
 - **规则**：只在真正碰壁时、并带着本轮实际调用的证据记缺口；不静默编造，不用静态假数据兜底；缺口记录只写本机，不自动对外发送，交给运维团队要由人导出并确认。
 - **为什么**：手写的缺口没有证据，会稀释优先级信号；自动对外发送违背“智能体不对外写”。
-- **现状**：`server/world/gapTool.ts`，调用前用本轮世界调用证据核对（`server/harness.ts`）；对照实验里不执行。
+- **现状**：`server/world/gapTool.ts`，调用前用本轮世界调用证据核对（`server/harness/contentTools.ts`）；对照实验里不执行。
 - **详见**：[`WORLD_GAP_LEDGER.md`](WORLD_GAP_LEDGER.md)。
 
 ### 11. 世界客户端不认识具体外部系统，差异由世界服务屏蔽
@@ -113,7 +113,7 @@
 
 - **规则**：现实问题的「今天」用服务/用户时区；世界问题按该世界绑定时间基与站点日历解析相对日期，缺锚只答分钟或说明缺口。跨世界对账须有可核对的共同业务截止（或同一时间线与已提交分钟）且覆盖完整；证据不足不得推断实时性、跨源一致性或实际超期。
 - **为什么**：同屏仿真 MES 与逐请求 ERP 的「今天」不是同一天；服务端新闻日期会与仿真日冲突。
-- **现状**：提示词区分现实日与世界相对日（`server/clock.ts`、`server/harness.ts`）；世界工具按来源时间上下文给出 `relative_window`，同一次分析读到第二个世界后由 `TimeSliceLedger` 调用 `assessCrossWorldReconcile`（`server/world/tools.ts`、`server/world/timeSliceLedger.ts`、`src/shared/worldTime.ts`）。桌面在已读到两个世界时显示对账结论。
+- **现状**：提示词区分现实日与世界相对日（`server/clock.ts`、`server/harness/prompts.ts`）；世界工具按来源时间上下文给出 `relative_window`，同一次分析读到第二个世界后由 `TimeSliceLedger` 调用 `assessCrossWorldReconcile`（`server/world/tools.ts`、`server/world/timeSliceLedger.ts`、`src/shared/worldTime.ts`）。桌面在已读到两个世界时显示对账结论。
 - **详见**：[#246](https://github.com/Grant-Huang/AgentPod/issues/246)。
 
 ---

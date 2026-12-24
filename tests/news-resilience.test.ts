@@ -4,7 +4,7 @@ import http from 'node:http';
 import { describe, it } from 'node:test';
 import { describeToday, localDateInfo } from '../server/clock.ts';
 import { GatewayHttpError, invokeGatewayModel, parseRetryAfterMs, PROVIDER_CATALOG } from '../server/gateway.ts';
-import { shouldBypassSmallModelRouter } from '../server/harness.ts';
+import { shouldBypassSmallModelRouter } from '../server/harness/route.ts';
 import { inferSearchOptions } from '../server/search.ts';
 
 /** 启动一个按脚本依次应答的假 OpenAI 兼容端点 */

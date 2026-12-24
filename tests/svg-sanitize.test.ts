@@ -11,7 +11,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
 import { fastRoute, isSvgDesignRequest, wantsInlineFigure } from '../server/exec/router.ts';
-import { shouldBypassSmallModelRouter } from '../server/harness.ts';
+import { shouldBypassSmallModelRouter } from '../server/harness/route.ts';
 import { listAllSkills } from '../server/skills.ts';
 import { CONCEPT_FIGURE_RULES } from '../server/svgRules.ts';
 import { checkMarkdownSvgs, inlineSvgsIntoHtml, parseInlineSvgsArg } from '../server/svgSanitize.ts';

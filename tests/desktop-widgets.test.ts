@@ -19,7 +19,7 @@ import type { A2UIChartType, A2UIComponent } from '../src/shared/types.ts';
 import { designDesktopWithLLM } from '../server/desktopDesigner.ts';
 import { computeShiftCapacity } from '../src/shared/scenarioShiftCapacity.ts';
 import { BASELINE, snapshot as scenarioSnapshot } from './fixtures/scenario-shift-capacity.ts';
-import { selectToolsForWorkflow } from '../server/harness.ts';
+import { selectToolsForWorkflow } from '../server/harness/toolSelection.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
 import { exampleRegistry } from './desktopReviewFixture.ts';
 

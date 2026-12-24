@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { createServer } from 'node:http';
 import { it } from 'node:test';
 import { createManualDocumentContext } from '../server/docParser.ts';
-import { shouldBypassSmallModelRouter } from '../server/harness.ts';
+import { shouldBypassSmallModelRouter } from '../server/harness/route.ts';
 import { chapterBudget, documentOutput, deliveryPhase, writingPlan } from '../server/exec/documentPlan.ts';
 import { fastRoute } from '../server/exec/router.ts';
 import { PiRunner } from '../server/exec/piRunner.ts';

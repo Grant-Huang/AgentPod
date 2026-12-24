@@ -20,7 +20,7 @@ process.chdir(dir);
 const cognition = await import('../server/cognition.ts');
 const intent = await import('../server/cognitionIntent.ts');
 const router = await import('../server/exec/router.ts');
-const { selectToolsForWorkflow } = await import('../server/harness.ts');
+const { selectToolsForWorkflow } = await import('../server/harness/toolSelection.ts');
 
 /** 起一个按脚本逐次回话的 OpenAI 兼容假端点；记下每次请求体，便于断言提示词内容 */
 async function fakeModel(replies: string[]) {
