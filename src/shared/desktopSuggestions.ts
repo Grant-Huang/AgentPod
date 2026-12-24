@@ -56,7 +56,7 @@ export interface DesktopTopic {
   label: string;
   /** 谁用、做什么决定 */
   goal: string;
-  /** 必需的读取（产出契约或操作编号）及默认参数 */
+  /** 必需的读取（产出契约或操作编号）及默认参数。不写死时间窗口：由来源取最近一段，固化后才能随业务滚动 */
   reads: Record<string, Record<string, string | number>>;
   blocks: TopicBlock[];
   /** 不给就无法分析的信息，如班次、批次 */
@@ -68,7 +68,7 @@ const num = (id: string, label: string, read: string, path: string): TopicBlock 
 
 export const DESKTOP_TOPICS: DesktopTopic[] = [
   { id: 'shift-handover', group: '生产', label: '接班先处理什么', goal: '接班班长判断先看哪些设备、先处理哪些工单',
-    reads: { 'mes.equipment.read_state_intervals': { from_minute: 0 }, 'mes.planning.read_overview': {}, 'mes.planning.read_orders': { view: 'all' } },
+    reads: { 'mes.equipment.read_state_intervals': {}, 'mes.planning.read_overview': {}, 'mes.planning.read_orders': { view: 'all' } },
     blocks: [
       num('overdue_open', '超期未完工单', 'mes.planning.read_overview', 'data.backlog.overdue_open'),
       num('in_process', '在制工单', 'mes.planning.read_overview', 'data.backlog.work_in_process'),
@@ -129,7 +129,7 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'bottleneck', label: '等待最长的工作中心', read: 'lean_value_stream@1', type: 'string', path: 'data.bottleneck.work_center' },
       num('processing', '加工分钟合计', 'lean_value_stream@1', 'data.processing_minutes'),
       num('queue', '等待分钟合计', 'lean_value_stream@1', 'data.queue_minutes'),
-      { id: 'steps', label: '价值流各工序（按流经顺序）', read: 'lean_value_stream@1', type: 'list', path: 'data.steps',
+      { id: 'steps', label: '各工序单均等待（明细按流经顺序）', read: 'lean_value_stream@1', type: 'list', path: 'data.steps',
         columns: { sequence: '顺序', work_center: '工作中心', processing_minutes_per_order: '单均加工分钟', waiting_minutes_per_order: '单均等待分钟', wip_order_count: '在制工单' },
         chart: { kind: 'pareto', label: 'work_center', value: 'waiting_minutes_per_order', unit: '分钟' } },
     ],
@@ -202,11 +202,7 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
         chart: { kind: 'pareto', label: 'equipment_id', value: 'availability_loss_minutes', unit: '分钟' } },
     ] },
   { id: 'energy', group: '设备', label: '能耗高在哪里', goal: '设备工程师判断先查哪台设备的能耗',
-    reads: { 'energy_efficiency@1': { from_minute: 0 } },
-    required: { read: 'energy_efficiency@1', inputs: [
-      { name: 'to_minute', label: '从开始统计到第几分钟（一天是 1440）', kind: 'number', example: '1440',
-        optionsFrom: { read: 'mes.planning.read_overview', path: 'buckets.to_minute' } },
-    ] },
+    reads: { 'energy_efficiency@1': {} },
     blocks: [
       num('energy', '总用电（kWh）', 'energy_efficiency@1', 'data.energy_kwh'),
       num('per_piece', '每件良品用电（kWh）', 'energy_efficiency@1', 'data.kwh_per_good_piece'),

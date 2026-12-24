@@ -434,3 +434,10 @@ it('图表字段写成列标题时，只在能唯一对上时换回字段名', (
   // 标题恰好等于另一列的字段名时，以字段名为准
   assert.equal(make([{ key: 'name', label: 'code' }, { key: 'code', label: '编码' }], { kind: 'pareto', label: 'code', value: 'code' })?.label, 'code');
 });
+
+it('帕累托图注用列标题，不露出来源字段名', () => {
+  const r = desktopBlockEngine.evaluateBlock({ id: 'p', label: '缺陷', worldId: 'w', operationId: 'q', type: 'list', path: 'data.items',
+    columns: [{ key: 'code', label: '缺陷' }, { key: 'n', label: '次数' }], chart: { kind: 'pareto', label: 'code', value: 'n' } } as never,
+  desktopBlockEngine.buildRoot({ ok: true, data: { items: [{ code: 'a', n: 2 }] } }));
+  assert.match(JSON.stringify(r), /按「次数」合计/);
+});

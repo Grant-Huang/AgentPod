@@ -56,7 +56,7 @@ export function createDesktopBlockEngine() {
   }
 
   function fmtScalar(v) {
-    if (typeof v === 'number') return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: 4 });
+    if (typeof v === 'number') return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(v) >= 1 ? 2 : 4 });
     if (typeof v === 'boolean') return v ? 'true' : 'false';
     return String(v);
   }
@@ -159,7 +159,7 @@ export function createDesktopBlockEngine() {
     // 统计、图、明细可以同时声明：都要显示，任何一部分不合格都不算通过
     var stat = block.derived ? evaluateDerived(block, rows) : null;
     if (stat && !stat.ok) return stat;
-    var chart = block.chart ? evaluateChart(block.chart, rows, root) : null;
+    var chart = block.chart ? evaluateChart(block.chart, rows, root, block.columns) : null;
     if (chart && !chart.ok) return chart;
     var table = block.columns && block.columns.length ? evaluateTable(block, rows) : null;
     if (table && !table.ok) return table;
@@ -189,7 +189,9 @@ export function createDesktopBlockEngine() {
    * 异常状态只认用户确认过的 alert，不按关键字猜；来源没给状态的单独标出，不当作正常。
    * 返回的 chart 是绘图模型；visible 是图上必有的文字，供宿主与渲染结果比对。
    */
-  function evaluateChart(c, rows, root) {
+  function evaluateChart(c, rows, root, columns) {
+    // 给用户看的文字用列标题，没有对应列时才退回字段名
+    var titleOf = function (key) { var hit = (columns || []).filter(function (x) { return x.key === key; })[0]; return (hit && hit.label) || key; };
     var keys = CHART_FIELDS[c.kind].map(function (k) { return c[k]; });
     if (c.kind === 'andon' && c.order) keys.push(c.order);
     if (c.kind === 'pareto' && c.value) keys.push(c.value);
@@ -197,7 +199,7 @@ export function createDesktopBlockEngine() {
     var absent = keys.filter(function (k) { return !rows.some(function (r) { return pick(r, k).found; }); });
     if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在');
     var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend }[c.kind];
-    var out = draw(c, rows, root);
+    var out = draw(c, rows, root, titleOf);
     if (!out.ok) return out;
     var notes = out.notes;
     if (c.alert && c.alert.length) notes.push('异常状态：' + c.alert.join('、'));
@@ -301,7 +303,7 @@ export function createDesktopBlockEngine() {
       visible: [summary].concat(sorted.slice(0, 2).reduce(function (a, t) { return a.concat([t.label, t.text]); }, [])) };
   }
 
-  function pareto(c, rows) {
+  function pareto(c, rows, root, titleOf) {
     var sums = {};
     var order = [];
     var skipped = 0;
@@ -319,7 +321,7 @@ export function createDesktopBlockEngine() {
     if (total === 0) return fail('zero_denominator', '各类合计为 0，无法计算占比');
     var items = order.map(function (k) { return { label: k === '' ? '未给出' : k.slice(2), value: sums[k] }; })
       .sort(function (a, b) { return b.value - a.value; });
-    var notes = [c.value ? '按「' + c.value + '」合计' : '按行数统计'];
+    var notes = [c.value ? '按「' + titleOf(c.value) + '」合计' : '按行数统计'];
     if (items.length > MAX_BARS) {
       var tail = items.slice(MAX_BARS - 1);
       items = items.slice(0, MAX_BARS - 1).concat([{ label: '其余 ' + tail.length + ' 类', value: tail.reduce(function (s, t) { return s + t.value; }, 0) }]);
