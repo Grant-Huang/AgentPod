@@ -256,6 +256,14 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     const r = await fetch(baseUrl + url, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: r.status, body: (await r.json()) as any };
   };
+  it('命名查询的路径漏写 data. 时由服务端补全；字段本身不存在仍被拦下', async () => {
+    const worlds = await listDesktopWorldOptions(reg);
+    const spec = (path: string) => normalizeSpec(rawSpec([{ id: 'wip', label: '工单', worldId: 'mes', operationId: OP, type: 'list', path, columns: ['order_no'] }]), worlds);
+    assert.equal(spec('items').blocks[0].path, 'data.items');
+    assert.equal(spec('data.items').blocks[0].path, 'data.items');
+    assert.equal((await reviewDesktopScope(spec('ghost'), worlds, reg)).state, 'blocked');
+  });
+
   /** 用户“确认范围”：服务端试读后给出范围凭证；读错路径时没有凭证（返回 blockers） */
   async function confirm(blocks: unknown[]) {
     const worlds = await listDesktopWorldOptions(reg);

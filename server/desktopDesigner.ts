@@ -434,7 +434,7 @@ function clampList(v: unknown): string[] {
   return v.map(clampText).filter(Boolean).slice(0, PLAN_LIMITS.items);
 }
 
-type WorldsForCheck = Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string; status?: string; disabledByPolicy?: boolean }> }>;
+type WorldsForCheck = Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string; kind?: string; status?: string; disabledByPolicy?: boolean }> }>;
 
 interface DroppedBinding {
   /** 用来向用户指认这条被丢弃的绑定：优先是模型写的"为什么要用它"，没有就用操作名 */
@@ -624,7 +624,10 @@ export function normalizeSpec(raw: unknown, worlds: WorldsForCheck): DesktopDesi
       if (!dataGaps.includes(gap)) dataGaps.push(gap);
       continue;
     }
-    blocks.push({ ...b, operationId: target.operationId, ...(target.arguments && Object.keys(target.arguments).length ? { arguments: target.arguments } : {}) });
+    // 命名查询的业务数据都在 data 下；模型常按卡片字段名写成 items，这里补上前缀，是否真有该字段仍由试读核验
+    const isQuery = worlds.find((w) => w.worldId === b.worldId)?.operations.find((o) => o.id === target.operationId)?.kind === 'query';
+    const path = isQuery && !/^data(\.|$)/.test(b.path) ? 'data.' + b.path : b.path;
+    blocks.push({ ...b, path, operationId: target.operationId, ...(target.arguments && Object.keys(target.arguments).length ? { arguments: target.arguments } : {}) });
   }
 
   return {
