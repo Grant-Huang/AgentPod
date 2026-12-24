@@ -1190,6 +1190,43 @@ describe('#306 W2 设计决定', () => {
     }
   });
 
+  it('W2 换个修饰词或字段写法仍算回添，另一个指标不受影响', async () => {
+    const { decisionsForTurn, excludedInPage, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const hits = (command: string, metric: string) =>
+      reintroducesExcluded(spec({ metrics: [metric] }), decisionsForTurn([], [user(command)], 4));
+    for (const m of ['产量趋势', '产量统计', '当班产量', '今日产量趋势图', '产量与能耗']) assert.equal(hits('去掉产量', m), true, m);
+    for (const m of ['日产量达成率', '计划产量', '产量达成率趋势']) assert.equal(hits('去掉产量', m), false, m);
+    for (const m of ['OEEValue', 'oee2', 'oeeRate', 'avgOEE']) assert.equal(hits('去掉 OEE', m), true, m);
+    for (const m of ['oeem', 'shoee']) assert.equal(hits('去掉 OEE', m), false, m);
+    assert.equal(hits('去掉 oeeRate', 'oeeRate'), true);
+    assert.equal(hits('去掉 line1', 'line12'), false);
+    // 名称里的同形字不是连接词
+    assert.equal(hits('去掉物料及时率', '物料及时率'), true);
+    assert.equal(hits('去掉物料', '物料及时率'), false);
+    assert.deepEqual(excludedInPage('<script>cell.textContent = row.OEEValue;</script>', decisionsForTurn([], [user('去掉 OEE')], 4)), ['oee']);
+  });
+
+  it('W2 一句排除多项：逐项成为硬约束，可单独恢复，组合组件不误拆', async () => {
+    const { applyExplicitRemoval, decisionsForTurn } = await import('../server/desktopDecisions.ts');
+    const excluded = (text: string) => decisionsForTurn([], [user(text)], 4).map(d => d.target);
+    for (const text of ['去掉 OEE 和良率', '去掉 OEE、良率', '不要 OEE 指标以及良率指标', 'OEE 和良率都先别放了']) {
+      assert.deepEqual(excluded(text), ['oee', '良率'], text);
+    }
+    // 指向一个组合组件，或夹带另一个动作：不猜，按原话保留
+    for (const text of ['去掉 OEE 和良率的对比图', '去掉 OEE 和增加产量']) {
+      assert.equal(decisionsForTurn([], [user(text), last], 4)[0].kind, 'instruction', text);
+    }
+    // 只恢复其中一项；存盘重开后另一项的原话不能把它重新排除
+    const both = decisionsForTurn([], [user('去掉 OEE 和良率')], 4);
+    const one = decisionsForTurn(both, [user('恢复 OEE')], 5);
+    for (const saved of [one, decisionsForTurn(JSON.parse(JSON.stringify(one)), [], 0)]) {
+      assert.deepEqual(saved.map(d => [d.target, d.kind]), [['oee', 'restore'], ['良率', 'exclude']]);
+    }
+    // 模型原样返回时由服务端移除：全被排除的组合组件删掉，含其他内容的保留给判定处理
+    const prev = spec({ metrics: ['OEE', '当班良率', 'OEE 与良率', 'OEE 与能耗', '完工率'] });
+    assert.deepEqual(applyExplicitRemoval(prev, '去掉 OEE 和良率', 4)!.metrics, ['OEE 与能耗', '完工率']);
+  });
+
   const oeeBinding = { worldId: 'mes', operationId: 'wo_detail', label: '设备 OEE 总览', reason: '读设备' };
   const [orderBlock] = spec().blocks;
   const oeeBlock = { ...orderBlock, id: 'b2', label: 'OEE 趋势', operationId: 'wo_detail' };
