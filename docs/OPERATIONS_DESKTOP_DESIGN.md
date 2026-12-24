@@ -175,7 +175,11 @@ window.AgentPodDesktop = {
   /** 内置图表与组件内核版本（来自 desktopWidgetRuntime.ts） */
   widgetsVersion: '1.1';
 
-  /** 零 CDN 渲染全部 26 类 A2UI 图表（pareto / waterfall / spc_control / yamazumi / vsm / andon / sankey 等） */
+  /**
+   * 零 CDN 渲染全部 26 类 A2UI 图表（pareto / waterfall / spc_control / yamazumi / vsm / andon / sankey 等）。
+   * 按 target 的实际像素宽度绘制，宽度变化时自动重画；spec.height 是绘图区像素高度，默认 200，
+   * 按行排布的图型（横向条形、甘特、时间轴等）高度由行数决定，忽略 height。
+   */
   renderChart(target: string | HTMLElement, spec: Record<string, unknown>): boolean;
 
   /** 零 CDN 渲染 5 类 A2UI 组件（metric_grid / chart / table / insight / composite）与只读的班次产能试算 scenario（1.1 起） */

@@ -1372,6 +1372,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 5. **内置 A2UI 图表与组件渲染 SDK（零外链，优先调用，禁止从零手写复杂统计 SVG）**：
    - \`window.AgentPodDesktop.renderChart(targetElOrSelector, spec)\`：
      * \`spec = { chartType, preset?, title, subtitle?, xKey, labelKey?, series: [{ dataKey, name, color? }], data: [...], thresholds?: { target?, xTarget?, yTarget?, lsl?, usl?, ucl?, lcl?, min?, max?, unit? }, meta?: { source?, unit?, asOf?, timezone?, energyBasis?, totalInput?, capacityKey?, windowStart?, windowEnd?, correlationMethod?, missingStrategy? }, height? }\`
+     * 图表按容器实际宽度绘制并随宽度变化自动重画；\`height\` 是绘图区像素高度，默认 200，一般不用传。\`combo\` 的第一个系列是左轴柱，其余系列是右轴折线。
      * 统计口径硬规范（与主对话严格一致）：缺失值请保留 \`null\`（绝不填成 \`0\`）；直方图规格限用 \`thresholds.lsl\` / \`usl\`，SPC 控制限用 \`lcl\` / \`ucl\`；SPC 自动检测 Nelson 规则2（连续 7 点严格同侧偏移）。
      * 支持全部 **26 种专业图表**：
        - 通用(10)：\`bar\` / \`horizontal_bar\` / \`stacked_bar\` / \`combo\` / \`line\` / \`area\` / \`pie\` / \`scatter\` / \`radar\` / \`funnel\`
