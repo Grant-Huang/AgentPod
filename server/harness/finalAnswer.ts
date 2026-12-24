@@ -1,0 +1,207 @@
+/** 主循环结束后的收尾：补最终回答、补查询明细、核对下载链接、给出追问建议。 */
+import type { IntentKind, StreamEvent, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
+import { scrubDeadArtifactLinks } from '../artifactLinks.ts';
+import { getStoredArtifact } from '../artifacts.ts';
+import { throwIfAborted } from '../exec/abort.ts';
+import { invokeGatewayModel } from '../gateway.ts';
+import { nativeRuntime } from '../thinking.ts';
+import { hasInlineVisual, normalizeA2UIComponents } from './a2ui.ts';
+import type { HarnessContext } from './context.ts';
+import { buildHarnessSystemPrompt } from './prompts.ts';
+import type { HarnessRun } from './runState.ts';
+
+function buildFallbackSuggestions(
+  tables: TableProfile[],
+  docs: UploadedDocumentContext[],
+  workflow: IntentKind
+): string[] {
+  if (workflow === 'news_search') {
+    return [
+      '把刚才搜到的新闻要点整理成一份可下载的 Markdown 简报',
+      '针对其中最核心的行业变化，生成一份 5 页汇报 PPTX',
+    ];
+  }
+  if (workflow === 'artifact_creation') {
+    return [
+      '基于当前生成的内容再衍生一份不同格式的文件（如 DOCX 或 HTML）',
+      '根据本次历史会话写一段结构化工作总结',
+    ];
+  }
+  if (workflow === 'session_summary') {
+    return [
+      '将这份历史会话总结导出为可下载的 Markdown 或 Word 文档',
+      '把总结里的重点行动项转成一份汇报 PPTX',
+    ];
+  }
+  if (docs.length > 0) {
+    return [
+      `提炼 ${docs[0].fileName} 的核心观点并生成一份可下载的 PPTX 演示文稿`,
+      `把 ${docs[0].fileName} 整理为结构化 Markdown 摘要文档`,
+    ];
+  }
+  if (tables.length >= 2) {
+    return [
+      `按细分维度联动对比 ${tables[0].tableName} 与 ${tables[1].tableName} 的关键差异`,
+      `把当前分析结果生成一份可下载的 Word 报告或 PPTX 汇报`,
+    ];
+  }
+  return [
+    '搜索今日 AI 与科技领域重要新闻并整理成简报',
+    '根据本次历史会话写一段结构化总结文字',
+  ];
+}
+
+function streamTextChunks(text: string, emit: (ev: StreamEvent) => void) {
+  if (!text) return;
+  const chunkSize = 18;
+  for (let i = 0; i < text.length; i += chunkSize) {
+    emit({ type: 'text_delta', delta: text.slice(i, i + chunkSize) });
+  }
+}
+
+/** 没有正文、看板和文件时，再调一次模型写最终回答；失败或空回答时抛错，让任务如实失败 */
+async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<string> {
+  const { prompt, settings, contextConfig, emit, signal, tables, docs, promptSkills, routeDecision, cognitiveBlocks, maxSteps } = ctx;
+  const synthTraceId = `trace_synth_${Date.now()}`;
+  const synthT0 = Date.now();
+  emit({
+    type: 'step',
+    step: run.stepCount + 1,
+    maxSteps,
+    traceId: synthTraceId,
+    phase: 'synth',
+    modelId: run.activeEndpoint.modelId,
+    runtime: nativeRuntime(run.activeEndpoint, run.activeTier),
+    status: `正在汇总结果并生成回答（${run.activeEndpoint.modelId}）`,
+  });
+  try {
+    const synthResp = await invokeGatewayModel({
+      timeouts: settings.timeouts,
+      endpoint: run.activeEndpoint,
+      tier: run.activeTier,
+      systemInstruction: buildHarnessSystemPrompt({
+        tools: [],
+        tables,
+        docs,
+        queryText: prompt,
+        workflow: routeDecision.workflow,
+        matchedSkills: promptSkills,
+        contextConfig,
+        cognitiveStableHeader: cognitiveBlocks.stableHeader,
+        cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
+      }),
+      messages: [
+        ...run.conversation,
+        {
+          role: 'user',
+          text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。',
+        },
+      ],
+      allowTools: false,
+      signal,
+    });
+    run.recordUsage(run.activeEndpoint, run.activeTier, synthResp.usage);
+    emit({
+      type: 'step_done',
+      traceId: synthTraceId,
+      detail: '已完成最终总结生成',
+      usage: synthResp.usage,
+      durationMs: Date.now() - synthT0,
+    });
+    // 走到这里说明上方没有图表或文件：空总结就是没有回答，不能用“请查看上方”的句子冒充完成
+    if (!synthResp.text?.trim()) throw new Error('模型没有给出最终回答');
+    return synthResp.text;
+  } catch (error) {
+    // 取消按取消处理；其他失败（限流、超时、空回答）如实让任务失败，用户可以重试
+    throwIfAborted(signal);
+    const reason = error instanceof Error ? error.message : String(error);
+    emit({
+      type: 'step_done',
+      traceId: synthTraceId,
+      ok: false, detail: `最终回答生成失败：${reason}`,
+      durationMs: Date.now() - synthT0,
+    });
+    throw new Error(`前面的步骤已完成，但最终回答生成失败：${reason}`);
+  }
+}
+
+/** 查到了数据却没有任何图表时，自动附上查询结果 */
+function emitFallbackSurface(ctx: HarnessContext, run: HarnessRun): void {
+  const { emit } = ctx;
+  const firstRow = run.lastSqlRows[0];
+  const textCol = run.lastSqlColumns.find((c) => typeof firstRow[c] === 'string');
+  const numCols = run.lastSqlColumns.filter((c) => typeof firstRow[c] === 'number');
+
+  const rawFallback: Record<string, unknown>[] = [];
+  // 看板写坏后改用文字回答时，不替模型猜图该怎么画，只附查询明细
+  if (!run.boardFailed && textCol && numCols.length > 0 && run.lastSqlRows.length >= 2 && run.lastSqlRows.length <= 20) {
+    rawFallback.push({
+      id: 'auto_chart_1',
+      kind: 'chart',
+      title: '查询指标可视化对比',
+      chartType: run.lastSqlRows.length <= 8 ? 'horizontal_bar' : 'bar',
+      xKey: textCol,
+      series: numCols.slice(0, 2).map((c) => ({ dataKey: c, name: c })),
+      data: run.lastSqlRows.slice(0, 20),
+    });
+  }
+  rawFallback.push({
+    id: 'auto_table_1',
+    kind: 'table',
+    title: 'SQL 查询结果明细',
+    columns: run.lastSqlColumns,
+    rows: run.lastSqlRows.slice(0, 50),
+  });
+
+  const fallbackComponents = normalizeA2UIComponents(
+    rawFallback,
+    run.lastSqlRows,
+    run.lastSqlColumns,
+    run.lastSqlQuery
+  );
+  if (fallbackComponents.length > 0) {
+    emit({
+      type: 'a2ui_surface',
+      surface: {
+        surfaceId: `surface_auto_${Date.now()}`,
+        components: fallbackComponents,
+      },
+    });
+  }
+}
+
+export async function finishRun(ctx: HarnessContext, run: HarnessRun): Promise<void> {
+  const { emit, tables, docs, routeDecision, pptxRequest, longDelivery } = ctx;
+  if (pptxRequest && !run.emittedPptx) {
+    run.finalAnswerText = '这次没有生成通过校验的 PPTX。请查看出稿工具返回的错误。';
+  }
+  if (!run.finalAnswerText.trim()) {
+    if (run.emittedSurface) {
+      run.finalAnswerText = run.emittedInsightSummary
+        ? '已完成数据查询与可视化分析，核心结论及交互图表已呈现在上方。'
+        : '已完成数据查询与可视化分析，请查看上方交互图表。';
+    } else if (run.emittedArtifact) {
+      run.finalAnswerText = '已完成文件生成，请点击上方卡片预览或下载。';
+    } else if (longDelivery) {
+      run.finalAnswerText = '未生成可下载文件。';
+    } else {
+      run.finalAnswerText = await synthesizeAnswer(ctx, run);
+    }
+  }
+
+  if (!run.emittedSurface && !hasInlineVisual(run.finalAnswerText) && run.lastSqlRows.length > 0) {
+    emitFallbackSurface(ctx, run);
+  }
+
+  // 模型没调 create_artifact 却在正文里写下载链接时，链接指向的文件并不存在（点开是 404）：
+  // 流出之前由代码核对，无效链接改写成明确说明，不让用户拿到一个假链接。
+  const scrubbed = scrubDeadArtifactLinks(run.finalAnswerText, (id) => getStoredArtifact(id) !== null);
+  streamTextChunks(scrubbed.text, emit);
+
+  if (run.emittedSuggestions.length === 0) {
+    run.emittedSuggestions = buildFallbackSuggestions(tables, docs, routeDecision.workflow);
+  }
+  emit({ type: 'suggestions', items: run.emittedSuggestions });
+
+  run.emitDone();
+}

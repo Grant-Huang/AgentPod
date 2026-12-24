@@ -1,5 +1,5 @@
 /** 上传工作簿与文档，并附加到指定会话。 */
-import React from 'react';
+import { useState } from 'react';
 import type { ChatMessage, ChatSession, UploadedDocumentSummary, WorkbookSummary } from '../shared/types';
 import { buildWorkbookIntroMessage } from './chatView';
 
@@ -7,14 +7,14 @@ import { buildWorkbookIntroMessage } from './chatView';
 interface FileUploadDeps {
   activeSession: ChatSession;
   setBannerError: (text: string | null) => void;
-  setIsUploading: React.Dispatch<React.SetStateAction<boolean>>;
   updateSession: (sessionId: string, updater: (prev: ChatSession) => ChatSession, touchTimestamp?: boolean) => void;
   withoutStaleCopy: (docs: UploadedDocumentSummary[], fileName: string) => UploadedDocumentSummary[];
 }
 
 /** 文件上传 */
 export function useFileUpload(deps: FileUploadDeps) {
-  const { activeSession, setBannerError, setIsUploading, updateSession, withoutStaleCopy } = deps;
+  const { activeSession, setBannerError, updateSession, withoutStaleCopy } = deps;
+  const [isUploading, setIsUploading] = useState(false);
 
   const handleUploadFiles = async (fileList: FileList | File[], targetSessionIdOverride?: string) => {
     const files = Array.from(fileList);
@@ -136,5 +136,5 @@ export function useFileUpload(deps: FileUploadDeps) {
     }
   };
 
-  return { handleUploadFiles };
+  return { isUploading, handleUploadFiles };
 }
