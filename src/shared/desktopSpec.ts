@@ -21,6 +21,8 @@ export interface DesktopSpecQuestion {
   text: string;
   /** 候选答案或方案；为空表示开放式提问 */
   options: Array<{ label: string; /** 方案的优缺点、所需数据是否具备等 */ detail?: string }>;
+  /** 开放式提问的回答示例：告诉用户按什么格式、填到什么程度 */
+  example?: string;
   /**
    * 关键问题：不回答就无法可靠生成（如"看哪条产线"）。
    * 非关键问题不阻止生成，生成时按默认假设处理，并在规格里留痕。
