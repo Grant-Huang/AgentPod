@@ -8,7 +8,7 @@ Native 大纲仍限制 1400 个输出 Token，接受唯一完整对象及无歧�
 
 Pi 长附件写作保留 read、grep、write、edit，可分页查 document_outline。讲稿初始摘录上限 4800 字符，提供 file_append 与 artifact_validate；要求图文时另有 figure_append，模型按内容选图型、只填内容，用 `heading` 指明章节、`after` 抄一小段原文指明图跟在哪一段后面（不填则放到章末），文件里先存规格（`<pre class="auto-diagram">`），交付前由 `src/shared/figureLayout.ts` 排版成 SVG。图里两位以上的数字须在正文出现过，不合格要求修一次，仍不合格就去掉并说明。空白占位、外链或相对路径的图片不算图示，会要求改画，交付前去掉。验收检查 HTML 边界、正文、图示标记及经典内联脚本语法，失败时在原预算内给一次补写机会。文件只允许根目录普通 HTML，追加不跟随链接。普通文件任务仍可按配置在临时网络故障时恢复。
 
-聊天接口与任务订阅均每 15 秒发送 SSE 注释心跳。每轮结束传递累计用量快照，断流时仍可查看最后一次已知用量。心跳无法修复上游网络中断，也无法推断未返回的用量。
+聊天接口、任务订阅与桌面生成流均每 15 秒发送 SSE 注释心跳。每轮结束传递累计用量快照，断流时仍可查看最后一次已知用量。心跳无法修复上游网络中断，也无法推断未返回的用量。
 
 ## 第四版路由决策
 
@@ -156,7 +156,7 @@ A/B 按新增输入、缓存命中、缓存写入、模型输出汇总。OpenAI 
 
 **请求顺序对照**：对照实验的“写作请求顺序”变量（`GatewaySettings.writingPromptOrder`）切换分章写作与逐章审核的请求排列，内容不变。缺省 `task_first` 把任务说明放在原文前；`shared_first` 依次为主线、目录、前章要点、本章原文、任务与格式，审核为原文、待审章节、审核要求。两侧都显式写入时，每次运行在系统提示开头加随机运行标记，避免两侧互相借用前缀缓存；日常运行不加。只对分章写作生效。
 
-**对照共用前段**：任何对照实验里，两侧的提问、附件、上下文和前段各步配置完全相同时，通读、关系、主线、大纲与大纲审核只执行一次（`server/sharedResults.ts` 的 `sharedMemo`），另一侧等待并复用，过程记录注明复用的 Token 数且不计入该侧。先跑的一侧失败时，另一侧自行执行。关闭“工具结果共用”则各自执行。共用结果从该轮开始保留 30 分钟，串行时先跑的一侧超过这个时间，后一侧会重新通读。
+**对照共用前段**：任何对照实验里，两侧的提问、附件、上下文和前段各步配置完全相同时，通读、关系、主线、大纲与大纲审核只执行一次（`server/sharedResults.ts` 的 `sharedMemo`），另一侧等待并复用，过程记录注明复用的 Token 数且不计入该侧。两侧的已用时间和已用 Token 不参与比较。先跑的一侧失败时，另一侧自行执行。关闭“工具结果共用”则各自执行。共用结果从该轮开始保留 30 分钟，串行时先跑的一侧超过这个时间，后一侧会重新通读。
 
 **上下文窗口**：模型设置的每个模型位可填“上下文窗口”；本地与自定义服务没填时读 `GET /models` 里的 `max_model_len`（vLLM 的字段，其他服务读不到属正常），见 `server/modelContext.ts`。知道窗口后：全文放不下时不再尝试全文通读；分段、复核原文和章节节选按窗口调小（不调大）；单次输出上限不超过窗口剩余。读不到时沿用固定分量。
 
@@ -217,6 +217,8 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 | `POST /api/tasks/:id/cancel` · `/retry` · `/approval {approved}` | 取消 / 重试 / 审批 |
 | `GET /api/conversations/:id` | 会话状态与进行中的任务 |
 | `GET /api/routing/stats` · `/api/routing/log` | 路由统计与明细 |
+| `GET /api/routing/report` · `/api/routing/export` | 按条件筛选的报表 / 脱敏导出 |
+| `POST /api/routing/feedback` | 按追踪编号标记 A/B 采纳结果 |
 
 环境变量：`AGENTPOD_DIRECT_FIRST=0` 回退到原单体 harness；`AGENTPOD_NATIVE_MAX_TOKENS` / `AGENTPOD_NATIVE_TIMEOUT_MS` / `AGENTPOD_PI_MAX_TOKENS` / `AGENTPOD_PI_TIMEOUT_MS` 调整预算。
 

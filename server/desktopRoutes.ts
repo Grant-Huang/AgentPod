@@ -38,11 +38,14 @@ import {
 import { matchesDesktopScope } from './desktopDataCheck.ts';
 import { assertCandidateMatchesBlocks, checkPreviewEvidence, issuePreviewEvidence, PreviewEvidenceError } from './desktopEvidence.ts';
 import { checkPageScripts, describePageScriptProblems } from './pageScriptCheck.ts';
+import { SSE_HEARTBEAT_MS } from '../src/shared/taskRecovery.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
 export interface DesktopRouterDeps {
   store?: DesktopStore;
   registry?: WorldRegistry;
+  /** 生成流的心跳间隔（毫秒），默认与聊天流相同；测试用短间隔 */
+  heartbeatMs?: number;
 }
 
 /** 桥接调用的统一响应：被频率限制（429）时同时带上标准 Retry-After 头。 */
@@ -183,7 +186,15 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache, no-transform');
       res.setHeader('Connection', 'keep-alive');
+      // 反向代理不要攒着发，否则心跳到不了浏览器
+      res.setHeader('X-Accel-Buffering', 'no');
       res.flushHeaders?.();
+      // 模型生成整页要几分钟，期间没有事件；定期写注释帧，免得代理把空闲连接切断
+      const heartbeat = setInterval(() => {
+        if (!res.destroyed && !res.writableEnded) res.write(': ping\n\n');
+      }, deps.heartbeatMs ?? SSE_HEARTBEAT_MS);
+      // 正常结束和客户端断开都会触发 close
+      res.on('close', () => clearInterval(heartbeat));
     }
 
     const t0 = Date.now();
