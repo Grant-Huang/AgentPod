@@ -111,6 +111,7 @@ export class NativeRunner implements AgentRunner {
         tokenLimit: ctx.task.budget ? ctx.task.budget.maxTokens - ctx.task.tokens + (ctx.input.attemptStartTokens ?? 0) : undefined,
         checkpoint: ctx.input.checkpoint,
         exportAs: ctx.input.exportAs,
+        editFinal: ctx.input.editFinal,
         previous: ctx.input.previous,
         saveDraft: ctx.saveDraft,
         reusedQueries: ctx.reusedQueries,

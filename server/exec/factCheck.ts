@@ -42,6 +42,7 @@ export function factRequest(source: string, d: Parameters<typeof chainText>[0], 
     '没有问题时 issues 为空数组。引用文字用「」，不要用英文双引号。';
 }
 
+const clip = (s: string, max: number) => (s.length > max ? s.slice(0, max) + '…（后文略）' : s);
 const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
 /** 证据里至少有一句能在资料或别章找到才算数，返回那一句；模型常把两句拼在一起 */
@@ -89,4 +90,5 @@ export const factProblem = (x: FactIssue) =>
   (x.evidence ? '，' + (x.type === 'inconsistent' ? '另一章写的是' : '原文是') + '「' + x.evidence + '」' : '') +
   (x.fix ? '，应改为：' + x.fix : '') + '。由它推出的说法一并改掉';
 
-export const factNote = (x: FactIssue) => '第 ' + (x.chapter + 1) + ' 章' + TYPES[x.type] + '「' + x.text.slice(0, 40) + '」';
+/** 写给用户看：带上整句和应改成什么。只截开头会停在没有问题的那半句，让人误以为那半句是错的 */
+export const factNote = (x: FactIssue) => '第 ' + (x.chapter + 1) + ' 章' + TYPES[x.type] + '「' + clip(x.text, 160) + '」' + (x.fix ? '（问题在于：' + clip(x.fix, 100) + '）' : '');
