@@ -6,14 +6,10 @@
  * 只要两条连接声明的业务域不同（一条 erp、一条 mes），就不冲突。
  *
  * 业务域有两个来源：
- *  - 世界的能力卡片（v1.1+）里的 domain.id；
+ *  - 世界的能力卡片（v1.1+）里的 domain.id（离线时沿用上次读到的）；
  *  - 管理员在 .agentpod_worlds.json 里给连接写的 domain（基础卡片必须由管理员声明，否则仅供诊断）。
  * 两者都有且不一致时，该世界被拒绝使用，不静默选一个。
  */
-
-/** 默认 MOM-MCP 远端接入入口与默认令牌环境变量名 */
-export const DEFAULT_MOM_MCP_URL = 'https://mom-mcp.inkpath.cc/mcp';
-export const DEFAULT_MOM_MCP_TOKEN_ENV = 'MOM_MCP_TOKEN';
 
 /** 'other' 表示“不属于上面任何一类”，它不是一个具体系统，所以不参加重复检查。 */
 export const OTHER_DOMAIN = 'other';

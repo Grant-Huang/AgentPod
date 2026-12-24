@@ -163,7 +163,7 @@ export async function gatherSql(c: DataContext): Promise<SourceResult> {
       const hidden = /sqlite_/i.test(q.sql) || c.disabledTables.some((t) => q.sql.toLowerCase().includes(t.toLowerCase()));
       const res = hidden
         ? { ok: false, columns: [], rows: [], rowCount: 0, durationMs: 0, error: '用到了已停用的表或系统表' }
-        : executeReadOnlySql(workbookId, q.sql);
+        : await executeReadOnlySql(workbookId, q.sql);
       emit({ type: 'tool_result', step: 0, traceId: callId, tool: 'run_sql', ok: res.ok, sql: q.sql, rowCount: res.rowCount, columns: res.columns,
         previewRows: res.rows.slice(0, 5), error: res.error, durationMs: res.durationMs });
       if (!res.ok) { failed.push(q.purpose + '\n' + q.sql + '\n报错：' + res.error); continue; }

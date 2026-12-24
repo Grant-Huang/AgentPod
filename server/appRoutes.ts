@@ -42,8 +42,8 @@ import {
   deleteCustomer,
   deleteGlossaryEntry,
   lintGlossary,
-  loadGlossaryStore,
   moveGlossaryEntry,
+  readGlossaryStore,
   renameCustomer,
   updateGlossaryEntry,
   upsertGlossaryEntry,
@@ -63,7 +63,6 @@ import {
   updateExistingDag,
 } from './dagEngine.ts';
 import {
-  CognitionFileError,
   decideSoulProposal,
   deleteMemoryEntry,
   deleteTasteRule,
@@ -78,6 +77,7 @@ import {
   upsertMemoryEntry,
   upsertTasteRule,
 } from './cognition.ts';
+import { JsonFileError } from './jsonFile.ts';
 import {
   getWorkspaceGovernancePrefs,
   updateWorkspaceGovernancePrefs,
@@ -313,14 +313,14 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
-  app.post('/api/sql/query', (req, res) => {
+  app.post('/api/sql/query', async (req, res) => {
     const workbookId = String(req.body?.workbookId || '');
     const sql = String(req.body?.sql || '');
     if (!workbookId || !sql) {
       res.status(400).json({ ok: false, error: '缺少 workbookId 或 sql 参数。' });
       return;
     }
-    const result = executeReadOnlySql(workbookId, sql);
+    const result = await executeReadOnlySql(workbookId, sql);
     res.json(result);
   });
 
@@ -833,9 +833,9 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
-  // 没有自带 try 的认知路由在数据文件读不出来时落到这里，返回固定提示而不是默认错误页
+  // 没有自带 try 的认知路由在数据文件读不出来或保存失败时落到这里，返回固定提示而不是默认错误页
   app.use('/api/cognition', (err: unknown, _req: express.Request, res: express.Response, next: express.NextFunction) => {
-    if (!(err instanceof CognitionFileError)) {
+    if (!(err instanceof JsonFileError)) {
       next(err);
       return;
     }
@@ -866,12 +866,7 @@ export function registerApiRoutes(app: express.Router): void {
     }
   });
 
-  // 会议词典：列出（含待确认区；warnings 为每个条目的提示/冲突说明）与增删改、确认、迁移、客户词表
-  app.get('/api/meeting/glossary', (_req, res) => {
-    const glossary = loadGlossaryStore();
-    res.json({ glossary, warnings: lintGlossary(glossary) });
-  });
-
+  // 会议词典：增删改、确认、迁移、客户词表
   app.post('/api/meeting/glossary/entries', (req, res) => {
     try {
       const b = req.body || {};
@@ -911,6 +906,11 @@ export function registerApiRoutes(app: express.Router): void {
       }
     };
 
+  // 列出全部词条（含待确认区；warnings 为每个条目的提示/冲突说明）。文件损坏时报错，不显示成空词典
+  app.get('/api/meeting/glossary', glossaryRoute(() => {
+    const glossary = readGlossaryStore();
+    return { glossary, warnings: lintGlossary(glossary) };
+  }));
   app.patch('/api/meeting/glossary/entries/:id', glossaryRoute((req) => ({ entry: updateGlossaryEntry(String(req.params.id), glossaryPatch(req.body)) })));
   app.delete('/api/meeting/glossary/entries/:id', glossaryRoute((req) => { deleteGlossaryEntry(String(req.params.id)); return { ok: true }; }));
   // 待确认 → 已确认：唯一的晋升入口；疑似 ASR 谐音必须在 body.term 里给出标准写法
@@ -1032,13 +1032,15 @@ export function registerApiRoutes(app: express.Router): void {
   app.get('/api/tasks', (req, res) => {
     const conversationId = req.query.conversationId ? String(req.query.conversationId) : undefined;
     const activeOnly = req.query.active === '1';
-    res.json({ tasks: taskManager.list({ conversationId, activeOnly }) });
+    const tasks = taskManager.list({ conversationId, activeOnly });
+    // 任务记录读不出来或存不下时带上原因，免得把“历史丢了”误认为“没有任务”
+    res.json({ tasks, ...(taskManager.storageError ? { storageError: taskManager.storageError } : {}) });
   });
 
   app.get('/api/tasks/:id', (req, res) => {
     const task = taskManager.get(req.params.id);
     if (!task) {
-      res.status(404).json({ error: '任务不存在' });
+      res.status(404).json({ error: taskManager.storageError ?? '任务不存在' });
       return;
     }
     res.json({ task });
@@ -1048,7 +1050,7 @@ export function registerApiRoutes(app: express.Router): void {
   app.get('/api/tasks/:id/stream', async (req, res) => {
     const task = taskManager.get(req.params.id);
     if (!task) {
-      res.status(404).json({ error: '任务不存在' });
+      res.status(404).json({ error: taskManager.storageError ?? '任务不存在' });
       return;
     }
     res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');

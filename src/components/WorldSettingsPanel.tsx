@@ -14,8 +14,6 @@ import { describeScope } from '../shared/worldEvidence';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { GapLedgerPanel } from './GapLedgerPanel';
 import {
-  DEFAULT_MOM_MCP_TOKEN_ENV,
-  DEFAULT_MOM_MCP_URL,
   domainIsExclusive,
   summarizeDomainAuthorities,
   summarizeMultiRoleSystems,
@@ -339,10 +337,9 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
     | null
   >(null);
 
-  // 统一接入 / 探测抽屉（默认预填 MOM-MCP 的公网入口地址；仅当服务端已配默认令牌时才预填变量名，避免误以为已有默认令牌值）
+  // 统一接入 / 探测抽屉（不预填任何具体系统的地址，见设计宪章第 11 条）
   const [showProbeDrawer, setShowProbeDrawer] = useState(false);
-  const [defaultTokenConfigured, setDefaultTokenConfigured] = useState(false);
-  const [probeUrl, setProbeUrl] = useState(DEFAULT_MOM_MCP_URL);
+  const [probeUrl, setProbeUrl] = useState('');
   const [probeTokenEnv, setProbeTokenEnv] = useState('');
   const [probeToken, setProbeToken] = useState('');
   const [probing, setProbing] = useState(false);
@@ -361,14 +358,10 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
         configError: string | null;
         configFile?: WorldConfigMeta;
         bindingLocked?: boolean;
-        defaultTokenConfigured?: boolean;
       }>('GET', '/api/world/overview');
       setWorlds(d.worlds);
       setConfigError(d.configError);
       setBindingLocked(d.bindingLocked === true);
-      const hasDefTok = d.defaultTokenConfigured === true;
-      setDefaultTokenConfigured(hasDefTok);
-      if (hasDefTok) setProbeTokenEnv((prev) => prev || DEFAULT_MOM_MCP_TOKEN_ENV);
       if (d.configFile) setConfigFile(d.configFile);
       if (d.configError && isActive) {
         onFeedback({ type: 'err', text: `世界清单加载失败：${d.configError}` });
@@ -396,15 +389,10 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
         configError: string | null;
         configFile?: WorldConfigMeta;
         bindingLocked?: boolean;
-        defaultTokenConfigured?: boolean;
       }>('POST', endpoint);
       setWorlds(d.worlds);
       setConfigError(d.configError);
       if (d.bindingLocked !== undefined) setBindingLocked(d.bindingLocked);
-      if (d.defaultTokenConfigured !== undefined) {
-        setDefaultTokenConfigured(d.defaultTokenConfigured);
-        if (d.defaultTokenConfigured) setProbeTokenEnv((prev) => prev || DEFAULT_MOM_MCP_TOKEN_ENV);
-      }
       if (d.configFile) setConfigFile(d.configFile);
       setModel(null);
       if (!silent) {
@@ -1167,7 +1155,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
         {w.reason && <div className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5 leading-relaxed">{w.reason}</div>}
         {sameDomain.length > 0 && (
           <div className="text-xs text-amber-800" data-testid={`world-conflict-with-${w.worldId}`}>
-            同一业务域内存在其他在线世界：{sameDomain.join('、')}。请停用多余来源以解除冲突，或为不同连接声明不同业务域。
+            同一业务域内还有其他已连接的世界：{sameDomain.join('、')}。请停用多余来源以解除冲突（离线的来源也要停用，系统不会自动换源），或为不同连接声明不同业务域。
           </div>
         )}
         {w.status === 'unavailable' && (
@@ -1390,7 +1378,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                   type="url"
                   value={probeUrl}
                   onChange={(e) => setProbeUrl(e.target.value)}
-                  placeholder={`${DEFAULT_MOM_MCP_URL} 或其他外部 MCP 链接`}
+                  placeholder="服务地址，例如 https://world.example.com/mcp"
                   aria-label="外部服务链接"
                   data-testid="world-probe-url-input"
                   className="sm:col-span-6 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-400"
@@ -1399,7 +1387,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                   type="password"
                   value={probeToken}
                   onChange={(e) => setProbeToken(e.target.value)}
-                  placeholder={defaultTokenConfigured ? '访问令牌（留空则使用服务端环境变量）' : '访问令牌（需要鉴权时填写）'}
+                  placeholder="访问令牌（需要鉴权时填写）"
                   aria-label="访问令牌"
                   data-testid="world-probe-token-input"
                   className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md focus:outline-none focus:ring-1 focus:ring-blue-400"
@@ -1408,7 +1396,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                   type="text"
                   value={probeTokenEnv}
                   onChange={(e) => setProbeTokenEnv(e.target.value)}
-                  placeholder={`可选：令牌变量名（默认 ${DEFAULT_MOM_MCP_TOKEN_ENV}）`}
+                  placeholder="可选：令牌所在的环境变量名"
                   aria-label="令牌环境变量名"
                   className="sm:col-span-3 px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-md font-mono focus:outline-none focus:ring-1 focus:ring-blue-400"
                 />
@@ -1416,23 +1404,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
 
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-slate-500">
-                  {defaultTokenConfigured && probeUrl.trim() === DEFAULT_MOM_MCP_URL
-                    ? '已检测到服务端默认访问令牌，可直接点击「探测服务」；也可在上方输入新令牌覆盖。'
-                    : !defaultTokenConfigured && probeUrl.trim() === DEFAULT_MOM_MCP_URL && !probeToken.trim() && !probeTokenEnv.trim()
-                      ? '默认 MOM-MCP 入口需要 Bearer 访问令牌（当前服务端未预置）：请在上方填写「访问令牌」后探测，接入时会自动存入受保护密钥文件（0600）。'
-                      : '非本机地址须使用 HTTPS；若填写了访问令牌，系统将单独存于受保护密钥文件（0600），不写入配置文件正文。'}
-                  {probeUrl.trim() !== DEFAULT_MOM_MCP_URL && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setProbeUrl(DEFAULT_MOM_MCP_URL);
-                        if (defaultTokenConfigured && !probeTokenEnv.trim()) setProbeTokenEnv(DEFAULT_MOM_MCP_TOKEN_ENV);
-                      }}
-                      className="ml-2 text-blue-600 hover:underline"
-                    >
-                      填入默认 MOM-MCP
-                    </button>
-                  )}
+                  非本机地址须使用 HTTPS；若填写了访问令牌，系统将单独存于受保护密钥文件（0600），不写入配置文件正文。
                 </span>
                 <button
                   type="button"
@@ -1675,7 +1647,7 @@ export function WorldSettingsPanel({ onFeedback, gatewaySettings, isActive = tru
                                 : 'bg-slate-100 text-slate-600 border-slate-200'
                           }
                         >
-                          {dom.state === 'conflict' ? '存在多个在线来源（冲突）' : dom.state === 'assigned' ? '已唯一绑定' : '当前无在线来源'}
+                          {dom.state === 'conflict' ? '存在多个已连接来源（冲突）' : dom.state === 'assigned' ? '已唯一绑定' : '当前无在线来源'}
                         </Badge>
                       </div>
                       {standbyWorldsInDom.length > 0 && (

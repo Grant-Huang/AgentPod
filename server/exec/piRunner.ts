@@ -1,3 +1,4 @@
+import { redactSecrets, upstreamHint } from '../publicErrors.ts';
 import { budgetFeedback } from './feedback.ts';
 import { lectureTools, outlineTool, withoutFigures } from './lectureTools.ts';
 import { FIGURE_GUIDE } from './chapterFigure.ts';
@@ -424,7 +425,11 @@ export class PiRunner implements AgentRunner {
       const last = [...(session.messages as any[])].reverse().find((m) => m.role === 'assistant');
       if (last?.stopReason === 'length') throw Error('Pi 输出被截断，未确认完整交付');
       if (last?.stopReason === 'error') {
-        throw new Error(`Pi 模型调用失败：${last.errorMessage || 'unknown error'}`);
+        const detail = String(last.errorMessage || '');
+        console.warn(`[pi] 模型调用失败：${redactSecrets(detail).slice(0, 180)}`);
+        // Pi 不单独给状态码，只在报错开头写一个三位数，例如 "401 Incorrect API key"
+        const status = Number(/^\s*([45]\d\d)\b/.exec(detail)?.[1]) || undefined;
+        throw new Error(`Pi 模型调用失败：${upstreamHint(status, detail)}`);
       }
 
       if (lecture && last?.stopReason === 'stop') {

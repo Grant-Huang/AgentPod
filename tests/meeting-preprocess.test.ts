@@ -11,6 +11,7 @@ import {
   annotateText,
   getEffectiveEntries,
   loadGlossaryStore,
+  readGlossaryStore,
   stripAnnotations,
   upsertGlossaryEntry,
 } from '../server/meeting/glossary.ts';
@@ -215,12 +216,19 @@ describe('词典存储：待确认词不参与预处理', () => {
     assert.equal(manifest.glossary.entriesUsed, 1);
   });
 
-  it('同一标准写法合并别名；词典文件损坏按空词典处理', () => {
+  it('同一标准写法合并别名；词典文件损坏时预处理按空词典、修改被拒且原件不变', () => {
     upsertGlossaryEntry({ term: 'MES', aliases: ['慢死'] });
     const merged = upsertGlossaryEntry({ term: 'MES', aliases: ['慢思', '慢死'] });
     assert.deepEqual([...merged.aliases].sort(), ['慢思', '慢死']);
     assert.equal(loadGlossaryStore().global.entries.length, 1);
     fs.writeFileSync(process.env.AGENTPOD_GLOSSARY_FILE!, '{坏了', 'utf8');
     assert.deepEqual(loadGlossaryStore(), { global: { entries: [] }, customers: {} });
+    // 有一条读不懂也算损坏，不能悄悄丢掉它再保存
+    for (const bad of ['{坏了', '{"global":{"entries":[{"id":"g1"}]}}', '{"customers":[]}']) {
+      fs.writeFileSync(process.env.AGENTPOD_GLOSSARY_FILE!, bad, 'utf8');
+      assert.throws(() => readGlossaryStore(), /会议词典文件/);
+      assert.throws(() => upsertGlossaryEntry({ term: 'WMS' }), /会议词典文件/);
+      assert.equal(fs.readFileSync(process.env.AGENTPOD_GLOSSARY_FILE!, 'utf8'), bad);
+    }
   });
 });

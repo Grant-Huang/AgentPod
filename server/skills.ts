@@ -1,5 +1,5 @@
-import fs from 'fs';
 import path from 'path';
+import { isPlainObject, readJsonFile, writeJsonFile } from './jsonFile.ts';
 import {
   DEFAULT_GATEWAY_SETTINGS,
   type IntentKind,
@@ -466,34 +466,39 @@ interface ToolOverrideRecord {
 
 let toolOverridesCache: Record<string, ToolOverrideRecord> | null = null;
 
+/** 读取工具开关与文案覆盖。文件损坏时抛错；只缓存成功的结果，修好文件后无需重启。 */
 function loadToolOverrides(): Record<string, ToolOverrideRecord> {
-  if (toolOverridesCache) return toolOverridesCache;
-  try {
-    if (fs.existsSync(CUSTOM_TOOLS_FILE)) {
-      const parsed = JSON.parse(fs.readFileSync(CUSTOM_TOOLS_FILE, 'utf8'));
-      if (parsed && typeof parsed === 'object') {
-        toolOverridesCache = parsed as Record<string, ToolOverrideRecord>;
-        return toolOverridesCache;
-      }
-    }
-  } catch {
-    // Ignore corrupt file
-  }
-  toolOverridesCache = {};
+  toolOverridesCache ??= readJsonFile(
+    CUSTOM_TOOLS_FILE,
+    '工具设置',
+    (raw): raw is Record<string, ToolOverrideRecord> => isPlainObject(raw) && Object.values(raw).every(isPlainObject),
+  ) ?? {};
   return toolOverridesCache;
 }
 
 function saveToolOverrides(map: Record<string, ToolOverrideRecord>) {
-  toolOverridesCache = map;
-  try {
-    fs.writeFileSync(CUSTOM_TOOLS_FILE, JSON.stringify(map, null, 2), 'utf8');
-  } catch {
-    // Best-effort persistence
-  }
+  writeJsonFile(CUSTOM_TOOLS_FILE, '工具设置', map);
+  toolOverridesCache = map; // 落盘成功才更新内存
+}
+
+/** 文件损坏时每次读取都会失败，同一个问题只提示一次 */
+const warnedFiles = new Set<string>();
+function warnOnce(file: string, e: unknown, effect: string): void {
+  if (warnedFiles.has(file)) return;
+  warnedFiles.add(file);
+  console.warn(`[skills] ${e instanceof Error ? e.message : '状态文件读取失败'}；${effect}`);
 }
 
 export function listAllTools(): ToolDefinition[] {
-  const overrides = loadToolOverrides();
+  let overrides: Record<string, ToolOverrideRecord> = {};
+  // 损坏时无从得知管理员关过哪些工具，全部按关闭处理，不能悄悄重新放开
+  let enabledByDefault = true;
+  try {
+    overrides = loadToolOverrides();
+  } catch (e) {
+    enabledByDefault = false;
+    warnOnce(CUSTOM_TOOLS_FILE, e, '修复前所有工具按关闭处理');
+  }
   return BUILT_IN_TOOLS.map((t) => {
     const ov = overrides[t.id];
     const hasCustomText = Boolean(
@@ -505,7 +510,7 @@ export function listAllTools(): ToolDefinition[] {
       description: ov?.description?.trim() || t.description,
       parametersSummary: ov?.parametersSummary?.trim() || t.parametersSummary,
       testPromptHint: ov?.testPromptHint?.trim() || t.testPromptHint,
-      enabled: ov?.enabled ?? true,
+      enabled: ov?.enabled ?? enabledByDefault,
       overriddenBuiltIn: hasCustomText || undefined,
     };
   });
@@ -518,7 +523,7 @@ export function getEnabledToolIds(): Set<SkillToolId> {
 export function toggleToolEnabled(toolId: SkillToolId, enabled: boolean): ToolDefinition | null {
   const meta = BUILT_IN_TOOLS.find((t) => t.id === toolId);
   if (!meta) return null;
-  const overrides = loadToolOverrides();
+  const overrides = structuredClone(loadToolOverrides());
   overrides[toolId] = {
     ...(overrides[toolId] || { id: toolId }),
     enabled,
@@ -539,7 +544,7 @@ export function updateExistingTool(
 ): ToolDefinition | null {
   const meta = BUILT_IN_TOOLS.find((t) => t.id === toolId);
   if (!meta) return null;
-  const overrides = loadToolOverrides();
+  const overrides = structuredClone(loadToolOverrides());
   const prev = overrides[toolId] || { id: toolId };
   overrides[toolId] = {
     id: toolId,
@@ -563,7 +568,7 @@ export function updateExistingTool(
 export function resetToolOverride(toolId: SkillToolId): ToolDefinition | null {
   const meta = BUILT_IN_TOOLS.find((t) => t.id === toolId);
   if (!meta) return null;
-  const overrides = loadToolOverrides();
+  const overrides = structuredClone(loadToolOverrides());
   if (overrides[toolId]) {
     delete overrides[toolId];
     saveToolOverrides(overrides);
@@ -593,33 +598,31 @@ const VALID_TOOLS: SkillToolId[] = [
 
 let customSkillsCache: SkillDefinition[] | null = null;
 
-function loadCustomSkills(): SkillDefinition[] {
-  if (customSkillsCache) return customSkillsCache;
-  try {
-    if (fs.existsSync(CUSTOM_SKILLS_FILE)) {
-      const raw = fs.readFileSync(CUSTOM_SKILLS_FILE, 'utf8');
-      const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed)) {
-        customSkillsCache = parsed.filter(
-          (s): s is SkillDefinition => Boolean(s && typeof s === 'object' && s.id && s.name)
-        );
-        return customSkillsCache;
-      }
-    }
-  } catch {
-    // Ignore corrupt local file
-  }
-  customSkillsCache = [];
+function readCustomSkills(): SkillDefinition[] {
+  customSkillsCache ??= (readJsonFile(CUSTOM_SKILLS_FILE, '自定义技能', (raw): raw is unknown[] => Array.isArray(raw)) ?? []).filter(
+    (s): s is SkillDefinition => isPlainObject(s) && Boolean(s.id && s.name),
+  );
   return customSkillsCache;
 }
 
-function saveCustomSkills(list: SkillDefinition[]) {
-  customSkillsCache = list;
+/** 只用于读取：文件损坏时先只用内置技能，不影响对话 */
+function loadCustomSkills(): readonly SkillDefinition[] {
   try {
-    fs.writeFileSync(CUSTOM_SKILLS_FILE, JSON.stringify(list, null, 2), 'utf8');
-  } catch {
-    // Best-effort persistence
+    return readCustomSkills();
+  } catch (e) {
+    warnOnce(CUSTOM_SKILLS_FILE, e, '修复前只使用内置技能');
+    return [];
   }
+}
+
+/** 用于修改：返回副本（保存失败时内存不变）；文件损坏时抛错，不会覆盖原件 */
+function editCustomSkills(): SkillDefinition[] {
+  return structuredClone(readCustomSkills());
+}
+
+function saveCustomSkills(list: SkillDefinition[]) {
+  writeJsonFile(CUSTOM_SKILLS_FILE, '自定义技能', list);
+  customSkillsCache = list;
 }
 
 const builtInToggleState = new Map<string, boolean>();
@@ -662,7 +665,7 @@ export function installCustomSkill(input: {
   tools?: SkillToolId[];
   sourceLabel?: string;
 }): SkillDefinition {
-  const customs = loadCustomSkills();
+  const customs = editCustomSkills();
   const allSkills = listAllSkills();
   const policy = getWorkspaceGovernancePrefs().conflictPolicy;
 
@@ -788,7 +791,7 @@ export function updateExistingSkill(
     installedAt: new Date().toISOString(),
   };
 
-  const customs = loadCustomSkills();
+  const customs = editCustomSkills();
   const idx = customs.findIndex((c) => c.id === target.id);
   const storedEntry: SkillDefinition = {
     ...updated,
@@ -809,7 +812,7 @@ export function updateExistingSkill(
 }
 
 export function toggleSkillEnabled(skillId: string, enabled: boolean): SkillDefinition | null {
-  const customs = loadCustomSkills();
+  const customs = editCustomSkills();
   const customTarget = customs.find((s) => s.id === skillId);
   const isBuiltIn = BUILT_IN_SKILLS.some((b) => b.id === skillId);
   if (customTarget) {
@@ -819,7 +822,6 @@ export function toggleSkillEnabled(skillId: string, enabled: boolean): SkillDefi
   }
   const builtIn = BUILT_IN_SKILLS.find((s) => s.id === skillId);
   if (builtIn) {
-    builtInToggleState.set(skillId, enabled);
     customs.push({
       ...builtIn,
       enabled,
@@ -828,17 +830,18 @@ export function toggleSkillEnabled(skillId: string, enabled: boolean): SkillDefi
       sourceLabel: '基于内置微调',
     });
     saveCustomSkills(customs);
+    builtInToggleState.set(skillId, enabled);
     return { ...builtIn, enabled, overriddenBuiltIn: true };
   }
   return null;
 }
 
 export function deleteCustomSkill(skillId: string): boolean {
-  const customs = loadCustomSkills();
+  const customs = editCustomSkills();
   const next = customs.filter((s) => s.id !== skillId);
   if (next.length === customs.length) return false;
-  builtInToggleState.delete(skillId);
   saveCustomSkills(next);
+  builtInToggleState.delete(skillId);
   return true;
 }
 
@@ -847,7 +850,7 @@ export function dedupeCustomSkills(): {
   keptCount: number;
   mergedNames: string[];
 } {
-  const customs = loadCustomSkills();
+  const customs = editCustomSkills();
   const builtInIds = new Set(BUILT_IN_SKILLS.map((b) => b.id));
   const builtInOverrides = customs.filter((c) => builtInIds.has(c.id));
   const pureCustoms = customs

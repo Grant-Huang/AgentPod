@@ -41,7 +41,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 2. 多工作表 Excel→SQLite 分析与 A2UI 联动看板 (`server/excelToSql.ts`)
 - 上传 `.xlsx/.xls` 后，每个工作表自动转为内存 SQLite 关系表，并提取结构化列画像与样本行。
-- 模型通过 `run_sql` 执行严格只读的 `SELECT / WITH` 聚合及多表 `JOIN` 查询，杜绝数字幻觉。
+- 模型通过 `run_sql` 执行严格只读的 `SELECT / WITH` 聚合及多表 `JOIN` 查询，杜绝数字幻觉。查询在独立线程（`server/sqlWorker.ts`）里执行，单条超过 10 秒即中止，不会卡住服务；没写最外层 `LIMIT` 时最多返回 200 行，写了也不超过 5000 行。
 - 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `metric_grid` / `chart` / `table` / `insight` / `composite` 5 类通用组件、只能在看板里与数据搭配的概念图示 `figure`，以及结构化试算组件 `scenario`（首版 `shift_capacity` 班次产能与人员配置试算，见 [A2UI_SCENARIO_GUIDE](docs/A2UI_SCENARIO_GUIDE.md)；快照是事实不是模型的产物，会话里模型只传引用，见 [SCENARIO_SNAPSHOT_CONTRACT](docs/SCENARIO_SNAPSHOT_CONTRACT.md)；桌面沙箱的 `renderWidget` 也支持 `scenario`，用同一份内核，页面经桥接读快照后原样传入）、**26 种通用/制造/精益图表**（含 `pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge` / `yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant` / `gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`）与 **5 类制造分析预设**（`energy_flow` / `production_attainment` / `resource_load` / `state_timeline` / `correlation_matrix`），并与 G-UI 沙箱共用同一套统计引擎（样本标准差、缺失值剔除、SPC 7 点规则、规格限 `lsl`/`usl` 分离、全量样本分析与保异常下采样），并在主对话、A/B 对比、外部世界查询与工作桌面专属会话中统一可用，支持点击下钻联动与全宽经营洞察卡片。
 
 ### 3. 多格式文档深度解析与交叉问答 (`server/docParser.ts`)
@@ -347,7 +347,10 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── skills.ts              # 内置/自定义 Skills 与 Tools 管理、skills.sh 导入与试跑测试
 │   ├── shiftAttainment.ts     # 班次达成偏差分析：按契约名读取、门禁与事实/线索/缺口分类（界面见 src/components/ShiftAttainmentRunner.tsx）
 │   ├── attainmentNarration.ts # 班次达成的会话叙述：模型复述，服务端核对证据编号与数字
+│   ├── publicErrors.ts        # 给用户的错误提示：上游报错归类成固定短语，原文脱敏后只写日志
+│   ├── jsonFile.ts            # 状态文件安全读写：损坏不覆盖、原子写入、0600、写失败报错
 │   ├── excelToSql.ts          # Excel 多表转 sql.js SQLite 沙盒与只读查询校核
+│   ├── sqlWorker.ts           # 只读 SQL 执行线程（超时可中止，不阻塞主线程）
 │   ├── docParser.ts           # 多格式文档解析、正文编辑与片段检索
 │   ├── attachmentStore.ts     # 会话附件落盘：文档、PDF 原件与工作簿，重启后可恢复
 │   ├── artifacts.ts           # MD / 交互式 HTML / SVG / DOCX / PPTX 生成、XLSX 登记与内存下载缓存
@@ -445,18 +448,19 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - `.agentpod_site_calendar.json`：维护者站点班次（固定偏移、生产日起点、班次起止）。缺这个文件、没有匹配、匹配到多份或配置无效时停止班次判断，不按浏览器时区推算。可用 `AGENTPOD_SITE_CALENDAR_FILE` 指定路径
 - `.agentpod_knowledge.json`：规范条款、访谈任务和纠错记录。可用 `AGENTPOD_KNOWLEDGE_FILE` 指定路径。会话纠错默认不落盘，确认后仅将必要片段转为有编号的访谈，审核规则另行创建
 - `.agentpod_workflow_templates.json`：可审核工作流模板和运行记录。可用 `AGENTPOD_WORKFLOW_FILE` 指定路径。当班核查默认使用本机假源样例
-- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据。文件存在但读不出来（损坏、结构不对、无读权限）时，认知写入全部拒绝、原文件保持不动；对话照常使用默认准则，设置页「记忆与词典」显示原因。修复或移走文件后无需重启
-- `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）
-- `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥
+- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据。文件存在但读不出来（损坏、结构不对、无读权限）时，认知写入全部拒绝、原文件保持不动；对话照常使用默认准则，设置页「记忆与词典」显示原因。修复或移走文件后无需重启。保存失败时报错，内存里的数据不变
+- `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）。损坏时会议转写不做标注，设置页显示原因
+- `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥（明文，权限 0600）
 - `.agentpod_auth.json`：未显式配置 `AGENTPOD_SESSION_SECRET` 时自动生成的会话签名密钥（权限 0600）
-- `.agentpod_workspace_prefs.json`：工作区防重策略与会议默认视角等全局偏好（默认 `conflictPolicy: "replace"`）
+- `.agentpod_workspace_prefs.json`：工作区防重策略与会议默认视角等全局偏好（默认 `conflictPolicy: "replace"`）。损坏时重名的技能和工作流一律拦截，避免覆盖已有条目
 - `.agentpod_dags.json`：自定义 DAG 与对内置 DAG 的覆盖/启用状态
 - `.sheetflow_custom_skills.json`：自定义技能、`skills.sh` 导入技能与内置技能启用/覆盖状态
 - `.agentpod_custom_tools.json`：内置工具的启用状态、名称/描述/测试提示覆盖层
+  - 密钥、DAG、技能、工具设置、会议词典、工作区偏好和数据缺口（`.agentpod_gaps.json`）文件损坏时都拒绝写入并保留原件，修好后无需重启。修复前：技能与 DAG 只用内置的，密钥视为未配置，工具**全部按关闭处理**（无从得知管理员关过哪些）
 - `.agentpod_model_overrides.json`：（可选）模型 thinking 能力声明的本地覆盖
 - `.agentpod_routes.json` 保存保留期内的路由决策和执行终态，支持按 `traceId` 查询。
 - `.agentpod_attachments/`：上传的文档正文、PDF 原件、工作簿数据和已交付的定稿（`*.final.json`，不含用到业务系统数据的）（目录 0700、文件 0600，未加密），服务重启后继续可用。总量超过 1 GB 时清理最久未用的。在会话里移除附件不会删除这里的文件，要彻底删除请停服务后清理该目录。可用 `AGENTPOD_ATTACHMENTS_DIR` 改位置
-- `.agentpod_tasks.json`：Direct-first 后台任务记录（重启后未完成任务标记为中断，可重试）
+- `.agentpod_tasks.json`：Direct-first 后台任务记录（重启后未完成任务标记为中断，可重试）。损坏时新任务照常执行但不落盘，原件保持不动，`GET /api/tasks` 的 `storageError` 给出原因；修好后无需重启，历史与新任务自动合并
 
 ---
 

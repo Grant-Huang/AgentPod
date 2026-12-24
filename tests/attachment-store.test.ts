@@ -31,7 +31,7 @@ describe('附件落盘', () => {
       await prepareWorkbookEngine();
       console.log(JSON.stringify({
         text: getDocumentContexts([${JSON.stringify(doc.docId)}])[0]?.fullText,
-        rows: executeReadOnlySql(${JSON.stringify(wb.workbookId)}, 'SELECT count(*) AS n FROM orders').rows[0]?.n,
+        rows: (await executeReadOnlySql(${JSON.stringify(wb.workbookId)}, 'SELECT count(*) AS n FROM orders')).rows[0]?.n,
         tables: getWorkbookSession(${JSON.stringify(wb.workbookId)})?.tables.length,
       }));`;
     const out = execFileSync(process.execPath, ['--input-type=module', '-e', script], { cwd: ROOT, encoding: 'utf8' });

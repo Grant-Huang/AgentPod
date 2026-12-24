@@ -15,8 +15,8 @@
  * 要交给运维团队，必须由人导出（见 routes 的 /export）。
  */
 import crypto from 'crypto';
-import fs from 'fs';
 import path from 'path';
+import { isPlainObject, readJsonFile, writeJsonFile } from '../jsonFile.ts';
 
 export type GapKind = 'supply' | 'availability';
 export type GapStatus = 'open' | 'exported' | 'dismissed';
@@ -111,31 +111,58 @@ export class GapLedger {
   /** 本进程内每次分析已记的条数（不落盘；进程重启后重新计数没有风险） */
   private perAnalysis = new Map<string, number>();
   private readonly file: string | null;
+  private loaded = false;
 
   constructor(file: string | null) {
     this.file = file;
-    if (file && fs.existsSync(file)) {
-      try {
-        const raw = JSON.parse(fs.readFileSync(file, 'utf8'));
-        if (Array.isArray(raw.records)) this.records = raw.records.filter(isRecord);
-      } catch (e) {
-        console.warn(`[gaps] 缺口文件读取失败，按空处理：${e instanceof Error ? e.message : e}`);
-      }
+    try {
+      this.ensureLoaded();
+    } catch (e) {
+      // 不影响启动；之后每次使用都会重试并报错，修好文件后无需重启
+      console.warn(`[gaps] ${e instanceof Error ? e.message : '缺口文件读取失败'}`);
+    }
+  }
+
+  /** 首次使用时读文件；损坏时抛错，既不把它当成“没有缺口”，也不会覆盖原件 */
+  private ensureLoaded(): void {
+    if (this.loaded) return;
+    if (this.file) this.records = readJsonFile(this.file, '数据缺口', isGapFile)?.records ?? [];
+    this.loaded = true;
+  }
+
+  /** 执行一次修改；落盘失败时撤回内存里的改动，避免界面与文件不一致 */
+  private mutate<T>(change: () => T): T {
+    this.ensureLoaded();
+    const before = structuredClone(this.records);
+    try {
+      return change();
+    } catch (e) {
+      this.records = before;
+      throw e;
     }
   }
 
   list(filter?: { status?: GapStatus }): GapRecord[] {
+    this.ensureLoaded();
     const rows = filter?.status ? this.records.filter((r) => r.status === filter.status) : this.records;
     // 被挡住的分析次数多的排前面（优先级），次数相同按最近出现
     return [...rows].sort((a, b) => b.blockedCount - a.blockedCount || b.lastSeenAt.localeCompare(a.lastSeenAt));
   }
 
   get(id: string): GapRecord | undefined {
+    this.ensureLoaded();
     return this.records.find((r) => r.id === id);
   }
 
-  /** 校验证据并记录。不抛异常：不满足条件一律返回 ok:false 和原因（原因会回给模型，让它先去查）。 */
+  /**
+   * 校验证据并记录。不满足条件返回 ok:false 和原因（原因会回给模型，让它先去查）；
+   * 只有本机文件读写失败才抛错。
+   */
   record(sub: GapSubmission, ctx: GapContext): RecordResult {
+    return this.mutate(() => this.checkAndRecord(sub, ctx));
+  }
+
+  private checkAndRecord(sub: GapSubmission, ctx: GapContext): RecordResult {
     const need = collapse(sub.need).slice(0, NEED_MAX);
     const question = collapse(sub.question).slice(0, QUESTION_MAX);
     if (need.length < 4) return { ok: false, reason: 'need 太短：请写清缺的是哪类数据（例如「设备停机原因」）。' };
@@ -223,20 +250,22 @@ export class GapLedger {
       lastSeenAt: now,
     };
     this.records.push(gap);
-    this.perAnalysis.set(ctx.analysisId, (this.perAnalysis.get(ctx.analysisId) ?? 0) + 1);
     this.evictIfNeeded();
     this.save();
+    this.perAnalysis.set(ctx.analysisId, (this.perAnalysis.get(ctx.analysisId) ?? 0) + 1);
     return { ok: true, gap, created: true, countedThisAnalysis: true, ...(note ? { note } : {}) };
   }
 
   /** 人来改状态：open / exported / dismissed。 */
   setStatus(id: string, status: GapStatus): GapRecord | undefined {
-    const r = this.get(id);
-    if (!r) return undefined;
-    r.status = status;
-    if (status === 'exported') r.exportedAt = new Date().toISOString();
-    this.save();
-    return r;
+    return this.mutate(() => {
+      const r = this.get(id);
+      if (!r) return undefined;
+      r.status = status;
+      if (status === 'exported') r.exportedAt = new Date().toISOString();
+      this.save();
+      return r;
+    });
   }
 
   /** 超过上限时先丢最旧的"已忽略/已交付"，再丢最旧的待办；永远不丢刚写入的这一条。 */
@@ -249,11 +278,7 @@ export class GapLedger {
   }
 
   private save(): void {
-    if (!this.file) return;
-    // 先写临时文件再改名，避免中途失败留下半个文件
-    const tmp = `${this.file}.${process.pid}.tmp`;
-    fs.writeFileSync(tmp, JSON.stringify({ records: this.records }, null, 2), { mode: 0o600 });
-    fs.renameSync(tmp, this.file);
+    if (this.file) writeJsonFile(this.file, '数据缺口', { records: this.records });
   }
 }
 
@@ -264,6 +289,10 @@ function isRecord(x: unknown): x is GapRecord {
     typeof r.blockedCount === 'number' && Array.isArray(r.occurrences) && ['open', 'exported', 'dismissed'].includes(r.status)
   );
 }
+
+/** 有一条读不懂就按损坏处理：悄悄丢掉它，下次保存就永久没了 */
+const isGapFile = (raw: unknown): raw is { records: GapRecord[] } =>
+  isPlainObject(raw) && Array.isArray(raw.records) && raw.records.every(isRecord);
 
 export const gapsFilePath = (): string => path.resolve(process.cwd(), '.agentpod_gaps.json');
 

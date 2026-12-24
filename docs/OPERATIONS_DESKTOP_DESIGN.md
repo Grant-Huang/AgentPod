@@ -183,7 +183,7 @@ window.AgentPodDesktop = {
 };
 ```
 
-### 3.3 服务端三重门禁（`POST /api/desktops/:id/invoke`）
+### 3.3 服务端三重门禁与限频（`POST /api/desktops/:id/invoke`）
 1. **身份门禁**：挂载于 `app.use('/api', auth.guard)` 之后，只有已认证用户可调用。
 2. **模式与白名单门禁**：
    - **运行态（`mode: 'runtime'`）**：取 `desktop.activeVersionId` 对应版本的 `manifest.operations`，拒绝任何不在清单中的 `worldId / operationId`。
@@ -192,6 +192,10 @@ window.AgentPodDesktop = {
    - Phase 1 只放行 `observe / query / subscribe`，全部经 `getWorldRegistry()` 执行（受 `WorldPolicy` 收窄、`WorldCard` 参数校验、每桌面运行会话级 `ReferenceLedger` 约束）；
    - `observe_get` 在预览和运行态都要求非空字符串 `object_id` 或 `id`，缺失或无效返回 400 / `INVALID_ARGUMENT`。`observe_list` 始终按列表策略执行。
    - 当前版本运行态收到 `write` 请求一律返回 HTTP 403，错误码 `WRITE_NOT_ENABLED`，说明文字是固定短语（写入会修改外部系统数据，必须先有人工批准、幂等执行和读回确认的流程，这条通道还没有开放；这不是页面故障）。外壳（`DesktopCanvas`）收到这个错误码时，在画布上方显示一条可关闭的说明，不依赖页面自己展示错误。开放写通道后再改。
+4. **限频**（`server/desktopThrottle.ts`，进程内存，重启清零）：
+   - 单个页面：相同调用至少间隔 5 秒，每个绑定每分钟最多 60 次。
+   - 所有页面合计：相同读取在 5 秒内共用一次结果（包括正在进行的读取），`received_at` 保持真正收到数据的时间；同一世界的同一操作每分钟最多 120 次外部调用。共用发生在权限和参数校验之后，换源后不共用。
+   - 超限返回 HTTP 429、`RATE_LIMITED` 和 `retry_after_sec`。对话里的世界工具不受这组限制。
 
 ---
 

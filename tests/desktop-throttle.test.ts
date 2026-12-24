@@ -11,6 +11,7 @@ import {
   DesktopInvokeThrottle,
   MAX_CALLS_PER_MINUTE,
   MAX_REFRESH_SEC,
+  MAX_SOURCE_CALLS_PER_MINUTE,
   MIN_REFRESH_FLOOR_SEC,
   effectiveMinIntervalSec,
   paramsFingerprint,
@@ -94,6 +95,10 @@ describe('DesktopInvokeThrottle（假时钟）', () => {
 
 describe('经 invokeManifestOperation 的集成', () => {
   let now = 0;
+  /** 真正打到外部世界的查询次数 */
+  let sourceCalls = 0;
+  /** 不为 null 时查询先等它，用来模拟进行中的读取 */
+  let hold: Promise<void> | null = null;
   const makeReg = () => {
     const reg = new WorldRegistry();
     const backend: WorldBackend = {
@@ -121,6 +126,8 @@ describe('经 invokeManifestOperation 的集成', () => {
         return { asOf: '2026-12-11T10:00:00Z', consistency: 'consistent', cursor: 'c1', objects: [] };
       },
       async query(req) {
+        sourceCalls += 1;
+        if (hold) await hold;
         return { operation: req.operation, asOf: '2026-12-11T10:00:01Z', data: { order_no: req.arguments.order_no }, truncated: false };
       },
       async close() {},
@@ -141,7 +148,58 @@ describe('经 invokeManifestOperation 的集成', () => {
 
   beforeEach(() => {
     now = 5_000_000;
+    sourceCalls = 0;
+    hold = null;
     resetDesktopThrottleForTests(() => now);
+  });
+
+  const readAs = (reg: WorldRegistry, page: string, orderNo = 'WO-1') =>
+    invokeManifestOperation(manifest(), reg, { bindingId: 'wo_detail', params: { order_no: orderNo }, mode: 'runtime', runSessionId: page }, 'd1:v1');
+
+  it('多开页面：10 个页面同时做相同读取只打一次来源，都拿到结果和同一个接收时间', async () => {
+    const reg = makeReg();
+    let release = () => {};
+    hold = new Promise((r) => { release = r; });
+    const pending = Array.from({ length: 10 }, (_, k) => readAs(reg, `p${k}`));
+    await new Promise((r) => setTimeout(r, 20));
+    release();
+    const all = await Promise.all(pending);
+    assert.deepEqual(all.map((r) => r.status), Array(10).fill(200));
+    assert.equal(sourceCalls, 1);
+    assert.equal(new Set(all.map((r) => r.body.received_at)).size, 1);
+    // 稍后再打开的页面仍共用，接收时间不变；参数不同则另读；到 5 秒重新读
+    now += 4000;
+    assert.equal((await readAs(reg, 'late')).body.received_at, all[0].body.received_at);
+    assert.equal(sourceCalls, 1);
+    await readAs(reg, 'late', 'WO-2');
+    assert.equal(sourceCalls, 2);
+    now += 1000;
+    await readAs(reg, 'later');
+    assert.equal(sourceCalls, 3);
+  });
+
+  it('多开页面且参数各不相同：来源总量有上限，被拒后不占用页面自己的额度', async () => {
+    const reg = makeReg();
+    for (let k = 0; k < MAX_SOURCE_CALLS_PER_MINUTE; k += 1) assert.equal((await readAs(reg, `p${k % 10}`, `WO-${k}`)).status, 200);
+    const over = await readAs(reg, 'extra', 'WO-X');
+    assert.equal(over.status, 429);
+    assert.equal(over.body.code, 'RATE_LIMITED');
+    assert.equal(over.body.retry_after_sec, 60);
+    assert.equal(sourceCalls, MAX_SOURCE_CALLS_PER_MINUTE);
+    assert.match((await readAs(reg, 'extra', 'WO-X')).body.error ?? '', /同时打开的页面过多/, '重试不会变成“相同调用过于频繁”');
+    now += 60_000;
+    assert.equal((await readAs(reg, 'extra', 'WO-X')).status, 200);
+  });
+
+  it('断开重连后不共用旧结果；失败也不共用给后来的页面', async () => {
+    const reg = makeReg();
+    await readAs(reg, 'a');
+    await reg.refresh('mes'); // 来源会话随之更换
+    await readAs(reg, 'b');
+    assert.equal(sourceCalls, 2);
+    const th = resetDesktopThrottleForTests(() => now);
+    await assert.rejects(th.readSource(reg, 'op', 'k', async () => { throw new Error('x'); }));
+    assert.equal((await th.readSource(reg, 'op', 'k', async () => 1)).value, 1);
   });
 
   it('相同读调用连续两次：第二次 429 RATE_LIMITED 且带 retry_after_sec；到点后放行', async () => {

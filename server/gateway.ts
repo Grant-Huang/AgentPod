@@ -1,9 +1,10 @@
+import { redactSecrets, upstreamHint } from './publicErrors.ts';
 import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { FIGURE_NAMES } from '../src/shared/figureLayout.ts';
 import { errorOutcome, recordStage, traceStage } from './observability.ts';
-import fs from 'fs';
 import path from 'path';
+import { isPlainObject, readJsonFile, restrictToOwner, writeJsonFile } from './jsonFile.ts';
 import {
   type Content,
   type FunctionDeclaration,
@@ -52,22 +53,20 @@ const RUNTIME_KEY_IDS: RuntimeKeyId[] = [
   'MINIMAX_API_KEY',
 ];
 
-function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
-  try {
-    const file = runtimeKeysFile();
-    if (!fs.existsSync(file)) return {};
-    const parsed = JSON.parse(fs.readFileSync(file, 'utf8'));
-    return parsed && typeof parsed === 'object' ? parsed : {};
-  } catch {
-    return {};
-  }
+/** 读取应用内保存的密钥；文件损坏时抛错 */
+function readRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
+  const file = runtimeKeysFile();
+  const keys = readJsonFile(file, '密钥', isPlainObject) ?? {};
+  restrictToOwner(file);
+  return keys;
 }
 
-function saveRuntimeKeys(keys: Partial<Record<RuntimeKeyId, string>>) {
+/** 只用于取值：文件损坏等同于没配置密钥，调用会得到“缺少密钥”的提示 */
+function loadRuntimeKeys(): Partial<Record<RuntimeKeyId, string>> {
   try {
-    fs.writeFileSync(runtimeKeysFile(), JSON.stringify(keys, null, 2), 'utf8');
+    return readRuntimeKeys();
   } catch {
-    // Ignore fs errors in read-only env
+    return {};
   }
 }
 
@@ -80,7 +79,8 @@ export function resolveKeyValue(keyId: RuntimeKeyId | 'GEMINI_API_KEY'): {
     return { value: envVal, source: 'env' };
   }
   if (keyId !== 'GEMINI_API_KEY') {
-    const stored = (loadRuntimeKeys()[keyId] || '').trim();
+    const raw = loadRuntimeKeys()[keyId];
+    const stored = typeof raw === 'string' ? raw.trim() : '';
     if (stored) {
       return { value: stored, source: 'settings' };
     }
@@ -97,7 +97,7 @@ function maskKeyValue(val: string): string | undefined {
 export function updateRuntimeKeys(
   patch: Partial<Record<RuntimeKeyId, string>>
 ): Partial<Record<RuntimeKeyId, string>> {
-  const current = loadRuntimeKeys();
+  const current = readRuntimeKeys(); // 损坏时抛错，不覆盖原件
   for (const keyId of RUNTIME_KEY_IDS) {
     if (typeof patch[keyId] === 'string') {
       const cleaned = patch[keyId]!.trim();
@@ -108,7 +108,7 @@ export function updateRuntimeKeys(
       }
     }
   }
-  saveRuntimeKeys(current);
+  writeJsonFile(runtimeKeysFile(), '密钥', current);
   return current;
 }
 
@@ -416,7 +416,8 @@ async function callTavily(
       if (res.status === 432 || res.status === 433) {
         throw new Error(`Tavily 额度已用尽或超出套餐限制（${res.status}）：请检查账户用量。`);
       }
-      throw new Error(`Tavily 搜索接口返回错误 (${res.status}): ${errText.slice(0, 200)}`);
+      console.warn(`[tavily] HTTP ${res.status}: ${redactSecrets(errText, apiKey).slice(0, 180)}`);
+      throw new Error(`Tavily 搜索接口返回错误（${res.status}）：${upstreamHint(res.status, errText)}`);
     } finally {
       clearTimeout(timer);
     }
@@ -1561,7 +1562,11 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
           await new Promise((r) => setTimeout(r, 600));
           continue;
         }
-        throw err;
+        console.warn(`[gateway] gemini/${endpoint.modelId} ${redactSecrets(msg, resolveEndpointApiKey('gemini')).slice(0, 180)}`);
+        // SDK 的报错把上游正文原样放在 message 里，换成固定短语；没有状态码的是连接故障
+        const status = (err as { status?: unknown })?.status;
+        if (typeof status !== 'number') throw connectionError('Gemini', err);
+        throw new GatewayHttpError(`Gemini 返回错误（${status}）：${upstreamHint(status, msg)}`, { status });
       }
     }
     if (!response) {
@@ -1757,15 +1762,15 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
 
   if (!res.ok) {
     console.warn(
-      `[gateway] ${endpoint.provider}/${endpoint.modelId} HTTP ${res.status}: ${errText.slice(0, 180)}`
+      `[gateway] ${endpoint.provider}/${endpoint.modelId} HTTP ${res.status}: ${redactSecrets(errText, apiKey).slice(0, 180)}`
     );
     const retryAfterMs =
       res.status === 429 ? parseRetryAfterMs(res.headers.get('retry-after'), errText) : undefined;
     const code = extractErrorCode(errText);
-    // 错误正文只保留前 240 字符；建议等待时间单独追加，避免被截断丢失
+    // 错误正文不转发给用户（宪章第 4 条），只用来归类；建议等待时间由我们自己算出
     const hint = retryAfterMs !== undefined ? ` [建议 ${(retryAfterMs / 1000).toFixed(1)}s 后重试]` : '';
     throw new GatewayHttpError(
-      `${meta.label} 返回错误 (${res.status}): ${errText.slice(0, 240)}${hint}`,
+      `${meta.label} 返回错误（${res.status}）：${upstreamHint(res.status, errText)}${hint}`,
       { status: res.status, retryAfterMs, code }
     );
   }

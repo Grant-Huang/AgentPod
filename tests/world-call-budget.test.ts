@@ -3,11 +3,13 @@
  */
 import assert from 'node:assert/strict';
 import path from 'node:path';
-import { afterEach, describe, it } from 'node:test';
+import { afterEach, describe, it, mock } from 'node:test';
 import {
   classifyWorldFailure,
   clearWorldIsolation,
   describeConnectionStages,
+  ISOLATE_COOLDOWN_MS,
+  isToolIsolated,
   inspectReadSample,
   listLogicalCalls,
   recordAccessVerification,
@@ -144,7 +146,7 @@ describe('只读调用预算', () => {
           return 1;
         },
       }),
-      (error: unknown) => error instanceof WorldError && error.message.includes('已暂停'),
+      (error: unknown) => error instanceof WorldError && error.code === 'WORLD_UNAVAILABLE' && error.message.includes('已暂停'),
     );
     assert.equal(called, 0);
     clearWorldIsolation('w');
@@ -159,6 +161,64 @@ describe('只读调用预算', () => {
     });
     assert.equal(restored, 1);
     assert.equal(called, 1);
+  });
+
+  it('冷却期满后自动试探：失败只打一次并重新冷却，并发只放行一个，成功即恢复', async () => {
+    mock.timers.enable({ apis: ['Date'], now: 1_000_000 });
+    try {
+      let calls = 0;
+      let down = true;
+      const read = () => runReadWithBudget({
+        worldId: 'w', operation: 'auto', version: 'r1', retryDelayMs: 0,
+        call: async () => {
+          calls += 1;
+          if (down) throw new WorldError('WORLD_UNAVAILABLE', 'MCP 服务超过 1000 毫秒没有回应');
+          return 'ok';
+        },
+      });
+      for (let i = 0; i < 3; i += 1) await assert.rejects(read());
+      assert.equal(isToolIsolated('w', 'auto'), true);
+
+      // 来源仍未恢复：试探只发一次请求（不重试），随后重新冷却
+      mock.timers.tick(ISOLATE_COOLDOWN_MS);
+      assert.equal(isToolIsolated('w', 'auto'), false);
+      calls = 0;
+      await assert.rejects(read(), /没有回应/);
+      assert.equal(calls, 1);
+      await assert.rejects(read(), /已暂停/);
+      assert.equal(calls, 1);
+
+      // 来源恢复：并发的两次调用只放行一个试探，成功后全部恢复，不需要人工操作
+      mock.timers.tick(ISOLATE_COOLDOWN_MS);
+      down = false;
+      const [first, second] = await Promise.allSettled([read(), read()]);
+      assert.equal(first.status, 'fulfilled');
+      assert.equal(second.status, 'rejected');
+      assert.equal(await read(), 'ok');
+      assert.equal(isToolIsolated('w', 'auto'), false);
+    } finally {
+      mock.timers.reset();
+    }
+  });
+
+  it('刷新世界后立即解除暂停，不必等冷却', async () => {
+    let down = true;
+    const reg = new WorldRegistry();
+    reg.register({ worldId: 'w', label: 'W', domain: 'mes', backend: {
+      capabilities: async () => ({ accessMode: 'read_only', objectTypes: ['work_order'], eventKinds: [], snapshotConsistency: 'consistent', actions: [] }),
+      observe: async () => {
+        if (down) throw new WorldError('WORLD_UNAVAILABLE', '来源已断开');
+        return { asOf: '2026-12-11T00:00:00Z', consistency: 'consistent', cursor: null, objects: [] };
+      },
+      close: async () => {},
+    } });
+    const read = () => reg.observe('w', { selection: { type: 'work_order' } });
+    for (let i = 0; i < 3; i += 1) await assert.rejects(read());
+    down = false;
+    await assert.rejects(read(), /已暂停/);
+    await reg.refresh('w');
+    assert.deepEqual((await read()).objects, []);
+    await reg.close();
   });
 
   it('连通失败时工具验证未做，工具失败时能力不可用', () => {

@@ -7,6 +7,7 @@
  *
  * 本文件只处理协议与计时，不依赖网关其余部分，便于单独测试。
  */
+import { redactSecrets, upstreamHint } from './publicErrors.ts';
 
 /** 看门狗判定"无响应"时抛出（由网关转成对用户可读的固定文案，不含地址与密钥） */
 export class StreamIdleError extends Error {
@@ -167,7 +168,8 @@ export async function readChatCompletionStream(
     try { json = JSON.parse(payload); } catch { return; } // 个别服务商会夹杂非 JSON 行，忽略
     if (json.error) {
       const msg = typeof json.error === 'string' ? json.error : json.error.message || '未知错误';
-      throw new Error(`模型服务在输出过程中返回错误：${String(msg).slice(0, 200)}`);
+      console.warn(`[gateway] 输出中断：${redactSecrets(String(msg)).slice(0, 180)}`);
+      throw new Error(`模型服务在输出过程中返回错误：${upstreamHint(undefined, String(msg))}`);
     }
     if (json.usage) usage = json.usage;
     const choice = json.choices?.[0];

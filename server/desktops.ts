@@ -25,22 +25,22 @@ import {
   type DesktopWorldOption,
   type OperationsDesktop,
 } from '../src/shared/desktopTypes.ts';
-import { effectiveMinIntervalSec, getDesktopInvokeThrottle, paramsFingerprint } from './desktopThrottle.ts';
+import { effectiveMinIntervalSec, getDesktopInvokeThrottle, paramsFingerprint, SourceBudgetError } from './desktopThrottle.ts';
 import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { getWorldRegistry } from './world/config.ts';
 import { WorldError } from './world/errors.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
-import type { WorldRegistry } from './world/registry.ts';
+import type { SourceReadGate, WorldRegistry } from './world/registry.ts';
 import type { WorldTimeContext } from './world/types.ts';
 
-/** 桌面桥接结果上的时间字段：透传 time_context，盖本机接收时间。 */
-function desktopTimeFields(r: { timeBase?: string; asOf?: string; clock?: number; timeContext?: WorldTimeContext }) {
+/** 桌面桥接结果上的时间字段：透传 time_context，盖本机真正收到数据的时间（共用结果时不是当前时间）。 */
+function desktopTimeFields(r: { timeBase?: string; asOf?: string; clock?: number; timeContext?: WorldTimeContext }, receivedAt?: string) {
   return {
     ...(r.timeBase ? { time_base: r.timeBase } : {}),
     ...(r.asOf !== undefined ? { as_of: r.asOf } : {}),
     ...(r.clock !== undefined ? { clock: r.clock } : {}),
     ...(r.timeContext ? { time_context: timeContextToWire(r.timeContext) } : {}),
-    received_at: new Date().toISOString(),
+    received_at: receivedAt ?? new Date().toISOString(),
   };
 }
 
@@ -566,26 +566,33 @@ export async function invokeManifestOperation(
   }
 
   // 频率限制：只作用于真正会打到外部世界的读调用（上面的白名单拒绝与写操作拒绝/Dry-run 不消耗额度）
-  const throttle = getDesktopInvokeThrottle().check(
-    `${ledgerScope}:${req.runSessionId || 'default'}`,
-    binding.id,
-    paramsFingerprint(rawParams),
-    effectiveMinIntervalSec(manifest.refreshIntervalSec),
-  );
-  if (!throttle.ok) {
-    return {
-      status: 429,
-      body: {
-        ok: false,
-        code: 'RATE_LIMITED',
-        error:
-          throttle.reason === 'identical'
-            ? `刷新过于频繁：相同调用至少间隔一段时间，请 ${throttle.retryAfterSec} 秒后再试`
-            : `调用过于频繁：该操作每分钟调用次数已达上限，请 ${throttle.retryAfterSec} 秒后再试`,
-        retry_after_sec: throttle.retryAfterSec,
-      },
-    };
+  const throttle = getDesktopInvokeThrottle();
+  const page = [`${ledgerScope}:${req.runSessionId || 'default'}`, binding.id, paramsFingerprint(rawParams)] as const;
+  const rateLimited = (error: string, retryAfterSec: number): { status: number; body: DesktopInvokeResult } => ({
+    status: 429,
+    body: { ok: false, code: 'RATE_LIMITED', error: `${error}，请 ${retryAfterSec} 秒后再试`, retry_after_sec: retryAfterSec },
+  });
+  const allowed = throttle.check(...page, effectiveMinIntervalSec(manifest.refreshIntervalSec));
+  if (allowed.ok === false) {
+    return rateLimited(
+      allowed.reason === 'identical' ? '刷新过于频繁：相同调用至少间隔一段时间' : '调用过于频繁：该操作每分钟调用次数已达上限',
+      allowed.retryAfterSec,
+    );
   }
+
+  // 跨页面：相同读取共用结果，并限制打到来源的总量
+  let receivedAt: string | undefined;
+  let overBudget: SourceBudgetError | undefined;
+  const through: SourceReadGate = async (source, call) => {
+    try {
+      const read = await throttle.readSource(reg, JSON.stringify([source.worldId, source.operation]), source.key, call);
+      receivedAt = read.receivedAt;
+      return read.value;
+    } catch (e) {
+      if (e instanceof SourceBudgetError) overBudget = e; // 注册表会把未知异常换成“世界不可用”，这里先记下
+      throw e;
+    }
+  };
 
   try {
     const card = await traceStage('desktop.world.card', () => reg.card(binding.worldId));
@@ -602,7 +609,7 @@ export async function invokeManifestOperation(
       const r = await traceStage('desktop.world.query', () => reg.query(
         binding.worldId,
         { operation: binding.operationId, arguments: cleanArgs },
-        { refs: getRunLedger(reg, runKey) },
+        { refs: getRunLedger(reg, runKey), through },
       ));
       const op = card?.operations.find((o) => o.kind === 'query' && o.id === binding.operationId);
       return {
@@ -610,7 +617,7 @@ export async function invokeManifestOperation(
         body: {
           ok: true,
           ...desktopEvidence(r),
-          ...desktopTimeFields(r),
+          ...desktopTimeFields(r, receivedAt),
           source: sourceLabel,
           worldId: binding.worldId,
           maturity: op?.maturity ?? 'unknown',
@@ -629,13 +636,13 @@ export async function invokeManifestOperation(
       const r = await traceStage('desktop.world.observe', () => reg.observe(binding.worldId, {
         selection: { type: objectType, ...(binding.mode === 'observe_get' ? { id: objectId } : {}) },
         limit,
-      }));
+      }, through));
       return {
         status: 200,
         body: {
           ok: true,
           ...desktopEvidence(r),
-          ...desktopTimeFields(r),
+          ...desktopTimeFields(r, receivedAt),
           source: sourceLabel,
           worldId: binding.worldId,
           nextCursor: r.cursor,
@@ -656,7 +663,7 @@ export async function invokeManifestOperation(
       typeof rawParams.limit === 'number' && Number.isFinite(rawParams.limit)
         ? Math.min(Math.max(1, Math.trunc(rawParams.limit)), 100)
         : 20;
-    const r = await traceStage('desktop.world.subscribe', () => reg.subscribe(binding.worldId, { cursor, limit }));
+    const r = await traceStage('desktop.world.subscribe', () => reg.subscribe(binding.worldId, { cursor, limit }, through));
     return {
       status: 200,
       body: {
@@ -665,11 +672,15 @@ export async function invokeManifestOperation(
         worldId: binding.worldId,
         nextCursor: r.nextCursor,
         ...desktopEvidence(r),
-        ...desktopTimeFields(r),
+        ...desktopTimeFields(r, receivedAt),
         events: r.events,
       },
     };
   } catch (e) {
+    if (overBudget) {
+      throttle.refund(...page);
+      return rateLimited('同时打开的页面过多：该来源操作每分钟调用总数已达上限', overBudget.retryAfterSec);
+    }
     if (e instanceof WorldError) {
       const httpStatus = e.code === 'ACCESS_DENIED' ? 403 : e.code === 'INVALID_CURSOR' ? 409 : e.code === 'INVALID_ARGUMENT' ? 400 : 502;
       return { status: httpStatus, body: { ok: false, code: e.code, error: e.message } };
