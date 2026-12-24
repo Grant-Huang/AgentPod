@@ -29,6 +29,7 @@ import { effectiveMinIntervalSec, getDesktopInvokeThrottle, paramsFingerprint, S
 import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { getWorldRegistry } from './world/config.ts';
 import { WorldError } from './world/errors.ts';
+import { manifestListKey, readRemainingPages } from './queryPages.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
 import type { SourceReadGate, WorldRegistry } from './world/registry.ts';
 import type { WorldTimeContext } from './world/types.ts';
@@ -606,11 +607,15 @@ export async function invokeManifestOperation(
         else throw new WorldError('INVALID_ARGUMENT', '查询参数类型不支持');
       }
       const runKey = `${ledgerScope}:${req.runSessionId || 'default'}`;
-      const r = await traceStage('desktop.world.query', () => reg.query(
+      const query = (args: typeof cleanArgs) => traceStage('desktop.world.query', () => reg.query(
         binding.worldId,
-        { operation: binding.operationId, arguments: cleanArgs },
+        { operation: binding.operationId, arguments: args },
         { refs: getRunLedger(reg, runKey), through },
       ));
+      const first = await query(cleanArgs);
+      // 列表区块要覆盖全部对象：由宿主把同一水位的后续页读完，读不完时保留游标
+      const listKey = manifestListKey(manifest, binding.worldId, binding.operationId, rawParams);
+      const r = listKey ? await readRemainingPages(first, cleanArgs, listKey, query) : first;
       const op = card?.operations.find((o) => o.kind === 'query' && o.id === binding.operationId);
       return {
         status: 200,
