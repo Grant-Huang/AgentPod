@@ -282,6 +282,9 @@ Conversation 持续在线，Execution 以 Task 形式异步运行，结果回流
 Native 默认：最大步数取 `settings.maxSteps`(≤8)、Token 80k、超时 3 分钟；Pi：50 步、500k Token、30 分钟。
 超时/Token 超限经 `AbortSignal` 协作式中止并标记 `failed`；取消立即进入 `cancelled`，迟到事件被丢弃。
 
+**步数用完时先出看板**：表格分析已查到数据、看板还没出、也没有升级到强模型时，Native 多走一步，只提供 `emit_report_ui`，
+模型出看板或直接用文字回答。它代替最后单独写总结的那次调用；这一步仍没有结果时，再按“最终总结”处理。
+
 ## Native → Pi 升级
 
 Native 观察 harness 事件，出现「步数预算耗尽仍需强模型兜底」且 Pi 可用时，中止当前 Run，携带交接摘要开启新的 Pi Run

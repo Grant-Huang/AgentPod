@@ -33,10 +33,10 @@ it('正常参数和仍能画对的图不退回', () => {
 });
 
 /** 假模型：先查数，再依次给出 boards 里的看板参数，用完后回答文字 */
-async function run(boards: unknown[][]) {
+async function run(boards: unknown[][], { queries = 1, maxSteps = 6 } = {}) {
   const book = await createSampleWorkbook('ecommerce');
   const requests: { tools: string[]; text: string }[] = [];
-  const calls = [{ name: 'run_sql', args: { sql: 'SELECT region, SUM(quantity) AS qty FROM orders GROUP BY region' } }, ...boards.map((components) => ({ name: 'emit_report_ui', args: { components } }))];
+  const calls = [...Array.from({ length: queries }, () => ({ name: 'run_sql', args: { sql: 'SELECT region, SUM(quantity) AS qty FROM orders GROUP BY region' } })), ...boards.map((components) => ({ name: 'emit_report_ui', args: { components } }))];
   const server = http.createServer((req, res) => {
     let body = '';
     req.on('data', (c) => (body += c));
@@ -65,7 +65,7 @@ async function run(boards: unknown[][]) {
       prompt: '用 SQL 统计各地区订单数量，做成看板',
       history: [],
       workbookId: book.workbookId,
-      settings: { lightweight: endpoint, escalation: endpoint, maxSteps: 6, sqlErrorThreshold: 2, autoEscalate: false },
+      settings: { lightweight: endpoint, escalation: endpoint, maxSteps, sqlErrorThreshold: 2, autoEscalate: false },
       emit: (e) => events.push(e),
     });
   } finally {
@@ -90,5 +90,21 @@ it('连续写坏两次：不再提供看板，用文字回答，只附查询明�
   assert.equal(rejected, 2);
   assert.ok(!requests[3].tools.includes('emit_report_ui'));
   assert.match(requests[3].text, /Markdown 表格/);
+  assert.deepEqual(surfaces.map((c) => c.map((x) => x.kind)), [['table']]);
+});
+
+it('查询占满步数：最后一次调用只提供看板，不再单独写总结', async () => {
+  const { requests, surfaces } = await run([good], { queries: 2, maxSteps: 2 });
+  assert.equal(requests.length, 3);
+  assert.deepEqual(requests[2].tools, ['emit_report_ui']);
+  assert.match(requests[2].text, /查询步数已用完/);
+  assert.deepEqual(surfaces.map((c) => c.map((x) => x.kind)), [['metric_grid']]);
+});
+
+it('最后一步的看板写坏：不无限重试，改用文字总结', async () => {
+  const { requests, surfaces, rejected } = await run([empty], { queries: 2, maxSteps: 2 });
+  assert.equal(requests.length, 4);
+  assert.deepEqual(requests[3].tools, []);
+  assert.equal(rejected, 1);
   assert.deepEqual(surfaces.map((c) => c.map((x) => x.kind)), [['table']]);
 });
