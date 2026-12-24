@@ -5,7 +5,7 @@
  * 由宿主（DesktopCanvas）从服务端返回的结果里取出，按来源分别记，交给状态条显示，
  * 不依赖模型生成的页面有没有写出来，页面也伪造不了（宿主只看服务端结果，不看页面消息）。
  *
- * 这里守住纯函数的行为和"三处组件确实接上了"；状态条的实际渲染另用浏览器核对（见合并请求描述）。
+ * 这里守住纯函数的行为和"组件确实接上了"；状态条的实际渲染另用浏览器核对（见合并请求描述）。
  */
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
@@ -127,8 +127,9 @@ describe('接线守卫：画布取值，工作区和设计预览面板都显示'
     assert.match(src, /onStatusUpdateRef\.current\(\{[^}]*timeContext: undefined,[^}]*timeBases: \[\], readMaturity: \{\} \}\)/);
   });
 
-  it('运行态工作区与设计预览面板都用 formatTimeBases 显示', () => {
-    assert.match(read('DesktopWorkspace.tsx'), /formatTimeBases\(liveStatus\?\.timeBases\)/);
-    assert.match(read('DesktopDesignPreviewPanel.tsx'), /formatTimeBases\(liveStatus\.timeBases\)/);
+  it('运行态工作区与设计预览面板都接上了证据标签', () => {
+    // 标签本身的内容由 desktop-evidence-tags.test.ts 渲染核对
+    assert.match(read('DesktopWorkspace.tsx'), /<DesktopEvidenceTags status=\{liveStatus\}/);
+    assert.match(read('DesktopDesignPreviewPanel.tsx'), /<DesktopEvidenceTags status=\{liveStatus\}/);
   });
 });

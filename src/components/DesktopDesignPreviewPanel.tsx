@@ -24,7 +24,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  formatTimeBases,
   type DesktopDesignRound,
   type DesktopInvokeResult,
   type DesktopLiveStatus,
@@ -36,7 +35,7 @@ import {
 } from '../shared/desktopTypes';
 import { versionLabel } from '../shared/desktopConversation';
 import { DesktopCanvas } from './DesktopCanvas';
-import { describeMaturity } from '../shared/desktopEvidenceView';
+import { DesktopEvidenceTags } from './DesktopEvidenceTags';
 import { DesktopSolidifyModal } from './DesktopSolidifyModal';
 
 interface DesktopDesignPreviewPanelProps {
@@ -71,7 +70,7 @@ export function DesktopDesignPreviewPanel({
   useEffect(() => {
     if (!fullscreen) return;
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setFullscreen(false);
+      if (e.key === 'Escape' && !e.defaultPrevented) setFullscreen(false);
     };
     window.addEventListener('keydown', onKey);
     // 进入全屏后把焦点交给面板本身，这样紧接着按 Esc 就能退出
@@ -179,7 +178,6 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
   const [viewTab, setViewTab] = useState<'preview' | 'manifest' | 'html'>('preview');
   const [refreshSeq, setRefreshSeq] = useState(0);
   const [liveStatus, setLiveStatus] = useState<DesktopLiveStatus>({});
-  const maturityView = describeMaturity(liveStatus.readMaturity);
   const [runtimeErrors, setRuntimeErrors] = useState<string[]>([]);
   const [dryRunPreview, setDryRunPreview] = useState<NonNullable<DesktopInvokeResult['payloadPreview']> | null>(null);
   const [navNotice, setNavNotice] = useState<string | null>(null);
@@ -267,42 +265,21 @@ function PanelBody({ round, allDesktops, targetDesktop, fullscreen, onToggleFull
   return (
     <>
       {/* 名称与摘要、数据来源（来自页面实际读到的数据）、操作区 */}
-      <div className="shrink-0 px-3 py-2 border-b border-slate-100 space-y-1.5">
-        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+      <div className="shrink-0 px-3 py-1.5 border-b border-slate-100 space-y-1.5">
+        <div className="relative flex flex-wrap items-center justify-between gap-2 text-xs">
           <div className="min-w-0">
             <span className="font-semibold text-slate-900">{candidate.name}</span>
             {candidate.summary && <span className="ml-2 text-slate-600">— {candidate.summary}</span>}
           </div>
-          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+          <div className="flex flex-wrap items-center gap-1.5 min-w-0">
             {liveStatus.source && (
               <span className="text-[11px] text-slate-500 font-mono tabular-nums mr-1">
                 {liveStatus.source}
                 {liveStatus.asOf ? ` · ${liveStatus.asOf}` : ''}
               </span>
             )}
-            {formatTimeBases(liveStatus.timeBases) && (
-              // 来源声明了非墙钟时间基时由外壳固定显示：设计时就能看到页面实际读到的时间基
-              <span
-                className="text-[11px] px-1.5 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 mr-1"
-                data-testid="desktop-time-basis"
-              >
-                {formatTimeBases(liveStatus.timeBases)}
-              </span>
-            )}
-            {maturityView && (
-              // 与运行态顶栏一致：成熟度由外壳统一显示，设计时就能看到页面读到的数据是否已验证
-              <span
-                className={`text-[11px] px-1.5 py-0.5 rounded border mr-1 ${
-                  maturityView.level === 'unknown'
-                    ? 'border-rose-200 bg-rose-50 text-rose-700'
-                    : 'border-amber-200 bg-amber-50 text-amber-800'
-                }`}
-                title={maturityView.detail}
-                data-testid="desktop-maturity"
-              >
-                {maturityView.label}
-              </span>
-            )}
+            {/* 与运行态顶栏同一组标签：设计时就能看到页面读到的数据是否已验证、按什么时间基、范围多大 */}
+            <DesktopEvidenceTags status={liveStatus} />
             {viewTab === 'preview' && (
               <button
                 type="button"

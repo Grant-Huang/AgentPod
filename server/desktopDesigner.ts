@@ -34,7 +34,7 @@ import {
   type SpecReadiness,
 } from '../src/shared/desktopSpec.ts';
 import type { ChatTraceItem, ModelEndpointConfig, ModelTokenRecord, TokenUsage } from '../src/shared/types.ts';
-import { describeBlockChart, missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { describeBlockChart, layoutBlocks, missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import {
   buildDesignFeedback,
   formatDesignFeedback,
@@ -341,6 +341,21 @@ export function closeJsonTail(text: string): string | null {
   return !inString && open.length && /["\]}]$/.test(text.trimEnd()) ? text.trimEnd() + open.reverse().join('') : null;
 }
 
+/**
+ * 有的模型（实测 gpt-oss-120b）会把整页 HTML 多转义一层：JSON 解码后仍是 `<html lang=\"zh\">\n…`，页面是坏的。
+ * 只在整页都被转义时还原一次：没有真实换行、每个双引号前都有反斜杠，且标签之间或属性上能看到转义痕迹。
+ * 正常页面的属性带未转义的双引号，不会命中，脚本里自带的 `\n`、`\"` 保持原样；解不开时也原样返回，交给后面的校验。
+ */
+export function unescapeWholeHtml(html: string): string {
+  if (/[\r\n]/.test(html) || /(?<!\\)"/.test(html)) return html;
+  if (!/^<!doctype html>\s*\\[rn]/i.test(html) && !/<[a-z][^<>"]*=\\"/i.test(html)) return html;
+  try {
+    return (JSON.parse(`"${html}"`) as string).trim();
+  } catch {
+    return html;
+  }
+}
+
 function extractJsonObject(text: string, finished = false): Record<string, unknown> {
   const trimmed = text.trim();
   // 裸 JSON 的 HTML 里也可能有 Markdown 围栏；只在外层有包装时拆围栏。
@@ -590,12 +605,15 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
       : '',
     '首次读取使用确认的参数：' + JSON.stringify(plan.bindings),
     blocks?.length
-      ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，位置和样式由你决定；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。其余内容（布局、筛选、联动、说明）由你自由设计。\n' +
-        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}${b.chart ? '，宿主绘制' + describeBlockChart(b.chart) + '，请给整行宽度，页面不要重复画同一张图' : ''}）`).join('\n')
+      ? '## 必需业务区块（宿主渲染，页面不得自行读取或改写）\n每个区块在页面里只放一个占位元素 `<div data-ap-block="区块ID"></div>`，按下面的排布骨架摆放；宿主会按下面的声明读取真实数据、执行计算并渲染。不要为这些区块自己写 invoke、字段映射、示例数据或“暂无数据”文案；不要删除或隐藏占位。筛选、联动、说明由你设计。\n' +
+        blocks.map((b) => `- ${b.id}：${b.label}（${b.type}，路径 ${b.path}${b.derived ? '，派生 ' + b.derived.agg + (b.columns?.length ? '，同时显示明细表' : '') : ''}${b.chart ? '，宿主绘制' + describeBlockChart(b.chart) + '，页面不要重复画同一张图' : ''}）`).join('\n') +
+        '\n\n排布骨架（分行与宽度已按区块类型算好，直接照抄；规格或用户对位置、大小另有要求时以要求为准；修改既有桌面而用户没提布局时，保留原来的排布）：\n' +
+        '<div class="ap-page">\n<div class="ap-head"><h1>页面标题</h1></div>\n' +
+        layoutBlocks(blocks).map((row) => `<div class="ap-row">${row.map((b) => `<div class="${b.width}" data-ap-block="${b.id}"></div>`).join('')}</div>`).join('\n') + '\n</div>'
       : '',
     blocks?.length && pageReads.length === 0
-      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写一个简短标题、排版样式和上面的占位元素，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。\n'
-        + '数据优先：标题下面立即是业务区块，单值区块并排放成一行紧凑指标，再放图，明细放最后；1366×768 的首屏里必须能看到全部单值和第一张图的开头。单值区块用 `display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr))` 排成一行。宿主渲染的区块自带名称、边框和内边距，不要重复写标题，也不要再给占位元素套卡片、边框或内边距。不要写判读步骤、使用方法、行动建议一类的说明卡片，每个区块最多一句不超过 30 字的说明，没有必要就不写。页面文字只用业务名称，不出现英文字段名、操作编号，也不解释系统如何取数。'
+      ? '## 本页的工作范围\n读取、计算、区块内容和刷新都由宿主完成。页面只写一个简短标题和上面的排布骨架，不写 invoke、createReadRefresh、renderChart 或筛选脚本；只有规格明确要求跳转等交互时才写对应脚本。直接输出，不必推敲数据处理。\n'
+        + '数据优先：标题下面立即是业务区块，单值区块并排放成一行紧凑指标，再放图，明细放最后；1366×768 的首屏里必须能看到全部单值和第一张图的开头。排布骨架已满足这些要求，不要另写网格 CSS。宿主渲染的区块自带名称、边框和内边距，不要重复写标题，也不要再给占位元素套卡片、边框或内边距。不要写判读步骤、使用方法、行动建议一类的说明卡片，每个区块最多一句不超过 30 字的说明，没有必要就不写。页面文字只用业务名称，不出现英文字段名、操作编号，也不解释系统如何取数。'
       : '',
     list('假设', plan.assumptions),
   ]
@@ -1444,7 +1462,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
    - 直接调用下方真实 World 卡片里声明的操作（不经过 LLM），返回 \`{ ok, dryRun, payloadPreview, scope, pageLimit, truncated, as_of, time_base, clock, source, maturity, data, objects, events, code, error, retry_after_sec }\`。
    - 每项 Manifest 绑定使用整个桌面内唯一的 ID。不同世界即使有同名操作也分别绑定。
    - **桌面外壳的顶栏已经固定显示：数据来源、观测时间 (as_of)、时间基、范围与时间窗声明、数据成熟度（未验证/原型）。页面不要在标题区或 chips 里再画一遍这些全局信息**（重复会让界面拥挤，还可能与外壳不一致）。页面只在对应的数据块旁标注**这一块数据**自己的局限：结果被截断、分页只含本页、字段缺失或为 null、这一块用了哪些筛选。
-   - 公开范围、时间窗和执行方式（scope.limits）由外壳证据条统一展示，未公开值不推断，页面不要重复；页面只提示这一块数据自己的缺失、截断、分页，不得把局部证据写成全厂。
+   - 公开范围、时间窗和执行方式（scope.limits）由外壳顶栏的「数据范围」统一展示，未公开值不推断，页面不要重复；页面只提示这一块数据自己的缺失、截断、分页，不得把局部证据写成全厂。
    - **时间基**：res.time_base 说明来源时钟的单位，适用于 res.clock 和事件的 clock；外壳顶栏已显示来源的时间基，页面标题区不要再写一遍；缺失时不推断 UTC。返回字段的 \`meaning\` 或 \`unit\` 若写明了时间基（例如「按运行虚拟分钟计」「墙钟」「UTC」），页面展示这些字段时，必须在字段旁或区块标题处**原样写出这个时间基**。不要把虚拟分钟换算成日期或时刻，不要补上卡片没有给出的时区；换算不了就如实显示原值和单位。
    - 若提交写操作处于开发态预览（\`res.dryRun === true\`），在界面内清晰展示 \`res.payloadPreview\` 供人工核对字段映射。
    - **沙箱没有 allow-forms**：浏览器会拦截 \`<form>\` 的提交，\`submit\` 事件不会触发。表单一律用 \`type="button"\` 的按钮和点击事件处理，输入校验自己写，不要依赖 \`<form>\` 提交或 \`required\` 的原生校验。
@@ -1460,6 +1478,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 5. **内置 A2UI 图表与组件渲染 SDK（零外链，优先调用，禁止从零手写复杂统计 SVG）**：
    - \`window.AgentPodDesktop.renderChart(targetElOrSelector, spec)\`：
      * \`spec = { chartType, preset?, title, subtitle?, xKey, labelKey?, series: [{ dataKey, name, color? }], data: [...], thresholds?: { target?, xTarget?, yTarget?, lsl?, usl?, ucl?, lcl?, min?, max?, unit? }, meta?: { source?, unit?, asOf?, timezone?, energyBasis?, totalInput?, capacityKey?, windowStart?, windowEnd?, correlationMethod?, missingStrategy? }, height? }\`
+     * 图表按容器实际宽度绘制并随宽度变化自动重画；\`height\` 是绘图区像素高度，默认 200，一般不用传。\`combo\` 的第一个系列是左轴柱，其余系列是右轴折线。
      * 统计口径硬规范（与主对话严格一致）：缺失值请保留 \`null\`（绝不填成 \`0\`）；直方图规格限用 \`thresholds.lsl\` / \`usl\`，SPC 控制限用 \`lcl\` / \`ucl\`；SPC 自动检测 Nelson 规则2（连续 7 点严格同侧偏移）。
      * 支持全部 **26 种专业图表**：
        - 通用(10)：\`bar\` / \`horizontal_bar\` / \`stacked_bar\` / \`combo\` / \`line\` / \`area\` / \`pie\` / \`scatter\` / \`radar\` / \`funnel\`
@@ -1481,6 +1500,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。
 - 看板内的统计图、KPI 网格、明细表与洞察卡**优先调用 \`window.AgentPodDesktop.renderChart\` / \`renderWidget\` 渲染**（仅使用 \`invoke()\` 返回的真实数据），确保 26 种图表与 5 类制造分析预设的统计口径（Pareto 80%、SPC 样本标准差与7点规则、LOB%、Cp/Cpk、VSM PCE%、未平衡量等）与主对话完全一致。
 - 用户可以把桌面上的某个块"引用"到专属会话里提问（鼠标移上去出现「问问这个」）。\`renderChart\` / \`renderWidget\` 渲染的组件会自动带上可引用标记（用它的 \`title\`，指标卡用卡片标签）；组件可选传 \`bindingId\`（它的数据来自哪个已绑定操作，逐字照抄 operationId），宿主会用服务端读取记录核对，核对不了会如实告知会话，所以不要乱填。自己手写的关键区块（如自绘的表格、自定义卡片）请加 \`data-apw-ref="块的名称"\`，数据来自某个操作时再加 \`data-apw-binding="operationId"\`。筛选控件（input / select / textarea）请写清楚可见标签（\`<label>\` 或 \`aria-label\`），页面会把它们的当前值报给会话；不想上报的控件加 \`data-apw-private\`，密码框不会上报。
+- **版面**：外壳已内置排版类，不要自己写网格 CSS。全部内容放进一个 \`<div class="ap-page">\`（已带四周留白，body 不再加 padding）；页头用 \`<div class="ap-head"><h1>标题</h1>…筛选、刷新…</div>\`，只占一行，不写导语；下面每行一个 \`<div class="ap-row">\`，直接子元素用宽度类：单个指标 \`ap-stat\`（每行最多 4 个），分类图、帕累托、占比图 \`ap-w4\`，趋势图和时间轴 \`ap-w8\`，两张同等重要的图各 \`ap-w6\`，明细表和安灯墙不写宽度类即占整行。一行合计 12 份；同一行自动等高，窄屏自动换行。自上而下：页头一行（标题加筛选、刷新）→ 指标 → 异常与主图 → 原因 → 明细表。铺满宽度，不设 max-width；不要大横幅、整屏标题区或只起装饰作用的卡片。组件自带卡片和标题，外面不要再套卡片或重复写标题；不写章节编号、阅读步骤、口径说明、要领卡这类说明文字，也不向使用者提“宿主”、操作 ID 或字段路径；图高用默认值，不传 \`height\`。
 - 禁止使用 dead buttons 或 TODO 占位，所有筛选、刷新、点击联动按钮必须绑定真实事件处理。
 - 只能绑定下方「可用 World 能力卡片」里真实存在的 worldId 与 operationId，绝不编造不存在的操作或字段名！Manifest 里的 operationId 必须逐字照抄卡片里的完整 ID（包括域前缀），不得省略前缀或自行缩写。
 - 只为已启用且未被管理员关闭的操作提供控件。按卡片的 enum 生成下拉选项，发送原值并保留原类型；数值框使用 minValue / maxValue，文本框使用 maxLength。单对象读取先收集对象 ID，引用参数先查询卡片声明的来源操作，订阅先获取有效游标。前置条件未满足时解释下一步，不发送空参或伪造值。
@@ -1652,7 +1672,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   let html: string;
   try {
     parsed = extractJsonObject(resp.text || '');
-    html = typeof parsed.html === 'string' ? parsed.html.trim() : '';
+    html = typeof parsed.html === 'string' ? unescapeWholeHtml(parsed.html.trim()) : '';
     if (!html || (!/<html/i.test(html) && !/<body/i.test(html) && !/<div/i.test(html))) {
       throw new Error('模型未生成有效的 HTML5 桌面代码');
     }

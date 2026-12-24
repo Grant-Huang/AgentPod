@@ -21,6 +21,9 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
   String.raw`
   var sdk = window.AgentPodDesktop;
   var list = (window.__AP_BLOCKS__ || []);
+  // 与内置图表共用的卡片外壳与文字测量。先取走再删除：页面脚本拿不到，也就换不掉
+  var kit = sdk && sdk.__cardKit;
+  if (sdk) delete sdk.__cardKit;
   if (!sdk || !list.length) return;
   var STATE_LABEL = {
     empty: '必需明细为空', missing_path: '字段路径在真实回包里不存在', type_error: '字段类型与声明不符',
@@ -37,8 +40,8 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
     var color = tone === 'error' ? '#b91c1c' : tone === 'empty' ? '#475569' : '#0f172a';
     var bg = tone === 'error' ? '#fef2f2' : '#f8fafc';
     el.innerHTML = '<div role="status" style="border:1px solid #e2e8f0;background:' + bg + ';color:' + color +
-      ';border-radius:10px;padding:12px 14px;font:13px/1.5 -apple-system,BlinkMacSystemFont,sans-serif">' +
-      '<strong>' + esc(title) + '</strong>' + (detail ? '<div style="margin-top:4px;font-size:12px">' + esc(detail) + '</div>' : '') + '</div>';
+      ';border-radius:8px;padding:8px 10px;font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif">' +
+      '<strong>' + esc(title) + '</strong>' + (detail ? '<div style="margin-top:2px;font-size:11px">' + esc(detail) + '</div>' : '') + '</div>';
   }
   function report(block, extra) {
     var payload = Object.assign({ id: block.id }, extra);
@@ -53,16 +56,20 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
     el.innerHTML = '';
     if (block.type !== 'list' || block.derived) renderStat(block, el, r);
     if (r.chart) {
-      var box = document.createElement('div');
-      if (block.derived) box.style.marginTop = '8px';
-      el.appendChild(box);
+      // 只有一张图时直接画在占位元素上，才能与同一行的其他卡片等高
+      var box = el;
+      if (block.derived || r.shown) {
+        box = document.createElement('div');
+        if (block.derived) box.style.marginTop = '6px';
+        el.appendChild(box);
+      }
       drawChart(block, box, r.chart);
     }
     if (r.shown) {
       var target = el;
       if (block.derived || r.chart) {
         target = document.createElement('div');
-        target.style.marginTop = '8px';
+        target.style.marginTop = '6px';
         el.appendChild(target);
       }
       var columns = r.columns.map(function (c) { return { key: c.key, label: c.label }; });
@@ -70,86 +77,114 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
         var o = {}; Object.keys(row).forEach(function (k) { o[k] = row[k]; }); return o;
       });
       // 表格列 key 可能含点号，行对象按原 key 存放，渲染器按 key 取值
-      sdk.renderWidget(target, { kind: 'table', title: block.label, columns: columns, rows: rows });
+      // 上面已有统计或图时不再重复区块名；引用标记仍用区块名
+      var extra = block.derived || r.chart;
+      if (extra) target.setAttribute('data-apw-ref', String(block.label).slice(0, 60));
+      sdk.renderWidget(target, { kind: 'table', title: extra ? '明细' : block.label, columns: columns, rows: rows, totalRows: r.rows });
     }
   }
   // ── 图：几何与文字都来自内核算好的模型，这里只画，不再计算业务数 ──
-  var PALETTE = ['#2563eb', '#0d9488', '#7c3aed', '#64748b', '#0891b2', '#a16207'];
-  var RED = '#dc2626';
-  function colorOf(states, state, alert) {
+  // 状态色只取冷色与中性色：红色只表示用户确认过的异常，琥珀与玫红容易被误读成预警
+  var COLORS = kit ? [0, 1, 5, 7, 4, 3].map(function (i) { return kit.palette[i]; }) : [];
+  var RED = '#DC2626';
+  var patternSeq = 0;
+  function colorOf(states, state, alert, unknown) {
     if (alert) return RED;
-    if (state === null) return 'url(#ap-unknown)';
+    if (state === null) return unknown;
     var i = states.indexOf(state);
-    return PALETTE[(i < 0 ? 0 : i) % PALETTE.length];
+    return COLORS[(i < 0 ? 0 : i) % COLORS.length];
   }
   function svgText(x, y, s, anchor, color) {
     return '<text x="' + x + '" y="' + y + '" font-size="11" text-anchor="' + (anchor || 'start') + '" fill="' + (color || '#475569') + '">' + esc(s) + '</text>';
   }
-  // 名称过长时截短显示，完整文字放在 title 里（悬停可见，也供核验比对）
-  function short(s, n) { return s.length > n ? s.slice(0, n - 1) + '…' : s; }
-  function swatch(color, s) {
-    var bg = color.indexOf('url') === 0 ? 'repeating-linear-gradient(45deg,#cbd5e1 0 3px,#f1f5f9 3px 6px)' : color;
-    return '<span style="display:inline-flex;align-items:center;gap:5px;margin-right:12px"><i style="width:10px;height:10px;border-radius:2px;background:' + bg + '"></i>' + esc(s) + '</span>';
+  function legendItem(color, s) {
+    return '<span class="apw-leg-item"><span class="apw-leg-dot" style="background:' + color + '"></span><span>' + esc(s) + '</span></span>';
   }
+  // 时间轴两端的原始时间文本可能很长：一行放不下时终点换到第二行。返回文字与所占高度
+  function axisEnds(x1, x2, y, axis) {
+    var two = kit.textW(axis[0]) + kit.textW(axis[1]) + 12 > x2 - x1;
+    return { height: two ? 30 : 16, svg: svgText(x1, y + 12, axis[0]) + svgText(x2, y + (two ? 26 : 12), axis[1], 'end') };
+  }
+  function svgBox(block, W, H, inner) {
+    return '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '" role="img" aria-label="' + esc(block.label).replace(/"/g, '&quot;') + '">' + inner + '</svg>';
+  }
+
+  function drawTimeline(block, m, W) {
+    // 每次绘制用新的图案 ID：同页多张图同名时，前一张被隐藏会让后面的斜纹失效
+    var pid = 'ap-unknown-' + (++patternSeq);
+    var states = m.legend.filter(function (l) { return l.state !== null && !l.alert; }).map(function (l) { return l.state; });
+    var labelW = m.lanes.reduce(function (w, l) { return Math.max(w, kit.textW(l.label)); }, 0) + 10;
+    var L = Math.min(150, Math.floor(W * 0.28), Math.max(36, Math.ceil(labelW)));
+    var PW = W - L - 2, ROW = 22, out = '';
+    m.lanes.forEach(function (lane, i) {
+      var y = 2 + i * ROW;
+      // 名称过长时截短显示，完整文字放在 title 里（悬停可见，也供核验比对）
+      out += '<g><title>' + esc(lane.label) + '</title>' + svgText(L - 8, y + 12, kit.fitText(lane.label, L - 10), 'end', '#0f172a') + '</g>' +
+        '<rect x="' + L + '" y="' + y + '" width="' + PW + '" height="16" rx="3" fill="#f8fafc"/>';
+      lane.bars.forEach(function (b) {
+        out += '<rect x="' + (L + b.x * PW).toFixed(1) + '" y="' + y + '" width="' + Math.max(1.5, b.w * PW).toFixed(1) + '" height="16" fill="' + colorOf(states, b.state, b.alert, 'url(#' + pid + ')') + '"><title>' +
+          esc(lane.label + ' · ' + (b.state === null ? '未给出状态' : b.state) + ' · ' + b.fromText + ' → ' + b.toText) + '</title></rect>';
+      });
+    });
+    var bottom = 2 + m.lanes.length * ROW, ends = axisEnds(L, L + PW, bottom, m.axis);
+    var stripes = 'repeating-linear-gradient(45deg,#cbd5e1 0 3px,#f1f5f9 3px 6px)';
+    return svgBox(block, W, bottom + ends.height,
+      '<defs><pattern id="' + pid + '" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f1f5f9"/><rect width="3" height="6" fill="#cbd5e1"/></pattern></defs>' + out + ends.svg) +
+      '<div class="apw-legend">' + m.legend.map(function (l) { return legendItem(colorOf(states, l.state, l.alert, stripes), l.text); }).join('') + '</div>';
+  }
+
+  function drawAndon(m) {
+    return '<div class="apw-andon-grid">' + m.tiles.map(function (t) {
+      var tone = t.alert ? 'critical' : t.state === null ? 'unknown' : 'info';
+      return '<div class="apw-andon-tile apw-andon-' + tone + '" style="font-size:12px;overflow-wrap:anywhere"><div style="font-weight:600">' + esc(t.label) + '</div><div>' + esc(t.text) + '</div></div>';
+    }).join('') + '</div>';
+  }
+
+  // 横向条形：类别名能完整显示，累计占比直接写在右侧
+  function drawPareto(m) {
+    return m.items.map(function (t) {
+      return '<div class="apw-rank"><span class="apw-rank-lbl">' + esc(t.label) + '</span>' +
+        '<span class="apw-rank-bar"><i style="width:' + (t.h * 65).toFixed(1) + '%"></i><span style="white-space:nowrap">' + esc(t.text) + '</span></span>' +
+        '<span class="apw-rank-cum" title="累计占比">' + esc(t.cumText) + '</span></div>';
+    }).join('');
+  }
+
+  function drawTrend(block, m, W) {
+    var TL = Math.max(28, Math.ceil(Math.max(kit.textW(m.range[0]), kit.textW(m.range[1]))) + 8), TW = W - TL - 6, TT = 8, TH = 150;
+    var lines = [0, 0.5, 1].map(function (f) {
+      var gy = TT + f * TH;
+      return '<line x1="' + TL + '" y1="' + gy + '" x2="' + (W - 6) + '" y2="' + gy + '" stroke="#e2e8f0"' + (f === 1 ? '' : ' stroke-dasharray="3 3"') + '/>';
+    }).join('') + svgText(TL - 6, TT + 4, m.range[1], 'end', '#64748b') + svgText(TL - 6, TT + TH + 3, m.range[0], 'end', '#64748b');
+    m.series.forEach(function (s, k) {
+      var color = COLORS[k % COLORS.length], d = '', dots = '', pen = false;
+      s.points.forEach(function (p) {
+        if (!p) { pen = false; return; }
+        var x = (TL + p.x * TW).toFixed(1), y = (TT + (1 - p.y) * TH).toFixed(1);
+        d += (pen ? 'L' : 'M') + x + ' ' + y; pen = true;
+        dots += '<circle cx="' + x + '" cy="' + y + '" r="3" fill="' + color + '" stroke="#fff"><title>' + esc(p.text) + '</title></circle>';
+      });
+      lines += '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2"/>' + dots;
+    });
+    var ends = axisEnds(TL, W - 6, TT + TH + 2, m.axis);
+    return svgBox(block, W, TT + TH + 2 + ends.height, lines + ends.svg) +
+      '<div class="apw-legend">' + m.series.map(function (s, k) { return legendItem(COLORS[k % COLORS.length], s.text); }).join('') + '</div>';
+  }
+
   function drawChart(block, el, m) {
-    var W = Math.max(320, Math.min(1100, el.clientWidth - 30 || 640));
-    var body = '', head = '';
-    var svg = function (h, inner) {
-      return '<svg viewBox="0 0 ' + W + ' ' + h + '" width="100%" role="img" aria-label="' + esc(block.label).replace(/"/g, '&quot;') + '">' +
-        '<defs><pattern id="ap-unknown" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="6" height="6" fill="#f1f5f9"/><rect width="3" height="6" fill="#cbd5e1"/></pattern></defs>' + inner + '</svg>';
-    };
-    if (m.kind === 'timeline') {
-      var states = m.legend.filter(function (l) { return l.state !== null && !l.alert; }).map(function (l) { return l.state; });
-      var L = Math.min(150, W * 0.28), PW = W - L - 8, out = '';
-      m.lanes.forEach(function (lane, i) {
-        var y = 6 + i * 26;
-        out += '<g><title>' + esc(lane.label) + '</title>' + svgText(L - 8, y + 13, short(lane.label, 20), 'end', '#0f172a') + '</g>' +
-          '<line x1="' + L + '" y1="' + (y + 21) + '" x2="' + (W - 8) + '" y2="' + (y + 21) + '" stroke="#f1f5f9"/>';
-        lane.bars.forEach(function (b) {
-          out += '<rect x="' + (L + b.x * PW).toFixed(1) + '" y="' + y + '" width="' + Math.max(1.5, b.w * PW).toFixed(1) + '" height="18" fill="' + colorOf(states, b.state, b.alert) + '"><title>' +
-            esc(lane.label + ' · ' + (b.state === null ? '未给出状态' : b.state) + ' · ' + b.fromText + ' → ' + b.toText) + '</title></rect>';
-        });
-      });
-      var H = m.lanes.length * 26 + 26;
-      body = svg(H, out + svgText(L, H - 5, m.axis[0]) + svgText(W - 8, H - 5, m.axis[1], 'end'));
-      head = m.legend.map(function (l) { return swatch(colorOf(states, l.state, l.alert), l.text); }).join('');
-    } else if (m.kind === 'andon') {
-      head = '<strong>' + esc(m.summary) + '</strong>';
-      body = '<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(120px,1fr));gap:8px">' + m.tiles.map(function (t) {
-        var tone = t.alert ? '#fef2f2;border:1px solid #fca5a5;color:#991b1b' : t.state === null ? '#f8fafc;border:1px dashed #94a3b8;color:#475569' : '#eff6ff;border:1px solid #bfdbfe;color:#1e3a8a';
-        return '<div style="border-radius:8px;padding:9px 11px;overflow-wrap:anywhere;background:' + tone + '"><div style="font-weight:600">' + esc(t.label) + '</div><div>' + esc(t.text) + '</div></div>';
-      }).join('') + '</div>';
-    } else if (m.kind === 'pareto') {
-      head = '<strong>' + esc(m.total) + '</strong>';
-      // 横向条形：类别名能完整显示，累计占比直接写在右侧
-      body = m.items.map(function (t) {
-        return '<div style="display:grid;grid-template-columns:minmax(80px,28%) 1fr 64px;gap:8px;align-items:center;margin:4px 0"><span style="overflow-wrap:anywhere;text-align:right">' + esc(t.label) + '</span>' +
-          '<span style="display:flex;align-items:center;gap:6px"><i style="height:16px;border-radius:3px;background:#2563eb;width:' + (t.h * 75).toFixed(1) + '%"></i><span style="white-space:nowrap">' + esc(t.text) + '</span></span>' +
-          '<span style="color:#64748b;text-align:right" title="累计占比">' + esc(t.cumText) + '</span></div>';
-      }).join('') + '<div style="text-align:right;color:#64748b">右列为累计占比</div>';
-    } else {
-      var TL = 56, TW = W - TL - 14, TH = 170, lines = '';
-      lines += svgText(TL - 6, 16, m.range[1], 'end') + svgText(TL - 6, TH + 8, m.range[0], 'end') +
-        '<path d="M' + TL + ' 8V' + (TH + 8) + 'H' + (W - 14) + '" fill="none" stroke="#cbd5e1"/>';
-      m.series.forEach(function (s, k) {
-        var color = PALETTE[k % PALETTE.length], d = '', pen = false;
-        s.points.forEach(function (p) {
-          if (!p) { pen = false; return; }
-          var x = (TL + p.x * TW).toFixed(1), y = (8 + (1 - p.y) * TH).toFixed(1);
-          d += (pen ? 'L' : 'M') + x + ' ' + y; pen = true;
-          lines += '<circle cx="' + x + '" cy="' + y + '" r="2.5" fill="' + color + '"><title>' + esc(p.text) + '</title></circle>';
-        });
-        lines += '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2"/>';
-      });
-      body = svg(TH + 30, lines + svgText(TL, TH + 25, m.axis[0]) + svgText(W - 14, TH + 25, m.axis[1], 'end'));
-      head = m.series.map(function (s, k) { return swatch(PALETTE[k % PALETTE.length], s.text); }).join('');
-    }
     // 与内置组件一致的可引用标记，供“问问这个”使用
-    el.setAttribute('data-apw-ref', String(block.label).slice(0, 60));
+    // 页面在占位元素上自己写了引用名的不覆盖
+    if (!el.getAttribute('data-apw-ref')) el.setAttribute('data-apw-ref', String(block.label).slice(0, 60));
     el.setAttribute('data-apw-binding', String(block.bindingId || '').slice(0, 120));
-    el.innerHTML = '<div style="border:1px solid #e2e8f0;border-radius:10px;background:#fff;color:#0f172a;padding:12px 14px;font:12px/1.5 -apple-system,BlinkMacSystemFont,sans-serif">' +
-      '<div style="font-weight:600;font-size:13px">' + esc(block.label) + '</div><div style="margin:4px 0 8px">' + head + '</div>' + body +
-      (m.notes.length ? '<div style="margin-top:6px;color:#64748b">' + esc(m.notes.join('；')) + '</div>' : '') + '</div>';
+    var info = m.kind === 'andon' ? '<strong>' + esc(m.summary) + '</strong>'
+      : m.kind === 'pareto' ? '<strong>' + esc(m.total) + '</strong><span>右列为累计占比</span>' : '';
+    kit.mountCard(el, {
+      title: block.label,
+      info: info,
+      draw: function (W) {
+        return m.kind === 'timeline' ? drawTimeline(block, m, W) : m.kind === 'andon' ? drawAndon(m) : m.kind === 'pareto' ? drawPareto(m) : drawTrend(block, m, W);
+      },
+      footer: m.notes.length ? '<div class="apw-meta-bar"><span>' + esc(m.notes.join('；')) + '</span></div>' : ''
+    });
   }
   function renderStat(block, el, r) {
     var unit = block.derived && block.derived.unit ? ' ' + block.derived.unit : '';

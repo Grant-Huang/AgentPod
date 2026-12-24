@@ -6,6 +6,8 @@
  *  - `window.AgentPodDesktop.renderWidget(target, component)`：支持 5 类 A2UI 容器组件
  *    （metric_grid / chart / table / insight / composite）与班次产能试算 `scenario`（只读）
  *
+ * 尺寸：图表按容器实际像素宽度绘制（1 单位 = 1px，字号恒为 11px），高度默认 200px，容器变宽变窄时重画。
+ *
  * 约束：
  *  - 零外部依赖、零网络请求（遵循 DESKTOP_IFRAME_CSP `connect-src 'none'`）
  *  - 不依赖 Node 内置模块或 DOM 宿主变量（可同时被 Vite 打包与 Node 22 strip-types 导入）
@@ -80,54 +82,128 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     var st = document.createElement('style');
     st.id = 'ap-desktop-widgets-style';
     st.textContent = [
-      '.apw-card{background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;font-family:' + FONTS.sans + ';color:#0f172a;}',
-      '.apw-hdr{padding:10px 16px;border-bottom:1px solid #f1f5f9;display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
+      '.apw-card{background:#fff;border:1px solid #e2e8f0;border-radius:8px;overflow:hidden;box-sizing:border-box;min-height:100%;font-family:' + FONTS.sans + ';color:#0f172a;}',
+      // 页面排版用的行与宽度（12 份制）。用弹性换行而不是媒体查询：放不下就换行，剩余宽度自动填满
+      // 页面留白由外层容器负责：让模型自己写时，容易只给标题留白而区块贴边（实测）
+      '.ap-page{padding:10px;box-sizing:border-box;}',
+      '.ap-page>.ap-head{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0 0 8px;}',
+      '.ap-head h1{margin:0;font-size:16px;line-height:1.4;font-weight:600;}',
+      '.ap-row{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 8px;}',
+      '.ap-row>*{box-sizing:border-box;min-width:min(100%,260px);flex:12 1 100%;}',
+      '.ap-row>.ap-stat{min-width:min(100%,150px);flex:1 1 0;}',
+      '.ap-row>.ap-w4{flex:4 1 0;}',
+      '.ap-row>.ap-w6{min-width:min(100%,320px);flex:6 1 0;}',
+      '.ap-row>.ap-w8{min-width:min(100%,440px);flex:8 1 0;}',
+      '.apw-hdr{padding:6px 10px;border-bottom:1px solid #f1f5f9;display:flex;align-items:baseline;justify-content:space-between;gap:8px;flex-wrap:wrap;}',
       '.apw-title{font-family:' + FONTS.display + ';font-size:13.5px;font-weight:600;color:#0f172a;margin:0;letter-spacing:-0.01em;}',
-      '.apw-sub{font-size:11px;color:#64748b;margin:2px 0 0 0;}',
-      '.apw-tag{font-size:11px;color:#64748b;font-family:' + FONTS.mono + ';white-space:nowrap;}',
-      '.apw-bar-info{padding:6px 16px;background:#f8fafc;border-bottom:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:10px;justify-content:space-between;font-size:11px;color:#475569;font-family:' + FONTS.mono + ';font-variant-numeric:tabular-nums;}',
-      '.apw-meta-bar{padding:6px 16px;background:#f8fafc;border-top:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:10px;font-size:11px;color:#64748b;}',
-      '.apw-warn-banner{padding:6px 16px;background:#fffbeb;border-bottom:1px solid #fde68a;color:#92400e;font-size:11px;line-height:1.5;}',
-      '.apw-body{padding:14px 16px;}',
+      '.apw-sub{font-size:11px;color:#64748b;margin:1px 0 0 0;}',
+      '.apw-unit{font-size:11px;color:#64748b;white-space:nowrap;}',
+      '.apw-bar-info{padding:5px 10px 0;display:flex;flex-wrap:wrap;gap:2px 10px;justify-content:space-between;font-size:11px;color:#475569;font-family:' + FONTS.mono + ';font-variant-numeric:tabular-nums;}',
+      '.apw-meta-bar{padding:4px 10px;background:#f8fafc;border-top:1px solid #f1f5f9;display:flex;flex-wrap:wrap;gap:2px 10px;font-size:11px;color:#64748b;}',
+      '.apw-warn-banner{padding:5px 10px;background:#fffbeb;border-bottom:1px solid #fde68a;color:#92400e;font-size:11px;line-height:1.5;}',
+      '.apw-body{padding:8px 10px;}',
       '.apw-svg{width:100%;height:auto;display:block;overflow:visible;font-family:' + FONTS.sans + ';font-variant-numeric:tabular-nums;}',
       '.apw-svg text{font-variant-numeric:tabular-nums;}',
-      '.apw-legend{display:flex;flex-wrap:wrap;gap:12px;margin-top:10px;font-size:11px;color:#334155;}',
+      '.apw-legend{display:flex;flex-wrap:wrap;gap:2px 12px;margin-top:4px;font-size:11px;color:#334155;}',
       '.apw-leg-item{display:inline-flex;align-items:center;gap:6px;}',
       '.apw-leg-dot{width:8px;height:8px;border-radius:2px;display:inline-block;}',
-      '.apw-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;}',
-      '.apw-kpi-item{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:12px 14px;}',
-      '.apw-kpi-lbl{font-size:11.5px;color:#64748b;margin-bottom:4px;}',
-      '.apw-kpi-val{font-family:' + FONTS.mono + ';font-size:20px;font-weight:600;color:#0f172a;font-variant-numeric:tabular-nums;line-height:1.25;}',
-      '.apw-kpi-delta{font-size:11px;margin-top:4px;font-weight:500;font-variant-numeric:tabular-nums;}',
+      '.apw-kpi-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(128px,1fr));gap:8px;}',
+      '.apw-kpi-item{background:#fff;border:1px solid #e2e8f0;border-radius:8px;padding:7px 10px;display:flex;flex-wrap:wrap;align-items:baseline;align-content:flex-start;gap:1px 6px;min-width:0;}',
+      '.apw-kpi-lbl{flex:0 0 100%;font-size:11.5px;color:#64748b;}',
+      '.apw-kpi-val{font-family:' + FONTS.mono + ';font-size:20px;font-weight:600;color:#0f172a;font-variant-numeric:tabular-nums;line-height:1.25;min-width:0;overflow-wrap:anywhere;}',
+      '.apw-kpi-delta{font-size:11px;font-weight:500;font-variant-numeric:tabular-nums;}',
+      '.apw-kpi-spark{margin-left:auto;align-self:center;}',
       '.apw-tone-positive{color:#15803d;}.apw-tone-warning{color:#b45309;}.apw-tone-negative{color:#b91c1c;}.apw-tone-neutral{color:#64748b;}',
       '.apw-tbl-wrap{overflow-x:auto;}',
+      '.apw-tbl-scroll{max-height:320px;overflow:auto;}',
+      '.apw-tbl-scroll thead th{position:sticky;top:0;z-index:1;border-bottom:0;box-shadow:inset 0 -1px 0 #e2e8f0;}',
+      '.apw-tbl-note{padding:4px 10px;border-top:1px solid #f1f5f9;font-size:11px;color:#64748b;}',
       '.apw-tbl{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;}',
-      '.apw-tbl th{text-align:left;padding:8px 12px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-weight:600;color:#334155;white-space:nowrap;}',
-      '.apw-tbl td{padding:8px 12px;border-bottom:1px solid #f1f5f9;color:#1e293b;}',
+      '.apw-tbl th{text-align:left;padding:4px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-weight:600;color:#334155;white-space:nowrap;}',
+      '.apw-tbl td{padding:4px 10px;border-bottom:1px solid #f1f5f9;color:#1e293b;}',
+      '.apw-tbl th.apw-num,.apw-tbl td.apw-num{text-align:right;}',
       '.apw-tbl tr:last-child td{border-bottom:none;}',
-      '.apw-insight{border-radius:8px;padding:12px 14px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;font-size:12px;line-height:1.6;}',
+      '.apw-rank{display:grid;grid-template-columns:minmax(64px,28%) 1fr 48px;gap:8px;align-items:center;min-height:22px;font-size:12px;font-variant-numeric:tabular-nums;}',
+      '.apw-rank-lbl{text-align:right;color:#334155;overflow-wrap:anywhere;}',
+      '.apw-rank-bar{display:flex;align-items:center;gap:6px;min-width:0;}',
+      '.apw-rank-bar i{flex:none;height:14px;border-radius:3px;background:' + PALETTE[0] + ';}',
+      '.apw-rank-cum{text-align:right;color:#64748b;}',
+      '.apw-insight{border-radius:8px;padding:8px 10px;border:1px solid #bfdbfe;background:#eff6ff;color:#1e3a8a;font-size:12px;line-height:1.6;}',
       '.apw-insight.positive{border-color:#bbf7d0;background:#f0fdf4;color:#14532d;}',
       '.apw-insight.warning{border-color:#fde68a;background:#fffbeb;color:#92400e;}',
       '.apw-insight-ttl{font-family:' + FONTS.display + ';font-weight:600;margin-bottom:4px;font-size:13px;}',
-      '.apw-comp-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:12px;}',
+      '.apw-comp-grid{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:8px;}',
       '.apw-span-full{grid-column:span 12 / span 12;}.apw-span-half{grid-column:span 6 / span 6;}.apw-span-wide{grid-column:span 7 / span 7;}.apw-span-narrow{grid-column:span 5 / span 5;}',
       '@media (max-width:760px){.apw-span-half,.apw-span-wide,.apw-span-narrow{grid-column:span 12 / span 12;}}',
       '.apw-andon-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(138px,1fr));gap:8px;}',
-      '.apw-andon-tile{border-radius:8px;padding:10px 12px;border:1px solid #e2e8f0;}',
+      '.apw-andon-tile{border-radius:8px;padding:6px 10px;border:1px solid #e2e8f0;}',
       '.apw-andon-good{background:#f0fdf4;border-color:#bbf7d0;color:#14532d;}',
       '.apw-andon-warn{background:#fffbeb;border-color:#fde68a;color:#92400e;}',
       '.apw-andon-critical{background:#fef2f2;border-color:#fecaca;color:#991b1b;}',
+      '.apw-andon-info{background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;}',
+      '.apw-andon-unknown{background:#f8fafc;border:1px dashed #94a3b8;color:#475569;}',
       '.apw-andon-idle{background:#f8fafc;border-color:#e2e8f0;color:#475569;}',
       '.apw-empty{padding:24px;text-align:center;color:#64748b;font-size:12px;}'
     ].join('');
     (document.head || document.documentElement).appendChild(st);
   }
 
-  function niceRange(minV, maxV) {
-    if (!isFinite(minV) || !isFinite(maxV)) return { min: 0, max: 100 };
-    if (minV === maxV) return { min: minV > 0 ? 0 : minV - 1, max: maxV === 0 ? 10 : maxV * 1.2 };
-    var span = maxV - minV;
-    return { min: minV > 0 && minV < span * 0.25 ? 0 : minV - span * 0.08, max: maxV + span * 0.08 };
+  // 取整坐标轴：步长只取 1 / 2 / 2.5 / 5 / 10 的倍数，两端对齐到步长。
+  // 不额外留白，所以 lo=0 时下限就是 0：柱子从真正的零点画起，不会出现凭空的负刻度。
+  function niceAxis(lo, hi, intOnly) {
+    if (!isFinite(lo) || !isFinite(hi)) { lo = 0; hi = 1; }
+    if (lo === hi) { if (lo > 0) lo = 0; else if (hi < 0) hi = 0; else hi = 1; }
+    var raw = (hi - lo) / 4;
+    var mag = Math.pow(10, Math.floor(Math.log(raw) / Math.LN10 + 1e-9));
+    var n = raw / mag - 1e-9;
+    var step = (n <= 1 ? 1 : n <= 2 ? 2 : n <= 2.5 ? 2.5 : n <= 5 ? 5 : 10) * mag;
+    if (intOnly) step = Math.max(1, Math.ceil(step - 1e-9));
+    var iMin = Math.floor(lo / step + 1e-9), iMax = Math.ceil(hi / step - 1e-9);
+    var digits = 0;
+    while (digits < 8 && Math.abs(step * Math.pow(10, digits) - Math.round(step * Math.pow(10, digits))) > 1e-6) digits++;
+    var ticks = [];
+    for (var i = iMin; i <= iMax; i++) ticks.push({ value: i * step, text: fmtNum(i * step, digits) });
+    return { min: iMin * step, max: iMax * step, ticks: ticks };
+  }
+  // 按 11px 字号估算文字宽度：中日韩等宽字符约 11px，其余约 6.5px
+  function textW(s) {
+    var str = String(s == null ? '' : s), w = 0;
+    for (var i = 0; i < str.length; i++) w += str.charCodeAt(i) > 0x2e7f ? 11 : 6.5;
+    return w;
+  }
+  function maxTextW(list) {
+    return list.reduce(function(m, s) { return Math.max(m, textW(s)); }, 0);
+  }
+  function fitText(s, px) {
+    var str = String(s == null ? '' : s);
+    while (str.length > 1 && textW(str) > px) str = str.slice(0, str.charAt(str.length - 1) === '…' ? -2 : -1) + '…';
+    return str;
+  }
+  // 左边距跟着最长的刻度文字走，大数不会被卡片裁掉
+  function axisPadL(axis) {
+    return Math.max(28, Math.ceil(maxTextW(axis.ticks.map(function(t) { return t.text; }))) + 8);
+  }
+  // 画布 1 单位 = 1 像素：取容器的实际内容宽度，字号不再随卡片宽度缩放。
+  // 量不到宽度（隐藏、尚未挂载）时先按 640 画，变为可见后由 ResizeObserver 重画。
+  function chartWidth(el) {
+    var w = el.clientWidth;
+    if (!(w > 0)) return 640;
+    var cs = window.getComputedStyle(el);
+    // 22 = 卡片左右内边距 10×2 + 边框 1×2
+    w = w - (parseFloat(cs.paddingLeft) || 0) - (parseFloat(cs.paddingRight) || 0) - 22;
+    return Math.max(260, Math.floor(w));
+  }
+  // 桑基图布局内核与会话报告共用，固定按 640 宽、左右各留 110；
+  // 沙箱里文字画在节点内侧，用不到这段留白，所以把横坐标映射到整个实际宽度
+  function fitSankey(g, W) {
+    var nw = g.nodeWidth, padX = 110;
+    var k = (W - 4 - nw) / (g.width - padX * 2 - nw);
+    function mapX(x) { return 2 + (x - padX) * k; }
+    return Object.assign({}, g, {
+      width: W,
+      nodes: g.nodes.map(function(nd) { return Object.assign({}, nd, { x: mapX(nd.x) }); }),
+      links: g.links.map(function(lk) { return Object.assign({}, lk, { sx: mapX(lk.sx - nw) + nw, tx: mapX(lk.tx) }); })
+    });
   }
 
   function normalizeSpec(spec) {
@@ -170,25 +246,27 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       thresholds: thresholds,
       meta: meta,
       analysis: analysis,
-      height: typeof s.height === 'number' && s.height > 120 ? s.height : 250
+      height: typeof s.height === 'number' && s.height > 120 ? s.height : 200
     };
   }
 
-  function svgGridAxes(W, H, pad, xLabels, yMin, yMax, unit) {
+  function svgGridAxes(W, H, pad, xLabels, axis) {
     var out = [];
     var plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
-    var ticks = 4;
-    for (var i = 0; i <= ticks; i++) {
-      var frac = i / ticks;
-      var y = pad.t + plotH - frac * plotH;
-      var val = yMin + frac * (yMax - yMin);
-      out.push('<line x1="' + pad.l + '" y1="' + y.toFixed(1) + '" x2="' + (W - pad.r) + '" y2="' + y.toFixed(1) + '" stroke="#e2e8f0" stroke-dasharray="3 3"/>');
-      out.push('<text x="' + (pad.l - 6) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end" font-size="11" fill="#64748b">' + esc(fmtNum(val, 1) + (i === ticks && unit ? unit : '')) + '</text>');
-    }
-    var step = Math.max(1, Math.ceil(xLabels.length / 10));
-    for (var j = 0; j < xLabels.length; j += step) {
-      var x = pad.l + (j + 0.5) * (plotW / Math.max(1, xLabels.length));
-      out.push('<text x="' + x.toFixed(1) + '" y="' + (H - pad.b + 14) + '" text-anchor="middle" font-size="11" fill="#475569">' + esc(truncText(xLabels[j], 10)) + '</text>');
+    axis.ticks.forEach(function(tk) {
+      var y = pad.t + plotH - ((tk.value - axis.min) / (axis.max - axis.min)) * plotH;
+      // 有负值时零线画成实线，正负一眼可分
+      var zero = axis.min < 0 && Math.abs(tk.value) < 1e-12;
+      out.push('<line x1="' + pad.l + '" y1="' + y.toFixed(1) + '" x2="' + (W - pad.r) + '" y2="' + y.toFixed(1) + '" stroke="' + (zero ? '#94a3b8"' : '#e2e8f0" stroke-dasharray="3 3"') + '/>');
+      out.push('<text x="' + (pad.l - 6) + '" y="' + (y + 3).toFixed(1) + '" text-anchor="end" font-size="11" fill="#64748b">' + esc(tk.text) + '</text>');
+    });
+    // 横轴标签按实际宽度抽稀，互不重叠
+    var slot = plotW / Math.max(1, xLabels.length);
+    var texts = xLabels.map(function(l) { return truncText(l, 10); });
+    var step = Math.max(1, Math.ceil((maxTextW(texts) + 6) / Math.max(1, slot)));
+    for (var j = 0; j < texts.length; j += step) {
+      var x = pad.l + (j + 0.5) * slot;
+      out.push('<text x="' + x.toFixed(1) + '" y="' + (H - pad.b + 14) + '" text-anchor="middle" font-size="11" fill="#475569">' + esc(texts[j]) + '</text>');
     }
     return out.join('');
   }
@@ -203,9 +281,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
   function buildMetaFooter(cfg, extraNotes) {
     var parts = [];
     var m = cfg.meta || {};
-    var unit = m.unit || (cfg.thresholds && cfg.thresholds.unit) || '';
     if (m.source) parts.push('来源: ' + m.source);
-    if (unit) parts.push('单位: ' + unit);
     if (m.coverage) parts.push('范围: ' + m.coverage);
     else if (m.timeRange && (m.timeRange.start || m.timeRange.end)) {
       parts.push('时间窗: ' + (m.timeRange.start || '') + ' ~ ' + (m.timeRange.end || ''));
@@ -225,8 +301,10 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
   }
 
   function renderPresetChart(cfg) {
-    var W = 640, H = cfg.height, pad = { t: 18, r: 44, b: 34, l: 52 };
+    var W = cfg.width, H = cfg.height, pad = { t: 10, r: 10, b: 20, l: 44 };
     var plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
+    // 纵轴确定后再定左边距，绘图区宽度随之更新
+    function fitAxis(axis) { pad.l = axisPadL(axis); plotW = W - pad.l - pad.r; return axis; }
     var p = cfg.preset;
 
     if (p === 'energy_flow') {
@@ -238,6 +316,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       if (!g || !g.links || !g.links.length) {
         return { html: '<div class="apw-empty">暂无有效能源流向数据</div>', notes: ef.notes };
       }
+      g = fitSankey(g, W);
       var svgE = [];
       g.links.forEach(function(lk) {
         var mx = (lk.sx + lk.tx) / 2;
@@ -274,8 +353,8 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         if (pt.cumActual !== null) allVP.push(pt.cumActual);
         if (pt.actual !== null) allVP.push(pt.actual);
       });
-      var yrP = niceRange(0, Math.max.apply(null, allVP.concat([1])));
-      var partsP = [svgGridAxes(W, H, pad, xLblsP, yrP.min, yrP.max, unitP)];
+      var yrP = fitAxis(niceAxis(0, Math.max.apply(null, allVP.concat([1]))));
+      var partsP = [svgGridAxes(W, H, pad, xLblsP, yrP)];
       var slotP = plotW / Math.max(1, pa.points.length);
       var mapYP = function(v) { return pad.t + plotH - ((v - yrP.min) / Math.max(1e-6, yrP.max - yrP.min)) * plotH; };
 
@@ -330,8 +409,9 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var unitR = rl.unit || 'h';
       if (!rl.buckets.length) return { html: '<div class="apw-empty">暂无资源负荷数据</div>', notes: rl.notes };
       var xLblsR = rl.buckets.map(function(b) { return b.label; });
-      var yMaxR = rl.yMax || 10;
-      var partsR = [svgGridAxes(W, H, pad, xLblsR, 0, yMaxR, unitR)];
+      var axisR = fitAxis(niceAxis(0, rl.yMax || 10));
+      var yMaxR = axisR.max;
+      var partsR = [svgGridAxes(W, H, pad, xLblsR, axisR)];
       var slotR = plotW / Math.max(1, rl.buckets.length);
       var mapYR = function(v) { return pad.t + plotH - (v / yMaxR) * plotH; };
 
@@ -458,8 +538,10 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
   }
 
   function renderCartesianChart(cfg) {
-    var W = 640, H = cfg.height, pad = { t: 16, r: 22, b: 32, l: 50 };
+    var W = cfg.width, H = cfg.height, pad = { t: 10, r: 10, b: 20, l: 44 };
     var plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
+    // 纵轴确定后再定左边距，绘图区宽度随之更新
+    function fitAxis(axis) { pad.l = axisPadL(axis); plotW = W - pad.l - pad.r; return axis; }
     var rows = cfg.data, xKey = cfg.xKey, series = cfg.series, t = cfg.chartType;
     var unit = cfg.thresholds.unit || '';
 
@@ -470,16 +552,24 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       });
       if (t === 'horizontal_bar') list.sort(function(a, b) { return b.val - a.val; });
       var maxV = Math.max.apply(null, list.map(function(x) { return x.val; }).concat([1]));
-      var rowH = 26, svgH = Math.max(120, list.length * rowH + 18);
+      var minV = t === 'horizontal_bar' ? Math.min.apply(null, list.map(function(x) { return x.val; }).concat([0])) : 0;
+      var valTexts = list.map(function(item, i) {
+        var conv = t === 'funnel' && i > 0 && list[i - 1].val > 0 ? ' (' + Math.round((item.val / list[i - 1].val) * 100) + '%)' : '';
+        return fmtNum(item.val) + unit + conv;
+      });
+      var labX = Math.min(150, Math.floor(W * 0.36), Math.max(36, Math.ceil(maxTextW(list.map(function(x) { return x.label; }))) + 10));
+      var barW = Math.max(40, W - labX - Math.ceil(maxTextW(valTexts)) - 14);
+      var rowH = 24, svgH = list.length * rowH + 8;
+      var zeroX = labX + ((0 - minV) / (maxV - minV)) * barW;
       var elems = [];
       list.forEach(function(item, i) {
-        var y = 10 + i * rowH;
-        var bw = Math.max(2, (item.val / maxV) * (W - 210));
-        var bx = t === 'funnel' ? 130 + ((W - 210) - bw) / 2 : 130;
-        var conv = t === 'funnel' && i > 0 && list[i - 1].val > 0 ? ' (' + Math.round((item.val / list[i - 1].val) * 100) + '%)' : '';
-        elems.push('<text x="122" y="' + (y + 15) + '" text-anchor="end" font-size="11" fill="#334155">' + esc(truncText(item.label, 14)) + '</text>');
-        elems.push('<rect x="' + bx.toFixed(1) + '" y="' + (y + 3) + '" width="' + bw.toFixed(1) + '" height="18" rx="4" fill="' + esc(PALETTE[t === 'funnel' ? i % PALETTE.length : 0]) + '" fill-opacity="0.88"><title>' + esc(item.label + ': ' + fmtNum(item.val) + unit + conv) + '</title></rect>');
-        elems.push('<text x="' + (t === 'funnel' ? bx + bw + 6 : 136 + bw) + '" y="' + (y + 15) + '" font-size="11" fill="#0f172a" font-weight="600">' + esc(fmtNum(item.val) + unit + conv) + '</text>');
+        var y = 4 + i * rowH;
+        // 长度与数值成正比；0 就不画条，非零至少 2px 以便看见
+        var bw = item.val === 0 ? 0 : Math.max(2, (Math.abs(item.val) / (maxV - minV)) * barW);
+        var bx = t === 'funnel' ? labX + (barW - bw) / 2 : (item.val < 0 ? zeroX - bw : zeroX);
+        elems.push('<text x="' + (labX - 8) + '" y="' + (y + 15) + '" text-anchor="end" font-size="11" fill="#334155">' + esc(fitText(item.label, labX - 10)) + '</text>');
+        elems.push('<rect x="' + bx.toFixed(1) + '" y="' + (y + 3) + '" width="' + bw.toFixed(1) + '" height="17" rx="3" fill="' + esc(PALETTE[t === 'funnel' ? i % PALETTE.length : 0]) + '" fill-opacity="0.88"><title>' + esc(item.label + ': ' + valTexts[i]) + '</title></rect>');
+        elems.push('<text x="' + (Math.max(bx + bw, zeroX) + 6).toFixed(1) + '" y="' + (y + 15) + '" font-size="11" fill="#0f172a" font-weight="600">' + esc(valTexts[i]) + '</text>');
       });
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + svgH + '">' + elems.join('') + '</svg>' };
     }
@@ -488,7 +578,8 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var s0p = series[0];
       var items = rows.map(function(r, i) { return { label: String(r[xKey] || ('项' + (i + 1))), val: Math.max(0, toFinite(r[s0p.dataKey]) || 0), color: PALETTE[i % PALETTE.length] }; });
       var sum = items.reduce(function(a, b) { return a + b.val; }, 0) || 1;
-      var cx = 140, cy = H / 2, R = Math.min(92, H * 0.38), rIn = R * 0.56, angle = -Math.PI / 2;
+      var R = Math.min(92, H * 0.42, W * 0.24), legW = Math.min(190, W - 2 * R - 40);
+      var cx = Math.max(R + 6, (W - 2 * R - 24 - legW) / 2 + R), cy = H / 2, legX = cx + R + 24, rIn = R * 0.56, angle = -Math.PI / 2;
       var arcs = [];
       items.forEach(function(it) {
         var slice = (it.val / sum) * Math.PI * 2;
@@ -510,8 +601,8 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         arcs.push('<path d="' + d + '" fill="' + esc(it.color) + '" stroke="#fff" stroke-width="2"><title>' + esc(it.label + ': ' + fmtNum(it.val) + unit + ' (' + fmtNum((it.val / sum) * 100, 1) + '%)') + '</title></path>');
       });
       var legRight = items.slice(0, 8).map(function(it, idx) {
-        var ly = 28 + idx * 24;
-        return '<rect x="275" y="' + ly + '" width="10" height="10" rx="2" fill="' + esc(it.color) + '"/><text x="292" y="' + (ly + 9) + '" font-size="11" fill="#334155">' + esc(truncText(it.label, 14) + ' · ' + fmtNum((it.val / sum) * 100, 1) + '%') + '</text>';
+        var gap = Math.min(22, (H - 8) / Math.min(8, items.length)), ly = H / 2 + (idx - (Math.min(8, items.length) - 1) / 2) * gap - 5;
+        return '<rect x="' + legX.toFixed(1) + '" y="' + ly.toFixed(1) + '" width="10" height="10" rx="2" fill="' + esc(it.color) + '"/><text x="' + (legX + 16).toFixed(1) + '" y="' + (ly + 9).toFixed(1) + '" font-size="11" fill="#334155">' + esc(truncText(it.label, Math.max(3, Math.min(14, Math.floor((legW - 66) / 11)))) + ' · ' + fmtNum((it.val / sum) * 100, 1) + '%') + '</text>';
       }).join('');
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + arcs.join('') + '<text x="' + cx + '" y="' + (cy + 4) + '" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">' + esc(fmtNum(sum) + unit) + '</text>' + legRight + '</svg>' };
     }
@@ -563,18 +654,13 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
           }).filter(Boolean);
       if (!ptsQ.length) return { html: '<div class="apw-empty">暂无有效二维数值点</div>' };
       var xs = ptsQ.map(function(p) { return p.x; }), ys = ptsQ.map(function(p) { return p.y; });
-      var xr = niceRange(Math.min.apply(null, xs), Math.max.apply(null, xs));
-      var yr = niceRange(Math.min.apply(null, ys), Math.max.apply(null, ys));
-      var g = [];
-      for (var gi = 0; gi <= 4; gi++) {
-        var gy = pad.t + plotH - (gi / 4) * plotH;
-        var yv = yr.min + (gi / 4) * (yr.max - yr.min);
-        g.push('<line x1="' + pad.l + '" y1="' + gy.toFixed(1) + '" x2="' + (W - pad.r) + '" y2="' + gy.toFixed(1) + '" stroke="#e2e8f0" stroke-dasharray="3 3"/>');
-        g.push('<text x="' + (pad.l - 6) + '" y="' + (gy + 3).toFixed(1) + '" text-anchor="end" font-size="11" fill="#64748b">' + esc(fmtNum(yv, 1)) + '</text>');
-        var gx = pad.l + (gi / 4) * plotW;
-        var xv = xr.min + (gi / 4) * (xr.max - xr.min);
-        g.push('<text x="' + gx.toFixed(1) + '" y="' + (H - pad.b + 14) + '" text-anchor="middle" font-size="11" fill="#64748b">' + esc(fmtNum(xv, 1)) + '</text>');
-      }
+      var xr = niceAxis(Math.min.apply(null, xs), Math.max.apply(null, xs));
+      var yr = fitAxis(niceAxis(Math.min.apply(null, ys), Math.max.apply(null, ys)));
+      var g = [svgGridAxes(W, H, pad, [], yr)];
+      xr.ticks.forEach(function(tk) {
+        var gx = pad.l + ((tk.value - xr.min) / (xr.max - xr.min)) * plotW;
+        g.push('<text x="' + gx.toFixed(1) + '" y="' + (H - pad.b + 14) + '" text-anchor="middle" font-size="11" fill="#64748b">' + esc(tk.text) + '</text>');
+      });
       if (qa) {
         var qx = pad.l + ((qa.xMid - xr.min) / Math.max(1e-6, xr.max - xr.min)) * plotW;
         var qy = pad.t + plotH - ((qa.yMid - yr.min) / Math.max(1e-6, yr.max - yr.min)) * plotH;
@@ -597,35 +683,54 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     var vals = [];
     rows.forEach(function(r) {
       if (t === 'stacked_bar') {
-        var stSum = 0;
-        series.forEach(function(s) { var sv = toFinite(r[s.dataKey]); if (sv !== null) stSum += Math.max(0, sv); });
-        vals.push(stSum);
+        // 正负分开累加：正值向上叠、负值向下叠
+        var posSum = 0, negSum = 0;
+        series.forEach(function(s) { var sv = toFinite(r[s.dataKey]); if (sv > 0) posSum += sv; else if (sv < 0) negSum += sv; });
+        vals.push(posSum, negSum);
       } else {
         series.forEach(function(s) { var v = toFinite(r[s.dataKey]); if (v !== null) vals.push(v); });
       }
     });
-    var yr2 = niceRange(Math.min.apply(null, vals.concat([0])), Math.max.apply(null, vals.concat([1])));
-    var parts = [svgGridAxes(W, H, pad, xLabels, yr2.min, yr2.max, unit)];
+    // 始终包含 0：柱长与数值成正比
+    var yr2 = fitAxis(niceAxis(Math.min.apply(null, vals.concat([0])), Math.max.apply(null, vals.concat([0]))));
+    // 组合图的折线共用右轴，右轴刻度必须画出来，否则会被当成左轴读数
+    var axisLine = null;
+    if (t === 'combo' && series.length > 1) {
+      var lVals = [];
+      rows.forEach(function(r) { series.slice(1).forEach(function(s) { var v = toFinite(r[s.dataKey]); if (v !== null) lVals.push(v); }); });
+      if (lVals.length) {
+        axisLine = niceAxis(Math.min.apply(null, lVals), Math.max.apply(null, lVals));
+        pad.r = axisPadL(axisLine);
+        plotW = W - pad.l - pad.r;
+      }
+    }
+    var mapY2 = function(v) { return pad.t + plotH - ((v - yr2.min) / (yr2.max - yr2.min)) * plotH; };
+    var zeroY = mapY2(0);
+    var parts = [svgGridAxes(W, H, pad, xLabels, yr2)];
+    if (axisLine) axisLine.ticks.forEach(function(tk) {
+      var ry = pad.t + plotH - ((tk.value - axisLine.min) / (axisLine.max - axisLine.min)) * plotH;
+      parts.push('<text x="' + (W - pad.r + 6) + '" y="' + (ry + 3).toFixed(1) + '" font-size="11" fill="' + esc(series[1].color) + '">' + esc(tk.text) + '</text>');
+    });
     var slotW = plotW / Math.max(1, rows.length);
 
     if (t === 'bar' || t === 'stacked_bar' || t === 'combo') {
       var barSeries = t === 'combo' ? [series[0]] : series;
       rows.forEach(function(r, ri) {
-        var stackY = pad.t + plotH;
+        var posY = zeroY, negY = zeroY;
         barSeries.forEach(function(s, si) {
           var v = toFinite(r[s.dataKey]);
           if (v === null) return;
-          var ratio = (v - yr2.min) / Math.max(1e-6, yr2.max - yr2.min);
-          var bh = Math.max(0, ratio * plotH);
+          var bh = Math.abs(mapY2(v) - zeroY);
           if (t === 'stacked_bar') {
             var bwS = Math.min(34, slotW * 0.62);
             var bxS = pad.l + ri * slotW + (slotW - bwS) / 2;
-            stackY -= bh;
+            var stackY = v >= 0 ? (posY -= bh) : negY;
+            if (v < 0) negY += bh;
             parts.push('<rect x="' + bxS.toFixed(1) + '" y="' + stackY.toFixed(1) + '" width="' + bwS.toFixed(1) + '" height="' + bh.toFixed(1) + '" fill="' + esc(s.color) + '"><title>' + esc(xLabels[ri] + ' · ' + s.name + ': ' + fmtNum(v) + unit) + '</title></rect>');
           } else {
             var bw = Math.min(28, (slotW * 0.68) / Math.max(1, barSeries.length));
             var bx = pad.l + ri * slotW + (slotW - bw * barSeries.length) / 2 + si * bw;
-            var by = pad.t + plotH - bh;
+            var by = v >= 0 ? zeroY - bh : zeroY;
             parts.push('<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="' + esc(s.color) + '"><title>' + esc(xLabels[ri] + ' · ' + s.name + ': ' + fmtNum(v) + unit) + '</title></rect>');
           }
         });
@@ -635,11 +740,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     if (t === 'line' || t === 'area' || (t === 'combo' && series.length > 1)) {
       var lineList = t === 'combo' ? series.slice(1) : series;
       lineList.forEach(function(s) {
-        var r2 = yr2;
-        if (t === 'combo') {
-          var lVals = rows.map(function(r) { return toFinite(r[s.dataKey]); }).filter(function(x) { return x !== null; });
-          if (lVals.length) r2 = niceRange(Math.min.apply(null, lVals), Math.max.apply(null, lVals));
-        }
+        var r2 = axisLine || yr2;
         var poly = [];
         rows.forEach(function(r, ri) {
           var v = toFinite(r[s.dataKey]);
@@ -651,7 +752,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         var polyStr = poly.map(function(p) { return p.pt; });
         if (t === 'area' && polyStr.length > 1) {
           var firstX = poly[0].x.toFixed(1), lastX = poly[poly.length - 1].x.toFixed(1);
-          var baseY = (pad.t + plotH).toFixed(1);
+          var baseY = zeroY.toFixed(1);
           parts.push('<polygon points="' + firstX + ',' + baseY + ' ' + polyStr.join(' ') + ' ' + lastX + ',' + baseY + '" fill="' + esc(s.color) + '" fill-opacity="0.14"/>');
         }
         if (polyStr.length > 0) parts.push('<polyline fill="none" stroke="' + esc(s.color) + '" stroke-width="2" points="' + polyStr.join(' ') + '"/>');
@@ -660,13 +761,15 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         });
       });
     }
-    return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + parts.join('') + '</svg>', legend: legendHtml(series) };
+    return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + parts.join('') + '</svg>', legend: legendHtml(axisLine ? series.map(function(s, i) { return { name: s.name + (i ? '（右轴）' : '（左轴）'), color: s.color }; }) : series) };
   }
 
   function renderManufacturingChart(cfg) {
     var t = cfg.chartType, rows = cfg.data, xKey = cfg.xKey, series = cfg.series, th = cfg.thresholds || {}, unit = th.unit || '';
-    var W = 640, H = cfg.height, pad = { t: 18, r: 44, b: 34, l: 50 };
+    var W = cfg.width, H = cfg.height, pad = { t: 10, r: 10, b: 20, l: 44 };
     var plotW = W - pad.l - pad.r, plotH = H - pad.t - pad.b;
+    // 纵轴确定后再定左边距，绘图区宽度随之更新
+    function fitAxis(axis) { pad.l = axisPadL(axis); plotW = W - pad.l - pad.r; return axis; }
     var s0 = series[0];
     var dimField = cfg.labelKey || xKey;
 
@@ -674,14 +777,16 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var pRows = __stats.buildParetoRows(rows, dimField, s0.dataKey);
       var total = pRows.reduce(function(a, b) { return a + b.value; }, 0) || 1;
       var maxV = Math.max.apply(null, pRows.map(function(x) { return x.value; }).concat([1]));
-      var parts = [svgGridAxes(W, H, pad, pRows.map(function(x) { return x.label; }), 0, maxV * 1.1, unit)];
+      pad.r = 34; // 右侧留给 80% 标注
+      var axisPa = fitAxis(niceAxis(0, maxV));
+      var parts = [svgGridAxes(W, H, pad, pRows.map(function(x) { return x.label; }), axisPa)];
       var y80 = pad.t + plotH * 0.2;
       parts.push('<line x1="' + pad.l + '" y1="' + y80.toFixed(1) + '" x2="' + (W - pad.r) + '" y2="' + y80.toFixed(1) + '" stroke="#dc2626" stroke-dasharray="4 3"/>');
       parts.push('<text x="' + (W - pad.r + 4) + '" y="' + (y80 + 3).toFixed(1) + '" font-size="11" fill="#dc2626">80%</text>');
       var slot = plotW / Math.max(1, pRows.length), linePts = [];
       pRows.forEach(function(it, i) {
         var bw = Math.min(34, slot * 0.62), bx = pad.l + i * slot + (slot - bw) / 2;
-        var bh = (it.value / (maxV * 1.1)) * plotH, by = pad.t + plotH - bh;
+        var bh = (it.value / axisPa.max) * plotH, by = pad.t + plotH - bh;
         parts.push('<rect x="' + bx.toFixed(1) + '" y="' + by.toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="3" fill="' + (it.cumPct <= 80.5 ? '#1D4ED8' : '#94A3B8') + '"><title>' + esc(it.label + ': ' + fmtNum(it.value) + unit + ' (累计 ' + fmtNum(it.cumPct, 1) + '%)') + '</title></rect>');
         linePts.push((pad.l + (i + 0.5) * slot).toFixed(1) + ',' + (pad.t + plotH - (it.cumPct / 100) * plotH).toFixed(1));
       });
@@ -697,9 +802,9 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var wf = __stats.buildWaterfallRows(rows, dimField, s0.dataKey);
       var minW = Math.min.apply(null, wf.rows.map(function(x) { return x.base; }).concat([0]));
       var maxW = Math.max.apply(null, wf.rows.map(function(x) { return x.base + x.magnitude; }).concat([1]));
-      var yrW = { min: minW < 0 ? minW * 1.1 : 0, max: maxW * 1.1 };
+      var yrW = fitAxis(niceAxis(minW, maxW));
       var spanW = Math.max(1e-6, yrW.max - yrW.min);
-      var partsW = [svgGridAxes(W, H, pad, wf.rows.map(function(x) { return x.label; }), yrW.min, yrW.max, unit)];
+      var partsW = [svgGridAxes(W, H, pad, wf.rows.map(function(x) { return x.label; }), yrW)];
       var slotW = plotW / Math.max(1, wf.rows.length);
       wf.rows.forEach(function(w, i) {
         var bw = Math.min(36, slotW * 0.62), bx = pad.l + i * slotW + (slotW - bw) / 2;
@@ -721,7 +826,10 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var yMin = Math.min.apply(null, valsS.concat([spc.lcl])) - effSigma * 0.4;
       var yMax = Math.max.apply(null, valsS.concat([spc.ucl])) + effSigma * 0.4;
       if (yMax <= yMin) { yMin -= 1; yMax += 1; }
-      var partsS = [svgGridAxes(W, H, pad, spc.points.map(function(p) { return p.label; }), yMin, yMax, unit)];
+      pad.r = Math.ceil(maxTextW(['UCL ' + fmtNum(spc.ucl), 'CL ' + fmtNum(spc.cl), 'LCL ' + fmtNum(spc.lcl)])) + 6;
+      var axisS = fitAxis(niceAxis(yMin, yMax));
+      yMin = axisS.min; yMax = axisS.max;
+      var partsS = [svgGridAxes(W, H, pad, spc.points.map(function(p) { return p.label; }), axisS)];
       var mapY = function(v) { return pad.t + plotH - ((v - yMin) / Math.max(1e-6, yMax - yMin)) * plotH; };
       [[spc.ucl, '#dc2626', 'UCL ' + fmtNum(spc.ucl)], [spc.cl, '#16a34a', 'CL ' + fmtNum(spc.cl)], [spc.lcl, '#dc2626', 'LCL ' + fmtNum(spc.lcl)]].forEach(function(ref) {
         var ry = mapY(ref[0]);
@@ -774,10 +882,10 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var gItems = __stats.buildGaugeItems(rows, xKey, cfg.labelKey, series, th);
       if (gItems.length === 1) {
         var gi = gItems[0];
-        var endA = Math.PI + (gi.pct / 100) * Math.PI, rG = 78, cxG = 160, cyG = 115;
+        var endA = Math.PI + (gi.pct / 100) * Math.PI, rG = 78, cxG = W / 2, cyG = 92;
         var ex = cxG + rG * Math.cos(endA), ey = cyG + rG * Math.sin(endA);
         var colorG = gi.status === 'good' ? '#16A34A' : gi.status === 'warn' ? '#D97706' : '#DC2626';
-        var svgG = '<svg class="apw-svg" viewBox="0 0 320 140">' +
+        var svgG = '<svg class="apw-svg" viewBox="0 0 ' + W + ' 108">' +
           '<path d="M ' + (cxG - rG) + ' ' + cyG + ' A ' + rG + ' ' + rG + ' 0 0 1 ' + (cxG + rG) + ' ' + cyG + '" fill="none" stroke="#e2e8f0" stroke-width="14" stroke-linecap="round"/>' +
           '<path d="M ' + (cxG - rG) + ' ' + cyG + ' A ' + rG + ' ' + rG + ' 0 0 1 ' + ex.toFixed(1) + ' ' + ey.toFixed(1) + '" fill="none" stroke="' + colorG + '" stroke-width="14" stroke-linecap="round"/>' +
           '<text x="' + cxG + '" y="' + (cyG - 14) + '" text-anchor="middle" font-size="22" font-weight="700" fill="#0f172a">' + esc(fmtNum(gi.value) + (gi.unit || '')) + '</text>' +
@@ -794,8 +902,10 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     if (t === 'yamazumi') {
       var yam = __stats.buildYamazumiData(rows, xKey, series, th);
       var takt = yam.taktTime;
-      var yMaxY = Math.max(yam.bottleneckValue, takt !== undefined ? takt : 0, 1) * 1.15;
-      var partsY = [svgGridAxes(W, H, pad, yam.stations.map(function(x) { return x.label; }), 0, yMaxY, unit)];
+      if (takt !== undefined) pad.r = Math.ceil(textW('Takt ' + fmtNum(takt))) + 6;
+      var axisY = fitAxis(niceAxis(0, Math.max(yam.bottleneckValue, takt !== undefined ? takt : 0, 1)));
+      var yMaxY = axisY.max;
+      var partsY = [svgGridAxes(W, H, pad, yam.stations.map(function(x) { return x.label; }), axisY)];
       var slotY = plotW / Math.max(1, rows.length);
       rows.forEach(function(r, ri) {
         var sy = pad.t + plotH, bw = Math.min(36, slotY * 0.62), bx = pad.l + ri * slotY + (slotY - bw) / 2;
@@ -823,10 +933,11 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         : '<span>样本 N=' + hist.sampleCount + (hist.mean !== undefined ? ' · 均值 ' + fmtNum(hist.mean, 2) : '') + (hist.sigma !== undefined ? ' · σ ' + fmtNum(hist.sigma, 3) : '') + '</span>' +
           (hist.cpk !== undefined ? '<span>' + (hist.cp !== undefined ? 'Cp ' + fmtNum(hist.cp, 2) + ' · ' : '') + 'Cpk ' + fmtNum(hist.cpk, 2) + '</span>' : '<span>Cpk 不可用</span>');
       var maxC = Math.max.apply(null, hist.bins.map(function(b) { return b.count; }).concat([1]));
-      var partsH = [svgGridAxes(W, H, pad, hist.bins.map(function(b) { return b.label; }), 0, maxC * 1.15, '')];
+      var axisH = fitAxis(niceAxis(0, maxC, true)); // 频数只有整数刻度
+      var partsH = [svgGridAxes(W, H, pad, hist.bins.map(function(b) { return b.label; }), axisH)];
       var slotH = plotW / Math.max(1, hist.bins.length);
       hist.bins.forEach(function(b, i) {
-        var bw = Math.min(48, slotH * 0.86), bx = pad.l + i * slotH + (slotH - bw) / 2, bh = (b.count / (maxC * 1.15)) * plotH;
+        var bw = Math.min(48, slotH * 0.86), bx = pad.l + i * slotH + (slotH - bw) / 2, bh = (b.count / axisH.max) * plotH;
         partsH.push('<rect x="' + bx.toFixed(1) + '" y="' + (pad.t + plotH - bh).toFixed(1) + '" width="' + bw.toFixed(1) + '" height="' + bh.toFixed(1) + '" rx="2" fill="' + (b.outOfSpec ? '#DC2626' : '#1D4ED8') + '" fill-opacity="0.85"><title>' + esc(b.label + ': ' + b.count + (b.outOfSpec ? ' [超规格限]' : '')) + '</title></rect>');
       });
       return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + H + '">' + partsH.join('') + '</svg>', info: infoH, notes: hist.notes };
@@ -853,10 +964,11 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     if (t === 'boxplot') {
       var bx = __stats.buildBoxplotGroups(rows, dimField, series, cfg.analysis);
       if (!bx.groups.length) return { html: '<div class="apw-empty">暂无箱线图有效样本</div>' };
-      var partsB = [svgGridAxes(W, H, pad, bx.groups.map(function(g) { return g.label; }), bx.globalMin, bx.globalMax, unit)];
+      var axisB = fitAxis(niceAxis(bx.globalMin, bx.globalMax));
+      var partsB = [svgGridAxes(W, H, pad, bx.groups.map(function(g) { return g.label; }), axisB)];
       var slotB = plotW / Math.max(1, bx.groups.length);
-      var spanB = Math.max(1e-6, bx.globalMax - bx.globalMin);
-      var mapYB = function(v) { return pad.t + plotH - ((v - bx.globalMin) / spanB) * plotH; };
+      var spanB = axisB.max - axisB.min;
+      var mapYB = function(v) { return pad.t + plotH - ((v - axisB.min) / spanB) * plotH; };
       bx.groups.forEach(function(st, i) {
         var cx = pad.l + (i + 0.5) * slotB, bw = Math.min(28, slotB * 0.5);
         partsB.push('<line x1="' + cx.toFixed(1) + '" y1="' + mapYB(st.whiskerHigh).toFixed(1) + '" x2="' + cx.toFixed(1) + '" y2="' + mapYB(st.whiskerLow).toFixed(1) + '" stroke="#64748b" stroke-width="1.5"/>');
@@ -957,6 +1069,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         (series[1] ? series[1].dataKey : 'target');
       var gSk = __stats.buildSankeyGraph(rows, xKey, tgtCol, s0.dataKey);
       if (!gSk.links.length) return { html: '<div class="apw-empty">暂无桑基流向数据</div>' };
+      gSk = fitSankey(gSk, W);
       var svgSK = [];
       gSk.links.forEach(function(lk) {
         var mx = (lk.sx + lk.tx) / 2;
@@ -988,6 +1101,54 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     } catch (e) {}
   }
 
+  var MFG_TYPES = { pareto:1, waterfall:1, spc_control:1, heatmap:1, gauge:1, yamazumi:1, histogram:1, dumbbell:1, boxplot:1, quadrant:1, gantt:1, treemap:1, tornado:1, vsm:1, andon:1, sankey:1 };
+  function drawChart(cfg) {
+    var out = cfg.preset && cfg.presetStatus === 'ok' ? renderPresetChart(cfg) : null;
+    return out || (MFG_TYPES[cfg.chartType] ? renderManufacturingChart(cfg) : renderCartesianChart(cfg));
+  }
+  function chartBody(out) { return (out.svg || out.html || '') + (out.legend || ''); }
+
+  // 容器宽度变化（窗口缩放、侧栏开合、由隐藏变可见）时按新宽度重画。
+  // 只替换绘图区：标题与说明和宽度无关；页面已经换掉这张卡片时停止观察，不把旧图写回去。
+  var liveCharts = typeof WeakMap === 'function' ? new WeakMap() : null;
+  var chartResize = liveCharts && typeof ResizeObserver === 'function' ? new ResizeObserver(function(entries) {
+    entries.forEach(function(en) {
+      var el = en.target, live = liveCharts.get(el);
+      if (!live || live.card !== el.firstElementChild) {
+        chartResize.unobserve(el);
+        liveCharts.delete(el);
+        return;
+      }
+      if (!(el.clientWidth > 0)) return;
+      var w = chartWidth(el);
+      if (w === live.width) return;
+      live.width = w;
+      live.card.querySelector('.apw-body').innerHTML = live.draw(w);
+    });
+  }) : null;
+
+  // 内置图表与必需区块（desktopBlockRuntime.ts）共用的卡片：标题行、说明、绘图区、脚注。
+  // part 里 title / subtitle / unit / warning 是纯文字；info / footer 是已转义的 HTML；draw(宽度) 返回绘图区 HTML。
+  function mountCard(el, part) {
+    ensureStyles();
+    var w = chartWidth(el);
+    var body = part.draw(w);
+    // info 与 footer 可能由绘图结果决定，所以写成函数，在画完之后取
+    var info = typeof part.info === 'function' ? part.info() : part.info;
+    var footer = typeof part.footer === 'function' ? part.footer() : part.footer;
+    var hdr = (part.title || part.subtitle || part.unit)
+      ? '<div class="apw-hdr"><div>' + (part.title ? '<div class="apw-title">' + esc(part.title) + '</div>' : '') + (part.subtitle ? '<div class="apw-sub">' + esc(part.subtitle) + '</div>' : '') + '</div>' + (part.unit ? '<span class="apw-unit">单位: ' + esc(part.unit) + '</span>' : '') + '</div>'
+      : '';
+    el.innerHTML = '<div class="apw-card">' + hdr +
+      (part.warning ? '<div class="apw-warn-banner">' + esc(part.warning) + '</div>' : '') +
+      (info ? '<div class="apw-bar-info">' + info + '</div>' : '') +
+      '<div class="apw-body">' + body + '</div>' + (footer || '') + '</div>';
+    if (chartResize) {
+      liveCharts.set(el, { card: el.firstElementChild, width: w, draw: part.draw });
+      chartResize.observe(el);
+    }
+  }
+
   function renderChart(target, spec) {
     ensureStyles();
     var el = resolveEl(target);
@@ -998,21 +1159,13 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       el.innerHTML = '<div class="apw-card"><div class="apw-empty">暂无图表数据</div></div>';
       return false;
     }
-    var mfgTypes = { pareto:1, waterfall:1, spc_control:1, heatmap:1, gauge:1, yamazumi:1, histogram:1, dumbbell:1, boxplot:1, quadrant:1, gantt:1, treemap:1, tornado:1, vsm:1, andon:1, sankey:1 };
-    var out = cfg.preset && cfg.presetStatus === 'ok'
-      ? renderPresetChart(cfg)
-      : null;
-    if (!out) {
-      out = mfgTypes[cfg.chartType] ? renderManufacturingChart(cfg) : renderCartesianChart(cfg);
-    }
-    var badgeLabel = cfg.preset && cfg.presetStatus === 'ok' ? cfg.preset : cfg.chartType;
-    var hdr = (cfg.title || cfg.subtitle || badgeLabel)
-      ? '<div class="apw-hdr"><div><div class="apw-title">' + esc(cfg.title || '数据可视化') + '</div>' + (cfg.subtitle ? '<div class="apw-sub">' + esc(cfg.subtitle) + '</div>' : '') + '</div><span class="apw-tag">' + esc(badgeLabel) + '</span></div>'
-      : '';
-    var warnBanner = cfg.presetWarning ? '<div class="apw-warn-banner">' + esc(cfg.presetWarning) + '</div>' : '';
-    var info = out.info ? '<div class="apw-bar-info">' + out.info + '</div>' : '';
-    var metaFooter = buildMetaFooter(cfg, out.notes);
-    el.innerHTML = '<div class="apw-card">' + hdr + warnBanner + info + '<div class="apw-body">' + (out.svg || out.html || '') + (out.legend || '') + '</div>' + metaFooter + '</div>';
+    var out;
+    mountCard(el, {
+      title: cfg.title, subtitle: cfg.subtitle, unit: cfg.meta.unit || cfg.thresholds.unit || '', warning: cfg.presetWarning,
+      draw: function(w) { cfg.width = w; out = drawChart(cfg); return chartBody(out); },
+      info: function() { return out.info; },
+      footer: function() { return buildMetaFooter(cfg, out.notes); }
+    });
     return true;
   }
 
@@ -1188,13 +1341,13 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         if (Array.isArray(m.sparkline) && m.sparkline.length > 1) {
           var mn = Math.min.apply(null, m.sparkline), mx = Math.max.apply(null, m.sparkline), sp = Math.max(1e-6, mx - mn);
           var pts = m.sparkline.map(function(v, i) { return (i * (80 / (m.sparkline.length - 1))).toFixed(1) + ',' + (22 - ((v - mn) / sp) * 18).toFixed(1); }).join(' ');
-          spark = '<svg width="80" height="24" viewBox="0 0 80 24" style="margin-top:6px"><polyline fill="none" stroke="#1D4ED8" stroke-width="1.6" points="' + pts + '"/></svg>';
+          spark = '<svg class="apw-kpi-spark" width="80" height="24" viewBox="0 0 80 24"><polyline fill="none" stroke="#1D4ED8" stroke-width="1.6" points="' + pts + '"/></svg>';
         }
         // 每张指标卡单独可引用（标签就是卡片名）；继承组件声明的数据来源操作
         var refAttrs = ' data-apw-ref="' + esc(String(m.label == null ? '' : m.label).slice(0, 60)) + '"' + (typeof comp.bindingId === 'string' && comp.bindingId ? ' data-apw-binding="' + esc(comp.bindingId.slice(0, 120)) + '"' : '');
         return '<div class="apw-kpi-item"' + refAttrs + '><div class="apw-kpi-lbl">' + esc(m.label) + '</div><div class="apw-kpi-val">' + esc(m.value) + '</div>' + (m.delta ? '<div class="apw-kpi-delta apw-tone-' + esc(tone) + '">' + esc(m.delta) + '</div>' : '') + spark + '</div>';
       }).join('');
-      el.innerHTML = (comp.title ? '<div style="font-size:13px;font-weight:600;margin-bottom:8px;color:#0f172a">' + esc(comp.title) + '</div>' : '') + '<div class="apw-kpi-grid">' + cards + '</div>';
+      el.innerHTML = (comp.title ? '<div style="font-size:13px;font-weight:600;margin-bottom:4px;color:#0f172a">' + esc(comp.title) + '</div>' : '') + '<div class="apw-kpi-grid">' + cards + '</div>';
       return true;
     }
     if (kind === 'table') {
@@ -1205,10 +1358,18 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         if (typeof col?.key !== 'string') return [];
         return [{ key: col.key, label: typeof col.label === 'string' ? col.label : col.key, format: col.format }];
       });
+      // 数字列右对齐便于比大小：声明了百分比，或该列有数字且没有文字 / 布尔值
+      cols.forEach(function(c) {
+        var vals = rows.map(function(r) { return r ? r[c.key] : null; });
+        c.cls = c.format === 'percent' || (vals.some(function(v) { return Number.isFinite(v); }) && !vals.some(function(v) { return typeof v === 'string' || typeof v === 'boolean'; })) ? ' class="apw-num"' : '';
+      });
+      var MAX_ROWS = 50;
+      // 调用方可能已经先截过一次（必需区块最多传 200 行），总数以它声明的为准
+      var total = Math.max(rows.length, toFinite(comp.totalRows) || 0);
       var tbl = '<div class="apw-card">' + (comp.title ? '<div class="apw-hdr"><div class="apw-title">' + esc(comp.title) + '</div></div>' : '') +
-        '<div class="apw-tbl-wrap"><table class="apw-tbl"><thead><tr>' + cols.map(function(c) { return '<th>' + esc(c.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-        rows.slice(0, 50).map(function(r) { return '<tr>' + cols.map(function(c) { return '<td>' + esc(tableCell(r, c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
-        '</tbody></table></div></div>';
+        '<div class="apw-tbl-wrap apw-tbl-scroll"' + (rows.length > 10 ? ' tabindex="0" role="region" aria-label="' + esc(comp.title || '明细表') + '"' : '') + '><table class="apw-tbl"><thead><tr>' + cols.map(function(c) { return '<th' + c.cls + '>' + esc(c.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        rows.slice(0, MAX_ROWS).map(function(r) { return '<tr>' + cols.map(function(c) { return '<td' + c.cls + '>' + esc(tableCell(r, c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
+        '</tbody></table></div>' + (total > Math.min(rows.length, MAX_ROWS) ? '<div class="apw-tbl-note">共 ' + total + ' 行，仅显示前 ' + Math.min(rows.length, MAX_ROWS) + ' 行</div>' : '') + '</div>';
       el.innerHTML = tbl;
       return true;
     }
@@ -1233,6 +1394,10 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
     return false;
   }
 
+  // 排版类在页面脚本运行前就要可用，不能等到第一次渲染组件
+  ensureStyles();
+  // 供紧随其后注入的必需区块运行时取用；它在页面脚本之前取走并删除，不属于页面 SDK
+  window.AgentPodDesktop.__cardKit = { mountCard: mountCard, textW: textW, fitText: fitText, palette: PALETTE };
   window.AgentPodDesktop.widgetsVersion = '1.1';
   window.AgentPodDesktop.renderChart = renderChart;
   window.AgentPodDesktop.renderWidget = renderWidget;

@@ -17,8 +17,6 @@ import {
   X,
 } from 'lucide-react';
 import {
-  DESKTOP_CATEGORY_LABELS,
-  formatTimeBases,
   getDesktopTabKey,
   type DesktopDesignConfig,
   type DesktopDesignRound,
@@ -31,7 +29,7 @@ import {
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type { ChatSession, ChatMessage } from '../shared/types';
 import { DesktopCanvas } from './DesktopCanvas';
-import { describeMaturity } from '../shared/desktopEvidenceView';
+import { DesktopEvidenceTags } from './DesktopEvidenceTags';
 import { describeDesktopReconcile, formatCanvasContext, formatReadEvidenceExport, type DesktopReadRecord } from '../shared/desktopReadLog';
 import { formatInteractionContext, type DesktopControlValue, type DesktopQuote } from '../shared/desktopQuote';
 import { DesktopDesignSessionView } from './DesktopDesignSessionView';
@@ -266,9 +264,13 @@ export function DesktopWorkspace({
       document.removeEventListener('visibilitychange', onVisible);
     };
   }, [boundWorldId]);
-  const timeBasisText = formatTimeBases(liveStatus?.timeBases);
-  // 成熟度不是"已验证"时在顶栏显示一个标签；全部已验证时没有标签
-  const maturityView = describeMaturity(liveStatus?.readMaturity);
+  const statusText = [
+    liveStatus?.source,
+    liveStatus ? describeTimeColumns(liveStatus).business : null,
+    shiftLine,
+    !liveStatus?.source && activeVersion?.manifest.worldIds.length ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}` : null,
+    !liveStatus?.source && !activeVersion?.manifest.worldIds.length ? activeDesktop?.description : null,
+  ].filter(Boolean).join(' · ');
   /** 绑定的世界当前不可用（来自桌面列表接口）：已固化桌面的面板会读不到数据，要把原因说清楚（issue #121） */
   const affectedWorlds = activeDesktop ? allDesktops.find((d) => d.id === activeDesktop.id)?.affectedWorlds : undefined;
   const activeReadLog = activeDesktop ? (readLogsByDesktop[activeDesktop.id] ?? []) : [];
@@ -440,14 +442,11 @@ export function DesktopWorkspace({
         </div>
       ) : (
         <div className="flex-1 flex flex-col min-h-0">
-          {/* 桌面副顶栏：来源/as_of、刷新、重新设计、源码查看、浮动会话开关 */}
-          <div className={`shrink-0 pl-4 ${hideTabBar ? 'pr-12' : 'pr-4'} py-2 border-b border-slate-200 bg-white flex flex-wrap items-center justify-between gap-2 text-xs`}>
-            <div className="flex flex-wrap items-center gap-2 min-w-0">
-              <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700 font-medium">
-                {DESKTOP_CATEGORY_LABELS[activeDesktop.category]}
-              </span>
+          {/* 桌面副顶栏（一行）：来源、业务时间与数据证据标签在左，刷新、更多、会话开关在右 */}
+          <div className={`shrink-0 pl-4 ${hideTabBar ? 'pr-12' : 'pr-4'} relative py-1 border-b border-slate-200 bg-white flex flex-wrap md:flex-nowrap items-center justify-between gap-2 text-xs`}>
+            <div className="flex grow basis-full md:basis-0 flex-wrap items-center gap-1.5 min-w-0">
               {activeDesktop.builtInSample && (
-                <span className="px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-blue-700 font-medium">
+                <span className="shrink-0 px-2 py-0.5 rounded border border-blue-200 bg-blue-50 text-blue-700 font-medium">
                   示例桌面
                 </span>
               )}
@@ -455,73 +454,43 @@ export function DesktopWorkspace({
                 <button
                   type="button"
                   onClick={() => onOpenDesktopTab(activeTab.sourceDesktopId!)}
-                  className="inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
+                  className="shrink-0 inline-flex items-center gap-1 px-2 py-0.5 rounded border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
                 >
                   <ArrowLeft className="w-3 h-3" />
                   <span>返回 {activeTab.sourceDesktopName || '来源看板'}</span>
                 </button>
               )}
               {activeTab?.params && Object.keys(activeTab.params).length > 0 && (
-                <span className="px-2 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 font-mono text-[11px]">
+                <span
+                  className="shrink-0 max-w-[240px] truncate px-2 py-0.5 rounded border border-indigo-200 bg-indigo-50 text-indigo-700 font-mono text-[11px]"
+                  title={Object.entries(activeTab.params).map(([k, v]) => `${k}=${v}`).join(', ')}
+                >
                   联动入参: {Object.entries(activeTab.params).map(([k, v]) => `${k}=${v}`).join(', ')}
                 </span>
               )}
               {progressLabel && (
-                <span className="rounded bg-sky-50 px-2 py-0.5 font-medium text-sky-900 tabular-nums">
+                <span className="shrink-0 rounded bg-sky-50 px-2 py-0.5 font-medium text-sky-900 tabular-nums">
                   {progressLabel}
                 </span>
               )}
-              <span className="text-slate-500 truncate">
-                {[
-                  liveStatus?.source,
-                  liveStatus ? describeTimeColumns(liveStatus).statusLine : null,
-                  liveStatus?.receivedAt && `本机接收 ${liveStatus.receivedAt}`,
-                  shiftLine,
-                  !liveStatus?.source && activeVersion?.manifest.worldIds.length
-                    ? `绑定世界: ${activeVersion.manifest.worldIds.join(', ')}`
-                    : null,
-                  !liveStatus?.source && !activeVersion?.manifest.worldIds.length
-                    ? activeDesktop.description
-                    : null,
-                ].filter(Boolean).join(' · ')}
-              </span>
-              {maturityView && (
-                // 页面不再自己画"数据未验证"：由外壳统一显示，悬停说明是哪些操作、该怎么看
-                <span
-                  className={`px-2 py-0.5 rounded border truncate ${
-                    maturityView.level === 'unknown'
-                      ? 'border-rose-200 bg-rose-50 text-rose-700'
-                      : 'border-amber-200 bg-amber-50 text-amber-800'
-                  }`}
-                  title={maturityView.detail}
-                  data-testid="desktop-maturity"
+              {/* 只放来源、业务时间和班次；采集、站点、本机接收等在「数据范围」里分列。
+                  至少留 22rem：来源与业务时间必须看得到，宁可让标签换到第二行；手机宽度下整段换行，不截断 */}
+              <span className="min-w-0 grow basis-[min(22rem,100%)] text-slate-500 md:truncate" title={statusText}>{statusText}</span>
+              <DesktopEvidenceTags status={liveStatus} shiftLine={shiftLine}>
+                <button
+                  type="button"
+                  onClick={exportReadEvidence}
+                  title="导出当前桌面的读取证据（业务截止、站点投影与本机接收保持分列）"
+                  data-testid="desktop-export-evidence"
+                  className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-1 text-slate-600 hover:bg-slate-50 hover:text-slate-900"
                 >
-                  {maturityView.label}
-                </span>
-              )}
-              {timeBasisText && (
-                // 来源声明了非墙钟时间基（如运行虚拟分钟）时由外壳固定显示，页面里的时间数字按它理解
-                <span
-                  className="px-2 py-0.5 rounded border border-amber-200 bg-amber-50 text-amber-800 truncate"
-                  title={timeBasisText}
-                  data-testid="desktop-time-basis"
-                >
-                  {timeBasisText}
-                </span>
-              )}
+                  <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
+                  导出证据
+                </button>
+              </DesktopEvidenceTags>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              <button
-                type="button"
-                onClick={exportReadEvidence}
-                title="导出当前桌面的读取证据（业务截止、站点投影与本机接收保持分列）"
-                data-testid="desktop-export-evidence"
-                className="inline-flex items-center gap-1 px-2 py-1 rounded-md border border-slate-200 bg-white text-slate-600 hover:text-slate-900 hover:bg-slate-50"
-              >
-                <Download className="w-3.5 h-3.5" strokeWidth={1.5} />
-                <span className="hidden sm:inline">导出证据</span>
-              </button>
               <button
                 type="button"
                 onClick={() => setRefreshSeq((n) => n + 1)}

@@ -207,6 +207,53 @@ export function describeBlockChart(chart: DesktopBlockChart): string {
   return CHART_LABELS[chart.kind] + '（' + fields.join('、') + '）' + alert;
 }
 
+/** 页面排版用的宽度类，样式由沙箱运行时提供（desktopWidgetRuntime.ts 的 `.ap-row`） */
+export type DesktopBlockWidth = 'ap-stat' | 'ap-w4' | 'ap-w6' | 'ap-w8' | 'ap-w12';
+
+/**
+ * 按区块类型给出建议的分行与宽度：不改变已确认的先后顺序，每一行都填满。
+ * - 只有一个数的指标单独成行，每行最多 4 个，多行时尽量均分；
+ * - 趋势图、时间轴占 8 份，帕累托占 4 份，能凑成一行就并排；
+ * - 安灯墙和带明细表的区块占整行，避免把旁边的矮卡片拉出大片空白。
+ */
+export function layoutBlocks(
+  blocks: ReadonlyArray<DesktopRequiredBlock>,
+): Array<Array<{ id: string; width: DesktopBlockWidth }>> {
+  const units = (b: DesktopRequiredBlock): number => {
+    const hasTable = b.type === 'list' && (b.columns?.length || (!b.derived && !b.chart));
+    if (hasTable || b.chart?.kind === 'andon') return 12;
+    if (b.chart) return b.chart.kind === 'pareto' ? 4 : 8;
+    return 0; // 单个指标
+  };
+  const rows: Array<Array<{ id: string; width: DesktopBlockWidth }>> = [];
+  for (let i = 0; i < blocks.length; ) {
+    let end = i + 1;
+    if (units(blocks[i]) === 0) {
+      while (end < blocks.length && units(blocks[end]) === 0) end += 1;
+      // 连续的指标均分到各行：5 个排成 3 + 2，而不是 4 + 1
+      for (let left = Math.ceil((end - i) / 4); left > 0; left -= 1) {
+        const take = Math.ceil((end - i) / left);
+        rows.push(blocks.slice(i, i + take).map((b) => ({ id: b.id, width: 'ap-stat' })));
+        i += take;
+      }
+      continue;
+    }
+    let sum = units(blocks[i]);
+    while (end < blocks.length) {
+      const next = units(blocks[end]);
+      // 两张 8 份的图也并排，各占一半
+      if (next === 0 || (sum + next > 12 && !(end === i + 1 && sum === 8 && next === 8))) break;
+      sum += next;
+      end += 1;
+    }
+    const row = blocks.slice(i, end);
+    // 正好 12 份就按原比例，否则平分整行
+    rows.push(row.map((b) => ({ id: b.id, width: `ap-w${sum === 12 ? units(b) : 12 / row.length}` as DesktopBlockWidth })));
+    i = end;
+  }
+  return rows;
+}
+
 /** 页面里是否为每个必需区块放了占位 `data-ap-block="ID"`；返回缺失的区块 */
 export function missingBlockPlaceholders(html: string, blocks: ReadonlyArray<DesktopRequiredBlock>): DesktopRequiredBlock[] {
   return blocks.filter((b) => !new RegExp(`data-ap-block\\s*=\\s*["']${b.id}["']`).test(html));

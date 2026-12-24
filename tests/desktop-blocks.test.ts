@@ -8,7 +8,7 @@ import assert from 'node:assert/strict';
 import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import express from 'express';
-import { describeBlockChart, desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { describeBlockChart, layoutBlocks, desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import { reviewDesktopScope } from '../server/desktopDataCheck.ts';
 import { formatPlanForPrompt, listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
@@ -439,6 +439,32 @@ describe('页面生成提示：读取归属不自相矛盾', () => {
   });
   it('没有必需区块：仍要求页面调用读取', () => {
     assert.match(prompt([bind('read_a')], []), /页面实际调用对应读取/);
+  });
+});
+
+describe('区块排布：分行与宽度由服务端算好', () => {
+  const stat = (id: string) => ({ id, label: id, worldId: 'm', operationId: 'o', type: 'list', path: 'data.items', derived: { agg: 'count' } });
+  const fig = (id: string, kind: string, extra = {}) => ({ id, label: id, worldId: 'm', operationId: 'o', type: 'list', path: 'data.items', chart: { kind, label: 'x' }, ...extra });
+  const table = (id: string) => ({ id, label: id, worldId: 'm', operationId: 'o', type: 'list', path: 'data.items', columns: [{ key: 'a' }] });
+  const shape = (blocks: unknown[]) => layoutBlocks(blocks as never).map((row) => row.map((b) => b.id + ':' + b.width.slice(3)).join(' '));
+
+  it('指标成行、主图与分类图并排、安灯和明细占整行，顺序不变', () => {
+    assert.deepEqual(shape([stat('a'), stat('b'), fig('t', 'trend'), fig('p', 'pareto'), fig('n', 'andon'), table('d')]),
+      ['a:stat b:stat', 't:w8 p:w4', 'n:w12', 'd:w12']);
+  });
+  it('每行都填满：指标均分，落单或成对的图平分', () => {
+    assert.deepEqual(shape(['a', 'b', 'c', 'd', 'e'].map(stat)), ['a:stat b:stat c:stat', 'd:stat e:stat']);
+    assert.deepEqual(shape([fig('t', 'trend'), fig('u', 'timeline')]), ['t:w6 u:w6']);
+    assert.deepEqual(shape([fig('p', 'pareto'), fig('q', 'pareto'), fig('t', 'trend')]), ['p:w6 q:w6', 't:w12']);
+    assert.deepEqual(shape([fig('p', 'pareto'), stat('a'), fig('q', 'pareto', { columns: [{ key: 'a' }] })]), ['p:w12', 'a:stat', 'q:w12']);
+    assert.deepEqual(shape([]), []);
+  });
+  it('生成提示带可照抄的骨架，每个区块恰好一个占位', () => {
+    const blocks = [stat('a'), fig('t', 'trend'), fig('p', 'pareto')];
+    const text = formatPlanForPrompt({ understanding: '', layout: [], metrics: [], bindings: [], assumptions: [] } as never, blocks as never);
+    assert.match(text, /<div class="ap-row"><div class="ap-w8" data-ap-block="t"><\/div><div class="ap-w4" data-ap-block="p"><\/div><\/div>/);
+    assert.match(text, /<div class="ap-page">\n<div class="ap-head">[\s\S]*data-ap-block="p"><\/div><\/div>\n<\/div>/, '全部区块都在带留白的容器里');
+    for (const b of blocks) assert.equal(text.split(`data-ap-block="${b.id}"`).length, 2);
   });
 });
 

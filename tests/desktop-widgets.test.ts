@@ -163,12 +163,12 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
         { id: 'VMC-06', oee: '0.8' },
       ],
     });
-    assert.match(el.innerHTML, /<th>设备&lt;编号&gt;<\/th><th>OEE<\/th><th>故障分钟<\/th>/);
-    assert.match(el.innerHTML, /<td>VMC-01<\/td><td>缺失<\/td><td>424<\/td>/);
-    assert.match(el.innerHTML, /<td>VMC-02<\/td><td>0\.0%<\/td><td>0<\/td>/);
-    assert.match(el.innerHTML, /<td>VMC-03<\/td><td>87\.3%<\/td><td>1<\/td>/);
+    assert.match(el.innerHTML, /<th>设备&lt;编号&gt;<\/th><th class="apw-num">OEE<\/th><th class="apw-num">故障分钟<\/th>/);
+    assert.match(el.innerHTML, /<td>VMC-01<\/td><td class="apw-num">缺失<\/td><td class="apw-num">424<\/td>/);
+    assert.match(el.innerHTML, /<td>VMC-02<\/td><td class="apw-num">0\.0%<\/td><td class="apw-num">0<\/td>/);
+    assert.match(el.innerHTML, /<td>VMC-03<\/td><td class="apw-num">87\.3%<\/td><td class="apw-num">1<\/td>/);
     for (const id of ['VMC-04', 'VMC-05', 'VMC-06']) {
-      assert.ok(el.innerHTML.includes(`<td>${id}</td><td>缺失</td><td>-</td>`));
+      assert.ok(el.innerHTML.includes(`<td>${id}</td><td class="apw-num">缺失</td><td class="apw-num">-</td>`));
     }
     assert.doesNotMatch(el.innerHTML, /NaN|Infinity|\[object Object\]/);
   });
@@ -279,6 +279,60 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
     });
     assert.equal(ok, true);
     assert.ok(headEl.children.length >= 1, '首次渲染应自动注入基础样式表');
+  });
+
+  /** 取出柱子几何：图例与网格不含 <title>，所以带 <title> 的 rect 就是数据柱 */
+  const bars = (html: string) => [...html.matchAll(/<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"[^>]*><title>([^<]*)<\/title>/g)]
+    .map((m) => ({ x: +m[1], y: +m[2], w: +m[3], h: +m[4], tip: m[5] }));
+
+  it('柱长与数值成正比：0 没有高度，堆叠总高等于各段之和，负值从零线向下画', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+    const draw = (spec: Record<string, unknown>) => {
+      const el = makeMockElement();
+      assert.equal(sdk.renderChart(el, { title: 't', xKey: 'k', ...spec }), true);
+      return el.innerHTML;
+    };
+    const near = (a: number, b: number, why: string) => assert.ok(Math.abs(a - b) <= 0.3, `${why}: ${a} ≠ ${b}`);
+
+    const barHtml = draw({ chartType: 'bar', series: [{ dataKey: 'v' }], data: [{ k: 'A', v: 500 }, { k: 'B', v: 250 }, { k: 'C', v: 0 }] });
+    const [a, b, c] = bars(barHtml);
+    near(a.h, b.h * 2, '500 应是 250 的两倍高');
+    assert.equal(c.h, 0, '数值 0 不得有高度');
+    assert.doesNotMatch(barHtml, />-\d/, '全部非负时不得出现负刻度');
+    assert.deepEqual([...barHtml.matchAll(/text-anchor="end"[^>]*>([^<]+)</g)].map((m) => m[1]), ['0', '200', '400', '600'], '刻度取整');
+
+    const [s1, s2, s3] = bars(draw({ chartType: 'stacked_bar', series: [{ dataKey: 'x' }, { dataKey: 'y' }], data: [{ k: 'A', x: 30, y: 60 }, { k: 'B', x: 90, y: 0 }] }));
+    near(s2.h, s1.h * 2, '堆叠段与数值成正比');
+    near(s1.h + s2.h, s3.h, '30+60 应与 90 等高');
+    near(s2.y + s2.h, s1.y, '第二段落在第一段顶上');
+
+    const [p, n] = bars(draw({ chartType: 'bar', series: [{ dataKey: 'v' }], data: [{ k: 'A', v: 40 }, { k: 'B', v: -20 }] }));
+    near(p.y + p.h, n.y, '正负柱共用零线');
+    near(p.h, n.h * 2, '负值按绝对值成比例');
+
+    const [h1, h2, h3] = bars(draw({ chartType: 'horizontal_bar', series: [{ dataKey: 'v' }], data: [{ k: 'A', v: 40 }, { k: 'B', v: 0 }, { k: 'C', v: -20 }] }));
+    near(h1.w, h3.w * 2, '横向条形负值成比例');
+    assert.equal(h2.w, 0);
+
+    const combo = draw({ chartType: 'combo', series: [{ dataKey: 'v', name: '产量' }, { dataKey: 'p', name: '良率' }], data: [{ k: 'A', v: 100, p: 96 }, { k: 'B', v: 120, p: 98 }] });
+    assert.match(combo, />96</, '右轴刻度必须画出来');
+    assert.match(combo, /良率（右轴）/);
+    near(h3.x + h3.w, h1.x, '横向条形负值在零线左侧');
+  });
+
+  it('卡片不显示内部图型名，单位在标题行只出现一次；超过 50 行的表格写明截断', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+    const chart = makeMockElement();
+    sdk.renderChart(chart, { chartType: 'bar', title: '停机', xKey: 'k', series: [{ dataKey: 'v' }], thresholds: { unit: '分钟' }, data: [{ k: 'A', v: 3 }] });
+    assert.doesNotMatch(chart.innerHTML, />bar</);
+    assert.equal(chart.innerHTML.match(/单位: 分钟/g)?.length, 1);
+    const rows = (count: number) => Array.from({ length: count }, (_, i) => ({ id: 'WO-' + i, qty: i }));
+    const big = makeMockElement();
+    sdk.renderWidget(big, { kind: 'table', title: '工单', columns: ['id', 'qty'], rows: rows(60) });
+    assert.match(big.innerHTML, /共 60 行，仅显示前 50 行/);
+    const small = makeMockElement();
+    sdk.renderWidget(small, { kind: 'table', title: '工单', columns: ['id', 'qty'], rows: rows(50) });
+    assert.doesNotMatch(small.innerHTML, /仅显示前/);
   });
 
   it('全部 26 类 A2UIChartType 均可正常渲染输出 SVG 或结构化 HTML', () => {

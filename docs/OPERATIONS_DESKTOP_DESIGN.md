@@ -175,7 +175,11 @@ window.AgentPodDesktop = {
   /** 内置图表与组件内核版本（来自 desktopWidgetRuntime.ts） */
   widgetsVersion: '1.1';
 
-  /** 零 CDN 渲染全部 26 类 A2UI 图表（pareto / waterfall / spc_control / yamazumi / vsm / andon / sankey 等） */
+  /**
+   * 零 CDN 渲染全部 26 类 A2UI 图表（pareto / waterfall / spc_control / yamazumi / vsm / andon / sankey 等）。
+   * 按 target 的实际像素宽度绘制，宽度变化时自动重画；spec.height 是绘图区像素高度，默认 200，
+   * 按行排布的图型（横向条形、甘特、时间轴等）高度由行数决定，忽略 height。
+   */
   renderChart(target: string | HTMLElement, spec: Record<string, unknown>): boolean;
 
   /** 零 CDN 渲染 5 类 A2UI 组件（metric_grid / chart / table / insight / composite）与只读的班次产能试算 scenario（1.1 起） */
@@ -258,9 +262,11 @@ window.AgentPodDesktop = {
   | `pareto` | 按类别找主因 | `label` | `value`（省略则按行数）、`unit` |
   | `trend` | 数值随时间变化 | `label`（须为时间）、`series[]` | `unit` |
 
-  几何和统计由 `src/shared/desktopBlockCore.js` 计算，沙箱运行时只负责画，宿主比对合计、图例和名称等可见文字；图形的坐标不在比对范围内。`alert` 列出视为异常的状态原值，未声明时颜色只区分状态。列表区块由宿主按来源游标自动读完后续页（`server/queryPages.ts`：最多 20 页、约 1000 行、15 秒，各页须同一水位；来源声明了 `at_<字段>` 参数时回传首页同名字段作锚点），试读、预览与运行同一套；水位变化、续页失败或触顶时停在已读部分。来源仍有未读取的记录时，图下注明只统计本次返回的行数；需要靠 `order` 取最新状态的安灯墙则拒绝显示。趋势图缺值处断开，纵轴包含 0。回包自报读取窗口时（开始列 `start_minute` 对应同级的 `from_minute`、`to_minute`），时间轴只画出并统计窗口内的部分，并在图下注明。
+  几何和统计由 `src/shared/desktopBlockCore.js` 计算，沙箱运行时只负责画，宿主比对合计、图例和名称等可见文字；图形的坐标不在比对范围内。绘制与内置图表共用同一套卡片外壳、字号和色板（`desktopWidgetRuntime.ts` 的 `mountCard`），宽度变化时重画，可见文字不变，复核仍然有效。红色只用于 `alert` 声明的异常，其余状态只用冷色和中性色。`alert` 列出视为异常的状态原值，未声明时颜色只区分状态。列表区块由宿主按来源游标自动读完后续页（`server/queryPages.ts`：最多 20 页、约 1000 行、15 秒，各页须同一水位；来源声明了 `at_<字段>` 参数时回传首页同名字段作锚点），试读、预览与运行同一套；水位变化、续页失败或触顶时停在已读部分。来源仍有未读取的记录时，图下注明只统计本次返回的行数；需要靠 `order` 取最新状态的安灯墙则拒绝显示。趋势图缺值处断开，纵轴包含 0。回包自报读取窗口时（开始列 `start_minute` 对应同级的 `from_minute`、`to_minute`），时间轴只画出并统计窗口内的部分，并在图下注明。
 
-  设计对话先明确使用者和要做的决定，再按“异常 → 原因或趋势 → 明细”安排区块。确认卡列出每张图用到的字段和异常状态，未声明时写明“未声明异常状态”。
+  设计对话先明确使用者和要做的决定，再按“异常 → 原因或趋势 → 明细”安排区块。
+
+  **排布**：分行与宽度不交给模型估算。`layoutBlocks`（`src/shared/desktopBlocks.ts`）按区块类型算出骨架写进生成提示：单个指标每行最多 4 个，趋势图和时间轴占 8 份、帕累托占 4 份，安灯墙和明细表占整行，每行合计 12 份，不改变已确认的顺序。样式类 `ap-page`（四周留白）、`ap-head`（一行页头）、`ap-row`、`ap-stat`、`ap-w4`、`ap-w6`、`ap-w8` 由沙箱运行时提供，同行等高，放不下自动换行。用户对位置或大小有要求时以要求为准；修改既有桌面而没提布局时保留原排布。骨架是提示而非门禁，模型没有照做时不拦截固化。确认卡列出每张图用到的字段和异常状态，未声明时写明“未声明异常状态”。
 
 #### 4.0.2 按已接入能力给建议，且每条都先验证
 
