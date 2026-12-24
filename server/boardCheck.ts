@@ -5,18 +5,44 @@
  * 归一化会用默认值把缺的补上，结果是一张看似正常、其实画错的图（例如按订单号画、标题是默认文字）。
  * 这里只认“写坏的痕迹”，不判断内容对不对。
  */
+import { resolveA2UIChartSpec } from '../src/shared/a2uiCharts.ts';
 
 type Raw = Record<string, unknown>;
+
+/**
+ * 写坏后给模型的下一步。不让它用同一个工具重试：实测 qwen3.8-27b（Groq）的长参数反复写坏或被截断，
+ * 而同样的内容写在正文代码块里是完整的。
+ */
+export const BOARD_IN_TEXT = [
+  '不要再调用 emit_report_ui。先用一两句话回答，再在正文里写一个 ```composite 代码块作为看板，格式：',
+  '{"title":"…","children":[{"kind":"chart","chartType":"bar","title":"…","xKey":"region","data":[{"region":"华东","数量":3}]},{"kind":"table","columns":["region"],"rows":[{"region":"华东"}]},{"kind":"figure","figure":{…与 ```diagram 相同…}}]}',
+  '要讲流程、步骤时才加 figure。数字只用已查到的结果，没查到的写明“未查到”。',
+].join('\n');
 
 /** 正常的键名里不会出现的 JSON 标点。圆括号不算，避免误伤“金额(元)”这类写法 */
 const BROKEN_KEY = /["'`{}[\]\\,，\n]/;
 
-/** 模型偶尔把键名写成 "title : " 或 "xKey:"：去掉末尾的冒号和空格，否则标题、横轴会丢。已有正确键名时不覆盖 */
+/** 图型名或预设名（含别名）；resolveA2UIChartSpec 认不出时一律退回 bar，所以要排除 */
+const isChartName = (name: unknown) => {
+  if (typeof name !== 'string') return false;
+  const spec = resolveA2UIChartSpec({ chartType: name });
+  return spec.preset !== undefined || spec.chartType !== 'bar' || name.trim().toLowerCase() === 'bar';
+};
+
+/**
+ * 模型常见的小笔误：
+ *  - 键名写成 "title : " 或 "xKey:"：去掉末尾的冒号和空格，否则标题、横轴会丢。已有正确键名时不覆盖
+ *  - 图型写进了 kind，例如 {"kind":"horizontal_bar"}：当作图表
+ */
 export function cleanComponentKeys(raw: Raw): Raw {
   const item: Raw = {};
   for (const [key, value] of Object.entries(raw)) {
     const name = key.replace(/[\s:：]+$/, '');
     if (name && (name === key || !(name in raw))) item[name] = value;
+  }
+  if (isChartName(item.kind)) {
+    item.chartType ??= item.kind;
+    item.kind = 'chart';
   }
   return item;
 }

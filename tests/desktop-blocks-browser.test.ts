@@ -119,6 +119,18 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.equal(r.checks.wip.ok, false);
   }));
 
+  it('首行超过 3 个非空列的表格：逐列比对后通过，末列被改动仍能发现', guard(async () => {
+    const keys = ['order_no', 'stage', 'result', 'qty', 'age', 'blocks'];
+    const row = { order_no: 'WO-1', stage: '首检', result: 'FAIL', qty: 1234.5, age: 0, blocks: true };
+    const wide = block({ columns: keys.map((key) => ({ key, label: key })) });
+    const reply = { ok: true, data: { items: [row] } };
+    const r = await run({ body: '<div data-ap-block="wip"></div>', blocks: [wide], reply });
+    assert.deepEqual(r.reports.wip.visible, ['WO-1', '首检', 'FAIL', '1234.5', '0', 'true']);
+    assert.equal(r.checks.wip.ok, true, r.checks.wip.reason);
+    const host = desktopBlockEngine.evaluateBlock(wide, desktopBlockEngine.buildRoot(reply));
+    assert.equal(judgeBlockCheck(host, { ...r.reports.wip, visible: [...r.reports.wip.visible.slice(0, 5), 'false'] }).state, 'mismatch');
+  }));
+
   it('缺少占位：报告缺失，核验不通过', guard(async () => {
     const r = await run({ blocks: [block()], reply: ITEMS, body: '<div>暂无数据</div>' });
     assert.equal(r.reports.wip.reason, 'missing_placeholder');

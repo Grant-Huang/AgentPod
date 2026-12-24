@@ -108,6 +108,17 @@ function decodeCursor(worldId: string, cursor: string): { c: string; e: string }
   throw new WorldError('ACCESS_DENIED', '游标不属于该世界');
 }
 
+/** 游标纪元带时间线、且来源身份就是 identity 时，返回它的时间线版本；否则 undefined。 */
+function timelineOfCursor(epoch: string, identity: string): string | undefined {
+  try {
+    const o = JSON.parse(epoch);
+    if (Array.isArray(o) && o.length === 2 && o[0] === identity && typeof o[1] === 'string') return o[1];
+  } catch {
+    /* 不带时间线的纪元 */
+  }
+  return undefined;
+}
+
 /** 来源变化提示：用户确认前一直存在。 */
 export interface SourceChange {
   worldId: string;
@@ -649,7 +660,10 @@ export class WorldRegistry {
     const refused = this.gate(worldId, caps, (o) => o.kind === 'subscribe', '事件订阅');
     if (refused) throw refused;
     // 来源换了：旧游标在新来源上没有意义，作废（调用方应重新 observe 取新游标）
-    if (cur.e !== this.epochOf(worldId, caps)) throw new WorldError('CURSOR_EXPIRED', '来源已变更，游标作废，请重新读取');
+    // 刚重连或重启时还不知道来源当前的时间线：来源身份一致就先读一页，再用回包的时间线核对（MOM-MCP#412，同一来源重连可续读）
+    const epoch = this.epochOf(worldId, caps);
+    const resumedTimeline = cur.e === epoch || this.timelineVersions.has(worldId) ? undefined : timelineOfCursor(cur.e, epoch);
+    if (cur.e !== epoch && resumedTimeline === undefined) throw new WorldError('CURSOR_EXPIRED', '来源已变更，游标作废，请重新读取');
     try {
       const session = this.session(worldId);
       const operation = operationsOf(caps).find((o) => o.kind === 'subscribe')?.id ?? 'subscribe';
@@ -667,7 +681,8 @@ export class WorldRegistry {
         isEmpty: (value) => value.events.length === 0,
       })));
       this.assertCurrent(worldId, caps, session);
-      if (this.trackTimeline(worldId, r.timeContext?.timelineVersion)) {
+      const timelineChanged = this.trackTimeline(worldId, r.timeContext?.timelineVersion);
+      if (timelineChanged || (resumedTimeline !== undefined && r.timeContext?.timelineVersion !== resumedTimeline)) {
         throw new WorldError('CURSOR_EXPIRED', '时间线已变更，游标作废，请重新读取');
       }
       return {

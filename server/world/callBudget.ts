@@ -315,7 +315,10 @@ export function noteOrCheckQueryFields(
     observedFields.set(key, present);
     return;
   }
-  const missing = previous.filter((name) => !readPath(data, name).found);
+  // 声明可空的父对象为 null 或省略时，子字段自然不存在，这是“没有数据”，不是结构变化
+  const parentIsNull = (name: string) => fields.some((f) =>
+    f.nullable === true && name.startsWith(`${f.name}.`) && (readPath(data, f.name).value ?? null) === null);
+  const missing = previous.filter((name) => !readPath(data, name).found && !parentIsNull(name));
   if (missing.length > 0) throw new WorldError('INVALID_SOURCE_RESPONSE', `缺少字段 ${missing[0]}`);
 }
 
