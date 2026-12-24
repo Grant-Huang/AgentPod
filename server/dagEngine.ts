@@ -58,10 +58,10 @@ export const LONG_DOC_MIN_CHARS = 12_000;
 
 export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
   {
-    // 执行器在 server/exec/sourceDag.ts 与 chapterWriter.ts；按附件长度和交付意图匹配，不靠触发词
+    // 执行器在 server/exec/sourceDag.ts 与 chapterWriter.ts；按有无资料和交付意图匹配，不靠触发词
     id: 'dag-source-writing',
     name: '原文写作（通读·审核）',
-    description: '长附件写讲稿、报告：全文通读抓主线，分段提取要点，建立逻辑关系，规划大纲并审核，分章撰写并审核。',
+    description: '依据附件或取得的素材写讲稿、报告：全文通读抓主线，分段提取要点，建立逻辑关系，规划大纲并审核，分章撰写并审核。',
     triggers: [],
     builtIn: true,
     enabled: true,
