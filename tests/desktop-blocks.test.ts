@@ -147,11 +147,15 @@ describe('宿主绘制的图表', () => {
     // 还有下一页时，读到的最新一条未必是现状
     assert.match(run(chart({ kind: 'andon', label: 'eq', state: 'st', order: 't' }), rows, { next_cursor: 'k' }).reason ?? '', /最新状态/);
   });
-  it('帕累托：从大到小并给累计占比；合计为 0 或负数不画', () => {
+  it('帕累托：从大到小并给累计占比；合计为 0 照实显示，负数不画', () => {
     const p = chart({ kind: 'pareto', label: 'c', value: 'q', unit: '件' });
     const r = run(p, [{ c: 'x', q: 1 }, { c: 'y', q: 6 }, { c: 'x', q: 2 }, { c: null, q: 1 }, { c: 'z', q: null }]);
     assert.deepEqual(r.chart!.items.map((t: any) => [t.label, t.text, t.cumText]), [['y', '6 件', '60.0%'], ['x', '3 件', '90.0%'], ['未给出', '1 件', '100.0%']]);
-    assert.equal(run(p, [{ c: 'x', q: 0 }]).state, 'zero_denominator');
+    // 没有缺料、没有停机都是真实结果：显示 0，占比留空，不报错
+    const zero = run(p, [{ c: 'x', q: 0 }]);
+    assert.equal(zero.ok, true);
+    assert.deepEqual(zero.chart!.items.map((t: any) => [t.label, t.text, t.cumText, t.h]), [['x', '0 件', '—', 0]]);
+    assert.match(zero.chart!.notes.join(''), /各类都是 0/);
     assert.equal(run(p, [{ c: 'x', q: -1 }]).state, 'type_error');
   });
   it('趋势：按时间排序，缺值断开不补 0；同一横轴多条记录拒绝', () => {
