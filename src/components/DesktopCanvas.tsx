@@ -1,4 +1,4 @@
-import { desktopBlockEngine, judgeBlockCheck } from '../shared/desktopBlocks';
+import { BLOCK_LIMITS, desktopBlockEngine, judgeBlockCheck } from '../shared/desktopBlocks';
 import { DesktopReadShare, readShareKey } from '../shared/desktopReadShare';
 import { previewHasData } from '../shared/desktopData';
 import { parseTimeContextWire } from '../shared/worldTime.ts';
@@ -249,7 +249,7 @@ export function DesktopCanvas({
           blockReports.current.set(p.id, {
             rendered: p.rendered === true,
             signature: typeof p.signature === 'string' ? p.signature : undefined,
-            visible: Array.isArray(p.visible) ? p.visible.filter((x: unknown) => typeof x === 'string').slice(0, 3) : [],
+            visible: Array.isArray(p.visible) ? p.visible.filter((x: unknown) => typeof x === 'string').slice(0, BLOCK_LIMITS.columns) : [],
             state: typeof p.state === 'string' ? p.state : undefined,
             reason: typeof p.reason === 'string' ? p.reason : undefined,
           });

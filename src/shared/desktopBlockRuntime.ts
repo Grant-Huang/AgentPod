@@ -88,7 +88,8 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
       return;
     }
     renderOk(block, el, r);
-    report(block, { rendered: true, state: r.state, signature: r.signature, visible: r.visible.slice(0, 3) });
+    // 上报首行全部非空列：宿主逐列比对，少报一列就会被判为不一致
+    report(block, { rendered: true, state: r.state, signature: r.signature, visible: r.visible });
   }
 
   function recheck() {
