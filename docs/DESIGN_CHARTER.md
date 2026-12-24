@@ -92,7 +92,7 @@
 - **规则**：AgentPod 只按世界协议和能力卡片工作，不为任何具体外部系统写专用翻译或分支，也不关心对面是仿真还是真实系统。系统之间的差异（数据口径、接口形态、仿真与真实）由 MOM-MCP 这类世界服务在它那一侧屏蔽；屏蔽不到的地方，作为缺口提给它，不在 AgentPod 这边打补丁。
 - **交互**：设计器从授权卡片取得枚举、参数边界、字段含义与单位，前端保留来源声明的空值语义。
 - **为什么**：每接一个系统就在客户端加一份专用代码，对话和桌面就会被某个系统的细节绑死，换来源时牵一发动全身。
-- **现状**：世界配置里没有任何系统专用字段（见 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §8.3）。设置页不预填任何系统的地址和令牌变量名。查询结果的结构检查只看卡片的 `nullable` 声明，不解析说明文字。设置页接入入口是不带系统名的 `POST /api/world/connect`，一个入口只对应一个世界。通用第三方 MCP 的业务域猜测关键词（`server/world/discovery.ts`）只有通用业务词，没有任何系统名。
+- **现状**：世界配置里没有任何系统专用字段（见 [`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §8.3）。设置页不预填任何系统的地址和令牌变量名。查询结果的结构检查只看卡片的 `nullable` 声明，不解析说明文字。设置页接入入口是不带系统名的 `POST /api/world/connect`，一个入口只对应一个世界。通用第三方 MCP 的业务域猜测关键词（`server/world/discovery.ts`）只有通用业务词，没有任何系统名。桌面分析建议只按卡片的 `produces` 契约匹配读取（`src/shared/desktopSuggestions.ts`）。仍有两处按操作编号识别设备读取：`server/desktopEquipment.ts`（另解析来源的 `--world-run` 启动参数）与 `server/desktopDeviceList.ts`，换用其他来源时不生效，待来源声明契约后收口。
 - **详见**：[`WORLD_ADAPTER.md`](WORLD_ADAPTER.md) §1、§8.3a。
 
 ### 12. 业务、采集与接收时间分列；只读刷新不推进仿真

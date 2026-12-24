@@ -188,7 +188,7 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
       var x = (i % K) * CW, y = TOP + Math.floor(i / K) * RH, A = CW * 0.42, bx = x + A, bw = CW - A - 10, mid = x + A / 2;
       var tone = s.longest ? INK : '#64748b';
       out += '<path d="M' + mid.toFixed(1) + ' ' + y + 'l17 30h-34z" fill="#f1f5f9" stroke="' + tone + '" stroke-width="' + (s.longest ? 2 : 1) + '"/>' + svgText(mid.toFixed(1), y + 25, 'I', 'middle', tone) +
-        fit(mid, y + 46, '在制 ' + s.wip, A - 6, 'middle');
+        fit(mid, y + 46, '在制 ' + s.wip, A - 6, 'middle') + (s.move ? fit(mid, y + 60, '搬运 ' + s.move, A - 6, 'middle') : '');
       // 流向：三角 → 工序框 → 下一格
       out += line(mid + 20, y + 20, bx - 5, y + 20) + '<path d="M' + bx.toFixed(1) + ' ' + (y + 20) + 'l-6 -3.5v7z" fill="' + LINE + '"/>';
       if (i < m.steps.length - 1) out += line(bx + bw, y + 20, x + CW, y + 20);

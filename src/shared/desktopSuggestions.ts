@@ -56,7 +56,7 @@ export interface DesktopTopic {
   label: string;
   /** 谁用、做什么决定 */
   goal: string;
-  /** 必需的读取（产出契约或操作编号）及默认参数。不写死时间窗口：由来源取最近一段，固化后才能随业务滚动 */
+  /** 必需的读取（来源卡片声明的产出契约）及默认参数。不写死时间窗口：由来源取最近一段，固化后才能随业务滚动 */
   reads: Record<string, Record<string, string | number>>;
   blocks: TopicBlock[];
   /** 不给就无法分析的信息，如班次、批次 */
@@ -68,25 +68,25 @@ const num = (id: string, label: string, read: string, path: string): TopicBlock 
 
 export const DESKTOP_TOPICS: DesktopTopic[] = [
   { id: 'shift-handover', group: '生产', label: '接班先处理什么', goal: '接班班长判断先看哪些设备、先处理哪些工单',
-    reads: { 'mes.equipment.read_state_intervals': {}, 'mes.planning.read_overview': {}, 'mes.planning.read_orders': { view: 'all' } },
+    reads: { 'equipment_state_intervals@1': {}, 'planning_overview@1': {}, 'planning_orders@1': { view: 'all' } },
     blocks: [
-      num('overdue_open', '超期未完工单', 'mes.planning.read_overview', 'data.backlog.overdue_open'),
-      num('in_process', '在制工单', 'mes.planning.read_overview', 'data.backlog.work_in_process'),
-      { id: 'device_state', label: '设备状态时间轴', read: 'mes.equipment.read_state_intervals', type: 'list', path: 'data.items',
+      num('overdue_open', '超期未完工单', 'planning_overview@1', 'data.backlog.overdue_open'),
+      num('in_process', '在制工单', 'planning_overview@1', 'data.backlog.work_in_process'),
+      { id: 'device_state', label: '设备状态时间轴', read: 'equipment_state_intervals@1', type: 'list', path: 'data.items',
         chart: { kind: 'timeline', label: 'equipment_id', state: 'state', start: 'start_minute', end: 'end_minute', alert: ['fault', 'repair'] } },
-      { id: 'orders', label: '工单交期明细', read: 'mes.planning.read_orders', type: 'list', path: 'data.items',
+      { id: 'orders', label: '工单交期明细', read: 'planning_orders@1', type: 'list', path: 'data.items',
         columns: { work_order: '工单', phase: '阶段', due_minute: '交期分钟', delay_minutes: '延误分钟', planned_quantity: '计划数量' } },
     ] },
   { id: 'late-orders', group: '生产', label: '哪些工单会迟交', goal: '计划员判断先赶哪几张工单',
-    reads: { 'mes.planning.read_overview': {}, 'mes.planning.read_orders': { view: 'all' } },
+    reads: { 'planning_overview@1': {}, 'planning_orders@1': { view: 'all' } },
     blocks: [
-      num('overdue_open', '超期未完工单', 'mes.planning.read_overview', 'data.backlog.overdue_open'),
-      num('awaiting_release', '待下达工单', 'mes.planning.read_overview', 'data.backlog.awaiting_release'),
-      num('in_process', '在制工单', 'mes.planning.read_overview', 'data.backlog.work_in_process'),
-      { id: 'due_load', label: '各时段到期与超期', read: 'mes.planning.read_overview', type: 'list', path: 'data.buckets',
+      num('overdue_open', '超期未完工单', 'planning_overview@1', 'data.backlog.overdue_open'),
+      num('awaiting_release', '待下达工单', 'planning_overview@1', 'data.backlog.awaiting_release'),
+      num('in_process', '在制工单', 'planning_overview@1', 'data.backlog.work_in_process'),
+      { id: 'due_load', label: '各时段到期与超期', read: 'planning_overview@1', type: 'list', path: 'data.buckets',
         columns: { to_minute: '截至分钟', due: '到期工单', overdue_open: '超期未完' },
         chart: { kind: 'trend', label: 'to_minute', series: [{ key: 'due', label: '到期工单' }, { key: 'overdue_open', label: '超期未完' }] } },
-      { id: 'orders', label: '工单交期结果', read: 'mes.planning.read_orders', type: 'list', path: 'data.items',
+      { id: 'orders', label: '工单交期结果', read: 'planning_orders@1', type: 'list', path: 'data.items',
         columns: { work_order: '工单', outcome: '交期结果', due_minute: '交期分钟', delay_minutes: '延误分钟', phase: '阶段' },
         chart: { kind: 'pareto', label: 'outcome' } },
     ] },
@@ -105,19 +105,19 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
         chart: { kind: 'trend', label: 'end_minute', series: [{ key: 'qualified_quantity', label: '合格数量' }] } },
     ] },
   { id: 'output-trend', group: '生产', label: '产出在变好还是变差', goal: '生产经理判断产出趋势、是否需要介入',
-    reads: { 'mes.planning.read_overview': {} },
+    reads: { 'planning_overview@1': {} },
     blocks: [
-      { id: 'completions', label: '各时段到单与合格完工', read: 'mes.planning.read_overview', type: 'list', path: 'data.buckets',
+      { id: 'completions', label: '各时段到单与合格完工', read: 'planning_overview@1', type: 'list', path: 'data.buckets',
         columns: { to_minute: '截至分钟', arrivals: '到达工单', qualified_completions: '合格完工', work_in_process: '在制工单' },
         chart: { kind: 'trend', label: 'to_minute', series: [{ key: 'qualified_completions', label: '合格完工' }, { key: 'arrivals', label: '到达工单' }, { key: 'work_in_process', label: '在制工单' }] } },
     ] },
   { id: 'flow-waiting', group: '精益', label: '时间都等在哪里', goal: '精益工程师找出等待最长的环节，决定先改善哪里',
-    reads: { 'mes.lean.read_overview': {}, 'lean_value_stream@1': {} },
+    reads: { 'lean_overview@1': {}, 'lean_value_stream@1': {} },
     blocks: [
-      num('wait_equipment', '等设备分钟', 'mes.lean.read_overview', 'data.bottleneck.waiting_equipment_minutes'),
-      num('wait_material', '等物料分钟', 'mes.lean.read_overview', 'data.bottleneck.waiting_material_minutes'),
-      num('wait_quality', '等检验分钟', 'mes.lean.read_overview', 'data.bottleneck.waiting_quality_minutes'),
-      num('rework', '返工分钟', 'mes.lean.read_overview', 'data.bottleneck.rework_minutes'),
+      num('wait_equipment', '等设备分钟', 'lean_overview@1', 'data.bottleneck.waiting_equipment_minutes'),
+      num('wait_material', '等物料分钟', 'lean_overview@1', 'data.bottleneck.waiting_material_minutes'),
+      num('wait_quality', '等检验分钟', 'lean_overview@1', 'data.bottleneck.waiting_quality_minutes'),
+      num('rework', '返工分钟', 'lean_overview@1', 'data.bottleneck.rework_minutes'),
       { id: 'step_wait', label: '各工作中心等待', read: 'lean_value_stream@1', type: 'list', path: 'data.steps',
         columns: { work_center: '工作中心', waiting_minutes: '等待分钟', waiting_order_count: '等待过的工单', waiting_minutes_per_order: '单均等待分钟' },
         chart: { kind: 'pareto', label: 'work_center', value: 'waiting_minutes', unit: '分钟' } },
@@ -125,9 +125,9 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
   { id: 'value-stream', group: '精益', label: '价值流图（VSM）', goal: '精益工程师按流经顺序对比加工、等待和在制，找出最该改善的一段',
     reads: { 'lean_value_stream@1': {} },
     blocks: [
-      { id: 'steps', label: '价值流图（按工单平均，不含返工；在制含加工中的工单）', read: 'lean_value_stream@1', type: 'list', path: 'data.steps',
+      { id: 'steps', label: '价值流图（按工单平均，不含返工；在制含加工中和运送途中的工单）', read: 'lean_value_stream@1', type: 'list', path: 'data.steps',
         chart: { kind: 'vsm', label: 'work_center', process: 'processing_minutes_per_order', wait: 'waiting_minutes_per_order',
-          wip: 'wip_order_count', count: 'order_count', order: 'sequence', takt: 'data.takt_minutes', unit: '分钟' } },
+          move: 'handling_minutes_per_order', wip: 'wip_order_count', count: 'order_count', order: 'sequence', takt: 'data.takt_minutes', unit: '分钟' } },
       { id: 'bottleneck', label: '累计等待最长的工作中心', read: 'lean_value_stream@1', type: 'string', path: 'data.bottleneck.work_center' },
       num('queue', '累计等待分钟', 'lean_value_stream@1', 'data.queue_minutes'),
       num('rework', '累计返工分钟', 'lean_value_stream@1', 'data.rework_minutes'),
@@ -142,6 +142,27 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'value-add', provide: '哪些阶段算增值', gain: '算出增值时间占比', read: 'lean_value_stream@1',
         inputs: [{ name: 'value_add_stages', label: '算作增值的阶段（processing 是加工，rework 是返工）', kind: 'list', example: 'processing' }],
         blocks: [num('value_add', '增值时间占比', 'lean_value_stream@1', 'data.value_add_ratio')] },
+      // 选了产品族后整张图都只算这一族，这里再显示一次，免得看图的人误当成全部产品
+      { id: 'family', provide: '只想看的产品族', gain: '单独画出这一族的价值流图', read: 'lean_value_stream@1',
+        inputs: [{ name: 'product_family', label: '产品族', kind: 'text', example: 'SHAFT', optionsFrom: { read: 'lean_value_stream@1', path: 'product_families.family' } }],
+        blocks: [{ id: 'family', label: '当前只看的产品族', read: 'lean_value_stream@1', type: 'string', path: 'data.product_family' }] },
+    ] },
+  { id: 'family-compare', group: '精益', label: '哪类产品流得慢', goal: '精益工程师比较各产品族的加工、搬运和等待，决定先画哪一族的价值流',
+    reads: { 'lean_value_stream@1': {} },
+    blocks: [
+      { id: 'families', label: '各产品族累计等待与单均用时', read: 'lean_value_stream@1', type: 'list', path: 'data.product_families',
+        columns: { family: '产品族', order_count: '工单数', processing_minutes_per_order: '单均加工分钟', handling_minutes_per_order: '单均搬运分钟',
+          waiting_minutes_per_order: '单均等待分钟', waiting_minutes: '累计等待分钟', cycle_p50_minutes: '周期中位数（分钟）', cycle_p90_minutes: '周期 P90（分钟）' },
+        chart: { kind: 'pareto', label: 'family', value: 'waiting_minutes', unit: '分钟' } },
+    ] },
+  { id: 'quick-changeover', group: '精益', label: '换型能省多少停机', goal: '精益工程师看哪些换型准备可以挪到停机前做',
+    reads: { 'lean_value_stream@1': {} },
+    blocks: [
+      num('changeover', '换型停机分钟', 'lean_value_stream@1', 'data.changeover_minutes'),
+      num('external', '其中可提前准备的分钟', 'lean_value_stream@1', 'data.changeover_external_minutes'),
+      num('internal', '必须停机做的分钟', 'lean_value_stream@1', 'data.changeover_internal_minutes'),
+      { id: 'changeovers', label: '每次换型', read: 'lean_value_stream@1', type: 'list', path: 'data.changeovers',
+        columns: { equipment_id: '设备', from_part_number: '换前产品', to_part_number: '换后产品', minutes: '停机分钟', external_minutes: '可提前准备的分钟' } },
     ] },
   { id: 'defect-focus', group: '质量', label: '不良集中在哪', goal: '质量工程师判断先攻哪类不良',
     reads: { 'quality_yield@1': {} },
@@ -196,11 +217,11 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
         columns: { item_id: '物料', available: '可用', safety_stock: '安全库存', reorder_point: '再订货点', days_of_cover: '可用天数', below_reorder_point: '已到补货点', daily_demand: '日均需求', service_level: '服务水平' } },
     ] },
   { id: 'stock-accuracy', group: '库存', label: '账实差在哪里', goal: '仓库主管判断先复盘哪些物料和库位',
-    reads: { 'mes.warehouse.read_inventory_window': {}, 'mes.warehouse.read_inventory_cycle_count': {} },
+    reads: { 'inventory_window@1': {}, 'inventory_cycle_count@1': {} },
     blocks: [
-      { id: 'counts', label: '盘点差异', read: 'mes.warehouse.read_inventory_cycle_count', type: 'list', path: 'data.items',
+      { id: 'counts', label: '盘点差异', read: 'inventory_cycle_count@1', type: 'list', path: 'data.items',
         columns: { count_id: '盘点单', 'position.item_id': '物料', 'position.location': '库位', book: '账面', counted: '实盘', physical_variance: '差异' } },
-      { id: 'movements', label: '期间收发存', read: 'mes.warehouse.read_inventory_window', type: 'list', path: 'data.items',
+      { id: 'movements', label: '期间收发存', read: 'inventory_window@1', type: 'list', path: 'data.items',
         columns: { 'position.item_id': '物料', 'position.location': '库位', 'window.opening': '期初', 'window.received': '收入', 'window.issued': '发出', 'window.closing': '期末' } },
     ] },
   { id: 'downtime-loss', group: '设备', label: '停机损失在哪台设备', goal: '设备主管判断先保养哪台设备',
@@ -276,7 +297,8 @@ export interface TopicMatch {
 }
 
 export const readable = (op: DesktopWorldOperation) => op.status === 'enabled' && !op.disabledByPolicy && op.kind === 'query';
-export const findOperation = (ops: DesktopWorldOperation[], need: string) => ops.find((op) => op.id === need || op.produces === need);
+/** 只认来源声明的契约，不认操作编号：编号是某个系统自己的命名（设计宪章第 11 条） */
+export const findOperation = (ops: DesktopWorldOperation[], need: string) => ops.find((op) => op.produces === need);
 
 /** 只按卡片匹配，不读数据：哪些主题在哪个来源里读取齐全，哪些还缺 */
 export function matchDesktopTopics(worlds: DesktopWorldOption[]): { matches: TopicMatch[]; missing: DesktopSuggestions['missing'] } {
@@ -291,12 +313,12 @@ export function matchDesktopTopics(worlds: DesktopWorldOption[]): { matches: Top
     const full = found.filter((f) => f.hits.every(Boolean));
     for (const f of full) matches.push({ topic, world: f.world, operations: Object.fromEntries(needs.map((n, i) => [n, f.hits[i]!.id])) });
     if (!full.length) {
-      // 取最接近的来源说明还缺什么；卡片里有标签就用标签，没有就写契约或操作编号
+      // 取最接近的来源说明还缺什么；卡片里有标签就用标签，没有就写契约名
       const best = found.reduce<(typeof found)[number] | undefined>(
         (a, b) => (!a || b.hits.filter(Boolean).length > a.hits.filter(Boolean).length ? b : a), undefined);
       missing.push({ id: topic.id, group: topic.group, label: topic.label,
         needs: needs.filter((_, i) => !best?.hits[i])
-          .map((n) => worlds.flatMap((w) => w.operations).find((op) => op.id === n || op.produces === n)?.label ?? n) });
+          .map((n) => worlds.flatMap((w) => w.operations).find((op) => op.produces === n)?.label ?? n) });
     }
   }
   // 只有认得出的来源才提示“还缺什么”，否则一长串缺项与用户的系统无关

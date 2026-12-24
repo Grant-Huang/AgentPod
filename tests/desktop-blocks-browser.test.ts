@@ -124,7 +124,7 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
       make('pa', { kind: 'pareto', label: 'eq', value: 'q', unit: '件' }),
       make('tr', { kind: 'trend', label: 's', series: [{ key: 'q', label: '产量' }], unit: '件' }),
       // 8 道工序，窄屏每行一道、宽屏每行多道
-      make('vs', { kind: 'vsm', label: 'eq', process: 'q', wait: 'q', wip: 'q', count: 'q', unit: '分钟' }),
+      make('vs', { kind: 'vsm', label: 'eq', process: 'q', wait: 'q', move: 'q', wip: 'q', count: 'q', unit: '分钟' }),
     ];
     const r = await run({
       body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items } },
