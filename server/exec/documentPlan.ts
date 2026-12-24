@@ -343,6 +343,13 @@ export function estimateWriting(
   );
 }
 
+/** 带两道审核的写作计划：先提取要点（审核靠要点定位原文），再把审核算进预算和预估 */
+export const auditedPlan = (plan: NonNullable<ReturnType<typeof writingPlan>>, docs: UploadedDocumentContext[]) => ({
+  ...plan,
+  blocks: Math.max(plan.blocks, Math.min(MAX_READ_BLOCKS, readBlocks(docs).length)),
+  audit: docs.reduce((n, d) => n + d.fullText.length, 0) + materialChars(plan.gather),
+});
+
 /** 是否要求配图；“不需要配图”不算，文件名或议题里的 svg 也不算 */
 function wantsFigures(prompt: string) {
   const wanted = prompt.replace(/(?:不需要|不要|无需|不用|不必)[^，。；\n]{0,6}?(?:图文|配图|图示|流程图|插图|可视化|图表|svg\s*图?)/gi, '');
