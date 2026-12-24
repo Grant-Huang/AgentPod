@@ -7,6 +7,7 @@
  * - 右栏（有了第一个版本才出现）：桌面预览面板，含版本切换、全屏、固化；
  * - 工作区太窄放不下两栏时，改成顶部「对话 | 预览」分段切换，同一时刻只显示一边。
  */
+import type { SuggestionPick } from './DesktopSuggestionPicker';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import {
   ExternalLink,
@@ -52,7 +53,8 @@ interface DesktopDesignSessionViewProps {
   turnPending: boolean;
   onUpdateConfig: (next: DesktopDesignConfig) => void;
   /** 提交一条发言：只更新规格、不生成页面 */
-  onSubmitMessage: (text: string) => void;
+  /** pick 为点开的分析建议：由服务端直接给出已核验的规格 */
+  onSubmitMessage: (text: string, pick?: SuggestionPick) => void;
   /** 点「可生成」卡片：按规格生成一版（服务端会重新判定规格是否就绪） */
   onGenerate: (spec: DesktopDesignSpec) => void;
   /** 失败的版本按它自己的规格重新生成 */
@@ -373,7 +375,7 @@ export function DesktopDesignSessionView({
                     view={view}
                     readiness={t.readiness!}
                     chipsEnabled={isLatestCurrent && !turnPending}
-                    onPickOption={onSubmitMessage}
+                    onPickOption={(text) => onSubmitMessage(text)}
                     onGenerate={onGenerate}
                   />
                 )}
@@ -392,6 +394,8 @@ export function DesktopDesignSessionView({
             <DesktopDesignIntro
               targetDesktopName={config.targetDesktopName}
               worlds={worlds}
+              busy={turnPending || anyGenerating}
+              onStartSuggestion={onSubmitMessage}
               onPickPrompt={(presetPrompt) => {
                 setPromptInput(presetPrompt);
                 requestAnimationFrame(() => textareaRef.current?.focus());

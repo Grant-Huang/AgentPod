@@ -1,6 +1,7 @@
 /** 桌面设计会话：规格对话、生成预览轮次、中止与固化。 */
 import React, { useRef, useState } from 'react';
 import { nextVersionNumber, turnsToModelMessages, versionLabel } from '../shared/desktopConversation';
+import type { SuggestionPick } from '../components/DesktopSuggestionPicker';
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
 import type {
   DesktopDesignConfig,
@@ -407,7 +408,7 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
    * 设计会话提交一条发言：只更新规格、回复用户，不生成页面。
    * 响应里的 readiness 由服务端判定，是「可生成」卡片的唯一依据；本函数不自己推断。
    */
-  const handleSubmitDesignMessage = async (sessionId: string, text: string) => {
+  const handleSubmitDesignMessage = async (sessionId: string, text: string, pick?: SuggestionPick) => {
     const sess = sessions.find((s) => s.id === sessionId);
     const content = text.trim();
     if (!sess || !content) return;
@@ -431,10 +432,10 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
 
     const endpoint = desktopDesignEndpoint(settings);
     try {
-      const res = await fetch('/api/desktops/design-turn', {
+      const res = await fetch(pick ? '/api/desktops/suggestions/start' : '/api/desktops/design-turn', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
+        body: JSON.stringify(pick ? { ...pick, specRevision: sess.desktopDesignSpecRevision ?? 0 } : {
           messages: turnsToModelMessages([...existingTurns, userTurn]),
           planningFeedback: existingTurns.at(-1)?.readiness?.planningFeedback,
           spec: sess.desktopDesignSpec,

@@ -94,7 +94,7 @@ function QuestionChips({
                 })}
               </div>
             ) : (
-              <div className="text-[11px] text-slate-400">直接在下方输入回答即可。</div>
+              <div className="text-[11px] text-slate-500">在下方输入回答，{q.example ? `例如：${q.example}` : q.decisive ? '写明具体编号、数值或日期' : '不确定就回复“按默认处理”'}。</div>
             )}
           </div>
         );

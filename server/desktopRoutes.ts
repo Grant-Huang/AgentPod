@@ -1,3 +1,4 @@
+import { SuggestionInputError } from './desktopSuggestions.ts';
 import { componentDraftRouter } from './componentDraft.ts';
 import { desktopTelemetry, traceStage } from './observability.ts';
 /**
@@ -22,7 +23,9 @@ import {
   designDesktopWithLLM,
   listDesktopWorldOptions,
   logDesktopDesignFailure,
+  listDesignSuggestions,
   runDesignTurn,
+  runSuggestionTurn,
   verifyAndNormalizeManifest,
   type PreviewAttempt,
 } from './desktopDesigner.ts';
@@ -274,6 +277,32 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
    * 设计会话规格阶段：一轮对话。规划、只读试查并复核字段，不生成页面。
    * 响应里的 readiness 由服务端判定，是"能否生成"的唯一依据。
    */
+  /** 设计会话首屏的分析建议：每条都已按固化时的核验标准试读过（短缓存） */
+  r.get('/suggestions', async (_req, res) => {
+    try {
+      res.json(await listDesignSuggestions(reg()));
+    } catch (e) {
+      handleErr(res, e, '读取分析建议失败');
+    }
+  });
+
+  /** 点开一条建议：返回结构与 design-turn 相同，但规格来自已核验的配方，不调用模型 */
+  r.post('/suggestions/start', async (req, res) => {
+    const { id, inputs, unlocks } = req.body ?? {};
+    if (typeof id !== 'string') return void res.status(400).json({ error: '缺少建议编号' });
+    try {
+      const revision = Number.isInteger(req.body.specRevision) && req.body.specRevision >= 0 ? req.body.specRevision : 0;
+      res.json(await runSuggestionTurn(reg(), {
+        id,
+        inputs: inputs && typeof inputs === 'object' ? inputs : {},
+        unlocks: Array.isArray(unlocks) ? unlocks.filter((u): u is string => typeof u === 'string') : [],
+      }, revision));
+    } catch (e) {
+      if (e instanceof SuggestionInputError) return void res.status(400).json({ error: e.message });
+      handleErr(res, e, '打开分析建议失败');
+    }
+  });
+
   r.post('/design-turn', async (req, res) => {
     if (!Array.isArray(req.body?.messages)) return void res.status(400).json({ error: '缺少对话内容 messages' });
     const messages = (req.body.messages as unknown[]).flatMap((m): DesignTurnMessage[] => {
