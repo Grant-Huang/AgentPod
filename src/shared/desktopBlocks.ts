@@ -37,9 +37,10 @@ export interface DesktopBlockChart {
   value?: string;
   /** 趋势：一条或多条折线 */
   series?: Array<{ key: string; label?: string }>;
-  /** 价值流：每道工序的加工时间、等待时间（必填），在制数、经过数量（可选） */
+  /** 价值流：每道工序的加工时间、等待时间（必填），运入本工序的搬运时间、在制数、经过数量（可选） */
   process?: string;
   wait?: string;
+  move?: string;
   wip?: string;
   count?: string;
   /** 价值流：客户节拍，从回包根开始的路径，如 data.takt_minutes */
@@ -175,7 +176,7 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
 }
 
 /** 除 label 外，相对每一行的单字段声明 */
-const CHART_KEYS = ['state', 'start', 'end', 'order', 'value', 'process', 'wait', 'wip', 'count'] as const;
+const CHART_KEYS = ['state', 'start', 'end', 'order', 'value', 'process', 'wait', 'move', 'wip', 'count'] as const;
 
 /** 图表声明只留认识的字段；类型不认识或缺字段由内核的 checkShape 报出，不在这里悄悄丢弃 */
 function normalizeChart(raw: unknown, cols?: ReadonlyArray<{ key: string; label?: string }>): DesktopBlockChart | undefined {
