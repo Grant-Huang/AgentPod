@@ -803,8 +803,18 @@ it('全文核对：查实的先改，复查仍在的从成稿删掉；归属问�
 });
 
 it('全文核对没完成时如实说明，不影响交付', async (t) => {
-  const run = await runReport(t, [covered], ['不是 JSON']);
+  const run = await runReport(t, [covered], ['不是 JSON', '<!DOCTYPE html><html></html>']);
   assert.match(run.delta, /全文核对未完成，关键论断没有对照全文复查/);
+  assert.equal(run.steps.filter((x) => x.startsWith('全文核对')).length, 2, '只重试一次');
+});
+
+it('全文核对答非所问时重试一次；返回 JSON 的步骤写明用户原话只是背景', async (t) => {
+  const run = await runReport(t, [covered], ['<!DOCTYPE html><html></html>', JSON.stringify({ issues: [], cleared: [] })]);
+  assert.ok(run.steps.includes('全文核对（重试）'));
+  assert.doesNotMatch(run.delta, /全文核对未完成/);
+  const check = run.fake.calls.find((c) => c.text.includes('定稿核对'))!.text;
+  assert.match(check, /仅供了解，成稿由其他步骤完成[\s\S]*不要写讲稿正文或 HTML/);
+  assert.doesNotMatch(run.fake.calls.find((c) => c.text.includes('只写第 2 章'))!.text, /仅供了解/);
 });
 
 it('全篇意见指向某一章的重复时，直接改那一章', async (t) => {

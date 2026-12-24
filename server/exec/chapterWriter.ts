@@ -662,7 +662,13 @@ export async function writeChapters(p: {
       (internal ? DATA_RULES : '') +
       (p.rules ? '用户技能的写作要求（与上文冲突时仍按上文的输出格式）：\n' + p.rules.slice(0, 3000) + '\n' : '') +
       p.context;
-    const user = [prompt, request, p.feedback?.(label)].filter(Boolean).join('\n');
+    // 返回 JSON 的步骤要写明用户原话只是背景：glm-5.4 有一次没做核对，直接写出整篇 HTML 讲稿（偶发，未能复现）
+    const user = [
+      recover ? '用户对整篇成稿的要求（仅供了解，成稿由其他步骤完成）：' + prompt : prompt,
+      request,
+      p.feedback?.(label),
+      recover && '本步只返回上面要求的单个 JSON 对象，不要写讲稿正文或 HTML。',
+    ].filter(Boolean).join('\n');
     const headroom = !thought || thought === 'off' ? 0 : thought === 'high' || thought === 'max' ? 12_000 : 8_000;
     const wanted = Math.min(cap + headroom, p.remaining());
     // 知道窗口时，输出上限不超过窗口里剩下的部分
@@ -754,6 +760,7 @@ export async function writeChapters(p: {
             : label.startsWith('绘制') ? '，未得到可用的图'
             : label.startsWith('缝合') ? '，保留原有过渡'
             : label.startsWith('精简') ? '，不做精简'
+            : label.startsWith('全文核对') && label.includes('重试') ? '，本次核对未完成'
             : label.startsWith('建立逻辑关系') ? '，不使用逻辑关系'
             : label.startsWith('补齐大纲覆盖') || label.startsWith('按审核意见') ? '，沿用原大纲'
             : !state.cards.length ? '，已使用本地分章计划'
@@ -1387,10 +1394,12 @@ export async function writeChapters(p: {
       const factWindow = await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier);
       const fits = factWindow ? tokensOf(size) + 10_000 <= factWindow : size <= GIST_CHARS;
       const check = async (label: string, chapters: number[], doubts: Doubt[]) => {
-        const found = await optional(ask(
-          sectionReviewer, label, factRequest(source, current, current.sections, chapters, doubts), 6000,
+        const attempt = (name: string) => optional(ask(
+          sectionReviewer, name, factRequest(source, current, current.sections, chapters, doubts), 6000,
           (o) => parseFacts(o, current.sections, docs, doubts.length), () => null as FactResult | null,
         ), null);
+        // 核对是定稿前最后一道，模型偶尔答非所问，值得再试一次
+        const found = await attempt(label) ?? await attempt(label + '（重试）');
         audited(found !== null);
         return found;
       };
