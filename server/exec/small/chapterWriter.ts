@@ -34,6 +34,7 @@ import { checkClaims, internalTerms, type ClaimIssue } from './claimCheck.ts';
 import { tableCards } from './compactTable.ts';
 import { dataFigureRequest, figureCheckRequest, figureProblem, parseDataFigures, parseFigureCheck, type DrawnChapter } from './figureCheck.ts';
 import { invokePatiently } from './patientModel.ts';
+import { dropContradictions, dropProcessTalk, factsIn, objectFacts } from './tidy.ts';
 import type {
   GatewaySettings, GeneratedArtifact, ModelEndpointConfig,
   StreamEvent,
@@ -45,7 +46,8 @@ import type {
 const DATA_RULES = BASE_DATA_RULES +
   '标着“代码汇总”的合计、比率和排序已核算，直接引用，不要自己重算；标着“合计行”的不能再与明细相加；不同工序的完工数不能跨工序相加。' +
   '空值写成“无数据”，不能写成 0 或 0%。没有数据的对象不参与高低比较。“代码汇总”里的“判断”和“异常”是已核实的结论，照用，不得改判、不得另立候选；利用率低说明有余量，不是瓶颈。' +
-  '同类对象里有一个与其余明显不同的，要点名并列出数字；数据只能说明关联，没有给出原因的写“原因待查”。正文给业务读者看，用字段的中文含义，不出现英文字段名和系统状态码；章名里的结论必须与正文一致。不写“代码汇总”“字段”这类取材过程用语。来源、时间口径、范围和验收状态只在专门说明口径的那一章写一次，其他章不重复。\n';
+  '同类对象里有一个与其余明显不同的，要点名并列出数字；数据只能说明关联，没有给出原因的写“原因待查”。正文给业务读者看，用字段的中文含义，不出现英文字段名和系统状态码；章名里的结论必须与正文一致。不写“代码汇总”“字段”这类取材过程用语。来源、时间口径、范围和验收状态只在专门说明口径的那一章写一次，其他章不重复。' +
+  '字段说明已经写明空值含义的，按那个含义写（例如“空值表示尚未完成”就是没完成），不当作数据缺口，也不要求先核实。资料没有写的工时、难易、投入大小和完成时限不要断言，例如“投入最小”“当天可完成”。\n';
 
 // blocks 只用于预算估计，这里按实际资料自行分段
 type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks' | 'asked' | 'wordRange' | 'pieces' | 'structure'> & { structure?: Structure; pieces?: NonNullable<ReturnType<typeof writingPlan>>['pieces']; asked?: number; wordRange?: readonly [number, number] };
@@ -835,6 +837,7 @@ export async function writeChapters(p: {
     doubts: (saved.doubts ?? []) as Doubt[],
     factsDone: Boolean(saved.factsDone),
     summarized: Boolean(saved.summarized),
+    condensed: Boolean(saved.condensed),
     previous: saved.previous as Previous | undefined,
   };
   const old = state.previous;
@@ -1187,7 +1190,7 @@ export async function writeChapters(p: {
     const now = feedback ? draft.sections[i] : undefined;
     // 小模型版：实测 35B 会写到目标的 1.5～2 倍。目标按八成给，上限也贴着本章目标，不用全篇统一的宽上限
     const wanted = internal && plan.asked ? Math.round(target * 0.8) : target;
-    const ceiling = internal ? Math.round(Math.max(target, expandTo) * 1.2) : Math.max(plan.chapterWords, Math.round(expandTo * 1.2));
+    const ceiling = internal ? Math.round(Math.max(target, expandTo) * (plan.asked && !expandTo ? 1 : 1.2)) : Math.max(plan.chapterWords, Math.round(expandTo * 1.2));
     const manuscript = now
       ? [...now.paragraphs, now.takeaway && '> 结论：' + now.takeaway, now.flow.length > 1 ? '图示：' + now.flow.join(' → ') : ''].filter(Boolean).join('\n\n')
       : '';
@@ -1550,6 +1553,30 @@ export async function writeChapters(p: {
       state.summarized = true;
       save();
     }
+    // 小模型版：写明了字数而仍超出一成以上时，压缩超出最多的两章。返工会越改越长，只靠最后删重复句压不下来
+    if (internal && plan.asked && !state.condensed) {
+      const total = () => current.sections.reduce((sum, _, i) => sum + wordsOf(i), 0);
+      const planned = (i: number) => current.outline[i].words ?? Math.round(plan.words / n);
+      const whole = () => current.sections.map((s) => [...s.paragraphs, s.takeaway].join('\n')).join('\n');
+      const order = current.outline.map((_, i) => i).filter((i) => !locked(i) && wordsOf(i) > planned(i) * 1.1).sort((a, b) => wordsOf(b) - planned(b) - wordsOf(a) + planned(a));
+      for (const i of order.slice(0, 2)) {
+        const over = total() - plan.words;
+        if (over <= plan.words * 0.1 || !affordAudit()) break;
+        const first = current.sections[i], heading = current.outline[i].heading, doubts = [...state.doubts];
+        const before = wordsOf(i), facts = objectFacts(whole());
+        const to = Math.max(planned(i), before - over);
+        await reworkSection(i, ['本章约 ' + before + ' 字，压缩到约 ' + to + ' 字：删掉重复的说法、别章已写过的数字和口径说明、空泛的解释，要删的整句把 new 留空。保留对提问的回答、每个对象的编号和数字，不加新内容，章名不改']);
+        const kept = new Set(factsIn(whole()));
+        // 没变短，或全文因此少了某个对象或它的数字，就退回
+        if (wordsOf(i) >= before || facts.some((x) => !kept.has(x))) {
+          current.sections[i] = first;
+          current.outline[i].heading = heading;
+          state.doubts = doubts;
+        } else state.reviewed.push('第 ' + (i + 1) + ' 章因超出篇幅压缩，' + before + ' 字改为 ' + wordsOf(i) + ' 字');
+      }
+      state.condensed = true;
+      save();
+    }
     // 小模型版：定稿前最后一道，由代码逐句核对。先请模型改一次；仍然不对的句子直接删掉，章名换成不带结论的说法
     if (internal) {
       // 报告标题没有哪一步审核过：提问写明了《名称》就照用；没写明的，与代码判断冲突时换成不带结论的说法
@@ -1576,6 +1603,21 @@ export async function writeChapters(p: {
         state.reviewed.push('第 ' + (i + 1) + ' 章代码核对查出 ' + found + ' 处对象与数字或判断不符' + (dropped ? '，改后仍有 ' + dropped + ' 处，已删除' : '，已改正'));
         save();
       }
+    }
+    // 小模型版：审核指出自相矛盾、几次修改都没改掉的句子，和写作过程用语，由代码删掉
+    if (internal) {
+      current.sections.forEach((section, i) => {
+        if (locked(i)) return;
+        const rest = current.sections.flatMap((s, k) => (k === i ? [s.takeaway] : [...s.paragraphs, s.takeaway])).join('\n');
+        const removed = dropContradictions(section, state.doubts.filter((d) => d.chapter === i).map((d) => d.text), rest);
+        // 句子已经不在稿件里，对应的疑点也不再提示
+        if (removed.length) {
+          state.doubts = state.doubts.filter((d) => d.chapter !== i || !removed.some((x) => d.text.includes(x.slice(0, 20))));
+          state.reviewed.push('第 ' + (i + 1) + ' 章删去审核指出自相矛盾的 ' + removed.length + ' 句：' + removed.map((x) => '「' + x.slice(0, 60) + '」').join('、'));
+        }
+        dropProcessTalk(section);
+      });
+      save();
     }
     // 结构定稿后才修文字：先缝合章间过渡，再删重复和空话。沿用的旧章保持原文
     const contracted = n > 1 && draft.outline.some((c) => c.claim);
@@ -1738,6 +1780,13 @@ export async function writeChapters(p: {
     }
     if (internal) await checkFigures();
   }
+  // 小模型版：没画成图的章节只留文字。步骤图示用箭头连接并列的数据，读者会误以为有先后；它也没经过图示核对，实测写错过数字
+  if (internal && plan.visual) {
+    const failed = canDraw ? draft.sections.flatMap((s, i) => (s.figures ? [] : [i + 1])) : [];
+    if (failed.length) state.reviewed.push('第 ' + failed.join('、') + ' 章没有画成图，只保留文字');
+    for (const s of draft.sections) { s.figures ??= []; s.flow = []; }
+    save();
+  }
   throwIfAborted(signal);
   /** 演示页由定稿压缩而来；放在主文件交付之后，超时或失败都不影响已交付的文稿 */
   const distill = async () => {
@@ -1820,7 +1869,7 @@ export async function writeChapters(p: {
     }
     const story = state.storyline;
     // 从草稿统计，断点续写的章节也算在内
-    const missing = plan.visual
+    const missing = plan.visual && !internal
       ? draft.sections.flatMap((s, i) => (!s.figures?.length && s.flow.length < 2 ? [i + 1] : []))
       : [];
     const simple = canDraw

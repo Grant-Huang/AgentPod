@@ -12,6 +12,7 @@ import { checkClaims } from './claimCheck.ts';
  */
 export const dataFigureRequest = (...args: Parameters<typeof figureRequest>): string =>
   '本文是数据报告：优先用 compare 对照各对象的数字；不要用 checks。待办事项、数据缺口、并列的几件事之间没有先后关系，不要画成步骤、流程或循环，文字已经说清就返回 {"figures":[]}。' +
+  '有数据的格子不能写“无数据”，正文没写到的那一行就不要画；不要用“已有 / 缺失”两列对照同一批字段。' +
   '图题写到趋势（逐日上升、持续下降等）时，要逐个数字都符合。\n' + figureRequest(...args);
 
 /** 与 parseChapterFigures 相同，另外不收 checks：第一次退回重选，改过仍是就去掉 */
@@ -37,6 +38,31 @@ export function figureTexts(figure: PlacedFigure): string[] {
 
 const numbersIn = (s: string) => (s.replace(/(\d),(?=\d{3})/g, '$1').match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
 
+/**
+ * 对照表里把有数据的对象写成“无数据”。素材里该对象的行没有任何空值，本章也没说过它缺这一项，才报。
+ * 整列都空的字段不在明细行里，正文写明了缺哪一项的不算错。
+ */
+export function falseBlanks(figure: PlacedFigure, chapter: string, source: string): string[] {
+  const spec = figure.spec;
+  if (figureType(spec) !== 'compare') return [];
+  const { columns, rows } = spec as { columns: string[]; rows: { title: string; cells: string[] }[] };
+  const lines = source.split('\n').filter((l) => l.includes(' | ') && !l.startsWith('列：'));
+  const complete = (id: string) => {
+    const own = lines.filter((l) => l.split(' | ').some((x) => x.trim() === id));
+    return own.length > 0 && !own.some((l) => l.includes('空值'));
+  };
+  const clauses = chapter.split(/[；。！？\n]/).filter((c) => /无数据|空值|没有.{0,6}数据|缺/.test(c));
+  const out: string[] = [];
+  for (const r of rows) r.cells.forEach((cell, k) => {
+    if (!/^\s*(?:无数据|空值|没有数据|暂无|未提供)/.test(cell)) return;
+    const [id, field] = complete(r.title.trim()) ? [r.title.trim(), columns[k]] : [columns[k]?.trim() ?? '', r.title];
+    // 正文说的必须是它，或是全部对象；“这两台磨床的运行分钟无数据”不能拿来解释别的设备
+    const stated = clauses.some((c) => c.includes(field) && (c.includes(id) || (!/[A-Z]+-[A-Z0-9]/.test(c) && /所有|全部|每|各[行台个项]/.test(c))));
+    if (complete(id) && !stated) out.push(id + ' 的' + field + '在资料里有数据，不能写成“无数据”');
+  });
+  return out;
+}
+
 /** 代码能确定的错误：数字在本章正文里没有，或安到了别的对象上。没有问题返回空字符串 */
 export function figureProblem(figure: PlacedFigure, chapter: string, source: string): string {
   const texts = figureTexts(figure);
@@ -46,6 +72,7 @@ export function figureProblem(figure: PlacedFigure, chapter: string, source: str
   const wrong = checkClaims(texts.map((x) => x + '。'), source);
   return [
     strange.length ? '图里的数字 ' + strange.slice(0, 6).join('、') + ' 在本章正文里没有' : '',
+    ...falseBlanks(figure, chapter, source).slice(0, 3),
     ...wrong.slice(0, 3).map((x) => '「' + x.text + '」' + x.why),
   ].filter(Boolean).join('；');
 }

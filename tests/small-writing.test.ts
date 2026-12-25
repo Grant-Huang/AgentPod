@@ -22,7 +22,8 @@ const { matchSmallWriting, matchWriting, numberedQuestions, smallStages } = awai
 const { matchSourceWriting } = await import('../server/exec/sourceDag.ts');
 const { checkClaims, internalTerms } = await import('../server/exec/small/claimCheck.ts');
 const { compactLines } = await import('../server/exec/small/compactTable.ts');
-const { figureProblem, parseDataFigures, parseFigureCheck } = await import('../server/exec/small/figureCheck.ts');
+const { falseBlanks, figureProblem, parseDataFigures, parseFigureCheck } = await import('../server/exec/small/figureCheck.ts');
+const { dropContradictions, dropProcessTalk, objectFacts } = await import('../server/exec/small/tidy.ts');
 const { parseChapterFigure } = await import('../server/exec/chapterFigure.ts');
 const { NativeRunner } = await import('../server/exec/runners.ts');
 const { TaskManager } = await import('../server/exec/tasks.ts');
@@ -177,4 +178,39 @@ it('数据报告不收逐关检查图：先退回重选，改过仍是就去掉'
   const data = { figures: [{ after: 1, diagram: { type: 'checks', title: '待办', subtitle: '', checks: [{ title: '甲', detail: '', fail: '待定' }, { title: '乙', detail: '', fail: '待定' }], result: '完成' } }] };
   assert.throws(() => parseDataFigures(data, ['甲和乙待办。'], '尽快处理'), /不要用 checks/);
   assert.deepEqual(parseDataFigures(data, ['甲和乙待办。'], '尽快处理', true), []);
+});
+
+it('没画成图的章节不退回带箭头的步骤图示：它没经过图示核对', async () => {
+  const bad = { wrong: [{ chapter: 1, figure: 1, why: '对象不对' }, { chapter: 2, figure: 1, why: '对象不对' }] };
+  verdicts = [bad, bad];
+  const r = await run(PROMPT, 'small');
+  assert.doesNotMatch(r.html, /class="flow"/);
+});
+
+it('对照表把有数据的对象写成“无数据”要报；确实没有的、正文写明缺的不报', () => {
+  const source = compactLines({ items: [
+    { equipment_id: 'MIL-01', run_minutes: 1960, idle_minutes: 200, oee: null }, { equipment_id: 'MIL-02', run_minutes: 1010, idle_minutes: 1150, oee: null },
+    { equipment_id: 'GRD-01', run_minutes: null, idle_minutes: null, oee: null },
+  ] }).join('\n');
+  const blanks = (columns: string[], field: string, chapter: string) => falseBlanks({ after: 1, spec: { type: 'compare', title: '', subtitle: '', columns, rows: [{ title: field, cells: columns.map(() => '无数据') }], highlight: '' } }, chapter, source);
+  assert.equal(blanks(['MIL-02', 'GRD-01'], '运行分钟', 'GRD-01 没有数据。这台磨床的运行分钟没有数据。').length, 1);
+  assert.deepEqual(blanks(['MIL-02', 'GRD-01'], '综合效率', '各台设备的综合效率均为无数据。'), []);
+});
+
+it('审核指出自相矛盾的原句删掉；含别处没有的事实、已改正的和旁的意见不删', () => {
+  const wrong = '清完这三张，已过交期且件数尚未做完的就只剩这 3 张。';
+  const body = { paragraphs: ['先赶 SO-1，差 16 件。' + wrong, '共 3 张逾期。'] };
+  assert.deepEqual(dropContradictions(body, ['「清完这三张，已过交期且件数尚未做完的就只剩这 3 张」自相矛盾，应改为「清完后为零张，没有剩余」'], ''), [wrong]);
+  assert.deepEqual(body.paragraphs, ['先赶 SO-1，差 16 件。', '共 3 张逾期。']);
+  for (const x of ['「先赶 SO-1，差 16 件」前后矛盾', '「共 3 张逾期。没有别的问题」表述可再顺一下']) assert.deepEqual(dropContradictions(body, [x], ''), [], x);
+  const last = { paragraphs: [wrong] };
+  assert.deepEqual(dropContradictions(last, ['「' + wrong + '」自相矛盾'], '3 张'), []);
+  assert.equal(last.paragraphs.length, 1);
+});
+
+it('写作过程用语删掉，带对象编号的句子保留；压缩时要保住的是写明对象的数字', () => {
+  const body = { paragraphs: ['MAT-1 可用 4 天。本章只承担折算天数的论据，此处不再复述同一套数字。', 'MAT-2 的缺口本章不再重复。'] };
+  assert.equal(dropProcessTalk(body).length, 1);
+  assert.deepEqual(body.paragraphs, ['MAT-1 可用 4 天。', 'MAT-2 的缺口本章不再重复。']);
+  assert.deepEqual(objectFacts('MAT-1 可用 4 天。一张单约 7.7 个百分点。'), ['MAT-1', '4天']);
 });
