@@ -390,7 +390,7 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 **1. 文件放哪**
 
 - 设置环境变量 `AGENTPOD_WORLDS_FILE` 指向它；没设就按顺序探测：服务工作目录、工作目录下的 `config/`、上一级目录、应用根目录、`/data`、`/srv/agentpod`。
-- 设置页「外部世界」顶部会显示实际定位到的路径和来源（环境变量 / 自动探测 / 默认路径），不确定时先看那里。
+- 「资产与能力 → 接入管理 → 外部世界与业务域管理」顶部会显示实际定位到的路径和来源（环境变量 / 自动探测 / 默认路径），不确定时先看那里。
 
 **2. 怎么创建**（两种，选一种）
 
@@ -466,8 +466,8 @@ AgentPod 只按**业务域**判断两个世界能否并存，不看外部系统�
 
 | 项 | 方案 / 状态 |
 |---|---|
-| HTTP 接口与前端 UI | **已实现**：`/api/world/*`（`server/world/routes.ts`）、`/api/gaps/*`（`server/world/gapRoutes.ts`）以及设置页「外部世界」「缺口」面板（`WorldSettingsPanel.tsx`、`GapLedgerPanel.tsx`）；并在制造工作桌面（`server/desktops.ts`）支持直连调用。 |
-| DAG 节点使用世界工具 | `dagEngine.ts` 的节点工具白名单目前不含 world 工具，待有明确场景再加 |
+| HTTP 接口与前端 UI | **已实现**：`/api/world/*`（`server/world/routes.ts`）、`/api/gaps/*`（`server/world/gapRoutes.ts`）以及「资产与能力 → 接入管理」下的「外部世界与业务域管理」「数据缺口」面板（`WorldSettingsPanel.tsx`、`GapLedgerPanel.tsx`）；并在制造工作桌面（`server/desktops.ts`）支持直连调用。 |
+| DAG 节点使用世界工具 | **已实现**：研究员节点可声明 `world_query`，由代码按分章写作的方式取数和检查（[证据包 §7.4](EVIDENCE_PACK.md)）；模型在节点里不能直接调用其他世界工具 |
 | 事件消费辅助 | 按 `event_id` 去重、先持久化再前移游标；供非对话场景（后台监听、告警）使用 |
 | MOM-MCP 扩展对象类型 | 设备、库存、质量等对象类型由 MOM-MCP 服务端增补；AgentPod 侧无需改代码，跑一致性检查即可 |
 | 写契约与用户级授权 | 当前仅单用户和全局开关，员工授权尚未实现，见 [职责矩阵](AUTH.md)（参见 [DESKTOP_ARCHITECTURE_PRINCIPLES.md](DESKTOP_ARCHITECTURE_PRINCIPLES.md)） |

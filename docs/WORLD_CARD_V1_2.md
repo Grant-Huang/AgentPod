@@ -155,7 +155,7 @@ v1.1 的 `observe` 只能表达「按对象类型 + 编号或列表 + 游标」�
 | C16 | `world.query` 对未知操作返回 `INVALID_ARGUMENT`；对 `not_connected` 的操作返回 `UNSUPPORTED_CAPABILITY` |
 | C17 | 参数校验：缺必填、多余参数、超长、枚举外取值、越过 `min_value` / `max_value`，服务端都返回 `INVALID_ARGUMENT`（卡片声明了边界、来源却放过越界值，按卡片说谎判失败） |
 | C18 | 快照类操作的结果带 `as_of`，`data` 是对象 |
-| C19 | 工具列表只含允许的工具（§4.4）；声明了 `tool` 的工具存在且带 `readOnlyHint: true` |
+| C19 | 工具列表只含允许的工具（§4.4；声明 `evidence` 后另加两个[证据包工具](EVIDENCE_PACK.md)）；声明了 `tool` 的工具存在且带 `readOnlyHint: true` |
 
 C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller` 的一个小扩展。
 

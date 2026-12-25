@@ -31,6 +31,8 @@ import {
 import { createManualDocumentContext, getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
 import { matchSourceWriting } from './sourceDag.ts';
+import { analysisSources, asksAnalysis } from './analysisSplit.ts';
+import { expandContinue } from './heldMaterials.ts';
 import { expandStorylineRequest } from './storyline.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import { asksAboutProduct, asksFix, asksReview, asksRevision, confirmsFix, continuesFinal, exportFormats, mentionsProduct, finalText, refersToFinal, type FinalDraft } from './finalDraft.ts';
@@ -132,6 +134,9 @@ interface FinalFollowUp {
 
 /** 判断这次提问要不要沿用本会话上一份定稿，以及怎么用；不沿用时原样处理 */
 function followFinal(p: HandleMessageParams): FinalFollowUp {
+  // 上一条回复是材料不够停下来问的：同意继续就接回原提问，与以前的定稿无关
+  const continued = expandContinue(p.prompt, p.history);
+  if (continued !== p.prompt) return { prompt: continued };
   const plain = { prompt: expandStorylineRequest(p.prompt, p.history) };
   // 不用企业资产、对照实验、Pi 模式和进行中的追问合并都不沿用；重复提交按原任务处理
   if (p.enterpriseAssets === 'none' || p.comparison || p.supersedes?.length || normalizeRoutingStrategy(p.settings.routingStrategy) === 'pi' ||
@@ -282,7 +287,11 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     } else {
       // auto 与 direct_plus 共用同一套收窄后的确定性路由：
       // 只有极简问候/普通问答/名词解释/短语翻译/短文摘要（且 ≤1000 字、无复杂词/无附件）才允许 Direct 直答。
-      const fast = fastRoute(ctx);
+      const quick = fastRoute(ctx);
+      // Direct 没有取数工具：开启分段后，“为什么停机这么多”这类要读数据的分析直接交给 Native
+      const split = p.settings.splitAnalysis && !isolated && quick?.target !== 'native' && quick?.target !== 'pi' && asksAnalysis(prompt) &&
+        analysisSources({ prompt, tables: tables.length, worlds: worldsConfigured, desktop: p.contextConfig?.desktopWorldIds !== undefined }).length > 0;
+      const fast = split ? { target: 'native' as const, reason: '要求分析或建议，先取数再分析', ruleId: 'split_analysis' as const } : quick;
       initialDecision = { initialRuleId: fast?.ruleId, initialTarget: fast?.target };
       if (fast && !conflict) routed = { ...fast, source: 'heuristic' };
       // 写操作风险：即便规则判为 complete，也不允许绕过审批；至少升到 native 并走审批

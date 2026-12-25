@@ -18,14 +18,21 @@ import type {
   SubscribeResult,
   WorldCapabilities,
 } from './types.ts';
+import type { EvidencePack, EvidencePage, EvidenceRequestItem } from './evidence.ts';
 import {
   decodeDescribe,
   decodeObserve,
+  decodePrepareEvidence,
   decodeQuery,
+  decodeReadEvidence,
   decodeSubscribe,
   encodeObserve,
+  encodePrepareEvidence,
   encodeQuery,
+  encodeReadEvidence,
   encodeSubscribe,
+  type EvidenceReadRequest,
+  WORLD_EVIDENCE_TOOLS as E,
   WORLD_PROTOCOL_TOOLS as T,
 } from './wire.ts';
 
@@ -33,6 +40,7 @@ export function checkProtocolTools(caps: WorldCapabilities, tools: string[]): vo
   const required: string[] = [T.describe, T.observe];
   if (ACCESS_RANK[caps.accessMode] >= ACCESS_RANK.evented) required.push(T.subscribe);
   if (caps.card?.operations.some((op) => op.kind === 'query')) required.push(T.query);
+  if (caps.card?.evidence) required.push(E.prepare, E.read);
   for (const name of required) {
     if (!tools.includes(name)) throw new WorldError('INVALID_SOURCE_RESPONSE', `世界缺少必需工具 ${name}`);
   }
@@ -63,6 +71,14 @@ export class McpWorldClient implements WorldBackend {
    */
   async query(req: QueryRequest): Promise<QueryResult> {
     return decodeQuery(await this.caller.callTool(T.query, encodeQuery(req)), req.operation);
+  }
+
+  async prepareEvidence(items: EvidenceRequestItem[]): Promise<EvidencePack> {
+    return decodePrepareEvidence(await this.caller.callTool(E.prepare, encodePrepareEvidence(items)), items);
+  }
+
+  async readEvidence(req: EvidenceReadRequest): Promise<EvidencePage> {
+    return decodeReadEvidence(await this.caller.callTool(E.read, encodeReadEvidence(req)), req);
   }
 
   close(): Promise<void> {

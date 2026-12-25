@@ -1,5 +1,5 @@
 import { BLOCK_LIMITS, desktopBlockEngine, judgeBlockCheck } from '../shared/desktopBlocks';
-import { coverageLines, readByListBlock, recordCoverage, sortedParams, type CanvasCoverage } from '../shared/desktopCoverage';
+import { canvasText, coverageLines, readByListBlock, recordCoverage, sortedParams, type CanvasCoverage } from '../shared/desktopCoverage';
 import { DesktopReadShare, readShareKey } from '../shared/desktopReadShare';
 import { previewHasData } from '../shared/desktopData';
 import { parseTimeContextWire } from '../shared/worldTime.ts';
@@ -366,9 +366,10 @@ export function DesktopCanvas({
             const params: Record<string, unknown> = msg.payload?.params && typeof msg.payload.params === 'object' ? msg.payload.params : {};
             // 读单个对象时回包仍带每页条数，但不存在“更多”
             const partial = data.dryRun || declared?.mode === 'observe_get' ? null : desktopBlockEngine.readCoverage(data, params);
-            // 列表区块在自己的表格下方写明，这里不重复
-            if (!data.dryRun && !readByListBlock((previewManifest ?? targetVersion?.manifest)?.blocks, declared, params)) {
-              setCoverage((prev) => recordCoverage(prev, { bindingId, label: declared?.label || bindingId, params, text: partial?.text ?? null, at: Date.now() }));
+            // 没有要说明的也记一笔（text 为 null），用来替换上一次读取留下的提示
+            if (!data.dryRun) {
+              const text = canvasText(partial, readByListBlock((previewManifest ?? targetVersion?.manifest)?.blocks, declared, params));
+              setCoverage((prev) => recordCoverage(prev, { bindingId, label: declared?.label || bindingId, params, text, at: Date.now() }));
             }
             const entry: EvidenceEntry = { bindingId, source: String(data.source ?? data.worldId),
               evidence: [describeEvidence(data), partial?.text].filter(Boolean).join(' · '),

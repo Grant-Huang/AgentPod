@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { desktopBlockEngine, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
-import { coverageLines, readByListBlock, recordCoverage, SAME_ROUND_MS, type CanvasCoverage } from '../src/shared/desktopCoverage.ts';
+import { canvasText, coverageLines, readByListBlock, recordCoverage, SAME_ROUND_MS, type CanvasCoverage } from '../src/shared/desktopCoverage.ts';
 
 const rows = (n: number) => Array.from({ length: n }, (_, i) => ({ no: 'WO-' + i }));
 const text = (res: object, args?: object, path?: string) => desktopBlockEngine.readCoverage(res, args, path)?.text ?? null;
@@ -75,6 +75,14 @@ describe('外壳提示行', () => {
     const a = read({ params: { line: 'L1' } });
     assert.deepEqual(lines(a, read({ params: { line: 'L2' }, at: 100 })), ['工单列表（line=L1）：仅前 20 条', '工单列表（line=L2）：仅前 20 条']);
     assert.deepEqual(lines(a, read({ params: { line: 'L2' }, text: null, at: SAME_ROUND_MS + 1 })), []);
+  });
+
+  it('列表区块自己会写明时不重复；一行都没读到时仍说明还有更多', () => {
+    const part = (n: number) => desktopBlockEngine.readCoverage({ data: { items: rows(n), next_cursor: 'k' } });
+    assert.equal(canvasText(part(20), true), null);
+    assert.match(canvasText(part(20), false)!, /^仅前 20 条/);
+    assert.equal(canvasText(part(0), true), '本次没有返回记录，但来源还有更多');
+    assert.equal(canvasText(null, false), null);
   });
 
   it('只有来源、操作、实参都与列表区块一致时才由区块自己提示', () => {

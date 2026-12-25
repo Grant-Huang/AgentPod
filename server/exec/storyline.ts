@@ -6,6 +6,7 @@
  */
 import { createHash } from 'node:crypto';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
+import { isContinueReply } from './heldMaterials.ts';
 
 export interface Storyline {
   audience: string;
@@ -60,7 +61,7 @@ export function expandStorylineRequest(prompt: string, history: { role: string; 
   if (!SWITCH.test(prompt)) return prompt;
   // 中间说过“再给我一份 PPT”之类的话时，以定稿对应的提问为准
   if (delivered) return delivered.split(APPENDED)[0] + APPENDED + prompt.replace(SWITCH, '').trim();
-  const original = [...history].reverse().find((h) => h.role === 'user' && !SWITCH.test(h.content) && h.content.trim() !== prompt.trim());
+  const original = [...history].reverse().find((h) => h.role === 'user' && !SWITCH.test(h.content) && !isContinueReply(h.content) && h.content.trim() !== prompt.trim());
   return original ? original.content.split(APPENDED)[0] + APPENDED + prompt.replace(SWITCH, '').trim() : prompt;
 }
 

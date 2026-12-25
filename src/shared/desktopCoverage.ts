@@ -6,7 +6,7 @@
  * 条数与是否还有更多由 desktopBlockCore.js 的 readCoverage 从读取结果得出，这里只管记哪几次、怎么列。
  * 本文件不得使用 Node 环境变量或 Node 内置模块（会被 Vite 前端打包）。
  */
-import type { DesktopRequiredBlock } from './desktopBlocks.ts';
+import type { DesktopReadCoverage, DesktopRequiredBlock } from './desktopBlocks.ts';
 
 export interface CanvasCoverage {
   bindingId: string;
@@ -38,6 +38,14 @@ export function readByListBlock(
   const args = JSON.stringify(sortedParams(params));
   return !!op && (blocks ?? []).some((b) => b.type === 'list' && b.worldId === op.worldId && b.operationId === op.operationId &&
     JSON.stringify(sortedParams(b.arguments)) === args);
+}
+
+/**
+ * 画布上方要写的说明。列表区块会在自己的表格下方写明，这里不重复；
+ * 但一行都没读到时区块只显示“无数据”，仍要在这里说明来源还有更多。
+ */
+export function canvasText(partial: DesktopReadCoverage | null, byListBlock: boolean): string | null {
+  return partial && (!byListBlock || partial.rows === 0) ? partial.text : null;
 }
 
 /** 记下一次读取：同一操作、同一筛选只留最新；同一操作更早一轮的其他筛选一并清掉 */

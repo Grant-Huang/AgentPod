@@ -224,11 +224,11 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'movements', label: '期间收发存', read: 'inventory_window@1', type: 'list', path: 'data.items',
         columns: { 'position.item_id': '物料', 'position.location': '库位', 'window.opening': '期初', 'window.received': '收入', 'window.issued': '发出', 'window.closing': '期末' } },
     ] },
-  { id: 'downtime-loss', group: '设备', label: '停机损失在哪台设备', goal: '设备主管判断先保养哪台设备',
+  { id: 'downtime-loss', group: '设备', label: '停机损失在哪台设备', goal: '设备主管判断先查哪台设备、损失是停机还是没有记录原因',
     reads: { 'equipment_losses@1': {} },
     blocks: [
       { id: 'losses', label: '各设备可用率损失', read: 'equipment_losses@1', type: 'list', path: 'data.items',
-        columns: { equipment_id: '设备', availability_loss_minutes: '可用率损失分钟', 'losses.fault_minutes': '故障', 'losses.repair_minutes': '维修', 'losses.changeover_minutes': '换型', 'losses.speed_loss_minutes': '速度损失', oee: 'OEE' },
+        columns: { equipment_id: '设备', availability_loss_minutes: '可用率损失分钟', 'losses.fault_minutes': '故障', 'losses.repair_minutes': '维修', 'losses.changeover_minutes': '换型', 'losses.unallocated_minutes': '未归因', 'losses.speed_loss_minutes': '速度损失', oee: 'OEE' },
         chart: { kind: 'pareto', label: 'equipment_id', value: 'availability_loss_minutes', unit: '分钟' } },
     ] },
   { id: 'measured-oee', group: '设备', label: '已监控设备的 OEE', goal: '设备主管判断该先抓可用率、性能还是质量',

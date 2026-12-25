@@ -182,6 +182,13 @@ function VariantEditor({
           <RadioRow name={name} disabled={disabled} checked={value.order === 'shared_first'} onChange={() => onChange({ ...value, order: 'shared_first' })} label="共用材料在前" hint="主线、目录、前章要点、本章原文，最后是任务和格式" />
         </div>
       );
+    case 'split_analysis':
+      return (
+        <div className="space-y-2">
+          <RadioRow name={name} disabled={disabled} checked={!value.splitAnalysis} onChange={() => onChange({ ...value, splitAnalysis: false })} label="边取数边分析" hint="原流程：查询结果直接进入同一段对话" />
+          <RadioRow name={name} disabled={disabled} checked={value.splitAnalysis} onChange={() => onChange({ ...value, splitAnalysis: true })} label="先取数检查，再分析" hint="分析只看检查过的材料，并核对数字出处" />
+        </div>
+      );
     case 'routing': {
       const hasOverride = Boolean(value.lightweight || value.escalation);
       return (
@@ -281,6 +288,10 @@ function VariantEditor({
           <label className="flex items-center gap-2 text-xs text-slate-700">
             <input type="checkbox" disabled={disabled} checked={Boolean(value.settings.disableDag)} onChange={(e) => onChange({ ...value, settings: { ...value.settings, disableDag: e.target.checked || undefined } })} />
             不走 DAG
+          </label>
+          <label className="flex items-center gap-2 text-xs text-slate-700">
+            <input type="checkbox" disabled={disabled} checked={Boolean(value.settings.splitAnalysis)} onChange={(e) => onChange({ ...value, settings: { ...value.settings, splitAnalysis: e.target.checked || undefined } })} />
+            取数与分析分段
           </label>
           <textarea
             disabled={disabled}

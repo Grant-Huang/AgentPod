@@ -31,6 +31,11 @@ describe('C2 同一来源设备快照', () => {
     it(name + '不得生成表格', async () => assert.ok('error' in await join(invalid)));
   }
 
+  it('来源变化未确认时，告诉用户去哪里确认', async () => {
+    const result = await join({ ...page([active]), source_changed: true });
+    assert.ok('error' in result && /来源已变化.*资产与能力 → 接入管理 → 外部世界与业务域管理.*确认/.test(result.error), JSON.stringify(result));
+  });
+
   it('时间线或一致性标记不同不能关联', async () => {
     for (const [timeline, token] of [['b', 'same'], ['a', 'other']]) {
       const result = await readEquipmentSnapshot(async op => ({

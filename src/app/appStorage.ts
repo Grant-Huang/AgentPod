@@ -14,6 +14,7 @@ import {
 
 export const SETTINGS_STORAGE_KEY = 'agentpod_gateway_settings_v1';
 
+/** 还没存到服务端的会话；存好后即从浏览器移除 */
 export const SESSIONS_STORAGE_KEY = 'agentpod_sessions_v1';
 
 export const USAGE_STORAGE_KEY = 'agentpod_usage_v1';
@@ -123,86 +124,75 @@ export function loadInitialSettings(): GatewaySettings {
   }
 }
 
-export function loadInitialSessions(): { sessions: ChatSession[]; activeId: string } {
-  try {
-    const raw = localStorage.getItem(SESSIONS_STORAGE_KEY);
-    if (raw) {
-      const parsed = JSON.parse(raw) as ChatSession[];
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        const sanitized = parsed.map((s) => ({
-          ...s,
-          pinned: Boolean(s.pinned),
-          archived: Boolean(s.archived),
-          mode:
-            s.mode === 'compare'
-              ? ('compare' as const)
-              : s.mode === 'desktop_design'
-                ? ('desktop_design' as const)
-                : ('single' as const),
-          contextConfig: { ...DEFAULT_CONTEXT_CONFIG, ...(s.contextConfig || {}) },
-          messages: (s.messages || []).map((m) => {
-            const activeBgTask = Boolean(m.taskId && (m.taskState === 'queued' || m.taskState === 'running'));
-            if (activeBgTask) return { ...m, isStreaming: false };
-            const hadInterruptedStream = Boolean(m.error || m.stopped || m.isStreaming);
-            const ok = m.taskState ? m.taskState === 'completed' : !hadInterruptedStream;
-            const stripped = stripProvisionalTaskAck(m.content);
-            const hasRichOutput =
-              stripped.trim().length > 0 ||
-              (m.surfaces?.length || 0) > 0 ||
-              (m.artifacts?.length || 0) > 0;
-            const staleContent =
-              m.taskState === 'failed' ||
-              m.taskState === 'cancelled' ||
-              (m.taskState === 'completed' && hasRichOutput) ||
-              hadInterruptedStream
-                ? stripped
-                : m.content;
-            return {
-              ...m,
-              isStreaming: false,
-              liveStatus: undefined,
-              content: staleContent,
-              traces: closeRunningTraces(m.traces, ok, m.error || m.taskDetail, false),
-            };
-          }),
-          compareExperiments: s.compareExperiments?.map((e) => ({
-            ...e,
-            planning:e.planning ? {...e.planning,preferences:{...e.planning.preferences,automatic:false},status:e.planning.status==='pending'?'paused':e.planning.status} : undefined,
-            responseA: { ...e.responseA, isStreaming: false },
-            responseB: { ...e.responseB, isStreaming: false },
-          })),
-          desktopDesignRounds: s.desktopDesignRounds?.map((r) =>
-            r.status === 'streaming'
-              ? { ...r, status: 'error' as const, error: r.error || '页面刷新中断，请重新生成' }
-              : r
-          ),
-        }));
-        const general = sanitized.filter((s) => s.scope !== 'desktop');
-        const firstActive =
-          general.find((s) => !s.archived && !s.pinned) ||
-          general.find((s) => !s.archived) ||
-          general[0];
-        if (firstActive) {
-          return { sessions: sanitized, activeId: firstActive.id };
-        }
-        const fallbackGeneral = createEmptySession('新会话');
-        return { sessions: [fallbackGeneral, ...sanitized], activeId: fallbackGeneral.id };
-      }
-    }
-  } catch {
-    // Ignore corrupt local storage
-  }
+/** 从存储读回的会话：上次没跑完的回复和生成按中断处理，仍在后台执行的任务保持原状 */
+export function restoreSession(s: ChatSession): ChatSession {
+  return {
+    ...s,
+    pinned: Boolean(s.pinned),
+    archived: Boolean(s.archived),
+    mode:
+      s.mode === 'compare'
+        ? ('compare' as const)
+        : s.mode === 'desktop_design'
+          ? ('desktop_design' as const)
+          : ('single' as const),
+    contextConfig: { ...DEFAULT_CONTEXT_CONFIG, ...(s.contextConfig || {}) },
+    messages: (s.messages || []).map((m) => {
+      const activeBgTask = Boolean(m.taskId && (m.taskState === 'queued' || m.taskState === 'running'));
+      if (activeBgTask) return { ...m, isStreaming: false };
+      const hadInterruptedStream = Boolean(m.error || m.stopped || m.isStreaming);
+      const ok = m.taskState ? m.taskState === 'completed' : !hadInterruptedStream;
+      const stripped = stripProvisionalTaskAck(m.content);
+      const hasRichOutput =
+        stripped.trim().length > 0 ||
+        (m.surfaces?.length || 0) > 0 ||
+        (m.artifacts?.length || 0) > 0;
+      const staleContent =
+        m.taskState === 'failed' ||
+        m.taskState === 'cancelled' ||
+        (m.taskState === 'completed' && hasRichOutput) ||
+        hadInterruptedStream
+          ? stripped
+          : m.content;
+      return {
+        ...m,
+        isStreaming: false,
+        liveStatus: undefined,
+        content: staleContent,
+        traces: closeRunningTraces(m.traces, ok, m.error || m.taskDetail, false),
+      };
+    }),
+    compareExperiments: s.compareExperiments?.map((e) => ({
+      ...e,
+      planning:e.planning ? {...e.planning,preferences:{...e.planning.preferences,automatic:false},status:e.planning.status==='pending'?'paused':e.planning.status} : undefined,
+      responseA: { ...e.responseA, isStreaming: false },
+      responseB: { ...e.responseB, isStreaming: false },
+    })),
+    desktopDesignRounds: s.desktopDesignRounds?.map((r) =>
+      r.status === 'streaming'
+        ? { ...r, status: 'error' as const, error: r.error || '页面刷新中断，请重新生成' }
+        : r
+    ),
+  };
+}
 
-  const fresh = createEmptySession('新会话');
-  const ecom = createEmptySession('电商订单与供应链分析', {
-    pinned: true,
-    sampleKey: 'ecommerce',
-  });
-  const saas = createEmptySession('SaaS 订阅与客户续费分析', {
-    pinned: true,
-    sampleKey: 'saas',
-  });
-  return { sessions: [fresh, ecom, saas], activeId: fresh.id };
+/** 首次使用时的会话：一个空会话和两个示例 */
+export function starterSessions(): ChatSession[] {
+  return [
+    createEmptySession('新会话'),
+    createEmptySession('电商订单与供应链分析', { pinned: true, sampleKey: 'ecommerce' }),
+    createEmptySession('SaaS 订阅与客户续费分析', { pinned: true, sampleKey: 'saas' }),
+  ];
+}
+
+/** 打开页面时停在哪个会话：优先最近的未归档、未置顶会话 */
+export function pickInitialSessionId(sessions: ChatSession[]): string {
+  const general = sessions.filter((s) => s.scope !== 'desktop');
+  return (
+    general.find((s) => !s.archived && !s.pinned) ||
+    general.find((s) => !s.archived) ||
+    general[0]
+  ).id;
 }
 
 export function loadInitialUsageStats(): GlobalUsageStats {

@@ -1,6 +1,7 @@
 import { recordQuery, type PreparedQueries, type QueryRecord } from './exec/queryReuse.ts';
 import { nativeRuntime } from './thinking.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
+import { sessionRules } from '../src/shared/desktopReadLog.ts';
 import { traceStage } from './observability.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import path from 'path';
@@ -29,7 +30,15 @@ import { runPool } from './concurrency.ts';
 import { getDagScript, MAX_MAP_ITEMS, type DagItem } from './dagScripts.ts';
 import { runMeetingMinutes } from './meeting/pipeline.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
-import { executeReadOnlySql } from './excelToSql.ts';
+import { checkData } from './dataCheck.ts';
+import { DagEvidence, DATA_TOOLS, EVIDENCE_RULES, nodeSources } from './exec/dagMaterials.ts';
+import { buildManifest } from './exec/evidenceManifest.ts';
+import { CONTINUE, heldMessage, withoutContinue } from './exec/heldMaterials.ts';
+import { NO_ROWS } from './exec/dataMaterials.ts';
+import { gatherMaterials, NoMaterialsError, type Materials } from './exec/materials.ts';
+import { buildSchemaPrompt } from './harness/prompts.ts';
+import { hasConfiguredWorlds } from './world/index.ts';
+import { totalRowsNote } from '../src/shared/totalRows.ts';
 import { invokeGatewayModel, runSharedTavilyWebSearch } from './gateway.ts';
 import { MERMAID_SYNTAX_RULES } from './mermaidRules.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
@@ -321,7 +330,7 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
     id: 'dag-data-story-pipeline',
     name: '多表指标诊断与数据故事流水线',
     description:
-      'Planner 规划指标下钻树 → Researcher 执行 SQL 核数 → BudgetTracker 校验数据完备性 → Reviewer 强模型编排结论与洞察。',
+      'Planner 规划指标下钻树 → Researcher 按规划取齐表格和业务系统数据 → 数据完备性校核 → Reviewer 强模型编排结论与洞察。',
     triggers: ['数据故事', '经营复盘流水线', '多维诊断', '全盘诊断报告'],
     nodes: [
       {
@@ -335,21 +344,21 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
       },
       {
         id: 'sql_researcher',
-        name: 'Researcher · SQL 聚合核数',
+        name: 'Researcher · 取齐数据',
         role: 'researcher',
-        description: '调用 run_sql 执行只读聚合与跨表关联查询，沉淀真实数值明细。',
+        description: '由代码执行只读查询并检查结果，下游按编号引用；提到现场对象或没有表格时，也读已连接的业务系统。',
         tier: 'lightweight',
-        promptTemplate: '调用 run_sql 一次取齐所需维度数据，严禁编造数字。',
+        promptTemplate: '取齐总体、结构和异常三层分析所需的数据，优先汇总和分组。',
         dependsOn: ['metric_planner'],
-        tools: ['run_sql'],
+        tools: ['run_sql', 'world_query'],
       },
       {
         id: 'data_verifier',
-        name: 'BudgetTracker · 数据完备性校核',
+        name: '数据完备性校核',
         role: 'budget_tracker',
-        description: '检查查询覆盖度与异常空值，避免只凭残缺样本下结论。',
+        description: '由代码汇总取数时查出的问题：失败的查询、空结果、空值、可能没取全的结果、没查到的表和疑似合计行。',
         tier: 'lightweight',
-        promptTemplate: '核对 SQL 返回结果覆盖度与指标一致性。',
+        promptTemplate: '',
         dependsOn: ['sql_researcher'],
       },
       {
@@ -359,7 +368,7 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
         description: '用强模型提炼可执行业务洞察、风险点与下一步排查建议。',
         tier: 'escalation',
         promptTemplate:
-          '基于真实 SQL 核数结果输出高管可读的经营诊断报告（含结构化表格/图表代码块与 P0 行动建议）。',
+          '基于取得的真实数据输出高管可读的经营诊断报告（含结构化表格/图表代码块与 P0 行动建议）。',
         dependsOn: ['data_verifier'],
       },
     ],
@@ -544,7 +553,7 @@ function sanitizeNodes(rawNodes: DagNodeSpec[]): DagNodeSpec[] {
     'source_outline',
     'source_sections',
   ]);
-  const validTools = new Set<SkillToolId>(['run_sql', 'emit_report_ui', 'web_search', 'create_artifact']);
+  const validTools = new Set<SkillToolId>(['run_sql', 'world_query', 'emit_report_ui', 'web_search', 'create_artifact']);
 
   const nodes = rawNodes.map((n, idx): DagNodeSpec => ({
     id: (n.id || `node_${idx + 1}`).trim(),
@@ -955,7 +964,7 @@ export async function compileDagWithLLM(params: {
 }
 role 可选: planner | section_writer | budget_tracker | reviewer | researcher | verifier | synthesizer
 tier 仅可选: lightweight | escalation
-tools 仅可选: run_sql | web_search | create_artifact
+tools 仅可选: run_sql | world_query | web_search | create_artifact（run_sql 读表格，world_query 读业务系统，只给 researcher 节点用）
 如无需字数控制可省略 defaultWordBudget；若需要分节写作请设置 section_writer 的 loopOver="outline_sections"。`;
 
   const resp = await invokeGatewayModel({
@@ -1015,7 +1024,7 @@ export function matchDagForPrompt(
   // 1. Explicit DAG id or name reference
   for (const dag of enabled) {
     if (lower.includes(dag.id.toLowerCase()) || lower.includes(dag.name.toLowerCase())) {
-      if (dag.id === 'dag-data-story-pipeline' && tables.length === 0) continue;
+      if (dag.id === 'dag-data-story-pipeline' && tables.length === 0 && !hasConfiguredWorlds()) continue;
       if (dag.id === MEETING_MINUTES_DAG_ID && docs.length === 0) continue;
       if (dag.id === LONG_DOC_DIGEST_DAG_ID && docs.length === 0) continue;
       return dag;
@@ -1056,7 +1065,7 @@ export function matchDagForPrompt(
     return longformWriter;
   }
 
-  // 3. Custom DAG trigger matches (require at least 1 strong trigger; skip data story if no workbook)
+  // 3. Custom DAG trigger matches (require at least 1 strong trigger; skip data story if there is no data to read)
   const customs = enabled.filter((d) => !d.builtIn);
   for (const dag of customs) {
     if (dag.triggers.some((t) => t.length >= 2 && lower.includes(t.toLowerCase()))) {
@@ -1067,7 +1076,7 @@ export function matchDagForPrompt(
   // 4. Other built-in DAG explicit trigger matches
   for (const dag of enabled) {
     if (!dag.builtIn) continue;
-    if (dag.id === 'dag-data-story-pipeline' && tables.length === 0) continue;
+    if (dag.id === 'dag-data-story-pipeline' && tables.length === 0 && !hasConfiguredWorlds()) continue;
     if (dag.id === 'dag-longform-budget-writer') continue;
     // 会议纪要 DAG 只处理已载入的转写；没有文档时即使提到"纪要"也不命中，交给常规流程如实说明缺少材料
     if (dag.id === MEETING_MINUTES_DAG_ID && docs.length === 0) continue;
@@ -1154,13 +1163,14 @@ function buildCompactContextBlock(
   contextConfig?: SessionContextConfig
 ): string {
   const parts: string[] = [];
-  if (contextConfig?.customInstructions?.trim()) {
-    parts.push(`## 用户规则与记忆\n${contextConfig.customInstructions.trim()}`);
+  const rules = sessionRules(contextConfig);
+  if (rules) {
+    parts.push(`## 用户规则与记忆\n${rules}`);
   }
   if (tables.length > 0) {
     parts.push(
       `## 已加载 SQLite 表\n${tables
-        .map((t) => `- ${t.tableName} (${t.rowCount}行): ${t.columns.map((c) => c.name).join(', ')}`)
+        .map((t) => `- ${t.tableName} (${t.rowCount}行): ${t.columns.map((c) => c.name).join(', ')}${t.totalRows ? `；${totalRowsNote(t.totalRows)}` : ''}`)
         .join('\n')}`
     );
   }
@@ -1199,7 +1209,9 @@ export async function executeDagWorkflow(params: {
   reused?: PreparedQueries;
   queryLog?: QueryRecord[];
 }) {
-  const { dag, prompt, workbookId, workbookName, tables, docs, history, settings, contextConfig, emit, signal } = params;
+  const { dag, workbookId, workbookName, tables, docs, history, settings, contextConfig, emit, signal } = params;
+  // 同意“按现有数据继续写”的那一行只影响取数时停不停，不是写作内容
+  const prompt = withoutContinue(params.prompt);
 
   const cognitive = buildCognitivePromptBlocks({
     queryText: prompt,
@@ -1264,6 +1276,14 @@ export async function executeDagWorkflow(params: {
   const nodeOutputs = new Map<string, string>();
   const collectedSources: GroundSource[] = [...(params.reused?.sources ?? [])];
   let sqlExecutions = 0;
+  const evidence = new DagEvidence(docs);
+  /** 材料以外也允许出现在成稿里的文字：提问、沿用的查询和联网取证 */
+  const knownText = [prompt];
+  /** 写进文件的正文，和回复一起核对数字 */
+  const delivered: string[] = [];
+  /** 材料不够，提前结束，后面的节点不执行 */
+  let stoppedForData = false;
+  let held = false;
   let stepIndex = 0;
   const estMaxSteps = Math.max(orderedNodes.length + 2, 6);
   let lastTier: 'lightweight' | 'escalation' = 'lightweight';
@@ -1523,7 +1543,7 @@ ${dag.defaultWordBudget ? `总体字数预算区间：${totalBudget.min} ~ ${tot
 整体大纲全貌：
 ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' / ')})`).join('\n')}
 节点规约：${node.promptTemplate}
-要求：只输出这一节的正文（含 \`## ${i + 1}. ${sec.title}\` 标题），不要写“综上所述”结尾，也不要复述前面章节已讲过的内容。`;
+${evidence.gathered.length ? EVIDENCE_RULES : ''}要求：只输出这一节的正文（含 \`## ${i + 1}. ${sec.title}\` 标题），不要写“综上所述”结尾，也不要复述前面章节已讲过的内容。`;
 
         const secResp = await invokeGatewayModel({
           endpoint,
@@ -1532,7 +1552,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
           messages: [
             {
               role: 'user',
-              text: `${sharedContext ? `${sharedContext}\n\n` : ''}原始任务：${prompt}\n\n${priorSummaries ? `已完成前序章节摘要（注意避免重复）：\n${priorSummaries}\n\n` : ''}请撰写第 ${i + 1} 节「${sec.title}」，核心要点：${sec.keyPoints.join('；')}。`,
+              text: `${sharedContext ? `${sharedContext}\n\n` : ''}${evidence.used ? `${evidence.block()}\n\n` : ''}原始任务：${prompt}\n\n${priorSummaries ? `已完成前序章节摘要（注意避免重复）：\n${priorSummaries}\n\n` : ''}请撰写第 ${i + 1} 节「${sec.title}」，核心要点：${sec.keyPoints.join('；')}。`,
             },
           ],
           allowTools: false,
@@ -1622,10 +1642,58 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
         status: `正在执行 DAG · ${node.name}（${endpoint.modelId}）`,
       });
 
-      const allowedTools = (node.tools || []).filter(
-        (t) => t !== 'run_sql' || Boolean(workbookId)
-      );
       const upstreamText = Array.from(nodeOutputs.values()).join('\n\n');
+      const allowedTools = (node.tools || []).filter((t) => !DATA_TOOLS.includes(t));
+      const kinds = nodeSources({ tools: node.tools || [], prompt, tables: workbookId ? tables.length : 0, desktop: contextConfig?.desktopWorldIds !== undefined });
+      let dataOutput = '';
+      if (kinds.length) {
+        const from = evidence.docs.length;
+        let materials: Materials;
+        /** 一条数据都没有的原因 */
+        let empty: string[] = [];
+        try {
+          materials = await gatherMaterials({
+            // 规划每次运行都会变，只作背景：放进 prompt 会让“继续写”找不到上次停下时的材料
+            kinds, isolated: false, prompt: `${params.prompt}\n取数要求：${node.promptTemplate}`, background: [recentHistoryText, upstreamText].filter(Boolean).join('\n'),
+            docs, settings, endpoint: settings.lightweight, toolEndpoint: endpoint, workbookId, workbookName, tables,
+            disabledTables: contextConfig?.disabledTables ?? [], schema: buildSchemaPrompt(tables, contextConfig?.tableNotes),
+            worldIds: contextConfig?.desktopWorldIds, emit, signal, queryLog: params.queryLog, record: (u, ep, tier) => recordUsage(ep, tier, u),
+          });
+        } catch (error) {
+          throwIfAborted(signal);
+          if (!(error instanceof NoMaterialsError)) throw error;
+          empty = error.missing.length ? error.missing : [error.message];
+          materials = { docs: [], notes: empty, kinds, scope: '', reads: [] };
+        }
+        // 查询都成功但没有一行结果，同样没有东西可写
+        if (materials.docs.length && materials.docs.every((d) => d.data?.trace?.checks.includes(NO_ROWS))) {
+          empty = [...materials.notes, ...materials.docs.map((d) => `${d.fileName}：${NO_ROWS}`)];
+        }
+        // 附件、联网结果、沿用的查询或别的节点取到的数据仍可用来写，不必停下
+        if (empty.length && !materials.held && !docs.length && !allowedTools.length && !collectedSources.length && !params.reused?.block && !evidence.gathered.length) {
+          emit({ type: 'step_done', traceId, ok: false, detail: '没有取到可用数据', durationMs: Date.now() - t0 });
+          stoppedForData = true;
+          finalOutputText = `没有取到可用数据，已停下，没有生成报告。\n\n${empty.map((x) => `- ${x}`).join('\n')}\n\n请确认要分析的数据、字段和时间范围，再重新发送。`;
+          break;
+        }
+        if (materials.held) {
+          emit({ type: 'step_done', traceId, ok: false, detail: '材料不够，先请用户决定', durationMs: Date.now() - t0 });
+          stoppedForData = held = true;
+          finalOutputText = heldMessage(materials.held);
+          break;
+        }
+        evidence.add(materials.docs, materials.notes);
+        sqlExecutions += materials.docs.filter((d) => d.data?.kind === 'sql').length;
+        dataOutput = [`已取得并检查 ${materials.docs.length} 份材料，原文见“材料”：\n${evidence.catalog(from)}`, params.reused?.block].filter(Boolean).join('\n\n');
+        emit({ type: 'evidence_manifest', manifest: buildManifest({ docs: evidence.docs, prompt, citing: true }) });
+      }
+      if (params.reused?.block) knownText.push(params.reused.block);
+      if (kinds.length && !allowedTools.length) {
+        nodeOutputs.set(node.id, dataOutput);
+        emit({ type: 'step_done', traceId, detail: `已取得 ${evidence.gathered.length} 份材料，下游按编号引用`, durationMs: Date.now() - t0 });
+        continue;
+      }
+
       const convMessages = [
         {
           role: 'user' as const,
@@ -1671,6 +1739,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
               knownSources: collectedSources,
             });
             recordUsage(settings.lightweight, 'lightweight', searchRes.usage);
+            knownText.push(searchRes.summary);
             recordQuery(params.queryLog, { kind: 'search', at: Date.now(), query: q, summary: searchRes.summary, sources: searchRes.sources });
             for (const src of searchRes.sources) {
               // 按规范化 URL 去重，与 rankResults 的编号逻辑一致（避免带跟踪参数的同一篇重复入列）
@@ -1692,28 +1761,16 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
                 citationHint: '证据里用 [n] 引用 sources 中对应 index 的来源（编号在整个调研内唯一）；不要引用未列出的链接。',
               },
             });
-          } else if (call.name === 'run_sql' && workbookId) {
-            sqlExecutions++;
-            const sql = String(call.args.sql || '');
-            const sqlRes = await executeReadOnlySql(workbookId, sql);
-            if (sqlRes.ok) recordQuery(params.queryLog, { kind: 'sql', at: Date.now(), workbookId, sql, purpose: node.name });
-            (convMessages as unknown[]).push({
-              role: 'tool',
-              toolCallId: call.id,
-              toolName: 'run_sql',
-              toolResult: sqlRes.ok
-                ? { ok: true, rowCount: sqlRes.rowCount, columns: sqlRes.columns, rows: sqlRes.rows.slice(0, 30) }
-                : { ok: false, error: sqlRes.error },
-            });
           }
         }
       }
 
-      nodeOutputs.set(node.id, researcherText || '已完成检索取证。');
+      knownText.push(researcherText);
+      nodeOutputs.set(node.id, [dataOutput, researcherText || '已完成检索取证。'].filter(Boolean).join('\n\n'));
       emit({
         type: 'step_done',
         traceId,
-        detail: `已收集证据资料（来源 ${collectedSources.length} 条 · SQL ${sqlExecutions} 次）`,
+        detail: `已收集证据资料（来源 ${collectedSources.length} 条 · 数据 ${evidence.gathered.length} 份）`,
         durationMs: Date.now() - t0,
       });
       continue;
@@ -1731,6 +1788,13 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
         modelId: 'BudgetTracker',
         status: `正在执行 DAG · ${node.name}`,
       });
+      // 前面取过数据时校核数据，否则只统计字数
+      if (evidence.used) {
+        const problems = checkData(tables, evidence.docs, evidence.notes);
+        emit({ type: 'step_done', traceId, detail: problems.length ? `有 ${problems.length} 处需要说明：${problems.join('；')}` : '未发现问题', durationMs: 0 });
+        nodeOutputs.set(node.id, problems.length ? `代码校核发现以下问题，成稿须写明对结论的影响，不能补造数据：\n${problems.map((p) => `- ${p}`).join('\n')}` : '代码校核未发现问题。');
+        continue;
+      }
       const prevCombined = Array.from(nodeOutputs.values()).join('\n\n');
       const wc = countEffectiveWords(prevCombined);
       emit({
@@ -1777,6 +1841,8 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
 
     const nodeTools = isFinalNode ? (node.tools || []).filter((t) => t === 'create_artifact') : [];
 
+    const evidenceBlock = evidence.block();
+
     const needsTasteGate =
       (node.role === 'reviewer' || node.role === 'verifier' || isFinalNode) &&
       cognitive.tasteGateChecklist;
@@ -1784,7 +1850,7 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
     const sysPrompt = `${cognitive.stableHeader ? `${cognitive.stableHeader}\n\n` : ''}${cognitive.dynamicMemoryBlock ? `${cognitive.dynamicMemoryBlock}\n\n` : ''}你是工作流「${dag.name}」的「${node.name}」节点。
 节点职责：${node.description}
 执行规约：${node.promptTemplate}${budgetReport}${needsTasteGate ? `\n\n${cognitive.tasteGateChecklist}` : ''}
-${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重且严格通过上述「Taste 品味质检闸门」的最终 Markdown 正文（并在结尾附带一行简短的「字数与品味核验」标注）。如用户要求生成文件，调用 create_artifact。' : '请输出清晰、尖锐且可执行的中间审校/分析结论供下一节点使用。'}`;
+${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重且严格通过上述「Taste 品味质检闸门」的最终 Markdown 正文' + (evidence.used ? '' : '（并在结尾附带一行简短的「字数与品味核验」标注）') + '。如用户要求生成文件，调用 create_artifact。' : '请输出清晰、尖锐且可执行的中间审校/分析结论供下一节点使用。'}${evidence.gathered.length ? `\n\n${EVIDENCE_RULES}` : ''}`;
 
     const messagesForNode: Array<{
       role: 'user' | 'assistant' | 'tool';
@@ -1798,7 +1864,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
     }> = [
       {
         role: 'user',
-        text: `${sharedContext ? `${sharedContext}\n\n` : ''}用户需求：${prompt}\n\n前面各节点执行成果：\n${allPriorText}`,
+        text: `${sharedContext ? `${sharedContext}\n\n` : ''}${evidenceBlock ? `${evidenceBlock}\n\n` : ''}用户需求：${prompt}\n\n前面各节点执行成果：\n${allPriorText}`,
       },
     ];
 
@@ -1820,6 +1886,14 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
           const format = (
             ['markdown', 'html', 'svg', 'docx', 'pptx'].includes(formatRaw) ? formatRaw : 'markdown'
           ) as 'markdown' | 'html' | 'svg' | 'docx' | 'pptx';
+          if (evidence.gathered.length) {
+            // 引用标注不含引号，可以直接在序列化后的参数里替换。只有 Markdown 和 Word 正文能附来源列表，其余格式去掉标注
+            const raw = JSON.stringify({ ...call.args, content: typeof call.args.content === 'string' ? call.args.content : allPriorText });
+            delivered.push(raw);
+            const listed = format === 'markdown' || format === 'docx';
+            call.args = JSON.parse(listed ? evidence.number(raw, collectedSources.length > 0) : evidence.unmarked(raw));
+            if (listed) call.args.content += evidence.references(collectedSources.length > 0);
+          }
           const svgs = await traceStage('artifact.arguments', () => {
             if (call.argsError) throw new Error(call.argsError);
             return parseInlineSvgsArg(call.args.svgs);
@@ -1864,10 +1938,19 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
     finalOutputText = outlineSections.map((s) => s.draftText || '').join('\n\n') || 'DAG 工作流执行已完成。';
   }
 
+  if (evidence.used && !stoppedForData) {
+    const web = collectedSources.length > 0;
+    // 先回查原文里的数字，再换编号；说明和来源列表放在最后
+    const tail = await evidence.review([finalOutputText, ...delivered].join('\n'), knownText.join('\n'), signal);
+    finalOutputText = evidence.number(finalOutputText, web) + tail + evidence.references(web);
+    emit({ type: 'evidence_manifest', manifest: buildManifest({ docs: evidence.docs, prompt, citing: true, cited: evidence.cited }) });
+  }
+
   // 同 harness：正文里指向不存在产物的下载链接在流出前改写成“文件并未生成”
   streamTextChunks(scrubDeadArtifactLinks(finalOutputText, (id) => getStoredArtifact(id) !== null).text, emit);
 
-  emit({
+  if (held) emit({ type: 'suggestions', items: [CONTINUE] });
+  else if (!stoppedForData) emit({
     type: 'suggestions',
     items: [
       `将上面生成的成果导出为可下载的 Word (.docx) 或 Markdown (.md) 文件`,

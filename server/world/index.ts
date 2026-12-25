@@ -30,9 +30,10 @@ export {
   type WorldDiscoveryResult,
   type ProbeExternalSystemResult,
 } from './discovery.ts';
-export { runWorldTool, worldReadDetail, WORLD_TOOL_NAMES, type WorldToolName } from './tools.ts';
+export { capQueryData, packResult, parseQueryArguments, runWorldTool, worldReadDetail, WORLD_TOOL_NAMES, type WorldToolContext, type WorldToolName } from './tools.ts';
 export { GapEvidenceCollector, runRecordGap, RECORD_GAP_DECLARATION } from './gapTool.ts';
 export { GapLedger, getGapLedger, exportMarkdown, type GapRecord, type GapKind, type GapStatus } from './gaps.ts';
 export { McpWorldClient } from './protocolClient.ts';
 export { ReferenceLedger, MAX_REFERENCES_PER_FIELD } from './queryGuard.ts';
+export type { EvidenceAlignmentRecord, EvidenceCheck, EvidencePack, EvidenceRequestItem, FailedEvidence, PreparedEvidence } from './evidence.ts';
 export * from './wire.ts';

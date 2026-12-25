@@ -477,7 +477,8 @@ export class TaskManager {
       const emit = (ev: StreamEvent) => {
         if (ev.type === 'error') sawError = ev.message;
         if (ev.type === 'artifact') sawArtifact = true;
-        if (ev.type === 'route' && ev.intent === 'artifact_creation') routedToArtifact = true;
+        // 以最后一次路由为准：取材后发现材料不够、停下来问人时会改成普通回答
+        if (ev.type === 'route') routedToArtifact = ev.intent === 'artifact_creation';
         // 路由确定是“生成文档/页面产物”后，只对这一类放宽总超时：长输出是慢但健康的，
         // 真正卡死的请求由模型调用层的“无响应超时”单独、更早地中止，不靠总超时兜底。
         if (ev.type === 'route' && ev.intent === 'artifact_creation' && task.tier === 'native') {
@@ -633,6 +634,12 @@ export class TaskManager {
       parts.push({ kind: 'data', name: 'artifact', payload: ev.artifact });
     } else if (ev.type === 'sources') {
       parts.push({ kind: 'data', name: 'sources', payload: ev.items });
+    } else if (ev.type === 'evidence_manifest') {
+      // 成稿后的清单替换写作前的那份
+      const part = { kind: 'data' as const, name: 'evidence_manifest', payload: ev.manifest };
+      const at = parts.findIndex((o) => o.kind === 'data' && o.name === part.name);
+      if (at < 0) parts.push(part);
+      else parts[at] = part;
     }
   }
 

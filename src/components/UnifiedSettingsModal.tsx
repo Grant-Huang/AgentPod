@@ -74,6 +74,8 @@ import { GlossaryPanel } from './GlossaryPanel';
 import { HeaderToast, type HeaderToastMessage } from './HeaderToast';
 import { WorldSettingsPanel } from './WorldSettingsPanel';
 import { AnalysisCatalogPanel } from './AnalysisCatalogPanel';
+import { KnowledgeCandidates } from './KnowledgeCandidates';
+import { MetricChecks } from './MetricChecks';
 import { KnowledgePanel } from './KnowledgePanel';
 import { WorkflowTemplatePanel } from './WorkflowTemplatePanel';
 import {
@@ -1627,7 +1629,13 @@ export function UnifiedSettingsModal({
           {surface === 'assets' && showAnalyses && onStartAnalysis && (
             <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} onPostToChat={onPostAnalysisToChat} settings={settings} />
           )}
-          {surface === 'assets' && showKnowledge && <KnowledgePanel />}
+          {surface === 'assets' && showKnowledge && (
+            <>
+              <MetricChecks settings={settings} />
+              <KnowledgeCandidates settings={settings} />
+              <KnowledgePanel />
+            </>
+          )}
           <div className={surface === 'assets' && (showAnalyses || showKnowledge) ? 'hidden' : 'contents'}>
 
           {activeGroup === 'knowledge' && knowledgeSubTab !== 'glossary' && (
@@ -1970,6 +1978,24 @@ export function UnifiedSettingsModal({
                           className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
                         />
                         <span>启用自动熔断升级</span>
+                      </label>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-xs font-medium text-slate-800">取数与分析分段（试验）</div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          分析原因、给建议或写短报告时，先取齐数据并检查，再单独写分析；材料不够会先停下来问您。会多调用几次模型
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800 whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draft.splitAnalysis)}
+                          onChange={(e) => applyGatewaySettings((d) => ({ ...d, splitAnalysis: e.target.checked || undefined }))}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span>启用分段</span>
                       </label>
                     </div>
 
