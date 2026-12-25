@@ -384,6 +384,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── SettingsSurfaces.tsx # 资产中心与设置弹窗的接线
 │       ├── FileDropZone.tsx   # 整页拖放上传
 │       ├── AssistantMessageView.tsx # 一条助手消息：思考轨迹、正文、看板、来源与产物
+│       ├── EvidenceManifestView.tsx # 回复下方的证据清单：报告用了哪些数据
 │       ├── JudgeReportView.tsx# A/B 结构化评测报告视图
 │       ├── DesktopWorkspace.tsx         # 制造工作桌面多标签工作区、沙箱画布与固化入口
 │       ├── DesktopCanvas.tsx            # 桌面沙箱画布、宿主桥接与区块核验
@@ -442,7 +443,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── WORLD_ADAPTER.md                   # 外部系统接入层设计（stdio / Streamable HTTP）
     ├── WORLD_CARD_V1_1.md                 # 世界能力卡片 v1.1（描述扩展）
     ├── WORLD_CARD_V1_2.md                 # 世界能力卡片 v1.2（命名查询 query）
-    ├── EVIDENCE_PACK.md                   # 证据包协议草案：取数与分析的分界，AgentPod 尚未使用
+    ├── EVIDENCE_PACK.md                   # 证据包协议草案：取数与分析的分界；AgentPod 已有证据清单，尚未提交取数清单
     ├── WORLD_GAP_LEDGER.md                # 外部世界数据缺口账本（Gap Ledger）
     ├── FEATURE_MAP.md                     # 功能地图：功能 → 代码 → 自动测试 → 验证等级
     ├── MOM_MCP_GAP.md                     # MOM-MCP 对接缺口记录（含基线提交与实测结果）

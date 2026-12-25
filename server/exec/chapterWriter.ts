@@ -16,6 +16,7 @@ import { applyCuts, applySeams, dropClaims, numberHints, seams, termHints } from
 import { factNote, factProblem, factRequest, mustRemove, parseFacts, type Doubt, type FactResult } from './factCheck.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
+import { buildManifest } from './evidenceManifest.ts';
 import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure } from './chapterFigure.ts';
 import {
   MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
@@ -615,6 +616,9 @@ export async function writeChapters(p: {
 }) {
   const { plan, prompt, docs, settings, emit, signal } = p;
   const citing = needsCitations(docs);
+  // 只换格式时，这句提问没有给报告添内容
+  const manifestInput = { docs, citing, prompt: p.exportOnly && !p.editNote ? undefined : prompt };
+  emit({ type: 'evidence_manifest', manifest: buildManifest(manifestInput) });
   const internal = docs.some((d) => d.data);
   const plain: Stage = { endpoint: p.endpoint ?? settings.lightweight, tier: 'lightweight' };
   const stages: Stages = p.stages ?? { cards: plain, outline: plain, sections: plain };
@@ -1599,6 +1603,7 @@ export async function writeChapters(p: {
     const artifact = await produce(plan.format);
     throwIfAborted(signal);
     emit({ type: 'artifact', artifact });
+    emit({ type: 'evidence_manifest', manifest: buildManifest({ ...manifestInput, cited: citedDocs(current, citing ? docs : []) }) });
     emit({
       type: 'tool_result',
       traceId,

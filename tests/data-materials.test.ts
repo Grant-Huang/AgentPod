@@ -186,6 +186,26 @@ it('四种来源混用：同一套两道审核，素材写明出处、时间和�
   assert.match(r.file, /<li id="ref-1"><a href="https:\/\/site\.com/);
   assert.match(r.file, /表格查询：汇总0 · 工作簿「/);
   assert.match(r.file, /知识库 · 已审核且有效的条款 1 条/);
+  // 证据清单：写作前先发一份，成稿后换成带引用编号的；只记出处与指纹
+  const manifests = r.events.flatMap((e) => (e.type === 'evidence_manifest' ? [e.manifest] : []));
+  assert.deepEqual(manifests.map((m) => m.status), ['drafting', 'delivered']);
+  const items = manifests[1].items;
+  assert.deepEqual(items.map((x) => x.kind), ['web', 'sql', 'world', 'world', 'knowledge', 'prompt']);
+  assert.deepEqual(items.map((x) => x.ref), [1, 2, 3, 4, 5, undefined]);
+  const late = items[3];
+  assert.match(late.source, /实例 plant-a/);
+  assert.match(late.params!, /ref-WO-1/);
+  assert.ok(late.times.some((t) => t.startsWith('本机接收')));
+  assert.ok(late.checks.some((x) => x.includes('root_cause')), late.checks.join());
+  assert.equal(late.alignment, 'unconfirmed');
+  assert.ok(late.mappingVersion);
+  assert.match(items[1].params!, /^SELECT COUNT/);
+  assert.equal(items[5].source, '用户提供，未核对');
+  assert.ok(items.every((x) => /^sha256:[0-9a-f]{64}$/.test(x.digest)));
+  // 不带业务数据原文
+  assert.doesNotMatch(JSON.stringify(manifests), /late_seconds|"rows"|"tables"|fullText/);
+  // 任务产出里只留最后一份
+  assert.deepEqual(r.task.outputs.filter((o) => o.kind === 'data' && o.name === 'evidence_manifest').length, 1);
   // 内部数据不进检索词规划和搜索
   const planning = calls.find((c) => c.text.includes('{"queries":["检索词"]}'))!.text;
   assert.doesNotMatch(planning + searches.join(), /条款R1|late_seconds|条数/);
