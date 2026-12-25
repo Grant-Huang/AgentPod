@@ -427,7 +427,9 @@ export async function runWorldTool(
         ),
       };
     }
-    const worldId = String(args.world_id ?? '');
+    const worldId = String(args.world_id ?? '').trim();
+    // 漏填编号不是权限问题：如实说缺参数，否则模型会把它转述成“账号无权访问”，让用户去查授权
+    if (!worldId) return { ok: false, code: 'INVALID_ARGUMENT', error: '缺少 world_id，请填 world_list 返回的 world_id 后重试；这不是权限问题' };
     if (name === 'world_describe') {
       const { caps, operations } = await reg.visibleOperations(worldId);
       return describeForModel(worldId, caps, operations, {

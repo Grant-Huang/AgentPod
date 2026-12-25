@@ -55,10 +55,32 @@ describe('区块核验内核', () => {
     }
   });
 
+  it('嵌套的同名明细数组是业务数据：按工序分层不当成信封里的操作编号（#271 第 3 项）', () => {
+    const data = { operation: 'x.read', layers: { operation: [{ key: 'inspection', defective_quantity: 5 }] } };
+    const layered = desktopBlockEngine.evaluateBlock(list('data.layers.operation', ['key', 'defective_quantity']), root(data));
+    assert.equal(layered.ok, true, layered.reason);
+    // 信封里的标量，以及顶层同名字段，仍然不能当业务数据
+    assert.equal(desktopBlockEngine.evaluateBlock(num('data.operation'), root(data)).state, 'metadata_only');
+    assert.equal(desktopBlockEngine.evaluateBlock(list('data.source', ['a']), root({ source: [{ a: 1 }] })).state, 'metadata_only');
+    assert.equal(desktopBlockEngine.evaluateBlock(num('data.page.limit'), root({ page: { limit: 5 } })).state, 'metadata_only');
+  });
+
+  it('比率缺分母字段时指出分母，不怪到分子头上（#271 第 3 项）', () => {
+    const r = desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'ratio', field: 'bad', denominator: 'shipped' } }), root({ items: [{ bad: 3 }] }));
+    assert.equal(r.state, 'missing_path');
+    assert.match(r.reason ?? '', /分母字段「shipped」在回包里不存在（可用列：bad）/);
+    const empty = desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'ratio', field: 'bad', denominator: 'n' } }), root({ items: [{ bad: 3, n: null }] }));
+    assert.equal(empty.state, 'all_null');
+  });
+
   it('列部分缺失也不放行：不能只有一列读对', () => {
     const r = desktopBlockEngine.evaluateBlock(list('data.items', ['a', 'ghost']), root({ items: [{ a: 1 }] }));
     assert.equal(r.ok, false);
     assert.match(r.reason ?? '', /ghost/);
+    // 原因里带真实列名，规划下一轮不用再猜；只有名称，没有数值
+    const wrong = desktopBlockEngine.evaluateBlock(list('data.items', ['operation']), root({ items: [{ key: 'SECRET-1', qty: 5 }] }));
+    assert.match(wrong.reason ?? '', /可用列：key、qty/);
+    assert.doesNotMatch(wrong.reason ?? '', /SECRET-1/);
   });
 
   it('用户确认过的可选区块允许空状态，且必须写明原因；没确认就不行', () => {

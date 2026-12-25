@@ -203,6 +203,10 @@ describe('分析目录接口与限定范围运行', () => {
     assert.equal(tools.includes('world_query'), false);
     const autoTools = selectToolsForWorkflow('general_qa', [], false, '看看 L1 产线班次产能', 'auto');
     assert.equal(autoTools.includes('world_query'), true);
+    // 一句话同时问新闻和工厂：两边的工具都要给（#271 第 4 项）；只问新闻时不带工厂工具
+    const mixed = selectToolsForWorkflow('news_search', [], false, '今天有什么制造业新闻？我们工厂今天做了多少件，上一班怎么样？', 'auto');
+    assert.equal(mixed.includes('world_query') && mixed.includes('web_search'), true);
+    assert.equal(selectToolsForWorkflow('news_search', [], false, '今天有什么制造业新闻？', 'auto').includes('world_query'), false);
   });
 
   it('按 MOM-MCP 三个必填参数查询，拒绝日期错配、资产排除和失效的验证', async () => {

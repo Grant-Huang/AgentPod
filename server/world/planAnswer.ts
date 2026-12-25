@@ -18,6 +18,27 @@
  */
 export const WORLD_PROMPT_RE = /(工单|世界|外部系统|MES|MOM|设备|产线|车间|事件|停机|报警|world)/i;
 
+/**
+ * 工厂现场的业务词：产线、班次、班组、工位、工序、节拍、产能、人手、排班……
+ * 也认“上一班”“我们工厂”这类口语；“上一班车”“本厂商”不算。
+ */
+const PLANT_TERMS = /(产线|生产线|班次|班组|工位|工段|工序|节拍|产能|人手|排班|人员配置|在制|换型|停机|达成率|不良(?:数|品|件|率)|(?:上一个?|上个|当)班(?!级|车|机|飞|地铁|高铁)|(?:我们|咱们|本|我)的?(?:工厂|厂)(?!商|家|牌))/;
+/** 具体到某个对象：形如 LINE-A / WA-VMC-A 的编号、ISO 日期、带量词的数量（115 件） */
+const CONCRETE_ENTITY = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}|\d+\s*(?:件|台|个|套|人|pcs)/i;
+/** 纯概念解释的开头（"什么是节拍时间"）：没有具体对象时不强制查世界 */
+const EXPLAIN_LEAD = /^(请)?(解释|什么是|为什么|怎么理解|如何理解|简述|概括|翻译|润色)/;
+
+export function asksAboutPlantEntities(text: string): boolean {
+  if (!PLANT_TERMS.test(text)) return false;
+  const concrete = CONCRETE_ENTITY.test(text);
+  return concrete || !EXPLAIN_LEAD.test(text);
+}
+
+/** 提问是否需要外部系统的数据：外部系统词或工厂现场词，任一命中即算。工具暴露、预算与“该查没查”识别共用 */
+export function asksAboutWorld(text: string): boolean {
+  return WORLD_PROMPT_RE.test(text) || asksAboutPlantEntities(text);
+}
+
 /** 回答里出现世界工具名：模型在"讲"工具而不是"用"工具 */
 const TOOL_NAME = /\bworld_(?:list|describe|observe|poll|query)\b/i;
 

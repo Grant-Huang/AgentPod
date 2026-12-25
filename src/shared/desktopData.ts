@@ -12,7 +12,8 @@ export function businessFields(rows: unknown[]): string[] {
       for (const child of value.slice(0, 10)) visit(child, path, depth + 1);
     } else if (typeof value === 'object') {
       for (const [k, v] of Object.entries(value)) {
-        if (!metadata.test(k)) visit(v, path ? path + '.' + k : k, depth + 1);
+        // 嵌套在业务对象里的同名明细数组是业务数据（如 layers.operation 是“按工序分层”），与 desktopBlockCore 同一口径
+        if (!metadata.test(k) || (path && Array.isArray(v))) visit(v, path ? path + '.' + k : k, depth + 1);
       }
     } else if (path && (typeof value === 'boolean' || Number.isFinite(value) || (typeof value === 'string' && value.trim()))) {
       fields.add(path.slice(0, 160));

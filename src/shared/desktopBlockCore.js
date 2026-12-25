@@ -56,6 +56,15 @@ export function createDesktopBlockEngine() {
     return parts[parts.length - 1];
   }
 
+  /**
+   * 信封与分页字段只出现在回包顶层或 data 下一层。更深处的同名明细数组是业务数据：
+   * 例如 data.layers.operation 是“按工序分层”的明细，不是信封里的操作编号。
+   */
+  function isMetadataPath(path, hit) {
+    if (!METADATA.test(lastKey(path))) return false;
+    return !(hit.found && Array.isArray(hit.value) && String(path).split('.').length > 2);
+  }
+
   function fmtScalar(v) {
     if (typeof v === 'number') return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(v) >= 1 ? 2 : 4 });
     if (typeof v === 'boolean') return v ? 'true' : 'false';
@@ -104,13 +113,23 @@ export function createDesktopBlockEngine() {
     return { ok: false, state: state, reason: reason, visible: [], signature: state };
   }
 
+  /** 读错列名时附上真实列名（只有名称，不带数值），让规划下一轮照着改，不用再猜 */
+  function availableColumns(rows) {
+    var names = [];
+    rows.slice(0, 20).forEach(function (r) {
+      Object.keys(r || {}).forEach(function (k) { if (names.indexOf(k) < 0) names.push(k); });
+    });
+    if (!names.length) return '';
+    return '（可用列：' + names.slice(0, 16).join('、') + (names.length > 16 ? ' 等' : '') + '）';
+  }
+
   /** 明细表：校验声明的列，并给出要展示的行。纯明细区块与「统计 + 明细」区块共用 */
   function evaluateTable(block, rows) {
     var cols = block.columns.map(function (c) { return typeof c === 'string' ? { key: c } : c; });
     var present = cols.filter(function (c) { return rows.some(function (r) { return pick(r, c.key).found; }); });
-    if (!present.length) return fail('no_column', '声明的列 ' + cols.map(function (c) { return c.key; }).join('、') + ' 在回包里都不存在');
+    if (!present.length) return fail('no_column', '声明的列 ' + cols.map(function (c) { return c.key; }).join('、') + ' 在回包里都不存在' + availableColumns(rows));
     var missingCols = cols.filter(function (c) { return present.indexOf(c) < 0; }).map(function (c) { return c.key; });
-    if (missingCols.length) return fail('missing_path', '列「' + missingCols.join('、') + '」在回包里不存在');
+    if (missingCols.length) return fail('missing_path', '列「' + missingCols.join('、') + '」在回包里不存在' + availableColumns(rows));
     var shown = rows.slice(0, MAX_ROWS).map(function (r) {
       var o = {};
       cols.forEach(function (c) {
@@ -140,8 +159,8 @@ export function createDesktopBlockEngine() {
     var problems = checkShape(block);
     if (problems.length) return fail('missing_path', problems[0]);
     var path = String(block.path);
-    if (METADATA.test(lastKey(path))) return fail('metadata_only', '路径「' + path + '」是信封或分页元数据，不是业务数据');
     var hit = pick(root, path);
+    if (isMetadataPath(path, hit)) return fail('metadata_only', '路径「' + path + '」是信封或分页元数据，不是业务数据');
     if (!hit.found) return fail('missing_path', '真实回包里没有路径「' + path + '」');
     var v = hit.value;
     var allowEmpty = block.allowEmpty && block.allowEmpty.confirmed === true;
@@ -216,7 +235,7 @@ export function createDesktopBlockEngine() {
     if (c.kind === 'vsm') ['move', 'wip', 'count', 'order'].forEach(function (k) { if (c[k]) keys.push(c[k]); });
     if (c.kind === 'trend') keys = keys.concat(c.series.map(function (s) { return s.key; }));
     var absent = keys.filter(function (k) { return !rows.some(function (r) { return pick(r, k).found; }); });
-    if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在');
+    if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在' + availableColumns(rows));
     var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend, vsm: vsm }[c.kind];
     var out = draw(c, rows, root, titleOf);
     if (!out.ok) return out;
@@ -511,8 +530,11 @@ export function createDesktopBlockEngine() {
       if (d.agg === 'ratio') dens.push(bv);
     }
     if (!nums.length) {
-      var seen = rows.some(function (r) { return pick(r, d.field).found; });
-      return fail(seen ? 'all_null' : 'missing_path', '输入字段「' + d.field + '」' + (seen ? '没有有效数值' : '在回包里不存在'));
+      var has = function (key) { return rows.some(function (r) { return pick(r, key).found; }); };
+      // 先指出真正缺的那个字段：缺分母时不能怪到分子头上，否则会照着错误的提示去改
+      var absent = [d.field].concat(d.agg === 'ratio' ? [d.denominator] : []).filter(function (k) { return !has(k); });
+      if (absent.length) return fail('missing_path', absent.map(function (k) { return (k === d.field ? '输入字段「' : '分母字段「') + k + '」'; }).join('、') + '在回包里不存在' + availableColumns(rows));
+      return fail('all_null', '输入字段「' + d.field + '」' + (d.agg === 'ratio' ? '与分母「' + d.denominator + '」没有同时有效的数值' : '没有有效数值'));
     }
     var out;
     var sum = nums.reduce(function (s, x) { return s + x; }, 0);

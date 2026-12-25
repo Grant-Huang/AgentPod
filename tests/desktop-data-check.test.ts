@@ -16,6 +16,8 @@ it('试读和预览拒绝空列表、仅元数据、全空嵌套、错误及写�
   assert.equal(previewHasData({ ok: true, dryRun: true, data: { qty: 1 } }), false);
   assert.equal(previewHasData({ ok: true, objects: [{ state: { qty: 0 } }] }), true);
   assert.deepEqual(businessFields([{ rows: [{ qty: 0, active: false, desc: '' }] }]), ['rows.active', 'rows.qty']);
+  // 按工序分层的明细要列给规划，信封里的操作编号不列
+  assert.deepEqual(businessFields([{ operation: 'x.read', layers: { operation: [{ key: 'a', qty: 1 }] } }]), ['layers.operation.key', 'layers.operation.qty']);
 });
 
 it('高推理 Agent 先看卡片，试读后只复核字段，缺口阻止签发；不执行写入', async () => {
