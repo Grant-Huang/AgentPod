@@ -1304,7 +1304,29 @@ describe('#306 W2 设计决定', () => {
       assert.deepEqual(['产量趋势', '良率趋势', '产量', '良率'].map(m => hits(d, m)), [false, false, true, true]);
     }
     const one = decisionsForTurn([], [user('去掉产量')], 1, now);
-    assert.equal(hits(decisionsForTurn(one, [user('去掉产量'), user('恢复产量和良率')], 2, gone), '产量'), false);
+    assert.equal(hits(decisionsForTurn(one, [user('去掉产量'), user('恢复产量和良率')], 2, spec({ metrics: ['良率'] })), '产量'), false);
+
+    // 恢复一张组合图只放行这张图，单项的排除不变；下一轮带回单项仍拦截，再次排除后例外失效
+    for (const first of ['去掉产量', '去掉产量和良率']) {
+      const rest = spec({ metrics: first === '去掉产量' ? ['良率'] : ['库存'] });
+      const before = decisionsForTurn([], [user(first)], 1, now);
+      const say = [user(first), user('恢复产量与良率对比图')];
+      const second = decisionsForTurn(reopen(before), say, 2, rest);
+      const third = decisionsForTurn(reopen(second), [...say, user('把库存放到最上面')], 3, rest);
+      const { blocks: [b] } = spec();
+      const block = { ...b, label: '产量和良率对比', columns: [{ key: 'qty', label: '产量' }] };
+      for (const d of [second, third, decisionsForTurn(reopen(third), [last], 4, rest)]) {
+        assert.equal(reintroducesExcluded(spec({ metrics: ['产量与良率对比图', '产量与良率对比图（近7天）'], blocks: [block] }), d), false, first);
+        for (const m of ['产量', '产量趋势', '产量与库存对比图']) assert.equal(hits(d, m), true, first + m);
+        assert.equal(hits(d, '良率'), first !== '去掉产量', first);
+      }
+      assert.equal(hits(decisionsForTurn(reopen(third), [...say, user('去掉产量')], 5, rest), '产量与良率对比图'), true);
+    }
+    for (const text of ['恢复产量与良率双轴图', '恢复产量和良率关系图', '恢复产量和库存的联动图', '恢复产量和良率以外的指标', '恢复产量和良率相关性', '恢复产量和良率趋势']) {
+      assert.equal(hits(decisionsForTurn(off, [user(text)], 2, spec({ metrics: ['库存', '良率'] })), '产量'), true, text);
+    }
+    assert.equal(hits(decisionsForTurn([], [user('去掉 OEE'), user('恢复OEE和良率关系图')], 2), 'OEE'), true);
+    assert.equal(hits(decisionsForTurn([], [user('去掉 OEE'), user('恢复OEE和良率关系图')], 2), 'OEE 与良率关系图'), false);
 
     // 组合图：原话没有“图”字、连接词也不同，重开后仍拦截，直到明确恢复
     const chart = spec({ metrics: ['产量', '良率', '产量与良率对比图'] });
@@ -1325,6 +1347,8 @@ describe('#306 W2 设计决定', () => {
     const { blocks: [base], bindings: [binding] } = spec();
     const withArgs = (label: string) => spec({ metrics: [], blocks: [{ ...base, label, arguments: { metric: 'oee' } }], bindings: [{ ...binding, arguments: { metric: 'oee' } }] });
     assert.deepEqual([reintroducesExcluded(withArgs('OEE 趋势'), oee), reintroducesExcluded(withArgs('设备明细'), oee)], [false, true]);
+    for (const m of ['OEE 趋势（近7天）', '设备 OEE 趋势']) assert.equal(hits(oee, m), false, m);
+    for (const m of ['OEE 趋势与 OEE', 'OEE', 'OEE 统计']) assert.equal(hits(oee, m), true, m);
     const trend = { ...base, label: '产量趋势', columns: [{ key: 'qty', label: '产量' }] };
     const qty = decisionsForTurn([], [user('去掉产量'), user('恢复产量趋势')], 2);
     assert.deepEqual(excludedInPage("<script>c({ label: '产量' }); c({ title: '产量趋势' })</script>", qty, [trend]), []);

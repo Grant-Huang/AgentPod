@@ -21,10 +21,10 @@ const bare = (s: string) => s.replace(/走势/g, '趋势').replace(/(?:图表|�
 /**
  * 命令里的对象名。只有各部分都能对上规格里已有的名称（或以前决定过的对象）时，才把“OEE 和良率”拆成多项；
  * “不要分开显示产量和良率”“去掉产量与良率双轴图”这类说法列不完，对不上就按一个对象处理，宁可少拆，不能误删。
- * excluded 只在恢复命令里传入：要恢复的东西通常已不在规格里，只要有一部分属于已排除的对象就拆开；恢复不会删除内容。
+ * restoring 只在恢复命令里传入，是当前已排除的对象，规则见 restoreTargets。
  * 返回空数组表示无法确定，按原话保留。
  */
-function commandTargets(raw: string, known: string[], excluded: string[] = []): string[] {
+function commandTargets(raw: string, known: string[], restoring?: string[]): string[] {
   // 只认“除了…”“除…外”；“除尘能耗”是名称
   if (/^除了|^除.+外$/.test(raw.trim())) return []; // “除了产量和良率都不要放”要保留的正是这些
   const strip = (s: string) => compact(s).replace(/(?:指标|组件)$/, '');
@@ -33,15 +33,28 @@ function commandTargets(raw: string, known: string[], excluded: string[] = []): 
   if (parts.length > 1) {
     const names = known.map(compact);
     if (!names.includes(whole)) {
+      if (restoring) return restoreTargets(whole, parts, names, restoring);
       if (parts.every(p => known.some(n => mentions(n, { target: p, restored: [] }, false)))) return parts;
       const same = names.find(n => bare(joined(n)) === bare(joined(whole)));
       if (same) return [same];
-      if (parts.some(p => excluded.some(target => mentions(p, { target, restored: [] }, false)))) return parts;
       if (/[\s、]/.test(raw.trim())) return [];
     }
     return [whole];
   }
   return /^[\p{L}\p{N}_-]+$/u.test(raw.replace(/\s*(?:指标|组件)$/, '')) ? [whole] : [];
+}
+
+/**
+ * “恢复产量和良率”是逐项恢复；“恢复产量与良率对比图”只恢复那一张图，不能顺带解除“产量”的排除。
+ * 只有每一部分都是已排除的对象（或规格里已有的名称）才拆；前面是单项原名、最后一段带“趋势、对比、图”等展示形式时指一个整体。
+ * 其余说法（“……以外的指标”“……关系图”）整句记为一个名称，只放行同名组件。
+ */
+function restoreTargets(whole: string, parts: string[], names: string[], excluded: string[]): string[] {
+  const same = names.find(n => bare(joined(n)) === bare(joined(whole)));
+  if (same) return [same];
+  const isExcluded = (p: string) => excluded.some(t => sameItem(p, t));
+  const asOne = DISPLAY_SUFFIX.test(parts.at(-1)!) && parts.slice(0, -1).some(p => !DISPLAY_SUFFIX.test(p));
+  return !asOne && parts.some(isExcluded) && parts.every(p => isExcluded(p) || names.includes(p)) ? parts : [whole];
 }
 
 /** 识别“去掉 X”“X 先别放”“恢复 X”这类单句命令，返回动作和对象原文；不是单句命令时返回 undefined。 */
@@ -59,7 +72,7 @@ function matchCommand(text: string): { kind: 'exclude' | 'restore'; raw: string 
 // 一句话可以指向多个对象，每个对象各得一条决定，之后可以分别恢复。known 是规格里已有的名称，excluded 是已排除的对象。
 function parse(text: string, revision: number, known: string[] = [], excluded: string[] = []): DesignDecision[] {
   const command = matchCommand(text);
-  const targets = command ? commandTargets(command.raw, known, command.kind === 'restore' ? excluded : []) : [];
+  const targets = command ? commandTargets(command.raw, known, command.kind === 'restore' ? excluded : undefined) : [];
   return command && targets.length ? targets.map(target => ({ kind: command.kind, target, text, revision }))
     : [{ kind: 'instruction', target: '', text, revision }];
 }
@@ -100,7 +113,7 @@ export function decisionsForTurn(raw: unknown, messages: Array<{ role: string; t
       // 后说的算：排除“产量”时，之前单独恢复的“产量趋势”一并失效；之后再恢复的保留为例外。
       if (item.kind === 'exclude' && item.target) {
         for (const [k, d] of active) {
-          if (d.kind === 'restore' && d.target !== item.target && sameItem(d.target, item.target)) active.delete(k);
+          if (d.kind === 'restore' && d.target !== item.target && isVariant(d.target, item.target)) active.delete(k);
         }
       }
       active.set(id(item), prior?.text === text ? prior : item);
@@ -126,16 +139,21 @@ function sameItem(raw: string, target: string): boolean {
   }
 }
 
+/** 恢复的名称去掉载体词后用于比较。“恢复产量图”去掉后就是被排除的“产量”，此时用原文，避免整类放行 */
+const restoredName = (restored: string, target: string) => bare(joined(restored)) === target ? restored : bare(joined(restored));
+
+/** 恢复的名称是否涉及被排除的对象：更具体的单项（“产量趋势”），或含有它的组合图（“产量与良率对比图”） */
+const isVariant = (name: string, target: string) => sameItem(name, target) || splitJoined(name).some(p => sameItem(p, target) || mentions(p, { target, restored: [] }, false));
+
 /**
  * 名称是不是用户单独恢复的那一项。“产量趋势图”和“产量趋势”是同一项，但“产量统计”不是，
  * 所以这里只忽略“图、卡、组件”这类载体词和时间前缀，不能像 sameItem 那样把“趋势”也去掉。
  */
 function sameRestored(raw: string, restored: string, target: string): boolean {
   if (raw.length > 80) return false;
-  // “恢复产量图”去掉载体词后就是被排除的“产量”，按原文比较，避免整类放行
-  const wanted = bare(restored) === target ? restored : bare(restored);
-  for (let head = compact(raw); ; head = head.replace(SCOPE_PREFIX, '')) {
-    if (head === restored || bare(head) === wanted) return true;
+  const wanted = restoredName(restored, target);
+  for (let head = joined(raw); ; head = head.replace(SCOPE_PREFIX, '')) {
+    if (head === joined(restored) || bare(head) === wanted) return true;
     if (!SCOPE_PREFIX.test(head)) return false;
   }
 }
@@ -146,11 +164,16 @@ interface Exclusion { target: string; restored: string[] }
 
 /** 一段组件文字是否指向被排除的对象。英文代号按边界匹配，中文按去掉修饰词后的整词匹配。 */
 function mentions(raw: string, exclusion: Exclusion, split = true): boolean {
-  const { target } = exclusion;
+  const { target, restored } = exclusion;
+  if (isRestored(raw, exclusion)) return false;
   // Targets are normalized command identifiers (letters, digits, _ and -).
   // Match Latin codes inside Chinese labels, but not inside a different code.
   if (/^[a-z0-9_-]+$/.test(target)) {
-    if (isRestored(raw, exclusion)) return false;
+    // “设备 OEE 趋势（近7天）”里已恢复的“OEE趋势”先去掉，再看剩下的文字是否还提到该代号
+    for (const r of restored) {
+      const letters = [...restoredName(r, target)].map(c => c.replace(/[^\p{L}\p{N}]/u, '\\$&'));
+      raw = raw.normalize('NFKC').replace(new RegExp('(?<![a-z0-9])' + letters.join('\\s*'), 'gi'), ' ');
+    }
     // 字段名常写成 oeeRate 或 OEEValue，先按驼峰拆开，否则会漏掉被排除的字段。
     const split = key(raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2'));
     // oee2 是同一代号的编号副本，只认一位数字；代号太短或本身以数字结尾时不放宽，避免 line1 命中 line12、iso 命中 ISO9001。
@@ -162,7 +185,7 @@ function mentions(raw: string, exclusion: Exclusion, split = true): boolean {
   const hit = (name: string) => sameItem(name, target) && !isRestored(name, exclusion);
   // 整体先比一次：“OEE 与良率双轴图”这类名称本身带空格
   return hit(compact(raw)) || key(raw).split(/[\s，,。；;:：、/「」()]+/u)
-    .some(part => [part, ...(split ? splitJoined(part) : [])].some(hit));
+    .some(part => !isRestored(part, exclusion) && [part, ...(split ? splitJoined(part) : [])].some(hit));
 }
 
 function strings(value: unknown): string[] {
@@ -174,7 +197,7 @@ function strings(value: unknown): string[] {
 /** 当前生效的排除项，各自带上用户后来单独恢复的例外。 */
 export const exclusions = (decisions: DesignDecision[] = []): Exclusion[] =>
   decisions.filter(d => d.kind === 'exclude' && d.target).map(({ target }) => ({
-    target, restored: decisions.filter(d => d.kind === 'restore' && d.target !== target && sameItem(d.target, target)).map(d => d.target),
+    target, restored: decisions.filter(d => d.kind === 'restore' && d.target !== target && isVariant(d.target, target)).map(d => d.target),
   }));
 const sameSource = (a: { worldId: string; operationId: string }, b: { worldId: string; operationId: string }) =>
   a.worldId === b.worldId && a.operationId === b.operationId;
