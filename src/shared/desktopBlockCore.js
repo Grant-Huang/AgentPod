@@ -123,6 +123,13 @@ export function createDesktopBlockEngine() {
     return '（可用列：' + names.slice(0, 16).join('、') + (names.length > 16 ? ' 等' : '') + '）';
   }
 
+  /** 路径停在明细的上一层时，列出下面有数据的明细路径（如 data.layers 下的 data.layers.operation） */
+  function nestedLists(path, v) {
+    if (!v || typeof v !== 'object') return '';
+    var lists = Object.keys(v).filter(function (k) { return Array.isArray(v[k]) && v[k].length; });
+    return lists.length ? '（可用明细：' + lists.slice(0, 16).map(function (k) { return path + '.' + k; }).join('、') + '）' : '';
+  }
+
   /** 明细表：校验声明的列，并给出要展示的行。纯明细区块与「统计 + 明细」区块共用 */
   function evaluateTable(block, rows) {
     var cols = block.columns.map(function (c) { return typeof c === 'string' ? { key: c } : c; });
@@ -172,7 +179,7 @@ export function createDesktopBlockEngine() {
       return { ok: true, state: 'ok', value: v, visible: [fmtScalar(v)], signature: 'ok|' + block.type };
     }
 
-    if (!Array.isArray(v)) return fail('type_error', '路径「' + path + '」应为数组，实际是 ' + (v == null ? 'null' : typeof v));
+    if (!Array.isArray(v)) return fail('type_error', '路径「' + path + '」应为数组，实际是 ' + (v == null ? 'null' : typeof v) + nestedLists(path, v));
     if (v.length === 0) {
       if (allowEmpty) {
         return { ok: true, state: 'empty', rows: 0, value: null, columns: [], visible: [], allowedEmpty: true,

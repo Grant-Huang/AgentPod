@@ -59,6 +59,10 @@ describe('区块核验内核', () => {
     const data = { operation: 'x.read', layers: { operation: [{ key: 'inspection', defective_quantity: 5 }] } };
     const layered = desktopBlockEngine.evaluateBlock(list('data.layers.operation', ['key', 'defective_quantity']), root(data));
     assert.equal(layered.ok, true, layered.reason);
+    // 路径停在上一层时，提示里给出下面的明细路径
+    const upper = desktopBlockEngine.evaluateBlock(list('data.layers', ['key']), root(data));
+    assert.equal(upper.state, 'type_error');
+    assert.match(upper.reason ?? '', /可用明细：data\.layers\.operation/);
     // 信封里的标量，以及顶层同名字段，仍然不能当业务数据
     assert.equal(desktopBlockEngine.evaluateBlock(num('data.operation'), root(data)).state, 'metadata_only');
     assert.equal(desktopBlockEngine.evaluateBlock(list('data.source', ['a']), root({ source: [{ a: 1 }] })).state, 'metadata_only');
