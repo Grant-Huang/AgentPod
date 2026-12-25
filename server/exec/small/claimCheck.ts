@@ -2,7 +2,8 @@
  * 小模型版：成稿的最终核对，全部由代码完成，不经任何模型。
  * 1 张冠李戴：句子里跟在某个对象后面的数字，必须出现在素材中含有该对象的行里；
  * 2 改判：把代码判断之外的对象说成瓶颈；
- * 3 把无数据写成 0%。
+ * 3 把无数据写成 0%；
+ * 4 代码认定不了瓶颈时，正文、标题或图示仍指定一个。
  * 只查能确定的情形；查不到不代表没有错。
  */
 const ENTITY = /(?<![A-Za-z0-9-])[A-Z0-9]*[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?![A-Za-z0-9-])/g;
@@ -46,6 +47,7 @@ export function checkClaims(paragraphs: string[], source: string): ClaimIssue[] 
   const best = new Set(verdicts.filter((l) => l.includes('最像瓶颈的是')).flatMap((l) => l.split('；')[0].match(ENTITY) ?? []));
   // 只追究被明确排除的对象；没有定论的（例如 VMC-01 所在的工作中心）不算说错
   const ruled = new Set(verdicts.flatMap((l) => l.split('；').slice(1).join('；').match(ENTITY) ?? []));
+  const undecided = !best.size && verdicts.some((l) => l.includes('认定不了瓶颈'));
   const sentences = paragraphs.flatMap((p) => p.split(/(?<=[。！？\n])/));
   for (const s of sentences) {
     const plain = s.replace(/\[(?:资料)?\d+\]/g, '').replace(/\*\*/g, '');
@@ -82,6 +84,11 @@ export function checkClaims(paragraphs: string[], source: string): ClaimIssue[] 
         }
         if (/^[^，；]{0,12}(?:可用率|利用率)[^，；]{0,4}(?<![\d.])0(?:\.0+)?\s*%/.test(part) && !set0(known.get(m[0])!)) push(clause, m[0] + ' 没有可用率数据，不能写成 0%');
       });
+      // 逐个分句看：“认定不了瓶颈，但最像瓶颈的是 X”前半句对、后半句错
+      if (undecided) for (const part of clause.split(/[，,：:]/)) {
+        if (/(?:最像|最可能|就是|首要|真正)[^不未没无]{0,8}瓶颈|瓶颈(?:就?是(?!否)|为(?!什么|何|空)|在于|藏在|落在|位于|出在|候选[是为])/.test(part) && !/不|未|没|无法|难以|尚|待|能否|是否|哪/.test(part))
+          push(clause, '数据认定不了瓶颈，不能指定一个');
+      }
       if (best.size && /瓶颈/.test(clause)) {
         for (const m of ids) {
           if (best.has(m[0]) || !ruled.has(m[0])) continue;
@@ -97,3 +104,10 @@ export function checkClaims(paragraphs: string[], source: string): ClaimIssue[] 
   return out;
 }
 const set0 = (s: Set<number>) => s.has(0) && s.size < 2;
+
+/** 读者看不懂的内部写法：英文字段名、“字段=值”、取材过程用语。提问里本来就有的不算 */
+export function internalTerms(paragraphs: string[], prompt: string): string[] {
+  const text = paragraphs.join('\n').replace(/https?:\/\/\S+/g, '');
+  const hits = text.match(/(?<![\w./-])[a-z]+(?:[_.][a-z]+)+(?:=[^\s，。；、）)]+)?|(?<![\w./-])[a-z]{3,}=[^\s，。；、）)]+/g) ?? [];
+  return [...new Set(hits)].filter((x) => !prompt.includes(x));
+}

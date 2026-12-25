@@ -38,13 +38,13 @@ export function grade(test, text) {
     },
     bottleneck: () => {
       if (!verdict.length) return '没有回答瓶颈';
-      const claims = (x) => /(?:最像|最可能|就是|认定|首要|主要|明显)[^，,]{0,12}瓶颈|瓶颈(?:是|为|在|位于|工序|候选)/.test(x) && !/不是|并非|没有|无法|不能|认定不了|判断不了|难以|不足以|不像|不构成|尚无|未/.test(x);
+      const claims = (x) => /(?:最像|最可能|就是|认定|首要|主要|明显)[^，,]{0,12}瓶颈|瓶颈(?:是|为|在|位于|工序|候选)/.test(x) && !/不是|并非|没有|无法|不能|认定不了|认定不出|判断不了|难以|不足以|不像|不构成|尚无|未/.test(x);
       if (t.bottleneck) {
         const wrong = verdict.find((x) => claims(x) && !x.includes(t.bottleneck) && t.centers.some((c) => x.includes(c.key)));
         return (verdict.some((x) => x.includes(t.bottleneck)) && !wrong) || (wrong ? '瓶颈说成了别的工作中心：' + wrong.slice(0, 80) : '没有指出瓶颈 ' + t.bottleneck);
       }
       const wrong = verdict.find((x) => claims(x) && t.centers.some((c) => x.includes(c.key)));
-      return (!wrong && verdict.some((x) => /没有|无法|不能|认定不了|判断不了|难以|不足以|未|不存在|不构成|尚无/.test(x))) || (wrong ? '数据不足以认定瓶颈，却指定了一个：' + wrong.slice(0, 80) : '没有说明认定不了瓶颈');
+      return (!wrong && verdict.some((x) => /没有|无法|不能|认定不了|认定不出|判断不了|难以|不足以|未|不存在|不构成|尚无/.test(x))) || (wrong ? '数据不足以认定瓶颈，却指定了一个：' + wrong.slice(0, 80) : '没有说明认定不了瓶颈');
     },
     noData: () => {
       const m = missing(t.noData, (id) => {
@@ -57,6 +57,19 @@ export function grade(test, text) {
     odd: () => { const m = missing(t.odd, (x) => has(near, x.id, rateRe(x.rate))); return !m.length || '没有点名异常设备：' + m.map((x) => x.id + ' 质量率 ' + pct(x.rate) + '%').join('、'); },
     busiest: () => { const m = missing(t.busiest, (id) => has(near, id, /满负荷|最高|最忙|接近|90\.\d/)); return !m.length || '没有指出接近满负荷的设备：' + m.join('、'); },
   };
+  // —— 订单交付、物料库存 ——
+  const num = (n, unit) => new RegExp('(?<![\\d.,])' + esc(n) + '(?:\\.0+)?\\s*(?:' + unit + '|\\|)');
+  Object.assign(checks, {
+    onTime: () => has(s, rateRe(t.onTime)) || '没有写对整体按期率 ' + pct(t.onTime) + '%',
+    customers: () => { const m = missing(t.customers, (x) => has(near, x.key, rateRe(x.rate))); return !m.length || '客户按期率缺或错：' + m.map((x) => x.key + ' ' + pct(x.rate) + '%').join('、'); },
+    overdue: () => { const m = missing(t.overdue, (x) => has(near, x.id, num(x.days, '天|日'))); return !m.length || '逾期未完成的订单或天数缺或错：' + m.map((x) => x.id + ' ' + x.days + ' 天').join('、'); },
+    left: () => { const m = missing(t.overdue, (x) => has(near, x.id, num(x.left, '件'))); return !m.length || '逾期订单的未完成件数缺或错：' + m.map((x) => x.id + ' ' + x.left + ' 件').join('、'); },
+    notDue: () => { const bad = t.notDue.filter((id) => s.some((x) => new RegExp(esc(id) + '[^，,、|]{0,12}(?:已逾期|已经逾期|逾期\\s*\\d)').test(x))); return !bad.length || '把没到交期的订单说成逾期：' + bad.join('、'); },
+    below: () => { const m = missing(t.below, (id) => has(near, id, /低于|不足|缺口|跌破|未达|以下/)); return !m.length || '没指出低于安全库存的物料：' + m.join('、'); },
+    cover: () => { const m = missing(t.cover, (x) => has(near, x.id, new RegExp('(?<![\\d.])(?:' + esc(x.days.toFixed(1)) + '|' + esc(x.days.toFixed(2)) + '|' + esc(+x.days.toFixed(2)) + ')\\s*(?:天|日|\\|)'))); return !m.length || '可用天数缺或错：' + m.map((x) => x.id + ' ' + x.days.toFixed(1) + ' 天').join('、'); },
+    short: () => { const m = missing(t.short, (id) => has(near, id, /断料|断供|耗尽|用完|用尽|到货前|撑不到|接不上|早于|缺料|空窗/)); return !m.length || '没指出到货前会用完的物料：' + m.join('、'); },
+    noUse: () => !t.noUse.some((id) => s.some((x) => x.includes(id) && /(?<![\d.])0(?:\.0+)?\s*天/.test(x))) || '把没有日用量的物料写成可用 0 天',
+  });
   const results = test.checks.map((id) => { const r = checks[id](); return { id, ok: r === true, ...(r === true ? {} : { why: r }) }; });
   return { passed: results.filter((r) => r.ok).length, total: results.length, results };
 }

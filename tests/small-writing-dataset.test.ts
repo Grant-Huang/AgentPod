@@ -16,7 +16,7 @@ import { grade } from '../datasets/small-writing/grade.mjs';
 import { startRelay } from '../datasets/small-writing/relay.mjs';
 import { answers, startWorld, truth } from '../datasets/small-writing/world.mjs';
 
-type Case = { id: string; scene: 'clear' | 'unclear'; format: string; prompt: string; checks: string[] };
+type Case = { id: string; scene: 'clear' | 'unclear' | 'delivery' | 'stock'; format: string; prompt: string; checks: string[] };
 type Result = { id: string; ok: boolean; why?: string };
 const { cases } = JSON.parse(fs.readFileSync('datasets/small-writing/cases.json', 'utf8')) as { cases: Case[] };
 const closers: (() => void)[] = [];
@@ -45,17 +45,29 @@ it('没有明确瓶颈时，硬指一个要算错；空班次写成 0% 也算错
   assert.equal(grade(test, '没有工作中心接近满负荷，认定不了瓶颈。6月11日 QC-B 没有检验。').passed, 2);
   assert.equal(grade(test, '最像瓶颈的是 WC-TURN。6月11日 QC-B 合格率 0%。').passed, 0);
 });
+it('订单交付、物料库存：写对的全过，写错的逐项指出', () => {
+  const find = (id: string) => cases.find((c) => c.id === id)!;
+  const failed = (id: string, text: string) => grade(find(id), text).results.filter((r: Result) => !r.ok).map((r: Result) => r.id);
+  const delivery = '整体按期率 53.85%。CUST-EAST 为 60%，CUST-NORTH 为 20%，CUST-SOUTH 为 100%。\n| SO-6105 | 3 天 | 140 件 |\n| SO-6110 | 7 天 | 16 件 |\n| SO-6111 | 1 天 | 150 件 |\nSO-6106、SO-6116 没到交期。';
+  assert.deepEqual(failed('delivery', delivery), []);
+  assert.deepEqual(failed('delivery', delivery.replace('53.85', '43.75').replace('16 件', '304 件').replace('SO-6106、', 'SO-6106 已逾期，')), ['onTime', 'left', 'notDue']);
+  const stock = 'MAT-202、MAT-205、MAT-206 低于安全库存。\n' + truth('stock').cover.map((x: { id: string; days: number }) => '| ' + x.id + ' | ' + x.days + ' 天 |').join('\n') + '\nMAT-202、MAT-207 会在到货前用完。\nMAT-209 没有日用量，算不出来。';
+  assert.deepEqual(failed('stock', stock), []);
+  assert.deepEqual(failed('stock', stock.replace('MAT-209 没有日用量，算不出来', 'MAT-209 可用 0 天').replace('MAT-205、', '')), ['below', 'noUse']);
+});
 it('代码汇总在两个场景下都与标准答案一致', () => {
   for (const scene of ['clear', 'unclear'] as const) {
     const text = compactLines(answers(scene)['mes.equipment.read_overview']).join('\n');
     const t = truth(scene);
+    // 工作中心一级认定不了时，不能又把某台设备叫作最像瓶颈
+    if (!t.bottleneck) { assert.doesNotMatch(text, /最像瓶颈的是/); assert.match(text, /单个对象里最接近满负荷的是 MIL-01/); }
     if (t.bottleneck) assert.match(text, new RegExp('最像瓶颈的是 ' + t.bottleneck));
     else assert.match(text, /work_center_id 一级）：没有一个接近满负荷/);
     assert.deepEqual(checkClaims(t.noData.map((id: string) => id + ' 没有状态数据。'), text), []);
   }
 });
-it('模拟工厂：能力卡片合规，三项查询都能读', async () => {
-  const world = await startWorld('clear');
+for (const scene of ['clear', 'delivery', 'stock']) it('模拟工厂：能力卡片合规，各项查询都能读：' + scene, async () => {
+  const world = await startWorld(scene);
   closers.push(world.close);
   const cwd = process.cwd();
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smallworld-'));
@@ -63,7 +75,7 @@ it('模拟工厂：能力卡片合规，三项查询都能读', async () => {
   fs.writeFileSync('.agentpod_worlds.json', JSON.stringify({ worlds: [{ id: 'mes', label: 'MES', type: 'mcp-world', url: world.url }] }));
   resetWorldRegistryForTests();
   try {
-    for (const operation of Object.keys(answers('clear'))) {
+    for (const operation of Object.keys(answers(scene))) {
       const r = await runWorldTool('world_query', { world_id: 'mes', operation, arguments_json: '{}' }, { refs: new ReferenceLedger() });
       assert.equal(r.ok, true, operation + '：' + r.error);
       assert.ok(r.data);

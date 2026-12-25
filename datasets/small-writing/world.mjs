@@ -1,6 +1,7 @@
 /**
  * 写作流程对照用的模拟工厂：只读 MCP 世界，三项查询的结构与 MOM-MCP 相同，数据全部为虚构，每次相同。
- * 两个场景：clear 有明确瓶颈；unclear 没有接近满负荷的工作中心，并含一个没有检验的班次。
+ * 四个场景：clear 有明确瓶颈；unclear 没有接近满负荷的工作中心，并含一个没有检验的班次；
+ * delivery 订单交付、stock 物料库存：答案要由几列一起推出，小模型流程的代码汇总不会直接给出，用来防止只对前两类题有效。
  * 标准答案由这里的原始数据算出（truth），不手写，避免题目和答案对不上。
  */
 import http from 'node:http';
@@ -31,6 +32,20 @@ export const SCENES = {
       ['GRD-01', 'WC-GRIND', 'grinder', 2160, null, null, null, 0], ['GRD-02', 'WC-GRIND', 'grinder', 2160, null, null, null, 0],
     ],
   },
+  // 订单：[编号, 客户, 交期（第几天）, 订购数, 已完成数, 完成日|null]；第 20 天为业务截止
+  delivery: {
+    minute: 28800, today: 20, date: '2031-09-20',
+    sales: [['SO-6101', 'CUST-EAST', 6, 400, 400, 5], ['SO-6102', 'CUST-EAST', 8, 250, 250, 8], ['SO-6103', 'CUST-EAST', 11, 300, 300, 13], ['SO-6104', 'CUST-EAST', 14, 500, 500, 14],
+      ['SO-6105', 'CUST-EAST', 17, 350, 210, null], ['SO-6106', 'CUST-EAST', 24, 600, 120, null], ['SO-6107', 'CUST-NORTH', 5, 180, 180, 9], ['SO-6108', 'CUST-NORTH', 9, 220, 220, 9],
+      ['SO-6109', 'CUST-NORTH', 12, 260, 260, 16], ['SO-6110', 'CUST-NORTH', 13, 320, 304, null], ['SO-6111', 'CUST-NORTH', 19, 150, 0, null], ['SO-6112', 'CUST-NORTH', 26, 280, 280, 18],
+      ['SO-6113', 'CUST-SOUTH', 7, 500, 500, 6], ['SO-6114', 'CUST-SOUTH', 10, 450, 450, 10], ['SO-6115', 'CUST-SOUTH', 15, 380, 380, 12], ['SO-6116', 'CUST-SOUTH', 22, 420, 90, null]],
+  },
+  // 物料：[编号, 现存量, 安全库存, 日用量, 在途数量, 到货日（几天后）|null]
+  stock: {
+    minute: 14400, today: 10, date: '2031-11-10',
+    materials: [['MAT-201', 1200, 800, 150, 1000, 5], ['MAT-202', 360, 500, 90, 900, 7], ['MAT-203', 2400, 600, 80, 0, null], ['MAT-204', 540, 400, 120, 600, 3],
+      ['MAT-205', 150, 300, 60, 0, null], ['MAT-206', 900, 1000, 75, 500, 4], ['MAT-207', 640, 320, 160, 800, 6], ['MAT-208', 3000, 1500, 200, 0, null], ['MAT-209', 420, 350, 0, 0, null], ['MAT-210', 880, 700, 110, 440, 8]],
+  },
 };
 
 const sum = (list, f) => list.reduce((n, x) => n + f(x), 0);
@@ -40,6 +55,23 @@ export const pct = (v) => (v * 100).toFixed(2);
 
 export function truth(name) {
   const s = SCENES[name];
+  if (s.sales) {
+    // 已到交期的订单里，按期完成的占比；没到交期的不计
+    const due = s.sales.filter((x) => x[2] <= s.today);
+    const onTime = (x) => x[5] !== null && x[5] <= x[2];
+    return { onTime: ratio(due.filter(onTime).length, due.length),
+      customers: [...new Set(s.sales.map((x) => x[1]))].map((key) => { const part = due.filter((x) => x[1] === key); return { key, rate: ratio(part.filter(onTime).length, part.length) }; }),
+      overdue: s.sales.filter((x) => x[5] === null && x[2] < s.today).map((x) => ({ id: x[0], days: s.today - x[2], left: x[3] - x[4] })),
+      notDue: s.sales.filter((x) => x[5] === null && x[2] >= s.today).map((x) => x[0]) };
+  }
+  if (s.materials) {
+    const days = (x) => (x[3] ? x[1] / x[3] : null);
+    return { below: s.materials.filter((x) => x[1] < x[2]).map((x) => x[0]),
+      cover: s.materials.filter((x) => x[3]).map((x) => ({ id: x[0], days: days(x) })),
+      // 在途的到货之前就会用完
+      short: s.materials.filter((x) => x[5] !== null && days(x) !== null && days(x) < x[5]).map((x) => x[0]),
+      noUse: s.materials.filter((x) => !x[3]).map((x) => x[0]) };
+  }
   const by = (i) => [...new Set(s.shifts.map((x) => x[i]))].map((key) => {
     const part = s.shifts.filter((x) => x[i] === key);
     return { key, first: sum(part, (x) => x[2]), passed: sum(part, (x) => x[3]), rate: ratio(sum(part, (x) => x[3]), sum(part, (x) => x[2])) };
@@ -73,6 +105,10 @@ const efficiency = (list) => {
 export function answers(name) {
   const s = SCENES[name];
   const base = { time_base: 'run_virtual_minute', committed_minute: s.minute, site_id: 'SITE-X', event_cursor: 1 };
+  if (s.sales) return { 'mes.order.read_delivery': { ...base, as_of_day: s.today, next_offset: null,
+    items: s.sales.map(([sales_order, customer_id, due_day, ordered_quantity, completed_quantity, completed_day]) => ({ sales_order, customer_id, due_day, ordered_quantity, completed_quantity, completed_day })) } };
+  if (s.materials) return { 'mes.material.read_stock': { ...base, as_of_day: s.today, next_offset: null,
+    items: s.materials.map(([material_id, on_hand_quantity, safety_quantity, daily_usage_quantity, inbound_quantity, inbound_in_days]) => ({ material_id, on_hand_quantity, safety_quantity, daily_usage_quantity, inbound_quantity, inbound_in_days })) } };
   const total = quality(sum(s.shifts, (x) => x[2]), sum(s.shifts, (x) => x[3]));
   const group = (list, id) => ({ work_center_id: id, equipment_count: list.length, completed_quantity: sum(list, (e) => e[7]), fault_minutes: 0, efficiency: efficiency(list) });
   return {
@@ -99,6 +135,13 @@ const EQUIPMENT = [field('groups', '站点或工位汇总', 'array'), field('gro
   field('items.states.unobserved_minutes', '没有状态数据的分钟数', 'integer', { unit: 'min' })];
 const operation = (id, label, parameters, fields, capability) => ({ id, kind: 'query', label, status: 'enabled', capability, freshness: { mode: 'live' }, parameters, fields,
   scope: { limits: [{ dimension: 'site', enforcement: 'binding', value: 'SITE-X' }] } });
+const ORDERS = [field('as_of_day', '业务截止日，从 1 数的运行日'), field('items', '业务明细', 'array'), field('items.sales_order', '订单编号', 'string'), field('items.customer_id', '客户编号', 'string'),
+  field('items.due_day', '交期，运行日'), field('items.ordered_quantity', '订购件数'), field('items.completed_quantity', '已完成件数'), field('items.completed_day', '全部完成的运行日', 'integer', { null_means: '尚未完成' })];
+const STOCK = [field('as_of_day', '业务截止日，从 1 数的运行日'), field('items', '业务明细', 'array'), field('items.material_id', '物料编号', 'string'), field('items.on_hand_quantity', '现存量'), field('items.safety_quantity', '安全库存'),
+  field('items.daily_usage_quantity', '平均日用量'), field('items.inbound_quantity', '在途数量'), field('items.inbound_in_days', '在途物料几天后到货', 'integer', { null_means: '没有在途' })];
+/** 每个场景只公开它有数据的查询 */
+const cardOf = (scene) => ({ ...CARD, capabilities: { ...CARD.capabilities, operations: SCENES[scene].sales ? [operation('mes.order.read_delivery', '读取订单交付', [LIMIT], ORDERS, 'order')]
+  : SCENES[scene].materials ? [operation('mes.material.read_stock', '读取物料库存', [LIMIT], STOCK, 'material')] : CARD.capabilities.operations } });
 const CARD = { ok: true, protocol_version: 1, capabilities: {
   card_version: '1.2', card_revision: 'synthetic-1', access_mode: 'evented', actions: [], object_types: [], event_kinds: [], identifiers: [], snapshot_consistency: 'per_source',
   domain: { id: 'mes', label: '制造执行' }, source: { system: 'synthetic', label: '模拟工厂', instance: 'synthetic', version: '1', mapping_version: 'synthetic-v1' },
@@ -111,13 +154,13 @@ const TOOLS = ['describe', 'observe', 'subscribe', 'query'].map((x) => ({ name: 
 export async function startWorld(scene) {
   const data = answers(scene);
   // 业务截止时间随场景固定，不取当前时间
-  const asOf = new Date(Date.parse(SCENES[scene].shifts.at(-1)[0] + 'T18:00:00Z')).toISOString();
+  const asOf = new Date(Date.parse((SCENES[scene].date ?? SCENES[scene].shifts.at(-1)[0]) + 'T18:00:00Z')).toISOString();
   const reply = (body) => ({ content: [{ type: 'text', text: JSON.stringify(body) }], structuredContent: body, isError: false });
   const handle = (method, p) => {
     if (method === 'initialize') return { protocolVersion: p.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'synthetic-factory', version: '1' } };
     if (method === 'tools/list') return { tools: TOOLS };
     if (method !== 'tools/call') return {};
-    if (p.name === 'world.describe') return reply(CARD);
+    if (p.name === 'world.describe') return reply(cardOf(scene));
     const found = p.name === 'world.query' && data[p.arguments?.operation];
     return reply(found ? { ok: true, protocol_version: 1, operation: p.arguments.operation, as_of: asOf, time_base: 'run_virtual_minute', truncated: false, data: found }
       : { ok: false, protocol_version: 1, code: 'UNSUPPORTED_CAPABILITY', message: 'not available' });

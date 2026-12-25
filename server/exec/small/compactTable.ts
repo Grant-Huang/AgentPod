@@ -171,11 +171,21 @@ export function compactLines(value: unknown, name = '数据'): string[] {
   const single = Object.entries(flat).filter(([, v]) => !(Array.isArray(v) && v.some(isObject)));
   const empty = single.filter(([, v]) => isEmpty(v)).map(([k]) => k);
   const known = single.filter(([, v]) => !isEmpty(v));
-  return [
+  return settleVerdicts([
     ...known.map(([k, v]) => k + '=' + show(v) + (isRatio([v]) ? '（即 ' + percent(v as number) + '）' : '')),
     ...(empty.length ? ['没有数据（空值，不是 0）：' + empty.join('、')] : []),
     ...Object.entries(flat).filter(([, v]) => Array.isArray(v) && v.some(isObject)).flatMap(([k, v]) => compactLines(v, k)),
-  ];
+  ]);
+}
+
+/**
+ * 工作中心与设备各有一条判断：工作中心一级认定不了瓶颈时，某台设备忙只说明它自己忙。
+ * 两条判断并列时，模型会一边说认定不了、一边称那台设备“最像瓶颈”，这里统一成同一个结论。
+ */
+function settleVerdicts(lines: string[]): string[] {
+  if (!lines.some((l) => l.startsWith('判断（') && l.includes('认定不了瓶颈'))) return lines;
+  return lines.map((l) => (l.startsWith('判断（') && l.includes('最像瓶颈的是')
+    ? l.replace('最接近满负荷、最像瓶颈的是 ', '单个对象里最接近满负荷的是 ').replace('；', '，这只说明它自己忙，不能称为瓶颈或瓶颈候选；').replace('，不是瓶颈候选', '') : l));
 }
 
 /** 从紧凑素材里直接取要点：汇总行、合计行、缺数据说明和小表的每一行。不经模型，不会抄错或漏掉 */

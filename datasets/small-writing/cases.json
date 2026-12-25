@@ -8,6 +8,8 @@
     { "id": "quality", "scene": "clear", "format": "markdown", "checks": ["rate", "shifts", "days", "orders", "over24"],
       "prompt": "从 MES 读取质量数据，写一份约2000字的《终检质量分析报告》，交付 Markdown 文件。讲清两件事：首检合格率按日期和班次有什么差别；哪些工单在等质量处置，各等了多久、先处理哪几张。数据没有说明原因的，写待查。" },
     { "id": "equipment", "scene": "unclear", "format": "word", "checks": ["bottleneck", "noData", "busiest"],
-      "prompt": "从 MES 读取设备数据，写一份约2000字的《设备负荷分析报告》，生成 Word 文件。讲清三件事：各工作中心负荷高低；有没有哪个工作中心或单台设备接近满负荷；哪些设备没有状态数据。证据不足时直接写判断不了。" }
+      "prompt": "从 MES 读取设备数据，写一份约2000字的《设备负荷分析报告》，生成 Word 文件。讲清三件事：各工作中心负荷高低；有没有哪个工作中心或单台设备接近满负荷；哪些设备没有状态数据。证据不足时直接写判断不了。" },
+    {"id": "delivery", "scene": "delivery", "format": "html", "checks": ["onTime", "customers", "overdue", "left", "notDue"], "prompt": "从 MES 读取订单数据，写一份给计划主管看的《订单交付分析报告》，约2500字，生成 HTML 文件。要回答三个问题：\n1. 已到交期的订单按期完成率整体是多少，各客户分别是多少？\n2. 哪些订单已经逾期还没完成，各逾期几天、还差多少件？\n3. 接下来应该先赶哪几张订单？\n按期率按订单张数算，没到交期的订单不计入。先写结论再给证据，配上图表，写明口径和数据缺口。不要编造数据里没有的原因。"},
+    {"id": "stock", "scene": "stock", "format": "markdown", "checks": ["below", "cover", "short", "noUse"], "prompt": "从 MES 读取物料库存数据，写一份约2000字的《物料库存风险报告》，交付 Markdown 文件。讲清三件事：哪些物料低于安全库存；每种物料按平均日用量还能用几天；哪些物料会在在途到货之前用完。算不出来的写明原因，不要编造。"}
   ]
 }

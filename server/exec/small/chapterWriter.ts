@@ -30,9 +30,9 @@ import {
 import {
   CITATION_RULES, DATA_RULES as BASE_DATA_RULES, citationIndex, docLabel, hasCitation, needsCitations, normalizeCitations, referencesHtml, referencesMarkdown, stripCitations,
 } from '../citations.ts';
-import { checkClaims, type ClaimIssue } from './claimCheck.ts';
+import { checkClaims, internalTerms, type ClaimIssue } from './claimCheck.ts';
 import { tableCards } from './compactTable.ts';
-import { figureCheckRequest, figureProblem, parseFigureCheck, type DrawnChapter } from './figureCheck.ts';
+import { dataFigureRequest, figureCheckRequest, figureProblem, parseDataFigures, parseFigureCheck, type DrawnChapter } from './figureCheck.ts';
 import { invokePatiently } from './patientModel.ts';
 import type {
   GatewaySettings, GeneratedArtifact, ModelEndpointConfig,
@@ -45,7 +45,7 @@ import type {
 const DATA_RULES = BASE_DATA_RULES +
   '标着“代码汇总”的合计、比率和排序已核算，直接引用，不要自己重算；标着“合计行”的不能再与明细相加；不同工序的完工数不能跨工序相加。' +
   '空值写成“无数据”，不能写成 0 或 0%。没有数据的对象不参与高低比较。“代码汇总”里的“判断”和“异常”是已核实的结论，照用，不得改判、不得另立候选；利用率低说明有余量，不是瓶颈。' +
-  '同类对象里有一个与其余明显不同的，要点名并列出数字；数据只能说明关联，没有给出原因的写“原因待查”。正文给业务读者看，用字段的中文含义，不出现英文字段名和系统状态码；章名里的结论必须与正文一致。\n';
+  '同类对象里有一个与其余明显不同的，要点名并列出数字；数据只能说明关联，没有给出原因的写“原因待查”。正文给业务读者看，用字段的中文含义，不出现英文字段名和系统状态码；章名里的结论必须与正文一致。不写“代码汇总”“字段”这类取材过程用语。来源、时间口径、范围和验收状态只在专门说明口径的那一章写一次，其他章不重复。\n';
 
 // blocks 只用于预算估计，这里按实际资料自行分段
 type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks' | 'asked' | 'wordRange' | 'pieces' | 'structure'> & { structure?: Structure; pieces?: NonNullable<ReturnType<typeof writingPlan>>['pieces']; asked?: number; wordRange?: readonly [number, number] };
@@ -1185,6 +1185,9 @@ export async function writeChapters(p: {
     );
     // 按审核意见修改时带上当前稿件：否则模型看不到要改的句子，还会冲掉前一轮已改好的内容
     const now = feedback ? draft.sections[i] : undefined;
+    // 小模型版：实测 35B 会写到目标的 1.5～2 倍。目标按八成给，上限也贴着本章目标，不用全篇统一的宽上限
+    const wanted = internal && plan.asked ? Math.round(target * 0.8) : target;
+    const ceiling = internal ? Math.round(Math.max(target, expandTo) * 1.2) : Math.max(plan.chapterWords, Math.round(expandTo * 1.2));
     const manuscript = now
       ? [...now.paragraphs, now.takeaway && '> 结论：' + now.takeaway, now.flow.length > 1 ? '图示：' + now.flow.join(' → ') : ''].filter(Boolean).join('\n\n')
       : '';
@@ -1215,8 +1218,8 @@ export async function writeChapters(p: {
         '输出完整的本章；正文里不要提到审核或修改。\n当前稿件\n' + manuscript + '\n\n'
       : '';
     const task =
-      '只写第 ' + (i + 1) + ' 章 ' + c.heading + '，' + c.focus + (expandTo ? '，扩写到约 ' + expandTo + ' 字，' : now ? '，' : '，约 ' + target + ' 字，') +
-      '不超过 ' + Math.max(plan.chapterWords, Math.round(expandTo * 1.2)) +
+      '只写第 ' + (i + 1) + ' 章 ' + c.heading + '，' + c.focus + (expandTo ? '，扩写到约 ' + expandTo + ' 字，' : now ? '，' : '，约 ' + wanted + ' 字，') +
+      '不超过 ' + ceiling +
       ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句，不超过 120 字。不要输出 JSON。' +
       '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”这类写作过程的话，也不要出现 L123 这类行号和“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
       (docs.length ? '资料里没有的具体数字、日期、事件和案例一律不写，依据不够就写短，不凑字数；' : '') + '直接讲观点，不必反复写“原文指出”。' +
@@ -1423,7 +1426,9 @@ export async function writeChapters(p: {
         reviewProblems,
         () => null as string[] | null,
       ), null);
-      const problems = [...wrong, ...(opinions ?? []), ...invented];
+      const terms = internal ? internalTerms([...draft.sections[i].paragraphs, draft.sections[i].takeaway], prompt) : [];
+      const problems = [...wrong, ...(opinions ?? []), ...invented,
+        ...(terms.length ? ['正文出现了读者看不懂的英文字段，换成中文说法：' + terms.slice(0, 8).map((x) => '「' + x + '」').join('、')] : [])];
       if (!opinions?.length) audited(opinions !== null);
       if (opinions === null) state.reviewed.push('第 ' + (i + 1) + ' 章审核未完成');
       if (problems.length && affordAudit()) {
@@ -1547,6 +1552,10 @@ export async function writeChapters(p: {
     }
     // 小模型版：定稿前最后一道，由代码逐句核对。先请模型改一次；仍然不对的句子直接删掉，章名换成不带结论的说法
     if (internal) {
+      // 报告标题没有哪一步审核过：提问写明了《名称》就照用；没写明的，与代码判断冲突时换成不带结论的说法
+      const named = /《([^《》\n]{2,40})》/.exec(prompt)?.[1];
+      if (named) current.title = named;
+      else if (checkClaims([current.title], sourceText).length) current.title = '数据分析报告';
       for (let i = 0; i < n; i++) {
         let left = codeCheck(current.outline[i].heading, current.sections[i]);
         if (!left.length) continue;
@@ -1600,7 +1609,9 @@ export async function writeChapters(p: {
       const full = draft.sections.map((s, i) => '第' + (i + 1) + '章\n' + s.paragraphs.join('\n')).join('\n\n');
       const total = countEffectiveWords(full);
       // 用户写明字数时，不能为了精简压到约定下限以下；没写字数时重复就该删，不拿默认篇幅当下限
-      const allowance = Math.min(total * 0.1, plan.asked ? total - plan.words * (plan.wordRange?.[0] ?? 0.75) : Infinity);
+      // 小模型版：超出约定字数一成以上的部分都可以删，不限一成；每章仍由 applyCuts 限制在 15% 以内
+      const over = internal && plan.asked ? total - plan.words * 1.1 : 0;
+      const allowance = over > total * 0.1 ? over : Math.min(total * 0.1, plan.asked ? total - plan.words * (plan.wordRange?.[0] ?? 0.75) : Infinity);
       const spare = pieceCounts(plan, draft.outline, draft.sections).map((x) => ({ chapters: x.chapters, spare: x.words - pieceFloor(plan) }));
       const trimWindow = await resolveContextWindow(sectionReviewer.endpoint, sectionReviewer.tier);
       const fits = trimWindow ? tokensOf(full.length) + 6000 <= trimWindow : full.length <= GIST_CHARS;
@@ -1608,8 +1619,9 @@ export async function writeChapters(p: {
         const cut = await optional(ask(
           sectionReviewer,
           '精简重复与空话',
+          (over > 0 ? '全文超出约定篇幅约 ' + Math.round(over) + ' 字，尽量删到这个量，先删各章重复的口径、来源和验收说明，以及别章已写过的同一组数字。' : '') +
           '返回单个 JSON 对象 {"cuts":[{"n":1,"text":"要删的原句"}]}。只删不改：从全文挑出删掉也不损失信息的整句，包括前面章节已经讲过的重复、空泛的过渡和口号。' +
-            'text 逐字复制一整句，含句末标点。带限定、例外、依据、数字或案例推进的句子不要删，没有就返回空数组，最多 40 句。\n' + full,
+            'text 逐字复制一整句，含句末标点。带限定、例外、依据、数字或案例推进的句子不要删' + (over > 0 ? '（同样内容在别处保留了一份的除外）' : '') + '，没有就返回空数组，最多 40 句。\n' + full,
           4000,
           (o) => {
             if (!Array.isArray(o.cuts)) throw Error('缺少 cuts');
@@ -1638,6 +1650,8 @@ export async function writeChapters(p: {
   }
   const formats: FileFormat[] = [plan.format, ...(plan.extras ?? [])];
   // Word 和演示文稿放不了这种图，用步骤文字；只要有一种格式能放就画
+  const drawRequest = internal ? dataFigureRequest : figureRequest;
+  const parseFigures = internal ? parseDataFigures : parseChapterFigures;
   const canDraw = !p.editNote && Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
   // —— 图示：正文全部定稿后逐章画，返工过的章节也用最终内容。失败时保留步骤图示，不影响交付 ——
   /** 图示不经两道审核，交付前单独核对：代码查数字，审核模型查内容；不对的重画一次，仍不对就去掉 */
@@ -1670,8 +1684,8 @@ export async function writeChapters(p: {
       if (p.remaining() < tokensOf(texts.join('').length) + FIGURE_TOKENS + 1500) break;
       const why = [...first.found].filter(([k]) => k.startsWith((i + 1) + ':')).map(([k, x]) => '第 ' + k.split(':')[1] + ' 张图：' + x).join('；');
       const next = await optional(ask(quick(stages.sections), '重画第 ' + (i + 1) + ' 章图示',
-        figureRequest(i + 1, current.outline[i].heading, texts, takeaway, section.flow.map(stripCitations), [], why), FIGURE_TOKENS,
-        (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, true), () => undefined), undefined);
+        drawRequest(i + 1, current.outline[i].heading, texts, takeaway, section.flow.map(stripCitations), [], why), FIGURE_TOKENS,
+        (o): PlacedFigure[] | undefined => parseFigures(o, texts, takeaway, true), () => undefined), undefined);
       if (next) { section.figures = next; redrawn.push(i); }
     }
     // 没能重画的章节按首次结果去掉有问题的图；重画过的再核对一遍
@@ -1702,9 +1716,9 @@ export async function writeChapters(p: {
         figures = await optional(ask(
           quick(stages.sections),
           '绘制第 ' + (i + 1) + ' 章图示' + (attempt ? (spare ? '（重选图型）' : '（修复）') : ''),
-          figureRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.flow.map(stripCitations), drawn, error),
+          drawRequest(i + 1, draft.outline[i].heading, texts, takeaway, section.flow.map(stripCitations), drawn, error),
           FIGURE_TOKENS,
-          (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0),
+          (o): PlacedFigure[] | undefined => parseFigures(o, texts, takeaway, attempt > 0),
           (reason) => { error = reason; return undefined; },
         ), undefined);
         const repeated = figures && !internal && attempt === 0 ? repeatedFigure(figures, drawn) : '';

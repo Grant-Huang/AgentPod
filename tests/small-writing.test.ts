@@ -20,9 +20,9 @@ fs.writeFileSync('.agentpod_worlds.json', JSON.stringify({ worlds: [{ id: 'mes',
 
 const { matchSmallWriting, matchWriting, numberedQuestions, smallStages } = await import('../server/exec/small/flow.ts');
 const { matchSourceWriting } = await import('../server/exec/sourceDag.ts');
-const { checkClaims } = await import('../server/exec/small/claimCheck.ts');
+const { checkClaims, internalTerms } = await import('../server/exec/small/claimCheck.ts');
 const { compactLines } = await import('../server/exec/small/compactTable.ts');
-const { figureProblem, parseFigureCheck } = await import('../server/exec/small/figureCheck.ts');
+const { figureProblem, parseDataFigures, parseFigureCheck } = await import('../server/exec/small/figureCheck.ts');
 const { parseChapterFigure } = await import('../server/exec/chapterFigure.ts');
 const { NativeRunner } = await import('../server/exec/runners.ts');
 const { TaskManager } = await import('../server/exec/tasks.ts');
@@ -160,4 +160,21 @@ it('代码核对：抓出安错对象的数字，正确的句子不报', () => {
   const source = compactLines({ items: [{ equipment_id: 'CNC-01', utilization_pct: 91.5 }, { equipment_id: 'CNC-02', utilization_pct: 40.2 }, { equipment_id: 'CNC-03', utilization_pct: 60.1 }] }).join('\n');
   assert.deepEqual(checkClaims(['CNC-01 的利用率为 91.5%。'], source), []);
   assert.equal(checkClaims(['CNC-02 的利用率为 91.5%。'], source).length, 1);
+});
+
+it('代码认定不了瓶颈时，标题、正文指定一个都要报；说认定不了的不报', () => {
+  const source = '判断（按 availability，work_center_id 一级）：没有一个接近满负荷，单凭这个指标认定不了瓶颈，最高的是 WC-A 58%';
+  for (const bad of ['五个工作中心都没满负荷，瓶颈藏在单台设备和数据缺口里', '认定不了瓶颈，最像瓶颈的是 MIL-01', '瓶颈是 WC-A。']) assert.equal(checkClaims([bad], source).length, 1, bad);
+  for (const ok of ['单凭这个指标认定不出瓶颈。', '瓶颈是否存在还判断不了。', 'WC-A 不是瓶颈。', 'MIL-01 接近满负荷，不能据此认定瓶颈。', '瓶颈为何认定不了：缺数据。']) assert.deepEqual(checkClaims([ok], source), [], ok);
+});
+
+it('英文字段名要报，提问里写过的和普通缩写不报', () => {
+  assert.deepEqual(internalTerms(['各行都是 stage=final_inspection，next_offset 为空。来自 MES，见 https://a.com/x_y。'], ''), ['stage=final_inspection', 'next_offset']);
+  assert.deepEqual(internalTerms(['字段 next_offset 的含义'], '解释 next_offset'), []);
+});
+
+it('数据报告不收逐关检查图：先退回重选，改过仍是就去掉', () => {
+  const data = { figures: [{ after: 1, diagram: { type: 'checks', title: '待办', subtitle: '', checks: [{ title: '甲', detail: '', fail: '待定' }, { title: '乙', detail: '', fail: '待定' }], result: '完成' } }] };
+  assert.throws(() => parseDataFigures(data, ['甲和乙待办。'], '尽快处理'), /不要用 checks/);
+  assert.deepEqual(parseDataFigures(data, ['甲和乙待办。'], '尽快处理', true), []);
 });
