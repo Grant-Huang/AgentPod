@@ -11,6 +11,7 @@ import { describeToday } from '../clock.ts';
 import { documentBrief } from '../exec/documentPlan.ts';
 import { MERMAID_SYNTAX_BRIEF } from '../mermaidRules.ts';
 import { SVG_INLINE_BRIEF } from '../svgRules.ts';
+import { totalRowsNote } from '../../src/shared/totalRows.ts';
 
 export function buildSchemaPrompt(
   tables: TableProfile[],
@@ -34,7 +35,7 @@ export function buildSchemaPrompt(
           return `  - ${c.name}[${c.sqlType}]${aliasNote}${samples ? ` eg:${samples}` : ''}`;
         })
         .join('\n');
-      const note = tableNotes?.[t.tableName]?.trim();
+      const note = [tableNotes?.[t.tableName]?.trim(), totalRowsNote(t.totalRows)].filter(Boolean).join('；');
       return `表 "${t.tableName}" (${t.sheetName}, ${t.rowCount}行)${
         note ? ` | 备注:${note}` : ''
       }:\n${cols}`;

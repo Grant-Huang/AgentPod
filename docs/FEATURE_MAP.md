@@ -90,6 +90,8 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-DATA-01 | Excel 每个工作表转内存 SQLite，只读 SQL 查询；查询在独立线程执行，10 秒超时中止且不影响后续查询，行数上限 200（写了最外层 `LIMIT` 时 5000） | `server/excelToSql.ts`、`server/sqlWorker.ts` | `tests/sql-sandbox.test.ts` | A |
+| F-DATA-01a | Excel 日期按整列统一写法：全列没有时刻时只写日期，否则写到分，有秒写到秒；只有时刻或时长的列写成 `22:35`、`26:00`。疑似合计行（合计、小计、总计等字样）只提示模型和用户，不删数据 | `server/excelToSql.ts`、`src/shared/totalRows.ts` | `tests/data-check.test.ts` | A |
+| F-DATA-01b | 数据故事工作流的“数据完备性校核”由代码检查：失败查询、空结果、空值、可能没取全的结果、没查到的表和疑似合计行。问题交给成稿节点说明；没有任何可用数据时停下并说明原因。口径是否正确不在检查范围 | `server/dataCheck.ts`、`server/dagEngine.ts` | `tests/data-check.test.ts` | A |
 | F-DATA-02 | 多格式文档解析（txt/md/docx/pptx/pdf/csv/json/html），PDF 无文本层明确报错；长文档片段注入附完整章节大纲与载入状态，总结 / 产物生成任务按位置均匀取样 | `server/docParser.ts`、`server/harness/prompts.ts`（`buildDocumentsPrompt`） | `tests/doc-skill.test.ts`、`tests/pdf-parse.test.ts` | A |
 | F-DATA-03 | 联网检索与新闻链路、限流回退 | `server/search.ts` | `tests/search.test.ts`、`tests/news-flow.test.ts`、`tests/news-resilience.test.ts` | A；真实 Tavily 调用 C |
 | F-DATA-04 | 多格式产物打包与预览。PPTX 支持 Editorial Deck、Brand Deck、多区正文和品牌首尾页，校验结构与页数，并读取所选 PDF 页的指标及分组 Logo | `server/artifacts.ts`、`server/editorialDeck.ts`、`server/pptxRequest.ts`、`server/pptxPdfSources.ts` | `tests/editorial-deck.test.ts`、`tests/sandbox.test.ts` | A（PPTX 会话工具与文件结构）；B（LibreOffice 样张） |
@@ -237,7 +239,7 @@
 
 以下功能目前没有以其为主题的自动测试，修改时需格外手动回归：
 
-- `server/excelToSql.ts`（Excel → SQLite）
+- `server/excelToSql.ts` 的列名清洗与列类型推断
 - `server/governance.ts`（防重与冲突治理）
 - `server/cognition.ts`（Memory · Soul · Taste）
 - `server/cognitionIntent.ts`（记忆 / 宪章意图规则，路由与工具门控共用）

@@ -18,6 +18,7 @@ import type {
   UploadedDocumentSummary,
   WorkbookSummary,
 } from '../shared/types';
+import { totalRowsNote } from '../shared/totalRows';
 import { HeaderToast } from './HeaderToast';
 
 export const DEFAULT_CONTEXT_CONFIG: SessionContextConfig = {
@@ -382,6 +383,9 @@ export function ContextDrawer({
                         )}
                       </div>
 
+                      {totalRowsNote(t.totalRows) && (
+                        <div className="pl-5 text-[11px] text-amber-700">{totalRowsNote(t.totalRows)}</div>
+                      )}
                       <div className="text-[11px] font-mono text-slate-500 truncate pl-5">
                         字段: {t.columns.map((c) => c.name).join(', ')}
                       </div>
