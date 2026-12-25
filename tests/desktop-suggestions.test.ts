@@ -1,7 +1,7 @@
 /** 设计会话的分析建议：只展示用真实回包通过区块核验的主题，算不出的不承诺。 */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { DESKTOP_TOPICS, formatSuggestionsForPrompt, matchDesktopTopics, pickSuggestions, type DesktopSuggestions } from '../src/shared/desktopSuggestions.ts';
+import { DESKTOP_TOPICS, formatSuggestionsForPrompt, matchDesktopTopics, pickSuggestions, specSegments, type DesktopSuggestions } from '../src/shared/desktopSuggestions.ts';
 import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
 import { parseInputs, startSuggestion, verifiedSuggestions } from '../server/desktopSuggestions.ts';
 import type { DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
@@ -200,4 +200,53 @@ it('建议带业务域编号，与分析目录的筛选口径一致', async () =
   const list = await verifiedSuggestions(reg, worlds, normalizeSpec);
   assert.ok(list.ready.length > 0);
   assert.ok(list.ready.every((s) => s.domain === 'mes'));
+});
+
+it('过程能力：按规格版本分段逐个试算，只列算得出的；换算时间窗，不影响不良率控制图', async () => {
+  const names = ['characteristic', 'from_minute', 'to_minute'];
+  const params = names.map((name) => ({ name, type: name === 'characteristic' ? 'string' : 'integer' }));
+  const specs = [
+    { characteristic: 'width', spec_revision: 1, lower: 9980, upper: 10020, unit: 'um', from_minute: 211, to_minute: 2950, count: 80 },
+    { characteristic: 'width', spec_revision: 2, lower: 9980, upper: 10018, unit: 'um', from_minute: 2982, to_minute: 9000, count: 199 },
+  ];
+  const answer = (args: Record<string, unknown>, id: string) => {
+    if (id === 'measure') return { specs };
+    // 与真实来源一致：结束分钟不含当刻，少取一条就凑不齐子组；混了规格版本或缺量具研究也不给结果
+    const ok = args.characteristic === 'width' && args.from_minute === 211 && args.to_minute === 2951;
+    return { capability: { cpk: ok ? 0.75 : null, ppk: ok ? 0.65 : null, mean: ok ? 10003 : null }, control_limits: { lcl: ok ? 9990 : null, ucl: ok ? 10016 : null },
+      chart: { points: ok ? [{ subgroup: 1, value: 10002, n: 5, beyond_limit: false }, { subgroup: 2, value: 10004, n: 5, beyond_limit: false }] : [] },
+      attributes: { p: { points: [{ minute: 211, work_order: 'WO-1', value: 0, ucl: 0.5, beyond_limit: false }, { minute: 257, work_order: 'WO-2', value: 0.1, ucl: 0.5, beyond_limit: false }] } } };
+  };
+  const s = await source([{ id: 'spc', produces: 'quality_spc@1', parameters: params }, { id: 'measure', produces: 'quality_measurements@1' }], answer);
+  const list = await verifiedSuggestions(s.reg, s.worlds, normalizeSpec);
+  const item = list.ready.find((r) => r.id === 'process-capability:mes')!;
+  const label = 'width · 规格版本 1 · 9980～10020 um';
+  assert.deepEqual([item.status, item.required?.[0].options], ['verified', [label]]);
+  assert.match(item.note ?? '', /规格版本 2/);
+  // 给模型的说明写真实参数，不写表单字段名
+  const prompt = formatSuggestionsForPrompt(list);
+  assert.match(prompt, /"from_minute":211,"to_minute":2951/);
+  assert.doesNotMatch(prompt, /spec_segment/);
+
+  const started = await startSuggestion(s.reg, s.worlds, normalizeSpec, { id: item.id, inputs: { spec_segment: label } });
+  assert.equal(started.readiness.state, 'ready');
+  assert.deepEqual(started.spec.bindings.map((b) => b.arguments), [{ characteristic: 'width', from_minute: 211, to_minute: 2951 }]);
+  assert.match(started.spec.assumptions.join(), /规格版本 1/);
+  await assert.rejects(startSuggestion(s.reg, s.worlds, normalizeSpec, { id: item.id, inputs: { spec_segment: 'width' } }), /从列出的选项里选/);
+
+  const control = await startSuggestion(s.reg, s.worlds, normalizeSpec, { id: 'process-control:mes' });
+  assert.ok(control.spec.bindings.every((b) => !Object.keys(b.arguments ?? {}).length));
+
+  // 一段都算不出：列为现在做不了，不留一个选了必然失败的入口
+  const none = await source([{ id: 'spc', produces: 'quality_spc@1', parameters: params }, { id: 'measure', produces: 'quality_measurements@1' }],
+    (args, id) => answer({ ...args, characteristic: 'x' }, id));
+  assert.equal((await verifiedSuggestions(none.reg, none.worlds, normalizeSpec)).ready.find((r) => r.id === 'process-capability:mes')?.status, 'no_data');
+});
+
+it('规格分段：最新一段不写结束分钟以便滚动，旧段不越过下一版起点', () => {
+  const row = (spec_revision: number, from_minute: number, to_minute: number) => ({ characteristic: 'd', spec_revision, from_minute, to_minute, lower: null, upper: 5 });
+  assert.deepEqual(specSegments([row(1, 0, 10), row(2, 10, 30)]).map((o) => [o.label, o.args]), [
+    ['d · 规格版本 2 · 无下限～5', { characteristic: 'd', from_minute: 10 }],
+    ['d · 规格版本 1 · 无下限～5', { characteristic: 'd', from_minute: 0, to_minute: 10 }],
+  ]);
 });
