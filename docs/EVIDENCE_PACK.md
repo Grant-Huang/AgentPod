@@ -1,0 +1,194 @@
+# 证据包协议 `evidence_pack@1`（草案）
+
+> 状态：**草案 v0.1，两边都还没有实现。** 本文是 AgentPod 与世界服务（如 MOM-MCP）之间的契约，线上格式以本文为准。
+> 位置：在 [World Protocol v1](WORLD_PROTOCOL.md) 和[能力卡片 v1.2](WORLD_CARD_V1_2.md) 上做加法，不改现有的 describe、observe、subscribe、query。
+
+## 1. 要解决什么问题
+
+现在模型一边查业务系统一边写分析，查到的原始结果直接进对话。这样有三个问题：写之前没有人检查数据够不够用；审核时没有固定对象可对照；同一份数据每一轮都要重读。
+
+证据包把取数和分析分开。世界服务一次取齐数据，清洗、对齐、检查后放在自己的内存里；AgentPod 先看摘要和检查结果，再按编号读取需要的部分。
+
+## 2. 谁负责什么
+
+| 事项 | 世界服务 | AgentPod |
+|---|---|---|
+| 取数清单 | 按清单读取，不自行增减 | 决定读哪些操作、哪些是必需项 |
+| 清洗与对齐 | 执行并记录，数值只由代码改动 | 不改数值，只显示记录 |
+| 检查 | 判断单条证据能不能用 | 判断全部材料够不够回答问题 |
+| 保存 | 证据包只放内存，到期失效 | 保存证据清单，不保存原始业务数据 |
+| 本地材料 | 不接收 | 附件、网页、知识库和用户说的内容留在本地 |
+
+AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、分析目的和“哪些是必需项”都不发送**，避免把会话内容带出去。
+
+## 3. 声明能力
+
+世界服务在 v1.2 卡片顶层增加可选字段。没有这个字段，就表示不支持，AgentPod 按 §8 处理。
+
+```json
+{ "evidence": { "contract": "evidence_pack@1", "ttl_seconds": 3600, "max_items": 12, "max_page_rows": 500 } }
+```
+
+- `contract` 不认识时，AgentPod 当作不支持，不拒收整张卡片。
+- 声明后，工具列表必须多出 `world.prepare_evidence` 和 `world.read_evidence`；没有声明就不得出现。[卡片 v1.2 §4.4](WORLD_CARD_V1_2.md) 的工具白名单随之放宽这两个名字。
+- 两个工具都不改业务数据，`read_only` 档位即可使用。`prepare_evidence` 会在服务端留下临时内存状态，因此有数量和时限约束（§6）。
+- 声明本协议的世界，卡片的来源信息必须带实例标识 `source.instance`，否则无法判断数据来自哪个工厂。
+
+## 4. 生成：`world.prepare_evidence`
+
+```json
+{ "items": [
+  { "key": "stops", "operation": "mes.equipment.read_state_intervals", "arguments": { "from": 0, "to": 480 } }
+] }
+```
+
+- `key` 由调用方起名，包内唯一，1–40 个字母、数字、下划线或连字符。
+- `operation` 必须是卡片里已开放的 `query` 操作，参数规则与 `world.query` 完全相同，授权判断也相同。
+- 带 `from` 的引用型参数，由 AgentPod 先用 `world.query` 取得引用，再填进来。
+- 操作支持分页时，由服务端按原筛选条件读到末页，或读到自己的上限为止。
+
+以下数值为虚构：
+
+```json
+{ "ok": true, "protocol_version": 1,
+  "pack_id": "opaque", "created_at": "2026-12-25T03:00:00Z", "expires_at": "2026-12-25T04:00:00Z",
+  "source": { "system": "mes", "instance": "plant-a", "card_revision": "r12" },
+  "items": [
+    { "key": "stops", "evidence_id": "E1", "operation": "mes.equipment.read_state_intervals",
+      "usable": "limited",
+      "as_of": "2026-12-25T02:58:00Z", "time_base": "run_virtual_minute", "time_context": {},
+      "collections": [ { "path": "intervals", "count": 42 } ],
+      "cleaning": [ { "rule": "drop_total_rows", "path": "intervals", "removed": 1 } ],
+      "mapping": { "version": "0.2", "unmapped": [ { "field": "intervals.reason", "values": ["40"] } ] },
+      "alignment": [ { "field": "intervals.minutes", "status": "unconfirmed" } ],
+      "checks": [ { "code": "UNMAPPED_VALUES", "path": "intervals.reason", "count": 3, "total": 42 } ],
+      "digest": "sha256:…" },
+    { "key": "orders", "usable": "no", "code": "UNSUPPORTED_CAPABILITY" } ] }
+```
+
+- **一项失败不影响其他项。** 失败项只有 `key`、`usable: "no"` 和错误码。整个来源不可用时，才整体返回 `WORLD_UNAVAILABLE`。
+- `evidence_id` 在包内唯一。报告引用时同时记 `pack_id` 和 `evidence_id`。
+- `time_context`、`as_of`、`time_base` 的含义与 `world.query` 相同，原样透传。
+- 证据包生成后不再改变。补取数据时另生成一包。
+- `cleaning`、`mapping`、`alignment`、`checks` 没有内容时给空数组；不适用或尚未支持时省略该字段。省略不等于通过。
+
+### 4.1 清洗记录
+
+`rule` 是固定短码，首批为 `select_fields`、`filter_rows`、`drop_duplicates`、`drop_total_rows`、`convert_unit`、`aggregate`。删行要给 `removed`，换算要给 `from_unit` 和 `to_unit`。没有记录的改动视为实现错误。
+
+### 4.2 对齐状态
+
+`alignment` 说的是“这个字段是不是客户说的那个指标”，由人核对：
+
+| `status` | 含义 |
+|---|---|
+| `confirmed` | FDE 已核对一致，带 `record_id` 和 `version` |
+| `mismatch` | 核对过，与客户口径不一致 |
+| `stale` | 核对后来源、映射或卡片变了，需要重新核对 |
+| `unconfirmed` | 没有核对过 |
+
+### 4.3 检查结果
+
+| `code` | 含义 | 对 `usable` 的影响 |
+|---|---|---|
+| `EMPTY_CONFIRMED` | 覆盖完整，确实没有记录 | 不影响，可以说“没有” |
+| `EMPTY_UNPROVEN` | 没有记录，但不能证明覆盖完整 | `no` |
+| `TRUNCATED` | 到达读取上限，没有取全 | 至少 `limited` |
+| `PARTIAL_COVERAGE` | 只覆盖了请求范围的一部分 | 至少 `limited` |
+| `MISSING_VALUES` | 某字段有空值，带 `count` 和 `total` | 至少 `limited` |
+| `UNMAPPED_VALUES` | 状态、原因等取值没有统一映射 | 至少 `limited` |
+| `SNAPSHOT_CHANGED` | 分页期间来源数据变了，各页不是同一时刻 | `no` |
+| `TIME_BASIS_UNKNOWN` | 时间口径不明 | 至少 `limited` |
+
+不认识的 `code` 按 `limited` 处理，并如实显示。`usable` 只说明这条证据本身：`yes` 可直接用，`limited` 可用但必须写明限制，`no` 不可用。
+
+### 4.4 内容指纹
+
+`digest` 对清洗后的业务数据计算，不含采集时间和本机接收时间。同一来源、同样的操作和参数、同样的规则，数据没变时指纹必须相同。AgentPod 只比较是否相等，不自行重算。数据量很小时，指纹可能被逐个试出原值，所以它与报告一样按内部资料保管，不对外发送。
+
+## 5. 读取：`world.read_evidence`
+
+```json
+{ "pack_id": "opaque", "evidence_id": "E1", "path": "intervals", "offset": 0, "limit": 200 }
+```
+
+```json
+{ "ok": true, "protocol_version": 1, "evidence_id": "E1", "digest": "sha256:…",
+  "path": "intervals", "rows": [], "total": 42, "next_offset": null }
+```
+
+- 数据保持原操作的字段名和路径，含义以卡片的 `fields[]` 为准，不另造一套列名。
+- 给 `path`：返回该列表的一页。`path` 必须出现在摘要的 `collections` 里。`next_offset` 为 `null` 表示末页。
+- 不给 `path`：返回 `data`，其中各列表省略，只留汇总值。
+- 单次回包不超过 262144 个字符，超出时服务端减少本页行数并给出 `next_offset`，不得静默丢行。
+
+审核时按编号读回数字，用的也是这个工具。
+
+## 6. 时限、权限与上限
+
+- **到期**：以 `expires_at` 为准，读取不延长时限。建议 60 分钟，未经真实报告验证。
+- **只放内存**：不写磁盘、不写日志。服务重启后全部失效。
+- **每次读取都重查**：令牌的授权范围、来源绑定、操作开放状态、卡片版本，任何一项变化都使证据包失效。
+- **不能共用**：证据包属于生成它的授权范围，其他令牌读不到，也不提供列出全部证据包的工具。
+- **上限**：服务端必须限制单包大小、同一授权的包数和总内存。超过时拒绝新包，不得提前清掉未到期的包。
+
+| 新错误码 | 含义 | AgentPod 的处理 |
+|---|---|---|
+| `EVIDENCE_EXPIRED` | 不存在、已到期、已重启或权限已变，不作区分 | 重新取数，用指纹说明数据是否变了 |
+| `EVIDENCE_LIMIT` | 超过包数、大小或内存上限 | 缩小清单，或稍后再试 |
+
+其余沿用 [World Protocol §5](WORLD_PROTOCOL.md)。
+
+## 7. AgentPod 的总检查
+
+收到摘要后、开始分析前，由代码判断：
+
+| 情况 | 处理 |
+|---|---|
+| 必需项失败或 `usable` 为 `no` | 补取一轮；仍不行就停下问人，并记入缺口 |
+| 关键指标的口径不是 `confirmed` | 停下问人，由人决定是否按“口径未核对”继续 |
+| 非必需项失败，或证据为 `limited` | 继续，在报告里写明限制 |
+| 两条证据要合并计算，但关键字段未映射、时间不同步或单位不同 | 不合并，分别列出 |
+
+- 补取最多一轮，避免反复查询业务系统。
+- 每个世界各出一包。跨世界比较仍由 AgentPod 按共同业务时间核对，规则见[宪章第 14 条](DESIGN_CHARTER.md)。
+- 只问当前状态的简单问题不走证据包，仍用 `world.query` 一步作答。
+
+### 7.1 证据清单
+
+AgentPod 随报告长期保存一张清单，每条只记：
+
+| 内容 | 业务数据 | 本地材料 |
+|---|---|---|
+| 编号 | `pack_id` 与 `evidence_id` | 附件、条款或网页编号 |
+| 来源 | 世界、实例、操作、参数 | 文件名、网址或“用户提供，未核对” |
+| 时间与范围 | 业务截止、采集、接收、覆盖范围 | 上传或读取时间 |
+| 检查 | 检查结果、映射版本、对齐状态 | 疑似合计行、空值等提示 |
+| 指纹 | 服务端给的 `digest` | 本地计算 |
+
+清单不含业务数据的原始行。证据包到期后，仍能查到报告当时用了什么；重新取数后，能判断数据是否变过。指纹不能还原数据，来源不保留历史时无法完整重现。
+
+## 8. 世界服务不支持时
+
+AgentPod 用现有的 `world.query` 逐项读取，在内存里整理成同样结构的摘要，并标明 `prepared_by: "client"`。此时没有映射版本和对齐状态，只能做空值、截断和覆盖检查，口径一律视为 `unconfirmed`。
+
+## 9. 一致性检查（实现时加入）
+
+| 编号 | 检查 |
+|---|---|
+| C20 | 声明与工具列表一致；来源带实例标识 |
+| C21 | 一项失败不影响其他项；失败项只有固定字段 |
+| C22 | 按页读完的行数等于 `total`，各页 `digest` 相同 |
+| C23 | 未知编号返回 `EVIDENCE_EXPIRED`，不透露是否存在过 |
+| C24 | 数据不变时，两次生成的 `digest` 相同 |
+
+到期、重启和换权限后的失效需要控制服务端才能验证，由世界服务自己的测试负责。
+
+## 10. 实现顺序
+
+1. MOM-MCP：补来源实例标识，用一个已有读取操作跑通生成、读取和失效。
+2. MOM-MCP：清洗记录、检查结果、映射版本和口径核对记录。
+3. AgentPod：分章写作先保存证据清单。
+4. AgentPod：提交清单、总检查、补取一轮、按编号回查。
+
+第 3 项不依赖前两项，可以并行；第 4 项要等前三项完成。
