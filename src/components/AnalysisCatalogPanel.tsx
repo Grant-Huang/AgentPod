@@ -148,7 +148,7 @@ export function AnalysisCatalogPanel({
               </button>
               <span role="status">
                 {proposing
-                  ? '正在根据接口说明提出分析并逐条试读…'
+                  ? '正在根据接口说明提出分析并逐条试读，可能要几分钟，本地模型更久。可以先离开，完成后重新打开这里就能看到。'
                   : proposals
                     ? `上次生成于 ${new Date(proposals.generatedAt).toLocaleString('zh-CN')}，${proposals.items.length} 项通过试读`
                     : '用桌面设计模型，只发送接口说明，不发送业务数据；会消耗 Token。'}

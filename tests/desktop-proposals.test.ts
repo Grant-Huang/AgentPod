@@ -145,3 +145,10 @@ it('窗口够用时给全字段：排在第 12 个之后的明细字段也能看
   }) as never);
   assert.match(text, /items\.f19:integer 说明/);
 });
+
+it('模型超时给出能看懂的中文说明，之后可以重新生成', async () => {
+  const s = await source();
+  await assert.rejects(proposeDesignSuggestions(s.reg, ENDPOINT, (async () => { throw new DOMException('aborted', 'TimeoutError'); }) as never), /15 分钟内没有完成/);
+  const again = await proposeDesignSuggestions(s.reg, ENDPOINT, (async () => ({ text: JSON.stringify({ proposals: [proposal('报废原因')] }), finishReason: 'stop' })) as never);
+  assert.equal(again.proposals.items.length, 1);
+});

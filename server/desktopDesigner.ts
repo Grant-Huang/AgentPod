@@ -474,8 +474,8 @@ function describePreviewAttempt(a: PreviewAttempt, index: number): string {
     (a.finishReason === 'length' ? '，达到上限被截断' : '');
 }
 
-/** 提议一次要给出多份规格，高推理模型较慢；超时后用户可重试 */
-const PROPOSAL_TIMEOUT_MS = 5 * 60_000;
+/** 本地 35B 实测约 22 Token/秒，写满 16384 的输出额度要 12 分钟左右，按此留余量 */
+const PROPOSAL_TIMEOUT_MS = 15 * 60_000;
 
 function designEndpoint(endpoint: ModelEndpointConfig): ModelEndpointConfig {
   const selected = { ...endpoint, thinking: endpoint.thinking === 'max' ? 'max' as const : 'high' as const };
@@ -968,6 +968,10 @@ export async function proposeDesignSuggestions(reg: WorldRegistry, endpoint: Mod
     const response = await invokeModel({
       endpoint: selected, tier: policy.tier, systemInstruction: PROPOSAL_INSTRUCTION, messages: [{ role: 'user', text: prompt }],
       allowTools: false, jsonMode: true, maxOutputTokens, signal: AbortSignal.timeout(PROPOSAL_TIMEOUT_MS),
+    }).catch((error: unknown) => {
+      if ((error as { name?: string } | null)?.name !== 'TimeoutError') throw error;
+      logDesktopDesignFailure('suggest', endpoint, error);
+      throw new SuggestionInputError('模型 15 分钟内没有完成，请稍后再试，或在设置里为桌面设计换用更快的模型');
     });
     usage = response.usage;
     try {
