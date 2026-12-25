@@ -1,4 +1,4 @@
-/** 附件落盘：在全新进程里读回文档与工作簿（等同服务重启），以及清理、路径和对外访问限制 */
+/** 附件落盘：在全新进程里读回文档与工作簿（等同服务重启），以及占用提醒、路径和对外访问限制 */
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
@@ -6,7 +6,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { after, describe, it } from 'node:test';
 import { createServer } from 'vite';
-import { initAttachmentStore, loadAttachment, saveAttachment } from '../server/attachmentStore.ts';
+import { attachmentWarning, initAttachmentStore, loadAttachment, saveAttachment } from '../server/attachmentStore.ts';
 import { createManualDocumentContext, ingestDocumentBuffer, missingDocumentIds, updateDocumentContent } from '../server/docParser.ts';
 import { createSampleWorkbook } from '../server/excelToSql.ts';
 
@@ -52,15 +52,16 @@ describe('附件落盘', () => {
     assert.deepEqual(missingDocumentIds([id]), [id]);
   });
 
-  it('超过总量上限时先清理最久未用的，保留刚写入的', () => {
+  it('超过提醒线只提示，不删除任何附件', () => {
     const small = path.join(dir, 'small');
     initAttachmentStore(small, 25);
     const ids = [1, 2, 3].map((n) => `00000000-0000-4000-8000-00000000000${n}`);
-    ids.forEach((id, i) => {
-      saveAttachment(id, 'pdf', '0123456789');
-      if (i < 2) fs.utimesSync(path.join(small, id + '.pdf'), i + 1, i + 1);
-    });
-    assert.deepEqual(ids.map((id) => Boolean(loadAttachment(id, 'pdf'))), [false, true, true]);
+    saveAttachment(ids[0], 'pdf', '0123456789');
+    saveAttachment(ids[1], 'pdf', '0123456789');
+    assert.equal(attachmentWarning(), undefined);
+    saveAttachment(ids[2], 'pdf', '0123456789');
+    assert.match(attachmentWarning() ?? '', /不会自动删除/);
+    assert.deepEqual(ids.map((id) => Boolean(loadAttachment(id, 'pdf'))), [true, true, true]);
   });
 
   it('关闭落盘时照常只用内存', () => {

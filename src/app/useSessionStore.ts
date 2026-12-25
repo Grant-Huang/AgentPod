@@ -1,16 +1,16 @@
-/** 会话数据的唯一持有者：会话列表、当前会话、输入草稿和前台流；保存到本地也在这里。 */
+/** 会话数据的唯一持有者：会话列表、当前会话、输入草稿和前台流；有变化时交给 sessionSync 保存。 */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { DEFAULT_CONTEXT_CONFIG } from '../components/ContextDrawer';
 import type { ChatSession } from '../shared/types';
-import { SESSIONS_STORAGE_KEY, loadInitialSessions } from './appStorage';
+import { pickInitialSessionId } from './appStorage';
 import { isTaskPending } from './chatView';
+import type { SessionBoot } from './SessionLoader';
 
 export type SessionStore = ReturnType<typeof useSessionStore>;
 
-export function useSessionStore() {
-  const initialSessionBundle = useMemo(() => loadInitialSessions(), []);
-  const [sessions, setSessions] = useState<ChatSession[]>(initialSessionBundle.sessions);
-  const [activeSessionId, setActiveSessionId] = useState<string>(initialSessionBundle.activeId);
+export function useSessionStore({ sync, sessions: initialSessions }: SessionBoot) {
+  const [sessions, setSessions] = useState<ChatSession[]>(initialSessions);
+  const [activeSessionId, setActiveSessionId] = useState<string>(() => pickInitialSessionId(initialSessions));
 
   // 输入框草稿按会话保存（键为会话 ID）：切换会话不会把未发送的文字带到另一个会话
   const [drafts, setDrafts] = useState<Record<string, string>>({});
@@ -63,17 +63,7 @@ export function useSessionStore() {
   const documents = activeSession?.documents || [];
   const contextConfig = activeSession?.contextConfig || DEFAULT_CONTEXT_CONFIG;
 
-  useEffect(() => {
-    try {
-      const toSave = sessions.slice(0, 30).map((s) => ({
-        ...s,
-        messages: s.messages.map((m) => ({ ...m, isStreaming: false })),
-      }));
-      localStorage.setItem(SESSIONS_STORAGE_KEY, JSON.stringify(toSave));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [sessions]);
+  useEffect(() => sync.update(sessions), [sync, sessions]);
 
   const updateSession = useCallback(
     (sessionId: string, updater: (prev: ChatSession) => ChatSession, touchTimestamp = true) => {
