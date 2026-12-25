@@ -442,7 +442,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── WORLD_ADAPTER.md                   # 外部系统接入层设计（stdio / Streamable HTTP）
     ├── WORLD_CARD_V1_1.md                 # 世界能力卡片 v1.1（描述扩展）
     ├── WORLD_CARD_V1_2.md                 # 世界能力卡片 v1.2（命名查询 query）
-    ├── EVIDENCE_PACK.md                   # 证据包协议草案：取数与分析的分界，未实现
+    ├── EVIDENCE_PACK.md                   # 证据包协议草案：取数与分析的分界，AgentPod 尚未使用
     ├── WORLD_GAP_LEDGER.md                # 外部世界数据缺口账本（Gap Ledger）
     ├── FEATURE_MAP.md                     # 功能地图：功能 → 代码 → 自动测试 → 验证等级
     ├── MOM_MCP_GAP.md                     # MOM-MCP 对接缺口记录（含基线提交与实测结果）

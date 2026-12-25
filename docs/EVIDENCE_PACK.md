@@ -1,6 +1,6 @@
 # 证据包协议 `evidence_pack@1`（草案）
 
-> 状态：**草案 v0.1，两边都还没有实现。** 本文是 AgentPod 与世界服务（如 MOM-MCP）之间的契约，线上格式以本文为准。
+> 状态：**草案 v0.2。MOM-MCP 已实现第一版（部署方开启后可用，先支持“设备状态区间”一项）；AgentPod 只实现了一致性检查，还不使用证据包。** 本文是 AgentPod 与世界服务（如 MOM-MCP）之间的契约，线上格式以本文为准。
 > 位置：在 [World Protocol v1](WORLD_PROTOCOL.md) 和[能力卡片 v1.2](WORLD_CARD_V1_2.md) 上做加法，不改现有的 describe、observe、subscribe、query。
 
 ## 1. 要解决什么问题
@@ -26,10 +26,12 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 世界服务在 v1.2 卡片顶层增加可选字段。没有这个字段，就表示不支持，AgentPod 按 §8 处理。
 
 ```json
-{ "evidence": { "contract": "evidence_pack@1", "ttl_seconds": 3600, "max_items": 12, "max_page_rows": 500 } }
+{ "evidence": { "contract": "evidence_pack@1", "ttl_seconds": 3600, "max_items": 12, "max_page_rows": 500,
+    "operations": ["mes.equipment.read_state_intervals"] } }
 ```
 
 - `contract` 不认识时，AgentPod 当作不支持，不拒收整张卡片。
+- `operations` 列出可以放进证据包的操作，必须都是卡片里已开放的 `query` 操作。没有列出的操作返回 `UNSUPPORTED_CAPABILITY`，仍可用 `world.query` 读取。世界服务逐项核对过分页、覆盖和缺值规则后才加入清单。
 - 声明后，工具列表必须多出 `world.prepare_evidence` 和 `world.read_evidence`；没有声明就不得出现。[卡片 v1.2 §4.4](WORLD_CARD_V1_2.md) 的工具白名单随之放宽这两个名字。
 - 两个工具都不改业务数据，`read_only` 档位即可使用。`prepare_evidence` 会在服务端留下临时内存状态，因此有数量和时限约束（§6）。
 - 声明本协议的世界，卡片的来源信息必须带实例标识 `source.instance`，否则无法判断数据来自哪个工厂。
@@ -38,14 +40,14 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 ```json
 { "items": [
-  { "key": "stops", "operation": "mes.equipment.read_state_intervals", "arguments": { "from": 0, "to": 480 } }
+  { "key": "stops", "operation": "mes.equipment.read_state_intervals", "arguments": { "from_minute": 0, "to_minute": 480 } }
 ] }
 ```
 
 - `key` 由调用方起名，包内唯一，1–40 个字母、数字、下划线或连字符。
-- `operation` 必须是卡片里已开放的 `query` 操作，参数规则与 `world.query` 完全相同，授权判断也相同。
+- `operation` 必须在 `evidence.operations` 里，参数规则与 `world.query` 完全相同，授权判断也相同。
 - 带 `from` 的引用型参数，由 AgentPod 先用 `world.query` 取得引用，再填进来。
-- 操作支持分页时，由服务端按原筛选条件读到末页，或读到自己的上限为止。
+- 操作支持分页时，由服务端按原筛选条件读到末页，或读到自己的上限为止。因此清单里不能带分页参数（`limit`、`cursor`），带了返回 `INVALID_ARGUMENT`。
 
 以下数值为虚构：
 
@@ -57,11 +59,11 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
     { "key": "stops", "evidence_id": "E1", "operation": "mes.equipment.read_state_intervals",
       "usable": "limited",
       "as_of": "2026-12-25T02:58:00Z", "time_base": "run_virtual_minute", "time_context": {},
-      "collections": [ { "path": "intervals", "count": 42 } ],
-      "cleaning": [ { "rule": "drop_total_rows", "path": "intervals", "removed": 1 } ],
-      "mapping": { "version": "0.2", "unmapped": [ { "field": "intervals.reason", "values": ["40"] } ] },
-      "alignment": [ { "field": "intervals.minutes", "status": "unconfirmed" } ],
-      "checks": [ { "code": "UNMAPPED_VALUES", "path": "intervals.reason", "count": 3, "total": 42 } ],
+      "collections": [ { "path": "items", "count": 42 } ],
+      "cleaning": [ { "rule": "drop_total_rows", "path": "items", "removed": 1 } ],
+      "mapping": { "version": "0.2", "unmapped": [ { "field": "items.reason", "values": ["40"] } ] },
+      "alignment": [ { "field": "items.minutes", "status": "unconfirmed" } ],
+      "checks": [ { "code": "UNMAPPED_VALUES", "path": "items.reason", "count": 3, "total": 42 } ],
       "digest": "sha256:…" },
     { "key": "orders", "usable": "no", "code": "UNSUPPORTED_CAPABILITY" } ] }
 ```
@@ -94,7 +96,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 | `EMPTY_CONFIRMED` | 覆盖完整，确实没有记录 | 不影响，可以说“没有” |
 | `EMPTY_UNPROVEN` | 没有记录，但不能证明覆盖完整 | `no` |
 | `TRUNCATED` | 到达读取上限，没有取全 | 至少 `limited` |
-| `PARTIAL_COVERAGE` | 只覆盖了请求范围的一部分 | 至少 `limited` |
+| `PARTIAL_COVERAGE` | 只覆盖了请求范围的一部分，`count` 是没有证据的行数 | 至少 `limited`；全部没有证据时为 `no` |
 | `MISSING_VALUES` | 某字段有空值，带 `count` 和 `total` | 至少 `limited` |
 | `UNMAPPED_VALUES` | 状态、原因等取值没有统一映射 | 至少 `limited` |
 | `SNAPSHOT_CHANGED` | 分页期间来源数据变了，各页不是同一时刻 | `no` |
@@ -109,12 +111,12 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 ## 5. 读取：`world.read_evidence`
 
 ```json
-{ "pack_id": "opaque", "evidence_id": "E1", "path": "intervals", "offset": 0, "limit": 200 }
+{ "pack_id": "opaque", "evidence_id": "E1", "path": "items", "offset": 0, "limit": 200 }
 ```
 
 ```json
 { "ok": true, "protocol_version": 1, "evidence_id": "E1", "digest": "sha256:…",
-  "path": "intervals", "rows": [], "total": 42, "next_offset": null }
+  "path": "items", "rows": [], "total": 42, "next_offset": null }
 ```
 
 - 数据保持原操作的字段名和路径，含义以卡片的 `fields[]` 为准，不另造一套列名。
@@ -172,7 +174,9 @@ AgentPod 随报告长期保存一张清单，每条只记：
 
 AgentPod 用现有的 `world.query` 逐项读取，在内存里整理成同样结构的摘要，并标明 `prepared_by: "client"`。此时没有映射版本和对齐状态，只能做空值、截断和覆盖检查，口径一律视为 `unconfirmed`。
 
-## 9. 一致性检查（实现时加入）
+## 9. 一致性检查
+
+C19、C20、C23 已在 `server/world/conformance.ts` 实现，只对声明了证据包的世界运行。C21、C22、C24 需要真实业务参数，由世界服务自己的测试负责。
 
 | 编号 | 检查 |
 |---|---|
@@ -186,7 +190,7 @@ AgentPod 用现有的 `world.query` 逐项读取，在内存里整理成同样�
 
 ## 10. 实现顺序
 
-1. MOM-MCP：补来源实例标识，用一个已有读取操作跑通生成、读取和失效。
+1. MOM-MCP：补来源实例标识，用一个已有读取操作跑通生成、读取和失效。**（已实现）**
 2. MOM-MCP：清洗记录、检查结果、映射版本和口径核对记录。
 3. AgentPod：分章写作先保存证据清单。
 4. AgentPod：提交清单、总检查、补取一轮、按编号回查。
