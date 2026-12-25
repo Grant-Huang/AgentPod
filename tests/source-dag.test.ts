@@ -863,6 +863,10 @@ it('找出资料里没有的数字，换算、序号、型号和提问里的数�
     assert.equal(flagged(fine), 0, fine);
   for (const bad of ['成本 150 USD/kWh', '投资 1–2 亿元', '良率 85%', '2028 年量产', '区间 30-45%']) assert.ok(flagged(bad) > 0, bad);
   assert.equal(unsourcedNumbers('2028 年', []).length, 0, '没有资料时不核对');
+  // 读取时刻的秒数带小数，碰巧相同时不能替编造的数字作证；照抄整个时间仍算有出处
+  const stamped = { ...source, fullText: '读取于 2026-12-25T22:27:43.728Z，共 12 单' };
+  assert.equal(unsourcedNumbers('拖期率 43.7%', [stamped]).length, 1);
+  assert.equal(unsourcedNumbers('读取于 2026-12-25T22:27:43.728Z', [stamped]).length, 0);
 });
 
 it('短附件：要点提取、两道审核都执行，审核看到资料全文和找不到出处的数字，交付时写明', async (t) => {

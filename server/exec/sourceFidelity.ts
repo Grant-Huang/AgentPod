@@ -129,18 +129,22 @@ const NUMBER = new RegExp('(?<![\\w.₀-₉' + SUPERSCRIPT + ']|[A-Za-z]-)(\\d{1
 /** 资料里的数除以这些数后（四舍五入）与成稿相同，就算对得上；带“万、亿”时兼顾英文的 million、billion */
 const SCALES: Record<string, number[]> = { '': [1], '%': [1, 0.01], 万: [1, 1e4, 0.01], 亿: [1, 1e8, 100, 0.1] };
 
+/** 去掉时间里秒以下的小数：22:27:43.728 → 22:27:43 */
+const wholeSeconds = (t: string) => t.replace(/(\d{2}:\d{2}:\d{2})\.\d+/g, '$1');
+
 /**
  * 成稿里有、资料全文和提问里都找不到的数字，连同前后文字返回。
  * 只能说明“资料里没有这个数”，可能是模型推算的，也可能是编的，所以交给写作模型改或在交付时提示，代码不自动删改。
  * 不带单位的个位数多是序号或计数，不核对。
+ * 时间戳的秒以下小数不算业务数字：否则 22:27:43.728 会让编造的 43.7% 看起来有出处。
  */
 export function unsourcedNumbers(output: string, docs: UploadedDocumentContext[], prompt = ''): string[] {
   if (!docs.length) return [];
   const known = [...docs.map((d) => d.fullText), ...docs.map((d) => d.fileName), prompt].flatMap((t) =>
-    (t.match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g) ?? []).map((x) => Number(x.replace(/,/g, ''))));
+    (wholeSeconds(t).match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g) ?? []).map((x) => Number(x.replace(/,/g, ''))));
   const exact = new Set(known);
   const found = new Map<string, string>();
-  const text = output.replace(/\[资料[^\]]*\]/g, '').replace(/^\s*(?:#+\s*)?\d+[.、)]\s*/gm, '');
+  const text = wholeSeconds(output).replace(/\[资料[^\]]*\]/g, '').replace(/^\s*(?:#+\s*)?\d+[.、)]\s*/gm, '');
   for (const m of text.matchAll(NUMBER)) {
     const raw = m[1].replace(/,/g, '');
     const n = Number(raw);
