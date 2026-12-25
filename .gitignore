@@ -39,3 +39,5 @@ deploy-local.patch
 
 # Deployment chat evaluation results (local)
 /chat-eval-*.json
+# 写作流程对照的成稿与结果
+/small-writing-out/

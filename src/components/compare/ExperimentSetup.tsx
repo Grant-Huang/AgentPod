@@ -182,6 +182,13 @@ function VariantEditor({
           <RadioRow name={name} disabled={disabled} checked={value.order === 'shared_first'} onChange={() => onChange({ ...value, order: 'shared_first' })} label="共用材料在前" hint="主线、目录、前章要点、本章原文，最后是任务和格式" />
         </div>
       );
+    case 'writing_flow':
+      return (
+        <div className="space-y-2">
+          <RadioRow name={name} disabled={disabled} checked={value.flow === 'default'} onChange={() => onChange({ ...value, flow: 'default' })} label="原写作流程" hint="现有的分章写作与审核" />
+          <RadioRow name={name} disabled={disabled} checked={value.flow === 'small'} onChange={() => onChange({ ...value, flow: 'small' })} label="小模型写作流程" hint="评测中：合计与判断由代码算好，只改有问题的句子，图示和定稿逐项核对" />
+        </div>
+      );
     case 'split_analysis':
       return (
         <div className="space-y-2">

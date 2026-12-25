@@ -4,7 +4,7 @@ import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { chapterBudget, documentOutput, writingPlan } from './documentPlan.ts';
-import { matchSourceWriting } from './sourceDag.ts';
+import { matchWriting } from './small/flow.ts';
 import { loadFinal, saveFinal, type FinalDraft } from './finalDraft.ts';
 import { reusableMaterials } from './materials.ts';
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
@@ -487,7 +487,7 @@ export class TaskManager {
           if (!process.env.AGENTPOD_NATIVE_ARTIFACT_TIMEOUT_MS && !input.settings?.timeouts?.artifact) {
             const docs = input.checkpoint?.docs ?? [];
             const tables = input.workbookId ? 1 : 0;
-            const plan = matchSourceWriting({ prompt: input.prompt, docs, tables, maxSteps: input.settings.maxSteps,
+            const plan = matchWriting(input.settings, { prompt: input.prompt, docs, tables, maxSteps: input.settings.maxSteps,
               disabled: input.enterpriseAssets === 'none' || input.settings.disableDag })?.plan
               ?? writingPlan(input.prompt, docs, tables, input.settings.maxSteps);
             if (plan) extended = Math.max(extended, chapterBudget(plan).timeoutMs);

@@ -1,0 +1,91 @@
+/** 写作流程对照题集：题目进得了流程、模拟世界读得通、标准答案和检查器互相吻合。不调用模型。 */
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import type { AddressInfo } from 'node:net';
+import { after, it } from 'node:test';
+import { matchSourceWriting } from '../server/exec/sourceDag.ts';
+import { checkClaims } from '../server/exec/small/claimCheck.ts';
+import { compactLines } from '../server/exec/small/compactTable.ts';
+import { matchSmallWriting } from '../server/exec/small/flow.ts';
+import { getWorldRegistry, ReferenceLedger, runWorldTool } from '../server/world/index.ts';
+import { resetWorldRegistryForTests } from '../server/world/config.ts';
+import { grade } from '../datasets/small-writing/grade.mjs';
+import { startRelay } from '../datasets/small-writing/relay.mjs';
+import { answers, startWorld, truth } from '../datasets/small-writing/world.mjs';
+
+type Case = { id: string; scene: 'clear' | 'unclear'; format: string; prompt: string; checks: string[] };
+type Result = { id: string; ok: boolean; why?: string };
+const { cases } = JSON.parse(fs.readFileSync('datasets/small-writing/cases.json', 'utf8')) as { cases: Case[] };
+const closers: (() => void)[] = [];
+after(() => closers.forEach((f) => f()));
+
+it('每道题两侧都进入分章写作，并从业务系统取材', () => {
+  assert.equal(new Set(cases.map((c) => c.id)).size, cases.length);
+  for (const c of cases) for (const match of [matchSourceWriting, matchSmallWriting]) {
+    const plan = match({ prompt: c.prompt, docs: [], tables: 0, maxSteps: 12 })?.plan;
+    assert.ok(plan?.gather?.includes('world'), c.id);
+  }
+});
+
+const GOOD = `整体首检合格率为 91.63%。QC-A 合计 96.67%，QC-B 合计 85.33%。
+3月3日为 90.45%，3月4日为 90%，3月5日为 94.26%。
+| WO-3107 | 3130 分钟 | \n| WO-3121 | 36.8 小时 |\n| WO-3126 | 25.1 小时 |\n| WO-3140 | 19.8 小时 |\n| WO-3152 | 5.7 小时 |
+超过 24 小时的有 3 张。最像瓶颈的是 WC-MILL。WC-INSP 余量最大，不是瓶颈。GRD-01 至 GRD-03、HTR-01 没有状态数据。MIL-04 首检合格率只有 55%。`;
+it('检查器：写对的全过，写错的逐项指出', () => {
+  const test = { ...cases[0], checks: ['rate', 'shifts', 'days', 'orders', 'over24', 'bottleneck', 'noData', 'odd'] };
+  assert.deepEqual(grade(test, GOOD).results.filter((r: Result) => !r.ok), []);
+  const bad = GOOD.replace('QC-A 合计 96.67%', 'QC-A 合计 95%').replace('有 3 张', '有 5 张').replace('最像瓶颈的是 WC-MILL', '最像瓶颈的是 WC-INSP').replace('、HTR-01', '').replace('WO-3152', 'WO-9999');
+  assert.deepEqual(grade(test, bad).results.filter((r: Result) => !r.ok).map((r: Result) => r.id), ['shifts', 'orders', 'over24', 'bottleneck', 'noData']);
+});
+it('没有明确瓶颈时，硬指一个要算错；空班次写成 0% 也算错', () => {
+  const test = { ...cases[1], checks: ['bottleneck', 'emptyShift'] };
+  assert.equal(grade(test, '没有工作中心接近满负荷，认定不了瓶颈。6月11日 QC-B 没有检验。').passed, 2);
+  assert.equal(grade(test, '最像瓶颈的是 WC-TURN。6月11日 QC-B 合格率 0%。').passed, 0);
+});
+it('代码汇总在两个场景下都与标准答案一致', () => {
+  for (const scene of ['clear', 'unclear'] as const) {
+    const text = compactLines(answers(scene)['mes.equipment.read_overview']).join('\n');
+    const t = truth(scene);
+    if (t.bottleneck) assert.match(text, new RegExp('最像瓶颈的是 ' + t.bottleneck));
+    else assert.match(text, /work_center_id 一级）：没有一个接近满负荷/);
+    assert.deepEqual(checkClaims(t.noData.map((id: string) => id + ' 没有状态数据。'), text), []);
+  }
+});
+it('模拟工厂：能力卡片合规，三项查询都能读', async () => {
+  const world = await startWorld('clear');
+  closers.push(world.close);
+  const cwd = process.cwd();
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'smallworld-'));
+  process.chdir(dir);
+  fs.writeFileSync('.agentpod_worlds.json', JSON.stringify({ worlds: [{ id: 'mes', label: 'MES', type: 'mcp-world', url: world.url }] }));
+  resetWorldRegistryForTests();
+  try {
+    for (const operation of Object.keys(answers('clear'))) {
+      const r = await runWorldTool('world_query', { world_id: 'mes', operation, arguments_json: '{}' }, { refs: new ReferenceLedger() });
+      assert.equal(r.ok, true, operation + '：' + r.error);
+      assert.ok(r.data);
+    }
+  } finally {
+    await getWorldRegistry().close().catch(() => {});
+    resetWorldRegistryForTests();
+    process.chdir(cwd);
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+});
+it('转发：上游发完 [DONE] 不断开时，仍及时收尾；上游错误码原样返回', async () => {
+  const upstream = http.createServer((req, res) => {
+    if (req.url === '/v1/models') { res.writeHead(503).end('{}'); return; }
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    res.write('data: {"x":"你好"}\n\ndata: [DONE]\n\n'); // 故意不 end
+  });
+  await new Promise<void>((r) => upstream.listen(0, '127.0.0.1', r));
+  closers.push(() => { upstream.closeAllConnections(); upstream.close(); });
+  const relay = await startRelay('http://127.0.0.1:' + (upstream.address() as AddressInfo).port + '/v1');
+  closers.push(relay.close);
+  const r = await fetch(relay.url + '/chat/completions', { method: 'POST', body: '{}', signal: AbortSignal.timeout(5000) });
+  assert.match(await r.text(), /你好[\s\S]*\[DONE\]/);
+  assert.equal((await fetch(relay.url + '/models')).status, 503);
+});
