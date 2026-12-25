@@ -32,7 +32,7 @@ import {
 import { runDesignTurn, says } from './design-turn.ts';
 import {
   acceptAnswers, addDecisions, applyExplicitRemoval, describeExcluded, dropOrphanedBindings, excludedInPage, excludedParts,
-  newlyExcluded, pickedByClick, resolveIntents, savedDecisions,
+  newlyExcluded, pickedByClick, replacedColumns, resolveIntents, savedDecisions,
 } from '../server/desktopDecisions.ts';
 import { formatSpecOptionSelections } from '../src/shared/desktopConversation.ts';
 import { DesktopStore } from '../server/desktops.ts';
@@ -1362,13 +1362,44 @@ describe('#306 W2 设计决定', () => {
     const { added: d } = resolveIntents(board(dev), [], [{ kind: 'exclude', target: '产量' }], '去掉设备明细里的产量', 1);
     const saved = savedDecisions(JSON.parse(JSON.stringify(d)));
     const keep = { ...dev, id: 'line', label: '产线明细', operationId: 'wo_detail' };
-    for (const next of [dev, { ...dev, id: 'dev2' }, { ...dev, label: '设备一览' }, { ...dev, id: 'dev2', label: '设备一览' }]) {
+    for (const next of [dev, { ...dev, id: 'dev2' }, { ...dev, label: '设备一览' }]) {
       assert.equal(reintroducesExcluded(board(next, keep), saved), true, next.id + next.label);
     }
     assert.equal(reintroducesExcluded(board({ ...dev, columns: [no] }, keep), saved), false);
+    // id 和名称都换掉，或去掉原表后再冒出一张带这一列的同来源新表：算带回。原来就有该列的“班组明细”不算
+    const team = { ...dev, id: 'team', label: '班组明细' }, now = board({ ...dev, columns: [no] }, team);
+    const swapped = { ...dev, id: 'dev2', label: '设备一览' };
+    const where = (prev: DesktopDesignSpec, next: DesktopDesignSpec) => replacedColumns(prev, next, saved).map(p => p.block);
+    assert.deepEqual([where(now, board(swapped, team)), where(board(team), board(swapped, team)), where(now, board(team)), where(now, now)], [['dev2'], ['dev2'], [], []]);
     // 只去掉一张图：换“图”字后缀仍是同一张；“产量”和“产量图”是两处
     const exact = (target: string) => savedDecisions([{ ...item('exclude', target), exact: true }]);
     assert.deepEqual([hits(exact('产量趋势'), '产量趋势图'), hits(exact('产量'), '产量图'), hits(exact('产量'), '产量')], [true, false, true]);
+  });
+
+  it('W2 去掉一张表的列后再去掉整张表：另一张同来源的表保留原样，可以生成', async () => {
+    const [base] = spec().blocks;
+    const cols = (label: string) => [{ key: 'status', label }, { key: 'status', label: '产量' }];
+    const dev = { ...base, id: 'dev', label: '设备明细', columns: cols('设备号') }, team = { ...base, id: 'team', label: '班组明细', columns: cols('班组') };
+    const board = (...blocks: DesktopDesignSpec['blocks']) => spec({ sections: [], metrics: ['完工率'], blocks });
+    const messages: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+    let now = board(dev, team);
+    const turn = async (text: string, out: DesktopDesignSpec, ...intents: Parameters<typeof says>) => {
+      messages.push(user(text));
+      const r = await runDesignTurn({ ...params, spec: now, messages: [...messages], invokeIntentModel: says(...intents), invokeModel: async req => {
+        const ctx = req.messages[0].text ?? '';
+        return { text: JSON.stringify(ctx.includes('当前规格') ? { spec: out, reply: '好的' } : verifiedTargets(ctx)), toolCalls: [] };
+      } });
+      messages.push({ role: 'assistant', text: r.reply });
+      now = normalizeSpec(JSON.parse(JSON.stringify(r.spec)), WORLDS);
+      return r;
+    };
+    const ask = await turn('去掉产量', now, ['exclude', '产量']);
+    const cut = await turn(formatSpecOptionSelections(ask.spec.questions, { q1: ['「设备明细」里的「产量」'] }), now);
+    assert.deepEqual([cut.readiness.state, cut.spec.blocks.map(b => b.columns?.length)], ['ready', [1, 2]], cut.readiness.blockers.join());
+    for (const r of [await turn('去掉设备明细', board(team), ['exclude', '设备明细']), await turn('换成深色', board(team))]) {
+      assert.deepEqual([r.readiness.state, r.spec.blocks.map(b => [b.id, b.columns?.length])], ['ready', [['team', 2]]], r.reply);
+    }
+    assert.match((await turn('换成浅色', board(team, { ...dev, id: 'd9', label: '机台一览' }))).reply, /带回了已排除的内容：区块「机台一览」里的「产量」/);
   });
 
   it('W2 模型只取出名称的一部分时不按短的删', () => {
@@ -1391,7 +1422,8 @@ describe('#306 W2 设计决定', () => {
     const click = user(formatSpecOptionSelections(ask.spec.questions, { q1: ['「产量」'] }));
     const picked = await runDesignTurn({ ...base, spec: ask.spec, specRevision: 5, messages: [...long, click] });
     assert.deepEqual([picked.diagnostics.candidate, picked.spec.metrics, picked.spec.decisions?.[0].target, picked.specRevision], ['over_limit', ['良率'], '产量', 6]);
-    assert.match(picked.reply, /已记下：去掉「产量」/);
+    assert.match(picked.reply, /其他修改没有处理[^]*已记下：去掉「产量」/);
+    assert.doesNotMatch(picked.reply, /保留原规格/);
     const said = await runDesignTurn({ ...base, spec: start, messages: [...long, user('去掉良率')], invokeIntentModel: says(['exclude', '除尘']) });
     assert.match(said.reply, /没能从这句话里核对出/);
     const failed = await runDesignTurn({ ...base, spec: ask.spec, specRevision: 5, messages: [user('只去掉指标卡')], invokeIntentModel: async () => ({ text: '?', toolCalls: [] }) });

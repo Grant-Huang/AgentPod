@@ -1,7 +1,7 @@
 import { formatSuggestionsForPrompt } from '../src/shared/desktopSuggestions.ts';
 import { generateProposals, isProposalId, PROPOSAL_INSTRUCTION, proposalPrompts, startProposal, storedProposals } from './desktopProposals.ts';
 import { startSuggestion, SuggestionInputError, verifiedSuggestions, type SuggestionRequest } from './desktopSuggestions.ts';
-import { acceptAnswers, addDecisions, applyExplicitRemoval, describeExcluded, dropOrphanedBindings, excludedInPage, excludedParts, exclusions, newlyExcluded, pickedByClick, resolveIntents, savedChoices, savedDecisions } from './desktopDecisions.ts';
+import { acceptAnswers, addDecisions, applyExplicitRemoval, describeExcluded, dropOrphanedBindings, excludedInPage, excludedParts, exclusions, newlyExcluded, pickedByClick, replacedColumns, resolveIntents, savedChoices, savedDecisions } from './desktopDecisions.ts';
 import { judgeIntents } from './desktopIntent.ts';
 /**
  * 制造运营工作桌面 · G-UI 设计与重设计引擎（`server/desktopDesigner.ts`）。
@@ -1225,7 +1225,9 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       ...keptSpec, pendingChoices: choices, questions: questions.slice(0, SPEC_LIMITS.questions).map((q, i) => ({ ...q, id: `q${i + 1}` })),
     }, undefined, choices.map(c => '待回答：' + c.question).join('；'));
   }
-  const withNotes = (text: string) => [text, ...notes].join('\n');
+  // 决定已经生效时不能再说“保留原规格”
+  const withNotes = (text: string) =>
+    [turnDecisions.length ? text.replace(/已保留原规格|未修改原规格/, '其他修改没有处理') : text, ...notes].join('\n');
   const firstWindow = await planWindow(policy.maxOutputTokens);
   windowingDiagnostics.push({ counting: firstWindow.counting, droppedRounds: firstWindow.droppedRounds, inputEstimate: firstWindow.inputEstimate, outputBudget: policy.maxOutputTokens, overLimit: firstWindow.overLimit });
   if (firstWindow.overLimit) {
@@ -1289,7 +1291,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   }
   // 只拒绝新带回来的内容。原规格里本来就有的（例如排除“产量”后仍在的“产量与良率对比图”）不拦其他修改，
   // 但下面会一直标为不可生成，并写明是哪一处，直到用户决定去掉或恢复。
-  const readded = result ? newlyExcluded(leftover, excludedParts(prevSpec, decisions)) : [];
+  const readded = result ? [...newlyExcluded(leftover, excludedParts(prevSpec, decisions)), ...replacedColumns(prevSpec, result.spec, decisions)] : [];
   if (result && readded.length) {
     const reason = '本轮结果又带回了已排除的内容：' + describeExcluded(readded, p => `（要重新加入请说“恢复${p.restore}”）`) + '，未修改原规格。';
     return stopTurn(withNotes(reason), keptSpec, { candidate: 'invalid', parseFallback: false, truncated, retried, fallbackRetried }, reason);

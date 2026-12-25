@@ -228,10 +228,21 @@ const nameIs = (label: string, target: string) => [baseName(label), label].map(c
   .some(n => n === target || (DISPLAY_SUFFIX.test(bare(target)) && bare(n) === bare(target)));
 const sourceOf = (b: { worldId: string; operationId: string }) => b.worldId + '/' + b.operationId;
 
-/** 决定所指的那张表：id 或名称对得上即可；都对不上时，来源相同的区块都算，防止换个 id 和名称就把列带回来 */
-function blocksOf(blocks: DesktopDesignSpec['blocks'], block: NonNullable<DesignDecision['block']>) {
-  const same = blocks.filter(b => b.id === block.id || nameIs(b.label, cleanTarget(baseName(block.label))));
-  return same.length ? same : blocks.filter(b => sourceOf(b) === block.source);
+/** 决定所指的那张表：id 或名称任一对得上即可 */
+const blocksOf = (blocks: DesktopDesignSpec['blocks'], block: { id: string; label: string }) =>
+  blocks.filter(b => b.id === block.id || nameIs(b.label, cleanTarget(baseName(block.label))));
+
+/**
+ * 原表已经找不到时，新出现的同来源区块又带着被去掉的那一列：模型换了 id 和名称把它带回来。
+ * 上一版里就有这一列的区块不算，那是用户明确保留的。
+ */
+export function replacedColumns(prev: DesktopDesignSpec, next: DesktopDesignSpec, decisions: DesignDecision[]): ExcludedPart[] {
+  return decisions.flatMap(({ kind, target, block }): ExcludedPart[] => {
+    if (kind !== 'exclude' || !block || blocksOf(next.blocks, block).length) return [];
+    const has = (b: DesktopDesignSpec['blocks'][number]) => !!b.columns?.some(c => columnIs(c, target));
+    return next.blocks.filter(b => sourceOf(b) === block.source && has(b) && !blocksOf(prev.blocks, b).some(has))
+      .map(b => ({ where: `区块「${b.label}」里的「${target}」`, text: target, target, block: b.id, remove: target, restore: target }));
+  });
 }
 
 /** 一段组件文字是否指向被排除的对象。英文代号按边界匹配，中文按去掉修饰词后的整词匹配。 */
