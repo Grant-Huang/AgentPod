@@ -14,7 +14,7 @@ const text = (v: unknown): v is string => typeof v === 'string' && !!v.trim();
 class ReadFailure extends Error {}
 const mismatch = '设备数据的运行或时间水位不一致，未合并。请在来源稳定后重试。';
 // 换源后要先由用户确认，确认前不把新旧来源的状态拼在一起
-const changed = '来源已变化，尚未确认。请在「外部世界」设置中核对并点「我已知晓，确认」后重试。';
+const changed = '来源已变化，尚未确认。请打开「资产与能力 → 接入管理 → 外部世界与业务域管理」，核对后点「我已知晓，确认」后重试。';
 const incomplete = '设备明细不完整，无法核对当前状态。请检查来源的分页和返回字段。';
 
 type RunParameter = { required?: boolean; enum?: unknown[]; from_operation?: string };
