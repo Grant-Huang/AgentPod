@@ -26,14 +26,19 @@ describe('一次读取是否只拿到一部分', () => {
     // has_more 比续页字段明确：有的来源读完了仍给下一次的起点
     assert.equal(text({ data: { items: rows(5), has_more: false, next_after_minute: 900 } }), null);
     assert.equal(text({ data: { equipment: rows(26) } }), null);
-    // total 没有续页证据时可能是别的合计（例如总件数），不据此下结论
-    assert.equal(text({ data: { items: rows(3), total: 900 } }), null);
+    // 只有 total 时：与读到的位置相等就是读全了，即使条数顶到上限
+    assert.equal(text({ data: { items: rows(20), total: 20 } }, { limit: 20 }), null);
+    assert.equal(text({ data: { items: rows(7), total: 27 } }, { offset: 20, limit: 20 }), null);
   });
 
   it('来源没说有没有更多：顶到上限只说“未说明”，没顶到就不提示', () => {
     const list = (n: number, pageLimit?: number) => ({ objects: rows(n), pageLimit, nextCursor: 'event-position' });
     assert.equal(text(list(20, 20)), '仅读取 20 条，已达单次读取上限，来源未说明是否还有更多');
     assert.equal(text(list(7, 20)), null);
+    // 只有 total 且更大：可能没读全，也可能是总件数之类的合计，两个数都写出来，不下结论
+    assert.equal(text({ data: { items: rows(20), total: 57 } }), '本次读取 20 条，来源给出的总数为 57，可能还有更多');
+    // 游标翻到中间页时不知道读到第几条
+    assert.equal(text({ data: { items: rows(20), total: 57 } }, { cursor: 'k' }), null);
     assert.equal(text(list(1)), null);
     // 按 id 读单个对象的区块：条数等于上限也不是“可能还有更多”
     assert.equal(text(list(1, 1), { id: 'WO-1' }, 'objects'), null);
@@ -59,6 +64,17 @@ it('列表区块：说明列入核验文字，统计值与明细都带上；读�
   assert.equal(full.coverage, undefined);
   // 数据读全与否不改变结构签名，已签发的预览证据不因此失效
   assert.equal(full.signature, part.signature);
+});
+
+it('只有图的区块读到上限而来源没说明时，说明写在图下并列入核验文字', () => {
+  const block = { id: 'a', label: '设备状态', worldId: 'w', operationId: 'q', type: 'list', path: 'objects', chart: { kind: 'andon', label: 'no', state: 'st', alert: ['down'] } } as unknown as DesktopRequiredBlock;
+  const run = (n: number) => desktopBlockEngine.evaluateBlock(block, desktopBlockEngine.buildRoot({ ok: true, pageLimit: 20, objects: rows(n).map((r) => ({ state: { ...r, st: 'run' } })) }));
+  const full = run(20);
+  assert.equal(full.ok, true, full.reason);
+  const note = '仅读取 20 条，已达单次读取上限，来源未说明是否还有更多';
+  assert.ok(full.visible.includes(note) && full.chart!.notes.includes(note));
+  assert.equal(full.coverage, undefined);
+  assert.equal(run(7).visible.some((t) => t.includes('上限')), false);
 });
 
 describe('外壳提示行', () => {

@@ -111,6 +111,16 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     }
   }));
 
+  it('只有安灯墙的区块读到上限而来源没说明时，页面上看得到说明并通过核验', guard(async () => {
+    const wall = { ...block(), path: 'objects', columns: undefined, chart: { kind: 'andon', label: 'eq', state: 'st', alert: ['down'] } } as DesktopRequiredBlock;
+    const page = (n: number) => run({ mode: 'preview', blocks: [wall], body: '<div data-ap-block="wip"></div>',
+      reply: { ok: true, pageLimit: 20, objects: Array.from({ length: n }, (_, i) => ({ state: { eq: 'E' + i, st: i % 3 ? 'run' : 'down' } })) } });
+    const [full, short] = await Promise.all([page(20), page(7)]);
+    assert.match(full.text, /仅读取 20 条，已达单次读取上限，来源未说明是否还有更多/);
+    assert.doesNotMatch(short.text, /上限/);
+    for (const r of [full, short]) assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
+  }));
+
   it('五种图都由宿主画出并通过核验；名称里的标签按文字显示', guard(async () => {
     const items = [
       { eq: '<b>超长设备名称用于检查截断后仍可核验</b>', st: 'down', s: 0, e: 40, q: 3 }, { eq: 'B', st: null, s: 40, e: null, q: 1234.5 },

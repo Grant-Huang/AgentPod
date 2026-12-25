@@ -172,8 +172,16 @@ export function createDesktopBlockEngine() {
     var table = block.columns && block.columns.length ? evaluateTable(block, rows) : null;
     if (table && !table.ok) return table;
     var parts = [stat, chart, table].filter(Boolean);
-    // 只读到一部分时的固定说明。列入 visible：预览核验会确认它确实显示在页面上（图自带说明，不重复）
-    var coverage = stat || table ? readCoverage(root, block.arguments, path) : null;
+    // 只读到一部分时的固定说明。列入 visible：预览核验会确认它确实显示在页面上
+    var coverage = readCoverage(root, block.arguments, path);
+    if (coverage && chart && !stat && !table) {
+      // 只有图：来源明确说还有更多时图自带说明；来源没说清楚时图不知道，由这里补在图下
+      if (coverage.kind === 'maybe') {
+        chart.chart.notes.push(coverage.text);
+        chart.visible.push(coverage.text);
+      }
+      coverage = null;
+    }
     return Object.assign({}, table, chart, stat, coverage ? { coverage: coverage.text } : {}, {
       visible: parts.reduce(function (all, p) { return all.concat(p.visible); }, []).concat(coverage ? [coverage.text] : []),
       signature: parts.map(function (p) { return p.signature; }).join('|'),
@@ -563,6 +571,13 @@ export function createDesktopBlockEngine() {
       // 来源没说有没有更多，但条数正好顶到上限：只能说“可能”
       // 区块按 id 读单个对象时，回包仍带每页条数，但不存在“更多”（列表区块不允许带 id 参数）
       if (path === 'objects' && (a.id || a.object_id)) return null;
+      // 来源只给了 total：与已读到的位置相等就是读全了；更大时可能还有更多，也可能是别的合计（如总件数），如实并列两个数。
+      // 用游标翻到中间页时不知道读到了第几条，不据此判断
+      if (!info.declared && isMain && rows !== null && Number.isInteger(d.total) && !a.cursor) {
+        var read = (a.offset > 0 ? a.offset : 0) + rows;
+        if (read === d.total) return null;
+        if (read < d.total) return { kind: 'maybe', rows: rows, total: d.total, text: '本次读取 ' + rows + ' 条，来源给出的总数为 ' + d.total + '，可能还有更多' };
+      }
       var limit = isNum(res.pageLimit) ? res.pageLimit : a.limit;
       if (info.declared || !isMain || !rows || !isNum(limit) || rows < limit) return null;
       return { kind: 'maybe', rows: rows, text: '仅读取 ' + rows + ' 条，已达单次读取上限，来源未说明是否还有更多' };

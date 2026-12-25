@@ -44,6 +44,13 @@ it('来源同时给 has_more 与游标：以最后读到的一页为准，读完
   assert.match(desktopBlockEngine.readCoverage(part)!.text, /^仅前 3 条，还有更多/);
 });
 
+it('next_after_* 也跟随最后一页：读完后安灯墙照常显示，不残留首页的续页位置', async () => {
+  const first = { data: { items: [1, 2], next_offset: 2, next_after_no: 'W2' } as Record<string, unknown>, readSession: 's' };
+  const done = await readRemainingPages(first, {}, 'items', async () => ({ data: { items: [3], next_offset: null, next_after_no: null }, readSession: 's' }));
+  assert.deepEqual([done.data.items, done.data.next_after_no], [[1, 2, 3], null]);
+  assert.equal(desktopBlockEngine.readCoverage(done), null);
+});
+
 it('水位变化、续页失败、游标不前进、触顶时停下并保留游标', async () => {
   const drift = await readRemainingPages(page([1], 'a'), {}, 'items', pages({ a: page([2], null, 10) }).read);
   assert.deepEqual([drift.data.items, drift.data.next_cursor], [[1], 'a']);
