@@ -17,7 +17,7 @@ const times = <T>(n: number, make: (i: number) => T): T[] => Array.from({ length
 const makers: Record<string, { min: number; max: number; make: (n: number, full: boolean) => Record<string, unknown> }> = {
   timeline: { min: 2, max: 6, make: (n, full) => ({ stages: times(n, (i) => ({ title: full ? long(16) : '阶段', time: full ? long(16) : '', points: full ? times(4, () => long(60)) : [], gate: full || i === 0 ? long(60) : '' })) }) },
   compare: { min: 2, max: 7, make: (n, full) => ({ columns: full ? times(4, (i) => i + long(15)) : ['甲', '乙'], rows: times(n, () => ({ title: full ? long(12) : '维度', cells: times(full ? 4 : 2, () => (full ? long(60) : '值')) })), highlight: full ? '' : '乙' }) },
-  checks: { min: 2, max: 6, make: (n, full) => ({ checks: times(n, () => ({ title: long(full ? 20 : 4), detail: full ? long(60) : '', fail: long(full ? 60 : 4) })), result: long(full ? 60 : 4) }) },
+  checks: { min: 2, max: 8, make: (n, full) => ({ checks: times(n, () => ({ title: long(full ? 20 : 4), detail: full ? long(60) : '', fail: long(full ? 60 : 4) })), result: long(full ? 60 : 4) }) },
   cycle: { min: 3, max: 6, make: (n, full) => ({ steps: times(n, () => ({ title: long(full ? 14 : 4), detail: full ? long(60) : '' })), center: full ? long(24) : '' }) },
 };
 const errorsOf = (raw: unknown): string => {
@@ -93,6 +93,16 @@ describe('多图型排版', () => {
     const spec = { type: 'timeline', title: '推进', stages: [{ title: '试点', time: '46周' }, { title: '推广', gate: '拦截率 90%' }] };
     assert.throws(() => parseChapterFigure(spec, '试点 46 周'), /找不到：90%/);
     assert.ok(parseChapterFigure(spec, '试点 46 周，拦截率 90%'));
+  });
+
+  it('图名说有几条就要画几条：少画的退回，序号、产线和别的数量不算', () => {
+    const checks = (title: string, n: number) => ({ type: 'checks', title, ...makers.checks.make(n, false) });
+    // 真实出现过：正文七条，图里只画了六条
+    assert.throws(() => parseChapterFigure(checks('七条失败模式的防御', 6), ''), /图名写的是「七条」，图里只有 6 项/);
+    assert.ok(parseChapterFigure(checks('七条失败模式的防御', 7), ''));
+    assert.throws(() => parseChapterFigure({ type: 'cycle', title: '闭环靠5个环节', ...makers.cycle.make(4, false) }, ''), /5个环节/);
+    for (const title of ['第七条失败模式', '5 条产线分批上线', '四步回溯定位三类根因', '进一步检查', '四周内建成'])
+      assert.ok(parseChapterFigure(checks(title, 4), ''), title);
   });
 
   it('请求里带上前面各章的图型和图名；连续第三张同图型才要求重选', () => {

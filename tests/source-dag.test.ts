@@ -13,7 +13,7 @@ import { markdownChapter, passages, renderBlock, writeChapters } from '../server
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
 import { unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
-import { applyCuts, applySeams, dropClaims, numberHints, seams, termHints } from '../server/exec/polish.ts';
+import { applyCuts, applySeams, dropClaims, quotesDropped, numberHints, seams, termHints } from '../server/exec/polish.ts';
 import { parseFacts } from '../server/exec/factCheck.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
@@ -800,6 +800,25 @@ it('全文核对：查实的先改，复查仍在的从成稿删掉；归属问�
   assert.doesNotMatch(run.draft.sections[1].paragraphs.join(''), /一个小时/);
   assert.match(run.draft.sections[2].paragraphs.join(''), /一个小时/);
   assert.match(run.delta, /查出 2 处问题，修改了第 2、3 章并复查；改后仍站不住、已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」（问题在于：两个多小时）；没有解决，使用前请核对：第 3 章发言归属没有依据/);
+});
+
+it('疑点引用的句子已经删掉时不再列出；句子还在、或引的本来就不是稿件时保留', () => {
+  const before = '前文照旧。裁决细节——谁有权拍板——留给第 7 章。后文照旧说明。';
+  const after = '前文照旧。后文照旧说明。';
+  assert.ok(quotesDropped('与原文冲突：「裁决细节——谁有权拍板——留给第 7 章。」，原文是「裁决权必须显式分配」', before, after));
+  assert.ok(!quotesDropped('「后文照旧说明」没有依据', before, after));
+  assert.ok(!quotesDropped('原文是「裁决权必须显式分配」', before, after));
+  assert.ok(!quotesDropped('谁有权拍板前后不一', before, after));
+});
+
+it('全文核对删掉的句子，交付说明里不再当疑点列出', async (t) => {
+  const issue = { chapter: 2, type: 'unsupported', text: '会议只开了一个小时', evidence: '', fix: '两个多小时' };
+  // 证据在资料里找不到，只当疑点留下；它引用的正是随后被删的那一句
+  const vague = { chapter: 2, type: 'conflict', text: '会议只开了一个小时', evidence: '资料里没有的一句原话', fix: '' };
+  const reply = JSON.stringify({ issues: [issue, vague], cleared: [] });
+  const run = await runReport(t, [covered], [reply, reply]);
+  assert.match(run.delta, /已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」/);
+  assert.doesNotMatch(run.delta, /审核留下的疑点/);
 });
 
 it('全文核对没完成时如实说明，不影响交付', async (t) => {
