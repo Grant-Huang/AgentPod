@@ -100,6 +100,13 @@ describe('指标口径核对', () => {
     assert.match(none.connectorTask!, /客户投诉数[\s\S]*没有合适的字段/);
   });
 
+  it('来源发布的业务知识不是数据，不当候选', async () => {
+    connect(world('mes', '制造执行', { KNOWLEDGE: path.join(root, 'knowledge.json') }));
+    await search();
+    assert.ok(prompts[0]!.includes('读工单汇总'));
+    assert.ok(!prompts[0]!.includes('业务知识'));
+  });
+
   it('读不到的来源要列出来', async () => {
     connect(world('mes', '制造执行'), { ...world('erp', '订单系统'), command: '/no/such/program' });
     replies = ['{"picks":[]}'];

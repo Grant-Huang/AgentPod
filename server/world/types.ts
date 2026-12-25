@@ -147,6 +147,13 @@ export interface CardOperation {
   produces?: string;
 }
 
+/**
+ * 来源发布的“已确认业务知识”（指标口径、名称对应、规则、经验）。它不是现场数据：
+ * 取材时由代码自动附上，不当作业务数据，也不作为指标口径核对的候选。
+ */
+export const CONFIRMED_KNOWLEDGE_CONTRACT = 'confirmed_knowledge@1';
+export const isKnowledgeOperation = (o: CardOperation): boolean => o.kind === 'query' && o.produces === CONFIRMED_KNOWLEDGE_CONTRACT;
+
 /** v1.1 详细卡片；缺失时客户端按"基础卡片"处理（见 deriveBasicOperations）。 */
 export interface WorldCard {
   /** 能一次取齐并按编号读取的操作（docs/EVIDENCE_PACK.md）；没有声明时缺省 */

@@ -77,6 +77,13 @@ const queryOps = (domain) => [
     fields: [{ name: 'total', type: 'integer', meaning: '工单总数' }],
     status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
   },
+  // KNOWLEDGE=<JSON 文件>：发布已确认的业务知识，内容取自该文件的 items；文件不存在时读取失败
+  ...(process.env.KNOWLEDGE
+    ? [{
+        id: `${domain}.knowledge.read_confirmed`, label: '读取已确认的业务知识', capability: 'knowledge', kind: 'query', produces: 'confirmed_knowledge@1',
+        parameters: [], fields: [{ name: 'items.content', type: 'string', meaning: '内容' }], status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+      }]
+    : []),
   ...(SNAPSHOT === 'on'
     ? [{
         id: `${domain}.shift_capacity.snapshot`, label: '读班次产能试算快照', capability: 'shift_capacity', kind: 'query',
@@ -251,7 +258,13 @@ function call(name, a) {
       if (BREAK === 'empty_page_no_cursor' && events.length === 0) delete page.next_cursor;
       return page;
     }
-    case 'world.query': return query(a);
+    case 'world.query':
+      if (process.env.KNOWLEDGE && a.operation?.endsWith('.knowledge.read_confirmed')) {
+        return fs.existsSync(process.env.KNOWLEDGE)
+          ? { ok: true, protocol_version: V, operation: a.operation, as_of: '2026-12-25T01:00:00Z', truncated: false, data: { items: JSON.parse(fs.readFileSync(process.env.KNOWLEDGE, 'utf8')) } }
+          : err('WORLD_UNAVAILABLE');
+      }
+      return query(a);
     default: return null;
   }
 }
