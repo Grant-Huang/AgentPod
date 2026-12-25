@@ -33,7 +33,7 @@
 
 **后续追问沿用定稿**　识别与保存见 `server/exec/finalDraft.ts`，接入见 `server/exec/orchestrator.ts` 的 `followFinal`。测试见 `tests/final-follow-up.test.ts`：假模型，经 `handleUserMessage` 走完写作、换格式、改内容和提问；用 Groq 真实模型（gpt-oss-120b 与 20b）按 7000 字符附件试跑过写报告、转 PPT、转 Word、加一章案例，每步单独起进程：旧章节原样沿用，定稿重启后可用。当时短附件没有评审，正文出现了附件里没有的数字，现已改为同样评审。
 
-**在定稿上局部修改**　识别见 `server/exec/finalDraft.ts` 的 `asksFix`，核实与替换见 `server/exec/finalEdit.ts`，接入见 `server/exec/orchestrator.ts` 的 `followFinal` 和 `server/harness/chapters.ts`。测试见 `tests/final-edit.test.ts`：假模型，经 `handleUserMessage` 走完更正、图文同步、与资料冲突时不改、确认后照改。用 Groq 真实模型和虚构会议试跑过核实与替换（不含完整界面流程）：gpt-oss-120b 在“原稿对、助手先前说错”和“原稿确实错”两种情形下结果正确；gpt-oss-20b 核实不稳定，曾把较早的提议当成定论，核实应配置强推理模型。
+**在定稿上局部修改**　识别见 `server/exec/finalDraft.ts` 的 `asksFix`，核实与替换见 `server/exec/finalEdit.ts`，接入见 `server/exec/orchestrator.ts` 的 `followFinal` 和 `server/harness/chapters.ts`。测试见 `tests/final-edit.test.ts`：假模型，经 `handleUserMessage` 走完更正、图文同步、与资料冲突时不改、确认后照改。用 Groq 真实模型和虚构会议试跑过核实与替换（不含完整界面流程）：gpt-oss-120b 在“原稿对、助手先前说错”和“原稿确实错”两种情形下结果正确；gpt-oss-20b 核实不稳定，曾把较早的提议当成定论，核实应配置强推理模型。其他流程生成的单个 HTML 见 `server/exec/pageEdit.ts`，测试见 `tests/page-edit.test.ts`：假模型，经 `handleUserMessage` 走完生成页面、更正、与资料冲突时不改、确认后接着改。用 Groq 上的 gpt-oss-120b 和虚构短网页各试跑一次（只跑核实与替换）：更正时正文、表格、图和脚本一起改、没动同为 12 的另一项，与资料冲突时没有改；未试过真实的长网页、其他模型和完整界面流程。
 
 **原文写作 DAG**　匹配与节点配置见 `server/exec/sourceDag.ts`，内置定义在 `server/dagEngine.ts`，执行与审核返工在 `server/exec/chapterWriter.ts`，节点编辑在 `src/components/UnifiedSettingsModal.tsx`。结论先行与递进两种结构、点名事项见 `server/exec/documentPlan.ts` 和 `server/exec/outlineContract.ts`，定稿前的全文核对见 `server/exec/factCheck.ts`。测试见 `tests/source-dag.test.ts`、`tests/lecture.test.ts`，完整流程用 glm-5.3-flash 写作、glm-5.4 审核实跑过一次约 1.7 万字的附件（7 章、约 8200 字，约 44 万 Token、13 分半），流程走完并交付，仍有未解决的疑点写进交付说明；次日用新主干再跑一次（8 章、9 张图，约 48 万 Token、12 分钟），全文核对和复查都完成；全文核对的单次请求用 Groq 上的 qwen3.8-27b 和 gpt-oss-120b 试过虚构材料。数字出处核对用 Groq 真实模型单独审过两章已知有编造的稿子：qwen3.8-27b 审核并改稿后，编造的数字删除；gpt-oss-20b 审核时把稿件当成资料，编造保留，因此改为由代码直接列入修改意见；gpt-oss-120b 按代码意见改稿后仍留下两处以上，系统会如实写明。短附件从通读到交付的完整流程尚未用真实模型跑过。
 
@@ -284,7 +284,7 @@
 
 **#306 D2**　设备查询识别与截断复查见 server/desktopDeviceList.ts，否定说明与拒绝后决定保留见 server/desktopDecisions.ts、server/desktopDesigner.ts。回归见 tests/world-query-harness.test.ts、tests/desktop-spec.test.ts。
 
-**#306 W2（方案 A）**　排除决定只核对结构：分区、指标、区块（标识、名称、路径、列、派生值）和绑定实参。goal、assumptions、绑定理由只是说明，不参与判定，与决定冲突时以决定为准。移除后不再被区块使用的专属绑定一并删除，仍被使用的共享接口保留。对话中新带回排除项的一轮会被拒绝；原规格里仍含排除项的组合图不拦其他修改，但会点名提示。只要规格里还有已排除内容，生成、核验、固化都返回 409；页面里的列名、图例或字段读取命中时，核验与固化同样拒绝，标题与正文段落不查。名称带展示或时间修饰词（“产量趋势”“当班产量”）、字段写成 `OEEValue` 或 `oee2` 仍算同一对象；一句排除多项时，各项都能对上规格里的已有名称才逐项记录；排除后单独恢复的更具体名称连同它自己的字段放行，规格与页面核验同一规则，后说的算。实现见 server/desktopDecisions.ts、server/desktopDesigner.ts、server/desktopEvidence.ts，回归见 tests/desktop-spec.test.ts。
+**#306 W2（方案 A）**　排除决定只核对结构：分区、指标、区块（标识、名称、路径、列、派生值）和绑定实参。goal、assumptions、绑定理由只是说明，不参与判定，与决定冲突时以决定为准。移除后不再被区块使用的专属绑定一并删除，仍被使用的共享接口保留。对话中新带回排除项的一轮会被拒绝；原规格里仍含排除项的组合图不拦其他修改，但会点名提示。只要规格里还有已排除内容，生成、核验、固化都返回 409；页面里的列名、图例或字段读取命中时，核验与固化同样拒绝，标题与正文段落不查。名称带展示或时间修饰词（“产量趋势”“当班产量”）、字段写成 `OEEValue` 或 `oee2` 仍算同一对象；用户的说法由模型理解、服务端核对名称：只有一处时直接执行，出现在多处、名称对不准或要恢复时列选项让用户选；排除后单独恢复的更具体名称连同它自己的字段放行，规格与页面核验同一规则，后说的算。实现见 server/desktopIntent.ts、server/desktopDecisions.ts、server/desktopDesigner.ts、server/desktopEvidence.ts，回归见 tests/desktop-spec.test.ts。
 
 ### #306 D3 隔离回归
 设备列表由 server/desktopDeviceList.ts、server/desktopEquipment.ts 按产出契约匹配读取，并校验运行标识与分页水位，见 tests/desktop-equipment.test.ts、tests/world-query-harness.test.ts。server/desktopDecisions.ts、server/desktopDesigner.ts 对明确移除且候选仍含目标的情况从旧规格按名称移除，再执行完整守卫与核验，见 tests/desktop-spec.test.ts。现场待验。

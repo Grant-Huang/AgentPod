@@ -2,8 +2,9 @@
 import { isWriteBlockedInCompare } from '../compareGuard.ts';
 import type { SkillDefinition } from '../../src/shared/types.ts';
 import { writeChapters } from '../exec/chapterWriter.ts';
-import { chapterBudget, writingPlan, type FileFormat } from '../exec/documentPlan.ts';
+import { chapterBudget, FILE_FORMAT, FORMAT_NAME, formatsIn, writingPlan, type FileFormat } from '../exec/documentPlan.ts';
 import { editFinal } from '../exec/finalEdit.ts';
+import { exportPage, isPage } from '../exec/pageEdit.ts';
 import { CONTINUE, heldMessage, withoutContinue } from '../exec/heldMaterials.ts';
 import { announce, gatherMaterials, stillValid, type MaterialContext } from '../exec/materials.ts';
 import { matchSourceWriting, stagesFromDag } from '../exec/sourceDag.ts';
@@ -45,6 +46,16 @@ export async function exportFinalDraft(
       return;
     }
     ({ draft, note: editNote } = edited);
+  }
+  if (isPage(draft)) {
+    emit({ type: 'route', intent: 'artifact_creation', tier: run.activeTier, provider: run.activeEndpoint.provider, modelId: run.activeEndpoint.modelId,
+      reason: '在上一份网页上局部修改', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
+    emit({ type: 'artifact', artifact: await exportPage(draft) });
+    // 网页没有分章定稿，换不了格式；用户同时要了别的格式时说清楚
+    const other = formatsIn(prompt).kinds.filter((k) => k !== 'html').map((k) => FORMAT_NAME[FILE_FORMAT[k]]);
+    emit({ type: 'text_delta', delta: editNote + (other.length ? '\n这次只改了网页，没有导出 ' + other.join('、') + '；需要的话请再说一次。' : '') });
+    run.emitDone(1);
+    return;
   }
   const plan = { ...JSON.parse(draft.slice(draft.indexOf('\n') + 1)).plan, format, extras };
   emit({ type: 'route', intent: 'artifact_creation', tier: run.activeTier, provider: run.activeEndpoint.provider, modelId: run.activeEndpoint.modelId,

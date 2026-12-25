@@ -5,8 +5,9 @@ import { sumUsage, estimatedCost } from '../../src/shared/tokenUsage.ts';
 import { getDocumentContexts } from '../docParser.ts';
 import { chapterBudget, documentOutput, writingPlan } from './documentPlan.ts';
 import { matchSourceWriting } from './sourceDag.ts';
-import { loadFinal, saveFinal, type FinalDraft } from './finalDraft.ts';
+import { loadFinal, saveFinal, type LatestFinal } from './finalDraft.ts';
 import { reusableMaterials } from './materials.ts';
+import { pageFinal } from './pageEdit.ts';
 import { limitMs, type TimeoutSettings } from '../../src/shared/executionLimits.ts';
 import { emptyRouteMetrics } from '../../src/shared/routingReport.ts';
 import { errorOutcome, traceStage, withTrace } from '../observability.ts';
@@ -212,11 +213,13 @@ export class TaskManager {
       .sort((a, b) => b.createdAt.localeCompare(a.createdAt));
   }
 
-  /** 本会话最近一份交付的文件所依据的定稿；最近交付的不是分章文稿时返回空。final 为空表示已失效 */
-  latestFinal(conversationId: string): { id: string; prompt: string; final?: FinalDraft } | undefined {
+  /** 本会话最近一份交付的文件所依据的定稿；分章文稿用留下的定稿，其他流程交付的单个 HTML 用文件本身，都不是时返回空。final 为空表示已失效 */
+  latestFinal(conversationId: string): LatestFinal | undefined {
     const last = this.list({ conversationId }).find((t) => t.outputs.some((o) => o.kind === 'data' && o.name === 'artifact'));
-    const id = last && this.inputs.get(last.taskId)?.finalId;
-    return id ? { id, prompt: last.prompt, final: loadFinal(id) } : undefined;
+    if (!last) return;
+    const input = this.inputs.get(last.taskId);
+    return input?.finalId ? { id: input.finalId, prompt: last.prompt, final: loadFinal(input.finalId) }
+      : isActiveState(last.state) ? undefined : pageFinal(last, getDocumentContexts(input?.docIds ?? []));
   }
 
   findByMessage(conversationId: string, messageId: string): TaskRecord | undefined {
