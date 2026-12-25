@@ -4,6 +4,7 @@
  */
 import { totalRowsNote } from '../src/shared/totalRows.ts';
 import type { TableProfile } from '../src/shared/types.ts';
+import { emptyColumns } from './exec/evidenceManifest.ts';
 import { DEFAULT_MAX_ROWS, HARD_MAX_ROWS, type SqlExecutionResult } from './excelToSql.ts';
 
 /** 工作流每次查询只把前这么多行交给模型 */
@@ -28,10 +29,8 @@ export function checkData(tables: TableProfile[], queries: CheckedQuery[]): { us
     } else if (result.rowCount > DAG_SQL_ROWS) {
       problems.push(`${name}返回 ${result.rowCount} 行，分析只看到前 ${DAG_SQL_ROWS} 行`);
     }
-    const empty = result.columns
-      .map((column) => ({ column, count: result.rows.filter((r) => r[column] === null || r[column] === '').length }))
-      .filter((c) => c.count > 0);
-    if (empty.length) problems.push(`${name}有空值：${empty.map((c) => `${c.column} ${c.count}/${result.rowCount} 行`).join('、')}`);
+    const empty = emptyColumns(result.rows);
+    if (empty) problems.push(`${name}有空值：${empty}`);
   });
 
   const queried = (t: TableProfile) => ok.some((q) => q.sql.toLowerCase().includes(t.tableName.toLowerCase()));

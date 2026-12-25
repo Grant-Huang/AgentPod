@@ -257,6 +257,7 @@ export function useTaskTracking(deps: TaskTrackingDeps) {
                                 surfaces: undefined,
                                 artifacts: undefined,
                                 sources: undefined,
+                                evidence: undefined,
                                 suggestions: undefined,
                                 escalated: false,
                                 usage: undefined,

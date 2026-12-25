@@ -21,6 +21,8 @@
 
 **联网取材写报告**　取材见 `server/exec/webMaterials.ts`，引用标注与来源列表见 `server/exec/citations.ts`，识别规则在 `server/exec/documentPlan.ts` 的 `wantsWebSources`；写作和两道审核复用原文写作 DAG。测试见 `tests/web-materials.test.ts`，模型和 Tavily 都是假服务。另用 Groq 上的 gpt-oss-20b 写作、gpt-oss-120b 审核实跑过一篇 4 章报告（素材为维基百科条目的节选），流程走完并交付，但小模型仍有误读和过度推论，审核能指出、返工未必能改好。未用真实 Tavily 密钥验证。
 
+**报告的证据清单**　生成见 `server/exec/evidenceManifest.ts`，格式见 `src/shared/evidenceManifest.ts`，展示见 `src/components/EvidenceManifestView.tsx`；由 `server/exec/chapterWriter.ts` 在写作前和成稿后各发一次。测试见 `tests/evidence-manifest.test.ts` 和 `tests/data-materials.test.ts`（假模型、假世界服务）。真实 MOM-MCP 和真实模型写作未测。
+
 **表格、业务系统、知识库取材写报告**　合并与沿用见 `server/exec/materials.ts`，三类来源见 `server/exec/dataMaterials.ts`，识别见 `server/exec/documentPlan.ts` 的 `wantedSources`。测试见 `tests/data-materials.test.ts`：真实 sql.js 工作簿和 stdio 假世界服务，模型与 Tavily 是假服务。另用 Groq 上的 gpt-oss-20b 实跑过一次取材（示例工作簿、假世界服务），6 条 SQL 和两步引用查询均成功；这次没有实跑后面的写作和审核。真实 MOM-MCP 待联调。
 
 **一份定稿输出多种格式**　格式识别见 `server/exec/documentPlan.ts` 的 `documentOutputs`，分页与 Excel 见 `server/exec/outputs.ts`，交付顺序见 `server/exec/chapterWriter.ts`。测试见 `tests/multi-output.test.ts`：假模型，真实打开 docx、pptx、xlsx 核对内容。版面用 LibreOffice 渲染样稿看过，未在 Microsoft Office 里打开过。用 Groq 真实模型试跑过一次，写到第 2 章时模型服务超时中止，没有走到多格式输出，真实模型的效果尚未验证。

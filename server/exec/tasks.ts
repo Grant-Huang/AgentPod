@@ -633,6 +633,12 @@ export class TaskManager {
       parts.push({ kind: 'data', name: 'artifact', payload: ev.artifact });
     } else if (ev.type === 'sources') {
       parts.push({ kind: 'data', name: 'sources', payload: ev.items });
+    } else if (ev.type === 'evidence_manifest') {
+      // 成稿后的清单替换写作前的那份
+      const part = { kind: 'data' as const, name: 'evidence_manifest', payload: ev.manifest };
+      const at = parts.findIndex((o) => o.kind === 'data' && o.name === part.name);
+      if (at < 0) parts.push(part);
+      else parts[at] = part;
     }
   }
 

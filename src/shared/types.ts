@@ -1,3 +1,4 @@
+import type { EvidenceManifest, EvidenceTrace } from './evidenceManifest.ts';
 import type { StepBudget, StepRuntime } from './stepRuntime.ts';
 import type { RouteMetrics, RouteTransition, RoutingRuleId } from './routingReport.ts';
 import type { ScenarioComponent } from './scenarioShiftCapacity.ts';
@@ -250,6 +251,8 @@ export interface UploadedDocumentContext {
   /** 从工作簿、业务系统或知识库取得的素材才有；about 是文末来源列表里的出处说明 */
   data?: {
     kind: 'sql' | 'world' | 'knowledge'; about: string;
+    /** 取材时记下的出处与检查结果，写进证据清单 */
+    trace?: EvidenceTrace;
     /** 原始行列，只用于导出 Excel；cut 说明没有给全的原因 */
     tables?: { name: string; columns: string[]; rows: (string | number | null)[][]; cut?: string }[];
   };
@@ -1054,6 +1057,11 @@ export type StreamEvent =
       items: GroundSource[];
     }
   | {
+      /** 写作前发一次，成稿后带引用编号再发一次；后一次替换前一次 */
+      type: 'evidence_manifest';
+      manifest: EvidenceManifest;
+    }
+  | {
       type: 'skill_installed';
       skill: SkillDefinition;
     }
@@ -1169,6 +1177,8 @@ export interface ChatMessage {
   surfaces?: A2UISurface[];
   artifacts?: GeneratedArtifact[];
   sources?: GroundSource[];
+  /** 分章写作的报告用了哪些数据；随会话保存 */
+  evidence?: EvidenceManifest;
   installedSkills?: SkillDefinition[];
   savedDags?: DagWorkflowDefinition[];
   savedMemories?: MemoryEntry[];

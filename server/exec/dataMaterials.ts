@@ -8,7 +8,9 @@ import type {
   GatewaySettings, ModelEndpointConfig, SkillToolId, StreamEvent, TableProfile, TokenUsage, UploadedDocumentContext,
 } from '../../src/shared/types.ts';
 import { activeAt } from '../../src/shared/knowledgeRules.ts';
-import { describeScope, type PublicScope } from '../../src/shared/worldEvidence.ts';
+import { describeScope, type EvidenceSource, type PublicScope } from '../../src/shared/worldEvidence.ts';
+import type { EvidenceTrace } from '../../src/shared/evidenceManifest.ts';
+import { totalRowsNote } from '../../src/shared/totalRows.ts';
 import { describeTimeColumns, parseTimeContextWire } from '../../src/shared/worldTime.ts';
 import { executeReadOnlySql } from '../excelToSql.ts';
 import { invokeGatewayModel, type GatewayTurnMessage } from '../gateway.ts';
@@ -19,6 +21,7 @@ import { SnapshotLedger } from '../world/snapshotLedger.ts';
 import { TimeSliceLedger } from '../world/timeSliceLedger.ts';
 import { throwIfAborted } from './abort.ts';
 import { MATERIAL_CAPS } from './documentPlan.ts';
+import { digestOf, emptyColumns, emptyFields } from './evidenceManifest.ts';
 import { modelObject } from './modelOutput.ts';
 import { recordQuery, worldRecord, type QueryRecord, type WorldQueryRecord } from './queryReuse.ts';
 
@@ -91,6 +94,7 @@ export function dataTables(value: unknown, name: string, cut = ''): DataTables {
   return [...(own.length ? [toTable(name, own, cut)] : []), ...nested];
 }
 
+const CUT_MARK = '注意：内容过长';
 /** 按整行截断，并写明截断，避免后文把部分当全部 */
 function fit(head: string[], body: string[], limit: number): string {
   let size = head.join('\n').length + 40;
@@ -100,13 +104,14 @@ function fit(head: string[], body: string[], limit: number): string {
     kept.push(line);
   }
   const cut = body.length - kept.length;
-  return [...head, ...(cut ? ['注意：内容过长，只保留前 ' + kept.length + ' 行，另有 ' + cut + ' 行未列出，不能当作全部'] : []), ...kept].join('\n');
+  return [...head, ...(cut ? [CUT_MARK + '，只保留前 ' + kept.length + ' 行，另有 ' + cut + ' 行未列出，不能当作全部'] : []), ...kept].join('\n');
 }
 
-function material(kind: NonNullable<UploadedDocumentContext['data']>['kind'], n: number, title: string, about: string, text: string, tables?: DataTables): UploadedDocumentContext {
+function material(kind: NonNullable<UploadedDocumentContext['data']>['kind'], n: number, title: string, about: string, text: string, trace: EvidenceTrace, tables?: DataTables): UploadedDocumentContext {
+  const cut = text.split('\n').find((line) => line.startsWith(CUT_MARK));
   return {
     docId: kind + '_' + n, fileName: title.replace(/\s+/g, ' ').slice(0, 120), fileType: 'txt', sizeBytes: Buffer.byteLength(text),
-    charCount: text.length, excerpt: text.slice(0, 200), fullText: text, uploadedAt: new Date().toISOString(), data: { kind, about, ...(tables?.length ? { tables } : {}) },
+    charCount: text.length, excerpt: text.slice(0, 200), fullText: text, uploadedAt: new Date().toISOString(), data: { kind, about, trace: cut ? { ...trace, checks: [...trace.checks, cut.replace('注意：', '')] } : trace, ...(tables?.length ? { tables } : {}) },
   };
 }
 
@@ -177,7 +182,22 @@ export async function gatherSql(c: DataContext): Promise<SourceResult> {
         // 沙箱给没写 LIMIT 的语句自动加 200 行上限，所以达到上限时不能说成总数
         '返回行数：' + res.rowCount + (res.rowCount >= 200 ? '（可能受查询行数上限限制，不能当作总数）' : '') + (more ? '，下面只列前 ' + SQL_ROWS + ' 行' : ''),
       ], res.rows.length ? dataLines(res.rows.slice(0, SQL_ROWS), '结果') : ['结果：没有符合条件的记录'], Math.floor(chars / items));
-      docs.push(material('sql', docs.length + 1, '表格查询：' + q.purpose, ['工作簿「' + book + '」', 'SQL 查询', '查询于 ' + new Date().toISOString(), more && '只取前 ' + SQL_ROWS + ' 行'].filter(Boolean).join(' · '), text,
+      const queriedAt = '查询于 ' + new Date().toISOString();
+      const empty = emptyColumns(res.rows);
+      const trace: EvidenceTrace = {
+        source: '工作簿「' + book + '」', operation: '只读 SQL 查询', params: q.sql.replace(/\s+/g, ' '), times: [queriedAt], digest: digestOf(res.rows),
+        checks: [
+          !res.rowCount && '没有返回数据',
+          res.rowCount >= 200 && '返回 ' + res.rowCount + ' 行，可能受查询行数上限限制',
+          more && '共返回 ' + res.rowCount + ' 行，写作只看到前 ' + SQL_ROWS + ' 行',
+          empty && '有空值：' + empty,
+          ...c.tables.filter((t) => q.sql.toLowerCase().includes(t.tableName.toLowerCase())).map((t) => {
+            const note = totalRowsNote(t.totalRows);
+            return note && t.tableName + ' 有' + note;
+          }),
+        ].filter((x): x is string => Boolean(x)),
+      };
+      docs.push(material('sql', docs.length + 1, '表格查询：' + q.purpose, ['工作簿「' + book + '」', 'SQL 查询', queriedAt, more && '只取前 ' + SQL_ROWS + ' 行'].filter(Boolean).join(' · '), text, trace,
         [toTable(q.purpose, res.rows, res.rowCount >= 200 ? '可能受查询行数上限限制' : '')].filter((t) => t.columns.length)));
     }
     if (!failed.length || docs.length >= items) break;
@@ -232,7 +252,18 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
   ], dataLines(r.data ?? r.objects), Math.floor(MATERIAL_CAPS.world.chars / MATERIAL_CAPS.world.items));
   const about = [source, what, time.business, time.site, time.received, scope === '范围未声明' ? scope : '范围：' + scope, r.truncated && '已截断', r.maturity_note && '未经来源侧验收'].filter(Boolean).join(' · ');
   const cut = [r.truncated && '结果已截断', r.page_limit && '本页最多 ' + r.page_limit + ' 条'].filter(Boolean).join('；');
-  return material('world', n, '业务系统：' + what, about, text, dataTables(r.data ?? r.objects, what, cut));
+  const data = r.data ?? r.objects;
+  const empty = emptyFields(data).join('；');
+  const fingerprint = r.source_fingerprint as EvidenceSource | null | undefined;
+  const trace: EvidenceTrace = {
+    source: source + ' · 实例 ' + (fingerprint?.instance || '未公开'), operation: what, params: params.slice(0, 500), scope,
+    times: [time.business, time.site, time.captured, time.received].filter(Boolean),
+    ...(fingerprint?.mappingVersion ? { mappingVersion: fingerprint.mappingVersion } : {}),
+    digest: digestOf(data),
+    checks: [cut, Array.isArray(data) && !data.length && '没有返回数据', empty && '有空值：' + empty, r.source_changed && '来源已变更', r.coverage_note, r.maturity_note, r.freshness_note,
+      reconcile?.reason && '与其他来源对账：' + reconcile.status + '，' + reconcile.reason].filter((x): x is string => typeof x === 'string' && x !== ''),
+  };
+  return material('world', n, '业务系统：' + what, about, text, trace, dataTables(r.data ?? r.objects, what, cut));
 }
 
 export async function gatherWorld(c: DataContext): Promise<SourceResult> {
@@ -328,7 +359,10 @@ export function knowledgeMaterial(now = new Date().toISOString()): UploadedDocum
     '来源：本机知识库，已审核且当前有效的条款，共 ' + rules.length + ' 条',
     '限制：条款只说明要求。没有对应的现场数据时，不能得出是否合规的结论；条款冲突时并列写明，不自行取舍',
   ], lines, MATERIAL_CAPS.knowledge.chars);
-  return material('knowledge', 1, '知识库条款', '知识库 · 已审核且有效的条款 ' + rules.length + ' 条', text);
+  return material('knowledge', 1, '知识库条款', '知识库 · 已审核且有效的条款 ' + rules.length + ' 条', text, {
+    source: '本机知识库', operation: rules.map((r) => r.id + ' 第' + r.version + '版').join('、'), times: ['读取 ' + now],
+    checks: lines.some((line) => line.includes('；注意：与条款')) ? ['有条款互相冲突，不能据此判定'] : [], digest: digestOf(rules),
+  });
 }
 
 export function gatherKnowledge(c: Pick<DataContext, 'emit'>): SourceResult {
