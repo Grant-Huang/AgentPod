@@ -12,7 +12,7 @@ import {
   assignOnce, chainText, chapterContractText, contractRequest, contractProblems, fitWords, lengthNote, missingTopics, pieceCounts, pieceFloor, lengthRequest,
   parseChapterContract, parseContract, parseReverse, structureRules, type ChapterContract, type OutlineContract,
 } from './outlineContract.ts';
-import { applyCuts, applySeams, dropClaims, numberHints, seams, termHints } from './polish.ts';
+import { applyCuts, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints } from './polish.ts';
 import { factNote, factProblem, factRequest, mustRemove, parseFacts, type Doubt, type FactResult } from './factCheck.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
@@ -1423,12 +1423,15 @@ export async function writeChapters(p: {
           const again = open.length && !auditStopped ? await check('全文核对（复查修改）', open, pending) : null;
           // 复查没做成时，只处理原句还留在稿件里的
           const left = again?.issues ?? first.issues.filter((x) => open.includes(x.chapter) &&
-            normalizeQuote([...current.sections[x.chapter].paragraphs, current.sections[x.chapter].takeaway].join('\n')).includes(normalizeQuote(x.text)));
+            normalizeQuote(bodyText(current.sections[x.chapter])).includes(normalizeQuote(x.text)));
           state.doubts = [
             ...state.doubts.filter((x) => !again?.cleared.includes(pending.indexOf(x) + 1)),
             ...(again?.unproven ?? []).filter((x) => !state.doubts.some((y) => y.chapter === x.chapter && y.text === x.text)),
           ];
+          const before = current.sections.map(bodyText);
           const removed = left.filter((x) => mustRemove(x) && !locked(x.chapter) && dropClaims(current.sections[x.chapter], [x.text]) > 0);
+          // 疑点引用的句子刚被删掉，就不必再请用户核对
+          state.doubts = state.doubts.filter((x) => !quotesDropped(x.text, before[x.chapter], bodyText(current.sections[x.chapter])));
           const stuck = [...first.issues.filter((x) => locked(x.chapter)), ...left.filter((x) => !removed.includes(x))];
           state.reviewed.push('全文核对查出 ' + first.issues.length + ' 处问题' +
             (open.length ? '，修改了第 ' + open.map((i) => i + 1).join('、') + ' 章' + (again ? '并复查' : '（未能复查）') : '') +
