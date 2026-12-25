@@ -103,6 +103,8 @@ export function dataTables(value: unknown, name: string, cut = ''): DataTables {
   return [...(own.length ? [toTable(name, own, cut)] : []), ...nested];
 }
 
+/** 查询成功但一行都没有 */
+export const NO_ROWS = '没有返回数据';
 const CUT_MARK = '注意：内容过长';
 /** 按整行截断，并写明截断，避免后文把部分当全部 */
 function fit(head: string[], body: string[], limit: number): string {
@@ -196,7 +198,7 @@ export async function gatherSql(c: DataContext): Promise<SourceResult> {
       const trace: EvidenceTrace = {
         source: '工作簿「' + book + '」', operation: '只读 SQL 查询', params: q.sql.replace(/\s+/g, ' '), times: [queriedAt], digest: digestOf(res.rows),
         checks: [
-          !res.rowCount && '没有返回数据',
+          !res.rowCount && NO_ROWS,
           res.rowCount >= 200 && '返回 ' + res.rowCount + ' 行，可能受查询行数上限限制',
           more && '共返回 ' + res.rowCount + ' 行，写作只看到前 ' + SQL_ROWS + ' 行',
           empty && '有空值：' + empty,
@@ -278,7 +280,7 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
     times: [time.business, time.site, time.captured, time.received].filter(Boolean),
     ...(fingerprint?.mappingVersion ? { mappingVersion: fingerprint.mappingVersion } : {}),
     digest: digestOf(data),
-    checks: [...(pack?.checks ?? []), cut, Array.isArray(data) && !data.length && '没有返回数据',
+    checks: [...(pack?.checks ?? []), cut, Array.isArray(data) && !data.length && NO_ROWS,
       // 证据包已由来源按字段含义检查过空值，不再按字面重复统计
       !pack && empty && '有空值：' + empty, r.source_changed && '来源已变更', r.coverage_note, r.maturity_note, r.freshness_note,
       reconcile?.reason && '与其他来源对账：' + reconcile.status + '，' + reconcile.reason].filter((x): x is string => typeof x === 'string' && x !== ''),

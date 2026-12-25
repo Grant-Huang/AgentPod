@@ -374,9 +374,9 @@ export interface SqlExecutionResult {
 }
 
 /** 没写最外层 LIMIT 时最多返回的行数 */
-export const DEFAULT_MAX_ROWS = 200;
+const DEFAULT_MAX_ROWS = 200;
 /** 写了最外层 LIMIT 时的硬上限，与图表能用的最大行数（harness 的 MAX_ANALYSIS_ROWS）一致 */
-export const HARD_MAX_ROWS = 5000;
+const HARD_MAX_ROWS = 5000;
 /** 单条查询的执行时限；超时会终止查询线程 */
 const SQL_TIMEOUT_MS = 10_000;
 /** 查询线程里最多同时保留几个工作簿的副本 */
