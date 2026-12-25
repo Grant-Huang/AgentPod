@@ -21,10 +21,12 @@ const bare = (s: string) => s.replace(/走势/g, '趋势').replace(/(?:图表|�
 /**
  * 命令里的对象名。只有各部分都能对上规格里已有的名称（或以前决定过的对象）时，才把“OEE 和良率”拆成多项；
  * “不要分开显示产量和良率”“去掉产量与良率双轴图”这类说法列不完，对不上就按一个对象处理，宁可少拆，不能误删。
+ * excluded 只在恢复命令里传入：要恢复的东西通常已不在规格里，只要有一部分属于已排除的对象就拆开；恢复不会删除内容。
  * 返回空数组表示无法确定，按原话保留。
  */
-function commandTargets(raw: string, known: string[]): string[] {
-  if (/^除/.test(raw)) return []; // “除了产量和良率都不要放”要保留的正是这些
+function commandTargets(raw: string, known: string[], excluded: string[] = []): string[] {
+  // 只认“除了…”“除…外”；“除尘能耗”是名称
+  if (/^除了|^除.+外$/.test(raw.trim())) return []; // “除了产量和良率都不要放”要保留的正是这些
   const strip = (s: string) => compact(s).replace(/(?:指标|组件)$/, '');
   const whole = strip(raw);
   const parts = [...new Set(splitJoined(key(raw)).map(strip))];
@@ -34,6 +36,7 @@ function commandTargets(raw: string, known: string[]): string[] {
       if (parts.every(p => known.some(n => mentions(n, { target: p, restored: [] }, false)))) return parts;
       const same = names.find(n => bare(joined(n)) === bare(joined(whole)));
       if (same) return [same];
+      if (parts.some(p => excluded.some(target => mentions(p, { target, restored: [] }, false)))) return parts;
       if (/[\s、]/.test(raw.trim())) return [];
     }
     return [whole];
@@ -53,10 +56,10 @@ function matchCommand(text: string): { kind: 'exclude' | 'restore'; raw: string 
 }
 
 // Only explicit user commands change a named exclusion. Keep ambiguous corrections verbatim.
-// 一句话可以指向多个对象，每个对象各得一条决定，之后可以分别恢复。known 是规格里已有的名称。
-function parse(text: string, revision: number, known: string[] = []): DesignDecision[] {
+// 一句话可以指向多个对象，每个对象各得一条决定，之后可以分别恢复。known 是规格里已有的名称，excluded 是已排除的对象。
+function parse(text: string, revision: number, known: string[] = [], excluded: string[] = []): DesignDecision[] {
   const command = matchCommand(text);
-  const targets = command ? commandTargets(command.raw, known) : [];
+  const targets = command ? commandTargets(command.raw, known, command.kind === 'restore' ? excluded : []) : [];
   return command && targets.length ? targets.map(target => ({ kind: command.kind, target, text, revision }))
     : [{ kind: 'instruction', target: '', text, revision }];
 }
@@ -75,7 +78,8 @@ export function decisionsForTurn(raw: unknown, messages: Array<{ role: string; t
       // 并列命令的每个对象各存一条、原话相同。当时的规格已经变了，不重新拆分，只核对对象确实出自这句话。
       const target = typeof entry.target === 'string' ? compact(entry.target) : '';
       const command = matchCommand(entry.text);
-      const item: DesignDecision = command && target && joined(command.raw).includes(joined(target))
+      // 与识别时同一套写法比较：连接词和“图”字不同也算同一个对象，否则重开后排除会失效
+      const item: DesignDecision = command && target && bare(joined(command.raw)).includes(bare(joined(target)))
         ? { kind: command.kind, target, text: entry.text, revision: entry.revision } : parse(entry.text, entry.revision)[0];
       saved.set(id(item), item);
     }
@@ -88,7 +92,8 @@ export function decisionsForTurn(raw: unknown, messages: Array<{ role: string; t
     // 否则后来加进来的指标会让旧话改变意思（例如把当时指一张图的话拆成两个指标）。
     const current = index === messages.length - 1;
     const kept = current ? [] : [...saved.values()].filter(d => d.text === text);
-    for (const item of kept.length ? kept : parse(text, revision, current ? [...specNames(spec), ...settled] : settled)) {
+    const excluded = [...active.values()].filter(d => d.kind === 'exclude' && d.target).map(d => d.target);
+    for (const item of kept.length ? kept : parse(text, revision, current ? [...specNames(spec), ...settled] : settled, excluded)) {
       // The current utterance is mandatory already. Pin unparsed instructions when they become history.
       if (item.kind === 'instruction' && current) continue;
       const prior = saved.get(id(item));
@@ -194,7 +199,12 @@ export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignD
     const rest = targets.filter(t => !isRestored(b.label, t));
     return strings([b.id, b.label, b.path, b.columns, b.derived, b.chart, b.arguments]).some(s => rest.some(t => mentions(s, t)));
   })) return true;
-  return spec.bindings.some(b => hit(b.arguments) ||
+  // 接口实参与使用它的区块一致，已恢复区块的实参同样放行。
+  const argsHit = (b: DesktopDesignSpec['bindings'][number]) => {
+    const rest = targets.filter(t => !spec.blocks.some(x => sameSource(x, b) && isRestored(x.label, t)));
+    return strings(b.arguments).some(s => rest.some(t => mentions(s, t)));
+  };
+  return spec.bindings.some(b => argsHit(b) ||
     (namesTarget(b, targets) && !spec.blocks.some(block => sameSource(block, b))));
 }
 
@@ -216,9 +226,12 @@ export function dropOrphanedBindings(spec: DesktopDesignSpec, decisions: DesignD
 export function excludedInPage(html: string, decisions: DesignDecision[] = [], blocks: DesktopDesignSpec['blocks'] = []): string[] {
   const targets = exclusions(decisions);
   if (!targets.length) return [];
-  const names = [...html.matchAll(/\bdata-apw-ref\s*=\s*(["'])(.*?)\1/gs)].map(m => m[2]);
+  // 卡片标题与字段分开收集：恢复“产量趋势”只放行这个名称的卡片，不能借它的列标题另画一张“产量”卡片
+  const titles = [...html.matchAll(/\bdata-apw-ref\s*=\s*(["'])(.*?)\1/gs)].map(m => m[2]);
+  const names: string[] = [];
   for (const [, code] of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
-    for (const m of code.matchAll(/\b(?:title|label|name|dataKey|key|xKey|labelKey|capacityKey|field)["']?\s*:\s*(["'`])(.*?)\1/g)) names.push(m[2]);
+    for (const m of code.matchAll(/\btitle["']?\s*:\s*(["'`])(.*?)\1/g)) titles.push(m[2]);
+    for (const m of code.matchAll(/\b(?:label|name|dataKey|key|xKey|labelKey|capacityKey|field)["']?\s*:\s*(["'`])(.*?)\1/g)) names.push(m[2]);
     for (const m of code.matchAll(/(?:\.\s*|\[\s*["'])([A-Za-z_][\w]*)/g)) names.push(m[1]);
   }
   // 与规格判定同一规则：单独恢复的区块用到的名称和字段可以出现在页面里
@@ -226,7 +239,7 @@ export function excludedInPage(html: string, decisions: DesignDecision[] = [], b
     .flatMap(b => strings([b.id, b.label, b.path, b.columns, b.derived, b.chart])).flatMap(s => [s, ...s.split('.')]));
   return targets.filter(t => {
     const own = allowed(t);
-    return names.some(n => !own.has(n) && mentions(n, t));
+    return titles.some(n => mentions(n, t)) || names.some(n => !own.has(n) && mentions(n, t));
   }).map(t => t.target);
 }
 
