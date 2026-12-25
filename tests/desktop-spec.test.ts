@@ -1267,7 +1267,7 @@ describe('#306 W2 设计决定', () => {
         for (const m of ['产量趋势', '产量趋势图', '当班产量趋势', '产量走势']) assert.equal(hits(d, m), false, say + m);
         for (const m of ['产量', '产量统计', '产量趋势、产量']) assert.equal(hits(d, m), true, say + m);
       }
-      assert.match(formatDecisionsForPrompt(back), /- 产量（用户已单独恢复，可以连同它需要的字段一起出现：产量趋势/);
+      assert.match(formatDecisionsForPrompt(back), /- 产量（以下除外，可以连同它需要的字段一起出现：产量趋势/);
       const again = decisionsForTurn(back, [user('去掉产量'), user(say), user('去掉产量')], 3);
       assert.equal(hits(again, '产量趋势'), true);
     }
@@ -1353,6 +1353,94 @@ describe('#306 W2 设计决定', () => {
     const qty = decisionsForTurn([], [user('去掉产量'), user('恢复产量趋势')], 2);
     assert.deepEqual(excludedInPage("<script>c({ label: '产量' }); c({ title: '产量趋势' })</script>", qty, [trend]), []);
     assert.deepEqual(excludedInPage("<script>c({ title: '产量' })</script>", qty, [trend]), ['产量']);
+  });
+
+  it('W2 只去掉组合图里的一项：单项移除、组合图先保留并询问，后续各轮不被卡住', async () => {
+    const chart = '产量与良率对比图';
+    const at = (metrics: string[], sections = ['概览', chart]) => spec({ metrics, sections });
+    /** 逐轮运行；规格与决定经 JSON 往返（等同存盘重开），历史全量重放。candidate 为 null 表示模型输出无效 */
+    const talk = async (start: DesktopDesignSpec, steps: Array<[string, DesktopDesignSpec | null]>) => {
+      let current = start;
+      const messages: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+      const turns = [];
+      for (const [text, candidate] of steps) {
+        messages.push(user(text));
+        const turn = await runDesignTurn({ ...params, spec: JSON.parse(JSON.stringify(current)), messages: [...messages],
+          invokeModel: async req => {
+            const ctx = req.messages[0].text ?? '';
+            if (!ctx.includes('当前规格')) return { text: JSON.stringify(verifiedTargets(ctx)), toolCalls: [] };
+            return { text: candidate ? JSON.stringify({ reply: '好的。', spec: candidate }) : '抱歉', toolCalls: [] };
+          } });
+        current = turn.spec;
+        messages.push({ role: 'assistant', text: turn.reply });
+        turns.push(turn);
+      }
+      return turns;
+    };
+    const start = at(['产量', '良率', '库存']);
+    const done = at(['良率', '库存']);
+    const gone = at(['良率', '库存'], ['概览']);
+
+    // 模型照办或原样返回，结果相同；之后说别的事不再被拦，也不重复询问
+    for (const candidate of [done, start]) {
+      const [first, second] = await talk(start, [['去掉产量', candidate], ['把库存放到最上面', at(['库存', '良率'])]]);
+      assert.deepEqual([first.spec.metrics, first.spec.sections], [['良率', '库存'], ['概览', chart]]);
+      assert.match(first.reply, /「产量与良率对比图」里也有“产量”，已先保留。要一起去掉，请说“去掉产量与良率对比图”/);
+      assert.deepEqual([second.reply, second.spec.metrics], ['好的。', ['库存', '良率']]);
+    }
+    // 上一轮模型输出无效、决定没存下，重试也不会卡住
+    const retried = (await talk(start, [['去掉产量', null], ['再试一次', done], ['把库存放到最上面', done]])).at(-1)!;
+    assert.deepEqual([retried.reply, retried.spec.metrics], ['好的。', ['良率', '库存']]);
+
+    // 保留不等于解除排除：单项、别的组合图仍拦；图去掉后（用户要求或模型自行去掉）不能再自行加回
+    const again: Array<[string, Array<[string, DesktopDesignSpec | null]>]> = [
+      ['产量', [['去掉产量', done], ['继续', start]]],
+      ['产量与库存对比图', [['去掉产量', done], ['继续', at(['良率', '库存'], ['概览', chart, '产量与库存对比图'])]]],
+      [chart, [['去掉产量', done], ['去掉产量与良率对比图', gone], ['继续', done]]],
+      [chart, [['去掉产量', gone], ['继续', done]]],
+    ];
+    for (const [name, steps] of again) {
+      const blocked = (await talk(start, steps)).at(-1)!;
+      assert.equal(blocked.readiness.state, 'blocked', name);
+      assert.ok(blocked.reply.includes(`「${name}」涉及已排除的“产量”`) && blocked.reply.includes(`“恢复${name}”`), blocked.reply);
+    }
+    // 另一项也去掉后，组合图已没有要保留的内容，一起移除
+    const both = (await talk(start, [['去掉产量', done], ['去掉良率', done]])).at(-1)!;
+    assert.deepEqual([both.spec.metrics, both.spec.sections], [['库存'], ['概览']]);
+
+    // 移除不了的单项变体：点名并给出能用的说法，照着说就能继续
+    const status = (metrics: string[], sections: string[]) => at(metrics, sections);
+    const [stuck, freed] = await talk(status(['OEE', '能耗'], ['概览', '设备 OEE 状态']),
+      [['去掉 OEE', status(['能耗'], ['概览', '设备 OEE 状态'])], ['去掉设备OEE状态', status(['能耗'], ['概览'])]]);
+    assert.match(stuck.reply, /^「设备 OEE 状态」.*要去掉它，请说“去掉设备OEE状态”/);
+    assert.deepEqual([freed.spec.metrics, freed.spec.sections], [['能耗'], ['概览']]);
+  });
+
+  it('W2 组合图的字段随图保留，括号里的筛选条件不算组合；各项都带展示词时逐项恢复', async () => {
+    const { applyExplicitRemoval, decisionsForTurn, excludedInPage, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const { blocks: [base] } = spec();
+    const qty = [{ key: 'day' }, { key: 'qty', label: '产量' }];
+    const combo = { ...base, id: 'c1', label: '产量与良率对比图', columns: qty };
+    const table = { ...base, id: 't1', label: '工单明细', columns: qty };
+    const prev = spec({ metrics: ['产量'], blocks: [combo, table] });
+    const decisions = decisionsForTurn([], [user('去掉产量')], 1, prev);
+    const next = applyExplicitRemoval(prev, '去掉产量', 1)!;
+    assert.deepEqual(next.blocks, [combo, { ...table, columns: [{ key: 'day' }] }]);
+    // 存盘重开后一致，页面核验与规格判定同一规则
+    const reopened = decisionsForTurn(JSON.parse(JSON.stringify(decisions)), [], 0);
+    assert.deepEqual(reopened, decisions);
+    assert.deepEqual([reintroducesExcluded(next, reopened), reintroducesExcluded(prev, reopened)], [false, true]);
+    const page = (title: string) => `<script>c({ title: '${title}', series: [{ key: 'qty', label: '产量' }] })</script>`;
+    assert.deepEqual([excludedInPage(page(combo.label), reopened, next.blocks), excludedInPage(page('产量'), reopened, next.blocks)], [[], ['产量']]);
+    // 客户端回传的 kept 只认含有该对象的组合名称
+    const forged = decisionsForTurn([{ ...decisions[0], kept: ['产量', '产量趋势', 1] }], [], 0);
+    assert.equal(forged[0].kept, undefined);
+    const kept = (name: string) => decisionsForTurn([], [user('去掉产量')], 1, spec({ sections: [name], metrics: [] }))[0].kept;
+    assert.deepEqual(['产量趋势（白班/夜班）', 'KPI 卡（产量、良率）', '产量/良率'].map(n => kept(n)?.length ?? 0), [0, 1, 1]);
+
+    const off = decisionsForTurn([], [user('去掉产量')], 1, spec({ metrics: ['产量'] }));
+    const back = decisionsForTurn(off, [user('去掉产量'), user('恢复产量趋势和良率趋势')], 2, spec({ metrics: ['库存'] }));
+    assert.deepEqual(['产量趋势', '良率趋势', '产量'].map(m => reintroducesExcluded(spec({ metrics: [m] }), back)), [false, false, true]);
   });
 
   it('W2 长输入不拖慢解析和页面核验；编号副本只认一位数字', async () => {

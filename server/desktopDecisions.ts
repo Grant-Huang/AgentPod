@@ -47,12 +47,14 @@ function commandTargets(raw: string, known: string[], restoring?: string[]): str
 /**
  * “恢复产量和良率”是逐项恢复；“恢复产量与良率对比图”只恢复那一张图，不能顺带解除“产量”的排除。
  * 只有每一部分都是已排除的对象（或规格里已有的名称）才拆；前面是单项原名、最后一段带“趋势、对比、图”等展示形式时指一个整体。
+ * 每一部分都带展示形式（“产量趋势和良率趋势”）时指名的都是具体组件，不会解除单项的排除，所以不要求每一项都被排除过。
  * 其余说法（“……以外的指标”“……关系图”）整句记为一个名称，只放行同名组件。
  */
 function restoreTargets(whole: string, parts: string[], names: string[], excluded: string[]): string[] {
   const same = names.find(n => bare(joined(n)) === bare(joined(whole)));
   if (same) return [same];
   const isExcluded = (p: string) => excluded.some(t => sameItem(p, t));
+  if (parts.some(isExcluded) && parts.every(p => DISPLAY_SUFFIX.test(p))) return parts;
   const asOne = DISPLAY_SUFFIX.test(parts.at(-1)!) && parts.slice(0, -1).some(p => !DISPLAY_SUFFIX.test(p));
   return !asOne && parts.some(isExcluded) && parts.every(p => isExcluded(p) || names.includes(p)) ? parts : [whole];
 }
@@ -81,7 +83,28 @@ function parse(text: string, revision: number, known: string[] = [], excluded: s
 const specNames = (spec?: DesktopDesignSpec): string[] => !spec ? [] : [...spec.sections, ...spec.metrics,
   ...spec.bindings.map(b => b.label), ...spec.blocks.flatMap(b => [b.label, ...(b.columns ?? []).flatMap(c => [c.key, c.label ?? ''])])].filter(Boolean);
 
-export function decisionsForTurn(raw: unknown, messages: Array<{ role: string; text: string }>, revision: number, spec?: DesktopDesignSpec) {
+/** 规格里会成为组件的名称 */
+const componentNames = (spec: DesktopDesignSpec): string[] => [...spec.sections, ...spec.metrics, ...spec.blocks.map(b => b.label)];
+
+/**
+ * 组合名称的各个部分；单项返回空数组。“产量趋势（白班/夜班）”括号里只是筛选条件，仍是单项；
+ * “KPI 卡（产量、良率）”括号外没提到该对象，才看括号里的内容。
+ */
+function comboParts(name: string, target: string): string[] {
+  const about = (s: string) => sameItem(s, target) || mentions(s, { target, restored: [] }, false);
+  const text = compact(name);
+  const outside = text.replace(/\([^)]*\)/g, '');
+  const cut = (s: string) => splitJoined(s).flatMap(p => p.split(/[/&+()]|vs/)).filter(Boolean);
+  const own = cut(outside);
+  const parts = own.some(about) ? own : cut(text);
+  return parts.some(about) && parts.some(p => !about(p)) ? parts : [];
+}
+
+/** 组合组件是否还有未被排除的内容。各部分都被排除的不保留，随单项一起移除。 */
+const worthKeeping = (name: string, target: string, excluded: string[]): boolean =>
+  comboParts(name, target).some(p => !excluded.some(t => sameItem(p, t) || mentions(p, { target: t, restored: [] }, false)));
+
+export function decisionsForTurn(raw: unknown, messages: Array<{ role: string; text: string }>, revision: number, spec?: DesktopDesignSpec): DesignDecision[] {
   const saved = new Map<string, DesignDecision>();
   const id = (d: DesignDecision) => d.target ? 'target:' + d.target : 'text:' + d.text;
   if (Array.isArray(raw)) {
@@ -94,10 +117,15 @@ export function decisionsForTurn(raw: unknown, messages: Array<{ role: string; t
       // 与识别时同一套写法比较：连接词和“图”字不同也算同一个对象，否则重开后排除会失效
       const item: DesignDecision = command && target && bare(joined(command.raw)).includes(bare(joined(target)))
         ? { kind: command.kind, target, text: entry.text, revision: entry.revision } : parse(entry.text, entry.revision)[0];
+      const kept = item.kind === 'exclude' && Array.isArray(entry.kept)
+        ? entry.kept.filter((n: unknown) => typeof n === 'string' && comboParts(n, item.target).length > 0).slice(0, 20) : [];
+      if (kept.length) item.kept = kept;
       saved.set(id(item), item);
     }
   }
   const active = new Map(saved);
+  // 本轮新排除的，或上一轮失败没存下的：按当前规格找出要先保留的组合组件
+  const fresh = new Set<string>();
   const settled = [...saved.values()].map(d => d.target).filter(Boolean);
   for (const [index, { role, text }] of messages.entries()) {
     if (role !== 'user' || !directive.test(text)) continue;
@@ -117,9 +145,15 @@ export function decisionsForTurn(raw: unknown, messages: Array<{ role: string; t
         }
       }
       active.set(id(item), prior?.text === text ? prior : item);
+      if (item.kind === 'exclude' && (current || !kept.length)) fresh.add(id(item));
     }
   }
-  return [...active.values()];
+  const excluded = [...active.values()].filter(d => d.kind === 'exclude' && d.target).map(d => d.target);
+  return [...active].map(([k, { kept: before, ...d }]) => {
+    const names = d.kind !== 'exclude' ? [] : fresh.has(k) && spec ? componentNames(spec) : before ?? [];
+    const kept = [...new Set(names)].filter(n => worthKeeping(n, d.target, excluded));
+    return kept.length ? { ...d, kept } : d;
+  });
 }
 
 // 只改变展示方式或时间范围、不改变指标本身的修饰词。“达成率”“计划”会变成另一个指标，不在其中，
@@ -194,11 +228,34 @@ function strings(value: unknown): string[] {
   return value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 }
 
-/** 当前生效的排除项，各自带上用户后来单独恢复的例外。 */
+/** 当前生效的排除项，各自带上例外：用户后来单独恢复的，以及先保留、等用户决定的组合组件。 */
 export const exclusions = (decisions: DesignDecision[] = []): Exclusion[] =>
-  decisions.filter(d => d.kind === 'exclude' && d.target).map(({ target }) => ({
-    target, restored: decisions.filter(d => d.kind === 'restore' && d.target !== target && isVariant(d.target, target)).map(d => d.target),
+  decisions.filter(d => d.kind === 'exclude' && d.target).map(({ target, kept = [] }) => ({
+    target, restored: [...decisions.filter(d => d.kind === 'restore' && d.target !== target && isVariant(d.target, target)).map(d => d.target),
+      ...kept.map(compact)],
   }));
+
+/** 组合组件已经不在规格里时不再保留，否则模型以后还能自行加回来。 */
+export const pruneKept = (decisions: DesignDecision[], spec: DesktopDesignSpec): DesignDecision[] =>
+  decisions.map(({ kept, ...d }) => {
+    const left = kept?.filter(k => componentNames(spec).some(n => sameRestored(n, compact(k), d.target)));
+    return left?.length ? { ...d, kept: left } : d;
+  });
+
+/** 用户能直接说的名称；含括号、冒号等符号时识别不了，返回 undefined */
+const sayable = (name: string) => {
+  const s = name.replace(/\s+/g, '');
+  return /^[\p{L}\p{N}_\-、]+$/u.test(s) ? s : undefined;
+};
+
+/** 本轮排除单项后先保留的组合组件：点名问用户要不要一起去掉。没有时返回空字符串。 */
+export function keptNotice(decisions: DesignDecision[], text: string): string {
+  return decisions.filter(d => d.kind === 'exclude' && d.text === text && d.kept?.length).map(({ target, kept = [] }) => {
+    const say = sayable(kept[0]);
+    return `${kept.map(n => `「${n}」`).join('')}里也有“${target}”，已先保留。` +
+      (say ? `要一起去掉，请说“去掉${say}”。` : '要一起去掉，请说明去掉哪一个。');
+  }).join('');
+}
 const sameSource = (a: { worldId: string; operationId: string }, b: { worldId: string; operationId: string }) =>
   a.worldId === b.worldId && a.operationId === b.operationId;
 /** 接口自己的名称提到了被排除对象（用途说明 reason 是说明文字，不看）。 */
@@ -210,25 +267,46 @@ const namesTarget = (b: DesktopDesignSpec['bindings'][number], targets: Exclusio
  * 只看真正会变成页面内容的结构：分区、指标、区块、接口。goal 和 assumptions 只是说明，
  * 怎么转述都不参与判定；说明与决定冲突时以决定为准，由生成阶段的提示和页面核对保证。
  */
-export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignDecision[]): boolean {
+export const reintroducesExcluded = (spec: DesktopDesignSpec, decisions: DesignDecision[]): boolean =>
+  excludedComponents(spec, decisions).length > 0;
+
+/** 规格里涉及被排除对象的组件：组件名称和对应的对象，用于判定和提示。 */
+function excludedComponents(spec: DesktopDesignSpec, decisions: DesignDecision[]): Array<{ name: string; target: string }> {
   const targets = exclusions(decisions);
-  if (!targets.length) return false;
-  const hit = (value: unknown) => strings(value).some(s => targets.some(t => mentions(s, t)));
-  if (hit([spec.sections, spec.metrics])) return true;
-  // 区块看它显示什么（名称、字段路径、列、计算、实参），不看接口名：
-  // 名称里带 OEE 的接口可以继续为其他区块提供数据。
-  // 用户单独恢复的区块（“恢复产量趋势”）要显示它自己的字段，所以整块放行；其他区块仍不能用这些字段。
-  if (spec.blocks.some(b => {
-    const rest = targets.filter(t => !isRestored(b.label, t));
-    return strings([b.id, b.label, b.path, b.columns, b.derived, b.chart, b.arguments]).some(s => rest.some(t => mentions(s, t)));
-  })) return true;
-  // 接口实参与使用它的区块一致，已恢复区块的实参同样放行。
-  const argsHit = (b: DesktopDesignSpec['bindings'][number]) => {
-    const rest = targets.filter(t => !spec.blocks.some(x => sameSource(x, b) && isRestored(x.label, t)));
-    return strings(b.arguments).some(s => rest.some(t => mentions(s, t)));
+  const about = (name: string, values: unknown, ts: Exclusion[]) => {
+    const t = ts.find(x => strings(values).some(s => mentions(s, x)));
+    return t ? [{ name, target: t.target }] : [];
   };
-  return spec.bindings.some(b => argsHit(b) ||
-    (namesTarget(b, targets) && !spec.blocks.some(block => sameSource(block, b))));
+  return [
+    ...[...spec.sections, ...spec.metrics].flatMap(s => about(s, s, targets)),
+    // 区块看它显示什么（名称、字段路径、列、计算、实参），不看接口名：
+    // 名称里带 OEE 的接口可以继续为其他区块提供数据。
+    // 例外的区块（“恢复产量趋势”、先保留的组合图）要显示它自己的字段，所以整块放行；其他区块仍不能用这些字段。
+    ...spec.blocks.flatMap(b => about(b.label, [b.id, b.label, b.path, b.columns, b.derived, b.chart, b.arguments],
+      targets.filter(t => !isRestored(b.label, t)))),
+    // 接口实参与使用它的区块一致，例外区块的实参同样放行。
+    ...spec.bindings.flatMap(b => {
+      const args = about(b.label, b.arguments, targets.filter(t => !spec.blocks.some(x => sameSource(x, b) && isRestored(x.label, t))));
+      return args.length || spec.blocks.some(x => sameSource(x, b)) ? args : about(b.label, [b.label, b.operationId], targets);
+    }),
+  ];
+}
+
+/**
+ * 本轮结果被拦时的说明：点名是哪个组件，并给出能用的说法。
+ * 原规格里就有的（没能自动移除），不处理会让之后每一轮都被拦，所以同时告诉用户怎么去掉。
+ */
+export function exclusionBlockedText(prev: DesktopDesignSpec, next: DesktopDesignSpec, decisions: DesignDecision[]): string {
+  // 与排除对象同名的会自动移除，先点名移除不了的那些，免得让用户重复刚说过的话
+  const same = (f: { name: string; target: string }) => Number(sameItem(compact(f.name), f.target));
+  const stuck = excludedComponents(prev, decisions).sort((a, b) => same(a) - same(b));
+  const found = stuck.length ? stuck : excludedComponents(next, decisions);
+  const { name, target } = found[0];
+  const say = sayable(name);
+  const names = [...new Set(found.map(f => `「${f.name}」`))];
+  return `${names.slice(0, 3).join('')}${names.length > 3 ? '等' : ''}涉及已排除的“${target}”，本轮未修改原规格。` +
+    (stuck.length ? (say ? `要去掉它，请说“去掉${say}”；` : '要去掉它，请说明去掉哪一个；') : '') +
+    `要保留，请说“恢复${say && isVariant(compact(say), target) ? say : target}”。`;
 }
 
 /** 删掉只为被排除组件服务的接口：名称指向该对象，且没有任何区块还在用。共享接口保留。 */
@@ -268,18 +346,25 @@ export function excludedInPage(html: string, decisions: DesignDecision[] = [], b
 
 // Only a standalone removal of an existing item may override a stale model echo.
 // Never prune an unrelated edit or treat an old decision as a new command.
-export function applyExplicitRemoval(prev: DesktopDesignSpec, text: string, revision: number) {
-  const decisions = parse(text, revision, specNames(prev));
-  const targets = exclusions(decisions);
+// decisions 是到本轮为止生效的全部决定，用来判断组合组件还有没有要保留的内容。
+export function applyExplicitRemoval(prev: DesktopDesignSpec, text: string, revision: number,
+  decisions = decisionsForTurn(prev.decisions, [{ role: 'user', text }], revision, prev)) {
+  const named = new Set(parse(text, revision, specNames(prev)).filter(d => d.kind === 'exclude').map(d => d.target));
+  const all = exclusions(decisions);
+  const targets = all.filter(t => named.has(t.target));
   if (!targets.length) return;
-  // 组合组件只有各部分都被排除才删；还含其他内容的保留，由判定拦截，避免误删用户要的部分。
-  const keep = (label: string) => !targets.some(t => sameItem(compact(label), t.target)) &&
-    !splitJoined(key(label)).every(part => targets.some(t => sameItem(part, t.target)));
+  // 组合组件只有各部分都被排除才删；还含其他内容的先保留，由 keptNotice 询问用户，避免误删用户要的部分。
+  const keep = (label: string) => {
+    const parts = splitJoined(key(label));
+    return !targets.some(t => sameItem(compact(label), t.target)) &&
+      !(parts.some(p => targets.some(t => sameItem(p, t.target))) && parts.every(p => all.some(t => sameItem(p, t.target))));
+  };
   const metrics = prev.metrics.filter(keep);
   const sections = prev.sections.filter(keep);
   // 保留的表格也不能继续显示被排除的列；只剩这一列时不改，由判定拦截并提示用户。
   const blocks = prev.blocks.filter(b => keep(b.label)).map(b => {
-    const columns = b.columns?.filter(c => !targets.some(t => mentions(c.key, t) || mentions(c.label ?? '', t)));
+    const strict = targets.filter(t => !isRestored(b.label, t));
+    const columns = b.columns?.filter(c => !strict.some(t => mentions(c.key, t) || mentions(c.label ?? '', t)));
     return columns?.length && columns.length !== b.columns?.length ? { ...b, columns } : b;
   });
   if (metrics.length === prev.metrics.length && sections.length === prev.sections.length &&
@@ -287,5 +372,5 @@ export function applyExplicitRemoval(prev: DesktopDesignSpec, text: string, revi
   // 只为被删区块服务的接口一并删除，仍被其他区块使用的保留。
   const removed = prev.blocks.filter(b => !keep(b.label));
   const bindings = prev.bindings.filter(b => !removed.some(x => sameSource(x, b)) || blocks.some(x => sameSource(x, b)));
-  return dropOrphanedBindings({ ...prev, metrics, sections, blocks, bindings }, decisions);
+  return dropOrphanedBindings({ ...prev, metrics, sections, blocks, bindings }, decisions.filter(d => d.kind === 'restore' || named.has(d.target)));
 }

@@ -35,6 +35,8 @@ export interface DesignDecision {
   target: string;
   text: string;
   revision: number;
+  /** 仅 exclude：排除单项时规格里已有、还含其他内容的组合组件，先保留并询问用户；从规格里消失后不再放行 */
+  kept?: string[];
 }
 
 export interface DesktopDesignSpec {

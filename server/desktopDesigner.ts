@@ -1,7 +1,7 @@
 import { formatSuggestionsForPrompt } from '../src/shared/desktopSuggestions.ts';
 import { generateProposals, isProposalId, PROPOSAL_INSTRUCTION, proposalPrompts, startProposal, storedProposals } from './desktopProposals.ts';
 import { startSuggestion, SuggestionInputError, verifiedSuggestions, type SuggestionRequest } from './desktopSuggestions.ts';
-import { applyExplicitRemoval, decisionsForTurn, dropOrphanedBindings, excludedInPage, reintroducesExcluded, exclusions } from './desktopDecisions.ts';
+import { applyExplicitRemoval, decisionsForTurn, dropOrphanedBindings, excludedInPage, exclusionBlockedText, exclusions, keptNotice, pruneKept, reintroducesExcluded } from './desktopDecisions.ts';
 /**
  * 制造运营工作桌面 · G-UI 设计与重设计引擎（`server/desktopDesigner.ts`）。
  *
@@ -633,7 +633,7 @@ export function formatDecisionsForPrompt(decisions: ReadonlyArray<DesignDecision
   return [
     '## 用户明确排除的内容（硬约束，优先于目标、假设和基准页面）',
     '以下对象不得出现在任何组件、图表、指标、表格列或联动里，也不要读取对应字段；共享接口的回包里带有这些字段时直接忽略。目标或假设里的说明与此冲突时，以本节为准。',
-    ...excluded.map(({ target, restored }) => `- ${target}${restored.length ? `（用户已单独恢复，可以连同它需要的字段一起出现：${restored.join('、')}）` : ''}`),
+    ...excluded.map(({ target, restored }) => `- ${target}${restored.length ? `（以下除外，可以连同它需要的字段一起出现：${restored.join('、')}）` : ''}`),
   ].join('\n');
 }
 
@@ -1032,7 +1032,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   }
   const decisions = decisionsForTurn(prevSpec.decisions, params.messages, prevRevision, prevSpec);
   const contextBlock = [
-    ...(decisions.length ? ['用户决定 decisions 必须遵守，exclude 表示立即删除对应指标、组件、区块及专属绑定，保留其他项目，不得原样返回或重新添加，restore 表示用户撤销排除。不得自行改写决定。goal 和 assumptions 与决定冲突时以决定为准。'] : []),
+    ...(decisions.length ? ['用户决定 decisions 必须遵守，exclude 表示立即删除对应指标、组件、区块及专属绑定，保留其他项目，不得原样返回或重新添加，restore 表示用户撤销排除，kept 列出的组合组件由用户决定去留，本轮不要改动。不得自行改写决定。goal 和 assumptions 与决定冲突时以决定为准。'] : []),
     ...(feedback ? ['## 上轮试读反馈（仅供纠错）\n' + feedback.details] : []),
     `## 可用 World 能力卡片\n${worldContextText}`,
     formatSuggestionsForPrompt(await verifiedSuggestions(params.reg, allWorlds, normalizeSpec)),
@@ -1219,19 +1219,19 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     truncated = truncated || Boolean(attempt.truncated);
   }
   const result = attempt.value;
-  const confirmed = decisions.filter(d => d.kind !== 'instruction');
+  let confirmed = decisions.filter(d => d.kind !== 'instruction');
+  const lastUser = params.messages.at(-1)?.role === 'user' ? params.messages.at(-1)!.text : undefined;
   // 模型常删掉区块却留下它的接口：先清掉这类孤立接口，再判定有没有真正回添。
   if (result) result.spec = dropOrphanedBindings(result.spec, decisions);
   if (result && reintroducesExcluded(result.spec, decisions)) {
-    const last = params.messages.at(-1);
-    const removal = last?.role === 'user' && applyExplicitRemoval(prevSpec, last.text, prevRevision);
+    const removal = lastUser !== undefined && applyExplicitRemoval(prevSpec, lastUser, prevRevision, decisions);
     if (removal && !reintroducesExcluded(removal, decisions)) {
       result.spec = removal;
       result.reply = '已按要求移除对应项目，保留其他内容。';
     }
   }
   if (result && reintroducesExcluded(result.spec, decisions)) {
-    const reason = '本轮结果包含已排除的项目，未修改原规格。需要重新加入时，请明确说“恢复”及项目名称。';
+    const reason = exclusionBlockedText(prevSpec, result.spec, decisions);
     return {
       reply: reason, spec: { ...prevSpec, decisions: confirmed }, specRevision: prevRevision,
       readiness: { state: 'blocked', blockers: [reason], dataGaps: prevSpec.dataGaps },
@@ -1240,7 +1240,13 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     };
   }
   // Ambiguous history remains in the mandatory prompt, never a confirmed spec edit.
-  if (result && confirmed.length) result.spec.decisions = confirmed;
+  if (result && confirmed.length) {
+    confirmed = pruneKept(confirmed, result.spec);
+    result.spec.decisions = confirmed;
+    // 单项已去掉，但规格里还有含它的组合组件：保留并点名询问，不让整轮失败
+    const notice = lastUser === undefined ? '' : keptNotice(confirmed, lastUser);
+    if (notice) result.reply = [result.reply, notice].filter(Boolean).join('\n');
+  }
   const spec = result?.spec ?? prevSpec;
   let reply = result
     ? result.reply || '已整理设计规格，请核对目标、数据缺口和待确认事项。'
