@@ -428,6 +428,8 @@ export async function runWorldTool(
       };
     }
     const worldId = String(args.world_id ?? '');
+    // 漏填和无权访问是两回事：说清楚，模型才会补上再查，而不是当成没有权限
+    if (!worldId) return { ok: false, code: 'INVALID_ARGUMENT', error: '缺少 world_id，请先用 world_list 查可用的业务系统，填上后再查' };
     if (name === 'world_describe') {
       const { caps, operations } = await reg.visibleOperations(worldId);
       return describeForModel(worldId, caps, operations, {
