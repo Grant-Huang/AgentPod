@@ -36,6 +36,7 @@ import { expandContinue } from './heldMaterials.ts';
 import { expandStorylineRequest } from './storyline.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import { asksAboutProduct, asksFix, asksReview, asksRevision, confirmsFix, continuesFinal, exportFormats, mentionsProduct, finalText, refersToFinal, type FinalDraft } from './finalDraft.ts';
+import { changesDesign } from './pageEdit.ts';
 import { reusableDraft } from './reuse.ts';
 import { reusableMaterials } from './materials.ts';
 import { getWorkbookSession } from '../excelToSql.ts';
@@ -144,7 +145,10 @@ function followFinal(p: HandleMessageParams): FinalFollowUp {
   const latest = taskManager.latestFinal(p.conversationId);
   if (!latest) return plain;
   const { id, final } = latest;
-  const switched = expandStorylineRequest(p.prompt, p.history, final?.prompt);
+  // 其他流程生成的单个 HTML 只支持局部修改；改样式、换格式等仍按普通流程
+  const { page } = latest;
+  if (page && changesDesign(p.prompt) && !confirmsFix(p.prompt, p.history.filter((h) => h.role === 'assistant').at(-1)?.content)) return plain;
+  const switched = page ? p.prompt : expandStorylineRequest(p.prompt, p.history, final?.prompt);
   if (switched !== p.prompt) return { prompt: switched };
   // 交付之后又上传了附件，说的多半是新附件
   if (final && (p.docIds ?? []).some((x) => !final.checkpoint.docs.some((d) => d.docId === x)) && !/刚才|定稿/.test(p.prompt)) return plain;
@@ -152,7 +156,7 @@ function followFinal(p: HandleMessageParams): FinalFollowUp {
   const before = p.history.filter((h) => h.role === 'user' && h.content.trim() !== p.prompt.trim()).at(-1)?.content.trim();
   const named = refersToFinal(p.prompt) || /报告|讲稿|文稿|文章/.test(p.prompt);
   const next = Boolean(before && latest.prompt.trim().endsWith(before.replace(/^换主线\s*[:：]\s*/, '')));
-  const formats = named || next ? exportFormats(p.prompt) : [];
+  const formats = !page && (named || next) ? exportFormats(p.prompt) : [];
   // 更正局部：点明了文稿、说到成品里的图，或紧接着交付之后说；看过原文后的确认接着上一次的要求
   const confirmed = confirmsFix(p.prompt, p.history.filter((h) => h.role === 'assistant').at(-1)?.content);
   const fixing = confirmed || ((named || next || mentionsProduct(p.prompt)) && asksFix(p.prompt));
@@ -161,6 +165,9 @@ function followFinal(p: HandleMessageParams): FinalFollowUp {
   if (formats.length) return {
     ...plain, final, exportAs: formats, input: { checkpoint: { ...final.checkpoint }, exportAs: formats, finalId: id, finalPrompt: final.prompt },
   };
+  if (fixing && page) return { ...plain, final, exportAs: ['html'], editing: true,
+    input: { checkpoint: { ...final.checkpoint }, exportAs: ['html'], editFinal: { confirmed }, finalPrompt: final.prompt } };
+  if (page) return plain;
   if (fixing) {
     // 没提格式就按原来的格式重新导出；多份里点名了某一份，只出那一份
     const plan = JSON.parse(final.checkpoint.draft.slice(final.checkpoint.draft.indexOf('\n') + 1)).plan;
@@ -211,7 +218,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     }
 
     if (onFinal.expired) {
-      emit({ type: 'text_delta', delta: '上一份定稿已经失效，没法直接换格式或修改。含业务系统数据的定稿不存盘，服务重启后就没有了。请重新发送原来的写作要求，并写上需要的格式。' });
+      emit({ type: 'text_delta', delta: '上一份定稿已经失效，没法直接换格式或修改。含业务系统数据的定稿和沙箱里生成的较大文件不存盘，服务重启后就没有了。请重新发送原来的写作要求，并写上需要的格式。' });
       emit(doneEvent(p.settings, undefined, 0));
       return;
     }
@@ -421,7 +428,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const exporting = onFinal.exportAs && onFinal.final ? (onFinal.editing ? editBudget(onFinal.final, onFinal.exportAs) : exportBudget(onFinal.final.chapters, onFinal.exportAs)) : undefined;
     if (exporting && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = exporting.maxTokens;
     if(degradeNote||conflict)ack=undefined;
-    if (onFinal.editing && !needApproval) ack = '我会先对照原资料核实，再直接修改《' + onFinal.final!.title + '》的定稿并重新导出，其余内容不动。（后台执行中，你可以继续提问）';
+    if (onFinal.editing && !needApproval) ack = '我会' + (onFinal.final!.checkpoint.docs.length ? '先对照原资料核实，再' : '') + '直接修改《' + onFinal.final!.title + '》并重新导出，其余内容不动。（后台执行中，你可以继续提问）';
     else if (exporting && !needApproval) ack = '我会用刚才《' + onFinal.final!.title + '》的定稿生成 ' + onFinal.exportAs!.map((f) => FORMAT_NAME[f]).join('、') + ' 版，正文不改。（后台执行中，你可以继续提问）';
     else
     ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps, sourceWriting: Boolean(source)})

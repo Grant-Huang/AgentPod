@@ -22,6 +22,17 @@ export interface FinalDraft {
   checkpoint: { docs: UploadedDocumentContext[]; materials?: NonNullable<ChatInput['checkpoint']>['materials']; draft: string };
 }
 
+/** 会话里最近一次交付、可以沿用的文稿 */
+export interface LatestFinal {
+  id: string;
+  /** 交付它的那次提问 */
+  prompt: string;
+  /** 为空表示内容已经找不到 */
+  final?: FinalDraft;
+  /** 其他流程生成的单个 HTML（见 pageEdit.ts）：只支持局部修改 */
+  page?: true;
+}
+
 const CHAPTERS = 'chapters-v1\n';
 const MAX_CACHED = 20;
 const cache = new Map<string, FinalDraft>();
