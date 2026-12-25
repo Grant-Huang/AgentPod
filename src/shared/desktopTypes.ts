@@ -421,7 +421,10 @@ export interface DesktopWorldOption {
   unavailable?: boolean;
   reason?: string;
   accessMode?: 'read_only' | 'evented' | 'writable';
+  /** 业务域名称，给人看 */
   domain?: string;
+  /** 业务域编号，与分析目录的 domain 同一口径，用于筛选 */
+  domainId?: string;
   source?: string;
   operations: DesktopWorldOperation[];
 }

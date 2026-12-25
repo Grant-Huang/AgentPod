@@ -141,7 +141,7 @@ flowchart LR
 
 ### 3.2.2 流式请求与无响应超时
 
-兼容 OpenAI 协议的服务商一律流式请求（`AGENTPOD_MODEL_STREAM=0` 可关）：健康的长输出持续有数据块到达，卡死的请求则“很久没有任何新内容”，由看门狗（首字 `AGENTPOD_MODEL_FIRST_BYTE_MS`、块间 `AGENTPOD_MODEL_IDLE_MS`）单独、尽早中止；任务总超时不再是唯一防线。断流不完整的结果整体丢弃，工具参数被截断时带 `argsError` 交给调用方处理。主循环的模型调用被任务总超时中止时，失败原因里会追加最后一次调用的进度（数据块数、正文 / 思考 / 工具参数字数），用来分清“请求卡死”和“一直有数据只是太慢”（例如本地模型长时间输出思考内容，块间看门狗不会触发）。Gemini 原生一路未改。细则见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) 的环境变量一节。
+兼容 OpenAI 协议的服务商一律流式请求（`AGENTPOD_MODEL_STREAM=0` 可关）：收到 `[DONE]` 就结束读取，不等连接关闭（有的代理会一直保持连接，否则完整结果会被误判为卡死）；健康的长输出持续有数据块到达，卡死的请求则“很久没有任何新内容”，由看门狗（首字 `AGENTPOD_MODEL_FIRST_BYTE_MS`、块间 `AGENTPOD_MODEL_IDLE_MS`）单独、尽早中止；任务总超时不再是唯一防线。断流不完整的结果整体丢弃，工具参数被截断时带 `argsError` 交给调用方处理。主循环的模型调用被任务总超时中止时，失败原因里会追加最后一次调用的进度（数据块数、正文 / 思考 / 工具参数字数），用来分清“请求卡死”和“一直有数据只是太慢”（例如本地模型长时间输出思考内容，块间看门狗不会触发）。Gemini 原生一路未改。细则见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) 的环境变量一节。
 
 ### 3.3 密钥分离与本地安全边界
 

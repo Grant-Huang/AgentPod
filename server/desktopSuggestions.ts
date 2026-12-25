@@ -12,7 +12,7 @@ import { ReferenceLedger } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
 type Args = Record<string, string | number | string[]>;
-type Normalize = (raw: unknown, worlds: DesktopWorldOption[]) => DesktopDesignSpec;
+export type Normalize = (raw: unknown, worlds: DesktopWorldOption[]) => DesktopDesignSpec;
 const MAX_OPTIONS = 8;
 const CACHE_MS = 5 * 60_000;
 const RETRY_MS = 30_000;
@@ -82,7 +82,7 @@ const exampleValues = (inputs: SuggestionInput[]) => Object.fromEntries(inputs.m
 
 async function check(reg: WorldRegistry, worlds: DesktopWorldOption[], normalize: Normalize, m: TopicMatch): Promise<DesktopSuggestion> {
   const { topic, world } = m;
-  const base = { id: `${topic.id}:${world.worldId}`, group: topic.group, label: topic.label, goal: topic.goal, worldId: world.worldId, worldLabel: world.label };
+  const base = { id: `${topic.id}:${world.worldId}`, group: topic.group, label: topic.label, goal: topic.goal, worldId: world.worldId, worldLabel: world.label, ...(world.domainId ? { domain: world.domainId } : {}) };
   const review = async (extra: Parameters<typeof buildSpec>[1], added: TopicBlock[] = []) => reviewDesktopScope(buildSpec(m, extra, added, worlds, normalize), worlds, reg);
   let required: SuggestionInput[] | undefined;
   let fixed: Parameters<typeof buildSpec>[1] = [];

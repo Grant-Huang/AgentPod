@@ -1,7 +1,7 @@
 /** 设计会话的分析建议：只展示用真实回包通过区块核验的主题，算不出的不承诺。 */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { DESKTOP_TOPICS, formatSuggestionsForPrompt, matchDesktopTopics } from '../src/shared/desktopSuggestions.ts';
+import { DESKTOP_TOPICS, formatSuggestionsForPrompt, matchDesktopTopics, pickSuggestions, type DesktopSuggestions } from '../src/shared/desktopSuggestions.ts';
 import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
 import { parseInputs, startSuggestion, verifiedSuggestions } from '../server/desktopSuggestions.ts';
 import type { DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
@@ -175,4 +175,29 @@ it('填错时说清楚怎么填', () => {
   assert.throws(() => parseInputs(n, { q: '很多' }), /大于 0 的数字，例如 400/);
   assert.throws(() => parseInputs(n, { q: '0' }), /大于 0/);
   assert.deepEqual(parseInputs([{ name: 's', label: '阶段', kind: 'list', example: 'processing' }], { s: 'processing、rework' }), { s: ['processing', 'rework'] });
+});
+
+it('入口清单：没有数据的不算可用，已试读的排前面，截断时报出总数，筛选同时作用于缺项', () => {
+  const row = (id: string, status: 'verified' | 'needs_input' | 'no_data', over = {}) =>
+    ({ id, group: '生产' as const, label: id, goal: '判断', worldId: 'w', worldLabel: 'W', domain: 'mes', status, ...over });
+  const list: DesktopSuggestions = {
+    ready: [row('先问班次', 'needs_input'), row('空的', 'no_data', { reason: '没有记录' }), row('交期', 'verified'), row('盘点', 'verified', { domain: 'wms' })],
+    missing: [{ id: 'm', group: '质量', label: '不良集中', needs: ['质量良率'] }],
+  };
+  const all = pickSuggestions(list);
+  assert.deepEqual(all.usable.map((s) => s.id), ['交期', '盘点', '先问班次']);
+  assert.deepEqual(all.blocked.map((b) => b.reason), ['没有记录', '来源还没接入 质量良率']);
+  const home = pickSuggestions(list, { limit: 1 });
+  assert.deepEqual([home.usable.map((s) => s.id), home.total], [['交期'], 3]);
+  const wms = pickSuggestions(list, { domain: 'wms' });
+  assert.deepEqual([wms.usable.map((s) => s.id), wms.blocked.length], [['盘点'], 0]);
+  const text = pickSuggestions(list, { text: '不良', domain: 'all' });
+  assert.deepEqual([text.total, text.blocked.map((b) => b.id)], [0, ['m']]);
+});
+
+it('建议带业务域编号，与分析目录的筛选口径一致', async () => {
+  const { reg, worlds } = await source(VSM, (args) => stream(args));
+  const list = await verifiedSuggestions(reg, worlds, normalizeSpec);
+  assert.ok(list.ready.length > 0);
+  assert.ok(list.ready.every((s) => s.domain === 'mes'));
 });

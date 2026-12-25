@@ -60,6 +60,17 @@ describe('readChatCompletionStream', () => {
     assert.ok(seen.length >= 1 && seen[seen.length - 1] > 0);
   });
 
+  it('收到 [DONE] 就返回并释放连接，不等服务端关闭（部分代理会一直保持连接）', { timeout: 3000 }, async () => {
+    let cancelled = false;
+    const body = new ReadableStream<Uint8Array>({
+      start(c) { c.enqueue(new TextEncoder().encode('data: {"choices":[{"delta":{"content":"好"},"finish_reason":"stop"}]}\n\ndata: [DONE]\n\n')); },
+      cancel() { cancelled = true; },
+    });
+    const r = await readChatCompletionStream(new Response(body), () => {});
+    assert.equal(r.choices?.[0]?.message?.content, '好');
+    assert.equal(cancelled, true);
+  });
+
   it('中途断流（没有结束原因也没有 [DONE]）直接报错，不把半截内容当完整结果', async () => {
     await assert.rejects(
       readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { tool_calls: [{ index: 0, function: { name: 'create_artifact', arguments: '{"content":"<html>半截' } }] } }] }))),

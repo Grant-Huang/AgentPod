@@ -263,6 +263,8 @@ export interface DesktopSuggestion {
   goal: string;
   worldId: string;
   worldLabel: string;
+  /** 来源的业务域编号；来源没有声明时为空 */
+  domain?: string;
   /**
    * verified：已用真实数据通过全部区块核验；
    * needs_input：必须先由用户给出信息，来源又没有可读的候选值，所以还没试读；
@@ -283,7 +285,26 @@ export interface SuggestionInput {
   options?: string[];
 }
 
+/** 模型提出、已由服务端试读通过的分析。规格留在服务端，点开时按 id 取出并重新试读 */
+export interface DesktopProposal {
+  id: string;
+  label: string;
+  goal: string;
+  worldId: string;
+  worldLabel: string;
+  domain?: string;
+}
+
+export interface DesktopProposals {
+  generatedAt: string;
+  items: DesktopProposal[];
+  /** 模型提了但没通过核验的，写明原因 */
+  rejected: Array<{ label: string; reason: string }>;
+}
+
 export interface DesktopSuggestions {
+  /** 用户点过生成、且来源之后没有变化时才有 */
+  proposals?: DesktopProposals;
   ready: DesktopSuggestion[];
   /** 已连接同一业务域的部分读取，但还缺一些 */
   missing: Array<{ id: string; group: TopicGroup; label: string; needs: string[] }>;
@@ -323,6 +344,31 @@ export function matchDesktopTopics(worlds: DesktopWorldOption[]): { matches: Top
   }
   // 只有认得出的来源才提示“还缺什么”，否则一长串缺项与用户的系统无关
   return { matches, missing: recognized ? missing : [] };
+}
+
+/** 入口处先列几条：已试读通过的排在需要补信息的前面，没有数据的不算可用。text、domain 用于资产中心筛选。 */
+export function pickSuggestions(
+  s: DesktopSuggestions,
+  query: { text?: string; domain?: string; limit?: number } = {},
+): { usable: DesktopSuggestion[]; proposals: DesktopProposal[]; total: number; blocked: Array<{ id: string; group: TopicGroup; label: string; reason: string }> } {
+  const text = query.text?.trim().toLowerCase() ?? '';
+  const domain = query.domain && query.domain !== 'all' ? query.domain : undefined;
+  const hit = (...words: string[]) => !text || words.join(' ').toLowerCase().includes(text);
+  const shown = s.ready.filter((r) => (!domain || r.domain === domain) && hit(r.group, r.label, r.goal, r.worldLabel));
+  const usable = [...shown.filter((r) => r.status === 'verified'), ...shown.filter((r) => r.status === 'needs_input')];
+  const proposals = (s.proposals?.items ?? []).filter((p) => (!domain || p.domain === domain) && hit(p.label, p.goal, p.worldLabel));
+  const limit = query.limit ?? usable.length + proposals.length;
+  return {
+    usable: usable.slice(0, limit),
+    // 预设主题在前，AI 提议只补剩下的位置
+    proposals: proposals.slice(0, Math.max(0, limit - usable.length)),
+    total: usable.length + proposals.length,
+    blocked: [
+      ...shown.filter((r) => r.status === 'no_data').map((r) => ({ id: r.id, group: r.group, label: r.label, reason: r.reason ?? '没有读到可用数据' })),
+      // 没接入的读取不属于任何来源，按业务域筛选时不列
+      ...(domain ? [] : s.missing.filter((m) => hit(m.group, m.label)).map((m) => ({ id: m.id, group: m.group, label: m.label, reason: `来源还没接入 ${m.needs.join('、')}` }))),
+    ],
+  };
 }
 
 /** 给设计模型的同一份建议：与界面一致，避免模型另编一套或承诺做不到的事。 */
