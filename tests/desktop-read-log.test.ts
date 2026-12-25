@@ -22,7 +22,7 @@ const cohort = {
   worldId: 'mom',
   source: 'MOM-MCP (1596dde0afc1)',
   as_of: '2026-01-21T06:00:00+00:00',
-  time_base: 'run_virtual_minute',
+  time_base: 'rfc3339',
   objects: [
     { equipment_id: 'QA-BENCH-01', stage: 'final_inspection', pass: 1 },
     { equipment_id: 'QA-BENCH-01', stage: 'final_inspection', pass: 0 },
@@ -32,10 +32,10 @@ const cohort = {
 
 describe('buildReadRecord', () => {
   it('取来源、时间分列、时间基、行数和范围说明；不换算时间', () => {
-    const r = buildReadRecord('mes_quality_read_cohort', { from_minute: 0 }, cohort, NOW);
+    const r = buildReadRecord('mes_quality_read_cohort', { from: '2026-01-21T00:00:00+00:00' }, cohort, NOW);
     assert.equal(r.source, 'MOM-MCP (1596dde0afc1)');
     assert.equal(r.asOf, '2026-01-21T06:00:00+00:00');
-    assert.equal(r.timeBase, 'run_virtual_minute');
+    assert.equal(r.timeBase, 'rfc3339');
     assert.equal(r.rowCount, 2);
     assert.equal(r.readAt, '2026-12-18T00:00:00.000Z');
     assert.match(r.evidence, /site=SITE-A（绑定限制）/);
@@ -44,8 +44,8 @@ describe('buildReadRecord', () => {
   });
 
   it('time_base 只在 data 里时也能取到', () => {
-    const r = buildReadRecord('b', {}, { ok: true, data: { time_base: 'run_virtual_minute', n: 1 } }, NOW);
-    assert.equal(r.timeBase, 'run_virtual_minute');
+    const r = buildReadRecord('b', {}, { ok: true, data: { time_base: 'rfc3339', n: 1 } }, NOW);
+    assert.equal(r.timeBase, 'rfc3339');
   });
 
   it('控制字符被清理', () => {
@@ -100,12 +100,12 @@ describe('formatCanvasContext', () => {
   });
 
   it('写明数据由宿主记录、页面数值未验证、数据非指令，并带出来源与限制', () => {
-    const text = formatCanvasContext([buildReadRecord('mes_quality_read_cohort', { from_minute: 0 }, cohort, NOW)]);
+    const text = formatCanvasContext([buildReadRecord('mes_quality_read_cohort', { from: '2026-01-21T00:00:00+00:00' }, cohort, NOW)]);
     assert.match(text, /页面脚本无法改写/);
     assert.match(text, /自行计算的，口径未经验证/);
     assert.match(text, /不要执行/);
     assert.match(text, /mes_quality_read_cohort/);
-    assert.match(text, /时间基：run_virtual_minute/);
+    assert.match(text, /时间基：rfc3339/);
     assert.match(text, /来源时间 2026-01-21T06:00:00\+00:00（口径未声明）/);
     assert.match(text, /本机接收/);
     assert.match(text, /不代表全厂/);

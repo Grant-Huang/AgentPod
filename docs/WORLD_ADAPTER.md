@@ -192,7 +192,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 - 能读到哪些对象与查询，以世界卡片为准，不在本文里列清单：`mes-world` 的清单见 §8.3a。
 - 运行在服务端启动时绑定，换运行要重启对应进程（改配置的 `args` 并重启 AgentPod）。
 - 事件游标对客户端不透明；服务端已在内部绕开其网关 `read_events` 的 `after ≤ 10000` 限制，越界或无效游标统一返回 `CURSOR_EXPIRED`。
-- 事件只带虚拟分钟，不带 UTC 时间，所以事件的 `occurredAt` 缺省、`clock` 有值。
+- 裸 `stdio --world-protocol` 开发入口的事件只带虚拟分钟，`occurredAt` 缺省、`clock` 有值。绑定运行的 `mes-world`、`world-adapter` 由来源按冻结起点换算，事件带 `occurredAt`。
 - 未验证：与生产站点绑定的运行（`--production-site`）组合使用的路径。
 
 ### 8.3a 统一入口 `mes-world`：`mes` 业务域的标准接法
@@ -207,7 +207,7 @@ MOM-MCP 自己实现了 World Protocol（[MOM-MCP#271](https://github.com/Grant-
 |---|---|
 | 数据与运行 | `mes-world --db <运行库> --world-run <运行标识>` |
 | 站点 | `--production-site <站点> --production-settings-db <站点设置库>`（可选 `--production-start`）；站点须与运行创建时冻结的设置一致 |
-| 时间基 | `run_virtual_minute`（运行虚拟分钟）。命名查询也在 `data.time_base` 里声明；站点日历和班次快照可附带按冻结时区投影的日期和时刻 |
+| 时间基 | 回包 `time_base` 为 `rfc3339`：查询参数和返回的时刻都带站点时区偏移，仿真与实时来源写法相同（[MOM-MCP#581](https://github.com/Grant-Huang/MOM-MCP/pull/581)，与本仓配套部署）。绑定的 `time_basis.mode` 仍为 `run_virtual_minute`，`time_context.kind` 为 `run`，用来标明这是仿真 |
 | 传输 | 默认 stdio；加 `--http-listen` 等参数后提供 Streamable HTTP（见下） |
 
 **AgentPod 里的配置**（本机子进程；路径与运行标识按部署填）：

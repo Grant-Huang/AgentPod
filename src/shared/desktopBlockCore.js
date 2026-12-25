@@ -25,7 +25,7 @@
  *   zero_denominator  比率分母为 0：不能补成 0，也不能当成功
  */
 export function createDesktopBlockEngine() {
-  var METADATA = /^(?:ok|as_of|asOf|observed_at|time_base|time_context|clock|site_id|run_id|operation|protocol_version|truncated|.*_cursor|committed_minute|from_minute|to_minute|bucket_minutes|.*offset|limit|page|source|scope)$/;
+  var METADATA = /^(?:ok|as_of|asOf|observed_at|time_base|time_context|clock|site_id|run_id|operation|protocol_version|truncated|.*_cursor|snapshot_time|from|to|bucket_minutes|.*offset|limit|page|source|scope)$/;
   var AGGS = ['count', 'sum', 'avg', 'min', 'max', 'ratio'];
   var MAX_ROWS = 200;
   var MAX_LANES = 30;
@@ -59,11 +59,18 @@ export function createDesktopBlockEngine() {
   function fmtScalar(v) {
     if (typeof v === 'number') return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(v) >= 1 ? 2 : 4 });
     if (typeof v === 'boolean') return v ? 'true' : 'false';
-    return String(v);
+    return timeText(v);
   }
 
-  /** 明细单元格：整数和文字保持原值，小数收到 2 位（小于 1 的 4 位），避免露出 1229.031746031746 */
+  /** 带偏移的时刻只重排文字，不换算时区；其他文字原样返回。与 src/shared/instant.ts 一致（本文件要能单独注入页面） */
+  function timeText(v) {
+    return String(v).replace(/^(\d{4}-\d{2}-\d{2})T(\d{2}:\d{2})(?::00(?:\.0+)?|(:\d{2}(?:\.\d+)?))(Z|[+-]\d{2}:\d{2})$/i,
+      function (all, date, time, seconds, offset) { return date + ' ' + time + (seconds || '') + ' ' + (/^z$/i.test(offset) ? 'UTC' : offset); });
+  }
+
+  /** 明细单元格：整数和文字保持原值，时刻改成易读写法，小数收到 2 位（小于 1 的 4 位），避免露出 1229.031746031746 */
   function cellValue(v) {
+    if (typeof v === 'string') return timeText(v);
     return typeof v === 'number' && !Number.isInteger(v) ? Number(v.toFixed(Math.abs(v) >= 1 ? 2 : 4)) : v;
   }
 
@@ -188,7 +195,7 @@ export function createDesktopBlockEngine() {
     });
   }
 
-  /** 时间位置：数值（运行分钟等）或带日期的时间文本。只用来定位，显示一律用来源原值，不换算时区 */
+  /** 时间位置：数值或带日期的时间文本。只用来定位，显示一律用来源给出的钟点，不换算时区 */
   function timePos(v) {
     if (isNum(v)) return { kind: 'n', at: v };
     if (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}/.test(v)) {
@@ -244,26 +251,31 @@ export function createDesktopBlockEngine() {
       // 结束为空表示仍在持续；写了结束却无法识别或早于开始，都不能画
       if (label === null || !s || (ev != null && (!e || e.kind !== s.kind || e.at < s.at))) { skipped++; return; }
       kinds[s.kind] = true;
-      bars.push({ label: label, state: textAt(r, c.state), from: s.at, to: e ? e.at : null, fromText: String(sv), toText: e ? String(ev) : '持续中' });
+      bars.push({ label: label, state: textAt(r, c.state), from: s.at, to: e ? e.at : null, fromText: timeText(sv), toText: e ? timeText(ev) : '持续中' });
     });
     if (!bars.length) return fail('type_error', '没有可绘制的时间区间，请核对开始和结束字段');
     if (Object.keys(kinds).length > 1) return fail('type_error', '开始时间混用了数值和时间文本，无法放在同一条时间轴上');
     // 来源会给出与窗口相交的完整区间；窗口外的部分不计时长，否则图例会把窗口之前的时间也算进来
-    var win = kinds.n ? windowOf(c.start, root) : null;
+    var win = windowOf(root, kinds.n ? 'n' : 't');
     var cut = false;
     if (win) {
       bars = bars.filter(function (b) { return b.from < win.to && (b.to === null || b.to > win.from || b.to === b.from && b.from >= win.from); });
       if (!bars.length) return fail('type_error', '返回的时间区间都不在本次读取窗口内');
       bars.forEach(function (b) {
-        if (b.from < win.from) { b.from = win.from; b.axisFrom = String(win.from); cut = true; }
-        if (b.to !== null && b.to > win.to) { b.to = win.to; b.axisTo = String(win.to); cut = true; }
+        if (b.from < win.from) { b.from = win.from; b.axisFrom = win.fromText; cut = true; }
+        if (b.to !== null && b.to > win.to) { b.to = win.to; b.axisTo = win.toText; cut = true; }
       });
     }
     var min = Math.min.apply(null, bars.map(function (b) { return b.from; }));
     var max = Math.max.apply(null, bars.map(function (b) { return b.to === null ? b.from : b.to; }));
-    // 仍在持续的区间画到来源声明的已提交分钟；没有声明就画到图上最晚时刻
-    var mark = root && root.data && typeof root.data === 'object' ? root.data.committed_minute : undefined;
-    if (kinds.n && isNum(mark) && mark > max && bars.some(function (b) { return b.to === null; })) max = win ? Math.min(mark, win.to) : mark;
+    // 仍在持续的区间画到本次读取的“现在”；来源没有声明就画到图上最晚时刻
+    var now = nowOf(root, kinds.n ? 'n' : 't');
+    var maxText = null;
+    if (now && now.at > max && bars.some(function (b) { return b.to === null; })) {
+      var capped = win && win.to < now.at;
+      max = capped ? win.to : now.at;
+      maxText = capped ? win.toText : now.text;
+    }
     var span = max - min || 1;
     var totals = {};
     var lanes = [];
@@ -284,7 +296,7 @@ export function createDesktopBlockEngine() {
     var notes = [];
     if (lanes.length > MAX_LANES) notes.push('只显示前 ' + MAX_LANES + ' 个，共 ' + lanes.length + ' 个');
     if (skipped) notes.push('缺少名称或时间的 ' + skipped + ' 行未画出');
-    if (cut) notes.push('只画出并统计本次读取窗口内的部分，窗口从 ' + win.from + ' 开始');
+    if (cut) notes.push('只画出并统计本次读取窗口内的部分，窗口从 ' + win.fromText + ' 开始');
     var legend = Object.keys(totals).map(function (k) {
       var state = k === '' ? null : k.slice(2);
       // 时间文本的时长单位由这里给出（分钟）；数值时间沿用来源单位，不擅自解释
@@ -294,22 +306,28 @@ export function createDesktopBlockEngine() {
     var shown = lanes.slice(0, MAX_LANES);
     var first = bars.find(function (b) { return b.from === min; });
     var last = bars.find(function (b) { return b.to === max; });
-    var axis = [first.axisFrom || first.fromText, last ? last.axisTo || last.toText : kinds.n ? String(max) : '最晚时刻'];
+    var axis = [first.axisFrom || first.fromText, last ? last.axisTo || last.toText : maxText || '最晚时刻'];
     return { ok: true, notes: notes, model: { lanes: shown, legend: legend, axis: axis },
       visible: axis.concat(shown.slice(0, 2).map(function (l) { return l.label; }), legend.slice(0, 4).map(function (l) { return l.text; })) };
   }
 
-  /**
-   * 回包自报的读取窗口：开始列叫 start_<单位> 时，找同级的 from_<单位> 与 to_<单位>（例如 start_minute 对 from_minute）。
-   * 两个都是数值且先后有序才采用，否则不裁剪。
-   */
-  function windowOf(startKey, root) {
-    var hit = /(?:^|\.)start_(\w+)$/.exec(startKey);
+  /** 回包自报的读取窗口：`data.from` 与 `data.to`。两端都能定位、与区间同一种时间且先后有序才采用，否则不裁剪。 */
+  function windowOf(root, kind) {
     var d = root && root.data;
-    if (!hit || !d || typeof d !== 'object') return null;
-    var from = d['from_' + hit[1]];
-    var to = d['to_' + hit[1]];
-    return isNum(from) && isNum(to) && from < to ? { from: from, to: to } : null;
+    if (!d || typeof d !== 'object') return null;
+    var from = timePos(d.from);
+    var to = timePos(d.to);
+    return from && to && from.kind === kind && to.kind === kind && from.at < to.at
+      ? { from: from.at, to: to.at, fromText: timeText(d.from), toText: timeText(d.to) } : null;
+  }
+
+  /** 本次读取的“现在”：先取数据自带的截面时刻，再取业务截止；实时来源没有业务截止，取采集时刻。不用本机时间。 */
+  function nowOf(root, kind) {
+    var ctx = (root && root.time) || {};
+    var data = (root && root.data) || {};
+    var raw = [data.snapshot_time, ctx.business_as_of, ctx.kind === 'live_source' ? ctx.captured_at : null]
+      .filter(function (v) { var p = timePos(v); return p && p.kind === kind; })[0];
+    return raw === undefined ? null : { at: timePos(raw).at, text: timeText(raw) };
   }
 
   function isAlert(c, state) { return state !== null && Array.isArray(c.alert) && c.alert.indexOf(state) >= 0; }
@@ -396,7 +414,7 @@ export function createDesktopBlockEngine() {
       var raw = pick(rows[i], c.label).value;
       // 按对象或类别连线会造成并不存在的走势；“2026-03-08 白班”这类以日期开头的班次可以
       if (!isNum(raw) && !/^\d{4}-\d{2}/.test(x)) return fail('type_error', '趋势图的横轴必须是时间，「' + x + '」不是；比较对象或类别请用帕累托图');
-      pts.push({ x: String(raw), pos: timePos(raw), v: c.series.map(function (s) { var y = pick(rows[i], s.key).value; return isNum(y) ? y : null; }) });
+      pts.push({ x: timeText(raw), pos: timePos(raw), v: c.series.map(function (s) { var y = pick(rows[i], s.key).value; return isNum(y) ? y : null; }) });
     }
     var empty = c.series.filter(function (s, k) { return !pts.some(function (p) { return p.v[k] !== null; }); });
     if (empty.length) return fail('all_null', '字段「' + empty.map(function (s) { return s.key; }).join('、') + '」没有有效数值');
@@ -538,14 +556,14 @@ export function createDesktopBlockEngine() {
 
   /**
    * 来源在回包里怎么说“还有没有更多”。
-   * has_more 最明确，优先采用；否则看续页字段（next_cursor / next_offset / next_after_*），字段在而值为空表示已到末页。
+   * has_more 最明确，优先采用；否则看续页字段（next_cursor / next_offset / next_after[_*]），字段在而值为空表示已到末页。
    * 返回 { more, declared }；declared 为 false 表示来源没有说，不能当作“没有更多”。
    */
   function moreInfo(res) {
     var d = res && res.data && typeof res.data === 'object' ? res.data : {};
     if ((res && res.truncated === true) || d.truncated === true) return { more: true, declared: true };
     if (typeof d.has_more === 'boolean') return { more: d.has_more, declared: true };
-    var keys = Object.keys(d).filter(function (k) { return /^next_(?:cursor|offset|after_\w+)$/.test(k); });
+    var keys = Object.keys(d).filter(function (k) { return /^next_(?:cursor|offset|after(?:_\w+)?)$/.test(k); });
     return { more: keys.some(function (k) { return d[k] != null && d[k] !== ''; }), declared: keys.length > 0 };
   }
 
@@ -595,7 +613,7 @@ export function createDesktopBlockEngine() {
   /** 由读取结果构造求值根：命名查询取 data，Observe 取各对象的 state */
   function buildRoot(res) {
     // 来源声明被截断或还有下一页：图表要如实说明只覆盖了一部分
-    return { partial: moreInfo(res).more, truncated: !!(res && res.truncated === true), pageLimit: res && res.pageLimit, data: res && res.data, objects: res && Array.isArray(res.objects) ? res.objects.map(function (o) { return o && o.state; }) : [] };
+    return { partial: moreInfo(res).more, truncated: !!(res && res.truncated === true), pageLimit: res && res.pageLimit, time: res && res.time_context, data: res && res.data, objects: res && Array.isArray(res.objects) ? res.objects.map(function (o) { return o && o.state; }) : [] };
   }
 
   return { checkShape: checkShape, evaluateBlock: evaluateBlock, buildRoot: buildRoot, readCoverage: readCoverage };

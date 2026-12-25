@@ -1,3 +1,4 @@
+import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { createHmac, randomBytes } from 'node:crypto';
 import { evaluateSpecReadiness, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
 import type { DesktopManifest, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
@@ -55,7 +56,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, op.parameters) : first;
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
         results.set(JSON.stringify([b.worldId, op.id]), r.data);
-        roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data }));
+        roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data, time_context: r.timeContext && timeContextToWire(r.timeContext) }));
         rows = r.data.ok === false ? [] : [r.data];
       } else {
         const r = await reg.observe(b.worldId, {

@@ -9,6 +9,7 @@ import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import express from 'express';
 import { describeBlockChart, layoutBlocks, desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { formatInstant } from '../src/shared/instant.ts';
 import { reviewDesktopScope } from '../server/desktopDataCheck.ts';
 import { formatPlanForPrompt, listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
@@ -119,37 +120,40 @@ describe('区块声明规整与页面占位', () => {
 describe('宿主绘制的图表', () => {
   const chart = (c: DesktopRequiredBlock['chart'], extra: Partial<DesktopRequiredBlock> = {}) => list('data.items', [], { columns: undefined, chart: c, ...extra });
   const run = (b: DesktopRequiredBlock, items: unknown[], more: object = {}) => desktopBlockEngine.evaluateBlock(b, root({ items, ...more }));
+  /** 样例第 m 分钟的来源时刻，以及界面上的写法 */
+  const at = (m: number) => new Date(Date.parse('2026-03-08T08:00:00Z') + m * 60_000).toISOString().replace('.000Z', '+08:00');
+  const shown = (m: number) => formatInstant(at(m));
   const tl = chart({ kind: 'timeline', label: 'eq', state: 'st', start: 's', end: 'e', alert: ['down'] });
 
-  it('时间轴：异常时间最长的排最前，持续中画到已提交分钟，没给状态的单列', () => {
+  it('时间轴：异常时间最长的排最前，持续中画到来源的截面时刻，没给状态的单列', () => {
     const r = run(tl, [
-      { eq: 'A', st: 'running', s: 0, e: 60 }, { eq: 'A', st: null, s: 60, e: 100 },
-      { eq: 'B', st: 'down', s: 20, e: null }, { eq: 'C', st: 'running', s: 5, e: 1 },
-    ], { committed_minute: 120 });
+      { eq: 'A', st: 'running', s: at(0), e: at(60) }, { eq: 'A', st: null, s: at(60), e: at(100) },
+      { eq: 'B', st: 'down', s: at(20), e: null }, { eq: 'C', st: 'running', s: at(5), e: at(1) },
+    ], { snapshot_time: at(120) });
     assert.equal(r.ok, true, r.reason);
     assert.deepEqual(r.chart!.lanes.map((l: any) => l.label), ['B', 'A']);
-    assert.deepEqual(r.chart!.axis, ['0', '120']);
-    assert.deepEqual(r.chart!.legend.map((l: any) => [l.text, l.alert]), [['running 60', false], ['未给出状态 40', false], ['down 100', true]]);
+    assert.deepEqual(r.chart!.axis, [shown(0), shown(120)]);
+    assert.deepEqual(r.chart!.legend.map((l: any) => [l.text, l.alert]), [['running 60 分钟', false], ['未给出状态 40 分钟', false], ['down 100 分钟', true]]);
     assert.match(r.chart!.notes.join(), /1 行未画出.*异常状态：down/);
   });
   it('时间轴：来源报了读取窗口时，窗口外的部分不画也不计时长', () => {
-    const b = chart({ kind: 'timeline', label: 'eq', state: 'st', start: 'start_minute', end: 'end_minute', alert: ['down'] });
+    const b = chart({ kind: 'timeline', label: 'eq', state: 'st', start: 'start_at', end: 'end_at', alert: ['down'] });
     const items = [
-      { eq: 'A', st: 'down', start_minute: 10, end_minute: 150 }, { eq: 'B', st: 'running', start_minute: 120, end_minute: null },
-      { eq: 'C', st: 'running', start_minute: 5, end_minute: 90 },
+      { eq: 'A', st: 'down', start_at: at(10), end_at: at(150) }, { eq: 'B', st: 'running', start_at: at(120), end_at: null },
+      { eq: 'C', st: 'running', start_at: at(5), end_at: at(90) },
     ];
-    const r = run(b, items, { from_minute: 100, to_minute: 201, committed_minute: 200 });
-    assert.deepEqual(r.chart!.axis, ['100', '200']);
-    assert.deepEqual(r.chart!.legend.map((l: any) => l.text), ['down 50', 'running 80']);
+    const r = run(b, items, { from: at(100), to: at(201), snapshot_time: at(200) });
+    assert.deepEqual(r.chart!.axis, [shown(100), shown(200)]);
+    assert.deepEqual(r.chart!.legend.map((l: any) => l.text), ['down 50 分钟', 'running 80 分钟']);
     assert.deepEqual(r.chart!.lanes.map((l: any) => l.label), ['A', 'B']);
-    assert.match(r.chart!.notes.join(), /窗口内的部分，窗口从 100 开始/);
+    assert.match(r.chart!.notes.join(), /窗口内的部分，窗口从 2026-03-08 09:40 \+08:00 开始/);
     // 没报窗口时按原样画全部区间
-    assert.deepEqual(run(b, items, { committed_minute: 200 }).chart!.axis, ['5', '200']);
-    assert.match(run(b, [items[2]], { from_minute: 100, to_minute: 201 }).reason ?? '', /窗口内/);
+    assert.deepEqual(run(b, items, { snapshot_time: at(200) }).chart!.axis, [shown(5), shown(200)]);
+    assert.match(run(b, [items[2]], { from: at(100), to: at(201) }).reason ?? '', /窗口内/);
   });
-  it('时间轴：时间文本按原文显示；数值与时间文本混用不画', () => {
+  it('时间轴：时间文本保留来源偏移，不换算；数值与时间文本混用不画', () => {
     const t = run(tl, [{ eq: 'A', st: 'x', s: '2026-03-08T08:00:00+08:00', e: '2026-03-08T09:30:00+08:00' }]);
-    assert.deepEqual(t.chart!.axis, ['2026-03-08T08:00:00+08:00', '2026-03-08T09:30:00+08:00']);
+    assert.deepEqual(t.chart!.axis, ['2026-03-08 08:00 +08:00', '2026-03-08 09:30 +08:00']);
     assert.equal(t.chart!.legend[0].text, 'x 90 分钟');
     assert.equal(run(tl, [{ eq: 'A', st: 'x', s: 0, e: 1 }, { eq: 'A', st: 'x', s: '2026-03-08', e: null }]).state, 'type_error');
   });

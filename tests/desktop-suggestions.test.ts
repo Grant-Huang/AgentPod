@@ -13,6 +13,9 @@ const world = (worldId: string, operations: DesktopWorldOperation[], over: Parti
   ({ worldId, label: worldId.toUpperCase(), operations, ...over });
 const ids = (worlds: DesktopWorldOption[]) => matchDesktopTopics(worlds).matches.map((m) => `${m.topic.id}:${m.world.worldId}`);
 
+/** 样例起点后第 m 分钟的来源时刻 */
+const at = (m: number) => new Date(Date.parse('2026-12-17T15:00:00Z') + m * 60_000).toISOString().replace('.000Z', '-08:00');
+
 /** 假来源：按操作编号和参数给业务数据，并记录调用 */
 async function source(operation: Record<string, unknown> | Array<Record<string, unknown>>, answer: (args: Record<string, unknown>, id: string) => Record<string, unknown> | undefined) {
   const calls: Array<Record<string, unknown>> = [];
@@ -36,7 +39,7 @@ async function source(operation: Record<string, unknown> | Array<Record<string, 
   return { reg, calls, worlds: await listDesktopWorldOptions(reg) };
 }
 
-const VSM = { id: 'vsm', produces: 'lean_value_stream@1', parameters: [
+const VSM = { id: 'vsm', produces: 'lean_value_stream@2', parameters: [
   { name: 'demand_quantity', type: 'integer' }, { name: 'net_available_minutes', type: 'integer' }, { name: 'value_add_stages', type: 'array' }, { name: 'product_family', type: 'string' },
 ] };
 const stream = (args: Record<string, unknown>, over: Record<string, unknown> = {}) => ({
@@ -48,8 +51,8 @@ const stream = (args: Record<string, unknown>, over: Record<string, unknown> = {
 });
 
 it('只按产出契约匹配，不认某个系统的操作编号；未接入、被关闭、写入和不可用来源都不算', () => {
-  assert.deepEqual(ids([world('mes', [op('vendor.yield', { produces: 'quality_yield@1' })])]), ['defect-focus:mes']);
-  const plan = (over: Partial<DesktopWorldOperation> = {}) => op('vendor.plan', { produces: 'planning_overview@1', ...over });
+  assert.deepEqual(ids([world('mes', [op('vendor.yield', { produces: 'quality_yield@2' })])]), ['defect-focus:mes']);
+  const plan = (over: Partial<DesktopWorldOperation> = {}) => op('vendor.plan', { produces: 'planning_overview@2', ...over });
   assert.deepEqual(ids([world('a', [plan()])]), ['output-trend:a']);
   // 编号像、但来源没有声明契约：不猜
   assert.deepEqual(ids([world('a', [op('mes.planning.read_overview')])]), []);
@@ -58,7 +61,7 @@ it('只按产出契约匹配，不认某个系统的操作编号；未接入、�
 });
 
 it('读取分散在两个来源时不拼成一条，不认识的来源不列无关缺项', () => {
-  const split = matchDesktopTopics([world('a', [op('w', { produces: 'inventory_window@1' })]), world('b', [op('c', { produces: 'inventory_cycle_count@1' })])]);
+  const split = matchDesktopTopics([world('a', [op('w', { produces: 'inventory_window@2' })]), world('b', [op('c', { produces: 'inventory_cycle_count@2' })])]);
   assert.equal(split.matches.length, 0);
   assert.ok(split.missing.some((m) => m.id === 'stock-accuracy'));
   assert.deepEqual(matchDesktopTopics([world('crm', [op('lead_list')])]), { matches: [], missing: [] });
@@ -110,14 +113,14 @@ it('只有通过真实试读的才算可分析；引导项用示例值真实算�
 });
 
 it('必填信息：来源有候选值就用真实值试读；没有就标为待用户提供，不拿示例冒充', async () => {
-  const lots = { id: 'lots', produces: 'lot_genealogy@1', parameters: [{ name: 'lot_id', type: 'string' }] };
+  const lots = { id: 'lots', produces: 'lot_genealogy@2', parameters: [{ name: 'lot_id', type: 'string' }] };
   const s = await source(lots, () => ({ edges: [{ work_order: 'WO-1', kind: 'receipt', status: 'active' }], lots: [{ lot_id: 'LOT-7', quantity: '1', impact: 'potential', held: false, rejected: '0' }] }));
   const [trace] = (await verifiedSuggestions(s.reg, s.worlds, normalizeSpec)).ready;
   assert.equal(trace.status, 'verified');
   assert.deepEqual([trace.required?.[0].example, trace.required?.[0].options], ['LOT-7', ['LOT-7']]);
   assert.ok(s.calls.some((c) => c.lot_id === 'LOT-7'));
 
-  const none = await source({ id: 'shift', produces: 'shift_attainment@1' }, () => ({}));
+  const none = await source({ id: 'shift', produces: 'shift_attainment@2' }, () => ({}));
   const [gap] = (await verifiedSuggestions(none.reg, none.worlds, normalizeSpec)).ready;
   assert.equal(gap.status, 'needs_input');
   assert.equal(none.calls.length, 0);
@@ -129,11 +132,11 @@ it('班次达成：来源能列出班次时，示例取最近一条真实班次�
     { line: 'LINE-B', shift: 'B-NIGHT', local_date: '2026-12-23' }, { line: 'LINE-A', shift: 'A-DAY', local_date: '2026-12-22' },
   ];
   const s = await source([
-    { id: 'attainment', produces: 'shift_attainment@1', parameters: [text('line'), text('shift'), text('local_date')] },
-    { id: 'plans', produces: 'shift_plans@1' },
+    { id: 'attainment', produces: 'shift_attainment@2', parameters: [text('line'), text('shift'), text('local_date')] },
+    { id: 'plans', produces: 'shift_plans@2' },
   ], (args, id) => id === 'plans' ? { items: plans } : {
     attainment_rate: 0.8, gap_quantity: 20,
-    buckets: [{ start_minute: 0, end_minute: 60, qualified_quantity: 8, available_minutes: 60 }], echo: args.line,
+    buckets: [{ start_at: '2026-12-23T20:00:00-08:00', end_at: '2026-12-23T21:00:00-08:00', qualified_quantity: 8, available_minutes: 60 }], echo: args.line,
   });
   const gap = (await verifiedSuggestions(s.reg, s.worlds, normalizeSpec)).ready.find((r) => r.id === 'shift-gap:mes')!;
   assert.equal(gap.status, 'verified');
@@ -144,14 +147,14 @@ it('班次达成：来源能列出班次时，示例取最近一条真实班次�
 
 it('补货点与已监控 OEE：来源没有登记依据时不承诺；OEE 总是连同覆盖台数', async () => {
   const levels = { item_id: 'M1', available: 90, safety_stock: 18, reorder_point: 58, days_of_cover: 5, below_reorder_point: false, daily_demand: 10, service_level: 0.95 };
-  const stock = (policy: unknown) => source({ id: 'stock', produces: 'inventory_operations@1' }, () => ({ stock_policy: policy }));
+  const stock = (policy: unknown) => source({ id: 'stock', produces: 'inventory_operations@2' }, () => ({ stock_policy: policy }));
   const find = async (s: Awaited<ReturnType<typeof source>>, id: string) =>
     (await verifiedSuggestions(s.reg, s.worlds, normalizeSpec)).ready.find((r) => r.id === `${id}:mes`)!;
   assert.equal((await find(await stock({ items: [levels] }), 'replenish-point')).status, 'verified');
   assert.equal((await find(await stock(null), 'replenish-point')).status, 'no_data');
 
   const device = (id: string, oee: number | null) => ({ equipment_id: id, oee, availability: { value: oee }, performance: { value: oee }, quality: { value: oee } });
-  const losses = (measured: unknown) => source({ id: 'losses', produces: 'equipment_losses@1' }, () => ({ measured, items: [device('A', 0.5), device('B', null)] }));
+  const losses = (measured: unknown) => source({ id: 'losses', produces: 'equipment_losses@2' }, () => ({ measured, items: [device('A', 0.5), device('B', null)] }));
   const measured = { oee: 0.4, availability: 0.6, performance: 0.8, quality: 0.9, equipment_count: 1, total_equipment_count: 2 };
   assert.equal((await find(await losses(measured), 'measured-oee')).status, 'verified');
   assert.equal((await find(await losses(undefined), 'measured-oee')).status, 'no_data');
@@ -203,21 +206,20 @@ it('建议带业务域编号，与分析目录的筛选口径一致', async () =
 });
 
 it('过程能力：按规格版本分段逐个试算，只列算得出的；换算时间窗，不影响不良率控制图', async () => {
-  const names = ['characteristic', 'from_minute', 'to_minute'];
-  const params = names.map((name) => ({ name, type: name === 'characteristic' ? 'string' : 'integer' }));
+  const params = ['characteristic', 'from', 'to'].map((name) => ({ name, type: 'string' }));
   const specs = [
-    { characteristic: 'width', spec_revision: 1, lower: 9980, upper: 10020, unit: 'um', from_minute: 211, to_minute: 2950, count: 80 },
-    { characteristic: 'width', spec_revision: 2, lower: 9980, upper: 10018, unit: 'um', from_minute: 2982, to_minute: 9000, count: 199 },
+    { characteristic: 'width', spec_revision: 1, lower: 9980, upper: 10020, unit: 'um', from: at(211), to: at(2950), count: 80 },
+    { characteristic: 'width', spec_revision: 2, lower: 9980, upper: 10018, unit: 'um', from: at(2982), to: at(9000), count: 199 },
   ];
   const answer = (args: Record<string, unknown>, id: string) => {
     if (id === 'measure') return { specs };
-    // 与真实来源一致：结束分钟不含当刻，少取一条就凑不齐子组；混了规格版本或缺量具研究也不给结果
-    const ok = args.characteristic === 'width' && args.from_minute === 211 && args.to_minute === 2951;
+    // 与真实来源一致：结束时刻不含当刻，少取一条就凑不齐子组；混了规格版本或缺量具研究也不给结果
+    const ok = args.characteristic === 'width' && args.from === at(211) && args.to === at(2951);
     return { capability: { cpk: ok ? 0.75 : null, ppk: ok ? 0.65 : null, mean: ok ? 10003 : null }, control_limits: { lcl: ok ? 9990 : null, ucl: ok ? 10016 : null },
       chart: { points: ok ? [{ subgroup: 1, value: 10002, n: 5, beyond_limit: false }, { subgroup: 2, value: 10004, n: 5, beyond_limit: false }] : [] },
-      attributes: { p: { points: [{ minute: 211, work_order: 'WO-1', value: 0, ucl: 0.5, beyond_limit: false }, { minute: 257, work_order: 'WO-2', value: 0.1, ucl: 0.5, beyond_limit: false }] } } };
+      attributes: { p: { points: [{ at: at(211), work_order: 'WO-1', value: 0, ucl: 0.5, beyond_limit: false }, { at: at(257), work_order: 'WO-2', value: 0.1, ucl: 0.5, beyond_limit: false }] } } };
   };
-  const s = await source([{ id: 'spc', produces: 'quality_spc@1', parameters: params }, { id: 'measure', produces: 'quality_measurements@1' }], answer);
+  const s = await source([{ id: 'spc', produces: 'quality_spc@2', parameters: params }, { id: 'measure', produces: 'quality_measurements@2' }], answer);
   const list = await verifiedSuggestions(s.reg, s.worlds, normalizeSpec);
   const item = list.ready.find((r) => r.id === 'process-capability:mes')!;
   const label = 'width · 规格版本 1 · 9980～10020 um';
@@ -225,12 +227,12 @@ it('过程能力：按规格版本分段逐个试算，只列算得出的；换�
   assert.match(item.note ?? '', /规格版本 2/);
   // 给模型的说明写真实参数，不写表单字段名
   const prompt = formatSuggestionsForPrompt(list);
-  assert.match(prompt, /"from_minute":211,"to_minute":2951/);
+  assert.ok(prompt.includes(JSON.stringify({ from: at(211), to: at(2951) }).slice(1, -1)), prompt);
   assert.doesNotMatch(prompt, /spec_segment/);
 
   const started = await startSuggestion(s.reg, s.worlds, normalizeSpec, { id: item.id, inputs: { spec_segment: label } });
   assert.equal(started.readiness.state, 'ready');
-  assert.deepEqual(started.spec.bindings.map((b) => b.arguments), [{ characteristic: 'width', from_minute: 211, to_minute: 2951 }]);
+  assert.deepEqual(started.spec.bindings.map((b) => b.arguments), [{ characteristic: 'width', from: at(211), to: at(2951) }]);
   assert.match(started.spec.assumptions.join(), /规格版本 1/);
   await assert.rejects(startSuggestion(s.reg, s.worlds, normalizeSpec, { id: item.id, inputs: { spec_segment: 'width' } }), /从列出的选项里选/);
 
@@ -238,15 +240,15 @@ it('过程能力：按规格版本分段逐个试算，只列算得出的；换�
   assert.ok(control.spec.bindings.every((b) => !Object.keys(b.arguments ?? {}).length));
 
   // 一段都算不出：列为现在做不了，不留一个选了必然失败的入口
-  const none = await source([{ id: 'spc', produces: 'quality_spc@1', parameters: params }, { id: 'measure', produces: 'quality_measurements@1' }],
+  const none = await source([{ id: 'spc', produces: 'quality_spc@2', parameters: params }, { id: 'measure', produces: 'quality_measurements@2' }],
     (args, id) => answer({ ...args, characteristic: 'x' }, id));
   assert.equal((await verifiedSuggestions(none.reg, none.worlds, normalizeSpec)).ready.find((r) => r.id === 'process-capability:mes')?.status, 'no_data');
 });
 
-it('规格分段：最新一段不写结束分钟以便滚动，旧段不越过下一版起点', () => {
-  const row = (spec_revision: number, from_minute: number, to_minute: number) => ({ characteristic: 'd', spec_revision, from_minute, to_minute, lower: null, upper: 5 });
+it('规格分段：最新一段不写结束时刻以便滚动，旧段不越过下一版起点', () => {
+  const row = (spec_revision: number, from: number, to: number) => ({ characteristic: 'd', spec_revision, from: at(from), to: at(to), lower: null, upper: 5 });
   assert.deepEqual(specSegments([row(1, 0, 10), row(2, 10, 30)]).map((o) => [o.label, o.args]), [
-    ['d · 规格版本 2 · 无下限～5', { characteristic: 'd', from_minute: 10 }],
-    ['d · 规格版本 1 · 无下限～5', { characteristic: 'd', from_minute: 0, to_minute: 10 }],
+    ['d · 规格版本 2 · 无下限～5', { characteristic: 'd', from: at(10) }],
+    ['d · 规格版本 1 · 无下限～5', { characteristic: 'd', from: at(0), to: at(10) }],
   ]);
 });

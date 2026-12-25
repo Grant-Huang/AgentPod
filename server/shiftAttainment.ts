@@ -2,12 +2,13 @@
  * 班次达成偏差分析（docs/SHIFT_ATTAINMENT_SCENARIO.md）。
  *
  * 读取顺序、门禁和结论分类都由这里的确定性代码决定，不交给模型：
- *   1. 按契约名 shift_attainment@1 读达成（翻完订单页）；
- *   2. 用同一时间窗读 equipment_losses@1、quality_yield@1（缺了照常出结论，并说明缺口）；
+ *   1. 按契约名 shift_attainment@2 读达成（翻完订单页）；
+ *   2. 用同一时间窗读 equipment_losses@2、quality_yield@2（缺了照常出结论，并说明缺口）；
  *   3. 按门禁 G1–G7 给出事实、线索和缺口，每条带证据编号。
  * 只认契约名，不写任何外部系统的操作标识（设计宪章第 11 条）。
  */
 import { createHash } from 'node:crypto';
+import { formatInstantWithSampleOffset } from '../src/shared/worldTime.ts';
 import type { CardOperation, WorldCard } from './world/types.ts';
 import type { WorldRegistry } from './world/registry.ts';
 import { WorldError } from './world/errors.ts';
@@ -20,9 +21,9 @@ import type {
   EvidenceRef,
 } from '../src/shared/shiftAttainment.ts';
 
-export const ATTAINMENT_CONTRACT = 'shift_attainment@1';
-export const LOSSES_CONTRACT = 'equipment_losses@1';
-export const QUALITY_CONTRACT = 'quality_yield@1';
+export const ATTAINMENT_CONTRACT = 'shift_attainment@2';
+export const LOSSES_CONTRACT = 'equipment_losses@2';
+export const QUALITY_CONTRACT = 'quality_yield@2';
 
 /** 订单明细每页条数（来源上限 50）与最多翻页数；超过就声明只覆盖部分 */
 const PAGE_LIMIT = 50;
@@ -57,13 +58,19 @@ export function operationFor(card: WorldCard | undefined, contract: string): Car
   return card?.operations.find((op) => op.kind === 'query' && op.produces === contract && op.status !== 'not_connected');
 }
 
-interface Read { data: Data; evidence: EvidenceRef; }
+interface Read { data: Data; evidence: EvidenceRef; simulated: boolean; }
 
-/** 读达成并翻完订单页。各页的已提交分钟必须一致，否则整份作废重读（由调用方处理）。 */
+/** 带时区偏移、能确定是哪一刻的时刻文本；其他一律当作来源没给 */
+function instant(value: unknown): string | null {
+  return typeof value === 'string' && /(?:Z|[+-]\d{2}:\d{2})$/i.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
+}
+
+/** 读达成并翻完订单页。各页的截面时刻必须一致，否则整份作废重读（由调用方处理）。 */
 async function readAttainment(registry: WorldRegistry, worldId: string, op: CardOperation, scope: AttainmentScope): Promise<Read> {
   const ledger = new ReferenceLedger();
   const orders: unknown[] = [];
   let first: Data | null = null;
+  let simulated = false;
   let truncated = false;
   let offset = 0;
   let pages = 0;
@@ -76,7 +83,8 @@ async function readAttainment(registry: WorldRegistry, worldId: string, op: Card
     pages += 1;
     truncated ||= result.truncated;
     const data = result.data;
-    if (first && num(data.committed_minute) !== num(first.committed_minute)) {
+    simulated = result.timeContext?.kind === 'run';
+    if (first && instant(data.snapshot_time) !== instant(first.snapshot_time)) {
       throw new WorldError('WORLD_UNAVAILABLE', '翻页期间来源推进了，请重试');
     }
     first ??= data;
@@ -89,31 +97,42 @@ async function readAttainment(registry: WorldRegistry, worldId: string, op: Card
   const data = { ...first, orders };
   return {
     data,
+    simulated,
     evidence: {
       id: evidenceId(worldId, op.id, scope, data),
       contract: ATTAINMENT_CONTRACT,
       operation: op.id,
-      committedMinute: num(first.committed_minute),
+      snapshotTime: instant(first.snapshot_time),
       truncated: truncated || !complete,
       pages,
     },
   };
 }
 
-async function readWindow(registry: WorldRegistry, worldId: string, op: CardOperation, contract: string, from: number, to: number): Promise<Read> {
-  const args = { from_minute: from, to_minute: to };
+async function readWindow(registry: WorldRegistry, worldId: string, op: CardOperation, contract: string, window: { from: string; to: string }): Promise<Read> {
+  const args = { from: window.from, to: window.to };
   const result = await registry.query(worldId, { operation: op.id, arguments: args }, { refs: new ReferenceLedger() });
   return {
     data: result.data,
+    simulated: result.timeContext?.kind === 'run',
     evidence: {
       id: evidenceId(worldId, op.id, args, result.data),
       contract,
       operation: op.id,
-      committedMinute: num(result.data.committed_minute),
+      snapshotTime: instant(result.data.snapshot_time),
       truncated: result.truncated,
       pages: 1,
     },
   };
+}
+
+/**
+ * 数据已覆盖到哪一刻（毫秒，不含该刻）。仿真按整分钟提交，截面时刻那一分钟已经完整；
+ * 实时来源只到截面时刻为止，不多算。
+ */
+function coveredUntil(read: Read): number | null {
+  const at = read.evidence.snapshotTime;
+  return at === null ? null : Date.parse(at) + (read.simulated ? 60_000 : 0);
 }
 
 /** G1：回包的产线、班次、日期必须就是这次限定的范围 */
@@ -131,7 +150,7 @@ export function composeReport(input: {
   losses: Read | null;
   quality: Read | null;
   missing: string[];
-  window: { fromMinute: number; toMinute: number } | null;
+  window: { from: string; to: string } | null;
   sameCut: boolean;
   /** 仍有效的单产线确认（来源指纹已由 registry 比对） */
   singleLine?: { line: string; at: string };
@@ -144,10 +163,10 @@ export function composeReport(input: {
   // 确认的产线必须就是本次查询的产线；确认 LINE-A 不能让 LINE-B 的读数变成本线
   const confirmed = lineAttributionMissing && input.singleLine?.line === scope.line;
   const runLevel = lineAttributionMissing && !confirmed;
-  const committed = num(d.committed_minute);
-  const to = num(d.to_minute);
-  // G2：已提交分钟早于班次结束，差额不作最终结论（班次结束分钟是半开区间的右端）
-  const shiftEnded = committed === null || to === null ? null : committed + 1 >= to;
+  const covered = coveredUntil(attainment);
+  const to = instant(d.to);
+  // G2：数据还没覆盖到班次结束，差额不作最终结论（班次结束时刻是半开区间的右端）
+  const shiftEnded = covered === null || to === null ? null : covered >= Date.parse(to);
   const notes: string[] = [];
   const gaps = [...sourceGaps];
   const plan = num(d.plan_quantity);
@@ -175,7 +194,7 @@ export function composeReport(input: {
   if (runLevel) notes.push('来源无法把工单归到产线，合格量是整个运行的数值，因此不给本线达成率和差额。');
   if (confirmed) notes.push(`来源无法把工单归到产线；部署方于 ${input.singleLine!.at} 确认运行里只有 ${scope.line}，合格量和达成率按本线计算。待检量和设备、质量线索仍是运行级。`);
   if (plan === 0) notes.push('计划量为 0，不计算达成率。');
-  if (shiftEnded === false) notes.push('班次尚未结束，数值截至已提交分钟，不是本班最终结果。');
+  if (shiftEnded === false) notes.push('班次尚未结束，数值截至本次数据时刻，不是本班最终结果。');
   if (attainment.evidence.truncated) notes.push('订单明细没有全部读到，只覆盖部分。');
   const delivery = d.delivery && typeof d.delivery === 'object' ? d.delivery as Data : {};
   for (const [key, label] of [['overdue_open', '未完工逾期工单'], ['completed_late', '已完工迟交工单']] as const) {
@@ -260,18 +279,18 @@ export async function runShiftAttainment(params: {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const attainment = await readAttainment(registry, worldId, op, scope);
     checkScope(attainment.data, scope);
-    const from = num(attainment.data.from_minute);
-    const end = num(attainment.data.to_minute);
-    const committed = attainment.evidence.committedMinute;
-    // 时间窗裁到已提交分钟：来源拒绝超过已提交分钟的窗口
-    const window = from !== null && end !== null && committed !== null && committed >= from
-      ? { fromMinute: from, toMinute: Math.min(end, committed + 1) }
+    const from = instant(attainment.data.from);
+    const end = instant(attainment.data.to);
+    const covered = coveredUntil(attainment);
+    // 时间窗裁到已有数据的范围：来源拒绝超过数据截止的窗口
+    const window = from !== null && end !== null && covered !== null && covered > Date.parse(from)
+      ? { from, to: covered < Date.parse(end) ? formatInstantWithSampleOffset(covered, end) : end }
       : null;
     const extra = [...missing];
     const optional = async (readOp: CardOperation | undefined, contract: string, label: string): Promise<Read | null> => {
       if (!readOp || !window) return null;
       try {
-        return await readWindow(registry, worldId, readOp, contract, window.fromMinute, window.toMinute);
+        return await readWindow(registry, worldId, readOp, contract, window);
       } catch (error) {
         extra.push(`${label}读取失败（${error instanceof WorldError ? error.code : '未知错误'}）`);
         return null;
@@ -279,7 +298,7 @@ export async function runShiftAttainment(params: {
     };
     const losses = await optional(lossesOp, LOSSES_CONTRACT, '设备损失');
     const quality = await optional(qualityOp, QUALITY_CONTRACT, '质量良率');
-    const cuts = [attainment, losses, quality].filter((r): r is Read => r !== null).map((r) => r.evidence.committedMinute);
+    const cuts = [attainment, losses, quality].filter((r): r is Read => r !== null).map((r) => r.evidence.snapshotTime);
     const sameCut = cuts.every((c) => c === cuts[0]);
     last = composeReport({ scope, attainment, losses, quality, missing: extra, window, sameCut, singleLine });
     if (sameCut) break;

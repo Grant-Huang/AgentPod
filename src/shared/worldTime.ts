@@ -57,8 +57,7 @@ type Metadata<T extends MetadataShape> = {
 };
 
 const COVERAGE = {
-  kind: 'text', from_minute: 'position', requested_from_minute: 'position',
-  requested_to_minute: 'position', covered_to_minute: 'position',
+  kind: 'text', from: 'instant', requested_from: 'instant', requested_to: 'instant', covered_to: 'instant',
   after_position: 'position', through_position: 'position', has_more: 'flag',
   endpoint_policy: 'text', consistency_token: 'text',
 } as const;
@@ -340,7 +339,7 @@ export function extractFixedOffset(iso: string): string | null {
 export function formatInstantWithSampleOffset(ms: number, sampleIso: string): string {
   if (!Number.isFinite(ms)) return '';
   const offset = extractFixedOffset(sampleIso) ?? 'Z';
-  if (offset === 'Z') return new Date(ms).toISOString();
+  if (offset === 'Z') return new Date(ms).toISOString().replace('.000Z', 'Z');
   const sign = offset.startsWith('-') ? -1 : 1;
   const hm = offset.slice(1).split(':');
   const minutes = sign * (Number(hm[0]) * 60 + Number(hm[1] || 0));
@@ -437,9 +436,9 @@ export function readCoverageComplete(input: {
   if (!coverage) return false;
   if (coverage.has_more === true) return false;
   if (
-    typeof coverage.requested_to_minute === 'number'
-    && typeof coverage.covered_to_minute === 'number'
-    && coverage.covered_to_minute < coverage.requested_to_minute
+    coverage.requested_to
+    && coverage.covered_to
+    && Date.parse(coverage.covered_to) < Date.parse(coverage.requested_to)
   ) return false;
   return Boolean(ctx.businessAsOf || ctx.watermark || ctx.sourceObservedAt);
 }
@@ -476,7 +475,8 @@ export interface WorldRelativeWindow {
     | { kind: 'minutes_only'; minute: number }
     | { kind: 'unavailable'; reason: string };
   last24h:
-    | { kind: 'run_minutes'; minutes: 1440; coveredMinutes: number }
+    /** 截至 to 的 24 小时。仿真运行不足一天时，coveredMinutes 给出实际已提交的分钟数 */
+    | { kind: 'window'; from: string; to: string; coveredMinutes?: number }
     | { kind: 'unavailable'; reason: string };
   currentShift: ShiftWindow;
   previousShift: ShiftWindow;
@@ -548,10 +548,14 @@ export function resolveWorldRelativeWindow(input: {
     : typeof minute === 'number'
       ? { kind: 'minutes_only', minute }
       : { kind: 'unavailable', reason: '来源未给出站点日期或已提交分钟' };
-  const runBasis = input.bindingMode === 'run_virtual_minute' || ctx?.kind === 'run' || typeof minute === 'number';
-  const last24h: WorldRelativeWindow['last24h'] = runBasis && typeof minute === 'number'
-    ? { kind: 'run_minutes', minutes: 1440, coveredMinutes: Math.min(1440, minute) }
-    : { kind: 'unavailable', reason: '来源未给出可按 1440 分钟核对的运行进度' };
+  // 终点取业务截止。实时来源没有业务截止时取采集时刻；仿真和快照的采集时刻与业务时间无关，不能代替
+  const end = ctx?.businessAsOf ?? (replayLike(input.bindingMode, ctx) ? undefined : ctx?.capturedAt);
+  const last24h: WorldRelativeWindow['last24h'] = end
+    ? {
+        kind: 'window', from: formatInstantWithSampleOffset(Date.parse(end) - 86_400_000, end), to: end,
+        ...(typeof minute === 'number' ? { coveredMinutes: Math.min(1440, minute) } : {}),
+      }
+    : { kind: 'unavailable', reason: '来源未给出业务截止时刻，无法确定最近 24 小时' };
   const anchorDate = siteDateOf(ctx?.anchor?.anchor_local);
   const coverageNote = siteDate && typeof minute === 'number'
     ? anchorDate === siteDate
@@ -577,8 +581,11 @@ export function resolveWorldRelativeWindow(input: {
 export function relativeWindowToWire(window: WorldRelativeWindow): Record<string, unknown> {
   return {
     today: window.today,
-    last_24h: window.last24h.kind === 'run_minutes'
-      ? { kind: 'run_minutes', minutes: window.last24h.minutes, covered_minutes: window.last24h.coveredMinutes }
+    last_24h: window.last24h.kind === 'window'
+      ? {
+          kind: 'window', from: window.last24h.from, to: window.last24h.to,
+          ...(window.last24h.coveredMinutes !== undefined ? { covered_minutes: window.last24h.coveredMinutes } : {}),
+        }
       : window.last24h,
     current_shift: window.currentShift,
     previous_shift: window.previousShift,

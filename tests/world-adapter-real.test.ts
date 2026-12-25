@@ -21,6 +21,10 @@ import { DEFAULT_GATEWAY_SETTINGS, type StreamEvent } from '../src/shared/types.
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
 import { runConformance } from '../server/world/conformance.ts';
 import { McpHttpCaller } from '../server/world/httpCaller.ts';
+import { WorldRegistry } from '../server/world/registry.ts';
+import { McpWorldClient } from '../server/world/index.ts';
+import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
+import { verifiedSuggestions } from '../server/desktopSuggestions.ts';
 import { getWorldRegistry, McpStdioCaller, ReferenceLedger, WorldError } from '../server/world/index.ts';
 
 const BIN = process.env.MOM_MCP_ADAPTER_BIN;
@@ -118,14 +122,16 @@ describe('真实 MOM-MCP world-adapter 双端联调', { skip: BIN && FIXTURE ? f
   it('T1 五域 18 项：同一水位下直查与 AgentPod 读到的业务数据一致', async () => {
     const wip = await viaDirect('mes.planning.read_orders', { view: 'work_in_process' });
     const work_order = wip.data.items[0].work_order;
+    // 起点取来源自己的锚点；窗口参数是带偏移的时刻，不是运行分钟
+    const from = wip.time_context.anchor.start_utc;
     const reads: Array<[string, Json]> = [
-      ['mes.equipment.read_overview', { from_minute: 0 }], ['mes.equipment.read_state_intervals', { from_minute: 0, limit: 20 }],
-      ['mes.quality.read_overview', { from_minute: 0 }], ['mes.quality.read_cohort', { from_minute: 0 }],
+      ['mes.equipment.read_overview', { from }], ['mes.equipment.read_state_intervals', { limit: 20 }],
+      ['mes.quality.read_overview', { from }], ['mes.quality.read_cohort', { from }],
       ['mes.quality.read_disposition_queue', {}], ['mes.quality.read_observation', { work_order }], ['mes.quality.read_batch_impact', {}],
-      ['mes.warehouse.read_overview', {}], ['mes.warehouse.read_stock_position', {}], ['mes.warehouse.read_inventory_window', { from_minute: 0 }],
+      ['mes.warehouse.read_overview', {}], ['mes.warehouse.read_stock_position', {}], ['mes.warehouse.read_inventory_window', {}],
       ['mes.warehouse.read_material_readiness', { work_order }], ['mes.warehouse.read_inventory_cycle_count', {}],
       ['mes.planning.read_overview', {}], ['mes.planning.read_orders', { view: 'work_in_process' }], ['mes.planning.read_changes', { work_order }],
-      ['mes.production.read_trend', { after_minute: 0 }],
+      ['mes.production.read_trend', { after: from }],
       ['mes.lean.read_overview', {}], ['mes.lean.read_work_order_flow', { work_order }],
     ];
     assert.equal(reads.length, 18);
@@ -165,7 +171,7 @@ describe('真实 MOM-MCP world-adapter 双端联调', { skip: BIN && FIXTURE ? f
   it('MOM-MCP#414 小页遍历与同水位大页一致，无重复无遗漏', async () => {
     const whole = (await viaAgentPod('mes.planning.read_orders', { view: 'all', limit: 100 })).data as Json;
     // 续页必须带上首页的水位，否则来源拒绝，避免把两个时刻的数据拼在一起
-    const at = { at_business_cursor: whole.business_cursor, at_committed_minute: whole.committed_minute };
+    const at = { at_business_cursor: whole.business_cursor, at_snapshot_time: whole.snapshot_time };
     const read = (limit: number, offset: number) => viaAgentPod('mes.planning.read_orders', { view: 'all', limit, ...(offset ? { offset, ...at } : {}) });
     await assert.rejects(viaAgentPod('mes.planning.read_orders', { view: 'all', limit: 3, offset: 3 }),
       (e: unknown) => e instanceof WorldError && e.code === 'INVALID_CURSOR');
@@ -191,6 +197,29 @@ describe('真实 MOM-MCP world-adapter 双端联调', { skip: BIN && FIXTURE ? f
     const expected = (await viaDirect('mes.equipment.list', {})).data.equipment.length;
     const table = events.flatMap((e) => (e.type === 'a2ui_surface' ? e.surface.components : []))[0] as Json;
     assert.equal(table?.rows?.length, expected, JSON.stringify(events));
+  });
+
+  it('桌面主题：同一份真实回包分别声明为仿真和实时来源，试读结论一致', async () => {
+    const read = async (live: boolean) => {
+      const reg = new WorldRegistry();
+      const backend = new McpWorldClient(await McpHttpCaller.connect(url(), { token }));
+      if (live) {
+        // 只改信封：去掉时间线、提交标记和业务截止，业务数据一字不动
+        const query = backend.query.bind(backend);
+        backend.query = async (...args) => {
+          const result = await query(...args);
+          return { ...result, timeContext: { kind: 'live_source', capturedAt: String(result.data.snapshot_time ?? result.asOf) } };
+        };
+      }
+      reg.register({ worldId: WORLD, label: 'MOM', backend });
+      try {
+        const { ready } = await verifiedSuggestions(reg, await listDesktopWorldOptions(reg), normalizeSpec);
+        return ready.map((r) => [r.id, r.status, r.reason ?? '']);
+      } finally { await reg.close(); }
+    };
+    const simulated = await read(false);
+    assert.ok(simulated.filter(([, status]) => status === 'verified').length >= 4, JSON.stringify(simulated));
+    assert.deepEqual(await read(true), simulated);
   });
 
   it('T2 连续订阅：空页可续读，推进后读到新事件，至少四轮不重复', async () => {

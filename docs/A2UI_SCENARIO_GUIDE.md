@@ -122,7 +122,7 @@
 | 字段 | 说明 |
 | :-- | :-- |
 | `scenarioType` | 已注册的计算器，目前只有 `shift_capacity`。未注册的类型整项被丢弃，不猜 |
-| `snapshotId` | **必填**。本次分析里某次 `world_query` 返回的 `snapshot_id`（世界声明 `produces: shift_capacity_snapshot@1` 的操作）。快照和事实基线由服务端按它取回 |
+| `snapshotId` | **必填**。本次分析里某次 `world_query` 返回的 `snapshot_id`（世界声明 `produces: shift_capacity_snapshot@2` 的操作）。快照和事实基线由服务端按它取回 |
 | `scenarioJson` | 可选：**只写要试的改动**，如 `{"processes":{"asm":{"headcount":2}},"demandQuantity":150}`。允许的字段只有各工序的 `headcount` / `enabledDevices` / `overtimeMinutes` 和 `demandQuantity`；工序必须在快照里；服务端在事实基线上推出方案（保留每处覆盖的原值）。缺省时只展示基线 |
 | `title` / `subtitle` | 标题与副标题 |
 
