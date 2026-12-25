@@ -283,7 +283,7 @@
 
 **#306 D2**　设备查询识别与截断复查见 server/desktopDeviceList.ts，否定说明与拒绝后决定保留见 server/desktopDecisions.ts、server/desktopDesigner.ts。回归见 tests/world-query-harness.test.ts、tests/desktop-spec.test.ts。
 
-**#306 W2（方案 A）**　排除决定只核对结构：分区、指标、区块（标识、名称、路径、列、派生值）和绑定实参。goal、assumptions、绑定理由只是说明，不参与判定，与决定冲突时以决定为准。移除后不再被区块使用的专属绑定一并删除，仍被使用的共享接口保留。已排除内容若重新进入规格，生成、核验、固化都返回 409；页面里的列名、图例或字段读取命中时，核验与固化同样拒绝，标题与正文段落不查。实现见 server/desktopDecisions.ts、server/desktopDesigner.ts、server/desktopEvidence.ts，回归见 tests/desktop-spec.test.ts。
+**#306 W2（方案 A）**　排除决定只核对结构：分区、指标、区块（标识、名称、路径、列、派生值）和绑定实参。goal、assumptions、绑定理由只是说明，不参与判定，与决定冲突时以决定为准。移除后不再被区块使用的专属绑定一并删除，仍被使用的共享接口保留。已排除内容若重新进入规格，生成、核验、固化都返回 409；页面里的列名、图例或字段读取命中时，核验与固化同样拒绝，标题与正文段落不查。名称带展示或时间修饰词（“产量趋势”“当班产量”）、字段写成 `OEEValue` 或 `oee2` 仍算同一对象；一句排除多项时，各项都能对上规格里的已有名称才逐项记录；排除后单独恢复的更具体名称连同它自己的字段放行，规格与页面核验同一规则，后说的算。实现见 server/desktopDecisions.ts、server/desktopDesigner.ts、server/desktopEvidence.ts，回归见 tests/desktop-spec.test.ts。
 
 ### #306 D3 隔离回归
 设备列表由 server/desktopDeviceList.ts、server/desktopEquipment.ts 按产出契约匹配读取，并校验运行标识与分页水位，见 tests/desktop-equipment.test.ts、tests/world-query-harness.test.ts。server/desktopDecisions.ts、server/desktopDesigner.ts 对明确移除且候选仍含目标的情况从旧规格按名称移除，再执行完整守卫与核验，见 tests/desktop-spec.test.ts。现场待验。
