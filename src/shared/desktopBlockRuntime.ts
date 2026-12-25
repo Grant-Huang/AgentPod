@@ -80,7 +80,7 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
       // 上面已有统计或图时不再重复区块名；引用标记仍用区块名
       var extra = block.derived || r.chart;
       if (extra) target.setAttribute('data-apw-ref', String(block.label).slice(0, 60));
-      sdk.renderWidget(target, { kind: 'table', title: extra ? '明细' : block.label, columns: columns, rows: rows, totalRows: r.rows });
+      sdk.renderWidget(target, { kind: 'table', title: extra ? '明细' : block.label, columns: columns, rows: rows, totalRows: r.rows, partialNote: r.coverage });
     }
   }
   // ── 图：几何与文字都来自内核算好的模型，这里只画，不再计算业务数 ──
@@ -227,7 +227,8 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
     if (r.caption) {
       var cap = document.createElement('div');
       cap.style.cssText = 'font:11px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:#64748b;margin-top:4px';
-      cap.textContent = r.caption;
+      // 统计值只覆盖已读取的部分时必须写明，否则会被当成全部
+      cap.textContent = r.caption + (r.coverage ? '；只统计已读取的部分：' + r.coverage : '');
       el.appendChild(cap);
     }
   }

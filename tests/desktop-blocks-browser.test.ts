@@ -93,6 +93,23 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.ok(r.invokes.some((i: { bindingId: string }) => i.bindingId === 'orders'));
   }));
 
+  it('只读到一部分时系统在表格下方固定提示，预览与运行态一致；读完整时不出现', guard(async () => {
+    const items = Array.from({ length: 60 }, (_, i) => ({ order_no: 'WO-' + i }));
+    for (const mode of ['preview', 'runtime'] as const) {
+      const page = (data: object) => run({ mode, blocks: [block()], reply: { ok: true, data }, body: '<div data-ap-block="wip"></div>' });
+      const [unknown, known, full] = await Promise.all([
+        page({ items: items.slice(0, 20), next_offset: 20 }), page({ items, next_offset: 60, total: 285 }), page({ items, next_offset: null }),
+      ]);
+      assert.match(unknown.text, /仅前 20 条，还有更多（来源未提供总数）/);
+      // 表格自身只画 50 行：不能把已读的 60 行写成“共 60 行”
+      assert.match(known.text, /表格只列出前 50 行 · 本次读取：仅前 60 条，共 285 条/);
+      assert.doesNotMatch(known.text, /共 60 行/);
+      assert.match(full.text, /共 60 行，仅显示前 50 行/);
+      assert.doesNotMatch(full.text, /还有更多|仅前/);
+      for (const r of [unknown, known, full]) assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
+    }
+  }));
+
   it('五种图都由宿主画出并通过核验；名称里的标签按文字显示', guard(async () => {
     const items = [
       { eq: '<b>超长设备名称用于检查截断后仍可核验</b>', st: 'down', s: 0, e: 40, q: 3 }, { eq: 'B', st: null, s: 40, e: null, q: 1234.5 },

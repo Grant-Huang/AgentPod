@@ -1,4 +1,5 @@
 import { BLOCK_LIMITS, desktopBlockEngine, judgeBlockCheck } from '../shared/desktopBlocks';
+import { coverageLines, readByListBlock, recordCoverage, sortedParams, type CanvasCoverage } from '../shared/desktopCoverage';
 import { DesktopReadShare, readShareKey } from '../shared/desktopReadShare';
 import { previewHasData } from '../shared/desktopData';
 import { parseTimeContextWire } from '../shared/worldTime.ts';
@@ -26,11 +27,6 @@ import {
   type DesktopVersion,
   type OperationsDesktop,
 } from '../shared/desktopTypes';
-
-/** 参数按键排序后再比较：页面传参的键顺序不影响“是不是规格里的那次读取” */
-function sortedParams(p: unknown): Array<[string, unknown]> {
-  return p && typeof p === 'object' ? Object.entries(p as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)) : [];
-}
 
 interface DesktopCanvasProps {
   desktop: OperationsDesktop;
@@ -88,6 +84,8 @@ export function DesktopCanvas({
   // 各操作的成熟度（服务端原值）；整体回传给外壳，由顶栏统一显示一个说明清楚的标签
   const maturityRef = useRef<Record<string, string>>({});
   const [notice, setNotice] = useState('');
+  // 页面脚本自己读取的列表只拿到一部分时，由外壳固定提示；预览与运行态是同一段代码
+  const [coverage, setCoverage] = useState<CanvasCoverage[]>([]);
   const sessions = useRef(new Map<string, string>());
   const successful = useRef(new Set<string>());
   /** 区块与页面脚本同时读同一接口时只发一次请求 */
@@ -140,6 +138,7 @@ export function DesktopCanvas({
     onReadLogChangeRef.current?.([]);
     onControlsChangeRef.current?.([]);
     setSelectionAsk(null);
+    setCoverage([]);
     onStatusUpdateRef.current({ source: undefined, asOf: undefined, timeContext: undefined, receivedAt: undefined, previewReads: [], evidence: [], timeBases: [], readMaturity: {} });
     onStatusUpdateRef.current({ blockChecks: {} });
   }, [bridgeToken]);
@@ -364,8 +363,16 @@ export function DesktopCanvas({
             sessions.current.set(data.worldId, data.readSession);
             successful.current.add(bindingId);
             if (data.sourceChanged) setNotice('当前来源与确认基线不同。实时桌面使用当前来源，历史证据保持不变。');
-            const entry: EvidenceEntry = { bindingId, source: String(data.source ?? data.worldId), evidence: describeEvidence(data),
-              truncated: data.truncated === true, scoped: Boolean(data.scope?.limits.length) };
+            const params: Record<string, unknown> = msg.payload?.params && typeof msg.payload.params === 'object' ? msg.payload.params : {};
+            // 读单个对象时回包仍带每页条数，但不存在“更多”
+            const partial = data.dryRun || declared?.mode === 'observe_get' ? null : desktopBlockEngine.readCoverage(data, params);
+            // 列表区块在自己的表格下方写明，这里不重复
+            if (!data.dryRun && !readByListBlock((previewManifest ?? targetVersion?.manifest)?.blocks, declared, params)) {
+              setCoverage((prev) => recordCoverage(prev, { bindingId, label: declared?.label || bindingId, params, text: partial?.text ?? null, at: Date.now() }));
+            }
+            const entry: EvidenceEntry = { bindingId, source: String(data.source ?? data.worldId),
+              evidence: [describeEvidence(data), partial?.text].filter(Boolean).join(' · '),
+              truncated: data.truncated === true, ...(partial ? { partial: partial.kind } : {}), scoped: Boolean(data.scope?.limits.length) };
             evidenceRef.current = { ...evidenceRef.current, [bindingId]: entry };
             onStatusUpdate({ evidence: Object.values(evidenceRef.current) });
             // 成熟度取服务端返回的值；缺失或不认识按"未验证"，不猜成已验证
@@ -492,6 +499,11 @@ export function DesktopCanvas({
   return (
     <div ref={wrapperRef} className="relative w-full h-full flex flex-col">
       {notice && <div role="status" className="px-3 py-1 text-xs bg-amber-50 text-amber-900">{notice}</div>}
+      {coverageLines(coverage).length > 0 && (
+        <div role="status" data-testid="desktop-partial-notice" className="px-3 py-1 text-xs bg-amber-50 text-amber-900 border-b border-amber-200">
+          {coverageLines(coverage).map((line) => <div key={line}>{line}</div>)}
+        </div>
+      )}
       {diagnostic?.traceId === canvasTraceId && (
         <div role="status" className="px-3 py-1 text-xs bg-amber-50 text-amber-900">
           {diagnostic.message}（追踪编号：{canvasTraceId}）
