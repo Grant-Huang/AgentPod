@@ -87,6 +87,7 @@ function projectDesktopWorldOptions(
       label,
       accessMode: w.caps.accessMode,
       domain: w.caps.card?.domain.label,
+      domainId: w.caps.card?.domain.id,
       source: sourceText,
       operations: w.operations.map((o) => {
         const visible = !o.disabledByPolicy && o.status === 'enabled';

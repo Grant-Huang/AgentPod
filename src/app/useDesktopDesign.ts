@@ -66,7 +66,7 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
   const designTurnPendingRef = useRef<Set<string>>(new Set());
   const [designTurnPendingIds, setDesignTurnPendingIds] = useState<string[]>([]);
 
-  const handleStartDesignSession = (targetDesktop?: OperationsDesktop, initialRequest?: string) => {
+  const handleStartDesignSession = (targetDesktop?: OperationsDesktop, initialRequest?: string): ChatSession => {
     const config: DesktopDesignConfig = targetDesktop
       ? { initialRequest, targetDesktopId: targetDesktop.id, targetDesktopName: targetDesktop.name }
       : {};
@@ -98,6 +98,12 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
     if (targetDesktop) {
       setDesktopDetails((prev) => ({ ...prev, [targetDesktop.id]: targetDesktop }));
     }
+    return sess;
+  };
+
+  /** 从首页或资产中心点开一条建议：新建设计会话并直接提交，用户看到的是已试读的方案 */
+  const handleStartFromSuggestion = (text: string, pick: SuggestionPick) => {
+    void submitDesignTurn(handleStartDesignSession(), text, pick);
   };
 
   const handleUpdateDesignConfig = (sessionId: string, next: DesktopDesignConfig) => {
@@ -410,8 +416,14 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
    */
   const handleSubmitDesignMessage = async (sessionId: string, text: string, pick?: SuggestionPick) => {
     const sess = sessions.find((s) => s.id === sessionId);
+    if (sess) await submitDesignTurn(sess, text, pick);
+  };
+
+  /** 直接收会话对象：刚新建的会话还不在这次渲染的 sessions 里 */
+  const submitDesignTurn = async (sess: ChatSession, text: string, pick?: SuggestionPick) => {
+    const sessionId = sess.id;
     const content = text.trim();
-    if (!sess || !content) return;
+    if (!content) return;
     if (designTurnPendingRef.current.has(sessionId)) return;
     designTurnPendingRef.current.add(sessionId);
     setDesignTurnPendingIds((prev) => [...prev, sessionId]);
@@ -558,6 +570,7 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
   return {
     designTurnPendingIds,
     handleStartDesignSession,
+    handleStartFromSuggestion,
     handleUpdateDesignConfig,
     handleSubmitDesignMessage,
     handleRunDesignRound,

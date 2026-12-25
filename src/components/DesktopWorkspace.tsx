@@ -1,5 +1,6 @@
 import { describeTimeColumns, runProgressLabel } from '../shared/worldTime.ts';
-import type { SuggestionPick } from './DesktopSuggestionPicker';
+import type { SuggestionsState } from '../app/useDesktopSuggestions';
+import { DesktopSuggestionPicker, type SuggestionPick } from './DesktopSuggestionPicker';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
@@ -37,6 +38,9 @@ import { DesktopFloatingChat, type FloatingChatMode } from './DesktopFloatingCha
 import { HeaderToast } from './HeaderToast';
 import type { DesktopEntryDecision } from '../shared/desktopEntry';
 
+/** 首页先列几条分析建议，全部在资产中心 */
+const HOME_SUGGESTION_LIMIT = 6;
+
 interface DesktopWorkspaceProps {
   /** 完整全屏：不画顶部标签栏（左侧栏由 App 按同一状态隐藏） */
   fullscreen: boolean;
@@ -52,6 +56,10 @@ interface DesktopWorkspaceProps {
   desktopListStatus: 'loading' | 'failed' | 'ready';
   /** 无运行桌面时的唯一建议；有桌面时仍用于关闭最后一个标签后的恢复 */
   entryDecision: DesktopEntryDecision;
+  /** 按已接入来源核对过的分析；没有可用项时不传 */
+  suggestions?: SuggestionsState;
+  /** 选中一条建议：新建设计会话并带上已核验的方案 */
+  onStartSuggestion: (text: string, pick: SuggestionPick) => void;
   onRetryDesktopList: () => void;
   /** 顶部第一排右侧操作区（与普通会话一致：Token 数、资产与能力、上下文） */
   headerActions?: ReactNode;
@@ -125,6 +133,8 @@ export function DesktopWorkspace({
   headerActions,
   historyOff, onHistoryOff,
   onDesktopSuggestion,
+  suggestions,
+  onStartSuggestion,
   sessions,
   loadingDesktop,
   streamingSessionIds,
@@ -424,6 +434,10 @@ export function DesktopWorkspace({
             <div className="max-w-md text-center space-y-3">
               <p className="text-base font-medium text-slate-900">{entryDecision.title}</p>
               <p className="text-sm text-slate-600">{entryDecision.detail}</p>
+              {/* 已收集组件或预览草稿优先，不拿新建议打断 */}
+              {suggestions && (entryDecision.suggestion === 'assets' || entryDecision.suggestion === 'organize') && (
+                <DesktopSuggestionPicker data={suggestions} limit={HOME_SUGGESTION_LIMIT} onStart={onStartSuggestion} />
+              )}
               <button
                 type="button"
                 onClick={() => onDesktopSuggestion(entryDecision.suggestion)}

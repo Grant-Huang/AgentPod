@@ -280,6 +280,8 @@ window.AgentPodDesktop = {
 - **如果你能提供 X，我还能 Y**：先用示例值真实调用，确实算出结果才展示。用户填的值直接作为来源参数，不经模型转述，并写进规格假设。一组信息要一起填。
 - **现在还做不了**：已接入但没读到可用数据的，写试读给出的原因；没接入的，写缺哪项读取。
 
+同一份清单用在三处，界面共用 `src/components/DesktopSuggestionPicker.tsx`：设计会话首屏列全部；没有工作桌面时，桌面首页先列 6 条，已试读的排在需要补信息的前面；资产中心「可做的分析」列全部，可按文字和业务域筛选。从首页或资产中心选中一条，会新建设计会话并直接提交。主题仍限于预设的配方，来源提供配方之外的能力时不会出现新建议。
+
 清单由 `GET /api/desktops/suggestions` 返回，缓存 5 分钟；有未通过的主题时 30 秒后重查，来源或操作开关变化时立即重查。设计模型拿到同一份清单，只能承诺其中的内容；没有候选项的提问必须带回答示例，界面显示为“例如：…”，模型漏给时提示写明编号、数值或日期。
 
 配方不写死时间窗口，由来源取最近一段，固化后的桌面随业务水位滚动。MOM-MCP 需支持省略 `from_minute`；旧版本来源会让设备、停机、能耗几条列入“现在还做不了”。
@@ -359,7 +361,7 @@ desktopId?: string;
 | `GET /api/desktops/archived` | 列出个人历史桌面归档库条目 |
 | `GET /api/desktops/worlds` | 返回世界摘要与授权操作的参数约束。每项操作显示最多 12 个输出字段，超出时附 `fieldCount` |
 | `GET /api/desktops/worlds/:worldId/operations/:operationId` | 读取单项操作的完整定义。管理员关闭返回 403，未接入或无可用定义返回 404 |
-| `GET /api/desktops/suggestions` | 设计会话首屏的分析建议；每条已用真实数据试读（见 4.0.2） |
+| `GET /api/desktops/suggestions` | 设计会话首屏、工作桌面首页和资产中心共用的分析建议；每条已用真实数据试读（见 4.0.2） |
 | `POST /api/desktops/suggestions/start` | 点开建议：`{ id, inputs, unlocks, specRevision }`，返回已核验规格与 `readiness`，不调用模型 |
 | `POST /api/desktops/design-turn` | **规格阶段的一轮对话**：只更新规格并回复，不生成页面；响应含服务端判定的 `readiness`、`specRevision` 与脱敏 `diagnostics`（见 4.0.1）；最后一条必须是用户发言，否则 400。可带回上轮 `planningFeedback`，摘要对不上时忽略。客户端自报的 `readiness` 不能放行 |
 | `POST /api/desktops/design-preview` | **设计会话主入口**：无状态生成一轮桌面原型（不直接落盘，支持客户端 Abort 中断；`stream: true` 时通过 SSE 推送 `trace` 构建步骤、由规格转成的 `plan` 与最终 `done` 结果，每 15 秒另发一次注释心跳）；请求体只认 `spec`（**必填**，见 4.0.1；缺失 400、未就绪 409）、`prompt`（可缺省，以规格目标代替）、`endpoint`、`docIds`、`targetDesktopId`、`baseVersion`，旧版的 `name` / `category` / `worldIds` 已不再读取；**绑定 ID 由服务端先定**：规格里每个绑定的标准 ID 由 `worldId` + `operationId` 确定性派生（操作 ID 规整成字母数字下划线，只有两个世界出现同名操作时才加世界前缀；实现见 `canonicalBindingIds`），写进提示词要求 Manifest 与页面的 `invoke` 原样使用。模型输出后服务端**只校验不改写**：没照做就在响应的 `warnings` 里报告（页面里写死了模型起的名字，改 Manifest 会让页面调用对不上白名单）。这能压低跨次生成的漂移，但**不能保证**模型一定照做；规格之外模型自己加的操作仍由模型起名。外部集成调用运行态时，仍应以固化后桌面激活版本的 `manifest` 为准，不要拿某次预览的 ID。**操作名与世界卡片对账**（issue #139）：模型写的 `operationId` 若不是卡片里的完整 ID、但恰好一个操作以「.<该名字>」结尾（如裸名 `read_work_order_flow` 对应 `mes.analysis.read_work_order_flow`），规格阶段与 Manifest 阶段都会改成完整 ID（Manifest 里的绑定 `id` 不变，页面调用不受影响）；对应多个操作时规格被阻止并要求用户选择；对不上时在 `warnings` 里报最近似的操作，但不自动采用 |

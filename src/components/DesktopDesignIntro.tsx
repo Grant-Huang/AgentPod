@@ -1,4 +1,5 @@
 import { Sparkles } from 'lucide-react';
+import { useDesktopSuggestions } from '../app/useDesktopSuggestions';
 import { DesktopSuggestionPicker, type SuggestionPick } from './DesktopSuggestionPicker';
 import { describeWorldsLine, type DesktopWorldOption } from '../shared/desktopTypes';
 
@@ -22,6 +23,7 @@ export function DesktopDesignIntro({
   onPickPrompt,
   onStartSuggestion,
 }: DesktopDesignIntroProps) {
+  const suggestions = useDesktopSuggestions(!targetDesktopName);
   return (
     <div className="mx-auto max-w-2xl py-10 sm:py-14 text-center space-y-5">
       <div className="w-10 h-10 rounded-xl border border-blue-200 bg-blue-50 mx-auto flex items-center justify-center text-blue-600">
@@ -39,7 +41,11 @@ export function DesktopDesignIntro({
         </p>
       </div>
 
-      {!targetDesktopName && <DesktopSuggestionPicker disabled={busy} onStart={onStartSuggestion} onAsk={onPickPrompt} />}
+      {!targetDesktopName && (
+        <div className="mx-auto max-w-xl">
+          <DesktopSuggestionPicker data={suggestions} disabled={busy} onStart={onStartSuggestion} onAsk={onPickPrompt} />
+        </div>
+      )}
 
       {worlds && (
         <div className="text-[11px] text-slate-400">{describeWorldsLine(worlds)}</div>

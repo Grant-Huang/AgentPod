@@ -74,6 +74,7 @@ import { GlossaryPanel } from './GlossaryPanel';
 import { HeaderToast, type HeaderToastMessage } from './HeaderToast';
 import { WorldSettingsPanel } from './WorldSettingsPanel';
 import { AnalysisCatalogPanel } from './AnalysisCatalogPanel';
+import type { SuggestionPick } from './DesktopSuggestionPicker';
 import { KnowledgeCandidates } from './KnowledgeCandidates';
 import { MetricChecks } from './MetricChecks';
 import { KnowledgePanel } from './KnowledgePanel';
@@ -138,6 +139,8 @@ interface UnifiedSettingsModalProps {
   /** 资产中心首次打开的页面。旧链接仍按 initialTab 进入技能、工作流或接入管理。 */
   initialAssetSection?: 'analyses' | 'manage';
   onStartAnalysis?: (draft: string) => void;
+  /** 选中一条分析建议，做成工作桌面 */
+  onStartSuggestion?: (text: string, pick: SuggestionPick) => void;
   /** 分析结论写成当前会话里的一条助手消息 */
   onPostAnalysisToChat?: (markdown: string) => void;
   /** page 为可返回的全页中心；modal 为设置弹窗 */
@@ -667,6 +670,7 @@ export function UnifiedSettingsModal({
   surface = 'settings',
   initialAssetSection = 'analyses',
   onStartAnalysis,
+  onStartSuggestion,
   onPostAnalysisToChat,
   presentation = 'modal',
   settings,
@@ -1626,8 +1630,8 @@ export function UnifiedSettingsModal({
 
         {/* Body */}
         <div className="flex-1 overflow-y-auto p-5 space-y-4">
-          {surface === 'assets' && showAnalyses && onStartAnalysis && (
-            <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} onPostToChat={onPostAnalysisToChat} settings={settings} />
+          {surface === 'assets' && showAnalyses && onStartAnalysis && onStartSuggestion && (
+            <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} onStartSuggestion={onStartSuggestion} onPostToChat={onPostAnalysisToChat} settings={settings} />
           )}
           {surface === 'assets' && showKnowledge && (
             <>

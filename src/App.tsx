@@ -131,7 +131,8 @@ export default function App({ boot }: { boot: SessionBoot }) {
     ...store, ...desk, settings, recordUsageIntoStats, setBannerError, handleDesktopMutated: tabs.handleDesktopMutated,
   });
   const entry = useDesktopEntry({
-    sessions, desk, activeRuntimeDesktopId, hasUsableAssets: catalog.hasUsableAssets, handleOpenDesktopTab, setBannerError,
+    sessions, desk, activeRuntimeDesktopId, hasUsableAssets: catalog.hasUsableAssets,
+    assetCenterOpen: surfaces.assetCenterOpen, handleOpenDesktopTab, setBannerError,
   });
   const { changeSidebarMode, desktopFullscreen } = entry;
 
@@ -321,6 +322,7 @@ export default function App({ boot }: { boot: SessionBoot }) {
           if (next.preserved) setBannerError('已有未发送草稿，分析问题没有覆盖它，也没有自动发送。');
           else setInput(next.text);
         }}
+        onStartSuggestion={design.handleStartFromSuggestion}
         onPostAnalysis={(markdown) => {
           // 服务端已核对过的分析叙述，作为助手消息进入当前会话，后续追问可以接着用
           updateSession(activeSessionId, (s) => ({

@@ -5,15 +5,21 @@ import {
   type AnalysisCatalogItem,
   type AnalysisStatus,
 } from '../shared/analysisCatalog';
+import { pickSuggestions } from '../shared/desktopSuggestions';
+import { useDesktopSuggestions } from '../app/useDesktopSuggestions';
+import { DesktopSuggestionPicker, type SuggestionPick } from './DesktopSuggestionPicker';
 import { ShiftAttainmentRunner } from './ShiftAttainmentRunner';
 import type { GatewaySettings } from '../shared/types';
 
 export function AnalysisCatalogPanel({
   onStartAnalysis,
+  onStartSuggestion,
   onPostToChat,
   settings,
 }: {
   onStartAnalysis: (draft: string) => void;
+  /** 选中一条按已接入数据核对过的建议，做成工作桌面 */
+  onStartSuggestion: (text: string, pick: SuggestionPick) => void;
   /** 班次达成的叙述写入当前会话 */
   onPostToChat?: (markdown: string) => void;
   settings?: GatewaySettings;
@@ -45,7 +51,12 @@ export function AnalysisCatalogPanel({
     };
   }, []);
 
-  const domains = useMemo(() => ['all', ...new Set(items.map((item) => item.domain))], [items]);
+  // 与设计会话首屏同一份清单：随已接入的来源变化，每条都用真实数据试读过
+  const suggestions = useDesktopSuggestions();
+  const domains = useMemo(() => {
+    const fromSources = typeof suggestions === 'string' ? [] : suggestions.ready.flatMap((s) => s.domain ?? []);
+    return ['all', ...new Set([...items.map((item) => item.domain), ...fromSources])];
+  }, [items, suggestions]);
   const available = filterAnalysisCatalog(items, { text, domain, status: 'available' });
   const rest = filterAnalysisCatalog(items, { text, domain, status: 'all' }).filter((item) => item.status !== 'available');
 
@@ -97,6 +108,16 @@ export function AnalysisCatalogPanel({
           ))}
         </select>
       </div>
+      <section className="space-y-2 rounded-lg border border-slate-200 bg-white px-4 py-3" data-testid="analysis-suggestions">
+        <h3 className="text-sm font-semibold text-slate-900">可以做成工作桌面</h3>
+        <DesktopSuggestionPicker data={suggestions} text={text} domain={domain} onStart={onStartSuggestion} />
+        {typeof suggestions !== 'string' && pickSuggestions(suggestions, { text, domain }).total === 0 && (
+          <p className="text-xs text-slate-500">
+            {text.trim() || domain !== 'all' ? '没有符合筛选条件的可用分析。' : '已接入的数据还不能做成工作桌面。接入业务系统后，这里会列出能做的分析。'}
+          </p>
+        )}
+      </section>
+      <h3 className="text-sm font-semibold text-slate-900">直接在会话里分析</h3>
       {loading && <p className="text-xs text-slate-500">正在读取当前可做的分析</p>}
       {error && <p className="text-xs text-red-600">{error}</p>}
       {!loading && !error && available.length === 0 && (

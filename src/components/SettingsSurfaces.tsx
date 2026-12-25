@@ -2,6 +2,7 @@
 import type { Catalog } from '../app/useCatalog';
 import type { SettingsSurfacesState } from '../app/useSettingsSurfaces';
 import type { GatewaySettings } from '../shared/types';
+import type { SuggestionPick } from './DesktopSuggestionPicker';
 import { UnifiedSettingsModal } from './UnifiedSettingsModal';
 
 interface SettingsSurfacesProps {
@@ -12,11 +13,13 @@ interface SettingsSurfacesProps {
   onHandoffToNewSession: (title: string, prompt: string) => void;
   /** 把分析问题带进输入框 */
   onStartAnalysis: (draft: string) => void;
+  /** 选中一条分析建议，进入工作桌面设计 */
+  onStartSuggestion: (text: string, pick: SuggestionPick) => void;
   /** 把已核对过的分析叙述放进当前会话 */
   onPostAnalysis: (markdown: string) => void;
 }
 
-export function SettingsSurfaces({ surfaces, catalog, settings, onSaveSettings, onHandoffToNewSession, onStartAnalysis, onPostAnalysis }: SettingsSurfacesProps) {
+export function SettingsSurfaces({ surfaces, catalog, settings, onSaveSettings, onHandoffToNewSession, onStartAnalysis, onStartSuggestion, onPostAnalysis }: SettingsSurfacesProps) {
   const { closeAssetCenter } = surfaces;
   const shared = {
     settings,
@@ -53,6 +56,10 @@ export function SettingsSurfaces({ surfaces, catalog, settings, onSaveSettings, 
         }}
         onStartAnalysis={(draft) => {
           onStartAnalysis(draft);
+          closeAssetCenter();
+        }}
+        onStartSuggestion={(text, pick) => {
+          onStartSuggestion(text, pick);
           closeAssetCenter();
         }}
         onPostAnalysisToChat={(markdown) => {

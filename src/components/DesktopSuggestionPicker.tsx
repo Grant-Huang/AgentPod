@@ -1,9 +1,10 @@
 /**
- * 设计会话首屏的分析建议。只展示服务端已用真实数据核验过的结论：
+ * 分析建议列表，设计会话首屏、工作桌面首页和资产中心共用。只展示服务端已用真实数据核验过的结论：
  * 能直接点开的、需要先由用户给信息的（每一项都带填写示例），以及现在还做不了的原因。
  */
-import { useEffect, useState } from 'react';
-import { TOPIC_GROUPS, type DesktopSuggestion, type DesktopSuggestions, type SuggestionInput } from '../shared/desktopSuggestions';
+import { useState } from 'react';
+import type { SuggestionsState } from '../app/useDesktopSuggestions';
+import { pickSuggestions, TOPIC_GROUPS, type DesktopSuggestion, type SuggestionInput } from '../shared/desktopSuggestions';
 
 export interface SuggestionPick {
   id: string;
@@ -12,9 +13,16 @@ export interface SuggestionPick {
 }
 
 interface Props {
-  disabled: boolean;
+  data: SuggestionsState;
+  disabled?: boolean;
+  /** 按文字、业务域筛选（资产中心） */
+  text?: string;
+  domain?: string;
+  /** 最多先列几条（工作桌面首页） */
+  limit?: number;
   onStart: (text: string, pick: SuggestionPick) => void;
-  onAsk: (prompt: string) => void;
+  /** 让设计模型帮忙挑；只有设计会话里有输入框可用 */
+  onAsk?: (prompt: string) => void;
 }
 
 function InputRow({ input, value, onChange }: { input: SuggestionInput; value: string; onChange: (v: string) => void }) {
@@ -88,36 +96,28 @@ function StartForm({ item, disabled, onStart, onClose }: { item: DesktopSuggesti
   );
 }
 
-export function DesktopSuggestionPicker({ disabled, onStart, onAsk }: Props) {
-  const [data, setData] = useState<DesktopSuggestions | 'loading' | 'failed'>('loading');
+export function DesktopSuggestionPicker({ data, disabled = false, text, domain, limit, onStart, onAsk }: Props) {
   const [openId, setOpenId] = useState<string | null>(null);
-  useEffect(() => {
-    let active = true;
-    fetch('/api/desktops/suggestions')
-      .then(async (r) => {
-        const body = await r.json();
-        if (!r.ok || !Array.isArray(body.ready)) throw new Error();
-        if (active) setData(body as DesktopSuggestions);
-      })
-      .catch(() => { if (active) setData('failed'); });
-    return () => { active = false; };
-  }, []);
 
   if (data === 'loading') return <p className="text-[11px] text-slate-500">正在用真实数据核对能做哪些分析…</p>;
   if (data === 'failed') return <p className="text-[11px] text-slate-500">暂时没能核对可做的分析，你可以直接说需求。</p>;
 
-  const usable = data.ready.filter((s) => s.status !== 'no_data');
-  const empty = data.ready.filter((s) => s.status === 'no_data');
+  const { usable, total, blocked } = pickSuggestions(data, { text, domain, limit });
   const multiSource = new Set(data.ready.map((s) => s.worldId)).size > 1;
   const open = usable.find((s) => s.id === openId);
   const pick = (s: DesktopSuggestion) => {
     if (s.required?.length || s.unlocks?.length) setOpenId(s.id);
     else onStart(`${s.label}（${s.goal}）`, { id: s.id, inputs: {}, unlocks: [] });
   };
-  if (open) return <div className="mx-auto max-w-xl text-left"><StartForm key={open.id} item={open} disabled={disabled} onStart={onStart} onClose={() => setOpenId(null)} /></div>;
+  if (open) return <div className="max-w-xl text-left"><StartForm key={open.id} item={open} disabled={disabled} onStart={onStart} onClose={() => setOpenId(null)} /></div>;
   return (
-    <div className="mx-auto max-w-xl space-y-2 text-left" data-testid="design-suggestions">
-      {usable.length > 0 && <div className="text-[11px] text-slate-500">按已接入的数据试读过，可以分析：</div>}
+    <div className="space-y-2 text-left" data-testid="design-suggestions">
+      {usable.length > 0 && (
+        <div className="text-[11px] text-slate-500">
+          {usable.some((s) => s.status === 'verified') ? '按已接入的数据试读过，可以分析：' : '补充信息后可以核对这些分析：'}
+          {usable.length < total ? `（共 ${total} 项，先列 ${usable.length} 项）` : ''}
+        </div>
+      )}
       {TOPIC_GROUPS.map((group) => {
         const items = usable.filter((s) => s.group === group);
         return items.length ? (
@@ -135,16 +135,18 @@ export function DesktopSuggestionPicker({ disabled, onStart, onAsk }: Props) {
           </div>
         ) : null;
       })}
-      <button type="button" disabled={disabled} className="text-[11px] text-blue-700 hover:underline"
-        onClick={() => onAsk('根据已接入的能力，告诉我能做哪些分析、各自帮谁做什么决定，并推荐一个先做。等我确认再生成。')}>
-        帮我挑一个
-      </button>
-      {(empty.length > 0 || data.missing.length > 0) && (
+      {onAsk && (
+        <button type="button" disabled={disabled} className="text-[11px] text-blue-700 hover:underline"
+          onClick={() => onAsk('根据已接入的能力，告诉我能做哪些分析、各自帮谁做什么决定，并推荐一个先做。等我确认再生成。')}>
+          帮我挑一个
+        </button>
+      )}
+      {/* 只列几条的入口（首页）不展开缺项，完整清单在资产中心 */}
+      {limit === undefined && blocked.length > 0 && (
         <details className="text-[11px] text-slate-500">
-          <summary className="cursor-pointer">现在还做不了的 {empty.length + data.missing.length} 项</summary>
+          <summary className="cursor-pointer">现在还做不了的 {blocked.length} 项</summary>
           <ul className="mt-1 space-y-0.5 pl-4">
-            {empty.map((s) => <li key={s.id}>{s.group} · {s.label}：{s.reason ?? '没有读到可用数据'}</li>)}
-            {data.missing.map((m) => <li key={m.id}>{m.group} · {m.label}：来源还没接入 {m.needs.join('、')}</li>)}
+            {blocked.map((b) => <li key={b.id}>{b.group} · {b.label}：{b.reason}</li>)}
           </ul>
         </details>
       )}

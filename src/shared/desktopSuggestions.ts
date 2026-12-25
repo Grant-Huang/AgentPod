@@ -263,6 +263,8 @@ export interface DesktopSuggestion {
   goal: string;
   worldId: string;
   worldLabel: string;
+  /** 来源的业务域编号；来源没有声明时为空 */
+  domain?: string;
   /**
    * verified：已用真实数据通过全部区块核验；
    * needs_input：必须先由用户给出信息，来源又没有可读的候选值，所以还没试读；
@@ -323,6 +325,27 @@ export function matchDesktopTopics(worlds: DesktopWorldOption[]): { matches: Top
   }
   // 只有认得出的来源才提示“还缺什么”，否则一长串缺项与用户的系统无关
   return { matches, missing: recognized ? missing : [] };
+}
+
+/** 入口处先列几条：已试读通过的排在需要补信息的前面，没有数据的不算可用。text、domain 用于资产中心筛选。 */
+export function pickSuggestions(
+  s: DesktopSuggestions,
+  query: { text?: string; domain?: string; limit?: number } = {},
+): { usable: DesktopSuggestion[]; total: number; blocked: Array<{ id: string; group: TopicGroup; label: string; reason: string }> } {
+  const text = query.text?.trim().toLowerCase() ?? '';
+  const domain = query.domain && query.domain !== 'all' ? query.domain : undefined;
+  const hit = (...words: string[]) => !text || words.join(' ').toLowerCase().includes(text);
+  const shown = s.ready.filter((r) => (!domain || r.domain === domain) && hit(r.group, r.label, r.goal, r.worldLabel));
+  const usable = [...shown.filter((r) => r.status === 'verified'), ...shown.filter((r) => r.status === 'needs_input')];
+  return {
+    usable: usable.slice(0, query.limit ?? usable.length),
+    total: usable.length,
+    blocked: [
+      ...shown.filter((r) => r.status === 'no_data').map((r) => ({ id: r.id, group: r.group, label: r.label, reason: r.reason ?? '没有读到可用数据' })),
+      // 没接入的读取不属于任何来源，按业务域筛选时不列
+      ...(domain ? [] : s.missing.filter((m) => hit(m.group, m.label)).map((m) => ({ id: m.id, group: m.group, label: m.label, reason: `来源还没接入 ${m.needs.join('、')}` }))),
+    ],
+  };
 }
 
 /** 给设计模型的同一份建议：与界面一致，避免模型另编一套或承诺做不到的事。 */
