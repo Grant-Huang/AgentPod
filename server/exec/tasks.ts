@@ -477,7 +477,8 @@ export class TaskManager {
       const emit = (ev: StreamEvent) => {
         if (ev.type === 'error') sawError = ev.message;
         if (ev.type === 'artifact') sawArtifact = true;
-        if (ev.type === 'route' && ev.intent === 'artifact_creation') routedToArtifact = true;
+        // 以最后一次路由为准：取材后发现材料不够、停下来问人时会改成普通回答
+        if (ev.type === 'route') routedToArtifact = ev.intent === 'artifact_creation';
         // 路由确定是“生成文档/页面产物”后，只对这一类放宽总超时：长输出是慢但健康的，
         // 真正卡死的请求由模型调用层的“无响应超时”单独、更早地中止，不靠总超时兜底。
         if (ev.type === 'route' && ev.intent === 'artifact_creation' && task.tier === 'native') {

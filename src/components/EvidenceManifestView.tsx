@@ -1,6 +1,6 @@
 /** 回复下方的证据清单：默认收起，展开后逐条看来源、时间、范围和检查提示。 */
 import { ClipboardList } from 'lucide-react';
-import { EVIDENCE_KIND_LABEL, type EvidenceItem, type EvidenceManifest } from '../shared/evidenceManifest';
+import { alignmentText, EVIDENCE_KIND_LABEL, type EvidenceItem, type EvidenceManifest } from '../shared/evidenceManifest';
 
 function Row({ label, children }: { label: string; children: string }) {
   return (
@@ -14,7 +14,7 @@ function Row({ label, children }: { label: string; children: string }) {
 function Item({ item, showRef }: { item: EvidenceItem; showRef: boolean }) {
   // 表格和业务系统的素材标题已经带了来源种类
   const label = EVIDENCE_KIND_LABEL[item.kind];
-  const checks = [...item.checks, ...(item.alignment === 'unconfirmed' ? ['口径未核对'] : [])];
+  const checks = [...item.checks, ...(item.preparedBy === 'client' ? ['口径未核对'] : [])];
   return (
     <li className="rounded-md border border-slate-200 px-2.5 py-2">
       <div className="font-medium text-slate-700 break-words">
@@ -28,6 +28,8 @@ function Item({ item, showRef }: { item: EvidenceItem; showRef: boolean }) {
         {item.times.length > 0 && <Row label="时间">{item.times.join('；')}</Row>}
         {item.scope && <Row label="范围">{item.scope}</Row>}
         {item.mappingVersion && <Row label="映射版本">{item.mappingVersion}</Row>}
+        {item.alignments && item.alignments.length > 0 && <Row label="口径">{item.alignments.map(alignmentText).join('；')}</Row>}
+        {item.recheck && <Row label="回查">{item.recheck === 'match' ? '成稿后按编号读回，内容一致' : '成稿时证据已失效或读不到，没有查成'}</Row>}
         {checks.length > 0 && <Row label="注意">{checks.join('；')}</Row>}
         <Row label="内容指纹">{item.digest.replace('sha256:', '').slice(0, 12)}</Row>
       </dl>

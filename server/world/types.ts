@@ -9,6 +9,8 @@
  */
 
 /** 对象引用：类型 + 世界内 ID。 */
+import type { EvidenceSupport } from './evidence.ts';
+
 export interface ObjectRef {
   type: string;
   id: string;
@@ -147,6 +149,8 @@ export interface CardOperation {
 
 /** v1.1 详细卡片；缺失时客户端按"基础卡片"处理（见 deriveBasicOperations）。 */
 export interface WorldCard {
+  /** 能一次取齐并按编号读取的操作（docs/EVIDENCE_PACK.md）；没有声明时缺省 */
+  evidence?: EvidenceSupport;
   /** '1.2' 的卡片才可能带 query 操作；两个版本其余部分相同 */
   cardVersion: '1.1' | '1.2';
   /** 内容变则变，不变则不变；客户端只比较相等 */

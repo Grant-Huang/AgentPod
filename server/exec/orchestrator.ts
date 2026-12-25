@@ -31,6 +31,7 @@ import {
 import { createManualDocumentContext, getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
 import { matchSourceWriting } from './sourceDag.ts';
+import { expandContinue } from './heldMaterials.ts';
 import { expandStorylineRequest } from './storyline.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import { asksAboutProduct, asksFix, asksReview, asksRevision, confirmsFix, continuesFinal, exportFormats, mentionsProduct, finalText, refersToFinal, type FinalDraft } from './finalDraft.ts';
@@ -132,6 +133,9 @@ interface FinalFollowUp {
 
 /** 判断这次提问要不要沿用本会话上一份定稿，以及怎么用；不沿用时原样处理 */
 function followFinal(p: HandleMessageParams): FinalFollowUp {
+  // 上一条回复是材料不够停下来问的：同意继续就接回原提问，与以前的定稿无关
+  const continued = expandContinue(p.prompt, p.history);
+  if (continued !== p.prompt) return { prompt: continued };
   const plain = { prompt: expandStorylineRequest(p.prompt, p.history) };
   // 不用企业资产、对照实验、Pi 模式和进行中的追问合并都不沿用；重复提交按原任务处理
   if (p.enterpriseAssets === 'none' || p.comparison || p.supersedes?.length || normalizeRoutingStrategy(p.settings.routingStrategy) === 'pi' ||

@@ -16,6 +16,7 @@
 //                | query_data_not_object | query_card_1_1（卡片仍写 1.1 却带 query）| query_huge（read_summary 返回超大结果）
 //     前向兼容（不算不合规）：query_only_required —— 卡片里每个可调用的 query 都有必填参数（一致性检查没有安全样例可用）
 //     DOMAIN / SYSTEM / INSTANCE / REVISION：卡片里的业务域、来源系统、实例别名、revision（默认 mes / openmes / 无 / r-1）
+import fs from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const MODE = process.env.WORLD_MODE ?? 'evented';
@@ -218,7 +219,8 @@ const caps = () => ({
 function call(name, a) {
   switch (name) {
     case 'world.describe': return caps();
-    case 'world.read_evidence': return err(BREAK === 'evidence_leaks_unknown' ? 'NOT_VISIBLE' : 'EVIDENCE_EXPIRED');
+    case 'world.prepare_evidence': return prepareEvidence(a);
+    case 'world.read_evidence': return packs.has(a.pack_id) && !evidencePlan().expired ? readEvidence(a) : err(BREAK === 'evidence_leaks_unknown' ? 'NOT_VISIBLE' : 'EVIDENCE_EXPIRED');
     case 'world.observe': {
       if (a.selection?.type === 'downtime' && BREAK === 'card_serves_not_connected') {
         return { ok: true, protocol_version: V, objects: [], as_of: '2026-12-11T00:00:00Z', cursor: null, consistency: 'per_source' };
@@ -252,6 +254,35 @@ function call(name, a) {
     case 'world.query': return query(a);
     default: return null;
   }
+}
+
+// EVIDENCE_PLAN=<JSON 文件>：控制证据包，每次调用都重读，测试可以中途改。
+//   fail：依次用在每次 prepare 上的错误码，用完即成功；usable / checks / alignment：照抄进证据；expired：所有编号都失效
+const evidencePlan = () => (process.env.EVIDENCE_PLAN ? JSON.parse(fs.readFileSync(process.env.EVIDENCE_PLAN, 'utf8')) : {});
+/** 600 行：比一次读回的 500 行多，用来测分页和成稿后的回查 */
+const PACK_ROWS = Array.from({ length: 600 }, (_, i) => ({ order: `WO-${i + 1}`, qty: 70_000 + i }));
+const packs = new Set();
+function prepareEvidence(a) {
+  const plan = evidencePlan();
+  const code = plan.fail?.shift();
+  if (code) fs.writeFileSync(process.env.EVIDENCE_PLAN, JSON.stringify(plan));
+  const id = `pack-${packs.size + 1}`;
+  packs.add(id);
+  return {
+    ok: true, protocol_version: V, pack_id: id, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    items: a.items.map((x, i) => (code ? { key: x.key, usable: 'no', code } : {
+      key: x.key, evidence_id: `E${i + 1}`, operation: x.operation, usable: plan.usable ?? 'yes', as_of: '2026-12-11T00:00:00Z',
+      collections: [{ path: 'items', count: PACK_ROWS.length }], cleaning: [], mapping: { version: '0.1', unmapped: [] },
+      alignment: plan.alignment ?? [], checks: plan.checks ?? [], digest: 'sha256:fixture',
+    })),
+  };
+}
+function readEvidence(a) {
+  const head = { ok: true, protocol_version: V, evidence_id: a.evidence_id, digest: 'sha256:fixture' };
+  if (a.path === undefined) return { ...head, data: { total: PACK_ROWS.length } };
+  const rows = PACK_ROWS.slice(a.offset, a.offset + a.limit);
+  const end = a.offset + rows.length;
+  return { ...head, path: a.path, rows, total: PACK_ROWS.length, next_offset: end < PACK_ROWS.length ? end : null };
 }
 
 /** world.query：按卡片里声明的参数严格校验，然后返回固定的样例数据。 */
