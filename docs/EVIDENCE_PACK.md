@@ -1,6 +1,6 @@
 # 证据包协议 `evidence_pack@1`（草案）
 
-> 状态：**草案 v0.5。MOM-MCP 已实现生成、检查、映射和口径核对状态，支持设备状态区间、计划工单和库存收发存三项，由部署方开启；AgentPod 已实现一致性检查和证据清单，并在 Native 分章写作里使用证据包（第 7 节）；分析原因、给建议和写在对话里的短报告，开启“取数与分析分段”后也使用（第 7.2 节，默认关闭）；简单查询、数据故事流程和 Pi 不使用。** 本文是 AgentPod 与世界服务（如 MOM-MCP）之间的契约，线上格式以本文为准。
+> 状态：**草案 v0.5。MOM-MCP 已实现生成、检查、映射和口径核对状态，支持设备状态区间、计划工单和库存收发存三项，以及由维护者导入的客户文件，由部署方开启；AgentPod 已实现一致性检查和证据清单，并在 Native 分章写作里使用证据包（第 7 节）；分析原因、给建议和写在对话里的短报告，开启“取数与分析分段”后也使用（第 7.2 节，默认关闭）；简单查询、数据故事流程和 Pi 不使用。** 本文是 AgentPod 与世界服务（如 MOM-MCP）之间的契约，线上格式以本文为准。
 > 位置：在 [World Protocol v1](WORLD_PROTOCOL.md) 和[能力卡片 v1.2](WORLD_CARD_V1_2.md) 上做加法，不改现有的 describe、observe、subscribe、query。
 
 ## 1. 要解决什么问题
@@ -76,7 +76,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 ### 4.1 清洗记录
 
-> 目前没有任何清洗规则被实现，`cleaning` 总是空数组。等接入真实来源、确认数据里有合计行或重复行后再加。
+> 目前只有 `drop_total_rows` 已实现，用于 MOM-MCP 的“客户文件”：导入客户导出的表格时去掉合计行。其他来源的 `cleaning` 为空数组，其余短码尚未使用。客户文件由维护者在 MOM-MCP 一侧导入，AgentPod 不会自动把附件传过去；写法见 [MOM-MCP 的 WORLD_PROTOCOL.md](https://github.com/Grant-Huang/MOM-MCP/blob/master/docs/WORLD_PROTOCOL.md)“客户文件”一节。
 
 `rule` 是固定短码，预留 `select_fields`、`filter_rows`、`drop_duplicates`、`drop_total_rows`、`convert_unit`、`aggregate`。删行要给 `removed`，换算要给 `from_unit` 和 `to_unit`。没有记录的改动视为实现错误。
 
@@ -242,7 +242,7 @@ C19、C20、C23 已在 `server/world/conformance.ts` 实现，只对声明了证
 ## 10. 实现顺序
 
 1. MOM-MCP：补来源实例标识，用一个已有读取操作跑通生成、读取和失效。**（已实现）**
-2. MOM-MCP：检查结果、映射版本和口径核对记录。**（已实现；清洗规则等接入真实来源后再加）**
+2. MOM-MCP：检查结果、映射版本和口径核对记录。**（已实现；清洗目前只用于客户文件，见 4.1）**
 3. AgentPod：分章写作先保存证据清单。**（已实现，见 7.1）**
 4. AgentPod：提交清单、总检查、补取一轮、按编号回查。**（已在 Native 分章写作实现，见第 7 节）**
 5. AgentPod：分析也先取数、后分析。**（已实现，默认关闭，见 7.2）**
