@@ -93,6 +93,8 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 前三种状态都带 `record_id`、`version`、`metric`（客户对指标的叫法）和 `definition`（客户的定义），报告说明口径时可以直接引用。核对人只留在世界服务的记录里，不返回。
 
+核对可以在 AgentPod 的“资产与能力 → 知识采集 → 指标口径核对”里做（`server/metricChecks.ts`），导出后由世界服务的维护者导入。导入时世界服务用现场卡片重新核对绑定、映射版本和字段说明，不符的拒绝。AgentPod 本机的核对记录不参与写报告时的判断，以世界服务返回的状态为准。
+
 ```json
 { "field": "items.state", "status": "confirmed", "record_id": "stop-time", "version": 2,
   "metric": "停机时长", "definition": "只算故障和维修，不含换型" }
