@@ -74,6 +74,7 @@ import { GlossaryPanel } from './GlossaryPanel';
 import { HeaderToast, type HeaderToastMessage } from './HeaderToast';
 import { WorldSettingsPanel } from './WorldSettingsPanel';
 import { AnalysisCatalogPanel } from './AnalysisCatalogPanel';
+import { KnowledgeCandidates } from './KnowledgeCandidates';
 import { KnowledgePanel } from './KnowledgePanel';
 import { WorkflowTemplatePanel } from './WorkflowTemplatePanel';
 import {
@@ -1627,7 +1628,12 @@ export function UnifiedSettingsModal({
           {surface === 'assets' && showAnalyses && onStartAnalysis && (
             <AnalysisCatalogPanel onStartAnalysis={onStartAnalysis} onPostToChat={onPostAnalysisToChat} settings={settings} />
           )}
-          {surface === 'assets' && showKnowledge && <KnowledgePanel />}
+          {surface === 'assets' && showKnowledge && (
+            <>
+              <KnowledgeCandidates settings={settings} />
+              <KnowledgePanel />
+            </>
+          )}
           <div className={surface === 'assets' && (showAnalyses || showKnowledge) ? 'hidden' : 'contents'}>
 
           {activeGroup === 'knowledge' && knowledgeSubTab !== 'glossary' && (
