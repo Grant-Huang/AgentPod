@@ -30,6 +30,9 @@ describe('一行里常驻的标签', () => {
   });
   it('结果被截断直接写在按钮上，优先于范围未声明；还没读取时不出现按钮', () => {
     assert.match(tags({ ...STATUS, evidence: [entry({ scoped: false }), entry({ truncated: true })] }), /数据范围：结果已截断/);
+    // 只读到一部分时也写在按钮上，优先于范围未声明；来源没说清楚时用“可能”
+    assert.deepEqual(summarizeEvidence([entry({ scoped: false, partial: 'more' })]), { label: '数据范围：仅部分数据', warn: true });
+    assert.deepEqual(summarizeEvidence([entry({ scoped: false, partial: 'maybe' })]), { label: '数据范围：可能不完整', warn: true });
     assert.deepEqual(summarizeEvidence([entry({ scoped: false })]), { label: '数据范围：未声明', warn: false });
     assert.deepEqual(summarizeEvidence([entry()]), { label: '数据范围', warn: false });
     assert.equal(summarizeEvidence([]), null);

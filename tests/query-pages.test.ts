@@ -1,7 +1,7 @@
 /** 必需区块的续页读取：读全、同一水位、有上限、读不完不冒充读完。 */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import type { DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { desktopBlockEngine, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
 import { once } from 'node:events';
 import type { AddressInfo } from 'node:net';
@@ -31,6 +31,24 @@ it('按游标读完并沿用原筛选条件', async () => {
   assert.deepEqual(r.data.items, [1, 2, 3, 4, 5]);
   assert.equal(r.data.next_cursor, null);
   assert.deepEqual(src.calls, [{ line: 'L1', cursor: 'a' }, { line: 'L1', cursor: 'b' }]);
+});
+
+it('来源同时给 has_more 与游标：以最后读到的一页为准，读完后不再说还有更多', async () => {
+  const more = (p: P, has_more: boolean): P => ({ ...p, data: { ...p.data, has_more } });
+  const first = more(page([1, 2], 'a'), true);
+  const done = await readRemainingPages(first, {}, 'items', pages({ a: more(page([3], null), false) }).read);
+  assert.deepEqual([done.data.items, done.data.has_more], [[1, 2, 3], false]);
+  assert.equal(desktopBlockEngine.readCoverage(done), null);
+  // 续页中途失败时仍如实说明没读完
+  const part = await readRemainingPages(first, {}, 'items', pages({ a: more(page([3], 'b'), true) }).read);
+  assert.match(desktopBlockEngine.readCoverage(part)!.text, /^仅前 3 条，还有更多/);
+});
+
+it('next_after_* 也跟随最后一页：读完后安灯墙照常显示，不残留首页的续页位置', async () => {
+  const first = { data: { items: [1, 2], next_offset: 2, next_after_no: 'W2' } as Record<string, unknown>, readSession: 's' };
+  const done = await readRemainingPages(first, {}, 'items', async () => ({ data: { items: [3], next_offset: null, next_after_no: null }, readSession: 's' }));
+  assert.deepEqual([done.data.items, done.data.next_after_no], [[1, 2, 3], null]);
+  assert.equal(desktopBlockEngine.readCoverage(done), null);
 });
 
 it('水位变化、续页失败、游标不前进、触顶时停下并保留游标', async () => {
