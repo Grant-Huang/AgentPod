@@ -628,7 +628,7 @@ export function formatDecisionsForPrompt(decisions: ReadonlyArray<DesignDecision
   return [
     '## 用户明确排除的内容（硬约束，优先于目标、假设和基准页面）',
     '以下对象不得出现在任何组件、图表、指标、表格列或联动里，也不要读取对应字段；共享接口的回包里带有这些字段时直接忽略。目标或假设里的说明与此冲突时，以本节为准。',
-    ...excluded.map(({ target, restored }) => `- ${target}${restored.length ? `（用户已单独恢复，可以出现：${restored.join('、')}）` : ''}`),
+    ...excluded.map(({ target, restored }) => `- ${target}${restored.length ? `（用户已单独恢复，可以连同它需要的字段一起出现：${restored.join('、')}）` : ''}`),
   ].join('\n');
 }
 
@@ -980,7 +980,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     const fieldWorlds = await listDesktopWorldOptions(params.reg, { fullFields: true });
     feedbackBlock = formatDesignFeedback(buildDesignFeedback(prevSpec, prior, fieldWorlds, prevRevision));
   }
-  const decisions = decisionsForTurn(prevSpec.decisions, params.messages, prevRevision);
+  const decisions = decisionsForTurn(prevSpec.decisions, params.messages, prevRevision, prevSpec);
   const contextBlock = [
     ...(decisions.length ? ['用户决定 decisions 必须遵守，exclude 表示立即删除对应指标、组件、区块及专属绑定，保留其他项目，不得原样返回或重新添加，restore 表示用户撤销排除。不得自行改写决定。goal 和 assumptions 与决定冲突时以决定为准。'] : []),
     ...(feedback ? ['## 上轮试读反馈（仅供纠错）\n' + feedback.details] : []),
@@ -1707,7 +1707,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   for (const b of missingBlockPlaceholders(html, approvedSpec.blocks)) {
     warnings.push(`页面缺少必需区块「${b.label}」的占位 data-ap-block="${b.id}"，固化会被拒绝，请让设计助手补上。`);
   }
-  const readded = excludedInPage(html, approvedSpec.decisions);
+  const readded = excludedInPage(html, approvedSpec.decisions, approvedSpec.blocks);
   if (readded.length > 0) {
     warnings.push(`页面仍包含已排除的内容（${readded.join('、')}），固化会被拒绝，请让设计助手移除。`);
   }

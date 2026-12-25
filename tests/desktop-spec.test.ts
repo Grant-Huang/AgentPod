@@ -1206,20 +1206,21 @@ describe('#306 W2 设计决定', () => {
     assert.deepEqual(excludedInPage('<script>cell.textContent = row.OEEValue;</script>', decisionsForTurn([], [user('去掉 OEE')], 4)), ['oee']);
   });
 
-  it('W2 一句排除多项：逐项成为硬约束，可单独恢复，组合组件不误拆', async () => {
+  it('W2 一句排除多项：能对上规格里的名称才逐项拆开，可单独恢复', async () => {
     const { applyExplicitRemoval, decisionsForTurn } = await import('../server/desktopDecisions.ts');
-    const excluded = (text: string) => decisionsForTurn([], [user(text)], 4).map(d => d.target);
+    const now = spec({ metrics: ['OEE', '当班良率', '不良率', '不合格数', '产量'] });
+    const excluded = (text: string) => decisionsForTurn([], [user(text)], 4, now).map(d => d.target);
     for (const text of ['去掉 OEE 和良率', '去掉 OEE、良率', '不要 OEE 指标以及良率指标', 'OEE 和良率都先别放了']) {
       assert.deepEqual(excluded(text), ['oee', '良率'], text);
     }
-    // 指向一个组合组件，或夹带另一个动作：不猜，按原话保留
-    for (const text of ['去掉 OEE 和良率的对比图', '去掉 OEE 和增加产量']) {
-      assert.equal(decisionsForTurn([], [user(text), last], 4)[0].kind, 'instruction', text);
-    }
-    // 只恢复其中一项；存盘重开后另一项的原话不能把它重新排除
-    const both = decisionsForTurn([], [user('去掉 OEE 和良率')], 4);
-    const one = decisionsForTurn(both, [user('恢复 OEE')], 5);
-    for (const saved of [one, decisionsForTurn(JSON.parse(JSON.stringify(one)), [], 0)]) {
+    // “不良率”以“不”开头，仍是名称
+    assert.deepEqual(excluded('去掉 OEE 和不良率'), ['oee', '不良率']);
+    assert.deepEqual(excluded('去掉不良率、不合格数'), ['不良率', '不合格数']);
+    // 只恢复其中一项；存盘重开、重放历史后，另一项的原话都不能把它重新排除
+    const both = decisionsForTurn([], [user('去掉 OEE 和良率')], 4, now);
+    const talk = [user('去掉 OEE 和良率'), user('恢复 OEE')];
+    const one = decisionsForTurn(both, talk, 5, spec({ metrics: ['产量'] }));
+    for (const saved of [one, decisionsForTurn(JSON.parse(JSON.stringify(one)), [], 0), decisionsForTurn(one, [...talk, last], 6, now)]) {
       assert.deepEqual(saved.map(d => [d.target, d.kind]), [['oee', 'restore'], ['良率', 'exclude']]);
     }
     // 模型原样返回时由服务端移除：全被排除的组合组件删掉，含其他内容的保留给判定处理
@@ -1227,37 +1228,77 @@ describe('#306 W2 设计决定', () => {
     assert.deepEqual(applyExplicitRemoval(prev, '去掉 OEE 和良率', 4)!.metrics, ['OEE 与能耗', '完工率']);
   });
 
-  it('W2 排除后单独恢复更具体的一项：只放行这一项，再次排除时例外失效', async () => {
-    const { decisionsForTurn, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+  it('W2 对不上名称的说法不拆，用户要保留的指标不受影响', async () => {
+    const { applyExplicitRemoval, decisionsForTurn, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const now = spec({ metrics: ['产量', '良率', '库存', '夜班', '计划', '实际'], sections: [] });
+    for (const text of ['除了产量和良率都不要放', '不要分开显示产量和良率', '不要合并产量和良率', '不要拆分产量与良率', '隐藏产量和良率图例',
+      '去掉计划与实际差异', '不用区分白班和夜班', '去掉产量与良率双轴图', '去掉 OEE 和良率的对比图', '去掉良率和增加产量',
+      '我想看产量、良率、库存别放', '去掉库存和把产量移到最上面']) {
+      const d = decisionsForTurn([], [user(text)], 4, now);
+      assert.equal(reintroducesExcluded(now, d), false, text + JSON.stringify(d));
+      assert.equal(applyExplicitRemoval(now, text, 4), undefined, text);
+    }
+    // 指名一张组合图：整张图是一条硬约束，单个指标保留；连接词、空格或“图”字不同也认得
+    const [block] = spec().blocks;
+    for (const label of ['产量与良率对比图', '产量和良率对比', '产量 与 良率对比图']) {
+      const prev = spec({ metrics: ['产量', '良率'], blocks: [block, { ...block, id: 'b9', label }] });
+      const next = applyExplicitRemoval(prev, '去掉产量与良率对比图', 4)!;
+      assert.deepEqual([next.metrics, next.blocks.map(b => b.id)], [['产量', '良率'], [block.id]], label);
+      const d = decisionsForTurn([], [user('去掉产量与良率对比图')], 4, prev);
+      assert.deepEqual([reintroducesExcluded(prev, d), reintroducesExcluded(next, d)], [true, false], label);
+    }
+    // 历史重放不随规格改变意思：当时指组合图，后来加了同名单项也不能追溯排除
+    const old = decisionsForTurn([], [user('去掉产量和良率')], 1, spec({ metrics: ['产量与良率'] }));
+    const later = decisionsForTurn(old, [user('去掉产量和良率'), user('不要显示库存')], 2, spec({ metrics: ['产量', '良率'] }));
+    assert.equal(reintroducesExcluded(spec({ metrics: ['产量', '良率'] }), later), false);
+    const unsaved = decisionsForTurn([], [user('去掉产量、良率'), last], 2, spec({ metrics: ['产量', '良率'] }));
+    assert.deepEqual(unsaved.map(d => d.kind), ['instruction']);
+  });
+
+  it('W2 排除后单独恢复更具体的一项：连同它的字段放行，再次排除时例外失效', async () => {
+    const { decisionsForTurn, excludedInPage, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
     const { formatDecisionsForPrompt } = await import('../server/desktopDesigner.ts');
     const hits = (d: ReturnType<typeof decisionsForTurn>, metric: string) => reintroducesExcluded(spec({ metrics: [metric] }), d);
     const off = decisionsForTurn([], [user('去掉产量')], 1);
-    const back = decisionsForTurn(off, [user('去掉产量'), user('恢复产量趋势')], 2);
-    // 存盘重开后仍按先后生效
-    for (const d of [back, decisionsForTurn(JSON.parse(JSON.stringify(back)), [], 0)]) {
-      for (const m of ['产量趋势', '当班产量趋势']) assert.equal(hits(d, m), false, m);
-      for (const m of ['产量', '产量统计', '产量趋势、产量']) assert.equal(hits(d, m), true, m);
+    for (const say of ['恢复产量趋势', '恢复产量趋势图']) {
+      const back = decisionsForTurn(off, [user('去掉产量'), user(say)], 2);
+      // 存盘重开后仍按先后生效
+      for (const d of [back, decisionsForTurn(JSON.parse(JSON.stringify(back)), [], 0)]) {
+        for (const m of ['产量趋势', '产量趋势图', '当班产量趋势', '产量走势']) assert.equal(hits(d, m), false, say + m);
+        for (const m of ['产量', '产量统计', '产量趋势、产量']) assert.equal(hits(d, m), true, say + m);
+      }
+      assert.match(formatDecisionsForPrompt(back), /- 产量（用户已单独恢复，可以连同它需要的字段一起出现：产量趋势/);
+      const again = decisionsForTurn(back, [user('去掉产量'), user(say), user('去掉产量')], 3);
+      assert.equal(hits(again, '产量趋势'), true);
     }
-    assert.match(formatDecisionsForPrompt(back), /- 产量（用户已单独恢复，可以出现：产量趋势）/);
-    // 先分别排除两项、再恢复更具体的一项，存盘重开后例外仍在
+    // “恢复产量图”不等于把产量整类放回
+    assert.equal(hits(decisionsForTurn(off, [user('恢复产量图')], 2), '产量'), true);
     const both = decisionsForTurn(decisionsForTurn([], [user('去掉产量趋势'), user('去掉产量')], 1), [user('恢复产量趋势')], 2);
     assert.equal(hits(decisionsForTurn(JSON.parse(JSON.stringify(both)), [], 0), '产量趋势'), false);
-    const again = decisionsForTurn(back, [user('去掉产量'), user('恢复产量趋势'), user('去掉产量')], 3);
-    assert.equal(hits(again, '产量趋势'), true);
-    assert.equal(hits(decisionsForTurn([], [user('去掉 OEE'), user('恢复OEE趋势')], 2), 'OEE 趋势'), false);
+
+    // 带真实字段的区块：恢复的图能用自己的字段，规格与页面核验一致；别的区块和别的写法仍被拦
+    const oee = decisionsForTurn([], [user('去掉 OEE'), user('恢复OEE趋势')], 2);
+    const [base] = spec().blocks;
+    const trend = { ...base, id: 'oee_trend', label: 'OEE 趋势', columns: [{ key: 'oee', label: 'OEE' }] };
+    const other = { ...trend, id: 'b8', label: '设备明细' };
+    assert.equal(reintroducesExcluded(spec({ blocks: [base, trend] }), oee), false);
+    assert.equal(reintroducesExcluded(spec({ blocks: [trend, other] }), oee), true);
+    const page = "<script>draw({ dataKey: 'oee' }); x = row.oee;</script>";
+    assert.deepEqual(excludedInPage(page, oee, [trend]), []);
+    assert.deepEqual(excludedInPage(page, oee, [other]), ['oee']);
+    assert.deepEqual(excludedInPage('<script>x = row.oeeRate;</script>', oee, [trend]), ['oee']);
   });
 
-  it('W2 “不良率”是名称不是动作；前半句要看的不当成排除；长串空白不拖慢解析', async () => {
-    const { decisionsForTurn } = await import('../server/desktopDecisions.ts');
-    const excluded = (text: string) => decisionsForTurn([], [user(text), last], 4).map(d => d.target);
-    assert.deepEqual(excluded('去掉 OEE 和不良率'), ['oee', '不良率']);
-    assert.deepEqual(excluded('去掉不良、不合格数'), ['不良', '不合格数']);
-    for (const text of ['我想看产量、良率、OEE 别放', '去掉 OEE 和把产量移到最上面', '去掉 OEE 和不要产量']) {
-      assert.deepEqual(excluded(text), [''], text);
-    }
+  it('W2 长输入不拖慢解析和页面核验；编号副本只认一位数字', async () => {
+    const { decisionsForTurn, excludedInPage, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
     const start = performance.now();
-    for (const text of ['去掉a' + ' '.repeat(5000) + '，b', '表格' + ' '.repeat(5000) + '，去掉']) excluded(text);
-    assert.ok(performance.now() - start < 1000, '解析耗时随空白长度失控');
+    for (const text of ['去掉a' + ' '.repeat(5000) + '，b', '表格' + ' '.repeat(5000) + '，去掉']) decisionsForTurn([], [user(text)], 1);
+    const off = decisionsForTurn([], [user('去掉产量')], 1);
+    excludedInPage(`<script>x({ title: '${'当前'.repeat(2000)}甲${'趋势'.repeat(2000)}' })</script>`, off);
+    assert.ok(performance.now() - start < 1000, '耗时随长度失控');
+    const iso = decisionsForTurn([], [user('去掉 iso')], 1);
+    assert.equal(reintroducesExcluded(spec({ metrics: ['ISO9001 状态'] }), iso), false);
+    assert.equal(reintroducesExcluded(spec({ metrics: ['iso2'] }), iso), true);
   });
 
   const oeeBinding = { worldId: 'mes', operationId: 'wo_detail', label: '设备 OEE 总览', reason: '读设备' };
