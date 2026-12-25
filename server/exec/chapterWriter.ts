@@ -215,6 +215,7 @@ function requireCards(draft: Draft, cards: Card[]): Draft {
     throw Error('第 ' + bare.join('、') + ' 章没有用 cards 列出有效的要点编号');
   return { ...draft, outline: items, cards };
 }
+const chapterRange = (plan: Plan) => '必须是 ' + plan.minChapters + ' 到 ' + plan.maxChapters + ' 章';
 function outline(data: any, plan: Plan): Draft {
   // 只让模型列大纲时，它会把标题也写成“某某报告大纲”
   const title = text(data.title).replace(/(\S{2,})大纲$/, '$1');
@@ -233,14 +234,16 @@ function outline(data: any, plan: Plan): Draft {
       };
     })
     : [];
-  if (
-    !title ||
-    items.length < plan.minChapters ||
-    items.length > plan.maxChapters ||
-    items.some((c) => !c.heading) ||
-    new Set(items.map((c) => c.heading)).size !== items.length
-  )
-    throw Error('大纲缺少标题、章节重复或章节数不符合篇幅要求');
+  // 逐条写明错在哪、上限是多少：只说“不符合要求”，模型重试时会原样再错一次
+  const headings = items.map((c) => c.heading);
+  const wrong = [
+    !title && '缺少 title',
+    items.length < plan.minChapters && '只有 ' + items.length + ' 章，' + chapterRange(plan),
+    items.length > plan.maxChapters && '有 ' + items.length + ' 章，' + chapterRange(plan) + '，请合并内容相近的章节，不要丢掉要点',
+    headings.some((h) => !h) && '有章节缺少 heading',
+    ...new Set(headings.filter((h, i) => h && headings.indexOf(h) !== i).map((h) => '章名「' + h + '」重复')),
+  ].filter(Boolean);
+  if (wrong.length) throw Error('大纲不符合要求：' + wrong.join('；'));
   // 结构和点名事项由提问决定，不采用模型写的
   const report = plan.structure === 'report';
   return {
@@ -356,7 +359,8 @@ function reviewProblems(data: any) {
   // 有的模型把每条意见写成对象，取其中的文字；直接忽略会被当成“没有问题”
   const items = data.problems.map((x: unknown) =>
     x && typeof x === 'object' ? Object.values(x).filter((v) => typeof v === 'string').join('：') : x);
-  return strings(items, 160).slice(0, 8);
+  // 真实意见常有两三百字，关键的“漏了什么”往往写在后半句，截短了就改不对
+  return strings(items, 400).slice(0, 8);
 }
 /** 审核意见常引用原文，字符串里夹着没转义的双引号会让 JSON 失效；首尾完整时按条目边界取出 */
 function reviewObject(raw: string) {
@@ -1018,7 +1022,7 @@ export async function writeChapters(p: {
     }
     const revise = async (label: string, reason: string) => {
       const first: Draft = draft!;
-      const request = '返回单个 JSON 对象，结构与原大纲相同。' + reason + '\n原大纲 ' +
+      const request = '返回单个 JSON 对象，结构与原大纲相同，' + chapterRange(plan) + '；要拆章而章数已满时，先合并别的章节，或在原章里补足内容和字数。' + reason + '\n原大纲 ' +
           JSON.stringify({
             title: first.title, terms: first.terms, hooks: first.hooks, shared: first.shared, lengthReason: first.lengthReason,
             outline: first.outline.map(({ keep, ...x }) => (keep === undefined ? x : { ...x, reuse: keep + 1 })),
@@ -1043,7 +1047,8 @@ export async function writeChapters(p: {
       const problems = await optional(ask(
         reviewer,
         '审核大纲',
-        '返回单个 JSON 对象 {"problems":["问题"]}，没有问题返回空数组。对照原文检查大纲：漏掉的重要观点、原文没有的关系、过度推论、没有按后文修正。把两段原文说成矛盾或因果的，核对说的是不是同一件事。' + structureRules(plan.structure) +
+        '返回单个 JSON 对象 {"problems":["问题"]}，没有问题返回空数组。对照原文检查大纲：漏掉的重要观点、原文没有的关系、过度推论、没有按后文修正。把两段原文说成矛盾或因果的，核对说的是不是同一件事。' +
+          '全文' + chapterRange(plan) + '，现在是 ' + draft.outline.length + ' 章；建议拆章时不能超过上限，已到上限就写明合并哪几章，或给原章加字数。' + structureRules(plan.structure) +
           (plan.topics ? '提问点名要写：' + plan.topics.join('、') + '。没有章节直接回答的要报。' : '') + '\n' +
           overview + '大纲 ' + JSON.stringify({ terms: draft.terms, hooks: draft.hooks, outline: draft.outline }) + '\n未被任何章节使用的要点\n' +
           cardList(cards.filter((c) => !used.includes(c)), 4000) + (whole ? '\n资料全文。大纲里的案例、公司动向和结论在全文里找不到依据的都要报\n' + whole : '\n章节引用的原段落\n' + passages(docs, used, limit)),
@@ -1058,7 +1063,10 @@ export async function writeChapters(p: {
     if (structure.length || opinions.length) {
       const first = draft;
       draft = await optional(revise('按审核意见修改大纲', '审核发现以下问题，请修改大纲：' + [...structure, ...opinions].join('；')), first);
-      const outcome = draft === first ? '修改失败，沿用原大纲' : '已修改一次（未复审）';
+      // 没改成时把意见原样交代给用户：里面常有漏掉的内容，只说“修改失败”看不出缺了什么
+      const outcome = draft === first
+        ? '修改失败，沿用原大纲，这些意见没有落实：' + [...structure, ...opinions].map((x, i) => (i + 1) + '. ' + x).join('；')
+        : '已修改一次（未复审）';
       state.reviewed.push([opinions.length ? '大纲审核提出 ' + opinions.length + ' 条意见' : '', structure.length ? '代码检查出大纲 ' + structure.length + ' 处结构问题' : ''].filter(Boolean).join('、') + '，' + outcome);
     }
     // 有整轮提问没被任何章节用到时，让模型改一次大纲；改不好就保留原大纲并在交付说明里写明

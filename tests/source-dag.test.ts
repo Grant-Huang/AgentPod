@@ -781,6 +781,17 @@ it('报告结论先行：不要承接和过渡，第一章按定稿更新；没�
   assert.doesNotMatch(run.delta, /没有单独成章/);
 });
 
+it('大纲改后超过章数上限：重试时写明上限；仍改不成就把没落实的意见写进交付说明', async (t) => {
+  const missing = reportOutline([[2], [1], [], []]);
+  const many = JSON.stringify({ title: '报告', outline: Array.from({ length: 40 }, (_, i) => ({ heading: '章' + i, focus: '回答' + i, claim: '成立' + i, doc: 1, line: 1, cards: [1], answers: [1] })) });
+  const run = await runReport(t, [missing, many, many]);
+  const [first, retry] = run.fake.calls.filter((c) => c.text.includes('\n原大纲 '));
+  assert.match(first.text, /必须是 \d+ 到 \d+ 章；要拆章而章数已满时，先合并别的章节/);
+  assert.match(retry.text, /上次输出不可用：大纲不符合要求：有 40 章，必须是 \d+ 到 \d+ 章，请合并/);
+  assert.match(run.fake.calls.find((c) => c.text.includes('对照原文检查大纲'))!.text, /全文必须是 \d+ 到 \d+ 章，现在是 4 章/);
+  assert.match(run.delta, /沿用原大纲，这些意见没有落实：1\. .*反感点/);
+});
+
 it('点名的事没有章节回答时改大纲；输出不可用重试一次，仍漏则写明', async (t) => {
   const missing = reportOutline([[2], [1], [], []]);
   // 第一次大纲漏了“反感点”（写在第一章不算）；修改时先给出多余的 JSON，重试后补上
