@@ -24,7 +24,7 @@ import { tasteSimilarity } from './cognition.ts';
 import { modelObject } from './exec/modelOutput.ts';
 import { invokeGatewayModel } from './gateway.ts';
 import { isPlainObject, JsonFileError, readJsonFile, writeJsonFile } from './jsonFile.ts';
-import { getWorldRegistry, ReferenceLedger, runWorldTool, WorldError, type CardField, type CardOperation } from './world/index.ts';
+import { getWorldRegistry, isKnowledgeOperation, ReferenceLedger, runWorldTool, WorldError, type CardField, type CardOperation } from './world/index.ts';
 
 const LABEL = '指标口径核对';
 /** 一次交给模型比较的查询数。更多时按文字相似度取前面的，并告诉用户还有多少没比较 */
@@ -80,7 +80,7 @@ async function readableQueries(): Promise<{ sources: Source[]; unavailable: stri
       if ('unavailable' in world) throw new Error('unavailable');
       const { caps, operations } = await registry.visibleOperations(world.worldId);
       for (const operation of operations) {
-        if (operation.kind !== 'query' || operation.status === 'not_connected' || !operation.fields?.length) continue;
+        if (operation.kind !== 'query' || operation.status === 'not_connected' || isKnowledgeOperation(operation) || !operation.fields?.length) continue;
         sources.push({
           worldId: world.worldId, worldLabel: world.label, operation,
           inEvidencePack: caps.card?.evidence?.operations.includes(operation.id) ?? false,
