@@ -336,6 +336,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── desktopSuggestions.ts  # 分析建议：按配方组规格并用真实数据核验
 │   ├── desktopProposals.ts    # AI 提议的分析：模型给候选，服务端限制参数并逐条试读
 │   ├── desktopDecisions.ts    # 设计会话里明确排除与恢复的决定
+│   ├── desktopIntent.ts       # 由模型判断用户要去掉或恢复什么，结果交服务端核对
 │   ├── desktopDeviceList.ts   # 桌面专属会话的设备清单
 │   ├── desktopEquipment.ts    # 设备总览与状态区间的只读快照
 │   ├── desktopEvidence.ts     # 固化前预览证据的签发与校验
