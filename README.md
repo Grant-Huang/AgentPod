@@ -283,6 +283,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 | `AGENTPOD_SITE_CALENDAR_FILE` | 站点班次配置路径（默认跟随世界清单目录下的 `.agentpod_site_calendar.json`）。缺配置时停止班次判断 | 环境变量 |
 | `AGENTPOD_KNOWLEDGE_FILE` | 规范与访谈存储路径（默认跟随世界清单目录下的 `.agentpod_knowledge.json`） | 环境变量 |
 | `AGENTPOD_KNOWLEDGE_CANDIDATES_FILE` | 从会话提取的知识候选存储路径（默认 `.agentpod_knowledge_candidates.json`） | 环境变量 |
+| `AGENTPOD_METRIC_CHECKS_FILE` | 指标口径核对记录存储路径（默认 `.agentpod_metric_checks.json`） | 环境变量 |
 | `AGENTPOD_WORKFLOW_FILE` | 可审核工作流模板存储路径（默认 `.agentpod_workflow_templates.json`） | 环境变量 |
 | `AGENTPOD_WORKFLOW_FIXTURE` | 当班核查假源样例文件。未设置时使用内置样例，不连接真实 MOM | 环境变量 |
 | `AGENTPOD_FIXED_NOW_FILE` | 可选。文件内容是一条带偏移的 ISO 时刻，班次解析和本轮分析固定使用它。未设置时用服务端墙钟。只用于换班回归，生产不要设置 | 环境变量 |
@@ -317,6 +318,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── analysisCatalog.ts     # 可做的分析：目录、可用状态与只读运行
 │   ├── knowledgeStore.ts      # 规范、访谈和纠错的本机存储与接口
 │   ├── knowledgeCandidates.ts # 从会话提取知识候选：核对原话、去重、确认和导出
+│   ├── metricChecks.ts        # FDE 取数引导：按指标找字段、试读、记录口径核对、导出给 MOM-MCP
 │   ├── watch.ts               # 站内只读检查的订阅与接口
 │   ├── clock.ts               # 服务端当前日期与时区
 │   ├── search.ts              # 联网检索的参数推断、去重与排序
@@ -415,6 +417,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析列表：按业务域搜索，默认只展示已验证可用项
 │       ├── KnowledgePanel.tsx           # 资产中心的知识与规则
 │       ├── KnowledgeCandidates.tsx      # 资产中心的知识候选：整理会话，FDE 确认、忽略和导出
+│       ├── MetricChecks.tsx             # 资产中心的指标口径核对：找字段、试读、记下是否一致
 │       ├── CorrectionAction.tsx         # 选段纠错入口
 │       ├── WatchPanel.tsx               # 首页的站内只读检查
 │       ├── RoutingReportPanel.tsx       # 设置页的路由报表
@@ -469,6 +472,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - `.agentpod_site_calendar.json`：维护者站点班次（固定偏移、生产日起点、班次起止）。缺这个文件、没有匹配、匹配到多份或配置无效时停止班次判断，不按浏览器时区推算。可用 `AGENTPOD_SITE_CALENDAR_FILE` 指定路径
 - `.agentpod_knowledge.json`：规范条款、访谈任务和纠错记录。可用 `AGENTPOD_KNOWLEDGE_FILE` 指定路径。会话纠错默认不落盘，确认后仅将必要片段转为有编号的访谈，审核规则另行创建
 - `.agentpod_knowledge_candidates.json`：从会话提取的知识候选、用户原话和整理进度，未加密。可用 `AGENTPOD_KNOWLEDGE_CANDIDATES_FILE` 指定路径。删除会话不会删掉已提取的候选和其中的原话
+- `.agentpod_metric_checks.json`：指标口径核对记录，含指标名称、客户定义、核对人和核对时的字段说明，不含试读到的数据，未加密。可用 `AGENTPOD_METRIC_CHECKS_FILE` 指定路径
 - `.agentpod_workflow_templates.json`：可审核工作流模板和运行记录。可用 `AGENTPOD_WORKFLOW_FILE` 指定路径。当班核查默认使用本机假源样例
 - `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据。文件存在但读不出来（损坏、结构不对、无读权限）时，认知写入全部拒绝、原文件保持不动；对话照常使用默认准则，设置页「记忆与词典」显示原因。修复或移走文件后无需重启。保存失败时报错，内存里的数据不变
 - `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）。损坏时会议转写不做标注，设置页显示原因
@@ -495,6 +499,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **对话与评测**：`POST /api/chat/stream`（SSE 流式执行，支持 `conversationId` / `messageId` / `detach` / `supersedes`（追问合并重做要取代的任务 ID）；`enterpriseAssets: "none"` 表示本轮不使用企业资产）、`POST /api/session/summarize-title`、`POST /api/ab/plan`（隔离规划）、`POST /api/ab/judge`（确认后评分）
 - **知识与规则**：`GET /api/knowledge` 读取条款、访谈和纠错；`POST /api/knowledge/evaluate` 按事件时间或当前时间判定；`POST /api/knowledge/corrections` 默认不把会话纠错写入知识库，`persist` 为真时进入待审核并可挂到已有访谈；`POST /api/knowledge/corrections/annotate` 批量标注；`POST /api/knowledge/corrections/:id/withdraw` 撤回；`POST /api/knowledge/interviews`、`POST /api/knowledge/interviews/:id` 新建和更新访谈任务；`POST /api/knowledge/rules` 新建候选规则；`POST /api/knowledge/rules/:id/:version/:action` 批准（`approve`）或撤回（`withdraw`）；`POST /api/knowledge/checklist` 从 SOP 文本提取核查清单；`POST /api/knowledge/corrections/:id/confirm` 须带单位、阈值和边界后才生成候选规则
 - **知识候选**：`GET /api/knowledge/candidates` 读取候选和未整理的会话数；`POST /api/knowledge/candidates/scan` 用轻量模型整理一段会话，返回剩余会话数；`POST /api/knowledge/candidates/:id/:action` 确认（`confirm`，可同时改文字，须写适用范围；与已确认的同主题时返回 409，带 `acceptRelated` 才放行）、忽略（`dismiss`）或退回（`reopen`）；`GET /api/knowledge/candidates/export` 导出已确认的知识，不含会话信息和原话
+- **指标口径核对**：`POST /api/knowledge/metric-checks/search` 按指标名称和客户定义，用轻量模型从各来源的能力卡片里找最多 3 个候选字段，没有合适的返回连接器任务说明；`POST /api/knowledge/metric-checks/trial` 只读试读几条，不落盘；`GET /api/knowledge/metric-checks` 读取核对记录和是否仍有效；`POST /api/knowledge/metric-checks` 记下一致或不一致，同一指标同一字段再次核对会覆盖原记录；`DELETE /api/knowledge/metric-checks/:id` 删除；`GET /api/knowledge/metric-checks/export` 导出仍有效、且证据包会用到的记录，由 MOM-MCP 的 `scripts/evidence_alignment.py import` 登记
 - **可审核工作流**：`GET /api/workflows` 读取模板和运行记录；`POST /api/workflows/extract` 从 SOP、成功任务或已确认专家条件生成候选并返回相似流程；`POST /api/workflows/:id/:version/trial|publish|derive|disable`；`POST /api/workflows/:id/:version/run` 按产线、班次和工单运行。`mode: "desktop_refresh"` 只返回未写入。当班查询使用本机假源样例，真实 MOM 部署未接入
 - **可做的分析**：`GET /api/analyses` 返回版本化分析目录和当前可用状态；`POST /api/analyses/:id/run` 按卡片要求传入范围，例如 `{"line":"LINE-A","shift":"SHIFT-0","local_date":"2026-03-08"}`，开班日期按站点时间核对。返回来源、时间、明细及基于当前分配的 `capacity`。缺基线返回 `cannot_compute`。关闭对应查询、换源后未重新验证或选择 `enterpriseAssets: "none"` 时拒绝运行。缺班历、无匹配、多重匹配或配置无效时，目录标为部分可用，快照仍可按已给范围读取，班次判断停止；缺少产线时先要求补产线。同一轮不重复查询同一班次快照。班次达成偏差（`shift-attainment`）须给齐产线、班次、开班日期，返回 `facts`、`clues`、`gaps`、`notes` 和 `evidence`，返回里的 `reportId` 可交给 `POST /api/analyses/shift-attainment/narrate`（`{reportId, settings}`），得到核对过的会话叙述 `markdown`；报告只留在进程内存，过期返回 404。见 [场景设计](docs/SHIFT_ATTAINMENT_SCENARIO.md)。隔离仿真检查使用 `node scripts/check-mom-analysis.mjs <mom-mcp 可执行文件> <MOM-MCP #468 positive/binding.json>`，仅用于该回归夹具
 - **站内只读检查（#270）**：`GET /api/watch` 读取当前订阅，`POST /api/watch` 按 `action` 启动、检查或停用；请求带当前订阅 `id`，不一致返回 409。规则见[站内只读检查](#站内只读检查270)

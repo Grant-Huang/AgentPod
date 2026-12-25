@@ -75,6 +75,7 @@ import { HeaderToast, type HeaderToastMessage } from './HeaderToast';
 import { WorldSettingsPanel } from './WorldSettingsPanel';
 import { AnalysisCatalogPanel } from './AnalysisCatalogPanel';
 import { KnowledgeCandidates } from './KnowledgeCandidates';
+import { MetricChecks } from './MetricChecks';
 import { KnowledgePanel } from './KnowledgePanel';
 import { WorkflowTemplatePanel } from './WorkflowTemplatePanel';
 import {
@@ -1630,6 +1631,7 @@ export function UnifiedSettingsModal({
           )}
           {surface === 'assets' && showKnowledge && (
             <>
+              <MetricChecks settings={settings} />
               <KnowledgeCandidates settings={settings} />
               <KnowledgePanel />
             </>
