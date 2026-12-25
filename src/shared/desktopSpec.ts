@@ -37,8 +37,8 @@ export interface DesignDecision {
   revision: number;
   /** 只指名称恰好是它的分区、指标或区块；用户从多处里只选了其中一处时使用 */
   exact?: true;
-  /** 只指这个区块（id）里的该列 */
-  block?: string;
+  /** 只指这个区块里的该列。区块 id 和名称都由规划模型重写，所以连同来源一起记下，才认得出是同一张表 */
+  block?: { id: string; label: string; source: string };
 }
 
 /** 名称对不准或出现在多处时，服务端给用户的选项；选中后才记下对应的决定，不选就作废 */

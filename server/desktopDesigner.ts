@@ -1,7 +1,7 @@
 import { formatSuggestionsForPrompt } from '../src/shared/desktopSuggestions.ts';
 import { generateProposals, isProposalId, PROPOSAL_INSTRUCTION, proposalPrompts, startProposal, storedProposals } from './desktopProposals.ts';
 import { startSuggestion, SuggestionInputError, verifiedSuggestions, type SuggestionRequest } from './desktopSuggestions.ts';
-import { addDecisions, applyExplicitRemoval, describeExcluded, dropOrphanedBindings, excludedInPage, excludedParts, exclusions, newlyExcluded, pickedByClick, resolveIntents, savedChoices, savedDecisions } from './desktopDecisions.ts';
+import { acceptAnswers, addDecisions, applyExplicitRemoval, describeExcluded, dropOrphanedBindings, excludedInPage, excludedParts, exclusions, newlyExcluded, pickedByClick, resolveIntents, savedChoices, savedDecisions } from './desktopDecisions.ts';
 import { judgeIntents } from './desktopIntent.ts';
 /**
  * 制造运营工作桌面 · G-UI 设计与重设计引擎（`server/desktopDesigner.ts`）。
@@ -829,6 +829,9 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
   }
 }`;
 
+/** 判断“去掉 / 恢复”时，说明、名称清单和输出要预留的额度 */
+const JUDGE_RESERVED_TOKENS = 12_000;
+
 /** 无原生计量时按 UTF-8 字节估算，另留消息框定和策略余量。 */
 export function estimateDesignRequestTokens(parts: Array<string>): number {
   return parts.reduce((sum, text) => sum + Buffer.byteLength(text) + 8, 0);
@@ -1017,6 +1020,8 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const saved = prevSpec.decisions ?? [];
   // 上一轮由服务端加的选择题只问一次，不让规划模型照抄
   const pending = prevSpec.pendingChoices ?? [];
+  // 还没判断这句话就要停下时，原样带回选择题，用户重发仍能作答
+  const heldSpec: DesktopDesignSpec = { ...prevSpec };
   delete prevSpec.pendingChoices;
   prevSpec.questions = prevSpec.questions.filter(q => !pending.some(c => c.question === q.text));
 
@@ -1169,53 +1174,68 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       active => countLocalDesignTokens(designEndpoint(params.endpoint), TURN_SYSTEM_INSTRUCTION, assemble(active), params.signal),
     outputTokens, contextWindow, margin: policy.margin,
   });
+  // 先由模型判断这句话有没有要求去掉或恢复内容，再由服务端核对；判断不出来就停下，不能当作没有要求
+  const userMessage = messages[messages.length - 1].text;
+  const stopTurn = (reply: string, spec: DesktopDesignSpec, over: Parameters<typeof baseEarlyDiag>[0] =
+    { candidate: 'invalid', parseFallback: false, truncated: false, retried: false, fallbackRetried: false }, blocker = reply): DesignTurnResult => ({
+    reply, spec, specRevision: JSON.stringify(spec) === JSON.stringify(heldSpec) ? prevRevision : prevRevision + 1,
+    readiness: { state: 'blocked', blockers: [blocker], dataGaps: prevSpec.dataGaps },
+    diagnostics: baseEarlyDiag(over), usage: usageBreakdown.length ? usage : undefined, usageBreakdown,
+  });
+  const clicked = pickedByClick(pending, userMessage);
+  // 点选之外另写的话仍要判断；其他题目的点选结果不算
+  const typed = clicked.length ? userMessage.split('\n').filter(l => l.trim() && !heldSpec.questions.some(q => l.startsWith(q.text + ' → '))).join('\n') : userMessage;
+  let judged: Awaited<ReturnType<typeof judgeIntents>> = { judged: { answers: [], intents: [] }, usage: [] };
+  if (typed) {
+    if (estimateDesignRequestTokens([typed]) + Math.min(JUDGE_RESERVED_TOKENS, contextWindow / 2) > contextWindow) {
+      return stopTurn('这句话太长，没有处理，也没有记下其中的要求，请分几次说。' + overLimitText('本轮未发送，') + '。', heldSpec,
+        { candidate: 'over_limit', parseFallback: false, truncated: false, retried: false, fallbackRetried: false }, overLimitText(''));
+    }
+    judged = await judgeIntents({
+      message: typed, previousReply: messages.at(-2)?.text, spec: prevSpec, decisions: saved, choices: clicked.length ? [] : pending,
+      endpoint: params.endpoint, tier: policy.tier, signal: params.signal, invokeModel: params.invokeIntentModel ?? callModel,
+    });
+  }
+  for (const u of judged.usage) { addDesignUsage(usage, u); usageBreakdown.push(u); }
+  if (!judged.judged) return stopTurn('没能判断这句话是否要去掉或恢复某项内容，这句话没有处理，也没有记下，请再发一次。', heldSpec);
+  const { answers, intents } = judged.judged;
+  const accepted = clicked.length ? acceptAnswers(clicked) : acceptAnswers(pending.map(choice =>
+    ({ choice, labels: choice.options.map(o => o.label).filter(l => answers.includes(l)) })), typed);
+  const resolved = resolveIntents(prevSpec, addDecisions(saved, accepted.chosen), intents, typed, prevRevision);
+  const turnDecisions = [...accepted.chosen, ...resolved.added];
+  const decisions = addDecisions(saved, turnDecisions);
+  // 模型会判错：写明理解成了什么、怎样撤销，用户能立即纠正
+  const name = (d: DesignDecision) => (d.block ? `「${d.block.label}」里的` : '') + `「${d.target}」`;
+  const notes = (['exclude', 'restore'] as const).flatMap(kind => {
+    const items = turnDecisions.filter(d => d.kind === kind);
+    if (!items.length) return [];
+    const undo = (kind === 'exclude' ? '恢复' : '去掉') + (items.length === 1 ? items[0].target : '');
+    return [`已记下：${kind === 'exclude' ? '去掉' : '加回'}${items.map(name).join('、')}。不是这个意思请说“${undo}”${items.length === 1 ? '' : '加上名称'}。`];
+  });
+  if (resolved.unmatched) notes.push('没能从这句话里核对出要去掉或恢复的具体名称，已按原话处理。如有遗漏，请写出完整名称，例如“去掉良率”。');
+  // 说清楚的先执行并存下来：之后规划失败或停下，用户的决定都不会丢（历史不再重放）
+  const keptSpec: DesktopDesignSpec = { ...(applyExplicitRemoval(prevSpec, turnDecisions) ?? prevSpec), ...(decisions.length ? { decisions } : {}) };
+  const allChoices = [...accepted.again, ...resolved.choices];
+  if (allChoices.length) {
+    const choices = allChoices.slice(0, SPEC_LIMITS.questions);
+    const rest = allChoices.length - choices.length;
+    const questions = [...choices.map(c => ({ id: '', text: c.question, decisive: true, options: c.options.map(o => ({ label: o.label })) })), ...keptSpec.questions];
+    return stopTurn([accepted.reason + choices.map(c => c.question).join('') + '请在下面选择。这句话里如有其他修改，选好后一起处理。',
+      ...(rest ? [`一次最多问 ${choices.length} 项，还有 ${rest} 项没有处理，请选完后再说一次。`] : []), ...notes].join('\n'), {
+      ...keptSpec, pendingChoices: choices, questions: questions.slice(0, SPEC_LIMITS.questions).map((q, i) => ({ ...q, id: `q${i + 1}` })),
+    }, undefined, choices.map(c => '待回答：' + c.question).join('；'));
+  }
+  const withNotes = (text: string) => [text, ...notes].join('\n');
   const firstWindow = await planWindow(policy.maxOutputTokens);
   windowingDiagnostics.push({ counting: firstWindow.counting, droppedRounds: firstWindow.droppedRounds, inputEstimate: firstWindow.inputEstimate, outputBudget: policy.maxOutputTokens, overLimit: firstWindow.overLimit });
   if (firstWindow.overLimit) {
     logDesktopDesignFailure('design-turn', params.endpoint, new Error('设计请求超出模型上下文预算'), {
       finishReason: undefined, textLength: firstWindow.inputEstimate, topKeys: ['windowing'],
     });
-    return {
-      reply: overLimitText('本轮未发送，') + '。',
-      spec: prevSpec,
-      specRevision: prevRevision,
-      readiness: { state: 'blocked', blockers: [overLimitText('')], dataGaps: prevSpec.dataGaps },
-      diagnostics: { ...baseEarlyDiag({ candidate: 'over_limit', parseFallback: false, truncated: false, retried: false, fallbackRetried: false }) },
-      usage, usageBreakdown,
-    };
+    return stopTurn(withNotes(overLimitText('本轮未发送，') + '。'), keptSpec, { candidate: 'over_limit', parseFallback: false, truncated: false, retried: false, fallbackRetried: false }, overLimitText(''));
   }
-  // 先由模型判断这句话有没有要求去掉或恢复内容，再由服务端核对；判断不出来就停下，不能当作没有要求
-  const userMessage = messages[messages.length - 1].text;
-  const clicked = pickedByClick(pending, userMessage);
-  const judged = clicked ? { judged: { answers: clicked, intents: [] }, usage: [] } : await judgeIntents({
-    message: userMessage, previousReply: messages.at(-2)?.text, spec: prevSpec, decisions: saved, choices: pending,
-    endpoint: params.endpoint, tier: policy.tier, signal: params.signal, invokeModel: params.invokeIntentModel ?? callModel,
-  });
-  for (const u of judged.usage) { addDesignUsage(usage, u); usageBreakdown.push(u); }
-  const stopTurn = (reply: string, spec: DesktopDesignSpec): DesignTurnResult => ({
-    reply, spec, specRevision: prevRevision, readiness: { state: 'blocked', blockers: [reply], dataGaps: prevSpec.dataGaps },
-    diagnostics: baseEarlyDiag({ candidate: 'invalid', parseFallback: false, truncated: false, retried: false, fallbackRetried: false }),
-    usage: usageBreakdown.length ? usage : undefined, usageBreakdown,
-  });
-  if (!judged.judged) return stopTurn('没能判断这句话是否要去掉或恢复某项内容，规格未改动，请再发一次。', prevSpec);
-  const { answers, intents } = judged.judged;
-  const chosen = pending.flatMap(c => c.options.filter(o => answers.includes(o.label)).flatMap(o => o.decisions));
-  const resolved = resolveIntents(prevSpec, addDecisions(saved, chosen), intents, userMessage, prevRevision);
-  const turnDecisions = [...chosen, ...resolved.added];
-  const decisions = addDecisions(saved, turnDecisions);
-  if (resolved.choices.length) {
-    // 说清楚的先执行；其他修改等用户选完后，由规划模型连同这句话一起处理
-    const base = applyExplicitRemoval(prevSpec, turnDecisions) ?? prevSpec;
-    const questions = [...resolved.choices.map(c => ({ id: '', text: c.question, decisive: true, options: c.options.map(o => ({ label: o.label })) })), ...base.questions];
-    return stopTurn(resolved.choices.map(c => c.question).join('') + '请在下面选择。这句话里如有其他修改，选好后一起处理。', {
-      ...base, ...(decisions.length ? { decisions } : {}), pendingChoices: resolved.choices,
-      questions: questions.slice(0, SPEC_LIMITS.questions).map((q, i) => ({ ...q, id: `q${i + 1}` })),
-    });
-  }
-  // 本轮没整理出规格时，用户的决定也要存下来，历史不再重放
-  const keptSpec = decisions.length ? { ...prevSpec, decisions } : prevSpec;
   const decisionNote = turnDecisions.length ? '\n\n本轮用户的决定（已核对，必须遵守）：' +
-    turnDecisions.map(d => `${d.kind === 'exclude' ? '去掉' : '恢复'}${d.block ? `「${prevSpec.blocks.find(b => b.id === d.block)?.label ?? d.block}」里的` : ''}「${d.target}」`).join('、') + '。' : '';
+    turnDecisions.map(d => (d.kind === 'exclude' ? '去掉' : '恢复') + name(d)).join('、') + '。' : '';
   let attempt = await run(params.endpoint, policy.tier, policy.maxOutputTokens, firstWindow.messages, decisionNote);
   let truncated = Boolean(attempt.truncated);
   // 被截断：同一端点放宽预算再试一次（模型本身可用，只是输出放不下）
@@ -1226,14 +1246,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     const widenWindow = await planWindow(policy.truncationRetryMaxOutputTokens);
     windowingDiagnostics.push({ counting: widenWindow.counting, droppedRounds: widenWindow.droppedRounds, inputEstimate: widenWindow.inputEstimate, outputBudget: policy.truncationRetryMaxOutputTokens, overLimit: widenWindow.overLimit });
     if (widenWindow.overLimit) {
-      return {
-        reply: '这次没能整理出可用的规格：模型输出被长度上限截断，已保留原规格。请精简对话或把需求分几次说，再试一次。',
-        spec: keptSpec,
-        specRevision: prevRevision,
-        readiness: { state: 'blocked', blockers: [overLimitText('')], dataGaps: prevSpec.dataGaps },
-        diagnostics: { ...baseEarlyDiag({ candidate: 'truncated', parseFallback: false, truncated: true, retried: false, fallbackRetried: false }) },
-        usage, usageBreakdown,
-      };
+      return stopTurn(withNotes('这次没能整理出可用的规格：模型输出被长度上限截断，已保留原规格。请精简对话或把需求分几次说，再试一次。'), keptSpec, { candidate: 'truncated', parseFallback: false, truncated: true, retried: false, fallbackRetried: false }, overLimitText(''));
     }
     attempt = await run(params.endpoint, policy.tier, policy.truncationRetryMaxOutputTokens, widenWindow.messages, decisionNote);
     truncated = truncated || Boolean(attempt.truncated);
@@ -1253,14 +1266,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     const retryWindow = widen ? wide : await planWindow(policy.maxOutputTokens);
     windowingDiagnostics.push({ counting: retryWindow.counting, droppedRounds: retryWindow.droppedRounds, inputEstimate: retryWindow.inputEstimate, outputBudget: retryBudget, overLimit: retryWindow.overLimit });
     if (retryWindow.overLimit) {
-      return {
-        reply: overLimitText('') + '。',
-        spec: keptSpec,
-        specRevision: prevRevision,
-        readiness: { state: 'blocked', blockers: [overLimitText('')], dataGaps: prevSpec.dataGaps },
-        diagnostics: { ...baseEarlyDiag({ candidate: 'invalid', parseFallback: true, truncated: false, retried: false, fallbackRetried: false }) },
-        usage, usageBreakdown,
-      };
+      return stopTurn(withNotes(overLimitText('') + '。'), keptSpec, { candidate: 'invalid', parseFallback: true, truncated: false, retried: false, fallbackRetried: false }, overLimitText(''));
     }
     attempt = await run(params.endpoint, policy.tier, retryBudget, retryWindow.messages,
       decisionNote + '\n\n上一次输出不是有效的规格 JSON。只输出一个完整的 JSON 对象；字符串里要引用词语时用「」，不要直接写英文双引号。');
@@ -1286,12 +1292,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const readded = result ? newlyExcluded(leftover, excludedParts(prevSpec, decisions)) : [];
   if (result && readded.length) {
     const reason = '本轮结果又带回了已排除的内容：' + describeExcluded(readded, p => `（要重新加入请说“恢复${p.restore}”）`) + '，未修改原规格。';
-    return {
-      reply: reason, spec: { ...prevSpec, decisions }, specRevision: prevRevision,
-      readiness: { state: 'blocked', blockers: [reason], dataGaps: prevSpec.dataGaps },
-      diagnostics: baseEarlyDiag({ candidate: 'invalid', parseFallback: false, truncated, retried, fallbackRetried }),
-      usage, usageBreakdown,
-    };
+    return stopTurn(withNotes(reason), keptSpec, { candidate: 'invalid', parseFallback: false, truncated, retried, fallbackRetried }, reason);
   }
   if (result && decisions.length) result.spec.decisions = decisions;
   const spec = result?.spec ?? keptSpec;
@@ -1373,7 +1374,8 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   });
   // Do not recycle optional concerns as next-turn hard requirements.
   if (result && readiness.state === 'blocked') delete spec.scopeNotes;
-  const changed = JSON.stringify({ ...spec, scopeNotes: undefined }) !== JSON.stringify({ ...prevSpec, scopeNotes: undefined }) ||
+  // 上一轮的选择题已处理，也算规格有变化
+  const changed = pending.length > 0 || JSON.stringify({ ...spec, scopeNotes: undefined }) !== JSON.stringify({ ...prevSpec, scopeNotes: undefined }) ||
     JSON.stringify(spec.scopeNotes) !== JSON.stringify(prevSpec.scopeNotes);
   const specRevision = changed ? prevRevision + 1 : prevRevision;
   const userText = messages[messages.length - 1].text;
@@ -1395,12 +1397,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   }
   // 复核回复可能只说“已移除”，要让用户知道还有哪一处没有处理
   if (leftover.length && !reply.includes(remainingExcluded(leftover))) reply += '\n' + remainingExcluded(leftover);
-  // 模型会判错：写明理解成去掉了什么，用户能立即纠正
-  for (const d of resolved.added) {
-    reply += excludedParts(prevSpec, [d]).length ? `\n已记下：去掉「${d.target}」。不是这个意思请说“恢复${d.target}”。`
-      : `\n当前规格里没有「${d.target}」，已记下以后也不加入。不是这个意思请说“恢复${d.target}”。`;
-  }
-  if (resolved.unmatched) reply += '\n没能从这句话里核对出要去掉或恢复的具体名称，已按原话处理。如有遗漏，请写出完整名称，例如“去掉良率”。';
+  reply = withNotes(reply);
   const candidateShape = result ? specShape(result.spec) : null;
   const returnedShape = specShape(spec);
   return {

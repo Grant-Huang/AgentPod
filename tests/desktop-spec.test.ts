@@ -31,8 +31,8 @@ import {
 } from '../server/desktopDesigner.ts';
 import { runDesignTurn, says } from './design-turn.ts';
 import {
-  addDecisions, applyExplicitRemoval, describeExcluded, dropOrphanedBindings, excludedInPage, excludedParts,
-  newlyExcluded, resolveIntents, savedDecisions,
+  acceptAnswers, addDecisions, applyExplicitRemoval, describeExcluded, dropOrphanedBindings, excludedInPage, excludedParts,
+  newlyExcluded, pickedByClick, resolveIntents, savedDecisions,
 } from '../server/desktopDecisions.ts';
 import { formatSpecOptionSelections } from '../src/shared/desktopConversation.ts';
 import { DesktopStore } from '../server/desktops.ts';
@@ -1250,7 +1250,7 @@ describe('#306 W2 设计决定', () => {
       { ...base, id: 'cmp', label: '产量与库存对比图', columns: [col('日期')] }] });
     const run = (text: string, ...intents: Array<['exclude' | 'restore', string]>) =>
       resolveIntents(board, decide('-OEE'), intents.map(([kind, target]) => ({ kind, target })), text, 2);
-    const brief = (r: ReturnType<typeof run>) => [r.added.map(d => d.target + (d.block ? '@' + d.block : '')), r.choices.map(c => c.options.map(o => o.label)), r.unmatched];
+    const brief = (r: ReturnType<typeof run>) => [r.added.map(d => d.target + (d.block ? '@' + d.block.id : '')), r.choices.map(c => c.options.map(o => o.label)), r.unmatched];
 
     // 名称一致且只有一处；写了图名就只动那张图；桌面里没有的先问是不是写错，还没有桌面时直接记下
     assert.deepEqual(brief(run('去掉良率和除尘能耗', ['exclude', '良率'], ['exclude', '除尘能耗'])), [['良率', '除尘能耗'], [], false]);
@@ -1335,6 +1335,82 @@ describe('#306 W2 设计决定', () => {
     assert.deepEqual([yes.readiness.state, yes.spec.metrics], ['ready', ['产量', '良率']]);
     const no = await turn(back.spec, pick(back, '保持去掉'), spec({ sections: [], metrics: ['良率'] }));
     assert.equal(hits(no.spec.decisions!, '产量'), true);
+  });
+
+  it('W2 选项矛盾、只凭模型判断的恢复不执行；点选要逐字一致', () => {
+    const exclude1 = decide('-产量'), restore1 = savedDecisions([item('restore', '产量')]);
+    const cut = { question: '要去掉哪些？', options: [{ label: '以上全部', decisions: exclude1 }, { label: '都不去掉', decisions: [] }] };
+    const back = { question: '要把「产量」加回来吗？', options: [{ label: '加回「产量」', decisions: restore1 }, { label: '保持去掉', decisions: [] }] };
+    const click = (c: typeof cut, ...labels: string[]) => acceptAnswers(pickedByClick([cut, back], `${c.question} → ${labels.join('、')}`));
+    assert.deepEqual(click(cut, '以上全部').chosen, exclude1);
+    for (const r of [click(cut, '以上全部', '都不去掉'), click(back, '加回「产量」', '保持去掉')]) {
+      assert.deepEqual([r.chosen, r.again.length, /矛盾/.test(r.reason)], [[], 1, true]);
+    }
+    for (const text of ['以上全部', '要去掉哪些？ → 全部', '我说 要去掉哪些？ → 以上全部']) assert.deepEqual(pickedByClick([cut], text), [], text);
+    // 打字回答：没写名称就再问；写了名称才算确认。去掉可以撤销，不必再问
+    const typed = (choice: typeof cut, label: string, text: string) => acceptAnswers([{ choice, labels: [label] }], text);
+    assert.deepEqual(typed(back, '加回「产量」', '把库存放到最上面').chosen, []);
+    assert.deepEqual(typed(back, '加回「产量」', '对，产量加回来').chosen, restore1);
+    assert.deepEqual(typed(cut, '以上全部', '全都去掉').chosen, exclude1);
+  });
+
+  it('W2 只去掉某张表的一列：换了区块 id 或名称都认得，别的表不受影响', () => {
+    const [base] = spec().blocks;
+    const qty = { key: 'qty', label: '产量' }, no = { key: 'no', label: '设备号' };
+    const dev = { ...base, id: 'dev', label: '设备明细', columns: [no, qty] };
+    const board = (...blocks: DesktopDesignSpec['blocks']) => spec({ sections: [], metrics: ['产量'], blocks });
+    const { added: d } = resolveIntents(board(dev), [], [{ kind: 'exclude', target: '产量' }], '去掉设备明细里的产量', 1);
+    const saved = savedDecisions(JSON.parse(JSON.stringify(d)));
+    const keep = { ...dev, id: 'line', label: '产线明细', operationId: 'wo_detail' };
+    for (const next of [dev, { ...dev, id: 'dev2' }, { ...dev, label: '设备一览' }, { ...dev, id: 'dev2', label: '设备一览' }]) {
+      assert.equal(reintroducesExcluded(board(next, keep), saved), true, next.id + next.label);
+    }
+    assert.equal(reintroducesExcluded(board({ ...dev, columns: [no] }, keep), saved), false);
+    // 只去掉一张图：换“图”字后缀仍是同一张；“产量”和“产量图”是两处
+    const exact = (target: string) => savedDecisions([{ ...item('exclude', target), exact: true }]);
+    assert.deepEqual([hits(exact('产量趋势'), '产量趋势图'), hits(exact('产量'), '产量图'), hits(exact('产量'), '产量')], [true, false, true]);
+  });
+
+  it('W2 模型只取出名称的一部分时不按短的删', () => {
+    const board = spec({ metrics: ['产量', '日产量达成率'], blocks: [] });
+    const run = (text: string, ...targets: string[]) => resolveIntents(board, [], targets.map(target => ({ kind: 'exclude' as const, target })), text, 1);
+    const part = run('去掉日产量达成率', '产量');
+    assert.deepEqual([part.added, part.choices[0].options.map(o => o.label)], [[], ['「日产量达成率」', '「产量」', '都不去掉']]);
+    assert.deepEqual(applyExplicitRemoval(board, part.choices[0].options[0].decisions)!.metrics, ['产量']);
+    assert.deepEqual(run('去掉产量和日产量达成率', '产量', '日产量达成率').added.map(d => d.target), ['产量', '日产量达成率']);
+    assert.deepEqual(run('去掉日产量达成率', '日产量达成率').added.map(d => d.target), ['日产量达成率']);
+  });
+
+  it('W2 超预算或判断失败：点选的结果存下，没判断的选择题保留，并说明没有记下', async () => {
+    const [table] = spec().blocks;
+    const start = spec({ sections: [], metrics: ['产量', '良率'], blocks: [table, { ...table, id: 'cmp', label: '产量与良率对比图' }] });
+    const base = { ...params, invokeModel: async () => { throw new Error('不应规划'); } };
+    const ask = await runDesignTurn({ ...base, spec: start, messages: [user('去掉产量')], invokeIntentModel: says(['exclude', '产量']) });
+    assert.equal(ask.specRevision, 5);
+    const long = [user('长'.repeat(30000)), answer];
+    const click = user(formatSpecOptionSelections(ask.spec.questions, { q1: ['「产量」'] }));
+    const picked = await runDesignTurn({ ...base, spec: ask.spec, specRevision: 5, messages: [...long, click] });
+    assert.deepEqual([picked.diagnostics.candidate, picked.spec.metrics, picked.spec.decisions?.[0].target, picked.specRevision], ['over_limit', ['良率'], '产量', 6]);
+    assert.match(picked.reply, /已记下：去掉「产量」/);
+    const said = await runDesignTurn({ ...base, spec: start, messages: [...long, user('去掉良率')], invokeIntentModel: says(['exclude', '除尘']) });
+    assert.match(said.reply, /没能从这句话里核对出/);
+    const failed = await runDesignTurn({ ...base, spec: ask.spec, specRevision: 5, messages: [user('只去掉指标卡')], invokeIntentModel: async () => ({ text: '?', toolCalls: [] }) });
+    assert.deepEqual([failed.spec, failed.specRevision], [normalizeSpec(ask.spec, WORLDS), 5]);
+    assert.match(failed.reply, /没有记下/);
+    const tooLong = await runDesignTurn({ ...base, spec: ask.spec, specRevision: 5, messages: [user('去掉产量' + '啊'.repeat(20000))] });
+    assert.match(tooLong.reply, /太长.*没有记下/);
+    assert.ok(tooLong.spec.pendingChoices?.length);
+    // 一次要问的超过三项时说明还有几项没处理；点选后面另写的要求照样判断
+    const many = await runDesignTurn({ ...base, spec: start, messages: [user('去掉甲乙、丙丁、戊己、庚辛')],
+      invokeIntentModel: says(['exclude', '甲乙'], ['exclude', '丙丁'], ['exclude', '戊己'], ['exclude', '庚辛']) });
+    assert.match(many.reply, /还有 1 项没有处理/);
+    let heard = '';
+    const both = await runDesignTurn({ ...params, spec: ask.spec, messages: [user(click.text + '\n另外去掉良率')],
+      invokeIntentModel: async req => { heard = JSON.parse(req.messages[0].text ?? '').message; return { text: JSON.stringify({ intents: [{ kind: 'exclude', target: '良率' }] }), toolCalls: [] }; },
+      invokeModel: async () => ({ text: '', toolCalls: [] }) });
+    assert.equal(heard, '另外去掉良率');
+    assert.ok(both.spec.pendingChoices?.length, '良率也出现在组合图里，要再问');
+    assert.equal(both.spec.metrics.includes('产量'), false);
   });
 
   it('W2 判断结果不合格式时重问一次，仍不合格就停下，不当作没有要求', async () => {

@@ -32,7 +32,7 @@ function cleanTarget(raw: string): string {
 const GENERIC = /^(?:指标|组件|图表|图|表|表格|卡片|卡|数据|内容|区块|页面|桌面|它|这个|那个|全部|所有|其他|其它)$/;
 
 /** 对象必须是用户这句话里真有的文字；并列连接词写法不同（“和 / 与”）算同一处 */
-const says = (text: string, target: string) => {
+export const says = (text: string, target: string) => {
   const same = (s: string) => compact(s).replace(/以及|和|及|、/g, '与');
   return same(text).includes(same(target));
 };
@@ -46,12 +46,13 @@ export function savedDecisions(raw: unknown): DesignDecision[] {
     const target = cleanTarget(e.target);
     if (!target) continue;
     const d: DesignDecision = { kind: e.kind, target, text: e.text, revision: e.revision,
-      ...(e.exact === true ? { exact: true as const } : {}), ...(typeof e.block === 'string' && e.block ? { block: e.block } : {}) };
+      ...(e.exact === true ? { exact: true as const } : {}), 
+      ...(['id', 'label', 'source'].every(k => typeof e.block?.[k] === 'string') ? { block: { id: e.block.id, label: e.block.label, source: e.block.source } } : {}) };
     saved.set(decisionId(d), d);
   }
   return [...saved.values()];
 }
-const decisionId = (d: DesignDecision) => [d.target, d.exact ? 'exact' : '', d.block ?? ''].join('|');
+const decisionId = (d: DesignDecision) => [d.target, d.exact ? 'exact' : '', d.block?.id ?? ''].join('|');
 
 export function savedChoices(raw: unknown): PendingChoice[] {
   return (Array.isArray(raw) ? raw : []).filter(c => typeof c?.question === 'string' && Array.isArray(c.options)).slice(0, 3)
@@ -59,14 +60,34 @@ export function savedChoices(raw: unknown): PendingChoice[] {
       .map((o: { label: string; decisions?: unknown }) => ({ label: o.label, decisions: savedDecisions(o.decisions) })) }));
 }
 
-/** 用户点选后发回的是“题目 → 选项、选项”，逐字核对，不需要模型判断；不是点选的回答返回 undefined。 */
-export function pickedByClick(choices: PendingChoice[], text: string): string[] | undefined {
-  const picked = choices.flatMap(c => text.split('\n').filter(l => l.startsWith(c.question + ' → ')).flatMap(line => {
+export interface PickedAnswer { choice: PendingChoice; labels: string[] }
+
+/** 用户点选后发回的是“题目 → 选项、选项”，逐字核对，不需要模型判断。 */
+export function pickedByClick(choices: PendingChoice[], text: string): PickedAnswer[] {
+  return choices.map(c => ({ choice: c, labels: text.split('\n').filter(l => l.startsWith(c.question + ' → ')).flatMap(line => {
     const rest = line.slice(c.question.length + 3);
     const labels = c.options.map(o => o.label).filter(l => `、${rest}、`.includes(`、${l}、`));
     return labels.join('、') === rest ? labels : [];
-  }));
-  return picked.length ? picked : undefined;
+  }) })).filter(x => x.labels.length);
+}
+
+/**
+ * 采用用户选中的决定。下面两种情况不执行，原题再问一次：
+ * - 同时选了“都不去掉”这类不改动的选项和别的选项；
+ * - 打字回答由模型对应到“加回”，但原话里没有写出名称：恢复必须由用户明确确认，不能只凭模型判断。
+ */
+export function acceptAnswers(answers: PickedAnswer[], typedText?: string) {
+  const chosen: DesignDecision[] = [];
+  const again: PendingChoice[] = [];
+  const reasons = new Set<string>();
+  for (const { choice, labels } of answers) {
+    const options = choice.options.filter(o => labels.includes(o.label));
+    const picked = options.flatMap(o => o.decisions);
+    const why = options.length > 1 && options.some(o => !o.decisions.length) ? '选项互相矛盾，请只选一种。'
+      : typedText !== undefined && picked.some(d => d.kind === 'restore' && !says(typedText, d.target)) ? '加回内容需要明确确认，请点选，或在回答里写出名称。' : '';
+    if (why) { again.push(choice); reasons.add(why); } else chosen.push(...picked);
+  }
+  return { chosen, again, reason: [...reasons].join('') };
 }
 
 /** 把决定记入已有的决定，后说的算 */
@@ -116,6 +137,15 @@ export function resolveIntents(spec: DesktopDesignSpec, saved: DesignDecision[],
         { label: `没写错，以后也不加入「${target}」`, decisions: [make({})] }, { label: '写错了，我重新说', decisions: [] }] });
       continue;
     }
+    // 原话里其实是更长的现有名称（“去掉日产量达成率”只取出“产量”）：不能按短的执行，列出来让用户选
+    const longer = located.length ? [] : [...names].filter(n => n !== target && n.includes(target) && says(text, n) &&
+      !intents.some(x => cleanTarget(x.target) === n) && !hits.some(h => h.owner === n));
+    if (literal && longer.length) {
+      choices.push({ question: `你要去掉的是哪一个？`, options: [
+        ...longer.slice(0, 4).map(n => ({ label: `「${n}」`, decisions: [make({ target: n, exact: true })] })),
+        ...shortOptions(hits.slice(0, 3)), NONE] });
+      continue;
+    }
     if (literal && (!hits.length || (hits.length === 1 && hits[0].direct))) {
       added.push(located.length < places.length && located.length ? hits[0].decision : make({}));
       continue;
@@ -123,14 +153,15 @@ export function resolveIntents(spec: DesktopDesignSpec, saved: DesignDecision[],
     const shown = hits.slice(0, 6);
     choices.push({
       question: !literal ? `没有完全对上名称，你要去掉的是「${target}」吗？` : hits.length > 1 ? `「${target}」出现在多处，要去掉哪些？` : `「${target}」只出现在下面这一处，要去掉吗？`,
-      options: [...(shown.length ? shown.map(p => ({ label: p.label, decisions: [p.decision] })) : [{ label: `去掉「${target}」`, decisions: [make({})] }]),
+      options: [...(shown.length ? shortOptions(shown) : [{ label: `去掉「${target}」`, decisions: [make({})] }]),
         // 全部去掉：以后也不再加入这个对象
         ...(hits.length > 1 && !located.length ? [{ label: '以上全部', decisions: [make({}), ...places.filter(p => !p.direct).map(p => p.decision)] }] : []), NONE],
     });
   }
-  if (choices.length > 3) unmatched = true;
-  return { added, choices: choices.slice(0, 3), unmatched };
+  return { added, choices, unmatched };
 }
+
+const shortOptions = (places: Place[]) => places.map(p => ({ label: p.label, decisions: [p.decision] }));
 
 interface Place { label: string; owner: string; direct: boolean; decision: DesignDecision }
 
@@ -144,7 +175,7 @@ function placesOf(spec: DesktopDesignSpec, target: string, make: (d: Partial<Des
     if (!block && !p.slot) continue;
     const name = cleanTarget(baseName(p.remove)) || target;
     const place: Place = column
-      ? { label: `「${block.label}」里的「${target}」`, owner: cleanTarget(baseName(block.label)), direct: true, decision: make({ block: block.id }) }
+      ? { label: `「${block.label}」里的「${target}」`, owner: cleanTarget(baseName(block.label)), direct: true, decision: make({ block: { id: block.id, label: block.label, source: sourceOf(block) } }) }
       : { label: name === target ? `「${target}」` : `整个「${baseName(p.remove)}」`, owner: name, direct: name === target, decision: make({ target: name, exact: true }) };
     places.set(place.label, place);
   }
@@ -192,7 +223,16 @@ const isRestored = (name: string, { target, restored }: Exclusion) => restored.s
 interface Exclusion { target: string; restored: string[] }
 
 /** 名称是否恰好是它：忽略空白、大小写和末尾的括号说明 */
-const nameIs = (label: string, target: string) => cleanTarget(baseName(label)) === target || cleanTarget(label) === target;
+const nameIs = (label: string, target: string) => [baseName(label), label].map(cleanTarget)
+  // 名称自带展示形式时，多个“图、卡”仍是同一张（“产量趋势”和“产量趋势图”）；“产量”和“产量图”则是两处
+  .some(n => n === target || (DISPLAY_SUFFIX.test(bare(target)) && bare(n) === bare(target)));
+const sourceOf = (b: { worldId: string; operationId: string }) => b.worldId + '/' + b.operationId;
+
+/** 决定所指的那张表：id 或名称对得上即可；都对不上时，来源相同的区块都算，防止换个 id 和名称就把列带回来 */
+function blocksOf(blocks: DesktopDesignSpec['blocks'], block: NonNullable<DesignDecision['block']>) {
+  const same = blocks.filter(b => b.id === block.id || nameIs(b.label, cleanTarget(baseName(block.label))));
+  return same.length ? same : blocks.filter(b => sourceOf(b) === block.source);
+}
 
 /** 一段组件文字是否指向被排除的对象。英文代号按边界匹配，中文按去掉修饰词后的整词匹配。 */
 function mentions(raw: string, exclusion: Exclusion, split = true): boolean {
@@ -311,7 +351,7 @@ export function excludedParts(spec: DesktopDesignSpec, decisions: DesignDecision
 /** 只针对某一处的排除：名称恰好是它的分区、指标、区块，或指定区块里的那一列 */
 function scopedParts(spec: DesktopDesignSpec, decisions: DesignDecision[]): ExcludedPart[] {
   return decisions.filter(d => d.kind === 'exclude' && (d.exact || d.block)).flatMap(({ target, block }): ExcludedPart[] => block
-    ? spec.blocks.filter(b => b.id === block && b.columns?.some(c => columnIs(c, target)))
+    ? blocksOf(spec.blocks, block).filter(b => b.columns?.some(c => columnIs(c, target)))
       .map(b => ({ where: `区块「${b.label}」里的「${target}」`, text: target, target, block: b.id, remove: target, restore: target }))
     : [...spec.sections.map(n => ['分区', n]), ...spec.metrics.map(n => ['指标', n]), ...spec.blocks.map(b => ['区块', b.label])]
       .filter(([, n]) => nameIs(n, target)).map(([kind, n]) => ({ where: `${kind}「${n}」`, text: n, target, remove: baseName(n), restore: baseName(n) })));
@@ -382,7 +422,7 @@ export function applyExplicitRemoval(prev: DesktopDesignSpec, decisions: DesignD
   // 保留的表格也不能继续显示被排除的列；只剩这一列时不改，由判定拦截并提示用户。
   const blocks = prev.blocks.filter(b => keep(b.label)).map(b => {
     const columns = b.columns?.filter(c => !targets.some(t => mentions(c.key, t) || mentions(c.label ?? '', t)) &&
-      !scoped.some(d => d.block === b.id && columnIs(c, d.target)));
+      !scoped.some(d => d.block && blocksOf(prev.blocks, d.block).includes(b) && columnIs(c, d.target)));
     return columns?.length && columns.length !== b.columns?.length ? { ...b, columns } : b;
   });
   if (metrics.length === prev.metrics.length && sections.length === prev.sections.length &&
