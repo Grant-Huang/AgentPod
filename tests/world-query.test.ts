@@ -222,6 +222,27 @@ describe('一致性检查 C15–C19', () => {
     });
   }
 
+  it('证据包：声明后允许多出两个工具，C19、C20、C23 通过；没有声明的世界不出现 C20', async () => {
+    const r = await conformance({ EVIDENCE: 'on', INSTANCE: 'plant-a' });
+    assert.equal(r.ok, true, JSON.stringify(r.checks.filter((c) => c.status === 'fail')));
+    for (const id of ['C19', 'C20', 'C23']) assert.equal(status(r, id), 'pass', `${id} ${detail(r, id)}`);
+    assert.equal(status(await conformance({}), 'C20'), undefined);
+  });
+
+  const brokenEvidence: Array<[string, Record<string, string>, string, RegExp]> = [
+    ['有工具却没有声明', { INSTANCE: 'plant-a', BREAK: 'evidence_undeclared' }, 'C19', /prepare_evidence/],
+    ['缺来源实例标识', {}, 'C20', /source\.instance/],
+    ['列出未开放的操作', { INSTANCE: 'plant-a', BREAK: 'evidence_bad_operation' }, 'C20', /no\.such_op/],
+    ['未知编号返回别的错误码', { INSTANCE: 'plant-a', BREAK: 'evidence_leaks_unknown' }, 'C23', /EVIDENCE_EXPIRED/],
+  ];
+  for (const [title, env, id, re] of brokenEvidence) {
+    it(`抓住不合规的证据包：${title}（${id}）`, async () => {
+      const r = await conformance({ EVIDENCE: 'on', ...env });
+      assert.equal(status(r, id), 'fail', JSON.stringify(r.checks.filter((c) => c.status !== 'pass')));
+      assert.match(detail(r, id), re);
+    });
+  }
+
   it('数值边界（#142）：卡片声明了 min_value / max_value 且来源真的拒绝越界值，C17 通过', async () => {
     const r = await conformance({ BOUNDS: 'on' });
     assert.equal(r.ok, true, JSON.stringify(r.checks.filter((c) => c.status === 'fail')));

@@ -155,6 +155,11 @@ const card = () => {
     source: { system: process.env.SYSTEM ?? 'openmes', label: process.env.SYSTEM_LABEL ?? 'OpenMES', ...(process.env.INSTANCE ? { instance: process.env.INSTANCE } : {}), version: 'v1', mapping_version: '0.1' },
     identifiers: [{ kind: 'work_order_no', label: '工单号', object_types: ['work_order'], field: 'order_no' }],
     operations: ops,
+    // EVIDENCE=on：声明证据包。BREAK=evidence_undeclared 时有工具却不声明
+    ...(process.env.EVIDENCE === 'on' && BREAK !== 'evidence_undeclared' ? { evidence: {
+      contract: 'evidence_pack@1', ttl_seconds: 3600, max_items: 12, max_page_rows: 500,
+      operations: [BREAK === 'evidence_bad_operation' ? `${domain}.no.such_op` : `${domain}.work_order.read_summary`],
+    } } : {}),
   };
 };
 
@@ -213,6 +218,7 @@ const caps = () => ({
 function call(name, a) {
   switch (name) {
     case 'world.describe': return caps();
+    case 'world.read_evidence': return err(BREAK === 'evidence_leaks_unknown' ? 'NOT_VISIBLE' : 'EVIDENCE_EXPIRED');
     case 'world.observe': {
       if (a.selection?.type === 'downtime' && BREAK === 'card_serves_not_connected') {
         return { ok: true, protocol_version: V, objects: [], as_of: '2026-12-11T00:00:00Z', cursor: null, consistency: 'per_source' };
@@ -311,6 +317,7 @@ function query(a) {
 const TOOLS = [
   ['world.describe', undefined], ['world.observe', undefined], ['world.subscribe', undefined],
   ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ...(SNAPSHOT === 'on' ? [['read_shift_capacity_snapshot', true]] : []), ...(process.env.ATTAINMENT === 'on' ? [['read_shift_attainment', true], ...(process.env.LOSSES === 'off' ? [] : [['read_equipment_losses', true]]), ...(process.env.QUALITY === 'off' ? [] : [['read_quality_yield', true]])] : []), ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
+  ...(process.env.EVIDENCE === 'on' ? [['world.prepare_evidence', true], ['world.read_evidence', true]] : []),
   ...(BREAK === 'query_extra_tool' ? [['drop_everything', true]] : []),
   ...(BREAK === 'expose_write' ? [['world.execute', undefined]] : []),
 ].filter(([n]) => !(BREAK === 'query_no_tool' && n === 'find_work_order'));

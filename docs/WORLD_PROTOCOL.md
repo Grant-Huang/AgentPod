@@ -149,7 +149,7 @@ Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `ru
 - 游标过期或无法识别 → `CURSOR_EXPIRED`（客户端重新 observe 取新游标）；格式明显非法也可返回 `INVALID_ARGUMENT`。**不得**把无效游标当成功。
 - 非 `evented` 世界调用 → `UNSUPPORTED_CAPABILITY`。
 
-### 4.4 证据包（草案，未实现）
+### 4.4 证据包（草案，AgentPod 尚未使用）
 
 一次取齐多项读取、检查后按编号读取的两个工具 `world.prepare_evidence` 和 `world.read_evidence`，见 [EVIDENCE_PACK.md](EVIDENCE_PACK.md)。没有在卡片里声明的世界不受影响。
 

@@ -26,6 +26,10 @@ export const WORLD_PROTOCOL_TOOLS = {
   confirm: 'world.confirm',
 } as const;
 
+/** 证据包工具（docs/EVIDENCE_PACK.md）：只有卡片声明了 evidence 的世界才允许出现。 */
+export const WORLD_EVIDENCE_TOOLS = { prepare: 'world.prepare_evidence', read: 'world.read_evidence' } as const;
+export const EVIDENCE_CONTRACT = 'evidence_pack@1';
+
 export const WORLD_WRITE_TOOLS: readonly string[] = [
   WORLD_PROTOCOL_TOOLS.propose,
   WORLD_PROTOCOL_TOOLS.execute,
