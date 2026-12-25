@@ -97,7 +97,7 @@
 | :-- | :-- | :-- | :-- | :-- |
 | F-DATA-01 | Excel 每个工作表转内存 SQLite，只读 SQL 查询；查询在独立线程执行，10 秒超时中止且不影响后续查询，行数上限 200（写了最外层 `LIMIT` 时 5000） | `server/excelToSql.ts`、`server/sqlWorker.ts` | `tests/sql-sandbox.test.ts` | A |
 | F-DATA-01a | Excel 日期按整列统一写法：全列没有时刻时只写日期，否则写到分，有秒写到秒；只有时刻或时长的列写成 `22:35`、`26:00`。疑似合计行（合计、小计、总计等字样）只提示模型和用户，不删数据 | `server/excelToSql.ts`、`src/shared/totalRows.ts` | `tests/data-check.test.ts` | A |
-| F-DATA-01b | 数据故事工作流的“数据完备性校核”由代码检查：失败查询、空结果、空值、可能没取全的结果、没查到的表和疑似合计行。问题交给成稿节点说明；没有任何可用数据时停下并说明原因。口径是否正确不在检查范围 | `server/dataCheck.ts`、`server/dagEngine.ts` | `tests/data-check.test.ts` | A |
+| F-DATA-01b | 数据故事工作流的“数据完备性校核”由代码汇总取数时查出的问题：失败查询、空结果、空值、可能没取全的结果、没查到的表和疑似合计行，交给成稿节点说明。口径是否正确不在检查范围 | `server/dataCheck.ts`、`server/dagEngine.ts` | `tests/data-check.test.ts` | A |
 | F-DATA-02 | 多格式文档解析（txt/md/docx/pptx/pdf/csv/json/html），PDF 无文本层明确报错；长文档片段注入附完整章节大纲与载入状态，总结 / 产物生成任务按位置均匀取样 | `server/docParser.ts`、`server/harness/prompts.ts`（`buildDocumentsPrompt`） | `tests/doc-skill.test.ts`、`tests/pdf-parse.test.ts` | A |
 | F-DATA-03 | 联网检索与新闻链路、限流回退 | `server/search.ts` | `tests/search.test.ts`、`tests/news-flow.test.ts`、`tests/news-resilience.test.ts` | A；真实 Tavily 调用 C |
 | F-DATA-04 | 多格式产物打包与预览。PPTX 支持 Editorial Deck、Brand Deck、多区正文和品牌首尾页，校验结构与页数，并读取所选 PDF 页的指标及分组 Logo | `server/artifacts.ts`、`server/editorialDeck.ts`、`server/pptxRequest.ts`、`server/pptxPdfSources.ts` | `tests/editorial-deck.test.ts`、`tests/sandbox.test.ts` | A（PPTX 会话工具与文件结构）；B（LibreOffice 样张） |
@@ -113,6 +113,7 @@
 | F-SK-01 | 技能 / 工具持久化定制，内置项可还原 | `server/skills.ts` | `tests/doc-skill.test.ts`（仅文档技能部分） | — |
 | F-SK-02 | 防重与冲突治理（ID、规范化名称、触发词重叠） | `server/governance.ts` | 无专门测试 | — |
 | F-DAG-01 | DAG 状态机与预算控制，内置 7 套工作流 | `server/dagEngine.ts` | `tests/dag-sources.test.ts`（仅覆盖研究员多次检索的来源编号） | 状态机与预算本身无专门测试 → — |
+| F-DAG-05 | **工作流取数**：研究员节点声明 `run_sql` / `world_query` 时，用分章写作的取数和检查，下游按编号引用材料；材料不够时停下问人；成稿核对数字、附来源列表和证据清单（规则见 [证据包 §7.4](EVIDENCE_PACK.md)） | `server/exec/dagMaterials.ts`、`server/dagEngine.ts`、`server/dataCheck.ts` | `tests/dag-materials.test.ts`、`tests/data-check.test.ts` | A；B（真实 MOM-MCP 程序加智谱 `glm-4.5-air` 各环节走通一次，模拟数据；模型选错了要读的数据，分析质量未验证） |
 | F-DAG-02 | 脚本节点 / 并发 map 节点 / 运行参数 | `server/dagScripts.ts` | `tests/dag-map-script.test.ts` | A |
 | F-DAG-03 | **可审核工作流**（#268）：从 SOP、成功任务和已确认专家条件生成候选，保留步骤来源和人工节点，剔除密钥、工单常量和临时结果。交班简报与延期分析共享当班核查步骤，换工单后重新查询且输出隔离。派生发布后旧模板仍固定原依赖版本；依赖停用后阻断，不隐式升级。缺参数、循环、超预算、人工步骤和写入请求安全退出，轨迹脱敏。桌面刷新不触发写入。当班查询使用本机假源样例 | `src/shared/workflowTemplates.ts`、`server/workflowTemplates.ts`、`src/components/WorkflowTemplatePanel.tsx` | `tests/workflow-templates.test.ts` | A；B（本机 Chromium：资产中心提取候选、交班简报按工单运行、人工步骤暂停、依赖停用后阻断。当班查询为假源） |
 | F-DAG-04 | 技能、工具设置、DAG、应用内密钥、会议词典、数据缺口、工作区偏好、认知数据、任务记录的状态文件：损坏时拒绝写入并保留原件，修好后无需重启；写入失败报错且内存不变；权限 0600。工具设置损坏时所有工具按关闭处理，工作区偏好损坏时重名一律拦截；任务记录例外：读不出来或存不下时任务照常在内存里执行，`GET /api/tasks` 的 `storageError` 给出原因 | `server/jsonFile.ts`、`server/skills.ts`、`server/dagEngine.ts`、`server/gateway.ts`、`server/meeting/glossary.ts`、`server/world/gaps.ts`、`server/governance.ts`、`server/cognition.ts`、`server/exec/tasks.ts` | `tests/state-files.test.ts`、`tests/cognition-storage.test.ts`、`tests/exec.test.ts`、`tests/meeting-preprocess.test.ts`、`tests/world-gaps.test.ts` | A |
@@ -256,7 +257,7 @@
 
 ## 13. 已知未实现
 
-员工身份与按员工授权（F-AUTH-05）、画布与会话上下文桥接（F-DSK-15）、世界写入阶段（提议 → 人批准 → 受信服务执行 → 回读确认）、DAG 节点使用世界工具、事件消费辅助（去重、先持久化再前移游标）。
+员工身份与按员工授权（F-AUTH-05）、画布与会话上下文桥接（F-DSK-15）、世界写入阶段（提议 → 人批准 → 受信服务执行 → 回读确认）、事件消费辅助（去重、先持久化再前移游标）。
 
 ## 14. 维护约定
 

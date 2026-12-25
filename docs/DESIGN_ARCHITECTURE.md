@@ -235,7 +235,7 @@ flowchart LR
   - `dag-long-doc-digest`：长文档按段切分 → 并发提取要点 → 强模型汇总。
   - `dag-meeting-minutes`：会议转写预处理 → 分片抽取 → 归并 → 按视角渲染。
   - `dag-deep-research-brief`：Planner → Tavily Researcher → 强模型 Verifier 交叉核验冲突 → Synthesizer 输出带出处简报。
-  - `dag-data-story-pipeline`：Planner 规划指标树 → SQL Researcher → 数据完备性校核（`server/dataCheck.ts`，代码检查失败查询、空值、行数上限、未查的表和疑似合计行，没有可用数据时停下）→ 强模型 Reviewer 提炼经营洞察。
+  - `dag-data-story-pipeline`：Planner 规划指标树 → Researcher（`server/exec/dagMaterials.ts`，与分章写作同一套取数，读表格和业务系统；没有可用数据、缺必需数据或关键口径没核对时停下）→ 数据完备性校核（`server/dataCheck.ts`，汇总失败查询、空值、行数上限、未查的表和疑似合计行）→ 强模型 Reviewer 提炼经营洞察。
   - `dag-proposal-critic-loop`：Planner → SectionWriter 初稿 → 强模型 Verifier 红军挑刺 → 强模型 Reviewer 蓝军吸收批评输出加固终版。
 - **对话内创建与修改**：用户可在聊天中直接说“帮我创建一个……DAG”或“把长文写作 DAG 改成……”，模型将调用 `create_dag` / `update_dag` 工具落盘 `.agentpod_dags.json`，并在消息流中渲染 `dag_saved` 确认卡片；也可在设置「工作流 DAG」Tab 可视化调整每个节点的 `tier`、字数预算与 Prompt。
 
