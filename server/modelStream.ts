@@ -220,6 +220,11 @@ export async function readChatCompletionStream(
       handleLine(buf.slice(0, nl));
       buf = buf.slice(nl + 1);
     }
+    // [DONE] 即协议上的结束。有的代理之后不关连接，再等就会被看门狗当成卡死，丢掉完整的结果
+    if (sawDone) {
+      void reader.cancel().catch(() => {});
+      break;
+    }
   }
   buf += decoder.decode();
   if (buf.trim()) handleLine(buf);
