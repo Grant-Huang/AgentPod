@@ -68,7 +68,7 @@ async function once(test, flow, round) {
     input: { prompt: test.prompt, settings, docIds: [], history: [], contextConfig: { customInstructions: '', disabledTables: [], tableNotes: {}, historyWindow: 6 } } });
   await manager.follow(task.taskId, { emit: ({ event: e }) => {
     if (e.type === 'step') { steps.push(e.status); console.log(name, Math.round((Date.now() - started) / 1000) + 's', e.status ?? ''); }
-    if (e.type === 'step_done' && !e.ok) console.log(name, '  失败：' + String(e.detail).slice(0, 200));
+    if (e.type === 'step_done' && e.ok === false) console.log(name, '  失败：' + String(e.detail).slice(0, 200));
     if (e.type === 'artifact') artifacts.push(e.artifact);
     if (e.type === 'text_delta') summary += e.delta;
   } });
