@@ -86,22 +86,35 @@ export interface DesktopBlockResult {
   chart?: DesktopChartModel;
   visible: string[];
   caption?: string;
+  /** 只读到一部分时的固定说明；读完整时没有 */
+  coverage?: string;
   allowedEmpty?: boolean;
   /** 只含结构事实，数据随水位推进不会改变 */
   signature: string;
+}
+
+/** 一次读取的覆盖情况。more：来源表明还有更多；maybe：条数顶到上限而来源没有说明 */
+export interface DesktopReadCoverage {
+  kind: 'more' | 'maybe';
+  /** 本次条数；回包里判断不出主列表时为 null */
+  rows: number | null;
+  /** 只有来源给出总数时才有 */
+  total?: number;
+  text: string;
 }
 
 interface BlockEngine {
   checkShape(block: unknown): string[];
   evaluateBlock(block: DesktopRequiredBlock, root: unknown): DesktopBlockResult;
   buildRoot(res: unknown): unknown;
+  readCoverage(res: unknown, args?: unknown, path?: string): DesktopReadCoverage | null;
 }
 
 export const desktopBlockEngine = createDesktopBlockEngine() as BlockEngine;
 
 export const BLOCK_LIMITS = { blocks: 12, text: 80, columns: 12, series: 4, alerts: 12,
-  /** 页面上报的可见文本条数上限：1 个统计值 + 图上最多 8 条 + 全部展示列 */
-  visible: 21 } as const;
+  /** 页面上报的可见文本条数上限：1 个统计值 + 图上最多 8 条 + 全部展示列 + 1 条部分数据说明 */
+  visible: 22 } as const;
 
 const text = (v: unknown, max: number = BLOCK_LIMITS.text): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 

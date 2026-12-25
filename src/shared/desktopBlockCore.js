@@ -133,7 +133,7 @@ export function createDesktopBlockEngine() {
 
   /**
    * 对真实回包判定一个区块。root 为 { data, objects }。
-   * 返回 { ok, state, reason, value?, rows?, columns?, visible[], signature, caption? }。
+   * 返回 { ok, state, reason, value?, rows?, columns?, visible[], signature, caption?, coverage? }。
    * signature 只含结构事实（状态、类型、列、是否有行），不含具体数值：数据随水位推进时不应让证据失效。
    */
   function evaluateBlock(block, root) {
@@ -172,8 +172,18 @@ export function createDesktopBlockEngine() {
     var table = block.columns && block.columns.length ? evaluateTable(block, rows) : null;
     if (table && !table.ok) return table;
     var parts = [stat, chart, table].filter(Boolean);
-    return Object.assign({}, table, chart, stat, {
-      visible: parts.reduce(function (all, p) { return all.concat(p.visible); }, []),
+    // 只读到一部分时的固定说明。列入 visible：预览核验会确认它确实显示在页面上
+    var coverage = readCoverage(root, block.arguments, path);
+    if (coverage && chart && !stat && !table) {
+      // 只有图：来源明确说还有更多时图自带说明；来源没说清楚时图不知道，由这里补在图下
+      if (coverage.kind === 'maybe') {
+        chart.chart.notes.push(coverage.text);
+        chart.visible.push(coverage.text);
+      }
+      coverage = null;
+    }
+    return Object.assign({}, table, chart, stat, coverage ? { coverage: coverage.text } : {}, {
+      visible: parts.reduce(function (all, p) { return all.concat(p.visible); }, []).concat(coverage ? [coverage.text] : []),
       signature: parts.map(function (p) { return p.signature; }).join('|'),
     });
   }
@@ -526,13 +536,67 @@ export function createDesktopBlockEngine() {
     return '算法：' + f + (d.unit ? '；单位：' + d.unit : '') + (d.window ? '；时间范围：' + d.window : '') + (d.grain ? '；粒度：' + d.grain : '');
   }
 
-  /** 由读取结果构造求值根：命名查询取 data，Observe 取各对象的 state */
-  function buildRoot(res) {
+  /**
+   * 来源在回包里怎么说“还有没有更多”。
+   * has_more 最明确，优先采用；否则看续页字段（next_cursor / next_offset / next_after_*），字段在而值为空表示已到末页。
+   * 返回 { more, declared }；declared 为 false 表示来源没有说，不能当作“没有更多”。
+   */
+  function moreInfo(res) {
     var d = res && res.data && typeof res.data === 'object' ? res.data : {};
-    // 来源声明被截断或还有下一页：图表要如实说明只覆盖了一部分
-    var partial = !!(res && res.truncated === true) || d.truncated === true || d.next_cursor != null || d.next_offset != null;
-    return { partial: partial, data: res && res.data, objects: res && Array.isArray(res.objects) ? res.objects.map(function (o) { return o && o.state; }) : [] };
+    if ((res && res.truncated === true) || d.truncated === true) return { more: true, declared: true };
+    if (typeof d.has_more === 'boolean') return { more: d.has_more, declared: true };
+    var keys = Object.keys(d).filter(function (k) { return /^next_(?:cursor|offset|after_\w+)$/.test(k); });
+    return { more: keys.some(function (k) { return d[k] != null && d[k] !== ''; }), declared: keys.length > 0 };
   }
 
-  return { checkShape: checkShape, evaluateBlock: evaluateBlock, buildRoot: buildRoot };
+  /**
+   * 本次读取是否只拿到一部分，以及固定的中文说明；读完整时返回 null。
+   * 条数与“是否还有更多”只取自读取结果：总数只用来源给的 total，没有就写明未提供，不估算。
+   * path 是区块读取的列表路径；省略时由回包判断主列表，判断不出就不写条数。
+   * 注意：Observe / Subscribe 外层的 nextCursor 是事件位置，几乎总有值，不代表还有下一页，不能拿来判断。
+   */
+  function readCoverage(res, args, path) {
+    if (!res) return null;
+    var a = args || {};
+    var d = res.data && typeof res.data === 'object' && !Array.isArray(res.data) ? res.data : {};
+    var lists = Object.keys(d).filter(function (k) { return Array.isArray(d[k]); });
+    // 游标翻的是哪张列表：约定的 items，或回包里唯一的数组
+    var main = lists.indexOf('items') >= 0 ? 'items' : lists.length === 1 ? lists[0] : null;
+    var top = Array.isArray(res.objects) ? res.objects : Array.isArray(res.events) ? res.events : null;
+    var list = path ? pick(res, path).value : top || (main ? d[main] : null);
+    var rows = Array.isArray(list) ? list.length : null;
+    var isMain = !path || path === 'objects' || path === 'data.' + main;
+    var info = moreInfo(res);
+    if (!info.more) {
+      // 来源没说有没有更多，但条数正好顶到上限：只能说“可能”
+      // 区块按 id 读单个对象时，回包仍带每页条数，但不存在“更多”（列表区块不允许带 id 参数）
+      if (path === 'objects' && (a.id || a.object_id)) return null;
+      // 来源只给了 total：与已读到的位置相等就是读全了；更大时可能还有更多，也可能是别的合计（如总件数），如实并列两个数。
+      // 用游标翻到中间页时不知道读到了第几条，不据此判断
+      if (!info.declared && isMain && rows !== null && Number.isInteger(d.total) && !a.cursor) {
+        var read = (a.offset > 0 ? a.offset : 0) + rows;
+        if (read === d.total) return null;
+        if (read < d.total) return { kind: 'maybe', rows: rows, total: d.total, text: '本次读取 ' + rows + ' 条，来源给出的总数为 ' + d.total + '，可能还有更多' };
+      }
+      var limit = isNum(res.pageLimit) ? res.pageLimit : a.limit;
+      if (info.declared || !isMain || !rows || !isNum(limit) || rows < limit) return null;
+      return { kind: 'maybe', rows: rows, text: '仅读取 ' + rows + ' 条，已达单次读取上限，来源未说明是否还有更多' };
+    }
+    var out = function (text, total) { return { kind: 'more', rows: rows, total: total, text: text }; };
+    if (rows === null) return out('仅返回部分数据，还有更多');
+    if (rows === 0) return out('本次没有返回记录，但来源还有更多');
+    if (!isMain) return out('本次返回 ' + rows + ' 条；来源还有未返回的数据，未说明是否属于这里');
+    // 从中间某页读起时不能说“前 N 条”
+    var head = !Array.isArray(res.events) && ((typeof a.cursor === 'string' && a.cursor) || a.offset > 0) ? '本页 ' : '仅前 ';
+    if (Number.isInteger(d.total) && d.total > rows) return out(head + rows + ' 条，共 ' + d.total + ' 条', d.total);
+    return out(head + rows + ' 条，还有更多（来源未提供总数）');
+  }
+
+  /** 由读取结果构造求值根：命名查询取 data，Observe 取各对象的 state */
+  function buildRoot(res) {
+    // 来源声明被截断或还有下一页：图表要如实说明只覆盖了一部分
+    return { partial: moreInfo(res).more, truncated: !!(res && res.truncated === true), pageLimit: res && res.pageLimit, data: res && res.data, objects: res && Array.isArray(res.objects) ? res.objects.map(function (o) { return o && o.state; }) : [] };
+  }
+
+  return { checkShape: checkShape, evaluateBlock: evaluateBlock, buildRoot: buildRoot, readCoverage: readCoverage };
 }

@@ -38,6 +38,12 @@ export function pagedListKey(blocks: DesktopRequiredBlock[] | undefined, worldId
 export const manifestListKey = (m: DesktopManifest, worldId: string, operationId: string, args: unknown) =>
   pagedListKey(m.blocks, worldId, operationId, args);
 
+/** 来源用来说明“还有没有更多”的字段，与 desktopBlockCore.js 的 moreInfo 一致；合并各页时必须整组跟随最后一页 */
+const MORE_FIELD = /^(?:next_(?:cursor|offset|after_\w+)|has_more|truncated)$/;
+const dropMore = (data: Record<string, unknown>) => {
+  for (const k of Object.keys(data)) if (MORE_FIELD.test(k)) delete data[k];
+};
+
 /** 同一水位的判据：来源会话、公开指纹，以及来源自己给出的运行与提交位置。 */
 const watermark = (p: Page) =>
   JSON.stringify([p.readSession, p.sourceFingerprint, p.data.run_id, p.data.committed_minute, p.data.event_cursor]);
@@ -85,7 +91,7 @@ export async function readRemainingPages<T extends Page>(
     // 续页与首页完全相同：游标翻的是回包里另一张列表，本列表首页就已完整。拼接会造出重复行。
     if (page === 1 && JSON.stringify(list) === JSON.stringify(head)) {
       const data = { ...first.data };
-      for (const k of ['next_cursor', 'next_offset', 'truncated']) delete data[k];
+      dropMore(data);
       return { ...first, data };
     }
     rows = rows.concat(list);
@@ -94,9 +100,7 @@ export async function readRemainingPages<T extends Page>(
   if (at === first.data) return first;
   const data = { ...first.data, [listKey]: rows };
   // 游标以最后读到的一页为准：读完即无游标，没读完则原样保留
-  for (const k of ['next_cursor', 'next_offset', 'truncated']) {
-    if (k in at) data[k] = at[k];
-    else delete data[k];
-  }
+  dropMore(data);
+  for (const k of Object.keys(at)) if (MORE_FIELD.test(k)) data[k] = at[k];
   return { ...first, data };
 }
