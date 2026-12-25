@@ -1,3 +1,4 @@
+import { excludedParts } from '../server/desktopDecisions.ts';
 import { reviewed, verifiedTargets } from './desktopReviewFixture.ts';
 import { windowDesignTurnHistory } from '../server/desktopDesigner.ts';
 /**
@@ -1122,6 +1123,8 @@ describe('#293 v1.1 完整模板与必留输入', () => {
 });
 
 describe('#306 W2 设计决定', () => {
+  /** 规格里是否含有用户已排除的内容 */
+  const reintroducesExcluded = (...args: Parameters<typeof excludedParts>) => excludedParts(...args).length > 0;
   const user = (text: string) => ({ role: 'user' as const, text });
   const answer = { role: 'assistant' as const, text: '答'.repeat(3900) };
   const exclusion = user('去掉 OEE 指标，以后不要再加回来');
@@ -1167,7 +1170,7 @@ describe('#306 W2 设计决定', () => {
   }
 
   it('W2 否定说明与真实组件分开判断', async () => {
-    const { decisionsForTurn, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const { decisionsForTurn } = await import('../server/desktopDecisions.ts');
     const d = decisionsForTurn([], [exclusion], 4);
     const production = decisionsForTurn([], [user('去掉产量指标')], 4);
     assert.equal(reintroducesExcluded(spec({ metrics: ['日产量达成率'] }), production), false);
@@ -1191,7 +1194,7 @@ describe('#306 W2 设计决定', () => {
   });
 
   it('W2 换个修饰词或字段写法仍算回添，另一个指标不受影响', async () => {
-    const { decisionsForTurn, excludedInPage, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const { decisionsForTurn, excludedInPage } = await import('../server/desktopDecisions.ts');
     const hits = (command: string, metric: string) =>
       reintroducesExcluded(spec({ metrics: [metric] }), decisionsForTurn([], [user(command)], 4));
     for (const m of ['产量趋势', '产量统计', '当班产量', '今日产量趋势图', '产量与能耗']) assert.equal(hits('去掉产量', m), true, m);
@@ -1229,7 +1232,7 @@ describe('#306 W2 设计决定', () => {
   });
 
   it('W2 对不上名称的说法不拆，用户要保留的指标不受影响', async () => {
-    const { applyExplicitRemoval, decisionsForTurn, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const { applyExplicitRemoval, decisionsForTurn } = await import('../server/desktopDecisions.ts');
     const now = spec({ metrics: ['产量', '良率', '库存', '夜班', '计划', '实际'], sections: [] });
     for (const text of ['除了产量和良率都不要放', '不要分开显示产量和良率', '不要合并产量和良率', '不要拆分产量与良率', '隐藏产量和良率图例',
       '去掉计划与实际差异', '不用区分白班和夜班', '去掉产量与良率双轴图', '去掉 OEE 和良率的对比图', '去掉良率和增加产量',
@@ -1256,7 +1259,7 @@ describe('#306 W2 设计决定', () => {
   });
 
   it('W2 排除后单独恢复更具体的一项：连同它的字段放行，再次排除时例外失效', async () => {
-    const { decisionsForTurn, excludedInPage, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const { decisionsForTurn, excludedInPage } = await import('../server/desktopDecisions.ts');
     const { formatDecisionsForPrompt } = await import('../server/desktopDesigner.ts');
     const hits = (d: ReturnType<typeof decisionsForTurn>, metric: string) => reintroducesExcluded(spec({ metrics: [metric] }), d);
     const off = decisionsForTurn([], [user('去掉产量')], 1);
@@ -1290,7 +1293,7 @@ describe('#306 W2 设计决定', () => {
   });
 
   it('W2 恢复多项、组合图存盘重开、以“除”开头的名称', async () => {
-    const { applyExplicitRemoval, decisionsForTurn, excludedInPage, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const { applyExplicitRemoval, decisionsForTurn, excludedInPage } = await import('../server/desktopDecisions.ts');
     const reopen = <T,>(v: T): T => JSON.parse(JSON.stringify(v));
     const now = spec({ metrics: ['产量', '良率'] });
     const gone = spec({ metrics: ['库存'] });
@@ -1355,8 +1358,73 @@ describe('#306 W2 设计决定', () => {
     assert.deepEqual(excludedInPage("<script>c({ title: '产量' })</script>", qty, [trend]), ['产量']);
   });
 
+  it('W2 排除单项后仍留着含有它的组合图：不拦其他修改，指明是哪一处，处理前不能生成', async () => {
+    const [table] = spec().blocks;
+    const chart = { ...table, id: 'cmp', label: '产量与良率对比图' };
+    const draft = (metrics: string[], withChart = true) => spec({ sections: [], metrics, blocks: withChart ? [table, chart] : [table] });
+    // 模型每轮返回 out；规格逐轮存盘重开
+    const talk = async (start: DesktopDesignSpec, steps: Array<[string, DesktopDesignSpec]>) => {
+      const turns: Array<Awaited<ReturnType<typeof runDesignTurn>>> = [];
+      const messages: Array<{ role: 'user' | 'assistant'; text: string }> = [];
+      for (const [text, out] of steps) {
+        const prev = turns.at(-1);
+        messages.push(user(text));
+        turns.push(await runDesignTurn({ ...params, messages: [...messages], specRevision: prev?.specRevision ?? 4,
+          spec: prev ? normalizeSpec(JSON.parse(JSON.stringify(prev.spec)), WORLDS) : start,
+          invokeModel: async req => {
+            const ctx = req.messages[0].text ?? '';
+            return { text: JSON.stringify(ctx.includes('当前规格') ? { spec: out, reply: '好的' } : verifiedTargets(ctx)), toolCalls: [] };
+          } }));
+        messages.push({ role: 'assistant', text: turns.at(-1)!.reply });
+      }
+      return turns;
+    };
+    const all = ['产量', '良率', '库存'];
+    // 模型删掉了产量，或原样返回由服务端删除，结果都一样：产量去掉，对比图保留并点名
+    for (const out of [draft(['良率', '库存']), draft(all)]) {
+      const [off, moved, bad, cut, after] = await talk(draft(all), [
+        ['去掉产量', out], ['把库存放到最上面', draft(['库存', '良率'])], ['换成深色', draft(['库存', '良率', '产量'])],
+        ['去掉产量与良率对比图', draft(['库存', '良率'], false)], ['换成浅色', draft(['库存', '良率'], false)],
+      ]);
+      assert.deepEqual([off.spec.metrics, off.spec.blocks.map(b => b.id), off.readiness.state], [['良率', '库存'], ['orders', 'cmp'], 'blocked']);
+      assert.match(off.reply, /区块「产量与良率对比图」/);
+      assert.ok(off.readiness.blockers.some(b => b.includes('区块「产量与良率对比图」')));
+      // 无关的修改照常生效，但仍不能生成
+      assert.deepEqual([moved.spec.metrics, moved.readiness.state], [['库存', '良率'], 'blocked']);
+      await assert.rejects(assertSpecReady(moved.spec, makeRegistry()),
+        (e: unknown) => e instanceof SpecNotReadyError && e.readiness.blockers.some(b => b.includes('产量与良率对比图')));
+      // 新带回来的产量仍整轮拒绝，点名的是产量，不是原有的对比图
+      assert.deepEqual([bad.spec.metrics, bad.specRevision, bad.readiness.state], [['库存', '良率'], moved.specRevision, 'blocked']);
+      assert.match(bad.reply, /带回了已排除的内容：指标「产量」，/);
+      assert.deepEqual([cut.readiness.state, after.readiness.state], ['ready', 'ready']);
+    }
+    // 另一种处理办法：恢复这张图，产量本身仍被排除
+    const turns = await talk(draft(all), [['去掉产量', draft(['良率', '库存'])], ['恢复产量与良率对比图', draft(['良率', '库存'])], ['换成深色', draft(all)]]);
+    assert.deepEqual(turns.map(t => t.readiness.state), ['blocked', 'ready', 'blocked']);
+    assert.deepEqual(turns[2].spec.metrics, ['良率', '库存']);
+  });
+
+  it('W2 只排除一项时一次恢复多项、“把……加回来”都能放行，不扩大到单项本身', async () => {
+    const { decisionsForTurn } = await import('../server/desktopDecisions.ts');
+    const rest = spec({ metrics: ['良率'] });
+    const off = decisionsForTurn([], [user('去掉产量')], 1, spec({ metrics: ['产量', '良率'] }));
+    const hits = (say: string, metric: string) => {
+      const d = decisionsForTurn(off, [user('去掉产量'), user(say)], 2, rest);
+      // 存盘重开后结论不变
+      const again = decisionsForTurn(JSON.parse(JSON.stringify(d)), [last], 3, rest);
+      const [now, later] = [d, again].map(x => reintroducesExcluded(spec({ metrics: [metric] }), x));
+      assert.equal(now, later, say + metric);
+      return now;
+    };
+    for (const say of ['恢复产量趋势和良率趋势', '恢复产量趋势、能耗趋势', '把产量趋势加回来', '请把「产量趋势」恢复一下。', '将产量趋势重新加入吧', '把产量趋势和良率趋势都加回来']) {
+      assert.deepEqual([hits(say, '产量趋势'), hits(say, '产量'), hits(say, '产量统计')], [false, true, true], say);
+    }
+    assert.equal(hits('把产量加回来', '产量'), false);
+    for (const say of ['不要把产量加回来', '别把产量恢复', '把产量趋势去掉', '恢复产量和良率趋势']) assert.equal(hits(say, '产量'), true, say);
+  });
+
   it('W2 长输入不拖慢解析和页面核验；编号副本只认一位数字', async () => {
-    const { decisionsForTurn, excludedInPage, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const { decisionsForTurn, excludedInPage } = await import('../server/desktopDecisions.ts');
     const start = performance.now();
     for (const text of ['去掉a' + ' '.repeat(5000) + '，b', '表格' + ' '.repeat(5000) + '，去掉']) decisionsForTurn([], [user(text)], 1);
     const off = decisionsForTurn([], [user('去掉产量')], 1);
@@ -1373,7 +1441,7 @@ describe('#306 W2 设计决定', () => {
   const exclude = [{ kind: 'exclude' as const, target: 'oee', text: exclusion.text, revision: 4 }];
 
   it('方案 A 接口：专属的删除，共享的保留，但不能再取被排除字段', async () => {
-    const { applyExplicitRemoval, dropOrphanedBindings, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const { applyExplicitRemoval, dropOrphanedBindings } = await import('../server/desktopDecisions.ts');
     const bindings = [...spec().bindings, oeeBinding];
     // 只剩接口没有区块：清掉孤立接口后不算回添
     const orphan = spec({ bindings });

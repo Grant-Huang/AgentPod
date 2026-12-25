@@ -46,7 +46,7 @@ function commandTargets(raw: string, known: string[], restoring?: string[]): str
 
 /**
  * “恢复产量和良率”是逐项恢复；“恢复产量与良率对比图”只恢复那一张图，不能顺带解除“产量”的排除。
- * 只有每一部分都是已排除的对象（或规格里已有的名称）才拆；前面是单项原名、最后一段带“趋势、对比、图”等展示形式时指一个整体。
+ * 只有每一部分都是已排除的对象（或规格里已有的名称），或每一部分都自带展示形式时才拆；前面是单项原名、最后一段带“趋势、对比、图”等展示形式时指一个整体。
  * 其余说法（“……以外的指标”“……关系图”）整句记为一个名称，只放行同名组件。
  */
 function restoreTargets(whole: string, parts: string[], names: string[], excluded: string[]): string[] {
@@ -54,16 +54,20 @@ function restoreTargets(whole: string, parts: string[], names: string[], exclude
   if (same) return [same];
   const isExcluded = (p: string) => excluded.some(t => sameItem(p, t));
   const asOne = DISPLAY_SUFFIX.test(parts.at(-1)!) && parts.slice(0, -1).some(p => !DISPLAY_SUFFIX.test(p));
-  return !asOne && parts.some(isExcluded) && parts.every(p => isExcluded(p) || names.includes(p)) ? parts : [whole];
+  // 各段都带展示形式（“产量趋势和良率趋势”）时每段都是完整的名称，不要求规格里已经有
+  const allShown = parts.every(p => DISPLAY_SUFFIX.test(p));
+  return !asOne && parts.some(isExcluded) && (allShown || parts.every(p => isExcluded(p) || names.includes(p))) ? parts : [whole];
 }
 
-/** 识别“去掉 X”“X 先别放”“恢复 X”这类单句命令，返回动作和对象原文；不是单句命令时返回 undefined。 */
+/** 识别“去掉 X”“X 先别放”“恢复 X”“把 X 加回来”这类单句命令，返回动作和对象原文；不是单句命令时返回 undefined。 */
 function matchCommand(text: string): { kind: 'exclude' | 'restore'; raw: string } | undefined {
   // 先合并连续空白：下面的正则有多段可匹配空白的部分，粘贴表格带来的长串空格会让回溯耗时按高次方增长。
   const line = text.replace(/\s+/g, ' ').trim();
   // Preserve the original utterance even when the object comes before the verb.
   const suffix = line.match(/^([\p{L}\p{N}_\-、\s]+?)\s*(?:这个指标|这个组件|指标|组件|那块)?\s*都?\s*(?:先)?(?:别放|别加|不要放|不要加|不放|就算|拿掉)了?[。！!]?$/u);
   if (suffix) return { kind: 'exclude', raw: suffix[1] };
+  const back = line.match(/^(?:请)?(?:再)?[把将]\s*[「“"]?([\p{L}\p{N}_\-、\s]+?)[」”"]?\s*(?:这个指标|这个组件|指标|组件)?\s*都?\s*(?:重新加入|重新加回来|加回来|加回去|加回|恢复)(?:一下|吧)?[。！!]?$/u);
+  if (back) return { kind: 'restore', raw: back[1] };
   const m = line.match(/^(?:请)?(先不考虑|先别放|先不放|别放|别加|不要放|不要加|去除|删掉|屏蔽|隐藏|不用|不看|不展示|不保留|去掉|移除|删除|剔除|排除|不要显示|不再显示|不要|恢复|重新加入|加回)\s*[「“"]?([\p{L}\p{N}_\-、\s]+?)[」”"]?\s*(?:指标|组件)?(?:[，,]\s*以后不要再加回来)?[。！!]?$/u);
   return m ? { kind: /^(恢复|重新加入|加回)$/.test(m[1]) ? 'restore' : 'exclude', raw: m[2] } : undefined;
 }
@@ -205,30 +209,45 @@ const sameSource = (a: { worldId: string; operationId: string }, b: { worldId: s
 const namesTarget = (b: DesktopDesignSpec['bindings'][number], targets: Exclusion[]) =>
   targets.some(t => mentions(b.label, t) || mentions(b.operationId, t));
 
+/** 规格里一处属于已排除对象的内容：text 是命中的文字，where 是它所在的位置（用于提示和前后两版比对）。 */
+export interface ExcludedPart { where: string; text: string }
+
 /**
- * 规格是否又带回了用户已排除的对象（#306 W2，方案 A）。
+ * 规格里还有哪些用户已排除的内容（#306 W2，方案 A），逐处列出。
  * 只看真正会变成页面内容的结构：分区、指标、区块、接口。goal 和 assumptions 只是说明，
  * 怎么转述都不参与判定；说明与决定冲突时以决定为准，由生成阶段的提示和页面核对保证。
  */
-export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignDecision[]): boolean {
+export function excludedParts(spec: DesktopDesignSpec, decisions: DesignDecision[]): ExcludedPart[] {
   const targets = exclusions(decisions);
-  if (!targets.length) return false;
-  const hit = (value: unknown) => strings(value).some(s => targets.some(t => mentions(s, t)));
-  if (hit([spec.sections, spec.metrics])) return true;
-  // 区块看它显示什么（名称、字段路径、列、计算、实参），不看接口名：
-  // 名称里带 OEE 的接口可以继续为其他区块提供数据。
-  // 用户单独恢复的区块（“恢复产量趋势”）要显示它自己的字段，所以整块放行；其他区块仍不能用这些字段。
-  if (spec.blocks.some(b => {
-    const rest = targets.filter(t => !isRestored(b.label, t));
-    return strings([b.id, b.label, b.path, b.columns, b.derived, b.chart, b.arguments]).some(s => rest.some(t => mentions(s, t)));
-  })) return true;
-  // 接口实参与使用它的区块一致，已恢复区块的实参同样放行。
-  const argsHit = (b: DesktopDesignSpec['bindings'][number]) => {
-    const rest = targets.filter(t => !spec.blocks.some(x => sameSource(x, b) && isRestored(x.label, t)));
-    return strings(b.arguments).some(s => rest.some(t => mentions(s, t)));
-  };
-  return spec.bindings.some(b => argsHit(b) ||
-    (namesTarget(b, targets) && !spec.blocks.some(block => sameSource(block, b))));
+  if (!targets.length) return [];
+  const pick = (where: string, value: unknown, rest: Exclusion[]) =>
+    strings(value).filter(s => rest.some(t => mentions(s, t))).map(text => ({ where, text }));
+  return [
+    ...pick('分区', spec.sections, targets),
+    ...pick('指标', spec.metrics, targets),
+    // 区块看它显示什么（名称、字段路径、列、计算、实参），不看接口名：
+    // 名称里带 OEE 的接口可以继续为其他区块提供数据。
+    // 用户单独恢复的区块（“恢复产量趋势”）要显示它自己的字段，所以整块放行；其他区块仍不能用这些字段。
+    ...spec.blocks.flatMap(b => pick(`区块「${b.label}」`, [b.label, b.id, b.path, b.columns, b.derived, b.chart, b.arguments],
+      targets.filter(t => !isRestored(b.label, t)))),
+    ...spec.bindings.flatMap(b => [
+      // 接口实参与使用它的区块一致，已恢复区块的实参同样放行。
+      ...pick(`接口「${b.label}」`, b.arguments, targets.filter(t => !spec.blocks.some(x => sameSource(x, b) && isRestored(x.label, t)))),
+      ...(namesTarget(b, targets) && !spec.blocks.some(block => sameSource(block, b)) ? [{ where: '接口', text: b.label }] : []),
+    ]),
+  ];
+}
+
+/** later 里有、earlier 里没有的部分，即新带回来的内容 */
+export const newlyExcluded = (later: ExcludedPart[], earlier: ExcludedPart[]): ExcludedPart[] =>
+  later.filter(p => !earlier.some(e => e.where === p.where && e.text === p.text));
+
+/** 给用户看的位置说明；区块名称本身命中时不再重复列出它的字段 */
+export function describeExcluded(parts: ExcludedPart[]): string {
+  const named = parts.filter(p => p.where === `区块「${p.text}」`).map(p => p.where);
+  const lines = parts.map(p => named.includes(p.where) ? p.where : `${p.where}${p.where.endsWith('」') ? '里的' : ''}「${p.text}」`);
+  const unique = [...new Set(lines)];
+  return unique.slice(0, 5).join('、') + (unique.length > 5 ? ` 等 ${unique.length} 处` : '');
 }
 
 /** 删掉只为被排除组件服务的接口：名称指向该对象，且没有任何区块还在用。共享接口保留。 */
