@@ -1,6 +1,6 @@
 import { formatSuggestionsForPrompt } from '../src/shared/desktopSuggestions.ts';
 import { startSuggestion, verifiedSuggestions, type SuggestionRequest } from './desktopSuggestions.ts';
-import { applyExplicitRemoval, decisionsForTurn, dropOrphanedBindings, excludedInPage, reintroducesExcluded } from './desktopDecisions.ts';
+import { applyExplicitRemoval, decisionsForTurn, dropOrphanedBindings, excludedInPage, reintroducesExcluded, exclusions } from './desktopDecisions.ts';
 /**
  * 制造运营工作桌面 · G-UI 设计与重设计引擎（`server/desktopDesigner.ts`）。
  *
@@ -623,12 +623,12 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
 
 /** 把用户的排除 / 恢复决定写进页面生成提示：规格里的说明文字可能与决定冲突，以决定为准（#306 W2） */
 export function formatDecisionsForPrompt(decisions: ReadonlyArray<DesignDecision> = []): string {
-  const excluded = decisions.filter((d) => d.kind === 'exclude' && d.target).map((d) => d.target);
+  const excluded = exclusions([...decisions]);
   if (excluded.length === 0) return '';
   return [
     '## 用户明确排除的内容（硬约束，优先于目标、假设和基准页面）',
     '以下对象不得出现在任何组件、图表、指标、表格列或联动里，也不要读取对应字段；共享接口的回包里带有这些字段时直接忽略。目标或假设里的说明与此冲突时，以本节为准。',
-    ...excluded.map((t) => `- ${t}`),
+    ...excluded.map(({ target, restored }) => `- ${target}${restored.length ? `（用户已单独恢复，可以出现：${restored.join('、')}）` : ''}`),
   ].join('\n');
 }
 

@@ -14,12 +14,13 @@ function splitJoined(text: string): string[] {
 
 /**
  * 命令里的对象名，支持“OEE 和良率”“OEE、良率”这样的并列。返回空数组表示无法确定，按原话保留：
- * “OEE 和良率的对比图”指一个组合组件，不能拆成两个排除项；“去掉 OEE 和增加产量”含另一个动作。
+ * “OEE 和良率的对比图”指一个组合组件，不能拆成两个排除项；“去掉 OEE 和增加产量”含另一个动作；
+ * “我想看产量、良率、OEE 别放”前半句是要保留的。“不良率”“不合格数”以“不”开头但仍是名称。
  */
 function commandTargets(raw: string): string[] {
   const parts = splitJoined(raw).map(p => p.replace(/\s*(?:指标|组件)$/, ''));
-  if (parts.length > 1 && (/的|对比|比较|关系|相关|关联|保留/.test(raw) ||
-      parts.some(p => /^(?:增加|添加|加上|改成|改为|换成|显示|展示|恢复|去掉|只|不)/.test(p)))) return [];
+  if (parts.length > 1 && (/的|对比|比较|关系|相关|关联|保留|想看|要看|想要|只看|不变/.test(raw) ||
+      parts.some(p => /^(?:增加|添加|加上|改成|改为|换成|显示|展示|恢复|去掉|把|将|只(?:要|留|显示|展示)|不(?:要|看|用|放|加|再|显示|展示|需要))/.test(p)))) return [];
   return parts.every(p => /^[\p{L}\p{N}_-]+$/u.test(p)) ? [...new Set(parts.map(key))] : [];
 }
 
@@ -31,10 +32,12 @@ function parse(text: string, revision: number): DesignDecision[] {
     return targets.length ? targets.map(target => ({ kind, target, text, revision }))
       : [{ kind: 'instruction', target: '', text, revision }];
   };
+  // 先合并连续空白：下面的正则有多段可匹配空白的部分，粘贴表格带来的长串空格会让回溯耗时按高次方增长。
+  const line = text.replace(/\s+/g, ' ').trim();
   // Preserve the original utterance even when the object comes before the verb.
-  const suffix = text.trim().match(/^([\p{L}\p{N}_\-、\s]+?)\s*(?:这个指标|这个组件|指标|组件|那块)?\s*都?\s*(?:先)?(?:别放|别加|不要放|不要加|不放|就算|拿掉)了?[。！!]?$/u);
+  const suffix = line.match(/^([\p{L}\p{N}_\-、\s]+?)\s*(?:这个指标|这个组件|指标|组件|那块)?\s*都?\s*(?:先)?(?:别放|别加|不要放|不要加|不放|就算|拿掉)了?[。！!]?$/u);
   if (suffix) return build('exclude', suffix[1]);
-  const m = text.trim().match(/^(?:请)?(先不考虑|先别放|先不放|别放|别加|不要放|不要加|去除|删掉|屏蔽|隐藏|不用|不看|不展示|不保留|去掉|移除|删除|剔除|排除|不要显示|不再显示|不要|恢复|重新加入|加回)\s*[「“"]?([\p{L}\p{N}_\-、\s]+?)[」”"]?\s*(?:指标|组件)?(?:[，,]\s*以后不要再加回来)?[。！!]?$/u);
+  const m = line.match(/^(?:请)?(先不考虑|先别放|先不放|别放|别加|不要放|不要加|去除|删掉|屏蔽|隐藏|不用|不看|不展示|不保留|去掉|移除|删除|剔除|排除|不要显示|不再显示|不要|恢复|重新加入|加回)\s*[「“"]?([\p{L}\p{N}_\-、\s]+?)[」”"]?\s*(?:指标|组件)?(?:[，,]\s*以后不要再加回来)?[。！!]?$/u);
   if (!m) return [{ kind: 'instruction', target: '', text, revision }];
   return build(/^(恢复|重新加入|加回)$/.test(m[1]) ? 'restore' : 'exclude', m[2]);
 }
@@ -59,6 +62,12 @@ export function decisionsForTurn(raw: unknown, messages: Array<{ role: string; t
       // The current utterance is mandatory already. Pin unparsed instructions when they become history.
       if (item.kind === 'instruction' && index === messages.length - 1) continue;
       const prior = saved.get(id(item));
+      // 后说的算：排除“产量”时，之前单独恢复的“产量趋势”一并失效；之后再恢复的保留为例外。
+      if (item.kind === 'exclude' && item.target) {
+        for (const [k, d] of active) {
+          if (d.kind === 'restore' && d.target !== item.target && sameItem(d.target, item.target)) active.delete(k);
+        }
+      }
       active.set(id(item), prior?.text === text ? prior : item);
     }
   }
@@ -81,11 +90,16 @@ function sameItem(raw: string, target: string): boolean {
   }
 }
 
+/** 一个排除对象，以及用户后来单独恢复的更具体名称（排除“产量”后又恢复“产量趋势”）。 */
+interface Exclusion { target: string; restored: string[] }
+
 /** 一段组件文字是否指向被排除的对象。英文代号按边界匹配，中文按去掉修饰词后的整词匹配。 */
-function mentions(raw: string, target: string): boolean {
+function mentions(raw: string, { target, restored }: Exclusion): boolean {
+  const allowed = (name: string) => restored.some(r => sameItem(name.replace(/\s+/g, ''), r));
   // Targets are normalized command identifiers (letters, digits, _ and -).
   // Match Latin codes inside Chinese labels, but not inside a different code.
   if (/^[a-z0-9_-]+$/.test(target)) {
+    if (allowed(raw)) return false;
     // 字段名常写成 oeeRate 或 OEEValue，先按驼峰拆开，否则会漏掉被排除的字段。
     const split = key(raw.replace(/([a-z0-9])([A-Z])/g, '$1_$2').replace(/([A-Z])([A-Z][a-z])/g, '$1_$2'));
     // oee2 是同一代号的编号副本；代号太短或本身以数字结尾时不放宽，避免 line1 命中 line12。
@@ -95,7 +109,7 @@ function mentions(raw: string, target: string): boolean {
     return code.test(split) || code.test(key(raw));
   }
   return key(raw).split(/[\s，,。；;:：、/「」()]+/u)
-    .some(part => [part, ...splitJoined(part)].some(name => sameItem(name, target)));
+    .some(part => [part, ...splitJoined(part)].some(name => sameItem(name, target) && !allowed(name)));
 }
 
 function strings(value: unknown): string[] {
@@ -104,12 +118,15 @@ function strings(value: unknown): string[] {
   return value && typeof value === 'object' ? Object.values(value).flatMap(strings) : [];
 }
 
-const excludedTargets = (decisions: DesignDecision[] = []) =>
-  decisions.filter(d => d.kind === 'exclude' && d.target).map(d => d.target);
+/** 当前生效的排除项，各自带上用户后来单独恢复的例外。 */
+export const exclusions = (decisions: DesignDecision[] = []): Exclusion[] =>
+  decisions.filter(d => d.kind === 'exclude' && d.target).map(({ target }) => ({
+    target, restored: decisions.filter(d => d.kind === 'restore' && d.target !== target && sameItem(d.target, target)).map(d => d.target),
+  }));
 const sameSource = (a: { worldId: string; operationId: string }, b: { worldId: string; operationId: string }) =>
   a.worldId === b.worldId && a.operationId === b.operationId;
 /** 接口自己的名称提到了被排除对象（用途说明 reason 是说明文字，不看）。 */
-const namesTarget = (b: DesktopDesignSpec['bindings'][number], targets: string[]) =>
+const namesTarget = (b: DesktopDesignSpec['bindings'][number], targets: Exclusion[]) =>
   targets.some(t => mentions(b.label, t) || mentions(b.operationId, t));
 
 /**
@@ -118,7 +135,7 @@ const namesTarget = (b: DesktopDesignSpec['bindings'][number], targets: string[]
  * 怎么转述都不参与判定；说明与决定冲突时以决定为准，由生成阶段的提示和页面核对保证。
  */
 export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignDecision[]): boolean {
-  const targets = excludedTargets(decisions);
+  const targets = exclusions(decisions);
   if (!targets.length) return false;
   const hit = (value: unknown) => strings(value).some(s => targets.some(t => mentions(s, t)));
   if (hit([spec.sections, spec.metrics])) return true;
@@ -131,7 +148,7 @@ export function reintroducesExcluded(spec: DesktopDesignSpec, decisions: DesignD
 
 /** 删掉只为被排除组件服务的接口：名称指向该对象，且没有任何区块还在用。共享接口保留。 */
 export function dropOrphanedBindings(spec: DesktopDesignSpec, decisions: DesignDecision[]): DesktopDesignSpec {
-  const targets = excludedTargets(decisions);
+  const targets = exclusions(decisions);
   // 规格还没有声明区块时，无从判断接口是否共享，不自动删除，交给上面的判定拦截。
   if (!targets.length || !spec.blocks.length) return spec;
   const bindings = spec.bindings.filter(b => !namesTarget(b, targets) || spec.blocks.some(x => sameSource(x, b)));
@@ -144,25 +161,25 @@ export function dropOrphanedBindings(spec: DesktopDesignSpec, decisions: DesignD
  * 不查标题、段落等说明文字，避免把“已按要求不含 OEE”这类说明当成违规。
  */
 export function excludedInPage(html: string, decisions: DesignDecision[] = []): string[] {
-  const targets = excludedTargets(decisions);
+  const targets = exclusions(decisions);
   if (!targets.length) return [];
   const names = [...html.matchAll(/\bdata-apw-ref\s*=\s*(["'])(.*?)\1/gs)].map(m => m[2]);
   for (const [, code] of html.matchAll(/<script\b[^>]*>([\s\S]*?)<\/script>/gi)) {
     for (const m of code.matchAll(/\b(?:title|label|name|dataKey|key|xKey|labelKey|capacityKey|field)["']?\s*:\s*(["'`])(.*?)\1/g)) names.push(m[2]);
     for (const m of code.matchAll(/(?:\.\s*|\[\s*["'])([A-Za-z_][\w]*)/g)) names.push(m[1]);
   }
-  return targets.filter(t => names.some(n => mentions(n, t)));
+  return targets.filter(t => names.some(n => mentions(n, t))).map(t => t.target);
 }
 
 // Only a standalone removal of an existing item may override a stale model echo.
 // Never prune an unrelated edit or treat an old decision as a new command.
 export function applyExplicitRemoval(prev: DesktopDesignSpec, text: string, revision: number) {
   const decisions = parse(text, revision);
-  const targets = excludedTargets(decisions);
+  const targets = exclusions(decisions);
   if (!targets.length) return;
   // 组合组件只有各部分都被排除才删；还含其他内容的保留，由判定拦截，避免误删用户要的部分。
-  const keep = (label: string) => !targets.some(t => sameItem(label, t)) &&
-    !splitJoined(key(label)).every(part => targets.some(t => sameItem(part, t)));
+  const keep = (label: string) => !targets.some(t => sameItem(label, t.target)) &&
+    !splitJoined(key(label)).every(part => targets.some(t => sameItem(part, t.target)));
   const metrics = prev.metrics.filter(keep);
   const sections = prev.sections.filter(keep);
   // 保留的表格也不能继续显示被排除的列；只剩这一列时不改，由判定拦截并提示用户。

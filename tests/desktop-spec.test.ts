@@ -1227,6 +1227,39 @@ describe('#306 W2 设计决定', () => {
     assert.deepEqual(applyExplicitRemoval(prev, '去掉 OEE 和良率', 4)!.metrics, ['OEE 与能耗', '完工率']);
   });
 
+  it('W2 排除后单独恢复更具体的一项：只放行这一项，再次排除时例外失效', async () => {
+    const { decisionsForTurn, reintroducesExcluded } = await import('../server/desktopDecisions.ts');
+    const { formatDecisionsForPrompt } = await import('../server/desktopDesigner.ts');
+    const hits = (d: ReturnType<typeof decisionsForTurn>, metric: string) => reintroducesExcluded(spec({ metrics: [metric] }), d);
+    const off = decisionsForTurn([], [user('去掉产量')], 1);
+    const back = decisionsForTurn(off, [user('去掉产量'), user('恢复产量趋势')], 2);
+    // 存盘重开后仍按先后生效
+    for (const d of [back, decisionsForTurn(JSON.parse(JSON.stringify(back)), [], 0)]) {
+      for (const m of ['产量趋势', '当班产量趋势']) assert.equal(hits(d, m), false, m);
+      for (const m of ['产量', '产量统计', '产量趋势、产量']) assert.equal(hits(d, m), true, m);
+    }
+    assert.match(formatDecisionsForPrompt(back), /- 产量（用户已单独恢复，可以出现：产量趋势）/);
+    // 先分别排除两项、再恢复更具体的一项，存盘重开后例外仍在
+    const both = decisionsForTurn(decisionsForTurn([], [user('去掉产量趋势'), user('去掉产量')], 1), [user('恢复产量趋势')], 2);
+    assert.equal(hits(decisionsForTurn(JSON.parse(JSON.stringify(both)), [], 0), '产量趋势'), false);
+    const again = decisionsForTurn(back, [user('去掉产量'), user('恢复产量趋势'), user('去掉产量')], 3);
+    assert.equal(hits(again, '产量趋势'), true);
+    assert.equal(hits(decisionsForTurn([], [user('去掉 OEE'), user('恢复OEE趋势')], 2), 'OEE 趋势'), false);
+  });
+
+  it('W2 “不良率”是名称不是动作；前半句要看的不当成排除；长串空白不拖慢解析', async () => {
+    const { decisionsForTurn } = await import('../server/desktopDecisions.ts');
+    const excluded = (text: string) => decisionsForTurn([], [user(text), last], 4).map(d => d.target);
+    assert.deepEqual(excluded('去掉 OEE 和不良率'), ['oee', '不良率']);
+    assert.deepEqual(excluded('去掉不良、不合格数'), ['不良', '不合格数']);
+    for (const text of ['我想看产量、良率、OEE 别放', '去掉 OEE 和把产量移到最上面', '去掉 OEE 和不要产量']) {
+      assert.deepEqual(excluded(text), [''], text);
+    }
+    const start = performance.now();
+    for (const text of ['去掉a' + ' '.repeat(5000) + '，b', '表格' + ' '.repeat(5000) + '，去掉']) excluded(text);
+    assert.ok(performance.now() - start < 1000, '解析耗时随空白长度失控');
+  });
+
   const oeeBinding = { worldId: 'mes', operationId: 'wo_detail', label: '设备 OEE 总览', reason: '读设备' };
   const [orderBlock] = spec().blocks;
   const oeeBlock = { ...orderBlock, id: 'b2', label: 'OEE 趋势', operationId: 'wo_detail' };
