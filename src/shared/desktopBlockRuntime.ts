@@ -32,6 +32,7 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
   };
   var reports = Object.create(null);
   var running = false;
+  var retryTimer = 0;
 
   function esc(v) {
     return String(v == null ? '' : v).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -232,8 +233,25 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
     }
   }
 
+  // 限频不是来源失败：刚读过的内容仍有效，保留它并说明何时补读
+  function waitNote(el, seconds) {
+    var old = el.querySelector('[data-ap-wait]');
+    if (old) old.remove();
+    if (!seconds) return;
+    var tip = document.createElement('div');
+    tip.setAttribute('data-ap-wait', '');
+    tip.style.cssText = 'font:11px/1.4 -apple-system,BlinkMacSystemFont,sans-serif;color:#64748b;margin-top:4px';
+    tip.textContent = '刚刚读取过，约 ' + seconds + ' 秒后自动更新';
+    el.appendChild(tip);
+  }
+
   function renderBlock(block, res, el) {
     if (!el) { report(block, { rendered: false, reason: 'missing_placeholder' }); return; }
+    if (res && res.code === 'RATE_LIMITED' && res.retry_after_sec > 0 && reports[block.id] && el.childNodes.length) {
+      waitNote(el, Math.ceil(res.retry_after_sec));
+      return;
+    }
+    waitNote(el, 0);
     if (!res || res.ok !== true) {
       note(el, 'error', block.label + ' · 读取失败', (res && res.error) || '来源暂时不可用；这不是业务清零。');
       report(block, { rendered: false, reason: 'read_failed', code: res && res.code });
@@ -277,9 +295,12 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
     return res;
   }
 
-  async function mountAll() {
+  // only 有值时只补读这些分组；其余分组刚读过，再读又会被限频
+  async function mountAll(only) {
     if (running) return;
     running = true;
+    clearTimeout(retryTimer);
+    var waiting = [], wait = 0;
     try {
       // 同一绑定同一参数只读一次（服务端对相同调用有最短间隔）
       var groups = Object.create(null);
@@ -288,20 +309,25 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
         (groups[key] = groups[key] || { bindingId: b.bindingId, args: b.arguments || {}, blocks: [] }).blocks.push(b);
       });
       for (var key in groups) {
+        if (only && only.indexOf(key) < 0) continue;
         var g = groups[key];
         var res;
         try { res = await invokeWithRetry(g.bindingId, g.args); } catch (e) { res = { ok: false, error: '读取失败' }; }
+        if (res && res.code === 'RATE_LIMITED' && res.retry_after_sec > 0) { waiting.push(key); wait = Math.max(wait, res.retry_after_sec); }
         g.blocks.forEach(function (b) { renderBlock(b, res, document.querySelector('[data-ap-block="' + b.id + '"]')); });
       }
       setTimeout(recheck, 1500);
-    } finally { running = false; }
+    } finally {
+      running = false;
+      if (waiting.length) retryTimer = setTimeout(function () { mountAll(waiting); }, wait * 1000 + 200);
+    }
   }
 
   sdk.onEvent(function (ev) {
     if (ev.type === 'refresh') mountAll();
     if (ev.type === 'block_probe') recheck();
   });
-  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', mountAll);
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', function () { mountAll(); });
   else mountAll();
 ` +
   '})();';
