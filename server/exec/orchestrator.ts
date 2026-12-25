@@ -31,6 +31,7 @@ import {
 import { createManualDocumentContext, getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
 import { matchSourceWriting } from './sourceDag.ts';
+import { analysisSources, asksAnalysis } from './analysisSplit.ts';
 import { expandContinue } from './heldMaterials.ts';
 import { expandStorylineRequest } from './storyline.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
@@ -286,7 +287,11 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     } else {
       // auto 与 direct_plus 共用同一套收窄后的确定性路由：
       // 只有极简问候/普通问答/名词解释/短语翻译/短文摘要（且 ≤1000 字、无复杂词/无附件）才允许 Direct 直答。
-      const fast = fastRoute(ctx);
+      const quick = fastRoute(ctx);
+      // Direct 没有取数工具：开启分段后，“为什么停机这么多”这类要读数据的分析直接交给 Native
+      const split = p.settings.splitAnalysis && !isolated && quick?.target !== 'native' && quick?.target !== 'pi' && asksAnalysis(prompt) &&
+        analysisSources({ prompt, tables: tables.length, worlds: worldsConfigured, desktop: p.contextConfig?.desktopWorldIds !== undefined }).length > 0;
+      const fast = split ? { target: 'native' as const, reason: '要求分析或建议，先取数再分析', ruleId: 'split_analysis' as const } : quick;
       initialDecision = { initialRuleId: fast?.ruleId, initialTarget: fast?.target };
       if (fast && !conflict) routed = { ...fast, source: 'heuristic' };
       // 写操作风险：即便规则判为 complete，也不允许绕过审批；至少升到 native 并走审批

@@ -29,6 +29,16 @@ export interface Materials {
   held?: string[];
 }
 
+/** 一份材料都没有。missing 是没取到的必需数据；为空说明没有可读的内容，不是读取失败 */
+export class NoMaterialsError extends Error {
+  readonly missing: string[];
+  constructor(message: string, missing: string[]) {
+    super(message);
+    this.name = 'NoMaterialsError';
+    this.missing = missing;
+  }
+}
+
 export interface MaterialContext extends DataContext {
   kinds: readonly MaterialKind[];
   /** 本轮选择不使用企业资产：只允许网页取材 */
@@ -113,14 +123,14 @@ export async function gatherMaterials(c: MaterialContext): Promise<Materials> {
   const results = await Promise.all(c.kinds.map((kind) => (c.isolated && kind !== 'web' ? blocked : run[kind]())));
   const docs = results.flatMap((r) => r.docs);
   const failed = c.kinds.flatMap((kind, i) => (results[i].docs.length ? [] : [{ kind, reason: results[i].problems[0] ?? '没有取到内容' }]));
+  const held = results.flatMap((r) => r.held ?? []);
   if (!docs.length && !c.docs.length)
-    throw Error(failed.map((f) => MATERIAL_LABEL[f.kind]).join('、') + '取材失败，没有材料可写，已停止，避免凭空编写。原因：' +
-      failed.map((f) => f.reason).join('；'));
+    throw new NoMaterialsError(failed.map((f) => MATERIAL_LABEL[f.kind]).join('、') + '取材失败，没有材料可写，已停止，避免凭空编写。原因：' +
+      failed.map((f) => f.reason).join('；'), held);
   const notes = [
     ...failed.map((f) => MATERIAL_LABEL[f.kind] + '取材失败，' + (docs.length ? '本文没有用到这个来源' : '本文只依据附件') + '：' + f.reason),
     ...results.flatMap((r) => (r.docs.length ? r.problems : [])),
   ];
-  const held = results.flatMap((r) => r.held ?? []);
   const result: Materials = { docs, notes, kinds: [...c.kinds], scope: scopeOf(c), reads: results.flatMap((r) => r.reads ?? []), ...(held.length ? { held } : {}) };
   if (docs.length || held.length) {
     recent.delete(key);

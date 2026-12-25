@@ -70,7 +70,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - **一份定稿输出多种格式**：写报告时可以一次要多种，例如“输出 HTML、Word、PPT 和 Excel”。文稿先评审定稿再分别输出（`server/exec/outputs.ts`）；Excel (`.xlsx`) 只作为文稿的配套，没有文稿时单独要 Excel 仍走原流程。交付后再说“再给我一份 PPT”或“加一章案例”，会沿用刚才的定稿；说“把报告里的并发数改成 20”，会先对照原资料核实，再只替换相关文字和图并重新导出（`server/exec/finalEdit.ts`）。规则见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#一份定稿输出多种格式)。
 
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
-- 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：每次选一个对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 整体配置），为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
+- 点击侧边栏「**新建对比会话**」，页首内嵌单变量对照实验配置区（`ExperimentSetup.tsx`，不再使用独立弹窗）：每次选一个对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 取数与分析分段 / 整体配置），为 **组合 A** 与 **组合 B** 分别配置取值并并排对比。
 - Thinking 策略直接复用系统规范，输出区通过 `ExperimentCard.tsx`（内置复用统一 `A2UIRichMessageBody` 内联图表/看板渲染器，与主对话及桌面浮窗保持一致）支持等宽分栏与单栏聚焦切换，直观评估输出质量、响应耗时与 Token 成本，并可通过 `AdoptedBanner.tsx` 记录采纳结果。
 - **断流续传**：某一侧与服务端的连接中断时，任务仍在服务端执行，页面改订阅任务事件补齐结果（`src/shared/compareRecovery.ts`，细节见[终止与并行](docs/DIRECT_FIRST_ARCHITECTURE.md#终止与并行前端--服务端)）。
 - **评测模型分析**（`server/judge.ts`、`src/components/compare/ExperimentCard.tsx`、`src/components/JudgeReportView.tsx`）：[设计与实施计划](docs/AB_EVALUATION.md)。默认并行推荐，双方完成后确认再评分；支持模板、暂缓、调整权重和换位复评。模板存放在浏览器 agentpod-evaluation-templates-v1，草稿和历史报告随实验保存。
@@ -344,7 +344,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── exec/                  # Direct-first 三级执行：orchestrator / router / direct / tasks / runners / piRunner / confine / dockerSandbox 等
 │   ├── meeting/               # 会议转写 M0 预处理、客户隔离词典、M1 抽取/归并/多视角渲染流水线
 │   ├── harness.ts             # Native 主流程：路由 → 分章写作 / DAG / 多轮工具循环 → 收尾
-│   ├── harness/               # 主流程的各部分：context（不变的输入）/ runState（运行状态、模型升级与用量）/ route（意图路由）/ step（每步的阶段、工具与提示词）/ prompts（提示词拼装）/ toolSelection（选工具）/ modelCall（模型调用与失败处理）/ toolDispatch（工具分发与写入拦截）/ dataTools、contentTools、assetTools（工具执行）/ a2ui（看板组件归一化）/ chapters（分章写作）/ finalAnswer（收尾）
+│   ├── harness/               # 主流程的各部分：context（不变的输入）/ runState（运行状态、模型升级与用量）/ route（意图路由）/ step（每步的阶段、工具与提示词）/ prompts（提示词拼装）/ toolSelection（选工具）/ modelCall（模型调用与失败处理）/ toolDispatch（工具分发与写入拦截）/ dataTools、contentTools、assetTools（工具执行）/ a2ui（看板组件归一化）/ chapters（分章写作）/ analysis（取数后单独写分析，默认关闭）/ finalAnswer（收尾）
 │   ├── dagEngine.ts           # DAG 状态机引擎、BudgetTracker 预算重算、LLM 编译与防重持久化
 │   ├── dagScripts.ts          # M3 确定性 DAG 脚本节点注册白名单
 │   ├── workflowTemplates.ts   # 可审核工作流候选、固定依赖版本与安全退出

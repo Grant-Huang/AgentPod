@@ -20,7 +20,7 @@ function Item({ item, showRef }: { item: EvidenceItem; showRef: boolean }) {
       <div className="font-medium text-slate-700 break-words">
         {item.ref ? `[${item.ref}] ` : ''}
         {item.title.startsWith(label) ? item.title : `${label} · ${item.title}`}
-        {showRef && !item.ref && item.kind !== 'prompt' && <span className="ml-1.5 font-normal text-slate-500">报告没有引用</span>}
+        {showRef && !item.ref && item.kind !== 'prompt' && <span className="ml-1.5 font-normal text-slate-500">正文没有引用</span>}
       </div>
       <dl className="mt-1 space-y-0.5">
         <Row label="来源">{[item.source, item.operation].filter(Boolean).join(' · ')}</Row>

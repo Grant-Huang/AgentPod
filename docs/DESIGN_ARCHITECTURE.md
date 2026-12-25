@@ -160,7 +160,7 @@ flowchart LR
 
 - **问题**：调整轻量/强模型配对时，单次切换全局设置难以客观对比不同组合在**推理质量、响应耗时、Markdown/A2UI 排版美感与数据准确性**上的差异。
 - **实现**：
-  - 新建对比会话时在页首直接呈现单变量对照配置区（`src/components/compare/ExperimentSetup.tsx`，配合 `ExperimentCard.tsx` 与 `AdoptedBanner.tsx`），支持单选对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 整体配置），并为组合 A 与组合 B 独立设定取值；
+  - 新建对比会话时在页首直接呈现单变量对照配置区（`src/components/compare/ExperimentSetup.tsx`，配合 `ExperimentCard.tsx` 与 `AdoptedBanner.tsx`），支持单选对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 取数与分析分段 / 整体配置），并为组合 A 与组合 B 独立设定取值；
   - 共用底部单输入框，前端并发向 `/api/chat/stream` 发起 A/B 两路 SSE 请求；对比期间由 `compareGuard.ts` 限制只读执行；
   - 实验卡支持等宽双栏，或折叠一侧、聚焦另一侧精读，并记录各自的耗时与 Token 消耗明细；实验卡内联「评测」步骤，调用评测模型对输出与过程日志核验打分。
 

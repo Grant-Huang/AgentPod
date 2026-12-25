@@ -25,7 +25,7 @@ import { COMPARE_VARIABLE_LABEL, normalizeRoutingStrategy, ROUTING_STRATEGY_LABE
 import { isSameModelEndpoint } from './judge.ts';
 
 /** 两侧可能出现差异的方面 */
-export type DiffArea = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'other';
+export type DiffArea = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'split_analysis' | 'other';
 
 const AREA_LABEL: Record<DiffArea, string> = {
   model: '模型',
@@ -35,6 +35,7 @@ const AREA_LABEL: Record<DiffArea, string> = {
   routing: '路由策略',
   prompt: '提示词追加',
   prompt_order: '写作请求顺序',
+  split_analysis: '取数与分析分段',
   other: '其他设置',
 };
 
@@ -101,6 +102,8 @@ export function resolveSide(
     case 'prompt_order':
       // 两侧都显式写入：写作器据此给每次运行加独立标记，避免两侧互相借用缓存
       return { settings: { ...base, writingPromptOrder: v.order }, promptAddition: '' };
+    case 'split_analysis':
+      return { settings: { ...base, splitAnalysis: v.splitAnalysis }, promptAddition: '' };
     case 'whole':
       // 整体配置：设置整体替换，同样规整掉开关之外的无关字段不做处理，开关按其自身取值保留
       return { settings: v.settings, promptAddition: v.addition };
@@ -124,6 +127,7 @@ export function diffAreas(
   if (normalizeRoutingStrategy(A.routingStrategy) !== normalizeRoutingStrategy(B.routingStrategy)) out.push('routing');
   if (a.promptAddition.trim() !== b.promptAddition.trim()) out.push('prompt');
   if ((A.writingPromptOrder ?? 'task_first') !== (B.writingPromptOrder ?? 'task_first')) out.push('prompt_order');
+  if (Boolean(A.splitAnalysis) !== Boolean(B.splitAnalysis)) out.push('split_analysis');
   if (A.maxSteps !== B.maxSteps || A.sqlErrorThreshold !== B.sqlErrorThreshold || A.autoEscalate !== B.autoEscalate) out.push('other');
   return out;
 }
@@ -192,6 +196,10 @@ export function experimentWarnings(spec: CompareExperimentSpec, piAvailable?: bo
     warnings.push('只对分章写作生效：需要要求交付长文、深度报告，或带超过 1.4 万字符的附件并要求交付讲稿、报告。过程里没有“撰写第 1 章”，说明没有走到，这轮不算数。');
     if (stratA === 'pi') warnings.push('当前路由策略是只用 Pi，不会进入分章写作，两侧不会有差别。请先在设置里改为三阶段自动。');
   }
+  if (spec.a.variable === 'split_analysis') {
+    warnings.push('只对要求分析原因、给建议或写短报告的提问生效，并且要有已载入的表格或已连接的业务系统；要图表、看板或文件时不生效。过程里没有“根据检查过的材料写分析”，说明没有走到，这轮不算数。');
+    if (stratA === 'pi') warnings.push('当前路由策略是只用 Pi，不会走到这一步，两侧不会有差别。请先在设置里改为三阶段自动。');
+  }
   if (piAvailable === false && (usesPi(stratA) || usesPi(stratB))) {
     warnings.push('当前服务端 Pi SDK 未安装或已被 AGENTPOD_PI_ENABLED=0 禁用：运行涉及 Pi 的策略时将自动降级为 Native，对比结果会标注降级信息。');
   }
@@ -227,6 +235,8 @@ export function describeVariantValue(v: CompareVariantValue, opts: { anonymize?:
       return v.addition.trim() ? `追加「${clip(v.addition.trim().replace(/\s+/g, ' '), 40)}」` : '无追加';
     case 'prompt_order':
       return v.order === 'shared_first' ? '共用材料在前' : '任务说明在前（现有顺序）';
+    case 'split_analysis':
+      return v.splitAnalysis ? '先取数检查，再单独分析' : '边取数边分析（原流程）';
     case 'whole':
       return v.addition.trim() ? `整体配置 + 追加「${clip(v.addition.trim().replace(/\s+/g, ' '), 40)}」` : '整体配置';
   }
@@ -271,6 +281,7 @@ export const EXPERIMENT_VARIABLES: ReadonlyArray<{ id: CompareVariable; label: s
   { id: 'dag', label: 'DAG', question: '走固定的 DAG 流程，比常规工作流更稳、更准吗？' },
   { id: 'prompt', label: '提示词', question: '给某一侧在提示末尾追加内容（视角、语气、要求），结果有何不同？' },
   { id: 'prompt_order', label: '写作请求顺序', question: '长附件写讲稿、报告时，把各章共用的材料放在请求前面，缓存命中和成稿有何变化？' },
+  { id: 'split_analysis', label: '取数与分析分段', question: '先把数据取齐并检查，再单独写分析，准确性、耗时和用量有何变化？' },
   { id: 'whole', label: '整体配置', question: '多处设置一起换（无法归因，仅用于整体选型）' },
 ];
 
@@ -311,14 +322,17 @@ export function defaultVariantValue(variable: CompareVariable, base: GatewaySett
       return { variable, addition: '' };
     case 'prompt_order':
       return { variable, order: 'task_first' };
+    case 'split_analysis':
+      return { variable, splitAnalysis: false };
     case 'whole':
       return { variable, settings: stripCompareFlags(base), addition: '' };
   }
 }
 
 export function makeDraft(variable: CompareVariable, base: GatewaySettings, run?: RunOptions): ExperimentDraft {
-  // 请求顺序只有两种取值，直接给出一新一旧，选中即可运行
-  const b: CompareVariantValue = variable === 'prompt_order' ? { variable, order: 'shared_first' } : defaultVariantValue(variable, base);
+  // 只有两种取值的变量，直接给出一新一旧，选中即可运行
+  const b: CompareVariantValue = variable === 'prompt_order' ? { variable, order: 'shared_first' }
+    : variable === 'split_analysis' ? { variable, splitAnalysis: true } : defaultVariantValue(variable, base);
   return { variable, a: defaultVariantValue(variable, base), b, ...(run ? { run } : {}) };
 }
 
@@ -387,6 +401,7 @@ export function sameSettings(a: GatewaySettings, b: GatewaySettings): boolean {
       disableSkillInstructions: s.disableSkillInstructions === true,
       disableDag: s.disableDag === true,
       writingPromptOrder: s.writingPromptOrder ?? 'task_first',
+      splitAnalysis: s.splitAnalysis === true,
     });
   return norm(a) === norm(b);
 }

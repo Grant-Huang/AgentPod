@@ -24,8 +24,9 @@ export function withDesktopContext(desktop: OperationsDesktop, session: ChatSess
     contextConfig: {
       ...prevCtx,
       desktopWorldIds: curVer?.manifest.worldIds ?? [],
-      // 桌面元数据 + 画布最近读取的数据（后者没有时省略）；用户自己的自定义指令排在最后
-      customInstructions: [desktopCtxText, canvasContext, prevCtx.customInstructions.trim()].filter(Boolean).join('\n\n'),
+      ...(canvasContext ? { desktopCanvas: canvasContext } : {}),
+      // 桌面元数据在前，用户自己的自定义指令排在最后
+      customInstructions: [desktopCtxText, prevCtx.customInstructions.trim()].filter(Boolean).join('\n\n'),
     },
   };
 }

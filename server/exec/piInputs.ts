@@ -13,6 +13,7 @@ import { getDocumentContexts, getDocumentPdf } from '../docParser.ts';
 import { getWorkbookSession } from '../excelToSql.ts';
 import type { ChatInput } from './runner.ts';
 import { totalRowsNote } from '../../src/shared/totalRows.ts';
+import { sessionRules } from '../../src/shared/desktopReadLog.ts';
 
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -226,7 +227,7 @@ export function materializePiInputs(cwd: string, input: ChatInput): PiMaterializ
   // ── 组装附加到 prompt 的上下文段 ──
   const sections: string[] = [];
 
-  const customRules = input.contextConfig?.customInstructions?.trim();
+  const customRules = sessionRules(input.contextConfig);
   if (customRules) {
     sections.push(`【会话上下文规则】\n${customRules}`);
   }

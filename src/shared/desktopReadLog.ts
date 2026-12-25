@@ -285,3 +285,8 @@ export function formatReadEvidenceExport(
     }),
   };
 }
+
+/** 会话规则全文：画布数据在前，桌面说明和用户自定义指令在后 */
+export function sessionRules(config?: { customInstructions?: string; desktopCanvas?: string }): string {
+  return [config?.desktopCanvas?.trim(), config?.customInstructions?.trim()].filter(Boolean).join('\n\n');
+}

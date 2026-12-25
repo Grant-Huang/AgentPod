@@ -137,6 +137,8 @@ export interface GatewaySettings {
    * - shared_first：各章共用的主线与目录在前，任务与格式放最后，便于服务端复用前缀缓存。
    */
   writingPromptOrder?: WritingPromptOrder;
+  /** 分析原因、给建议和写短报告时，先取数并检查，再用不带工具的单独一次调用写分析。缺省关闭 */
+  splitAnalysis?: boolean;
 }
 
 export type WritingPromptOrder = 'task_first' | 'shared_first';
@@ -169,6 +171,8 @@ export interface GlobalUsageStats {
 export interface SessionContextConfig {
   /** Per-turn desktop source selection. Server access policy still applies. */
   desktopWorldIds?: string[];
+  /** 画布最近读取的数据，随这一次提问带入 */
+  desktopCanvas?: string;
   customInstructions: string;
   disabledTables: string[];
   tableNotes: Record<string, string>;
@@ -1228,7 +1232,7 @@ export interface ChatMessage {
  *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素。
  *  视角差异属于 prompt 变量，评审口径（按优劣还是按视角）在评审时选。
  */
-export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'whole';
+export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'split_analysis' | 'whole';
 
 /** 变量的展示名（界面、实验摘要、评审说明共用，保证各处叫法一致）；Record 保证新增变量时编译期提醒补全 */
 export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
@@ -1239,6 +1243,7 @@ export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
   routing: '路由策略',
   prompt: '提示词',
   prompt_order: '写作请求顺序',
+  split_analysis: '取数与分析分段',
   whole: '整体配置',
 };
 
@@ -1257,6 +1262,7 @@ export type CompareVariantValue =
     }
   | { variable: 'prompt'; addition: string }
   | { variable: 'prompt_order'; order: WritingPromptOrder }
+  | { variable: 'split_analysis'; splitAnalysis: boolean }
   | { variable: 'whole'; settings: GatewaySettings; addition: string };
 
 /**
