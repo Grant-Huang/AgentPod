@@ -16,6 +16,7 @@
 //                | query_data_not_object | query_card_1_1（卡片仍写 1.1 却带 query）| query_huge（read_summary 返回超大结果）
 //     前向兼容（不算不合规）：query_only_required —— 卡片里每个可调用的 query 都有必填参数（一致性检查没有安全样例可用）
 //     DOMAIN / SYSTEM / INSTANCE / REVISION：卡片里的业务域、来源系统、实例别名、revision（默认 mes / openmes / 无 / r-1）
+import fs from 'node:fs';
 import { createInterface } from 'node:readline';
 
 const MODE = process.env.WORLD_MODE ?? 'evented';
@@ -76,6 +77,13 @@ const queryOps = (domain) => [
     fields: [{ name: 'total', type: 'integer', meaning: '工单总数' }],
     status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
   },
+  // KNOWLEDGE=<JSON 文件>：发布已确认的业务知识，内容取自该文件的 items；文件不存在时读取失败
+  ...(process.env.KNOWLEDGE
+    ? [{
+        id: `${domain}.knowledge.read_confirmed`, label: '读取已确认的业务知识', capability: 'knowledge', kind: 'query', produces: 'confirmed_knowledge@1',
+        parameters: [], fields: [{ name: 'items.content', type: 'string', meaning: '内容' }], status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
+      }]
+    : []),
   ...(SNAPSHOT === 'on'
     ? [{
         id: `${domain}.shift_capacity.snapshot`, label: '读班次产能试算快照', capability: 'shift_capacity', kind: 'query',
@@ -155,6 +163,11 @@ const card = () => {
     source: { system: process.env.SYSTEM ?? 'openmes', label: process.env.SYSTEM_LABEL ?? 'OpenMES', ...(process.env.INSTANCE ? { instance: process.env.INSTANCE } : {}), version: 'v1', mapping_version: '0.1' },
     identifiers: [{ kind: 'work_order_no', label: '工单号', object_types: ['work_order'], field: 'order_no' }],
     operations: ops,
+    // EVIDENCE=on：声明证据包。BREAK=evidence_undeclared 时有工具却不声明
+    ...(process.env.EVIDENCE === 'on' && BREAK !== 'evidence_undeclared' ? { evidence: {
+      contract: 'evidence_pack@1', ttl_seconds: 3600, max_items: 12, max_page_rows: 500,
+      operations: [BREAK === 'evidence_bad_operation' ? `${domain}.no.such_op` : `${domain}.work_order.read_summary`],
+    } } : {}),
   };
 };
 
@@ -213,6 +226,8 @@ const caps = () => ({
 function call(name, a) {
   switch (name) {
     case 'world.describe': return caps();
+    case 'world.prepare_evidence': return prepareEvidence(a);
+    case 'world.read_evidence': return packs.has(a.pack_id) && !evidencePlan().expired ? readEvidence(a) : err(BREAK === 'evidence_leaks_unknown' ? 'NOT_VISIBLE' : 'EVIDENCE_EXPIRED');
     case 'world.observe': {
       if (a.selection?.type === 'downtime' && BREAK === 'card_serves_not_connected') {
         return { ok: true, protocol_version: V, objects: [], as_of: '2026-12-11T00:00:00Z', cursor: null, consistency: 'per_source' };
@@ -243,9 +258,44 @@ function call(name, a) {
       if (BREAK === 'empty_page_no_cursor' && events.length === 0) delete page.next_cursor;
       return page;
     }
-    case 'world.query': return query(a);
+    case 'world.query':
+      if (process.env.KNOWLEDGE && a.operation?.endsWith('.knowledge.read_confirmed')) {
+        return fs.existsSync(process.env.KNOWLEDGE)
+          ? { ok: true, protocol_version: V, operation: a.operation, as_of: '2026-12-25T01:00:00Z', truncated: false, data: { items: JSON.parse(fs.readFileSync(process.env.KNOWLEDGE, 'utf8')) } }
+          : err('WORLD_UNAVAILABLE');
+      }
+      return query(a);
     default: return null;
   }
+}
+
+// EVIDENCE_PLAN=<JSON 文件>：控制证据包，每次调用都重读，测试可以中途改。
+//   fail：依次用在每次 prepare 上的错误码，用完即成功；usable / checks / alignment：照抄进证据；expired：所有编号都失效
+const evidencePlan = () => (process.env.EVIDENCE_PLAN ? JSON.parse(fs.readFileSync(process.env.EVIDENCE_PLAN, 'utf8')) : {});
+/** 600 行：比一次读回的 500 行多，用来测分页和成稿后的回查 */
+const PACK_ROWS = Array.from({ length: 600 }, (_, i) => ({ order: `WO-${i + 1}`, qty: 70_000 + i }));
+const packs = new Set();
+function prepareEvidence(a) {
+  const plan = evidencePlan();
+  const code = plan.fail?.shift();
+  if (code) fs.writeFileSync(process.env.EVIDENCE_PLAN, JSON.stringify(plan));
+  const id = `pack-${packs.size + 1}`;
+  packs.add(id);
+  return {
+    ok: true, protocol_version: V, pack_id: id, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 3_600_000).toISOString(),
+    items: a.items.map((x, i) => (code ? { key: x.key, usable: 'no', code } : {
+      key: x.key, evidence_id: `E${i + 1}`, operation: x.operation, usable: plan.usable ?? 'yes', as_of: '2026-12-11T00:00:00Z',
+      collections: [{ path: 'items', count: PACK_ROWS.length }], cleaning: [], mapping: { version: '0.1', unmapped: [] },
+      alignment: plan.alignment ?? [], checks: plan.checks ?? [], digest: 'sha256:fixture',
+    })),
+  };
+}
+function readEvidence(a) {
+  const head = { ok: true, protocol_version: V, evidence_id: a.evidence_id, digest: 'sha256:fixture' };
+  if (a.path === undefined) return { ...head, data: { total: PACK_ROWS.length } };
+  const rows = PACK_ROWS.slice(a.offset, a.offset + a.limit);
+  const end = a.offset + rows.length;
+  return { ...head, path: a.path, rows, total: PACK_ROWS.length, next_offset: end < PACK_ROWS.length ? end : null };
 }
 
 /** world.query：按卡片里声明的参数严格校验，然后返回固定的样例数据。 */
@@ -311,6 +361,7 @@ function query(a) {
 const TOOLS = [
   ['world.describe', undefined], ['world.observe', undefined], ['world.subscribe', undefined],
   ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ...(SNAPSHOT === 'on' ? [['read_shift_capacity_snapshot', true]] : []), ...(process.env.ATTAINMENT === 'on' ? [['read_shift_attainment', true], ...(process.env.LOSSES === 'off' ? [] : [['read_equipment_losses', true]]), ...(process.env.QUALITY === 'off' ? [] : [['read_quality_yield', true]])] : []), ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
+  ...(process.env.EVIDENCE === 'on' ? [['world.prepare_evidence', true], ['world.read_evidence', true]] : []),
   ...(BREAK === 'query_extra_tool' ? [['drop_everything', true]] : []),
   ...(BREAK === 'expose_write' ? [['world.execute', undefined]] : []),
 ].filter(([n]) => !(BREAK === 'query_no_tool' && n === 'find_work_order'));

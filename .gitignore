@@ -13,6 +13,7 @@ coverage/
 .agentpod_workspace_prefs.json
 .agentpod_tasks.json
 .agentpod_attachments/
+.agentpod_sessions/
 .agentpod_routes.json
 .agentpod_model_overrides.json
 .agentpod_glossaries.json
@@ -22,6 +23,8 @@ coverage/
 .agentpod_world_policy.json
 .agentpod_site_calendar.json
 .agentpod_knowledge.json
+.agentpod_knowledge_candidates.json
+.agentpod_metric_checks.json
 .agentpod_workflow_templates.json
 .agentpod_gaps.json
 .agentpod_desktops.json

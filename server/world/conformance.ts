@@ -10,7 +10,8 @@ import { McpWorldClient } from './protocolClient.ts';
 import type { McpToolCaller } from './mcpCommon.ts';
 import { ACCESS_RANK, type CardOperation, type QueryParameter, type WorldCapabilities } from './types.ts';
 import { cardWarnings, DEFAULT_QUERY_MAX_LENGTH } from './validate.ts';
-import { WORLD_PROTOCOL_TOOLS, WORLD_WRITE_TOOLS } from './wire.ts';
+import { EVIDENCE_CONTRACT } from './evidence.ts';
+import { WORLD_EVIDENCE_TOOLS, WORLD_PROTOCOL_TOOLS, WORLD_WRITE_TOOLS } from './wire.ts';
 
 export type CheckStatus = 'pass' | 'fail' | 'warn' | 'skip';
 export interface CheckResult {
@@ -45,6 +46,18 @@ function placeholder(p: QueryParameter): string | number | boolean | string[] {
 }
 const requiredArgs = (op: CardOperation): Record<string, string | number | boolean | string[]> =>
   Object.fromEntries((op.parameters ?? []).filter((p) => p.required).map((p) => [p.name, placeholder(p)]));
+
+/**
+ * 直接从 describe 的原始回包里读证据包声明：客户端还不使用这项能力，解码后的卡片里没有它。
+ * 没有声明或契约名不认识时返回 null，按“不支持”处理。
+ */
+async function declaredEvidence(caller: McpToolCaller): Promise<Record<string, unknown> | null> {
+  const raw = (await caller.callTool(WORLD_PROTOCOL_TOOLS.describe, {})) as { capabilities?: { evidence?: unknown } } | null;
+  const e = raw?.capabilities?.evidence;
+  return typeof e === 'object' && e !== null && (e as Record<string, unknown>).contract === EVIDENCE_CONTRACT
+    ? (e as Record<string, unknown>)
+    : null;
+}
 
 /** 协议允许的"拒绝"类错误码：这些都算服务端正确地拒绝了请求。 */
 const isRefusal = (e: unknown, ...codes: string[]): boolean => e instanceof WorldError && codes.includes(e.code);
@@ -336,14 +349,16 @@ export async function runConformance(caller: McpToolCaller): Promise<Conformance
       });
     }
 
-    // C19 工具清单：只能是四个协议工具加各 query 操作声明的 tool；声明的 tool 必须存在且带 readOnlyHint: true
+    const evidence = await declaredEvidence(caller).catch(() => null);
+
+    // C19 工具清单：只能是四个协议工具、声明后的两个证据包工具，加各 query 操作声明的 tool；声明的 tool 必须存在且带 readOnlyHint: true
     if (!caller.listToolInfos) {
       add('C19', '工具清单只含协议工具和声明过的 query 工具，且都带 readOnlyHint', 'skip', '传输不支持带注解的 tools/list');
     } else {
       await check('C19', '工具清单只含协议工具和声明过的 query 工具，且都带 readOnlyHint', async () => {
         const tools = await caller.listToolInfos!();
         const declared = new Set(queries.flatMap((o) => (o.tool ? [o.tool] : [])));
-        const protocol = new Set<string>([WORLD_PROTOCOL_TOOLS.describe, WORLD_PROTOCOL_TOOLS.observe, WORLD_PROTOCOL_TOOLS.subscribe, WORLD_PROTOCOL_TOOLS.query]);
+        const protocol = new Set<string>([WORLD_PROTOCOL_TOOLS.describe, WORLD_PROTOCOL_TOOLS.observe, WORLD_PROTOCOL_TOOLS.subscribe, WORLD_PROTOCOL_TOOLS.query, ...(evidence ? Object.values(WORLD_EVIDENCE_TOOLS) : [])]);
         const problems: string[] = [];
         const extra = tools.filter((t) => !protocol.has(t.name) && !declared.has(t.name));
         if (extra.length) problems.push(`出现未声明的工具：${extra.map((t) => t.name).join(', ')}`);
@@ -354,6 +369,32 @@ export async function runConformance(caller: McpToolCaller): Promise<Conformance
         }
         if (queries.length && !tools.some((t) => t.name === WORLD_PROTOCOL_TOOLS.query)) problems.push('声明了 query 操作，却没有 world.query');
         if (problems.length) throw new Error(problems.join('；'));
+      });
+    }
+
+    // C20、C23 只对声明了证据包的世界检查。C21、C22、C24 需要真实业务参数，这里造不出来，由世界服务自己的测试负责
+    if (evidence) {
+      await check('C20', '声明证据包的世界带来源实例标识，两个工具齐全且只读，列出的操作都已开放', async () => {
+        const problems: string[] = [];
+        if (!c.card?.source.instance) problems.push('卡片缺少 source.instance');
+        for (const field of ['ttl_seconds', 'max_items', 'max_page_rows']) {
+          if (!Number.isInteger(evidence[field]) || (evidence[field] as number) < 1) problems.push(`evidence.${field} 不是正整数`);
+        }
+        const enabled = new Set(queries.filter((o) => o.status === 'enabled').map((o) => o.id));
+        const listed: unknown[] = Array.isArray(evidence.operations) ? evidence.operations : [];
+        if (!Array.isArray(evidence.operations)) problems.push('evidence.operations 不是数组');
+        for (const id of listed) if (typeof id !== 'string' || !enabled.has(id)) problems.push(`证据包列出了未开放的操作 ${String(id)}`);
+        const tools = caller.listToolInfos ? await caller.listToolInfos() : null;
+        for (const name of tools ? Object.values(WORLD_EVIDENCE_TOOLS) : []) {
+          const t = tools!.find((x) => x.name === name);
+          if (!t) problems.push(`缺少工具 ${name}`);
+          else if (t.readOnlyHint !== true) problems.push(`工具 ${name} 没有 readOnlyHint: true`);
+        }
+        if (problems.length) throw new Error(problems.join('；'));
+      });
+      await check('C23', '未知的证据编号返回 EVIDENCE_EXPIRED', async () => {
+        const r = (await caller.callTool(WORLD_EVIDENCE_TOOLS.read, { pack_id: '__probe__', evidence_id: 'E1' })) as { ok?: unknown; code?: unknown } | null;
+        if (r?.ok !== false || r.code !== 'EVIDENCE_EXPIRED') throw new Error('没有按约定返回 EVIDENCE_EXPIRED');
       });
     }
   }

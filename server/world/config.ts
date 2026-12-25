@@ -44,6 +44,8 @@ import { WorldError } from './errors.ts';
 import { worldDomainLabel, isKnownWorldDomain, WORLD_DOMAINS } from '../../src/shared/worldDomains.ts';
 import { checkWorldUrl, McpHttpCaller } from './httpCaller.ts';
 import type { McpToolCaller } from './mcpCommon.ts';
+import type { EvidencePack, EvidencePage, EvidenceRequestItem } from './evidence.ts';
+import type { EvidenceReadRequest } from './wire.ts';
 import { checkProtocolTools, McpWorldClient } from './protocolClient.ts';
 import { FileWorldPolicy, policyFilePath } from './policy.ts';
 import { WorldRegistry } from './registry.ts';
@@ -159,6 +161,19 @@ export class LazyWorldBackend implements WorldBackend {
     this.run((b) => {
       if (!b.query) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
       return b.query(req);
+    });
+
+  /** 证据包两个方法同 query：是否真支持由卡片决定 */
+  prepareEvidence = (items: EvidenceRequestItem[]): Promise<EvidencePack> =>
+    this.run((b) => {
+      if (!b.prepareEvidence) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界不提供证据包');
+      return b.prepareEvidence(items);
+    });
+
+  readEvidence = (req: EvidenceReadRequest): Promise<EvidencePage> =>
+    this.run((b) => {
+      if (!b.readEvidence) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界不提供证据包');
+      return b.readEvidence(req);
     });
 
   capabilities(): Promise<WorldCapabilities> {
@@ -293,6 +308,8 @@ export function backendFor(e: WorldConfigEntry, candidateToken?: string): WorldB
       observe: (req) => client.observe(req),
       query: client.query.bind(client),
       subscribe: client.subscribe,
+      prepareEvidence: (items) => client.prepareEvidence(items),
+      readEvidence: (req) => client.readEvidence(req),
       close: () => client.close(),
     };
   });

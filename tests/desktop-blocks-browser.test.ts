@@ -45,13 +45,14 @@ async function run(opts: { body: string; script?: string; blocks: DesktopRequire
       const w = window as any;
       w.reports = {};
       w.invokes = [];
+      w.reply = reply; // 用例可中途改写，模拟后续读取的结果
       window.addEventListener('message', (ev: MessageEvent) => {
         const m = ev.data;
         if (!m || m.__agentpodDesktop !== true || m.token !== token) return;
         const frame = (document.getElementById('f') as HTMLIFrameElement).contentWindow!;
         if (m.type === 'invoke') {
           w.invokes.push(m.payload);
-          frame.postMessage({ __agentpodHost: true, token, type: 'rpc_reply', reqId: m.reqId, result: reply }, '*');
+          frame.postMessage({ __agentpodHost: true, token, type: 'rpc_reply', reqId: m.reqId, result: w.reply }, '*');
         }
         if (m.type === 'block_report') w.reports[m.payload.id] = m.payload;
       });
@@ -224,6 +225,38 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.match(r.text, /读取失败/);
     assert.match(r.text, /不是业务清零|来源暂不可用/);
     assert.equal(r.checks.wip.ok, false);
+  }));
+
+  it('刷新被限频：保留已显示的数据并注明，等间隔到了自动补读；真正失败时仍清掉旧数字', guard(async () => {
+    const ok = (n: string) => ({ ok: true, data: { items: [{ order_no: n }] } });
+    const refresh = (page: any, reply: unknown) => page.evaluate(({ reply, token }: any) => {
+      (window as any).reply = reply;
+      (document.getElementById('f') as HTMLIFrameElement).contentWindow!.postMessage({ __agentpodHost: true, token, type: 'refresh' }, '*');
+    }, { reply, token: TOKEN });
+    await run({
+      body: '<div data-ap-block="wip"></div>', blocks: [block()], reply: ok('WO-1'), mode: 'runtime', waitMs: 700,
+      then: async (page, frame) => {
+        const text = () => frame.evaluate(() => document.body.innerText);
+        // 等待超过 8 秒的限频不在页面内等，直接交给区块处理
+        await refresh(page, { ok: false, code: 'RATE_LIMITED', error: '刷新过于频繁，请 9 秒后再试', retry_after_sec: 9 });
+        await page.waitForTimeout(400);
+        const kept = await text();
+        assert.match(kept, /WO-1/);
+        assert.match(kept, /约 9 秒后自动更新/);
+        assert.doesNotMatch(kept, /读取失败/);
+        assert.equal(await page.evaluate(() => (window as any).reports.wip.rendered), true);
+        await page.evaluate((reply: unknown) => { (window as any).reply = reply; }, ok('WO-2'));
+        await page.waitForTimeout(9500);
+        const updated = await text();
+        assert.match(updated, /WO-2/);
+        assert.doesNotMatch(updated, /WO-1|自动更新/);
+        await refresh(page, { ok: false, code: 'WORLD_UNAVAILABLE', error: '来源连接中断' });
+        await page.waitForTimeout(400);
+        const failed = await text();
+        assert.match(failed, /读取失败[\s\S]*来源连接中断/);
+        assert.doesNotMatch(failed, /WO-2/);
+      },
+    });
   }));
 
   it('已固化桌面（运行态）自然转空：保留桌面并明示业务空状态，不当成错误', guard(async () => {

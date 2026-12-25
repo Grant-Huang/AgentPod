@@ -4,6 +4,7 @@ import type { SkillDefinition } from '../../src/shared/types.ts';
 import { writeChapters } from '../exec/chapterWriter.ts';
 import { chapterBudget, writingPlan, type FileFormat } from '../exec/documentPlan.ts';
 import { editFinal } from '../exec/finalEdit.ts';
+import { CONTINUE, heldMessage, withoutContinue } from '../exec/heldMaterials.ts';
 import { announce, gatherMaterials, stillValid, type MaterialContext } from '../exec/materials.ts';
 import { matchSourceWriting, stagesFromDag } from '../exec/sourceDag.ts';
 import type { HarnessContext, HarnessParams } from './context.ts';
@@ -67,8 +68,9 @@ export async function runChapterDelivery(
   { history, checkpoint, matchedSkills, skipDag, disabledSet }: ChapterInput,
 ): Promise<boolean> {
   const { prompt, settings, contextConfig, emit, signal, enterpriseAssets, workbookId, session, tables, docs, promptSkills, routeDecision, enabledTools, cognitiveBlocks, params } = ctx;
+  const asked = withoutContinue(prompt);
   // 有资料 + 交付讲稿/报告：按原文写作 DAG 的节点配置分步执行；未匹配则用普通分章写作
-  const source = matchSourceWriting({ prompt, docs, tables: tables.length, maxSteps: settings.maxSteps, disabled: skipDag });
+  const source = matchSourceWriting({ prompt: asked, docs, tables: tables.length, maxSteps: settings.maxSteps, disabled: skipDag });
   const plan = source?.plan ?? writingPlan(prompt, docs, tables.length, settings.maxSteps);
   if (plan && !matchedSkills.some(s => !s.builtIn) && routeDecision.workflow === 'artifact_creation' && enabledTools.includes('create_artifact') &&
       !isWriteBlockedInCompare('create_artifact')) {
@@ -84,6 +86,15 @@ export async function runChapterDelivery(
     else if (sourcing) {
       const outdated = materials;
       materials = await gatherMaterials(sourcing);
+      if (materials.held) {
+        // 材料不够：不写也不出文件，按普通回答结束，等用户决定
+        emit({ type: 'route', intent: 'document_qa', tier: run.activeTier, provider: run.activeEndpoint.provider, modelId: run.activeEndpoint.modelId,
+          reason: '材料不够，先请用户决定', matchedSkills: [], matchedBuiltinSkills: [], durationMs: 0 });
+        emit({ type: 'text_delta', delta: heldMessage(materials.held) });
+        emit({ type: 'suggestions', items: [CONTINUE] });
+        run.emitDone(1);
+        return true;
+      }
       if (checkpoint) {
         // 素材换了，据旧素材提取的要点和章节就不能续用
         if (outdated || materials.docs.length) checkpoint.draft = undefined;
@@ -92,7 +103,7 @@ export async function runChapterDelivery(
       }
     }
     const steps = await writeChapters({
-      plan, prompt, docs: [...docs, ...(materials?.docs ?? [])], sourceNotes: materials?.notes, settings, endpoint: run.baseEndpoint, emit, signal,
+      plan, prompt: asked, docs: [...docs, ...(materials?.docs ?? [])], sourceNotes: materials?.notes, settings, endpoint: run.baseEndpoint, emit, signal,
       stages: source && stagesFromDag(source.dag, settings, run.baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
       context: [params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,

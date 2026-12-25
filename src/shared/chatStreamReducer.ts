@@ -425,6 +425,9 @@ function reduceMessageCore(
       sources: event.items,
     };
   }
+  if (event.type === 'evidence_manifest') {
+    return { ...m, evidence: event.manifest };
+  }
   if (event.type === 'skill_installed') {
     onSkillInstalled?.();
     return {

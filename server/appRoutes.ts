@@ -29,7 +29,10 @@ import { worldRouter } from './world/routes.ts';
 import { gapsRouter } from './world/gapRoutes.ts';
 import { desktopRouter } from './desktopRoutes.ts';
 import { analysisRouter } from './analysisCatalog.ts';
+import { candidatesRouter } from './knowledgeCandidates.ts';
+import { metricChecksRouter } from './metricChecks.ts';
 import { knowledgeRouter } from './knowledgeStore.ts';
+import { sessionRouter } from './sessionStore.ts';
 import { workflowRouter } from './workflowTemplates.ts';
 import { readEnterpriseAssetScope } from '../src/shared/analysisCatalog.ts';
 import { judgeAbPair, sanitizeJudgeExperiment } from './judge.ts';
@@ -138,7 +141,10 @@ export function registerApiRoutes(app: express.Router): void {
   app.use('/api/gaps', gapsRouter());
   app.use('/api/desktops', desktopRouter());
   app.use('/api/analyses', analysisRouter());
+  app.use('/api/knowledge/candidates', candidatesRouter());
+  app.use('/api/knowledge/metric-checks', metricChecksRouter());
   app.use('/api/knowledge', knowledgeRouter());
+  app.use('/api/sessions', sessionRouter());
   app.use('/api/watch', watchRouter());
   app.use('/api/workflows', workflowRouter());
 

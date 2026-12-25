@@ -1,4 +1,5 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import type { SessionBoot } from './app/SessionLoader';
 import { useActiveDesktop } from './app/useActiveDesktop';
 import { useAttachments } from './app/useAttachments';
 import { useCatalog } from './app/useCatalog';
@@ -52,9 +53,9 @@ function contextItemCount(session: ChatSession | undefined): number {
 }
 
 /** 页面组合层：创建各份状态，接好它们之间的依赖，再分给侧栏、会话区、工作桌面和弹窗。具体逻辑在 app/ 与各组件里。 */
-export default function App() {
+export default function App({ boot }: { boot: SessionBoot }) {
   // ───────── 状态：每份数据只有一个持有者 ─────────
-  const store = useSessionStore();
+  const store = useSessionStore(boot);
   const { sessions, setSessions, activeSessionId, setActiveSessionId, activeSession, updateSession, input, setInput } = store;
   const prefs = usePreferences();
   const { settings, sidebarOpen, setSidebarOpen, sidebarWidth, setSidebarWidth, expandSidebar } = prefs;
@@ -67,6 +68,10 @@ export default function App() {
   const setBannerError = useCallback((text: string | null) => {
     setHeaderToast(text ? { type: 'err', text } : null);
   }, []);
+  useEffect(() => {
+    boot.sync.onProblem = setBannerError;
+    if (boot.notice) setBannerError(boot.notice);
+  }, [boot, setBannerError]);
   const [enterpriseAssets, setEnterpriseAssets] = useState<EnterpriseAssetScope>('auto');
   const [contextDrawerOpen, setContextDrawerOpen] = useState(false);
   const [userModalOpen, setUserModalOpen] = useState(false);

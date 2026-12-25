@@ -19,6 +19,7 @@ import type { ChatFontSize, ChatMessage, GapTraceInfo } from '../shared/types';
 import { A2UIRichMessageBody } from './A2UISurfaceRenderer';
 import { ArtifactCard } from './ArtifactCard';
 import { CorrectionAction } from './CorrectionAction';
+import { EvidenceManifestView } from './EvidenceManifestView';
 import { ExecutionTraceAccordion } from './ExecutionTraceAccordion';
 import { ReplyActions } from './ReplyActions';
 
@@ -336,6 +337,8 @@ export function AssistantMessageView({
           </div>
         </div>
       )}
+
+      {message.evidence && <EvidenceManifestView manifest={message.evidence} />}
 
       {message.stopped && (
         <div className="mt-3 text-[11px] text-slate-500">
