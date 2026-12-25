@@ -1,6 +1,6 @@
 # 证据包协议 `evidence_pack@1`（草案）
 
-> 状态：**草案 v0.2。MOM-MCP 已实现第一版（部署方开启后可用，先支持“设备状态区间”一项）；AgentPod 只实现了一致性检查，还不使用证据包。** 本文是 AgentPod 与世界服务（如 MOM-MCP）之间的契约，线上格式以本文为准。
+> 状态：**草案 v0.3。MOM-MCP 已实现生成、检查、映射和口径核对状态，支持设备状态区间、计划工单和库存收发存三项，由部署方开启；AgentPod 只实现了一致性检查，还不使用证据包。** 本文是 AgentPod 与世界服务（如 MOM-MCP）之间的契约，线上格式以本文为准。
 > 位置：在 [World Protocol v1](WORLD_PROTOCOL.md) 和[能力卡片 v1.2](WORLD_CARD_V1_2.md) 上做加法，不改现有的 describe、observe、subscribe、query。
 
 ## 1. 要解决什么问题
@@ -61,9 +61,9 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
       "as_of": "2026-12-25T02:58:00Z", "time_base": "run_virtual_minute", "time_context": {},
       "collections": [ { "path": "items", "count": 42 } ],
       "cleaning": [ { "rule": "drop_total_rows", "path": "items", "removed": 1 } ],
-      "mapping": { "version": "0.2", "unmapped": [ { "field": "items.reason", "values": ["40"] } ] },
-      "alignment": [ { "field": "items.minutes", "status": "unconfirmed" } ],
-      "checks": [ { "code": "UNMAPPED_VALUES", "path": "items.reason", "count": 3, "total": 42 } ],
+      "mapping": { "version": "0.2", "unmapped": [ { "field": "items.state", "values": ["40"] } ] },
+      "alignment": [ { "field": "items.state", "status": "unconfirmed" } ],
+      "checks": [ { "code": "UNMAPPED_VALUES", "path": "items.state", "count": 3, "total": 42 } ],
       "digest": "sha256:…" },
     { "key": "orders", "usable": "no", "code": "UNSUPPORTED_CAPABILITY" } ] }
 ```
@@ -76,7 +76,9 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 ### 4.1 清洗记录
 
-`rule` 是固定短码，首批为 `select_fields`、`filter_rows`、`drop_duplicates`、`drop_total_rows`、`convert_unit`、`aggregate`。删行要给 `removed`，换算要给 `from_unit` 和 `to_unit`。没有记录的改动视为实现错误。
+> 目前没有任何清洗规则被实现，`cleaning` 总是空数组。等接入真实来源、确认数据里有合计行或重复行后再加。
+
+`rule` 是固定短码，预留 `select_fields`、`filter_rows`、`drop_duplicates`、`drop_total_rows`、`convert_unit`、`aggregate`。删行要给 `removed`，换算要给 `from_unit` 和 `to_unit`。没有记录的改动视为实现错误。
 
 ### 4.2 对齐状态
 
@@ -84,10 +86,19 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 | `status` | 含义 |
 |---|---|
-| `confirmed` | FDE 已核对一致，带 `record_id` 和 `version` |
+| `confirmed` | FDE 已核对一致 |
 | `mismatch` | 核对过，与客户口径不一致 |
 | `stale` | 核对后来源、映射或卡片变了，需要重新核对 |
 | `unconfirmed` | 没有核对过 |
+
+前三种状态都带 `record_id`、`version`、`metric`（客户对指标的叫法）和 `definition`（客户的定义），报告说明口径时可以直接引用。核对人只留在世界服务的记录里，不返回。
+
+```json
+{ "field": "items.state", "status": "confirmed", "record_id": "stop-time", "version": 2,
+  "metric": "停机时长", "definition": "只算故障和维修，不含换型" }
+```
+
+同一字段可以对应多个指标，每条核对记录各占一项。世界服务为每个操作指定需要核对的字段，没有记录时返回 `unconfirmed`。
 
 ### 4.3 检查结果
 
@@ -191,7 +202,7 @@ C19、C20、C23 已在 `server/world/conformance.ts` 实现，只对声明了证
 ## 10. 实现顺序
 
 1. MOM-MCP：补来源实例标识，用一个已有读取操作跑通生成、读取和失效。**（已实现）**
-2. MOM-MCP：清洗记录、检查结果、映射版本和口径核对记录。
+2. MOM-MCP：检查结果、映射版本和口径核对记录。**（已实现；清洗规则等接入真实来源后再加）**
 3. AgentPod：分章写作先保存证据清单。
 4. AgentPod：提交清单、总检查、补取一轮、按编号回查。
 
