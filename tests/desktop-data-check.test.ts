@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
 import { previewHasData, businessFields } from '../src/shared/desktopData.ts';
-import { assertSpecReady, runDesignTurn, SpecNotReadyError } from '../server/desktopDesigner.ts';
+import { assertSpecReady, SpecNotReadyError } from '../server/desktopDesigner.ts';
+import { runDesignTurn } from './design-turn.ts';
 import { exampleRegistry, reviewed, verifiedTargets } from './desktopReviewFixture.ts';
 import { matchesDesktopScope } from '../server/desktopDataCheck.ts';
 
