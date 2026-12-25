@@ -1,7 +1,7 @@
 import { formatSuggestionsForPrompt } from '../src/shared/desktopSuggestions.ts';
 import { generateProposals, isProposalId, PROPOSAL_INSTRUCTION, proposalPrompts, startProposal, storedProposals } from './desktopProposals.ts';
 import { startSuggestion, SuggestionInputError, verifiedSuggestions, type SuggestionRequest } from './desktopSuggestions.ts';
-import { applyExplicitRemoval, decisionsForTurn, dropOrphanedBindings, excludedInPage, reintroducesExcluded, exclusions } from './desktopDecisions.ts';
+import { applyExplicitRemoval, decisionsForTurn, describeExcluded, dropOrphanedBindings, excludedInPage, excludedParts, exclusions, newlyExcluded } from './desktopDecisions.ts';
 /**
  * 制造运营工作桌面 · G-UI 设计与重设计引擎（`server/desktopDesigner.ts`）。
  *
@@ -626,6 +626,10 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
     .join('\n');
 }
 
+/** 规格里仍有已排除的内容时给用户的说明：指出是哪一处，以及两种处理办法 */
+const remainingExcluded = (parts: Parameters<typeof describeExcluded>[0]): string =>
+  `规格里还有已排除的内容：${describeExcluded(parts)}。不需要请说“去掉”加这个名称，要保留请说“恢复”加这个名称，处理后才能生成`;
+
 /** 把用户的排除 / 恢复决定写进页面生成提示：规格里的说明文字可能与决定冲突，以决定为准（#306 W2） */
 export function formatDecisionsForPrompt(decisions: ReadonlyArray<DesignDecision> = []): string {
   const excluded = exclusions([...decisions]);
@@ -743,10 +747,11 @@ export async function assertSpecReady(rawSpec: unknown, reg: WorldRegistry): Pro
   const spec = normalizeSpec(rawSpec, worlds);
   const readiness = await reviewDesktopScope(spec, worlds, reg);
   // 生成、预览核验、固化和重开后再提交都经过这里，用户的排除决定在每一步都有效（#306 W2）。
-  if (reintroducesExcluded(spec, spec.decisions ?? [])) {
+  const excluded = excludedParts(spec, spec.decisions ?? []);
+  if (excluded.length) {
     readiness.state = 'blocked';
     delete readiness.scope;
-    readiness.blockers.push('规格包含已排除的项目。需要重新加入时，请在对话里明确说“恢复”及项目名称');
+    readiness.blockers.push(remainingExcluded(excluded));
   }
   if (readiness.state === 'ready' && readiness.scope !== (rawSpec as DesktopDesignSpec)?.reviewId) {
     readiness.state = 'blocked';
@@ -1222,16 +1227,23 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   const confirmed = decisions.filter(d => d.kind !== 'instruction');
   // 模型常删掉区块却留下它的接口：先清掉这类孤立接口，再判定有没有真正回添。
   if (result) result.spec = dropOrphanedBindings(result.spec, decisions);
-  if (result && reintroducesExcluded(result.spec, decisions)) {
+  let leftover = result ? excludedParts(result.spec, decisions) : [];
+  if (result && leftover.length) {
     const last = params.messages.at(-1);
     const removal = last?.role === 'user' && applyExplicitRemoval(prevSpec, last.text, prevRevision);
-    if (removal && !reintroducesExcluded(removal, decisions)) {
+    const rest = removal ? excludedParts(removal, decisions) : [];
+    // 模型没删干净时由服务端按原规格删除；只有确实比模型稿少留时才采用，以免丢掉模型稿里的其他修改。
+    if (removal && rest.length < leftover.length && !newlyExcluded(rest, leftover).length) {
       result.spec = removal;
       result.reply = '已按要求移除对应项目，保留其他内容。';
+      leftover = rest;
     }
   }
-  if (result && reintroducesExcluded(result.spec, decisions)) {
-    const reason = '本轮结果包含已排除的项目，未修改原规格。需要重新加入时，请明确说“恢复”及项目名称。';
+  // 只拒绝新带回来的内容。原规格里本来就有的（例如排除“产量”后仍在的“产量与良率对比图”）不拦其他修改，
+  // 但下面会一直标为不可生成，并写明是哪一处，直到用户决定去掉或恢复。
+  const readded = result ? newlyExcluded(leftover, excludedParts(prevSpec, decisions)) : [];
+  if (result && readded.length) {
+    const reason = '本轮结果又带回了已排除的内容：' + describeExcluded(readded) + '，未修改原规格。需要重新加入时，请明确说“恢复”及项目名称。';
     return {
       reply: reason, spec: { ...prevSpec, decisions: confirmed }, specRevision: prevRevision,
       readiness: { state: 'blocked', blockers: [reason], dataGaps: prevSpec.dataGaps },
@@ -1261,6 +1273,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       readiness.blockers.push('本轮未完成，请重试后确认规格');
       return;
     }
+    if (leftover.length) readiness.blockers.push(remainingExcluded(leftover));
     const targets = reviewTargets(spec);
     params.signal?.throwIfAborted();
     // 独立核实保留范围，避免复述规划阶段的臆测或已移除项。
@@ -1339,6 +1352,8 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   if (isShrinkInstruction(userText) && priorShrink && !changed && readiness.state === 'blocked') {
     reply = reply + '\n未解决：' + readiness.blockers.join('；') + '。请选择一项后由你确认，系统不会自动删除需求。可选缩减：' + shrinkOptions.join(' ');
   }
+  // 复核回复可能只说“已移除”，要让用户知道还有哪一处没有处理
+  if (leftover.length && !reply.includes(remainingExcluded(leftover))) reply += '\n' + remainingExcluded(leftover);
   const candidateShape = result ? specShape(result.spec) : null;
   const returnedShape = specShape(spec);
   return {
