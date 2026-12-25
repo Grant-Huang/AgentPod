@@ -3,6 +3,7 @@ import type { RouteMetrics, RouteTransition, RoutingRuleId } from './routingRepo
 import type { ScenarioComponent } from './scenarioShiftCapacity.ts';
 import type { DesktopDesignConfig, DesktopDesignRound, DesktopDesignTurn } from './desktopTypes';
 import type { DesktopDesignSpec } from './desktopSpec';
+import type { TotalRow } from './totalRows';
 
 export type ProviderId =
   | 'gemini'
@@ -222,6 +223,8 @@ export interface TableProfile {
   rowCount: number;
   columns: ColumnProfile[];
   previewRows: Record<string, string | number | null>[];
+  /** 疑似合计行；没有就不带这个字段 */
+  totalRows?: TotalRow[];
 }
 
 export interface WorkbookSummary {
