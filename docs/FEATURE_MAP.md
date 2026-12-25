@@ -31,7 +31,7 @@
 
 **一份定稿输出多种格式**　格式识别见 `server/exec/documentPlan.ts` 的 `documentOutputs`，分页与 Excel 见 `server/exec/outputs.ts`，交付顺序见 `server/exec/chapterWriter.ts`。测试见 `tests/multi-output.test.ts`：假模型，真实打开 docx、pptx、xlsx 核对内容。版面用 LibreOffice 渲染样稿看过，未在 Microsoft Office 里打开过。用 Groq 真实模型试跑过一次，写到第 2 章时模型服务超时中止，没有走到多格式输出，真实模型的效果尚未验证。
 
-**后续追问沿用定稿**　识别与保存见 `server/exec/finalDraft.ts`，接入见 `server/exec/orchestrator.ts` 的 `followFinal`。测试见 `tests/final-follow-up.test.ts`：假模型，经 `handleUserMessage` 走完写作、换格式、改内容和提问；用 Groq 真实模型（gpt-oss-120b 与 20b）按 7000 字符附件试跑过写报告、转 PPT、转 Word、加一章案例，每步单独起进程：旧章节原样沿用，定稿重启后可用。当时短附件没有评审，正文出现了附件里没有的数字，现已改为同样评审。
+**后续追问沿用定稿**　识别与保存见 `server/exec/finalDraft.ts`，接入见 `server/exec/orchestrator.ts` 的 `followFinal`。测试见 `tests/final-follow-up.test.ts`：假模型，经 `handleUserMessage` 走完写作、换格式、改内容和提问；用 Groq 真实模型（gpt-oss-120b 与 20b）按 7000 字符附件试跑过写报告、转 PPT、转 Word、加一章案例，每步单独起进程：旧章节原样沿用，定稿重启后可用。当时短附件没有评审，正文出现了附件里没有的数字，现已改为同样评审。短附件带评审的完整流程随后也跑过一次（20b 写作、120b 审核，约 9 分钟、13.4 万 Token，3 章交付）：审核查出第 3 章编造的指标并改掉；第 1、2 章 20b 改稿没改好，退回原稿，疑点列在交付说明里；全文核对因试跑时压低了单次输出上限被截断，没有完成。
 
 **在定稿上局部修改**　识别见 `server/exec/finalDraft.ts` 的 `asksFix`，核实与替换见 `server/exec/finalEdit.ts`，接入见 `server/exec/orchestrator.ts` 的 `followFinal` 和 `server/harness/chapters.ts`。测试见 `tests/final-edit.test.ts`：假模型，经 `handleUserMessage` 走完更正、图文同步、与资料冲突时不改、确认后照改。用 Groq 真实模型和虚构会议试跑过核实与替换（不含完整界面流程）：gpt-oss-120b 在“原稿对、助手先前说错”和“原稿确实错”两种情形下结果正确；gpt-oss-20b 核实不稳定，曾把较早的提议当成定论，核实应配置强推理模型。其他流程生成的单个 HTML 见 `server/exec/pageEdit.ts`，测试见 `tests/page-edit.test.ts`：假模型，经 `handleUserMessage` 走完生成页面、更正、与资料冲突时不改、确认后接着改。用 Groq 上的 gpt-oss-120b 和虚构短网页各试跑一次（只跑核实与替换）：更正时正文、表格、图和脚本一起改、没动同为 12 的另一项，与资料冲突时没有改；未试过真实的长网页、其他模型和完整界面流程。
 
