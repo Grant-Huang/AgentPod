@@ -84,6 +84,11 @@ describe('readChatCompletionStream', () => {
       (e: Error) => /输出过程中返回错误/.test(e.message) && !/org-secret|10\.0\.0\.8/.test(e.message),
     );
     await assert.rejects(readChatCompletionStream(sseResponse(sse({ error: { message: '额度不足' } }))), /额度不足/);
+    // 智谱内容审核：错误行不带 data: 前缀（真实返回的形状）
+    await assert.rejects(
+      readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, '{"error":{"code":"1301","message":"系统检测到输入或生成内容可能包含不安全或敏感内容"}}'))),
+      (e: Error) => /内容审核/.test(e.message) && !/断开/.test(e.message),
+    );
   });
 
   it('只有 [DONE]、没有 finish_reason 也算正常结束（个别服务商如此）', async () => {
