@@ -33,6 +33,8 @@ import {
   type WorldCapabilities,
   type WorldCard,
 } from './types.ts';
+import type { EvidencePack, EvidencePage, EvidenceRequestItem, FailedEvidence } from './evidence.ts';
+import type { EvidenceReadRequest } from './wire.ts';
 import { fingerprintOf, type DisconnectRecord, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
 import { parseCapabilities, parseObserveResult, parseQueryResult, parseSubscribeResult } from './validate.ts';
 import { recordReferences, validateQueryArguments, type ReferenceLedger } from './queryGuard.ts';
@@ -695,6 +697,72 @@ export class WorldRegistry {
     }
   }
 
+  /** 卡片里能调用的一项 query 操作；没有、没接入或被 AgentPod 关闭时抛错 */
+  private queryOperation(worldId: string, caps: WorldCapabilities, operation: string): { card: WorldCard; op: CardOperation } {
+    const card = caps.card;
+    // 没有 1.2 卡片 / 卡片里一项 query 都没有：这个世界不提供命名查询
+    if (!card || !card.operations.some((o) => o.kind === 'query')) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
+    const op = card.operations.find((o) => o.kind === 'query' && o.id === operation);
+    if (!op) throw new WorldError('INVALID_ARGUMENT', '该世界没有这项查询操作');
+    if (op.status === 'not_connected') throw new WorldError('UNSUPPORTED_CAPABILITY', `该世界未接入「${op.label}」`);
+    // query 按操作 id 逐项收窄（没有共用入口，不同于 observe 的（对象类型，取法））
+    if (this.policy?.disabledOps(worldId).has(op.id)) throw new WorldError('ACCESS_DENIED', `「${op.label}」已被管理员关闭`);
+    return { card, op };
+  }
+
+  /**
+   * 按清单一次取齐（docs/EVIDENCE_PACK.md §4）。每项先做与 query 相同的检查，不合格的只算这一项失败，不发出去。
+   * 不自动重试：重试会在服务端多留一包，补取由调用方决定。
+   */
+  async prepareEvidence(worldId: string, items: EvidenceRequestItem[], refs: ReferenceLedger): Promise<EvidencePack & { reads: Map<string, ReadEvidence> }> {
+    const w = this.get(worldId);
+    const caps = await this.capabilities(worldId);
+    const support = caps.card?.evidence;
+    if (!support || !w.backend.prepareEvidence) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界不提供证据包');
+    if (!items.length || items.length > support.maxItems) throw new WorldError('INVALID_ARGUMENT', `取数清单须为 1～${support.maxItems} 项`);
+    const session = this.session(worldId);
+    const send: EvidenceRequestItem[] = [];
+    const refused: FailedEvidence[] = [];
+    const reads = new Map<string, ReadEvidence>();
+    for (const item of items) {
+      try {
+        const { op } = this.queryOperation(worldId, caps, item.operation);
+        if (!support.operations.includes(op.id)) throw new WorldError('UNSUPPORTED_CAPABILITY', `「${op.label}」不能放进证据包`);
+        send.push({ ...item, arguments: validateQueryArguments(op, item.arguments, { worldId, epoch: session, refs }) });
+        reads.set(item.key, this.evidence(worldId, caps, (o) => o.id === op.id));
+      } catch (e) {
+        const error = toWorldError(e, worldId);
+        refused.push({ key: item.key, code: error.code, message: error.message });
+      }
+    }
+    if (!send.length) return { packId: '', expiresAt: '', items: refused, reads };
+    try {
+      const pack = await traceStage('world.source.prepare_evidence', () => w.backend.prepareEvidence!(send));
+      this.assertCurrent(worldId, caps, session);
+      return { ...pack, items: [...pack.items, ...refused], reads };
+    } catch (e) {
+      throw toWorldError(e, worldId);
+    }
+  }
+
+  /** 按编号读回证据。操作随后被关闭的，即使证据还在也不给读 */
+  async readEvidence(worldId: string, operation: string, req: EvidenceReadRequest): Promise<EvidencePage> {
+    const w = this.get(worldId);
+    const caps = await this.capabilities(worldId);
+    const { card, op } = this.queryOperation(worldId, caps, operation);
+    if (!card.evidence || !w.backend.readEvidence) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界不提供证据包');
+    const session = this.session(worldId);
+    try {
+      const page = await traceStage('world.source.read_evidence', () => runReadWithBudget({
+        worldId, operation: `evidence:${op.id}`, version: card.cardRevision, call: () => w.backend.readEvidence!(req),
+      }));
+      this.assertCurrent(worldId, caps, session);
+      return page;
+    } catch (e) {
+      throw toWorldError(e, worldId);
+    }
+  }
+
   /**
    * 调用一项 query 操作（v1.2）。检查顺序都在碰后端之前：
    *  世界已注册 → 请求形状 → 卡片里有这项 query 操作 → 来源已接入 → 没被 AgentPod 策略关闭 → 参数合法（含引用核对）。
@@ -707,14 +775,7 @@ export class WorldRegistry {
     const w = this.get(worldId);
     if (!req || typeof req.operation !== 'string' || !req.operation) throw new WorldError('INVALID_ARGUMENT', 'operation 必填');
     const caps = await this.capabilities(worldId);
-    const card = caps.card;
-    // 没有 1.2 卡片 / 卡片里一项 query 都没有：这个世界不提供命名查询
-    if (!card || !card.operations.some((o) => o.kind === 'query')) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
-    const op = card.operations.find((o) => o.kind === 'query' && o.id === req.operation);
-    if (!op) throw new WorldError('INVALID_ARGUMENT', '该世界没有这项查询操作');
-    if (op.status === 'not_connected') throw new WorldError('UNSUPPORTED_CAPABILITY', `该世界未接入「${op.label}」`);
-    // query 按操作 id 逐项收窄（没有共用入口，不同于 observe 的（对象类型，取法））
-    if (this.policy?.disabledOps(worldId).has(op.id)) throw new WorldError('ACCESS_DENIED', `「${op.label}」已被管理员关闭`);
+    const { card, op } = this.queryOperation(worldId, caps, req.operation);
     if (!w.backend.query) throw new WorldError('UNSUPPORTED_CAPABILITY', '该世界未提供命名查询');
     const refCtx = { worldId, epoch: this.session(worldId), refs: ctx.refs };
     const args = validateQueryArguments(op, req.arguments ?? {}, refCtx);

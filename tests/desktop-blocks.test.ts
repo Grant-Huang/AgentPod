@@ -199,6 +199,22 @@ describe('宿主绘制的图表', () => {
       assert.equal(r.signature, run(v, steps.slice(0, 2), { takt: 1 }).signature);
       assert.notEqual(r.signature, run({ ...v, chart: { ...v.chart!, takt: undefined } }, steps).signature);
     });
+    it('来源给了搬运就计入合计并单列；全为空写明不含，只缺一道则不算占比', () => {
+      const m = { ...v, chart: { ...v.chart!, move: 'm' } };
+      const moved = (values: Array<number | null>) => run(m, steps.map((s, i) => ({ ...s, m: values[i] })), { takt: null });
+      const r = moved([4, 0, 12]);
+      assert.deepEqual(r.chart!.steps.map((x: any) => x.move), ['0 分钟', '12 分钟', '4 分钟']);
+      assert.deepEqual(r.chart!.summary, ['合计 116 分钟', '加工 75 分钟（64.7%）', '等待 25 分钟', '搬运 16 分钟', '等待最长 QA']);
+      assert.match(r.chart!.notes.join(), /图中不含工序换型时间$/);
+      const none = moved([null, null, null]);
+      assert.equal(none.chart!.summary[0], '合计 100 分钟');
+      assert.match(none.chart!.notes.join(), /不含工序换型和搬运时间/);
+      const part = moved([null, 0, 12]);
+      assert.equal(part.chart!.summary[1], '加工 75 分钟');
+      assert.match(part.chart!.notes[0], /1 道工序缺少加工、等待或搬运时间/);
+      assert.equal(run(m, steps, { takt: null }).ok, false, '声明了却没有这个字段');
+      assert.match(moved([-1, 0, 0]).reason ?? '', /不能为负/);
+    });
     it('缺时间时不算占比；没有等待就不说谁最长', () => {
       const r = run(v, [{ ...steps[0], p: null }, steps[1]], { takt: 1 });
       assert.deepEqual(r.chart!.summary.slice(0, 2), ['合计 85 分钟', '加工 60 分钟']);

@@ -66,7 +66,9 @@ async function startServer() {
   });
 
   app.use(traceHttp);
-  app.use(express.json({ limit: '4mb' }));
+  // 保存会话的请求体可能很大，由会话路由在登录守卫之后自己解析
+  const parseJson = express.json({ limit: '4mb' });
+  app.use((req, res, next) => (req.path.startsWith('/api/sessions/') ? next() : parseJson(req, res, next)));
 
   app.get('/api/health', (req, res) => {
     if (req.query.tiers === '1') {

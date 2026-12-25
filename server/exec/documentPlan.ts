@@ -1,3 +1,4 @@
+import { withoutContinue } from './heldMaterials.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import type { DeliveryIntent } from '../../src/shared/types.ts';
 import { MAX_READ_BLOCKS, readBlocks } from './sourceFidelity.ts';
@@ -408,8 +409,8 @@ function wantsFigures(prompt: string) {
 }
 
 export function writingPlan(request: string, docs: UploadedDocumentContext[], tables: number, maxSteps = 4) {
-  // 换主线时追加的文字只影响写什么，不影响是不是分章写作任务
-  const prompt = request.split('\n换主线：')[0];
+  // 换主线、同意继续时追加的文字，不影响是不是分章写作任务
+  const prompt = withoutContinue(request.split('\n换主线：')[0]);
   const output = documentOutput(prompt);
   const formats = documentOutputs(prompt);
   if (

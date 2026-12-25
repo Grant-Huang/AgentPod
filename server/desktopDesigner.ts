@@ -788,7 +788,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
   - 各对象当前状态：{ kind:"andon", label:对象, state:状态, order:时间字段（同一对象有多条记录时必填）, alert:[...] }。接口分页返回、读不全时不要用
   - 找主要原因或排序比较：{ kind:"pareto", label:类别, value:求和字段（省略则按行数）, unit }
   - 数值随时间变化：{ kind:"trend", label:时间字段, series:[{ key, label }], unit }。横轴必须是时间，不能是工单号或设备号
-  - 按流经顺序看加工、等待和在制（价值流图）：{ kind:"vsm", label:工序, process:加工时间, wait:等待时间, wip:在制数（可选）, count:经过数量（可选）, order:顺序字段, takt:节拍的完整路径如 data.takt_minutes（可选）, unit }。每行必须是一道工序；供应商、客户频次和信息流来源没有时由宿主标“未提供”，不要编造
+  - 按流经顺序看加工、等待和在制（价值流图）：{ kind:"vsm", label:工序, process:加工时间, wait:等待时间, move:搬运时间（可选）, wip:在制数（可选）, count:经过数量（可选）, order:顺序字段, takt:节拍的完整路径如 data.takt_minutes（可选）, unit }。每行必须是一道工序；供应商、客户频次和信息流来源没有时由宿主标“未提供”，不要编造
   - alert 写视为异常的状态原值，只用卡片字段说明里列出的值或用户说过的值；拿不准就作为一个 decisive=false 的问题问用户，不要猜。unit 只在卡片写明单位时填。
   - 需要逐条核对时，在同一区块加 columns，图下面会显示明细；用户明确只要表格时不加 chart。
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。

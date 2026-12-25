@@ -160,7 +160,7 @@ flowchart LR
 
 - **问题**：调整轻量/强模型配对时，单次切换全局设置难以客观对比不同组合在**推理质量、响应耗时、Markdown/A2UI 排版美感与数据准确性**上的差异。
 - **实现**：
-  - 新建对比会话时在页首直接呈现单变量对照配置区（`src/components/compare/ExperimentSetup.tsx`，配合 `ExperimentCard.tsx` 与 `AdoptedBanner.tsx`），支持单选对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 整体配置），并为组合 A 与组合 B 独立设定取值；
+  - 新建对比会话时在页首直接呈现单变量对照配置区（`src/components/compare/ExperimentSetup.tsx`，配合 `ExperimentCard.tsx` 与 `AdoptedBanner.tsx`），支持单选对比变量（模型 / 思考强度 / 技能 / DAG / 路由策略 / 提示词 / 写作请求顺序 / 取数与分析分段 / 整体配置），并为组合 A 与组合 B 独立设定取值；
   - 共用底部单输入框，前端并发向 `/api/chat/stream` 发起 A/B 两路 SSE 请求；对比期间由 `compareGuard.ts` 限制只读执行；
   - 实验卡支持等宽双栏，或折叠一侧、聚焦另一侧精读，并记录各自的耗时与 Token 消耗明细；实验卡内联「评测」步骤，调用评测模型对输出与过程日志核验打分。
 
@@ -235,7 +235,7 @@ flowchart LR
   - `dag-long-doc-digest`：长文档按段切分 → 并发提取要点 → 强模型汇总。
   - `dag-meeting-minutes`：会议转写预处理 → 分片抽取 → 归并 → 按视角渲染。
   - `dag-deep-research-brief`：Planner → Tavily Researcher → 强模型 Verifier 交叉核验冲突 → Synthesizer 输出带出处简报。
-  - `dag-data-story-pipeline`：Planner 规划指标树 → SQL Researcher → BudgetTracker 数据完备性校核 → 强模型 Reviewer 提炼经营洞察。
+  - `dag-data-story-pipeline`：Planner 规划指标树 → SQL Researcher → 数据完备性校核（`server/dataCheck.ts`，代码检查失败查询、空值、行数上限、未查的表和疑似合计行，没有可用数据时停下）→ 强模型 Reviewer 提炼经营洞察。
   - `dag-proposal-critic-loop`：Planner → SectionWriter 初稿 → 强模型 Verifier 红军挑刺 → 强模型 Reviewer 蓝军吸收批评输出加固终版。
 - **对话内创建与修改**：用户可在聊天中直接说“帮我创建一个……DAG”或“把长文写作 DAG 改成……”，模型将调用 `create_dag` / `update_dag` 工具落盘 `.agentpod_dags.json`，并在消息流中渲染 `dag_saved` 确认卡片；也可在设置「工作流 DAG」Tab 可视化调整每个节点的 `tier`、字数预算与 Prompt。
 

@@ -21,9 +21,14 @@ export const DATA_RULES =
   '范围未声明、结果截断或只返回部分时，不得说成全部、全厂或总数；标明未经验收的要照实说明；先前读取的不得说成实时；' +
   '空值不等于 0；只有条款没有现场数据时，不下合规结论。\n';
 
+/** 模型会写“[资料1-6]”：先展开成逐个编号 */
+const RANGE = /([[【（(]\s*资料\s*)(\d{1,2})\s*[-–—~～至到]\s*(?:资料\s*)?(\d{1,2})(?=\s*[\]】）)])/g;
+
 /** 统一各种写法，去掉不存在的编号 */
 export function normalizeCitations(text: string, count: number): string {
   return text
+    .replace(RANGE, (whole, lead, a, b) =>
+      Number(a) < Number(b) ? lead + Array.from({ length: Number(b) - Number(a) + 1 }, (_, i) => Number(a) + i).join('、') : whole)
     .replace(GROUP, (group) =>
       [...new Set((group.match(/\d+/g) ?? []).map(Number))].filter((n) => n >= 1 && n <= count).map((n) => '[资料' + n + ']').join(''))
     // 正文里直接写的“资料4指出”也换成标注，否则与成稿重排后的编号对不上；“资料3份”是数量，不动

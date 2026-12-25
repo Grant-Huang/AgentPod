@@ -5,6 +5,7 @@ import crypto from 'crypto';
 import { Worker } from 'node:worker_threads';
 import { loadAttachment, loadAttachmentJson, saveAttachment } from './attachmentStore.ts';
 import type { SqlWorkerRequest, SqlWorkerResponse } from './sqlWorker.ts';
+import { isTotalLabel, type TotalRow } from '../src/shared/totalRows.ts';
 import type { ColumnProfile, TableProfile, WorkbookSummary } from '../src/shared/types.ts';
 
 let sqlPromise: Promise<SqlJsStatic> | null = null;
@@ -84,7 +85,40 @@ function sanitizeIdentifier(raw: string, fallbackPrefix: string, index: number, 
   return candidate;
 }
 
-function extractCellPrimitive(value: ExcelJS.CellValue): string | number | null {
+/** 单元格取值；日期先保留原样，等看过整列再决定写到日、分还是秒 */
+type CellPrimitive = string | number | Date | null;
+
+const DAY_MS = 86_400_000;
+/** Excel 的第 0 天。只有时刻或时长的单元格，读出来就是从这天算起的 */
+const EXCEL_EPOCH = Date.UTC(1899, 11, 30);
+const pad = (n: number): string => String(n).padStart(2, '0');
+
+/**
+ * 按整列统一日期写法：全列都没有时刻才只写日期，否则统一写到分，有秒就写到秒。
+ * 同一列长短一致，按文字排序和比较才不会出错。Excel 时间没有时区，这里原样照写。
+ */
+function dateFormatter(values: CellPrimitive[]): (value: CellPrimitive) => string | number | null {
+  // Excel 用小数存时刻，换算会差几毫秒，先取整到秒
+  const seconds = (d: Date) => Math.round(d.getTime() / 1000);
+  const dates = values.filter((v) => v instanceof Date).map(seconds);
+  const hasSeconds = dates.some((s) => s % 60 !== 0);
+  const hasTime = dates.some((s) => s % (DAY_MS / 1000) !== 0);
+  // 全列都早于 1901 年且带时刻：是“22:35”或“26:00”这种时刻、时长，不是日期
+  const isClock = hasTime && dates.every((s) => s * 1000 < Date.UTC(1901, 0, 1));
+  return (value) => {
+    if (!(value instanceof Date)) return value;
+    if (Number.isNaN(value.getTime())) return null;
+    const s = seconds(value);
+    if (isClock) {
+      const total = s - EXCEL_EPOCH / 1000;
+      return `${pad(Math.floor(total / 3600))}:${pad(Math.floor(total / 60) % 60)}${hasSeconds ? `:${pad(total % 60)}` : ''}`;
+    }
+    const iso = new Date(s * 1000).toISOString();
+    return hasTime ? iso.slice(0, hasSeconds ? 19 : 16).replace('T', ' ') : iso.slice(0, 10);
+  };
+}
+
+function extractCellPrimitive(value: ExcelJS.CellValue): CellPrimitive {
   if (value === null || value === undefined) return null;
   if (typeof value === 'number') {
     return Number.isFinite(value) ? value : null;
@@ -97,7 +131,7 @@ function extractCellPrimitive(value: ExcelJS.CellValue): string | number | null 
     return trimmed === '' ? null : trimmed;
   }
   if (value instanceof Date) {
-    return value.toISOString().slice(0, 10);
+    return value;
   }
   if (typeof value === 'object') {
     if ('result' in value && value.result !== undefined) {
@@ -195,11 +229,12 @@ export async function ingestWorkbookBuffer(
   const tables: TableProfile[] = [];
 
   workbook.worksheets.forEach((worksheet, sheetIdx) => {
-    const rowsRaw: (string | number | null)[][] = [];
+    const rowsRaw: CellPrimitive[][] = [];
+    const rowNumbers: number[] = [];
     let maxCol = 0;
 
-    worksheet.eachRow({ includeEmpty: false }, (row) => {
-      const rowValues: (string | number | null)[] = [];
+    worksheet.eachRow({ includeEmpty: false }, (row, rowNumber) => {
+      const rowValues: CellPrimitive[] = [];
       const colCount = Math.max(row.cellCount, row.actualCellCount);
       for (let c = 1; c <= colCount; c++) {
         rowValues.push(extractCellPrimitive(row.getCell(c).value));
@@ -207,6 +242,7 @@ export async function ingestWorkbookBuffer(
       if (rowValues.some((v) => v !== null)) {
         maxCol = Math.max(maxCol, rowValues.length);
         rowsRaw.push(rowValues);
+        rowNumbers.push(rowNumber);
       }
     });
 
@@ -214,8 +250,9 @@ export async function ingestWorkbookBuffer(
       return;
     }
 
-    const headerRow = rowsRaw[0];
-    const dataRows = rowsRaw.slice(1);
+    const headerRow = rowsRaw[0].map((v) => dateFormatter([v])(v));
+    const formatters = Array.from({ length: maxCol }, (_, c) => dateFormatter(rowsRaw.slice(1).map((r) => r[c] ?? null)));
+    const dataRows = rowsRaw.slice(1).map((r) => r.map((v, c) => formatters[c](v)));
     const usedColNames = new Set<string>();
     const columnsMeta: { name: string; originalName: string; index: number }[] = [];
 
@@ -281,12 +318,19 @@ export async function ingestWorkbookBuffer(
     stmt.free();
     db.run('COMMIT;');
 
+    // 只提示不删除：是不是合计行，由看数据的人判断
+    const totalRows = dataRows.flatMap((row, i): TotalRow[] => {
+      const col = columnsMeta.find((c) => isTotalLabel(row[c.index]));
+      return col ? [{ rowNumber: rowNumbers[i + 1], column: col.name, label: String(row[col.index]) }] : [];
+    });
+
     tables.push({
       tableName,
       sheetName: worksheet.name,
       rowCount: dataRows.length,
       columns: columnProfiles,
       previewRows,
+      ...(totalRows.length ? { totalRows } : {}),
     });
   });
 
@@ -330,9 +374,9 @@ export interface SqlExecutionResult {
 }
 
 /** 没写最外层 LIMIT 时最多返回的行数 */
-const DEFAULT_MAX_ROWS = 200;
+export const DEFAULT_MAX_ROWS = 200;
 /** 写了最外层 LIMIT 时的硬上限，与图表能用的最大行数（harness 的 MAX_ANALYSIS_ROWS）一致 */
-const HARD_MAX_ROWS = 5000;
+export const HARD_MAX_ROWS = 5000;
 /** 单条查询的执行时限；超时会终止查询线程 */
 const SQL_TIMEOUT_MS = 10_000;
 /** 查询线程里最多同时保留几个工作簿的副本 */

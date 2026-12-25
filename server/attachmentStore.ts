@@ -3,22 +3,22 @@
  *
  * - 由 server.ts 启动时调用 initAttachmentStore 开启；未开启时（单元测试、显式关闭）全部操作为空操作。
  * - 目录权限 0700、文件 0600；先写临时文件再改名，避免中途崩溃留下半份内容。
- * - 总量超过上限时按最近使用时间删除最旧的附件。
+ * - 不自动删除：旧会话和报告可能还在引用。总量超过提醒线时由界面提示用户自己清理。
  */
 import fs from 'node:fs';
 import path from 'node:path';
 
 const ID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/;
-const DEFAULT_MAX_BYTES = 1024 * 1024 * 1024;
+const DEFAULT_WARN_BYTES = 1024 * 1024 * 1024;
 type Ext = 'doc.json' | 'pdf' | 'wb.json' | 'sqlite' | 'final.json';
 
 let root = '';
-let maxBytes = DEFAULT_MAX_BYTES;
+let warnBytes = DEFAULT_WARN_BYTES;
 
 /** 开启落盘；dir 为空串表示关闭。目录建不出来时退回只用内存，不影响启动 */
-export function initAttachmentStore(dir: string, limit = DEFAULT_MAX_BYTES): void {
+export function initAttachmentStore(dir: string, warnAt = DEFAULT_WARN_BYTES): void {
   root = '';
-  maxBytes = limit;
+  warnBytes = warnAt;
   if (!dir) return;
   try {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -31,28 +31,18 @@ export function initAttachmentStore(dir: string, limit = DEFAULT_MAX_BYTES): voi
 /** ID 来自客户端请求，只接受 UUID，避免拼出目录外的路径 */
 const fileOf = (id: string, ext: Ext) => (root && ID.test(id) ? path.join(root, id + '.' + ext) : '');
 
-/** 按附件 ID 汇总占用，超过上限时从最久未用的开始删；keep 是刚写入的附件，不删 */
-function prune(keep: string): void {
-  const groups = new Map<string, { files: string[]; bytes: number; used: number }>();
-  let total = 0;
-  for (const name of fs.readdirSync(root)) {
-    const id = name.slice(0, 36);
-    if (!ID.test(id)) continue;
-    const file = path.join(root, name);
-    const stat = fs.statSync(file);
-    const g = groups.get(id) ?? { files: [], bytes: 0, used: 0 };
-    g.files.push(file);
-    g.bytes += stat.size;
-    g.used = Math.max(g.used, stat.mtimeMs);
-    groups.set(id, g);
-    total += stat.size;
+/** 附件占用超过提醒线时返回给用户看的提示；没有超过或未开启落盘时返回 undefined */
+export function attachmentWarning(): string | undefined {
+  if (!root) return;
+  let bytes = 0;
+  try {
+    for (const name of fs.readdirSync(root)) bytes += fs.statSync(path.join(root, name)).size;
+  } catch {
+    // 统计途中文件被移走等情况：下次打开页面再统计
+    return;
   }
-  for (const [id, g] of [...groups].sort((a, b) => a[1].used - b[1].used)) {
-    if (total <= maxBytes) return;
-    if (id === keep) continue;
-    for (const file of g.files) fs.rmSync(file, { force: true });
-    total -= g.bytes;
-  }
+  if (bytes <= warnBytes) return;
+  return `附件已占用 ${(bytes / 1024 ** 3).toFixed(1)} GB，系统不会自动删除。需要腾出空间时，请清理服务器上的附件目录`;
 }
 
 export function saveAttachment(id: string, ext: Ext, data: string | Uint8Array): void {
@@ -61,22 +51,18 @@ export function saveAttachment(id: string, ext: Ext, data: string | Uint8Array):
   try {
     fs.writeFileSync(file + '.tmp', data, { mode: 0o600 });
     fs.renameSync(file + '.tmp', file);
-    prune(id);
   } catch (err) {
     // 写盘失败不影响本次使用，只是重启后需要重新上传
     console.warn('[attachments] 附件写盘失败：' + (err instanceof Error ? err.message : String(err)));
   }
 }
 
-/** 读出附件并刷新最近使用时间；不存在时返回 undefined */
+/** 读出附件；不存在时返回 undefined */
 export function loadAttachment(id: string, ext: Ext): Buffer | undefined {
   const file = fileOf(id, ext);
   if (!file) return;
   try {
-    const data = fs.readFileSync(file);
-    const now = new Date();
-    fs.utimesSync(file, now, now);
-    return data;
+    return fs.readFileSync(file);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code !== 'ENOENT') {
       console.warn('[attachments] 附件读取失败：' + (err instanceof Error ? err.message : String(err)));

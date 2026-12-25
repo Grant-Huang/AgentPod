@@ -1,6 +1,7 @@
 import { recordQuery, type PreparedQueries, type QueryRecord } from './exec/queryReuse.ts';
 import { nativeRuntime } from './thinking.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
+import { sessionRules } from '../src/shared/desktopReadLog.ts';
 import { traceStage } from './observability.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import path from 'path';
@@ -30,6 +31,8 @@ import { getDagScript, MAX_MAP_ITEMS, type DagItem } from './dagScripts.ts';
 import { runMeetingMinutes } from './meeting/pipeline.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { executeReadOnlySql } from './excelToSql.ts';
+import { checkData, DAG_SQL_ROWS, type CheckedQuery } from './dataCheck.ts';
+import { totalRowsNote } from '../src/shared/totalRows.ts';
 import { invokeGatewayModel, runSharedTavilyWebSearch } from './gateway.ts';
 import { MERMAID_SYNTAX_RULES } from './mermaidRules.ts';
 import { inferSearchOptions, normalizeUrl } from './search.ts';
@@ -321,7 +324,7 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
     id: 'dag-data-story-pipeline',
     name: '多表指标诊断与数据故事流水线',
     description:
-      'Planner 规划指标下钻树 → Researcher 执行 SQL 核数 → BudgetTracker 校验数据完备性 → Reviewer 强模型编排结论与洞察。',
+      'Planner 规划指标下钻树 → Researcher 执行 SQL 核数 → 数据完备性校核 → Reviewer 强模型编排结论与洞察。',
     triggers: ['数据故事', '经营复盘流水线', '多维诊断', '全盘诊断报告'],
     nodes: [
       {
@@ -345,11 +348,11 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
       },
       {
         id: 'data_verifier',
-        name: 'BudgetTracker · 数据完备性校核',
+        name: '数据完备性校核',
         role: 'budget_tracker',
-        description: '检查查询覆盖度与异常空值，避免只凭残缺样本下结论。',
+        description: '由代码检查失败的查询、空结果、空值、可能没取全的结果、没查到的表和疑似合计行；一条数据都没取到时停下。',
         tier: 'lightweight',
-        promptTemplate: '核对 SQL 返回结果覆盖度与指标一致性。',
+        promptTemplate: '',
         dependsOn: ['sql_researcher'],
       },
       {
@@ -1154,13 +1157,14 @@ function buildCompactContextBlock(
   contextConfig?: SessionContextConfig
 ): string {
   const parts: string[] = [];
-  if (contextConfig?.customInstructions?.trim()) {
-    parts.push(`## 用户规则与记忆\n${contextConfig.customInstructions.trim()}`);
+  const rules = sessionRules(contextConfig);
+  if (rules) {
+    parts.push(`## 用户规则与记忆\n${rules}`);
   }
   if (tables.length > 0) {
     parts.push(
       `## 已加载 SQLite 表\n${tables
-        .map((t) => `- ${t.tableName} (${t.rowCount}行): ${t.columns.map((c) => c.name).join(', ')}`)
+        .map((t) => `- ${t.tableName} (${t.rowCount}行): ${t.columns.map((c) => c.name).join(', ')}${t.totalRows ? `；${totalRowsNote(t.totalRows)}` : ''}`)
         .join('\n')}`
     );
   }
@@ -1264,6 +1268,9 @@ export async function executeDagWorkflow(params: {
   const nodeOutputs = new Map<string, string>();
   const collectedSources: GroundSource[] = [...(params.reused?.sources ?? [])];
   let sqlExecutions = 0;
+  const sqlQueries: CheckedQuery[] = [];
+  /** 校核发现没有可用数据，提前结束 */
+  let stoppedForData = false;
   let stepIndex = 0;
   const estMaxSteps = Math.max(orderedNodes.length + 2, 6);
   let lastTier: 'lightweight' | 'escalation' = 'lightweight';
@@ -1696,13 +1703,14 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
             sqlExecutions++;
             const sql = String(call.args.sql || '');
             const sqlRes = await executeReadOnlySql(workbookId, sql);
+            sqlQueries.push({ sql, result: sqlRes });
             if (sqlRes.ok) recordQuery(params.queryLog, { kind: 'sql', at: Date.now(), workbookId, sql, purpose: node.name });
             (convMessages as unknown[]).push({
               role: 'tool',
               toolCallId: call.id,
               toolName: 'run_sql',
               toolResult: sqlRes.ok
-                ? { ok: true, rowCount: sqlRes.rowCount, columns: sqlRes.columns, rows: sqlRes.rows.slice(0, 30) }
+                ? { ok: true, rowCount: sqlRes.rowCount, columns: sqlRes.columns, rows: sqlRes.rows.slice(0, DAG_SQL_ROWS) }
                 : { ok: false, error: sqlRes.error },
             });
           }
@@ -1731,6 +1739,20 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
         modelId: 'BudgetTracker',
         status: `正在执行 DAG · ${node.name}`,
       });
+      // 前面有查表的节点时校核取到的数据，否则只统计字数
+      if (workbookId && orderedNodes.some((n) => n.role === 'researcher' && n.tools?.includes('run_sql'))) {
+        const { usable, problems } = checkData(tables, sqlQueries);
+        const list = problems.map((p) => `- ${p}`).join('\n');
+        emit({ type: 'step_done', traceId, detail: problems.length ? `发现 ${problems.length} 个问题：${problems.join('；')}` : '未发现问题', durationMs: 0 });
+        // 有网页、文档或沿用的查询结果时，仍有材料可写，不必停下
+        if (!usable && !collectedSources.length && !docs.length && !params.reused?.block) {
+          stoppedForData = true;
+          finalOutputText = `没有从表格取到可用数据，已停下，没有生成报告。\n\n${list}\n\n请确认要分析哪张表、哪些字段和时间范围，再重新发送。`;
+          break;
+        }
+        nodeOutputs.set(node.id, problems.length ? `代码校核发现以下问题，成稿须写明对结论的影响，不能补造数据：\n${list}` : '代码校核未发现问题。');
+        continue;
+      }
       const prevCombined = Array.from(nodeOutputs.values()).join('\n\n');
       const wc = countEffectiveWords(prevCombined);
       emit({
@@ -1867,7 +1889,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
   // 同 harness：正文里指向不存在产物的下载链接在流出前改写成“文件并未生成”
   streamTextChunks(scrubDeadArtifactLinks(finalOutputText, (id) => getStoredArtifact(id) !== null).text, emit);
 
-  emit({
+  if (!stoppedForData) emit({
     type: 'suggestions',
     items: [
       `将上面生成的成果导出为可下载的 Word (.docx) 或 Markdown (.md) 文件`,

@@ -203,7 +203,7 @@ export function createDesktopBlockEngine() {
     var keys = CHART_FIELDS[c.kind].map(function (k) { return c[k]; });
     if (c.kind === 'andon' && c.order) keys.push(c.order);
     if (c.kind === 'pareto' && c.value) keys.push(c.value);
-    if (c.kind === 'vsm') ['wip', 'count', 'order'].forEach(function (k) { if (c[k]) keys.push(c[k]); });
+    if (c.kind === 'vsm') ['move', 'wip', 'count', 'order'].forEach(function (k) { if (c[k]) keys.push(c[k]); });
     if (c.kind === 'trend') keys = keys.concat(c.series.map(function (s) { return s.key; }));
     var absent = keys.filter(function (k) { return !rows.some(function (r) { return pick(r, k).found; }); });
     if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在');
@@ -431,11 +431,11 @@ export function createDesktopBlockEngine() {
       var at = c.order ? pick(rows[i], c.order).value : i;
       if (!isNum(at)) return fail('type_error', '工序「' + label + '」的顺序不是数值');
       var v = {};
-      ['process', 'wait', 'wip', 'count'].forEach(function (k) {
+      ['process', 'wait', 'move', 'wip', 'count'].forEach(function (k) {
         var x = c[k] ? pick(rows[i], c[k]).value : null;
         v[k] = isNum(x) ? x : null;
       });
-      if ([v.process, v.wait, v.wip, v.count].some(function (x) { return x !== null && x < 0; })) return fail('type_error', '工序「' + label + '」的时间或数量不能为负');
+      if ([v.process, v.wait, v.move, v.wip, v.count].some(function (x) { return x !== null && x < 0; })) return fail('type_error', '工序「' + label + '」的时间或数量不能为负');
       steps.push({ label: label, at: at, v: v });
     }
     if (c.order) {
@@ -448,19 +448,22 @@ export function createDesktopBlockEngine() {
     var show = function (x, u) { return x === null ? NONE : fmtScalar(x) + u; };
 
     var notes = [];
-    var gaps = steps.filter(function (s) { return s.v.process === null || s.v.wait === null; }).length;
-    if (gaps) notes.push(gaps + ' 道工序缺少加工或等待时间，合计只含已有部分，不计算占比');
+    // 全部没有搬运是来源没提供；只缺几道则合计不完整
+    var moves = have('move').length > 0;
+    var gaps = steps.filter(function (s) { return s.v.process === null || s.v.wait === null || (moves && s.v.move === null); }).length;
+    if (gaps) notes.push(gaps + ' 道工序缺少加工、等待' + (moves ? '或搬运' : '') + '时间，合计只含已有部分，不计算占比');
     var idle = steps.filter(function (s) { return s.v.process === 0; }).map(function (s) { return s.label; });
     if (idle.length) notes.push(idle.join('、') + ' 的加工时间为 0，来源没有记录到加工');
     var counts = have('count').map(function (s) { return s.v.count; });
     if (counts.some(function (n) { return n !== counts[0]; })) notes.push('各工序经过的数量不同，合计是逐工序相加，不等于实际周期');
     if (!c.order) notes.push('工序按来源返回的顺序排列');
     if (steps.length > MAX_STEPS) notes.push('只画出前 ' + MAX_STEPS + ' 道工序，共 ' + steps.length + ' 道，合计包含全部');
-    notes.push('图中不含工序换型和搬运时间');
+    notes.push(moves ? '图中不含工序换型时间' : '图中不含工序换型和搬运时间');
 
     var process = sum('process');
-    var total = process + sum('wait');
+    var total = process + sum('wait') + sum('move');
     var summary = ['合计 ' + fmtScalar(total) + unit, '加工 ' + fmtScalar(process) + unit + (gaps || total === 0 ? '' : '（' + (process / total * 100).toFixed(1) + '%）'), '等待 ' + fmtScalar(sum('wait')) + unit];
+    if (moves) summary.push('搬运 ' + fmtScalar(sum('move')) + unit);
     var longest = have('wait').reduce(function (m, s) { return s.v.wait > (m ? m.v.wait : 0) ? s : m; }, null);
     if (longest) summary.push('等待最长 ' + longest.label);
     var takt = null;
@@ -471,7 +474,7 @@ export function createDesktopBlockEngine() {
       takt = hit.value;
     }
     var model = steps.slice(0, MAX_STEPS).map(function (s) {
-      return { label: s.label, longest: s === longest, process: show(s.v.process, unit), wait: show(s.v.wait, unit), wip: show(s.v.wip, ''), count: show(s.v.count, '') };
+      return { label: s.label, longest: s === longest, process: show(s.v.process, unit), wait: show(s.v.wait, unit), move: moves ? show(s.v.move, unit) : '', wip: show(s.v.wip, ''), count: show(s.v.count, '') };
     });
     var taktText = '节拍 ' + show(takt, unit);
     return { ok: true, notes: notes, model: { steps: model, summary: summary, takt: taktText },

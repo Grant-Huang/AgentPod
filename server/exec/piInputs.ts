@@ -12,6 +12,8 @@ import path from 'path';
 import { getDocumentContexts, getDocumentPdf } from '../docParser.ts';
 import { getWorkbookSession } from '../excelToSql.ts';
 import type { ChatInput } from './runner.ts';
+import { totalRowsNote } from '../../src/shared/totalRows.ts';
+import { sessionRules } from '../../src/shared/desktopReadLog.ts';
 
 const MAX_TEXT_BYTES = 5 * 1024 * 1024;
 const MAX_PDF_BYTES = 10 * 1024 * 1024;
@@ -180,6 +182,8 @@ export function materializePiInputs(cwd: string, input: ChatInput): PiMaterializ
         if (input.contextConfig?.tableNotes?.[table.tableName]) {
           schemaLines.push(`备注：${input.contextConfig.tableNotes[table.tableName]}`);
         }
+        const totals = totalRowsNote(table.totalRows);
+        if (totals) schemaLines.push(`注：${totals}`);
         schemaLines.push(`列：${table.columns.map((c) => `${c.name} (${c.sqlType})`).join('、')}`);
         if (truncated) schemaLines.push(`注：CSV 仅导出前 ${exportedRows} 行（受行数或 5MB 上限限制）。`);
         schemaLines.push('');
@@ -223,7 +227,7 @@ export function materializePiInputs(cwd: string, input: ChatInput): PiMaterializ
   // ── 组装附加到 prompt 的上下文段 ──
   const sections: string[] = [];
 
-  const customRules = input.contextConfig?.customInstructions?.trim();
+  const customRules = sessionRules(input.contextConfig);
   if (customRules) {
     sections.push(`【会话上下文规则】\n${customRules}`);
   }

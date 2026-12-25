@@ -24,6 +24,10 @@ export type WorldErrorCode =
    * 注意：这**不是**"数据有缺口"的证据：用户输错工单号、或查别人的工单，都会得到它。
    */
   | 'NOT_VISIBLE'
+  /** 证据包不存在、已到期或已失效，服务端不区分（docs/EVIDENCE_PACK.md §6） */
+  | 'EVIDENCE_EXPIRED'
+  /** 证据包超过服务端的数量、大小或内存上限 */
+  | 'EVIDENCE_LIMIT'
   // —— 以下为第二阶段（写入）预留 ——
   | 'APPROVAL_INVALID'
   | 'PRECONDITION_FAILED'
