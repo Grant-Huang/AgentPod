@@ -27,7 +27,7 @@ export const PROPOSAL_INSTRUCTION = `你是制造运营分析顾问。下面是�
 - 每项只用一个来源（同一个 worldId），只用 kind 为 query 或 observe 的操作。worldId 与 operationId 逐字照抄卡片。
 - arguments 只能填卡片里有 enum 的参数或布尔参数。不要填编号、日期、时间窗口、数量或阈值；操作有这类必填参数时不要选它。
 - blocks 每项 2～5 个：id（字母开头的英文标识）、label、worldId、operationId、type（list/number/string/boolean）、path。query 的 path 以 data. 开头，observe 以 objects 开头，字段只用卡片“字段”里列出的名字，不要猜；形如 items.qty 的字段表示 items 是数组，path 写 data.items，columns 的 key 写 qty。
-- list 必须给 columns（key 是相对每行的字段，label 是中文列名）。需要汇总时用 derived：{ agg: count|sum|avg|min|max|ratio, field, denominator, unit }，单位只在卡片写明时填。
+- list 要给 columns（key 是相对每行的字段，label 是中文列名）或 derived。需要计数、合计、比率时用 derived，此时 type 必须是 list、path 指向数组：{ agg: count|sum|avg|min|max|ratio, field, denominator, unit }，单位只在卡片写明时填。
 - 适合画图时加 chart：{ kind:"pareto", label:类别字段, value:求和字段 } 找主因；{ kind:"trend", label:时间字段, series:[{key,label}] } 看变化，横轴必须是时间；{ kind:"timeline", label, state, start, end } 看状态时段。拿不准就不画图。
 - 按“先看异常，再看原因，最后是明细”排列区块。
 
@@ -76,9 +76,11 @@ const sameKey = (label: string) => label.replace(/[\s\p{P}]/gu, '').toLowerCase(
 
 /** 候选 → 规格。只取需要的几项，模型多写的字段（如疑点、决定、问题）一律不带入；不合规时返回原因 */
 function toSpec(raw: Record<string, unknown>, goal: string, worlds: DesktopWorldOption[], normalize: Normalize): DesktopDesignSpec | string {
+  // 汇总只能对明细行做，模型常把它的类型写成结果的 number；含义没有歧义，统一成 list，路径是不是数组仍由试读核验
+  const blocks = list(raw.blocks).map((b) => (b && typeof b === 'object' && (b as { derived?: unknown }).derived ? { ...b, type: 'list' } : b));
   let spec: DesktopDesignSpec;
   try {
-    spec = normalize({ goal, sections: list(raw.blocks).map((b) => (b as { label?: unknown } | null)?.label), metrics: [], bindings: raw.bindings, blocks: raw.blocks, assumptions: [] }, worlds);
+    spec = normalize({ goal, sections: blocks.map((b) => (b as { label?: unknown } | null)?.label), metrics: [], bindings: raw.bindings, blocks, assumptions: [] }, worlds);
   } catch {
     return '接口参数格式不正确';
   }

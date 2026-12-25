@@ -152,3 +152,11 @@ it('模型超时给出能看懂的中文说明，之后可以重新生成', asyn
   const again = await proposeDesignSuggestions(s.reg, ENDPOINT, (async () => ({ text: JSON.stringify({ proposals: [proposal('报废原因')] }), finishReason: 'stop' })) as never);
   assert.equal(again.proposals.items.length, 1);
 });
+
+it('汇总区块写成 number 时按 list 处理；路径不是数组的仍通不过', async () => {
+  const s = await source();
+  const sum = (path: string) => ({ blocks: [block({ id: 'total', label: '报废合计', type: 'number', columns: undefined, path, derived: { agg: 'sum', field: 'qty' } })] });
+  const r = await run(s, [proposal('报废有多少', sum('data.items')), proposal('路径写错', sum('data.items.qty'))]);
+  assert.deepEqual(r.items.map((p) => p.label), ['报废有多少']);
+  assert.deepEqual(r.rejected.map((p) => p.label), ['路径写错']);
+});
