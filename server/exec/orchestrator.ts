@@ -30,7 +30,7 @@ import {
 } from '../../src/shared/types.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
-import { matchSourceWriting } from './sourceDag.ts';
+import { matchWriting } from './small/flow.ts';
 import { analysisSources, asksAnalysis } from './analysisSplit.ts';
 import { expandContinue } from './heldMaterials.ts';
 import { expandStorylineRequest } from './storyline.ts';
@@ -414,7 +414,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const configured=defaultBudget(tier,inputSettings.maxSteps,inputSettings.pi,inputSettings.timeouts);
     decision.ceiling=Math.min(configured.maxTokens,strategy==='pi'?configured.maxTokens:decision.ceiling??configured.maxTokens);
     // 分章长文按章节数放宽 Token 上限；部署方显式设了环境变量时以环境变量为准
-    const source = tier === 'native' ? matchSourceWriting({ prompt, docs, tables: tables.length, maxSteps: inputSettings.maxSteps,
+    const source = tier === 'native' ? matchWriting(inputSettings, { prompt, docs, tables: tables.length, maxSteps: inputSettings.maxSteps,
       disabled: isolated || inputSettings.disableDag }) : undefined;
     const writing = source?.plan ?? (tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined);
     if (writing && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = chapterBudget(writing).maxTokens;

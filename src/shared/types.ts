@@ -139,6 +139,8 @@ export interface GatewaySettings {
   writingPromptOrder?: WritingPromptOrder;
   /** 分析原因、给建议和写短报告时，先取数并检查，再用不带工具的单独一次调用写分析。缺省关闭 */
   splitAnalysis?: boolean;
+  /** 分章写作用哪套流程：缺省为原流程；small 为针对自部署小模型调整的独立流程（server/exec/small/），评测中，默认关闭 */
+  writingFlow?: 'small';
 }
 
 export type WritingPromptOrder = 'task_first' | 'shared_first';
@@ -1229,10 +1231,11 @@ export interface ChatMessage {
  *  - routing：整体路由策略（三阶段自动 / Direct 确认后转交 / 直接交给 Pi），可选单独覆盖本侧模型（不锁死，不同时提示）；
  *  - prompt：共享主体 + 两侧各自的追加内容（评审时再选按优劣还是按视角评）；
  *  - prompt_order：长文分章写作与逐章审核里，共用材料和任务说明谁在前（比缓存命中）；
+ *  - writing_flow：分章写作用原流程还是小模型流程，其余设置相同；
  *  - whole：整体配置——允许同时改多项，仅用于整体选型，**无法归因**到单一因素。
  *  视角差异属于 prompt 变量，评审口径（按优劣还是按视角）在评审时选。
  */
-export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'split_analysis' | 'whole';
+export type CompareVariable = 'model' | 'thinking' | 'skill' | 'dag' | 'routing' | 'prompt' | 'prompt_order' | 'split_analysis' | 'writing_flow' | 'whole';
 
 /** 变量的展示名（界面、实验摘要、评审说明共用，保证各处叫法一致）；Record 保证新增变量时编译期提醒补全 */
 export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
@@ -1244,6 +1247,7 @@ export const COMPARE_VARIABLE_LABEL: Record<CompareVariable, string> = {
   prompt: '提示词',
   prompt_order: '写作请求顺序',
   split_analysis: '取数与分析分段',
+  writing_flow: '写作流程',
   whole: '整体配置',
 };
 
@@ -1263,6 +1267,7 @@ export type CompareVariantValue =
   | { variable: 'prompt'; addition: string }
   | { variable: 'prompt_order'; order: WritingPromptOrder }
   | { variable: 'split_analysis'; splitAnalysis: boolean }
+  | { variable: 'writing_flow'; flow: 'default' | 'small' }
   | { variable: 'whole'; settings: GatewaySettings; addition: string };
 
 /**
