@@ -9,10 +9,11 @@
  *  - checks  ：依次通过的检查，各关写不通过的去向，个别可留空
  *  - cycle   ：首尾相接、反复进行的环节
  *
+ * 宽度随内容收缩：先按上限折行，再把框收到最长的一行，同类的框始终等宽。
  * 新图型以中性灰为底，颜色只表示含义：蓝＝主线或重点，琥珀＝条件，红＝不通过，绿＝通过。
  * 前后端共用，不能引用 Node 内置模块。输出仍要经过 svgSanitize.ts。
  */
-import { clip, FONT, layoutDiagram, obj, parseDiagramSpec, str, textWidth, wrap, type DiagramSpec } from './diagramLayout.ts';
+import { clip, FONT, HEADING_W, layoutDiagram, obj, parseDiagramSpec, str, textWidth, widest, wrap, type DiagramSpec } from './diagramLayout.ts';
 import { SvgRejectedError } from './svgSanitize.ts';
 
 interface Heading { title: string; subtitle: string }
@@ -116,7 +117,7 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
   } else if (type === 'checks') {
     spec = {
       type, ...head,
-      checks: list(root.checks, 2, 6, 'checks（检查项）').map((c, i) => {
+      checks: list(root.checks, 2, 8, 'checks（检查项）').map((c, i) => {
         const o = obj(c);
         const at = `第 ${i + 1} 项检查的`;
         return { title: take(o.title, 20, at + ' title', true), detail: take(o.detail, PROSE, at + ' detail'), fail: take(o.fail, PROSE, at + ' fail（不通过的去向）') };
@@ -147,7 +148,8 @@ function reject(errors: string[]): SvgRejectedError {
 
 // ─────────────────────────── 绘图零件 ───────────────────────────
 
-const WIDTH = 960;
+/** 内容区宽度的上限；实际宽度由各图型按文字算出 */
+const MAX_WIDTH = 960;
 const PAD = 28;
 const INK = '#0f172a';
 const MUTED = '#475569';
@@ -179,41 +181,59 @@ const arrow = (d: string, color: string, id: string): string =>
 const marker = (id: string, color: string): string =>
   `<marker id="${id}" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="9" markerHeight="9" markerUnits="userSpaceOnUse" orient="auto"><path d="M0 0L10 5L0 10z" fill="${color}"/></marker>`;
 
-/** 标题和主体内容合成一份 SVG；draw 从给定纵坐标开始画，返回底边 */
-function frame(spec: Heading, draw: (out: string[], top: number) => number): string {
+/** 标题和主体内容合成一份 SVG；内容占横向 0–width，draw 从给定纵坐标开始画，返回底边 */
+function frame(spec: Heading, width: number, draw: (out: string[], top: number) => number): string {
   const out: string[] = [];
-  let y = write(out, wrap(spec.title, 24, WIDTH), WIDTH / 2, 0, { size: 24, fill: INK, bold: true, middle: true });
-  if (spec.subtitle) y = write(out, wrap(spec.subtitle, 15, WIDTH), WIDTH / 2, y + 2, { size: 15, fill: MUTED, middle: true });
+  const mid = width / 2;
+  const headingW = Math.max(width, HEADING_W);
+  const title = wrap(spec.title, 24, headingW);
+  const subtitle = wrap(spec.subtitle, 15, headingW);
+  let y = write(out, title, mid, 0, { size: 24, fill: INK, bold: true, middle: true });
+  if (subtitle.length) y = write(out, subtitle, mid, y + 2, { size: 15, fill: MUTED, middle: true });
   const bottom = draw(out, y > 0 ? y + 22 : 0);
-  const size = `width="${WIDTH + PAD * 2}" height="${Math.ceil(bottom + PAD * 2)}"`;
-  return `<svg viewBox="${-PAD} ${-PAD} ${WIDTH + PAD * 2} ${Math.ceil(bottom + PAD * 2)}" font-family="${FONT}">` +
+  // 标题比内容宽时画布向两侧等量加宽，内容仍居中，框不会被标题撑宽
+  const over = Math.max(0, Math.ceil((Math.max(widest([title], 24), widest([subtitle], 15)) - width) / 2));
+  const left = -PAD - over;
+  const w = Math.ceil(width) + (PAD + over) * 2;
+  const h = Math.ceil(bottom + PAD * 2);
+  return `<svg viewBox="${left} ${-PAD} ${w} ${h}" font-family="${FONT}">` +
     (spec.title ? `<title>${esc(spec.title)}</title>` : '') +
     `<defs>${marker('arrow-main', MAIN.stroke)}${marker('arrow-fail', FAIL.stroke)}</defs>` +
-    `<rect x="${-PAD}" y="${-PAD}" ${size} fill="#ffffff"/>${out.join('')}</svg>`;
+    `<rect x="${left}" y="${-PAD}" width="${w}" height="${h}" fill="#ffffff"/>${out.join('')}</svg>`;
 }
 
 // ─────────────────────────── 各图型 ───────────────────────────
 
 /** 时间线：一条横轴串起各阶段，阶段之间的菱形表示进入下一阶段的条件 */
 function layoutTimeline(spec: TimelineSpec): string {
-  return frame(spec, (out, top) => {
-    const n = spec.stages.length;
-    const gap = 24;
-    const w = (WIDTH - gap * (n - 1)) / n;
-    const inner = w - 24;
-    const cols = spec.stages.map((s) => ({
-      time: wrap(s.time, 14, w),
-      title: wrap(s.title, 17, inner),
-      points: s.points.map((p) => wrap(p, 14, inner - 14)),
-      gate: s.gate ? wrap(s.gate, 13, inner) : [],
-    }));
+  const n = spec.stages.length;
+  const gap = 24;
+  // 单框封顶 280：各框等宽，一句长话若不折行，会把其余的短框也撑空
+  const maxW = Math.min(280, (MAX_WIDTH - gap * (n - 1)) / n);
+  const inner = maxW - 24;
+  const cols = spec.stages.map((s) => ({
+    time: wrap(s.time, 14, maxW),
+    title: wrap(s.title, 17, inner),
+    points: s.points.map((p) => wrap(p, 14, inner - 14)),
+    gate: s.gate ? wrap(s.gate, 13, inner) : [],
+  }));
+  // 各阶段等宽，取所有阶段里最长的一行；下限保证横轴上的序号和菱形不挤
+  const w = Math.min(maxW, Math.max(
+    112,
+    widest(cols.map((c) => c.time), 14),
+    24 + widest(cols.map((c) => c.title), 17),
+    38 + widest(cols.flatMap((c) => c.points), 14),
+    24 + widest(cols.map((c) => c.gate), 13),
+  ));
+  const width = n * w + (n - 1) * gap;
+  return frame(spec, width, (out, top) => {
     const timeH = Math.max(...cols.map((c) => heightOf(c.time, 14)));
     const axis = top + timeH + 18;
     const cardTop = axis + 26;
     const bodyH = Math.max(...cols.map((c) => heightOf(c.title, 17) + c.points.reduce((h, p) => h + 6 + heightOf(p, 14), 0))) + 28;
     const gateH = Math.max(...cols.map((c) => (c.gate.length ? heightOf(c.gate, 13) + 18 + 20 : 0)));
 
-    out.push(arrow(`M0 ${f(axis)}L${WIDTH} ${f(axis)}`, MAIN.stroke, 'arrow-main'));
+    out.push(arrow(`M0 ${f(axis)}L${f(width)} ${f(axis)}`, MAIN.stroke, 'arrow-main'));
     cols.forEach((c, i) => {
       const x = i * (w + gap);
       const mid = x + w / 2;
@@ -244,26 +264,30 @@ function layoutTimeline(spec: TimelineSpec): string {
 
 /** 对照表：行是维度、列是对象，重点列用蓝色 */
 function layoutCompare(spec: CompareSpec): string {
-  return frame(spec, (out, top) => {
-    const first = 140;
-    const w = (WIDTH - first) / spec.columns.length;
-    const heads = spec.columns.map((c) => wrap(c, 16, w - 28));
+  // 先按上限折行，再收缩：首列贴合最长的维度名，其余各列等宽
+  const firstMax = 140;
+  const colMax = Math.min(320, (MAX_WIDTH - firstMax) / spec.columns.length);
+  const heads = spec.columns.map((c) => wrap(c, 16, colMax - 28));
+  const rows = spec.rows.map((r) => {
+    const title = wrap(r.title, 15, firstMax - 20);
+    const cells = r.cells.map((c) => wrap(c, 14, colMax - 28));
+    return { title, cells, h: Math.max(heightOf(title, 15), ...cells.map((c) => heightOf(c, 14))) + 22 };
+  });
+  const first = 20 + widest(rows.map((r) => r.title), 15, firstMax - 20);
+  const w = 28 + Math.min(colMax - 28, Math.max(72, widest(heads, 16), widest(rows.flatMap((r) => r.cells), 14)));
+  const width = first + w * spec.columns.length;
+  return frame(spec, width, (out, top) => {
     const headH = Math.max(...heads.map((h) => heightOf(h, 16))) + 22;
-    const rows = spec.rows.map((r) => {
-      const title = wrap(r.title, 15, first - 20);
-      const cells = r.cells.map((c) => wrap(c, 14, w - 28));
-      return { title, cells, h: Math.max(heightOf(title, 15), ...cells.map((c) => heightOf(c, 14))) + 22 };
-    });
     const bottom = top + headH + rows.reduce((h, r) => h + r.h, 0);
-    out.push(`<rect x="0" y="${f(top)}" width="${WIDTH}" height="${f(headH)}" fill="#f1f5f9"/>`);
+    out.push(`<rect x="0" y="${f(top)}" width="${f(width)}" height="${f(headH)}" fill="#f1f5f9"/>`);
     spec.columns.forEach((c, i) => {
       if (c === spec.highlight) out.push(box(first + i * w, top, w, bottom - top, MAIN.fill, MAIN.stroke));
     });
-    heads.forEach((h, i) => write(out, h, first + i * w + w / 2, top + (headH - heightOf(h, 16)) / 2,
-      { size: 16, fill: spec.columns[i] === spec.highlight ? MAIN.text : INK, bold: true, middle: true }));
+    heads.forEach((h, i) => write(out, h, first + i * w + 14, top + (headH - heightOf(h, 16)) / 2,
+      { size: 16, fill: spec.columns[i] === spec.highlight ? MAIN.text : INK, bold: true }));
     let y = top + headH;
     rows.forEach((r) => {
-      out.push(`<path d="M0 ${f(y)}L${WIDTH} ${f(y)}" fill="none" stroke="${LINE}" stroke-width="1"/>`);
+      out.push(`<path d="M0 ${f(y)}L${f(width)} ${f(y)}" fill="none" stroke="${LINE}" stroke-width="1"/>`);
       write(out, r.title, 4, y + (r.h - heightOf(r.title, 15)) / 2, { size: 15, fill: MUTED, bold: true });
       r.cells.forEach((c, i) => write(out, c, first + i * w + 14, y + (r.h - heightOf(c, 14)) / 2, { size: 14, fill: INK }));
       y += r.h;
@@ -274,17 +298,28 @@ function layoutCompare(spec: CompareSpec): string {
 
 /** 逐项检查：左列自上而下依次通过，每一关不通过时向右离开 */
 function layoutChecks(spec: ChecksSpec): string {
-  return frame(spec, (out, top) => {
-    const left = 460;
-    const right = 340;
-    const rx = WIDTH - right;
+  // 上限不宜再宽：同列等宽，一句长话会把其余的短框也撑空
+  const leftMax = 360;
+  const rightMax = 260;
+  const items = spec.checks.map((c) => ({
+    title: wrap(c.title, 16, leftMax - 72),
+    detail: c.detail ? wrap(c.detail, 13, leftMax - 72) : [],
+    fail: c.fail ? wrap(c.fail, 14, rightMax - 28) : [],
+  }));
+  // 左列、右列各自等宽。结果框与左列同宽，但长结论最多把左列撑到 300，再长就折行
+  const left = Math.min(leftMax, Math.max(
+    160,
+    72 + Math.max(widest(items.map((c) => c.title), 16), widest(items.map((c) => c.detail), 13)),
+    Math.min(300, 32 + widest([[spec.result]], 16)),
+  ));
+  const right = Math.min(rightMax, Math.max(96, 28 + widest(items.map((c) => c.fail), 14)));
+  // 两列之间留出箭头和“不通过”三个字的位置
+  const rx = left + 104;
+  return frame(spec, rx + right, (out, top) => {
     const mid = left / 2;
     const gap = 38;
     let y = top;
-    spec.checks.forEach((c, i) => {
-      const title = wrap(c.title, 16, left - 72);
-      const detail = c.detail ? wrap(c.detail, 13, left - 72) : [];
-      const fail = c.fail ? wrap(c.fail, 14, right - 28) : [];
+    items.forEach(({ title, detail, fail }, i) => {
       const textH = heightOf(title, 16) + heightOf(detail, 13);
       const h = Math.max(textH, heightOf(fail, 14)) + 24;
       const cy = y + h / 2;
@@ -293,14 +328,14 @@ function layoutChecks(spec: ChecksSpec): string {
       write(out, [String(i + 1)], 28, cy - 9.5, { size: 14, fill: '#ffffff', bold: true, middle: true });
       const ty = write(out, title, 56, cy - textH / 2, { size: 16, fill: INK, bold: true });
       write(out, detail, 56, ty, { size: 13, fill: MUTED });
-      if (c.fail) {
-        out.push(arrow(`M${left} ${f(cy)}L${rx - 2} ${f(cy)}`, FAIL.stroke, 'arrow-fail'));
+      if (fail.length) {
+        out.push(arrow(`M${f(left)} ${f(cy)}L${f(rx - 2)} ${f(cy)}`, FAIL.stroke, 'arrow-fail'));
         write(out, ['不通过'], (left + rx) / 2 - 4, cy - 22, { size: 13, fill: FAIL.text, middle: true });
         out.push(box(rx, y, right, h, FAIL.fill, FAIL.stroke));
         write(out, fail, rx + 14, cy - heightOf(fail, 14) / 2, { size: 14, fill: FAIL.text });
       }
-      out.push(arrow(`M${mid} ${f(y + h)}L${mid} ${f(y + h + gap - 2)}`, MAIN.stroke, 'arrow-main'));
-      if (c.fail) write(out, ['通过'], mid + 12, y + h + gap / 2 - 10, { size: 13, fill: MAIN.text });
+      out.push(arrow(`M${f(mid)} ${f(y + h)}L${f(mid)} ${f(y + h + gap - 2)}`, MAIN.stroke, 'arrow-main'));
+      if (fail.length) write(out, ['通过'], mid + 12, y + h + gap / 2 - 10, { size: 13, fill: MAIN.text });
       y += h + gap;
     });
     const result = wrap(spec.result, 16, left - 32);
@@ -313,22 +348,26 @@ function layoutChecks(spec: ChecksSpec): string {
 
 /** 循环图：环节沿椭圆顺时针排列，箭头走椭圆弧，中间写循环的作用 */
 function layoutCycle(spec: CycleSpec): string {
-  return frame(spec, (out, top) => {
-    const w = 208;
-    const n = spec.steps.length;
-    const items = spec.steps.map((s) => {
-      const title = wrap(s.title, 16, w - 52);
-      const detail = s.detail ? wrap(s.detail, 13, w - 24) : [];
-      return { title, detail, h: heightOf(title, 16) + (detail.length ? 4 + heightOf(detail, 13) : 0) + 22 };
-    });
-    const maxH = Math.max(...items.map((i) => i.h));
-    const a = 350;
-    // 上下相邻的两个框最近时纵向相距 b，留出箭头的长度
-    const b = Math.max(165, maxH + 64);
-    const cx = WIDTH / 2;
+  const maxW = 208;
+  const n = spec.steps.length;
+  const items = spec.steps.map((s) => {
+    const title = wrap(s.title, 16, maxW - 52);
+    const detail = s.detail ? wrap(s.detail, 13, maxW - 24) : [];
+    return { title, detail, h: heightOf(title, 16) + (detail.length ? 4 + heightOf(detail, 13) : 0) + 22 };
+  });
+  // 各环节等宽；标题前有序号圆点，要多留 28
+  const w = Math.min(maxW, Math.max(112, 52 + widest(items.map((s) => s.title), 16), 24 + widest(items.map((s) => s.detail), 13)));
+  const maxH = Math.max(...items.map((i) => i.h));
+  // 横向半径跟着框宽走，左右相邻的框之间留出箭头的长度
+  const a = w + 95;
+  // 上下相邻的两个框最近时纵向相距 b，留出箭头的长度
+  const b = Math.max(130, maxH + 64);
+  const angle = (i: number): number => -Math.PI / 2 + (i * 2 * Math.PI) / n;
+  // 环节数不是 4 时，最靠边的框不在椭圆的左右端点上，按实际位置算半宽
+  const cx = a * Math.max(...items.map((_, i) => Math.abs(Math.cos(angle(i))))) + w / 2;
+  return frame(spec, cx * 2, (out, top) => {
     const cy = top + maxH / 2 + b;
     const point = (t: number): [number, number] => [cx + a * Math.cos(t), cy + b * Math.sin(t)];
-    const angle = (i: number): number => -Math.PI / 2 + (i * 2 * Math.PI) / n;
     const inside = (i: number, [x, y]: [number, number], margin: number): boolean => {
       const [bx, by] = point(angle(i));
       return Math.abs(x - bx) < w / 2 + margin && Math.abs(y - by) < items[i].h / 2 + margin;
@@ -342,6 +381,8 @@ function layoutCycle(spec: CycleSpec): string {
         const p = point(angle(i) + ((2 * Math.PI) / n) * (k / 120));
         if (!inside(i, p, 2) && !inside(next, p, 5)) pts.push(p);
       }
+      // 环节数为奇数时弧线会低于最下面的框，画布要把它包进去
+      bottom = Math.max(bottom, ...pts.map(([, y]) => y));
       out.push(arrow(pts.map(([x, y], k) => (k ? 'L' : 'M') + f(x) + ' ' + f(y)).join(''), MAIN.stroke, 'arrow-main'));
     });
     items.forEach((s, i) => {

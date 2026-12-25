@@ -161,3 +161,13 @@ export function applyCuts(data: any, sections: Section[], allowance: number, loc
   }
   return result;
 }
+
+/** 一章的全部文字：各段加结论 */
+export const bodyText = (s: Section): string => [...s.paragraphs, s.takeaway].join('\n');
+
+/** 疑点里用「」引用的句子，有没有哪句修改前在稿件里、修改后已经不在 */
+export function quotesDropped(doubt: string, before: string, after: string): boolean {
+  const [was, now] = [normalizeQuote(before), normalizeQuote(after)];
+  return [...doubt.matchAll(/「([^「」]+)」/g)].map((m) => normalizeQuote(m[1]))
+    .some((x) => x.length >= 6 && was.includes(x) && !now.includes(x));
+}

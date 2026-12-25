@@ -77,6 +77,7 @@ function StartForm({ item, disabled, onStart, onClose }: { item: DesktopSuggesti
         <div className="space-y-2">
           <div className="font-medium text-slate-700">先告诉我</div>
           {required.map((i) => <InputRow key={i.name} input={i} value={values[i.name] ?? ''} onChange={set(i.name)} />)}
+          {item.note && <div className="text-slate-500">{item.note}</div>}
           {item.status === 'needs_input' && <div className="text-slate-500">示例只说明填写格式，请填你们系统里的编号；填好后会先试读再给结果。</div>}
         </div>
       )}
