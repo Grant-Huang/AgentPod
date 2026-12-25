@@ -902,10 +902,15 @@ function feedbackDigest(...parts: unknown[]) {
   return createHmac('sha256', feedbackKey).update(JSON.stringify(parts)).digest('hex');
 }
 
+/**
+ * 回给下一轮规划的试读字段，上限与 businessFields 的收集上限一致。以前只给前 24 个，按字母排在后面的
+ * layers.operation 被截掉，规划就以为来源没有工序分层，把“按工序”换成了“按设备”（#271 第 3 项）。
+ */
+const FEEDBACK_FIELDS = 64;
 function planningDetails(readiness: SpecReadiness) {
   return JSON.stringify({
     reads: readiness.checks?.map(({worldId, operationId, fields}) =>
-      ({worldId, operationId, fields: fields.slice(0, 24).map(f => f.slice(0, 80))})),
+      ({worldId, operationId, fields: fields.slice(0, FEEDBACK_FIELDS).map(f => f.slice(0, 80))})),
     blocks: readiness.blocks?.map(({id, ok, state, reason}) => ({id, ok, state, reason: reason?.slice(0, 180)})),
     blockers: readiness.blockers.slice(0, 12).map(b => b.slice(0, 180)),
   });

@@ -65,6 +65,13 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         rows = r.objects.map(o => o.state);
         roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ objects: r.objects }));
       }
+      // 读了却没有区块展示，等于把用户要的内容悄悄漏掉还判为可生成（#271 第 3 项）。
+      // 例外：只为别的绑定提供参数的上游查询，不需要自己的区块。
+      const feedsOther = spec.bindings.some(o => o !== b && o.worldId === b.worldId
+        && world.operations.find(x => x.id === o.operationId)?.parameters?.some(p => p.fromOperation === op.id));
+      if (spec.blocks.length && !feedsOther && !spec.blocks.some(x => x.worldId === b.worldId && x.operationId === b.operationId)) {
+        fail('已读取但没有对应的可核验区块，请补上区块，或移除这个接口及依赖它的内容');
+      }
       const fields = businessFields(rows);
       if (!fields.length) { fail('未读到业务数据，请调整范围或移除此项'); continue; }
       checks.push({ worldId: b.worldId, operationId: op.id, source: world.source ?? world.label, fields });

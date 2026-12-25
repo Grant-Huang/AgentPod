@@ -179,7 +179,7 @@ describe('normalizeSpec：客户端/模型给的规格不可信，服务端重�
 
 // ───────────────────────────── 假世界与假模型 ─────────────────────────────
 
-const makeRegistry = (extraIds: string[] = []) => {
+const makeRegistry = (extraIds: string[] = [], state: Record<string, unknown> = { status: 'running' }) => {
   const reg = new WorldRegistry();
   const backend: WorldBackend = {
     async capabilities() {
@@ -203,7 +203,7 @@ const makeRegistry = (extraIds: string[] = []) => {
       };
     },
     async observe() {
-      return { asOf: '2026-12-11T10:00:00Z', consistency: 'consistent', cursor: 'c1', objects: [{ ref: { type: 'work_order', id: '1' }, state: { status: 'running' }, observedAt: '2026-12-11T10:00:00Z' }] };
+      return { asOf: '2026-12-11T10:00:00Z', consistency: 'consistent', cursor: 'c1', objects: [{ ref: { type: 'work_order', id: '1' }, state, observedAt: '2026-12-11T10:00:00Z' }] };
     },
     async close() {},
   };
@@ -934,10 +934,10 @@ describe('#293 规划纠错', () => {
   type Turn = Awaited<ReturnType<typeof runDesignTurn>>;
   const original = spec().blocks[0];
   const mixed = spec({ blocks: [original, { ...original, id: 'wrong', label: '错误项', path: 'items' }] });
-  async function step(plan: unknown, prev?: Turn, gaps: string[] = []) {
+  async function step(plan: unknown, prev?: Turn, gaps: string[] = [], reg = makeRegistry()) {
     let input = '';
     const turn = await runDesignTurn({
-      reg: makeRegistry(), endpoint: ENDPOINT,
+      reg, endpoint: ENDPOINT,
       messages: [{ role: 'user', text: '只保留能支持的区块' }],
       spec: prev?.spec, specRevision: prev?.specRevision,
       planningFeedback: prev?.readiness.planningFeedback,
@@ -997,6 +997,14 @@ describe('#293 规划纠错', () => {
     assert.equal(fixed.readiness.state, 'ready');
     assert.ok(fixed.readiness.scope);
     assert.equal((await step(spec(), JSON.parse(JSON.stringify(fixed)))).turn.specRevision, fixed.specRevision);
+  });
+
+  it('试读字段较多时，排在后面的字段也要带给下一轮规划（#271 第 3 项）', async () => {
+    const many = Object.fromEntries(Array.from({ length: 40 }, (_, i) => ['f' + String(i).padStart(2, '0'), i + 1]));
+    const reg = makeRegistry([], { status: 'running', ...many, zz_operation: [{ key: 'A', qty: 1 }] });
+    const first = (await step(mixed, undefined, [], reg)).turn;
+    const next = await step(spec(), first, [], reg);
+    assert.match(next.input, /zz_operation\.key/, '以前只给前 24 个，规划会误以为来源没有这一层');
   });
 
   it('改版、改规格、伪造反馈均忽略，仍独立检查', async () => {
