@@ -209,8 +209,25 @@ const sameSource = (a: { worldId: string; operationId: string }, b: { worldId: s
 const namesTarget = (b: DesktopDesignSpec['bindings'][number], targets: Exclusion[]) =>
   targets.some(t => mentions(b.label, t) || mentions(b.operationId, t));
 
-/** 规格里一处属于已排除对象的内容：text 是命中的文字，where 是它所在的位置（用于提示和前后两版比对）。 */
-export interface ExcludedPart { where: string; text: string }
+/** 去掉名称末尾的括号说明：“产量与良率对比图（近7天）”与“产量与良率对比图”是同一张图 */
+const baseName = (label: string) => label.replace(/\s*[（(][^（()）]*[）)]\s*$/, '') || label;
+
+/** 区块是不是用户单独恢复的那一个；括号里另外写了被排除的对象时不算 */
+const blockRestored = (label: string, t: Exclusion) => isRestored(label, t) || (!mentions(label, t) && isRestored(baseName(label), t));
+
+/** 规格里一处属于已排除对象的内容。where 是给用户看的位置，remove / restore 是用户可以照着说的对象名。 */
+export interface ExcludedPart {
+  where: string;
+  text: string;
+  /** 命中的排除对象 */
+  target: string;
+  /** 所在区块的 id：图名会改，按 id 才认得出是同一张图 */
+  block?: string;
+  /** 区块名称就是该对象本身（“产量趋势”），不是还含有其他内容的组合图 */
+  only?: boolean;
+  remove: string;
+  restore: string;
+}
 
 /**
  * 规格里还有哪些用户已排除的内容（#306 W2，方案 A），逐处列出。
@@ -220,34 +237,53 @@ export interface ExcludedPart { where: string; text: string }
 export function excludedParts(spec: DesktopDesignSpec, decisions: DesignDecision[]): ExcludedPart[] {
   const targets = exclusions(decisions);
   if (!targets.length) return [];
-  const pick = (where: string, value: unknown, rest: Exclusion[]) =>
-    strings(value).filter(s => rest.some(t => mentions(s, t))).map(text => ({ where, text }));
+  const find = (value: unknown, rest: Exclusion[]) =>
+    strings(value).flatMap(text => rest.filter(t => mentions(text, t)).map(t => ({ text, target: t.target })));
+  const named = (kind: string, value: unknown) => find(value, targets)
+    .map(p => ({ ...p, where: `${kind}「${p.text}」`, remove: baseName(p.text), restore: baseName(p.text) }));
   return [
-    ...pick('分区', spec.sections, targets),
-    ...pick('指标', spec.metrics, targets),
+    ...named('分区', spec.sections),
+    ...named('指标', spec.metrics),
     // 区块看它显示什么（名称、字段路径、列、计算、实参），不看接口名：
     // 名称里带 OEE 的接口可以继续为其他区块提供数据。
     // 用户单独恢复的区块（“恢复产量趋势”）要显示它自己的字段，所以整块放行；其他区块仍不能用这些字段。
-    ...spec.blocks.flatMap(b => pick(`区块「${b.label}」`, [b.label, b.id, b.path, b.columns, b.derived, b.chart, b.arguments],
-      targets.filter(t => !isRestored(b.label, t)))),
+    ...spec.blocks.flatMap(b => {
+      const rest = targets.filter(t => !blockRestored(b.label, t));
+      const own = baseName(b.label);
+      const inLabel = new Set(find(b.label, rest).map(p => p.target));
+      const hitColumn = (c: { key: string; label?: string }, target: string) =>
+        find([c.key, c.label], rest).some(p => p.target === target);
+      return find([b.label, b.id, b.path, b.columns, b.derived, b.chart, b.arguments], rest).map(p => {
+        if (inLabel.has(p.target)) return { ...p, block: b.id, only: sameItem(compact(own), p.target), where: `区块「${b.label}」`, remove: own, restore: own };
+        // 还有别的列时可以只去掉这一列；只剩这一列，或用在字段路径、计算里时，只能去掉整个区块。
+        // 位置里写用户说过的对象名，不写内部标识。
+        const columnOnly = b.columns?.some(c => !hitColumn(c, p.target)) &&
+          !find([b.id, b.path, b.derived, b.chart, b.arguments], rest).some(x => x.target === p.target);
+        return { ...p, block: b.id, where: `区块「${b.label}」里的「${p.target}」`, remove: columnOnly ? p.target : own, restore: p.target };
+      });
+    }),
     ...spec.bindings.flatMap(b => [
       // 接口实参与使用它的区块一致，已恢复区块的实参同样放行。
-      ...pick(`接口「${b.label}」`, b.arguments, targets.filter(t => !spec.blocks.some(x => sameSource(x, b) && isRestored(x.label, t)))),
-      ...(namesTarget(b, targets) && !spec.blocks.some(block => sameSource(block, b)) ? [{ where: '接口', text: b.label }] : []),
+      ...find(b.arguments, targets.filter(t => !spec.blocks.some(x => sameSource(x, b) && blockRestored(x.label, t))))
+        .map(p => ({ ...p, where: `接口「${b.label}」里的「${p.target}」`, remove: b.label, restore: p.target })),
+      ...(spec.blocks.some(block => sameSource(block, b)) ? [] : targets.filter(t => namesTarget(b, [t]))
+        .map(t => ({ where: `接口「${b.label}」`, text: b.label, target: t.target, remove: b.label, restore: t.target }))),
     ]),
   ];
 }
 
-/** later 里有、earlier 里没有的部分，即新带回来的内容 */
+/**
+ * later 里有、earlier 里没有的部分，即新带回来的内容。
+ * 同一个区块原来就含有该对象时，改图名、加列、换字段都不算新带回；但把它改成只显示该对象（“对比图”变成“产量”）仍算。
+ */
 export const newlyExcluded = (later: ExcludedPart[], earlier: ExcludedPart[]): ExcludedPart[] =>
-  later.filter(p => !earlier.some(e => e.where === p.where && e.text === p.text));
+  later.filter(p => !earlier.some(e => e.target === p.target &&
+    (p.block ? e.block === p.block && (!p.only || !!e.only) : e.where === p.where)));
 
-/** 给用户看的位置说明；区块名称本身命中时不再重复列出它的字段 */
-export function describeExcluded(parts: ExcludedPart[]): string {
-  const named = parts.filter(p => p.where === `区块「${p.text}」`).map(p => p.where);
-  const lines = parts.map(p => named.includes(p.where) ? p.where : `${p.where}${p.where.endsWith('」') ? '里的' : ''}「${p.text}」`);
-  const unique = [...new Set(lines)];
-  return unique.slice(0, 5).join('、') + (unique.length > 5 ? ` 等 ${unique.length} 处` : '');
+/** 给用户看的位置说明，同一处只列一次；say 为每一处补上可以照说的话 */
+export function describeExcluded(parts: ExcludedPart[], say?: (p: ExcludedPart) => string): string {
+  const lines = [...new Set(parts.map(p => p.where + (say?.(p) ?? '')))];
+  return lines.slice(0, 5).join('、') + (lines.length > 5 ? ` 等 ${lines.length} 处` : '');
 }
 
 /** 删掉只为被排除组件服务的接口：名称指向该对象，且没有任何区块还在用。共享接口保留。 */
@@ -277,7 +313,7 @@ export function excludedInPage(html: string, decisions: DesignDecision[] = [], b
     for (const m of code.matchAll(/(?:\.\s*|\[\s*["'])([A-Za-z_][\w]*)/g)) names.push(m[1]);
   }
   // 与规格判定同一规则：单独恢复的区块用到的名称和字段可以出现在页面里
-  const allowed = (t: Exclusion) => new Set(blocks.filter(b => isRestored(b.label, t))
+  const allowed = (t: Exclusion) => new Set(blocks.filter(b => blockRestored(b.label, t))
     .flatMap(b => strings([b.id, b.label, b.path, b.columns, b.derived, b.chart])).flatMap(s => [s, ...s.split('.')]));
   return targets.filter(t => {
     const own = allowed(t);
@@ -292,8 +328,8 @@ export function applyExplicitRemoval(prev: DesktopDesignSpec, text: string, revi
   const targets = exclusions(decisions);
   if (!targets.length) return;
   // 组合组件只有各部分都被排除才删；还含其他内容的保留，由判定拦截，避免误删用户要的部分。
-  const keep = (label: string) => !targets.some(t => sameItem(compact(label), t.target)) &&
-    !splitJoined(key(label)).every(part => targets.some(t => sameItem(part, t.target)));
+  const keep = (label: string) => !targets.some(t => sameItem(compact(label), t.target) || sameItem(compact(baseName(label)), t.target)) &&
+    !splitJoined(key(baseName(label))).every(part => targets.some(t => sameItem(part, t.target)));
   const metrics = prev.metrics.filter(keep);
   const sections = prev.sections.filter(keep);
   // 保留的表格也不能继续显示被排除的列；只剩这一列时不改，由判定拦截并提示用户。

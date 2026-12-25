@@ -626,9 +626,9 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
     .join('\n');
 }
 
-/** 规格里仍有已排除的内容时给用户的说明：指出是哪一处，以及两种处理办法 */
+/** 规格里仍有已排除的内容时给用户的说明：指出是哪一处，并给出可以照着说的整句 */
 const remainingExcluded = (parts: Parameters<typeof describeExcluded>[0]): string =>
-  `规格里还有已排除的内容：${describeExcluded(parts)}。不需要请说“去掉”加这个名称，要保留请说“恢复”加这个名称，处理后才能生成`;
+  `规格里还有已排除的内容，处理后才能生成：${describeExcluded(parts, p => `（不需要请说“去掉${p.remove}”，要保留请说“恢复${p.restore}”）`)}`;
 
 /** 把用户的排除 / 恢复决定写进页面生成提示：规格里的说明文字可能与决定冲突，以决定为准（#306 W2） */
 export function formatDecisionsForPrompt(decisions: ReadonlyArray<DesignDecision> = []): string {
@@ -1243,7 +1243,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
   // 但下面会一直标为不可生成，并写明是哪一处，直到用户决定去掉或恢复。
   const readded = result ? newlyExcluded(leftover, excludedParts(prevSpec, decisions)) : [];
   if (result && readded.length) {
-    const reason = '本轮结果又带回了已排除的内容：' + describeExcluded(readded) + '，未修改原规格。需要重新加入时，请明确说“恢复”及项目名称。';
+    const reason = '本轮结果又带回了已排除的内容：' + describeExcluded(readded, p => `（要重新加入请说“恢复${p.restore}”）`) + '，未修改原规格。';
     return {
       reply: reason, spec: { ...prevSpec, decisions: confirmed }, specRevision: prevRevision,
       readiness: { state: 'blocked', blockers: [reason], dataGaps: prevSpec.dataGaps },

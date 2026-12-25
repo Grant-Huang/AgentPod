@@ -1389,19 +1389,56 @@ describe('#306 W2 设计决定', () => {
       assert.deepEqual([off.spec.metrics, off.spec.blocks.map(b => b.id), off.readiness.state], [['良率', '库存'], ['orders', 'cmp'], 'blocked']);
       assert.match(off.reply, /区块「产量与良率对比图」/);
       assert.ok(off.readiness.blockers.some(b => b.includes('区块「产量与良率对比图」')));
+      assert.match(off.reply, /不需要请说“去掉产量与良率对比图”，要保留请说“恢复产量与良率对比图”/);
       // 无关的修改照常生效，但仍不能生成
       assert.deepEqual([moved.spec.metrics, moved.readiness.state], [['库存', '良率'], 'blocked']);
       await assert.rejects(assertSpecReady(moved.spec, makeRegistry()),
         (e: unknown) => e instanceof SpecNotReadyError && e.readiness.blockers.some(b => b.includes('产量与良率对比图')));
       // 新带回来的产量仍整轮拒绝，点名的是产量，不是原有的对比图
       assert.deepEqual([bad.spec.metrics, bad.specRevision, bad.readiness.state], [['库存', '良率'], moved.specRevision, 'blocked']);
-      assert.match(bad.reply, /带回了已排除的内容：指标「产量」，/);
+      assert.match(bad.reply, /带回了已排除的内容：指标「产量」（要重新加入请说“恢复产量”），/);
       assert.deepEqual([cut.readiness.state, after.readiness.state], ['ready', 'ready']);
     }
     // 另一种处理办法：恢复这张图，产量本身仍被排除
     const turns = await talk(draft(all), [['去掉产量', draft(['良率', '库存'])], ['恢复产量与良率对比图', draft(['良率', '库存'])], ['换成深色', draft(all)]]);
     assert.deepEqual(turns.map(t => t.readiness.state), ['blocked', 'ready', 'blocked']);
     assert.deepEqual(turns[2].spec.metrics, ['良率', '库存']);
+  });
+
+  it('W2 提示给出可以照说的整句；改留下的组合图照常生效，变成单项仍拒绝', async () => {
+    const { applyExplicitRemoval, decisionsForTurn, describeExcluded, newlyExcluded } = await import('../server/desktopDecisions.ts');
+    const [table] = spec().blocks;
+    const chart = { ...table, id: 'cmp', label: '产量与良率对比图', columns: [{ key: 'a', label: '良率' }] };
+    const off = decisionsForTurn([], [user('去掉产量')], 1);
+    const say = (blocks: DesktopDesignSpec['blocks'], d = off) =>
+      describeExcluded(excludedParts(spec({ sections: [], metrics: [], blocks }), d), p => `|去掉${p.remove}|恢复${p.restore}`);
+
+    // 只有这一列：去掉的是整张表；还有别的列：只去掉这一列；内部标识命中时不露出标识
+    const qty = { key: 'qty', label: '产量' };
+    const only = { ...table, id: 'o1', label: '设备明细', columns: [qty] };
+    assert.equal(say([only]), '区块「设备明细」里的「产量」|去掉设备明细|恢复产量');
+    assert.equal(say([{ ...only, columns: [qty, { key: 'no', label: '编号' }] }]), '区块「设备明细」里的「产量」|去掉产量|恢复产量');
+    const oee = decisionsForTurn([], [user('去掉 OEE')], 1);
+    assert.equal(say([{ ...table, id: 'oee_table', label: '设备明细' }], oee), '区块「设备明细」里的「oee」|去掉设备明细|恢复oee');
+    assert.equal(say([{ ...chart, label: '产量与良率对比图（近7天）' }]), '区块「产量与良率对比图（近7天）」|去掉产量与良率对比图|恢复产量与良率对比图');
+    // 提示里的话照说确实有效
+    for (const block of [only, { ...chart, label: '产量与良率对比图（近7天）', columns: [qty] }]) {
+      const now = spec({ sections: [], metrics: [], blocks: [table, block] });
+      const [part] = excludedParts(now, off);
+      assert.deepEqual(applyExplicitRemoval(now, '去掉' + part.remove, 2)!.blocks.map(b => b.id), [table.id]);
+      assert.deepEqual(excludedParts(now, decisionsForTurn(off, [user('恢复' + part.restore)], 2, now)), []);
+    }
+
+    // 同一张图改名、加列不算新带回；变成单项、换一张图、别的区块出现产量都算
+    const parts = (blocks: DesktopDesignSpec['blocks'], metrics: string[] = []) => excludedParts(spec({ sections: [], metrics, blocks }), off);
+    const before = parts([table, chart]);
+    for (const next of [{ ...chart, label: '产量与良率对比图（近7天）' }, { ...chart, label: '良率与产量走势对比' }, { ...chart, columns: [...chart.columns, qty] }]) {
+      assert.deepEqual(newlyExcluded(parts([table, next]), before), [], next.label);
+    }
+    for (const label of ['产量', '产量趋势图', '产量（近7天）']) assert.ok(newlyExcluded(parts([table, { ...chart, label }]), before).length, label);
+    assert.ok(newlyExcluded(parts([table, chart, { ...chart, id: 'cmp2' }]), before).length);
+    assert.ok(newlyExcluded(parts([{ ...table, columns: [qty] }, chart]), before).length);
+    assert.ok(newlyExcluded(parts([table, chart], ['产量']), before).length);
   });
 
   it('W2 只排除一项时一次恢复多项、“把……加回来”都能放行，不扩大到单项本身', async () => {
