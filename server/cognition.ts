@@ -229,21 +229,21 @@ function extractNumbers(text: string): string[] {
   return (text.match(/\d+(?:\.\d+)?%?/g) || []).sort();
 }
 
+/** 两句话的数字不同，或一句肯定一句否定：措辞再像也不是同一个意思 */
+export function differsInNumberOrNegation(a: string, b: string): boolean {
+  const numsA = extractNumbers(a);
+  const numsB = extractNumbers(b);
+  if (numsA.length > 0 && numsB.length > 0 && numsA.join('|') !== numsB.join('|')) return true;
+  const negation = /(?:不|非|禁止|取消|停用|改为|改成|仅限|只有|排除)/;
+  return negation.test(a) !== negation.test(b);
+}
+
 function detectMemoryContradiction(existingContent: string, nextContent: string): boolean {
   const aNorm = normalizeEntityName(existingContent);
   const bNorm = normalizeEntityName(nextContent);
   if (aNorm === bNorm) return false;
 
-  const numsA = extractNumbers(existingContent);
-  const numsB = extractNumbers(nextContent);
-  if (numsA.length > 0 && numsB.length > 0 && numsA.join('|') !== numsB.join('|')) {
-    return true;
-  }
-
-  const negPattern = /(?:不|非|禁止|取消|停用|改为|改成|仅限|只有|排除)/;
-  const aNeg = negPattern.test(existingContent);
-  const bNeg = negPattern.test(nextContent);
-  if (aNeg !== bNeg) return true;
+  if (differsInNumberOrNegation(existingContent, nextContent)) return true;
 
   const tokensA = tokenizeForSimilarity(existingContent);
   const tokensB = tokenizeForSimilarity(nextContent);
