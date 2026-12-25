@@ -13,7 +13,7 @@ import { markdownChapter, passages, renderBlock, writeChapters } from '../server
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
 import { unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
-import { applyCuts, applySeams, dropClaims, numberHints, seams, termHints } from '../server/exec/polish.ts';
+import { applyCuts, applySeams, dropClaims, quotesDropped, numberHints, seams, termHints } from '../server/exec/polish.ts';
 import { parseFacts } from '../server/exec/factCheck.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
@@ -299,7 +299,7 @@ it('带省略号的引文按两侧分别核对', () => {
   assert.equal(unverifiedQuotes('评语是「不过还有一些小的优化空间……整体设计非常优秀」。', source).length, 1, '顺序颠倒');
 });
 
-it('审核连续失败后停掉后续审核，照常交付', async (t) => {
+for (const limited of [false, true]) it('审核连续失败后停掉后续审核，照常交付' + (limited ? '；因限流失败的不说成设置问题' : ''), async (t) => {
   let audits = 0;
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
@@ -307,7 +307,12 @@ it('审核连续失败后停掉后续审核，照常交付', async (t) => {
     for await (const c of req) raw += c;
     const text = JSON.parse(raw).messages.at(-1).content as string;
     let reply = '第几段正文' + raw.length + '。\n\n> 结论：需要独立证据。';
-    if (text.includes('"problems"')) { audits++; reply = '不是 JSON'; }
+    if (text.includes('"problems"')) {
+      audits++;
+      reply = '不是 JSON';
+      // 要等很久：不原地重试
+      if (limited) { res.writeHead(429, { 'retry-after': '300' }); res.end('{"error":{"code":"1302"}}'); return; }
+    }
     else if (text.includes('通读下面这一段原文')) reply = '{"cards":[]}';
     else if (text.includes('只列大纲'))
       reply = JSON.stringify({ title: '评审', outline: Array.from({ length: 8 }, (_, i) => ({ heading: '章' + i, focus: '回答' + i, doc: 1, line: i * 100 + 1, cards: [] })) });
@@ -328,7 +333,8 @@ it('审核连续失败后停掉后续审核，照常交付', async (t) => {
   });
   assert.equal(audits, 2, '大纲审核和第 1 章审核失败后不再尝试');
   assert.ok(events.some((e) => e.type === 'artifact'));
-  assert.match(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), /已停止后续审核与返工/);
+  assert.match(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''),
+    limited ? /已停止后续审核与返工（服务商限流/ : /已停止后续审核与返工（请检查强推理模型/);
 });
 
 it('通读连续失败时中止任务，不带着缺口继续写', async (t) => {
@@ -775,6 +781,17 @@ it('报告结论先行：不要承接和过渡，第一章按定稿更新；没�
   assert.doesNotMatch(run.delta, /没有单独成章/);
 });
 
+it('大纲改后超过章数上限：重试时写明上限；仍改不成就把没落实的意见写进交付说明', async (t) => {
+  const missing = reportOutline([[2], [1], [], []]);
+  const many = JSON.stringify({ title: '报告', outline: Array.from({ length: 40 }, (_, i) => ({ heading: '章' + i, focus: '回答' + i, claim: '成立' + i, doc: 1, line: 1, cards: [1], answers: [1] })) });
+  const run = await runReport(t, [missing, many, many]);
+  const [first, retry] = run.fake.calls.filter((c) => c.text.includes('\n原大纲 '));
+  assert.match(first.text, /必须是 \d+ 到 \d+ 章；要拆章而章数已满时，先合并别的章节/);
+  assert.match(retry.text, /上次输出不可用：大纲不符合要求：有 40 章，必须是 \d+ 到 \d+ 章，请合并/);
+  assert.match(run.fake.calls.find((c) => c.text.includes('对照原文检查大纲'))!.text, /全文必须是 \d+ 到 \d+ 章，现在是 4 章/);
+  assert.match(run.delta, /沿用原大纲，这些意见没有落实：1\. .*反感点/);
+});
+
 it('点名的事没有章节回答时改大纲；输出不可用重试一次，仍漏则写明', async (t) => {
   const missing = reportOutline([[2], [1], [], []]);
   // 第一次大纲漏了“反感点”（写在第一章不算）；修改时先给出多余的 JSON，重试后补上
@@ -800,6 +817,25 @@ it('全文核对：查实的先改，复查仍在的从成稿删掉；归属问�
   assert.doesNotMatch(run.draft.sections[1].paragraphs.join(''), /一个小时/);
   assert.match(run.draft.sections[2].paragraphs.join(''), /一个小时/);
   assert.match(run.delta, /查出 2 处问题，修改了第 2、3 章并复查；改后仍站不住、已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」（问题在于：两个多小时）；没有解决，使用前请核对：第 3 章发言归属没有依据/);
+});
+
+it('疑点引用的句子已经删掉时不再列出；句子还在、或引的本来就不是稿件时保留', () => {
+  const before = '前文照旧。裁决细节——谁有权拍板——留给第 7 章。后文照旧说明。';
+  const after = '前文照旧。后文照旧说明。';
+  assert.ok(quotesDropped('与原文冲突：「裁决细节——谁有权拍板——留给第 7 章。」，原文是「裁决权必须显式分配」', before, after));
+  assert.ok(!quotesDropped('「后文照旧说明」没有依据', before, after));
+  assert.ok(!quotesDropped('原文是「裁决权必须显式分配」', before, after));
+  assert.ok(!quotesDropped('谁有权拍板前后不一', before, after));
+});
+
+it('全文核对删掉的句子，交付说明里不再当疑点列出', async (t) => {
+  const issue = { chapter: 2, type: 'unsupported', text: '会议只开了一个小时', evidence: '', fix: '两个多小时' };
+  // 证据在资料里找不到，只当疑点留下；它引用的正是随后被删的那一句
+  const vague = { chapter: 2, type: 'conflict', text: '会议只开了一个小时', evidence: '资料里没有的一句原话', fix: '' };
+  const reply = JSON.stringify({ issues: [issue, vague], cleared: [] });
+  const run = await runReport(t, [covered], [reply, reply]);
+  assert.match(run.delta, /已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」/);
+  assert.doesNotMatch(run.delta, /审核留下的疑点/);
 });
 
 it('全文核对没完成时如实说明，不影响交付', async (t) => {

@@ -21,13 +21,17 @@ const STATUS_HINT: Record<number, string> = {
   429: '请求过于频繁或额度已用完，请稍后重试',
 };
 
+/** 额度用完或欠费：有的服务商也用 429 返回，但等几秒没有用 */
+export const quotaExhausted = (body: string): boolean =>
+  /insufficient[ _](?:quota|balance)|exceeded your current quota|usage limit reached|余额不足|额度不足|欠费|使用上限/i.test(body);
+
 /** 按状态码和错误正文归类，只返回本文件里写死的短语。 */
 export function upstreamHint(status: number | undefined, body: string): string {
   // 这两类用状态码分不出来，但处理办法完全不同，值得单独说清楚
   if (/context[ _](?:length|window)|maximum context|too many tokens|prompt is too long/i.test(body)) {
     return '输入超过了模型的上下文长度，请缩短内容、减少附件或换用上下文更长的模型';
   }
-  if (/insufficient[ _](?:quota|balance)|exceeded your current quota|余额不足|额度不足|欠费/i.test(body)) return STATUS_HINT[402];
+  if (quotaExhausted(body)) return STATUS_HINT[402];
   if (/敏感内容|不安全或敏感|content[ _](?:filter|policy)|content management policy/i.test(body)) {
     return '服务商的内容审核中止了本次请求，请调整提问或检索范围，或换用其他服务商的模型';
   }
