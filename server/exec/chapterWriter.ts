@@ -4,7 +4,7 @@ import { nativeRuntime, resolveThinking } from '../thinking.ts';
 import { resolveContextWindow } from '../modelContext.ts';
 import { parseStoryline, recallAnalysis, rememberAnalysis, requestedStoryline, storylineText, type Storyline } from './storyline.ts';
 import { createArtifactFile, registerWorkbook } from '../artifacts.ts';
-import { invokeGatewayModel } from '../gateway.ts';
+import { GatewayHttpError, invokeGatewayModel } from '../gateway.ts';
 import { sharedMemo, sharedPending, stableKey } from '../sharedResults.ts';
 import { documentBrief, FORMAT_NAME, type FileFormat, type Structure, type writingPlan } from './documentPlan.ts';
 import { buildSlides, buildWorkbook, citedDocs, parseSlidePages, SLIDE_TOKENS, slideRequest, type SlidePage } from './outputs.ts';
@@ -60,6 +60,8 @@ export type Stages = { gist?: Stage; cards: Stage; relations?: Stage; storyline?
 const GIST_CHARS = 100_000;
 /** 审核或返工连续失败这么多次，就认为不是偶然，停掉后面的同类步骤 */
 const MAX_AUDIT_FAILURES = 2;
+/** 分章写作在后台连续调用几十次，遇到限流多等一会儿，比丢掉后面的审核划算。没写等待时间时依次等 2、4、8、16 秒 */
+const RATE_LIMIT = { rateLimitMaxWaitMs: 60_000, rateLimitMaxRetries: 4 };
 /** 通读连续失败这么多段就中止任务，不带着大片缺口继续写 */
 const MAX_READ_FAILURES = 3;
 const RELATION_TYPES = ['因果', '并列', '递进', '矛盾', '例外', '修正'];
@@ -630,6 +632,8 @@ export async function writeChapters(p: {
   // 本次运行里已经被思考占满过输出额度的模型：后面的调用直接降档，不再重复撞一次
   const overthinking = new Set<string>();
   let spent = 0;
+  /** 最近一次调用是不是因限流失败：停掉审核时据此说明原因 */
+  let rateLimited = false;
   const modelKey = (e: ModelEndpointConfig) => e.provider + ':' + e.modelId + ':' + (e.baseUrl ?? '');
   const ask = async <T>(
     stage: Stage,
@@ -684,12 +688,14 @@ export async function writeChapters(p: {
         tier,
         signal,
         timeouts: settings.timeouts,
+        ...RATE_LIMIT,
         allowTools: false,
         jsonMode: Boolean(recover),
         maxOutputTokens,
         systemInstruction: system,
         messages: [{ role: 'user', text: user }],
       });
+      rateLimited = false;
       usage = r.usage;
       p.record(usage, endpoint, tier);
       spent += usage?.totalTokens ?? 0;
@@ -781,6 +787,7 @@ export async function writeChapters(p: {
       throwIfAborted(signal);
       return value;
     } catch (e) {
+      if (e instanceof GatewayHttpError) rateLimited = e.isRateLimited;
       if (!signal?.aborted)
         emit({
           type: 'step_done',
@@ -856,7 +863,8 @@ export async function writeChapters(p: {
     auditFailures = ok ? 0 : auditFailures + 1;
     if (auditStopped || auditFailures < MAX_AUDIT_FAILURES) return;
     auditStopped = true;
-    const note = '审核连续失败 ' + auditFailures + ' 次，已停止后续审核与返工（请检查强推理模型与思考设置），其余内容未经审核';
+    const note = '审核连续失败 ' + auditFailures + ' 次，已停止后续审核与返工（' +
+      (rateLimited ? '服务商限流或额度用完，请稍后重试' : '请检查强推理模型与思考设置') + '），其余内容未经审核';
     state.reviewed.push(note);
     const traceId = 'audit_stop_' + Date.now();
     emit({ type: 'step', step, maxSteps: plan.maxChapters + 1, phase: 'model', traceId, status: '停止后续审核' });

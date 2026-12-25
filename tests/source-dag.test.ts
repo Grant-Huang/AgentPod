@@ -299,7 +299,7 @@ it('带省略号的引文按两侧分别核对', () => {
   assert.equal(unverifiedQuotes('评语是「不过还有一些小的优化空间……整体设计非常优秀」。', source).length, 1, '顺序颠倒');
 });
 
-it('审核连续失败后停掉后续审核，照常交付', async (t) => {
+for (const limited of [false, true]) it('审核连续失败后停掉后续审核，照常交付' + (limited ? '；因限流失败的不说成设置问题' : ''), async (t) => {
   let audits = 0;
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
@@ -307,7 +307,12 @@ it('审核连续失败后停掉后续审核，照常交付', async (t) => {
     for await (const c of req) raw += c;
     const text = JSON.parse(raw).messages.at(-1).content as string;
     let reply = '第几段正文' + raw.length + '。\n\n> 结论：需要独立证据。';
-    if (text.includes('"problems"')) { audits++; reply = '不是 JSON'; }
+    if (text.includes('"problems"')) {
+      audits++;
+      reply = '不是 JSON';
+      // 要等很久：不原地重试
+      if (limited) { res.writeHead(429, { 'retry-after': '300' }); res.end('{"error":{"code":"1302"}}'); return; }
+    }
     else if (text.includes('通读下面这一段原文')) reply = '{"cards":[]}';
     else if (text.includes('只列大纲'))
       reply = JSON.stringify({ title: '评审', outline: Array.from({ length: 8 }, (_, i) => ({ heading: '章' + i, focus: '回答' + i, doc: 1, line: i * 100 + 1, cards: [] })) });
@@ -328,7 +333,8 @@ it('审核连续失败后停掉后续审核，照常交付', async (t) => {
   });
   assert.equal(audits, 2, '大纲审核和第 1 章审核失败后不再尝试');
   assert.ok(events.some((e) => e.type === 'artifact'));
-  assert.match(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), /已停止后续审核与返工/);
+  assert.match(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''),
+    limited ? /已停止后续审核与返工（服务商限流/ : /已停止后续审核与返工（请检查强推理模型/);
 });
 
 it('通读连续失败时中止任务，不带着缺口继续写', async (t) => {
