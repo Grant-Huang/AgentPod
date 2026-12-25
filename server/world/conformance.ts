@@ -10,7 +10,8 @@ import { McpWorldClient } from './protocolClient.ts';
 import type { McpToolCaller } from './mcpCommon.ts';
 import { ACCESS_RANK, type CardOperation, type QueryParameter, type WorldCapabilities } from './types.ts';
 import { cardWarnings, DEFAULT_QUERY_MAX_LENGTH } from './validate.ts';
-import { EVIDENCE_CONTRACT, WORLD_EVIDENCE_TOOLS, WORLD_PROTOCOL_TOOLS, WORLD_WRITE_TOOLS } from './wire.ts';
+import { EVIDENCE_CONTRACT } from './evidence.ts';
+import { WORLD_EVIDENCE_TOOLS, WORLD_PROTOCOL_TOOLS, WORLD_WRITE_TOOLS } from './wire.ts';
 
 export type CheckStatus = 'pass' | 'fail' | 'warn' | 'skip';
 export interface CheckResult {

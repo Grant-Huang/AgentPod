@@ -17,6 +17,7 @@ import { factNote, factProblem, factRequest, mustRemove, parseFacts, type Doubt,
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { buildManifest } from './evidenceManifest.ts';
+import { recheckEvidence } from './evidencePack.ts';
 import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure } from './chapterFigure.ts';
 import {
   MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
@@ -1603,6 +1604,9 @@ export async function writeChapters(p: {
     const artifact = await produce(plan.format);
     throwIfAborted(signal);
     emit({ type: 'artifact', artifact });
+    // 有证据包的素材按编号回查；素材篇幅放不下的数字，也在完整数据里再找一遍
+    const { strange, lost } = p.exportOnly ? { strange: [], lost: 0 }
+      : await recheckEvidence(docs, current.sections.map((s) => [...s.paragraphs, s.takeaway].join('\n')).join('\n'), prompt, signal);
     emit({ type: 'evidence_manifest', manifest: buildManifest({ ...manifestInput, cited: citedDocs(current, citing ? docs : []) }) });
     emit({
       type: 'tool_result',
@@ -1659,7 +1663,6 @@ export async function writeChapters(p: {
       [docs.filter((d) => d.data?.kind === 'knowledge').length, '份知识库条款'],
       [docs.filter((d) => !d.web && !d.data).length, '份附件'],
     ].filter(([count]) => count).map(([count, label]) => count + ' ' + label);
-    const strange = unsourcedNumbers(draft.sections.map((s) => [...s.paragraphs, s.takeaway].join('\n')).join('\n'), docs, prompt);
     const checks = [
       report,
       strange.length ? strange.length + ' 处数字在资料里没有找到，可能是推算的，也可能是模型编的：' + strange.slice(0, 6).map((x) => '「' + x + '」').join('、') + (strange.length > 6 ? '等' : '') : '',
@@ -1670,6 +1673,7 @@ export async function writeChapters(p: {
           unquoted.slice(0, 5).map((x) => '第 ' + x.chapter + ' 章「' + x.quote.slice(0, 40) + '」').join('、') + (unquoted.length > 5 ? '等' : '')
         : '',
       ...(p.sourceNotes ?? []),
+      lost ? lost + ' 份业务系统数据成稿时已失效或读不到，没能按编号回查' : '',
       citing && uncited.length ? '第 ' + uncited.join('、') + ' 章没有标注来源' : '',
       uncovered.length ? '这些提问没有章节覆盖：' + uncovered.map((r) => '「' + r.question + '」').join('、') : '',
       blocks.length > read.length ? '资料过长，只通读了前 ' + read.length + '/' + blocks.length + ' 段' : '',

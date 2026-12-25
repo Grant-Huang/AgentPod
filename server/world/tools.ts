@@ -21,7 +21,7 @@ import { WorldError } from './errors.ts';
 import { getWorldRegistry } from './config.ts';
 import type { ReferenceLedger } from './queryGuard.ts';
 import { SHIFT_CAPACITY_SNAPSHOT_CONTRACT, type SnapshotLedger } from './snapshotLedger.ts';
-import type { CardOperation, WorldTimeContext } from './types.ts';
+import type { CardOperation, WorldCard, WorldTimeContext } from './types.ts';
 
 export type WorldToolName = 'world_list' | 'world_describe' | 'world_observe' | 'world_poll' | 'world_query';
 export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe', 'world_observe', 'world_poll', 'world_query'];
@@ -264,7 +264,7 @@ export function capQueryData(
 }
 
 /** 解析 world_query 的参数：优先 arguments_json（字符串），兼容部分模型直接给 arguments 对象。失败返回固定文案，不回显输入。 */
-function parseQueryArguments(args: Record<string, unknown>): { ok: true; value: Record<string, string | number | boolean | string[]> } | { ok: false } {
+export function parseQueryArguments(args: Record<string, unknown>): { ok: true; value: Record<string, string | number | boolean | string[]> } | { ok: false } {
   let raw: unknown = args.arguments_json ?? args.arguments;
   if (raw === undefined || raw === null || raw === '') return { ok: true, value: {} };
   if (typeof raw === 'string') {
@@ -361,6 +361,46 @@ function describeForModel(
   };
 }
 
+const sourceLabelOf = (card: WorldCard) => (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label);
+
+/** 命名查询的结果都带的“出处与可信度”字段 */
+function queryHead(worldId: string, op: CardOperation | undefined, sourceLabel: string | null,
+  r: ReadEvidence & { operation: string; truncated?: boolean; timeBase?: string; asOf?: string; timeContext?: WorldTimeContext }, ctx: WorldToolContext) {
+  const mode = op?.freshness?.mode;
+  return {
+    ...evidence(r),
+    ...timeFields(r, analysisNow(ctx)),
+    ok: true as const,
+    world_id: worldId,
+    operation: r.operation,
+    ...(sourceLabel ? { source: sourceLabel } : {}),
+    // 只有"已验证"的操作才不加提醒；原型或没写成熟度都按未验证说
+    ...(op && op.maturity !== 'verified' ? { maturity: op.maturity ?? 'unknown', maturity_note: '该查询尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
+    ...(mode ? { freshness: mode } : {}),
+    ...(mode === 'snapshot' || mode === 'periodic'
+      ? {
+          freshness_note:
+            '这是某一时刻的快照，不是实时数据；保留 time_context.business_as_of 和来源原始观测时间，否则把 as_of 标为「来源时间，口径未声明」，不要用墙钟年龄判断业务过期。',
+        }
+      : {}),
+  };
+}
+
+/** 从证据包读回的数据，整理成与 world_query 相同的结果 */
+export async function packResult(p: {
+  worldId: string; operation: string; evidence: ReadEvidence; data: Record<string, unknown>; truncated: boolean;
+  asOf?: string; timeBase?: string; timeContext?: WorldTimeContext;
+}, ctx: WorldToolContext): Promise<Record<string, unknown>> {
+  const card = await getWorldRegistry().card(p.worldId);
+  const source = card ? sourceLabelOf(card) : null;
+  const op = card?.operations.find((o) => o.kind === 'query' && o.id === p.operation);
+  return {
+    ...queryHead(p.worldId, op, source, { ...p.evidence, ...p }, ctx),
+    ...(await sessionTimeFields(p.worldId, { source: source ?? undefined, truncated: p.truncated, timeContext: p.timeContext }, ctx)),
+    data: p.data,
+  };
+}
+
 /** 执行一个 world 工具。永不抛异常：失败一律转成 ok:false。 */
 export async function runWorldTool(
   name: WorldToolName,
@@ -426,26 +466,9 @@ export async function runWorldTool(
       const r = await reg.query(worldId, { operation, arguments: parsed.value }, { refs: ctx.refs });
       const card = cardBefore ?? await reg.card(worldId);
       const op = opBefore ?? card?.operations.find((o) => o.kind === 'query' && o.id === operation);
-      const mode = op?.freshness?.mode;
-      const sourceLabel = card ? (card.source.instance ? `${card.source.label}（${card.source.instance}）` : card.source.label) : null;
+      const sourceLabel = card ? sourceLabelOf(card) : null;
       // 各类查询共用的"出处与可信度"字段
-      const head = {
-        ...evidence(r),
-        ...timeFields(r, analysisNow(ctx)),
-        ok: true as const,
-        world_id: worldId,
-        operation: r.operation,
-        ...(sourceLabel ? { source: sourceLabel } : {}),
-        // 只有"已验证"的操作才不加提醒；原型或没写成熟度都按未验证说
-        ...(op && op.maturity !== 'verified' ? { maturity: op.maturity ?? 'unknown', maturity_note: '该查询尚未通过来源侧验收，回答时请说明数据未经验证。' } : {}),
-        ...(mode ? { freshness: mode } : {}),
-        ...(mode === 'snapshot' || mode === 'periodic'
-          ? {
-              freshness_note:
-                '这是某一时刻的快照，不是实时数据；保留 time_context.business_as_of 和来源原始观测时间，否则把 as_of 标为「来源时间，口径未声明」，不要用墙钟年龄判断业务过期。',
-            }
-          : {}),
-      };
+      const head = queryHead(worldId, op, sourceLabel, r, ctx);
       // 产出试算快照的查询：完整内容只进服务端账本，模型只拿到引用和摘要（不让它有机会抄错、编造或烧 token）
       if (op?.produces === SHIFT_CAPACITY_SNAPSHOT_CONTRACT) {
         if (!ctx.snapshots) return { ok: false, code: 'INVALID_ARGUMENT', error: 'world_query 缺少会话上下文，无法保存试算快照' };

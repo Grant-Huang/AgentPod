@@ -197,7 +197,7 @@ it('四种来源混用：同一套两道审核，素材写明出处、时间和�
   assert.match(late.params!, /ref-WO-1/);
   assert.ok(late.times.some((t) => t.startsWith('本机接收')));
   assert.ok(late.checks.some((x) => x.includes('root_cause')), late.checks.join());
-  assert.equal(late.alignment, 'unconfirmed');
+  assert.equal(late.preparedBy, 'client');
   assert.ok(late.mappingVersion);
   assert.match(items[1].params!, /^SELECT COUNT/);
   assert.equal(items[5].source, '用户提供，未核对');

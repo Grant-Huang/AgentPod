@@ -9,6 +9,7 @@
  */
 import { WorldError, type WorldErrorCode } from './errors.ts';
 import type { ObserveRequest, ObserveResult, QueryRequest, QueryResult, SubscribeRequest, SubscribeResult, WorldCapabilities } from './types.ts';
+import { decodeEvidenceSupport, decodePack, decodePage, type EvidencePack, type EvidencePage, type EvidenceRequestItem } from './evidence.ts';
 import { parseCapabilities, parseObserveResult, parseQueryResult, parseSubscribeResult } from './validate.ts';
 
 /** 本客户端支持的协议版本。服务端回包的 protocol_version 不在其中 → 拒收。 */
@@ -28,7 +29,6 @@ export const WORLD_PROTOCOL_TOOLS = {
 
 /** 证据包工具（docs/EVIDENCE_PACK.md）：只有卡片声明了 evidence 的世界才允许出现。 */
 export const WORLD_EVIDENCE_TOOLS = { prepare: 'world.prepare_evidence', read: 'world.read_evidence' } as const;
-export const EVIDENCE_CONTRACT = 'evidence_pack@1';
 
 export const WORLD_WRITE_TOOLS: readonly string[] = [
   WORLD_PROTOCOL_TOOLS.propose,
@@ -44,6 +44,8 @@ const ERROR_CODES: readonly WorldErrorCode[] = [
   'WORLD_UNAVAILABLE',
   'INVALID_SOURCE_RESPONSE',
   'NOT_VISIBLE',
+  'EVIDENCE_EXPIRED',
+  'EVIDENCE_LIMIT',
   'APPROVAL_INVALID',
   'PRECONDITION_FAILED',
   'IDEMPOTENCY_CONFLICT',
@@ -95,7 +97,9 @@ function decodeCard(c: Record<string, unknown>): Record<string, unknown> | undef
   if (c.card_version !== '1.1' && c.card_version !== '1.2') return undefined;
   const src: any = c.source;
   const dom: any = c.domain;
+  const evidence = c.card_version === '1.2' ? decodeEvidenceSupport(c) : undefined;
   return {
+    ...(evidence ? { evidence } : {}),
     cardVersion: c.card_version,
     cardRevision: c.card_revision,
     domain: isObj(dom) ? { id: dom.id, label: dom.label } : dom,
@@ -247,3 +251,23 @@ export const encodeSubscribe = (req: SubscribeRequest): Record<string, unknown> 
 
 /** arguments 里的键名是卡片声明的参数名，原样发送，不做 camel/snake 转换。 */
 export const encodeQuery = (req: QueryRequest): Record<string, unknown> => ({ operation: req.operation, arguments: req.arguments });
+
+export interface EvidenceReadRequest {
+  packId: string;
+  evidenceId: string;
+  path?: string;
+  offset?: number;
+  limit?: number;
+}
+
+export const encodePrepareEvidence = (items: EvidenceRequestItem[]): Record<string, unknown> =>
+  ({ items: items.map(({ key, operation, arguments: args }) => ({ key, operation, arguments: args })) });
+
+export const encodeReadEvidence = (req: EvidenceReadRequest): Record<string, unknown> =>
+  compact({ pack_id: req.packId, evidence_id: req.evidenceId, path: req.path, offset: req.offset, limit: req.limit });
+
+export const decodePrepareEvidence = (raw: unknown, items: EvidenceRequestItem[]): EvidencePack =>
+  decodePack(unwrap(raw, WORLD_EVIDENCE_TOOLS.prepare), items.map((x) => x.key));
+
+export const decodeReadEvidence = (raw: unknown, req: EvidenceReadRequest): EvidencePage =>
+  decodePage(unwrap(raw, WORLD_EVIDENCE_TOOLS.read), req);

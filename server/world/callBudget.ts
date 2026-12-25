@@ -75,7 +75,7 @@ export function classifyWorldFailure(error: unknown): FailureKind {
   const code = error instanceof WorldError ? error.code : '';
   if (/HTTP 403/.test(message) || code === 'ACCESS_DENIED' || code === 'NOT_VISIBLE') return 'denied';
   if (/401|凭据|未授权/.test(message)) return 'auth';
-  if (code === 'INVALID_ARGUMENT' || code === 'UNSUPPORTED_CAPABILITY' || code === 'INVALID_CURSOR' || code === 'CURSOR_EXPIRED') return 'invalid';
+  if (code === 'INVALID_ARGUMENT' || code === 'UNSUPPORTED_CAPABILITY' || code === 'INVALID_CURSOR' || code === 'CURSOR_EXPIRED' || code === 'EVIDENCE_EXPIRED' || code === 'EVIDENCE_LIMIT') return 'invalid';
   if (/HTTP 4(?!08|29)\d\d\b/.test(message)) return 'invalid';
   if (/429|限流|太多请求/.test(message)) return 'rate_limit';
   if (/超时|没有回应|已中止/.test(message)) return 'timeout';

@@ -42,7 +42,7 @@ function itemOf(d: UploadedDocumentContext): EvidenceItem {
   }
   if (d.data) {
     const trace = d.data.trace ?? { source: d.data.about, times: ['读取 ' + d.uploadedAt], checks: [], digest: digestOf(d.fullText) };
-    return { ...base, kind: d.data.kind, ...trace, ...(d.data.kind === 'world' ? { preparedBy: 'client' as const, alignment: 'unconfirmed' as const } : {}) };
+    return { ...base, kind: d.data.kind, ...trace, ...(d.data.kind === 'world' && !trace.pack ? { preparedBy: 'client' as const } : {}) };
   }
   return { ...base, kind: 'attachment', source: '用户上传', times: ['上传 ' + d.uploadedAt], checks: [], digest: digestOf(d.fullText) };
 }

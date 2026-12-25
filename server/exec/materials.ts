@@ -9,6 +9,7 @@ import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
 import { MATERIAL_LABEL, wantedSources, type MaterialKind } from './documentPlan.ts';
 import { gatherKnowledge, gatherSql, gatherWorld, knowledgeMaterial, type DataContext, type SourceResult } from './dataMaterials.ts';
 import { wantsFresh, worldStillValid, WORLD_REUSE_MS, type WorldQueryRecord } from './queryReuse.ts';
+import { continues, withoutContinue } from './heldMaterials.ts';
 import { requestedStoryline } from './storyline.ts';
 import { gatherWebMaterials, sourcesOf } from './webMaterials.ts';
 
@@ -24,6 +25,8 @@ export interface Materials {
   scope: string;
   /** 业务系统素材对应的读取记录，沿用前据此重查来源和权限 */
   reads: WorldQueryRecord[];
+  /** 要用户先决定的问题；非空时不写，等用户回复。已经同意过的不在这里，而在 notes 里 */
+  held?: string[];
 }
 
 export interface MaterialContext extends DataContext {
@@ -36,11 +39,14 @@ const kindOf = (d: UploadedDocumentContext): MaterialKind => (d.web ? 'web' : d.
 const scopeOf = (c: Pick<MaterialContext, 'workbookId' | 'disabledTables'>) =>
   JSON.stringify([c.workbookId ?? '', [...c.disabledTables].sort()]);
 
+/** 实际的写作要求：去掉“换主线”和“按现有数据继续写”这类只影响怎么处理的行 */
+const askedFor = (prompt: string) => withoutContinue(prompt.split('\n换主线：')[0]);
+
 /** “换主线”只改写法，复用上次的素材；只放内存，服务重启后会重新取材 */
 const recent = new Map<string, Materials>();
 const MAX_RECENT = 8;
 const recentKey = (c: MaterialContext) =>
-  JSON.stringify([c.prompt.split('\n换主线：')[0], c.docs.map((d) => d.docId), c.kinds, scopeOf(c)]);
+  JSON.stringify([askedFor(c.prompt), c.docs.map((d) => d.docId), c.kinds, scopeOf(c)]);
 
 /** 时间上是否还能沿用：网页 30 分钟，业务系统 10 分钟；工作簿和知识库由 stillValid 核对内容 */
 const recentEnough = (m: Materials, now: number) => m.docs.every((d) => {
@@ -81,14 +87,21 @@ export function announce(m: Materials, c: MaterialContext): void {
 
 export async function gatherMaterials(c: MaterialContext): Promise<Materials> {
   const key = recentKey(c);
-  if (requestedStoryline(c.prompt)) {
-    const found = recent.get(key);
-    if (found && recentEnough(found, Date.now()) && await stillValid(found, c)) {
+  const found = recent.get(key);
+  // 只放行已经告诉过用户的问题；服务重启后没有记录，会再问一次
+  const accepted = continues(c.prompt) ? found?.held ?? [] : [];
+  const settle = (m: Materials): Materials => {
+    const { held = [], ...rest } = structuredClone(m);
+    if (held.some((x) => !accepted.includes(x))) return { ...rest, held };
+    return { ...rest, notes: [...held, ...rest.notes] };
+  };
+  if (requestedStoryline(c.prompt) || continues(c.prompt)) {
+    if (found?.docs.length && recentEnough(found, Date.now()) && await stillValid(found, c)) {
       announce(found, c);
-      return structuredClone(found);
+      return settle(found);
     }
   }
-  const prompt = c.prompt.split('\n换主线：')[0];
+  const prompt = askedFor(c.prompt);
   const run: Record<MaterialKind, () => Promise<SourceResult>> = {
     web: () => gatherWebMaterials({ ...c, prompt }),
     sql: () => gatherSql({ ...c, prompt }),
@@ -107,11 +120,12 @@ export async function gatherMaterials(c: MaterialContext): Promise<Materials> {
     ...failed.map((f) => MATERIAL_LABEL[f.kind] + '取材失败，' + (docs.length ? '本文没有用到这个来源' : '本文只依据附件') + '：' + f.reason),
     ...results.flatMap((r) => (r.docs.length ? r.problems : [])),
   ];
-  const result: Materials = { docs, notes, kinds: [...c.kinds], scope: scopeOf(c), reads: results.flatMap((r) => r.reads ?? []) };
-  if (docs.length) {
+  const held = results.flatMap((r) => r.held ?? []);
+  const result: Materials = { docs, notes, kinds: [...c.kinds], scope: scopeOf(c), reads: results.flatMap((r) => r.reads ?? []), ...(held.length ? { held } : {}) };
+  if (docs.length || held.length) {
     recent.delete(key);
     recent.set(key, structuredClone(result));
     if (recent.size > MAX_RECENT) recent.delete(recent.keys().next().value!);
   }
-  return result;
+  return settle(result);
 }
