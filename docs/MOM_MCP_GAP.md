@@ -67,9 +67,10 @@
 
 | ID | 缺口 | 影响 | 状态 |
 | :-- | :-- | :-- | :-- |
-| G13 | `mes.production.read_shift_attainment` 把完工时间不在班次窗口内的工单当成未完工。一个班次报 175 单超期未完，其中 166 单在班次开始前就已合格，9 单已报废；计划接口同时只有 1 单超期 | 班次达成分析照原样显示这个数，修复前不要用它判断欠交。班次合格量和达成率不受影响 | [MOM-MCP#577](https://github.com/Grant-Huang/MOM-MCP/issues/577) |
-| G14 | 近七天场景（`scripts/run_recent_week.py`）把 7 次盘点的实盘都登记成 0。是场景数据的问题，接口计算没有发现错误 | “账实差在哪里”会显示约 3,400 件的差异，用这个场景验收时不要当真 | [MOM-MCP#578](https://github.com/Grant-Huang/MOM-MCP/issues/578) |
-| G15 | 规格换版后算不出当前版本的 Cpk：量具研究只在取数窗口内找；窗口末尾的子组不满 5 件时整段都拒算 | 只能列出旧规格版本的 Cpk，并注明新版本算不出 | [MOM-MCP#579](https://github.com/Grant-Huang/MOM-MCP/issues/579) |
+| G13 | **已修复**（MOM-MCP#580，2026-12-25 复核：同一班次由 175 单降为 0 单）。原问题：`mes.production.read_shift_attainment` 把完工时间不在班次窗口内的工单当成未完工。一个班次报 175 单超期未完，其中 166 单在班次开始前就已合格，9 单已报废；计划接口同时只有 1 单超期 | 修复前，班次达成分析里的这个数不能用来判断欠交。班次合格量和达成率不受影响 | [MOM-MCP#577](https://github.com/Grant-Huang/MOM-MCP/issues/577) |
+| G14 | **代码已修复，数据待更新**（MOM-MCP#580）：2026-12-25 复核时线上场景还没重新生成，7 次实盘仍是 0。原问题：近七天场景（`scripts/run_recent_week.py`）把 7 次盘点的实盘都登记成 0。是场景数据的问题，接口计算没有发现错误 | “账实差在哪里”会显示约 3,400 件的差异，用这个场景验收时不要当真 | [MOM-MCP#578](https://github.com/Grant-Huang/MOM-MCP/issues/578) |
+| G15 | **已修复**（MOM-MCP#580，2026-12-25 复核：两个规格版本共 10 段都算得出）。原问题：规格换版后算不出当前版本的 Cpk：量具研究只在取数窗口内找；窗口末尾的子组不满 5 件时整段都拒算 | 修复前只能列出旧规格版本的 Cpk | [MOM-MCP#579](https://github.com/Grant-Huang/MOM-MCP/issues/579) |
+| G16 | 返工的次数、通过、报废和待复检只在 `mes.quality.read_cohort` 与 `mes.quality.read_overview` 里，两者都没有声明 `produces` 契约 | 「返工吃掉多少时间」只能并列返工、最终合格和报废数量，不给返工成功率。补上契约后可以直接显示 | 尚未提交 |
 
 ## 4. AgentPod 一侧的缺口
 

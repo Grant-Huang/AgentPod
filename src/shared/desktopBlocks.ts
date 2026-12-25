@@ -5,7 +5,7 @@
 import { createDesktopBlockEngine } from './desktopBlockCore.js';
 
 export type DesktopBlockType = 'list' | 'number' | 'string' | 'boolean';
-export type DesktopBlockAgg = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'ratio';
+export type DesktopBlockAgg = 'count' | 'sum' | 'avg' | 'min' | 'max' | 'ratio' | 'sd_ratio';
 
 export interface DesktopBlockDerived {
   agg: DesktopBlockAgg;
@@ -13,6 +13,11 @@ export interface DesktopBlockDerived {
   field?: string;
   /** 比率分母字段 */
   denominator?: string;
+  /** sd_ratio：分子与分母各含哪些方差分量（相对 path 指向的对象），以及倍数和是否向下取整 */
+  parts?: string[];
+  whole?: string[];
+  scale?: number;
+  floor?: boolean;
   unit?: string;
   /** 时间范围说明，原样展示 */
   window?: string;
@@ -65,6 +70,8 @@ export interface DesktopRequiredBlock {
   path: string;
   /** 读取时使用的实参：由服务端按已确认的绑定写入，页面和模型给的值一律忽略 */
   arguments?: Record<string, string | number | boolean | string[]>;
+  /** list：把每行里的这个嵌套数组逐项展开成一行；列与图表字段仍写从父行开始的完整子路径 */
+  expand?: string;
   columns?: Array<{ key: string; label?: string }>;
   derived?: DesktopBlockDerived;
   chart?: DesktopBlockChart;
@@ -118,6 +125,12 @@ export const BLOCK_LIMITS = { blocks: 12, text: 80, columns: 12, series: 4, aler
 
 const text = (v: unknown, max: number = BLOCK_LIMITS.text): string => (typeof v === 'string' ? v.trim().slice(0, max) : '');
 
+/** 字段名列表：去掉空项，最多 6 个；一个都没有时返回 undefined */
+const fieldList = (v: unknown): string[] | undefined => {
+  const out = Array.isArray(v) ? v.slice(0, 6).map((x) => text(x, 120)).filter(Boolean) : [];
+  return out.length ? out : undefined;
+};
+
 /** 区块状态的固定中文说明（给界面与阻止原因用） */
 export const BLOCK_STATE_LABELS: Record<DesktopBlockState, string> = {
   ok: '已显示真实数据',
@@ -162,12 +175,17 @@ export function normalizeBlocks(raw: unknown): { blocks: DesktopRequiredBlock[];
       operationId: text(o.operationId, 160),
       type: o.type as DesktopBlockType,
       path: text(o.path, 160),
+      ...(text(o.expand, 120) ? { expand: text(o.expand, 120) } : {}),
       ...(cols?.length ? { columns: cols } : {}),
       ...(d ? {
         derived: {
           agg: d.agg as DesktopBlockAgg,
           ...(text(d.field, 120) ? { field: text(d.field, 120) } : {}),
           ...(text(d.denominator, 120) ? { denominator: text(d.denominator, 120) } : {}),
+          ...(fieldList(d.parts) ? { parts: fieldList(d.parts) } : {}),
+          ...(fieldList(d.whole) ? { whole: fieldList(d.whole) } : {}),
+          ...(typeof d.scale === 'number' && Number.isFinite(d.scale) ? { scale: d.scale } : {}),
+          ...(d.floor === true ? { floor: true } : {}),
           ...(text(d.unit, 24) ? { unit: text(d.unit, 24) } : {}),
           ...(text(d.window) ? { window: text(d.window) } : {}),
           ...(text(d.grain) ? { grain: text(d.grain) } : {}),
