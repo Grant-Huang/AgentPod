@@ -102,7 +102,7 @@ export function DesktopSuggestionPicker({ data, disabled = false, text, domain, 
   if (data === 'loading') return <p className="text-[11px] text-slate-500">正在用真实数据核对能做哪些分析…</p>;
   if (data === 'failed') return <p className="text-[11px] text-slate-500">暂时没能核对可做的分析，你可以直接说需求。</p>;
 
-  const { usable, total, blocked } = pickSuggestions(data, { text, domain, limit });
+  const { usable, proposals, total, blocked } = pickSuggestions(data, { text, domain, limit });
   const multiSource = new Set(data.ready.map((s) => s.worldId)).size > 1;
   const open = usable.find((s) => s.id === openId);
   const pick = (s: DesktopSuggestion) => {
@@ -115,7 +115,7 @@ export function DesktopSuggestionPicker({ data, disabled = false, text, domain, 
       {usable.length > 0 && (
         <div className="text-[11px] text-slate-500">
           {usable.some((s) => s.status === 'verified') ? '按已接入的数据试读过，可以分析：' : '补充信息后可以核对这些分析：'}
-          {usable.length < total ? `（共 ${total} 项，先列 ${usable.length} 项）` : ''}
+          {usable.length + proposals.length < total ? `（共 ${total} 项，先列 ${usable.length + proposals.length} 项）` : ''}
         </div>
       )}
       {TOPIC_GROUPS.map((group) => {
@@ -135,6 +135,23 @@ export function DesktopSuggestionPicker({ data, disabled = false, text, domain, 
           </div>
         ) : null;
       })}
+      {proposals.length > 0 && (
+        <div className="flex items-start gap-2 text-[11px]" data-testid="ai-proposals">
+          <span className="w-8 shrink-0 py-1 text-slate-500">AI</span>
+          <div className="space-y-1">
+            <div className="flex flex-wrap gap-1.5">
+              {proposals.map((p) => (
+                <button key={p.id} type="button" disabled={disabled} title={p.goal}
+                  onClick={() => onStart(`${p.label}（${p.goal}）`, { id: p.id, inputs: {}, unlocks: [] })}
+                  className="px-2.5 py-1 rounded-md border border-dashed border-slate-300 bg-white text-slate-700 hover:bg-blue-50 hover:border-blue-200 hover:text-blue-700 transition-colors disabled:opacity-50">
+                  {p.label}{multiSource ? ` · ${p.worldLabel}` : ''}
+                </button>
+              ))}
+            </div>
+            <div className="text-slate-500">AI 提议，数据已试读通过，指标口径请自行核对。</div>
+          </div>
+        </div>
+      )}
       {onAsk && (
         <button type="button" disabled={disabled} className="text-[11px] text-blue-700 hover:underline"
           onClick={() => onAsk('根据已接入的能力，告诉我能做哪些分析、各自帮谁做什么决定，并推荐一个先做。等我确认再生成。')}>

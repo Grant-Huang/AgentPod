@@ -1,5 +1,6 @@
 import { formatSuggestionsForPrompt } from '../src/shared/desktopSuggestions.ts';
-import { startSuggestion, verifiedSuggestions, type SuggestionRequest } from './desktopSuggestions.ts';
+import { generateProposals, isProposalId, PROPOSAL_INSTRUCTION, proposalPrompts, startProposal, storedProposals } from './desktopProposals.ts';
+import { startSuggestion, SuggestionInputError, verifiedSuggestions, type SuggestionRequest } from './desktopSuggestions.ts';
 import { applyExplicitRemoval, decisionsForTurn, dropOrphanedBindings, excludedInPage, reintroducesExcluded } from './desktopDecisions.ts';
 /**
  * 制造运营工作桌面 · G-UI 设计与重设计引擎（`server/desktopDesigner.ts`）。
@@ -392,7 +393,7 @@ function extractJsonObject(text: string, finished = false): Record<string, unkno
 }
 
 export function logDesktopDesignFailure(
-  route: 'design-turn' | 'design-preview',
+  route: 'design-turn' | 'design-preview' | 'suggest',
   endpoint: ModelEndpointConfig,
   error: unknown,
   diagnostics: { usage?: TokenUsage; modelCalls?: number; finishReason?: string; durationMs?: number; textLength?: number; topKeys?: string[]; attempts?: PreviewAttempt[] } = {},
@@ -472,6 +473,9 @@ function describePreviewAttempt(a: PreviewAttempt, index: number): string {
   return `第 ${index + 1} 次：输出 ${n(a.completionTokens)} / 上限 ${n(a.maxOutputTokens)} Token，其中思考 ${n(a.reasoningTokens)}` +
     (a.finishReason === 'length' ? '，达到上限被截断' : '');
 }
+
+/** 提议一次要给出多份规格，高推理模型较慢；超时后用户可重试 */
+const PROPOSAL_TIMEOUT_MS = 5 * 60_000;
 
 function designEndpoint(endpoint: ModelEndpointConfig): ModelEndpointConfig {
   const selected = { ...endpoint, thinking: endpoint.thinking === 'max' ? 'max' as const : 'high' as const };
@@ -938,12 +942,53 @@ function formatGlossaryForPrompt(): string {
 /** 规格阶段的一轮对话：只更新规格并回复，不生成页面（便宜、可反复） */
 /** 首屏建议清单：只含服务端核验过的结论 */
 export async function listDesignSuggestions(reg: WorldRegistry) {
-  return verifiedSuggestions(reg, await listDesktopWorldOptions(reg), normalizeSpec);
+  const worlds = await listDesktopWorldOptions(reg);
+  const proposals = storedProposals(reg, worlds);
+  return { ...await verifiedSuggestions(reg, worlds, normalizeSpec), ...(proposals ? { proposals } : {}) };
+}
+
+/** 让模型补充预设主题之外的分析并逐条试读；只在用户点击时调用。用量随结果返回，供前端计入统计 */
+export async function proposeDesignSuggestions(reg: WorldRegistry, endpoint: ModelEndpointConfig, invokeModel: typeof invokeGatewayModel = invokeGatewayModel) {
+  const policy = DESKTOP_MODEL_POLICY.designTurn;
+  const selected = designEndpoint(endpoint);
+  let usage: TokenUsage | undefined;
+  const worlds = await listDesktopWorldOptions(reg);
+  const proposals = await generateProposals(reg, worlds, normalizeSpec, async () => {
+    const prompts = proposalPrompts(worlds, await listDesktopWorldOptions(reg, { fullFields: true }));
+    const contextWindow = await resolveContextWindow(endpoint, policy.tier) ?? policy.defaultContextWindow;
+    // 说明尽量给全；放不下就换更简略的一份，再放不下才缩小输出额度（高推理的思考也占输出）
+    const sizes = await Promise.all(prompts.map(async (text) => (endpoint.provider === 'local' && invokeModel === invokeGatewayModel
+      ? await countLocalDesignTokens(selected, PROPOSAL_INSTRUCTION, [{ role: 'user', text }]) : undefined)
+      ?? estimateDesignRequestTokens([PROPOSAL_INSTRUCTION, text])));
+    const fit = [policy.truncationRetryMaxOutputTokens, policy.maxOutputTokens]
+      .flatMap((maxOutputTokens) => prompts.map((prompt, i) => ({ prompt, maxOutputTokens, input: sizes[i] })))
+      .find((c) => c.input + c.maxOutputTokens + policy.margin <= contextWindow);
+    if (!fit) throw new SuggestionInputError(`接口说明超出模型预算（按 ${contextWindow.toLocaleString('zh-CN')} Token 窗口计算），请在「设置 → 模型 → 模型选择与调度」填写实际的上下文窗口，或关闭用不到的操作后再试`);
+    const { prompt, maxOutputTokens } = fit;
+    const response = await invokeModel({
+      endpoint: selected, tier: policy.tier, systemInstruction: PROPOSAL_INSTRUCTION, messages: [{ role: 'user', text: prompt }],
+      allowTools: false, jsonMode: true, maxOutputTokens, signal: AbortSignal.timeout(PROPOSAL_TIMEOUT_MS),
+    });
+    usage = response.usage;
+    try {
+      return extractJsonObject(response.text || '', response.finishReason === 'stop');
+    } catch (error) {
+      logDesktopDesignFailure('suggest', endpoint, error, { usage, modelCalls: 1, finishReason: response.finishReason });
+      throw new SuggestionInputError(response.finishReason === 'length' ? '模型输出被长度上限截断，没有得到完整的提议，请再试一次' : '模型没有返回可用的提议，请再试一次');
+    }
+  });
+  return {
+    proposals,
+    ...(usage ? { usage, usageBreakdown: [{ ...usage, provider: endpoint.provider, modelId: endpoint.modelId, tier: policy.tier, calls: 1 }] satisfies ModelTokenRecord[] } : {}),
+  };
 }
 
 /** 点开一条建议：不调用模型，直接给出已核验的规格；之后照常在对话里修改 */
 export async function runSuggestionTurn(reg: WorldRegistry, request: SuggestionRequest, specRevision: number, signal?: AbortSignal) {
-  const started = await startSuggestion(reg, await listDesktopWorldOptions(reg), normalizeSpec, request, signal);
+  const worlds = await listDesktopWorldOptions(reg);
+  const started = isProposalId(request.id)
+    ? await startProposal(reg, worlds, request.id, signal)
+    : await startSuggestion(reg, worlds, normalizeSpec, request, signal);
   return { ...started, specRevision: specRevision + 1 };
 }
 

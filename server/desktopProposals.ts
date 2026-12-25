@@ -1,0 +1,185 @@
+/**
+ * 由模型提出预设主题之外的分析，再由服务端逐条试读（docs/OPERATIONS_DESKTOP_DESIGN.md 4.0.3）。
+ *
+ * 模型只看到来源的能力说明，看不到业务数据；它给出的只是候选。能不能展示由代码决定：
+ * 只读、单一来源、不带模型自填的编号或日期、不允许空区块，并通过与生成、固化相同的 reviewDesktopScope。
+ * 规格留在服务端，前端只拿到编号，点开时按编号取出并重新试读。
+ */
+import { createHash } from 'node:crypto';
+import type { DesktopDesignSpec, SpecReadiness } from '../src/shared/desktopSpec.ts';
+import { matchDesktopTopics, type DesktopProposal, type DesktopProposals } from '../src/shared/desktopSuggestions.ts';
+import type { DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
+import { reviewDesktopScope } from './desktopDataCheck.ts';
+import { SuggestionInputError, type Normalize } from './desktopSuggestions.ts';
+import type { WorldRegistry } from './world/registry.ts';
+
+const MAX_PROPOSALS = 6;
+/** 同时试读的条数，与预设主题的核验一致，避免压到来源 */
+const PARALLEL = 3;
+/** 写进规格，随桌面一起保留：试读通过不等于口径正确 */
+const NOTICE = '这项分析由 AI 根据接口说明提出，试读只证明读得到、算得出，指标口径请使用者核对';
+
+export const PROPOSAL_INSTRUCTION = `你是制造运营分析顾问。下面是已接入来源的能力卡片（只有接口说明，没有业务数据）。请提出最多 ${MAX_PROPOSALS} 项值得做成工作桌面的分析。
+
+要求：
+- 不要重复「已有分析」里的问题，换个说法也算重复。没有值得补充的就返回空数组，不要凑数。
+- label 写成使用者会问的问题，20 字以内；goal 写谁用它做什么决定，40 字以内。你没有看到数据，不要写任何结论、数值或趋势判断。
+- 每项只用一个来源（同一个 worldId），只用 kind 为 query 或 observe 的操作。worldId 与 operationId 逐字照抄卡片。
+- arguments 只能填卡片里有 enum 的参数或布尔参数。不要填编号、日期、时间窗口、数量或阈值；操作有这类必填参数时不要选它。
+- blocks 每项 2～5 个：id（字母开头的英文标识）、label、worldId、operationId、type（list/number/string/boolean）、path。query 的 path 以 data. 开头，observe 以 objects 开头，字段只用卡片“字段”里列出的名字，不要猜；形如 items.qty 的字段表示 items 是数组，path 写 data.items，columns 的 key 写 qty。
+- list 必须给 columns（key 是相对每行的字段，label 是中文列名）。需要汇总时用 derived：{ agg: count|sum|avg|min|max|ratio, field, denominator, unit }，单位只在卡片写明时填。
+- 适合画图时加 chart：{ kind:"pareto", label:类别字段, value:求和字段 } 找主因；{ kind:"trend", label:时间字段, series:[{key,label}] } 看变化，横轴必须是时间；{ kind:"timeline", label, state, start, end } 看状态时段。拿不准就不画图。
+- 按“先看异常，再看原因，最后是明细”排列区块。
+
+只返回 JSON 对象：
+{ "proposals": [{ "label": "...", "goal": "...", "bindings": [{ "worldId": "...", "operationId": "...", "reason": "...", "arguments": {} }], "blocks": [{ "id": "...", "label": "...", "worldId": "...", "operationId": "...", "type": "list", "path": "data.items", "columns": [{ "key": "...", "label": "..." }] }] }] }`;
+
+/** 模型可以填的参数：取值范围由卡片写死的。编号、日期、阈值没有依据，不让模型填 */
+const fillable = (p: NonNullable<DesktopWorldOperation['parameters']>[number]) => Boolean(p.enum?.length) || p.type === 'boolean';
+
+/** 只把能用的操作给模型：写入、订阅、未接入、被关闭的不出现；必填参数模型不能填、上游也给不出的，提了也过不了试读 */
+export function readableWorlds(worlds: DesktopWorldOption[]): DesktopWorldOption[] {
+  return worlds.filter((w) => !w.unavailable)
+    .map((w) => ({ ...w, operations: w.operations.filter((o) => o.status === 'enabled' && !o.disabledByPolicy
+      && (o.kind === 'query' || (o.kind === 'observe' && o.mode === 'list'))
+      && (o.parameters ?? []).every((p) => !p.required || fillable(p) || p.fromOperation)) }))
+    .filter((w) => w.operations.length > 0);
+}
+
+/** 卡片压成紧凑文本：真实来源有几十个操作，完整 JSON 放不进默认 32K 窗口。meaningChars 限制字段说明长度 */
+function compactCards(worlds: DesktopWorldOption[], meaningChars: number): string {
+  return readableWorlds(worlds).map((w) => [
+    `### worldId=${w.worldId}（${w.label}）`,
+    ...w.operations.map((o) => {
+      const params = (o.parameters ?? []).filter((p) => fillable(p) || p.required)
+        .map((p) => `${p.name}${p.required ? '（必填）' : ''}${p.enum?.length ? `=${p.enum.join('|')}` : p.fromOperation ? `（由 ${p.fromOperation} 的 ${p.fromField} 自动带入）` : '=true|false'}`);
+      const fields = (o.fields ?? []).map((f) => `${f.name}:${f.type}${f.unit ? `(${f.unit})` : ''}${f.meaning && meaningChars ? ` ${f.meaning.slice(0, meaningChars)}` : ''}`);
+      return `- ${o.id}｜${o.label}｜${o.kind}${params.length ? `\n  参数：${params.join('；')}` : ''}\n  字段：${fields.join('；') || '（卡片未列出）'}`;
+    }),
+  ].join('\n')).join('\n\n');
+}
+
+/**
+ * 由详到略的几份提示词，调用方取窗口放得下的第一份。
+ * full 是不截断字段的同一批来源：明细字段常排在第 12 个之后，看不到就只能猜
+ */
+export function proposalPrompts(worlds: DesktopWorldOption[], full: DesktopWorldOption[] = worlds): string[] {
+  const { matches, missing } = matchDesktopTopics(worlds);
+  const known = [...new Set([...matches.map((m) => m.topic.label), ...missing.map((m) => m.label)])];
+  return ([[full, 60], [full, 24], [full, 0], [worlds, 24], [worlds, 0]] as const).map(([cards, chars]) => `## 已有分析\n${known.map((l) => `- ${l}`).join('\n') || '（无）'}\n\n## 能力卡片（每个操作：编号｜名称｜kind，字段名是相对回包业务数据的路径）\n${compactCards(cards, chars)}`);
+}
+
+const text = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+/g, ' ').trim().slice(0, max) : '');
+const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
+/** 比较名称时忽略标点和空格 */
+const sameKey = (label: string) => label.replace(/[\s\p{P}]/gu, '').toLowerCase();
+
+/** 候选 → 规格。只取需要的几项，模型多写的字段（如疑点、决定、问题）一律不带入；不合规时返回原因 */
+function toSpec(raw: Record<string, unknown>, goal: string, worlds: DesktopWorldOption[], normalize: Normalize): DesktopDesignSpec | string {
+  let spec: DesktopDesignSpec;
+  try {
+    spec = normalize({ goal, sections: list(raw.blocks).map((b) => (b as { label?: unknown } | null)?.label), metrics: [], bindings: raw.bindings, blocks: raw.blocks, assumptions: [] }, worlds);
+  } catch {
+    return '接口参数格式不正确';
+  }
+  if (new Set(spec.bindings.map((b) => b.worldId)).size > 1) return '需要拼接多个来源，口径无法核对';
+  const args = new Map<string, NonNullable<DesktopDesignSpec['bindings'][number]['arguments']>>();
+  for (const b of spec.bindings) {
+    const op = worlds.find((w) => w.worldId === b.worldId)?.operations.find((o) => o.id === b.operationId);
+    if (op?.kind !== 'query' && op?.kind !== 'observe') return '用到了写入或订阅类接口';
+    // 编号、日期、阈值没有依据，去掉后若因此缺必填参数，试读会拦下
+    const allowed = new Set((op.parameters ?? []).filter(fillable).map((p) => p.name));
+    args.set(b.operationId, Object.fromEntries(Object.entries(b.arguments ?? {}).filter(([k]) => allowed.has(k))));
+  }
+  const withArgs = <T extends { operationId: string; arguments?: unknown }>({ arguments: _dropped, ...rest }: T) => {
+    const kept = args.get(rest.operationId)!;
+    return { ...rest, ...(Object.keys(kept).length ? { arguments: kept } : {}) };
+  };
+  return {
+    ...spec,
+    bindings: spec.bindings.map(withArgs),
+    // “允许为空”只能由用户确认，模型不能替用户同意
+    blocks: spec.blocks.map(({ allowEmpty: _ignored, ...b }) => withArgs(b)),
+    assumptions: [NOTICE],
+  };
+}
+
+interface Stored { key: string; view: DesktopProposals; specs: Map<string, DesktopDesignSpec> }
+const store = new WeakMap<WorldRegistry, Stored>();
+const running = new WeakMap<WorldRegistry, { key: string; value: Promise<DesktopProposals> }>();
+
+/** 能力说明有任何变化（来源、开关、字段、参数）都算不同，旧提议不再展示 */
+const keyOf = (worlds: DesktopWorldOption[]) => createHash('sha256').update(JSON.stringify(worlds)).digest('hex');
+
+/** 已生成且来源没变的提议；不调用模型 */
+export function storedProposals(reg: WorldRegistry, worlds: DesktopWorldOption[]): DesktopProposals | undefined {
+  const hit = store.get(reg);
+  return hit?.key === keyOf(worlds) ? hit.view : undefined;
+}
+
+/**
+ * 生成并逐条试读。ask 负责调用模型并返回解析后的 JSON。
+ * 同一来源状态下同时只跑一次，重复点击共用结果；失败时保留上一份。
+ */
+export function generateProposals(reg: WorldRegistry, worlds: DesktopWorldOption[], normalize: Normalize, ask: () => Promise<Record<string, unknown>>): Promise<DesktopProposals> {
+  const key = keyOf(worlds);
+  const active = running.get(reg);
+  if (active?.key === key) return active.value;
+  const value = (async () => {
+    if (!readableWorlds(worlds).length) throw new SuggestionInputError('还没有可读取的来源，请先接入业务系统');
+    const raw = list((await ask()).proposals).slice(0, MAX_PROPOSALS);
+    const specs = new Map<string, DesktopDesignSpec>();
+    const rejected: DesktopProposals['rejected'] = [];
+    const { matches, missing } = matchDesktopTopics(worlds);
+    const seen = new Set([...matches.map((m) => m.topic.label), ...missing.map((m) => m.label)].map(sameKey));
+    const queue: Array<{ label: string; goal: string; spec: DesktopDesignSpec }> = [];
+    for (const item of raw) {
+      if (!item || typeof item !== 'object') continue;
+      const o = item as Record<string, unknown>;
+      const label = text(o.label, 30);
+      const goal = text(o.goal, 80);
+      if (!label || !goal || seen.has(sameKey(label))) continue;
+      seen.add(sameKey(label));
+      const spec = toSpec(o, goal, worlds, normalize);
+      if (typeof spec === 'string') rejected.push({ label, reason: spec });
+      else queue.push({ label, goal, spec });
+    }
+    const checked: Array<DesktopProposal | undefined> = new Array(queue.length);
+    let next = 0;
+    await Promise.all(Array.from({ length: PARALLEL }, async () => {
+      for (let i = next++; i < queue.length; i = next++) {
+        const { label, goal, spec } = queue[i];
+        const readiness = await reviewDesktopScope(spec, worlds, reg);
+        if (readiness.state !== 'ready') {
+          rejected.push({ label, reason: readiness.blockers[0] ?? '没有通过试读' });
+          continue;
+        }
+        const world = worlds.find((w) => w.worldId === spec.bindings[0].worldId)!;
+        const id = `ai:${createHash('sha256').update(JSON.stringify([label, spec])).digest('hex').slice(0, 16)}`;
+        specs.set(id, spec);
+        checked[i] = { id, label, goal, worldId: world.worldId, worldLabel: world.label, ...(world.domainId ? { domain: world.domainId } : {}) };
+      }
+    }));
+    const view: DesktopProposals = { generatedAt: new Date().toISOString(), items: checked.filter((p) => p !== undefined), rejected };
+    store.set(reg, { key, view, specs });
+    return view;
+  })();
+  running.set(reg, { key, value });
+  const done = () => { if (running.get(reg)?.value === value) running.delete(reg); };
+  value.then(done, done);
+  return value;
+}
+
+export const isProposalId = (id: string) => id.startsWith('ai:');
+
+/** 点开一条提议：用服务端存的规格重新试读，不再调用模型 */
+export async function startProposal(reg: WorldRegistry, worlds: DesktopWorldOption[], id: string, signal?: AbortSignal): Promise<{ reply: string; spec: DesktopDesignSpec; readiness: SpecReadiness }> {
+  const hit = store.get(reg);
+  const spec = hit?.key === keyOf(worlds) ? hit.specs.get(id) : undefined;
+  if (!spec) throw new SuggestionInputError('这条 AI 提议已失效（来源有变化或服务重启过），请在资产与能力里重新生成');
+  const readiness = await reviewDesktopScope(spec, worlds, reg, signal);
+  const reply = readiness.state === 'ready'
+    ? `已用当前来源的数据试读通过：${spec.blocks.map((b) => b.label).join('、')}。这是 AI 提议的分析，请先核对指标口径是否符合你们的规则，再决定是否生成；也可以告诉我要增减什么。`
+    : `这次没有通过试读：${readiness.blockers.slice(0, 3).join('；')}。可以稍后再试，或告诉我想怎么改。`;
+  return { reply, spec: structuredClone(spec), readiness };
+}

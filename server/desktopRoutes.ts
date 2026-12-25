@@ -25,7 +25,7 @@ import {
   logDesktopDesignFailure,
   listDesignSuggestions,
   runDesignTurn,
-  runSuggestionTurn,
+  runSuggestionTurn, proposeDesignSuggestions,
   verifyAndNormalizeManifest,
   type PreviewAttempt,
 } from './desktopDesigner.ts';
@@ -284,6 +284,18 @@ export function desktopRouter(deps: DesktopRouterDeps = {}): express.Router {
       res.json(await listDesignSuggestions(reg()));
     } catch (e) {
       handleErr(res, e, '读取分析建议失败');
+    }
+  });
+
+  /** 让模型补充预设主题之外的分析：只在用户点击时调用，逐条试读后才返回 */
+  r.post('/suggestions/propose', async (req, res) => {
+    const endpoint = req.body?.endpoint || DEFAULT_GATEWAY_SETTINGS.escalation;
+    try {
+      res.json(await proposeDesignSuggestions(reg(), endpoint));
+    } catch (e) {
+      if (e instanceof SuggestionInputError) return void res.status(400).json({ error: e.message });
+      logDesktopDesignFailure('suggest', endpoint, e);
+      handleErr(res, e, 'AI 提议失败');
     }
   });
 

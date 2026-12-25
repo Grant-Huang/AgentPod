@@ -3,6 +3,7 @@ import React, { useRef, useState } from 'react';
 import { nextVersionNumber, turnsToModelMessages, versionLabel } from '../shared/desktopConversation';
 import type { SuggestionPick } from '../components/DesktopSuggestionPicker';
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
+import type { DesktopProposals } from '../shared/desktopSuggestions';
 import type {
   DesktopDesignConfig,
   DesktopDesignRound,
@@ -99,6 +100,19 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
       setDesktopDetails((prev) => ({ ...prev, [targetDesktop.id]: targetDesktop }));
     }
     return sess;
+  };
+
+  /** 让模型补充预设主题之外的分析。用桌面设计模型；不属于任何会话，用量只计入总数 */
+  const proposeAnalyses = async (): Promise<DesktopProposals> => {
+    const res = await fetch('/api/desktops/suggestions/propose', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: desktopDesignEndpoint(settings) }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !Array.isArray(data.proposals?.items)) throw new Error(data.error || 'AI 提议失败，请稍后再试');
+    recordUsageIntoStats('', data.usage as TokenUsage | undefined, data.usageBreakdown);
+    return data.proposals as DesktopProposals;
   };
 
   /** 从首页或资产中心点开一条建议：新建设计会话并直接提交，用户看到的是已试读的方案 */
@@ -571,6 +585,7 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
     designTurnPendingIds,
     handleStartDesignSession,
     handleStartFromSuggestion,
+    proposeAnalyses,
     handleUpdateDesignConfig,
     handleSubmitDesignMessage,
     handleRunDesignRound,

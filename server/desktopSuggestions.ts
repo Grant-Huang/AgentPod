@@ -12,7 +12,7 @@ import { ReferenceLedger } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
 type Args = Record<string, string | number | string[]>;
-type Normalize = (raw: unknown, worlds: DesktopWorldOption[]) => DesktopDesignSpec;
+export type Normalize = (raw: unknown, worlds: DesktopWorldOption[]) => DesktopDesignSpec;
 const MAX_OPTIONS = 8;
 const CACHE_MS = 5 * 60_000;
 const RETRY_MS = 30_000;

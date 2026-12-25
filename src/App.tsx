@@ -323,6 +323,7 @@ export default function App({ boot }: { boot: SessionBoot }) {
           else setInput(next.text);
         }}
         onStartSuggestion={design.handleStartFromSuggestion}
+        onProposeAnalyses={design.proposeAnalyses}
         onPostAnalysis={(markdown) => {
           // 服务端已核对过的分析叙述，作为助手消息进入当前会话，后续追问可以接着用
           updateSession(activeSessionId, (s) => ({

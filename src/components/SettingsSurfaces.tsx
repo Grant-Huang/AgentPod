@@ -1,6 +1,7 @@
 /** 资产中心（整页）与统一设置（弹窗）：两处用同一份目录数据，只是显示的页不同。 */
 import type { Catalog } from '../app/useCatalog';
 import type { SettingsSurfacesState } from '../app/useSettingsSurfaces';
+import type { DesktopProposals } from '../shared/desktopSuggestions';
 import type { GatewaySettings } from '../shared/types';
 import type { SuggestionPick } from './DesktopSuggestionPicker';
 import { UnifiedSettingsModal } from './UnifiedSettingsModal';
@@ -15,11 +16,13 @@ interface SettingsSurfacesProps {
   onStartAnalysis: (draft: string) => void;
   /** 选中一条分析建议，进入工作桌面设计 */
   onStartSuggestion: (text: string, pick: SuggestionPick) => void;
+  /** 让模型补充预设主题之外的分析 */
+  onProposeAnalyses: () => Promise<DesktopProposals>;
   /** 把已核对过的分析叙述放进当前会话 */
   onPostAnalysis: (markdown: string) => void;
 }
 
-export function SettingsSurfaces({ surfaces, catalog, settings, onSaveSettings, onHandoffToNewSession, onStartAnalysis, onStartSuggestion, onPostAnalysis }: SettingsSurfacesProps) {
+export function SettingsSurfaces({ surfaces, catalog, settings, onSaveSettings, onHandoffToNewSession, onStartAnalysis, onStartSuggestion, onProposeAnalyses, onPostAnalysis }: SettingsSurfacesProps) {
   const { closeAssetCenter } = surfaces;
   const shared = {
     settings,
@@ -58,6 +61,7 @@ export function SettingsSurfaces({ surfaces, catalog, settings, onSaveSettings, 
           onStartAnalysis(draft);
           closeAssetCenter();
         }}
+        onProposeAnalyses={onProposeAnalyses}
         onStartSuggestion={(text, pick) => {
           onStartSuggestion(text, pick);
           closeAssetCenter();
