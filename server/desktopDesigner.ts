@@ -1,7 +1,7 @@
 import { formatSuggestionsForPrompt } from '../src/shared/desktopSuggestions.ts';
 import { generateProposals, isProposalId, PROPOSAL_INSTRUCTION, proposalPrompts, startProposal, storedProposals } from './desktopProposals.ts';
 import { startSuggestion, SuggestionInputError, verifiedSuggestions, type SuggestionRequest } from './desktopSuggestions.ts';
-import { applyExplicitRemoval, decisionsForTurn, dropOrphanedBindings, excludedInPage, reintroducesExcluded } from './desktopDecisions.ts';
+import { applyExplicitRemoval, decisionsForTurn, dropOrphanedBindings, excludedInPage, reintroducesExcluded, exclusions } from './desktopDecisions.ts';
 /**
  * 制造运营工作桌面 · G-UI 设计与重设计引擎（`server/desktopDesigner.ts`）。
  *
@@ -628,12 +628,12 @@ export function formatPlanForPrompt(plan: DesktopDesignPlan, blocks?: ReadonlyAr
 
 /** 把用户的排除 / 恢复决定写进页面生成提示：规格里的说明文字可能与决定冲突，以决定为准（#306 W2） */
 export function formatDecisionsForPrompt(decisions: ReadonlyArray<DesignDecision> = []): string {
-  const excluded = decisions.filter((d) => d.kind === 'exclude' && d.target).map((d) => d.target);
+  const excluded = exclusions([...decisions]);
   if (excluded.length === 0) return '';
   return [
     '## 用户明确排除的内容（硬约束，优先于目标、假设和基准页面）',
     '以下对象不得出现在任何组件、图表、指标、表格列或联动里，也不要读取对应字段；共享接口的回包里带有这些字段时直接忽略。目标或假设里的说明与此冲突时，以本节为准。',
-    ...excluded.map((t) => `- ${t}`),
+    ...excluded.map(({ target, restored }) => `- ${target}${restored.length ? `（用户已单独恢复，可以连同它需要的字段一起出现：${restored.join('、')}）` : ''}`),
   ].join('\n');
 }
 
@@ -1030,7 +1030,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     const fieldWorlds = await listDesktopWorldOptions(params.reg, { fullFields: true });
     feedbackBlock = formatDesignFeedback(buildDesignFeedback(prevSpec, prior, fieldWorlds, prevRevision));
   }
-  const decisions = decisionsForTurn(prevSpec.decisions, params.messages, prevRevision);
+  const decisions = decisionsForTurn(prevSpec.decisions, params.messages, prevRevision, prevSpec);
   const contextBlock = [
     ...(decisions.length ? ['用户决定 decisions 必须遵守，exclude 表示立即删除对应指标、组件、区块及专属绑定，保留其他项目，不得原样返回或重新添加，restore 表示用户撤销排除。不得自行改写决定。goal 和 assumptions 与决定冲突时以决定为准。'] : []),
     ...(feedback ? ['## 上轮试读反馈（仅供纠错）\n' + feedback.details] : []),
@@ -1512,8 +1512,8 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
 1. \`await window.AgentPodDesktop.invoke(bindingId, params)\`：
    - 直接调用下方真实 World 卡片里声明的操作（不经过 LLM），返回 \`{ ok, dryRun, payloadPreview, scope, pageLimit, truncated, as_of, time_base, clock, source, maturity, data, objects, events, code, error, retry_after_sec }\`。
    - 每项 Manifest 绑定使用整个桌面内唯一的 ID。不同世界即使有同名操作也分别绑定。
-   - **桌面外壳的顶栏已经固定显示：数据来源、观测时间 (as_of)、时间基、范围与时间窗声明、数据成熟度（未验证/原型）。页面不要在标题区或 chips 里再画一遍这些全局信息**（重复会让界面拥挤，还可能与外壳不一致）。页面只在对应的数据块旁标注**这一块数据**自己的局限：结果被截断、分页只含本页、字段缺失或为 null、这一块用了哪些筛选。
-   - 公开范围、时间窗和执行方式（scope.limits）由外壳顶栏的「数据范围」统一展示，未公开值不推断，页面不要重复；页面只提示这一块数据自己的缺失、截断、分页，不得把局部证据写成全厂。
+   - **桌面外壳的顶栏已经固定显示：数据来源、观测时间 (as_of)、时间基、范围与时间窗声明、数据成熟度（未验证/原型）。页面不要在标题区或 chips 里再画一遍这些全局信息**（重复会让界面拥挤，还可能与外壳不一致）。页面只在对应的数据块旁标注**这一块数据**自己的局限：字段缺失或为 null、这一块用了哪些筛选。列表只读到一部分时，外壳会固定提示条数和是否还有更多，页面不要重复，也不要把已读条数写成总数。
+   - 公开范围、时间窗和执行方式（scope.limits）由外壳顶栏的「数据范围」统一展示，未公开值不推断，页面不要重复；页面只提示这一块数据自己的缺失，不得把局部证据写成全厂。
    - **时间基**：res.time_base 说明来源时钟的单位，适用于 res.clock 和事件的 clock；外壳顶栏已显示来源的时间基，页面标题区不要再写一遍；缺失时不推断 UTC。返回字段的 \`meaning\` 或 \`unit\` 若写明了时间基（例如「按运行虚拟分钟计」「墙钟」「UTC」），页面展示这些字段时，必须在字段旁或区块标题处**原样写出这个时间基**。不要把虚拟分钟换算成日期或时刻，不要补上卡片没有给出的时区；换算不了就如实显示原值和单位。
    - 若提交写操作处于开发态预览（\`res.dryRun === true\`），在界面内清晰展示 \`res.payloadPreview\` 供人工核对字段映射。
    - **沙箱没有 allow-forms**：浏览器会拦截 \`<form>\` 的提交，\`submit\` 事件不会触发。表单一律用 \`type="button"\` 的按钮和点击事件处理，输入校验自己写，不要依赖 \`<form>\` 提交或 \`required\` 的原生校验。
@@ -1757,7 +1757,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   for (const b of missingBlockPlaceholders(html, approvedSpec.blocks)) {
     warnings.push(`页面缺少必需区块「${b.label}」的占位 data-ap-block="${b.id}"，固化会被拒绝，请让设计助手补上。`);
   }
-  const readded = excludedInPage(html, approvedSpec.decisions);
+  const readded = excludedInPage(html, approvedSpec.decisions, approvedSpec.blocks);
   if (readded.length > 0) {
     warnings.push(`页面仍包含已排除的内容（${readded.join('、')}），固化会被拒绝，请让设计助手移除。`);
   }
