@@ -1207,7 +1207,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     // 说清楚的先执行；其他修改等用户选完后，由规划模型连同这句话一起处理
     const base = applyExplicitRemoval(prevSpec, turnDecisions) ?? prevSpec;
     const questions = [...resolved.choices.map(c => ({ id: '', text: c.question, decisive: true, options: c.options.map(o => ({ label: o.label })) })), ...base.questions];
-    return stopTurn(resolved.choices.map(c => c.question).join('') + '选好后再继续处理这句话里的其他修改。', {
+    return stopTurn(resolved.choices.map(c => c.question).join('') + '请在下面选择。这句话里如有其他修改，选好后一起处理。', {
       ...base, ...(decisions.length ? { decisions } : {}), pendingChoices: resolved.choices,
       questions: questions.slice(0, SPEC_LIMITS.questions).map((q, i) => ({ ...q, id: `q${i + 1}` })),
     });
