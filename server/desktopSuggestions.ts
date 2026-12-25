@@ -4,7 +4,7 @@
  */
 import type { DesktopDesignSpec, SpecReadiness } from '../src/shared/desktopSpec.ts';
 import {
-  findOperation, matchDesktopTopics, readable, type DesktopSuggestion, type DesktopSuggestions, type SuggestionInput, type TopicBlock, type TopicInput, type TopicMatch,
+  findOperation, matchDesktopTopics, readable, type DesktopSuggestion, type PickedOption, type DesktopSuggestions, type SuggestionInput, type TopicBlock, type TopicInput, type TopicMatch,
 } from '../src/shared/desktopSuggestions.ts';
 import type { DesktopWorldOption } from '../src/shared/desktopTypes.ts';
 import { reviewDesktopScope } from './desktopDataCheck.ts';
@@ -12,6 +12,8 @@ import { ReferenceLedger } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
 type Args = Record<string, string | number | string[]>;
+/** 用户给的信息：归属哪项读取、换成的来源参数，以及写进假设里的原话 */
+interface Given { read: string; args: Args; facts: string[] }
 export type Normalize = (raw: unknown, worlds: DesktopWorldOption[]) => DesktopDesignSpec;
 const MAX_OPTIONS = 8;
 const CACHE_MS = 5 * 60_000;
@@ -39,11 +41,10 @@ export function parseInputs(inputs: TopicInput[], values: Record<string, unknown
 }
 
 /** 配方 → 规格。extra 是用户给的参数，按读取归属合并进去 */
-function buildSpec(m: TopicMatch, extra: Array<{ read: string; args: Args }>, added: TopicBlock[], worlds: DesktopWorldOption[], normalize: Normalize): DesktopDesignSpec {
+function buildSpec(m: TopicMatch, extra: Given[], added: TopicBlock[], worlds: DesktopWorldOption[], normalize: Normalize): DesktopDesignSpec {
   const { topic, world, operations } = m;
   const blocks = [...added, ...topic.blocks];
-  const labels = Object.fromEntries([topic.required, ...(topic.unlocks ?? [])].flatMap((g) => g?.inputs ?? []).map((i) => [i.name, i.label]));
-  const used = extra.flatMap((e) => Object.entries(e.args).map(([k, v]) => `${labels[k] ?? k} ${Array.isArray(v) ? v.join('、') : v}`));
+  const used = extra.flatMap((e) => e.facts);
   return normalize({
     goal: topic.goal,
     sections: blocks.map((b) => b.label),
@@ -68,12 +69,41 @@ function collect(value: unknown, parts: string[]): string[] {
   return value && typeof value === 'object' ? collect((value as Record<string, unknown>)[parts[0]], parts.slice(1)) : [];
 }
 
+const segments = (path: string) => path.split('.').filter(Boolean);
+
+/** 读出候选所在的回包；没有这项读取、读取失败或来源拒绝时为空 */
+async function readOptions(reg: WorldRegistry, m: TopicMatch, read: string): Promise<Record<string, unknown> | undefined> {
+  const operation = findOperation(m.world.operations.filter(readable), read)?.id;
+  if (!operation) return undefined;
+  const r = await reg.query(m.world.worldId, { operation, arguments: { ...m.topic.reads[read] } }, { refs: new ReferenceLedger() }).catch(() => undefined);
+  return r && r.data.ok !== false ? r.data as Record<string, unknown> : undefined;
+}
+
+/** 整行候选：取出数组并换成“显示文字 + 参数” */
+async function pickedOptions(reg: WorldRegistry, m: TopicMatch, input: TopicInput): Promise<PickedOption[]> {
+  const { read, path, pick } = input.optionsFrom!;
+  const rows = segments(path).reduce<unknown>((v, k) => (v && typeof v === 'object' ? (v as Record<string, unknown>)[k] : undefined), await readOptions(reg, m, read));
+  return Array.isArray(rows) ? pick!(rows.filter((r): r is Record<string, unknown> => !!r && typeof r === 'object')) : [];
+}
+
+/** 用户填的内容 → 来源参数。整行候选要重新读一遍来源再对上，不解析用户的文字、也不信前端传来的参数 */
+async function resolveInputs(reg: WorldRegistry, m: TopicMatch, read: string, inputs: TopicInput[], values: Record<string, unknown>): Promise<Given> {
+  const args = parseInputs(inputs, values);
+  const facts = inputs.map((i) => { const v = args[i.name]; return `${i.label} ${Array.isArray(v) ? v.join('、') : v}`; });
+  for (const input of inputs) {
+    if (!input.optionsFrom?.pick) continue;
+    const hit = (await pickedOptions(reg, m, input)).find((o) => o.label === args[input.name]);
+    if (!hit) throw new SuggestionInputError(`${input.label}请从列出的选项里选`);
+    delete args[input.name];
+    Object.assign(args, hit.args);
+  }
+  return { read, args, facts };
+}
+
 async function describeInputs(reg: WorldRegistry, m: TopicMatch, inputs: TopicInput[]): Promise<SuggestionInput[]> {
   return Promise.all(inputs.map(async ({ name, label, kind, example, optionsFrom }) => {
     if (!optionsFrom) return { name, label, kind, example };
-    const operation = findOperation(m.world.operations.filter(readable), optionsFrom.read)?.id;
-    const r = operation ? await reg.query(m.world.worldId, { operation, arguments: { ...m.topic.reads[optionsFrom.read] } }, { refs: new ReferenceLedger() }).catch(() => undefined) : undefined;
-    const options = r && r.data.ok !== false ? [...new Set(collect(r.data, optionsFrom.path.split('.')))].slice(0, MAX_OPTIONS) : [];
+    const options = [...new Set(collect(await readOptions(reg, m, optionsFrom.read), segments(optionsFrom.path)))].slice(0, MAX_OPTIONS);
     return { name, label, kind, example: options[0] ?? example, ...(options.length ? { options } : {}) };
   }));
 }
@@ -83,21 +113,40 @@ const exampleValues = (inputs: SuggestionInput[]) => Object.fromEntries(inputs.m
 async function check(reg: WorldRegistry, worlds: DesktopWorldOption[], normalize: Normalize, m: TopicMatch): Promise<DesktopSuggestion> {
   const { topic, world } = m;
   const base = { id: `${topic.id}:${world.worldId}`, group: topic.group, label: topic.label, goal: topic.goal, worldId: world.worldId, worldLabel: world.label, ...(world.domainId ? { domain: world.domainId } : {}) };
-  const review = async (extra: Parameters<typeof buildSpec>[1], added: TopicBlock[] = []) => reviewDesktopScope(buildSpec(m, extra, added, worlds, normalize), worlds, reg);
+  const review = async (extra: Given[], added: TopicBlock[] = []) => reviewDesktopScope(buildSpec(m, extra, added, worlds, normalize), worlds, reg);
   let required: SuggestionInput[] | undefined;
-  let fixed: Parameters<typeof buildSpec>[1] = [];
+  let fixed: Given[] = [];
+  const segment = topic.required?.inputs.find((i) => i.optionsFrom?.pick);
+  if (topic.required && segment) {
+    // 整行候选逐个试算，只列算得出的；没列入的写明，免得用户以为来源没有
+    const { read } = topic.required;
+    const { name, label, kind } = segment;
+    const options = await pickedOptions(reg, m, segment);
+    if (!options.length) return { ...base, status: 'no_data', reason: `来源没有给出可选的${label}` };
+    const good: PickedOption[] = [];
+    const bad: string[] = [];
+    let blocker: string | undefined;
+    for (const o of options) {
+      const r = await review([{ read, args: o.args, facts: [`${label} ${o.label}`] }]);
+      if (r.state === 'ready') good.push(o); else { bad.push(o.label); blocker ??= r.blockers[0]; }
+    }
+    if (!good.length) return { ...base, status: 'no_data', reason: blocker };
+    return { ...base, status: 'verified',
+      required: [{ name, label, kind, example: good[0].label, options: good.map((o) => o.label), exampleArgs: good[0].args }],
+      ...(bad.length ? { note: `现在算不出、没有列入：${bad.join('；')}` } : {}) };
+  }
   if (topic.required) {
     required = await describeInputs(reg, m, topic.required.inputs);
     // 没有来源里的真实候选值就无从试读：如实标明，不拿示例值冒充
     if (required.some((i) => !i.options)) return { ...base, status: 'needs_input', required };
-    fixed = [{ read: topic.required.read, args: parseInputs(topic.required.inputs, exampleValues(required)) }];
+    fixed = [await resolveInputs(reg, m, topic.required.read, topic.required.inputs, exampleValues(required))];
   }
   const readiness = await review(fixed);
   if (readiness.state !== 'ready') return { ...base, status: 'no_data', reason: readiness.blockers[0], ...(required ? { required } : {}) };
   const unlocks: NonNullable<DesktopSuggestion['unlocks']> = [];
   for (const u of topic.unlocks ?? []) {
     const inputs = await describeInputs(reg, m, u.inputs);
-    const proof = await review([...fixed, { read: u.read, args: parseInputs(u.inputs, exampleValues(inputs)) }], u.blocks);
+    const proof = await review([...fixed, await resolveInputs(reg, m, u.read, u.inputs, exampleValues(inputs))], u.blocks);
     if (proof.state === 'ready') unlocks.push({ id: u.id, provide: u.provide, gain: u.gain, inputs });
   }
   return { ...base, status: 'verified', ...(required ? { required } : {}), ...(unlocks.length ? { unlocks } : {}) };
@@ -135,12 +184,12 @@ export async function startSuggestion(reg: WorldRegistry, worlds: DesktopWorldOp
   if (!match) throw new SuggestionInputError('这条建议依赖的接口已变化，请重新选择');
   const { topic } = match;
   const values = req.inputs ?? {};
-  const extra: Parameters<typeof buildSpec>[1] = [];
+  const extra: Given[] = [];
   const added: TopicBlock[] = [];
-  if (topic.required) extra.push({ read: topic.required.read, args: parseInputs(topic.required.inputs, values) });
+  if (topic.required) extra.push(await resolveInputs(reg, match, topic.required.read, topic.required.inputs, values));
   for (const u of topic.unlocks ?? []) {
     if (!req.unlocks?.includes(u.id)) continue;
-    extra.push({ read: u.read, args: parseInputs(u.inputs, values) });
+    extra.push(await resolveInputs(reg, match, u.read, u.inputs, values));
     added.push(...u.blocks);
   }
   const spec = buildSpec(match, extra, added, worlds, normalize);

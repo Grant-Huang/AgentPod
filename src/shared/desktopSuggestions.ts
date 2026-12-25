@@ -36,7 +36,40 @@ export interface TopicInput {
   /** 告诉用户怎么填；有 optionsFrom 时会换成来源里的真实值 */
   example: string;
   /** 从同一来源读出可选值（字段路径经过数组时逐项展开），既当例子也当候选；read 可以不在主题的 reads 里 */
-  optionsFrom?: { read: string; path: string };
+  optionsFrom?: {
+    read: string;
+    path: string;
+    /** 候选是整行记录、一项对应多个来源参数时用：path 指向数组，这里把各行换成“显示文字 + 参数”。name 此时只是表单字段名 */
+    pick?: (rows: Array<Record<string, unknown>>) => PickedOption[];
+  };
+}
+
+export interface PickedOption {
+  label: string;
+  args: Record<string, string | number>;
+}
+
+/** 规格段最多逐个试算这么多，避免特性很多时拖慢清单、触发来源限频 */
+const MAX_SEGMENTS = 12;
+
+/**
+ * 规格明细 → “特性 + 规格版本”候选。规格中途改版后，跨版本的数据不能合算过程能力，所以每段各算各的。
+ * 较新的版本在前；每个特性的最新一段不写结束分钟，让它随业务滚动。
+ */
+export function specSegments(rows: Array<Record<string, unknown>>): PickedOption[] {
+  const segments = rows.flatMap((r) => (typeof r.characteristic === 'string' && typeof r.from_minute === 'number' && typeof r.to_minute === 'number'
+    ? [{ row: r, name: r.characteristic, from: r.from_minute, to: r.to_minute }] : []));
+  segments.sort((a, b) => b.from - a.from || a.name.localeCompare(b.name));
+  const out = new Map<string, PickedOption>();
+  for (const s of segments) {
+    const later = segments.filter((o) => o.name === s.name && o.from > s.from).map((o) => o.from);
+    const { spec_revision: revision, lower, upper, unit } = s.row;
+    const label = `${s.name} · 规格版本 ${revision ?? '未知'} · ${lower ?? '无下限'}～${upper ?? '无上限'}${unit ? ` ${unit}` : ''}`;
+    // 来源的结束分钟不含当刻，加 1 才能取到最后一条；但不能越过下一版的起点
+    const end: Record<string, number> = later.length ? { to_minute: Math.min(s.to + 1, ...later) } : {};
+    if (!out.has(label)) out.set(label, { label, args: { characteristic: s.name, from_minute: s.from, ...end } });
+  }
+  return [...out.values()].slice(0, MAX_SEGMENTS);
 }
 
 /** “如果你能提供 X，我还能 Y”：一组要同时给出的信息，以及给出后新增的区块 */
@@ -184,9 +217,23 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'specs', label: '各特性规格与样本量', read: 'quality_measurements@1', type: 'list', path: 'data.specs',
         columns: { characteristic: '特性', lower: '规格下限', upper: '规格上限', count: '样本量', unit: '单位' } },
     ],
-    unlocks: [{ id: 'capability', provide: '要细看的尺寸特性', gain: '算出它的过程能力 Cpk 和 Ppk', read: 'quality_spc@1',
-      inputs: [{ name: 'characteristic', label: '尺寸特性', kind: 'text', example: 'width', optionsFrom: { read: 'quality_measurements@1', path: 'specs.characteristic' } }],
-      blocks: [num('cpk', 'Cpk', 'quality_spc@1', 'data.capability.cpk'), num('ppk', 'Ppk', 'quality_spc@1', 'data.capability.ppk')] }] },
+  },
+  // 单独成一条，不并进“过程是否受控”：两者读同一个接口，合在一起会把不良率控制图也锁在某一段规格的时间里
+  { id: 'process-capability', group: '质量', label: '尺寸做得稳吗（Cpk）', goal: '质量工程师判断某个尺寸在这版规格下能不能稳定做合格',
+    reads: { 'quality_spc@1': {} },
+    required: { read: 'quality_spc@1', inputs: [
+      { name: 'spec_segment', label: '尺寸特性和规格版本', kind: 'text', example: 'width · 规格版本 1 · 9980～10020 um', optionsFrom: { read: 'quality_measurements@1', path: 'specs', pick: specSegments } },
+    ] },
+    blocks: [
+      num('cpk', 'Cpk（组内波动）', 'quality_spc@1', 'data.capability.cpk'),
+      num('ppk', 'Ppk（整体波动）', 'quality_spc@1', 'data.capability.ppk'),
+      num('mean', '均值', 'quality_spc@1', 'data.capability.mean'),
+      num('lcl', '控制下限', 'quality_spc@1', 'data.control_limits.lcl'),
+      num('ucl', '控制上限', 'quality_spc@1', 'data.control_limits.ucl'),
+      { id: 'subgroups', label: '各子组均值', read: 'quality_spc@1', type: 'list', path: 'data.chart.points',
+        columns: { subgroup: '子组', value: '均值', n: '样本数', beyond_limit: '超限' },
+        chart: { kind: 'trend', label: 'subgroup', series: [{ key: 'value', label: '子组均值' }] } },
+    ] },
   { id: 'lot-trace', group: '质量', label: '问题批次影响了谁', goal: '质量主管从一个批次查上下游，决定隔离范围',
     reads: { 'lot_genealogy@1': {} },
     required: { read: 'lot_genealogy@1', inputs: [
@@ -273,6 +320,8 @@ export interface DesktopSuggestion {
   status: 'verified' | 'needs_input' | 'no_data';
   reason?: string;
   required?: SuggestionInput[];
+  /** 有候选项算不出、没有列入时的说明 */
+  note?: string;
   /** 只列用示例值真实算出过结果的 */
   unlocks?: Array<{ id: string; provide: string; gain: string; inputs: SuggestionInput[] }>;
 }
@@ -283,6 +332,8 @@ export interface SuggestionInput {
   kind: TopicInput['kind'];
   example: string;
   options?: string[];
+  /** 示例对应的来源参数；选项一项对应多个参数时才有，供设计模型直接填写 */
+  exampleArgs?: Record<string, string | number>;
 }
 
 /** 模型提出、已由服务端试读通过的分析。规格留在服务端，点开时按 id 取出并重新试读 */
@@ -375,7 +426,7 @@ export function pickSuggestions(
 export function formatSuggestionsForPrompt(s: DesktopSuggestions): string {
   const usable = s.ready.filter((r) => r.status !== 'no_data');
   if (!usable.length) return '';
-  const ask = (inputs: SuggestionInput[]) => inputs.map((i) => `${i.label}（参数 ${i.name}，例如 ${i.example}）`).join('、');
+  const ask = (inputs: SuggestionInput[]) => inputs.map((i) => `${i.label}（${i.exampleArgs ? `例如 ${i.example}，对应参数 ${JSON.stringify(i.exampleArgs)}` : `参数 ${i.name}，例如 ${i.example}`}）`).join('、');
   return [
     '## 按已接入能力可做的分析（服务端已用真实数据核验）',
     ...usable.flatMap((r) => [
