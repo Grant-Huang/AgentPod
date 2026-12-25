@@ -7,6 +7,7 @@ import { getWorkbookSession } from './excelToSql.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import { documentOutput, documentOutputs } from './exec/documentPlan.ts';
 import { prepareReuse, recordQuery, reuseSummary } from './exec/queryReuse.ts';
+import { runSplitAnalysis } from './harness/analysis.ts';
 import { exportFinalDraft, runChapterDelivery } from './harness/chapters.ts';
 import type { HarnessContext, HarnessParams } from './harness/context.ts';
 import { finishRun } from './harness/finalAnswer.ts';
@@ -259,6 +260,8 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
   };
 
   if (await runChapterDelivery(ctx, run, { history, checkpoint, matchedSkills, skipDag, disabledSet })) return;
+
+  if (await runSplitAnalysis(ctx, run, { history, matchedSkills, disabledSet })) return;
 
   // 追问合并重做：沿用旧任务查到的数据（隔离模式不带；设备清单有自己的取数步骤，不带世界数据）
   const reused = await prepareReuse(enterpriseAssets === 'none' ? undefined : params.reusedQueries, {

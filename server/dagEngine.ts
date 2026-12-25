@@ -1,6 +1,7 @@
 import { recordQuery, type PreparedQueries, type QueryRecord } from './exec/queryReuse.ts';
 import { nativeRuntime } from './thinking.ts';
 import { sumUsage } from '../src/shared/tokenUsage.ts';
+import { sessionRules } from '../src/shared/desktopReadLog.ts';
 import { traceStage } from './observability.ts';
 import { throwIfAborted } from './exec/abort.ts';
 import path from 'path';
@@ -1156,8 +1157,9 @@ function buildCompactContextBlock(
   contextConfig?: SessionContextConfig
 ): string {
   const parts: string[] = [];
-  if (contextConfig?.customInstructions?.trim()) {
-    parts.push(`## 用户规则与记忆\n${contextConfig.customInstructions.trim()}`);
+  const rules = sessionRules(contextConfig);
+  if (rules) {
+    parts.push(`## 用户规则与记忆\n${rules}`);
   }
   if (tables.length > 0) {
     parts.push(

@@ -7,6 +7,7 @@ import type {
   TableProfile,
   UploadedDocumentContext,
 } from '../../src/shared/types.ts';
+import { sessionRules } from '../../src/shared/desktopReadLog.ts';
 import { describeToday } from '../clock.ts';
 import { documentBrief } from '../exec/documentPlan.ts';
 import { MERMAID_SYNTAX_BRIEF } from '../mermaidRules.ts';
@@ -327,9 +328,8 @@ export function buildHarnessSystemPrompt(params: {
       ? `## 上下文文档（按需片段）\n${DOCUMENT_ANSWER_RULES}\n\n${buildDocumentsPrompt(docs, queryText, workflow, params.docBudget)}`
       : '';
 
-  const customInstrSection = contextConfig?.customInstructions?.trim()
-    ? `\n## 会话规则\n${contextConfig.customInstructions.trim()}`
-    : '';
+  const rules = sessionRules(contextConfig);
+  const customInstrSection = rules ? `\n## 会话规则\n${rules}` : '';
 
   const rollingSummarySection = rollingSummary?.trim()
     ? `\n## 历史对话滚动摘要\n${rollingSummary.trim()}`

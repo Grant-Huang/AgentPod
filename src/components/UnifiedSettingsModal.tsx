@@ -1979,6 +1979,24 @@ export function UnifiedSettingsModal({
                       </label>
                     </div>
 
+                    <div className="flex items-center justify-between gap-4">
+                      <div>
+                        <div className="text-xs font-medium text-slate-800">取数与分析分段（试验）</div>
+                        <p className="text-xs text-slate-500 mt-0.5">
+                          分析原因、给建议或写短报告时，先取齐数据并检查，再单独写分析；材料不够会先停下来问您。会多调用几次模型
+                        </p>
+                      </div>
+                      <label className="inline-flex items-center gap-2 cursor-pointer text-xs font-medium text-slate-800 whitespace-nowrap">
+                        <input
+                          type="checkbox"
+                          checked={Boolean(draft.splitAnalysis)}
+                          onChange={(e) => applyGatewaySettings((d) => ({ ...d, splitAnalysis: e.target.checked || undefined }))}
+                          className="rounded border-slate-300 text-blue-600 focus:ring-blue-500"
+                        />
+                        <span>启用分段</span>
+                      </label>
+                    </div>
+
                     <details className="text-xs text-slate-700">
                       <summary className="cursor-pointer font-medium">高级超时设置（秒 · 仅 Native / 网关任务）</summary>
                       <p className="my-2">对新任务生效。留空使用默认值，部署环境变量优先。仅适用于 Native / 网关任务，不适用于 Pi SDK。</p>

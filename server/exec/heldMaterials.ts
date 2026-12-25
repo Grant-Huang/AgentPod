@@ -21,6 +21,6 @@ export function expandContinue(prompt: string, history: { role: string; content:
   return asked.includes('“' + CONTINUE + '”') && original ? withoutContinue(original.content) + APPENDED : prompt;
 }
 
-export const heldMessage = (issues: string[]) =>
-  '材料还不够，先停下来请您决定，报告还没有开始写：\n\n' + issues.map((x) => '- ' + x).join('\n') +
-  '\n\n如果接受这些限制，回复“' + CONTINUE + '”，报告会写明这些问题。也可以先补数据或核对口径，再重新发送原来的要求。';
+export const heldMessage = (issues: string[], work: '报告' | '分析' = '报告') =>
+  '材料还不够，先停下来请您决定，' + work + '还没有开始写：\n\n' + issues.map((x) => '- ' + x).join('\n') +
+  '\n\n如果接受这些限制，回复“' + CONTINUE + '”，' + work + '会写明这些问题。也可以先补数据或核对口径，再重新发送原来的要求。';
