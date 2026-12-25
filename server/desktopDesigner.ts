@@ -957,9 +957,9 @@ export async function proposeDesignSuggestions(reg: WorldRegistry, endpoint: Mod
   const policy = DESKTOP_MODEL_POLICY.designTurn;
   const selected = designEndpoint(endpoint);
   let usage: TokenUsage | undefined;
-  const worlds = await listDesktopWorldOptions(reg);
+  const [worlds, full] = [await listDesktopWorldOptions(reg), await listDesktopWorldOptions(reg, { fullFields: true })];
   const proposals = await generateProposals(reg, worlds, normalizeSpec, async () => {
-    const prompts = proposalPrompts(worlds, await listDesktopWorldOptions(reg, { fullFields: true }));
+    const prompts = proposalPrompts(worlds, full);
     const contextWindow = await resolveContextWindow(endpoint, policy.tier) ?? policy.defaultContextWindow;
     // 说明尽量给全；放不下就换更简略的一份，再放不下才缩小输出额度（高推理的思考也占输出）
     const sizes = await Promise.all(prompts.map(async (text) => (endpoint.provider === 'local' && invokeModel === invokeGatewayModel
@@ -985,7 +985,7 @@ export async function proposeDesignSuggestions(reg: WorldRegistry, endpoint: Mod
       logDesktopDesignFailure('suggest', endpoint, error, { usage, modelCalls: 1, finishReason: response.finishReason });
       throw new SuggestionInputError(response.finishReason === 'length' ? '模型输出被长度上限截断，没有得到完整的提议，请再试一次' : '模型没有返回可用的提议，请再试一次');
     }
-  });
+  }, full);
   return {
     proposals,
     ...(usage ? { usage, usageBreakdown: [{ ...usage, provider: endpoint.provider, modelId: endpoint.modelId, tier: policy.tier, calls: 1 }] satisfies ModelTokenRecord[] } : {}),
