@@ -117,7 +117,7 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
   } else if (type === 'checks') {
     spec = {
       type, ...head,
-      checks: list(root.checks, 2, 6, 'checks（检查项）').map((c, i) => {
+      checks: list(root.checks, 2, 8, 'checks（检查项）').map((c, i) => {
         const o = obj(c);
         const at = `第 ${i + 1} 项检查的`;
         return { title: take(o.title, 20, at + ' title', true), detail: take(o.detail, PROSE, at + ' detail'), fail: take(o.fail, PROSE, at + ' fail（不通过的去向）') };
