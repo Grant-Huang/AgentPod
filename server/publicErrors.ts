@@ -32,6 +32,9 @@ export function upstreamHint(status: number | undefined, body: string): string {
     return '输入超过了模型的上下文长度，请缩短内容、减少附件或换用上下文更长的模型';
   }
   if (quotaExhausted(body)) return STATUS_HINT[402];
+  if (/敏感内容|不安全或敏感|content[ _](?:filter|policy)|content management policy/i.test(body)) {
+    return '服务商的内容审核中止了本次请求，请调整提问或检索范围，或换用其他服务商的模型';
+  }
   if (status !== undefined && STATUS_HINT[status]) return STATUS_HINT[status];
   if (status !== undefined && status >= 500) return '服务暂时不可用，请稍后重试';
   return '服务返回了错误，请稍后重试；详情见服务日志';

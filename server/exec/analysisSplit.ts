@@ -11,7 +11,7 @@ import { CITATION_RULES, citationIndex, DATA_RULES, docLabel, normalizeCitations
 import { wantedSources, type MaterialKind } from './documentPlan.ts';
 import { digestOf } from './evidenceManifest.ts';
 import { recheckEvidence } from './evidencePack.ts';
-import { asksAboutPlantEntities } from './router.ts';
+import { asksAboutPlantEntities } from '../world/planAnswer.ts';
 
 const CAUSE = /为什么|为何|怎么回事|根因|归因|诊断|影响因素|(?:导致|造成|引起)|原因(?!代码|编码|编号|分类|类别|字段)/;
 const ADVICE = /建议|对策|改进|改善|怎么办|(?:如何|怎么|怎样)(?:解决|提升|提高|降低|减少|优化|避免)/;

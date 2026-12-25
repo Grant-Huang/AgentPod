@@ -4,7 +4,7 @@ import { MEMORY_TOOL_HINT_RE, SOUL_TOOL_HINT_RE } from '../cognitionIntent.ts';
 import { wantsWebSources } from '../exec/documentPlan.ts';
 import { getEnabledToolIds } from '../skills.ts';
 import { WORLD_TOOL_NAMES, hasConfiguredWorlds } from '../world/index.ts';
-import { WORLD_PROMPT_RE } from '../world/planAnswer.ts';
+import { asksAboutWorld } from '../world/planAnswer.ts';
 
 export function selectToolsForWorkflow(
   workflow: IntentKind,
@@ -49,7 +49,8 @@ export function selectToolsForWorkflow(
 
   // 外部系统（世界）：只有配置了世界清单才暴露；通用问答与自定义技能工作流默认带上，其余工作流按关键词触发
   if (enterpriseAssets !== 'none' && hasConfiguredWorlds()) {
-    const mentionsWorld = WORLD_PROMPT_RE.test(prompt);
+    // 与路由同一条现场词规则：一句话里既问新闻又问工厂时，联网与世界工具都要给，否则工厂那半句会被答成“没有接入”
+    const mentionsWorld = asksAboutWorld(prompt);
     if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
       toolSet.add('record_gap');

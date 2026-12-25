@@ -55,10 +55,36 @@ describe('区块核验内核', () => {
     }
   });
 
+  it('嵌套的同名明细数组是业务数据：按工序分层不当成信封里的操作编号（#271 第 3 项）', () => {
+    const data = { operation: 'x.read', layers: { operation: [{ key: 'inspection', defective_quantity: 5 }] } };
+    const layered = desktopBlockEngine.evaluateBlock(list('data.layers.operation', ['key', 'defective_quantity']), root(data));
+    assert.equal(layered.ok, true, layered.reason);
+    // 路径停在上一层时，提示里给出下面的明细路径
+    const upper = desktopBlockEngine.evaluateBlock(list('data.layers', ['key']), root(data));
+    assert.equal(upper.state, 'type_error');
+    assert.match(upper.reason ?? '', /可用明细：data\.layers\.operation/);
+    // 信封里的标量，以及顶层同名字段，仍然不能当业务数据
+    assert.equal(desktopBlockEngine.evaluateBlock(num('data.operation'), root(data)).state, 'metadata_only');
+    assert.equal(desktopBlockEngine.evaluateBlock(list('data.source', ['a']), root({ source: [{ a: 1 }] })).state, 'metadata_only');
+    assert.equal(desktopBlockEngine.evaluateBlock(num('data.page.limit'), root({ page: { limit: 5 } })).state, 'metadata_only');
+  });
+
+  it('比率缺分母字段时指出分母，不怪到分子头上（#271 第 3 项）', () => {
+    const r = desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'ratio', field: 'bad', denominator: 'shipped' } }), root({ items: [{ bad: 3 }] }));
+    assert.equal(r.state, 'missing_path');
+    assert.match(r.reason ?? '', /分母字段「shipped」在回包里不存在（可用列：bad）/);
+    const empty = desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'ratio', field: 'bad', denominator: 'n' } }), root({ items: [{ bad: 3, n: null }] }));
+    assert.equal(empty.state, 'all_null');
+  });
+
   it('列部分缺失也不放行：不能只有一列读对', () => {
     const r = desktopBlockEngine.evaluateBlock(list('data.items', ['a', 'ghost']), root({ items: [{ a: 1 }] }));
     assert.equal(r.ok, false);
     assert.match(r.reason ?? '', /ghost/);
+    // 原因里带真实列名，规划下一轮不用再猜；只有名称，没有数值
+    const wrong = desktopBlockEngine.evaluateBlock(list('data.items', ['operation']), root({ items: [{ key: 'SECRET-1', qty: 5 }] }));
+    assert.match(wrong.reason ?? '', /可用列：key、qty/);
+    assert.doesNotMatch(wrong.reason ?? '', /SECRET-1/);
   });
 
   it('用户确认过的可选区块允许空状态，且必须写明原因；没确认就不行', () => {
@@ -283,7 +309,7 @@ describe('宿主核验判定：页面自报不被采信', () => {
 
 const OP = 'mes.planning.read_orders';
 let current: Record<string, unknown> = {};
-function registry() {
+function registry(extraOperations: object[] = [], parameters: object[] = []) {
   const reg = new WorldRegistry();
   reg.register({ worldId: 'mes', label: 'MES', backend: {
     async capabilities() {
@@ -292,8 +318,8 @@ function registry() {
         card: {
           cardVersion: '1.2', cardRevision: 'rev1', domain: { id: 'mes', label: '制造' },
           source: { system: 'test', label: 'MES', instance: 'line-01', version: '1', mappingVersion: '1' },
-          identifiers: [], operations: [{ id: OP, label: '工单', capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }],
-        },
+          identifiers: [], operations: [{ id: OP, label: '工单', capability: 'planning', kind: 'query', status: 'enabled', parameters }, ...extraOperations],
+        } as never,
       };
     },
     async observe() { throw new Error('unexpected'); },
@@ -364,6 +390,22 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     assert.equal(readiness.scope, undefined);
     assert.ok(readiness.blockers.some((b) => b.includes('在制工单') && b.includes('data.rows')), readiness.blockers.join('|'));
     assert.equal(readiness.blocks?.[0].ok, false);
+  });
+
+  it('读了却没有区块的接口拦下并点名；只给别的接口供参数的上游查询除外（#271 第 3 项）', async () => {
+    const extra = (id: string) => ({ id, label: id, capability: 'planning', kind: 'query', status: 'enabled', parameters: [] });
+    const review = async (r: WorldRegistry, other: string) => {
+      const worlds = await listDesktopWorldOptions(r);
+      const raw = rawSpec([block('data.items')]) as { bindings: object[] };
+      return reviewDesktopScope(normalizeSpec({ ...raw, bindings: [{ worldId: 'mes', operationId: other, label: '良率接口', reason: 'r' }, ...raw.bindings] }, worlds), worlds, r);
+    };
+    const lone = await review(registry([extra('mes.planning.read_yield')]), 'mes.planning.read_yield');
+    assert.equal(lone.state, 'blocked');
+    assert.ok(lone.blockers.some((b) => b.includes('mes.planning.read_yield') && b.includes('没有对应的可核验区块')), lone.blockers.join('|'));
+    // 上游：工单查询的 line 参数取自它的返回
+    const upstream = registry([extra('mes.planning.list_lines')], [{ name: 'line', type: 'string', required: false, from: { operation: 'mes.planning.list_lines', field: 'items.order_no' } }]);
+    const fed = await review(upstream, 'mes.planning.list_lines');
+    assert.ok(!fed.blockers.some((b) => b.includes('没有对应的可核验区块')), fed.blockers.join('|'));
   });
 
   it('读错字段的候选：verify-preview 与直接提交固化都返回 409，桌面数不变（#255 复现）', async () => {

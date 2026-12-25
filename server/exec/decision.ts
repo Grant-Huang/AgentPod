@@ -1,6 +1,7 @@
 import type { FastRouteContext } from './router.ts';
 import type { RouteLogEntry, RouteTarget } from '../../src/shared/types.ts';
 import { documentOutput } from './documentPlan.ts';
+import { asksAboutWorld } from '../world/planAnswer.ts';
 
 export const tiers = {
   answer: 'complete',
@@ -106,6 +107,12 @@ export function planBudget(
     !!ctx.dagHit ||
     !!ctx.customSkillHit ||
     /长文|分章|深度报告/.test(ctx.prompt);
+  // 查外部世界的固定开销大：能力卡片每一步都随上下文重发，一次“列来源 → 看卡片 → 查班次 → 查达成”
+  // 实测要 3.4 万到 5.3 万 Token，M 档必然在回答之前耗尽（#271 第 4 项）。
+  // Direct 判定的短追问（如只回一句“LINE-A”）自己不含现场词，但仍在查同一个世界，也按 L 档。
+  const readsWorld =
+    !!ctx.worldsConfigured &&
+    (rule === 'world_query' || rule === 'direct_model' || rule === 'direct_failure' || asksAboutWorld(ctx.prompt));
   const kind: Kind =
     target === 'pi'
       ? 'explore'
@@ -123,7 +130,7 @@ export function planBudget(
         ? 'S'
         : kind === 'explore'
           ? 'XL'
-          : large || model?.budget_class === 'L'
+          : large || readsWorld || model?.budget_class === 'L'
             ? 'L'
             : 'M';
   const samples = history

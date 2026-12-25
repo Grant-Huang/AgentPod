@@ -10,7 +10,8 @@ import path from 'node:path';
 import { after, before, describe, it } from 'node:test';
 import type { GatewaySettings, StreamEvent } from '../src/shared/types.ts';
 import { DEFAULT_GATEWAY_SETTINGS } from '../src/shared/types.ts';
-import { asksAboutPlantEntities, fastRoute } from '../server/exec/router.ts';
+import { fastRoute } from '../server/exec/router.ts';
+import { asksAboutPlantEntities } from '../server/world/planAnswer.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
 
 process.env.AGENTPOD_TASKS_FILE = ''; // 测试不读写持久化文件
@@ -34,6 +35,15 @@ describe('fastRoute：已配置外部世界 + 业务实体 → native', () => {
   it('不含具体对象的现场问法也走 native（"宁可慢不可错"）', () => {
     for (const p of ['今天一线的人手够不够', '这个班次的产能能不能满足计划', '哪条产线今天停机最多', '明天怎么排班']) {
       assert.equal(fastRoute({ prompt: p, tables: [], docs: [], worldsConfigured: true })?.target, 'native', p);
+    }
+  });
+
+  it('“上一班”“我们工厂”是现场问题，同形的日常说法不算（#271 第 4 项）', () => {
+    for (const p of ['上一班的产量达成率是多少？', '上个班做了多少件', '过去24小时和今天的不良数量能对上吗', '当班不良有多少', '我们工厂今天做了多少件', '本厂昨天交付如何']) {
+      assert.equal(fastRoute({ prompt: p, tables: [], docs: [], worldsConfigured: true })?.target, 'native', p);
+    }
+    for (const p of ['上一班车几点开', '这个药有什么不良反应', '上班路上听什么好', '上一班飞机晚点了', '本厂商的保修政策怎么写', '上个班级的同学聚会']) {
+      assert.equal(asksAboutPlantEntities(p), false, p);
     }
   });
 

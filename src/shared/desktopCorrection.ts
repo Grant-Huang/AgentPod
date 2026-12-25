@@ -89,7 +89,7 @@ export function samePlanningShape(a: SpecShape, b: SpecShape): boolean {
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 }
 
-/** 与上轮签名反馈同一上限：最多 24 个字段名，每个最多 80 字。 */
+/** 按钮文案里最多列 24 个字段名，每个最多 80 字；完整清单由服务端的上轮签名反馈带给规划。 */
 const FEEDBACK_FIELD_LIMIT = 24;
 const FEEDBACK_FIELD_CHARS = 80;
 

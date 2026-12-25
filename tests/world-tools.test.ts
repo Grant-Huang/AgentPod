@@ -238,6 +238,12 @@ describe('world 工具（真实 stdio 子进程）', () => {
     // 错误：未注册世界 / 瞎编游标 / 不支持的对象类型，全部 ok:false + 错误码，不抛异常
     const noWorld: any = await runWorldTool('world_observe', { world_id: 'nope', object_type: 'work_order' });
     assert.deepEqual([noWorld.ok, noWorld.code], [false, 'ACCESS_DENIED']);
+    // 漏填 world_id 是参数问题，不能报成“无权访问”，否则模型会让用户去查授权（#271 第 4 项）
+    for (const tool of ['world_describe', 'world_observe', 'world_poll', 'world_query'] as const) {
+      const missing: any = await runWorldTool(tool, { operation: 'x', object_type: 'work_order', cursor: 'c' });
+      assert.deepEqual([missing.ok, missing.code], [false, 'INVALID_ARGUMENT'], tool);
+      assert.match(missing.error, /world_id/);
+    }
     const fake: any = await runWorldTool('world_poll', { world_id: 'w', cursor: '3' });
     assert.deepEqual([fake.ok, fake.code], [false, 'ACCESS_DENIED'], '不是本世界发出的游标被拒');
     const badType: any = await runWorldTool('world_observe', { world_id: 'w', object_type: 'secret' });

@@ -154,8 +154,10 @@ export async function readChatCompletionStream(
   const handleLine = (raw: string): void => {
     const line = raw.trim();
     if (!line || line.startsWith(':')) return; // 空行与心跳注释
-    if (!line.startsWith('data:')) return;
-    const payload = line.slice(5).trim();
+    // 智谱在内容审核中止输出时，直接写一行不带 data: 前缀的 {"error":…}。
+    // 忽略它就会误报成“断开了连接”，让人去查网络（#271 第 4 项）
+    if (!line.startsWith('data:') && !/^\{\s*"error"/.test(line)) return;
+    const payload = line.startsWith('data:') ? line.slice(5).trim() : line;
     if (payload === '[DONE]') { sawDone = true; return; }
     let json: {
       error?: { message?: string } | string;

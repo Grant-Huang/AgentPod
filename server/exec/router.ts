@@ -12,6 +12,7 @@ import type { RoutingRuleId } from '../../src/shared/routingReport.ts';
  */
 import type { RouteTarget, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { MEMORY_SAVE_INTENT_RE, SOUL_UPDATE_INTENT_RE } from '../cognitionIntent.ts';
+import { asksAboutPlantEntities } from '../world/planAnswer.ts';
 
 export interface FastRouteContext {
   hasHistory?: boolean;
@@ -62,19 +63,6 @@ const NATIVE_HINTS: { re: RegExp; reason: string; ruleId: RoutingRuleId }[] = [
 // ── 已配置外部世界时：提问涉及具体的产线 / 班次 / 工序等业务实体，必须查世界才能如实回答 ──
 // Direct 是单次调用、没有工具面：这类问题交给它，小模型只能凭空编出 SQL 表与字段（issue #122），
 // 比慢更糟。所以由确定性规则直接升到 Native，不靠 Direct 自己判断。
-/** 工厂现场的业务词：产线、班次、班组、工位、工序、节拍、产能、人手、排班…… */
-const PLANT_TERMS = /(产线|生产线|班次|班组|工位|工段|工序|节拍|产能|人手|排班|人员配置|在制|换型|停机)/;
-/** 具体到某个对象：形如 LINE-A / WA-VMC-A 的编号、ISO 日期、带量词的数量（115 件） */
-const CONCRETE_ENTITY = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}|\d+\s*(?:件|台|个|套|人|pcs)/i;
-/** 纯概念解释的开头（"什么是节拍时间"）：没有具体对象时不强制查世界 */
-const EXPLAIN_LEAD = /^(请)?(解释|什么是|为什么|怎么理解|如何理解|简述|概括|翻译|润色)/;
-
-export function asksAboutPlantEntities(text: string): boolean {
-  if (!PLANT_TERMS.test(text)) return false;
-  const concrete = CONCRETE_ENTITY.test(text);
-  return concrete || !EXPLAIN_LEAD.test(text);
-}
-
 /** Direct 层允许处理的最大输入字数；超过该长度（即使是翻译/摘要）一律升级 */
 export const DIRECT_MAX_PROMPT_CHARS = 1000;
 
