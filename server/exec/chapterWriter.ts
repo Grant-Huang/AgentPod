@@ -26,6 +26,7 @@ import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterF
 import {
   MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
   promptRounds, readingBlocks, READ_BLOCK_CHARS, SHORT_SOURCE_CHARS, unquoteUnverified, unsourcedNumbers,
+  dropLineMarks, lineMarks,
 } from './sourceFidelity.ts';
 import {
   CITATION_RULES, DATA_RULES, citationIndex, docLabel, hasCitation, needsCitations, normalizeCitations, referencesHtml, referencesMarkdown, stripCitations,
@@ -1330,13 +1331,12 @@ export async function writeChapters(p: {
           throw Error('本章正文重复');
         const prose = b.paragraphs.join('\n\n');
         const counts = countMismatches(prose);
-        // 给模型看的原文带行号，读者看不懂；原文里本来就有的编号除外
-        const marks = docs.length ? (prose.match(/(?<![A-Za-z0-9])L\d{2,}(?![A-Za-z0-9])/g) ?? []).filter((x) => !docs.some((d) => d.fullText.includes(x))) : [];
+        const marks = lineMarks(prose, docs);
         const problem =
           plan.visual && b.flow.length < 2 ? '本章缺少图示要点'
           // 没挂要点的开场或结尾章可以不标
           : citing && c.cards.length && !hasCitation(prose) ? '本章没有用 [资料N] 标注来源'
-          : marks.length ? '正文出现了内部行号 ' + [...new Set(marks)].slice(0, 5).join('、')
+          : marks.length ? '正文出现了内部行号 ' + marks.slice(0, 5).join('、')
           : counts.length ? '数量与清单不一致：' + counts.slice(0, 3).join('；')
           : '';
         if (problem && !imperfect) {
@@ -1398,7 +1398,7 @@ export async function writeChapters(p: {
   // 业务数据里的合计、占比常由计算得来，代码查不到出处不等于编造：不自动删，交付时列出
   const strict = !internal;
   /** 章末结论被删空：按留下的句子重拟一句，并复查章名；重拟不成就不写结论 */
-  const reconclude = async (i: number, section: Body, removed: string[], reviewer: NonNullable<Stage['review']>) => {
+  const reconclude = async (i: number, section: Body, removed: string[], reviewer: NonNullable<Stage['review']>, had = true) => {
     const own = current.outline[i];
     const left = sentenceUnits(section);
     const made = auditStopped || !left.length ? null : await optional(ask(
@@ -1409,7 +1409,7 @@ export async function writeChapters(p: {
     // 分篇交付的章名带着篇名前缀，不能改
     if (made?.heading && !plan.pieces) own.heading = plainHeading(made.heading);
     own.claim = section.takeaway || undefined;
-    state.reviewed.push('第 ' + (i + 1) + ' 章原来的结论没有依据，' + (section.takeaway ? '已按留下的内容重拟' : '已去掉'));
+    state.reviewed.push('第 ' + (i + 1) + ' 章' + (had ? '原来的结论没有依据，' : '没有写结论，') + (section.takeaway ? '已按' + (had ? '留下' : '正文') + '的内容' + (had ? '重拟' : '补上') : had ? '已去掉' : '也没能补上'));
   };
   /** 逐句核对第 i 章：每句都要指明依据，没有依据的由代码删掉，说错的只换那一句 */
   const verifySection = async (i: number, reviewer: NonNullable<Stage['review']>) => {
@@ -1455,7 +1455,8 @@ export async function writeChapters(p: {
       state.gaps.push({ topic: current.outline[i].heading || current.outline[i].focus, missing: '资料里能确认的内容很少，只列出了这些' });
     }
     if (next.flow.some((x) => unsourcedNumbers(x, docs, prompt).length)) next.flow = [];
-    if (section.takeaway.trim() && !next.takeaway) await reconclude(i, next, edited.removed, reviewer);
+    // 结论被删空，或写作时就漏了结论
+    if (!next.takeaway.trim()) await reconclude(i, next, edited.removed, reviewer, Boolean(section.takeaway.trim()));
     current.sections[i] = next;
     state.dropped.push(...edited.removed.map((x, k) => ({ chapter: i, text: x, after: edited.after[k] })));
     // 已经停掉审核时，停止原因另有说明，不逐章重复
@@ -1646,6 +1647,15 @@ export async function writeChapters(p: {
       save();
     }
   }
+  // 写作时提醒过仍留下的，和后来改句子带进来的内部行号，定稿时由代码去掉
+  draft.sections.forEach((s, i) => {
+    if (current.outline[i].keep !== undefined || !lineMarks([bodyText(s), ...s.flow].join('\n'), docs).length) return;
+    const clean = (x: string) => (/^\s*(?:`{2,}|~{3,})/.test(x) ? x : dropLineMarks(x, docs));
+    s.paragraphs = s.paragraphs.map(clean).filter((x) => x.trim());
+    s.takeaway = clean(s.takeaway);
+    s.flow = s.flow.map(clean).filter((x) => x.trim());
+    save();
+  });
   // 写作备注不属于成稿：从正文去掉，内容改写进交付说明，归属存疑的仍让用户知道
   const notes = draft.sections.flatMap((s, i) => {
     if (current.outline[i].keep !== undefined) return [];

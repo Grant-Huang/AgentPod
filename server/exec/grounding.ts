@@ -247,9 +247,9 @@ const solidText = (s: string) => (/[\p{L}\p{N}]/u.test(s.replace(/结论/g, ''))
 
 /** 章末结论被删空后，从留下的、已核对过的句子里重拟；章名若还写着被删的论断也一并改 */
 export function concludeRequest(heading: string, focus: string, units: Unit[], removed: string[]) {
-  return '返回单个 JSON 对象 {"from":[句子编号],"takeaway":"","heading":""}。重拟本章结论：原来的结论没有依据，已删掉。只根据下面留下的句子写一句具体的结论，不超过 120 字，from 写它出自哪几句；不添加句子里没有的内容，留下的句子回答不了本章的问题就如实说到哪一步，得不出结论时 takeaway 留空。' +
+  return '返回单个 JSON 对象 {"from":[句子编号],"takeaway":"","heading":""}。重拟本章结论：原来的结论' + (removed.length ? '没有依据，已删掉' : '缺失') + '。只根据下面留下的句子写一句具体的结论，不超过 120 字，from 写它出自哪几句；不添加句子里没有的内容，留下的句子回答不了本章的问题就如实说到哪一步，得不出结论时 takeaway 留空。' +
     '章名里还写着已删掉的说法、留下的句子撑不住的，在 heading 里写改后的章名，不带序号；没有问题就留空。引用文字用「」，不要用英文双引号。\n章名：' + heading + '\n本章要回答：' + focus +
-    '\n已删掉的说法：' + removed.map((x) => '「' + x + '」').join('') + '\n留下的句子\n' + units.map((u) => '[' + u.n + '] ' + u.text).join('\n');
+    '\n已删掉的说法：' + (removed.map((x) => '「' + x + '」').join('') || '无') + '\n留下的句子\n' + units.map((u) => '[' + u.n + '] ' + u.text).join('\n');
 }
 export function parseConclusion(data: any, units: Unit[], unsourced: (s: string) => boolean): { takeaway: string; heading: string } {
   const from = (Array.isArray(data?.from) ? data.from : []).map(Number).filter((n: number) => units.some((u) => u.n === n));

@@ -11,7 +11,7 @@ import { createManualDocumentContext, getDocumentContexts } from '../server/docP
 import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
 import { markdownChapter, passages, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
-import { unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
+import { dropLineMarks, unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
 import { applyCuts, applyMends, applySeams, dropClaims, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
 import { markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
@@ -1086,10 +1086,10 @@ it('长资料判缺之前先查全文：找到的补进这一章再判，不误�
 
 it('章末结论被删空：按留下的句子重拟并改章名；重拟不成时不留空的结论', async (t) => {
   const body = '评审和生成偏好相同。\n\n> 结论：市场一定会爆发。';
-  const run = async (conclusion: string | undefined) => {
+  const run = async (conclusion: string | undefined, written = body) => {
     const fake = await fakeModel(t, '', [], (text) => text.includes('重拟本章结论') ? conclusion ?? '{}'
       : text.includes('逐句核对下面稿件') ? JSON.stringify({ sentences: draftSentences(text).map((x) => ({ n: x.n, kind: x.text.includes('爆发') ? 'none' : 'fact', quote: '评审和生成共享同一套偏好' })) })
-      : text.includes('只写第 1 章') ? body : undefined);
+      : text.includes('只写第 1 章') ? written : undefined);
     let checkpoint = '';
     await runOnce(fake, { docs: [doc('d_mid', '评审和生成共享同一套偏好\n所以要用独立证据来校验结论')], save: (x) => (checkpoint = x) });
     const d = JSON.parse(checkpoint.slice('chapters-v1\n'.length));
@@ -1100,6 +1100,8 @@ it('章末结论被删空：按留下的句子重拟并改章名；重拟不成�
   assert.deepEqual(await run('{"from":[1],"takeaway":"2031 年会爆发。","heading":""}'), ['问题', '']);
   assert.deepEqual(await run('{"from":[],"takeaway":"凭空一句。","heading":""}'), ['问题', '']);
   assert.deepEqual(await run(undefined), ['问题', '']);
+  // 写作时就漏了结论的，同样补上；正文里的内部行号由代码去掉
+  assert.deepEqual(await run('{"from":[1],"takeaway":"评审和生成偏好相同（L921）。","heading":""}', '评审和生成偏好相同。'), ['问题', '评审和生成偏好相同。']);
   // “结论”小标题底下删空后，小标题也不留
   const s = { paragraphs: ['前文照旧。', '**结论**', '市场一定会爆发。'], takeaway: '' };
   const units = sentenceUnits(s);
@@ -1140,6 +1142,14 @@ it('精简不删分项的引出句；修补断点时只删以指代开头的句�
   const mend = (old: string) => { const s = make(); return [applyMends({ edits: [{ n: 1, old, new: '' }] }, s, [{ chapter: 0, text: '目标是年底上线试运行。' }]), s[0].paragraphs[2]]; };
   assert.deepEqual(mend('这是会上提出的目标。'), [1, '其余照旧。']);
   assert.deepEqual(mend('各部门说法不同。'), [0, '这是会上提出的目标。其余照旧。']);
+});
+
+it('正文里的内部行号由代码去掉，资料里本来就有的编号不动', () => {
+  const source = doc('d_line', '产线 L12 停机。');
+  const clean = (s: string) => dropLineMarks(s, [source]);
+  assert.equal(clean('L921 的说法不作为现行口径。'), '资料里的说法不作为现行口径。');
+  assert.equal(clean('口径已定（L921、L930）。依据 L45-L47 可知。'), '口径已定。依据资料可知。');
+  assert.equal(clean('产线 L12 停机，型号 XL200。'), '产线 L12 停机，型号 XL200。');
 });
 
 it('依据不够时写短，并说明缺什么；撤掉的章节续跑时不影响校验', async (t) => {
