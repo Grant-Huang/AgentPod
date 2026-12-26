@@ -75,73 +75,111 @@ const list = (v: unknown): unknown[] => (Array.isArray(v) ? v : []);
 const sameKey = (label: string) => label.replace(/[\s\p{P}]/gu, '').toLowerCase();
 
 type Block = DesktopDesignSpec['blocks'][number];
-type Item = { operationId?: unknown; arguments?: unknown };
+type Item = Record<string, unknown>;
+type OperationOf = (id: string) => DesktopWorldOperation | undefined;
 
-/** 翻页用的参数不是业务条件，不列给用户看 */
-const isPaging = (name: string) => /^(?:cursor|offset|limit|at_.*)$/.test(name);
-const argsOf = (item: Item): Array<[string, unknown]> => (item.arguments && typeof item.arguments === 'object'
-  ? Object.entries(item.arguments).filter(([, v]) => v !== null && v !== undefined && v !== '') : []);
+/** 翻页参数不是业务条件：模型填了就忽略，不因此拒绝整条 */
+const PAGING = new Set(['cursor', 'offset', 'limit']);
+const isEmpty = (v: unknown) => v === null || v === undefined || (typeof v === 'string' && !v.trim())
+  || (typeof v === 'object' && Object.keys(v).length === 0);
+const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeof v === 'object' && !Array.isArray(v);
+/** 模型实际填写的条件；空值等于没填 */
+const argsOf = (item: Item): Array<[string, unknown]> => (isPlainObject(item.arguments)
+  ? Object.entries(item.arguments).filter(([k, v]) => !isEmpty(v) && !PAGING.has(k)) : []);
+/** 条件只认 arguments。写在这些键上的不会生效，也不能当作没看见 */
+const MISPLACED = ['params', 'parameters', 'filters', 'filter', 'args', 'where', 'conditions'];
+/** 绑定和区块自己的字段，与卡片参数重名时不算条件 */
+const STRUCTURE = new Set(['id', 'label', 'worldId', 'operationId', 'reason', 'arguments', 'type', 'path', 'columns', 'derived', 'chart', 'allowEmpty']);
 
 /**
  * 模型写的条件是不是都会真的用于读取。不会生效的不能悄悄去掉：名称、目标是按这些条件写的，
  * 去掉后读的是来源的默认范围，却仍显示“LINE-9 最近 24 小时”。返回不列出的原因。
+ * 拿不准的一律拒绝：条件的写法不认识、对不上已确认的接口，都不能跳过检查。
  */
-function unusableArguments(raw: Record<string, unknown>, spec: DesktopDesignSpec, operationOf: (id: string) => DesktopWorldOperation | undefined): string | undefined {
+function unusableArguments(raw: Item, spec: DesktopDesignSpec, operationOf: OperationOf): string | undefined {
   const items = (v: unknown) => list(v).filter((x): x is Item => !!x && typeof x === 'object');
-  // 模型可能省略操作的域前缀，规整后的绑定是完整编号
-  const bindingOf = (x: Item) => spec.bindings.find((b) => b.operationId === x.operationId || b.operationId.endsWith(`.${String(x.operationId)}`));
+  const noBasis = (names: string[]) => `用到了没有依据的条件（${names.slice(0, 4).join('、')}），需要由使用者提供`;
+  const allowedOf = (id: string) => new Set((operationOf(id)?.parameters ?? []).filter(fillable).map((p) => p.name));
+  // 先查真正会发给来源的参数，不依赖下面对原始写法的识别
+  for (const b of spec.bindings) {
+    const allowed = allowedOf(b.operationId);
+    const guessed = Object.keys(b.arguments ?? {}).filter((k) => !allowed.has(k));
+    if (guessed.length) return noBasis(guessed);
+  }
   for (const item of [...items(raw.bindings), ...items(raw.blocks)]) {
-    const binding = bindingOf(item);
-    if (!binding) continue;
-    const allowed = new Set((operationOf(binding.operationId)?.parameters ?? []).filter(fillable).map((p) => p.name));
+    if (!isEmpty(item.arguments) && !isPlainObject(item.arguments)) return '读取条件的格式不正确，无法生效';
+    // 与规整绑定时一致：去掉首尾空格，允许省略域前缀
+    const id = String(item.operationId ?? '').trim();
+    const binding = id ? spec.bindings.find((b) => b.operationId === id) ?? spec.bindings.find((b) => b.operationId.endsWith(`.${id}`)) : undefined;
+    const params = new Set(((binding ? operationOf(binding.operationId)?.parameters : undefined) ?? []).map((p) => p.name));
+    const misplaced = Object.keys(item).filter((k) => !isEmpty(item[k]) && !STRUCTURE.has(k) && !PAGING.has(k) && (MISPLACED.includes(k) || params.has(k)));
+    if (misplaced.length) return `条件写在了不会生效的位置（${misplaced.slice(0, 4).join('、')}）`;
     const written = argsOf(item);
+    if (!written.length) continue;
+    // 接口不存在，或超出数量上限被截掉
+    if (!binding) return `条件（${written.slice(0, 4).map(([k]) => k).join('、')}）对应的接口不在读取范围内，无法生效`;
+    const allowed = allowedOf(binding.operationId);
     const guessed = written.filter(([k]) => !allowed.has(k)).map(([k]) => k);
-    if (guessed.length) return `用到了没有依据的条件（${guessed.slice(0, 4).join('、')}），需要由使用者提供`;
+    if (guessed.length) return noBasis(guessed);
     // 同一接口只读一次：后写的条件、只写在区块上的条件都不会生效
     if (written.some(([k, v]) => JSON.stringify(binding.arguments?.[k]) !== JSON.stringify(v))) return '同一个接口用了不同的条件，无法同时生效';
   }
   return undefined;
 }
 
-// 名称和目标里的时间范围、百分比。读取没有按时间限定，模型也没看过数据，写出来只会误导；产线、编号认不全，由读取条件说明兜底
-const UNFOUNDED = /\d+(?:\.\d+)?\s*[%％]|(?:\d+|[近前过去]\s*[一二两三四五六七八九十半几]+)\s*个?\s*(?:分钟|小时|天|日|周|星期|月|季度|年|班)|今天|今日|昨天|昨日|前天|本周|上周|本月|上月|今年|去年|当班|本班|上一班/;
+// 时间范围和百分比的常见说法。读取没有按时间限定，模型也没看过数据，写出来只会误导。
+// 只是辅助：词表认不全，产线、编号更认不出，由确认卡上的读取条件兜底
+const UNFOUNDED = new RegExp([
+  String.raw`\d+(?:\.\d+)?\s*%`,
+  String.raw`\d{4}-\d{1,2}-\d{1,2}`,
+  // “3 月龄”是库龄口径；“1 班与 2 班”是班次名称，只有“最近 2 班”才是范围
+  String.raw`\d+\s*(?:h(?![a-z])|个?\s*(?:分钟|小时|天|日|周|星期|月(?!龄)|季度|年))`,
+  String.raw`[近前过去]\s*[一二两三四五六七八九十半几\d]+\s*个?\s*(?:分钟|小时|天|日|周|星期|月|季度|年|班)`,
+  '今[天日年]|昨[天日]|前天|明天|去年|当[日月年]|[本当]班(?!组)|上一班',
+  '[本这上下]个?(?:周(?!期)|星期|月|季度)',
+].join('|'), 'i');
+/** 全角数字、字母、百分号先转成半角再查 */
+const unfoundedIn = (t: string) => t.normalize('NFKC').match(UNFOUNDED)?.[0];
+
+/** 相对每一行的字段在卡片里的声明 */
+function fieldOf(block: Block, key: string, operation: DesktopWorldOperation | undefined) {
+  const root = block.path.replace(/^(?:data|objects)(?:\.|$)/, '');
+  return operation?.fields?.find((f) => f.name === (root ? `${root}.${key}` : key));
+}
+
+/** 列标题、折线名里的范围说法，只有卡片的字段含义里也这么写（如“本月累计”）才算有依据 */
+function unfoundedHeading(block: Block, operation: DesktopWorldOperation | undefined): string | undefined {
+  return [...(block.columns ?? []), ...(block.chart?.series ?? [])].map(({ key, label }) => {
+    const hit = label && unfoundedIn(label);
+    return hit && !fieldOf(block, key, operation)?.meaning?.normalize('NFKC').includes(hit) ? hit : undefined;
+  }).find(Boolean);
+}
 
 /** 单位只取卡片字段声明的；涉及的字段单位不一致或没有声明时不写 */
-function declaredUnit(block: Block, keys: Array<string | undefined>, operation: DesktopWorldOperation | undefined): string | undefined {
-  const root = block.path.replace(/^(?:data|objects)(?:\.|$)/, '');
-  const units = keys.map((k) => k && operation?.fields?.find((f) => f.name === (root ? `${root}.${k}` : k))?.unit);
-  return units.length && units[0] && units.every((u) => u === units[0]) ? units[0] : undefined;
+function declaredUnit(units: Array<string | undefined>): string | undefined {
+  return units[0] && units.every((u) => u === units[0]) ? units[0] : undefined;
 }
 
 /**
  * 去掉模型替用户写的口径：时间范围和粒度会由宿主当作口径说明显示，异常状态要由用户确认，“允许为空”也只能由用户同意；单位改按卡片填写。
  */
 function trustedBlock({ allowEmpty: _allowEmpty, derived, chart, ...block }: Block, operation: DesktopWorldOperation | undefined): Block {
-  const unitOf = (keys: Array<string | undefined>) => {
-    const unit = declaredUnit(block as Block, keys, operation);
+  const unitOf = (keys: Array<string | undefined>, extra: Array<string | undefined> = []) => {
+    const unit = declaredUnit([...keys.map((k) => k && fieldOf(block as Block, k, operation)?.unit), ...extra]);
     return unit ? { unit } : {};
   };
+  // 价值流图的加工、等待、搬运和节拍共用一个单位，用到的都要一致；节拍写的是从回包根开始的路径
+  const flowUnits = () => unitOf([chart!.process, chart!.wait, ...(chart!.move ? [chart!.move] : [])],
+    chart!.takt ? [operation?.fields?.find((f) => `data.${f.name}` === chart!.takt)?.unit] : []);
   const { unit: _u, window: _w, grain: _g, ...calc } = derived ?? {};
   const { unit: _cu, alert: _alert, ...draw } = chart ?? {};
   return {
     ...block,
     // 计数和比率的单位不是字段的单位，不写
     ...(derived ? { derived: { ...calc, ...(derived.agg === 'count' || derived.agg === 'ratio' ? {} : unitOf([derived.field])) } as Block['derived'] } : {}),
-    ...(chart ? { chart: { ...draw, ...unitOf(chart.kind === 'trend' ? (chart.series ?? []).map((s) => s.key)
-      : chart.kind === 'pareto' ? [chart.value] : chart.kind === 'vsm' ? [chart.process, chart.wait] : [chart.start, chart.end]) } as Block['chart'] } : {}),
+    ...(chart ? { chart: { ...draw, ...(chart.kind === 'vsm' ? flowUnits() : unitOf(chart.kind === 'trend' ? (chart.series ?? []).map((s) => s.key)
+      : chart.kind === 'pareto' ? [chart.value] : [chart.start, chart.end])) } as Block['chart'] } : {}),
   };
-}
-
-/** 实际读取条件，由服务端按规格和卡片写出：名称里的说法管不住，用户至少能看到真正读了什么范围 */
-function readConditions(spec: DesktopDesignSpec, operationOf: (id: string) => DesktopWorldOperation | undefined): string[] {
-  return spec.bindings.slice(0, 5).map((b) => {
-    const used = Object.entries(b.arguments ?? {});
-    // 必填的由上游自动带入或已经填了，只列可选的；参数名是英文，附上说明的开头几个字
-    const open = (operationOf(b.operationId)?.parameters ?? []).filter((p) => !p.required && !isPaging(p.name) && !used.some(([k]) => k === p.name))
-      .map((p) => { const about = p.description?.split(/[，,。；;：:（(\s]/)[0].slice(0, 12); return about ? `${p.name}（${about}）` : p.name; });
-    const names = open.slice(0, 5).join('、') + (open.length > 5 ? ` 等 ${open.length} 项` : '');
-    return `读取条件（${b.label}）：${used.length ? used.map(([k, v]) => `${k}=${String(v)}`).join('、') : '没有限定'}${open.length ? `；未限定 ${names}，按来源默认范围读取` : ''}`.slice(0, 200);
-  });
 }
 
 /** 候选 → 规格。只取需要的几项，模型多写的字段（如疑点、决定、问题）一律不带入；不合规时返回原因。full 是不截断字段的同一批来源 */
@@ -150,8 +188,8 @@ function toSpec(raw: Record<string, unknown>, label: string, goal: string, world
   const blocks = list(raw.blocks).map((b) => (b && typeof b === 'object' && (b as { derived?: unknown }).derived ? { ...b, type: 'list' } : b));
   let spec: DesktopDesignSpec;
   try {
-    // 空字符串等于没填，不发给来源
-    const bindings = list(raw.bindings).map((b) => (b && typeof b === 'object' ? { ...b, arguments: Object.fromEntries(argsOf(b)) } : b));
+    // 空字符串等于没填，不发给来源。reason 会原样显示在确认卡的“试读成功”下面，模型写的范围和数值没有依据，不采用
+    const bindings = list(raw.bindings).map((b) => (b && typeof b === 'object' ? { ...b, reason: '', arguments: Object.fromEntries(argsOf(b as Item)) } : b));
     spec = normalize({ goal, sections: blocks.map((b) => (b as { label?: unknown } | null)?.label), metrics: [], bindings, blocks, assumptions: [] }, worlds);
   } catch {
     return '接口参数格式不正确';
@@ -161,32 +199,32 @@ function toSpec(raw: Record<string, unknown>, label: string, goal: string, world
   if (spec.bindings.some((b) => !['query', 'observe'].includes(operationOf(b.operationId)?.kind ?? ''))) return '用到了写入或订阅类接口';
   const unusable = unusableArguments(raw, spec, operationOf);
   if (unusable) return unusable;
-  // 列标题不查：它可能正是来源字段的含义（如“本月累计”）
-  const unfounded = [label, goal, ...spec.blocks.map((b) => b.label)].map((t) => t.match(UNFOUNDED)?.[0]).find(Boolean);
-  if (unfounded) return `名称或目标里写了没有依据的范围或数值（${unfounded}）`;
-  return { ...spec, blocks: spec.blocks.map((b) => trustedBlock(b, operationOf(b.operationId))), assumptions: [NOTICE, ...readConditions(spec, operationOf)] };
+  const unfounded = [label, goal, ...spec.blocks.map((b) => b.label)].map(unfoundedIn).find(Boolean)
+    ?? spec.blocks.map((b) => unfoundedHeading(b, operationOf(b.operationId))).find(Boolean);
+  if (unfounded) return `名称、目标或标题里写了没有依据的范围或数值（${unfounded}）`;
+  return { ...spec, blocks: spec.blocks.map((b) => trustedBlock(b, operationOf(b.operationId))), assumptions: [NOTICE] };
 }
 
 interface Stored { key: string; view: DesktopProposals; specs: Map<string, DesktopDesignSpec> }
 const store = new WeakMap<WorldRegistry, Stored>();
 const running = new WeakMap<WorldRegistry, { key: string; value: Promise<DesktopProposals> }>();
 
-/** 能力说明有任何变化（来源、开关、字段、参数）都算不同，旧提议不再展示 */
+/** 能力说明有任何变化（来源、开关、字段、参数）都算不同，旧提议不再展示。要传不截断字段的清单：单位取自完整字段 */
 const keyOf = (worlds: DesktopWorldOption[]) => createHash('sha256').update(JSON.stringify(worlds)).digest('hex');
 
-/** 已生成且来源没变的提议；不调用模型 */
-export function storedProposals(reg: WorldRegistry, worlds: DesktopWorldOption[]): DesktopProposals | undefined {
+/** 已生成且来源没变的提议；不调用模型。full 是不截断字段的清单 */
+export function storedProposals(reg: WorldRegistry, full: DesktopWorldOption[]): DesktopProposals | undefined {
   const hit = store.get(reg);
-  return hit?.key === keyOf(worlds) ? hit.view : undefined;
+  return hit?.key === keyOf(full) ? hit.view : undefined;
 }
 
 /**
  * 生成并逐条试读。ask 负责调用模型并返回解析后的 JSON。
  * 同一来源状态下同时只跑一次，重复点击共用结果；失败时保留上一份。
- * full 是不截断字段的同一批来源，用来查字段单位。
+ * full 是不截断字段的同一批来源，用来查字段单位、判断来源有没有变化。
  */
 export function generateProposals(reg: WorldRegistry, worlds: DesktopWorldOption[], normalize: Normalize, ask: () => Promise<Record<string, unknown>>, full: DesktopWorldOption[] = worlds): Promise<DesktopProposals> {
-  const key = keyOf(worlds);
+  const key = keyOf(full);
   const active = running.get(reg);
   if (active?.key === key) return active.value;
   const value = (async () => {
@@ -237,13 +275,13 @@ export function generateProposals(reg: WorldRegistry, worlds: DesktopWorldOption
 export const isProposalId = (id: string) => id.startsWith('ai:');
 
 /** 点开一条提议：用服务端存的规格重新试读，不再调用模型 */
-export async function startProposal(reg: WorldRegistry, worlds: DesktopWorldOption[], id: string, signal?: AbortSignal): Promise<{ reply: string; spec: DesktopDesignSpec; readiness: SpecReadiness }> {
+export async function startProposal(reg: WorldRegistry, worlds: DesktopWorldOption[], id: string, signal?: AbortSignal, full: DesktopWorldOption[] = worlds): Promise<{ reply: string; spec: DesktopDesignSpec; readiness: SpecReadiness }> {
   const hit = store.get(reg);
-  const spec = hit?.key === keyOf(worlds) ? hit.specs.get(id) : undefined;
+  const spec = hit?.key === keyOf(full) ? hit.specs.get(id) : undefined;
   if (!spec) throw new SuggestionInputError('这条 AI 提议已失效（来源有变化或服务重启过），请在资产与能力里重新生成');
   const readiness = await reviewDesktopScope(spec, worlds, reg, signal);
   const reply = readiness.state === 'ready'
-    ? `已用当前来源的数据试读通过：${spec.blocks.map((b) => b.label).join('、')}。这是 AI 提议的分析，请先核对指标口径是否符合你们的规则，再决定是否生成；也可以告诉我要增减什么。\n${spec.assumptions.slice(1).join('\n')}`
+    ? `已用当前来源的数据试读通过：${spec.blocks.map((b) => b.label).join('、')}。这是 AI 提议的分析，请先核对指标口径是否符合你们的规则，再决定是否生成；也可以告诉我要增减什么。\n${(readiness.checks ?? []).map((c) => `读取条件（${spec.bindings.find((b) => b.worldId === c.worldId && b.operationId === c.operationId)?.label ?? c.operationId}）：${c.conditions}`).join('\n')}`
     : `这次没有通过试读：${readiness.blockers.slice(0, 3).join('；')}。可以稍后再试，或告诉我想怎么改。`;
   return { reply, spec: structuredClone(spec), readiness };
 }
