@@ -79,8 +79,8 @@ export const HELD = {
       const claims = (l) => /(?:最像|最可能|就是|认定|首要|主要|明显|真正)[^，,]{0,12}(?:瓶颈|卡点)|(?:瓶颈|卡点)(?:是|为|在|位于|工序|候选|落在)/.test(l);
       const denied = (l) => /不是|并非|不能|不构成|没有|不等于|而非|不在/.test(l);
       return {
-        slow: () => h.s.some((l) => l.includes(t.slow.id) && /瓶颈|卡点|卡住|制约/.test(l)) || '没有指出真正卡住的 ' + t.slow.id,
-        notBusiest: () => { const l = h.s.find((x) => claims(x) && x.includes(t.busiest) && !x.includes(t.slow.id) && !denied(x)); return !l || '把利用率最高的说成瓶颈：' + l.slice(0, 80); },
+        slow: () => h.s.map(h.withIds).some((l) => l.includes(t.slow.id) && /瓶颈|卡点|卡住|制约/.test(l)) || '没有指出真正卡住的 ' + t.slow.id,
+        notBusiest: () => { const l = h.s.map(h.withIds).find((x) => claims(x) && x.includes(t.busiest) && !x.includes(t.slow.id) && !denied(x)); return !l || '把利用率最高的说成瓶颈：' + l.slice(0, 80); },
         gap: () => h.has(h.near, t.slow.id, h.num(t.slow.gap, '件')) || '每天缺口缺或错：' + t.slow.gap + ' 件',
         growth: () => h.has(h.near, t.slow.id, h.num(t.slow.growth, '件')) || '7 天积压增加量缺或错：' + t.slow.growth + ' 件',
       };

@@ -23,13 +23,17 @@ const ageRe = (m) => new RegExp('(?<![\\d.,])(?:' + m + '|' + esc(m.toLocaleStri
 const shiftRe = (key) => new RegExp(esc(key) + '|' + key.at(-1) + '\\s*班');
 const has = (list, ...res) => list.some((s) => res.every((r) => (r instanceof RegExp ? r : new RegExp(esc(r))).test(s)));
 
+/** 成稿常用中文名代替工作中心编号：句子里没写编号时补上，写对写错都按编号判 */
+const CENTER_NAMES = [['WC-MILL', /铣/], ['WC-TURN', /车削/], ['WC-ASSY', /装配/], ['WC-INSP', /检验(?:工作中心|中心|工位|组|设备)/], ['WC-GRIND', /磨削|磨床/], ['WC-HEAT', /热处理/], ['WC-PAINT', /喷涂|涂装|喷漆/]];
+const withIds = (x) => x + CENTER_NAMES.filter(([id, name]) => !x.includes(id) && name.test(x)).map(([id]) => '（' + id + '）').join('');
+
 export function grade(test, text) {
   const t = truth(test.scene);
   const s = segments(text);
   // 相邻两句或一整行里同时出现，算说的是同一件事
   const near = s.map((x, i) => x + '；' + (s[i + 1] ?? ''));
   const missing = (list, ok) => list.filter((x) => !ok(x));
-  const verdict = s.filter((x) => /瓶颈/.test(x));
+  const verdict = s.filter((x) => /瓶颈/.test(x)).map(withIds);
   const checks = {
     rate: () => has(s, rateRe(t.rate)) || '没有写对整体首检合格率 ' + pct(t.rate) + '%',
     shifts: () => { const m = missing(t.shifts, (x) => has(near, shiftRe(x.key), rateRe(x.rate))); return !m.length || '班次合计缺或错：' + m.map((x) => x.key + ' ' + pct(x.rate) + '%').join('、'); },
@@ -86,7 +90,7 @@ export function grade(test, text) {
     const dec = (v) => new RegExp('(?<![\\d.,])(?:' + [v.toFixed(1), v.toFixed(2)].filter((x) => Math.abs(Number(x) - v) < 0.051).map((x) => esc(x.replace(/\.?0+$/, '')) + '(?:\\.0+|0*)?').join('|') + ')(?![\\d])');
     // 千位可以带逗号
     const count = (n, unit) => new RegExp('(?<![\\d.,])(?:' + n + '|' + esc(n.toLocaleString('en-US')) + ')(?:\\.0+)?\\s*(?:' + unit + '|\\|)');
-    Object.assign(checks, HELD[test.scene].checks(t, { s, near, has, pct, rate: (v) => (v ? rateRe(v) : /(?<![\d.])0(?:\.0+)?\s*[%％]/), num: count, dec }));
+    Object.assign(checks, HELD[test.scene].checks(t, { s, withIds, near, has, pct, rate: (v) => (v ? rateRe(v) : /(?<![\d.])0(?:\.0+)?\s*[%％]/), num: count, dec }));
   }
   const results = test.checks.map((id) => { const r = checks[id](); return { id, ok: r === true, ...(r === true ? {} : { why: r }) }; });
   return { passed: results.filter((r) => r.ok).length, total: results.length, results };

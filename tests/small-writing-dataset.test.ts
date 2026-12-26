@@ -41,6 +41,11 @@ it('检查器：写对的全过，写错的逐项指出', () => {
   const bad = GOOD.replace('QC-A 合计 96.67%', 'QC-A 合计 95%').replace('有 3 张', '有 5 张').replace('最像瓶颈的是 WC-MILL', '最像瓶颈的是 WC-INSP').replace('、HTR-01', '').replace('WO-3152', 'WO-9999');
   assert.deepEqual(grade(test, bad).results.filter((r: Result) => !r.ok).map((r: Result) => r.id), ['shifts', 'orders', 'over24', 'bottleneck', 'noData']);
 });
+it('瓶颈用中文名写也按编号判：写对算对，写错算错', () => {
+  const test = { ...cases[0], checks: ['bottleneck'] };
+  assert.equal(grade(test, '铣削组可用率 98.35%，最像瓶颈。').passed, 1);
+  assert.equal(grade(test, '铣削组可用率 98.35%。最像瓶颈的是检验工位。').passed, 0);
+});
 it('没有明确瓶颈时，硬指一个要算错；空班次写成 0% 也算错', () => {
   const test = { ...cases[1], checks: ['bottleneck', 'emptyShift'] };
   assert.equal(grade(test, '没有工作中心接近满负荷，认定不了瓶颈。6月11日 QC-B 没有检验。').passed, 2);
