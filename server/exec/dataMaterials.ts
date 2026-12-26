@@ -384,27 +384,30 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
         throwIfAborted(signal);
         emit({ type: 'step_done', traceId, ok: false, durationMs: Date.now() - start, detail: '模型调用失败' });
         errors.push('取证规划失败：' + (error instanceof Error ? error.message : String(error)));
-        break;
+        return;
       }
       c.record(r.usage, c.toolEndpoint, 'lightweight');
       emit({ type: 'step_done', traceId, ok: true, usage: r.usage, durationMs: Date.now() - start, detail: r.toolCalls.length ? '计划读取 ' + r.toolCalls.length + ' 次' : '取证结束' });
-      if (!r.toolCalls.length) { answered = r.text; break; }
+      if (!r.toolCalls.length) { answered = r.text; return; }
       messages.push({ role: 'assistant', text: r.text, assistantToolCalls: r.toolCalls, geminiRawContent: r.geminiRawContent, assistantReasoning: r.reasoning });
       for (const call of r.toolCalls) {
         throwIfAborted(signal);
         const tool = call.name as WorldToolName;
+        // 模型常漏填 world_id。只有一个业务系统时没有歧义，由代码补上；有多个时让模型写明
+        const args = !call.args.world_id && usable.size === 1 ? { ...call.args, world_id: [...usable][0] } : call.args;
         const answer = (toolResult: unknown) => messages.push({ role: 'tool', toolCallId: call.id, toolName: call.name, toolResult });
-        const key = tool + JSON.stringify(call.args);
+        const key = tool + JSON.stringify(args);
         if (stopped || !tools.includes(tool)) { answer({ ok: false, error: stopped || '不能使用这个工具' }); continue; }
-        if (!usable.has(String(call.args.world_id ?? ''))) { answer({ ok: false, code: 'ACCESS_DENIED', error: 'world_id 不在可用的业务系统里' }); continue; }
+        if (!args.world_id) { answer({ ok: false, code: 'INVALID_ARGUMENT', error: '缺少 world_id，请从这些里选一个填上再查：' + [...usable].join('、') }); continue; }
+        if (!usable.has(String(args.world_id))) { answer({ ok: false, code: 'ACCESS_DENIED', error: 'world_id 不在可用的业务系统里' }); continue; }
         if (seen.has(key)) { answer({ ok: false, error: '已经读取过，不要重复' }); continue; }
         seen.add(key);
-        if (tool === 'world_query' && (await getWorldRegistry().card(String(call.args.world_id)).catch(() => undefined))?.operations.some((o) => o.id === call.args.operation && isKnowledgeOperation(o))) {
+        if (tool === 'world_query' && (await getWorldRegistry().card(String(args.world_id)).catch(() => undefined))?.operations.some((o) => o.id === args.operation && isKnowledgeOperation(o))) {
           answer({ ok: true, note: '已确认的业务知识会自动附在素材里，不需要读取' });
           continue;
         }
         calls++;
-        const item = tool === 'world_query' ? await list(call.args) : undefined;
+        const item = tool === 'world_query' ? await list(args) : undefined;
         if (item) {
           listed.push(item);
           answer({ ok: true, listed: item.key, note: '已记入取数清单，稍后一次取齐' });
@@ -413,23 +416,25 @@ export async function gatherWorld(c: DataContext): Promise<SourceResult> {
         }
         const callId = 'world_material_' + Date.now() + '_' + calls;
         const t0 = Date.now();
-        emit({ type: 'tool_call', step: 0, traceId: callId, tool, purpose: '业务系统取证「' + call.args.world_id + '」' + String(call.args.operation ?? call.args.object_type ?? '').slice(0, 60) });
-        const res = await runWorldTool(tool, call.args, ledgers);
+        emit({ type: 'tool_call', step: 0, traceId: callId, tool, purpose: '业务系统取证「' + args.world_id + '」' + String(args.operation ?? args.object_type ?? '').slice(0, 60) });
+        const res = await runWorldTool(tool, args, ledgers);
         const ok = res.ok === true;
         emit({ type: 'tool_result', step: 0, traceId: callId, tool, ok, durationMs: Date.now() - t0,
           detail: ok ? (tool === 'world_describe' ? res.count + ' 项操作' : worldReadDetail(tool, res)) : undefined, error: ok ? undefined : res.code + '：' + res.error });
         answer(res);
         if (!ok) errors.push(String(res.error));
         // 试算快照只给引用、不给内容，不能当素材
-        const read = worldRecord(tool, call.args, res);
+        const read = worldRecord(tool, args, res);
         if (read && (res.data || res.objects)) {
           recordQuery(c.queryLog, read);
           reads.push(read);
-          docs.push(await worldMaterial(tool, call.args, res, docs.length + 1));
+          docs.push(await worldMaterial(tool, args, res, docs.length + 1));
         }
         if (docs.length + taken + listed.length >= MATERIAL_CAPS.world.items || calls >= MAX_WORLD_CALLS) stopped = '已达到读取上限';
       }
     }
+    // 模型还没说完成，轮数就用完了：同样是没有取全
+    stopped ||= '已达到规划轮数上限';
   };
   await plan(MAX_WORLD_TURNS);
 
