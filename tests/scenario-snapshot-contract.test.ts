@@ -337,6 +337,48 @@ describe('端到端：世界 → 摘要 → 试算组件', () => {
     assert.doesNotMatch(svg, /直接包装/);
   });
 
+  it('线束仿真仅接受显式演示请求，禁止正式回退和跳过复检', async () => {
+    const config = path.join(dir, '.agentpod_worlds.json');
+    const original = fs.readFileSync(config);
+    const fixture = path.join(origCwd, 'tests/fixtures/wire-harness-route.json');
+    const demo = JSON.parse(fs.readFileSync(fixture, 'utf8'));
+    const worlds = JSON.parse(original.toString()).worlds;
+    Object.assign(worlds[0].env, { BINDING: 'run_virtual_minute', SIM_ROUTE: 'on', ROUTE_JSON: JSON.stringify(demo) });
+    const read = { name: 'world_query', args: { ...readRoute.args, arguments_json: '{"route_id":"wire-harness","revision":"1"}' } };
+    const ask = '为 wire-harness 版本 1 画线束工艺路线图';
+    const reset = async () => { await getWorldRegistry().close(); resetWorldRegistryForTests(); };
+    await reset();
+    try {
+      fs.writeFileSync(config, JSON.stringify({ worlds }));
+      const { events } = await one([read, fakeDrawing], '仿真演示，' + ask);
+      const file = events.find(e => e.type === 'artifact')?.artifact;
+      assert.ok(file?.previewContent, JSON.stringify(events));
+      assert.match(file.fileName, /仿真/);
+      for (const label of ['仿真工艺', '禁止用于生产', '必须复检', '合格且无质量冻结', '抽样不合格'])
+        assert.ok(file.previewContent.includes(label), label);
+      assert.doesNotMatch(file.previewContent, /已批准|直接包装/);
+      for (const prefix of ['', '不要仿真，', '正式工艺，不用模拟，']) {
+        const formal = await one([read, fakeDrawing], prefix + ask);
+        assert.equal(formal.bodies.length, 0);
+        assert.ok(!formal.events.some(e => e.type === 'artifact'));
+      }
+      const { processRoute } = await import('../server/world/approvedRoute.ts');
+      const reply = { operation: 'mes.route.read', truncated: false, data: demo };
+      assert.equal(processRoute('mes', reply), undefined);
+      assert.equal(processRoute('mes', { ...reply, data: route }, true), undefined);
+      assert.equal(processRoute('mes', { ...reply, data: route, timeBase: 'run_virtual_minute' }), undefined);
+      const cli = path.join(origCwd, 'scripts/check-process-route.ts');
+      const args = ['mes', 'mes.route.read', fixture];
+      assert.equal(spawnSync(process.execPath, [cli, ...args], { cwd: dir }).status, 1);
+      const result = spawnSync(process.execPath, [cli, '--simulation', ...args], { cwd: dir, encoding: 'utf8' });
+      assert.equal(result.status, 0, result.stderr);
+      assert.match(result.stdout, /仿真演示/);
+    } finally {
+      await reset();
+      fs.writeFileSync(config, original);
+    }
+  });
+
   it('现场核验使用独立样本，不依赖排列顺序，漏返修、绕检、换条件和起点变化都失败', () => {
     const cli = path.join(origCwd, 'scripts/check-process-route.ts');
     const sample = path.join(dir, 'approved.json');
@@ -385,9 +427,9 @@ describe('端到端：世界 → 摘要 → 试算组件', () => {
   });
 
   it('拒绝截断、未生效、孤立工序和被通用布局静默修正的关系', async () => {
-    const { approvedRoute, routeArtifact } = await import('../server/world/approvedRoute.ts');
+    const { processRoute, routeArtifact } = await import('../server/world/approvedRoute.ts');
     const check = (change: Record<string, unknown>, truncated = false) =>
-      approvedRoute('mes', { operation: 'mes.route.read', truncated, data: { ...route, ...change } });
+      processRoute('mes', { operation: 'mes.route.read', truncated, data: { ...route, ...change } });
     const valid = check({});
     assert.ok(valid);
     assert.deepEqual(valid.edges, route.edges);

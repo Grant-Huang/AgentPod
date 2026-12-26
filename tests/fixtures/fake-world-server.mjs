@@ -86,10 +86,10 @@ const queryOps = (domain) => [
     : []),
   ...(process.env.ROUTE_JSON ? [{
     id: `${domain}.route.read`, label: '已批准工艺路线', capability: 'route', kind: 'query',
-    tool: 'read_route', produces: 'approved_process_route@1',
+    tool: 'read_route', produces: process.env.SIM_ROUTE ? 'simulated_process_route@2' : 'approved_process_route@1',
     parameters: ['route_id', 'revision'].map(name => ({ name, type: 'string', required: true })),
     fields: [{ name: 'edges', type: 'array', meaning: '工序关系' }],
-    status: 'enabled', maturity: 'verified', freshness: { mode: 'snapshot' },
+    status: 'enabled', maturity: process.env.SIM_ROUTE ? 'prototype' : 'verified', freshness: { mode: 'snapshot' },
   }] : []),
   ...(SNAPSHOT === 'on'
     ? [{

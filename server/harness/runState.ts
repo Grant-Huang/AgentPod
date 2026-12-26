@@ -72,7 +72,7 @@ export class HarnessRun {
   /** world_query 的引用记录：只在这一次分析内有效（不持久化）；引用型参数只认本次分析里真正返回过的值 */
   readonly worldRefs = new ReferenceLedger();
   /** 试算快照账本：世界按「产出快照的命名查询」返回的快照只存这里，模型只拿引用（见 docs/SCENARIO_SNAPSHOT_CONTRACT.md） */
-  approvedRoute?: import('../../src/shared/diagramLayout.ts').DiagramSpec;
+  routeDiagram?: import('../../src/shared/diagramLayout.ts').DiagramSpec;
   readonly worldSnapshots = new SnapshotLedger();
   readonly worldTimeSlices = new TimeSliceLedger();
   readonly calendarStops = new Set<string>();

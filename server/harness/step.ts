@@ -86,9 +86,9 @@ async function documentBudget({ routeDecision, docs, params }: HarnessContext, r
 export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<StepPlan> {
   const { prompt, contextConfig, enterpriseAssets, tables, docs, enabledSkills, promptSkills, routeDecision, outputs, pptxRequest, fixedBrand, cognitiveBlocks, deviceList, longDelivery, params } = ctx;
   if (ctx.routeSources) {
-    return run.approvedRoute
+    return run.routeDiagram
       ? { phase: 'prepare', stepTools: ['create_artifact'], systemInstruction: '生成 SVG。仅用 diagram.views[0].focusEdges 选择需要强调的关系序号，留空展示全图。' }
-      : { phase: 'prepare', stepTools: ['world_query'], systemInstruction: '按用户指定对象查询一条已批准工艺路线。可用查询 ' + JSON.stringify(ctx.routeSources) };
+      : { phase: 'prepare', stepTools: ['world_query'], systemInstruction: '按用户指定对象查询一条工艺路线。可用查询 ' + JSON.stringify(ctx.routeSources) };
   }
   const allSkillsSummary =
     routeDecision.workflow === 'custom_skill'

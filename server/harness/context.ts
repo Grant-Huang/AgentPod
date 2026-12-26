@@ -63,6 +63,7 @@ export interface HarnessContext {
   /** 把指令注入提示词的技能；A/B 对照关闭技能指令时为空 */
   promptSkills: SkillDefinition[];
   routeDecision: SmallModelRoutingResult;
+  routeSimulation?: boolean;
   routeSources?: Awaited<ReturnType<typeof import('../world/approvedRoute.ts').routeSources>>;
   enabledTools: SkillToolId[];
   output: ReturnType<typeof documentOutput>;

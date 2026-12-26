@@ -1,3 +1,4 @@
+import { requestedOutputs } from '../src/shared/a2uiPresentation.ts';
 import { historyForEnterpriseScope } from '../src/shared/analysisCatalog.ts';
 import { buildCognitivePromptBlocks } from './cognition.ts';
 import { executeDagWorkflow, matchDagForPrompt } from './dagEngine.ts';
@@ -114,8 +115,8 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       // 一个查询绑定一张图，拒绝并行拼接、越阶段调用和其他输出通道。
       const [call] = modelResp.toolCalls;
       if (modelResp.toolCalls.length !== 1 || call.argsError || call.name !== step.stepTools[0]) break;
-      if (run.approvedRoute) {
-        await runToolCall(ctx, run, step, { ...call, args: routeArtifact(run.approvedRoute, call.args.diagram) });
+      if (run.routeDiagram) {
+        await runToolCall(ctx, run, step, { ...call, args: routeArtifact(run.routeDiagram, call.args.diagram) });
         break;
       }
       if (!ctx.routeSources.some(s => s.world_id === call.args.world_id && s.operation === call.args.operation)) break;
@@ -123,7 +124,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       const codes = prompt.split(/[^a-zA-Z0-9._/-]+/);
       if (!args.ok || ![args.value.route_id, args.value.revision].every(v => typeof v === 'string' && v && codes.includes(v))) break;
       await runToolCall(ctx, run, step, call);
-      if (!run.approvedRoute) break;
+      if (!run.routeDiagram) break;
       continue;
     }
     for (const call of modelResp.toolCalls) await runToolCall(ctx, run, step, call);
@@ -196,7 +197,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     wantsDeviceList(prompt) && hasConfiguredWorlds() &&
     !shouldBypassSmallModelRouter(prompt, tables, docs, enabledSkills, history.length, skipDag);
   const routeDecision: SmallModelRoutingResult = routeDrawing
-    ? { workflow: 'artifact_creation', matchedSkillIds: [], reason: '核实已批准工艺路线后绘图' }
+    ? { workflow: 'artifact_creation', matchedSkillIds: [], reason: '核实工艺路线后绘图' }
     : deviceList
     ? { workflow: 'general_qa', matchedSkillIds: [], reason: '设备清单先只读查询，生成可加入桌面的表格' }
     : await routeWithSmallModel({
@@ -282,12 +283,15 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
   };
 
   if (routeDrawing) {
-    ctx.routeSources = enterpriseAssets === 'none' ? [] : await routeSources();
+    const simulation = /仿真|模拟/;
+    ctx.routeSimulation = simulation.test(requestedOutputs(prompt, simulation).chartText) && !/正式|已批准/.test(prompt);
+    ctx.routeSources = enterpriseAssets === 'none' ? [] : await routeSources(ctx.routeSimulation);
     run.conversation = [{ role: 'user', text: prompt }];
     if (ctx.routeSources.length && !await runToolLoop(ctx, run)) return;
     emit({ type: 'text_delta', delta: run.emittedArtifact
-      ? `已按${run.approvedRoute!.title}（${run.approvedRoute!.subtitle}）生成工艺图。`
-      : run.approvedRoute ? '已核实路线，但未能生成工艺图。'
+      ? `已按${run.routeDiagram!.title}（${run.routeDiagram!.subtitle}）生成工艺图。`
+      : run.routeDiagram ? '已核实路线，但未能生成工艺图。'
+        : ctx.routeSimulation ? '未取得对应的仿真路线，请确认仿真绑定、路线编号和版本。'
         : '未取得可核验的已批准工艺路线，未生成工艺图。请确认已接入工艺数据源，并指定路线编号和版本。' });
     run.emitDone();
     return;

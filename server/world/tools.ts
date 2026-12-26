@@ -1,4 +1,4 @@
-import { APPROVED_ROUTE, approvedRoute } from './approvedRoute.ts';
+import { APPROVED_ROUTE, SIM_ROUTE, matchesRoute, processRoute } from './approvedRoute.ts';
 import { createHash } from 'node:crypto';
 import {
   bindingToWire,
@@ -36,7 +36,8 @@ export interface WorldToolContext {
   refs?: ReferenceLedger;
   /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@1 的查询，其返回值只存这里，不整份交给模型 */
   snapshots?: SnapshotLedger;
-  acceptRoute?: (spec: NonNullable<ReturnType<typeof approvedRoute>>) => void;
+  routeSimulation?: boolean;
+  acceptRoute?: (spec: NonNullable<ReturnType<typeof processRoute>>) => void;
   /** 本次分析里各世界最近读取截面；第二个世界读到后由服务端给出对账结论 */
   timeSlices?: TimeSliceLedger;
   /** 本轮已对某世界的班次快照做过一次读取。班历缺口不再重复查询 */
@@ -443,7 +444,8 @@ export async function runWorldTool(
       const operation = String(args.operation ?? '');
       const parsed = parseQueryArguments(args);
       if (!parsed.ok) return { ok: false, code: 'INVALID_ARGUMENT', error: 'arguments_json 必须是 JSON 对象字符串（例如 {"order_number":"WO-1"}），且不能过长' };
-      const cardBefore = await reg.card(worldId);
+      const caps = await reg.capabilities(worldId);
+      const cardBefore = caps.card;
       const opBefore = cardBefore?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const calendar = lookupCalendarForWorld(worldId);
       // Flat scalar arguments: key order must not change the stop decision.
@@ -465,16 +467,22 @@ export async function runWorldTool(
           return stopped;
         }
       }
+      const simulation = ctx.routeSimulation === true;
+      const virtual = caps.binding?.timeBasis.mode === 'run_virtual_minute';
+      if ((ctx.routeSimulation !== undefined || opBefore?.produces === SIM_ROUTE || opBefore?.produces === APPROVED_ROUTE)
+          && (!opBefore || !matchesRoute(opBefore, virtual, simulation))) {
+        return { ok: false, code: 'UNSUPPORTED_CAPABILITY', error: '路线来源与请求类型不符' };
+      }
       const r = await reg.query(worldId, { operation, arguments: parsed.value }, { refs: ctx.refs });
       const card = cardBefore ?? await reg.card(worldId);
       const op = opBefore ?? card?.operations.find((o) => o.kind === 'query' && o.id === operation);
       const sourceLabel = card ? sourceLabelOf(card) : null;
       // 各类查询共用的"出处与可信度"字段
       const head = queryHead(worldId, op, sourceLabel, r, ctx);
-      if (op?.produces === APPROVED_ROUTE) {
-        const spec = approvedRoute(worldId, r);
-        if (!spec || op.maturity !== 'verified' || parsed.value.route_id !== r.data.route_id ||
-            parsed.value.revision !== r.data.revision) return { ok: false, code: 'INVALID_SOURCE_RESPONSE', error: '无法核实路线版本、审批状态或完整工序关系' };
+      if (op?.produces === APPROVED_ROUTE || op?.produces === SIM_ROUTE) {
+        const spec = processRoute(worldId, r, simulation);
+        if (!spec || parsed.value.route_id !== r.data.route_id ||
+            parsed.value.revision !== r.data.revision) return { ok: false, code: 'INVALID_SOURCE_RESPONSE', error: '无法核实路线类型、版本或完整工序关系' };
         ctx.acceptRoute?.(spec);
         const names = new Map(spec.zones[0].nodes.map(n => [n.id, n.title]));
         return { ...head, route: spec.title, revision: r.data.revision,

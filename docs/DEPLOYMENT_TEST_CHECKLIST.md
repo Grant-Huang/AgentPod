@@ -557,3 +557,24 @@ node scripts/check-process-route.ts mes mes.route.read /secure/approved.json /se
 
 - [ ] 确认退出码为 0。脚本只把样本编号和版本作为业务查询参数，比较入口、工序、全部有向关系、条件及线型，忽略数组顺序。预览仅由通过核对的查询结果生成。末尾预览路径可省略，已存在的文件不会被覆盖。失败时不得沿用旧预览。
 - [ ] 请现场人员沿箭头指出不合格后返回的工序、复检点和允许放行的条件。记录来源、编号、版本、核验时间与差异。换版后重新核验。一次通过只覆盖该样本，不自动批准其他路线。
+
+### 线束仿真联调
+
+单独使用隔离工作目录，不替换生产绑定。先在 MOM-MCP 仓库构建并运行以下命令，目录参数须尚不存在。
+
+```sh
+cargo build --locked
+python3 -B scripts/check_harness_route.py /tmp/wire-demo
+```
+
+在隔离的 AgentPod 配置中仅添加一个 ID 为 mes 的 mcp-world，command 指向上一步构建的 mom-mcp 绝对路径，args 为 `["world-adapter","--binding","/tmp/wire-demo/mes.json"]`。用 AGENTPOD_WORLDS_FILE 指向此配置，在 AgentPod 仓库运行
+
+```sh
+node scripts/check-process-route.ts --simulation mes mes.production.read_simulated_route tests/fixtures/wire-harness-route.json /tmp/wire-demo/demo.svg
+```
+
+- [ ] 对照预期为 6 道工序、7 条有向关系。去掉 --simulation 应失败，不生成新文件。
+- [ ] 在同一隔离环境提问「仿真演示，为 wire-harness 版本 1 画线束工艺路线图，突出返工复检」。检查导出文件标明仿真，返工后只能回到导通检测，合格且无质量冻结才能放行。
+- [ ] 请求正式路线、指定错误版本、禁用查询或断开来源后均不得交付仿真图。结果仅计入仿真联调，现场核验单独记录。
+
+[仿真预览](evidence/wire-harness-simulation.svg)使用本地 MOM-MCP 线束场景，脚本模型选择复检关系，未接入正式 MES。
