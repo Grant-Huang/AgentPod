@@ -187,7 +187,7 @@ const BUILT_IN_SKILLS: SkillDefinition[] = [
     instructions: [
       '1. 必须调用 create_artifact（format 为 "svg"，title 写图名；图的内容放 diagram 或 content，二选一）。先看内容是不是阶段推进（timeline）、对象对比（compare）、依次检查（checks）、循环（cycle）、分流或分层（relation）：是就必须填 diagram 并写明 type，用户说的是信息图、流程图或路线图也一样，不要手写坐标；都不是（四象限、海报、图标等）才在 content 放一份完整的 <svg …>…</svg>。严禁把源码贴在对话里。主题和要点已给出时直接画，细节自行合理补全；只有连主题都不清楚时，才问一个最关键的问题。',
       '2. 画布：根元素必须写 viewBox。流程图常用 1200×800（横向）或 800×1100（纵向），信息图常用 800×1200（竖版）或 1200×675（横版）。四周留白不少于 4%。不要写 width / height。',
-      '3. 文字：SVG 不会自动换行，必须自己拆成多行（每行一个带 x 的 <tspan>）。中文每个字约占一个字号的宽度，英文和数字约 0.55 倍；框里的文字宽度必须小于框宽减两侧内边距。字号：标题 28–36，正文 16–20，注释不小于 12。字体写系统字体栈：font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif"。居中的文字用 text-anchor="middle" 并把 x 放在框中心。',
+      '3. 文字：SVG 不会自动换行，必须自己拆成多行（每行一个带 x 的 <tspan>）。中文每个字约占一个字号的宽度，英文和数字约 0.55 倍；框里的文字宽度必须小于框宽减两侧内边距；框宽也要贴合文字：取同一列（或同类）里最长一行的宽度加两侧内边距各 16–24，同一列的框等宽，不要在右侧留大片空白，画布随内容收窄。字号：标题 28–36，正文 16–20，注释不小于 12。字体写系统字体栈：font-family="PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif"。居中的文字用 text-anchor="middle" 并把 x 放在框中心。',
       '4. 手写流程图（只在 diagram 表达不了时，例如需要判断菱形或泳道）：开始 / 结束用圆角胶囊，步骤用圆角矩形，判断用菱形（<polygon>）；节点按等间距网格排列，连线横平竖直、尽量不交叉，分支在线上标「是 / 否」；泳道用整行浅色背景矩形加左侧标题。箭头在 <defs> 里定义：<marker id="arrow" markerWidth="10" markerHeight="8" refX="9" refY="4" orient="auto"><path d="M0,0 L10,4 L0,8 Z" fill="#475569"/></marker>，连线写 marker-end="url(#arrow)"。',
       '   ' + CONCEPT_FIGURE_RULES,
       '5. 手写的信息图：一个主标题加一句副标题；3–6 个信息块，每块一个大号数字或关键词配一句简短说明；块与块对齐到同一网格，留白均匀。图标只能用基本图形和 <path> 组合，不能引用外部图片。',

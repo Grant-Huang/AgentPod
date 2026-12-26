@@ -1,4 +1,4 @@
-import { redactSecrets, upstreamHint } from './publicErrors.ts';
+import { quotaExhausted, redactSecrets, upstreamHint } from './publicErrors.ts';
 import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
 import { FIGURE_NAMES } from '../src/shared/figureLayout.ts';
@@ -1316,6 +1316,21 @@ function buildOpenAiMessages(
 export const MAX_RATE_LIMIT_WAIT_MS = 20_000;
 /** 同一请求遇到 429 最多原地重试的次数。 */
 export const MAX_RATE_LIMIT_RETRIES = 2;
+/** 服务商没写要等多久时，第一次等这么久，之后每次翻倍。 */
+const RATE_LIMIT_BACKOFF_MS = 2_000;
+
+/**
+ * 429 后该等多久再试；返回 undefined 表示重试没有用。
+ * 智谱限流时只给错误码、不写等待时间；它的欠费、额度到上限、套餐无权限也返回 429，
+ * 只有 1302（频率超限）和 1305（访问量过大）值得等，见 https://docs.bigmodel.cn/cn/faq/api-code
+ */
+export function rateLimitWaitMs(retryAfterHeader: string | null, errText: string, attempt: number): number | undefined {
+  const told = parseRetryAfterMs(retryAfterHeader, errText);
+  if (told !== undefined) return told;
+  const code = extractErrorCode(errText);
+  if (quotaExhausted(errText) || (code && /^1\d{3}$/.test(code) && !['1302', '1305'].includes(code))) return undefined;
+  return RATE_LIMIT_BACKOFF_MS * 2 ** attempt;
+}
 
 /** OpenAI 兼容通道的 HTTP 错误：携带状态码与建议等待时间，供上层判断是否值得重试/升级/回退。 */
 export class GatewayHttpError extends Error {
@@ -1621,7 +1636,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
   // 任务自己的取消 / 总超时信号与看门狗信号合并：谁先触发都能中止这次请求
   const reqSignal = signal ? AbortSignal.any([signal, guard.signal]) : guard.signal;
 
-  // 429 处理：服务端明确告知等待时间且不太久时，原地等待后重试同一模型，
+  // 429 处理：等待时间不太久时（服务端没写就按 2 秒起翻倍），原地等待后重试同一模型，
   // 而不是立刻上抛让上层"升级换模型"（换模型既不解决限流，还可能撞上已下线的模型）。
   let res: Response;
   let errText = '';
@@ -1694,7 +1709,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
       continue;
     }
     if (res.status === 429) {
-      const waitMs = parseRetryAfterMs(res.headers.get('retry-after'), errText);
+      const waitMs = rateLimitWaitMs(res.headers.get('retry-after'), errText, attempt);
       const maxRetries = params.rateLimitMaxRetries ?? MAX_RATE_LIMIT_RETRIES;
       const maxWait = params.rateLimitMaxWaitMs ?? MAX_RATE_LIMIT_WAIT_MS;
       if (attempt < maxRetries && waitMs !== undefined && waitMs <= maxWait) {

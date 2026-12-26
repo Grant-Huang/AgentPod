@@ -16,9 +16,10 @@ const origCwd = process.cwd();
 const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'evidencepack-'));
 process.chdir(dir);
 const PLAN = path.join(dir, 'plan.json');
+const KNOWLEDGE = path.join(dir, 'knowledge.json');
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
 fs.writeFileSync('.agentpod_worlds.json', JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE],
-  env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a', EVIDENCE: 'on', EVIDENCE_PLAN: PLAN } }] }));
+  env: { CARD: 'on', QUERY: 'on', INSTANCE: 'plant-a', EVIDENCE: 'on', EVIDENCE_PLAN: PLAN, KNOWLEDGE } }] }));
 
 const { requiredKeys } = await import('../server/exec/dataMaterials.ts');
 const { checkText, openAlignments } = await import('../server/exec/evidencePack.ts');
@@ -36,8 +37,12 @@ let llm: Server;
 let endpoint: (id: string) => ModelEndpointConfig;
 let planning: Message[][] = [];
 let chapters: string[] = [];
+/** 通读素材时模型看到的原文 */
+let sources: string[] = [];
 let required = '{"required":["R1"]}';
 let figure = '';
+/** 来源发布的已确认业务知识 */
+const knowledge = (...contents: string[]) => fs.writeFileSync(KNOWLEDGE, JSON.stringify(contents.map((content, i) => ({ id: 'k' + i, kind: 'metric', title: '口径' + i, content, scope: '全厂', confirmed_at: '2026-12-25T00:00:00Z' }))));
 const plan = (value: object) => fs.writeFileSync(PLAN, JSON.stringify(value));
 
 before(async () => {
@@ -60,6 +65,7 @@ before(async () => {
       return;
     }
     if (/只写第 \d 章/.test(text)) chapters.push(text);
+    if (text.includes('通读下面这一段原文')) sources.push(text);
     const line = text.split('\n').find((l) => l.startsWith('来源：'))?.slice(0, 50) ?? '';
     send({ content:
       text.includes('"alternatives"') ? '{"audience":"管理层","purpose":"决策","thesis":"先治停机","thread":"","alternatives":[]}'
@@ -83,7 +89,7 @@ after(async () => {
   process.chdir(origCwd);
   fs.rmSync(dir, { recursive: true, force: true });
 });
-beforeEach(() => { planning = []; chapters = []; required = '{"required":["R1"]}'; figure = ''; plan({}); });
+beforeEach(() => { planning = []; chapters = []; sources = []; required = '{"required":["R1"]}'; figure = ''; plan({}); knowledge(); });
 
 async function run(prompt: string) {
   const settings = { ...DEFAULT_GATEWAY_SETTINGS, lightweight: endpoint('light'), escalation: endpoint('strong') };
@@ -122,6 +128,23 @@ it('清单一次取齐：规划时不把数据给模型，素材带检查和口�
   assert.equal(item.alignments![0].status, 'confirmed');
   assert.doesNotMatch(JSON.stringify(r.items), /WO-1/);
   assert.doesNotMatch(r.said, /70589/);
+});
+
+it('来源发布的业务知识自动附上：写明用法，与要求相关的排在前面；读不到时照常写并说明', async () => {
+  knowledge(...Array.from({ length: 60 }, (_, i) => '无关说明' + i + '，' + '甲乙丙丁'.repeat(20)), '返工的工单不计入工单总数');
+  const r = await run('从MES读取工单总数，写一份第31号报告，html格式，约2000字');
+  assert.equal(r.artifacts, 1, r.said);
+  const items = r.items.filter((x) => x.kind === 'world');
+  assert.deepEqual(items.map((x) => x.operation), ['读工单汇总', '读取已确认的业务知识']);
+  const shown = sources.join('\n');
+  assert.match(shown, /用法：这是由人确认过的口径/);
+  assert.match(shown, /items 第1条：[^\n]*返工的工单不计入工单总数/);
+  assert.ok(items[1]!.checks.some((x) => x.includes('只保留前')), '放不下时要写明截断');
+
+  fs.rmSync(KNOWLEDGE);
+  const without = await run('从MES读取工单总数，写一份第32号报告，html格式，约2000字');
+  assert.equal(without.artifacts, 1, without.said);
+  assert.match(without.said, /已确认的业务知识没有读到/);
 });
 
 it('必需数据暂时读不到：原样补取一次后继续写', async () => {

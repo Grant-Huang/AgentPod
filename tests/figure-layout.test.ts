@@ -17,7 +17,7 @@ const times = <T>(n: number, make: (i: number) => T): T[] => Array.from({ length
 const makers: Record<string, { min: number; max: number; make: (n: number, full: boolean) => Record<string, unknown> }> = {
   timeline: { min: 2, max: 6, make: (n, full) => ({ stages: times(n, (i) => ({ title: full ? long(16) : '阶段', time: full ? long(16) : '', points: full ? times(4, () => long(60)) : [], gate: full || i === 0 ? long(60) : '' })) }) },
   compare: { min: 2, max: 7, make: (n, full) => ({ columns: full ? times(4, (i) => i + long(15)) : ['甲', '乙'], rows: times(n, () => ({ title: full ? long(12) : '维度', cells: times(full ? 4 : 2, () => (full ? long(60) : '值')) })), highlight: full ? '' : '乙' }) },
-  checks: { min: 2, max: 6, make: (n, full) => ({ checks: times(n, () => ({ title: long(full ? 20 : 4), detail: full ? long(60) : '', fail: long(full ? 60 : 4) })), result: long(full ? 60 : 4) }) },
+  checks: { min: 2, max: 8, make: (n, full) => ({ checks: times(n, () => ({ title: long(full ? 20 : 4), detail: full ? long(60) : '', fail: long(full ? 60 : 4) })), result: long(full ? 60 : 4) }) },
   cycle: { min: 3, max: 6, make: (n, full) => ({ steps: times(n, () => ({ title: long(full ? 14 : 4), detail: full ? long(60) : '' })), center: full ? long(24) : '' }) },
 };
 const errorsOf = (raw: unknown): string => {
@@ -33,10 +33,11 @@ describe('多图型排版', () => {
         const svg = figureToSvg(JSON.stringify(spec));
         assert.deepEqual(parseFigureSpec(JSON.stringify(spec)), spec);
         assert.deepEqual(sanitizeSvg(svg).warnings, [], `${type} ${n} ${full}`);
-        const [, w, h] = svg.match(/viewBox="-28 -28 ([\d.]+) ([\d.]+)"/)!.map(Number);
+        // 图名比内容宽时画布向两侧等量加宽，所以左边界不固定
+        const [, left, w, h] = svg.match(/viewBox="([-\d.]+) -28 ([\d.]+) ([\d.]+)"/)!.map(Number);
         const boxes = [...svg.matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" rx/g)].map((r) => r.slice(1).map(Number));
         boxes.forEach(([x, y, bw, bh], i) => {
-          assert.ok(x >= 0 && y >= 0 && x + bw <= w - 56 + 0.2 && y + bh <= h - 56 + 1, `${type} ${n} 出画布`);
+          assert.ok(x >= 0 && y >= 0 && x + bw <= left + w - 28 + 0.2 && y + bh <= h - 56 + 1, `${type} ${n} 出画布`);
           for (const [a, b, c, d] of boxes.slice(i + 1)) {
             assert.ok(x + bw <= a + 0.2 || a + c <= x + 0.2 || y + bh <= b + 0.2 || b + d <= y + 0.2, `${type} ${n} 框重叠`);
           }
@@ -44,6 +45,49 @@ describe('多图型排版', () => {
       }
     });
   }
+
+  /** 取出圆角为 8 的内容框：[x, y, 宽, 高] */
+  const contentBoxes = (svg: string): number[][] =>
+    [...svg.matchAll(/<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)" rx="8"/g)].map((m) => m.slice(1).map(Number));
+  const canvasWidth = (svg: string): number => Number(svg.match(/viewBox="\S+ \S+ ([\d.]+)/)![1]);
+
+  it('宽度随文字收缩：短文字的图明显变窄，长文字也不超过上限', () => {
+    for (const [type, m] of Object.entries(makers)) {
+      // 时间线的短样例带一句 60 字的过关条件，这里去掉，只看短文字
+      const brief = type === 'timeline' ? { stages: times(3, () => ({ title: '阶段', points: ['要点'], gate: '通过' })) } : m.make(3, false);
+      const short = canvasWidth(figureToSvg({ type, title: '图名', ...brief }));
+      const full = canvasWidth(figureToSvg({ type, title: '图名', ...m.make(3, true) }));
+      assert.ok(short <= 560, `${type} 短文字时画布宽 ${short}`);
+      assert.ok(short < full && full <= 1016, `${type} ${short} ${full}`);
+    }
+  });
+
+  it('同类的框始终等宽：文字长短不一时，按其中最长的一行统一', () => {
+    const mixed = ['短', '稍微长一点', '这一项的文字明显比其他几项要长'];
+    /** 按左边界分组，同一列里只能有一种宽度 */
+    const columnWidths = (svg: string): number[][] => {
+      const byX = new Map<number, Set<number>>();
+      for (const [x, , w] of contentBoxes(svg)) byX.set(x, (byX.get(x) ?? new Set()).add(w));
+      return [...byX.values()].map((set) => [...set]);
+    };
+    const checks = columnWidths(figureToSvg({ type: 'checks', title: '', checks: mixed.map((t) => ({ title: t, fail: t })), result: '完成' }));
+    assert.equal(checks.length, 2);
+    assert.ok(checks.every((widths) => widths.length === 1), JSON.stringify(checks));
+    // 其余图型的框横向排开，全图只有一种宽度
+    const others = [
+      { type: 'timeline', title: '', stages: mixed.map((t) => ({ title: '阶段', points: [t], gate: t })) },
+      { type: 'cycle', title: '', steps: mixed.map((t) => ({ title: '环节', detail: t })) },
+      { type: 'relation', title: '', zones: mixed.map((t, i) => ({ id: 'z' + i, title: t, nodes: [{ id: 'n' + i, title: t }] })), edges: [] },
+    ];
+    for (const spec of others) assert.equal(new Set(contentBoxes(figureToSvg(spec)).map((b) => b[2])).size, 1, spec.type);
+  });
+
+  it('循环图：环节数为奇数时，底部的弧线也在画布内', () => {
+    const svg = figureToSvg({ type: 'cycle', title: '', ...makers.cycle.make(3, false) });
+    const height = Number(svg.match(/viewBox="\S+ \S+ \S+ ([\d.]+)"/)![1]);
+    const ys = [...svg.matchAll(/<path d="(M[^"]+)" fill="none"/g)].flatMap((m) => [...m[1].matchAll(/[ML][-\d.]+ ([-\d.]+)/g)].map((c) => Number(c[1])));
+    assert.ok(Math.max(...ys) <= height - 56 + 1);
+  });
 
   it('不写 type 按关系图处理；问题一次列全；未知图型列出可用的', () => {
     const relation = { title: '', zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: '甲' }, { id: 'b', title: '乙' }] }], edges: [{ from: 'a', to: 'b' }] };
@@ -54,11 +98,12 @@ describe('多图型排版', () => {
     assert.match(errorsOf({ type: 'cycle', steps: [{ title: '甲' }] }), /3–6 个，现在是 1 个/);
   });
 
-  it('内联到页面时：宽图最小 680px，窄图不被放大', () => {
+  it('内联到页面时：宽图最小 680px，窄图按原宽', () => {
     const narrow = parseFigureSpec({ title: '', zones: [{ id: 'z', title: '', nodes: [{ id: 'a', title: '甲' }] }], edges: [] });
     const [, max, min] = figureHtml(narrow, '1').match(/max-width:(\d+)px;min-width:(\d+)px/)!;
     assert.ok(Number(max) < 680 && min === max);
-    assert.match(figureHtml(parseFigureSpec({ type: 'cycle', title: '', ...makers.cycle.make(3, false) }), '1'), /max-width:1016px;min-width:680px/);
+    const wide = figureHtml(parseFigureSpec({ type: 'timeline', title: '', ...makers.timeline.make(6, true) }), '1').match(/max-width:(\d+)px;min-width:(\d+)px/)!;
+    assert.ok(Number(wide[1]) > 900 && wide[2] === '680');
   });
 
   it('聊天与产物：参数覆盖每种图型的全部字段；提示里的 JSON 示例结构可用；代码块和 svg 产物都能画', async () => {
@@ -93,6 +138,16 @@ describe('多图型排版', () => {
     const spec = { type: 'timeline', title: '推进', stages: [{ title: '试点', time: '46周' }, { title: '推广', gate: '拦截率 90%' }] };
     assert.throws(() => parseChapterFigure(spec, '试点 46 周'), /找不到：90%/);
     assert.ok(parseChapterFigure(spec, '试点 46 周，拦截率 90%'));
+  });
+
+  it('图名说有几条就要画几条：少画的退回，序号、产线和别的数量不算', () => {
+    const checks = (title: string, n: number) => ({ type: 'checks', title, ...makers.checks.make(n, false) });
+    // 真实出现过：正文七条，图里只画了六条
+    assert.throws(() => parseChapterFigure(checks('七条失败模式的防御', 6), ''), /图名写的是「七条」，图里只有 6 项/);
+    assert.ok(parseChapterFigure(checks('七条失败模式的防御', 7), ''));
+    assert.throws(() => parseChapterFigure({ type: 'cycle', title: '闭环靠5个环节', ...makers.cycle.make(4, false) }, ''), /5个环节/);
+    for (const title of ['第七条失败模式', '5 条产线分批上线', '四步回溯定位三类根因', '进一步检查', '四周内建成'])
+      assert.ok(parseChapterFigure(checks(title, 4), ''), title);
   });
 
   it('请求里带上前面各章的图型和图名；连续第三张同图型才要求重选', () => {

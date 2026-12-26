@@ -8,6 +8,8 @@
  * 本文件不得使用 Node 环境变量或 Node 内置模块（会被 Vite 前端打包）。
  */
 
+import type { DesktopReadCoverage } from './desktopBlocks.ts';
+
 export interface EvidenceEntry {
   bindingId: string;
   /** 来源标签（读取结果的 source 或 worldId） */
@@ -16,17 +18,21 @@ export interface EvidenceEntry {
   evidence: string;
   /** 本次结果被截断 */
   truncated: boolean;
+  /** 只读到一部分：还有更多 / 可能还有更多；读完整时没有 */
+  partial?: DesktopReadCoverage['kind'];
   /** 来源给出了范围声明 */
   scoped: boolean;
 }
 
 /**
  * 顶栏「数据范围」按钮的文字：影响判断的情况直接写出来，不用点开才知道。
- * 截断最重要，其次是来源没有声明范围；都没有时只写「数据范围」。还没有读取时返回 null。
+ * 截断和只读到一部分最重要，其次是来源没有声明范围；都没有时只写「数据范围」。还没有读取时返回 null。
  */
 export function summarizeEvidence(entries: EvidenceEntry[] | undefined): { label: string; warn: boolean } | null {
   if (!entries?.length) return null;
   if (entries.some((e) => e.truncated)) return { label: '数据范围：结果已截断', warn: true };
+  if (entries.some((e) => e.partial === 'more')) return { label: '数据范围：仅部分数据', warn: true };
+  if (entries.some((e) => e.partial)) return { label: '数据范围：可能不完整', warn: true };
   if (entries.some((e) => !e.scoped)) return { label: '数据范围：未声明', warn: false };
   return { label: '数据范围', warn: false };
 }

@@ -3,8 +3,12 @@ import { figureToSvg } from '../shared/figureLayout';
 import { sanitizeSvg, SvgRejectedError, type SvgSanitizeResult } from '../shared/svgSanitize';
 import { svgDataUrl } from './svgDataUrl';
 
-/** 小画布按比例放大到便于阅读的宽度；大画布用原始宽度。两者都不超过容器 */
-function displayWidth(width: number): number {
+/**
+ * 手写 svg 的小画布按比例放大到便于阅读的宽度，大画布用原始宽度；两者都不超过容器。
+ * diagram 的字号固定、画布随文字收缩，按原始宽度显示，否则内容越少字反而越大。
+ */
+function displayWidth(width: number, lang: 'svg' | 'diagram'): number {
+  if (lang === 'diagram') return width;
   return width >= 640 ? width : Math.min(640, Math.round(width * 1.6));
 }
 
@@ -64,7 +68,7 @@ export function SvgBlock({ code, lang = 'svg', isStreaming = false }: { code: st
           data-testid="svg-block"
           alt="图示"
           src={svgDataUrl(figure.svg)}
-          style={{ width: displayWidth(figure.width) }}
+          style={{ width: displayWidth(figure.width, lang) }}
           className="block mx-auto max-w-full h-auto"
         />
       )}

@@ -1,7 +1,7 @@
 import type { DesktopInvokeResult } from './desktopTypes.ts';
 
 // 信封、站点与分页信息不能单独证明有业务数据。0 和 false 是有效业务值。
-const metadata = /^(?:ok|as_of|asOf|observed_at|time_base|time_context|clock|site_id|run_id|operation|protocol_version|truncated|.*_cursor|committed_minute|from_minute|to_minute|bucket_minutes|.*offset|limit|page|source|scope)$/;
+const metadata = /^(?:ok|as_of|asOf|observed_at|time_base|time_context|clock|site_id|run_id|operation|protocol_version|truncated|.*_cursor|snapshot_time|from|to|bucket_minutes|.*offset|limit|page|source|scope)$/;
 
 export function businessFields(rows: unknown[]): string[] {
   const fields = new Set<string>();

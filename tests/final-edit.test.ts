@@ -111,14 +111,14 @@ it('识别：更正和替换走局部修改；改结构、写新文稿、询问�
 });
 
 it('替换：只动点名的文字；找不到、有歧义、图文不一致都报出来', () => {
-  const source = saved() as never;
+  const source = saved() as unknown as Extract<Parameters<typeof applyEdits>[0], { sections: unknown }>;
   const both = applyEdits(source, [
     { id: 'c1.p1', old: '并发18', new: '并发25' }, { id: 'c1.end', old: '18', new: '25' }, { id: 'c1.g1.7', old: '18', new: '25' },
   ]);
   assert.deepEqual(both.problems, []);
   assert.equal(both.applied.length, 3);
   assert.deepEqual((both.draft.sections[1]), (saved().sections[1]), '没点名的章节不变');
-  assert.equal((source as ReturnType<typeof saved>).sections[0].takeaway, '按并发18做容量设计', '不改动原稿');
+  assert.equal(source.sections[0].takeaway, '按并发18做容量设计', '不改动原稿');
   // 只改正文、忘了改图：图里的 18 在正文里已经没有了
   assert.match(applyEdits(source, [{ id: 'c1.p1', old: '并发18', new: '并发25' }, { id: 'c1.end', old: '18', new: '25' }]).problems.join(), /第 1 章的图没有和正文改成一致.*18/);
   assert.match(applyEdits(source, [{ id: 'c1.p1', old: '40', new: '45' }]).problems.join(), /有多处/);

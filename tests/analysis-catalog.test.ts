@@ -58,7 +58,7 @@ describe('分析目录判定', () => {
         status: 'ok',
         verification: 'untested',
         calendarConfigured: true,
-        operations: [{ id: 'mes.shift_capacity.snapshot', label: '快照', produces: 'shift_capacity_snapshot@1', disabledByPolicy: false, status: 'enabled' }],
+        operations: [{ id: 'mes.shift_capacity.snapshot', label: '快照', produces: 'shift_capacity_snapshot@2', disabledByPolicy: false, status: 'enabled' }],
       }],
     });
     assert.equal(pending[0]?.status, 'pending');
@@ -73,7 +73,7 @@ describe('分析目录判定', () => {
         status: 'ok' as const,
         verification: 'passed' as const,
         calendarConfigured: true,
-        operations: [{ id: 'mes.shift_capacity.snapshot', label: '快照', produces: 'shift_capacity_snapshot@1', disabledByPolicy: false, status: 'enabled' }],
+        operations: [{ id: 'mes.shift_capacity.snapshot', label: '快照', produces: 'shift_capacity_snapshot@2', disabledByPolicy: false, status: 'enabled' }],
       }],
     };
     const ready = buildAnalysisCatalog(readyFacts);

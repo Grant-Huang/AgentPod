@@ -5,15 +5,19 @@ import { decideDesktopEntry } from '../shared/desktopEntry';
 import { historySessions } from '../shared/desktopHistory';
 import type { LayoutCommand } from '../shared/desktopIntent';
 import type { ChatSession } from '../shared/types';
+import { pickSuggestions } from '../shared/desktopSuggestions';
+import { useDesktopSuggestions } from './useDesktopSuggestions';
 import type { DesktopStore } from './useDesktopStore';
 
 export type DesktopEntry = ReturnType<typeof useDesktopEntry>;
 
-export function useDesktopEntry({ sessions, desk, activeRuntimeDesktopId, hasUsableAssets, handleOpenDesktopTab, setBannerError }: {
+export function useDesktopEntry({ sessions, desk, activeRuntimeDesktopId, hasUsableAssets, assetCenterOpen, handleOpenDesktopTab, setBannerError }: {
   sessions: ChatSession[];
   desk: DesktopStore;
   activeRuntimeDesktopId: string | null;
   hasUsableAssets: boolean;
+  /** 资产中心盖在首页上；关闭后重新核对，刚接入或关闭的来源才会反映出来 */
+  assetCenterOpen: boolean;
   handleOpenDesktopTab: (desktopId: string) => void;
   setBannerError: (text: string | null) => void;
 }) {
@@ -32,6 +36,11 @@ export function useDesktopEntry({ sessions, desk, activeRuntimeDesktopId, hasUsa
     setShowDraft(false);
     setPreviewLayout(false);
   }, [sidebarMode, activeRuntimeDesktopId]);
+  // 只在没有桌面可打开的首页才核对，不为正常使用增加来源读取
+  const suggestions = useDesktopSuggestions(
+    sidebarMode === 'desktop' && desktopListStatus === 'ready' && desktops.length === 0 && !assetCenterOpen,
+  );
+  const suggestionCount = typeof suggestions === 'string' ? 0 : pickSuggestions(suggestions).total;
   const desktopEntryDecision = useMemo(
     () =>
       decideDesktopEntry({
@@ -42,9 +51,10 @@ export function useDesktopEntry({ sessions, desk, activeRuntimeDesktopId, hasUsa
           historyAvailable, personalizationOff:historyOff,
           componentCount:draftCount,
           usableAssets: hasUsableAssets,
+          suggestionCount,
         },
       }),
-    [historyAvailable, historyOff, draftCount, desktopListStatus, desktops, lastRuntimeDesktopId, hasUsableAssets],
+    [historyAvailable, historyOff, draftCount, desktopListStatus, desktops, lastRuntimeDesktopId, hasUsableAssets, suggestionCount],
   );
 
   const enterDefaultDesktopOrCreate = useCallback(() => {
@@ -99,7 +109,7 @@ export function useDesktopEntry({ sessions, desk, activeRuntimeDesktopId, hasUsa
   };
 
   return {
-    changeSidebarMode, desktopEntryDecision, desktopFullscreen, setDesktopFullscreen,
+    changeSidebarMode, desktopEntryDecision, suggestions, suggestionCount, desktopFullscreen, setDesktopFullscreen,
     historyOff, changeHistoryOff, historyRequest, setHistoryRequest,
     draftState, draftCount, showDraft, setShowDraft, previewLayout, setPreviewLayout,
   };

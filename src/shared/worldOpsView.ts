@@ -142,7 +142,7 @@ export const reasonLabel = (code: string): string => REASON_TEXT[code] ?? code;
 
 /** 产出物契约 → 人话。目前只有班次产能快照，其余原样显示 */
 const PRODUCES_TEXT: Record<string, string> = {
-  'shift_capacity_snapshot@1': '班次产能快照',
+  'shift_capacity_snapshot@2': '班次产能快照',
 };
 
 export const producesLabel = (contract: string): string => PRODUCES_TEXT[contract] ?? contract;

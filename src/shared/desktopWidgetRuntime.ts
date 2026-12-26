@@ -118,6 +118,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       '.apw-tbl-scroll{max-height:320px;overflow:auto;}',
       '.apw-tbl-scroll thead th{position:sticky;top:0;z-index:1;border-bottom:0;box-shadow:inset 0 -1px 0 #e2e8f0;}',
       '.apw-tbl-note{padding:4px 10px;border-top:1px solid #f1f5f9;font-size:11px;color:#64748b;}',
+      '.apw-tbl-partial{background:#fffbeb;border-top-color:#fde68a;color:#92400e;}',
       '.apw-tbl{width:100%;border-collapse:collapse;font-size:12px;font-variant-numeric:tabular-nums;}',
       '.apw-tbl th{text-align:left;padding:4px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;font-weight:600;color:#334155;white-space:nowrap;}',
       '.apw-tbl td{padding:4px 10px;border-bottom:1px solid #f1f5f9;color:#1e293b;}',
@@ -1366,10 +1367,14 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var MAX_ROWS = 50;
       // 调用方可能已经先截过一次（必需区块最多传 200 行），总数以它声明的为准
       var total = Math.max(rows.length, toFinite(comp.totalRows) || 0);
+      var listed = Math.min(rows.length, MAX_ROWS);
+      // partialNote 由必需区块运行时按读取结果给出：来源还有更多时，已读取的行数不能写成“共”
+      var partial = typeof comp.partialNote === 'string' ? comp.partialNote : '';
+      var noteText = [total > listed ? (partial ? '表格只列出前 ' + listed + ' 行' : '共 ' + total + ' 行，仅显示前 ' + listed + ' 行') : '', partial].filter(Boolean).join(' · 本次读取：');
       var tbl = '<div class="apw-card">' + (comp.title ? '<div class="apw-hdr"><div class="apw-title">' + esc(comp.title) + '</div></div>' : '') +
         '<div class="apw-tbl-wrap apw-tbl-scroll"' + (rows.length > 10 ? ' tabindex="0" role="region" aria-label="' + esc(comp.title || '明细表') + '"' : '') + '><table class="apw-tbl"><thead><tr>' + cols.map(function(c) { return '<th' + c.cls + '>' + esc(c.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
         rows.slice(0, MAX_ROWS).map(function(r) { return '<tr>' + cols.map(function(c) { return '<td' + c.cls + '>' + esc(tableCell(r, c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
-        '</tbody></table></div>' + (total > Math.min(rows.length, MAX_ROWS) ? '<div class="apw-tbl-note">共 ' + total + ' 行，仅显示前 ' + Math.min(rows.length, MAX_ROWS) + ' 行</div>' : '') + '</div>';
+        '</tbody></table></div>' + (noteText ? '<div class="apw-tbl-note' + (partial ? ' apw-tbl-partial' : '') + '">' + esc(noteText) + '</div>' : '') + '</div>';
       el.innerHTML = tbl;
       return true;
     }

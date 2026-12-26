@@ -21,6 +21,8 @@ export interface DesktopEntryDrafts {
   historyAvailable?: boolean;
   /** 有可用业务资产或技能 */
   usableAssets?: boolean;
+  /** 服务端已按当前来源核对、可以直接选用的分析条数；还没核对完时不传 */
+  suggestionCount?: number;
   /** 用户关闭个性化时，不暗示读过历史 */
   personalizationOff?: boolean;
 }
@@ -99,6 +101,9 @@ export function decideDesktopEntry(input: DesktopEntryInput): DesktopEntryDecisi
   if (drafts.layoutPreview) return suggestion('preview');
   if ((drafts.componentCount ?? 0) > 0) return { ...suggestion('layout'), title: `已收集 ${drafts.componentCount} 个组件`, actionLabel: '自动布局' };
   if (!drafts.personalizationOff && drafts.historyAvailable) return suggestion('organize');
+  if ((drafts.suggestionCount ?? 0) > 0) {
+    return { ...suggestion('assets'), title: `按已接入的数据，有 ${drafts.suggestionCount} 项分析可选`, detail: '选一项就能做成工作桌面，确认前不会生成。', actionLabel: '查看全部' };
+  }
   if (drafts.usableAssets) return suggestion('assets');
   return suggestion('start_chat');
 }

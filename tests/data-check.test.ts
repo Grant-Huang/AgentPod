@@ -1,4 +1,4 @@
-/** Excel 时间不丢时分、疑似合计行只提示不删除、工作流数据校核真的检查数据 */
+/** Excel 时间不丢时分、疑似合计行只提示不删除、工作流取数与校核 */
 import assert from 'node:assert/strict';
 import http from 'node:http';
 import { describe, it } from 'node:test';
@@ -57,40 +57,31 @@ describe('Excel 导入', () => {
 });
 
 describe('工作流的数据完备性校核', () => {
-  it('列出失败、空结果、空值、行数上限、没查的表和合计行', () => {
+  it('汇总取数时的问题和检查结果，指出没查到的表；附件不报', () => {
     const table = (tableName: string) => ({ tableName, sheetName: tableName, rowCount: 9, columns: [], previewRows: [] });
-    const result = (rows: Record<string, string | number | null>[], error?: string) =>
-      ({ ok: !error, columns: ['x'], rows, rowCount: rows.length, durationMs: 1, error });
-    const { usable, problems } = checkData(
-      [{ ...table('停机'), totalRows: [{ rowNumber: 9, column: 'x', label: '合计' }] }, table('工单')],
-      [
-        { sql: 'bad', result: result([], '没有这一列') },
-        { sql: 'SELECT x FROM 停机', result: result([{ x: null }, { x: 1 }]) },
-        { sql: 'SELECT x FROM 停机 WHERE 0', result: result([]) },
-        { sql: 'SELECT x FROM 停机', result: result(Array.from({ length: 200 }, () => ({ x: 1 }))) },
-        { sql: 'SELECT x FROM 停机 LIMIT 40', result: result(Array.from({ length: 40 }, () => ({ x: 1 }))) },
-      ],
-    );
-    assert.equal(usable, true);
-    const all = problems.join('\n');
-    for (const re of [/1 次查询失败.*没有这一列/, /x 1\/2 行/, /没有返回数据/, /200 行，正好是行数上限/, /只看到前 30 行/, /没有查询到的表：工单/, /停机 有疑似合计行/]) assert.match(all, re);
-    assert.deepEqual(checkData([table('停机')], [{ sql: 'SELECT x FROM 停机', result: result([{ x: 1 }]) }]), { usable: true, problems: [] });
+    const doc = (kind: 'sql' | 'world', params: string, checks: string[]) => ({ docId: 'd', fileName: '停机', fileType: 'txt' as const, sizeBytes: 1, charCount: 1, excerpt: '', fullText: '', uploadedAt: '',
+      data: { kind, about: '', trace: { source: '', params, times: [], checks, digest: '' } } });
+    const attachment = { ...doc('sql', '', []), data: undefined };
+    assert.deepEqual(checkData([table('停机'), table('工单')], [attachment, doc('sql', 'SELECT x FROM 停机', ['有空值：x 1/2 行'])], ['1 条表格查询执行失败']),
+      ['1 条表格查询执行失败', '资料 2 停机：有空值：x 1/2 行', '没有查询到的表：工单']);
+    assert.deepEqual(checkData([table('停机')], [doc('sql', 'SELECT x FROM 停机', [])], []), []);
+    // 只读业务系统时，不要求查过每张表
+    assert.deepEqual(checkData([table('停机')], [doc('world', '{}', [])], []), []);
   });
 
-  /** 跑内置的数据故事工作流；研究员执行给定 SQL */
-  async function run(sql: string) {
+  /** 跑内置的数据故事工作流；取数规划给出指定的 SQL */
+  async function run(sql: string, final = '终稿') {
     const wb = await workbook(['产线', '分钟'], ['A 线', 10], ['B 线', null]);
     const prompts: string[] = [];
     const say = (content: string) => ({ choices: [{ message: { content } }] });
-    const call = { choices: [{ message: { content: '', tool_calls: [{ id: 'c', function: { name: 'run_sql', arguments: JSON.stringify({ sql }) } }] } }] };
-    const script = [say('规划'), call, say('取数完毕'), say('终稿')];
+    const answer = (body: string) => (body.includes('规划表格查询') ? JSON.stringify({ queries: [{ purpose: '停机明细', sql }] }) : body.includes('洞察与报告收口') ? final : '规划');
     const server = http.createServer((req, res) => {
       let body = '';
       req.on('data', (c) => (body += c));
       req.on('end', () => {
         prompts.push(body);
         res.setHeader('content-type', 'application/json');
-        res.end(JSON.stringify(script[prompts.length - 1] ?? say('多余调用')));
+        res.end(JSON.stringify(say(answer(body))));
       });
     });
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
@@ -109,18 +100,30 @@ describe('工作流的数据完备性校核', () => {
     return { prompts, text, events };
   }
 
-  it('有问题但有数据：问题交给成稿节点继续写', async () => {
-    const { prompts, text } = await run('SELECT "产线", "分钟" FROM "停机"');
-    assert.equal(prompts.length, 4);
-    assert.match(prompts[3], /代码校核发现以下问题.*分钟 1\/2 行/);
-    assert.match(text, /终稿$/);
+  it('成稿节点直接拿到编号材料和校核问题，正文换成来源编号，并带证据清单', async () => {
+    const { prompts, text, events } = await run('SELECT "产线", "分钟" FROM "停机"', 'A 线停机 10 分钟[资料1]，占 73.5%。');
+    // 规划、取数规划、成稿各一次，中间没有研究员转述
+    assert.equal(prompts.length, 3);
+    assert.match(prompts[2], /【资料 1 表格查询：停机明细[\s\S]*产线=A 线；分钟=10[\s\S]*数据检查：[^"]*分钟 1\/2 行/);
+    assert.match(prompts[2], /代码校核发现以下问题.*分钟 1\/2 行/);
+    assert.match(text, /停机 10 分钟\[1\]，占 73\.5%。[\s\S]*没有在材料里直接找到[^\n]*73\.5%[\s\S]*## 参考来源\n\n1\. 表格查询：停机明细/);
+    const manifests = events.flatMap((e) => (e.type === 'evidence_manifest' ? [e.manifest] : []));
+    assert.deepEqual(manifests.map((m) => m.status), ['drafting', 'delivered']);
+    assert.deepEqual(manifests[1].items.map((x) => [x.id, x.ref]), [['sql_1', 1], ['prompt', undefined]]);
   });
 
   it('一条数据都没取到：停下说明原因，不调用成稿模型', async () => {
     const { prompts, text, events } = await run('SELECT "不存在" FROM "没有的表"');
+    // 规划一次，取数规划和修正各一次
     assert.equal(prompts.length, 3);
-    assert.match(text, /没有生成报告[\s\S]*1 次查询失败[\s\S]*请确认/);
+    assert.match(text, /没有生成报告[\s\S]*1 条表格查询执行失败[\s\S]*请确认/);
     assert.ok(!events.some((e) => e.type === 'suggestions'));
     assert.ok(events.some((e) => e.type === 'done'));
+  });
+
+  it('查询成功但一行都没有：同样停下', async () => {
+    const { prompts, text } = await run('SELECT "分钟" FROM "停机" WHERE 0');
+    assert.equal(prompts.length, 2);
+    assert.match(text, /没有生成报告[\s\S]*停机明细：没有返回数据/);
   });
 });

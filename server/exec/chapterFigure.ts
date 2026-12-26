@@ -20,10 +20,11 @@ export const FIGURE_GUIDE =
   '先判断本章最值得画的内容是什么结构，再选对应的图型，不要把什么都画成方框连线：\n' +
   '- timeline：按日期、周期或项目阶段推进；只是操作步骤、排查步骤的不算。{"type":"timeline","title":"","subtitle":"","stages":[{"title":"","time":"","points":[""],"gate":"进入下一阶段的条件，没有就留空"}]}，2–6 个阶段，每个最多 4 条要点，gate 不超过 25 字\n' +
   '- compare：同一组维度下比较 2–4 个对象、做法或前后状态。{"type":"compare","title":"","subtitle":"","columns":["",""],"rows":[{"title":"维度","cells":["",""]}],"highlight":"要突出的列名，可留空"}，2–7 行；columns 只写比较对象，不含“维度”这一列，每行 cells 的个数等于 columns 的个数\n' +
-  '- checks：依次过关的检查、排查或拦截，多数关有不通过的去向；title 写检查什么，detail 写通过的标准，fail 写不通过时怎么处理（没有就留空），不要写成缺陷描述。{"type":"checks","title":"","subtitle":"","checks":[{"title":"","detail":"","fail":"不通过怎么办"}],"result":"全部通过后的结果"}，2–6 项\n' +
+  '- checks：依次过关的检查、排查或拦截，多数关有不通过的去向；title 写检查什么，detail 写通过的标准，fail 写不通过时怎么处理（没有就留空），不要写成缺陷描述。{"type":"checks","title":"","subtitle":"","checks":[{"title":"","detail":"","fail":"不通过怎么办"}],"result":"全部通过后的结果"}，2–8 项\n' +
   '- cycle：最后一步的结果确实回到第一步、反复进行。{"type":"cycle","title":"","subtitle":"","steps":[{"title":"","detail":""}],"center":"循环的作用"}，3–6 步\n' +
   '- relation：以上都不合适的分流汇合、层级依赖。{"type":"relation","title":"","subtitle":"","zones":[{"id":"a","title":"","beside":false,"nodes":[{"id":"n1","title":"","detail":""}]}],"edges":[{"from":"n1","to":"n2","label":"","kind":"main"}]}；' +
   'zones 从上到下排，2–4 个，同级的给后一个写 beside: true；共 5–12 个节点；kind 默认用 main，确有需要才用 optional（可选）、feedback（结果回到前面的环节）、support（支撑）；对整个分区的关系直接连分区 id，每个节点至少有一条关系\n' +
+  '正文说有几条就画几条，不要合并或漏掉；超过上限时换一种放得下的图型，或者不画。\n' +
   'title 用一句话写出本章判断，不超过 24 字；各项标题不超过 10 字，说明不超过 20 字，可留空。';
 
 /** 前面各章已经画好的图：避免连续使用同一种图型、重复同一个内容 */
@@ -116,6 +117,24 @@ export function parseChapterFigures(data: any, paragraphs: string[], takeaway: s
   return placed.sort((a, b) => a.after - b.after);
 }
 
+const DIGITS = '零一二三四五六七八九十';
+/** “七”“十二”“7”→ 数值；只处理 20 以内，图里的条目不会更多 */
+const countOf = (s: string): number => {
+  if (/^\d+$/.test(s)) return Number(s);
+  const n = [...s.replace('两', '二')].map((c) => DIGITS.indexOf(c));
+  return n.length === 1 ? n[0] : n[0] === 10 ? 10 + n[1] : NaN;
+};
+/** 图名里说的条目数。“第三条”是序号，“五条产线”数的是产线，都不算 */
+const CLAIMED = /(?<![第\d.零一二三四五六七八九十])(\d{1,2}|十?[一二两三四五六七八九]|十)\s*(?:[条项步关道](?!产线|生产线)|个?(?:阶段|环节|步骤)|个(?:检查|动作|关口))/g;
+
+/** 图名说有 N 条、图里却不到 N 条：多半是放不下时合并或漏掉了。关系图的条目不好数，不查 */
+function missingItems(spec: FigureSpec): string {
+  const count = 'checks' in spec ? spec.checks.length : 'steps' in spec ? spec.steps.length : 'stages' in spec ? spec.stages.length
+    : 'rows' in spec ? Math.max(spec.rows.length, spec.columns.length) : Infinity;
+  const claim = [...spec.title.matchAll(CLAIMED)].find((m) => countOf(m[1]) > count);
+  return claim ? '图名写的是「' + claim[0] + '」，图里只有 ' + count + ' 项。请逐条补全，不要合并；放不下就换图型，图名数的不是这些项目时改写图名' : '';
+}
+
 const NUMBER = /\d+(?:[.,]\d+)*%?/g;
 
 /** 校验模型给的图；图里出现正文没有的数字时拒绝，不让图带进编造的数据 */
@@ -126,6 +145,8 @@ export function parseChapterFigure(data: unknown, chapter: string): FigureSpec {
   // 一位数多是序号或层级编号，不当作数据核对
   const invented = [...new Set(words.flatMap((w) => w.match(NUMBER) ?? []))].filter((x) => x.length > 1 && !known.has(x));
   if (invented.length) throw Error('图里的数字在本章正文中找不到：' + invented.slice(0, 6).join('、'));
+  const missing = missingItems(spec);
+  if (missing) throw Error(missing);
   if ('edges' in spec && !spec.edges.length) throw Error('图里没有任何关系（edges 为空）');
   return spec;
 }

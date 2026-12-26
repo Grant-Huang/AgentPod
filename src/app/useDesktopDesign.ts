@@ -3,6 +3,7 @@ import React, { useRef, useState } from 'react';
 import { nextVersionNumber, turnsToModelMessages, versionLabel } from '../shared/desktopConversation';
 import type { SuggestionPick } from '../components/DesktopSuggestionPicker';
 import type { DesktopDesignSpec } from '../shared/desktopSpec';
+import type { DesktopProposals } from '../shared/desktopSuggestions';
 import type {
   DesktopDesignConfig,
   DesktopDesignRound,
@@ -66,7 +67,7 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
   const designTurnPendingRef = useRef<Set<string>>(new Set());
   const [designTurnPendingIds, setDesignTurnPendingIds] = useState<string[]>([]);
 
-  const handleStartDesignSession = (targetDesktop?: OperationsDesktop, initialRequest?: string) => {
+  const handleStartDesignSession = (targetDesktop?: OperationsDesktop, initialRequest?: string): ChatSession => {
     const config: DesktopDesignConfig = targetDesktop
       ? { initialRequest, targetDesktopId: targetDesktop.id, targetDesktopName: targetDesktop.name }
       : {};
@@ -98,6 +99,27 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
     if (targetDesktop) {
       setDesktopDetails((prev) => ({ ...prev, [targetDesktop.id]: targetDesktop }));
     }
+    return sess;
+  };
+
+  /** 让模型补充预设主题之外的分析。用桌面设计模型；不属于任何会话，用量只计入总数 */
+  const proposeAnalyses = async (): Promise<DesktopProposals> => {
+    // 生成要几分钟，连接可能先被代理断开；服务端会继续跑完并缓存
+    const interrupted = '连接中断了，服务端可能仍在生成。请过几分钟重新打开这里查看，不用重复点击';
+    const res = await fetch('/api/desktops/suggestions/propose', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint: desktopDesignEndpoint(settings) }),
+    }).catch(() => { throw new Error(interrupted); });
+    const data = await res.json().catch(() => ({ error: interrupted }));
+    if (!res.ok || !Array.isArray(data.proposals?.items)) throw new Error(data.error || 'AI 提议失败，请稍后再试');
+    recordUsageIntoStats('', data.usage as TokenUsage | undefined, data.usageBreakdown);
+    return data.proposals as DesktopProposals;
+  };
+
+  /** 从首页或资产中心点开一条建议：新建设计会话并直接提交，用户看到的是已试读的方案 */
+  const handleStartFromSuggestion = (text: string, pick: SuggestionPick) => {
+    void submitDesignTurn(handleStartDesignSession(), text, pick);
   };
 
   const handleUpdateDesignConfig = (sessionId: string, next: DesktopDesignConfig) => {
@@ -410,8 +432,14 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
    */
   const handleSubmitDesignMessage = async (sessionId: string, text: string, pick?: SuggestionPick) => {
     const sess = sessions.find((s) => s.id === sessionId);
+    if (sess) await submitDesignTurn(sess, text, pick);
+  };
+
+  /** 直接收会话对象：刚新建的会话还不在这次渲染的 sessions 里 */
+  const submitDesignTurn = async (sess: ChatSession, text: string, pick?: SuggestionPick) => {
+    const sessionId = sess.id;
     const content = text.trim();
-    if (!sess || !content) return;
+    if (!content) return;
     if (designTurnPendingRef.current.has(sessionId)) return;
     designTurnPendingRef.current.add(sessionId);
     setDesignTurnPendingIds((prev) => [...prev, sessionId]);
@@ -558,6 +586,8 @@ export function useDesktopDesign(deps: DesktopDesignDeps) {
   return {
     designTurnPendingIds,
     handleStartDesignSession,
+    handleStartFromSuggestion,
+    proposeAnalyses,
     handleUpdateDesignConfig,
     handleSubmitDesignMessage,
     handleRunDesignRound,

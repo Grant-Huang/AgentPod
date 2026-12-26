@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import { describe, it } from 'node:test';
 import { describeToday, localDateInfo } from '../server/clock.ts';
-import { GatewayHttpError, invokeGatewayModel, parseRetryAfterMs, PROVIDER_CATALOG } from '../server/gateway.ts';
+import { GatewayHttpError, invokeGatewayModel, parseRetryAfterMs, PROVIDER_CATALOG, rateLimitWaitMs } from '../server/gateway.ts';
 import { shouldBypassSmallModelRouter } from '../server/harness/route.ts';
 import { inferSearchOptions } from '../server/search.ts';
 
@@ -57,7 +57,39 @@ describe('parseRetryAfterMs', () => {
   });
 });
 
+describe('429 该等多久', () => {
+  const zhipu = (code: string, message: string) => JSON.stringify({ error: { code, message } });
+  it('服务商写了就按它的；没写时 2 秒起翻倍', () => {
+    assert.equal(rateLimitWaitMs('7', '', 3), 7000);
+    // 智谱的真实返回：只有错误码，没有等待时间
+    const body = zhipu('1302', '您的账户已达到速率限制，请您控制请求频率');
+    assert.deepEqual([0, 1, 2, 3].map((n) => rateLimitWaitMs(null, body, n)), [2000, 4000, 8000, 16000]);
+    assert.equal(rateLimitWaitMs(null, zhipu('1305', '该模型当前访问量过大，请您稍后再试'), 0), 2000);
+    assert.equal(rateLimitWaitMs(null, '', 0), 2000);
+  });
+  it('欠费、额度到上限、套餐无权限：等也没用，不重试', () => {
+    for (const body of [zhipu('1113', '您的账户已欠费，请充值后重试'), zhipu('1308', '已达到 5 小时的使用上限'), zhipu('1311', '当前订阅套餐暂未开放该模型权限'),
+      JSON.stringify({ error: { code: 'insufficient_quota', message: 'You exceeded your current quota' } })])
+      assert.equal(rateLimitWaitMs(null, body, 0), undefined, body);
+  });
+});
+
 describe('OpenAI 兼容通道：429 / 404 / 输出上限', () => {
+  it('429 没写等待时间：等一会儿再试并成功；额度用完只请求一次', async () => {
+    const limited = (code: string, message: string) => ({ status: 429, body: { error: { code, message } } });
+    const ep = await fakeEndpoint([limited('1302', '您的账户已达到速率限制'), { status: 200, body: OK }]);
+    const broke = await fakeEndpoint([limited('1113', '您的账户已欠费'), { status: 200, body: OK }]);
+    try {
+      assert.equal((await call({ provider: 'local', modelId: 'm', baseUrl: ep.baseUrl })).text, 'ok');
+      assert.equal(ep.seen.length, 2);
+      await assert.rejects(call({ provider: 'local', modelId: 'm', baseUrl: broke.baseUrl }), GatewayHttpError);
+      assert.equal(broke.seen.length, 1);
+    } finally {
+      ep.close();
+      broke.close();
+    }
+  });
+
   it('429 且建议等待很短：原地等待后重试同一模型并成功', async () => {
     const ep = await fakeEndpoint([
       { status: 429, headers: { 'retry-after': '0' }, body: { error: { message: 'rate limit', code: 'rate_limit_exceeded' } } },

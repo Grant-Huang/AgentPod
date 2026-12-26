@@ -2,7 +2,7 @@
  * 知识候选的提取、去重、确认和导出。
  *
  * 分工：模型只负责从会话里找出候选；原话核对、去重、冲突提示、排序和状态变化都由代码完成。
- * 候选不参与任何计算或回答。确认后也只用于导出，由 FDE 导入 MOM-MCP。
+ * 候选不参与任何计算或回答。确认后导出，由 MOM-MCP 的维护者导入；之后取材时从来源读回（见 exec/dataMaterials.ts）。
  */
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';

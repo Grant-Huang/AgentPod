@@ -8,7 +8,7 @@ import { describe, it } from 'node:test';
 import { turnsToModelMessages } from '../src/shared/desktopConversation.ts';
 import { buildDesignFeedback } from '../src/shared/desktopCorrection.ts';
 import { emptySpec, type DesktopDesignSpec } from '../src/shared/desktopSpec.ts';
-import { runDesignTurn } from '../server/desktopDesigner.ts';
+import { runDesignTurn } from './design-turn.ts';
 import type { WorldBackend } from '../server/world/backend.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 

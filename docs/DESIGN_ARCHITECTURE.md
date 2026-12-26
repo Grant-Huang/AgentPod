@@ -141,7 +141,7 @@ flowchart LR
 
 ### 3.2.2 流式请求与无响应超时
 
-兼容 OpenAI 协议的服务商一律流式请求（`AGENTPOD_MODEL_STREAM=0` 可关）：健康的长输出持续有数据块到达，卡死的请求则“很久没有任何新内容”，由看门狗（首字 `AGENTPOD_MODEL_FIRST_BYTE_MS`、块间 `AGENTPOD_MODEL_IDLE_MS`）单独、尽早中止；任务总超时不再是唯一防线。断流不完整的结果整体丢弃，工具参数被截断时带 `argsError` 交给调用方处理。主循环的模型调用被任务总超时中止时，失败原因里会追加最后一次调用的进度（数据块数、正文 / 思考 / 工具参数字数），用来分清“请求卡死”和“一直有数据只是太慢”（例如本地模型长时间输出思考内容，块间看门狗不会触发）。Gemini 原生一路未改。细则见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) 的环境变量一节。
+兼容 OpenAI 协议的服务商一律流式请求（`AGENTPOD_MODEL_STREAM=0` 可关）：收到 `[DONE]` 就结束读取，不等连接关闭（有的代理会一直保持连接，否则完整结果会被误判为卡死）；健康的长输出持续有数据块到达，卡死的请求则“很久没有任何新内容”，由看门狗（首字 `AGENTPOD_MODEL_FIRST_BYTE_MS`、块间 `AGENTPOD_MODEL_IDLE_MS`）单独、尽早中止；任务总超时不再是唯一防线。断流不完整的结果整体丢弃，工具参数被截断时带 `argsError` 交给调用方处理。主循环的模型调用被任务总超时中止时，失败原因里会追加最后一次调用的进度（数据块数、正文 / 思考 / 工具参数字数），用来分清“请求卡死”和“一直有数据只是太慢”（例如本地模型长时间输出思考内容，块间看门狗不会触发）。Gemini 原生一路未改。细则见 [`docs/DIRECT_FIRST_ARCHITECTURE.md`](DIRECT_FIRST_ARCHITECTURE.md) 的环境变量一节。
 
 ### 3.3 密钥分离与本地安全边界
 
@@ -235,7 +235,7 @@ flowchart LR
   - `dag-long-doc-digest`：长文档按段切分 → 并发提取要点 → 强模型汇总。
   - `dag-meeting-minutes`：会议转写预处理 → 分片抽取 → 归并 → 按视角渲染。
   - `dag-deep-research-brief`：Planner → Tavily Researcher → 强模型 Verifier 交叉核验冲突 → Synthesizer 输出带出处简报。
-  - `dag-data-story-pipeline`：Planner 规划指标树 → SQL Researcher → 数据完备性校核（`server/dataCheck.ts`，代码检查失败查询、空值、行数上限、未查的表和疑似合计行，没有可用数据时停下）→ 强模型 Reviewer 提炼经营洞察。
+  - `dag-data-story-pipeline`：Planner 规划指标树 → Researcher（`server/exec/dagMaterials.ts`，与分章写作同一套取数，读表格和业务系统；没有可用数据、缺必需数据或关键口径没核对时停下）→ 数据完备性校核（`server/dataCheck.ts`，汇总失败查询、空值、行数上限、未查的表和疑似合计行）→ 强模型 Reviewer 提炼经营洞察。
   - `dag-proposal-critic-loop`：Planner → SectionWriter 初稿 → 强模型 Verifier 红军挑刺 → 强模型 Reviewer 蓝军吸收批评输出加固终版。
 - **对话内创建与修改**：用户可在聊天中直接说“帮我创建一个……DAG”或“把长文写作 DAG 改成……”，模型将调用 `create_dag` / `update_dag` 工具落盘 `.agentpod_dags.json`，并在消息流中渲染 `dag_saved` 确认卡片；也可在设置「工作流 DAG」Tab 可视化调整每个节点的 `tier`、字数预算与 Prompt。
 
@@ -264,7 +264,7 @@ flowchart LR
 - **SVG 产物（信息图 / 流程图）**：`create_artifact` 的 `svg` 格式。安全底线在确定性代码（`src/shared/svgSanitize.ts`，前后端共用）：解析 → 白名单 → 重新生成，而不是“检查后原样放行”；硬错误（脚本、事件属性、外部引用、结构不合法等）退回给模型重试，版面问题（文字超出画布、引用了不存在的 `#id`）只给警告。预览用 `<img>` 数据地址显示，浏览器在这种方式下不执行脚本、不加载外部资源；设计方法由内置技能 `artifact-svg-design` 承载。第一版不支持滤镜、图案、蒙版、内嵌图片，也不做流式预览（工具参数不是增量下发的），产物仍在服务端内存里，重启后下载会提示过期。
 - **正文里的 ` ```svg ` 代码块**：聊天回答与 Markdown 产物预览由 `src/components/SvgBlock.tsx` 渲染：流式未写完时占位，写完后走同一个 `sanitizeSvg`，再用 `<img>` 显示；不合格显示原因和源码。Markdown 产物生成时由 `checkMarkdownSvgs` 检查，只给警告，不改写正文。Direct 层输出额度小，不引导画图；分章长文在正文定稿后逐章配图并插入对应段落之后，见 `server/exec/chapterFigure.ts`。
 - **关系图自动排版**：`src/shared/diagramLayout.ts` 接收 `{title, subtitle, zones, edges}`（上限 8 个分区、30 个节点、45 条关系），输出 SVG 后仍走 `sanitizeSvg`。做法：分区排成横带，节点按行列对齐；横线只走行间通道里的车道，跨行竖线只走避开节点和分区标题的空档或图外侧；无文字且同起点或同终点的线合成一束；标签找不到空位时改为编号，说明放在图下。输入有误时把全部问题一次退给模型。四象限、三角、时序条、曲线不在此列，仍由模型手写 SVG。
-- **多图型排版**：`src/shared/figureLayout.ts` 是 `diagram` 规格的统一入口，按 `type` 分派：`relation`（缺省，即上一条）、`timeline`（2–6 个阶段，可带过关条件）、`compare`（2–4 个对象 × 2–7 个维度）、`checks`（2–6 项依次通过的检查及不通过的去向，去向可个别留空、不能全空）、`cycle`（3–6 个首尾相接的环节）。后四种以中性灰为底，颜色只表示含义：蓝＝主线或重点，琥珀＝条件，红＝不通过，绿＝通过。章节图、聊天里的 ` ```diagram ` 代码块和 `create_artifact` 的 `diagram` 参数都按内容选图型（规则见 `server/svgRules.ts`、`server/exec/chapterFigure.ts`，参数见 `DIAGRAM_SCHEMA`）。聊天里普通对比仍用 Markdown 表格，有具体日期的排程仍用 `chart` 的 gantt。
+- **多图型排版**：`src/shared/figureLayout.ts` 是 `diagram` 规格的统一入口，按 `type` 分派：`relation`（缺省，即上一条）、`timeline`（2–6 个阶段，可带过关条件）、`compare`（2–4 个对象 × 2–7 个维度）、`checks`（2–8 项依次通过的检查及不通过的去向，去向可个别留空、不能全空）、`cycle`（3–6 个首尾相接的环节）。后四种以中性灰为底，颜色只表示含义：蓝＝主线或重点，琥珀＝条件，红＝不通过，绿＝通过。章节图、聊天里的 ` ```diagram ` 代码块和 `create_artifact` 的 `diagram` 参数都按内容选图型（规则见 `server/svgRules.ts`、`server/exec/chapterFigure.ts`，参数见 `DIAGRAM_SCHEMA`）。五种图型的宽度都随文字收缩：先按上限折行，再取同类框里最长的一行定宽，所以同一列（或同类）的框始终等宽，画布随之变窄；图名比内容宽时只加宽画布，不撑宽框。`SvgBlock` 按原始宽度显示 `diagram`，不放大。聊天里普通对比仍用 Markdown 表格，有具体日期的排程仍用 `chart` 的 gantt。
 - **概念图规则**：`server/svgRules.ts`，完整版进入两个产物技能，精简版进入 Native 系统提示。画布边长允许 16–5000。
 - **HTML 里的内联 SVG**：html 格式的 `create_artifact` 可带 `svgs`（`[{id, content}]`，最多 12 张），正文里用 `<!--svg:id-->` 占位。每张图走同一个 `sanitizeSvg`，给 id 及其引用加 `id-` 前缀后内联（根不写死宽高，按容器缩放）；占位符缺图、重复、id 不合法、任一图不合格都**整体拒绝**，并把所有原因按图（`第 N 张图（id=…）`）一次性汇总退回，模型一轮改完。只替换占位符，不处理页面里手写的 `<svg>`（可能由脚本操作，如交互图表）。
 - **单向极简视觉克制**：前端 UI 坚持编辑级高信噪比设计，线性 `1.5px` 图标，零卡通 Emoji，动态计算浮动输入框高度留白，让内容与图表成为唯一视觉焦点。

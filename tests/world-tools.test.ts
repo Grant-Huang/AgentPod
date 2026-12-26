@@ -200,7 +200,7 @@ describe('world 工具（真实 stdio 子进程）', () => {
     const orders = await desktop('orders');
     const events = await desktop('events', { cursor: orders.nextCursor });
     for (const result of [snap, page, empty, orders, events]) {
-      assert.equal(extractTimeBasis(result)?.timeBase, 'run_virtual_minute');
+      assert.equal(extractTimeBasis(result)?.timeBase, 'rfc3339');
     }
     assert.equal(snap.clock, 120);
     assert.equal(orders.clock, 120);

@@ -170,7 +170,7 @@ export function KnowledgeCandidates({ settings }: { settings: GatewaySettings })
       <div>
         <h3 className="text-sm font-semibold text-slate-900">从会话提取的知识候选</h3>
         <p className="mt-1 text-xs text-slate-500">
-          系统从会话里找出可复用的口径、名称对应、规则和经验，由 FDE 确认。未确认的不会用于计算。确认前请删去人名和客户数据，确认后的内容会被导出。
+          系统从会话里找出可复用的口径、名称对应、规则和经验，由 FDE 确认。未确认的不会用于计算。确认前请删去人名和客户数据：导出并导入 MOM-MCP 后，能查询这个来源的人都能看到，写报告时也会自动附上。
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2">

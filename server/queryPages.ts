@@ -17,7 +17,7 @@ export const MAX_ROWS = 1000;
 /** 续页总时长。桌面桥接 30 秒超时，留出首页读取和渲染的余量。 */
 export const PAGE_BUDGET_MS = 15_000;
 
-type Args = Record<string, string | number | boolean | string[]>;
+export type Args = Record<string, string | number | boolean | string[]>;
 interface Page {
   data: Record<string, unknown>;
   truncated?: boolean;
@@ -38,9 +38,15 @@ export function pagedListKey(blocks: DesktopRequiredBlock[] | undefined, worldId
 export const manifestListKey = (m: DesktopManifest, worldId: string, operationId: string, args: unknown) =>
   pagedListKey(m.blocks, worldId, operationId, args);
 
-/** 同一水位的判据：来源会话、公开指纹，以及来源自己给出的运行与提交位置。 */
+/** 来源用来说明“还有没有更多”的字段，与 desktopBlockCore.js 的 moreInfo 一致；合并各页时必须整组跟随最后一页 */
+const MORE_FIELD = /^(?:next_(?:cursor|offset|after(?:_\w+)?)|has_more|truncated)$/;
+const dropMore = (data: Record<string, unknown>) => {
+  for (const k of Object.keys(data)) if (MORE_FIELD.test(k)) delete data[k];
+};
+
+/** 同一水位的判据：来源会话、公开指纹，以及来源自己给出的截面时刻与事件位置。 */
 const watermark = (p: Page) =>
-  JSON.stringify([p.readSession, p.sourceFingerprint, p.data.run_id, p.data.committed_minute, p.data.event_cursor]);
+  JSON.stringify([p.readSession, p.sourceFingerprint, p.data.snapshot_time, p.data.event_cursor]);
 
 /**
  * 按偏移续页时要回传的水位锚点。来源声明了 `at_<字段>` 参数、首页又给出同名字段时，续页原样带上，
@@ -85,7 +91,7 @@ export async function readRemainingPages<T extends Page>(
     // 续页与首页完全相同：游标翻的是回包里另一张列表，本列表首页就已完整。拼接会造出重复行。
     if (page === 1 && JSON.stringify(list) === JSON.stringify(head)) {
       const data = { ...first.data };
-      for (const k of ['next_cursor', 'next_offset', 'truncated']) delete data[k];
+      dropMore(data);
       return { ...first, data };
     }
     rows = rows.concat(list);
@@ -94,9 +100,7 @@ export async function readRemainingPages<T extends Page>(
   if (at === first.data) return first;
   const data = { ...first.data, [listKey]: rows };
   // 游标以最后读到的一页为准：读完即无游标，没读完则原样保留
-  for (const k of ['next_cursor', 'next_offset', 'truncated']) {
-    if (k in at) data[k] = at[k];
-    else delete data[k];
-  }
+  dropMore(data);
+  for (const k of Object.keys(at)) if (MORE_FIELD.test(k)) data[k] = at[k];
   return { ...first, data };
 }

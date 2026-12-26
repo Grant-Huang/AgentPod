@@ -49,14 +49,14 @@ export function DesktopPane({
     activeRuntimeDesktopId, activeDesktop, activeDesktopSessions, activeDesktopSession,
   } = active;
   const {
-    desktopEntryDecision, desktopFullscreen, setDesktopFullscreen, historyOff, changeHistoryOff,
+    desktopEntryDecision, suggestions, suggestionCount, desktopFullscreen, setDesktopFullscreen, historyOff, changeHistoryOff,
     setHistoryRequest, draftState, setPreviewLayout,
   } = entry;
   const {
     handleOpenDesktopTab, createDesktopSessionFor, handleSelectWorkspaceTab, handleCloseDesktopTab,
   } = tabs;
   const {
-    handleStartDesignSession, handleUpdateDesignConfig, handleSubmitDesignMessage, handleRunDesignRound,
+    handleStartDesignSession, handleStartFromSuggestion, handleUpdateDesignConfig, handleSubmitDesignMessage, handleRunDesignRound,
     handleRegenerateDesignRound, handleAbortDesignRound, handleSolidifyDesignRound, designTurnPendingIds,
   } = design;
   return (
@@ -72,6 +72,8 @@ export function DesktopPane({
       desktopListFailure={desktopListFailure}
       desktopListStatus={desktopListStatus}
       entryDecision={desktopEntryDecision}
+      suggestions={suggestionCount > 0 ? suggestions : undefined}
+      onStartSuggestion={handleStartFromSuggestion}
       onRetryDesktopList={() => {
         void refreshDesktops();
       }}

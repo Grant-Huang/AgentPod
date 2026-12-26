@@ -31,13 +31,24 @@ export interface DesktopSpecQuestion {
 }
 
 export interface DesignDecision {
-  kind: 'exclude' | 'restore' | 'instruction';
+  kind: 'exclude' | 'restore';
   target: string;
   text: string;
   revision: number;
+  /** 只指名称恰好是它的分区、指标或区块；用户从多处里只选了其中一处时使用 */
+  exact?: true;
+  /** 只指这个区块里的该列。区块 id 和名称都由规划模型重写，所以连同来源一起记下，才认得出是同一张表 */
+  block?: { id: string; label: string; source: string };
+}
+
+/** 名称对不准或出现在多处时，服务端给用户的选项；选中后才记下对应的决定，不选就作废 */
+export interface PendingChoice {
+  question: string;
+  options: Array<{ label: string; decisions: DesignDecision[] }>;
 }
 
 export interface DesktopDesignSpec {
+  pendingChoices?: PendingChoice[];
   /** 本设计内用户明确的约束，服务端从用户发言规整，随规格签名。 */
   decisions?: DesignDecision[];
   /** 目标与使用场景：谁看、做什么决策 */
@@ -82,7 +93,8 @@ export interface SpecReadiness {
   /** Only a hint for the next planning call. Never a generation credential. */
   planningFeedback?: { details: string; candidate: string; proof: string };
   scope?: string;
-  checks?: Array<{ worldId: string; operationId: string; source: string; fields: string[] }>;
+  /** conditions 是本次试读实际用的条件，由服务端按绑定和卡片写出，不经过模型，也不写进规格 */
+  checks?: Array<{ worldId: string; operationId: string; source: string; fields: string[]; conditions?: string }>;
   /** 必需区块按真实回包的逐块核验结果（#255）；signature 只含结构事实 */
   blocks?: Array<{ id: string; label: string; ok: boolean; state: DesktopBlockState; reason?: string; signature: string }>;
   /** 阻止生成的原因（信息缺口）；state 不是 blocked 时为空 */

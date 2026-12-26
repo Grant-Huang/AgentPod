@@ -1,6 +1,6 @@
 # 证据包协议 `evidence_pack@1`（草案）
 
-> 状态：**草案 v0.5。MOM-MCP 已实现生成、检查、映射和口径核对状态，支持设备状态区间、计划工单和库存收发存三项，由部署方开启；AgentPod 已实现一致性检查和证据清单，并在 Native 分章写作里使用证据包（第 7 节）；分析原因、给建议和写在对话里的短报告，开启“取数与分析分段”后也使用（第 7.2 节，默认关闭）；简单查询、数据故事流程和 Pi 不使用。** 本文是 AgentPod 与世界服务（如 MOM-MCP）之间的契约，线上格式以本文为准。
+> 状态：**草案 v0.5。MOM-MCP 已实现生成、检查、映射和口径核对状态，支持设备状态区间、计划工单和库存收发存三项，以及由维护者导入的客户文件，由部署方开启；AgentPod 已实现一致性检查和证据清单，并在 Native 分章写作里使用证据包（第 7 节）；分析原因、给建议和写在对话里的短报告，开启“取数与分析分段”后也使用（第 7.2 节，默认关闭）；工作流里声明取数的研究员节点也使用（第 7.4 节）；简单查询和 Pi 不使用。** 本文是 AgentPod 与世界服务（如 MOM-MCP）之间的契约，线上格式以本文为准。
 > 位置：在 [World Protocol v1](WORLD_PROTOCOL.md) 和[能力卡片 v1.2](WORLD_CARD_V1_2.md) 上做加法，不改现有的 describe、observe、subscribe、query。
 
 ## 1. 要解决什么问题
@@ -40,7 +40,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 ```json
 { "items": [
-  { "key": "stops", "operation": "mes.equipment.read_state_intervals", "arguments": { "from_minute": 0, "to_minute": 480 } }
+  { "key": "stops", "operation": "mes.equipment.read_state_intervals", "arguments": { "from": "2026-12-24T06:00:00-08:00", "to": "2026-12-24T14:00:00-08:00" } }
 ] }
 ```
 
@@ -58,7 +58,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
   "items": [
     { "key": "stops", "evidence_id": "E1", "operation": "mes.equipment.read_state_intervals",
       "usable": "limited",
-      "as_of": "2026-12-25T02:58:00Z", "time_base": "run_virtual_minute", "time_context": {},
+      "as_of": "2026-12-25T02:58:00Z", "time_base": "rfc3339", "time_context": {},
       "collections": [ { "path": "items", "count": 42 } ],
       "cleaning": [ { "rule": "drop_total_rows", "path": "items", "removed": 1 } ],
       "mapping": { "version": "0.2", "unmapped": [ { "field": "items.state", "values": ["40"] } ] },
@@ -76,7 +76,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 ### 4.1 清洗记录
 
-> 目前没有任何清洗规则被实现，`cleaning` 总是空数组。等接入真实来源、确认数据里有合计行或重复行后再加。
+> 目前只有 `drop_total_rows` 已实现，用于 MOM-MCP 的“客户文件”：导入客户导出的表格时去掉合计行。其他来源的 `cleaning` 为空数组，其余短码尚未使用。客户文件由维护者在 MOM-MCP 一侧导入，AgentPod 不会自动把附件传过去；写法见 [MOM-MCP 的 WORLD_PROTOCOL.md](https://github.com/Grant-Huang/MOM-MCP/blob/master/docs/WORLD_PROTOCOL.md)“客户文件”一节。
 
 `rule` 是固定短码，预留 `select_fields`、`filter_rows`、`drop_duplicates`、`drop_total_rows`、`convert_unit`、`aggregate`。删行要给 `removed`，换算要给 `from_unit` 和 `to_unit`。没有记录的改动视为实现错误。
 
@@ -92,6 +92,8 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 | `unconfirmed` | 没有核对过 |
 
 前三种状态都带 `record_id`、`version`、`metric`（客户对指标的叫法）和 `definition`（客户的定义），报告说明口径时可以直接引用。核对人只留在世界服务的记录里，不返回。
+
+核对可以在 AgentPod 的“资产与能力 → 知识采集 → 指标口径核对”里做（`server/metricChecks.ts`），导出后由世界服务的维护者导入。导入时世界服务用现场卡片重新核对绑定、映射版本和字段说明，不符的拒绝。AgentPod 本机的核对记录不参与写报告时的判断，以世界服务返回的状态为准。
 
 ```json
 { "field": "items.state", "status": "confirmed", "record_id": "stop-time", "version": 2,
@@ -206,6 +208,31 @@ AgentPod 随报告长期保存一张清单，每条只记：
 - **取不到时**：没有相关数据可读，或取数规划调用失败，交回原流程；必需数据取不到且没有别的材料时，说明原因并结束，不写分析。
 - **路由**：开启后，要读数据的分析不再由没有取数工具的 Direct 回答。
 
+### 7.3 已确认的业务知识 `confirmed_knowledge@1`
+
+世界服务可以发布由人确认过的指标口径、名称对应、规则和经验。它是一项普通的 `query` 操作，标 `produces: "confirmed_knowledge@1"`，不接受参数，不进证据包：
+
+```json
+{ "items": [ { "id": "k-1", "kind": "metric", "title": "良品率", "content": "返工件不算良品", "scope": "全厂", "confirmed_at": "2026-12-25T00:00:00Z" } ] }
+```
+
+- `kind` 是 `metric`、`mapping`、`rule` 或 `experience`。内容只有文字，不含业务数值、人名和会话原话。
+- 使用证据包的三处（分章写作、第 7.2 节的分段分析、第 7.4 节的工作流）读到该来源的业务数据后，由代码读取并附在素材里，不靠模型想起来去查；单独读到知识不算取到材料。
+- 它与第 4 节的 `alignment` 不同：`alignment` 按字段核对，会影响要不要停下问人；这里只给写作参考，不影响判断，也不改数值。
+- 知识从 AgentPod 的“知识候选”导出，由世界服务的维护者导入。AgentPod 不直接写入来源。
+
+### 7.4 工作流
+
+工作流的研究员节点在 `tools` 里声明 `run_sql`（表格）或 `world_query`（业务系统）时，不再由模型循环查询，改用与分章写作相同的取数、检查和补取（`server/exec/dagMaterials.ts`）。内置的“数据故事”两项都声明。
+
+- **读哪些来源**：有表格就读表格。业务系统只在没有表格、提问涉及现场对象、点名业务系统或在桌面会话里时才读。没有表格但连接了业务系统时，也能运行“数据故事”。
+- **交接**：研究员节点只输出材料编号清单。后面的写作、核验和成稿节点直接看到编号材料的原文和检查结果，不经模型转述。附件与取来的数据一起编号。
+- **停下问人**：规则与第 7 节相同，回复“按现有数据继续写”后用原来的材料接着写。一条数据都没取到，又没有其他材料时，停下说明原因。
+- **成稿**：引用由代码换成来源编号；同时有联网来源时写成 `[数据N]`，不与网页的 `[n]` 混淆。写进 Markdown 和 Word 正文的引用同样处理，其他文件格式去掉标注。代码按编号回查，找不到出处的数字列在文末，不自动返工。
+- **证据清单**：随回复保存。联网来源仍显示在原来的来源列表里，不进清单。
+
+没有声明这两项工具的节点照旧。
+
 ## 8. 世界服务不支持时
 
 AgentPod 用现有的 `world.query` 逐项读取，在内存里整理成同样结构的摘要，并标明 `prepared_by: "client"`。此时没有逐条的映射依据和对齐状态，只能照抄来源卡片声明的映射版本，并做空值、截断和覆盖检查，口径一律视为 `unconfirmed`。这类世界没有登记口径的地方，因此只在清单里标“口径未核对”，不为此停下问人。
@@ -227,7 +254,8 @@ C19、C20、C23 已在 `server/world/conformance.ts` 实现，只对声明了证
 ## 10. 实现顺序
 
 1. MOM-MCP：补来源实例标识，用一个已有读取操作跑通生成、读取和失效。**（已实现）**
-2. MOM-MCP：检查结果、映射版本和口径核对记录。**（已实现；清洗规则等接入真实来源后再加）**
+2. MOM-MCP：检查结果、映射版本和口径核对记录。**（已实现；清洗目前只用于客户文件，见 4.1）**
 3. AgentPod：分章写作先保存证据清单。**（已实现，见 7.1）**
 4. AgentPod：提交清单、总检查、补取一轮、按编号回查。**（已在 Native 分章写作实现，见第 7 节）**
 5. AgentPod：分析也先取数、后分析。**（已实现，默认关闭，见 7.2）**
+6. AgentPod：工作流使用同一套取数，下游按编号引用。**（已实现，见 7.4）**

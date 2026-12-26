@@ -70,7 +70,7 @@ export function assertCandidateMatchesBlocks(html: string, manifest: { blocks?: 
     );
   }
   // 用户排除的内容不能经由页面代码绕过规格重新出现（#306 W2）
-  const readded = excludedInPage(html, spec.decisions);
+  const readded = excludedInPage(html, spec.decisions, spec.blocks);
   if (readded.length) {
     throw new PreviewEvidenceError('EXCLUDED_CONTENT', '页面仍包含已排除的内容：' + readded.join('、') + '。请让设计助手移除后重新核验');
   }

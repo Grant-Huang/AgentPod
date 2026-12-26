@@ -86,6 +86,20 @@ describe('工作桌面入口决策', () => {
     assert.equal(assets.kind === 'suggest' && assets.suggestion, 'assets');
   });
 
+  it('有已核对的分析时首页写出实际条数；草稿和历史仍优先，没有可用项时回到通用说明', () => {
+    const decide = (drafts: Parameters<typeof decideDesktopEntry>[0]['drafts']) => {
+      const d = decideDesktopEntry({ listStatus: 'ready', desktops: [], drafts });
+      assert.equal(d.kind, 'suggest');
+      return d.kind === 'suggest' ? d : undefined;
+    };
+    const live = decide({ suggestionCount: 7, usableAssets: false });
+    assert.equal(live?.suggestion, 'assets');
+    assert.match(live?.title ?? '', /7 项/);
+    assert.equal(decide({ suggestionCount: 7, componentCount: 1 })?.suggestion, 'layout');
+    assert.equal(decide({ suggestionCount: 7, historyAvailable: true })?.suggestion, 'organize');
+    assert.doesNotMatch(decide({ suggestionCount: 0, usableAssets: true })?.title ?? '', /项/);
+  });
+
   it('迟到的清单响应不能覆盖更新的请求号', () => {
     assert.equal(isCurrentDesktopListRequest('req-2', 'req-2'), true);
     assert.equal(isCurrentDesktopListRequest('req-2', 'req-1'), false);

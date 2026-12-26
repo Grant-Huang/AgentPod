@@ -145,6 +145,7 @@ export function DesktopDesignOfferCard({ spec, readiness, view, chipsEnabled, on
         return <div className="break-words rounded-lg bg-white/80 p-2" key={JSON.stringify([c.worldId, c.operationId])}>
           <div className="font-medium">{c.source} · {b?.label} · 试读成功</div>
           <code className="break-all">{c.worldId} / {c.operationId} {b?.arguments && JSON.stringify(b.arguments)}</code>
+          {c.conditions && <div>读取条件 · {c.conditions}</div>}
           <div>读到字段 · {c.fields.join('、')}</div>
           {b?.reason && <div>{b.reason}</div>}
         </div>;

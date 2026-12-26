@@ -94,6 +94,33 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.ok(r.invokes.some((i: { bindingId: string }) => i.bindingId === 'orders'));
   }));
 
+  it('只读到一部分时系统在表格下方固定提示，预览与运行态一致；读完整时不出现', guard(async () => {
+    const items = Array.from({ length: 60 }, (_, i) => ({ order_no: 'WO-' + i }));
+    for (const mode of ['preview', 'runtime'] as const) {
+      const page = (data: object) => run({ mode, blocks: [block()], reply: { ok: true, data }, body: '<div data-ap-block="wip"></div>' });
+      const [unknown, known, full] = await Promise.all([
+        page({ items: items.slice(0, 20), next_offset: 20 }), page({ items, next_offset: 60, total: 285 }), page({ items, next_offset: null }),
+      ]);
+      assert.match(unknown.text, /仅前 20 条，还有更多（来源未提供总数）/);
+      // 表格自身只画 50 行：不能把已读的 60 行写成“共 60 行”
+      assert.match(known.text, /表格只列出前 50 行 · 本次读取：仅前 60 条，共 285 条/);
+      assert.doesNotMatch(known.text, /共 60 行/);
+      assert.match(full.text, /共 60 行，仅显示前 50 行/);
+      assert.doesNotMatch(full.text, /还有更多|仅前/);
+      for (const r of [unknown, known, full]) assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
+    }
+  }));
+
+  it('只有安灯墙的区块读到上限而来源没说明时，页面上看得到说明并通过核验', guard(async () => {
+    const wall = { ...block(), path: 'objects', columns: undefined, chart: { kind: 'andon', label: 'eq', state: 'st', alert: ['down'] } } as DesktopRequiredBlock;
+    const page = (n: number) => run({ mode: 'preview', blocks: [wall], body: '<div data-ap-block="wip"></div>',
+      reply: { ok: true, pageLimit: 20, objects: Array.from({ length: n }, (_, i) => ({ state: { eq: 'E' + i, st: i % 3 ? 'run' : 'down' } })) } });
+    const [full, short] = await Promise.all([page(20), page(7)]);
+    assert.match(full.text, /仅读取 20 条，已达单次读取上限，来源未说明是否还有更多/);
+    assert.doesNotMatch(short.text, /上限/);
+    for (const r of [full, short]) assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
+  }));
+
   it('五种图都由宿主画出并通过核验；名称里的标签按文字显示', guard(async () => {
     const items = [
       { eq: '<b>超长设备名称用于检查截断后仍可核验</b>', st: 'down', s: 0, e: 40, q: 3 }, { eq: 'B', st: null, s: 40, e: null, q: 1234.5 },
@@ -104,10 +131,10 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
       make('an', { kind: 'andon', label: 'eq', state: 'st', alert: ['down'] }),
       make('pa', { kind: 'pareto', label: 'eq', value: 'q', unit: '件' }),
       make('tr', { kind: 'trend', label: 's', series: [{ key: 'q', label: '产量' }] }),
-      make('vs', { kind: 'vsm', label: 'eq', process: 'q', wait: 's', takt: 'data.committed_minute' }),
+      make('vs', { kind: 'vsm', label: 'eq', process: 'q', wait: 's', takt: 'data.event_cursor' }),
       block({ id: 'mix', chart: { kind: 'pareto', label: 'st' }, derived: { agg: 'count' }, columns: [{ key: 'eq', label: '设备' }] }),
     ];
-    const r = await run({ body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items, committed_minute: 60 } } });
+    const r = await run({ body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items, event_cursor: 60 } } });
     for (const b of blocks) assert.equal(r.checks[b.id].ok, true, b.id + '：' + r.checks[b.id].reason);
     assert.match(r.text, /异常 1 · 其他 0 · 未给出状态 1/);
     assert.match(r.text, /<b>超长设备/);
@@ -278,6 +305,21 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.match(ratio.text, /Σgood ÷ Σtotal/);
     assert.match(ratio.text, /本班/);
     assert.equal(ratio.checks.r.ok, true);
+  }));
+
+  it('展开的嵌套明细与标准差之比在页面上显示，并通过宿主核验', guard(async () => {
+    const r = await run({
+      blocks: [
+        block({ columns: [{ key: 'id' }, { key: 'pm.late' }], expand: 'pm' } as Partial<DesktopRequiredBlock>),
+        block({ id: 'grr', type: 'number', path: 'data.v', columns: undefined, derived: { agg: 'sd_ratio', parts: ['ev'], whole: ['ev', 'pv'], scale: 100, unit: '%' } } as Partial<DesktopRequiredBlock>),
+      ],
+      reply: { ok: true, data: { items: [{ id: 'M1', pm: [{ late: 30 }, { late: 10 }] }], v: { ev: 4, pv: 96 } } },
+      body: '<div data-ap-block="wip"></div><div data-ap-block="grr"></div>',
+    });
+    assert.match(r.text, /M1[\s\S]*30[\s\S]*M1[\s\S]*10/);
+    assert.match(r.text, /20 %/);
+    assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
+    assert.equal(r.checks.grr.ok, true, JSON.stringify(r.checks.grr));
   }));
 
   it('统计 + 明细同时显示；超过 3 列的表格也能通过核验', guard(async () => {

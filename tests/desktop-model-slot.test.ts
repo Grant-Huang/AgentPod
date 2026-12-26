@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import type { GatewaySettings, ModelEndpointConfig } from '../src/shared/types.ts';
 import { DEFAULT_GATEWAY_SETTINGS, desktopDesignEndpoint } from '../src/shared/types.ts';
-import { runDesignTurn } from '../server/desktopDesigner.ts';
+import { runDesignTurn } from './design-turn.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 
 const escalation: ModelEndpointConfig = { provider: 'gemini', modelId: 'gemini-4-hydrogen' };

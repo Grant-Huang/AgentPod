@@ -55,7 +55,8 @@ const synthFailures = (events: StreamEvent[]) =>
 describe('最终总结失败：任务如实失败', () => {
   it('总结调用被限流（429）：任务失败并带原因，不出现“请查看上方生成结果”', async () => {
     await withEndpoint((res) => {
-      res.writeHead(429, { 'content-type': 'application/json' });
+      // 要等很久：不原地重试，直接失败
+      res.writeHead(429, { 'content-type': 'application/json', 'retry-after': '120' });
       res.end('{"error":{"message":"rate limited"}}');
     }, async (url) => {
       const events: StreamEvent[] = [];

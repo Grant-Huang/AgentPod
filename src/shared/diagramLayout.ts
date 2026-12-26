@@ -24,7 +24,9 @@ export interface DiagramSpec { title: string; subtitle: string; zones: ZoneSpec[
 
 // ─────────────────────────── 尺寸与配色 ───────────────────────────
 
-const NODE_W = 184;
+/** 节点宽度按最长的一行文字收缩，全图节点等宽；这里是上下限，文字按上限折行 */
+const NODE_MAX_W = 184;
+const NODE_MIN_W = 104;
 const NODE_PAD_X = 12;
 const NODE_MIN_H = 56;
 const MAX_COLS = 4;
@@ -32,13 +34,15 @@ const MIN_GAP_X = 44;
 const MAX_GAP_X = 124;
 const ZONE_PAD = 18;
 const ZONE_GAP = 44;
-/** 分区标题列宽，刚好放下 5 个汉字 */
-const TITLE_COL = 80;
+/** 分区标题列宽的上限，刚好放下 5 个汉字；实际按最长的标题收缩 */
+const TITLE_COL_MAX = 80;
 const TITLE_GAP = 14;
 const LANE_H = 28;
 /** 同一通道里两条竖线的最小间距 */
 const LINE_GAP = 14;
 const LABEL_H = 20;
+/** 内容较窄时，图名和副标题最多占这么宽，再长就折行，不把画布撑得太宽 */
+export const HEADING_W = 480;
 export const FONT = 'PingFang SC, Microsoft YaHei, Noto Sans CJK SC, sans-serif';
 
 const LIMITS = { zones: 8, besides: 4, nodes: 30, edges: 45, nodeTitle: 24, detail: 48, zoneTitle: 16, label: 16, title: 40, subtitle: 60 };
@@ -194,6 +198,13 @@ export function wrap(text: string, size: number, width: number): string[] {
   return lines;
 }
 
+/**
+ * 几段已折好行的文字里最宽一行的宽度，用来让框贴合文字。
+ * 行尾悬挂的标点会略微超出折行宽度，所以用 max 封顶，不让框超过上限。
+ */
+export const widest = (blocks: string[][], size: number, max = Infinity): number =>
+  Math.min(max, Math.ceil(Math.max(0, ...blocks.flat().map((l) => textWidth(l, size)))));
+
 // ─────────────────────────── 排版 ───────────────────────────
 
 /** 节点或分区在排版里的统一表示；y 在车道数确定后才填 */
@@ -247,8 +258,24 @@ export function layoutDiagram(spec: DiagramSpec): string {
   const direct = spec.edges.map(isDirect);
   const gapX = spec.edges.reduce((g, e, i) => (direct[i] && e.label ? Math.max(g, labelWidth(e.label) + 40) : g), MIN_GAP_X);
 
+  // —— 节点与标题列的宽度：先按上限折行，再收缩到最长的一行。所有节点等宽，行列才能对齐 ——
+  const innerMax = NODE_MAX_W - NODE_PAD_X * 2;
+  const nodeText = new Map(spec.zones.flatMap((z) => z.nodes).map((n) =>
+    [n.id, { title: wrap(n.title, 16, innerMax), detail: n.detail ? wrap(n.detail, 13, innerMax) : [] }] as const));
+  const texts = [...nodeText.values()];
+  // 连线多的节点要留出接线位置，否则竖线会挤在一起
+  const degree = Math.max(0, ...[...nodeText.keys()].map((id) => spec.edges.filter((e) => e.from === id || e.to === id).length));
+  const nodeW = Math.min(NODE_MAX_W, Math.max(
+    NODE_MIN_W,
+    36 + LINE_GAP * (degree + 1),
+    NODE_PAD_X * 2 + Math.max(widest(texts.map((t) => t.title), 16, innerMax), widest(texts.map((t) => t.detail), 13, innerMax)),
+  ));
+  const titleCol = widest(spec.zones.map((z) => wrap(z.title, 15, TITLE_COL_MAX)), 15, TITLE_COL_MAX);
+  /** 标题列连同右侧间距；全图都没有分区标题时不占位置 */
+  const titleSpace = titleCol > 0 ? titleCol + TITLE_GAP : 0;
+
   // —— 横向位置 ——
-  const zoneWidth = (cols: number): number => ZONE_PAD * 2 + TITLE_COL + TITLE_GAP + cols * NODE_W + (cols - 1) * gapX;
+  const zoneWidth = (cols: number): number => ZONE_PAD * 2 + titleSpace + cols * nodeW + (cols - 1) * gapX;
   const bandWidths = bands.map((b) => b.cols.reduce((w, c) => w + zoneWidth(c), 0) + (b.zones.length - 1) * ZONE_GAP);
   const width = Math.max(...bandWidths);
   const nodes: PlacedNode[] = [];
@@ -265,23 +292,21 @@ export function layoutDiagram(spec: DiagramSpec): string {
     band.zones.forEach((zi, k) => {
       const z = spec.zones[zi];
       const w = zoneWidth(band.cols[k]) + extra;
-      const titleLines = wrap(z.title, 15, TITLE_COL);
+      const titleLines = wrap(z.title, 15, TITLE_COL_MAX);
       rowHeights[row] = Math.max(rowHeights[row], titleLines.length * 20);
       zones.push({ id: z.id, spec: z, titleLines, band: bi, x0: x, x1: x + w, rowTop: row, rowBot: row + band.rows - 1, y0: 0, y1: 0, zone: zi, isZone: true });
-      const contentX = x + ZONE_PAD + TITLE_COL + TITLE_GAP;
-      const contentW = w - ZONE_PAD * 2 - TITLE_COL - TITLE_GAP;
+      const contentX = x + ZONE_PAD + titleSpace;
+      const contentW = w - ZONE_PAD * 2 - titleSpace;
       z.nodes.forEach((n, j) => {
         const c = cell.get(n.id) as { row: number; col: number };
         // 最后一行不满时居中
         const inRow = Math.min(band.cols[k], z.nodes.length - c.row * band.cols[k]);
-        const rowW = inRow * NODE_W + (inRow - 1) * gapX;
-        const nx = contentX + (contentW - rowW) / 2 + (j % band.cols[k]) * (NODE_W + gapX);
-        const inner = NODE_W - NODE_PAD_X * 2;
-        const title = wrap(n.title, 16, inner);
-        const detail = n.detail ? wrap(n.detail, 13, inner) : [];
+        const rowW = inRow * nodeW + (inRow - 1) * gapX;
+        const nx = contentX + (contentW - rowW) / 2 + (j % band.cols[k]) * (nodeW + gapX);
+        const { title, detail } = nodeText.get(n.id) as { title: string[]; detail: string[] };
         const h = title.length * 21 + (detail.length > 0 ? 4 + detail.length * 18 : 0) + 20;
         rowHeights[row + c.row] = Math.max(rowHeights[row + c.row], h);
-        nodes.push({ id: n.id, spec: n, titleLines: title, detailLines: detail, x0: nx, x1: nx + NODE_W, rowTop: row + c.row, rowBot: row + c.row, y0: 0, y1: 0, zone: zi, isZone: false });
+        nodes.push({ id: n.id, spec: n, titleLines: title, detailLines: detail, x0: nx, x1: nx + nodeW, rowTop: row + c.row, rowBot: row + c.row, y0: 0, y1: 0, zone: zi, isZone: false });
       });
       x += w + ZONE_GAP;
     });
@@ -428,7 +453,7 @@ export function layoutDiagram(spec: DiagramSpec): string {
   const blockers = (r: number): Array<[number, number]> => [
     ...nodes.filter((n) => n.rowTop === r).map((n): [number, number] => [n.x0 - 12, n.x1 + 12]),
     ...zones.filter((z) => r >= z.rowTop && r <= z.rowBot).flatMap((z): Array<[number, number]> => [
-      [z.x0 - 8, z.x0 + (z.rowTop === r ? ZONE_PAD + TITLE_COL + 6 : 8)],
+      [z.x0 - 8, z.x0 + (z.rowTop === r ? ZONE_PAD + titleCol + 6 : 8)],
       [z.x1 - 8, z.x1 + 8],
     ]),
     ...routes.flatMap((rt, i): Array<[number, number]> =>
@@ -503,8 +528,9 @@ export function layoutDiagram(spec: DiagramSpec): string {
   }
 
   // —— 纵向位置 ——
-  const titleLines = spec.title ? wrap(spec.title, 24, width) : [];
-  const subtitleLines = spec.subtitle ? wrap(spec.subtitle, 15, width) : [];
+  const headingW = Math.max(width, HEADING_W);
+  const titleLines = spec.title ? wrap(spec.title, 24, headingW) : [];
+  const subtitleLines = spec.subtitle ? wrap(spec.subtitle, 15, headingW) : [];
   let y = titleLines.length * 32 + subtitleLines.length * 22 + (titleLines.length + subtitleLines.length > 0 ? 16 : 0);
   const laneTop: number[] = [];
   const rowY: number[] = [];
@@ -643,7 +669,7 @@ export function layoutDiagram(spec: DiagramSpec): string {
   }
   for (const n of nodes) {
     const c = PALETTE[n.zone % PALETTE.length];
-    out.push(`<rect x="${f(n.x0)}" y="${f(n.y0)}" width="${NODE_W}" height="${f(n.y1 - n.y0)}" rx="8" fill="#ffffff" stroke="${c.stroke}" stroke-width="1.5"/>`);
+    out.push(`<rect x="${f(n.x0)}" y="${f(n.y0)}" width="${f(nodeW)}" height="${f(n.y1 - n.y0)}" rx="8" fill="#ffffff" stroke="${c.stroke}" stroke-width="1.5"/>`);
     const h = n.titleLines.length * 21 + (n.detailLines.length > 0 ? 4 + n.detailLines.length * 18 : 0);
     let ny = (n.y0 + n.y1) / 2 - h / 2;
     for (const l of n.titleLines) { out.push(text(center(n), ny + 16, l, 16, '#0f172a', middle + bold)); ny += 21; }
@@ -659,9 +685,14 @@ export function layoutDiagram(spec: DiagramSpec): string {
   // 图下：编号说明，然后是图例（只列用到的线型，且多于一种时才列）
   let bottom = y + 8;
   const noteCols = Math.max(1, Math.floor(width / 260));
+  let notesRight = 0;
   for (let i = 0; i < notes.length; i += noteCols) {
     bottom += 24;
-    notes.slice(i, i + noteCols).forEach((n, k) => out.push(text((width / noteCols) * k + 4, bottom, n, 13, '#475569')));
+    notes.slice(i, i + noteCols).forEach((n, k) => {
+      const x = (width / noteCols) * k + 4;
+      notesRight = Math.max(notesRight, x + textWidth(n, 13));
+      out.push(text(x, bottom, n, 13, '#475569'));
+    });
   }
   const kinds = (Object.keys(KINDS) as DiagramEdgeKind[]).filter((k) => spec.edges.some((e) => e.kind === k));
   if (kinds.length > 1) {
@@ -675,7 +706,9 @@ export function layoutDiagram(spec: DiagramSpec): string {
     });
   }
 
-  const xs = [0, width, ...nets.flatMap((n) => n.stubs.map((s) => s.x)), ...labels.flatMap((l) => [l.x - l.w / 2, l.x + l.w / 2])];
+  // 图名、编号说明可能比内容宽，画布要一并容纳
+  const headHalf = Math.max(widest([titleLines], 24), widest([subtitleLines], 15)) / 2;
+  const xs = [0, width, width / 2 - headHalf, width / 2 + headHalf, notesRight, ...nets.flatMap((n) => n.stubs.map((s) => s.x)), ...labels.flatMap((l) => [l.x - l.w / 2, l.x + l.w / 2])];
   const pad = 28;
   const left = Math.floor(Math.min(...xs) - pad);
   const w = Math.ceil(Math.max(...xs) + pad) - left;

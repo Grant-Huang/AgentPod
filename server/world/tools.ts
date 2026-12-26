@@ -33,7 +33,7 @@ export const WORLD_TOOL_NAMES: WorldToolName[] = ['world_list', 'world_describe'
  */
 export interface WorldToolContext {
   refs?: ReferenceLedger;
-  /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@1 的查询，其返回值只存这里，不整份交给模型 */
+  /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@2 的查询，其返回值只存这里，不整份交给模型 */
   snapshots?: SnapshotLedger;
   /** 本次分析里各世界最近读取截面；第二个世界读到后由服务端给出对账结论 */
   timeSlices?: TimeSliceLedger;
@@ -88,7 +88,7 @@ export const WORLD_OBSERVE_DECLARATION: FunctionDeclaration = {
 export const WORLD_POLL_DECLARATION: FunctionDeclaration = {
   name: 'world_poll',
   description:
-    'Read events that happened in a world after a cursor (from world_observe or a previous world_poll). Read-only. Report event clock with the declared time_base and never infer occurred_at from it. Each event has a stable id: treat an event with an id you have already seen as a duplicate. Save `next_cursor` for the next poll; an empty page still returns a cursor. If the code is CURSOR_EXPIRED, call world_observe again to get a fresh cursor.',
+    'Read events that happened in a world after a cursor (from world_observe or a previous world_poll). Read-only. Events carry occurred_at when the source knows the instant; if only clock is present, report it with the declared time_base and never infer occurred_at from it. Each event has a stable id: treat an event with an id you have already seen as a duplicate. Save `next_cursor` for the next poll; an empty page still returns a cursor. If the code is CURSOR_EXPIRED, call world_observe again to get a fresh cursor.',
   parameters: {
     type: Type.OBJECT,
     properties: {
@@ -110,7 +110,8 @@ export const WORLD_QUERY_DECLARATION: FunctionDeclaration = {
     'For run evidence, verify matching timeline_version and coverage.consistency_token before exact reconciliation. Check actual coverage and endpoint_policy separately. Disclose separate reads or incomplete evidence when they cannot be verified. ' +
     'Relative dates for THIS world ("today", "previous shift", "last 24 hours") follow the server-resolved relative_window from the source binding time basis and site calendar — never the server news date alone, and never invent a previous-shift window when relative_window says it is unavailable. After this analysis has read a second world, follow reconcile: only treat worlds as exactly reconcilable when status is comparable; otherwise state the gap. ' +
     'If the result says maturity is not verified, say the data has not been verified by the source. ' +
-    'If the result or its `data` carries `time_base`, or a field description/unit states its time basis (e.g. "run virtual minutes"), quote that time basis verbatim next to those numbers: do not convert virtual minutes into a calendar date or clock time, and do not invent a time zone or reproject site local time with the client tzdb. ' +
+    'When `time_base` is "rfc3339", every moment is text with a UTC offset, and window parameters such as `from` / `to` take the same form (`to` is exclusive). Quote the source clock time as given; never reproject it with the client tzdb. A simulation and a live source look alike, so when time_context.kind is "run" you must say the data is simulated. ' +
+    'If `time_base` or a field unit states another basis (e.g. "run virtual minutes"), quote that basis verbatim next to those numbers and do not convert them into a calendar date or clock time. ' +
     'An error with code NOT_VISIBLE means the thing does not exist OR is not visible to this user — the two are deliberately indistinguishable; do not guess which, do not retry with guesses, and do not treat it as a data gap.',
   parameters: {
     type: Type.OBJECT,

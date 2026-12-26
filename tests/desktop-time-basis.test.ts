@@ -1,7 +1,7 @@
 /**
  * 设计器提示词里的"时间基"规则（部署复测 #143 的观察）。
  *
- * 背景：绑定运行的迟交证据用"运行虚拟分钟"，墙钟字段为 null；模型和页面若把分钟数当成实际日期，会误导用户。
+ * 背景：仿真和实时来源的时刻写法相同，页面必须按来源钟点显示，并且不能把仿真说成实时；仍按分钟计的来源不能换算成日期。
  * 卡片字段的 meaning 里写了时间基，设计器必须把这句话带给模型，并要求页面展示时原样写出。
  * 提示词只能压低误读，不保证；这里守住的是"规则确实在提示词里、卡片里的时间基确实送到了模型手上"。
  */
@@ -51,7 +51,7 @@ const page = JSON.stringify({
 });
 
 describe('设计器：字段时间基', () => {
-  it('系统提示词要求页面原样写出时间基，不把虚拟分钟换算成日期', async () => {
+  it('系统提示词要求页面原样写出时间基，不换算分钟，不从日期猜仿真还是实时', async () => {
     let system = '';
     await designDesktopWithLLM({
       prompt: '做看板', endpoint: { provider: 'gemini', modelId: 'gemini-3-flash' }, reg: makeRegistry(), spec: spec(),
@@ -59,7 +59,9 @@ describe('设计器：字段时间基', () => {
     });
     assert.match(system, /时间基/);
     assert.match(system, /原样写出这个时间基/);
-    assert.match(system, /不要把虚拟分钟换算成日期或时刻/);
+    assert.match(system, /以分钟计的时刻不要换算成日期或钟点/);
+    assert.match(system, /看 res\.time_context\.kind/);
+    assert.match(system, /不得把仿真说成实时/);
   });
 
   it('卡片字段 meaning 里的时间基确实送到了模型手上', async () => {

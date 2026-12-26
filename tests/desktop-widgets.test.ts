@@ -194,7 +194,7 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
     sdk.invoke = async (id: string, params: unknown) => {
       calls++;
       if (id === 'equipment') {
-        assert.deepEqual(JSON.parse(JSON.stringify(params)), { from_minute: 0, limit: 50, include_idle: false, line_id: 'L1' });
+        assert.deepEqual(JSON.parse(JSON.stringify(params)), { from: '2026-03-08T08:00:00+08:00', limit: 50, include_idle: false, line_id: 'L1' });
         if (rejectRead) throw Error('network failure');
         if (pendingFailure) return pendingFailure;
       }
@@ -205,7 +205,7 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
       reads: [
         { bindingId: 'kpi' },
         { bindingId: 'trend' },
-        { bindingId: 'equipment', params: { from_minute: 0 }, filters: {
+        { bindingId: 'equipment', params: { from: '2026-03-08T08:00:00+08:00' }, filters: {
           equipment_id: '', work_center_id: '  ', cursor: null, limit: 50, include_idle: false, line_id: 'L1',
         } },
       ],

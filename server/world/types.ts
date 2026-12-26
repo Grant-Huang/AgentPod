@@ -141,11 +141,18 @@ export interface CardOperation {
   /** kind=query：参数清单；没有声明的参数一律不接受 */
   parameters?: QueryParameter[];
   /**
-   * kind=query：这项查询返回的是哪一种「数据契约」（如 shift_capacity_snapshot@1，见 docs/SCENARIO_SNAPSHOT_CONTRACT.md）。
+   * kind=query：这项查询返回的是哪一种「数据契约」（如 shift_capacity_snapshot@2，见 docs/SCENARIO_SNAPSHOT_CONTRACT.md）。
    * 客户端只对自己认识的契约做特殊处理；不认识的值照常当普通查询结果，不报错。
    */
   produces?: string;
 }
+
+/**
+ * 来源发布的“已确认业务知识”（指标口径、名称对应、规则、经验）。它不是现场数据：
+ * 取材时由代码自动附上，不当作业务数据，也不作为指标口径核对的候选。
+ */
+export const CONFIRMED_KNOWLEDGE_CONTRACT = 'confirmed_knowledge@1';
+export const isKnowledgeOperation = (o: CardOperation): boolean => o.kind === 'query' && o.produces === CONFIRMED_KNOWLEDGE_CONTRACT;
 
 /** v1.1 详细卡片；缺失时客户端按"基础卡片"处理（见 deriveBasicOperations）。 */
 export interface WorldCard {
