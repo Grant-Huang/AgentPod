@@ -1,7 +1,7 @@
 /**
  * 定稿前的全文核对：审核模型带着资料全文看整篇成稿，找出与原文冲突、没有依据、发言归属不明和各章不一致的说法。
  *
- * 逐章审核只看得到几千字的原文片段，既会把原文有的内容报成“没有出处”，也查不出跨段的误读。
+ * 资料长时，逐句核对只看得到相关段落，既会把原文有的内容报成“没有依据”，也查不出跨段的误读和各章之间的矛盾。
  * 模型的意见要先由代码核实（稿件里确有这句、所引原文确实存在），核实不了的不采用。
  */
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
@@ -9,7 +9,7 @@ import { chainText } from './outlineContract.ts';
 import { normalizeQuote } from './sourceFidelity.ts';
 
 type Section = { paragraphs: string[]; takeaway: string };
-/** 逐章审核留下的疑点；chapter 从 0 起 */
+/** 逐句核对留下的疑点；chapter 从 0 起 */
 export type Doubt = { chapter: number; text: string };
 export type FactIssue = {
   chapter: number;
@@ -19,6 +19,8 @@ export type FactIssue = {
   /** 冲突时为资料原文，不一致时为另一章的原句 */
   evidence: string;
   fix: string;
+  /** 改正后的整句；只替换这一句，不重写整章 */
+  next: string;
   /** 证据是图或清单里的一组名称，不是连续的原句：可以据此改稿，但不足以据此删句 */
   listed?: boolean;
   /** 原文只说了有几种、没有列出是哪几种，名单是稿件自己归纳的：改不好时注明，不删句 */
@@ -26,7 +28,7 @@ export type FactIssue = {
 };
 /** head 是“四种架构思路”这样的说法，list 是稿件在它后面列出的名单 */
 export type Coined = { head: string; list: string };
-/** unproven：稿件里确有这句，但模型给的证据查不到，先当疑点，复查时再要一次证据 */
+/** unproven：稿件里确有这句，但模型给的证据查不到，不能据此改稿，只留作疑点 */
 export type FactResult = { issues: FactIssue[]; cleared: number[]; unproven: Doubt[] };
 
 const TYPES: Record<FactIssue['type'], string> = {
@@ -35,16 +37,17 @@ const TYPES: Record<FactIssue['type'], string> = {
 /** 改不好时要从成稿里删掉的两类；另外两类删了会误伤，只如实说明 */
 export const mustRemove = (x: FactIssue) => !x.listed && !x.coined && (x.type === 'conflict' || x.type === 'unsupported');
 
-export function factRequest(source: string, d: Parameters<typeof chainText>[0], sections: Section[], chapters: number[], doubts: Doubt[]) {
+export function factRequest(source: string, d: Parameters<typeof chainText>[0], sections: Section[], chapters: number[], doubts: Doubt[], hints: string[] = []) {
   return '以下是资料全文。\n' + source + '\n\n以下是待核对的成稿，不是依据。\n' +
     chapters.map((i) => '第' + (i + 1) + '章 ' + d.outline[i].heading + '\n' + sections[i].paragraphs.join('\n') + '\n结论：' + sections[i].takeaway).join('\n\n') +
     '\n\n定稿核对：资料是全文，逐条核对成稿的关键论断，只报影响结论或会误导读者的，最多 12 条，措辞和文风不报。' +
     '重点查：全文立论所依赖的“矛盾、冲突、因果”在原文里是否成立，两段话说的是不是同一件事；数字、时间、范围、谁负责；' +
     '原文没标说话人却写成“客户原话”，或把成稿自己的归纳说成某人的说法；同一份清单、数量、时长在各章是否一致。标明“本文建议”“本文归纳”或“推断”的内容不报。原文只说有几种、没有列出是哪几种，稿件却列出了名单的，也要报，在 fix 里写明原文没有列出。\n' +
+    (hints.length ? '代码查到以下线索，确属用错或前后矛盾才报：' + hints.join('；') + '\n' : '') +
     (doubts.length ? '另外逐条裁定下面的疑点：全文里有依据，或稿件里已经没有这个问题的，把编号写进 cleared；确有问题的写进 issues。\n' +
       doubts.map((x, k) => '[' + (k + 1) + '] 第' + (x.chapter + 1) + '章：' + x.text).join('\n') + '\n' : '') +
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
-    '返回单个 JSON 对象。先在 checks 里给每一章列出 2 到 4 个最关键的论断，写明资料里对应的原句和是否相符，数字、数量、时长、归属、矛盾关系优先；再把不相符的写进 issues。结构 {"checks":[{"chapter":1,"claim":"稿件的论断","source":"资料原句，没有则空","ok":false}],"issues":[{"chapter":1,"type":"conflict|unsupported|speaker|inconsistent","text":"稿件里的原句，逐字复制一句","evidence":"conflict 逐字复制资料里相反的一句；inconsistent 逐字复制另一章的原句；原文在图里时逐字列出图中的各个名称，用、隔开；其余留空","fix":"应当改成什么"}],"cleared":[1]}，' +
+    '返回单个 JSON 对象。先在 checks 里给每一章列出 2 到 4 个最关键的论断，写明资料里对应的原句和是否相符，数字、数量、时长、归属、矛盾关系优先；再把不相符的写进 issues。结构 {"checks":[{"chapter":1,"claim":"稿件的论断","source":"资料原句，没有则空","ok":false}],"issues":[{"chapter":1,"type":"conflict|unsupported|speaker|inconsistent","text":"稿件里的原句，逐字复制一句","evidence":"conflict 逐字复制资料里相反的一句；inconsistent 逐字复制另一章的原句；原文在图里时逐字列出图中的各个名称，用、隔开；其余留空","fix":"一句话说明错在哪","new":"改正后的整句，直接替换原句，只用资料里的内容；该删掉的留空"}],"cleared":[1]}，' +
     '没有问题时 issues 为空数组。引用文字用「」，不要用英文双引号。';
 }
 
@@ -146,7 +149,7 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
   const unproven: Doubt[] = [];
   for (const x of data.issues.slice(0, 12)) {
     const chapter = Number(x?.chapter) - 1;
-    const issue: FactIssue = { chapter, type: x?.type, text: str(x?.text, 300), evidence: '', fix: str(x?.fix, 200) };
+    const issue: FactIssue = { chapter, type: x?.type, text: str(x?.text, 300), evidence: '', fix: str(x?.fix, 200), next: str(x?.new, 600) };
     if (!drafts[chapter] || !Object.hasOwn(TYPES, issue.type) || !has([drafts[chapter]], issue.text)) continue;
     const found = coinedList(issue.text, shown);
     const coined = found && { head: found.head, list: found.list };
@@ -172,13 +175,6 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
   const cleared = (Array.isArray(data.cleared) ? data.cleared : []).map(Number).filter((n: number) => Number.isInteger(n) && n >= 1 && n <= doubts);
   return { issues, cleared: [...new Set<number>(cleared)], unproven };
 }
-
-/** 写给修改模型看的一条意见 */
-export const factProblem = (x: FactIssue) => x.coined
-  ? '名单没有依据：「' + x.text + '」，原文只说「' + x.coined.head + '」，没有列出是哪些。删掉名单、只保留原文的说法，或在句子里写明名单是“本文归纳”；不要另编一份'
-  : TYPES[x.type] + '：「' + x.text + '」' +
-  (x.evidence ? '，' + (x.type === 'inconsistent' ? '另一章写的是' : x.listed ? '原文列出的是' : '原文是') + '「' + x.evidence + '」' : '') +
-  (x.fix ? '，应改为：' + x.fix : '') + '。由它推出的说法一并改掉';
 
 /** 写给用户看：带上整句和应改成什么。只截开头会停在没有问题的那半句，让人误以为那半句是错的 */
 export const factNote = (x: FactIssue) => '第 ' + (x.chapter + 1) + ' 章' + TYPES[x.type] + '「' + clip(x.text, 160) + '」' + (x.fix ? '（问题在于：' + clip(x.fix, 100) + '）' : '');

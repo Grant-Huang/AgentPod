@@ -1,5 +1,5 @@
 /**
- * 大纲的“论证契约”：每章的结论、承接、独占论据和交接，写之前就定死；成稿后倒推一遍与它核对。
+ * 大纲的“论证契约”：每章的结论、承接、独占论据和交接，写之前就定死。
  * 这里只放可由代码判定的部分，论证是否成立由审核模型按同一套标准判断。
  */
 import { countEffectiveWords } from '../dagEngine.ts';
@@ -162,11 +162,13 @@ export function assignOnce<T extends Outline>(d: T): T {
 }
 
 /** 大纲要填的内容。报告与讲稿的论证方式不同，要求分开写 */
-export const contractRequest = (structure?: string) => structure === 'report' ? REPORT_CONTRACT : PROGRESSIVE_CONTRACT;
+export const contractRequest = (structure?: string) => EVIDENCE_FIRST + (structure === 'report' ? REPORT_CONTRACT : PROGRESSIVE_CONTRACT);
+const EVIDENCE_FIRST =
+  '先看资料能支撑什么，再定写什么：每章的 claim 必须能由本章 cards 列出的要点直接推出，不夸大、不预测；资料没谈到的事不要立章，哪怕读者可能关心。';
 const REPORT_CONTRACT =
   '这是给读者查用的报告，按“结论先行、分项展开、行动收尾”组织。每章还要写：claim（本章得出的结论，一句可以被反驳的判断）、avoid（明确不讲、留给哪一章）、words（按重要性分配的字数）。' +
   '第一章是一页结论：总判断、最重要的依据、最大的风险、需要读者决定的事，读完这一章就知道答案，篇幅短。中间各章并列，每章回答一件事，按重要性排，互不重叠，不需要承接和悬念。' +
-  '最后一章写行动和待定事项（谁负责、什么时候、怎样算完成；原文没有定的写“待定”），不复述前文结论。' +
+  '资料里谈到了行动、计划或待定事项的，最后一章写这些（谁负责、什么时候、怎样算完成；资料没有定的写“待定”），不复述前文结论；资料没谈到就不设这一章，不要自拟投资建议、预算、时间表和指标。' +
   '全篇还要写：terms（统一用词，[{"use":"采用的名称","avoid":"不再用的旧名或别名"}]，前后说法不同时采用最终版）、' +
   'shared（确需多章使用的要点编号，至多 3 个；第一章可以引用任何要点，其余要点只能归一章）。hooks 留空，because、handoff、thread 不用写。';
 const PROGRESSIVE_CONTRACT =
@@ -178,7 +180,7 @@ const PROGRESSIVE_CONTRACT =
 export const structureRules = (structure?: string) => structure === 'report' ? REPORT_RULES : PROGRESSIVE_RULES;
 const REPORT_RULES =
   '结构按这五条查：1 只读第一章就知道总判断、主要依据和要决定的事；2 中间各章并列回答不同的问题，不重叠，合起来能支撑总判断，不要求互相承接；' +
-  '3 提问点名的每件事都有一章直接回答，看章名就找得到；4 最后一章写行动和待定事项，不复述前文；5 篇幅与重要性相称。';
+  '3 提问点名的每件事都有一章直接回答，看章名就找得到；4 资料谈到行动和待定事项的，放在最后一章，不复述前文；资料没谈到的不要求设这一章；5 篇幅与重要性相称。';
 const PROGRESSIVE_RULES =
   '结构按这五条查：1 只读各章结论句，能连成支撑中心论点的完整论证；2 删掉任一章论证会断，否则应合并或删除；3 对调任意两章会不通，否则只是并列堆放；' +
   '4 每章都说得出支撑中心论点的哪一部分；5 篇幅与重要性相称，引子不占大头。';
@@ -207,7 +209,7 @@ export function chapterContractText(d: Outline, i: number) {
   const lines = [
     c.claim && '本章必须论证出：' + c.claim,
     d.structure === 'report' && i === 0 && '这是一页结论：依次写总判断、主要依据、最大风险、需要决定的事；直接给答案，不铺垫、不卖关子',
-    d.structure === 'report' && i > 0 && i === d.outline.length - 1 && '这是收尾：只写行动和待定事项，前面各章的结论不再复述',
+    d.structure === 'report' && i > 0 && i === d.outline.length - 1 && '这是最后一章：前面各章的结论不再复述；写到行动时，资料里定了的照写，没有定的只写“待定”，不自拟预算、时间表和指标',
     d.structure === 'report' && i > 0 && '第一段直接给出本章结论，再写依据；不写承上启下的话',
     c.answers?.length && d.topics?.length && '本章直接回答提问点名的：' + c.answers.flatMap((n) => d.topics![n - 1] ?? []).join('、'),
     c.because && '开头承接：' + c.because,
@@ -217,17 +219,6 @@ export function chapterContractText(d: Outline, i: number) {
     c.handoff && '结尾引出：' + c.handoff,
   ].filter(Boolean);
   return lines.length ? '本章论证契约（照此论证，正文里不要提到契约）\n' + lines.join('\n') + '\n' : '';
-}
-
-/** 成稿倒推出的每章实际内容；必须覆盖全部章节 */
-export function parseReverse(data: any, count: number): string[] {
-  const found = new Map(list(data?.chapters).map((c) => [Number(c?.n), c]));
-  return Array.from({ length: count }, (_, i) => {
-    const c = found.get(i + 1);
-    const claim = text(c?.claim, 200);
-    if (!claim) throw Error('缺少第 ' + (i + 1) + ' 章的倒推结果');
-    return '实际结论：' + claim + '｜承接：' + (text(c.from, 120) || '无') + '｜讲到：' + list(c.points).map((p) => text(p, 60)).filter(Boolean).slice(0, 12).join('、');
-  });
 }
 
 /** 实际字数与约定字数的差距及原因；只写能核实的事实和规划时给出的理由 */

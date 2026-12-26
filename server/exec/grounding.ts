@@ -1,0 +1,292 @@
+/**
+ * 先有依据，再写作。两道关口都由审核模型逐条指明依据，由代码核实并执行：
+ * 1 大纲依据核对：写正文之前，逐章看分到的资料能不能支撑这一章要回答的问题；撑不住的不立章，只撑得住一部分的收窄题目和结论。
+ * 2 逐句核对：写完一章，每句话都要归类并指明依据在资料的哪一行；没有依据的删掉，说错的只替换那一句。
+ *
+ * 不整章重写：重写一次就可能带进新的编造，原来对的句子也会跟着变。
+ */
+import type { UploadedDocumentContext } from '../../src/shared/types.ts';
+import { pieceGroups, type ChapterContract, type OutlineContract, type Pieces } from './outlineContract.ts';
+import { normalizeQuote, unsourcedNumbers } from './sourceFidelity.ts';
+
+type Section = { paragraphs: string[]; takeaway: string };
+type Item = ChapterContract & { heading: string; focus: string; cards: number[]; keep?: number };
+type Outline = OutlineContract & { outline: Item[] };
+/** 资料不够、因此没有写的内容；写进交付说明，让用户知道该补什么 */
+export type Gap = { topic: string; missing: string };
+
+const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice(0, max) : '');
+
+// ———————————————— 篇幅 ————————————————
+
+/** 每条要点能支撑的正文字数：原文越详细能展开得越多，但不超过这个范围 */
+const CARD_WORDS = [80, 600] as const;
+/** 按资料的详细程度估算每条要点能写多少字；外文资料同样的字符数包含的内容少得多 */
+export function wordsPerCard(docs: UploadedDocumentContext[], cards: number): number {
+  const all = docs.map((d) => d.fullText).join('\n');
+  const chinese = (all.match(/[\u4e00-\u9fa5]/g) ?? []).length / Math.max(1, all.length);
+  const each = (all.length * (chinese > 0.2 ? 0.5 : 0.25)) / Math.max(1, cards);
+  return Math.round(Math.max(CARD_WORDS[0], Math.min(CARD_WORDS[1], each)));
+}
+
+// ———————————————— 大纲依据核对 ————————————————
+
+export type Support = { n: number; level: 'full' | 'part' | 'none'; heading: string; focus: string; claim: string; missing: string };
+
+export function supportRequest(d: Outline, evidenceOf: (i: number) => string, chapters: number[], whole: string, thesis = '') {
+  return '返回单个 JSON 对象 {"chapters":[{"n":1,"support":"full|part|none","heading":"","focus":"","claim":"","missing":""}],"thesis":""}，chapters 里下面每章一项。核对大纲依据：' +
+    '写作时只能用资料里的内容，逐章判断资料够不够回答这一章的问题、推不推得出它的结论。\n' +
+    'full：问题和结论都有依据。part：只撑得住一部分，把 heading、focus、claim 收窄到资料能直接支撑的程度，标题也不能再提资料撑不住的部分，focus 写成一个问题，claim 里不写资料没有的数字、日期、时间表、预算、指标和预测。' +
+    'none：资料基本没有谈这件事，硬写只能编，例如资料只讲技术现状，章节却要给出投资时间表。part 和 none 都在 missing 里用一句话写明还缺什么资料。' +
+    (thesis ? '全文的中心论点是「' + thesis + '」，超出资料时在 thesis 里写收窄后的一句，没有超出就留空。' : '') +
+    '资料提到过这个话题，不等于能支撑这个结论；拿不准时选低的一档。引用文字用「」，不要用英文双引号。\n' +
+    chapters.map((i) => {
+      const c = d.outline[i];
+      return '第' + (i + 1) + '章 ' + c.heading + '\n要回答：' + c.focus + '\n预定结论：' + (c.claim ?? '无') + '\n分到的依据：\n' + (evidenceOf(i) || '（没有分到要点）');
+    }).join('\n\n') + (whole ? '\n\n资料全文\n' + whole : '');
+}
+
+/** strict：选了 part 却没写收窄后的问题和结论，或没说缺什么，都退回重答 */
+export function parseSupport(data: any, chapters: number[], strict = false): Support[] {
+  const items = Array.isArray(data?.chapters) ? data.chapters : [];
+  const found = chapters.flatMap((i): Support[] => {
+    const x = items.find((c: any) => Number(c?.n) === i + 1);
+    if (!x || !['full', 'part', 'none'].includes(x.support)) return [];
+    return [{ n: i + 1, level: x.support, heading: str(x.heading, 80), focus: str(x.focus, 240), claim: str(x.claim, 160), missing: str(x.missing, 160) }];
+  });
+  if (found.length !== chapters.length) throw Error('没有逐章给出依据核对结果');
+  const empty = found.filter((x) => (x.level === 'part' && (!x.focus || !x.claim)) || (x.level !== 'full' && !x.missing));
+  if (strict && empty.length) throw Error('第 ' + empty.map((x) => x.n).join('、') + ' 章没有写收窄后的内容或缺什么资料');
+  return found;
+}
+
+/**
+ * 按核对结果收窄或撤掉章节。沿用的旧章不动；分篇交付时不撤掉某一篇仅有的一章；至少留一章。
+ * hasNumbers：代码能查出结论里有资料没有的数字时，即使模型说依据充分也不采用这条结论
+ */
+export function applySupport<T extends Outline>(d: T, support: Support[], unsourced: (s: string) => boolean, pieces?: Pieces): { draft: T; gaps: Gap[] } {
+  const gaps: Gap[] = [];
+  const clean = (s: string) => (s && !unsourced(s) ? s : '');
+  let items = d.outline.map((c, i) => {
+    const x = support.find((s) => s.n === i + 1);
+    if (c.keep !== undefined) return { c, from: i, drop: false };
+    // 没有核对结果时，也不能带着查不到出处的数字去写
+    const claim = x && x.level !== 'full' ? clean(x.claim) : clean(c.claim ?? '');
+    if (x && x.level !== 'full') gaps.push({ topic: c.focus || c.heading, missing: x.missing || (x.level === 'none' ? '资料没有谈到' : '资料只够说明其中一部分') });
+    if (!x || x.level === 'full') return { c: { ...c, claim: claim || undefined }, from: i, drop: false };
+    // 撤不掉的章节也不能再按原来的结论去论证
+    return { c: { ...c, heading: clean(x.heading) || c.heading, focus: clean(x.focus) || c.focus, claim: claim || undefined }, from: i, drop: x.level === 'none' };
+  });
+  for (const x of [...items]) {
+    if (!x.drop) continue;
+    const rest = items.filter((y) => y !== x);
+    if (rest.length && (!pieces || !pieceGroups(pieces, d.outline) || pieceGroups(pieces, rest.map((y) => y.c)))) items = rest;
+  }
+  // 撤掉章节后，前后呼应里的章号要跟着变
+  const at = new Map(items.map((x, i) => [x.from + 1, i + 1]));
+  const hooks = d.hooks?.flatMap((h) => (at.has(h.raise) && at.has(h.close) ? [{ ...h, raise: at.get(h.raise)!, close: at.get(h.close)! }] : []));
+  return { draft: { ...d, ...(hooks ? { hooks } : {}), outline: items.map((x) => x.c) }, gaps };
+}
+
+// ———————————————— 逐句核对 ————————————————
+
+/** 一句话在稿件里的位置；p 为 -1 时是章末结论 */
+export type Unit = { n: number; p: number; line: number; start: number; end: number; text: string; row: boolean };
+const HEADING = /^\s*#{1,6}\s/;
+const RULE = /^\s*\|?[\s:|-]+\|?\s*$/;
+const FENCE = /^\s*(?:`{2,}|~{3,})/;
+const BULLET = /^\s*(?:>\s*)?(?:[-*+]|\d+[.、)])\s+/;
+/** 建议的标记；带了它读者就知道这不是资料里的说法 */
+const LABEL = '本文建议';
+const LABELLED = /本文(?:建议|归纳|推断)/;
+
+/** 把一章拆成可逐句核对的单位：叙述按句，列表项和表格行整行；小标题、表头和代码块不查 */
+export function sentenceUnits(section: Section): Unit[] {
+  const units: Unit[] = [];
+  const add = (p: number, line: number, start: number, text: string, row = false) => {
+    const lead = text.length - text.trimStart().length;
+    const body = text.trim();
+    // 单独的标点或加粗记号不成句
+    if (/[\p{L}\p{N}]/u.test(body)) units.push({ n: units.length + 1, p, line, start: start + lead, end: start + lead + body.length, text: body, row });
+  };
+  const prose = (p: number, line: number, text: string) => {
+    let at = 0;
+    // 句号后面的引号、括号、来源标注归前一句
+    for (const s of text.match(/[^。！？!?]+(?:[。！？!?]+(?:[”’」』）)]|\s*\[(?:资料|数据)\d+\]|\*\*)*|$)/g) ?? [text]) {
+      add(p, line, text.indexOf(s, at), s);
+      at = text.indexOf(s, at) + s.length;
+    }
+  };
+  section.paragraphs.forEach((paragraph, p) => {
+    if (FENCE.test(paragraph)) return;
+    const lines = paragraph.split('\n');
+    lines.forEach((l, k) => {
+      if (!l.trim() || HEADING.test(l)) return;
+      if (/^\s*\|/.test(l)) {
+        if (!RULE.test(l) && !RULE.test(lines[k + 1] ?? 'x')) add(p, k, 0, l, true);
+      } else if (BULLET.test(l)) add(p, k, 0, l);
+      else prose(p, k, l);
+    });
+  });
+  if (section.takeaway.trim()) prose(-1, 0, section.takeaway);
+  return units;
+}
+
+export function sentenceRequest(units: Unit[], whole: boolean, notes = '') {
+  return '返回单个 JSON 对象 {"sentences":[{"n":1,"quote":"","kind":"fact|link|advice|wrong|none","new":""}]}。逐句核对下面稿件里编了号的每一句，一句都不能漏，按编号顺序写。\n' +
+    '每句先在依据里找出直接支撑它的那句原文，逐字抄 5 到 20 个词（中文 8 到 40 字）写进 quote，不翻译、不改写、不拼接，再判断 kind；找不到就留空。只是话题相同不算支撑：把 quote 单独读一遍，得不出稿件这句话的，不能选 fact。\n' +
+    'fact：quote 能直接得出这句话，意思、范围和语气都相符。link：小标题下的引导、过渡，或只概括本章前文已有的内容，没有新事实。' +
+    'advice：作者自己的建议、行动或判断，不是资料里的说法。' +
+    'wrong：与资料相反、夸大、丢了“可能、部分”等限定、数字或归属写错；在 new 里写改正后的整句，只用资料里的内容，保留原来的格式，quote 照写。' +
+    'none：' + (whole ? '资料全文里找不到依据的事实、数字、日期、案例、因果、机理或评价；你自己知道是对的、但资料没写的，也选它。' : '给出的段落里找不到依据；段落不是全文，拿不准时也选它，稍后会对照全文再查。') +
+    '一句里有一部分没有依据的，选 wrong，在 new 里只留有依据的部分。稿件自己说过不算依据。引用文字用「」，不要用英文双引号。' + notes + '\n待核对的稿件（不是依据）\n' +
+    units.map((u) => '[' + u.n + '] ' + u.text).join('\n') + '\n';
+}
+
+/** 改写后的句子漏了来源标注时，沿用原句的 */
+const keepCitations = (old: string, next: string) => {
+  const marks = old.match(/\[(?:资料|数据)\d+\]/g);
+  return !marks || /\[(?:资料|数据)\d+\]/.test(next) || !next ? next : next.replace(/[。！？!?]?$/, (end) => marks.join('') + end);
+};
+
+/**
+ * 逐句核对的回复很长，一句里有没转义的引号就会让整个 JSON 读不出来。读不出时按“{"n":”逐条取，坏掉的只丢这一条里的字段。
+ */
+export function sentencesObject(raw: string, parse: (s: string) => unknown): any {
+  try { return parse(raw); } catch (error) {
+    const items = raw.split(/(?=\{\s*"n"\s*:)/).slice(1).flatMap((x) => {
+      const n = /"n"\s*:\s*"?(\d+)/.exec(x), kind = /"kind"\s*:\s*"(\w+)"/.exec(x);
+      if (!n || !kind) return [];
+      const quote = /"quote"\s*:\s*"([\s\S]*?)"\s*,\s*"kind"/.exec(x)?.[1] ?? '';
+      return [{ n: Number(n[1]), kind: kind[1], quote, new: /"new"\s*:\s*"([\s\S]*)"\s*\}/.exec(x)?.[1] ?? '' }];
+    });
+    if (!items.length) throw error;
+    return { sentences: items };
+  }
+}
+
+export type Verdict = { n: number; kind: 'fact' | 'link' | 'advice' | 'wrong' | 'none'; next: string };
+/** 说有依据却抄不出资料里真实存在的原文，不算有依据 */
+export function parseSentences(data: any, units: Unit[], docs: UploadedDocumentContext[]): Verdict[] {
+  if (!Array.isArray(data?.sentences)) throw Error('缺少 sentences');
+  const sources = docs.map((d) => normalizeQuote(d.fullText));
+  const real = (v: unknown) => {
+    // 省略号两侧分别核对；太短的片段到处都有，不算依据
+    const parts = String(v ?? '').split(/…+|\.{3,}/).map(normalizeQuote).filter(Boolean);
+    return parts.join('').length >= 6 && sources.some((s) => parts.every((x) => s.includes(x)));
+  };
+  const known = new Set(units.map((u) => u.n));
+  const out = new Map<number, Verdict>();
+  for (const x of data.sentences) {
+    const n = Number(x?.n);
+    if (!known.has(n) || out.has(n) || !['fact', 'link', 'advice', 'wrong', 'none'].includes(x?.kind)) continue;
+    const cited = real(x.quote);
+    out.set(n, { n, kind: x.kind === 'fact' && !cited ? 'none' : x.kind, next: x.kind === 'wrong' && cited ? str(x.new, 600) : '' });
+  }
+  return [...out.values()];
+}
+
+/** 改正后的句子也要核对：取出来，让审核模型再看一遍 */
+export const correctedUnits = (units: Unit[], verdicts: Verdict[]): Unit[] =>
+  verdicts.flatMap((v) => {
+    const u = v.kind === 'wrong' && v.next && units.find((x) => x.n === v.n);
+    return u ? [{ ...u, text: v.next }] : [];
+  });
+/** 改过仍站不住的句子不再改第二次，直接删 */
+export const settleCorrections = (verdicts: Verdict[], checked: Verdict[], whole: boolean): Verdict[] =>
+  verdicts.map((v) => {
+    const again = v.kind === 'wrong' && v.next ? checked.find((c) => c.n === v.n)?.kind : undefined;
+    return again === 'wrong' || (again === 'none' && whole) ? { ...v, next: '' } : v;
+  });
+
+export type Edited = { removed: string[]; replaced: number; labelled: number; doubts: string[]; section: Section };
+/**
+ * 按逐句核对的结论修改一章。whole 为假时只看过部分原文，没有依据的先记为疑点，留给全文核对。
+ * 数字一律以代码为准：模型说有依据、改写后的句子或建议里，只要有资料里查不到的数字就删；
+ * strict 为假（资料是业务数据，合计和占比常由代码查不到的计算得来）时只记疑点。
+ */
+export function applySentences(section: Section, units: Unit[], verdicts: Verdict[], docs: UploadedDocumentContext[], prompt: string, { whole, strict }: { whole: boolean; strict: boolean }): Edited {
+  const result: Edited = { removed: [], replaced: 0, labelled: 0, doubts: [], section };
+  const byId = new Map(verdicts.map((v) => [v.n, v]));
+  const invented = (s: string) => unsourcedNumbers(s, docs, prompt).length > 0;
+  const edits = new Map<Unit, string>();
+  const labels = new Set<string>();
+  for (const u of units) {
+    const v = byId.get(u.n);
+    const drop = () => { edits.set(u, ''); result.removed.push(u.text); };
+    if (invented(u.text) && !(v?.kind === 'wrong' && v.next && !invented(v.next))) {
+      if (strict) drop();
+      // 数字留给交付前的回查统一列出
+      continue;
+    }
+    if (!v) result.doubts.push('没能核对依据：「' + u.text.slice(0, 80) + '」');
+    else if (v.kind === 'none') {
+      if (whole) drop();
+      else result.doubts.push('没有找到依据：「' + u.text.slice(0, 80) + '」');
+    } else if (v.kind === 'wrong') {
+      // 改写只许收窄：明显变长多半是又添了新内容；原句整句还在、只在后面补话的，问题并没有改掉
+      const next = keepCitations(u.text, v.next);
+      if (next && !normalizeQuote(next).includes(normalizeQuote(u.text)) && !next.includes('\n') && !invented(next) && next.length <= u.text.length * 1.3 + 30 && (!u.row || /^\|.*\|$/.test(next))) {
+        const mark = !u.row && BULLET.exec(u.text)?.[0];
+        edits.set(u, mark && !BULLET.test(next) ? mark + next : next);
+        result.replaced++;
+      } else drop();
+    } else if (v.kind === 'advice') {
+      const paragraph = u.p < 0 ? section.takeaway : section.paragraphs[u.p];
+      // 同一段标一次就够；列表和表格在前面单独加一行
+      const key = u.p + ':' + (u.row || BULLET.test(u.text) ? 'list' : u.line);
+      if (LABELLED.test(paragraph) || labels.has(key) || (u.p > 0 && LABELLED.test(section.paragraphs[u.p - 1]) && /[：:]\s*$/.test(section.paragraphs[u.p - 1]))) continue;
+      labels.add(key);
+      result.labelled++;
+      if (!key.endsWith('list')) edits.set(u, LABEL + '：' + u.text);
+    }
+  }
+  const rewrite = (p: number, source: string) => {
+    const lines: (string | undefined)[] = source.split('\n');
+    const touched = units.filter((u) => u.p === p && edits.has(u)).sort((a, b) => b.line - a.line || b.start - a.start);
+    for (const u of touched) {
+      const l = lines[u.line]!;
+      const next = (l.slice(0, u.start) + edits.get(u) + l.slice(u.end)).trimEnd();
+      // 粗体被拆开时去掉这一行的粗体记号，避免露出星号
+      const tidy = (next.match(/\*\*/g) ?? []).length % 2 ? next.replaceAll('**', '') : next;
+      lines[u.line] = tidy.trim() ? tidy : undefined;
+    }
+    const kept = lines.filter((l) => l !== undefined) as string[];
+    // 表格只剩表头时整张去掉
+    const text = (kept.some((l) => /^\s*\|/.test(l)) && kept.filter((l) => /^\s*\|/.test(l)).length <= 2 && touched.some((u) => u.row) ? kept.filter((l) => !/^\s*\|/.test(l)) : kept).join('\n');
+    return text.trim() ? [...(labels.has(p + ':list') ? ['以下为' + LABEL + '：'] : []), text] : [];
+  };
+  const paragraphs = section.paragraphs.flatMap((x, p) => rewrite(p, x));
+  const bare = (x: string) => x.split('\n').every((l) => !l.trim() || HEADING.test(l));
+  // 引出列表的那一句，列表删空后也不留
+  const leads = (x: string, i: number) => !LABELLED.test(x) && /[：:]\s*$/.test(x) && result.removed.length > 0 && (paragraphs[i + 1] === undefined || HEADING.test(paragraphs[i + 1]));
+  const solid = paragraphs.filter((x, i) => !leads(x, i));
+  result.section = {
+    paragraphs: solid.filter((x, i) => !bare(x) || (solid[i + 1] !== undefined && !bare(solid[i + 1]))),
+    takeaway: section.takeaway.trim() ? rewrite(-1, section.takeaway).join('') : '',
+  };
+  return result;
+}
+
+/** 用改正后的句子替换稿件里的那一句；认不准是哪一句时不改，返回有没有改到 */
+export function replaceSentence(section: Section, old: string, given: string): boolean {
+  if (!given || given.includes('\n')) return false;
+  // 模型看到的稿件去掉了来源标注，比较时两边都不算
+  const plain = (s: string) => normalizeQuote(s.replace(/\[(?:资料|数据)\d+\]/g, ''));
+  const key = plain(old);
+  const hits = sentenceUnits(section).filter((u) => {
+    const own = plain(u.text);
+    // 模型抄来的可能少几个字；只抄了半句的不能拿整句去换
+    return own && key && (key.includes(own) || own.includes(key)) && Math.min(own.length, key.length) >= Math.max(own.length, key.length) * 0.8;
+  });
+  if (hits.length !== 1) return false;
+  const [u] = hits;
+  const next = keepCitations(u.text, given);
+  if (u.row && !/^\|.*\|$/.test(next)) return false;
+  const mark = !u.row && BULLET.exec(u.text)?.[0];
+  const text = mark && !BULLET.test(next) ? mark + next : next;
+  const put = (s: string) => s.split('\n').map((l, k) => (k === u.line ? l.slice(0, u.start) + text + l.slice(u.end) : l)).join('\n');
+  if (u.p < 0) section.takeaway = put(section.takeaway);
+  else section.paragraphs[u.p] = put(section.paragraphs[u.p]);
+  return true;
+}

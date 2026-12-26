@@ -55,6 +55,12 @@ export function readBlocks(docs: UploadedDocumentContext[], blockChars = READ_BL
   return blocks;
 }
 
+/** 不超过这个长度的资料算短资料：分段更细，好多提取几条依据；也不必另做全文通读 */
+export const SHORT_SOURCE_CHARS = 12_000;
+/** 原文写作通读时的分段 */
+export const readingBlocks = (docs: UploadedDocumentContext[], limit = READ_BLOCK_CHARS): ReadBlock[] =>
+  readBlocks(docs, docs.reduce((n, d) => n + d.fullText.length, 0) <= SHORT_SOURCE_CHARS ? Math.min(limit, 4000) : limit);
+
 /** 比较引文时忽略空白、Markdown 记号、HTML 实体和中英标点差异 */
 // \u2010-\u2015 是各种连字符和破折号：模型常把普通连字符写成不换行连字符
 export const normalizeQuote = (s: string) =>
@@ -132,25 +138,58 @@ const SCALES: Record<string, number[]> = { '': [1], '%': [1, 0.01], 万: [1, 1e4
 /** 去掉时间里秒以下的小数：22:27:43.728 → 22:27:43 */
 const wholeSeconds = (t: string) => t.replace(/(\d{2}:\d{2}:\d{2})\.\d+/g, '$1');
 
+/** 数字后面的计量单位归成几类；同一个数在资料里带的是另一类单位，就不算出处（“30kWh”不能给“30%”作证） */
+const UNITS: [string, RegExp][] = [
+  ['比例', /^\s*(?:[%％]|个?百分点)/],
+  ['电能', /^\s*(?:[kMGT]?Wh\b|千瓦时|度电)/],
+  ['电导', /^\s*m?S\s*(?:\/|·|⋅)?\s*cm/],
+  ['金额', /^\s*[万亿]?\s*(?:美元|元|欧元|USD\b|RMB\b|CNY\b|EUR\b)/i],
+  ['温度', /^\s*(?:°\s*[CF]|℃|℉|摄氏度)/],
+  ['时长', /^\s*(?:小时|分钟|秒|天|周|hours?\b|minutes?\b|seconds?\b|days?\b)/i],
+];
+const unitOf = (after: string) => UNITS.find(([, re]) => re.test(after))?.[0];
+/** 紧跟在元素符号后面的是化学式的下标（Al0.5、Li10），不是资料给出的数量；时间戳里的 T08 除外 */
+const subscript = (before: string) => /(?<![A-Z])[A-Z][a-z]?$/.test(before) && !/\dT$/.test(before);
+
 /**
- * 成稿里有、资料全文和提问里都找不到的数字，连同前后文字返回。
- * 只能说明“资料里没有这个数”，可能是模型推算的，也可能是编的，所以交给写作模型改或在交付时提示，代码不自动删改。
+ * 成稿里有、资料全文和提问里都找不到的数字，连同前后文字返回；单位对不上的也算找不到。
+ * 只能说明“资料里没有这个数”，可能是模型推算的，也可能是编的，由调用方决定删除还是提示。
  * 不带单位的个位数多是序号或计数，不核对。
  * 时间戳的秒以下小数不算业务数字：否则 22:27:43.728 会让编造的 43.7% 看起来有出处。
  */
 export function unsourcedNumbers(output: string, docs: UploadedDocumentContext[], prompt = ''): string[] {
   if (!docs.length) return [];
-  const known = [...docs.map((d) => d.fullText), ...docs.map((d) => d.fileName), prompt].flatMap((t) =>
-    (wholeSeconds(t).match(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g) ?? []).map((x) => Number(x.replace(/,/g, ''))));
-  const exact = new Set(known);
+  const known = [...docs.map((d) => d.fullText), ...docs.map((d) => d.fileName), prompt].flatMap((t) => {
+    const s = wholeSeconds(t);
+    // 资料写“百分之三十”“三十元”，成稿写成 30%、30 元，也算对得上；后面没有单位或量词的“一”“十分”不算数字
+    const written = [...s.matchAll(/(百分之)?([一二两三四五六七八九]?十[一二三四五六七八九]?|[一二两三四五六七八九])/g)].flatMap((m) => {
+      const after = s.slice(m.index + m[0].length, m.index + m[0].length + 12);
+      const unit = m[1] ? '比例' : unitOf(after);
+      return unit || (m[2].includes('十') && /^[个种天年月人次条项章]/.test(after)) ? [{ value: toNumber(m[2]), unit }] : [];
+    });
+    return [...written, ...[...s.matchAll(/\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?/g)]
+      .filter((m) => !subscript(s.slice(Math.max(0, m.index - 3), m.index)))
+      .map((m) => ({ value: Number(m[0].replace(/,/g, '')), unit: unitOf(s.slice(m.index + m[0].length, m.index + m[0].length + 12)) }))];
+  });
   const found = new Map<string, string>();
+  // 10⁻⁴ 这类数量级单独比对：上标在资料里可能写成 10-4 或 10^-4
+  const plain = (t: string) => t.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹]/g, (c) => String('⁰¹²³⁴⁵⁶⁷⁸⁹'.indexOf(c))).replace(/[⁻−–‑]/g, '-').replace(/\^/g, '');
+  const powers = new Set([...docs.map((d) => d.fullText), prompt].flatMap((t) => plain(t).match(/10-?\d+/g) ?? []));
+  for (const m of output.matchAll(/10[⁻−]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+[^，。；\n]{0,12}/g)) {
+    const power = /^10-?\d+/.exec(plain(/^10[⁻−]?[⁰¹²³⁴⁵⁶⁷⁸⁹]+/.exec(m[0])![0]))![0];
+    if (!powers.has(power)) found.set(power, m[0].trim());
+  }
   const text = wholeSeconds(output).replace(/\[资料[^\]]*\]/g, '').replace(/^\s*(?:#+\s*)?\d+[.、)]\s*/gm, '');
   for (const m of text.matchAll(NUMBER)) {
     const raw = m[1].replace(/,/g, '');
     const n = Number(raw);
-    if ((n < 10 && !m[2] && !raw.includes('.')) || exact.has(n) || found.has(m[0].trim())) continue;
+    const at = m.index + m[1].length;
+    const unit = unitOf(text.slice(at, at + 12));
+    if ((n < 10 && !m[2] && (!unit || unit === '时长') && !raw.includes('.')) || found.has(m[0].trim())) continue;
+    // 资料没写单位（例如表格单元格）时不能排除，算对得上
+    const usable = known.filter((k) => !unit || !k.unit || k.unit === unit);
     const digits = raw.split('.')[1]?.length ?? 0;
-    if (known.some((k) => SCALES[(m[2] ?? '').replace('％', '%')].some((s) => (k / s).toFixed(digits) === n.toFixed(digits)))) continue;
+    if (usable.some((k) => k.value === n || SCALES[(m[2] ?? '').replace('％', '%')].some((s) => (k.value / s).toFixed(digits) === n.toFixed(digits)))) continue;
     // 从所在分句的开头截起，太长时取最近的 24 字
     const before = text.slice(Math.max(0, m.index - 24), m.index).split(/[，。；：、\n]/).at(-1)!;
     found.set(m[0].trim(), (before + text.slice(m.index, m.index + m[0].length + 10).split(/[，。；\n]/)[0]).replace(/[\s*]+/g, ' ').trim());

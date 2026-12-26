@@ -12,11 +12,11 @@ const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slic
 const plain = (p: string | undefined): p is string => Boolean(p) && !/^\s*(?:#|>|\||[-*+]\s|\d+[.)、]|`{2,}|~{3,})/.test(p!) && !p!.includes('\n|');
 const whole = (s: Section) => [...s.paragraphs, s.takeaway].join('\n');
 
-/** 出现了约定不用的旧称。可能是有意介绍演变，所以只作为线索交给审核判断 */
+/** 出现了约定不用的旧称。可能是有意介绍演变，所以只作为线索交给审核判断；括号里注明的别称和英文缩写不算 */
 export function termHints(terms: OutlineContract['terms'], sections: Section[]) {
   return (terms ?? []).flatMap(({ use, avoid }) =>
     avoid.split(/[、，,；;/]/).map((x) => x.replace(/[「」“”"]/g, '').trim()).filter((x) => x.length > 1 && !use.includes(x)).flatMap((old) => {
-      const at = sections.flatMap((s, i) => (whole(s).replaceAll(use, '').includes(old) ? [i + 1] : []));
+      const at = sections.flatMap((s, i) => (whole(s).replaceAll(use, '').replace(/[（(][^（()）\n]{1,60}[）)]/g, '').includes(old) ? [i + 1] : []));
       return at.length ? ['第 ' + at.join('、') + ' 章出现「' + old + '」，约定用「' + use + '」'] : [];
     })).slice(0, 8);
 }
