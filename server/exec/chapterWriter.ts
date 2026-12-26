@@ -14,7 +14,7 @@ import {
 } from './outlineContract.ts';
 import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped } from './polish.ts';
 import {
-  applySentences, applySupport, concludeRequest, correctedUnits, isOwnView, lookupRequest, parseConclusion, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict,
+  applySentences, applySupport, concludeRequest, correctedUnits, echoRequest, findEchoes, isOwnView, lookupRequest, narrowedThesis, parseConclusion, parseEchoes, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict,
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
@@ -928,7 +928,7 @@ export async function writeChapters(p: {
     const attempt = (label: string, again = false, only = chapters) => optional(ask(
       reviewer, label, supportRequest(d, evidenceOf, only, whole, wanted ? '' : state.storyline?.thesis) +
         (again ? '\n上次回复不可用：选 part 的必须写出收窄后的 heading、focus 和 claim，part 和 none 都要写 missing，不能留空。' : ''), 3000,
-      (o) => ({ support: parseSupport(o, only, !again), thesis: text(o.thesis, 200) }), () => null as { support: ReturnType<typeof parseSupport>; thesis: string } | null,
+      (o) => ({ support: parseSupport(o, only, !again), thesis: narrowedThesis(text(o.thesis, 200)) }), () => null as { support: ReturnType<typeof parseSupport>; thesis: string } | null,
     ), null);
     const found = await attempt('核对大纲依据') ?? await attempt('核对大纲依据（重试）', true);
     audited(found !== null);
@@ -1310,7 +1310,7 @@ export async function writeChapters(p: {
       '不超过 ' + Math.max(plan.chapterWords, Math.round(expandTo * 1.2)) +
       ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句，不超过 120 字。不要输出 JSON。' +
       '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”“原文未标注说话人”这类写作过程的话，' + (docs.length ? '除了句末的依据标记，' : '') + '不要出现 L123 这类行号，也不要出现“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
-      (docs.length ? '只写资料里有依据的事实，资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。先挑事实再写句子，每句事实在句末标出依据所在行，写成 ' + (docs.length > 1 ? '{资料1 L5}' : '{L5}') + '；标不出的句子不要写。资料只点了名、没有解释的（例如只说某项是挑战），照样只点名，不补原理、原因、后果和例子。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲观点，不必反复写“原文指出”。' +
+      (docs.length ? '只写资料里有依据的事实，资料没有写明是谁说的，不要写成客户或某人的态度和要求；资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。先挑事实再写句子，每句事实在句末标出依据所在行，写成 ' + (docs.length > 1 ? '{资料1 L5}' : '{L5}') + '；标不出的句子不要写。资料只点了名、没有解释的（例如只说某项是挑战），照样只点名，不补原理、原因、后果和例子。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲观点，不必反复写“原文指出”。' +
       (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。用户要的图由系统据此另行绘制，正文里不要写 SVG、HTML 或 Mermaid 代码，也不要写“如下图所示”。' : '') +
       '\n' + chapterContractText(draft, i);
     const writing = ask(
@@ -1457,7 +1457,7 @@ export async function writeChapters(p: {
     if (next.flow.some((x) => unsourcedNumbers(x, docs, prompt).length)) next.flow = [];
     if (section.takeaway.trim() && !next.takeaway) await reconclude(i, next, edited.removed, reviewer);
     current.sections[i] = next;
-    state.dropped.push(...edited.removed.map((x) => ({ chapter: i, text: x })));
+    state.dropped.push(...edited.removed.map((x, k) => ({ chapter: i, text: x, after: edited.after[k] })));
     // 已经停掉审核时，停止原因另有说明，不逐章重复
     if (skipped) state.reviewed.push('第 ' + (i + 1) + ' 章没有逐句核对，只由代码查过数字');
     else if (!verdicts) alertUser('审核', '第 ' + (i + 1) + ' 章逐句核对未完成，只由代码查过数字');
@@ -1519,7 +1519,24 @@ export async function writeChapters(p: {
             else if (mustRemove(x) && dropClaims(section, [x.text]) > 0) done.removed.push(x);
             else done.stuck.push(x);
           }
-          for (const i of new Set(done.fixed.map((x) => x.chapter))) {
+          // 同一个错误数量别处也可能写着，只改被点名的那句会自相矛盾
+          const echoes = findEchoes(current.sections, done.fixed);
+          let echoed = 0;
+          if (echoes.length) {
+            const judged = await optional(ask(sectionReviewer, '排查同一处错误', echoRequest(echoes), 600 + echoes.length * 160,
+              (o) => parseEchoes(o, echoes, (x) => strict && unsourcedNumbers(x, docs, prompt).length > 0), () => null as Map<number, string> | null), null);
+            echoes.forEach((x, k) => {
+              const where = '第 ' + (x.chapter + 1) + ' 章';
+              if (!judged) state.alerts.push({ where, text: '「' + x.text + '」里的“' + x.wrong + '”在别处已改正，请核对是不是同一件事' });
+              else if (judged.has(k)) {
+                const next = judged.get(k)!;
+                if (next && !locked(x.chapter) && replaceSentence(current.sections[x.chapter], x.text, next)) echoed++;
+                else state.alerts.push({ where, text: '「' + x.text + '」里的“' + x.wrong + '”应改为：' + x.fixed });
+              }
+            });
+            if (echoed) state.reviewed.push('同一处错误在全文另有 ' + echoed + ' 句，已一并改正');
+          }
+          for (const i of new Set([...done.fixed, ...(echoed ? echoes : [])].map((x) => x.chapter))) {
             const s = current.sections[i];
             const next = unquote(s, docs);
             current.sections[i] = { ...next, unquoted: [...new Set([...(s.unquoted ?? []), ...(next.unquoted ?? [])])] };
@@ -1609,9 +1626,9 @@ export async function writeChapters(p: {
         sectionReviewer,
         '修补删句后的断点',
         '返回单个 JSON 对象 {"edits":[{"n":1,"old":"成稿里断开的那一句，逐字复制","new":"改写后的这一句"}]}。下面各章刚删掉了几句话，检查剩下的正文有没有断开：' +
-          '用“第三种”“这个二分法”“上述几点”等指代已删内容的，或承接词没有着落的，只改写那一句，让读者不看被删的话也能读懂。' +
+          '用“第三种”“这个二分法”“上述几点”“这是……”等指代已删内容的，承接词没有着落的，说有“三类”却只剩两类的，只有条件或补充、看不出在说哪件事的，都要处理。逐处看删除位置后面的两三句，只改写断开的那一句，让读者不看被删的话也能读懂；那一句离开被删内容就没有意义的，new 留空表示删掉。' +
           '不要恢复被删的内容，不加新的事实、数字、序号和引语，保留限定词；没有断开就返回空数组，最多 12 处。\n' +
-          touched.map((i) => '第' + (i + 1) + '章\n已删掉：' + state.dropped.filter((x) => x.chapter === i).map((x) => '「' + x.text + '」').join('；') +
+          touched.map((i) => '第' + (i + 1) + '章\n已删掉：' + state.dropped.filter((x) => x.chapter === i).map((x) => '「' + x.text + '」' + (x.after ? '（原来接在「' + x.after.slice(0, 60) + '」后面）' : '')).join('；') +
             '\n现在的正文\n' + current.sections[i].paragraphs.join('\n')).join('\n\n'),
         3000,
         (o) => {

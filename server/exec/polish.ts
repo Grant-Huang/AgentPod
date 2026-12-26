@@ -150,21 +150,23 @@ export function applyCuts(data: any, sections: Section[], allowance: number, loc
     const before = p.slice(0, start);
     const after = p.slice(start + sentence.length);
     if (before.trim() && !/[。！？\n]\s*$/.test(before)) continue;
-    if (/^\s*(?:这|因此|所以|它|其|也就是|换句话|换言之|于是|同时|此外)/.test(after || section.paragraphs[at + 1])) continue;
+    // 分项叙述的引出句：删掉后前面说的“三类”就对不上了
+    if (/^\s*(?:\*\*)?(?:第\s*[一二三四五六七八九十\d]+\s*(?:[，,：:]|是|大?类|种|个|项|点|步|条)|[一二三四五]是|首先|其次|再次|最后|另一(?:类|种|个|方面))/.test(sentence)) continue;
+    if (/^\s*(?:这|因此|所以|它|其|也就是|换句话|换言之|于是|同时|此外|该|此|上述|前者|后者|前提|但|而)/.test(after || section.paragraphs[at + 1])) continue;
     const rest = (before + after).trim();
     if (rest) section.paragraphs[at] = rest;
     else section.paragraphs.splice(at, 1);
     left[i] -= words;
     if (group) group.spare -= words;
     result.sentences++;
-    result.dropped.push({ chapter: i, text: sentence });
+    result.dropped.push({ chapter: i, text: sentence, after: before.trim().split(/(?<=[。！？])/).at(-1) || section.paragraphs[at - 1]?.slice(-60) });
     result.words += words;
   }
   return result;
 }
 
 /** 从成稿里删掉的一句；chapter 从 0 起 */
-export type Dropped = { chapter: number; text: string };
+export type Dropped = { chapter: number; text: string; /** 被删句的前一句 */ after?: string };
 const all = (s: string, pattern: RegExp) => (s.match(pattern) ?? []).sort().join('|');
 
 /**
@@ -179,7 +181,12 @@ export function applyMends(data: any, sections: Section[], dropped: Dropped[]): 
     const next = text(edit?.new, 1000);
     const gone = dropped.filter((x) => x.chapter === i).map((x) => normalizeQuote(x.text)).filter((x) => x.length >= 6);
     const section = sections[i];
-    if (!section || !gone.length || old.length < 6 || !next || next === old || next.includes('\n')) continue;
+    if (!section || !gone.length || old.length < 6 || next === old || next.includes('\n')) continue;
+    if (!next) {
+      // 只删确实以指代开头、不带数字的整句，避免借修补删掉正常内容
+      if (/^(?:这|该|此|其|上述|前者|后者)/.test(old) && /[。！？]$/.test(old) && !numbers(old).size && dropClaims(section, [old]) === 1) changed++;
+      continue;
+    }
     if (next.length < old.length * 0.3 || next.length > old.length * 1.5 + 40) continue;
     const at = section.paragraphs.flatMap((p, k) => (plain(p) && p.includes(old) ? [k] : []));
     // 出现不止一次时分不清该改哪一处

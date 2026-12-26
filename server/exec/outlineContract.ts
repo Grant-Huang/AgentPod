@@ -145,8 +145,10 @@ export function missingTopics(d: Outline): string[] {
   const chapters = d.outline.slice(from);
   const covered = new Set(chapters.flatMap((c) => c.answers ?? []));
   const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  // “反感点”和章名“反感与顾虑”说的是同一件事：比较时去掉笼统的尾字
+  const core = (s: string) => plain(s).replace(/(?<=..)(?:的地方|点|项|情况|问题|方面)$/, '');
   const named = chapters.flatMap((c) => [plain(c.heading), plain(c.focus)]);
-  return (d.topics ?? []).filter((topic, i) => !covered.has(i + 1) && !(plain(topic) && named.some((s) => s.includes(plain(topic)))));
+  return (d.topics ?? []).filter((topic, i) => !covered.has(i + 1) && !(core(topic) && named.some((s) => s.includes(core(topic)))));
 }
 
 /** 模型改不干净时由代码保证论据独占：归最先使用的章节；会让某章一条不剩时，把它留给那一章 */

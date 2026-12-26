@@ -16,7 +16,7 @@ import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote
 import { applyCuts, applyMends, applySeams, dropClaims, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
 import { markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
 import { concernLines } from '../server/exec/deliveryNotes.ts';
-import { applySentences, applySupport, correctedUnits, isOwnView, parseSentences, parseSupport, replaceSentence, sentenceUnits, settleCorrections, wordsPerCard } from '../server/exec/grounding.ts';
+import { applySentences, applySupport, correctedUnits, findEchoes, isOwnView, narrowedThesis, parseEchoes, parseSentences, parseSupport, replaceSentence, sentenceUnits, settleCorrections, wordsPerCard } from '../server/exec/grounding.ts';
 import { draftSentences, groundingReply } from './grounding-fake.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
@@ -781,9 +781,9 @@ it('点名的事没有章节回答时改大纲；输出不可用重试一次，�
   assert.doesNotMatch(fixed.delta, /没有单独成章|沿用原大纲/);
   const still = await runReport(t, [missing, missing]);
   assert.match(still.delta, /提问点名的这些事没有单独成章：反感点/);
-  // 章名已写着“反感点”、只是漏填 answers 的，不误报
-  const unmarked = await runReport(t, [reportOutline([[], [], [], []])]);
-  assert.doesNotMatch(unmarked.delta, /没有单独成章/);
+  // 章名已写着这件事、只是漏填 answers 的，不误报；“反感点”和“反感与顾虑”算同一件事
+  for (const heading of ['反感点', '反感与顾虑'])
+    assert.doesNotMatch((await runReport(t, [reportOutline([[], [], [], []], heading)])).delta, /没有单独成章/);
 });
 
 it('全文核对：只换有问题的那一句；没有改法的删掉，归属问题只说明', async (t) => {
@@ -1104,6 +1104,42 @@ it('章末结论被删空：按留下的句子重拟并改章名；重拟不成�
   const s = { paragraphs: ['前文照旧。', '**结论**', '市场一定会爆发。'], takeaway: '' };
   const units = sentenceUnits(s);
   assert.deepEqual(applySentences(s, units, units.map((u) => ({ n: u.n, kind: u.text.includes('爆发') ? 'none' as const : 'fact' as const, next: '' })), [short], '', { whole: true, strict: true }).section.paragraphs, ['前文照旧。']);
+});
+
+it('改正一个数量后，全文里同一处错误一并改；另一件事的相同数量不动', () => {
+  const sections = [
+    { paragraphs: ['上线要三到五天。培训要 3-5 天。'], takeaway: '上线需要3到5天。' },
+    { paragraphs: ['上线要五到八天。'], takeaway: '' },
+  ];
+  const echoes = findEchoes(sections, [{ text: '上线要三到五天。', next: '上线要五到八天。' }]);
+  assert.deepEqual(echoes.map((x) => [x.chapter, x.text]), [[0, '上线要三到五天。'], [0, '培训要 3-5 天。'], [0, '上线需要3到5天。']]);
+  assert.deepEqual(findEchoes(sections, [{ text: '进展很快。', next: '进展较快。' }]), [], '没有改数量的不查');
+  const judged = parseEchoes({ edits: [{ n: 1, same: true, new: '上线要五到八天。' }, { n: 2, same: false }, { n: 3, same: true, new: '上线还是 3-5 天。' }] }, echoes, () => false);
+  assert.deepEqual([...judged], [[0, '上线要五到八天。'], [2, '']], '没改掉错误数量的不采用');
+  assert.throws(() => parseEchoes({ edits: [{ n: 1, same: true }] }, echoes, () => false), /逐句/);
+  assert.equal(narrowedThesis('中心论点在资料支撑范围内，无需收窄。'), '');
+  assert.equal(narrowedThesis('评审要看证据'), '评审要看证据');
+});
+
+it('全文核对改正数量后，别章同样的错误也改掉', async (t) => {
+  const source = { ...long, fullText: long.fullText + '\n会上定的是上线要五到八天。' };
+  const fact = JSON.stringify({ issues: [{ chapter: 2, type: 'conflict', text: '上线要三到五天。', evidence: '会上定的是上线要五到八天', fix: '五到八天', new: '上线要五到八天。' }], cleared: [] });
+  const fake = await fakeModel(t, '', [covered], (text) => text.includes('同错排查：')
+    ? JSON.stringify({ edits: [...text.matchAll(/^\[(\d+)\]/gm)].map((m) => ({ n: Number(m[1]), same: true, new: '上线要五到八天。' })) }) : undefined,
+  { body: '上线要三到五天。\n\n第二段讲清依据。\n\n第三段收尾。', seams: '{"seams":[]}', cuts: '{"cuts":[]}' }, [fact]);
+  let checkpoint = '';
+  await runOnce(fake, { prompt: reportPrompt, docs: [source], plan: matchSourceWriting({ prompt: reportPrompt, docs: [source], tables: 0 })!.plan, save: (s) => (checkpoint = s) });
+  const body = JSON.stringify(JSON.parse(checkpoint.slice('chapters-v1\n'.length)).sections);
+  assert.doesNotMatch(body, /三到五天/);
+  assert.equal(body.match(/五到八天/g)!.length, 4);
+});
+
+it('精简不删分项的引出句；修补断点时只删以指代开头的句子', () => {
+  const make = () => [{ paragraphs: ['首段。', '问题分三类。第三类是口径不一致。各部门说法不同。', '这是会上提出的目标。其余照旧。', '尾段。'], takeaway: '' }];
+  assert.equal(applyCuts({ cuts: [{ n: 1, text: '第三类是口径不一致。' }] }, make(), 1000, () => false).sentences, 0);
+  const mend = (old: string) => { const s = make(); return [applyMends({ edits: [{ n: 1, old, new: '' }] }, s, [{ chapter: 0, text: '目标是年底上线试运行。' }]), s[0].paragraphs[2]]; };
+  assert.deepEqual(mend('这是会上提出的目标。'), [1, '其余照旧。']);
+  assert.deepEqual(mend('各部门说法不同。'), [0, '这是会上提出的目标。其余照旧。']);
 });
 
 it('依据不够时写短，并说明缺什么；撤掉的章节续跑时不影响校验', async (t) => {

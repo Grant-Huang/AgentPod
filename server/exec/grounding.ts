@@ -178,7 +178,7 @@ export function sentenceRequest(units: Unit[], whole: boolean, notes = '') {
     'advice：建议读者怎么做，或明说是作者自己判断的话。讲事物本身怎样、为什么、会导致什么的，再像推论也不是 advice，按 fact、wrong 或 none 判断。' +
     'wrong：与资料相反、夸大、丢了“可能、部分”等限定、数字或归属写错；在 new 里写改正后的整句，只用资料里的内容，保留原来的格式，quote 照写。' +
     'none：' + (whole ? '资料全文里找不到依据的事实、数字、日期、案例、因果、机理或评价；你自己知道是对的、但资料没写的，也选它。' : '给出的段落里找不到依据；段落不是全文，拿不准时也选它，稍后会对照全文再查。') +
-    '一句里有一部分没有依据的，选 wrong，在 new 里只留有依据的部分。稿件自己说过不算依据。引用文字用「」，不要用英文双引号。' + notes + '\n待核对的稿件（不是依据）\n' +
+    '资料没有写明是谁说的，稿件却写成客户、某方或某人的态度、要求或决定的，选 wrong，在 new 里去掉这个归属。一句里有一部分没有依据的，选 wrong，在 new 里只留有依据的部分。稿件自己说过不算依据。引用文字用「」，不要用英文双引号。' + notes + '\n待核对的稿件（不是依据）\n' +
     units.map((u) => '[' + u.n + '] ' + u.text).join('\n') + '\n';
 }
 
@@ -206,6 +206,9 @@ export function sentencesObject(raw: string, parse: (s: string) => unknown): any
 
 export type Verdict = { n: number; kind: 'fact' | 'link' | 'advice' | 'wrong' | 'none'; next: string };
 /** 说有依据却抄不出资料里真实存在的原文，不算有依据 */
+/** 模型有时把“没有超出、无需收窄”这类答话写进 thesis，不能当成论点 */
+export const narrowedThesis = (s: string) => (/中心论点|无需|不需要|不用收窄|没有超出|未超出|支撑范围|资料范围/.test(s) ? '' : s);
+
 export function parseSentences(data: any, units: Unit[], docs: UploadedDocumentContext[]): Verdict[] {
   if (!Array.isArray(data?.sentences)) throw Error('缺少 sentences');
   const sources = docs.map((d) => normalizeQuote(d.fullText));
@@ -238,7 +241,7 @@ export const settleCorrections = (verdicts: Verdict[], checked: Verdict[], whole
     return again === 'wrong' || (again === 'none' && whole) ? { ...v, next: '' } : v;
   });
 
-export type Edited = { removed: string[]; replaced: number; labelled: number; doubts: string[]; section: Section };
+export type Edited = { removed: string[]; /** 每个被删句的前一句，修补断点时用来定位 */ after: string[]; replaced: number; labelled: number; doubts: string[]; section: Section };
 /** 只剩“结论：”这类字样或标点时算空 */
 const solidText = (s: string) => (/[\p{L}\p{N}]/u.test(s.replace(/结论/g, '')) ? s : '');
 
@@ -263,14 +266,14 @@ export function parseConclusion(data: any, units: Unit[], unsourced: (s: string)
  */
 export function applySentences(section: Section, units: Unit[], verdicts: Verdict[], docs: UploadedDocumentContext[], prompt: string, { whole, strict }: { whole: boolean; strict: boolean }): Edited {
   // 疑点带整句：截短了交给全文核对，模型会把截断处当成没写完
-  const result: Edited = { removed: [], replaced: 0, labelled: 0, doubts: [], section };
+  const result: Edited = { removed: [], after: [], replaced: 0, labelled: 0, doubts: [], section };
   const byId = new Map(verdicts.map((v) => [v.n, v]));
   const invented = (s: string) => unsourcedNumbers(s, docs, prompt).length > 0;
   const edits = new Map<Unit, string>();
   const labels = new Set<string>();
   for (const u of units) {
     const v = byId.get(u.n);
-    const drop = () => { edits.set(u, ''); result.removed.push(u.text); };
+    const drop = () => { edits.set(u, ''); result.removed.push(u.text); result.after.push(units[units.indexOf(u) - 1]?.text ?? ''); };
     if (invented(u.text) && !(v?.kind === 'wrong' && v.next && !invented(v.next))) {
       if (strict) drop();
       // 数字留给交付前的回查统一列出
@@ -331,6 +334,52 @@ export function isOwnView(section: Section, text: string): boolean {
   const key = normalizeQuote(text);
   const opens = (s: string) => /^[\s*>]*本文(?:建议|判断)/.test(s);
   return opens(text) || (key.length > 0 && [...section.paragraphs, section.takeaway].some((p) => opens(p) && normalizeQuote(p).includes(key)));
+}
+
+const CN = '零一二三四五六七八九';
+const NUM = '(?:\\d+(?:\\.\\d+)?|[一二两三四五六七八九十百千]+)';
+const AMOUNT = new RegExp(NUM + '(?:\\s*(?:-|–|—|~|～|到|至)\\s*' + NUM + ')?\\s*(?:个?(?:小时|月|星期|工作日)|分钟|万元|亿元|%|％|[万亿元天周年日秒人条项次台吨米倍家层轮期])', 'g');
+/** 句子里的数量，写法统一后便于比较：“三到五天”和“3-5 天”相同 */
+const amounts = (s: string) => new Map([...s.matchAll(AMOUNT)].map((m) => [
+  m[0].replace(/\s+/g, '').replace(/[–—~～到至]/g, '-').replace(/％/g, '%').replace(/两/g, '二')
+    .replace(/(?<![一二三四五六七八九十百千])[一二三四五六七八九](?![一二三四五六七八九十百千])/g, (c) => String(CN.indexOf(c))), m[0]]));
+
+/** 改正了一处数量后，全文里还写着同一个错误数量的句子 */
+export type Echo = { chapter: number; text: string; wrong: string; fixed: string };
+export function findEchoes(sections: Section[], fixes: { text: string; next: string }[]): Echo[] {
+  const out: Echo[] = [];
+  for (const x of fixes) {
+    const [was, now] = [amounts(x.text), amounts(x.next)];
+    const wrong = [...was].filter(([k]) => !now.has(k));
+    if (!wrong.length || ![...now.keys()].some((k) => !was.has(k))) continue;
+    sections.forEach((s, chapter) => {
+      for (const u of sentenceUnits(s)) {
+        const own = amounts(u.text);
+        const hit = wrong.find(([k]) => own.has(k));
+        if (hit && !out.some((y) => y.chapter === chapter && y.text === u.text)) out.push({ chapter, text: u.text, wrong: hit[1], fixed: x.next });
+      }
+    });
+  }
+  return out.slice(0, 30);
+}
+export function echoRequest(echoes: Echo[]) {
+  return '返回单个 JSON 对象 {"edits":[{"n":1,"same":true,"new":""}]}，每句一项。同错排查：全文核对刚改正了一个数量，下面这些句子里还有改正前的数量。' +
+    '说的是同一件事的，same 填 true，在 new 里写改正后的整句，只改这个数量和随之不通的字，其余照抄；说的是另一件事、数量本来就对的，same 填 false。引用文字用「」，不要用英文双引号。\n' +
+    echoes.map((x, k) => '[' + (k + 1) + '] ' + x.text + '\n待查的数量：' + x.wrong + '\n改正后的说法：' + x.fixed).join('\n');
+}
+/** 返回每句的处理：改成什么；空字符串表示是同一件事但没给出可用的改法；没列出的是另一件事 */
+export function parseEchoes(data: any, echoes: Echo[], unsourced: (s: string) => boolean): Map<number, string> {
+  const items = Array.isArray(data?.edits) ? data.edits : [];
+  const out = new Map<number, string>();
+  echoes.forEach((x, k) => {
+    const item = items.find((y: any) => Number(y?.n) === k + 1);
+    if (typeof item?.same !== 'boolean') throw Error('没有逐句判断');
+    if (!item.same) return;
+    const next = str(item.new, 600);
+    const [wrong] = amounts(x.wrong).keys();
+    out.set(k, next && !amounts(next).has(wrong) && !unsourced(next) && next.length <= x.text.length * 1.5 + 40 ? next : '');
+  });
+  return out;
 }
 
 /** 用改正后的句子替换稿件里的那一句；认不准是哪一句时不改，返回有没有改到 */
