@@ -123,6 +123,7 @@
 
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
+| F-COG-07 | 输出品味 → 写作：六维校准、查看修改、重新提交、样稿注入与 A/B 写作候选确认 | `src/components/WritingCalibrationPanel.tsx`、`src/shared/writingCalibration.ts`、`server/cognition.ts` | `tests/writing-calibration.test.ts`、`tests/cognition-fixes.test.ts` | A；本地小模型单题对照未见稳定改善 |
 | F-COG-01 | 分层记忆、Soul 提案审批、Taste 规则 | `server/cognition.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/compare-guard.test.ts`（对照运行里的写入拦截）；其余无专门测试 | — |
 | F-COG-06 | 认知数据文件读不出来时拒绝写入，不用默认值覆盖原文件；写入改为临时文件加原子替换 | `server/cognition.ts`（`CognitionFileError`、`loadSnapshotForWrite`）、`server/appRoutes.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/cognition-storage.test.ts` | A；另用损坏文件起真实服务，核对过接口错误响应与设置页提示条（本机，未在部署环境验证） |
 | F-COG-02 | 回答完成后后台识别值得记的内容（`found` / `nothing_to_save` / `parse_failed`，坏输出自动重试一次），识别阶段不写库；有候选才显示大脑图标，悬停看内容，点击保存 | `server/cognition.ts`（`detectMemoryCandidatesWithLLM`、`saveMemoryCandidates`）、`src/components/useReplyMemory.ts`、`src/components/ReplyActions.tsx` | `tests/cognition-fixes.test.ts` | A；只用假模型端点验证，未用真实轻量模型验证识别准确度 |

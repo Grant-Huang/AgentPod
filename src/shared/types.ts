@@ -532,7 +532,9 @@ export interface TasteRule {
   dimension: TasteDimension;
   rule: string;
   antiPatterns: string[];
-  source: 'built_in' | 'manual' | 'ab_compare';
+  source: 'built_in' | 'manual' | 'ab_compare' | 'ab_calibration';
+  pending?: boolean;
+  calibration?: import('./writingCalibration.ts').WritingCalibration;
   weight: number;
   enabled: boolean;
   updatedAt: string;

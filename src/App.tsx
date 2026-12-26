@@ -1338,7 +1338,11 @@ export default function App() {
     }
   }, []);
 
-  const refreshCognition = useCallback(async () => {
+  const refreshCognition = useCallback(async (snapshot?: CognitionSnapshotView) => {
+    if (snapshot) {
+      setCognition(snapshot);
+      return;
+    }
     try {
       const res = await fetch('/api/cognition');
       const data = await res.json();

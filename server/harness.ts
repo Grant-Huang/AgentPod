@@ -43,6 +43,8 @@ import { cleanComponentKeys, findBrokenComponents } from './boardCheck.ts';
 import { MEMORY_TOOL_HINT_RE, SOUL_TOOL_HINT_RE } from './cognitionIntent.ts';
 import {
   buildCognitivePromptBlocks,
+  writingHeader,
+  estimateTokensRough,
   proposeSoulUpdate,
   upsertMemoryEntry,
 } from './cognition.ts';
@@ -1486,18 +1488,23 @@ export async function runHarnessSession(params: {
   });
 
   const cognitiveBlocks = enterpriseAssets === 'none' ? {
-    stableHeader: '', dynamicMemoryBlock: '',
+    stableHeader: '', writingExamples: '', dynamicMemoryBlock: '',
     stats: { memoryCount: 0, memoryTokensEst: 0, soulTokensEst: 0, tasteRulesCount: 0 },
   } : buildCognitivePromptBlocks({
     queryText: prompt,
     workbookName: session?.fileName,
   });
 
+  // 工具查询和纯数据任务无需示例，避免样稿被当成任务材料。
+  const writingRequest = routeDecision.workflow === 'session_summary' ||
+    /撰写|起草|改写|润色|写一|写份|报告|简报|周报|月报|纪要|讲稿|白皮书|文案|邮件|总结|文章|方案书|\b(?:write|draft|rewrite|report|memo)\b/i.test(prompt);
+  const nativeHeader = writingRequest ? writingHeader(cognitiveBlocks) : cognitiveBlocks.stableHeader;
+
   emit({
     type: 'cognitive_context',
     memoryCount: cognitiveBlocks.stats.memoryCount,
     memoryTokensEst: cognitiveBlocks.stats.memoryTokensEst,
-    soulTokensEst: cognitiveBlocks.stats.soulTokensEst,
+    soulTokensEst: estimateTokensRough(nativeHeader),
     tasteRulesCount: cognitiveBlocks.stats.tasteRulesCount,
   });
 
@@ -1532,6 +1539,7 @@ export async function runHarnessSession(params: {
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
         ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
       feedback: params.feedback,
+      writingExamples: cognitiveBlocks.writingExamples,
       // 用户改过的内置技能在分章路径同样生效
       rules: promptSkills.filter(s => s.overriddenBuiltIn).map(s => s.instructions).join('\n\n'),
       remaining: () => (params.tokenLimit ?? chapterBudget(plan).maxTokens) - totalUsage.totalTokens,
@@ -1764,7 +1772,7 @@ export async function runHarnessSession(params: {
       ]
         .filter(Boolean)
         .join('\n\n') || undefined,
-      cognitiveStableHeader: cognitiveBlocks.stableHeader,
+      cognitiveStableHeader: nativeHeader,
       cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
       rollingSummary: enterpriseAssets === 'none' ? undefined : params.rollingSummary,
     }) + (deviceList ? '\n当前只做设备明细。先列出来源，再确认可用操作，然后只读查询。已有结果就用 emit_report_ui 输出 table，说明来源、时间和覆盖范围。缺失字段标明未提供，无数据则说明原因，不编造。用户可选「加入工作桌面」，不要声称已创建或启用桌面。' : '') + (phase === 'prepare' ? '' : phase === 'write' ? '\n资料准备预算已用完，现在调用 create_artifact 生成文件，标明资料缺口。' : '\n立即生成精简完整文件并结束。\n' + documentBrief(docs, 2000))
@@ -2912,7 +2920,7 @@ export async function runHarnessSession(params: {
             workflow: routeDecision.workflow,
             matchedSkills: promptSkills,
             contextConfig,
-            cognitiveStableHeader: cognitiveBlocks.stableHeader,
+            cognitiveStableHeader: nativeHeader,
             cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
           }),
           messages: [

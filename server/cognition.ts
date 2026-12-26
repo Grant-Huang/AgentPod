@@ -1,3 +1,4 @@
+import { compileWriting, type WritingInput } from '../src/shared/writingCalibration.ts';
 import fs from 'fs';
 import path from 'path';
 import type {
@@ -118,6 +119,15 @@ function parseSnapshot(raw: string): CognitionSnapshot {
   const soul = parsed.soul;
   if (soul !== undefined && typeof soul?.identity !== 'string') throw new CognitionFileError();
   const tasteRules = list(parsed.tasteRules, base.tasteRules);
+  for (const rule of tasteRules) {
+    if (rule.source !== 'ab_calibration' && !rule.calibration) continue;
+    const saved = rule.calibration;
+    if (!saved?.profile?.dimensions || !Array.isArray(saved.anchors) ||
+        typeof saved.style_guide !== 'string' || !Array.isArray(saved.profile.avoid)) {
+      throw new CognitionFileError();
+    }
+    compileWriting(saved.input);
+  }
 
   return {
     memories: list(parsed.memories, []),
@@ -168,16 +178,17 @@ function loadSnapshot(): CognitionSnapshot {
   }
 }
 
-function saveSnapshot(next: CognitionSnapshot) {
-  cognitionCache = next;
+function saveSnapshot(next: CognitionSnapshot, strict = false) {
   try {
     // 先写临时文件再原子替换，避免进程中途退出时留下半截文件
     const tmp = `${COGNITION_FILE}.tmp`;
     fs.writeFileSync(tmp, JSON.stringify(next, null, 2), { encoding: 'utf8', mode: 0o600 });
     fs.renameSync(tmp, COGNITION_FILE);
   } catch {
+    if (strict) throw new Error('无法写入认知文件，原有写作偏好保持不变。');
     console.warn('[cognition] 保存认知数据失败');
   }
+  cognitionCache = next;
 }
 
 export function getCognitionSnapshot(): CognitionSnapshotView {
@@ -506,6 +517,18 @@ export function decideSoulProposal(
   return getCognitionSnapshot();
 }
 
+export function saveWritingCalibration(input: WritingInput): TasteRule {
+  const snap = loadSnapshotForWrite();
+  const calibration = compileWriting(input);
+  const rule: TasteRule = {
+    id: 'taste-writing-calibration', dimension: 'writing', source: 'ab_calibration',
+    calibration, rule: calibration.agentpod.rule, antiPatterns: calibration.agentpod.antiPatterns,
+    enabled: true, weight: 5, updatedAt: new Date().toISOString(),
+  };
+  saveSnapshot({ ...snap, tasteRules: [rule, ...snap.tasteRules.filter(r => r.id !== rule.id)] }, true);
+  return rule;
+}
+
 export function upsertTasteRule(input: {
   id?: string;
   dimension: TasteDimension;
@@ -521,9 +544,10 @@ export function upsertTasteRule(input: {
   const now = new Date().toISOString();
 
   const existing = snap.tasteRules.find(
-    (r) => (input.id && r.id === input.id) || normalizeEntityName(r.rule) === norm
+    (r) => !r.calibration && ((input.id && r.id === input.id) || normalizeEntityName(r.rule) === norm)
   );
   if (existing) {
+    delete existing.pending;
     existing.dimension = input.dimension;
     existing.rule = cleanRule;
     existing.antiPatterns = Array.from(
@@ -561,7 +585,14 @@ export function toggleOrUpdateTasteRule(
   const snap = loadSnapshotForWrite();
   const target = snap.tasteRules.find((r) => r.id === id);
   if (!target) return null;
+  if (target.calibration) {
+    if (typeof patch.enabled !== 'boolean' || patch.rule != null || patch.dimension || patch.antiPatterns) return null;
+    const updated = { ...target, enabled: patch.enabled, updatedAt: new Date().toISOString() };
+    saveSnapshot({ ...snap, tasteRules: snap.tasteRules.map(r => r === target ? updated : r) }, true);
+    return updated;
+  }
   if (typeof patch.enabled === 'boolean') target.enabled = patch.enabled;
+  if (target.enabled) delete target.pending;
   if (typeof patch.rule === 'string' && patch.rule.trim()) target.rule = patch.rule.trim();
   if (patch.dimension) target.dimension = patch.dimension;
   if (Array.isArray(patch.antiPatterns)) {
@@ -574,10 +605,9 @@ export function toggleOrUpdateTasteRule(
 
 export function deleteTasteRule(id: string): boolean {
   const snap = loadSnapshotForWrite();
-  const before = snap.tasteRules.length;
-  snap.tasteRules = snap.tasteRules.filter((r) => r.id !== id || r.source === 'built_in');
-  if (snap.tasteRules.length === before) return false;
-  saveSnapshot(snap);
+  const tasteRules = snap.tasteRules.filter((r) => r.id !== id || r.source === 'built_in');
+  if (tasteRules.length === snap.tasteRules.length) return false;
+  saveSnapshot({ ...snap, tasteRules }, true);
   return true;
 }
 
@@ -596,7 +626,7 @@ export const TASTE_HEADER_PER_DIMENSION = 3;
  *
  * 规则：
  *  1. 总数不超过 limit：全部入头，一条不筛（行为与以前一致）。
- *  2. 超过 limit 时按优先级排队：手写 / 内置规范在前（来源可靠），自动蒸馏的在后；同级按权重从高到低，
+ *  2. 超过 limit 时按优先级排队：校准规则优先，然后手写 / 内置规范在前（来源可靠），自动蒸馏的在后；同级按权重从高到低，
  *     权重相同保持原有顺序（新的在前）。
  *  3. 先按队伍顺序取，**同一维度先只占 perDimension 条**，保证其他维度的规范不被一个维度挤掉；
  *     名额还有剩，再按同样的顺序把被跳过的补进来，直到 limit。
@@ -616,7 +646,7 @@ export function selectHeaderTasteRules(
 
 /**
  * 把已启用的 taste 规范按「该先进头部的顺序」排队（全部返回，不截断）：
- * 手写 / 内置在前，自动蒸馏在后；同级按权重从高到低，权重相同保持原列表顺序（新的在前）；
+ * 校准规则最先，手写 / 内置在前，自动蒸馏在后；同级按权重从高到低，权重相同保持原列表顺序（新的在前）；
  * 同一维度先只排 perDimension 条，被跳过的统一排在后面，保证其他维度不被一个维度挤掉。
  *
  * selectHeaderTasteRules（按条数取前 limit 条）和 buildDirectHeader（按字符预算取前几条）共用这一个顺序，
@@ -626,7 +656,7 @@ export function rankTasteRulesForHeader(
   rules: TasteRule[],
   perDimension: number = TASTE_HEADER_PER_DIMENSION
 ): TasteRule[] {
-  const tier = (r: TasteRule): number => (r.source === 'ab_compare' ? 1 : 0);
+  const tier = (r: TasteRule): number => (r.calibration ? -1 : r.source === 'ab_compare' ? 1 : 0);
   const queue = rules
     .map((rule, index) => ({ rule, index }))
     .sort((a, b) => tier(a.rule) - tier(b.rule) || b.rule.weight - a.rule.weight || a.index - b.index);
@@ -648,17 +678,21 @@ export function rankTasteRulesForHeader(
 
 /** 稳定提示头里 Soul 的几行（完整头部与 Direct 头部共用，保证文字一致） */
 function soulHeaderLines(snap: CognitionSnapshot): string[] {
+  // 仅在提示中移除与递进式冲突的内置前缀，保留证据约束和自定义准则。
+  const progressive = snap.tasteRules.some(r => r.enabled && r.calibration?.input.answers[0] === 1);
+  const principles = snap.soul.principles.map(p => progressive && p === DEFAULT_SOUL_CHARTER.principles[0]
+    ? p.replace('结论先行、依据随后：', '') : p);
   return [
     `## Agent Soul 宪章`,
     snap.soul.identity,
-    `核心准则：${snap.soul.principles.map((p, i) => `${i + 1}) ${p}`).join(' ')}`,
+    `核心准则：${principles.map((p, i) => `${i + 1}) ${p}`).join(' ')}`,
     `硬性边界：${snap.soul.boundaries.join('；')}`,
   ];
 }
 
 /** 稳定提示头里一条 taste 规范的文字（完整头部与 Direct 头部共用） */
 function tasteHeaderLine(r: TasteRule): string {
-  return `- [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `（禁用/避坑：${r.antiPatterns.slice(0, 5).join('、')}）` : ''}`;
+  return `- [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `（禁用/避坑：${r.antiPatterns.slice(0, r.calibration ? 12 : 5).join('、')}）` : ''}`;
 }
 
 const TASTE_HEADER_TITLE = `## 审美与品味契约 (Taste)`;
@@ -715,6 +749,7 @@ export function buildCognitivePromptBlocks(params: {
   workbookName?: string;
 }): {
   stableHeader: string;
+  writingExamples: string;
   dynamicMemoryBlock: string;
   tasteGateChecklist: string;
   stats: {
@@ -734,9 +769,21 @@ export function buildCognitivePromptBlocks(params: {
     activeTaste.length > 0
       ? [
           TASTE_HEADER_TITLE,
-          ...selectHeaderTasteRules(activeTaste).map(tasteHeaderLine),
+          ...selectHeaderTasteRules(activeTaste).map(r => r.calibration
+            ? '[writing] '+r.calibration.style_guide
+            : tasteHeaderLine(r)),
         ]
       : [];
+
+  // 样稿仅用于写作，单独返回，避免混入检索、工具参数和质检事实。
+  const calibration = activeTaste.find(rule => rule.calibration)?.calibration;
+  const writingExamples = calibration ? [
+    '【写作风格示例】以下六段为虚构样稿，每段仅示范标明的写法。不要引用示例中的事实、数字、结论或标题。',
+    ...calibration.anchors.map(anchor =>
+      '示例 · ' + calibration.profile.dimensions[anchor.axis].name + ' · ' + anchor.label + '\n' + anchor.text
+    ),
+    '【示例结束】综合以上六项写法完成当前任务。事实和数字仅以当前任务的材料为准。',
+  ].join('\n\n') : '';
 
   const stableHeader = [...soulLines, ...tasteLines].join('\n');
   const soulTokensEst = estimateTokensRough(stableHeader);
@@ -806,13 +853,14 @@ export function buildCognitivePromptBlocks(params: {
           `【Taste 品味质检闸门（Reviewer 必查）】`,
           ...activeTaste.map(
             (r, i) =>
-              `${i + 1}. [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `；检查并清除以下反模式：${r.antiPatterns.join('、')}` : ''}`
+              `${i + 1}. [${r.dimension}] ${r.calibration?.style_guide ?? r.rule}${r.antiPatterns.length > 0 ? `；检查并清除以下反模式：${r.antiPatterns.join('、')}` : ''}`
           ),
         ].join('\n')
       : '';
 
   return {
     stableHeader,
+    writingExamples,
     dynamicMemoryBlock,
     tasteGateChecklist,
     stats: {
@@ -1000,7 +1048,7 @@ export async function distillTasteFromCompareWithLLM(params: {
 }): Promise<{
   /** 新建或合并的规则；被跳过（重复或没有新偏好）时为 null */
   rule: TasteRule | null;
-  /** 跳过原因：duplicate = 与已启用规范近乎重复；no_new_preference = 模型判断这次对比没有新的偏好 */
+  /** 跳过原因：duplicate = 与已有规范重复；no_new_preference = 模型判断这次对比没有新的偏好 */
   skipped?: 'duplicate' | 'no_new_preference';
   /** skipped 为 duplicate 时，与之重复的已有规范 */
   duplicateOf?: TasteRule;
@@ -1048,11 +1096,8 @@ ${params.loserExcerpt.slice(0, 1000)}`,
 
   const match = (resp.text || '').match(/\{[\s\S]*\}/);
   let dimension: TasteDimension = 'writing';
-  let ruleText =
-    params.reason?.trim() || '回答保持结论先行、结构清晰且带具体证据支撑，减少空洞铺垫。';
+  let ruleText = '';
   let antiPatterns: string[] = [];
-  // 模型明确给出空 rule：它判断这次对比没有新偏好（提示词里允许这样回答）
-  let modelSaysNothingNew = false;
 
   if (match) {
     try {
@@ -1066,38 +1111,34 @@ ${params.loserExcerpt.slice(0, 1000)}`,
       }
       if (typeof parsed.rule === 'string' && parsed.rule.trim()) {
         ruleText = parsed.rule.trim();
-      } else if (typeof parsed.rule === 'string') {
-        modelSaysNothingNew = true;
       }
       if (Array.isArray(parsed.antiPatterns)) {
         antiPatterns = parsed.antiPatterns.map(String).filter(Boolean);
       }
     } catch {
-      // Fallback to reason-based rule
+      // 无有效提炼结果时只保留反馈。
     }
   }
 
-  // 落库前兜底去重：蒸馏的初衷是沉淀本次对比里「新的」偏好，复读已启用规范（含内置）只会
-  // 让规则表膨胀，并挤占稳定提示头里 active taste 的名额。提示词已要求不要复述，这里防模型不听话。
-  const duplicateOf = modelSaysNothingNew ? null : findSimilarTasteRule(ruleText, activeRules);
-  const skipped: 'duplicate' | 'no_new_preference' | undefined = modelSaysNothingNew
-    ? 'no_new_preference'
-    : duplicateOf
-      ? 'duplicate'
-      : undefined;
-
-  const rule = skipped
-    ? null
-    : upsertTasteRule({
-        dimension,
-        rule: ruleText,
-        antiPatterns,
-        source: 'ab_compare',
-        weight: 4,
-      });
-
-  // 用户这次的 A/B 选择本身仍记入历史；只有真的产生了规则才关联规则 id
+  // 模型返回期间可能已有其他请求写入。用最新快照去重，绝不通过 upsert 唤醒旧规则。
   const snap = loadSnapshotForWrite();
+  const norm = normalizeEntityName(ruleText);
+  const duplicateOf = !norm ? null : snap.tasteRules.find(r => normalizeEntityName(r.rule) === norm)
+    ?? findSimilarTasteRule(ruleText, snap.tasteRules.filter(r => r.enabled || r.pending));
+  const skipped = !norm ? 'no_new_preference' : duplicateOf ? 'duplicate' : undefined;
+  const rule: TasteRule | null = skipped ? null : {
+    id: `taste_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    dimension,
+    rule: ruleText,
+    antiPatterns: antiPatterns.map(a => a.trim()).filter(Boolean).slice(0, 12),
+    source: 'ab_compare',
+    weight: 4,
+    enabled: dimension !== 'writing',
+    ...(dimension === 'writing' ? { pending: true } : {}),
+    updatedAt: new Date().toISOString(),
+  };
+  if (rule) snap.tasteRules.unshift(rule);
+
   const feedback: TasteFeedbackRecord = {
     id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
     winner: params.winner,
@@ -1111,7 +1152,13 @@ ${params.loserExcerpt.slice(0, 1000)}`,
   };
   snap.feedbackHistory.unshift(feedback);
   snap.feedbackHistory = snap.feedbackHistory.slice(0, 40);
-  saveSnapshot(snap);
+  saveSnapshot(snap, true);
 
   return { rule, ...(skipped ? { skipped } : {}), ...(duplicateOf ? { duplicateOf } : {}), feedback, usage: resp.usage };
+}
+
+
+/** 在完整规范后附加选中的示例，未校准或停用时保持原提示不变。 */
+export function writingHeader(blocks: { stableHeader: string; writingExamples: string }): string {
+  return [blocks.stableHeader, blocks.writingExamples].filter(Boolean).join('\n\n');
 }

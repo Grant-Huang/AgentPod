@@ -156,7 +156,7 @@ interface UnifiedSettingsModalProps {
   onKeysUpdated: (providers: ProviderStatus[], keys: KeyConnectionStatus[]) => void;
   onChangeConflictPolicy: (policy: ConflictPolicy) => Promise<void>;
   onRefreshDags: () => Promise<void>;
-  onRefreshCognition: () => Promise<void>;
+  onRefreshCognition: (snapshot?: CognitionSnapshotView) => Promise<void>;
   onRefreshSkills: () => Promise<void>;
   onRefreshTools: () => Promise<void>;
   onHandoffToNewSession: (title: string, prompt: string) => void;
@@ -1408,7 +1408,7 @@ export function UnifiedSettingsModal({
               }`}
             >
               <Brain className="w-3.5 h-3.5" strokeWidth={1.5} />
-              <span>记忆与词典</span>
+              <span>记忆与偏好</span>
               <span className="text-[11px] text-slate-400 tabular-nums">({activeMemoryCount})</span>
             </button>
             )}
@@ -1554,7 +1554,7 @@ export function UnifiedSettingsModal({
             )}
 
             {activeGroup === 'knowledge' && (
-              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label="记忆与词典子项">
+              <div className="inline-flex items-center gap-1 p-1 rounded-lg bg-slate-200/70" role="tablist" aria-label="记忆与偏好子项">
                 <button
                   type="button"
                   role="tab"

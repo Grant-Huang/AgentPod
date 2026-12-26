@@ -1,3 +1,4 @@
+import { WritingCalibrationPanel } from './WritingCalibrationPanel';
 import { useEffect, useState } from 'react';
 import {
   AlertTriangle,
@@ -24,7 +25,7 @@ export type CognitionSection = 'memory' | 'soul' | 'taste';
 interface CognitionSettingsPanelProps {
   section: CognitionSection;
   snapshot: CognitionSnapshotView;
-  onRefreshCognition: () => Promise<void>;
+  onRefreshCognition: (snapshot?: CognitionSnapshotView) => Promise<void>;
   onFeedback: (fb: { type: 'ok' | 'err'; text: string } | null) => void;
   onHandoff: (title: string, prompt: string) => void;
 }
@@ -95,7 +96,7 @@ export function CognitionSettingsPanel({
   }, [snapshot.soul]);
 
   // Taste states
-  const [tasteFilter, setTasteFilter] = useState<'all' | TasteDimension>('all');
+  const [tasteFilter, setTasteFilter] = useState<'all' | TasteDimension>('writing');
   const [newTasteDim, setNewTasteDim] = useState<TasteDimension>('writing');
   const [newTasteRule, setNewTasteRule] = useState('');
   const [newTasteAnti, setNewTasteAnti] = useState('');
@@ -113,7 +114,7 @@ export function CognitionSettingsPanel({
   const enabledTasteCount = snapshot.tasteRules.filter((r) => r.enabled).length;
   const tasteHeaderTrimmed = enabledTasteCount > headerRuleIds.size;
   const filteredTasteRules = snapshot.tasteRules.filter((r) =>
-    tasteFilter === 'all' ? true : r.dimension === tasteFilter
+    tasteFilter === 'all' || (r.dimension === tasteFilter && !r.calibration)
   );
 
   const handleAddMemory = async () => {
@@ -673,23 +674,64 @@ export function CognitionSettingsPanel({
       {/* 3. 输出品味 */}
       {section === 'taste' && (
         <div className="space-y-4">
+          <div className="flex items-center flex-wrap gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
+            {(
+              [
+                { id: 'all', label: '全部维度' },
+                { id: 'writing', label: '写作' },
+                { id: 'charts', label: '图表' },
+                { id: 'html_ui', label: 'HTML' },
+                { id: 'slides', label: 'PPTX' },
+              ] as const
+            ).map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                onClick={() => { setTasteFilter(d.id); if (d.id !== 'all') setNewTasteDim(d.id); }}
+                className={`px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap ${
+                  tasteFilter === d.id
+                    ? 'bg-white text-slate-900 font-medium shadow-2xs'
+                    : 'text-slate-600 hover:text-slate-900'
+                }`}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+
+          {tasteFilter === 'writing' && (
+            <WritingCalibrationPanel
+              saved={snapshot.tasteRules.find(r => r.calibration)}
+              refresh={onRefreshCognition}
+              toggle={handleToggleTaste}
+              remove={handleDeleteTaste}
+              busy={!!busyKey}
+            />
+          )}
+
           <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-3">
             <div>
               <h4 className="flex items-center gap-1.5 text-sm font-semibold text-slate-900">
-                <span>新增输出风格与避坑规范</span>
+                <span>{tasteFilter === 'writing' ? '补充写作规范' : '新增输出规范'}</span>
                 <InlineTip>
                   已启用的规范会自动注入全局输出要求，并在长文撰写与红蓝审校工作流的终审环节中自动排查和清洗禁用词句与版式问题。
                 </InlineTip>
               </h4>
               <p className="text-xs text-slate-500 mt-0.5">
-                针对文章写作、图表展示、HTML 页面和 PPTX 幻灯片设定明确的风格要求，也可从 A/B 对比中自动沉淀。
+                {tasteFilter === 'writing'
+                  ? '手动添加的要求直接生效。A/B 对比提炼的写作候选须确认后启用，不会改写六项偏好。'
+                  : '添加适用于该类输出的明确要求和禁用项。'}
               </p>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-2.5">
               <select
                 value={newTasteDim}
-                onChange={(e) => setNewTasteDim(e.target.value as TasteDimension)}
+                onChange={(e) => {
+                  const dim = e.target.value as TasteDimension;
+                  setNewTasteDim(dim);
+                  if (tasteFilter !== 'all') setTasteFilter(dim);
+                }}
                 className="px-2.5 py-1.5 text-xs rounded-md border border-slate-300 bg-white text-slate-900"
               >
                 <option value="writing">写作规范</option>
@@ -726,35 +768,10 @@ export function CognitionSettingsPanel({
             </div>
           </div>
 
-          <div className="flex items-center gap-1 p-1 bg-slate-200/70 rounded-lg w-fit">
-            {(
-              [
-                { id: 'all', label: '全部维度' },
-                { id: 'writing', label: '写作' },
-                { id: 'charts', label: '图表' },
-                { id: 'html_ui', label: 'HTML' },
-                { id: 'slides', label: 'PPTX' },
-              ] as const
-            ).map((d) => (
-              <button
-                key={d.id}
-                type="button"
-                onClick={() => setTasteFilter(d.id)}
-                className={`px-2.5 py-1 text-xs rounded-md transition-colors whitespace-nowrap ${
-                  tasteFilter === d.id
-                    ? 'bg-white text-slate-900 font-medium shadow-2xs'
-                    : 'text-slate-600 hover:text-slate-900'
-                }`}
-              >
-                {d.label}
-              </button>
-            ))}
-          </div>
-
           <p className="text-[11px] text-slate-500 leading-relaxed">
             {tasteHeaderTrimmed
-              ? `已生效 ${enabledTasteCount} 条，稳定提示头带其中 ${headerRuleIds.size} 条（手写 / 内置优先，同一维度有上限）；没进头部的标「未进提示头」，仍参与终审质检。`
-              : `已生效 ${enabledTasteCount} 条，全部进入稳定提示头。`}
+              ? `全部维度已生效 ${enabledTasteCount} 条，稳定提示头带其中 ${headerRuleIds.size} 条（手写 / 内置优先，同一维度有上限）；没进头部的标「未进提示头」，仍参与终审质检。`
+              : `全部维度已生效 ${enabledTasteCount} 条，全部进入稳定提示头。`}
           </p>
 
           <div className="space-y-2.5">
@@ -768,8 +785,8 @@ export function CognitionSettingsPanel({
                       </span>
                       <span className="text-slate-300">·</span>
                       <span className="text-slate-500">
-                        {rule.source === 'ab_compare'
-                          ? 'A/B 对比自动提炼'
+                        {rule.calibration ? '写作偏好校准' : rule.source === 'ab_compare'
+                          ? (rule.pending ? 'A/B 对比 · 待确认' : 'A/B 对比提炼')
                           : rule.source === 'built_in'
                             ? '系统内置基线'
                             : '手动制定'}
@@ -802,7 +819,7 @@ export function CognitionSettingsPanel({
                           : 'border-slate-200 bg-slate-50 text-slate-500 hover:bg-slate-100'
                       }`}
                     >
-                      {rule.enabled ? '已生效' : '已停用'}
+                      {rule.pending ? '确认启用' : rule.enabled ? '已生效' : '已停用'}
                     </button>
                     {rule.source !== 'built_in' && (
                       <button
@@ -820,7 +837,7 @@ export function CognitionSettingsPanel({
             ))}
           </div>
 
-          {snapshot.feedbackHistory.length > 0 && (
+          {tasteFilter === 'all' && snapshot.feedbackHistory.length > 0 && (
             <div className="rounded-lg border border-slate-200 bg-white p-4 space-y-2.5">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-slate-900">
                 <Sparkles className="w-3.5 h-3.5 text-indigo-600" strokeWidth={1.5} />

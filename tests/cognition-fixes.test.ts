@@ -191,13 +191,28 @@ describe('#180 taste 蒸馏：不复读已有规范', () => {
     assert.equal(out.feedback.distilledRuleId, undefined, '没有产生规则就不关联规则 id');
   });
 
-  it('真正新的偏好：照常新增', async () => {
+  it('新写作候选确认后才生效，重复请求不会自动启用', async () => {
     const before = count();
     const { out } = await distill(['{"dimension":"writing","rule":"结论里的金额统一用万元并保留一位小数，同比用百分点而不是百分比。","antiPatterns":[]}']);
     assert.equal(out.skipped, undefined);
     assert.ok(out.rule);
     assert.equal(count(), before + 1);
     assert.equal(out.feedback.distilledRuleId, out.rule!.id);
+    const { id, rule } = out.rule;
+    assert.equal(out.rule.pending, true);
+    assert.equal(out.rule.enabled, false);
+    const { out: repeated } = await distill([JSON.stringify({ dimension: 'writing', rule })]);
+    assert.equal(repeated.skipped, 'duplicate');
+    assert.ok(!cognition.getCognitionSnapshot().headerTasteRuleIds.includes(id));
+    assert.equal(cognition.toggleOrUpdateTasteRule(id, { enabled: true })?.pending, undefined);
+    assert.ok(cognition.getCognitionSnapshot().headerTasteRuleIds.includes(id));
+    cognition.toggleOrUpdateTasteRule(id, { enabled: false });
+    assert.equal((await distill([JSON.stringify({ dimension: 'writing', rule })])).out.skipped, 'duplicate');
+    assert.ok(!cognition.getCognitionSnapshot().headerTasteRuleIds.includes(id));
+  });
+
+  it('无效提炼结果不生成默认写作规则', async () => {
+    assert.equal((await distill(['{}'])).out.skipped, 'no_new_preference');
   });
 
   it('模型明确返回空 rule：no_new_preference，不落库', async () => {

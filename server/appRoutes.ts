@@ -77,6 +77,7 @@ import {
   updateSoulCharter,
   upsertMemoryEntry,
   upsertTasteRule,
+  saveWritingCalibration,
 } from './cognition.ts';
 import {
   getWorkspaceGovernancePrefs,
@@ -755,6 +756,11 @@ export function registerApiRoutes(app: express.Router): void {
 
   app.post('/api/cognition/taste', (req, res) => {
     try {
+      if (req.body?.calibration !== undefined) {
+        const rule = saveWritingCalibration(req.body.calibration);
+        res.json({ rule, snapshot: getCognitionSnapshot() });
+        return;
+      }
       const dimension = String(req.body?.dimension || 'writing') as TasteDimension;
       const rule = String(req.body?.rule || '').trim();
       const antiPatterns = Array.isArray(req.body?.antiPatterns)

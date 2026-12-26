@@ -28,7 +28,7 @@ import { pptxToolInput } from './pptxRequest.ts';
 import { runPool } from './concurrency.ts';
 import { getDagScript, MAX_MAP_ITEMS, type DagItem } from './dagScripts.ts';
 import { runMeetingMinutes } from './meeting/pipeline.ts';
-import { buildCognitivePromptBlocks } from './cognition.ts';
+import { buildCognitivePromptBlocks, writingHeader } from './cognition.ts';
 import { executeReadOnlySql } from './excelToSql.ts';
 import { invokeGatewayModel, runSharedTavilyWebSearch } from './gateway.ts';
 import { MERMAID_SYNTAX_RULES } from './mermaidRules.ts';
@@ -1199,6 +1199,8 @@ export async function executeDagWorkflow(params: {
     workbookName,
   });
 
+  const writerHeader = writingHeader(cognitive);
+
   // 会议纪要：整条流水线（脚本预处理 + 并发抽取 + 归并 + 渲染）由 meeting/pipeline.ts 执行
   if (dag.id === MEETING_MINUTES_DAG_ID) {
     await runMeetingMinutes({ docs, prompt, settings, emit, signal });
@@ -1510,7 +1512,7 @@ ${dag.defaultWordBudget ? `总体字数预算区间：${totalBudget.min} ~ ${tot
           .map((prev) => `- 「${prev.title}」(${prev.actualWords || 0}字): ${(prev.draftText || '').slice(0, 220)}…`)
           .join('\n');
 
-        const sectionSys = `${cognitive.stableHeader ? `${cognitive.stableHeader}\n\n` : ''}${cognitive.dynamicMemoryBlock ? `${cognitive.dynamicMemoryBlock}\n\n` : ''}你是工作流「${dag.name}」的 SectionWriter 节点。
+        const sectionSys = `${writerHeader ? `${writerHeader}\n\n` : ''}${cognitive.dynamicMemoryBlock ? `${cognitive.dynamicMemoryBlock}\n\n` : ''}你是工作流「${dag.name}」的 SectionWriter 节点。
 当前执行第 ${i + 1}/${outlineSections.length} 节：「${sec.title}」
 本节字数区间要求：**${sec.minWords} ~ ${sec.maxWords} 字**（请严格落在此区间内）。
 整体大纲全貌：
@@ -1774,7 +1776,8 @@ ${outlineSections.map((o, idx) => `${idx + 1}. ${o.title} (${o.keyPoints.join(' 
       (node.role === 'reviewer' || node.role === 'verifier' || isFinalNode) &&
       cognitive.tasteGateChecklist;
 
-    const sysPrompt = `${cognitive.stableHeader ? `${cognitive.stableHeader}\n\n` : ''}${cognitive.dynamicMemoryBlock ? `${cognitive.dynamicMemoryBlock}\n\n` : ''}你是工作流「${dag.name}」的「${node.name}」节点。
+    const nodeHeader = isFinalNode || node.role === 'section_writer' ? writerHeader : cognitive.stableHeader;
+    const sysPrompt = `${nodeHeader ? `${nodeHeader}\n\n` : ''}${cognitive.dynamicMemoryBlock ? `${cognitive.dynamicMemoryBlock}\n\n` : ''}你是工作流「${dag.name}」的「${node.name}」节点。
 节点职责：${node.description}
 执行规约：${node.promptTemplate}${budgetReport}${needsTasteGate ? `\n\n${cognitive.tasteGateChecklist}` : ''}
 ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重且严格通过上述「Taste 品味质检闸门」的最终 Markdown 正文（并在结尾附带一行简短的「字数与品味核验」标注）。如用户要求生成文件，调用 create_artifact。' : '请输出清晰、尖锐且可执行的中间审校/分析结论供下一节点使用。'}`;
