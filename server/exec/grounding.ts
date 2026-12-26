@@ -21,11 +21,14 @@ const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice
 
 /** 每条要点能支撑的正文字数：原文越详细能展开得越多，但不超过这个范围 */
 const CARD_WORDS = [80, 600] as const;
-/** 按资料的详细程度估算每条要点能写多少字；外文资料同样的字符数包含的内容少得多 */
-export function wordsPerCard(docs: UploadedDocumentContext[], cards: number): number {
+/**
+ * 按资料的详细程度估算每条要点能写多少字；外文资料同样的字符数包含的内容少得多。
+ * cards 只算分到各章的要点，没用到的不占名额；firm 表示用户写明“不少于”多少字，允许讲得更细
+ */
+export function wordsPerCard(docs: UploadedDocumentContext[], cards: number, firm = false): number {
   const all = docs.map((d) => d.fullText).join('\n');
   const chinese = (all.match(/[\u4e00-\u9fa5]/g) ?? []).length / Math.max(1, all.length);
-  const each = (all.length * (chinese > 0.2 ? 0.5 : 0.25)) / Math.max(1, cards);
+  const each = (all.length * (chinese > 0.2 ? 0.5 : 0.25) * (firm ? 1.6 : 1)) / Math.max(1, cards);
   return Math.round(Math.max(CARD_WORDS[0], Math.min(CARD_WORDS[1], each)));
 }
 

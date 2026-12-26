@@ -392,7 +392,7 @@ it('某一篇不足时只扩写那一篇；扩写没变长就保留原稿并如�
   assert.doesNotMatch(ok.text, /低于要求/);
   const bad = await runChapters([lectures, chapter('甲', 600), chapter('乙', 1200), chapter('丙', 300)], size);
   assert.ok(bad.html.includes('甲甲'));
-  assert.match(bad.text, /讲座1正文约 600 字，低于要求的 1000 字/);
+  assert.match(bad.text, /讲座1正文约 600 字（扩写后仍没写够），低于要求的 1000 字/);
 });
 
 it('点名事项：只认动作后并列的一串，材料、格式和报告的定语不算', () => {

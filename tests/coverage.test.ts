@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { addOmitted, coverageRequest, missedCardsRequest, parseCoverage, parseMissedCards, type CoverageCard } from '../server/exec/coverage.ts';
-import { locateQuote, parseSettled, settledNotes, settledRequest } from '../server/exec/settled.ts';
+import { MAX_CHAPTER_CARDS, missedCardsRequest, parseMissedCards, placeCards, placeRequest, type CoverageCard } from '../server/exec/coverage.ts';
+import { locateQuote, markStale, parseSettled, settledBrief, settledNotes, settledRequest } from '../server/exec/settled.ts';
 
 // 虚构的会议记录：先说 50 台，后改 20 台；开头说会后签字，结尾说已签完
 const TEXT = [
@@ -19,8 +19,7 @@ const cards: CoverageCard[] = [
   { id: 1, doc: 1, line: 6, claim: '试点终端 20 台', quote: '最后就按 20 台来', caveat: '' },
   { id: 4, doc: 1, line: 3, claim: '盘点明年再做', quote: '仓库盘点放到明年再做', caveat: '' },
 ];
-const outline = [{ heading: '范围' }, { heading: '风险' }];
-const sections = () => [{ paragraphs: ['试点上 20 台终端。'], takeaway: '先小范围试点。' }, { paragraphs: ['网络要先测。'], takeaway: '先测再上。' }];
+const outline = [{ heading: '范围', focus: '做多少', cards: [1] }, { heading: '风险', focus: '怕什么', cards: [] as number[] }];
 
 describe('最终说法', () => {
   const item = (x: object) => ({ subject: '终端数量', final: '20 台', quote: '最后就按 20 台来', older: [], scope: '', done: false, ...x });
@@ -78,29 +77,37 @@ describe('反查遗漏', () => {
     assert.match(missedCardsRequest(TEXT, cards, '写报告'), /\[4\] 第 3 行 盘点明年再做/);
   });
 
-  it('只收有对应要点、成稿确实没引过的遗漏', () => {
-    const all = [...cards, { id: 5, doc: 1, line: 7, claim: '夜班要值守', quote: '夜班切换时必须有人值守', caveat: '' }];
-    const draft = sections();
-    draft[0].paragraphs.push('会上说“仓库盘点放到明年再做”。');
-    const found = parseCoverage({ missing: [
-      { card: 5, chapter: 2, sentence: '夜班切换必须有人值守', why: '会丢数据' },
-      { card: 5, chapter: 1, sentence: '重复的一条', why: '' },
-      { card: 4, chapter: 1, sentence: '盘点明年再做', why: '已经引过' },
-      { card: 99, chapter: 1, sentence: '没有这条要点', why: '' },
-      { card: 1, chapter: 9, sentence: '试点 88 台', why: '数字没出处' },
-      { card: 1, chapter: 9, sentence: '试点 20 台', why: '没有合适的章' },
-    ] }, all, draft, docs);
-    assert.deepEqual(found.map((x) => [x.card, x.chapter]), [[5, 1], [1, -1]]);
-    assert.throws(() => parseCoverage({}, all, draft, docs), /缺少 missing/);
-    assert.match(coverageRequest(all, outline, draft, '写报告'), /第2章 风险/);
+  it('没分到章节的要点按模型的安排加入，编号写错的忽略，放不下的交回说明', () => {
+    const unused = [4, 5, 6, 7].map((id) => ({ ...cards[1], id }));
+    const r = placeCards({ place: [{ card: 4, chapter: 2 }, { card: 4, chapter: 1 }, { card: 5, chapter: 9 }, { card: 6, chapter: 0 }, { card: 99, chapter: 1 }] }, outline, unused, [0, 1]);
+    assert.deepEqual(r.outline.map((c) => c.cards), [[1], [4]]);
+    assert.deepEqual([r.placed, r.left.map((c) => c.id)], [1, [6]]);
+    assert.deepEqual(outline[1].cards, [], '不改动传入的大纲');
+    const full = [{ ...outline[0], cards: Array.from({ length: MAX_CHAPTER_CARDS }, (_, i) => 100 + i) }];
+    assert.deepEqual(placeCards({ place: [{ card: 4, chapter: 1 }] }, full, unused, [0]).left.map((c) => c.id), [4]);
+    assert.throws(() => placeCards({}, outline, unused, [0]), /缺少 place/);
+    assert.match(placeRequest(unused, outline, [1], [1], '写报告'), /第2章 风险.*已有 0 条要点，依据偏少/);
+  });
+});
+
+describe('旧说法的要点', () => {
+  it('讲旧说法和中间说法的要点注明最终说法，讲最终说法的不动', () => {
+    const points: CoverageCard[] = [
+      { id: 1, doc: 1, line: 2, claim: '上 50 台', quote: '试点先上 50 台终端', caveat: '' },
+      { id: 2, doc: 1, line: 3, claim: '中间说法', quote: '仓库盘点放到明年再做', caveat: '' },
+      { id: 3, doc: 1, line: 6, claim: '20 台', quote: '最后就按 20 台来', caveat: '' },
+      { id: 4, doc: 1, line: 7, claim: '后面的事', quote: '夜班切换时必须有人值守', caveat: '' },
+    ];
+    // 1 由引文认出；2 由模型指出；3 是最终说法、4 在最终说法之后，模型写错也不算
+    const items = parseSettled({ settled: [{ subject: '终端数量', final: '20 台', quote: '最后就按 20 台来', older: ['试点先上 50 台终端'], stale: [2, 3, 4] }] }, docs, points);
+    assert.deepEqual(items[0].stale, [1, 2]);
+    const marked = markStale(points, items);
+    assert.match(marked[1].caveat, /旧说法，已被替换，最终是：20 台/);
+    assert.equal(marked[2].caveat, '');
+    assert.match(settledRequest(TEXT, points), /编号写进 stale/);
   });
 
-  it('补句接在对应章末尾，沿用的旧章不动，放不下的交回说明', () => {
-    const draft = sections();
-    const at = (card: number, chapter: number) => ({ card, chapter, sentence: '补句' + card, why: '' });
-    const left = addOmitted(draft, [at(1, 0), at(2, 1), at(3, 1), at(4, -1)], (i) => i === 0);
-    assert.deepEqual(draft[0].paragraphs, ['试点上 20 台终端。']);
-    assert.equal(draft[1].paragraphs.at(-1), '- 补句2。\n- 补句3。');
-    assert.deepEqual(left.map((x) => x.card), [1, 4]);
+  it('精简版列出全部旧说法，中间说法不会漏掉', () => {
+    assert.match(settledBrief([{ subject: '数量', final: '20 台', quote: 'q', older: ['先上 50 台', '改成 30 台'], stale: [], doc: 1, line: 1 }]), /「先上 50 台」、「改成 30 台」/);
   });
 });

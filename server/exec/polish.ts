@@ -215,6 +215,47 @@ export function stripNotes(s: string): { text: string; notes: string[] } {
   return { text: out, notes };
 }
 
+/** 成稿里交代写作过程的话：读者看不到“给出的段落”，“没有列出”也多半只是没拿到那一段 */
+const PROCESS = /(?:给出|提供)的(?:段落|依据|原文)|所给(?:的)?(?:段落|依据|原文|材料|资料)|此处列全|不做补全|(?:段落|原文|依据|材料[中里])(?:中|里)?并?(?:未|没有?)(?:完整|逐一|全部)?(?:提及|提到|列出|列全|给出|标注)/;
+const SENTENCE = /[^。！？\n]+[。！？]?/g;
+/** 含写作过程用语的整句；资料原句里本来就这么说的不算 */
+export function processTalk(s: string, sources: string[]): string[] {
+  if (/^\s*(?:`{3,}|~{3,})/.test(s)) return [];
+  return (s.match(SENTENCE) ?? []).filter((x) => {
+    const hit = PROCESS.exec(x)?.[0];
+    return hit && !sources.some((t) => t.includes(hit));
+  });
+}
+/** 去掉写作过程用语：它是句子最后一个分句时只去掉这一分句，否则去掉整句。改动直接写回章节，返回被改的句子 */
+export function dropProcessTalk(section: Section, sources: string[]): string[] {
+  const found: string[] = [];
+  const clean = (s: string) => {
+    let out = s;
+    for (const x of processTalk(s, sources)) {
+      const cut = Math.max(x.lastIndexOf('，'), x.lastIndexOf('；'));
+      const kept = cut >= 6 && !PROCESS.test(x.slice(0, cut)) ? x.slice(0, cut) + '。' : '';
+      // 列表项整句去掉时，前面的符号一起去掉
+      out = out.replace(x, () => kept);
+      found.push(x.trim());
+    }
+    return out;
+  };
+  const paragraphs = section.paragraphs.map(clean).filter((x) => x.trim());
+  // 全章只剩这些话时不删，留给用户核对
+  if (!paragraphs.length) return [];
+  section.paragraphs = paragraphs;
+  section.takeaway = clean(section.takeaway);
+  return found;
+}
+
+const NUM = '(?:\\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])';
+const KIND = '\\s*(?:大类|种|类|层|项|步|条|个|篇|家|点)';
+const EACH = '(?:逐一|逐个|逐篇|逐项|依次|分别)';
+const TELL = '(?:说明|介绍|展开|讨论|分析|讲|看|梳理)';
+const PROMISE = new RegExp(NUM + KIND + '[^。！？\\n]{0,20}' + EACH + '[^。！？\\n]{0,4}' + TELL + '|' + EACH + '[^。！？\\n]{0,4}' + TELL + '[^。！？\\n]{0,8}' + NUM + KIND);
+/** “五篇逐一说明”这类许诺：后文删改过之后，实际讲到的可能不够数 */
+export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filter((x) => PROMISE.test(x)).map((x) => x.trim());
+
 /** 一章的全部文字：各段加结论 */
 export const bodyText = (s: Section): string => [...s.paragraphs, s.takeaway].join('\n');
 
