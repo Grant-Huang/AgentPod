@@ -14,7 +14,7 @@ import {
 } from './outlineContract.ts';
 import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped } from './polish.ts';
 import {
-  applySentences, applySupport, correctedUnits, isOwnView, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict,
+  applySentences, applySupport, concludeRequest, correctedUnits, isOwnView, lookupRequest, parseConclusion, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict,
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
@@ -917,20 +917,54 @@ export async function writeChapters(p: {
   /** 一章分到的依据：要点与原文引文 */
   const pointsOf = (own: Card[]) => own.map((card) => '- ' + (docs.length > 1 ? '资料' + card.doc + ' ' : '') + 'L' + card.line + ' ' + card.claim + (card.caveat ? '（限定：' + card.caveat + '）' : '') + ' 原文「' + card.quote + '」').join('\n');
   /** 大纲定稿前的最后一关：资料撑不住的章节不写，撑得住一部分的收窄。写作时不会再遇到只能编的任务 */
-  const gateOutline = async (d: Draft): Promise<Draft> => {
+  const gateOutline = async (given: Draft): Promise<Draft> => {
+    let d = given;
     const unsourced = (x: string) => unsourcedNumbers(x, docs, prompt).length > 0;
     const reviewer = stages.outline.review;
     const chapters = d.outline.flatMap((c, i) => (c.keep === undefined ? [i] : []));
     if (!reviewer || !docs.length || !chapters.length || auditStopped) return applySupport(d, [], unsourced, plan.pieces).draft;
     const whole = wholeText(Math.floor(16_000 * scale(await resolveContextWindow(reviewer.endpoint, reviewer.tier))));
     const evidenceOf = (i: number) => pointsOf(state.cards.filter((c) => d.outline[i].cards.includes(c.id)));
-    const attempt = (label: string, again = false) => optional(ask(
-      reviewer, label, supportRequest(d, evidenceOf, chapters, whole, wanted ? '' : state.storyline?.thesis) +
+    const attempt = (label: string, again = false, only = chapters) => optional(ask(
+      reviewer, label, supportRequest(d, evidenceOf, only, whole, wanted ? '' : state.storyline?.thesis) +
         (again ? '\n上次回复不可用：选 part 的必须写出收窄后的 heading、focus 和 claim，part 和 none 都要写 missing，不能留空。' : ''), 3000,
-      (o) => ({ support: parseSupport(o, chapters, !again), thesis: text(o.thesis, 200) }), () => null as { support: ReturnType<typeof parseSupport>; thesis: string } | null,
+      (o) => ({ support: parseSupport(o, only, !again), thesis: text(o.thesis, 200) }), () => null as { support: ReturnType<typeof parseSupport>; thesis: string } | null,
     ), null);
     const found = await attempt('核对大纲依据') ?? await attempt('核对大纲依据（重试）', true);
     audited(found !== null);
+    // 没看到全文就判缺的，先到其余要点和全文里找一遍，找到的补给这一章再判
+    const weak = whole ? [] : (found?.support ?? []).filter((x) => x.level !== 'full');
+    if (found && weak.length) {
+      const window = await resolveContextWindow(reviewer.endpoint, reviewer.tier);
+      const fits = window ? tokensOf(totalChars) + 10_000 <= window : totalChars <= GIST_CHARS;
+      const targets = weak.map((x) => x.n - 1);
+      const extraEvidence = await optional(ask(
+        reviewer, '补查资料', lookupRequest(d, weak, state.cards.map((c) => '[' + c.id + '] ' + c.claim).join('\n'), fits ? wholeText(Infinity) : ''), 3000,
+        (o) => parseLookup(o, targets, state.cards.map((c) => c.id), docs), () => [],
+      ), []);
+      if (extraEvidence.length) {
+        let id = Math.max(0, ...state.cards.map((c) => c.id));
+        const outline = d.outline.map((c) => ({ ...c, cards: [...c.cards] }));
+        const shared = new Set(d.shared);
+        for (const x of extraEvidence) {
+          for (const q of x.quotes) {
+            state.cards.push({ id: ++id, ...q, caveat: '' });
+            outline[x.n - 1].cards.push(id);
+          }
+          // 别章也在用的要点，两章都可以引用
+          for (const c of x.cards) {
+            if (outline[x.n - 1].cards.includes(c)) continue;
+            if (outline.some((y) => y.cards.includes(c))) shared.add(c);
+            outline[x.n - 1].cards.push(c);
+          }
+        }
+        d = { ...d, outline, shared: [...shared], cards: state.cards };
+        const again = extraEvidence.map((x) => x.n - 1);
+        const second = await attempt('核对大纲依据（补查后）', false, [...new Set(again)]);
+        if (second) found.support = [...found.support.filter((x) => !second.support.some((y) => y.n === x.n)), ...second.support];
+        state.reviewed.push('补查资料：给 ' + new Set(again).size + ' 章补上了原先没有分到的依据');
+      }
+    }
     if (!found) alertUser('审核', '大纲依据核对未完成，可能有章节超出资料范围');
     const { draft: next, gaps } = applySupport(d, found?.support ?? [], unsourced, plan.pieces);
     state.gaps = gaps;
@@ -1363,6 +1397,20 @@ export async function writeChapters(p: {
   const locked = (i: number) => current.outline[i].keep !== undefined && Boolean(old?.sections[current.outline[i].keep!]);
   // 业务数据里的合计、占比常由计算得来，代码查不到出处不等于编造：不自动删，交付时列出
   const strict = !internal;
+  /** 章末结论被删空：按留下的句子重拟一句，并复查章名；重拟不成就不写结论 */
+  const reconclude = async (i: number, section: Body, removed: string[], reviewer: NonNullable<Stage['review']>) => {
+    const own = current.outline[i];
+    const left = sentenceUnits(section);
+    const made = auditStopped || !left.length ? null : await optional(ask(
+      reviewer, '重拟第 ' + (i + 1) + ' 章结论', concludeRequest(own.heading, own.focus, left, removed), 800,
+      (o) => parseConclusion(o, left, (x) => unsourcedNumbers(x, docs, prompt).length > 0), () => null as { takeaway: string; heading: string } | null,
+    ), null);
+    section.takeaway = made?.takeaway ?? '';
+    // 分篇交付的章名带着篇名前缀，不能改
+    if (made?.heading && !plan.pieces) own.heading = plainHeading(made.heading);
+    own.claim = section.takeaway || undefined;
+    state.reviewed.push('第 ' + (i + 1) + ' 章原来的结论没有依据，' + (section.takeaway ? '已按留下的内容重拟' : '已去掉'));
+  };
   /** 逐句核对第 i 章：每句都要指明依据，没有依据的由代码删掉，说错的只换那一句 */
   const verifySection = async (i: number, reviewer: NonNullable<Stage['review']>) => {
     const section = current.sections[i];
@@ -1404,9 +1452,10 @@ export async function writeChapters(p: {
       // 整章都站不住：只列出分到的要点，它们的引文都核对过
       const own = state.cards.filter((c) => current.outline[i].cards.includes(c.id));
       next.paragraphs = own.length ? ['关于' + current.outline[i].heading + '，资料里能直接用的只有：', own.map((c) => '- ' + c.claim + (c.caveat ? '（' + c.caveat + '）' : '') + (citing ? '[资料' + c.doc + ']' : '')).join('\n')] : ['资料里没有谈到' + current.outline[i].heading + '。'];
-      state.gaps.push({ topic: current.outline[i].focus || current.outline[i].heading, missing: '写成的内容都没有依据，已全部删掉，只保留要点' });
+      state.gaps.push({ topic: current.outline[i].heading || current.outline[i].focus, missing: '资料里能确认的内容很少，只列出了这些' });
     }
     if (next.flow.some((x) => unsourcedNumbers(x, docs, prompt).length)) next.flow = [];
+    if (section.takeaway.trim() && !next.takeaway) await reconclude(i, next, edited.removed, reviewer);
     current.sections[i] = next;
     state.dropped.push(...edited.removed.map((x) => ({ chapter: i, text: x })));
     // 已经停掉审核时，停止原因另有说明，不逐章重复
@@ -1454,6 +1503,7 @@ export async function writeChapters(p: {
         if (!found) alertUser('审核', '全文核对未完成，关键论断没有对照全文复查');
         else {
           const before = current.sections.map(bodyText);
+          const concluded = current.sections.map((x) => Boolean(x.takeaway.trim()));
           // 在全文里找到依据的疑点不再列入交付说明；模型没有裁定的照旧保留
           state.doubts = [...state.doubts.filter((_, k) => !found.cleared.includes(k + 1)), ...found.unproven];
           const done: Record<'fixed' | 'removed' | 'marked' | 'stuck', FactResult['issues']> = { fixed: [], removed: [], marked: [], stuck: [] };
@@ -1474,6 +1524,8 @@ export async function writeChapters(p: {
             const next = unquote(s, docs);
             current.sections[i] = { ...next, unquoted: [...new Set([...(s.unquoted ?? []), ...(next.unquoted ?? [])])] };
           }
+          for (const i of new Set(done.removed.map((x) => x.chapter)))
+            if (concluded[i] && !/[\p{L}\p{N}]/u.test(current.sections[i].takeaway)) await reconclude(i, current.sections[i], done.removed.filter((x) => x.chapter === i).map((x) => x.text), sectionReviewer);
           state.dropped.push(...done.removed.map((x) => ({ chapter: x.chapter, text: x.text })));
           for (const x of done.marked) state.alerts.push({ where: '第 ' + (x.chapter + 1) + ' 章', text: '原文没有列出「' + x.coined!.head + '」是哪些，名单已注明为本文归纳' });
           for (const x of done.stuck) state.alerts.push({ where: '第 ' + (x.chapter + 1) + ' 章', text: factNote(x).replace(/^第 \d+ 章/, '') });

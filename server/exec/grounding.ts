@@ -37,13 +37,50 @@ export function supportRequest(d: Outline, evidenceOf: (i: number) => string, ch
   return '返回单个 JSON 对象 {"chapters":[{"n":1,"support":"full|part|none","heading":"","focus":"","claim":"","missing":""}],"thesis":""}，chapters 里下面每章一项。核对大纲依据：' +
     '写作时只能用资料里的内容，逐章判断资料够不够回答这一章的问题、推不推得出它的结论。\n' +
     'full：问题和结论都有依据。part：只撑得住一部分，把 heading、focus、claim 收窄到资料能直接支撑的程度，标题也不能再提资料撑不住的部分，focus 写成一个问题，claim 里不写资料没有的数字、日期、时间表、预算、指标和预测。' +
-    'none：资料基本没有谈这件事，硬写只能编，例如资料只讲技术现状，章节却要给出投资时间表。part 和 none 都在 missing 里用一句话写明还缺什么资料。' +
+    'none：资料基本没有谈这件事，硬写只能编，例如资料只讲技术现状，章节却要给出投资时间表。part 和 none 都在 missing 里用一句话写明还缺什么资料，这句话会直接给用户看：只说缺哪方面的内容，不提章节、结论、要点、依据、稿件这些写作安排。' +
     (thesis ? '全文的中心论点是「' + thesis + '」，超出资料时在 thesis 里写收窄后的一句，没有超出就留空。' : '') +
     '资料提到过这个话题，不等于能支撑这个结论；拿不准时选低的一档。引用文字用「」，不要用英文双引号。\n' +
     chapters.map((i) => {
       const c = d.outline[i];
       return '第' + (i + 1) + '章 ' + c.heading + '\n要回答：' + c.focus + '\n预定结论：' + (c.claim ?? '无') + '\n分到的依据：\n' + (evidenceOf(i) || '（没有分到要点）');
     }).join('\n\n') + (whole ? '\n\n资料全文\n' + whole : '');
+}
+
+/** 缺料说明要给用户看，混进了写作流程用语的整句换掉 */
+const INTERNAL = /预定|本章|该章|章节|成稿|稿件|要点|大纲|论断|删去|删掉|收窄|分到|依据不足|这条依据/;
+const plainMissing = (x: Support) =>
+  x.missing && !INTERNAL.test(x.missing) ? x.missing : x.level === 'none' ? '资料没有谈到' : '资料只够说明其中一部分';
+
+/**
+ * 长资料判缺之前先查一遍：审核模型当时只看到分给这一章的要点，资料别处可能写着。
+ * whole 是带行号的资料全文；放不下时只查其余要点
+ */
+export function lookupRequest(d: Outline, weak: Support[], points: string, whole: string) {
+  return '返回单个 JSON 对象 {"found":[{"n":1,"cards":[要点编号],"quotes":[{"claim":"转述","quote":"逐字原文"}]}]}。资料补查：下面几章初步判断资料不够，请到全部要点' + (whole ? '和资料全文' : '') + '里再找一遍。' +
+    'cards 写能直接回答这一章问题的要点编号；' + (whole ? '要点里没有、资料全文里有的，写进 quotes，每章最多 6 条，quote 逐字抄同一行里的 8 到 80 个字，claim 用一句话如实转述；' : 'quotes 留空；') +
+    '只是话题相近、回答不了问题的不要写，找不到就都留空。引用文字用「」，不要用英文双引号。\n' +
+    weak.map((x) => { const c = d.outline[x.n - 1]; return '第' + x.n + '章 ' + c.heading + '\n要回答：' + c.focus + '\n初步判断缺少：' + (x.missing || '未说明'); }).join('\n\n') +
+    '\n\n全部要点\n' + points + (whole ? '\n\n资料全文\n' + whole : '');
+}
+export type Lookup = { n: number; cards: number[]; quotes: { doc: number; line: number; claim: string; quote: string }[] };
+/** 编号必须存在，原文必须能在某一行里找到；doc 和 line 由代码定位，从 1 起 */
+export function parseLookup(data: any, chapters: number[], ids: number[], docs: UploadedDocumentContext[]): Lookup[] {
+  if (!Array.isArray(data?.found)) throw Error('没有给出补查结果');
+  const lines = docs.map((d) => d.fullText.split('\n').map(normalizeQuote));
+  return data.found.flatMap((x: any): Lookup[] => {
+    const n = Number(x?.n);
+    if (!chapters.includes(n - 1)) return [];
+    const quotes = (Array.isArray(x.quotes) ? x.quotes : []).slice(0, 6).flatMap((q: any) => {
+      const claim = str(q?.claim, 120);
+      const quote = str(q?.quote, 100);
+      const key = normalizeQuote(quote);
+      if (!claim || key.length < 6 || unsourcedNumbers(claim, docs, '').length) return [];
+      const doc = lines.findIndex((all) => all.some((l) => l.includes(key)));
+      return doc < 0 ? [] : [{ doc: doc + 1, line: lines[doc].findIndex((l) => l.includes(key)) + 1, claim, quote }];
+    });
+    const cards = [...new Set<number>((Array.isArray(x.cards) ? x.cards : []).map(Number))].filter((id) => ids.includes(id));
+    return cards.length || quotes.length ? [{ n, cards, quotes }] : [];
+  });
 }
 
 /** strict：选了 part 却没写收窄后的问题和结论，或没说缺什么，都退回重答 */
@@ -72,7 +109,7 @@ export function applySupport<T extends Outline>(d: T, support: Support[], unsour
     if (c.keep !== undefined) return { c, from: i, drop: false };
     // 没有核对结果时，也不能带着查不到出处的数字去写
     const claim = x && x.level !== 'full' ? clean(x.claim) : clean(c.claim ?? '');
-    if (x && x.level !== 'full') gaps.push({ topic: c.focus || c.heading, missing: x.missing || (x.level === 'none' ? '资料没有谈到' : '资料只够说明其中一部分') });
+    if (x && x.level !== 'full') gaps.push({ topic: c.heading || c.focus, missing: plainMissing(x) });
     if (!x || x.level === 'full') return { c: { ...c, claim: claim || undefined }, from: i, drop: false };
     // 撤不掉的章节也不能再按原来的结论去论证
     return { c: { ...c, heading: clean(x.heading) || c.heading, focus: clean(x.focus) || c.focus, claim: claim || undefined }, from: i, drop: x.level === 'none' };
@@ -202,6 +239,23 @@ export const settleCorrections = (verdicts: Verdict[], checked: Verdict[], whole
   });
 
 export type Edited = { removed: string[]; replaced: number; labelled: number; doubts: string[]; section: Section };
+/** 只剩“结论：”这类字样或标点时算空 */
+const solidText = (s: string) => (/[\p{L}\p{N}]/u.test(s.replace(/结论/g, '')) ? s : '');
+
+/** 章末结论被删空后，从留下的、已核对过的句子里重拟；章名若还写着被删的论断也一并改 */
+export function concludeRequest(heading: string, focus: string, units: Unit[], removed: string[]) {
+  return '返回单个 JSON 对象 {"from":[句子编号],"takeaway":"","heading":""}。重拟本章结论：原来的结论没有依据，已删掉。只根据下面留下的句子写一句具体的结论，不超过 120 字，from 写它出自哪几句；不添加句子里没有的内容，留下的句子回答不了本章的问题就如实说到哪一步，得不出结论时 takeaway 留空。' +
+    '章名里还写着已删掉的说法、留下的句子撑不住的，在 heading 里写改后的章名，不带序号；没有问题就留空。引用文字用「」，不要用英文双引号。\n章名：' + heading + '\n本章要回答：' + focus +
+    '\n已删掉的说法：' + removed.map((x) => '「' + x + '」').join('') + '\n留下的句子\n' + units.map((u) => '[' + u.n + '] ' + u.text).join('\n');
+}
+export function parseConclusion(data: any, units: Unit[], unsourced: (s: string) => boolean): { takeaway: string; heading: string } {
+  const from = (Array.isArray(data?.from) ? data.from : []).map(Number).filter((n: number) => units.some((u) => u.n === n));
+  const takeaway = solidText(str(data?.takeaway, 200));
+  const heading = str(data?.heading, 80);
+  if (!takeaway && !heading) throw Error('没有写出结论');
+  return { takeaway: from.length && !unsourced(takeaway) ? takeaway : '', heading: unsourced(heading) ? '' : heading };
+}
+
 /**
  * 按逐句核对的结论修改一章。whole 为假时只看过部分原文，没有依据的先记为疑点，留给全文核对。
  * 数字一律以代码为准：模型说有依据、改写后的句子或建议里，只要有资料里查不到的数字就删；
@@ -260,13 +314,14 @@ export function applySentences(section: Section, units: Unit[], verdicts: Verdic
     return text.trim() ? [...(labels.has(p + ':list') ? ['以下为' + LABEL + '：'] : []), text] : [];
   };
   const paragraphs = section.paragraphs.flatMap((x, p) => rewrite(p, x));
-  const bare = (x: string) => x.split('\n').every((l) => !l.trim() || HEADING.test(l));
+  // 整行加粗的也当小标题：底下的内容删空后，不留孤零零的“结论”
+  const bare = (x: string) => x.split('\n').every((l) => !l.trim() || HEADING.test(l) || /^\s*\*\*[^*]+\*\*[：:]?\s*$/.test(l));
   // 引出列表的那一句，列表删空后也不留
   const leads = (x: string, i: number) => !LABELLED.test(x) && /[：:]\s*$/.test(x) && result.removed.length > 0 && (paragraphs[i + 1] === undefined || HEADING.test(paragraphs[i + 1]));
   const solid = paragraphs.filter((x, i) => !leads(x, i));
   result.section = {
     paragraphs: solid.filter((x, i) => !bare(x) || (solid[i + 1] !== undefined && !bare(solid[i + 1]))),
-    takeaway: section.takeaway.trim() ? rewrite(-1, section.takeaway).join('') : '',
+    takeaway: solidText(section.takeaway.trim() ? rewrite(-1, section.takeaway).join('') : ''),
   };
   return result;
 }

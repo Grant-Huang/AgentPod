@@ -1005,7 +1005,10 @@ it('大纲依据核对：没有依据的章节撤掉，部分有依据的收窄�
   const { draft, gaps } = applySupport(d, support, bad);
   assert.deepEqual(draft.outline.map((c) => [c.heading, c.claim]), [['实验室现状', '实验室已有样品'], ['难点', '难点成立']]);
   assert.deepEqual(draft.hooks, [{ text: 'a', raise: 1, close: 2 }], '章号跟着变');
-  assert.deepEqual(gaps, [{ topic: '现状？', missing: '量产数据' }, { topic: '投资时间表？', missing: '时间表和预算' }]);
+  assert.deepEqual(gaps, [{ topic: '现状', missing: '量产数据' }, { topic: '投资时间表', missing: '时间表和预算' }]);
+  // 缺料说明给用户看，写作流程的用语换成大白话
+  const inner = [{ ...support[0], missing: '分到的依据推不出预定结论' }, { ...support[1], missing: '' }];
+  assert.deepEqual(applySupport(d, inner, bad).gaps.map((x) => x.missing), ['资料只够说明其中一部分', '资料没有谈到']);
   // 核对没做成时，也不带着查不到出处的数字去写
   assert.equal(applySupport(d, [], bad).draft.outline[1].claim, undefined);
   // 全都没有依据时至少留一章；沿用的旧章不动
@@ -1061,6 +1064,48 @@ it('按句替换：认不准是哪一句就不动，来源标注保留', () => {
   assert.match(applySentences(whole, sentenceUnits(whole), [], [], '', { whole: true, strict: true }).doubts[0], /长。」$/);
 });
 
+it('长资料判缺之前先查全文：找到的补进这一章再判，不误报资料不够', async (t) => {
+  let round = 0;
+  const fake = await fakeModel(t, '', [], (text) =>
+    text.includes('资料补查：') ? JSON.stringify({ found: [{ n: 2, cards: [1, 999], quotes: [{ claim: '两者偏好相同', quote: '评审和生成共享同一套偏好' }, { claim: '编的', quote: '资料里没有的一句原文' }] }] })
+    : text.includes('核对大纲依据：') && !round++ ? '{"chapters":[{"n":1,"support":"full"},{"n":2,"support":"none","missing":"没有实施步骤"}]}' : undefined);
+  const events: StreamEvent[] = [];
+  let checkpoint = '';
+  await runOnce(fake, { docs: [long], emit: (e) => events.push(e), save: (x) => (checkpoint = x) });
+  const look = fake.calls.find((c) => c.text.includes('资料补查：'))!;
+  assert.match(look.text, /第2章 [\s\S]*初步判断缺少：没有实施步骤[\s\S]*全部要点\n\[1\][\s\S]*第900行/);
+  const saved = JSON.parse(checkpoint.slice('chapters-v1\n'.length));
+  const added = saved.cards.at(-1);
+  assert.equal(added.claim, '两者偏好相同');
+  assert.ok(long.fullText.split('\n')[added.line - 1].includes(added.quote), '行号指向原文');
+  assert.ok(saved.outline[1].cards.includes(added.id) && !saved.outline[1].cards.includes(999));
+  assert.equal(saved.outline.length, 2);
+  assert.deepEqual(saved.gaps, []);
+  assert.doesNotMatch(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), /资料不够/);
+});
+
+it('章末结论被删空：按留下的句子重拟并改章名；重拟不成时不留空的结论', async (t) => {
+  const body = '评审和生成偏好相同。\n\n> 结论：市场一定会爆发。';
+  const run = async (conclusion: string | undefined) => {
+    const fake = await fakeModel(t, '', [], (text) => text.includes('重拟本章结论') ? conclusion ?? '{}'
+      : text.includes('逐句核对下面稿件') ? JSON.stringify({ sentences: draftSentences(text).map((x) => ({ n: x.n, kind: x.text.includes('爆发') ? 'none' : 'fact', quote: '评审和生成共享同一套偏好' })) })
+      : text.includes('只写第 1 章') ? body : undefined);
+    let checkpoint = '';
+    await runOnce(fake, { docs: [doc('d_mid', '评审和生成共享同一套偏好\n所以要用独立证据来校验结论')], save: (x) => (checkpoint = x) });
+    const d = JSON.parse(checkpoint.slice('chapters-v1\n'.length));
+    return [d.outline[0].heading, d.sections[0].takeaway];
+  };
+  assert.deepEqual(await run('{"from":[1],"takeaway":"评审和生成偏好相同，不能互相证明。","heading":"偏好相同"}'), ['偏好相同', '评审和生成偏好相同，不能互相证明。']);
+  // 带进资料没有的数字、或没写出自哪几句的不采用
+  assert.deepEqual(await run('{"from":[1],"takeaway":"2031 年会爆发。","heading":""}'), ['问题', '']);
+  assert.deepEqual(await run('{"from":[],"takeaway":"凭空一句。","heading":""}'), ['问题', '']);
+  assert.deepEqual(await run(undefined), ['问题', '']);
+  // “结论”小标题底下删空后，小标题也不留
+  const s = { paragraphs: ['前文照旧。', '**结论**', '市场一定会爆发。'], takeaway: '' };
+  const units = sentenceUnits(s);
+  assert.deepEqual(applySentences(s, units, units.map((u) => ({ n: u.n, kind: u.text.includes('爆发') ? 'none' as const : 'fact' as const, next: '' })), [short], '', { whole: true, strict: true }).section.paragraphs, ['前文照旧。']);
+});
+
 it('依据不够时写短，并说明缺什么；撤掉的章节续跑时不影响校验', async (t) => {
   assert.ok(wordsPerCard([short], 2) > wordsPerCard([short], 200));
   const fake = await fakeModel(t, '', [], (text) => text.includes('核对大纲依据：')
@@ -1069,7 +1114,7 @@ it('依据不够时写短，并说明缺什么；撤掉的章节续跑时不影�
   let checkpoint = '';
   await runOnce(fake, { emit: (e) => events.push(e), save: (x) => (checkpoint = x) });
   const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
-  assert.match(delta, /\*\*资料不够，没有写或只写了一部分\*\*\n- 给出办法：没有实施步骤\n/);
+  assert.match(delta, /\*\*资料不够，没有写或只写了一部分\*\*\n- 办法：没有实施步骤\n/);
   assert.match(delta, /资料里的依据只够写这么多/);
   assert.ok(!fake.calls.some((c) => c.text.includes('只写第 2 章')));
   assert.match(fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text, /评审要看证据/, '收窄后的主线交给写作');
