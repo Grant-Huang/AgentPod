@@ -1,0 +1,21 @@
+{
+  "route_id": "wire-harness", "revision": "1", "start": "cut",
+  "status": "simulated", "complete": true,
+  "nodes": [
+    {"id":"cut","title":"裁线"},
+    {"id":"crimp","title":"端子压接"},
+    {"id":"test","title":"导通检测","detail":"返工后必须复检"},
+    {"id":"hold","title":"隔离"},
+    {"id":"rework","title":"更换端子","detail":"禁用被隔离批次"},
+    {"id":"release","title":"放行"}
+  ],
+  "edges": [
+    {"from":"cut","to":"crimp","label":"合格端子","kind":"main"},
+    {"from":"crimp","to":"hold","label":"抽样不合格","kind":"optional"},
+    {"from":"crimp","to":"test","label":"送检","kind":"main"},
+    {"from":"test","to":"hold","label":"导通不合格","kind":"feedback"},
+    {"from":"hold","to":"rework","label":"返工","kind":"main"},
+    {"from":"rework","to":"test","label":"必须复检","kind":"feedback"},
+    {"from":"test","to":"release","label":"合格且无质量冻结","kind":"main"}
+  ]
+}

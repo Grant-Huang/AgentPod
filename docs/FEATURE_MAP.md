@@ -293,3 +293,5 @@
 设备列表由 server/desktopDeviceList.ts、server/desktopEquipment.ts 按产出契约匹配读取，并校验运行标识与分页水位，见 tests/desktop-equipment.test.ts、tests/world-query-harness.test.ts。server/desktopDecisions.ts、server/desktopDesigner.ts 对明确移除且候选仍含目标的情况从旧规格按名称移除，再执行完整守卫与核验，见 tests/desktop-spec.test.ts。现场待验。
 
 W2 历史裁剪保留无法判定的用户原话，首次与重试都计入预算，必要内容超限不推理。见 tests/desktop-spec.test.ts。
+
+独立工艺图复用 World 只读查询和 SVG 关系布局，正式批准路线和线束仿真分别核验。见[接入验收清单](DEPLOYMENT_TEST_CHECKLIST.md#已批准-svg-工艺路线现场核验)及 scripts/check-process-route.ts。
