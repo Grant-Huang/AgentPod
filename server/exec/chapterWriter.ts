@@ -12,8 +12,8 @@ import {
   assignOnce, chainText, chapterContractText, contractRequest, contractProblems, fitWords, lengthNote, missingTopics, pieceCounts, pieceFloor, lengthRequest,
   parseChapterContract, parseContract, parseReverse, structureRules, type ChapterContract, type OutlineContract,
 } from './outlineContract.ts';
-import { applyCuts, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints } from './polish.ts';
-import { factNote, factProblem, factRequest, mustRemove, parseFacts, type Doubt, type FactResult } from './factCheck.ts';
+import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped } from './polish.ts';
+import { factNote, factProblem, factRequest, mustRemove, parseFacts, type Doubt, type FactIssue, type FactResult } from './factCheck.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { buildManifest } from './evidenceManifest.ts';
@@ -775,6 +775,7 @@ export async function writeChapters(p: {
             : label.startsWith('绘制') ? '，未得到可用的图'
             : label.startsWith('缝合') ? '，保留原有过渡'
             : label.startsWith('精简') ? '，不做精简'
+            : label.startsWith('修补') ? '，保留删句后的原样'
             : label.startsWith('全文核对') && label.includes('重试') ? '，本次核对未完成'
             : label.startsWith('建立逻辑关系') ? '，不使用逻辑关系'
             : label.startsWith('补齐大纲覆盖') || label.startsWith('按审核意见') ? '，沿用原大纲'
@@ -826,6 +827,8 @@ export async function writeChapters(p: {
     doubts: (saved.doubts ?? []) as Doubt[],
     factsDone: Boolean(saved.factsDone),
     summarized: Boolean(saved.summarized),
+    /** 删掉的句子，等着检查上下文有没有断开；检查完清空 */
+    dropped: (saved.dropped ?? []) as Dropped[],
     previous: saved.previous as Previous | undefined,
   };
   const old = state.previous;
@@ -1191,7 +1194,7 @@ export async function writeChapters(p: {
       '只写第 ' + (i + 1) + ' 章 ' + c.heading + '，' + c.focus + (expandTo ? '，扩写到约 ' + expandTo + ' 字，' : now ? '，' : '，约 ' + target + ' 字，') +
       '不超过 ' + Math.max(plan.chapterWords, Math.round(expandTo * 1.2)) +
       ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句，不超过 120 字。不要输出 JSON。' +
-      '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”这类写作过程的话，也不要出现 L123 这类行号和“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
+      '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”“原文未标注说话人”这类写作过程的话，也不要出现 L123 这类行号和“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
       (docs.length ? '资料里没有的具体数字、日期、事件和案例一律不写，依据不够就写短，不凑字数；' : '') + '直接讲观点，不必反复写“原文指出”。' +
       (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。用户要的图由系统据此另行绘制，正文里不要写 SVG、HTML 或 Mermaid 代码，也不要写“如下图所示”。' : '') +
       '\n' + chapterContractText(draft, i);
@@ -1435,22 +1438,32 @@ export async function writeChapters(p: {
           // 在全文里找到依据的疑点不再列入交付说明；模型没有裁定的照旧保留
           state.doubts = [...state.doubts.filter((_, k) => !first.cleared.includes(k + 1)), ...first.unproven];
           for (const i of open) if (!auditStopped) await reworkSection(i, first.issues.filter((x) => x.chapter === i).map(factProblem));
-          const pending = state.doubts.filter((x) => open.includes(x.chapter)).slice(0, 40);
-          const again = open.length && !auditStopped ? await check('全文核对（复查修改）', open, pending) : null;
-          // 复查没做成时，只处理原句还留在稿件里的
-          const left = again?.issues ?? first.issues.filter((x) => open.includes(x.chapter) &&
-            normalizeQuote(bodyText(current.sections[x.chapter])).includes(normalizeQuote(x.text)));
+          // 证据没核实到的意见不能直接照改，但也不能只写进说明：复查时带上这些章节，再要一次逐字证据
+          const recheck = [...new Set([...open, ...first.unproven.map((x) => x.chapter).filter((i) => !locked(i))])].sort((a, b) => a - b);
+          const pending = state.doubts.filter((x) => recheck.includes(x.chapter)).slice(0, 40);
+          const again = recheck.length && !auditStopped ? await check('全文核对（复查修改）', recheck, pending) : null;
+          const before = current.sections.map(bodyText);
+          // 复查才查实的章节还没改过，先改一次，不直接删句
+          const late = recheck.filter((i) => !open.includes(i) && again?.issues.some((x) => x.chapter === i));
+          for (const i of late) if (!auditStopped) await reworkSection(i, again!.issues.filter((x) => x.chapter === i).map(factProblem));
+          const still = (x: FactIssue) => normalizeQuote(bodyText(current.sections[x.chapter])).includes(normalizeQuote(x.text));
+          // 改后没有再核对过的（复查没做成，或复查后才改的），只处理原句还留在稿件里的
+          const left = again
+            ? again.issues.filter((x) => !late.includes(x.chapter) || still(x))
+            : first.issues.filter((x) => open.includes(x.chapter) && still(x));
           state.doubts = [
             ...state.doubts.filter((x) => !again?.cleared.includes(pending.indexOf(x) + 1)),
             ...(again?.unproven ?? []).filter((x) => !state.doubts.some((y) => y.chapter === x.chapter && y.text === x.text)),
           ];
-          const before = current.sections.map(bodyText);
           const removed = left.filter((x) => mustRemove(x) && !locked(x.chapter) && dropClaims(current.sections[x.chapter], [x.text]) > 0);
+          state.dropped.push(...removed.map((x) => ({ chapter: x.chapter, text: x.text })));
           // 疑点引用的句子刚被删掉，就不必再请用户核对
           state.doubts = state.doubts.filter((x) => !quotesDropped(x.text, before[x.chapter], bodyText(current.sections[x.chapter])));
           const stuck = [...first.issues.filter((x) => locked(x.chapter)), ...left.filter((x) => !removed.includes(x))];
-          state.reviewed.push('全文核对查出 ' + first.issues.length + ' 处问题' +
+          const found = first.issues.length + (again?.issues.filter((x) => late.includes(x.chapter)).length ?? 0);
+          state.reviewed.push('全文核对查出 ' + found + ' 处问题' +
             (open.length ? '，修改了第 ' + open.map((i) => i + 1).join('、') + ' 章' + (again ? '并复查' : '（未能复查）') : '') +
+            (late.length ? '，复查时又查实并修改了第 ' + late.map((i) => i + 1).join('、') + ' 章' : '') +
             (removed.length ? '；改后仍站不住、已从成稿删掉：' + removed.map(factNote).join('、') : '') +
             (stuck.length ? '；没有解决，使用前请核对：' + stuck.map(factNote).join('、') : '') +
             (first.cleared.length ? '；逐章审核的疑点中有 ' + first.cleared.length + ' 处在全文里找到了依据，已排除' : ''));
@@ -1515,14 +1528,41 @@ export async function writeChapters(p: {
             const next = copy();
             return { ...applyCuts(o, next, allowance, locked, spare), sections: next };
           },
-          () => null as { sentences: number; words: number; sections: Body[] } | null,
+          () => null as { sentences: number; words: number; dropped: Dropped[]; sections: Body[] } | null,
         ), null);
         if (cut?.sentences) {
           draft.sections = cut.sections;
+          state.dropped.push(...cut.dropped);
           state.reviewed.push('删去 ' + cut.sentences + ' 句重复或空话，约 ' + cut.words + ' 字');
         }
       }
       state.trimmed = true;
+      save();
+    }
+    // 删句由代码执行，不看上下文：删完让模型找出后文还在指代已删内容的句子，逐句改写
+    if (state.dropped.length && !auditStopped) {
+      const touched = [...new Set(state.dropped.map((x) => x.chapter))].sort((a, b) => a - b);
+      const mended = await optional(ask(
+        sectionReviewer,
+        '修补删句后的断点',
+        '返回单个 JSON 对象 {"edits":[{"n":1,"old":"成稿里断开的那一句，逐字复制","new":"改写后的这一句"}]}。下面各章刚删掉了几句话，检查剩下的正文有没有断开：' +
+          '用“第三种”“这个二分法”“上述几点”等指代已删内容的，或承接词没有着落的，只改写那一句，让读者不看被删的话也能读懂。' +
+          '不要恢复被删的内容，不加新的事实、数字、序号和引语，保留限定词；没有断开就返回空数组，最多 12 处。\n' +
+          touched.map((i) => '第' + (i + 1) + '章\n已删掉：' + state.dropped.filter((x) => x.chapter === i).map((x) => '「' + x.text + '」').join('；') +
+            '\n现在的正文\n' + current.sections[i].paragraphs.join('\n')).join('\n\n'),
+        3000,
+        (o) => {
+          if (!Array.isArray(o.edits)) throw Error('缺少 edits');
+          const next = copy();
+          return { changed: applyMends(o, next, state.dropped), sections: next };
+        },
+        () => null as { changed: number; sections: Body[] } | null,
+      ), null);
+      if (mended?.changed) {
+        draft.sections = mended.sections;
+        state.reviewed.push('修补了 ' + mended.changed + ' 处删句后断开的上下文');
+      } else if (!mended) state.reviewed.push('删句后的上下文未能检查，第 ' + touched.map((i) => i + 1).join('、') + ' 章请通读一遍');
+      state.dropped = [];
       save();
     }
     // 返工和缝合可能又把某一篇写短：定稿前再核对一次，扩写后照样复审，变差或没变长就退回
@@ -1534,6 +1574,22 @@ export async function writeChapters(p: {
         if (wordsOf(i) < before) current.sections[i] = first;
         state.reviewed.push('第 ' + (i + 1) + ' 章因篇幅不足' + (wordsOf(i) > before ? outcome : '扩写，未成功，保留原稿'));
       });
+  }
+  // 写作备注不属于成稿：从正文去掉，内容改写进交付说明，归属存疑的仍让用户知道
+  const notes = draft.sections.flatMap((s, i) => {
+    if (current.outline[i].keep !== undefined) return [];
+    const parts = s.paragraphs.map(stripNotes);
+    const end = stripNotes(s.takeaway);
+    const found = [...parts.flatMap((x) => x.notes), ...end.notes];
+    if (found.length) {
+      s.paragraphs = parts.map((x) => x.text).filter((x) => x.trim());
+      s.takeaway = end.text;
+    }
+    return found.map((x) => '第 ' + (i + 1) + ' 章「' + x + '」');
+  });
+  if (notes.length) {
+    state.reviewed.push('正文里的写作备注已去掉，涉及的归属请核对：' + notes.join('、'));
+    save();
   }
   const formats: FileFormat[] = [plan.format, ...(plan.extras ?? [])];
   // Word 和演示文稿放不了这种图，用步骤文字；只要有一种格式能放就画
