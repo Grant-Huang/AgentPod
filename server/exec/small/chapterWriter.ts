@@ -1188,9 +1188,9 @@ export async function writeChapters(p: {
     );
     // 按审核意见修改时带上当前稿件：否则模型看不到要改的句子，还会冲掉前一轮已改好的内容
     const now = feedback ? draft.sections[i] : undefined;
-    // 小模型版：实测 35B 会写到目标的 1.5～2 倍。目标按八成给，上限也贴着本章目标，不用全篇统一的宽上限
-    const wanted = internal && plan.asked ? Math.round(target * 0.8) : target;
-    const ceiling = internal ? Math.round(Math.max(target, expandTo) * (plan.asked && !expandTo ? 1 : 1.2)) : Math.max(plan.chapterWords, Math.round(expandTo * 1.2));
+    // 小模型版：实测 35B 会写到目标的 1.5～2 倍。上限贴着本章目标，不用全篇统一的宽上限；目标给九成。压到八成、上限不留余量时会少写近三成，超长的由定稿前的压缩处理
+    const wanted = internal && plan.asked ? Math.round(target * 0.9) : target;
+    const ceiling = internal ? Math.round(Math.max(target, expandTo) * (plan.asked && !expandTo ? 1.1 : 1.2)) : Math.max(plan.chapterWords, Math.round(expandTo * 1.2));
     const manuscript = now
       ? [...now.paragraphs, now.takeaway && '> 结论：' + now.takeaway, now.flow.length > 1 ? '图示：' + now.flow.join(' → ') : ''].filter(Boolean).join('\n\n')
       : '';

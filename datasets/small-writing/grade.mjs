@@ -60,7 +60,8 @@ export function grade(test, text) {
   // —— 订单交付、物料库存 ——
   const num = (n, unit) => new RegExp('(?<![\\d.,])' + esc(n) + '(?:\\.0+)?\\s*(?:' + unit + '|\\|)');
   Object.assign(checks, {
-    onTime: () => has(s, rateRe(t.onTime)) || '没有写对整体按期率 ' + pct(t.onTime) + '%',
+    // 按期率除不尽，写成取整的“约 54%”也算对
+    onTime: () => has(s, rateRe(t.onTime)) || has(s, /按期/, new RegExp('(?<![\\d.])' + Math.round(t.onTime * 100) + '\\s*%')) || '没有写对整体按期率 ' + pct(t.onTime) + '%',
     customers: () => { const m = missing(t.customers, (x) => has(near, x.key, rateRe(x.rate))); return !m.length || '客户按期率缺或错：' + m.map((x) => x.key + ' ' + pct(x.rate) + '%').join('、'); },
     overdue: () => { const m = missing(t.overdue, (x) => has(near, x.id, num(x.days, '天|日'))); return !m.length || '逾期未完成的订单或天数缺或错：' + m.map((x) => x.id + ' ' + x.days + ' 天').join('、'); },
     left: () => { const m = missing(t.overdue, (x) => has(near, x.id, num(x.left, '件'))); return !m.length || '逾期订单的未完成件数缺或错：' + m.map((x) => x.id + ' ' + x.left + ' 件').join('、'); },

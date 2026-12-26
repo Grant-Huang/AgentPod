@@ -1,8 +1,9 @@
 /**
  * 原写作流程与小模型写作流程的对照：同一道题、同一组模型、同一份虚构数据，依次跑两侧，代码检查事实。
  *
- *   node datasets/small-writing/run.mjs --url <兼容接口>/v1 --model <写作模型> --review <服务商>/<审核模型> [--cases a,b] [--flows default,small] [--rounds 1] [--out 目录]
+ *   node datasets/small-writing/run.mjs --url <兼容接口>/v1 --model <写作模型> --review <服务商>/<审核模型> [--cases a,b] [--flows default,small] [--rounds 1] [--out 目录] [--stop-after 分钟]
  *
+ * --out 里已有结果的题目、流程、轮次不再重跑；--stop-after 到时间后跑完手上这份就停，再次运行接着跑。要重测就换一个目录。
  * 密钥沿用服务端的环境变量（见 README“密钥与环境变量配置”）。成稿和 results.json 写到 --out，不进版本库。
  */
 import fs from 'node:fs';
@@ -13,7 +14,7 @@ import { startWorld } from './world.mjs';
 import { grade } from './grade.mjs';
 
 const { values: v } = parseArgs({ options: { url: { type: 'string' }, model: { type: 'string' }, review: { type: 'string' }, cases: { type: 'string' },
-  flows: { type: 'string', default: 'default,small' }, rounds: { type: 'string', default: '1' }, out: { type: 'string', default: 'small-writing-out' }, window: { type: 'string', default: '131072' } } });
+  flows: { type: 'string', default: 'default,small' }, rounds: { type: 'string', default: '1' }, out: { type: 'string', default: 'small-writing-out' }, window: { type: 'string', default: '131072' }, 'stop-after': { type: 'string', default: '0' } } });
 if (!v.url || !v.model || !v.review?.includes('/')) throw Error('需要 --url、--model 和 --review 服务商/模型');
 const here = import.meta.dirname;
 const repo = path.resolve(here, '../..');
@@ -87,18 +88,24 @@ async function once(test, flow, round) {
   return row;
 }
 
+const begun = Date.now();
+const timeUp = () => Number(v['stop-after']) > 0 && Date.now() - begun > Number(v['stop-after']) * 60_000;
+let left = 0;
 try {
   for (let round = 1; round <= Number(v.rounds); round++) for (const [i, test] of cases.entries()) {
     const flows = v.flows.split(',');
     // 轮换先后，避免总是同一侧先跑（服务端缓存、负载会随时间变）
     for (const flow of (i + round) % 2 ? flows : flows.toReversed()) {
+      // 失败的结果也算数，不重跑到成功为止，否则成绩会偏好
+      if (results.some((r) => r.case === test.id && r.flow === flow && r.round === round)) continue;
+      if (timeUp()) { left++; continue; }
       const row = await once(test, flow, round).catch((e) => ({ case: test.id, flow, round, state: 'failed', error: String(e), passed: 0, total: test.checks.length, results: [] }));
-      const at = results.findIndex((r) => r.case === row.case && r.flow === row.flow && r.round === row.round);
-      if (at >= 0) results[at] = row; else results.push(row);
+      results.push(row);
       fs.writeFileSync(file, JSON.stringify(results, null, 1));
       console.log('结果', JSON.stringify(row));
     }
   }
+  if (left) console.log('还有 ' + left + ' 份没跑，再次运行接着跑');
   console.table(results.map((r) => ({ 题: r.case, 流程: r.flow, 状态: r.state, 事实: r.passed + '/' + r.total, 格式: r.format, 分钟: r.minutes, Token: r.tokens })));
 } finally {
   relay.close();

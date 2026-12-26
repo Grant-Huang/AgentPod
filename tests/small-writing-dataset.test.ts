@@ -50,6 +50,8 @@ it('订单交付、物料库存：写对的全过，写错的逐项指出', () =
   const failed = (id: string, text: string) => grade(find(id), text).results.filter((r: Result) => !r.ok).map((r: Result) => r.id);
   const delivery = '整体按期率 53.85%。CUST-EAST 为 60%，CUST-NORTH 为 20%，CUST-SOUTH 为 100%。\n| SO-6105 | 3 天 | 140 件 |\n| SO-6110 | 7 天 | 16 件 |\n| SO-6111 | 1 天 | 150 件 |\nSO-6106、SO-6116 没到交期。';
   assert.deepEqual(failed('delivery', delivery), []);
+  assert.deepEqual(failed('delivery', delivery.replace('53.85%', '约 54%')), []);
+  assert.deepEqual(failed('delivery', delivery.replace('53.85%', '约 46%')), ['onTime']);
   assert.deepEqual(failed('delivery', delivery.replace('53.85', '43.75').replace('16 件', '304 件').replace('SO-6106、', 'SO-6106 已逾期，')), ['onTime', 'left', 'notDue']);
   const stock = 'MAT-202、MAT-205、MAT-206 低于安全库存。\n' + truth('stock').cover.map((x: { id: string; days: number }) => '| ' + x.id + ' | ' + x.days + ' 天 |').join('\n') + '\nMAT-202、MAT-207 会在到货前用完。\nMAT-209 没有日用量，算不出来。';
   assert.deepEqual(failed('stock', stock), []);
