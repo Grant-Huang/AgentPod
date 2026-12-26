@@ -19,7 +19,7 @@ import {
 } from '../../src/shared/scenarioShiftCapacity.ts';
 
 /** 声明「这项查询返回的就是班次产能试算快照」的契约标识（卡片 operation.produces 的值） */
-export const SHIFT_CAPACITY_SNAPSHOT_CONTRACT = 'shift_capacity_snapshot@1';
+export const SHIFT_CAPACITY_SNAPSHOT_CONTRACT = 'shift_capacity_snapshot@2';
 
 /** 一次分析里最多保留的快照数；超过就挤掉最早的，防止账本无限增长 */
 const MAX_SNAPSHOTS = 8;

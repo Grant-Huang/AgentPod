@@ -17,7 +17,7 @@ export const MAX_ROWS = 1000;
 /** 续页总时长。桌面桥接 30 秒超时，留出首页读取和渲染的余量。 */
 export const PAGE_BUDGET_MS = 15_000;
 
-type Args = Record<string, string | number | boolean | string[]>;
+export type Args = Record<string, string | number | boolean | string[]>;
 interface Page {
   data: Record<string, unknown>;
   truncated?: boolean;
@@ -39,14 +39,14 @@ export const manifestListKey = (m: DesktopManifest, worldId: string, operationId
   pagedListKey(m.blocks, worldId, operationId, args);
 
 /** 来源用来说明“还有没有更多”的字段，与 desktopBlockCore.js 的 moreInfo 一致；合并各页时必须整组跟随最后一页 */
-const MORE_FIELD = /^(?:next_(?:cursor|offset|after_\w+)|has_more|truncated)$/;
+const MORE_FIELD = /^(?:next_(?:cursor|offset|after(?:_\w+)?)|has_more|truncated)$/;
 const dropMore = (data: Record<string, unknown>) => {
   for (const k of Object.keys(data)) if (MORE_FIELD.test(k)) delete data[k];
 };
 
-/** 同一水位的判据：来源会话、公开指纹，以及来源自己给出的运行与提交位置。 */
+/** 同一水位的判据：来源会话、公开指纹，以及来源自己给出的截面时刻与事件位置。 */
 const watermark = (p: Page) =>
-  JSON.stringify([p.readSession, p.sourceFingerprint, p.data.run_id, p.data.committed_minute, p.data.event_cursor]);
+  JSON.stringify([p.readSession, p.sourceFingerprint, p.data.snapshot_time, p.data.event_cursor]);
 
 /**
  * 按偏移续页时要回传的水位锚点。来源声明了 `at_<字段>` 参数、首页又给出同名字段时，续页原样带上，

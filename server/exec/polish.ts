@@ -132,7 +132,7 @@ export function dropClaims(section: Section, claims: string[]): number {
  * 只删叙述段里完整的一句；首段、末段、带限定的、引出下文的、被下一句承接的都不删；每章至多删 15%。
  */
 export function applyCuts(data: any, sections: Section[], allowance: number, locked: (i: number) => boolean, groups: { chapters: number[]; spare: number }[] = []) {
-  const result = { sentences: 0, words: 0 };
+  const result = { sentences: 0, words: 0, dropped: [] as Dropped[] };
   const left = sections.map((s) => countEffectiveWords(s.paragraphs.join('\n')) * 0.15);
   for (const cut of Array.isArray(data?.cuts) ? data.cuts.slice(0, 60) : []) {
     const i = Number(cut?.n) - 1;
@@ -157,9 +157,55 @@ export function applyCuts(data: any, sections: Section[], allowance: number, loc
     left[i] -= words;
     if (group) group.spare -= words;
     result.sentences++;
+    result.dropped.push({ chapter: i, text: sentence });
     result.words += words;
   }
   return result;
+}
+
+/** 从成稿里删掉的一句；chapter 从 0 起 */
+export type Dropped = { chapter: number; text: string };
+const all = (s: string, pattern: RegExp) => (s.match(pattern) ?? []).sort().join('|');
+
+/**
+ * 删句之后修补断开的上下文（例如后文还在说“第三种思路”，介绍它的那句已经删了），返回改了几处。
+ * 只改删过句子的章节里的叙述句；冒出新数字、新序号、改动引文或来源标注、丢了限定、把删掉的话写回来的都不采用。
+ */
+export function applyMends(data: any, sections: Section[], dropped: Dropped[]): number {
+  let changed = 0;
+  for (const edit of Array.isArray(data?.edits) ? data.edits.slice(0, 12) : []) {
+    const i = Number(edit?.n) - 1;
+    const old = text(edit?.old, 600);
+    const next = text(edit?.new, 1000);
+    const gone = dropped.filter((x) => x.chapter === i).map((x) => normalizeQuote(x.text)).filter((x) => x.length >= 6);
+    const section = sections[i];
+    if (!section || !gone.length || old.length < 6 || !next || next === old || next.includes('\n')) continue;
+    if (next.length < old.length * 0.3 || next.length > old.length * 1.5 + 40) continue;
+    const at = section.paragraphs.flatMap((p, k) => (plain(p) && p.includes(old) ? [k] : []));
+    // 出现不止一次时分不清该改哪一处
+    if (at.length !== 1 || section.paragraphs[at[0]].split(old).length !== 2) continue;
+    const ordinals = next.match(/第\s*[一二两三四五六七八九十\d]+/g) ?? [];
+    if (ordinals.some((x) => !old.includes(x)) || [...numbers(next)].some((x) => !numbers(old).has(x))) continue;
+    if (all(next, /「[^」]*」|“[^”]*”|\[资料\d+\]/g) !== all(old, /「[^」]*」|“[^”]*”|\[资料\d+\]/g)) continue;
+    if ((HEDGE.test(old) && !HEDGE.test(next)) || gone.some((x) => normalizeQuote(next).includes(x))) continue;
+    section.paragraphs[at[0]] = section.paragraphs[at[0]].replace(old, () => next);
+    changed++;
+  }
+  return changed;
+}
+
+/** 括号里交代资料情况的写作备注，例如“（原文未标注说话人，据上下文推断）”；不属于成稿 */
+const NOTE = /(?:原文|资料|引文|引用|材料|附件|节选)[^（）()]{0,12}(?:未标注|没有标注|没标|未标明|没有标明|未注明)|(?:据|根据|靠|由)上下文推断/;
+/** 去掉写作备注，返回处理后的文字和去掉的备注；代码块不动 */
+export function stripNotes(s: string): { text: string; notes: string[] } {
+  const notes: string[] = [];
+  if (/^\s*(?:`{2,}|~{3,})/.test(s)) return { text: s, notes };
+  const out = s.replace(/（([^（）]{4,100})）|\(([^()]{4,100})\)/g, (whole, a?: string, b?: string) => {
+    if (!NOTE.test(a ?? b ?? '')) return whole;
+    notes.push((a ?? b)!.replace(/[。.]$/, ''));
+    return '';
+  });
+  return { text: out, notes };
 }
 
 /** 一章的全部文字：各段加结论 */

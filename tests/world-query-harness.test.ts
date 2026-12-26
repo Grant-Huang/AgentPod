@@ -124,13 +124,12 @@ describe('world_query 在主循环里的接线', () => {
     } finally { reg.activeSize = original; ep.close(); }
   });
 
-  for (const mode of ['canonical', 'external', 'long', 'disabled', 'bound', 'missing', 'conflict']) it(mode + ' C2 同源概览与区间分页关联，保留编号、真实名称与缺口，草稿重开可撤销，零模型', async () => {
+  for (const mode of ['canonical', 'live', 'external', 'long', 'disabled', 'required']) it(mode + ' C2 按契约读总览全部分页，保留编号、真实名称与缺口，草稿重开可撤销，零模型', async () => {
     const { handleUserMessage } = await import('../server/exec/orchestrator.ts');
     const { decodeDescribe } = await import('../server/world/wire.ts');
     const { reduceMessageWithStreamEvent } = await import('../src/shared/chatStreamReducer.ts');
-    const [overviewId, intervalsId] = mode === 'external'
-      ? ['plant_b.device_summary', 'plant_b.device_states'] // 契约相同、编号完全不同的来源
-      : ['mes.equipment.read_overview', 'mes.equipment.read_state_intervals'];
+    // external：契约相同、编号完全不同的来源；live：同一契约的实时来源，没有运行编号和提交标记
+    const overviewId = mode === 'external' ? 'plant_b.device_summary' : 'mes.equipment.read_overview';
     const padding = mode === 'long' ? Array.from({ length: 90 }, (_, i) => 'extra.' + i) : [];
     const ep = await scriptedModel([]);
     const events: StreamEvent[] = [];
@@ -139,15 +138,12 @@ describe('world_query 在主循环里的接线', () => {
       access_mode: 'read_only', object_types: [], event_kinds: [], snapshot_consistency: 'per_source', actions: [],
       card_version: '1.2', card_revision: 'r1', domain: { id: 'lab', label: '测试' },
       source: { system: 'source', label: 'MES', version: '1', mapping_version: '1' },
-      identifiers: [], operations: [...padding, overviewId, intervalsId].map(id => ({
+      identifiers: [], operations: [...padding, overviewId].map(id => ({
         id, label: id, capability: 'equipment', kind: 'query',
-        ...(id === overviewId ? { produces: 'equipment_overview@1' } : id === intervalsId ? { produces: 'equipment_state_intervals@1' } : {}),
-        status: mode === 'disabled' && id === intervalsId ? 'not_connected' : 'enabled',
-        tool: id === overviewId ? 'read_equipment_overview' : id === intervalsId ? 'read_equipment_state_intervals' : id,
-        parameters: [...(['bound','missing','conflict'].includes(mode) ? [{
-          name: 'run_id', type: 'string', required: true,
-          ...(mode === 'missing' ? {} : { enum: [mode === 'conflict' && id === intervalsId ? 'other' : 'r'] }),
-        }] : []), { name: 'from_minute', type: 'integer', required: true },
+        ...(id === overviewId ? { produces: 'equipment_overview@2' } : {}),
+        status: mode === 'disabled' && id === overviewId ? 'not_connected' : 'enabled',
+        tool: id === overviewId ? 'read_equipment_overview' : id,
+        parameters: [{ name: 'from', type: 'string', ...(mode === 'required' ? { required: true } : {}) },
           { name: 'limit', type: 'integer' }, { name: 'cursor', type: 'string' }],
       })),
     } });
@@ -156,18 +152,15 @@ describe('world_query 在主循环里的接线', () => {
       async observe() { throw Error('unexpected'); },
       async query({ operation, arguments: args }) {
         calls.push(operation);
-        const overview = operation === overviewId;
-        assert.equal(args.run_id, mode === 'bound' ? 'r' : undefined);
-        assert.equal(args.from_minute, overview ? 0 : 59);
-        const items = overview
-          ? args.cursor ? [{ equipment_id: 'E2', equipment_name: '钻床', work_center_id: 'WC' }]
-            : [{ equipment_id: 'E1', equipment_type: '车床', line_id: 'L1' }]
-          : args.cursor ? [{ equipment_id: 'E1', start_minute: 60, end_minute: null, ongoing: true, state: 'idle' }]
-            : [{ equipment_id: 'E2', start_minute: 10, end_minute: 60, ongoing: false, state: 'running' }];
-        return { operation, truncated: false, timeContext: { kind: 'run', timelineVersion: 'v1',
-          committedMinute: 60, coverage: { consistency_token: 'v1:7:1:60' } },
-          data: { ok: true, run_id: 'r', committed_minute: 60, event_cursor: 7, time_base: 'run_virtual_minute',
-            from_minute: args.from_minute, to_minute: 61, items, next_cursor: args.cursor ? null : 'next' } };
+        assert.equal(args.from, undefined); // 时间窗由来源取默认值
+        const items = args.cursor
+          ? [{ equipment_id: 'E2', equipment_name: '钻床', work_center_id: 'WC', current_state: null }]
+          : [{ equipment_id: 'E1', equipment_type: '车床', line_id: 'L1', current_state: 'idle' }];
+        return { operation, truncated: false, timeBase: 'rfc3339', timeContext: mode === 'live'
+          ? { kind: 'live_source', capturedAt: '2026-12-24T23:00:05Z' }
+          : { kind: 'run', timelineVersion: 'v1', committedMinute: 60, coverage: { consistency_token: 'v1:7:1:60' } },
+          data: { snapshot_time: '2026-12-24T15:00:00-08:00', event_cursor: 7,
+            from: '2026-12-24T00:00:00-08:00', to: '2026-12-24T15:01:00-08:00', items, next_cursor: args.cursor ? null : 'next' } };
       },
       async close() {},
     } });
@@ -183,23 +176,25 @@ describe('world_query 在主循环里的接线', () => {
         },
         emit: (e: StreamEvent) => events.push(e),
       });
-      if (mode === 'disabled' || mode === 'missing' || mode === 'conflict') {
-        if (mode !== 'disabled') assert.match(JSON.stringify(events), /run_id/);
+      if (mode === 'disabled' || mode === 'required') {
+        assert.match(JSON.stringify(events), /未提供可直接读取的设备清单或设备总览/);
         assert.deepEqual(calls, []);
         assert.equal(ep.bodies.length, 0);
         assert.ok(!events.some(e => e.type === 'a2ui_surface'));
         return;
       }
-      assert.deepEqual(calls, [overviewId, overviewId, intervalsId, intervalsId], JSON.stringify(events));
+      assert.deepEqual(calls, [overviewId, overviewId], JSON.stringify(events));
       const message = events.reduce<import('../src/shared/types.ts').ChatMessage>(
         (m,e) => reduceMessageWithStreamEvent(m,e), { id: 'answer', role: 'assistant', content: '', createdAt: new Date().toISOString() });
+      // 时刻写法相同，仿真必须写明；实时来源不加标注
+      assert.ok(message.content.includes('数据时间：2026-12-24 15:00 -08:00' + (mode === 'live' ? '。' : '（仿真）。')), message.content);
       const table = message.surfaces?.[0].components[0];
       assert.ok(table?.kind === 'table', JSON.stringify(events));
       assert.deepEqual(table.rows, [
         { 设备编号: 'E1', 设备名称: '未提供', 当前状态: 'idle', 所属产线: 'L1' },
         { 设备编号: 'E2', 设备名称: '钻床', 当前状态: '未提供', 所属产线: '未提供' },
       ]);
-      assert.deepEqual(message.traces?.map(t => t.kind), ['route', ...Array(mode === 'long' ? 7 : 5).fill('world')]);
+      assert.deepEqual(message.traces?.map(t => t.kind), ['route', ...Array(mode === 'long' ? 4 : 3).fill('world')]);
       assert.equal(ep.bodies.length, 0);
       const { DraftStore } = await import('../server/componentDraft.ts');
       const file = path.join(dir, mode + '-joined.json');
@@ -211,28 +206,28 @@ describe('world_query 在主循环里的接线', () => {
     } finally { ep.close(); resetWorldRegistryForTests(); }
   });
 
-  for (const broken of [false, true]) it((broken ? '状态区间读不完整时退回设备清单，状态留空' : '同时有清单与总览时优先给出当前状态') + '（按契约匹配）', async () => {
+  for (const broken of [false, true]) it((broken ? '总览读不完整时退回设备清单，状态留空' : '同时有清单与总览时优先给出当前状态') + '（按契约匹配）', async () => {
     const { desktopDeviceList } = await import('../server/desktopDeviceList.ts');
     const { decodeDescribe } = await import('../server/world/wire.ts');
     const events: StreamEvent[] = [];
     const op = (id: string, produces: string) => ({ id, label: id, capability: 'equipment', kind: 'query',
-      status: 'enabled', tool: id, produces, parameters: [{ name: 'from_minute', type: 'integer' },
+      status: 'enabled', tool: id, produces, parameters: [{ name: 'from', type: 'string' },
         { name: 'limit', type: 'integer' }, { name: 'cursor', type: 'string' }] });
     const caps = decodeDescribe({ ok: true, protocol_version: 1, capabilities: {
       access_mode: 'read_only', object_types: [], event_kinds: [], snapshot_consistency: 'per_source', actions: [],
       card_version: '1.2', card_revision: 'r1', domain: { id: 'lab', label: '测试' },
       source: { system: 'source', label: 'MES', version: '1', mapping_version: '1' }, identifiers: [],
-      operations: [op('b.devices', 'equipment_list@1'), op('b.summary', 'equipment_overview@1'), op('b.states', 'equipment_state_intervals@1')],
+      operations: [op('b.devices', 'equipment_list@2'), op('b.summary', 'equipment_overview@2')],
     } });
     getWorldRegistry().register({ worldId: 'factory', domain: 'lab', label: '设备', backend: {
       async capabilities() { return caps; },
       async observe() { throw Error('unexpected'); },
       async query({ operation, arguments: args }) {
         if (operation === 'b.devices') return { operation, truncated: false, data: { equipment: [{ equipment_id: 'E1' }] } };
-        const items = operation === 'b.summary' ? [{ equipment_id: 'E1' }]
-          : [{ equipment_id: 'E1', start_minute: 5, end_minute: null, ongoing: true, state: 'running' }];
-        return { operation, truncated: broken && operation === 'b.states', data: { ok: true, run_id: 'r', committed_minute: 60,
-          event_cursor: 7, from_minute: args.from_minute ?? 0, to_minute: 61, items, next_cursor: null } };
+        assert.equal(args.from, undefined);
+        return { operation, truncated: broken, data: { snapshot_time: '2026-12-24T15:00:00-08:00', event_cursor: 7,
+          from: '2026-12-24T00:00:00-08:00', to: '2026-12-24T15:00:00-08:00',
+          items: [{ equipment_id: 'E1', current_state: 'running' }], next_cursor: null } };
       },
       async close() {},
     } });
@@ -259,7 +254,7 @@ describe('world_query 在主循环里的接线', () => {
       card_version: '1.2', card_revision: 'r1', domain: { id: 'lab', label: '测试' },
       source: { system: 'source', label: 'MES', version: '1', mapping_version: '1' },
       identifiers: [], operations: [{ id: 'plant_b.devices', label: '设备清单', capability: 'equipment',
-        kind: 'query', produces: 'equipment_list@1', status: 'enabled', tool: 't', parameters: [] }],
+        kind: 'query', produces: 'equipment_list@2', status: 'enabled', tool: 't', parameters: [] }],
     } });
     getWorldRegistry().register({ worldId: 'factory', domain: 'lab', label: '设备', backend: {
       async capabilities() { return caps; },

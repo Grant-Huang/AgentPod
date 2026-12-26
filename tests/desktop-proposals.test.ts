@@ -7,8 +7,8 @@ import { reviewDesktopScope } from '../server/desktopDataCheck.ts';
 import { pickSuggestions } from '../src/shared/desktopSuggestions.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 
-const SCRAP = { id: 'mes.scrap.read', label: '读报废', produces: 'vendor_scrap@1', parameters: [
-  { name: 'view', type: 'string', enum: ['open', 'all'] }, { name: 'line', type: 'string' }, { name: 'from_minute', type: 'integer' },
+const SCRAP = { id: 'mes.scrap.read', label: '读报废', produces: 'vendor_scrap@2', parameters: [
+  { name: 'view', type: 'string', enum: ['open', 'all'] }, { name: 'line', type: 'string' }, { name: 'from', type: 'string' },
 ], fields: [{ name: 'items.reason', type: 'string', meaning: '报废原因' }, { name: 'items.qty', type: 'integer', meaning: '数量' }] };
 const NEEDS_LOT = { id: 'mes.lot.read', label: '读批次', parameters: [{ name: 'lot', type: 'string', required: true }] };
 const WRITE = { id: 'mes.order.close', label: '关闭工单', kind: 'write', capability: 'orders' };
@@ -64,16 +64,16 @@ it('条件不能生效就整条不列，不能去掉条件却保留名称；枚�
   const r = await run(s, [
     proposal('报废原因', { bindings: [bind({ view: 'open' })] }),
     // 可选参数：去掉后仍能读到来源默认范围的数据，以前会被当成已核验
-    proposal('某条产线的报废', { bindings: [bind({ line: 'LINE-9', from_minute: 1440 })] }),
+    proposal('某条产线的报废', { bindings: [bind({ line: 'LINE-9', from: '2026-03-08T08:05:00+08:00' })] }),
     proposal('条件写成对象', { bindings: [bind({ line: { id: 'LINE-9' } })] }),
     proposal('条件写在区块上', { blocks: [block({ arguments: { line: 'LINE-9' } })] }),
     proposal('枚举只写在区块上', { blocks: [block({ arguments: { view: 'open' } })] }),
     proposal('同一接口两组条件', { bindings: [bind({ view: 'open' }), bind({ view: 'all' })] }),
   ]);
   assert.deepEqual(r.items.map((p) => p.label), ['报废原因']);
-  assert.equal((await run(s, [proposal('空值等于没填', { bindings: [bind({ line: '', from_minute: null })] })])).items.length, 1);
+  assert.equal((await run(s, [proposal('空值等于没填', { bindings: [bind({ line: '', from: null })] })])).items.length, 1);
   const reason = (label: string) => r.rejected.find((p) => p.label === label)?.reason ?? '';
-  assert.match(reason('某条产线的报废'), /line、from_minute/);
+  assert.match(reason('某条产线的报废'), /line、from/);
   for (const label of ['条件写成对象', '条件写在区块上']) assert.match(reason(label), /没有依据的条件（line）/, label);
   for (const label of ['枚举只写在区块上', '同一接口两组条件']) assert.match(reason(label), /不同的条件/, label);
   assert.deepEqual([...new Set(s.calls.map((c) => JSON.stringify(c.arguments)))].sort(), ['{"view":"open"}', '{}']);
@@ -120,12 +120,12 @@ it('模型写的用途不会出现在“试读成功”下面；读取条件每�
     proposal('报废原因', { bindings: [{ ...bind(), reason: claim }] })] }) })) as never);
   const turn = await runSuggestionTurn(s.reg, { id: made.proposals.items[0].id }, 0);
   assert.ok(!JSON.stringify(turn).includes('24 小时'));
-  assert.equal(turn.readiness.checks?.[0].conditions, '没有限定；未限定 view、line、from_minute，按来源默认范围读取');
+  assert.equal(turn.readiness.checks?.[0].conditions, '没有限定；未限定 view、line、from，按来源默认范围读取');
   // 用户补条件后，规划模型照抄原来的假设：条件说明仍跟着实际参数走
   const worlds = await listDesktopWorldOptions(s.reg);
   const next = normalizeSpec({ ...turn.spec, bindings: turn.spec.bindings.map((b) => ({ ...b, arguments: { line: 'L1' } })) }, worlds);
   const review = await reviewDesktopScope(next, worlds, s.reg);
-  assert.equal(review.checks?.[0].conditions, 'line=L1；未限定 view、from_minute，按来源默认范围读取');
+  assert.equal(review.checks?.[0].conditions, 'line=L1；未限定 view、from，按来源默认范围读取');
   assert.ok(!JSON.stringify(next).includes('没有限定'));
   // 说明不进入签名：确认后仍通过生成前预检
   await assertSpecReady({ ...next, reviewId: review.scope }, s.reg);
@@ -170,7 +170,7 @@ it('列标题和折线名里的时间范围，只有卡片的字段含义也这�
 
 it('模型写的时间范围、粒度、异常状态不采用，单位只取卡片；确认时写明实际读取条件', async () => {
   const fields = [...Array.from({ length: 13 }, (_, i) => ({ name: `items.f${i}`, type: 'integer', meaning: '其他' })), { name: 'items.reason', type: 'string', meaning: '原因' }, { name: 'items.qty', type: 'integer', meaning: '数量', unit: '件' }];
-  const parameters = [{ name: 'view', type: 'string', enum: ['open', 'all'] }, { name: 'line', type: 'string', description: '产线编号，不填为全部' }, { name: 'from_minute', type: 'integer' }, { name: 'cursor', type: 'string' }];
+  const parameters = [{ name: 'view', type: 'string', enum: ['open', 'all'] }, { name: 'line', type: 'string', description: '产线编号，不填为全部' }, { name: 'from', type: 'string', description: '带时区偏移的 RFC 3339 时刻，含' }, { name: 'cursor', type: 'string' }];
   const s = await source([{ ...SCRAP, fields, parameters }]);
   const claims = { unit: '万元', window: '最近 7 天', grain: '仅 A 线' };
   const model = (async () => ({ text: JSON.stringify({ proposals: [proposal('报废原因', { bindings: [bind({ view: 'open' })], blocks: [
@@ -186,7 +186,7 @@ it('模型写的时间范围、粒度、异常状态不采用，单位只取卡�
   assert.deepEqual(turn.spec.blocks.map((b) => b.derived ?? b.chart), [
     { agg: 'sum', field: 'qty', unit: '件' }, { agg: 'count' },
     { kind: 'andon', label: 'reason', state: 'reason' }, { kind: 'pareto', label: 'reason', value: 'qty', unit: '件' }]);
-  const conditions = 'view=open；未限定 line（产线编号）、from_minute，按来源默认范围读取';
+  const conditions = 'view=open；未限定 line（产线编号）、from（带时区偏移的 RFC 3339 时刻），按来源默认范围读取';
   assert.equal(turn.readiness.checks?.[0].conditions, conditions);
   assert.ok(turn.reply.includes(`读取条件（读报废）：${conditions}`));
   // 说明只在试读结果里，不写进规格
@@ -224,7 +224,7 @@ it('由上游接口自动带入的参数写明来自哪里，不说成没有限�
 });
 
 it('写入接口不给模型看，模型硬写也不通过；与预设主题同名的不重复列', async () => {
-  const s = await source([SCRAP, WRITE, { id: 'q', label: '良率', produces: 'quality_yield@1' }]);
+  const s = await source([SCRAP, WRITE, { id: 'q', label: '良率', produces: 'quality_yield@2' }]);
   const [prompt] = proposalPrompts(await listDesktopWorldOptions(s.reg));
   assert.ok(!prompt.includes(WRITE.id));
   assert.match(prompt, /不良集中在哪/);

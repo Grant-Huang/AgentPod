@@ -130,7 +130,7 @@ describe('文案映射', () => {
     assert.equal(reasonLabel('something_new'), 'something_new');
   });
   it('班次产能快照有专门名称，其余契约原样显示', () => {
-    assert.equal(producesLabel('shift_capacity_snapshot@1'), '班次产能快照');
+    assert.equal(producesLabel('shift_capacity_snapshot@2'), '班次产能快照');
     assert.equal(producesLabel('other@2'), 'other@2');
   });
 });

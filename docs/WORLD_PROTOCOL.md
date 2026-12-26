@@ -33,34 +33,35 @@ AgentPod 要接很多外部系统，每个系统的对象、字段、状态、�
 - 失败回包：`{"ok": false, "code": "<错误码>", "message": "<可选，人读>"}`。
 - **`message` 不会被客户端转发给模型或用户**（可能含内部细节），客户端只使用 `code`。需要排查时请写服务端日志。
 - 协议级失败（MCP 的 `isError`）表示通道或服务本身出错，客户端按 `WORLD_UNAVAILABLE` 处理。
-- 时间用 RFC 3339 UTC。来源没有 UTC 时间、只有自己的时钟（如虚拟分钟）时，用 `clock` 字段，**不要伪造 UTC 时间**。
+- 时刻用带时区偏移的 RFC 3339（`Z` 或 `±hh:mm`），查询参数和返回值相同；时间窗左闭右开。仿真来源有冻结起点时由**来源**换算成时刻；没有起点、只有自己的时钟（如虚拟分钟）时用 `clock` 字段，**不要伪造时间**。
 - `state`、`payload`、`parameters_schema` 是来源的业务内容：客户端**原样透传，不改键名**，服务端可自由决定其内部结构。其余字段必须严格按本文。
 
 ## 4. 工具
 
-Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `run_virtual_minute` 或 `UTC`。Query 也可在 `data.time_base` 声明，两处去除首尾空白后必须一致。值限 1–64 个字符，拒绝控制字符、空白、非字符串和冲突声明（`INVALID_SOURCE_RESPONSE`）。Observe 的 `clock` 和 Subscribe 的 `events[].clock` 必须是有限数值，零有效。空页仍保留时间基。模型工具和桌面桥接统一输出顶层 `time_base`，保留 Query 原始数据。未声明则省略，不从 `as_of`、`observed_at` 或事件时钟猜测时间基。
+Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `rfc3339`（时刻都带时区偏移）、`UTC` 或 `run_virtual_minute`。Query 也可在 `data.time_base` 声明，两处去除首尾空白后必须一致。值限 1–64 个字符，拒绝控制字符、空白、非字符串和冲突声明（`INVALID_SOURCE_RESPONSE`）。Observe 的 `clock` 和 Subscribe 的 `events[].clock` 必须是有限数值，零有效。空页仍保留时间基。模型工具和桌面桥接统一输出顶层 `time_base`，保留 Query 原始数据。未声明则省略，不从 `as_of`、`observed_at` 或事件时钟猜测时间基。
 
 同一成功回包还可选带 `time_context`（对象），用于分列业务截止与真实采集等口径（#244）：
 
 | 字段 | 含义 |
 |---|---|
+| `kind` | 数据性质：`run` 仿真运行、`live_source` 实时来源、`snapshot` 历史快照。仿真与实时的时刻写法相同，**只能靠它区分**；桌面外壳固定显示，对话须说明是仿真 |
 | `business_as_of` | 业务截止。只有结合完整业务水位时可据此判断新鲜度 |
 | `captured_at` | 来源采集墙钟（适配器读到数据的真实时刻） |
-| `committed_minute` | 已提交虚拟分钟（`run_virtual_minute`） |
+| `committed_minute` | 仿真运行已提交的虚拟分钟，只作运行进度；业务数据里的截面时刻见 `data.snapshot_time` |
 | `target_minute` | 可选调度目标分钟。运行桌面仅对同次 `run_commit` 显示目标、已提交与积压（目标减已提交，下限 0）。历史分页、旧来源和未知目标不显示进度，业务截止仍取来源已提交时间。 |
 | `timeline_version` | 不透明时间线版本。变化后使已知旧游标和引用失效 |
 | `watermark`、`latest_commit` | 类型化水位和旧页可选的最新提交位置。下界或局部水位不代表完整覆盖 |
 | `anchor` | MOM-MCP 给出的 IANA 区域、规则及班历版本和起点。站点投影使用带偏移的 `business_as_of` 原值 |
 | `source_observed_at` | 历史产物中原始观测时刻，与本次读取的 `captured_at` 保持独立 |
 | `legacy_as_of` | 来源声明的历史 `as_of` 口径 |
-| `coverage` | 结构化请求范围、实际覆盖、交付位置、`endpoint_policy` 和不透明 `consistency_token`。也接受旧来源的文字说明 |
+| `coverage` | 结构化请求范围（`from`、`requested_from`、`requested_to`）与实际覆盖（`covered_to`），均为带偏移的时刻；另有交付位置、`endpoint_policy` 和不透明 `consistency_token`。也接受旧来源的文字说明 |
 | `site_time` | 来源权威站点投影：`site_local` / `offset` / `time_zone` / `rule_version`（客户端原样展示，不用本机 tzdb 重算，#245） |
 
 业务截止和锚点的 `null` 表示缺证据，此时保留已提交分钟。跨时区偏移的班次保留来源端点，内部时点缺少适用偏移时显示 UTC。旧服务可只给 `as_of`：客户端标为「来源时间，口径未声明」，不得用墙钟年龄判断仿真业务过期。AgentPod 另在工具与桌面桥接结果上盖 `received_at`（本机接收时间）。
 
 对运行结果做精确对账时，要分别核对共同时间线与同一提交令牌，以及实际覆盖和端点口径。业务截止时间或已提交分钟相同，仍可能对应不同提交。缺少这些证据时说明读取截面或覆盖范围的限制。
 
-模型工具在读结果上附带 `relative_window`：站点「今天」只从来源投影的日期前缀截取，缺少锚点时只保留已提交分钟。当前班次和上一班只在维护者配置了站点固定偏移和班次后解析；夜班跨午夜归开班日。缺配置，或仿真、快照没有站点时刻时，班次标为不可用，不用浏览器时区或服务端墙钟补算。运行上的「最近 24 小时」按 1440 分钟。同一次分析读到第二个世界后，工具结果再附带服务端 `reconcile`；桌面在已读到两个及以上世界时显示同一口径的对账结论，并可导出读取证据，时间列不改写成浏览器本地时间。会话顶栏和桌面顶栏读取 `GET /api/world/shift-window`，与工具结果使用同一套班次规则。
+模型工具在读结果上附带 `relative_window`：站点「今天」只从来源投影的日期前缀截取，缺少锚点时只保留已提交分钟。当前班次和上一班只在维护者配置了站点固定偏移和班次后解析；夜班跨午夜归开班日。缺配置，或仿真、快照没有站点时刻时，班次标为不可用，不用浏览器时区或服务端墙钟补算。「最近 24 小时」给出截至业务截止的 `from`、`to`；实时来源没有业务截止时取采集时刻，仿真和快照不这样代替；仿真运行另给 `covered_minutes`，不足 1440 表示数据不满一天。同一次分析读到第二个世界后，工具结果再附带服务端 `reconcile`；桌面在已读到两个及以上世界时显示同一口径的对账结论，并可导出读取证据，时间列不改写成浏览器本地时间。会话顶栏和桌面顶栏读取 `GET /api/world/shift-window`，与工具结果使用同一套班次规则。
 
 ### 4.1 `world.describe`
 
@@ -111,8 +112,7 @@ Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `ru
   "as_of": "2026-12-11T00:00:00Z",
   "cursor": "opaque-string-or-null",
   "consistency": "per_source",
-  "time_base": "run_virtual_minute",
-  "clock": 14
+  "time_base": "rfc3339"
 }
 ```
 
@@ -131,11 +131,11 @@ Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `ru
 ```json
 {
   "ok": true, "protocol_version": 1,
-  "time_base": "run_virtual_minute",
+  "time_base": "rfc3339",
   "events": [
     { "id": "ev-1", "kind": "equipment_stopped",
       "subject": {"type": "equipment", "id": "CNC-1"},
-      "clock": 12,
+      "occurred_at": "2026-12-24T15:00:00-08:00",
       "payload": { "reason": "tool_break" } }
   ],
   "next_cursor": "opaque"

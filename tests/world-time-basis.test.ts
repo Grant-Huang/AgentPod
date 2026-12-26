@@ -1,7 +1,7 @@
 /**
  * 会话侧的「时间基」规则（issue #150，部署复测 #143 的观察）。
  *
- * 背景：外部世界返回的数字可能按「运行虚拟分钟」计，不是日历时间。桌面设计器已有同类规则（#145），
+ * 背景：仿真和实时来源的时刻写法相同（带偏移的 RFC 3339），也有来源仍按「运行虚拟分钟」计。桌面设计器已有同类规则（#145），
  * 这里守住会话这一侧：
  *  - 会话提示词里有规则（不写死具体时间基名称，对任何来源通用）；
  *  - world_query 的工具说明里同步有一句，让模型读结果时就留意 time_base；
@@ -92,13 +92,14 @@ describe('会话侧：外部数据的时间基', () => {
     fs.rmSync(dir, { recursive: true, force: true });
   });
 
-  it('会话提示词要求原样写出时间基，不换算日期、不补时区、不编造日期；规则不写死具体时间基名称', async () => {
+  it('会话提示词要求按来源钟点说明时间、标明仿真、不重算时区、不编造日期', async () => {
     const { bodies } = await one([]);
     const system = String(bodies[0].messages.find((m: any) => m.role === 'system')?.content ?? '');
     assert.match(system, /time_base/);
     assert.match(system, /原样写出这个时间基/);
-    assert.match(system, /不要把虚拟分钟换算成日期或时刻/);
-    assert.match(system, /不要用本机或浏览器时区规则重算来源给出的站点时刻/);
+    assert.match(system, /不要换算成日期或钟点/);
+    assert.match(system, /不要用本机或浏览器时区规则重算/);
+    assert.match(system, /time_context\.kind 为 run 时必须说明是仿真数据/);
     assert.match(system, /不得编造/);
     assert.ok(!system.includes('run_virtual_minute'), '规则要对任何来源通用，具体时间基由来源在回包或字段说明里给');
   });
@@ -108,7 +109,8 @@ describe('会话侧：外部数据的时间基', () => {
     const tool = (bodies[0].tools as any[]).find((t) => t.function?.name === 'world_query');
     assert.ok(tool, 'world_query 应在工具清单里');
     assert.match(String(tool.function.description), /time_base/);
-    assert.match(String(tool.function.description), /do not convert virtual minutes into a calendar date/);
+    assert.match(String(tool.function.description), /you must say the data is simulated/);
+    assert.match(String(tool.function.description), /never reproject it with the client tzdb/);
   });
 
   it('回包里的 data.time_base 原样交到模型手里；卡片字段里的时间基说明也送到', async () => {
@@ -121,20 +123,20 @@ describe('会话侧：外部数据的时间基', () => {
     const toolMsgs = sent.filter((m) => m.role === 'tool').map((m) => JSON.parse(String(m.content)));
     const delayResult = toolMsgs.find((m) => m.operation === DELAY);
     assert.ok(delayResult, '模型收到了 read_delay 的结果');
-    assert.equal(delayResult.time_base, 'run_virtual_minute');
-    assert.equal(delayResult.data.time_base, 'run_virtual_minute', '回包里的时间基没有被裁剪或改写');
+    assert.equal(delayResult.time_base, 'rfc3339');
+    assert.equal(delayResult.data.time_base, 'rfc3339', '回包里的时间基没有被裁剪或改写');
     assert.equal(delayResult.data.evidence.late_seconds, 3600, '其余数据照常');
     // world_describe 带 operation_id 看字段详情时，字段说明里的时间基也送到了模型手里
     const described = toolMsgs.find((m) => m.operations?.some?.((o: any) => o.id === DELAY && o.fields));
     assert.ok(described, 'world_describe 返回了字段详情');
-    assert.match(JSON.stringify(described), /时间基；绑定运行固定为 run_virtual_minute/);
+    assert.match(JSON.stringify(described), /时间基；时刻都带站点时区偏移，固定为 rfc3339/);
   });
 
   it('结果超长被裁剪时，time_base 这类标量字段仍保留（只缩短数组）', () => {
-    const big = { time_base: 'run_virtual_minute', rows: Array.from({ length: 4000 }, (_, i) => ({ i, pad: 'x'.repeat(40) })) };
+    const big = { time_base: 'rfc3339', rows: Array.from({ length: 4000 }, (_, i) => ({ i, pad: 'x'.repeat(40) })) };
     const r = capQueryData(big);
     assert.equal(r.truncated, true);
     assert.equal(r.omitted, false);
-    assert.equal(r.data.time_base, 'run_virtual_minute');
+    assert.equal(r.data.time_base, 'rfc3339');
   });
 });

@@ -1,3 +1,4 @@
+import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { createHmac, randomBytes } from 'node:crypto';
 import { evaluateSpecReadiness, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
 import type { DesktopManifest, DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
@@ -17,9 +18,10 @@ function describeConditions(op: DesktopWorldOperation, confirmed: Record<string,
     const from = confirmed?.[k] === undefined ? op.parameters?.find((p) => p.name === k)?.fromOperation : undefined;
     return `${k}=${String(v)}${from ? `（由 ${from} 自动带入）` : ''}`;
   });
-  // 翻页参数不影响读什么范围，不列；参数名是英文，附上说明的开头几个字
+  // 翻页参数不影响读什么范围，不列；参数名是英文，附上说明的第一小句
   const open = (op.parameters ?? []).filter((p) => args[p.name] === undefined && !/^(?:cursor|offset|limit)$/.test(p.name)).map((p) => {
-    const about = p.description?.split(/[，,。；;：:（(\s]/)[0].slice(0, 12);
+    const first = p.description?.split(/[，,。；;：:（(]/)[0].trim() ?? '';
+    const about = first.length > 24 ? `${first.slice(0, 24)}…` : first;
     return about ? `${p.name}（${about}）` : p.name;
   });
   return (used.join('、') || '没有限定') + (open.length ? `；未限定 ${open.join('、')}，按来源默认范围读取` : '');
@@ -73,7 +75,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, op.parameters) : first;
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
         results.set(JSON.stringify([b.worldId, op.id]), r.data);
-        roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data }));
+        roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data, time_context: r.timeContext && timeContextToWire(r.timeContext) }));
         rows = r.data.ok === false ? [] : [r.data];
       } else {
         const r = await reg.observe(b.worldId, {

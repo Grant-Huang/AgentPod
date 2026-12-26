@@ -1,5 +1,6 @@
-import { EQUIPMENT_INTERVALS, EQUIPMENT_LIST, EQUIPMENT_OVERVIEW, equipmentRunScope, readEquipmentSnapshot } from './desktopEquipment.ts';
+import { EQUIPMENT_LIST, EQUIPMENT_OVERVIEW, readEquipmentSnapshot } from './desktopEquipment.ts';
 import type { GatewaySettings, SessionContextConfig, StreamEvent } from '../src/shared/types.ts';
+import { formatInstant } from '../src/shared/instant.ts';
 import { getWorldRegistry, hasConfiguredWorlds, ReferenceLedger, runWorldTool, type WorldToolName } from './world/index.ts';
 
 type Input = {
@@ -79,39 +80,31 @@ export async function desktopDeviceList(input: Input): Promise<boolean> {
     return Array.isArray(detail.operations) && detail.operations.find(o =>
       o.id === id && o.kind === 'query' && o.status === 'enabled');
   }
-  async function resolvePair() {
-    const first = await enabled(EQUIPMENT_OVERVIEW);
-    const second = first && await enabled(EQUIPMENT_INTERVALS);
-    if (!second) return;
-    const run = (op: { parameters?: Array<{ name: string; required?: boolean; enum?: unknown[] }> }) =>
-      op.parameters?.find(p => p.name === 'run_id');
-    const from = first.parameters?.find((p: { name: string; required?: boolean }) => p.name === 'from_minute')?.required ? 0 : undefined;
-    return { overview: first.id, intervals: second.id, from, scope: equipmentRunScope(run(first), run(second)) };
-  }
-  // 总览加状态区间能给出当前状态，优先使用；读不完整时退回清单，状态如实留空
+  // 总览能给出当前状态，优先使用；读不完整时退回清单，状态如实留空
   let query: { id: string } | false;
-  let pair: Awaited<ReturnType<typeof resolvePair>>;
+  let overview: { id: string; parameters?: Array<{ name: string; required?: boolean }> } | false;
   try {
     query = await enabled(EQUIPMENT_LIST);
-    pair = await resolvePair();
+    overview = await enabled(EQUIPMENT_OVERVIEW);
   } catch {
     return finish('无法核对设备查询权限，请检查来源后重试。');
   }
+  // 总览要求必填条件时，这里没有依据替用户填
+  if (overview && overview.parameters?.some(p => p.required)) overview = false;
   const fallback = query || observe;
   let stateGap = ''; // 状态没读出来的原因，随清单一起告诉用户
-  if (pair?.scope) {
-    const { overview, intervals, from, scope } = pair;
-    const snapshot = await readEquipmentSnapshot((contract, args, purpose) =>
-      read('world_query', { operation: contract === EQUIPMENT_OVERVIEW ? overview : intervals,
-        arguments_json: JSON.stringify(args) }, purpose), scope, from);
-    if (!('error' in snapshot))
-      return render(snapshot.rows, true, snapshot.source || world_id, '运行第 ' + snapshot.minute + ' 分钟', false, snapshot.unverified);
+  if (overview) {
+    const { id } = overview;
+    const snapshot = await readEquipmentSnapshot(args =>
+      read('world_query', { operation: id, arguments_json: JSON.stringify(args) }, '读取设备总览'));
+    if (!('error' in snapshot)) {
+      return render(snapshot.rows, true, snapshot.source || world_id,
+        formatInstant(snapshot.time) + (snapshot.simulated ? '（仿真）' : ''), false, snapshot.unverified);
+    }
     if (!fallback) return finish(snapshot.error);
     stateGap = '当前状态未能读取：' + snapshot.error;
   } else if (!fallback) {
-    return finish(pair
-      ? '无法确认唯一可信的运行标识 run_id，请管理员核对绑定与两项查询的来源契约。'
-      : '绑定来源未提供完整的设备清单或总览与状态区间查询，请核对只读权限。');
+    return finish('绑定来源未提供可直接读取的设备清单或设备总览，请核对只读权限。');
   }
   const result = query
     ? await read('world_query', { operation: query.id, arguments_json: '{}' }, '读取设备清单')

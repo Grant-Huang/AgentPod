@@ -103,7 +103,7 @@ function projectDesktopWorldOptions(
           kind: o.kind,
           objectType: o.objectType,
           mode: o.mode,
-          /** 声明了产出契约的命名查询（如 shift_capacity_snapshot@1）：设计器据此判断能否做班次产能试算 */
+          /** 声明了产出契约的命名查询（如 shift_capacity_snapshot@2）：设计器据此判断能否做班次产能试算 */
           produces: o.produces,
           status: o.status,
           disabledByPolicy: o.disabledByPolicy,
@@ -1577,7 +1577,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
    - 每项 Manifest 绑定使用整个桌面内唯一的 ID。不同世界即使有同名操作也分别绑定。
    - **桌面外壳的顶栏已经固定显示：数据来源、观测时间 (as_of)、时间基、范围与时间窗声明、数据成熟度（未验证/原型）。页面不要在标题区或 chips 里再画一遍这些全局信息**（重复会让界面拥挤，还可能与外壳不一致）。页面只在对应的数据块旁标注**这一块数据**自己的局限：字段缺失或为 null、这一块用了哪些筛选。列表只读到一部分时，外壳会固定提示条数和是否还有更多，页面不要重复，也不要把已读条数写成总数。
    - 公开范围、时间窗和执行方式（scope.limits）由外壳顶栏的「数据范围」统一展示，未公开值不推断，页面不要重复；页面只提示这一块数据自己的缺失，不得把局部证据写成全厂。
-   - **时间基**：res.time_base 说明来源时钟的单位，适用于 res.clock 和事件的 clock；外壳顶栏已显示来源的时间基，页面标题区不要再写一遍；缺失时不推断 UTC。返回字段的 \`meaning\` 或 \`unit\` 若写明了时间基（例如「按运行虚拟分钟计」「墙钟」「UTC」），页面展示这些字段时，必须在字段旁或区块标题处**原样写出这个时间基**。不要把虚拟分钟换算成日期或时刻，不要补上卡片没有给出的时区；换算不了就如实显示原值和单位。
+   - **时间**：res.time_base 为 rfc3339 时，时刻都是带时区偏移的文本（如 2026-12-24T15:00:00-08:00），仿真和实时来源写法相同。按来源给出的钟点显示并保留偏移，不用浏览器时区换算；查询窗口参数 from、to 也用这种写法，左闭右开，不传时由来源取最近一段。数据是仿真、实时还是历史快照，看 res.time_context.kind（run / live_source / snapshot），不要从日期猜，也不得把仿真说成实时；外壳顶栏已固定显示这一标识，页面标题区不要再写一遍。计算“现在”用 time_context.business_as_of，实时来源没有时用 captured_at，不用 Date.now()。time_base 是其他值时它说明来源时钟的单位，适用于 res.clock 和事件的 clock；缺失时不推断 UTC。返回字段的 \`meaning\` 或 \`unit\` 若写明了时间基（例如「墙钟」「UTC」「按运行虚拟分钟计」；RFC3339 时刻自带偏移，不必另写），页面展示这些字段时，必须在字段旁或区块标题处**原样写出这个时间基**。以分钟计的时刻不要换算成日期或钟点，不要补上卡片没有给出的时区；换算不了就如实显示原值和单位。
    - 若提交写操作处于开发态预览（\`res.dryRun === true\`），在界面内清晰展示 \`res.payloadPreview\` 供人工核对字段映射。
    - **沙箱没有 allow-forms**：浏览器会拦截 \`<form>\` 的提交，\`submit\` 事件不会触发。表单一律用 \`type="button"\` 的按钮和点击事件处理，输入校验自己写，不要依赖 \`<form>\` 提交或 \`required\` 的原生校验。
    - 运行态的写操作目前一律被拒绝，返回 \`{ ok: false, code: 'WRITE_NOT_ENABLED', error }\`。这是产品当前不支持，不是故障：把 \`res.error\` 原样展示给用户，不要重试，也不要把按钮显示成已提交成功。
@@ -1608,7 +1608,7 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
    - \`window.AgentPodDesktop.renderWidget(targetElOrSelector, component)\`：
      * 支持 **5 类结构组件**：\`{ kind: 'metric_grid', title?, items: [{ label, value, delta?, tone?, sparkline? }] }\`、\`{ kind: 'chart', ... }\`、\`{ kind: 'table', title, columns, rows }\`、\`{ kind: 'insight', title, summary, tone: 'info'|'positive'|'warning' }\`、\`{ kind: 'composite', title, layout: 'bento'|'split_2'|'master_detail', children: [...] }\`。
      * 表格 \`columns\` 支持字符串键或 \`{ key, label, format? }\`。\`key\` 对应扁平行对象中的键，\`label\` 是表头。比例列用 \`format: 'percent'\`，行值传原始有限数值或 null（例如设备 OEE 取卡片声明的标量子路径）。SDK 显示百分比或「缺失」，不要提前乘 100 或用 0 补 null。
-     * 另支持只读的 **班次产能试算** \`{ kind: 'scenario', scenarioType: 'shift_capacity', title?, snapshot }\`：**仅当**已绑定操作的 \`produces\` 为 \`shift_capacity_snapshot@1\` 时才可使用；\`snapshot\` 必须是页面经 \`AgentPodDesktop.invoke\` 读到的该操作返回值，**原样传入**，不得写死、补全或估算任何字段，**不得传 baseline**（基线只取快照里的 currentAllocation）；没有这样的操作就不要做试算，改用普通指标卡并如实说明缺口。
+     * 另支持只读的 **班次产能试算** \`{ kind: 'scenario', scenarioType: 'shift_capacity', title?, snapshot }\`：**仅当**已绑定操作的 \`produces\` 为 \`shift_capacity_snapshot@2\` 时才可使用；\`snapshot\` 必须是页面经 \`AgentPodDesktop.invoke\` 读到的该操作返回值，**原样传入**，不得写死、补全或估算任何字段，**不得传 baseline**（基线只取快照里的 currentAllocation）；没有这样的操作就不要做试算，改用普通指标卡并如实说明缺口。
 
 ## 严格约束
 - 禁止使用任何外部 CDN（不要引 cdn.tailwindcss.com / unpkg / chart.js CDN），所有 CSS 与 JS/SVG 必须内联在 HTML 中。

@@ -20,7 +20,7 @@ const report: AttainmentReport = {
   analysisId: 'shift-attainment', version: 1,
   scope: { line: 'LINE-A', shift: 'SHIFT-0', local_date: '2026-03-08' },
   shiftEnded: true,
-  window: { fromMinute: 0, toMinute: 480 },
+  window: { from: '2026-03-08T08:00:00+08:00', to: '2026-03-08T16:00:00+08:00' },
   facts: [
     { key: 'plan_quantity', label: '计划量', value: 100, coverage: 'line', evidence: A },
     { key: 'qualified_quantity', label: '合格量', value: 80, coverage: 'line', evidence: A },
@@ -31,8 +31,8 @@ const report: AttainmentReport = {
   gaps: ['customer_receipt'],
   notes: ['线索只是同一时间窗内的现象，不是根因；停机分钟不能直接换算成少做的件数。'],
   evidence: [
-    { id: A, contract: 'shift_attainment@1', operation: 'op', committedMinute: 600, truncated: false, pages: 1 },
-    { id: L, contract: 'equipment_losses@1', operation: 'op', committedMinute: 600, truncated: false, pages: 1 },
+    { id: A, contract: 'shift_attainment@2', operation: 'op', snapshotTime: '2026-03-08T18:00:00+08:00', truncated: false, pages: 1 },
+    { id: L, contract: 'equipment_losses@2', operation: 'op', snapshotTime: '2026-03-08T18:00:00+08:00', truncated: false, pages: 1 },
   ],
 };
 const endpoint = { provider: 'openai', model: 'test' } as unknown as ModelEndpointConfig;
