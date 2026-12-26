@@ -66,6 +66,8 @@ export async function readRemainingPages<T extends Page>(
   read: (args: Args) => Promise<T>,
   now: () => number = Date.now,
   parameters?: Array<{ name: string }>,
+  /** 续页因临时原因中断（读取失败、限频、中途换了水位）时调用；触顶或来源不给游标不算 */
+  onInterrupted?: () => void,
 ): Promise<T> {
   const head = first.data[listKey];
   if (first.truncated || !Array.isArray(head) || args.cursor !== undefined || args.offset !== undefined) return first;
@@ -85,8 +87,9 @@ export async function readRemainingPages<T extends Page>(
     seen.add(token);
     let more: T;
     // 续页失败（限流、来源断开、时间线变更）不抹掉已读到的部分，由保留的游标标明没读完
-    try { more = await read({ ...args, ...next }); } catch { break; }
+    try { more = await read({ ...args, ...next }); } catch { onInterrupted?.(); break; }
     const list = more.data[listKey];
+    if (watermark(more) !== stamp) onInterrupted?.();
     if (more.truncated || watermark(more) !== stamp || !Array.isArray(list)) break;
     // 续页与首页完全相同：游标翻的是回包里另一张列表，本列表首页就已完整。拼接会造出重复行。
     if (page === 1 && JSON.stringify(list) === JSON.stringify(head)) {
