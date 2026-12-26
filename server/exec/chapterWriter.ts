@@ -205,13 +205,16 @@ const cardIds = (value: unknown): number[] =>
   Array.isArray(value)
     ? [...new Set(value.map(numberIn).filter((n) => n !== undefined))]
     : [];
-/** 大纲必须挂上通读要点：没有要点的章节只能拿到某个行号附近的原文，写出来会跑偏。开场或结尾最多允许一章不挂 */
-function requireCards(draft: Draft, cards: Card[]): Draft {
+/**
+ * 大纲必须挂上通读要点：没有要点的章节只能拿到某个行号附近的原文，写出来会跑偏。开场或结尾最多允许一章不挂。
+ * whole：每章写作都能看到资料全文；这时要点比章节还少的，允许多章不挂
+ */
+function requireCards(draft: Draft, cards: Card[], whole = false): Draft {
   if (!cards.length) return draft;
   const known = new Set(cards.map((c) => c.id));
   const items = draft.outline.map((c) => ({ ...c, cards: c.cards.filter((id) => known.has(id)) }));
   const bare = items.flatMap((c, i) => (c.cards.length || c.keep !== undefined ? [] : [i + 1]));
-  if (bare.length > 1 || bare.length === items.length)
+  if (!(whole && cards.length < items.length) && (bare.length > 1 || bare.length === items.length))
     throw Error('第 ' + bare.join('、') + ' 章没有用 cards 列出有效的要点编号');
   return { ...draft, outline: items, cards };
 }
@@ -317,23 +320,27 @@ function evidence(docs: UploadedDocumentContext[], c: Chapter, i: number, count:
   const start = Math.max(0, Math.min(center - Math.floor(limit / 3), doc.fullText.length - limit));
   return docLabel(docs, docs.indexOf(doc)) + '（原文节选）\n' + doc.fullText.slice(start, start + limit);
 }
-/** 解析一段的要点卡片；引文在该段里找不到的卡片丢弃 */
+/** 解析一段的要点卡片；引文在该段里找不到的卡片丢弃，misquoted 是丢弃的条数 */
 function blockCards(data: any, block: { doc: number; start: number; text: string }) {
   const lines = block.text.split('\n').map(normalizeQuote);
   const whole = normalizeQuote(block.text);
   const cards: Omit<Card, 'id'>[] = [];
+  let misquoted = 0;
   for (const c of Array.isArray(data.cards) ? data.cards.slice(0, 12) : []) {
     const claim = text(c?.claim, 120);
     const quote = text(c?.quote, 100);
     const key = normalizeQuote(quote);
-    if (!claim || !key || !whole.includes(key)) continue;
+    if (!claim || !key || !whole.includes(key)) {
+      misquoted++;
+      continue;
+    }
     // 引文定位到所在行；跨行引文退回段首
     const at = lines.findIndex((l) => l.includes(key));
     cards.push({ doc: block.doc, line: block.start + Math.max(0, at), claim, quote, caveat: text(c?.caveat, 80) });
   }
   // 整段确实没有要点时返回空清单；给了要点但引文全部对不上才算失败
   if (!cards.length && data.cards?.length !== 0) throw Error('本段没有可核对的要点');
-  return cards;
+  return { cards, misquoted };
 }
 /** 大纲请求里的卡片清单：超长时按比例缩短每张，保证每张都在 */
 /** 按字符估算 Token；中文为主的内容约 0.7 token/字符 */
@@ -909,21 +916,29 @@ export async function writeChapters(p: {
     let readStreak = 0;
     for (let i = state.readDone; i < read.length; i++) {
       const block = read[i];
-      const found: Omit<Card, 'id'>[] | null = await ask(
+      const readBlock = (label: string, reminder: string) => ask<ReturnType<typeof blockCards> | null>(
         stages.cards,
-        '通读资料 ' + (i + 1) + '/' + read.length,
+        label,
         '返回单个 JSON 对象。通读下面这一段原文，提取最多 12 条要点，包括用户提出的问题、主张、限定条件、反例和对前文的修正。' +
           extra(stages.cards) +
           // 小模型会把主线当原文抄成要点，核对不上后整段作废，所以写明用途
           (state.gist ? '全文主线（只帮助理解，不是原文，不要从这里提取要点或引文）：' + state.gist + '\n' : '') +
           '结构 {"cards":[{"claim":"要点","quote":"从本段原样复制的一句话，不超过60字","caveat":"限定或例外，没有则空"}]}。\n' +
-          // 外文引文翻译后核对不上，会被丢弃
-          (citing ? 'quote 保持原文的语言，外文不要翻译；claim 用中文写。\n' : '') +
+          // 引文概括或翻译后核对不上，会被丢弃
+          'quote 要逐字照抄原文里连续的一小段，句子太长就只抄其中一截，不要概括、改写或缩写；外文不要翻译，claim 用中文写。\n' + reminder +
           '以下是本段原文，要点和引文只能来自这里。\n' + docLabel(docs, block.doc - 1) + ' 第 ' + block.start + '-' + block.end + ' 行\n' + block.text,
         1800,
         (o) => blockCards(o, block),
         () => null,
       );
+      const name = '通读资料 ' + (i + 1) + '/' + read.length;
+      let result = await readBlock(name, '');
+      // 大半引文对不上时，剩下的几条撑不起大纲：说明原因重读一次，取核对上的更多的一次
+      if (!result || result.misquoted > result.cards.length) {
+        const again = await readBlock(name + '（重试）', '上次多数 quote 在原文里找不到，已作废。这次先找到原句，再一字不差地复制。\n');
+        if (again && again.cards.length > (result?.cards.length ?? 0)) result = again;
+      }
+      const found = result?.cards;
       if (!found) state.failedBlocks++;
       for (const c of found ?? []) state.cards.push({ ...c, id: state.cards.length + 1 });
       state.readDone = i + 1;
@@ -980,6 +995,8 @@ export async function writeChapters(p: {
       ? '\n这是按追问重新规划。下面是上一版已写完的章节。不受追问影响、可以原文照搬的章节，在对应大纲项加 "reuse": 旧章编号；需要改动或新增的章节不要加。\n' +
         old.sections.map((s, i) => '旧章 ' + (i + 1) + ' ' + (old.outline[i]?.heading ?? '') + '｜结论：' + s.takeaway).join('\n') + '\n'
       : '';
+    // 短资料列大纲时附上全文：要点只是摘要，可能提取得很少
+    const whole = wholeText(9000);
     const planRequest =
       '返回单个 JSON 对象。只列大纲，不写正文、讲词、说明或图示。标题不超过40字，每章目标不超过30字。规划 ' +
         plan.minChapters +
@@ -1006,12 +1023,12 @@ export async function writeChapters(p: {
             (promptRounds(docs).length ? '，原文每一轮提问都要有章节使用其要点' : '') +
             '。' + contractRequest(plan.structure) + lengthRequest(plan, cards.length) +
             '结构 {"title":"标题","terms":[],"hooks":[],"shared":[],"lengthReason":"","outline":[{"heading":"章名，不带序号","focus":"本章要回答的问题","claim":"","because":"","avoid":"","handoff":"","thread":"",' + (plan.topics ? '"answers":[1],' : '') + '"words":' + Math.round(plan.words / plan.minChapters) + ',"doc":1,"line":1,"cards":[1,2]}]}。\n' +
-            cardList(cards)
+            cardList(cards) + (whole && '\n资料全文，供核对要点和补充依据\n' + whole)
           : '结构 {"title":"标题","outline":[{"heading":"章名","focus":"本章目标","doc":1,"line":1}]}。\n' +
             documentBrief(docs, 7500));
     let unusable = '';
     const planOutline = (label: string, request: string) =>
-      ask<Draft | undefined>(stages.outline, label, request, cards.length ? 5000 : 2500, (o) => requireCards(outline(o, plan), cards), (reason) => {
+      ask<Draft | undefined>(stages.outline, label, request, cards.length ? 5000 : 2500, (o) => requireCards(outline(o, plan), cards, Boolean(whole)), (reason) => {
         unusable = reason;
         // 没有通读要点时（短材料）仍可用本地分章计划；有要点却没挂上，写出来就会脱离原文
         return cards.length ? undefined : localOutline(plan, docs, prompt);
@@ -1032,7 +1049,7 @@ export async function writeChapters(p: {
           }) + '\n' + contractRequest(plan.structure) + lengthRequest(plan, cards.length) + '\n' + overview + '要点清单\n' + cardList(cards);
       let why = '';
       const attempt = (name: string, text: string) => ask<Draft | undefined>(
-        stages.outline, name, text, 5000, (o) => requireCards(outline(o, plan), cards), (x) => { why = x; return undefined; });
+        stages.outline, name, text, 5000, (o) => requireCards(outline(o, plan), cards, Boolean(whole)), (x) => { why = x; return undefined; });
       // 输出不可用时带着原因重试一次：直接沿用原大纲，等于审核意见全部作废
       return (await attempt(label, request)) ??
         (await attempt(label + '（重试）', request + '\n上次输出不可用：' + why + '。请只输出一个完整的 JSON 对象，前后不要有别的文字，字符串里引用文字用「」，不要用英文双引号。')) ??

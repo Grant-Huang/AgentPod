@@ -58,7 +58,7 @@ it('节点配置决定每一步用哪个模型和思考强度', () => {
 });
 
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
-async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"better":true,"remaining":[]}', polish?: { body: string; seams: string; cuts: string; edits?: string }, facts: string[] = []) {
+async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"better":true,"remaining":[]}', polish?: { body: string; seams: string; cuts: string; edits?: string }, facts: string[] = [], cards: string[] = []) {
   const calls: { model: string; text: string; system: string }[] = [];
   const server = createServer(async (req, res) => {
     // 窗口探测请求：这个假服务不提供窗口信息
@@ -72,7 +72,7 @@ async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExt
       text.includes('"alternatives"') ? '{"audience":"研发团队","purpose":"建立共识","thesis":"评审要靠独立证据","thread":"评审案例","alternatives":[{"label":"面向业务","thesis":"先讲落地步骤"}]}'
       : text.includes('通读以上全文') ? '{"gist":"评审需要独立证据"}'
       : text.includes('通读下面这一段原文')
-        ? JSON.stringify({ cards: [{ claim: '要用独立证据', quote: '所以要用独立证据来校验结论', caveat: '' }] })
+        ? cards.shift() ?? JSON.stringify({ cards: [{ claim: '要用独立证据', quote: '所以要用独立证据来校验结论', caveat: '' }] })
       : text.includes('找出要点之间的关系') ? '{"relations":[{"type":"因果","from":1,"to":2,"note":"同源导致偏好一致"},{"type":"因果","from":1,"to":99,"note":"无出处"}]}'
       : text.includes('对照原文检查大纲') ? '{"problems":[]}'
       : text.includes('对照原文检查这一章') ? (calls.filter((c) => c.text.includes('对照原文检查这一章')).length === 1 ? '{"problems":["丢了限定词"]}' : '{"problems":[]}')
@@ -457,6 +457,33 @@ it('大纲没挂要点时带着原因重试一次，字符串编号也能识别'
   // 章节请求拿到的是挂上的要点，不是按行号截的节选
   assert.match(fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text, /本章要点与原文引文/);
   assert.ok(events.some((e) => e.type === 'step_done' && /将重试一次/.test(e.detail ?? '')));
+});
+
+it('通读的引文多数对不上时说明原因重读一次；短资料列大纲时附上全文，要点比章节少也能写', async (t) => {
+  const quoted = (quote: string) => ({ claim: '要点', quote, caveat: '' });
+  const real = '所以要用独立证据来校验结论';
+  const run = async (cards: string[]) => {
+    const fake = await fakeModel(t, '', [barePlan], undefined, undefined, undefined, [], cards);
+    const match = matchSourceWriting({ prompt, docs: [short], tables: 0 })!;
+    await runOnce(fake, { plan: match.plan, docs: [short] });
+    return fake.calls;
+  };
+  // 三条里只有一条是原句：重读，取核对上更多的一次
+  const calls = await run([
+    JSON.stringify({ cards: [quoted('概括过的话'), quoted('另一句概括'), quoted(real)] }),
+    JSON.stringify({ cards: [quoted(real), quoted('评审和生成共享同一套偏好')] }),
+  ]);
+  const reads = calls.filter((c) => c.text.includes('通读下面这一段原文'));
+  assert.equal(reads.length, 2);
+  assert.match(reads[1].text, /上次多数 quote 在原文里找不到/);
+  const plan = calls.find((c) => c.text.includes('只列大纲'))!.text;
+  assert.match(plan, /\[2\] 资料1/);
+  assert.match(plan, /资料全文，供核对要点和补充依据/);
+  assert.ok(plan.includes(short.fullText.split('\n')[49]), '全文要完整');
+  // 只提取到一条要点、大纲有两章：各章写作都有全文，不因没挂要点而停下
+  const one = await run([JSON.stringify({ cards: [quoted(real)] })]);
+  assert.equal(one.filter((c) => c.text.includes('只列大纲')).length, 1);
+  assert.match(one.find((c) => c.text.includes('只写第 2 章'))!.text, /资料全文/);
 });
 
 it('大纲两次都不可用时停止写作，通读结果留在断点里', async (t) => {

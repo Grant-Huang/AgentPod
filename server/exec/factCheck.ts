@@ -22,7 +22,7 @@ export type FactIssue = {
   /** 证据是图或清单里的一组名称，不是连续的原句：可以据此改稿，但不足以据此删句 */
   listed?: boolean;
 };
-/** unproven：稿件里确有这句，但模型给的证据查不到，只当疑点，不据此改稿 */
+/** unproven：稿件里确有这句，但模型给的证据查不到，先当疑点，复查时再要一次证据 */
 export type FactResult = { issues: FactIssue[]; cleared: number[]; unproven: Doubt[] };
 
 const TYPES: Record<FactIssue['type'], string> = {
