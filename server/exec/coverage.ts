@@ -56,18 +56,52 @@ export const coverageRequest = (cards: CoverageCard[], outline: { heading: strin
   '用户的要求：' + prompt.slice(0, 600) + '\n从资料提取的要点：\n' + cards.map(lineOf).join('\n') + '\n\n成稿：\n' +
   sections.map((s, i) => '第' + (i + 1) + '章 ' + outline[i].heading + '\n' + s.paragraphs.join('\n') + '\n结论：' + s.takeaway).join('\n\n') +
   '\n\n逐条对照，找出成稿里完全没有讲到、而缺了它读者会误判或漏做事的要点，最多 ' + MAX_OMITTED + ' 条，重要的排前面，没有就返回空数组。' +
-  '换了说法讲过的、只是枝节的不列。底线和硬性要求、风险、交付范围、已定的数字优先。\n' +
-  '返回单个 JSON 对象 {"missing":[{"card":1,"chapter":1,"sentence":"补进这一章的一句完整的话，只写这条要点说了的，保留限定条件，不超过120字","why":"缺了会怎样，不超过30字"}]}，没有合适的章时 chapter 填 0。引用文字用「」，不要用英文双引号。';
+  '列之前先把每一章都找一遍：换了说法讲过的、写在别的章里的、分在几句里讲的，都算讲过，不列；只是枝节的也不列。底线和硬性要求、风险、交付范围、已定的数字优先。\n' +
+  '返回单个 JSON 对象 {"missing":[{"card":要点方括号里的编号,"chapter":1,"sentence":"补进这一章的一句完整的话，只写这条要点说了的，保留限定条件，不超过120字","why":"缺了会怎样，不超过30字"}]}，没有合适的章时 chapter 填 0。引用文字用「」，不要用英文双引号。';
+
+/** 要点的字面有这么多出现在成稿相邻几句里，就算讲过；实跑中误报的都在 0.8 以上，真漏的不到 0.2 */
+const COVERED = 0.75;
+const pairs = (s: string) => new Set([...s].slice(1).map((c, i) => s[i] + c));
+/** 要点的字面有多少出现在这段文字里，0 到 1 */
+const overlap = (claim: string, text: string) => {
+  const wanted = pairs(normalizeQuote(claim)), there = pairs(normalizeQuote(text));
+  return wanted.size ? [...wanted].filter((x) => there.has(x)).length / wanted.size : 0;
+};
+/** 模型有时不抄要点编号，而是从 1 重新数：句子和所写编号对不上、却明显在说另一条时，按内容认 */
+function cardOf(id: number, sentence: string, cards: CoverageCard[]): CoverageCard | undefined {
+  const named = cards.find((c) => c.id === id);
+  if (named && overlap(named.claim, sentence) >= 0.2) return named;
+  const [best] = cards.map((c) => ({ c, share: overlap(c.claim, sentence) })).sort((a, b) => b.share - a.share);
+  return best && best.share >= 0.5 ? best.c : named;
+}
+const figures = (s: string) => s.match(/\d+(?:\.\d+)?/g) ?? [];
+
+/**
+ * 成稿是不是已经讲过这条要点。模型常把换了说法、或写在别的章里的内容报成漏写，
+ * 照着补会重复，写进交付说明又成了错误提示。
+ * 逐段取相邻三句，看要点里相邻两字的组合出现了多少；要点里的数字必须都在，免得把数量不同的当成讲过。
+ */
+export function alreadyCovered(claim: string, sections: Section[]): boolean {
+  if (pairs(normalizeQuote(claim)).size < 6) return false;
+  return sections.flatMap((s) => [...s.paragraphs, s.takeaway]).some((p) => {
+    const sentences = p.split(/(?<=[。；！？])|\n/).filter((x) => x.trim());
+    return sentences.some((_, i) => {
+      const near = sentences.slice(i, i + 3).join('');
+      const known = new Set(figures(near));
+      return overlap(claim, near) >= COVERED && figures(claim).every((x) => known.has(x));
+    });
+  });
+}
 
 export function parseCoverage(data: any, cards: CoverageCard[], sections: Section[], docs: UploadedDocumentContext[]): Omission[] {
   if (!Array.isArray(data?.missing)) throw Error('缺少 missing');
   const draft = normalizeQuote(sections.flatMap((s) => [...s.paragraphs, s.takeaway]).join('\n'));
   const found: Omission[] = [];
   for (const x of data.missing) {
-    const card = cards.find((c) => c.id === Number(x?.card));
     const sentence = str(x?.sentence, 240);
-    // 成稿已经引过这条的原句，就不是没讲到
-    if (!card || !sentence || found.some((f) => f.card === card.id) || (normalizeQuote(card.quote).length >= 8 && draft.includes(normalizeQuote(card.quote)))) continue;
+    const card = cardOf(Number(x?.card), sentence, cards);
+    // 成稿已经引过这条的原句，或已经用差不多的话讲过，就不是没讲到
+    if (!card || !sentence || found.some((f) => f.card === card.id) || (normalizeQuote(card.quote).length >= 8 && draft.includes(normalizeQuote(card.quote))) || alreadyCovered(card.claim, sections)) continue;
     if (unsourcedNumbers(sentence, docs).length) continue;
     const chapter = Number(x.chapter) - 1;
     found.push({ card: card.id, chapter: sections[chapter] ? chapter : -1, sentence, why: str(x.why, 60) });
