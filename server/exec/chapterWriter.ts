@@ -18,6 +18,7 @@ import {
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
+import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, type SourceDoubt } from './sourceDoubts.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { buildManifest } from './evidenceManifest.ts';
@@ -26,6 +27,7 @@ import { outdated, parseSettled, settledBrief, settledNotes, settledRequest, typ
 import { recheckEvidence } from './evidencePack.ts';
 import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure } from './chapterFigure.ts';
 import {
+  headingCountProblems,
   MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
   promptRounds, readingBlocks, READ_BLOCK_CHARS, SHORT_SOURCE_CHARS, unquoteUnverified, unsourcedNumbers,
   dropLineMarks, lineMarks,
@@ -859,6 +861,8 @@ export async function writeChapters(p: {
     /** 不属于某一章、但要请用户留意的事，例如某道审核没有完成 */
     alerts: (saved.alerts ?? []) as Concern[],
     factsDone: Boolean(saved.factsDone),
+    /** 资料自身的存疑处：只提示用户，不改正；undefined 表示还没查 */
+    sourceDoubts: saved.sourceDoubts as SourceDoubt[] | undefined,
     /** 删掉的句子，等着检查上下文有没有断开；检查完清空 */
     dropped: (saved.dropped ?? []) as Dropped[],
     previous: saved.previous as Previous | undefined,
@@ -1062,7 +1066,7 @@ export async function writeChapters(p: {
       }
       save();
     }
-    // 每段最多提 12 条要点，信息密的段落装不下；前后改口又常隔着几段。带着全文各查一遍，两次请求开头相同，可复用前缀缓存
+    // 每段最多提 12 条要点，信息密的段落装不下；前后改口又常隔着几段。带着全文各查一遍；与原文存疑检查一样以全文开头，可复用前缀缓存
     const scanner = stages.outline.review;
     if (scanner && state.cards.length && (!state.rescanned || !state.settled) && await canRescan(scanner)) {
       if (!state.rescanned) {
@@ -1101,6 +1105,27 @@ export async function writeChapters(p: {
     // 只缓存通读成果；主线、大纲和审核记录每次重新生成
     rememberAnalysis(docs, { gist: state.gist, cards: state.cards, relations: state.relations, settled: state.settled, rescanned: state.rescanned, readDone: state.readDone, failedBlocks: state.failedBlocks });
     const cards = state.cards;
+    // 后面的核对都以资料为准，资料自身的问题要在规划之前先查出来
+    const sourceReviewer = stages.outline.review;
+    if (sourceReviewer && cards.length && !state.sourceDoubts) {
+      const window = await resolveContextWindow(sourceReviewer.endpoint, sourceReviewer.tier);
+      if (window ? tokensOf(totalChars) + 5000 <= window : totalChars <= GIST_CHARS) {
+        const found = await optional(ask(
+          sourceReviewer, '检查原文存疑处', sourceDoubtRequest(plainSource()), 3000,
+          (o) => parseSourceDoubts(o, docs), () => null as SourceDoubt[] | null,
+        ), null);
+        if (!found) alertUser('审核', '原文存疑检查未完成，资料自身的矛盾和错误没有查过');
+        // 引的是已被替换的旧说法，就是改口而不是矛盾：以最终说法为准，否则两段提示互相抵触
+        const open = (found ?? []).filter((x) => x.type !== 'conflict' || !x.quotes.some((q) => outdated(q, state.settled ?? [])));
+        state.sourceDoubts = open;
+        if (found && open.length < found.length) state.reviewed.push((found.length - open.length) + ' 处前后说法不同已有最终说法，不再列为存疑');
+        if (open.length) state.reviewed.push('原文存疑检查列出 ' + open.length + ' 处，正文没有擅自改正');
+      } else {
+        alertUser('审核', '资料过长，审核模型一次读不下，没有检查资料自身的矛盾和错误');
+        state.sourceDoubts = [];
+      }
+      save();
+    }
     if (stages.storyline && !state.storyline && cards.length) {
       state.storyline = await optional(ask(
         stages.storyline,
@@ -1118,7 +1143,7 @@ export async function writeChapters(p: {
     }
     const overview =
       (state.storyline ? story(state.storyline) : wanted ? '用户要求的主线：' + wanted + '\n' : '') +
-      (state.gist ? '全文主线：' + state.gist + '\n' : '') +
+      (state.gist ? '全文主线：' + state.gist + '\n' : '') + doubtCautions(state.sourceDoubts ?? []) +
       (state.relations?.length ? '要点间的逻辑关系（“修正”表示以后者为准）\n' + state.relations.join('\n').slice(0, 4000) + '\n' : '') + settledNotes(state.settled ?? []);
     const reuseHint = old
       ? '\n这是按追问重新规划。下面是上一版已写完的章节。不受追问影响、可以原文照搬的章节，在对应大纲项加 "reuse": 旧章编号；需要改动或新增的章节不要加。\n' +
@@ -1286,6 +1311,7 @@ export async function writeChapters(p: {
     }).slice(0, 8);
     const points = pointsOf(own.slice(0, 20));
     return {
+      cautions: doubtCautions(state.sourceDoubts ?? []),
       sources: [...new Set([...fixes.map((f) => f.newer), ...own])],
       points: points && '本章要点与原文引文\n' + points + '\n',
       fixes: fixes.length
@@ -1317,11 +1343,11 @@ export async function writeChapters(p: {
       ? [...now.paragraphs, now.takeaway && '> 结论：' + now.takeaway, now.flow.length > 1 ? '图示：' + now.flow.join(' → ') : ''].filter(Boolean).join('\n\n')
       : '';
     const allowance = Math.floor(p.remaining() / Math.max(1, n - i));
-    const { sources, points, fixes } = material(i);
+    const { sources, points, fixes, cautions } = material(i);
     const sectionWindow = await resolveContextWindow(stage.endpoint, stage.tier);
     const limit = Math.floor(Math.min(9000, allowance * 0.4) * scale(sectionWindow));
     const whole = wholeText(limit);
-    const excerpt = points + fixes + (whole ? '资料全文\n' + whole : sources.length
+    const excerpt = points + fixes + cautions + (whole ? '资料全文\n' + whole : sources.length
       // 要点常分散在全文各处，各取一段；与审核看到的原文范围一致
       ? '原文段落\n' + passages(docs, sources, limit)
       : evidence(docs, c, i, n, Math.floor(Math.min(4500, allowance * 0.4) * scale(sectionWindow))));
@@ -1449,10 +1475,10 @@ export async function writeChapters(p: {
   const verifySection = async (i: number, reviewer: NonNullable<Stage['review']>) => {
     const section = current.sections[i];
     const units = sentenceUnits(section);
-    const { sources, points, fixes } = material(i);
+    const { sources, points, fixes, cautions } = material(i);
     const limit = Math.floor(9000 * scale(await resolveContextWindow(reviewer.endpoint, reviewer.tier)));
     const whole = wholeText(limit);
-    const source = points + fixes + (whole ? '资料全文\n' + whole : '原文段落\n' +
+    const source = points + fixes + cautions + (whole ? '资料全文\n' + whole : '原文段落\n' +
       (sources.length ? passages(docs, sources, limit) : evidence(docs, current.outline[i], i, n, Math.floor(limit * 0.7))));
     const notes = (state.settled?.length ? '\n' + settledBrief(state.settled) + '与上面最终说法不一致的，或把哪个说法取代哪个写反了的，选 wrong。' : '') + (fixes ? '仍把已被修正的旧说法当作现行说法的，选 wrong。' : '') +
       (citing ? '句末 [资料N] 与依据不符的，选 wrong，在 new 里改对。' : '') +
@@ -1554,9 +1580,11 @@ export async function writeChapters(p: {
       else {
         const doubts = state.doubts.slice(0, 40);
         const plain = draft.sections.map((s) => ({ ...s, paragraphs: s.paragraphs.map(stripCitations), takeaway: stripCitations(s.takeaway) }));
-        const hints = [...termHints(draft.terms, plain), ...numberHints(plain), ...(state.settled ?? []).map((x) => settledBrief([x]).split('\n')[1].replace(/^- /, '最终说法 '))];
+        const hints = [...termHints(draft.terms, plain), ...numberHints(plain),
+          ...(state.settled ?? []).map((x) => settledBrief([x]).split('\n')[1].replace(/^- /, '最终说法 ')),
+          ...plain.flatMap((s, i) => headingCountProblems(current.outline[i].heading, bodyText(s)).map((x) => '第 ' + (i + 1) + ' 章' + x + '（以资料为准；text 抄正文里数量不对的那一句）'))];
         const attempt = (name: string) => optional(ask(
-          sectionReviewer, name, factRequest(source, current, current.sections, draft!.outline.map((_, i) => i), doubts, hints), 6000,
+          sectionReviewer, name, factRequest(source + '\n' + doubtCautions(state.sourceDoubts ?? []), current, current.sections, draft!.outline.map((_, i) => i), doubts, hints), 6000,
           (o) => parseFacts(o, current.sections, docs, doubts.length), () => null as FactResult | null,
         ), null);
         // 核对是定稿前最后一道，模型偶尔答非所问，值得再试一次
@@ -1733,6 +1761,11 @@ export async function writeChapters(p: {
     state.alerts.push(...notes);
     save();
   }
+  // 正文不再改动后最后查一次：章名与正文的数量仍不一致，请用户核对。重复执行时不重复提示
+  if (!p.exportOnly && !p.editNote) draft.sections.forEach((s, i) => {
+    for (const text of headingCountProblems(current.outline[i].heading, bodyText(s)))
+      if (!state.alerts.some((x) => x.text === text)) state.alerts.push({ where: '第 ' + (i + 1) + ' 章', text });
+  });
   const formats: FileFormat[] = [plan.format, ...(plan.extras ?? [])];
   // Word 和演示文稿放不了这种图，用步骤文字；只要有一种格式能放就画
   const canDraw = !p.editNote && Boolean(plan.visual) && formats.some((f) => f === 'html' || f === 'markdown');
@@ -1898,6 +1931,7 @@ export async function writeChapters(p: {
       missingTopics(draft).length && draft.cards.length ? '提问点名的这些事没有单独成章：' + missingTopics(draft).join('、') : '',
     ].filter(Boolean);
     const concerns = [
+      ...doubtNotes(state.sourceDoubts ?? [], docs),
       ...concernLines([...state.doubts.map((x) => ({ where: '第 ' + (x.chapter + 1) + ' 章', text: x.text })), ...state.alerts]),
       ...checks,
     ];

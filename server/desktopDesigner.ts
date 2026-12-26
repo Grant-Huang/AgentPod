@@ -53,7 +53,7 @@ import { buildCognitivePromptBlocks } from './cognition.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { countLocalDesignTokens, GatewayHttpError, invokeGatewayModel } from './gateway.ts';
 import { auditProtocol, classifyAudit, reviewTargets } from './desktopAudit.ts';
-import { matchesDesktopScope, reviewDesktopScope } from './desktopDataCheck.ts';
+import { applyConfirmedSpec, matchesDesktopScope, reviewDesktopScope } from './desktopDataCheck.ts';
 import { paramsFingerprint } from './desktopThrottle.ts';
 import { resolveContextWindow } from './modelContext.ts';
 import { resolveThinking } from './thinking.ts';
@@ -1815,8 +1815,8 @@ ${cognition.dynamicMemoryBlock ? `\n${cognition.dynamicMemoryBlock}` : ''}
   }
   // 只报告不改写：页面里写死了模型起的名字，改 Manifest 会让页面调用对不上白名单
   warnings.push(...checkBindingIds(manifest, expectedBindingIds));
-  // 必需区块以已确认的规格为准写入 Manifest，模型输出里的同名字段一律忽略（#255）
-  manifest.blocks = approvedSpec.blocks;
+  // 必需区块和已确认参数以规格为准写入 Manifest，模型输出里的同名字段一律忽略（#255、#434）
+  applyConfirmedSpec(manifest, approvedSpec);
   for (const b of missingBlockPlaceholders(html, approvedSpec.blocks)) {
     warnings.push(`页面缺少必需区块「${b.label}」的占位 data-ap-block="${b.id}"，固化会被拒绝，请让设计助手补上。`);
   }

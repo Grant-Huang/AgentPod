@@ -5,7 +5,8 @@ import type { DesktopManifest, DesktopWorldOperation, DesktopWorldOption } from 
 import { businessFields } from '../src/shared/desktopData.ts';
 import { BLOCK_STATE_LABELS, desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
 import { pagedListKey, readRemainingPages } from './queryPages.ts';
-import { ReferenceLedger, pickStrings } from './world/queryGuard.ts';
+import { fillUpstreamArguments, type UpstreamResult } from './upstreamArgs.ts';
+import { ReferenceLedger } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
 /**
@@ -16,7 +17,7 @@ import type { WorldRegistry } from './world/registry.ts';
 function describeConditions(op: DesktopWorldOperation, confirmed: Record<string, unknown> | undefined, args: Record<string, unknown>): string {
   const used = Object.entries(args).map(([k, v]) => {
     const from = confirmed?.[k] === undefined ? op.parameters?.find((p) => p.name === k)?.fromOperation : undefined;
-    return `${k}=${String(v)}${from ? `（本次试读由 ${from} 自动带入）` : ''}`;
+    return `${k}=${String(v)}${from ? `（由 ${from} 自动带入，每次读取重新取值）` : ''}`;
   });
   // 翻页参数不影响读什么范围，不列；参数名是英文，附上说明的第一小句
   const open = (op.parameters ?? []).filter((p) => args[p.name] === undefined && !/^(?:cursor|offset|limit)$/.test(p.name)).map((p) => {
@@ -36,7 +37,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   const checks: NonNullable<SpecReadiness['checks']> = [];
   const scope = [];
   const refs = new ReferenceLedger();
-  const results = new Map<string, Record<string, unknown>>();
+  const results = new Map<string, UpstreamResult>();
   // 每个读取绑定的真实回包根（data + objects），供必需区块逐块核验
   const roots = new Map<string, unknown>();
   for (const b of spec.bindings) {
@@ -50,19 +51,15 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
       scope.push([world.source, op]);
       continue;
     }
-    const args = { ...b.arguments };
-    for (const p of op.parameters ?? []) {
-      if (!p.fromOperation || !p.fromField || !p.required || args[p.name] !== undefined) continue;
-      const upstream = results.get(JSON.stringify([b.worldId, p.fromOperation]));
-      const values = upstream ? pickStrings(upstream, p.fromField) : [];
-      if (values.length === 1) args[p.name] = values[0];
-    }
+    // 与页面运行时（desktops.ts）同一套带入规则，否则试读通过的区块到页面上会缺参数（#434）
+    const { args, problems } = await fillUpstreamArguments(op.parameters, { ...b.arguments },
+      async (id) => results.get(JSON.stringify([b.worldId, id])));
     const missing = op.parameters?.filter(p => p.required && args[p.name] == null).map(p => p.name) ?? [];
     if (op.kind === 'observe') {
       if (op.mode === 'get' && (typeof args.id !== 'string' || !args.id.trim())) missing.push('id');
       if (Object.keys(args).some(k => k !== 'id' || op.mode !== 'get')) { fail('观测参数与接口不匹配'); continue; }
     }
-    if (missing.length) { fail('请补充试读参数 ' + missing.join('、')); continue; }
+    if (missing.length) { fail('请补充试读参数 ' + missing.join('、') + (problems.length ? `（${problems.join('；')}）` : '')); continue; }
     try {
       const { caps } = await reg.visibleOperations(b.worldId);
       scope.push([caps.card?.source, caps.card?.cardRevision, op]);
@@ -74,7 +71,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         const listKey = pagedListKey(spec.blocks, b.worldId, op.id, b.arguments);
         const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, op.parameters) : first;
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
-        results.set(JSON.stringify([b.worldId, op.id]), r.data);
+        results.set(JSON.stringify([b.worldId, op.id]), { data: r.data, truncated: r.truncated, args });
         roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data, time_context: r.timeContext && timeContextToWire(r.timeContext) }));
         rows = r.data.ok === false ? [] : [r.data];
       } else {
@@ -114,12 +111,25 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   if (!readiness.blockers.length && beforeSign) await beforeSign(readiness);
   if (readiness.blockers.length) readiness.state = 'blocked';
   else {
-    // 条件说明不签名：规格里的参数和接口定义已签名；自动带入的值随上游变化，签了会让用户反复确认，只在说明里写明它来自本次试读。
+    // 条件说明不签名：规格里的参数和接口定义已签名；自动带入的值随上游变化，签了会让用户反复确认，只在说明里写明每次重新取值。
     // Notes may be appended after normalization. Keep their key order stable on readback.
     const { scopeNotes, ...core } = spec;
     readiness.scope = createHmac('sha256', key).update(JSON.stringify([core, scopeNotes, scope, checks.map(({ conditions: _conditions, ...c }) => c)])).digest('hex');
   }
   return readiness;
+}
+
+/**
+ * 把已确认的规格写进 Manifest：必需区块，以及各读取接口的已确认参数。
+ * 参数供服务端替下游接口读上游时使用（#434）；没有区块的上游接口，参数在别处查不到。模型和页面写的同名字段一律忽略。
+ */
+export function applyConfirmedSpec(manifest: DesktopManifest, spec: DesktopDesignSpec): void {
+  manifest.blocks = spec.blocks;
+  for (const op of manifest.operations) {
+    const confirmed = spec.bindings.find(b => b.worldId === op.worldId && b.operationId === op.operationId)?.arguments;
+    if (op.access === 'read' && confirmed && Object.keys(confirmed).length) op.confirmedArguments = confirmed;
+    else delete op.confirmedArguments;
+  }
 }
 
 export function matchesDesktopScope(manifest: DesktopManifest, spec: DesktopDesignSpec): boolean {
