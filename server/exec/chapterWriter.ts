@@ -1519,7 +1519,7 @@ export async function writeChapters(p: {
         const hints = [...termHints(draft.terms, plain), ...numberHints(plain),
           ...plain.flatMap((s, i) => headingCountProblems(current.outline[i].heading, bodyText(s)).map((x) => '第 ' + (i + 1) + ' 章' + x + '（以资料为准；text 抄正文里数量不对的那一句）'))];
         const attempt = (name: string) => optional(ask(
-          sectionReviewer, name, factRequest(source, current, current.sections, draft!.outline.map((_, i) => i), doubts, hints), 6000,
+          sectionReviewer, name, factRequest(source + '\n' + doubtCautions(state.sourceDoubts ?? []), current, current.sections, draft!.outline.map((_, i) => i), doubts, hints), 6000,
           (o) => parseFacts(o, current.sections, docs, doubts.length), () => null as FactResult | null,
         ), null);
         // 核对是定稿前最后一道，模型偶尔答非所问，值得再试一次

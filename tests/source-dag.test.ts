@@ -1223,7 +1223,7 @@ it('原文存疑处告诉用户，也提醒写作和审核照原文写；检查�
     await runOnce(fake, { prompt: reportPrompt, docs: [source], plan: matchSourceWriting({ prompt: reportPrompt, docs: [source], tables: 0 })!.plan, emit: (e) => events.push(e) });
     assert.match(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), expected);
     if (reply !== doubt) continue;
-    for (const key of ['只列大纲', '只写第 1 章', '逐句核对下面稿件'])
+    for (const key of ['只列大纲', '只写第 1 章', '逐句核对下面稿件', '定稿核对'])
       assert.match(fake.calls.find((c) => c.text.includes(key))!.text, /资料自身的存疑处[\s\S]*评审有五种做法/, key);
   }
 });
