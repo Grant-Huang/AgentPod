@@ -387,7 +387,7 @@ export function DesktopCanvas({
             if (!previewManifest && !data.dryRun) {
               readLogRef.current = appendReadRecord(
                 readLogRef.current,
-                buildReadRecord(bindingId, sanitizeScalarParams(data.resolvedArguments ?? msg.payload?.params), data),
+                buildReadRecord(bindingId, sanitizeScalarParams(msg.payload?.params), data),
               );
               onReadLogChangeRef.current?.(readLogRef.current);
             }

@@ -190,12 +190,52 @@ it('一次读取里同一上游只读一次：上游耗时超过共用时间，�
   assert.deepEqual([three.status, (three.body.data as any).v], [200, 'lot-of-A/A']);
 });
 
+it('值不在列表里时，与分页无关：后面还有记录也照常带入，试读与运行时一致', async () => {
+  const ops = [query('top.up', {}, ['run', 'items.id']), query('top.down', { run: ['top.up', 'run'] }, ['v'])];
+  reg = registry(ops, (op, args) => op === 'top.up' ? { run: 'R1', items: [{ id: 'x' }], next_cursor: 'c' } : { v: `v-${args.run}` });
+  const r = await invoke(manifestOf('top.up', 'top.down'), { bindingId: 'top.down' });
+  assert.deepEqual([r.status, (r.body.data as any)?.v], [200, 'v-R1'], JSON.stringify(r.body));
+  const worlds = await listDesktopWorldOptions(reg);
+  const review = await reviewDesktopScope(normalizeSpec({ goal: 'g', sections: ['s'], bindings: ops.map((o) => ({ worldId: 'mes', operationId: o.id })),
+    blocks: [{ id: 'v', label: '值', worldId: 'mes', operationId: 'top.down', type: 'string', path: 'data.v' }] }, worlds), worlds, reg);
+  assert.equal(review.state, 'ready', review.blockers.join('；'));
+});
+
+it('后续页临时没读到时提示稍后重试，不叫用户重新固化；碰到总量上限时按限频返回', async () => {
+  const up = { ...query('tmp.up', {}, ['items.run']), parameters: [{ name: 'cursor', type: 'string' }, { name: 'tag', type: 'string' }] };
+  let broken = true;
+  reg = registry([up, query('tmp.down', { run: ['tmp.up', 'items.run'] }, ['v'])], (op, args) => {
+    if (op !== 'tmp.up') return { v: 'x' };
+    if (args.cursor && broken) throw new Error('来源断开');
+    return { items: [{ run: 'R1' }], ...(args.cursor ? {} : { next_cursor: 'p2' }) };
+  });
+  const blocks = [{ id: 'u', label: '上游', worldId: 'mes', operationId: 'tmp.up', type: 'list' as const, path: 'data.items', columns: [{ key: 'run' }] }];
+  const m = { ...manifestOf('tmp.up', 'tmp.down'), blocks };
+  const failed = await invoke(m, { bindingId: 'tmp.down' });
+  assert.equal(failed.status, 502);
+  assert.match(failed.body.error ?? '', /稍后重试/);
+  assert.doesNotMatch(failed.body.error ?? '', /重新固化/);
+  // 来源恢复后刷新即可
+  broken = false; now += 10_000;
+  assert.equal((await invoke(m, { bindingId: 'tmp.down' })).status, 200);
+  // 首页读到后正好用完总量：返回 429，页面会自动重试
+  now += 3600_000;
+  for (let i = 0; i < MAX_SOURCE_CALLS_PER_MINUTE - 1; i += 1) await invoke({ ...m, blocks: [] }, { bindingId: 'tmp.up', params: { tag: `t${i}` }, runSessionId: `page-${i}` });
+  const limited = await invoke(m, { bindingId: 'tmp.down', runSessionId: 'late' });
+  assert.deepEqual([limited.status, limited.body.code], [429, 'RATE_LIMITED']);
+  assert.ok((limited.body.retry_after_sec ?? 0) > 0);
+});
+
 // 字段结构按“来源 + 接口 + 修订”记忆，结构不同的用例用不同的接口名
 it('上游没读完、自报失败或自己缺参数时写明原因；重复的同一个值算一个', async () => {
   const down = query('rows.down', { run: ['rows.up', 'items.run'] }, ['v']);
   const cases: Array<[Record<string, unknown>, Record<string, string | number> | undefined, number, RegExp?]> = [
     [{ items: [{ run: 'R1' }], has_more: true }, undefined, 400, /还有没读完的记录/],
     [{ items: [{ run: 'R1' }], has_more: true }, { limit: 1 }, 200],
+    // 更大的 limit 只是每页条数，不表示用户只要这几条
+    [{ items: [{ run: 'R1' }], has_more: true }, { limit: 50 }, 400, /还有没读完的记录/],
+    // 来源只给了更大的 total：可能是别的合计，不拦
+    [{ items: [{ run: 'R1' }], total: 5 }, undefined, 200],
     [{ ok: false, items: [{ run: 'R1' }] }, undefined, 400, /没有返回可用的值/],
     [{ items: [{ run: 'R1' }, { run: 'R1' }] }, undefined, 200],
   ];
