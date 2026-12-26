@@ -3,8 +3,14 @@
  *
  * 为什么需要：逐条写“字段=值”会让一份 40 行的设备数据超过 3 万字符，按上限截断后模型只看到前几行；
  * 小模型又容易把合计行与明细重复相加、把空值当成 0、在心里做除法出错。
- * 这里只做与业务无关的通用处理，不认识具体字段。
+ * 合计、比率、排序和缺数据是纯计算；利用率、同组偏离和等待时长另按下面的阈值给出“线索”，只作提示，不是结论。
  */
+/** 线索的阈值：都是经验默认值，没有经过业务方确认，所以写进线索原文，读者能看到是按什么划的线 */
+const FULL_LOAD = 0.8;
+const NEAR_TIE = 0.03;
+const PEER_GAP = 0.1;
+const LONG_WAIT_HOURS = 24;
+const LOAD_COLUMN = /availab|utili[sz]/i;
 type Row = Record<string, unknown>;
 const isObject = (v: unknown): v is Row => Boolean(v) && typeof v === 'object' && !Array.isArray(v);
 const isEmpty = (v: unknown) => v === null || v === undefined || (Array.isArray(v) && !v.length) || (isObject(v) && !Object.keys(v).length);
@@ -128,32 +134,31 @@ export function compactTable(name: string, source: Row[]): string[] {
     for (const c of ratios) {
       const known = detail.filter((r) => typeof r[c] === 'number').sort((a, b) => (b[c] as number) - (a[c] as number));
       if (known.length > 1) facts.push(c + ' 从高到低：' + known.map((r) => r[id] + ' ' + percent(r[c] as number)).join('，'));
-      // 可用率、利用率：谁接近满负荷由代码判断，不交给模型。实测 35B 会把利用率最低的当成瓶颈
+      // 可用率、利用率：只说谁高谁低、有没有接近满负荷。它不等于瓶颈，瓶颈还要看积压、产能和需求，由模型结合其他数据判断
       const top = known[0]?.[c] as number;
       const low = known.at(-1)?.[c] as number;
-      if (/availab|utili[sz]/i.test(c) && known.length > 1 && top < 0.8) {
-        // 最高的也有明显余量，或前几名几乎并列：不能硬指一个瓶颈
-        const close = known.filter((r) => top - (r[c] as number) < 0.03).map((r) => r[id] + ' ' + percent(r[c] as number));
-        facts.push('判断（按 ' + c + '，' + id + ' 一级）：没有一个接近满负荷，单凭这个指标认定不了瓶颈，最高的是 ' + close.join('、') + (close.length > 1 ? '，彼此相差不到 3 个百分点，几乎并列' : '') +
+      if (LOAD_COLUMN.test(c) && known.length > 1 && top < FULL_LOAD) {
+        const close = known.filter((r) => top - (r[c] as number) < NEAR_TIE).map((r) => r[id] + ' ' + percent(r[c] as number));
+        facts.push('线索（按 ' + c + '，' + id + ' 一级，' + percent(FULL_LOAD) + ' 以上算接近满负荷）：没有一个接近满负荷，单凭这个指标认定不了瓶颈，最高的是 ' + close.join('、') + (close.length > 1 ? '，彼此相差不到 3 个百分点，几乎并列' : '') +
           '；最低的是 ' + known.at(-1)![id] + ' ' + percent(low) + '。没有数据的不参与判断');
-      } else if (/availab|utili[sz]/i.test(c) && known.length > 1 && top - low > 0.1) {
+      } else if (LOAD_COLUMN.test(c) && known.length > 1 && top - low > PEER_GAP) {
         const full = known.filter((r) => top - (r[c] as number) < 0.01);
-        facts.push('判断（按 ' + c + '，' + id + ' 一级）：最接近满负荷、最像瓶颈的是 ' + full.map((r) => r[id] + ' ' + percent(r[c] as number)).join('、') +
-          '；' + known.filter((r) => (r[c] as number) - low < 1e-9).map((r) => r[id]).join('、') + ' ' + percent(low) + ' 最低，余量最大，不是瓶颈候选。没有数据的不参与判断');
+        facts.push('线索（按 ' + c + '，' + id + ' 一级，' + percent(FULL_LOAD) + ' 以上算接近满负荷）：最接近满负荷的是 ' + full.map((r) => r[id] + ' ' + percent(r[c] as number)).join('、') +
+          '；' + known.filter((r) => (r[c] as number) - low < 1e-9).map((r) => r[id]).join('、') + ' ' + percent(low) + ' 最低。利用率高不等于瓶颈，还要看积压、产能和需求；没有这些数据时只能说“按利用率看最像”');
       }
       // 同一组里明显偏离其余成员的个体
       for (const g of groups) for (const key of new Set(known.map((r) => r[g]))) {
         const part = known.filter((r) => r[g] === key);
         if (part.length < 4) continue;
         const mid = part[Math.floor(part.length / 2)][c] as number;
-        const odd = part.filter((r) => Math.abs((r[c] as number) - mid) > 0.1);
-        if (odd.length && odd.length <= part.length / 4) facts.push('异常：' + g + '=' + key + ' 里 ' + odd.map((r) => r[id] + ' 的 ' + c + ' 为 ' + percent(r[c] as number)).join('、') +
+        const odd = part.filter((r) => Math.abs((r[c] as number) - mid) > PEER_GAP);
+        if (odd.length && odd.length <= part.length / 4) facts.push('线索（同组比较，偏离中位数超过 ' + PEER_GAP * 100 + ' 个百分点）：' + g + '=' + key + ' 里 ' + odd.map((r) => r[id] + ' 的 ' + c + ' 为 ' + percent(r[c] as number)).join('、') +
           '，同组其余 ' + (part.length - odd.length) + ' 个在 ' + percent(mid) + ' 左右');
       }
     }
     for (const c of hours) {
-      const over = detail.filter((r) => Number(r[c]) > 1440);
-      facts.push(c + ' 超过 24 小时的有 ' + over.length + ' 个：' + over.map((r) => r[id]).join('、') + '；其余 ' + (detail.length - over.length) + ' 个未超过');
+      const over = detail.filter((r) => Number(r[c]) > LONG_WAIT_HOURS * 60);
+      facts.push('线索（按 ' + LONG_WAIT_HOURS + ' 小时划线）：' + c + ' 超过 ' + LONG_WAIT_HOURS + ' 小时的有 ' + over.length + ' 个：' + over.map((r) => r[id]).join('、') + '；其余 ' + (detail.length - over.length) + ' 个未超过');
     }
   }
   if (facts.length) out.push('代码汇总（已核算，可直接引用）：', ...facts);
@@ -171,7 +176,7 @@ export function compactLines(value: unknown, name = '数据'): string[] {
   const single = Object.entries(flat).filter(([, v]) => !(Array.isArray(v) && v.some(isObject)));
   const empty = single.filter(([, v]) => isEmpty(v)).map(([k]) => k);
   const known = single.filter(([, v]) => !isEmpty(v));
-  return settleVerdicts([
+  return settleClues([
     ...known.map(([k, v]) => k + '=' + show(v) + (isRatio([v]) ? '（即 ' + percent(v as number) + '）' : '')),
     ...(empty.length ? ['没有数据（空值，不是 0）：' + empty.join('、')] : []),
     ...Object.entries(flat).filter(([, v]) => Array.isArray(v) && v.some(isObject)).flatMap(([k, v]) => compactLines(v, k)),
@@ -179,13 +184,13 @@ export function compactLines(value: unknown, name = '数据'): string[] {
 }
 
 /**
- * 工作中心与设备各有一条判断：工作中心一级认定不了瓶颈时，某台设备忙只说明它自己忙。
- * 两条判断并列时，模型会一边说认定不了、一边称那台设备“最像瓶颈”，这里统一成同一个结论。
+ * 工作中心与设备各有一条线索：工作中心一级没有接近满负荷的，某台设备忙只说明它自己忙。
+ * 两条并列时，模型会一边说认定不了、一边称那台设备“最像瓶颈”，这里把后一条写清楚。
  */
-function settleVerdicts(lines: string[]): string[] {
-  if (!lines.some((l) => l.startsWith('判断（') && l.includes('认定不了瓶颈'))) return lines;
-  return lines.map((l) => (l.startsWith('判断（') && l.includes('最像瓶颈的是')
-    ? l.replace('最接近满负荷、最像瓶颈的是 ', '单个对象里最接近满负荷的是 ').replace('；', '，这只说明它自己忙，不能称为瓶颈或瓶颈候选；').replace('，不是瓶颈候选', '') : l));
+function settleClues(lines: string[]): string[] {
+  if (!lines.some((l) => l.startsWith('线索（') && l.includes('认定不了瓶颈'))) return lines;
+  return lines.map((l) => (l.startsWith('线索（') && l.includes('：最接近满负荷的是 ')
+    ? l.replace('最接近满负荷的是 ', '单个对象里最接近满负荷的是 ').replace('；', '，这只说明它自己忙；').replace(/。利用率高不等于瓶颈.*$/, '') : l));
 }
 
 /** 从紧凑素材里直接取要点：汇总行、合计行、缺数据说明和小表的每一行。不经模型，不会抄错或漏掉 */
@@ -205,6 +210,6 @@ export function tableCards(fullText: string): { line: number; claim: string; quo
     if (header.length && small) { const v = raw.split(' | '); add(header.map((h, k) => h + '=' + (v[k] ?? '')).join('，')); return; }
     if (!header.length && /（即 /.test(raw)) add(raw);
   });
-  const key = (x: { claim: string }) => (/^(?:判断|异常)|超过 24 小时/.test(x.claim) ? 0 : 1);
+  const key = (x: { claim: string }) => (/^线索/.test(x.claim) ? 0 : 1);
   return out.sort((a, b) => key(a) - key(b)).slice(0, 40);
 }

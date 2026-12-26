@@ -1,9 +1,10 @@
 /**
  * 小模型版：成稿的最终核对，全部由代码完成，不经任何模型。
  * 1 张冠李戴：句子里跟在某个对象后面的数字，必须出现在素材中含有该对象的行里；
- * 2 改判：把代码判断之外的对象说成瓶颈；
+ * 2 只有利用率一类数据时，把利用率最低的说成瓶颈；
  * 3 把无数据写成 0%；
- * 4 代码认定不了瓶颈时，正文、标题或图示仍指定一个。
+ * 4 只有利用率一类数据、且没有接近满负荷的对象时，正文、标题或图示仍指定一个瓶颈。
+ * 2 和 4 只在素材里没有积压、产能、需求这类数据时检查：有这些数据时瓶颈可以另有所指，由审核模型对照数据判断。
  * 只查能确定的情形；查不到不代表没有错。
  */
 const ENTITY = /(?<![A-Za-z0-9-])[A-Z0-9]*[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+(?![A-Za-z0-9-])/g;
@@ -28,7 +29,7 @@ function index(source: string) {
     owners.forEach((id) => give(id, nums(l)));
     const ids = [...l.matchAll(ENTITY)];
     const row = l.includes(' | ');
-    if (!ids.length || l.startsWith('合计行') || (!row && /=/.test(l) && !/^[\w.]+=[A-Z0-9-]+：/.test(l) && !/^(?:判断|异常)/.test(l))) { nums(l).forEach((n) => general.add(n)); continue; }
+    if (!ids.length || l.startsWith('合计行') || (!row && /=/.test(l) && !/^[\w.]+=[A-Z0-9-]+：/.test(l) && !/^线索/.test(l))) { nums(l).forEach((n) => general.add(n)); continue; }
     const several = new Set(ids.map((m) => m[0])).size > 1;
     ids.forEach((m, k) => give(m[0], [...nums(several && !row ? l.slice(m.index + m[0].length, ids[k + 1]?.index ?? l.length) : l), ...shared]));
   }
@@ -42,10 +43,12 @@ export function checkClaims(paragraphs: string[], source: string): ClaimIssue[] 
   const out: ClaimIssue[] = [];
   const seen = new Set<string>();
   const push = (text: string, why: string) => { if (!seen.has(text + why)) { seen.add(text + why); out.push({ text: text.trim().slice(0, 160), why }); } };
-  // 代码判断里最像瓶颈的、以及被明确排除的对象
-  const verdicts = source.split('\n').filter((l) => l.startsWith('判断（'));
-  const best = new Set(verdicts.filter((l) => l.includes('最像瓶颈的是')).flatMap((l) => l.split('；')[0].match(ENTITY) ?? []));
-  // 只追究被明确排除的对象；没有定论的（例如 VMC-01 所在的工作中心）不算说错
+  // 利用率线索里最高的和最低的对象。素材另有积压、产能、需求这类数据时，利用率说了不算，这两项不查
+  const lines = source.split('\n');
+  const richer = lines.some((l) => /^(?:列|各行都相同)：/.test(l) && /queue|wip|backlog|capacity|demand|starv|blocked_(?:minutes|quantity)/i.test(l));
+  const verdicts = richer ? [] : lines.filter((l) => l.startsWith('线索（') && l.includes('接近满负荷）：'));
+  const best = new Set(verdicts.filter((l) => l.includes('：最接近满负荷的是')).flatMap((l) => l.split('；')[0].match(ENTITY) ?? []));
+  // 只追究利用率最低的对象；居中的（例如 VMC-01 所在的工作中心）不算说错
   const ruled = new Set(verdicts.flatMap((l) => l.split('；').slice(1).join('；').match(ENTITY) ?? []));
   const undecided = !best.size && verdicts.some((l) => l.includes('认定不了瓶颈'));
   const sentences = paragraphs.flatMap((p) => p.split(/(?<=[。！？\n])/));
@@ -96,7 +99,7 @@ export function checkClaims(paragraphs: string[], source: string): ClaimIssue[] 
           const before = clause.slice(0, m.index);
           const claims = /^[^，]{0,40}(?:最像|就是|是|为|列为|列|算|记作)[^，不非]{0,8}瓶颈/.test(after) || /瓶颈[^，]{0,6}(?:是|为|在|落在)[^，]{0,6}$/.test(before);
           if (claims && !/不是|不构成|不能|不算|并非|未必|排除|有余量|非瓶颈/.test(after.slice(0, after.indexOf('瓶颈') + 8)))
-            push(clause, '代码判断最像瓶颈的是 ' + [...best].slice(0, 2).join('、') + '，不是 ' + m[0]);
+            push(clause, m[0] + ' 的利用率最低，数据里也没有积压或产能方面的依据，不能说成瓶颈；利用率最高的是 ' + [...best].slice(0, 2).join('、'));
         }
       }
     }

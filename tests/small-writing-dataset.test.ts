@@ -68,12 +68,21 @@ it('代码汇总在两个场景下都与标准答案一致', () => {
   for (const scene of ['clear', 'unclear'] as const) {
     const text = compactLines(answers(scene)['mes.equipment.read_overview']).join('\n');
     const t = truth(scene);
-    // 工作中心一级认定不了时，不能又把某台设备叫作最像瓶颈
-    if (!t.bottleneck) { assert.doesNotMatch(text, /最像瓶颈的是/); assert.match(text, /单个对象里最接近满负荷的是 MIL-01/); }
-    if (t.bottleneck) assert.match(text, new RegExp('最像瓶颈的是 ' + t.bottleneck));
-    else assert.match(text, /work_center_id 一级）：没有一个接近满负荷/);
+    // 代码只给利用率高低，不替模型下瓶颈结论
+    assert.doesNotMatch(text, /最像瓶颈的是/);
+    if (!t.bottleneck) assert.match(text, /单个对象里最接近满负荷的是 MIL-01/);
+    if (t.bottleneck) assert.match(text, new RegExp('最接近满负荷的是 ' + t.bottleneck));
+    else assert.match(text, /work_center_id 一级，80% 以上算接近满负荷）：没有一个接近满负荷/);
     assert.deepEqual(checkClaims(t.noData.map((id: string) => id + ' 没有状态数据。'), text), []);
   }
+});
+it('利用率只是线索：数据里有积压和产能时，允许认定别的工作中心是瓶颈；只有利用率时，最低的不能说成瓶颈', () => {
+  const rich = compactLines(answers('flow')['mes.workcenter.read_flow']).join('\n');
+  assert.match(rich, /线索（按 utilization[^）]*）：最接近满负荷的是 WC-HEAT 96%/);
+  assert.deepEqual(checkClaims(['真正的瓶颈是 WC-PAINT。', 'WC-PACK 是瓶颈。'], rich), []);
+  const plain = compactLines(answers('clear')['mes.equipment.read_overview']).join('\n');
+  assert.equal(checkClaims(['最像瓶颈的是 WC-INSP。'], plain).length, 1);
+  assert.deepEqual(checkClaims(['按利用率看，最像瓶颈的是 WC-MILL。'], plain), []);
 });
 it('留出题：写对的全过，每道题的易错处写错都能查出', () => {
   // [正确写法, [改错的片段, 改成, 应报的检查项]...]

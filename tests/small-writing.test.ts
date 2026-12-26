@@ -163,8 +163,8 @@ it('代码核对：抓出安错对象的数字，正确的句子不报', () => {
   assert.equal(checkClaims(['CNC-02 的利用率为 91.5%。'], source).length, 1);
 });
 
-it('代码认定不了瓶颈时，标题、正文指定一个都要报；说认定不了的不报', () => {
-  const source = '判断（按 availability，work_center_id 一级）：没有一个接近满负荷，单凭这个指标认定不了瓶颈，最高的是 WC-A 58%';
+it('只有利用率、又没有接近满负荷的对象时，标题、正文指定一个瓶颈都要报；说认定不了的不报', () => {
+  const source = '线索（按 availability，work_center_id 一级，80% 以上算接近满负荷）：没有一个接近满负荷，单凭这个指标认定不了瓶颈，最高的是 WC-A 58%';
   for (const bad of ['五个工作中心都没满负荷，瓶颈藏在单台设备和数据缺口里', '认定不了瓶颈，最像瓶颈的是 MIL-01', '瓶颈是 WC-A。']) assert.equal(checkClaims([bad], source).length, 1, bad);
   for (const ok of ['单凭这个指标认定不出瓶颈。', '瓶颈是否存在还判断不了。', 'WC-A 不是瓶颈。', 'MIL-01 接近满负荷，不能据此认定瓶颈。', '瓶颈为何认定不了：缺数据。']) assert.deepEqual(checkClaims([ok], source), [], ok);
 });
