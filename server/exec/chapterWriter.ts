@@ -110,7 +110,12 @@ export function dropDrawings(text: string, fenced = false) {
   }
   return rest.length === lines.length ? text : rest.join('\n').replace(/\n{3,}/g, '\n\n').trim();
 }
-export function markdownChapter(raw: string, noDrawings = false) {
+/** 写作时每句事实都标出依据所在行（{L5}、{资料2 L5-7}）：逼着模型只转述资料。读者不需要，解析时去掉 */
+const TRACE = /[ \t]*[{｛]\s*(?:资料\s*\d+\s*)?L\d+(?:[\s,，、;；~～\-–L\d]|资料)*[}｝]/g;
+export function markdownChapter(given: string, noDrawings = false) {
+  // 标记写在句末时，模型有时顺手漏了句号，两句会连在一起
+  const raw = given.replace(TRACE, (mark, at: number) =>
+    /[\u4e00-\u9fa5\w]/.test(given[at - 1] ?? '') && /^[\u4e00-\u9fa5]/.test(given.slice(at + mark.length)) && !/^[和与及或的等并、]/.test(given.slice(at + mark.length)) ? '。' : '');
   // 只在整章被包进围栏时去壳；章末自带的代码块要留住收尾的围栏
   const wrapped = /^```(?:md|markdown|json)?[ \t]*\n([\s\S]*?)\n?```$/i.exec(raw.trim());
   const whole = (wrapped ? wrapped[1] : raw.trim().replace(/^```(?:md|markdown|json)\s*/i, '')).trim();
@@ -199,7 +204,7 @@ function takeDiagram(text: string) {
   return flow.length ? { rest: rest.join('\n'), flow } : { rest: text, flow };
 }
 /** 成品会自动编章号，去掉模型写在章名里的“第一章”，避免重复 */
-const plainHeading = (s: string) => s.replace(/^第\s*[\d一二三四五六七八九十]+\s*章\s*[：:、.·—-]*\s*/, '') || s;
+const plainHeading = (s: string) => s.replace(/^(?:第\s*[\d一二三四五六七八九十]+\s*章\s*[：:、.·—-]*|\d{1,2}[.、．](?!\d))\s*/, '') || s;
 /** 模型常把编号写成 "1"、"[12]"，行号写成 "1-12"：取第一个数字；没有数字时返回空 */
 const numberIn = (x: unknown): number | undefined => {
   const n = typeof x === 'string' ? Number(/\d+/.exec(x)?.[0]) : x;
@@ -1268,8 +1273,8 @@ export async function writeChapters(p: {
       '只写第 ' + (i + 1) + ' 章 ' + c.heading + '，' + c.focus + (expandTo ? '，扩写到约 ' + expandTo + ' 字，' : '，约 ' + target + ' 字，') +
       '不超过 ' + Math.max(plan.chapterWords, Math.round(expandTo * 1.2)) +
       ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句，不超过 120 字。不要输出 JSON。' +
-      '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”“原文未标注说话人”这类写作过程的话，也不要出现 L123 这类行号和“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
-      (docs.length ? '只写资料里有依据的事实，资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲观点，不必反复写“原文指出”。' +
+      '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”“原文未标注说话人”这类写作过程的话，' + (docs.length ? '除了句末的依据标记，' : '') + '不要出现 L123 这类行号，也不要出现“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
+      (docs.length ? '只写资料里有依据的事实，资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。先挑事实再写句子，每句事实在句末标出依据所在行，写成 ' + (docs.length > 1 ? '{资料1 L5}' : '{L5}') + '；标不出的句子不要写。资料只点了名、没有解释的（例如只说某项是挑战），照样只点名，不补原理、原因、后果和例子。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲观点，不必反复写“原文指出”。' +
       (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。用户要的图由系统据此另行绘制，正文里不要写 SVG、HTML 或 Mermaid 代码，也不要写“如下图所示”。' : '') +
       '\n' + chapterContractText(draft, i);
     const writing = ask(

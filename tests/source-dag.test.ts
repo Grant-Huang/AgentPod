@@ -376,7 +376,7 @@ it('核对结果夹着未转义引号也能用；章号不重复、结论不截�
   const fake = await fakeModel(t, '', [], (text) =>
     text.includes('逐句核对下面稿件') && text.includes('必然如此')
       ? '{"sentences":[{"n":1,"quote":"评审和生成共享同一套偏好","kind":"wrong","new":"评审"可能"如此。"},{"n":2,"quote":"评审和生成共享同一套偏好","kind":"fact","new":""},{"n":3,"quote":"评审和生成共享同一套偏好","kind":"fact"}]}'
-    : text.includes('只列大纲') ? '{"title":"评审","outline":[{"heading":"第一章 问题","focus":"提出问题","doc":1,"line":1,"cards":[1]},{"heading":"第二章：办法","focus":"给出办法","doc":1,"line":500,"cards":[2]}]}'
+    : text.includes('只列大纲') ? '{"title":"评审","outline":[{"heading":"第一章 问题","focus":"提出问题","doc":1,"line":1,"cards":[1]},{"heading":"2. 办法","focus":"给出办法","doc":1,"line":500,"cards":[2]}]}'
     : text.includes('只写第') ? (text.includes('只写第 1 章') ? '评审必然如此。后一句照旧。' : '第二章的正文。') + '\n\n> 结论：' + conclusion : undefined);
   let checkpoint = '';
   await runOnce(fake, { save: (x) => (checkpoint = x) });
@@ -556,6 +556,9 @@ it('代码块原样显示，流程图不丢步骤', () => {
   assert.equal(chapter.paragraphs.length, 3);
   assert.equal(renderBlock(chapter.paragraphs[1]), '<pre>A\n\n  └─ &lt;B&gt;</pre>');
   assert.equal(chapter.flow.length, 7);
+  // 写作时标的依据行号不进成稿；普通花括号不动
+  assert.deepEqual(markdownChapter('甲 {L5}。乙{资料2 L5-7，L21}。{x}\n\n> 结论：丙{L3, L4}。').paragraphs, ['甲。乙。{x}']);
+  assert.deepEqual(markdownChapter('提升密度 {L3}更关键的是隔膜{L3}和阴极。').paragraphs, ['提升密度。更关键的是隔膜和阴极。']);
   // 章末的代码块保留收尾围栏；没有收尾的围栏按普通文字处理
   assert.equal(renderBlock(markdownChapter('正文\n\n```yaml\na: 1\n```').paragraphs[1]), '<pre>a: 1</pre>');
   assert.ok(!renderBlock('```yaml\na: 1').includes('<pre>'));
