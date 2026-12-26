@@ -2,6 +2,7 @@
  * 用标准答案逐项检查成稿。只查事实写没写、写没写对，不评文笔；文笔用对照会话里的盲评。
  * 这里不使用小模型流程自带的代码核对，否则等于用它自己的规则给它打分。
  */
+import { HELD } from './held.mjs';
 import { pct, truth } from './world.mjs';
 
 /** HTML 或 Markdown 变成按句、按表格行切开的文字 */
@@ -80,6 +81,13 @@ export function grade(test, text) {
     short: () => { const m = missing(t.short, (id) => has(near, id, /断料|断供|耗尽|用完|用尽|到货前|撑不到|接不上|早于|缺料|空窗/)); return !m.length || '没指出到货前会用完的物料：' + m.join('、'); },
     noUse: () => !t.noUse.some((id) => s.some((x) => x.includes(id) && /(?<![\d.])0(?:\.0+)?\s*天/.test(x))) || '把没有日用量的物料写成可用 0 天',
   });
+  if (HELD[test.scene]) {
+    // 比值类数字（单件用电等）可保留一位或两位小数，末尾的 0 可省
+    const dec = (v) => new RegExp('(?<![\\d.,])(?:' + [v.toFixed(1), v.toFixed(2)].filter((x) => Math.abs(Number(x) - v) < 0.051).map((x) => esc(x.replace(/\.?0+$/, '')) + '(?:\\.0+|0*)?').join('|') + ')(?![\\d])');
+    // 千位可以带逗号
+    const count = (n, unit) => new RegExp('(?<![\\d.,])(?:' + n + '|' + esc(n.toLocaleString('en-US')) + ')(?:\\.0+)?\\s*(?:' + unit + '|\\|)');
+    Object.assign(checks, HELD[test.scene].checks(t, { s, near, has, pct, rate: (v) => (v ? rateRe(v) : /(?<![\d.])0(?:\.0+)?\s*[%％]/), num: count, dec }));
+  }
   const results = test.checks.map((id) => { const r = checks[id](); return { id, ok: r === true, ...(r === true ? {} : { why: r }) }; });
   return { passed: results.filter((r) => r.ok).length, total: results.length, results };
 }

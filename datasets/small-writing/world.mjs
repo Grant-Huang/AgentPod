@@ -5,6 +5,7 @@
  * 标准答案由这里的原始数据算出（truth），不手写，避免题目和答案对不上。
  */
 import http from 'node:http';
+import { HELD } from './held.mjs';
 
 /** 班次行：[日期, 班次, 首检件数, 合格件数]；设备：[编号, 工作中心, 机型, 计划分钟, 运行分钟|null, 首检合格|null, 已检|null, 完工数]；工单：[编号, 等待分钟] */
 export const SCENES = {
@@ -54,6 +55,7 @@ const ratio = (a, b) => (b ? a / b : null);
 export const pct = (v) => (v * 100).toFixed(2);
 
 export function truth(name) {
+  if (HELD[name]) return HELD[name].truth();
   const s = SCENES[name];
   if (s.sales) {
     // 已到交期的订单里，按期完成的占比；没到交期的不计
@@ -103,6 +105,7 @@ const efficiency = (list) => {
 };
 
 export function answers(name) {
+  if (HELD[name]) return Object.fromEntries(HELD[name].tables.map((t) => [t.id, { site_id: 'SITE-X', ...(HELD[name].today ? { as_of_day: HELD[name].today } : {}), next_offset: null, items: t.rows }]));
   const s = SCENES[name];
   const base = { time_base: 'run_virtual_minute', committed_minute: s.minute, site_id: 'SITE-X', event_cursor: 1 };
   if (s.sales) return { 'mes.order.read_delivery': { ...base, as_of_day: s.today, next_offset: null,
@@ -140,7 +143,8 @@ const ORDERS = [field('as_of_day', '业务截止日，从 1 数的运行日'), f
 const STOCK = [field('as_of_day', '业务截止日，从 1 数的运行日'), field('items', '业务明细', 'array'), field('items.material_id', '物料编号', 'string'), field('items.on_hand_quantity', '现存量'), field('items.safety_quantity', '安全库存'),
   field('items.daily_usage_quantity', '平均日用量'), field('items.inbound_quantity', '在途数量'), field('items.inbound_in_days', '在途物料几天后到货', 'integer', { null_means: '没有在途' })];
 /** 每个场景只公开它有数据的查询 */
-const cardOf = (scene) => ({ ...CARD, capabilities: { ...CARD.capabilities, operations: SCENES[scene].sales ? [operation('mes.order.read_delivery', '读取订单交付', [LIMIT], ORDERS, 'order')]
+const cardOf = (scene) => ({ ...CARD, capabilities: { ...CARD.capabilities, operations: HELD[scene] ? HELD[scene].tables.map((t) => operation(t.id, t.label, [LIMIT],
+  [...(HELD[scene].today ? [field('as_of_day', '业务截止日，从 1 数的运行日')] : []), field('items', '业务明细', 'array'), ...t.fields.map(({ name, meaning, type, ...extra }) => field('items.' + name, meaning, type, extra))], t.capability)) : SCENES[scene].sales ? [operation('mes.order.read_delivery', '读取订单交付', [LIMIT], ORDERS, 'order')]
   : SCENES[scene].materials ? [operation('mes.material.read_stock', '读取物料库存', [LIMIT], STOCK, 'material')] : CARD.capabilities.operations } });
 const CARD = { ok: true, protocol_version: 1, capabilities: {
   card_version: '1.2', card_revision: 'synthetic-1', access_mode: 'evented', actions: [], object_types: [], event_kinds: [], identifiers: [], snapshot_consistency: 'per_source',
@@ -154,7 +158,7 @@ const TOOLS = ['describe', 'observe', 'subscribe', 'query'].map((x) => ({ name: 
 export async function startWorld(scene) {
   const data = answers(scene);
   // 业务截止时间随场景固定，不取当前时间
-  const asOf = new Date(Date.parse((SCENES[scene].date ?? SCENES[scene].shifts.at(-1)[0]) + 'T18:00:00Z')).toISOString();
+  const asOf = new Date(Date.parse((HELD[scene]?.date ?? SCENES[scene].date ?? SCENES[scene].shifts.at(-1)[0]) + 'T18:00:00Z')).toISOString();
   const reply = (body) => ({ content: [{ type: 'text', text: JSON.stringify(body) }], structuredContent: body, isError: false });
   const handle = (method, p) => {
     if (method === 'initialize') return { protocolVersion: p.protocolVersion ?? '2025-06-18', capabilities: { tools: {} }, serverInfo: { name: 'synthetic-factory', version: '1' } };

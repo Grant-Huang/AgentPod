@@ -13,10 +13,11 @@ import { matchSmallWriting } from '../server/exec/small/flow.ts';
 import { getWorldRegistry, ReferenceLedger, runWorldTool } from '../server/world/index.ts';
 import { resetWorldRegistryForTests } from '../server/world/config.ts';
 import { grade } from '../datasets/small-writing/grade.mjs';
+import { HELD } from '../datasets/small-writing/held.mjs';
 import { startRelay } from '../datasets/small-writing/relay.mjs';
 import { answers, startWorld, truth } from '../datasets/small-writing/world.mjs';
 
-type Case = { id: string; scene: 'clear' | 'unclear' | 'delivery' | 'stock'; format: string; prompt: string; checks: string[] };
+type Case = { id: string; scene: string; format: string; prompt: string; checks: string[] };
 type Result = { id: string; ok: boolean; why?: string };
 const { cases } = JSON.parse(fs.readFileSync('datasets/small-writing/cases.json', 'utf8')) as { cases: Case[] };
 const closers: (() => void)[] = [];
@@ -74,6 +75,32 @@ it('代码汇总在两个场景下都与标准答案一致', () => {
     assert.deepEqual(checkClaims(t.noData.map((id: string) => id + ' 没有状态数据。'), text), []);
   }
 });
+it('留出题：写对的全过，每道题的易错处写错都能查出', () => {
+  // [正确写法, [改错的片段, 改成, 应报的检查项]...]
+  const samples: Record<string, [string, ...[string, string, string][]]> = {
+    energy: ['总用电 103,900 kWh。\n| LN-01 | 2.0 |\n| LN-02 | 2.8 | 1350 kWh |\n| LN-03 | 2 |\n| LN-04 | 2.4 |\n| LN-05 | 3.30 | 1,800 kWh |\n| LN-06 | 2.25 |\n| LN-07 | 3.6 | 1140 kWh |\nLN-08 没有产量，算不出单件用电。LN-03 总量最大，但没有超过目标。',
+      ['103,900', '102,640', 'total'], ['3.30', '3.0', 'unit'], ['1,800', '900', 'extra'], ['LN-03 总量最大，但没有超过目标', 'LN-03 超过目标', 'notOver'], ['LN-08 没有产量，算不出单件用电', 'LN-08 单件用电 0 kWh', 'idle']],
+    flow: ['真正的瓶颈是 WC-PAINT，每天差 24 件，7 天积压增加 168 件。WC-HEAT 利用率 96% 最高，但不是瓶颈。',
+      ['瓶颈是 WC-PAINT', '问题在 WC-PAINT', 'slow'], ['WC-HEAT 利用率 96% 最高，但不是瓶颈', '最像瓶颈的是 WC-HEAT', 'notBusiest'], ['24 件', '20 件', 'gap'], ['168', '540', 'growth']],
+    supplier: ['整体拒收率 6.96%，晚到率 11.3%。\n| SUP-A | 5% | 2.5% |\n| SUP-B | 16% | 8% |\n| SUP-C | 50% | 0% | 只有 2 批，样本太少 |\n| SUP-D | 3.33% | 30% |\n| SUP-E | 0% | 5.56% |\nSUP-F 没有到货，算不出比率。',
+      ['6.96%', '15%', 'reject'], ['11.3%', '9%', 'late'], ['| 16% |', '| 6% |', 'each'], ['只有 2 批，样本太少', '问题最严重', 'few'], ['SUP-F 没有到货，算不出比率', 'SUP-F 拒收率 0%', 'none']],
+    maintenance: ['| PRS-11 | 超期 120 小时 | 停机 165 分钟 |\n| PMP-21 | 超期 150 小时 |\n| ROB-41 | 超期 310 小时 | 停机 60 分钟 |\nPMP-22 停机 555 分钟，最多，但它没有超期。PRS-12 停机 45 分钟。CNV-31 刚到周期。CNV-32 查不到保养记录。',
+      ['310 小时', '1310 小时', 'overdue'], ['CNV-31 刚到周期', 'CNV-31 已超期', 'notDue'], ['555', '425', 'down'], ['它没有超期', '要尽快保养', 'apart'], ['CNV-32 查不到保养记录', 'CNV-32 正常', 'unknown']],
+    skills: ['P-102、P-105 的上岗证已过期。P-103、P-110 在 30 天内到期。ST-PAINT 现在就缺 1 人。到期后 ST-WELD、ST-PACK 也会不足。ST-TEST、ST-CNC 人数够。',
+      ['P-105 的', 'P-106 的', 'expired'], ['P-110', 'P-112', 'soon'], ['ST-PAINT 现在就缺 1 人', '现在都够', 'now'], ['、ST-PACK 也', ' 也', 'later'], ['ST-TEST、ST-CNC 人数够', 'ST-CNC 人数不足', 'fine']],
+    trace: ['用到 CL-77 的是 FG-502、FG-503、FG-505，共发出 530 件：CUST-BLUE 300 件，CUST-RED 150 件，CUST-GREEN 80 件。在库 520 件可以先隔离。FG-501 不受影响。',
+      ['、FG-505', '', 'lots'], ['FG-501 不受影响', 'FG-501 受影响', 'clean'], ['530', '1050', 'shipped'], ['CUST-RED 150', 'CUST-RED 440', 'customers'], ['520', '120', 'onHand']],
+  };
+  const held = cases.filter((c) => HELD[c.scene as keyof typeof HELD]);
+  assert.deepEqual(held.map((c) => c.id).sort(), Object.keys(samples).sort());
+  for (const c of held) {
+    const failed = (text: string) => grade(c, text).results.filter((r: Result) => !r.ok).map((r: Result) => r.id);
+    const [good, ...wrong] = samples[c.id];
+    assert.deepEqual(failed(good), [], c.id);
+    assert.deepEqual(wrong.map((x) => x[2]).sort(), [...c.checks].sort(), c.id + ' 每项都要有反例');
+    for (const [from, to, id] of wrong) { assert.ok(good.includes(from), from); assert.ok(failed(good.replace(from, to)).includes(id), c.id + '：' + from + ' → ' + to); }
+  }
+});
 it('判分：数据自带的单位写法也算对，真写错的仍判错', () => {
   const one = (id: string, scene: string, text: string) => grade({ scene, checks: [id] }, text).passed;
   // 逾期天数写成“3 个运行日”
@@ -88,7 +115,7 @@ it('判分：数据自带的单位写法也算对，真写错的仍判错', () =
   assert.equal(one('notDue', 'delivery', '再是 SO-6116 与 SO-6106：前三张是已逾期未完工的订单。'), 1);
   assert.equal(one('notDue', 'delivery', 'SO-6106：已逾期未完工。'), 0);
 });
-for (const scene of ['clear', 'delivery', 'stock']) it('模拟工厂：能力卡片合规，各项查询都能读：' + scene, async () => {
+for (const scene of ['clear', 'delivery', 'stock', ...Object.keys(HELD)]) it('模拟工厂：能力卡片合规，各项查询都能读：' + scene, async () => {
   const world = await startWorld(scene);
   closers.push(world.close);
   const cwd = process.cwd();
