@@ -1,12 +1,31 @@
 import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { createHmac, randomBytes } from 'node:crypto';
 import { evaluateSpecReadiness, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
-import type { DesktopManifest, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
+import type { DesktopManifest, DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
 import { businessFields } from '../src/shared/desktopData.ts';
 import { BLOCK_STATE_LABELS, desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
 import { pagedListKey, readRemainingPages } from './queryPages.ts';
 import { ReferenceLedger, pickStrings } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
+
+/**
+ * 本次试读真正用了哪些条件、哪些没有限定。每次试读按当时的参数重写，
+ * 不存进规格：存进去会被规划模型照抄或丢掉，用户补条件后就与实际读取不符。
+ * confirmed 是规格里的参数，args 还包含由上游接口自动带入的。
+ */
+function describeConditions(op: DesktopWorldOperation, confirmed: Record<string, unknown> | undefined, args: Record<string, unknown>): string {
+  const used = Object.entries(args).map(([k, v]) => {
+    const from = confirmed?.[k] === undefined ? op.parameters?.find((p) => p.name === k)?.fromOperation : undefined;
+    return `${k}=${String(v)}${from ? `（由 ${from} 自动带入）` : ''}`;
+  });
+  // 翻页参数不影响读什么范围，不列；参数名是英文，附上说明的第一小句
+  const open = (op.parameters ?? []).filter((p) => args[p.name] === undefined && !/^(?:cursor|offset|limit)$/.test(p.name)).map((p) => {
+    const first = p.description?.split(/[，,。；;：:（(]/)[0].trim() ?? '';
+    const about = first.length > 24 ? `${first.slice(0, 24)}…` : first;
+    return about ? `${p.name}（${about}）` : p.name;
+  });
+  return (used.join('、') || '没有限定') + (open.length ? `；未限定 ${open.join('、')}，按来源默认范围读取` : '');
+}
 
 // Only a digest of the reviewed scope travels back to the client. Never sign sample values.
 const key = randomBytes(32);
@@ -68,7 +87,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
       }
       const fields = businessFields(rows);
       if (!fields.length) { fail('未读到业务数据，请调整范围或移除此项'); continue; }
-      checks.push({ worldId: b.worldId, operationId: op.id, source: world.source ?? world.label, fields });
+      checks.push({ worldId: b.worldId, operationId: op.id, source: world.source ?? world.label, fields, conditions: describeConditions(op, b.arguments, args) });
     } catch (error) {
       signal?.throwIfAborted();
       fail((error as { code?: string })?.code === 'INVALID_ARGUMENT' ? '试读参数无效，请核对筛选条件' : '试读失败，请检查连接和权限后重试');
@@ -95,9 +114,10 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   if (!readiness.blockers.length && beforeSign) await beforeSign(readiness);
   if (readiness.blockers.length) readiness.state = 'blocked';
   else {
+    // 条件说明由已签名的参数和接口定义写出，不重复签名。
     // Notes may be appended after normalization. Keep their key order stable on readback.
     const { scopeNotes, ...core } = spec;
-    readiness.scope = createHmac('sha256', key).update(JSON.stringify([core, scopeNotes, scope, checks])).digest('hex');
+    readiness.scope = createHmac('sha256', key).update(JSON.stringify([core, scopeNotes, scope, checks.map(({ conditions: _conditions, ...c }) => c)])).digest('hex');
   }
   return readiness;
 }

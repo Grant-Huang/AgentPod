@@ -93,7 +93,8 @@ export interface SpecReadiness {
   /** Only a hint for the next planning call. Never a generation credential. */
   planningFeedback?: { details: string; candidate: string; proof: string };
   scope?: string;
-  checks?: Array<{ worldId: string; operationId: string; source: string; fields: string[] }>;
+  /** conditions 是本次试读实际用的条件，由服务端按绑定和卡片写出，不经过模型，也不写进规格 */
+  checks?: Array<{ worldId: string; operationId: string; source: string; fields: string[]; conditions?: string }>;
   /** 必需区块按真实回包的逐块核验结果（#255）；signature 只含结构事实 */
   blocks?: Array<{ id: string; label: string; ok: boolean; state: DesktopBlockState; reason?: string; signature: string }>;
   /** 阻止生成的原因（信息缺口）；state 不是 blocked 时为空 */
