@@ -23,7 +23,7 @@ const { matchSourceWriting } = await import('../server/exec/sourceDag.ts');
 const { checkClaims, internalTerms } = await import('../server/exec/small/claimCheck.ts');
 const { compactLines } = await import('../server/exec/small/compactTable.ts');
 const { falseBlanks, figureProblem, parseDataFigures, parseFigureCheck } = await import('../server/exec/small/figureCheck.ts');
-const { dropContradictions, dropProcessTalk, objectFacts } = await import('../server/exec/small/tidy.ts');
+const { dropContradictions, dropEmptyHeadings, dropProcessTalk, emptyHeadings, objectFacts } = await import('../server/exec/small/tidy.ts');
 const { parseChapterFigure } = await import('../server/exec/chapterFigure.ts');
 const { NativeRunner } = await import('../server/exec/runners.ts');
 const { TaskManager } = await import('../server/exec/tasks.ts');
@@ -213,4 +213,15 @@ it('写作过程用语删掉，带对象编号的句子保留；压缩时要保�
   assert.equal(dropProcessTalk(body).length, 1);
   assert.deepEqual(body.paragraphs, ['MAT-1 可用 4 天。', 'MAT-2 的缺口本章不再重复。']);
   assert.deepEqual(objectFacts('MAT-1 可用 4 天。一张单约 7.7 个百分点。'), ['MAT-1', '4天']);
+});
+
+it('小节被删空时能查出，并且连标题一起去掉', () => {
+  const body = { paragraphs: ['### 总判断', '### 主要依据', '三个批次用到 CL-1。', '### 最大风险\n\n### 要决定的事', '先隔离在库件。', '## 附录', '### 说明'] };
+  assert.deepEqual(emptyHeadings(body.paragraphs), ['### 总判断', '### 最大风险', '### 说明']);
+  assert.deepEqual(dropEmptyHeadings(body), ['总判断', '最大风险', '说明', '附录']);
+  assert.deepEqual(body.paragraphs, ['### 主要依据', '三个批次用到 CL-1。', '### 要决定的事', '先隔离在库件。']);
+  const whole = { paragraphs: ['### 总判断', '有内容。', '### 总判断'] };
+  dropEmptyHeadings(whole);
+  assert.deepEqual(whole.paragraphs, ['### 总判断', '有内容。']);
+  assert.deepEqual(emptyHeadings(['## 上级', '### 下级', '| 表 | 格 |']), []);
 });

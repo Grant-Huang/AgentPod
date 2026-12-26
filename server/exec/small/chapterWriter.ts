@@ -34,7 +34,7 @@ import { checkClaims, internalTerms, type ClaimIssue } from './claimCheck.ts';
 import { tableCards } from './compactTable.ts';
 import { dataFigureRequest, figureCheckRequest, figureProblem, parseDataFigures, parseFigureCheck, type DrawnChapter } from './figureCheck.ts';
 import { invokePatiently } from './patientModel.ts';
-import { dropContradictions, dropProcessTalk, factsIn, objectFacts } from './tidy.ts';
+import { dropContradictions, dropEmptyHeadings, dropProcessTalk, emptyHeadings, factsIn, objectFacts } from './tidy.ts';
 import type {
   GatewaySettings, GeneratedArtifact, ModelEndpointConfig,
   StreamEvent,
@@ -1563,12 +1563,12 @@ export async function writeChapters(p: {
         const over = total() - plan.words;
         if (over <= plan.words * 0.1 || !affordAudit()) break;
         const first = current.sections[i], heading = current.outline[i].heading, doubts = [...state.doubts];
-        const before = wordsOf(i), facts = objectFacts(whole());
+        const before = wordsOf(i), facts = objectFacts(whole()), hollow = emptyHeadings(first.paragraphs).length;
         const to = Math.max(planned(i), before - over);
         await reworkSection(i, ['本章约 ' + before + ' 字，压缩到约 ' + to + ' 字：删掉重复的说法、别章已写过的数字和口径说明、空泛的解释，要删的整句把 new 留空。保留对提问的回答、每个对象的编号和数字，不加新内容，章名不改']);
         const kept = new Set(factsIn(whole()));
-        // 没变短，或全文因此少了某个对象或它的数字，就退回
-        if (wordsOf(i) >= before || facts.some((x) => !kept.has(x))) {
+        // 没变短、全文因此少了某个对象或它的数字，或把整个小节删空只剩标题，就退回
+        if (wordsOf(i) >= before || emptyHeadings(current.sections[i].paragraphs).length > hollow || facts.some((x) => !kept.has(x))) {
           current.sections[i] = first;
           current.outline[i].heading = heading;
           state.doubts = doubts;
@@ -1689,6 +1689,12 @@ export async function writeChapters(p: {
         if (wordsOf(i) < before) current.sections[i] = first;
         state.reviewed.push('第 ' + (i + 1) + ' 章因篇幅不足' + (wordsOf(i) > before ? outcome : '扩写，未成功，保留原稿'));
       });
+    // 小模型版：前面几步按句删除，可能把小节删空；定稿时去掉只剩标题的小节
+    if (internal) current.sections.forEach((section, i) => {
+      if (locked(i)) return;
+      const gone = dropEmptyHeadings(section);
+      if (gone.length) state.reviewed.push('第 ' + (i + 1) + ' 章去掉没有内容的小节标题：' + gone.join('、'));
+    });
   }
   const formats: FileFormat[] = [plan.format, ...(plan.extras ?? [])];
   // Word 和演示文稿放不了这种图，用步骤文字；只要有一种格式能放就画

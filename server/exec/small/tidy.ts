@@ -2,6 +2,7 @@
  * 小模型写作流程的定稿收尾，全部由代码完成，不经任何模型。
  * 1 审核模型指出自相矛盾、改过仍留在稿件里的句子删掉；
  * 2 “本章只承担……的论据”“此处不再复述”这类写作过程用语删掉。
+ * 3 内容被删光、只剩标题的小节，连标题一起删掉。
  * 宁可漏删，不误删：句子里有别处没写过的对象或数字时一律保留，留给交付说明提示人工核对。
  */
 import { stripCitations } from '../citations.ts';
@@ -54,3 +55,25 @@ const PROCESS = /本章只承担|(?:此处|本章|这里)(?:均)?不再(?:复述
 /** 写作过程用语；带对象编号的句子可能有实际内容，不删 */
 export const dropProcessTalk = (body: Prose): string[] =>
   filterSentences(body, (s) => PROCESS.test(s) && !s.match(ENTITY));
+
+const level = (line: string) => /^\s*(#{1,6})\s/.exec(line)?.[1].length ?? 0;
+/** 下面没有任何内容的小节标题：后面紧跟同级或更高级的标题，或已到本章末尾 */
+export function emptyHeadings(paragraphs: string[]): string[] {
+  const lines = paragraphs.join('\n').split('\n').filter((x) => x.trim());
+  return lines.filter((x, i) => level(x) && (i + 1 === lines.length || (level(lines[i + 1]) > 0 && level(lines[i + 1]) <= level(x))));
+}
+/** 删掉空小节的标题；删掉下级标题后上级可能也空了，所以重复到没有为止 */
+export function dropEmptyHeadings(body: Prose): string[] {
+  const removed: string[] = [];
+  for (let empty = emptyHeadings(body.paragraphs); empty.length; empty = emptyHeadings(body.paragraphs)) {
+    // 只删空的那一处：同名标题在别处有内容时要保留
+    const all = body.paragraphs.flatMap((p, k) => p.split('\n').map((text) => ({ k, text })));
+    const solid = all.filter((x) => x.text.trim());
+    const gone = new Set(solid.filter((x, i) => level(x.text) && (i + 1 === solid.length || (level(solid[i + 1].text) > 0 && level(solid[i + 1].text) <= level(x.text)))));
+    const next = body.paragraphs.map((_, k) => all.filter((x) => x.k === k && !gone.has(x)).map((x) => x.text).join('\n').trim()).filter(Boolean);
+    if (!next.length) break; // 不把整章删空
+    removed.push(...empty.map((x) => x.replace(/^\s*#+\s*/, '')));
+    body.paragraphs = next;
+  }
+  return removed;
+}
