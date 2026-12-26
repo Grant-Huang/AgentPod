@@ -25,7 +25,7 @@ export const SOURCE_FIDELITY_RULES = [
   '2. 引号「」“”内的话必须是原文原句；做不到就改成转述，不加引号。',
   '3. 保留限定词和例外（可能、未必、不能直接解释为……）。',
   '4. 同一问题前后说法不同时，以后面的为准，并说明变化。',
-  '5. 写了“N 种”就列全 N 项；节选时写明“共 N 种，此处列 M 种”。',
+  '5. 写了“N 种”就列全 N 项；节选时写明“共 N 种，此处列 M 种”。原文只有总数、没有列出是哪几种时，只照写总数，不要自己凑名单，也不要换成别的数量。',
   '6. 用户在原文中追问过的问题，每个都要有对应章节。',
   '7. 自己归纳的建议标明“本文建议”，不要当成原文结论；自己归纳的提法（例如“三条底线”）不要写成原文或某人的说法。',
   '8. 原文没有标明说话人时，不写“客户说”“客户原话”，写“讨论中提出”；靠上下文推断的，用“应该是”这类说法写进句子，不要在正文里加“原文未标注说话人”这类备注。',
@@ -250,6 +250,20 @@ export function countMismatches(markdown: string) {
     if (items >= 2 && !promised.includes(items)) found.push('“' + line.trim().slice(0, 40) + '”实际列了 ' + items + ' 项');
   });
   return found;
+}
+
+/**
+ * 章名写“五种”、正文却一直说“六项”。只在正文完全没提章名里的数量，
+ * 并且另一个数量既总说过、全章又至少出现两次时才报，避免把另一件事的数量当成矛盾
+ */
+export function headingCountProblems(heading: string, prose: string): string[] {
+  // “第五项”是序号，不是总数
+  const all = (s: string) => [...s.matchAll(COUNT)].filter((m) => s[m.index - 1] !== '第').map((m) => toNumber(m[1])).filter((n) => n >= 2);
+  const said = all(prose);
+  const promised = all(heading);
+  const intro = /(?:列举为|归纳为|归为|分为|分成|共有|包括|以下|下面|如下)[^，。；\n]{0,8}?(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])\s*(?:大类|种|类|层|项|步|条|个)[^，。；：:\n]{0,12}[：:]/g;
+  const totals = [...new Set([...prose.matchAll(intro)].map((m) => toNumber(m[1])))].filter((n) => !promised.includes(n) && said.filter((x) => x === n).length >= 2);
+  return promised.filter((n) => !said.includes(n)).flatMap((n) => totals.slice(0, 1).map((m) => '章名「' + heading + '」写的是 ' + n + '，正文总说是 ' + m));
 }
 
 /** 对话导出类资料里的每一轮提问（ChatGPT Exporter 的 “## Prompt:” 段） */

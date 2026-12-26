@@ -60,7 +60,7 @@ function proven(evidence: string, all: string[]) {
     .find((x) => normalizeQuote(x).length >= 8 && all.some((t) => t.includes(normalizeQuote(x))));
 }
 /** 图和网页片段里的文字被标签隔开，去掉标签才能对上 */
-const visible = (s: string) => s.replace(/<[^<>]*>/g, '\n');
+export const visible = (s: string) => s.replace(/<[^<>]*>/g, '\n');
 /** 一组名称在资料里相距不超过这么多字（不计标点），才算出自同一张图或同一份清单 */
 const LIST_SPAN = 600;
 /**
