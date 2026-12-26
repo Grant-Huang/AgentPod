@@ -74,6 +74,20 @@ it('代码汇总在两个场景下都与标准答案一致', () => {
     assert.deepEqual(checkClaims(t.noData.map((id: string) => id + ' 没有状态数据。'), text), []);
   }
 });
+it('判分：数据自带的单位写法也算对，真写错的仍判错', () => {
+  const one = (id: string, scene: string, text: string) => grade({ scene, checks: [id] }, text).passed;
+  // 逾期天数写成“3 个运行日”
+  const overdue = (n: number) => `SO-6105 逾期 ${n} 个运行日。SO-6110 逾期 7 个运行日。SO-6111 逾期 1 个运行日。`;
+  assert.equal(one('overdue', 'delivery', overdue(3)), 1);
+  assert.equal(one('overdue', 'delivery', overdue(4)), 0);
+  // 等待时长写成“3130 虚拟分钟”
+  const orders = (n: number) => truth('clear').orders.map((x: { id: string; age: number }, i: number) => `${x.id} 等待 ${i ? x.age : n} 虚拟分钟。`).join('');
+  assert.equal(one('orders', 'clear', orders(truth('clear').orders[0].age)), 1);
+  assert.equal(one('orders', 'clear', orders(9999)), 0);
+  // “前三张”说的是别的订单
+  assert.equal(one('notDue', 'delivery', '再是 SO-6116 与 SO-6106：前三张是已逾期未完工的订单。'), 1);
+  assert.equal(one('notDue', 'delivery', 'SO-6106：已逾期未完工。'), 0);
+});
 for (const scene of ['clear', 'delivery', 'stock']) it('模拟工厂：能力卡片合规，各项查询都能读：' + scene, async () => {
   const world = await startWorld(scene);
   closers.push(world.close);

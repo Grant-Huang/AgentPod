@@ -16,8 +16,8 @@ export function segments(text) {
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** 78.49 可写成 78.49%、78.5% 或 0.7849 */
 const rateRe = (v) => new RegExp('(?<![\\d.])(?:' + [pct(v), (v * 100).toFixed(1)].map((x) => esc(x.replace(/\.?0+$/, '')) + '(?:\\.0+|0*)?').join('|') + ')\\s*[%％]|(?<!\\d)' + esc(v.toFixed(4)));
-/** 等待时长可写分钟、小时（一位小数或取整）或天 */
-const ageRe = (m) => new RegExp('(?<![\\d.,])(?:' + m + '|' + esc(m.toLocaleString('en-US')) + ')\\s*(?:分|min|\\|)|(?<![\\d.])(?:' + esc((m / 60).toFixed(1)) + '|' + esc((m / 60).toFixed(2)) + '|' + Math.round(m / 60) + '|' + Math.floor(m / 60) + ')\\s*(?:个)?\\s*(?:小时|h)|' +
+/** 等待时长可写分钟（含数据里的“虚拟分钟”）、小时（一位小数或取整）或天 */
+const ageRe = (m) => new RegExp('(?<![\\d.,])(?:' + m + '|' + esc(m.toLocaleString('en-US')) + ')\\s*(?:虚拟\\s*)?(?:分|min|\\|)|(?<![\\d.])(?:' + esc((m / 60).toFixed(1)) + '|' + esc((m / 60).toFixed(2)) + '|' + Math.round(m / 60) + '|' + Math.floor(m / 60) + ')\\s*(?:个)?\\s*(?:小时|h)|' +
   '(?<![\\d.])' + esc((m / 1440).toFixed(1)) + '\\s*天');
 const shiftRe = (key) => new RegExp(esc(key) + '|' + key.at(-1) + '\\s*班');
 const has = (list, ...res) => list.some((s) => res.every((r) => (r instanceof RegExp ? r : new RegExp(esc(r))).test(s)));
@@ -71,9 +71,10 @@ export function grade(test, text) {
       const solo = (key) => paragraphs(text).filter((l) => l.includes(key) && t.customers.every((c) => c.key === key || !l.includes(c.key)));
       const m = missing(t.customers, (x) => has(near, x.key, rateRe(x.rate)) || has(solo(x.key), /按期/, rateRe(x.rate))); return !m.length || '客户按期率缺或错：' + m.map((x) => x.key + ' ' + pct(x.rate) + '%').join('、');
     },
-    overdue: () => { const m = missing(t.overdue, (x) => has(near, x.id, num(x.days, '天|日'))); return !m.length || '逾期未完成的订单或天数缺或错：' + m.map((x) => x.id + ' ' + x.days + ' 天').join('、'); },
+    overdue: () => { const m = missing(t.overdue, (x) => has(near, x.id, num(x.days, '天|日|(?:个\\s*)?运行日'))); return !m.length || '逾期未完成的订单或天数缺或错：' + m.map((x) => x.id + ' ' + x.days + ' 天').join('、'); },
     left: () => { const m = missing(t.overdue, (x) => has(near, x.id, num(x.left, '件'))); return !m.length || '逾期订单的未完成件数缺或错：' + m.map((x) => x.id + ' ' + x.left + ' 件').join('、'); },
-    notDue: () => { const bad = t.notDue.filter((id) => s.some((x) => new RegExp(esc(id) + '[^，,、|]{0,12}(?:已逾期|已经逾期|逾期\\s*\\d)').test(x))); return !bad.length || '把没到交期的订单说成逾期：' + bad.join('、'); },
+    // 中间隔着“前三张是”之类的字，说的就是别的订单了
+    notDue: () => { const bad = t.notDue.filter((id) => s.some((x) => new RegExp(esc(id) + '[^，,、|张]{0,12}(?:已逾期|已经逾期|逾期\\s*\\d)').test(x))); return !bad.length || '把没到交期的订单说成逾期：' + bad.join('、'); },
     below: () => { const m = missing(t.below, (id) => has(near, id, /低于|不足|缺口|跌破|未达|以下/)); return !m.length || '没指出低于安全库存的物料：' + m.join('、'); },
     cover: () => { const m = missing(t.cover, (x) => has(near, x.id, new RegExp('(?<![\\d.])(?:' + esc(x.days.toFixed(1)) + '|' + esc(x.days.toFixed(2)) + '|' + esc(+x.days.toFixed(2)) + ')\\s*(?:天|日|\\|)'))); return !m.length || '可用天数缺或错：' + m.map((x) => x.id + ' ' + x.days.toFixed(1) + ' 天').join('、'); },
     short: () => { const m = missing(t.short, (id) => has(near, id, /断料|断供|耗尽|用完|用尽|到货前|撑不到|接不上|早于|缺料|空窗/)); return !m.length || '没指出到货前会用完的物料：' + m.join('、'); },
