@@ -1,3 +1,4 @@
+import { writingForCall } from '../cognition.ts';
 /** 主循环里的一次模型调用：记用量、报进度，失败时决定升级、回退还是结束。 */
 import { BOARD_IN_TEXT } from '../boardCheck.ts';
 import { TaskAbortedError, throwIfAborted } from '../exec/abort.ts';
@@ -23,6 +24,7 @@ export async function callStepModel(
   const callProgress = createStreamProgress();
   try {
     const modelResp = await invokeGatewayModel({
+      writing: ctx.enterpriseAssets === 'none' || (stepTools.length && !stepTools.includes('create_artifact')) ? undefined : writingForCall(ctx.prompt, stepTools.length > 1 ? 'mixed' : 'native'),
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,
       tier: run.activeTier,

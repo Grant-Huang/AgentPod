@@ -1433,6 +1433,7 @@ const modelFirstByteMs = (values?: TimeoutSettings): number => envMs('AGENTPOD_M
 const modelIdleMs = (values?: TimeoutSettings): number => envMs('AGENTPOD_MODEL_IDLE_MS', limitMs('idle', values));
 
 interface GatewayInvokeParams {
+  writing?: ReturnType<typeof import('./cognition.ts').writingForCall>;
   timeouts?: TimeoutSettings;
   endpoint: ModelEndpointConfig;
   tier: 'lightweight' | 'escalation';
@@ -1466,7 +1467,9 @@ interface GatewayInvokeParams {
 
 export function invokeGatewayModel(params: GatewayInvokeParams): Promise<GatewayTurnResponse> {
   const { provider, modelId } = params.endpoint;
-  return traceStage('model.call', () => callGatewayModel(params), { provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
+  const { writing } = params;
+  if (writing?.text) params = { ...params, systemInstruction: [params.systemInstruction, writing.text].join('\n\n') };
+  return traceStage('model.call', () => callGatewayModel(params), { ...writing?.trace, provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
       modelId: /^[a-zA-Z0-9_./:@-]{1,160}$/.test(modelId) ? modelId : undefined, tier: params.tier });
 }
 

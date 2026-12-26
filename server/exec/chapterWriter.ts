@@ -1,3 +1,4 @@
+import { writingForCall } from '../cognition.ts';
 import { randomUUID } from 'node:crypto';
 import { diagnostic, modelObject } from './modelOutput.ts';
 import { nativeRuntime, resolveThinking } from '../thinking.ts';
@@ -630,6 +631,7 @@ export async function writeChapters(p: {
   docs: UploadedDocumentContext[];
   /** 取材阶段的问题，写进交付说明 */
   sourceNotes?: string[];
+  isolated?: boolean;
   /** draft 已是定稿，只按 plan 里的格式导出，不改正文也不再审核 */
   exportOnly?: boolean;
   /** 导出前改过定稿：交付时显示这份改动清单，并且不补画原来没有的图 */
@@ -669,7 +671,7 @@ export async function writeChapters(p: {
   let rateLimited = false;
   const modelKey = (e: ModelEndpointConfig) => e.provider + ':' + e.modelId + ':' + (e.baseUrl ?? '');
   const ask = async <T>(
-    stage: Stage,
+    stage: Stage & { prose?: boolean },
     label: string,
     request: string,
     cap: number,
@@ -714,7 +716,10 @@ export async function writeChapters(p: {
     const headroom = !thought || thought === 'off' ? 0 : thought === 'high' || thought === 'max' ? 12_000 : 8_000;
     const wanted = Math.min(cap + headroom, p.remaining());
     // 知道窗口时，输出上限不超过窗口里剩下的部分
-    const maxOutputTokens = window ? Math.max(256, Math.min(wanted, window - tokensOf(system.length + user.length) - 500)) : wanted;
+    const writing = stage.prose && !p.isolated && !p.exportOnly && !recover
+      ? writingForCall(prompt, 'chapter', window ? Math.max(0, Math.min(480, window - tokensOf(system.length + user.length) - wanted - 500)) : 480)
+      : undefined;
+    const maxOutputTokens = window ? Math.max(256, Math.min(wanted, window - tokensOf(system.length + user.length + (writing?.text.length ?? 0)) - 500)) : wanted;
     try {
       const r = await invokeGatewayModel({
         endpoint,
@@ -725,6 +730,7 @@ export async function writeChapters(p: {
         allowTools: false,
         jsonMode: Boolean(recover),
         maxOutputTokens,
+        writing,
         systemInstruction: system,
         messages: [{ role: 'user', text: user }],
       });
@@ -1327,7 +1333,7 @@ export async function writeChapters(p: {
   const summaryLast = draft.structure === 'report' && n > 2 && draft.outline[0].keep === undefined;
   /** expandTo：篇幅不足时把现有稿件扩写到这个字数，reason 说明差多少 */
   const writeSection = async (i: number, reason = '', expandTo = 0): Promise<Body> => {
-    const stage = stages.sections;
+    const stage = { ...stages.sections, prose: true };
     const draft = current;
     const c = draft.outline[i];
     // 只数正文字符，不把 Markdown 符号和空白算进已写字数

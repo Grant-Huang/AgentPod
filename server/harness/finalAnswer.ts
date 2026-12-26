@@ -1,3 +1,4 @@
+import { writingForCall } from '../cognition.ts';
 /** 主循环结束后的收尾：补最终回答、补查询明细、核对下载链接、给出追问建议。 */
 import type { IntentKind, StreamEvent, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { scrubDeadArtifactLinks } from '../artifactLinks.ts';
@@ -76,6 +77,7 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
   });
   try {
     const synthResp = await invokeGatewayModel({
+      writing: ctx.enterpriseAssets === 'none' ? undefined : writingForCall(ctx.prompt, 'native'),
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,
       tier: run.activeTier,
