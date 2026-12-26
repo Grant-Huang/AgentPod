@@ -1,5 +1,9 @@
 /** 假模型对两道依据核对的缺省回复：大纲各章依据充分，每句话都引用依据里的第一行原文。不是这两种请求时返回 undefined */
 export function groundingReply(text: string): string | undefined {
+  // 长资料的反查：缺省没有要补的
+  if (text.includes('已经提取的要点：')) return '{"cards":[]}';
+  if (text.includes('从头到尾找出下面三类事项')) return '{"settled":[]}';
+  if (text.includes('找出成稿里完全没有讲到')) return '{"missing":[]}';
   if (text.includes('核对大纲依据：'))
     return JSON.stringify({ chapters: [...text.matchAll(/^第(\d+)章 .*\n要回答：/gm)].map((m) => ({ n: Number(m[1]), support: 'full' })) });
   if (text.includes('逐句核对下面稿件')) {

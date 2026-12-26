@@ -21,7 +21,7 @@ const MAX_DOUBTS = 6;
 const MAX_SUSPECTS = 2;
 
 export const sourceDoubtRequest = (source: string) =>
-  '以下是用户给的资料全文。\n' + source + '\n\n检查资料本身有没有问题，不评价文风，只报会影响结论的，最多 8 条，没有就返回空数组。' +
+  '以下是资料全文。\n' + source + '\n\n检查资料本身有没有问题，不评价文风，只报会影响结论的，最多 8 条，没有就返回空数组。' +
   '返回单个 JSON 对象。先在 totals 里列出资料中每一处同时写了总数和分项的数（最多 12 处），在 counts 里从头到尾列出资料中每一处“N 种、N 类、N 个层次、N 项”这样的总说（含小标题，最多 24 处），逐处看后文有没有把 N 项名称都写出来；再写 doubts。结构 {"totals":[{"quote":"资料原句，逐字复制","total":100,"parts":[60,30]}],"counts":[{"quote":"说总数的原句，逐字复制","n":5,"items":["后文写出的名称，逐字"],"listed":true}],"doubts":[{"type":"conflict|sum|suspect","quotes":["资料原句，逐字复制"],"issue":"问题是什么，不超过60字","total":100,"parts":[60,30]}]}。\n' +
   'conflict：同一件事两处说法对不上，quotes 给出两句；后文已经说明是修正或更新的不报，说的不是同一件事也不报；两份不同的清单项数不同，不算矛盾。\n' +
   'totals 只列分项齐全的（写了“其他”或明显列全），相加对不对由系统重算；分项只是举例的不列。sum：分项和合计不在同一句时用它，quotes 给出含这些数的原句，total 填写明的合计，parts 填全部分项。\n' +
