@@ -322,6 +322,8 @@ export interface DesktopInvokeResult extends Partial<ReadEvidence> {
   code?: string;
   /** 服务端为补齐引用型参数顺带读到的上游接口的绑定 ID（#434） */
   upstreamReads?: string[];
+  /** 补齐引用型参数后实际用于读取的参数；只在有带入时返回，写进读取记录（#434） */
+  resolvedArguments?: Record<string, string | number | boolean | string[]>;
   /** 仅 code === 'RATE_LIMITED' 时有：多少秒后可以重试 */
   retry_after_sec?: number;
 }

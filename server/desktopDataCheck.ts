@@ -5,7 +5,7 @@ import type { DesktopManifest, DesktopWorldOperation, DesktopWorldOption } from 
 import { businessFields } from '../src/shared/desktopData.ts';
 import { BLOCK_STATE_LABELS, desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
 import { pagedListKey, readRemainingPages } from './queryPages.ts';
-import { fillUpstreamArguments } from './upstreamArgs.ts';
+import { fillUpstreamArguments, type UpstreamResult } from './upstreamArgs.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
@@ -37,7 +37,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   const checks: NonNullable<SpecReadiness['checks']> = [];
   const scope = [];
   const refs = new ReferenceLedger();
-  const results = new Map<string, Record<string, unknown>>();
+  const results = new Map<string, UpstreamResult>();
   // 每个读取绑定的真实回包根（data + objects），供必需区块逐块核验
   const roots = new Map<string, unknown>();
   for (const b of spec.bindings) {
@@ -71,7 +71,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         const listKey = pagedListKey(spec.blocks, b.worldId, op.id, b.arguments);
         const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, op.parameters) : first;
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
-        results.set(JSON.stringify([b.worldId, op.id]), r.data);
+        results.set(JSON.stringify([b.worldId, op.id]), { data: r.data, truncated: r.truncated, args });
         roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data, time_context: r.timeContext && timeContextToWire(r.timeContext) }));
         rows = r.data.ok === false ? [] : [r.data];
       } else {

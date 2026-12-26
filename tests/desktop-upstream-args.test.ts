@@ -28,22 +28,24 @@ let store: DesktopStore;
 let base = '';
 let close = () => {};
 
-function registry() {
+type Answer = (operation: string, args: any) => Record<string, unknown>;
+const defaultAnswer: Answer = (operation, args) => operation === FIND.id ? { matches: refs.map((reference) => ({ reference })) }
+  : operation === LOT.id ? { lot: `lot-${args.reference}` }
+  : { items: [{ qty: 3, from_lot: args.lot }] };
+
+function registry(ops: unknown[] = [FIND, LOT, ROWS], answer = defaultAnswer) {
   const r = new WorldRegistry();
   r.register({ worldId: 'mes', label: 'MES', backend: {
     async capabilities() {
       return { accessMode: 'read_only', objectTypes: ['work_order'], eventKinds: [], snapshotConsistency: 'consistent', actions: [],
         card: { cardVersion: '1.2', cardRevision: 'r1', domain: { id: 'mes', label: '制造' }, identifiers: [],
           source: { system: 'test', label: 'MES', instance: 'a', version: '1', mappingVersion: '1' },
-          operations: [FIND, LOT, ROWS].map((o) => ({ capability: 'production', kind: 'query', status: 'enabled', ...o })) as never } };
+          operations: ops.map((o: any) => ({ capability: 'production', kind: 'query', status: 'enabled', ...o })) as never } };
     },
     async observe() { throw new Error('unexpected'); },
     async query(req) {
       calls.push([req.operation, req.arguments]);
-      const data = req.operation === FIND.id ? { matches: refs.map((reference) => ({ reference })) }
-        : req.operation === LOT.id ? { lot: `lot-${(req.arguments as { reference: string }).reference}` }
-        : { items: [{ qty: 3, from_lot: (req.arguments as { lot: string }).lot }] };
-      return { operation: req.operation, truncated: false, data };
+      return { operation: req.operation, truncated: false, data: answer(req.operation, req.arguments) };
     },
     async close() {},
   } });
@@ -97,6 +99,7 @@ it('试读通过的区块，在预览、固化后的页面和刷新时都能读�
   assert.deepEqual(preview.body.data.items, [{ qty: 3, from_lot: 'lot-ref-A' }]);
   // 上游没有区块，页面不会单独读它；带回它的绑定，前端据此认为它已在预览里读过
   assert.deepEqual(new Set(preview.body.upstreamReads), new Set([FIND.id, LOT.id]));
+  assert.deepEqual(preview.body.resolvedArguments, { lot: 'lot-ref-A' });
 
   // 固化：模型或页面写的参数不算数，以已确认的规格为准
   const forged = modelManifest();
@@ -133,7 +136,7 @@ it('上游必须在白名单里；页面自己给了参数时不覆盖，仍按�
   const without = confirmed();
   without.operations.shift();
   const r = await invoke(without);
-  assert.deepEqual([r.status, r.body.error], [400, '缺少必填参数「reference」']);
+  assert.deepEqual([r.status, r.body.error], [400, '上游「读批次」：缺少必填参数「reference」']);
   assert.equal(calls.length, 0);
 
   const forged = await invoke(confirmed(), { params: { lot: 'lot-made-up' } });
@@ -156,4 +159,67 @@ it('刚读过的上游共用结果；读上游计入来源总量，超出时按�
   const limited = await invoke(m, { runSessionId: 'late' });
   assert.deepEqual([limited.status, limited.body.code], [429, 'RATE_LIMITED']);
   assert.equal(calls.length, 0);
+});
+
+const query = (id: string, from: Record<string, [string, string]>, fields: string[]) => ({ id, label: id,
+  parameters: Object.entries(from).map(([name, [operation, field]]) => ({ name, type: 'string', required: true, from: { operation, field } })),
+  fields: fields.map((name) => ({ name, type: 'string', meaning: name })) });
+const manifestOf = (...ids: string[]): DesktopManifest => ({ worldIds: ['mes'], intents: [], acceptsParams: [],
+  operations: ids.map((id) => ({ id, worldId: 'mes', operationId: id, label: id, mode: 'query', access: 'read' })) });
+
+it('一次读取里同一上游只读一次：上游耗时超过共用时间，也不会拼出它没给过的组合', async () => {
+  // 每读一次上游耗时 6 秒（共用时间是 5 秒），并且下一次的值已经变了
+  let n = 0;
+  reg = registry([query('up', {}, ['run', 'lot']), query('down', { run: ['up', 'run'], lot: ['up', 'lot'] }, ['v'])], (op, args) => {
+    if (op !== 'up') return { v: `${args.run}/${args.lot}` };
+    n += 1; now += 6000;
+    return { run: `R${n}`, lot: `L${n}` };
+  });
+  const two = await invoke(manifestOf('up', 'down'), { bindingId: 'down' });
+  assert.deepEqual([two.status, (two.body.data as any).v, calls.length], [200, 'R1/L1', 2]);
+
+  // 多层：c 直接用 a，也通过 b 间接用 a
+  let a = 'A';
+  calls = [];
+  reg = registry([query('a', {}, ['ref']), query('b', { ref: ['a', 'ref'] }, ['lot']), query('c', { lot: ['b', 'lot'], ref: ['a', 'ref'] }, ['v'])], (op, args) => {
+    if (op === 'a') return { ref: a };
+    if (op === 'b') { now += 6000; a = 'B'; return { lot: `lot-of-${args.ref}` }; }
+    return { v: `${args.lot}/${args.ref}` };
+  });
+  const three = await invoke(manifestOf('a', 'b', 'c'), { bindingId: 'c' });
+  assert.deepEqual([three.status, (three.body.data as any).v], [200, 'lot-of-A/A']);
+});
+
+// 字段结构按“来源 + 接口 + 修订”记忆，结构不同的用例用不同的接口名
+it('上游没读完、自报失败或自己缺参数时写明原因；重复的同一个值算一个', async () => {
+  const down = query('rows.down', { run: ['rows.up', 'items.run'] }, ['v']);
+  const cases: Array<[Record<string, unknown>, Record<string, string | number> | undefined, number, RegExp?]> = [
+    [{ items: [{ run: 'R1' }], has_more: true }, undefined, 400, /还有没读完的记录/],
+    [{ items: [{ run: 'R1' }], has_more: true }, { limit: 1 }, 200],
+    [{ ok: false, items: [{ run: 'R1' }] }, undefined, 400, /没有返回可用的值/],
+    [{ items: [{ run: 'R1' }, { run: 'R1' }] }, undefined, 200],
+  ];
+  for (const [data, args, status, reason] of cases) {
+    now += 3600_000;
+    reg = registry([{ ...query('rows.up', {}, ['items.run']), parameters: [{ name: 'limit', type: 'integer' }] }, down], (op) => op === 'rows.up' ? data : { v: 'x' });
+    const m = manifestOf('rows.up', 'rows.down');
+    if (args) m.operations[0].confirmedArguments = args;
+    const r = await invoke(m, { bindingId: 'rows.down' });
+    assert.equal(r.status, status, JSON.stringify([data, r.body]));
+    if (reason) assert.match(r.body.error ?? '', reason);
+  }
+  // 没有存下上游参数的旧桌面：写明缺参数的是哪个接口
+  now += 3600_000;
+  reg = registry();
+  assert.equal((await invoke(modelManifest())).body.error, '上游「读批次」：上游「找工单」：缺少必填参数「order_number」');
+});
+
+it('上游续页时碰到总量上限、已读部分又有多个值：报真实原因，不报限频', async () => {
+  reg = registry([{ ...query('page.up', {}, ['items.run']), parameters: [{ name: 'cursor', type: 'string' }, { name: 'tag', type: 'string' }] }, query('page.down', { run: ['page.up', 'items.run'] }, ['v'])],
+    (op) => op === 'page.up' ? { items: [{ run: 'R1' }, { run: 'R2' }], next_cursor: 'p2' } : { v: 'x' });
+  const m = { ...manifestOf('page.up', 'page.down'), blocks: [{ id: 'u', label: '上游', worldId: 'mes', operationId: 'page.up', type: 'list' as const, path: 'data.items', columns: [{ key: 'run' }] }] };
+  for (let i = 0; i < MAX_SOURCE_CALLS_PER_MINUTE - 1; i += 1) await invoke(m, { bindingId: 'page.up', params: { tag: `t${i}` }, runSessionId: `page-${i}` });
+  const r = await invoke(m, { bindingId: 'page.down', runSessionId: 'late' });
+  assert.deepEqual([r.status, r.body.code], [400, 'INVALID_ARGUMENT']);
+  assert.match(r.body.error ?? '', /返回了多个值/);
 });

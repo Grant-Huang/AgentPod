@@ -30,7 +30,7 @@ import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { getWorldRegistry } from './world/config.ts';
 import { WorldError } from './world/errors.ts';
 import { manifestListKey, readRemainingPages, type Args } from './queryPages.ts';
-import { fillUpstreamArguments } from './upstreamArgs.ts';
+import { fillUpstreamArguments, type UpstreamResult } from './upstreamArgs.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
 import type { SourceReadGate, WorldRegistry } from './world/registry.ts';
 import type { WorldTimeContext } from './world/types.ts';
@@ -612,10 +612,23 @@ export async function invokeManifestOperation(
       };
       const runKey = `${ledgerScope}:${req.runSessionId || 'default'}`;
       const queryOp = (id: string) => card?.operations.find((o) => o.kind === 'query' && o.id === id);
-      const upstreamReads = new Set<string>();
+      // 一次调用里同一上游只读一次：几个参数（含多层引用）必须来自同一份结果。
+      // 不能靠 readSource 的短时共用来保证，上游耗时超过共用时间就会读第二次，拼出上游从未给出过的组合
+      const upstreamReads = new Map<string, Promise<UpstreamResult>>();
       // 先替引用型必填参数读上游（可能不止一层；卡片校验已排除循环引用），再读目标。
       // 每次读取都经过 through，计入来源总量；同一页面刚读过的上游共用结果，不重复打来源。
-      const readQuery = async (target: DesktopOperationBinding, params: Record<string, unknown>): ReturnType<WorldRegistry['query']> => {
+      const readUpstream = async (upstream: DesktopOperationBinding): Promise<UpstreamResult> => {
+        const confirmed = upstream.confirmedArguments ?? {};
+        try {
+          const { r, args } = await readQuery(upstream, confirmed);
+          return { data: r.data, truncated: r.truncated, args };
+        } catch (e) {
+          // 出错的是上游，要写明是哪个接口，否则用户会以为是正在看的接口缺参数
+          if (e instanceof WorldError && e.code === 'INVALID_ARGUMENT') throw new WorldError(e.code, `上游「${upstream.label}」：${e.message}`);
+          throw e;
+        }
+      };
+      const readQuery = async (target: DesktopOperationBinding, params: Record<string, unknown>): Promise<{ r: Awaited<ReturnType<WorldRegistry['query']>>; args: Args }> => {
         const targetOp = queryOp(target.operationId);
         const { args, problems } = await fillUpstreamArguments(
           targetOp?.parameters?.map((p) => ({ name: p.name, required: p.required, fromOperation: p.from?.operation, fromField: p.from?.field })),
@@ -624,12 +637,15 @@ export async function invokeManifestOperation(
             // 上游也必须在本桌面的白名单里，不能借带入多读一个没有确认过的接口
             const upstream = manifest.operations.find((o) => o.mode === 'query' && o.worldId === target.worldId && o.operationId === id);
             if (!upstream) return undefined;
-            const { data } = await readQuery(upstream, upstream.confirmedArguments ?? {});
-            upstreamReads.add(upstream.id);
-            return data;
+            let read = upstreamReads.get(upstream.id);
+            if (!read) upstreamReads.set(upstream.id, (read = readUpstream(upstream)));
+            return read;
           },
         );
-        if (problems.length) throw new WorldError('INVALID_ARGUMENT', `${problems.join('；')}。请回到设计会话核对`);
+        if (problems.length) {
+          overBudget = undefined; // 续页时可能碰过总量上限并已退回部分结果，这里失败的原因不是限频
+          throw new WorldError('INVALID_ARGUMENT', `${problems.join('；')}。请回到设计会话核对后重新固化`);
+        }
         const query = (a: Args) => traceStage('desktop.world.query', () => reg.query(
           target.worldId,
           { operation: target.operationId, arguments: a },
@@ -639,9 +655,9 @@ export async function invokeManifestOperation(
         // 列表区块要覆盖全部对象：由宿主把同一水位的后续页读完，读不完时保留游标。
         // 区块声明里没有带入的参数，所以用带入前的参数认区块
         const listKey = manifestListKey(manifest, target.worldId, target.operationId, params);
-        return listKey ? readRemainingPages(first, args, listKey, query, Date.now, targetOp?.parameters) : first;
+        return { r: listKey ? await readRemainingPages(first, args, listKey, query, Date.now, targetOp?.parameters) : first, args };
       };
-      const r = await readQuery(binding, rawParams);
+      const { r, args } = await readQuery(binding, rawParams);
       const op = queryOp(binding.operationId);
       return {
         status: 200,
@@ -653,7 +669,7 @@ export async function invokeManifestOperation(
           worldId: binding.worldId,
           maturity: op?.maturity ?? 'unknown',
           freshness: op?.freshness?.mode,
-          ...(upstreamReads.size ? { upstreamReads: [...upstreamReads] } : {}),
+          ...(upstreamReads.size ? { upstreamReads: [...upstreamReads.keys()], resolvedArguments: args } : {}),
           data: r.data,
         },
       };
