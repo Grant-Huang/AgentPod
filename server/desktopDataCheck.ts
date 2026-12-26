@@ -16,7 +16,7 @@ import type { WorldRegistry } from './world/registry.ts';
 function describeConditions(op: DesktopWorldOperation, confirmed: Record<string, unknown> | undefined, args: Record<string, unknown>): string {
   const used = Object.entries(args).map(([k, v]) => {
     const from = confirmed?.[k] === undefined ? op.parameters?.find((p) => p.name === k)?.fromOperation : undefined;
-    return `${k}=${String(v)}${from ? `（由 ${from} 自动带入）` : ''}`;
+    return `${k}=${String(v)}${from ? `（每次由 ${from} 自动带入，可能变化）` : ''}`;
   });
   // 翻页参数不影响读什么范围，不列；参数名是英文，附上说明的第一小句
   const open = (op.parameters ?? []).filter((p) => args[p.name] === undefined && !/^(?:cursor|offset|limit)$/.test(p.name)).map((p) => {
@@ -114,7 +114,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   if (!readiness.blockers.length && beforeSign) await beforeSign(readiness);
   if (readiness.blockers.length) readiness.state = 'blocked';
   else {
-    // 条件说明由已签名的参数和接口定义写出，不重复签名。
+    // 条件说明不签名：规格里的参数和接口定义已签名；自动带入的值随上游变化，签了会让用户反复确认，改在说明里写明可能变化。
     // Notes may be appended after normalization. Keep their key order stable on readback.
     const { scopeNotes, ...core } = spec;
     readiness.scope = createHmac('sha256', key).update(JSON.stringify([core, scopeNotes, scope, checks.map(({ conditions: _conditions, ...c }) => c)])).digest('hex');

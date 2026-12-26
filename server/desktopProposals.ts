@@ -86,10 +86,24 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeo
 /** 模型实际填写的条件；空值等于没填 */
 const argsOf = (item: Item): Array<[string, unknown]> => (isPlainObject(item.arguments)
   ? Object.entries(item.arguments).filter(([k, v]) => !isEmpty(v) && !PAGING.has(k)) : []);
-/** 条件只认 arguments。写在这些键上的不会生效，也不能当作没看见 */
-const MISPLACED = ['params', 'parameters', 'filters', 'filter', 'args', 'where', 'conditions'];
-/** 绑定和区块自己的字段，与卡片参数重名时不算条件 */
-const STRUCTURE = new Set(['id', 'label', 'worldId', 'operationId', 'reason', 'arguments', 'type', 'path', 'columns', 'derived', 'chart', 'allowEmpty']);
+/** 模型常顺手写的说明字段，不带入规格也不显示，忽略即可 */
+const NOTES = ['title', 'name', 'description', 'note', 'notes', 'reason', 'unit', 'kind', 'mode', 'format', 'objectType', 'source', 'category', 'priority'];
+/**
+ * 条件只认 arguments。各层只允许已知字段，其余一律当作不会生效的条件：
+ * 模型写条件的键名（query、time_range、大小写不同的 Params……）列不完，不能靠黑名单。
+ * window、grain、alert 等另由 trustedBlock 去掉。
+ */
+const KNOWN = {
+  proposal: ['id', 'label', 'goal', 'worldId', 'operationId', 'bindings', 'blocks', 'sections', 'metrics', 'assumptions', 'dataGaps', 'questions', 'scopeNotes', 'decisions', 'pendingChoices'],
+  item: ['id', 'label', 'worldId', 'operationId', 'reason', 'arguments', 'type', 'path', 'columns', 'derived', 'chart', 'allowEmpty'],
+  derived: ['agg', 'field', 'denominator', 'unit', 'window', 'grain', 'label'],
+  chart: ['kind', 'label', 'state', 'start', 'end', 'order', 'value', 'series', 'process', 'wait', 'move', 'wip', 'count', 'takt', 'alert', 'unit'],
+  column: ['key', 'label', 'type'],
+};
+/** 不认识且有内容的字段。params 是所用接口的参数名：与说明字段重名时仍算条件 */
+function unknownKeys(value: unknown, known: string[], params: ReadonlySet<string> = new Set()): string[] {
+  return isPlainObject(value) ? Object.keys(value).filter((k) => !isEmpty(value[k]) && !known.includes(k) && !PAGING.has(k) && (!NOTES.includes(k) || params.has(k))) : [];
+}
 
 /**
  * 模型写的条件是不是都会真的用于读取。不会生效的不能悄悄去掉：名称、目标是按这些条件写的，
@@ -106,14 +120,22 @@ function unusableArguments(raw: Item, spec: DesktopDesignSpec, operationOf: Oper
     const guessed = Object.keys(b.arguments ?? {}).filter((k) => !allowed.has(k));
     if (guessed.length) return noBasis(guessed);
   }
+  const misplaced = (names: string[]) => `条件写在了不会生效的位置（${names.slice(0, 4).join('、')}）`;
+  const outer = unknownKeys(raw, KNOWN.proposal);
+  if (outer.length) return misplaced(outer);
   for (const item of [...items(raw.bindings), ...items(raw.blocks)]) {
-    if (!isEmpty(item.arguments) && !isPlainObject(item.arguments)) return '读取条件的格式不正确，无法生效';
+    // 写成文字的空对象等于没填
+    const blank = typeof item.arguments === 'string' && /^\s*(?:\{\s*\}|\[\s*\]|null)\s*$/.test(item.arguments);
+    if (!blank && !isEmpty(item.arguments) && !isPlainObject(item.arguments)) return '读取条件的格式不正确，无法生效';
     // 与规整绑定时一致：去掉首尾空格，允许省略域前缀
     const id = String(item.operationId ?? '').trim();
     const binding = id ? spec.bindings.find((b) => b.operationId === id) ?? spec.bindings.find((b) => b.operationId.endsWith(`.${id}`)) : undefined;
     const params = new Set(((binding ? operationOf(binding.operationId)?.parameters : undefined) ?? []).map((p) => p.name));
-    const misplaced = Object.keys(item).filter((k) => !isEmpty(item[k]) && !STRUCTURE.has(k) && !PAGING.has(k) && (MISPLACED.includes(k) || params.has(k)));
-    if (misplaced.length) return `条件写在了不会生效的位置（${misplaced.slice(0, 4).join('、')}）`;
+    const stray = [
+      ...unknownKeys(item, KNOWN.item, params), ...unknownKeys(item.derived, KNOWN.derived, params), ...unknownKeys(item.chart, KNOWN.chart, params),
+      ...[...list(item.columns), ...list(isPlainObject(item.chart) ? item.chart.series : undefined)].flatMap((c) => unknownKeys(c, KNOWN.column, params)),
+    ];
+    if (stray.length) return misplaced(stray);
     const written = argsOf(item);
     if (!written.length) continue;
     // 接口不存在，或超出数量上限被截掉
@@ -134,9 +156,11 @@ const UNFOUNDED = new RegExp([
   String.raw`\d{4}-\d{1,2}-\d{1,2}`,
   // “3 月龄”是库龄口径；“1 班与 2 班”是班次名称，只有“最近 2 班”才是范围
   String.raw`\d+\s*(?:h(?![a-z])|个?\s*(?:分钟|小时|天|日|周|星期|月(?!龄)|季度|年))`,
-  String.raw`[近前过去]\s*[一二两三四五六七八九十半几\d]+\s*个?\s*(?:分钟|小时|天|日|周|星期|月|季度|年|班)`,
+  // “目前三班”“当前三班”“附近三班”不是范围
+  String.raw`(?:过去|(?<!附)近|(?<![目当])前)\s*[一二两三四五六七八九十半几\d]+\s*个?\s*(?:分钟|小时|天|日|周|星期|月|季度|年|班)`,
   '今[天日年]|昨[天日]|前天|明天|去年|当[日月年]|[本当]班(?!组)|上一班',
-  '[本这上下]个?(?:周(?!期)|星期|月|季度)',
+  // “本周期”“线下周转”“以上月份”不是范围
+  '(?:[本这]|(?<!以)[上下])个?(?:周(?![期转])|星期|月|季度)',
 ].join('|'), 'i');
 /** 全角数字、字母、百分号先转成半角再查 */
 const unfoundedIn = (t: string) => t.normalize('NFKC').match(UNFOUNDED)?.[0];
@@ -147,11 +171,12 @@ function fieldOf(block: Block, key: string, operation: DesktopWorldOperation | u
   return operation?.fields?.find((f) => f.name === (root ? `${root}.${key}` : key));
 }
 
-/** 列标题、折线名里的范围说法，只有卡片的字段含义里也这么写（如“本月累计”）才算有依据 */
+/** 列标题、折线名里的范围说法，只有卡片的字段含义里也这么写（如“本月累计”）才算有依据；比对时不计空格 */
 function unfoundedHeading(block: Block, operation: DesktopWorldOperation | undefined): string | undefined {
+  const compact = (t: string) => t.normalize('NFKC').replace(/\s/g, '');
   return [...(block.columns ?? []), ...(block.chart?.series ?? [])].map(({ key, label }) => {
     const hit = label && unfoundedIn(label);
-    return hit && !fieldOf(block, key, operation)?.meaning?.normalize('NFKC').includes(hit) ? hit : undefined;
+    return hit && !compact(fieldOf(block, key, operation)?.meaning ?? '').includes(compact(hit)) ? hit : undefined;
   }).find(Boolean);
 }
 
