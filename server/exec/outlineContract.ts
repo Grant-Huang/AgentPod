@@ -136,11 +136,17 @@ export function contractProblems(d: Outline, pieces?: Pieces): string[] {
   ].filter(Boolean);
 }
 
-/** 提问点名、却没有章节直接回答的事；报告第一章只是概括，不算回答 */
+/**
+ * 提问点名、却没有章节直接回答的事；报告第一章只是概括，不算回答。
+ * 模型常漏填 answers：章名或本章要回答的问题里写着这件事的，也算回答了
+ */
 export function missingTopics(d: Outline): string[] {
   const from = d.structure === 'report' ? 1 : 0;
-  const covered = new Set(d.outline.slice(from).flatMap((c) => c.answers ?? []));
-  return (d.topics ?? []).filter((_, i) => !covered.has(i + 1));
+  const chapters = d.outline.slice(from);
+  const covered = new Set(chapters.flatMap((c) => c.answers ?? []));
+  const plain = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, '');
+  const named = chapters.flatMap((c) => [plain(c.heading), plain(c.focus)]);
+  return (d.topics ?? []).filter((topic, i) => !covered.has(i + 1) && !(plain(topic) && named.some((s) => s.includes(plain(topic)))));
 }
 
 /** 模型改不干净时由代码保证论据独占：归最先使用的章节；会让某章一条不剩时，把它留给那一章 */

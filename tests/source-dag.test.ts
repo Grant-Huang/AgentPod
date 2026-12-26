@@ -724,7 +724,7 @@ it('删掉站不住的说法：叙述删整句，表格删整行，空小标题�
 
 /** 结论先行的四章报告；正文固定，便于核对问题的定位 */
 const reportPrompt = '根据附件写一份详细报告，分析目标、反感点，html格式';
-const reportOutline = (answers: number[][]) => JSON.stringify({ title: '报告', outline: ['结论', '目标', '反感点', '行动'].map((heading, i) => ({
+const reportOutline = (answers: number[][], third = '反感点') => JSON.stringify({ title: '报告', outline: ['结论', '目标', third, '行动'].map((heading, i) => ({
   heading, focus: heading, claim: heading + '成立', doc: 1, line: 1, cards: [i + 1], answers: answers[i], handoff: '悬念', thread: '案例' })) });
 const runReport = async (t: Parameters<typeof fakeModel>[0], plans: string[], facts: string[] = [], ground?: (text: string) => string | undefined) => {
   const fake = await fakeModel(t, '', plans, ground, { body: '会议只开了一个小时。\n\n' + '逐项核对原文里的依据。'.repeat(20) + '第二段讲清依据。\n\n第三段收尾。', seams: '{"seams":[]}', cuts: '{"cuts":[{"n":2,"text":"第二段讲清依据。"}]}' }, facts);
@@ -761,7 +761,7 @@ it('报告结论先行：不要承接和过渡，第一章最后写；没写字�
 });
 
 it('大纲改后超过章数上限：重试时写明上限；仍改不成就把没落实的意见写进交付说明', async (t) => {
-  const missing = reportOutline([[2], [1], [], []]);
+  const missing = reportOutline([[2], [1], [], []], '现场情况');
   const many = JSON.stringify({ title: '报告', outline: Array.from({ length: 40 }, (_, i) => ({ heading: '章' + i, focus: '回答' + i, claim: '成立' + i, doc: 1, line: 1, cards: [1], answers: [1] })) });
   const run = await runReport(t, [missing, many, many]);
   const [first, retry] = run.fake.calls.filter((c) => c.text.includes('\n原大纲 '));
@@ -773,7 +773,7 @@ it('大纲改后超过章数上限：重试时写明上限；仍改不成就把�
 });
 
 it('点名的事没有章节回答时改大纲；输出不可用重试一次，仍漏则写明', async (t) => {
-  const missing = reportOutline([[2], [1], [], []]);
+  const missing = reportOutline([[2], [1], [], []], '现场情况');
   // 第一次大纲漏了“反感点”（写在第一章不算）；修改时先给出多余的 JSON，重试后补上
   const fixed = await runReport(t, [missing, covered + '{"x":1}', covered]);
   assert.ok(fixed.steps.includes('按审核意见修改大纲（重试）'));
@@ -781,6 +781,9 @@ it('点名的事没有章节回答时改大纲；输出不可用重试一次，�
   assert.doesNotMatch(fixed.delta, /没有单独成章|沿用原大纲/);
   const still = await runReport(t, [missing, missing]);
   assert.match(still.delta, /提问点名的这些事没有单独成章：反感点/);
+  // 章名已写着“反感点”、只是漏填 answers 的，不误报
+  const unmarked = await runReport(t, [reportOutline([[], [], [], []])]);
+  assert.doesNotMatch(unmarked.delta, /没有单独成章/);
 });
 
 it('全文核对：只换有问题的那一句；没有改法的删掉，归属问题只说明', async (t) => {
