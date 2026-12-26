@@ -107,7 +107,7 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
             : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
   });
   run.worldToolCalled = true;
-  const worldRes = await runWorldTool(toolName, call.args, { refs: run.worldRefs, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
+  const worldRes = await runWorldTool(toolName, call.args, { refs: run.worldRefs, acceptRoute: spec => { run.approvedRoute = spec; }, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
   run.gapEvidence.observe(toolName, call.args, worldRes);
   const reusable = worldRecord(toolName, call.args, worldRes);
   if (reusable) recordQuery(params.queryLog, reusable);

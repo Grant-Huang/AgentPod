@@ -84,6 +84,13 @@ const queryOps = (domain) => [
         parameters: [], fields: [{ name: 'items.content', type: 'string', meaning: '内容' }], status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
       }]
     : []),
+  ...(process.env.ROUTE_JSON ? [{
+    id: `${domain}.route.read`, label: '已批准工艺路线', capability: 'route', kind: 'query',
+    tool: 'read_route', produces: 'approved_process_route@1',
+    parameters: ['route_id', 'revision'].map(name => ({ name, type: 'string', required: true })),
+    fields: [{ name: 'edges', type: 'array', meaning: '工序关系' }],
+    status: 'enabled', maturity: 'verified', freshness: { mode: 'snapshot' },
+  }] : []),
   ...(SNAPSHOT === 'on'
     ? [{
         id: `${domain}.shift_capacity.snapshot`, label: '读班次产能试算快照', capability: 'shift_capacity', kind: 'query',
@@ -354,6 +361,7 @@ function query(a) {
   if (op.id.endsWith('.quality.yield')) {
     return reply({ ...JSON.parse(process.env.QUALITY_JSON ?? '{}'), snapshot_time: at(committed) });
   }
+  if (op.id.endsWith('.route.read')) return reply(JSON.parse(process.env.ROUTE_JSON));
   if (op.id.endsWith('.shift_capacity.snapshot')) return reply(JSON.parse(process.env.SNAPSHOT_JSON ?? '{}'));
   if (op.id.endsWith('.find')) {
     return ORDERS.some((o) => o.id === args.order_number) ? reply({ reference: `ref-${args.order_number}` }) : err('NOT_VISIBLE');
@@ -368,7 +376,7 @@ function query(a) {
 // 工具清单：[名字, 是否带 readOnlyHint]。query 世界还要提供 world.query 和各 query 操作声明的普通工具（双入口）
 const TOOLS = [
   ['world.describe', undefined], ['world.observe', undefined], ['world.subscribe', undefined],
-  ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ...(SNAPSHOT === 'on' ? [['read_shift_capacity_snapshot', true]] : []), ...(process.env.ATTAINMENT === 'on' ? [['read_shift_attainment', true], ...(process.env.LOSSES === 'off' ? [] : [['read_equipment_losses', true]]), ...(process.env.QUALITY === 'off' ? [] : [['read_quality_yield', true]])] : []), ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
+  ...(QUERY === 'on' ? [['world.query', undefined], ['find_work_order', true], ...(process.env.ROUTE_JSON ? [['read_route', true]] : []), ...(SNAPSHOT === 'on' ? [['read_shift_capacity_snapshot', true]] : []), ...(process.env.ATTAINMENT === 'on' ? [['read_shift_attainment', true], ...(process.env.LOSSES === 'off' ? [] : [['read_equipment_losses', true]]), ...(process.env.QUALITY === 'off' ? [] : [['read_quality_yield', true]])] : []), ['read_work_order_delay', BREAK === 'query_not_readonly' ? undefined : true], ...(BREAK === 'query_only_required' ? [] : [['read_work_order_summary', true]])] : []),
   ...(process.env.EVIDENCE === 'on' ? [['world.prepare_evidence', true], ['world.read_evidence', true]] : []),
   ...(BREAK === 'query_extra_tool' ? [['drop_everything', true]] : []),
   ...(BREAK === 'expose_write' ? [['world.execute', undefined]] : []),

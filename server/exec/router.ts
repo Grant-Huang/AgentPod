@@ -1,3 +1,4 @@
+import { requestedOutputs } from '../../src/shared/a2uiPresentation.ts';
 import { instructions, decode, tiers, missingQuestion, type Classification } from './decision.ts';
 import { auditedPlan, documentOutput, estimateWriting, FORMAT_NAME, MATERIAL_LABEL, wantsWebSources, writingPlan } from './documentPlan.ts';
 import { FOLLOW_UP_MARK } from '../../src/shared/followUpMerge.ts';
@@ -134,6 +135,13 @@ export function isPresentationRequest(prompt: string): boolean {
   return documentOutput(prompt) === 'presentation';
 }
 
+/** 独立工艺图。沿用图表请求的分句和否定处理，普通业务流程图不受影响。 */
+export function isProcessRouteDrawing(prompt: string): boolean {
+  if (!/工艺(?:路线|流程|路径|图|关系)|工序(?:关系|流程|路线|图)|返[工修](?:路径|流程)/.test(prompt) ||
+      /mermaid|(?:解释|什么是|如何看懂).{0,10}图/i.test(prompt) || documentOutput(prompt)) return false;
+  return requestedOutputs(prompt, /svg|图(?!表|纸)|(?:画|绘制).*(?:工序|工艺|返修)/i).chart === true;
+}
+
 /**
  * 是否是「设计一张信息图 / 流程图 / 示意图 / 海报 / 图标」这类矢量图设计请求（走 SVG 产物）。
  * 刻意收窄：
@@ -144,6 +152,7 @@ export function isPresentationRequest(prompt: string): boolean {
 export function isSvgDesignRequest(prompt: string): boolean {
   if (/mermaid/i.test(prompt)) return false;
   if (/(?:不要|无需|怎么|如何|解释|什么是).{0,15}(?:svg|流程图|信息图)/i.test(prompt)) return false;
+  if (isProcessRouteDrawing(prompt)) return true;
   if (/(画|绘制|设计|生成|制作|输出|创建|导出).{0,24}\bsvg\b/i.test(prompt)) return true;
   return (
     new RegExp(`(?:画|绘制|设计|生成|制作|做|创建|输出|来|出).{0,16}(?:${SVG_OBJECTS})`, 'i').test(prompt) ||
@@ -160,6 +169,7 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
   const question=missingQuestion(ctx);
   if(question)return {target:'complete',ruleId:'clarify',reason:'缺少必要的业务对象或材料'};
   const output = documentOutput(text);
+  if (isProcessRouteDrawing(text)) return { target: 'native', reason: '核实工艺路线后生成 SVG', ruleId: 'svg' };
   const signals=collectSignals(ctx);
   if(signals.explore && !signals.reuse)
     return {target:'pi',reason:'需要动态探索或执行验证',ruleId:'complex'};

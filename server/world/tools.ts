@@ -1,3 +1,4 @@
+import { APPROVED_ROUTE, approvedRoute } from './approvedRoute.ts';
 import { createHash } from 'node:crypto';
 import {
   bindingToWire,
@@ -35,6 +36,8 @@ export interface WorldToolContext {
   refs?: ReferenceLedger;
   /** 本次分析里的快照账本：声明 produces=shift_capacity_snapshot@2 的查询，其返回值只存这里，不整份交给模型 */
   snapshots?: SnapshotLedger;
+  /** 收到核实过的已批准工艺路线时回调，由调用方保存 */
+  acceptRoute?: (spec: NonNullable<ReturnType<typeof approvedRoute>>) => void;
   /** 本次分析里各世界最近读取截面；第二个世界读到后由服务端给出对账结论 */
   timeSlices?: TimeSliceLedger;
   /** 本轮已对某世界的班次快照做过一次读取。班历缺口不再重复查询 */
@@ -472,6 +475,15 @@ export async function runWorldTool(
       const sourceLabel = card ? sourceLabelOf(card) : null;
       // 各类查询共用的"出处与可信度"字段
       const head = queryHead(worldId, op, sourceLabel, r, ctx);
+      if (op?.produces === APPROVED_ROUTE) {
+        const spec = approvedRoute(worldId, r);
+        if (!spec || op.maturity !== 'verified' || parsed.value.route_id !== r.data.route_id ||
+            parsed.value.revision !== r.data.revision) return { ok: false, code: 'INVALID_SOURCE_RESPONSE', error: '无法核实路线版本、审批状态或完整工序关系' };
+        ctx.acceptRoute?.(spec);
+        const names = new Map(spec.zones[0].nodes.map(n => [n.id, n.title]));
+        return { ...head, route: spec.title, revision: r.data.revision,
+          edges: spec.edges.map(({ from, to, label }, index) => ({ index, from: names.get(from), to: names.get(to), label })) };
+      }
       // 产出试算快照的查询：完整内容只进服务端账本，模型只拿到引用和摘要（不让它有机会抄错、编造或烧 token）
       if (op?.produces === SHIFT_CAPACITY_SNAPSHOT_CONTRACT) {
         if (!ctx.snapshots) return { ok: false, code: 'INVALID_ARGUMENT', error: 'world_query 缺少会话上下文，无法保存试算快照' };

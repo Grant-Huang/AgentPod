@@ -8,6 +8,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createArtifactFile } from '../server/artifacts.ts';
 import { checkMarkdownSvgs, parseInlineSvgsArg } from '../server/svgSanitize.ts';
+import { layoutDiagram, parseDiagramSpec, prepareDiagram } from '../src/shared/diagramLayout.ts';
 import { figureToSvg } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg, SvgRejectedError } from '../src/shared/svgSanitize.ts';
 
@@ -125,6 +126,26 @@ describe('输入校验', () => {
     const svg = figureToSvg({ title: '<script>', zones: [{ id: 'z', title: '区', nodes: [{ id: 'a', title: '<b>"x"' }] }], edges: [] });
     assert.ok(!svg.includes('<script') && !svg.includes('<b>'));
     sanitizeSvg(svg);
+  });
+});
+
+describe('高亮连线', () => {
+  it('只改变线和框的深浅粗细，不移动、不增减任何工序和关系', () => {
+    const parsed = parseDiagramSpec(spec);
+    const draw = prepareDiagram(parsed);
+    const overview = draw();
+    assert.equal(overview, layoutDiagram(parsed));
+    parsed.edges.forEach((edge, i) => {
+      const svg = draw([i]);
+      assert.deepEqual(geometry(svg), geometry(overview));
+      assert.deepEqual(sanitizeSvg(svg).warnings, []);
+      // 被高亮的正是第 i 条：没有淡化，其余都淡化
+      const lines = [...svg.matchAll(/(<g opacity="0\.32">)?<path d="M[^"]+" fill="none"[^>]+marker-end="url\(#arrow-([^)]*)\)"/g)]
+        .slice(0, parsed.edges.length); // 后面的是图例线样
+      assert.deepEqual(lines.map((m) => !m[1]), parsed.edges.map((_, j) => j === i));
+      assert.equal(lines[i][2], edge.kind);
+    });
+    assert.equal(draw(), overview);
   });
 });
 
