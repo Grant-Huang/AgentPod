@@ -64,7 +64,7 @@ const logOf = (events: StreamEvent[]) => {
   return events.flatMap((e) => (e.type === 'step_done' && e.traceId === step?.traceId ? [e.detail ?? ''] : [])).join('');
 };
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
-async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"better":true,"remaining":[]}', polish?: { body: string; seams: string; cuts: string }, facts: string[] = [], cards: string[] = []) {
+async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"fixed":["已改"],"added":[],"remaining":[]}', polish?: { body: string; seams: string; cuts: string }, facts: string[] = [], cards: string[] = []) {
   const calls: { model: string; text: string; system: string }[] = [];
   const server = createServer(async (req, res) => {
     // 窗口探测请求：这个假服务不提供窗口信息
@@ -670,7 +670,7 @@ it('倒推成稿大纲后按契约核对，偏离的章节重写，全篇问题�
 });
 
 it('返工变差时退回旧稿，并在交付说明里写明', async (t) => {
-  const fake = await fakeModel(t, '', [], undefined, '{"better":false,"remaining":[]}');
+  const fake = await fakeModel(t, '', [], undefined, '{"fixed":[],"added":["新编了一处"],"remaining":["丢了限定词"]}');
   const events: StreamEvent[] = [];
   let checkpoint = '';
   await runOnce(fake, { emit: (e) => events.push(e), save: (s) => (checkpoint = s) });
@@ -682,11 +682,19 @@ it('返工变差时退回旧稿，并在交付说明里写明', async (t) => {
   assert.equal(JSON.parse(checkpoint.slice('chapters-v1\n'.length)).sections[0].paragraphs[0], before);
   const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
   assert.match(delta, /- 第 1 章：丢了限定词/);
-  assert.match(logOf(events), /第 1 章按审核意见修改后变差，已退回原稿；换审核模型修改后变差，已退回原稿，未解决：丢了限定词/);
+  assert.match(logOf(events), /第 1 章按审核意见修改后没有更好，已退回原稿；换审核模型修改后没有更好，已退回原稿，未解决：丢了限定词/);
   // 写作模型改差了，换审核模型再改一次，只换一次；带着同样的意见，从原稿改起
   const tries = fake.calls.filter((c) => c.text.includes('审核发现以下问题：丢了限定词'));
   assert.deepEqual(tries.map((c) => c.model), ['light', 'strong']);
   assert.ok(tries[1].text.includes('当前稿件\n' + before));
+});
+
+it('问题解决了一部分、还有遗留时采用修改稿，不因为没全改好就退回', async (t) => {
+  const fake = await fakeModel(t, '', [], undefined, '{"fixed":["删了编造的数字","补了要点"],"added":["多了一句推论"],"remaining":["引用不完整"]}');
+  const events: StreamEvent[] = [];
+  await runOnce(fake, { emit: (e) => events.push(e) });
+  assert.match(logOf(events), /第 1 章按审核意见重写一次，复审仍有 2 处疑点；换审核模型重写一次，复审仍有 2 处疑点/);
+  assert.match(fake.calls.find((c) => c.text.includes('当前稿件'))!.text, /以资料为准改写结论/);
 });
 
 const sec = (...paragraphs: string[]) => ({ paragraphs, takeaway: '结论' });
@@ -903,7 +911,7 @@ it('全篇意见指向某一章的重复时，直接改那一章', async (t) => 
 
 it('逐章审核的疑点由全文裁定：有依据的排除，没裁定的写进交付说明', async (t) => {
   const run = async (cleared: number[]) => {
-    const fake = await fakeModel(t, '', [], undefined, '{"better":true,"remaining":["热部署没有出处"]}', undefined, [JSON.stringify({ issues: [], cleared })]);
+    const fake = await fakeModel(t, '', [], undefined, '{"fixed":["已改"],"added":[],"remaining":["热部署没有出处"]}', undefined, [JSON.stringify({ issues: [], cleared })]);
     const events: StreamEvent[] = [];
     await runOnce(fake, { emit: (e) => events.push(e) });
     assert.match(fake.calls.find((c) => c.text.includes('定稿核对'))!.text, /\[1\] 第1章：热部署没有出处/);

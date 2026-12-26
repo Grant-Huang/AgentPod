@@ -1213,7 +1213,7 @@ export async function writeChapters(p: {
     const rework = feedback
       ? (expandTo
           ? feedback + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上扩写，原有内容和小标题保留；展开本章要点与原文段落里还没讲透的论据、机制、例子和限定，不编造，不重复已讲过的话，不用空话凑字数。'
-          : '审核发现以下问题：' + feedback + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上逐条改正，其余内容和小标题保持不变；只有补写“遗漏”时才增加必要的篇幅，删掉的内容不用别的话补足。') +
+          : '审核发现以下问题：' + feedback + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上逐条改正，其余内容和小标题保持不变；只有补写“遗漏”时才增加必要的篇幅，删掉的内容不用别的话补足。下面写的本章计划结论如果被指出没有依据，以资料为准改写结论，不必再论证它。') +
         '输出完整的本章；正文里不要提到审核或修改。\n当前稿件\n' + manuscript + '\n\n'
       : '';
     const task =
@@ -1321,18 +1321,20 @@ export async function writeChapters(p: {
       const verdict = auditStopped ? null : await optional(ask(
         sectionReviewer,
         '复审第 ' + (i + 1) + ' 章',
-        '返回单个 JSON 对象 {"better":true,"remaining":["仍未解决的问题"]}。比较同一章的修改前和修改后：指出的问题解决了多少，有没有新出现的编造、写反、丢掉的限定词或被误删的重要内容。' +
-          '修改后总体更差时 better 为 false。问题里引用文字用「」。\n要解决的问题：' + problems.join('；') + '\n' + points + fixes +
+        '返回单个 JSON 对象 {"fixed":["已解决或减轻的问题"],"added":["修改前没有、修改后新出现的问题"],"remaining":["仍未解决的问题"]}。比较同一章的修改前和修改后，逐条核对要解决的问题。' +
+          'added 只写修改造成的编造、写反、丢掉的限定词或被误删的重要内容；修改前就有的问题写进 remaining，不要写进 added。没有就返回空数组。问题里引用文字用「」。\n要解决的问题：' + problems.join('；') + '\n' + points + fixes +
           '修改前\n' + show(first) + '\n\n修改后\n' + show(next),
         1200,
         (o) => {
-          if (typeof o.better !== 'boolean') throw Error('缺少 better');
-          return { better: o.better as boolean, remaining: strings(o.remaining, 160).filter((x) => x !== '仍未解决的问题').slice(0, 3) };
+          if (![o.fixed, o.added, o.remaining].every(Array.isArray)) throw Error('缺少 fixed、added 或 remaining');
+          const [fixed, added, left] = [o.fixed, o.added, o.remaining].map((x) => strings(x, 160));
+          // 直接问“是否更好”时，模型常把“还有问题”答成“更差”，退掉明显改进的稿子；改由代码按解决和新增的条数判断
+          return { better: fixed.length > added.length || (!fixed.length && !added.length && !left.length), remaining: [...added, ...left].slice(0, 3) };
         },
         () => null as { better: boolean; remaining: string[] } | null,
       ), null);
       if (!auditStopped) audited(verdict !== null);
-      if (verdict && !verdict.better) return { kept: false, open: problems, note: '修改后变差，已退回原稿' };
+      if (verdict && !verdict.better) return { kept: false, open: problems, note: '修改后没有更好，已退回原稿' };
       draft!.sections[i] = next;
       const open = verdict?.remaining ?? [];
       return { kept: true, open, note: '重写一次' + (!verdict ? '（未复审）' : open.length ? '，复审仍有 ' + open.length + ' 处疑点' : '，复审通过') };

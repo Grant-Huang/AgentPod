@@ -8,7 +8,7 @@ export type Concern = { where: string; text: string };
 
 /** 每个位置最多列几条、每条最多多少字 */
 const SHOWN = 3;
-const CLIP = 80;
+const CLIP = 60;
 
 const clip = (s: string) => {
   const line = s.replace(/\s+/g, ' ').replace(/[。；;.\s]+$/, '').trim();
