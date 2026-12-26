@@ -11,8 +11,8 @@
 ## 1. 为什么选它
 
 - 问题常见、输入少：产线、班次、开班日期。
-- MOM-MCP 的 `mes.production.read_shift_attainment`（契约 `shift_attainment@1`）已经给出计划量、合格量、待检量、差额、分小时实绩、工单明细和缺口清单。
-- 同一时间窗能接上设备损失（`equipment_losses@1`）和质量良率（`quality_yield@1`）。
+- MOM-MCP 的 `mes.production.read_shift_attainment`（契约 `shift_attainment@2`）已经给出计划量、合格量、待检量、差额、分小时实绩、工单明细和缺口清单。
+- 同一时间窗能接上设备损失（`equipment_losses@2`）和质量良率（`quality_yield@2`）。
 - 输入参数与现有分析目录的限定范围一致（`server/analysisCatalog.ts` 的 `line`、`shift`、`local_date`）。
 
 没有选工单迟交分析：绑定运行的迟交读取没有停工历史，根因固定返回 `not_established`，见 [MOM-MCP 的 WORLD_PROTOCOL](https://github.com/Grant-Huang/MOM-MCP/blob/master/docs/WORLD_PROTOCOL.md)。
@@ -34,13 +34,13 @@
 | 步骤 | 按契约名匹配的读取 | 参数 | 缺失时 |
 |---|---|---|---|
 | 1 | 能力卡片 | — | 没有步骤 2 的契约则场景不可用 |
-| 2 | `shift_attainment@1` | `line`、`shift`、`local_date`；按 `next_offset` 翻页 | 场景不可用 |
-| 3 | `equipment_losses@1` | `from_minute`、`to_minute` | 标明缺设备数据，继续 |
-| 4 | `quality_yield@1` | `from_minute`、`to_minute` | 标明缺质量数据，继续 |
+| 2 | `shift_attainment@2` | `line`、`shift`、`local_date`；按 `next_offset` 翻页 | 场景不可用 |
+| 3 | `equipment_losses@2` | `from`、`to` | 标明缺设备数据，继续 |
+| 4 | `quality_yield@2` | `from`、`to` | 标明缺质量数据，继续 |
 
 **按契约名匹配，不写操作名。** [设计宪章](DESIGN_CHARTER.md)第 11 条要求客户端不认识具体外部系统，所以不能在 AgentPod 里写死 MOM-MCP 的操作标识。
 
-**时间窗要裁剪。** 步骤 3、4 的 `from_minute` 取步骤 2 回包的同名值，`to_minute` 取“班次结束分钟”和“已提交分钟 + 1”两者的较小值。来源对超过已提交分钟的窗口返回 `INVALID_ARGUMENT`。班次尚未开始时跳过步骤 3、4。
+**时间窗要裁剪。** 步骤 3、4 的 `from` 取步骤 2 回包的同名值，`to` 取“班次结束时刻”和“数据已覆盖到的时刻”两者中较早的一个。仿真按整分钟提交，覆盖到 `snapshot_time` 加 1 分钟；实时来源只到 `snapshot_time`。来源对超出数据范围的窗口返回 `INVALID_ARGUMENT`。班次尚未开始时跳过步骤 3、4。
 
 **设备和质量读数不按产线过滤。** 这两项读取没有产线参数。首版按“整个运行”展示，并在结论里写明。见 §8 的依赖项。
 
@@ -53,14 +53,14 @@
 | 编号 | 条件 | 处理 |
 |---|---|---|
 | G1 | 产线、班次、日期与回包 `scope` 不一致 | 拒绝使用该结果 |
-| G2 | 已提交分钟早于班次结束分钟 | 标“班次未结束”，差额不作最终结论 |
-| G3 | 三次读取的 `committed_minute` 不一致 | 整组重读一次；仍不一致则不做跨表对照 |
+| G2 | 数据覆盖的时刻早于班次结束时刻 | 标“班次未结束”，差额不作最终结论 |
+| G3 | 三次读取的 `snapshot_time` 不一致 | 整组重读一次；仍不一致则不做跨表对照 |
 | G4 | 回包被截断，或订单没有翻完页 | 声明只覆盖部分 |
 | G5 | 回包带 `gaps` | 原样展示 |
 | G6 | 损失读取返回 100 台设备 | 提示可能不完整（该读取内部只取一页 100 台） |
 | G7 | 计划量为 0，或达成率为 null | 不显示达成率；实测合格量 0 仍显示 0 |
 
-时间一律沿用来源的运行虚拟分钟和班次起止时刻，不在本机换算。不传 `hourly_plan_assumption`，所以没有小时计划量；要做计划实绩对比曲线时，须让用户确认线性分摊，并在图上标明。
+时间一律沿用来源给出的带偏移时刻，不按本机时区换算；仿真与实时来源规则相同。不传 `hourly_plan_assumption`，所以没有小时计划量；要做计划实绩对比曲线时，须让用户确认线性分摊，并在图上标明。
 
 ## 5. 输出
 
@@ -80,13 +80,13 @@
 
 | 项 | 状态 |
 |---|---|
-| 分析定义 `shift-attainment`，`entry.produces` 为 `shift_attainment@1`，补充契约 `supplements` | 已实现 |
+| 分析定义 `shift-attainment`，`entry.produces` 为 `shift_attainment@2`，补充契约 `supplements` | 已实现 |
 | 定义声明 `needsSiteCalendar`；本场景不依赖本机班历 | 已实现 |
 | `runAnalysis` 按分析分派到 `server/shiftAttainment.ts` | 已实现 |
 | 门禁 G1–G7、证据编号（读取参数与回包的 SHA-256 前 16 位） | 已实现；会话叙述的证据编号校验见下面“会话叙述”一行 |
 | §7 第 1、2、4 条的处理 | 已实现：回包缺口含 `work_order_line_alias` 时合格量标为运行级、不给达成率；待检量一律标运行级；`-0.0` 归一 |
 | 部署方确认单产线后放开本线达成率 | 已实现：来源回包缺口含 `work_order_line_alias` 时，报告下方出现确认按钮，调用 `PUT /api/world/:worldId/single-line` 写入策略文件（受部署锁约束）。确认绑定产线名和当前来源指纹：只对同名产线生效，换源即失效，可撤销。生效后合格量、达成率、差额和交付计数按本线展示并在说明里写明确认时间；待检量与设备、质量线索仍是运行级（单产线不解决待检量串班）。没有做“谁有权确认”的区分，沿用单用户全局策略 |
-| 界面展示 | 已实现：资产中心「可做的分析」里的班次达成条目改为填产线、班次、开班日期后直接运行（`src/components/ShiftAttainmentRunner.tsx`），不再写入会话草稿。展示事实及其覆盖范围、线索、说明、缺口和证据编号；空值写“无数据”，时间窗按运行分钟原样展示。缺口目前显示来源的原始代码（如 `customer_receipt`），没有翻成中文 |
+| 界面展示 | 已实现：资产中心「可做的分析」里的班次达成条目改为填产线、班次、开班日期后直接运行（`src/components/ShiftAttainmentRunner.tsx`），不再写入会话草稿。展示事实及其覆盖范围、线索、说明、缺口和证据编号；空值写“无数据”，时间窗按来源时刻展示并保留偏移。缺口目前显示来源的原始代码（如 `customer_receipt`），没有翻成中文 |
 | 会话叙述 | 已实现（`server/attainmentNarration.ts`）：报告下方「写入会话」把结论写成当前会话的一条助手消息。客户端只传服务端留存的报告编号（进程内存最多 20 份，重启即失效），不能改报告。模型只拿整理后的摘要，用轻量档写 3–5 句；服务端校验引用的证据编号都在本报告里、出现的数字都能在报告里找到、至少引用一次。不通过、模型失败或没有模型设置时，改为按事实表原样列出。说明、缺口和证据清单总由服务端附加。数字检查只比对数值，不检查数字与含义是否对应（例如把合格量写成计划量）。模型分支只用桩函数测过，没有用真实模型跑过 |
 | 翻页期间来源推进 | 直接报错，不自动重试 |
 

@@ -131,10 +131,10 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
       make('an', { kind: 'andon', label: 'eq', state: 'st', alert: ['down'] }),
       make('pa', { kind: 'pareto', label: 'eq', value: 'q', unit: '件' }),
       make('tr', { kind: 'trend', label: 's', series: [{ key: 'q', label: '产量' }] }),
-      make('vs', { kind: 'vsm', label: 'eq', process: 'q', wait: 's', takt: 'data.committed_minute' }),
+      make('vs', { kind: 'vsm', label: 'eq', process: 'q', wait: 's', takt: 'data.event_cursor' }),
       block({ id: 'mix', chart: { kind: 'pareto', label: 'st' }, derived: { agg: 'count' }, columns: [{ key: 'eq', label: '设备' }] }),
     ];
-    const r = await run({ body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items, committed_minute: 60 } } });
+    const r = await run({ body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items, event_cursor: 60 } } });
     for (const b of blocks) assert.equal(r.checks[b.id].ok, true, b.id + '：' + r.checks[b.id].reason);
     assert.match(r.text, /异常 1 · 其他 0 · 未给出状态 1/);
     assert.match(r.text, /<b>超长设备/);

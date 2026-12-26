@@ -40,7 +40,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 ```json
 { "items": [
-  { "key": "stops", "operation": "mes.equipment.read_state_intervals", "arguments": { "from_minute": 0, "to_minute": 480 } }
+  { "key": "stops", "operation": "mes.equipment.read_state_intervals", "arguments": { "from": "2026-12-24T06:00:00-08:00", "to": "2026-12-24T14:00:00-08:00" } }
 ] }
 ```
 
@@ -58,7 +58,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
   "items": [
     { "key": "stops", "evidence_id": "E1", "operation": "mes.equipment.read_state_intervals",
       "usable": "limited",
-      "as_of": "2026-12-25T02:58:00Z", "time_base": "run_virtual_minute", "time_context": {},
+      "as_of": "2026-12-25T02:58:00Z", "time_base": "rfc3339", "time_context": {},
       "collections": [ { "path": "items", "count": 42 } ],
       "cleaning": [ { "rule": "drop_total_rows", "path": "items", "removed": 1 } ],
       "mapping": { "version": "0.2", "unmapped": [ { "field": "items.state", "values": ["40"] } ] },

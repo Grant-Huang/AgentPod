@@ -6,8 +6,8 @@ import { generateProposals, proposalPrompts, startProposal, storedProposals } fr
 import { pickSuggestions } from '../src/shared/desktopSuggestions.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 
-const SCRAP = { id: 'mes.scrap.read', label: '读报废', produces: 'vendor_scrap@1', parameters: [
-  { name: 'view', type: 'string', enum: ['open', 'all'] }, { name: 'line', type: 'string' }, { name: 'from_minute', type: 'integer' },
+const SCRAP = { id: 'mes.scrap.read', label: '读报废', produces: 'vendor_scrap@2', parameters: [
+  { name: 'view', type: 'string', enum: ['open', 'all'] }, { name: 'line', type: 'string' }, { name: 'from', type: 'string' },
 ], fields: [{ name: 'items.reason', type: 'string', meaning: '报废原因' }, { name: 'items.qty', type: 'integer', meaning: '数量' }] };
 const NEEDS_LOT = { id: 'mes.lot.read', label: '读批次', parameters: [{ name: 'lot', type: 'string', required: true }] };
 const WRITE = { id: 'mes.order.close', label: '关闭工单', kind: 'write', capability: 'orders' };
@@ -57,7 +57,7 @@ it('通过试读的才列出；读错字段、缺必填参数的写明原因，�
 
 it('模型自填的编号和时间窗口去掉，只留枚举参数；不能替用户同意空区块', async () => {
   const s = await source();
-  const bindings = [{ worldId: 'mes', operationId: SCRAP.id, reason: '报废', arguments: { view: 'open', line: 'LINE-9', from_minute: 5 } }];
+  const bindings = [{ worldId: 'mes', operationId: SCRAP.id, reason: '报废', arguments: { view: 'open', line: 'LINE-9', from: '2026-03-08T08:05:00+08:00' } }];
   assert.equal((await run(s, [proposal('报废原因', { bindings })])).items.length, 1);
   assert.ok(s.calls.every((c) => JSON.stringify(c.arguments) === '{"view":"open"}'));
   s.state.items = [];
@@ -66,7 +66,7 @@ it('模型自填的编号和时间窗口去掉，只留枚举参数；不能替�
 });
 
 it('写入接口不给模型看，模型硬写也不通过；与预设主题同名的不重复列', async () => {
-  const s = await source([SCRAP, WRITE, { id: 'q', label: '良率', produces: 'quality_yield@1' }]);
+  const s = await source([SCRAP, WRITE, { id: 'q', label: '良率', produces: 'quality_yield@2' }]);
   const [prompt] = proposalPrompts(await listDesktopWorldOptions(s.reg));
   assert.ok(!prompt.includes(WRITE.id));
   assert.match(prompt, /不良集中在哪/);

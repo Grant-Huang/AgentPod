@@ -62,7 +62,7 @@ const queryOps = (domain) => [
     ],
     fields: [
       { name: 'evidence.late_seconds', type: 'integer', unit: '秒', meaning: '迟交秒数', nullable: true, null_means: '缺少证据，不表示零' },
-      ...(TIME_BASE === 'on' ? [{ name: 'time_base', type: 'string', meaning: '时间基；绑定运行固定为 run_virtual_minute' }] : []),
+      ...(TIME_BASE === 'on' ? [{ name: 'time_base', type: 'string', meaning: '时间基；时刻都带站点时区偏移，固定为 rfc3339' }] : []),
     ],
     status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
   },
@@ -87,7 +87,7 @@ const queryOps = (domain) => [
   ...(SNAPSHOT === 'on'
     ? [{
         id: `${domain}.shift_capacity.snapshot`, label: '读班次产能试算快照', capability: 'shift_capacity', kind: 'query',
-        tool: 'read_shift_capacity_snapshot', produces: 'shift_capacity_snapshot@1',
+        tool: 'read_shift_capacity_snapshot', produces: 'shift_capacity_snapshot@2',
         parameters: process.env.SCOPED_SNAPSHOT === 'on'
           ? ['line', 'shift', 'local_date'].map((name) => ({ name, type: 'string', required: true }))
           : [],
@@ -101,7 +101,7 @@ const queryOps = (domain) => [
     ? [
         {
           id: `${domain}.production.attainment`, label: '读班次达成', capability: 'production', kind: 'query',
-          tool: 'read_shift_attainment', produces: 'shift_attainment@1',
+          tool: 'read_shift_attainment', produces: 'shift_attainment@2',
           parameters: [
             ...['line', 'shift', 'local_date'].map((name) => ({ name, type: 'string', required: true })),
             { name: 'limit', type: 'integer', min_value: 1, max_value: 50 },
@@ -112,15 +112,15 @@ const queryOps = (domain) => [
         },
         ...(process.env.LOSSES === 'off' ? [] : [{
           id: `${domain}.equipment.losses`, label: '读设备损失', capability: 'equipment', kind: 'query',
-          tool: 'read_equipment_losses', produces: 'equipment_losses@1',
-          parameters: ['from_minute', 'to_minute'].map((name) => ({ name, type: 'integer', min_value: 0, max_value: 1000000 })),
+          tool: 'read_equipment_losses', produces: 'equipment_losses@2',
+          parameters: ['from', 'to'].map((name) => ({ name, type: 'string', max_length: 40 })),
           fields: [{ name: 'items', type: 'array', meaning: '设备' }],
           status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
         }]),
         ...(process.env.QUALITY === 'off' ? [] : [{
           id: `${domain}.quality.yield`, label: '读质量良率', capability: 'quality', kind: 'query',
-          tool: 'read_quality_yield', produces: 'quality_yield@1',
-          parameters: ['from_minute', 'to_minute'].map((name) => ({ name, type: 'integer', min_value: 0, max_value: 1000000 })),
+          tool: 'read_quality_yield', produces: 'quality_yield@2',
+          parameters: ['from', 'to'].map((name) => ({ name, type: 'string', max_length: 40 })),
           fields: [{ name: 'inspected_quantity', type: 'integer', meaning: '受检件数' }],
           status: 'enabled', maturity: 'prototype', freshness: { mode: 'snapshot' },
         }]),
@@ -198,6 +198,7 @@ const timeContextBlock = () => {
   if (TIME_CONTEXT !== 'on') return {};
   return {
     time_context: {
+      ...(TIME_KIND ? { kind: TIME_KIND } : {}),
       timeline_version: process.env.TIMELINE_VERSION ?? 'run-1',
       committed_minute: Number(process.env.COMMITTED_MINUTE ?? 20),
       business_as_of: process.env.BUSINESS_AS_OF ?? '2026-01-15T16:20:00Z',
@@ -211,6 +212,12 @@ const timeContextBlock = () => {
     },
   };
 };
+
+/** 样例运行的第 m 分钟对应的时刻；查询只收发带时区偏移的时刻，分钟只留在 time_context 里 */
+const at = (m) => new Date(Date.parse('2026-03-08T08:00:00Z') + m * 60_000).toISOString().replace('.000Z', '+08:00');
+const committed = Number(process.env.COMMITTED_MINUTE ?? 20);
+// TIME_KIND=run|live_source：这份数据是仿真运行还是实时来源
+const TIME_KIND = process.env.TIME_KIND;
 
 const caps = () => ({
   ok: true, protocol_version: V,
@@ -242,7 +249,7 @@ function call(name, a) {
         ok: true, protocol_version: V, objects: rows.map(toObj),
         as_of: TIME_CONTEXT === 'on' ? (process.env.CAPTURED_AT ?? '2026-12-18T20:18:11Z') : '2026-12-11T00:00:00Z',
         cursor: MODE === 'evented' ? String(START) : null, consistency: 'per_source',
-        ...(TIME_BASE === 'on' ? { time_base: 'run_virtual_minute', clock: TIME_CONTEXT === 'on' ? Number(process.env.COMMITTED_MINUTE ?? 20) : 120 } : { clock: 14 }),
+        ...(TIME_BASE === 'on' ? { time_base: 'rfc3339', clock: TIME_CONTEXT === 'on' ? Number(process.env.COMMITTED_MINUTE ?? 20) : 120 } : { clock: 14 }),
         ...timeContextBlock(),
       };
     }
@@ -254,7 +261,7 @@ function call(name, a) {
       }
       const events = EVENTS.slice(after, after + (a.limit ?? 100));
       const next = after + events.length;
-      const page = { ok: true, protocol_version: V, ...(TIME_BASE === 'on' ? { time_base: 'run_virtual_minute' } : {}), events: events.map((e) => ({ ...e, occurred_at: undefined })), next_cursor: String(next) };
+      const page = { ok: true, protocol_version: V, ...(TIME_BASE === 'on' ? { time_base: 'rfc3339' } : {}), events: events.map((e) => ({ ...e, occurred_at: undefined })), next_cursor: String(next) };
       if (BREAK === 'empty_page_no_cursor' && events.length === 0) delete page.next_cursor;
       return page;
     }
@@ -340,18 +347,19 @@ function query(a) {
     return reply({ ...base, orders: page, ...(next === undefined ? {} : { next_offset: next }) });
   }
   if (op.id.endsWith('.equipment.losses')) {
-    if (args.to_minute > Number(process.env.COMMITTED_MINUTE ?? 20) + 1) return err('INVALID_ARGUMENT');
-    return reply({ ...JSON.parse(process.env.LOSSES_JSON ?? '{"items":[]}'), committed_minute: Number(process.env.LOSSES_COMMITTED ?? process.env.COMMITTED_MINUTE ?? 20) });
+    // 仿真按整分钟提交，截面那一分钟已经完整；实时来源只到截面时刻
+    if (Date.parse(args.to) > Date.parse(at(committed + (TIME_KIND === 'run' ? 1 : 0)))) return err('INVALID_ARGUMENT');
+    return reply({ ...JSON.parse(process.env.LOSSES_JSON ?? '{"items":[]}'), snapshot_time: at(Number(process.env.LOSSES_COMMITTED ?? committed)) });
   }
   if (op.id.endsWith('.quality.yield')) {
-    return reply({ ...JSON.parse(process.env.QUALITY_JSON ?? '{}'), committed_minute: Number(process.env.COMMITTED_MINUTE ?? 20) });
+    return reply({ ...JSON.parse(process.env.QUALITY_JSON ?? '{}'), snapshot_time: at(committed) });
   }
   if (op.id.endsWith('.shift_capacity.snapshot')) return reply(JSON.parse(process.env.SNAPSHOT_JSON ?? '{}'));
   if (op.id.endsWith('.find')) {
     return ORDERS.some((o) => o.id === args.order_number) ? reply({ reference: `ref-${args.order_number}` }) : err('NOT_VISIBLE');
   }
   if (op.id.endsWith('.read_delay')) {
-    return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ ...(TIME_BASE === 'on' ? { time_base: 'run_virtual_minute' } : {}), evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
+    return ORDERS.some((o) => `ref-${o.id}` === args.reference) ? reply({ ...(TIME_BASE === 'on' ? { time_base: 'rfc3339' } : {}), evidence: { late_seconds: 3600, root_cause: null } }) : err('NOT_VISIBLE');
   }
   if (BREAK === 'query_huge') return reply({ total: ORDERS.length, blob: 'x'.repeat(300_000) });
   return reply({ total: ORDERS.length });

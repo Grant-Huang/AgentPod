@@ -20,7 +20,8 @@
 | `/MCP` 默认发布 World Protocol 工具（`world.describe` / `observe` / `subscribe` / `query`），不再需要显式旗标 | MOM-MCP#289 | 默认部署即可被 AgentPod 使用，缺口 G1 关闭 |
 | 设计文档把分工写成与我们商定的一致：来源绑定、快照刷新与过期撤权、令牌签发、服务运行都归 MOM-MCP 部署方；AgentPod 不启动、不回收服务，不维护来源，来源不可用时不替代 | 其设计文档 | 与 AgentPod 的「不回退」「只收窄不拓宽」一致 |
 | 受信部署方在 `mes-world` 上打开对应的桌面读取开关后，多出三个只读分析操作（原先的 `--world-analysis-reads` 已被 MOM-MCP 删除；开关与这三个操作的逐项对应我没有核对）：`mes.work_order.read_plan`（工单计划）、`mes.production.read_cycle_standard`（标准节拍）、`mes.equipment.read_calendar`（班次与设备日历） | MOM-MCP 的 world 分析读取实现与协议测试 | 试算需要的班次、标准工时、需求有了读取通道；**通道通了不等于数据有**，见 §3 的 G7 至 G12 |
-| 新增 `mes.production.read_shift_capacity_snapshot`：按产线、班次、当地日期返回服务端合成的班次产能快照，卡片声明 `produces: "shift_capacity_snapshot@1"`；班次与人员登记走场景的 `analysis_plan.shift_capacity`；操作只在显式启用分析读取、有站点与运行绑定、且已登记班次的连接上出现 | MOM-MCP#353 | AgentPod 的会话与桌面试算终于有了快照来源；**是否能出数取决于部署方有没有登记**，缺的字段如实缺失 |
+| 新增 `database` 绑定，按映射只读客户数据库，提供工单、设备总览、状态区间和新查询 `mes.production.read_output`（`production_output@1`，窗口内合格与报废数量） | [MOM-MCP#581](https://github.com/Grant-Huang/MOM-MCP/pull/581) | 客户系统没有接口时也能接入，AgentPod 无需改动。目前只支持 SQLite，用模拟库验证；没有计划、质量和仓储数据，班次达成等主题不可用 |
+| 新增 `mes.production.read_shift_capacity_snapshot`：按产线、班次、当地日期返回服务端合成的班次产能快照，卡片声明 `produces: "shift_capacity_snapshot@1"`（时刻统一后为 `@2`，见 [MOM-MCP#581](https://github.com/Grant-Huang/MOM-MCP/pull/581)，AgentPod 现在只认 `@2`）；班次与人员登记走场景的 `analysis_plan.shift_capacity`；操作只在显式启用分析读取、有站点与运行绑定、且已登记班次的连接上出现 | MOM-MCP#353 | AgentPod 的会话与桌面试算终于有了快照来源；**是否能出数取决于部署方有没有登记**，缺的字段如实缺失 |
 
 ## 2. 本次实测结果（AgentPod 真实代码对 MOM-MCP 真实二进制）
 
@@ -70,7 +71,7 @@
 | G13 | **已修复**（MOM-MCP#580，2026-12-25 复核：同一班次由 175 单降为 0 单）。原问题：`mes.production.read_shift_attainment` 把完工时间不在班次窗口内的工单当成未完工。一个班次报 175 单超期未完，其中 166 单在班次开始前就已合格，9 单已报废；计划接口同时只有 1 单超期 | 修复前，班次达成分析里的这个数不能用来判断欠交。班次合格量和达成率不受影响 | [MOM-MCP#577](https://github.com/Grant-Huang/MOM-MCP/issues/577) |
 | G14 | **代码已修复，数据待更新**（MOM-MCP#580）：2026-12-25 复核时线上场景还没重新生成，7 次实盘仍是 0。原问题：近七天场景（`scripts/run_recent_week.py`）把 7 次盘点的实盘都登记成 0。是场景数据的问题，接口计算没有发现错误 | “账实差在哪里”会显示约 3,400 件的差异，用这个场景验收时不要当真 | [MOM-MCP#578](https://github.com/Grant-Huang/MOM-MCP/issues/578) |
 | G15 | **已修复**（MOM-MCP#580，2026-12-25 复核：两个规格版本共 10 段都算得出）。原问题：规格换版后算不出当前版本的 Cpk：量具研究只在取数窗口内找；窗口末尾的子组不满 5 件时整段都拒算 | 修复前只能列出旧规格版本的 Cpk | [MOM-MCP#579](https://github.com/Grant-Huang/MOM-MCP/issues/579) |
-| G16 | 返工的次数、通过、报废和待复检只在 `mes.quality.read_cohort` 与 `mes.quality.read_overview` 里，两者都没有声明 `produces` 契约，且 `from_minute` 必填 | 「返工吃掉多少时间」只能并列返工、最终合格和报废数量，不给返工成功率。主题不写死时段，所以两点都要补上；之后本仓库再加区块显示成功率 | [MOM-MCP#582](https://github.com/Grant-Huang/MOM-MCP/issues/582) |
+| G16 | 返工的次数、通过、报废和待复检只在 `mes.quality.read_cohort` 与 `mes.quality.read_overview` 里，两者都没有声明 `produces` 契约，且起始时刻 `from` 必填 | 「返工吃掉多少时间」只能并列返工、最终合格和报废数量，不给返工成功率。主题不写死时段，所以两点都要补上；之后本仓库再加区块显示成功率 | [MOM-MCP#582](https://github.com/Grant-Huang/MOM-MCP/issues/582) |
 
 ## 4. AgentPod 一侧的缺口
 

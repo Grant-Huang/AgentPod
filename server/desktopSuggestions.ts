@@ -7,6 +7,7 @@ import {
   findOperation, matchDesktopTopics, readable, type DesktopSuggestion, type PickedOption, type DesktopSuggestions, type SuggestionInput, type TopicBlock, type TopicInput, type TopicMatch,
 } from '../src/shared/desktopSuggestions.ts';
 import type { DesktopWorldOption } from '../src/shared/desktopTypes.ts';
+import { formatInstant } from '../src/shared/instant.ts';
 import { reviewDesktopScope } from './desktopDataCheck.ts';
 import { readRemainingPages, type Args as QueryArgs } from './queryPages.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
@@ -22,6 +23,15 @@ const RETRY_MS = 30_000;
 const PARALLEL = 3;
 
 export class SuggestionInputError extends Error {}
+const fail = (message: string): never => { throw new SuggestionInputError(message); };
+
+/** 用户填的时刻 → 来源参数。接受界面显示的写法和 RFC 3339；没写偏移就不猜时区 */
+function parseInstantInput(text: string): string | undefined {
+  const hit = /^(\d{4}-\d{2}-\d{2})[T ](\d{2}:\d{2})(:\d{2}(?:\.\d+)?)?\s*(Z|UTC|[+-]\d{2}:\d{2})$/i.exec(text);
+  if (!hit) return undefined;
+  const at = `${hit[1]}T${hit[2]}${hit[3] ?? ':00'}${/^(?:Z|UTC)$/i.test(hit[4]) ? 'Z' : hit[4]}`;
+  return Number.isFinite(Date.parse(at)) ? at : undefined;
+}
 
 /** 用户填的文字 → 来源参数；填错就说清楚怎么填，不猜 */
 export function parseInputs(inputs: TopicInput[], values: Record<string, unknown>): Args {
@@ -34,6 +44,8 @@ export function parseInputs(inputs: TopicInput[], values: Record<string, unknown
       const n = Number(text.replace(/,/g, ''));
       if (!Number.isFinite(n) || n <= 0) throw new SuggestionInputError(`${input.label}要填大于 0 的数字，例如 ${input.example}`);
       out[input.name] = n;
+    } else if (input.kind === 'instant') {
+      out[input.name] = parseInstantInput(text) ?? fail(`${input.label}要写明日期、钟点和时区偏移，例如 ${input.example}`);
     } else if (input.kind === 'list') {
       out[input.name] = text.split(/[、,，\s]+/).filter(Boolean).slice(0, 10);
     } else out[input.name] = text;
@@ -108,6 +120,11 @@ async function resolveInputs(reg: WorldRegistry, m: TopicMatch, read: string, in
 async function describeInputs(reg: WorldRegistry, m: TopicMatch, inputs: TopicInput[]): Promise<SuggestionInput[]> {
   return Promise.all(inputs.map(async ({ name, label, kind, example, optionsFrom }) => {
     if (!optionsFrom) return { name, label, kind, example };
+    if (kind === 'instant') {
+      // 示例用来源当前窗口的起点，保证照填就读得到；不当成候选列出，用户可以填更早的时刻
+      const from = collect(await readOptions(reg, m, optionsFrom.read), segments(optionsFrom.path))[0];
+      return { name, label, kind, example: from ? formatInstant(from) : example, ...(from ? { exampleArgs: { [name]: from } } : {}) };
+    }
     const options = [...new Set(collect(await readOptions(reg, m, optionsFrom.read), segments(optionsFrom.path)))].slice(0, MAX_OPTIONS);
     return { name, label, kind, example: options[0] ?? example, ...(options.length ? { options } : {}) };
   }));
