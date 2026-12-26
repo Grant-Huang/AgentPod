@@ -70,11 +70,13 @@ export function reusableDraft(
   const docs = all(next);
   if (before.length !== docs.length || before.some((d, i) => d.fullText !== docs[i].fullText)) return;
   const saved = JSON.parse(old.draft.slice(CHAPTERS.length));
-  const previous = saved.sections?.length
+  // 报告第一章最后写：中途被打断时它还是占位，不能当作写完的旧章
+  const written = (saved.sections ?? []).flatMap((s: { pending?: boolean }, i: number) => (s.pending ? [] : [i])) as number[];
+  const previous = written.length
     ? {
-        outline: saved.outline,
-        sections: saved.sections,
-        reviewed: (saved.reviewed ?? []).flatMap((n: string) => (/^s\d+$/.test(n) ? [Number(n.slice(1))] : [])),
+        outline: written.map((i) => saved.outline[i]),
+        sections: written.map((i) => saved.sections[i]),
+        reviewed: written.flatMap((i, k) => (saved.reviewed?.includes('s' + i) ? [k] : [])),
       }
     : saved.previous; // 上一次合并后还没来得及写章节：继续沿用更早那一版
   const { gist, cards, readDone, failedBlocks, relations } = saved;
