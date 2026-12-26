@@ -43,6 +43,8 @@ export interface DesktopOperationBinding {
   objectType?: string;
   /** 设计时从可见 WorldCard 核对的参数名；运行时仍由卡片校验。 */
   parameterNames?: string[];
+  /** 已确认规格里的参数，由服务端写入。只在别的接口要从它的结果取参数时，供服务端读取它（#434）；不限制页面自己的调用 */
+  confirmedArguments?: Record<string, string | number | boolean | string[]>;
   /** 由服务端核对 WorldCard 后确定性标注，不允许前端或模型伪造 */
   access: 'read' | 'write';
 }
@@ -318,6 +320,8 @@ export interface DesktopInvokeResult extends Partial<ReadEvidence> {
   nextCursor?: string | null;
   error?: string;
   code?: string;
+  /** 服务端为补齐引用型参数顺带读到的上游接口的绑定 ID（#434） */
+  upstreamReads?: string[];
   /** 仅 code === 'RATE_LIMITED' 时有：多少秒后可以重试 */
   retry_after_sec?: number;
 }

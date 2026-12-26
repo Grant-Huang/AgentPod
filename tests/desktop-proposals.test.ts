@@ -235,7 +235,7 @@ it('由上游接口自动带入的参数写明来自哪里，不说成没有限�
   const worlds = await listDesktopWorldOptions(s.reg);
   const spec = normalizeSpec({ ...proposal('按运行'), bindings: [RUN, BY_RUN].map((o) => ({ ...bind(), operationId: o.id })), blocks: [block({ operationId: BY_RUN.id })] }, worlds);
   const review = await reviewDesktopScope(spec, worlds, s.reg);
-  assert.deepEqual(review.checks?.map((c) => c.conditions), ['没有限定', 'run=R1（本次试读由 mes.run.read 自动带入）'], JSON.stringify(review.blockers));
+  assert.deepEqual(review.checks?.map((c) => c.conditions), ['没有限定', 'run=R1（由 mes.run.read 自动带入，每次读取重新取值）'], JSON.stringify(review.blockers));
 });
 
 it('写入接口不给模型看，模型硬写也不通过；与预设主题同名的不重复列', async () => {

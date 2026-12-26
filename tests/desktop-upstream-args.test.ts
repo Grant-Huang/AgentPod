@@ -1,0 +1,159 @@
+/** 引用型必填参数由服务端从上游接口带入（#434）：试读、预览、固化后的页面和刷新用同一套规则。 */
+import assert from 'node:assert/strict';
+import type { AddressInfo } from 'node:net';
+import { after, before, beforeEach, it } from 'node:test';
+import express from 'express';
+import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
+import { reviewDesktopScope } from '../server/desktopDataCheck.ts';
+import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
+import { desktopRouter } from '../server/desktopRoutes.ts';
+import { MAX_SOURCE_CALLS_PER_MINUTE, resetDesktopThrottleForTests } from '../server/desktopThrottle.ts';
+import { DesktopStore, invokeManifestOperation } from '../server/desktops.ts';
+import { WorldRegistry } from '../server/world/registry.ts';
+import { reviewed, withEvidence } from './desktopReviewFixture.ts';
+
+// 三层：按工单号找引用 → 按引用读批次 → 按批次读明细。工单号是用户确认的参数，没有区块带着它
+const FIND = { id: 'mes.order.find', label: '找工单', parameters: [{ name: 'order_number', type: 'string', required: true }],
+  fields: [{ name: 'matches.reference', type: 'string', meaning: '引用' }] };
+const LOT = { id: 'mes.lot.read', label: '读批次', parameters: [{ name: 'reference', type: 'string', required: true, from: { operation: FIND.id, field: 'matches.reference' } }],
+  fields: [{ name: 'lot', type: 'string', meaning: '批次' }] };
+const ROWS = { id: 'mes.rows.read', label: '读明细', parameters: [{ name: 'lot', type: 'string', required: true, from: { operation: LOT.id, field: 'lot' } }],
+  fields: [{ name: 'items.qty', type: 'integer', meaning: '数量' }] };
+
+let now = 1_000_000;
+let calls: Array<[string, unknown]> = [];
+let refs = ['ref-A'];
+let reg: WorldRegistry;
+let store: DesktopStore;
+let base = '';
+let close = () => {};
+
+function registry() {
+  const r = new WorldRegistry();
+  r.register({ worldId: 'mes', label: 'MES', backend: {
+    async capabilities() {
+      return { accessMode: 'read_only', objectTypes: ['work_order'], eventKinds: [], snapshotConsistency: 'consistent', actions: [],
+        card: { cardVersion: '1.2', cardRevision: 'r1', domain: { id: 'mes', label: '制造' }, identifiers: [],
+          source: { system: 'test', label: 'MES', instance: 'a', version: '1', mappingVersion: '1' },
+          operations: [FIND, LOT, ROWS].map((o) => ({ capability: 'production', kind: 'query', status: 'enabled', ...o })) as never } };
+    },
+    async observe() { throw new Error('unexpected'); },
+    async query(req) {
+      calls.push([req.operation, req.arguments]);
+      const data = req.operation === FIND.id ? { matches: refs.map((reference) => ({ reference })) }
+        : req.operation === LOT.id ? { lot: `lot-${(req.arguments as { reference: string }).reference}` }
+        : { items: [{ qty: 3, from_lot: (req.arguments as { lot: string }).lot }] };
+      return { operation: req.operation, truncated: false, data };
+    },
+    async close() {},
+  } });
+  return r;
+}
+
+const RAW = {
+  goal: '看工单明细', sections: ['明细'],
+  bindings: [{ worldId: 'mes', operationId: FIND.id, reason: '', arguments: { order_number: 'WO-1' } },
+    ...[LOT, ROWS].map((o) => ({ worldId: 'mes', operationId: o.id, reason: '' }))],
+  blocks: [{ id: 'rows', label: '明细', worldId: 'mes', operationId: ROWS.id, type: 'list', path: 'data.items', columns: [{ key: 'qty', label: '数量' }] }],
+};
+/** 模型给的 Manifest：只有绑定，没有已确认参数 */
+const modelManifest = (): DesktopManifest => ({ worldIds: ['mes'], intents: [], acceptsParams: [],
+  operations: [FIND, LOT, ROWS].map((o) => ({ id: o.id, worldId: 'mes', operationId: o.id, label: o.label, mode: 'query', access: 'read' })) });
+const confirmed = (): DesktopManifest => {
+  const m = modelManifest();
+  m.operations[0].confirmedArguments = { order_number: 'WO-1' };
+  return m;
+};
+const post = async (path: string, body: unknown) => {
+  const r = await fetch(`${base}/api/desktops${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  return { status: r.status, body: await r.json() as any };
+};
+const invoke = (m: DesktopManifest, over = {}) => invokeManifestOperation(m, reg, { bindingId: ROWS.id, mode: 'runtime', params: {}, runSessionId: 's1', ...over }, 'd:v');
+
+before(async () => {
+  const app = express();
+  app.use(express.json());
+  app.use('/api/desktops', desktopRouter({ get store() { return store; }, get registry() { return reg; } }));
+  const server = app.listen(0, '127.0.0.1');
+  await new Promise((r) => server.once('listening', r));
+  base = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  close = () => server.close();
+});
+after(() => close());
+beforeEach(() => {
+  now += 3600_000;
+  resetDesktopThrottleForTests(() => now);
+  calls = []; refs = ['ref-A'];
+  reg = registry();
+  store = new DesktopStore(null);
+});
+
+it('试读通过的区块，在预览、固化后的页面和刷新时都能读到数据，并取到上游的新值', async () => {
+  const spec = await reviewed(reg, RAW);
+  const html = '<!DOCTYPE html><html><body><div data-ap-block="rows"></div></body></html>';
+  // 预览：宿主把服务端生成的 Manifest 原样带回
+  const preview = await post('/preview-invoke', { manifest: { ...confirmed(), blocks: spec.blocks }, bindingId: ROWS.id, params: {}, runSessionId: 'p1' });
+  assert.equal(preview.status, 200, JSON.stringify(preview.body));
+  assert.deepEqual(preview.body.data.items, [{ qty: 3, from_lot: 'lot-ref-A' }]);
+  // 上游没有区块，页面不会单独读它；带回它的绑定，前端据此认为它已在预览里读过
+  assert.deepEqual(new Set(preview.body.upstreamReads), new Set([FIND.id, LOT.id]));
+
+  // 固化：模型或页面写的参数不算数，以已确认的规格为准
+  const forged = modelManifest();
+  forged.operations[0].confirmedArguments = { order_number: 'WO-FORGED' };
+  const saved = await post('/solidify-round', await withEvidence(base, reg, { spec, html, manifest: forged, name: '明细', prompt: 'x' }));
+  assert.equal(saved.status, 200, JSON.stringify(saved.body));
+  const ops = saved.body.desktop.versions[0].manifest.operations;
+  assert.deepEqual(ops.map((o: any) => o.confirmedArguments), [{ order_number: 'WO-1' }, undefined, undefined]);
+
+  const run = () => post(`/${saved.body.desktop.id}/invoke`, { bindingId: ROWS.id, params: {}, runSessionId: 'r1' });
+  assert.deepEqual((await run()).body.data.items, [{ qty: 3, from_lot: 'lot-ref-A' }]);
+  refs = ['ref-B'];
+  now += 10_000;
+  assert.deepEqual((await run()).body.data.items, [{ qty: 3, from_lot: 'lot-ref-B' }]);
+});
+
+it('上游没有值或有多个值时不猜，试读和运行时说同一个原因', async () => {
+  const worlds = await listDesktopWorldOptions(reg);
+  for (const [values, reason] of [[[], /没有返回可用的值/], [['ref-A', 'ref-B'], /返回了多个值，无法确定用哪一个/]] as const) {
+    refs = [...values];
+    now += 10_000;
+    const review = await reviewDesktopScope(normalizeSpec(RAW, worlds), worlds, reg);
+    assert.equal(review.state, 'blocked');
+    assert.match(review.blockers.join('；'), reason);
+    calls = [];
+    const r = await invoke(confirmed());
+    assert.equal(r.status, 400);
+    assert.match(r.body.error ?? '', reason);
+    assert.ok(!calls.some(([id]) => id === ROWS.id || id === LOT.id));
+  }
+});
+
+it('上游必须在白名单里；页面自己给了参数时不覆盖，仍按引用规则核对', async () => {
+  const without = confirmed();
+  without.operations.shift();
+  const r = await invoke(without);
+  assert.deepEqual([r.status, r.body.error], [400, '缺少必填参数「reference」']);
+  assert.equal(calls.length, 0);
+
+  const forged = await invoke(confirmed(), { params: { lot: 'lot-made-up' } });
+  assert.equal(forged.status, 400);
+  assert.match(forged.body.error ?? '', /不能自己编造/);
+  assert.equal(calls.length, 0);
+});
+
+it('刚读过的上游共用结果；读上游计入来源总量，超出时按限频返回', async () => {
+  const m = confirmed();
+  assert.equal((await invoke(m, { bindingId: FIND.id, params: { order_number: 'WO-1' } })).status, 200);
+  assert.equal((await invoke(m)).status, 200);
+  assert.deepEqual(calls.map(([id]) => id), [FIND.id, LOT.id, ROWS.id]);
+
+  now += 3600_000;
+  for (let i = 0; i < MAX_SOURCE_CALLS_PER_MINUTE; i += 1) {
+    await invoke(m, { bindingId: FIND.id, params: { order_number: `X-${i}` }, runSessionId: `page-${i}` });
+  }
+  calls = [];
+  const limited = await invoke(m, { runSessionId: 'late' });
+  assert.deepEqual([limited.status, limited.body.code], [429, 'RATE_LIMITED']);
+  assert.equal(calls.length, 0);
+});
