@@ -13,8 +13,8 @@ import { markdownChapter, passages, renderBlock, writeChapters } from '../server
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
 import { unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
-import { applyCuts, applySeams, dropClaims, quotesDropped, numberHints, seams, termHints } from '../server/exec/polish.ts';
-import { parseFacts } from '../server/exec/factCheck.ts';
+import { applyCuts, applyMends, applySeams, dropClaims, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
+import { factProblem, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
 import { concernLines } from '../server/exec/deliveryNotes.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
@@ -64,7 +64,7 @@ const logOf = (events: StreamEvent[]) => {
   return events.flatMap((e) => (e.type === 'step_done' && e.traceId === step?.traceId ? [e.detail ?? ''] : [])).join('');
 };
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
-async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"fixed":["已改"],"added":[],"remaining":[]}', polish?: { body: string; seams: string; cuts: string }, facts: string[] = [], cards: string[] = []) {
+async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"fixed":["已改"],"added":[],"remaining":[]}', polish?: { body: string; seams: string; cuts: string; edits?: string }, facts: string[] = [], cards: string[] = []) {
   const calls: { model: string; text: string; system: string }[] = [];
   const server = createServer(async (req, res) => {
     // 窗口探测请求：这个假服务不提供窗口信息
@@ -85,6 +85,7 @@ async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExt
       : text.includes('比较同一章的修改前和修改后') ? verdict
       : text.includes('定稿核对') ? facts.shift() ?? '{"issues":[],"cleared":[]}'
       : text.includes('{"seams"') ? polish?.seams ?? '{"seams":[]}'
+      : text.includes('{"edits"') ? polish?.edits ?? '{"edits":[]}'
       : text.includes('{"cuts"') ? polish?.cuts ?? '{"cuts":[]}'
       : text.includes('这一章实际得出的结论') ? '{"chapters":[{"n":1,"claim":"评审会偏袒","from":"无","points":["偏好"]},{"n":2,"claim":"换个模型就行","from":"无","points":["换模型"]}]}'
       : text.includes('检查章节之间的重复') ? coherence
@@ -960,6 +961,70 @@ it('短附件：要点提取、两道审核都执行，审核看到资料全文�
   assert.match(logOf(events), /仍有 1 处数字没有出处/);
   assert.doesNotMatch(logOf(events), /复审通过，仍有/, '数字还在就不说通过');
   assert.match(said, /处数字在资料里没有找到[\s\S]*87%/);
+});
+
+it('原文在图里时按名称逐项核对：同处出现才算证据，只用来改稿，不用来删句', () => {
+  const box = (x: string) => '<rect rx="6"/><text x="1" fill="#64748b">' + x + '</text>';
+  const source = doc('带图的资料', '架构分四个模块。\n```svg\n<svg>' + ['快速思考系统', '深度思考系统', '元认知与表达控制系统', '语言与行动输出系统'].map(box).join('') + '</svg>\n```\n' + '无关内容。'.repeat(400) + '表达生成单元');
+  const claim = '四个模块是信息输入与理解、深度推理、元认知与表达控制、表达生成。';
+  const parse = (x: object) => parseFacts({ issues: [{ chapter: 1, type: 'conflict', text: claim, evidence: '', fix: '', ...x }] }, [sec(claim)], [source], 0);
+  const names = '快速思考系统、深度思考系统、元认知与表达控制系统、语言与行动输出系统';
+  const found = parse({ evidence: names }).issues[0];
+  assert.deepEqual([found.evidence, found.listed, mustRemove(found)], [names, true, false]);
+  assert.match(factProblem(found), /原文列出的是「快速思考系统、/);
+  // 实际发生过的写法：证据空着，名称只写在改法里
+  assert.equal(parse({ fix: '模块清单改为' + names + '；「外部信息持续输入」是图的输入节点' }).issues[0].evidence, names);
+  for (const bad of ['快速思考系统、深度思考系统、情绪管理系统', '快速思考系统、深度思考系统', '快速思考系统、深度思考系统、表达生成单元'])
+    assert.deepEqual([parse({ fix: bad }).issues.length, parse({ fix: bad }).unproven.length], [0, 1], bad);
+});
+
+it('删句后的修补：只改删过句子的章节，不许补新内容或把删掉的写回来', () => {
+  const dropped = [{ chapter: 0, text: '其中被展开的是第三种和第四种架构。' }];
+  const old = '第三、四种思路在一个场景里最好理解：先回应再深入。';
+  const mend = (edit: object, body = [old, '也可能「边想边说」，共 3 步。']) => {
+    const s = [sec(...body), sec(old)];
+    return [applyMends({ edits: [{ n: 1, old, new: '这种快慢并行的思路在一个场景里最好理解：先回应再深入。', ...edit }] }, s, dropped), s[0].paragraphs[0], s[1].paragraphs[0]];
+  };
+  assert.deepEqual(mend({}), [1, '这种快慢并行的思路在一个场景里最好理解：先回应再深入。', old]);
+  assert.equal(mend({ n: 2 })[0], 0, '没删过句子的章节不动');
+  assert.equal(mend({}, [old, old])[0], 0, '出现两次时分不清改哪处');
+  for (const bad of ['第五种思路在一个场景里最好理解：先回应再深入。', '这 7 种思路在一个场景里最好理解：先回应再深入。', '有人说「先回应」，这种思路最好理解。', '其中被展开的是第三种和第四种架构。先回应再深入。'])
+    assert.equal(mend({ new: bad })[0], 0, bad);
+  const second = '也可能「边想边说」，共 3 步。';
+  assert.equal(mend({ old: second, new: '也就是「边想边说」，共 3 步。' })[0], 0, '丢了限定');
+  assert.equal(mend({ old: second, new: '也可能边想边说，共 3 步。' })[0], 0, '改动引文');
+});
+
+it('写作备注从正文去掉，普通括号和代码块不动', () => {
+  assert.deepEqual(stripNotes('提出新的追问。（以下引用原文未标注说话人，据上下文推断为提问者。）他的原话是'), {
+    text: '提出新的追问。他的原话是', notes: ['以下引用原文未标注说话人，据上下文推断为提问者'],
+  });
+  for (const same of ['保留原文（含录音）即可', '元认知（Metacognition）由学者提出', '```\n（原文未标注说话人）\n```'])
+    assert.deepEqual(stripNotes(same), { text: same, notes: [] });
+});
+
+it('没核实到证据的意见在复查时再要一次证据；查实后先改稿，还在的才删，删后修补并去掉写作备注', async (t) => {
+  const issue = { chapter: 2, type: 'conflict', text: '会议只开了一个小时', evidence: '资料里没有的一句原话', fix: '两个多小时' };
+  const fake = await fakeModel(t, '', [covered], undefined, undefined, {
+    body: '会议只开了一个小时。\n\n这个时长说明准备充分，安排合理。（原文未标注说话人，据上下文推断）\n\n第三段收尾。', seams: '{"seams":[]}', cuts: '{"cuts":[]}',
+    edits: '{"edits":[{"n":2,"old":"这个时长说明准备充分，安排合理。","new":"会前准备充分，安排合理。"}]}',
+  }, [JSON.stringify({ issues: [issue], cleared: [] }), JSON.stringify({ issues: [{ ...issue, evidence: '评审和生成共享同一套偏好' }], cleared: [] })]);
+  const events: StreamEvent[] = [];
+  let checkpoint = '';
+  await runOnce(fake, { prompt: reportPrompt, plan: matchSourceWriting({ prompt: reportPrompt, docs: [long], tables: 0 })!.plan, emit: (e) => events.push(e), save: (s) => (checkpoint = s) });
+  const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
+  const checks = fake.calls.filter((c) => c.text.includes('定稿核对'));
+  assert.equal(checks.length, 2, '没有查实的问题也要复查一次');
+  assert.match(checks[1].text, /\[1\] 第2章：「会议只开了一个小时」，审核认为应改为：两个多小时/);
+  assert.ok(fake.calls.some((c) => c.text.includes('当前稿件') && c.text.includes('与原文冲突：「会议只开了一个小时」')), '先改稿');
+  const text = JSON.parse(checkpoint.slice('chapters-v1\n'.length)).sections[1].paragraphs.join('');
+  assert.doesNotMatch(text, /一个小时|这个时长|未标注/);
+  assert.match(text, /会前准备充分/);
+  const log = logOf(events);
+  assert.match(log, /查出 1 处问题，复查时又查实并修改了第 2 章；改后仍站不住、已从成稿删掉/);
+  assert.match(log, /修补了 1 处删句后断开的上下文/);
+  assert.match(delta, /第 1 章.*写作备注已从正文去掉，归属请核对：原文未标注说话人/);
+  assert.doesNotMatch(delta, /审核认为应改为/, '已经处理的疑点不再列出');
 });
 
 it('待核对清单：按章归并、去重、截短，章节在前', () => {
