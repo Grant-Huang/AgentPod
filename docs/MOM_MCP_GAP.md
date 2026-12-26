@@ -72,10 +72,10 @@
 | G14 | **已修复**（MOM-MCP#580，2026-12-26 复核：线上场景已重新生成，盘点单带出真实实盘，例如账面 3,430、实盘 3,429）。原问题：近七天场景（`scripts/run_recent_week.py`）把 7 次盘点的实盘都登记成 0 | 修复前，“账实差在哪里”会显示约 3,400 件的假差异 | [MOM-MCP#578](https://github.com/Grant-Huang/MOM-MCP/issues/578) |
 | G15 | **已修复**（MOM-MCP#580，2026-12-25 复核：两个规格版本共 10 段都算得出）。原问题：规格换版后算不出当前版本的 Cpk：量具研究只在取数窗口内找；窗口末尾的子组不满 5 件时整段都拒算 | 修复前只能列出旧规格版本的 Cpk | [MOM-MCP#579](https://github.com/Grant-Huang/MOM-MCP/issues/579) |
 | G16 | 返工的次数、通过、报废和待复检只在 `mes.quality.read_cohort` 与 `mes.quality.read_overview` 里，两者都没有声明 `produces` 契约，且起始时刻 `from` 必填 | 「返工吃掉多少时间」只能并列返工、最终合格和报废数量，不给返工成功率。主题不写死时段，所以两点都要补上；之后本仓库再加区块显示成功率 | [MOM-MCP#582](https://github.com/Grant-Huang/MOM-MCP/issues/582) |
-| G17 | 近七天场景的班次产能快照没有标准节拍和班组：节拍登记的单位是“件”，产品单位是“each”，MOM-MCP 对不上就静默丢掉；班组没有登记。接口本身支持（在 MOM-MCP 临时副本上把单位改成 `each` 并补登记后，快照带出 720 秒/件和班组） | 这份数据上的班次产能试算仍标「无法计算」 | [MOM-MCP#586](https://github.com/Grant-Huang/MOM-MCP/issues/586) |
+| G17 | 近七天场景的班次产能快照没有标准节拍和班组：节拍登记的单位是“件”，产品单位是“each”，MOM-MCP 对不上就静默丢掉；班组没有登记。接口本身支持（在 MOM-MCP 临时副本上把单位改成 `each` 并补登记后，快照带出 720 秒/件和班组） | 这份数据上的班次产能试算仍标「无法计算」 | [MOM-MCP#586](https://github.com/Grant-Huang/MOM-MCP/issues/586)，口径已定：单位对不上时拒绝登记；待实现 |
 | G18 | `mes.equipment.read_losses` 的微停拿窗口内待机总分钟去比阈值，不是逐段判断。VMC-01 近七天有 6 段不超过 5 分钟的待机，共 15 分钟，接口返回空 | 设备损失里看不到小停机，不要把空值理解成没有 | [MOM-MCP#587](https://github.com/Grant-Huang/MOM-MCP/issues/587) |
-| G19 | 设备待机没有原因，且 `reason_missing` 为 `false`。近七天 10 台加工中心可用率损失 28,858 分钟，其中 28,212 分钟（98%）没有原因 | “停机损失在哪台设备”只能把它列为未归因；分不清是负荷不足还是设备问题 | [MOM-MCP#588](https://github.com/Grant-Huang/MOM-MCP/issues/588)，原因分类待对方确认 |
-| G20 | 检验只记录失败尺寸，`mes.quality.read_yield` 的 `defect_code` 实际是尺寸名（`width` 等），没有划伤、毛刺等缺陷现象 | 缺陷排行只能到尺寸；无法与 FMEA 的失效模式对照 | [MOM-MCP#589](https://github.com/Grant-Huang/MOM-MCP/issues/589)，字段口径待对方确认 |
+| G19 | 设备待机没有原因，且 `reason_missing` 为 `false`。近七天 10 台加工中心可用率损失 28,858 分钟，其中 28,212 分钟（98%）没有原因 | “停机损失在哪台设备”只能把它列为未归因；分不清是负荷不足还是设备问题 | [MOM-MCP#588](https://github.com/Grant-Huang/MOM-MCP/issues/588)，口径已定：先分“没有可派工单”和“已派工未开工”，推不出的标缺失；待实现 |
+| G20 | 检验只记录失败尺寸，`mes.quality.read_yield` 的 `defect_code` 实际是尺寸名（`width` 等），没有划伤、毛刺等缺陷现象 | 缺陷排行只能到尺寸；无法与 FMEA 的失效模式对照 | [MOM-MCP#589](https://github.com/Grant-Huang/MOM-MCP/issues/589)，口径已定：缺陷现象单独设字段，字典带版本；待实现 |
 
 ## 4. AgentPod 一侧的缺口
 
