@@ -14,7 +14,7 @@ import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../ser
 import { unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
 import { applyCuts, applyMends, applySeams, dropClaims, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
-import { factProblem, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
+import { factProblem, markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
 import { concernLines } from '../server/exec/deliveryNotes.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
@@ -1034,4 +1034,45 @@ it('待核对清单：按章归并、去重、截短，章节在前', () => {
     at('第 2 章', '仍未改：「电导率仍低于液态电解质」'), at('第 2 章', '二'), at('第 2 章', '三'), at('第 2 章', '四'), at('第 1 章', ' '),
   ]), ['第 2 章（4 处）：「电导率仍低于液态电解质」与资料不符；二；三；另有 1 处', '第 10 章：乙', '审核：全文核对未完成']);
   assert.ok(concernLines([at('第 1 章', '长'.repeat(300))])[0].length < 100);
+});
+
+it('原文只说有几种、没列名单时，稿件自拟的名单由代码查实并注明，原文列出过的不误报', () => {
+  const claim = '储能有四种技术思路——抽水蓄能、压缩空气、飞轮（短时高频）、液流电池——但不分先后。';
+  const fix = '资料仅说「四种技术思路」而未展开名单，名单为稿件自拟';
+  const parse = (source: string, x: object = {}, text = claim) =>
+    parseFacts({ issues: [{ chapter: 1, type: 'conflict', text, evidence: '', fix, ...x }] }, [sec(text)], [doc('储能', source)], 0);
+  const bare = '储能可以归纳为四种技术思路，不必分先后。其中飞轮适合短时高频。';
+  for (const type of ['conflict', 'inconsistent', 'unsupported']) {
+    const found = parse(bare, { type }).issues[0];
+    assert.deepEqual([found.type, found.coined?.head, mustRemove(found)], ['unsupported', '四种技术思路', false], type);
+  }
+  const s = sec(claim);
+  const { coined } = parse(bare).issues[0];
+  assert.equal(markCoined(s, coined!), true);
+  assert.match(s.paragraphs[0], /液流电池（名单为本文归纳）——但不分先后/);
+  markCoined(s, coined!);
+  assert.equal(s.paragraphs[0].split('本文归纳').length, 2, '不重复注明');
+  // 原文逐项展开过、原文没有这个总说、审核没说缺名单、稿件已注明：都不按自拟名单处理
+  const listed = '四种技术思路如下。\n一、抽水蓄能：成熟。\n二、压缩空气：看地质。\n三、飞轮：短时。\n四、液流电池：长时。';
+  assert.equal(parse(listed).issues.length, 0);
+  assert.equal(parse('储能方式很多，飞轮适合短时高频。').issues.length, 0);
+  assert.equal(parse(bare, { fix: '次序应当调整' }).issues.length, 0);
+  assert.equal(parse(bare, {}, '本文归纳为四种技术思路：抽水蓄能、压缩空气、飞轮、液流电池。').issues.length, 0);
+});
+
+it('自拟名单改后还在的由代码注明，交付说明写清楚，说同一件事的疑点不再列', async (t) => {
+  const text = '评审有三种做法：逐条打分、整体排序、交叉复核。';
+  const issue = { chapter: 2, type: 'conflict', text, evidence: '', fix: '资料没有列出三种做法是哪些' };
+  const source = { ...long, fullText: long.fullText + '\n评审有三种做法，团队还没有选定。' };
+  const reply = JSON.stringify({ issues: [issue], cleared: [] });
+  const fake = await fakeModel(t, '', [covered], undefined, undefined, { body: text + '\n\n第二段。\n\n第三段收尾。', seams: '{"seams":[]}', cuts: '{"cuts":[]}' }, [reply, reply]);
+  const events: StreamEvent[] = [];
+  let checkpoint = '';
+  await runOnce(fake, { prompt: reportPrompt, docs: [source], plan: matchSourceWriting({ prompt: reportPrompt, docs: [source], tables: 0 })!.plan, emit: (e) => events.push(e), save: (s) => (checkpoint = s) });
+  const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
+  assert.ok(fake.calls.some((c) => c.text.includes('当前稿件') && c.text.includes('名单没有依据：')), '先改稿');
+  assert.match(JSON.parse(checkpoint.slice('chapters-v1\n'.length)).sections[1].paragraphs.join(''), /交叉复核（名单为本文归纳）。/);
+  assert.match(delta, /原文没有列出「三种做法」是哪些，名单已注明为本文归纳/);
+  assert.match(logOf(events), /原文没有的名单已注明为本文归纳：第 2 章「三种做法」/);
+  assert.doesNotMatch(delta, /审核认为应改为/);
 });

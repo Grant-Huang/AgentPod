@@ -13,7 +13,7 @@ import {
   parseChapterContract, parseContract, parseReverse, structureRules, type ChapterContract, type OutlineContract,
 } from './outlineContract.ts';
 import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped } from './polish.ts';
-import { factNote, factProblem, factRequest, mustRemove, parseFacts, type Doubt, type FactIssue, type FactResult } from './factCheck.ts';
+import { factNote, factProblem, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactIssue, type FactResult } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
@@ -1513,9 +1513,15 @@ export async function writeChapters(p: {
           ];
           const removed = left.filter((x) => mustRemove(x) && !locked(x.chapter) && dropClaims(current.sections[x.chapter], [x.text]) > 0);
           state.dropped.push(...removed.map((x) => ({ chapter: x.chapter, text: x.text })));
+          // 原文没有的名单改后还在：由代码注明是本文归纳，不删整句
+          const marked = left.filter((x) => x.coined && !locked(x.chapter) && markCoined(current.sections[x.chapter], x.coined));
+          for (const x of marked) state.alerts.push({ where: '第 ' + (x.chapter + 1) + ' 章', text: '原文没有列出「' + x.coined!.head + '」是哪些，名单已注明为本文归纳' });
+          // 名单已删掉或注明的，说同一件事的疑点不再重复列出
+          const settled = [...first.issues, ...(again?.issues ?? [])].filter((x) => x.coined && !locked(x.chapter) && (marked.includes(x) || !left.includes(x)));
+          state.doubts = state.doubts.filter((x) => !settled.some((y) => y.chapter === x.chapter && x.text.includes(y.coined!.head)));
           // 疑点引用的句子刚被删掉，就不必再请用户核对
           state.doubts = state.doubts.filter((x) => !quotesDropped(x.text, before[x.chapter], bodyText(current.sections[x.chapter])));
-          const stuck = [...first.issues.filter((x) => locked(x.chapter)), ...left.filter((x) => !removed.includes(x))];
+          const stuck = [...first.issues.filter((x) => locked(x.chapter)), ...left.filter((x) => !removed.includes(x) && !marked.includes(x))];
           for (const x of stuck) state.alerts.push({ where: '第 ' + (x.chapter + 1) + ' 章', text: factNote(x).replace(/^第 \d+ 章/, '') });
           if (removed.length) state.alerts.push({ where: '全文核对', text: '有 ' + removed.length + ' 句改后仍站不住，已从成稿删掉' });
           const found = first.issues.length + (again?.issues.filter((x) => late.includes(x.chapter)).length ?? 0);
@@ -1523,6 +1529,7 @@ export async function writeChapters(p: {
             (open.length ? '，修改了第 ' + open.map((i) => i + 1).join('、') + ' 章' + (again ? '并复查' : '（未能复查）') : '') +
             (late.length ? '，复查时又查实并修改了第 ' + late.map((i) => i + 1).join('、') + ' 章' : '') +
             (removed.length ? '；改后仍站不住、已从成稿删掉：' + removed.map(factNote).join('、') : '') +
+            (marked.length ? '；原文没有的名单已注明为本文归纳：' + marked.map((x) => '第 ' + (x.chapter + 1) + ' 章「' + x.coined!.head + '」').join('、') : '') +
             (stuck.length ? '；没有解决，使用前请核对：' + stuck.map(factNote).join('、') : '') +
             (first.cleared.length ? '；逐章审核的疑点中有 ' + first.cleared.length + ' 处在全文里找到了依据，已排除' : ''));
         }
