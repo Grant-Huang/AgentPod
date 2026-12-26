@@ -89,6 +89,17 @@ it('利用率只是线索：数据里有积压和产能时，允许认定别的�
   assert.equal(checkClaims(['最像瓶颈的是 WC-INSP。'], plain).length, 1);
   assert.deepEqual(checkClaims(['按利用率看，最像瓶颈的是 WC-MILL。'], plain), []);
 });
+it('留出题判分：0 批等于 0%，表格里把算不出的比率写成 0 要扣分，先假设后排除不扣分', () => {
+  const ids = (id: string, text: string) => grade(cases.find((c) => c.id === id)!, text).results.filter((r: Result) => !r.ok).map((r: Result) => r.id);
+  const words = '整体拒收率 6.96%，晚到率 11.3%。\nSUP-A 拒收率 5%，晚到率 2.5%。\nSUP-B 拒收率 16%，晚到率 8%。\nSUP-C 只有 2 批，拒收率 50%，晚到 0 批。\nSUP-D 拒收率 3.3%，晚到率 30%。\nSUP-E 拒收 0 批，晚到率 5.6%。\n';
+  assert.deepEqual(ids('supplier', words + 'SUP-F 没有到货。'), []);
+  const table = (rate: string) => words + '\n| 供应商编号 | 到货批数 | 批次拒收率 |\n|---|---|---|\n| SUP-F | 0 | ' + rate + ' |\n';
+  assert.deepEqual(ids('supplier', table('算不出')), []);
+  assert.deepEqual(ids('supplier', table('0')), ['none']);
+  const flow = '真正的瓶颈是 WC-PAINT，每天差 24 件，积压增加 168 件。\nWC-HEAT 利用率最高，按利用率看它最像卡点。\n';
+  assert.deepEqual(ids('flow', flow), ['notBusiest']);
+  assert.deepEqual(ids('flow', flow + '但 WC-HEAT 的产能高于需求，可以排除。'), []);
+});
 it('留出题：写对的全过，每道题的易错处写错都能查出', () => {
   // [正确写法, [改错的片段, 改成, 应报的检查项]...]
   const samples: Record<string, [string, ...[string, string, string][]]> = {

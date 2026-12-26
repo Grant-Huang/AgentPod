@@ -80,7 +80,8 @@ export const HELD = {
       const denied = (l) => /不是|并非|不能|不构成|没有|不等于|而非|不在/.test(l);
       return {
         slow: () => h.s.map(h.withIds).some((l) => l.includes(t.slow.id) && /瓶颈|卡点|卡住|制约/.test(l)) || '没有指出真正卡住的 ' + t.slow.id,
-        notBusiest: () => { const l = h.s.map(h.withIds).find((x) => claims(x) && x.includes(t.busiest) && !x.includes(t.slow.id) && !denied(x)); return !l || '把利用率最高的说成瓶颈：' + l.slice(0, 80); },
+        // 先按利用率假设它是卡点、随后写明可以排除的，结论没错，不扣分
+        notBusiest: () => { if (h.s.map(h.withIds).some((x) => x.includes(t.busiest) && /(?:可以|予以|因此|应当?)排除|不是(?:瓶颈|卡点)/.test(x))) return true; const l = h.s.map(h.withIds).find((x) => claims(x) && x.includes(t.busiest) && !x.includes(t.slow.id) && !denied(x)); return !l || '把利用率最高的说成瓶颈：' + l.slice(0, 80); },
         gap: () => h.has(h.near, t.slow.id, h.num(t.slow.gap, '件')) || '每天缺口缺或错：' + t.slow.gap + ' 件',
         growth: () => h.has(h.near, t.slow.id, h.num(t.slow.growth, '件')) || '7 天积压增加量缺或错：' + t.slow.growth + ' 件',
       };
@@ -97,9 +98,17 @@ export const HELD = {
     checks: (t, h) => ({
       reject: () => h.has(h.s, h.rate(t.reject)) || '整体拒收率缺或错：' + h.pct(t.reject) + '%',
       late: () => h.has(h.s, h.rate(t.late)) || '整体晚到率缺或错：' + h.pct(t.late) + '%',
-      each: () => all(t.rows.map((x) => ({ ...x, show: h.pct(x.reject) + '% / ' + h.pct(x.late) + '%' })), (x) => [x.reject, x.late].every((v) => h.has(h.near, x.id, h.rate(v))), '各家拒收率或晚到率缺或错：'),
+      each: () => all(t.rows.map((x) => ({ ...x, show: h.pct(x.reject) + '% / ' + h.pct(x.late) + '%' })), (x) => [[x.reject, '拒收'], [x.late, '晚到']].every(([v, word]) => h.has(h.near, x.id, h.rate(v)) || (!v && h.has(h.near, x.id, new RegExp(word + '\\s*0\\s*批')))), '各家拒收率或晚到率缺或错：'),
       few: () => all(t.few.map((id) => ({ id })), ({ id }) => h.has(h.near, id, /样本|批数(?:太|过|很|较)?少|(?:仅|只)[^，,；]{0,6}(?:2|两)\s*批|批次(?:太|过|很|较)?少|偶然/), '没有提醒批数太少：'),
-      none: () => all(t.none.map((id) => ({ id })), ({ id }) => !h.s.some((l) => l.includes(id) && /(?:率)[^，,|]{0,6}(?<![\d.])0(?:\.0+)?\s*%/.test(l)), '没有到货的供应商写成 0%：'),
+      none: () => all(t.none.map((id) => ({ id })), ({ id }) => {
+        let rates = []; // 当前表格里“拒收率、晚到率”所在的列
+        return !h.s.some((l) => {
+          const cells = l.split('|').map((c) => c.trim());
+          if (cells.length > 3 && /供应商/.test(l)) rates = cells.flatMap((c, i) => (/(?:拒收|晚到)率/.test(c) ? [i] : []));
+          if (!l.includes(id)) return false;
+          return /(?:率)[^，,|]{0,6}(?<![\d.])0(?:\.0+)?\s*%/.test(l) || (cells.length > 3 && rates.some((i) => /^0(?:\.0+)?\s*%?$/.test(cells[i] ?? '')));
+        });
+      }, '没有到货的供应商写成 0%：'),
     }),
   },
   maintenance: {
