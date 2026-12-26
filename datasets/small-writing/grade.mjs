@@ -5,9 +5,13 @@
 import { pct, truth } from './world.mjs';
 
 /** HTML 或 Markdown 变成按句、按表格行切开的文字 */
-export function segments(text) {
+/** 去掉标签，每段（或表格每行）一条 */
+function paragraphs(text) {
   return text.replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ').replace(/<\/(?:td|th)>/gi, ' | ').replace(/<\/(?:p|li|tr|h\d|div|section|text|blockquote)>|<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\*\*|`/g, '').split(/[\n。；！？]/).map((x) => x.trim()).filter(Boolean);
+    .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\*\*|`/g, '').split('\n').map((x) => x.trim()).filter(Boolean);
+}
+export function segments(text) {
+  return paragraphs(text).flatMap((x) => x.split(/[。；！？]/)).map((x) => x.trim()).filter(Boolean);
 }
 const esc = (s) => String(s).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 /** 78.49 可写成 78.49%、78.5% 或 0.7849 */
@@ -62,7 +66,11 @@ export function grade(test, text) {
   Object.assign(checks, {
     // 按期率除不尽，写成取整的“约 54%”也算对
     onTime: () => has(s, rateRe(t.onTime)) || has(s, /按期/, new RegExp('(?<![\\d.])' + Math.round(t.onTime * 100) + '\\s*%')) || '没有写对整体按期率 ' + pct(t.onTime) + '%',
-    customers: () => { const m = missing(t.customers, (x) => has(near, x.key, rateRe(x.rate))); return !m.length || '客户按期率缺或错：' + m.map((x) => x.key + ' ' + pct(x.rate) + '%').join('、'); },
+    // 客户名写在段首、按期率写在段末也算对，但这一段只能写这一个客户
+    customers: () => {
+      const solo = (key) => paragraphs(text).filter((l) => l.includes(key) && t.customers.every((c) => c.key === key || !l.includes(c.key)));
+      const m = missing(t.customers, (x) => has(near, x.key, rateRe(x.rate)) || has(solo(x.key), /按期/, rateRe(x.rate))); return !m.length || '客户按期率缺或错：' + m.map((x) => x.key + ' ' + pct(x.rate) + '%').join('、');
+    },
     overdue: () => { const m = missing(t.overdue, (x) => has(near, x.id, num(x.days, '天|日'))); return !m.length || '逾期未完成的订单或天数缺或错：' + m.map((x) => x.id + ' ' + x.days + ' 天').join('、'); },
     left: () => { const m = missing(t.overdue, (x) => has(near, x.id, num(x.left, '件'))); return !m.length || '逾期订单的未完成件数缺或错：' + m.map((x) => x.id + ' ' + x.left + ' 件').join('、'); },
     notDue: () => { const bad = t.notDue.filter((id) => s.some((x) => new RegExp(esc(id) + '[^，,、|]{0,12}(?:已逾期|已经逾期|逾期\\s*\\d)').test(x))); return !bad.length || '把没到交期的订单说成逾期：' + bad.join('、'); },
