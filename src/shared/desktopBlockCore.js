@@ -24,7 +24,7 @@
  *   no_column     声明的列在所有行里都不存在
  *   zero_denominator  比率分母为 0：不能补成 0，也不能当成功
  */
-export function createDesktopBlockEngine() {
+export function createDesktopBlockEngine(productionGap) {
   var METADATA = /^(?:ok|as_of|asOf|observed_at|time_base|time_context|clock|site_id|run_id|operation|protocol_version|truncated|.*_cursor|committed_minute|from_minute|to_minute|bucket_minutes|.*offset|limit|page|source|scope)$/;
   var AGGS = ['count', 'sum', 'avg', 'min', 'max', 'ratio'];
   var MAX_ROWS = 200;
@@ -208,8 +208,8 @@ export function createDesktopBlockEngine() {
    * 返回的 chart 是绘图模型；visible 是图上必有的文字，供宿主与渲染结果比对。
    */
   function evaluateChart(c, rows, root, columns) {
-    // 给用户看的文字用列标题，没有对应列时才退回字段名
-    var titleOf = function (key) { var hit = (columns || []).filter(function (x) { return x.key === key; })[0]; return (hit && hit.label) || key; };
+    // 可选图注只使用业务列标题，缺少标题时说明统计方式
+    var titleOf = function (key) { var hit = (columns || []).filter(function (x) { return x.key === key; })[0]; return hit && hit.label !== key ? hit.label : undefined; };
     var keys = CHART_FIELDS[c.kind].map(function (k) { return c[k]; });
     if (c.kind === 'andon' && c.order) keys.push(c.order);
     if (c.kind === 'pareto' && c.value) keys.push(c.value);
@@ -364,7 +364,8 @@ export function createDesktopBlockEngine() {
     var total = order.reduce(function (s, k) { return s + sums[k]; }, 0);
     var items = order.map(function (k) { return { label: k === '' ? '未给出' : k.slice(2), value: sums[k] }; })
       .sort(function (a, b) { return b.value - a.value; });
-    var notes = [c.value ? '按「' + titleOf(c.value) + '」合计' : '按行数统计'];
+    var metric = c.value && titleOf(c.value);
+    var notes = [!c.value ? '按行数统计' : metric ? '按「' + metric + '」合计' : '按类别求和'];
     if (items.length > MAX_BARS) {
       var tail = items.slice(MAX_BARS - 1);
       items = items.slice(0, MAX_BARS - 1).concat([{ label: '其余 ' + tail.length + ' 类', value: tail.reduce(function (s, t) { return s + t.value; }, 0) }]);
@@ -395,7 +396,8 @@ export function createDesktopBlockEngine() {
       seen['x:' + x] = true;
       var raw = pick(rows[i], c.label).value;
       // 按对象或类别连线会造成并不存在的走势；“2026-03-08 白班”这类以日期开头的班次可以
-      if (!isNum(raw) && !/^\d{4}-\d{2}/.test(x)) return fail('type_error', '趋势图的横轴必须是时间，「' + x + '」不是；比较对象或类别请用帕累托图');
+      // 只有小时的班次可能跨午夜，沿用来源顺序，不按钟点重排。
+      if (!isNum(raw) && !/^\d{4}-\d{2}/.test(x) && !/^(?:[01]?\d|2[0-3])时$/.test(x)) return fail('type_error', '趋势图的横轴必须是时间，「' + x + '」不是；比较对象或类别请用帕累托图');
       pts.push({ x: String(raw), pos: timePos(raw), v: c.series.map(function (s) { var y = pick(rows[i], s.key).value; return isNum(y) ? y : null; }) });
     }
     var empty = c.series.filter(function (s, k) { return !pts.some(function (p) { return p.v[k] !== null; }); });
@@ -411,18 +413,22 @@ export function createDesktopBlockEngine() {
     var max = Math.max.apply(null, all.concat([0]));
     var span = max - min || 1;
     var unit = c.unit ? ' ' + c.unit : '';
+    var ticks = pts.map(function (p, n) {
+      return { label: p.x, x: hi === lo ? 0.5 : ((timed ? p.pos.at : n) - lo) / (hi - lo) };
+    });
     var series = c.series.map(function (s, k) {
       var have = pts.filter(function (p) { return p.v[k] !== null; });
       return { text: (s.label || s.key) + ' 最新 ' + fmtScalar(have[have.length - 1].v[k]) + unit,
-        points: pts.map(function (p, n) { return p.v[k] === null ? null : { x: hi === lo ? 0.5 : ((timed ? p.pos.at : n) - lo) / (hi - lo), y: (p.v[k] - min) / span, text: p.x + '：' + fmtScalar(p.v[k]) + unit }; }) };
+        points: pts.map(function (p, n) { return p.v[k] === null ? null : { x: ticks[n].x, y: (p.v[k] - min) / span, text: p.x + '：' + fmtScalar(p.v[k]) + unit }; }) };
     });
     var notes = [];
     var gaps = pts.filter(function (p) { return p.v.some(function (y) { return y === null; }); }).length;
     if (gaps) notes.push(gaps + ' 个点缺值，折线在该处断开');
     if (skipped) notes.push('缺少横轴值的 ' + skipped + ' 行未画出');
     var axis = [pts[0].x, pts[pts.length - 1].x];
-    return { ok: true, notes: notes, model: { series: series, axis: axis, range: [fmtScalar(min), fmtScalar(max)] },
-      visible: axis.concat(series.slice(0, 4).map(function (s) { return s.text; })) };
+    var gap = productionGap(rows, c.label, c.series.map(function (s) { return s.key; }), c.unit);
+    return { ok: true, notes: notes, model: { gap: gap, series: series, axis: axis, ticks: ticks, range: [fmtScalar(min), fmtScalar(max)] },
+      visible: (gap ? [gap] : []).concat(axis, series.slice(0, 4).map(function (s) { return s.text; })) };
   }
 
   /**

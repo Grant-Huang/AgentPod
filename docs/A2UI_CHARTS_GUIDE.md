@@ -2,13 +2,23 @@
 
 > 本文档面向 **AgentPod 智能体（System Prompt / `excel-sql-analytics` / `emit_report_ui` / World 外部世界问答 / G-UI 桌面设计器）** 与前端开发工程师，完整定义全部 **26 类 A2UI 可视化图表** 与 **5 类制造运营分析预设（Preset）** 的适用场景、平铺数据契约（`xKey` / `labelKey` / `series` / `thresholds` / `meta`）、统计口径与常见避坑规则。主对话、A/B 对比会话与工作桌面浮动会话（[`src/components/DesktopFloatingChat.tsx`](../src/components/DesktopFloatingChat.tsx)）统一由 [`src/components/A2UISurfaceRenderer.tsx`](../src/components/A2UISurfaceRenderer.tsx) 与 [`src/shared/a2uiCharts.ts`](../src/shared/a2uiCharts.ts)（底层共用 [`src/shared/a2uiStatsCore.js`](../src/shared/a2uiStatsCore.js)）渲染；G-UI 沙箱画布通过 [`src/shared/desktopWidgetRuntime.ts`](../src/shared/desktopWidgetRuntime.ts) 暴露的 `window.AgentPodDesktop.renderChart` / `renderWidget` 与会话报告共享同一套确定性统计引擎。
 
+**先判断是否需要图。** 单值查询用文字写清指标、数值、单位和范围。明确要求图表、逐条明细或两者时按要求查询并交付，汇总行不能替代原始记录。不同量纲优先用共享时间轴的分图，确需叠加时标清两轴单位。下表的自动转轴是渲染保护，不能替代口径判断。Native 收尾只在明确要求且映射足够清楚时补简单图，详见 [Taste 第一阶段](TASTE_SYSTEM_DESIGN.md)。
+
+[制造运营读图对照](TASTE_OPERATIONS_CASES.md) 提供可运行的 A2UI 与 SVG 示例。
+
+**横条顺序与范围**　普通 `horizontal_bar` 保留数据顺序。按工序看时传工序顺序，按停机时长排名时先按分钟排序。超过 12 项的长图滚动查看，顶部提示项数和正值最大项。会话横条占比按样本内正值总和计算，不截取前 12 项或前 120 行。工具输入超过 5000 行时说明分析范围。需要分析全量排名时，先按类别聚合，再交给组件。帕累托图仍按损失排序。
+
+**工具参数**　`emit_report_ui` 中，图表和组合面板可用 `subtitle` 写单位、时间或范围，洞察可用 `tone: "warning"` 提示风险，附表可用 `notice` 写覆盖限制。带限制的表格常显。
+
+**顶层层级**　制造运营概览优先用主图直接回答现场问题，如用安灯定位异常、用趋势线比较计划与实际。用现场名称和单位，不重复整张表。工具或正文 a2ui 数组只选一个 `primary`，直接证据用 `support`，普通附表才用 `detail`。用户点名的明细、异常和影响结论的限制直接展示。见 [分组示例和保护条件](TASTE_SYSTEM_DESIGN.md)。
+
 ---
 
 ## 1. 全量 26 类图表索引与快速选型表
 
 | 分类 | `chartType`（支持别名） | 典型制造 / 精益场景 | `xKey` | `labelKey`（可选） | `series` | 关键 `thresholds` |
 | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| 通用(10) | `horizontal_bar` (`hbar`) | 产线/人员/缺陷 Top N 横向排行 | 维度名 | — | `[指标]` | — |
+| 通用(10) | `horizontal_bar` (`hbar`) | 分类横向比较，保留输入顺序 | 维度名 | — | `[指标]` | — |
 | 通用 | `bar` (`column`) | 同量纲分组对比（量纲差≥8倍自动转双轴） | 维度名 | — | `[系列1..N]` | — |
 | 通用 | `stacked_bar` (`stacked`) | 构成层级堆叠 | 维度名 | — | `[构成项1..N]` | — |
 | 通用 | `combo` (`dual_axis`) | 产量(柱) + 良率/单耗(折线) 双轴 | 时间/产线 | — | `[左轴柱, 右轴线]` | — |

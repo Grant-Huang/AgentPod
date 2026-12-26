@@ -173,12 +173,26 @@ describe('宿主绘制的图表', () => {
     assert.match(zero.chart!.notes.join(''), /各类都是 0/);
     assert.equal(run(p, [{ c: 'x', q: -1 }]).state, 'type_error');
   });
+  it('夜班交班不能套用白班样例列名，换成回包字段后可定位 23 时缺口', () => {
+    const items = [{ 小时: '22时', 目标: 80, 完成: 79 }, { 小时: '23时', 目标: 90, 完成: 61 }, { 小时: '00时', 目标: 70, 完成: 67 }];
+    const trend = (label: string, keys: string[]) => chart({ kind: 'trend', label, unit: '件', series: keys.map(key => ({ key, label: key })) });
+    assert.equal(run(trend('时段', ['实际', '计划']), items).ok, false);
+    const r = run(trend('小时', ['完成', '目标']), items);
+    assert.deepEqual(r.chart!.axis, ['22时', '00时']);
+    assert.match(r.visible!.join(), /23时少于计划 29件/);
+    assert.equal(r.chart!.series[0].points[1].text, '23时：61 件');
+    assert.equal(r.chart!.series[1].points[1].text, '23时：90 件');
+  });
+
   it('趋势：按时间排序，缺值断开不补 0；同一横轴多条记录拒绝', () => {
     const t = chart({ kind: 'trend', label: 'm', series: [{ key: 'q', label: '产量' }] });
     const r = run(t, [{ m: 20, q: 5 }, { m: 0, q: 0 }, { m: 10, q: null }]);
     assert.deepEqual(r.chart!.series[0].points.map((p: any) => p && [p.x, p.y]), [[0, 0], null, [1, 1]]);
     assert.equal(r.chart!.series[0].text, '产量 最新 5');
     assert.equal(run(t, [{ m: 0, q: 1 }, { m: 0, q: 2 }]).state, 'type_error');
+    const shift = run(t, [{ m: '23时', q: 1 }, { m: '00时', q: 2 }]);
+    assert.deepEqual(shift.chart!.axis, ['23时', '00时']);
+    assert.equal(run(t, [{ m: '25时', q: 3 }]).ok, false);
     assert.match(run(t, [{ m: 'WO-1', q: 1 }, { m: 'WO-2', q: 2 }]).reason ?? '', /必须是时间/);
     assert.equal(run(t, [{ m: '2026-03-08 白班', q: 1 }, { m: '2026-03-08 夜班', q: 2 }]).ok, true);
   });

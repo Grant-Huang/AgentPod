@@ -1,10 +1,12 @@
 /** 读数据与出看板的工具调用。它们会改变运行状态（查询结果、世界证据、看板），所以直接操作 HarnessRun。 */
+import { requestsTable } from '../../src/shared/a2uiPresentation.ts';
 import type { A2UIComponent, A2UISurface } from '../../src/shared/types.ts';
 import { BOARD_IN_TEXT, findBrokenComponents } from '../boardCheck.ts';
 import { executeReadOnlySql } from '../excelToSql.ts';
 import { recordQuery, worldRecord } from '../exec/queryReuse.ts';
 import { runWorldTool, worldReadDetail, type WorldToolName } from '../world/index.ts';
-import { normalizeA2UIComponents } from './a2ui.ts';
+import { productionGap } from '../../src/shared/a2uiCharts.ts';
+import { normalizeA2UIComponents, queryTrend } from './a2ui.ts';
 import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
 import type { ToolCall } from './toolContext.ts';
@@ -27,6 +29,7 @@ export async function runSqlCall(ctx: HarnessContext, run: HarnessRun, call: Too
   });
 
   const sqlRes = await executeReadOnlySql(workbookId, sql);
+  run.lastSqlFailed = !sqlRes.ok;
   if (sqlRes.ok) {
     run.lastSqlRows = sqlRes.rows;
     run.lastSqlColumns = sqlRes.columns;
@@ -51,6 +54,8 @@ export async function runSqlCall(ctx: HarnessContext, run: HarnessRun, call: Too
     durationMs: sqlRes.durationMs,
   });
 
+  const binding = sqlRes.ok && queryTrend(sqlRes.columns, sqlRes.rows);
+  const gap = binding && productionGap(sqlRes.rows, binding.xKey, binding.series.map(s => s.dataKey));
   run.conversation.push({
     role: 'tool',
     toolCallId: call.id,
@@ -62,6 +67,7 @@ export async function runSqlCall(ctx: HarnessContext, run: HarnessRun, call: Too
           shownRows: Math.min(30, sqlRes.rowCount),
           columns: sqlRes.columns,
           rows: sqlRes.rows.slice(0, 30),
+          ...(gap ? { queryResultGap: gap } : {}),
         }
       : {
           ok: false,
@@ -107,7 +113,7 @@ export async function runWorldCall(ctx: HarnessContext, run: HarnessRun, call: T
             : `正在读取外部系统「${worldId}」${toolName === 'world_observe' ? '的对象状态' : '的事件'}`,
   });
   run.worldToolCalled = true;
-  const worldRes = await runWorldTool(toolName, call.args, { refs: run.worldRefs, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
+  const worldRes = await runWorldTool(toolName, call.args, { refs: run.worldRefs, acceptRoute: spec => { run.approvedRoute = spec; }, snapshots: run.worldSnapshots, timeSlices: run.worldTimeSlices, calendarStops: run.calendarStops });
   run.gapEvidence.observe(toolName, call.args, worldRes);
   const reusable = worldRecord(toolName, call.args, worldRes);
   if (reusable) recordQuery(params.queryLog, reusable);
@@ -193,6 +199,9 @@ export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call
   });
 
   if (normalized.length > 0) {
+    if (requestsTable(ctx.prompt)) {
+      for (const c of normalized) if (c.kind === 'table' && c.role === 'detail') c.role = 'support';
+    }
     const surface: A2UISurface = {
       surfaceId: `surface_${Date.now()}`,
       components: normalized,
@@ -200,15 +209,17 @@ export async function runReportUiCall(ctx: HarnessContext, run: HarnessRun, call
     emit({ type: 'a2ui_surface', surface });
     run.emittedSurface = true;
 
-    const collectInsights = (comps: A2UIComponent[]): string[] => {
+    const recordDelivery = (comps: A2UIComponent[]): string[] => {
       const out: string[] = [];
       for (const c of comps) {
+        if (c.kind === 'chart') run.emittedChart = true;
+        if (c.kind === 'table') run.emittedTable = true;
         if (c.kind === 'insight' && c.summary) out.push(c.summary);
-        if (c.kind === 'composite' && c.children) out.push(...collectInsights(c.children));
+        if (c.kind === 'composite' && c.children) out.push(...recordDelivery(c.children));
       }
       return out;
     };
-    const insights = collectInsights(normalized);
+    const insights = recordDelivery(normalized);
     if (insights.length > 0) {
       run.emittedInsightSummary = insights.join('\n');
     }

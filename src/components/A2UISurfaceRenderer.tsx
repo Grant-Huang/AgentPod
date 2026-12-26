@@ -1,3 +1,4 @@
+import { presentationGroups, requestsTable, withPresentationRole } from '../shared/a2uiPresentation';
 import { ScenarioCard, type ScenarioViews } from './ScenarioCard';
 import React, { createContext, useContext, useRef, useState } from 'react';
 import ReactMarkdown from 'react-markdown';
@@ -51,6 +52,7 @@ import type { A2UIComponent, A2UISurface } from '../shared/types';
 import {
   analyzeEnergyFlow,
   analyzeProductionAttainment,
+  productionGap,
   analyzeQuadrantData,
   analyzeResourceLoad,
   analyzeSpcSeries,
@@ -72,6 +74,7 @@ import {
   buildWaterfallRows,
   buildYamazumiData,
   downsampleSpcDataForDisplay,
+  chartFields,
   isGanttTimeString,
   parseA2UIChartMeta,
   parseA2UIChartThresholds,
@@ -258,12 +261,11 @@ function HorizontalBarList({
   linkingEnabled?: boolean;
 }) {
   const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
-  const values = data.map((d) => {
-    const n = toFiniteNumber(d[valueKey]);
-    return n !== null ? Math.max(0, n) : 0;
-  });
-  const maxVal = Math.max(...values, 1);
-  const totalVal = values.reduce((a, b) => a + b, 0) || 1;
+  const values = data.map(row => toFiniteNumber(row[valueKey]));
+  const maxVal = values.reduce<number>((max, n) => Math.max(max, n ?? 0), 0);
+  const totalVal = values.reduce<number>((sum, n) => sum + Math.max(0, n ?? 0), 0);
+  const long = data.length > 12;
+  const peak = long && maxVal > 0 ? data[values.indexOf(maxVal)] : undefined;
 
   return (
     <div className="space-y-2">
@@ -271,12 +273,15 @@ function HorizontalBarList({
         <span>{linkingEnabled ? '点击行可联动筛选' : xKey}</span>
         <span>{seriesName} · 占比</span>
       </div>
-      <div className="space-y-1.5">
-        {data.slice(0, 12).map((row, idx) => {
-          const parsedVal = toFiniteNumber(row[valueKey]);
-          const val = parsedVal !== null ? parsedVal : 0;
-          const widthPct = parsedVal !== null ? Math.max(2, Math.min(100, (Math.max(0, val) / maxVal) * 100)) : 0;
-          const sharePct = ((Math.max(0, val) / totalVal) * 100).toFixed(1);
+      {long && <p className="text-xs text-slate-700 break-words">
+        共 {data.length} 项{peak && <> · 最大项 {peak[xKey]}（{maxVal.toLocaleString('zh-CN')}）</>}
+      </p>}
+      <div className={long ? 'space-y-1.5 max-h-96 overflow-y-auto' : 'space-y-1.5'}
+        tabIndex={long ? 0 : undefined} role={long ? 'region' : undefined} aria-label={long ? title : undefined}>
+        {data.map((row, idx) => {
+          const val = values[idx];
+          const widthPct = val !== null && val > 0 ? Math.max(2, val / maxVal * 100) : 0;
+          const sharePct = val !== null && val >= 0 && totalVal ? (val / totalVal * 100).toFixed(1) + '%' : '—';
           const label = String(row[xKey] ?? '-');
           const isSelected = linkingEnabled && activeFilter?.value === label;
           const isDimmed = Boolean(linkingEnabled && activeFilter && !isSelected);
@@ -297,7 +302,7 @@ function HorizontalBarList({
                     }
                   : undefined
               }
-              className={`w-full text-left rounded-md px-2 py-1.5 transition-all ${
+              className={`w-full text-left rounded-md px-2 py-1.5 transition-all ${val === maxVal && maxVal > 0 ? 'bg-blue-50' : ''} ${
                 linkingEnabled ? 'cursor-pointer' : ''
               } ${
                 isSelected
@@ -313,10 +318,10 @@ function HorizontalBarList({
                 </span>
                 <div className="flex items-center gap-2 shrink-0 font-mono tabular-nums">
                   <span className="text-slate-900 font-semibold">
-                    {val.toLocaleString('zh-CN', { maximumFractionDigits: 2 })}
+                    {val?.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) ?? '缺失'}
                   </span>
                   <span className="text-[11px] text-slate-400 w-11 text-right">
-                    {sharePct}%
+                    {sharePct}
                   </span>
                 </div>
               </div>
@@ -1770,10 +1775,12 @@ function SankeyChartView({
 
 function ChartCard({
   component,
+  primary = false,
   compact = false,
   linkingEnabled = false,
 }: {
   component: Extract<A2UIComponent, { kind: 'chart' }>;
+  primary?: boolean;
   compact?: boolean;
   linkingEnabled?: boolean;
 }) {
@@ -1782,6 +1789,9 @@ function ChartCard({
   const chartBodyRef = useRef<HTMLDivElement | null>(null);
   const { activeFilter, toggleFilter } = useContext(SurfaceLinkContext);
   const chartType = component.chartType;
+  const gap = chartType === 'line' && !component.meta?.truncatedForDisplay
+    ? productionGap(component.data, component.xKey, component.series.map(s => s.dataKey), component.meta?.unit || component.thresholds?.unit)
+    : '';
   const canLink = Boolean(linkingEnabled || component.linked);
   const canExportPng = !HTML_ONLY_CHART_TYPES.has(chartType);
 
@@ -1800,7 +1810,7 @@ function ChartCard({
   const primarySeries = component.series[0];
   const linkDimension = component.labelKey || component.xKey;
   const chartHeight =
-    compact || component.layout === 'half' || component.layout === 'narrow' ? 228 : 264;
+    primary ? 300 : compact || component.layout === 'half' || component.layout === 'narrow' ? 228 : 264;
 
   const isRowHighlighted = (row: Record<string, unknown>) => {
     if (!canLink || !activeFilter) return true;
@@ -1946,7 +1956,7 @@ function ChartCard({
       <div className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-slate-100">
         <div className="min-w-0">
           <div className="flex items-center gap-2 min-w-0">
-            <h4 className="font-display text-xs sm:text-sm font-semibold text-slate-900 truncate">
+            <h4 className={`font-display font-semibold text-slate-900 break-words ${primary ? 'text-base sm:text-lg' : 'text-xs sm:text-sm'}`}>
               {component.title}
             </h4>
             {preset && (
@@ -1956,7 +1966,7 @@ function ChartCard({
             )}
           </div>
           {component.subtitle && (
-            <p className="text-[11px] text-slate-500 mt-0.5 truncate">{component.subtitle}</p>
+            <p className="text-xs text-slate-600 mt-0.5 break-words">{component.subtitle}</p>
           )}
         </div>
 
@@ -2079,6 +2089,7 @@ function ChartCard({
         </div>
       )}
 
+      {gap && <strong className="block px-4 py-1 text-sm text-slate-800">{gap}</strong>}
       {prodAttainment && (
         <div className="px-4 py-1.5 bg-slate-50/70 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono tabular-nums text-slate-600">
           <span>
@@ -3547,15 +3558,18 @@ function DataTableCard({
 
   return (
     <div className="rounded-lg border border-slate-200 bg-white overflow-hidden">
-      <div className="flex items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-100">
-        <div className="flex items-center gap-2 min-w-0">
-          <h4 className="font-display text-xs sm:text-sm font-semibold text-slate-900 truncate">
+      {component.notice && <p className="px-4 pt-3 text-xs text-amber-900 break-words">{component.notice}</p>}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 border-b border-slate-100">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <h4 className="font-display text-xs sm:text-sm font-semibold text-slate-900 break-words">
             {component.title}
           </h4>
           <span className="text-xs text-slate-500 tabular-nums shrink-0">
             {isTableFiltered
               ? `已联动筛选 ${visibleRows.length} / ${component.rows.length} 行`
-              : `${component.rows.length} 行`}
+              : component.totalRows && component.totalRows > component.rows.length
+                ? `仅展示前 ${component.rows.length} / ${component.totalRows} 行`
+                : `${component.rows.length} 行`}
           </span>
           {isTableFiltered && (
             <button
@@ -3693,7 +3707,7 @@ function DataTableCard({
   );
 }
 
-function MetricGridCard({ component }: { component: Extract<A2UIComponent, { kind: 'metric_grid' }> }) {
+function MetricGridCard({ component, primary = false }: { component: Extract<A2UIComponent, { kind: 'metric_grid' }>; primary?: boolean }) {
   const { activeFilter } = useContext(SurfaceLinkContext);
 
   return (
@@ -3726,8 +3740,8 @@ function MetricGridCard({ component }: { component: Extract<A2UIComponent, { kin
           return (
             <div key={idx} className="p-3.5 min-w-0 flex flex-col justify-between">
               <div>
-                <div className="text-xs text-slate-500 truncate">{item.label}</div>
-                <div className="mt-1 text-lg font-semibold text-slate-900 font-mono tabular-nums truncate">
+                <div className="text-xs text-slate-600 break-words">{item.label}</div>
+                <div className={`mt-1 font-semibold text-slate-900 font-mono tabular-nums break-words ${primary ? 'text-xl sm:text-2xl' : 'text-lg'}`}>
                   {item.value}
                 </div>
                 {item.delta && (
@@ -3781,22 +3795,19 @@ function formatInsightMarkdown(raw: string): string {
     .trim();
 }
 
-function InsightCard({ component }: { component: Extract<A2UIComponent, { kind: 'insight' }> }) {
+function InsightCard({ component, primary = false }: { component: Extract<A2UIComponent, { kind: 'insight' }>; primary?: boolean }) {
   const toneMap = {
     info: {
       border: 'border-slate-200 bg-slate-50/80',
       icon: <Info className="w-4 h-4 text-blue-700 shrink-0 mt-0.5" />,
-      label: '分析洞察',
     },
     positive: {
       border: 'border-emerald-200 bg-emerald-50/50',
       icon: <CheckCircle2 className="w-4 h-4 text-emerald-700 shrink-0 mt-0.5" />,
-      label: '正向亮点',
     },
     warning: {
       border: 'border-amber-200 bg-amber-50/50',
       icon: <AlertTriangle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />,
-      label: '风险提示',
     },
   }[component.tone || 'info'];
 
@@ -3805,12 +3816,11 @@ function InsightCard({ component }: { component: Extract<A2UIComponent, { kind: 
       <div className="flex items-start gap-2.5">
         {toneMap.icon}
         <div className="min-w-0 flex-1">
-          <div className="flex items-center gap-2 text-xs text-slate-500">
-            <span className="font-display font-semibold text-slate-900">{component.title}</span>
-            <span aria-hidden="true">·</span>
-            <span>{toneMap.label}</span>
+          <div className="flex flex-wrap items-center gap-2 text-xs text-slate-500">
+            <span className={`font-display font-semibold text-slate-900 break-words ${primary ? 'text-base sm:text-lg' : ''}`}>{component.title}</span>
+            {component.tone === 'warning' && <span className="text-amber-800">风险提示</span>}
           </div>
-          <div className="mt-1.5 text-xs text-slate-700 leading-relaxed space-y-1">
+          <div className={`mt-1.5 text-slate-700 leading-relaxed space-y-1 ${primary ? 'text-sm' : 'text-xs'}`}>
             <ReactMarkdown
               remarkPlugins={[remarkGfm]}
               components={{
@@ -3880,6 +3890,8 @@ function CompositeBlockCard({
   );
 }
 
+const AllowOptionalTables = createContext(false);
+
 function getBaseColSpan(comp: A2UIComponent, autoPair: boolean): 5 | 6 | 7 | 12 {
   // Conclusions (insight), tables, metric grids, and nested composites span full row cleanly
   if (
@@ -3900,8 +3912,8 @@ function getBaseColSpan(comp: A2UIComponent, autoPair: boolean): 5 | 6 | 7 | 12 
   return 12;
 }
 
-function computePackedColSpans(components: A2UIComponent[], autoPair: boolean): number[] {
-  const spans: number[] = components.map((c) => getBaseColSpan(c, autoPair));
+function computePackedColSpans(components: A2UIComponent[], autoPair: boolean, primary?: A2UIComponent): number[] {
+  const spans: number[] = components.map((c) => c === primary ? 12 : getBaseColSpan(c, autoPair));
   // Pack 12-col rows so no lone chart sits half-width with an empty column beside it
   let i = 0;
   while (i < spans.length) {
@@ -3948,11 +3960,9 @@ export function A2UIComponentGroup({
   forceTwoCol?: boolean;
   linkingEnabled?: boolean;
 }) {
+  const allowDetails = useContext(AllowOptionalTables);
   if (components.length === 0) return null;
 
-  const chartCount = components.filter((c) => c.kind === 'chart').length;
-  const autoPair = forceTwoCol || chartCount >= 2;
-  const spans = computePackedColSpans(components, autoPair);
   const groupLinked =
     linkingEnabled ??
     components.some(
@@ -3961,29 +3971,43 @@ export function A2UIComponentGroup({
         ((c.kind === 'chart' || c.kind === 'table') && Boolean(c.linked))
     );
 
+  // Composite 自己管理联动和布局。只有顶层组可以调整顺序。
+  const { visible, details, primary } = linkingEnabled === undefined
+    ? presentationGroups(components, allowDetails && !groupLinked)
+    : { visible: components, details: [], primary: undefined };
+  const chartCount = visible.filter(c => c.kind === 'chart' && c !== primary).length;
+  const spans = computePackedColSpans(visible, forceTwoCol || chartCount >= 2, primary);
   return (
     <div className="grid grid-cols-1 md:grid-cols-12 gap-3 my-2">
-      {components.map((comp, idx) => {
+      {visible.map((comp, idx) => {
         const span = spans[idx] ?? 12;
         const colClass = COL_SPAN_CLASS[span] || 'md:col-span-12';
         const isCompact = span !== 12;
 
         return (
-          <div key={comp.id} className={colClass}>
-            {comp.kind === 'metric_grid' && <MetricGridCard component={comp} />}
+          <div key={comp.id} className={`min-w-0 ${comp === primary ? 'mb-1 rounded-lg ring-1 ring-slate-300 ' : ''}${colClass}`} data-primary={comp === primary || undefined}>
+            {comp.kind === 'metric_grid' && <MetricGridCard component={comp} primary={comp === primary} />}
             {comp.kind === 'chart' && (
-              <ChartCard component={comp} compact={isCompact} linkingEnabled={groupLinked} />
+              <ChartCard component={comp} primary={comp === primary} compact={isCompact} linkingEnabled={groupLinked} />
             )}
             {comp.kind === 'table' && (
               <DataTableCard component={comp} linkingEnabled={groupLinked} />
             )}
-            {comp.kind === 'insight' && <InsightCard component={comp} />}
+            {comp.kind === 'insight' && <InsightCard component={comp} primary={comp === primary} />}
             {comp.kind === 'figure' && <FigureCard component={comp} />}
             {comp.kind === 'composite' && <CompositeBlockCard component={comp} />}
             {comp.kind === 'scenario' && <ScenarioCard component={comp} views={SCENARIO_VIEWS} />}
           </div>
         );
       })}
+      {details.map(table => (
+        <details key={table.id} className="min-w-0 md:col-span-12 border-t border-slate-200">
+          <summary className="cursor-pointer px-2 py-2 text-xs text-slate-600 hover:bg-slate-50 focus-visible:outline-blue-600">
+            查看{table.title || '明细'}（{table.rows.length} 行）
+          </summary>
+          <DataTableCard component={table} />
+        </details>
+      ))}
     </div>
   );
 }
@@ -4020,7 +4044,7 @@ function tryParseVisualJson(code: string): unknown | null {
 function normalizeInlineGroup(list: Record<string, unknown>[], lang: string): A2UIComponent[] {
   return list.flatMap((raw, idx): A2UIComponent[] => {
     const component = normalizeInlineComponent(raw, idx, lang);
-    if (component) return [component];
+    if (component) return [withPresentationRole(component, raw)];
     if (raw.kind !== 'chart' || list.length < 2) return [];
     const title = typeof raw.title === 'string' && raw.title ? raw.title : '图表';
     return [{ id: `md_failed_${idx}`, kind: 'insight', title, summary: '这张图表没有画出来：数据格式无法识别', tone: 'warning', layout: 'full' }];
@@ -4110,6 +4134,7 @@ function normalizeInlineComponent(
     if (!Array.isArray(rawRows) && typeof raw.rowsJson === 'string') {
       rawRows = tryParseVisualJson(raw.rowsJson) ?? [];
     }
+    if (!Array.isArray(rawRows) && typeof raw.dataJson === 'string') rawRows = tryParseVisualJson(raw.dataJson);
     rawRows = rowsToObjects(rawRows, raw.columns);
     const rows = Array.isArray(rawRows)
       ? rawRows.filter(
@@ -4175,38 +4200,9 @@ function normalizeInlineComponent(
     if (resolved.presetStatus === 'unknown_preset') parsedMeta.presetStatus = 'unknown_preset';
 
     const keys = Object.keys(data[0]);
-    const xKey = typeof raw.xKey === 'string' && keys.includes(raw.xKey) ? raw.xKey : keys[0];
-    const isTimelineChart = chartType === 'gantt' || resolved.preset === 'state_timeline';
-    let series = Array.isArray(raw.series)
-      ? raw.series
-          .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object' && s.dataKey))
-          .map((s, sIdx) => ({
-            dataKey: String(s.dataKey),
-            name: String(s.name || s.dataKey),
-            color: typeof s.color === 'string' ? s.color : SERIES_COLORS[sIdx % SERIES_COLORS.length],
-          }))
-      : [];
-    if (series.length === 0) {
-      series = keys
-        .filter((k) => {
-          if (k === xKey) return false;
-          for (const sampleRow of data.slice(0, 20)) {
-            const v = sampleRow[k];
-            if (v === null || v === undefined || v === '') continue;
-            if (typeof v === 'number' || toFiniteNumber(v) !== null) return true;
-            if (isTimelineChart && isGanttTimeString(v)) return true;
-            return false;
-          }
-          return false;
-        })
-        .slice(0, 6)
-        .map((k, sIdx) => ({
-          dataKey: k,
-          name: k,
-          color: SERIES_COLORS[sIdx % SERIES_COLORS.length],
-        }));
-    }
-    if (series.length === 0) return null;
+    const { xKey, series, isTimelineChart, problem } = chartFields(raw, data, resolved, SERIES_COLORS);
+    if (problem) return { id: `md_chart_${idx}`, kind: 'insight', tone: 'warning', title: '图表未生成', summary: problem, layout: 'full' };
+    if (!series.length) return null;
 
     const seriesKeySet = new Set(series.map((s) => s.dataKey));
     const labelKey =
@@ -4418,6 +4414,7 @@ const COMPACT_MESSAGE_FONT_SCALE: A2UIMessageFontScale = {
  *  - 渲染内联 ```chart / ```kpi / ```composite / ```insight / ```table / ```mermaid / ```svg / ```diagram 代码块
  */
 export function A2UIRichMessageBody({
+  request,
   content,
   surfaces,
   isStreaming = false,
@@ -4425,6 +4422,7 @@ export function A2UIRichMessageBody({
   fontScale,
   onDrillDown,
 }: {
+  request?: string;
   content: string;
   surfaces?: A2UISurface[];
   isStreaming?: boolean;
@@ -4571,32 +4569,34 @@ export function A2UIRichMessageBody({
   const unanchoredComponents = allComponents.filter((c) => !anchoredIds.has(c.id));
 
   return (
-    <SurfaceLinkProvider onDrillDown={onDrillDown}>
-      <div className="space-y-3 min-w-0">
-        <LinkedFilterBanner />
-        {unanchoredComponents.length > 0 && (
-          <A2UIComponentGroup components={unanchoredComponents} />
-        )}
-        {segments.map((seg, idx) =>
-          seg.type === 'components' ? (
-            <A2UIComponentGroup
-              key={`seg_comp_${idx}`}
-              components={seg.components}
-              forceTwoCol={seg.components.length >= 2}
-            />
-          ) : (
-            <div
-              key={`seg_md_${idx}`}
-              className={`${scale.body} text-slate-800 leading-relaxed space-y-2`}
-            >
-              <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
-                {seg.text}
-              </ReactMarkdown>
-            </div>
-          )
-        )}
-      </div>
-    </SurfaceLinkProvider>
+    <AllowOptionalTables.Provider value={Boolean(request?.trim()) && !requestsTable(request ?? '') && !isStreaming}>
+      <SurfaceLinkProvider onDrillDown={onDrillDown}>
+        <div className="space-y-3 min-w-0">
+          <LinkedFilterBanner />
+          {unanchoredComponents.length > 0 && (
+            <A2UIComponentGroup components={unanchoredComponents} />
+          )}
+          {segments.map((seg, idx) =>
+            seg.type === 'components' ? (
+              <A2UIComponentGroup
+                key={`seg_comp_${idx}`}
+                components={seg.components}
+                forceTwoCol={seg.components.length >= 2}
+              />
+            ) : (
+              <div
+                key={`seg_md_${idx}`}
+                className={`${scale.body} text-slate-800 leading-relaxed space-y-2`}
+              >
+                <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                  {seg.text}
+                </ReactMarkdown>
+              </div>
+            )
+          )}
+        </div>
+      </SurfaceLinkProvider>
+    </AllowOptionalTables.Provider>
   );
 }
 

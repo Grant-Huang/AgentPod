@@ -61,6 +61,19 @@ function planText(req: { messages: Array<{ text?: string }> }): string {
 }
 
 describe('#293 规划纠错反馈', () => {
+  it('图表套用示例字段未通过试读，不把模型猜测的落后时段交给班长', async () => {
+    const plan = spec({ blocks: [{ ...spec().blocks[0], columns: undefined, label: '分时产量',
+      chart: { kind: 'trend', label: '时段', series: [{ key: '计划' }, { key: '实际' }] } }] });
+    const result = await runDesignTurn({
+      reg: makeRegistry(), endpoint: ENDPOINT, spec: emptySpec(), specRevision: 0,
+      messages: [{ role: 'user', text: '看各小时落后多少' }],
+      invokeModel: async () => ({ text: JSON.stringify({ reply: '22时落后最多', spec: plan }), toolCalls: [] }),
+    });
+    assert.equal(result.readiness.state, 'blocked');
+    assert.doesNotMatch(result.reply, /22时/);
+    assert.match(result.reply, /分时产量.*未通过数据核对/);
+  });
+
   it('区块路径失败会进入下一轮规划；重复错误路径保持阻断，改对后可确认', async () => {
     const reg = makeRegistry();
     const history: Array<{ role: 'user' | 'assistant'; text: string }> = [];
@@ -79,6 +92,8 @@ describe('#293 规划纠错反馈', () => {
         reg,
         invokeModel: async (req) => {
           if (!audit && req.systemInstruction?.includes('架构设计师')) {
+            assert.match(req.systemInstruction, /找落后时段.*"kind":"trend"/);
+            assert.match(req.systemInstruction, /找最长停机.*"kind":"pareto"/);
             planningRequests.push(planText(req));
             audit = true;
             return { text: JSON.stringify({ reply: '核对', spec: next }), toolCalls: [] };

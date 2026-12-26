@@ -37,7 +37,7 @@ export const figureType = (spec: FigureSpec): FigureType => ('type' in spec ? sp
 export function figureTexts(spec: FigureSpec): string[] {
   const head = [spec.title, spec.subtitle];
   if (!('type' in spec)) {
-    return [...head, ...spec.edges.map((e) => e.label), ...spec.zones.flatMap((z) => [z.title, ...z.nodes.flatMap((n) => [n.title, n.detail])])];
+    return [...head, ...(spec.views ?? []).flatMap(v => [v.title, v.note]), ...spec.edges.map((e) => e.label), ...spec.zones.flatMap((z) => [z.title, ...z.nodes.flatMap((n) => [n.title, n.detail])])];
   }
   switch (spec.type) {
     case 'timeline': return [...head, ...spec.stages.flatMap((s) => [s.title, s.time, ...s.points, s.gate])];

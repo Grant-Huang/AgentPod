@@ -2252,6 +2252,34 @@ export function createA2UIStatsEngine() {
     };
   }
 
+  var planField = /plan|target|目标|计划|排产/i;
+  var actualField = /actual|output|good|产出|实际|良品|完成/i;
+
+  // 普通双线图没有预设的列顺序契约，只接受两个角色都明确的原始列名。
+  function productionPair(keys) {
+    if (keys.length !== 2) return null;
+    var exact = function (pattern) {
+      return keys.find(function (k) { return typeof k === 'string' && pattern.exec(k)?.[0] === k; });
+    };
+    var plan = exact(planField);
+    var actual = exact(actualField);
+    return plan && actual ? [plan, actual] : null;
+  }
+
+  function productionGap(rows, xKey, keys, unit) {
+    var pair = productionPair(keys);
+    if (!pair || rows.length < 2 || rows.some(function (r) { return r[xKey] == null || !String(r[xKey]).trim(); })) return '';
+    var analysis = analyzeProductionAttainment(rows, xKey, pair.map(function (k) { return { dataKey: k, name: k }; }));
+    var pts = analysis.points;
+    if (new Set(pts.map(function (p) { return p.bucket; })).size !== pts.length) return '';
+    var valid = pts.filter(function (p) { return p.variance !== null && p.actual >= 0 && p.plan >= 0; });
+    var low = valid.reduce(function (v, p) { return Math.min(v, p.variance); }, 0);
+    if (!low) return '';
+    var worst = valid.filter(function (p) { return p.variance === low; });
+    return (valid.length < pts.length ? '已报数据中，' : '') + worst[0].bucket +
+      (worst.length > 1 ? '等 ' + worst.length + ' 个时段并列' : '') + '少于计划 ' + (-low) + (unit || '') + '（最大缺口）';
+  }
+
   /**
    * 预设 2: production_attainment -> 计划与实际产出达成分析
    */
@@ -2266,9 +2294,9 @@ export function createA2UIStatsEngine() {
     for (var si = 0; si < safeSeries.length; si++) {
       var s = safeSeries[si];
       var keyAndName = (s.dataKey + ' ' + s.name).toLowerCase();
-      if (!planSeries && /(plan|target|目标|计划|排产)/.test(keyAndName)) {
+      if (!planSeries && planField.test(keyAndName)) {
         planSeries = s;
-      } else if (!actualSeries && /(actual|output|good|产出|实际|良品|完成)/.test(keyAndName)) {
+      } else if (!actualSeries && actualField.test(keyAndName)) {
         actualSeries = s;
       }
     }
@@ -3134,6 +3162,8 @@ export function createA2UIStatsEngine() {
     buildAndonTiles: buildAndonTiles,
     buildSankeyGraph: buildSankeyGraph,
     analyzeEnergyFlow: analyzeEnergyFlow,
+    productionGap: productionGap,
+    productionPair: productionPair,
     analyzeProductionAttainment: analyzeProductionAttainment,
     analyzeResourceLoad: analyzeResourceLoad,
     buildStateTimeline: buildStateTimeline,

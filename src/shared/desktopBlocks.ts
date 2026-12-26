@@ -2,6 +2,7 @@
  * 必需业务区块（#255）：类型与共享入口。前后端共用，不依赖 Node 内置模块。
  * 判定逻辑在 desktopBlockCore.js（同一份代码也被注入沙箱运行时），这里只提供类型和规整。
  */
+import { productionGap } from './a2uiCharts.ts';
 import { createDesktopBlockEngine } from './desktopBlockCore.js';
 
 export type DesktopBlockType = 'list' | 'number' | 'string' | 'boolean';
@@ -110,7 +111,7 @@ interface BlockEngine {
   readCoverage(res: unknown, args?: unknown, path?: string): DesktopReadCoverage | null;
 }
 
-export const desktopBlockEngine = createDesktopBlockEngine() as BlockEngine;
+export const desktopBlockEngine = createDesktopBlockEngine(productionGap) as BlockEngine;
 
 export const BLOCK_LIMITS = { blocks: 12, text: 80, columns: 12, series: 4, alerts: 12,
   /** 页面上报的可见文本条数上限：1 个统计值 + 图上最多 8 条 + 全部展示列 + 1 条部分数据说明 */

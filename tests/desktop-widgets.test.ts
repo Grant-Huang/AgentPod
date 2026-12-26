@@ -74,9 +74,10 @@ function makeMockElement(): MockEl {
   return el;
 }
 
-function bootWrappedDesktopSdk() {
+function bootWrappedDesktopSdk(keepTablesOpen = false) {
   const wrapped = wrapDesktopHtmlWithBridge('<!DOCTYPE html><html><head></head><body><div id="app"></div></body></html>', {
     desktopId: 'desk_test',
+    keepTablesOpen,
     bridgeToken: 'tok_test',
     mode: 'preview',
     initialParams: { line_id: 'L1' },
@@ -284,6 +285,23 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
   /** 取出柱子几何：图例与网格不含 <title>，所以带 <title> 的 rect 就是数据柱 */
   const bars = (html: string) => [...html.matchAll(/<rect x="([\d.-]+)" y="([\d.-]+)" width="([\d.-]+)" height="([\d.-]+)"[^>]*><title>([^<]*)<\/title>/g)]
     .map((m) => ({ x: +m[1], y: +m[2], w: +m[3], h: +m[4], tip: m[5] }));
+
+  it('桌面双线按数据算最大缺口，不以最新一项或最大计划代替', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+    const el = makeMockElement();
+    const data = [{ 小时: '22时', 目标: 100, 完成: 99 }, { 小时: '23时', 目标: 90, 完成: 61 }, { 小时: '00时', 目标: 70, 完成: 67 }];
+    sdk.renderChart(el, { chartType: 'line', xKey: '小时', series: [{ dataKey: '完成' }, { dataKey: '目标' }], meta: { unit: '件' }, data });
+    assert.match(el.innerHTML, /23时少于计划 29件/);
+  });
+
+  it('横条按传入顺序绘制，尾部最大项可见', () => {
+    const { sdk } = bootWrappedDesktopSdk();
+    const el = makeMockElement();
+    const data = Array.from({ length: 13 }, (_, i) => ({ k: '工序' + (i + 1), v: i + 1 }));
+    sdk.renderChart(el, { chartType: 'horizontal_bar', xKey: 'k', series: [{ dataKey: 'v' }], data });
+    assert.deepEqual(bars(el.innerHTML).map(b => b.tip), data.map(d => d.k + ': ' + d.v));
+    assert.match(el.innerHTML, /最大项[\s\S]*工序13/);
+  });
 
   it('柱长与数值成正比：0 没有高度，堆叠总高等于各段之和，负值从零线向下画', () => {
     const { sdk } = bootWrappedDesktopSdk();
@@ -530,6 +548,8 @@ describe('G-UI 沙箱图表与组件内核 (desktopWidgetRuntime)', () => {
     });
 
     const sys = seenSystems.join('\n');
+    assert.match(sys, /找落后时段.*"chartType":"line"/);
+    assert.match(sys, /找最长停机.*"chartType":"horizontal_bar"/);
     assert.ok(sys.includes('window.AgentPodDesktop.renderChart'));
     assert.ok(sys.includes('window.AgentPodDesktop.renderWidget'));
     for (const ct of ['pareto', 'waterfall', 'spc_control', 'yamazumi', 'vsm', 'andon', 'sankey', 'gantt', 'treemap', 'tornado']) {
@@ -630,4 +650,25 @@ describe('G-UI 沙箱：scenario（班次产能试算，只读）', () => {
     assert.match(html, /输入有误，无法计算/);
     assert.doesNotMatch(html, /data-testid="scenario-nominal-note"/);
   });
+});
+
+it('首页仅收起完整普通批量表，异常、限制与用户点名的表保持标准视窗', () => {
+  const rows = Array.from({ length: 20 }, (_, id) => ({ id, 记录: '正常' }));
+  function render(extra: object, keepTablesOpen = false) {
+    const { sdk } = bootWrappedDesktopSdk(keepTablesOpen);
+    const el = makeMockElement();
+    sdk.renderWidget(el, { kind: 'table', columns: ['id', '记录'], rows, ...extra });
+    return el.innerHTML;
+  }
+  assert.match(render({}), /展开表格（20 行）/);
+  assert.match(render({}), /<td[^>]*>19<\/td>/);
+  assert.doesNotMatch(render({}, true), /展开表格/);
+  const warning = render({ warning: '来源受限 <test>', stale: true });
+  assert.match(warning, /来源受限 &lt;test&gt; · 数据已过期/);
+  assert.doesNotMatch(warning, /展开表格/);
+  for (const patch of [{ role: 'primary' }, { role: 'support' }, { linked: true }, { totalRows: 21 }, { rows: [...rows, ...rows, ...rows] }, { partialNote: '仅取一页' }, { blockLabel: '故障' },
+    { rows: rows.slice(0, 4) }, { rows: [...rows, { id: 21, 记录: '班次未结束' }] },
+    { rows: [...rows, { id: 21, 记录: '归属不明' }] }, { severity: 'critical' }, { rows: [...rows, { id: 21, 记录: '逾期' }] }]) {
+    assert.doesNotMatch(render(patch), /展开表格/);
+  }
 });

@@ -128,7 +128,17 @@ describe('多图型排版', () => {
       const example = JSON.parse(json);
       const main = { timeline: 'stages', checks: 'checks', cycle: 'steps' }[type];
       if (main) example[main] = times(3, () => ({ ...example[main][0], title: '项' }));
-      else { example.zones[0].nodes[0].title = '甲'; example.zones[0].nodes.push({ id: 'n2', title: '乙' }); }
+      if (type === 'relation') {
+        // 直接使用提示词中的节点和边，不能在测试里替示例补节点。
+        const source = '加工后送检，合格包装，不合格返工后复检。';
+        assert.ok(figureRequest(1, '工序', [source], '', []).includes(json));
+        assert.ok(parseChapterFigure(example, source));
+        const views = SVG_INLINE_BRIEF.match(/views，例如 (\[.*?\}\])/)?.[1];
+        assert.ok(views);
+        const spec = parseFigureSpec({ ...example, views: JSON.parse(views) });
+        assert.ok('views' in spec && spec.views?.length === 2);
+        assert.ok(sanitizeSvg(figureToSvg(spec)).svg);
+      }
       if (type === 'checks') example.result = '通过';
       assert.equal(figureType(parseFigureSpec(example)), type);
     }

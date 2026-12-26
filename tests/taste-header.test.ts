@@ -20,6 +20,21 @@ const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taste-header-'));
 process.chdir(dir);
 const cognition = await import('../server/cognition.ts');
 
+it('已有快照应用新出厂文案，保留已编辑的内置规范', (t) => {
+  const original = cognition.DEFAULT_TASTE_RULES.find(r => r.dimension === 'html_ui')!;
+  t.after(() => { cognition.toggleOrUpdateTasteRule(original.id, { rule: original.rule }); });
+  const rules = cognition.DEFAULT_TASTE_RULES.map((rule) => {
+    if (rule.dimension === 'charts') return { ...rule, rule: '旧出厂图表规则' };
+    if (rule.dimension === 'html_ui') return { ...rule, rule: '我的 HTML 规则', updatedAt: '2026-03-01T00:00:00.000Z' };
+    return rule;
+  });
+  fs.writeFileSync(path.join(dir, '.agentpod_cognition.json'), JSON.stringify({ tasteRules: rules }));
+  const active = cognition.getCognitionSnapshot().tasteRules;
+  assert.match(active.find(r => r.dimension === 'charts')!.rule, /单值用文字/);
+  assert.equal(active.find(r => r.dimension === 'html_ui')!.rule, '我的 HTML 规则');
+  assert.doesNotMatch(cognition.DEFAULT_TASTE_RULES.find(r => r.dimension === 'html_ui')!.rule, /必须.*导出/);
+});
+
 after(() => {
   process.chdir(origCwd);
   fs.rmSync(dir, { recursive: true, force: true });

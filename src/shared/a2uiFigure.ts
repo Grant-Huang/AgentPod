@@ -6,7 +6,7 @@
  *  - 图示是模型归纳的示意，不是测量数据，渲染时固定标注
  * 前后端共用，不能引用 Node 内置模块。
  */
-import { figureToSvg, MAIN_FIELD, parseFigureSpec } from './figureLayout.ts';
+import { layoutFigure, MAIN_FIELD, parseFigureSpec } from './figureLayout.ts';
 import { SvgRejectedError } from './svgSanitize.ts';
 import type { A2UIComponent } from './types.ts';
 
@@ -23,7 +23,7 @@ export function toFigureComponent(raw: Record<string, unknown>, id: string): A2U
     // 看板生成后本轮就结束，没有机会让模型重写：文字超长时截断
     const spec = parseFigureSpec(source, '', true);
     if (!spec.title) spec.title = Array.from(title).slice(0, 40).join('');
-    figureToSvg(spec, '', true);
+    layoutFigure(spec);
     return { id, kind: 'figure', title: spec.title || '图示', figure: spec };
   } catch (error) {
     const reason = error instanceof SvgRejectedError ? error.errors[0] ?? error.message : '内容无法解析';

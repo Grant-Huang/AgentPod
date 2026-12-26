@@ -45,6 +45,7 @@ export class HarnessRun {
   // ── 表格查询 ──
   sqlErrorCount = 0;
   sqlExecutions = 0;
+  lastSqlFailed = false;
   readonly failedSqlLog: string[] = [];
   lastSqlRows: SqlRow[] = [];
   lastSqlColumns: string[] = [];
@@ -52,6 +53,8 @@ export class HarnessRun {
 
   // ── 已经交付的东西 ──
   emittedSurface = false;
+  emittedChart = false;
+  emittedTable = false;
   /** 看板参数写坏过：这轮不再提供看板工具，改在正文里写组合看板 */
   boardFailed = false;
   /** 步数用完、数据已查到、看板还没出：多走一步只出看板。它代替最后单独写总结的那次调用，不增加调用次数 */
@@ -69,6 +72,7 @@ export class HarnessRun {
   /** world_query 的引用记录：只在这一次分析内有效（不持久化）；引用型参数只认本次分析里真正返回过的值 */
   readonly worldRefs = new ReferenceLedger();
   /** 试算快照账本：世界按「产出快照的命名查询」返回的快照只存这里，模型只拿引用（见 docs/SCENARIO_SNAPSHOT_CONTRACT.md） */
+  approvedRoute?: import('../../src/shared/diagramLayout.ts').DiagramSpec;
   readonly worldSnapshots = new SnapshotLedger();
   readonly worldTimeSlices = new TimeSliceLedger();
   readonly calendarStops = new Set<string>();

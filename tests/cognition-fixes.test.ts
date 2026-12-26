@@ -191,13 +191,60 @@ describe('#180 taste 蒸馏：不复读已有规范', () => {
     assert.equal(out.feedback.distilledRuleId, undefined, '没有产生规则就不关联规则 id');
   });
 
-  it('真正新的偏好：照常新增', async () => {
+  const suggest = (rule: string) => distill([JSON.stringify({ dimension: 'charts', rule })]);
+  const review = (id: string, include = '周报', exclude = '核账') =>
+    cognition.reviewTasteCandidate(id, 'approve', include, exclude);
+
+  it('并发反馈只保留一个候选，批准后按任务触发，停用恢复默认', async () => {
+    const rule = '金额统一用万元并保留一位小数，同比用百分点。';
     const before = count();
-    const { out } = await distill(['{"dimension":"writing","rule":"结论里的金额统一用万元并保留一位小数，同比用百分点而不是百分比。","antiPatterns":[]}']);
-    assert.equal(out.skipped, undefined);
-    assert.ok(out.rule);
+    const blocks = (queryText: string) => cognition.buildCognitivePromptBlocks({ queryText });
+    const original = blocks('产线周报');
+    const both = await Promise.all([suggest(rule), suggest(rule)]);
+    const out = both.find(r => !r.out.skipped)!.out;
+    assert.equal(both.filter(r => r.out.skipped === 'duplicate').length, 1);
+    assert.equal(out.rule, null);
+    assert.equal(out.feedback.candidate?.status, 'pending');
+    assert.equal(count(), before);
+    assert.deepEqual(blocks('产线周报'), original);
+    const id = out.feedback.id;
+    assert.throws(() => review(id, '月报'));
+    assert.throws(() => review(id, '周报', '产线'));
+    assert.throws(() => review(id, '周报', ''));
+    review(id);
+    assert.throws(() => review(id));
     assert.equal(count(), before + 1);
-    assert.equal(out.feedback.distilledRuleId, out.rule!.id);
+    const snapshot = cognition.getCognitionSnapshot();
+    const saved = snapshot.tasteRules.find(r => r.scope?.feedbackId === id)!;
+    assert.ok(!snapshot.headerTasteRuleIds.includes(saved.id));
+    for (const query of ['产线周报', '产线月报', '周报核账', '周报列出明细', '周报必须用元', '周报用柱状图展示', '周报附每张工单', '周报画趋势图']) {
+      const result = blocks(query);
+      for (const text of [result.stableHeader, result.tasteGateChecklist, cognition.buildDirectHeader(5000, query)]) {
+        assert.equal(text.includes(rule), query === '产线周报', query);
+      }
+    }
+    cognition.toggleOrUpdateTasteRule(saved.id, { enabled: false });
+    assert.deepEqual(blocks('产线周报'), original);
+    assert.equal((await suggest(rule)).out.skipped, 'duplicate');
+    assert.equal(count(), before + 1);
+  });
+
+  it('异常结果不生成规则，忽略后不重复打扰，批准时重新检查冲突', async () => {
+    const before = count();
+    for (const invalid of ['坏响应', '{"rule":"有内容"}', '{"dimension":"charts","rule":"x","antiPatterns":[1]}']) {
+      assert.equal((await distill([invalid])).out.skipped, 'invalid_output');
+    }
+    const rule = '工艺流程分步骤点亮当前工位与前后依赖';
+    const { out } = await suggest(rule);
+    cognition.reviewTasteCandidate(out.feedback.id, 'reject');
+    assert.throws(() => review(out.feedback.id));
+    assert.equal((await suggest(rule)).out.skipped, 'duplicate');
+    assert.equal(count(), before);
+    const manual = '优先以双栏短句比较本期与上期差异';
+    const pending = await suggest(manual);
+    cognition.upsertTasteRule({ dimension: 'charts', rule: manual, source: 'manual' });
+    assert.throws(() => review(pending.out.feedback.id), /相似/);
+    cognition.reviewTasteCandidate(pending.out.feedback.id, 'reject');
   });
 
   it('模型明确返回空 rule：no_new_preference，不落库', async () => {
@@ -216,14 +263,30 @@ describe('#180 taste 蒸馏：不复读已有规范', () => {
     assert.ok(sys.includes('正文去 AI 腔'), '内置规范应出现在提示词里');
   });
 
-  it('已被用户停用的规范不参与去重（用户关掉它，说明不想要）', async () => {
+  it('停用规范仍参与去重，反馈不能重新启用', async () => {
     cognition.toggleOrUpdateTasteRule('taste-writing-anti-slop', { enabled: false });
     try {
       const { out } = await distill(['{"dimension":"writing","rule":"正文去除 AI 腔与空洞套话：直接切入主题，少用泛化排比，每段须带具体事实、数据或可执行动作。","antiPatterns":[]}']);
-      assert.equal(out.skipped, undefined);
-      assert.ok(out.rule);
+      assert.equal(out.skipped, 'duplicate');
+      assert.equal(out.rule, null);
     } finally {
       cognition.toggleOrUpdateTasteRule('taste-writing-anti-slop', { enabled: true });
     }
+  });
+
+  it('反馈历史滚动时保留待审，待审和已批准均有上限', async () => {
+    const ids: string[] = [];
+    for (const rule of ['蓝色标注目标线','柱形按数量降序','环形图标注分母','误差带采用阴影','负值保留符号','季度刻度用短名','图例贴近曲线','横轴注明时区']) {
+      const { out } = await suggest(rule);
+      assert.equal(out.feedback.candidate?.status, 'pending', rule);
+      ids.push(out.feedback.id);
+    }
+    for (let i = 0; i < 41; i++) assert.equal((await suggest('节点对齐网格')).out.skipped, 'queue_full');
+    assert.equal(cognition.getCognitionSnapshot().feedbackHistory.length, 40);
+    for (const id of ids.slice(0, 7)) review(id);
+    assert.throws(() => review(ids[7]), /8 条/);
+    const gate = cognition.buildCognitivePromptBlocks({ queryText: '周报' }).tasteGateChecklist;
+    assert.ok(gate.includes('蓝色标注目标线'));
+    assert.ok(!gate.includes('柱形按数量降序'));
   });
 });

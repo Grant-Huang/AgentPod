@@ -86,6 +86,7 @@ function TraceAccordion({ message }: { message: ChatMessage }) {
 }
 
 export function AssistantMessageView({
+  request,
   message,
   fontSize,
   isStreaming,
@@ -99,6 +100,7 @@ export function AssistantMessageView({
   onOpenArtifact,
   openArtifactId,
 }: {
+  request?: string;
   message: ChatMessage;
   fontSize: ChatFontSize;
   isStreaming: boolean;
@@ -282,6 +284,7 @@ export function AssistantMessageView({
         )}
 
       <A2UIRichMessageBody
+        request={request}
         content={message.content || ''}
         surfaces={message.surfaces}
         isStreaming={Boolean(message.isStreaming)}

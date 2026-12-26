@@ -189,6 +189,8 @@ function PostToChat({ reportId, settings, onPostToChat }: {
 }
 
 export function AttainmentReportView({ report }: { report: AttainmentReport }) {
+  const commonEvidence = report.facts.every(f => f.evidence === report.facts[0]?.evidence)
+    ? report.facts[0]?.evidence : undefined;
   return (
     <section className="space-y-3 rounded-md border border-slate-200 bg-slate-50 p-3 text-xs" data-testid="attainment-report">
       <p className="text-[11px] text-slate-500">
@@ -198,7 +200,9 @@ export function AttainmentReportView({ report }: { report: AttainmentReport }) {
       </p>
 
       <div>
-        <h4 className="mb-1 font-semibold text-slate-800">事实</h4>
+        <h4 className="mb-1 font-semibold text-slate-800">事实
+          {commonEvidence && <span className="ml-2 text-[11px] font-normal text-slate-500">证据 {commonEvidence}</span>}
+        </h4>
         <table className="w-full text-left">
           <tbody>
             {report.facts.map((fact) => (
@@ -206,7 +210,7 @@ export function AttainmentReportView({ report }: { report: AttainmentReport }) {
                 <td className="py-1 pr-2 text-slate-700">{fact.label}</td>
                 <td className="py-1 pr-2 font-medium text-slate-900">{formatFactValue(fact)}</td>
                 <td className="py-1 pr-2 text-slate-500">{COVERAGE_LABEL[fact.coverage]}</td>
-                <td className="py-1 font-mono text-[10px] text-slate-400">证据 {fact.evidence}</td>
+                {!commonEvidence && <td className="py-1 font-mono text-[10px] text-slate-500">证据 {fact.evidence}</td>}
               </tr>
             ))}
           </tbody>
@@ -242,6 +246,7 @@ export function AttainmentReportView({ report }: { report: AttainmentReport }) {
         </div>
       )}
 
+      {report.evidence.some(e => e.truncated) && <p className="text-amber-900">部分证据不完整，结论仅覆盖已读取的数据。</p>}
       <details className="text-[11px] text-slate-500">
         <summary>证据（{report.evidence.length}）</summary>
         <ul className="mt-1 space-y-0.5 font-mono">

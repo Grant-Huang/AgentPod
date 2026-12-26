@@ -563,6 +563,7 @@ export function buildDesktopBridgeScript(opts: {
   bridgeToken: string;
   mode: 'runtime' | 'preview';
   initialParams?: Record<string, string | number | boolean>;
+  keepTablesOpen?: boolean;
   /** 必需业务区块：宿主据此在页面里渲染占位元素（#255） */
   blocks?: DesktopRequiredBlock[];
   /** 区块对应的 Manifest 绑定 ID（按 worldId+operationId 解析） */
@@ -726,6 +727,7 @@ export function buildDesktopBridgeScript(opts: {
   };
 
   // 必需业务区块的下发数据与桥接令牌：供后面注入的区块运行时读取（#255）
+  window.__AP_KEEP_TABLES_OPEN__ = ${Boolean(opts.keepTablesOpen)};
   window.__AP_BLOCKS__ = ${safeBlocks};
   window.__AP_BLOCK_TOKEN__ = CFG.bridgeToken;
   window.__AP_BLOCK_DESKTOP__ = CFG.desktopId;
@@ -894,6 +896,7 @@ export function wrapDesktopHtmlWithBridge(
     bridgeToken: string;
     mode: 'runtime' | 'preview';
     initialParams?: Record<string, string | number | boolean>;
+    keepTablesOpen?: boolean;
     blocks?: DesktopRequiredBlock[];
     bindings?: Array<{ id: string; worldId: string; operationId: string }>;
   },

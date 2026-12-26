@@ -141,9 +141,47 @@ describe('桌面图表布局 · 真实浏览器', () => {
     } finally { await page.close(); }
   }));
 
+  it('长横条保留原序，最大项提示可见且可滚到末项', guard(async () => {
+    const { page, errors } = await open('<div id="a" style="width:320px"></div>',
+      `S.renderChart('#a',{chartType:'horizontal_bar',xKey:'k',series:[{dataKey:'v'}],
+        data:Array.from({length:24},(_,i)=>({k:'工序'+(i+1),v:i+1}))});`);
+    try {
+      const region = page.getByRole('region', { name: '横条图' });
+      assert.match(await page.locator('#a').innerText(), /最大项 工序24/);
+      assert.equal(await region.locator('text').first().textContent(), '工序1');
+      assert.ok(await region.evaluate((el: HTMLElement) => el.scrollHeight > el.clientHeight));
+      await region.locator('text').last().scrollIntoViewIfNeeded();
+      assert.ok(await region.evaluate((el: HTMLElement) => el.scrollTop > 0));
+      assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+  }));
+
+  it('窄屏批量表默认只留名称和行数，键盘展开和收起不重建表格', guard(async () => {
+    const { page, errors } = await open('<div id="a" style="width:320px"></div>',
+      `S.renderWidget('#a',{kind:'table',title:'工单',columns:['id','qty'],rows:Array.from({length:30},function(_,i){return {id:'WO-'+i,qty:i};})});`);
+    try {
+      const button = page.locator('.apw-table-toggle');
+      const box = page.locator('.apw-tbl-scroll');
+      const height = () => box.evaluate((el: HTMLElement) => el.clientHeight);
+      const initial = await height();
+      assert.equal(initial, 0);
+      assert.equal(await page.locator('#a').innerText().then((s: string) => s.replace(/\s/g, '')), '工单展开表格（30行）');
+      assert.equal(await button.getAttribute('aria-expanded'), 'false');
+      await button.press('Enter');
+      assert.equal(await button.getAttribute('aria-expanded'), 'true');
+      assert.ok(await height() > initial);
+      await box.evaluate((el: HTMLElement) => { el.scrollTop = 100; });
+      await button.press('Space');
+      assert.equal(await height(), initial);
+      await button.press('Enter');
+      assert.equal(await box.evaluate((el: HTMLElement) => el.scrollTop), 100);
+      assert.deepEqual(errors, []);
+    } finally { await page.close(); }
+  }));
+
   it('长表格在卡片内滚动，滚到底时表头仍在卡片顶部', guard(async () => {
     const { page } = await open('<div id="a" style="width:600px"></div>',
-      `S.renderWidget('#a',{kind:'table',columns:['id','qty'],rows:Array.from({length:40},function(_,i){return {id:'WO-'+i,qty:i};})});`);
+      `S.renderWidget('#a',{kind:'table',role:'primary',columns:['id','qty'],rows:Array.from({length:40},function(_,i){return {id:'WO-'+i,qty:i};})});`);
     try {
       const m = await page.evaluate(() => {
         const box = document.querySelector('.apw-tbl-scroll') as HTMLElement;

@@ -1,3 +1,4 @@
+import { requestedOutputs } from '../../src/shared/a2uiPresentation.ts';
 /** 主循环结束后的收尾：补最终回答、补查询明细、核对下载链接、给出追问建议。 */
 import type { IntentKind, StreamEvent, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { scrubDeadArtifactLinks } from '../artifactLinks.ts';
@@ -5,7 +6,7 @@ import { getStoredArtifact } from '../artifacts.ts';
 import { throwIfAborted } from '../exec/abort.ts';
 import { invokeGatewayModel } from '../gateway.ts';
 import { nativeRuntime } from '../thinking.ts';
-import { hasInlineVisual, normalizeA2UIComponents } from './a2ui.ts';
+import { hasInlineVisual, normalizeA2UIComponents, queryTrend } from './a2ui.ts';
 import type { HarnessContext } from './context.ts';
 import { buildHarnessSystemPrompt } from './prompts.ts';
 import type { HarnessRun } from './runState.ts';
@@ -125,34 +126,91 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
   }
 }
 
-/** 查到了数据却没有任何图表时，自动附上查询结果 */
-function emitFallbackSurface(ctx: HarnessContext, run: HarnessRun): void {
-  const { emit } = ctx;
-  const firstRow = run.lastSqlRows[0];
-  const textCol = run.lastSqlColumns.find((c) => typeof firstRow[c] === 'string');
-  const numCols = run.lastSqlColumns.filter((c) => typeof firstRow[c] === 'number');
+type DeliveryState = Pick<HarnessRun,
+  'lastSqlColumns' | 'lastSqlRows' | 'lastSqlQuery' | 'lastSqlFailed' | 'finalAnswerText' |
+  'emittedSurface' | 'emittedTable' | 'emittedChart' | 'boardFailed'>;
 
-  const rawFallback: Record<string, unknown>[] = [];
-  // 看板写坏后改用文字回答时，不替模型猜图该怎么画，只附查询明细
-  if (!run.boardFailed && textCol && numCols.length > 0 && run.lastSqlRows.length >= 2 && run.lastSqlRows.length <= 20) {
-    rawFallback.push({
-      id: 'auto_chart_1',
-      kind: 'chart',
-      title: '查询指标可视化对比',
-      chartType: run.lastSqlRows.length <= 8 ? 'horizontal_bar' : 'bar',
-      xKey: textCol,
-      series: numCols.slice(0, 2).map((c) => ({ dataKey: c, name: c })),
-      data: run.lastSqlRows.slice(0, 20),
+/** 只认可明确的单值陈述。年份、编号、负数、百分数及小数中的局部匹配不能替代答案。 */
+function answeredScalar(answer: string, column: string, value: unknown): boolean {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return false;
+  const plain = answer.replace(/[*_`]/g, '');
+  const key = column.replace(/_/g, '');
+  const pos = plain.toLowerCase().indexOf(key.toLowerCase());
+  if (!key || pos < 0 || /未查到|无法|不确定|未知|失败|缺失/.test(plain)) return false;
+  const match = plain.slice(pos + key.length).match(/^\s*(?:为|是|共计?|合计|约为|[:：=]|is)?\s*([+-]?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d+)?)(?![\d,.eE]|\s*[%％万亿年月日])/i);
+  return !!match && Number(match[1].replaceAll(',', '')) === value;
+}
+
+function fallbackChart(prompt: string, columns: string[], rows: DeliveryState['lastSqlRows']) {
+  if (rows.length < 2 || rows.length > 20) return;
+  if (/饼图|散点图|雷达图|堆叠|双轴|热力图|仪表盘|\b(pie|scatter|heatmap)\b/i.test(prompt)) return;
+  const trend = /趋势|折线|line chart/i.test(prompt);
+  const binding = trend && queryTrend(columns, rows);
+  if (binding) return { id: 'auto_chart_1', kind: 'chart', title: binding.series.map(s => s.name).join('与'),
+    chartType: 'line', ...binding, data: rows };
+  if (columns.length !== 2) return;
+  const xKey = columns.find((key) => rows.every((row) => typeof row[key] === 'string' && row[key] !== ''));
+  if (!xKey || new Set(rows.map((row) => row[xKey])).size !== rows.length) return;
+  const metric = columns.find((key) => rows.every((row) => Number.isFinite(row[key])));
+  if (!metric) return;
+  // 只补单一具名度量，避免把编号、年份等数值列当作指标。
+  if (!/金额|数量|产量|销量|件数|次数|单数|人数|时长|成本|收入|率|[（(].+[）)]|^(qty|quantity|count|amount|sales|revenue|total)$/i.test(metric)) return;
+  return {
+    id: 'auto_chart_1', kind: 'chart', title: xKey + ' · ' + metric,
+    chartType: trend ? 'line' : /柱|bar chart/i.test(prompt) ? 'bar' : 'horizontal_bar',
+    xKey, series: [{ dataKey: metric, name: metric }], data: rows,
+  };
+}
+
+/** 只决定收尾补什么，不改写工具或正文已经交付的内容。 */
+export function planSqlFallback(prompt: string, run: DeliveryState) {
+  const { lastSqlRows: rows, lastSqlColumns: columns, finalAnswerText: answer } = run;
+  const components: Record<string, unknown>[] = [];
+  const done = (notice = '') => ({ components, notice });
+  const { chart, table, chartText, rows: wantsRows } = requestedOutputs(prompt);
+  const hasTable = run.emittedTable || /```table\b|"kind"\s*:\s*"table"|^\s*\|?\s*:?-{3,}:?\s*\|/im.test(answer);
+  const hasChart = run.emittedChart || /```chart\b|"kind"\s*:\s*"chart"/i.test(answer);
+  const delivered = run.emittedSurface || hasInlineVisual(answer) || hasTable;
+  // 普通洞察不算已交付的图或表。仅要求看板时沿用已有看板。
+  const missingChart = chart && !hasChart && !(delivered && /看板/.test(chartText) && !/图/.test(chartText));
+  const missingTable = table && !hasTable;
+  if (delivered && ((!missingChart && !missingTable) || run.boardFailed || !rows.length || run.lastSqlFailed)) {
+    const missing = [missingChart && '图表', missingTable && '明细表'].filter(Boolean);
+    return done(missing.length ? '本次未单独提供' + missing.join('和') + '。' : '');
+  }
+  if (run.lastSqlFailed) return done('最后一次查询失败，未附上先前的查询结果。');
+  if (!rows.length) return done(run.lastSqlQuery && (chart || table) ? '查询未返回记录，无法生成所请求的图表或明细。' : '');
+  if (!/表结构|元数据|schema/i.test(prompt) && /\b(?:sqlite_master|sqlite_schema|pragma_\w+)\b/i.test(run.lastSqlQuery ?? '')) {
+    return done(chart || table ? '仅查到库表结构，未取得业务明细。' : '');
+  }
+
+  const scalar = rows.length === 1 && columns.length === 1;
+  if (!chart && !table && !run.boardFailed && scalar && answeredScalar(answer, columns[0], rows[0][columns[0]])) return done();
+
+  const notices: string[] = [];
+  if (run.boardFailed) notices.push('看板生成失败，仅提供查询结果。');
+  else if (missingChart) {
+    const extra = fallbackChart(chartText, columns, rows);
+    if (extra) components.push(extra);
+    else notices.push(table === false ? '无法可靠生成所需图表。' : '无法可靠生成所需图表，已保留查询结果。');
+  }
+  if (missingTable || (table !== false && !hasTable && !components.length)) {
+    const summary = scalar && /\b(?:count|sum|avg|min|max)\s*\(/i.test(run.lastSqlQuery ?? '');
+    if (summary && wantsRows) notices.push('查询只返回汇总值，未取得逐条明细。');
+    const title = summary ? 'SQL 汇总结果' : 'SQL 查询结果';
+    components.push({
+      id: 'auto_table_1', kind: 'table', columns, rows,
+      title: rows.length > 50 ? title + '（仅展示返回的 ' + rows.length + ' 行中的前 50 行）' : title,
     });
   }
-  rawFallback.push({
-    id: 'auto_table_1',
-    kind: 'table',
-    title: 'SQL 查询结果明细',
-    columns: run.lastSqlColumns,
-    rows: run.lastSqlRows.slice(0, 50),
-  });
+  return done(notices.join(''));
+}
 
+function emitFallbackSurface(ctx: HarnessContext, run: HarnessRun): void {
+  const { emit } = ctx;
+  const { components: rawFallback, notice } = planSqlFallback(ctx.prompt, run);
+  if (notice) run.finalAnswerText += '\n\n' + notice;
+  if (!rawFallback.length) return;
   const fallbackComponents = normalizeA2UIComponents(
     rawFallback,
     run.lastSqlRows,
@@ -189,7 +247,7 @@ export async function finishRun(ctx: HarnessContext, run: HarnessRun): Promise<v
     }
   }
 
-  if (!run.emittedSurface && !hasInlineVisual(run.finalAnswerText) && run.lastSqlRows.length > 0) {
+  if (run.lastSqlRows.length || run.lastSqlQuery || run.lastSqlFailed) {
     emitFallbackSurface(ctx, run);
   }
 

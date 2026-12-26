@@ -32,6 +32,33 @@ export function toFiniteNumber(raw: unknown): number | null {
   return engine.toFiniteNumber(raw) as number | null;
 }
 
+/** 工具和正文走同一套字段选择。横条只画一列，不能按列序猜测时长或次数。 */
+export function chartFields(raw: Record<string, unknown>, data: Record<string, unknown>[],
+  spec: ResolvedChartSpec, palette: readonly string[]) {
+  const keys = Object.keys(data[0]);
+  const timeline = spec.chartType === 'gantt' || spec.preset === 'state_timeline';
+  const sample = data.slice(0, 20);
+  const value = (k: string) => sample.find(r => r[k] != null && r[k] !== '')?.[k];
+  const numeric = (k: string) => toFiniteNumber(value(k)) !== null || (timeline && isGanttTimeString(value(k)));
+  const simple = !spec.preset && (spec.chartType === 'line' || spec.chartType === 'horizontal_bar');
+  const dimensions = simple && !raw.xKey ? keys.filter(k => typeof value(k) === 'string' && !numeric(k)) : [];
+  const xKey = typeof raw.xKey === 'string' && keys.includes(raw.xKey)
+    ? raw.xKey : dimensions.length === 1 ? dimensions[0] : keys[0];
+  const supplied = Array.isArray(raw.series) ? raw.series.filter(s => s && typeof s === 'object' && s.dataKey) : [];
+  const fields = supplied.length ? supplied : keys.filter(k => k !== xKey && numeric(k)).slice(0, 6).map(dataKey => ({ dataKey }));
+  const series = fields.map((s, i) => ({
+    dataKey: String(s.dataKey), name: String(s.name || s.dataKey),
+    color: typeof s.color === 'string' ? s.color : palette[i % palette.length],
+  }));
+  let problem = '';
+  if (simple && ((raw.xKey && raw.xKey !== xKey) || dimensions.length > 1 || series.some(s => !keys.includes(s.dataKey)))) {
+    problem = '请核对横轴和指标是否对应数据列。';
+  } else if (spec.chartType === 'horizontal_bar' && !supplied.length && series.length > 1) {
+    problem = '请选择横条图要比较的指标：' + series.map(s => s.name).join('、');
+  }
+  return { xKey, series, isTimelineChart: timeline, problem };
+}
+
 export function normalizeA2UIChartType(raw: unknown): A2UIChartType {
   return engine.normalizeA2UIChartType(raw) as A2UIChartType;
 }
@@ -636,6 +663,9 @@ export function analyzeEnergyFlow(
 ): EnergyFlowAnalysis {
   return engine.analyzeEnergyFlow(data, xKey, labelKey, series, thresholds, meta) as EnergyFlowAnalysis;
 }
+
+export const productionPair: (keys: string[]) => string[] | null = engine.productionPair;
+export const productionGap: (rows: Record<string, unknown>[], xKey: string, keys: string[], unit?: string) => string = engine.productionGap;
 
 export interface ProductionAttainmentPoint {
   bucket: string;

@@ -42,6 +42,9 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 2. 多工作表 Excel→SQLite 分析与 A2UI 联动看板 (`server/excelToSql.ts`)
 - 上传 `.xlsx/.xls` 后，每个工作表自动转为内存 SQLite 关系表，并提取结构化列画像与样本行。
 - 模型通过 `run_sql` 执行严格只读的 `SELECT / WITH` 聚合及多表 `JOIN` 查询，杜绝数字幻觉。查询在独立线程（`server/sqlWorker.ts`）里执行，单条超过 10 秒即中止，不会卡住服务；没写最外层 `LIMIT` 时最多返回 200 行，写了也不超过 5000 行。
+- [制造运营读图对照](docs/TASTE_OPERATIONS_CASES.md) 展示分时产量、停机排序与返工复检的两种表达。桌面与 A2UI 共用达成分析计算最大单项缺口，图示回放单独核对工艺路线。可用 `scripts/operations-eval.ts` 在本地模型上复测换班、停机和返修。普通横条按输入顺序显示，长图可滚动并提示最大项。 独立 SVG 工艺图按已批准的路线版本绘制，模型可高亮工序关系。来源接入见 [World 查询契约](docs/WORLD_CARD_V1_2.md#可选产物-approved_process_route1)。 现场可用 [只读核验脚本](docs/DEPLOYMENT_TEST_CHECKLIST.md#已批准-svg-工艺路线现场核验) 对照独立批准样本。
+- [A2UI 信息层级](docs/TASTE_SYSTEM_DESIGN.md) 由 `src/shared/a2uiPresentation.ts` 统一判断。主项优先，普通附表按需展开，点名的明细和异常常显。[制造运营桌面示例](docs/evidence/operations-overview.png) 优先用图呈现异常、产量差距和停机原因，普通批量附表按需展开。
+- Native SQL 单值回答已明确给出指标与数值时不重复附表。图表、明细分别按肯定与否定要求补缺。无法可靠绘图时说明限制，用户明确不要表格时不追加结果表。见 [Taste 第一阶段](docs/TASTE_SYSTEM_DESIGN.md)。
 - 通过 `emit_report_ui`（或嵌入式代码块）在对话流中直接渲染 **12 列 Bento 组合看板**，支持 `metric_grid` / `chart` / `table` / `insight` / `composite` 5 类通用组件、只能在看板里与数据搭配的概念图示 `figure`，以及结构化试算组件 `scenario`（首版 `shift_capacity` 班次产能与人员配置试算，见 [A2UI_SCENARIO_GUIDE](docs/A2UI_SCENARIO_GUIDE.md)；快照是事实不是模型的产物，会话里模型只传引用，见 [SCENARIO_SNAPSHOT_CONTRACT](docs/SCENARIO_SNAPSHOT_CONTRACT.md)；桌面沙箱的 `renderWidget` 也支持 `scenario`，用同一份内核，页面经桥接读快照后原样传入）、**26 种通用/制造/精益图表**（含 `pareto` / `waterfall` / `spc_control` / `heatmap` / `gauge` / `yamazumi` / `histogram` / `dumbbell` / `boxplot` / `quadrant` / `gantt` / `treemap` / `tornado` / `vsm` / `andon` / `sankey`）与 **5 类制造分析预设**（`energy_flow` / `production_attainment` / `resource_load` / `state_timeline` / `correlation_matrix`），并与 G-UI 沙箱共用同一套统计引擎（样本标准差、缺失值剔除、SPC 7 点规则、规格限 `lsl`/`usl` 分离、全量样本分析与保异常下采样），并在主对话、A/B 对比、外部世界查询与工作桌面专属会话中统一可用，支持点击下钻联动与全宽经营洞察卡片。
 
 ### 3. 多格式文档深度解析与交叉问答 (`server/docParser.ts`)
@@ -62,6 +65,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - **Markdown (`.md`)**：自动排版元信息、对比表格、内容适合时配 Mermaid 流程/架构图（提示词内置语法规则）与检查清单。
   - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，生成后在会话右侧栏自动打开预览（宽屏），可在新窗口打开；页内目录链接与外部链接均可点击。
   - **HTML 里的静态图**：`create_artifact` 的 html 格式可带 `svgs` 参数，页面里用占位符 `<!--svg:图的id-->` 指定位置；服务端逐张校验后**内联**（同一页多张图的 id 自动加前缀，互不串用），整体输出完整页面。只处理占位符，页面里手写、需要脚本操作的 `<svg>` 原样保留。讲稿、文章、说明页会先挑 2–5 个核心关系，再按关系选图型（四象限、三方关系、时序、分层架构、反馈闭环等，规则见 `server/svgRules.ts`）。
+  - **关系图分步阅读**：正文 diagram 和 A2UI figure 支持可选 `views`，共用布局，可切换焦点和全貌。静态 SVG 附步骤说明。见 [示例和截图](docs/TASTE_SYSTEM_DESIGN.md)。
   - **关系图自动排版**：框和连线组成的图（架构、流程、分层、闭环），模型只给分区、节点和关系（`diagram`），坐标、走线、标签位置和图例由 `src/shared/diagramLayout.ts` 计算，保证框不重叠、线不穿框。svg 格式、html 的 `svgs`、正文 ` ```diagram ` 代码块三处都能用。
   - **按内容选图型**：聊天、图片产物、分章长文与 Pi 讲稿的配图可用时间线、对照表、逐项检查、循环图和关系图，由 `src/shared/figureLayout.ts` 统一排版，框宽和画布随文字收缩、同类框等宽；分章写作会参考前面各章用过的图型，避免每章一个样。每章 0–2 张，插在所解释的段落后面，不固定在章末。
   - **正文里的 ` ```svg ` 代码块**：聊天回答和 Markdown 预览会把它画成图（先按同一份白名单重建，再用 `<img>` 显示，可切换查看源码）；不合格时显示原因和源码。Markdown 产物里画不出来的块会作为警告退给模型；其他 Markdown 阅读器可能只显示源码。
@@ -159,7 +163,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
 - **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或对话中识别后一键保存（`POST /api/cognition/memories/detect` 只识别不写库，`POST /api/cognition/memories/commit` 保存用户确认的内容）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。每条回答完成后，界面用轻量模型在后台判断这一轮有没有值得长期记的内容（每轮多一次轻量模型调用）：有才在回答下方显示大脑图标，悬停可看要记的内容，点击保存。识别接口返回 `outcome`：`found` / `nothing_to_save` / `parse_failed`（模型输出为空或无法解析，服务端自动重试一次）。「请记住…」「以后按…」这类请求由路由层确定性升到 Native，避免 Direct 只口头答应却没保存。
 - **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与词典 > 人设与准则」人工批准后生效。
-- **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，支持从 A/B 对比偏好自动提炼规则（提示词带上已启用规范、要求只提炼新偏好；落库前再与已启用规范做字符二元组相似度去重，近乎复述的不新增，接口返回 `skipped`），并注入 DAG 终审节点与 G-UI 桌面设计器质检闭环。稳定提示头最多带 8 条 Taste 规范，超过时手写 / 内置规范优先于 A/B 自动提炼的，同一维度最多 3 条，剩余名额再按权重补满（避免自动提炼的同类规则把内置规范挤出头部）；终审质检仍用全部已启用规范；设置页「输出品味」会标出哪些已生效的规范没进头部。
+- **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，A/B 对比页可主动提交脱敏摘要。采用回答和单次修改不会更新规则。在「输出品味」复核适用词和反例词后，每次最多匹配一条任务偏好。稳定提示头最多带 8 条，手写和内置规范优先，终审只检查当前适用的规范。见 [Taste 设计](docs/TASTE_SYSTEM_DESIGN.md)。
 
 ## 系统架构概览
 
@@ -369,6 +373,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── editorialImages.ts     # PPTX 图片与 SVG 备用图处理
 │   ├── pptxRequest.ts         # PPTX 页数、品牌与原稿页要求识别
 │   ├── pptxPdfSources.ts      # 从选定 PDF 页提取指标与 Logo
+│   ├── operationsExamples.ts  # 制造运营选图示例，供桌面、会话与章节配图复用
 │   ├── svgRules.ts            # 概念图选图与画法规则（注入技能与系统提示）
 │   └── svgSanitize.ts         # SVG 的服务端处理：嵌入 HTML、净化 data URI、检查 Markdown 代码块
 ├── tests/                     # node:test 测试（路由/任务/Pi/沙箱/网关/工作桌面/World 协议/会议/评测）
@@ -460,6 +465,8 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── AB_EVALUATION.md                   # 对比评测契约
     ├── CHAT_DEPLOYMENT_TESTS.md           # 普通会话集成测试要求
     ├── EDITORIAL_DECK.md                  # PPTX 生成格式与 PDF 依赖
+    ├── TASTE_OPERATIONS_CASES.md          # 制造运营 A2UI 与 SVG 对照案例
+    ├── TASTE_SYSTEM_DESIGN.md             # Taste 系统设计提案与分阶段验收
     ├── A2UI_CHARTS_GUIDE.md               # 26 类 A2UI 制造运营与精益分析图表、5 类分析预设与统一统计口径指南
     ├── A2UI_SCENARIO_GUIDE.md             # A2UI scenario 组件：班次产能与人员配置试算（shift_capacity）的数据契约与计算规则
     ├── SCENARIO_SNAPSHOT_CONTRACT.md      # 试算快照契约：快照是事实不是模型的产物；会话与桌面两条输入通道、世界一侧的要求
@@ -513,13 +520,14 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`PUT /api/world/:worldId/single-line`（`{line}` 确认 / `{line:null}` 撤销，受部署锁约束）、`POST /api/world/:worldId/test`、`GET /api/world/call-metrics`、`GET /api/world/shift-window`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/status`（传 `docIds`、`workbookId`，返回服务端已失效的 `missing`；`/api/chat/stream` 遇到失效附件返回 409）、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
 - **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`（明细可用 `?traceId=...` 查询）、`GET /api/routing/report`、`GET /api/routing/export`、`POST /api/routing/feedback`
-- **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」；数据文件读不出来时多带 `loadError`，写接口报错）、`POST /api/cognition/memories`、`PATCH/DELETE /api/cognition/memories/:id`、`POST /api/cognition/memories/:id/resolve`、`POST /api/cognition/memories/detect|commit`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST /api/cognition/taste`、`PATCH/DELETE /api/cognition/taste/:id`、`POST /api/cognition/taste/from-compare`、`POST /api/meeting/preprocess`、`GET /api/meeting/glossary`、`POST /api/meeting/glossary/entries`、`PATCH/DELETE /api/meeting/glossary/entries/:id`、`POST /api/meeting/glossary/entries/:id/confirm|move`、`POST /api/meeting/glossary/customers`、`PATCH/DELETE /api/meeting/glossary/customers/:id`
+- **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是无任务条件时稳定提示头里的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」；数据文件读不出来时多带 `loadError`，写接口报错）、`POST /api/cognition/memories`、`PATCH/DELETE /api/cognition/memories/:id`、`POST /api/cognition/memories/:id/resolve`、`POST /api/cognition/memories/detect|commit`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST /api/cognition/taste`、`PATCH/DELETE /api/cognition/taste/:id`、`POST /api/cognition/taste/from-compare`、`POST /api/cognition/taste/candidates/:id/decide`、`POST /api/meeting/preprocess`、`GET /api/meeting/glossary`、`POST /api/meeting/glossary/entries`、`PATCH/DELETE /api/meeting/glossary/entries/:id`、`POST /api/meeting/glossary/entries/:id/confirm|move`、`POST /api/meeting/glossary/customers`、`PATCH/DELETE /api/meeting/glossary/customers/:id`
 - **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET /api/skills`、`PUT/PATCH/DELETE /api/skills/:id`、`POST /api/skills/install|import-sh|create-and-test|dedupe`、`GET /api/tools`、`PUT/PATCH/DELETE /api/tools/:id`
 
 ---
 
 ## 延伸阅读与架构文档索引
 
+- [Taste 系统设计提案](docs/TASTE_SYSTEM_DESIGN.md) —— A2UI 信息取舍、SVG 分步聚焦和效果评测。
 - **[`docs/DESIGN_CHARTER.md`](docs/DESIGN_CHARTER.md)**（**总纲**）：设计宪章，一页写清已落实的设计原则、理由与细则出处；其余设计文档都是它的展开。
 
 ### 1. 制造工作桌面（G-UI）与安全边界

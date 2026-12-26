@@ -653,7 +653,7 @@ export function DesktopFloatingChat({
               </div>
             </div>
           ) : (
-            activeDesktopSession.messages.map((m) => (
+            activeDesktopSession.messages.map((m, index) => (
               <div key={m.id} className={m.role === 'user' ? 'flex justify-end' : 'space-y-1.5'}>
                 {m.role === 'user' ? (
                   <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-slate-900 text-white px-3.5 py-2 text-[13px] leading-relaxed whitespace-pre-wrap">
@@ -683,6 +683,7 @@ export function DesktopFloatingChat({
                     )}
                     {(m.content || (m.surfaces && m.surfaces.length > 0)) && (
                       <A2UIRichMessageBody
+                        request={activeDesktopSession.messages[index - 1]?.role === 'user' ? activeDesktopSession.messages[index - 1].content : undefined}
                         content={m.content || ''}
                         surfaces={m.surfaces}
                         isStreaming={Boolean(m.isStreaming)}

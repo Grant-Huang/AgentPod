@@ -69,6 +69,7 @@ import {
   deleteMemoryEntry,
   deleteTasteRule,
   distillTasteFromCompareWithLLM,
+  reviewTasteCandidate,
   detectMemoryCandidatesWithLLM,
   saveMemoryCandidates,
   getCognitionSnapshot,
@@ -805,6 +806,15 @@ export function registerApiRoutes(app: express.Router): void {
     res.json({ ok: true, snapshot: getCognitionSnapshot() });
   });
 
+  app.post('/api/cognition/taste/candidates/:id/decide', (req, res) => {
+    try {
+      reviewTasteCandidate(req.params.id, req.body?.decision, req.body?.include, req.body?.exclude);
+      res.json({ snapshot: getCognitionSnapshot() });
+    } catch (err) {
+      res.status(400).json({ error: err instanceof Error ? err.message : '复核失败' });
+    }
+  });
+
   app.post('/api/cognition/taste/from-compare', async (req, res) => {
     try {
       const winner = req.body?.winner === 'b' ? 'b' : 'a';
@@ -817,7 +827,7 @@ export function registerApiRoutes(app: express.Router): void {
       const loserModel =
         typeof req.body?.loserModel === 'string' ? req.body.loserModel : undefined;
       const endpoint = req.body?.settings?.lightweight || DEFAULT_GATEWAY_SETTINGS.lightweight;
-      if (!userPrompt || !winnerExcerpt) {
+      if (!['a', 'b'].includes(req.body?.winner) || !userPrompt || !winnerExcerpt || !loserExcerpt) {
         res.status(400).json({ error: '缺少对比内容，无法提炼品味规范。' });
         return;
       }

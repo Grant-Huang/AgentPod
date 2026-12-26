@@ -62,7 +62,7 @@ export async function runDirect(params: {
   const { prompt, history, rollingSummary, settings, tables, docs, allowRoute, emit, startedAt } = params;
 
   // 按行取、不在句子中间切开；手写 / 内置规范优先（见 buildDirectHeader）
-  const header = buildDirectHeader(HEADER_CHARS);
+  const header = buildDirectHeader(HEADER_CHARS, prompt);
   const summarySection = rollingSummary?.trim()
     ? `【更早对话滚动摘要】\n${rollingSummary.trim()}`
     : '';

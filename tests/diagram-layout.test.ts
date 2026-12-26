@@ -4,6 +4,12 @@
  * 要守住的是几何不变量，而不是某张图的具体坐标：框不重叠、线不穿框、标签不互相盖住也不盖住框。
  * 用固定种子的随机图大量检验；坐标从输出的 SVG 里读，不依赖排版内部状态。
  */
+import { parseDiagramSpec, prepareDiagram } from '../src/shared/diagramLayout.ts';
+import { toFigureComponent } from '../src/shared/a2uiFigure.ts';
+
+import { createRequire } from 'node:module';
+import { build } from 'esbuild';
+import { parseChapterFigure } from '../server/exec/chapterFigure.ts';
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import { createArtifactFile } from '../server/artifacts.ts';
@@ -143,4 +149,107 @@ describe('接入产物', () => {
     assert.deepEqual(checkMarkdownSvgs('```diagram\n' + JSON.stringify(spec) + '\n```'), []);
     assert.match(checkMarkdownSvgs('```diagram\n{"zones":[]}\n```')[0], /第 1 个图示代码块（diagram）：zones 为空/);
   });
+});
+
+const story = {
+  ...spec,
+  edges: [...spec.edges, spec.edges[0], { from: 'a', to: 'b', kind: 'optional', label: '复核' }],
+  views: [
+    { title: '输入', focusNodes: ['a'], focusEdges: [0] },
+    { title: '重复边', focusEdges: [5] },
+    { title: '复核', focusEdges: [6], note: '比较可选分支。' },
+    { title: '反馈', focusEdges: [4], note: '结果重新进入下一次判断。' },
+  ],
+};
+
+describe('关系图分步阅读', () => {
+  it('平行边按原数组索引定位，重复边丢弃，A2UI 往返后目标稳定', () => {
+    const parsed = parseDiagramSpec(story);
+    assert.deepEqual(parsed.views?.map(v => v.focusEdges), [[0], [5], [4]]);
+    const card = toFigureComponent({ figure: story }, 'demo');
+    assert.equal(card.kind, 'figure');
+    assert.deepEqual(parseDiagramSpec(JSON.stringify(card.figure)), parsed);
+    const paint = prepareDiagram(parsed);
+    const overview = paint();
+    for (const view of parsed.views!) {
+      const svg = paint(view);
+      assert.deepEqual(geometry(svg), geometry(overview));
+      assert.equal(svg.match(/viewBox="[^"]+"/)?.[0], overview.match(/viewBox="[^"]+"/)?.[0]);
+      assert.deepEqual(sanitizeSvg(svg).warnings, []);
+      const lines = [...svg.matchAll(/<path d="M[^"]+" fill="none"[^>]+marker-end="url\(#arrow-([^)]*)\)"/g)];
+      const selected = lines[view.focusEdges[0]];
+      assert.equal(selected[1], parsed.edges[view.focusEdges[0]].kind);
+      assert.match(selected[0], /stroke-width="3/);
+      assert.match(svg, /opacity="0.32"/);
+    }
+    assert.equal(paint(), overview);
+  });
+
+  it('无效引用、空焦点和重复步骤降级，图本身仍执行严格校验', () => {
+    const invalid = [{ title: '坏', focusNodes: ['missing'] }, { title: '越界', focusEdges: [99] },
+      { title: '空' }, { title: '串', focusEdges: ['0'] }, { title: '混合', focusNodes: ['a'], focusEdges: [-1] }];
+    assert.equal(figureToSvg({ ...spec, views: invalid }), figureToSvg(spec));
+    assert.throws(() => parseDiagramSpec({ ...story, zones: [...spec.zones, spec.zones[0]] }), SvgRejectedError);
+    assert.equal(parseDiagramSpec({ ...spec, views: [story.views[0], story.views[0]] }).views?.length, 1);
+    const long = parseDiagramSpec({ ...spec, views: Array.from({ length: 9 }, (_, i) =>
+      ({ title: i + '工序'.repeat(24), note: '这是很长的中文注释'.repeat(30), focusNodes: ['a'] })) });
+    assert.equal(long.views?.length, 6);
+    assert.equal(long.views?.[0].title.length, 20);
+    assert.equal(long.views?.[0].note.length, 100);
+    assert.deepEqual(sanitizeSvg(figureToSvg(long)).warnings, []);
+  });
+
+  it('静态交付保留全图和经过转义的说明，步骤不可注入脚本', () => {
+    const input = { ...spec, views: [{ title: '说明', note: '<script>danger()</script>', focusNodes: ['b'] }] };
+    const svg = sanitizeSvg(figureToSvg(input)).svg;
+    assert.match(svg, /说明/);
+    assert.doesNotMatch(svg, /<script|opacity="0.32"/);
+    assert.deepEqual(geometry(svg), geometry(sanitizeSvg(figureToSvg(spec)).svg));
+  });
+});
+
+it('分步说明也必须通过章节数字核对', () => {
+  const diagram = { ...spec, views: [{ title: '输入', focusNodes: ['a'], note: '投入 123 件' }] };
+  assert.throws(() => parseChapterFigure(diagram, '本章只讲流程'), /123/);
+  assert.doesNotThrow(() => parseChapterFigure(diagram, '本章投入 123 件'));
+});
+
+it('窄屏键盘切换、恢复全貌与新图重置（Chromium）', async t => {
+  let browser;
+  try {
+    browser = await createRequire(import.meta.url)('playwright').chromium.launch();
+  } catch {
+    return t.skip('缺少 Playwright 或 Chromium');
+  }
+  try {
+    const bundle = await build({
+      bundle: true, write: false, define: { 'process.env.NODE_ENV': '"production"' },
+      stdin: { loader: 'tsx', resolveDir: process.cwd(), contents: `
+        import React from 'react';
+        import { createRoot } from 'react-dom/client';
+        import { SvgBlock } from './src/components/SvgBlock';
+        const root = createRoot(document.getElementById('root'));
+        const spec = ${JSON.stringify(story)};
+        window.draw = title => root.render(<SvgBlock lang="diagram" code={JSON.stringify({...spec, title})}/>);
+        window.draw(spec.title);
+      ` },
+    });
+    const page = await browser.newPage({ viewport: { width: 360, height: 640 } });
+    page.setDefaultTimeout(5000);
+    await page.setContent('<div id="root"></div>');
+    await page.addScriptTag({ content: bundle.outputFiles[0].text });
+    const button = (name: string) => page.getByRole('button', { name });
+    const image = page.locator('img');
+    const before = await image.getAttribute('src');
+    await button('复核').press('Enter');
+    await page.getByText('比较可选分支。').waitFor();
+    assert.notEqual(await image.getAttribute('src'), before);
+    await button('原始尺寸').click();
+    await button('全貌').press('Space');
+    assert.equal(await image.getAttribute('src'), before);
+    await button('反馈').click();
+    await page.evaluate('window.draw("新图")');
+    await button('原始尺寸').waitFor();
+    assert.equal(await button('全貌').getAttribute('aria-pressed'), 'true');
+  } finally { await browser.close(); }
 });

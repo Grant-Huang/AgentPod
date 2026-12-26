@@ -1,0 +1,20 @@
+{
+  "model": "Qwen3-0.6B-Q4_K_M",
+  "outputs": [
+    {
+      "id": "desktop",
+      "question": "二号线夜班还在生产，交班桌面要让班长看出哪小时落后最多。每小时产量（件）来自 worldId=mes、operationId=shift 的 data.items，样本如下。[{\"小时\":\"22时\",\"目标\":80,\"完成\":79},{\"小时\":\"23时\",\"目标\":90,\"完成\":61},{\"小时\":\"00时\",\"目标\":70,\"完成\":67}]",
+      "text": "\n\n{\n  \"reply\": \"交班桌面展示二号线各时段产量，班长可直观对比落后情况。每小时产量数据来自 worldId=mes、operationId=shift 的 data.items，样本显示22时产量80，23时61，00时70。若需分析滞后时段，可查看趋势图。\",\n  \"spec\": {\n    \"goal\": \"让班长直观对比二号线各时段产量落后情况\",\n    \"sections\": [\n      {\n        \"worldId\": \"mes\",\n        \"operationId\": \"shift\",\n        \"reason\": \"支持该区块和指标\",\n        \"arguments\": {}\n      }\n    ],\n    \"metrics\": [\n      {\n        \"label\": \"产量\",\n        \"type\": \"number\",\n        \"unit\": \"件\",\n        \"derived\": false\n      }\n    ],\n    \"bindings\": [\n      {\n        \"worldId\": \"mes\",\n        \"operationId\": \"shift\",\n        \"reason\": \"支持该区块和指标\"\n      }\n    ],\n    \"blocks\": [],\n    \"dataGaps\": [],\n    \"questions\": [\n      {\n        \"text\": \"没有候选项时必填：一句可直接照着写的回答，如「需求 400 件，净可用 900 分钟」\",\n        \"decisive\": false,\n        \"example\": \"需求 400 件，净可用 900 分钟\"\n      }\n    ],\n    \"assumptions\": [\n      \"用户能提供交班时间窗口\"\n    ]\n  }\n}"
+    },
+    {
+      "id": "a2ui",
+      "question": "二号线夜班截至零点，停机先查哪类？按损失时间排名，图上给出答案，不附表。SQL 已按分钟降序汇总，返回单个 A2UI chart 组件 JSON，沿用查询结果无需重复 data。[{\"原因\":\"换模\",\"时长\":36,\"次数\":2},{\"原因\":\"缺料\",\"时长\":15,\"次数\":5},{\"原因\":\"待检\",\"时长\":9,\"次数\":1}]",
+      "text": "\n\n```json\n{\n  \"chartType\": \"horizontal_bar\",\n  \"title\": \"停机原因按损失时间排序\",\n  \"data\": [\n    {\n      \"原因\": \"换模\",\n      \"时长\": 36,\n      \"次数\": 2\n    },\n    {\n      \"原因\": \"缺料\",\n      \"时长\": 15,\n      \"次数\": 5\n    },\n    {\n      \"原因\": \"待检\",\n      \"时长\": 9,\n      \"次数\": 1\n    }\n  ]\n}\n```"
+    },
+    {
+      "id": "svg",
+      "question": "工艺规定焊接后试压，不合格退回焊接，复检合格才可入库。给新员工分步图示返修后能否直接入库。只返回 diagram 的 JSON 对象。",
+      "text": "\n\n```json\n{\n  \"type\": \"relation\",\n  \"title\": \"返工与复检\",\n  \"zones\": [\n    {\n      \"id\": \"z\",\n      \"title\": \"工序\",\n      \"nodes\": [\n        {\n          \"id\": \"a\",\n          \"title\": \"上游\",\n          \"nodes\": [\n            {\n              \"id\": \"b\",\n              \"title\": \"检查点\",\n              \"edges\": [\n                {\n                  \"from\": \"b\",\n                  \"to\": \"a\",\n                  \"label\": \"返工\",\n                  \"kind\": \"feedback\"\n                }\n              ]\n            }\n          ]\n        },\n        {\n          \"id\": \"b\",\n          \"title\": \"检查点\",\n          \"nodes\": [\n            {\n              \"id\": \"c\",\n              \"title\": \"下游\",\n              \"edges\": [\n                {\n                  \"from\": \"c\",\n                  \"to\": \"b\",\n                  \"label\": \"合格\",\n                  \"kind\": \"main\"\n                }\n              ]\n            }\n          ]\n        }\n      ]\n    }\n  ]\n}\n```"
+    }
+  ]
+}

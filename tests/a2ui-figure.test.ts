@@ -88,3 +88,91 @@ it('键名多了冒号或空格时仍认得，重复的图只留有标题的那�
   assert.equal(run([messy, other]).length, 2);
   assert.equal(run([messy, { ...copy, title: '另一张' }]).length, 2);
 });
+
+const { A2UIRichMessageBody } = await import('../src/components/A2UISurfaceRenderer.tsx');
+const main = { id: 'a', kind: 'insight', role: 'primary', title: '班次判断', summary: '完成计划' };
+const detail = { id: 'b', kind: 'table', role: 'detail', title: '工单记录', columns: ['订单'], rows: [{ 订单: 'WO-1' }] };
+function renderBoard(input: unknown[], inline = false, request = '分析进度') {
+  const components = normalizeA2UIComponents(input, [], []);
+  return renderToStaticMarkup(React.createElement(A2UIRichMessageBody, {
+    request,
+    content: inline ? '```a2ui\n' + JSON.stringify({ components: input }) + '\n```' : '',
+    surfaces: inline ? [] : [{ surfaceId: 's', components }],
+  }));
+}
+
+for (const inline of [false, true]) {
+  const pathName = inline ? '正文' : '工具';
+  it(pathName + '：主项在前，普通表按需查看，明确要明细或无提问上下文时常显', () => {
+    const html = renderBoard([detail, main], inline);
+    assert.match(renderBoard([main, detail], inline, '不需要明细，给概览'), /<details/);
+    assert.match(html, /data-primary="true"/);
+    assert.match(html, /text-base sm:text-lg">班次判断/);
+    assert.match(html, /班次判断[\s\S]*<details[\s\S]*查看工单记录（1 行）[\s\S]*WO-1/);
+    for (const request of ['', '请逐条列出', '核对每张订单', '不要图表，只看每一张订单', '同时附上明细', 'show all rows', '给出原始数据']) {
+      assert.doesNotMatch(renderBoard([main, detail], inline, request), /<details/);
+    }
+  });
+
+  it(pathName + '：异常、限制、未完整数据与联动表不能被 detail 隐藏', () => {
+    for (const patch of [
+      ...['班次未结束', '归属不明', '未归属'].map(备注 => ({ columns: ['备注'], rows: [{ 备注 }] })),
+      { rows: [...detail.rows, { 订单: '停机故障' }] }, { title: '风险工单' }, { rows: [{ 订单: null }] },
+      { severity: 'critical' }, { linked: true }, { totalRows: 45 }, { partialNote: '只读取首批' }, { meta: { coverage: 'partial' } },
+    ]) assert.doesNotMatch(renderBoard([main, { ...detail, ...patch }], inline), /<details/, JSON.stringify(patch));
+    const html = renderBoard([main, { ...detail, partialNote: '只读取首批' }, { ...main, id: 'c', role: 'detail', tone: 'warning', summary: '尚未结束' }], inline);
+    assert.match(html, /只读取首批/);
+    assert.match(html, /尚未结束/);
+    assert.doesNotMatch(html, /<details/);
+  });
+
+  it(pathName + '：主项缺失、冲突及嵌套联动布局保持可见', () => {
+    for (const group of [[detail], [detail, main, { ...main, id: 'x' }],
+      [{ kind: 'composite', layout: 'master_detail', linkField: '订单', children: [main, detail] }]]) {
+      const html = renderBoard(group, inline);
+      assert.match(html, /WO-1/);
+      assert.doesNotMatch(html, /<details/);
+    }
+  });
+}
+it('主图被去重时不折叠，主图保留时独占整行', () => {
+  const chart = { kind: 'chart', xKey: 'x', chartType: 'bar', layout: 'half', data: [{ x: 'A', y: 2 }] };
+  const removed = renderBoard([{ ...chart, title: '已有图' }, { ...chart, role: 'primary' }, detail]);
+  assert.doesNotMatch(removed, /<details/);
+  const kept = renderBoard([{ ...chart, role: 'primary' }, { ...chart, title: '另一图', data: [{ x: 'B', y: 4 }] }, detail]);
+  assert.match(kept, /md:col-span-12" data-primary="true"/);
+  assert.match(kept, /height:300px/);
+  assert.equal(kept.match(/height:300px/g)?.length, 1);
+});
+
+it('超过展示上限的表格不折叠，标明已展示行数和真实返回行数', () => {
+  const html = renderBoard([main, { ...detail, rows: Array.from({ length: 51 }, (_, 订单) => ({ 订单 })) }]);
+  assert.doesNotMatch(html, /<details/);
+  assert.match(html, /仅展示前 50 \/ 51 行/);
+});
+
+it('组合内部同样保留附表的关键限制，逐单核对请求保持可见', () => {
+  for (const inline of [false, true]) {
+    const html = renderBoard([{ kind: 'composite', children: [main, { ...detail, meta: { error: '来源受限', truncated: true } }] }], inline);
+    assert.match(html, /来源受限 · 数据已截断/);
+    assert.doesNotMatch(html, /<details/);
+    assert.doesNotMatch(renderBoard([main, detail], inline, '展示每张工单'), /<details/);
+  }
+});
+
+it('正文和看板复用同一张全貌；无效步骤、未完成 JSON 与原始 SVG 不生成步骤控件', () => {
+  const figure = { zones: [{ id: 'line', title: '工序', nodes: [{ id: 'a', title: '加工' }, { id: 'b', title: '检测' }] }],
+    edges: [{ from: 'a', to: 'b' }], views: [{ title: '先看加工', focusEdges: [0], note: '尚未确认原因' }] };
+  const render = (code: string, lang = 'diagram', isStreaming = false) =>
+    renderToStaticMarkup(React.createElement(InlineVisualCodeBlock, { lang, code, isStreaming }));
+  const chat = render(JSON.stringify(figure));
+  const card = renderBoard([main, { kind: 'figure', figure }]);
+  assert.match(card, /先看加工/);
+  assert.match(chat, /全貌/);
+  assert.equal(chat.match(/src="(data:image[^"]+)/)?.[1], card.match(/src="(data:image[^"]+)/)?.[1]);
+  assert.doesNotMatch(render(JSON.stringify({ ...figure, views: [{ title: 'bad', focusEdges: [42] }] })), /图示阅读步骤/);
+  assert.match(render('{"zones":[', 'diagram', true), /正在绘制/);
+  const bad = render('<svg viewBox="0 0 20 20"><script>alert(1)</script></svg>', 'svg');
+  assert.match(bad, /svg-failed-hint/);
+  assert.doesNotMatch(bad, /图示阅读步骤|<script>/);
+});

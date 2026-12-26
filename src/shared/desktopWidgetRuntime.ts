@@ -14,6 +14,7 @@
  *  - 统计引擎直接注入 `createA2UIStatsEngine()`（来自 `src/shared/a2uiStatsCore.js`），
  *    确保与主对话/报告渲染器统计口径 100% 一致（零漂移）。
  */
+import { tableHasConstraints, tableNeedsAttention, tableNotice } from './a2uiPresentation.ts';
 import { createA2UIStatsEngine } from './a2uiStatsCore.js';
 import { createShiftCapacityEngine } from './scenarioShiftCapacityCore.js';
 import { createShiftCapacityViews } from './scenarioShiftCapacityViews.js';
@@ -32,6 +33,9 @@ const EMBEDDED_FONTS_JSON = JSON.stringify(A2UI_FONTS);
 export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
   '(function(){\n' +
   '  if (!window.AgentPodDesktop) return;\n' +
+  '  var tableNotice = (' + tableNotice.toString().replace(/<\/script/gi, '<\\/script') + ');\n' +
+  '  var tableHasConstraints = (' + tableHasConstraints.toString().replace(/<\/script/gi, '<\\/script') + ');\n' +
+  '  var needsAttention = (' + tableNeedsAttention.toString().replace(/<\/script/gi, '<\\/script') + ');\n' +
   '  var __stats = (' + EMBEDDED_STATS_FACTORY + ')();\n' +
   '  var __cap = (' + EMBEDDED_SCENARIO_ENGINE + ')();\n' +
   '  var __scv = (' + EMBEDDED_SCENARIO_VIEWS + ')();\n' +
@@ -115,6 +119,15 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       '.apw-kpi-spark{margin-left:auto;align-self:center;}',
       '.apw-tone-positive{color:#15803d;}.apw-tone-warning{color:#b45309;}.apw-tone-negative{color:#b91c1c;}.apw-tone-neutral{color:#64748b;}',
       '.apw-tbl-wrap{overflow-x:auto;}',
+      '.apw-tbl-preview{min-height:0;}',
+      '.apw-tbl-preview .apw-hdr{border:0;}',
+      '.apw-tbl-preview:not(.apw-evidence) .apw-tbl-scroll{display:none;}',
+      '.apw-tbl-preview.apw-evidence thead,.apw-tbl-preview.apw-evidence tbody tr:not(:first-child){display:none;}',
+      '.apw-tbl-preview.apw-evidence td{font-size:11px;white-space:nowrap;color:#475569;}',
+      '.apw-tbl-preview.apw-evidence td:before{content:attr(data-label) " ";color:#64748b;}',
+      '.apw-tbl-preview.apw-evidence td:first-child:before{content:"首条 · " attr(data-label) " ";}',
+      '.apw-table-toggle{font:inherit;font-size:12px;color:#1d4ed8;cursor:pointer;white-space:nowrap;background:none;border:0;padding:4px 6px;}',
+      '.apw-table-toggle:hover{text-decoration:underline;}',
       '.apw-tbl-scroll{max-height:320px;overflow:auto;}',
       '.apw-tbl-scroll thead th{position:sticky;top:0;z-index:1;border-bottom:0;box-shadow:inset 0 -1px 0 #e2e8f0;}',
       '.apw-tbl-note{padding:4px 10px;border-top:1px solid #f1f5f9;font-size:11px;color:#64748b;}',
@@ -140,6 +153,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       '.apw-andon-tile{border-radius:8px;padding:6px 10px;border:1px solid #e2e8f0;}',
       '.apw-andon-good{background:#f0fdf4;border-color:#bbf7d0;color:#14532d;}',
       '.apw-andon-warn{background:#fffbeb;border-color:#fde68a;color:#92400e;}',
+      '.apw-alert-mark{float:right;display:grid;place-items:center;width:20px;height:20px;border-radius:50%;background:#b91c1c;color:white;font:bold 14px/1 sans-serif;}',
       '.apw-andon-critical{background:#fef2f2;border-color:#fecaca;color:#991b1b;}',
       '.apw-andon-info{background:#eff6ff;border-color:#bfdbfe;color:#1e3a8a;}',
       '.apw-andon-unknown{background:#f8fafc;border:1px dashed #94a3b8;color:#475569;}',
@@ -551,7 +565,6 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var list = rows.map(function(r, idx) {
         return { label: String(r[xKey] || ('#' + (idx + 1))), val: toFinite(r[s0.dataKey]) || 0 };
       });
-      if (t === 'horizontal_bar') list.sort(function(a, b) { return b.val - a.val; });
       var maxV = Math.max.apply(null, list.map(function(x) { return x.val; }).concat([1]));
       var minV = t === 'horizontal_bar' ? Math.min.apply(null, list.map(function(x) { return x.val; }).concat([0])) : 0;
       var valTexts = list.map(function(item, i) {
@@ -572,7 +585,13 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         elems.push('<rect x="' + bx.toFixed(1) + '" y="' + (y + 3) + '" width="' + bw.toFixed(1) + '" height="17" rx="3" fill="' + esc(PALETTE[t === 'funnel' ? i % PALETTE.length : 0]) + '" fill-opacity="0.88"><title>' + esc(item.label + ': ' + valTexts[i]) + '</title></rect>');
         elems.push('<text x="' + (Math.max(bx + bw, zeroX) + 6).toFixed(1) + '" y="' + (y + 15) + '" font-size="11" fill="#0f172a" font-weight="600">' + esc(valTexts[i]) + '</text>');
       });
-      return { svg: '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + svgH + '">' + elems.join('') + '</svg>' };
+      var bars = '<svg class="apw-svg" viewBox="0 0 ' + W + ' ' + svgH + '">' + elems.join('') + '</svg>';
+      if (t === 'horizontal_bar' && list.length > 12) {
+        var peak = list.reduce(function(a, b) { return b.val > a.val ? b : a; });
+        return { info: '<span>共 ' + list.length + ' 项' + (peak.val > 0 ? ' · 最大项 ' + esc(peak.label + '（' + fmtNum(peak.val) + unit + '）') : '') + '</span>',
+          html: '<div tabindex="0" role="region" aria-label="横条图" style="max-height:320px;overflow:auto">' + bars + '</div>' };
+      }
+      return { svg: bars };
     }
 
     if (t === 'pie') {
@@ -1105,7 +1124,13 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
   var MFG_TYPES = { pareto:1, waterfall:1, spc_control:1, heatmap:1, gauge:1, yamazumi:1, histogram:1, dumbbell:1, boxplot:1, quadrant:1, gantt:1, treemap:1, tornado:1, vsm:1, andon:1, sankey:1 };
   function drawChart(cfg) {
     var out = cfg.preset && cfg.presetStatus === 'ok' ? renderPresetChart(cfg) : null;
-    return out || (MFG_TYPES[cfg.chartType] ? renderManufacturingChart(cfg) : renderCartesianChart(cfg));
+    if (out) return out;
+    var result = MFG_TYPES[cfg.chartType] ? renderManufacturingChart(cfg) : renderCartesianChart(cfg);
+    if (cfg.chartType === 'line' && !cfg.meta.truncatedForDisplay) {
+      var gap = __stats.productionGap(cfg.data, cfg.xKey, cfg.series.map(function (s) { return s.dataKey; }), cfg.meta.unit || cfg.thresholds.unit);
+      if (gap) result.info = '<strong>' + esc(gap) + '</strong>';
+    }
+    return result;
   }
   function chartBody(out) { return (out.svg || out.html || '') + (out.legend || ''); }
 
@@ -1369,13 +1394,31 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
       var total = Math.max(rows.length, toFinite(comp.totalRows) || 0);
       var listed = Math.min(rows.length, MAX_ROWS);
       // partialNote 由必需区块运行时按读取结果给出：来源还有更多时，已读取的行数不能写成“共”
-      var partial = typeof comp.partialNote === 'string' ? comp.partialNote : '';
-      var noteText = [total > listed ? (partial ? '表格只列出前 ' + listed + ' 行' : '共 ' + total + ' 行，仅显示前 ' + listed + ' 行') : '', partial].filter(Boolean).join(' · 本次读取：');
-      var tbl = '<div class="apw-card">' + (comp.title ? '<div class="apw-hdr"><div class="apw-title">' + esc(comp.title) + '</div></div>' : '') +
-        '<div class="apw-tbl-wrap apw-tbl-scroll"' + (rows.length > 10 ? ' tabindex="0" role="region" aria-label="' + esc(comp.title || '明细表') + '"' : '') + '><table class="apw-tbl"><thead><tr>' + cols.map(function(c) { return '<th' + c.cls + '>' + esc(c.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
-        rows.slice(0, MAX_ROWS).map(function(r) { return '<tr>' + cols.map(function(c) { return '<td' + c.cls + '>' + esc(tableCell(r, c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
+      var partial = tableNotice(comp);
+      var noteText = [total > listed ? (partial ? '表格只列出前 ' + listed + ' 行' : '共 ' + total + ' 行，仅显示前 ' + listed + ' 行') : '', partial].filter(Boolean).join(comp.partialNote ? ' · 本次读取：' : ' · ');
+      // 普通批量表只留入口。必需区块的附表保留首条带字段名的核验证据。
+      var preview = listed > 8 && total === listed && !window.__AP_KEEP_TABLES_OPEN__ &&
+        (!comp.role || comp.role === 'detail') &&
+        !comp.linked && !tableHasConstraints(comp, partial) &&
+        !needsAttention([comp.title, comp.blockLabel, comp.subtitle].concat(cols.map(function(c) { return c.label; })).join(' '),
+          cols.map(function(c) { return c.key; }), rows);
+      var evidence = preview && Boolean(comp.blockLabel);
+      var toggle = preview ? '<button type="button" class="apw-table-toggle" aria-expanded="false">展开表格（' + listed + ' 行）</button>' : '';
+      var tbl = '<div class="apw-card' + (preview ? ' apw-tbl-preview' : '') + (evidence ? ' apw-evidence' : '') + '">' +
+        (comp.title || toggle ? '<div class="apw-hdr"><div class="apw-title">' + esc(comp.title || '明细') + '</div>' + toggle + '</div>' : '') +
+        '<div class="apw-tbl-wrap apw-tbl-scroll"' + (preview || rows.length > 10 ? ' tabindex="0" role="region" aria-label="' + esc(comp.title || '明细表') + '"' : '') + '><table class="apw-tbl"><thead><tr>' + cols.map(function(c) { return '<th' + c.cls + '>' + esc(c.label) + '</th>'; }).join('') + '</tr></thead><tbody>' +
+        rows.slice(0, MAX_ROWS).map(function(r, i) { return '<tr>' + cols.map(function(c) { return '<td' + c.cls + (evidence && !i ? ' data-label="' + esc(c.label) + '"' : '') + '>' + esc(tableCell(r, c)) + '</td>'; }).join('') + '</tr>'; }).join('') +
         '</tbody></table></div>' + (noteText ? '<div class="apw-tbl-note' + (partial ? ' apw-tbl-partial' : '') + '">' + esc(noteText) + '</div>' : '') + '</div>';
       el.innerHTML = tbl;
+      if (preview && el.querySelector) {
+        var button = el.querySelector('.apw-table-toggle');
+        if (button && button.addEventListener) button.addEventListener('click', function() {
+          var expanded = button.getAttribute('aria-expanded') !== 'true';
+          button.setAttribute('aria-expanded', String(expanded));
+          el.firstElementChild.classList.toggle('apw-tbl-preview', !expanded);
+          button.textContent = expanded ? '收起表格' : '展开表格（' + listed + ' 行）';
+        });
+      }
       return true;
     }
     if (kind === 'insight') {
@@ -1392,7 +1435,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
         var lay = ch && ch.layout ? ch.layout : (ch && ch.kind === 'chart' ? 'half' : 'full');
         cell.className = 'apw-span-' + (['full', 'half', 'wide', 'narrow'].indexOf(lay) >= 0 ? lay : 'full');
         grid.appendChild(cell);
-        renderWidget(cell, ch);
+        renderWidget(cell, ch && ch.kind === 'table' && (comp.linked || comp.linkField) ? Object.assign({}, ch, { linked: true }) : ch);
       });
       return true;
     }
@@ -1402,7 +1445,7 @@ export const DESKTOP_WIDGET_RUNTIME_SCRIPT =
   // 排版类在页面脚本运行前就要可用，不能等到第一次渲染组件
   ensureStyles();
   // 供紧随其后注入的必需区块运行时取用；它在页面脚本之前取走并删除，不属于页面 SDK
-  window.AgentPodDesktop.__cardKit = { mountCard: mountCard, textW: textW, fitText: fitText, palette: PALETTE };
+  window.AgentPodDesktop.__cardKit = { productionGap: __stats.productionGap, mountCard: mountCard, textW: textW, fitText: fitText, palette: PALETTE };
   window.AgentPodDesktop.widgetsVersion = '1.1';
   window.AgentPodDesktop.renderChart = renderChart;
   window.AgentPodDesktop.renderWidget = renderWidget;

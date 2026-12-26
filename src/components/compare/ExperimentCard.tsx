@@ -155,7 +155,7 @@ function AdviceView({ advice, onReuse }: { advice: CompareAdvice; onReuse: () =>
   );
 }
 
-function renderDefaultExperimentMessage(msg: ChatMessage, fallbackModelId: string): ReactNode {
+function renderDefaultExperimentMessage(msg: ChatMessage, fallbackModelId: string, request: string): ReactNode {
   const hasVisualOrText = Boolean(msg.content?.trim() || (msg.surfaces && msg.surfaces.length > 0));
   return (
     <div className="space-y-3 min-w-0">
@@ -167,6 +167,7 @@ function renderDefaultExperimentMessage(msg: ChatMessage, fallbackModelId: strin
       )}
       {hasVisualOrText && (
         <A2UIRichMessageBody
+          request={request}
           content={msg.content || ''}
           surfaces={msg.surfaces}
           isStreaming={Boolean(msg.isStreaming)}
@@ -190,7 +191,64 @@ function renderDefaultExperimentMessage(msg: ChatMessage, fallbackModelId: strin
   );
 }
 
+function ComparePreference({ experiment, settings, refresh }: {
+  experiment: CompareExperiment;
+  settings: GatewaySettings;
+  refresh?: () => Promise<void>;
+}) {
+  const [sending, setSending] = useState(false);
+  const [notice, setNotice] = useState('');
+  return <details className="text-xs text-slate-600">
+    <summary className="cursor-pointer">提交偏好供复核</summary>
+    <form className="mt-2 grid gap-2" onSubmit={async event => {
+      event.preventDefault();
+      const fields = new FormData(event.currentTarget);
+      const winner = fields.get('winner');
+      const aWins = winner === 'a';
+      setSending(true);
+      setNotice('');
+      try {
+        const res = await fetch('/api/cognition/taste/from-compare', {
+          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            winner, userPrompt: fields.get('task'), reason: fields.get('reason'),
+            winnerExcerpt: fields.get(winner as string), loserExcerpt: fields.get(aWins ? 'b' : 'a'),
+            winnerModel: (aWins ? experiment.responseA : experiment.responseB).activeModel,
+            loserModel: (aWins ? experiment.responseB : experiment.responseA).activeModel,
+            settings: { lightweight: settings.lightweight },
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || '提交失败');
+        const notices: Record<string, string> = {
+          duplicate: '已有相似偏好，未新增。', queue_full: '请先处理待复核的偏好。',
+          invalid_output: '模型返回格式异常，未新增。', no_new_preference: '未发现新偏好。',
+        };
+        setNotice(notices[data.skipped] || '候选已保存，请到认知设置的输出品味中复核。');
+        await refresh?.();
+      } catch (err) {
+        setNotice(err instanceof Error ? err.message : '提交失败');
+      } finally {
+        setSending(false);
+      }
+    }}>
+      <p>请填写脱敏摘要。提交后会发送给轻量模型并保存在反馈历史中，复核前不生效。</p>
+      {Object.entries({ task: '任务和证据范围', a: 'A 的表达', b: 'B 的表达', reason: '为何选它，另一版容易误读什么' }).map(([name, label]) =>
+        <input key={name} name={name} required maxLength={name === 'task' ? 120 : 160}
+          aria-label={label} placeholder={label} className="rounded border p-2" />)}
+      <div className="flex gap-3">
+        <select name="winner" required defaultValue="" aria-label="偏好组合">
+          <option value="" disabled>选择偏好</option><option value="a">偏好 A</option><option value="b">偏好 B</option>
+        </select>
+        <button disabled={sending} className="text-indigo-700">{sending ? '提交中…' : '提交候选'}</button>
+      </div>
+      <span role="status">{notice}</span>
+    </form>
+  </details>;
+}
+
 export function ExperimentCard({
+  onTasteRefresh,
   index,
   experiment,
   settings,
@@ -208,6 +266,7 @@ export function ExperimentCard({
   onJumpToKeys,
 }: {
   index: number;
+  onTasteRefresh?: () => Promise<void>;
   experiment: CompareExperiment;
   /** 当前全局设置：评审模型默认取其重推理档 */
   settings: GatewaySettings;
@@ -343,7 +402,7 @@ export function ExperimentCard({
           </div>
         </div>
         <div className="p-4 min-w-0">
-          {renderMessage ? renderMessage(msg, sideSettings.lightweight.modelId) : renderDefaultExperimentMessage(msg, sideSettings.lightweight.modelId)}
+          {renderMessage ? renderMessage(msg, sideSettings.lightweight.modelId) : renderDefaultExperimentMessage(msg, sideSettings.lightweight.modelId, experiment.userMessage.content)}
           {msg.error && !msg.isStreaming && !msg.stopped && onRetrySide && (
             <button
               type="button"
@@ -389,6 +448,9 @@ export function ExperimentCard({
         {collapsedSide !== 'b' && renderColumn('a', responseA, experiment.durationMsA, sideA.settings)}
         {collapsedSide !== 'a' && renderColumn('b', responseB, experiment.durationMsB, sideB.settings)}
       </div>
+
+      {finished && !stopped && !busy && !responseA.error && !responseB.error &&
+        <ComparePreference experiment={experiment} settings={settings} refresh={onTasteRefresh} />}
 
       {/* 对照实验里被拦下的写入：只记录、不执行，用户想保留就回普通会话重做 */}
       {(blockedWritesOf(responseA).length > 0 || blockedWritesOf(responseB).length > 0) && (

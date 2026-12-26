@@ -665,6 +665,10 @@ export function reportUiDeclaration(withScenario: boolean): FunctionDeclaration 
             type: Type.OBJECT,
             properties: {
               id: { type: Type.STRING },
+              subtitle: { type: Type.STRING, description: 'Chart or composite: time range, unit or scope.' },
+              tone: { type: Type.STRING, description: 'Insight: info | positive | warning.' },
+              notice: { type: Type.STRING, description: 'Table: coverage or limitation kept visible.' },
+              role: { type: Type.STRING, description: 'Top level: primary (one main answer), support, detail (optional ordinary table only). Keep requested rows, warnings and limitations visible.' },
               kind: {
                 type: Type.STRING,
                 description: `metric_grid | chart | table | insight | composite${withScenario ? ' | scenario' : ''}`,
@@ -857,6 +861,10 @@ export const DIAGRAM_SCHEMA = {
     highlight: { type: Type.STRING, description: 'compare only: the column name to emphasise; may be empty.' },
     checks: figureItems(['title', 'detail', 'fail']), result: FIGURE_TEXT,
     steps: figureItems(['title', 'detail']), center: FIGURE_TEXT,
+    views: figureItems(['title', 'note'], {
+      focusNodes: FIGURE_TEXTS,
+      focusEdges: { type: Type.ARRAY, items: { type: Type.INTEGER }, description: 'relation only: zero-based indices into edges. Use only for step-by-step explanations.' },
+    }),
     zones: { type: Type.ARRAY, items: { type: Type.OBJECT, properties: {
       id: { type: Type.STRING }, title: { type: Type.STRING },
       beside: { type: Type.BOOLEAN, description: 'true = side by side with the previous zone; otherwise stacked below it.' },

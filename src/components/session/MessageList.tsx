@@ -25,7 +25,7 @@ interface MessageListProps {
 
 export function MessageList({ store, desktops, chatFontSize, fallbackModelId, openArtifactId, onOpenArtifact, openSettings, onSend, onSaveMemory, onTaskAction }: MessageListProps) {
   const { activeSession, messages, isStreaming } = store;
-  return messages.map((msg) => (
+  return messages.map((msg, index) => (
     <div key={msg.id} className="space-y-2">
       {msg.role === 'user' ? (
         <div className="flex justify-end">
@@ -61,6 +61,7 @@ export function MessageList({ store, desktops, chatFontSize, fallbackModelId, op
         <div className="py-1">
           <AssistantMessageView
             message={msg}
+            request={messages[index - 1]?.role === 'user' ? messages[index - 1].content : undefined}
             fontSize={chatFontSize}
             isStreaming={isStreaming}
             fallbackModelId={fallbackModelId}

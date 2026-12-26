@@ -17,7 +17,7 @@ const EMBEDDED_BLOCK_ENGINE = createDesktopBlockEngine.toString().replace(/<\/sc
 
 export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
   '(function(){\n' +
-  '  var __blocks = (' + EMBEDDED_BLOCK_ENGINE + ')();\n' +
+  '  var __blocks = (' + EMBEDDED_BLOCK_ENGINE + ')(window.AgentPodDesktop?.__cardKit?.productionGap);\n' +
   String.raw`
   var sdk = window.AgentPodDesktop;
   var list = (window.__AP_BLOCKS__ || []);
@@ -81,7 +81,7 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
       // 上面已有统计或图时不再重复区块名；引用标记仍用区块名
       var extra = block.derived || r.chart;
       if (extra) target.setAttribute('data-apw-ref', String(block.label).slice(0, 60));
-      sdk.renderWidget(target, { kind: 'table', title: extra ? '明细' : block.label, columns: columns, rows: rows, totalRows: r.rows, partialNote: r.coverage });
+      sdk.renderWidget(target, { kind: 'table', role: extra ? 'detail' : 'primary', title: extra ? '明细' : block.label, blockLabel: block.label, columns: columns, rows: rows, totalRows: r.rows, partialNote: r.coverage });
     }
   }
   // ── 图：几何与文字都来自内核算好的模型，这里只画，不再计算业务数 ──
@@ -137,7 +137,9 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
   function drawAndon(m) {
     return '<div class="apw-andon-grid">' + m.tiles.map(function (t) {
       var tone = t.alert ? 'critical' : t.state === null ? 'unknown' : 'info';
-      return '<div class="apw-andon-tile apw-andon-' + tone + '" style="font-size:12px;overflow-wrap:anywhere"><div style="font-weight:600">' + esc(t.label) + '</div><div>' + esc(t.text) + '</div></div>';
+      var marker = t.alert ? '<span class="apw-alert-mark" aria-label="异常">!</span>' : '';
+      return '<div class="apw-andon-tile apw-andon-' + tone + '" style="overflow-wrap:anywhere">' + marker +
+        '<div style="font-size:14px;font-weight:600">' + esc(t.label) + '</div><div style="font-size:12px">' + esc(t.text) + '</div></div>';
     }).join('') + '</div>';
   }
 
@@ -167,6 +169,14 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
       lines += '<path d="' + d + '" fill="none" stroke="' + color + '" stroke-width="2"/>' + dots;
     });
     var ends = axisEnds(TL, W - 6, TT + TH + 2, m.axis);
+    // 短时段序列在空间足够时直接标时，触屏用户也能定位低谷。
+    var right = TL + kit.textW(m.axis[0]);
+    m.ticks.slice(1, -1).forEach(function (tick) {
+      var label = tick.label, mid = TL + tick.x * TW, half = kit.textW(label) / 2;
+      if (mid - half < right + 8 || mid + half + 8 > W - 6 - kit.textW(m.axis[1])) return;
+      ends.svg += svgText(mid, TT + TH + 14, label, 'middle');
+      right = mid + half;
+    });
     return svgBox(block, W, TT + TH + 2 + ends.height, lines + ends.svg) +
       '<div class="apw-legend">' + m.series.map(function (s, k) { return legendItem(COLORS[k % COLORS.length], s.text); }).join('') + '</div>';
   }
@@ -210,7 +220,8 @@ export const DESKTOP_BLOCK_RUNTIME_SCRIPT =
     // 页面在占位元素上自己写了引用名的不覆盖
     if (!el.getAttribute('data-apw-ref')) el.setAttribute('data-apw-ref', String(block.label).slice(0, 60));
     el.setAttribute('data-apw-binding', String(block.bindingId || '').slice(0, 120));
-    var info = m.kind === 'andon' ? '<strong>' + esc(m.summary) + '</strong>'
+    var info = m.gap ? '<strong>' + esc(m.gap) + '</strong>'
+      : m.kind === 'andon' ? '<strong>' + esc(m.summary) + '</strong>'
       : m.kind === 'pareto' ? '<strong>' + esc(m.total) + '</strong><span>右列为累计占比</span>'
       : m.kind === 'vsm' ? m.summary.map(function (s, i) { return i ? '<span>' + esc(s) + '</span>' : '<strong>' + esc(s) + '</strong>'; }).join('') : '';
     kit.mountCard(el, {

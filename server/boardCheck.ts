@@ -3,7 +3,7 @@
  *
  * 为什么需要：模型偶尔把 JSON 的标点写进键名，例如 `"xKey\": "`、`"items': []}, {"`，内容随之错位。
  * 归一化会用默认值把缺的补上，结果是一张看似正常、其实画错的图（例如按订单号画、标题是默认文字）。
- * 这里只认“写坏的痕迹”，不判断内容对不对。
+ * 核对结构和查询列名，业务含义仍由数据源提供。
  */
 import { resolveA2UIChartSpec } from '../src/shared/a2uiCharts.ts';
 
@@ -14,7 +14,7 @@ type Raw = Record<string, unknown>;
  * 而同样的内容写在正文代码块里是完整的。
  */
 export const BOARD_IN_TEXT = [
-  '不要再调用 emit_report_ui。先用一两句话回答，再在正文里写一个 ```composite 代码块作为看板，格式：',
+  '不要再调用 emit_report_ui。先用一两句话回答，再在正文里写一个 ```composite 代码块作为看板，保留异常、限制和明确索取的明细，格式：',
   '{"title":"…","children":[{"kind":"chart","chartType":"bar","title":"…","xKey":"region","data":[{"region":"华东","数量":3}]},{"kind":"table","columns":["region"],"rows":[{"region":"华东"}]},{"kind":"figure","figure":{…与 ```diagram 相同…}}]}',
   '要讲流程、步骤时才加 figure。数字只用已查到的结果，没查到的写明“未查到”。',
 ].join('\n');
@@ -45,6 +45,7 @@ export function cleanComponentKeys(raw: Raw): Raw {
     item.chartType ??= item.kind;
     item.kind = 'chart';
   }
+  if (!item.kind && isChartName(item.chartType)) item.kind = 'chart';
   if (!item.kind && isObject(item.figure)) item.kind = 'figure';
   return item;
 }
@@ -92,6 +93,14 @@ export function findBrokenComponents(components: unknown[], sqlColumns: string[]
       ? [`${where} 的键名混入了 JSON 标点：${bad.slice(0, 3).map((k) => JSON.stringify(k.slice(0, 30))).join('、')}`]
       : [];
 
+    // 未自带数据时图表沿用最后一次查询。避免把样例列名画成整列缺失。
+    if (item.kind === 'chart' && sqlColumns.length && !item.data && !item.dataJson) {
+      const series = Array.isArray(item.series) ? item.series.filter(isObject) : [];
+      const keys = [item.xKey, ...series.map(s => s.dataKey)];
+      if (keys.some(k => typeof k === 'string' && k && !sqlColumns.includes(k))) {
+        reasons.push(`${where} 的图表字段不在查询结果中，请从 ${sqlColumns.slice(0, 12).join('、')} 选择`);
+      }
+    }
     const children = readChildren(item);
     if (!children && typeof item.childrenJson === 'string') reasons.push(`${where} 的 childrenJson 不是合法 JSON`);
     return children ? [...reasons, ...findBrokenComponents(children, sqlColumns, `${where}.children`)] : reasons;

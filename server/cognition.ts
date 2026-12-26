@@ -1,4 +1,5 @@
 import fs from 'fs';
+import { requestedOutputs } from '../src/shared/a2uiPresentation.ts';
 import path from 'path';
 import type {
   CognitionSnapshot,
@@ -54,7 +55,7 @@ export const DEFAULT_TASTE_RULES: TasteRule[] = [
   {
     id: 'taste-charts-restraint',
     dimension: 'charts',
-    rule: '图表遵循量纲对齐与视觉克制：总量与比率/均值量纲差距大时必须用 combo 双轴；insight 结论卡全宽显示不留半行空缺；单维提问只给单图不堆砌。',
+    rule: '图表遵循量纲对齐与视觉克制：不同量纲优先分图，确需叠加时用 combo 标清双轴及单位；insight 结论卡全宽显示不留半行空缺；单值用文字答清，明确要求的图表、明细照给。',
     antiPatterns: ['把百分率与百万总额画在同轴柱图上', '半行孤立 insight 卡片', 'X轴超过12字冗长标签'],
     source: 'built_in',
     weight: 5,
@@ -64,7 +65,7 @@ export const DEFAULT_TASTE_RULES: TasteRule[] = [
   {
     id: 'taste-html-craft',
     dimension: 'html_ui',
-    rule: '交互式 HTML 采用编辑级高对比浅色工作台审美：零失效外链、零 TODO 占位、零卡通 Emoji，必须包含真实联动控件与导出按钮。',
+    rule: '交互式 HTML 采用编辑级高对比浅色工作台审美：零失效外链、零 TODO 占位、零卡通 Emoji，控件须真实可用，需要保存或转交时提供导出。',
     antiPatterns: ['TODO占位', '死按钮无事件监听', '霓虹渐变背景配闪烁状态点'],
     source: 'built_in',
     weight: 4,
@@ -118,7 +119,13 @@ function parseSnapshot(raw: string): CognitionSnapshot {
 
   const soul = parsed.soul;
   if (soul !== undefined && typeof soul?.identity !== 'string') throw new CognitionFileError();
-  const tasteRules = list(parsed.tasteRules, base.tasteRules);
+  // 只刷新从未编辑的出厂规则。手改过的内置项也有自己的 updatedAt。
+  const tasteRules = list(parsed.tasteRules, base.tasteRules).map((rule) => {
+    const builtin = base.tasteRules.find((r) => r.id === rule?.id);
+    return builtin && rule.source === 'built_in' && rule.updatedAt === builtin.updatedAt
+      ? { ...rule, rule: builtin.rule }
+      : rule;
+  });
 
   return {
     memories: list(parsed.memories, []),
@@ -201,7 +208,7 @@ export function getCognitionSnapshot(): CognitionSnapshotView {
     tasteRules: [...s.tasteRules],
     feedbackHistory: [...s.feedbackHistory],
     // 与 buildCognitivePromptBlocks 同一个选择函数：设置页据此标出「未进提示头」，部署验收也不必再读日志
-    headerTasteRuleIds: selectHeaderTasteRules(s.tasteRules.filter((r) => r.enabled)).map((r) => r.id),
+    headerTasteRuleIds: selectHeaderTasteRules(s.tasteRules.filter((r) => r.enabled && !r.scope)).map((r) => r.id),
   };
 }
 
@@ -526,6 +533,7 @@ export function upsertTasteRule(input: {
   const existing = snap.tasteRules.find(
     (r) => (input.id && r.id === input.id) || normalizeEntityName(r.rule) === norm
   );
+  if (existing?.scope) throw new Error("已存在同名任务偏好，请先复核原规则。");
   if (existing) {
     existing.dimension = input.dimension;
     existing.rule = cleanRule;
@@ -564,6 +572,7 @@ export function toggleOrUpdateTasteRule(
   const snap = editSnapshot();
   const target = snap.tasteRules.find((r) => r.id === id);
   if (!target) return null;
+  if (target.scope && (patch.rule !== undefined || patch.dimension !== undefined || patch.antiPatterns !== undefined)) return null;
   if (typeof patch.enabled === 'boolean') target.enabled = patch.enabled;
   if (typeof patch.rule === 'string' && patch.rule.trim()) target.rule = patch.rule.trim();
   if (patch.dimension) target.dimension = patch.dimension;
@@ -659,9 +668,24 @@ function soulHeaderLines(snap: CognitionSnapshot): string[] {
   ];
 }
 
-/** 稳定提示头里一条 taste 规范的文字（完整头部与 Direct 头部共用） */
+// 明确交付要求与 SQL 收尾共用识别，负向要求也保守跳过。
+function matchesScope(include: string, exclude: string, query: string) {
+  const { chart, table } = requestedOutputs(query);
+  return query.includes(include) && !query.includes(exclude)
+    && table === undefined && chart === undefined
+    && !/这次|本次|必须|务必|不要|不得|禁止|仅限|只要|只需|指定|改成|改为|请按|用.{0,8}(?:图|表|单位)|流程图|按原样|全部展示|请用|按要求|\b(must|only|details|do not)\b/i.test(query);
+}
+
+// 同一任务只补充一条最具体的已复核偏好。相同长度保留先批准的规则。
+function taskTaste(rules: TasteRule[], query: string) {
+  const global = rules.filter(r => r.enabled && !r.scope);
+  const preference = rules.filter(r => r.enabled && r.scope && matchesScope(r.scope.include, r.scope.exclude, query))
+    .sort((a, b) => b.scope!.include.length - a.scope!.include.length)[0];
+  return preference ? [...global, preference] : global;
+}
+
 function tasteHeaderLine(r: TasteRule): string {
-  return `- [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `（禁用/避坑：${r.antiPatterns.slice(0, 5).join('、')}）` : ''}`;
+  return `- ${r.scope ? "仅供参考，用户要求、事实、业务校验和安全限制优先：" : ""}[${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `（禁用/避坑：${r.antiPatterns.slice(0, 5).join('、')}）` : ''}`;
 }
 
 const TASTE_HEADER_TITLE = `## 审美与品味契约 (Taste)`;
@@ -678,7 +702,7 @@ const TASTE_HEADER_TITLE = `## 审美与品味契约 (Taste)`;
  *  3. 一条规范都放不下时不出现 Taste 标题，免得留一个空标题。
  * 不改写任何规则，只决定 Direct 这一路带哪几条。
  */
-export function buildDirectHeader(maxChars: number): string {
+export function buildDirectHeader(maxChars: number, query = ""): string {
   const snap = loadSnapshot();
   const lines: string[] = [];
   let used = 0;
@@ -694,7 +718,7 @@ export function buildDirectHeader(maxChars: number): string {
     if (!tryAdd(line)) return lines.join('\n');
   }
 
-  const ranked = rankTasteRulesForHeader(snap.tasteRules.filter((r) => r.enabled));
+  const ranked = rankTasteRulesForHeader(taskTaste(snap.tasteRules, query));
   const body: string[] = [];
   let bodyUsed = 0;
   // 标题与第一条规范必须一起放得下，否则整段 Taste 都不放
@@ -729,7 +753,7 @@ export function buildCognitivePromptBlocks(params: {
   };
 } {
   const snap = loadSnapshot();
-  const activeTaste = snap.tasteRules.filter((r) => r.enabled);
+  const activeTaste = taskTaste(snap.tasteRules, params.queryText);
 
   // 1. KV-Cache friendly stable header (Soul + compact Taste)
   const soulLines = soulHeaderLines(snap);
@@ -809,7 +833,7 @@ export function buildCognitivePromptBlocks(params: {
           `【Taste 品味质检闸门（Reviewer 必查）】`,
           ...activeTaste.map(
             (r, i) =>
-              `${i + 1}. [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `；检查并清除以下反模式：${r.antiPatterns.join('、')}` : ''}`
+              r.scope ? tasteHeaderLine(r) : `${i + 1}. [${r.dimension}] ${r.rule}${r.antiPatterns.length > 0 ? `；检查并清除以下反模式：${r.antiPatterns.join('、')}` : ''}`
           ),
         ].join('\n')
       : '';
@@ -1001,26 +1025,23 @@ export async function distillTasteFromCompareWithLLM(params: {
   reason?: string;
   endpoint: ModelEndpointConfig;
 }): Promise<{
-  /** 新建或合并的规则；被跳过（重复或没有新偏好）时为 null */
-  rule: TasteRule | null;
-  /** 跳过原因：duplicate = 与已启用规范近乎重复；no_new_preference = 模型判断这次对比没有新的偏好 */
-  skipped?: 'duplicate' | 'no_new_preference';
-  /** skipped 为 duplicate 时，与之重复的已有规范 */
+  rule: null;
+  skipped?: 'duplicate' | 'no_new_preference' | 'queue_full' | 'invalid_output';
   duplicateOf?: TasteRule;
   feedback: TasteFeedbackRecord;
   usage?: TokenUsage;
 }> {
   // 已启用的规范（含内置）：既交给模型「不要复述」，落库前也用它兜底去重
-  const activeRules = readSnapshot().tasteRules.filter((r) => r.enabled);
+  const activeRules = taskTaste(readSnapshot().tasteRules, params.userPrompt);
   const existingBlock =
     activeRules.length > 0
       ? `\n\n已有规范（不要复述或改写这些，只提炼本次对比里**新出现**的偏好；若本次对比没有新的偏好，rule 返回空字符串）：\n${activeRules
           .slice(0, 12)
-          .map((r, i) => `${i + 1}. [${r.dimension}] ${r.rule.slice(0, 80)}`)
+          .map((r, i) => r.scope ? tasteHeaderLine(r) : `${i + 1}. [${r.dimension}] ${r.rule.slice(0, 80)}`)
           .join('\n')}`
       : '';
   const sys = `你是 AgentPod 审美与品味提炼器（Taste Distiller）。
-用户在 A/B 对比评测中选择了偏好的回答，请对比胜出方与落败方（并结合用户可选点评），提炼出 1 条具体、可检验的通用「品味规范（Taste Rule）」。
+用户在 A/B 对比评测中选择了偏好的回答，请对比胜出方与落败方（并结合用户可选点评），提炼出 1 条具体、可检验的任务偏好候选。仅限表达形式，单次修改、事实纠错、业务或安全要求均返回空 rule。
 严格输出 JSON：
 {
   "dimension": "writing | charts | html_ui | slides",
@@ -1049,72 +1070,81 @@ ${params.loserExcerpt.slice(0, 1000)}`,
     jsonMode: true,
   });
 
-  const match = (resp.text || '').match(/\{[\s\S]*\}/);
-  let dimension: TasteDimension = 'writing';
-  let ruleText =
-    params.reason?.trim() || '回答保持结论先行、结构清晰且带具体证据支撑，减少空洞铺垫。';
-  let antiPatterns: string[] = [];
-  // 模型明确给出空 rule：它判断这次对比没有新偏好（提示词里允许这样回答）
-  let modelSaysNothingNew = false;
-
-  if (match) {
-    try {
-      const parsed = JSON.parse(match[0]) as {
-        dimension?: string;
-        rule?: string;
-        antiPatterns?: unknown;
-      };
-      if (['writing', 'charts', 'html_ui', 'slides'].includes(String(parsed.dimension))) {
-        dimension = parsed.dimension as TasteDimension;
-      }
-      if (typeof parsed.rule === 'string' && parsed.rule.trim()) {
-        ruleText = parsed.rule.trim();
-      } else if (typeof parsed.rule === 'string') {
-        modelSaysNothingNew = true;
-      }
-      if (Array.isArray(parsed.antiPatterns)) {
-        antiPatterns = parsed.antiPatterns.map(String).filter(Boolean);
-      }
-    } catch {
-      // Fallback to reason-based rule
-    }
-  }
-
-  // 落库前兜底去重：蒸馏的初衷是沉淀本次对比里「新的」偏好，复读已启用规范（含内置）只会
-  // 让规则表膨胀，并挤占稳定提示头里 active taste 的名额。提示词已要求不要复述，这里防模型不听话。
-  const duplicateOf = modelSaysNothingNew ? null : findSimilarTasteRule(ruleText, activeRules);
-  const skipped: 'duplicate' | 'no_new_preference' | undefined = modelSaysNothingNew
-    ? 'no_new_preference'
-    : duplicateOf
-      ? 'duplicate'
-      : undefined;
-
-  const rule = skipped
-    ? null
-    : upsertTasteRule({
-        dimension,
-        rule: ruleText,
-        antiPatterns,
-        source: 'ab_compare',
-        weight: 4,
-      });
-
-  // 用户这次的 A/B 选择本身仍记入历史；只有真的产生了规则才关联规则 id
+  const parsed = parsePreference(resp.text);
+  // 模型请求期间可能有其他提交或复核，去重与写入必须基于同一份最新快照。
   const snap = editSnapshot();
+  const duplicateOf = parsed?.rule ? findSimilarTasteRule(parsed.rule, snap.tasteRules) : null;
+  const candidates = snap.feedbackHistory.flatMap(f => f.candidate ? [f.candidate] : []);
+  const skipped = !parsed ? 'invalid_output' : !parsed.rule ? 'no_new_preference'
+    : duplicateOf || candidates.some(c => c.rule === parsed.rule ||
+        tasteSimilarity(c.rule, parsed.rule) >= TASTE_DUPLICATE_THRESHOLD) ? 'duplicate'
+    : candidates.filter(c => c.status === 'pending').length >= MAX_PENDING ? 'queue_full' : undefined;
   const feedback: TasteFeedbackRecord = {
-    id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+    id: `fb_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
     winner: params.winner,
-    winnerModel: params.winnerModel,
-    loserModel: params.loserModel,
-    promptSnippet: params.userPrompt.slice(0, 120),
-    reason: params.reason?.trim() || undefined,
-    distilledRuleId: rule?.id,
-    distilledRuleText: rule?.rule,
+    winnerModel: params.winnerModel?.slice(0, 100),
+    loserModel: params.loserModel?.slice(0, 100),
+    promptSnippet: params.userPrompt.trim().slice(0, 120),
+    reason: params.reason?.trim().slice(0, 200) || undefined,
     createdAt: new Date().toISOString(),
   };
+  if (!skipped && parsed) {
+    feedback.candidate = { ...parsed, status: 'pending' };
+    feedback.comparison = { preferred: params.winnerExcerpt.slice(0, 160), alternative: params.loserExcerpt.slice(0, 160) };
+  }
   snap.feedbackHistory.unshift(feedback);
-  snap.feedbackHistory = snap.feedbackHistory.slice(0, 40);
+  if (snap.feedbackHistory.length > 40) {
+    let oldest = snap.feedbackHistory.length - 1;
+    while (snap.feedbackHistory[oldest].candidate?.status === 'pending') oldest--;
+    snap.feedbackHistory.splice(oldest, 1);
+  }
   saveSnapshot(snap);
+  return { rule: null, skipped, ...(duplicateOf ? { duplicateOf } : {}), feedback, usage: resp.usage };
+}
 
-  return { rule, ...(skipped ? { skipped } : {}), ...(duplicateOf ? { duplicateOf } : {}), feedback, usage: resp.usage };
+const MAX_PENDING = 8;
+const MAX_REVIEWED = 8;
+
+function parsePreference(text: string): Pick<TasteRule, 'rule' | 'dimension' | 'antiPatterns'> | null {
+  try {
+    const { dimension, rule, antiPatterns = [] } = JSON.parse(text);
+    if (!['writing', 'charts', 'html_ui', 'slides'].includes(dimension) ||
+        typeof rule !== 'string' || (rule.trim() && normalizeEntityName(rule).length < 2) || rule.length > 100 || /[\r\n]/.test(rule) ||
+        !Array.isArray(antiPatterns) || antiPatterns.length > 3 ||
+        antiPatterns.some(a => typeof a !== 'string' || a.length > 60 || /[\r\n]/.test(a))) return null;
+    return { dimension, rule: rule.trim(), antiPatterns };
+  } catch {
+    return null;
+  }
+}
+
+export function reviewTasteCandidate(id: string, decision: 'approve' | 'reject', include = '', exclude = '') {
+  const snap = editSnapshot();
+  const feedback = snap.feedbackHistory.find(f => f.id === id);
+  const candidate = feedback?.candidate;
+  if (!feedback || !candidate || candidate.status !== 'pending') throw new Error('候选已处理或不存在。');
+  if (decision === 'reject') {
+    candidate.status = 'rejected';
+    saveSnapshot(snap);
+    return;
+  }
+  if (decision !== 'approve') throw new Error('请选择批准或忽略。');
+  include = include.trim();
+  exclude = exclude.trim();
+  if (![include, exclude].every(s => s.length >= 2 && s.length <= 32 && /[\p{L}\p{N}]/u.test(s))
+      || !matchesScope(include, exclude, feedback.promptSnippet)) {
+    throw new Error('请输入原任务中的适用词和未出现的反例词（各 2–32 字）。明确指定格式或明细的任务不参与校准。');
+  }
+  if (findSimilarTasteRule(candidate.rule, snap.tasteRules)) throw new Error('已有相似规则，请忽略候选。');
+  if (snap.tasteRules.filter(r => r.scope).length >= MAX_REVIEWED) throw new Error('已有 8 条任务偏好，请先删除过期偏好。');
+  const now = new Date().toISOString();
+  candidate.status = 'approved';
+  feedback.distilledRuleId = 'taste_' + id;
+  feedback.distilledRuleText = candidate.rule;
+  snap.tasteRules.push({
+    id: feedback.distilledRuleId, dimension: candidate.dimension, rule: candidate.rule,
+    antiPatterns: candidate.antiPatterns, source: 'ab_compare', weight: 4, enabled: true, updatedAt: now,
+    scope: { include, exclude, feedbackId: id, validatedCase: feedback.promptSnippet, reviewedAt: now },
+  });
+  saveSnapshot(snap);
 }

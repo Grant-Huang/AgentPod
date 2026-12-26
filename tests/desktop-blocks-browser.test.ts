@@ -1,3 +1,4 @@
+import { production, downtime } from './fixtures/operations-taste.ts';
 /**
  * #255 浏览器回归：在真实 Chromium 的沙箱 iframe（sandbox="allow-scripts"）里运行宿主注入的区块运行时。
  *
@@ -121,6 +122,23 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     for (const r of [full, short]) assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
   }));
 
+  it('桌面规划中的两份图声明直接绘制分时双线和停机损失，首屏不附表', guard(async () => {
+    const trend = { kind: 'trend' as const, label: '时段', series: [{ key: '实际' }, { key: '计划' }], unit: '件' };
+    const pareto = { kind: 'pareto' as const, label: '类别', value: '分钟', unit: '分钟' };
+    const blocks = [block({ id: 'hours', label: '分时产量', columns: undefined, chart: trend }),
+      block({ id: 'loss', label: '停机时长', path: 'data.losses', columns: undefined, chart: pareto })];
+    const r = await run({ blocks, body: '<div data-ap-block="hours"></div><div data-ap-block="loss"></div>',
+      reply: { ok: true, data: { items: production.baseline[1].rows, losses: downtime.baseline[0].rows } },
+      then: async (_, frame) => {
+        assert.equal(await frame.locator('table').count(), 0);
+        assert.equal(await frame.locator('svg text').filter({ hasText: /^11时$/ }).count(), 1);
+        assert.equal(await frame.locator('[data-ap-block="hours"] svg path').count(), 2);
+      } });
+    assert.ok(r.checks.hours.ok && r.checks.loss.ok);
+    assert.match(r.text, /11时少于计划 40件/);
+    assert.match(r.text, /设备故障[\s\S]*24 分钟[\s\S]*47.1%/);
+  }));
+
   it('五种图都由宿主画出并通过核验；名称里的标签按文字显示', guard(async () => {
     const items = [
       { eq: '<b>超长设备名称用于检查截断后仍可核验</b>', st: 'down', s: 0, e: 40, q: 3 }, { eq: 'B', st: null, s: 40, e: null, q: 1234.5 },
@@ -137,6 +155,9 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     const r = await run({ body: blocks.map((b) => `<div data-ap-block="${b.id}"></div>`).join(''), blocks, reply: { ok: true, data: { items, committed_minute: 60 } } });
     for (const b of blocks) assert.equal(r.checks[b.id].ok, true, b.id + '：' + r.checks[b.id].reason);
     assert.match(r.text, /异常 1 · 其他 0 · 未给出状态 1/);
+    assert.match(r.text, /!\s*<b>超长设备/);
+    assert.match(r.text, /按类别求和/);
+    assert.doesNotMatch(r.text, /按「q」合计/);
     assert.match(r.text, /<b>超长设备/);
   }));
 
@@ -305,6 +326,25 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.match(ratio.text, /Σgood ÷ Σtotal/);
     assert.match(ratio.text, /本班/);
     assert.equal(ratio.checks.r.ok, true);
+  }));
+
+  it('工单统计保留首条核验证据，按需展开批量数据，不重查', guard(async () => {
+    const items = Array.from({ length: 20 }, (_, i) => ({ order_no: 'WO-' + (i + 1) }));
+    const r = await run({
+      blocks: [block({ derived: { agg: 'count', unit: '条' } })],
+      reply: { ok: true, data: { items } }, body: '<div data-ap-block="wip"></div>',
+      then: async (_, frame) => {
+        const button = frame.locator('.apw-table-toggle');
+        assert.equal(await frame.locator('tbody tr:visible').count(), 1);
+        assert.equal(await frame.locator('td:visible').innerText(), 'WO-1');
+        await button.press('Enter');
+        assert.equal(await frame.locator('tbody tr:visible').count(), 20);
+        await button.press('Space');
+      },
+    });
+    assert.equal(r.invokes.length, 1);
+    assert.equal(r.checks.wip.ok, true);
+    assert.doesNotMatch(r.text, /WO-20/);
   }));
 
   it('统计 + 明细同时显示；超过 3 列的表格也能通过核验', guard(async () => {

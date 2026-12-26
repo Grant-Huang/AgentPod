@@ -388,7 +388,7 @@ export interface A2UIChartAnalysis {
   preset?: Record<string, unknown>;
 }
 
-export type A2UIComponent =
+export type A2UIComponent = { role?: 'primary' | 'support' | 'detail' } & (
   | {
       id: string;
       kind: 'metric_grid';
@@ -417,6 +417,7 @@ export type A2UIComponent =
       id: string;
       kind: 'table';
       title: string;
+      notice?: string;
       columns: string[];
       rows: Record<string, string | number | null>[];
       totalRows?: number;
@@ -449,7 +450,7 @@ export type A2UIComponent =
       figure: import('./figureLayout.ts').FigureSpec;
     }
   /** 结构化试算组件（issue #104）：只携带输入，结果由渲染端用同一确定性内核现算 */
-  | ScenarioComponent;
+  | ScenarioComponent);
 
 export interface A2UISurface {
   surfaceId: string;
@@ -543,12 +544,17 @@ export interface TasteRule {
   rule: string;
   antiPatterns: string[];
   source: 'built_in' | 'manual' | 'ab_compare';
+  scope?: { include: string; exclude: string; feedbackId: string; validatedCase: string; reviewedAt: string };
   weight: number;
   enabled: boolean;
   updatedAt: string;
 }
 
 export interface TasteFeedbackRecord {
+  candidate?: Pick<TasteRule, 'dimension' | 'rule' | 'antiPatterns'> & {
+    status: 'pending' | 'approved' | 'rejected';
+  };
+  comparison?: { preferred: string; alternative: string };
   id: string;
   winner: 'a' | 'b';
   winnerModel?: string;

@@ -2,18 +2,31 @@
 import {
   buildChartAnalysisSnapshot,
   downsampleSpcDataForDisplay,
+  chartFields,
   isGanttTimeString,
+  productionPair,
   parseA2UIChartMeta,
   parseA2UIChartThresholds,
   resolveA2UIChartSpec,
   toFiniteNumber,
   type SpcAnalysis,
 } from '../../src/shared/a2uiCharts.ts';
+import { withPresentationRole } from '../../src/shared/a2uiPresentation.ts';
 import { LONE_FIGURE_REASON, onlyFigures, toFigureComponent } from '../../src/shared/a2uiFigure.ts';
 import { columnsToRows, rowsToObjects } from '../../src/shared/chartRows.ts';
 import { parseScenarioComponent, type SnapshotResolver } from '../../src/shared/scenarioShiftCapacity.ts';
 import type { A2UIComponent } from '../../src/shared/types.ts';
 import { cleanComponentKeys, readChildren } from '../boardCheck.ts';
+
+/** 只从原始查询列绑定单一维度与计划、实际，不用显示名推断。 */
+export function queryTrend(columns: string[], rows: Record<string, unknown>[]) {
+  if (columns.length !== 3 || rows.length < 2) return;
+  const xKey = columns.find(k => rows.every(r => typeof r[k] === 'string' && String(r[k]).trim()));
+  if (!xKey || new Set(rows.map(r => r[xKey])).size !== rows.length) return;
+  const pair = productionPair(columns.filter(k => k !== xKey));
+  if (!pair || !pair.every(k => rows.some(r => Number.isFinite(r[k])) && rows.every(r => r[k] === null || Number.isFinite(r[k])))) return;
+  return { xKey, series: pair.map(dataKey => ({ dataKey, name: dataKey })) };
+}
 
 const CHART_PALETTE = ['#2563EB', '#0EA5E9', '#16A34A', '#D97706', '#6366F1', '#DC2626'];
 
@@ -84,6 +97,7 @@ export function normalizeA2UIComponents(
 
   rawComponents.forEach((raw, idx) => {
     if (!raw || typeof raw !== 'object') return;
+    const start = valid.length;
     let item = cleanComponentKeys(raw as Record<string, unknown>);
     const id = typeof item.id === 'string' && item.id ? item.id : `comp_${idx + 1}`;
     const kind = String(item.kind || '');
@@ -142,50 +156,24 @@ export function normalizeA2UIComponents(
       let data = Array.isArray(rawData)
         ? rawData.filter((d): d is Record<string, unknown> => Boolean(d && typeof d === 'object'))
         : [];
-      if (data.length === 0 && lastSqlRows.length > 0) {
-        data = lastSqlRows.slice(0, MAX_ANALYSIS_ROWS);
-      } else if (data.length > MAX_ANALYSIS_ROWS) {
+      if (!data.length) data = lastSqlRows;
+      if (data.length > MAX_ANALYSIS_ROWS) {
+        if (chartType === 'horizontal_bar') {
+          parsedMeta.notes = [...(parsedMeta.notes ?? []),
+            `共 ${data.length} 行，最大项与占比仅基于前 ${MAX_ANALYSIS_ROWS} 行`];
+        }
         data = data.slice(0, MAX_ANALYSIS_ROWS);
       }
       if (data.length === 0) return;
 
       const sampleKeys = Object.keys(data[0]);
-      const xKey =
-        typeof item.xKey === 'string' && sampleKeys.includes(item.xKey)
-          ? item.xKey
-          : sampleKeys[0];
-
-      const isTimelineChart = chartType === 'gantt' || resolved.preset === 'state_timeline';
-
-      let series = Array.isArray(item.series)
-        ? item.series
-            .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object' && s.dataKey))
-            .map((s, sIdx) => ({
-              dataKey: String(s.dataKey),
-              name: String(s.name || s.dataKey),
-              color: typeof s.color === 'string' ? s.color : CHART_PALETTE[sIdx % CHART_PALETTE.length],
-            }))
-        : [];
-
-      if (series.length === 0) {
-        const numericKeys = sampleKeys.filter((k) => {
-          if (k === xKey) return false;
-          for (const sampleRow of data.slice(0, 20)) {
-            const v = sampleRow[k];
-            if (v === null || v === undefined || v === '') continue;
-            if (typeof v === 'number' || toFiniteNumber(v) !== null) return true;
-            if (isTimelineChart && isGanttTimeString(v)) return true;
-            return false;
-          }
-          return false;
-        });
-        series = numericKeys.slice(0, 6).map((k, sIdx) => ({
-          dataKey: k,
-          name: k,
-          color: CHART_PALETTE[sIdx % CHART_PALETTE.length],
-        }));
+      const { xKey, series, isTimelineChart, problem } = chartFields(item, data, resolved, CHART_PALETTE);
+      if (problem) {
+        scenarioCtx?.rejections?.push(problem);
+        valid.push({ id, kind: 'insight', tone: 'warning', title: '图表未生成', summary: problem, layout: 'full' });
+        return;
       }
-      if (series.length === 0) return;
+      if (!series.length) return;
 
       const seriesKeySet = new Set(series.map((s) => s.dataKey));
       const labelKey =
@@ -258,7 +246,8 @@ export function normalizeA2UIComponents(
         if (fullNormalizedData.length > 200) {
           displayData = fullNormalizedData.slice(0, 200);
         }
-      } else if (fullNormalizedData.length > 120) {
+      } else if (chartType !== 'horizontal_bar' && fullNormalizedData.length > 120) {
+        // 横条按原序滚动，保留分析样本，不能截掉尾部最大项或改变占比分母。
         displayData = fullNormalizedData.slice(0, 120);
       }
 
@@ -304,7 +293,7 @@ export function normalizeA2UIComponents(
       let columns = Array.isArray(item.columns) ? item.columns.map(String) : [];
 
       if (rows.length === 0 && lastSqlRows.length > 0) {
-        rows = lastSqlRows.slice(0, 50);
+        rows = lastSqlRows;
         columns = lastSqlColumns;
       } else if (columns.length === 0 && rows.length > 0) {
         columns = Object.keys(rows[0]);
@@ -378,6 +367,7 @@ export function normalizeA2UIComponents(
         }
       }
     }
+    if (valid.length === start + 1) valid[start] = withPresentationRole(valid[start], item);
   });
 
   if (!nested && onlyFigures(valid)) {

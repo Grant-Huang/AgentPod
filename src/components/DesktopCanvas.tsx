@@ -1,3 +1,4 @@
+import { requestsTable } from '../shared/a2uiPresentation';
 import { BLOCK_LIMITS, desktopBlockEngine, judgeBlockCheck } from '../shared/desktopBlocks';
 import { canvasText, coverageLines, readByListBlock, recordCoverage, sortedParams, type CanvasCoverage } from '../shared/desktopCoverage';
 import { DesktopReadShare, readShareKey } from '../shared/desktopReadShare';
@@ -174,10 +175,11 @@ export function DesktopCanvas({
       bridgeToken,
       mode: viewMode,
       initialParams: initialParamsRef.current,
+      keepTablesOpen: requestsTable(targetVersion.prompt || ''),
       blocks: manifest.blocks,
       bindings: manifest.operations,
     });
-  }, [targetVersion?.html, desktop.id, bridgeToken, viewMode]);
+  }, [targetVersion?.html, targetVersion?.prompt, desktop.id, bridgeToken, viewMode]);
 
   // 汇总必需区块核验：每个区块必须同时满足——宿主按真实回包算出可显示、页面运行时报告已渲染、
   // 两边的结构签名与首行可见文本一致。缺任何一项都是未通过，并写明原因。

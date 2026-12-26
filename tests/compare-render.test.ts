@@ -9,6 +9,7 @@ import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { CognitionSettingsPanel } from '../src/components/CognitionSettingsPanel.tsx';
 import { ExperimentCard } from '../src/components/compare/ExperimentCard.tsx';
 import { A2UIRichMessageBody } from '../src/components/A2UISurfaceRenderer.tsx';
 import type {
@@ -103,7 +104,7 @@ describe('ExperimentCard 内嵌图表与统一渲染器复用', () => {
       durationMsB: 1500,
     };
 
-    const html = renderToStaticMarkup(
+    const render = () => renderToStaticMarkup(
       React.createElement(ExperimentCard, {
         index: 1,
         experiment,
@@ -118,6 +119,16 @@ describe('ExperimentCard 内嵌图表与统一渲染器复用', () => {
       }),
     );
 
+    const html = render();
+    assert.match(html, /<details[^>]*><summary[^>]*>提交偏好供复核/);
+    const form = html.split('提交偏好供复核')[1].split('</form>')[0];
+    assert.doesNotMatch(form, /A线停机柏拉图|总装线山积图|分析 A 线/);
+    for (const state of [{ stopped: true }, { isStreaming: true }, { error: '失败' }]) {
+      const original = experiment.responseA;
+      experiment.responseA = { ...original, ...state };
+      assert.doesNotMatch(render(), /提交偏好供复核/);
+      experiment.responseA = original;
+    }
     assert.ok(html.includes('A线停机柏拉图'), '组合 A 应渲染内联 ```chart 标题');
     assert.ok(html.includes('recharts-responsive-container'), '组合 A 应渲染 Recharts 图表容器而非退回原始代码块');
     assert.ok(!html.includes('"chartType":"pareto"'), '组合 A 不应退回成原始 JSON 代码块');
@@ -199,4 +210,22 @@ describe('ExperimentCard 内嵌图表与统一渲染器复用', () => {
     assert.ok(html.includes('text-[16.5px]'), '应应用传入的 h1 字号');
     assert.ok(html.includes('text-[13px]'), '应应用传入的 code 字号');
   });
+});
+
+it('设置页只展示待审操作，批准前要求适用词和反例词', () => {
+  const html = renderToStaticMarkup(React.createElement(CognitionSettingsPanel, {
+    section: 'taste', onRefreshCognition: async () => {}, onFeedback: () => {}, onHandoff: () => {},
+    snapshot: {
+      soul: { identity: '', principles: [], boundaries: [], updatedAt: '' },
+      proposals: [], memories: [], tasteRules: [], headerTasteRuleIds: [],
+      feedbackHistory: (['pending', 'rejected', 'approved'] as const).map(status => ({
+        id: status, winner: 'b' as const, promptSnippet: '产线周报', createdAt: '',
+        candidate: { status, dimension: 'charts' as const, rule: '候选-' + status, antiPatterns: [] },
+      })),
+    },
+  }));
+  assert.match(html, /待复核偏好（1）/);
+  assert.match(html, /候选-pending/);
+  assert.doesNotMatch(html, /候选-(approved|rejected)/);
+  for (const name of ['include', 'exclude']) assert.match(html, new RegExp('<input[^>]*required[^>]*name="' + name + '"'));
 });

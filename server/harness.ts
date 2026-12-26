@@ -25,6 +25,9 @@ import { selectToolsForWorkflow } from './harness/toolSelection.ts';
 import { fixedBrandBodyCount, preparePptxRequest, type PptxRequest } from './pptxRequest.ts';
 import { getEnabledSkills } from './skills.ts';
 import { nativeRuntime } from './thinking.ts';
+import { isProcessRouteDrawing } from './exec/router.ts';
+import { parseQueryArguments } from './world/tools.ts';
+import { routeSources, routeArtifact } from './world/approvedRoute.ts';
 import { hasConfiguredWorlds } from './world/index.ts';
 import {
   PLAN_ANSWER_NOTICE,
@@ -107,6 +110,22 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       assistantReasoning: modelResp.reasoning,
     });
 
+    if (ctx.routeSources) {
+      // 一个查询绑定一张图，拒绝并行拼接、越阶段调用和其他输出通道。
+      const [call] = modelResp.toolCalls;
+      if (modelResp.toolCalls.length !== 1 || call.argsError || call.name !== step.stepTools[0]) break;
+      if (run.approvedRoute) {
+        await runToolCall(ctx, run, step, { ...call, args: routeArtifact(run.approvedRoute, call.args.diagram) });
+        break;
+      }
+      if (!ctx.routeSources.some(s => s.world_id === call.args.world_id && s.operation === call.args.operation)) break;
+      const args = parseQueryArguments(call.args);
+      const codes = prompt.split(/[^a-zA-Z0-9._/-]+/);
+      if (!args.ok || ![args.value.route_id, args.value.revision].every(v => typeof v === 'string' && v && codes.includes(v))) break;
+      await runToolCall(ctx, run, step, call);
+      if (!run.approvedRoute) break;
+      continue;
+    }
     for (const call of modelResp.toolCalls) await runToolCall(ctx, run, step, call);
 
     if (fixedBrand && run.emittedPptx) break;
@@ -171,11 +190,14 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     status: `正在路由（${settings.lightweight.modelId}）`,
   });
 
-  const deviceList = enterpriseAssets !== 'none' && !workbookId && !docs.length && !params.checkpoint &&
+  const routeDrawing = isProcessRouteDrawing(prompt);
+  const deviceList = !routeDrawing && enterpriseAssets !== 'none' && !workbookId && !docs.length && !params.checkpoint &&
     (settings.maxSteps || 4) >= 4 &&
     wantsDeviceList(prompt) && hasConfiguredWorlds() &&
     !shouldBypassSmallModelRouter(prompt, tables, docs, enabledSkills, history.length, skipDag);
-  const routeDecision: SmallModelRoutingResult = deviceList
+  const routeDecision: SmallModelRoutingResult = routeDrawing
+    ? { workflow: 'artifact_creation', matchedSkillIds: [], reason: '核实已批准工艺路线后绘图' }
+    : deviceList
     ? { workflow: 'general_qa', matchedSkillIds: [], reason: '设备清单先只读查询，生成可加入桌面的表格' }
     : await routeWithSmallModel({
         timeouts: settings.timeouts,
@@ -258,6 +280,18 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     maxSteps: Math.max(1, Math.min(8, settings.maxSteps || 4)),
     sqlErrorThreshold: Math.max(1, Math.min(5, settings.sqlErrorThreshold || 2)),
   };
+
+  if (routeDrawing) {
+    ctx.routeSources = enterpriseAssets === 'none' ? [] : await routeSources();
+    run.conversation = [{ role: 'user', text: prompt }];
+    if (ctx.routeSources.length && !await runToolLoop(ctx, run)) return;
+    emit({ type: 'text_delta', delta: run.emittedArtifact
+      ? `已按${run.approvedRoute!.title}（${run.approvedRoute!.subtitle}）生成工艺图。`
+      : run.approvedRoute ? '已核实路线，但未能生成工艺图。'
+        : '未取得可核验的已批准工艺路线，未生成工艺图。请确认已接入工艺数据源，并指定路线编号和版本。' });
+    run.emitDone();
+    return;
+  }
 
   if (await runChapterDelivery(ctx, run, { history, checkpoint, matchedSkills, skipDag, disabledSet })) return;
 

@@ -274,3 +274,24 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 
 - **v0.2**：步骤 A 实现。更正 §3：v0.1 说「v1.2 卡片会让现有客户端拒收 observe 操作」不准确，实际是降级为基础卡片；放宽校验仍然必要，理由见 §3。`listTools` 注解挪到步骤 B。
 - **v0.1**：初稿。依据 MOM-MCP#282 合并后的 `/MCP` 端点，以及用户确认的方向（工具式做底座、卡片做可选扩展、MOM-MCP 作为屏蔽异构的适配器）。
+
+### 可选产物 approved_process_route@1
+
+独立 SVG 工艺图只发现当前用户可见、启用且 `maturity=verified` 的命名查询。适配器声明 `produces=approved_process_route@1`，以必填字符串 `route_id`、`revision` 精确查询。来源负责核对审批、生效范围、当前有效性和关系完整性。找不到唯一有效版本时应返回不可用。不要把工序清单、设备排列、仿真顺序或最近一次执行记录映射成此契约。
+
+下例为合成的查询结果 `data`。外层沿用 world.query 的权限、时间和截断标记。
+
+```json
+{
+  "route_id": "RT-72", "revision": "V5",
+  "status": "approved", "effective": true, "complete": true, "start": "a",
+  "nodes": [{"id":"a","title":"装配"},{"id":"b","title":"气密检验"},{"id":"c","title":"包装"}],
+  "edges": [
+    {"from":"a","to":"b","label":"送检","kind":"main"},
+    {"from":"b","to":"a","label":"不合格返修","kind":"feedback"},
+    {"from":"b","to":"c","label":"合格放行","kind":"main"}
+  ]
+}
+```
+
+`start` 是入口工序 ID。每条关系显式提供方向、条件文字和图示线型。所有工序须从入口可达，允许返修回路。沿用关系图的尺寸、节点 ID、连线和文字校验，拒绝截断、重复或需自动改写的关系。超出单图上限时不裁切路径。系统能核对图与来源的一致性，无法发现来源把错误路线标为已批准或漏报仍不影响可达性的分支。

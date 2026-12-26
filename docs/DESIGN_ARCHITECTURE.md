@@ -293,12 +293,12 @@ flowchart LR
 ### 7.2 Soul 宪章：稳定、短小、提案式变更
 
 - Agent 绝不静默篡改自身 Soul；若在长期协作中发现某条行为准需要调整，仅能通过 `propose_soul_update` 生成一条 `SoulProposal` 待用户在「设置 > 记忆与词典」点击批准。
-- 将不变的 Soul 与活跃 Taste 摘要前置在系统提示词头部（`buildCognitivePromptBlocks`），可最大化复用前缀缓存并降低多轮对话单 Token 成本。头部最多带 8 条 Taste 规范（`selectHeaderTasteRules`）：不超过 8 条时全带；超过时手写 / 内置规范排在 A/B 自动提炼的前面，同一维度最多 3 条，剩余名额再按权重补满，并保持原列表顺序（新规则在列表最前，若只“取前 8 条”，同类自动提炼规则会把较早的内置规范挤出头部）。终审质检 `tasteGateChecklist` 不受此限，仍用全部已启用规范。选择结果通过快照的只读字段 `headerTasteRuleIds` 对外可见（与头部用同一个选择函数，不单独存盘），设置页据此标出「未进提示头」的规范。Direct 路径另有一个 600 个字符的预算（`server/exec/direct.ts` 调 `buildDirectHeader`）：Soul 几行整行放入，再按与完整头部同一个优先级（`rankTasteRulesForHeader`：手写 / 内置在前）逐条放规范，**按行取、放不下就停，不在句子中间切开，也不跳过去塞更短的自动提炼规则**；一条规范都放不下时不放 Taste 标题。默认 Soul 约 355 个字符，所以 600 预算下 Direct 通常只带 1 条规范，这是有意的省成本取舍，`headerTasteRuleIds` 不反映 Direct 带了哪几条。
+- 将不变的 Soul 与活跃 Taste 摘要前置在系统提示词头部（`buildCognitivePromptBlocks`），可最大化复用前缀缓存并降低多轮对话单 Token 成本。头部最多带 8 条 Taste 规范（`selectHeaderTasteRules`）：不超过 8 条时全带；超过时手写 / 内置规范排在 A/B 自动提炼的前面，同一维度最多 3 条，剩余名额再按权重补满，并保持原列表顺序（新规则在列表最前，若只“取前 8 条”，同类自动提炼规则会把较早的内置规范挤出头部）。终审质检 `tasteGateChecklist` 不受此限，仍用当前任务适用的全部规范。无任务条件时的选择结果通过快照的只读字段 `headerTasteRuleIds` 对外可见（与头部用同一个选择函数，不单独存盘），设置页据此标出「未进提示头」的规范。Direct 路径另有一个 600 个字符的预算（`server/exec/direct.ts` 调 `buildDirectHeader`）：Soul 几行整行放入，再按与完整头部同一个优先级（`rankTasteRulesForHeader`：手写 / 内置在前）逐条放规范，**按行取、放不下就停，不在句子中间切开，也不跳过去塞更短的自动提炼规则**；一条规范都放不下时不放 Taste 标题。默认 Soul 约 355 个字符，所以 600 预算下 Direct 通常只带 1 条规范，这是有意的省成本取舍，`headerTasteRuleIds` 不反映 Direct 带了哪几条。
 
 ### 7.3 Taste 飞轮：把“说不清的好看”变成可执行契约
 
 Taste 与系统核心能力咬合运转：
-1. **A/B 对比会话成为 Taste 校准器**：在 A/B 并排输出后，用户可选择「A 更好 / B 更好（附可选点评）」，调用 `/api/cognition/taste/from-compare`（`distillTasteFromCompareWithLLM`）抽取差异特征形成结构化 `TasteRule`；
+1. **A/B 对比**　主动提交的摘要经 `distillTasteFromCompareWithLLM` 去重后进入反馈历史。只有 `reviewTasteCandidate` 批准才创建带 scope 的任务偏好。Direct、提示头和终审共用 `taskTaste`，在全局规范外至多补充一条适用偏好。
 2. **DAG `Reviewer` 与 G-UI 设计器成为 Taste 质检闸门**：在长文、HTML 或报告 DAG 的最终审校节点以及制造桌面设计器（`server/desktopDesigner.ts`）中注入 `tasteGateChecklist`，并在产出前完成结构化自检。
 
 ### 7.4 落地现状与后续深化

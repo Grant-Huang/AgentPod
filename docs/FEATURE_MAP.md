@@ -135,13 +135,21 @@
 
 ## 8. 认知体系（Memory · Soul · Taste）
 
+**[制造运营读图对照](TASTE_OPERATIONS_CASES.md)**　分时产量、停机排序与返工路线。长横条保留原序并提示最大项，工具支持副标题、警告和范围说明。模型实测与回放见 `scripts/operations-eval.ts`，工具核对查询列名，关系图拒绝错层节点和连线。双线图和 SQL 结果通过 `src/shared/a2uiStatsCore.js` 计算单项最大缺口，桌面试读失败时不展示模型猜测。夜班回放另核对方向、放行条件和多余路径。生成示例见 `server/operationsExamples.ts`，桌面浏览器回归见 `tests/desktop-blocks-browser.test.ts`，样例见 `tests/fixtures/operations-taste.ts`，验证见 `tests/operations-taste.test.ts`。 独立 SVG 工艺图按已批准的路线版本绘制，模型可高亮工序关系。来源接入见 [World 查询契约](WORLD_CARD_V1_2.md#可选产物-approved_process_route1)。 现场可用 [只读核验脚本](DEPLOYMENT_TEST_CHECKLIST.md#已批准-svg-工艺路线现场核验) 对照独立批准样本。
+
+**[Taste 第三阶段](TASTE_SYSTEM_DESIGN.md)**　关系图按步骤聚焦，静态交付保留全貌和注释。入口 `src/shared/diagramLayout.ts`、`src/components/SvgBlock.tsx`。回归见 `tests/diagram-layout.test.ts`、`tests/a2ui-figure.test.ts`。
+
+**[Taste 第二阶段](TASTE_SYSTEM_DESIGN.md)**　工具、正文与桌面共用请求识别和表格风险检查，主图与指标优先，普通批量附表按需展开，必需附表保留首行核验。入口 `src/shared/a2uiPresentation.ts`、`src/components/A2UISurfaceRenderer.tsx`、`src/shared/desktopWidgetRuntime.ts`。回归见 `tests/a2ui-figure.test.ts`、`tests/board-check.test.ts`、`tests/desktop-widgets.test.ts`、`tests/desktop-chart-layout.test.ts`、`tests/desktop-blocks-browser.test.ts`。
+
+**[Taste 第一阶段](TASTE_SYSTEM_DESIGN.md)**　Native SQL 收尾分句识别图表和明细的肯定、否定要求，按缺项补齐，核对单值、避免重复展示，保留失败与截断说明。入口 `server/harness/finalAnswer.ts`，默认规则在 `server/cognition.ts`。假模型配合样例工作簿及纯函数回归见 `tests/board-check.test.ts`，认知快照见 `tests/taste-header.test.ts`。
+
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-COG-01 | 分层记忆、Soul 提案审批、Taste 规则 | `server/cognition.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/compare-guard.test.ts`（对照运行里的写入拦截）；其余无专门测试 | — |
 | F-COG-06 | 认知数据文件读不出来时拒绝写入，不用默认值覆盖原文件；写入改为临时文件加原子替换 | `server/cognition.ts`（`CognitionFileError`、`editSnapshot`）、`server/appRoutes.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/cognition-storage.test.ts` | A；另用损坏文件起真实服务，核对过接口错误响应与设置页提示条（本机，未在部署环境验证） |
 | F-COG-02 | 回答完成后后台识别值得记的内容（`found` / `nothing_to_save` / `parse_failed`，坏输出自动重试一次），识别阶段不写库；有候选才显示大脑图标，悬停看内容，点击保存 | `server/cognition.ts`（`detectMemoryCandidatesWithLLM`、`saveMemoryCandidates`）、`src/components/useReplyMemory.ts`、`src/components/ReplyActions.tsx` | `tests/cognition-fixes.test.ts` | A；只用假模型端点验证，未用真实轻量模型验证识别准确度 |
 | F-COG-03 | 「请记住… / 以后按… / 调整你的身份」由路由层确定性升到 Native；`propose_soul_update`（只出待审批提案）与 `save_memory` 都按措辞提供，不常驻；两层共用同一套意图规则 | `server/cognitionIntent.ts`、`server/exec/router.ts`、`server/harness/toolSelection.ts` | `tests/cognition-fixes.test.ts` | A；规则按措辞模式匹配，不是语义理解，没覆盖的说法仍会漏；未在真实模型上验证 |
-| F-COG-04 | A/B 蒸馏 taste 规则不复读已有规范：提示词带上已启用规范，落库前相似度去重（阈值 0.3），近乎重复或模型判断没有新偏好时不新增 | `server/cognition.ts`（`distillTasteFromCompareWithLLM`、`findSimilarTasteRule`）、`src/app/useExperiments.ts`（评审入口） | `tests/cognition-fixes.test.ts` | A；阈值依据内置规则实测，未在真实蒸馏输出上调过 |
+| F-COG-04 | A/B 脱敏摘要主动提交、候选去重与限额、人工复核后按任务匹配，支持停用 | `server/cognition.ts`、`src/components/compare/ExperimentCard.tsx`、`src/components/CognitionSettingsPanel.tsx` | `tests/cognition-fixes.test.ts` | A；字符二元组阈值 0.3，语义冲突需人工复核 |
 | F-COG-05 | 稳定提示头选 Taste 规范不被自动提炼的同类规则挤占：超过 8 条时手写 / 内置优先，同一维度最多 3 条，其余按权重补满，保持原顺序；终审质检仍用全部规范；选择结果经快照字段 `headerTasteRuleIds` 可见，设置页标「未进提示头」；Direct 路径用 `buildDirectHeader(600)` 按行、按同一优先级取，不再从句子中间截断 | `server/cognition.ts`（`selectHeaderTasteRules`、`rankTasteRulesForHeader`、`buildDirectHeader`、`buildCognitivePromptBlocks`、`getCognitionSnapshot`）、`server/exec/direct.ts`、`src/components/CognitionSettingsPanel.tsx` | `tests/taste-header.test.ts` | A；设置页摘要与标记已在真实页面里看过（本机种子数据）；优先级与“每维度 3 条”是设计取舍，未在真实模型输出上验证效果；Direct 缺不缺规范对输出质量的影响同样未用真实模型测过，部署上 Soul 被改长时 Direct 可能一条规范都放不下（部署 agent 未回报 Soul 长度）；部署环境上的真实规则表待部署 agent 复测（#180） |
 
 ## 9. 登录与部署
