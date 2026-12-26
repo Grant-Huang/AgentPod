@@ -88,15 +88,19 @@ it('条件换一种写法也不能漏过：写法不认识、对不上接口的�
     [{ blocks: [block({ operationId: `${SCRAP.id} `, arguments: { line: 'LINE-9' } })] }, /没有依据的条件（line）/],
     [{ bindings: [{ ...bind({ line: 'LINE-9' }), operationId: spaced }] }, /没有依据的条件（line）/],
     [{ bindings: [bind(), { ...bind({ line: 'LINE-9' }), operationId: 'mes.none.read' }] }, /不在读取范围内/],
-    [{ bindings: [{ ...bind(), params: { line: 'LINE-9' } }] }, /不会生效的位置（params）/],
-    [{ blocks: [block({ filters: { line: 'LINE-9' } })] }, /不会生效的位置（filters）/],
-    [{ bindings: [{ ...bind(), line: 'LINE-9' }] }, /不会生效的位置（line）/],
+    [{ bindings: [{ ...bind(), params: { line: 'LINE-9' } }] }, /不认识的字段（params）/],
+    [{ blocks: [block({ filters: { line: 'LINE-9' } })] }, /不认识的字段（filters）/],
+    [{ bindings: [{ ...bind(), line: 'LINE-9' }] }, /不认识的字段（line）/],
     // 键名列不完，只认已知字段；嵌在汇总、图表、列里的，写在整条提议上的也一样
-    ...['query', 'condition', 'input', 'time_range', 'options', 'Params', 'Line'].map((k): [Record<string, unknown>, RegExp] => [{ bindings: [{ ...bind(), [k]: { line: 'LINE-9' } }] }, new RegExp(`不会生效的位置（${k}）`)]),
+    ...['query', 'condition', 'input', 'time_range', 'options', 'Params', 'Line'].map((k): [Record<string, unknown>, RegExp] => [{ bindings: [{ ...bind(), [k]: { line: 'LINE-9' } }] }, new RegExp(`不认识的字段（${k}）`)]),
     [{ blocks: [block({ derived: { agg: 'count', filter: { line: 'LINE-9' } } })] }, /（filter）/],
     [{ blocks: [block({ columns: undefined, chart: { kind: 'pareto', label: 'reason', where: 'line=LINE-9' } })] }, /（where）/],
     [{ blocks: [block({ columns: [{ key: 'qty', filter: 'LINE-9' }] })] }, /（filter）/],
     [{ filters: { line: 'LINE-9' } }, /（filters）/],
+    // 说明字段里放对象，仍可能是条件；排序、取前几名会改变结果含义
+    [{ bindings: [{ ...bind(), note: { line: 'LINE-9' } }] }, /（note）/],
+    [{ blocks: [block({ mode: [{ line: 'LINE-9' }] })] }, /（mode）/],
+    [{ blocks: [block({ top: 5 })] }, /（top）/],
   ];
   // 每次最多核验 6 项
   for (let i = 0; i < bad.length; i += 6) {
@@ -109,8 +113,9 @@ it('条件换一种写法也不能漏过：写法不认识、对不上接口的�
   // 没有带条件时，多余的空格不影响；翻页参数不是业务条件，忽略即可
   const ok = await run(s, [proposal('带空格', { bindings: [{ ...bind(), operationId: spaced }] }), proposal('带翻页', { bindings: [bind({ limit: 50 })] }),
     proposal('空对象写成文字', { bindings: [{ ...bind(), arguments: '{}' }] }),
+    proposal('带展示字段', { rationale: '常用', tags: ['质量'], blocks: [block({ width: 6, required: true, columns: [{ key: 'qty', label: '数量', align: 'right' }], chart: { kind: 'pareto', label: 'reason', value: 'qty', type: 'bar' } })] }),
     proposal('带说明字段', { description: '说明', bindings: [{ ...bind(), title: '报废', params: {} }], blocks: [block({ description: '明细', kind: 'query', filters: [] })] })]);
-  assert.equal(ok.items.length, 4, JSON.stringify(ok.rejected));
+  assert.equal(ok.items.length, 5, JSON.stringify(ok.rejected));
   assert.ok(s.calls.every((c) => JSON.stringify(c.arguments) === '{}'));
 });
 
@@ -165,16 +170,17 @@ it('名称、目标和区块名里的时间范围、百分比没有依据，不�
     assert.deepEqual((await run(s, words.map((label) => proposal(label)))).items, []);
   }
   assert.equal((await run(s, [proposal('本周期报废原因'), proposal('3 月龄库存报废'), proposal('本班组报废'), proposal('目前三班产量差在哪'), proposal('线下周转箱够不够')])).items.length, 5);
-  assert.equal((await run(s, [proposal('以上月份对比'), proposal('当前三班报废')])).items.length, 2);
+  assert.equal((await run(s, [proposal('以上月份对比'), proposal('当前三班报废'), proposal('上下周转箱够不够')])).items.length, 3);
+  assert.deepEqual((await run(s, ['以上月报废为基准', '以上周数据对比', '本周转运量', '下周转产计划', '目前三天报废', '当前两周报废'].map((l) => proposal(l)))).items, []);
 });
 
 it('列标题和折线名里的时间范围，只有卡片的字段含义也这么写才放行', async () => {
-  const s = await source([{ ...SCRAP, fields: [SCRAP.fields[0], { name: 'items.qty', type: 'integer', meaning: '本月累计报废数' }] }]);
+  const s = await source([{ ...SCRAP, fields: [SCRAP.fields[0], { name: 'items.qty', type: 'integer', meaning: '本月累计报废数，最近 24 小时更新' }] }]);
   const titled = (label: string) => ({ blocks: [block({ columns: [{ key: 'qty', label }] })] });
-  const r = await run(s, [proposal('有依据', titled('本月累计')), proposal('没有依据', titled('近 24 小时')),
-    proposal('只差空格', titled('本月 累计')), proposal('折线名', { blocks: [block({ chart: { kind: 'trend', label: 'reason', series: [{ key: 'qty', label: '近 24 小时金额' }] } })] })]);
+  const r = await run(s, [proposal('有依据', titled('本月累计')), proposal('没有依据', titled('近 8 小时')),
+    proposal('只差空格', titled('本月 累计')), proposal('数字不同', titled('4 小时数量')), proposal('折线名', { blocks: [block({ chart: { kind: 'trend', label: 'reason', series: [{ key: 'qty', label: '近 8 小时金额' }] } })] })]);
   assert.deepEqual(r.items.map((p) => p.label), ['有依据', '只差空格']);
-  for (const label of ['没有依据', '折线名']) assert.match(r.rejected.find((p) => p.label === label)!.reason, /24 小时/);
+  for (const [label, hit] of [['数字不同', /4 小时/], ['没有依据', /8 小时/], ['折线名', /8 小时/]] as const) assert.match(r.rejected.find((p) => p.label === label)!.reason, hit);
 });
 
 it('模型写的时间范围、粒度、异常状态不采用，单位只取卡片；确认时写明实际读取条件', async () => {
@@ -229,7 +235,7 @@ it('由上游接口自动带入的参数写明来自哪里，不说成没有限�
   const worlds = await listDesktopWorldOptions(s.reg);
   const spec = normalizeSpec({ ...proposal('按运行'), bindings: [RUN, BY_RUN].map((o) => ({ ...bind(), operationId: o.id })), blocks: [block({ operationId: BY_RUN.id })] }, worlds);
   const review = await reviewDesktopScope(spec, worlds, s.reg);
-  assert.deepEqual(review.checks?.map((c) => c.conditions), ['没有限定', 'run=R1（每次由 mes.run.read 自动带入，可能变化）'], JSON.stringify(review.blockers));
+  assert.deepEqual(review.checks?.map((c) => c.conditions), ['没有限定', 'run=R1（本次试读由 mes.run.read 自动带入）'], JSON.stringify(review.blockers));
 });
 
 it('写入接口不给模型看，模型硬写也不通过；与预设主题同名的不重复列', async () => {
