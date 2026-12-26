@@ -86,8 +86,13 @@ const isPlainObject = (v: unknown): v is Record<string, unknown> => !!v && typeo
 /** 模型实际填写的条件；空值等于没填 */
 const argsOf = (item: Item): Array<[string, unknown]> => (isPlainObject(item.arguments)
   ? Object.entries(item.arguments).filter(([k, v]) => !isEmpty(v) && !PAGING.has(k)) : []);
-/** 模型常顺手写的说明字段，不带入规格也不显示，忽略即可 */
-const NOTES = ['title', 'name', 'description', 'note', 'notes', 'reason', 'unit', 'kind', 'mode', 'format', 'objectType', 'source', 'category', 'priority'];
+/**
+ * 模型常顺手写的说明和展示字段，不带入规格也不显示，忽略即可；值是对象时仍可能藏着条件，不忽略。
+ * sort、top、groupBy 这类会改变结果含义的不要加进来。
+ */
+const NOTES = ['title', 'name', 'description', 'note', 'notes', 'reason', 'unit', 'kind', 'mode', 'format', 'objectType', 'source', 'category', 'priority',
+  'summary', 'purpose', 'rationale', 'why', 'question', 'audience', 'tags', 'domain', 'decision', 'worldLabel', 'operationLabel', 'meaning', 'alias',
+  'width', 'height', 'size', 'layout', 'align', 'color', 'icon', 'display', 'visible', 'required', 'optional', 'round', 'type'];
 /**
  * 条件只认 arguments。各层只允许已知字段，其余一律当作不会生效的条件：
  * 模型写条件的键名（query、time_range、大小写不同的 Params……）列不完，不能靠黑名单。
@@ -98,11 +103,13 @@ const KNOWN = {
   item: ['id', 'label', 'worldId', 'operationId', 'reason', 'arguments', 'type', 'path', 'columns', 'derived', 'chart', 'allowEmpty'],
   derived: ['agg', 'field', 'denominator', 'unit', 'window', 'grain', 'label'],
   chart: ['kind', 'label', 'state', 'start', 'end', 'order', 'value', 'series', 'process', 'wait', 'move', 'wip', 'count', 'takt', 'alert', 'unit'],
-  column: ['key', 'label', 'type'],
+  // 单位只取卡片的，写了也不采用；真实接口有名为 unit 的参数，不能因此误拒
+  column: ['key', 'label', 'type', 'unit'],
 };
+const isScalar = (v: unknown) => typeof v !== 'object' || (Array.isArray(v) && v.every((x) => typeof x !== 'object'));
 /** 不认识且有内容的字段。params 是所用接口的参数名：与说明字段重名时仍算条件 */
 function unknownKeys(value: unknown, known: string[], params: ReadonlySet<string> = new Set()): string[] {
-  return isPlainObject(value) ? Object.keys(value).filter((k) => !isEmpty(value[k]) && !known.includes(k) && !PAGING.has(k) && (!NOTES.includes(k) || params.has(k))) : [];
+  return isPlainObject(value) ? Object.keys(value).filter((k) => !isEmpty(value[k]) && !known.includes(k) && !PAGING.has(k) && !(NOTES.includes(k) && isScalar(value[k]) && !params.has(k))) : [];
 }
 
 /**
@@ -120,7 +127,7 @@ function unusableArguments(raw: Item, spec: DesktopDesignSpec, operationOf: Oper
     const guessed = Object.keys(b.arguments ?? {}).filter((k) => !allowed.has(k));
     if (guessed.length) return noBasis(guessed);
   }
-  const misplaced = (names: string[]) => `条件写在了不会生效的位置（${names.slice(0, 4).join('、')}）`;
+  const misplaced = (names: string[]) => `写了不认识的字段（${names.slice(0, 4).join('、')}），无法确认是不是读取条件`;
   const outer = unknownKeys(raw, KNOWN.proposal);
   if (outer.length) return misplaced(outer);
   for (const item of [...items(raw.bindings), ...items(raw.blocks)]) {
@@ -156,11 +163,12 @@ const UNFOUNDED = new RegExp([
   String.raw`\d{4}-\d{1,2}-\d{1,2}`,
   // “3 月龄”是库龄口径；“1 班与 2 班”是班次名称，只有“最近 2 班”才是范围
   String.raw`\d+\s*(?:h(?![a-z])|个?\s*(?:分钟|小时|天|日|周|星期|月(?!龄)|季度|年))`,
-  // “目前三班”“当前三班”“附近三班”不是范围
-  String.raw`(?:过去|(?<!附)近|(?<![目当])前)\s*[一二两三四五六七八九十半几\d]+\s*个?\s*(?:分钟|小时|天|日|周|星期|月|季度|年|班)`,
+  String.raw`(?:过去|近|前)\s*[一二两三四五六七八九十半几\d]+\s*个?\s*(?:分钟|小时|天|日|周|星期|月|季度|年)`,
+  // “目前三班”“当前三班”“附近三班”说的是班次，不是范围；“目前三天”仍算
+  String.raw`(?:过去|(?<!附)近|(?<![目当])前)\s*[一二两三四五六七八九十半几\d]+\s*个?\s*班`,
   '今[天日年]|昨[天日]|前天|明天|去年|当[日月年]|[本当]班(?!组)|上一班',
-  // “本周期”“线下周转”“以上月份”不是范围
-  '(?:[本这]|(?<!以)[上下])个?(?:周(?![期转])|星期|月|季度)',
+  // “本周期”“线下周转”“上下周转”“以上月份”不是范围；“本周转运量”“以上月报废为基准”仍算
+  '(?!(?<=[线上])下周转|(?<=以)[上下]月份)[本这上下]个?(?:周(?!期)|星期|月|季度)',
 ].join('|'), 'i');
 /** 全角数字、字母、百分号先转成半角再查 */
 const unfoundedIn = (t: string) => t.normalize('NFKC').match(UNFOUNDED)?.[0];
@@ -171,12 +179,14 @@ function fieldOf(block: Block, key: string, operation: DesktopWorldOperation | u
   return operation?.fields?.find((f) => f.name === (root ? `${root}.${key}` : key));
 }
 
-/** 列标题、折线名里的范围说法，只有卡片的字段含义里也这么写（如“本月累计”）才算有依据；比对时不计空格 */
+/** 列标题、折线名里的范围说法，只有卡片的字段含义里也这么写（如“本月累计”）才算有依据；比对时不计空格，数字要对得上整个数（“24 小时”不能给“4 小时”作依据） */
 function unfoundedHeading(block: Block, operation: DesktopWorldOperation | undefined): string | undefined {
   const compact = (t: string) => t.normalize('NFKC').replace(/\s/g, '');
   return [...(block.columns ?? []), ...(block.chart?.series ?? [])].map(({ key, label }) => {
     const hit = label && unfoundedIn(label);
-    return hit && !compact(fieldOf(block, key, operation)?.meaning ?? '').includes(compact(hit)) ? hit : undefined;
+    if (!hit) return undefined;
+    const words = compact(hit).replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    return new RegExp(`(?<![\\d.])${words}`, 'i').test(compact(fieldOf(block, key, operation)?.meaning ?? '')) ? undefined : hit;
   }).find(Boolean);
 }
 
