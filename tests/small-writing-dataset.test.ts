@@ -59,6 +59,8 @@ it('订单交付、物料库存：写对的全过，写错的逐项指出', () =
   assert.deepEqual(failed('delivery', delivery.replace('53.85', '43.75').replace('16 件', '304 件').replace('SO-6106、', 'SO-6106 已逾期，')), ['onTime', 'left', 'notDue']);
   const stock = 'MAT-202、MAT-205、MAT-206 低于安全库存。\n' + truth('stock').cover.map((x: { id: string; days: number }) => '| ' + x.id + ' | ' + x.days + ' 天 |').join('\n') + '\nMAT-202、MAT-207 会在到货前用完。\nMAT-209 没有日用量，算不出来。';
   assert.deepEqual(failed('stock', stock), []);
+  // 表格里的“4 < 7”“4.5 > 3”是比较式，不能当成标签连同中间几行一起删掉
+  assert.deepEqual(failed('stock', stock.replace('| 4 天 |', '| 4 天 | 是（4 < 7） |').replace('| 4.5 天 |', '| 4.5 天 | 否（4.5 > 3） |')), []);
   assert.deepEqual(failed('stock', stock.replace('MAT-209 没有日用量，算不出来', 'MAT-209 可用 0 天').replace('MAT-205、', '')), ['below', 'noUse']);
 });
 it('代码汇总在两个场景下都与标准答案一致', () => {

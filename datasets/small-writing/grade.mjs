@@ -5,10 +5,10 @@
 import { pct, truth } from './world.mjs';
 
 /** HTML 或 Markdown 变成按句、按表格行切开的文字 */
-/** 去掉标签，每段（或表格每行）一条 */
+/** 去掉标签，每段（或表格每行）一条。标签须以字母开头，“4 < 7”这样的比较式不是标签 */
 function paragraphs(text) {
   return text.replace(/<(?:style|script)[\s\S]*?<\/(?:style|script)>/gi, ' ').replace(/<\/(?:td|th)>/gi, ' | ').replace(/<\/(?:p|li|tr|h\d|div|section|text|blockquote)>|<br\s*\/?>/gi, '\n')
-    .replace(/<[^>]+>/g, '').replace(/&nbsp;/g, ' ').replace(/\*\*|`/g, '').split('\n').map((x) => x.trim()).filter(Boolean);
+    .replace(/<\/?[a-z!][^>]*>/gi, '').replace(/&nbsp;/g, ' ').replace(/\*\*|`/g, '').split('\n').map((x) => x.trim()).filter(Boolean);
 }
 export function segments(text) {
   return paragraphs(text).flatMap((x) => x.split(/[。；！？]/)).map((x) => x.trim()).filter(Boolean);
