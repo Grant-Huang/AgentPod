@@ -83,14 +83,16 @@ before(async () => {
 after(() => { server.close(); delete process.env.AGENTPOD_DELIVERY_SHADOW; });
 
 const SECRET = '分析一下青岚三号项目的风险';
+// 任务会存盘；编号固定的话，在同一目录再跑一次会被当成重复提交，接回上次的旧任务
+const conversationId = 'shadow-' + Date.now() + '-' + process.pid;
 async function ask(messageId: string) {
   const { handleUserMessage } = await import('../server/exec/orchestrator.ts');
   const events: StreamEvent[] = [];
-  await handleUserMessage({ conversationId: 'shadow', messageId, prompt: SECRET, history: [], settings, detach: false, emit: (e: StreamEvent) => events.push(e) } as never);
+  await handleUserMessage({ conversationId, messageId, prompt: SECRET, history: [], settings, detach: false, emit: (e: StreamEvent) => events.push(e) } as never);
   for (let i = 0; i < 100 && process.env.AGENTPOD_DELIVERY_SHADOW === '1' && !entry(messageId)?.deliveryShadow; i++) await new Promise((r) => setTimeout(r, 20));
   return events;
 }
-const entry = (messageId: string) => getRouteLog(100).find((e) => e.messageId === messageId);
+const entry = (messageId: string) => getRouteLog(100).find((e) => e.conversationId === conversationId && e.messageId === messageId);
 
 it('旁路填表默认关闭，不多发请求', async () => {
   delete process.env.AGENTPOD_DELIVERY_SHADOW;
