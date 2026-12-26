@@ -9,6 +9,7 @@ import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigne
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import { MAX_SOURCE_CALLS_PER_MINUTE, resetDesktopThrottleForTests } from '../server/desktopThrottle.ts';
 import { DesktopStore, invokeManifestOperation } from '../server/desktops.ts';
+import { WorldError } from '../server/world/errors.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 import { reviewed, withEvidence } from './desktopReviewFixture.ts';
 
@@ -224,6 +225,72 @@ it('后续页临时没读到时提示稍后重试，不叫用户重新固化；�
   const limited = await invoke(m, { bindingId: 'tmp.down', runSessionId: 'late' });
   assert.deepEqual([limited.status, limited.body.code], [429, 'RATE_LIMITED']);
   assert.ok((limited.body.retry_after_sec ?? 0) > 0);
+});
+
+/** 上游 items 里取 run，并有自己的列表区块（会续页） */
+const paged = (id: string, answer: Answer, upFields = ['run', 'items.run']) => {
+  const up = { ...query(`${id}.up`, {}, upFields), parameters: ['cursor', 'tag'].map((name) => ({ name, type: 'string' as string })).concat({ name: 'limit', type: 'integer' }) };
+  const ops = [up, query(`${id}.down`, { run: [`${id}.up`, upFields[0] === 'run' ? 'run' : 'items.run'] }, ['v'])];
+  reg = registry(ops, answer);
+  const block = (args?: Record<string, number>) => ({ id: 'u', label: '上游', worldId: 'mes', operationId: up.id, type: 'list' as const, path: 'data.items', columns: [{ key: 'run' }], ...(args ? { arguments: args } : {}) });
+  const manifest = (args?: Record<string, number>): DesktopManifest => {
+    const m = { ...manifestOf(up.id, `${id}.down`), blocks: [block(args)] };
+    if (args) m.operations[0].confirmedArguments = args;
+    return m;
+  };
+  const review = async (args?: Record<string, number>) => {
+    const worlds = await listDesktopWorldOptions(reg);
+    return reviewDesktopScope(normalizeSpec({ goal: 'g', sections: ['s'], bindings: ops.map((o) => ({ worldId: 'mes', operationId: o.id, ...(args && o === up ? { arguments: args } : {}) })),
+      blocks: [block(), { id: 'v', label: '值', worldId: 'mes', operationId: `${id}.down`, type: 'string', path: 'data.v' }] }, worlds), worlds, reg);
+  };
+  return { manifest, review, down: `${id}.down`, up: up.id };
+};
+
+it('来源明确拒绝续页时不说稍后重试；每次读取都换水位时，提示里写明一直这样该怎么办', async () => {
+  const refused = paged('refuse', (op, args) => {
+    if (op !== 'refuse.up') return { v: 'x' };
+    if (args.cursor) throw new WorldError('INVALID_ARGUMENT', '不接受 cursor');
+    return { items: [{ run: 'R1' }], next_cursor: 'p2' };
+  }, ['items.run']);
+  const r = await invoke(refused.manifest(), { bindingId: refused.down });
+  assert.equal(r.status, 400, JSON.stringify(r.body));
+  assert.match(r.body.error ?? '', /还有没读完的记录.*重新固化/);
+  assert.doesNotMatch(r.body.error ?? '', /稍后重试/);
+  assert.match((await refused.review()).blockers.join('；'), /还有没读完的记录/);
+
+  now += 10_000;
+  let minute = 0;
+  const drifting = paged('drift', (op, args) => op !== 'drift.up' ? { v: 'x' }
+    : { items: [{ run: 'R1' }], snapshot_time: `2026-03-08T08:${String(10 + (minute += 1))}:00+08:00`, ...(args.cursor ? {} : { next_cursor: 'p2' }) }, ['items.run']);
+  const d = await invoke(drifting.manifest(), { bindingId: drifting.down });
+  assert.equal(d.status, 502, JSON.stringify(d.body));
+  assert.match(d.body.error ?? '', /稍后重试；如果一直这样，请回到设计会话/);
+  assert.match((await drifting.review()).blockers.join('；'), /如果一直这样/);
+});
+
+it('上游续页碰到总量上限、但参数已带入时，下游自己的错误照实返回，不报限频', async () => {
+  const p = paged('budget', (op) => {
+    if (op === 'budget.up') return { run: 'R1', items: [{ run: 'x' }], next_cursor: 'p2' };
+    throw new WorldError('NOT_VISIBLE', '目标不存在或无权查看');
+  });
+  for (let i = 0; i < MAX_SOURCE_CALLS_PER_MINUTE - 1; i += 1) await invoke({ ...p.manifest(), blocks: [] }, { bindingId: p.up, params: { tag: `t${i}` }, runSessionId: `page-${i}` });
+  const r = await invoke(p.manifest(), { bindingId: p.down, runSessionId: 'late' });
+  assert.deepEqual([r.status, r.body.code], [502, 'NOT_VISIBLE'], JSON.stringify(r.body));
+});
+
+it('用户只取 1 条时，取参数只看首页；上游自己的列表区块照常续页', async () => {
+  const p = paged('one', (op, args) => op !== 'one.up' ? { v: `v-${args.run}` }
+    : args.cursor ? { items: [{ run: 'R2' }] } : { items: [{ run: 'R1' }], next_cursor: 'p2' }, ['items.run']);
+  const r = await invoke(p.manifest({ limit: 1 }), { bindingId: p.down });
+  assert.deepEqual([r.status, (r.body.data as any)?.v], [200, 'v-R1'], JSON.stringify(r.body));
+  const review = await p.review({ limit: 1 });
+  assert.equal(review.state, 'ready', review.blockers.join('；'));
+  now += 10_000;
+  const own = await invoke(p.manifest({ limit: 1 }), { bindingId: p.up, params: { limit: 1 } });
+  assert.deepEqual((own.body.data as any).items, [{ run: 'R1' }, { run: 'R2' }]);
+  // 没有限定时仍要读完，读出两个值就不猜
+  now += 10_000;
+  assert.match((await invoke(p.manifest(), { bindingId: p.down })).body.error ?? '', /返回了多个值/);
 });
 
 // 字段结构按“来源 + 接口 + 修订”记忆，结构不同的用例用不同的接口名

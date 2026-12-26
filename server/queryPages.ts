@@ -11,6 +11,7 @@
  */
 import type { DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import type { DesktopManifest } from '../src/shared/desktopTypes.ts';
+import { WorldError } from './world/errors.ts';
 
 export const MAX_PAGES = 20;
 export const MAX_ROWS = 1000;
@@ -59,6 +60,12 @@ export function pageAnchors(first: Page, args: Args, parameters: Array<{ name: s
   }));
 }
 
+/** 续页中断的原因。failed：读取失败或限频，稍后可能恢复；changed：翻页期间来源换了水位，可能是偶然，也可能每次都这样 */
+export type PageInterruption = 'failed' | 'changed';
+
+/** 来源明确不接受这种续页，重试也不会好，不算临时中断。其余错误（断开、游标过期、时间线变更）重新读取可能就好 */
+const refusesPaging = (e: unknown) => e instanceof WorldError && (e.code === 'INVALID_ARGUMENT' || e.code === 'UNSUPPORTED_CAPABILITY');
+
 export async function readRemainingPages<T extends Page>(
   first: T,
   args: Args,
@@ -66,8 +73,8 @@ export async function readRemainingPages<T extends Page>(
   read: (args: Args) => Promise<T>,
   now: () => number = Date.now,
   parameters?: Array<{ name: string }>,
-  /** 续页因临时原因中断（读取失败、限频、中途换了水位）时调用；触顶或来源不给游标不算 */
-  onInterrupted?: () => void,
+  /** 续页可能因临时原因中断时调用；触顶、来源不给游标或明确拒绝续页不算 */
+  onInterrupted?: (reason: PageInterruption) => void,
 ): Promise<T> {
   const head = first.data[listKey];
   if (first.truncated || !Array.isArray(head) || args.cursor !== undefined || args.offset !== undefined) return first;
@@ -87,9 +94,9 @@ export async function readRemainingPages<T extends Page>(
     seen.add(token);
     let more: T;
     // 续页失败（限流、来源断开、时间线变更）不抹掉已读到的部分，由保留的游标标明没读完
-    try { more = await read({ ...args, ...next }); } catch { onInterrupted?.(); break; }
+    try { more = await read({ ...args, ...next }); } catch (e) { if (!refusesPaging(e)) onInterrupted?.('failed'); break; }
     const list = more.data[listKey];
-    if (watermark(more) !== stamp) onInterrupted?.();
+    if (watermark(more) !== stamp) onInterrupted?.('changed');
     if (more.truncated || watermark(more) !== stamp || !Array.isArray(list)) break;
     // 续页与首页完全相同：游标翻的是回包里另一张列表，本列表首页就已完整。拼接会造出重复行。
     if (page === 1 && JSON.stringify(list) === JSON.stringify(head)) {
