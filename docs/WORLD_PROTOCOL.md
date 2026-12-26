@@ -157,7 +157,7 @@ Observe、Subscribe、Query 成功回包可在顶层声明 `time_base`，如 `rf
 
 | 码 | 含义 | 客户端处理 |
 |---|---|---|
-| `INVALID_ARGUMENT` | 参数不合法 | 修正请求 |
+| `INVALID_ARGUMENT` | 参数不合法；可带 `field` 写明是哪个参数 | 修正请求。`field` 与卡片声明的参数对得上时，连同卡片里的说明一起告诉模型 |
 | `ACCESS_DENIED` | 无权访问 | 不重试 |
 | `UNSUPPORTED_CAPABILITY` | 世界未声明该能力 | 换能力或换世界 |
 | `CURSOR_EXPIRED` | 游标过期/无法识别 | 重新 observe |

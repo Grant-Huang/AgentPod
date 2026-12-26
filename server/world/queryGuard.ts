@@ -65,6 +65,14 @@ function checkBounds(p: { name: string; minValue?: number; maxValue?: number }, 
 }
 
 /**
+ * 来源拒绝某个参数时的说明，让调用方能改正。只认卡片声明过的参数名，说明也取自卡片，不转发来源的文字。
+ */
+export function rejectedParameter(op: CardOperation, field: string | undefined): string | undefined {
+  const p = op.parameters?.find((x) => x.name === field);
+  return p && `来源不接受参数「${p.name}」的取值${p.description ? '。' + p.description : ''}`;
+}
+
+/**
  * 按卡片声明校验一次 query 的参数，返回只含声明过的参数的副本。
  * epoch / worldId 用来核对引用型参数是否来自本会话、本来源。
  */

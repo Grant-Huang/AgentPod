@@ -277,7 +277,7 @@ function call(name, a) {
 }
 
 // EVIDENCE_PLAN=<JSON 文件>：控制证据包，每次调用都重读，测试可以中途改。
-//   fail：依次用在每次 prepare 上的错误码，用完即成功；usable / checks / alignment：照抄进证据；expired：所有编号都失效
+//   fail：依次用在每次 prepare 上的错误码，用完即成功；field：失败项点名的参数；usable / checks / alignment：照抄进证据；expired：所有编号都失效
 const evidencePlan = () => (process.env.EVIDENCE_PLAN ? JSON.parse(fs.readFileSync(process.env.EVIDENCE_PLAN, 'utf8')) : {});
 /** 600 行：比一次读回的 500 行多，用来测分页和成稿后的回查 */
 const PACK_ROWS = Array.from({ length: 600 }, (_, i) => ({ order: `WO-${i + 1}`, qty: 70_000 + i }));
@@ -290,7 +290,7 @@ function prepareEvidence(a) {
   packs.add(id);
   return {
     ok: true, protocol_version: V, pack_id: id, created_at: new Date().toISOString(), expires_at: new Date(Date.now() + 3_600_000).toISOString(),
-    items: a.items.map((x, i) => (code ? { key: x.key, usable: 'no', code } : {
+    items: a.items.map((x, i) => (code ? { key: x.key, usable: 'no', code, ...(plan.field ? { field: plan.field } : {}) } : {
       key: x.key, evidence_id: `E${i + 1}`, operation: x.operation, usable: plan.usable ?? 'yes', as_of: '2026-12-11T00:00:00Z',
       collections: [{ path: 'items', count: PACK_ROWS.length }], cleaning: [], mapping: { version: '0.1', unmapped: [] },
       alignment: plan.alignment ?? [], checks: plan.checks ?? [], digest: 'sha256:fixture',

@@ -37,16 +37,20 @@ export class WorldError extends Error {
   readonly code: WorldErrorCode;
   /** 原始异常，仅服务端日志使用，不要返回给模型 / 前端 */
   readonly cause?: unknown;
+  /** 来源点名的出错参数。来自外部回包，要先和卡片声明的参数核对，才能写进说明 */
+  readonly field?: string;
 
   constructor(
     code: WorldErrorCode,
     message: string,
     cause?: unknown,
+    field?: string,
   ) {
     super(message);
     this.name = 'WorldError';
     this.code = code;
     this.cause = cause;
+    this.field = field;
   }
 }
 

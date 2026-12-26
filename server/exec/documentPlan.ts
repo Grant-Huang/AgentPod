@@ -130,7 +130,7 @@ export type MaterialKind = 'web' | 'sql' | 'world' | 'knowledge';
 export const MATERIAL_CAPS: Record<MaterialKind, { items: number; chars: number }> = {
   web: { items: 12, chars: 48_000 },
   sql: { items: 6, chars: 18_000 },
-  world: { items: 6, chars: 24_000 },
+  world: { items: 6, chars: 36_000 },
   knowledge: { items: 1, chars: 8_000 },
 };
 export const MATERIAL_LABEL: Record<MaterialKind, string> = { web: '联网', sql: '表格', world: '业务系统', knowledge: '知识库' };
