@@ -14,7 +14,7 @@ import {
 } from './outlineContract.ts';
 import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped } from './polish.ts';
 import {
-  applySentences, applySupport, correctedUnits, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict,
+  applySentences, applySupport, correctedUnits, isOwnView, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict,
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
@@ -1388,7 +1388,7 @@ export async function writeChapters(p: {
     let verdicts = auditStopped ? null : await attempt(name, units);
     // 漏掉的句子单独再核对一次；整次不可用时全部重来
     const missed = units.filter((u) => !verdicts?.some((v) => v.n === u.n));
-    if (!auditStopped && missed.length && (!verdicts || missed.length > 2)) {
+    if (!auditStopped && missed.length) {
       const more = await attempt(name + '（补查）', missed);
       if (more) verdicts = [...(verdicts ?? []), ...more];
     }
@@ -1457,9 +1457,11 @@ export async function writeChapters(p: {
           // 在全文里找到依据的疑点不再列入交付说明；模型没有裁定的照旧保留
           state.doubts = [...state.doubts.filter((_, k) => !found.cleared.includes(k + 1)), ...found.unproven];
           const done: Record<'fixed' | 'removed' | 'marked' | 'stuck', FactResult['issues']> = { fixed: [], removed: [], marked: [], stuck: [] };
+          // 标明的个人看法本来就不出自资料
+          found.issues = found.issues.filter((x) => x.type !== 'unsupported' || !isOwnView(current.sections[x.chapter], x.text));
           for (const x of found.issues) {
             const section = current.sections[x.chapter];
-            const usable = x.next && x.type !== 'unsupported' && x.next.length <= x.text.length * 1.5 + 40 && !(strict && unsourcedNumbers(x.next, docs, prompt).length);
+            const usable = x.next && x.next.length <= x.text.length * 1.5 + 40 && !(strict && unsourcedNumbers(x.next, docs, prompt).length);
             if (locked(x.chapter)) done.stuck.push(x);
             // 原文没有的名单由代码注明是本文归纳，不删整句
             else if (x.coined) done[markCoined(section, x.coined) ? 'marked' : 'stuck'].push(x);

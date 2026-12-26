@@ -16,7 +16,7 @@ import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote
 import { applyCuts, applyMends, applySeams, dropClaims, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
 import { markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
 import { concernLines } from '../server/exec/deliveryNotes.ts';
-import { applySentences, applySupport, correctedUnits, parseSentences, parseSupport, replaceSentence, sentenceUnits, settleCorrections, wordsPerCard } from '../server/exec/grounding.ts';
+import { applySentences, applySupport, correctedUnits, isOwnView, parseSentences, parseSupport, replaceSentence, sentenceUnits, settleCorrections, wordsPerCard } from '../server/exec/grounding.ts';
 import { draftSentences, groundingReply } from './grounding-fake.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
@@ -1051,6 +1051,11 @@ it('按句替换：认不准是哪一句就不动，来源标注保留', () => {
   assert.equal(s.paragraphs[0], '改好的一句话[资料2]。后一句照旧。');
   assert.equal(replaceSentence(make(), '重复的一句话在这里。', '改'), false, '出现两次');
   assert.equal(replaceSentence(make(), '甲乙', '改'), false, '只抄了半句');
+  const own = { paragraphs: ['本文建议：先做小试。再看良率。', '市场前景广阔。'], takeaway: '' };
+  assert.deepEqual(['再看良率。', '市场前景广阔。'].map((x) => isOwnView(own, x)), [true, false]);
+  // 疑点带整句，不截短：截断处会被全文核对当成没写完
+  const whole = { paragraphs: ['长'.repeat(200) + '。'], takeaway: '' };
+  assert.match(applySentences(whole, sentenceUnits(whole), [], [], '', { whole: true, strict: true }).doubts[0], /长。」$/);
 });
 
 it('依据不够时写短，并说明缺什么；撤掉的章节续跑时不影响校验', async (t) => {

@@ -208,6 +208,7 @@ export type Edited = { removed: string[]; replaced: number; labelled: number; do
  * strict 为假（资料是业务数据，合计和占比常由代码查不到的计算得来）时只记疑点。
  */
 export function applySentences(section: Section, units: Unit[], verdicts: Verdict[], docs: UploadedDocumentContext[], prompt: string, { whole, strict }: { whole: boolean; strict: boolean }): Edited {
+  // 疑点带整句：截短了交给全文核对，模型会把截断处当成没写完
   const result: Edited = { removed: [], replaced: 0, labelled: 0, doubts: [], section };
   const byId = new Map(verdicts.map((v) => [v.n, v]));
   const invented = (s: string) => unsourcedNumbers(s, docs, prompt).length > 0;
@@ -221,10 +222,10 @@ export function applySentences(section: Section, units: Unit[], verdicts: Verdic
       // 数字留给交付前的回查统一列出
       continue;
     }
-    if (!v) result.doubts.push('没能核对依据：「' + u.text.slice(0, 80) + '」');
+    if (!v) result.doubts.push('没能核对依据：「' + u.text + '」');
     else if (v.kind === 'none') {
       if (whole) drop();
-      else result.doubts.push('没有找到依据：「' + u.text.slice(0, 80) + '」');
+      else result.doubts.push('没有找到依据：「' + u.text + '」');
     } else if (v.kind === 'wrong') {
       // 改写只许收窄：明显变长多半是又添了新内容；原句整句还在、只在后面补话的，问题并没有改掉
       const next = keepCitations(u.text, v.next);
@@ -268,6 +269,13 @@ export function applySentences(section: Section, units: Unit[], verdicts: Verdic
     takeaway: section.takeaway.trim() ? rewrite(-1, section.takeaway).join('') : '',
   };
   return result;
+}
+
+/** 这句话是不是已经标明的作者看法（本句或所在段以“本文建议 / 本文判断”开头）：资料里没有是正常的，不能按没有依据删 */
+export function isOwnView(section: Section, text: string): boolean {
+  const key = normalizeQuote(text);
+  const opens = (s: string) => /^[\s*>]*本文(?:建议|判断)/.test(s);
+  return opens(text) || (key.length > 0 && [...section.paragraphs, section.takeaway].some((p) => opens(p) && normalizeQuote(p).includes(key)));
 }
 
 /** 用改正后的句子替换稿件里的那一句；认不准是哪一句时不改，返回有没有改到 */
