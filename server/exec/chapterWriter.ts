@@ -1406,7 +1406,7 @@ export async function writeChapters(p: {
       ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句，不超过 120 字。不要输出 JSON。' +
       '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”“原文未标注说话人”“给出的段落里未提及”“材料中未完整列出”这类写作过程的话，依据里没有的直接不提，不要说明没有；' + (docs.length ? '除了句末的依据标记，' : '') + '不要出现 L123 这类行号，也不要出现“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
       (points ? '本章要点都要写到，放在相关的段落里，意思重复的合并；标了“旧说法”的只能作为演变过程提及，不能当成现行说法。' : '') +
-      (docs.length ? '只写资料里有依据的事实，资料没有写明是谁说的，不要写成客户或某人的态度和要求；资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。先挑事实再写句子，每句事实在句末标出依据所在行，写成 ' + (docs.length > 1 ? '{资料1 L5}' : '{L5}') + '；标不出的句子不要写。资料只点了名、没有解释的（例如只说某项是挑战），照样只点名，不补原理、原因、后果和例子。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲观点，不必反复写“原文指出”。' +
+      (docs.length ? '只写资料里有依据的事实，资料没有写明是谁说的，不要写成客户或某人的态度和要求；资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。先挑事实再写句子，每句事实在句末标出依据所在行，写成 ' + (docs.length > 1 ? '{资料1 L5}' : '{L5}') + '；标不出的句子不要写。资料只点了名、没有解释的（例如只说某项是挑战），照样只点名，不补原理、原因、后果和例子。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲观点，不必反复写“原文指出”；不写“见某章末尾”这类指引。' +
       (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。用户要的图由系统据此另行绘制，正文里不要写 SVG、HTML 或 Mermaid 代码，也不要写“如下图所示”。' : '') +
       '\n' + chapterContractText(draft, i);
     const writing = ask(
@@ -1593,7 +1593,7 @@ export async function writeChapters(p: {
         const hints = [...termHints(draft.terms, plain), ...numberHints(plain),
           ...(state.settled ?? []).map((x) => settledBrief([x]).split('\n')[1].replace(/^- /, '最终说法 ')),
           // 逐句删改后，“五篇逐一说明”后面可能只剩两篇
-          ...plain.flatMap((s, i) => s.paragraphs.flatMap(promises).map((x) => '第 ' + (i + 1) + ' 章「' + x + '」：数一数正文实际讲到几项，不够数的按实际讲到的改写这一句，evidence 抄正文里实际讲到的一句')),
+          ...plain.flatMap((s, i) => s.paragraphs.flatMap(promises).map((x) => '第 ' + (i + 1) + ' 章「' + x + '」：说了几项的，数一数正文实际讲到几项；说见别处的，看那里有没有写。对不上的按实际情况改写这一句，evidence 抄正文里相关的一句')),
           ...plain.flatMap((s, i) => headingCountProblems(current.outline[i].heading, bodyText(s)).map((x) => '第 ' + (i + 1) + ' 章' + x + '（以资料为准；text 抄正文里数量不对的那一句）'))];
         const attempt = (name: string) => optional(ask(
           sectionReviewer, name, factRequest(source + '\n' + doubtCautions(state.sourceDoubts ?? []), current, current.sections, draft!.outline.map((_, i) => i), doubts, hints), 6000,

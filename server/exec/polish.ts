@@ -253,8 +253,10 @@ const KIND = '\\s*(?:大类|种|类|层|项|步|条|个|篇|家|点)';
 const EACH = '(?:逐一|逐个|逐篇|逐项|依次|分别)';
 const TELL = '(?:说明|介绍|展开|讨论|分析|讲|看|梳理)';
 const PROMISE = new RegExp(NUM + KIND + '[^。！？\\n]{0,20}' + EACH + '[^。！？\\n]{0,4}' + TELL + '|' + EACH + '[^。！？\\n]{0,4}' + TELL + '[^。！？\\n]{0,8}' + NUM + KIND);
-/** “五篇逐一说明”这类许诺：后文删改过之后，实际讲到的可能不够数 */
-export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filter((x) => PROMISE.test(x)).map((x) => x.trim());
+/** “建议时长见各讲座末尾”：指向别处，那里却可能没写 */
+const POINTER = /见(?:各|每|下|后|前|上|第|本)[^。！？\n]{0,8}(?:末尾|结尾|开头|章|节|讲|文|表)/;
+/** “五篇逐一说明”“见各章末尾”这类许诺：后文删改过之后，实际讲到的可能不够数，指向的地方可能没有 */
+export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filter((x) => PROMISE.test(x) || POINTER.test(x)).map((x) => x.trim());
 
 /** 一章的全部文字：各段加结论 */
 export const bodyText = (s: Section): string => [...s.paragraphs, s.takeaway].join('\n');
