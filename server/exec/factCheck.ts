@@ -21,7 +21,11 @@ export type FactIssue = {
   fix: string;
   /** 证据是图或清单里的一组名称，不是连续的原句：可以据此改稿，但不足以据此删句 */
   listed?: boolean;
+  /** 原文只说了有几种、没有列出是哪几种，名单是稿件自己归纳的：改不好时注明，不删句 */
+  coined?: Coined;
 };
+/** head 是“四种架构思路”这样的说法，list 是稿件在它后面列出的名单 */
+export type Coined = { head: string; list: string };
 /** unproven：稿件里确有这句，但模型给的证据查不到，先当疑点，复查时再要一次证据 */
 export type FactResult = { issues: FactIssue[]; cleared: number[]; unproven: Doubt[] };
 
@@ -29,14 +33,14 @@ const TYPES: Record<FactIssue['type'], string> = {
   conflict: '与原文冲突', unsupported: '全文没有依据', speaker: '发言归属没有依据', inconsistent: '与别章不一致',
 };
 /** 改不好时要从成稿里删掉的两类；另外两类删了会误伤，只如实说明 */
-export const mustRemove = (x: FactIssue) => !x.listed && (x.type === 'conflict' || x.type === 'unsupported');
+export const mustRemove = (x: FactIssue) => !x.listed && !x.coined && (x.type === 'conflict' || x.type === 'unsupported');
 
 export function factRequest(source: string, d: Parameters<typeof chainText>[0], sections: Section[], chapters: number[], doubts: Doubt[]) {
   return '以下是资料全文。\n' + source + '\n\n以下是待核对的成稿，不是依据。\n' +
     chapters.map((i) => '第' + (i + 1) + '章 ' + d.outline[i].heading + '\n' + sections[i].paragraphs.join('\n') + '\n结论：' + sections[i].takeaway).join('\n\n') +
     '\n\n定稿核对：资料是全文，逐条核对成稿的关键论断，只报影响结论或会误导读者的，最多 12 条，措辞和文风不报。' +
     '重点查：全文立论所依赖的“矛盾、冲突、因果”在原文里是否成立，两段话说的是不是同一件事；数字、时间、范围、谁负责；' +
-    '原文没标说话人却写成“客户原话”，或把成稿自己的归纳说成某人的说法；同一份清单、数量、时长在各章是否一致。标明“本文建议”或“推断”的内容不报。\n' +
+    '原文没标说话人却写成“客户原话”，或把成稿自己的归纳说成某人的说法；同一份清单、数量、时长在各章是否一致。标明“本文建议”“本文归纳”或“推断”的内容不报。原文只说有几种、没有列出是哪几种，稿件却列出了名单的，也要报，在 fix 里写明原文没有列出。\n' +
     (doubts.length ? '另外逐条裁定下面的疑点：全文里有依据，或稿件里已经没有这个问题的，把编号写进 cleared；确有问题的写进 issues。\n' +
       doubts.map((x, k) => '[' + (k + 1) + '] 第' + (x.chapter + 1) + '章：' + x.text).join('\n') + '\n' : '') +
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
@@ -74,6 +78,56 @@ function provenList(evidence: string, claim: string, sources: string[]) {
       }
   }
 }
+const ITEM = '[^、，。；：:—（）()\\n]{2,24}(?:（[^（）\\n]*）|\\([^()\\n]*\\))?';
+/** “四种架构思路——甲、乙、丙”：前面是几种什么，后面是至少 3 项的名单 */
+const ENUMERATION = new RegExp(
+  '([两三四五六七八九十\\d]+(?:种|类|个|项|条|大|层|步|套)[^，。；：:、（）()「」“”—\\s]{2,12}?)' +
+  '(?:——|[：:]|[，,]?(?:分别是|分别为|依次是|包括|即))\\s*(' + ITEM + '(?:、' + ITEM + '){2,})', 'g');
+const enumerations = (s: string) => [...s.matchAll(ENUMERATION)].map((m) => ({ head: m[1], list: m[2], end: m.index + m[0].length }));
+/** 原文先总说、后逐项展开时，各项可能离总说较远 */
+const EXPAND_SPAN = 2000;
+/** 审核意见说的确实是“原文没有列出名单” */
+const NO_LIST = /(?:未|没有?|并未)[^，。；]{0,6}(?:列|展开|给出|说明|写明|点名)|自拟|自行归纳|本文归纳|稿件归纳/;
+/**
+ * 稿件列出了名单，而原文只有总说：总说在资料里找得到，但每一处附近都凑不齐这几项。
+ * 任何一处凑得齐就不算，宁可留作疑点也不误改
+ */
+function coinedList(claim: string, sources: string[]): Coined | undefined {
+  // 已经注明是自己归纳的，不必再改
+  if (/本文|笔者/.test(claim)) return;
+  return enumerations(claim).find(({ head, list }) => {
+    const key = normalizeQuote(head);
+    const items = list.replace(/（[^（）]*）|\([^()]*\)/g, '').split('、');
+    const present = (near: string) => items.every((item) => near.includes(normalizeQuote(item)) ||
+      item.split(/以及|和|与|及/).every((x) => near.includes(normalizeQuote(x))));
+    let mentioned = false;
+    for (const source of sources) {
+      for (let at = source.indexOf(key); at >= 0; at = source.indexOf(key, at + 1)) {
+        mentioned = true;
+        if (present(source.slice(Math.max(0, at - LIST_SPAN), at + EXPAND_SPAN))) return false;
+      }
+      const first = normalizeQuote(items[0]);
+      for (let at = source.indexOf(first); at >= 0; at = source.indexOf(first, at + 1))
+        if (present(source.slice(Math.max(0, at - LIST_SPAN), at + LIST_SPAN))) return false;
+    }
+    return mentioned;
+  });
+}
+/** 在这份名单后面注明是本文归纳的，返回有没有改到 */
+export function markCoined(section: Section, { list }: Coined): boolean {
+  let marked = false;
+  const mark = (s: string) => {
+    const hit = enumerations(s).find((x) => normalizeQuote(x.list) === normalizeQuote(list));
+    if (!hit) return s;
+    marked = true;
+    // 同一段已经写明的不重复加
+    if (/本文归纳/.test(s)) return s;
+    return s.slice(0, hit.end) + '（名单为本文归纳）' + s.slice(hit.end);
+  };
+  section.paragraphs = section.paragraphs.map(mark);
+  section.takeaway = mark(section.takeaway);
+  return marked;
+}
 /**
  * 核实模型给出的问题：稿件里找不到的句子丢弃；类型以证据的实际出处为准（模型常标错）；
  * 证据查不到的只留作疑点；说“没有依据”而资料里就有原句的，驳回。
@@ -94,7 +148,10 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
     const chapter = Number(x?.chapter) - 1;
     const issue: FactIssue = { chapter, type: x?.type, text: str(x?.text, 300), evidence: '', fix: str(x?.fix, 200) };
     if (!drafts[chapter] || !Object.hasOwn(TYPES, issue.type) || !has([drafts[chapter]], issue.text)) continue;
-    if (issue.type === 'unsupported') {
+    const found = coinedList(issue.text, shown);
+    const coined = found && { head: found.head, list: found.list };
+    if (issue.type === 'unsupported' && coined) issues.push({ ...issue, coined });
+    else if (issue.type === 'unsupported') {
       if (!has([...raw, ...shown], issue.text)) issues.push(issue);
     } else if (issue.type === 'speaker') issues.push(issue);
     else {
@@ -102,6 +159,7 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
       const original = proven(given, raw);
       const other = original ? undefined : proven(given, drafts.filter((_, i) => i !== chapter));
       if (original) issues.push({ ...issue, type: 'conflict', evidence: original });
+      else if (coined && NO_LIST.test(given + '；' + issue.fix)) issues.push({ ...issue, type: 'unsupported', coined });
       else if (other) issues.push({ ...issue, type: 'inconsistent', evidence: other });
       else {
         // 名称可能写在证据里，也可能只写在改法里
@@ -116,8 +174,9 @@ export function parseFacts(data: any, sections: Section[], docs: UploadedDocumen
 }
 
 /** 写给修改模型看的一条意见 */
-export const factProblem = (x: FactIssue) =>
-  TYPES[x.type] + '：「' + x.text + '」' +
+export const factProblem = (x: FactIssue) => x.coined
+  ? '名单没有依据：「' + x.text + '」，原文只说「' + x.coined.head + '」，没有列出是哪些。删掉名单、只保留原文的说法，或在句子里写明名单是“本文归纳”；不要另编一份'
+  : TYPES[x.type] + '：「' + x.text + '」' +
   (x.evidence ? '，' + (x.type === 'inconsistent' ? '另一章写的是' : x.listed ? '原文列出的是' : '原文是') + '「' + x.evidence + '」' : '') +
   (x.fix ? '，应改为：' + x.fix : '') + '。由它推出的说法一并改掉';
 
