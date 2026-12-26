@@ -453,6 +453,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── WORLD_GAP_LEDGER.md                # 外部世界数据缺口账本（Gap Ledger）
     ├── FEATURE_MAP.md                     # 功能地图：功能 → 代码 → 自动测试 → 验证等级
     ├── MOM_MCP_GAP.md                     # MOM-MCP 对接缺口记录（含基线提交与实测结果）
+    ├── DEPLOYMENT_STEPS.md                # 线上部署步骤：与 MOM-MCP 配套更新、备份、验证和回滚
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
@@ -538,6 +539,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **[`docs/FEATURE_MAP.md`](docs/FEATURE_MAP.md)**：功能地图。每个功能对应的代码、自动测试与验证等级（A 自动测试 / B 实测 / C 未验证），以及没有专门测试的模块。
 - **[`docs/MOM_MCP_GAP.md`](docs/MOM_MCP_GAP.md)**：MOM-MCP 对接缺口（时点快照，含基线提交、实测结果、双方各自的缺口）。
 - **[`docs/SHIFT_ATTAINMENT_SCENARIO.md`](docs/SHIFT_ATTAINMENT_SCENARIO.md)**：生产运行分析首个场景“班次达成偏差”（服务端、资产中心界面和会话叙述已实现，只用假世界验证）：固定读取步骤、服务端门禁、结论分类与来源侧风险。
+- **[`docs/DEPLOYMENT_STEPS.md`](docs/DEPLOYMENT_STEPS.md)**：AgentPod 与 MOM-MCP 配套部署的步骤，含备份、验证和回滚。
 - **[`docs/DEPLOYMENT_TEST_CHECKLIST.md`](docs/DEPLOYMENT_TEST_CHECKLIST.md)**：**部署 / 验收 Agent 必读**。开发环境里无法验证、需要真实模型、真实 MOM-MCP、Cloudflare 或真实浏览器的待测试项。
 
 ### 3. 执行引擎、总体演化与访问安全
