@@ -98,7 +98,9 @@ const FENCE = /^\s*(?:`{2,}|~{3,})/;
 const BULLET = /^\s*(?:>\s*)?(?:[-*+]|\d+[.、)])\s+/;
 /** 建议的标记；带了它读者就知道这不是资料里的说法 */
 const LABEL = '本文建议';
-const LABELLED = /本文(?:建议|归纳|推断)/;
+const LABELLED = /本文(?:建议|归纳|推断|判断)/;
+/** 劝读者做什么才叫建议；其余的个人看法标成判断 */
+const labelOf = (s: string) => (/应该?(?!用)|建议|需要?|务必|优先|不要|避免|可以(?:先|考虑)/.test(s) ? LABEL : '本文判断');
 
 /** 把一章拆成可逐句核对的单位：叙述按句，列表项和表格行整行；小标题、表头和代码块不查 */
 export function sentenceUnits(section: Section): Unit[] {
@@ -238,7 +240,7 @@ export function applySentences(section: Section, units: Unit[], verdicts: Verdic
       if (LABELLED.test(paragraph) || labels.has(key) || (u.p > 0 && LABELLED.test(section.paragraphs[u.p - 1]) && /[：:]\s*$/.test(section.paragraphs[u.p - 1]))) continue;
       labels.add(key);
       result.labelled++;
-      if (!key.endsWith('list')) edits.set(u, LABEL + '：' + u.text);
+      if (!key.endsWith('list')) edits.set(u, labelOf(u.text) + '：' + u.text);
     }
   }
   const rewrite = (p: number, source: string) => {

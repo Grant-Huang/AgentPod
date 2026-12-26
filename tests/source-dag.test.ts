@@ -558,6 +558,7 @@ it('代码块原样显示，流程图不丢步骤', () => {
   assert.equal(chapter.flow.length, 7);
   // 写作时标的依据行号不进成稿；普通花括号不动
   assert.deepEqual(markdownChapter('甲 {L5}。乙{资料2 L5-7，L21}。{x}\n\n> 结论：丙{L3, L4}。').paragraphs, ['甲。乙。{x}']);
+  assert.deepEqual(markdownChapter('**第一章 现状如何？**\n\n正文。').paragraphs, ['正文。']);
   assert.deepEqual(markdownChapter('提升密度 {L3}更关键的是隔膜{L3}和阴极。').paragraphs, ['提升密度。更关键的是隔膜和阴极。']);
   // 章末的代码块保留收尾围栏；没有收尾的围栏按普通文字处理
   assert.equal(renderBlock(markdownChapter('正文\n\n```yaml\na: 1\n```').paragraphs[1]), '<pre>a: 1</pre>');
@@ -1036,6 +1037,8 @@ it('逐句核对：没有依据的删掉，说错的只换那一句，建议要�
   assert.equal(settleCorrections(verdicts, [{ n: 1, kind: 'none', next: '' }], false)[0].next, '目前样品仍在实验室。');
   const padded = verdicts.map((v) => (v.n === 1 ? { ...v, next: '样品已经量产。仍需克服挑战。' } : v));
   assert.equal(applySentences(section, units, padded, [source], '', { whole: true, strict: true }).removed[0], '样品已经量产。');
+  const view = applySentences({ paragraphs: ['落差来自工程化能力。'], takeaway: '' }, [{ ...units[0], p: 0, text: '落差来自工程化能力。', end: 10 }], [{ n: 1, kind: 'advice', next: '' }], [source], '', { whole: true, strict: true });
+  assert.deepEqual(view.section.paragraphs, ['本文判断：落差来自工程化能力。']);
   // 改写后带进新数字的不采用
   const sneaky = applySentences({ paragraphs: ['样品已经量产。'], takeaway: '' }, [{ ...units[0], p: 0 }], [{ n: 1, kind: 'wrong', next: '样品 2028 年量产。' }], [source], '', { whole: true, strict: true });
   assert.deepEqual(sneaky.section.paragraphs, []);

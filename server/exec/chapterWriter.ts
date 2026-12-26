@@ -127,6 +127,8 @@ export function markdownChapter(given: string, noDrawings = false) {
   let takeaway = '';
   for (const part of splitParts(rest)) {
     const line = part.trim();
+    // 模型常在正文开头把章名再写一遍，成稿已有标题
+    if (!paragraphs.length && /^(?:#{1,6}\s*|\*\*)第\s*[\d一二三四五六七八九十]+\s*章[^\n]*$/.test(line)) continue;
     if (/^>\s*(?:关键)?结论[：:]/.test(line))
       takeaway = line.replace(/^>\s*(?:关键)?结论[：:]/, '').trim();
     else if (line && !/^#{1,2} [^\n]+$/.test(line)) paragraphs.push(line);
