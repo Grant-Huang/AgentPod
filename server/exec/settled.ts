@@ -2,7 +2,7 @@
  * 最终说法：列大纲之前，找出资料里前后改口的事项，以及哪些不在本期、哪些已经做完。
  *
  * 会议记录这类资料常先说一个数、后面再改；按片段写作时，各章会各取一个说法，
- * 还会把本期要做的写成“以后再做”，把已经完成的写成待办。这里给出一份清单，供大纲、写作和核对共用。
+ * 还会把本期要做的写成“以后再做”，把已经完成的写成待办。这里给出一份清单，供大纲、写作和核对共用（接入点见 chapterWriter.ts）。
  * 模型只负责找，原句是否存在、先后顺序和数字由代码核实。拼请求和解析都是纯函数，调用由主流程负责。
  */
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
@@ -94,3 +94,16 @@ export const settledNotes = (items: Settled[]) => items.length
     (x.done ? '（已经完成，不要写成待办或期限）' : '') +
     '。依据「' + x.quote + '」' + (x.older.length ? '；已被替换的旧说法：' + x.older.map((q) => '「' + q + '」').join('、') : '')).join('\n') + '\n'
   : '';
+
+/** 精简版：只写结论和最近的旧说法，随每一章的写作和核对发送，不带原句 */
+export const settledBrief = (items: Settled[]) => items.length
+  ? '全文统一的最终说法，与下面不一致的都是错的：\n' + items.map((x) =>
+    '- ' + x.subject + '：' + x.final + (x.scope === 'in' ? '（属于本期）' : x.scope === 'out' ? '（不在本期）' : '') + (x.done ? '（已经完成，不是待办）' : '') +
+    (x.older.length ? '；已不再是「' + x.older.at(-1)!.slice(0, 40) + '」' : '')).join('\n') + '\n'
+  : '';
+
+/** 引的是已被替换的旧说法的要点：不能再当遗漏补进正文 */
+export function outdated(quote: string, items: Settled[]): boolean {
+  const key = normalizeQuote(quote);
+  return key.length >= 6 && items.some((x) => x.older.map(normalizeQuote).some((o) => o.length >= 6 && (o.includes(key) || key.includes(o))));
+}

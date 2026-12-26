@@ -1,7 +1,7 @@
 import { withoutContinue } from './heldMaterials.ts';
 import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 import type { DeliveryIntent } from '../../src/shared/types.ts';
-import { MAX_READ_BLOCKS, readBlocks, readingBlocks } from './sourceFidelity.ts';
+import { MAX_READ_BLOCKS, readBlocks, readingBlocks, SHORT_SOURCE_CHARS } from './sourceFidelity.ts';
 
 const NEGATED_LEAD = /(?:不需要|不要|无需|不必|不用|禁止|如何|怎么|为什么|解释|能否介绍)[^，,]*$/;
 export type OutputFormat = 'presentation' | 'word' | 'html' | 'markdown' | 'xlsx';
@@ -350,7 +350,9 @@ function writingLength(prompt: string, sourceChars: number) {
 export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number; visual?: boolean; slides?: boolean }) {
   const blocks = plan.blocks ?? 0;
   // audit 为附件字符数：原文写作 DAG 另有全文通读、全文核对（各带一遍全文，核对可能重试一次）、关系、大纲审核与依据核对；每章逐句核对至多两次
-  const audit = plan.audit ? { tokens: Math.round(plan.audit * 2.1) + 180_000 + plan.maxChapters * 45_000, ms: 1_200_000 + plan.maxChapters * 180_000 } : { tokens: 0, ms: 0 };
+  // 长资料另带两遍全文补提要点、查找最终说法，再对照一次漏写
+  const rescan = (plan.audit ?? 0) > SHORT_SOURCE_CHARS;
+  const audit = plan.audit ? { tokens: Math.round(plan.audit * (rescan ? 3.6 : 2.1)) + (rescan ? 240_000 : 180_000) + plan.maxChapters * 45_000, ms: (rescan ? 1_500_000 : 1_200_000) + plan.maxChapters * 180_000 } : { tokens: 0, ms: 0 };
   // 每章另配图（至多两张，一次请求）：带本章正文输入，最多重试一次
   const figures = plan.visual ? plan.maxChapters : 0;
   // 每章提炼一次演示页面
@@ -376,7 +378,7 @@ export function estimateWriting(
   const chapters = (plan.minChapters + plan.maxChapters) / 2;
   const blocks = plan.blocks ?? 0;
   // 原文写作 DAG：全文通读、全文核对、关系、大纲审核与依据核对各带一次长输入，每章逐句核对一次
-  const audit = plan.audit ? plan.audit * 1.4 + 12_000 + plan.words * 1.3 + chapters * perRequest(9000) : 0;
+  const audit = plan.audit ? plan.audit * 1.4 + (plan.audit > SHORT_SOURCE_CHARS ? plan.audit * 1.4 + 22_000 : 0) + 12_000 + plan.words * 1.3 + chapters * perRequest(9000) : 0;
   const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 9_000 + chapters * 1200 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
   const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
   const wan = (n: number) => (n / 10_000).toFixed(1);
