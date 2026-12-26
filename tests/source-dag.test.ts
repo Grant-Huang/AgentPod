@@ -15,6 +15,7 @@ import { unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelit
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
 import { applyCuts, applyMends, applySeams, dropClaims, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
 import { factProblem, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
+import { concernLines } from '../server/exec/deliveryNotes.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
 import { withSharedRun, _resetSharedResultsForTest } from '../server/sharedResults.ts';
@@ -57,8 +58,13 @@ it('节点配置决定每一步用哪个模型和思考强度', () => {
   assert.equal(stages.sections.review?.endpoint.thinking, 'low');
 });
 
+/** 执行轨迹里的完整审核记录；交付说明只列要点 */
+const logOf = (events: StreamEvent[]) => {
+  const step = events.find((e) => e.type === 'step' && e.status === '交付检查明细') as { traceId?: string } | undefined;
+  return events.flatMap((e) => (e.type === 'step_done' && e.traceId === step?.traceId ? [e.detail ?? ''] : [])).join('');
+};
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
-async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"better":true,"remaining":[]}', polish?: { body: string; seams: string; cuts: string; edits?: string }, facts: string[] = [], cards: string[] = []) {
+async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"fixed":["已改"],"added":[],"remaining":[]}', polish?: { body: string; seams: string; cuts: string; edits?: string }, facts: string[] = [], cards: string[] = []) {
   const calls: { model: string; text: string; system: string }[] = [];
   const server = createServer(async (req, res) => {
     // 窗口探测请求：这个假服务不提供窗口信息
@@ -130,7 +136,8 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
   assert.match(outlineCall, /因果/);
   assert.doesNotMatch(outlineCall, /\[99\]/);
   const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
-  assert.match(delta, /第 1 章按审核意见重写一次，复审通过/);
+  assert.match(logOf(events), /第 1 章按审核意见重写一次，复审通过/);
+  assert.doesNotMatch(delta, /重写一次|使用前请核对/, '都解决了就不罗列过程');
   // 返工带上当前稿件，按意见局部修改，不凭空重写
   const written = calls.find((c) => c.text.includes('只写第 1 章'))!;
   const rework = calls.find((c) => c.text.includes('审核发现以下问题：丢了限定词'))!;
@@ -658,12 +665,13 @@ it('倒推成稿大纲后按契约核对，偏离的章节重写，全篇问题�
   assert.ok(fake.calls.some((c) => c.text.includes('只写第 2 章') && c.text.includes('实际结论偏离计划')));
   assert.match(fake.calls.find((c) => c.text.includes('只写第 2 章'))!.text, /本章必须论证出：要靠独立证据/);
   const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
-  assert.match(delta, /全篇结构问题（未自动修改）：两章可以对调/);
+  assert.match(delta, /\*\*使用前请核对\*\*\n[\s\S]*- 全篇结构：两章可以对调/);
+  assert.match(logOf(events), /全篇结构问题（未自动修改）：两章可以对调/);
   assert.match(delta, /全文约 \d+ 字，约定 2000 字，少了 \d+%。原因：/);
 });
 
 it('返工变差时退回旧稿，并在交付说明里写明', async (t) => {
-  const fake = await fakeModel(t, '', [], undefined, '{"better":false,"remaining":[]}');
+  const fake = await fakeModel(t, '', [], undefined, '{"fixed":[],"added":["新编了一处"],"remaining":["丢了限定词"]}');
   const events: StreamEvent[] = [];
   let checkpoint = '';
   await runOnce(fake, { emit: (e) => events.push(e), save: (s) => (checkpoint = s) });
@@ -674,7 +682,20 @@ it('返工变差时退回旧稿，并在交付说明里写明', async (t) => {
   assert.notEqual(before, after);
   assert.equal(JSON.parse(checkpoint.slice('chapters-v1\n'.length)).sections[0].paragraphs[0], before);
   const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
-  assert.match(delta, /第 1 章按审核意见修改后变差，已退回原稿，未解决：丢了限定词/);
+  assert.match(delta, /- 第 1 章：丢了限定词/);
+  assert.match(logOf(events), /第 1 章按审核意见修改后没有更好，已退回原稿；换审核模型修改后没有更好，已退回原稿，未解决：丢了限定词/);
+  // 写作模型改差了，换审核模型再改一次，只换一次；带着同样的意见，从原稿改起
+  const tries = fake.calls.filter((c) => c.text.includes('审核发现以下问题：丢了限定词'));
+  assert.deepEqual(tries.map((c) => c.model), ['light', 'strong']);
+  assert.ok(tries[1].text.includes('当前稿件\n' + before));
+});
+
+it('问题解决了一部分、还有遗留时采用修改稿，不因为没全改好就退回', async (t) => {
+  const fake = await fakeModel(t, '', [], undefined, '{"fixed":["删了编造的数字","补了要点"],"added":["多了一句推论"],"remaining":["引用不完整"]}');
+  const events: StreamEvent[] = [];
+  await runOnce(fake, { emit: (e) => events.push(e) });
+  assert.match(logOf(events), /第 1 章按审核意见重写一次，复审仍有 2 处疑点；换审核模型重写一次，复审仍有 2 处疑点/);
+  assert.match(fake.calls.find((c) => c.text.includes('当前稿件'))!.text, /以资料为准改写结论/);
 });
 
 const sec = (...paragraphs: string[]) => ({ paragraphs, takeaway: '结论' });
@@ -739,9 +760,8 @@ it('整条流程里先缝合再精简，结果写进成稿和交付说明', asyn
   assert.match(saved.sections[1].paragraphs.join(''), /值得大家认真对待/, '没点名的章节不动');
   const cut = fake.calls.find((c) => c.text.includes('{"cuts"'))!;
   assert.match(cut.text, /谁来核对/, '精简看到的是缝合后的稿件');
-  const delta = events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
-  assert.match(delta, /缝合了 1 处章间过渡/);
-  assert.match(delta, /删去 1 句重复或空话/);
+  assert.match(logOf(events), /缝合了 1 处章间过渡/);
+  assert.match(logOf(events), /删去 1 句重复或空话/);
 });
 
 const sample = [{ fullText: '老系统的追溯数据全量迁移到新系统。会议开了两个多小时。' }] as never;
@@ -784,7 +804,7 @@ const runReport = async (t: Parameters<typeof fakeModel>[0], plans: string[], fa
   let checkpoint = '';
   await runOnce(fake, { prompt: reportPrompt, plan: matchSourceWriting({ prompt: reportPrompt, docs: [long], tables: 0 })!.plan, emit: (e) => events.push(e), save: (s) => (checkpoint = s) });
   return {
-    fake, delta: events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''),
+    fake, log: logOf(events), delta: events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''),
     steps: events.flatMap((e) => (e.type === 'step' ? [e.status ?? ''] : [])),
     draft: JSON.parse(checkpoint.slice('chapters-v1\n'.length)),
   };
@@ -804,8 +824,8 @@ it('报告结论先行：不要承接和过渡，第一章按定稿更新；没�
   assert.doesNotMatch(run.steps.join(), /缝合章间过渡/);
   assert.ok(run.steps.indexOf('全文核对') < run.steps.findIndex((s) => s === '精简重复与空话'));
   assert.ok(run.fake.calls.some((c) => c.text.includes('本章是全文的一页结论，要与其余各章的定稿一致')));
-  assert.match(run.delta, /第 1 章按定稿更新结论：重写一次，复审通过/);
-  assert.match(run.delta, /删去 1 句重复或空话/, '没写字数时，不拿默认篇幅挡住精简');
+  assert.match(run.log, /第 1 章按定稿更新结论：重写一次，复审通过/);
+  assert.match(run.log, /删去 1 句重复或空话/, '没写字数时，不拿默认篇幅挡住精简');
   assert.doesNotMatch(run.delta, /没有单独成章/);
 });
 
@@ -817,7 +837,8 @@ it('大纲改后超过章数上限：重试时写明上限；仍改不成就把�
   assert.match(first.text, /必须是 \d+ 到 \d+ 章；要拆章而章数已满时，先合并别的章节/);
   assert.match(retry.text, /上次输出不可用：大纲不符合要求：有 40 章，必须是 \d+ 到 \d+ 章，请合并/);
   assert.match(run.fake.calls.find((c) => c.text.includes('对照原文检查大纲'))!.text, /全文必须是 \d+ 到 \d+ 章，现在是 4 章/);
-  assert.match(run.delta, /沿用原大纲，这些意见没有落实：1\. .*反感点/);
+  assert.match(run.log, /沿用原大纲，这些意见没有落实：1\. .*反感点/);
+  assert.match(run.delta, /- 大纲没有落实的审核意见：.*反感点/);
 });
 
 it('点名的事没有章节回答时改大纲；输出不可用重试一次，仍漏则写明', async (t) => {
@@ -844,7 +865,9 @@ it('全文核对：查实的先改，复查仍在的从成稿删掉；归属问�
   assert.doesNotMatch(checks[1].text, /\n第1章 结论/, '复查只看改过的章节');
   assert.doesNotMatch(run.draft.sections[1].paragraphs.join(''), /一个小时/);
   assert.match(run.draft.sections[2].paragraphs.join(''), /一个小时/);
-  assert.match(run.delta, /查出 2 处问题，修改了第 2、3 章并复查；改后仍站不住、已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」（问题在于：两个多小时）；没有解决，使用前请核对：第 3 章发言归属没有依据/);
+  assert.match(run.log, /查出 2 处问题，修改了第 2、3 章并复查；改后仍站不住、已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」（问题在于：两个多小时）；没有解决，使用前请核对：第 3 章发言归属没有依据/);
+  assert.match(run.delta, /- 第 3 章：发言归属没有依据「会议只开了一个小时」/);
+  assert.match(run.delta, /- 全文核对：有 1 句改后仍站不住，已从成稿删掉/);
 });
 
 it('疑点引用的句子已经删掉时不再列出；句子还在、或引的本来就不是稿件时保留', () => {
@@ -862,8 +885,8 @@ it('全文核对删掉的句子，交付说明里不再当疑点列出', async (
   const vague = { chapter: 2, type: 'conflict', text: '会议只开了一个小时', evidence: '资料里没有的一句原话', fix: '' };
   const reply = JSON.stringify({ issues: [issue, vague], cleared: [] });
   const run = await runReport(t, [covered], [reply, reply]);
-  assert.match(run.delta, /已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」/);
-  assert.doesNotMatch(run.delta, /审核留下的疑点/);
+  assert.match(run.log, /已从成稿删掉：第 2 章全文没有依据「会议只开了一个小时」/);
+  assert.doesNotMatch(run.delta, /- 第 2 章/);
 });
 
 it('全文核对没完成时如实说明，不影响交付', async (t) => {
@@ -883,22 +906,24 @@ it('全文核对答非所问时重试一次；返回 JSON 的步骤写明用户�
 
 it('全篇意见指向某一章的重复时，直接改那一章', async (t) => {
   const run = await runReport(t, [covered], [], '{"problems":["全篇：第3章大量复述前文，应压缩"]}');
-  assert.match(run.delta, /第 3 章因衔接问题重写一次/);
-  assert.doesNotMatch(run.delta, /全篇结构问题/);
+  assert.match(run.log, /第 3 章因衔接问题重写一次/);
+  assert.doesNotMatch(run.delta, /全篇结构/);
 });
 
 it('逐章审核的疑点由全文裁定：有依据的排除，没裁定的写进交付说明', async (t) => {
   const run = async (cleared: number[]) => {
-    const fake = await fakeModel(t, '', [], undefined, '{"better":true,"remaining":["热部署没有出处"]}', undefined, [JSON.stringify({ issues: [], cleared })]);
+    const fake = await fakeModel(t, '', [], undefined, '{"fixed":["已改"],"added":[],"remaining":["热部署没有出处"]}', undefined, [JSON.stringify({ issues: [], cleared })]);
     const events: StreamEvent[] = [];
     await runOnce(fake, { emit: (e) => events.push(e) });
     assert.match(fake.calls.find((c) => c.text.includes('定稿核对'))!.text, /\[1\] 第1章：热部署没有出处/);
-    return events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('');
+    // 写作模型改完仍有疑点，换审核模型接着改剩下的
+    assert.ok(fake.calls.some((c) => c.model === 'strong' && c.text.includes('审核发现以下问题：热部署没有出处')));
+    return { log: logOf(events), delta: events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join('') };
   };
   const ok = await run([1]);
-  assert.match(ok, /有 1 处在全文里找到了依据，已排除/);
-  assert.doesNotMatch(ok, /热部署/);
-  assert.match(await run([]), /审核留下的疑点，未能确认：第 1 章热部署没有出处/);
+  assert.match(ok.log, /有 1 处在全文里找到了依据，已排除/);
+  assert.doesNotMatch(ok.delta, /热部署/);
+  assert.match((await run([])).delta, /- 第 1 章：热部署没有出处/);
 });
 
 it('找出资料里没有的数字，换算、序号、型号和提问里的数字不算', () => {
@@ -919,17 +944,22 @@ it('短附件：要点提取、两道审核都执行，审核看到资料全文�
   const match = matchSourceWriting({ prompt, docs: [short], tables: 0 })!;
   const settings = { ...DEFAULT_GATEWAY_SETTINGS, lightweight: endpoint('light'), escalation: endpoint('strong') };
   let said = '';
+  const events: StreamEvent[] = [];
   await writeChapters({ plan: match.plan, prompt, docs: [short], settings, context: '', stages: stagesFromDag(match.dag, settings, endpoint('light')),
-    emit: (e) => { if (e.type === 'text_delta') said += e.delta; }, record: () => {}, remaining: () => 1e6 });
+    emit: (e) => { events.push(e); if (e.type === 'text_delta') said += e.delta; }, record: () => {}, remaining: () => 1e6 });
   const asked = (part: string) => calls.filter((c) => c.text.includes(part));
   assert.equal(asked('通读下面这一段原文').length, 1);
   assert.equal(asked('通读以上全文').length, 0, '只有一段时不重复通读');
   assert.match(asked('对照原文检查大纲')[0].text, /资料全文/);
   assert.match(asked('对照原文检查这一章')[0].text, /是资料全文：/);
   // 审核模型对第 2 章没提意见，代码查到的数字照样要求修改
-  assert.match(asked('审核发现以下问题')[1].text, /只写第 2 章[\s\S]*这些数字在资料里找不到[\s\S]*87%|这些数字在资料里找不到[\s\S]*87%[\s\S]*只写第 2 章/);
-  assert.match(said, /部分数字在附件里找不到出处[\s\S]*仍有 1 处数字没有出处/);
-  assert.doesNotMatch(said, /复审通过/, '数字还在就不说通过');
+  const second = asked('审核发现以下问题').filter((c) => c.text.includes('只写第 2 章'));
+  assert.match(second[0].text, /这些数字在资料里找不到[\s\S]*87%/);
+  // 复审模型说通过，但代码查到数字还在：换审核模型再改
+  assert.deepEqual(second.map((c) => c.model), ['light', 'strong']);
+  assert.match(said, /部分数字在附件里找不到出处/);
+  assert.match(logOf(events), /仍有 1 处数字没有出处/);
+  assert.doesNotMatch(logOf(events), /复审通过，仍有/, '数字还在就不说通过');
   assert.match(said, /处数字在资料里没有找到[\s\S]*87%/);
 });
 
@@ -990,8 +1020,18 @@ it('没核实到证据的意见在复查时再要一次证据；查实后先改�
   const text = JSON.parse(checkpoint.slice('chapters-v1\n'.length)).sections[1].paragraphs.join('');
   assert.doesNotMatch(text, /一个小时|这个时长|未标注/);
   assert.match(text, /会前准备充分/);
-  assert.match(delta, /查出 1 处问题，复查时又查实并修改了第 2 章；改后仍站不住、已从成稿删掉/);
-  assert.match(delta, /修补了 1 处删句后断开的上下文/);
-  assert.match(delta, /写作备注已去掉，涉及的归属请核对：第 1 章「原文未标注说话人/);
-  assert.doesNotMatch(delta, /审核留下的疑点/);
+  const log = logOf(events);
+  assert.match(log, /查出 1 处问题，复查时又查实并修改了第 2 章；改后仍站不住、已从成稿删掉/);
+  assert.match(log, /修补了 1 处删句后断开的上下文/);
+  assert.match(delta, /第 1 章.*写作备注已从正文去掉，归属请核对：原文未标注说话人/);
+  assert.doesNotMatch(delta, /审核认为应改为/, '已经处理的疑点不再列出');
+});
+
+it('待核对清单：按章归并、去重、截短，章节在前', () => {
+  const at = (where: string, text: string) => ({ where, text });
+  assert.deepEqual(concernLines([
+    at('审核', '全文核对未完成。'), at('第 10 章', '乙'), at('第 2 章', '「电导率仍低于液态电解质」与资料不符'),
+    at('第 2 章', '仍未改：「电导率仍低于液态电解质」'), at('第 2 章', '二'), at('第 2 章', '三'), at('第 2 章', '四'), at('第 1 章', ' '),
+  ]), ['第 2 章（4 处）：「电导率仍低于液态电解质」与资料不符；二；三；另有 1 处', '第 10 章：乙', '审核：全文核对未完成']);
+  assert.ok(concernLines([at('第 1 章', '长'.repeat(300))])[0].length < 100);
 });
