@@ -40,7 +40,7 @@ export function factRequest(source: string, d: Parameters<typeof chainText>[0], 
     chapters.map((i) => '第' + (i + 1) + '章 ' + d.outline[i].heading + '\n' + sections[i].paragraphs.join('\n') + '\n结论：' + sections[i].takeaway).join('\n\n') +
     '\n\n定稿核对：资料是全文，逐条核对成稿的关键论断，只报影响结论或会误导读者的，最多 12 条，措辞和文风不报。' +
     '重点查：全文立论所依赖的“矛盾、冲突、因果”在原文里是否成立，两段话说的是不是同一件事；数字、时间、范围、谁负责；' +
-    '原文没标说话人却写成“客户原话”，或把成稿自己的归纳说成某人的说法；同一份清单、数量、时长在各章是否一致。标明“本文建议”“本文归纳”或“推断”的内容不报。原文只说有几种、没有列出是哪几种，稿件却列出了名单的，也要报，在 fix 里写明原文没有列出。\n' +
+    '原文没标说话人却写成“客户原话”，或把成稿自己的归纳说成某人的说法；同一份清单、数量、时长在各章是否一致；章名写了几种、几项，正文是不是同一个数，不一致时以资料为准，text 抄正文那一句。标明“本文建议”“本文归纳”或“推断”的内容不报。原文只说有几种、没有列出是哪几种，稿件却列出了名单的，也要报，在 fix 里写明原文没有列出。\n' +
     (doubts.length ? '另外逐条裁定下面的疑点：全文里有依据，或稿件里已经没有这个问题的，把编号写进 cleared；确有问题的写进 issues。\n' +
       doubts.map((x, k) => '[' + (k + 1) + '] 第' + (x.chapter + 1) + '章：' + x.text).join('\n') + '\n' : '') +
     // 先逐条对照再下结论：直接问“有没有问题”，有的模型会不核对就回答没有
@@ -57,7 +57,7 @@ function proven(evidence: string, all: string[]) {
     .find((x) => normalizeQuote(x).length >= 8 && all.some((t) => t.includes(normalizeQuote(x))));
 }
 /** 图和网页片段里的文字被标签隔开，去掉标签才能对上 */
-const visible = (s: string) => s.replace(/<[^<>]*>/g, '\n');
+export const visible = (s: string) => s.replace(/<[^<>]*>/g, '\n');
 /** 一组名称在资料里相距不超过这么多字（不计标点），才算出自同一张图或同一份清单 */
 const LIST_SPAN = 600;
 /**

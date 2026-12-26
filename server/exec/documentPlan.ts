@@ -349,8 +349,8 @@ function writingLength(prompt: string, sourceChars: number) {
 /** 分章写作自己的预算：章节越多，需要的 Token 和时间越多。部署方用环境变量设的上限仍然优先 */
 export function chapterBudget(plan: { maxChapters: number; deep: boolean; blocks?: number; audit?: number; visual?: boolean; slides?: boolean }) {
   const blocks = plan.blocks ?? 0;
-  // audit 为附件字符数：原文写作 DAG 另有全文通读、两次全文核对（各带一遍全文）、关系、两道审核和按意见重写；写作模型没改好时换审核模型再改并复审，每章另留 45000
-  const audit = plan.audit ? { tokens: Math.round(plan.audit * 2.1) + 210_000 + plan.maxChapters * 87_000, ms: 1_200_000 + plan.maxChapters * 360_000 } : { tokens: 0, ms: 0 };
+  // audit 为附件字符数：原文写作 DAG 另有全文通读、原文存疑检查、两次全文核对（各带一遍全文）、关系、两道审核和按意见重写；写作模型没改好时换审核模型再改并复审，每章另留 45000
+  const audit = plan.audit ? { tokens: Math.round(plan.audit * 2.8) + 215_000 + plan.maxChapters * 87_000, ms: 1_200_000 + plan.maxChapters * 360_000 } : { tokens: 0, ms: 0 };
   // 每章另配图（至多两张，一次请求）：带本章正文输入，最多重试一次
   const figures = plan.visual ? plan.maxChapters : 0;
   // 每章提炼一次演示页面
@@ -375,8 +375,8 @@ export function estimateWriting(
   const perRequest = (excerpt: number) => 1500 + Math.min(excerpt, docChars) * 0.7;
   const chapters = (plan.minChapters + plan.maxChapters) / 2;
   const blocks = plan.blocks ?? 0;
-  // 原文写作 DAG：全文通读、全文核对、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
-  const audit = plan.audit ? plan.audit * 1.4 + 58_000 + plan.words * 3.3 + chapters * 3000 + chapters * perRequest(9000) : 0;
+  // 原文写作 DAG：全文通读、原文存疑检查、全文核对、关系与大纲审核各带一次长输入，每章另审一次（不含返工）
+  const audit = plan.audit ? plan.audit * 2.1 + 60_000 + plan.words * 3.3 + chapters * 3000 + chapters * perRequest(9000) : 0;
   const output = plan.words * 1.3 + 500 + blocks * 1200 + (plan.audit ? 17_000 + chapters * 600 : 0) + (plan.visual ? chapters * 900 : 0) + (plan.slides ? chapters * 500 : 0);
   const tokens = perRequest(7500) + blocks * (1500 + 8000 * 0.7) + chapters * perRequest(blocks ? 9000 : 4500) + audit + output + (plan.visual ? chapters * 1500 + plan.words * 0.7 : 0) + (plan.slides ? chapters * 1500 + plan.words * 0.7 : 0);
   const wan = (n: number) => (n / 10_000).toFixed(1);

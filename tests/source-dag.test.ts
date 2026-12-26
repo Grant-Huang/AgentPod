@@ -11,11 +11,12 @@ import { createManualDocumentContext, getDocumentContexts } from '../server/docP
 import { chapterBudget, writingPlan } from '../server/exec/documentPlan.ts';
 import { markdownChapter, passages, renderBlock, writeChapters } from '../server/exec/chapterWriter.ts';
 import { matchSourceWriting, stagesFromDag, SOURCE_WRITING_DAG_ID } from '../server/exec/sourceDag.ts';
-import { unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
+import { headingCountProblems, unsourcedNumbers, unverifiedQuotes } from '../server/exec/sourceFidelity.ts';
 import { assignOnce, chapterContractText, contractProblems, fitWords, lengthNote } from '../server/exec/outlineContract.ts';
 import { applyCuts, applyMends, applySeams, dropClaims, quotesDropped, numberHints, seams, stripNotes, termHints } from '../server/exec/polish.ts';
 import { factProblem, markCoined, mustRemove, parseFacts } from '../server/exec/factCheck.ts';
 import { concernLines } from '../server/exec/deliveryNotes.ts';
+import { doubtCautions, doubtNotes, parseSourceDoubts } from '../server/exec/sourceDoubts.ts';
 import { expandStorylineRequest } from '../server/exec/storyline.ts';
 import { resolveContextWindow } from '../server/modelContext.ts';
 import { withSharedRun, _resetSharedResultsForTest } from '../server/sharedResults.ts';
@@ -64,7 +65,7 @@ const logOf = (events: StreamEvent[]) => {
   return events.flatMap((e) => (e.type === 'step_done' && e.traceId === step?.traceId ? [e.detail ?? ''] : [])).join('');
 };
 /** 按请求内容回固定结果的假模型服务；calls 记录每次用的模型和用户消息 */
-async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"fixed":["已改"],"added":[],"remaining":[]}', polish?: { body: string; seams: string; cuts: string; edits?: string }, facts: string[] = [], cards: string[] = []) {
+async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExtra = '', plans: string[] = [], coherence = '{"problems":[]}', verdict = '{"fixed":["已改"],"added":[],"remaining":[]}', polish?: { body: string; seams: string; cuts: string; edits?: string }, facts: string[] = [], cards: string[] = [], sourceDoubts = '{"doubts":[]}') {
   const calls: { model: string; text: string; system: string }[] = [];
   const server = createServer(async (req, res) => {
     // 窗口探测请求：这个假服务不提供窗口信息
@@ -76,6 +77,7 @@ async function fakeModel(t: { after: (fn: () => void) => void }, firstChapterExt
     calls.push({ model: body.model, text, system: String(body.messages[0].content) });
     const reply =
       text.includes('"alternatives"') ? '{"audience":"研发团队","purpose":"建立共识","thesis":"评审要靠独立证据","thread":"评审案例","alternatives":[{"label":"面向业务","thesis":"先讲落地步骤"}]}'
+      : text.includes('检查资料本身有没有问题') ? sourceDoubts
       : text.includes('通读以上全文') ? '{"gist":"评审需要独立证据"}'
       : text.includes('通读下面这一段原文')
         ? cards.shift() ?? JSON.stringify({ cards: [{ claim: '要用独立证据', quote: '所以要用独立证据来校验结论', caveat: '' }] })
@@ -120,7 +122,7 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
     record: (_u, e) => used.push(e.modelId), remaining: () => 1_000_000,
   });
   const steps = events.flatMap((e) => (e.type === 'step' ? [e.status ?? ''] : []));
-  const order = ['全文通读', '通读资料 1/', '建立逻辑关系', '确定讲述主线', '规划创作大纲', '审核大纲', '撰写第 1 章', '撰写第 2 章', '审核第 1 章', '按审核意见重写第 1 章', '复审第 1 章', '审核第 2 章', '倒推成稿大纲', '审核全篇衔接', '全文核对', '缝合章间过渡'];
+  const order = ['全文通读', '通读资料 1/', '建立逻辑关系', '检查原文存疑处', '确定讲述主线', '规划创作大纲', '审核大纲', '撰写第 1 章', '撰写第 2 章', '审核第 1 章', '按审核意见重写第 1 章', '复审第 1 章', '审核第 2 章', '倒推成稿大纲', '审核全篇衔接', '全文核对', '缝合章间过渡'];
   let at = -1;
   for (const name of order) {
     const next = steps.findIndex((s, i) => i > at && s.startsWith(name));
@@ -128,7 +130,7 @@ it('通读、关系、大纲审核、分章、章节审核依次执行，审核�
     at = next;
   }
   // 审核走强模型，其余走轻量模型
-  for (const c of calls) assert.equal(c.model, /"problems"|这一章实际得出的结论|比较同一章的修改前和修改后|\{"cuts"|定稿核对/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
+  for (const c of calls) assert.equal(c.model, /"problems"|这一章实际得出的结论|比较同一章的修改前和修改后|\{"cuts"|定稿核对|检查资料本身/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
   assert.equal(used.length, calls.length);
   // 大纲请求带上主线和有出处的关系，无出处的关系丢弃
   const outlineCall = calls.find((c) => c.text.includes('只列大纲'))!.text;
@@ -1075,4 +1077,72 @@ it('自拟名单改后还在的由代码注明，交付说明写清楚，说同�
   assert.match(delta, /原文没有列出「三种做法」是哪些，名单已注明为本文归纳/);
   assert.match(logOf(events), /原文没有的名单已注明为本文归纳：第 2 章「三种做法」/);
   assert.doesNotMatch(delta, /审核认为应改为/);
+});
+
+it('原文存疑：原句、合计和名单都由代码核实，模型的猜测只写建议核对', () => {
+  const source = doc('报告.md', ['本季投诉共 100 件。', '质量 50 件，物流 30 件，服务 30 件。', '占比为 33.3%、33.3%、33.3%，合计 100%。', '## 五种处理方式', '共有三个阶段：受理、调查、回访。', '试点从 3 月开始。', '试点于 5 月启动。', '水在 50 度沸腾。'].join('\n'));
+  const parse = (...doubts: object[]) => parseSourceDoubts({ doubts }, [source]);
+  const sum = parse({ type: 'sum', quotes: ['本季投诉共 100 件', '质量 50 件，物流 30 件，服务 30 件'], total: 100, parts: [50, 30, 30], issue: '' });
+  assert.equal(sum[0].issue, '50 + 30 + 30 = 110，原文写 100');
+  // 四舍五入的尾差、原句里没有的数字都不算
+  assert.equal(parse({ type: 'sum', quotes: ['占比为 33.3%、33.3%、33.3%，合计 100%'], total: 100, parts: [33.3, 33.3, 33.3] }).length, 0);
+  assert.equal(parse({ type: 'sum', quotes: ['本季投诉共 100 件'], total: 100, parts: [50, 30] }).length, 0);
+  // 模型只列出总数和分项，由代码重算
+  const listed = (quote: string, total: number, parts: number[]) => parseSourceDoubts({ doubts: [], totals: [{ quote, total, parts }] }, [doc('月报', '退货共 1200 件，其中破损 500 件、错发 400 件、其他 200 件。\n入库共 30 件，其中 A 类 10 件、其他 20 件。')]);
+  assert.equal(listed('退货共 1200 件，其中破损 500 件、错发 400 件、其他 200 件', 1200, [500, 400, 200])[0].issue, '500 + 400 + 200 = 1100，原文写 1200');
+  assert.equal(listed('入库共 30 件，其中 A 类 10 件、其他 20 件', 30, [10, 20]).length, 0);
+  const count = (quote: string, items: string[], listed = false) => parseSourceDoubts({ doubts: [], counts: [{ quote, n: 5, items, listed }] }, [source]);
+  assert.match(count('五种处理方式', [])[0].issue, /没有找到各项的名称/);
+  assert.equal(count('五种处理方式', [], true).length, 0, '模型说列全了的不报');
+  // 名单在紧跟的图或列表里，模型却没看出来
+  for (const after of ['```svg\n<svg>' + '<text>某模块</text>'.repeat(4) + '</svg>\n```', '- 甲\n- 乙\n- 丙\n- 丁'])
+    assert.equal(parseSourceDoubts({ doubts: [], counts: [{ quote: '系统分为四个模块', items: [], listed: false }] }, [doc('图', '系统分为四个模块。\n' + after)]).length, 0);
+  assert.equal(count('共有三个阶段：受理、调查、回访。', ['受理', '调查', '回访']).length, 0, '点数够了就不算缺');
+  assert.equal(parse({ type: 'conflict', quotes: ['试点从 3 月开始', '试点于 6 月启动'], issue: '时间不同' }).length, 0, '第二句原文里没有');
+  const all = parse(
+    { type: 'suspect', quotes: ['水在 50 度沸腾'], issue: '与常识中的沸点相差较大' },
+    { type: 'conflict', quotes: ['试点从 3 月开始', '试点于 5 月启动'], issue: '启动时间不同' });
+  assert.deepEqual(all.map((x) => [x.type, x.line]), [['conflict', 6], ['suspect', 8]], '能由资料证明的在前');
+  const notes = doubtNotes(all, [source]);
+  assert.equal(notes[0], '原文存疑（两处说法不同）：第 6 行「试点从 3 月开始」与「试点于 5 月启动」，启动时间不同');
+  assert.match(notes[1], /建议核对，仅为模型判断，未查证/);
+  assert.match(doubtCautions(all), /不要自行改正/);
+  assert.equal(doubtCautions([]), '');
+  assert.throws(() => parseSourceDoubts({}, [source]));
+});
+
+it('原文存疑处告诉用户，也提醒写作和审核照原文写；检查失败时写明', async (t) => {
+  const doubt = JSON.stringify({ doubts: [], counts: [{ quote: '评审有五种做法', n: 5, items: [], listed: false }] });
+  const source = { ...long, fullText: long.fullText + '\n评审有五种做法。' };
+  for (const [reply, expected] of [[doubt, /原文存疑（名单缺失）：第 \d+ 行「评审有五种做法」，资料里没有找到各项的名称/], ['答非所问', /原文存疑检查未完成/]] as const) {
+    const fake = await fakeModel(t, '', [covered], undefined, undefined, undefined, [], [], reply);
+    const events: StreamEvent[] = [];
+    await runOnce(fake, { prompt: reportPrompt, docs: [source], plan: matchSourceWriting({ prompt: reportPrompt, docs: [source], tables: 0 })!.plan, emit: (e) => events.push(e) });
+    assert.match(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), expected);
+    if (reply !== doubt) continue;
+    for (const key of ['只列大纲', '只写第 1 章', '对照原文检查这一章'])
+      assert.match(fake.calls.find((c) => c.text.includes(key))!.text, /资料自身的存疑处[\s\S]*评审有五种做法/, key);
+  }
+});
+
+it('章名与正文总说的数量不同才报，讲别的事的数量不报', () => {
+  const body = '现有研究可以列举为六项：甲、乙、丙。\n第五项较早，第六项最新。这六项研究各有侧重。';
+  assert.deepEqual(headingCountProblems('五种思考与表达架构', body), ['章名「五种思考与表达架构」写的是 5，正文总说是 6']);
+  assert.deepEqual(headingCountProblems('六种误差', body), []);
+  assert.deepEqual(headingCountProblems('五种思考与表达架构', body + '五种架构如下。'), []);
+  assert.deepEqual(headingCountProblems('三个世界与六种误差', '三个世界、六种误差。原因可以归为五类：甲。这五类都常见。'), []);
+  assert.deepEqual(headingCountProblems('五种架构', '另有两个限制。'), []);
+});
+
+it('复审失败时重试一次；全文核对之后的返工仍无法复审就退回修改前的稿子', async (t) => {
+  // 第 1 章审核有意见：复审两次都失败，但后面还有全文核对，照旧采用修改稿
+  const issue = { chapter: 2, type: 'conflict', text: '会议只开了一个小时', evidence: '资料里没有的一句原话', fix: '两个多小时' };
+  const fake = await fakeModel(t, '', [covered], undefined, '答非所问', { body: '会议只开了一个小时。\n\n第二段。\n\n第三段收尾。', seams: '{"seams":[]}', cuts: '{"cuts":[]}' },
+    [JSON.stringify({ issues: [issue], cleared: [] }), JSON.stringify({ issues: [{ ...issue, evidence: '评审和生成共享同一套偏好' }], cleared: [] })]);
+  const events: StreamEvent[] = [];
+  await runOnce(fake, { prompt: reportPrompt, plan: matchSourceWriting({ prompt: reportPrompt, docs: [long], tables: 0 })!.plan, emit: (e) => events.push(e) });
+  const steps = events.flatMap((e) => (e.type === 'step' ? [e.status ?? ''] : []));
+  assert.ok(steps.includes('复审第 1 章（重试）') && steps.includes('复审第 2 章（重试）'));
+  assert.match(logOf(events), /第 1 章按审核意见重写一次（未复审）/);
+  assert.match(events.flatMap((e) => (e.type === 'text_delta' ? [e.delta] : [])).join(''), /第 2 章.*最后一次修改未能复审，已保留修改前的稿子/);
 });
