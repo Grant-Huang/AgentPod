@@ -307,6 +307,21 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.equal(ratio.checks.r.ok, true);
   }));
 
+  it('展开的嵌套明细与标准差之比在页面上显示，并通过宿主核验', guard(async () => {
+    const r = await run({
+      blocks: [
+        block({ columns: [{ key: 'id' }, { key: 'pm.late' }], expand: 'pm' } as Partial<DesktopRequiredBlock>),
+        block({ id: 'grr', type: 'number', path: 'data.v', columns: undefined, derived: { agg: 'sd_ratio', parts: ['ev'], whole: ['ev', 'pv'], scale: 100, unit: '%' } } as Partial<DesktopRequiredBlock>),
+      ],
+      reply: { ok: true, data: { items: [{ id: 'M1', pm: [{ late: 30 }, { late: 10 }] }], v: { ev: 4, pv: 96 } } },
+      body: '<div data-ap-block="wip"></div><div data-ap-block="grr"></div>',
+    });
+    assert.match(r.text, /M1[\s\S]*30[\s\S]*M1[\s\S]*10/);
+    assert.match(r.text, /20 %/);
+    assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
+    assert.equal(r.checks.grr.ok, true, JSON.stringify(r.checks.grr));
+  }));
+
   it('统计 + 明细同时显示；超过 3 列的表格也能通过核验', guard(async () => {
     const r = await run({
       blocks: [block({

@@ -17,7 +17,7 @@ export const MAX_ROWS = 1000;
 /** 续页总时长。桌面桥接 30 秒超时，留出首页读取和渲染的余量。 */
 export const PAGE_BUDGET_MS = 15_000;
 
-type Args = Record<string, string | number | boolean | string[]>;
+export type Args = Record<string, string | number | boolean | string[]>;
 interface Page {
   data: Record<string, unknown>;
   truncated?: boolean;

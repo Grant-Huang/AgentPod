@@ -22,6 +22,8 @@ export interface TopicBlock {
   read: string;
   type: DesktopBlockType;
   path: string;
+  /** 把每行里的嵌套数组逐项展开成一行 */
+  expand?: string;
   /** 字段路径 → 列标题 */
   columns?: Record<string, string>;
   derived?: DesktopBlockDerived;
@@ -33,7 +35,8 @@ export interface TopicInput {
   /** 来源操作的参数名 */
   name: string;
   label: string;
-  kind: 'number' | 'text' | 'list';
+  /** instant：带时区偏移的时刻，仿真与实时来源写法相同 */
+  kind: 'number' | 'text' | 'list' | 'instant';
   /** 告诉用户怎么填；有 optionsFrom 时会换成来源里的真实值 */
   example: string;
   /** 从同一来源读出可选值（字段路径经过数组时逐项展开），既当例子也当候选；read 可以不在主题的 reads 里 */
@@ -78,6 +81,19 @@ export function specSegments(rows: Array<Record<string, unknown>>): PickedOption
   return [...out.values()].slice(0, MAX_SEGMENTS);
 }
 
+/**
+ * 设备概览 → 可比较的工作中心：至少两台设备有首检记录。
+ * 只在同一工作中心内比：每件都会经过检验台和装配工位，跨工作中心排名会把同一件不良重复算到它们头上。
+ */
+export function comparableCenters(rows: Array<Record<string, unknown>>): PickedOption[] {
+  const counts = new Map<string, number>();
+  for (const r of rows) {
+    const inspected = (r.efficiency as { inspected_quantity?: unknown } | null | undefined)?.inspected_quantity;
+    if (typeof r.work_center_id === 'string' && typeof inspected === 'number' && inspected > 0) counts.set(r.work_center_id, (counts.get(r.work_center_id) ?? 0) + 1);
+  }
+  return [...counts].filter(([, n]) => n > 1).map(([id]) => ({ label: id, args: { work_center_id: id } }));
+}
+
 /** “如果你能提供 X，我还能 Y”：一组要同时给出的信息，以及给出后新增的区块 */
 export interface TopicUnlock {
   id: string;
@@ -104,6 +120,14 @@ export interface DesktopTopic {
 }
 
 const num = (id: string, label: string, read: string, path: string): TopicBlock => ({ id, label, read, type: 'number', path });
+
+/** 量具的三个方差分量：重复性（同一人重复测）、再现性（换人测）、人与零件的交互 */
+const GAUGE = ['repeatability_variance', 'reproducibility_variance', 'interaction_variance'];
+/** 设备概览默认只取最近一段；故障和首检少时，用户可以给更早的起点 */
+const SINCE: TopicInput = {
+  name: 'from', label: '从什么时候开始看（写明时区偏移）', kind: 'instant', example: '2026-12-18 06:00 -08:00',
+  optionsFrom: { read: 'equipment_overview@2', path: 'from' },
+};
 
 export const DESKTOP_TOPICS: DesktopTopic[] = [
   { id: 'shift-handover', group: '生产', label: '接班先处理什么', goal: '接班班长判断先看哪些设备、先处理哪些工单',
@@ -203,6 +227,32 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'changeovers', label: '每次换型', read: 'lean_value_stream@2', type: 'list', path: 'data.changeovers',
         columns: { equipment_id: '设备', from_part_number: '换前产品', to_part_number: '换后产品', minutes: '停机分钟', external_minutes: '可提前准备的分钟' } },
     ] },
+  { id: 'rework-loss', group: '精益', label: '返工吃掉多少时间', goal: '精益工程师判断返工值不值得专项改善、先从哪类产品入手',
+    reads: { 'quality_yield@2': {}, 'lean_value_stream@2': {} },
+    blocks: [
+      // 只并列来源给出的数量。返工成功率要按返工记录算，两次合格数相减会混入仍在返工的件，所以不在这里推算
+      num('first_inspected', '首检数量', 'quality_yield@2', 'data.funnel.first_inspected_quantity'),
+      num('first_passed', '首检合格数量', 'quality_yield@2', 'data.funnel.first_passed_quantity'),
+      num('rework_quantity', '返工数量', 'quality_yield@2', 'data.funnel.rework_quantity'),
+      num('final_passed', '最终合格数量', 'quality_yield@2', 'data.funnel.final_passed_quantity'),
+      num('scrapped', '报废数量', 'quality_yield@2', 'data.funnel.scrap_quantity'),
+      num('rework_minutes', '返工阶段分钟（不含等待和复检）', 'lean_value_stream@2', 'data.rework_minutes'),
+      { id: 'families', label: '返工时间在哪类产品', read: 'lean_value_stream@2', type: 'list', path: 'data.product_families',
+        columns: { family: '产品族', order_count: '工单数', rework_minutes: '返工分钟' },
+        chart: { kind: 'pareto', label: 'family', value: 'rework_minutes', unit: '分钟' } },
+    ] },
+  { id: 'wip-aging', group: '精益', label: '哪些在制拖得久', goal: '生产主管找出停留过久的在制工单，决定先推哪几张',
+    reads: { 'lean_value_stream@2': {}, 'planning_orders@2': { view: 'work_in_process' } },
+    blocks: [
+      num('open', '在制工单', 'lean_value_stream@2', 'data.wip_age.open_order_count'),
+      num('age_p50', '在制已停留中位数（分钟）', 'lean_value_stream@2', 'data.wip_age.p50_minutes'),
+      num('age_p90', '在制已停留 P90（分钟）', 'lean_value_stream@2', 'data.wip_age.p90_minutes'),
+      num('cycle_p50', '已完工周期中位数（分钟）', 'lean_value_stream@2', 'data.cycle_quantiles.p50_minutes'),
+      num('cycle_p90', '已完工周期 P90（分钟）', 'lean_value_stream@2', 'data.cycle_quantiles.p90_minutes'),
+      { id: 'orders', label: '在制工单停在哪个阶段（到达时刻越早停留越久）', read: 'planning_orders@2', type: 'list', path: 'data.items',
+        columns: { work_order: '工单', arrived_at: '到达时刻', current_stage: '当前阶段', work_center: '工作中心', due_at: '交期', planned_quantity: '计划数量' },
+        chart: { kind: 'pareto', label: 'current_stage' } },
+    ] },
   { id: 'defect-focus', group: '质量', label: '不良集中在哪', goal: '质量工程师判断先攻哪类不良',
     reads: { 'quality_yield@2': {} },
     blocks: [
@@ -240,6 +290,31 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
         columns: { subgroup: '子组', value: '均值', n: '样本数', beyond_limit: '超限' },
         chart: { kind: 'trend', label: 'subgroup', series: [{ key: 'value', label: '子组均值' }] } },
     ] },
+  { id: 'gauge-capability', group: '质量', label: '量具测得准吗（MSA）', goal: '质量工程师判断测量结果能不能用来判合格和算 Cpk',
+    reads: { 'quality_measurements@2': {} },
+    blocks: [
+      { id: 'characteristic', label: '研究的尺寸特性', read: 'quality_measurements@2', type: 'string', path: 'data.msa.characteristic' },
+      // %GRR 与可区分类别数都由来源的方差分量算出；判定界限由用户的质量规范决定，这里不下结论
+      { id: 'grr', label: '量具变差占总变差（%GRR）', read: 'quality_measurements@2', type: 'number', path: 'data.msa.components',
+        derived: { agg: 'sd_ratio', parts: GAUGE, whole: [...GAUGE, 'part_variance'], scale: 100, unit: '%' } },
+      { id: 'ndc', label: '可区分类别数（ndc）', read: 'quality_measurements@2', type: 'number', path: 'data.msa.components',
+        derived: { agg: 'sd_ratio', parts: ['part_variance'], whole: GAUGE, scale: 1.41, floor: true } },
+      num('repeatability', '重复性方差（同一人重复测）', 'quality_measurements@2', 'data.msa.components.repeatability_variance'),
+      num('reproducibility', '再现性方差（换人测）', 'quality_measurements@2', 'data.msa.components.reproducibility_variance'),
+      { id: 'records', label: '研究的测量记录', read: 'quality_measurements@2', type: 'list', path: 'data.msa.records',
+        columns: { part: '零件', appraiser: '测量人', trial: '次数', value: '测量值' } },
+    ] },
+  { id: 'defect-machine', group: '质量', label: '不良跟着哪台机床', goal: '质量工程师在同类机床里找出首检合格率偏低的，决定先查哪台',
+    reads: { 'equipment_overview@2': {} },
+    required: { read: 'equipment_overview@2', inputs: [
+      { name: 'center', label: '工作中心', kind: 'text', example: 'WA-VMC', optionsFrom: { read: 'equipment_overview@2', path: 'items', pick: comparableCenters } },
+    ] },
+    blocks: [
+      { id: 'machines', label: '各机床加工件的首检合格率（件数少时差异可能只是偶然）', read: 'equipment_overview@2', type: 'list', path: 'data.items',
+        columns: { equipment_id: '机床', 'efficiency.inspected_quantity': '首检数量', 'efficiency.first_pass_quantity': '首检合格数量', 'efficiency.quality': '首检合格率' },
+        derived: { agg: 'ratio', field: 'efficiency.first_pass_quantity', denominator: 'efficiency.inspected_quantity', grain: '本工作中心合计' } },
+    ],
+    unlocks: [{ id: 'since', provide: '更早的起始时刻', gain: '按更长时间比较，减少偶然差异', read: 'equipment_overview@2', inputs: [SINCE], blocks: [] }] },
   { id: 'lot-trace', group: '质量', label: '问题批次影响了谁', goal: '质量主管从一个批次查上下游，决定隔离范围',
     reads: { 'lot_genealogy@2': {} },
     required: { read: 'lot_genealogy@2', inputs: [
@@ -298,6 +373,19 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'devices', label: '逐台三因子（空白为缺依据、未计入）', read: 'equipment_losses@2', type: 'list', path: 'data.items',
         columns: { equipment_id: '设备', oee: 'OEE', 'availability.value': '可用率', 'performance.value': '性能率', 'quality.value': '首检合格率' } },
     ] },
+  { id: 'maintenance-overdue', group: '设备', label: '保养逾期的设备在出故障吗', goal: '设备主管决定先补哪台设备的保养',
+    reads: { 'equipment_overview@2': {}, 'equipment_losses@2': {} },
+    blocks: [
+      { id: 'overdue', label: '逾期的预防保养', read: 'equipment_overview@2', type: 'list', path: 'data.items', expand: 'maintenance.preventive_backlog',
+        columns: { equipment_id: '设备', 'maintenance.preventive_backlog.task_id': '保养任务', 'maintenance.preventive_backlog.due_at': '到期时刻', 'maintenance.preventive_backlog.overdue_minutes': '逾期分钟' },
+        chart: { kind: 'pareto', label: 'equipment_id', value: 'maintenance.preventive_backlog.overdue_minutes', unit: '分钟' } },
+      { id: 'reliability', label: '各设备故障与维修（先后出现不等于因果）', read: 'equipment_losses@2', type: 'list', path: 'data.items',
+        columns: { equipment_id: '设备', fault_starts: '故障次数', 'losses.repair_minutes': '维修分钟', mtbf_minutes: '平均故障间隔（分钟）', mttr_minutes: '平均修复（分钟）' } },
+    ],
+    unlocks: [{ id: 'faults', provide: '故障要从什么时候看起', gain: '列出每次故障的部件、类型和时间，对照保养到期时间', read: 'equipment_overview@2', inputs: [SINCE],
+      blocks: [{ id: 'faults', label: '每次故障', read: 'equipment_overview@2', type: 'list', path: 'data.items', expand: 'reliability.faults',
+        columns: { equipment_id: '设备', 'reliability.faults.component_id': '部件', 'reliability.faults.fault_type': '故障类型', 'reliability.faults.start_at': '开始时刻', 'reliability.faults.end_at': '结束时刻' },
+        chart: { kind: 'pareto', label: 'reliability.faults.fault_type' } }] }] },
   { id: 'energy', group: '设备', label: '能耗高在哪里', goal: '设备工程师判断先查哪台设备的能耗',
     reads: { 'energy_efficiency@2': {} },
     blocks: [

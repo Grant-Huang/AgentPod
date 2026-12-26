@@ -1,7 +1,7 @@
 /** 设计会话的分析建议：只展示用真实回包通过区块核验的主题，算不出的不承诺。 */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { DESKTOP_TOPICS, formatSuggestionsForPrompt, matchDesktopTopics, pickSuggestions, specSegments, type DesktopSuggestions } from '../src/shared/desktopSuggestions.ts';
+import { comparableCenters, DESKTOP_TOPICS, formatSuggestionsForPrompt, matchDesktopTopics, pickSuggestions, specSegments, type DesktopSuggestions } from '../src/shared/desktopSuggestions.ts';
 import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
 import { parseInputs, startSuggestion, verifiedSuggestions } from '../server/desktopSuggestions.ts';
 import type { DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
@@ -251,4 +251,41 @@ it('规格分段：最新一段不写结束时刻以便滚动，旧段不越过�
     ['d · 规格版本 2 · 无下限～5', { characteristic: 'd', from: at(10) }],
     ['d · 规格版本 1 · 无下限～5', { characteristic: 'd', from: at(0), to: at(10) }],
   ]);
+});
+
+it('不良跟着哪台机床：只列同一工作中心里能互相比较的，候选在后面几页也能找到，并能放宽时段', async () => {
+  const machine = (equipment_id: string, work_center_id: string, inspected_quantity: number | null, first_pass_quantity: number | null) =>
+    ({ equipment_id, work_center_id, efficiency: { inspected_quantity, first_pass_quantity, quality: inspected_quantity ? first_pass_quantity! / inspected_quantity : null } });
+  // 检验台经手全部工件，单独一台没有可比对象；车床没有首检记录
+  const rows = [machine('QA-1', 'QA', 200, 160), machine('T-1', 'TURN', null, null), machine('T-2', 'TURN', null, null), machine('M-1', 'MILL', 100, 90), machine('M-2', 'MILL', 100, 70)];
+  assert.deepEqual(comparableCenters(rows), [{ label: 'MILL', args: { work_center_id: 'MILL' } }]);
+
+  const parameters = [{ name: 'work_center_id', type: 'string' }, { name: 'from', type: 'string' }, { name: 'cursor', type: 'string' }];
+  const { reg, calls, worlds } = await source({ id: 'overview', produces: 'equipment_overview@2', parameters }, (args) => {
+    const hit = rows.filter((r) => !args.work_center_id || r.work_center_id === args.work_center_id);
+    return args.work_center_id ? { from: at(0), items: hit, next_cursor: null } : args.cursor ? { items: hit.slice(3), next_cursor: null } : { from: at(0), items: hit.slice(0, 3), next_cursor: 'p2' };
+  });
+  const item = (await verifiedSuggestions(reg, worlds, normalizeSpec)).ready.find((r) => r.id === 'defect-machine:mes')!;
+  assert.deepEqual([item.status, item.required?.[0].options, item.unlocks?.map((u) => u.id)], ['verified', ['MILL'], ['since']]);
+  // 示例是来源当前窗口的起点，不当成候选；不写时区偏移就不猜
+  assert.deepEqual([item.unlocks?.[0].inputs[0].example, item.unlocks?.[0].inputs[0].options], ['2026-12-17 15:00 -08:00', undefined]);
+  await assert.rejects(startSuggestion(reg, worlds, normalizeSpec, { id: item.id, inputs: { center: 'MILL', from: '2026-12-16 06:00' }, unlocks: ['since'] }), /日期、钟点和时区偏移/);
+  const started = await startSuggestion(reg, worlds, normalizeSpec, { id: item.id, inputs: { center: 'MILL', from: '2026-12-16 06:00 -08:00' }, unlocks: ['since'] });
+  assert.equal(started.readiness.state, 'ready');
+  assert.deepEqual(started.spec.bindings[0].arguments, { work_center_id: 'MILL', from: '2026-12-16T06:00:00-08:00' });
+  assert.deepEqual(calls.at(-1), { work_center_id: 'MILL', from: '2026-12-16T06:00:00-08:00' });
+});
+
+it('保养逾期：展开每台设备的待办；没有逾期时说明没有记录，不当成读错字段', async () => {
+  const device = (backlog: unknown[]) => ({ equipment_id: 'M-1', maintenance: { preventive_backlog: backlog }, reliability: { faults: [{ component_id: 'SP', fault_type: 'wear', start_at: at(5), end_at: at(9) }] } });
+  const run = async (backlog: unknown[]) => {
+    const s = await source([{ id: 'overview', produces: 'equipment_overview@2', parameters: [{ name: 'from', type: 'string' }] }, { id: 'losses', produces: 'equipment_losses@2' }],
+      (_, id) => (id === 'overview' ? { from: at(0), items: [device(backlog)] } : { items: [{ equipment_id: 'M-1', fault_starts: 1, mtbf_minutes: null, mttr_minutes: 4, losses: { repair_minutes: 4 } }] }));
+    return (await verifiedSuggestions(s.reg, s.worlds, normalizeSpec)).ready.find((r) => r.id === 'maintenance-overdue:mes')!;
+  };
+  const late = await run([{ task_id: 'PM-1', due_at: at(1), overdue_minutes: 8 }]);
+  assert.deepEqual([late.status, late.unlocks?.map((u) => u.id)], ['verified', ['faults']]);
+  const clear = await run([]);
+  assert.equal(clear.status, 'no_data');
+  assert.match(clear.reason ?? '', /都没有记录/);
 });

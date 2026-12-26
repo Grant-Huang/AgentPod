@@ -81,6 +81,38 @@ describe('区块核验内核', () => {
     assert.equal(desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'count' } }), root(data)).value, 3);
   });
 
+  it('展开嵌套数组：每项一行并保留父行字段，图表与明细同源；没有子项的行不出现', () => {
+    const items = [
+      { id: 'M1', pm: { backlog: [{ task: 'A', late: 30 }, { task: 'B', late: 10 }] } },
+      { id: 'M2', pm: { backlog: [] } },
+      { id: 'M3', pm: { backlog: [{ task: 'C', late: 5 }] } },
+    ];
+    const b = list('data.items', ['id', 'pm.backlog.task'], { expand: 'pm.backlog', chart: { kind: 'pareto', label: 'id', value: 'pm.backlog.late' } });
+    const before = JSON.stringify(items);
+    const r = desktopBlockEngine.evaluateBlock(b, root({ items }));
+    assert.deepEqual(r.shown, [{ id: 'M1', 'pm.backlog.task': 'A' }, { id: 'M1', 'pm.backlog.task': 'B' }, { id: 'M3', 'pm.backlog.task': 'C' }]);
+    assert.deepEqual((r.chart as { items?: Array<{ label: string; text: string }> }).items?.map((t) => [t.label, t.text]), [['M1', '40'], ['M3', '5']]);
+    assert.equal(JSON.stringify(items), before, '不改动来源回包');
+    assert.equal(desktopBlockEngine.evaluateBlock(b, root({ items: [items[1]] })).state, 'empty', '全都没有子项就是空明细');
+    assert.equal(desktopBlockEngine.evaluateBlock(b, root({ items: [{ id: 'M1' }] })).state, 'missing_path', '字段不存在是读错路径，不能当成空');
+    assert.equal(normalizeBlocks([b]).blocks[0].expand, 'pm.backlog');
+    assert.equal(normalizeBlocks([num('data.x', { expand: 'a' })]).problems.length, 1);
+  });
+
+  it('标准差之比：按方差分量算 %GRR 与可区分类别数；缺分量或分母为 0 不给数', () => {
+    const v = { ev: 3, av: 1, pv: 96 };
+    const grr = num('data.v', { derived: { agg: 'sd_ratio', parts: ['ev', 'av'], whole: ['ev', 'av', 'pv'], scale: 100, unit: '%' } });
+    const ndc = num('data.v', { derived: { agg: 'sd_ratio', parts: ['pv'], whole: ['ev', 'av'], scale: 1.41, floor: true } });
+    const at = (b: DesktopRequiredBlock, data: unknown) => desktopBlockEngine.evaluateBlock(normalizeBlocks([b]).blocks[0], root(data));
+    assert.equal(at(grr, { v }).value, 20); // √(4 ÷ 100) × 100
+    assert.equal(at(ndc, { v }).value, 6); // √(96 ÷ 4) × 1.41 = 6.907
+    assert.match(at(ndc, { v }).caption ?? '', /√\(\(pv\) ÷ \(ev \+ av\)\) × 1\.41，向下取整/);
+    assert.equal(at(ndc, { v: { ev: 0, av: 0, pv: 1 } }).state, 'zero_denominator');
+    assert.equal(at(grr, { v: { ev: 3, pv: 96 } }).ok, false, '缺的分量不能当成 0');
+    assert.equal(at(grr, { v: null }).state, 'all_null');
+    assert.equal(normalizeBlocks([num('data.v', { derived: { agg: 'sd_ratio', parts: ['ev'] } })]).problems.length, 1);
+  });
+
   it('同一区块既有统计又有展示列：两者都给出，缺列照样判为不合格', () => {
     const data = { items: [{ no: 'WO-1', status: 'released' }, { no: 'WO-2', status: 'blocked' }] };
     const both = desktopBlockEngine.evaluateBlock(list('data.items', ['no', 'status'], { derived: { agg: 'count' } }), root(data));
