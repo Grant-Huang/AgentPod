@@ -275,12 +275,13 @@ export function DesktopCanvas({
       if (msg.type === 'invoke') {
         const invokeStartedAt = performance.now();
         const bindingId = typeof msg.payload?.bindingId === 'string' ? msg.payload.bindingId : '';
-        const updateRead = (ok: boolean) => {
+        // upstreamReads：服务端为取参数顺带读到的上游接口。它们没有自己的区块，也要算作已在预览里读过，否则无法固化（#434）
+        const updateRead = (ok: boolean, upstreamReads: string[] = []) => {
           if (!previewManifest) return;
           const op = previewManifest.operations.find(o => o.id === bindingId) ??
             previewManifest.operations.find(o => o.operationId === bindingId);
           if (!op) return;
-          if (ok) previewReads.current.add(op.id);
+          if (ok) for (const id of [op.id, ...upstreamReads]) previewReads.current.add(id);
           else previewReads.current.delete(op.id);
           onStatusUpdate({ previewReads: [...previewReads.current] });
         };
@@ -348,7 +349,7 @@ export function DesktopCanvas({
             setGeneration((n) => n + 1);
             return;
           }
-          if (previewManifest) updateRead(previewHasData(data));
+          if (previewManifest) updateRead(previewHasData(data), data.upstreamReads);
           // 必需区块：用服务端回包按已确认的映射自己算一遍（实参必须与规格一致才算该区块的读取）
           if (previewManifest && data.ok) {
             const op = previewManifest.operations.find((o) => o.id === bindingId);
@@ -386,7 +387,7 @@ export function DesktopCanvas({
             if (!previewManifest && !data.dryRun) {
               readLogRef.current = appendReadRecord(
                 readLogRef.current,
-                buildReadRecord(bindingId, sanitizeScalarParams(msg.payload?.params), data),
+                buildReadRecord(bindingId, sanitizeScalarParams(data.resolvedArguments ?? msg.payload?.params), data),
               );
               onReadLogChangeRef.current?.(readLogRef.current);
             }
