@@ -160,6 +160,7 @@
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
 | F-WLD-01 | 协议客户端：`describe` / `observe` / `query` / `subscribe` 解码与校验，版本不符拒收 | `server/world/wire.ts`、`server/world/protocolClient.ts`、`server/world/validate.ts` | `tests/world-protocol.test.ts`、`tests/world-card.test.ts`、`tests/world-describe.test.ts` | A；B（真实子进程） |
+| F-WLD-01a | 数据库来源：客户系统只能提供数据库访问时，由 MOM-MCP 按映射只读客户库，AgentPod 不直连数据库，设备桌面与其他来源走同一条读取路径 | `server/desktopEquipment.ts`、`server/desktopDeviceList.ts`（无专用代码） | `tests/database-source-real.test.ts`（可选，需设置 `MOM_MCP_ADAPTER_BIN` 与 `MOM_MCP_DATABASE_FIXTURE`） | B（真实 MOM-MCP 程序读两套 SQLite 仿客户库）；真实客户库未验证 → C |
 | F-WLD-02 | stdio 传输：子进程不继承宿主环境变量 | `server/world/stdioCaller.ts` | `tests/world-protocol-real.test.ts` | A；B |
 | F-WLD-03 | Streamable HTTP 传输：令牌来自环境变量或仅本人可读的令牌文件，非回环必须 https | `server/world/httpCaller.ts` | `tests/world-http.test.ts`、`tests/world-http-real.test.ts`（可选，需设置 `MOM_MCP_HTTP_BIN` 与 `MOM_MCP_HTTP_SNAPSHOT`） | A；B（本机回环，含真实 MOM-MCP 默认启动：一致性检查通过、`world_query` 两步查询走通；这条真实服务测试跑的是 `analysis_snapshot` 示例，**没有覆盖 `mes-world` 的 HTTP 入口**）；`mes-world` 的 HTTP + 公网 + TLS：部署侧已回报端到端通过（[#183](https://github.com/Grant-Huang/AgentPod/issues/183)），本仓库未独立复现，仍按 C |
 | F-WLD-04 | 能力卡片 v1.1 / v1.2（`query` 类操作、`source`、`maturity`、`identifiers`），未知操作类型只忽略该项 | `server/world/validate.ts`、`server/world/types.ts` | `tests/world-card.test.ts`、`tests/world-query.test.ts` | A |
