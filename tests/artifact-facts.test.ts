@@ -302,8 +302,12 @@ for (const file of replay.file(/\.pptx$/)) {
       [...(await slide.async('text')).matchAll(/<p:sp>.*?<\/p:sp>/gs)]
         .map(m => m[0].replace(/<[^>]*>/g, '')).join('\n')));
     const run = () => check(tasks.pptx, pages.join('\n'));
-    if (/off-r[13]/.test(file.name)) assert.doesNotThrow(run);
+    if (file.name.includes('off-r3')) assert.match(run().join(), /入库/);
+    else if (file.name.includes('off-r1')) assert.doesNotThrow(run);
     else assert.throws(run, /合格率/);
+    // 数字错误修订后仍须提示核对独立的业务判断。
+    if (file.name.includes('on-r2')) assert.match(check(tasks.pptx, pages[1]).join(), /互斥/);
+    if (file.name.includes('on-r3')) assert.match(check(tasks.pptx, pages[4].split('最差情形')[0]).join(), /进度风险低/);
   });
 }
 
@@ -356,4 +360,13 @@ test('普通会话空 Word 不登记、不发卡片，原工具可补正文重�
   assert.equal(events.some(e => e.type === 'artifact'), false);
   assert.match(JSON.stringify(conversation[0].toolResult), /正文/);
   assert.ok((await run(handover)).emittedArtifact);
+});
+
+test('闭合批次区分当前确认占比、计划占比与另有依据的已判口径', () => {
+  const source = '计划90台，完成60台，其中合格45台，待判15台，班次未结束。';
+  assert.throws(() => check(source, '已完成中确认合格占比90%'), /75%/);
+  assert.throws(() => check(source, '合格占计划75%'), /50%/);
+  assert.throws(() => check(source, '剩余计划量45台'), /30台/);
+  assert.doesNotThrow(() => check(source, '已判合格率100%。已完成中确认合格占比75%。合格占计划50%。'));
+  assert.match(check(source, '班末合格率在75%至100%之间').join(), /不能预测/);
 });

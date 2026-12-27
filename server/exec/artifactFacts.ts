@@ -21,7 +21,7 @@ const unique = (s: string, re: RegExp) => {
 function checkDenominator(text: string, confirmed: number, actual: number, total: number, unit: string,
   scope: string | undefined, errors: Set<string>) {
   for (const block of text.split(/[。；\n]/)) {
-    if (!block.includes('合格率')) continue;
+    if (!block.includes('合格率') || /已判(?:定)?(?:件|量)?合格率/.test(block)) continue;
     const line = lineOf(block);
     if (line && line !== scope) continue;
     const ratios = [...block.matchAll(/(?<![\d.])(\d+)[÷/](\d+)(?![\d.])/g)];
@@ -72,7 +72,7 @@ export function briefFacts(source: ArtifactSource) {
 }
 
 // 只对单一口径、同单位的明确数量关系作硬校验。目标值出现在原文中也不能充当实际值。
-function computedFacts(source: string, text: string, figures?: BriefFigure[]) {
+function computedFacts(source: string, text: string, figures?: BriefFigure[], warnings?: string[]) {
   const facts: { label: string; unit: string; value: number; upper?: number; line?: string }[] = [];
   let scope: string | undefined;
   const errors = new Set<string>();
@@ -124,6 +124,15 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[]) {
           basis: `已完成中确认合格占比 ${confirmed} ÷ ${actual} = ${percent(confirmed, actual)}，分母含待判`,
         });
         put('合格率', '%', low, high);
+        rate('已完成中确认合格占比', confirmed, actual);
+        rate('合格占计划', confirmed, total);
+        put('待判', unit, +pending[1]);
+        put('剩余计划量', unit, total - actual);
+        // 数量闭合能证明包含关系，不能证明风险等级或流转授权。
+        if (+pending[1] && confirmed && /互斥/.test(text) && !source.includes('互斥'))
+          warnings?.push('请核对互斥范围：已完成量包含合格和待判');
+        if (actual < total && /未结束/.test(source) && /班末合格率(?:在|为|区间)?[0-9]/.test(text))
+          warnings?.push('班次未结束，当前批次的合格率区间不能预测班末结果');
         put('合格率下限', '%', low);
         put('合格率上限', '%', high);
         if (+pending[1]) checkDenominator(text, confirmed, actual, total, unit, scope, errors);
@@ -174,6 +183,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[]) {
       if (unit !== m[2] || !before.endsWith(label)) continue;
       const prefix = before.slice(0, -label.length);
       if (otherBasis.test(prefix)) break;
+      if (label === '合格率' && /已判(?:定)?(?:件|量)?$/.test(prefix)) break;
       // 未知分项或小计无法证明是整线总量。
       if (unit === '分钟' && totals.includes(label) &&
           !/(?:^|[，。；、-]|线)$/.test(prefix)) break;
@@ -209,7 +219,13 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   // 保留预览中每个项目、表格行和图中文字节点的边界，避免相邻项拼成错误断言。
   const input = compact(prompt), output = prose.split('\n').map(compact).join('\n');
   if (input.length > SHORT_SOURCE_CHARS) return warnings;
-  const derived = computedFacts(input, output);
+  // 把可疑断言交给读者核对，不因缺少依据拒绝整份文件。
+  if (input.includes('待判') || input.includes('暂缓')) {
+    const claims = output.match(/(?<![不未])可直接[^，。；\n]{0,8}(?:入库|放行)|进度风险(?:低|高)|已进入[^，。；\n]{1,10}(?:阶段|环节)/g);
+    const unverified = claims?.filter(c => !input.includes(c));
+    if (unverified?.length) warnings.push('请核对判断依据：' + [...new Set(unverified)].slice(0, 3).join('、'));
+  }
+  const derived = computedFacts(input, output, undefined, warnings);
   if (derived.length) {
     const extra = numbersOutsideSources(prose, [], [prompt, ...derived].join('\n'));
     if (extra.length) warnings.push('下列数字未能从输入或计算中核实：' + extra.slice(0, 3).join('、'));
