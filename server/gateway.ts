@@ -1475,6 +1475,14 @@ export function invokeGatewayModel(params: GatewayInvokeParams): Promise<Gateway
       modelId: /^[a-zA-Z0-9_./:@-]{1,160}$/.test(modelId) ? modelId : undefined, tier: params.tier });
 }
 
+export function gatewayDeclarations(enabledTools: SkillToolId[], fixedBrand?: number) {
+  return fixedBrand
+    ? [fixedBrandPptxTool(fixedBrand)]
+    : enabledTools
+        .map(tool => tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
+        .filter(Boolean);
+}
+
 async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTurnResponse> {
   const signal = params.signal;
   const {
@@ -1487,11 +1495,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     jsonMode = false,
   } = params;
   const fixedBrand = enabledTools.includes('create_artifact') ? params.fixedBrandBodyCount : undefined;
-  const declarations = fixedBrand
-    ? [fixedBrandPptxTool(fixedBrand)]
-    : enabledTools
-        .map(tool => tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
-        .filter(Boolean);
+  const declarations = gatewayDeclarations(enabledTools, fixedBrand);
 
   if (endpoint.provider === 'gemini') {
     const ai = getGeminiClient();
@@ -1500,6 +1504,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
 
     const config: Record<string, unknown> = {
       systemInstruction,
+      ...(params.maxOutputTokens ? { maxOutputTokens: params.maxOutputTokens } : {}),
     };
 
     if (jsonMode) {

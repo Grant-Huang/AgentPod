@@ -55,7 +55,9 @@ function compressHistoryTurn(text: string, idx: number, total: number): string {
 /** 多轮工具循环；模型调用失败且无法继续时返回 false（错误事件已发出） */
 async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolean> {
   const { prompt, emit, signal, routeDecision, output, outputs, pptxRequest, fixedBrand, longDelivery, maxSteps } = ctx;
-  while (run.stepCount < maxSteps + (run.escalated ? 3 : 0) || (run.boardStep = needsBoardStep(ctx, run))) {
+  // 最多两次成功的能力发现延后升级，仍沿用原来的总步数上界。
+  const discovery = new Set<string>();
+  while (run.stepCount < maxSteps + (run.escalated ? 3 : discovery.size) || (run.boardStep = needsBoardStep(ctx, run))) {
     throwIfAborted(signal);
     run.stepCount++;
     const stepTraceId = `trace_model_${run.stepCount}_${Date.now()}`;
@@ -73,6 +75,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
 
     const step = await planStep(ctx, run);
     const modelResp = await callStepModel(ctx, run, step, stepTraceId);
+    if (modelResp === 'synthesize') break;
     if (modelResp === 'retry') continue;
     if (modelResp === 'failed') return false;
 
@@ -147,7 +150,13 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       break;
     }
 
-    if (!run.escalated && run.stepCount >= maxSteps) {
+    if (ctx.settings.autoEscalate && !run.escalated && discovery.size < 2 && maxSteps >= 4 &&
+        modelResp.toolCalls.every(c => c.name === 'world_list' || c.name === 'world_describe') &&
+        run.conversation.slice(-modelResp.toolCalls.length).every(m =>
+          m.role === 'tool' && (m.toolResult as {ok?: boolean})?.ok === true)) {
+      discovery.add(JSON.stringify(modelResp.toolCalls.map(c => [c.name, c.args])));
+    }
+    if (!run.escalated && run.stepCount >= maxSteps + discovery.size) {
       run.tryEscalate(
         'step_budget_exceeded',
         `推理步数达到起步模型上限 (${maxSteps} 步)，交接强模型收口`

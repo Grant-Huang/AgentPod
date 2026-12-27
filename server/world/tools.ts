@@ -251,19 +251,31 @@ export function capQueryData(
 ): { data: Record<string, unknown>; truncated: boolean; omitted: boolean } {
   const size = (o: unknown) => JSON.stringify(o).length;
   if (size(data) <= budget) return { data, truncated: false, omitted: false };
-  const copy: Record<string, unknown> = { ...data };
-  // 每轮至少让某个数组变短，所以必然收敛；64 轮是兜底
+  // 嵌套对象也可能包含很长的序列。只改副本，保留标量统计、限制与时间基。
+  const copy = structuredClone(data);
+  const arrays: unknown[][] = [];
+  function collect(value: unknown, depth: number) {
+    if (!value || typeof value !== 'object' || depth > 16) return;
+    if (Array.isArray(value) && value.length > 1) {
+      arrays.push(value);
+      return;
+    }
+    for (const child of Object.values(value)) collect(child, depth + 1);
+  }
   for (let i = 0; i < 64 && size(copy) > budget; i++) {
-    let target: string | null = null;
-    let targetSize = -1;
-    for (const [k, v] of Object.entries(copy)) {
-      if (Array.isArray(v) && v.length > 1) {
-        const sz = size(v);
-        if (sz > targetSize) (target = k), (targetSize = sz);
+    arrays.length = 0;
+    collect(copy, 0);
+    if (!arrays.length) break;
+    let largest = arrays[0];
+    let chars = size(largest);
+    for (const candidate of arrays.slice(1)) {
+      const length = size(candidate);
+      if (length > chars) {
+        largest = candidate;
+        chars = length;
       }
     }
-    if (!target) break;
-    copy[target] = (copy[target] as unknown[]).slice(0, Math.floor((copy[target] as unknown[]).length / 2));
+    largest.length = Math.floor(largest.length / 2);
   }
   if (size(copy) <= budget) return { data: copy, truncated: true, omitted: false };
   return { data: {}, truncated: true, omitted: true };
