@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import http from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -296,6 +296,7 @@ it('会话生成演示文稿时选择更新后的内置技能并返回可下载 
       emit: event => events.push(event),
     });
     assert.match(requests[0], /整份统一主题/);
+    assert.match(requests[0], /compare≤2.*stats≤4.*timeline≤7/);
     assert.match(requests[0], /"deck":\{"type":"object"/);
     const artifact = events.find(event => event.type === 'artifact')?.artifact;
     assert.ok(artifact);
@@ -306,4 +307,67 @@ it('会话生成演示文稿时选择更新后的内置技能并返回可下载 
     model.closeAllConnections();
     await new Promise<void>(resolve => model.close(() => resolve()));
   }
+});
+
+it('#451 回读两份原件第 4 页，用验收退回稿重放缺版式与缺标题', async () => {
+  const evidence = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451.zip', import.meta.url)));
+  const page4 = async (arm: string) => {
+    const zip = await JSZip.loadAsync(await evidence.file('PPTX-画像' + arm + '.pptx')!.async('nodebuffer'));
+    const xml = await zip.file('ppt/slides/slide4.xml')!.async('text');
+    return [...xml.matchAll(/<a:t>(.*?)<\/a:t>/gs)].map(m => m[1]);
+  };
+  const off = await page4('关');
+  assert.deepEqual(off, ['风险清单：三项须在班前会当场确认', '04']);
+  const on = await page4('开');
+  assert.equal(on[0], '第 4 页');
+  // 最终稿没有留存工具入参。实际退回稿的首尾页同样未指定 layout，末页有四项。
+  const { deck } = JSON.parse(await evidence.file('on-18.json')!.async('text'));
+  const make = async (slides: unknown[]) => {
+    const result = await createArtifactFile({ format: 'pptx', title: '班前会', slidesJson: { slides } });
+    return parts(result.artifactId);
+  };
+  const replay = await make(deck.slides);
+  for (const [i, page] of deck.slides.entries()) {
+    const xml = await replay.read(`ppt/slides/slide${i + 1}.xml`) ?? '';
+    for (const item of page.items ?? []) {
+      for (const field of [item.label, item.value, item.detail, item.tag].filter(Boolean)) assert.ok(xml.includes(field), field);
+    }
+    if (page.statement) assert.ok(xml.includes(page.statement));
+  }
+  const fixed = await make([...deck.slides.slice(0, 3),
+    { title: on[0], statement: on[1], bullets: on.slice(2, -1) }]);
+  const xml = await fixed.read('ppt/slides/slide4.xml') ?? '';
+  assert.doesNotMatch(xml, /第 4 页/);
+  for (const field of on.slice(1, -1)) assert.ok(xml.includes(field), field);
+  await assert.rejects(make([deck.slides[0], { items: ['缺少题目'] }]), /缺少 title/);
+  await assert.rejects(make([{ title: '风险', items: [{}] }]), /空白项目/);
+  const mixed = await make([{ title: '班次', layout: 'stats', statement: '暂缓放行',
+    items: [{ label: '待判', value: '四十件' }], bullets: ['班次未结束'] }]);
+  assert.match(await mixed.read('ppt/slides/slide1.xml') ?? '', /暂缓放行.*班次未结束.*待判.*四十件/s);
+});
+
+it('超容量优先换网格，仍超限则顺序续页，保留指定页数与公式边界', async () => {
+  const items = Array.from({ length: 8 }, (_, i) => ({ label: '工序' + i, value: i + '件' }));
+  const slides = [
+    { title: '损失对比', layout: 'compare', items: items.slice(0, 3) },
+    { title: '完成情况', layout: 'stats', items: items.slice(0, 5) },
+    { title: '产量', layout: 'data_columns', items },
+    { title: '复检', layout: 'timeline', bullets: ['抽样', '测量', '签字'] },
+    { title: '流程', layout: 'image_hero', visuals: [{ steps: items.slice(0, 6).map(item => item.label) }] },
+  ];
+  const make = (count?: number) => createArtifactFile({ format: 'pptx', title: '班次', slidesJson: { slides },
+    pptxRequest: count ? { count, branded: false, docs: [], evidence: [], sourcePages: [] } : undefined });
+  const { zip, read } = await parts((await make()).artifactId);
+  assert.equal(zip.file(/^ppt\/slides\/slide\d+\.xml$/).length, 6);
+  const labels = async (i: number) => (await read(`ppt/slides/slide${i}.xml`) ?? '').replace(/<[^>]+>/g, '').match(/工序\d/g) ?? [];
+  const all = items.map(item => item.label);
+  assert.deepEqual(await labels(1), all.slice(0, 3));
+  assert.deepEqual(await labels(2), all.slice(0, 5));
+  assert.deepEqual([...(await labels(3)), ...(await labels(4))], all);
+  assert.match(await read('ppt/slides/slide4.xml') ?? '', /产量（续）/);
+  assert.match(await read('ppt/slides/slide5.xml') ?? '', /抽样.*测量.*签字/s);
+  assert.deepEqual(await labels(6), all.slice(0, 6));
+  await assert.rejects(make(5), /恰好 5 页/);
+  await assert.rejects(createArtifactFile({ format: 'pptx', title: '计算',
+    slidesJson: { slides: [{ layout: 'formula', items }] } }), /formula.*5 个项目/);
 });

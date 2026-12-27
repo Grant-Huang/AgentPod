@@ -1,3 +1,4 @@
+import { PPTX_ITEM_LIMITS, PPTX_STEP_LIMIT } from './pptxLimits.ts';
 import { quotaExhausted, redactSecrets, upstreamHint } from './publicErrors.ts';
 import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
@@ -772,10 +773,12 @@ const PPTX_ZONE = {
   },
   required: ['kind'],
 };
+const pptxCapacity = 'Items per slide: ' + Object.entries(PPTX_ITEM_LIMITS).map(([layout, n]) => layout + '≤' + n).join(', ')
+  + '. Timeline uses items. Visual flow steps≤' + PPTX_STEP_LIMIT + '.';
 const PPTX_SLIDE = {
   type: Type.OBJECT,
   properties: {
-    layout: PPTX_TEXT, title: PPTX_TEXT, eyebrow: PPTX_TEXT, subtitle: PPTX_TEXT, statement: PPTX_TEXT,
+    layout: { ...PPTX_TEXT, description: pptxCapacity }, title: PPTX_TEXT, eyebrow: PPTX_TEXT, subtitle: PPTX_TEXT, statement: PPTX_TEXT,
     quote: PPTX_TEXT, notes: PPTX_TEXT,
     tags: { type: Type.ARRAY, items: PPTX_TEXT },
     highlight: { type: Type.ARRAY, items: PPTX_TEXT },
