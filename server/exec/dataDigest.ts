@@ -11,8 +11,8 @@ const isObject = (v: unknown): v is Row => Boolean(v) && typeof v === 'object' &
 const isEmpty = (v: unknown) => v === null || v === undefined || (Array.isArray(v) && !v.length) || (isObject(v) && !Object.keys(v).length);
 const isNumber = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
 
-/** 按字段名认百分比：只看取值在 0～1 之间会把“单件 0.45 度电”误写成 45% */
-const RATE = /rate|ratio|percent|availab|utili[sz]|yield|quality$|performance$|oee/i;
+/** rated_ 是额定值，不是比率。按字段名认百分比：只看取值在 0～1 之间会把“单件 0.45 度电”误写成 45% */
+const RATE = /rate(?!d)|ratio|percent|availab|utili[sz]|yield|quality$|performance$|oee/i;
 /** 可以相加的数量。等待时长、剩余天数、序号这类相加没有意义，不在此列 */
 const ADDITIVE = /quantity|qty|count|pieces|units|amount|kwh|energy|minutes|hours|件数|数量|工时/i;
 const NOT_ADDITIVE = /age|wait|elapsed|remain|left|overdue|late|lead|per_|rate|ratio|avg|mean|mtbf|mttr|share|max|min_|limit|offset|threshold|target|safety|since|until|committed|_at$/i;
@@ -190,7 +190,18 @@ function table(name: string, source: Row[], around: Row, partial: boolean, units
   };
 
   const whole = measure(detail);
-  if (whole.length) facts.push(head + '共 ' + detail.length + ' 行，' + whole.join('，') + (spans ? '（时长只算查询窗口内的部分，没有结束时刻的算到窗口终点）' : ''));
+  const counted = ' 行' + (totals.size ? '（不含 ' + totals.size + ' 行汇总行）' : '') + '，';
+  if (whole.length) facts.push(head + '共 ' + detail.length + counted + whole.join('，') + (spans ? '（时长只算查询窗口内的部分，没有结束时刻的算到窗口终点）' : ''));
+
+  /**
+   * 只给一部分合计时，模型会以为题目要的都在这里，不再自己算其余的。所以写明哪些数字列没有合计，
+   * 紧跟在总计后面。比率列本来就不该相加，不列；一条合计也没有时不必说。
+   */
+  const mixed = mixing.some((c) => new Set(detail.map((r) => r[c]).filter((v) => !isEmpty(v))).size > 1);
+  const rest = numbers.filter((c) => !pairs.has(c) && !RATE.test(c) && (!sums.includes(c) || mixed && !MEASURE.test(c) && !MINUTES.test(units[name + '.' + c] ?? '')));
+  const withRest = () => ((whole.length || byGroup.length) && rest.length
+    ? [...facts.slice(0, whole.length ? 1 : 0), head + '以下数字列代码没有算总计：' + names(rest) + '。报告需要它们的总计、各行的比率或差额时，按下面的明细计算；等待时长、目标值这类相加没有意义的除外', ...facts.slice(whole.length ? 1 : 0)]
+    : facts);
 
   const seen = new Set<string>();
   const groups = columns.flatMap((g) => {
@@ -220,7 +231,7 @@ function table(name: string, source: Row[], around: Row, partial: boolean, units
         const own = part.filter((r) => keyOf(r, split.column) === v);
         return own.length ? [(v || '（空值）') + ' ' + [own.length + ' 行', ...measure(own).slice(0, 2)].join('，')] : [];
       }).join('；'));
-  if (!id) { facts.push(...byGroup); return { facts, lines }; }
+  if (!id) { facts.push(...byGroup); return { facts: withRest(), lines }; }
   // 几个字段往往缺在同一批对象上，合并成一条
   const gaps = new Map<string, string[]>();
   for (const c of columns) {
@@ -236,7 +247,7 @@ function table(name: string, source: Row[], around: Row, partial: boolean, units
     const known = detail.filter((r) => isNumber(r[c])).sort((a, b) => (b[c] as number) - (a[c] as number));
     if (known.length > 1) facts.push(head + c + ' 从高到低 ' + known.map((r) => r[id] + ' ' + (RATE.test(c) && (r[c] as number) <= 1 ? percent(r[c] as number) : tidy(r[c] as number))).join('，'));
   }
-  return { facts, lines };
+  return { facts: withRest(), lines };
 }
 
 /**

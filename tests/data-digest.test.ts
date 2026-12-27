@@ -89,7 +89,7 @@ it('整张清单给出总计，来源的汇总行不重复相加', () => {
   const items = [{ line: 'L1', energy_kwh: 100 }, { line: 'L2', energy_kwh: 50 }];
   assert.match(facts({ items })[0], /共 2 行，energy_kwh 合计 150$/);
   const groups = [{ center: null, planned_minutes: 300, done_minutes: 60 }, { center: 'C1', planned_minutes: 100, done_minutes: 20 }, { center: 'C2', planned_minutes: 200, done_minutes: 40 }];
-  assert.match(facts({ groups })[0], /共 2 行，planned_minutes 合计 300/);
+  assert.match(facts({ groups })[0], /共 2 行（不含 1 行汇总行），planned_minutes 合计 300/);
 });
 
 it('一组里混着不同物料、单位或工序时，件数不相加，时长照算', () => {
@@ -111,4 +111,14 @@ it('字段名看不出时按来源写明的单位合计分钟；清单以外的�
 it('合计放不下时写明还有几行；没有清单时没有合计', () => {
   assert.deepEqual(fitFacts(['12345', '67890', 'abc'], 7), ['12345', '合计：另有 2 行因篇幅没有列出']);
   assert.deepEqual(facts({ total: 3 }), []);
+});
+
+it('写明哪些数字列没有合计；全都合计了或一条合计也没有时不写', () => {
+  const items = [{ site: 'A', boxes: 4, weight_quantity: 10, fill_rate: 0.5 }, { site: 'B', boxes: 6, weight_quantity: 20, fill_rate: 0.7 }];
+  const got = facts({ items });
+  assert.match(got[0], /weight_quantity 合计 30/);
+  assert.match(got[1], /以下数字列代码没有算总计：boxes。.*按下面的明细计算/);
+  assert.doesNotMatch(facts({ items: items.map(({ site, weight_quantity }) => ({ site, weight_quantity })) }).join('\n'), /没有算总计/);
+  assert.deepEqual(facts({ items: items.map(({ site, boxes }) => ({ site, boxes })) }), []);
+  assert.deepEqual(facts({ items: [{ site: 'A', rated_load: 5 }, { site: 'B', rated_load: 8 }] }), []); // 额定值不是比率，不排序
 });
