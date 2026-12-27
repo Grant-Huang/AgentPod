@@ -308,6 +308,26 @@ it('两个参数取自不同上游，其中一个续页碰到总量上限：不�
   assert.deepEqual([mid.status, mid.body.code], [502, 'NOT_VISIBLE'], JSON.stringify(mid.body));
 });
 
+it('两个上游续页都碰到总量上限：不论参数先后，都按等得最久的那个给出重试时间', async () => {
+  const ups = ['far.a', 'far.b'];
+  const paging = (id: string) => ({ ...query(id, {}, ['items.run']), parameters: ['cursor', 'tag'].map((name) => ({ name, type: 'string' })) });
+  const blocks = ups.map((id, i) => ({ id: `u${i}`, label: id, worldId: 'mes', operationId: id, type: 'list' as const, path: 'data.items', columns: [{ key: 'run' }] }));
+  for (const [n, order] of [ups, [...ups].reverse()].entries()) {
+    const down = `far.down${n}`;
+    const from = Object.fromEntries(order.map((id) => [id.replace('.', '_'), [id, 'items.run'] as [string, string]]));
+    reg = registry([...ups.map(paging), query(down, from, ['v'])], (op) => op === down ? { v: 'x' } : { items: [{ run: 'R1' }], next_cursor: 'p2' });
+    const m = { ...manifestOf(...ups, down), blocks };
+    now += 3600_000;
+    // 两个上游的额度相隔 45 秒用到只剩一次：far.a 还要等 15 秒，far.b 要等 60 秒
+    for (const [k, id] of ups.entries()) {
+      now += k * 45_000;
+      for (let i = 0; i < MAX_SOURCE_CALLS_PER_MINUTE - 1; i += 1) await invoke({ ...m, blocks: [] }, { bindingId: id, params: { tag: `t${i}` }, runSessionId: `page-${i}` });
+    }
+    const r = await invoke(m, { bindingId: down, runSessionId: 'late' });
+    assert.deepEqual([r.status, r.body.code, r.body.retry_after_sec], [429, 'RATE_LIMITED', 60], `${order} ${JSON.stringify(r.body)}`);
+  }
+});
+
 it('用户只取 1 条时，取参数只看首页；上游自己的列表区块照常续页', async () => {
   const p = paged('one', (op, args) => op !== 'one.up' ? { v: `v-${args.run}` }
     : args.cursor ? { items: [{ run: 'R2' }] } : { items: [{ run: 'R1' }], next_cursor: 'p2' }, ['items.run']);

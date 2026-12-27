@@ -651,8 +651,9 @@ export async function invokeManifestOperation(
           },
         );
         if (transient) {
-          // 是限频导致的就按限频返回，页面会自动重试
-          throw transient.errors.find((e) => e instanceof SourceBudgetError) ?? new WorldError('WORLD_UNAVAILABLE', problems.join('；'));
+          // 是限频导致的就按限频返回，页面会自动重试。几个上游都限频时取等得最久的：早于它重试，仍会被另一个挡住
+          const limited = transient.errors.filter((e) => e instanceof SourceBudgetError).sort((x, y) => y.retryAfterSec - x.retryAfterSec)[0];
+          throw limited ?? new WorldError('WORLD_UNAVAILABLE', problems.join('；'));
         }
         if (problems.length) {
           throw new WorldError('INVALID_ARGUMENT', `${problems.join('；')}。请回到设计会话核对后重新固化`);
