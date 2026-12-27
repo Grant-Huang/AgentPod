@@ -3,7 +3,7 @@ import { writingForCall } from '../cognition.ts';
 /** 主循环里的一次模型调用：记用量、报进度，失败时决定升级、回退还是结束。 */
 import { BOARD_IN_TEXT } from '../boardCheck.ts';
 import { TaskAbortedError, throwIfAborted } from '../exec/abort.ts';
-import { GatewayHttpError, PROVIDER_CATALOG, gatewayDeclarations, invokeGatewayModel } from '../gateway.ts';
+import { GatewayHttpError, PROVIDER_CATALOG, gatewayDeclarations, invokeGatewayModel, writingInstruction } from '../gateway.ts';
 import { createStreamProgress, describeStreamProgress } from '../modelStream.ts';
 import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
@@ -26,7 +26,8 @@ export async function callStepModel(
   try {
     const instruction = [systemInstruction,params.feedback?.('第 ' + run.stepCount + ' 步')].filter(Boolean).join('\n');
     const managed = params.tokenLimit != null && !ctx.longDelivery && !ctx.routeSources && !ctx.pptxRequest;
-    const plan = managed ? planContext(run.conversation, instruction,
+    const writing = ctx.enterpriseAssets === 'none' || (stepTools.length && !stepTools.includes('create_artifact')) ? undefined : writingForCall(ctx.prompt, stepTools.length > 1 ? 'mixed' : 'native', { delivery: !!(ctx.output || ctx.pptxRequest) });
+    const plan = managed ? planContext(run.conversation, writingInstruction(instruction, writing),
       gatewayDeclarations(stepTools, stepTools.includes('create_artifact') ? fixedBrand : undefined, brief?.declaration),
       params.tokenLimit! - run.totalUsage.totalTokens, stepTools.length > 0) : undefined;
     if (managed && !plan) {
@@ -35,7 +36,7 @@ export async function callStepModel(
     }
     const modelResp = await invokeGatewayModel({
       briefHint: brief?.declaration,
-      writing: ctx.enterpriseAssets === 'none' || (stepTools.length && !stepTools.includes('create_artifact')) ? undefined : writingForCall(ctx.prompt, stepTools.length > 1 ? 'mixed' : 'native', { delivery: !!(ctx.output || ctx.pptxRequest) }),
+      writing,
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,
       tier: run.activeTier,

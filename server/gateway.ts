@@ -1494,11 +1494,17 @@ interface GatewayInvokeParams {
   progress?: StreamProgress;
 }
 
+export function writingInstruction(instruction: string, writing: GatewayInvokeParams['writing']) {
+  return writing?.text ? [instruction, writing.text].join('\n\n') : instruction;
+}
+
 export function invokeGatewayModel(params: GatewayInvokeParams): Promise<GatewayTurnResponse> {
   const { provider, modelId } = params.endpoint;
   const { writing } = params;
-  if (writing?.text) params = { ...params, systemInstruction: [params.systemInstruction, writing.text].join('\n\n') };
-  return traceStage('model.call', () => callGatewayModel(params), { ...writing?.trace, briefMode: params.briefHint ? (params.briefHint.compact ? 'compact' : 'optional') : undefined, provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
+  if (writing?.text) params = { ...params, systemInstruction: writingInstruction(params.systemInstruction, writing) };
+  const briefMode = params.briefHint ? (params.briefHint.compact ? 'compact' : 'optional') : undefined;
+  return traceStage('model.call', () => callGatewayModel(params), { ...writing?.trace, briefMode,
+      provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
       modelId: /^[a-zA-Z0-9_./:@-]{1,160}$/.test(modelId) ? modelId : undefined, tier: params.tier });
 }
 

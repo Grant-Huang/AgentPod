@@ -125,7 +125,9 @@ test('Native 普通会话通过原工具反馈纠错，最终只交付修订后�
     req.on('data', chunk => body += chunk);
     req.on('end', () => {
       calls.push(body);
-      const args = { format: 'markdown', title: '交付', content: calls.length === 1 ? '按期率95%，达标。' : '按期率90%，未达标。' };
+      const args = { format: 'markdown', title: '交付', ...(calls.length === 1
+        ? { brief: { lead: '按期率95%，达标。', action: '建议复核' } }
+        : { content: '按期率90%，未达标。' }) };
       const message = calls.length > 2 ? { content: '文件已生成' } : { content: '', tool_calls: [{
         id: 'attempt_' + calls.length, type: 'function', function: { name: 'create_artifact', arguments: JSON.stringify(args) },
       }] };
@@ -142,6 +144,9 @@ test('Native 普通会话通过原工具反馈纠错，最终只交付修订后�
       settings: { lightweight: model, escalation: model, maxSteps: 5, sqlErrorThreshold: 2, autoEscalate: false },
       emit: ev => events.push(ev) });
     assert.match(calls[1], /按期率应为90%/);
+    const schema = (body: string) => JSON.parse(body).tools.find((t: any) => t.function.name === 'create_artifact').function.parameters;
+    assert.equal(schema(calls[0]).properties.content, undefined);
+    assert.ok(schema(calls[1]).properties.content);
     const files = events.filter(e => e.type === 'artifact');
     assert.equal(files.length, 1);
     assert.equal(files[0].artifact.previewContent, '按期率90%，未达标。');
@@ -258,6 +263,7 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
         body = body.replace(/<[^>]+>/g, '');
       }
       assert.match(body, current.expected);
+      if (current.format === 'pptx') assert.match(body, /已完成中确认合格占比 95%，合格占计划 76%/);
       if (current.format === 'html') assert.doesNotMatch(body, /<table|<script/);
     }
   } finally {
@@ -271,14 +277,24 @@ test('用户指定图、表、明细、品牌或页数及使用外部资料时�
   const source = { prompt: shift, docs: [] };
   for (const instruction of ['明细不要折叠', '附表格', '绘制饼图', '不要图示', '不要图表'])
     assert.equal(operationsBrief({ ...source, prompt: shift + instruction }, 'pptx'), undefined, instruction);
+  for (const instruction of ['先写原因，再写进度', '另有40台设备', '请按指定顺序', '补充3个建议'])
+    assert.ok(!operationsBrief({ ...source, prompt: shift + instruction }, 'pptx')?.declaration.compact, instruction);
   assert.equal(operationsBrief({ ...source, external: true }, 'pptx'), undefined);
   assert.equal(operationsBrief(source, 'pptx', { branded: false, count: 3, sourcePages: [], docs: [], evidence: [] }), undefined);
   assert.equal(operationsBrief(source, 'pptx', { branded: true, sourcePages: [], docs: [], evidence: [] }), undefined);
   assert.equal(operationsBrief({ ...source, prompt: shift.replace('40件', '30件') }, 'pptx'), undefined);
 });
 
-// #451 issue-451-evidence-p2 @2011366。保留原始 Office 文件、HTML 和四组退回稿及配图。
+// #451 issue-451-evidence-p2 @2011366。保留原始 MD、Office 文件、HTML 和四组退回稿及配图。
 const replay = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451-p2.zip', import.meta.url)));
+for (const file of replay.file(/\.md$/)) {
+  test('#451 P2 月报原件 ' + file.name, async () => {
+    const body = await file.async('text');
+    assert.doesNotThrow(() => check(delivery, body));
+    assert.match(body, /90(?:\.0+)?%/);
+  });
+}
+
 for (const file of replay.file(/\.html$/)) {
   test('#451 P2 分项与总量 ' + file.name, async () => {
     const svg = replay.file(file.name.replace('.html', '-svg.svg'));
@@ -338,6 +354,7 @@ test('DOCX 按渲染分支检查，无正文不能用备用文字蒙混，短句
   const make = (section: object) => createArtifactFile({ format: 'docx', title: '交接',
     content: '备用正文', sectionsJson: JSON.stringify([section]) });
   await assert.rejects(make({ heading: '交接', paragraphs: [' ', '交接'] }), /正文/);
+  await assert.rejects(make({ table: { headers: ['余量'], rows: [['', '不可见']] } }), /正文/);
   await make({ bullets: ['暂缓放行'] });
   await make({ table: { headers: ['余量'], rows: [['0']] } });
 });
@@ -375,4 +392,15 @@ test('闭合批次区分当前确认占比、计划占比与另有依据的已�
   assert.throws(() => check(source, '剩余计划量45台'), /30台/);
   assert.doesNotThrow(() => check(source, '已判合格率100%。已完成中确认合格占比75%。合格占计划50%。'));
   assert.match(check(source, '班末合格率在75%至100%之间').join(), /不能预测/);
+});
+
+test('同名停机不擅自配对，换线和并列最大项不沿用单一最大值', async () => {
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  const repeated = '制作停机简报。C线检修12分钟、检修8分钟。';
+  assert.equal(operationsBrief({ prompt: repeated, docs: [] }, 'html'), undefined);
+  assert.doesNotThrow(() => check(repeated, '检修20分钟'));
+  const prompt = '制作停机简报。C线检修12分钟、换型12分钟、清洁6分钟。D线未上报。';
+  const plan = operationsBrief({ prompt, docs: [] }, 'html')!;
+  assert.match(plan.declaration.hint, /C线停机合计 30 分钟.*并列最大，各占40%.*D线未上报/);
+  assert.match(plan.render({ lead: '检修和换型并列', action: '建议补报' }, '停机').content!, /并列最大，各占40%/);
 });

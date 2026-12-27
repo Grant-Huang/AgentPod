@@ -14,7 +14,7 @@ import {
   TextRun,
   WidthType,
 } from 'docx';
-import { buildEditorialDeck, type EditorialSlideInput } from './editorialDeck.ts';
+import { buildEditorialDeck, type CompositionBar, type EditorialSlideInput } from './editorialDeck.ts';
 import { parsePptxInput, type PptxRequest } from './pptxRequest.ts';
 import { figureToSvg } from '../src/shared/figureLayout.ts';
 import { sanitizeSvg } from '../src/shared/svgSanitize.ts';
@@ -279,7 +279,7 @@ export async function createArtifactFile(params: {
   sectionsJson?: string;
   slidesJson?: unknown;
   factSource?: ArtifactSource;
-  bar?: import('./editorialDeck.ts').CompositionBar;
+  bar?: CompositionBar;
   pptxRequest?: PptxRequest;
 }): Promise<GeneratedArtifact> {
   const artifactId = crypto.randomUUID();
@@ -351,7 +351,7 @@ export async function createArtifactFile(params: {
     // 检查实际送入渲染器的段落、列表和表格，自动标题和时间不能充当正文。
     const distinct = (s: string) => s.trim() && s.trim() !== params.title.trim();
     if (!sections.some(s => s.paragraphs?.some(distinct) || s.bullets?.some(distinct) ||
-        (s.table?.headers.length && s.table.rows?.some(row => row.some(v => distinct(String(v ?? ''))))))) {
+        (s.table?.headers.length && s.table.rows?.some(row => s.table!.headers.some((_, i) => distinct(String(row[i] ?? ''))))))) {
       throw Error('DOCX 缺少有效正文，请补充段落、列表或表格数据后重试。');
     }
     const built = await buildDocxBuffer(params.title, sections);

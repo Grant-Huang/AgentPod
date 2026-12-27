@@ -24,9 +24,8 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
   const data = rows.map(item => item.label + ' ' + item.value).join(' · ');
   const hint = [caption, data, figure?.detail, ...limits].filter(Boolean).join('，');
   // 有未覆盖的数值或特定顺序时，完整正文仍可使用。不能仅凭出现一个限制就收窄工具。
-  const covered = !source.prompt.match(/\d+(?:\.\d+)?/g)?.some(n => !hint.match(/\d+(?:\.\d+)?/g)?.includes(n));
-  const compact = !!figure && covered && shortReportPattern(false).test(source.prompt) &&
-    !axes.includes('opening') && !/顺序|依次|章节|按.+结构/.test(source.prompt);
+  const compact = facts.covered && shortReportPattern(false).test(source.prompt) &&
+    !axes.includes('opening') && !/顺序|依次|章节|结构|先[^。]*再/.test(source.prompt);
   return {
     declaration: { hint, format, compact },
     render(raw: unknown, title: string) {

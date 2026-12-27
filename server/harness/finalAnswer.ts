@@ -5,7 +5,7 @@ import type { IntentKind, StreamEvent, TableProfile, UploadedDocumentContext } f
 import { scrubDeadArtifactLinks } from '../artifactLinks.ts';
 import { getStoredArtifact } from '../artifacts.ts';
 import { throwIfAborted } from '../exec/abort.ts';
-import { invokeGatewayModel } from '../gateway.ts';
+import { invokeGatewayModel, writingInstruction } from '../gateway.ts';
 import { nativeRuntime } from '../thinking.ts';
 import { hasInlineVisual, normalizeA2UIComponents } from './a2ui.ts';
 import type { HarnessContext } from './context.ts';
@@ -91,10 +91,11 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
     const messages = [...run.conversation, {role: 'user' as const,
       text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。证据不足时说明缺口，不得编造。'}];
     const limit = ctx.params.tokenLimit;
-    const plan = limit == null ? undefined : planContext(messages, systemInstruction, [], limit - run.totalUsage.totalTokens, false);
+    const writing = ctx.enterpriseAssets === 'none' ? undefined : writingForCall(ctx.prompt, 'native', { delivery: !!(ctx.output || ctx.pptxRequest) });
+    const plan = limit == null ? undefined : planContext(messages, writingInstruction(systemInstruction, writing), [], limit - run.totalUsage.totalTokens, false);
     if (limit != null && !plan) throw new Error('剩余 Token 预算无法容纳总结请求，请缩小查询范围');
     const synthResp = await invokeGatewayModel({
-      writing: ctx.enterpriseAssets === 'none' ? undefined : writingForCall(ctx.prompt, 'native', { delivery: !!(ctx.output || ctx.pptxRequest) }),
+      writing,
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,
       tier: run.activeTier,

@@ -21,14 +21,14 @@ const unique = (s: string, re: RegExp) => {
 function checkDenominator(text: string, confirmed: number, actual: number, total: number, unit: string,
   scope: string | undefined, errors: Set<string>) {
   for (const block of text.split(/[。；\n]/)) {
-    if (!block.includes('合格率') || /已判(?:定)?(?:件|量)?合格率/.test(block)) continue;
+    if (!block.includes('合格率')) continue;
     const line = lineOf(block);
     if (line && line !== scope) continue;
     const ratios = [...block.matchAll(/(?<![\d.])(\d+)[÷/](\d+)(?![\d.])/g)];
     // 同项只写已完成批次的合格率，却以计划量计算一个或两个端点。
     const claim = block.split('合格率');
     if (claim.length === 2 && total > actual && ratios.length && ratios.length <= 2 &&
-        !otherBasis.test(claim[0]) &&
+        !otherBasis.test(claim[0]) && !/已判(?:定)?(?:件|量)?$/.test(claim[0]) &&
         !/[，、]|计划/.test(claim[1]) &&
         ratios.every(r => r.index > claim[0].length && +r[2] === total && (+r[1] === confirmed || +r[1] === actual)))
       errors.add('合格率的分母应为已完成' + actual + unit + '，计划量只能计算计划占比');
@@ -39,6 +39,7 @@ function checkDenominator(text: string, confirmed: number, actual: number, total
 }
 
 interface BriefFigure {
+  inputs: string[];
   caption: string;
   unit: string;
   parts: [string, number][];
@@ -69,7 +70,8 @@ export function briefFacts(source: ArtifactSource) {
     if (input.includes(hold)) limits.push(hold);
     limits.push(clause);
   }
-  return { figure, limits: [...new Set(limits)] };
+  const remaining = figure?.inputs.reduce((text, part) => text.replace(part, ''), input);
+  return { figure, covered: remaining !== undefined && !/\d/.test(remaining), limits: [...new Set(limits)] };
 }
 
 // 只对单一口径、同单位的明确数量关系作硬校验。目标值出现在原文中也不能充当实际值。
@@ -99,6 +101,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         const gap = (+target[1] * total - actual * 100) / total;
         put('差距', '个百分点', Math.abs(gap));
         if (source.includes('其余延期') && +target[1] <= 100) figures?.push({
+          inputs: [plan[0], done[0], target[0]],
           caption: `${scope ?? ''}按期率 ${percent(actual, total)}，目标 ≥${target[1]}%，${gap > 0 ? '未达标' : '达标'}`,
           unit, parts: [['按期', actual], ['延期', total - actual]],
           basis: `${actual} ÷ ${total} = ${percent(actual, total)}`,
@@ -121,6 +124,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         const high = (confirmed + +pending[1]) * 100 / actual;
         // 未明确限定的合格率只能判断是否越界，不能把待判当作不合格。
         if (actual <= total && Number.isSafeInteger(total)) figures?.push({
+          inputs: [plan[0], done[0], good[0], pending[0]],
           caption: `${scope ?? ''}完成 ${actual} / ${total} ${unit}（${percent(actual, total)}）`,
           unit, parts: [['已确认合格', confirmed], ['待判', +pending[1]], ['剩余计划量', total - actual]],
           detail: `已完成中确认合格占比 ${percent(confirmed, actual)}，合格占计划 ${percent(confirmed, total)}`,
@@ -130,10 +134,10 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         rate('已完成中确认合格占比', confirmed, actual);
         rate('合格占计划', confirmed, total);
         put('待判', unit, +pending[1]);
-        put('合格', unit, confirmed);
-        put('剩余计划量', unit, total - actual);
+        put('已确认合格', unit, confirmed);
+        if (actual <= total) put('剩余计划量', unit, total - actual);
         // 数量闭合能证明包含关系，不能证明风险等级或流转授权。
-        if (+pending[1] && confirmed && /互斥/.test(text) && !source.includes('互斥'))
+        if (+pending[1] && confirmed && /(?<!不|非)互斥/.test(text) && text.includes('完成') && text.includes('待判') && !source.includes('互斥'))
           warnings?.push('请核对互斥范围：已完成量包含合格和待判');
         if (actual < total && /未结束/.test(source) && /班末合格率(?:在|为|区间)?[0-9]/.test(text))
           warnings?.push('班次未结束，当前批次的合格率区间不能预测班末结果');
@@ -151,10 +155,14 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
     const parts = groups[0].split('、').map(p => /^([^\d]+)(\d+(?:\.\d+)?)分钟$/.exec(p));
     if (parts.length >= 2 && parts.length <= 40 && parts.every(p => p !== null) && parts.slice(1).every(p => !p[1].includes('线'))) {
       scope = lineOf(parts[0][1]);
+      const labels = parts.map(p => p[1].split('线').at(-1)!);
+      // 同名事件可能是单次停机，也可能是累计，不能按第一条校验或作图。
+      const distinct = new Set(labels).size === labels.length && !labels.includes('');
       const total = sumParts(parts.map(p => +p[2]));
       const max = Math.max(...parts.map(p => +p[2]));
       const largest = parts.filter(p => +p[2] === max);
-      if (total > 0 && Number.isFinite(total) && parts.length <= 6) figures?.push({
+      if (distinct && total > 0 && Number.isFinite(total) && parts.length <= 6) figures?.push({
+        inputs: [groups[0]],
         detail: largest.map(p => p[1].split('线').at(-1)).join('、') +
           (largest.length > 1 ? '并列最大，各占' : '占') + percent(max, total),
         caption: `${scope ?? ''}停机合计 ${total} 分钟`, unit: '分钟',
@@ -162,7 +170,7 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         basis: parts.map(p => p[2]).join(' + ') + ' = ' + total + ' 分钟',
       });
       for (const label of totals) put(label, '分钟', total);
-      for (const p of parts) {
+      if (distinct) for (const p of parts) {
         const label = p[1].split('线').at(-1)!;
         if (!label) continue;
         put(label, '分钟', +p[2]);
