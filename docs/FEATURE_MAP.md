@@ -312,3 +312,5 @@ W2 历史裁剪保留无法判定的用户原话，首次与重试都计入预�
 **附件混合检索**　`server/harness/documentSearch.ts` 按页标题定位，按标题、短语和 BM25 排序。单号、金额和跨批页码见 `tests/doc-skill.test.ts`。
 
 **PDF 财报与续读**　`server/pdfFinance.ts` 按坐标提取表格，`server/harness/pageCheck.ts` 独立读取原页并核对金额，`server/harness/readingJournal.ts` 记录全文进度。见 `tests/pdf-reading.test.ts`，真实 PDF 与回环模型，生产视觉模型待验证。
+
+**SPC 真实单轮验收**　`scripts/verify-spc-live.mjs` 联测步骤见部署验收清单。本地模拟事件流已测，真实环境待验。

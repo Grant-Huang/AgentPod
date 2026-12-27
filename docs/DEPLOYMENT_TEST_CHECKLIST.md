@@ -578,3 +578,7 @@ node scripts/check-process-route.ts --simulation mes mes.production.read_simulat
 - [ ] 请求正式路线、指定错误版本、禁用查询或断开来源后均不得交付仿真图。结果仅计入仿真联调，现场核验单独记录。
 
 [仿真预览](evidence/wire-harness-simulation.svg)由本地 MOM-MCP 线束场景的查询结果生成，指定高亮复检关系，未经过真实模型，未接入正式 MES。
+
+### #465 普通问答 SPC 单轮实测
+
+在已含 #465 的部署机核对 CHAT_EVAL_URL、CHAT_EVAL_COOKIE 和服务端智谱密钥、只读 mom-mes 绑定后，运行 `node scripts/verify-spc-live.mjs --live`。使用自动路由和新会话，仅发一次。终态 usage 包含 Direct，Native 用量单列。退出码 0 仅表示机器检查通过，1 为异常或需核查，2 为参数或本地执行错误。临时 private.json 含业务信息，仅供本机复核。逐项核对宽度、直径的时间、规格、控制限、Cpk、均值与波动依据。未做真实联调。
