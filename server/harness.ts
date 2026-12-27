@@ -6,6 +6,8 @@ import { desktopDeviceList } from './desktopDeviceList.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { getWorkbookSession } from './excelToSql.ts';
 import { throwIfAborted } from './exec/abort.ts';
+import { prepareReading } from './harness/reading.ts';
+import { wantsFullReview } from './exec/readingPlan.ts';
 import { documentOutput, documentOutputs } from './exec/documentPlan.ts';
 import { prepareReuse, recordQuery, reuseSummary } from './exec/queryReuse.ts';
 import { runSplitAnalysis } from './harness/analysis.ts';
@@ -158,7 +160,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
 export async function runHarnessSession(params: HarnessParams): Promise<void> {
   const { prompt, settings, contextConfig, emit, signal } = params;
   const workbookId = params.enterpriseAssets === 'none' ? undefined : params.workbookId;
-  const docIds = params.enterpriseAssets === 'none' ? [] : params.docIds ?? [];
+  const docIds = params.enterpriseAssets === 'none' ? (params.videoDocId ? [params.videoDocId] : []) : params.docIds ?? [];
   const enterpriseAssets = params.enterpriseAssets === 'none' ? 'none' : 'auto';
   const history = historyForEnterpriseScope(params.history, enterpriseAssets);
 
@@ -196,7 +198,10 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     (settings.maxSteps || 4) >= 4 &&
     wantsDeviceList(prompt) && hasConfiguredWorlds() &&
     !shouldBypassSmallModelRouter(prompt, tables, docs, enabledSkills, history.length, skipDag);
-  const routeDecision: SmallModelRoutingResult = routeDrawing
+  const fullReview = docs.length > 0 && wantsFullReview(prompt) && !documentOutputs(prompt).length && !routeDrawing;
+  const routeDecision: SmallModelRoutingResult = fullReview
+    ? { workflow: 'document_qa', matchedSkillIds: ['doc-context-reader'], reason: '按顺序分批通读附件并校验覆盖率' }
+    : routeDrawing
     ? { workflow: 'artifact_creation', matchedSkillIds: [], reason: '核实工艺路线后绘图' }
     : deviceList
     ? { workflow: 'general_qa', matchedSkillIds: [], reason: '设备清单先只读查询，生成可加入桌面的表格' }
@@ -300,7 +305,10 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
 
   if (await runChapterDelivery(ctx, run, { history, checkpoint, matchedSkills, skipDag, disabledSet })) return;
 
-  if (await runSplitAnalysis(ctx, run, { history, matchedSkills, disabledSet })) return;
+  if (fullReview || (['document_qa', 'general_qa'].includes(routeDecision.workflow) && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000)) {
+    if (!await prepareReading(ctx, run, fullReview)) return;
+  }
+  if (!ctx.reading && await runSplitAnalysis(ctx, run, { history, matchedSkills, disabledSet })) return;
 
   // 追问合并重做：沿用旧任务查到的数据（隔离模式不带；设备清单有自己的取数步骤，不带世界数据）
   const reused = await prepareReuse(enterpriseAssets === 'none' ? undefined : params.reusedQueries, {

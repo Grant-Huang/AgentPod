@@ -29,6 +29,7 @@ export interface ChatInput {
   compare?: import('../sharedResults.ts').RunScope;
   workbookId?: string;
   docIds: string[];
+  videoDocId?: string;
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;

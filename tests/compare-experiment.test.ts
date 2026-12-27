@@ -182,7 +182,7 @@ describe('配置草稿（界面用）', () => {
   it('每个变量的初始草稿 A=B=全局设置：此时没有差异，不可运行；改动其中一侧后才可运行', () => {
     for (const { id } of EXPERIMENT_VARIABLES) {
       // 只有两种取值，选中即预填一新一旧，另有用例覆盖
-      if (id === 'prompt_order' || id === 'split_analysis') continue;
+      if (id === 'prompt_order' || id === 'split_analysis' || id === 'writing_flow') continue;
       const draft = makeDraft(id, base);
       const r = validateExperiment(draftToSpec(draft, base));
       assert.equal(r.ok, false, `${id} 初始应为"没有差异"`);
@@ -207,7 +207,7 @@ describe('配置草稿（界面用）', () => {
   });
 
   it('变量选项覆盖全部对照变量', () => {
-    assert.deepEqual(EXPERIMENT_VARIABLES.map((v) => v.id), ['model', 'routing', 'thinking', 'skill', 'dag', 'prompt', 'prompt_order', 'split_analysis', 'whole']);
+    assert.deepEqual(EXPERIMENT_VARIABLES.map((v) => v.id), ['model', 'routing', 'thinking', 'skill', 'dag', 'prompt', 'prompt_order', 'split_analysis', 'writing_flow', 'whole']);
   });
 
   it('路由策略对比：允许同时换模型（不阻断），但给出提示且标为不可单变量归因', () => {
@@ -260,4 +260,14 @@ it('取数与分析分段：选中即一关一开；用户在全局打开后，�
   const on = { ...DEFAULT_GATEWAY_SETTINGS, splitAnalysis: true };
   const other = draftToSpec(makeDraft('dag', on), on);
   assert.deepEqual([resolveSide(other, 'a').settings.splitAnalysis, resolveSide(other, 'b').settings.splitAnalysis], [true, true]);
+});
+
+it('写作流程：选中即一原一新，只差这一项；开关不会残留到其他实验的共同设置', () => {
+  const s = draftToSpec(makeDraft('writing_flow', DEFAULT_GATEWAY_SETTINGS), DEFAULT_GATEWAY_SETTINGS);
+  assert.deepEqual(validateExperiment(s), { ok: true });
+  assert.deepEqual([resolveSide(s, 'a').settings.writingFlow, resolveSide(s, 'b').settings.writingFlow], [undefined, 'small']);
+  assert.deepEqual(diffAreas(resolveSide(s, 'a'), resolveSide(s, 'b')), ['writing_flow']);
+  const on = { ...DEFAULT_GATEWAY_SETTINGS, writingFlow: 'small' as const };
+  const other = draftToSpec(makeDraft('dag', on), on);
+  assert.deepEqual([resolveSide(other, 'a').settings.writingFlow, resolveSide(other, 'b').settings.writingFlow], [undefined, undefined]);
 });

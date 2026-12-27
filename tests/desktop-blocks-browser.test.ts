@@ -322,6 +322,23 @@ describe('必需区块 · 真实浏览器', { skip: false }, () => {
     assert.equal(r.checks.grr.ok, true, JSON.stringify(r.checks.grr));
   }));
 
+  it('来源代码的说明文字、按原因细分的帕累托和成功率在页面上显示，并通过宿主核验', guard(async () => {
+    const r = await run({
+      blocks: [
+        block({ columns: [{ key: 'state', values: { idle: '待机' } }, { key: 'why', values: { no_order: '没有工单' } }, { key: 'min' }],
+          chart: { kind: 'pareto', label: 'state', detail: 'why', value: 'min', unit: '分钟' } } as Partial<DesktopRequiredBlock>),
+        block({ id: 'rate', type: 'number', path: 'data.v', columns: undefined, derived: { agg: 'sum_ratio', parts: ['passed'], whole: ['passed', 'failed'], scale: 100, unit: '%' } } as Partial<DesktopRequiredBlock>),
+      ],
+      reply: { ok: true, data: { items: [{ state: 'idle', why: 'no_order', min: 9 }, { state: 'idle', why: null, min: 4 }], v: { passed: 3, failed: 1 } } },
+      body: '<div data-ap-block="wip"></div><div data-ap-block="rate"></div>',
+    });
+    assert.match(r.text, /待机 · 没有工单[\s\S]*9 分钟/);
+    assert.doesNotMatch(r.text, /no_order/);
+    assert.match(r.text, /75 %/);
+    assert.equal(r.checks.wip.ok, true, JSON.stringify(r.checks.wip));
+    assert.equal(r.checks.rate.ok, true, JSON.stringify(r.checks.rate));
+  }));
+
   it('统计 + 明细同时显示；超过 3 列的表格也能通过核验', guard(async () => {
     const r = await run({
       blocks: [block({

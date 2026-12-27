@@ -32,6 +32,7 @@ export interface HarnessParams {
   queryLog?: QueryRecord[];
   workbookId?: string;
   docIds?: string[];
+  videoDocId?: string;
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;
@@ -58,6 +59,7 @@ export interface HarnessContext {
   workbookId?: string;
   session: ReturnType<typeof getWorkbookSession> | null;
   tables: TableProfile[];
+  reading?: string;
   docs: UploadedDocumentContext[];
   enabledSkills: SkillDefinition[];
   /** 把指令注入提示词的技能；A/B 对照关闭技能指令时为空 */

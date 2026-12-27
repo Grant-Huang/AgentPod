@@ -109,7 +109,8 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
   const stepTools = stepToolsFor(ctx, run, phase);
 
   const systemInstruction = buildHarnessSystemPrompt({
-    docBudget: await documentBudget(ctx, run),
+    reading: ctx.reading,
+    docBudget: ctx.reading ? undefined : await documentBudget(ctx, run),
     tools: stepTools,
     tables,
     docs: pptxRequest?.docs ?? (phase === 'finish' ? [] : docs),

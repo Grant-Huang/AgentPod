@@ -1,5 +1,8 @@
+import { isTavilyConfigured } from '../gateway.ts';
+import { videoSource, youtubeId } from './youtube.ts';
 import type { QueryRecord } from './queryReuse.ts';
-import { chapterBudget, estimateWriting, FILE_FORMAT, FORMAT_NAME, formatsIn, type FileFormat, writingPlan } from './documentPlan.ts';
+import { readingBudget, wantsFullReview } from './readingPlan.ts';
+import { chapterBudget, documentOutputs, estimateWriting, FILE_FORMAT, FORMAT_NAME, formatsIn, type FileFormat, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
@@ -30,7 +33,7 @@ import {
 } from '../../src/shared/types.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../docParser.ts';
 import { matchDagForPrompt } from '../dagEngine.ts';
-import { matchSourceWriting } from './sourceDag.ts';
+import { matchWriting } from './small/flow.ts';
 import { analysisSources, asksAnalysis } from './analysisSplit.ts';
 import { expandContinue } from './heldMaterials.ts';
 import { expandStorylineRequest } from './storyline.ts';
@@ -197,7 +200,8 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
   const { conversationId, messageId, emit } = p;
   // “换主线：……”接回上一次写作提问，路由和预算才能按写作任务处理
   const isolated = p.enterpriseAssets === 'none';
-  const onFinal = followFinal(p);
+  const video = youtubeId(p.prompt);
+  const onFinal: FinalFollowUp = video ? { prompt: p.prompt } : followFinal(p);
   const prompt = onFinal.prompt;
   const rawHistory = historyForEnterpriseScope(p.history, isolated ? 'none' : 'auto');
   const docIds = isolated ? [] : [...(p.docIds || []), ...(onFinal.docId ? [onFinal.docId] : [])];
@@ -222,7 +226,31 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       emit(doneEvent(p.settings, undefined, 0));
       return;
     }
-    if (await desktopDeviceList(p)) return;
+    let videoDocId: string | undefined;
+    if (video) {
+      emit({ type: 'step', phase: 'route', step: 0, maxSteps: 0, status: '正在获取 YouTube 字幕，无法读取时将搜索公开资料' });
+      const source = await videoSource(video, p.settings, p.clientSignal);
+      p.clientSignal?.throwIfAborted();
+      if (!source) {
+        emit({ type: 'text_delta', delta: '未能获取 YouTube 字幕。' +
+          (isTavilyConfigured() ? '未能通过 Tavily 获取可核实的替代资料。' : '当前未配置 Tavily，无法搜索替代资料。') +
+          '请上传字幕文件或提供文字稿。' });
+        emit(doneEvent(p.settings, undefined, 0));
+        return;
+      }
+      videoDocId = createManualDocumentContext(source.name, source.content).docId;
+      emit({ type: 'text_delta', delta: source.notice + '\n\n' });
+    } else if (!onFinal.input && !docIds.length && !p.workbookId && !p.comparison &&
+        /视频|字幕|刚才|上述|继续|基于|整理|生成|制作|写成|改成|总结|翻译|ppt|video|transcript|summari[sz]e/i.test(prompt)) {
+      videoDocId = taskManager.latestVideo(conversationId, isolated);
+    }
+    if (videoDocId && !getDocumentContexts([videoDocId]).length) {
+      emit({ type: 'text_delta', delta: '之前的视频素材已失效，请重新发送 YouTube 链接或上传文字稿。' });
+      emit(doneEvent(p.settings, undefined, 0));
+      return;
+    }
+    if (videoDocId) docIds.push(videoDocId);
+    if (!videoDocId && await desktopDeviceList(p)) return;
 
     // ── 追问合并重做：停掉旧任务（已结束的无操作），收集可复用的产出 ──
     let previous = '';
@@ -266,6 +294,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const disabled = new Set(p.contextConfig?.disabledTables || []);
     const tables = (session?.tables || []).filter((t) => !disabled.has(t.tableName));
     const docs = getDocumentContexts(docIds);
+    const fullReview = docs.length > 0 && wantsFullReview(prompt) && !documentOutputs(prompt).length;
     const lower = prompt.toLowerCase();
     const customSkillHit = !isolated && getEnabledSkills().some(
       (s) => !s.builtIn && s.triggers.some((t) => lower.includes(t.toLowerCase()))
@@ -288,8 +317,14 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     if (strategy === 'pi') {
       routed = { target: 'pi', reason: '按配置直接交由 Pi Agent 处理（跳过 Direct 与 Native）', source: 'heuristic', ruleId: 'complex' };
       initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
+    } else if (videoDocId) {
+      routed = { target: 'native', reason: '读取 YouTube 会话素材', source: 'heuristic', ruleId: 'document' };
+      initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
     } else if (onFinal.exportAs) {
       routed = { target: 'native', reason: onFinal.editing ? '在上一份定稿上局部修改' : '沿用上一份定稿，只换格式', source: 'heuristic', ruleId: 'document' };
+      initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
+    } else if (fullReview && risk.level !== 'write') {
+      routed = { target: 'native', reason: '附件全文分批审阅和覆盖校验', source: 'heuristic', ruleId: 'document' };
       initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
     } else {
       // auto 与 direct_plus 共用同一套收窄后的确定性路由：
@@ -421,14 +456,18 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const configured=defaultBudget(tier,inputSettings.maxSteps,inputSettings.pi,inputSettings.timeouts);
     decision.ceiling=Math.min(configured.maxTokens,strategy==='pi'?configured.maxTokens:decision.ceiling??configured.maxTokens);
     // 分章长文按章节数放宽 Token 上限；部署方显式设了环境变量时以环境变量为准
-    const source = tier === 'native' ? matchSourceWriting({ prompt, docs, tables: tables.length, maxSteps: inputSettings.maxSteps,
+    const source = tier === 'native' ? matchWriting(inputSettings, { prompt, docs, tables: tables.length, maxSteps: inputSettings.maxSteps,
       disabled: isolated || inputSettings.disableDag }) : undefined;
     const writing = source?.plan ?? (tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined);
     if (writing && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = chapterBudget(writing).maxTokens;
     const exporting = onFinal.exportAs && onFinal.final ? (onFinal.editing ? editBudget(onFinal.final, onFinal.exportAs) : exportBudget(onFinal.final.chapters, onFinal.exportAs)) : undefined;
+    const reading = tier === 'native' && fullReview && !exporting
+      ? readingBudget(docs) : undefined;
+    if (reading && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = Math.max(decision.ceiling, reading.maxTokens);
     if (exporting && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = exporting.maxTokens;
     if(degradeNote||conflict)ack=undefined;
-    if (onFinal.editing && !needApproval) ack = '我会' + (onFinal.final!.checkpoint.docs.length ? '先对照原资料核实，再' : '') + '直接修改《' + onFinal.final!.title + '》并重新导出，其余内容不动。（后台执行中，你可以继续提问）';
+    if (reading && !needApproval) ack = `我会分批审阅 ${docs.length} 份附件，核对原文引句并报告阅读覆盖率。（后台执行中，你可以继续提问）`;
+    else if (onFinal.editing && !needApproval) ack = '我会' + (onFinal.final!.checkpoint.docs.length ? '先对照原资料核实，再' : '') + '直接修改《' + onFinal.final!.title + '》并重新导出，其余内容不动。（后台执行中，你可以继续提问）';
     else if (exporting && !needApproval) ack = '我会用刚才《' + onFinal.final!.title + '》的定稿生成 ' + onFinal.exportAs!.map((f) => FORMAT_NAME[f]).join('、') + ' 版，正文不改。（后台执行中，你可以继续提问）';
     else
     ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps, sourceWriting: Boolean(source)})
@@ -471,6 +510,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       directUsage,
       workbookId: isolated ? undefined : p.workbookId,
       docIds,
+      videoDocId,
       prompt,
       history,
       settings: inputSettings,
@@ -490,7 +530,11 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       input,
       reuse,
       reusedQueries,
-      budget:{maxTokens:decision.ceiling, ...(exporting ? { timeoutMs: Math.max(configured.timeoutMs, exporting.timeoutMs) } : {})},
+      budget: {
+        maxTokens: decision.ceiling,
+        ...(reading && !process.env.AGENTPOD_NATIVE_TIMEOUT_MS ? { timeoutMs: Math.max(configured.timeoutMs, reading.timeoutMs) } : {}),
+        ...(exporting ? { timeoutMs: Math.max(configured.timeoutMs, exporting.timeoutMs) } : {}),
+      },
       approvalReason: needApproval ? risk.reason || '真实世界写操作' : undefined,
     });
     if (degradeNote) taskManager.get(task.taskId)?.audit.push({ at: new Date().toISOString(), actor: 'direct', action: 'pi_unavailable_degraded', detail: degradeNote });

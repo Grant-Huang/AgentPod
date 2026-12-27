@@ -282,6 +282,7 @@ const DOCUMENT_ANSWER_RULES = [
 export function buildHarnessSystemPrompt(params: {
   /** 文档问答可用的原文字符数，见 buildDocumentsPrompt */
   docBudget?: number;
+  reading?: string;
   /** 本次请求实际提供给模型的工具 */
   tools: SkillToolId[];
   tables: TableProfile[];
@@ -325,7 +326,7 @@ export function buildHarnessSystemPrompt(params: {
 
   const docsSection =
     docs.length > 0
-      ? `## 上下文文档（按需片段）\n${DOCUMENT_ANSWER_RULES}\n\n${buildDocumentsPrompt(docs, queryText, workflow, params.docBudget)}`
+      ? `## 上下文文档（按需片段）\n${DOCUMENT_ANSWER_RULES}\n\n${params.reading ?? buildDocumentsPrompt(docs, queryText, workflow, params.docBudget)}`
       : '';
 
   const rules = sessionRules(contextConfig);
