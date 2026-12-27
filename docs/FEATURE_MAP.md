@@ -39,6 +39,8 @@
 
 **防漏写与最终说法**　最终说法（前后改口、是否本期、是否已完成）见 `server/exec/settled.ts`，补提要点和安排没用到的要点见 `server/exec/coverage.ts`；都只负责拼请求、核实模型输出，由 `server/exec/chapterWriter.ts` 在长资料（超过 12000 字符）上调用。测试见 `tests/coverage.test.ts` 和 `tests/source-dag.test.ts`。上一版（定稿前对照漏写再补句）用 glm-5.3-flash 写作、glm-5.4 审核在两份约 4 万字的资料上各跑过一次，约 58 万 Token、11～15 分钟：漏写对照 4 处里有 3 处误报，还把较早的说法当成最终口径（关系表把先后说反）。因此改为动笔前安排要点，说反的关系由代码丢弃；改后的完整流程只用假模型测过。说话人张冠李戴（把对某人说的话当成某人的决定）没有机制保证。
 
+**小模型写作流程（评测中，默认关闭）**　入口与选择见 `server/exec/small/flow.ts`，写作、取材、紧凑表格、定稿核对、图示核对分别见同目录的 `chapterWriter.ts`、`dataMaterials.ts`、`compactTable.ts`、`claimCheck.ts`、`figureCheck.ts`、`audit.ts`（自用的审核辅助）；变量 `writing_flow` 见 `src/shared/experiment.ts`。对照题、模拟工厂和检查器在 `datasets/small-writing/`。测试见 `tests/small-writing.test.ts` 和 `tests/small-writing-dataset.test.ts`（假模型、假世界服务）。桌面生成没有接入。
+
 **写作请求顺序对照**　`server/exec/chapterWriter.ts` 与 `src/shared/experiment.ts`（变量 `prompt_order`），两侧共用通读与大纲见 `server/sharedResults.ts`，测试见 `tests/source-dag.test.ts`、`tests/compare-experiment.test.ts`，只用假模型服务验证过。
 
 **讲述主线与换主线**　`server/exec/storyline.ts`（推断结果、换主线请求接回原提问、分析复用）。**模型上下文窗口**　`server/modelContext.ts`，设置项在 `src/components/UnifiedSettingsModal.tsx`。两者测试见 `tests/source-dag.test.ts`，只用假模型服务验证过。
