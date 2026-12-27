@@ -5,9 +5,9 @@ import { it } from 'node:test';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
 import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairOutcome, replaceBlocks } from '../server/exec/acceptance.ts';
-import { writeChapters } from '../server/exec/chapterWriter.ts';
+import { markdownChapter, passages, writeChapters } from '../server/exec/chapterWriter.ts';
 import { chapterContractText, contractProblems, fitWords, labelPieces, parseChapterContract, pieceGroups, thinPieces } from '../server/exec/outlineContract.ts';
-import { assignLists, parseInventory, unclaimed } from '../server/exec/inventory.ts';
+import { assignConcepts, assignLists, belongsElsewhere, parseInventory, unclaimed } from '../server/exec/inventory.ts';
 import { applySentences, isItem, nearestLines, parseTrims, quotesSource, sentenceUnits } from '../server/exec/grounding.ts';
 import { frameNames, parseSourceDoubts, sourceDoubtRequest } from '../server/exec/sourceDoubts.ts';
 import { dropBackrefs, dropRepeats, parseVoice, voiced } from '../server/exec/polish.ts';
@@ -269,6 +269,54 @@ it('写后面的章节时附上前面各章已讲清的内容', async (t) => {
 it('论文图要有做法：序号不当名称，只有年份的不算说明', () => {
   assert.deepEqual(figureItems(['### 第一篇：双流模型\n2024 年。\n### 第二篇：后台思考\n2025 年。']), []);
   assert.deepEqual(figureItems(['### 第一篇：双流模型\n一路说话、一路思考。\n### 第二篇：后台思考\n把思考放到后台进行。']), ['双流模型：一路说话、一路思考。', '后台思考：把思考放到后台进行。']);
+});
+
+it('一个概念只归一章主讲：讲它的要点移过去，别章拿不到它的原文', () => {
+  const docs = [doc('双流模型一边说话一边思考。\n双流模型需要单独训练。\n后台思考把推理藏起来。')];
+  const card = (id: number, claim: string) => ({ id, claim, quote: claim });
+  const cards = [card(1, '双流模型一边说话一边思考'), card(2, '双流模型需要单独训练'), card(3, '后台思考把推理藏起来'), card(4, '检验要用独立数据')];
+  const chapter = (heading: string, list: number[], defines: string[]) => ({ heading, focus: '', cards: list, defines, must: ['双流模型'] });
+  const out = assignConcepts([chapter('一', [1], ['双流模型']), chapter('二', [2, 3, 4], ['双流模型', '后台思考'])], cards, docs);
+  assert.deepEqual(out.map((c) => c.cards), [[1, 2], [3, 4]]);
+  assert.deepEqual(out.map((c) => c.defines), [['双流模型'], ['后台思考']]);
+  assert.deepEqual(out.map((c) => c.must), [['双流模型'], []], '必讲项也只留给主讲章');
+  const skip = belongsElsewhere(out, 1);
+  assert.deepEqual([skip('双流模型需要单独训练。'), skip('后台思考和双流模型不同。'), skip('无关的话。')], [true, false, false]);
+  assert.doesNotMatch(passages(docs, [{ doc: 1, line: 3 }], 2000, skip), /双流模型/);
+  // 只有一条要点的章不能搬空；报告第一章是结论，不动
+  assert.deepEqual(assignConcepts([chapter('一', [1], ['双流模型']), chapter('二', [2], [])], cards, docs)[1].cards, [2]);
+  assert.deepEqual(assignConcepts([chapter('一', [1, 3], ['双流模型']), chapter('二', [2], ['双流模型'])], cards, docs, 1)[0].cards, [1, 3]);
+});
+
+it('说稿子怎么策划的要点只给大纲，不进各章依据', async (t) => {
+  const text = source.fullText + '\n第三场可以改名叫后台思考之谜。\n建议时长四十分钟。';
+  const { calls, saved } = await run(t, '乙方案边听边想，把思考藏在后台进行{L2}。', true, undefined, (x) => x.includes('通读下面这一段原文') ? JSON.stringify({ cards: [
+    { claim: '甲方案延迟高', quote: '甲方案先听完再回答', caveat: '' }, { claim: '要用独立数据检验', quote: '两种方案都要用独立数据来检验效果', caveat: '' }, { claim: '乙方案边听边想', quote: '乙方案边听边想', caveat: '' },
+    { claim: '第三场改名', quote: '第三场可以改名叫后台思考之谜', caveat: '', plan: true }] }) : undefined, [doc(text)]);
+  assert.match(calls.find((c) => c.includes('只列大纲'))!, /关于稿子本身的安排[^]*第三场改名/);
+  assert.ok(!saved.cards.some((c: { plan?: boolean }) => c.plan));
+  assert.equal(saved.planNotes.length, 1);
+});
+
+it('“这句话”前面没有话，算断开；改写带进来的第二段结论去掉', () => {
+  const sec = (...paragraphs: string[]) => ({ paragraphs, takeaway: '' });
+  assert.equal(orderProblems(sec('### 核心', '这句话是本章的核心，说明了两件事。'), 0).length, 1);
+  assert.equal(orderProblems(sec('他说：「先想后说。」', '这句话是本章的核心。'), 0).length, 0);
+  const got = parseRepairs({ blocks: [{ from: 1, to: 1, text: '甲方案先听完再回答，延迟较高。\n\n结论：方案有两种。' }] }, sec('甲方案先听完再回答，延迟较高。'));
+  assert.equal(got.blocks[0].text, '甲方案先听完再回答，延迟较高。');
+});
+
+it('论文图的真实形态：篇名带年份、后面只有“某某参与”，都不算说明', () => {
+  const paper = (n: string, name: string, line: string) => '### 第' + n + '篇：' + name + '（2024）\n' + line;
+  assert.deepEqual(figureItems([paper('一', '双流模型', '某某大学参与。'), paper('二', '后台思考', '2025 年，某某参与。')]), []);
+  assert.deepEqual(figureItems(['第一篇：双流模型（2024），某某参与。第二篇：后台思考（2025）。'], [['双流模型', '后台思考']]), []);
+  assert.deepEqual(figureItems([paper('一', '双流模型', '某某大学参与。它一路说话、一路思考。'), paper('二', '后台思考', '把思考放到后台进行。')]).map((x) => /一路说话|放到后台/.test(x)), [true, true]);
+});
+
+it('小标题写成二级标题也能显示，不露出井号', () => {
+  const got = markdownChapter('## 1. 界面不稳定\n接触后会反应。\n\n## 2. 导电率不足\n\n室温下偏低。\n\n> 本章结论：有两个难点。') as { paragraphs: string[]; takeaway: string };
+  assert.deepEqual(got.paragraphs, ['### 1. 界面不稳定\n接触后会反应。', '### 2. 导电率不足', '室温下偏低。']);
+  assert.equal(got.takeaway, '有两个难点。');
 });
 
 it('核对时按句子去找用词最接近的原文', () => {

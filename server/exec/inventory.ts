@@ -63,3 +63,60 @@ export function assignLists<T extends Chapter>(outline: T[], lists: SourceList[]
   }
   return outline.map((c, i) => (must[i].length ? { ...c, must: must[i] } : c));
 }
+
+/** 到处都出现的词不能用来划分依据，否则整份资料都归了一章 */
+const COMMON = 0.12;
+/**
+ * 每个概念只有一个主讲章，由代码落实：讲这个概念的要点都移给主讲章。
+ * 对话里同一个概念会在多处提到，成了几条不同的要点；只保证“一条要点归一章”，几章还是会各讲一遍。
+ * from：报告第一章是全文结论，不当主讲章，要点也不动
+ */
+export function assignConcepts<T extends Chapter & { defines?: string[] }>(outline: T[], cards: Card[], docs: UploadedDocumentContext[], from = 0): T[] {
+  const lines = docs.flatMap((d) => d.fullText.split('\n').map(normalizeQuote).filter(Boolean));
+  const usable = (key: string) => {
+    const hits = lines.filter((l) => l.includes(key)).length;
+    return key.length >= 3 && hits > 0 && (lines.length < 20 || hits <= Math.max(3, lines.length * COMMON));
+  };
+  const owner = new Map<string, number>();
+  const names = outline.map(() => [] as string[]);
+  // 沿用的旧章正文已定，它讲过的优先归它；必讲清单由代码派过，比模型自己写的可靠
+  const order = outline.map((_, i) => i).filter((i) => i >= from).sort((a, b) => Number(outline[b].keep !== undefined) - Number(outline[a].keep !== undefined) || a - b);
+  for (const pick of [(c: T) => c.must, (c: T) => c.defines]) for (const i of order) for (const name of pick(outline[i]) ?? []) {
+    const key = normalizeQuote(name);
+    if (owner.has(key) || !usable(key)) continue;
+    owner.set(key, i);
+    names[i].push(name);
+  }
+  const lists = outline.map((c) => [...c.cards]);
+  const byId = new Map(cards.map((c) => [c.id, normalizeQuote(c.claim + '\n' + c.quote)]));
+  order.forEach((i) => {
+    if (outline[i].keep !== undefined) return;
+    for (const id of outline[i].cards) {
+      const told = [...owner].filter(([key]) => byId.get(id)?.includes(key)).map(([, k]) => k);
+      // 同时讲到本章概念的留下；不能把一章的要点搬空
+      if (!told.length || told.includes(i) || lists[i].length < 2) continue;
+      const to = told.find((k) => outline[k].keep === undefined);
+      if (to === undefined) continue;
+      lists[i] = lists[i].filter((x) => x !== id);
+      if (!lists[to].includes(id)) lists[to].push(id);
+    }
+  });
+  return outline.map((c, i) => (i < from ? c : {
+    ...c, cards: lists[i], defines: names[i].length ? names[i] : undefined,
+    // 同一项列进几章的必讲清单，等于要求每章都讲一遍
+    must: c.must?.filter((x) => (owner.get(normalizeQuote(x)) ?? i) === i),
+  }));
+}
+/** 别的章主讲的概念：写进提示，也用来把讲它们的原文行挡在本章依据之外 */
+export function othersConcepts(outline: { defines?: string[] }[], i: number): { name: string; chapter: number }[] {
+  return outline.flatMap((c, k) => (k === i ? [] : (c.defines ?? []).map((name) => ({ name, chapter: k }))));
+}
+/** 这一行讲的是别章的概念，又没提到本章的 */
+export function belongsElsewhere(outline: { defines?: string[] }[], i: number): (line: string) => boolean {
+  const others = othersConcepts(outline, i).map((x) => normalizeQuote(x.name));
+  const own = (outline[i].defines ?? []).map(normalizeQuote);
+  return (line) => {
+    const key = normalizeQuote(line);
+    return others.some((x) => key.includes(x)) && !own.some((x) => key.includes(x));
+  };
+}

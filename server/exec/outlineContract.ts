@@ -21,6 +21,8 @@ export type ChapterContract = {
   answers?: number[];
   /** 本章说有几项就要讲全的各项名称（几篇论文、几个方向） */
   must?: string[];
+  /** 由本章主讲的概念；其他章只能提名称，依据也只发给主讲章 */
+  defines?: string[];
   /** 负责讲全的必讲清单编号 */
   lists?: number[];
   /** 属于第几篇（讲座几）；0 表示开场或结语 */
@@ -51,12 +53,14 @@ const list = (v: unknown): any[] => (Array.isArray(v) ? v : []);
 export function parseChapterContract(c: any): ChapterContract {
   const words = Number(c?.words);
   const answers = list(c?.answers).map(Number).filter(Number.isInteger);
+  const defines = [...new Set(list(c?.defines).map((x) => text(x, 40)).filter(Boolean))].slice(0, 12);
   const must = [...new Set(list(c?.must).map((x) => text(x, 60)).filter(Boolean))].slice(0, 24);
   const lists = list(c?.lists).map(Number).filter(Number.isInteger);
   const piece = c?.piece === undefined || c?.piece === null || c?.piece === '' ? NaN : Number(c.piece);
   const out: ChapterContract = {
     answers: answers.length ? answers : undefined,
     must: must.length ? must : undefined,
+    defines: defines.length ? defines : undefined,
     lists: lists.length ? lists : undefined,
     claim: text(c?.claim, 160), because: text(c?.because, 160), avoid: text(c?.avoid, 160),
     handoff: text(c?.handoff, 120), thread: text(c?.thread, 120),
@@ -217,7 +221,8 @@ export function assignOnce<T extends Outline>(d: T): T {
 export const contractRequest = (structure?: string) => EVIDENCE_FIRST + (structure === 'report' ? REPORT_CONTRACT : PROGRESSIVE_CONTRACT);
 const EVIDENCE_FIRST =
   '先看资料能支撑什么，再定写什么：每章的 claim 必须能由本章 cards 列出的要点直接推出，不夸大、不预测；资料没谈到的事不要立章，哪怕读者可能关心。' +
-  '章名、claim 或 focus 说有几项的（几篇论文、几个方向），用 must 逐个列出这几项的名称，照资料里的叫法写；一项都不能少，没有就空。';
+  '章名、claim 或 focus 说有几项的（几篇论文、几个方向），用 must 逐个列出这几项的名称，照资料里的叫法写；一项都不能少，没有就空。' +
+  '每章用 defines 列出由本章主讲的概念、研究、案例和区分的名称，照资料里的叫法写；同一个概念全篇只归一章主讲，别的章只能一句带过，所以把讲同一概念的要点都放进主讲的那一章，不要拆到几章里各讲一遍。';
 const REPORT_CONTRACT =
   '这是给读者查用的报告，按“结论先行、分项展开、行动收尾”组织。每章还要写：claim（本章得出的结论，一句可以被反驳的判断）、avoid（明确不讲、留给哪一章）、words（按重要性分配的字数）。' +
   '第一章是一页结论：总判断、最重要的依据、最大的风险、需要读者决定的事，读完这一章就知道答案，篇幅短。中间各章并列，每章回答一件事，按重要性排，互不重叠，不需要承接和悬念。' +

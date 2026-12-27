@@ -192,7 +192,7 @@ export function sentenceUnits(section: Section): Unit[] {
 
 export function sentenceRequest(units: Unit[], whole: boolean, notes = '') {
   return '返回单个 JSON 对象 {"sentences":[{"n":1,"quote":"","kind":"fact|link|advice|wrong|none","new":""}]}。逐句核对下面稿件里编了号的每一句，一句都不能漏，按编号顺序写。\n' +
-    '每句先在依据里找出直接支撑它的那句原文，逐字抄 5 到 20 个词（中文 8 到 40 字）写进 quote，不翻译、不改写、不拼接，再判断 kind；找不到就留空。只是话题相同不算支撑：把 quote 单独读一遍，得不出稿件这句话的，不能选 fact。\n' +
+    '每句先在依据里找出直接支撑它的那句原文，逐字抄 5 到 20 个词（中文 8 到 40 字）写进 quote，不翻译、不改写、不拼接，再判断 kind；找不到就留空。只是话题相同不算支撑：把 quote 单独读一遍，得不出稿件这句话的，不能选 fact。原文只点了名（例如只说某项是难题），稿件却写出它的原因、过程、现象或后果的，多出来的部分就是没有依据；以“资料显示”“研究指出”开头的也一样要查。\n' +
     'fact：quote 能直接得出这句话，意思、范围和语气都相符。link：小标题下的引导、过渡，或只概括本章前文已有的内容，没有新事实。' +
     'advice：建议读者怎么做，或明说是作者自己判断的话。讲事物本身怎样、为什么、会导致什么的，再像推论也不是 advice，按 fact、wrong 或 none 判断。' +
     'wrong：与资料相反、夸大、丢了“可能、部分”等限定、数字或归属写错；在 new 里写改正后的整句，只用资料里的内容，保留原来的格式，quote 照写。' +

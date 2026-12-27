@@ -16,7 +16,7 @@ import {
   absentItems, acceptRequest, figureCheckRequest, figureItems, gapNote, keepKnown, linesAbout, MAX_REPAIRS, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairRequest, replaceBlocks,
   repairOutcome, sameGap, type Shortfall,
 } from './acceptance.ts';
-import { assignLists, inventoryRequest, inventoryText, listLine, parseInventory, unclaimed, type SourceList } from './inventory.ts';
+import { assignConcepts, assignLists, belongsElsewhere, othersConcepts, inventoryRequest, inventoryText, listLine, parseInventory, unclaimed, type SourceList } from './inventory.ts';
 import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises, dropBackrefs, parseVoice, voiced, voiceRequest,
 } from './polish.ts';
 import {
@@ -53,7 +53,7 @@ import type {
 type Plan = Omit<NonNullable<ReturnType<typeof writingPlan>>, 'blocks' | 'asked' | 'wordRange' | 'pieces' | 'structure'> & { structure?: Structure; pieces?: NonNullable<ReturnType<typeof writingPlan>>['pieces']; asked?: number; wordRange?: readonly [number, number] };
 type Chapter = ChapterContract & { heading: string; focus: string; doc: number; line: number; cards: number[]; keep?: number };
 /** 通读时从原文提取的要点：引文经代码核对确实出现在该段里 */
-type Card = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string };
+type Card = { id: number; doc: number; line: number; claim: string; quote: string; caveat: string; /** 说的是稿子怎么策划，不是要讲的知识 */ plan?: true };
 /**
  * unquoted：原文里找不到、已去掉引号改为转述的内容。
  * slides：由定稿压缩出的演示页；缺省时用正文原句。
@@ -141,11 +141,13 @@ export function markdownChapter(given: string, noDrawings = false) {
   let takeaway = '';
   for (const part of splitParts(rest)) {
     // “##小标题”漏了空格不会显示成标题；章内小标题用三级
-    const line = part.trim().replace(/^#{2,3}(?=[^#\s])/, '### ');
+    const line = part.trim().replace(/^#{2,3}(?=[^#\s])/, '### ')
+      // 模型常用二级标题分节：第一个单独成行的多半是重写章名，其余的都是小标题
+      .replace(/^#{1,2} +(?=[^\n]+\n)/, '### ').replace(/^#{2} +(?=[^\n]+$)/, (x) => (paragraphs.length ? '### ' : x));
     // 模型常在正文开头把章名再写一遍，成稿已有标题
     if (!paragraphs.length && /^(?:#{1,6}\s*|\*\*)第\s*[\d一二三四五六七八九十]+\s*章[^\n]*$/.test(line)) continue;
-    if (/^>\s*(?:关键)?结论[：:]/.test(line))
-      takeaway = line.replace(/^>\s*(?:关键)?结论[：:]/, '').trim();
+    if (/^>\s*(?:关键|本章)?结论[：:]/.test(line))
+      takeaway = line.replace(/^>\s*(?:关键|本章)?结论[：:]/, '').trim();
     else if (line && !/^#{1,2} [^\n]+$/.test(line)) paragraphs.push(line);
   }
   return { paragraphs, takeaway, flow };
@@ -360,7 +362,7 @@ function blockCards(data: any, block: { doc: number; start: number; text: string
     }
     // 引文定位到所在行；跨行引文退回段首
     const at = lines.findIndex((l) => l.includes(key));
-    cards.push({ doc: block.doc, line: block.start + Math.max(0, at), claim, quote, caveat: text(c?.caveat, 80) });
+    cards.push({ doc: block.doc, line: block.start + Math.max(0, at), claim, quote, caveat: text(c?.caveat, 80), ...(c?.plan === true ? { plan: true as const } : {}) });
   }
   // 整段确实没有要点时返回空清单；给了要点但引文全部对不上才算失败
   if (!cards.length && data.cards?.length !== 0) throw Error('本段没有可核对的要点');
@@ -432,7 +434,9 @@ function wholeBlock(lines: string[], n: number): [number, number] | undefined {
  * 要点所在位置的原文段落，写作与审核用同一份；额度在各要点间均分，避免前几条占满。
  * 取到的表格和清单补成整块（可超出额度四成），否则“共 14 种”会被看成 10 种；放不下时标明未给全。
  */
-export function passages(docs: UploadedDocumentContext[], cards: Pick<Card, 'doc' | 'line'>[], limit: number) {
+/** skip：邻近的行里不要带上的，例如别章主讲的内容；要点所在的行照样保留 */
+export function passages(docs: UploadedDocumentContext[], cards: Pick<Card, 'doc' | 'line'>[], limit: number, skip: (line: string, doc: number, n: number) => boolean = () => false) {
+  const cited = new Set(cards.map((c) => c.doc + ':' + c.line));
   const share = Math.max(600, Math.floor(limit / Math.max(1, cards.length)));
   const picked = docs.map(() => new Map<number, string>());
   let total = 0;
@@ -449,6 +453,7 @@ export function passages(docs: UploadedDocumentContext[], cards: Pick<Card, 'doc
     for (let taken = 0; taken < PASSAGE_LINES * 2 && used < share && (before >= 0 || after < lines.length); ) {
       for (const n of [after++, before--]) {
         if (n < 0 || n >= lines.length || !lines[n].trim() || rows.has(n)) continue;
+        if (!cited.has(c.doc + ':' + (n + 1)) && skip(lines[n], c.doc, n + 1)) { taken++; continue; }
         const row = rowOf(lines, n);
         if (used + row.length > share || total + row.length > limit) { used = share; break; }
         rows.set(n, row);
@@ -466,7 +471,7 @@ export function passages(docs: UploadedDocumentContext[], cards: Pick<Card, 'doc
       const block = wholeBlock(lines, n);
       if (!block || done.has(block[0])) continue;
       done.add(block[0]);
-      const all = Array.from({ length: block[1] - block[0] + 1 }, (_, k) => block[0] + k).filter((k) => lines[k].trim());
+      const all = Array.from({ length: block[1] - block[0] + 1 }, (_, k) => block[0] + k).filter((k) => lines[k].trim() && (rows.has(k) || !skip(lines[k], i + 1, k + 1)));
       const missing = all.filter((k) => !rows.has(k)).map((k) => [k, rowOf(lines, k)] as const);
       const cost = missing.reduce((sum, [, row]) => sum + row.length, 0);
       if (total + cost <= limit * 1.4) {
@@ -866,6 +871,8 @@ export async function writeChapters(p: {
     rescanned: Boolean(saved.rescanned),
     /** 必讲清单；undefined 表示还没提取 */
     inventory: saved.inventory as SourceList[] | undefined,
+    /** 资料里商量稿子怎么策划的话，只给大纲参考 */
+    planNotes: saved.planNotes as { doc: number; line: number; claim: string }[] | undefined,
     /** 是否已在开头写明直接回答 */
     answered: Boolean(saved.answered),
     reviewed: (saved.reviewed ?? []) as string[],
@@ -1082,7 +1089,8 @@ export async function writeChapters(p: {
           extra(stages.cards) +
           // 小模型会把主线当原文抄成要点，核对不上后整段作废，所以写明用途
           (state.gist ? '全文主线（只帮助理解，不是原文，不要从这里提取要点或引文）：' + state.gist + '\n' : '') +
-          '结构 {"cards":[{"claim":"要点","quote":"从本段原样复制的一句话，不超过60字","caveat":"限定或例外，没有则空"}]}。\n' +
+          '结构 {"cards":[{"claim":"要点","quote":"从本段原样复制的一句话，不超过60字","caveat":"限定或例外，没有则空","plan":false}]}。\n' +
+          '只在商量文章、讲座或报告本身怎么做的（改什么标题、分几场、建议时长、叙事怎么安排、先讲什么后讲什么），plan 写 true；讲事情本身的写 false，拿不准写 false。\n' +
           // 引文概括或翻译后核对不上，会被丢弃
           'quote 要逐字照抄原文里连续的一小段，句子太长就只抄其中一截，不要概括、改写或缩写；外文不要翻译，claim 用中文写。\n' + reminder +
           '以下是本段原文，要点和引文只能来自这里。\n' + docLabel(docs, block.doc - 1) + ' 第 ' + block.start + '-' + block.end + ' 行\n' + block.text,
@@ -1183,11 +1191,18 @@ export async function writeChapters(p: {
     }
     // 只剩名字、内容已经丢失的提法在动笔前就去掉：留在要点里，写作和补写都只能靠编
     const lost = state.sourceDoubts ?? [];
-    const gone = new Set(cards.filter((c) => usesLost(c.claim, lost)).map((c) => c.id));
+    // 商量讲座怎么策划的话不是要讲的知识：只给大纲参考，不进各章依据。大半都是策划时，资料本身谈的就是它，照常使用
+    const planned = internal ? [] : cards.filter((c) => c.plan);
+    const aside = planned.length && cards.length - planned.length >= Math.max(3, planned.length * 0.7) ? planned : [];
+    if (aside.length) {
+      state.planNotes = aside.map((c) => ({ doc: c.doc, line: c.line, claim: c.claim }));
+      state.reviewed.push(aside.length + ' 条要点说的是稿子怎么策划，只用于定标题和大纲，没有写进正文');
+    }
+    const gone = new Set([...aside, ...cards.filter((c) => usesLost(c.claim, lost))].map((c) => c.id));
     if (gone.size && gone.size < cards.length) {
       cards = state.cards = cards.filter((c) => !gone.has(c.id));
       state.relations = state.relations?.filter((x) => ![...x.matchAll(/\[(\d+)\]\(L\d+\)/g)].some((m) => gone.has(Number(m[1]))));
-      state.reviewed.push('去掉 ' + gone.size + ' 条只剩名称、资料里没有内容的要点');
+      if (gone.size > aside.length) state.reviewed.push('去掉 ' + (gone.size - aside.length) + ' 条只剩名称、资料里没有内容的要点');
     }
     state.inventory = state.inventory?.map((x) => ({ ...x, items: x.items.filter((v) => !usesLost(v, lost)) })).filter((x) => x.items.length > 1 && !usesLost(x.title, lost));
     if (stages.storyline && !state.storyline && cards.length) {
@@ -1208,7 +1223,8 @@ export async function writeChapters(p: {
     const overview =
       (state.storyline ? story(state.storyline) : wanted ? '用户要求的主线：' + wanted + '\n' : '') +
       (state.gist ? '全文主线：' + state.gist + '\n' : '') + doubtCautions(state.sourceDoubts ?? []) +
-      (state.relations?.length ? '要点间的逻辑关系（“修正”表示以后者为准）\n' + state.relations.join('\n').slice(0, 4000) + '\n' : '') + settledNotes(state.settled ?? []) + inventoryText(state.inventory ?? []);
+      (state.relations?.length ? '要点间的逻辑关系（“修正”表示以后者为准）\n' + state.relations.join('\n').slice(0, 4000) + '\n' : '') + settledNotes(state.settled ?? []) + inventoryText(state.inventory ?? []) +
+      (state.planNotes?.length ? '资料里关于稿子本身的安排，只用来定标题、分篇和顺序，不要立章去介绍它们\n' + state.planNotes.map((x) => '- ' + x.claim).join('\n').slice(0, 2000) + '\n' : '');
     const reuseHint = old
       ? '\n这是按追问重新规划。下面是上一版已写完的章节。不受追问影响、可以原文照搬的章节，在对应大纲项加 "reuse": 旧章编号；需要改动或新增的章节不要加。\n' +
         old.sections.map((s, i) => '旧章 ' + (i + 1) + ' ' + (old.outline[i]?.heading ?? '') + '｜结论：' + s.takeaway).join('\n') + '\n'
@@ -1240,7 +1256,7 @@ export async function writeChapters(p: {
           ? '下面是通读全文得到的要点清单。重新组织论证顺序，不要照原文顺序压缩，每章用 cards 列出本章要用的要点编号' +
             (promptRounds(docs).length ? '，原文每一轮提问都要有章节使用其要点' : '') +
             '。' + contractRequest(plan.structure) + lengthRequest(plan, cards.length) +
-            '结构 {"title":"标题","terms":[],"hooks":[],"shared":[],"lengthReason":"","outline":[{"heading":"章名，不带序号","focus":"本章要回答的问题","claim":"","because":"","avoid":"","must":[],"lists":[],' + (plan.pieces ? '"piece":1,' : '') + '"handoff":"","thread":"",' + (plan.topics ? '"answers":[1],' : '') + '"words":' + Math.round(plan.words / plan.minChapters) + ',"doc":1,"line":1,"cards":[1,2]}]}。\n' +
+            '结构 {"title":"标题","terms":[],"hooks":[],"shared":[],"lengthReason":"","outline":[{"heading":"章名，不带序号","focus":"本章要回答的问题","claim":"","because":"","avoid":"","must":[],"defines":[],"lists":[],' + (plan.pieces ? '"piece":1,' : '') + '"handoff":"","thread":"",' + (plan.topics ? '"answers":[1],' : '') + '"words":' + Math.round(plan.words / plan.minChapters) + ',"doc":1,"line":1,"cards":[1,2]}]}。\n' +
             cardList(cards) + (whole && '\n资料全文，供核对要点和补充依据\n' + whole)
           : '结构 {"title":"标题","outline":[{"heading":"章名","focus":"本章目标","doc":1,"line":1}]}。\n' +
             documentBrief(docs, 7500));
@@ -1330,6 +1346,8 @@ export async function writeChapters(p: {
     // 收窄章名时可能丢了前缀，重新加上；清单在章节定下来之后才落到各章
     const gated: Draft = { ...supported, outline: assignLists(labelPieces(supported.outline, plan.pieces).map((c) => ({ ...c, must: keepKnown(c.must, docs).filter((x) => !usesLost(x, lost)) })),
       state.inventory ?? [], state.cards, supported.structure === 'report' && supported.outline.length > 1 ? 1 : 0) };
+    // 每个概念只归一章主讲，讲它的要点和原文只发给那一章
+    if (docs.length && !internal) gated.outline = assignConcepts(gated.outline, state.cards, docs, supported.structure === 'report' && supported.outline.length > 1 ? 1 : 0);
     // 改过大纲章名里仍有资料没有内容的提法：换成本章要回答的问题
     gated.outline = labelPieces(gated.outline.map((c) => {
       const name = usesLost(c.heading, lost);
@@ -1407,7 +1425,12 @@ export async function writeChapters(p: {
       return newer && older && !isStale(newer.id, state.settled ?? []) && (own.includes(newer) || own.includes(older)) ? [{ newer, older }] : [];
     }).slice(0, 8);
     const points = pointsOf(own.slice(0, MAX_CHAPTER_CARDS));
+    const foreign = belongsElsewhere(current.outline, i);
+    const planLines = new Set((state.planNotes ?? []).map((x) => x.doc + ':' + x.line));
+    const others = othersConcepts(current.outline, i);
     return {
+      skip: (line: string, doc: number, n: number) => planLines.has(doc + ':' + n) || (!(summaryLast && i === 0) && foreign(line)),
+      others: others.length && !(summaryLast && i === 0) ? '以下内容由别的章主讲，本章只能提名称、最多一句带过，不解释、不复述它的研究经过和例子：' + others.map((x) => x.name + '（第 ' + (x.chapter + 1) + ' 章）').join('、').slice(0, 1500) + '\n' : '',
       cautions: doubtCautions(state.sourceDoubts ?? []),
       // 必讲的各项把原文带上，否则写不出来，写了也核对不过
       sources: [...linesAbout(docs, current.outline[i].must ?? [], 2), ...new Set([...fixes.map((f) => f.newer), ...own])],
@@ -1441,13 +1464,13 @@ export async function writeChapters(p: {
       ? [...now.paragraphs, now.takeaway && '> 结论：' + now.takeaway, now.flow.length > 1 ? '图示：' + now.flow.join(' → ') : ''].filter(Boolean).join('\n\n')
       : '';
     const allowance = Math.floor(p.remaining() / Math.max(1, n - i));
-    const { sources, points, fixes, cautions } = material(i);
+    const { sources, points, fixes, cautions, skip, others: elsewhere } = material(i);
     const sectionWindow = await resolveContextWindow(stage.endpoint, stage.tier);
     const limit = Math.floor(Math.min(9000, allowance * 0.4) * scale(sectionWindow));
     const whole = wholeText(limit);
     const excerpt = points + fixes + cautions + (whole ? '资料全文\n' + whole : sources.length
       // 要点常分散在全文各处，各取一段；与审核看到的原文范围一致
-      ? '原文段落\n' + passages(docs, sources, limit)
+      ? '原文段落\n' + passages(docs, sources, limit, skip)
       : evidence(docs, c, i, n, Math.floor(Math.min(4500, allowance * 0.4) * scale(sectionWindow))));
     // 正文合格、只缺图示或有数量问题的版本：修复仍不成功时用它交付，不让整个任务失败
     let imperfect: Body | undefined;
@@ -1467,7 +1490,7 @@ export async function writeChapters(p: {
     const covered = told.length ? '前面各章已经讲清的内容。本章用到时最多一句话带过，不再解释定义、不再复述例子和研究经过，也不当成新发现；原文段落里有这些内容也不要重写\n' + told.join('\n').slice(0, 3000) + '\n' : '';
     const before = summaryLast && i === 0
       ? '其余各章已定稿，本章只概括它们，不写它们没有的判断\n' + draft.sections.slice(1).map((s, k) => '第' + (k + 2) + '章 ' + draft.outline[k + 1].heading + '：' + (s.takeaway || bodyText(s).slice(0, 200))).join('\n') + '\n'
-      : '前章要点 ' + (draft.sections[i - 1]?.takeaway || '无') + '\n' + covered;
+      : '前章要点 ' + (draft.sections[i - 1]?.takeaway || '无') + '\n' + covered + elsewhere;
     const expand = now
       ? reason + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上扩写，原有内容和小标题保留；展开本章要点与原文段落里还没讲透的论据、机制、例子和限定，不编造，不重复已讲过的话，不用空话凑字数。' +
         '输出完整的本章。\n当前稿件\n' + manuscript + '\n\n'
@@ -1479,6 +1502,7 @@ export async function writeChapters(p: {
       '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”“原文未标注说话人”“给出的段落里未提及”“材料中未完整列出”这类写作过程的话，依据里没有的直接不提，不要说明没有；' + (docs.length ? '除了句末的依据标记，' : '') + '不要出现 L123 这类行号，也不要出现“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
       (points ? '本章要点都要写到，放在相关的段落里，意思重复的合并；标了“旧说法”的只能作为演变过程提及，不能当成现行说法。' : '') +
       (docs.length ? '只写资料里有依据的事实，资料没有写明是谁说的，不要写成客户或某人的态度和要求；资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。先挑事实再写句子，每句事实在句末标出依据所在行，写成 ' + (docs.length > 1 ? '{资料1 L5}' : '{L5}') + '；标不出的句子不要写。资料只点了名、没有解释的（例如只说某项是挑战），照样只点名，不补原理、原因、后果和例子。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲内容，不写“原文指出”“资料给出”“提问者”“回答者”“以修正后的口径为准”这类整理口吻，也不写“见某章末尾”“上一章讲过”这类指引。' +
+      '不介绍这份稿子或这场讲座本身怎么策划（改名、分场、时长、叙事安排），也不复述当初的讨论怎么进行，除非用户要的就是这些。' +
       (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。用户要的图由系统据此另行绘制，正文里不要写 SVG、HTML 或 Mermaid 代码，也不要写“如下图所示”。' : '') +
       '\n' + chapterContractText(draft, i);
     const writing = ask(
@@ -1927,7 +1951,7 @@ export async function writeChapters(p: {
    */
   const repairChapter = async (i: number, gaps: Shortfall[], reviewer: NonNullable<Stage['review']>): Promise<boolean> => {
     const section = current.sections[i];
-    const { sources, points, fixes, cautions } = material(i);
+    const { sources, points, fixes, cautions, skip, others } = material(i);
     // 只理顺句子时少带些原文；补字数才需要更多素材
     const limit = Math.floor((gaps.some((g) => g.kind === 'short') ? 9000 : 6000) * scale(await resolveContextWindow(reviewer.endpoint, reviewer.tier)));
     const whole = wholeText(limit);
@@ -1935,7 +1959,7 @@ export async function writeChapters(p: {
     const adding = gaps.some((g) => g.kind === 'short' || g.kind === 'missing');
     const about = nearestLines(docs, gaps.flatMap((g) => [g.text, g.need]).filter(Boolean), 1500);
     const source = settledBrief(state.settled ?? []) + fixes + cautions + (whole ? '资料全文\n' + whole : (adding ? points : '') +
-      '原文段落\n' + about + '\n' + passages(docs, [...linesAbout(docs, gaps.flatMap((g) => g.names)), ...(adding ? sources : [])], adding ? limit : 2000));
+      '原文段落\n' + about + '\n' + passages(docs, [...linesAbout(docs, gaps.flatMap((g) => g.names)), ...(adding ? sources : [])], adding ? limit : 2000, skip)) + (others && '\n' + others);
     const extraWords = gaps.reduce((sum, g) => sum + (g.words ?? 400), 0);
     const plain = (x: string) => normalizeQuote(stripCitations(x));
     const known = new Set(sentenceUnits(section).map((u) => plain(u.text)));
@@ -1943,7 +1967,7 @@ export async function writeChapters(p: {
     for (let attempt = 0; attempt < 2; attempt++) {
       const made = await optional(ask(stages.sections, '改写第 ' + (i + 1) + ' 章缺漏处' + (attempt ? '（去掉没有依据的句子）' : ''),
         repairRequest(i + 1, current.outline[i].heading, section, gaps, source, rejected),
-        Math.min(8192, 2500 + extraWords * 3), (o) => parseRepairs(o, section, gaps.some((g) => g.kind === 'repeated')), () => null as ReturnType<typeof parseRepairs> | null), null);
+        Math.min(8192, 2500 + extraWords * 3), (o) => parseRepairs(o, section, gaps.some((g) => g.kind === 'repeated' || g.kind === 'aside')), () => null as ReturnType<typeof parseRepairs> | null), null);
       if (!made) return false;
       const parts = [...made.blocks, ...(made.takeaway ? [{ from: -1, to: -1, text: made.takeaway }] : [])].flatMap((b) => {
         // 去掉行号标记和图，引号与来源标注按正文同样处理
