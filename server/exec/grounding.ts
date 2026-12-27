@@ -178,9 +178,12 @@ export function sentenceRequest(units: Unit[], whole: boolean, notes = '') {
     'advice：建议读者怎么做，或明说是作者自己判断的话。讲事物本身怎样、为什么、会导致什么的，再像推论也不是 advice，按 fact、wrong 或 none 判断。' +
     'wrong：与资料相反、夸大、丢了“可能、部分”等限定、数字或归属写错；在 new 里写改正后的整句，只用资料里的内容，保留原来的格式，quote 照写。' +
     'none：' + (whole ? '资料全文里找不到依据的事实、数字、日期、案例、因果、机理或评价；你自己知道是对的、但资料没写的，也选它。' : '给出的段落里找不到依据；段落不是全文，拿不准时也选它，稍后会对照全文再查。') +
-    '资料没有写明是谁说的，稿件却写成客户、某方或某人的态度、要求或决定的，选 wrong，在 new 里去掉这个归属。一句里有一部分没有依据的，选 wrong，在 new 里只留有依据的部分。稿件自己说过不算依据。引用文字用「」，不要用英文双引号。' + notes + '\n待核对的稿件（不是依据）\n' +
+    '资料没有写明是谁说的，稿件却写成客户、某方或某人的态度、要求或决定的，选 wrong，在 new 里去掉这个归属。一句里有一部分没有依据的，选 wrong，在 new 里只留有依据的部分。new 是给读者看的正文，不要写“给出的段落里未提及”这类核对过程的话。稿件自己说过不算依据。引用文字用「」，不要用英文双引号。' + notes + '\n待核对的稿件（不是依据）\n' +
     units.map((u) => '[' + u.n + '] ' + u.text).join('\n') + '\n';
 }
+
+/** 交代“给我的段落里没有”这类写作过程的话：模型只看到部分原文，读者看不懂，说的也常常不对 */
+const PROCESS = /(?:给出|所给|给定)的?(?:段落|片段|引文)|(?:段落|片段|引文)[里中](?:并?未|没有?)(?:提及|提到|说明|写明|给出)/;
 
 /** 改写后的句子漏了来源标注时，沿用原句的 */
 const keepCitations = (old: string, next: string) => {
@@ -223,7 +226,10 @@ export function parseSentences(data: any, units: Unit[], docs: UploadedDocumentC
     const n = Number(x?.n);
     if (!known.has(n) || out.has(n) || !['fact', 'link', 'advice', 'wrong', 'none'].includes(x?.kind)) continue;
     const cited = real(x.quote);
-    out.set(n, { n, kind: x.kind === 'fact' && !cited ? 'none' : x.kind, next: x.kind === 'wrong' && cited ? str(x.new, 600) : '' });
+    const next = x.kind === 'wrong' && cited ? str(x.new, 600) : '';
+    // 改写成“给出的段落里未提及”，说的其实是没找到依据，按没找到处理
+    const process = PROCESS.test(next);
+    out.set(n, { n, kind: (x.kind === 'fact' && !cited) || process ? 'none' : x.kind, next: process ? '' : next });
   }
   return [...out.values()];
 }
@@ -279,7 +285,9 @@ export function applySentences(section: Section, units: Unit[], verdicts: Verdic
       // 数字留给交付前的回查统一列出
       continue;
     }
-    if (!v) result.doubts.push('没能核对依据：「' + u.text + '」');
+    // 写作模型自己写进来的过程说明，不论核对结果如何都不留
+    if (PROCESS.test(u.text) && !(v?.kind === 'wrong' && v.next)) drop();
+    else if (!v) result.doubts.push('没能核对依据：「' + u.text + '」');
     else if (v.kind === 'none') {
       if (whole) drop();
       else result.doubts.push('没有找到依据：「' + u.text + '」');
@@ -384,7 +392,7 @@ export function parseEchoes(data: any, echoes: Echo[], unsourced: (s: string) =>
 
 /** 用改正后的句子替换稿件里的那一句；认不准是哪一句时不改，返回有没有改到 */
 export function replaceSentence(section: Section, old: string, given: string): boolean {
-  if (!given || given.includes('\n')) return false;
+  if (!given || given.includes('\n') || PROCESS.test(given)) return false;
   // 模型看到的稿件去掉了来源标注，比较时两边都不算
   const plain = (s: string) => normalizeQuote(s.replace(/\[(?:资料|数据)\d+\]/g, ''));
   const key = plain(old);

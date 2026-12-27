@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { describe, it } from 'node:test';
-import { addOmitted, coverageRequest, missedCardsRequest, parseCoverage, parseMissedCards, type CoverageCard } from '../server/exec/coverage.ts';
+import { addOmitted, alreadyCovered, coverageRequest, missedCardsRequest, parseCoverage, parseMissedCards, type CoverageCard } from '../server/exec/coverage.ts';
 import { locateQuote, parseSettled, settledNotes, settledRequest } from '../server/exec/settled.ts';
 
 // 虚构的会议记录：先说 50 台，后改 20 台；开头说会后签字，结尾说已签完
@@ -93,6 +93,25 @@ describe('反查遗漏', () => {
     assert.deepEqual(found.map((x) => [x.card, x.chapter]), [[5, 1], [1, -1]]);
     assert.throws(() => parseCoverage({}, all, draft, docs), /缺少 missing/);
     assert.match(coverageRequest(all, outline, draft, '写报告'), /第2章 风险/);
+  });
+
+  it('换了几个字、写在别的章里的不算漏写；数量不同或只是话题相近的仍算', () => {
+    const claim = '夜班切换尽量不停机以减少损失，并支持退回旧版本，保障每天 300 件的产量';
+    const draft = sections();
+    draft[1].paragraphs.push('网络先测。夜班切换尽可能不停机，以减少损失，并支持退回旧版本；保障每天 300 件的产量不受影响。');
+    assert.ok(alreadyCovered(claim, draft));
+    assert.equal(alreadyCovered(claim.replace('300', '500'), draft), false);
+    assert.equal(alreadyCovered('夜班人手不够时需要提前向其他车间借人，借调要主管批准', draft), false);
+    const card = { id: 7, doc: 1, line: 7, claim, quote: '夜班切换时必须有人值守', caveat: '' };
+    const data = { missing: [{ card: 7, chapter: 1, sentence: '夜班切换要有人值守', why: '' }] };
+    assert.deepEqual(parseCoverage(data, [card], draft, docs), []);
+    assert.equal(parseCoverage(data, [card], sections(), docs).length, 1);
+  });
+
+  it('模型没抄要点编号、从 1 重新数时，按句子内容认要点', () => {
+    const many: CoverageCard[] = [...cards, { id: 9, doc: 1, line: 7, claim: '夜班切换必须有人值守', quote: '夜班切换时必须有人值守', caveat: '' }];
+    const found = parseCoverage({ missing: [{ card: 1, chapter: 2, sentence: '夜班切换时必须有人值守，否则会丢数据', why: '' }] }, many, sections(), docs);
+    assert.deepEqual(found.map((x) => x.card), [9]);
   });
 
   it('补句接在对应章末尾，沿用的旧章不动，放不下的交回说明', () => {
