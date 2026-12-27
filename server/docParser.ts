@@ -50,7 +50,8 @@ function findDocument(docId: string): UploadedDocumentContext | undefined {
   return saved;
 }
 
-const MAX_STORED_DOCS = 60;
+// Keep an 80-page site batch available even with attachment persistence disabled.
+const MAX_STORED_DOCS = 120;
 
 function decodeXmlEntities(text: string): string {
   return text
@@ -398,7 +399,8 @@ export function updateDocumentContent(
 
 export function createManualDocumentContext(
   title: string,
-  content: string
+  content: string,
+  web?: UploadedDocumentContext['web']
 ): UploadedDocumentSummary {
   const trimmed = content.trim();
   if (!trimmed) {
@@ -409,6 +411,7 @@ export function createManualDocumentContext(
 
   const docCtx: UploadedDocumentContext = {
     docId,
+    ...(web ? { web } : {}),
     fileName: safeName,
     fileType: 'md',
     sizeBytes: Buffer.byteLength(trimmed, 'utf8'),

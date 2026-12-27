@@ -166,7 +166,7 @@ export class PiRunner implements AgentRunner {
         retry: { enabled: maxRetries > 0, maxRetries },
       });
       const checkpoint = input.enterpriseAssets === 'none' ? undefined : input.checkpoint;
-      const docs = input.enterpriseAssets === 'none' ? getDocumentContexts(input.videoDocId ? [input.videoDocId] : []) : checkpoint?.docs ?? getDocumentContexts(input.docIds);
+      const docs = input.enterpriseAssets === 'none' ? getDocumentContexts(input.videoDocId ? [input.videoDocId] : input.siteDocIds ?? []) : checkpoint?.docs ?? getDocumentContexts(input.docIds);
       const output = documentOutput(input.prompt);
       const longDelivery = output && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000;
       const lectureHint = longDelivery && output === 'html' && /讲稿|讲座|演讲/.test(input.prompt);
