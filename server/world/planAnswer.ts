@@ -39,12 +39,16 @@ const TEXT_GIVEN = /[：:]|[这那]句|[这那]段|下面|以下/;
 /** 银行业也说“不良率” */
 const FINANCE = /银行|贷款|信贷|资产质量|不良资产/;
 
+/** 问指标的概念（“次品和不良品的区别”）；提到时间或班次时是在比现场数值（“今天和昨天的不良率区别”），不算 */
+const CONCEPT = /^(?!.*(?:今|昨|前)[天日]|.*[本上这]个?[周月班]|.*近期|.*最近).*(?:区别|含义|定义|概念|公式|什么意思)/;
+
 /** hasFiles：本轮已有上传的表格或文档，指标词多半在问附件 */
 export function asksAboutPlantEntities(text: string, hasFiles = false): boolean {
-  if (TEXT_ONLY.test(text) && TEXT_GIVEN.test(text) && !CONCRETE_ENTITY.test(text)) return false;
+  // 要翻译、润色的文字已给在提问里：只有同时出现现场词和具体对象才算在问现场，口语说法和指标词不算
+  if (TEXT_ONLY.test(text) && TEXT_GIVEN.test(text) && !(PLANT_TERMS.test(text) && CONCRETE_ENTITY.test(text))) return false;
   // “为什么上一班产量没达成”问的是具体班次，不是概念解释
   if (PLANT_SPOKEN.test(text) && PLANT_OUTPUT.test(text)) return true;
-  if (!PLANT_TERMS.test(text) && !(!hasFiles && PLANT_METRICS.test(text) && !FINANCE.test(text))) return false;
+  if (!PLANT_TERMS.test(text) && !(!hasFiles && PLANT_METRICS.test(text) && !FINANCE.test(text) && !CONCEPT.test(text))) return false;
   const concrete = CONCRETE_ENTITY.test(text);
   return concrete || !EXPLAIN_LEAD.test(text);
 }

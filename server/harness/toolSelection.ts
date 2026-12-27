@@ -56,10 +56,13 @@ export function selectToolsForWorkflow(
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
       toolSet.add('record_gap');
       // 看板成功后主循环立即结束，提问里的另一半就没有结果，所以两种情况不给看板：
-      // 归为 news_search 的混问（新闻、热搜、行业动态……），除非没有新闻词又点名要看板；
+      // 提问里真有新闻、联网或行业动态的部分（news_search 的分类词很宽，只问工厂也可能归进来，照常给看板）；
       // 要的是文件，且没有直接点名外部系统（只提到工序、班次等现场词）
-      const asksWeb = workflow === 'news_search' &&
-        (/(新闻|资讯|头条|热点|热搜|时事|news)/i.test(prompt) || !/(看板|图表|可视化|仪表盘|大屏|dashboard|[柱条折饼线势点托特]\S{0,2}图|画.{0,6}图|帕累托|甘特)/i.test(prompt));
+      const asksNews = /(新闻|资讯|头条|热点|热搜|时事|news)/i.test(prompt);
+      // “联网”“动态”等词较弱：点名要看板或图时仍以看板为准
+      const asksOutside = /(联网|网上|行业|动态|消息|发布)/.test(prompt) &&
+        !/(看板|图表|可视化|仪表盘|大屏|dashboard|[柱条折饼线势点托特]\S{0,2}图|画.{0,6}图|帕累托|甘特)/i.test(prompt);
+      const asksWeb = workflow === 'news_search' && (asksNews || asksOutside);
       const asksFile = (workflow === 'artifact_creation' || workflow === 'session_summary') && !WORLD_PROMPT_RE.test(prompt);
       if (!asksWeb && !asksFile) toolSet.add('emit_report_ui');
     }
