@@ -211,6 +211,6 @@ it('追问成品时带上图里的文字和审核记录；交付说明写出真�
   const asked1 = await send('为什么你的图里是40/18？审核为什么没有发现？');
   assert.ok(asked1.calls.some((c) => c.includes('本章的图：用户口径') && c.includes('第 1 章按审核意见重写一次') && c.includes('不要顺着质疑编造')));
   assert.doesNotMatch(finalText(loadFinal(saveFinal({ prompt: 'p', checkpoint: { docs: [], draft: 'chapters-v1\n' + JSON.stringify(saved()) } } as never)!)!), /审核记录/);
-  const note = factNote({ chapter: 5, type: 'conflict', evidence: '', fix: '数据库选型没有前后不一致', text: '凡是最终版与中间口头版本不一致的（尤其平台用户规模以注册40/并发18为准、数据库选型），一律以最终版为准' });
+  const note = factNote({ chapter: 5, type: 'conflict', evidence: '', next: '', fix: '数据库选型没有前后不一致', text: '凡是最终版与中间口头版本不一致的（尤其平台用户规模以注册40/并发18为准、数据库选型），一律以最终版为准' });
   assert.match(note, /数据库选型），一律以最终版为准」（问题在于：数据库选型没有前后不一致）/);
 });

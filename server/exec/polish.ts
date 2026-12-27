@@ -3,6 +3,7 @@
  * 模型只提建议，能不能改由这里的代码把关：缝合只动章首章尾各一段，去水只删不加。
  */
 import { countEffectiveWords } from '../dagEngine.ts';
+import { PROCESS } from './grounding.ts';
 import type { OutlineContract } from './outlineContract.ts';
 import { normalizeQuote, toNumber } from './sourceFidelity.ts';
 
@@ -12,11 +13,11 @@ const text = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slic
 const plain = (p: string | undefined): p is string => Boolean(p) && !/^\s*(?:#|>|\||[-*+]\s|\d+[.)、]|`{2,}|~{3,})/.test(p!) && !p!.includes('\n|');
 const whole = (s: Section) => [...s.paragraphs, s.takeaway].join('\n');
 
-/** 出现了约定不用的旧称。可能是有意介绍演变，所以只作为线索交给审核判断 */
+/** 出现了约定不用的旧称。可能是有意介绍演变，所以只作为线索交给审核判断；括号里注明的别称和英文缩写不算 */
 export function termHints(terms: OutlineContract['terms'], sections: Section[]) {
   return (terms ?? []).flatMap(({ use, avoid }) =>
     avoid.split(/[、，,；;/]/).map((x) => x.replace(/[「」“”"]/g, '').trim()).filter((x) => x.length > 1 && !use.includes(x)).flatMap((old) => {
-      const at = sections.flatMap((s, i) => (whole(s).replaceAll(use, '').includes(old) ? [i + 1] : []));
+      const at = sections.flatMap((s, i) => (whole(s).replaceAll(use, '').replace(/[（(][^（()）\n]{1,60}[）)]/g, '').includes(old) ? [i + 1] : []));
       return at.length ? ['第 ' + at.join('、') + ' 章出现「' + old + '」，约定用「' + use + '」'] : [];
     })).slice(0, 8);
 }
@@ -150,21 +151,23 @@ export function applyCuts(data: any, sections: Section[], allowance: number, loc
     const before = p.slice(0, start);
     const after = p.slice(start + sentence.length);
     if (before.trim() && !/[。！？\n]\s*$/.test(before)) continue;
-    if (/^\s*(?:这|因此|所以|它|其|也就是|换句话|换言之|于是|同时|此外)/.test(after || section.paragraphs[at + 1])) continue;
+    // 分项叙述的引出句：删掉后前面说的“三类”就对不上了
+    if (/^\s*(?:\*\*)?(?:第\s*[一二三四五六七八九十\d]+\s*(?:[，,：:]|是|大?类|种|个|项|点|步|条)|[一二三四五]是|首先|其次|再次|最后|另一(?:类|种|个|方面))/.test(sentence)) continue;
+    if (/^\s*(?:这|因此|所以|它|其|也就是|换句话|换言之|于是|同时|此外|该|此|上述|前者|后者|前提|但|而)/.test(after || section.paragraphs[at + 1])) continue;
     const rest = (before + after).trim();
     if (rest) section.paragraphs[at] = rest;
     else section.paragraphs.splice(at, 1);
     left[i] -= words;
     if (group) group.spare -= words;
     result.sentences++;
-    result.dropped.push({ chapter: i, text: sentence });
+    result.dropped.push({ chapter: i, text: sentence, after: before.trim().split(/(?<=[。！？])/).at(-1) || section.paragraphs[at - 1]?.slice(-60) });
     result.words += words;
   }
   return result;
 }
 
 /** 从成稿里删掉的一句；chapter 从 0 起 */
-export type Dropped = { chapter: number; text: string };
+export type Dropped = { chapter: number; text: string; /** 被删句的前一句 */ after?: string };
 const all = (s: string, pattern: RegExp) => (s.match(pattern) ?? []).sort().join('|');
 
 /**
@@ -179,7 +182,12 @@ export function applyMends(data: any, sections: Section[], dropped: Dropped[]): 
     const next = text(edit?.new, 1000);
     const gone = dropped.filter((x) => x.chapter === i).map((x) => normalizeQuote(x.text)).filter((x) => x.length >= 6);
     const section = sections[i];
-    if (!section || !gone.length || old.length < 6 || !next || next === old || next.includes('\n')) continue;
+    if (!section || !gone.length || old.length < 6 || next === old || next.includes('\n')) continue;
+    if (!next) {
+      // 只删确实以指代开头、不带数字的整句，避免借修补删掉正常内容
+      if (/^(?:这|该|此|其|上述|前者|后者)/.test(old) && /[。！？]$/.test(old) && !numbers(old).size && dropClaims(section, [old]) === 1) changed++;
+      continue;
+    }
     if (next.length < old.length * 0.3 || next.length > old.length * 1.5 + 40) continue;
     const at = section.paragraphs.flatMap((p, k) => (plain(p) && p.includes(old) ? [k] : []));
     // 出现不止一次时分不清该改哪一处
@@ -207,6 +215,49 @@ export function stripNotes(s: string): { text: string; notes: string[] } {
   });
   return { text: out, notes };
 }
+
+const DANGLING = /怎么|如何|是否|多少|哪[些个种]|什么|谁|^[\s*+-]*(?:关于|对于|至于|虽然|尽管|如果|因为|由于)/;
+const SENTENCE = /[^。！？\n]+[。！？]?/g;
+/** 含写作过程用语的整句；资料原句里本来就这么说的不算 */
+export function processTalk(s: string, sources: string[]): string[] {
+  if (/^\s*(?:`{3,}|~{3,})/.test(s)) return [];
+  return (s.match(SENTENCE) ?? []).filter((x) => {
+    const hit = PROCESS.exec(x)?.[0];
+    return hit && !sources.some((t) => t.includes(hit));
+  });
+}
+/** 去掉写作过程用语：它是句子最后一个分句时只去掉这一分句，否则去掉整句。改动直接写回章节，返回被改的句子 */
+export function dropProcessTalk(section: Section, sources: string[]): string[] {
+  const found: string[] = [];
+  const clean = (s: string) => {
+    let out = s;
+    for (const x of processTalk(s, sources)) {
+      const cut = Math.max(x.lastIndexOf('，'), x.lastIndexOf('；'));
+      // 剩下的只是疑问或引子时不成句，一起去掉
+      const kept = cut >= 6 && !PROCESS.test(x.slice(0, cut)) && !DANGLING.test(x.slice(0, cut)) ? x.slice(0, cut) + '。' : '';
+      // 列表项整句去掉时，前面的符号一起去掉
+      out = out.replace(x, () => kept);
+      found.push(x.trim());
+    }
+    return out;
+  };
+  const paragraphs = section.paragraphs.map(clean).filter((x) => x.trim());
+  // 全章只剩这些话时不删，留给用户核对
+  if (!paragraphs.length) return [];
+  section.paragraphs = paragraphs;
+  section.takeaway = clean(section.takeaway);
+  return found;
+}
+
+const NUM = '(?:\\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])';
+const KIND = '\\s*(?:大类|种|类|层|项|步|条|个|篇|家|点)';
+const EACH = '(?:逐一|逐个|逐篇|逐项|依次|分别)';
+const TELL = '(?:说明|介绍|展开|讨论|分析|讲|看|梳理)';
+const PROMISE = new RegExp(NUM + KIND + '[^。！？\\n]{0,20}' + EACH + '[^。！？\\n]{0,4}' + TELL + '|' + EACH + '[^。！？\\n]{0,4}' + TELL + '[^。！？\\n]{0,8}' + NUM + KIND);
+/** “建议时长见各讲座末尾”：指向别处，那里却可能没写 */
+const POINTER = /见(?:各|每|下|后|前|上|第|本)[^。！？\n]{0,8}(?:末尾|结尾|开头|章|节|讲|文|表)/;
+/** “五篇逐一说明”“见各章末尾”这类许诺：后文删改过之后，实际讲到的可能不够数，指向的地方可能没有 */
+export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filter((x) => PROMISE.test(x) || POINTER.test(x)).map((x) => x.trim());
 
 /** 一章的全部文字：各段加结论 */
 export const bodyText = (s: Section): string => [...s.paragraphs, s.takeaway].join('\n');

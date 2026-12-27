@@ -206,3 +206,11 @@ it('逐项检查：个别步骤可以不写不通过去向，全都不写时拒�
   assert.equal(svg.match(/不通过/g)?.length, 1);
   assert.throws(() => parseFigureSpec(spec(['', ''])), /./);
 });
+
+it('逐项检查：把待办清单画成关卡、用“无”填空的退回，提示换图型', () => {
+  const spec = (fails: string[]) => ({ type: 'checks', title: '收尾', checks: fails.map((fail, i) => ({ title: `第${i}项`, fail })), result: '归档' });
+  // 真实出现过：七项里三项写“无”，图上画成“不通过 → 无”
+  assert.throws(() => parseFigureSpec(spec(['无', '无', '无', '补材料', '找部门确认', '留到下阶段', '下周再办'])), /只有 4 项写了 fail.*compare/);
+  assert.throws(() => parseFigureSpec(spec(['无', '不适用', '—'])), /至少要有一项/);
+  assert.equal(figureToSvg(parseFigureSpec(spec(['退回', '无', '停线', '报警']))).match(/不通过/g)?.length, 3);
+});

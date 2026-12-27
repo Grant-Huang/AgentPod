@@ -86,7 +86,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   2. **多源联网调研与交叉核验工作流**：`Planner → Researcher (Tavily) → Verifier (强模型核验冲突) → Synthesizer`
   3. **多表指标诊断与数据故事流水线**：`Planner → Researcher（表格 + 业务系统，由代码取数并检查） → 数据完备性校核（代码检查） → Reviewer`，正文带来源编号，材料不够时停下问人
   4. **方案起草 → 红蓝对抗批判 → 终审修订 DAG**：`Planner → SectionWriter → Verifier (红军挑刺) → Reviewer (蓝军加固)`
-  5. **原文写作（通读·审核）**：`全文通读 → 分段要点 → 逻辑关系 → 大纲（审核）→ 分章（审核）`。有附件并要求长文、深度报告（不论附件长短），或附件超过 1.4 万字符并要求讲稿、报告，或要求从网上、业务系统（MCP）、知识库取材，或载入表格并要求长文、深度报告时自动匹配（来源可混用，先取材再写作，成稿标注引用并在文末列出来源），每个节点可单独设模型档位、思考强度和是否审核。写稿前自动推断讲述主线，交付后可发送“换主线：……”重写；模型设置里可填上下文窗口。详见 [原文写作 DAG](docs/DIRECT_FIRST_ARCHITECTURE.md#原文写作-dag通读与两道审核)。 报告用结论先行、分项展开、行动收尾的结构，讲稿用层层递进；提问点名的每件事都要有章节直接回答。大纲写明每章结论和独占论据，成稿后倒推核对，返工变差则退回旧稿；定稿前带着资料全文核对关键论断和发言归属，站不住的说法改正或删掉，最后删去重复和空话。没写字数时篇幅按资料长度估算；写明字数的可在约定上下浮动，差距大时在交付说明里写明原因。
+  5. **原文写作（通读·审核）**：`全文通读 → 分段要点 → 逻辑关系 → 大纲（审核、依据核对）→ 分章（逐句核对）→ 全文核对`。有附件并要求长文、深度报告（不论附件长短），或附件超过 1.4 万字符并要求讲稿、报告，或要求从网上、业务系统（MCP）、知识库取材，或载入表格并要求长文、深度报告时自动匹配（来源可混用，先取材再写作，成稿标注引用并在文末列出来源），每个节点可单独设模型档位、思考强度和是否审核。写稿前自动推断讲述主线，交付后可发送“换主线：……”重写；模型设置里可填上下文窗口。详见 [原文写作 DAG](docs/DIRECT_FIRST_ARCHITECTURE.md#原文写作-dag通读与两道审核)。 报告用结论先行、分项展开、行动收尾的结构，讲稿用层层递进；提问点名的每件事都要有章节直接回答。先有依据再写作：资料撑不住的章节不立，篇幅不超过依据能支撑的字数，并说明缺什么资料；写完逐句核对依据，没有依据的删掉、说错的只换那一句，不整章重写；定稿前带着资料全文再核对一次关键论断和发言归属，最后删去重复和空话。没写字数时篇幅按资料长度估算；写明字数的可在约定上下浮动，差距大时在交付说明里写明原因。
 
 ### 8. 技能中心、工具定制与防重治理 (`server/skills.ts`, `server/governance.ts`)
 - **Tool 与 Skill 持久化定制**：所有内置与自定义 Tools、Skills 及 DAG 均可在设置中心或对话中修改更新，并持久化到本地 JSON 覆盖层（内置项支持一键还原默认）。支持从 `skills.sh` 解析导入开源技能，以及由强模型自主编写并试跑测试用例。
@@ -342,6 +342,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── desktopEvidence.ts     # 固化前预览证据的签发与校验
 │   ├── desktopThrottle.ts     # 桌面读调用的服务端频率限制
 │   ├── queryPages.ts          # 列表区块按游标读完后续页（同一水位、有上限）
+│   ├── upstreamArgs.ts        # 引用型必填参数从上游接口带入（试读与页面运行时共用）
 │   ├── pageScriptCheck.ts     # 桌面页面内联脚本语法检查（只解析不执行，固化前闸门）
 │   ├── desktopRoutes.ts       # /api/desktops/* 设计预览、固化、归档与运行期调用路由
 │   ├── world/                 # World Protocol 客户端、Registry、策略收窄、部署锁（lock.ts）、Query 护栏、GapLedger、试算快照账本（snapshotLedger.ts）与分析内时间截面对账（timeSliceLedger.ts）
@@ -452,6 +453,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── WORLD_GAP_LEDGER.md                # 外部世界数据缺口账本（Gap Ledger）
     ├── FEATURE_MAP.md                     # 功能地图：功能 → 代码 → 自动测试 → 验证等级
     ├── MOM_MCP_GAP.md                     # MOM-MCP 对接缺口记录（含基线提交与实测结果）
+    ├── DEPLOYMENT_STEPS.md                # 线上部署步骤：与 MOM-MCP 配套更新、备份、验证和回滚
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
@@ -537,6 +539,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **[`docs/FEATURE_MAP.md`](docs/FEATURE_MAP.md)**：功能地图。每个功能对应的代码、自动测试与验证等级（A 自动测试 / B 实测 / C 未验证），以及没有专门测试的模块。
 - **[`docs/MOM_MCP_GAP.md`](docs/MOM_MCP_GAP.md)**：MOM-MCP 对接缺口（时点快照，含基线提交、实测结果、双方各自的缺口）。
 - **[`docs/SHIFT_ATTAINMENT_SCENARIO.md`](docs/SHIFT_ATTAINMENT_SCENARIO.md)**：生产运行分析首个场景“班次达成偏差”（服务端、资产中心界面和会话叙述已实现，只用假世界验证）：固定读取步骤、服务端门禁、结论分类与来源侧风险。
+- **[`docs/DEPLOYMENT_STEPS.md`](docs/DEPLOYMENT_STEPS.md)**：AgentPod 与 MOM-MCP 配套部署的步骤，含备份、验证和回滚。
 - **[`docs/DEPLOYMENT_TEST_CHECKLIST.md`](docs/DEPLOYMENT_TEST_CHECKLIST.md)**：**部署 / 验收 Agent 必读**。开发环境里无法验证、需要真实模型、真实 MOM-MCP、Cloudflare 或真实浏览器的待测试项。
 
 ### 3. 执行引擎、总体演化与访问安全

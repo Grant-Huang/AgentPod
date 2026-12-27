@@ -98,13 +98,13 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
       },
       {
         id: 'outline', name: '规划大纲', role: 'source_outline', tier: 'lightweight', thinking: 'low', dependsOn: ['storyline'],
-        description: '重新组织论证顺序，生成大纲后对照原文审核。',
+        description: '重新组织论证顺序，对照原文审核，资料撑不住的章节不写。',
         promptTemplate: '每章回答一个明确的问题。',
         review: { tier: 'escalation', thinking: 'low' },
       },
       {
         id: 'sections', name: '分章撰写', role: 'source_sections', tier: 'lightweight', thinking: 'off', dependsOn: ['outline'],
-        description: '按大纲带着原文段落分章撰写，逐章审核、检查全篇衔接，定稿前对照资料全文核对。',
+        description: '按大纲带着原文段落分章撰写，写完逐句核对依据，没有依据的删掉、说错的只换那一句，定稿前对照资料全文再核对一次。',
         promptTemplate: '自己归纳的建议要说明是本文建议。',
         review: { tier: 'escalation', thinking: 'low' },
       },

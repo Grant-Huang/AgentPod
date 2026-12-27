@@ -14,10 +14,10 @@ import { documentBrief, FORMAT_NAME, type FileFormat, type Structure, type writi
 import { buildSlides, buildWorkbook, citedDocs, parseSlidePages, SLIDE_TOKENS, slideRequest, type SlidePage } from '../outputs.ts';
 import {
   assignOnce, chainText, chapterContractText, contractRequest, contractProblems, fitWords, lengthNote, missingTopics, pieceCounts, pieceFloor, lengthRequest,
-  parseChapterContract, parseContract, parseReverse, structureRules, type ChapterContract, type OutlineContract,
+  parseChapterContract, parseContract, structureRules, type ChapterContract, type OutlineContract,
 } from '../outlineContract.ts';
 import { applyCuts, applySeams, dropClaims, numberHints, seams, termHints } from '../polish.ts';
-import { factNote, factProblem, factRequest, mustRemove, parseFacts, type Doubt, type FactResult } from '../factCheck.ts';
+import { factNote, factRequest, mustRemove, parseFacts, type Doubt, type FactResult } from '../factCheck.ts';
 import { countEffectiveWords } from '../../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from '../abort.ts';
 import { buildManifest } from '../evidenceManifest.ts';
@@ -30,6 +30,7 @@ import {
 import {
   CITATION_RULES, DATA_RULES as BASE_DATA_RULES, citationIndex, docLabel, hasCitation, needsCitations, normalizeCitations, referencesHtml, referencesMarkdown, stripCitations,
 } from '../citations.ts';
+import { factProblem, parseReverse } from './audit.ts';
 import { checkClaims, internalTerms, type ClaimIssue } from './claimCheck.ts';
 import { tableCards } from './compactTable.ts';
 import { dataFigureRequest, figureCheckRequest, figureProblem, parseDataFigures, parseFigureCheck, type DrawnChapter } from './figureCheck.ts';

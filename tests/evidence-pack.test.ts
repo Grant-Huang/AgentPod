@@ -41,6 +41,8 @@ let chapters: string[] = [];
 let sources: string[] = [];
 let required = '{"required":["R1"]}';
 let figure = '';
+/** 模型查询时填的 world_id；置空模拟漏填 */
+let worldId: string | undefined = 'mes';
 /** 来源发布的已确认业务知识 */
 const knowledge = (...contents: string[]) => fs.writeFileSync(KNOWLEDGE, JSON.stringify(contents.map((content, i) => ({ id: 'k' + i, kind: 'metric', title: '口径' + i, content, scope: '全厂', confirmed_at: '2026-12-25T00:00:00Z' }))));
 const plan = (value: object) => fs.writeFileSync(PLAN, JSON.stringify(value));
@@ -61,7 +63,7 @@ before(async () => {
       // 第一次列清单；被告知没取到时换一个条件；其余时候说明哪些是必需项
       const detail = text.startsWith('写作要求') ? 'summary' : text.startsWith('下面的必需数据没有取到') ? 'full' : '';
       send(detail ? { tool_calls: [{ id: 'c' + planning.length, type: 'function', function: { name: 'world_query',
-        arguments: JSON.stringify({ world_id: 'mes', operation: SUMMARY, arguments_json: JSON.stringify({ detail }) }) } }] } : { content: required });
+        arguments: JSON.stringify({ world_id: worldId, operation: SUMMARY, arguments_json: JSON.stringify({ detail }) }) } }] } : { content: required });
       return;
     }
     if (/只写第 \d 章/.test(text)) chapters.push(text);
@@ -89,7 +91,7 @@ after(async () => {
   process.chdir(origCwd);
   fs.rmSync(dir, { recursive: true, force: true });
 });
-beforeEach(() => { planning = []; chapters = []; sources = []; required = '{"required":["R1"]}'; figure = ''; plan({}); knowledge(); });
+beforeEach(() => { planning = []; chapters = []; sources = []; required = '{"required":["R1"]}'; figure = ''; worldId = 'mes'; plan({}); knowledge(); });
 
 async function run(prompt: string) {
   const settings = { ...DEFAULT_GATEWAY_SETTINGS, lightweight: endpoint('light'), escalation: endpoint('strong') };
@@ -128,6 +130,16 @@ it('清单一次取齐：规划时不把数据给模型，素材带检查和口�
   assert.equal(item.alignments![0].status, 'confirmed');
   assert.doesNotMatch(JSON.stringify(r.items), /WO-1/);
   assert.doesNotMatch(r.said, /70589/);
+});
+
+it('模型漏填 world_id：只有一个业务系统时由代码补上，不当成拒绝访问', async () => {
+  plan({});
+  worldId = undefined;
+  const r = await run(ask(9));
+  assert.equal(r.task.state, 'completed', r.task.error);
+  assert.equal(r.fetches.length, 1);
+  assert.doesNotMatch(JSON.stringify(planning), /ACCESS_DENIED/);
+  assert.ok(r.items.some((x) => x.kind === 'world' && x.pack));
 });
 
 it('来源发布的业务知识自动附上：写明用法，与要求相关的排在前面；读不到时照常写并说明', async () => {
