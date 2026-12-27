@@ -33,14 +33,14 @@ export type DrawnFigure = { chapter: number; spec: FigureSpec };
 export function figureRequest(n: number, heading: string, paragraphs: string[], takeaway: string, steps: string[], drawn: DrawnFigure[] = [], error = ''): string {
   return (
     '为第 ' + n + ' 章「' + heading + '」配图，只返回单个 JSON 对象，不写坐标：{"figures":[{"after":段落编号,"diagram":{图的内容}}]}。\n' +
-    '先通读本章，找出读者只看文字难以看清的地方，在那里配图，全章 0–' + MAX_FIGURES + ' 张。多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。' +
+    '先通读本章，找出读者只看文字难以看清的地方，在那里配图，全章 1–' + MAX_FIGURES + ' 张。用户要求每章配图，多数章节一张就够；只有两处讲的是不同内容、各自都需要图时才画两张。' +
     'after 是正文里方括号中的段落编号，图会紧跟在那一段后面：选图所解释的内容刚讲完的那一段，不要一律放到章末；概括全章的图可以写 0，放在正文之前作导读。每张图只画它附近那部分内容。\n' +
     FIGURE_GUIDE + '\n' +
     (drawn.length
       ? '前面各章已经画过：' + drawn.map((d) => '第 ' + d.chapter + ' 章 ' + figureType(d.spec) + '「' + d.spec.title + '」').join('；') +
         '。不要重复同样的内容；几种图型都合适时，选近几章没用过的，但不要为了变化而硬套不合适的图型。\n'
       : '') +
-    '只用本章正文里的内容和数字，不补充新事实，也不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。文字已经足够清楚、画图不会更好懂时返回 {"figures":[]}。\n' +
+    '只用本章正文里的内容和数字，不补充新事实，也不要把段落逐条装进图里，或把紧挨着的列表原样重画一遍；段落编号只用来定位，不要写进图里。图要让人看出对象之间的差别、因果或结构；只列出小标题、只写一问一答的图没有用。本章逐项讲了几篇、几种或几个方向的，优先用 compare 按同一组维度对照。缩写后意思要与正文一致，不要写成相反的意思。实在没有可画的内容才返回 {"figures":[]}。\n' +
     (error ? '上次的结果有这些问题，请改正后重新输出完整 JSON：' + error.slice(0, 800) + '\n' : '') +
     (steps.length > 1 ? '本章关键环节：' + steps.join(' → ') + '\n' : '') +
     '本章正文\n' + paragraphs.map((x, i) => '[' + (i + 1) + '] ' + x).join('\n\n') + (takeaway ? '\n\n结论：' + takeaway : '')
@@ -179,6 +179,8 @@ function wrapText(s: string, limit: number): string[] {
 }
 /** 关系图没画成时由代码画的简单图：竖排方框；parallel 为真表示各项并列，不连箭头 */
 export function stepsHtml(items: string[], id: string, parallel = false): string {
+  // 带说明的各项靠左排，读起来像对照卡片；只有短语时居中
+  const wordy = items.some((x) => x.length > 32);
   const out: string[] = [];
   let y = 16;
   items.forEach((item, i) => {
@@ -186,7 +188,7 @@ export function stepsHtml(items: string[], id: string, parallel = false): string
     const height = lines.length * 26 + 22;
     if (i && !parallel) out.push('<path d="M340 ' + (y - 24) + 'V' + (y - 8) + '" stroke="#096962" stroke-width="2"/><polygon points="334,' + (y - 9) + ' 346,' + (y - 9) + ' 340,' + (y - 1) + '" fill="#096962"/>');
     out.push('<rect x="50" y="' + y + '" width="580" height="' + height + '" rx="8" fill="#dcf2ec" stroke="#096962"/>');
-    lines.forEach((l, k) => out.push('<text x="340" y="' + (y + 29 + k * 26) + '" text-anchor="middle" font-size="17" fill="#163348">' + esc(l) + '</text>'));
+    lines.forEach((l, k) => out.push('<text x="' + (wordy ? 68 : 340) + '" y="' + (y + 29 + k * 26) + '" text-anchor="' + (wordy ? 'start' : 'middle') + '" font-size="17" fill="#163348">' + esc(l) + '</text>'));
     y += height + (parallel ? 12 : 26);
   });
   const svg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 680 ' + y + '" width="100%" style="max-width:680px" aria-label="' + esc(items.join(parallel ? '、' : ' → ')) + '" font-family="system-ui,sans-serif">' + out.join('') + '</svg>';

@@ -4,10 +4,11 @@ import { createServer } from 'node:http';
 import { it } from 'node:test';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
-import { absentItems, keepKnown, linesAbout, orderProblems, parseFigureCheck, parseGaps, parseRepairs, replaceBlocks } from '../server/exec/acceptance.ts';
+import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFigureCheck, parseGaps, parseRepairs, replaceBlocks } from '../server/exec/acceptance.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
 import { chapterContractText, contractProblems, fitWords, labelPieces, parseChapterContract, pieceGroups, thinPieces } from '../server/exec/outlineContract.ts';
 import { assignLists, parseInventory, unclaimed } from '../server/exec/inventory.ts';
+import { dropRepeats } from '../server/exec/polish.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { draftSentences, groundingReply } from './grounding-fake.ts';
@@ -86,7 +87,7 @@ it('必讲清单由代码落到章节：没人认领的归内容最相近的一�
 });
 
 /** 跑一遍完整流程；fill 为补写的正文，supported 为补写内容是否有依据 */
-async function run(t: { after: (fn: () => void) => void }, fill: string, supported: boolean, prompt = '根据附件整理一篇团队分享讲稿，html格式，约2000字', own: (text: string) => string | undefined = () => undefined) {
+async function run(t: { after: (fn: () => void) => void }, fill: string, supported: boolean, prompt = '根据附件整理一篇团队分享讲稿，html格式，约2000字', own: (text: string) => string | undefined = () => undefined, docs = [source]) {
   const calls: string[] = [];
   const server = createServer(async (req, res) => {
     if (req.method === 'GET') { res.writeHead(404); res.end(); return; }
@@ -115,11 +116,11 @@ async function run(t: { after: (fn: () => void) => void }, fill: string, support
   t.after(() => { server.closeAllConnections(); server.close(); });
   const endpoint = (modelId: string): ModelEndpointConfig => ({ provider: 'local', modelId, baseUrl: 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1' });
   const settings = { ...DEFAULT_GATEWAY_SETTINGS, escalation: endpoint('strong') };
-  const match = matchSourceWriting({ prompt, docs: [source], tables: 0 })!;
+  const match = matchSourceWriting({ prompt, docs, tables: 0 })!;
   const events: StreamEvent[] = [];
   let checkpoint = '';
   await writeChapters({
-    plan: match.plan, prompt, docs: [source], settings, stages: stagesFromDag(match.dag, settings, endpoint('light')),
+    plan: match.plan, prompt, docs, settings, stages: stagesFromDag(match.dag, settings, endpoint('light')),
     context: '', emit: (e) => events.push(e), save: (s) => (checkpoint = s), record: () => {}, remaining: () => 1_000_000,
   });
   const file = events.flatMap((e) => (e.type === 'artifact' ? [e.artifact] : []))[0];
@@ -171,6 +172,37 @@ it('连续几章画图失败后不再让模型画，后面缺步骤的章节仍�
   assert.ok(chapters >= 3);
   assert.equal(html.match(/<svg/g)?.length, chapters);
   assert.ok(calls.filter((c) => c.includes('配图，只返回')).length <= 4, '只在前两章试过');
+});
+
+it('没有关系图时，图里写的是各项的说明，不是把小标题列一遍', () => {
+  const body = ['### 先听后答', '模型听完整句再回答，延迟较高。', '### 边听边想', '思考放在后台进行，用户感觉不到等待。'];
+  assert.deepEqual(figureItems(body), ['先听后答：模型听完整句再回答，延迟较高。', '边听边想：思考放在后台进行，用户感觉不到等待。']);
+  assert.deepEqual(figureItems(['甲方案先听完再回答，延迟较高。乙方案把思考藏在后台进行。'], ['甲方案', '乙方案']), ['甲方案：甲方案先听完再回答，延迟较高。', '乙方案：乙方案把思考藏在后台进行。']);
+  assert.deepEqual(figureItems(['### 只有标题', '### 也只有标题']), [], '光有小标题不算');
+});
+
+it('资料里只剩名字的提法：不进要点和大纲，正文提到也会去掉，只在交付说明里列', async (t) => {
+  const { calls, saved, text } = await run(t, '乙方案边听边想，把思考藏在后台进行。', true, undefined, (x) =>
+    x.includes('检查资料本身有没有问题') ? JSON.stringify({ doubts: [], counts: [{ quote: '认知四象限示意图', name: '四象限', n: 4, items: [], listed: false }] })
+    : x.includes('改写第 2 章') ? JSON.stringify({ blocks: [{ from: 1, to: 1, text: '四象限标出了两类方案的位置。两种方案都要用独立数据来检验效果。' }] })
+    : x.includes('只写第 2 章') ? '四象限说明了两类方案的位置。两种方案都要用独立数据检验。\n\n> 结论：要检验。' : undefined,
+    [doc(source.fullText + '\n认知四象限示意图')]);
+  assert.equal(saved.sourceDoubts[0].name, '四象限');
+  assert.match(calls.find((c) => c.includes('只列大纲'))!, /正文、章名和图里都不要提「四象限」/);
+  assert.ok(!JSON.stringify(saved.sections).includes('四象限'));
+  assert.match(text, /名单缺失.*四象限/);
+  assert.doesNotMatch(text, /第 2 章[^\n]*四象限/, '已删掉的不再算未达标');
+});
+
+it('下一章开头照搬上一章结论的句子去掉', () => {
+  const seen = new Set<string>();
+  dropRepeats({ paragraphs: ['先看延迟从哪里来。'], takeaway: '延迟主要来自先听完再思考。' }, seen);
+  const next = { paragraphs: ['延迟主要来自先听完再思考。那么怎样把它藏起来？'], takeaway: '' };
+  assert.equal(dropRepeats(next, seen), 1);
+  assert.deepEqual(next.paragraphs, ['那么怎样把它藏起来？']);
+  const same = { paragraphs: ['延迟主要来自先听完再思考。'], takeaway: '' };
+  assert.equal(dropRepeats(same, seen), 0, '整章都重复时不删空');
+  assert.equal(same.paragraphs.length, 1);
 });
 
 it('大纲漏了一份必讲清单时要求改大纲，仍没认领就由代码派给一章', async (t) => {

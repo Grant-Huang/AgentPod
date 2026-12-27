@@ -16,13 +16,15 @@ export type SourceDoubt = {
   /** 核实过的资料原句 */
   quotes: string[];
   issue: string;
+  /** 只剩总说、各项名称全都找不到的提法，例如“四象限”：正文不能用，写了只能靠编 */
+  name?: string;
 };
 const MAX_DOUBTS = 6;
 const MAX_SUSPECTS = 2;
 
 export const sourceDoubtRequest = (source: string) =>
   '以下是资料全文。\n' + source + '\n\n检查资料本身有没有问题，不评价文风，只报会影响结论的，最多 8 条，没有就返回空数组。' +
-  '返回单个 JSON 对象。先在 totals 里列出资料中每一处同时写了总数和分项的数（最多 12 处），在 counts 里从头到尾列出资料中每一处“N 种、N 类、N 个层次、N 项”这样的总说（含小标题，最多 24 处），逐处看后文有没有把 N 项名称都写出来；再写 doubts。结构 {"totals":[{"quote":"资料原句，逐字复制","total":100,"parts":[60,30]}],"counts":[{"quote":"说总数的原句，逐字复制","n":5,"items":["后文写出的名称，逐字"],"listed":true}],"doubts":[{"type":"conflict|sum|suspect","quotes":["资料原句，逐字复制"],"issue":"问题是什么，不超过60字","total":100,"parts":[60,30]}]}。\n' +
+  '返回单个 JSON 对象。先在 totals 里列出资料中每一处同时写了总数和分项的数（最多 12 处），在 counts 里从头到尾列出资料中每一处“N 种、N 类、N 个层次、N 项、N 象限、N 维框架”这样的总说（含小标题、图名和图注，图本身可能没导出来，最多 24 处），逐处看后文有没有把 N 项名称都写出来；再写 doubts。结构 {"totals":[{"quote":"资料原句，逐字复制","total":100,"parts":[60,30]}],"counts":[{"quote":"说总数的原句，逐字复制","name":"带数量的提法，逐字，如四象限","n":5,"items":["后文写出的名称，逐字"],"listed":true}],"doubts":[{"type":"conflict|sum|suspect","quotes":["资料原句，逐字复制"],"issue":"问题是什么，不超过60字","total":100,"parts":[60,30]}]}。\n' +
   'conflict：同一件事两处说法对不上，quotes 给出两句；后文已经说明是修正或更新的不报，说的不是同一件事也不报；两份不同的清单项数不同，不算矛盾。\n' +
   'totals 只列分项齐全的（写了“其他”或明显列全），相加对不对由系统重算；分项只是举例的不列。sum：分项和合计不在同一句时用它，quotes 给出含这些数的原句，total 填写明的合计，parts 填全部分项。\n' +
   'counts：后文写全了 N 项的 listed 填 true；没写或写不全的填 false，不要拿别处的相近内容凑数。资料说“前两种、后三种”这类只是指代，不算总说。\n' +
@@ -70,10 +72,11 @@ export function parseSourceDoubts(data: any, docs: UploadedDocumentContext[]): S
   // 模型不擅长心算：只让它列出总数和分项，对不对由代码判断
   const totals = (Array.isArray(data.totals) ? data.totals.slice(0, 12) : []).map((x: any) => ({ type: 'sum', quotes: [x?.quote], total: x?.total, parts: x?.parts }));
   // 模型认为没列全的才查；代码点数后确实不够，才算名单缺失
-  const counts = (Array.isArray(data.counts) ? data.counts.slice(0, 24) : []).filter((x: any) => x?.listed === false).map((x: any) => ({ type: 'count', quotes: [x.quote], items: x.items }));
+  const counts = (Array.isArray(data.counts) ? data.counts.slice(0, 24) : []).filter((x: any) => x?.listed === false).map((x: any) => ({ type: 'count', quotes: [x.quote], items: x.items, name: x.name }));
   for (const x of [...data.doubts.slice(0, 12), ...totals, ...counts]) {
     const quotes = [...new Set<string>((Array.isArray(x?.quotes) ? x.quotes : []).map((q: unknown) => str(q, 200)))].filter((q) => locate(q));
     let issue = str(x?.issue, 100);
+    let name = '';
     if (!quotes.length) continue;
     if (x.type === 'conflict') {
       if (quotes.length < 2 || !issue) continue;
@@ -89,17 +92,20 @@ export function parseSourceDoubts(data: any, docs: UploadedDocumentContext[]): S
       issue = parts.join(' + ') + ' = ' + sum + '，原文写 ' + total;
     } else if (x.type === 'count') {
       if (UNDECIDED.test(quotes[0])) continue;
-      const said = [...quotes[0].matchAll(/(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])\s*(?:大类|种|类|层|项|步|条|个|篇|大|点)/g)].map((m) => toNumber(m[1]));
+      const said = [...quotes[0].matchAll(/(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])\s*(?:大类|种|类|层|项|步|条|个|篇|大|点|象限|维|支柱|要素|阶段|环节)/g)].map((m) => toNumber(m[1]));
       const items = new Set((Array.isArray(x.items) ? x.items : []).map((i: unknown) => normalizeQuote(str(i, 60))).filter((i: string) => i.length >= 2 && texts.some((t) => t.includes(i))));
       const at = locate(quotes[0])!;
       const listed = listedAfter(docs[at.doc - 1].fullText.split('\n'), at.line - 1);
       if (!said.length || said.some((n) => items.size >= n || listed >= n)) continue;
+      // 一项名称都没有时整个提法不能用；有几项的，已有的那几项仍可以写
+      const label = str(x.name, 20);
+      if (!items.size && /[\d二两三四五六七八九十]/.test(label) && normalizeQuote(label).length >= 3 && normalizeQuote(quotes[0]).includes(normalizeQuote(label))) name = label;
       issue = (items.size ? '资料里没有找到完整的名单' : '资料里没有找到各项的名称') + '，可能是导出或摘录时丢失';
     } else if (x.type === 'suspect') {
       if (!issue || found.filter((f) => f.type === 'suspect').length >= MAX_SUSPECTS) continue;
     } else continue;
     if (found.some((f) => f.type === x.type && normalizeQuote(f.quotes[0]) === normalizeQuote(quotes[0]))) continue;
-    found.push({ type: x.type, ...locate(quotes[0])!, quotes: quotes.slice(0, x.type === 'conflict' ? 2 : 3), issue });
+    found.push({ type: x.type, ...locate(quotes[0])!, quotes: quotes.slice(0, x.type === 'conflict' ? 2 : 3), issue, ...(name ? { name } : {}) });
   }
   // 能由资料自身证明的排在前面，仅凭模型判断的放最后
   return found.sort((a, b) => Number(a.type === 'suspect') - Number(b.type === 'suspect')).slice(0, MAX_DOUBTS);
@@ -110,8 +116,14 @@ const quoted = (x: SourceDoubt, max: number) => x.quotes.map((q) => '「' + (q.l
 /** 写给规划、写作和审核模型：存疑处照原文写，不替用户改正 */
 export const doubtCautions = (doubts: SourceDoubt[]) => doubts.length
   ? '资料自身的存疑处，已另行请用户核对。不要自行改正、补全名单或换成别的数量；不拿它当关键论据，必须提到时按原文说法写；两处说法不同的，不要只取一处当定论。照原文写不算错误。\n' +
-    doubts.map((x) => '- ' + quoted(x, 120) + '：' + x.issue + (x.type === 'count' ? '。需要时只说总数，不要在正文里交代名单不全' : '')).join('\n') + '\n'
+    doubts.map((x) => '- ' + quoted(x, 120) + '：' + x.issue + (x.name ? '。正文、章名和图里都不要提「' + x.name + '」' : x.type === 'count' ? '。需要时只说总数，不要在正文里交代名单不全' : '')).join('\n') + '\n'
   : '';
+
+/** 这段话有没有用到资料里只剩名字的提法 */
+export const usesLost = (s: string, doubts: SourceDoubt[]): string | undefined => {
+  const key = normalizeQuote(s);
+  return doubts.find((x) => x.name && key.includes(normalizeQuote(x.name)))?.name;
+};
 
 const LABEL: Record<SourceDoubt['type'], string> = {
   conflict: '两处说法不同', sum: '合计不符', count: '名单缺失', suspect: '建议核对，仅为模型判断，未查证',

@@ -264,7 +264,7 @@ export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filte
 export function dropRepeats(section: Section, seen = new Set<string>()): number {
   let last = '';
   let removed = 0;
-  section.paragraphs = section.paragraphs.map((p) => {
+  const paragraphs = section.paragraphs.map((p) => {
     if (/^\s*(?:`{3,}|~{3,})/.test(p)) { last = ''; return p; }
     return p.split('\n').flatMap((line) => {
       if (/^\s*(?:\||#{1,6}\s)/.test(line)) { last = ''; return [line]; }
@@ -272,7 +272,8 @@ export function dropRepeats(section: Section, seen = new Set<string>()): number 
       const kept = (line.match(/[^。！？!?]+(?:[。！？!?]+(?:[”’」』）)]|\[(?:资料|数据)\d+\])*|$)/g) ?? [line]).filter((x) => {
         const key = normalizeQuote(x);
         // 短句可能是有意的反复
-        const same = (key.length >= 8 && key === last) || (key.length >= 16 && seen.has(key));
+        // 整句嵌在前面某句里的，也没有新内容
+        const same = (key.length >= 8 && key === last) || (key.length >= 12 && seen.has(key)) || (key.length >= 20 && [...seen].some((y) => y.length > key.length && y.includes(key)));
         seen.add(key);
         last = key;
         if (same) removed++;
@@ -281,6 +282,11 @@ export function dropRepeats(section: Section, seen = new Set<string>()): number 
       return kept.trim() ? [kept] : [];
     }).join('\n');
   }).filter((p) => p.trim());
+  // 整章都是重复时不能删空，否则整份文件交付不了
+  if (paragraphs.some((p) => !/^\s*#{1,6}\s[^\n]*$/.test(p))) section.paragraphs = paragraphs;
+  else removed = 0;
+  // 下一章开头常把上一章的结论原样再说一遍
+  for (const x of section.takeaway.match(SENTENCE) ?? []) seen.add(normalizeQuote(x));
   return removed;
 }
 
