@@ -1,3 +1,4 @@
+import { checkArtifactFacts, type ArtifactSource } from './exec/artifactFacts.ts';
 import { currentTraceId, traceStage } from './observability.ts';
 import crypto from 'crypto';
 import path from 'path';
@@ -277,6 +278,8 @@ export async function createArtifactFile(params: {
   diagram?: unknown;
   sectionsJson?: string;
   slidesJson?: unknown;
+  factSource?: ArtifactSource;
+  shares?: number[];
   pptxRequest?: PptxRequest;
 }): Promise<GeneratedArtifact> {
   const artifactId = crypto.randomUUID();
@@ -341,10 +344,15 @@ export async function createArtifactFile(params: {
       }
     }
     if (sections.length === 0) {
-      sections = markdownToDocxBlocks(content || params.title);
+      sections = markdownToDocxBlocks(content);
       // 正文开头重复的总标题去掉，文档标题已经写过
       if (sections[0]?.heading === params.title) sections.shift();
-      if (sections.length === 0) sections = [{ paragraphs: [params.title] }];
+    }
+    // 检查实际送入渲染器的段落、列表和表格，自动标题和时间不能充当正文。
+    const distinct = (s: string) => s.trim() && s.trim() !== params.title.trim();
+    if (!sections.some(s => s.paragraphs?.some(distinct) || s.bullets?.some(distinct) ||
+        (s.table?.headers.length && s.table.rows?.some(row => row.some(v => distinct(String(v ?? ''))))))) {
+      throw Error('DOCX 缺少有效正文，请补充段落、列表或表格数据后重试。');
     }
     const built = await buildDocxBuffer(params.title, sections);
     buffer = built.buffer;
@@ -353,11 +361,15 @@ export async function createArtifactFile(params: {
     finalFileName = `${baseName}.pptx`;
     mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     const deck = parsePptxInput(params.slidesJson, content, params.pptxRequest);
-    const built = await buildEditorialDeck(params.title, deck, markdownToSlides(params.title, content || params.title), params.pptxRequest);
+    const built = await buildEditorialDeck(params.title, deck, markdownToSlides(params.title, content || params.title), params.pptxRequest, params.shares);
     buffer = built.buffer;
     previewContent = built.previewText;
   }
 
+  if (params.factSource && params.format !== 'svg') {
+    const notes = checkArtifactFacts(params.factSource, params.title + '\n' + previewContent, params.format === 'html');
+    if (notes.length) warnings = [...notes, ...(warnings ?? [])];
+  }
   const meta: GeneratedArtifact = {
     artifactId,
     traceId: currentTraceId(),

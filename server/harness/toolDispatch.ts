@@ -22,7 +22,7 @@ import type { ToolCall } from './toolContext.ts';
 export async function runToolCall(
   ctx: HarnessContext,
   run: HarnessRun,
-  { phase, stepTools }: StepPlan,
+  { phase, stepTools, brief }: StepPlan,
   call: ToolCall,
 ): Promise<void> {
   const { prompt, settings, emit, signal, enterpriseAssets, workbookId, session, routeDecision, output, outputs, pptxRequest, deviceList, params } = ctx;
@@ -72,7 +72,10 @@ export async function runToolCall(
   } else if (call.name === 'web_search') {
     await runWebSearchCall({ ...toolCall, prompt, routeDecision, collectedSources: run.collectedSources, settings, params, recordUsage: run.recordUsage });
   } else if (call.name === 'create_artifact') {
-    const made = await runCreateArtifactCall({ ...toolCall, params, output, outputs, pptxRequest });
+    const external = run.conversation.some(m => m.role === 'tool' &&
+      (m.toolName === 'run_sql' || m.toolName === 'web_search' || WORLD_TOOL_NAMES.includes(m.toolName as WorldToolName)));
+    const made = await runCreateArtifactCall({ ...toolCall, params, output, outputs, pptxRequest, brief,
+      factSource: { prompt, docs: ctx.docs, external } });
     run.emittedArtifact ||= made.emittedArtifact;
     run.emittedPptx ||= made.emittedPptx;
   } else if (call.name === 'install_skill') {

@@ -1,4 +1,5 @@
 import { planContext } from './contextBudget.ts';
+import { writingForCall } from '../cognition.ts';
 /** 主循环里的一次模型调用：记用量、报进度，失败时决定升级、回退还是结束。 */
 import { BOARD_IN_TEXT } from '../boardCheck.ts';
 import { TaskAbortedError, throwIfAborted } from '../exec/abort.ts';
@@ -15,7 +16,7 @@ export type ModelCallResult = Awaited<ReturnType<typeof invokeGatewayModel>> | '
 export async function callStepModel(
   ctx: HarnessContext,
   run: HarnessRun,
-  { stepTools, systemInstruction }: StepPlan,
+  { stepTools, systemInstruction, brief }: StepPlan,
   stepTraceId: string,
 ): Promise<ModelCallResult> {
   const { settings, emit, signal, fixedBrand, params } = ctx;
@@ -26,13 +27,15 @@ export async function callStepModel(
     const instruction = [systemInstruction,params.feedback?.('第 ' + run.stepCount + ' 步')].filter(Boolean).join('\n');
     const managed = params.tokenLimit != null && !ctx.longDelivery && !ctx.routeSources && !ctx.pptxRequest;
     const plan = managed ? planContext(run.conversation, instruction,
-      gatewayDeclarations(stepTools, stepTools.includes('create_artifact') ? fixedBrand : undefined),
+      gatewayDeclarations(stepTools, stepTools.includes('create_artifact') ? fixedBrand : undefined, brief?.hint),
       params.tokenLimit! - run.totalUsage.totalTokens, stepTools.length > 0) : undefined;
     if (managed && !plan) {
       emit({type: 'step_done', traceId: stepTraceId, detail: '剩余额度优先用于总结，停止继续调用工具', durationMs: Date.now() - modelT0});
       return 'synthesize';
     }
     const modelResp = await invokeGatewayModel({
+      briefHint: brief?.hint,
+      writing: ctx.enterpriseAssets === 'none' || (stepTools.length && !stepTools.includes('create_artifact')) ? undefined : writingForCall(ctx.prompt, stepTools.length > 1 ? 'mixed' : 'native', { delivery: !!(ctx.output || ctx.pptxRequest) }),
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,
       tier: run.activeTier,

@@ -66,6 +66,14 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **限流与回退**：OpenAI 兼容通道遇到 429 时按 `Retry-After`（或错误正文里的 "try again in …"）原地等待并重试；没写要等多久时按 2 秒起翻倍再试，额度用完或欠费不重试。对话里等待超过 20 秒才升级强模型，分章写作最多重试 4 次；若升级模型本身不可用（如已下线返回 404），回退到轻量模型完成本轮回答。
 
 ### 5. 多格式产物工坊 (`server/artifacts.ts`)
+
+普通会话生成文件时，DOCX 会检查实际段落、列表和表格数据。停机分项与整线总量分别核对。已完成数量能由合格和待判数量完整解释时，演示文稿各页沿用同一批次的合格率范围，计划占比单独计算。
+
+普通会话的制造运营短简报可由系统计算指标、模型写判断与行动。HTML 用横条对比并展开查看计算依据，PPTX 用可编辑的构成条，MD 与 DOCX 保留精简正文。指定图型、表格、明细、品牌或页数时沿用完整文件工具。
+
+普通会话按交付意图或成稿请求应用写作画像。指定 MD、HTML、DOCX、PPTX 格式保留结构偏好，明确要求列表、段落或模板时优先采用当次结构。
+
+普通会话生成 MD、HTML、DOCX、PPTX 时，在文件登记前检查成稿。按项目和图中文字节点分别核对，待判属于已完成时保留合格率范围。单一口径可确定的计算矛盾退回工具，来源不明的数字、可能漏写的限制在文件卡片提示。详见[写作事实复核范围](docs/TASTE_WRITING_CONTRACT.md#10-普通会话文件的事实复核)。
 - 支持调用 `create_artifact` 在服务端真实打包生成并预览/下载五类产物：
   - **Markdown (`.md`)**：自动排版元信息、对比表格、内容适合时配 Mermaid 流程/架构图（提示词内置语法规则）与检查清单。
   - **自包含交互式 HTML5 (`.html`)**：零外部失效依赖的单文件应用，内置联动控件、动态图表与导出按钮，生成后在会话右侧栏自动打开预览（宽屏），可在新窗口打开；页内目录链接与外部链接均可点击。
@@ -74,7 +82,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
   - **按内容选图型**：聊天、图片产物、分章长文与 Pi 讲稿的配图可用时间线、对照表、逐项检查、循环图和关系图，由 `src/shared/figureLayout.ts` 统一排版，框宽和画布随文字收缩、同类框等宽；分章写作会参考前面各章用过的图型，避免每章一个样。每章 0–2 张，插在所解释的段落后面，不固定在章末。
   - **正文里的 ` ```svg ` 代码块**：聊天回答和 Markdown 预览会把它画成图（先按同一份白名单重建，再用 `<img>` 显示，可切换查看源码）；不合格时显示原因和源码。Markdown 产物里画不出来的块会作为警告退给模型；其他 Markdown 阅读器可能只显示源码。
   - **矢量图 (`.svg`)**：信息图、流程图、架构图等。模型给出 SVG 源码，服务端（`src/shared/svgSanitize.ts`）解析后只保留白名单元素与属性并**重新生成**，脚本、事件属性、外部引用、内嵌网页一律拒绝，不合格时把具体原因退回让模型重试；预览用 `<img>` 显示（不执行脚本、不加载外部资源），可切换查看源码、下载 `.svg` 或在浏览器里导出 PNG。内置技能 `artifact-svg-design` 写明画布、分行、配色和流程图画法。含数据的图表仍走 `emit_report_ui`，不手画。
-  - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，可校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
+  - **Word (`.docx`)** 通过 `docx` 生成结构化报告。**PowerPoint (`.pptx`)** 支持可编辑的 Editorial Deck 和 Brand Deck，缺省版式的项目自动排成卡片，超容量的普通对比和数据栏可换网格或续页，仍校验指定页数与版式，并在选定 PDF 原稿页中复用识别出的指标及 Logo。 [PPTX 生成格式与 PDF 依赖](docs/EDITORIAL_DECK.md)
   - **一份定稿输出多种格式**：写报告时可以一次要多种，例如“输出 HTML、Word、PPT 和 Excel”。文稿先评审定稿再分别输出（`server/exec/outputs.ts`）；Excel (`.xlsx`) 只作为文稿的配套，没有文稿时单独要 Excel 仍走原流程。交付后再说“再给我一份 PPT”或“加一章案例”，会沿用刚才的定稿；说“把报告里的并发数改成 20”，会先对照原资料核实，再只替换相关文字和图并重新导出（`server/exec/finalEdit.ts`）；其他流程生成的单个 HTML 也能这样改，图表脚本里的数据一并替换（`server/exec/pageEdit.ts`）。规则见 [执行架构](docs/DIRECT_FIRST_ARCHITECTURE.md#一份定稿输出多种格式)。
 
 ### 6. A/B 模型对照实验与评测 (`src/components/compare/`)
@@ -136,7 +144,7 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 - **词典回写**：纪要里的存疑词/新术语（ASR 谐音、新系统/术语）会写入词典「待确认区」（只增不改；已知词与别名跳过；带出处会议与原话）。待确认条目**不参与标注**，所以模型认错词也不会污染下一次任务。
 - **演进状态**：通用 DAG 脚本与并发 map 节点能力已于下述 **M3** 落地；会议纪要流水线仍保留 `server/meeting/pipeline.ts` 专用实现。
 
-### 12. 会议词典管理界面 · M2 (`设置 → 记忆与词典 → 会议词典`)
+### 12. 会议词典管理界面 · M2 (`设置 → 记忆与偏好 → 会议词典`)
 - **两个区**：「待确认」与「已确认」，按词表（全局 / 每个客户一份）切换，支持搜索与按类别筛选。
 - **确认是唯一的晋升入口**：疑似 ASR 谐音必须填写标准写法才能确认，存疑词自动变成该标准写法的别名；标准写法已存在时合并到同一条，不产生重复。
 - **冲突校验**（服务端）：全局与客户词表同时生效，同一别名不能指向两个标准写法；新增、编辑、确认、迁移都会校验，冲突时拒绝并说明对象。每个条目还会提示：别名过短不参与标注、没有别名、与别的条目冲突。
@@ -166,8 +174,8 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 15. Memory · Soul · Taste 认知体系 (`server/cognition.ts`, `src/components/CognitionSettingsPanel.tsx`)
 - **Memory（分层记忆）**：支持通过 `save_memory` 工具、手动创建或对话中识别后一键保存（`POST /api/cognition/memories/detect` 只识别不写库，`POST /api/cognition/memories/commit` 保存用户确认的内容）沉淀事实、指标口径与偏好，写前自动碰撞去重并标记 `disputed` 冲突，注入上限为 800 tokens。每条回答完成后，界面用轻量模型在后台判断这一轮有没有值得长期记的内容（每轮多一次轻量模型调用）：有才在回答下方显示大脑图标，悬停可看要记的内容，点击保存。识别接口返回 `outcome`：`found` / `nothing_to_save` / `parse_failed`（模型输出为空或无法解析，服务端自动重试一次）。「请记住…」「以后按…」这类请求由路由层确定性升到 Native，避免 Direct 只口头答应却没保存。
-- **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与词典 > 人设与准则」人工批准后生效。
-- **Taste（品味规范与飞轮）**：覆盖 `writing` / `charts` / `html_ui` / `slides` 四个维度，支持从 A/B 对比偏好自动提炼规则（提示词带上已启用规范、要求只提炼新偏好；落库前再与已启用规范做字符二元组相似度去重，近乎复述的不新增，接口返回 `skipped`），并注入 DAG 终审节点与 G-UI 桌面设计器质检闭环。稳定提示头最多带 8 条 Taste 规范，超过时手写 / 内置规范优先于 A/B 自动提炼的，同一维度最多 3 条，剩余名额再按权重补满（避免自动提炼的同类规则把内置规范挤出头部）；终审质检仍用全部已启用规范；设置页「输出品味」会标出哪些已生效的规范没进头部。
+- **Soul（宪章与提案审批）**：作为 System Prompt 稳定前缀固定注入，禁止静默修改，需经 `propose_soul_update` 提交提案并在「设置 > 记忆与偏好 > 人设与准则」人工批准后生效。
+- **输出品味**　在「系统设置 → 记忆与偏好 → 输出品味 → 写作」完成六题，提交即生效。可回看原稿、单项修改、停用或重新校准。默认只发送写作指令，按需开启匹配样稿。补充规范和日常 A/B 候选在下方管理，候选需人工复核适用条件与反例。详见[系统设计](docs/TASTE_SYSTEM_DESIGN.md)和[写作约定](docs/TASTE_WRITING_CONTRACT.md#8-四项架构决定)。
 
 ## 系统架构概览
 
@@ -314,9 +322,11 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 ├── server.ts                  # Express 入口、监听端口解析、鉴权门挂载与 Vite 中间件
 ├── server/
 │   ├── appRoutes.ts           # API 路由与重型依赖异步注册入口（避免阻塞冷启动）
+│   ├── operationsBrief.ts     # 普通会话制造运营短简报
 │   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
 │   ├── thinking.ts            # 模型 Thinking 能力声明匹配、降级与推理内容回传规则
 │   ├── auth.ts                # 单用户登录门与监听主机安全检查
+│   ├── writingStyle.ts        # 写作维度筛选和预算
 │   ├── cognition.ts           # Memory / Soul / Taste 认知持久化、碰撞裁决与对比提炼
 │   ├── cognitionIntent.ts     # 「记住 / 调整身份」类请求的意图规则（路由与工具门控共用）
 │   ├── judge.ts               # A/B 对比评测模型与数字/证据机检打分
@@ -378,6 +388,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │   ├── artifactLinks.ts       # 回复正文里下载链接的真实性校验
 │   ├── editorialDeck.ts       # PPTX 版式生成
 │   ├── editorialImages.ts     # PPTX 图片与 SVG 备用图处理
+│   ├── pptxLimits.ts          # PPTX 工具和渲染器共用的版式容量
 │   ├── pptxRequest.ts         # PPTX 页数、品牌与原稿页要求识别
 │   ├── pptxPdfSources.ts      # 从选定 PDF 页提取指标与 Logo
 │   ├── svgRules.ts            # 概念图选图与画法规则（注入技能与系统提示）
@@ -425,7 +436,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── ArtifactCard.tsx             # 产物卡片、会话右侧栏预览、新窗口打开与全屏
 │       ├── ArtifactHtmlFrame.tsx        # HTML 产物沙箱预览框（页内链接滚动，外部链接新标签页打开）
 │       ├── ContextDrawer.tsx            # 数据表 Schema 备注、文档正文编辑与会话上下文配置
-│       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型 / 路由与执行 / 记忆与词典）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
+│       ├── UnifiedSettingsModal.tsx     # 设置弹窗（模型 / 路由与执行 / 记忆与偏好）以及全页「资产与能力」（可做的分析 / 业务连接 / 技能 / 工作流）
 │       ├── AnalysisCatalogPanel.tsx     # 资产中心的可做的分析：按已接入数据核对过的桌面建议，加上可在会话里直接运行的分析；按业务域搜索
 │       ├── KnowledgePanel.tsx           # 资产中心的知识与规则
 │       ├── KnowledgeCandidates.tsx      # 资产中心的知识候选：整理会话，FDE 确认、忽略和导出
@@ -436,6 +447,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 │       ├── WorkflowTemplatePanel.tsx    # 资产中心的可审核工作流：提取候选、试跑、发布、派生和运行
 │       ├── ReplyActions.tsx             # 回答下方的大脑（记忆）与灯泡（推荐追问）
 │       ├── useReplyMemory.ts            # 回答完成后识别记忆与保存
+│       ├── WritingCalibrationPanel.tsx # 六维校准和回放
 │       ├── CognitionSettingsPanel.tsx   # 业务记忆 / 人设与准则 / 输出品味管理面板
 │       ├── GlossaryPanel.tsx            # 会议转写词典与客户词表管理面板
 │       ├── WorldSettingsPanel.tsx       # 外部世界与业务域管理面板（统一探测接入、按域组织、折叠能力开关与高级诊断）
@@ -465,6 +477,8 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
     ├── DEPLOYMENT_STEPS.md                # 线上部署步骤：与 MOM-MCP 配套更新、备份、验证和回滚
     ├── DEPLOYMENT_TEST_CHECKLIST.md       # 部署验收待测试清单（开发环境无法验证的项）
     ├── DIRECT_FIRST_ARCHITECTURE.md       # Direct-first 三级执行架构实现说明
+    ├── TASTE_SYSTEM_DESIGN.md          # Taste 系统设计
+    ├── TASTE_WRITING_CONTRACT.md       # 写作画像对接与验收
     ├── DESIGN_ARCHITECTURE.md             # 完整设计思路与架构演化文档（含 Memory / Soul / Taste 体系）
     ├── DESKTOP_LAYOUT_SPEC.md             # 声明式桌面设计草案（尚未实现）
     ├── FRONTEND_UPGRADE.md                # v1.1 前端升级设计提案
@@ -487,7 +501,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - `.agentpod_knowledge_candidates.json`：从会话提取的知识候选、用户原话和整理进度，未加密。可用 `AGENTPOD_KNOWLEDGE_CANDIDATES_FILE` 指定路径。删除会话不会删掉已提取的候选和其中的原话
 - `.agentpod_metric_checks.json`：指标口径核对记录，含指标名称、客户定义、核对人和核对时的字段说明，不含试读到的数据，未加密。可用 `AGENTPOD_METRIC_CHECKS_FILE` 指定路径
 - `.agentpod_workflow_templates.json`：可审核工作流模板和运行记录。可用 `AGENTPOD_WORKFLOW_FILE` 指定路径。当班核查默认使用本机假源样例
-- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据。文件存在但读不出来（损坏、结构不对、无读权限）时，认知写入全部拒绝、原文件保持不动；对话照常使用默认准则，设置页「记忆与词典」显示原因。修复或移走文件后无需重启。保存失败时报错，内存里的数据不变
+- `.agentpod_cognition.json`：Memory / Soul / Taste 认知数据。文件存在但读不出来（损坏、结构不对、无读权限）时，认知写入全部拒绝、原文件保持不动；对话照常使用默认准则，设置页「记忆与偏好」显示原因。修复或移走文件后无需重启。保存失败时报错，内存里的数据不变
 - `.agentpod_glossaries.json`：会议转写词典（全局与客户专属词表）。损坏时会议转写不做标注，设置页显示原因
 - `.agentpod_runtime_keys.json`：UI 中保存的外部模型与 Tavily 密钥（明文，权限 0600）
 - `.agentpod_auth.json`：未显式配置 `AGENTPOD_SESSION_SECRET` 时自动生成的会话签名密钥（权限 0600）
@@ -525,7 +539,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 - **World 与数据缺口**：`GET /api/world/overview`、`GET /api/world/model-view`、`POST /api/world/refresh`、`POST /api/world/:worldId/refresh`、`PUT /api/world/:worldId/connection`、`POST /api/world/probe`、`POST /api/world/connect`、`POST /api/world/mcp/discover`、`PUT /api/world/:worldId/operations/:opId`、`POST /api/world/:worldId/acknowledge-source`、`PUT /api/world/:worldId/single-line`（`{line}` 确认 / `{line:null}` 撤销，受部署锁约束）、`POST /api/world/:worldId/test`、`GET /api/world/call-metrics`、`GET /api/world/shift-window`、`GET /api/gaps`、`GET /api/gaps/export`、`PATCH /api/gaps/:id`
 - **数据、文档与产物**：`POST /api/workbook/upload`、`POST /api/workbook/sample`、`POST /api/sql/query`、`POST /api/document/upload`、`GET/PUT /api/document/:id`、`POST /api/document/status`（传 `docIds`、`workbookId`，返回服务端已失效的 `missing`；`/api/chat/stream` 遇到失效附件返回 409）、`POST /api/document/manual`、`POST /api/upload/raw`、`GET /api/artifacts/:id/download`
 - **任务与会话（Direct-first）**：`GET /api/tasks`、`GET /api/tasks/:id`、`GET /api/tasks/:id/stream?after=`、`POST /api/tasks/:id/cancel|retry|approval`、`GET /api/conversations/:id`、`GET /api/routing/stats|log`（明细可用 `?traceId=...` 查询）、`GET /api/routing/report`、`GET /api/routing/export`、`POST /api/routing/feedback`
-- **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是稳定提示头里实际会带的 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」；数据文件读不出来时多带 `loadError`，写接口报错）、`POST /api/cognition/memories`、`PATCH/DELETE /api/cognition/memories/:id`、`POST /api/cognition/memories/:id/resolve`、`POST /api/cognition/memories/detect|commit`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST /api/cognition/taste`、`PATCH/DELETE /api/cognition/taste/:id`、`POST /api/cognition/taste/from-compare`、`POST /api/meeting/preprocess`、`GET /api/meeting/glossary`、`POST /api/meeting/glossary/entries`、`PATCH/DELETE /api/meeting/glossary/entries/:id`、`POST /api/meeting/glossary/entries/:id/confirm|move`、`POST /api/meeting/glossary/customers`、`PATCH/DELETE /api/meeting/glossary/customers/:id`
+- **认知与会议词典**：`GET /api/cognition`（返回里的 `headerTasteRuleIds` 是未应用任务条件前的全局 Taste 规范 id，顺序与头部一致；设置页据此给没进头部的规范标「未进提示头」；数据文件读不出来时多带 `loadError`，写接口报错）、`POST /api/cognition/memories`、`PATCH/DELETE /api/cognition/memories/:id`、`POST /api/cognition/memories/:id/resolve`、`POST /api/cognition/memories/detect|commit`、`PUT /api/cognition/soul`、`POST /api/cognition/soul/proposals/:id/decide`、`POST /api/cognition/taste`、`PATCH/DELETE /api/cognition/taste/:id`、`POST /api/cognition/taste/from-compare`、`POST /api/cognition/taste/candidates/:id/decide`、`GET /api/cognition/writing-style`、`POST /api/cognition/writing-style`、`POST /api/meeting/preprocess`、`GET /api/meeting/glossary`、`POST /api/meeting/glossary/entries`、`PATCH/DELETE /api/meeting/glossary/entries/:id`、`POST /api/meeting/glossary/entries/:id/confirm|move`、`POST /api/meeting/glossary/customers`、`PATCH/DELETE /api/meeting/glossary/customers/:id`
 - **模型网关、DAG、技能与工具**：`GET /api/gateway/providers`、`POST /api/gateway/thinking`、`POST /api/gateway/keys`、`GET/POST /api/dags`、`PUT/PATCH/DELETE /api/dags/:id`、`POST /api/dags/dedupe`、`GET/PUT /api/workspace/prefs`、`GET /api/skills`、`PUT/PATCH/DELETE /api/skills/:id`、`POST /api/skills/install|import-sh|create-and-test|dedupe`、`GET /api/tools`、`PUT/PATCH/DELETE /api/tools/:id`
 
 ---

@@ -1,3 +1,4 @@
+import { PPTX_ITEM_LIMITS, PPTX_STEP_LIMIT } from './pptxLimits.ts';
 import { quotaExhausted, redactSecrets, upstreamHint } from './publicErrors.ts';
 import { gatewayUsage } from '../src/shared/tokenUsage.ts';
 import { limitMs, type TimeoutSettings } from '../src/shared/executionLimits.ts';
@@ -774,10 +775,12 @@ const PPTX_ZONE = {
   },
   required: ['kind'],
 };
+const pptxCapacity = 'Items per slide: ' + Object.entries(PPTX_ITEM_LIMITS).map(([layout, n]) => layout + '≤' + n).join(', ')
+  + '. Timeline uses items. Visual flow steps≤' + PPTX_STEP_LIMIT + '.';
 const PPTX_SLIDE = {
   type: Type.OBJECT,
   properties: {
-    layout: PPTX_TEXT, title: PPTX_TEXT, eyebrow: PPTX_TEXT, subtitle: PPTX_TEXT, statement: PPTX_TEXT,
+    layout: { ...PPTX_TEXT, description: pptxCapacity }, title: PPTX_TEXT, eyebrow: PPTX_TEXT, subtitle: PPTX_TEXT, statement: PPTX_TEXT,
     quote: PPTX_TEXT, notes: PPTX_TEXT,
     tags: { type: Type.ARRAY, items: PPTX_TEXT },
     highlight: { type: Type.ARRAY, items: PPTX_TEXT },
@@ -872,6 +875,17 @@ export const DIAGRAM_SCHEMA = {
     }, required: ['from', 'to'] } },
   },
 };
+
+function briefDeclaration(hint: string): FunctionDeclaration {
+  const params = CREATE_ARTIFACT_DECLARATION.parameters!;
+  return { ...CREATE_ARTIFACT_DECLARATION, parameters: { ...params, properties: { ...params.properties,
+    brief: {
+      type: Type.OBJECT,
+      description: '现场短简报优先只填 brief，替代 content/deck/sectionsJson。按用户顺序写主句、关键限制、下一步（建议须标明）。系统已排入：' + hint,
+      properties: { lead: PPTX_TEXT, limit: PPTX_TEXT, action: PPTX_TEXT }, required: ['lead', 'action'],
+    },
+  } } };
+}
 
 export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
   name: 'create_artifact',
@@ -1438,6 +1452,7 @@ const modelFirstByteMs = (values?: TimeoutSettings): number => envMs('AGENTPOD_M
 const modelIdleMs = (values?: TimeoutSettings): number => envMs('AGENTPOD_MODEL_IDLE_MS', limitMs('idle', values));
 
 interface GatewayInvokeParams {
+  writing?: ReturnType<typeof import('./cognition.ts').writingForCall>;
   timeouts?: TimeoutSettings;
   endpoint: ModelEndpointConfig;
   tier: 'lightweight' | 'escalation';
@@ -1446,6 +1461,7 @@ interface GatewayInvokeParams {
   allowTools?: boolean;
   enabledTools?: SkillToolId[];
   fixedBrandBodyCount?: number;
+  briefHint?: string;
   jsonMode?: boolean;
   /** 取消信号：中止进行中的模型请求（用户点“停止”时不再白白消耗 Token） */
   signal?: AbortSignal;
@@ -1471,15 +1487,18 @@ interface GatewayInvokeParams {
 
 export function invokeGatewayModel(params: GatewayInvokeParams): Promise<GatewayTurnResponse> {
   const { provider, modelId } = params.endpoint;
-  return traceStage('model.call', () => callGatewayModel(params), { provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
+  const { writing } = params;
+  if (writing?.text) params = { ...params, systemInstruction: [params.systemInstruction, writing.text].join('\n\n') };
+  return traceStage('model.call', () => callGatewayModel(params), { ...writing?.trace, provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
       modelId: /^[a-zA-Z0-9_./:@-]{1,160}$/.test(modelId) ? modelId : undefined, tier: params.tier });
 }
 
-export function gatewayDeclarations(enabledTools: SkillToolId[], fixedBrand?: number) {
+export function gatewayDeclarations(enabledTools: SkillToolId[], fixedBrand?: number, briefHint?: string) {
   return fixedBrand
     ? [fixedBrandPptxTool(fixedBrand)]
     : enabledTools
-        .map(tool => tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
+        .map(tool => tool === 'create_artifact' && briefHint ? briefDeclaration(briefHint)
+          : tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
         .filter(Boolean);
 }
 
@@ -1495,7 +1514,7 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
     jsonMode = false,
   } = params;
   const fixedBrand = enabledTools.includes('create_artifact') ? params.fixedBrandBodyCount : undefined;
-  const declarations = gatewayDeclarations(enabledTools, fixedBrand);
+  const declarations = gatewayDeclarations(enabledTools, fixedBrand, params.briefHint);
 
   if (endpoint.provider === 'gemini') {
     const ai = getGeminiClient();

@@ -1,3 +1,4 @@
+import { PPTX_ITEM_LIMITS, PPTX_STEP_LIMIT } from './pptxLimits.ts';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import PptxGenJS from 'pptxgenjs';
@@ -157,7 +158,10 @@ function normalize(value: unknown, title: string, index: number) {
   const headers = Array.isArray(table.headers) ? table.headers.map(textOf) : [];
   const rows = Array.isArray(table.rows) ? table.rows.filter(Array.isArray).map(row => row.map(textOf)) : [];
   const bullets = strings(input.bullets);
-  const items = (Array.isArray(input.items) ? input.items : []).map(itemOf).filter(item => item.label || item.value || item.detail);
+  const items = (Array.isArray(input.items) ? input.items : []).map(itemOf);
+  if (items.some(item => !item.label && !item.value && !item.detail)) {
+    throw new Error(`第 ${index + 1} 页有空白项目，请提供 label、value 或 detail`);
+  }
   const visuals: Visual[] = (Array.isArray(input.visuals) ? input.visuals : []).map(raw => {
     const visual = record(raw);
     return { label: textOf(visual.label), detail: textOf(visual.detail), image: editorialImage(visual.imageData, visual.svg),
@@ -170,12 +174,43 @@ function normalize(value: unknown, title: string, index: number) {
   if (input.zoneRows !== undefined && requested !== 'brand_composite') {
     throw new Error(`第 ${index + 1} 页的 zoneRows 只能用于 brand_composite`);
   }
-  const layout: Layout = requested === 'content' ? 'content' : LAYOUTS.find(name => name === requested)
-    ?? (headers.length && !bullets.length ? 'table' : index === 0 && !bullets.length && !headers.length ? 'cover' : 'content');
+  let statement = textOf(input.statement);
+  let subtitle = textOf(input.subtitle);
+  let heading = textOf(input.title);
+  if (!heading || /^第\s*\d+\s*页$/.test(heading)) {
+    heading = statement || subtitle || (!index ? title : '');
+    if (!heading) throw new Error(`第 ${index + 1} 页缺少 title，请提供能说明本页内容的标题`);
+    if (heading === statement) statement = '';
+    if (heading === subtitle) subtitle = '';
+  }
+  // 有项目时不能落到不绘制 items 的封面。混合正文保留表格和要点。
+  let layout: Layout = LAYOUTS.find(name => name === requested) ?? 'content';
+  if (!requested) {
+    if (items.length) layout = 'number_grid';
+    else if (headers.length) layout = bullets.length || statement ? 'content' : 'table';
+    else if (statement) layout = 'viewpoint';
+    else if (!index && !bullets.length) layout = 'cover';
+  }
+  if (layout === 'timeline' && !items.length) items.push(...bullets.splice(0).map(itemOf));
+  if (['number_grid', 'stats', 'data_columns', 'transform_columns', 'compare', 'timeline'].includes(layout)) {
+    if (statement && !subtitle) {
+      subtitle = statement;
+      statement = '';
+    }
+    if (bullets.length || headers.length || statement) layout = 'content';
+  }
+  if (layout === 'content' || layout === 'viewpoint' || layout === 'image_hero') {
+    if (layout === 'content' && statement) {
+      bullets.unshift(statement);
+      statement = '';
+    }
+    for (const item of items) bullets.push([item.group, item.label, item.value, item.detail, item.tag].filter(Boolean).join(' · '));
+    items.length = 0;
+  }
   return {
-    layout, title: textOf(input.title) || (!index ? title : `第 ${index + 1} 页`),
-    subtitle: textOf(input.subtitle), highlight: strings(input.highlight), quote: textOf(input.quote),
-    notes: textOf(input.notes), tags: strings(input.tags), statement: textOf(input.statement),
+    layout, title: heading,
+    subtitle, highlight: strings(input.highlight), quote: textOf(input.quote),
+    notes: textOf(input.notes), tags: strings(input.tags), statement,
     eyebrow: textOf(input.eyebrow),
     zoneRows: layout === 'brand_composite' ? zoneRows(input.zoneRows, index) : [],
     bullets, items, visuals, headers, rows,
@@ -312,7 +347,10 @@ function figure(slide: Slide, visual: Visual, box: Box, theme: Palette, caption 
   if (picture) image(slide, picture, inner, label);
   else {
     rect(slide, inner, theme.pale, LINE, true);
-    if (visual.steps.length) {
+    if (visual.steps.length > PPTX_STEP_LIMIT) {
+      list(slide, visual.steps.map((step, i) => `${i + 1}. ${step}`),
+        { x: inner.x + 0.16, y: inner.y + 0.16, w: inner.w - 0.32, h: inner.h - 0.32 }, theme);
+    } else if (visual.steps.length) {
       flow(slide, visual.steps, { x: inner.x + 0.16, y: inner.y + inner.h / 2 - 0.44, w: inner.w - 0.32, h: 0.88 }, theme);
     } else {
       text(slide, visual.detail || '图片占位', { x: inner.x + 0.15, y: inner.y + 0.15, w: inner.w - 0.3, h: inner.h - 0.3 },
@@ -427,20 +465,29 @@ function body(slide: Slide, page: Page, theme: Palette) {
   }
 }
 
-const ITEM_LIMITS: Partial<Record<Layout, number>> = {
-  compare: 2, compare_visual: 2, stats: 4, data_columns: 4, transform_columns: 4,
-  number_grid: 6, group_cards: 6, flow: 7, formula: 5, timeline: 7,
-};
+const ITEM_LIMITS: Partial<Record<Layout, number>> = PPTX_ITEM_LIMITS;
 
 function preparePages(input: unknown[], title: string): Page[] {
   return input.flatMap((raw, index) => {
     const page = normalize(raw, title, index);
-    if (page.visuals.some(visual => visual.steps.length > 5)) throw new Error(`第 ${index + 1} 页的图片区流程最多容纳五个步骤，请拆页`);
-    const limit = ITEM_LIMITS[page.layout];
+    let limit = ITEM_LIMITS[page.layout];
     if (limit && !page.items.length && page.layout !== 'compare_visual') {
       throw new Error(`第 ${index + 1} 页的 ${page.layout} 版式需要 items`);
     }
-    if (limit && page.items.length > limit) throw new Error(`第 ${index + 1} 页最多容纳 ${limit} 个项目，请拆成多页`);
+    // 纯文字或数字项目可换成网格，不能把公式或图文配对拆散。
+    if (limit && page.items.length > limit && ['compare', 'stats', 'data_columns', 'transform_columns'].includes(page.layout)) {
+      page.layout = 'number_grid';
+      limit = PPTX_ITEM_LIMITS.number_grid;
+    }
+    if (limit && page.items.length > limit && page.layout !== 'number_grid' && page.layout !== 'timeline') {
+      throw new Error(`第 ${index + 1} 页的 ${page.layout} 最多容纳 ${limit} 个项目，请拆成多页`);
+    }
+    if (page.items.length && !limit && page.layout !== 'brand_closing') {
+      throw new Error(`第 ${index + 1} 页的 ${page.layout} 不展示 items，请改用 number_grid`);
+    }
+    if (page.layout === 'number_grid') {
+      for (const item of page.items) if (item.group) item.label = item.group + ' · ' + item.label;
+    }
     if (page.layout === 'group_cards') {
       const groups = new Map<string, number>();
       for (const item of page.items) groups.set(item.group, (groups.get(item.group) ?? 0) + 1);
@@ -451,15 +498,16 @@ function preparePages(input: unknown[], title: string): Page[] {
     if (page.layout === 'brand_closing' && page.items.length > 3) {
       throw new Error(`第 ${index + 1} 页的品牌封底最多容纳三个要点`);
     }
-    const pageRowLimit = 9;
-    if (page.rows.length <= pageRowLimit) return [page];
-    const batches = Array.from({ length: Math.ceil(page.rows.length / pageRowLimit) }, (_, batch) => ({
+    const count = limit ? page.items.length : page.rows.length;
+    const size = limit ?? 9;
+    if (count <= size) return [page];
+    return Array.from({ length: Math.ceil(count / size) }, (_, batch) => ({
       ...page,
       title: batch ? `${page.title}（续）` : page.title,
       notes: batch ? '' : page.notes,
-      rows: page.rows.slice(batch * pageRowLimit, (batch + 1) * pageRowLimit),
+      ...(limit ? { items: page.items.slice(batch * size, (batch + 1) * size) }
+        : { rows: page.rows.slice(batch * size, (batch + 1) * size) }),
     }));
-    return batches;
   });
 }
 
@@ -861,7 +909,7 @@ function renderBrandPage(slide: Slide, page: Page, number: number, theme: Palett
     { color: BRAND_MUTED, fontSize: 9, align: 'right' });
 }
 
-export async function buildEditorialDeck(title: string, input: unknown, fallbackSlides: EditorialSlideInput[], request?: PptxRequest) {
+export async function buildEditorialDeck(title: string, input: unknown, fallbackSlides: EditorialSlideInput[], request?: PptxRequest, shares?: number[]) {
   const config = record(input);
   const source = Array.isArray(input) ? input : Array.isArray(config.slides) ? config.slides : [];
   const pages = preparePages(source.length ? source : fallbackSlides, title);
@@ -906,8 +954,19 @@ export async function buildEditorialDeck(title: string, input: unknown, fallback
       text(slide, page.subtitle, { x: LEFT, y: 1.48, w: WIDTH, h: 0.33 }, { fontFace: SERIF, color: theme.accent, fontSize: 14 });
       rule(slide, LEFT, 1.91, W - LEFT, 1.91, true);
       body(slide, page, theme);
+      if (shares && i === 0) {
+        // 相同的顺序对应上方各栏。原生形状保留可编辑性。
+        let x = LEFT;
+        const colors = [theme.accent, theme.highlight, '94A9BC', '586B80'];
+        shares.forEach((share, n) => {
+          const w = WIDTH * share;
+          if (w > 0) rect(slide, { x, y: 5.67, w, h: 0.39 }, colors[n]);
+          x += w;
+        });
+      }
       rule(slide, LEFT, 6.74, W - LEFT, 6.74, true);
-      text(slide, page.quote, { x: LEFT, y: 6.87, w: WIDTH - 1, h: 0.26 }, { color: MUTED, fontSize: 10 });
+      text(slide, page.quote, { x: LEFT, y: shares ? 6.85 : 6.87, w: WIDTH - 1, h: shares ? 0.45 : 0.26 },
+        { color: shares ? theme.accent : MUTED, fontSize: shares ? 18 : 10 });
       text(slide, String(i + 1).padStart(2, '0'), { x: W - LEFT - 0.75, y: 6.87, w: 0.75, h: 0.26 }, { color: MUTED, fontSize: 10, align: 'right' });
     }
     if (logo && !branded) image(slide, logo, { x: W - LEFT - 1.34, y: 0.12, w: 1.34, h: 0.34 }, '品牌标志');

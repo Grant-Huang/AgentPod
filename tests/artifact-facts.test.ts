@@ -1,0 +1,359 @@
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import JSZip from 'jszip';
+import { pptxToolInput } from '../server/pptxRequest.ts';
+import { parseInlineSvgsArg } from '../server/svgSanitize.ts';
+import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
+import { checkArtifactFacts } from '../server/exec/artifactFacts.ts';
+import { runCreateArtifactCall } from '../server/harness/contentTools.ts';
+import type { GatewayTurnMessage } from '../server/gateway.ts';
+import type { StreamEvent } from '../src/shared/types.ts';
+
+const delivery = '写交付月报。计划交付200单，按期180单，其余延期。客户按期率要求至少95%。';
+const loss = '制作停机损失简报。A线换型25分钟、待料15分钟、设备故障60分钟。B线未上报。';
+const shift = '做班前会简报。计划1000件，当前完成800件，其中合格760件，待判40件，班次尚未结束。';
+const handover = '端子拉力复测未完成，暂缓放行。王宁周三复测，合格且质量主管签字后方可放行。';
+const check = (prompt: string, text: string) => checkArtifactFacts({ prompt, docs: [] }, text, false);
+
+test('目标和实际值不能互相作证，换数字仍按当前任务重算', () => {
+  assert.throws(() => check(delivery, '按期率95%，达标。'), /90%/);
+  assert.throws(() => check(delivery, '按期率90%，达标。'), /未达标/);
+  assert.throws(() => check(delivery, '低于目标4个百分点。'), /5个百分点/);
+  assert.throws(() => check(delivery, '延期10单。'), /20单/);
+  assert.deepEqual(check(delivery, '目标按期率95%，实际按期率90%，未达标。延期20单，低于目标5个百分点。'), []);
+  assert.throws(() => check('计划300台，完成200台。', '完成率66.6%'), /66.7%/);
+  assert.deepEqual(check('计划300台，完成200台。', '完成率66.67%'), []);
+  for (const prompt of ['计划0件，完成3件','计划100单，完成20件','计划40件，完成10件。计划50件，完成30件。'])
+    assert.deepEqual(check(prompt, '完成率60%'), []);
+});
+
+test('没有证据的数字和可能漏掉的条件提示核对，不自动重写', () => {
+  assert.match(check(delivery, '受供应商影响，涉及35单。').join(), /35/);
+  assert.match(check(handover, '端子拉力复测未完成。合格后方可放行。').join(), /质量主管签字/);
+  assert.match(check(shift, '完成率80%，合格率95%。').join(), /待判40件/);
+  assert.deepEqual(checkArtifactFacts({ prompt: delivery, docs: [], external: true }, '按期率99%', false), []);
+});
+
+for (const format of ['markdown','html','docx','pptx'] as const) {
+  test(format + ' 按实际文件内容校验，报错后可用同一工具重试', async () => {
+    const prompt = format === 'html' ? loss : format === 'pptx' ? shift : delivery;
+    const make = (bad: boolean) => {
+      const body = format === 'html'
+        ? '<style>.x{width:30%}</style><p>A线停机100分钟，B线未上报。</p><svg><text>设备故障占' + (bad ? '50' : '60') + '%</text></svg>'
+        : format === 'pptx' ? '完成率80%，合格率' + (bad ? '76' : '95') + '%。待判40件，班次尚未结束。'
+        : '按期率' + (bad ? '95' : '90') + '%，未达标。';
+      return createArtifactFile({ title: '班报', format, factSource: { prompt, docs: [] },
+        content: ['html','markdown'].includes(format) ? body : '无错误的备用正文',
+        sectionsJson: JSON.stringify([{ heading: '进度', paragraphs: [body] }]),
+        slidesJson: { slides: [{ title: '进度', bullets: [body] }] } });
+    };
+    await assert.rejects(make(true), /文件事实核对未通过/);
+    const file = await make(false);
+    assert.deepEqual(file.warnings ?? [], []);
+    const { buffer } = getStoredArtifact(file.artifactId)!;
+    if (format === 'docx' || format === 'pptx') {
+      const zip = await JSZip.loadAsync(buffer);
+      const xml = await Promise.all(zip.file(/^(word\/document|ppt\/slides\/slide\d+)\.xml$/).map(f => f.async('text')));
+      assert.match(xml.join('').replace(/<[^>]*>/g, ''), format === 'pptx' ? /合格率95%/ : /按期率90%/);
+    } else assert.match(buffer.toString(), format === 'html' ? /占60%/ : /按期率90%/);
+  });
+}
+
+test('普通会话拦下错误文件，不发下载卡片或保存问题草稿，返回计算结果供原流程重试', async () => {
+  const events: StreamEvent[] = [], conversation: GatewayTurnMessage[] = [], drafts: string[] = [];
+  const run = (content: string) => runCreateArtifactCall({
+    stepCount: 1, conversation, emit: e => events.push(e), call: { id: '1', name: 'create_artifact', args: { format: 'md', content } },
+    params: { saveDraft: text => drafts.push(text) }, output: 'markdown', outputs: ['markdown'], pptxRequest: undefined,
+    factSource: { prompt: delivery, docs: [] },
+  });
+  assert.equal((await run('按期率95%')).emittedArtifact, false);
+  assert.match(JSON.stringify(conversation[0].toolResult), /90%/);
+  assert.equal(events.some(e => e.type === 'artifact'), false);
+  assert.deepEqual(drafts, []);
+  assert.ok((await run('按期率90%，未达标。')).emittedArtifact);
+  assert.equal(drafts.length, 1);
+});
+
+test('放行前置条件不等于批准，缺报也不能按零解释', async () => {
+  const source = { prompt: handover, docs: [] };
+  const word = (text: string) => createArtifactFile({ format: 'docx', title: '线束交接', factSource: source,
+    sectionsJson: JSON.stringify([{ paragraphs: [text] }]) });
+  await assert.rejects(word('端子拉力复测未完成，已放行。'), /暂缓放行/);
+  const incomplete = await word('端子拉力复测未完成，暂缓放行。合格后可放行。');
+  assert.match(incomplete.warnings?.join() ?? '', /质量主管签字/);
+  assert.equal((await word(handover)).warnings, undefined);
+  assert.match(check(loss, 'A线停机100分钟。B线停机0分钟。').join(), /未上报/);
+});
+
+test('范围不清时不硬算，明确的同一组时长按精度复核', () => {
+  assert.throws(() => check(loss, 'A线合计90分钟'), /100分钟/);
+  assert.throws(() => check(loss, 'A线换型20分钟'), /25分钟/);
+  assert.doesNotThrow(() => check('停机情况。A线换型25分钟、B线故障15分钟。', 'A线停机25分钟。'));
+  assert.doesNotThrow(() => check('停机情况。换型10分钟、待料20分钟、合计30分钟。', '停机30分钟。'));
+  assert.deepEqual(check('生产停机。换型0.1分钟、待料0.2分钟。', '合计0.3分钟。'), []);
+});
+
+test('附件的数量和引文沿用资料校验，HTML 样式、脚本不算正文，资料口径优先', () => {
+  const fullText = '第二班按期率为98%。';
+  const doc = { docId: 'd', fileName: '交付.txt', fileType: 'txt' as const, uploadedAt: '',
+    fullText, excerpt: fullText, sizeBytes: fullText.length, charCount: fullText.length };
+  const source = { prompt: delivery, docs: [doc] };
+  assert.deepEqual(checkArtifactFacts(source, '<style>.c{width:42%}</style><script>let x=123</script><p>按期率98%</p>', true), []);
+  assert.match(checkArtifactFacts(source, '分为五层\n- 甲\n- 乙\n\n按期率87%', false).join(), /实际列了 2 项.*87%/);
+});
+
+test('离线回放真实模型的三份交付月报，保留正确稿，拦截两份误判达标的稿件', () => {
+  const rows = readFileSync(new URL('../docs/evidence/writing-qwen3.jsonl', import.meta.url), 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line)).filter(row => row.query.includes('按期率'));
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    if (row.limit === 0) assert.deepEqual(check(row.query, row.output), []);
+    else assert.throws(() => check(row.query, row.output), /尚未达标/);
+  }
+  assert.deepEqual(check('A线计划300件，B线完成100件。', 'B线完成率50%。'), []);
+});
+
+test('Native 普通会话通过原工具反馈纠错，最终只交付修订后的文件', async () => {
+  const { createServer } = await import('node:http');
+  const { runHarnessSession } = await import('../server/harness.ts');
+  const events: StreamEvent[] = [];
+  const calls: string[] = [];
+  const endpoint = createServer((req, res) => {
+    if (req.method !== 'POST') { res.writeHead(404).end(); return; }
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      calls.push(body);
+      const args = { format: 'markdown', title: '交付', content: calls.length === 1 ? '按期率95%，达标。' : '按期率90%，未达标。' };
+      const message = calls.length > 2 ? { content: '文件已生成' } : { content: '', tool_calls: [{
+        id: 'attempt_' + calls.length, type: 'function', function: { name: 'create_artifact', arguments: JSON.stringify(args) },
+      }] };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message }] }));
+    });
+  });
+  await new Promise<void>(resolve => endpoint.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = endpoint.address();
+    assert.ok(address && typeof address !== 'string');
+    const model = { provider: 'local' as const, modelId: 'fixture', baseUrl: 'http://127.0.0.1:' + address.port + '/v1' };
+    await runHarnessSession({ prompt: delivery + '生成可下载的 Markdown 文件。', history: [], enterpriseAssets: 'none',
+      settings: { lightweight: model, escalation: model, maxSteps: 5, sqlErrorThreshold: 2, autoEscalate: false },
+      emit: ev => events.push(ev) });
+    assert.match(calls[1], /按期率应为90%/);
+    const files = events.filter(e => e.type === 'artifact');
+    assert.equal(files.length, 1);
+    assert.equal(files[0].artifact.previewContent, '按期率90%，未达标。');
+  } finally {
+    endpoint.closeAllConnections();
+    endpoint.close();
+  }
+});
+
+// #451 证据提交 d55e74be：13 份原始工具参数、两份原始 PPTX 及验收题，离线回放。
+const evidence = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451.zip', import.meta.url)));
+const tasks = JSON.parse(await evidence.file('tasks.json')!.async('text'));
+for (const draft of evidence.file(/^(on|off)-.*\.json$/)) {
+  test('#451 不误退 ' + draft.name, async () => {
+    const args = JSON.parse(await draft.async('text'));
+    const prompt = tasks[args.format];
+    assert.ok(prompt);
+    const file = await createArtifactFile({ ...args, factSource: { prompt, docs: [] },
+      svgs: parseInlineSvgsArg(args.svgs), slidesJson: pptxToolInput(args) });
+    assert.ok(file.artifactId);
+  });
+}
+
+for (const [arm, reason] of [['开', /分母/], ['关', /95%/]] as const) {
+  test('#451 画像' + arm + '，回读原件第 3 页的合格率卡片，经生成入口阻断', async () => {
+    const zip = await JSZip.loadAsync(await evidence.file('PPTX-画像' + arm + '.pptx')!.async('nodebuffer'));
+    const xml = await zip.file('ppt/slides/slide3.xml')!.async('text');
+    const shapes = [...xml.matchAll(/<p:sp>.*?<\/p:sp>/gs)].map(m => m[0].replace(/<[^>]*>/g, '').trim()).filter(Boolean);
+    const i = shapes.findIndex(s => s.startsWith(arm === '开' ? '合格率（按完成量）' : '合格率（最坏情形）'));
+    assert.ok(i > 0);
+    const [label, value, detail] = shapes.slice(i, i + 3);
+    const make = (v: string, d: string) => createArtifactFile({ format: 'pptx', title: '班前会', factSource: { prompt: tasks.pptx, docs: [] },
+      slidesJson: { slides: [{ title: shapes[0], layout: 'stats', items: [{ label, value: v, detail: d }] }] } });
+    await assert.rejects(make(value, detail), reason);
+    await make('95%', detail.replace('不计入分母', '计入分母'));
+  });
+}
+
+test('不同数量和单位按当前批次重算，分母与说明不跨行，不推断其他批次', () => {
+  const batch = 'A线计划90台，完成60台，其中合格45台，待判15台。';
+  assert.throws(() => check(batch, '合格率（最坏情形）为65%'), /75%/);
+  assert.throws(() => check(batch, '合格率上限90%'), /100%/);
+  assert.throws(() => check(batch, '合格率70%'), /75%～100%/);
+  assert.doesNotThrow(() => check(batch, '若待判全部合格，合格率100%'));
+  assert.throws(() => check(batch, '合格率75%，45/60，待判不计入分母'), /已含待判15台/);
+  for (const text of ['合格率下限75%，合格率上限100%', '合格率（已判）100%，45/45，待判不计入分母',
+    '合格率75%，45/60\n其他算法：待判不计入分母', 'B线合格率下限60%', '未完成30台，不合格率0%'])
+    assert.doesNotThrow(() => check(batch, text));
+  for (const input of ['待判12台', '待判15件', 'B线待判15台', '待判15台，待判20台'])
+    assert.doesNotThrow(() => check(batch.replace('待判15台', input), '合格率下限50%'));
+  assert.throws(() => check(handover, '本批次已放行。'), /暂缓放行/);
+  assert.doesNotThrow(() => check(handover, '本批次暂缓放行，避免与已放行物料混放。'));
+  assert.throws(() => check(delivery, '按期率90%\n达标\n'), /尚未达标/);
+});
+
+test('#451 Native 现场短稿从工具声明到下载原件保留判断、限制和行动', async () => {
+  const { createServer } = await import('node:http');
+  const { runHarnessSession } = await import('../server/harness.ts');
+  const cases = [
+    { format: 'markdown', prompt: delivery + '生成 MD 文件。', lead: '本月未达标', action: '建议逐单核对延期原因', expected: /90%.*95%.*未达标/ },
+    { format: 'html', prompt: tasks.html, lead: '设备故障占 A 线停机时间的 60%', action: '建议补报 <B> 线记录', expected: /B线未上报.*设备故障.*60 分钟.*&lt;B&gt;.*<details>/s },
+    { format: 'docx', prompt: tasks.docx, lead: '端子拉力复测未完成', limit: '暂缓放行', action: '王宁周三复测', expected: /复测未完成.*暂缓放行.*合格且质量主管签字后方可放行.*王宁/s },
+    { format: 'pptx', prompt: tasks.pptx, lead: '剩余计划量 200 件', action: '建议明确判定时间', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间/s },
+  ];
+  let current = cases[0];
+  const calls: string[] = [];
+  const endpoint = createServer((req, res) => {
+    if (req.method !== 'POST') { res.writeHead(404).end(); return; }
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      const { format, lead, limit, action } = current;
+      calls.push(body);
+      const message = calls.length > 1 ? { content: '已生成' } : { content: '', tool_calls: [{
+        id: 'brief', type: 'function', function: { name: 'create_artifact',
+          arguments: JSON.stringify({ format, title: '现场简报', brief: { lead, limit, action } }) },
+      }] };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message }] }));
+    });
+  });
+  await new Promise<void>(resolve => endpoint.listen(0, '127.0.0.1', resolve));
+  try {
+    const addr = endpoint.address();
+    assert.ok(addr && typeof addr !== 'string');
+    const model = { provider: 'local' as const, modelId: 'fixture', baseUrl: 'http://127.0.0.1:' + addr.port + '/v1' };
+    for (current of cases) {
+      calls.length = 0;
+      const events: StreamEvent[] = [];
+      await runHarnessSession({ prompt: current.prompt, history: [], enterpriseAssets: 'none',
+        settings: { lightweight: model, escalation: model, maxSteps: 3, sqlErrorThreshold: 2, autoEscalate: false },
+        emit: ev => events.push(ev) });
+      assert.ok(calls[0].includes('"brief":{'), current.format);
+      const artifact = events.find(e => e.type === 'artifact')?.artifact;
+      assert.ok(artifact, JSON.stringify(events.filter(e => e.type === 'tool_result')));
+      const { buffer } = getStoredArtifact(artifact.artifactId)!;
+      let body = buffer.toString();
+      if (current.format.endsWith('x')) {
+        const zip = await JSZip.loadAsync(buffer);
+        body = await zip.file(current.format === 'docx' ? 'word/document.xml' : 'ppt/slides/slide1.xml')!.async('text');
+        if (current.format === 'pptx') {
+          assert.equal(zip.file(/^ppt\/slides\/slide\d+\.xml$/).length, 1);
+          // 可编辑的构成条以计划量为分母，待判不在已完成外重复累加。
+          const widths = [...body.matchAll(/<a:ext cx="(\d+)" cy="356616"/g)].map(m => Number(m[1]));
+          const total = widths.reduce((sum, width) => sum + width, 0);
+          assert.deepEqual(widths.map(w => Math.round(w * 100 / total)), [76, 4, 20]);
+        }
+        body = body.replace(/<[^>]+>/g, '');
+      }
+      assert.match(body, current.expected);
+      if (current.format === 'html') assert.doesNotMatch(body, /<table|<script/);
+    }
+  } finally {
+    endpoint.closeAllConnections();
+    endpoint.close();
+  }
+});
+
+test('用户指定图、表、明细、品牌或页数及使用外部资料时保留完整交付', async () => {
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  const source = { prompt: shift, docs: [] };
+  for (const instruction of ['明细不要折叠', '附表格', '绘制饼图', '不要图示', '不要图表'])
+    assert.equal(operationsBrief({ ...source, prompt: shift + instruction }, 'pptx'), undefined, instruction);
+  assert.equal(operationsBrief({ ...source, external: true }, 'pptx'), undefined);
+  assert.equal(operationsBrief(source, 'pptx', { branded: false, count: 3, sourcePages: [], docs: [], evidence: [] }), undefined);
+  assert.equal(operationsBrief(source, 'pptx', { branded: true, sourcePages: [], docs: [], evidence: [] }), undefined);
+  assert.equal(operationsBrief({ ...source, prompt: shift.replace('40件', '30件') }, 'pptx'), undefined);
+});
+
+// #451 issue-451-evidence-p2 @2011366。保留原始 Office 文件、HTML 和四组退回稿及配图。
+const replay = await JSZip.loadAsync(readFileSync(new URL('./fixtures/451-p2.zip', import.meta.url)));
+for (const file of replay.file(/\.html$/)) {
+  test('#451 P2 分项与总量 ' + file.name, async () => {
+    const svg = replay.file(file.name.replace('.html', '-svg.svg'));
+    const body = (await file.async('text')) + (svg ? await svg.async('text') : '');
+    assert.doesNotThrow(() => checkArtifactFacts({ prompt: tasks.html, docs: [] }, body, true));
+  });
+}
+
+for (const file of replay.file(/\.docx$/)) {
+  test('#451 P2 回放 Word 正文 ' + file.name, async () => {
+    const zip = await JSZip.loadAsync(await file.async('nodebuffer'));
+    const xml = await zip.file('word/document.xml')!.async('text');
+    const [title, stamp, ...paragraphs] = [...xml.matchAll(/<w:p[ >].*?<\/w:p>/gs)]
+      .map(m => m[0].replace(/<[^>]*>/g, ''));
+    assert.match(stamp, /^生成时间/);
+    const make = createArtifactFile({ format: 'docx', title, content: paragraphs.join('\n'),
+      factSource: { prompt: tasks.docx, docs: [] } });
+    if (/^DOCX-(off-r1|on-r[23])\.docx$/.test(file.name)) await assert.rejects(make, /正文/);
+    else assert.ok((await make).artifactId);
+  });
+}
+
+for (const file of replay.file(/\.pptx$/)) {
+  test('#451 P2 逐页核对 ' + file.name, async () => {
+    const zip = await JSZip.loadAsync(await file.async('nodebuffer'));
+    const pages = await Promise.all(zip.file(/^ppt\/slides\/slide\d+\.xml$/).map(async slide =>
+      [...(await slide.async('text')).matchAll(/<p:sp>.*?<\/p:sp>/gs)]
+        .map(m => m[0].replace(/<[^>]*>/g, '')).join('\n')));
+    const run = () => check(tasks.pptx, pages.join('\n'));
+    if (/off-r[13]/.test(file.name)) assert.doesNotThrow(run);
+    else assert.throws(run, /合格率/);
+  });
+}
+
+test('分项按来源名称匹配，保留总量校验，不把未知分项或另一产线当成合计', () => {
+  const source = '停机情况。A线检修12分钟、计划检修18分钟。';
+  assert.doesNotThrow(() => check(source, '计划检修停机18分钟。检修停机12分钟。B线检修停机2分钟。局部停机3分钟。'));
+  assert.throws(() => check(source, 'A线计划检修停机12分钟'), /18分钟/);
+  assert.throws(() => check(source, 'A线停机合计12分钟'), /30分钟/);
+  assert.throws(() => check(source, 'A线停机18分钟'), /30分钟/);
+});
+
+test('同一来源跨页复核，明确不同范围的预测、计划占比和别线公式不套用当前完成量', async () => {
+  const make = (claim: string) => createArtifactFile({ format: 'pptx', title: '进度',
+    factSource: { prompt: 'A线计划90台，完成60台，其中合格45台，待判15台。', docs: [] },
+    slidesJson: { slides: [{ title: '当前', bullets: ['已完成中合格率75%'] }, { title: '判断', bullets: [claim] }] } });
+  await assert.rejects(make('合格率从75%降至50%'), /75%/);
+  await assert.rejects(make('合格率（45÷90）'), /分母/);
+  await make('占计划50%（45/90）。B线合格率50%（45/90）。预计班末合格率降至50%。');
+});
+
+test('DOCX 按渲染分支检查，无正文不能用备用文字蒙混，短句与数据表均可交付', async () => {
+  const make = (section: object) => createArtifactFile({ format: 'docx', title: '交接',
+    content: '备用正文', sectionsJson: JSON.stringify([section]) });
+  await assert.rejects(make({ heading: '交接', paragraphs: [' ', '交接'] }), /正文/);
+  await make({ bullets: ['暂缓放行'] });
+  await make({ table: { headers: ['余量'], rows: [['0']] } });
+});
+
+test('情景省略只在同项恢复，计划分母与已判分母独立', () => {
+  const batch = 'A线计划90台，完成60台，其中合格45台，待判15台。';
+  const pair = '若全部合格：合格率100%；若全部不合格：50%';
+  assert.throws(() => check(batch, 'A线' + pair), /75%/);
+  assert.doesNotThrow(() => check(batch, 'B线' + pair));
+  assert.doesNotThrow(() => check(batch, pair.replace('；', '\n')));
+  assert.doesNotThrow(() => check(batch, '已判合格率100%（45/45）。合格率75%，占计划50%（45/90）。'));
+  assert.doesNotThrow(() => check(batch, '合格率75%（45/60）\n计划占比50%（45/90）'));
+});
+
+test('普通会话空 Word 不登记、不发卡片，原工具可补正文重试', async () => {
+  const events: StreamEvent[] = [], conversation: GatewayTurnMessage[] = [];
+  const title = '线束试制交接纪要';
+  const run = (content: string) => runCreateArtifactCall({
+    stepCount: 1, conversation, emit: e => events.push(e),
+    call: { id: 'word', name: 'create_artifact', args: { format: 'docx', title, content } },
+    params: {}, output: 'word', outputs: ['word'], pptxRequest: undefined,
+    factSource: { prompt: tasks.docx, docs: [] },
+  });
+  assert.equal((await run('')).emittedArtifact, false);
+  assert.equal((await run('# ' + title)).emittedArtifact, false);
+  assert.equal(events.some(e => e.type === 'artifact'), false);
+  assert.match(JSON.stringify(conversation[0].toolResult), /正文/);
+  assert.ok((await run(handover)).emittedArtifact);
+});

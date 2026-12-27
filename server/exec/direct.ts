@@ -4,7 +4,7 @@
  */
 import type { GatewaySettings, StreamEvent, TableProfile, TokenUsage, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { limitMs } from '../../src/shared/executionLimits.ts';
-import { buildDirectHeader } from '../cognition.ts';
+import { writingForCall, buildDirectHeader } from '../cognition.ts';
 import { type GatewayTurnMessage, invokeGatewayModel } from '../gateway.ts';
 import { DIRECT_SYSTEM_PROMPT, parseDirectProtocol } from './router.ts';
 import type { DirectProtocolResult } from './router.ts';
@@ -52,6 +52,7 @@ export async function runDirect(params: {
   settings: GatewaySettings;
   tables: TableProfile[];
   docs: UploadedDocumentContext[];
+  isolated?: boolean;
   allowRoute: boolean;
   capabilities?: string;
   conflict?: boolean;
@@ -62,7 +63,7 @@ export async function runDirect(params: {
   const { prompt, history, rollingSummary, settings, tables, docs, allowRoute, emit, startedAt } = params;
 
   // 按行取、不在句子中间切开；手写 / 内置规范优先（见 buildDirectHeader）
-  const header = buildDirectHeader(HEADER_CHARS);
+  const header = params.isolated ? '' : buildDirectHeader(HEADER_CHARS, prompt);
   const summarySection = rollingSummary?.trim()
     ? `【更早对话滚动摘要】\n${rollingSummary.trim()}`
     : '';
@@ -78,6 +79,7 @@ export async function runDirect(params: {
 
   const deadline=allowRoute ? AbortSignal.timeout(limitMs('route',settings.timeouts)) : undefined;
   const resp = await invokeGatewayModel({
+    writing: params.isolated ? undefined : writingForCall(prompt, 'direct'),
     endpoint: settings.lightweight,
     timeouts: settings.timeouts,
     tier: 'lightweight',
