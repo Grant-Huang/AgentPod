@@ -3,6 +3,7 @@
  * 模型只提建议，能不能改由这里的代码把关：缝合只动章首章尾各一段，去水只删不加。
  */
 import { countEffectiveWords } from '../dagEngine.ts';
+import { PROCESS } from './grounding.ts';
 import type { OutlineContract } from './outlineContract.ts';
 import { normalizeQuote, toNumber } from './sourceFidelity.ts';
 
@@ -215,8 +216,7 @@ export function stripNotes(s: string): { text: string; notes: string[] } {
   return { text: out, notes };
 }
 
-/** 成稿里交代写作过程的话：读者看不到“给出的段落”，“没有列出”也多半只是没拿到那一段 */
-const PROCESS = /(?:给出|提供)的(?:段落|依据|原文)|所给(?:的)?(?:段落|依据|原文|材料|资料)|此处列全|不做补全|(?:段落|原文|依据|材料[中里])(?:中|里)?并?(?:未|没有?)(?:完整|逐一|全部)?(?:提及|提到|列出|列全|给出|标注)/;
+const DANGLING = /怎么|如何|是否|多少|哪[些个种]|什么|谁|^[\s*+-]*(?:关于|对于|至于|虽然|尽管|如果|因为|由于)/;
 const SENTENCE = /[^。！？\n]+[。！？]?/g;
 /** 含写作过程用语的整句；资料原句里本来就这么说的不算 */
 export function processTalk(s: string, sources: string[]): string[] {
@@ -233,7 +233,8 @@ export function dropProcessTalk(section: Section, sources: string[]): string[] {
     let out = s;
     for (const x of processTalk(s, sources)) {
       const cut = Math.max(x.lastIndexOf('，'), x.lastIndexOf('；'));
-      const kept = cut >= 6 && !PROCESS.test(x.slice(0, cut)) ? x.slice(0, cut) + '。' : '';
+      // 剩下的只是疑问或引子时不成句，一起去掉
+      const kept = cut >= 6 && !PROCESS.test(x.slice(0, cut)) && !DANGLING.test(x.slice(0, cut)) ? x.slice(0, cut) + '。' : '';
       // 列表项整句去掉时，前面的符号一起去掉
       out = out.replace(x, () => kept);
       found.push(x.trim());

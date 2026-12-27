@@ -588,6 +588,45 @@ it('修正关系和本章要点同时交给写作与逐句核对', async (t) => 
   }
 });
 
+it('修正方在原文里更靠前的关系是说反了，不采用；修正方又被最终说法取代的也不采用', async (t) => {
+  // 真实出现过：模型让第 921 行去“修正”第 1153 行，写作和核对都把中间说法当成了最终口径
+  const cards = [{ id: 1, doc: 1, line: 1, claim: '早说法', quote: long.fullText.split('\n')[0], caveat: '' }, { id: 2, doc: 1, line: 9, claim: '晚说法', quote: long.fullText.split('\n')[8], caveat: '' }];
+  const relate = async (relations: object[]) => {
+    const fake = await fakeModel(t, '', [], (text) => text.includes('找出要点之间的关系') ? JSON.stringify({ relations }) : undefined);
+    let checkpoint = '';
+    // 换一份资料名，避免取到缓存的通读成果
+    await runOnce(fake, { docs: [{ ...long, docId: 'd_rel' + relations.length + JSON.stringify(relations).length, fullText: long.fullText + '\n' + JSON.stringify(relations) }],
+      draft: 'chapters-v1\n' + JSON.stringify({ gist: '主线', readDone: 99, cards }), save: (x) => (checkpoint = x) });
+    return JSON.parse(checkpoint.slice('chapters-v1\n'.length)).relations as string[];
+  };
+  assert.deepEqual(await relate([{ type: '修正', from: 1, to: 2, note: '说反' }, { type: '因果', from: 1, to: 2, note: '照留' }]), ['[1](L1) 因果 [2](L9) 照留']);
+  assert.deepEqual(await relate([{ type: '修正', from: 2, to: 1, note: '改口' }]), ['[2](L9) 修正 [1](L1) 改口']);
+
+  const fake = await fakeModel(t);
+  const old = long.fullText.split('\n')[8];
+  await runOnce(fake, { draft: 'chapters-v1\n' + JSON.stringify({
+    gist: '主线', readDone: 99, cards, relations: ['[2](L9) 修正 [1](L1) 改口'],
+    settled: [{ subject: '口径', final: '第三种说法', quote: '最后一句', doc: 1, line: 20, older: [old], stale: [2] }],
+  }) });
+  assert.doesNotMatch(fake.calls.find((c) => c.text.includes('只写第 1 章'))!.text, /以 L9「晚说法」为准/);
+});
+
+it('写作过程的话不进正文：改写里带的按没找到依据处理，稿件自己写的定稿前清理', () => {
+  const source = doc('d_p', '班车路线下个月再定，旧站牌要拆掉');
+  const section = { paragraphs: ['班车路线待定。旧站牌怎么处理，给出的段落里未提及。行政给出的依据是乘车人数下降。'], takeaway: '' };
+  const units = sentenceUnits(section);
+  const quote = '班车路线下个月再定';
+  const verdicts = parseSentences({ sentences: [
+    { n: 1, kind: 'wrong', quote, new: '班车路线在给出的段落里没有说明。' }, { n: 2, kind: 'fact', quote }, { n: 3, kind: 'fact', quote },
+  ] }, units, [source]);
+  assert.deepEqual(verdicts[0], { n: 1, kind: 'none', next: '' });
+  const out = applySentences(section, units, verdicts, [source], '', { whole: false, strict: true });
+  assert.equal(dropProcessTalk(out.section, [source.fullText]).length, 1);
+  assert.deepEqual(out.section.paragraphs, ['班车路线待定。行政给出的依据是乘车人数下降。']);
+  assert.match(out.doubts[0], /班车路线待定/, '留给全文核对');
+  assert.equal(replaceSentence({ paragraphs: ['班车路线待定。'], takeaway: '' }, '班车路线待定。', '所给段落没有提到班车路线。'), false);
+});
+
 it('大纲契约：重复论据由代码归一章，缺结论和承接会报出来', () => {
   const chapter = (heading: string, cards: number[], extra = {}) => ({ heading, focus: '', cards, claim: '结论' + heading, because: '承接', ...extra });
   const d = { shared: [9], outline: [chapter('一', [1, 2, 9]), chapter('二', [2, 3, 9]), chapter('三', [3], { claim: '', because: '' })] };

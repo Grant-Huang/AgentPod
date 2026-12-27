@@ -367,9 +367,15 @@ function cardList(cards: Card[], limit = 14_000) {
 /** 只保留两端都能对应到要点（因而有原文出处）的关系 */
 function relationLines(data: any, cards: Card[]) {
   const at = new Map(cards.map((c) => [c.id, c.line]));
+  const byId = new Map(cards.map((c) => [c.id, c]));
+  // “修正”会让写作和核对一律以 from 为准：from 在同一份资料里反而更靠前的，是模型把先后说反了，不能用
+  const reversed = (r: any) => {
+    const from = byId.get(r.from), to = byId.get(r.to);
+    return r.type === '修正' && from && to && from.doc === to.doc && from.line < to.line;
+  };
   if (!Array.isArray(data.relations)) throw Error('缺少 relations');
   return data.relations.slice(0, 60).flatMap((r: any) =>
-    RELATION_TYPES.includes(r?.type) && at.has(r.from) && at.has(r.to) && r.from !== r.to
+    RELATION_TYPES.includes(r?.type) && at.has(r.from) && at.has(r.to) && r.from !== r.to && !reversed(r)
       ? ['[' + r.from + '](L' + at.get(r.from) + ') ' + r.type + ' [' + r.to + '](L' + at.get(r.to) + ') ' + text(r.note, 60)]
       : [],
   ) as string[];
@@ -1341,7 +1347,8 @@ export async function writeChapters(p: {
     const fixes = pairs.flatMap(([, from]) => {
       const newer = byId.get(latest(from));
       const older = byId.get(from);
-      return newer && older && (own.includes(newer) || own.includes(older)) ? [{ newer, older }] : [];
+      // 追到头仍是已被最终说法取代的，不用这条关系，否则两段提示互相矛盾
+      return newer && older && !isStale(newer.id, state.settled ?? []) && (own.includes(newer) || own.includes(older)) ? [{ newer, older }] : [];
     }).slice(0, 8);
     const points = pointsOf(own.slice(0, MAX_CHAPTER_CARDS));
     return {
