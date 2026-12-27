@@ -1,3 +1,4 @@
+import { checkArtifactFacts, type ArtifactSource } from './exec/artifactFacts.ts';
 import { currentTraceId, traceStage } from './observability.ts';
 import crypto from 'crypto';
 import path from 'path';
@@ -277,6 +278,7 @@ export async function createArtifactFile(params: {
   diagram?: unknown;
   sectionsJson?: string;
   slidesJson?: unknown;
+  factSource?: ArtifactSource;
   pptxRequest?: PptxRequest;
 }): Promise<GeneratedArtifact> {
   const artifactId = crypto.randomUUID();
@@ -358,6 +360,10 @@ export async function createArtifactFile(params: {
     previewContent = built.previewText;
   }
 
+  if (params.factSource && params.format !== 'svg') {
+    const notes = checkArtifactFacts(params.factSource, params.title + '\n' + previewContent, params.format === 'html');
+    if (notes.length) warnings = [...notes, ...(warnings ?? [])];
+  }
   const meta: GeneratedArtifact = {
     artifactId,
     traceId: currentTraceId(),

@@ -1,0 +1,150 @@
+import { readFileSync } from 'node:fs';
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import JSZip from 'jszip';
+import { createArtifactFile, getStoredArtifact } from '../server/artifacts.ts';
+import { checkArtifactFacts } from '../server/exec/artifactFacts.ts';
+import { runCreateArtifactCall } from '../server/harness/contentTools.ts';
+import type { GatewayTurnMessage } from '../server/gateway.ts';
+import type { StreamEvent } from '../src/shared/types.ts';
+
+const delivery = '写交付月报。计划交付200单，按期180单，其余延期。客户按期率要求至少95%。';
+const loss = '制作停机损失简报。A线换型25分钟、待料15分钟、设备故障60分钟。B线未上报。';
+const shift = '做班前会简报。计划1000件，当前完成800件，其中合格760件，待判40件，班次尚未结束。';
+const handover = '端子拉力复测未完成，暂缓放行。王宁周三复测，合格且质量主管签字后方可放行。';
+const check = (prompt: string, text: string) => checkArtifactFacts({ prompt, docs: [] }, text, false);
+
+test('目标和实际值不能互相作证，换数字仍按当前任务重算', () => {
+  assert.throws(() => check(delivery, '按期率95%，达标。'), /90%/);
+  assert.throws(() => check(delivery, '按期率90%，达标。'), /未达标/);
+  assert.throws(() => check(delivery, '低于目标4个百分点。'), /5个百分点/);
+  assert.throws(() => check(delivery, '延期10单。'), /20单/);
+  assert.deepEqual(check(delivery, '目标按期率95%，实际按期率90%，未达标。延期20单，低于目标5个百分点。'), []);
+  assert.throws(() => check('计划300台，完成200台。', '完成率66.6%'), /66.7%/);
+  assert.deepEqual(check('计划300台，完成200台。', '完成率66.67%'), []);
+  for (const prompt of ['计划0件，完成3件','计划100单，完成20件','计划40件，完成10件。计划50件，完成30件。'])
+    assert.deepEqual(check(prompt, '完成率60%'), []);
+});
+
+test('没有证据的数字和可能漏掉的条件提示核对，不自动重写', () => {
+  assert.match(check(delivery, '受供应商影响，涉及35单。').join(), /35/);
+  assert.match(check(handover, '端子拉力复测未完成。合格后方可放行。').join(), /质量主管签字/);
+  assert.match(check(shift, '完成率80%，合格率95%。').join(), /待判40件/);
+  assert.deepEqual(checkArtifactFacts({ prompt: delivery, docs: [], external: true }, '按期率99%', false), []);
+});
+
+for (const format of ['markdown','html','docx','pptx'] as const) {
+  test(format + ' 按实际文件内容校验，报错后可用同一工具重试', async () => {
+    const prompt = format === 'html' ? loss : format === 'pptx' ? shift : delivery;
+    const make = (bad: boolean) => {
+      const body = format === 'html'
+        ? '<style>.x{width:30%}</style><p>A线停机100分钟，B线未上报。</p><svg><text>设备故障占' + (bad ? '50' : '60') + '%</text></svg>'
+        : format === 'pptx' ? '完成率80%，合格率' + (bad ? '76' : '95') + '%。待判40件，班次尚未结束。'
+        : '按期率' + (bad ? '95' : '90') + '%，未达标。';
+      return createArtifactFile({ title: '班报', format, factSource: { prompt, docs: [] },
+        content: ['html','markdown'].includes(format) ? body : '无错误的备用正文',
+        sectionsJson: JSON.stringify([{ heading: '进度', paragraphs: [body] }]),
+        slidesJson: { slides: [{ title: '进度', bullets: [body] }] } });
+    };
+    await assert.rejects(make(true), /文件事实核对未通过/);
+    const file = await make(false);
+    assert.deepEqual(file.warnings ?? [], []);
+    const { buffer } = getStoredArtifact(file.artifactId)!;
+    if (format === 'docx' || format === 'pptx') {
+      const zip = await JSZip.loadAsync(buffer);
+      const xml = await Promise.all(zip.file(/^(word\/document|ppt\/slides\/slide\d+)\.xml$/).map(f => f.async('text')));
+      assert.match(xml.join('').replace(/<[^>]*>/g, ''), format === 'pptx' ? /合格率95%/ : /按期率90%/);
+    } else assert.match(buffer.toString(), format === 'html' ? /占60%/ : /按期率90%/);
+  });
+}
+
+test('普通会话拦下错误文件，不发下载卡片或保存问题草稿，返回计算结果供原流程重试', async () => {
+  const events: StreamEvent[] = [], conversation: GatewayTurnMessage[] = [], drafts: string[] = [];
+  const run = (content: string) => runCreateArtifactCall({
+    stepCount: 1, conversation, emit: e => events.push(e), call: { id: '1', name: 'create_artifact', args: { format: 'md', content } },
+    params: { saveDraft: text => drafts.push(text) }, output: 'markdown', outputs: ['markdown'], pptxRequest: undefined,
+    factSource: { prompt: delivery, docs: [] },
+  });
+  assert.equal((await run('按期率95%')).emittedArtifact, false);
+  assert.match(JSON.stringify(conversation[0].toolResult), /90%/);
+  assert.equal(events.some(e => e.type === 'artifact'), false);
+  assert.deepEqual(drafts, []);
+  assert.ok((await run('按期率90%，未达标。')).emittedArtifact);
+  assert.equal(drafts.length, 1);
+});
+
+test('放行前置条件不等于批准，缺报也不能按零解释', async () => {
+  const source = { prompt: handover, docs: [] };
+  const word = (text: string) => createArtifactFile({ format: 'docx', title: '线束交接', factSource: source,
+    sectionsJson: JSON.stringify([{ paragraphs: [text] }]) });
+  await assert.rejects(word('端子拉力复测未完成，已放行。'), /暂缓放行/);
+  const incomplete = await word('端子拉力复测未完成，暂缓放行。合格后可放行。');
+  assert.match(incomplete.warnings?.join() ?? '', /质量主管签字/);
+  assert.equal((await word(handover)).warnings, undefined);
+  assert.match(check(loss, 'A线停机100分钟。B线停机0分钟。').join(), /未上报/);
+});
+
+test('范围不清时不硬算，明确的同一组时长按精度复核', () => {
+  assert.throws(() => check(loss, 'A线合计90分钟'), /100分钟/);
+  assert.throws(() => check(loss, 'A线换型20分钟'), /25分钟/);
+  assert.doesNotThrow(() => check('停机情况。A线换型25分钟、B线故障15分钟。', 'A线停机25分钟。'));
+  assert.doesNotThrow(() => check('停机情况。换型10分钟、待料20分钟、合计30分钟。', '停机30分钟。'));
+  assert.deepEqual(check('生产停机。换型0.1分钟、待料0.2分钟。', '合计0.3分钟。'), []);
+});
+
+test('附件的数量和引文沿用资料校验，HTML 样式、脚本不算正文，资料口径优先', () => {
+  const fullText = '第二班按期率为98%。';
+  const doc = { docId: 'd', fileName: '交付.txt', fileType: 'txt' as const, uploadedAt: '',
+    fullText, excerpt: fullText, sizeBytes: fullText.length, charCount: fullText.length };
+  const source = { prompt: delivery, docs: [doc] };
+  assert.deepEqual(checkArtifactFacts(source, '<style>.c{width:42%}</style><script>let x=123</script><p>按期率98%</p>', true), []);
+  assert.match(checkArtifactFacts(source, '分为五层\n- 甲\n- 乙\n\n按期率87%', false).join(), /实际列了 2 项.*87%/);
+});
+
+test('离线回放真实模型的三份交付月报，保留正确稿，拦截两份误判达标的稿件', () => {
+  const rows = readFileSync(new URL('../docs/evidence/writing-qwen3.jsonl', import.meta.url), 'utf8')
+    .trim().split('\n').map(line => JSON.parse(line)).filter(row => row.query.includes('按期率'));
+  assert.equal(rows.length, 3);
+  for (const row of rows) {
+    if (row.limit === 0) assert.deepEqual(check(row.query, row.output), []);
+    else assert.throws(() => check(row.query, row.output), /尚未达标/);
+  }
+  assert.deepEqual(check('A线计划300件，B线完成100件。', 'B线完成率50%。'), []);
+});
+
+test('Native 普通会话通过原工具反馈纠错，最终只交付修订后的文件', async () => {
+  const { createServer } = await import('node:http');
+  const { runHarnessSession } = await import('../server/harness.ts');
+  const events: StreamEvent[] = [];
+  const calls: string[] = [];
+  const endpoint = createServer((req, res) => {
+    if (req.method !== 'POST') { res.writeHead(404).end(); return; }
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      calls.push(body);
+      const args = { format: 'markdown', title: '交付', content: calls.length === 1 ? '按期率95%，达标。' : '按期率90%，未达标。' };
+      const message = calls.length > 2 ? { content: '文件已生成' } : { content: '', tool_calls: [{
+        id: 'attempt_' + calls.length, type: 'function', function: { name: 'create_artifact', arguments: JSON.stringify(args) },
+      }] };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message }] }));
+    });
+  });
+  await new Promise<void>(resolve => endpoint.listen(0, '127.0.0.1', resolve));
+  try {
+    const address = endpoint.address();
+    assert.ok(address && typeof address !== 'string');
+    const model = { provider: 'local' as const, modelId: 'fixture', baseUrl: 'http://127.0.0.1:' + address.port + '/v1' };
+    await runHarnessSession({ prompt: delivery + '生成可下载的 Markdown 文件。', history: [], enterpriseAssets: 'none',
+      settings: { lightweight: model, escalation: model, maxSteps: 5, sqlErrorThreshold: 2, autoEscalate: false },
+      emit: ev => events.push(ev) });
+    assert.match(calls[1], /按期率应为90%/);
+    const files = events.filter(e => e.type === 'artifact');
+    assert.equal(files.length, 1);
+    assert.equal(files[0].artifact.previewContent, '按期率90%，未达标。');
+  } finally {
+    endpoint.closeAllConnections();
+    endpoint.close();
+  }
+});

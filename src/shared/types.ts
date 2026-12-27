@@ -734,7 +734,7 @@ export interface GeneratedArtifact {
   createdAt: string;
   /** 同一份定稿的其他格式：不抢占右侧已打开的主文件 */
   companion?: true;
-  /** 仅 svg：净化时发现的布局 / 属性问题（不拒绝，随工具结果回给模型） */
+  /** 文件核对提示或图示净化时发现的布局 / 属性问题 */
   warnings?: string[];
 }
 

@@ -126,6 +126,7 @@ export async function runWebSearchCall(ctx: ToolCallContext & {
 
 /** 生成文件；返回是否出了文件、是否出了 PPTX，由主循环决定何时收尾 */
 export async function runCreateArtifactCall(ctx: ToolCallContext & {
+  factSource: import('../exec/artifactFacts.ts').ArtifactSource;
   params: { saveDraft?: (content: string) => void };
   output: ReturnType<typeof documentOutput>;
   outputs: ReturnType<typeof documentOutputs>;
@@ -160,7 +161,6 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
   });
 
   try {
-    if (typeof call.args.content === 'string') params.saveDraft?.(call.args.content);
     // 参数被截断或不是合法 JSON 时直接报错让模型重试，不能拿空参数去生成一份空白文件
     const svgs = await traceStage('artifact.arguments', () => {
       if (call.argsError) throw new Error(call.argsError);
@@ -169,6 +169,7 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
     }, { format });
     const artifact = await traceStage('artifact.create', () => createArtifactFile({
       format,
+      factSource: ctx.factSource,
       title,
       fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
       content: typeof call.args.content === 'string' ? call.args.content : undefined,
@@ -180,6 +181,7 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
       pptxRequest,
     }), { format });
 
+    if (typeof call.args.content === 'string') params.saveDraft?.(call.args.content);
     emit({ type: 'artifact', artifact });
     emittedArtifact = true;
     emittedPptx ||= artifact.format === 'pptx';

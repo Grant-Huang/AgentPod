@@ -1893,6 +1893,8 @@ export async function writeChapters(p: {
     }
   };
   const outputNotes: string[] = [];
+  // 有附件的分章路径沿用原审核。原样导出不重新解释用户问题。
+  const factSource = p.exportOnly || docs.length ? undefined : { prompt, docs };
   /** 同一份定稿转成一种格式 */
   const produce = async (format: FileFormat) => {
     const sources = citing ? docs : [];
@@ -1907,9 +1909,9 @@ export async function writeChapters(p: {
       outputNotes.push(...notes);
       if (plain.length) outputNotes.push('PPT 第 ' + plain.join('、') + ' 章没能提炼要点，直接用了正文原句');
       if (/\d\s*页|品牌|brand|epichust/i.test(prompt)) outputNotes.push('PPT 由定稿自动分页，共约 ' + slides.length + ' 页，没有按指定的页数或品牌版式制作；需要的话可单独要一份 PPT');
-      return createArtifactFile({ format, title: current.title, slidesJson: { slides } });
+      return createArtifactFile({ format, factSource, title: current.title, slidesJson: { slides } });
     }
-    return createArtifactFile({ format, title: current.title, content: renderChapters(current, format, sources) });
+    return createArtifactFile({ format, factSource, title: current.title, content: renderChapters(current, format, sources) });
   };
   const traceId = 'assemble_' + Date.now();
   const start = Date.now();

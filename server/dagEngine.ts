@@ -1902,6 +1902,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
           }, { format });
           const artifact = await traceStage('artifact.create', () => createArtifactFile({
             format,
+            factSource: { prompt, docs: evidence.docs, external: !!collectedSources.length },
             title: String(call.args.title || dag.name),
             fileName: typeof call.args.fileName === 'string' ? call.args.fileName : undefined,
             content: typeof call.args.content === 'string' ? call.args.content : allPriorText,

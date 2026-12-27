@@ -33,6 +33,9 @@ const str = (v: unknown, max: number) => (typeof v === 'string' ? v.replace(/\s+
 const nums = (s: string) => (s.replace(/(?<=\d),(?=\d{3})/g, '').match(/\d+(?:\.\d+)?/g) ?? []).map(Number);
 const decimals = (n: number) => (String(n).split('.')[1] ?? '').length;
 
+export const sumParts = (parts: number[], digits = Math.max(...parts.map(decimals))) =>
+  Number(parts.reduce((a, b) => a + b, 0).toFixed(digits));
+
 /** 总说之后、下一个标题之前，图、列表、表格或加粗小标题最多列了几项；够数就说明名单多半在那里 */
 function listedAfter(lines: string[], at: number) {
   const next = lines.findIndex((l, i) => i > at && /^\s*#{1,6}\s/.test(l));
@@ -83,7 +86,7 @@ export function parseSourceDoubts(data: any, docs: UploadedDocumentContext[]): S
       const known = nums(quotes.join(' '));
       if (parts.length < 2 || ![total, ...parts].every((n) => Number.isFinite(n) && known.includes(n))) continue;
       const digits = Math.max(...[total, ...parts].map(decimals));
-      const sum = Number(parts.reduce((a, b) => a + b, 0).toFixed(digits));
+      const sum = sumParts(parts, digits);
       // 四舍五入造成的尾差不算错
       if (Math.abs(sum - total) <= (parts.length / 2) * 10 ** -digits + 1e-9 && (digits > 0 || total === 100 || sum === total)) continue;
       issue = parts.join(' + ') + ' = ' + sum + '，原文写 ' + total;
