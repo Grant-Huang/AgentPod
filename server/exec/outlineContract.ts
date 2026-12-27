@@ -21,6 +21,9 @@ export type ChapterContract = {
   answers?: number[];
   /** 本章说有几项就要讲全的各项名称（几篇论文、几个方向） */
   must?: string[];
+  /** 读者带着什么问题来读这一章，读完能带走什么 */
+  ask?: string;
+  gain?: string;
   /** 由本章主讲的概念；其他章只能提名称，依据也只发给主讲章 */
   defines?: string[];
   /** 负责讲全的必讲清单编号 */
@@ -62,6 +65,7 @@ export function parseChapterContract(c: any): ChapterContract {
     must: must.length ? must : undefined,
     defines: defines.length ? defines : undefined,
     lists: lists.length ? lists : undefined,
+    ask: text(c?.ask, 120), gain: text(c?.gain, 120),
     claim: text(c?.claim, 160), because: text(c?.because, 160), avoid: text(c?.avoid, 160),
     handoff: text(c?.handoff, 120), thread: text(c?.thread, 120),
     words: Number.isFinite(words) && words > 0 ? Math.round(words) : undefined,
@@ -222,6 +226,7 @@ export const contractRequest = (structure?: string) => EVIDENCE_FIRST + (structu
 const EVIDENCE_FIRST =
   '先看资料能支撑什么，再定写什么：每章的 claim 必须能由本章 cards 列出的要点直接推出，不夸大、不预测；资料没谈到的事不要立章，哪怕读者可能关心。' +
   '章名、claim 或 focus 说有几项的（几篇论文、几个方向），用 must 逐个列出这几项的名称，照资料里的叫法写；一项都不能少，没有就空。' +
+  '每章用 ask 写读者带着什么问题来读这一章，用 gain 写读完能带走什么；站在受众的角度写，受众以用户提问里说的为准，没说的才按资料推断。说不出读者为什么需要的章不要立。' +
   '每章用 defines 列出由本章主讲的概念、研究、案例和区分的名称，照资料里的叫法写；同一个概念全篇只归一章主讲，别的章只能一句带过，所以把讲同一概念的要点都放进主讲的那一章，不要拆到几章里各讲一遍。';
 const REPORT_CONTRACT =
   '这是给读者查用的报告，按“结论先行、分项展开、行动收尾”组织。每章还要写：claim（本章得出的结论，一句可以被反驳的判断）、avoid（明确不讲、留给哪一章）、words（按重要性分配的字数）。' +
@@ -265,6 +270,7 @@ export function chainText(d: Outline) {
 export function chapterContractText(d: Outline, i: number) {
   const c = d.outline[i];
   const lines = [
+    c.ask && '读者带着这个问题来读：' + c.ask + (c.gain ? '；读完要能带走：' + c.gain : '') + '。每一段都要帮助回答它',
     c.claim && '本章必须论证出：' + c.claim,
     d.structure === 'report' && i === 0 && '这是一页结论：依次写总判断、主要依据、最大风险、需要决定的事；直接给答案，不铺垫、不卖关子',
     d.structure === 'report' && i > 0 && i === d.outline.length - 1 && '这是最后一章：前面各章的结论不再复述；写到行动时，资料里定了的照写，没有定的只写“待定”，不自拟预算、时间表和指标',

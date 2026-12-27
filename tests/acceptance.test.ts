@@ -11,6 +11,7 @@ import { assignConcepts, assignLists, belongsElsewhere, parseInventory, unclaime
 import { applySentences, isItem, nearestLines, parseTrims, quotesSource, sentenceUnits } from '../server/exec/grounding.ts';
 import { frameNames, parseSourceDoubts, sourceDoubtRequest } from '../server/exec/sourceDoubts.ts';
 import { dropBackrefs, dropRepeats, parseVoice, voiced } from '../server/exec/polish.ts';
+import { parseReader, stillThere, takeSkipped, wantsProcess } from '../server/exec/readerCheck.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { draftSentences, groundingReply } from './grounding-fake.ts';
@@ -317,6 +318,48 @@ it('小标题写成二级标题也能显示，不露出井号', () => {
   const got = markdownChapter('## 1. 界面不稳定\n接触后会反应。\n\n## 2. 导电率不足\n\n室温下偏低。\n\n> 本章结论：有两个难点。') as { paragraphs: string[]; takeaway: string };
   assert.deepEqual(got.paragraphs, ['### 1. 界面不稳定\n接触后会反应。', '### 2. 导电率不足', '室温下偏低。']);
   assert.equal(got.takeaway, '有两个难点。');
+});
+
+it('读者验收的意见由代码核实原句；要的就是策划方案时不报没用', () => {
+  const outline = [{ heading: '方案', focus: '有哪些', ask: '两种方案怎么选' }];
+  const sections = [{ paragraphs: ['这一讲建议时长四十分钟。甲方案先听完再回答。'], takeaway: '' }];
+  const data = { gaps: [{ chapter: 1, kind: 'useless', text: '这一讲建议时长四十分钟。', need: '在说安排' }, { chapter: 1, kind: 'unclear', text: '稿件里没有的句子', need: '看不懂' }, { chapter: 1, kind: 'unanswered', text: '方案', need: '没说怎么选' }] };
+  const got = parseReader(data, outline, sections, false);
+  assert.deepEqual(got.map((g) => g.kind), ['useless', 'unanswered']);
+  assert.match(got[1].need, /两种方案怎么选/);
+  assert.deepEqual(parseReader(data, outline, sections, true).map((g) => g.kind), ['unanswered']);
+  assert.deepEqual(stillThere(got, sections, () => false).length, 2);
+  assert.deepEqual(stillThere(got, [{ paragraphs: ['甲方案先听完再回答。'], takeaway: '' }], () => true), []);
+  assert.deepEqual(['整理成讲座策划方案', '写一份会议纪要', '梳理这次讨论的过程', '讲讲两种方案怎么选', '整理4个讲座的内容'].map(wantsProcess), [true, true, true, false, false]);
+  const cut = takeSkipped({ paragraphs: ['正文。', '舍弃：L12 与问题无关'], takeaway: '结论句。\n舍弃：无' });
+  assert.deepEqual(cut, { section: { paragraphs: ['正文。'], takeaway: '结论句。' }, skipped: 'L12 与问题无关' });
+});
+
+const useless = (text: string, line: string) => text.includes('读者验收：') ? JSON.stringify({ gaps: text.includes(line) ? [{ chapter: 2, kind: 'useless', text: line, need: '在说讲座安排，应讲怎么检验' }] : [] }) : undefined;
+it('跑题的段落改写并复验；读者验收看不到附件，至多两次请求', async (t) => {
+  const line = '这一讲建议时长四十分钟。';
+  const { calls, saved, text } = await run(t, '乙方案边听边想，把思考藏在后台进行{L2}。', true, undefined, (x) => useless(x, line)
+    ?? (x.includes('改写第 2 章') ? JSON.stringify({ blocks: [{ from: 1, to: 1, text: '两种方案都要用独立数据检验{L3}。' }] }) : undefined)
+    ?? (x.includes('只写第 2 章') ? '两种方案都要用独立数据检验。' + line + '\n\n> 结论：要用独立数据。\n\n舍弃：L1 与检验无关' : undefined));
+  const read = calls.filter((c) => c.includes('读者验收：'));
+  assert.equal(read.length, 2);
+  assert.match(read[0], /用户的要求：根据附件整理一篇团队分享讲稿[^]*目标读者：团队[^]*读者问题：/);
+  assert.doesNotMatch(read[0], /L\d+ |论文讨论/, '不给附件');
+  assert.ok(!JSON.stringify(saved.sections).includes('四十分钟'));
+  assert.ok(!JSON.stringify(saved.sections.map((s: { paragraphs: string[] }) => s.paragraphs)).includes('舍弃'));
+  assert.ok(saved.reviewed.some((x: string) => /第 2 章没有采用的要点：L1 与检验无关/.test(x)));
+  assert.doesNotMatch(text, /未达标/);
+});
+
+it('改不掉的跑题写进未达标；要的就是策划方案时，安排照样保留', async (t) => {
+  const line = '这一讲建议时长四十分钟。';
+  const own = (x: string) => useless(x, line) ?? (x.includes('改写第 2 章') ? '{"blocks":[]}' : x.includes('只写第 2 章') ? '两种方案都要用独立数据检验。' + line + '\n\n> 结论：要用独立数据。' : undefined);
+  const bad = await run(t, '乙方案边听边想，把思考藏在后台进行{L2}。', true, undefined, own);
+  assert.match(bad.text, /^\*\*未达标\*\*[^]*四十分钟/);
+  const plan = await run(t, '乙方案边听边想，把思考藏在后台进行{L2}。', true, '根据附件写一份讲座策划方案，html格式，约2000字', own);
+  assert.doesNotMatch(plan.text, /未达标/);
+  assert.match(JSON.stringify(plan.saved.sections), /四十分钟/);
+  assert.doesNotMatch(plan.calls.find((c) => c.includes('只写第 2 章'))!, /不介绍这份稿子/);
 });
 
 it('核对时按句子去找用词最接近的原文', () => {

@@ -131,7 +131,7 @@ it('通读、关系、大纲审核、依据核对、分章、逐句核对依次�
     at = next;
   }
   // 审核走强模型，其余走轻量模型
-  for (const c of calls) assert.equal(c.model, /已经提取的要点：|从头到尾找出下面三类事项|必讲清单：从头到尾找出|还没有安排到任何一章|"problems"|核对大纲依据：|逐句核对下面稿件|\{"cuts"|定稿核对|检查资料本身|交付前验收：/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
+  for (const c of calls) assert.equal(c.model, /已经提取的要点：|从头到尾找出下面三类事项|必讲清单：从头到尾找出|还没有安排到任何一章|"problems"|核对大纲依据：|逐句核对下面稿件|\{"cuts"|定稿核对|检查资料本身|交付前验收：|读者验收：/.test(c.text) ? 'strong' : 'light', c.text.slice(0, 80));
   assert.equal(used.length, calls.length);
   // 大纲请求带上主线和有出处的关系，无出处的关系丢弃
   const outlineCall = calls.find((c) => c.text.includes('只列大纲'))!.text;
@@ -1246,7 +1246,7 @@ it('长资料反查：补提的要点动笔前分到各章，旧说法先注明�
   assert.equal(new Set(d.cards.map((c: any) => c.id)).size, d.cards.length, '编号不重复');
   const night = d.cards.find((c: any) => c.quote === quotes[0]);
   assert.ok(d.outline[1].cards.includes(night.id));
-  assert.match(fake.calls.find((c) => c.text.includes('只写第 2 章'))!.text, /本章要点都要写到[\s\S]*本章要点与原文引文[\s\S]*补提：夜班切换时必须有人值守/, '写作时就拿到');
+  assert.match(fake.calls.find((c) => c.text.includes('只写第 2 章'))!.text, /本章要点能帮助回答读者问题的都要写到[\s\S]*本章要点与原文引文[\s\S]*补提：夜班切换时必须有人值守/, '写作时就拿到');
   const place = fake.calls.find((c) => c.text.includes('还没有安排到任何一章'))!;
   assert.doesNotMatch(place.text, /补提：试点先上 50 台/, '旧说法不必安排');
   assert.match(fake.calls.find((c) => c.text.includes('只列大纲'))!.text, /补提：试点先上 50 台终端（限定：旧说法，已被替换，最终是：20 台）/);

@@ -10,8 +10,8 @@ import { bodyText } from './polish.ts';
 type Section = { paragraphs: string[]; takeaway: string };
 type Item = { heading: string; must?: string[] };
 /** missing：说了几项却没讲全；undefined：别处用到、全文没介绍过；broken：读不通；repeated：把讲过的当新内容；short：字数不够 */
-export type Shortfall = { chapter: number; kind: 'missing' | 'undefined' | 'broken' | 'repeated' | 'aside' | 'short'; text: string; need: string; names: string[]; words?: number };
-const KINDS = ['missing', 'undefined', 'broken', 'repeated', 'aside'];
+export type Shortfall = { chapter: number; kind: 'missing' | 'undefined' | 'broken' | 'repeated' | 'useless' | 'unclear' | 'unanswered' | 'short'; text: string; need: string; names: string[]; words?: number };
+const KINDS = ['missing', 'undefined', 'broken', 'repeated'];
 /** 补写并复验的最多轮数 */
 export const MAX_REPAIRS = 2;
 
@@ -65,13 +65,12 @@ export function orderProblems(section: Section, chapter: number): Shortfall[] {
 }
 
 export function acceptRequest(outline: Item[], sections: Section[]) {
-  return '交付前验收：从头到尾看下面整篇成稿，只查内容是否讲全、读不读得通、有没有重复，不评价观点和文风，也不查事实真假。查五类问题：\n' +
+  return '交付前验收：从头到尾看下面整篇成稿，只查内容是否讲全、读不读得通、有没有重复，不评价观点和文风，也不查事实真假。查四类问题：\n' +
     '1 missing：正文、章名或结论说了有几项（几篇、几个方向、几种、几步），或本章必讲清单列了某项，实际没有逐项讲到，或只有名字、没说是什么。先数一数再报；写明“此处只列其中几项”、列出的也讲全了的不算。\n' +
     '2 undefined：某个名称、案例或概念在后文或结论里当作已经讲过来用，全文却没有介绍过。chapter 写最该介绍它的那一章。\n' +
     '3 broken：句子不完整、有错字或读不通、前言不搭后语、前后两句自相矛盾；说有两项而两项内容其实相同；说上一章讲过或留了什么问题，与那一章实际写的不一致（need 里写明实际是什么）。\n' +
     '4 repeated：前面某章已讲清的区分、定义或结论，后面又当作新内容从头讲一遍，或把别的章要回答的问题说成本章的。chapter 写后面那一章，need 写明第几章讲过、这里应改成什么；只用一句话带过、用来承接的不算。\n' +
-    '5 aside：不讲内容，而在介绍这份稿子或这场讲座怎么策划（改什么名、分几场、建议时长、叙事怎么安排），或复述当初讨论是怎么进行的（谁追问、怎么转折）。need 写明这里该讲什么内容；用户要的就是策划方案时不算。\n' +
-    '返回单个 JSON 对象 {"counts":[{"chapter":1,"said":"稿件里说有几项的原句","listed":["实际讲到的各项"]}],"gaps":[{"chapter":1,"kind":"missing|undefined|broken|repeated|aside","text":"有问题的原句，逐字复制一句","need":"缺什么、该补什么，一句话","names":["缺的那几项的名称，资料里可能用到的中英文叫法都写上"]}]}。先在 counts 里逐处数清，再写 gaps；没有问题 gaps 返回空数组，最多 12 条。引用文字用「」，不要用英文双引号。\n\n' +
+    '返回单个 JSON 对象 {"counts":[{"chapter":1,"said":"稿件里说有几项的原句","listed":["实际讲到的各项"]}],"gaps":[{"chapter":1,"kind":"missing|undefined|broken|repeated","text":"有问题的原句，逐字复制一句","need":"缺什么、该补什么，一句话","names":["缺的那几项的名称，资料里可能用到的中英文叫法都写上"]}]}。先在 counts 里逐处数清，再写 gaps；没有问题 gaps 返回空数组，最多 12 条。引用文字用「」，不要用英文双引号。\n\n' +
     outline.map((c, i) => '第' + (i + 1) + '章 ' + c.heading + (c.must?.length ? '\n（本章必讲清单：' + c.must.join('、') + '）' : '') + '\n' +
       sections[i].paragraphs.join('\n') + '\n结论：' + sections[i].takeaway).join('\n\n');
 }
@@ -87,7 +86,7 @@ export function parseGaps(data: any, sections: Section[]): Shortfall[] {
     const key = normalizeQuote(gap.text);
     const quoted = key.length >= 4 && bodies.some((b, i) => (gap.kind === 'undefined' || i === chapter) && b.includes(key));
     // 章名里的数量没有原句可抄，写明缺哪几项也算
-    if (gap.kind === 'broken' || gap.kind === 'repeated' || gap.kind === 'aside' ? !quoted : !gap.names.length) return [];
+    if (gap.kind === 'broken' || gap.kind === 'repeated' ? !quoted : !gap.names.length) return [];
     return [{ ...gap, text: quoted ? gap.text : '' }];
   });
 }
@@ -107,7 +106,7 @@ export function linesAbout(docs: UploadedDocumentContext[], names: string[], eac
 export function repairRequest(n: number, heading: string, section: Section, gaps: Shortfall[], source: string, rejected: string[] = []) {
   return '改写第 ' + n + ' 章「' + heading + '」没讲全或断开的地方。返回单个 JSON 对象 {"blocks":[{"from":3,"to":5,"text":"改写后的完整小节"}],"takeaway":""}。\n' +
     'from、to 是稿件里方括号中的段落编号（含两端），text 整体替换这几段，所以要写成读得通的完整小节：原有的事实、数字、限定和小标题照样保留，把缺的内容补在合适的位置，引出语、序号和承接重新理顺。范围取能解决问题的最小一节，几处问题挨着的合成一节，各节不重叠。\n' +
-    '缺项逐项补：说清它是什么、怎么做、说明了什么，与已讲各项的详略相当。字数不够的，展开依据里还没讲到的论据、机制、例子和限定，写够所差的字数，不重复稿件已有的话。前面章节讲过的，压缩成一句承接，直接写本章的新内容。介绍稿子怎么策划、讨论怎么进行的，换成要讲的内容本身，没有内容可换就去掉。依据里确实没有的，不要编，把“有几项”那句话改成与实际讲到的一致；依据里没有解释的名称，换成不用这个名称的说法。章末结论有问题时把改好的写进 takeaway，没有问题就留空。\n' +
+    '缺项逐项补：说清它是什么、怎么做、说明了什么，与已讲各项的详略相当。字数不够的，展开依据里还没讲到的论据、机制、例子和限定，写够所差的字数，不重复稿件已有的话。前面章节讲过的，压缩成一句承接，直接写本章的新内容。对读者没用的，换成本章该讲的内容，没有内容可换就去掉（把它和相邻段落合成一节来写）；没看过资料看不懂的，补上一句交代或换成读得懂的说法；没回答读者问题的，用依据直接回答。依据里确实没有的，不要编，把“有几项”那句话改成与实际讲到的一致；依据里没有解释的名称，换成不用这个名称的说法。章末结论有问题时把改好的写进 takeaway，没有问题就留空。\n' +
     '只写依据里有的事实，保留限定词，每句事实在句末标出依据所在行，写成 {L5}；不写“资料没有提供”“原文提到”这类交代写作过程的话。引用文字用「」，不要用英文双引号。\n要处理的问题\n' +
     gaps.map((g, k) => '[' + (k + 1) + '] ' + gapNote(g) + (g.names.length ? '（名称：' + g.names.join('、') + '）' : '')).join('\n') +
     (rejected.length ? '\n上次写的这些句子在依据里找不到，去掉或改成依据里的说法，并理顺上下文：\n' + rejected.map((x) => '- ' + x).join('\n') : '') +
@@ -137,7 +136,7 @@ export function parseRepairs(data: any, section: Section, shrink = false): { blo
 export const replaceBlocks = (paragraphs: string[], blocks: { from: number; to: number; paragraphs: string[] }[]) =>
   [...blocks].sort((a, b) => b.from - a.from).reduce((out, b) => [...out.slice(0, b.from), ...b.paragraphs, ...out.slice(b.to + 1)], paragraphs);
 /** 两次验收说的是不是同一个问题 */
-export const sameGap = (a: Shortfall, b: Shortfall) => a.kind === b.kind && (a.kind === 'short'
+export const sameGap = (a: Shortfall, b: Shortfall) => a.kind === b.kind && (a.kind === 'unanswered' ? a.chapter === b.chapter : a.kind === 'short'
     // 字数还差，但补上了三成以上，算有好转
     ? (b.words ?? 0) > (a.words ?? 0) * 0.7
     : a.names.some((x) => b.names.some((y) => normalizeQuote(x) === normalizeQuote(y))) ||
