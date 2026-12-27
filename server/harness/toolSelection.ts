@@ -12,6 +12,7 @@ export function selectToolsForWorkflow(
   hasWorkbook: boolean,
   prompt: string,
   enterpriseAssets: 'auto' | 'none' = 'auto',
+  hasFiles = hasWorkbook,
 ): SkillToolId[] {
   const toolSet = new Set<SkillToolId>();
 
@@ -50,14 +51,15 @@ export function selectToolsForWorkflow(
   // 外部系统（世界）：只有配置了世界清单才暴露；通用问答与自定义技能工作流默认带上，其余工作流按关键词触发
   if (enterpriseAssets !== 'none' && hasConfiguredWorlds()) {
     // 与路由同一条现场词规则：一句话里既问新闻又问工厂时，联网与世界工具都要给，否则工厂那半句会被答成“没有接入”
-    const mentionsWorld = asksAboutWorld(prompt, hasWorkbook);
+    const mentionsWorld = asksAboutWorld(prompt, hasFiles);
     if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
       toolSet.add('record_gap');
       // 看板成功后主循环立即结束，提问里的另一半就没有结果，所以两种情况不给看板：
-      // 真的在问新闻或要求联网（news_search 的分类词很宽，“今天产线进展”也算，要看提问里的词）；
+      // 归为 news_search 的混问（新闻、热搜、行业动态……），除非没有新闻词又点名要看板；
       // 要的是文件，且没有直接点名外部系统（只提到工序、班次等现场词）
-      const asksWeb = workflow === 'news_search' && /(新闻|资讯|头条|热点|热搜|时事|联网|搜索|news)/i.test(prompt);
+      const asksWeb = workflow === 'news_search' &&
+        (/(新闻|资讯|头条|热点|热搜|时事|联网|搜索|news)/i.test(prompt) || !/(看板|图表|可视化|趋势图)/.test(prompt));
       const asksFile = workflow === 'artifact_creation' && !WORLD_PROMPT_RE.test(prompt);
       if (!asksWeb && !asksFile) toolSet.add('emit_report_ui');
     }

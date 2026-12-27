@@ -177,7 +177,7 @@ export function fastRoute(ctx: FastRouteContext): FastRouteResult | null {
     if (re.test(text)) return { target: 'native', reason, ruleId };
   }
 
-  if (ctx.worldsConfigured && asksAboutPlantEntities(text)) {
+  if (ctx.worldsConfigured && asksAboutPlantEntities(text, hasContext)) {
     return { target: 'native', reason: '已配置外部世界，且提问涉及具体产线 / 班次 / 工序等业务实体，需查询世界后作答', ruleId: 'plant_entities' };
   }
 

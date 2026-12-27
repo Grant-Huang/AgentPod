@@ -108,6 +108,7 @@ it('只有要求分析原因、给建议、写短报告才分段', () => {
   assert.deepEqual(analysisSources({ prompt: '分析A产线停机原因', tables: 1, worlds: true, desktop: false }), ['sql', 'world']);
   // 不良率、产量达成在上传的表格里也常见：有表时不能单凭它们去查外部系统
   assert.deepEqual(analysisSources({ prompt: '这张表里的不良率为什么上升', tables: 1, worlds: true, desktop: false }), ['sql']);
+  assert.deepEqual(analysisSources({ prompt: '附件里的不良率为什么上升', tables: 0, docs: 1, worlds: true, desktop: false }), []);
   assert.deepEqual(analysisSources({ prompt: '不良率为什么上升', tables: 0, worlds: true, desktop: false }), ['world']);
   assert.deepEqual(analysisSources({ prompt: '联网搜索资料，分析停机原因', tables: 1, worlds: false, desktop: false }), []);
 });

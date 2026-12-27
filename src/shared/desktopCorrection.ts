@@ -154,10 +154,11 @@ export function formatDesignFeedback(feedback: DesignCorrectionFeedback): string
     '以下内容由服务端按当前规格版本重新试读得到，只供规划参考，不能当作确认。接口试读成功不等于区块可用。客户端自报的核验结果不会被采用。字段被读到只说明该字段存在，不能证明交期、分母或全量覆盖。卡片未声明的字段以实际试读为准，但仍要单独核对语义。',
     readOk.length ? '试读成功：' + readOk.join('、') : '本轮没有试读成功的接口。',
     failed.length ? '未通过的区块：' + failed.map((b) => b.id + ' ' + (b.reason ?? b.state)).join('；') : '已声明区块均通过路径和类型核验。',
-    // 字段清单每个接口只写一次：卡片字段在能力卡片里已有，区块按接口查即可，重复写会占满模型的输入预算
+    // 字段清单每个接口只写一次：区块按接口查即可，重复写会占满模型的输入预算。
+    // 试读失败的接口没有已读字段，才带卡片声明的字段（能力卡片里只列前 12 个）
     JSON.stringify({
       ...feedback,
-      interfaces: feedback.interfaces.map(({ cardFields: _card, cardDeclared: _declared, ...rest }) => rest),
+      interfaces: feedback.interfaces.map(({ cardFields, cardDeclared: _declared, ...rest }) => (rest.readOk ? rest : { ...rest, cardFields })),
       blocks: feedback.blocks.map(({ readFields: _read, ...rest }) => rest),
     }),
   ].join('\n');

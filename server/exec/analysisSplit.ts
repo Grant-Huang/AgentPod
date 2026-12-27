@@ -31,9 +31,9 @@ export function asksAnalysis(prompt: string): boolean {
 }
 
 /** 这次分析要读哪些来源；没有表格也没有业务系统可读，或要求联网时返回空，由原流程处理 */
-export function analysisSources(p: { prompt: string; tables: number; worlds: boolean; desktop: boolean }): MaterialKind[] {
+export function analysisSources(p: { prompt: string; tables: number; docs?: number; worlds: boolean; desktop: boolean }): MaterialKind[] {
   const named = wantedSources(p.prompt);
-  const world = p.worlds && (p.desktop || named.includes('world') || asksAboutPlantEntities(p.prompt, p.tables > 0));
+  const world = p.worlds && (p.desktop || named.includes('world') || asksAboutPlantEntities(p.prompt, p.tables + (p.docs ?? 0) > 0));
   // 联网来源有自己的编号和链接，与这里按引用重排的编号会冲突
   if ((!p.tables && !world) || named.includes('web')) return [];
   return (['sql', 'world', 'knowledge'] as const).filter((k) => (k === 'sql' ? p.tables > 0 : k === 'world' ? world : named.includes(k)));
