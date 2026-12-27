@@ -170,3 +170,14 @@ describe('桌面对账与导出保留时间证据（#244 / #246）', () => {
     assert.equal(exported.records[0].time_context?.business_as_of, '2026-01-15T08:20:00-08:00');
   });
 });
+
+it('服务端带入的参数随上游变化时，同一读取仍只留最新一条，并写明实际使用的值', () => {
+  let log: ReturnType<typeof appendReadRecord> = [];
+  for (const run of ['R1', 'R2', 'R3']) log = appendReadRecord(log, buildReadRecord('mes_byrun', {}, { ...cohort, resolvedArguments: { run } }, NOW));
+  assert.equal(log.length, 1);
+  assert.match(formatCanvasContext(log), /参数：无；服务端带入后实际使用：\{"run":"R3"\}/);
+  // 页面自己的参数不同，仍是不同的读取
+  log = appendReadRecord(log, buildReadRecord('mes_byrun', { offset: 20 }, { ...cohort, resolvedArguments: { run: 'R3', offset: 20 } }, NOW));
+  assert.equal(log.length, 2);
+  assert.doesNotMatch(formatCanvasContext([buildReadRecord('plain', { a: 1 }, cohort, NOW)]), /实际使用/);
+});
