@@ -53,7 +53,7 @@ import { buildCognitivePromptBlocks } from './cognition.ts';
 import { getDocumentContexts } from './docParser.ts';
 import { countLocalDesignTokens, GatewayHttpError, invokeGatewayModel } from './gateway.ts';
 import { auditProtocol, classifyAudit, reviewTargets } from './desktopAudit.ts';
-import { applyConfirmedSpec, matchesDesktopScope, reviewDesktopScope } from './desktopDataCheck.ts';
+import { applyConfirmedSpec, matchesDesktopScope, reviewDesktopScope, UNCOVERED_NOTE } from './desktopDataCheck.ts';
 import { paramsFingerprint } from './desktopThrottle.ts';
 import { resolveContextWindow } from './modelContext.ts';
 import { resolveThinking } from './thinking.ts';
@@ -496,9 +496,9 @@ function clampText(v: unknown): string {
   return typeof v === 'string' ? v.trim().slice(0, PLAN_LIMITS.chars) : '';
 }
 
-function clampList(v: unknown): string[] {
+function clampList(v: unknown, limit: number = PLAN_LIMITS.items): string[] {
   if (!Array.isArray(v)) return [];
-  return v.map(clampText).filter(Boolean).slice(0, PLAN_LIMITS.items);
+  return v.map(clampText).filter(Boolean).slice(0, limit);
 }
 
 type WorldsForCheck = Array<{ worldId: string; unavailable?: boolean; operations: Array<{ id: string; label: string; kind?: string; status?: string; disabledByPolicy?: boolean }> }>;
@@ -668,7 +668,7 @@ export function normalizeSpec(raw: unknown, worlds: WorldsForCheck): DesktopDesi
   const o = raw as Record<string, unknown>;
   const { bindings, dropped, ambiguous, resolved } = validateBindings(o.bindings, worlds);
   const dataGaps = clampList(o.dataGaps);
-  const scopeNotes = clampList(o.scopeNotes);
+  const scopeNotes = clampList(o.scopeNotes, SPEC_LIMITS.items + 1); // 多留一条给服务端生成的提示
   const decisions = savedDecisions(o.decisions);
   const pendingChoices = savedChoices(o.pendingChoices);
   for (const d of dropped) {
@@ -1152,7 +1152,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     // 仅规划模型的自由文本可成为疑点。服务端归一化新增的缺口仍全部硬阻断。
     const plan = parsed?.spec as Record<string, unknown> | undefined;
     const spec = normalizeSpec({ ...plan, decisions: undefined, pendingChoices: undefined, scopeNotes: plan?.dataGaps, dataGaps: [] }, allWorlds);
-    if (plan?.dataGaps != null && (!Array.isArray(plan.dataGaps) || plan.dataGaps.length !== (spec.scopeNotes?.length ?? 0))) {
+    if (plan?.dataGaps != null && (!Array.isArray(plan.dataGaps) || plan.dataGaps.length > SPEC_LIMITS.items || plan.dataGaps.length !== (spec.scopeNotes?.length ?? 0))) {
       spec.dataGaps.push('规划缺口格式不完整，请重新核对');
     }
     if (JSON.stringify(spec) === JSON.stringify(emptySpec())) {
@@ -1376,7 +1376,7 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
       readiness.blockers.push(...gaps.map(g => '未覆盖 · ' + g));
     } else {
       const combined = [...new Set([...(spec.scopeNotes ?? []), ...notes])];
-      if (combined.length > SPEC_LIMITS.items) {
+      if (combined.filter((n) => !UNCOVERED_NOTE.test(n)).length > SPEC_LIMITS.items) {
         readiness.blockers.push('范围说明过多，请精简后重新复核');
         return;
       }

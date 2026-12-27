@@ -28,6 +28,9 @@ function describeConditions(op: DesktopWorldOperation, confirmed: Record<string,
   return (used.join('、') || '没有限定') + (open.length ? `；未限定 ${open.join('、')}，按来源默认范围读取` : '');
 }
 
+/** 服务端生成的“读了却没有区块”提示。不占规划与复核说明的 8 条名额 */
+export const UNCOVERED_NOTE = /^有 \d+ 项读取没有可核验的区块/;
+
 // Only a digest of the reviewed scope travels back to the client. Never sign sample values.
 const key = randomBytes(32);
 export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: DesktopWorldOption[], reg: WorldRegistry, signal?: AbortSignal,
@@ -104,10 +107,14 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   }
   // 写进范围提示：对话、AI 提议、生成和固化都经过这里，提示进签名，用户确认后才能生成。
   // 警示放在前面，名称再多也不会被截掉
+  // 先去掉以前生成的同类提示：接口移除或数量变化后，旧提示不能留着让用户再确认
+  const kept = (spec.scopeNotes ?? []).filter((n) => !UNCOVERED_NOTE.test(n));
   if (uncovered.length) {
-    const note = `有 ${uncovered.length} 项读取没有可核验的区块，页面不保证显示，要显示请补上区块：${uncovered.join('、')}`.slice(0, SPEC_LIMITS.chars);
-    spec.scopeNotes = [note, ...(spec.scopeNotes ?? []).filter((n) => n !== note)];
+    // 截断后去掉末尾空格，与规格规整的结果一致，否则签名对不上
+    kept.unshift(`有 ${uncovered.length} 项读取没有可核验的区块，页面不保证显示，要显示请补上区块：${uncovered.join('、')}`.slice(0, SPEC_LIMITS.chars).trim());
   }
+  if (kept.length) spec.scopeNotes = kept;
+  else delete spec.scopeNotes;
   // 必需区块：宿主按真实回包逐块校验。读错路径、空明细、类型不符都指出具体区块与原因，不放行（#255）
   const blockChecks: NonNullable<SpecReadiness['blocks']> = [];
   for (const block of spec.blocks) {

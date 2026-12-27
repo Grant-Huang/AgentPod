@@ -112,7 +112,7 @@ export function planBudget(
   // Direct 判定的短追问（如只回一句“LINE-A”）自己不含现场词，但仍在查同一个世界，也按 L 档。
   const readsWorld =
     !!ctx.worldsConfigured &&
-    (rule === 'world_query' || rule === 'direct_model' || rule === 'direct_failure' || asksAboutWorld(ctx.prompt));
+    (rule === 'world_query' || rule === 'direct_model' || rule === 'direct_failure' || asksAboutWorld(ctx.prompt, ctx.tables.length > 0));
   const kind: Kind =
     target === 'pi'
       ? 'explore'

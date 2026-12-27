@@ -460,6 +460,22 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     assert.match(notes[0] ?? '', /list_lines/, '参数已由用户填好，上游结果没被用上，不能豁免');
   });
 
+  it('范围提示随接口更新：旧提示不残留，截断处有空格也不影响确认', async () => {
+    const label = 'Yield Summary '.repeat(20);
+    const reg = registry([{ id: 'mes.planning.read_yield', label, capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }]);
+    const worlds = await listDesktopWorldOptions(reg);
+    const raw = rawSpec([block('data.items')]) as { bindings: object[] };
+    const old = '有 2 项读取没有可核验的区块，页面不保证显示，要显示请补上区块：A、B';
+    const own = Array.from({ length: 8 }, (_, i) => '说明' + i);
+    const clean = normalizeSpec({ ...raw, scopeNotes: [old] }, worlds);
+    await reviewDesktopScope(clean, worlds, reg);
+    assert.equal(clean.scopeNotes, undefined);
+    const spec = normalizeSpec({ ...raw, scopeNotes: [old, ...own], bindings: [...raw.bindings, { worldId: 'mes', operationId: 'mes.planning.read_yield', reason: 'r' }] }, worlds);
+    const first = await reviewDesktopScope(spec, worlds, reg);
+    assert.equal(spec.scopeNotes?.length, 9, '生成的提示不挤掉已有的 8 条说明');
+    await assertSpecReady({ ...spec, reviewId: first.scope, acceptedScopeNotes: true }, reg);
+  });
+
   it('漏写区块时，规划结果带一条要用户确认的范围提示；没确认不能生成', async () => {
     const reg = registry([{ id: 'mes.planning.read_yield', label: '良率', capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }]);
     const raw = rawSpec([block('data.items')]) as { bindings: object[] };

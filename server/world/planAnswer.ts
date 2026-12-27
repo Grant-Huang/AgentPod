@@ -38,8 +38,8 @@ export function asksAboutPlantEntities(text: string, hasTables = false): boolean
 }
 
 /** 提问是否需要外部系统的数据：外部系统词或工厂现场词，任一命中即算。工具暴露、预算与“该查没查”识别共用 */
-export function asksAboutWorld(text: string): boolean {
-  return WORLD_PROMPT_RE.test(text) || asksAboutPlantEntities(text);
+export function asksAboutWorld(text: string, hasTables = false): boolean {
+  return WORLD_PROMPT_RE.test(text) || asksAboutPlantEntities(text, hasTables);
 }
 
 /** 回答里出现世界工具名：模型在"讲"工具而不是"用"工具 */
