@@ -26,6 +26,8 @@ export interface TopicBlock {
   expand?: string;
   /** 字段路径 → 列标题 */
   columns?: Record<string, string>;
+  /** 字段路径 → 来源代码的说明文字 */
+  values?: Record<string, Record<string, string>>;
   derived?: DesktopBlockDerived;
   chart?: DesktopBlockChart;
 }
@@ -120,6 +122,11 @@ export interface DesktopTopic {
 }
 
 const num = (id: string, label: string, read: string, path: string): TopicBlock => ({ id, label, read, type: 'number', path });
+
+/** 来源的损失状态与待机原因代码；没列出的代码照原样显示 */
+const LOSS_STATES = { idle: '待机', fault: '故障', repair: '维修', changeover: '换型', waiting_material: '待料', blocked: '堵塞' };
+const IDLE_REASONS = { no_dispatchable_order: '没有可派工单', dispatched_not_started: '已派工未开工' };
+const CAUSE = 'losses.by_cause.items';
 
 /** 量具的三个方差分量：重复性（同一人重复测）、再现性（换人测）、人与零件的交互 */
 const GAUGE = ['repeatability_variance', 'reproducibility_variance', 'interaction_variance'];
@@ -228,9 +235,13 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
         columns: { equipment_id: '设备', from_part_number: '换前产品', to_part_number: '换后产品', minutes: '停机分钟', external_minutes: '可提前准备的分钟' } },
     ] },
   { id: 'rework-loss', group: '精益', label: '返工吃掉多少时间', goal: '精益工程师判断返工值不值得专项改善、先从哪类产品入手',
-    reads: { 'quality_yield@2': {}, 'lean_value_stream@2': {} },
+    reads: { 'quality_overview@2': {}, 'quality_yield@2': {}, 'lean_value_stream@2': {} },
     blocks: [
-      // 只并列来源给出的数量。返工成功率要按返工记录算，两次合格数相减会混入仍在返工的件，所以不在这里推算
+      // 按返工记录的次数算，待复检的不计入。不能用两次合格数相减：会混入仍在返工的件
+      { id: 'rework_success', label: '返工成功率（按次数，待复检不计）', read: 'quality_overview@2', type: 'number', path: 'data.rework.outcomes',
+        derived: { agg: 'sum_ratio', parts: ['passed'], whole: ['passed', 'failed'], scale: 100, unit: '%' } },
+      num('rework_passed', '返工后通过次数', 'quality_overview@2', 'data.rework.outcomes.passed'),
+      num('rework_failed', '返工后未通过次数', 'quality_overview@2', 'data.rework.outcomes.failed'),
       num('first_inspected', '首检数量', 'quality_yield@2', 'data.funnel.first_inspected_quantity'),
       num('first_passed', '首检合格数量', 'quality_yield@2', 'data.funnel.first_passed_quantity'),
       num('rework_quantity', '返工数量', 'quality_yield@2', 'data.funnel.rework_quantity'),
@@ -263,6 +274,19 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
         columns: { defect_code: '缺陷特性', defect_count: '次数', share: '占比' }, chart: { kind: 'pareto', label: 'defect_code', value: 'defect_count', unit: '次' } },
       { id: 'by_shift', label: '各班次不良', read: 'quality_yield@2', type: 'list', path: 'data.layers.shift',
         columns: { key: '班次', inspected_quantity: '检验数量', defective_quantity: '不良数量' } },
+    ] },
+  // 单独成一条，不并进“不良集中在哪”：没有登记缺陷现象的来源仍能看尺寸排行
+  { id: 'defect-phenomena', group: '质量', label: '缺陷长什么样', goal: '质量工程师按划伤、毛刺等现象判断先攻哪一种、集中在哪类产品',
+    reads: { 'quality_yield@2': {} },
+    blocks: [
+      num('inspections', '首检次数', 'quality_yield@2', 'data.phenomena.first_inspections'),
+      { id: 'phenomena', label: '缺陷现象排行（一次首检可记多种，合格件也可能有外观缺陷）', read: 'quality_yield@2', type: 'list', path: 'data.phenomena.pareto',
+        columns: { phenomenon_name: '缺陷现象', phenomenon_code: '代码', defect_count: '次数', share: '占比' },
+        chart: { kind: 'pareto', label: 'phenomenon_name', value: 'defect_count', unit: '次' } },
+      { id: 'by_product', label: '各产品的缺陷现象', read: 'quality_yield@2', type: 'list', path: 'data.phenomena.layers.product', expand: 'pareto',
+        columns: { key: '产品', first_inspections: '首检次数', 'pareto.phenomenon_name': '缺陷现象', 'pareto.defect_count': '次数' } },
+      { id: 'by_shift', label: '各检验班次的缺陷现象', read: 'quality_yield@2', type: 'list', path: 'data.phenomena.layers.shift', expand: 'pareto',
+        columns: { key: '班次', first_inspections: '首检次数', 'pareto.phenomenon_name': '缺陷现象', 'pareto.defect_count': '次数' } },
     ] },
   { id: 'process-control', group: '质量', label: '过程是否受控', goal: '质量工程师判断过程是否受控、要不要停线调整',
     reads: { 'quality_spc@2': {}, 'quality_measurements@2': {} },
@@ -352,12 +376,16 @@ export const DESKTOP_TOPICS: DesktopTopic[] = [
       { id: 'movements', label: '期间收发存', read: 'inventory_window@2', type: 'list', path: 'data.items',
         columns: { 'position.item_id': '物料', 'position.location': '库位', 'window.opening': '期初', 'window.received': '收入', 'window.issued': '发出', 'window.closing': '期末' } },
     ] },
-  { id: 'downtime-loss', group: '设备', label: '停机损失在哪台设备', goal: '设备主管判断先查哪台设备、损失是停机还是没有记录原因',
+  { id: 'downtime-loss', group: '设备', label: '停机损失在哪台设备', goal: '设备主管判断先查哪台设备，损失是设备问题还是没有工单可做',
     reads: { 'equipment_losses@2': {} },
     blocks: [
       { id: 'losses', label: '各设备可用率损失', read: 'equipment_losses@2', type: 'list', path: 'data.items',
-        columns: { equipment_id: '设备', availability_loss_minutes: '可用率损失分钟', 'losses.fault_minutes': '故障', 'losses.repair_minutes': '维修', 'losses.changeover_minutes': '换型', 'losses.unallocated_minutes': '未归因', 'losses.speed_loss_minutes': '速度损失', oee: 'OEE' },
+        columns: { equipment_id: '设备', availability_loss_minutes: '可用率损失分钟', 'losses.fault_minutes': '故障', 'losses.repair_minutes': '维修', 'losses.changeover_minutes': '换型', 'losses.unallocated_minutes': '其余（待机等）', 'losses.by_cause.unrecorded_minutes': '其中没有状态记录', 'losses.speed_loss_minutes': '速度损失', oee: 'OEE' },
         chart: { kind: 'pareto', label: 'equipment_id', value: 'availability_loss_minutes', unit: '分钟' } },
+      { id: 'causes', label: '损失按原因（只写“待机”的是来源没有记录原因）', read: 'equipment_losses@2', type: 'list', path: 'data.items', expand: CAUSE,
+        columns: { equipment_id: '设备', [`${CAUSE}.state`]: '状态', [`${CAUSE}.idle_reason`]: '待机原因', [`${CAUSE}.minutes`]: '分钟' },
+        values: { [`${CAUSE}.state`]: LOSS_STATES, [`${CAUSE}.idle_reason`]: IDLE_REASONS },
+        chart: { kind: 'pareto', label: `${CAUSE}.state`, detail: `${CAUSE}.idle_reason`, value: `${CAUSE}.minutes`, unit: '分钟' } },
     ] },
   { id: 'measured-oee', group: '设备', label: '已监控设备的 OEE', goal: '设备主管判断该先抓可用率、性能还是质量',
     reads: { 'equipment_losses@2': {} },

@@ -4,6 +4,7 @@ import { it } from 'node:test';
 import { comparableCenters, DESKTOP_TOPICS, formatSuggestionsForPrompt, matchDesktopTopics, pickSuggestions, specSegments, type DesktopSuggestions } from '../src/shared/desktopSuggestions.ts';
 import { listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
 import { parseInputs, startSuggestion, verifiedSuggestions } from '../server/desktopSuggestions.ts';
+import { desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
 import type { DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 
@@ -51,7 +52,7 @@ const stream = (args: Record<string, unknown>, over: Record<string, unknown> = {
 });
 
 it('只按产出契约匹配，不认某个系统的操作编号；未接入、被关闭、写入和不可用来源都不算', () => {
-  assert.deepEqual(ids([world('mes', [op('vendor.yield', { produces: 'quality_yield@2' })])]), ['defect-focus:mes']);
+  assert.deepEqual(ids([world('mes', [op('vendor.yield', { produces: 'quality_yield@2' })])]), ['defect-focus:mes', 'defect-phenomena:mes']);
   const plan = (over: Partial<DesktopWorldOperation> = {}) => op('vendor.plan', { produces: 'planning_overview@2', ...over });
   assert.deepEqual(ids([world('a', [plan()])]), ['output-trend:a']);
   // 编号像、但来源没有声明契约：不猜
@@ -274,6 +275,48 @@ it('不良跟着哪台机床：只列同一工作中心里能互相比较的，�
   assert.equal(started.readiness.state, 'ready');
   assert.deepEqual(started.spec.bindings[0].arguments, { work_center_id: 'MILL', from: '2026-12-16T06:00:00-08:00' });
   assert.deepEqual(calls.at(-1), { work_center_id: 'MILL', from: '2026-12-16T06:00:00-08:00' });
+});
+
+it('停机损失：按状态和待机原因汇总；没有状态记录的设备不出现在原因里', async () => {
+  const device = (id: string, by_cause: unknown) => ({ equipment_id: id, availability_loss_minutes: by_cause ? 12 : null, oee: null,
+    losses: { fault_minutes: 1, repair_minutes: 0, changeover_minutes: 0, unallocated_minutes: 11, speed_loss_minutes: 0, by_cause } });
+  const data = { items: [
+    device('M-1', { items: [{ state: 'idle', idle_reason: 'no_dispatchable_order', minutes: 8 }, { state: 'idle', idle_reason: null, minutes: 3 }, { state: 'fault', idle_reason: null, minutes: 1 }], unrecorded_minutes: 0 }),
+    device('M-2', null)] };
+  const s = await source({ id: 'losses', produces: 'equipment_losses@2' }, () => data);
+  const id = 'downtime-loss:mes';
+  assert.equal((await verifiedSuggestions(s.reg, s.worlds, normalizeSpec)).ready.find((r) => r.id === id)?.status, 'verified');
+  const { spec } = await startSuggestion(s.reg, s.worlds, normalizeSpec, { id });
+  const block = spec.blocks.find((b) => b.id === 'causes')!;
+  const res = desktopBlockEngine.evaluateBlock(block, desktopBlockEngine.buildRoot({ data }));
+  assert.deepEqual((res.chart as { items?: Array<{ label: string }> }).items?.map((t) => t.label), ['待机 · 没有可派工单', '待机', '故障']);
+});
+
+it('返工成功率按返工记录算；没有返工时说明分母为 0，不显示 0%', async () => {
+  const run = async (passed: number, failed: number) => {
+    const s = await source([{ id: 'overview', produces: 'quality_overview@2' }, { id: 'yield', produces: 'quality_yield@2' }, { id: 'stream', produces: 'lean_value_stream@2' }], (_, id) =>
+      id === 'overview' ? { rework: { outcomes: { passed, failed, pending: 4 } } }
+        : id === 'yield' ? { funnel: { first_inspected_quantity: 9, first_passed_quantity: 6, rework_quantity: 3, final_passed_quantity: 8, scrap_quantity: 1 } }
+          : { rework_minutes: 5, product_families: [{ family: 'A', order_count: 1, rework_minutes: 5 }] });
+    return (await verifiedSuggestions(s.reg, s.worlds, normalizeSpec)).ready.find((r) => r.id === 'rework-loss:mes')!;
+  };
+  assert.equal((await run(3, 1)).status, 'verified');
+  const none = await run(0, 0);
+  assert.equal(none.status, 'no_data');
+  assert.match(none.reason ?? '', /合计为 0/);
+});
+
+it('缺陷现象单独成一条：来源没有登记现象时，尺寸排行仍可用', async () => {
+  const row = { phenomenon_code: 'SCRATCH', phenomenon_name: '划伤', defect_count: 2, share: 1 };
+  const layer = [{ key: 'P', first_inspections: 5, pareto: [row] }];
+  const run = async (phenomena: unknown) => {
+    const s = await source({ id: 'yield', produces: 'quality_yield@2' }, () => ({ inspected_quantity: 50, defective_quantity: 1, defective_rate: 0.02, phenomena,
+      pareto: [{ defect_code: 'width', defect_count: 1, share: 1 }], layers: { shift: [{ key: 'A', inspected_quantity: 50, defective_quantity: 1 }] } }));
+    const { ready } = await verifiedSuggestions(s.reg, s.worlds, normalizeSpec);
+    return ['defect-focus:mes', 'defect-phenomena:mes'].map((id) => ready.find((r) => r.id === id)?.status);
+  };
+  assert.deepEqual(await run({ first_inspections: 5, pareto: [row], layers: { product: layer, shift: layer } }), ['verified', 'verified']);
+  assert.deepEqual(await run({ first_inspections: 5, pareto: null, layers: { product: null, shift: null } }), ['verified', 'no_data']);
 });
 
 it('保养逾期：展开每台设备的待办；没有逾期时说明没有记录，不当成读错字段', async () => {
