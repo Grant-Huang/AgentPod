@@ -38,6 +38,7 @@ export class HarnessRun {
   private readonly breakdownMap = new Map<string, ModelTokenRecord>();
 
   // ── 步数与对话 ──
+  readingCalls = 0;
   stepCount = 0;
   conversation: GatewayTurnMessage[] = [];
   finalAnswerText = '';
@@ -159,7 +160,7 @@ export class HarnessRun {
   }
 
   /** 发出收尾事件 */
-  emitDone(totalSteps = this.stepCount): void {
+  emitDone(totalSteps = this.stepCount + this.readingCalls): void {
     this.emit({
       type: 'done',
       totalSteps,

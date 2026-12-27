@@ -302,3 +302,7 @@
 W2 历史裁剪保留无法判定的用户原话，首次与重试都计入预算，必要内容超限不推理。见 tests/desktop-spec.test.ts。
 
 独立工艺图复用 World 只读查询和 SVG 关系布局，正式批准路线和线束仿真分别核验。见[接入验收清单](DEPLOYMENT_TEST_CHECKLIST.md#已批准-svg-工艺路线现场核验)及 scripts/check-process-route.ts。
+
+**Native 附件问答**　完整解析文本见 `server/docParser.ts`，意图和预算见 `server/exec/readingPlan.ts`，按需检索、顺序通读和引句校验见 `server/harness/reading.ts`。`tests/doc-skill.test.ts` 以回环模型验证跨批尾部证据进入最终回答，未验证生产模型。
+
+**附件混合检索**　`server/harness/documentSearch.ts` 按页标题定位，按标题、短语和 BM25 排序。单号、金额和跨批页码见 `tests/doc-skill.test.ts`。
