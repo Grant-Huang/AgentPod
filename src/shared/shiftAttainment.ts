@@ -4,6 +4,8 @@
  * 报告由 server/shiftAttainment.ts 生成，界面只负责展示，不重算任何数值。
  */
 
+import { formatInstant } from './instant.ts';
+
 export interface AttainmentScope {
   line: string;
   shift: string;
@@ -14,7 +16,8 @@ export interface EvidenceRef {
   id: string;
   contract: string;
   operation: string;
-  committedMinute: number | null;
+  /** 这次读取依据的截面时刻（带时区偏移）；来源没给时为 null */
+  snapshotTime: string | null;
   truncated: boolean;
   pages: number;
 }
@@ -41,7 +44,8 @@ export interface AttainmentReport {
   version: number;
   scope: AttainmentScope;
   shiftEnded: boolean | null;
-  window: { fromMinute: number; toMinute: number } | null;
+  /** 左闭右开，时刻带时区偏移 */
+  window: { from: string; to: string } | null;
   facts: AttainmentFact[];
   clues: AttainmentClue[];
   gaps: string[];
@@ -75,10 +79,10 @@ export const COVERAGE_LABEL: Record<AttainmentFact['coverage'], string> = {
   shift: '本班',
 };
 
-/** 时间窗按来源的运行虚拟分钟原样展示，不换算成本机时刻 */
+/** 时间窗按来源给出的站点时刻展示，不换算成本机时刻 */
 export function formatWindow(window: AttainmentReport['window']): string {
   if (!window) return '班次尚未开始，没有读取设备和质量数据';
-  return `运行分钟 ${window.fromMinute}–${window.toMinute}（左闭右开）`;
+  return `${formatInstant(window.from)} 至 ${formatInstant(window.to)}（不含结束时刻）`;
 }
 
 /** 三项范围都填了才允许运行，避免发出注定被拒的请求 */

@@ -151,13 +151,19 @@ export async function readChatCompletionStream(
   const calls: Array<{ id?: string; name?: string; arguments: string }> = [];
   let lastToolIdx = 0;
 
+  let bareLines: string[] = [];
+
   const handleLine = (raw: string): void => {
     const line = raw.trim();
     if (!line || line.startsWith(':')) return; // 空行与心跳注释
     // 智谱在内容审核中止输出时，直接写一行不带 data: 前缀的 {"error":…}。
     // 忽略它就会误报成“断开了连接”，让人去查网络（#271 第 4 项）
-    if (!line.startsWith('data:') && !/^\{\s*"error"/.test(line)) return;
-    const payload = line.startsWith('data:') ? line.slice(5).trim() : line;
+    const bare = !line.startsWith('data:');
+    if (bare) {
+      if (!line.startsWith('{') && !bareLines.length) return;
+      bareLines.push(line); // 也可能排成多行，攒到能解析为止
+    }
+    const payload = bare ? bareLines.join('\n') : line.slice(5).trim();
     if (payload === '[DONE]') { sawDone = true; return; }
     let json: {
       error?: { message?: string } | string;
@@ -173,6 +179,7 @@ export async function readChatCompletionStream(
       console.warn(`[gateway] 输出中断：${redactSecrets(String(msg)).slice(0, 180)}`);
       throw new Error(`模型服务在输出过程中返回错误：${upstreamHint(undefined, String(msg))}`);
     }
+    if (bare) { bareLines = []; return; } // 不带前缀的行只认错误，其余照旧忽略
     if (json.usage) usage = json.usage;
     const choice = json.choices?.[0];
     if (!choice) return;

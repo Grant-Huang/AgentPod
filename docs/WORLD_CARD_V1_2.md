@@ -45,8 +45,8 @@ v1.1 的 `observe` 只能表达「按对象类型 + 编号或列表 + 游标」�
 |---|---|
 | `tool` | 可选但建议有。这项操作对应的**普通 MCP 工具名**，用来保证「双入口」（见 §4.4） |
 | `parameters[]` | 参数清单，见下表。**没有声明的参数一律不接受** |
-| `fields[]` | 沿用 v1.1 §4.6，说明返回的 `data` 里的字段。`name` 允许用点号表示嵌套路径，如 `evidence.late_seconds`。**字段的时间基不是墙钟时（如运行的虚拟分钟），来源方要在 `meaning` 或 `unit` 里写明**：AgentPod 在对话里查看操作详情时会把这段话带给模型；桌面设计器带每项操作的**前 12 个字段**，并要求页面展示时原样写出时间基；会话的提示词和 `world_query` 说明里也有同样的要求（回包 `data` 里带 `time_base` 时同样适用），回包由 AgentPod 原样交给模型，不改写。所以时间基要写在靠前的字段上（如整体的 `evidence`）。没写，客户端就无从得知，只能当墙钟理解。另外，**读取结果 `data` 顶层的字符串 `time_base`**（如 `run_virtual_minute`）会由桌面外壳固定显示在顶部副顶栏，不依赖页面，也不依赖模型是否遵守提示词；只认这一个位置，嵌在更深一层的不算 |
-| `produces` | 可选。这项查询返回的是哪一种**数据契约**，格式 `名字@整数版本`（小写字母开头，如 `shift_capacity_snapshot@1`）。客户端只对自己认识的契约做特殊处理，**不认识的值照常当普通查询**，不报错；格式不合法则只丢这一项并记警告。目前唯一被识别的是 `shift_capacity_snapshot@1`：返回值整份进服务端快照账本、模型只拿摘要和引用（见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md)） |
+| `fields[]` | 沿用 v1.1 §4.6，说明返回的 `data` 里的字段。`name` 允许用点号表示嵌套路径，如 `evidence.late_seconds`。**时刻字段用带偏移的 RFC 3339，`unit` 写 `RFC3339`；做不到时（如只有运行的虚拟分钟），来源方要在 `meaning` 或 `unit` 里写明**：AgentPod 在对话里查看操作详情时会把这段话带给模型；桌面设计器带每项操作的**前 12 个字段**，并要求页面展示时原样写出时间基；会话的提示词和 `world_query` 说明里也有同样的要求（回包 `data` 里带 `time_base` 时同样适用），回包由 AgentPod 原样交给模型，不改写。所以时间基要写在靠前的字段上（如整体的 `evidence`）。没写，客户端就无从得知，只能当墙钟理解。另外，**读取结果 `data` 顶层的字符串 `time_base`**（如 `rfc3339`）连同 `time_context.kind`（仿真 / 实时 / 历史快照）会由桌面外壳固定显示在顶部副顶栏，不依赖页面，也不依赖模型是否遵守提示词；只认这一个位置，嵌在更深一层的不算 |
+| `produces` | 可选。这项查询返回的是哪一种**数据契约**，格式 `名字@整数版本`（小写字母开头，如 `shift_capacity_snapshot@2`）。客户端只对自己认识的契约做特殊处理，**不认识的值照常当普通查询**，不报错；格式不合法则只丢这一项并记警告。目前唯一被识别的是 `shift_capacity_snapshot@2`：返回值整份进服务端快照账本、模型只拿摘要和引用（见 [SCENARIO_SNAPSHOT_CONTRACT.md](SCENARIO_SNAPSHOT_CONTRACT.md)） |
 | `guidance` | 可选，≤ 300 字符的纯文本使用提醒（如「停工记录是核查线索，不等于迟交原因」）。**它会进入模型上下文，见 §6 的风险** |
 
 `parameters[]` 每项：
@@ -274,3 +274,28 @@ C19 需要 `listTools` 返回注解而不只是工具名，这是 `McpToolCaller
 
 - **v0.2**：步骤 A 实现。更正 §3：v0.1 说「v1.2 卡片会让现有客户端拒收 observe 操作」不准确，实际是降级为基础卡片；放宽校验仍然必要，理由见 §3。`listTools` 注解挪到步骤 B。
 - **v0.1**：初稿。依据 MOM-MCP#282 合并后的 `/MCP` 端点，以及用户确认的方向（工具式做底座、卡片做可选扩展、MOM-MCP 作为屏蔽异构的适配器）。
+
+### 可选产物 approved_process_route@1
+
+独立 SVG 工艺图只发现当前用户可见、启用且 `maturity=verified` 的命名查询。适配器声明 `produces=approved_process_route@1`，以必填字符串 `route_id`、`revision` 精确查询。来源负责核对审批、生效范围、当前有效性和关系完整性。找不到唯一有效版本时应返回不可用。不要把工序清单、设备排列、仿真顺序或最近一次执行记录映射成此契约。
+
+下例为合成的查询结果 `data`。外层沿用 world.query 的权限、时间和截断标记。
+
+```json
+{
+  "route_id": "RT-72", "revision": "V5",
+  "status": "approved", "effective": true, "complete": true, "start": "a",
+  "nodes": [{"id":"a","title":"装配"},{"id":"b","title":"气密检验"},{"id":"c","title":"包装"}],
+  "edges": [
+    {"from":"a","to":"b","label":"送检","kind":"main"},
+    {"from":"b","to":"a","label":"不合格返修","kind":"feedback"},
+    {"from":"b","to":"c","label":"合格放行","kind":"main"}
+  ]
+}
+```
+
+`start` 是入口工序 ID。每条关系显式提供方向、条件文字和图示线型。所有工序须从入口可达，允许返修回路。沿用关系图的尺寸、节点 ID、连线和文字校验，拒绝截断、重复或需自动改写的关系。超出单图上限时不裁切路径。系统能核对图与来源的一致性，无法发现来源把错误路线标为已批准或漏报仍不影响可达性的分支。
+
+### 线束仿真路线
+
+仅显式要求仿真且绑定时间基为 `run_virtual_minute` 时，消费 `simulated_process_route@2`（prototype）。MOM-MCP 的运行卡对外发布第 2 版时间契约，场景自身为 `wire-harness` 版本 `1`。数据须标记 `status=simulated`，不携带 effective。正式查询要求已验证的批准契约并排除虚拟运行。两者共享工序图校验和布局，无跨类型重试。图名与文件名标明仿真，副标题注明仅供演示。

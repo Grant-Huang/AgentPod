@@ -54,7 +54,8 @@ export function selectToolsForWorkflow(
     if (workflow === 'general_qa' || workflow === 'custom_skill' || mentionsWorld) {
       for (const t of WORLD_TOOL_NAMES) toolSet.add(t);
       toolSet.add('record_gap');
-      toolSet.add('emit_report_ui');
+      // 看板成功后主循环立即结束；新闻混问时给看板，新闻那半句就可能没有回答
+      if (workflow !== 'news_search') toolSet.add('emit_report_ui');
     }
   }
 

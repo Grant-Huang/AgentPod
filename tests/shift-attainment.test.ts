@@ -18,6 +18,9 @@ import { testWorldConnection } from '../server/world/connectionTest.ts';
 const FAKE = path.resolve(import.meta.dirname, 'fixtures/fake-world-server.mjs');
 const SCOPE: AttainmentScope = { line: 'LINE-A', shift: 'SHIFT-0', local_date: '2026-03-08' };
 
+/** 开班后第 m 分钟的站点时刻（与假服务的样例运行同一起点） */
+const at = (m: number) => new Date(Date.parse('2026-03-08T08:00:00Z') + m * 60_000).toISOString().replace('.000Z', '+08:00');
+
 /** 来源回包样例：计划 100、合格 80、待检 10（与 MOM-MCP 的 P25-68 一致） */
 function attainmentData(over: Record<string, unknown> = {}) {
   return {
@@ -25,7 +28,7 @@ function attainmentData(over: Record<string, unknown> = {}) {
     shift: { id: 'SHIFT-0', local_date: '2026-03-08' },
     plan_quantity: 100, qualified_quantity: 80, pending_inspection_quantity: 10,
     attainment_rate: 0.8, gap_quantity: 20,
-    from_minute: 0, to_minute: 480, committed_minute: 600,
+    from: at(0), to: at(480), snapshot_time: at(600),
     delivery: { overdue_open: 1, completed_late: 2 },
     gaps: ['customer_receipt'],
     orders: [],
@@ -33,17 +36,17 @@ function attainmentData(over: Record<string, unknown> = {}) {
   };
 }
 
-const ev = (id: string, committedMinute: number | null = 600): EvidenceRef => ({
-  id, contract: 'x@1', operation: 'op', committedMinute, truncated: false, pages: 1,
+const ev = (id: string, snapshotTime: string | null = at(600)): EvidenceRef => ({
+  id, contract: 'x@1', operation: 'op', snapshotTime, truncated: false, pages: 1,
 });
 
 const report = (data: Record<string, unknown>, extra: Partial<Parameters<typeof composeReport>[0]> = {}) => composeReport({
   scope: SCOPE,
-  attainment: { data, evidence: ev('A') },
+  attainment: { data, evidence: ev('A', data.snapshot_time as string), simulated: false },
   losses: null,
   quality: null,
   missing: [],
-  window: { fromMinute: 0, toMinute: 480 },
+  window: { from: at(0), to: at(480) },
   sameCut: true,
   ...extra,
 });
@@ -101,14 +104,14 @@ describe('班次达成：门禁与结论分类', () => {
   });
 
   it('A5 班次进行中：差额标“班次未结束”，并说明不是最终结果', () => {
-    const r = report(attainmentData({ committed_minute: 100 }));
+    const r = report(attainmentData({ snapshot_time: at(100) }));
     assert.equal(r.shiftEnded, false);
     assert.match(fact(r, 'gap_quantity')?.label ?? '', /班次未结束/);
     assert.ok(r.notes.some((n) => /尚未结束/.test(n)));
   });
 
   it('A6 截面不一致：不出设备与质量线索，并说明原因', () => {
-    const losses = { data: { items: [{ equipment_id: 'VMC-01', losses: { fault_minutes: 40 } }] }, evidence: ev('L', 601) };
+    const losses = { data: { items: [{ equipment_id: 'VMC-01', losses: { fault_minutes: 40 } }] }, evidence: ev('L', at(601)), simulated: false };
     const r = report(attainmentData(), { losses, sameCut: false });
     assert.equal(r.clues.length, 0);
     assert.ok(r.notes.some((n) => /不是同一截面/.test(n)));
@@ -116,7 +119,7 @@ describe('班次达成：门禁与结论分类', () => {
 
   it('设备线索按损失分钟排序，不换算成件数；读满 100 台时提示可能不完整', () => {
     const items = Array.from({ length: 100 }, (_, i) => ({ equipment_id: `D-${i}`, losses: { fault_minutes: i === 7 ? 40 : 0 } }));
-    const r = report(attainmentData(), { losses: { data: { items }, evidence: ev('L') } });
+    const r = report(attainmentData(), { losses: { data: { items }, evidence: ev('L'), simulated: false } });
     assert.equal(r.clues.length, 1);
     assert.equal(r.clues[0]?.subject, 'D-7');
     assert.equal(r.clues[0]?.evidence, 'L');
@@ -129,13 +132,13 @@ describe('班次达成：门禁与结论分类', () => {
     assert.doesNotThrow(() => checkScope(attainmentData(), SCOPE));
   });
 
-  it('目录：只有声明 shift_attainment@1 才可用，不依赖本机班历', () => {
+  it('目录：只有声明 shift_attainment@2 才可用，不依赖本机班历', () => {
     const items = buildAnalysisCatalog({
       skillInstalled: false,
       documentCount: 0,
       worlds: [{
         worldId: 'mes', label: 'MES', domain: 'mes', status: 'ok', verification: 'passed', calendarConfigured: false,
-        operations: [{ id: 'any.name', label: '达成', produces: 'shift_attainment@1', disabledByPolicy: false, status: 'enabled' }],
+        operations: [{ id: 'any.name', label: '达成', produces: 'shift_attainment@2', disabledByPolicy: false, status: 'enabled' }],
       }],
     });
     assert.equal(items.find((i) => i.id === 'shift-attainment')?.status, 'available');
@@ -192,7 +195,7 @@ describe('班次达成：假世界集成', () => {
     assert.equal(r.evidence[0]?.truncated, false);
     assert.equal(r.evidence.length, 3);
     assert.equal(fact(r, 'attainment_rate')?.value, 0.8);
-    assert.deepEqual(r.window, { fromMinute: 0, toMinute: 480 });
+    assert.deepEqual(r.window, { from: at(0), to: at(480) });
     assert.ok(r.clues.some((c) => c.kind === 'equipment' && c.subject === 'VMC-01'));
     assert.ok(r.clues.some((c) => c.kind === 'quality'));
     assert.ok(r.gaps.includes('quality:sigma_level'));
@@ -207,11 +210,12 @@ describe('班次达成：假世界集成', () => {
     assert.ok(r.clues.every((c) => c.kind !== 'quality'));
   });
 
-  it('A5 班次进行中：补充读取的时间窗裁到已提交分钟，来源不报参数错误', async () => {
-    writeWorld({ COMMITTED_MINUTE: '100', ATTAINMENT_JSON: JSON.stringify(attainmentData({ committed_minute: 100 })) });
+  // 仿真按整分钟提交，第 100 分钟已经完整，可以读到第 101 分钟；实时来源只能读到截面时刻
+  for (const [kind, end] of [['run', 101], ['live_source', 100]] as const) it(`A5 班次进行中（${kind}）：补充读取的时间窗裁到已有数据，来源不报参数错误`, async () => {
+    writeWorld({ TIME_CONTEXT: 'on', TIME_KIND: kind, COMMITTED_MINUTE: '100', ATTAINMENT_JSON: JSON.stringify(attainmentData({ snapshot_time: at(100) })) });
     await ready();
     const r = await runAnalysis('shift-attainment', SCOPE) as unknown as ReturnType<typeof report>;
-    assert.deepEqual(r.window, { fromMinute: 0, toMinute: 101 });
+    assert.deepEqual(r.window, { from: at(0), to: at(end) });
     assert.equal(r.shiftEnded, false);
     assert.ok(r.clues.some((c) => c.kind === 'equipment'));
   });
@@ -272,14 +276,14 @@ describe('班次达成：假世界集成', () => {
 });
 
 describe('班次达成：界面展示辅助', () => {
-  it('达成率按百分比，空值写“无数据”而不是 0，时间窗按运行分钟原样展示', async () => {
+  it('达成率按百分比，空值写“无数据”而不是 0，时间窗按来源时刻原样展示', async () => {
     const { formatFactValue, formatWindow, scopeComplete } = await import('../src/shared/shiftAttainment.ts');
     assert.equal(formatFactValue({ key: 'attainment_rate', value: 0.8 }), '80%');
     assert.equal(formatFactValue({ key: 'attainment_rate', value: 0.8125 }), '81.3%');
     assert.equal(formatFactValue({ key: 'plan_quantity', value: null }), '无数据');
     assert.equal(formatFactValue({ key: 'qualified_quantity', value: 0 }), '0');
     assert.equal(formatFactValue({ key: 'overdue_open', value: 2, unit: '张' }), '2 张');
-    assert.equal(formatWindow({ fromMinute: 0, toMinute: 101 }), '运行分钟 0–101（左闭右开）');
+    assert.equal(formatWindow({ from: at(0), to: at(101) }), '2026-03-08 08:00 +08:00 至 2026-03-08 09:41 +08:00（不含结束时刻）');
     assert.match(formatWindow(null), /尚未开始/);
     assert.equal(scopeComplete({ line: 'L', shift: 'S', local_date: ' ' }), false);
     assert.equal(scopeComplete(SCOPE), true);

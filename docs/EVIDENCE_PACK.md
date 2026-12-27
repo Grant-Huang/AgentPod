@@ -40,7 +40,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 ```json
 { "items": [
-  { "key": "stops", "operation": "mes.equipment.read_state_intervals", "arguments": { "from_minute": 0, "to_minute": 480 } }
+  { "key": "stops", "operation": "mes.equipment.read_state_intervals", "arguments": { "from": "2026-12-24T06:00:00-08:00", "to": "2026-12-24T14:00:00-08:00" } }
 ] }
 ```
 
@@ -58,7 +58,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
   "items": [
     { "key": "stops", "evidence_id": "E1", "operation": "mes.equipment.read_state_intervals",
       "usable": "limited",
-      "as_of": "2026-12-25T02:58:00Z", "time_base": "run_virtual_minute", "time_context": {},
+      "as_of": "2026-12-25T02:58:00Z", "time_base": "rfc3339", "time_context": {},
       "collections": [ { "path": "items", "count": 42 } ],
       "cleaning": [ { "rule": "drop_total_rows", "path": "items", "removed": 1 } ],
       "mapping": { "version": "0.2", "unmapped": [ { "field": "items.state", "values": ["40"] } ] },
@@ -173,6 +173,7 @@ AgentPod 发给世界服务的只有操作编号和参数。**用户的问题、
 
 - **列清单**：模型照常发出 `world_query`，操作在 `evidence.operations` 里时只登记、不读取，也不把数据给模型看；规划完再一次取齐。别的操作要引用其返回值的，仍当场读取。
 - **必需项**：由模型在规划结束时标出；没有说清楚时全部按必需处理。这个判断靠模型，可能标错。
+- **漏填业务系统编号**：只有一个可用的业务系统时，模型漏填的 `world_id` 由代码补上；有多个时退回给模型并列出可选项。规划轮数用完而模型还没说完成时，在交付说明里写明可能没有取全。
 - **补取**：来源暂时读不到（`WORLD_UNAVAILABLE`）、快照变了或证据刚失效的，原样再取；其他失败把原因交给模型换条件。
 - **读回**：每个列表最多读回 500 行，写作看到多少还受篇幅限制，没读全的写进检查提示。
 - **停下问人**：不写作、不出文件，列出问题。用户回复“按现有数据继续写”后接着写，问题写进交付说明。只放行已经告诉过用户的问题，重新取数后出现新问题会再问；服务重启后也会再问一次。一份材料都没有时直接报错，不能继续。

@@ -18,6 +18,7 @@ import {
   timeContextToWire,
   type WorldTimeContext,
 } from './worldTime.ts';
+import { sanitizeScalarParams } from './desktopTypes.ts';
 import { describeEvidence, type ReadEvidence } from './worldEvidence.ts';
 
 /** 一次成功读取的记录 */
@@ -27,8 +28,10 @@ export interface DesktopReadRecord {
   worldId?: string;
   /** 来源标签（结果的 source） */
   source?: string;
-  /** 本次调用传的参数（已按标量裁剪，可能被页面选择，但确是实际发出的参数） */
+  /** 页面调用时传的参数（已按标量裁剪），与绑定一起认出“同一个读取” */
   params: Record<string, string | number | boolean>;
+  /** 服务端从上游接口补齐后实际使用的参数；没有带入时为空。它随上游变化，不参与去重，否则旧值会一直占着记录 */
+  resolvedParams?: Record<string, string | number | boolean>;
   /** 宿主收到结果的时间（宿主本机时钟，仅说明"何时读的"，不是来源时间） */
   readAt: string;
   /** 来源声明的观测时间与时间基；不做任何换算 */
@@ -113,6 +116,8 @@ export interface ReadResultInput extends Partial<ReadEvidence> {
   data?: unknown;
   objects?: unknown[];
   events?: unknown[];
+  /** 有参数由服务端带入时，本次实际使用的全部参数 */
+  resolvedArguments?: unknown;
 }
 
 /** 由一次成功的 invoke 结果生成记录；失败的读取不进日志（没有数据可讲） */
@@ -139,6 +144,7 @@ export function buildReadRecord(
     ...(result.worldId ? { worldId: clean(result.worldId).slice(0, 120) } : {}),
     ...(result.source ? { source: clean(result.source).slice(0, 120) } : {}),
     params,
+    ...(result.resolvedArguments ? { resolvedParams: sanitizeScalarParams(result.resolvedArguments) } : {}),
     readAt,
     ...(result.as_of ? { asOf: clean(result.as_of).slice(0, 80) } : {}),
     ...(timeBase ? { timeBase: clean(timeBase).slice(0, 64) } : {}),
@@ -185,7 +191,7 @@ export function formatCanvasContext(log: DesktopReadRecord[], maxChars = MAX_CON
   const blocks = [...log].reverse().map((r) => {
     const lines = [
       `■ ${r.bindingId}${r.source ? ` · 来源 ${r.source}` : ''}`,
-      `  参数：${Object.keys(r.params).length ? JSON.stringify(r.params) : '无'}`,
+      `  参数：${Object.keys(r.params).length ? JSON.stringify(r.params) : '无'}${r.resolvedParams ? `；服务端带入后实际使用：${JSON.stringify(r.resolvedParams)}` : ''}`,
       (() => {
         const cols = describeTimeColumns({
           asOf: r.asOf,

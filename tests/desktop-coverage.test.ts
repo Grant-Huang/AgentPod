@@ -13,7 +13,7 @@ const text = (res: object, args?: object, path?: string) => desktopBlockEngine.r
 describe('一次读取是否只拿到一部分', () => {
   it('还有更多：来源给了总数就写总数，没给就写明未提供', () => {
     assert.equal(text({ data: { items: rows(20), next_offset: 20, total: 57 } }), '仅前 20 条，共 57 条');
-    for (const more of [{ next_offset: 20 }, { next_cursor: 'k' }, { next_after_edge_id: 'E' }, { has_more: true }, { truncated: true }]) {
+    for (const more of [{ next_offset: 20 }, { next_cursor: 'k' }, { next_after_edge_id: 'E' }, { next_after: '2026-03-08T08:00:00+08:00' }, { has_more: true }, { truncated: true }]) {
       assert.equal(text({ data: { items: rows(20), ...more } }), '仅前 20 条，还有更多（来源未提供总数）', JSON.stringify(more));
     }
     assert.equal(text({ truncated: true, data: { items: rows(3) } }), '仅前 3 条，还有更多（来源未提供总数）');
@@ -24,7 +24,7 @@ describe('一次读取是否只拿到一部分', () => {
   it('读完整时没有提示：续页字段为空、has_more 为 false、来源没有分页', () => {
     assert.equal(text({ data: { items: rows(20), next_offset: null, total: 20 } }, { limit: 20 }), null);
     // has_more 比续页字段明确：有的来源读完了仍给下一次的起点
-    assert.equal(text({ data: { items: rows(5), has_more: false, next_after_minute: 900 } }), null);
+    assert.equal(text({ data: { items: rows(5), has_more: false, next_after: '2026-03-08T23:00:00+08:00' } }), null);
     assert.equal(text({ data: { equipment: rows(26) } }), null);
     // 只有 total 时：与读到的位置相等就是读全了，即使条数顶到上限
     assert.equal(text({ data: { items: rows(20), total: 20 } }, { limit: 20 }), null);

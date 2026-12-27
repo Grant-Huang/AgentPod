@@ -9,8 +9,9 @@ import type { AddressInfo } from 'node:net';
 import { after, before, beforeEach, describe, it } from 'node:test';
 import express from 'express';
 import { describeBlockChart, layoutBlocks, desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
+import { formatInstant } from '../src/shared/instant.ts';
 import { reviewDesktopScope } from '../server/desktopDataCheck.ts';
-import { formatPlanForPrompt, listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
+import { assertSpecReady, formatPlanForPrompt, listDesktopWorldOptions, normalizeSpec, runDesignTurn } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import { checkPreviewEvidence, issuePreviewEvidence, PREVIEW_EVIDENCE_TTL_MS, PreviewEvidenceError } from '../server/desktopEvidence.ts';
 import { DesktopStore } from '../server/desktops.ts';
@@ -85,6 +86,11 @@ describe('区块核验内核', () => {
     const wrong = desktopBlockEngine.evaluateBlock(list('data.items', ['operation']), root({ items: [{ key: 'SECRET-1', qty: 5 }] }));
     assert.match(wrong.reason ?? '', /可用列：key、qty/);
     assert.doesNotMatch(wrong.reason ?? '', /SECRET-1/);
+    // 列很多时在完整列名处收住，不留残缺列名
+    const wide = Object.fromEntries(Array.from({ length: 40 }, (_, i) => ['long_column_name_' + String(i).padStart(2, '0'), 1]));
+    const long = desktopBlockEngine.evaluateBlock(list('data.items', ['ghost']), root({ items: [wide] })).reason ?? '';
+    assert.ok(long.length < 330, String(long.length));
+    assert.match(long, /long_column_name_\d\d 等）$/);
   });
 
   it('用户确认过的可选区块允许空状态，且必须写明原因；没确认就不行', () => {
@@ -104,6 +110,38 @@ describe('区块核验内核', () => {
     assert.equal(ratio.value, 9 / 20);
     assert.match(ratio.caption ?? '', /Σgood ÷ Σtotal.*时间范围：本班/);
     assert.equal(desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'count' } }), root(data)).value, 3);
+  });
+
+  it('展开嵌套数组：每项一行并保留父行字段，图表与明细同源；没有子项的行不出现', () => {
+    const items = [
+      { id: 'M1', pm: { backlog: [{ task: 'A', late: 30 }, { task: 'B', late: 10 }] } },
+      { id: 'M2', pm: { backlog: [] } },
+      { id: 'M3', pm: { backlog: [{ task: 'C', late: 5 }] } },
+    ];
+    const b = list('data.items', ['id', 'pm.backlog.task'], { expand: 'pm.backlog', chart: { kind: 'pareto', label: 'id', value: 'pm.backlog.late' } });
+    const before = JSON.stringify(items);
+    const r = desktopBlockEngine.evaluateBlock(b, root({ items }));
+    assert.deepEqual(r.shown, [{ id: 'M1', 'pm.backlog.task': 'A' }, { id: 'M1', 'pm.backlog.task': 'B' }, { id: 'M3', 'pm.backlog.task': 'C' }]);
+    assert.deepEqual((r.chart as { items?: Array<{ label: string; text: string }> }).items?.map((t) => [t.label, t.text]), [['M1', '40'], ['M3', '5']]);
+    assert.equal(JSON.stringify(items), before, '不改动来源回包');
+    assert.equal(desktopBlockEngine.evaluateBlock(b, root({ items: [items[1]] })).state, 'empty', '全都没有子项就是空明细');
+    assert.equal(desktopBlockEngine.evaluateBlock(b, root({ items: [{ id: 'M1' }] })).state, 'missing_path', '字段不存在是读错路径，不能当成空');
+    assert.equal(normalizeBlocks([b]).blocks[0].expand, 'pm.backlog');
+    assert.equal(normalizeBlocks([num('data.x', { expand: 'a' })]).problems.length, 1);
+  });
+
+  it('标准差之比：按方差分量算 %GRR 与可区分类别数；缺分量或分母为 0 不给数', () => {
+    const v = { ev: 3, av: 1, pv: 96 };
+    const grr = num('data.v', { derived: { agg: 'sd_ratio', parts: ['ev', 'av'], whole: ['ev', 'av', 'pv'], scale: 100, unit: '%' } });
+    const ndc = num('data.v', { derived: { agg: 'sd_ratio', parts: ['pv'], whole: ['ev', 'av'], scale: 1.41, floor: true } });
+    const at = (b: DesktopRequiredBlock, data: unknown) => desktopBlockEngine.evaluateBlock(normalizeBlocks([b]).blocks[0], root(data));
+    assert.equal(at(grr, { v }).value, 20); // √(4 ÷ 100) × 100
+    assert.equal(at(ndc, { v }).value, 6); // √(96 ÷ 4) × 1.41 = 6.907
+    assert.match(at(ndc, { v }).caption ?? '', /√\(\(pv\) ÷ \(ev \+ av\)\) × 1\.41，向下取整/);
+    assert.equal(at(ndc, { v: { ev: 0, av: 0, pv: 1 } }).state, 'zero_denominator');
+    assert.equal(at(grr, { v: { ev: 3, pv: 96 } }).ok, false, '缺的分量不能当成 0');
+    assert.equal(at(grr, { v: null }).state, 'all_null');
+    assert.equal(normalizeBlocks([num('data.v', { derived: { agg: 'sd_ratio', parts: ['ev'] } })]).problems.length, 1);
   });
 
   it('同一区块既有统计又有展示列：两者都给出，缺列照样判为不合格', () => {
@@ -145,37 +183,40 @@ describe('区块声明规整与页面占位', () => {
 describe('宿主绘制的图表', () => {
   const chart = (c: DesktopRequiredBlock['chart'], extra: Partial<DesktopRequiredBlock> = {}) => list('data.items', [], { columns: undefined, chart: c, ...extra });
   const run = (b: DesktopRequiredBlock, items: unknown[], more: object = {}) => desktopBlockEngine.evaluateBlock(b, root({ items, ...more }));
+  /** 样例第 m 分钟的来源时刻，以及界面上的写法 */
+  const at = (m: number) => new Date(Date.parse('2026-03-08T08:00:00Z') + m * 60_000).toISOString().replace('.000Z', '+08:00');
+  const shown = (m: number) => formatInstant(at(m));
   const tl = chart({ kind: 'timeline', label: 'eq', state: 'st', start: 's', end: 'e', alert: ['down'] });
 
-  it('时间轴：异常时间最长的排最前，持续中画到已提交分钟，没给状态的单列', () => {
+  it('时间轴：异常时间最长的排最前，持续中画到来源的截面时刻，没给状态的单列', () => {
     const r = run(tl, [
-      { eq: 'A', st: 'running', s: 0, e: 60 }, { eq: 'A', st: null, s: 60, e: 100 },
-      { eq: 'B', st: 'down', s: 20, e: null }, { eq: 'C', st: 'running', s: 5, e: 1 },
-    ], { committed_minute: 120 });
+      { eq: 'A', st: 'running', s: at(0), e: at(60) }, { eq: 'A', st: null, s: at(60), e: at(100) },
+      { eq: 'B', st: 'down', s: at(20), e: null }, { eq: 'C', st: 'running', s: at(5), e: at(1) },
+    ], { snapshot_time: at(120) });
     assert.equal(r.ok, true, r.reason);
     assert.deepEqual(r.chart!.lanes.map((l: any) => l.label), ['B', 'A']);
-    assert.deepEqual(r.chart!.axis, ['0', '120']);
-    assert.deepEqual(r.chart!.legend.map((l: any) => [l.text, l.alert]), [['running 60', false], ['未给出状态 40', false], ['down 100', true]]);
+    assert.deepEqual(r.chart!.axis, [shown(0), shown(120)]);
+    assert.deepEqual(r.chart!.legend.map((l: any) => [l.text, l.alert]), [['running 60 分钟', false], ['未给出状态 40 分钟', false], ['down 100 分钟', true]]);
     assert.match(r.chart!.notes.join(), /1 行未画出.*异常状态：down/);
   });
   it('时间轴：来源报了读取窗口时，窗口外的部分不画也不计时长', () => {
-    const b = chart({ kind: 'timeline', label: 'eq', state: 'st', start: 'start_minute', end: 'end_minute', alert: ['down'] });
+    const b = chart({ kind: 'timeline', label: 'eq', state: 'st', start: 'start_at', end: 'end_at', alert: ['down'] });
     const items = [
-      { eq: 'A', st: 'down', start_minute: 10, end_minute: 150 }, { eq: 'B', st: 'running', start_minute: 120, end_minute: null },
-      { eq: 'C', st: 'running', start_minute: 5, end_minute: 90 },
+      { eq: 'A', st: 'down', start_at: at(10), end_at: at(150) }, { eq: 'B', st: 'running', start_at: at(120), end_at: null },
+      { eq: 'C', st: 'running', start_at: at(5), end_at: at(90) },
     ];
-    const r = run(b, items, { from_minute: 100, to_minute: 201, committed_minute: 200 });
-    assert.deepEqual(r.chart!.axis, ['100', '200']);
-    assert.deepEqual(r.chart!.legend.map((l: any) => l.text), ['down 50', 'running 80']);
+    const r = run(b, items, { from: at(100), to: at(201), snapshot_time: at(200) });
+    assert.deepEqual(r.chart!.axis, [shown(100), shown(200)]);
+    assert.deepEqual(r.chart!.legend.map((l: any) => l.text), ['down 50 分钟', 'running 80 分钟']);
     assert.deepEqual(r.chart!.lanes.map((l: any) => l.label), ['A', 'B']);
-    assert.match(r.chart!.notes.join(), /窗口内的部分，窗口从 100 开始/);
+    assert.match(r.chart!.notes.join(), /窗口内的部分，窗口从 2026-03-08 09:40 \+08:00 开始/);
     // 没报窗口时按原样画全部区间
-    assert.deepEqual(run(b, items, { committed_minute: 200 }).chart!.axis, ['5', '200']);
-    assert.match(run(b, [items[2]], { from_minute: 100, to_minute: 201 }).reason ?? '', /窗口内/);
+    assert.deepEqual(run(b, items, { snapshot_time: at(200) }).chart!.axis, [shown(5), shown(200)]);
+    assert.match(run(b, [items[2]], { from: at(100), to: at(201) }).reason ?? '', /窗口内/);
   });
-  it('时间轴：时间文本按原文显示；数值与时间文本混用不画', () => {
+  it('时间轴：时间文本保留来源偏移，不换算；数值与时间文本混用不画', () => {
     const t = run(tl, [{ eq: 'A', st: 'x', s: '2026-03-08T08:00:00+08:00', e: '2026-03-08T09:30:00+08:00' }]);
-    assert.deepEqual(t.chart!.axis, ['2026-03-08T08:00:00+08:00', '2026-03-08T09:30:00+08:00']);
+    assert.deepEqual(t.chart!.axis, ['2026-03-08 08:00 +08:00', '2026-03-08 09:30 +08:00']);
     assert.equal(t.chart!.legend[0].text, 'x 90 分钟');
     assert.equal(run(tl, [{ eq: 'A', st: 'x', s: 0, e: 1 }, { eq: 'A', st: 'x', s: '2026-03-08', e: null }]).state, 'type_error');
   });
@@ -392,20 +433,46 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     assert.equal(readiness.blocks?.[0].ok, false);
   });
 
-  it('读了却没有区块的接口拦下并点名；只给别的接口供参数的上游查询除外（#271 第 3 项）', async () => {
-    const extra = (id: string) => ({ id, label: id, capability: 'planning', kind: 'query', status: 'enabled', parameters: [] });
-    const review = async (r: WorldRegistry, other: string) => {
+  it('读了却没有区块的接口点名交用户确认；真正带入必填参数的上游查询除外（#271 第 3 项）', async () => {
+    const extra = (id: string) => ({ id, label: id, capability: 'planning', kind: 'query', status: 'enabled', parameters: [], fields: [{ name: 'items.order_no', type: 'string', meaning: '编号' }] });
+    const review = async (r: WorldRegistry, other: string, args: object = {}) => {
       const worlds = await listDesktopWorldOptions(r);
       const raw = rawSpec([block('data.items')]) as { bindings: object[] };
-      return reviewDesktopScope(normalizeSpec({ ...raw, bindings: [{ worldId: 'mes', operationId: other, label: '良率接口', reason: 'r' }, ...raw.bindings] }, worlds), worlds, r);
+      return reviewDesktopScope(normalizeSpec({ ...raw, bindings: [{ worldId: 'mes', operationId: other, reason: 'r' }, ...raw.bindings.map((b) => ({ ...b, arguments: args }))] }, worlds), worlds, r);
     };
     const lone = await review(registry([extra('mes.planning.read_yield')]), 'mes.planning.read_yield');
-    assert.equal(lone.state, 'blocked');
-    assert.ok(lone.blockers.some((b) => b.includes('mes.planning.read_yield') && b.includes('没有对应的可核验区块')), lone.blockers.join('|'));
-    // 上游：工单查询的 line 参数取自它的返回
-    const upstream = registry([extra('mes.planning.list_lines')], [{ name: 'line', type: 'string', required: false, from: { operation: 'mes.planning.list_lines', field: 'items.order_no' } }]);
-    const fed = await review(upstream, 'mes.planning.list_lines');
-    assert.ok(!fed.blockers.some((b) => b.includes('没有对应的可核验区块')), fed.blockers.join('|'));
+    assert.equal(lone.state, 'ready', '只供页面筛选的读取是支持的用法，不能一律拦下');
+    assert.deepEqual(lone.uncovered, ['mes.planning.read_yield']);
+    const from = { operation: 'mes.planning.list_lines', field: 'items.order_no' };
+    current = orders(1);
+    const chained = registry([extra('mes.planning.list_lines')], [{ name: 'line', type: 'string', required: true, from }]);
+    const fed = await review(chained, 'mes.planning.list_lines');
+    assert.equal(fed.state, 'ready', fed.blockers.join('|'));
+    assert.equal(fed.uncovered, undefined);
+    assert.deepEqual((await review(chained, 'mes.planning.list_lines', { line: 'L1' })).uncovered, ['mes.planning.list_lines'], '参数已由用户填好，上游结果没被用上，不能豁免');
+  });
+
+  it('漏写区块时，规划结果带一条要用户确认的范围提示；没确认不能生成', async () => {
+    const reg = registry([{ id: 'mes.planning.read_yield', label: '良率', capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }]);
+    const raw = rawSpec([block('data.items')]) as { bindings: object[] };
+    const plan = { ...raw, bindings: [...raw.bindings, { worldId: 'mes', operationId: 'mes.planning.read_yield', reason: 'r' }] };
+    const turn = await runDesignTurn({
+      reg, endpoint: { provider: 'local' as const, modelId: 'qwen3.8-9b', thinking: 'off' as const }, messages: [{ role: 'user', text: '看工单和良率' }],
+      invokeModel: async (req) => {
+        // 依次是：判断去掉 / 恢复意图、规划、字段复核；只有复核的输入是带 targets 的 JSON
+        if (req.systemInstruction?.startsWith('你只做一件事')) return { text: '{"answers":[],"intents":[]}', toolCalls: [] };
+        let targets: string[] | undefined;
+        try { targets = JSON.parse(req.messages[0].text!).targets; } catch { /* 规划调用的输入不是 JSON */ }
+        if (!targets) return { text: JSON.stringify({ spec: plan }), toolCalls: [] };
+        return { text: JSON.stringify({ verdicts: targets.map(() => 'ok'), notes: [] }), toolCalls: [] };
+      },
+    });
+    assert.equal(turn.readiness.state, 'ready', turn.readiness.blockers.join('|'));
+    assert.match(turn.spec.scopeNotes?.[0] ?? '', /没有可核验的区块/);
+    const reviewed = { ...turn.spec, reviewId: turn.readiness.scope };
+    await assert.rejects(assertSpecReady(reviewed, reg), /请知晓/);
+    await assert.rejects(assertSpecReady({ ...reviewed, scopeNotes: [] }, reg), /重新核对/, '删掉提示会使签名失效');
+    await assertSpecReady({ ...reviewed, acceptedScopeNotes: true }, reg);
   });
 
   it('读错字段的候选：verify-preview 与直接提交固化都返回 409，桌面数不变（#255 复现）', async () => {

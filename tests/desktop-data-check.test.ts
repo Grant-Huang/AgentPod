@@ -11,7 +11,7 @@ const messages = [{ role: 'user' as const, text: '看工单数量' }];
 const proposal = { goal: '工单数量', metrics: ['数量'], bindings: [{ worldId: 'mes', operationId: 'wo_list' }], blocks: [{ id: 'qty', label: '数量', worldId: 'mes', operationId: 'wo_list', type: 'number', path: 'data.qty' }] };
 
 it('试读和预览拒绝空列表、仅元数据、全空嵌套、错误及写入预览，保留真实零值', () => {
-  assert.equal(previewHasData({ ok: true, data: { ok: true, site_id: 'a', items: [], committed_minute: 20 } }), false);
+  assert.equal(previewHasData({ ok: true, data: { ok: true, site_id: 'a', items: [], snapshot_time: '2026-03-08T08:20:00+08:00' } }), false);
   assert.equal(previewHasData({ ok: true, objects: [{ id: 'a', state: { rows: [{ qty: null }] } }] }), false);
   assert.equal(previewHasData({ ok: false, data: { qty: 1 } }), false);
   assert.equal(previewHasData({ ok: true, dryRun: true, data: { qty: 1 } }), false);
@@ -19,6 +19,8 @@ it('试读和预览拒绝空列表、仅元数据、全空嵌套、错误及写�
   assert.deepEqual(businessFields([{ rows: [{ qty: 0, active: false, desc: '' }] }]), ['rows.active', 'rows.qty']);
   // 按工序分层的明细要列给规划，信封里的操作编号不列
   assert.deepEqual(businessFields([{ operation: 'x.read', layers: { operation: [{ key: 'a', qty: 1 }] } }]), ['layers.operation.key', 'layers.operation.qty']);
+  // 嵌套的标量数组（筛选范围之类）不是业务明细，空结果不能因此算“读到数据”
+  assert.deepEqual(businessFields([{ items: [], filters: { scope: ['LINE-A'] } }]), []);
 });
 
 it('高推理 Agent 先看卡片，试读后只复核字段，缺口阻止签发；不执行写入', async () => {

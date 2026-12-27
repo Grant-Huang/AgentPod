@@ -133,6 +133,11 @@ describe('world 工具（真实 stdio 子进程）', () => {
     assert.deepEqual(await runWorldTool('world_list', {}), { ok: true, worlds: [] });
   });
 
+  it('漏填 world_id：说明缺少参数，不说成无权访问', async () => {
+    const r = await runWorldTool('world_describe', {});
+    assert.equal(r.code, 'INVALID_ARGUMENT');
+    assert.match(String(r.error), /缺少 world_id/);
+  });
   it('配置有误：不拖垮服务，按"没有世界"处理', async () => {
     writeCfg([{ id: 'x' }]);
     assert.equal(hasConfiguredWorlds(), false);
@@ -200,7 +205,7 @@ describe('world 工具（真实 stdio 子进程）', () => {
     const orders = await desktop('orders');
     const events = await desktop('events', { cursor: orders.nextCursor });
     for (const result of [snap, page, empty, orders, events]) {
-      assert.equal(extractTimeBasis(result)?.timeBase, 'run_virtual_minute');
+      assert.equal(extractTimeBasis(result)?.timeBase, 'rfc3339');
     }
     assert.equal(snap.clock, 120);
     assert.equal(orders.clock, 120);

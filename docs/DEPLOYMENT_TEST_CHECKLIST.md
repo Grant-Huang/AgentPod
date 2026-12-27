@@ -545,3 +545,36 @@ node scripts/deploy-monitor.mjs fail --state "$monitor_state" --commit "$candida
 ### #254 复核边界补测
 
 在同一获准版本、模型档位和数据水位下分别重放单域最小明细与五域原需求。逐轮记录脱敏目标清单、判定、范围说明、实际修订号及确认卡。额外分组、未要求的比率或更宽窗口只可提示，重复六轮不能新增必做项。明确要求比率但无分母、明确要求全量但仅有分页样本、必要班次或粒度不明时必须阻断。缺项或截断时不得发凭证。验证不确认、改动说明、切源后旧凭证均被拒，确认后只生成已核验范围，重开后可续问。分列 #295 有效反馈与缺失反馈的补读次数（0 与 1），另计本轮正常试读。
+
+### 已批准 SVG 工艺路线现场核验
+
+- [ ] 从工艺部门独立取得已批准且当前生效的路线样本，按 [World 查询契约](WORLD_CARD_V1_2.md#可选产物-approved_process_route1) 的 `data` 对象保存到仓库外。不要用待测接口自己的返回值作基准。至少选一条有返修复检、合格放行分支的路线。
+- [ ] 在已配置只读 World 的 AgentPod 根目录执行下列命令。将前两个参数替换为现场世界 ID 和已验证操作 ID。样本、预览含工艺信息，仅放在受控目录内。
+
+```sh
+node scripts/check-process-route.ts mes mes.route.read /secure/approved.json /secure/preview.svg
+```
+
+- [ ] 确认退出码为 0。脚本只把样本编号和版本作为业务查询参数，比较入口、工序、全部有向关系、条件及线型，忽略数组顺序。预览仅由通过核对的查询结果生成。末尾预览路径可省略，已存在的文件不会被覆盖。失败时不得沿用旧预览。
+- [ ] 请现场人员沿箭头指出不合格后返回的工序、复检点和允许放行的条件。记录来源、编号、版本、核验时间与差异。换版后重新核验。一次通过只覆盖该样本，不自动批准其他路线。
+
+### 线束仿真联调
+
+单独使用隔离工作目录，不替换生产绑定。先在 MOM-MCP 仓库构建并运行以下命令，目录参数须尚不存在。
+
+```sh
+cargo build --locked
+python3 -B scripts/check_harness_route.py /tmp/wire-demo
+```
+
+在隔离的 AgentPod 配置中仅添加一个 ID 为 mes 的 mcp-world，command 指向上一步构建的 mom-mcp 绝对路径，args 为 `["world-adapter","--binding","/tmp/wire-demo/mes.json"]`。用 AGENTPOD_WORLDS_FILE 指向此配置，在 AgentPod 仓库运行
+
+```sh
+node scripts/check-process-route.ts --simulation mes mes.production.read_simulated_route tests/fixtures/wire-harness-route.json /tmp/wire-demo/demo.svg
+```
+
+- [ ] 对照预期为 6 道工序、10 条有向关系，抽样不合格可从压接、检测合格、返工待复检和放行后转入隔离。去掉 --simulation 应失败，不生成新文件。
+- [ ] 在同一隔离环境提问「仿真演示，为 wire-harness 版本 1 画线束工艺路线图，突出返工复检」。检查导出文件标明仿真，返工后只能回到导通检测，合格且无质量冻结才能放行。
+- [ ] 请求正式路线、指定错误版本、禁用查询或断开来源后均不得交付仿真图。结果仅计入仿真联调，现场核验单独记录。
+
+[仿真预览](evidence/wire-harness-simulation.svg)由本地 MOM-MCP 线束场景的查询结果生成，指定高亮复检关系，未经过真实模型，未接入正式 MES。

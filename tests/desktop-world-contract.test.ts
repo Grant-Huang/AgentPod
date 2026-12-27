@@ -280,7 +280,7 @@ it('引导页只调用筛选后的读操作，下拉项按卡片实际传参，�
   const { registry, queries, observations } = fixture([
     GET, REF, { ...QUERY, id: 'disabled' }, { ...QUERY, id: 'disconnected', status: 'not_connected' },
     { ...QUERY, id: 'equipment', parameters: [{ name: 'equipment_id', type: 'string', required: true }] },
-    { ...QUERY, id: 'warehouse', parameters: [{ name: 'from_minute', type: 'integer', required: true }] },
+    { ...QUERY, id: 'warehouse', parameters: [{ name: 'from', type: 'string', required: true }] },
     { ...QUERY, id: 'events', kind: 'subscribe', eventKinds: ['changed'] }, { ...QUERY, id: 'write', kind: 'write' },
     LIST, QUERY, { ...QUERY, id: 'lean', parameters: [] },
   ]);
@@ -290,7 +290,7 @@ it('引导页只调用筛选后的读操作，下拉项按卡片实际传参，�
   const [desktop] = store.createStarterPack(options);
   const version = desktop.versions[0];
   assert.deepEqual(version.manifest.operations.map((binding) => binding.id), [LIST.id, QUERY.id, 'lean']);
-  assert.match(version.html, /选择要读取的对象.*前序查询取得引用.*管理员已关闭.*equipment_id.*from_minute.*取得游标/s);
+  assert.match(version.html, /选择要读取的对象.*前序查询取得引用.*管理员已关闭.*equipment_id.*from.*取得游标/s);
 
   const elements = new Map(['opSelect', 'filters', 'runBtn', 'meta', 'out', 'readNotice'].map((id) => [id, new PageControl()]));
   let pending: Promise<unknown> | undefined;

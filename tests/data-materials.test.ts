@@ -10,6 +10,7 @@ import path from 'node:path';
 import { after, before, beforeEach, it } from 'node:test';
 import type { KnowledgeRule } from '../src/shared/knowledgeRules.ts';
 import type { ModelEndpointConfig, StreamEvent } from '../src/shared/types.ts';
+import { groundingReply } from './grounding-fake.ts';
 
 const FIND = 'mes.work_order.find';
 const DELAY = 'mes.work_order.read_delay';
@@ -77,7 +78,7 @@ before(async () => {
     // 引文取自本段“来源”行，四种素材都能对上原文
     const line = text.split('\n').find((l) => l.startsWith('来源：'))?.slice(0, 50) ?? '网页正文一句';
     send({ content:
-      text.includes('{"queries":[{"purpose"') ? JSON.stringify({ queries: (text.includes('执行失败') ? sql.slice(-1) : sql).map((q, i) => ({ purpose: '汇总' + i, sql: q })) })
+      groundingReply(text) ?? (text.includes('{"queries":[{"purpose"') ? JSON.stringify({ queries: (text.includes('执行失败') ? sql.slice(-1) : sql).map((q, i) => ({ purpose: '汇总' + i, sql: q })) })
       : text.includes('{"queries"') ? '{"queries":["行业停机水平"]}'
       : text.includes('"alternatives"') ? '{"audience":"管理层","purpose":"决策","thesis":"先治停机","thread":"","alternatives":[]}'
       : text.includes('通读以上全文') ? '{"gist":"先治停机"}'
@@ -86,9 +87,8 @@ before(async () => {
       : text.includes('{"problems"') ? '{"problems":[]}'
       : text.includes('{"seams"') ? '{"seams":[]}'
       : text.includes('{"cuts"') ? '{"cuts":[]}'
-      : text.includes('这一章实际得出的结论') ? '{"chapters":[{"n":1,"claim":"a","from":"无","points":["x"]},{"n":2,"claim":"b","from":"无","points":["y"]}]}'
       : text.includes('只列大纲') ? '{"title":"停机报告","outline":[{"heading":"现状","focus":"数据","claim":"已停机","doc":1,"line":1,"cards":[1]},{"heading":"要求","focus":"条款","claim":"有要求","because":"已停机","doc":1,"line":1,"cards":[1]}]}'
-      : (text.includes('只写第 1 章') ? '现状' : '要求') + '数据如此[资料1][资料2][资料3][资料4][资料5]。\n\n> 结论：如此[资料1]。' });
+      : (text.includes('只写第 1 章') ? '现状' : '要求') + '数据如此[资料1][资料2][资料3][资料4][资料5]。\n\n> 结论：如此[资料1]。') });
   });
   tavily = createServer(async (req, res) => {
     const body = await readBody(req);
@@ -166,7 +166,7 @@ it('有表格时：长文、深度或混合来源进评审流程；普通短报�
 it('四种来源混用：同一套两道审核，素材写明出处、时间和范围', async () => {
   const r = await run('从MES、知识库和网上搜集资料，结合表格写一份报告，html格式，约2000字', { workbookId: book.workbookId });
   assert.equal(r.task.state, 'completed', r.task.error);
-  for (const name of ['审核大纲', '审核第 1 章', '审核全篇衔接']) assert.ok(r.steps.some((s) => s.startsWith(name)), '缺少：' + name);
+  for (const name of ['审核大纲', '核对大纲依据', '核对第 1 章依据']) assert.ok(r.steps.some((s) => s.startsWith(name)), '缺少：' + name);
   assert.match(r.said, /依据 1 份网页素材、1 份表格查询结果、2 份业务系统数据和 1 份知识库条款整理/);
   // 编造的引用被拒，如实写进交付说明
   assert.match(r.said, /业务系统有 1 次读取失败/);
@@ -181,7 +181,7 @@ it('四种来源混用：同一套两道审核，素材写明出处、时间和�
   assert.match(read.find((t) => t.includes('本机知识库'))!, /条款 R1 第1版/);
   const chapter = calls.find((c) => c.text.includes('只写第 1 章'))!;
   assert.match(chapter.system, /不得说成全部、全厂或总数/);
-  assert.match(calls.find((c) => c.text.includes('对照原文检查这一章'))!.text, /没有现场数据却下合规结论/);
+  assert.match(calls.find((c) => c.text.includes('逐句核对下面稿件'))!.text, /没有现场数据却下合规结论/);
   // 内部来源没有链接，只写出处
   assert.match(r.file, /<li id="ref-1"><a href="https:\/\/site\.com/);
   assert.match(r.file, /表格查询：汇总0 · 工作簿「/);

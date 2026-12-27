@@ -85,7 +85,7 @@ const QUERY_MAX_LENGTH_LIMIT = 4096;
 /** 所有版本都认识的操作类型；query 只在 card_version "1.2" 的卡片里才认识 */
 const OP_KINDS = ['observe', 'subscribe', 'write'];
 const QUERY_PARAM_TYPES = ['string', 'integer', 'number', 'boolean', 'array'];
-/** 数据契约标识：小写字母开头的名字 + @ + 版本号，例如 shift_capacity_snapshot@1 */
+/** 数据契约标识：小写字母开头的名字 + @ + 版本号，例如 shift_capacity_snapshot@2 */
 const PRODUCES_RE = /^[a-z][a-z0-9_]{0,47}@[0-9]{1,3}$/;
 /** 参数名：标识符形状，不含空白和路径字符 */
 const PARAM_NAME_RE = /^[A-Za-z_][A-Za-z0-9_]{0,63}$/;

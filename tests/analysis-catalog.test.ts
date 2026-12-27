@@ -58,7 +58,7 @@ describe('分析目录判定', () => {
         status: 'ok',
         verification: 'untested',
         calendarConfigured: true,
-        operations: [{ id: 'mes.shift_capacity.snapshot', label: '快照', produces: 'shift_capacity_snapshot@1', disabledByPolicy: false, status: 'enabled' }],
+        operations: [{ id: 'mes.shift_capacity.snapshot', label: '快照', produces: 'shift_capacity_snapshot@2', disabledByPolicy: false, status: 'enabled' }],
       }],
     });
     assert.equal(pending[0]?.status, 'pending');
@@ -73,7 +73,7 @@ describe('分析目录判定', () => {
         status: 'ok' as const,
         verification: 'passed' as const,
         calendarConfigured: true,
-        operations: [{ id: 'mes.shift_capacity.snapshot', label: '快照', produces: 'shift_capacity_snapshot@1', disabledByPolicy: false, status: 'enabled' }],
+        operations: [{ id: 'mes.shift_capacity.snapshot', label: '快照', produces: 'shift_capacity_snapshot@2', disabledByPolicy: false, status: 'enabled' }],
       }],
     };
     const ready = buildAnalysisCatalog(readyFacts);
@@ -206,6 +206,7 @@ describe('分析目录接口与限定范围运行', () => {
     // 一句话同时问新闻和工厂：两边的工具都要给（#271 第 4 项）；只问新闻时不带工厂工具
     const mixed = selectToolsForWorkflow('news_search', [], false, '今天有什么制造业新闻？我们工厂今天做了多少件，上一班怎么样？', 'auto');
     assert.equal(mixed.includes('world_query') && mixed.includes('web_search'), true);
+    assert.equal(mixed.includes('emit_report_ui'), false, '看板会提前结束回答，新闻部分会丢');
     assert.equal(selectToolsForWorkflow('news_search', [], false, '今天有什么制造业新闻？', 'auto').includes('world_query'), false);
   });
 

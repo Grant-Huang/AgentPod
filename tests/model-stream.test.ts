@@ -89,6 +89,14 @@ describe('readChatCompletionStream', () => {
       readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, '{"error":{"code":"1301","message":"系统检测到输入或生成内容可能包含不安全或敏感内容"}}'))),
       (e: Error) => /内容审核/.test(e.message) && !/断开/.test(e.message),
     );
+    // error 前面带别的键，或排成多行，也要认出来
+    const blocked = { contentFilter: [{ level: 1, role: 'assistant' }], error: { code: '1301', message: '可能包含不安全或敏感内容' } };
+    for (const text of [JSON.stringify(blocked), JSON.stringify(blocked, null, 2)]) {
+      await assert.rejects(readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, text))), /内容审核/);
+    }
+    // 夹杂的非错误裸行仍然忽略，不影响正常结果
+    const fine = await readChatCompletionStream(sseResponse(sse('{"ping":1}\n\n', { choices: [{ delta: { content: '好' }, finish_reason: 'stop' }] })));
+    assert.equal(fine.choices[0].message.content, '好');
   });
 
   it('只有 [DONE]、没有 finish_reason 也算正常结束（个别服务商如此）', async () => {

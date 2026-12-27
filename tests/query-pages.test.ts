@@ -12,8 +12,8 @@ import { resetDesktopThrottleForTests } from '../server/desktopThrottle.ts';
 import { WorldRegistry } from '../server/world/registry.ts';
 import { MAX_PAGES, pageAnchors, pagedListKey, readRemainingPages } from '../server/queryPages.ts';
 
-const page = (items: number[], next: string | null, minute = 9) =>
-  ({ data: { committed_minute: minute, items, next_cursor: next } as Record<string, unknown>, readSession: 's' });
+const page = (items: number[], next: string | null, time = '2026-03-08T08:09:00+08:00') =>
+  ({ data: { snapshot_time: time, items, next_cursor: next } as Record<string, unknown>, readSession: 's' });
 type P = ReturnType<typeof page>;
 const pages = (map: Record<string, P>) => {
   const calls: unknown[] = [];
@@ -44,15 +44,15 @@ it('来源同时给 has_more 与游标：以最后读到的一页为准，读完
   assert.match(desktopBlockEngine.readCoverage(part)!.text, /^仅前 3 条，还有更多/);
 });
 
-it('next_after_* 也跟随最后一页：读完后安灯墙照常显示，不残留首页的续页位置', async () => {
-  const first = { data: { items: [1, 2], next_offset: 2, next_after_no: 'W2' } as Record<string, unknown>, readSession: 's' };
-  const done = await readRemainingPages(first, {}, 'items', async () => ({ data: { items: [3], next_offset: null, next_after_no: null }, readSession: 's' }));
-  assert.deepEqual([done.data.items, done.data.next_after_no], [[1, 2, 3], null]);
+it('next_after 也跟随最后一页：读完后安灯墙照常显示，不残留首页的续页位置', async () => {
+  const first = { data: { items: [1, 2], next_offset: 2, next_after: 'W2' } as Record<string, unknown>, readSession: 's' };
+  const done = await readRemainingPages(first, {}, 'items', async () => ({ data: { items: [3], next_offset: null, next_after: null }, readSession: 's' }));
+  assert.deepEqual([done.data.items, done.data.next_after], [[1, 2, 3], null]);
   assert.equal(desktopBlockEngine.readCoverage(done), null);
 });
 
 it('水位变化、续页失败、游标不前进、触顶时停下并保留游标', async () => {
-  const drift = await readRemainingPages(page([1], 'a'), {}, 'items', pages({ a: page([2], null, 10) }).read);
+  const drift = await readRemainingPages(page([1], 'a'), {}, 'items', pages({ a: page([2], null, '2026-03-08T08:10:00+08:00') }).read);
   assert.deepEqual([drift.data.items, drift.data.next_cursor], [[1], 'a']);
   const failed = await readRemainingPages(page([1], 'a'), {}, 'items', pages({ a: page([2], 'x') }).read);
   assert.deepEqual([failed.data.items, failed.data.next_cursor], [[1, 2], 'x']);
@@ -103,7 +103,7 @@ it('经真实调用链：声明了列表区块的读取返回全部记录，其�
       seen.push(req.arguments);
       const last = req.arguments?.cursor === 'p2';
       return { operation: req.operation, truncated: false,
-        data: { committed_minute: 9, items: [{ equipment_id: last ? 'M2' : 'M1' }], next_cursor: last ? null : 'p2' } };
+        data: { snapshot_time: '2026-03-08T08:09:00+08:00', items: [{ equipment_id: last ? 'M2' : 'M1' }], next_cursor: last ? null : 'p2' } };
     },
     async close() {},
   } });
@@ -142,15 +142,15 @@ it('游标翻的是另一张列表时不重复拼接，本列表按已读完处�
 });
 
 it('按偏移续页时回传来源声明的水位锚点，用户自己给的锚点不覆盖', async () => {
-  const parameters = ['view', 'offset', 'at_business_cursor', 'at_committed_minute'].map((name) => ({ name }));
-  const first = { data: { committed_minute: 9, business_cursor: 4, items: [1], next_offset: 1 } as Record<string, unknown>, readSession: 's' };
+  const parameters = ['view', 'offset', 'at_business_cursor', 'at_snapshot_time'].map((name) => ({ name }));
+  const first = { data: { snapshot_time: '2026-03-08T08:09:00+08:00', business_cursor: 4, items: [1], next_offset: 1 } as Record<string, unknown>, readSession: 's' };
   const calls: unknown[] = [];
   const r = await readRemainingPages(first, { view: 'all' }, 'items', async (a) => {
     calls.push(a);
-    return { data: { committed_minute: 9, business_cursor: 4, items: [2], next_offset: null }, readSession: 's' };
+    return { data: { snapshot_time: '2026-03-08T08:09:00+08:00', business_cursor: 4, items: [2], next_offset: null }, readSession: 's' };
   }, Date.now, parameters);
   assert.deepEqual(r.data.items, [1, 2]);
-  assert.deepEqual(calls, [{ view: 'all', offset: 1, at_business_cursor: 4, at_committed_minute: 9 }]);
-  assert.deepEqual(pageAnchors(first, { at_business_cursor: 3 }, parameters), { at_committed_minute: 9 });
+  assert.deepEqual(calls, [{ view: 'all', offset: 1, at_business_cursor: 4, at_snapshot_time: '2026-03-08T08:09:00+08:00' }]);
+  assert.deepEqual(pageAnchors(first, { at_business_cursor: 3 }, parameters), { at_snapshot_time: '2026-03-08T08:09:00+08:00' });
   assert.deepEqual(pageAnchors(first, {}, undefined), {});
 });
