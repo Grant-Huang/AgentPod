@@ -38,11 +38,19 @@ function listedAfter(lines: string[], at: number) {
   const next = lines.findIndex((l, i) => i > at && /^\s*#{1,6}\s/.test(l));
   const part = lines.slice(at + 1, next < 0 ? at + 80 : next);
   const count = (pattern: RegExp) => part.filter((l) => pattern.test(l)).length;
+  // 口述的资料常把各项接着说在同一句或后面几行里：“甲、乙、丙”“第一……第二……”
+  const near = lines.slice(at, at + 8).join('\n');
+  const inline = Math.max(0, ...near.split(/[。！？；\n]/).map((s) => s.split('、').length));
+  const ordinals = new Set([...near.matchAll(/第([一二三四五六七八九十]|\d{1,2})(?![次天周月年期季])/g)].map((m) => toNumber(m[1]))).size;
   return Math.max(
+    inline > 1 ? inline : 0, ordinals,
     (part.join('\n').match(/<text\b/g) ?? []).length,
     count(/^\s*(?:[-*+]|\d+\\?[.、)])\s/), count(/^\s*\*\*.+\*\*\s*$/), count(/^\s*\|/) - 2,
   );
 }
+
+/** 说的是以后再选、再定几种：本来就没有名单，不算缺 */
+const UNDECIDED = /再选|再定|再挑|待定|未定|还没定|到时|以后|将来|任选|选[一二两三四五六七八九十\d]/;
 
 /** 逐条核实；原句找不到、合计其实相符、名单其实齐全的都丢弃 */
 export function parseSourceDoubts(data: any, docs: UploadedDocumentContext[]): SourceDoubt[] {
@@ -80,6 +88,7 @@ export function parseSourceDoubts(data: any, docs: UploadedDocumentContext[]): S
       if (Math.abs(sum - total) <= (parts.length / 2) * 10 ** -digits + 1e-9 && (digits > 0 || total === 100 || sum === total)) continue;
       issue = parts.join(' + ') + ' = ' + sum + '，原文写 ' + total;
     } else if (x.type === 'count') {
+      if (UNDECIDED.test(quotes[0])) continue;
       const said = [...quotes[0].matchAll(/(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])\s*(?:大类|种|类|层|项|步|条|个|篇|大|点)/g)].map((m) => toNumber(m[1]));
       const items = new Set((Array.isArray(x.items) ? x.items : []).map((i: unknown) => normalizeQuote(str(i, 60))).filter((i: string) => i.length >= 2 && texts.some((t) => t.includes(i))));
       const at = locate(quotes[0])!;
@@ -101,7 +110,7 @@ const quoted = (x: SourceDoubt, max: number) => x.quotes.map((q) => '「' + (q.l
 /** 写给规划、写作和审核模型：存疑处照原文写，不替用户改正 */
 export const doubtCautions = (doubts: SourceDoubt[]) => doubts.length
   ? '资料自身的存疑处，已另行请用户核对。不要自行改正、补全名单或换成别的数量；不拿它当关键论据，必须提到时按原文说法写；两处说法不同的，不要只取一处当定论。照原文写不算错误。\n' +
-    doubts.map((x) => '- ' + quoted(x, 120) + '：' + x.issue).join('\n') + '\n'
+    doubts.map((x) => '- ' + quoted(x, 120) + '：' + x.issue + (x.type === 'count' ? '。需要时只说总数，不要在正文里交代名单不全' : '')).join('\n') + '\n'
   : '';
 
 const LABEL: Record<SourceDoubt['type'], string> = {

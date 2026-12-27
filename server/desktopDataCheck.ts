@@ -4,8 +4,8 @@ import { evaluateSpecReadiness, type DesktopDesignSpec, type SpecReadiness } fro
 import type { DesktopManifest, DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
 import { businessFields } from '../src/shared/desktopData.ts';
 import { BLOCK_STATE_LABELS, desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
-import { pagedListKey, readRemainingPages } from './queryPages.ts';
-import { fillUpstreamArguments, type UpstreamResult } from './upstreamArgs.ts';
+import { pagedListKey, readRemainingPages, type PageInterruption } from './queryPages.ts';
+import { fillUpstreamArguments, takesOnlyOne, type UpstreamResult } from './upstreamArgs.ts';
 import { ReferenceLedger } from './world/queryGuard.ts';
 import type { WorldRegistry } from './world/registry.ts';
 
@@ -69,10 +69,12 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         const first = await query(args);
         // 与运行态同一套续页，否则试读只看首页，会误拒需要全部记录的图
         const listKey = pagedListKey(spec.blocks, b.worldId, op.id, b.arguments);
-        let interrupted = false;
-        const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, op.parameters, () => { interrupted = true; }) : first;
+        let interrupted: PageInterruption | undefined;
+        const r = listKey ? await readRemainingPages(first, args, listKey, query, Date.now, op.parameters, (i) => { interrupted = i; }) : first;
         scope.push([r.readSession, r.sourceFingerprint, r.scope]);
-        results.set(JSON.stringify([b.worldId, op.id]), { data: r.data, truncated: r.truncated, args, interrupted });
+        // 供下游取参数：与运行时一致，用户只取 1 条时只看首页
+        results.set(JSON.stringify([b.worldId, op.id]), takesOnlyOne(args) ? { data: first.data, truncated: first.truncated, args }
+          : { data: r.data, truncated: r.truncated, args, interrupted });
         roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ data: r.data, time_context: r.timeContext && timeContextToWire(r.timeContext) }));
         rows = r.data.ok === false ? [] : [r.data];
       } else {

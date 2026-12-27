@@ -386,13 +386,17 @@ it('某一篇不足时只扩写那一篇；扩写没变长就保留原稿并如�
   const size = { words: 2000, minChapters: 2, maxChapters: 3, wordRange: [1, 1.25] as const, pieces: twoLectures };
   const ok = await runChapters([lectures, chapter('甲', 600), chapter('乙', 1200), chapter('丙', 1100)], size);
   assert.equal(ok.requests.length, 4);
-  assert.match(JSON.stringify(ok.requests[3].messages), /讲座1正文目前约 600 字，要求不少于 1000 字.*扩写到约 1050 字/);
+  assert.match(JSON.stringify(ok.requests[3].messages), /讲座1正文目前约 600 字，要求不少于 1000 字.*扩写到约 1100 字/);
   assert.ok(ok.html.includes('丙丙') && !ok.html.includes('甲甲') && ok.html.includes('乙乙'));
   assert.match(ok.text, /讲座1约 1100 字、讲座2约 1200 字/);
   assert.doesNotMatch(ok.text, /低于要求/);
+  // 一次扩写还不够时接着扩
+  const twice = await runChapters([lectures, chapter('甲', 400), chapter('乙', 1200), chapter('丙', 700), chapter('丁', 1100)], size);
+  assert.equal(twice.requests.length, 5);
+  assert.ok(twice.html.includes('丁丁') && !twice.html.includes('丙丙'));
   const bad = await runChapters([lectures, chapter('甲', 600), chapter('乙', 1200), chapter('丙', 300)], size);
   assert.ok(bad.html.includes('甲甲'));
-  assert.match(bad.text, /讲座1正文约 600 字，低于要求的 1000 字/);
+  assert.match(bad.text, /讲座1正文约 600 字（扩写后仍没写够），低于要求的 1000 字/);
 });
 
 it('点名事项：只认动作后并列的一串，材料、格式和报告的定语不算', () => {

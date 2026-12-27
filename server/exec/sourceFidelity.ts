@@ -7,15 +7,20 @@ import type { UploadedDocumentContext } from '../../src/shared/types.ts';
 /** 技能指令与各写作路径共用的一份规则 */
 /** 给模型看的原文带 L123 这样的行号，读者看不懂；资料里本来就有的编号（如产线 L12）除外 */
 const LINE_MARK = /(?<![A-Za-z0-9])L\d{2,}(?![A-Za-z0-9])/g;
+/** 一位数的行号只在括号里认，避免误伤正文里的编号 */
+const BOXED_MARK = /(?<=[\[【（(]\s*(?:资料\s*\d*\s*)?)L\d(?![A-Za-z0-9])/g;
 export const lineMarks = (s: string, docs: UploadedDocumentContext[]): string[] =>
-  docs.length ? [...new Set(s.match(LINE_MARK) ?? [])].filter((x) => !docs.some((d) => d.fullText.includes(x))) : [];
+  docs.length ? [...new Set([...(s.match(LINE_MARK) ?? []), ...(s.match(BOXED_MARK) ?? [])])].filter((x) => !docs.some((d) => d.fullText.includes(x))) : [];
 /** 去掉正文里的内部行号：括号里只有行号的整个去掉，句中的改成“资料” */
 export function dropLineMarks(s: string, docs: UploadedDocumentContext[]): string {
   const marks = lineMarks(s, docs);
   if (!marks.length) return s;
-  const one = '(?:' + marks.join('|') + ')(?![A-Za-z0-9])';
+  // 区间的后半常省掉 L（L12-15）
+  const one = '(?:' + marks.join('|') + ')(?![A-Za-z0-9])(?:\\s*[-–~～]\\s*\\d+(?![A-Za-z0-9]))?';
   const run = '第?\\s*' + one + '(?:\\s*[-–~～、，,和至到]\\s*' + one + ')*\\s*行?';
-  return s.replace(new RegExp('\\s*[（(\\[【]\\s*(?:见|依据|来源)?[：:\\s]*' + run + '\\s*[）)\\]】]', 'g'), '')
+  const boxed = '[（(\\[【]\\s*(?:见|依据|来源|资料\\s*\\d*)?[：:\\s]*' + run + '\\s*[）)\\]】]';
+  // “[L12]-[L15]”要连中间的短横一起去掉
+  return s.replace(new RegExp('\\s*' + boxed + '(?:\\s*[-–~～、，,和至到]?\\s*' + boxed + ')*', 'g'), '')
     .replace(new RegExp('(?:资料|原文)?[ \\t]*(?<![A-Za-z0-9])' + run + '[ \\t]*(的)?[ \\t]*', 'g'), (_m, of?: string) => (of ? '资料里的' : '资料'));
 }
 

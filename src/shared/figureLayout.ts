@@ -120,12 +120,14 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
       checks: list(root.checks, 2, 8, 'checks（检查项）').map((c, i) => {
         const o = obj(c);
         const at = `第 ${i + 1} 项检查的`;
-        return { title: take(o.title, 20, at + ' title', true), detail: take(o.detail, PROSE, at + ' detail'), fail: take(o.fail, PROSE, at + ' fail（不通过的去向）') };
+        return { title: take(o.title, 20, at + ' title', true), detail: take(o.detail, PROSE, at + ' detail'), fail: take(NO_FAIL.test(str(o.fail)) ? '' : o.fail, PROSE, at + ' fail（不通过的去向）') };
       }),
       result: take(root.result, PROSE, 'result（全部通过后的结果）', true),
     };
-    // 个别步骤本来就没有“不通过”的情形，可以留空；一项都没有就不是检查，应换图型
-    if (spec.checks.every((c) => !c.fail)) errors.push('checks 至少要有一项写 fail（不通过的去向）；没有的话改用 timeline');
+    // 个别步骤本来就没有“不通过”的情形，可以留空；超过三分之一（至少两项）都没有就不是检查，应换图型
+    const gates = spec.checks.filter((c) => c.fail).length;
+    if (!gates) errors.push('checks 至少要有一项写 fail（不通过的去向）；没有的话改用 timeline');
+    else if (spec.checks.length - gates > Math.max(1, spec.checks.length / 3)) errors.push(`checks 只有 ${gates} 项写了 fail（不通过的去向），其余没有，说明这些不是依次过关的检查；事项清单改用 compare 或 relation，或者不画`);
   } else if (type === 'cycle') {
     spec = {
       type, ...head,
@@ -141,6 +143,9 @@ export function parseFigureSpec(raw: unknown, label = '', trim = false): FigureS
   if (errors.length > 0) throw reject(errors.slice(0, 12).map((e) => label + e));
   return spec;
 }
+
+/** 模型用“无”之类填空，意思就是没有不通过的去向 */
+const NO_FAIL = /^(?:无|没有|不适用|暂无|[-—/]+|n\/?a)$/i;
 
 function reject(errors: string[]): SvgRejectedError {
   return new SvgRejectedError(`图示未通过校验，请按下面的提示修改后重新调用：\n${errors.map((e, i) => `${i + 1}. ${e}`).join('\n')}`, errors);
