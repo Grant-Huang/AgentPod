@@ -114,6 +114,7 @@ export async function runChapterDelivery(
       }
     }
     const steps = await writeChapters({
+      isolated: enterpriseAssets === 'none',
       plan, prompt: asked, docs: [...docs, ...(materials?.docs ?? [])], sourceNotes: materials?.notes, settings, endpoint: run.baseEndpoint, emit, signal,
       stages: source && stagesFromDag(source.dag, settings, run.baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
       context: [params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,

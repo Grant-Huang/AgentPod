@@ -29,7 +29,7 @@ import { pptxToolInput } from './pptxRequest.ts';
 import { runPool } from './concurrency.ts';
 import { getDagScript, MAX_MAP_ITEMS, type DagItem } from './dagScripts.ts';
 import { runMeetingMinutes } from './meeting/pipeline.ts';
-import { buildCognitivePromptBlocks } from './cognition.ts';
+import { writingForCall, buildCognitivePromptBlocks } from './cognition.ts';
 import { checkData } from './dataCheck.ts';
 import { DagEvidence, DATA_TOOLS, EVIDENCE_RULES, nodeSources } from './exec/dagMaterials.ts';
 import { buildManifest } from './exec/evidenceManifest.ts';
@@ -1548,6 +1548,7 @@ ${evidence.gathered.length ? EVIDENCE_RULES : ''}要求：只输出这一节的�
         const secResp = await invokeGatewayModel({
           endpoint,
           tier: node.tier,
+          writing: writingForCall(prompt, 'dag'),
           systemInstruction: sectionSys,
           messages: [
             {
@@ -1871,6 +1872,7 @@ ${isFinalNode ? '你是终稿输出节点：请直接输出高质量、已去重
     const resp = await invokeGatewayModel({
       endpoint,
       tier: node.tier,
+      writing: isFinalNode ? writingForCall(prompt, node.role === 'reviewer' ? 'review' : 'dag') : undefined,
       systemInstruction: sysPrompt,
       messages: messagesForNode as never,
       allowTools: nodeTools.length > 0,

@@ -278,7 +278,7 @@ export function UserProfileModal({
                       个人随手备忘（仅保存在当前浏览器）
                     </h3>
                     <p className="text-[11px] text-slate-500 mt-0.5">
-                      适合填写你的个人岗位背景或临时交代；长期业务口径、指标定义与输出规范请放入下方「系统设置 · 记忆与词典」。
+                      适合填写你的个人岗位背景或临时交代；长期业务口径、指标定义与输出规范请放入下方「系统设置 · 记忆与偏好」。
                     </p>
                   </div>
                 </div>
@@ -325,7 +325,7 @@ export function UserProfileModal({
                     }}
                     className="px-3.5 py-1.5 rounded-md border border-slate-200 bg-white text-xs font-medium text-blue-700 hover:bg-blue-50 whitespace-nowrap"
                   >
-                    前往设置 · 记忆与词典 →
+                    前往设置 · 记忆与偏好 →
                   </button>
                 </div>
               )}

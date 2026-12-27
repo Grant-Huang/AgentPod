@@ -543,12 +543,17 @@ export interface TasteRule {
   rule: string;
   antiPatterns: string[];
   source: 'built_in' | 'manual' | 'ab_compare';
+  scope?: { include: string; exclude: string; feedbackId: string; validatedCase: string; reviewedAt: string };
   weight: number;
   enabled: boolean;
   updatedAt: string;
 }
 
 export interface TasteFeedbackRecord {
+  candidate?: Pick<TasteRule, 'dimension' | 'rule' | 'antiPatterns'> & {
+    status: 'pending' | 'approved' | 'rejected';
+  };
+  comparison?: { preferred: string; alternative: string };
   id: string;
   winner: 'a' | 'b';
   winnerModel?: string;
@@ -571,6 +576,7 @@ export interface MemoryCandidate {
 }
 
 export interface CognitionSnapshot {
+  writingStyle?: import('./writingCalibration.ts').StoredWritingStyle;
   memories: MemoryEntry[];
   soul: SoulCharter;
   proposals: SoulProposal[];
