@@ -30,14 +30,18 @@ const CONCRETE_ENTITY = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}|
 /** 纯概念解释的开头（"什么是节拍时间"）：没有具体对象时不强制查世界 */
 const EXPLAIN_LEAD = /^(请)?(解释|什么是|为什么|怎么理解|如何理解|简述|概括|翻译|润色)/;
 
+/** 对象编号或 ISO 日期 */
+const CODE_OR_DATE = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}/;
 /** 只处理给出的文字；“概括”不算，它常用来要现场数据的小结 */
-const TEXT_ONLY = /^(?:请|帮忙|帮我|麻烦|你)*(?:把.{0,40}?)?(?:翻译|润色|改写)/;
+const TEXT_ONLY = /^(?:请|帮忙|帮我|麻烦|你)*(?:把.{0,16}?)?(?:翻译|润色|改写)/;
+/** 文字确实给在提问里；“把上一班各工序的产量翻译成英文”仍要先查数据 */
+const TEXT_GIVEN = /[：:]|[这那]句|[这那]段|下面|以下/;
 /** 银行业也说“不良率” */
 const FINANCE = /银行|贷款|信贷|资产质量|不良资产/;
 
 /** hasFiles：本轮已有上传的表格或文档，指标词多半在问附件 */
 export function asksAboutPlantEntities(text: string, hasFiles = false): boolean {
-  if (TEXT_ONLY.test(text) && !CONCRETE_ENTITY.test(text)) return false;
+  if (TEXT_ONLY.test(text) && TEXT_GIVEN.test(text) && !CONCRETE_ENTITY.test(text)) return false;
   // “为什么上一班产量没达成”问的是具体班次，不是概念解释
   if (PLANT_SPOKEN.test(text) && PLANT_OUTPUT.test(text)) return true;
   if (!PLANT_TERMS.test(text) && !(!hasFiles && PLANT_METRICS.test(text) && !FINANCE.test(text))) return false;
@@ -48,8 +52,8 @@ export function asksAboutPlantEntities(text: string, hasFiles = false): boolean 
 /** 提问是否需要外部系统的数据：外部系统词或工厂现场词，任一命中即算。工具暴露、预算与“该查没查”识别共用 */
 export function asksAboutWorld(text: string, hasFiles = false): boolean {
   if (WORLD_PROMPT_RE.test(text)) return true;
-  // 班次、工序等也是表格里常见的列名：有附件时，还要提到具体编号、日期、数量，或“上一班”“我们工厂”
-  return asksAboutPlantEntities(text, hasFiles) && (!hasFiles || CONCRETE_ENTITY.test(text) || PLANT_SPOKEN.test(text));
+  // 班次、工序等也是表格里常见的列名：有附件时，还要提到具体编号、日期，或“上一班”“我们工厂”（“取前 5 个”不算）
+  return asksAboutPlantEntities(text, hasFiles) && (!hasFiles || CODE_OR_DATE.test(text) || PLANT_SPOKEN.test(text));
 }
 
 /** 回答里出现世界工具名：模型在"讲"工具而不是"用"工具 */

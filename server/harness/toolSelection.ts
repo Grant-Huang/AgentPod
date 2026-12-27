@@ -60,7 +60,7 @@ export function selectToolsForWorkflow(
       // 要的是文件，且没有直接点名外部系统（只提到工序、班次等现场词）
       const asksWeb = workflow === 'news_search' &&
         (/(新闻|资讯|头条|热点|热搜|时事|news)/i.test(prompt) || !/(看板|图表|可视化|仪表盘|大屏|dashboard|[柱条折饼线势点托特]\S{0,2}图|画.{0,6}图|帕累托|甘特)/i.test(prompt));
-      const asksFile = workflow === 'artifact_creation' && !WORLD_PROMPT_RE.test(prompt);
+      const asksFile = (workflow === 'artifact_creation' || workflow === 'session_summary') && !WORLD_PROMPT_RE.test(prompt);
       if (!asksWeb && !asksFile) toolSet.add('emit_report_ui');
     }
   }
