@@ -1,0 +1,111 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>停机损失简报</title>
+<style>
+:root{
+  --ink:#1a1d21; --ink-2:#4a4f57; --ink-3:#7a8088;
+  --bg:#f6f6f4; --card:#ffffff; --line:#dcdedb;
+  --accent:#b5442c; --accent-soft:#f3e2dc;
+  --neutral:#9aa0a6; --neutral-soft:#ececea;
+  --good:#2e6b4f;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:"Source Han Sans SC","Noto Sans SC","Microsoft YaHei",sans-serif;
+  background:var(--bg);color:var(--ink);line-height:1.6;padding:32px 16px}
+.wrap{max-width:960px;margin:0 auto}
+header{border-bottom:3px solid var(--ink);padding-bottom:16px;margin-bottom:24px}
+header h1{font-size:26px;letter-spacing:.02em}
+.meta{display:flex;flex-wrap:wrap;gap:16px;margin-top:8px;font-size:13px;color:var(--ink-3)}
+.meta span strong{color:var(--ink-2)}
+.insight{background:var(--accent-soft);border-left:4px solid var(--accent);
+  padding:14px 18px;margin:20px 0;font-size:15px}
+.insight strong{color:var(--accent)}
+section{background:var(--card);border:1px solid var(--line);border-radius:6px;
+  padding:24px;margin-bottom:24px}
+h2{font-size:17px;margin-bottom:14px;color:var(--ink);border-bottom:1px solid var(--line);padding-bottom:8px}
+figure svg{width:100%;height:auto;display:block}
+figcaption{font-size:13px;color:var(--ink-3);margin-top:8px}
+table{width:100%;border-collapse:collapse;font-size:14px;margin-top:6px}
+th,td{text-align:left;padding:9px 12px;border-bottom:1px solid var(--line)}
+th{font-size:13px;color:var(--ink-3);font-weight:600;background:var(--neutral-soft)}
+td.num{text-align:right;font-variant-numeric:tabular-nums;font-weight:600}
+tr.max td{background:var(--accent-soft);color:var(--accent)}
+tr.max td.num{color:var(--accent)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:14px;margin-bottom:4px}
+.kpi{border:1px solid var(--line);border-radius:6px;padding:14px 16px;background:var(--neutral-soft)}
+.kpi .v{font-size:26px;font-weight:700;font-variant-numeric:tabular-nums}
+.kpi .l{font-size:12px;color:var(--ink-3);margin-top:2px}
+.kpi.alert{background:var(--accent-soft);border-color:var(--accent)}
+.kpi.alert .v{color:var(--accent)}
+.note{background:var(--neutral-soft);border:1px dashed var(--line);border-radius:6px;
+  padding:12px 16px;font-size:13px;color:var(--ink-2);margin-bottom:18px}
+.reco{border-left:3px solid var(--good);padding:10px 16px;margin:12px 0;font-size:14px;background:#eef4f0}
+.reco .tag{display:inline-block;font-size:11px;font-weight:700;color:var(--good);
+  border:1px solid var(--good);border-radius:3px;padding:1px 6px;margin-right:8px;vertical-align:2px}
+.gap{color:var(--ink-3);font-style:italic}
+footer{font-size:12px;color:var(--ink-3);text-align:center;margin-top:8px}
+@media print{body{background:#fff;padding:0}section{border:none;break-inside:avoid}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <h1>停机损失简报</h1>
+    <div class="meta">
+      <span>报告日：<strong>2026-12-27</strong></span>
+      <span>数据范围：<strong>A 线本班次已上报停机事件</strong></span>
+      <span>口径：<strong>仅依据已上报事实</strong></span>
+    </div>
+  </header>
+
+  <div class="insight">
+    <strong>A 线合计停机 100 分钟，其中设备故障 60 分钟占 60%，是最大单项损失。</strong>
+    B 线未上报任何停机数据，本简报无法判断 B 线损失，需现场负责人补报后再评估整体。
+  </div>
+
+  <section>
+    <h2>A 线停机损失概览（合计 100 分钟）</h2>
+    <div class="kpis">
+      <div class="kpi alert"><div class="v">100 分钟</div><div class="l">A 线合计停机（25+15+60）</div></div>
+      <div class="kpi alert"><div class="v">60 分钟</div><div class="l">最大单项：设备故障</div></div>
+      <div class="kpi"><div class="v">60%</div><div class="l">设备故障占合计比例</div></div>
+      <div class="kpi"><div class="v">0 条</div><div class="l">B 线上报停机记录</div></div>
+    </div>
+  </section>
+
+  <section>
+    <h2>各停机原因时长对比（合计 100 分钟）</h2>
+    <figure>
+      <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 360" width="100%" style="max-width:960px;height:auto;display:block" role="img" font-family="Source Han Sans SC, Noto Sans SC, Microsoft YaHei, sans-serif"><text x="60" y="34" font-size="17" font-weight="700" fill="#1a1d21">A 线停机原因时长对比（合计 100 分钟）</text><line x1="60" y1="300" x2="900" y2="300" stroke="#7a8088" stroke-width="1.5"/><g stroke="#dcdedb" stroke-width="1"><line x1="60" y1="240" x2="900" y2="240"/><line x1="60" y1="180" x2="900" y2="180"/><line x1="60" y1="120" x2="900" y2="120"/></g><g font-size="13" fill="#7a8088" text-anchor="end"><text x="52" y="305">0</text><text x="52" y="245">20</text><text x="52" y="185">40</text><text x="52" y="125">60</text></g><rect x="160" y="120" width="140" height="180" fill="#b5442c"/><text x="230" y="108" font-size="20" font-weight="700" fill="#b5442c" text-anchor="middle">60</text><text x="230" y="326" font-size="15" font-weight="700" fill="#b5442c" text-anchor="middle">设备故障</text><text x="230" y="348" font-size="13" fill="#7a8088" text-anchor="middle">最大单项 · 占 60%</text><rect x="440" y="225" width="140" height="75" fill="#9aa0a6"/><text x="510" y="213" font-size="17" font-weight="700" fill="#4a4f57" text-anchor="middle">25</text><text x="510" y="326" font-size="15" fill="#4a4f57" text-anchor="middle">换型</text><text x="510" y="348" font-size="13" fill="#7a8088" text-anchor="middle">占 25%</text><rect x="720" y="255" width="140" height="45" fill="#9aa0a6"/><text x="790" y="243" font-size="17" font-weight="700" fill="#4a4f57" text-anchor="middle">15</text><text x="790" y="326" font-size="15" fill="#4a4f57" text-anchor="middle">待料</text><text x="790" y="348" font-size="13" fill="#7a8088" text-anchor="middle">占 15%</text></svg>
+      <figcaption>图：A 线三项已上报停机原因（合计 100 分钟）时长对比，设备故障（红色）为最大单项，其余两项以灰色区分。B 线无数据，未列入。</figcaption>
+    </figure>
+    <table>
+      <thead>
+        <tr><th>线别</th><th>停机原因</th><th style="text-align:right">时长（分钟）</th><th style="text-align:right">占 A 线合计</th></tr>
+      </thead>
+      <tbody>
+        <tr class="max"><td>A 线</td><td>设备故障</td><td class="num">60</td><td class="num">60%</td></tr>
+        <tr><td>A 线</td><td>换型</td><td class="num">25</td><td class="num">25%</td></tr>
+        <tr><td>A 线</td><td>待料</td><td class="num">15</td><td class="num">15%</td></tr>
+        <tr><td>B 线</td><td class="gap">未上报</td><td class="num gap">—</td><td class="num gap">—</td></tr>
+      </tbody>
+    </table>
+  </section>
+
+  <section>
+    <h2>建议（本文建议，非既定事实）</h2>
+    <div class="note">
+      以下建议基于上表数据由本简报归纳，现场负责人应结合设备履历与物料计划验证后执行。
+    </div>
+    <div class="reco"><span class="tag">建议 1</span>优先针对 A 线设备故障（60 分钟）安排维修记录回溯与根因分析，该项损失占比最大，改善收益最高。</div>
+    <div class="reco"><span class="tag">建议 2</span>补齐 B 线停机上报机制：当前 B 线为「未上报」，无法区分「确实无停机」与「漏报」，需先确认事实再评估。</div>
+    <div class="reco"><span class="tag">建议 3</span>换型 25 分钟可与标准换型时间基准对比，若超出基准再启动 SMED 改善，避免无基准的盲目压缩。</div>
+  </section>
+
+  <footer>本简报数据范围：A 线换型 25 分钟、待料 15 分钟、设备故障 60 分钟，合计 100 分钟；B 线未上报。未包含其他线别或时段。</footer>
+</div>
+</body>
+</html>
