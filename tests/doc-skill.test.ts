@@ -309,3 +309,23 @@ describe('Native 渐进阅读', () => {
     }
   });
 });
+
+describe('附件混合检索', () => {
+  it('标题、完整短语优先，散落词也能找到，金额和单号防止前缀误命中', async () => {
+    const { documentSearch } = await import('../server/harness/documentSearch.ts');
+    const search = documentSearch(['专项年度维修 SL420 123.450', '专项维修 SL42 123.45', '其他'].map((text, i) =>
+      ({ id: i + 1, file: '账单', text, headings: i === 2 ? ['## 专项维修'] : [] })));
+    assert.deepEqual(search('专项维修').map(p => p.id), [3, 2, 1]);
+    assert.deepEqual(search('sl42').map(p => p.id), [2]);
+    assert.deepEqual(search('123.45').map(p => p.id), [2]);
+  });
+
+  it('页码命中跨批正文，忽略正文中引用的其他页码', async () => {
+    const { partition } = await import('../server/harness/reading.ts');
+    const { documentSearch } = await import('../server/harness/documentSearch.ts');
+    const parts = partition([await ingest('### 第 2 页\n见第 3 页' + '甲'.repeat(100), '会议.md')], 40);
+    const search = documentSearch(parts);
+    assert.equal(search('第2页').length, parts.length);
+    assert.equal(search('第3页').length, 0);
+  });
+});

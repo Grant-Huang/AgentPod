@@ -3,10 +3,11 @@ import { invokeGatewayModel } from '../gateway.ts';
 import { resolveContextWindow } from '../modelContext.ts';
 import { modelObject } from '../exec/modelOutput.ts';
 import { batchChars } from '../exec/readingPlan.ts';
+import { documentSearch } from './documentSearch.ts';
 import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
 
-type Part = { id: number; file: string; start: number; text: string; location: string };
+type Part = { id: number; file: string; start: number; text: string; location: string; headings: string[] };
 type Ask = (instruction: string, data: string, label: string) => Promise<string>;
 
 export function partition(docs: UploadedDocumentContext[], size: number) {
@@ -26,7 +27,7 @@ export function partition(docs: UploadedDocumentContext[], size: number) {
       if (h && headings[h]?.index !== start) titles.push(headings[h - 1][0]);
       while (h < headings.length && headings[h].index! < end) titles.push(headings[h++][0]);
       const text = doc.fullText.slice(start, end);
-      parts.push({ id: parts.length + 1, file: doc.fileName, start, text,
+      parts.push({ id: parts.length + 1, file: doc.fileName, start, text, headings: titles,
         location: (titles.join(' / ') || text.trim().slice(0, 50)).slice(0, 160) });
       start = end;
     }
@@ -42,6 +43,7 @@ function source(part: Part) {
 export async function review(parts: Part[], full: boolean, ask: Ask, room: number) {
   const reviewed = new Map<number, string>();
   let hits = '';
+  let search: ReturnType<typeof documentSearch> | undefined;
   let cursor = 0;
   const catalog = parts.map(source);
   const excerpts: string[] = [];
@@ -67,12 +69,10 @@ export async function review(parts: Part[], full: boolean, ask: Ask, room: numbe
         }
         if (action.done === true && reviewed.size) break;
         if (typeof action.search === 'string' && action.search.trim()) {
-          const q = action.search.trim().toLowerCase();
-          const page = /^第\s*(\d+)\s*页$/.exec(q);
-          const matches = parts.filter(p => page
-            ? (p.location + '\n' + p.text).includes('第 ' + page[1] + ' 页')
-            : p.text.toLowerCase().includes(q));
-          hits = '命中批号 ' + (matches.map(p => p.id).join(',') || '无');
+          search ??= documentSearch(parts);
+          const matches = search(action.search);
+          hits = '命中批号 ' + (matches.slice(0, 40).map(p => p.id).join(',') || '无') +
+            '（共 ' + matches.length + ' 批，按标题、短语和词项相关度排序，需读原文核实）';
           continue;
         }
         if (!Number.isSafeInteger(action.read) || !parts[action.read - 1] || reviewed.has(action.read)) throw Error('阅读编号无效或重复');
