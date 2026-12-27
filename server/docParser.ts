@@ -50,7 +50,6 @@ function findDocument(docId: string): UploadedDocumentContext | undefined {
 }
 
 const MAX_STORED_DOCS = 60;
-const MAX_DOC_TEXT_CHARS = 80_000;
 
 function decodeXmlEntities(text: string): string {
   return text
@@ -293,11 +292,6 @@ export async function ingestDocumentBuffer(
     throw new Error(`文件 ${safeFileName} 未提取到有效文本内容。`);
   }
 
-  const fullText =
-    trimmed.length > MAX_DOC_TEXT_CHARS
-      ? `${trimmed.slice(0, MAX_DOC_TEXT_CHARS)}\n\n...（文档较长，已截断保留前 ${MAX_DOC_TEXT_CHARS} 字符）`
-      : trimmed;
-
   const docId = crypto.randomUUID();
   const docCtx: UploadedDocumentContext = {
     docId,
@@ -307,7 +301,7 @@ export async function ingestDocumentBuffer(
     charCount: trimmed.length,
     sectionCount,
     excerpt: trimmed.slice(0, 240).replace(/\s+/g, ' '),
-    fullText,
+    fullText: trimmed,
     uploadedAt: new Date().toISOString(),
   };
 
@@ -379,12 +373,8 @@ export function updateDocumentContent(
   forgetPdf(docId);
   removeAttachment(docId, 'pdf');
   const trimmed = nextText.trim();
-  const fullText =
-    trimmed.length > MAX_DOC_TEXT_CHARS
-      ? `${trimmed.slice(0, MAX_DOC_TEXT_CHARS)}\n\n...（文档较长，已截断保留前 ${MAX_DOC_TEXT_CHARS} 字符）`
-      : trimmed;
 
-  doc.fullText = fullText;
+  doc.fullText = trimmed;
   doc.charCount = trimmed.length;
   doc.sizeBytes = Buffer.byteLength(trimmed, 'utf8');
   doc.excerpt = trimmed.slice(0, 240).replace(/\s+/g, ' ');
@@ -405,10 +395,6 @@ export function createManualDocumentContext(
   }
   const safeName = (title.trim() || '自定义文本上下文').replace(/[/\\]/g, '_') + '.md';
   const docId = crypto.randomUUID();
-  const fullText =
-    trimmed.length > MAX_DOC_TEXT_CHARS
-      ? `${trimmed.slice(0, MAX_DOC_TEXT_CHARS)}\n\n...（内容较长，已截断保留前 ${MAX_DOC_TEXT_CHARS} 字符）`
-      : trimmed;
 
   const docCtx: UploadedDocumentContext = {
     docId,
@@ -418,7 +404,7 @@ export function createManualDocumentContext(
     charCount: trimmed.length,
     sectionCount: trimmed.split(/\n#{1,4}\s+/).length,
     excerpt: trimmed.slice(0, 240).replace(/\s+/g, ' '),
-    fullText,
+    fullText: trimmed,
     uploadedAt: new Date().toISOString(),
   };
 

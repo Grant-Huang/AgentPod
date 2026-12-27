@@ -119,10 +119,11 @@ describe('指令里承诺的定位锚点，真实解析器确实产出', () => {
     assert.equal(bad.fullText, '{"a": 1,, }');
   });
 
-  it('超长文档：解析阶段写入「已截断」标记（指令要求披露它）', async () => {
+  it('超长文档：解析和存储保留末尾', async () => {
     const big = JSON.stringify({ rows: Array.from({ length: 6000 }, (_, i) => ({ id: i, name: `项目${i}` })) });
     const doc = await ingest(big, 'big.json');
-    assert.match(doc.fullText, /已截断保留前 80000 字符/);
+    assert.equal(doc.fullText.length, doc.charCount);
+    assert.equal(JSON.parse(doc.fullText).rows.at(-1).id, 5999);
   });
 });
 
@@ -209,4 +210,102 @@ it('docx：段落边框、制表位等 w:t 开头的标签不会被当成正文�
     '<w:r><w:t/></w:r><w:r><w:tab/><w:t xml:space="preserve">会议记录</w:t></w:r><w:r><w:t>第一段</w:t></w:r></w:p></w:body></w:document>');
   const doc = await ingest(Buffer.from(await zip.generateAsync({ type: 'nodebuffer' })), 'border.docx');
   assert.equal(doc.fullText.trim(), '会议记录第一段');
+});
+
+describe('Native 渐进阅读', () => {
+  it('手工创建与编辑的长文持久化到附件目录，保留末尾', async () => {
+    const { initAttachmentStore, loadAttachmentJson } = await import('../server/attachmentStore.ts');
+    const { createManualDocumentContext, updateDocumentContent } = await import('../server/docParser.ts');
+    initAttachmentStore(path.join(tmp, 'attachments'));
+    try {
+      const body = '字'.repeat(90000);
+      const { docId } = createManualDocumentContext('长文', body + '原稿');
+      const saved = () => loadAttachmentJson<{ fullText: string }>(docId, 'doc.json')?.fullText;
+      assert.equal(saved(), body + '原稿');
+      updateDocumentContent(docId, body + '修订');
+      assert.equal(saved(), body + '修订');
+    } finally {
+      initAttachmentStore('');
+    }
+  });
+
+  it('多份文档分批后预算中断，不进入完成态', async () => {
+    const { partition, review } = await import('../server/harness/reading.ts');
+    const parts = partition([await ingest('第一份', '1.txt'), await ingest('第二份', '2.txt')], 12000);
+    const result = await review(parts, true, async (_, text) => {
+      if (text.includes('第二份')) throw Error('预算不足');
+      return JSON.stringify({ summary: '已阅读', quote: '第一份' });
+    }, 12000);
+    assert.equal(result.complete, false);
+    assert.equal(result.progress, '已审阅 1/2 批');
+    assert.equal(result.missing[0].file, '2.txt');
+    assert.match(result.failure, /预算不足/);
+  });
+
+  it('通读意图区分否定和定向查询', async () => {
+    const { wantsFullReview } = await import('../server/exec/readingPlan.ts');
+    assert.ok(wantsFullReview('请通读所有附件'));
+    assert.ok(wantsFullReview('逐页核查费用'));
+    assert.ok(!wantsFullReview('不用通读全文，只看第 4 页'));
+    assert.ok(!wantsFullReview('全文搜索 SL42'));
+  });
+
+  it('按需搜索后读取末批，不把搜索命中算作审阅', async () => {
+    const { partition, review } = await import('../server/harness/reading.ts');
+    const doc = await ingest('前文'.repeat(9000) + '末尾证据', 'a.txt');
+    const parts = partition([doc], 12000);
+    assert.equal(parts.map(p => p.text).join(''), doc.fullText);
+    const actions = [{ search: '证据' }, { read: 2 }, { summary: '发现', quote: '末尾证据' }, { done: true }];
+    const seen: string[] = [];
+    const result = await review(parts, false, async (_, data) => {
+      seen.push(data);
+      return JSON.stringify(actions.shift());
+    }, 12000);
+    assert.match(seen[1], /命中批号 2/);
+    assert.match(result.notes, /末尾证据/);
+    assert.equal(result.progress, '已审阅 1/2 批');
+    assert.equal(result.complete, false);
+  });
+
+  it('引文不匹配时保留缺口', async () => {
+    const { partition, review } = await import('../server/harness/reading.ts');
+    const parts = partition([await ingest('甲'.repeat(12000) + '乙', 'b.txt')], 12000);
+    const result = await review(parts, true, async () => JSON.stringify({ summary: '发现', quote: '甲' }), 12000);
+    assert.equal(result.complete, false);
+    assert.equal(result.missing[0].start, 12000);
+    assert.match(result.failure, /校验失败/);
+  });
+
+  it('真实 Native 入口绕过抽样，逐批读到八万字之后并把证据交给最终模型', async () => {
+    const { runHarnessSession } = await import('../server/harness.ts');
+    const { createServer } = await import('node:http');
+    const doc = await ingest('甲'.repeat(84000) + '尾款五元', '费用.txt');
+    const calls: string[] = [];
+    const server = createServer((req, res) => {
+      let body = '';
+      req.on('data', chunk => body += chunk);
+      req.on('end', () => {
+        calls.push(body);
+        const content = calls.length <= 8 ? JSON.stringify({ summary: '核查', quote: calls.length === 8 ? '尾款五元' : '甲' }) : '核查结果';
+        res.setHeader('content-type', 'application/json');
+        res.end(JSON.stringify({ choices: [{ message: { content } }], usage: { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 } }));
+      });
+    });
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      const address = server.address();
+      assert.ok(address && typeof address === 'object');
+      const endpoint = { provider: 'local' as const, modelId: 'reader', contextWindow: 32000, baseUrl: 'http://127.0.0.1:' + address.port + '/v1' };
+      let text = '';
+      await runHarnessSession({ prompt: '请通读全文并总结', docIds: [doc.docId], history: [], tokenLimit: 150000,
+        settings: { lightweight: endpoint, escalation: endpoint, maxSteps: 4, sqlErrorThreshold: 2, autoEscalate: false },
+        emit: e => { if (e.type === 'text_delta') text += e.delta; } });
+      assert.match(text, /100%.*8\/8/);
+      assert.match(calls[8], /尾款五元/);
+      assert.doesNotMatch(calls[8], /甲{100}/);
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  });
 });

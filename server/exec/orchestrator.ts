@@ -1,5 +1,6 @@
 import type { QueryRecord } from './queryReuse.ts';
-import { chapterBudget, estimateWriting, FILE_FORMAT, FORMAT_NAME, formatsIn, type FileFormat, writingPlan } from './documentPlan.ts';
+import { readingBudget, wantsFullReview } from './readingPlan.ts';
+import { chapterBudget, documentOutputs, estimateWriting, FILE_FORMAT, FORMAT_NAME, formatsIn, type FileFormat, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
 import { runsDurationMs } from '../../src/shared/stepRuntime.ts';
 import { sumUsage } from '../../src/shared/tokenUsage.ts';
@@ -266,6 +267,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const disabled = new Set(p.contextConfig?.disabledTables || []);
     const tables = (session?.tables || []).filter((t) => !disabled.has(t.tableName));
     const docs = getDocumentContexts(docIds);
+    const fullReview = docs.length > 0 && wantsFullReview(prompt) && !documentOutputs(prompt).length;
     const lower = prompt.toLowerCase();
     const customSkillHit = !isolated && getEnabledSkills().some(
       (s) => !s.builtIn && s.triggers.some((t) => lower.includes(t.toLowerCase()))
@@ -290,6 +292,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
     } else if (onFinal.exportAs) {
       routed = { target: 'native', reason: onFinal.editing ? '在上一份定稿上局部修改' : '沿用上一份定稿，只换格式', source: 'heuristic', ruleId: 'document' };
+      initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
+    } else if (fullReview && risk.level !== 'write') {
+      routed = { target: 'native', reason: '附件全文分批审阅和覆盖校验', source: 'heuristic', ruleId: 'document' };
       initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
     } else {
       // auto 与 direct_plus 共用同一套收窄后的确定性路由：
@@ -426,9 +431,13 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const writing = source?.plan ?? (tier === 'native' ? writingPlan(prompt, docs, tables.length, inputSettings.maxSteps) : undefined);
     if (writing && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = chapterBudget(writing).maxTokens;
     const exporting = onFinal.exportAs && onFinal.final ? (onFinal.editing ? editBudget(onFinal.final, onFinal.exportAs) : exportBudget(onFinal.final.chapters, onFinal.exportAs)) : undefined;
+    const reading = tier === 'native' && fullReview && !exporting
+      ? readingBudget(docs) : undefined;
+    if (reading && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = Math.max(decision.ceiling, reading.maxTokens);
     if (exporting && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = exporting.maxTokens;
     if(degradeNote||conflict)ack=undefined;
-    if (onFinal.editing && !needApproval) ack = '我会' + (onFinal.final!.checkpoint.docs.length ? '先对照原资料核实，再' : '') + '直接修改《' + onFinal.final!.title + '》并重新导出，其余内容不动。（后台执行中，你可以继续提问）';
+    if (reading && !needApproval) ack = `我会分批审阅 ${docs.length} 份附件，核对原文引句并报告阅读覆盖率。（后台执行中，你可以继续提问）`;
+    else if (onFinal.editing && !needApproval) ack = '我会' + (onFinal.final!.checkpoint.docs.length ? '先对照原资料核实，再' : '') + '直接修改《' + onFinal.final!.title + '》并重新导出，其余内容不动。（后台执行中，你可以继续提问）';
     else if (exporting && !needApproval) ack = '我会用刚才《' + onFinal.final!.title + '》的定稿生成 ' + onFinal.exportAs!.map((f) => FORMAT_NAME[f]).join('、') + ' 版，正文不改。（后台执行中，你可以继续提问）';
     else
     ack = needApproval || !ack ? buildAck(tier, prompt, needApproval, risk.reason, {docs, tables: tables.length, maxSteps: inputSettings.maxSteps, sourceWriting: Boolean(source)})
@@ -490,7 +499,11 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       input,
       reuse,
       reusedQueries,
-      budget:{maxTokens:decision.ceiling, ...(exporting ? { timeoutMs: Math.max(configured.timeoutMs, exporting.timeoutMs) } : {})},
+      budget: {
+        maxTokens: decision.ceiling,
+        ...(reading && !process.env.AGENTPOD_NATIVE_TIMEOUT_MS ? { timeoutMs: Math.max(configured.timeoutMs, reading.timeoutMs) } : {}),
+        ...(exporting ? { timeoutMs: Math.max(configured.timeoutMs, exporting.timeoutMs) } : {}),
+      },
       approvalReason: needApproval ? risk.reason || '真实世界写操作' : undefined,
     });
     if (degradeNote) taskManager.get(task.taskId)?.audit.push({ at: new Date().toISOString(), actor: 'direct', action: 'pi_unavailable_degraded', detail: degradeNote });

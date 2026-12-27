@@ -58,6 +58,7 @@ export interface HarnessContext {
   workbookId?: string;
   session: ReturnType<typeof getWorkbookSession> | null;
   tables: TableProfile[];
+  reading?: string;
   docs: UploadedDocumentContext[];
   enabledSkills: SkillDefinition[];
   /** 把指令注入提示词的技能；A/B 对照关闭技能指令时为空 */

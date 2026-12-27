@@ -114,7 +114,7 @@ export const BUILT_IN_DAGS: DagWorkflowDefinition[] = [
     id: LONG_DOC_DIGEST_DAG_ID,
     name: '长文档分段精读 · 分段摘要与汇总',
     description:
-      '脚本把已载入文档按段落切段（0 Token）→ 对每段并发提取要点（轻量模型）→ 强模型汇总成覆盖全文的综述。解决"文档很长时只看到前几千字"的问题（上传上限 8 万字）。',
+      '脚本把已载入文档按段落切段（0 Token）→ 对每段并发提取要点（轻量模型）→ 强模型汇总成覆盖全文的综述。解决"文档很长时只看到前几千字"的问题。',
     triggers: ['全文总结', '通读', '精读', '逐段', '整份总结'],
     params: [
       {
