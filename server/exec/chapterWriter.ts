@@ -22,7 +22,7 @@ import { doubtCautions, doubtNotes, parseSourceDoubts, sourceDoubtRequest, type 
 import { countEffectiveWords } from '../dagEngine.ts';
 import { TaskAbortedError, throwIfAborted } from './abort.ts';
 import { buildManifest } from './evidenceManifest.ts';
-import { answerRequest, asksQuestion, parseAnswer, type Answer } from './directAnswer.ts';
+import { answerCheckRequest, answerRequest, asksQuestion, parseAnswer, parseAnswerCheck, type Answer } from './directAnswer.ts';
 import { addOmitted, coverageRequest, missedCardsRequest, parseCoverage, parseMissedCards, type Omission } from './coverage.ts';
 import { outdated, parseSettled, settledBrief, settledNotes, settledRequest, type Settled } from './settled.ts';
 import { recheckEvidence } from './evidencePack.ts';
@@ -852,7 +852,7 @@ export async function writeChapters(p: {
     rescanned: Boolean(saved.rescanned),
     /** 定稿前是否对照过有没有漏写要点 */
     covered: Boolean(saved.covered),
-    /** 是否查过成稿有没有直接回答提问 */
+    /** 是否已在开头写明直接回答 */
     answered: Boolean(saved.answered),
     reviewed: (saved.reviewed ?? []) as string[],
     stitched: Boolean(saved.stitched),
@@ -1530,34 +1530,28 @@ export async function writeChapters(p: {
     if (verdicts || edited.removed.length) state.reviewed.push('第 ' + (i + 1) + ' 章逐句核对 ' + units.length + ' 句' + (done.length ? '：' + done.join('，') : '，没有需要改的') +
       (edited.removed.length ? '。删掉的是：' + edited.removed.map((x) => '「' + x.slice(0, 80) + '」').join('、') : ''));
   };
-  /** 成稿没有直接回答提问时补上答案，去掉与答案矛盾的句子；资料答不了的，写明缺什么 */
+  /** 在报告开头写明对提问的直接回答，去掉与答案矛盾的句子；资料答不了的，写明缺什么 */
   const answerQuestion = async (reviewer: NonNullable<Stage['review']>) => {
     const source = plainSource();
     const plain = current.sections.map((s) => ({ paragraphs: s.paragraphs.map(stripCitations), takeaway: stripCitations(s.takeaway) }));
     const size = source.length + plain.reduce((sum, s) => sum + bodyText(s).length, 0);
     const window = await resolveContextWindow(reviewer.endpoint, reviewer.tier);
-    if (window ? tokensOf(size) + 8000 > window : size > GIST_CHARS) return alertUser('回答提问', '资料过长，没有检查成稿是否直接回答了提问，请自己核对');
+    if (window ? tokensOf(size) + 8000 > window : size > GIST_CHARS) return alertUser('回答提问', '资料过长，没有在开头写明直接回答');
     const request = '以下是资料全文。\n' + source + '\n\n' + answerRequest(prompt, current.outline, plain, [...(p.sourceNotes ?? []), ...state.gaps.map((x) => x.topic + '：' + x.missing)]);
     const attempt = (label: string) => optional(ask(reviewer, label, request, 3000, (o) => parseAnswer(o, plain, docs), () => null as Answer | null), null);
-    const found = await attempt('核对是否回答提问') ?? await attempt('核对是否回答提问（重试）');
+    const found = await attempt('写出直接回答') ?? await attempt('写出直接回答（重试）');
     audited(found !== null);
-    if (!found) return alertUser('回答提问', '没能检查成稿是否直接回答了提问，请自己核对');
-    if (found.answered) return void state.reviewed.push('成稿已直接回答提问');
-    const units = found.sentences.map((x, k) => ({ n: k + 1, p: 0, line: 0, start: 0, end: x.length, text: x, row: false }));
-    const verdicts = units.length ? await optional(ask(reviewer, '核对补上的答案',
-      '以下是资料全文。\n' + wholeText(Infinity) + '\n\n' + sentenceRequest(units, true, internal ? '由所给数据算得出的合计、占比和差值算 fact。把部分数据说成全部，把空值当成 0，或把没有查到记录说成没有发生的，选 wrong。' : ''),
-      800 + units.length * 150, (o) => parseSentences(o, units, docs), () => null as Verdict[] | null), null) : null;
-    const ready = units.flatMap((u) => {
-      const v = verdicts?.find((x) => x.n === u.n);
-      const sentence = v?.kind === 'fact' ? u.text : v?.kind === 'wrong' && v.next && !unsourcedNumbers(v.next, docs, prompt).length ? v.next : '';
-      return sentence ? [/[。！？!?]$/.test(sentence) ? sentence : sentence + '。'] : [];
-    });
+    if (!found) return alertUser('回答提问', '没能在开头写明直接回答');
+    const checked = found.sentences.length ? await optional(ask(reviewer, '核对直接回答',
+      '以下是资料全文。\n' + source + '\n\n' + answerCheckRequest(prompt, found.sentences, found.conflicts),
+      800 + found.sentences.length * 200, (o) => parseAnswerCheck(o, found, docs), () => null), null) : null;
+    const ready = checked?.sentences ?? [];
     if (ready.length) {
       const first = current.sections[0];
       first.paragraphs.unshift(...cite({ ...first, paragraphs: ['直接回答：' + ready.join('')], takeaway: '' }).paragraphs);
       // 只有答案站得住时，才去掉与它矛盾的句子
       for (const [i, s] of current.sections.entries()) {
-        const claims = found.conflicts.filter((x) => x.chapter === i).map((x) => x.text);
+        const claims = checked!.conflicts.filter((x) => x.chapter === i).map((x) => x.text);
         if (!claims.length || locked(i)) continue;
         const had = Boolean(s.takeaway.trim());
         const removed = dropClaims(s, claims);
@@ -1566,7 +1560,7 @@ export async function writeChapters(p: {
         state.reviewed.push('第 ' + (i + 1) + ' 章去掉 ' + removed + ' 处与答案矛盾的说法：' + claims.map((x) => '「' + x.slice(0, 80) + '」').join('、'));
         if (had && !s.takeaway.trim()) await reconclude(i, s, claims, reviewer);
       }
-      state.reviewed.push('成稿原来没有直接回答提问，已在第 1 章开头补上 ' + ready.length + ' 句：' + ready.join(''));
+      state.reviewed.push('在第 1 章开头写明直接回答 ' + ready.length + ' 句：' + ready.join(''));
     }
     // 排在交付说明最前面：答不了比其他疑点更要紧
     const lacking = found.cannot || (ready.length ? '' : '补写的答案没有通过核对');
@@ -1591,7 +1585,7 @@ export async function writeChapters(p: {
     save();
     await verifyAll();
   }
-  // 每句都有依据，仍可能答非所问：缺的答案由审核模型对照资料写出，核对后由代码放到第一章开头
+  // 每句都有依据，仍可能答非所问：由审核模型对照资料写出答案，核对后由代码放到第一章开头
   if (sectionReviewer && !state.answered && !auditStopped && plan.structure === 'report' && internal && !locked(0) && asksQuestion(prompt)) {
     await answerQuestion(sectionReviewer);
     state.answered = true;
