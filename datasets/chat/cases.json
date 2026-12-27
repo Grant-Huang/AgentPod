@@ -2274,7 +2274,15 @@
             "visual": true,
             "min": 20000,
             "sections": 8,
-            "noSearch": true
+            "noSearch": true,
+            "quality": {
+              "pieces": {
+                "name": "讲座",
+                "count": 4,
+                "words": 5000,
+                "chapters": 2
+              }
+            }
           }
         }
       ],
