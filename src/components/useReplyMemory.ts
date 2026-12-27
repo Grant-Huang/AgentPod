@@ -5,12 +5,15 @@
  * 只处理本次打开页面后亲眼看到「生成中 → 完成」的回答，历史消息不会回头补判（省调用）。
  */
 import { useCallback, useEffect, useRef, type Dispatch, type SetStateAction } from 'react';
+import { cognitionKinds } from '../shared/types';
 import type {
   ChatMessage,
   ChatSession,
   CognitionSnapshotView,
   GatewaySettings,
   MemoryCandidate,
+  MemoryDecision,
+  MemoryReview,
 } from '../shared/types';
 
 async function postJson<T>(url: string, body: unknown): Promise<T> {
@@ -44,7 +47,7 @@ export function useReplyMemory({
   setSessions: Dispatch<SetStateAction<ChatSession[]>>;
   settings: GatewaySettings;
   onSnapshot: (snapshot: CognitionSnapshotView) => void;
-}): (message: ChatMessage) => Promise<void> {
+}) {
   const watching = useRef(new Set<string>());
 
   const patchMessage = useCallback(
@@ -83,32 +86,69 @@ export function useReplyMemory({
           settings,
         })
           .then(({ candidates }) => {
-            if (candidates.length > 0) patchMessage(m.id, { memoryCandidates: candidates });
+            if (!candidates.length) return;
+            // 后台请求可能乱序完成，按写入时的会话去重。
+            setSessions(list => list.map(current => {
+              if (current.id !== session.id) return current;
+              const pending = current.messages.flatMap(msg => msg.memoryCandidates ?? []);
+              const fresh = candidates.filter(c => !pending.some(p => p.category === c.category &&
+                p.scopeRef === c.scopeRef && p.content === c.content));
+              if (!fresh.length) return current;
+              return { ...current, messages: current.messages.map(msg =>
+                msg.id === m.id ? { ...msg, memoryCandidates: fresh } : msg) };
+            }));
           })
           // 后台判断失败不打扰用户：不出现图标即可，要记仍可直接说「请记住…」
           .catch((err) => console.warn('记忆识别失败', err));
       }
     }
-  }, [sessions, settings, patchMessage]);
+  }, [sessions, settings, setSessions]);
 
   return useCallback(
-    async (message: ChatMessage) => {
-      const { results, snapshot } = await postJson<{
-        results: Array<{ action: 'created' | 'updated' | 'disputed' }>;
-        snapshot: CognitionSnapshotView;
-      }>('/api/cognition/memories/commit', { candidates: message.memoryCandidates });
-      onSnapshot(snapshot);
-      const count = (action: string) => results.filter((r) => r.action === action).length;
-      const parts = [
-        count('created') && `已沉淀 ${count('created')} 条`,
-        count('updated') && `已合并去重 ${count('updated')} 条`,
-        count('disputed') && `${count('disputed')} 条冲突待裁决`,
-      ].filter(Boolean);
+    async (message: ChatMessage, request: ReviewRequest): Promise<MemoryReview> => {
+      const candidates = message.memoryCandidates ?? [];
+      if (request.kind !== 'confirm') {
+        return postJson('/api/cognition/memories/preview', {
+          candidates: [candidates[request.index]], merge: request.kind === 'merge',
+          settings: { lightweight: settings.lightweight },
+        });
+      }
+
+      // 每一条仍走独立的版本核对与审批。失败项保留，重试时不重复提交成功项。
+      const failed: MemoryCandidate[] = [];
+      const errors: string[] = [];
+      const notes: string[] = [];
+      let section: ChatMessage['cognitionSection'];
+      for (const { index, decision } of request.decisions) {
+        const candidate = candidates[index];
+        const kind = cognitionKinds[candidate.category][0];
+        try {
+          const { snapshot } = await postJson<{ snapshot: CognitionSnapshotView }>(
+            '/api/cognition/memories/commit', { candidates: [candidate], confirmed: true, decision }
+          );
+          onSnapshot(snapshot);
+          notes.push(kind === 'soul' ? '提案待审批' : decision.glossaryStatus === 'pending' ? '词条待确认' : '已保存');
+          if (!section || kind === 'soul' || (decision.glossaryStatus === 'pending' && section !== 'soul'))
+            section = kind === 'memory' ? 'cognition' : kind;
+        } catch (err) {
+          failed.push(candidate);
+          errors.push(`${candidate.key}：${err instanceof Error ? err.message : '提交失败'}`);
+        }
+      }
       patchMessage(message.id, {
-        memoryCandidates: undefined,
-        memorySaveNote: `${parts.join(' · ')}（查看中心）`,
+        memoryCandidates: failed,
+        ...(notes.length ? { cognitionSection: section, memorySaveNote: notes.length > 1 && notes.every(n => n === '已保存')
+          ? `已保存 ${notes.length} 条（查看中心）` : notes.join(' · ') + '（查看中心）' } : {}),
       });
+      if (errors.length) throw new Error(errors.join('；'));
+      return {};
     },
-    [onSnapshot, patchMessage]
+    [onSnapshot, patchMessage, settings]
   );
 }
+
+export type ReviewRequest =
+  | { kind: 'preview' | 'merge'; index: number }
+  | { kind: 'confirm'; decisions: { index: number; decision: MemoryDecision }[] };
+
+export type ReplyMemoryAction = ReturnType<typeof useReplyMemory>;

@@ -52,7 +52,7 @@ describe('#178 记忆提炼：失败与「没什么可记」要能区分', () =>
     // parse_failed 会自动重试一次，假模型两次都给同样的回复
     const f = await fakeModel([reply, reply]);
     try {
-      return await cognition.detectMemoryCandidatesWithLLM({ userPrompt: '问', assistantReply: '答', endpoint: f.endpoint });
+      return await cognition.detectMemoryCandidatesWithLLM({ userPrompt: '财年从 4 月开始，金额按万元汇报', assistantReply: '答', endpoint: f.endpoint });
     } finally {
       f.close();
     }
@@ -78,23 +78,25 @@ describe('#178 记忆提炼：失败与「没什么可记」要能区分', () =>
   });
 
   it('有效条目：found 但不落库，保存后才写入；之后同样内容不再提示', async () => {
-    const reply = '```json\n{"memories":[{"key":"财年起始月","content":"财年从 4 月开始","category":"fact","scope":"global"}]}\n```';
+    const reply = '```json\n{"memories":[{"durable":true,"quote":"财年从 4 月开始","loss":"跨年汇总将采用错误区间","key":"财年起始月","content":"财年从 4 月开始","impact":"按四月划分财年","category":"fact","scope":"global"}]}\n```';
     const before = cognition.getCognitionSnapshot().memories.length;
     const r = await run(reply);
     assert.equal(r.outcome, 'found');
     assert.equal(cognition.getCognitionSnapshot().memories.length, before, '识别阶段不写库');
 
+    assert.equal(r.candidates[0].impact, '按四月划分财年');
     const saved = cognition.saveMemoryCandidates(r.candidates);
+    assert.ok(!('impact' in saved[0].entry));
     assert.equal(saved[0].action, 'created');
-    assert.equal(saved[0].entry.source, 'chat_extract');
+    assert.equal('source' in saved[0].entry && saved[0].entry.source, 'chat_extract');
 
     assert.equal((await run(reply)).outcome, 'nothing_to_save');
   });
 
   it('第一次坏输出、重试成功：按成功返回', async () => {
-    const f = await fakeModel(['', '{"memories":[{"key":"汇报单位","content":"金额按万元汇报","category":"preference"}]}']);
+    const f = await fakeModel(['', '{"memories":[{"durable":true,"quote":"金额按万元汇报","loss":"报告金额单位不统一","impact":"汇报时用万元展示","key":"汇报单位","content":"金额按万元汇报","category":"preference"}]}']);
     try {
-      const r = await cognition.detectMemoryCandidatesWithLLM({ userPrompt: '问', assistantReply: '答', endpoint: f.endpoint });
+      const r = await cognition.detectMemoryCandidatesWithLLM({ userPrompt: '财年从 4 月开始，金额按万元汇报', assistantReply: '答', endpoint: f.endpoint });
       assert.equal(r.outcome, 'found');
     } finally {
       f.close();
@@ -225,5 +227,109 @@ describe('#180 taste 蒸馏：不复读已有规范', () => {
     } finally {
       cognition.toggleOrUpdateTasteRule('taste-writing-anti-slop', { enabled: true });
     }
+  });
+});
+
+it('逐条确认，同范围合并预览不写入，过期确认拒绝，替代保留编号', async () => {
+  const old = { key: '交班时间', scope: 'workbook', scopeRef: '甲', content: '早班八点交班' };
+  const next = { ...old, content: '晚班六点交班' };
+  assert.throws(() => cognition.saveMemoryCandidates([old, next]));
+  const id = cognition.saveMemoryCandidates([old])[0].entry.id;
+  assert.equal(cognition.saveMemoryCandidates([{ ...old, scopeRef: '乙' }])[0].action, 'created');
+  assert.throws(() => cognition.saveMemoryCandidates([next]));
+  const f = await fakeModel(['{"content":"早班八点、晚班六点交班"}']);
+  try {
+    const review = await cognition.previewMemory([next], true, f.endpoint);
+    assert.equal(review.existing?.id, id);
+    assert.equal(cognition.getCognitionSnapshot().memories.find(m => m.id === id)?.content, old.content);
+    const saved = cognition.saveMemoryCandidates([next], { ...review, mode: 'merge' });
+    assert.equal('content' in saved[0].entry && saved[0].entry.content, '早班八点、晚班六点交班');
+    assert.throws(() => cognition.saveMemoryCandidates([next], { ...review, mode: 'replace' }));
+    const latest = await cognition.previewMemory([next], false, f.endpoint);
+    const replaced = cognition.saveMemoryCandidates([next], { ...latest, mode: 'replace' });
+    assert.equal(replaced[0].entry.id, id);
+    assert.equal('content' in replaced[0].entry && replaced[0].entry.content, next.content);
+  } finally { f.close(); }
+});
+
+describe('普通会话认知提炼', () => {
+  const evidence = { durable: true, loss: '下次交接会遗漏关键检查项', impact: '下次交接时会提醒核对编号' };
+  const detect = async (userPrompt: string, memories: unknown[]) => {
+    const f = await fakeModel([JSON.stringify({ memories })]);
+    try {
+      return (await cognition.detectMemoryCandidatesWithLLM({ userPrompt, assistantReply: '收到', endpoint: f.endpoint })).candidates;
+    } finally { f.close(); }
+  };
+
+  it('临时要求、无依据、无具体收益、同主题重复均不增加候选', async () => {
+    const item = { ...evidence, category: 'principle', key: '交接检查', content: '交接时总要核对编号', quote: '交接时总要核对编号' };
+    assert.deepEqual(await detect('只处理今天的问题', [item]), []);
+    assert.deepEqual(await detect(item.quote, [{ ...item, impact: '更好' }, { ...item, durable: false }]), []);
+    assert.deepEqual(await detect('仅本次核对编号', [{ ...item, quote: '仅本次核对编号' }]), []);
+    assert.equal((await detect(item.quote, [item, item])).length, 1);
+    for (const quote of ['本轮项目代号 LX-013', '本会话代号为 RZ-431']) {
+      assert.deepEqual(await detect(quote, [{ ...item, quote }]), []);
+    }
+    assert.deepEqual(await detect(item.quote, [{ ...item, impact: item.content }]), []);
+    assert.deepEqual(await detect(item.quote, [{ ...item, impact: '以后分析时会更好地服务用户。' }]), []);
+    const quote = '公司制度规定临时工不计入正式员工人数';
+    assert.equal((await detect(quote, [{ ...item, quote, key: '正式员工口径', category: 'metric_def',
+      content: '正式员工人数不含临时工。', impact: '统计正式员工时排除临时工。' }])).length, 1);
+  });
+
+  it('身份替代仅生成待审提案，重复提案被过滤，批准后才生效', async () => {
+    const quote = '以后请作为车间安全顾问协作';
+    const item = { ...evidence, quote, category: 'identity', key: '协作角色', content: '车间安全顾问' };
+    const old = cognition.getCognitionSnapshot().soul.identity;
+    const candidates = await detect(quote, [item]);
+    assert.equal(candidates[0].category, 'identity');
+    const review = await cognition.previewMemory(candidates, false, { provider: 'custom', modelId: 'unused' });
+    assert.equal(review.existing?.content, old);
+    const saved = cognition.saveMemoryCandidates(candidates, { ...review, mode: 'replace' })[0];
+    assert.equal(saved.action, 'proposed');
+    assert.equal(cognition.getCognitionSnapshot().soul.identity, old);
+    assert.deepEqual(await detect(quote, [item]), []);
+    assert.equal(cognition.decideSoulProposal(saved.entry.id, 'approved').soul.identity, item.content);
+  });
+
+  it('输出品味按维度匹配并合并，保留原规则编号', async () => {
+    const quote = '以后演示文稿扉页固定标注车间编号';
+    const item = { ...evidence, quote, category: 'slides', key: '扉页格式', content: quote };
+    const candidates = await detect(quote, [item]);
+    const saved = cognition.saveMemoryCandidates(candidates)[0];
+    assert.deepEqual(await detect(quote, [item]), []);
+    const next = [{ ...item, content: quote + '和班次' }];
+    const f = await fakeModel([JSON.stringify({ content: next[0].content })]);
+    try {
+      const review = await cognition.previewMemory(next, true, f.endpoint);
+      assert.equal(review.existing?.id, saved.entry.id);
+      cognition.saveMemoryCandidates(next, { ...review, mode: 'merge' });
+      assert.equal(cognition.getCognitionSnapshot().tasteRules.find(r => r.id === saved.entry.id)?.rule, next[0].content);
+    } finally { f.close(); }
+  });
+
+  it('全局词条另行确认，合并保留别名，替代清除旧别名，客户冲突禁止写入', async () => {
+    const glossary = await import('../server/meeting/glossary.ts');
+    const quote = '二厂是苏州制造基地的通用简称';
+    const item = { ...evidence, quote, category: 'term', key: '苏州制造基地', content: '二厂' };
+    const candidates = await detect(quote, [item]);
+    const f = await fakeModel([]);
+    try {
+      const review = await cognition.previewMemory(candidates, false, f.endpoint);
+      const saved = cognition.saveMemoryCandidates(candidates, { ...review, mode: 'create' })[0];
+      assert.equal(saved.action, 'pending');
+      assert.equal(glossary.getEffectiveEntries().length, 0);
+      glossary.confirmGlossaryEntry(saved.entry.id);
+      const next = [{ ...item, content: '南厂' }];
+      const merge = await cognition.previewMemory(next, true, f.endpoint);
+      assert.equal(merge.merged, '二厂、南厂');
+      cognition.saveMemoryCandidates(next, { ...merge, mode: 'merge' });
+      const replacement = [{ ...item, content: '苏厂' }];
+      const replace = await cognition.previewMemory(replacement, false, f.endpoint);
+      cognition.saveMemoryCandidates(replacement, { ...replace, mode: 'replace' });
+      assert.deepEqual(glossary.getEffectiveEntries()[0].aliases, ['苏厂']);
+      glossary.upsertGlossaryEntry({ customerId: 'a', term: '上海基地', aliases: ['沪厂'] });
+      assert.throws(() => cognition.saveMemoryCandidates([{ ...item, content: '沪厂' }]), /已指向/);
+    } finally { f.close(); }
   });
 });

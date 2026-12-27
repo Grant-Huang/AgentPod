@@ -69,7 +69,7 @@ export function MessageList({ store, desktops, chatFontSize, fallbackModelId, op
             onDrillDown={(drillPrompt) => onSend(drillPrompt)}
             onOpenSkillsSettings={() => openSettings('skills')}
             onOpenDagSettings={() => openSettings('dag')}
-            onOpenCognitionSettings={() => openSettings('cognition')}
+            onOpenCognitionSettings={() => openSettings(msg.cognitionSection ?? 'cognition')}
             onSaveMemory={onSaveMemory}
             onTaskAction={(m, action) => onTaskAction(activeSession.id, m, action)}
           />
