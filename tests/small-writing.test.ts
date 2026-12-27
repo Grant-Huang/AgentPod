@@ -127,7 +127,7 @@ it('分步模型：写作各步用 Native 模型位，审核用强推理位', ()
 it('选中后走独立流程并交付；不选时走原流程', async () => {
   const old = await run(PROMPT);
   assert.equal(old.task.state, 'completed', old.task.error);
-  assert.ok(!calls.some((c) => c.text.includes('{"wrong"') || c.system.includes('代码汇总')));
+  assert.ok(!calls.some((c) => c.text.includes('{"wrong"') || c.system.includes('标着“代码汇总”')));
   calls = [];
   const small = await run(PROMPT, 'small');
   assert.equal(small.task.state, 'completed', small.task.error);

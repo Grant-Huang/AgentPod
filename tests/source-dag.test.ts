@@ -255,6 +255,47 @@ it('上下文窗口：手动优先，本地服务自动读取，窗口小时不�
   assert.ok(Number(/通读资料 1\/(\d+)/.exec(steps.join(' '))![1]) > Math.ceil(long.fullText.length / 8000));
 });
 
+it('上下文窗口：llama.cpp 读 meta.n_ctx，别名和 GGUF 路径都能对上，认不准就不猜', async (t) => {
+  const server = createServer((_req, res) => {
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ data: [
+      // llama.cpp：id 与 alias 一致，meta.n_ctx 是每个 slot 的实际窗口
+      { id: 'qwen4-35b-a3b', aliases: ['qwen4-35b-a3b'], meta: { n_ctx: 262144, n_ctx_train: 1048576 } },
+      // llama.cpp 不给 alias 时直接把 GGUF 路径当 id
+      { id: './qwen3.8-9b/Qwen3.8-9B-Q5_K_M.gguf', meta: { n_ctx: 32768, n_ctx_train: 262144 } },
+      // 路径片段也含 35B 的名字：id 完全对上的优先
+      { id: './qwen4-35b-a3b/other.gguf', meta: { n_ctx: 4096 } },
+      // 只在 alias 里出现
+      { id: 'real-model-id', aliases: ['my-alias'], meta: { n_ctx: 65536 } },
+      // vLLM 风格
+      { id: 'vllm-model', max_model_len: 8192 },
+      // 两个条目都靠路径片段对上同一个标识，但窗口不一致 → 认不准
+      { id: './shared/model-a.gguf', meta: { n_ctx: 4096 } },
+      { id: './shared/model-b.gguf', meta: { n_ctx: 16384 } },
+      // 只有训练窗口，没有实际窗口 → 不该被当成可用额度
+      { id: 'train-only', context_length: 1048576, meta: { n_ctx_train: 1048576 } },
+    ] }));
+  });
+  await new Promise<void>((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => { server.closeAllConnections(); server.close(); });
+  const baseUrl = 'http://127.0.0.1:' + (server.address() as { port: number }).port + '/v1';
+  const probe = (modelId: string) => resolveContextWindow({ provider: 'local', modelId, baseUrl }, 'lightweight');
+  // 35B：直接读到 256K
+  assert.equal(await probe('qwen4-35b-a3b'), 262144);
+  // 9B：id 是 GGUF 路径，靠路径片段对上，仍然读到 32K
+  assert.equal(await probe('qwen3.8-9b'), 32768);
+  // 别名
+  assert.equal(await probe('my-alias'), 65536);
+  // vLLM 仍走 max_model_len
+  assert.equal(await probe('vllm-model'), 8192);
+  // 同层多个候选且窗口不一致 → 不猜，返回 undefined
+  assert.equal(await probe('shared'), undefined);
+  // 只有训练窗口 → 不采用
+  assert.equal(await probe('train-only'), undefined);
+  // 认不出的标识
+  assert.equal(await probe('nope'), undefined);
+});
+
 it('审核回复被思考占满时降低思考重试；数量问题的修复带上原稿', async (t) => {
   const calls: { model: string; text: string; max: number }[] = [];
   let audits = 0;
