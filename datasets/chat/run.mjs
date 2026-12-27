@@ -102,6 +102,11 @@ async function run(c) {
             ).arrayBuffer(),
           );
           artifact = await extract(x.artifact, bytes);
+          // 默认不留正文；要人工复核或用 quality.mjs 再审时才指定目录
+          if (process.env.CHAT_EVAL_ARTIFACTS) {
+            await fs.mkdir(process.env.CHAT_EVAL_ARTIFACTS, { recursive: true });
+            await fs.writeFile(process.env.CHAT_EVAL_ARTIFACTS + '/' + c.id + '-' + (i + 1) + '-' + Date.now() + '.' + x.artifact, bytes, { mode: 0o600 });
+          }
         }
       }
       const { reply, ...result } = grade(x, events, artifact);

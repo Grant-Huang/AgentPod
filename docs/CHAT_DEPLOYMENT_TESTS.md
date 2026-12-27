@@ -92,6 +92,28 @@ npm run eval:chat -- --all
 | UI-07 | 用零字节文件与扩展名错误的文件分别上传，随后上传有效 PDF | 无效文件不进入已加载列表，有效文件能读出 CA-307，首次错误不阻塞后续会话 |
 | UI-08 | 对历史长回答进行选段纠错，指定把错误阈值修正为正式决议值 | 目标段落出现 97.4%，相邻段落内容和其他会话不变 |
 
+## 分篇长文的成品质量
+
+[quality.mjs](../datasets/chat/quality.mjs) 只看交付的 HTML，判断逻辑与写作流程的代码相互独立，避免同一个漏洞两边都看不见。`nexus-lectures-split` 已接入，失败项以 `quality-` 开头。
+
+| 检查 | 含义 |
+|---|---|
+| words、piece-chapters | 每篇单独数正文字数和章数，图和结论不计；总字数够不代表每篇够 |
+| figure、residue、notes | 某章没有 SVG；源码、`##`、内部行号、多出的短横外露；写作备注没删 |
+| repeat | 同章重复一句即报；跨章累计三句以上才报，回扣一两句核心观点属正常 |
+| count、unintroduced | 说有五个只数到第三；结论提到本章没讲的外文名称。都是保守的启发式，查不出不等于没有 |
+| missing | `--facts` 指定的必讲内容没有出现。私人资料的必讲清单放在本机，不提交 |
+| judge-figure、judge-contradiction | 审核模型查配图与正文不符、前后矛盾；引文由代码核实，结论仍需人工复核 |
+
+```bash
+CHAT_EVAL_ARTIFACTS=/tmp/lectures npm run eval:chat -- nexus-lectures-split
+node datasets/chat/quality.mjs /tmp/lectures/*.html --pieces 讲座:4:5000:2 --judge
+```
+
+`--judge` 需要 `QUALITY_URL`、`QUALITY_MODEL`，密钥放 `QUALITY_KEY`。默认思考过长会很慢，用 `QUALITY_BODY` 设低档。实测 glm-5.4 低档审一份约 2 万字的成品需 20～30 秒、约 3.5 万 Token。审核没有完成按不合格处理。
+
+写作流程的改动以多次结果为准：同一提问连跑 3 次，再换一份附件。字数、章数、配图、残留每次都要合格，漏项和前后矛盾为 0，才算达到合并条件。单次合格不能说明稳定。
+
 ## 机器报告读取
 
 counts 按组输出 total、pass、turns、firstMs、ms 和 tokens。两项时延为最近秩 P50/P95，samples 为有值轮次。每个 Token 字段分别报告 samples 和 observedSum，缺少部分上报时不能当成全量总和。results 中的 strategy 是请求策略，turns 中的 route 是初始目标，不能据此推断 Pi 实际完成。导出证据前移除 traceId。每个场景结束后按 ID 对照 cases.json，定位 failed 中的 fact-N 和其他失败规则。
