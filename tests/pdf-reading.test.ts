@@ -88,6 +88,7 @@ it('中断后在新会话查进度和续读，跳过正确批次，编辑后失�
   const { docId } = await ingestDocumentBuffer(Buffer.from('甲'.repeat(12000)+'尾款'), 'a.txt');
   let first = 0, second = 0;
   await model(body => {
+    if (body.includes('重新审阅整批原文')) return JSON.stringify({segment:999,summary:'段号错误'});
     if (body.includes('审阅整批原文')) {
       if (body.includes('甲'.repeat(500))) { first++; return JSON.stringify({summary:'前文',quote:'甲'}); }
       return JSON.stringify({summary:'后文',quote: ++second === 1 ? '错误' : '尾款'});
@@ -156,6 +157,7 @@ it('已取齐的网站进入 Native 审阅，断点恢复只补最后一批，�
   const id = first.docs[0].docId!;
   let calls = 0;
   await model(body => {
+    if (body.includes('重新审阅整批原文')) return JSON.stringify({segment:999,summary:'段号错误'});
     if (!body.includes('审阅整批原文')) return '总结';
     calls++;
     return JSON.stringify({summary:'安装',quote: calls === 1 ? '甲' : calls === 2 ? '错引' : '安装秘笈'});
@@ -167,5 +169,18 @@ it('已取齐的网站进入 Native 审阅，断点恢复只补最后一批，�
     assert.match(await run(id,'查看阅读进度',{...scope,status:true}),/1\/2/);
     assert.match(await run(id,'继续阅读',{...scope,resume:true}), /已发现目录正文覆盖率 100%.*2\/2/);
     assert.equal(calls,3);
+  });
+});
+
+it('进度查询重新核对总批数和逐批引文，拒绝损坏的断点', async () => {
+  const { journal } = await import('../server/harness/readingJournal.ts');
+  const { docId } = await ingestDocumentBuffer(Buffer.from('第一段原文'), 'audit.txt');
+  const store = journal(getDocumentContexts([docId]));
+  await model(() => { throw Error('查询进度不应调用模型'); }, async run => {
+    for (const [total, quote] of [[2, '原文'], [1, '虚构']] as const) {
+      store.save({ prompt: '通读全文', size: 12000, total, findings: [{ summary: '摘要', quote }] });
+      assert.match(await run(docId, '查看阅读进度'), /没有匹配/);
+      assert.match(await run(docId, '继续阅读'), /没有匹配/);
+    }
   });
 });

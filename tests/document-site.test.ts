@@ -272,3 +272,16 @@ it('通读缺页时在分派模型前报告缺口，不会产出伪完整报告'
   assert.ok(output.includes(root.href+'/b'));
   assert.doesNotMatch(output,/100%/);
 });
+
+it('Sphinx 导航用于发现链接，正文保留 main 内所有文章', async t => {
+  t.mock.method(siteServices, 'read', async (url: URL) => {
+    if (url.href === root.href) return '<html><body><div><a href="next">导航</a></div>' +
+      '<div role="main"><article>第一部分</article><article>第二部分</article></div><div>页脚</div></body></html>';
+    return url.pathname.endsWith('/next') ? content : '';
+  });
+  const result = await sitePages('sphinx', root, '通读全文', settings);
+  assert.equal(result?.total, 2);
+  assert.equal(result?.complete, true);
+  assert.match(result.docs[0].text, /第一部分[\s\S]*第二部分/);
+  assert.doesNotMatch(result.docs[0].text, /导航|页脚/);
+});
