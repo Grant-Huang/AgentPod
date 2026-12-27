@@ -1,0 +1,18 @@
+<svg viewBox="0 0 960 300" xmlns="http://www.w3.org/2000/svg">
+  <text x="40" y="36" font-size="18" font-weight="bold" fill="#1a1a1a">A 线停机构成（合计 100 分钟）</text>
+  <text x="40" y="60" font-size="14" fill="#5f6368">单位：分钟 · 设备故障为最大损失项</text>
+  <g font-size="16">
+    <text x="150" y="112" text-anchor="end" fill="#1a1a1a">设备故障</text>
+    <rect x="165" y="92" width="576" height="30" fill="#c01c28" rx="3"/>
+    <text x="755" y="114" fill="#c01c28" font-weight="bold">60 分钟 · 60%</text>
+    <text x="150" y="172" text-anchor="end" fill="#1a1a1a">换型</text>
+    <rect x="165" y="152" width="240" height="30" fill="#b45309" rx="3"/>
+    <text x="419" y="174" fill="#b45309" font-weight="bold">25 分钟 · 25%</text>
+    <text x="150" y="232" text-anchor="end" fill="#1a1a1a">待料</text>
+    <rect x="165" y="212" width="144" height="30" fill="#1a5fb4" rx="3"/>
+    <text x="323" y="234" fill="#1a5fb4" font-weight="bold">15 分钟 · 15%</text>
+  </g>
+  <line x1="165" y1="82" x2="165" y2="256" stroke="#d9dde3"/>
+  <text x="165" y="282" font-size="13" fill="#5f6368">0</text>
+  <text x="741" y="282" font-size="13" fill="#5f6368">100 分钟</text>
+</svg>

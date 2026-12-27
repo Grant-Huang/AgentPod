@@ -1,0 +1,580 @@
+[
+ {
+  "label": "MD-on-r1",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 10026,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 14419,
+   "completion": 667,
+   "cacheRead": 4928,
+   "newInput": 9491
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "opening",
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "MD-off-r1",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 10019,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 14386,
+   "completion": 806,
+   "cacheRead": 13504,
+   "newInput": 882
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "MD-on-r2",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 12031,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 14659,
+   "completion": 938,
+   "cacheRead": 11584,
+   "newInput": 3075
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "opening",
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "MD-off-r2",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 12029,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 14600,
+   "completion": 1042,
+   "cacheRead": 11648,
+   "newInput": 2952
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "MD-on-r3",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 10023,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 14451,
+   "completion": 735,
+   "cacheRead": 6656,
+   "newInput": 7795
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": false,
+  "injAxes": null
+ },
+ {
+  "label": "MD-off-r3",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 10020,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 14317,
+   "completion": 813,
+   "cacheRead": 13440,
+   "newInput": 877
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "HTML-on-r1",
+  "delivered": false,
+  "poll": "TIMEOUT",
+  "genMs": 180015,
+  "state": "failed",
+  "rejects": 4,
+  "warnings": 0,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 50451,
+   "completion": 8054,
+   "cacheRead": 0,
+   "newInput": 50451
+  },
+  "fact": "MISSING",
+  "briefChosen": null,
+  "briefOffered": true,
+  "injAxes": [
+   "opening",
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "HTML-off-r1",
+  "delivered": false,
+  "poll": "TIMEOUT",
+  "genMs": 180018,
+  "state": "failed",
+  "rejects": 4,
+  "warnings": 0,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 44748,
+   "completion": 5456,
+   "cacheRead": 0,
+   "newInput": 44748
+  },
+  "fact": "MISSING",
+  "briefChosen": null,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "HTML-on-r2",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 36033,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 2,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 28316,
+   "completion": 5120,
+   "cacheRead": 0,
+   "newInput": 28316
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "opening",
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "HTML-off-r2",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 6029,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 0,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 13828,
+   "completion": 258,
+   "cacheRead": 0,
+   "newInput": 13828
+  },
+  "fact": "PASS",
+  "briefChosen": true,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "HTML-on-r3",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 20029,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 0,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 16135,
+   "completion": 2413,
+   "cacheRead": 6720,
+   "newInput": 9415
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "opening",
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "HTML-off-r3",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 20029,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 15976,
+   "completion": 2424,
+   "cacheRead": 6784,
+   "newInput": 9192
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "DOCX-on-r1",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 8020,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 12826,
+   "completion": 564,
+   "cacheRead": 12096,
+   "newInput": 730
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "DOCX-off-r1",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 8025,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 2,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 12726,
+   "completion": 650,
+   "cacheRead": 12032,
+   "newInput": 694
+  },
+  "fact": "EMPTY",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "DOCX-on-r2",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 6034,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 2,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 12758,
+   "completion": 461,
+   "cacheRead": 11904,
+   "newInput": 854
+  },
+  "fact": "EMPTY",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "DOCX-off-r2",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 8025,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 0,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 12627,
+   "completion": 537,
+   "cacheRead": 0,
+   "newInput": 12627
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "DOCX-on-r3",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 8023,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 2,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 12875,
+   "completion": 578,
+   "cacheRead": 11968,
+   "newInput": 907
+  },
+  "fact": "EMPTY",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "DOCX-off-r3",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 6014,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 12537,
+   "completion": 427,
+   "cacheRead": 12032,
+   "newInput": 505
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "PPTX-on-r1",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 16020,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 13713,
+   "completion": 1468,
+   "cacheRead": 12032,
+   "newInput": 1681
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "opening",
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "PPTX-off-r1",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 26018,
+  "state": "completed",
+  "rejects": 2,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 30015,
+   "completion": 2918,
+   "cacheRead": 18176,
+   "newInput": 11839
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "PPTX-on-r2",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 30032,
+  "state": "completed",
+  "rejects": 3,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 30903,
+   "completion": 3797,
+   "cacheRead": 0,
+   "newInput": 30903
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "opening",
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "PPTX-off-r2",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 16033,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 13463,
+   "completion": 1368,
+   "cacheRead": 0,
+   "newInput": 13463
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ },
+ {
+  "label": "PPTX-on-r3",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 20019,
+  "state": "completed",
+  "rejects": 0,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 14003,
+   "completion": 1783,
+   "cacheRead": 0,
+   "newInput": 14003
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": [
+   "opening",
+   "density",
+   "voice",
+   "support",
+   "rhetoric",
+   "layout"
+  ]
+ },
+ {
+  "label": "PPTX-off-r3",
+  "delivered": true,
+  "poll": "DONE",
+  "genMs": 20024,
+  "state": "completed",
+  "rejects": 1,
+  "warnings": 1,
+  "runCount": 1,
+  "escalated": false,
+  "tokens": {
+   "prompt": 21351,
+   "completion": 2102,
+   "cacheRead": 18176,
+   "newInput": 3175
+  },
+  "fact": "PASS",
+  "briefChosen": false,
+  "briefOffered": true,
+  "injAxes": []
+ }
+]

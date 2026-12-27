@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>停机损失简报</title>
+<style>
+:root{
+  --ink:#1a1a1a; --muted:#5f6368; --line:#d9dde3; --bg:#f7f8fa;
+  --card:#ffffff; --accent:#1a5fb4; --danger:#c01c28; --warn:#b45309;
+}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:var(--ink);background:var(--bg);line-height:1.65;font-size:16px}
+.wrap{max-width:960px;margin:0 auto;padding:32px 24px}
+h1{font-size:26px;margin-bottom:4px;letter-spacing:.5px}
+.meta{color:var(--muted);font-size:14px;margin-bottom:28px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px;margin-bottom:24px}
+h2{font-size:18px;margin-bottom:14px;padding-left:10px;border-left:4px solid var(--accent)}
+.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px}
+.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}
+.kpi .v{font-size:32px;font-weight:700}
+.kpi .l{color:var(--muted);font-size:13px;margin-top:2px}
+.kpi.red .v{color:var(--danger)}
+ul{padding-left:20px}
+li{margin-bottom:8px}
+.badge{display:inline-block;font-size:12px;padding:2px 10px;border-radius:12px;border:1px solid var(--line);color:var(--muted);margin-left:8px;vertical-align:middle}
+.note{background:#fff8e6;border:1px solid #ecd9a0;border-radius:8px;padding:14px 18px;font-size:15px;margin-bottom:24px}
+.footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px;margin-top:8px}
+svg{max-width:100%;height:auto;display:block}
+@media print{body{background:#fff}.wrap{padding:0}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>停机损失简报：A线停机100分钟</h1>
+  <div class="meta">A线停机100分钟（换型25分钟 · 待料15分钟 · 设备故障60分钟）· B线未上报</div>
+
+  <div class="kpis">
+    <div class="kpi red"><div class="v">100分钟</div><div class="l">A线停机100分钟（已上报口径）</div></div>
+    <div class="kpi"><div class="v">60分钟</div><div class="l">设备故障：最大单项损失，占60%</div></div>
+    <div class="kpi"><div class="v">未上报</div><div class="l">B线停机数据</div></div>
+  </div>
+
+  <div class="card">
+    <h2>A线停机100分钟构成：设备故障是最大项<span class="badge">条形对比 · 单位：分钟</span></h2>
+    <!--svg:lossbar-->
+  </div>
+
+  <div class="note">
+    <strong>数据缺口：</strong>B线本次未上报停机数据。当前100分钟仅为A线口径，不能解读为两线总停机损失。后续合计前需先补齐B线记录。
+  </div>
+
+  <div class="card">
+    <h2>已核实事实</h2>
+    <ul>
+      <li>A线停机100分钟（换型25分钟 + 待料15分钟 + 设备故障60分钟）。</li>
+      <li>设备故障停机60分钟，为三项中最大项，占A线上报停机的60%（60/100）。</li>
+      <li>换型停机25分钟，占25%。</li>
+      <li>待料停机15分钟，占15%。</li>
+      <li>B线未上报停机数据，本简报不含其损失。</li>
+    </ul>
+  </div>
+
+  <div class="card">
+    <h2>本文建议（非事实，供参考）</h2>
+    <ul>
+      <li>优先处置设备故障：单项占比最高，建议明确故障原因、维修时长与复发频次的跟踪责任人。</li>
+      <li>跟进B线：确认是未发生停机还是漏报，统一两线上报口径后再做合计。</li>
+      <li>换型25分钟如高于标准换型时间，可纳入SMED观察项；待料15分钟需核对物料齐套环节。此两项为改善方向，需结合标准工时与历史基线判断。</li>
+    </ul>
+  </div>
+
+  <div class="footer">
+    数据来源：班次停机上报（A线三项明细，A线停机100分钟；B线未上报）。所有分钟数为上报口径，未经现场复核。
+  </div>
+</div>
+</body>
+</html>

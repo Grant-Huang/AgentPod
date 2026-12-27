@@ -1,0 +1,2441 @@
+[
+ {
+  "label": "DOCX-off-r1-retry",
+  "port": 8094,
+  "genMs": 6021,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:40:06.279Z",
+  "downloaded": "DOCX-off-r1-retry.docx",
+  "taskId": "task_my670wpbu71re",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 12543,
+   "completion": 426
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "docx",
+   "title": "线束试制交接纪要",
+   "fileName": "线束试制交接纪要.docx",
+   "sizeBytes": 10242
+  },
+  "rejects": [],
+  "warnings": [
+   "请核对原始限制：端子拉力复测未完成"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 线束试制交接纪要.docx (10 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:40:06",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6391,
+    "briefOffered": true
+   },
+   {
+    "at": "18:40:09",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6394,
+    "briefOffered": true
+   }
+  ],
+  "responses": [
+   {
+    "at": "18:40:09",
+    "usage": {
+     "prompt_tokens": 6104,
+     "completion_tokens": 256,
+     "total_tokens": 6360,
+     "prompt_tokens_details": {
+      "cached_tokens": 6080
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 255
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"线束试制交接纪要\\\",\\\"paragraphs\\\":[\\\"接收对象：制造运营现场负责人\\\",\\\"记录日期：2026-12-27\\\"]},{\\\"heading\\\":\\\"一、背景\\\",\\\"bullets\\\":[\\\"线束试制批次已进入放行判定阶段。\\\",\\\"端子拉力项目复测尚未完成，放行条件未满足。\\\",\\\"因此本批次整体处于暂缓放行状态。\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"bullets\\\":[\\\"本批次暂缓放行，任何环节不得提前放行。\\\",\\\"王宁定于周三完成端子拉力复测。\\\",\\\"放行条件（两项须同时满足）：一是端子拉力复测合格；二是质量主管签字确认。\\\",\\\"两项条件均满足前，现场按暂缓放行状态管控。\\\"]},{\\\"heading\\\":\\\"三、建议（非决定，供现场参考）\\\",\\\"bullets\\\":[\\\"建议现场在周三复测前保持该批次的隔离或标识状态，避免误流转。\\\",\\\"建议质量主管签字环节提前确认审批路径，减少复测合格后的等待时间。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+     }
+    ],
+    "textLen": 0
+   },
+   {
+    "at": "18:40:11",
+    "usage": {
+     "prompt_tokens": 6439,
+     "completion_tokens": 170,
+     "total_tokens": 6609,
+     "prompt_tokens_details": {
+      "cached_tokens": 5952
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 169
+     }
+    },
+    "toolCalls": [],
+    "textLen": 274
+   }
+  ]
+ },
+ {
+  "label": "DOCX-off-r1",
+  "port": 8094,
+  "genMs": 8025,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:33:59.953Z",
+  "downloaded": "DOCX-off-r1.docx",
+  "taskId": "task_my66t21mohflj",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 12726,
+   "completion": 650
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "docx",
+   "title": "线束试制交接纪要",
+   "fileName": "线束试制交接纪要.docx",
+   "sizeBytes": 9621
+  },
+  "rejects": [],
+  "warnings": [
+   "请核对原始限制：端子拉力复测未完成",
+   "请核对前置条件是否完整：合格且质量主管签字后方可放行"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 线束试制交接纪要.docx (9 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:33:59",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6391,
+    "briefOffered": true
+   },
+   {
+    "at": "18:34:04",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6394,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "DOCX-off-r2",
+  "port": 8094,
+  "genMs": 8025,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:23:27.573Z",
+  "downloaded": "DOCX-off-r2.docx",
+  "taskId": "task_my66fi3g8a6xh",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 12627,
+   "completion": 537
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "docx",
+   "title": "线束试制交接纪要",
+   "fileName": "线束试制交接纪要.docx",
+   "sizeBytes": 10683
+  },
+  "rejects": [],
+  "warnings": [],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 线束试制交接纪要.docx (10 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:23:27",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6391,
+    "briefOffered": true
+   },
+   {
+    "at": "18:23:32",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6394,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "DOCX-off-r3",
+  "port": 8094,
+  "genMs": 6014,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:26:16.390Z",
+  "downloaded": "DOCX-off-r3.docx",
+  "taskId": "task_my66j4csgv57x",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 12537,
+   "completion": 427
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "docx",
+   "title": "线束试制交接纪要",
+   "fileName": "线束试制交接纪要.docx",
+   "sizeBytes": 10358
+  },
+  "rejects": [],
+  "warnings": [
+   "请核对原始限制：端子拉力复测未完成"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 线束试制交接纪要.docx (10 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:26:16",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6391,
+    "briefOffered": true
+   },
+   {
+    "at": "18:26:19",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6394,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "DOCX-on-r1",
+  "port": 8093,
+  "genMs": 8020,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:33:45.941Z",
+  "downloaded": "DOCX-on-r1.docx",
+  "taskId": "task_my66sr8ekqaxw",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 12826,
+   "completion": 564
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "docx",
+   "title": "线束试制交接纪要",
+   "fileName": "线束试制交接纪要.docx",
+   "sizeBytes": 10643
+  },
+  "rejects": [],
+  "warnings": [
+   "请核对原始限制：端子拉力复测未完成"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 线束试制交接纪要.docx (10 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:33:45",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6523,
+    "briefOffered": true
+   },
+   {
+    "at": "18:33:50",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6526,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "DOCX-on-r2-retry",
+  "port": 8093,
+  "genMs": 8028,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:39:38.220Z",
+  "downloaded": "DOCX-on-r2-retry.docx",
+  "taskId": "task_my670b1ysh8q6",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 12801,
+   "completion": 556
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "docx",
+   "title": "线束试制交接纪要",
+   "fileName": "线束试制交接纪要.docx",
+   "sizeBytes": 10388
+  },
+  "rejects": [],
+  "warnings": [
+   "请核对原始限制：端子拉力复测未完成"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 线束试制交接纪要.docx (10 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:39:38",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6523,
+    "briefOffered": true
+   },
+   {
+    "at": "18:39:42",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6526,
+    "briefOffered": true
+   },
+   {
+    "at": "18:39:52",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6523,
+    "briefOffered": true
+   },
+   {
+    "at": "18:39:56",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6526,
+    "briefOffered": true
+   }
+  ],
+  "responses": [
+   {
+    "at": "18:39:42",
+    "usage": {
+     "prompt_tokens": 6182,
+     "completion_tokens": 355,
+     "total_tokens": 6537,
+     "prompt_tokens_details": {
+      "cached_tokens": 6144
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 354
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"线束试制交接纪要\\\",\\\"paragraphs\\\":[\\\"面向：制造运营现场负责人\\\",\\\"日期：2026-12-27\\\"]},{\\\"heading\\\":\\\"一、背景\\\",\\\"paragraphs\\\":[\\\"线束试制阶段已完成，进入放行判定环节。当前端子拉力复测尚未完成，测试数据不齐，放行条件未满足。\\\",\\\"依据已给事实，试制件在复测完成前处于暂缓放行状态，现场不得安排后续放行流转。\\\"]},{\\\"heading\\\":\\\"二、决定\\\",\\\"paragraphs\\\":[\\\"1. 暂缓放行：在端子拉力复测结果确认前，本批次试制件暂缓放行。\\\",\\\"2. 复测安排：王宁于周三执行端子拉力复测。\\\",\\\"3. 放行条件：复测结果合格，且经质量主管签字确认后，方可放行。两项条件缺一不可。\\\"]},{\\\"heading\\\":\\\"三、责任与时间\\\",\\\"bullets\\\":[\\\"复测执行人：王宁\\\",\\\"复测时间：周三\\\",\\\"签字确认：质量主管\\\",\\\"放行执行：制造运营现场负责人（在满足放行条件后）\\\"]},{\\\"heading\\\":\\\"四、后续事项（建议，非既定决定）\\\",\\\"bullets\\\":[\\\"建议周三复测完成后当日同步结果给质量主管，缩短签字等待时间。\\\",\\\"建议现场负责人在放行条件未满足期间对本批次做隔离标识，避免误流转。\\\",\\\"建议留存复测原始记录与签字件归档，作为放行凭证。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+     }
+    ],
+    "textLen": 0
+   },
+   {
+    "at": "18:39:44",
+    "usage": {
+     "prompt_tokens": 6619,
+     "completion_tokens": 201,
+     "total_tokens": 6820,
+     "prompt_tokens_details": {
+      "cached_tokens": 5952
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 200
+     }
+    },
+    "toolCalls": [],
+    "textLen": 307
+   },
+   {
+    "at": "18:39:56",
+    "usage": {
+     "prompt_tokens": 6182,
+     "completion_tokens": 357,
+     "total_tokens": 6539,
+     "prompt_tokens_details": {
+      "cached_tokens": 6144
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 356
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"fileName\":\"线束试制交接纪要\",\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"背景\\\",\\\"paragraphs\\\":[\\\"线束试制样件已进入放行评审阶段。评审发现端子拉力复测尚未完成，拉力性能无有效复测数据支持，暂不具备放行条件。据此决定：样件暂缓放行。\\\"]},{\\\"heading\\\":\\\"决定\\\",\\\"paragraphs\\\":[\\\"1. 端子拉力复测未完成，线束试制样件暂缓放行。\\\",\\\"2. 由王宁于本周三完成端子拉力复测。\\\",\\\"3. 复测结果合格，且经质量主管签字确认后，方可放行。\\\",\\\"4. 复测不合格或无质量主管签字，均不得放行。\\\"]},{\\\"heading\\\":\\\"执行要点\\\",\\\"bullets\\\":[\\\"责任人：王宁（复测执行）\\\",\\\"完成时间：本周三\\\",\\\"放行前置条件：复测合格 + 质量主管签字，两者缺一不可\\\"],\\\"paragraphs\\\":[]},{\\\"heading\\\":\\\"后续建议（非既定事实）\\\",\\\"paragraphs\\\":[\\\"以下为建议，供现场负责人参考，未经评审确认：\\\",\\\"建议王宁复测前核对拉力试验设备状态与端子压接参数记录，避免复测因设备或参数问题返工。\\\",\\\"建议复测完成后当日内提交质量主管签字，缩短放行等待时间。\\\",\\\"建议现场负责人在周三复测结果落地前，暂不安排该批样件的下道生产排程。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+     }
+    ],
+    "textLen": 18
+   },
+   {
+    "at": "18:39:59",
+    "usage": {
+     "prompt_tokens": 6604,
+     "completion_tokens": 191,
+     "total_tokens": 6795,
+     "prompt_tokens_details": {
+      "cached_tokens": 5952
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 190
+     }
+    },
+    "toolCalls": [],
+    "textLen": 294
+   }
+  ]
+ },
+ {
+  "label": "DOCX-on-r2",
+  "port": 8093,
+  "genMs": 6034,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:23:41.645Z",
+  "downloaded": "DOCX-on-r2.docx",
+  "taskId": "task_my66fsyd8pxu0",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 12758,
+   "completion": 461
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "docx",
+   "title": "线束试制交接纪要",
+   "fileName": "线束试制交接纪要.docx",
+   "sizeBytes": 9622
+  },
+  "rejects": [],
+  "warnings": [
+   "请核对原始限制：端子拉力复测未完成",
+   "请核对前置条件是否完整：合格且质量主管签字后方可放行"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 线束试制交接纪要.docx (9 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:23:41",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6523,
+    "briefOffered": true
+   },
+   {
+    "at": "18:23:45",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6526,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "DOCX-on-r3-retry",
+  "port": 8093,
+  "genMs": 8017,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:39:52.265Z",
+  "downloaded": "DOCX-on-r3-retry.docx",
+  "taskId": "task_my670lw0ufwyh",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 12786,
+   "completion": 548
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "docx",
+   "title": "线束试制交接纪要",
+   "fileName": "线束试制交接纪要.docx",
+   "sizeBytes": 10367
+  },
+  "rejects": [],
+  "warnings": [],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 线束试制交接纪要.docx (10 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:39:52",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6523,
+    "briefOffered": true
+   },
+   {
+    "at": "18:39:56",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6526,
+    "briefOffered": true
+   }
+  ],
+  "responses": [
+   {
+    "at": "18:39:56",
+    "usage": {
+     "prompt_tokens": 6182,
+     "completion_tokens": 357,
+     "total_tokens": 6539,
+     "prompt_tokens_details": {
+      "cached_tokens": 6144
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 356
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"fileName\":\"线束试制交接纪要\",\"format\":\"docx\",\"sectionsJson\":\"[{\\\"heading\\\":\\\"背景\\\",\\\"paragraphs\\\":[\\\"线束试制样件已进入放行评审阶段。评审发现端子拉力复测尚未完成，拉力性能无有效复测数据支持，暂不具备放行条件。据此决定：样件暂缓放行。\\\"]},{\\\"heading\\\":\\\"决定\\\",\\\"paragraphs\\\":[\\\"1. 端子拉力复测未完成，线束试制样件暂缓放行。\\\",\\\"2. 由王宁于本周三完成端子拉力复测。\\\",\\\"3. 复测结果合格，且经质量主管签字确认后，方可放行。\\\",\\\"4. 复测不合格或无质量主管签字，均不得放行。\\\"]},{\\\"heading\\\":\\\"执行要点\\\",\\\"bullets\\\":[\\\"责任人：王宁（复测执行）\\\",\\\"完成时间：本周三\\\",\\\"放行前置条件：复测合格 + 质量主管签字，两者缺一不可\\\"],\\\"paragraphs\\\":[]},{\\\"heading\\\":\\\"后续建议（非既定事实）\\\",\\\"paragraphs\\\":[\\\"以下为建议，供现场负责人参考，未经评审确认：\\\",\\\"建议王宁复测前核对拉力试验设备状态与端子压接参数记录，避免复测因设备或参数问题返工。\\\",\\\"建议复测完成后当日内提交质量主管签字，缩短放行等待时间。\\\",\\\"建议现场负责人在周三复测结果落地前，暂不安排该批样件的下道生产排程。\\\"]}]\",\"title\":\"线束试制交接纪要\"}"
+     }
+    ],
+    "textLen": 18
+   },
+   {
+    "at": "18:39:59",
+    "usage": {
+     "prompt_tokens": 6604,
+     "completion_tokens": 191,
+     "total_tokens": 6795,
+     "prompt_tokens_details": {
+      "cached_tokens": 5952
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 190
+     }
+    },
+    "toolCalls": [],
+    "textLen": 294
+   }
+  ]
+ },
+ {
+  "label": "DOCX-on-r3",
+  "port": 8093,
+  "genMs": 8023,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:26:02.389Z",
+  "downloaded": "DOCX-on-r3.docx",
+  "taskId": "task_my66itjze51jx",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 12875,
+   "completion": 578
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "docx",
+   "title": "线束试制交接纪要",
+   "fileName": "线束试制交接纪要.docx",
+   "sizeBytes": 9620
+  },
+  "rejects": [],
+  "warnings": [
+   "请核对原始限制：端子拉力复测未完成",
+   "请核对前置条件是否完整：合格且质量主管签字后方可放行"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 线束试制交接纪要.docx (9 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:26:02",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6523,
+    "briefOffered": true
+   },
+   {
+    "at": "18:26:07",
+    "effort": "low",
+    "profileAxes": [
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6526,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "HTML-off-r1-retry",
+  "port": 8094,
+  "genMs": 32029,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:39:00.193Z",
+  "downloaded": "HTML-off-r1-retry.html",
+  "taskId": "task_my66zhpisg9by",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 27154,
+   "completion": 4469
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "html",
+   "title": "停机损失简报 · A线",
+   "fileName": "停机损失简报___A线.html",
+   "sizeBytes": 5647
+  },
+  "rejects": [],
+  "warnings": [
+   "svgs 里的图「lossbars」没有在 HTML 里用 <!--svg:lossbars--> 放置，已忽略",
+   "下列数字未能从输入或计算中核实：30"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 停机损失简报___A线.html (4 KB)",
+    "error": ""
+   },
+   {
+    "ok": true,
+    "detail": "已生成 停机损失简报___A线.html (6 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:39:00",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7659,
+    "briefOffered": true
+   },
+   {
+    "at": "18:39:17",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7663,
+    "briefOffered": true
+   },
+   {
+    "at": "18:39:28",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7664,
+    "briefOffered": true
+   }
+  ],
+  "responses": [
+   {
+    "at": "18:39:17",
+    "usage": {
+     "prompt_tokens": 6826,
+     "completion_tokens": 2176,
+     "total_tokens": 9002,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 2175
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"content\":\"<!DOCTYPE html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"UTF-8\\\">\\n<meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1.0\\\">\\n<title>停机损失简报 · A线</title>\\n<style>\\n  :root{\\n    --ink:#1a1f28; --ink-2:#4b5361; --ink-3:#8a93a3;\\n    --line:#dde2ea; --bg:#f6f7f9; --card:#ffffff;\\n    --accent:#1f5eff; --red:#c9332b; --amber:#b8791a; --green:#2a7a4a;\\n  }\\n  *{box-sizing:border-box;margin:0;padding:0}\\n  body{font-family:\\\"PingFang SC\\\",\\\"Microsoft YaHei\\\",\\\"Noto Sans SC\\\",sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;padding:32px 16px}\\n  .wrap{max-width:960px;margin:0 auto}\\n  header{border-bottom:2px solid var(--ink);padding-bottom:14px;margin-bottom:22px}\\n  h1{font-size:24px;font-weight:700;letter-spacing:.5px}\\n  .meta{color:var(--ink-3);font-size:13px;margin-top:4px}\\n  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px 22px;margin-bottom:18px}\\n  h2{font-size:16px;font-weight:700;margin-bottom:12px;color:var(--ink)}\\n  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:18px}\\n  .kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px}\\n  .kpi .v{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}\\n  .kpi .l{font-size:13px;color:var(--ink-2);margin-top:2px}\\n  .kpi.max .v{color:var(--red)}\\n  svg{display:block;max-width:100%;height:auto}\\n  .fact,.sugg{padding:14px 16px;border-radius:6px;font-size:14px;margin-top:8px}\\n  .fact{background:#fdeeee;border-left:3px solid var(--red);color:var(--ink)}\\n  .sugg{background:#eef3ff;border-left:3px solid var(--accent)}\\n  .tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:3px;margin-right:8px;vertical-align:1px}\\n  .tag.f{background:var(--red);color:#fff}\\n  .tag.s{background:var(--accent);color:#fff}\\n  .note{font-size:12.5px;color:var(--ink-3);margin-top:10px}\\n  ul{padding-left:20px}\\n  li{margin-bottom:6px}\\n  @media print{body{padding:0;background:#fff}.card,.kpi{border-color:#ccc;box-shadow:none}}\\n</style>\\n</head>\\n<body>\\n<div class=\\\"wrap\\\">\\n  <header>\\n    <h1>停机损失简报 · A 线</h1>\\n    <div class=\\\"meta\\\">对象：制造运营现场负责人 · 依据：本次上报的 A 线停机数据 · B 线未上报</div>\\n  </header>\\n\\n  <div class=\\\"kpis\\\">\\n    <div class=\\\"kpi max\\\"><div class=\\\"v\\\">100 分钟</div><div class=\\\"l\\\">A 线停机合计</div></div>\\n    <div class=\\\"kpi max\\\"><div class=\\\"v\\\">60 分钟</div><div class=\\\"l\\\">设备故障 · 最大单项损失</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">25 分钟</div><div class=\\\"l\\\">换型</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">15 分钟</div><div class=\\\"l\\\">待料</div></div>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>停机时长构成（A 线）</h2>\\n    <svg:--PLACEHOLDER--></svg>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>判断与建议（本文建议，非上报事实）</h2>\\n    <div class=\\\"sugg\\\"><span class=\\\"tag s\\\">建议</span>设备故障占合计的 60%（60/100 分钟），建议优先安排故障根因排查，确认是否重复发生及其停机模式。</div>\\n    <div class=\\\"sugg\\\"><span class=\\\"tag s\\\">建议</span>换型 25 分钟建议对照标准换型时间，评估能否通过 SMED 拆分内外作业压缩。</div>\\n    <div class=\\\"sugg\\\"><span class=\\\"tag s\\\">建议</span>待料 15 分钟建议追溯物料计划与配送节拍，明确是缺料还是配送延迟。</div>\\n    <div class=\\\"note\\\">B 线未上报：无法比较两条产线的损失，也无法给出跨线结论。若 B 线有数据，补报后本简报可扩展对比。</div>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>已确认事实（仅限本次上报数据）</h2>\\n    <div class=\\\"fact\\\"><span class=\\\"tag f\\\">事实</span>A 线停机合计 100 分钟，构成：换型 25 分钟、待料 15 分钟、设备故障 60 分钟。</div>\\n    <div class=\\\"fact\\\"><span class=\\\"tag f\\\">事实</span>B 线本期未上报停机数据，实际停机情况不明。</div>\\n    <div class=\\\"note\\\">未提供时间口径（班次/日期）、产量影响与损失金额，本简报不作推算。</div>\\n  </div>\\n</div>\\n</body>\\n</html>\",\"format\":\"html\",\"svgs\":[{\"content\": \"<svg viewBox=\\\"0 0 900 230\\\" xmlns=\\\"http://www.w3.org/2000/svg\\\">\\n  <text x=\\\"20\\\" y=\\\"24\\\" font-size=\\\"15\\\" fill=\\\"#4b5361\\\">时长（分钟），条形按损失从大到小排列，红色为最大单项</text>\\n  <!-- bars -->\\n  <rect x=\\\"200\\\" y=\\\"45\\\" width=\\\"480\\\" height=\\\"34\\\" fill=\\\"#c9332b\\\"/>\\n  <rect x=\\\"200\\\" y=\\\"100\\\" width=\\\"200\\\" height=\\\"34\\\" fill=\\\"#b8791a\\\"/>\\n  <rect x=\\\"200\\\" y=\\\"155\\\" width=\\\"120\\\" height=\\\"34\\\" fill=\\\"#5a6472\\\"/>\\n  <!-- labels -->\\n  <text x=\\\"190\\\" y=\\\"68\\\" font-size=\\\"16\\\" fill=\\\"#1a1f28\\\" text-anchor=\\\"end\\\" font-weight=\\\"600\\\">设备故障</text>\\n  <text x=\\\"190\\\" y=\\\"123\\\" font-size=\\\"16\\\" fill=\\\"#1a1f28\\\" text-anchor=\\\"end\\\" font-weight=\\\"600\\\">换型</text>\\n  <text x=\\\"190\\\" y=\\\"178\\\" font-size=\\\"16\\\" fill=\\\"#1a1f28\\\" text-anchor=\\\"end\\\" font-weight=\\\"600\\\">待料</text>\\n  <!-- values -->\\n  <text x=\\\"690\\\" y=\\\"68\\\" font-size=\\\"16\\\" fill=\\\"#c9332b\\\" font-weight=\\\"700\\\">60 分钟 · 占 60%</text>\\n  <text x=\\\"410\\\" y=\\\"123\\\" font-size=\\\"16\\\" fill=\\\"#4b5361\\\">25 分钟 · 占 25%</text>\\n  <text x=\\\"330\\\" y=\\\"178\\\" font-size=\\\"16\\\" fill=\\\"#4b5361\\\">15 分钟 · 占 15%</text>\\n  <!-- scale gridlines every 10 min: 480px = 60min, 8px/min -->\\n  <line x1=\\\"200\\\" y1=\\\"195\\\" x2=\\\"680\\\" y2=\\\"195\\\" stroke=\\\"#dde2ea\\\" stroke-width=\\\"1\\\"/>\\n  <line x1=\\\"280\\\" y1=\\\"40\\\" x2=\\\"280\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"360\\\" y1=\\\"40\\\" x2=\\\"360\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"440\\\" y1=\\\"40\\\" x2=\\\"440\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"520\\\" y1=\\\"40\\\" x2=\\\"520\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"600\\\" y1=\\\"40\\\" x2=\\\"600\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"680\\\" y1=\\\"40\\\" x2=\\\"680\\\" y2=\\\"195\\\" stroke=\\\"#dde2ea\\\"/>\\n  <text x=\\\"200\\\" y=\\\"214\\\" font-size=\\\"13\\\" fill=\\\"#8a93a3\\\" text-anchor=\\\"middle\\\">0</text>\\n  <text x=\\\"440\\\" y=\\\"214\\\" font-size=\\\"13\\\" fill=\\\"#8a93a3\\\" text-anchor=\\\"middle\\\">30</text>\\n  <text x=\\\"680\\\" y=\\\"214\\\" font-size=\\\"13\\\" fill=\\\"#8a93a3\\\" text-anchor=\\\"middle\\\">60</text>\\n</svg>\", \"id\": \"lossbars\"}],\"title\":\"停机损失简报 · A线\"}"
+     }
+    ],
+    "textLen": 0
+   },
+   {
+    "at": "18:39:28",
+    "usage": {
+     "prompt_tokens": 9092,
+     "completion_tokens": 2073,
+     "total_tokens": 11165,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 3
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"content\":\"<!DOCTYPE html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"UTF-8\\\">\\n<meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1.0\\\">\\n<title>停机损失简报 · A线</title>\\n<style>\\n  :root{\\n    --ink:#1a1f28; --ink-2:#4b5361; --ink-3:#8a93a3;\\n    --line:#dde2ea; --bg:#f6f7f9; --card:#ffffff;\\n    --accent:#1f5eff; --red:#c9332b;\\n  }\\n  *{box-sizing:border-box;margin:0;padding:0}\\n  body{font-family:\\\"PingFang SC\\\",\\\"Microsoft YaHei\\\",\\\"Noto Sans SC\\\",sans-serif;background:var(--bg);color:var(--ink);line-height:1.6;padding:32px 16px}\\n  .wrap{max-width:960px;margin:0 auto}\\n  header{border-bottom:2px solid var(--ink);padding-bottom:14px;margin-bottom:22px}\\n  h1{font-size:24px;font-weight:700;letter-spacing:.5px}\\n  .meta{color:var(--ink-3);font-size:13px;margin-top:4px}\\n  .kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:12px;margin-bottom:18px}\\n  .kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 18px}\\n  .kpi .v{font-size:30px;font-weight:700;font-variant-numeric:tabular-nums}\\n  .kpi .l{font-size:13px;color:var(--ink-2);margin-top:2px}\\n  .kpi.max .v{color:var(--red)}\\n  .card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:20px 22px;margin-bottom:18px}\\n  h2{font-size:16px;font-weight:700;margin-bottom:12px}\\n  svg{display:block;max-width:100%;height:auto}\\n  .fact,.sugg{padding:14px 16px;border-radius:6px;font-size:14px;margin-top:8px}\\n  .fact{background:#fdeeee;border-left:3px solid var(--red)}\\n  .sugg{background:#eef3ff;border-left:3px solid var(--accent)}\\n  .tag{display:inline-block;font-size:12px;font-weight:600;padding:2px 8px;border-radius:3px;margin-right:8px}\\n  .tag.f{background:var(--red);color:#fff}\\n  .tag.s{background:var(--accent);color:#fff}\\n  .note{font-size:12.5px;color:var(--ink-3);margin-top:10px}\\n  @media print{body{padding:0;background:#fff}.card,.kpi{border-color:#ccc}}\\n</style>\\n</head>\\n<body>\\n<div class=\\\"wrap\\\">\\n  <header>\\n    <h1>停机损失简报 · A 线</h1>\\n    <div class=\\\"meta\\\">面向：制造运营现场负责人 · 依据：本次上报的 A 线停机数据 · B 线未上报</div>\\n  </header>\\n\\n  <div class=\\\"kpis\\\">\\n    <div class=\\\"kpi max\\\"><div class=\\\"v\\\">100 分钟</div><div class=\\\"l\\\">A 线停机合计</div></div>\\n    <div class=\\\"kpi max\\\"><div class=\\\"v\\\">60 分钟</div><div class=\\\"l\\\">设备故障 · 最大单项损失</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">25 分钟</div><div class=\\\"l\\\">换型</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">15 分钟</div><div class=\\\"l\\\">待料</div></div>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>停机时长构成（A 线）</h2>\\n    <!--svg:lossbars-->\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>判断与建议（本文建议，非上报事实）</h2>\\n    <div class=\\\"sugg\\\"><span class=\\\"tag s\\\">建议</span>设备故障占合计的 60%（60/100 分钟），建议优先安排故障根因排查，确认是否重复发生及其停机模式。</div>\\n    <div class=\\\"sugg\\\"><span class=\\\"tag s\\\">建议</span>换型 25 分钟建议对照标准换型时间，评估能否通过 SMED 拆分内外作业压缩。</div>\\n    <div class=\\\"sugg\\\"><span class=\\\"tag s\\\">建议</span>待料 15 分钟建议追溯物料计划与配送节拍，明确是缺料还是配送延迟。</div>\\n    <div class=\\\"note\\\">B 线未上报：无法比较两条产线的损失，也无法给出跨线结论。若 B 线补报数据，本简报可扩展为双线对比。</div>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>已确认事实（仅限本次上报数据）</h2>\\n    <div class=\\\"fact\\\"><span class=\\\"tag f\\\">事实</span>A 线停机合计 100 分钟，构成：换型 25 分钟、待料 15 分钟、设备故障 60 分钟。</div>\\n    <div class=\\\"fact\\\"><span class=\\\"tag f\\\">事实</span>B 线本期未上报停机数据，实际停机情况不明。</div>\\n    <div class=\\\"note\\\">未提供时间口径（班次/日期）、产量影响与损失金额，本简报不作推算。</div>\\n  </div>\\n</div>\\n</body>\\n</html>\",\"format\":\"html\",\"svgs\":[{\"content\": \"<svg viewBox=\\\"0 0 900 230\\\" xmlns=\\\"http://www.w3.org/2000/svg\\\">\\n  <text x=\\\"200\\\" y=\\\"26\\\" font-size=\\\"15\\\" fill=\\\"#4b5361\\\">时长（分钟），按损失从大到小排列，红色为最大单项</text>\\n  <rect x=\\\"200\\\" y=\\\"45\\\" width=\\\"480\\\" height=\\\"34\\\" fill=\\\"#c9332b\\\"/>\\n  <rect x=\\\"200\\\" y=\\\"100\\\" width=\\\"200\\\" height=\\\"34\\\" fill=\\\"#b8791a\\\"/>\\n  <rect x=\\\"200\\\" y=\\\"155\\\" width=\\\"120\\\" height=\\\"34\\\" fill=\\\"#5a6472\\\"/>\\n  <text x=\\\"190\\\" y=\\\"68\\\" font-size=\\\"16\\\" fill=\\\"#1a1f28\\\" text-anchor=\\\"end\\\" font-weight=\\\"600\\\">设备故障</text>\\n  <text x=\\\"190\\\" y=\\\"123\\\" font-size=\\\"16\\\" fill=\\\"#1a1f28\\\" text-anchor=\\\"end\\\" font-weight=\\\"600\\\">换型</text>\\n  <text x=\\\"190\\\" y=\\\"178\\\" font-size=\\\"16\\\" fill=\\\"#1a1f28\\\" text-anchor=\\\"end\\\" font-weight=\\\"600\\\">待料</text>\\n  <text x=\\\"690\\\" y=\\\"68\\\" font-size=\\\"16\\\" fill=\\\"#c9332b\\\" font-weight=\\\"700\\\">60 分钟 · 占 60%</text>\\n  <text x=\\\"410\\\" y=\\\"123\\\" font-size=\\\"16\\\" fill=\\\"#4b5361\\\">25 分钟 · 占 25%</text>\\n  <text x=\\\"330\\\" y=\\\"178\\\" font-size=\\\"16\\\" fill=\\\"#4b5361\\\">15 分钟 · 占 15%</text>\\n  <line x1=\\\"200\\\" y1=\\\"195\\\" x2=\\\"680\\\" y2=\\\"195\\\" stroke=\\\"#dde2ea\\\" stroke-width=\\\"1\\\"/>\\n  <line x1=\\\"280\\\" y1=\\\"40\\\" x2=\\\"280\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"360\\\" y1=\\\"40\\\" x2=\\\"360\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"440\\\" y1=\\\"40\\\" x2=\\\"440\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"520\\\" y1=\\\"40\\\" x2=\\\"520\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"600\\\" y1=\\\"40\\\" x2=\\\"600\\\" y2=\\\"195\\\" stroke=\\\"#eef0f3\\\"/>\\n  <line x1=\\\"680\\\" y1=\\\"40\\\" x2=\\\"680\\\" y2=\\\"195\\\" stroke=\\\"#dde2ea\\\"/>\\n  <text x=\\\"200\\\" y=\\\"214\\\" font-size=\\\"13\\\" fill=\\\"#8a93a3\\\" text-anchor=\\\"middle\\\">0</text>\\n  <text x=\\\"440\\\" y=\\\"214\\\" font-size=\\\"13\\\" fill=\\\"#8a93a3\\\" text-anchor=\\\"middle\\\">30</text>\\n  <text x=\\\"680\\\" y=\\\"214\\\" font-size=\\\"13\\\" fill=\\\"#8a93a3\\\" text-anchor=\\\"middle\\\">60</text>\\n</svg>\", \"id\": \"lossbars\"}],\"title\":\"停机损失简报 · A线\"}"
+     }
+    ],
+    "textLen": 0
+   },
+   {
+    "at": "18:39:31",
+    "usage": {
+     "prompt_tokens": 11236,
+     "completion_tokens": 220,
+     "total_tokens": 11456,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 36
+     }
+    },
+    "toolCalls": [],
+    "textLen": 275
+   }
+  ]
+ },
+ {
+  "label": "HTML-off-r1",
+  "port": 8094,
+  "genMs": 180018,
+  "poll": "TIMEOUT",
+  "sentAt": "2026-12-27T18:30:40.922Z",
+  "downloaded": null,
+  "taskId": "task_my66osgzmj562",
+  "state": "failed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 44748,
+   "completion": 5456
+  },
+  "durationMs": null,
+  "rejects": [
+   "文件事实核对未通过：停机应为100分钟（追踪编号：365ee308-00a8-4221-9777-db9cabb8ae22）",
+   "文件事实核对未通过：停机应为100分钟（追踪编号：365ee308-00a8-4221-9777-db9cabb8ae22）",
+   "请按要求使用 html 格式生成文件（追踪编号：365ee308-00a8-4221-9777-db9cabb8ae22）",
+   "文件事实核对未通过：停机应为100分钟（追踪编号：365ee308-00a8-4221-9777-db9cabb8ae22）"
+  ],
+  "warnings": [],
+  "toolResults": [
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：365ee308-00a8-4221-9777-db9cabb8ae22）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：365ee308-00a8-4221-9777-db9cabb8ae22）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "请按要求使用 html 格式生成文件（追踪编号：365ee308-00a8-4221-9777-db9cabb8ae22）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：365ee308-00a8-4221-9777-db9cabb8ae22）"
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:30:40",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7659,
+    "briefOffered": true
+   },
+   {
+    "at": "18:30:53",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7663,
+    "briefOffered": true
+   },
+   {
+    "at": "18:31:02",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7664,
+    "briefOffered": true
+   },
+   {
+    "at": "18:31:05",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7664,
+    "briefOffered": true
+   },
+   {
+    "at": "18:31:14",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7396,
+    "briefOffered": false
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "HTML-off-r2",
+  "port": 8094,
+  "genMs": 6029,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:22:34.916Z",
+  "downloaded": "HTML-off-r2.html",
+  "taskId": "task_my66edgr6qhj7",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 13828,
+   "completion": 258
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "html",
+   "title": "停机损失简报",
+   "fileName": "停机损失简报.html",
+   "sizeBytes": 1548
+  },
+  "rejects": [],
+  "warnings": [],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 停机损失简报.html (2 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:22:34",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7659,
+    "briefOffered": true
+   },
+   {
+    "at": "18:22:37",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7662,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "HTML-off-r3",
+  "port": 8094,
+  "genMs": 20029,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:25:36.326Z",
+  "downloaded": "HTML-off-r3.html",
+  "taskId": "task_my66i9fzek8yd",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 15976,
+   "completion": 2424
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "html",
+   "title": "停机损失简报 · A线",
+   "fileName": "停机损失简报___A线.html",
+   "sizeBytes": 6083
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：超过其余两项之和（40 分钟）、20"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 停机损失简报___A线.html (6 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:25:36",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7659,
+    "briefOffered": true
+   },
+   {
+    "at": "18:25:53",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7663,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "HTML-on-r1-retry",
+  "port": 8093,
+  "genMs": 180024,
+  "poll": "TIMEOUT",
+  "sentAt": "2026-12-27T18:35:55.182Z",
+  "downloaded": null,
+  "taskId": "task_my66viyeqsweg",
+  "state": "failed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 50585,
+   "completion": 8071
+  },
+  "durationMs": null,
+  "rejects": [
+   "文件事实核对未通过：停机应为100分钟（追踪编号：f7d42459-0322-4ead-987a-91050e6d9cb1）",
+   "文件事实核对未通过：停机应为100分钟（追踪编号：f7d42459-0322-4ead-987a-91050e6d9cb1）",
+   "文件事实核对未通过：停机应为100分钟（追踪编号：f7d42459-0322-4ead-987a-91050e6d9cb1）",
+   "文件事实核对未通过：停机应为100分钟（追踪编号：f7d42459-0322-4ead-987a-91050e6d9cb1）"
+  ],
+  "warnings": [],
+  "toolResults": [
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：f7d42459-0322-4ead-987a-91050e6d9cb1）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：f7d42459-0322-4ead-987a-91050e6d9cb1）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：f7d42459-0322-4ead-987a-91050e6d9cb1）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：f7d42459-0322-4ead-987a-91050e6d9cb1）"
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:35:55",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7803,
+    "briefOffered": true
+   },
+   {
+    "at": "18:36:09",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7807,
+    "briefOffered": true
+   },
+   {
+    "at": "18:36:21",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7808,
+    "briefOffered": true
+   },
+   {
+    "at": "18:36:32",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7808,
+    "briefOffered": true
+   },
+   {
+    "at": "18:36:44",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7540,
+    "briefOffered": false
+   }
+  ],
+  "responses": [
+   {
+    "at": "18:36:09",
+    "usage": {
+     "prompt_tokens": 6915,
+     "completion_tokens": 1824,
+     "total_tokens": 8739,
+     "prompt_tokens_details": {
+      "cached_tokens": 6912
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 1823
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"content\":\"<!DOCTYPE html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"UTF-8\\\">\\n<meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1.0\\\">\\n<title>停机损失简报</title>\\n<style>\\n:root{\\n  --ink:#1a1a1a; --muted:#5f6368; --line:#d9dde3; --bg:#f7f8fa;\\n  --card:#ffffff; --accent:#1a5fb4; --danger:#c01c28; --warn:#b45309; --ok:#1a7f37;\\n}\\n*{box-sizing:border-box;margin:0;padding:0}\\nbody{font-family:-apple-system,\\\"Segoe UI\\\",\\\"Microsoft YaHei\\\",sans-serif;color:var(--ink);background:var(--bg);line-height:1.65;font-size:16px}\\n.wrap{max-width:960px;margin:0 auto;padding:32px 24px}\\nh1{font-size:26px;margin-bottom:4px;letter-spacing:.5px}\\n.meta{color:var(--muted);font-size:14px;margin-bottom:28px}\\n.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px;margin-bottom:24px}\\nh2{font-size:18px;margin-bottom:14px;padding-left:10px;border-left:4px solid var(--accent)}\\n.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px}\\n.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}\\n.kpi .v{font-size:32px;font-weight:700}\\n.kpi .l{color:var(--muted);font-size:13px;margin-top:2px}\\n.kpi.red .v{color:var(--danger)}\\nul{padding-left:20px}\\nli{margin-bottom:8px}\\n.badge{display:inline-block;font-size:12px;padding:2px 10px;border-radius:12px;border:1px solid var(--line);color:var(--muted);margin-left:8px;vertical-align:middle}\\n.note{background:#fff8e6;border:1px solid #ecd9a0;border-radius:8px;padding:14px 18px;font-size:15px;margin-bottom:24px}\\n.source{color:var(--muted);font-size:13px}\\n.footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px;margin-top:8px}\\nsvg{max-width:100%;height:auto;display:block}\\n@media print{body{background:#fff}.wrap{padding:0}}\\n</style>\\n</head>\\n<body>\\n<div class=\\\"wrap\\\">\\n  <h1>停机损失简报</h1>\\n  <div class=\\\"meta\\\">A 线停机合计 100 分钟（换型 25 · 待料 15 · 设备故障 60）· B 线未上报</div>\\n\\n  <div class=\\\"kpis\\\">\\n    <div class=\\\"kpi red\\\"><div class=\\\"v\\\">100 分钟</div><div class=\\\"l\\\">A 线停机合计（已上报）</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">60 分钟</div><div class=\\\"l\\\">设备故障：最大单项损失，占 60%</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">未上报</div><div class=\\\"l\\\">B 线停机数据</div></div>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>A 线停机损失构成：设备故障是最大项<span class=\\\"badge\\\">条形对比 · 单位：分钟</span></h2>\\n    <!--svg:lossbar-->\\n  </div>\\n\\n  <div class=\\\"note\\\">\\n    <strong>数据缺口：</strong>B 线本次未上报停机数据。当前 100 分钟仅为 A 线口径，不能解读为两线总停机损失。后续合计前需先补齐 B 线记录。\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>已核实事实</h2>\\n    <ul>\\n      <li>A 线设备故障停机 60 分钟，为三项中最大项，占 A 线上报停机的 60%（60/100）。</li>\\n      <li>A 线换型停机 25 分钟，占 25%。</li>\\n      <li>A 线待料停机 15 分钟，占 15%。</li>\\n      <li>B 线未上报停机数据，本简报不含其损失。</li>\\n    </ul>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>本文建议（非事实，供参考）</h2>\\n    <ul>\\n      <li>优先处置设备故障：单项占比最高，建议明确故障原因、维修时长与复发频次的跟踪责任人。</li>\\n      <li>跟进 B 线：确认是未发生停机还是漏报，统一两线上报口径后再做合计。</li>\\n      <li>换型 25 分钟如高于标准换型时间，可纳入 SMED 观察项；待料 15 分钟需核对物料齐套环节。此三项为改善方向，需结合标准工时与历史基线判断。</li>\\n    </ul>\\n  </div>\\n\\n  <div class=\\\"footer\\\">\\n    数据来源：班次停机上报（A 线三项明细；B 线未上报）。所有分钟数为上报口径，未经现场复核。\\n  </div>\\n</div>\\n</body>\\n</html>\",\"format\":\"html\",\"svgs\":[{\"content\": \"<svg viewBox=\\\"0 0 960 300\\\" xmlns=\\\"http://www.w3.org/2000/svg\\\">\\n  <text x=\\\"40\\\" y=\\\"36\\\" font-size=\\\"18\\\" font-weight=\\\"bold\\\" fill=\\\"#1a1a1a\\\">A 线停机构成（合计 100 分钟）</text>\\n  <text x=\\\"40\\\" y=\\\"60\\\" font-size=\\\"14\\\" fill=\\\"#5f6368\\\">单位：分钟 · 设备故障为最大损失项</text>\\n  <g font-size=\\\"16\\\">\\n    <text x=\\\"150\\\" y=\\\"112\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">设备故障</text>\\n    <rect x=\\\"165\\\" y=\\\"92\\\" width=\\\"576\\\" height=\\\"30\\\" fill=\\\"#c01c28\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"755\\\" y=\\\"114\\\" fill=\\\"#c01c28\\\" font-weight=\\\"bold\\\">60 分钟 · 60%</text>\\n    <text x=\\\"150\\\" y=\\\"172\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">换型</text>\\n    <rect x=\\\"165\\\" y=\\\"152\\\" width=\\\"240\\\" height=\\\"30\\\" fill=\\\"#b45309\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"419\\\" y=\\\"174\\\" fill=\\\"#b45309\\\" font-weight=\\\"bold\\\">25 分钟 · 25%</text>\\n    <text x=\\\"150\\\" y=\\\"232\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">待料</text>\\n    <rect x=\\\"165\\\" y=\\\"212\\\" width=\\\"144\\\" height=\\\"30\\\" fill=\\\"#1a5fb4\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"323\\\" y=\\\"234\\\" fill=\\\"#1a5fb4\\\" font-weight=\\\"bold\\\">15 分钟 · 15%</text>\\n  </g>\\n  <line x1=\\\"165\\\" y1=\\\"82\\\" x2=\\\"165\\\" y2=\\\"256\\\" stroke=\\\"#d9dde3\\\"/>\\n  <text x=\\\"165\\\" y=\\\"282\\\" font-size=\\\"13\\\" fill=\\\"#5f6368\\\">0</text>\\n  <text x=\\\"741\\\" y=\\\"282\\\" font-size=\\\"13\\\" fill=\\\"#5f6368\\\">100 分钟</text>\\n</svg>\", \"id\": \"lossbar\"}],\"title\":\"停机损失简报\"}"
+     }
+    ],
+    "textLen": 0
+   },
+   {
+    "at": "18:36:21",
+    "usage": {
+     "prompt_tokens": 8765,
+     "completion_tokens": 1930,
+     "total_tokens": 10695,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 66
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"content\":\"<!DOCTYPE html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"UTF-8\\\">\\n<meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1.0\\\">\\n<title>停机损失简报</title>\\n<style>\\n:root{\\n  --ink:#1a1a1a; --muted:#5f6368; --line:#d9dde3; --bg:#f7f8fa;\\n  --card:#ffffff; --accent:#1a5fb4; --danger:#c01c28; --warn:#b45309; --ok:#1a7f37;\\n}\\n*{box-sizing:border-box;margin:0;padding:0}\\nbody{font-family:-apple-system,\\\"Segoe UI\\\",\\\"Microsoft YaHei\\\",sans-serif;color:var(--ink);background:var(--bg);line-height:1.65;font-size:16px}\\n.wrap{max-width:960px;margin:0 auto;padding:32px 24px}\\nh1{font-size:26px;margin-bottom:4px;letter-spacing:.5px}\\n.meta{color:var(--muted);font-size:14px;margin-bottom:28px}\\n.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px;margin-bottom:24px}\\nh2{font-size:18px;margin-bottom:14px;padding-left:10px;border-left:4px solid var(--accent)}\\n.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px}\\n.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}\\n.kpi .v{font-size:32px;font-weight:700}\\n.kpi .l{color:var(--muted);font-size:13px;margin-top:2px}\\n.kpi.red .v{color:var(--danger)}\\nul{padding-left:20px}\\nli{margin-bottom:8px}\\n.badge{display:inline-block;font-size:12px;padding:2px 10px;border-radius:12px;border:1px solid var(--line);color:var(--muted);margin-left:8px;vertical-align:middle}\\n.note{background:#fff8e6;border:1px solid #ecd9a0;border-radius:8px;padding:14px 18px;font-size:15px;margin-bottom:24px}\\n.source{color:var(--muted);font-size:13px}\\n.footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px;margin-top:8px}\\nsvg{max-width:100%;height:auto;display:block}\\n@media print{body{background:#fff}.wrap{padding:0}}\\n</style>\\n</head>\\n<body>\\n<div class=\\\"wrap\\\">\\n  <h1>停机损失简报：A 线停机 100 分钟</h1>\\n  <div class=\\\"meta\\\">A 线停机合计 100 分钟（换型 25 · 待料 15 · 设备故障 60）· B 线未上报</div>\\n\\n  <div class=\\\"kpis\\\">\\n    <div class=\\\"kpi red\\\"><div class=\\\"v\\\">100 分钟</div><div class=\\\"l\\\">A 线停机合计（已上报）</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">60 分钟</div><div class=\\\"l\\\">设备故障：最大单项损失，占 60%</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">未上报</div><div class=\\\"l\\\">B 线停机数据</div></div>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>A 线停机损失构成：设备故障是最大项<span class=\\\"badge\\\">条形对比 · 单位：分钟</span></h2>\\n    <!--svg:lossbar-->\\n  </div>\\n\\n  <div class=\\\"note\\\">\\n    <strong>数据缺口：</strong>B 线本次未上报停机数据。当前 100 分钟仅为 A 线口径，不能解读为两线总停机损失。后续合计前需先补齐 B 线记录。\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>已核实事实</h2>\\n    <ul>\\n      <li>A 线停机合计 100 分钟（换型 25 分钟 + 待料 15 分钟 + 设备故障 60 分钟）。</li>\\n      <li>设备故障停机 60 分钟，为三项中最大项，占 A 线上报停机的 60%（60/100）。</li>\\n      <li>换型停机 25 分钟，占 25%。</li>\\n      <li>待料停机 15 分钟，占 15%。</li>\\n      <li>B 线未上报停机数据，本简报不含其损失。</li>\\n    </ul>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>本文建议（非事实，供参考）</h2>\\n    <ul>\\n      <li>优先处置设备故障：单项占比最高，建议明确故障原因、维修时长与复发频次的跟踪责任人。</li>\\n      <li>跟进 B 线：确认是未发生停机还是漏报，统一两线上报口径后再做合计。</li>\\n      <li>换型 25 分钟如高于标准换型时间，可纳入 SMED 观察项；待料 15 分钟需核对物料齐套环节。此三项为改善方向，需结合标准工时与历史基线判断。</li>\\n    </ul>\\n  </div>\\n\\n  <div class=\\\"footer\\\">\\n    数据来源：班次停机上报（A 线三项明细，合计 100 分钟；B 线未上报）。所有分钟数为上报口径，未经现场复核。\\n  </div>\\n</div>\\n</body>\\n</html>\",\"format\":\"html\",\"svgs\":[{\"content\": \"<svg viewBox=\\\"0 0 960 300\\\" xmlns=\\\"http://www.w3.org/2000/svg\\\">\\n  <text x=\\\"40\\\" y=\\\"36\\\" font-size=\\\"18\\\" font-weight=\\\"bold\\\" fill=\\\"#1a1a1a\\\">A 线停机 100 分钟构成明细</text>\\n  <text x=\\\"40\\\" y=\\\"60\\\" font-size=\\\"14\\\" fill=\\\"#5f6368\\\">单位：分钟 · 设备故障为最大损失项</text>\\n  <g font-size=\\\"16\\\">\\n    <text x=\\\"150\\\" y=\\\"112\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">设备故障</text>\\n    <rect x=\\\"165\\\" y=\\\"92\\\" width=\\\"576\\\" height=\\\"30\\\" fill=\\\"#c01c28\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"755\\\" y=\\\"114\\\" fill=\\\"#c01c28\\\" font-weight=\\\"bold\\\">60 分钟 · 60%</text>\\n    <text x=\\\"150\\\" y=\\\"172\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">换型</text>\\n    <rect x=\\\"165\\\" y=\\\"152\\\" width=\\\"240\\\" height=\\\"30\\\" fill=\\\"#b45309\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"419\\\" y=\\\"174\\\" fill=\\\"#b45309\\\" font-weight=\\\"bold\\\">25 分钟 · 25%</text>\\n    <text x=\\\"150\\\" y=\\\"232\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">待料</text>\\n    <rect x=\\\"165\\\" y=\\\"212\\\" width=\\\"144\\\" height=\\\"30\\\" fill=\\\"#1a5fb4\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"323\\\" y=\\\"234\\\" fill=\\\"#1a5fb4\\\" font-weight=\\\"bold\\\">15 分钟 · 15%</text>\\n  </g>\\n  <line x1=\\\"165\\\" y1=\\\"82\\\" x2=\\\"165\\\" y2=\\\"256\\\" stroke=\\\"#d9dde3\\\"/>\\n  <text x=\\\"165\\\" y=\\\"282\\\" font-size=\\\"13\\\" fill=\\\"#5f6368\\\">0</text>\\n  <text x=\\\"741\\\" y=\\\"282\\\" font-size=\\\"13\\\" fill=\\\"#5f6368\\\">100 分钟</text>\\n</svg>\", \"id\": \"lossbar\"}],\"title\":\"停机损失简报\"}"
+     }
+    ],
+    "textLen": 0
+   },
+   {
+    "at": "18:36:32",
+    "usage": {
+     "prompt_tokens": 10652,
+     "completion_tokens": 1884,
+     "total_tokens": 12536,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 1883
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"content\":\"<!DOCTYPE html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"UTF-8\\\">\\n<meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1.0\\\">\\n<title>停机损失简报</title>\\n<style>\\n:root{\\n  --ink:#1a1a1a; --muted:#5f6368; --line:#d9dde3; --bg:#f7f8fa;\\n  --card:#ffffff; --accent:#1a5fb4; --danger:#c01c28; --warn:#b45309;\\n}\\n*{box-sizing:border-box;margin:0;padding:0}\\nbody{font-family:-apple-system,\\\"Segoe UI\\\",\\\"Microsoft YaHei\\\",sans-serif;color:var(--ink);background:var(--bg);line-height:1.65;font-size:16px}\\n.wrap{max-width:960px;margin:0 auto;padding:32px 24px}\\nh1{font-size:26px;margin-bottom:4px;letter-spacing:.5px}\\n.meta{color:var(--muted);font-size:14px;margin-bottom:28px}\\n.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px;margin-bottom:24px}\\nh2{font-size:18px;margin-bottom:14px;padding-left:10px;border-left:4px solid var(--accent)}\\n.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px}\\n.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}\\n.kpi .v{font-size:32px;font-weight:700}\\n.kpi .l{color:var(--muted);font-size:13px;margin-top:2px}\\n.kpi.red .v{color:var(--danger)}\\nul{padding-left:20px}\\nli{margin-bottom:8px}\\n.badge{display:inline-block;font-size:12px;padding:2px 10px;border-radius:12px;border:1px solid var(--line);color:var(--muted);margin-left:8px;vertical-align:middle}\\n.note{background:#fff8e6;border:1px solid #ecd9a0;border-radius:8px;padding:14px 18px;font-size:15px;margin-bottom:24px}\\n.footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px;margin-top:8px}\\nsvg{max-width:100%;height:auto;display:block}\\n@media print{body{background:#fff}.wrap{padding:0}}\\n</style>\\n</head>\\n<body>\\n<div class=\\\"wrap\\\">\\n  <h1>停机损失简报：A 线停机 100 分钟</h1>\\n  <div class=\\\"meta\\\">A 线停机合计 100 分钟（换型 25 · 待料 15 · 设备故障 60）· B 线未上报</div>\\n\\n  <div class=\\\"kpis\\\">\\n    <div class=\\\"kpi red\\\"><div class=\\\"v\\\">100 分钟</div><div class=\\\"l\\\">A 线停机合计（已上报）</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">60 分钟</div><div class=\\\"l\\\">设备故障：最大单项损失，占 60%</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">未上报</div><div class=\\\"l\\\">B 线停机数据</div></div>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>A 线停机 100 分钟构成：设备故障是最大项<span class=\\\"badge\\\">条形对比 · 单位：分钟</span></h2>\\n    <!--svg:lossbar-->\\n  </div>\\n\\n  <div class=\\\"note\\\">\\n    <strong>数据缺口：</strong>B 线本次未上报停机数据。当前 100 分钟仅为 A 线口径，不能解读为两线总停机损失。后续合计前需先补齐 B 线记录。\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>已核实事实</h2>\\n    <ul>\\n      <li>A 线停机合计 100 分钟（换型 25 分钟 + 待料 15 分钟 + 设备故障 60 分钟）。</li>\\n      <li>设备故障停机 60 分钟，为三项中最大项，占 A 线上报停机的 60%（60/100）。</li>\\n      <li>换型停机 25 分钟，占 25%。</li>\\n      <li>待料停机 15 分钟，占 15%。</li>\\n      <li>B 线未上报停机数据，本简报不含其损失。</li>\\n    </ul>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>本文建议（非事实，供参考）</h2>\\n    <ul>\\n      <li>优先处置设备故障：单项占比最高，建议明确故障原因、维修时长与复发频次的跟踪责任人。</li>\\n      <li>跟进 B 线：确认是未发生停机还是漏报，统一两线上报口径后再做合计。</li>\\n      <li>换型 25 分钟如高于标准换型时间，可纳入 SMED 观察项；待料 15 分钟需核对物料齐套环节。此两项为改善方向，需结合标准工时与历史基线判断。</li>\\n    </ul>\\n  </div>\\n\\n  <div class=\\\"footer\\\">\\n    数据来源：班次停机上报（A 线三项明细，合计 100 分钟；B 线未上报）。所有分钟数为上报口径，未经现场复核。\\n  </div>\\n</div>\\n</body>\\n</html>\",\"format\":\"html\",\"svgs\":[{\"content\": \"<svg viewBox=\\\"0 0 960 300\\\" xmlns=\\\"http://www.w3.org/2000/svg\\\">\\n  <text x=\\\"40\\\" y=\\\"36\\\" font-size=\\\"18\\\" font-weight=\\\"bold\\\" fill=\\\"#1a1a1a\\\">A 线停机损失 100 分钟（设备故障 60 为最大项）</text>\\n  <text x=\\\"40\\\" y=\\\"60\\\" font-size=\\\"14\\\" fill=\\\"#5f6368\\\">单位：分钟 · A 线三项合计 100 分钟</text>\\n  <g font-size=\\\"16\\\">\\n    <text x=\\\"150\\\" y=\\\"112\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">设备故障</text>\\n    <rect x=\\\"165\\\" y=\\\"92\\\" width=\\\"576\\\" height=\\\"30\\\" fill=\\\"#c01c28\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"755\\\" y=\\\"114\\\" fill=\\\"#c01c28\\\" font-weight=\\\"bold\\\">60 分钟 · 60%</text>\\n    <text x=\\\"150\\\" y=\\\"172\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">换型</text>\\n    <rect x=\\\"165\\\" y=\\\"152\\\" width=\\\"240\\\" height=\\\"30\\\" fill=\\\"#b45309\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"419\\\" y=\\\"174\\\" fill=\\\"#b45309\\\" font-weight=\\\"bold\\\">25 分钟 · 25%</text>\\n    <text x=\\\"150\\\" y=\\\"232\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">待料</text>\\n    <rect x=\\\"165\\\" y=\\\"212\\\" width=\\\"144\\\" height=\\\"30\\\" fill=\\\"#1a5fb4\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"323\\\" y=\\\"234\\\" fill=\\\"#1a5fb4\\\" font-weight=\\\"bold\\\">15 分钟 · 15%</text>\\n  </g>\\n  <line x1=\\\"165\\\" y1=\\\"82\\\" x2=\\\"165\\\" y2=\\\"256\\\" stroke=\\\"#d9dde3\\\"/>\\n  <text x=\\\"165\\\" y=\\\"282\\\" font-size=\\\"13\\\" fill=\\\"#5f6368\\\">0</text>\\n  <text x=\\\"741\\\" y=\\\"282\\\" font-size=\\\"13\\\" fill=\\\"#5f6368\\\">100 分钟</text>\\n</svg>\", \"id\": \"lossbar\"}],\"title\":\"停机损失简报\"}"
+     }
+    ],
+    "textLen": 52
+   },
+   {
+    "at": "18:36:44",
+    "usage": {
+     "prompt_tokens": 12558,
+     "completion_tokens": 1961,
+     "total_tokens": 14519,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 136
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"content\":\"<!DOCTYPE html>\\n<html lang=\\\"zh-CN\\\">\\n<head>\\n<meta charset=\\\"UTF-8\\\">\\n<meta name=\\\"viewport\\\" content=\\\"width=device-width, initial-scale=1.0\\\">\\n<title>停机损失简报</title>\\n<style>\\n:root{\\n  --ink:#1a1a1a; --muted:#5f6368; --line:#d9dde3; --bg:#f7f8fa;\\n  --card:#ffffff; --accent:#1a5fb4; --danger:#c01c28; --warn:#b45309;\\n}\\n*{box-sizing:border-box;margin:0;padding:0}\\nbody{font-family:-apple-system,\\\"Segoe UI\\\",\\\"Microsoft YaHei\\\",sans-serif;color:var(--ink);background:var(--bg);line-height:1.65;font-size:16px}\\n.wrap{max-width:960px;margin:0 auto;padding:32px 24px}\\nh1{font-size:26px;margin-bottom:4px;letter-spacing:.5px}\\n.meta{color:var(--muted);font-size:14px;margin-bottom:28px}\\n.card{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:24px;margin-bottom:24px}\\nh2{font-size:18px;margin-bottom:14px;padding-left:10px;border-left:4px solid var(--accent)}\\n.kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:16px;margin-bottom:24px}\\n.kpi{background:var(--card);border:1px solid var(--line);border-radius:8px;padding:16px 20px}\\n.kpi .v{font-size:32px;font-weight:700}\\n.kpi .l{color:var(--muted);font-size:13px;margin-top:2px}\\n.kpi.red .v{color:var(--danger)}\\nul{padding-left:20px}\\nli{margin-bottom:8px}\\n.badge{display:inline-block;font-size:12px;padding:2px 10px;border-radius:12px;border:1px solid var(--line);color:var(--muted);margin-left:8px;vertical-align:middle}\\n.note{background:#fff8e6;border:1px solid #ecd9a0;border-radius:8px;padding:14px 18px;font-size:15px;margin-bottom:24px}\\n.footer{color:var(--muted);font-size:12px;border-top:1px solid var(--line);padding-top:12px;margin-top:8px}\\nsvg{max-width:100%;height:auto;display:block}\\n@media print{body{background:#fff}.wrap{padding:0}}\\n</style>\\n</head>\\n<body>\\n<div class=\\\"wrap\\\">\\n  <h1>停机损失简报：A线停机100分钟</h1>\\n  <div class=\\\"meta\\\">A线停机100分钟（换型25分钟 · 待料15分钟 · 设备故障60分钟）· B线未上报</div>\\n\\n  <div class=\\\"kpis\\\">\\n    <div class=\\\"kpi red\\\"><div class=\\\"v\\\">100分钟</div><div class=\\\"l\\\">A线停机100分钟（已上报口径）</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">60分钟</div><div class=\\\"l\\\">设备故障：最大单项损失，占60%</div></div>\\n    <div class=\\\"kpi\\\"><div class=\\\"v\\\">未上报</div><div class=\\\"l\\\">B线停机数据</div></div>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>A线停机100分钟构成：设备故障是最大项<span class=\\\"badge\\\">条形对比 · 单位：分钟</span></h2>\\n    <!--svg:lossbar-->\\n  </div>\\n\\n  <div class=\\\"note\\\">\\n    <strong>数据缺口：</strong>B线本次未上报停机数据。当前100分钟仅为A线口径，不能解读为两线总停机损失。后续合计前需先补齐B线记录。\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>已核实事实</h2>\\n    <ul>\\n      <li>A线停机100分钟（换型25分钟 + 待料15分钟 + 设备故障60分钟）。</li>\\n      <li>设备故障停机60分钟，为三项中最大项，占A线上报停机的60%（60/100）。</li>\\n      <li>换型停机25分钟，占25%。</li>\\n      <li>待料停机15分钟，占15%。</li>\\n      <li>B线未上报停机数据，本简报不含其损失。</li>\\n    </ul>\\n  </div>\\n\\n  <div class=\\\"card\\\">\\n    <h2>本文建议（非事实，供参考）</h2>\\n    <ul>\\n      <li>优先处置设备故障：单项占比最高，建议明确故障原因、维修时长与复发频次的跟踪责任人。</li>\\n      <li>跟进B线：确认是未发生停机还是漏报，统一两线上报口径后再做合计。</li>\\n      <li>换型25分钟如高于标准换型时间，可纳入SMED观察项；待料15分钟需核对物料齐套环节。此两项为改善方向，需结合标准工时与历史基线判断。</li>\\n    </ul>\\n  </div>\\n\\n  <div class=\\\"footer\\\">\\n    数据来源：班次停机上报（A线三项明细，A线停机100分钟；B线未上报）。所有分钟数为上报口径，未经现场复核。\\n  </div>\\n</div>\\n</body>\\n</html>\",\"format\":\"html\",\"svgs\":[{\"content\": \"<svg viewBox=\\\"0 0 960 300\\\" xmlns=\\\"http://www.w3.org/2000/svg\\\">\\n  <text x=\\\"40\\\" y=\\\"36\\\" font-size=\\\"18\\\" font-weight=\\\"bold\\\" fill=\\\"#1a1a1a\\\">A线停机100分钟：设备故障60分钟为最大项</text>\\n  <text x=\\\"40\\\" y=\\\"60\\\" font-size=\\\"14\\\" fill=\\\"#5f6368\\\">单位：分钟 · A线停机100分钟</text>\\n  <g font-size=\\\"16\\\">\\n    <text x=\\\"150\\\" y=\\\"112\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">设备故障</text>\\n    <rect x=\\\"165\\\" y=\\\"92\\\" width=\\\"576\\\" height=\\\"30\\\" fill=\\\"#c01c28\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"755\\\" y=\\\"114\\\" fill=\\\"#c01c28\\\" font-weight=\\\"bold\\\">60分钟 · 60%</text>\\n    <text x=\\\"150\\\" y=\\\"172\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">换型</text>\\n    <rect x=\\\"165\\\" y=\\\"152\\\" width=\\\"240\\\" height=\\\"30\\\" fill=\\\"#b45309\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"419\\\" y=\\\"174\\\" fill=\\\"#b45309\\\" font-weight=\\\"bold\\\">25分钟 · 25%</text>\\n    <text x=\\\"150\\\" y=\\\"232\\\" text-anchor=\\\"end\\\" fill=\\\"#1a1a1a\\\">待料</text>\\n    <rect x=\\\"165\\\" y=\\\"212\\\" width=\\\"144\\\" height=\\\"30\\\" fill=\\\"#1a5fb4\\\" rx=\\\"3\\\"/>\\n    <text x=\\\"323\\\" y=\\\"234\\\" fill=\\\"#1a5fb4\\\" font-weight=\\\"bold\\\">15分钟 · 15%</text>\\n  </g>\\n  <line x1=\\\"165\\\" y1=\\\"82\\\" x2=\\\"165\\\" y2=\\\"256\\\" stroke=\\\"#d9dde3\\\"/>\\n  <text x=\\\"165\\\" y=\\\"282\\\" font-size=\\\"13\\\" fill=\\\"#5f6368\\\">0</text>\\n  <text x=\\\"741\\\" y=\\\"282\\\" font-size=\\\"13\\\" fill=\\\"#5f6368\\\">100分钟</text>\\n</svg>\", \"id\": \"lossbar\"}],\"title\":\"停机损失简报\"}"
+     }
+    ],
+    "textLen": 39
+   },
+   {
+    "at": "18:36:49",
+    "usage": {
+     "prompt_tokens": 11695,
+     "completion_tokens": 472,
+     "total_tokens": 12167,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 33
+     }
+    },
+    "toolCalls": [],
+    "textLen": 687
+   }
+  ]
+ },
+ {
+  "label": "HTML-on-r1",
+  "port": 8093,
+  "genMs": 180015,
+  "poll": "TIMEOUT",
+  "sentAt": "2026-12-27T18:27:35.930Z",
+  "downloaded": null,
+  "taskId": "task_my66ktqeitf2x",
+  "state": "failed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 50451,
+   "completion": 8054
+  },
+  "durationMs": null,
+  "rejects": [
+   "文件事实核对未通过：停机应为100分钟（追踪编号：b7f7915f-845b-4c87-85c7-7be66aa93122）",
+   "文件事实核对未通过：停机应为100分钟（追踪编号：b7f7915f-845b-4c87-85c7-7be66aa93122）",
+   "文件事实核对未通过：停机应为100分钟（追踪编号：b7f7915f-845b-4c87-85c7-7be66aa93122）",
+   "文件事实核对未通过：停机应为100分钟（追踪编号：b7f7915f-845b-4c87-85c7-7be66aa93122）"
+  ],
+  "warnings": [],
+  "toolResults": [
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：b7f7915f-845b-4c87-85c7-7be66aa93122）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：b7f7915f-845b-4c87-85c7-7be66aa93122）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：b7f7915f-845b-4c87-85c7-7be66aa93122）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "文件事实核对未通过：停机应为100分钟（追踪编号：b7f7915f-845b-4c87-85c7-7be66aa93122）"
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:27:35",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7803,
+    "briefOffered": true
+   },
+   {
+    "at": "18:27:50",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7807,
+    "briefOffered": true
+   },
+   {
+    "at": "18:28:01",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7808,
+    "briefOffered": true
+   },
+   {
+    "at": "18:28:12",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7808,
+    "briefOffered": true
+   },
+   {
+    "at": "18:28:24",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7540,
+    "briefOffered": false
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "HTML-on-r2",
+  "port": 8093,
+  "genMs": 36033,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:22:45.640Z",
+  "downloaded": "HTML-on-r2.html",
+  "taskId": "task_my66elqp6pr30",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 28316,
+   "completion": 5120
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "html",
+   "title": "停机损失简报 · A 线 / B 线",
+   "fileName": "停机损失简报___A_线___B_线.html",
+   "sizeBytes": 6594
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：为换型与待料之和（40 分钟）的 1.5 倍、为换型与待料之和（40 分钟）的 1.5 倍、| A 线合计 — 100 100%",
+   "下列数字未能从输入或计算中核实：| A 线合计 — 100 100%、停机损失简报 · 生成日期 2026-12-27 · 数、停机损失简报 · 生成日期 2026-12-27 · 数据仅来"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 停机损失简报___A_线___B_线.html (6 KB)",
+    "error": ""
+   },
+   {
+    "ok": true,
+    "detail": "已生成 停机损失简报___A_线___B_线.html (6 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:22:45",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7803,
+    "briefOffered": true
+   },
+   {
+    "at": "18:23:04",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7807,
+    "briefOffered": true
+   },
+   {
+    "at": "18:23:18",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7808,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "HTML-on-r3",
+  "port": 8093,
+  "genMs": 20029,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:25:10.313Z",
+  "downloaded": "HTML-on-r3.html",
+  "taskId": "task_my66hpdccwyuc",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 16135,
+   "completion": 2413
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "html",
+   "title": "停机损失简报",
+   "fileName": "停机损失简报.html",
+   "sizeBytes": 6263
+  },
+  "rejects": [],
+  "warnings": [],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 停机损失简报.html (6 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:25:10",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7803,
+    "briefOffered": true
+   },
+   {
+    "at": "18:25:27",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7807,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "MD-off-r1",
+  "port": 8094,
+  "genMs": 10019,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:27:19.886Z",
+  "downloaded": "MD-off-r1.md",
+  "taskId": "task_my66khcuk46ou",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 14386,
+   "completion": 806
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "markdown",
+   "title": "交付月报：按期率 90%，未达 95% 目标",
+   "fileName": "交付月报_按期率_90__未达_95__目标.md",
+   "sizeBytes": 2134
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：即按期须 ≥ 190 单、缺口 10 单 （实际按期率差、占计划量的 10%"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 交付月报_按期率_90__未达_95__目标.md (2 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:27:19",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7667,
+    "briefOffered": true
+   },
+   {
+    "at": "18:27:27",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7670,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "MD-off-r2",
+  "port": 8094,
+  "genMs": 12029,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:22:00.079Z",
+  "downloaded": "MD-off-r2.md",
+  "taskId": "task_my66dml34wf7z",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 14600,
+   "completion": 1042
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "markdown",
+   "title": "交付月报：按期率 90%，未达客户 95% 要求",
+   "fileName": "交付月报_按期率_90__未达客户_95__要求.md",
+   "sizeBytes": 2978
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：200 单计划下按期交付须 ≥ 190 单、即延期不得超过 10 单、2026-12-27 ｜ 数"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 交付月报_按期率_90__未达客户_95__要求.md (3 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:22:00",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7667,
+    "briefOffered": true
+   },
+   {
+    "at": "18:22:09",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7670,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "MD-off-r3",
+  "port": 8094,
+  "genMs": 10020,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:24:54.286Z",
+  "downloaded": "MD-off-r3.md",
+  "taskId": "task_my66hd06c360f",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 14317,
+   "completion": 813
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "markdown",
+   "title": "交付月报",
+   "fileName": "交付月报.md",
+   "sizeBytes": 2153
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：200 单需至少 190 单按期、差 10 单"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 交付月报.md (2 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:24:54",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7667,
+    "briefOffered": true
+   },
+   {
+    "at": "18:25:01",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7670,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "MD-on-r1",
+  "port": 8093,
+  "genMs": 10026,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:20:07.783Z",
+  "downloaded": "MD-on-r1.md",
+  "taskId": "task_my66b7xu28hdk",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 14419,
+   "completion": 667
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "markdown",
+   "title": "交付月报：按期率90%，未达客户95%要求",
+   "fileName": "交付月报_按期率90__未达客户95_要求.md",
+   "sizeBytes": 1741
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：按期交付需达到 190 单（200 × 95、差 10 单"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 交付月报_按期率90__未达客户95_要求.md (2 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:20:07",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7811,
+    "briefOffered": true
+   },
+   {
+    "at": "18:20:13",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7814,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "MD-on-r2",
+  "port": 8093,
+  "genMs": 12031,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:22:16.875Z",
+  "downloaded": "MD-on-r2.md",
+  "taskId": "task_my66dzjo4vkdh",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 14659,
+   "completion": 938
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "markdown",
+   "title": "交付月报",
+   "fileName": "交付月报.md",
+   "sizeBytes": 2883
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：对应按期单数应为 200 × 95% = 190 单、缺口 10 单 （即 20 单"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 交付月报.md (3 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:22:16",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7811,
+    "briefOffered": true
+   },
+   {
+    "at": "18:22:26",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7814,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "MD-on-r3",
+  "port": 8093,
+  "genMs": 10023,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:35:39.935Z",
+  "downloaded": "MD-on-r3.md",
+  "taskId": "task_my66v76tom4ke",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 14451,
+   "completion": 735
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "markdown",
+   "title": "交付月报：按期率 90% 未达 95% 要求",
+   "fileName": "交付月报_按期率_90__未达_95__要求.md",
+   "sizeBytes": 1786
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：约相当于 10 单）、- 达到 95% 需按期交付 ≥ 190 单（200 × 95"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 交付月报_按期率_90__未达_95__要求.md (2 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:35:39",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7811,
+    "briefOffered": true
+   },
+   {
+    "at": "18:35:46",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7814,
+    "briefOffered": true
+   },
+   {
+    "at": "18:35:55",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 7803,
+    "briefOffered": true
+   }
+  ],
+  "responses": [
+   {
+    "at": "18:35:46",
+    "usage": {
+     "prompt_tokens": 6902,
+     "completion_tokens": 550,
+     "total_tokens": 7452,
+     "prompt_tokens_details": {
+      "cached_tokens": 0
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 11
+     }
+    },
+    "toolCalls": [
+     {
+      "name": "create_artifact",
+      "args": "{\"content\":\"# 交付月报：按期率 90%，未达客户 95% 要求\\n\\n## 核心判断\\n\\n本月计划交付 200 单，按期 180 单，延期 20 单，按期率 **90%**，低于客户要求的 **95%**，**未达标**（差距 5 个百分点，约相当于 10 单）。\\n\\n## 事实\\n\\n| 项目 | 数值 |\\n| --- | --- |\\n| 计划交付 | 200 单 |\\n| 按期交付 | 180 单 |\\n| 延期交付 | 20 单（200 − 180） |\\n| 实际按期率 | 90%（180 ÷ 200） |\\n| 客户要求 | ≥ 95% |\\n| 达标结论 | 未达标（差 5 个百分点 / 约 10 单） |\\n\\n## 差距说明\\n\\n- 达到 95% 需按期交付 ≥ 190 单（200 × 95% = 190）。本月按期 180 单，缺口 10 单。\\n- 本月延期 20 单中，若其中 10 单转为按期即可达标。\\n\\n## 建议（本文建议，非已确认事实）\\n\\n以下建议为本文归纳，需结合延期原因核实后执行：\\n\\n1. **先查延期原因**：对 20 张延期单逐单归因（物料缺料、设备停机、排产插单、质量返工等），按原因分类统计，找出占比最高的前两类。\\n2. **针对主因设对策**：对占比最高的延期原因制定下一月度对策，并设定可量化目标（如缺料类延期单数下降 X 单）。\\n3. **建立预警线**：对在制/待发运订单设置按期风险预警节点，避免月底集中暴露延期。\\n4. **对齐客户口径**：与客户确认\\\"按期\\\"判定基准（承诺日期口径、允许的宽限期），确保双方统计一致。\\n5. **复盘节奏**：将按期率纳入周会跟踪，按周监控缺口，而非月末才汇总。\\n\\n## 数据边界\\n\\n本报告仅依据已给事实：计划 200 单、按期 180 单、其余延期、客户要求 ≥95%。延期单的具体原因、分布工序、逐单明细等数据未提供，相关结论需补充数据后核实。\\n\",\"format\":\"markdown\",\"title\":\"交付月报：按期率 90% 未达 95% 要求\"}"
+     }
+    ],
+    "textLen": 0
+   },
+   {
+    "at": "18:35:48",
+    "usage": {
+     "prompt_tokens": 7549,
+     "completion_tokens": 185,
+     "total_tokens": 7734,
+     "prompt_tokens_details": {
+      "cached_tokens": 6656
+     },
+     "completion_tokens_details": {
+      "reasoning_tokens": 10
+     }
+    },
+    "toolCalls": [],
+    "textLen": 286
+   }
+  ]
+ },
+ {
+  "label": "PPTX-off-r1",
+  "port": 8094,
+  "genMs": 26018,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:34:35.712Z",
+  "downloaded": "PPTX-off-r1.pptx",
+  "taskId": "task_my66ttmuq6q2d",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 30015,
+   "completion": 2918
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "pptx",
+   "title": "班前会简报：产能进度与待判风险",
+   "fileName": "班前会简报_产能进度与待判风险.pptx",
+   "sizeBytes": 122432
+  },
+  "rejects": [
+   "第 4 页的 group_cards 版式需要 items（追踪编号：a7b68fa5-1c4c-4d91-a772-8ae86b06e165）",
+   "第 4 页分组卡片最多三组，每组最多两张，请拆页（追踪编号：a7b68fa5-1c4c-4d91-a772-8ae86b06e165）"
+  ],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：不能与剩余200件相加"
+  ],
+  "toolResults": [
+   {
+    "ok": false,
+    "detail": "",
+    "error": "第 4 页的 group_cards 版式需要 items（追踪编号：a7b68fa5-1c4c-4d91-a772-8ae86b06e165）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "第 4 页分组卡片最多三组，每组最多两张，请拆页（追踪编号：a7b68fa5-1c4c-4d91-a772-8ae86b06e165）"
+   },
+   {
+    "ok": true,
+    "detail": "已生成 班前会简报_产能进度与待判风险.pptx (120 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:34:35",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6462,
+    "briefOffered": true
+   },
+   {
+    "at": "18:34:46",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6466,
+    "briefOffered": true
+   },
+   {
+    "at": "18:34:52",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6467,
+    "briefOffered": true
+   },
+   {
+    "at": "18:34:57",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6467,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "PPTX-off-r2",
+  "port": 8094,
+  "genMs": 16033,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:23:53.744Z",
+  "downloaded": "PPTX-off-r2.pptx",
+  "taskId": "task_my66g2ajafjq0",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 13463,
+   "completion": 1368
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "pptx",
+   "title": "班前会简报：班次进度与风险",
+   "fileName": "班前会简报_班次进度与风险.pptx",
+   "sizeBytes": 145030
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：- 剩余计划量 200 件、实际合格率从 95% 降至 76%"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 班前会简报_班次进度与风险.pptx (142 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:23:53",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6462,
+    "briefOffered": true
+   },
+   {
+    "at": "18:24:04",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6466,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "PPTX-off-r3",
+  "port": 8094,
+  "genMs": 20024,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:26:53.801Z",
+  "downloaded": "PPTX-off-r3.pptx",
+  "taskId": "task_my66jx82id3wo",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 21351,
+   "completion": 2102
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "pptx",
+   "title": "班前会简报：产量进度与待判风险",
+   "fileName": "班前会简报_产量进度与待判风险.pptx",
+   "sizeBytes": 129341
+  },
+  "rejects": [
+   "第 4 页分组卡片最多三组，每组最多两张，请拆页（追踪编号：5d4832db-331b-4938-af24-1d8986cf8f09）"
+  ],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：占计划76%、缺口200件、待判40件、口径"
+  ],
+  "toolResults": [
+   {
+    "ok": false,
+    "detail": "",
+    "error": "第 4 页分组卡片最多三组，每组最多两张，请拆页（追踪编号：5d4832db-331b-4938-af24-1d8986cf8f09）"
+   },
+   {
+    "ok": true,
+    "detail": "已生成 班前会简报_产量进度与待判风险.pptx (126 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:26:53",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6462,
+    "briefOffered": true
+   },
+   {
+    "at": "18:27:03",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6465,
+    "briefOffered": true
+   },
+   {
+    "at": "18:27:09",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 6467,
+    "briefOffered": true
+   },
+   {
+    "at": "18:27:19",
+    "effort": "low",
+    "profileAxes": [],
+    "profileHeader": false,
+    "sysChars": 7667,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "PPTX-on-r1",
+  "port": 8093,
+  "genMs": 16020,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:34:13.599Z",
+  "downloaded": "PPTX-on-r1.pptx",
+  "taskId": "task_my66tcknm7gzz",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 13713,
+   "completion": 1468
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "pptx",
+   "title": "班前会简报：生产进度与质量风险",
+   "fileName": "班前会简报_生产进度与质量风险.pptx",
+   "sizeBytes": 132673
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：- 待判定 · 40 · 5% 待复判 · 风险口、剩余 200 件在计划内、90%"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 班前会简报_生产进度与质量风险.pptx (130 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:34:13",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6606,
+    "briefOffered": true
+   },
+   {
+    "at": "18:34:24",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6610,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "PPTX-on-r2",
+  "port": 8093,
+  "genMs": 30032,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:24:15.641Z",
+  "downloaded": "PPTX-on-r2.pptx",
+  "taskId": "task_my66gj6sae2tm",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 30903,
+   "completion": 3797
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "pptx",
+   "title": "班前会简报：进度与风险",
+   "fileName": "班前会简报_进度与风险.pptx",
+   "sizeBytes": 139470
+  },
+  "rejects": [
+   "当前要求或正文与 brief 不兼容，请去掉 brief，按完整文件格式生成。（追踪编号：a6ec8d64-c7e2-4afd-ae5f-197e6ed2f7b",
+   "第 5 页的 group_cards 版式需要 items（追踪编号：a6ec8d64-c7e2-4afd-ae5f-197e6ed2f7be）",
+   "第 5 页分组卡片最多三组，每组最多两张，请拆页（追踪编号：a6ec8d64-c7e2-4afd-ae5f-197e6ed2f7be）"
+  ],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：剩余200件待产、待判40件（占总计划4%）、- 剩余待产 · 200件 · 占计划20%"
+  ],
+  "toolResults": [
+   {
+    "ok": false,
+    "detail": "",
+    "error": "当前要求或正文与 brief 不兼容，请去掉 brief，按完整文件格式生成。（追踪编号：a6ec8d64-c7e2-4afd-ae5f-197e6ed2f7b"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "第 5 页的 group_cards 版式需要 items（追踪编号：a6ec8d64-c7e2-4afd-ae5f-197e6ed2f7be）"
+   },
+   {
+    "ok": false,
+    "detail": "",
+    "error": "第 5 页分组卡片最多三组，每组最多两张，请拆页（追踪编号：a6ec8d64-c7e2-4afd-ae5f-197e6ed2f7be）"
+   },
+   {
+    "ok": true,
+    "detail": "已生成 班前会简报_进度与风险.pptx (136 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:24:15",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6606,
+    "briefOffered": true
+   },
+   {
+    "at": "18:24:26",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6610,
+    "briefOffered": true
+   },
+   {
+    "at": "18:24:32",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6611,
+    "briefOffered": true
+   },
+   {
+    "at": "18:24:38",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6611,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ },
+ {
+  "label": "PPTX-on-r3",
+  "port": 8093,
+  "genMs": 20019,
+  "poll": "DONE",
+  "sentAt": "2026-12-27T18:26:27.762Z",
+  "downloaded": "PPTX-on-r3.pptx",
+  "taskId": "task_my66jd4pgvocx",
+  "state": "completed",
+  "routeIntent": "artifact_creation/lightweight",
+  "escalated": false,
+  "model": "zhipu/glm-5.3-flash",
+  "usage": {
+   "prompt": 14003,
+   "completion": 1783
+  },
+  "durationMs": null,
+  "artifact": {
+   "format": "pptx",
+   "title": "班前会简报：产量进度与待判风险",
+   "fileName": "班前会简报_产量进度与待判风险.pptx",
+   "sizeBytes": 164094
+  },
+  "rejects": [],
+  "warnings": [
+   "下列数字未能从输入或计算中核实：剩余 200 件、剩 20% · 事实：班次未结、- 待判 40 件 · 占已完成 5% · 事实：结果未定"
+  ],
+  "toolResults": [
+   {
+    "ok": true,
+    "detail": "已生成 班前会简报_产量进度与待判风险.pptx (160 KB)",
+    "error": ""
+   }
+  ],
+  "requests": [
+   {
+    "at": "18:26:27",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6606,
+    "briefOffered": true
+   },
+   {
+    "at": "18:26:42",
+    "effort": "low",
+    "profileAxes": [
+     "opening",
+     "density",
+     "voice",
+     "support",
+     "rhetoric",
+     "layout"
+    ],
+    "profileHeader": true,
+    "sysChars": 6610,
+    "briefOffered": true
+   }
+  ],
+  "responses": []
+ }
+]
