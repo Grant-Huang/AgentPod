@@ -119,7 +119,7 @@ function table(name: string, source: Row[], partial: boolean): { facts: string[]
   const facts: string[] = [];
   if (detail.length < 2) return { facts, lines };
   // 来源分页或截断时，合计只覆盖手上这些行
-  const head = '代码合计 ' + name + (partial ? '（只算本次返回的 ' + detail.length + ' 行，不是全部）' : '') + '：';
+  const head = '合计 ' + name + (partial ? '（只算本次返回的 ' + detail.length + ' 行，不是全部）' : '') + '：';
   const numbers = [...columns, ...fixed].filter((c) => detail.every((r) => isEmpty(r[c]) || isNumber(r[c])) && detail.some((r) => isNumber(r[c])));
   const pairs = new Map(numbers.flatMap((c) => { const p = ratioOf(detail, c, numbers); return p ? [[c, p] as const] : []; }));
   const sums = numbers.filter((c) => !pairs.has(c) && (ADDITIVE.test(c) && !NOT_ADDITIVE.test(c) || [...pairs.values()].some((p) => p.includes(c))));

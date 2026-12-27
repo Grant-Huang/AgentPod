@@ -7,7 +7,7 @@ import { it } from 'node:test';
 import { digestLines } from '../server/exec/dataDigest.ts';
 import { shareRoom } from '../server/exec/dataMaterials.ts';
 
-const facts = (value: unknown, partial = false) => digestLines(value, partial).filter((x) => x.startsWith('代码合计'));
+const facts = (value: unknown, partial = false) => digestLines(value, partial).filter((x) => x.startsWith('合计 '));
 
 it('按分组重算比率，不取各行平均；合计排在明细前面', () => {
   const rows = [
@@ -19,7 +19,7 @@ it('按分组重算比率，不取各行平均；合计排在明细前面', () =
   const out = digestLines({ items: rows });
   assert.ok(out.some((x) => x.includes('shift=A 共 2 行') && x.includes('known_quantity 合计 400') && x.includes('pass_rate=300÷400=0.75（75%）')), out.join('\n'));
   assert.ok(out.some((x) => x.includes('day=D2 共 2 行') && x.includes('pass_rate=223÷320=0.6969（69.69%）')));
-  assert.ok(out.slice(out.findIndex((x) => x.startsWith('items 第1条'))).every((x) => !x.startsWith('代码合计')));
+  assert.ok(out.slice(out.findIndex((x) => x.startsWith('items 第1条'))).every((x) => !x.startsWith('合计 ')));
 });
 
 it('缺数据的对象逐个点名，空值不当成 0，也不参与排序', () => {
