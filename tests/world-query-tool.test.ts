@@ -196,6 +196,17 @@ describe('capQueryData：给模型的结果裁剪', () => {
     assert.equal(big.rows.length, 1000, '不改原对象');
   });
 
+  it('嵌套大序列超限时保留统计、短数组和原始数据', () => {
+    const input = { chart: { points: Array.from({length: 8000}, (_,i) => i), limits: [1, 2] }, summary: {mean: 42} };
+    const r = capQueryData(input);
+    assert.equal(r.truncated, true);
+    assert.equal(r.omitted, false);
+    assert.deepEqual(r.data.summary, input.summary);
+    assert.deepEqual((r.data.chart as typeof input.chart).limits, [1, 2]);
+    assert.ok(JSON.stringify(r.data).length <= 20000);
+    assert.equal(input.chart.points.length, 8000);
+  });
+
   it('没有数组可砍（一个巨大的字符串）：整个 data 不给，标明 omitted', () => {
     const r = capQueryData({ blob: 'x'.repeat(30_000) }, 20_000);
     assert.deepEqual(r, { data: {}, truncated: true, omitted: true });

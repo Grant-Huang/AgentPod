@@ -1,3 +1,4 @@
+import { planContext } from './contextBudget.ts';
 /** 主循环结束后的收尾：补最终回答、补查询明细、核对下载链接、给出追问建议。 */
 import type { IntentKind, StreamEvent, TableProfile, UploadedDocumentContext } from '../../src/shared/types.ts';
 import { scrubDeadArtifactLinks } from '../artifactLinks.ts';
@@ -75,28 +76,29 @@ async function synthesizeAnswer(ctx: HarnessContext, run: HarnessRun): Promise<s
     status: `正在汇总结果并生成回答（${run.activeEndpoint.modelId}）`,
   });
   try {
+    const systemInstruction = buildHarnessSystemPrompt({
+      tools: [],
+      tables,
+      docs,
+      queryText: prompt,
+      workflow: routeDecision.workflow,
+      matchedSkills: promptSkills,
+      contextConfig,
+      cognitiveStableHeader: cognitiveBlocks.stableHeader,
+      cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
+    });
+    const messages = [...run.conversation, {role: 'user' as const,
+      text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。证据不足时说明缺口，不得编造。'}];
+    const limit = ctx.params.tokenLimit;
+    const plan = limit == null ? undefined : planContext(messages, systemInstruction, [], limit - run.totalUsage.totalTokens, false);
+    if (limit != null && !plan) throw new Error('剩余 Token 预算无法容纳总结请求，请缩小查询范围');
     const synthResp = await invokeGatewayModel({
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,
       tier: run.activeTier,
-      systemInstruction: buildHarnessSystemPrompt({
-        tools: [],
-        tables,
-        docs,
-        queryText: prompt,
-        workflow: routeDecision.workflow,
-        matchedSkills: promptSkills,
-        contextConfig,
-        cognitiveStableHeader: cognitiveBlocks.stableHeader,
-        cognitiveMemoryBlock: cognitiveBlocks.dynamicMemoryBlock,
-      }),
-      messages: [
-        ...run.conversation,
-        {
-          role: 'user',
-          text: '请基于上述已执行的工具结果和上下文，直接用精炼的中文完成最终总结与说明。',
-        },
-      ],
+      systemInstruction,
+      messages: plan?.messages ?? messages,
+      maxOutputTokens: plan?.maxOutputTokens,
       allowTools: false,
       signal,
     });

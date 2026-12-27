@@ -3,6 +3,8 @@
 **网站文档来源**　普通会话按目录选页补读、保存完整解析正文和目录快照、续读时检查目录缺口和正文批次。两种章节写作路径通过 `server/exec/chapterReading.ts` 按主题回查原文。见 `server/exec/documentSite.ts`、`server/exec/publicDocs.ts` 和 `tests/document-site.test.ts`。真实站点目录与页面已通过代理验证解析，部署网络直连、模型及 Tavily 联调待验收。
 
 **YouTube 会话素材**　见 server/exec/youtube.ts 和 server/exec/orchestrator.ts。Native 与 Pi 共用字幕文档，回归见 tests/youtube.test.ts，真实外网待验收。
+**Native 普通问答上下文**　`server/harness/contextBudget.ts` 负责请求副本和预算预检。模拟回放见 `tests/context-budget.test.ts`，本地假模型与 stdio 假世界联测见 `tests/world-query-harness.test.ts`。真实 GLM 与 MOM-MCP 联调待验收。
+
 **MOM 联合读取**　分页失效、价值流阶段数组和可省略阶段字段见 [World 协议](WORLD_PROTOCOL.md)，回归见 `tests/world-mom.test.ts`。
 **实验评测契约**　[设计与实施](AB_EVALUATION.md) · `src/shared/evaluation.ts`、`src/components/compare/EvaluationPlan.tsx`、`server/evaluation.ts`、`server/judge.ts`，模拟回归 `tests/evaluation.test.ts`，真实模型待校准。
 

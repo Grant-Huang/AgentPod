@@ -1,14 +1,15 @@
+import { planContext } from './contextBudget.ts';
 /** 主循环里的一次模型调用：记用量、报进度，失败时决定升级、回退还是结束。 */
 import { BOARD_IN_TEXT } from '../boardCheck.ts';
 import { TaskAbortedError, throwIfAborted } from '../exec/abort.ts';
-import { GatewayHttpError, PROVIDER_CATALOG, invokeGatewayModel } from '../gateway.ts';
+import { GatewayHttpError, PROVIDER_CATALOG, gatewayDeclarations, invokeGatewayModel } from '../gateway.ts';
 import { createStreamProgress, describeStreamProgress } from '../modelStream.ts';
 import type { HarnessContext } from './context.ts';
 import type { HarnessRun } from './runState.ts';
 import type { StepPlan } from './step.ts';
 
 /** 'retry'：已换模型或改了写法，再走一步；'failed'：已发出错误事件，本次运行到此为止 */
-export type ModelCallResult = Awaited<ReturnType<typeof invokeGatewayModel>> | 'retry' | 'failed';
+export type ModelCallResult = Awaited<ReturnType<typeof invokeGatewayModel>> | 'retry' | 'failed' | 'synthesize';
 
 /** 调用一次模型。取消时抛 TaskAbortedError，其余失败在这里处理完 */
 export async function callStepModel(
@@ -22,12 +23,22 @@ export async function callStepModel(
   // 进度快照：调用被任务总超时中止时，用它说明当时是“没有任何数据”还是“一直有数据但太慢”
   const callProgress = createStreamProgress();
   try {
+    const instruction = [systemInstruction,params.feedback?.('第 ' + run.stepCount + ' 步')].filter(Boolean).join('\n');
+    const managed = params.tokenLimit != null && !ctx.longDelivery && !ctx.routeSources && !ctx.pptxRequest;
+    const plan = managed ? planContext(run.conversation, instruction,
+      gatewayDeclarations(stepTools, stepTools.includes('create_artifact') ? fixedBrand : undefined),
+      params.tokenLimit! - run.totalUsage.totalTokens, stepTools.length > 0) : undefined;
+    if (managed && !plan) {
+      emit({type: 'step_done', traceId: stepTraceId, detail: '剩余额度优先用于总结，停止继续调用工具', durationMs: Date.now() - modelT0});
+      return 'synthesize';
+    }
     const modelResp = await invokeGatewayModel({
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,
       tier: run.activeTier,
-      systemInstruction: [systemInstruction,params.feedback?.('第 ' + run.stepCount + ' 步')].filter(Boolean).join('\n'),
-      messages: run.conversation,
+      systemInstruction: instruction,
+      messages: plan?.messages ?? run.conversation,
+      maxOutputTokens: plan?.maxOutputTokens,
       allowTools: stepTools.length > 0,
       enabledTools: stepTools,
       fixedBrandBodyCount: fixedBrand,
@@ -39,10 +50,10 @@ export async function callStepModel(
     emit({
       type: 'step_done',
       traceId: stepTraceId,
-      detail:
+      detail: (plan?.compacted ? `已精简 ${plan.compacted} 份工具结果 · ` : '') + (
         modelResp.toolCalls.length > 0
           ? `调度工具: ${modelResp.toolCalls.map((c) => c.name).join(', ')}`
-          : '已完成回答组织',
+          : '已完成回答组织'),
       usage: modelResp.usage,
       durationMs: Date.now() - modelT0,
     });
