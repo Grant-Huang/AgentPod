@@ -36,7 +36,7 @@ const { getGapLedger, setGapLedgerForTests, GapLedger } = await import('../serve
 
 type Call = { name: string; args: Record<string, unknown> };
 /** 脚本化的假模型：第 n 次请求依次返回一个工具调用，脚本用完后返回最终回答。 */
-async function scriptedModel(script: Call[]) {
+async function scriptedModel(script: Call[], billed: number[] = []) {
   const bodies: any[] = [];
   const server = http.createServer((req, res) => {
     let raw = '';
@@ -46,7 +46,8 @@ async function scriptedModel(script: Call[]) {
       bodies.push(body);
       const step = bodies.length - 1;
       res.setHeader('content-type', 'application/json');
-      const usage = { prompt_tokens: 10, completion_tokens: 5, total_tokens: 15 };
+      const total = billed[step] ?? 15;
+      const usage = { prompt_tokens: total - 5, completion_tokens: 5, total_tokens: total };
       if (step < script.length) {
         const c = script[step];
         res.end(JSON.stringify({ choices: [{ message: { content: '', tool_calls: [{ id: `call_${step}`, type: 'function', function: { name: c.name, arguments: JSON.stringify(c.args) } }] } }], usage }));
@@ -59,16 +60,16 @@ async function scriptedModel(script: Call[]) {
   return { url: `http://127.0.0.1:${(server.address() as any).port}/v1`, bodies, close: () => { server.closeAllConnections?.(); server.close(); } };
 }
 
-const run = (url: string, events: StreamEvent[], prompt = '工单 WO-1 为什么迟交？', maxSteps = 8) =>
+const run = (url: string, events: StreamEvent[], prompt = '工单 WO-1 为什么迟交？', maxSteps = 8, tokenLimit?: number, autoEscalate = false) =>
   runHarnessSession({
-    prompt,
+    prompt, tokenLimit,
     history: [],
     settings: {
       lightweight: { provider: 'local', modelId: 'light-m', baseUrl: url },
       escalation: { provider: 'local', modelId: 'heavy-m', baseUrl: url },
       maxSteps,
       sqlErrorThreshold: 2,
-      autoEscalate: false,
+      autoEscalate,
     },
     emit: (e) => events.push(e),
   });
@@ -99,6 +100,37 @@ describe('world_query 在主循环里的接线', () => {
     resetWorldRegistryForTests();
     process.chdir(origCwd);
     fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  it('能力发现不提前触发强模型，80K 内第五步仍可直接回答', async () => {
+    const ep = await scriptedModel([
+      {name: 'world_list', args: {}},
+      {name: 'world_describe', args: {world_id: 'mes'}},
+      find('WO-1'), delay('ref-WO-1'),
+    ], [6622, 6735, 12351, 13075]);
+    const events: StreamEvent[] = [];
+    try {
+      await run(ep.url, events, '工单 WO-1 为什么迟交？', 4, 80000, true);
+      assert.equal(ep.bodies.length, 5);
+      assert.ok(ep.bodies[4].tools?.length);
+      assert.ok(events.some(e => e.type === 'done'));
+      assert.ok(!events.some(e => e.type === 'escalation'));
+    } finally { ep.close(); }
+  });
+
+  it('Native 接近 80K 时收回工具并用剩余额度总结，保留工具配对', async () => {
+    const ep = await scriptedModel([find('WO-1')], [70000]);
+    const events: StreamEvent[] = [];
+    try {
+      await run(ep.url, events, '工单 WO-1 为什么迟交？', 4, 80000);
+      assert.equal(ep.bodies.length, 2);
+      const [first, final] = ep.bodies;
+      assert.ok(first.tools.length);
+      assert.ok(!final.tools?.length);
+      assert.ok(final.max_tokens > 0 && final.max_tokens < 10000);
+      assert.ok(final.messages.some((m: any) => m.tool_call_id === 'call_0'));
+      assert.ok(events.some(e => e.type === 'done'));
+    } finally { ep.close(); }
   });
 
   it('桌面专属会话未连接来源，跳过模型且不生成设备表', async () => {

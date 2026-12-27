@@ -129,9 +129,8 @@ export function AssistantMessageView({
         <div className="mb-3 flex items-center gap-2 rounded-md border border-amber-200 bg-amber-50/70 px-3 py-2 text-xs text-amber-800">
           <ShieldAlert className="w-4 h-4 shrink-0" strokeWidth={1.5} />
           <span>
-            轻量模型触发熔断策略，已由强推理模型{' '}
+            本轮触发模型升级，当前模型为{' '}
             <code className="font-mono font-semibold">{message.activeModel}</code>{' '}
-            读取交接包接管完成。
           </span>
         </div>
       )}
