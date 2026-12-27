@@ -60,6 +60,16 @@ export function createDesktopBlockEngine() {
     return parts[parts.length - 1];
   }
 
+  /**
+   * operation 既是信封里的操作编号，也是业务上的“工序”。更深处的 operation 明细数组（如 data.layers.operation，按工序分层）
+   * 是业务数据；source、scope 等其他名称没有这种歧义，一律按元数据处理。
+   */
+  function isMetadataPath(path, hit) {
+    if (!METADATA.test(lastKey(path))) return false;
+    // 更深处的 operation 没读到时按“没有路径”报，否则规划会以为工序不是业务数据
+    return !(lastKey(path) === 'operation' && (!hit.found || Array.isArray(hit.value)) && String(path).split('.').length > 2);
+  }
+
   function fmtScalar(v) {
     if (typeof v === 'number') return Number(v).toLocaleString('zh-CN', { maximumFractionDigits: Math.abs(v) >= 1 ? 2 : 4 });
     if (typeof v === 'boolean') return v ? 'true' : 'false';
@@ -118,13 +128,59 @@ export function createDesktopBlockEngine() {
     return { ok: false, state: state, reason: reason, visible: [], signature: state };
   }
 
+  /** 读错列名时附上真实列名（只有名称，不带数值），让规划下一轮照着改。嵌套对象写成可直接使用的点号路径 */
+  function availableColumns(rows) {
+    var names = [];
+    function walk(v, path, depth) {
+      if (v && typeof v === 'object') {
+        // 数组不能当列（要先展开），不列出
+        if (!Array.isArray(v) && depth < 5) Object.keys(v).forEach(function (k) { walk(v[k], path ? path + '.' + k : k, depth + 1); });
+      } else if (path && names.indexOf(path) < 0) names.push(path);
+    }
+    rows.slice(0, 20).forEach(function (r) { walk(r, '', 0); });
+    return hint('可用列', names);
+  }
+
+  /** 列出读错的名称，总长约 120 字以内，给后面的可用列名留出位置 */
+  function brief(names) {
+    var n = 1, size = names[0].length;
+    while (n < names.length && size + names[n].length + 1 <= 120) size += names[n++].length + 1;
+    return names.slice(0, n).join('、') + (n < names.length ? ' 等 ' + names.length + ' 列' : '');
+  }
+
+  /** 列名逐个放入，总长不超过 240 字；放不下就写“等”，不截断单个名字 */
+  function hint(title, names) {
+    if (!names.length) return '';
+    var shown = [], size = 0;
+    for (var i = 0; i < names.length && size + names[i].length + 1 <= 240; i++) { shown.push(names[i]); size += names[i].length + 1; }
+    return shown.length ? '（' + title + '：' + shown.join('、') + (shown.length < names.length ? ' 等' : '') + '）' : '';
+  }
+
+  /** 路径停在明细的上一层时，列出下面有数据的明细路径（如 data.layers 下的 data.layers.operation） */
+  function nestedLists(path, v) {
+    if (!v || typeof v !== 'object') return '';
+    var lists = Object.keys(v).filter(function (k) { return Array.isArray(v[k]) && v[k].some(function (x) { return x && typeof x === 'object'; }); });
+    return hint('可用明细', lists.map(function (k) { return path + '.' + k; }));
+  }
+
+  /** 路径写错时，列出最近一层真实存在的字段名 */
+  function nearestKeys(root, path) {
+    var parts = String(path).split('.');
+    while (parts.length > 1) {
+      parts.pop();
+      var at = pick(root, parts.join('.'));
+      if (at.found && at.value && typeof at.value === 'object' && !Array.isArray(at.value)) return hint('「' + parts.join('.') + '」下有', Object.keys(at.value));
+    }
+    return '';
+  }
+
   /** 明细表：校验声明的列，并给出要展示的行。纯明细区块与「统计 + 明细」区块共用 */
   function evaluateTable(block, rows) {
     var cols = block.columns.map(function (c) { return typeof c === 'string' ? { key: c } : c; });
     var present = cols.filter(function (c) { return rows.some(function (r) { return pick(r, c.key).found; }); });
-    if (!present.length) return fail('no_column', '声明的列 ' + cols.map(function (c) { return c.key; }).join('、') + ' 在回包里都不存在');
+    if (!present.length) return fail('no_column', '声明的列 ' + brief(cols.map(function (c) { return c.key; })) + ' 在回包里都不存在' + availableColumns(rows));
     var missingCols = cols.filter(function (c) { return present.indexOf(c) < 0; }).map(function (c) { return c.key; });
-    if (missingCols.length) return fail('missing_path', '列「' + missingCols.join('、') + '」在回包里不存在');
+    if (missingCols.length) return fail('missing_path', '列「' + brief(missingCols) + '」在回包里不存在' + availableColumns(rows));
     var shown = rows.slice(0, MAX_ROWS).map(function (r) {
       var o = {};
       cols.forEach(function (c) {
@@ -154,9 +210,9 @@ export function createDesktopBlockEngine() {
     var problems = checkShape(block);
     if (problems.length) return fail('missing_path', problems[0]);
     var path = String(block.path);
-    if (METADATA.test(lastKey(path))) return fail('metadata_only', '路径「' + path + '」是信封或分页元数据，不是业务数据');
     var hit = pick(root, path);
-    if (!hit.found) return fail('missing_path', '真实回包里没有路径「' + path + '」');
+    if (isMetadataPath(path, hit)) return fail('metadata_only', '路径「' + path + '」是信封或分页元数据，不是业务数据');
+    if (!hit.found) return fail('missing_path', '真实回包里没有路径「' + path + '」' + nearestKeys(root, path));
     var v = hit.value;
     var allowEmpty = block.allowEmpty && block.allowEmpty.confirmed === true;
 
@@ -168,7 +224,7 @@ export function createDesktopBlockEngine() {
       return { ok: true, state: 'ok', value: v, visible: [fmtScalar(v)], signature: 'ok|' + block.type };
     }
 
-    if (!Array.isArray(v)) return fail('type_error', '路径「' + path + '」应为数组，实际是 ' + (v == null ? 'null' : typeof v));
+    if (!Array.isArray(v)) return fail('type_error', '路径「' + path + '」应为数组，实际是 ' + (v == null ? 'null' : typeof v) + nestedLists(path, v));
     if (v.length === 0) {
       if (allowEmpty) {
         return { ok: true, state: 'empty', rows: 0, value: null, columns: [], visible: [], allowedEmpty: true,
@@ -271,7 +327,7 @@ export function createDesktopBlockEngine() {
     if (c.kind === 'vsm') ['move', 'wip', 'count', 'order'].forEach(function (k) { if (c[k]) keys.push(c[k]); });
     if (c.kind === 'trend') keys = keys.concat(c.series.map(function (s) { return s.key; }));
     var absent = keys.filter(function (k) { return !rows.some(function (r) { return pick(r, k).found; }); });
-    if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在');
+    if (absent.length) return fail('missing_path', '图表字段「' + absent.join('、') + '」在回包里不存在' + availableColumns(rows));
     var draw = { timeline: timeline, andon: andon, pareto: pareto, trend: trend, vsm: vsm }[c.kind];
     var out = draw(c, rows, root, titleOf);
     if (!out.ok) return out;
@@ -577,8 +633,11 @@ export function createDesktopBlockEngine() {
       if (d.agg === 'ratio') dens.push(bv);
     }
     if (!nums.length) {
-      var seen = rows.some(function (r) { return pick(r, d.field).found; });
-      return fail(seen ? 'all_null' : 'missing_path', '输入字段「' + d.field + '」' + (seen ? '没有有效数值' : '在回包里不存在'));
+      var has = function (key) { return rows.some(function (r) { return pick(r, key).found; }); };
+      // 先指出真正缺的那个字段：缺分母时不能怪到分子头上，否则会照着错误的提示去改
+      var absent = [d.field].concat(d.agg === 'ratio' ? [d.denominator] : []).filter(function (k) { return !has(k); });
+      if (absent.length) return fail('missing_path', absent.map(function (k) { return (k === d.field ? '输入字段「' : '分母字段「') + k + '」'; }).join('、') + '在回包里不存在' + availableColumns(rows));
+      return fail('all_null', '输入字段「' + d.field + '」' + (d.agg === 'ratio' ? '与分母「' + d.denominator + '」没有同时有效的数值' : '没有有效数值'));
     }
     var out;
     var sum = nums.reduce(function (s, x) { return s + x; }, 0);

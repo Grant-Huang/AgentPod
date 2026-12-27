@@ -33,7 +33,7 @@ import { hasConfiguredWorlds } from './world/index.ts';
 import {
   PLAN_ANSWER_NOTICE,
   PLAN_ANSWER_NUDGE,
-  WORLD_PROMPT_RE,
+  asksAboutWorld,
   looksLikeSkippedWorldTools,
 } from './world/planAnswer.ts';
 
@@ -86,7 +86,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       if (
         worldOnSurface &&
         !run.worldToolCalled &&
-        WORLD_PROMPT_RE.test(prompt) &&
+        asksAboutWorld(prompt, ctx.tables.length + ctx.docs.length > 0) &&
         looksLikeSkippedWorldTools(modelResp.text || '')
       ) {
         if (!run.planNudged && run.stepCount < maxSteps + (run.escalated ? 3 : 0)) {
@@ -231,6 +231,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     tables.length > 0,
     prompt,
     enterpriseAssets,
+    tables.length + docs.length > 0,
   );
   const output = documentOutput(prompt);
   const outputs = documentOutputs(prompt);

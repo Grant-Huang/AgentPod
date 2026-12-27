@@ -135,7 +135,7 @@ export const MATERIAL_CAPS: Record<MaterialKind, { items: number; chars: number 
 };
 export const MATERIAL_LABEL: Record<MaterialKind, string> = { web: '联网', sql: '表格', world: '业务系统', knowledge: '知识库' };
 /** 估默认篇幅时按多少资料算：业务数据多是数字，明细给得全不等于该写得更长 */
-const proseChars = (kinds: readonly MaterialKind[]) => kinds.reduce((n, k) => n + (k === 'world' ? 24_000 : MATERIAL_CAPS[k].chars), 0);
+const proseChars = (kinds: readonly MaterialKind[]) => kinds.reduce((n, k) => n + (k === 'world' ? 36_000 : MATERIAL_CAPS[k].chars), 0);
 export const materialChars = (kinds: readonly MaterialKind[] = []) => kinds.reduce((n, k) => n + MATERIAL_CAPS[k].chars, 0);
 
 const SEARCH_VERB = '搜|查|检索|收集|搜集|找|获取|调研|了解|核实|取材|研究';

@@ -24,9 +24,13 @@ export const DATA_RULES =
 /** 模型会写“[资料1-6]”：先展开成逐个编号 */
 const RANGE = /([[【（(]\s*资料\s*)(\d{1,2})\s*[-–—~～至到]\s*(?:资料\s*)?(\d{1,2})(?=\s*[\]】）)])/g;
 
+/** 模型会把行号写进标注：“[资料1 L5]”“[资料1 L5-7、L9]”，或抄成“[资料1资料]”。读者看不到行号，只留资料编号 */
+const LINES = /([[【（(]\s*资料\s*\d+)\s*(?:资料|L\d+(?:\s*[,，、;；~～\-–—]\s*L?\d+)*)(?=\s*[\]】）)])/g;
+
 /** 统一各种写法，去掉不存在的编号 */
 export function normalizeCitations(text: string, count: number): string {
   return text
+    .replace(LINES, '$1')
     .replace(RANGE, (whole, lead, a, b) =>
       Number(a) < Number(b) ? lead + Array.from({ length: Number(b) - Number(a) + 1 }, (_, i) => Number(a) + i).join('、') : whole)
     .replace(GROUP, (group) =>

@@ -11,7 +11,7 @@ import express from 'express';
 import { describeBlockChart, layoutBlocks, desktopBlockEngine, judgeBlockCheck, normalizeBlocks, missingBlockPlaceholders, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import { formatInstant } from '../src/shared/instant.ts';
 import { reviewDesktopScope } from '../server/desktopDataCheck.ts';
-import { formatPlanForPrompt, listDesktopWorldOptions, normalizeSpec } from '../server/desktopDesigner.ts';
+import { assertSpecReady, formatPlanForPrompt, listDesktopWorldOptions, normalizeSpec, runDesignTurn } from '../server/desktopDesigner.ts';
 import { desktopRouter } from '../server/desktopRoutes.ts';
 import { checkPreviewEvidence, issuePreviewEvidence, PREVIEW_EVIDENCE_TTL_MS, PreviewEvidenceError } from '../server/desktopEvidence.ts';
 import { DesktopStore } from '../server/desktops.ts';
@@ -56,10 +56,44 @@ describe('区块核验内核', () => {
     }
   });
 
+  it('嵌套的同名明细数组是业务数据：按工序分层不当成信封里的操作编号（#271 第 3 项）', () => {
+    const data = { operation: 'x.read', layers: { operation: [{ key: 'inspection', defective_quantity: 5 }] } };
+    const layered = desktopBlockEngine.evaluateBlock(list('data.layers.operation', ['key', 'defective_quantity']), root(data));
+    assert.equal(layered.ok, true, layered.reason);
+    // 路径停在上一层时，提示里给出下面的明细路径
+    const upper = desktopBlockEngine.evaluateBlock(list('data.layers', ['key']), root(data));
+    assert.equal(upper.state, 'type_error');
+    assert.match(upper.reason ?? '', /可用明细：data\.layers\.operation/);
+    // 信封里的标量，以及顶层同名字段，仍然不能当业务数据
+    assert.equal(desktopBlockEngine.evaluateBlock(num('data.operation'), root(data)).state, 'metadata_only');
+    assert.equal(desktopBlockEngine.evaluateBlock(list('data.source', ['a']), root({ source: [{ a: 1 }] })).state, 'metadata_only');
+    assert.equal(desktopBlockEngine.evaluateBlock(num('data.page.limit'), root({ page: { limit: 5 } })).state, 'metadata_only');
+  });
+
+  it('比率缺分母字段时指出分母，不怪到分子头上（#271 第 3 项）', () => {
+    const r = desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'ratio', field: 'bad', denominator: 'shipped' } }), root({ items: [{ bad: 3 }] }));
+    assert.equal(r.state, 'missing_path');
+    assert.match(r.reason ?? '', /分母字段「shipped」在回包里不存在（可用列：bad）/);
+    const empty = desktopBlockEngine.evaluateBlock(list('data.items', [], { derived: { agg: 'ratio', field: 'bad', denominator: 'n' } }), root({ items: [{ bad: 3, n: null }] }));
+    assert.equal(empty.state, 'all_null');
+  });
+
   it('列部分缺失也不放行：不能只有一列读对', () => {
     const r = desktopBlockEngine.evaluateBlock(list('data.items', ['a', 'ghost']), root({ items: [{ a: 1 }] }));
     assert.equal(r.ok, false);
     assert.match(r.reason ?? '', /ghost/);
+    // 原因里带真实列名，规划下一轮不用再猜；只有名称，没有数值
+    const wrong = desktopBlockEngine.evaluateBlock(list('data.items', ['operation']), root({ items: [{ key: 'SECRET-1', qty: 5 }] }));
+    assert.match(wrong.reason ?? '', /可用列：key、qty/);
+    assert.doesNotMatch(wrong.reason ?? '', /SECRET-1/);
+    // 嵌套字段给出能直接用的点号路径；读错的列很多时也不挤掉可用列名
+    const nested = desktopBlockEngine.evaluateBlock(list('data.items', Array.from({ length: 12 }, (_, i) => 'ghost.' + 'x'.repeat(30) + i)), root({ items: [{ metrics: { qty: 1 }, tags: ['a'], key: 'k' }] })).reason ?? '';
+    assert.match(nested, /等 12 列.*（可用列：metrics\.qty、key）$/);
+    // 列很多时在完整列名处收住，不留残缺列名
+    const wide = Object.fromEntries(Array.from({ length: 40 }, (_, i) => ['long_column_name_' + String(i).padStart(2, '0'), 1]));
+    const long = desktopBlockEngine.evaluateBlock(list('data.items', ['ghost']), root({ items: [wide] })).reason ?? '';
+    assert.ok(long.length < 330, String(long.length));
+    assert.match(long, /long_column_name_\d\d 等）$/);
   });
 
   it('用户确认过的可选区块允许空状态，且必须写明原因；没确认就不行', () => {
@@ -319,7 +353,7 @@ describe('宿主核验判定：页面自报不被采信', () => {
 
 const OP = 'mes.planning.read_orders';
 let current: Record<string, unknown> = {};
-function registry() {
+function registry(extraOperations: object[] = [], parameters: object[] = []) {
   const reg = new WorldRegistry();
   reg.register({ worldId: 'mes', label: 'MES', backend: {
     async capabilities() {
@@ -328,8 +362,8 @@ function registry() {
         card: {
           cardVersion: '1.2', cardRevision: 'rev1', domain: { id: 'mes', label: '制造' },
           source: { system: 'test', label: 'MES', instance: 'line-01', version: '1', mappingVersion: '1' },
-          identifiers: [], operations: [{ id: OP, label: '工单', capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }],
-        },
+          identifiers: [], operations: [{ id: OP, label: '工单', capability: 'planning', kind: 'query', status: 'enabled', parameters }, ...extraOperations],
+        } as never,
       };
     },
     async observe() { throw new Error('unexpected'); },
@@ -400,6 +434,99 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     assert.equal(readiness.scope, undefined);
     assert.ok(readiness.blockers.some((b) => b.includes('在制工单') && b.includes('data.rows')), readiness.blockers.join('|'));
     assert.equal(readiness.blocks?.[0].ok, false);
+  });
+
+  it('读了却没有区块的接口点名交用户确认；真正带入必填参数的上游查询除外（#271 第 3 项）', async () => {
+    const extra = (id: string) => ({ id, label: id, capability: 'planning', kind: 'query', status: 'enabled', parameters: [], fields: [{ name: 'items.order_no', type: 'string', meaning: '编号' }] });
+    let notes: string[] = [];
+    const review = async (r: WorldRegistry, other: string, args: object = {}) => {
+      const worlds = await listDesktopWorldOptions(r);
+      const raw = rawSpec([block('data.items')]) as { bindings: object[] };
+      const spec = normalizeSpec({ ...raw, bindings: [{ worldId: 'mes', operationId: other, reason: 'r' }, ...raw.bindings.map((b) => ({ ...b, arguments: args }))] }, worlds);
+      const result = await reviewDesktopScope(spec, worlds, r);
+      notes = spec.scopeNotes ?? [];
+      return result;
+    };
+    const lone = await review(registry([extra('mes.planning.read_yield')]), 'mes.planning.read_yield');
+    assert.equal(lone.state, 'ready', '只供页面筛选的读取是支持的用法，不能一律拦下');
+    assert.match(notes[0], /^有 1 项读取没有可核验的区块.*read_yield/);
+    const from = { operation: 'mes.planning.list_lines', field: 'items.order_no' };
+    current = orders(1);
+    const chained = registry([extra('mes.planning.list_lines')], [{ name: 'line', type: 'string', required: true, from }]);
+    const fed = await review(chained, 'mes.planning.list_lines');
+    assert.equal(fed.state, 'ready', fed.blockers.join('|'));
+    assert.deepEqual(notes, []);
+    await review(chained, 'mes.planning.list_lines', { line: 'L1' });
+    assert.match(notes[0] ?? '', /list_lines/, '参数已由用户填好，上游结果没被用上，不能豁免');
+  });
+
+  it('规划没有给出可用结果时，规格和修订号都不变', async () => {
+    const reg = registry([{ id: 'mes.planning.read_yield', label: '良率', capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }]);
+    const worlds = await listDesktopWorldOptions(reg);
+    const raw = rawSpec([block('data.items')]) as { bindings: object[] };
+    const prev = normalizeSpec({ ...raw, bindings: [...raw.bindings, { worldId: 'mes', operationId: 'mes.planning.read_yield', reason: 'r' }] }, worlds);
+    const turn = await runDesignTurn({
+      reg, spec: prev, specRevision: 3, endpoint: { provider: 'local', modelId: 'qwen3.8-9b', thinking: 'off' },
+      messages: [{ role: 'user', text: '换个颜色' }], invokeModel: async () => ({ text: '不是 JSON', toolCalls: [] }),
+    });
+    assert.equal(turn.specRevision, 3);
+    assert.equal(turn.spec.scopeNotes, undefined);
+  });
+
+  it('错写的 operation 路径报“没有路径”并给出最近一层的字段', () => {
+    const r = desktopBlockEngine.evaluateBlock(list('data.layer.operation', ['key']), root({ layers: { operation: [{ key: 'A' }] } }));
+    assert.equal(r.state, 'missing_path');
+    assert.match(r.reason ?? '', /「data」下有：layers/);
+  });
+
+  it('范围提示随接口更新：旧提示不残留，截断处有空格也不影响确认', async () => {
+    const label = 'Yield Summary '.repeat(20);
+    const reg = registry([{ id: 'mes.planning.read_yield', label, capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }]);
+    const worlds = await listDesktopWorldOptions(reg);
+    const raw = rawSpec([block('data.items')]) as { bindings: object[] };
+    const old = '有 2 项读取没有可核验的区块，页面不保证显示，要显示请补上区块：A、B';
+    const own = Array.from({ length: 8 }, (_, i) => '说明' + i);
+    const clean = normalizeSpec({ ...raw, scopeNotes: [old] }, worlds);
+    await reviewDesktopScope(clean, worlds, reg);
+    assert.equal(clean.scopeNotes, undefined);
+    const spec = normalizeSpec({ ...raw, scopeNotes: [old, ...own], bindings: [...raw.bindings, { worldId: 'mes', operationId: 'mes.planning.read_yield', reason: 'r' }] }, worlds);
+    const first = await reviewDesktopScope(spec, worlds, reg);
+    assert.equal(spec.scopeNotes?.length, 9, '生成的提示不挤掉已有的 8 条说明');
+    // 下一轮模型照抄全部 9 条，也不能因此被拦
+    const next = await runDesignTurn({
+      reg, spec, specRevision: 1, endpoint: { provider: 'local', modelId: 'qwen3.8-9b', thinking: 'off' }, messages: [{ role: 'user', text: '标题改短' }],
+      invokeModel: async (req) => {
+        if (req.systemInstruction?.startsWith('你只做一件事')) return { text: '{"answers":[],"intents":[]}', toolCalls: [] };
+        let targets: string[] | undefined;
+        try { targets = JSON.parse(req.messages[0].text!).targets; } catch { /* 规划调用的输入不是 JSON */ }
+        return { text: JSON.stringify(targets ? { verdicts: targets.map(() => 'ok'), notes: [] } : { spec: { ...spec, dataGaps: spec.scopeNotes } }), toolCalls: [] };
+      },
+    });
+    assert.equal(next.readiness.state, 'ready', next.readiness.blockers.join('|'));
+    await assertSpecReady({ ...spec, reviewId: first.scope, acceptedScopeNotes: true }, reg);
+  });
+
+  it('漏写区块时，规划结果带一条要用户确认的范围提示；没确认不能生成', async () => {
+    const reg = registry([{ id: 'mes.planning.read_yield', label: '良率', capability: 'planning', kind: 'query', status: 'enabled', parameters: [] }]);
+    const raw = rawSpec([block('data.items')]) as { bindings: object[] };
+    const plan = { ...raw, bindings: [...raw.bindings, { worldId: 'mes', operationId: 'mes.planning.read_yield', reason: 'r' }] };
+    const turn = await runDesignTurn({
+      reg, endpoint: { provider: 'local' as const, modelId: 'qwen3.8-9b', thinking: 'off' as const }, messages: [{ role: 'user', text: '看工单和良率' }],
+      invokeModel: async (req) => {
+        // 依次是：判断去掉 / 恢复意图、规划、字段复核；只有复核的输入是带 targets 的 JSON
+        if (req.systemInstruction?.startsWith('你只做一件事')) return { text: '{"answers":[],"intents":[]}', toolCalls: [] };
+        let targets: string[] | undefined;
+        try { targets = JSON.parse(req.messages[0].text!).targets; } catch { /* 规划调用的输入不是 JSON */ }
+        if (!targets) return { text: JSON.stringify({ spec: plan }), toolCalls: [] };
+        return { text: JSON.stringify({ verdicts: targets.map(() => 'ok'), notes: [] }), toolCalls: [] };
+      },
+    });
+    assert.equal(turn.readiness.state, 'ready', turn.readiness.blockers.join('|'));
+    assert.match(turn.spec.scopeNotes?.[0] ?? '', /没有可核验的区块/);
+    const reviewed = { ...turn.spec, reviewId: turn.readiness.scope };
+    await assert.rejects(assertSpecReady(reviewed, reg), /请知晓/);
+    await assert.rejects(assertSpecReady({ ...reviewed, scopeNotes: [] }, reg), /请知晓/, '删掉提示，服务端会补回并继续要求确认');
+    await assertSpecReady({ ...reviewed, acceptedScopeNotes: true }, reg);
   });
 
   it('读错字段的候选：verify-preview 与直接提交固化都返回 409，桌面数不变（#255 复现）', async () => {

@@ -45,9 +45,14 @@ describe('智谱 GLM thinking', () => {
     }
   });
 
+  it('GLM-4.5-Air（实测）：轻量档关闭思考，重推理档开启', () => {
+    assert.deepEqual(z('glm-4.5-air', 'lightweight').patch, { thinking: { type: 'disabled' } });
+    assert.deepEqual(z('glm-4.5-air', 'escalation').patch, { thinking: { type: 'enabled' } });
+  });
+
   it('文档未收录的型号不发送任何思考参数', () => {
-    assert.equal(z('glm-4.5-air', 'escalation').known, false);
-    assert.equal(z('glm-4.5-air', 'escalation').patch, undefined);
+    assert.equal(z('glm-4.5-airx', 'escalation').known, false);
+    assert.equal(z('glm-4.5-airx', 'escalation').patch, undefined);
   });
 });
 

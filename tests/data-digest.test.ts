@@ -4,10 +4,11 @@
  */
 import assert from 'node:assert/strict';
 import { it } from 'node:test';
-import { digestLines } from '../server/exec/dataDigest.ts';
+import { digestData, fitFacts } from '../server/exec/dataDigest.ts';
 import { shareRoom } from '../server/exec/dataMaterials.ts';
 
-const facts = (value: unknown, partial = false) => digestLines(value, partial).filter((x) => x.startsWith('合计 '));
+const facts = (value: unknown, partial = false) => digestData(value, { partial }).facts;
+const digestLines = (value: unknown) => { const d = digestData(value); return [...d.facts, ...d.lines]; };
 
 it('按分组重算比率，不取各行平均；合计排在明细前面', () => {
   const rows = [
@@ -72,4 +73,42 @@ it('篇幅先满足短素材，省下的留给长的，总数不超', () => {
   assert.deepEqual(shareRoom([1000, 30_000, 5000], 48_000), [1000, 30_000, 5000]);
   assert.deepEqual(shareRoom([1000, 90_000, 60_000], 49_000), [1000, 24_000, 24_000]);
   assert.deepEqual(shareRoom([], 100), []);
+});
+
+const state = (equipment_id: string, state: string | null, start_at: number, end_at: number | null) => ({ equipment_id, state, start_at, end_at, ongoing: end_at === null });
+it('状态区间：按设备和状态合计窗口内的时长，没有结束的算到窗口终点', () => {
+  const items = [state('A', 'running', -50, 30), state('A', 'idle', 30, 100), state('B', 'idle', 0, 60), state('B', null, 60, null), state('A', 'running', 100, 110)];
+  const all = facts({ from_minute: 0, to_minute: 120, items }).join('\n');
+  assert.match(all, /共 5 行，时长 230 分钟（时长只算查询窗口内的部分/);
+  assert.match(all, /state=idle 共 2 行，时长 130 分钟/);
+  assert.match(all, /state=（空值） 共 1 行，时长 60 分钟/);
+  assert.match(all, /equipment_id=A 按 state 分：running 2 行，时长 40 分钟；idle 1 行，时长 70 分钟/);
+});
+
+it('整张清单给出总计，来源的汇总行不重复相加', () => {
+  const items = [{ line: 'L1', energy_kwh: 100 }, { line: 'L2', energy_kwh: 50 }];
+  assert.match(facts({ items })[0], /共 2 行，energy_kwh 合计 150$/);
+  const groups = [{ center: null, planned_minutes: 300, done_minutes: 60 }, { center: 'C1', planned_minutes: 100, done_minutes: 20 }, { center: 'C2', planned_minutes: 200, done_minutes: 40 }];
+  assert.match(facts({ groups })[0], /共 2 行，planned_minutes 合计 300/);
+});
+
+it('一组里混着不同物料、单位或工序时，件数不相加，时长照算', () => {
+  const items = [{ id: 'a', shift: 'S1', material_id: 'M1', scrap_quantity: 3, stop_minutes: 10 }, { id: 'b', shift: 'S1', material_id: 'M2', scrap_quantity: 4, stop_minutes: 20 },
+    { id: 'c', shift: 'S2', material_id: 'M1', scrap_quantity: 5, stop_minutes: 30 }, { id: 'd', shift: 'S2', material_id: 'M1', scrap_quantity: 6, stop_minutes: 40 }];
+  const all = facts({ items }).join('\n');
+  assert.match(all, /：共 4 行，stop_minutes 合计 100$/m);
+  assert.match(all, /shift=S1 共 2 行，stop_minutes 合计 30$/m);
+  assert.match(all, /shift=S2 共 2 行，scrap_quantity 合计 11，stop_minutes 合计 70/);
+});
+
+it('字段名看不出时按来源写明的单位合计分钟；清单以外的值排在明细前面', () => {
+  const items = [1, 2, 3].map((n) => ({ order: 'WO-' + n, stage: n < 3 ? 'wait' : 'run', delay: n === 3 ? null : n * 10 }));
+  const d = digestData({ items, pass_rate: 0.847 }, { units: { 'items.delay': 'min' } });
+  assert.match(d.facts.join('\n'), /共 3 行，delay 合计 30（另有 1 行没有数据）/);
+  assert.match(d.lines[0], /^pass_rate：0.847/);
+});
+
+it('合计放不下时写明还有几行；没有清单时没有合计', () => {
+  assert.deepEqual(fitFacts(['12345', '67890', 'abc'], 7), ['12345', '合计：另有 2 行因篇幅没有列出']);
+  assert.deepEqual(facts({ total: 3 }), []);
 });

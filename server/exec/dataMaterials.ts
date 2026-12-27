@@ -21,9 +21,9 @@ import { isWriteBlockedInCompare } from '../compareGuard.ts';
 import { capQueryData, GapEvidenceCollector, getWorldRegistry, hasConfiguredWorlds, isKnowledgeOperation, parseQueryArguments, ReferenceLedger, runRecordGap, runWorldTool, worldReadDetail, WORLD_TOOL_NAMES, type WorldToolName } from '../world/index.ts';
 import { SnapshotLedger } from '../world/snapshotLedger.ts';
 import { TimeSliceLedger } from '../world/timeSliceLedger.ts';
+import { digestData, fitFacts } from './dataDigest.ts';
 import { throwIfAborted } from './abort.ts';
 import { MATERIAL_CAPS } from './documentPlan.ts';
-import { digestLines } from './dataDigest.ts';
 import { digestOf, emptyColumns, emptyFields } from './evidenceManifest.ts';
 import { fetchListed, isSourceGap, openAlignments, worthRepeating, type ListedRead, type PackRead, type ReadFailure } from './evidencePack.ts';
 import { modelObject } from './modelOutput.ts';
@@ -107,8 +107,8 @@ export function dataTables(value: unknown, name: string, cut = ''): DataTables {
 /** 查询成功但一行都没有 */
 export const NO_ROWS = '没有返回数据';
 const CUT_MARK = '注意：内容过长';
-/** 按整行截断，并写明截断，避免后文把部分当全部 */
-function fit(head: string[], body: string[], limit: number): string {
+/** 按整行截断，并写明截断，避免后文把部分当全部。note 说明截断后还能依据什么 */
+function fit(head: string[], body: string[], limit: number, note = ''): string {
   let size = head.join('\n').length + 40;
   const kept: string[] = [];
   for (const line of body) {
@@ -116,7 +116,7 @@ function fit(head: string[], body: string[], limit: number): string {
     kept.push(line);
   }
   const cut = body.length - kept.length;
-  return [...head, ...(cut ? [CUT_MARK + '，只保留前 ' + kept.length + ' 行，另有 ' + cut + ' 行未列出，不能当作全部'] : []), ...kept].join('\n');
+  return [...head, ...(cut ? [CUT_MARK + '，只保留前 ' + kept.length + ' 行，另有 ' + cut + ' 行未列出，不能当作全部' + note] : []), ...kept].join('\n');
 }
 
 function material(kind: NonNullable<UploadedDocumentContext['data']>['kind'], n: number, title: string, about: string, text: string, trace: EvidenceTrace, tables?: DataTables): UploadedDocumentContext {
@@ -249,12 +249,12 @@ export function shareRoom(wanted: number[], total: number): number[] {
 }
 
 /** 素材里写明单位、含义和空值含义，写作时不必猜字段 */
-async function fieldNotes(tool: string, args: Record<string, unknown>): Promise<{ label?: string; fields: string }> {
+async function fieldNotes(tool: string, args: Record<string, unknown>): Promise<{ label?: string; fields: string; units?: Record<string, string> }> {
   try {
     const { operations } = await getWorldRegistry().visibleOperations(String(args.world_id ?? ''));
     const op = operations.find((o) => (tool === 'world_query' ? o.kind === 'query' && o.id === args.operation
       : o.kind === 'observe' && o.objectType === args.object_type && o.mode === (args.object_id ? 'get' : 'list')));
-    return { label: op?.label, fields: (op?.fields ?? []).map((f) =>
+    return { label: op?.label, units: Object.fromEntries((op?.fields ?? []).flatMap((f) => (f.unit ? [[f.name, f.unit]] : []))), fields: (op?.fields ?? []).map((f) =>
       f.name + '：' + f.meaning + (f.unit ? '（单位 ' + f.unit + '）' : '') + (f.nullMeans ? '，空值表示' + f.nullMeans : '')).join('；').slice(0, 1500) };
   } catch {
     return { fields: '' };
@@ -271,7 +271,7 @@ function capForModel(r: Record<string, unknown>): Record<string, unknown> {
 /** 先备好内容，等各份素材都读完、篇幅分好后再截断成文 */
 async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>, r: Record<string, unknown>, n: number,
   pack?: PackRead['trace'], use = ''): Promise<(limit: number) => UploadedDocumentContext> {
-  const { label, fields } = await fieldNotes(tool, args);
+  const { label, fields, units } = await fieldNotes(tool, args);
   const source = String(r.source ?? '业务系统') + ' [' + r.world_id + ']';
   const what = label ?? String(args.operation ?? args.object_type ?? '读取');
   const params = tool === 'world_query' ? String(args.arguments_json ?? '') || JSON.stringify(args.arguments ?? {}) : JSON.stringify({ ...args, world_id: undefined });
@@ -296,7 +296,8 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
   ];
   // 业务知识是文字，没有可算的内容；其余由代码精简并算好合计
   const next = (r.data as { next_offset?: unknown; next_cursor?: unknown } | undefined);
-  const body = use ? dataLines(r.data ?? r.objects) : digestLines(r.data ?? r.objects, Boolean(r.truncated || r.page_limit || next?.next_offset || next?.next_cursor));
+  const { facts, lines } = use ? { facts: [], lines: dataLines(r.data ?? r.objects) }
+    : digestData(r.data ?? r.objects, { partial: Boolean(r.truncated || r.page_limit || next?.next_offset || next?.next_cursor), units });
   const about = [source, what, time.business, time.site, time.received, scope === '范围未声明' ? scope : '范围：' + scope, r.truncated && '已截断', r.maturity_note && '未经来源侧验收'].filter(Boolean).join(' · ');
   const cut = [r.truncated && '结果已截断', r.page_limit && '本页最多 ' + r.page_limit + ' 条'].filter(Boolean).join('；');
   const data = r.data ?? r.objects;
@@ -314,7 +315,7 @@ async function worldMaterial(tool: WorldToolName, args: Record<string, unknown>,
     ...(pack ? { pack: pack.pack, digest: pack.digest, alignments: pack.alignments, mappingVersion: pack.mappingVersion } : {}),
   };
   const tables = dataTables(r.data ?? r.objects, what, cut);
-  return (limit) => material('world', n, '业务系统：' + what, about, fit(head, body, limit), trace, tables);
+  return (limit) => material('world', n, '业务系统：' + what, about, fit([...head, ...fitFacts(facts, limit / 2)], lines, limit, facts.length ? '；上面“合计”开头的行按读回的全部行计算' : ''), trace, tables);
 }
 
 /** 模型标出的必需项；没有说清楚时全部按必需处理，宁可多问一次 */

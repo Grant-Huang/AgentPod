@@ -1,6 +1,6 @@
 import { timeContextToWire } from '../src/shared/worldTime.ts';
 import { createHmac, randomBytes } from 'node:crypto';
-import { evaluateSpecReadiness, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
+import { evaluateSpecReadiness, SPEC_LIMITS, type DesktopDesignSpec, type SpecReadiness } from '../src/shared/desktopSpec.ts';
 import type { DesktopManifest, DesktopWorldOperation, DesktopWorldOption } from '../src/shared/desktopTypes.ts';
 import { businessFields } from '../src/shared/desktopData.ts';
 import { BLOCK_STATE_LABELS, desktopBlockEngine } from '../src/shared/desktopBlocks.ts';
@@ -28,6 +28,9 @@ function describeConditions(op: DesktopWorldOperation, confirmed: Record<string,
   return (used.join('、') || '没有限定') + (open.length ? `；未限定 ${open.join('、')}，按来源默认范围读取` : '');
 }
 
+/** 服务端生成的“读了却没有区块”提示。不占规划与复核说明的 8 条名额 */
+export const UNCOVERED_NOTE = /^有 \d+ 项读取没有可核验的区块/;
+
 // Only a digest of the reviewed scope travels back to the client. Never sign sample values.
 const key = randomBytes(32);
 export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: DesktopWorldOption[], reg: WorldRegistry, signal?: AbortSignal,
@@ -40,6 +43,7 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
   const results = new Map<string, UpstreamResult>();
   // 每个读取绑定的真实回包根（data + objects），供必需区块逐块核验
   const roots = new Map<string, unknown>();
+  const uncovered: string[] = [];
   for (const b of spec.bindings) {
     signal?.throwIfAborted();
     const world = worlds.find(w => !w.unavailable && w.worldId === b.worldId);
@@ -85,6 +89,14 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
         rows = r.objects.map(o => o.state);
         roots.set(JSON.stringify([b.worldId, b.operationId]), desktopBlockEngine.buildRoot({ objects: r.objects }));
       }
+      // 读了却没有区块：可能是只供页面筛选用，也可能是漏了用户要的内容，这里分不出来，
+      // 所以列给用户确认，不悄悄判为就绪（#271 第 3 项）。真正给别的绑定带入必填参数的上游查询不列。
+      const feedsOther = spec.bindings.some(o => o !== b && o.worldId === b.worldId
+        && world.operations.find(x => x.id === o.operationId)?.parameters?.some(p =>
+          p.fromOperation === op.id && p.required && o.arguments?.[p.name] == null));
+      if (spec.blocks.length && !feedsOther && !spec.blocks.some(x => x.worldId === b.worldId && x.operationId === b.operationId)) {
+        uncovered.push(b.label);
+      }
       const fields = businessFields(rows);
       if (!fields.length) { fail('未读到业务数据，请调整范围或移除此项'); continue; }
       checks.push({ worldId: b.worldId, operationId: op.id, source: world.source ?? world.label, fields, conditions: describeConditions(op, b.arguments, args) });
@@ -93,6 +105,16 @@ export async function reviewDesktopScope(spec: DesktopDesignSpec, worlds: Deskto
       fail((error as { code?: string })?.code === 'INVALID_ARGUMENT' ? '试读参数无效，请核对筛选条件' : '试读失败，请检查连接和权限后重试');
     }
   }
+  // 写进范围提示：对话、AI 提议、生成和固化都经过这里，提示进签名，用户确认后才能生成。
+  // 警示放在前面，名称再多也不会被截掉
+  // 先去掉以前生成的同类提示：接口移除或数量变化后，旧提示不能留着让用户再确认
+  const kept = (spec.scopeNotes ?? []).filter((n) => !UNCOVERED_NOTE.test(n));
+  if (uncovered.length) {
+    // 截断后去掉末尾空格，与规格规整的结果一致，否则签名对不上
+    kept.unshift(`有 ${uncovered.length} 项读取没有可核验的区块，页面不保证显示，要显示请补上区块：${uncovered.join('、')}`.slice(0, SPEC_LIMITS.chars).trim());
+  }
+  if (kept.length) spec.scopeNotes = kept;
+  else delete spec.scopeNotes;
   // 必需区块：宿主按真实回包逐块校验。读错路径、空明细、类型不符都指出具体区块与原因，不放行（#255）
   const blockChecks: NonNullable<SpecReadiness['blocks']> = [];
   for (const block of spec.blocks) {
