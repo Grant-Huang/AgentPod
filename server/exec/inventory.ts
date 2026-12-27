@@ -16,7 +16,7 @@ const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice
 export const inventoryRequest = (source: string, prompt: string) =>
   '以下是资料全文。\n' + source + '\n\n必讲清单：从头到尾找出资料里成组出现、写成稿时读者会期待逐项讲到的并列项，例如几篇论文、几个方向、几种方法、几个模块、几个步骤。' +
   '返回单个 JSON 对象 {"lists":[{"title":"这一组是什么","items":["名称"]}]}。同一组分散在资料各处的合并成一组，一项都不能漏；items 只写名称，照资料里的写法逐字抄，中英文都有时写最常用的那个。' +
-  '只列与用户要求有关、对理解全文重要的，最多 ' + MAX_LISTS + ' 组；随口举的例子、只有一项的、一句话带过的不列。没有就返回空数组。\n用户要求：' + prompt.slice(0, 800);
+  '讲座或稿子本身的安排（系列有哪几场、各章标题、各场受众）不是内容，不列。只列与用户要求有关、对理解全文重要的，最多 ' + MAX_LISTS + ' 组；随口举的例子、只有一项的、一句话带过的不列。没有就返回空数组。\n用户要求：' + prompt.slice(0, 800);
 
 /** 资料里找不到的名称去掉；剩下不足两项的、和前面某组大半重合的不要 */
 export function parseInventory(data: any, docs: UploadedDocumentContext[]): SourceList[] {
@@ -33,6 +33,13 @@ export function parseInventory(data: any, docs: UploadedDocumentContext[]): Sour
     out.push({ id: out.length + 1, title, items });
   }
   return out;
+}
+
+/** 说的是稿子本身怎么分场、叫什么名的清单：列成必讲，等于要求正文介绍策划 */
+export function isArrangement(x: SourceList, piece: string | undefined, planned: string[]): boolean {
+  if (/系列|分场|场次|(?:讲座|课程|分享|章节|稿子|文章)(?:的)?(?:安排|标题|名称|顺序|结构|受众)/.test(x.title) || (piece && x.title.includes(piece))) return true;
+  const notes = planned.map(normalizeQuote);
+  return x.items.filter((v) => notes.some((y) => y.includes(normalizeQuote(v)))).length > x.items.length / 2;
 }
 
 export const listLine = (x: SourceList) => '[' + x.id + '] ' + x.title + '：' + x.items.join('、');

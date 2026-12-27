@@ -7,10 +7,10 @@ import { createManualDocumentContext, getDocumentContexts } from '../server/docP
 import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairOutcome, replaceBlocks } from '../server/exec/acceptance.ts';
 import { markdownChapter, passages, writeChapters } from '../server/exec/chapterWriter.ts';
 import { chapterContractText, contractProblems, fitWords, labelPieces, parseChapterContract, pieceGroups, thinPieces } from '../server/exec/outlineContract.ts';
-import { assignConcepts, assignLists, belongsElsewhere, parseInventory, unclaimed } from '../server/exec/inventory.ts';
+import { assignConcepts, assignLists, belongsElsewhere, isArrangement, parseInventory, unclaimed } from '../server/exec/inventory.ts';
 import { applySentences, isItem, nearestLines, parseTrims, quotesSource, sentenceUnits } from '../server/exec/grounding.ts';
 import { frameNames, parseSourceDoubts, sourceDoubtRequest } from '../server/exec/sourceDoubts.ts';
-import { dropBackrefs, dropRepeats, parseVoice, voiced } from '../server/exec/polish.ts';
+import { dropBackrefs, dropRepeats, parseVoice, tidyStructure, voiced } from '../server/exec/polish.ts';
 import { parseReader, stillThere, takeSkipped, wantsProcess } from '../server/exec/readerCheck.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
@@ -351,15 +351,48 @@ it('跑题的段落改写并复验；读者验收看不到附件，至多两次�
   assert.doesNotMatch(text, /未达标/);
 });
 
-it('改不掉的跑题写进未达标；要的就是策划方案时，安排照样保留', async (t) => {
+it('改不掉的跑题单句去掉，没回答读者问题的写进未达标；要的就是策划方案时，安排照样保留', async (t) => {
   const line = '这一讲建议时长四十分钟。';
   const own = (x: string) => useless(x, line) ?? (x.includes('改写第 2 章') ? '{"blocks":[]}' : x.includes('只写第 2 章') ? '两种方案都要用独立数据检验。' + line + '\n\n> 结论：要用独立数据。' : undefined);
   const bad = await run(t, '乙方案边听边想，把思考藏在后台进行{L2}。', true, undefined, own);
-  assert.match(bad.text, /^\*\*未达标\*\*[^]*四十分钟/);
+  assert.doesNotMatch(JSON.stringify(bad.saved.sections), /四十分钟/);
+  assert.ok(bad.saved.reviewed.some((x: string) => /第 2 章删去改不好的一句：.*四十分钟/.test(x)));
+  const open = await run(t, '乙方案边听边想，把思考藏在后台进行{L2}。', true, undefined, (x) => x.includes('读者验收：') ? '{"gaps":[{"chapter":2,"kind":"unanswered","text":"检验","need":"没说用什么数据"}]}' : own(x));
+  assert.match(open.text, /^\*\*未达标\*\*[^]*没说用什么数据/);
   const plan = await run(t, '乙方案边听边想，把思考藏在后台进行{L2}。', true, '根据附件写一份讲座策划方案，html格式，约2000字', own);
   assert.doesNotMatch(plan.text, /未达标/);
   assert.match(JSON.stringify(plan.saved.sections), /四十分钟/);
   assert.doesNotMatch(plan.calls.find((c) => c.includes('只写第 2 章'))!, /不介绍这份稿子/);
+});
+
+it('改写留下的重复段落、同名或空小标题、跳号由代码修好', () => {
+  const long = '甲方案先听完再回答，所以延迟较高；它的好处是回答完整，适合对准确性要求高的场合，也更容易检验。';
+  const s = { paragraphs: ['### 一、甲方案\n' + long, long.replace('所以', ''), '### 三、乙方案', '### 三、乙方案\n边听边想。', '#### 1. 做法\n后台思考。', '#### 3. 效果\n延迟低。', '### 五、空的'], takeaway: '' };
+  assert.equal(tidyStructure(s), 5);
+  assert.deepEqual(s.paragraphs, ['### 一、甲方案\n' + long, '### 二、乙方案\n边听边想。', '#### 1. 做法\n后台思考。', '#### 2. 效果\n延迟低。']);
+  const fine = { paragraphs: ['### 一、甲\n内容。', '### 二、乙\n内容。', '```\n### 三\n```'], takeaway: '' };
+  assert.equal(tidyStructure(fine), 0);
+  const only = { paragraphs: ['### 只有标题'], takeaway: '' };
+  tidyStructure(only);
+  assert.deepEqual(only.paragraphs, ['### 只有标题'], '不删空');
+});
+
+it('讲座怎么分场的清单不算必讲；说有三句话只引出一句要报', () => {
+  const list = (title: string, items: string[]) => ({ id: 1, title, items });
+  assert.ok(isArrangement(list('系列的四场讲座', ['甲', '乙']), '讲座', []));
+  assert.ok(isArrangement(list('四个部分', ['思考之谜', '双流之争']), undefined, ['第三场叫思考之谜', '第四场叫双流之争']));
+  assert.ok(!isArrangement(list('五篇论文', ['双流模型', '后台思考']), '讲座', ['第三场改名']));
+  const three = (...rest: string[]) => orderProblems({ paragraphs: ['客户说得很清楚，有三句话特别值得记住。', ...rest], takeaway: '' }, 0);
+  assert.match(three('「先想后说。」')[0].need, /只引出 1 句/);
+  assert.equal(three('「先想后说。」「边想边说。」「说完再想。」').length, 0);
+});
+
+it('编号的小节标题和总起句不当成图里的项目；书稿式说法和整理口吻能找出来', () => {
+  assert.deepEqual(figureItems(['### 一、起点\n先听完整个问题再开始思考。\n### 二、转折\n把思考放到后台去进行。']), []);
+  assert.deepEqual(figureItems(['- **快速系统**：它分为以下几个部分来理解。\n- **慢速系统**：把思考放到后台去进行。']), []);
+  assert.equal(voiced('第6章已经讲过这个区别。讨论中一直强调延迟。原文所倾向的是后者。资料对这个问题没有定论。普通的一句。').length, 4);
+  assert.equal(parseVoice({ edits: [{ n: 1, new: '这个区别在于延迟。' }] }, ['第6章已经讲过，这个区别在于延迟。']).get(0), '这个区别在于延迟。');
+  assert.equal(dropBackrefs('第6章已经讲过，延迟有两个来源。'), '延迟有两个来源。');
 });
 
 it('核对时按句子去找用词最接近的原文', () => {

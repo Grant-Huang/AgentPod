@@ -44,6 +44,14 @@ export function orderProblems(section: Section, chapter: number): Shortfall[] {
     const prior = section.paragraphs[k - 1] ?? '';
     if (/^\s*(?:这|上面这|前面这)(?:一)?(?:句话|句|段话)(?!话?说)/.test(p) && (!prior.trim() || /^\s*#{1,6}\s[^\n]*$/.test(prior) || !/[「“"『]|^\s*>/m.test(prior)))
       broken(p.match(/[^。！？\n]+[。！？]?/)?.[0] ?? p, '前面没有它所指的那句话，改成直接说出内容');
+    // “有三句话值得记住”，后面实际引出的不够数
+    const lead = /[^。！？\n]*有([两三四五六七八九]|[2-9])句(?:话|原话)[^。！？\n]*[。！？：:]?/.exec(p);
+    if (lead) {
+      const rest = [p.slice(lead.index + lead[0].length)];
+      for (let j = k + 1; j < section.paragraphs.length && !/^\s*#{1,6}\s/.test(section.paragraphs[j]); j++) rest.push(section.paragraphs[j]);
+      const said = rest.join('\n').match(/「[^」]+」|“[^”]+”|^\s*>/gm)?.length ?? 0;
+      if (said && said < toNumber(lead[1])) broken(lead[0], '说有 ' + lead[1] + ' 句话，后面只引出 ' + said + ' 句，按实际数量改');
+    }
   });
   let last = 0;
   let before = '';
@@ -106,7 +114,7 @@ export function linesAbout(docs: UploadedDocumentContext[], names: string[], eac
 export function repairRequest(n: number, heading: string, section: Section, gaps: Shortfall[], source: string, rejected: string[] = []) {
   return '改写第 ' + n + ' 章「' + heading + '」没讲全或断开的地方。返回单个 JSON 对象 {"blocks":[{"from":3,"to":5,"text":"改写后的完整小节"}],"takeaway":""}。\n' +
     'from、to 是稿件里方括号中的段落编号（含两端），text 整体替换这几段，所以要写成读得通的完整小节：原有的事实、数字、限定和小标题照样保留，把缺的内容补在合适的位置，引出语、序号和承接重新理顺。范围取能解决问题的最小一节，几处问题挨着的合成一节，各节不重叠。\n' +
-    '缺项逐项补：说清它是什么、怎么做、说明了什么，与已讲各项的详略相当。字数不够的，展开依据里还没讲到的论据、机制、例子和限定，写够所差的字数，不重复稿件已有的话。前面章节讲过的，压缩成一句承接，直接写本章的新内容。对读者没用的，换成本章该讲的内容，没有内容可换就去掉（把它和相邻段落合成一节来写）；没看过资料看不懂的，补上一句交代或换成读得懂的说法；没回答读者问题的，用依据直接回答。依据里确实没有的，不要编，把“有几项”那句话改成与实际讲到的一致；依据里没有解释的名称，换成不用这个名称的说法。章末结论有问题时把改好的写进 takeaway，没有问题就留空。\n' +
+    '缺项逐项补：说清它是什么、怎么做、说明了什么，与已讲各项的详略相当。字数不够的，展开依据里还没讲到的论据、机制、例子和限定，写够所差的字数，不重复稿件已有的话。前面章节讲过的，压缩成一句承接，直接写本章的新内容。对读者没用的，把它所在的整段一起检查，同类的话都处理，换成本章该讲的内容，没有内容可换就去掉（把它和相邻段落合成一节来写）；没看过资料看不懂的，补上一句交代或换成读得懂的说法；没回答读者问题的，用依据直接回答。依据里确实没有的，不要编，把“有几项”那句话改成与实际讲到的一致；依据里没有解释的名称，换成不用这个名称的说法。章末结论有问题时把改好的写进 takeaway，没有问题就留空。\n' +
     '只写依据里有的事实，保留限定词，每句事实在句末标出依据所在行，写成 {L5}；不写“资料没有提供”“原文提到”这类交代写作过程的话。引用文字用「」，不要用英文双引号。\n要处理的问题\n' +
     gaps.map((g, k) => '[' + (k + 1) + '] ' + gapNote(g) + (g.names.length ? '（名称：' + g.names.join('、') + '）' : '')).join('\n') +
     (rejected.length ? '\n上次写的这些句子在依据里找不到，去掉或改成依据里的说法，并理顺上下文：\n' + rejected.map((x) => '- ' + x).join('\n') : '') +
@@ -170,7 +178,8 @@ export function figureItems(paragraphs: string[], groups: string[][] = []): stri
   const explains = (s: string, name: string) => {
     const rest = s.split(name).join('').replace(/（[^）]*）|\([^)]*\)|《》|「」|“”/g, '').replace(/第[一二三四五六七八九十\d]+(?:个|种|类|项|点|篇|步|层|条)|\d+年?/g, '')
       .split(/[，。；：、,;:]/).filter((x) => !/参与|合著|作者|署名|撰写|发表|出自|论文$|年份/.test(x)).join('');
-    return normalizeQuote(rest).length >= 6;
+    // “它分为以下几块”是总起句，没有说明这一项
+    return normalizeQuote(rest).length >= 6 && !/以下|下面|分为|如下|有(?:[两三四五六七八九]|\d+)(?:个|种|类|项|层|块|步|篇)/.test(s);
   };
   const item = (name: string, text: string) => {
     // “第一篇：”这类序号不是名称
@@ -213,7 +222,9 @@ export function figureItems(paragraphs: string[], groups: string[][] = []): stri
   for (const depth of [3, 4, 5, 6, 7]) {
     let group: string[] = [];
     lines.forEach((l, i) => {
-      const at = level(l);
+      // 编了号的小节标题是文章的段落划分，不是可以并列画出来的项目；清单里点了名的除外
+      const section = /^(?:[（(]?[一二三四五六七八九十]+[）)]?[、.．]|[（(]?\d+[）)]?[、.．])/.test(bare(l).trim()) || /^\s*#{3,6}\s+[（(]?\d+[）)]?[、.．]/.test(l);
+      const at = section && !groups.some((g) => g.some((v) => normalizeQuote(l).includes(normalizeQuote(v)))) ? 0 : level(l);
       if (at && at < depth) { candidates.push(group); group = []; }
       if (at !== depth) return;
       const next = lines[i + 1];
