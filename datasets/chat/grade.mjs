@@ -1,5 +1,6 @@
 import JSZip from 'jszip';
 import ExcelJS from 'exceljs';
+import { qualityProblems } from './quality.mjs';
 const strip = (s) =>
   s
     .replace(/<style\b[^>]*>[\s\S]*?<\/style>|<script\b[^>]*>[\s\S]*?<\/script>|<!--[\s\S]*?-->/gi, '')
@@ -116,6 +117,8 @@ export function grade(x, events, artifact = '') {
       ) >= x.sections,
     );
   if (x.visual) check('visual', /<svg\b|<img\b|<canvas\b|<ol\b[^>]*>[\s\S]*?<li\b[\s\S]*?<li\b/i.test(body));
+  // 分篇长文按篇查字数、章数、配图和残留；同一类问题只记一次
+  if (x.quality) for (const name of new Set(qualityProblems(artifact, x.quality).map((p) => p.check))) failed.push('quality-' + name);
   const urls = new Set(
     of('sources')
       .flatMap((e) => e.items.map((i) => i.url))

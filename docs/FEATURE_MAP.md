@@ -55,6 +55,8 @@
 
 **长文档交付**　[路由、预算与断点](DIRECT_FIRST_ARCHITECTURE.md) 涉及 `server/exec/documentPlan.ts`、`server/harness.ts`、`server/exec/piRunner.ts`、`server/exec/tasks.ts` 和 `src/shared/executionLimits.ts`。测试见 `tests/long-delivery.test.ts`、`tests/chat-stream-reducer.test.ts`。Native 与 Pi 使用本地模拟模型，未做真实供应商验收。
 
+**分篇长文成品质量评分**　见 `datasets/chat/quality.mjs`，经 `datasets/chat/grade.mjs` 接入 `nexus-lectures-split`；只看交付的 HTML，判断逻辑与写作流程独立。用法与合并门槛见 [普通会话集成测试要求](CHAT_DEPLOYMENT_TESTS.md)。测试见 `tests/chat-quality.test.ts`。审核模型已用 glm-5.4 低档对真实成品实跑。
+
 **世界接入（#202–#205）**：AgentPod 的 World Client / Registry 只消费协议。范围与来源按读取传递，桌面宿主展示范围并在来源变化后重建页面，试算报告固定证据。见 `src/shared/worldEvidence.ts`、`server/world/registry.ts`、`server/world/snapshotLedger.ts`。假服务回归在 `tests/world-tools.test.ts`、`tests/world-query-registry.test.ts`、`tests/world-narrow.test.ts`、`tests/scenario-snapshot-contract.test.ts`。另用 MOM-MCP `ad46c98` 的本地预热数据验证了实际来源范围、时间基和缺域拒绝，并用 Chromium 验证了假来源 A → B 的桌面重新读取。员工隔离仍属[后续阶段](AUTH.md)。
 
 
