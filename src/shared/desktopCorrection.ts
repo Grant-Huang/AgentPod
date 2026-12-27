@@ -89,7 +89,8 @@ export function samePlanningShape(a: SpecShape, b: SpecShape): boolean {
   return JSON.stringify(strip(a)) === JSON.stringify(strip(b));
 }
 
-/** 最多列 64 个字段名（与试读摘要的上限一致），每个最多 80 字。截得更短会丢掉排在后面的字段，规划就会误判来源没有 */
+/** 最多列 64 个字段名（与 businessFields 的收集上限一致），每个最多 80 字。以前只给 24 个，按字母排在后面的
+ * layers.operation 被截掉，规划就以为来源没有工序分层，把“按工序”换成了“按设备”（#271 第 3 项） */
 const FEEDBACK_FIELD_LIMIT = 64;
 const FEEDBACK_FIELD_CHARS = 80;
 
@@ -146,6 +147,18 @@ export function buildDesignFeedback(
   };
 }
 
+/** 反馈是必带内容，不会被裁剪；太长会让整轮设计因超出模型预算而发不出去 */
+const FEEDBACK_MAX_BYTES = 8000;
+/** 先按完整字段清单生成；超过上限就逐级减少每个接口的字段数，最少留 24 个 */
+export function fitFeedback(render: (fieldLimit: number) => string): string {
+  let text = '';
+  for (const limit of [FEEDBACK_FIELD_LIMIT, 48, 36, 24]) {
+    text = render(limit);
+    if (new TextEncoder().encode(text).length <= FEEDBACK_MAX_BYTES) break;
+  }
+  return text;
+}
+
 export function formatDesignFeedback(feedback: DesignCorrectionFeedback): string {
   const readOk = feedback.interfaces.filter((item) => item.readOk).map((item) => item.worldId + '/' + item.operationId);
   const failed = feedback.blocks.filter((block) => !block.ok);
@@ -155,12 +168,18 @@ export function formatDesignFeedback(feedback: DesignCorrectionFeedback): string
     readOk.length ? '试读成功：' + readOk.join('、') : '本轮没有试读成功的接口。',
     failed.length ? '未通过的区块：' + failed.map((b) => b.id + ' ' + (b.reason ?? b.state)).join('；') : '已声明区块均通过路径和类型核验。',
     // 字段清单每个接口只写一次：区块按接口查即可，重复写会占满模型的输入预算。
-    // 试读失败的接口没有已读字段，才带卡片声明的字段（能力卡片里只列前 12 个）
-    JSON.stringify({
+    // 卡片声明了但试读没读到的字段（例如样本里恰好为空）单独列出，能力卡片里只列前 12 个；区块原因不在 blockers 里重复
+    fitFeedback((limit) => JSON.stringify({
       ...feedback,
-      interfaces: feedback.interfaces.map(({ cardFields, cardDeclared: _declared, ...rest }) => (rest.readOk ? rest : { ...rest, cardFields })),
+      interfaces: feedback.interfaces.map(({ cardFields, cardDeclared: _declared, readFields, undeclaredRead, ...rest }) => ({
+        ...rest,
+        readFields: readFields.slice(0, limit),
+        undeclaredRead: undeclaredRead.slice(0, limit),
+        declaredNotRead: cardFields.filter((f) => !readFields.includes(f)).slice(0, limit),
+      })),
       blocks: feedback.blocks.map(({ readFields: _read, ...rest }) => rest),
-    }),
+      blockers: feedback.blockers.filter((b) => !feedback.blocks.some((x) => x.reason && b.endsWith(x.reason))),
+    })),
   ].join('\n');
 }
 

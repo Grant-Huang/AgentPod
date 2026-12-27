@@ -492,6 +492,17 @@ describe('必需区块：范围核对、证据与固化路由', () => {
     const spec = normalizeSpec({ ...raw, scopeNotes: [old, ...own], bindings: [...raw.bindings, { worldId: 'mes', operationId: 'mes.planning.read_yield', reason: 'r' }] }, worlds);
     const first = await reviewDesktopScope(spec, worlds, reg);
     assert.equal(spec.scopeNotes?.length, 9, '生成的提示不挤掉已有的 8 条说明');
+    // 下一轮模型照抄全部 9 条，也不能因此被拦
+    const next = await runDesignTurn({
+      reg, spec, specRevision: 1, endpoint: { provider: 'local', modelId: 'qwen3.8-9b', thinking: 'off' }, messages: [{ role: 'user', text: '标题改短' }],
+      invokeModel: async (req) => {
+        if (req.systemInstruction?.startsWith('你只做一件事')) return { text: '{"answers":[],"intents":[]}', toolCalls: [] };
+        let targets: string[] | undefined;
+        try { targets = JSON.parse(req.messages[0].text!).targets; } catch { /* 规划调用的输入不是 JSON */ }
+        return { text: JSON.stringify(targets ? { verdicts: targets.map(() => 'ok'), notes: [] } : { spec: { ...spec, dataGaps: spec.scopeNotes } }), toolCalls: [] };
+      },
+    });
+    assert.equal(next.readiness.state, 'ready', next.readiness.blockers.join('|'));
     await assertSpecReady({ ...spec, reviewId: first.scope, acceptedScopeNotes: true }, reg);
   });
 

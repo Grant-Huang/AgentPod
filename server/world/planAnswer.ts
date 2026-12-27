@@ -23,22 +23,23 @@ const PLANT_TERMS = /(产线|生产线|班次|班组|工位|工段|工序|节拍
 /** 工厂指标：上传的表格和文档里也常有，所以已有附件时不能单凭它去查外部系统 */
 const PLANT_METRICS = /不良(?:数(?!据)|件|率|品(?![牌行]))|(?:产量|产出|生产)(?:计划)?的?达成/;
 /** 口语说法：“上一班”“当班”“我们工厂”。日常话里也常见（上一班火车、当班长），所以要与下面的产出类词同现才算 */
-const PLANT_SPOKEN = /(?:上一个?|上个|当)班(?![级车机飞长])|(?:我们|咱们|(?<!日)本)的?(?:工厂|厂)(?![商家牌])/;
-const PLANT_OUTPUT = /产量|产出|达成|不良|合格|报废|返工|交付|多少件|几件|完工|计划量/;
+const PLANT_SPOKEN = /(?:上一个?|上个|当)班(?![级车机飞长])|(?:我们|咱们|(?<!日)本)的?(?:工厂|厂)(?![商家牌长房区])/;
+const PLANT_OUTPUT = /产量|产出|达成(?!共识|协议|一致|合作)|不良|合格|报废|返工|交付|多少件|几件|完工|计划量/;
 /** 具体到某个对象：形如 LINE-A / WA-VMC-A 的编号、ISO 日期、带量词的数量（115 件） */
 const CONCRETE_ENTITY = /\b[A-Z][A-Z0-9]*(?:[-_][A-Z0-9]+)+\b|\d{4}-\d{2}-\d{2}|\d+\s*(?:件|台|个|套|人|pcs)/i;
 /** 纯概念解释的开头（"什么是节拍时间"）：没有具体对象时不强制查世界 */
 const EXPLAIN_LEAD = /^(请)?(解释|什么是|为什么|怎么理解|如何理解|简述|概括|翻译|润色)/;
 
 /** 只处理文字本身的请求 */
-const TEXT_ONLY_LEAD = /^(请|帮我)*(把.{0,40})?(翻译|润色|改写|概括)/;
+const TEXT_ONLY = /^(?:请|帮忙|帮我|麻烦|你)*(?:把.{0,40}?)?(?:翻译|润色|改写|概括)|(?:英文|英语|日文|日语)怎么说/;
 /** 银行业也说“不良率” */
 const FINANCE = /银行|贷款|信贷|资产质量|不良资产/;
 
 /** hasFiles：本轮已有上传的表格或文档，指标词多半在问附件 */
 export function asksAboutPlantEntities(text: string, hasFiles = false): boolean {
-  // “为什么上一班产量没达成”问的是具体班次，不是概念解释；翻译、润色只处理给出的文字
-  if (PLANT_SPOKEN.test(text) && PLANT_OUTPUT.test(text) && !TEXT_ONLY_LEAD.test(text)) return true;
+  if (TEXT_ONLY.test(text) && !CONCRETE_ENTITY.test(text)) return false;
+  // “为什么上一班产量没达成”问的是具体班次，不是概念解释
+  if (PLANT_SPOKEN.test(text) && PLANT_OUTPUT.test(text)) return true;
   if (!PLANT_TERMS.test(text) && !(!hasFiles && PLANT_METRICS.test(text) && !FINANCE.test(text))) return false;
   const concrete = CONCRETE_ENTITY.test(text);
   return concrete || !EXPLAIN_LEAD.test(text);

@@ -39,7 +39,7 @@ import type { ChatTraceItem, ModelEndpointConfig, ModelTokenRecord, TokenUsage }
 import { describeBlockChart, layoutBlocks, missingBlockPlaceholders, normalizeBlocks, type DesktopRequiredBlock } from '../src/shared/desktopBlocks.ts';
 import {
   buildDesignFeedback,
-  formatDesignFeedback,
+  fitFeedback, formatDesignFeedback,
   isShrinkInstruction,
   normalizationLoss,
   planningNotesOf,
@@ -914,20 +914,17 @@ function feedbackDigest(...parts: unknown[]) {
   return createHmac('sha256', feedbackKey).update(JSON.stringify(parts)).digest('hex');
 }
 
-/**
- * 回给下一轮规划的试读字段，上限与 businessFields 的收集上限一致。以前只给前 24 个，按字母排在后面的
- * layers.operation 被截掉，规划就以为来源没有工序分层，把“按工序”换成了“按设备”（#271 第 3 项）。
- */
-const FEEDBACK_FIELDS = 64;
 /** 失败原因末尾附着可用列名（内核把读错的列名收在约 120 字、可用列名收在 240 字内），截断会给出残缺列名让模型照抄 */
 const FEEDBACK_REASON_CHARS = 640;
 function planningDetails(readiness: SpecReadiness) {
-  return JSON.stringify({
+  // 区块的失败原因已在 blocks 里，不在 blockers 里重复
+  const reasons = (readiness.blocks ?? []).flatMap(b => b.reason ? [b.reason] : []);
+  return fitFeedback(limit => JSON.stringify({
     reads: readiness.checks?.map(({worldId, operationId, fields}) =>
-      ({worldId, operationId, fields: fields.slice(0, FEEDBACK_FIELDS).map(f => f.slice(0, 80))})),
+      ({worldId, operationId, fields: fields.slice(0, limit).map(f => f.slice(0, 80))})),
     blocks: readiness.blocks?.map(({id, ok, state, reason}) => ({id, ok, state, reason: reason?.slice(0, FEEDBACK_REASON_CHARS)})),
-    blockers: readiness.blockers.slice(0, 12).map(b => b.slice(0, FEEDBACK_REASON_CHARS)),
-  });
+    blockers: readiness.blockers.filter(b => !reasons.some(r => b.endsWith(r))).slice(0, 12).map(b => b.slice(0, FEEDBACK_REASON_CHARS)),
+  }));
 }
 
 export interface DesignTurnResult {
@@ -1151,8 +1148,10 @@ export async function runDesignTurn(params: DesignTurnParams): Promise<DesignTur
     }
     // 仅规划模型的自由文本可成为疑点。服务端归一化新增的缺口仍全部硬阻断。
     const plan = parsed?.spec as Record<string, unknown> | undefined;
-    const spec = normalizeSpec({ ...plan, decisions: undefined, pendingChoices: undefined, scopeNotes: plan?.dataGaps, dataGaps: [] }, allWorlds);
-    if (plan?.dataGaps != null && (!Array.isArray(plan.dataGaps) || plan.dataGaps.length > SPEC_LIMITS.items || plan.dataGaps.length !== (spec.scopeNotes?.length ?? 0))) {
+    // 模型会照抄规格里由服务端生成的提示，先去掉，不占名额；核对时按当前接口重新生成
+    const gaps = Array.isArray(plan?.dataGaps) ? plan.dataGaps.filter((g) => typeof g !== 'string' || !UNCOVERED_NOTE.test(g.trim())) : plan?.dataGaps;
+    const spec = normalizeSpec({ ...plan, decisions: undefined, pendingChoices: undefined, scopeNotes: gaps, dataGaps: [] }, allWorlds);
+    if (gaps != null && (!Array.isArray(gaps) || gaps.length > SPEC_LIMITS.items || gaps.length !== (spec.scopeNotes?.length ?? 0))) {
       spec.dataGaps.push('规划缺口格式不完整，请重新核对');
     }
     if (JSON.stringify(spec) === JSON.stringify(emptySpec())) {

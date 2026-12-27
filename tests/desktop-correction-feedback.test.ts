@@ -440,6 +440,8 @@ describe('#293 规划纠错反馈', () => {
     assert.equal(clipped.blocks[0]?.readFields.length, 64);
     const unread = { ...clipped, interfaces: clipped.interfaces.map((x) => ({ ...x, readOk: false, readFields: [], undeclaredRead: [] })) };
     assert.match(formatDesignFeedback(unread), /"field_63_/, '试读失败时仍给出卡片声明的字段');
+    const wide = { ...clipped, interfaces: Array.from({ length: 4 }, () => clipped.interfaces[0]!) };
+    assert.ok(Buffer.byteLength(formatDesignFeedback(wide)) < 24_000 && !formatDesignFeedback(wide).includes('field_40_'), '太长时减少字段数');
     const text = formatDesignFeedback(clipped);
     assert.equal(text.split('"field_3_').length - 1, 1, '同一字段清单只写一次，不占满输入预算');
   });
