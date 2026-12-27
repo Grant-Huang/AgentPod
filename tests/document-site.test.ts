@@ -272,3 +272,29 @@ it('通读缺页时在分派模型前报告缺口，不会产出伪完整报告'
   assert.ok(output.includes(root.href+'/b'));
   assert.doesNotMatch(output,/100%/);
 });
+
+it('Sphinx 导航用于发现链接，正文保留 main 内所有文章', async t => {
+  t.mock.method(siteServices, 'read', async (url: URL) => {
+    if (url.href === root.href) return '<html><body><div><a href="next">导航</a></div>' +
+      '<div role="main"><article>第一部分</article><article>第二部分</article></div><div>页脚</div></body></html>';
+    return url.pathname.endsWith('/next') ? content : '';
+  });
+  const result = await sitePages('sphinx', root, '通读全文', settings);
+  assert.equal(result?.total, 2);
+  assert.equal(result?.complete, true);
+  assert.match(result.docs[0].text, /第一部分[\s\S]*第二部分/);
+  assert.doesNotMatch(result.docs[0].text, /导航|页脚/);
+});
+
+it('写作补读跨块续到同页句末，保留限定条件和准确行号', async t => {
+  const { chapterReading } = await import('../server/exec/chapterReading.ts');
+  const { readBlocks } = await import('../server/exec/sourceFidelity.ts');
+  t.mock.method(siteServices, 'read', async (url: URL) => url.pathname.endsWith('llms.txt') ?
+    '[Types](/docs/types)' : 'x'.repeat(610) + '\nBaseException is the parent of\nException, with specific exclusions.\nUnrelated.');
+  const result = await sitePages('sentence', root, 'BaseException', settings);
+  const docs = getDocumentContexts(result!.docs.map(d => d.docId!));
+  const text = chapterReading(docs, readBlocks(docs), 'BaseException').supplement('BaseException');
+  assert.match(text, /L1-3 /);
+  assert.match(text, /parent of\nException, with specific exclusions\./);
+  assert.doesNotMatch(text, /Unrelated/);
+});

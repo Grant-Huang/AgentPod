@@ -102,7 +102,10 @@ export function htmlPage(html: string) {
     'template',
   ]))
     DomUtils.removeElement(node);
-  const body = tags(['article'])[0] ?? tags(['main'])[0] ?? tags(['body'])[0] ?? tree;
+  // Sphinx 等生成器用 div[role=main] 标记正文，链接发现仍覆盖导航栏。
+  const main = DomUtils.findOne(e => e.name === 'main' || e.attribs.role === 'main', tree.children);
+  const articles = tags(['article']);
+  const body = main ?? (articles.length === 1 ? articles[0] : undefined) ?? tags(['body'])[0] ?? tree;
   for (const node of tags(['h1','h2','h3','h4','h5','h6'])) {
     DomUtils.prepend(node, parseDocument('\n' + '#'.repeat(Number(node.name[1])) + ' ').children[0]);
   }

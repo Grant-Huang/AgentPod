@@ -329,3 +329,25 @@ describe('附件混合检索', () => {
     assert.equal(search('第3页').length, 0);
   });
 });
+
+it('小模型重复翻当前目录时按相关性补读，重试只接受本批原文段号', async () => {
+  const { partition, review } = await import('../server/harness/reading.ts');
+  const parts = partition([await ingest('甲'.repeat(12000) + '前'.repeat(160) + 'zip pairs sequences', 'loop.txt')], 12000);
+  for (const decision of [{ catalog: '1' }, { read: '2' }, { read: 999 }]) {
+    const actions = [decision, { summary: '错误', quote: '改写' }, { segment: '2', summary: '配对' }, { done: true }];
+    const result = await review(parts, false, async () => JSON.stringify(actions.shift()), 12000, undefined, 'zip');
+    assert.equal(result.progress, '已审阅 1/2 批');
+    assert.equal(result.failure, '');
+    assert.match(result.notes, /"quote":"zip pairs sequences"/);
+    assert.doesNotMatch(result.notes, /改写/);
+    assert.equal(result.missing[0].id, 1);
+  }
+});
+
+it('选中正确批次但摘录偏题时同时回填问题命中的原文', async () => {
+  const { partition, review } = await import('../server/harness/reading.ts');
+  const parts = partition([await ingest('不相关示例' + '甲'.repeat(2000) + 'zip pairs sequences', 'topic.txt')], 5000);
+  const actions = [{ read: 1 }, { summary: '其他', quote: '不相关示例' }];
+  const result = await review(parts, false, async () => JSON.stringify(actions.shift()), 5000, undefined, 'zip');
+  assert.match(result.notes, /问题相关原文：[\s\S]*zip pairs sequences/);
+});
