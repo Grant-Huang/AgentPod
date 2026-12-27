@@ -222,6 +222,12 @@ export class TaskManager {
       : isActiveState(last.state) ? undefined : pageFinal(last, getDocumentContexts(input?.docIds ?? []));
   }
 
+  latestVideo(conversationId: string, isolated: boolean) {
+    const last = this.list({ conversationId })[0];
+    const input = last && this.inputs.get(last.taskId);
+    if (input && (input.enterpriseAssets === 'none') === isolated) return input.videoDocId;
+  }
+
   findByMessage(conversationId: string, messageId: string): TaskRecord | undefined {
     const id = this.idem.get(`${conversationId}:${messageId}`);
     return id ? this.tasks.get(id) : undefined;

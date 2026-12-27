@@ -32,6 +32,7 @@ export interface HarnessParams {
   queryLog?: QueryRecord[];
   workbookId?: string;
   docIds?: string[];
+  videoDocId?: string;
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;

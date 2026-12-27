@@ -1,5 +1,6 @@
 # AgentPod 功能地图（Feature Map）
 
+**YouTube 会话素材**　见 server/exec/youtube.ts 和 server/exec/orchestrator.ts。Native 与 Pi 共用字幕文档，回归见 tests/youtube.test.ts，真实外网待验收。
 **MOM 联合读取**　分页失效、价值流阶段数组和可省略阶段字段见 [World 协议](WORLD_PROTOCOL.md)，回归见 `tests/world-mom.test.ts`。
 **实验评测契约**　[设计与实施](AB_EVALUATION.md) · `src/shared/evaluation.ts`、`src/components/compare/EvaluationPlan.tsx`、`server/evaluation.ts`、`server/judge.ts`，模拟回归 `tests/evaluation.test.ts`，真实模型待校准。
 

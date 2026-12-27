@@ -1,3 +1,5 @@
+import { isTavilyConfigured } from '../gateway.ts';
+import { videoSource, youtubeId } from './youtube.ts';
 import type { QueryRecord } from './queryReuse.ts';
 import { chapterBudget, estimateWriting, FILE_FORMAT, FORMAT_NAME, formatsIn, type FileFormat, writingPlan } from './documentPlan.ts';
 import { desktopDeviceList } from '../desktopDeviceList.ts';
@@ -197,7 +199,8 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
   const { conversationId, messageId, emit } = p;
   // “换主线：……”接回上一次写作提问，路由和预算才能按写作任务处理
   const isolated = p.enterpriseAssets === 'none';
-  const onFinal = followFinal(p);
+  const video = youtubeId(p.prompt);
+  const onFinal: FinalFollowUp = video ? { prompt: p.prompt } : followFinal(p);
   const prompt = onFinal.prompt;
   const rawHistory = historyForEnterpriseScope(p.history, isolated ? 'none' : 'auto');
   const docIds = isolated ? [] : [...(p.docIds || []), ...(onFinal.docId ? [onFinal.docId] : [])];
@@ -222,7 +225,31 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       emit(doneEvent(p.settings, undefined, 0));
       return;
     }
-    if (await desktopDeviceList(p)) return;
+    let videoDocId: string | undefined;
+    if (video) {
+      emit({ type: 'step', phase: 'route', step: 0, maxSteps: 0, status: '正在获取 YouTube 字幕，无法读取时将搜索公开资料' });
+      const source = await videoSource(video, p.settings, p.clientSignal);
+      p.clientSignal?.throwIfAborted();
+      if (!source) {
+        emit({ type: 'text_delta', delta: '未能获取 YouTube 字幕。' +
+          (isTavilyConfigured() ? '未能通过 Tavily 获取可核实的替代资料。' : '当前未配置 Tavily，无法搜索替代资料。') +
+          '请上传字幕文件或提供文字稿。' });
+        emit(doneEvent(p.settings, undefined, 0));
+        return;
+      }
+      videoDocId = createManualDocumentContext(source.name, source.content).docId;
+      emit({ type: 'text_delta', delta: source.notice + '\n\n' });
+    } else if (!onFinal.input && !docIds.length && !p.workbookId && !p.comparison &&
+        /视频|字幕|刚才|上述|继续|基于|整理|生成|制作|写成|改成|总结|翻译|ppt|video|transcript|summari[sz]e/i.test(prompt)) {
+      videoDocId = taskManager.latestVideo(conversationId, isolated);
+    }
+    if (videoDocId && !getDocumentContexts([videoDocId]).length) {
+      emit({ type: 'text_delta', delta: '之前的视频素材已失效，请重新发送 YouTube 链接或上传文字稿。' });
+      emit(doneEvent(p.settings, undefined, 0));
+      return;
+    }
+    if (videoDocId) docIds.push(videoDocId);
+    if (!videoDocId && await desktopDeviceList(p)) return;
 
     // ── 追问合并重做：停掉旧任务（已结束的无操作），收集可复用的产出 ──
     let previous = '';
@@ -287,6 +314,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
 
     if (strategy === 'pi') {
       routed = { target: 'pi', reason: '按配置直接交由 Pi Agent 处理（跳过 Direct 与 Native）', source: 'heuristic', ruleId: 'complex' };
+      initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
+    } else if (videoDocId) {
+      routed = { target: 'native', reason: '读取 YouTube 会话素材', source: 'heuristic', ruleId: 'document' };
       initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
     } else if (onFinal.exportAs) {
       routed = { target: 'native', reason: onFinal.editing ? '在上一份定稿上局部修改' : '沿用上一份定稿，只换格式', source: 'heuristic', ruleId: 'document' };
@@ -471,6 +501,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       directUsage,
       workbookId: isolated ? undefined : p.workbookId,
       docIds,
+      videoDocId,
       prompt,
       history,
       settings: inputSettings,
