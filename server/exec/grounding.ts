@@ -21,11 +21,14 @@ const str = (v: unknown, max: number) => (typeof v === 'string' ? v.trim().slice
 
 /** 每条要点能支撑的正文字数：原文越详细能展开得越多，但不超过这个范围 */
 const CARD_WORDS = [80, 600] as const;
-/** 按资料的详细程度估算每条要点能写多少字；外文资料同样的字符数包含的内容少得多 */
-export function wordsPerCard(docs: UploadedDocumentContext[], cards: number): number {
+/**
+ * 按资料的详细程度估算每条要点能写多少字；外文资料同样的字符数包含的内容少得多。
+ * cards 只算分到各章的要点，没用到的不占名额；firm 表示用户写明“不少于”多少字，允许讲得更细
+ */
+export function wordsPerCard(docs: UploadedDocumentContext[], cards: number, firm = false): number {
   const all = docs.map((d) => d.fullText).join('\n');
   const chinese = (all.match(/[\u4e00-\u9fa5]/g) ?? []).length / Math.max(1, all.length);
-  const each = (all.length * (chinese > 0.2 ? 0.5 : 0.25)) / Math.max(1, cards);
+  const each = (all.length * (chinese > 0.2 ? 0.5 : 0.25) * (firm ? 1.6 : 1)) / Math.max(1, cards);
   return Math.round(Math.max(CARD_WORDS[0], Math.min(CARD_WORDS[1], each)));
 }
 
@@ -182,8 +185,11 @@ export function sentenceRequest(units: Unit[], whole: boolean, notes = '') {
     units.map((u) => '[' + u.n + '] ' + u.text).join('\n') + '\n';
 }
 
-/** 交代“给我的段落里没有”这类写作过程的话：模型只看到部分原文，读者看不懂，说的也常常不对 */
-const PROCESS = /(?:给出|所给|给定)的?(?:段落|片段|引文)|(?:段落|片段|引文)[里中](?:并?未|没有?)(?:提及|提到|说明|写明|给出)/;
+/**
+ * 交代写作过程的话：模型只看到部分原文，读者看不懂“给出的段落”，“没有列出”也常常不对。
+ * 改句时在这里就拦下；写作时和定稿前的清理见 polish.ts
+ */
+export const PROCESS = /(?:给出|提供|给定)的?(?:段落|片段|引文)|所给(?:的)?(?:段落|片段|引文|依据|原文|材料|资料)|此处列全|不做补全|(?:段落|片段|引文|原文|依据[中里]|材料[中里])(?:中|里)?并?(?:未|没有?)(?:完整|逐一|全部)?(?:提及|提到|说明|写明|列出|列全|给出)/;
 
 /** 改写后的句子漏了来源标注时，沿用原句的 */
 const keepCitations = (old: string, next: string) => {
@@ -285,9 +291,7 @@ export function applySentences(section: Section, units: Unit[], verdicts: Verdic
       // 数字留给交付前的回查统一列出
       continue;
     }
-    // 写作模型自己写进来的过程说明，不论核对结果如何都不留
-    if (PROCESS.test(u.text) && !(v?.kind === 'wrong' && v.next)) drop();
-    else if (!v) result.doubts.push('没能核对依据：「' + u.text + '」');
+    if (!v) result.doubts.push('没能核对依据：「' + u.text + '」');
     else if (v.kind === 'none') {
       if (whole) drop();
       else result.doubts.push('没有找到依据：「' + u.text + '」');

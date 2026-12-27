@@ -3,6 +3,7 @@
  * 模型只提建议，能不能改由这里的代码把关：缝合只动章首章尾各一段，去水只删不加。
  */
 import { countEffectiveWords } from '../dagEngine.ts';
+import { PROCESS } from './grounding.ts';
 import type { OutlineContract } from './outlineContract.ts';
 import { normalizeQuote, toNumber } from './sourceFidelity.ts';
 
@@ -214,6 +215,49 @@ export function stripNotes(s: string): { text: string; notes: string[] } {
   });
   return { text: out, notes };
 }
+
+const DANGLING = /怎么|如何|是否|多少|哪[些个种]|什么|谁|^[\s*+-]*(?:关于|对于|至于|虽然|尽管|如果|因为|由于)/;
+const SENTENCE = /[^。！？\n]+[。！？]?/g;
+/** 含写作过程用语的整句；资料原句里本来就这么说的不算 */
+export function processTalk(s: string, sources: string[]): string[] {
+  if (/^\s*(?:`{3,}|~{3,})/.test(s)) return [];
+  return (s.match(SENTENCE) ?? []).filter((x) => {
+    const hit = PROCESS.exec(x)?.[0];
+    return hit && !sources.some((t) => t.includes(hit));
+  });
+}
+/** 去掉写作过程用语：它是句子最后一个分句时只去掉这一分句，否则去掉整句。改动直接写回章节，返回被改的句子 */
+export function dropProcessTalk(section: Section, sources: string[]): string[] {
+  const found: string[] = [];
+  const clean = (s: string) => {
+    let out = s;
+    for (const x of processTalk(s, sources)) {
+      const cut = Math.max(x.lastIndexOf('，'), x.lastIndexOf('；'));
+      // 剩下的只是疑问或引子时不成句，一起去掉
+      const kept = cut >= 6 && !PROCESS.test(x.slice(0, cut)) && !DANGLING.test(x.slice(0, cut)) ? x.slice(0, cut) + '。' : '';
+      // 列表项整句去掉时，前面的符号一起去掉
+      out = out.replace(x, () => kept);
+      found.push(x.trim());
+    }
+    return out;
+  };
+  const paragraphs = section.paragraphs.map(clean).filter((x) => x.trim());
+  // 全章只剩这些话时不删，留给用户核对
+  if (!paragraphs.length) return [];
+  section.paragraphs = paragraphs;
+  section.takeaway = clean(section.takeaway);
+  return found;
+}
+
+const NUM = '(?:\\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])';
+const KIND = '\\s*(?:大类|种|类|层|项|步|条|个|篇|家|点)';
+const EACH = '(?:逐一|逐个|逐篇|逐项|依次|分别)';
+const TELL = '(?:说明|介绍|展开|讨论|分析|讲|看|梳理)';
+const PROMISE = new RegExp(NUM + KIND + '[^。！？\\n]{0,20}' + EACH + '[^。！？\\n]{0,4}' + TELL + '|' + EACH + '[^。！？\\n]{0,4}' + TELL + '[^。！？\\n]{0,8}' + NUM + KIND);
+/** “建议时长见各讲座末尾”：指向别处，那里却可能没写 */
+const POINTER = /见(?:各|每|下|后|前|上|第|本)[^。！？\n]{0,8}(?:末尾|结尾|开头|章|节|讲|文|表)/;
+/** “五篇逐一说明”“见各章末尾”这类许诺：后文删改过之后，实际讲到的可能不够数，指向的地方可能没有 */
+export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filter((x) => PROMISE.test(x) || POINTER.test(x)).map((x) => x.trim());
 
 /** 一章的全部文字：各段加结论 */
 export const bodyText = (s: Section): string => [...s.paragraphs, s.takeaway].join('\n');
