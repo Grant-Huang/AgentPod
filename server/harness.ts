@@ -199,7 +199,7 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     (settings.maxSteps || 4) >= 4 &&
     wantsDeviceList(prompt) && hasConfiguredWorlds() &&
     !shouldBypassSmallModelRouter(prompt, tables, docs, enabledSkills, history.length, skipDag);
-  const fullReview = docs.length > 0 && wantsFullReview(prompt) && !documentOutputs(prompt).length && !routeDrawing;
+  const fullReview = docs.length > 0 && (params.siteReview || wantsFullReview(prompt)) && !documentOutputs(prompt).length && !routeDrawing;
   const routeDecision: SmallModelRoutingResult = fullReview
     ? { workflow: 'document_qa', matchedSkillIds: ['doc-context-reader'], reason: '按顺序分批通读附件并校验覆盖率' }
     : routeDrawing
@@ -304,9 +304,17 @@ export async function runHarnessSession(params: HarnessParams): Promise<void> {
     return;
   }
 
+  if (params.siteReview && !docs.length) {
+    emit({ type: 'text_delta', delta: '网站正文已不可用，未完成通读。请刷新文档。' });
+    run.emitDone();
+    return;
+  }
+  if (params.siteReview && !await prepareReading(ctx, run, true)) return;
   if (await runChapterDelivery(ctx, run, { history, checkpoint, matchedSkills, skipDag, disabledSet })) return;
 
-  if (fullReview || (['document_qa', 'general_qa'].includes(routeDecision.workflow) && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000)) {
+  const canRead = ['document_qa', 'general_qa'].includes(routeDecision.workflow) ||
+    (routeDecision.workflow === 'artifact_creation' && docs.some(d => d.web));
+  if (!params.siteReview && (fullReview || (canRead && docs.reduce((n, d) => n + d.fullText.length, 0) > 14000))) {
     if (!await prepareReading(ctx, run, fullReview)) return;
   }
   if (['document_qa', 'general_qa'].includes(routeDecision.workflow)) await checkPages(ctx, run);

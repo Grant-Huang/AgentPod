@@ -120,7 +120,7 @@ export async function runChapterDelivery(
     const steps = await (small ? writeSmallChapters : writeChapters)({
       plan, prompt: asked, docs: [...docs, ...(materials?.docs ?? [])], sourceNotes: materials?.notes, settings, endpoint: run.baseEndpoint, emit, signal,
       stages: source && (small ? smallStages : stagesFromDag)(source.dag, settings, run.baseEndpoint), draft: checkpoint?.draft, save: params.saveDraft,
-      context: [params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
+      context: [ctx.reading?.slice(0, 1800), params.previous?.slice(0, 1500), cognitiveBlocks.stableHeader, cognitiveBlocks.dynamicMemoryBlock,
         enterpriseAssets === 'none' ? '' : params.rollingSummary,
         ...history.slice(-2).map(h=>h.content.slice(-500))].filter(Boolean).join('\n').slice(0,3000),
       feedback: params.feedback,

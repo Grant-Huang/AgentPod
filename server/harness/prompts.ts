@@ -174,7 +174,7 @@ export function buildDocumentsPrompt(
     return docs
       .map(
         (d) =>
-          `### 文档: ${d.fileName} (${d.fileType.toUpperCase()}, ${d.charCount}字)\n${d.fullText}`
+          `### 文档: ${d.fileName}${d.web ? ' 来源：' + d.web.url : ''} (${d.fileType.toUpperCase()}, ${d.charCount}字)\n${d.fullText}`
       )
       .join('\n\n---\n\n');
   }
@@ -190,7 +190,7 @@ export function buildDocumentsPrompt(
       const perDocBudget = Math.max(1500, Math.floor(budget / (docs.length - docIdx)));
       if (d.fullText.length <= perDocBudget) {
         budget -= d.fullText.length;
-        return `### 文档: ${d.fileName} (${d.fileType.toUpperCase()}, ${d.charCount}字)\n${d.fullText}`;
+        return `### 文档: ${d.fileName}${d.web ? ' 来源：' + d.web.url : ''} (${d.fileType.toUpperCase()}, ${d.charCount}字)\n${d.fullText}`;
       }
 
       const chunks = splitDocumentChunks(d.fullText, 850);
@@ -248,7 +248,7 @@ export function buildDocumentsPrompt(
       const outlineBlock = outline
         ? `\n#### 文档大纲（全部章节；〔正文未载入〕的章节只有标题，不得编造其内容）\n${outline}\n#### 已载入的正文片段\n`
         : '\n';
-      return `### 文档: ${d.fileName} (${d.fileType.toUpperCase()}, 全文${d.charCount}字, 按相关性提取 ${picked.length}/${chunks.length} 段)${outlineBlock}${body}`;
+      return `### 文档: ${d.fileName}${d.web ? ' 来源：' + d.web.url : ''} (${d.fileType.toUpperCase()}, 全文${d.charCount}字, 按相关性提取 ${picked.length}/${chunks.length} 段)${outlineBlock}${body}`;
     })
     .join('\n\n---\n\n');
 }

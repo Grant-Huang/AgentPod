@@ -1,3 +1,4 @@
+import { chapterReading } from '../chapterReading.ts';
 /**
  * 小模型写作流程的分章写作器。改自 server/exec/chapterWriter.ts，原文件不变；两者共用计划、大纲契约、引用、图示和导出模块。
  * 主要差别：写作和审核都看全部素材；按意见只改有问题的句子；预算不足时停审并交付；定稿与图示由代码逐项核对。
@@ -24,7 +25,7 @@ import { buildManifest } from '../evidenceManifest.ts';
 import { recheckEvidence } from '../evidencePack.ts';
 import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure } from '../chapterFigure.ts';
 import {
-  MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
+  SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
   promptRounds, readBlocks, READ_BLOCK_CHARS, unquoteUnverified, unsourcedNumbers,
 } from '../sourceFidelity.ts';
 import {
@@ -862,10 +863,7 @@ export async function writeChapters(p: {
   // 复核时能带多少原文，按窗口缩放
   // 小模型版：窗口在 10 万以上时放宽到 5 倍，紧凑后的业务素材可以整份给出，不必按要点摘段落
   const scale = (window?: number) => (window ? (window >= 100_000 ? 5 : Math.max(0.3, Math.min(1, window / 16_000))) : 1);
-  // 附件很长时也给取材得来的素材留出名额
-  const gathered = (n: number) => Boolean(docs[n - 1].web || docs[n - 1].data);
-  const fromSources = blocks.filter((b) => gathered(b.doc)).slice(0, MAX_READ_BLOCKS);
-  const read = [...blocks.filter((b) => !gathered(b.doc)).slice(0, MAX_READ_BLOCKS - fromSources.length), ...fromSources];
+  const { read, supplement } = chapterReading(docs, blocks, prompt);
   /** 资料全文不超过 limit 时整份给出（带行号），写作和审核都不必猜没看到的部分 */
   const wholeText = (limit: number) => totalChars > limit ? '' : docs.map((d, i) =>
     docLabel(docs, i) + '\n' + d.fullText.split('\n').flatMap((line, k) => (line.trim() ? ['L' + (k + 1) + ' ' + line] : [])).join('\n')).join('\n\n');
@@ -1165,7 +1163,8 @@ export async function writeChapters(p: {
     const points = own.slice(0, 20).map((card) => '- ' + (docs.length > 1 ? '资料' + card.doc + ' ' : '') + 'L' + card.line + ' ' + card.claim + (card.caveat ? '（限定：' + card.caveat + '）' : '') + ' 原文「' + card.quote + '」').join('\n');
     return {
       sources: [...new Set([...fixes.map((f) => f.newer), ...own])],
-      points: points && '本章要点与原文引文\n' + points + '\n',
+      points: (points ? '本章要点与原文引文\n' + points + '\n' : '') +
+        supplement(current.outline[i].heading + ' ' + (current.outline[i].focus ?? '')),
       fixes: fixes.length
         ? '后文修正了前文，一律以后文为准，不要再当作现行说法\n' +
           fixes.map(({ newer, older }) => '- 以 L' + newer.line + '「' + newer.claim + '」为准，取代 L' + older.line + '「' + older.claim + '」').join('\n') + '\n'
@@ -1910,7 +1909,7 @@ export async function writeChapters(p: {
       lost ? lost + ' 份业务系统数据成稿时已失效或读不到，没能按编号回查' : '',
       citing && uncited.length ? '第 ' + uncited.join('、') + ' 章没有标注来源' : '',
       uncovered.length ? '这些提问没有章节覆盖：' + uncovered.map((r) => '「' + r.question + '」').join('、') : '',
-      blocks.length > read.length ? '资料过长，只通读了前 ' + read.length + '/' + blocks.length + ' 段' : '',
+      blocks.length > read.length ? '写作卡片取材覆盖 ' + read.length + '/' + blocks.length + ' 段' : '',
       state.failedBlocks ? state.failedBlocks + ' 段未能提取要点' : '',
       missingTopics(draft).length && draft.cards.length ? '提问点名的这些事没有单独成章：' + missingTopics(draft).join('、') : '',
       ...state.reviewed.filter((note) => !/^s\d+$/.test(note)),

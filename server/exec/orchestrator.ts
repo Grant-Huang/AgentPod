@@ -204,7 +204,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
   const isolated = p.enterpriseAssets === 'none';
   const video = youtubeId(p.prompt);
   const onFinal: FinalFollowUp = video || documentLink(p.prompt) ? { prompt: p.prompt } : followFinal(p);
-  const prompt = onFinal.prompt;
+  let prompt = onFinal.prompt;
   const rawHistory = historyForEnterpriseScope(p.history, isolated ? 'none' : 'auto');
   const docIds = isolated ? [] : [...(p.docIds || []), ...(onFinal.docId ? [onFinal.docId] : [])];
 
@@ -230,7 +230,9 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     }
     let videoDocId: string | undefined;
     const siteKey = JSON.stringify([conversationId, isolated, !!p.comparison]);
-    const root = siteRequest(siteKey, p.prompt, !video && !onFinal.input && !docIds.length && !p.workbookId && !p.comparison);
+    const root = siteRequest(siteKey, p.prompt, !video && !onFinal.input && !p.workbookId && !p.comparison &&
+      (!docIds.length || /网站|站点|链接|子页|继续阅读|断点续读|阅读进度|全站/.test(p.prompt)));
+    let siteReview: ChatInput['siteReview'];
     let siteDocIds: string[] | undefined;
     let siteUsage: TokenUsage | undefined;
     let siteCalls = 0;
@@ -248,6 +250,21 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       emit({ type: 'sources', items: sourcesOf(getDocumentContexts(siteDocIds), docIds.length) });
       emit({ type: 'text_delta', delta: result.notice + '\n\n' });
       docIds.push(...siteDocIds);
+      if (result.review) {
+        const command = p.prompt.replace(/https?:\/\/[^\s，。！？）)]+/gi, '').trim();
+        const status = readingStatus.test(command);
+        const resume = resumeReading.test(command);
+        if (!result.complete || getDocumentContexts(docIds).length !== docIds.length) {
+          const gaps = result.missing.slice(0, 5).join('、');
+          emit({ type: 'text_delta', delta: '目录原文尚未取齐，无法确认通读完成。' +
+            (gaps ? '缺失或未核实的页面包括 ' + gaps : '目录发现或原文存储受限。') +
+            ' 可发送“继续阅读”补取未完成页面。' });
+          emit(doneEvent(p.settings, siteUsage, siteCalls));
+          return;
+        }
+        if (resume && result.previous) prompt = result.previous;
+        siteReview = { total: result.total, status, resume: resume && !result.pending };
+      }
     } else if (video) {
       emit({ type: 'step', phase: 'route', step: 0, maxSteps: 0, status: '正在获取 YouTube 字幕，无法读取时将搜索公开资料' });
       const source = await videoSource(video, p.settings, p.clientSignal);
@@ -315,7 +332,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const disabled = new Set(p.contextConfig?.disabledTables || []);
     const tables = (session?.tables || []).filter((t) => !disabled.has(t.tableName));
     const docs = getDocumentContexts(docIds);
-    const fullReview = docs.length > 0 && wantsFullReview(prompt) && !documentOutputs(prompt).length;
+    const fullReview = !!siteReview || (docs.length > 0 && wantsFullReview(prompt) && !documentOutputs(prompt).length);
     const lower = prompt.toLowerCase();
     const customSkillHit = !isolated && getEnabledSkills().some(
       (s) => !s.builtIn && s.triggers.some((t) => lower.includes(t.toLowerCase()))
@@ -335,7 +352,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const directMetrics = emptyRouteMetrics();
     let initialDecision: { initialRuleId?: RoutingRuleId; initialTarget?: RouteTarget } = {};
 
-    if (strategy === 'pi') {
+    if (strategy === 'pi' && !siteReview) {
       routed = { target: 'pi', reason: '按配置直接交由 Pi Agent 处理（跳过 Direct 与 Native）', source: 'heuristic', ruleId: 'complex' };
       initialDecision = { initialRuleId: routed.ruleId, initialTarget: routed.target };
     } else if (videoDocId || siteDocIds) {
@@ -484,7 +501,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
     const exporting = onFinal.exportAs && onFinal.final ? (onFinal.editing ? editBudget(onFinal.final, onFinal.exportAs) : exportBudget(onFinal.final.chapters, onFinal.exportAs)) : undefined;
     const reading = tier === 'native' && fullReview && !exporting
       ? readingBudget(docs) : undefined;
-    if (reading && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = Math.max(decision.ceiling, reading.maxTokens);
+    if (reading && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = Math.max(decision.ceiling, reading.maxTokens + (writing ? chapterBudget(writing).maxTokens : 0));
     if (exporting && !process.env.AGENTPOD_NATIVE_MAX_TOKENS) decision.ceiling = exporting.maxTokens;
     if(degradeNote||conflict)ack=undefined;
     if (reading && !needApproval && readingStatus.test(prompt.trim())) ack = '我会查询这些附件的阅读记录。';
@@ -535,6 +552,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       docIds,
       videoDocId,
       siteDocIds,
+      siteReview,
       prompt,
       history,
       settings: inputSettings,
@@ -556,7 +574,7 @@ async function executeMessage(p: HandleMessageParams, traceId: string): Promise<
       reusedQueries,
       budget: {
         maxTokens: decision.ceiling,
-        ...(reading && !process.env.AGENTPOD_NATIVE_TIMEOUT_MS ? { timeoutMs: Math.max(configured.timeoutMs, reading.timeoutMs) } : {}),
+        ...(reading && !process.env.AGENTPOD_NATIVE_TIMEOUT_MS ? { timeoutMs: Math.max(configured.timeoutMs, reading.timeoutMs + (writing ? chapterBudget(writing).timeoutMs : 0)) } : {}),
         ...(exporting ? { timeoutMs: Math.max(configured.timeoutMs, exporting.timeoutMs) } : {}),
       },
       approvalReason: needApproval ? risk.reason || '真实世界写操作' : undefined,

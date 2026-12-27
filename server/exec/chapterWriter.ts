@@ -1,3 +1,4 @@
+import { chapterReading } from './chapterReading.ts';
 import { randomUUID } from 'node:crypto';
 import { diagnostic, modelObject } from './modelOutput.ts';
 import { nativeRuntime, resolveThinking } from '../thinking.ts';
@@ -36,7 +37,7 @@ import { recheckEvidence } from './evidencePack.ts';
 import { FIGURE_TOKENS, figureHtml, figureMarkdown, figureRequest, parseChapterFigures, repeatedFigure, type DrawnFigure, type PlacedFigure , stepsHtml } from './chapterFigure.ts';
 import {
   headingCountProblems,
-  MAX_READ_BLOCKS, SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
+  SOURCE_FIDELITY_RULES, countMismatches, fidelityReport, normalizeQuote,
   promptRounds, readingBlocks, READ_BLOCK_CHARS, SHORT_SOURCE_CHARS, unquoteUnverified, unsourcedNumbers,
   dropLineMarks, lineMarks,
 } from './sourceFidelity.ts';
@@ -915,10 +916,7 @@ export async function writeChapters(p: {
   const gistFits = gistWindow ? tokensOf(totalChars) + 4000 <= gistWindow : totalChars <= GIST_CHARS;
   // 复核时能带多少原文，按窗口缩放
   const scale = (window?: number) => (window ? Math.max(0.3, Math.min(1, window / 16_000)) : 1);
-  // 附件很长时也给取材得来的素材留出名额
-  const gathered = (n: number) => Boolean(docs[n - 1].web || docs[n - 1].data);
-  const fromSources = blocks.filter((b) => gathered(b.doc)).slice(0, MAX_READ_BLOCKS);
-  const read = [...blocks.filter((b) => !gathered(b.doc)).slice(0, MAX_READ_BLOCKS - fromSources.length), ...fromSources];
+  const { read, supplement } = chapterReading(docs, blocks, prompt);
   /** 资料全文不超过 limit 时整份给出（带行号），写作和审核都不必猜没看到的部分 */
   const wholeText = (limit: number) => totalChars > limit ? '' : docs.map((d, i) =>
     docLabel(docs, i) + '\n' + d.fullText.split('\n').flatMap((line, k) => (line.trim() ? ['L' + (k + 1) + ' ' + line] : [])).join('\n')).join('\n\n');
@@ -1443,7 +1441,8 @@ export async function writeChapters(p: {
       cautions: doubtCautions(state.sourceDoubts ?? []),
       // 必讲的各项把原文带上，否则写不出来，写了也核对不过
       sources: [...linesAbout(docs, current.outline[i].must ?? [], 2), ...new Set([...fixes.map((f) => f.newer), ...own])],
-      points: points && '本章要点与原文引文\n' + points + '\n',
+      points: (points ? '本章要点与原文引文\n' + points + '\n' : '') +
+        supplement(current.outline[i].heading + ' ' + (current.outline[i].focus ?? '')),
       fixes: fixes.length
         ? '后文修正了前文，一律以后文为准，不要再当作现行说法\n' +
           fixes.map(({ newer, older }) => '- 以 L' + newer.line + '「' + newer.claim + '」为准，取代 L' + older.line + '「' + older.claim + '」').join('\n') + '\n'
@@ -2458,7 +2457,7 @@ export async function writeChapters(p: {
       lost ? lost + ' 份业务系统数据成稿时已失效或读不到，没能按编号回查' : '',
       citing && uncited.length ? '第 ' + uncited.join('、') + ' 章没有标注来源' : '',
       uncovered.length ? '这些提问没有章节覆盖：' + uncovered.map((r) => '「' + r.question + '」').join('、') : '',
-      blocks.length > read.length ? '资料过长，只通读了前 ' + read.length + '/' + blocks.length + ' 段' : '',
+      blocks.length > read.length ? '写作卡片取材覆盖 ' + read.length + '/' + blocks.length + ' 段' : '',
       state.failedBlocks ? state.failedBlocks + ' 段未能提取要点' : '',
       missingTopics(draft).length && draft.cards.length ? '提问点名的这些事没有单独成章：' + missingTopics(draft).join('、') : '',
     ].filter(Boolean);

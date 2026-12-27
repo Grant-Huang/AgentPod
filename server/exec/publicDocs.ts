@@ -85,8 +85,8 @@ export function htmlPage(html: string) {
   const tree = parseDocument(html);
   const tags = (names: string[]) => DomUtils.findAll((e) => names.includes(e.name), tree.children);
   const title = DomUtils.textContent(tags(['h1', 'title']).at(-1) ?? []).trim();
-  const links = tags(['a'])
-    .filter((a) => a.attribs.href)
+  const anchors = tags(['a']).filter(a => a.attribs.href);
+  const links = anchors
     .slice(0, 1500)
     .map((a) => ({ href: a.attribs.href, title: DomUtils.textContent(a).trim() }));
   for (const node of tags([
@@ -103,11 +103,15 @@ export function htmlPage(html: string) {
   ]))
     DomUtils.removeElement(node);
   const body = tags(['article'])[0] ?? tags(['main'])[0] ?? tags(['body'])[0] ?? tree;
-  for (const node of tags(['p', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'pre', 'br', 'div'])) {
+  for (const node of tags(['h1','h2','h3','h4','h5','h6'])) {
+    DomUtils.prepend(node, parseDocument('\n' + '#'.repeat(Number(node.name[1])) + ' ').children[0]);
+  }
+  for (const node of tags(['p', 'li', 'tr', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6', 'pre', 'br', 'div'])) {
     DomUtils.append(node, parseDocument('\n').children[0]);
   }
   return {
     title,
+    limited: anchors.length > 1500,
     links,
     text: DomUtils.textContent(body)
       .replace(/\n\s*\n+/g, '\n\n')
