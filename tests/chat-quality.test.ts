@@ -33,6 +33,9 @@ test('缺图、源码外露、行号残留、写作备注都算不合格', () =>
     assert.deepEqual(checks(page(chapter('一', body))), ['residue'], body);
   assert.deepEqual(checks(page(chapter('一', '前后——也就是 1–2 年。'))), [], '破折号和范围是正常写法');
   assert.deepEqual(checks(page(chapter('一', '（此处列出其中四项，不做补全）'))), ['notes']);
+  // 把整理资料的口吻写给了读者
+  assert.deepEqual(checks(page(chapter('一', '资料给出了一张对应表。'))), ['notes']);
+  assert.deepEqual(checks(page(chapter('一', '企业要保存原始资料。'))), []);
 });
 
 test('同章重复和大段跨章照搬要报，偶尔回扣核心观点不报', () => {
