@@ -31,6 +31,7 @@ export interface ChatInput {
   docIds: string[];
   videoDocId?: string;
   siteDocIds?: string[];
+  siteReview?: { total: number; resume: boolean; status: boolean };
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;

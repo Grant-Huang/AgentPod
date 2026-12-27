@@ -33,6 +33,7 @@ export interface HarnessParams {
   workbookId?: string;
   docIds?: string[];
   publicDocIds?: string[];
+  siteReview?: import('../exec/runner.ts').ChatInput['siteReview'];
   prompt: string;
   history: { role: 'user' | 'assistant'; content: string }[];
   settings: GatewaySettings;

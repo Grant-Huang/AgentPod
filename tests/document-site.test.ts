@@ -142,3 +142,133 @@ it('Native 和 Pi 同一会话跨轮问答与创作只收到已读页面，失�
   assert.match(text, /未能取得/);
   assert.deepEqual(tiers, ['native', 'pi', 'native']);
 });
+
+it('单页超过六万和总量超过十八万时保存正文尾部；通读无需选页，进度和续读沿用相同版本', async t => {
+  let calls = 0;
+  t.mock.method(siteServices, 'read', async (url: URL) => {
+    calls++;
+    return url.pathname.endsWith('llms.txt') ? index : ('原文'.repeat(35000) + '尾款' + url.pathname);
+  });
+  const run = (q: string) => sitePages('long-site',root,q,settings);
+  const first = await run('请通读全文');
+  assert.equal(first?.complete,true);
+  assert.equal(first?.docs.length,10);
+  const ids = first!.docs.map(p => p.docId!);
+  assert.ok(getDocumentContexts(ids).every(d => d.fullText.includes('尾款')));
+  assert.deepEqual((await run('查看阅读进度'))?.docs.map(p => p.docId),ids);
+  assert.deepEqual((await run('继续阅读'))?.docs.map(p => p.docId),ids);
+  assert.equal(calls,11);
+});
+
+it('首轮证据触发补读，未授权编号和外部地址不能被请求', async t => {
+  const urls: string[] = [];
+  t.mock.method(siteServices,'read',async (url:URL) => {
+    urls.push(url.href);
+    return url.pathname.endsWith('llms.txt') ? index : 'See chapter 9 for configuration and detailed setup instructions.';
+  });
+  t.mock.method(siteServices,'choose', async (p: {systemInstruction:string}) => ({
+    text: p.systemInstruction.includes('补读') ? '{"ids":[9,9,99,"https://evil.example"]}' : '{"ids":[0]}',
+  }));
+  const result = await sitePages('supplement',root,'怎么配置？',settings);
+  assert.equal(result?.docs.length,6);
+  assert.ok(result?.docs.some(p => p.url.endsWith('/9')));
+  assert.ok(urls.every(url => url.startsWith(root.href)));
+});
+
+it('目录缺页时保留成功页面，续读只重取缺页，不让 Tavily 代替原文', async t => {
+  let missing = true;
+  let good = 0;
+  t.mock.method(siteServices,'read',async (url:URL) => {
+    if (url.pathname.endsWith('llms.txt')) return '[OK](/docs/ok)\n[Retry](/docs/retry)';
+    if (url.pathname.endsWith('ok')) good++;
+    else if (missing) return '';
+    return content;
+  });
+  const run = (q:string) => sitePages('retry-site',root,q,settings);
+  const partial = await run('通读所有子页面');
+  assert.equal(partial?.complete,false);
+  assert.deepEqual(partial?.missing,[root.href + '/retry']);
+  missing = false;
+  const resumed = await run('继续阅读');
+  assert.equal(resumed?.complete,true);
+  assert.equal(resumed?.previous,'通读所有子页面');
+  assert.equal(good,1);
+});
+
+it('写作以本章主题补读第 24 段后的原文，保留 URL 和行号', async t => {
+  const { chapterReading } = await import('../server/exec/chapterReading.ts');
+  const { readBlocks } = await import('../server/exec/sourceFidelity.ts');
+  t.mock.method(siteServices,'read',async (url:URL) => url.pathname.endsWith('llms.txt') ?
+    '[Billing](/docs/billing)' : ('general words '.repeat(100) + '\n').repeat(160) + '异常结算规则 TAIL42');
+  const result = await sitePages('writing-tail',root,'写结算说明',settings);
+  const docs = getDocumentContexts([result!.docs[0].docId!]);
+  const blocks = readBlocks(docs);
+  assert.ok(blocks.length > 24);
+  const reader = chapterReading(docs,blocks,'异常结算规则');
+  assert.ok(reader.read.some(b => b.text.includes('TAIL42')));
+  const evidence = reader.supplement('异常结算规则');
+  assert.match(evidence,/TAIL42/);
+  assert.match(evidence,/L\d+-\d+ https:\/\/orca.dev\/docs\/billing/);
+});
+
+it('超过单轮八十页时下一轮只抓剩余页，目录覆盖完整后才允许通读', async t => {
+  const directory = Array.from({length:81},(_,i) => '[Item](/docs/p'+i+')').join('\n');
+  let reads = 0;
+  t.mock.method(siteServices,'read',async (url:URL) => {
+    if (url.pathname.endsWith('llms.txt')) return directory;
+    reads++;
+    return content;
+  });
+  const first = await sitePages('many',root,'通读全文',settings);
+  assert.equal(first?.complete,false);
+  assert.equal(first?.missing.length,1);
+  const next = await sitePages('many',root,'继续阅读',settings);
+  assert.equal(next?.complete,true);
+  assert.equal(next?.docs.length,81);
+  assert.equal(reads,81);
+});
+
+it('淘汰会话热缓存后按磁盘目录恢复阅读快照，清除后不再恢复', async t => {
+  const { initAttachmentStore } = await import('../server/attachmentStore.ts');
+  const { mkdtempSync, rmSync } = await import('node:fs');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const tmp = mkdtempSync(join(tmpdir(), 'site-reading-'));
+  initAttachmentStore(tmp);
+  try {
+    let requests = 0;
+    t.mock.method(siteServices,'read',async (url:URL) => {
+      requests++;
+      return url.pathname.endsWith('llms.txt') ? '[Install](/docs/install)' : content;
+    });
+    const first = await sitePages('cold',root,'通读全文',settings);
+    for (let i = 0; i < 24; i++) await sitePages('evict-'+i,root,'test',settings);
+    const before = requests;
+    assert.equal(siteRequest('cold','继续阅读',true)?.href,root.href);
+    const next = await sitePages('cold',root,'继续阅读',settings);
+    assert.equal(next?.docs[0].docId,first?.docs[0].docId);
+    assert.equal(requests,before);
+    assert.equal(siteRequest('cold','清除文档源',true),undefined);
+    assert.equal(siteRequest('cold','继续阅读',true),undefined);
+  } finally {
+    initAttachmentStore('');
+    rmSync(tmp,{recursive:true,force:true});
+  }
+});
+
+it('通读缺页时在分派模型前报告缺口，不会产出伪完整报告', async t => {
+  t.mock.method(siteServices,'read',async (url:URL) => {
+    if (url.pathname.endsWith('llms.txt')) return '[First](/docs/a)\n[Missing](/docs/b)';
+    return url.pathname.endsWith('/a') ? content : '';
+  });
+  const start = t.mock.method(taskManager,'create',() => { throw Error('不可启动写作'); });
+  let output = '';
+  await handleUserMessage({
+    conversationId:'site-incomplete',messageId:'missing',prompt:'通读全文并生成报告 '+root.href,
+    settings,history:[],detach:true,emit(e) { if (e.type === 'text_delta') output += e.delta; },
+  });
+  assert.equal(start.mock.callCount(),0);
+  assert.match(output,/目录原文尚未取齐/);
+  assert.ok(output.includes(root.href+'/b'));
+  assert.doesNotMatch(output,/100%/);
+});

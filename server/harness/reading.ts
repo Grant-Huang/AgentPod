@@ -126,10 +126,10 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
   const tier = run.activeTier;
   const window = await resolveContextWindow(endpoint, tier) ?? 32000;
   const room = Math.min(batchChars, Math.max(1000, window - prompt.length - 5000));
-  const store = full && ctx.enterpriseAssets !== 'none' ? journal(docs) : undefined;
+  const store = full && (ctx.enterpriseAssets !== 'none' || !!params.siteReview) ? journal(docs) : undefined;
   const prior = store?.read();
-  const resume = resumeReading.test(prompt.trim());
-  const status = readingStatus.test(prompt.trim());
+  const resume = params.siteReview?.resume ?? resumeReading.test(prompt.trim());
+  const status = params.siteReview?.status ?? readingStatus.test(prompt.trim());
   if (status || (resume && (!prior || prior.size > room))) {
     emit({ type: 'text_delta', delta: !prior ? '没有匹配的阅读记录。请选回相同顺序和版本的附件，或重新发起通读。'
       : status ? `上次阅读记录：已审阅 ${prior.findings.length}/${prior.total} 批。`
@@ -144,7 +144,7 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
   const findings = saved?.findings.slice() ?? [];
   if (saved) {
     emit({ type: 'text_delta', delta: `已恢复 ${findings.length}/${parts.length} 批阅读记录。\n\n` });
-    ctx.prompt = question + '\n' + prompt;
+    if (!params.siteReview) ctx.prompt = question + '\n' + prompt;
   }
   const persist = () => store?.save({ prompt: question, size, total: parts.length, findings });
   if (!saved) persist();
@@ -180,15 +180,19 @@ export async function prepareReading(ctx: HarnessContext, run: HarnessRun, full:
     ...Array.from(d.fullText.matchAll(/^### (第 \d+ 页)\n（本页无文字）/gm), m => d.fileName + ' ' + m[1] + ' 无文字层'),
   ]);
   if (!params.checkpoint?.docs && params.docIds?.some(id => !docs.some(d => d.docId === id))) warnings.push('有附件不可用');
+  if (params.siteReview && docs.filter(d => d.web).length !== params.siteReview.total) warnings.push('目录页与实际载入的网页数量不一致');
   if (full && (!result.complete || warnings.length)) {
     emit({ type: 'text_delta', delta: ['全文审查未完成', result.progress, result.failure, ...warnings,
       result.missing.length ? '未审阅范围从 ' + source(result.missing[0]) + ' 开始' : '', result.notes && '阶段性证据\n' + result.notes].filter(Boolean).join('\n\n') });
     run.emitDone(calls);
     return false;
   }
-  const webScope = docs.some(d => d.web)
+  const checked = params.siteReview && docs.filter(d => d.web).length === params.siteReview.total;
+  const webScope = checked ? '本次已发现目录内页面均已审阅，仅限此快照，不代表未发现的页面。' : docs.some(d => d.web)
     ? '仅覆盖本轮提供的网页材料，可能包含节选。不得宣称已通读网页原文或全站。' : '';
-  if (full) emit({ type: 'text_delta', delta: webScope
+  if (full) emit({ type: 'text_delta', delta: checked
+    ? '已发现目录正文覆盖率 100%（' + params.siteReview!.total + ' 页，' + result.progress + '）。不含目录外页面。\n\n'
+    : webScope
     ? result.progress + '。仅覆盖已取得的材料，未确认网页全文或全站覆盖。\n\n'
     : '解析正文覆盖率 100%（' + docs.length + ' 份附件，' + result.progress + '）。\n\n' });
   if (!full && result.failure) {

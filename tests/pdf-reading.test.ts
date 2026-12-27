@@ -35,7 +35,7 @@ function statement() {
   return Buffer.from(pdf + xref + 'trailer\n<< /Root 1 0 R /Size 6 >>\nstartxref\n' + pdf.length + '\n%%EOF');
 }
 
-async function model(reply: (body: string) => string, test: (run: (id: string, prompt: string) => Promise<string>) => Promise<void>) {
+async function model(reply: (body: string) => string, test: (run: (id: string, prompt: string, siteReview?: import('../server/exec/runner.ts').ChatInput['siteReview']) => Promise<string>) => Promise<void>) {
   const server = createServer((req,res) => {
     let body = '';
     req.on('data', chunk => body += chunk);
@@ -49,9 +49,9 @@ async function model(reply: (body: string) => string, test: (run: (id: string, p
     const address = server.address();
     assert.ok(address && typeof address === 'object');
     const ep = { provider: 'local' as const, modelId: 'vision', contextWindow: 32000, baseUrl: 'http://127.0.0.1:' + address.port + '/v1' };
-    await test(async (id,prompt) => {
+    await test(async (id,prompt,siteReview) => {
       let text = '';
-      await runHarnessSession({ prompt, docIds:[id], history:[], tokenLimit:80000,
+      await runHarnessSession({ prompt, siteReview, docIds:[id], history:[], tokenLimit:80000,
         settings:{ lightweight:ep, escalation:ep, maxSteps:4, sqlErrorThreshold:2, autoEscalate:false },
         emit: e => { if (e.type === 'text_delta') text += e.delta; } });
       return text;
@@ -143,4 +143,29 @@ it('网页材料即使全部读完，也不标成全站或原网页全文覆盖'
       assert.match(answer,/仅覆盖已取得的材料/);
       assert.doesNotMatch(answer,/100%/);
     });
+});
+
+it('已取齐的网站进入 Native 审阅，断点恢复只补最后一批，覆盖限定到发现的目录', async t => {
+  const { sitePages, siteServices } = await import('../server/exec/documentSite.ts');
+  const { DEFAULT_GATEWAY_SETTINGS } = await import('../src/shared/types.ts');
+  t.mock.method(siteServices, 'read', async (url: URL) =>
+    url.pathname.endsWith('llms.txt') ? '[Guide](/docs/install)' : '甲'.repeat(12000) + '安装秘笈');
+  const url = new URL('https://example.org/docs');
+  const first = await sitePages('resume-scope', url, '通读全文', DEFAULT_GATEWAY_SETTINGS);
+  assert.ok(first?.complete);
+  const id = first.docs[0].docId!;
+  let calls = 0;
+  await model(body => {
+    if (!body.includes('审阅整批原文')) return '总结';
+    calls++;
+    return JSON.stringify({summary:'安装',quote: calls === 1 ? '甲' : calls === 2 ? '错引' : '安装秘笈'});
+  }, async run => {
+    const scope = {total:first.total, resume:false, status:false};
+    assert.match(await run(id,'通读全文',scope),/未完成/);
+    const next = await sitePages('resume-scope', url, '继续阅读', DEFAULT_GATEWAY_SETTINGS);
+    assert.equal(next?.docs[0].docId,id);
+    assert.match(await run(id,'查看阅读进度',{...scope,status:true}),/1\/2/);
+    assert.match(await run(id,'继续阅读',{...scope,resume:true}), /已发现目录正文覆盖率 100%.*2\/2/);
+    assert.equal(calls,3);
+  });
 });
