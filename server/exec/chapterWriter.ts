@@ -14,12 +14,12 @@ import {
 } from './outlineContract.ts';
 import {
   absentItems, acceptRequest, figureCheckRequest, figureItems, gapNote, keepKnown, linesAbout, MAX_REPAIRS, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairRequest, replaceBlocks,
-  shortfallScore, type Shortfall,
+  repairOutcome, type Shortfall,
 } from './acceptance.ts';
 import { assignLists, inventoryRequest, inventoryText, listLine, parseInventory, unclaimed, type SourceList } from './inventory.ts';
 import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises } from './polish.ts';
 import {
-  applySentences, applySupport, conclusionCheck, concludeRequest, correctedUnits, echoRequest, findEchoes, isOwnView, lookupRequest, narrowedThesis, parseConclusion, parseEchoes, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict,
+  applySentences, applySupport, conclusionCheck, concludeRequest, correctedUnits, echoRequest, findEchoes, isOwnView, lookupRequest, narrowedThesis, parseConclusion, parseEchoes, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict, isItem, nearestLines, parseTrims, trimRequest,
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
@@ -1329,6 +1329,12 @@ export async function writeChapters(p: {
     // 收窄章名时可能丢了前缀，重新加上；清单在章节定下来之后才落到各章
     const gated: Draft = { ...supported, outline: assignLists(labelPieces(supported.outline, plan.pieces).map((c) => ({ ...c, must: keepKnown(c.must, docs).filter((x) => !usesLost(x, lost)) })),
       state.inventory ?? [], state.cards, supported.structure === 'report' && supported.outline.length > 1 ? 1 : 0) };
+    // 改过大纲章名里仍有资料没有内容的提法：换成本章要回答的问题
+    gated.outline = labelPieces(gated.outline.map((c) => {
+      const name = usesLost(c.heading, lost);
+      const focus = c.focus.replace(/[？?。]$/, '');
+      return name && c.keep === undefined ? { ...c, heading: focus && !usesLost(focus, lost) ? focus : c.heading.split(name).join('').replace(/^[：:\s]+|[：:\s]+$/g, '') } : c;
+    }), plan.pieces);
     // 撤掉章节后这一篇的字数要重新分给剩下的章
     const ready = fitEvidence(plan.pieces ? { ...gated, outline: fitWords(gated.outline, plan) } : gated);
     // 留下记录，字数不足时才查得清是依据少还是没写够
@@ -1581,6 +1587,17 @@ export async function writeChapters(p: {
     own.claim = section.takeaway || undefined;
     state.reviewed.push('第 ' + (i + 1) + ' 章' + (had ? '原来的结论没有依据，' : '没有写结论，') + (section.takeaway ? '已按' + (had ? '留下' : '正文') + '的内容' + (had ? '重拟' : '补上') : had ? '已去掉' : '也没能补上'));
   };
+  /** 清单条目删之前再要一次改法，只去掉没有依据的分句；返回原句到改后句子的对应 */
+  const trimItems = async (i: number, texts: string[], reviewer: NonNullable<Stage['review']>): Promise<Map<string, string>> => {
+    const items = [...new Set(texts)].filter((x) => isItem(x, current.outline[i].must));
+    if (!items.length || auditStopped) return new Map();
+    const names = (current.outline[i].must ?? []).filter((x) => items.some((y) => normalizeQuote(y).includes(normalizeQuote(x))));
+    const source = nearestLines(docs, items, 2500) + '\n' + passages(docs, linesAbout(docs, names, 2), 2500);
+    const found = await optional(ask(reviewer, '保留第 ' + (i + 1) + ' 章清单条目', trimRequest(items) + '以下是依据\n' + source, 500 + items.length * 220,
+      (o) => parseTrims(o, items, docs, prompt), () => new Map<number, string>()), new Map<number, string>());
+    if (found.size) state.reviewed.push('第 ' + (i + 1) + ' 章有 ' + found.size + ' 条清单条目只去掉了没有依据的部分');
+    return new Map([...found].map(([k, next]) => [items[k], next]));
+  };
   /** 逐句核对第 i 章：每句都要指明依据，没有依据的由代码删掉，说错的只换那一句 */
   const verifySection = async (i: number, reviewer: NonNullable<Stage['review']>) => {
     const section = current.sections[i];
@@ -1589,7 +1606,9 @@ export async function writeChapters(p: {
     const limit = Math.floor(9000 * scale(await resolveContextWindow(reviewer.endpoint, reviewer.tier)));
     const whole = wholeText(limit);
     const source = points + fixes + cautions + (whole ? '资料全文\n' + whole : '原文段落\n' +
-      (sources.length ? passages(docs, sources, limit) : evidence(docs, current.outline[i], i, n, Math.floor(limit * 0.7))));
+      // 一半额度给与稿件各句用词最接近的行：只按要点取段落，常漏掉句子真正的出处
+      nearestLines(docs, units.map((u) => stripCitations(u.text)), Math.floor(limit * 0.5)) + '\n要点所在段落\n' +
+      (sources.length ? passages(docs, sources, Math.floor(limit * 0.5)) : evidence(docs, current.outline[i], i, n, Math.floor(limit * 0.4))));
     const notes = (state.settled?.length ? '\n' + settledBrief(state.settled) + '与上面最终说法不一致的，或把哪个说法取代哪个写反了的，选 wrong。' : '') + (fixes ? '仍把已被修正的旧说法当作现行说法的，选 wrong。' : '') +
       (citing ? '句末 [资料N] 与依据不符的，选 wrong，在 new 里改对。' : '') +
       (internal ? '数据的时间或范围说错，把部分数据说成全部、全厂或实时，把空值当成 0，或没有现场数据却下合规结论的，选 wrong。由所给数据算得出的合计、占比和差值算 fact。' : '') +
@@ -1612,6 +1631,13 @@ export async function writeChapters(p: {
     }
     const corrected = correctedUnits(units, verdicts ?? []);
     if (corrected.length) verdicts = settleCorrections(verdicts!, await attempt(name + '（改过的句子）', corrected) ?? [], Boolean(whole));
+    // 清单条目不整条删：名称和说明有依据、只是例子没有的，去掉那一部分
+    const doomed = (verdicts ?? []).filter((v) => (v.kind === 'none' && whole) || (v.kind === 'wrong' && !v.next));
+    const trims = await trimItems(i, doomed.map((v) => units.find((u) => u.n === v.n)!.text), reviewer);
+    if (trims.size) verdicts = verdicts!.map((v) => {
+      const next = doomed.includes(v) && trims.get(units.find((u) => u.n === v.n)!.text);
+      return next ? { ...v, kind: 'wrong', next } : v;
+    });
     const skipped = auditStopped;
     if (!skipped) audited(verdicts !== null);
     // 审核没做成也要查数字：这一步不靠模型
@@ -1737,6 +1763,12 @@ export async function writeChapters(p: {
             const fixes = await optional(ask(sectionReviewer, '改正与原文不符的句子', rewriteRequest(unfixed), 600 + unfixed.length * 200,
               (o) => parseRewrites(o, unfixed.length), () => new Map<number, string>()), new Map<number, string>());
             unfixed.forEach((x, k) => { x.next = fixes.get(k) ?? x.next; });
+          }
+          for (const chapter of new Set(found.issues.map((x) => x.chapter))) {
+            if (locked(chapter)) continue;
+            const doomed = found.issues.filter((x) => x.chapter === chapter && !x.coined && !usableFix(x) && mustRemove(x));
+            const trims = await trimItems(chapter, doomed.map((x) => x.text), sectionReviewer);
+            for (const x of doomed) x.next = trims.get(x.text) ?? x.next;
           }
           for (const x of found.issues) {
             const section = current.sections[x.chapter];
@@ -1899,7 +1931,7 @@ export async function writeChapters(p: {
     for (let attempt = 0; attempt < 2; attempt++) {
       const made = await optional(ask(stages.sections, '改写第 ' + (i + 1) + ' 章缺漏处' + (attempt ? '（去掉没有依据的句子）' : ''),
         repairRequest(i + 1, current.outline[i].heading, section, gaps, source, rejected),
-        Math.min(8192, 2500 + extraWords * 3), (o) => parseRepairs(o, section), () => null as ReturnType<typeof parseRepairs> | null), null);
+        Math.min(8192, 2500 + extraWords * 3), (o) => parseRepairs(o, section, gaps.some((g) => g.kind === 'repeated')), () => null as ReturnType<typeof parseRepairs> | null), null);
       if (!made) return false;
       const parts = [...made.blocks, ...(made.takeaway ? [{ from: -1, to: -1, text: made.takeaway }] : [])].flatMap((b) => {
         // 去掉行号标记和图，引号与来源标注按正文同样处理
@@ -1987,7 +2019,10 @@ export async function writeChapters(p: {
       let seen = (checked ?? []).filter((g) => !usesLost([g.text, ...g.names].join('\n'), state.sourceDoubts ?? []));
       if (checked) {
         const now = [...seen, ...codeGaps()];
-        const undone = [...prior].filter(([i, was]) => shortfallScore(now, i) >= shortfallScore(was.gaps, i));
+        const undone = [...prior].filter(([i, was]) => {
+          const { fixed, added } = repairOutcome(was.gaps, now.filter((g) => g.chapter === i), was.section);
+          return !fixed || added > fixed;
+        });
         for (const [i, was] of undone) {
           current.sections[i] = was.section;
           seen = [...seen.filter((g) => g.chapter !== i), ...was.gaps.filter((g) => g.kind !== 'short')];
@@ -2102,9 +2137,10 @@ export async function writeChapters(p: {
           (o): PlacedFigure[] | undefined => parseChapterFigures(o, texts, takeaway, attempt > 0),
           (reason) => { error = reason; return undefined; },
         ), undefined);
-        const wrong = figures?.length && sectionReviewer && !auditStopped ? await optional(ask(
-          sectionReviewer, '核对第 ' + (i + 1) + ' 章图示', figureCheckRequest(figures.map((x) => x.spec), texts, takeaway), 1500, parseFigureCheck, () => '',
-        ), '') : '';
+        const { wrong, minor } = figures?.length && sectionReviewer && !auditStopped ? await optional(ask(
+          sectionReviewer, '核对第 ' + (i + 1) + ' 章图示', figureCheckRequest(figures.map((x) => x.spec), texts, takeaway), 1500, parseFigureCheck, () => ({ wrong: '', minor: '' }),
+        ), { wrong: '', minor: '' }) : { wrong: '', minor: '' };
+        if (minor && !wrong) state.reviewed.push('第 ' + (i + 1) + ' 章图示措辞与正文略有出入，仍采用：' + minor);
         if (wrong) {
           misread = true;
           figures = undefined;
@@ -2127,10 +2163,15 @@ export async function writeChapters(p: {
       if (figures) section.figures = figures;
       // 没有关系图时由代码画：先用正文里“名称＋说明”的各项，都是核对过的原句；没有才用写作时给的步骤，要对照正文
       if (!figures?.length) {
-        const items = figureItems(texts, draft.outline[i].must);
+        // 本章负责的各份清单各成一组；同一份分给几章时只画本章那几项
+        const must = draft.outline[i].must ?? [];
+        const mine = (state.inventory ?? []).map((x) => must.filter((v) => x.items.some((y) => normalizeQuote(y) === normalizeQuote(v))));
+        const rest = must.filter((v) => !mine.some((x) => x.includes(v)));
+        const groups = [...mine, rest].filter((x) => x.length > 1);
+        const items = figureItems(texts, groups);
         const steps = section.flow.map(stripCitations);
         const wrong = !items.length && steps.length > 1 && sectionReviewer && !auditStopped
-          ? await optional(ask(sectionReviewer, '核对第 ' + (i + 1) + ' 章步骤图', figureCheckRequest([{ steps }], texts, takeaway), 1000, parseFigureCheck, () => ''), '') : '';
+          ? await optional(ask(sectionReviewer, '核对第 ' + (i + 1) + ' 章步骤图', figureCheckRequest([{ steps }], texts, takeaway), 1000, (o) => parseFigureCheck(o).wrong, () => ''), '') : '';
         if (items.length) {
           section.flow = items;
           section.parallel = true;

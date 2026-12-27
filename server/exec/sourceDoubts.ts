@@ -22,8 +22,12 @@ export type SourceDoubt = {
 const MAX_DOUBTS = 6;
 const MAX_SUSPECTS = 2;
 
+/** “四象限”“三层模型”这类提法常来自图注，图没导出来就只剩名字；由代码找出来，要求模型逐个查 */
+const FRAMES = /[二两三四五六七八九十\d]\s*个?(?:象限|(?:维度?|层|阶段|步|要素|因素)(?=[^，。；\n]{0,4}(?:模型|框架|示意图|图示)))[^，。；、\n「」“”（）()]{0,6}/g;
+export const frameNames = (source: string) => [...new Set((source.match(FRAMES) ?? []).map((x) => (/^.*?象限/.exec(x)?.[0] ?? x).trim()))].slice(0, 10);
+
 export const sourceDoubtRequest = (source: string) =>
-  '以下是资料全文。\n' + source + '\n\n检查资料本身有没有问题，不评价文风，只报会影响结论的，最多 8 条，没有就返回空数组。' +
+  '以下是资料全文。\n' + source + (frameNames(source).length ? '\n\n这些提法必须逐个写进 counts（资料可能只剩图注，图没有导出来）：' + frameNames(source).join('、') : '') + '\n\n检查资料本身有没有问题，不评价文风，只报会影响结论的，最多 8 条，没有就返回空数组。' +
   '返回单个 JSON 对象。先在 totals 里列出资料中每一处同时写了总数和分项的数（最多 12 处），在 counts 里从头到尾列出资料中每一处“N 种、N 类、N 个层次、N 项、N 象限、N 维框架”这样的总说（含小标题、图名和图注，图本身可能没导出来，最多 24 处），逐处看后文有没有把 N 项名称都写出来；再写 doubts。结构 {"totals":[{"quote":"资料原句，逐字复制","total":100,"parts":[60,30]}],"counts":[{"quote":"说总数的原句，逐字复制","name":"带数量的提法，逐字，如四象限","n":5,"items":["后文写出的名称，逐字"],"listed":true}],"doubts":[{"type":"conflict|sum|suspect","quotes":["资料原句，逐字复制"],"issue":"问题是什么，不超过60字","total":100,"parts":[60,30]}]}。\n' +
   'conflict：同一件事两处说法对不上，quotes 给出两句；后文已经说明是修正或更新的不报，说的不是同一件事也不报；两份不同的清单项数不同，不算矛盾。\n' +
   'totals 只列分项齐全的（写了“其他”或明显列全），相加对不对由系统重算；分项只是举例的不列。sum：分项和合计不在同一句时用它，quotes 给出含这些数的原句，total 填写明的合计，parts 填全部分项。\n' +
@@ -73,6 +77,15 @@ export function parseSourceDoubts(data: any, docs: UploadedDocumentContext[]): S
   const totals = (Array.isArray(data.totals) ? data.totals.slice(0, 12) : []).map((x: any) => ({ type: 'sum', quotes: [x?.quote], total: x?.total, parts: x?.parts }));
   // 模型认为没列全的才查；代码点数后确实不够，才算名单缺失
   const counts = (Array.isArray(data.counts) ? data.counts.slice(0, 24) : []).filter((x: any) => x?.listed === false).map((x: any) => ({ type: 'count', quotes: [x.quote], items: x.items, name: x.name }));
+  // 象限的名称无法从别处推出来：模型没查到各象限名称、或漏了没报的，代码都当作缺失
+  const reported = (Array.isArray(data.counts) ? data.counts : []) as any[];
+  for (const d of docs) for (const l of d.fullText.split('\n')) {
+    const label = /[二两三四五六七八九十\d]\s*个?象限/.exec(l)?.[0];
+    if (!label || reported.some((x) => String(x?.quote ?? '').includes(label) || String(x?.name ?? '').includes(label))) continue;
+    if (/第[一二三四1-4]象限|[左右][上下]/.test(d.fullText)) continue;
+    counts.push({ type: 'count', quotes: [l.trim().slice(0, 200)], items: [], name: label });
+    break;
+  }
   for (const x of [...data.doubts.slice(0, 12), ...totals, ...counts]) {
     const quotes = [...new Set<string>((Array.isArray(x?.quotes) ? x.quotes : []).map((q: unknown) => str(q, 200)))].filter((q) => locate(q));
     let issue = str(x?.issue, 100);
@@ -92,13 +105,16 @@ export function parseSourceDoubts(data: any, docs: UploadedDocumentContext[]): S
       issue = parts.join(' + ') + ' = ' + sum + '，原文写 ' + total;
     } else if (x.type === 'count') {
       if (UNDECIDED.test(quotes[0])) continue;
-      const said = [...quotes[0].matchAll(/(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])\s*(?:大类|种|类|层|项|步|条|个|篇|大|点|象限|维|支柱|要素|阶段|环节)/g)].map((m) => toNumber(m[1]));
+      const said = [...quotes[0].matchAll(/(\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])\s*(?:大类|种|类|层|项|步|条|个|篇|大|点|象限|维|支柱|要素|因素|阶段|环节)/g)].map((m) => toNumber(m[1]));
       const items = new Set((Array.isArray(x.items) ? x.items : []).map((i: unknown) => normalizeQuote(str(i, 60))).filter((i: string) => i.length >= 2 && texts.some((t) => t.includes(i))));
       const at = locate(quotes[0])!;
-      const listed = listedAfter(docs[at.doc - 1].fullText.split('\n'), at.line - 1);
+      // 图注附近的顿号和列表多半说的是别的事，象限只看有没有写出各象限
+      const quadrant = /象限/.test(quotes[0]);
+      const listed = quadrant ? 0 : listedAfter(docs[at.doc - 1].fullText.split('\n'), at.line - 1);
       if (!said.length || said.some((n) => items.size >= n || listed >= n)) continue;
       // 一项名称都没有时整个提法不能用；有几项的，已有的那几项仍可以写
-      const label = str(x.name, 20);
+      // “四象限模型”和“四象限”是一回事，取短的才拦得全
+      const label = quadrant ? /[二两三四五六七八九十\d]\s*个?象限/.exec(quotes[0])?.[0] ?? '' : str(x.name, 20);
       if (!items.size && /[\d二两三四五六七八九十]/.test(label) && normalizeQuote(label).length >= 3 && normalizeQuote(quotes[0]).includes(normalizeQuote(label))) name = label;
       issue = (items.size ? '资料里没有找到完整的名单' : '资料里没有找到各项的名称') + '，可能是导出或摘录时丢失';
     } else if (x.type === 'suspect') {

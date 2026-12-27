@@ -216,6 +216,64 @@ export function sentencesObject(raw: string, parse: (s: string) => unknown): any
   }
 }
 
+/** 清单里的一项：带加粗或冒号名称的列表项、“第一种……”，或点名了必讲内容的句子。整条删掉就会漏项 */
+export const isItem = (s: string, must: string[] = []): boolean => {
+  const key = normalizeQuote(s);
+  return /^\s*(?:[-*+]|\d+[.、)])\s+(?:\*\*[^*]{2,40}\*\*|[^：:。]{2,24}[：:])/.test(s) || /^[\s*]*第[一二三四五六七八九十\d]+(?:个|种|类|项|点|步|层|条|[，、：:])/.test(s) ||
+    must.some((x) => key.includes(normalizeQuote(x)));
+};
+/** 清单条目删之前再要一次：只去掉没有依据的分句 */
+export const trimRequest = (items: string[]) =>
+  '返回单个 JSON 对象 {"edits":[{"n":1,"quote":"","new":""}]}，每条一项。下面是清单里的条目，因为有一部分没有依据，原本要整条删掉。请只去掉没有依据的分句或例子，保留名称和有依据的说明，写成通顺完整的一条，原来的列表符号和加粗照旧，写进 new；' +
+  'quote 逐字抄依据里支撑它的一句原文。不添加新内容；连名称和说明都找不到依据的，new 留空。引用文字用「」，不要用英文双引号。\n条目\n' + items.map((x, k) => '[' + (k + 1) + '] ' + x).join('\n') + '\n';
+/** 只收变短了、依据抄得出、没带进新数字的改法 */
+export function parseTrims(data: any, items: string[], docs: UploadedDocumentContext[], prompt: string): Map<number, string> {
+  if (!Array.isArray(data?.edits)) throw Error('缺少 edits');
+  const sources = docs.map((d) => normalizeQuote(d.fullText));
+  const out = new Map<number, string>();
+  for (const x of data.edits) {
+    const k = Number(x?.n) - 1;
+    const next = str(x?.new, 600);
+    const quote = normalizeQuote(str(x?.quote, 300));
+    if (!items[k] || !next || next.includes('\n') || PROCESS.test(next) || quote.length < 6 || !sources.some((s) => s.includes(quote))) continue;
+    if (normalizeQuote(next).length >= normalizeQuote(items[k]).length || unsourcedNumbers(next, docs, prompt).length) continue;
+    out.set(k, next);
+  }
+  return out;
+}
+
+/**
+ * 资料里与稿件各句用词最接近的行。只按要点行号取段落时，常漏掉句子真正的出处，
+ * 有依据的话会被误当成疑点，再到全文核对里返工。
+ */
+export function nearestLines(docs: UploadedDocumentContext[], texts: string[], limit: number): string {
+  const pairs = (s: string) => { const key = normalizeQuote(s); return new Set(Array.from({ length: Math.max(0, key.length - 1) }, (_, i) => key.slice(i, i + 2))); };
+  const lines = docs.flatMap((d, doc) => d.fullText.split('\n').flatMap((text, k) => (normalizeQuote(text).length >= 6 ? [{ doc, k, text }] : [])));
+  const index = new Map<string, number[]>();
+  lines.forEach((l, i) => { for (const p of pairs(l.text)) index.set(p, [...(index.get(p) ?? []), i]); });
+  // 每句最接近的在前，轮流取，句子再多也人人有份
+  const ranked = texts.map((t) => {
+    const score = new Map<number, number>();
+    for (const p of pairs(t)) {
+      const at = index.get(p) ?? [];
+      // 到处都有的词说明不了什么
+      for (const i of at) score.set(i, (score.get(i) ?? 0) + Math.log(1 + lines.length / at.length));
+    }
+    return [...score].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([i]) => i);
+  });
+  const picked = new Set<number>();
+  let used = 0;
+  for (const round of [0, 1]) for (const r of ranked) {
+    const i = r[round];
+    if (i === undefined || picked.has(i)) continue;
+    const size = Math.min(400, lines[i].text.length) + 8;
+    if (used + size > limit) continue;
+    picked.add(i);
+    used += size;
+  }
+  return [...picked].sort((a, b) => a - b).map((i) => (docs.length > 1 ? '资料 ' + (lines[i].doc + 1) + ' ' : '') + 'L' + (lines[i].k + 1) + ' ' + lines[i].text.slice(0, 400)).join('\n');
+}
+
 export type Verdict = { n: number; kind: 'fact' | 'link' | 'advice' | 'wrong' | 'none'; next: string };
 /** 说有依据却抄不出资料里真实存在的原文，不算有依据 */
 /** 模型有时把“没有超出、无需收窄”这类答话写进 thesis，不能当成论点 */

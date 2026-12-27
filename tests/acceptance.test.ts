@@ -4,10 +4,12 @@ import { createServer } from 'node:http';
 import { it } from 'node:test';
 import { getStoredArtifact } from '../server/artifacts.ts';
 import { createManualDocumentContext, getDocumentContexts } from '../server/docParser.ts';
-import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFigureCheck, parseGaps, parseRepairs, replaceBlocks } from '../server/exec/acceptance.ts';
+import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairOutcome, replaceBlocks } from '../server/exec/acceptance.ts';
 import { writeChapters } from '../server/exec/chapterWriter.ts';
 import { chapterContractText, contractProblems, fitWords, labelPieces, parseChapterContract, pieceGroups, thinPieces } from '../server/exec/outlineContract.ts';
 import { assignLists, parseInventory, unclaimed } from '../server/exec/inventory.ts';
+import { isItem, nearestLines, parseTrims } from '../server/exec/grounding.ts';
+import { frameNames, parseSourceDoubts, sourceDoubtRequest } from '../server/exec/sourceDoubts.ts';
 import { dropRepeats } from '../server/exec/polish.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
@@ -46,7 +48,7 @@ it('验收意见先核实：原句对不上的病句、说不出名称的缺项�
   assert.equal(gap({ kind: 'undefined', text: '前面讲过的乙方案更快' }), 1, '原句可以在别章');
   assert.throws(() => parseGaps({}, sections));
   assert.deepEqual(linesAbout([source], ['乙方案', '没有的']), [{ doc: 1, line: 2 }]);
-  assert.equal(parseFigureCheck({ problems: [] }), '');
+  assert.deepEqual(parseFigureCheck({ problems: [{ type: 'minor', text: '“或”写成并列' }, { type: 'opposite', text: '意思反了' }] }), { wrong: '意思反了', minor: '“或”写成并列' });
   assert.throws(() => parseFigureCheck({}));
 });
 
@@ -177,7 +179,11 @@ it('连续几章画图失败后不再让模型画，后面缺步骤的章节仍�
 it('没有关系图时，图里写的是各项的说明，不是把小标题列一遍', () => {
   const body = ['### 先听后答', '模型听完整句再回答，延迟较高。', '### 边听边想', '思考放在后台进行，用户感觉不到等待。'];
   assert.deepEqual(figureItems(body), ['先听后答：模型听完整句再回答，延迟较高。', '边听边想：思考放在后台进行，用户感觉不到等待。']);
-  assert.deepEqual(figureItems(['甲方案先听完再回答，延迟较高。乙方案把思考藏在后台进行。'], ['甲方案', '乙方案']), ['甲方案：甲方案先听完再回答，延迟较高。', '乙方案：乙方案把思考藏在后台进行。']);
+  assert.deepEqual(figureItems(['甲方案先听完再回答，延迟较高。乙方案把思考藏在后台进行。'], [['甲方案', '乙方案']]), ['甲方案先听完再回答，延迟较高。', '乙方案把思考藏在后台进行。'], '名称不写两遍');
+  // 两组清单不混在一张图里，也不截断
+  const mixed = ['- **论文一**：讲先听后答的做法。', '- **论文二**：讲边听边想的做法。', '- **论文三**：讲双流并行的做法。', '再看模块。', '- **模块甲**：负责听懂用户的话。', '- **模块乙**：负责把话说出来。'];
+  assert.deepEqual(figureItems([mixed.join('\n')]).map((x) => x.slice(0, 3)), ['论文一', '论文二', '论文三']);
+  assert.deepEqual(figureItems(['甲方案先听完再回答，延迟较高。'], [['甲方案', '乙方案']]), [], '组内缺一项就不画');
   assert.deepEqual(figureItems(['### 只有标题', '### 也只有标题']), [], '光有小标题不算');
 });
 
@@ -192,6 +198,46 @@ it('资料里只剩名字的提法：不进要点和大纲，正文提到也会�
   assert.ok(!JSON.stringify(saved.sections).includes('四象限'));
   assert.match(text, /名单缺失.*四象限/);
   assert.doesNotMatch(text, /第 2 章[^\n]*四象限/, '已删掉的不再算未达标');
+});
+
+it('改写后按问题逐个比较：原稿里就有、复验才点名的不算新添', () => {
+  const gap = (names: string[], text = '', kind: 'missing' | 'broken' = 'missing') => ({ chapter: 0, kind, text, need: '缺', names });
+  const before = { paragraphs: ['一共四种作用。这一句原来就不通。'], takeaway: '' };
+  const was = [gap(['延伸理解能力']), gap(['压缩信息'])];
+  assert.deepEqual(repairOutcome(was, [gap(['压缩信息']), gap([], '这一句原来就不通。', 'broken')], before), { fixed: 1, added: 0 });
+  assert.deepEqual(repairOutcome(was, [...was, gap([], '改写后新写坏的一句。', 'broken')], before), { fixed: 0, added: 1 });
+});
+
+it('清单条目后半句没有依据时只去掉那一部分，不整条删', () => {
+  const items = ['- **甲方案**：先听完再回答，延迟较高，例如某公司的客服。'];
+  assert.ok(isItem(items[0]) && !isItem('这是一句普通的叙述。') && isItem('甲方案很慢。', ['甲方案']));
+  const trim = (x: object) => parseTrims({ edits: [{ n: 1, quote: '甲方案先听完再回答，延迟较高', new: '- **甲方案**：先听完再回答，延迟较高。', ...x }] }, items, [source], '').get(0);
+  assert.equal(trim({}), '- **甲方案**：先听完再回答，延迟较高。');
+  assert.equal(trim({ quote: '资料里没有的一句话' }), undefined, '抄不出依据的不收');
+  assert.equal(trim({ new: items[0] + '再补一句。' }), undefined, '变长的不收');
+});
+
+it('流程里：清单条目被判没有依据时先去掉无据部分，名称留在成稿', async (t) => {
+  const { html, calls } = await run(t, '乙方案边听边想。', true, undefined, (text) =>
+    text.includes('只写第 1 章') ? '一共有两种方案。\n\n- **甲方案**：先听完再回答，例如某公司的客服。\n- **乙方案**：边听边想，把思考藏在后台进行。\n\n> 结论：方案有两种。'
+    : text.includes('原本要整条删掉') ? '{"edits":[{"n":1,"quote":"甲方案先听完再回答，延迟较高","new":"- **甲方案**：先听完再回答。"}]}'
+    : text.includes('逐句核对下面稿件') ? JSON.stringify({ sentences: draftSentences(text).map((x) => ({ n: x.n, kind: x.text.includes('某公司') ? 'none' : 'fact', quote: '乙方案边听边想，把思考藏在后台进行' })) }) : undefined);
+  assert.equal(calls.filter((c) => c.includes('原本要整条删掉')).length, 1);
+  assert.match(html, /甲方案<\/strong>：先听完再回答。/);
+  assert.doesNotMatch(html, /某公司/);
+});
+
+it('只剩图注的“四象限”由代码找出来，模型漏报也算名单缺失', () => {
+  const only = doc('为便于理解而构建的四象限模型，横轴是快慢，纵轴是深浅、难易、远近、高低。');
+  assert.deepEqual(frameNames(only.fullText), ['四象限']);
+  assert.match(sourceDoubtRequest(only.fullText), /必须逐个写进 counts.*四象限/);
+  assert.equal(parseSourceDoubts({ doubts: [], counts: [] }, [only])[0]?.name, '四象限');
+  assert.equal(parseSourceDoubts({ doubts: [], counts: [] }, [doc('四象限模型：第一象限是快而浅，第二象限是慢而深。')]).length, 0);
+});
+
+it('核对时按句子去找用词最接近的原文', () => {
+  const far = doc([...Array(60)].map((_, i) => '第' + i + '段闲聊天气和午饭的安排。').join('\n') + '\n思考藏在后台时，用户感觉不到停顿。');
+  assert.match(nearestLines([far], ['把思考放到后台，用户就感觉不到停顿。'], 300), /L61 思考藏在后台时/);
 });
 
 it('下一章开头照搬上一章结论的句子去掉', () => {
