@@ -235,6 +235,12 @@ test('#451 Native 现场短稿从工具声明到下载原件保留判断、限�
         settings: { lightweight: model, escalation: model, maxSteps: 3, sqlErrorThreshold: 2, autoEscalate: false },
         emit: ev => events.push(ev) });
       assert.ok(calls[0].includes('"brief":{'), current.format);
+      const tool = JSON.parse(calls[0]).tools.find((t: any) => t.function.name === 'create_artifact').function;
+      assert.equal(tool.parameters.required.includes('brief'), current.format !== 'docx', current.format);
+      if (current.format === 'pptx') {
+        assert.doesNotMatch(calls[0], /直接传 deck|deck 直接用对象/);
+        assert.match(tool.description, /95%.*76%/);
+      }
       const artifact = events.find(e => e.type === 'artifact')?.artifact;
       assert.ok(artifact, JSON.stringify(events.filter(e => e.type === 'tool_result')));
       const { buffer } = getStoredArtifact(artifact.artifactId)!;

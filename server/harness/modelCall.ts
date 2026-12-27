@@ -27,14 +27,14 @@ export async function callStepModel(
     const instruction = [systemInstruction,params.feedback?.('第 ' + run.stepCount + ' 步')].filter(Boolean).join('\n');
     const managed = params.tokenLimit != null && !ctx.longDelivery && !ctx.routeSources && !ctx.pptxRequest;
     const plan = managed ? planContext(run.conversation, instruction,
-      gatewayDeclarations(stepTools, stepTools.includes('create_artifact') ? fixedBrand : undefined, brief?.hint),
+      gatewayDeclarations(stepTools, stepTools.includes('create_artifact') ? fixedBrand : undefined, brief?.declaration),
       params.tokenLimit! - run.totalUsage.totalTokens, stepTools.length > 0) : undefined;
     if (managed && !plan) {
       emit({type: 'step_done', traceId: stepTraceId, detail: '剩余额度优先用于总结，停止继续调用工具', durationMs: Date.now() - modelT0});
       return 'synthesize';
     }
     const modelResp = await invokeGatewayModel({
-      briefHint: brief?.hint,
+      briefHint: brief?.declaration,
       writing: ctx.enterpriseAssets === 'none' || (stepTools.length && !stepTools.includes('create_artifact')) ? undefined : writingForCall(ctx.prompt, stepTools.length > 1 ? 'mixed' : 'native', { delivery: !!(ctx.output || ctx.pptxRequest) }),
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,

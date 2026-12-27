@@ -83,7 +83,7 @@ async function runToolLoop(ctx: HarnessContext, run: HarnessRun): Promise<boolea
       if (pptxRequest && !run.emittedPptx && !run.nudgedPptx && run.stepCount < maxSteps) {
         run.nudgedPptx = true;
         run.conversation.push({ role: 'assistant', text: modelResp.text, assistantReasoning: modelResp.reasoning });
-        run.conversation.push({ role: 'user', text: 'PPTX 尚未生成。请直接调用 create_artifact，使用 deck 对象，避免手写 JSON 字符串。' });
+        run.conversation.push({ role: 'user', text: 'PPTX 尚未生成。请直接调用 create_artifact。' });
         continue;
       }
       // 世界工具在工具面上、本次分析一次都没调、回答却像"计划/否认"：这不是答案（issue #79 会话 B）。

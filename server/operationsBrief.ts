@@ -1,3 +1,5 @@
+import { askedTopics, shortReportPattern } from './exec/documentPlan.ts';
+import { writingAxes } from './writingStyle.ts';
 import { requestedOutputs } from '../src/shared/a2uiPresentation.ts';
 import { briefFacts, type ArtifactSource } from './exec/artifactFacts.ts';
 import { PPTX_ITEM_LIMITS } from './pptxLimits.ts';
@@ -5,7 +7,9 @@ import type { PptxRequest } from './pptxRequest.ts';
 
 // 只为提问本身已给足口径的短稿提供此选项。模型仍可用完整正文满足其他要求。
 export function operationsBrief(source: ArtifactSource, format: string, request?: PptxRequest) {
-  if (format === 'svg' || request?.branded || request?.count) return;
+  if (!['markdown', 'docx', 'html', 'pptx'].includes(format) || request?.branded || request?.count || request?.sourcePages.length) return;
+  const axes = writingAxes(source.prompt);
+  if (axes.includes('layout') || askedTopics(source.prompt).length) return;
   const { chart, table } = requestedOutputs(source.prompt);
   if (table || chart !== undefined || /纯文字|模板|原样/.test(source.prompt)) return;
   const visual = requestedOutputs(source.prompt, /图示|图形|图解/).chart;
@@ -18,8 +22,13 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
   const rows = figure?.parts.map(([label, value]) => ({ label, value: value + ' ' + figure.unit })) ?? [];
   const total = figure?.parts.reduce((sum, p) => sum + p[1], 0) ?? 0;
   const data = rows.map(item => item.label + ' ' + item.value).join(' · ');
+  const hint = [caption, data, figure?.detail, ...limits].filter(Boolean).join('，');
+  // 有未覆盖的数值或特定顺序时，完整正文仍可使用。不能仅凭出现一个限制就收窄工具。
+  const covered = !source.prompt.match(/\d+(?:\.\d+)?/g)?.some(n => !hint.match(/\d+(?:\.\d+)?/g)?.includes(n));
+  const compact = !!figure && covered && shortReportPattern(false).test(source.prompt) &&
+    !axes.includes('opening') && !/顺序|依次|章节|按.+结构/.test(source.prompt);
   return {
-    hint: [caption, data, ...limits].filter(Boolean).join('，'),
+    declaration: { hint, format, compact },
     render(raw: unknown, title: string) {
       const field = (name: string) => {
         const value = (raw as Record<string, unknown>)?.[name];
@@ -29,14 +38,15 @@ export function operationsBrief(source: ArtifactSource, format: string, request?
       if (!lead || !action) throw Error('brief 需要 lead 和 action，或改用完整正文');
       const given = [lead, field('limit'), action].join('。').replace(/\s/g, '');
       const limit = [field('limit'), ...limits.filter(s => !given.includes(s.replace(/\s/g, '')))].filter(Boolean).join('。');
-      const context = [caption, limit].filter(Boolean).join('　');
+      const detail = figure?.detail && !given.includes(figure.detail.replace(/\s/g, '')) ? figure.detail : '';
+      const context = [caption, limit, format === 'pptx' ? '' : detail].filter(Boolean).join('　');
       if (format === 'docx') return { sectionsJson: JSON.stringify([
         { paragraphs: [lead, context, data].filter(Boolean) }, { heading: '下一步', bullets: [action] },
       ]) };
       if (!figure) throw Error('缺少构图数据，请使用完整正文');
       if (format === 'pptx') return {
         slidesJson: { slides: [{ title: lead, subtitle: context, layout: 'stats', items: rows, quote: action }] },
-        shares: figure.parts.map(([, value]) => value / total),
+        bar: { shares: figure.parts.map(([, value]) => value / total), caption: figure.detail },
       };
       if (format === 'markdown') return { content: [
         '# ' + title, '> ' + lead, context, data, '**下一步**　' + action, '计算依据　' + figure.basis,

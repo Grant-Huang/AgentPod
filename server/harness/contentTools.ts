@@ -187,7 +187,7 @@ export async function runCreateArtifactCall(ctx: ToolCallContext & {
       slidesJson: pptxToolInput(call.args),
       pptxRequest,
       ...(call.args.brief != null ? plan?.render(call.args.brief, title) : {}),
-    }), { format });
+    }), { format, artifactPath: call.args.brief != null ? 'brief' : 'full' });
 
     if (typeof call.args.content === 'string') params.saveDraft?.(call.args.content);
     emit({ type: 'artifact', artifact });

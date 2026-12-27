@@ -909,7 +909,9 @@ function renderBrandPage(slide: Slide, page: Page, number: number, theme: Palett
     { color: BRAND_MUTED, fontSize: 9, align: 'right' });
 }
 
-export async function buildEditorialDeck(title: string, input: unknown, fallbackSlides: EditorialSlideInput[], request?: PptxRequest, shares?: number[]) {
+export interface CompositionBar { shares: number[]; caption: string }
+
+export async function buildEditorialDeck(title: string, input: unknown, fallbackSlides: EditorialSlideInput[], request?: PptxRequest, bar?: CompositionBar) {
   const config = record(input);
   const source = Array.isArray(input) ? input : Array.isArray(config.slides) ? config.slides : [];
   const pages = preparePages(source.length ? source : fallbackSlides, title);
@@ -954,19 +956,23 @@ export async function buildEditorialDeck(title: string, input: unknown, fallback
       text(slide, page.subtitle, { x: LEFT, y: 1.48, w: WIDTH, h: 0.33 }, { fontFace: SERIF, color: theme.accent, fontSize: 14 });
       rule(slide, LEFT, 1.91, W - LEFT, 1.91, true);
       body(slide, page, theme);
-      if (shares && i === 0) {
+      if (bar && i === 0) {
+        const { shares } = bar;
         // 相同的顺序对应上方各栏。原生形状保留可编辑性。
         let x = LEFT;
         const colors = [theme.accent, theme.highlight, '94A9BC', '586B80'];
+        const boxes = columns(BODY, shares.length);
+        text(slide, bar.caption, { x: LEFT, y: 4.76, w: WIDTH, h: 0.6 }, { fontSize: 18, align: 'center' });
         shares.forEach((share, n) => {
+          rect(slide, { x: boxes[n].x + 0.5, y: 2.3, w: 0.2, h: 0.2 }, colors[n]);
           const w = WIDTH * share;
           if (w > 0) rect(slide, { x, y: 5.67, w, h: 0.39 }, colors[n]);
           x += w;
         });
       }
       rule(slide, LEFT, 6.74, W - LEFT, 6.74, true);
-      text(slide, page.quote, { x: LEFT, y: shares ? 6.85 : 6.87, w: WIDTH - 1, h: shares ? 0.45 : 0.26 },
-        { color: shares ? theme.accent : MUTED, fontSize: shares ? 18 : 10 });
+      text(slide, page.quote, { x: LEFT, y: bar ? 6.85 : 6.87, w: WIDTH - 1, h: bar ? 0.45 : 0.26 },
+        { color: bar ? theme.accent : MUTED, fontSize: bar ? 18 : 10 });
       text(slide, String(i + 1).padStart(2, '0'), { x: W - LEFT - 0.75, y: 6.87, w: 0.75, h: 0.26 }, { color: MUTED, fontSize: 10, align: 'right' });
     }
     if (logo && !branded) image(slide, logo, { x: W - LEFT - 1.34, y: 0.12, w: 1.34, h: 0.34 }, '品牌标志');
@@ -978,7 +984,7 @@ export async function buildEditorialDeck(title: string, input: unknown, fallback
       ...page.zoneRows.flatMap(row => row.zones.flatMap(zone => [zone.title, zone.detail,
         ...zone.items.map(item => `- ${[item.label, item.value, item.detail].filter(Boolean).join(' · ')}`)])),
       ...page.visuals.map(visual => visual.label), page.headers.join(' · '), ...page.rows.map(row => row.join(' · ')),
-      page.quote, page.notes ? `> 备注：${page.notes}` : '',
+      i === 0 ? bar?.caption ?? '' : '', page.quote, page.notes ? `> 备注：${page.notes}` : '',
     );
   });
   const buffer = (await deck.write({ outputType: 'nodebuffer', compression: true })) as Buffer;

@@ -43,6 +43,7 @@ interface BriefFigure {
   unit: string;
   parts: [string, number][];
   basis: string;
+  detail: string;
 }
 
 const percent = (part: number, total: number) => Number((100 * part / total).toFixed(2)) + '%';
@@ -100,7 +101,8 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         if (source.includes('其余延期') && +target[1] <= 100) figures?.push({
           caption: `${scope ?? ''}按期率 ${percent(actual, total)}，目标 ≥${target[1]}%，${gap > 0 ? '未达标' : '达标'}`,
           unit, parts: [['按期', actual], ['延期', total - actual]],
-          basis: `${actual} ÷ ${total}，与目标相差 ${Math.abs(gap)} 个百分点`,
+          basis: `${actual} ÷ ${total} = ${percent(actual, total)}`,
+          detail: `计划 ${total} ${unit}，与目标相差 ${Number(Math.abs(gap).toFixed(2))} 个百分点`,
         });
         if (gap > 0 && /(?:^|[，。；！\n]|按期率(?:为?[0-9.]+%)?)(?:已达标|符合目标|达标|达到目标)(?:[，。；！\n]|$)/.test(text))
           errors.add('按期率低于目标，尚未达标');
@@ -121,12 +123,14 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
         if (actual <= total && Number.isSafeInteger(total)) figures?.push({
           caption: `${scope ?? ''}完成 ${actual} / ${total} ${unit}（${percent(actual, total)}）`,
           unit, parts: [['已确认合格', confirmed], ['待判', +pending[1]], ['剩余计划量', total - actual]],
-          basis: `已完成中确认合格占比 ${confirmed} ÷ ${actual} = ${percent(confirmed, actual)}，分母含待判`,
+          detail: `已完成中确认合格占比 ${percent(confirmed, actual)}，合格占计划 ${percent(confirmed, total)}`,
+          basis: `${confirmed} ÷ ${actual}（含待判），${confirmed} ÷ ${total}（计划）`,
         });
         put('合格率', '%', low, high);
         rate('已完成中确认合格占比', confirmed, actual);
         rate('合格占计划', confirmed, total);
         put('待判', unit, +pending[1]);
+        put('合格', unit, confirmed);
         put('剩余计划量', unit, total - actual);
         // 数量闭合能证明包含关系，不能证明风险等级或流转授权。
         if (+pending[1] && confirmed && /互斥/.test(text) && !source.includes('互斥'))
@@ -148,7 +152,11 @@ function computedFacts(source: string, text: string, figures?: BriefFigure[], wa
     if (parts.length >= 2 && parts.length <= 40 && parts.every(p => p !== null) && parts.slice(1).every(p => !p[1].includes('线'))) {
       scope = lineOf(parts[0][1]);
       const total = sumParts(parts.map(p => +p[2]));
+      const max = Math.max(...parts.map(p => +p[2]));
+      const largest = parts.filter(p => +p[2] === max);
       if (total > 0 && Number.isFinite(total) && parts.length <= 6) figures?.push({
+        detail: largest.map(p => p[1].split('线').at(-1)).join('、') +
+          (largest.length > 1 ? '并列最大，各占' : '占') + percent(max, total),
         caption: `${scope ?? ''}停机合计 ${total} 分钟`, unit: '分钟',
         parts: parts.map(p => [p[1].split('线').at(-1)!, +p[2]]),
         basis: parts.map(p => p[2]).join(' + ') + ' = ' + total + ' 分钟',

@@ -876,15 +876,24 @@ export const DIAGRAM_SCHEMA = {
   },
 };
 
-function briefDeclaration(hint: string): FunctionDeclaration {
+type BriefDeclaration = NonNullable<ReturnType<typeof import('./operationsBrief.ts').operationsBrief>>['declaration'];
+
+function briefDeclaration({ hint, format, compact }: BriefDeclaration): FunctionDeclaration {
   const params = CREATE_ARTIFACT_DECLARATION.parameters!;
-  return { ...CREATE_ARTIFACT_DECLARATION, parameters: { ...params, properties: { ...params.properties,
-    brief: {
-      type: Type.OBJECT,
-      description: '现场短简报优先只填 brief，替代 content/deck/sectionsJson。按用户顺序写主句、关键限制、下一步（建议须标明）。系统已排入：' + hint,
-      properties: { lead: PPTX_TEXT, limit: PPTX_TEXT, action: PPTX_TEXT }, required: ['lead', 'action'],
+  const { title, fileName } = params.properties!;
+  return {
+    name: CREATE_ARTIFACT_DECLARATION.name,
+    description: '生成可下载的现场简报。按用户顺序用 brief 写重点、限制和行动，建议须标明。系统排入：' + hint +
+      (compact ? '' : '。需要自定义结构时改用完整正文，不与 brief 混用。'),
+    parameters: {
+      type: Type.OBJECT, required: compact ? ['format', 'title', 'brief'] : params.required,
+      properties: {
+        ...(!compact && params.properties),
+        format: { type: Type.STRING, enum: [format] }, title, fileName,
+        brief: { type: Type.OBJECT, properties: { lead: PPTX_TEXT, limit: PPTX_TEXT, action: PPTX_TEXT }, required: ['lead', 'action'] },
+      },
     },
-  } } };
+  };
 }
 
 export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
@@ -1461,7 +1470,7 @@ interface GatewayInvokeParams {
   allowTools?: boolean;
   enabledTools?: SkillToolId[];
   fixedBrandBodyCount?: number;
-  briefHint?: string;
+  briefHint?: BriefDeclaration;
   jsonMode?: boolean;
   /** 取消信号：中止进行中的模型请求（用户点“停止”时不再白白消耗 Token） */
   signal?: AbortSignal;
@@ -1489,11 +1498,11 @@ export function invokeGatewayModel(params: GatewayInvokeParams): Promise<Gateway
   const { provider, modelId } = params.endpoint;
   const { writing } = params;
   if (writing?.text) params = { ...params, systemInstruction: [params.systemInstruction, writing.text].join('\n\n') };
-  return traceStage('model.call', () => callGatewayModel(params), { ...writing?.trace, provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
+  return traceStage('model.call', () => callGatewayModel(params), { ...writing?.trace, briefMode: params.briefHint ? (params.briefHint.compact ? 'compact' : 'optional') : undefined, provider: Object.hasOwn(PROVIDER_CATALOG, provider) ? provider : undefined,
       modelId: /^[a-zA-Z0-9_./:@-]{1,160}$/.test(modelId) ? modelId : undefined, tier: params.tier });
 }
 
-export function gatewayDeclarations(enabledTools: SkillToolId[], fixedBrand?: number, briefHint?: string) {
+export function gatewayDeclarations(enabledTools: SkillToolId[], fixedBrand?: number, briefHint?: BriefDeclaration) {
   return fixedBrand
     ? [fixedBrandPptxTool(fixedBrand)]
     : enabledTools

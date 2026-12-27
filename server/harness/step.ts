@@ -110,6 +110,15 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
   const phase = longDelivery ? deliveryPhase(run.totalUsage.totalTokens, params.tokenLimit ?? 80000) : 'prepare';
   const stepTools = stepToolsFor(ctx, run, phase);
 
+  const brief = ctx.output && ctx.outputs.length === 1 && !ctx.longDelivery && !ctx.tables.length &&
+    stepTools.includes('create_artifact') && !run.conversation.some(m => m.role === 'tool' && m.toolName !== 'create_artifact')
+    ? operationsBrief({ prompt: ctx.prompt, docs: ctx.docs }, FILE_FORMAT[ctx.output], ctx.pptxRequest) : undefined;
+  const fileSkill = (s: typeof promptSkills[number]) => s.builtIn && !s.overriddenBuiltIn &&
+    (s.id === 'artifact-office-docs' || s.id === 'artifact-md-html');
+  // 资料、历史、自定义技能和重试均保留完整文件参数。
+  if (brief && (params.history.length || run.conversation.some(m => m.role === 'tool') ||
+      promptSkills.some(s => !fileSkill(s)))) brief.declaration.compact = false;
+  const compact = brief?.declaration.compact;
   const systemInstruction = buildHarnessSystemPrompt({
     reading: ctx.reading,
     docBudget: ctx.reading ? undefined : await documentBudget(ctx, run),
@@ -118,7 +127,7 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
     docs: pptxRequest?.docs ?? (phase === 'finish' ? [] : docs),
     queryText: prompt,
     workflow: routeDecision.workflow,
-    matchedSkills: promptSkills,
+    matchedSkills: compact ? promptSkills.filter(s => !fileSkill(s)) : promptSkills,
     contextConfig,
     allSkillsSummary,
     handoffContext: [
@@ -135,11 +144,8 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
   }) + (ctx.pageEvidence ? '\n' + ctx.pageEvidence : '') + (deviceList ? '\n当前只做设备明细。先列出来源，再确认可用操作，然后只读查询。已有结果就用 emit_report_ui 输出 table，说明来源、时间和覆盖范围。缺失字段标明未提供，无数据则说明原因，不编造。用户可选「加入工作桌面」，不要声称已创建或启用桌面。' : '') + (phase === 'prepare' ? '' : phase === 'write' ? '\n资料准备预算已用完，现在调用 create_artifact 生成文件，标明资料缺口。' : '\n立即生成精简完整文件并结束。\n' + documentBrief(docs, 2000))
     + (outputs.length > 1 ? `\n用户要多种格式：${outputs.filter((k) => k !== 'xlsx').map((k) => FILE_FORMAT[k]).join('、')}。每种各调用一次 create_artifact，内容保持一致。${outputs.includes('xlsx') ? '这个流程不能生成 Excel 文件，请在回复里如实说明。' : ''}` : '')
     + (run.boardStep ? '\n查询步数已用完。现在用 emit_report_ui 一次写全看板，或直接用文字回答；数字只用上面已查到的结果，没查到的写明“未查到”。' : '')
-    + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
+    + (pptxRequest && !compact ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
     + (fixedBrand ? `\n本次工具使用 deck.cover、deck.body（恰好 ${fixedBrand} 个正文页）和 deck.closing，按原稿顺序填写，无需 layout。每页只使用该页的资料。每行最多三个区块，流程超过五步则分两行。用 cards 承载案例，用 flow 表达节点和关系，用 banner 写一句话。已有来源的指标与客户标志会自动放入同页。` : '');
 
-  const brief = ctx.output && ctx.outputs.length === 1 && !ctx.longDelivery && !ctx.tables.length &&
-    stepTools.includes('create_artifact') && !run.conversation.some(m => m.role === 'tool' && m.toolName !== 'create_artifact')
-    ? operationsBrief({ prompt: ctx.prompt, docs: ctx.docs }, FILE_FORMAT[ctx.output], ctx.pptxRequest) : undefined;
   return { phase, stepTools, systemInstruction, brief };
 }
