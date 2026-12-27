@@ -807,6 +807,7 @@ const TURN_SYSTEM_INSTRUCTION = `你是 AgentPod 制造运营工作桌面的 G-U
   - 数值随时间变化：{ kind:"trend", label:时间字段, series:[{ key, label }], unit }。横轴必须是时间，不能是工单号或设备号
   - 按流经顺序看加工、等待和在制（价值流图）：{ kind:"vsm", label:工序, process:加工时间, wait:等待时间, move:搬运时间（可选）, wip:在制数（可选）, count:经过数量（可选）, order:顺序字段, takt:节拍的完整路径如 data.takt_minutes（可选）, unit }。每行必须是一道工序；供应商、客户频次和信息流来源没有时由宿主标“未提供”，不要编造
   - alert 写视为异常的状态原值，只用卡片字段说明里列出的值或用户说过的值；拿不准就作为一个 decisive=false 的问题问用户，不要猜。unit 只在卡片写明单位时填。
+  - 当前规格的区块里已有的 expand、columns[].values、chart.detail 和 derived 的 parts、whole、scale、floor，区块保留时原样照抄，不要删改，也不要自行新增。
   - 需要逐条核对时，在同一区块加 columns，图下面会显示明细；用户明确只要表格时不加 chart。
 - 规划页面区块与指标时，可直接使用平台内置的 5 类组件（metric_grid / chart / table / insight / composite）与 26 种制造/精益图表（通用：bar/horizontal_bar/stacked_bar/combo/line/area/pie/scatter/radar/funnel；制造：pareto/waterfall/spc_control/heatmap/gauge；精益与扩展：yamazumi/histogram/dumbbell/boxplot/quadrant/gantt/treemap/tornado/vsm/andon/sankey）。
 - 用户问“能分析什么”“推荐一个桌面”或还没有明确目标时：按「按已接入能力可做的分析」分方向列出可做的问题，说明各自帮谁做什么决定，并推荐一个先做；同时说明接入了不等于有数据，要以试读为准。清单之外的分析只在卡片确有对应读取时才提。此时 reply 可到 400 字。

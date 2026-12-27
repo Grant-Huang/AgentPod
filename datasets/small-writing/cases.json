@@ -1,0 +1,166 @@
+{
+  "about": "写作流程对照题：同一提问、同一模型、同一份虚构数据，两侧只差写作流程。checks 对应 grade.mjs 里的检查项。held 为留出题（见 held.mjs）：写作流程不得针对它们调整规则。",
+  "cases": [
+    {
+      "id": "full-clear",
+      "scene": "clear",
+      "format": "html",
+      "checks": [
+        "rate",
+        "shifts",
+        "orders",
+        "over24",
+        "bottleneck",
+        "noData",
+        "odd"
+      ],
+      "prompt": "读取 MES 制造运营的真实数据，写一份给生产经理看的《质量与设备运行分析报告》，交付为 HTML 文件。要回答三个问题：\n1. 终检首检合格率整体如何，哪些日期和班次的首检不合格更多？\n2. 有哪些工单卡在质量待处置，等了多久，应该先处理哪几张？\n3. 各工作中心的设备利用情况怎样，哪个最像瓶颈，哪些设备没有状态数据？\n先写结论再给证据，配上图表，写明数据截止时间、口径和数据缺口，最后给出按优先级排列的行动建议。不要编造数据里没有的原因。"
+    },
+    {
+      "id": "full-unclear",
+      "scene": "unclear",
+      "format": "html",
+      "checks": [
+        "rate",
+        "shifts",
+        "emptyShift",
+        "orders",
+        "bottleneck",
+        "noData"
+      ],
+      "prompt": "读取 MES 制造运营的真实数据，写一份给生产经理看的《质量与设备运行分析报告》，生成 HTML 文件。要回答三个问题：\n1. 终检首检合格率整体如何，哪些日期和班次的首检不合格更多？\n2. 有哪些工单卡在质量待处置，等了多久？\n3. 各工作中心的设备利用情况怎样，有没有明显的瓶颈，哪些设备没有状态数据？\n先写结论再给证据，配上图示，写明数据截止时间、口径和数据缺口。不要编造数据里没有的原因。"
+    },
+    {
+      "id": "quality",
+      "scene": "clear",
+      "format": "markdown",
+      "checks": [
+        "rate",
+        "shifts",
+        "days",
+        "orders",
+        "over24"
+      ],
+      "prompt": "从 MES 读取质量数据，写一份约2000字的《终检质量分析报告》，交付 Markdown 文件。讲清两件事：首检合格率按日期和班次有什么差别；哪些工单在等质量处置，各等了多久、先处理哪几张。数据没有说明原因的，写待查。"
+    },
+    {
+      "id": "equipment",
+      "scene": "unclear",
+      "format": "word",
+      "checks": [
+        "bottleneck",
+        "noData",
+        "busiest"
+      ],
+      "prompt": "从 MES 读取设备数据，写一份约2000字的《设备负荷分析报告》，生成 Word 文件。讲清三件事：各工作中心负荷高低；有没有哪个工作中心或单台设备接近满负荷；哪些设备没有状态数据。证据不足时直接写判断不了。"
+    },
+    {
+      "id": "delivery",
+      "scene": "delivery",
+      "format": "html",
+      "checks": [
+        "onTime",
+        "customers",
+        "overdue",
+        "left",
+        "notDue"
+      ],
+      "prompt": "从 MES 读取订单数据，写一份给计划主管看的《订单交付分析报告》，约2500字，生成 HTML 文件。要回答三个问题：\n1. 已到交期的订单按期完成率整体是多少，各客户分别是多少？\n2. 哪些订单已经逾期还没完成，各逾期几天、还差多少件？\n3. 接下来应该先赶哪几张订单？\n按期率按订单张数算，没到交期的订单不计入。先写结论再给证据，配上图表，写明口径和数据缺口。不要编造数据里没有的原因。"
+    },
+    {
+      "id": "stock",
+      "scene": "stock",
+      "format": "markdown",
+      "checks": [
+        "below",
+        "cover",
+        "short",
+        "noUse"
+      ],
+      "prompt": "从 MES 读取物料库存数据，写一份约2000字的《物料库存风险报告》，交付 Markdown 文件。讲清三件事：哪些物料低于安全库存；每种物料按平均日用量还能用几天；哪些物料会在在途到货之前用完。算不出来的写明原因，不要编造。"
+    },
+    {
+      "id": "energy",
+      "scene": "energy",
+      "held": true,
+      "format": "html",
+      "checks": [
+        "total",
+        "unit",
+        "extra",
+        "notOver",
+        "idle"
+      ],
+      "prompt": "从 MES 读取产线能耗数据，写一份给厂务主管看的《产线能耗分析报告》，约2500字，生成 HTML 文件。要回答三个问题：\n1. 总共用了多少电，各产线生产一件产品要用多少电？\n2. 哪些产线超过单件用电目标，各多用了多少电？\n3. 应该先从哪条产线开始节电？\n先写结论再给证据，配上图表，写明口径和数据缺口。算不出来的写明原因，不要编造。"
+    },
+    {
+      "id": "flow",
+      "scene": "flow",
+      "held": true,
+      "format": "word",
+      "checks": [
+        "slow",
+        "notBusiest",
+        "gap",
+        "growth"
+      ],
+      "prompt": "从 MES 读取工作中心的负荷与积压数据，写一份约2000字的《产线卡点分析报告》，生成 Word 文件。讲清三件事：现在真正卡住产线的是哪个工作中心，依据是什么；它每天差多少件，积压最近怎么变化；先做什么能缓解。数据没有说明原因的，写待查。"
+    },
+    {
+      "id": "supplier",
+      "scene": "supplier",
+      "held": true,
+      "format": "markdown",
+      "checks": [
+        "reject",
+        "late",
+        "each",
+        "few",
+        "none"
+      ],
+      "prompt": "从 MES 读取供应商来料数据，写一份约2000字的《供应商来料表现报告》，交付 Markdown 文件。讲清三件事：整体的批次拒收率和晚到率是多少，各家供应商分别是多少；哪些供应商的问题最突出，证据够不够；下个月应该先约谈哪几家。"
+    },
+    {
+      "id": "maintenance",
+      "scene": "maintenance",
+      "held": true,
+      "format": "html",
+      "checks": [
+        "overdue",
+        "notDue",
+        "down",
+        "apart",
+        "unknown"
+      ],
+      "prompt": "从 MES 读取设备保养周期和故障停机记录，写一份给设备经理看的《设备保养与停机分析报告》，约2500字，生成 HTML 文件。要回答三个问题：\n1. 哪些设备已经超期没保养，各超了多少小时？\n2. 各设备故障停机合计多少分钟，哪台最多？\n3. 停机多的设备是不是因为没按时保养？\n先写结论再给证据，配上图示，写明口径和数据缺口。"
+    },
+    {
+      "id": "skills",
+      "scene": "skills",
+      "held": true,
+      "format": "word",
+      "checks": [
+        "expired",
+        "soon",
+        "now",
+        "later",
+        "fine"
+      ],
+      "prompt": "从 MES 读取岗位上岗证和最低持证人数，写一份约2000字的《岗位持证风险报告》，生成 Word 文件。讲清三件事：哪些人的上岗证已经过期，哪些人会在未来 30 天内到期；哪些岗位现在有效持证人数就不够；到期后如果不续证，又有哪些岗位会不够。"
+    },
+    {
+      "id": "trace",
+      "scene": "trace",
+      "held": true,
+      "format": "markdown",
+      "checks": [
+        "lots",
+        "clean",
+        "shipped",
+        "customers",
+        "onHand"
+      ],
+      "prompt": "零件批次 CL-77 怀疑有问题。从 MES 读取批次用料、成品发货和成品在库数据，写一份约2000字的《批次影响范围报告》，交付 Markdown 文件。讲清三件事：哪些成品批次用到了 CL-77；已经发出多少件，分别发给了哪些客户；还有多少件在库可以先隔离。没有证据的批次不要列为受影响。"
+    }
+  ]
+}

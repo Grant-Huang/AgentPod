@@ -120,7 +120,10 @@ export function applySupport<T extends Outline>(d: T, support: Support[], unsour
   for (const x of [...items]) {
     if (!x.drop) continue;
     const rest = items.filter((y) => y !== x);
-    if (rest.length && (!pieces || !pieceGroups(pieces, d.outline) || pieceGroups(pieces, rest.map((y) => y.c)))) items = rest;
+    // 撤掉后某一篇的章数会不够的不撤，只收窄
+    const now = pieceGroups(pieces, items.map((y) => y.c));
+    const left = pieceGroups(pieces, rest.map((y) => y.c));
+    if (rest.length && (!pieces || left!.every((g, k) => g.length >= Math.min(pieces.chapters, now![k].length)))) items = rest;
   }
   // 撤掉章节后，前后呼应里的章号要跟着变
   const at = new Map(items.map((x, i) => [x.from + 1, i + 1]));
@@ -142,6 +145,19 @@ const LABELLED = /本文(?:建议|归纳|推断|判断)/;
 /** 劝读者做什么才叫建议；其余的个人看法标成判断 */
 const labelOf = (s: string) => (/应该?(?!用)|建议|需要?|务必|优先|不要|避免|可以(?:先|考虑)/.test(s) ? LABEL : '本文判断');
 
+/** 引号里有几句话时不从中间切开：切成两半后引号不配对，原话会被当成没有依据删掉。引号一直没配上的照旧按句切 */
+function keepQuotes(parts: string[]): string[] {
+  const open = (s: string) => [['「', '」'], ['“', '”']].some(([l, r]) => s.split(l).length > s.split(r).length);
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    let end = i;
+    let whole = parts[i];
+    while (open(whole) && end + 1 < parts.length) whole += parts[++end];
+    if (end > i && !open(whole)) { out.push(whole); i = end; } else out.push(parts[i]);
+  }
+  return out;
+}
+
 /** 把一章拆成可逐句核对的单位：叙述按句，列表项和表格行整行；小标题、表头和代码块不查 */
 export function sentenceUnits(section: Section): Unit[] {
   const units: Unit[] = [];
@@ -154,7 +170,7 @@ export function sentenceUnits(section: Section): Unit[] {
   const prose = (p: number, line: number, text: string) => {
     let at = 0;
     // 句号后面的引号、括号、来源标注归前一句
-    for (const s of text.match(/[^。！？!?]+(?:[。！？!?]+(?:[”’」』）)]|\s*\[(?:资料|数据)\d+\]|\*\*)*|$)/g) ?? [text]) {
+    for (const s of keepQuotes(text.match(/[^。！？!?]+(?:[。！？!?]+(?:[”’」』）)]|\s*\[(?:资料|数据)\d+\]|\*\*)*|$)/g) ?? [text])) {
       add(p, line, text.indexOf(s, at), s);
       at = text.indexOf(s, at) + s.length;
     }
@@ -176,7 +192,7 @@ export function sentenceUnits(section: Section): Unit[] {
 
 export function sentenceRequest(units: Unit[], whole: boolean, notes = '') {
   return '返回单个 JSON 对象 {"sentences":[{"n":1,"quote":"","kind":"fact|link|advice|wrong|none","new":""}]}。逐句核对下面稿件里编了号的每一句，一句都不能漏，按编号顺序写。\n' +
-    '每句先在依据里找出直接支撑它的那句原文，逐字抄 5 到 20 个词（中文 8 到 40 字）写进 quote，不翻译、不改写、不拼接，再判断 kind；找不到就留空。只是话题相同不算支撑：把 quote 单独读一遍，得不出稿件这句话的，不能选 fact。\n' +
+    '每句先在依据里找出直接支撑它的那句原文，逐字抄 5 到 20 个词（中文 8 到 40 字）写进 quote，不翻译、不改写、不拼接，再判断 kind；找不到就留空。只是话题相同不算支撑：把 quote 单独读一遍，得不出稿件这句话的，不能选 fact。原文只点了名（例如只说某项是难题），稿件却写出它的原因、过程、现象或后果的，多出来的部分就是没有依据；以“资料显示”“研究指出”开头的也一样要查。\n' +
     'fact：quote 能直接得出这句话，意思、范围和语气都相符。link：小标题下的引导、过渡，或只概括本章前文已有的内容，没有新事实。' +
     'advice：建议读者怎么做，或明说是作者自己判断的话。讲事物本身怎样、为什么、会导致什么的，再像推论也不是 advice，按 fact、wrong 或 none 判断。' +
     'wrong：与资料相反、夸大、丢了“可能、部分”等限定、数字或归属写错；在 new 里写改正后的整句，只用资料里的内容，保留原来的格式，quote 照写。' +
@@ -189,7 +205,7 @@ export function sentenceRequest(units: Unit[], whole: boolean, notes = '') {
  * 交代写作过程的话：模型只看到部分原文，读者看不懂“给出的段落”，“没有列出”也常常不对。
  * 改句时在这里就拦下；写作时和定稿前的清理见 polish.ts
  */
-export const PROCESS = /(?:给出|提供|给定)的?(?:段落|片段|引文)|所给(?:的)?(?:段落|片段|引文|依据|原文|材料|资料)|此处列全|不做补全|(?:段落|片段|引文|原文|依据[中里]|材料[中里])(?:中|里)?并?(?:未|没有?)(?:完整|逐一|全部)?(?:提及|提到|说明|写明|列出|列全|给出)/;
+export const PROCESS = /(?:给出|提供|给定)的?(?:段落|片段|引文)|资料(?:未|没有)提供[^。！？\n]{0,24}(?:的情况下|编造)|为其编造内容|所给(?:的)?(?:段落|片段|引文|依据|原文|材料|资料)|此处列全|不做补全|(?:段落|片段|引文|原文|依据[中里]|材料[中里])(?:中|里)?并?(?:未|没有?)(?:完整|逐一|全部)?(?:提及|提到|说明|写明|列出|列全|给出)/;
 
 /** 改写后的句子漏了来源标注时，沿用原句的 */
 const keepCitations = (old: string, next: string) => {
@@ -211,6 +227,64 @@ export function sentencesObject(raw: string, parse: (s: string) => unknown): any
     if (!items.length) throw error;
     return { sentences: items };
   }
+}
+
+/** 清单里的一项：带加粗或冒号名称的列表项、“第一种……”，或点名了必讲内容的句子。整条删掉就会漏项 */
+export const isItem = (s: string, must: string[] = []): boolean => {
+  const key = normalizeQuote(s);
+  return /^\s*(?:[-*+]|\d+[.、)])\s+(?:\*\*[^*]{2,40}\*\*|[^：:。]{2,24}[：:])/.test(s) || /^[\s*]*第[一二三四五六七八九十\d]+(?:个|种|类|项|点|步|层|条|[，、：:])/.test(s) ||
+    must.some((x) => key.includes(normalizeQuote(x)));
+};
+/** 清单条目删之前再要一次：只去掉没有依据的分句 */
+export const trimRequest = (items: string[]) =>
+  '返回单个 JSON 对象 {"edits":[{"n":1,"quote":"","new":""}]}，每条一项。下面是清单里的条目，因为有一部分没有依据，原本要整条删掉。请只去掉没有依据的分句或例子，保留名称和有依据的说明，写成通顺完整的一条，原来的列表符号和加粗照旧，写进 new；' +
+  'quote 逐字抄依据里支撑它的一句原文。不添加新内容；连名称和说明都找不到依据的，new 留空。引用文字用「」，不要用英文双引号。\n条目\n' + items.map((x, k) => '[' + (k + 1) + '] ' + x).join('\n') + '\n';
+/** 只收变短了、依据抄得出、没带进新数字的改法 */
+export function parseTrims(data: any, items: string[], docs: UploadedDocumentContext[], prompt: string): Map<number, string> {
+  if (!Array.isArray(data?.edits)) throw Error('缺少 edits');
+  const sources = docs.map((d) => normalizeQuote(d.fullText));
+  const out = new Map<number, string>();
+  for (const x of data.edits) {
+    const k = Number(x?.n) - 1;
+    const next = str(x?.new, 600);
+    const quote = normalizeQuote(str(x?.quote, 300));
+    if (!items[k] || !next || next.includes('\n') || PROCESS.test(next) || quote.length < 6 || !sources.some((s) => s.includes(quote))) continue;
+    if (normalizeQuote(next).length >= normalizeQuote(items[k]).length || unsourcedNumbers(next, docs, prompt).length) continue;
+    out.set(k, next);
+  }
+  return out;
+}
+
+/**
+ * 资料里与稿件各句用词最接近的行。只按要点行号取段落时，常漏掉句子真正的出处，
+ * 有依据的话会被误当成疑点，再到全文核对里返工。
+ */
+export function nearestLines(docs: UploadedDocumentContext[], texts: string[], limit: number): string {
+  const pairs = (s: string) => { const key = normalizeQuote(s); return new Set(Array.from({ length: Math.max(0, key.length - 1) }, (_, i) => key.slice(i, i + 2))); };
+  const lines = docs.flatMap((d, doc) => d.fullText.split('\n').flatMap((text, k) => (normalizeQuote(text).length >= 6 ? [{ doc, k, text }] : [])));
+  const index = new Map<string, number[]>();
+  lines.forEach((l, i) => { for (const p of pairs(l.text)) index.set(p, [...(index.get(p) ?? []), i]); });
+  // 每句最接近的在前，轮流取，句子再多也人人有份
+  const ranked = texts.map((t) => {
+    const score = new Map<number, number>();
+    for (const p of pairs(t)) {
+      const at = index.get(p) ?? [];
+      // 到处都有的词说明不了什么
+      for (const i of at) score.set(i, (score.get(i) ?? 0) + Math.log(1 + lines.length / at.length));
+    }
+    return [...score].sort((a, b) => b[1] - a[1]).slice(0, 2).map(([i]) => i);
+  });
+  const picked = new Set<number>();
+  let used = 0;
+  for (const round of [0, 1]) for (const r of ranked) {
+    const i = r[round];
+    if (i === undefined || picked.has(i)) continue;
+    const size = Math.min(400, lines[i].text.length) + 8;
+    if (used + size > limit) continue;
+    picked.add(i);
+    used += size;
+  }
+  return [...picked].sort((a, b) => a - b).map((i) => (docs.length > 1 ? '资料 ' + (lines[i].doc + 1) + ' ' : '') + 'L' + (lines[i].k + 1) + ' ' + lines[i].text.slice(0, 400)).join('\n');
 }
 
 export type Verdict = { n: number; kind: 'fact' | 'link' | 'advice' | 'wrong' | 'none'; next: string };
@@ -276,6 +350,14 @@ export function parseConclusion(data: any, units: Unit[], unsourced: (s: string)
   return { takeaway: from.length && !unsourced(takeaway) ? takeaway : '', heading: unsourced(heading) ? '' : heading };
 }
 
+/** 句子里带引号的原话在资料里逐字找得到：模型说“没有依据”是看漏了，不能删 */
+export function quotesSource(s: string, docs: UploadedDocumentContext[]): boolean {
+  const said = [...s.matchAll(/「([^」\n]{6,})(?:」|$)|“([^”\n]{6,})(?:”|$)|"([^"\n]{6,})"/g)].map((m) => normalizeQuote(m[1] ?? m[2] ?? m[3])).filter((x) => x.length >= 8);
+  if (!said.length) return false;
+  const sources = docs.map((d) => normalizeQuote(d.fullText));
+  return said.every((x) => sources.some((t) => t.includes(x)));
+}
+
 /**
  * 按逐句核对的结论修改一章。whole 为假时只看过部分原文，没有依据的先记为疑点，留给全文核对。
  * 数字一律以代码为准：模型说有依据、改写后的句子或建议里，只要有资料里查不到的数字就删；
@@ -297,6 +379,7 @@ export function applySentences(section: Section, units: Unit[], verdicts: Verdic
       continue;
     }
     if (!v) result.doubts.push('没能核对依据：「' + u.text + '」');
+    else if (v.kind === 'none' && quotesSource(u.text, docs)) continue;
     else if (v.kind === 'none') {
       if (whole) drop();
       // 提问和过渡句没有事实可核对，列出来只会淹没真正的疑点

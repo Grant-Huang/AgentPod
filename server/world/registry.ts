@@ -37,7 +37,7 @@ import type { EvidencePack, EvidencePage, EvidenceRequestItem, FailedEvidence } 
 import type { EvidenceReadRequest } from './wire.ts';
 import { fingerprintOf, type DisconnectRecord, type SourceFingerprint, type WorldPolicyView } from './policy.ts';
 import { parseCapabilities, parseObserveResult, parseQueryResult, parseSubscribeResult } from './validate.ts';
-import { recordReferences, validateQueryArguments, type ReferenceLedger } from './queryGuard.ts';
+import { recordReferences, rejectedParameter, validateQueryArguments, type ReferenceLedger } from './queryGuard.ts';
 import { clearWorldIsolation, MAX_READ_ROWS, noteOrCheckQueryFields, runReadWithBudget } from './callBudget.ts';
 
 /** 能力声明缓存时长：避免每次读取都多一次后端往返。 */
@@ -739,7 +739,13 @@ export class WorldRegistry {
     try {
       const pack = await traceStage('world.source.prepare_evidence', () => w.backend.prepareEvidence!(send));
       this.assertCurrent(worldId, caps, session);
-      return { ...pack, items: [...pack.items, ...refused], reads };
+      const items = pack.items.map((x) => {
+        if ('evidenceId' in x || x.code !== 'INVALID_ARGUMENT') return x;
+        const op = caps.card?.operations.find((o) => o.id === send.find((s) => s.key === x.key)?.operation);
+        const message = op && rejectedParameter(op, x.field);
+        return message ? { ...x, message } : x;
+      });
+      return { ...pack, items: [...items, ...refused], reads };
     } catch (e) {
       throw toWorldError(e, worldId);
     }
@@ -809,6 +815,8 @@ export class WorldRegistry {
       recordReferences(card, op, r.data, refCtx);
       return { ...r, ...this.evidence(worldId, caps, (o) => o.id === op.id) };
     } catch (e) {
+      const reason = e instanceof WorldError && e.code === 'INVALID_ARGUMENT' ? rejectedParameter(op, e.field) : undefined;
+      if (reason) throw new WorldError('INVALID_ARGUMENT', reason, e);
       throw toWorldError(e, worldId);
     }
   }

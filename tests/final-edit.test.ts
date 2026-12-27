@@ -151,7 +151,7 @@ it('更正后重新导出同一份文件：图文同步，其余不动，不重�
   assert.ok(done.calls[0].includes('那就先定40、18吧') && done.calls[0].includes('[c1.g1.7] 18'), '核实时带上资料全文和图里的文字');
   assert.ok(!done.calls[1].includes('标签打印') && done.calls[1].includes('核实结论'), '列修改时只给核实结论，不再带资料');
   assert.deepEqual(done.files.map((f) => [f.format, f.title]), [['html', '平台报告']]);
-  assert.match(done.text(), /最终定为注册40、并发25[\s\S]*标签按现有流程打印[\s\S]*<ol class="flow"><li>下单/);
+  assert.match(done.text(), /最终定为注册40、并发25[\s\S]*标签按现有流程打印[\s\S]*<text[^>]*>下单<\/text>/);
   assert.doesNotMatch(done.text(), />18<|并发18/);
   assert.match(done.said, /直接修改 3 处，其余内容没有动[\s\S]*第 1 章的图：「18」→「25」/);
   const md = await send('把刚才的报告导出 markdown');

@@ -19,14 +19,19 @@ export const CITATION_RULES =
 export const DATA_RULES =
   '表格、业务系统和知识库的素材：数字照抄，不自行换算单位和时区；写明数据的时间和范围，素材没写的说明未提供；' +
   '范围未声明、结果截断或只返回部分时，不得说成全部、全厂或总数；标明未经验收的要照实说明；先前读取的不得说成实时；' +
-  '空值不等于 0；只有条款没有现场数据时，不下合规结论。\n';
+  '“代码汇总”“代码比对”开头的行由代码按读到的全部记录算好，条数、合计、排名和归类照抄，不要自己数；' +
+  '空值和没有记录不等于 0，也不是一种状态，不参加排名；只有条款没有现场数据时，不下合规结论。\n';
 
 /** 模型会写“[资料1-6]”：先展开成逐个编号 */
 const RANGE = /([[【（(]\s*资料\s*)(\d{1,2})\s*[-–—~～至到]\s*(?:资料\s*)?(\d{1,2})(?=\s*[\]】）)])/g;
 
+/** 模型会把行号写进标注：“[资料1 L5]”“[资料1 L5-7、L9]”，或抄成“[资料1资料]”。读者看不到行号，只留资料编号 */
+const LINES = /([[【（(]\s*资料\s*\d+)\s*(?:资料|L\d+(?:\s*[,，、;；~～\-–—]\s*L?\d+)*)(?=\s*[\]】）)])/g;
+
 /** 统一各种写法，去掉不存在的编号 */
 export function normalizeCitations(text: string, count: number): string {
   return text
+    .replace(LINES, '$1')
     .replace(RANGE, (whole, lead, a, b) =>
       Number(a) < Number(b) ? lead + Array.from({ length: Number(b) - Number(a) + 1 }, (_, i) => Number(a) + i).join('、') : whole)
     .replace(GROUP, (group) =>
