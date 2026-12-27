@@ -73,6 +73,16 @@ test('审核模型的引文由代码核实，对不上的不采用；没写完�
     reply(JSON.stringify({ issues: String(init.body).includes('配图文字') ? issues : [] })));
   const got = await judge(html, { url: 'http://x', model: 'm' });
   assert.deepEqual([got.problems.map((p) => p.check), got.dropped, got.tokens], [['judge-figure'], 1, 14]);
+  // 读者验收：给了用户原话才多一次请求，提示里带上原话和受众
+  const sent: string[] = [];
+  mock.mock.mockImplementation(async (_url: string, init: RequestInit) => {
+    const prompt = JSON.parse(String(init.body)).messages[0].content as string;
+    sent.push(prompt);
+    return reply(JSON.stringify({ issues: prompt.includes('目标读者') ? [{ chapter: 1, quote: '双流来自另一篇论文', against: '', why: '没有交代' }] : [] }));
+  });
+  const read = await judge(html, { url: 'http://x', model: 'm', request: '整理四个讲座', audience: '全体员工' });
+  assert.deepEqual(read.problems.map((p) => p.check), ['judge-reader']);
+  assert.equal(sent.filter((x) => x.includes('整理四个讲座') && x.includes('全体员工')).length, 1);
   t.mock.timers.enable({ apis: ['setTimeout'] });
   mock.mock.mockImplementation(async () => reply('{"issues":[', 'length'));
   const failed = assert.rejects(judge(html, { url: 'http://x', model: 'm' }), /没有写完/);

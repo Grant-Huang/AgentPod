@@ -5,6 +5,7 @@
  *   可选：--facts 必讲内容.json（{"说明":"正则"}，私人资料的必讲项放在本机，不提交）
  *        --judge 再请审核模型查前后矛盾和图文不符，需要 QUALITY_URL、QUALITY_MODEL，密钥放 QUALITY_KEY。
  *        思考过长会很慢，建议用 QUALITY_BODY 设低档，例如智谱 {"reasoning_effort":"low"}
+ *        加 --request 用户原话 --audience 目标读者，再做读者验收：审核模型扮演没看过附件的读者，查对读者没用、看不懂的段落
  *
  * 前面几项能由代码判定；“说几项写几项”是保守的启发式，查不出来不等于没有问题。
  */
@@ -151,6 +152,14 @@ export async function judge(html, options) {
     '\n\n逐个核对配图里每个名称和它下面的内容，在正文里是不是说的同一件事。只报配图与正文不符，例如把甲的内容标成乙；简写、概括不算。quote 填配图文字，against 填正文。' + REPLY }] : []));
   jobs.unshift({ check: 'judge-contradiction', prompt: list.map((c, i) => name(c, i) + '\n' + c.body + '\n结论：' + c.takeaway).join('\n\n') +
     '\n\n以上是一份成品。只报两类问题：前后说法互相矛盾；后文说前文讲过某内容，实际没有讲。后一类 against 留空。' + REPLY });
+  // 读者验收：给出用户原话和受众时才查。审核模型只看成品，不看附件，和真正的读者一样
+  if (options.request) jobs.push({ check: 'judge-reader', prompt: '用户的要求：' + options.request + '\n目标读者：' + (options.audience || '按用户的要求判断') + '\n\n' +
+    list.map((c, i) => name(c, i) + '\n' + c.body + '\n结论：' + c.takeaway).join('\n\n') +
+    '\n\n你就是目标读者，没有看过写作用的附件，也没有参加过之前的讨论。从头读到尾，只报三类问题：' +
+    '一、这句话对你没用，它在介绍稿子或讲座怎么策划（时长、改名、分几场、演讲逻辑），或在说资料、讨论过程本身，而不是讲内容；' +
+    '二、没看过附件就看不懂，例如突然出现没交代过的人、产品、实验，或“这句话”“上述案例”找不到所指；' +
+    '三、这一章读完，没有回答章名提出的问题（quote 填章名）。' +
+    '用户要的本来就是策划方案时，第一类不算；为引出下一部分而写的过渡句、对适用范围的说明不算。同一段只报最严重的一句，against 留空。' + REPLY });
   const source = flat(list.map((c) => c.heading + c.body + c.takeaway + c.figures.join('')).join(''));
   // 引文允许用省略号跳过中间内容，每一段都要在成品里找得到
   const quoted = (s) => String(s ?? '').split(/…+|\.{3,}/).every((part) => source.includes(flat(part)));
@@ -181,7 +190,7 @@ export async function judge(html, options) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const { parseArgs } = await import('node:util');
-  const { values: o, positionals: files } = parseArgs({ allowPositionals: true, options: { pieces: { type: 'string' }, facts: { type: 'string' }, judge: { type: 'boolean' } } });
+  const { values: o, positionals: files } = parseArgs({ allowPositionals: true, options: { pieces: { type: 'string' }, facts: { type: 'string' }, judge: { type: 'boolean' }, request: { type: 'string' }, audience: { type: 'string' } } });
   if (!files.length) throw Error('传入至少一份 HTML 成品');
   const [name, count, words, per] = o.pieces?.split(':') ?? [];
   const spec = {
@@ -198,7 +207,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) 
     let note;
     if (o.judge) {
       try {
-        const more = await judge(html, { url: env.QUALITY_URL, model: env.QUALITY_MODEL, key: env.QUALITY_KEY, body: JSON.parse(env.QUALITY_BODY || '{}') });
+        const more = await judge(html, { url: env.QUALITY_URL, model: env.QUALITY_MODEL, key: env.QUALITY_KEY, request: o.request, audience: o.audience, body: JSON.parse(env.QUALITY_BODY || '{}') });
         problems.push(...more.problems);
         note = '审核模型 ' + more.tokens + ' Token，另有 ' + more.dropped + ' 条引文对不上，未采用';
       } catch (error) {

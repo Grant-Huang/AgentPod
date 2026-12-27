@@ -105,10 +105,11 @@ npm run eval:chat -- --all
 | count、unintroduced | 说有五个只数到第三；结论提到本章没讲的外文名称。都是保守的启发式，查不出不等于没有 |
 | missing | `--facts` 指定的必讲内容没有出现。私人资料的必讲清单放在本机，不提交 |
 | judge-figure、judge-contradiction | 审核模型查配图与正文不符、前后矛盾；引文由代码核实，结论仍需人工复核 |
+| judge-reader | 读者验收：审核模型扮演没看过附件的目标读者，查在讲稿子怎么策划或资料本身、缺少交代看不懂、没回答章名问题的地方。给了 `--request` 才查 |
 
 ```bash
 CHAT_EVAL_ARTIFACTS=/tmp/lectures npm run eval:chat -- nexus-lectures-split
-node datasets/chat/quality.mjs /tmp/lectures/*.html --pieces 讲座:4:5000:2 --judge
+node datasets/chat/quality.mjs /tmp/lectures/*.html --pieces 讲座:4:5000:2 --judge --request '用户原话' --audience '目标读者'
 ```
 
 `--judge` 需要 `QUALITY_URL`、`QUALITY_MODEL`，密钥放 `QUALITY_KEY`。默认思考过长会很慢，用 `QUALITY_BODY` 设低档。实测 glm-5.4 低档审一份约 2 万字的成品需 20～30 秒、约 3.5 万 Token。审核没有完成按不合格处理。
