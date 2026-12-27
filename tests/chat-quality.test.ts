@@ -19,6 +19,9 @@ test('合格的成品不报问题；每篇单独数字数和章数，不看总�
   // 讲座四只有一章、约 3900 字，总字数却够：曾经被当成合格交付
   const short = page(...good.slice(0, 2), chapter('3 · 讲座二：唯一', words(5, '唯一')));
   assert.deepEqual(checks(short, { pieces }), ['words', 'piece-chapters']);
+  // 漏标的章节归前一篇，只报漏标；结语不算进最后一篇
+  assert.deepEqual(checks(page(...good.slice(0, 3), chapter('4 · 收束', words(20, '收束'))), { pieces }), ['piece-label']);
+  assert.deepEqual(checks(page(...good, chapter('5 · 结语', words(20, '回顾'))), { pieces }), []);
   // 图和结论里的字不计入正文
   assert.equal(countWords('AI 有 3 种'), 4);
 });

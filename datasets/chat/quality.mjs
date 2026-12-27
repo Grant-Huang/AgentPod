@@ -61,9 +61,18 @@ export function qualityProblems(html, { pieces, facts = {} } = {}) {
   const add = (check, where, detail) => found.push({ check, where, detail });
   if (!list.length) return [{ check: 'chapters', where: '全文', detail: '没有章节' }];
   if (pieces) {
+    // 章名漏标的章节算进前一篇，另报漏标，不误报成字数不足；开头的导言和末尾的结语不属于任何一篇
+    let current = 0;
+    const owner = list.map((c, i) => {
+      const k = Array.from({ length: pieces.count }, (_, n) => n + 1).find((n) => new RegExp(pieces.name + '\\s*(?:' + DIGITS[n - 1] + '|' + n + ')(?!\\d)').test(c.heading));
+      if (k) return (current = k);
+      if (!current || (i === list.length - 1 && /结语|总结|尾声|小结/.test(c.heading))) return 0;
+      add('piece-label', '第 ' + (i + 1) + ' 章', '章名没有标明属于哪个' + pieces.name);
+      return current;
+    });
     for (let k = 1; k <= pieces.count; k++) {
       const label = pieces.name + DIGITS[k - 1];
-      const own = list.filter((c) => new RegExp(pieces.name + '\\s*(?:' + DIGITS[k - 1] + '|' + k + ')(?!\\d)').test(c.heading));
+      const own = list.filter((_, i) => owner[i] === k);
       const words = own.reduce((n, c) => n + countWords(c.body), 0);
       if (words < pieces.words) add('words', label, words + ' 字，要求至少 ' + pieces.words);
       if (own.length < (pieces.chapters ?? 1)) add('piece-chapters', label, own.length + ' 章，要求至少 ' + pieces.chapters);
