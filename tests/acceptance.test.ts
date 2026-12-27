@@ -8,9 +8,9 @@ import { absentItems, figureItems, keepKnown, linesAbout, orderProblems, parseFi
 import { writeChapters } from '../server/exec/chapterWriter.ts';
 import { chapterContractText, contractProblems, fitWords, labelPieces, parseChapterContract, pieceGroups, thinPieces } from '../server/exec/outlineContract.ts';
 import { assignLists, parseInventory, unclaimed } from '../server/exec/inventory.ts';
-import { isItem, nearestLines, parseTrims } from '../server/exec/grounding.ts';
+import { applySentences, isItem, nearestLines, parseTrims, quotesSource, sentenceUnits } from '../server/exec/grounding.ts';
 import { frameNames, parseSourceDoubts, sourceDoubtRequest } from '../server/exec/sourceDoubts.ts';
-import { dropRepeats } from '../server/exec/polish.ts';
+import { dropBackrefs, dropRepeats, parseVoice, voiced } from '../server/exec/polish.ts';
 import { matchSourceWriting, stagesFromDag } from '../server/exec/sourceDag.ts';
 import { DEFAULT_GATEWAY_SETTINGS, type ModelEndpointConfig, type StreamEvent } from '../src/shared/types.ts';
 import { draftSentences, groundingReply } from './grounding-fake.ts';
@@ -233,6 +233,42 @@ it('只剩图注的“四象限”由代码找出来，模型漏报也算名单�
   assert.match(sourceDoubtRequest(only.fullText), /必须逐个写进 counts.*四象限/);
   assert.equal(parseSourceDoubts({ doubts: [], counts: [] }, [only])[0]?.name, '四象限');
   assert.equal(parseSourceDoubts({ doubts: [], counts: [] }, [doc('四象限模型：第一象限是快而浅，第二象限是慢而深。')]).length, 0);
+});
+
+it('整理口吻由代码找出来，只收没有改动事实的改法', () => {
+  const items = voiced('资料直接给出了这一判断：延迟可能来自先听后答。提问者关心 3 件事。资料没有写原因。用户感觉到停顿。');
+  assert.deepEqual(items, ['资料直接给出了这一判断：延迟可能来自先听后答。', '提问者关心 3 件事。']);
+  const got = (text: string, n = 1) => parseVoice({ edits: [{ n, new: text }] }, items).get(n - 1);
+  assert.equal(got('延迟可能来自先听后答。'), '延迟可能来自先听后答。');
+  assert.equal(got('延迟来自先听后答。'), undefined, '丢了限定词');
+  assert.equal(got('关心 4 件事。', 2), undefined, '改了数字');
+  assert.equal(got('', 2), undefined, '带数字的句子不能整句去掉');
+  assert.equal(got('可能应当换一套全新的硬件架构方案。'), undefined, '带进新内容');
+  assert.equal(dropBackrefs('上一章末尾提到，延迟有两个来源。如前文所述，它可以藏起来。'), '延迟有两个来源。如前文所述，它可以藏起来。');
+});
+
+it('带引号的原话在资料里找得到时，模型说没有依据也不删', () => {
+  const section = { paragraphs: ['有人说：“把思考藏在后台进行。”这是编的一句话。'], takeaway: '' };
+  const units = sentenceUnits(section);
+  const out = applySentences(section, units, units.map((u) => ({ n: u.n, kind: 'none', next: '' })), [source], '', { whole: true, strict: true });
+  assert.match(out.section.paragraphs.join(), /把思考藏在后台进行/);
+  assert.doesNotMatch(out.section.paragraphs.join(), /编的一句/);
+  // 引文里有两句时不切开，否则引号只剩一半
+  const two = sentenceUnits({ paragraphs: ['客户的原话是：「甲方案先听完再回答，延迟较高。乙方案边听边想，把思考藏在后台进行。」后面是说明。'], takeaway: '' });
+  assert.deepEqual(two.map((u) => u.text.length > 30), [true, false]);
+  assert.ok(quotesSource(two[0].text, [source]) && quotesSource('客户说：「甲方案先听完再回答，延迟较高。', [source]));
+  assert.equal(sentenceUnits({ paragraphs: ['他说：「没有写完的引号。后面一句。再一句。'], takeaway: '' }).length, 3, '引号没配上时照旧按句切');
+});
+
+it('写后面的章节时附上前面各章已讲清的内容', async (t) => {
+  const { calls } = await run(t, '乙方案边听边想。', true);
+  assert.match(calls.find((c) => c.includes('只写第 2 章'))!, /前面各章已经讲清的内容[^]*第 1 章：[^]*甲方案延迟高/);
+  assert.doesNotMatch(calls.find((c) => c.includes('只写第 1 章'))!, /前面各章已经讲清的内容/);
+});
+
+it('论文图要有做法：序号不当名称，只有年份的不算说明', () => {
+  assert.deepEqual(figureItems(['### 第一篇：双流模型\n2024 年。\n### 第二篇：后台思考\n2025 年。']), []);
+  assert.deepEqual(figureItems(['### 第一篇：双流模型\n一路说话、一路思考。\n### 第二篇：后台思考\n把思考放到后台进行。']), ['双流模型：一路说话、一路思考。', '后台思考：把思考放到后台进行。']);
 });
 
 it('核对时按句子去找用词最接近的原文', () => {

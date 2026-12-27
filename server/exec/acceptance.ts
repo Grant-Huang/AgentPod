@@ -126,20 +126,21 @@ export function parseRepairs(data: any, section: Section, shrink = false): { blo
 /** 从后往前替换，前面的编号不受影响 */
 export const replaceBlocks = (paragraphs: string[], blocks: { from: number; to: number; paragraphs: string[] }[]) =>
   [...blocks].sort((a, b) => b.from - a.from).reduce((out, b) => [...out.slice(0, b.from), ...b.paragraphs, ...out.slice(b.to + 1)], paragraphs);
+/** 两次验收说的是不是同一个问题 */
+export const sameGap = (a: Shortfall, b: Shortfall) => a.kind === b.kind && (a.kind === 'short'
+    // 字数还差，但补上了三成以上，算有好转
+    ? (b.words ?? 0) > (a.words ?? 0) * 0.7
+    : a.names.some((x) => b.names.some((y) => normalizeQuote(x) === normalizeQuote(y))) ||
+      (Boolean(a.text && b.text) && (normalizeQuote(a.text).includes(normalizeQuote(b.text)) || normalizeQuote(b.text).includes(normalizeQuote(a.text)))));
 /**
  * 改写有没有好转，逐个问题比较：原来的问题解决了几个，又新添了几个。
  * 复验时才被点名、但原稿里本来就有的句子不算新添，否则已经补上的内容会因为它被整章退回。
  */
 export function repairOutcome(was: Shortfall[], now: Shortfall[], before: Section): { fixed: number; added: number } {
-  const same = (a: Shortfall, b: Shortfall) => a.kind === b.kind && (a.kind === 'short'
-    // 字数还差，但补上了三成以上，算有好转
-    ? (b.words ?? 0) > (a.words ?? 0) * 0.7
-    : a.names.some((x) => b.names.some((y) => normalizeQuote(x) === normalizeQuote(y))) ||
-      (Boolean(a.text && b.text) && (normalizeQuote(a.text).includes(normalizeQuote(b.text)) || normalizeQuote(b.text).includes(normalizeQuote(a.text)))));
   const old = normalizeQuote(bodyText(before));
   return {
-    fixed: was.filter((a) => !now.some((b) => same(a, b))).length,
-    added: now.filter((b) => b.kind !== 'short' && !was.some((a) => same(a, b)) && !(b.text && old.includes(normalizeQuote(b.text)))).length,
+    fixed: was.filter((a) => !now.some((b) => sameGap(a, b))).length,
+    added: now.filter((b) => b.kind !== 'short' && !was.some((a) => sameGap(a, b)) && !(b.text && old.includes(normalizeQuote(b.text)))).length,
   };
 }
 
@@ -155,14 +156,18 @@ export function figureItems(paragraphs: string[], groups: string[][] = []): stri
   /** 小标题的级别；整行加粗的算最低一级 */
   const level = (l: string) => /^\s*(#{3,6})\s+\S/.exec(l)?.[1].length ?? (/^\s*\*\*[^*\n]{2,40}\*\*\s*$/.test(l) ? 7 : 0);
   const first = (s: string) => bare(s).match(/[^。！？!?]+[。！？!?]?/)?.[0].trim() ?? '';
+  const described = new Set<string>();
   const item = (name: string, text: string) => {
-    const own = name.replace(/[：:。]$/, '').trim();
+    // “第一篇：”这类序号不是名称
+    const own = name.replace(/^第[一二三四五六七八九十\d]+(?:个|种|类|项|点|篇|步|层|条)?[：:、\s]+/, '').replace(/[：:。]$/, '').trim();
     // 说明本来就以名称开头的，不再写一遍名称
     const rest = text.startsWith(own) ? text.slice(own.length).replace(/^\s*[：:]\s*/, '：') : text && '：' + text;
     // 太长的一句放不进框里，半句又可能丢掉限定，宁可只写名称
-    return rest.length > 1 && rest.length <= 90 ? own + rest : own;
+    const out = rest.length > 1 && rest.length <= 90 ? own + rest : own;
+    // 只有年份、作者这类短注不算说明
+    if (out !== own && normalizeQuote(rest).replace(/\d+年?/g, '').length >= 6) described.add(out);
+    return out;
   };
-  const told = (x: string) => x.length > 0 && /[：:，,是把让用将在由]./.test(x) && x.length > 8;
   const candidates: string[][] = [];
   const sentences = lines.filter((l) => !level(l) && !/^\s*\|/.test(l)).flatMap((l) => bare(l).match(/[^。！？!?]+[。！？!?]?/g) ?? []).map((x) => x.trim());
   for (const names of groups) {
@@ -196,15 +201,15 @@ export function figureItems(paragraphs: string[], groups: string[][] = []): stri
     candidates.push(group);
   }
   // 只列名称等于重抄小标题；缺一项、放不下的整组不用
-  return candidates.filter((x) => x.length > 1 && x.length <= MAX_FIGURE_ITEMS && x.every(told))
+  return candidates.filter((x) => x.length > 1 && x.length <= MAX_FIGURE_ITEMS && x.every((y) => described.has(y)))
     .reduce<string[]>((best, x) => (x.length > best.length ? x : best), []);
 }
 
 /** 图里的名称和归属是否与正文一致；画图的模型常把相邻两项的内容标混 */
 export const figureCheckRequest = (specs: (FigureSpec | { steps: string[] })[], paragraphs: string[], takeaway: string) =>
   '核对图示与正文是否一致。返回单个 JSON 对象 {"checks":[{"item":"图里的一项","source":"正文里对应的原句","ok":true}],"problems":[{"type":"owner|opposite|count|minor","text":"图里写的是什么、正文是什么"}]}。逐项对照后写 problems：\n' +
-  'owner：把甲的名称、内容或归属标在乙名下。opposite：意思、方向或先后与正文相反，包括缩写之后变成相反的意思。count：图名或正文说有几项，图里数量不符或漏了项。' +
-  'minor：其余措辞上的出入，例如缩写、并列和“或”的写法、副标题的说法、省略次要内容；这类图照样能用。拿不准是不是实质错误的算 minor。没有问题 problems 返回空数组。引用文字用「」，不要用英文双引号。\n图示\n' +
+  'owner：把甲的名称、内容或归属标在乙名下，图名和副标题把说甲的话安到乙上也算。opposite：意思、方向或先后与正文相反，包括缩写之后变成相反的意思。count：图名或正文说有几项，图里数量不符或漏了项。' +
+  'minor：其余措辞上的出入，例如缩写、并列和“或”的写法、省略次要内容；这类图照样能用。拿不准是不是实质错误的算 minor。没有问题 problems 返回空数组。引用文字用「」，不要用英文双引号。\n图示\n' +
   specs.map((x, i) => '图 ' + (i + 1) + ' ' + JSON.stringify(x)).join('\n') + '\n正文\n' + paragraphs.join('\n') + '\n结论：' + takeaway;
 /** wrong：标错对象、意思相反或数量不符，这张图不能用；没写类别的也算。minor：措辞出入，只记下来 */
 export function parseFigureCheck(data: any): { wrong: string; minor: string } {

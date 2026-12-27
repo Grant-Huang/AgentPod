@@ -14,12 +14,13 @@ import {
 } from './outlineContract.ts';
 import {
   absentItems, acceptRequest, figureCheckRequest, figureItems, gapNote, keepKnown, linesAbout, MAX_REPAIRS, orderProblems, parseFigureCheck, parseGaps, parseRepairs, repairRequest, replaceBlocks,
-  repairOutcome, type Shortfall,
+  repairOutcome, sameGap, type Shortfall,
 } from './acceptance.ts';
 import { assignLists, inventoryRequest, inventoryText, listLine, parseInventory, unclaimed, type SourceList } from './inventory.ts';
-import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises } from './polish.ts';
+import { applyCuts, applyMends, applySeams, bodyText, dropClaims, numberHints, quotesDropped, seams, termHints, stripNotes, type Dropped, dropProcessTalk, dropRepeats, processTalk, promises, dropBackrefs, parseVoice, voiced, voiceRequest,
+} from './polish.ts';
 import {
-  applySentences, applySupport, conclusionCheck, concludeRequest, correctedUnits, echoRequest, findEchoes, isOwnView, lookupRequest, narrowedThesis, parseConclusion, parseEchoes, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict, isItem, nearestLines, parseTrims, trimRequest,
+  applySentences, applySupport, conclusionCheck, concludeRequest, correctedUnits, echoRequest, findEchoes, isOwnView, lookupRequest, narrowedThesis, parseConclusion, parseEchoes, parseLookup, parseSentences, parseSupport, replaceSentence, sentenceRequest, sentencesObject, sentenceUnits, settleCorrections, supportRequest, wordsPerCard, type Gap, type Verdict, isItem, nearestLines, quotesSource, parseTrims, trimRequest,
 } from './grounding.ts';
 import { factNote, factRequest, markCoined, mustRemove, parseFacts, type Doubt, type FactResult, parseRewrites, rewriteRequest } from './factCheck.ts';
 import { concernLines, type Concern } from './deliveryNotes.ts';
@@ -1456,9 +1457,17 @@ export async function writeChapters(p: {
     const neighbours =
       (i > 0 ? '上一章已回答：' + draft.outline[i - 1].focus + '。不要写“上一章末尾留了一个问题”这类指向上一章的话，直接进入本章的问题\n' : '') +
       (i + 1 < n ? '下一章将回答：' + draft.outline[i + 1].focus + '，不要抢答\n' : '');
+    // 后面的章节看不到前面写过什么，就会把同一项研究、同一个例子从头再讲一遍
+    const told = draft.sections.slice(0, i).flatMap((s, k) => {
+      if (!s || s.pending || (summaryLast && k === 0)) return [];
+      const names = [...new Set([...s.paragraphs.join('\n').matchAll(/^\s*#{3,6}\s+(.+)$|\*\*([^*\n]{2,30})\*\*/gm)].map((m) => (m[1] ?? m[2]).trim()))].slice(0, 10);
+      const claims = state.cards.filter((x) => draft.outline[k].cards.includes(x.id)).slice(0, 10).map((x) => x.claim.slice(0, 50));
+      return ['第 ' + (k + 1) + ' 章：' + [...names, ...claims].join('；')];
+    });
+    const covered = told.length ? '前面各章已经讲清的内容。本章用到时最多一句话带过，不再解释定义、不再复述例子和研究经过，也不当成新发现；原文段落里有这些内容也不要重写\n' + told.join('\n').slice(0, 3000) + '\n' : '';
     const before = summaryLast && i === 0
       ? '其余各章已定稿，本章只概括它们，不写它们没有的判断\n' + draft.sections.slice(1).map((s, k) => '第' + (k + 2) + '章 ' + draft.outline[k + 1].heading + '：' + (s.takeaway || bodyText(s).slice(0, 200))).join('\n') + '\n'
-      : '前章要点 ' + (draft.sections[i - 1]?.takeaway || '无') + '\n';
+      : '前章要点 ' + (draft.sections[i - 1]?.takeaway || '无') + '\n' + covered;
     const expand = now
       ? reason + '\n在' + (sharedFirst ? '' : '下面的') + '当前稿件上扩写，原有内容和小标题保留；展开本章要点与原文段落里还没讲透的论据、机制、例子和限定，不编造，不重复已讲过的话，不用空话凑字数。' +
         '输出完整的本章。\n当前稿件\n' + manuscript + '\n\n'
@@ -1469,7 +1478,7 @@ export async function writeChapters(p: {
       ' 字。直接写 Markdown 正文，段落间空行，可用三级小标题。末尾单独一行以“> 结论：”开头，写出本章具体的判断句，不超过 120 字。不要输出 JSON。' +
       '成稿直接面向听众或读者：不要写“节选”“可见内容”“待核对”“回查原文”“此处列全”“原文未标注说话人”“给出的段落里未提及”“材料中未完整列出”这类写作过程的话，依据里没有的直接不提，不要说明没有；' + (docs.length ? '除了句末的依据标记，' : '') + '不要出现 L123 这类行号，也不要出现“贯穿案例”“统一用词”“论证契约”这类规划用语，没有依据的内容不写；' +
       (points ? '本章要点都要写到，放在相关的段落里，意思重复的合并；标了“旧说法”的只能作为演变过程提及，不能当成现行说法。' : '') +
-      (docs.length ? '只写资料里有依据的事实，资料没有写明是谁说的，不要写成客户或某人的态度和要求；资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。先挑事实再写句子，每句事实在句末标出依据所在行，写成 ' + (docs.length > 1 ? '{资料1 L5}' : '{L5}') + '；标不出的句子不要写。资料只点了名、没有解释的（例如只说某项是挑战），照样只点名，不补原理、原因、后果和例子。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲观点，不必反复写“原文指出”；不写“见某章末尾”这类指引。' +
+      (docs.length ? '只写资料里有依据的事实，资料没有写明是谁说的，不要写成客户或某人的态度和要求；资料没有的数字、日期、事件、案例、因果和评价一律不写，常识也不补；依据不够就写短，不凑字数。先挑事实再写句子，每句事实在句末标出依据所在行，写成 ' + (docs.length > 1 ? '{资料1 L5}' : '{L5}') + '；标不出的句子不要写。资料只点了名、没有解释的（例如只说某项是挑战），照样只点名，不补原理、原因、后果和例子。自己的建议单独成段，以“本文建议：”开头，不带资料里没有的数字、日期和指标；' : '') + '直接讲内容，不写“原文指出”“资料给出”“提问者”“回答者”“以修正后的口径为准”这类整理口吻，也不写“见某章末尾”“上一章讲过”这类指引。' +
       (plan.visual ? '另起一行以“图示：”开头，用 → 依次连接本章 3 到 5 个关键环节的具体名称，全章只写这一行图示。用户要的图由系统据此另行绘制，正文里不要写 SVG、HTML 或 Mermaid 代码，也不要写“如下图所示”。' : '') +
       '\n' + chapterContractText(draft, i);
     const writing = ask(
@@ -1777,7 +1786,7 @@ export async function writeChapters(p: {
             // 原文没有的名单由代码注明是本文归纳，不删整句
             else if (x.coined) done[markCoined(section, x.coined) ? 'marked' : 'stuck'].push(x);
             else if (usable && replaceSentence(section, x.text, x.next)) done.fixed.push(x);
-            else if (mustRemove(x) && dropClaims(section, [x.text]) > 0) {
+            else if (mustRemove(x) && !(x.type === 'unsupported' && quotesSource(x.text, docs)) && dropClaims(section, [x.text]) > 0) {
               done.removed.push(x);
               // 记下为什么没能改正，便于排查误删
               if (x.type === 'conflict') state.reviewed.push('第 ' + (x.chapter + 1) + ' 章删掉「' + x.text.slice(0, 60) + '」，没有改正的原因：' +
@@ -1922,8 +1931,11 @@ export async function writeChapters(p: {
     // 只理顺句子时少带些原文；补字数才需要更多素材
     const limit = Math.floor((gaps.some((g) => g.kind === 'short') ? 9000 : 6000) * scale(await resolveContextWindow(reviewer.endpoint, reviewer.tier)));
     const whole = wholeText(limit);
-    const source = settledBrief(state.settled ?? []) + points + fixes + cautions + (whole ? '资料全文\n' + whole
-      : '原文段落\n' + passages(docs, [...linesAbout(docs, gaps.flatMap((g) => g.names)), ...sources], limit));
+    // 要补的内容才需要本章全部要点；理顺句子、压缩重复只看与问题有关的几行
+    const adding = gaps.some((g) => g.kind === 'short' || g.kind === 'missing');
+    const about = nearestLines(docs, gaps.flatMap((g) => [g.text, g.need]).filter(Boolean), 1500);
+    const source = settledBrief(state.settled ?? []) + fixes + cautions + (whole ? '资料全文\n' + whole : (adding ? points : '') +
+      '原文段落\n' + about + '\n' + passages(docs, [...linesAbout(docs, gaps.flatMap((g) => g.names)), ...(adding ? sources : [])], adding ? limit : 2000));
     const extraWords = gaps.reduce((sum, g) => sum + (g.words ?? 400), 0);
     const plain = (x: string) => normalizeQuote(stripCitations(x));
     const known = new Set(sentenceUnits(section).map((u) => plain(u.text)));
@@ -1944,12 +1956,14 @@ export async function writeChapters(p: {
       // 原稿里就有的句子已经核对过
       const fresh = parts.flatMap((d) => d.units.filter((u) => !known.has(plain(u.text))).map((u) => ({ d, own: u.n, u: { ...u, n: ++last } })));
       if (!parts.length) return false;
-      const verdicts = fresh.length ? await optional(ask(reviewer, '核对第 ' + (i + 1) + ' 章改写内容', sentenceRequest(fresh.map((x) => x.u), Boolean(whole), '') + '\n以下是依据\n' + source,
+      // 核对只看与新句子有关的原文，不把改写用的整份依据再带一遍
+      const proof = whole ? source : settledBrief(state.settled ?? []) + fixes + nearestLines(docs, fresh.map((x) => stripCitations(x.u.text)), 4000);
+      const verdicts = fresh.length ? await optional(ask(reviewer, '核对第 ' + (i + 1) + ' 章改写内容', sentenceRequest(fresh.map((x) => x.u), Boolean(whole), '') + '\n以下是依据\n' + proof,
         800 + fresh.length * 90, (o) => parseSentences(o, fresh.map((x) => x.u), docs), () => null as Verdict[] | null), null) : [];
       // 没核对成的不放进正文
       if (!verdicts) return false;
       const judged = fresh.map((x) => ({ ...x, kind: verdicts.find((v) => v.n === x.u.n)?.kind ?? 'none' }));
-      const isBad = (x: { kind: string }) => x.kind === 'none' || x.kind === 'wrong';
+      const isBad = (x: { kind: string; u: { text: string } }) => x.kind === 'wrong' || (x.kind === 'none' && !quotesSource(x.u.text, docs));
       rejected = judged.filter(isBad).map((x) => x.u.text);
       if (rejected.length && !attempt) continue;
       const ready = parts.flatMap((d) => {
@@ -2010,6 +2024,8 @@ export async function writeChapters(p: {
       return gaps;
     };
     let prior = new Map<number, { section: Body; gaps: Shortfall[] }>();
+    /** 改过一次仍没解决的问题；同样的话再改一遍多半还是不行，只有字数和缺项值得再试 */
+    const tried: Shortfall[] = [];
     for (let round = 0; ; round++) {
       const plain = current.sections.map((s) => ({ paragraphs: s.paragraphs.map(stripCitations), takeaway: stripCitations(s.takeaway) }));
       const checked = auditStopped ? null : await optional(ask(reviewer, '交付前验收' + (round ? '（第 ' + round + ' 次复验）' : ''),
@@ -2037,7 +2053,9 @@ export async function writeChapters(p: {
       if (gaps.length && round < MAX_REPAIRS)
         for (const i of new Set(gaps.map((g) => g.chapter))) {
           if (locked(i)) continue;
-          const own = gaps.filter((g) => g.chapter === i);
+          const own = gaps.filter((g) => g.chapter === i && (g.kind === 'short' || g.kind === 'missing' || !tried.some((x) => x.chapter === i && sameGap(x, g))));
+          if (!own.length) continue;
+          tried.push(...own);
           const section = current.sections[i];
           if (await repairChapter(i, own, reviewer)) {
             prior.set(i, { section, gaps: own });
@@ -2070,6 +2088,28 @@ export async function writeChapters(p: {
     save();
   };
   if (!p.exportOnly && sectionReviewer && docs.length && state.cards.length && !state.accepted) await accept(sectionReviewer);
+  // 整理口吻由代码找出来，合成一次请求只改那几句；业务数据报告要交代数据来源，不改
+  if (!p.exportOnly && sectionReviewer && docs.length && !internal && !auditStopped) {
+    const hits = current.sections.flatMap((s, i) => (locked(i) ? [] : [...s.paragraphs, s.takeaway].flatMap(voiced).map((text) => ({ i, text })))).slice(0, 30);
+    if (hits.length) {
+      const items = hits.map((x) => x.text);
+      const edits = await optional(ask(stages.sections, '去掉整理口吻', voiceRequest(items), 500 + items.length * 160, (o) => parseVoice(o, items), () => new Map<number, string>()), new Map<number, string>());
+      let changed = 0;
+      for (const [k, next] of edits) {
+        const s = current.sections[hits[k].i];
+        const swap = (x: string) => x.replace(items[k], () => next);
+        const paragraphs = s.paragraphs.map(swap).filter((x) => x.trim());
+        // 不能把一章删空
+        if (!paragraphs.some((x) => !/^\s*#{1,6}\s[^\n]*$/.test(x))) continue;
+        s.paragraphs = paragraphs;
+        s.takeaway = swap(s.takeaway);
+        changed++;
+      }
+      state.reviewed.push('整理口吻 ' + hits.length + ' 句，改掉 ' + changed + ' 句' + (changed < hits.length ? '；没改成的：' + items.filter((_, k) => !edits.has(k)).map((x) => '「' + x.slice(0, 60) + '」').join('、') : ''));
+      save();
+    }
+    current.sections.forEach((s, i) => { if (!locked(i)) s.paragraphs = s.paragraphs.map(dropBackrefs); });
+  }
   // 写作时提醒过仍留下的，和后来改句子带进来的内部行号，定稿时由代码去掉
   draft.sections.forEach((s, i) => {
     if (current.outline[i].keep !== undefined || !lineMarks([bodyText(s), ...s.flow].join('\n'), docs).length) return;

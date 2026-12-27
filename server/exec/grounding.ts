@@ -145,6 +145,19 @@ const LABELLED = /本文(?:建议|归纳|推断|判断)/;
 /** 劝读者做什么才叫建议；其余的个人看法标成判断 */
 const labelOf = (s: string) => (/应该?(?!用)|建议|需要?|务必|优先|不要|避免|可以(?:先|考虑)/.test(s) ? LABEL : '本文判断');
 
+/** 引号里有几句话时不从中间切开：切成两半后引号不配对，原话会被当成没有依据删掉。引号一直没配上的照旧按句切 */
+function keepQuotes(parts: string[]): string[] {
+  const open = (s: string) => [['「', '」'], ['“', '”']].some(([l, r]) => s.split(l).length > s.split(r).length);
+  const out: string[] = [];
+  for (let i = 0; i < parts.length; i++) {
+    let end = i;
+    let whole = parts[i];
+    while (open(whole) && end + 1 < parts.length) whole += parts[++end];
+    if (end > i && !open(whole)) { out.push(whole); i = end; } else out.push(parts[i]);
+  }
+  return out;
+}
+
 /** 把一章拆成可逐句核对的单位：叙述按句，列表项和表格行整行；小标题、表头和代码块不查 */
 export function sentenceUnits(section: Section): Unit[] {
   const units: Unit[] = [];
@@ -157,7 +170,7 @@ export function sentenceUnits(section: Section): Unit[] {
   const prose = (p: number, line: number, text: string) => {
     let at = 0;
     // 句号后面的引号、括号、来源标注归前一句
-    for (const s of text.match(/[^。！？!?]+(?:[。！？!?]+(?:[”’」』）)]|\s*\[(?:资料|数据)\d+\]|\*\*)*|$)/g) ?? [text]) {
+    for (const s of keepQuotes(text.match(/[^。！？!?]+(?:[。！？!?]+(?:[”’」』）)]|\s*\[(?:资料|数据)\d+\]|\*\*)*|$)/g) ?? [text])) {
       add(p, line, text.indexOf(s, at), s);
       at = text.indexOf(s, at) + s.length;
     }
@@ -337,6 +350,14 @@ export function parseConclusion(data: any, units: Unit[], unsourced: (s: string)
   return { takeaway: from.length && !unsourced(takeaway) ? takeaway : '', heading: unsourced(heading) ? '' : heading };
 }
 
+/** 句子里带引号的原话在资料里逐字找得到：模型说“没有依据”是看漏了，不能删 */
+export function quotesSource(s: string, docs: UploadedDocumentContext[]): boolean {
+  const said = [...s.matchAll(/「([^」\n]{6,})(?:」|$)|“([^”\n]{6,})(?:”|$)|"([^"\n]{6,})"/g)].map((m) => normalizeQuote(m[1] ?? m[2] ?? m[3])).filter((x) => x.length >= 8);
+  if (!said.length) return false;
+  const sources = docs.map((d) => normalizeQuote(d.fullText));
+  return said.every((x) => sources.some((t) => t.includes(x)));
+}
+
 /**
  * 按逐句核对的结论修改一章。whole 为假时只看过部分原文，没有依据的先记为疑点，留给全文核对。
  * 数字一律以代码为准：模型说有依据、改写后的句子或建议里，只要有资料里查不到的数字就删；
@@ -358,6 +379,7 @@ export function applySentences(section: Section, units: Unit[], verdicts: Verdic
       continue;
     }
     if (!v) result.doubts.push('没能核对依据：「' + u.text + '」');
+    else if (v.kind === 'none' && quotesSource(u.text, docs)) continue;
     else if (v.kind === 'none') {
       if (whole) drop();
       // 提问和过渡句没有事实可核对，列出来只会淹没真正的疑点

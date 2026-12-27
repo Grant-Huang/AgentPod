@@ -249,6 +249,41 @@ export function dropProcessTalk(section: Section, sources: string[]): string[] {
   return found;
 }
 
+/** 整理者的口吻：读者看的是内容本身，不关心“资料给出了一张表”。“资料没有写”这类交代缺口的话另行处理，不在这里改 */
+const VOICE = /(?:这份|本)?(?:资料|附件|原文|对话|材料)(?:中|里)?(?:也|还|则|又)?(?:直接|明确|专门)?(?:给出|提到|提供了|指出|写道|写明|说到|列出|列了|记载|强调|认为)|提问者|回答者|以(?:修正|更正|更新)后的(?:口径|说法|版本)为准/;
+export const voiced = (s: string): string[] => (/^\s*(?:`{3,}|~{3,}|\|)/.test(s) ? [] : (s.match(SENTENCE) ?? []).filter((x) => VOICE.test(x)).map((x) => x.trim()));
+export const voiceRequest = (items: string[]) =>
+  '返回单个 JSON 对象 {"edits":[{"n":1,"new":""}]}，每句一项。下面的句子带着整理资料的口吻（“资料给出”“提问者”“以修正后的口径为准”等），请改成直接面向读者讲内容的话：只去掉这层口吻，事实、数字、限定词和引号里的原话一字不改，不添加内容，不变长。' +
+  '原句是某人的看法时保留“有一种看法是”这样的说法，不要改成定论。整句只有口吻、没有内容的，new 留空。引用文字用「」，不要用英文双引号。\n' + items.map((x, k) => '[' + (k + 1) + '] ' + x).join('\n');
+/** 只收去掉了口吻、没有带进新内容的改法；空字符串表示整句没有内容，可以去掉 */
+export function parseVoice(data: any, items: string[]): Map<number, string> {
+  if (!Array.isArray(data?.edits)) throw Error('缺少 edits');
+  const all = (s: string, re: RegExp) => (s.match(re) ?? []).sort().join();
+  const pairs = (s: string) => { const k = normalizeQuote(s); return Array.from({ length: Math.max(0, k.length - 1) }, (_, i) => k.slice(i, i + 2)); };
+  const out = new Map<number, string>();
+  for (const x of data.edits) {
+    const k = Number(x?.n) - 1;
+    const old = items[k];
+    if (!old || typeof x?.new !== 'string') continue;
+    const next = x.new.trim();
+    // 带数字或原话的句子不能说成“没有内容”
+    if (!next) { if (!/\d|「|“/.test(old) && normalizeQuote(old).length <= 40) out.set(k, ''); continue; }
+    if (next.includes('\n') || VOICE.test(next) || next.length > old.length + 10) continue;
+    if (all(old, /\d+(?:\.\d+)?|「[^」]*」|“[^”]*”|\[(?:资料|数据)\d+\]/g) !== all(next, /\d+(?:\.\d+)?|「[^」]*」|“[^”]*”|\[(?:资料|数据)\d+\]/g)) continue;
+    if (HEDGE.test(old) && !HEDGE.test(next)) continue;
+    // 新写的内容大半要出自原句
+    const own = new Set(pairs(old));
+    const now = pairs(next);
+    if (now.filter((y) => own.has(y)).length < now.length * 0.6) continue;
+    out.set(k, next);
+  }
+  return out;
+}
+
+/** 句首“上一章讲过，”这类承接语：章节改动后常指错地方，去掉后句子照样完整 */
+const BACKREF = /^(\s*(?:[-*+]\s+)?)(?:正如|如|在)?(?:上一|前一|上|前)(?:几)?(?:章|讲|节)(?:的)?(?:末尾|结尾|最后|中|里)?[^，。！？\n]{0,10}(?:讲过|提到|说过|指出|所述|介绍过|讲到|说到)(?:的)?，/;
+export const dropBackrefs = (s: string) => s.split('\n').map((l) => l.replace(BACKREF, '$1').replace(/(?<=[。！？])[^。！？\n]+/g, (x) => x.replace(BACKREF, '$1'))).join('\n');
+
 const NUM = '(?:\\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])';
 const KIND = '\\s*(?:大类|种|类|层|项|步|条|个|篇|家|点)';
 const EACH = '(?:逐一|逐个|逐篇|逐项|依次|分别)';
