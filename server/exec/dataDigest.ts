@@ -48,7 +48,7 @@ const ENDS = [['start', 'end'], ['started', 'ended'], ['begin', 'end'], ['from',
 /** 查询窗口的写法由外部世界协议规定 */
 const WINDOWS = [['from_minute', 'to_minute'], ['from', 'to']] as const;
 
-function interval(columns: string[]): readonly [string, string] | undefined {
+export function interval(columns: string[]): readonly [string, string] | undefined {
   const capital = (s: string) => s[0].toUpperCase() + s.slice(1);
   for (const [x, y] of ENDS) for (const [from, to] of [[x, y], [capital(x), capital(y)]]) {
     // 只认完整的词：start_at、startAt、shiftStart 都算，restart、startup 不算
@@ -59,7 +59,7 @@ function interval(columns: string[]): readonly [string, string] | undefined {
 }
 
 /** 行是区间时，算出每行落在查询窗口内的分钟数；没有结束时刻的算到窗口终点。有一行算不出就整体不算 */
-function durations(rows: Row[], data: Row, pair: readonly [string, string] | undefined): number[] | undefined {
+export function durations(rows: Row[], data: Row, pair: readonly [string, string] | undefined): number[] | undefined {
   const window = WINDOWS.map(([a, b]) => [minuteOf(data[a]), minuteOf(data[b])] as const).find(([a, b]) => a !== undefined && b !== undefined);
   if (!pair) return;
   const [from, to] = (window ?? [-Infinity, Infinity]) as readonly [number, number];
@@ -112,13 +112,13 @@ function shape(rows: Row[], columns: string[]) {
 const identifier = (rows: Row[], columns: string[]) =>
   columns.find((c) => rows.every((r) => typeof r[c] === 'string' && r[c] !== '') && new Set(rows.map((r) => r[c])).size === rows.length);
 
-/** 一张清单的汇总行；每行都能单独引用 */
-function summarize(name: string, rows: Row[], data: Row, units: Record<string, string>): string[] {
+/** 一张清单的汇总行。传入业务标题时由 worldDigest 负责数值合计，这里只统计条数、时长和排名 */
+export function summarize(name: string, rows: Row[], data: Row, units: Record<string, string>, worldTitle?: string): string[] {
   const columns = [...new Set(rows.flatMap((r) => Object.keys(r)))];
   const { texts, numbers, empty } = shape(rows, columns);
   const pair = interval(columns);
   const spans = durations(rows, data, pair);
-  const title = '代码汇总 ' + (name || '清单');
+  const title = worldTitle ?? '代码汇总 ' + (name || '清单');
   const minutes = (c: string) => MINUTES.test(units[(name ? name + '.' : '') + c] ?? '') || /(?:_min(?:utes)?|分钟|[（(]min[）)])$/i.test(c);
   const weight = (at: number[]) => (spans ? at.reduce((s, i) => s + spans[i], 0) : at.length);
   const groups = texts.map((c) => ({ column: c, by: group(rows, c), known: rows.some((r) => typeof r[c] === 'boolean') ? 'flag' : 'text' }))
@@ -129,7 +129,7 @@ function summarize(name: string, rows: Row[], data: Row, units: Record<string, s
   // 只合计单位是分钟的列：别的数量可能单位不同，相加没有意义；年龄是时点值，也不相加
   // 对象列有空值的，那几行可能是小计或总计，再相加会重复，也不合计
   const rollup = !spans && Boolean(entity?.by.has('空值'));
-  const sums = rollup ? [] : numbers.filter((c) => minutes(c) && !/(?:^|_)age(?:_|$)/i.test(c) && !pair?.includes(c)).slice(0, 3);
+  const sums = worldTitle || rollup ? [] : numbers.filter((c) => minutes(c) && !/(?:^|_)age(?:_|$)/i.test(c) && !pair?.includes(c)).slice(0, 3);
   const measure = (at: number[]) => {
     const parts = [at.length + ' 条'];
     if (spans) parts.push('共 ' + round(at.reduce((s, i) => s + spans[i], 0)) + ' 分钟');

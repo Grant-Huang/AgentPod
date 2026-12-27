@@ -130,10 +130,12 @@ export type MaterialKind = 'web' | 'sql' | 'world' | 'knowledge';
 export const MATERIAL_CAPS: Record<MaterialKind, { items: number; chars: number }> = {
   web: { items: 12, chars: 48_000 },
   sql: { items: 6, chars: 18_000 },
-  world: { items: 6, chars: 36_000 },
+  world: { items: 6, chars: 48_000 },
   knowledge: { items: 1, chars: 8_000 },
 };
 export const MATERIAL_LABEL: Record<MaterialKind, string> = { web: '联网', sql: '表格', world: '业务系统', knowledge: '知识库' };
+/** 估默认篇幅时按多少资料算：业务数据多是数字，明细给得全不等于该写得更长 */
+const proseChars = (kinds: readonly MaterialKind[]) => kinds.reduce((n, k) => n + (k === 'world' ? 36_000 : MATERIAL_CAPS[k].chars), 0);
 export const materialChars = (kinds: readonly MaterialKind[] = []) => kinds.reduce((n, k) => n + MATERIAL_CAPS[k].chars, 0);
 
 const SEARCH_VERB = '搜|查|检索|收集|搜集|找|获取|调研|了解|核实|取材|研究';
@@ -448,7 +450,7 @@ export function writingPlan(request: string, docs: UploadedDocumentContext[], ta
     format,
     ...(extras.length ? { extras } : {}),
     ...(formats.includes('presentation') ? { slides: true } : {}),
-    ...writingLength(prompt, docs.reduce((n, d) => n + d.fullText.length, 0) + materialChars(gather)),
+    ...writingLength(prompt, docs.reduce((n, d) => n + d.fullText.length, 0) + proseChars(gather)),
     visual: wantsFigures(prompt),
     // 长资料在写大纲前要通读的段数
     // 需要取材的任务开写前还不知道有多少素材，按上限估
