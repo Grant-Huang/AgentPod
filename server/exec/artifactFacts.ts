@@ -29,8 +29,41 @@ function checkDenominator(text: string, confirmed: number, actual: number, unit:
   }
 }
 
+interface BriefFigure {
+  caption: string;
+  unit: string;
+  parts: [string, number][];
+  basis: string;
+}
+
+const percent = (part: number, total: number) => Number((100 * part / total).toFixed(2)) + '%';
+const restrictions = (input: string) => input.match(/[^，。；、]{1,16}(?:未上报|未结束|未完成)|待判\d+件/g) ?? [];
+
+function conditions(prompt: string) {
+  return prompt.split(/[，。；\n]/).flatMap(clause => {
+    const match = /^(.*?)(?:后)?(?:方可|才可|才能)(.+)$/.exec(clause.trim());
+    return match ? [match] : [];
+  });
+}
+
+export function briefFacts(source: ArtifactSource) {
+  const input = compact(source.prompt);
+  if (source.docs.length || source.external || input.length > SHORT_SOURCE_CHARS) return;
+  const figures: BriefFigure[] = [];
+  computedFacts(input, '', figures);
+  if (figures.length > 1) return;
+  const figure = figures[0];
+  const limits = restrictions(input).filter(s => !figure?.parts.some(([label]) => s.startsWith(label)));
+  for (const [clause, , action] of conditions(source.prompt)) {
+    const hold = '暂缓' + compact(action);
+    if (input.includes(hold)) limits.push(hold);
+    limits.push(clause);
+  }
+  return { figure, limits: [...new Set(limits)] };
+}
+
 // 只对单一口径、同单位的明确数量关系作硬校验。目标值出现在原文中也不能充当实际值。
-function computedFacts(source: string, text: string) {
+function computedFacts(source: string, text: string, figures?: BriefFigure[]) {
   const facts: { label: string; unit: string; value: number; upper?: number; line?: string }[] = [];
   let scope: string | undefined;
   const errors = new Set<string>();
@@ -55,6 +88,11 @@ function computedFacts(source: string, text: string) {
       if (target) {
         const gap = (+target[1] * total - actual * 100) / total;
         put('差距', '个百分点', Math.abs(gap));
+        if (source.includes('其余延期') && +target[1] <= 100) figures?.push({
+          caption: `${scope ?? ''}按期率 ${percent(actual, total)}，目标 ≥${target[1]}%，${gap > 0 ? '未达标' : '达标'}`,
+          unit, parts: [['按期', actual], ['延期', total - actual]],
+          basis: `${actual} ÷ ${total}，与目标相差 ${Math.abs(gap)} 个百分点`,
+        });
         if (gap > 0 && /(?:^|[，。；！\n]|按期率(?:为?[0-9.]+%)?)(?:已达标|符合目标|达标|达到目标)(?:[，。；！\n]|$)/.test(text))
           errors.add('按期率低于目标，尚未达标');
       }
@@ -71,6 +109,11 @@ function computedFacts(source: string, text: string) {
         const low = confirmed * 100 / actual;
         const high = (confirmed + +pending[1]) * 100 / actual;
         // 未明确限定的合格率只能判断是否越界，不能把待判当作不合格。
+        if (actual <= total && Number.isSafeInteger(total)) figures?.push({
+          caption: `${scope ?? ''}完成 ${actual} / ${total} ${unit}（${percent(actual, total)}）`,
+          unit, parts: [['已确认合格', confirmed], ['待判', +pending[1]], ['剩余计划量', total - actual]],
+          basis: `已完成中确认合格占比 ${confirmed} ÷ ${actual} = ${percent(confirmed, actual)}，分母含待判`,
+        });
         put('合格率', '%', low, high);
         put('合格率下限', '%', low);
         put('合格率上限', '%', high);
@@ -86,6 +129,11 @@ function computedFacts(source: string, text: string) {
     if (parts.length >= 2 && parts.length <= 40 && parts.every(p => p !== null) && parts.slice(1).every(p => !p[1].includes('线'))) {
       scope = lineOf(parts[0][1]);
       const total = sumParts(parts.map(p => +p[2]));
+      if (total > 0 && Number.isFinite(total) && parts.length <= 6) figures?.push({
+        caption: `${scope ?? ''}停机合计 ${total} 分钟`, unit: '分钟',
+        parts: parts.map(p => [p[1].split('线').at(-1)!, +p[2]]),
+        basis: parts.map(p => p[2]).join(' + ') + ' = ' + total + ' 分钟',
+      });
       put('停机', '分钟', total);
       put('合计', '分钟', total);
       for (const p of parts) {
@@ -147,19 +195,17 @@ export function checkArtifactFacts(source: ArtifactSource, content: string, html
   }
   const key = normalizeQuote(prose);
   // 缺报、待判和未完成都不能自动归零。允许同义改写，但提醒读者核对未能匹配的原始限制。
-  const gaps = input.match(/[^，。；、]{1,16}(?:未上报|未结束|未完成)|待判\d+件/g) ?? [];
+  const gaps = restrictions(input);
   const unclear = gaps.filter(g => !key.includes(normalizeQuote(g)));
   if (unclear.length) warnings.push('请核对原始限制：' + unclear.slice(0, 3).join('、'));
-  for (const clause of prompt.split(/[，。；\n]/)) {
-    const condition = /^(.*?)(?:后)?(?:方可|才可|才能)(.+)$/.exec(clause.trim());
-    if (!condition) continue;
+  for (const condition of conditions(prompt)) {
     const missing = condition[1].split(/并且?|且/).filter(x => x.length >= 2 && !key.includes(normalizeQuote(x)));
     // 只拦明确状态断言。“与已放行物料隔离”中的已放行修饰其他对象。
     const action = compact(condition[2]);
     if (input.includes('暂缓' + action) && output.split(/[，。；！？、\n]/)
         .some(s => s.replace(/^[->]*(?:本批次?|当前批次)?/, '') === '已' + action))
       throw Error('文件事实核对未通过：原文要求暂缓' + condition[2] + '，请保留前置条件');
-    if (missing.length || !key.includes(normalizeQuote(condition[2]))) warnings.push('请核对前置条件是否完整：' + clause.trim().slice(0, 80));
+    if (missing.length || !key.includes(normalizeQuote(condition[2]))) warnings.push('请核对前置条件是否完整：' + condition[0].slice(0, 80));
   }
   return warnings.slice(0, 3);
 }

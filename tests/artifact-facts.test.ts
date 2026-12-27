@@ -196,3 +196,77 @@ test('不同数量和单位按当前批次重算，分母与说明不跨行，�
   assert.doesNotThrow(() => check(handover, '本批次暂缓放行，避免与已放行物料混放。'));
   assert.throws(() => check(delivery, '按期率90%\n达标\n'), /尚未达标/);
 });
+
+test('#451 Native 现场短稿从工具声明到下载原件保留判断、限制和行动', async () => {
+  const { createServer } = await import('node:http');
+  const { runHarnessSession } = await import('../server/harness.ts');
+  const cases = [
+    { format: 'markdown', prompt: delivery + '生成 MD 文件。', lead: '本月未达标', action: '建议逐单核对延期原因', expected: /90%.*95%.*未达标/ },
+    { format: 'html', prompt: tasks.html, lead: '设备故障占 A 线停机时间的 60%', action: '建议补报 <B> 线记录', expected: /B线未上报.*设备故障.*60 分钟.*&lt;B&gt;.*<details>/s },
+    { format: 'docx', prompt: tasks.docx, lead: '端子拉力复测未完成', limit: '暂缓放行', action: '王宁周三复测', expected: /复测未完成.*暂缓放行.*合格且质量主管签字后方可放行.*王宁/s },
+    { format: 'pptx', prompt: tasks.pptx, lead: '剩余计划量 200 件', action: '建议明确判定时间', expected: /80%.*班次尚未结束.*已确认合格.*760 件.*待判.*40 件.*200 件.*判定时间/s },
+  ];
+  let current = cases[0];
+  const calls: string[] = [];
+  const endpoint = createServer((req, res) => {
+    if (req.method !== 'POST') { res.writeHead(404).end(); return; }
+    let body = '';
+    req.on('data', chunk => body += chunk);
+    req.on('end', () => {
+      const { format, lead, limit, action } = current;
+      calls.push(body);
+      const message = calls.length > 1 ? { content: '已生成' } : { content: '', tool_calls: [{
+        id: 'brief', type: 'function', function: { name: 'create_artifact',
+          arguments: JSON.stringify({ format, title: '现场简报', brief: { lead, limit, action } }) },
+      }] };
+      res.setHeader('content-type', 'application/json');
+      res.end(JSON.stringify({ choices: [{ message }] }));
+    });
+  });
+  await new Promise<void>(resolve => endpoint.listen(0, '127.0.0.1', resolve));
+  try {
+    const addr = endpoint.address();
+    assert.ok(addr && typeof addr !== 'string');
+    const model = { provider: 'local' as const, modelId: 'fixture', baseUrl: 'http://127.0.0.1:' + addr.port + '/v1' };
+    for (current of cases) {
+      calls.length = 0;
+      const events: StreamEvent[] = [];
+      await runHarnessSession({ prompt: current.prompt, history: [], enterpriseAssets: 'none',
+        settings: { lightweight: model, escalation: model, maxSteps: 3, sqlErrorThreshold: 2, autoEscalate: false },
+        emit: ev => events.push(ev) });
+      assert.ok(calls[0].includes('"brief":{'), current.format);
+      const artifact = events.find(e => e.type === 'artifact')?.artifact;
+      assert.ok(artifact, JSON.stringify(events.filter(e => e.type === 'tool_result')));
+      const { buffer } = getStoredArtifact(artifact.artifactId)!;
+      let body = buffer.toString();
+      if (current.format.endsWith('x')) {
+        const zip = await JSZip.loadAsync(buffer);
+        body = await zip.file(current.format === 'docx' ? 'word/document.xml' : 'ppt/slides/slide1.xml')!.async('text');
+        if (current.format === 'pptx') {
+          assert.equal(zip.file(/^ppt\/slides\/slide\d+\.xml$/).length, 1);
+          // 可编辑的构成条以计划量为分母，待判不在已完成外重复累加。
+          const widths = [...body.matchAll(/<a:ext cx="(\d+)" cy="356616"/g)].map(m => Number(m[1]));
+          const total = widths.reduce((sum, width) => sum + width, 0);
+          assert.deepEqual(widths.map(w => Math.round(w * 100 / total)), [76, 4, 20]);
+        }
+        body = body.replace(/<[^>]+>/g, '');
+      }
+      assert.match(body, current.expected);
+      if (current.format === 'html') assert.doesNotMatch(body, /<table|<script/);
+    }
+  } finally {
+    endpoint.closeAllConnections();
+    endpoint.close();
+  }
+});
+
+test('用户指定图、表、明细、品牌或页数及使用外部资料时保留完整交付', async () => {
+  const { operationsBrief } = await import('../server/operationsBrief.ts');
+  const source = { prompt: shift, docs: [] };
+  for (const instruction of ['明细不要折叠', '附表格', '绘制饼图', '不要图示', '不要图表'])
+    assert.equal(operationsBrief({ ...source, prompt: shift + instruction }, 'pptx'), undefined, instruction);
+  assert.equal(operationsBrief({ ...source, external: true }, 'pptx'), undefined);
+  assert.equal(operationsBrief(source, 'pptx', { branded: false, count: 3, sourcePages: [], docs: [], evidence: [] }), undefined);
+  assert.equal(operationsBrief(source, 'pptx', { branded: true, sourcePages: [], docs: [], evidence: [] }), undefined);
+  assert.equal(operationsBrief({ ...source, prompt: shift.replace('40件', '30件') }, 'pptx'), undefined);
+});

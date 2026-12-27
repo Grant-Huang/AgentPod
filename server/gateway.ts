@@ -874,6 +874,17 @@ export const DIAGRAM_SCHEMA = {
   },
 };
 
+function briefDeclaration(hint: string): FunctionDeclaration {
+  const params = CREATE_ARTIFACT_DECLARATION.parameters!;
+  return { ...CREATE_ARTIFACT_DECLARATION, parameters: { ...params, properties: { ...params.properties,
+    brief: {
+      type: Type.OBJECT,
+      description: '现场短简报优先只填 brief，替代 content/deck/sectionsJson。按用户顺序写主句、关键限制、下一步（建议须标明）。系统已排入：' + hint,
+      properties: { lead: PPTX_TEXT, limit: PPTX_TEXT, action: PPTX_TEXT }, required: ['lead', 'action'],
+    },
+  } } };
+}
+
 export const CREATE_ARTIFACT_DECLARATION: FunctionDeclaration = {
   name: 'create_artifact',
   description:
@@ -1445,6 +1456,7 @@ interface GatewayInvokeParams {
   allowTools?: boolean;
   enabledTools?: SkillToolId[];
   fixedBrandBodyCount?: number;
+  briefHint?: string;
   jsonMode?: boolean;
   /** 取消信号：中止进行中的模型请求（用户点“停止”时不再白白消耗 Token） */
   signal?: AbortSignal;
@@ -1491,7 +1503,8 @@ async function callGatewayModel(params: GatewayInvokeParams): Promise<GatewayTur
   const declarations = fixedBrand
     ? [fixedBrandPptxTool(fixedBrand)]
     : enabledTools
-        .map(tool => tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
+        .map(tool => tool === 'create_artifact' && params.briefHint ? briefDeclaration(params.briefHint)
+          : tool === 'emit_report_ui' ? reportUiDeclaration(enabledTools.includes('world_query')) : DECLARATION_BY_TOOL[tool])
         .filter(Boolean);
 
   if (endpoint.provider === 'gemini') {

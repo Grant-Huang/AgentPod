@@ -279,6 +279,7 @@ export async function createArtifactFile(params: {
   sectionsJson?: string;
   slidesJson?: unknown;
   factSource?: ArtifactSource;
+  shares?: number[];
   pptxRequest?: PptxRequest;
 }): Promise<GeneratedArtifact> {
   const artifactId = crypto.randomUUID();
@@ -355,7 +356,7 @@ export async function createArtifactFile(params: {
     finalFileName = `${baseName}.pptx`;
     mimeType = 'application/vnd.openxmlformats-officedocument.presentationml.presentation';
     const deck = parsePptxInput(params.slidesJson, content, params.pptxRequest);
-    const built = await buildEditorialDeck(params.title, deck, markdownToSlides(params.title, content || params.title), params.pptxRequest);
+    const built = await buildEditorialDeck(params.title, deck, markdownToSlides(params.title, content || params.title), params.pptxRequest, params.shares);
     buffer = built.buffer;
     previewContent = built.previewText;
   }

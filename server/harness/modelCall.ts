@@ -15,7 +15,7 @@ export type ModelCallResult = Awaited<ReturnType<typeof invokeGatewayModel>> | '
 export async function callStepModel(
   ctx: HarnessContext,
   run: HarnessRun,
-  { stepTools, systemInstruction }: StepPlan,
+  { stepTools, systemInstruction, brief }: StepPlan,
   stepTraceId: string,
 ): Promise<ModelCallResult> {
   const { settings, emit, signal, fixedBrand, params } = ctx;
@@ -24,6 +24,7 @@ export async function callStepModel(
   const callProgress = createStreamProgress();
   try {
     const modelResp = await invokeGatewayModel({
+      briefHint: brief?.hint,
       writing: ctx.enterpriseAssets === 'none' || (stepTools.length && !stepTools.includes('create_artifact')) ? undefined : writingForCall(ctx.prompt, stepTools.length > 1 ? 'mixed' : 'native', { delivery: !!(ctx.output || ctx.pptxRequest) }),
       timeouts: settings.timeouts,
       endpoint: run.activeEndpoint,

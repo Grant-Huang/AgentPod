@@ -59,6 +59,8 @@ AgentPod（项目模板标识 `SheetFlow A2UI`）是一个面向个人与制造�
 
 ### 5. 多格式产物工坊 (`server/artifacts.ts`)
 
+普通会话的制造运营短简报可由系统计算指标、模型写判断与行动。HTML 用横条对比并展开查看计算依据，PPTX 用可编辑的构成条，MD 与 DOCX 保留精简正文。指定图型、表格、明细、品牌或页数时沿用完整文件工具。
+
 普通会话按交付意图或成稿请求应用写作画像。指定 MD、HTML、DOCX、PPTX 格式保留结构偏好，明确要求列表、段落或模板时优先采用当次结构。
 
 普通会话生成 MD、HTML、DOCX、PPTX 时，在文件登记前检查成稿。按项目和图中文字节点分别核对，待判属于已完成时保留合格率范围。单一口径可确定的计算矛盾退回工具，来源不明的数字、可能漏写的限制在文件卡片提示。详见[写作事实复核范围](docs/TASTE_WRITING_CONTRACT.md#10-普通会话文件的事实复核)。
@@ -310,6 +312,7 @@ npm run check:start # 用 node 直接启动服务并请求 /api/health，确认�
 ├── server.ts                  # Express 入口、监听端口解析、鉴权门挂载与 Vite 中间件
 ├── server/
 │   ├── appRoutes.ts           # API 路由与重型依赖异步注册入口（避免阻塞冷启动）
+│   ├── operationsBrief.ts     # 普通会话制造运营短简报
 │   ├── gateway.ts             # 双层模型调用、Thinking 控制、Tavily 检索、运行时密钥存储
 │   ├── thinking.ts            # 模型 Thinking 能力声明匹配、降级与推理内容回传规则
 │   ├── auth.ts                # 单用户登录门与监听主机安全检查

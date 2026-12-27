@@ -1,4 +1,5 @@
 /** 每一步开始前的安排：处于哪个阶段、给模型哪些工具、系统提示词写什么。 */
+import { operationsBrief } from '../operationsBrief.ts';
 import { resolveContextWindow } from '../modelContext.ts';
 import type { IntentKind, SkillToolId } from '../../src/shared/types.ts';
 import { listAllDags } from '../dagEngine.ts';
@@ -13,6 +14,7 @@ export interface StepPlan {
   phase: ReturnType<typeof deliveryPhase>;
   stepTools: SkillToolId[];
   systemInstruction: string;
+  brief?: ReturnType<typeof operationsBrief>;
 }
 
 /** 界面上显示的步骤说明 */
@@ -135,5 +137,8 @@ export async function planStep(ctx: HarnessContext, run: HarnessRun): Promise<St
     + (pptxRequest ? `\n## 本次 PPTX 交付要求\n${pptxRequestHint(pptxRequest)}` : '')
     + (fixedBrand ? `\n本次工具使用 deck.cover、deck.body（恰好 ${fixedBrand} 个正文页）和 deck.closing，按原稿顺序填写，无需 layout。每页只使用该页的资料。每行最多三个区块，流程超过五步则分两行。用 cards 承载案例，用 flow 表达节点和关系，用 banner 写一句话。已有来源的指标与客户标志会自动放入同页。` : '');
 
-  return { phase, stepTools, systemInstruction };
+  const brief = ctx.output && ctx.outputs.length === 1 && !ctx.longDelivery && !ctx.tables.length &&
+    stepTools.includes('create_artifact') && !run.conversation.some(m => m.role === 'tool' && m.toolName !== 'create_artifact')
+    ? operationsBrief({ prompt: ctx.prompt, docs: ctx.docs }, FILE_FORMAT[ctx.output], ctx.pptxRequest) : undefined;
+  return { phase, stepTools, systemInstruction, brief };
 }
