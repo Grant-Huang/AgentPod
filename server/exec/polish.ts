@@ -249,6 +249,43 @@ export function dropProcessTalk(section: Section, sources: string[]): string[] {
   return found;
 }
 
+/** 整理者的口吻：读者看的是内容本身，不关心“资料给出了一张表”。“资料没有写”这类交代缺口的话另行处理，不在这里改 */
+const CHAPTER_REF = /第\s*[\d一二三四五六七八九十]+\s*(?:章|讲|节)/g;
+const VOICE = /(?:(?:这份|本)?(?:资料|附件|原文|对话|材料)(?:中|里)?|讨论[中里])(?:也|还|则|又)?(?:一直|反复|多次|所)?(?:直接|明确|专门)?(?:倾向|给出|提到|提供了|指出|写道|写明|说到|列出|列了|记载|强调|认为)|资料对(?:这|此)|第\s*[\d一二三四五六七八九十]+\s*(?:章|讲|节)(?:里|中)?(?:已经|已|就|也)*(?:讲过|说过|提到过?|介绍过|讲清)|提问者|回答者|以(?:修正|更正|更新)后的(?:口径|说法|版本)为准/;
+export const voiced = (s: string): string[] => (/^\s*(?:`{3,}|~{3,}|\|)/.test(s) ? [] : (s.match(SENTENCE) ?? []).filter((x) => VOICE.test(x)).map((x) => x.trim()));
+export const voiceRequest = (items: string[]) =>
+  '返回单个 JSON 对象 {"edits":[{"n":1,"new":""}]}，每句一项。下面的句子带着整理资料的口吻（“资料给出”“提问者”“以修正后的口径为准”等），请改成直接面向读者讲内容的话：只去掉这层口吻，事实、数字、限定词和引号里的原话一字不改，不添加内容，不变长。' +
+  '原句是某人的看法时保留“有一种看法是”这样的说法，不要改成定论。整句只有口吻、没有内容的，new 留空。引用文字用「」，不要用英文双引号。\n' + items.map((x, k) => '[' + (k + 1) + '] ' + x).join('\n');
+/** 只收去掉了口吻、没有带进新内容的改法；空字符串表示整句没有内容，可以去掉 */
+export function parseVoice(data: any, items: string[]): Map<number, string> {
+  if (!Array.isArray(data?.edits)) throw Error('缺少 edits');
+  const all = (s: string, re: RegExp) => (s.match(re) ?? []).sort().join();
+  const pairs = (s: string) => { const k = normalizeQuote(s); return Array.from({ length: Math.max(0, k.length - 1) }, (_, i) => k.slice(i, i + 2)); };
+  const out = new Map<number, string>();
+  for (const x of data.edits) {
+    const k = Number(x?.n) - 1;
+    const old = items[k];
+    if (!old || typeof x?.new !== 'string') continue;
+    const next = x.new.trim();
+    // 带数字或原话的句子不能说成“没有内容”
+    if (!next) { if (!/\d|「|“/.test(old.replace(CHAPTER_REF, '')) && normalizeQuote(old).length <= 40) out.set(k, ''); continue; }
+    if (next.includes('\n') || VOICE.test(next) || next.length > old.length + 10) continue;
+    // “第 6 章已经讲过”里的章号不是事实数字
+    if (all(old.replace(CHAPTER_REF, ''), /\d+(?:\.\d+)?|「[^」]*」|“[^”]*”|\[(?:资料|数据)\d+\]/g) !== all(next.replace(CHAPTER_REF, ''), /\d+(?:\.\d+)?|「[^」]*」|“[^”]*”|\[(?:资料|数据)\d+\]/g)) continue;
+    if (HEDGE.test(old) && !HEDGE.test(next)) continue;
+    // 新写的内容大半要出自原句
+    const own = new Set(pairs(old));
+    const now = pairs(next);
+    if (now.filter((y) => own.has(y)).length < now.length * 0.6) continue;
+    out.set(k, next);
+  }
+  return out;
+}
+
+/** 句首“上一章讲过，”这类承接语：章节改动后常指错地方，去掉后句子照样完整 */
+const BACKREF = /^(\s*(?:[-*+]\s+)?)(?:正如|如|在)?(?:(?:上一|前一|上|前)(?:几)?|第\s*[\d一二三四五六七八九十]+\s*)(?:章|讲|节)(?:的)?(?:末尾|结尾|最后|中|里)?[^，。！？\n]{0,10}(?:讲过|提到|说过|指出|所述|介绍过|讲到|说到)(?:的)?，/;
+export const dropBackrefs = (s: string) => s.split('\n').map((l) => l.replace(BACKREF, '$1').replace(/(?<=[。！？])[^。！？\n]+/g, (x) => x.replace(BACKREF, '$1'))).join('\n');
+
 const NUM = '(?:\\d{1,2}|[一二两三四五六七八九]?十[一二三四五六七八九]?|[二两三四五六七八九])';
 const KIND = '\\s*(?:大类|种|类|层|项|步|条|个|篇|家|点)';
 const EACH = '(?:逐一|逐个|逐篇|逐项|依次|分别)';
@@ -260,11 +297,11 @@ const POINTER = /见(?:各|每|下|后|前|上|第|本)[^。！？\n]{0,8}(?:末
 /** “五篇逐一说明”“见各章末尾”这类许诺：后文删改过之后，实际讲到的可能不够数，指向的地方可能没有 */
 export const promises = (s: string): string[] => (s.match(SENTENCE) ?? []).filter((x) => PROMISE.test(x) || POINTER.test(x)).map((x) => x.trim());
 
-/** 去掉紧挨着重复的整句，返回去掉几句；代码块、表格和小标题不动 */
-export function dropRepeats(section: Section): number {
+/** 去掉紧挨着重复的整句，以及隔开重复的长句，返回去掉几句。各章共用 seen 时跨章的也算；代码块、表格和小标题不动 */
+export function dropRepeats(section: Section, seen = new Set<string>()): number {
   let last = '';
   let removed = 0;
-  section.paragraphs = section.paragraphs.map((p) => {
+  const paragraphs = section.paragraphs.map((p) => {
     if (/^\s*(?:`{3,}|~{3,})/.test(p)) { last = ''; return p; }
     return p.split('\n').flatMap((line) => {
       if (/^\s*(?:\||#{1,6}\s)/.test(line)) { last = ''; return [line]; }
@@ -272,7 +309,9 @@ export function dropRepeats(section: Section): number {
       const kept = (line.match(/[^。！？!?]+(?:[。！？!?]+(?:[”’」』）)]|\[(?:资料|数据)\d+\])*|$)/g) ?? [line]).filter((x) => {
         const key = normalizeQuote(x);
         // 短句可能是有意的反复
-        const same = key.length >= 8 && key === last;
+        // 整句嵌在前面某句里的，也没有新内容
+        const same = (key.length >= 8 && key === last) || (key.length >= 12 && seen.has(key)) || (key.length >= 20 && [...seen].some((y) => y.length > key.length && y.includes(key)));
+        seen.add(key);
         last = key;
         if (same) removed++;
         return !same;
@@ -280,7 +319,72 @@ export function dropRepeats(section: Section): number {
       return kept.trim() ? [kept] : [];
     }).join('\n');
   }).filter((p) => p.trim());
+  // 整章都是重复时不能删空，否则整份文件交付不了
+  if (paragraphs.some((p) => !/^\s*#{1,6}\s[^\n]*$/.test(p))) section.paragraphs = paragraphs;
+  else removed = 0;
+  // 下一章开头常把上一章的结论原样再说一遍
+  for (const x of section.takeaway.match(SENTENCE) ?? []) seen.add(normalizeQuote(x));
   return removed;
+}
+
+const HEAD = /^(\s*#{3,6}\s+)(.*)$/;
+const NUMBERED = /^(\*{0,2}[（(]?)([一二三四五六七八九十]{1,3}|\d{1,2})([）)]?[、.．]\s*|[）)]\s*)(?=\S)/;
+const CN = ['一', '二', '三', '四', '五', '六', '七', '八', '九', '十'];
+const cn = (n: number) => (n <= 10 ? CN[n - 1] : n < 20 ? '十' + CN[n - 11] : CN[Math.floor(n / 10) - 1] + '十' + (n % 10 ? CN[(n % 10) - 1] : ''));
+/**
+ * 改写按小节整段替换，容易留下近乎相同的两段、连着两个同名小标题、空的小标题，或编号从一跳到三。
+ * 这些由代码修，不再请模型；返回改了几处
+ */
+export function tidyStructure(section: Section): number {
+  let changed = 0;
+  const pairs = (s: string) => { const k = normalizeQuote(s); return new Set(Array.from({ length: Math.max(0, k.length - 1) }, (_, i) => k.slice(i, i + 2))); };
+  // 小标题常和第一段写在一起，比较时只看正文
+  const textOf = (p: string) => p.replace(/^\s*#{1,6}\s[^\n]*\n?/, '');
+  const plain = (p: string) => !/^\s*(?:`{3,}|~{3,}|\|)/.test(p);
+  const seen: Set<string>[] = [];
+  const paragraphs = section.paragraphs.filter((p) => {
+    if (!plain(textOf(p)) || normalizeQuote(textOf(p)).length < 40) return true;
+    const own = pairs(textOf(p));
+    const same = seen.some((x) => { const both = [...own].filter((y) => x.has(y)).length; return both / (own.size + x.size - both) >= 0.85; });
+    if (same) changed++; else seen.push(own);
+    return !same;
+  });
+  // 逐行处理小标题，保留段落的划分
+  const fenced = (p: string) => /^\s*(?:`{3,}|~{3,})/.test(p);
+  const rows = paragraphs.flatMap((p, at) => (fenced(p) ? [{ at, text: p, level: 0, name: '' }] : p.split('\n').map((text) => {
+    const m = HEAD.exec(text);
+    return { at, text, level: m ? m[1].trim().length : 0, name: m ? normalizeQuote(m[2].replace(NUMBERED, '')) : '' };
+  })));
+  const drop = new Set<number>();
+  const last = new Map<number, string>();
+  rows.forEach((r, i) => {
+    if (!r.level) return;
+    for (const k of [...last.keys()]) if (k > r.level) last.delete(k);
+    const next = rows.slice(i + 1).find((x) => x.text.trim());
+    // 后面没有内容，或紧跟着同级、更高级的标题
+    if (!next || (next.level && next.level <= r.level) || last.get(r.level) === r.name) drop.add(i);
+    else last.set(r.level, r.name);
+  });
+  const count = new Map<number, number>();
+  const kept = rows.flatMap((r, i) => {
+    if (drop.has(i)) { changed++; return []; }
+    if (!r.level) return [r];
+    for (const k of [...count.keys()]) if (k > r.level) count.delete(k);
+    const m = HEAD.exec(r.text)!;
+    const mark = NUMBERED.exec(m[2]);
+    if (!mark) return [r];
+    const n = (count.get(r.level) ?? 0) + 1;
+    count.set(r.level, n);
+    const want = /\d/.test(mark[2]) ? String(n) : cn(n);
+    if (want === mark[2]) return [r];
+    changed++;
+    return [{ ...r, text: m[1] + mark[1] + want + mark[3] + m[2].slice(mark[0].length) }];
+  });
+  const out = paragraphs.map((_, at) => kept.filter((r) => r.at === at).map((r) => r.text).join('\n')).filter((p) => p.trim());
+  // 不能把一章删空
+  if (!changed || !out.some((p) => !/^\s*#{1,6}\s[^\n]*$/.test(p))) return 0;
+  section.paragraphs = out;
+  return changed;
 }
 
 /** 一章的全部文字：各段加结论 */
