@@ -56,8 +56,10 @@ export interface PreparedEvidence {
 export interface FailedEvidence {
   key: string;
   code: string;
-  /** 本机检查参数时的说明；世界服务的 message 不转发 */
+  /** 本机写的说明；世界服务的 message 不转发 */
   message?: string;
+  /** 来源点名的出错参数，未核对 */
+  field?: string;
 }
 
 export interface EvidencePack {
@@ -104,7 +106,7 @@ function decodeItem(x: Obj): PreparedEvidence | FailedEvidence {
   if (x.evidence_id === undefined) {
     if (x.usable !== 'no' || !isStr(x.code)) return bad('失败项');
     // 错误码会显示给用户，只放行短码
-    return { key: x.key, code: /^[A-Z_]{1,40}$/.test(x.code) ? x.code : 'INVALID_SOURCE_RESPONSE' };
+    return { key: x.key, code: /^[A-Z_]{1,40}$/.test(x.code) ? x.code : 'INVALID_SOURCE_RESPONSE', ...(isStr(x.field) ? { field: x.field } : {}) };
   }
   if (!isStr(x.evidence_id) || !isStr(x.digest) || !['yes', 'limited', 'no'].includes(x.usable as string)) return bad('items');
   const mapping = isObj(x.mapping) ? x.mapping : {};

@@ -74,7 +74,7 @@ export function unwrap(raw: unknown, tool: string): Record<string, any> {
     }
     if (!code) return bad(`${tool} 返回了未知错误码`);
     // 不转发服务端的 message
-    throw new WorldError(code, `世界服务拒绝请求（${code}）`);
+    throw new WorldError(code, `世界服务拒绝请求（${code}）`, undefined, typeof raw.field === 'string' ? raw.field : undefined);
   }
   if (raw.ok !== true) return bad(`${tool} 回包缺少 ok`);
   if (!SUPPORTED_PROTOCOL_VERSIONS.includes(raw.protocol_version)) {

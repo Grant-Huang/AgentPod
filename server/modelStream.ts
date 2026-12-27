@@ -126,6 +126,12 @@ interface DeltaToolCall {
   function?: { name?: string; arguments?: string };
 }
 
+/** 一行自身就是带 error 的完整 JSON 对象 */
+function hasError(line: string): boolean {
+  if (!line.startsWith('{')) return false;
+  try { return Boolean(JSON.parse(line).error); } catch { return false; }
+}
+
 /**
  * 读取 text/event-stream 形式的聊天补全，累积成一份完整结果。
  * - 每收到一个数据块（含心跳注释行）就调用 onChunk，用来给看门狗续命、给进度回调计数；
@@ -151,11 +157,25 @@ export async function readChatCompletionStream(
   const calls: Array<{ id?: string; name?: string; arguments: string }> = [];
   let lastToolIdx = 0;
 
+  let bareLines: string[] = [];
+
   const handleLine = (raw: string): void => {
     const line = raw.trim();
     if (!line || line.startsWith(':')) return; // 空行与心跳注释
-    if (!line.startsWith('data:')) return;
-    const payload = line.slice(5).trim();
+    // 智谱在内容审核中止输出时，直接写一行不带 data: 前缀的 {"error":…}。
+    // 忽略它就会误报成“断开了连接”，让人去查网络（#271 第 4 项）
+    const bare = !line.startsWith('data:');
+    if (bare) {
+      if (/^(?:event|id|retry):/.test(line)) return; // SSE 的其他字段
+      // 也可能排成多行，攒到能解析为止；前面若有没拼成的残行，
+      // 遇到自身完整的错误行，或顶格的单个 {（新对象开头）时丢掉它
+      if (hasError(line) || raw.trimEnd() === '{') bareLines = [];
+      if (!line.startsWith('{') && !bareLines.length) return;
+      bareLines.push(line);
+    } else {
+      bareLines = [];
+    }
+    const payload = bare ? bareLines.join('\n') : line.slice(5).trim();
     if (payload === '[DONE]') { sawDone = true; return; }
     let json: {
       error?: { message?: string } | string;
@@ -171,6 +191,7 @@ export async function readChatCompletionStream(
       console.warn(`[gateway] 输出中断：${redactSecrets(String(msg)).slice(0, 180)}`);
       throw new Error(`模型服务在输出过程中返回错误：${upstreamHint(undefined, String(msg))}`);
     }
+    if (bare) { bareLines = []; return; } // 不带前缀的行只认错误，其余照旧忽略
     if (json.usage) usage = json.usage;
     const choice = json.choices?.[0];
     if (!choice) return;

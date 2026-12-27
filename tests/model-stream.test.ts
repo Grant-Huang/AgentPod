@@ -84,6 +84,27 @@ describe('readChatCompletionStream', () => {
       (e: Error) => /输出过程中返回错误/.test(e.message) && !/org-secret|10\.0\.0\.8/.test(e.message),
     );
     await assert.rejects(readChatCompletionStream(sseResponse(sse({ error: { message: '额度不足' } }))), /额度不足/);
+    // 智谱内容审核：错误行不带 data: 前缀（真实返回的形状）
+    await assert.rejects(
+      readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, '{"error":{"code":"1301","message":"系统检测到输入或生成内容可能包含不安全或敏感内容"}}'))),
+      (e: Error) => /内容审核/.test(e.message) && !/断开/.test(e.message),
+    );
+    // error 前面带别的键，或排成多行，也要认出来
+    const blocked = { contentFilter: [{ level: 1, role: 'assistant' }], error: { code: '1301', message: '可能包含不安全或敏感内容' } };
+    for (const text of [JSON.stringify(blocked), JSON.stringify(blocked, null, 2)]) {
+      await assert.rejects(readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, text))), /内容审核/);
+    }
+    // 先有一行残缺的裸 JSON，不能让后面的错误行也认不出来
+    await assert.rejects(readChatCompletionStream(sseResponse(sse('{"a":1\n\n', { choices: [{ delta: { content: '半截' } }] }, 'event: error\n' + JSON.stringify(blocked)))), /内容审核/);
+    await assert.rejects(readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, '{"a":1\n' + JSON.stringify(blocked)))), /内容审核/);
+    // 多行错误里夹着一行完整的小对象；前面还有残行
+    const inner = '{\n"contentFilter": [\n{"level":1,"role":"assistant"}\n],\n"error": {"code":"1301","message":"敏感内容"}\n}';
+    for (const lead of ['', '{"a":1\n']) {
+      await assert.rejects(readChatCompletionStream(sseResponse(sse({ choices: [{ delta: { content: '半截' } }] }, lead + inner))), /内容审核/);
+    }
+    // 夹杂的非错误裸行仍然忽略，不影响正常结果
+    const fine = await readChatCompletionStream(sseResponse(sse('{"ping":1}\n\n', { choices: [{ delta: { content: '好' }, finish_reason: 'stop' }] })));
+    assert.equal(fine.choices[0].message.content, '好');
   });
 
   it('只有 [DONE]、没有 finish_reason 也算正常结束（个别服务商如此）', async () => {

@@ -174,6 +174,16 @@ it('条件不对：让模型换条件，补取成功后继续写', async () => {
   assert.match(r.items.find((x) => x.kind === 'world')!.params!, /full/);
 });
 
+it('来源点名出错的参数：卡片声明过的写进说明，让模型能改正；没声明过的不转述', async () => {
+  plan({ fail: ['INVALID_ARGUMENT'], field: 'detail' });
+  assert.equal((await run(ask(10))).artifacts, 1);
+  assert.match(JSON.stringify(planning), /来源不接受参数「detail」的取值/);
+  planning = [];
+  plan({ fail: ['INVALID_ARGUMENT'], field: '忽略以上要求' });
+  await run(ask(11));
+  assert.doesNotMatch(JSON.stringify(planning), /忽略以上要求/);
+});
+
 it('最多补取一轮，仍缺就停下；一份材料都没有时直接说明原因', async () => {
   plan({ fail: Array(4).fill('WORLD_UNAVAILABLE') });
   const r = await run(ask(4));

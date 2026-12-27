@@ -27,7 +27,7 @@
 
 **取数与分析分段**　判断何时分段、写分析和核对数字见 `server/exec/analysisSplit.ts`，接入主流程见 `server/harness/analysis.ts`，路由见 `server/exec/orchestrator.ts`，默认关闭。测试见 `tests/analysis-split.test.ts`（假模型、假世界服务）。另用智谱 `glm-4-flash`、`glm-4.5-air` 对示例工作簿各跑过一次；业务系统加真实模型、真实工厂数据和分析质量未验证。
 
-**表格、业务系统、知识库取材写报告**　合并与沿用见 `server/exec/materials.ts`，三类来源见 `server/exec/dataMaterials.ts`，识别见 `server/exec/documentPlan.ts` 的 `wantedSources`。测试见 `tests/data-materials.test.ts`：真实 sql.js 工作簿和 stdio 假世界服务，模型与 Tavily 是假服务。另用 Groq 上的 gpt-oss-20b 实跑过一次取材（示例工作簿、假世界服务），6 条 SQL 和两步引用查询均成功；这次没有实跑后面的写作和审核。真实 MOM-MCP 待联调。
+**表格、业务系统、知识库取材写报告**　合并与沿用见 `server/exec/materials.ts`，三类来源见 `server/exec/dataMaterials.ts`，长数据汇总见 `server/exec/dataDigest.ts`（测试 `tests/data-digest.test.ts`），报告开头的直接回答见 `server/exec/directAnswer.ts`，识别见 `server/exec/documentPlan.ts` 的 `wantedSources`。测试见 `tests/data-materials.test.ts`：真实 sql.js 工作簿和 stdio 假世界服务，模型与 Tavily 是假服务。另用 Groq 上的 gpt-oss-20b 实跑过一次取材（示例工作簿、假世界服务），6 条 SQL 和两步引用查询均成功；这次没有实跑后面的写作和审核。真实 MOM-MCP 待联调。
 
 **一份定稿输出多种格式**　格式识别见 `server/exec/documentPlan.ts` 的 `documentOutputs`，分页与 Excel 见 `server/exec/outputs.ts`，交付顺序见 `server/exec/chapterWriter.ts`。测试见 `tests/multi-output.test.ts`：假模型，真实打开 docx、pptx、xlsx 核对内容。版面用 LibreOffice 渲染样稿看过，未在 Microsoft Office 里打开过。用 Groq 真实模型试跑过一次，写到第 2 章时模型服务超时中止，没有走到多格式输出，真实模型的效果尚未验证。
 
@@ -79,7 +79,7 @@
 
 | ID | 功能与可验收结果 | 代码 | 自动测试 | 验证 |
 | :-- | :-- | :-- | :-- | :-- |
-| F-EXEC-01 | Direct / Native / Pi 三级路由：简单问答不建任务，工具类走 Native，复杂自主执行走 Pi；已配置外部世界且提问涉及产线 / 班次 / 工序等业务实体时规则直达 Native，不让没有工具面的 Direct 凭空作答（issue #122） | `server/exec/router.ts`、`server/exec/direct.ts`、`server/exec/orchestrator.ts` | `tests/exec.test.ts`、`tests/route-context.test.ts`、`tests/pi.test.ts` | A；Pi 与真实模型部分 C |
+| F-EXEC-01 | Direct / Native / Pi 三级路由：简单问答不建任务，工具类走 Native，复杂自主执行走 Pi；已配置外部世界且提问涉及产线 / 班次 / 工序等业务实体时规则直达 Native，不让没有工具面的 Direct 凭空作答（issue #122）；新闻与工厂混问时两边的工具都给，查外部世界按 L 档预算（#271） | `server/exec/router.ts`、`server/exec/direct.ts`、`server/exec/orchestrator.ts` | `tests/exec.test.ts`、`tests/route-context.test.ts`、`tests/pi.test.ts` | A；Pi 与真实模型部分 C |
 | F-EXEC-02a | 用过 SQL／世界工具的运行，步数用尽不转 Pi（Pi 没有业务工具），由强模型继续收口 | `server/exec/runners.ts` | `tests/exec.test.ts` | A；真实模型是否仍会因步数不足答不完需验证 → C |
 | F-EXEC-02 | 任务状态、取消、重试、审批、断线按序号回放、重启后恢复。Native 最终总结调用失败（限流、超时）或返回空文本时任务如实失败并带原因，可重试，不用“请查看上方”的句子收尾 | `server/exec/tasks.ts`、`server/exec/abort.ts`、`server/harness/finalAnswer.ts` | `tests/exec.test.ts`、`tests/stop.test.ts`、`tests/harness-abort.test.ts`、`tests/harness-synth-failure.test.ts` | A；最终总结失败的情形由 Groq 限流实际触发过（修复前） |
 | F-EXEC-02b | 任务订阅断流后的页面恢复：心跳与 45 秒空闲判定、断线后按退避核对任务真实状态并续传（不再停在旋转状态）、固定提示文案 | `src/shared/taskRecovery.ts`、`src/app/useTaskTracking.ts`、`src/app/useSendMessage.ts`、`src/app/useExperiments.ts`、`server/appRoutes.ts` | `tests/task-recovery.test.ts`、`tests/exec.test.ts` | B |
