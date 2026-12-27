@@ -354,7 +354,7 @@ describe('端到端：世界 → 摘要 → 试算组件', () => {
       const file = events.find(e => e.type === 'artifact')?.artifact;
       assert.ok(file?.previewContent, JSON.stringify(events));
       assert.match(file.fileName, /仿真/);
-      for (const label of ['仿真工艺', '禁止用于生产', '必须复检', '合格且无质量冻结', '抽样不合格'])
+      for (const label of ['仿真工艺', '禁止用于生产', '必须复检', '合格且无质量冻结', '合格后抽样不合格', '复检前抽样不合格', '放行后抽样不合格'])
         assert.ok(file.previewContent.includes(label), label);
       assert.doesNotMatch(file.previewContent, /已批准|直接包装/);
       for (const prefix of ['', '不要仿真，', '正式工艺，不用模拟，']) {
@@ -398,6 +398,34 @@ describe('端到端：世界 → 摘要 → 试算组件', () => {
     const result = check({ edges: [repair, send, release], nodes: [...route.nodes].reverse() });
     assert.equal(result.status, 0, result.stderr);
     assert.match(fs.readFileSync(preview, 'utf8'), /不合格返修/);
+  });
+
+  it('样本不变、来源返回错误路线时，现场核验失败且不出图', () => {
+    const cli = path.join(origCwd, 'scripts/check-process-route.ts');
+    const sample = path.join(dir, 'baseline.json');
+    const worlds = path.join(dir, 'tampered-worlds.json');
+    const preview = path.join(dir, 'tampered.svg');
+    fs.writeFileSync(sample, JSON.stringify(route));
+    const [send, repair, release] = route.edges;
+    // 只改来源。前三项（漏返修、绕检捷径、条件对调）由样本对比发现，
+    // 后三项（版本不符、未批准、已失效）在查询校验时就被拒绝。
+    const cases: [Record<string, unknown>, RegExp][] = [
+      [{ edges: [send, release] }, /不一致/],
+      [{ edges: [...route.edges, { ...send, to: 'c' }] }, /不一致/],
+      [{ edges: [send, { ...repair, label: release.label }, { ...release, label: repair.label }] }, /不一致/],
+      [{ revision: 'V4' }, /校验未通过/],
+      [{ status: 'draft' }, /校验未通过/],
+      [{ effective: false }, /校验未通过/],
+    ];
+    for (const [change, reason] of cases) {
+      fs.writeFileSync(worlds, JSON.stringify({ worlds: [{ id: 'mes', label: '制造执行', type: 'mcp-world', command: process.execPath, args: [FAKE],
+        env: { ROUTE_JSON: JSON.stringify({ ...route, ...change }), CARD: 'on', QUERY: 'on' } }] }));
+      const result = spawnSync(process.execPath, [cli, 'mes', 'mes.route.read', sample, preview],
+        { cwd: dir, encoding: 'utf8', env: { ...process.env, AGENTPOD_WORLDS_FILE: worlds } });
+      assert.equal(result.status, 1, JSON.stringify(change));
+      assert.match(result.stderr, reason, JSON.stringify(change));
+      assert.equal(fs.existsSync(preview), false);
+    }
   });
 
   it('隔离模式没有可靠来源，不调用模型或查询，也不降级为手绘', async () => {

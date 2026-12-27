@@ -573,8 +573,8 @@ python3 -B scripts/check_harness_route.py /tmp/wire-demo
 node scripts/check-process-route.ts --simulation mes mes.production.read_simulated_route tests/fixtures/wire-harness-route.json /tmp/wire-demo/demo.svg
 ```
 
-- [ ] 对照预期为 6 道工序、7 条有向关系。去掉 --simulation 应失败，不生成新文件。
+- [ ] 对照预期为 6 道工序、10 条有向关系，抽样不合格可从压接、检测合格、返工待复检和放行后转入隔离。去掉 --simulation 应失败，不生成新文件。
 - [ ] 在同一隔离环境提问「仿真演示，为 wire-harness 版本 1 画线束工艺路线图，突出返工复检」。检查导出文件标明仿真，返工后只能回到导通检测，合格且无质量冻结才能放行。
 - [ ] 请求正式路线、指定错误版本、禁用查询或断开来源后均不得交付仿真图。结果仅计入仿真联调，现场核验单独记录。
 
-[仿真预览](evidence/wire-harness-simulation.svg)使用本地 MOM-MCP 线束场景，脚本模型选择复检关系，未接入正式 MES。
+[仿真预览](evidence/wire-harness-simulation.svg)由本地 MOM-MCP 线束场景的查询结果生成，指定高亮复检关系，未经过真实模型，未接入正式 MES。

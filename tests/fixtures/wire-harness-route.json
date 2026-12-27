@@ -14,6 +14,9 @@
     {"from":"crimp","to":"hold","label":"抽样不合格","kind":"optional"},
     {"from":"crimp","to":"test","label":"送检","kind":"main"},
     {"from":"test","to":"hold","label":"导通不合格","kind":"feedback"},
+    {"from":"test","to":"hold","label":"合格后抽样不合格","kind":"optional"},
+    {"from":"rework","to":"hold","label":"复检前抽样不合格","kind":"optional"},
+    {"from":"release","to":"hold","label":"放行后抽样不合格","kind":"optional"},
     {"from":"hold","to":"rework","label":"返工","kind":"main"},
     {"from":"rework","to":"test","label":"必须复检","kind":"feedback"},
     {"from":"test","to":"release","label":"合格且无质量冻结","kind":"main"}
